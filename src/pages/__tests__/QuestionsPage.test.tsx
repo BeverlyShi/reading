@@ -739,9 +739,21 @@ describe('看板布局', () => {
     expect(card('questions/研究二.md').querySelector('svg.lucide-globe, svg.lucide-book, svg.lucide-file, svg.lucide-play')).toBeNull();
     expect(one).not.toHaveTextContent(/份资料|篇文档/);
 
+    expect(within(one).queryByRole('button', { name: '打开：研究一' })).toBeNull();
     fireEvent.click(one);
     expect(handlers.onOpenPage).toHaveBeenCalledWith('questions/研究一.md');
-    fireEvent.click(within(card('questions/待办.md')).getByRole('button', { name: '打开：待办' }));
+
+    // 键盘：卡片本身可聚焦，Enter / 空格打开；焦点在内部按钮上时不由卡片处理
+    handlers.onOpenPage.mockClear();
+    const todo = card('questions/待办.md');
+    expect(todo).toHaveAttribute('tabindex', '0');
+    expect(todo).toHaveAttribute('aria-label', '待办');
+    fireEvent.keyDown(within(todo).getByRole('button', { name: '重命名：待办' }), { key: 'Enter' });
+    expect(handlers.onOpenPage).not.toHaveBeenCalled();
+    fireEvent.keyDown(todo, { key: 'Enter' });
+    expect(handlers.onOpenPage).toHaveBeenCalledWith('questions/待办.md');
+    handlers.onOpenPage.mockClear();
+    fireEvent.keyDown(todo, { key: ' ' });
     expect(handlers.onOpenPage).toHaveBeenCalledWith('questions/待办.md');
   });
 
@@ -1081,8 +1093,10 @@ describe('多选', () => {
       expect(isChecked('选择：研究二')).toBe('true');
     });
 
-    it('展开的列头有组勾选框，收起的竖条没有', () => {
+    it('展开的列头有组勾选框（在「+」左边），收起的竖条没有', () => {
       renderPage();
+      expect(checkbox('选择本组', section('研究中')).nextElementSibling)
+        .toBe(within(section('研究中')).getByRole('button', { name: '在「研究中」新建' }));
       fireEvent.click(checkbox('选择本组', section('研究中')));
       expect(isChecked('选择：研究二')).toBe('true');
       expect(isChecked('选择：研究一')).toBe('true');
@@ -1106,6 +1120,8 @@ describe('多选', () => {
     it('分组条组勾选：全选本组 / 部分为半选 / 再点全取消；收起的组没有组勾选框', () => {
       renderPage();
       const group = section('研究中');
+      expect(checkbox('选择本组', group).nextElementSibling)
+        .toBe(within(group).getByRole('button', { name: '在「研究中」新建' }));
       fireEvent.click(checkbox('选择：研究一'));
       expect(isChecked('选择本组', group)).toBe('mixed');
       fireEvent.click(checkbox('选择本组', group));

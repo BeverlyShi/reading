@@ -3,7 +3,8 @@
  *
  * 整条横跨内容区、状态色浅底；外层一圈不透明底色并吸顶，滚动时卡片不会从条下透出来。
  * 左边整块是收起 / 展开按钮（箭头 + 状态圈 + 状态名），右边「+」在该状态下新建，悬停或聚焦才出现。不报组内数量。
- * 传了 selection 时最左边出组勾选框（悬停出现，页面有选中时常驻）：选上 / 取消本组全部，部分选中是半选。
+ * 传了 selection 时「+」左边出组勾选框（悬停出现，页面有选中时常驻）：选上 / 取消本组全部，部分选中是半选。
+ * 勾选框放右侧、不传就不画也不占位，标题位置与有无勾选框无关。
  */
 import { ChevronRight, Plus } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -24,17 +25,6 @@ export function TopicStatusBand({ status, open, onToggle, onCreate, selection }:
   return (
     <div className="sticky top-0 z-10 bg-background pt-2.5 pb-1">
       <div className={cn('group/band flex h-10 items-center gap-1 rounded-[10px] pr-1.5 pl-1', STATUS_TINT[status])}>
-        {/* 没有组勾选框时留同宽的位，各组标题对齐 */}
-        {selection ? (
-          <TopicCheckbox
-            checked={selection.checked}
-            label="选择本组"
-            shown={selection.shown}
-            revealClassName="group-hover/band:opacity-100"
-            onToggle={selection.onToggle}
-            className="size-7 rounded-md"
-          />
-        ) : <span aria-hidden="true" className="size-7 shrink-0" />}
         <button
           type="button"
           aria-expanded={open}
@@ -45,6 +35,16 @@ export function TopicStatusBand({ status, open, onToggle, onCreate, selection }:
           <StatusRing status={status} />
           <span className="text-[14px] font-semibold">{label}</span>
         </button>
+        {selection && (
+          <TopicCheckbox
+            checked={selection.checked}
+            label="选择本组"
+            shown={selection.shown}
+            revealClassName="group-hover/band:opacity-100"
+            onToggle={selection.onToggle}
+            className="size-7 rounded-md"
+          />
+        )}
         <button
           type="button"
           aria-label={`在「${label}」新建`}

@@ -9,11 +9,11 @@
  * 拖拽发起元素是 div（macOS WebKit 下 button 拖不起来），dataTransfer 沿用 TOPIC_DRAG_TYPE，所以看板卡也能拖进侧栏固定。
  * 键盘可达路径是卡片右上角「⋯」里的状态单选。
  *
- * 卡片：点标题 = 原地改名（InlineTopicTitle），点卡片其余地方 = 打开主题；底行左侧悬停出「打开 ↗」，是键盘可达的打开入口。
- * 改名中卡片不可拖、点卡片也不打开。
+ * 卡片：点标题 = 原地改名（InlineTopicTitle），点卡片其余地方 = 打开主题；底行是格式小图标 + 时间，都没有就不画。
+ * 键盘：卡片本身可聚焦（focus-visible 描边），聚焦卡片时按 Enter / 空格打开。改名中卡片不可拖、点卡片也不打开。
  *
  * 多选：卡片左上角外溢圆形勾选框（悬停出现，页面有选中时常驻），Cmd/Ctrl+点击切换、Shift+点击按渲染顺序（不含收起的列）选区间，
- * 已有选中时普通点击卡片 / 标题也是切换。选中卡片品牌色描边 + 浅底。展开的列头悬停出组勾选框，收起的竖条没有。
+ * 已有选中时普通点击卡片 / 标题也是切换。选中卡片品牌色描边 + 浅底。展开的列头在「+」左边悬停出组勾选框（空列不画、不占位，列头标题位置不变），收起的竖条没有。
  * 拖一张已选中的卡片 = 拖全部选中项（其他选中卡片一起变淡），放到某列把其中状态不同的批量改过去（handlers.onSetStatusMany，
  * 选中集合只有这一张也走它），放下后清空选择；列只要拖动集合里有一项状态与它不同就可放。拖未选中的卡片只拖它自己，选择不变。dataTransfer 仍只写被拖那张的 rel。
  * 有选中时列底部留出底部操作条的高度，最后一张卡片能滚到操作条上方。
@@ -28,7 +28,7 @@ import type { Book } from '@/types/book';
 import { formatRelativeEdited } from '@/services/topics/topicStats';
 import { DropdownMenu, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
-import { InlineTopicTitle, OpenTopicButton } from './InlineTopicTitle';
+import { InlineTopicTitle } from './InlineTopicTitle';
 import { TopicCheckbox } from './TopicCheckbox';
 import { TopicMenuContent } from './TopicActionsMenu';
 import { FormatTile, StatusRing } from './topicVisuals';
@@ -144,16 +144,6 @@ export function TopicsBoard({ entries, searching, pinned, handlers, groups }: {
             )}
           >
             <div className="group/band flex h-11 shrink-0 items-center gap-1">
-              {rels.length > 0 ? (
-                <TopicCheckbox
-                  checked={checked}
-                  label="选择本组"
-                  shown={handlers.selecting}
-                  revealClassName="group-hover/band:opacity-100"
-                  onToggle={() => handlers.onSelectMany(rels, checked !== true)}
-                  className="size-7 rounded-md"
-                />
-              ) : <span aria-hidden="true" className="size-7 shrink-0" />}
               <button
                 type="button"
                 aria-expanded
@@ -164,6 +154,16 @@ export function TopicsBoard({ entries, searching, pinned, handlers, groups }: {
                 <StatusRing status={status} />
                 <span className="truncate text-[15px] font-semibold">{label}</span>
               </button>
+              {rels.length > 0 && (
+                <TopicCheckbox
+                  checked={checked}
+                  label="选择本组"
+                  shown={handlers.selecting}
+                  revealClassName="group-hover/band:opacity-100"
+                  onToggle={() => handlers.onSelectMany(rels, checked !== true)}
+                  className="size-7 rounded-md"
+                />
+              )}
               <button
                 type="button"
                 aria-label={`在「${label}」新建`}
@@ -280,8 +280,18 @@ function BoardCard({
         if (editing || editingAtPress.current) return;
         onOpen();
       }}
+      tabIndex={0}
+      aria-label={title}
+      onKeyDown={event => {
+        // 只认卡片本身聚焦时的按键，内部按钮 / 改名输入框各管各的
+        if (event.target !== event.currentTarget) return;
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        if (editing) return;
+        onOpen();
+      }}
       className={cn(
-        'group/card relative flex shrink-0 flex-col gap-2.5 rounded-[10px] border border-border/70 bg-background px-3.5 py-3 shadow-[0_1px_2px_rgba(0,0,0,.04)] transition-[border-color,box-shadow,opacity] hover:border-border hover:shadow-[0_3px_10px_rgba(0,0,0,.06)]',
+        'group/card relative flex shrink-0 flex-col gap-2.5 rounded-[10px] border border-border/70 bg-background px-3.5 py-3 shadow-[0_1px_2px_rgba(0,0,0,.04)] outline-hidden transition-[border-color,box-shadow,opacity] hover:border-border hover:shadow-[0_3px_10px_rgba(0,0,0,.06)] focus-visible:ring-2 focus-visible:ring-ring',
         editing ? 'cursor-default' : 'cursor-grab',
         selected && 'border-primary bg-primary/5 ring-1 ring-primary hover:border-primary',
         dragging && 'opacity-35',
@@ -314,14 +324,13 @@ function BoardCard({
           inputClassName="h-[26px]"
         />
       </div>
-      <div className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
-        <span data-select-ignore="" className="contents">
-          <OpenTopicButton title={title} onOpen={onOpen} className={cn('group-hover/card:opacity-100', editing && 'invisible')} />
-        </span>
-        {formats.map(format => <FormatTile key={format} format={format} size="sm" />)}
-        <span className="flex-1" />
-        {edited && <span>{edited}</span>}
-      </div>
+      {(formats.length > 0 || edited) && (
+        <div className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+          {formats.map(format => <FormatTile key={format} format={format} size="sm" />)}
+          <span className="flex-1" />
+          {edited && <span>{edited}</span>}
+        </div>
+      )}
       <DropdownMenu>
         <DropdownMenuTrigger
           aria-label={`主题操作：${title}`}

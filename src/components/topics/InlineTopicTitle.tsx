@@ -8,7 +8,7 @@
  * 失焦：有改动且合法 = 提交，有错或为空 = 静默还原，没改动 = 取消；提交中失焦不处理。
  * 编辑态的点击 / 按下 / 按键都不往外冒泡，免得触发行或卡片的打开、拖拽。
  *
- * OpenTopicButton：标题旁悬停才出现的「打开 ↗」小按钮（列表行、看板卡用），是键盘可达的打开入口。
+ * OpenTopicButton：标题旁悬停才出现的「打开 ↗」小按钮（列表行用），是键盘可达的打开入口。
  */
 
 import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
