@@ -1,24 +1,28 @@
 /**
  * FeedManagerPane — 「发现」页，订阅档右栏的另一种内容；入口是全局侧栏订阅子树末尾的「发现更多源」。
  *
- * 只管「找源、加源」：一行标签是内置精选目录的 7 个分类，默认打开第一个；分类下是卡片网格，只管「订阅 / 取消订阅」。
+ * 只管「找源、加源」：一行标签是内置精选目录的各个分类，默认打开第一个；分类下是卡片网格，只管「订阅 / 取消订阅」。
+ * 搜索框旁可按语言（全部 / 中文 / 英文）和标记（隐藏付费墙 / 高频 / 公众号）过滤；卡片上低调地标出源的标记。
  * 已订阅的源怎么管（频率、暂停、所在主题、改名、取消订阅）都在订阅表格里（订阅页表格化方案 §11），这里不再有「已订阅」表。
  *
  * 加源的三条入口收进「添加来源」弹窗（见 AddSourceDialog），这里只留导出 OPML。
  */
 import { useEffect, useMemo, useState } from 'react';
-import { Check, ChevronDown, Plus, Search } from 'lucide-react';
+import { Check, ChevronDown, ListFilter, Plus, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { Breadcrumb } from '@/components/Breadcrumb';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { useInboxStore } from '@/stores/inboxStore';
 import { exportOpml } from '@/services/feed/opml';
-import { loadFeedDirectory, searchDirectory, type DirectoryFeed } from '@/services/feed/directory';
+import {
+  filterDirectory, loadFeedDirectory,
+  type DirectoryFeed, type DirectoryFeedTag, type HideableFeedTag,
+} from '@/services/feed/directory';
 import { isTauri } from '@/services/env';
 import { cn } from '@/lib/utils';
 import type { Feed } from '@/services/feed/types';
@@ -40,6 +44,27 @@ function SourceAvatar({ feed, title, className }: { feed?: Feed; title: string; 
   );
 }
 
+const TAG_INFO: Record<DirectoryFeedTag, { label: string; hint: string }> = {
+  paywall: { label: '付费墙', hint: '全文需要订阅该媒体' },
+  frequent: { label: '高频', hint: '每周超过 50 篇，会占满收件箱' },
+  wechat: { label: '公众号', hint: '经第三方服务转成 RSS，服务停了会失效' },
+  guarded: { label: '可能拉不到', hint: '站点开着人机验证，部分网络下拉取会失败' },
+  unverified: { label: '未验证', hint: '收录时没能连上，现状未确认' },
+};
+
+const LANG_OPTIONS = [
+  { value: 'all', label: '全部' },
+  { value: 'zh', label: '中文' },
+  { value: 'en', label: '英文' },
+] as const;
+type LangFilter = typeof LANG_OPTIONS[number]['value'];
+
+const HIDE_OPTIONS: { tag: HideableFeedTag; label: string }[] = [
+  { tag: 'paywall', label: '隐藏付费墙' },
+  { tag: 'frequent', label: '隐藏高频' },
+  { tag: 'wechat', label: '隐藏公众号' },
+];
+
 /** 目录分类下的一张卡：未订阅给「+ 订阅」，已订阅给「✓ 已订阅」，点它走取消订阅确认。 */
 function DirectoryCard({ entry, feed, busy, onFollow, onUnfollow }: {
   entry: DirectoryFeed;
@@ -54,6 +79,19 @@ function DirectoryCard({ entry, feed, busy, onFollow, onUnfollow }: {
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium" title={entry.title}>{entry.title}</p>
         <p className="line-clamp-2 text-xs text-muted-foreground" title={entry.desc}>{entry.desc}</p>
+        {entry.tags?.length ? (
+          <div className="mt-1 flex flex-wrap gap-1">
+            {entry.tags.map(tag => (
+              <span
+                key={tag}
+                title={TAG_INFO[tag].hint}
+                className="rounded border px-1 text-[10px] leading-4 text-muted-foreground"
+              >
+                {TAG_INFO[tag].label}
+              </span>
+            ))}
+          </div>
+        ) : null}
       </div>
       {feed ? (
         <Button
@@ -90,26 +128,38 @@ export function FeedManagerPane({ onOpenInbox }: {
 
   const directory = useMemo(() => loadFeedDirectory(), []);
   const [keyword, setKeyword] = useState('');
+  const [lang, setLang] = useState<LangFilter>('all');
+  const [hidden, setHidden] = useState<ReadonlySet<HideableFeedTag>>(() => new Set());
   const [activeId, setActiveId] = useState<string | undefined>(() => directory.categories[0]?.id);
   const [busy, setBusy] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<Feed | null>(null);
 
   const followedFeeds = useMemo(() => new Map(feeds.map(f => [f.url, f])), [feeds]);
-  const searching = keyword.trim() !== '';
-  const matched = useMemo(() => searchDirectory(directory.categories, keyword), [directory.categories, keyword]);
+  const filtering = keyword.trim() !== '' || lang !== 'all' || hidden.size > 0;
+  const matched = useMemo(
+    () => filterDirectory(directory.categories, { keyword, lang, hide: hidden }),
+    [directory.categories, keyword, lang, hidden],
+  );
 
-  // 关键字一变，高亮跟着落到第一个有命中的分类上（原来那个可能已经一条都不剩）。
+  // 过滤条件一变，高亮跟着落到第一个有结果的分类上（原来那个可能已经一条都不剩）。
   useEffect(() => {
-    if (!searching) return;
+    if (!filtering) return;
     const hit = matched[0]?.id;
     if (hit && !matched.some(c => c.id === activeId)) setActiveId(hit);
-  }, [searching, matched, activeId]);
+  }, [filtering, matched, activeId]);
+
+  const toggleHidden = (tag: HideableFeedTag, checked: boolean) => setHidden(prev => {
+    const next = new Set(prev);
+    if (checked) next.add(tag);
+    else next.delete(tag);
+    return next;
+  });
 
   const activeCategory = directory.categories.find(c => c.id === activeId) ?? directory.categories[0];
-  // 列表永远只显示当前分类：不搜索时是它的全部源，搜索时是它命中的那几条。
+  // 列表永远只显示当前分类：不过滤时是它的全部源，过滤时是它剩下的那几条。
   const directoryRows = activeCategory
-    ? (searching ? matched.find(c => c.id === activeCategory.id)?.feeds ?? [] : activeCategory.feeds)
+    ? (filtering ? matched.find(c => c.id === activeCategory.id)?.feeds ?? [] : activeCategory.feeds)
     : [];
   const allFollowed = directoryRows.length > 0 && directoryRows.every(f => followedFeeds.has(f.url));
 
@@ -167,11 +217,11 @@ export function FeedManagerPane({ onOpenInbox }: {
         </DropdownMenu>
       </div>
 
-      {/* 分类标签行：搜索时没命中的整个灰掉不可点。 */}
+      {/* 分类标签行：过滤后一条不剩的整个灰掉不可点。 */}
       <div className="mt-3 mb-3 flex shrink-0 items-start gap-3">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
           {directory.categories.map(category => {
-            const disabled = searching && !(matched.find(c => c.id === category.id)?.feeds.length ?? 0);
+            const disabled = filtering && !(matched.find(c => c.id === category.id)?.feeds.length ?? 0);
             return (
               <button
                 key={category.id}
@@ -185,6 +235,40 @@ export function FeedManagerPane({ onOpenInbox }: {
             );
           })}
         </div>
+        <div className="flex shrink-0 items-center gap-0.5 rounded-full border p-0.5" role="group" aria-label="语言">
+          {LANG_OPTIONS.map(option => (
+            <button
+              key={option.value}
+              type="button"
+              aria-pressed={lang === option.value}
+              onClick={() => setLang(option.value)}
+              className={cn(
+                'rounded-full px-2.5 py-0.5 text-xs transition-colors',
+                lang === option.value ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-accent/50',
+              )}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={<button type="button" className={cn(chipClass(hidden.size > 0), 'shrink-0')} />}
+          >
+            <ListFilter className="size-3.5" />筛选
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-auto min-w-[144px]">
+            {HIDE_OPTIONS.map(option => (
+              <DropdownMenuCheckboxItem
+                key={option.tag}
+                checked={hidden.has(option.tag)}
+                onCheckedChange={checked => toggleHidden(option.tag, checked)}
+              >
+                {option.label}
+              </DropdownMenuCheckboxItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
         <div className="relative w-[200px] shrink-0">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
@@ -202,7 +286,12 @@ export function FeedManagerPane({ onOpenInbox }: {
           {activeCategory && (
             <>
               <div className="mb-2 flex items-center gap-3">
-                <span className="min-w-0 flex-1 truncate text-sm font-medium">{activeCategory.title}</span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium">{activeCategory.title}</p>
+                  {activeCategory.desc && (
+                    <p className="truncate text-xs text-muted-foreground">{activeCategory.desc}</p>
+                  )}
+                </div>
                 <Button
                   variant="outline"
                   size="sm"
@@ -228,7 +317,7 @@ export function FeedManagerPane({ onOpenInbox }: {
                   ))}
                 </div>
               ) : (
-                <p className="rounded-xl border bg-card px-6 py-10 text-sm text-muted-foreground">没有匹配的源，换个词试试。</p>
+                <p className="rounded-xl border bg-card px-6 py-10 text-sm text-muted-foreground">没有符合条件的源，换个条件试试。</p>
               )}
             </>
           )}

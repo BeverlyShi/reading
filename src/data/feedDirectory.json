@@ -1,175 +1,2919 @@
 {
-  "version": 1,
-  "updatedAt": "2026-09-10",
+  "version": 2,
+  "updatedAt": "2026-10-07",
   "categories": [
     {
-      "id": "ai-labs",
-      "title": "AI 实验室与研究机构",
+      "id": "ai",
+      "title": "AI 前沿",
+      "desc": "实验室官方发布与一线研究者",
       "feeds": [
-        { "title": "OpenAI News", "url": "https://openai.com/news/rss.xml", "lang": "en", "desc": "OpenAI 官方动态与发布" },
-        { "title": "OpenAI Research", "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_openai_research.xml", "lang": "en", "desc": "OpenAI 研究页面，社区维护镜像" },
-        { "title": "OpenAI Engineering", "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_openai_engineering.xml", "lang": "en", "desc": "OpenAI 工程博客，社区维护镜像" },
-        { "title": "Anthropic News", "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_news.xml", "lang": "en", "desc": "Anthropic 官方新闻，社区维护镜像" },
-        { "title": "Anthropic Research", "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_research.xml", "lang": "en", "desc": "Anthropic 研究论文与报告，社区维护镜像" },
-        { "title": "Anthropic Engineering", "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_engineering.xml", "lang": "en", "desc": "Anthropic 工程实践文章，社区维护镜像" },
-        { "title": "Claude Blog", "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_claude.xml", "lang": "en", "desc": "Claude 产品博客，社区维护镜像" },
-        { "title": "Google DeepMind", "url": "https://deepmind.google/blog/rss.xml", "lang": "en", "desc": "DeepMind 官方博客" },
-        { "title": "Google Research", "url": "https://research.google/blog/rss/", "lang": "en", "desc": "Google 研究院博客" },
-        { "title": "Google AI Blog", "url": "https://blog.google/technology/ai/rss/", "lang": "en", "desc": "Google 官方 AI 产品与技术动态" },
-        { "title": "Microsoft Research", "url": "https://www.microsoft.com/en-us/research/feed/", "lang": "en", "desc": "微软研究院博客" },
-        { "title": "Meta AI", "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_meta_ai.xml", "lang": "en", "desc": "Meta AI 博客，社区维护镜像" },
-        { "title": "Hugging Face Blog", "url": "https://huggingface.co/blog/feed.xml", "lang": "en", "desc": "开源模型社区博客，更新较多" },
-        { "title": "Mistral AI", "url": "https://mistral.ai/news/rss", "lang": "en", "desc": "Mistral 官方新闻" },
-        { "title": "xAI News", "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_xainews.xml", "lang": "en", "desc": "xAI 官方新闻，社区维护镜像" },
-        { "title": "Cohere Blog", "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_cohere.xml", "lang": "en", "desc": "Cohere 博客，社区维护镜像" },
-        { "title": "NVIDIA Developer Blog", "url": "https://developer.nvidia.com/blog/feed", "lang": "en", "desc": "NVIDIA 开发者技术博客" },
-        { "title": "UK AI Security Institute", "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_aisi.xml", "lang": "en", "desc": "英国 AI 安全研究所，社区维护镜像" }
+        {
+          "title": "Apple Machine Learning Research",
+          "url": "https://machinelearning.apple.com/rss.xml",
+          "lang": "en",
+          "desc": "苹果机器学习研究"
+        },
+        {
+          "title": "Anthropic Engineering",
+          "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_engineering.xml",
+          "lang": "en",
+          "desc": "Anthropic 工程实践长文（社区镜像）"
+        },
+        {
+          "title": "Qwen Blog",
+          "url": "https://qwenlm.github.io/blog/index.xml",
+          "lang": "en",
+          "desc": "通义千问团队技术博客"
+        },
+        {
+          "title": "Anthropic News",
+          "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_news.xml",
+          "lang": "en",
+          "desc": "Anthropic 官方新闻（社区镜像）"
+        },
+        {
+          "title": "Google DeepMind",
+          "url": "https://deepmind.google/blog/rss.xml",
+          "lang": "en",
+          "desc": "DeepMind 官方博客"
+        },
+        {
+          "title": "OpenAI Research",
+          "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_openai_research.xml",
+          "lang": "en",
+          "desc": "OpenAI 研究页面（社区镜像）"
+        },
+        {
+          "title": "OpenAI News",
+          "url": "https://openai.com/news/rss.xml",
+          "lang": "en",
+          "desc": "OpenAI 官方发布与研究动态"
+        },
+        {
+          "title": "Anthropic Research",
+          "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_research.xml",
+          "lang": "en",
+          "desc": "Anthropic 研究论文与报告（社区镜像）"
+        },
+        {
+          "title": "Meta AI",
+          "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_meta_ai.xml",
+          "lang": "en",
+          "desc": "Meta AI 博客（社区镜像）"
+        },
+        {
+          "title": "Lilian Weng",
+          "url": "https://lilianweng.github.io/index.xml",
+          "lang": "en",
+          "desc": "教科书级的 AI 研究综述"
+        },
+        {
+          "title": "Hugging Face Blog",
+          "url": "https://huggingface.co/blog/feed.xml",
+          "lang": "en",
+          "desc": "开源模型社区博客"
+        },
+        {
+          "title": "Andrej Karpathy",
+          "url": "https://karpathy.github.io/feed.xml",
+          "lang": "en",
+          "desc": "前 OpenAI / Tesla AI 负责人，低频精品"
+        },
+        {
+          "title": "Google Research",
+          "url": "https://research.google/blog/rss/",
+          "lang": "en",
+          "desc": "Google 研究院博客"
+        },
+        {
+          "title": "Eugene Yan",
+          "url": "https://eugeneyan.com/rss/",
+          "lang": "en",
+          "desc": "机器学习系统落地"
+        },
+        {
+          "title": "METR",
+          "url": "https://metr.org/feed.xml",
+          "lang": "en",
+          "desc": "前沿模型能力与风险评测"
+        },
+        {
+          "title": "Answer.AI",
+          "url": "https://www.answer.ai/index.xml",
+          "lang": "en",
+          "desc": "Jeremy Howard 团队的研究与工具"
+        },
+        {
+          "title": "Interconnects",
+          "url": "https://www.interconnects.ai/feed",
+          "lang": "en",
+          "desc": "Nathan Lambert 谈开源模型与后训练"
+        },
+        {
+          "title": "Hamel Husain",
+          "url": "https://hamel.dev/index.xml",
+          "lang": "en",
+          "desc": "LLM 评测与应用实践"
+        },
+        {
+          "title": "Jay Alammar",
+          "url": "https://jalammar.github.io/feed.xml",
+          "lang": "en",
+          "desc": "图解 Transformer 的作者"
+        },
+        {
+          "title": "Sebastian Raschka · Ahead of AI",
+          "url": "https://magazine.sebastianraschka.com/feed",
+          "lang": "en",
+          "desc": "LLM 研究的细致解读"
+        },
+        {
+          "title": "Simon Willison",
+          "url": "https://simonwillison.net/atom/everything/",
+          "lang": "en",
+          "desc": "LLM 工具实践最勤奋的记录者"
+        },
+        {
+          "title": "Alignment Forum",
+          "url": "https://www.alignmentforum.org/feed.xml",
+          "lang": "en",
+          "desc": "AI 对齐研究社区精选"
+        },
+        {
+          "title": "Jason Wei",
+          "url": "https://www.jasonwei.net/blog?format=rss",
+          "lang": "en",
+          "desc": "思维链论文作者的研究笔记"
+        },
+        {
+          "title": "Thinking Machines Lab",
+          "url": "https://thinkingmachines.ai/blog/index.xml",
+          "lang": "en",
+          "desc": "Thinking Machines Lab 研究博客"
+        },
+        {
+          "title": "BAIR Blog",
+          "url": "https://bair.berkeley.edu/blog/feed.xml",
+          "lang": "en",
+          "desc": "伯克利 AI 研究院博客"
+        },
+        {
+          "title": "Sander Dieleman",
+          "url": "https://sander.ai/feed.xml",
+          "lang": "en",
+          "desc": "扩散模型的深度讲解"
+        },
+        {
+          "title": "LessWrong 精选",
+          "url": "https://www.lesswrong.com/feed.xml?view=curated-rss",
+          "lang": "en",
+          "desc": "理性主义社区编辑精选"
+        },
+        {
+          "title": "机器之心",
+          "url": "https://wechat2rss.bestblogs.dev/feed/8d97af31b0de9e48da74558af128a4673d78c9a3.xml",
+          "lang": "zh",
+          "desc": "中文 AI 专业媒体，论文与产业兼顾",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "字节跳动Seed",
+          "url": "https://wechat2rss.bestblogs.dev/feed/6efd40bb335d2037f365d284cb5e00f0843e737e.xml",
+          "lang": "zh",
+          "desc": "字节 Seed 研究团队",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "Chip Huyen",
+          "url": "https://huyenchip.com/feed.xml",
+          "lang": "en",
+          "desc": "《AI Engineering》作者"
+        },
+        {
+          "title": "科学空间",
+          "url": "https://kexue.fm/feed",
+          "lang": "zh",
+          "desc": "苏剑林的机器学习与数学推导"
+        },
+        {
+          "title": "Tim Dettmers",
+          "url": "https://timdettmers.com/feed/",
+          "lang": "en",
+          "desc": "量化与硬件视角的深度学习"
+        },
+        {
+          "title": "通义实验室",
+          "url": "https://wechat2rss.bestblogs.dev/feed/4ebee6222ae08705b8aabc9116f0defbcb6b17c6.xml",
+          "lang": "zh",
+          "desc": "阿里通义官方",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "DeepSeek",
+          "url": "https://wechat2rss.bestblogs.dev/feed/1709da4f538d4ce4fb6d7a8ba1a5a1c297919601.xml",
+          "lang": "zh",
+          "desc": "DeepSeek 官方公众号",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "Transformer Circuits",
+          "url": "https://transformer-circuits.pub/feed.xml",
+          "lang": "en",
+          "desc": "Anthropic 可解释性研究"
+        },
+        {
+          "title": "集智俱乐部",
+          "url": "https://wechat2rss.bestblogs.dev/feed/bb50f406adb7c85720fcbf0882dc84887f81b67a.xml",
+          "lang": "zh",
+          "desc": "复杂系统与 AI 交叉的学术社区",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "Microsoft Research",
+          "url": "https://www.microsoft.com/en-us/research/feed/",
+          "lang": "en",
+          "desc": "微软研究院博客"
+        },
+        {
+          "title": "Karpathy Bear Blog",
+          "url": "https://karpathy.bearblog.dev/feed/",
+          "lang": "en",
+          "desc": "Karpathy 的近期短文",
+          "tags": [
+            "unverified"
+          ]
+        }
       ]
     },
     {
-      "id": "ai-newsletters",
-      "title": "AI 通讯与播客",
+      "id": "ai-reads",
+      "title": "AI 解读与通讯",
+      "desc": "把前沿翻译成可理解的判断",
       "feeds": [
-        { "title": "Latent Space", "url": "https://www.latent.space/feed", "lang": "en", "desc": "swyx 主理的 AI 工程师通讯与播客" },
-        { "title": "Import AI", "url": "https://importai.substack.com/feed", "lang": "en", "desc": "Anthropic 联合创始人 Jack Clark 的每周 AI 简报" },
-        { "title": "Ahead of AI", "url": "https://magazine.sebastianraschka.com/feed", "lang": "en", "desc": "Sebastian Raschka 的 LLM 研究解读" },
-        { "title": "Interconnects", "url": "https://www.interconnects.ai/feed", "lang": "en", "desc": "Nathan Lambert 谈开源模型与 RLHF" },
-        { "title": "One Useful Thing", "url": "https://www.oneusefulthing.org/feed", "lang": "en", "desc": "沃顿教授 Ethan Mollick 谈 AI 与工作" },
-        { "title": "The Batch", "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_the_batch.xml", "lang": "en", "desc": "吴恩达团队的每周 AI 简报，社区维护镜像" },
-        { "title": "Don't Worry About the Vase", "url": "https://thezvi.substack.com/feed", "lang": "en", "desc": "Zvi 的超长篇 AI 周报" },
-        { "title": "Dwarkesh Podcast", "url": "https://www.dwarkesh.com/feed", "lang": "en", "desc": "深度访谈 AI 研究者与思想者" },
-        { "title": "Last Week in AI", "url": "https://lastweekin.ai/feed", "lang": "en", "desc": "每周 AI 新闻汇总" },
-        { "title": "The Gradient", "url": "https://thegradient.pub/rss/", "lang": "en", "desc": "AI 研究与社会影响的长文" },
-        { "title": "SemiAnalysis", "url": "https://newsletter.semianalysis.com/feed", "lang": "en", "desc": "半导体与 AI 基础设施深度分析" },
-        { "title": "Exponential View", "url": "https://www.exponentialview.co/feed", "lang": "en", "desc": "Azeem Azhar 谈指数级技术与社会" },
-        { "title": "AI Snake Oil", "url": "https://www.aisnakeoil.com/feed", "lang": "en", "desc": "普林斯顿学者对 AI 炒作的冷静审视" },
-        { "title": "The Algorithmic Bridge", "url": "https://www.thealgorithmicbridge.com/feed", "lang": "en", "desc": "面向普通人的 AI 解读" },
-        { "title": "No Priors", "url": "https://feeds.megaphone.fm/nopriors", "lang": "en", "desc": "Sarah Guo 与 Elad Gil 的 AI 创业播客" },
-        { "title": "ChinaTalk", "url": "https://www.chinatalk.media/feed", "lang": "en", "desc": "中美科技与政策观察" },
-        { "title": "The Pragmatic Engineer", "url": "https://newsletter.pragmaticengineer.com/feed", "lang": "en", "desc": "Gergely Orosz 谈大厂工程文化" },
-        { "title": "ByteByteGo", "url": "https://blog.bytebytego.com/feed", "lang": "en", "desc": "Alex Xu 的系统设计图解" }
-      ]
-    },
-    {
-      "id": "people",
-      "title": "独立作者与思想者",
-      "feeds": [
-        { "title": "Simon Willison", "url": "https://simonwillison.net/atom/everything/", "lang": "en", "desc": "Django 作者，LLM 工具实践的高产记录者" },
-        { "title": "Andrej Karpathy", "url": "https://karpathy.github.io/feed.xml", "lang": "en", "desc": "前 OpenAI、Tesla AI 负责人" },
-        { "title": "Lilian Weng", "url": "https://lilianweng.github.io/index.xml", "lang": "en", "desc": "深度长文综述，每篇都是教科书级别" },
-        { "title": "Paul Graham", "url": "http://www.aaronsw.com/2002/feeds/pgessays.rss", "lang": "en", "desc": "YC 创始人的随笔" },
-        { "title": "Sam Altman", "url": "https://blog.samaltman.com/posts.atom", "lang": "en", "desc": "OpenAI CEO 的博客" },
-        { "title": "Dan Luu", "url": "https://danluu.com/atom.xml", "lang": "en", "desc": "硬核工程与行业观察" },
-        { "title": "Julia Evans", "url": "https://jvns.ca/atom.xml", "lang": "en", "desc": "把底层技术讲得清清楚楚" },
-        { "title": "Eugene Yan", "url": "https://eugeneyan.com/rss/", "lang": "en", "desc": "Amazon 科学家谈机器学习落地" },
-        { "title": "Chip Huyen", "url": "https://huyenchip.com/feed.xml", "lang": "en", "desc": "《AI Engineering》作者" },
-        { "title": "Hamel Husain", "url": "https://hamel.dev/index.xml", "lang": "en", "desc": "LLM 评测与应用实践" },
-        { "title": "Jay Alammar", "url": "https://jalammar.github.io/feed.xml", "lang": "en", "desc": "图解 Transformer 的作者" },
-        { "title": "Vicki Boykis", "url": "https://vickiboykis.com/index.xml", "lang": "en", "desc": "机器学习工程师的犀利随笔" },
-        { "title": "Jeremy Howard · fast.ai", "url": "https://www.fast.ai/index.xml", "lang": "en", "desc": "fast.ai 创始人" },
-        { "title": "Jason Wei", "url": "https://www.jasonwei.net/blog?format=rss", "lang": "en", "desc": "思维链论文作者的研究笔记" },
-        { "title": "Martin Fowler", "url": "https://martinfowler.com/feed.atom", "lang": "en", "desc": "软件架构与重构" },
-        { "title": "Kent Beck", "url": "https://tidyfirst.substack.com/feed", "lang": "en", "desc": "极限编程之父谈软件设计" },
-        { "title": "Coding Horror", "url": "https://blog.codinghorror.com/rss/", "lang": "en", "desc": "Stack Overflow 联合创始人 Jeff Atwood" },
-        { "title": "Overreacted", "url": "https://overreacted.io/rss.xml", "lang": "en", "desc": "React 核心成员 Dan Abramov" },
-        { "title": "Eli Bendersky", "url": "https://eli.thegreenplace.net/feeds/all.atom.xml", "lang": "en", "desc": "编译器与系统编程" },
-        { "title": "Bartosz Ciechanowski", "url": "https://ciechanow.ski/atom.xml", "lang": "en", "desc": "交互式科普，产出极少但每篇都是精品" },
-        { "title": "Daring Fireball", "url": "https://daringfireball.net/feeds/main", "lang": "en", "desc": "John Gruber 的 Apple 生态评论" },
-        { "title": "Benedict Evans", "url": "https://www.ben-evans.com/benedictevans?format=rss", "lang": "en", "desc": "科技行业分析师" },
-        { "title": "Not Boring", "url": "https://www.notboring.co/feed", "lang": "en", "desc": "Packy McCormick 的商业与技术长文" },
-        { "title": "Lenny's Newsletter", "url": "https://www.lennysnewsletter.com/feed", "lang": "en", "desc": "产品经理与增长" },
-        { "title": "Andrew Chen", "url": "https://andrewchen.substack.com/feed", "lang": "en", "desc": "a16z 合伙人谈增长与网络效应" },
-        { "title": "Platformer", "url": "https://www.platformer.news/rss/", "lang": "en", "desc": "Casey Newton 的科技平台报道" },
-        { "title": "Bits about Money", "url": "https://www.bitsaboutmoney.com/archive/rss/", "lang": "en", "desc": "patio11 谈金融基础设施" },
-        { "title": "Derek Sivers", "url": "https://sive.rs/en.atom", "lang": "en", "desc": "极简的人生与创业思考" },
-        { "title": "Farnam Street", "url": "https://fs.blog/feed/", "lang": "en", "desc": "思维模型与决策" },
-        { "title": "Wait But Why", "url": "https://waitbutwhy.com/feed", "lang": "en", "desc": "Tim Urban 的超长篇深度文章" },
-        { "title": "Marginal Revolution", "url": "https://marginalrevolution.com/feed", "lang": "en", "desc": "经济学家 Tyler Cowen 的日更" },
-        { "title": "Astral Codex Ten", "url": "https://www.astralcodexten.com/feed", "lang": "en", "desc": "Scott Alexander 的理性主义长文" },
-        { "title": "Paul Krugman", "url": "https://paulkrugman.substack.com/feed", "lang": "en", "desc": "诺奖经济学家的时评" },
-        { "title": "Kottke", "url": "https://feeds.kottke.org/main", "lang": "en", "desc": "互联网最老牌的链接博客之一" },
-        { "title": "The Marginalian", "url": "https://www.themarginalian.org/feed/", "lang": "en", "desc": "Maria Popova 的人文阅读随笔" }
+        {
+          "title": "The Batch",
+          "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_the_batch.xml",
+          "lang": "en",
+          "desc": "吴恩达团队每周简报（社区镜像）"
+        },
+        {
+          "title": "Import AI",
+          "url": "https://importai.substack.com/feed",
+          "lang": "en",
+          "desc": "Jack Clark 的每周 AI 研究简报"
+        },
+        {
+          "title": "Latent Space",
+          "url": "https://www.latent.space/feed",
+          "lang": "en",
+          "desc": "swyx 的 AI 工程师通讯与访谈"
+        },
+        {
+          "title": "One Useful Thing",
+          "url": "https://www.oneusefulthing.org/feed",
+          "lang": "en",
+          "desc": "Ethan Mollick 谈 AI 与工作学习"
+        },
+        {
+          "title": "Exponential View",
+          "url": "https://www.exponentialview.co/feed",
+          "lang": "en",
+          "desc": "Azeem Azhar 谈技术与社会"
+        },
+        {
+          "title": "Don't Worry About the Vase",
+          "url": "https://thezvi.substack.com/feed",
+          "lang": "en",
+          "desc": "Zvi 的超长篇 AI 周评"
+        },
+        {
+          "title": "Dwarkesh Podcast",
+          "url": "https://www.dwarkesh.com/feed",
+          "lang": "en",
+          "desc": "与顶尖研究者的长访谈，附全文稿"
+        },
+        {
+          "title": "SemiAnalysis",
+          "url": "https://newsletter.semianalysis.com/feed",
+          "lang": "en",
+          "desc": "半导体与 AI 基础设施深度分析"
+        },
+        {
+          "title": "Gary Marcus",
+          "url": "https://garymarcus.substack.com/feed",
+          "lang": "en",
+          "desc": "深度学习批评者的反方视角"
+        },
+        {
+          "title": "Strange Loop Canon",
+          "url": "https://www.strangeloopcanon.com/feed",
+          "lang": "en",
+          "desc": "Rohit Krishnan 的 AI 与经济随笔"
+        },
+        {
+          "title": "Understanding AI",
+          "url": "https://www.understandingai.org/feed",
+          "lang": "en",
+          "desc": "Timothy B. Lee 把 AI 讲给普通人"
+        },
+        {
+          "title": "Hyperdimensional",
+          "url": "https://www.hyperdimensional.co/feed",
+          "lang": "en",
+          "desc": "Dean Ball 谈 AI 政策"
+        },
+        {
+          "title": "Turing Post",
+          "url": "https://rss.beehiiv.com/feeds/UJIoBuf5BX.xml",
+          "lang": "en",
+          "desc": "AI 历史、概念与周报"
+        },
+        {
+          "title": "Platformer",
+          "url": "https://www.platformer.news/rss/",
+          "lang": "en",
+          "desc": "Casey Newton 的平台与 AI 报道"
+        },
+        {
+          "title": "李继刚",
+          "url": "https://wechat2rss.bestblogs.dev/feed/9645a69180041ff935c458753174fa8bc2061295.xml",
+          "lang": "zh",
+          "desc": "提示词与 AI 思考",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "The Gradient",
+          "url": "https://thegradient.pub/rss/",
+          "lang": "en",
+          "desc": "AI 研究与社会影响长文"
+        },
+        {
+          "title": "宝玉的分享",
+          "url": "https://s.baoyu.io/feed.xml",
+          "lang": "zh",
+          "desc": "AI 前沿文章翻译与解读"
+        },
+        {
+          "title": "Founder Park",
+          "url": "https://wechat2rss.bestblogs.dev/feed/f940695505f2be1399d23cc98182297cadf6f90d.xml",
+          "lang": "zh",
+          "desc": "AI 创业与产品访谈",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "歸藏的AI工具箱",
+          "url": "https://wechat2rss.bestblogs.dev/feed/1c3e3571b1627d23ee9c64521a0b0a41d3fe2987.xml",
+          "lang": "zh",
+          "desc": "AI 工具与设计实践",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "海外独角兽",
+          "url": "https://wechat2rss.bestblogs.dev/feed/7200d3a5e976d231deb1e40ad33745c0e649b029.xml",
+          "lang": "zh",
+          "desc": "海外科技公司深度研究",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "赛博禅心",
+          "url": "https://wechat2rss.bestblogs.dev/feed/752c31ca0446b837339463fc5440539e20267d2f.xml",
+          "lang": "zh",
+          "desc": "AI 行业与产品观察",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "晚点AI",
+          "url": "https://wechat2rss.bestblogs.dev/feed/316def62ee3a6d499bf3981ffe22a09bf7256265.xml",
+          "lang": "zh",
+          "desc": "晚点的 AI 产业报道",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "AI Snake Oil",
+          "url": "https://www.aisnakeoil.com/feed",
+          "lang": "en",
+          "desc": "普林斯顿学者对 AI 炒作的冷静审视"
+        },
+        {
+          "title": "AIGC Weekly",
+          "url": "https://quaily.com/op7418/feed/atom",
+          "lang": "zh",
+          "desc": "歸藏的 AIGC 周刊"
+        },
+        {
+          "title": "数字生命卡兹克",
+          "url": "https://wechat2rss.bestblogs.dev/feed/ff621c3e98d6ae6fceb3397e57441ffc6ea3c17f.xml",
+          "lang": "zh",
+          "desc": "AI 产品深度体验",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "十字路口Crossing",
+          "url": "https://wechat2rss.bestblogs.dev/feed/20492a5f2d3637c178c01ab0bab7ed86a4a0995b.xml",
+          "lang": "zh",
+          "desc": "AI 创业者访谈",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "花叔",
+          "url": "https://wechat2rss.bestblogs.dev/feed/ed3e181242a4622709081439d802523ecf7b78f2.xml",
+          "lang": "zh",
+          "desc": "AI 编程与产品实践",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "Josherich的博客",
+          "url": "https://www.josherich.me/feed.xml",
+          "lang": "zh",
+          "desc": "超长篇的 AI 论文与书籍笔记"
+        },
+        {
+          "title": "Gradient Flow",
+          "url": "https://gradientflow.com/feed/",
+          "lang": "en",
+          "desc": "Ben Lorica 的数据与 AI 产业观察",
+          "tags": [
+            "guarded"
+          ]
+        }
       ]
     },
     {
       "id": "engineering",
-      "title": "工程与技术博客",
+      "title": "软件工程",
+      "desc": "工程师个人博客与少量团队博客",
       "feeds": [
-        { "title": "Cloudflare Blog", "url": "https://blog.cloudflare.com/rss/", "lang": "en", "desc": "网络与基础设施深度技术文" },
-        { "title": "Netflix Tech Blog", "url": "https://netflixtechblog.com/feed", "lang": "en", "desc": "Netflix 工程团队" },
-        { "title": "Stripe Blog", "url": "https://stripe.com/blog/feed.rss", "lang": "en", "desc": "Stripe 工程与产品" },
-        { "title": "GitHub Engineering", "url": "https://github.blog/engineering/feed/", "lang": "en", "desc": "GitHub 工程博客" },
-        { "title": "Meta Engineering", "url": "https://engineering.fb.com/feed/", "lang": "en", "desc": "Meta 工程博客" },
-        { "title": "Airbnb Engineering", "url": "https://medium.com/feed/airbnb-engineering", "lang": "en", "desc": "Airbnb 工程团队" },
-        { "title": "Spotify Engineering", "url": "https://engineering.atspotify.com/feed", "lang": "en", "desc": "Spotify 工程团队" },
-        { "title": "Dropbox Tech", "url": "https://dropbox.tech/feed", "lang": "en", "desc": "Dropbox 工程团队" },
-        { "title": "Slack Engineering", "url": "https://slack.engineering/feed/", "lang": "en", "desc": "Slack 工程团队" },
-        { "title": "Pinterest Engineering", "url": "https://medium.com/feed/pinterest-engineering", "lang": "en", "desc": "Pinterest 工程团队" },
-        { "title": "Shopify Engineering", "url": "https://shopify.engineering/blog.atom", "lang": "en", "desc": "Shopify 工程团队" },
-        { "title": "Discord Engineering", "url": "https://discord.com/blog/rss.xml", "lang": "en", "desc": "Discord 工程博客" },
-        { "title": "AWS News Blog", "url": "https://aws.amazon.com/blogs/aws/feed/", "lang": "en", "desc": "AWS 官方发布" },
-        { "title": "Vercel Blog", "url": "https://vercel.com/atom", "lang": "en", "desc": "Vercel 与 Next.js 动态，更新较多" },
-        { "title": "Supabase Blog", "url": "https://supabase.com/rss.xml", "lang": "en", "desc": "Supabase 博客，更新较多" },
-        { "title": "Tailscale Blog", "url": "https://tailscale.com/blog/index.xml", "lang": "en", "desc": "网络与安全工程" },
-        { "title": "Fly.io Blog", "url": "https://fly.io/blog/feed.xml", "lang": "en", "desc": "基础设施工程，文风独特" },
-        { "title": "PlanetScale Blog", "url": "https://planetscale.com/blog/rss.xml", "lang": "en", "desc": "数据库工程" },
-        { "title": "Cursor Blog", "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_cursor.xml", "lang": "en", "desc": "Cursor 博客，社区维护镜像" },
-        { "title": "Ollama Blog", "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_ollama.xml", "lang": "en", "desc": "Ollama 博客，社区维护镜像" },
-        { "title": "Mozilla Hacks", "url": "https://hacks.mozilla.org/feed/", "lang": "en", "desc": "Web 平台与浏览器技术" },
-        { "title": "Rust Blog", "url": "https://blog.rust-lang.org/feed.xml", "lang": "en", "desc": "Rust 官方博客" },
-        { "title": "Go Blog", "url": "https://go.dev/blog/feed.atom", "lang": "en", "desc": "Go 官方博客" },
-        { "title": "Krebs on Security", "url": "https://krebsonsecurity.com/feed/", "lang": "en", "desc": "安全调查记者 Brian Krebs" },
-        { "title": "Troy Hunt", "url": "https://www.troyhunt.com/rss/", "lang": "en", "desc": "Have I Been Pwned 创始人" }
+        {
+          "title": "Julia Evans",
+          "url": "https://jvns.ca/atom.xml",
+          "lang": "en",
+          "desc": "把底层技术讲清楚"
+        },
+        {
+          "title": "The Pragmatic Engineer",
+          "url": "https://newsletter.pragmaticengineer.com/feed",
+          "lang": "en",
+          "desc": "Gergely Orosz 谈工程文化"
+        },
+        {
+          "title": "ByteByteGo",
+          "url": "https://blog.bytebytego.com/feed",
+          "lang": "en",
+          "desc": "系统设计图解"
+        },
+        {
+          "title": "Will Larson · Irrational Exuberance",
+          "url": "https://lethain.com/feeds/",
+          "lang": "en",
+          "desc": "工程管理与技术战略"
+        },
+        {
+          "title": "Dan Luu",
+          "url": "https://danluu.com/atom.xml",
+          "lang": "en",
+          "desc": "硬核工程与行业观察"
+        },
+        {
+          "title": "Charity Majors",
+          "url": "https://charity.wtf/feed/",
+          "lang": "en",
+          "desc": "可观测性与工程领导力"
+        },
+        {
+          "title": "Mitchell Hashimoto",
+          "url": "https://mitchellh.com/feed.xml",
+          "lang": "en",
+          "desc": "HashiCorp 创始人的工程笔记"
+        },
+        {
+          "title": "matklad",
+          "url": "https://matklad.github.io/feed.xml",
+          "lang": "en",
+          "desc": "rust-analyzer 作者的工程随笔"
+        },
+        {
+          "title": "Armin Ronacher",
+          "url": "https://lucumr.pocoo.org/feed.atom",
+          "lang": "en",
+          "desc": "Flask 作者谈软件与 AI 编程"
+        },
+        {
+          "title": "Brendan Gregg",
+          "url": "https://www.brendangregg.com/blog/rss.xml",
+          "lang": "en",
+          "desc": "系统性能分析大师"
+        },
+        {
+          "title": "Kent Beck · Tidy First",
+          "url": "https://tidyfirst.substack.com/feed",
+          "lang": "en",
+          "desc": "极限编程之父谈软件设计"
+        },
+        {
+          "title": "Hillel Wayne",
+          "url": "https://www.hillelwayne.com/index.xml",
+          "lang": "en",
+          "desc": "形式化方法与软件史"
+        },
+        {
+          "title": "Ken Shirriff",
+          "url": "https://www.righto.com/feeds/posts/default",
+          "lang": "en",
+          "desc": "芯片与老计算机逆向"
+        },
+        {
+          "title": "Martin Fowler",
+          "url": "https://martinfowler.com/feed.atom",
+          "lang": "en",
+          "desc": "软件架构与重构"
+        },
+        {
+          "title": "Sam Who",
+          "url": "https://samwho.dev/rss.xml",
+          "lang": "en",
+          "desc": "交互式图解计算机原理"
+        },
+        {
+          "title": "Bartosz Ciechanowski",
+          "url": "https://ciechanow.ski/atom.xml",
+          "lang": "en",
+          "desc": "交互式科普，篇篇精品"
+        },
+        {
+          "title": "fasterthanlime",
+          "url": "https://fasterthanli.me/index.xml",
+          "lang": "en",
+          "desc": "超长篇的系统编程探索"
+        },
+        {
+          "title": "Addy Osmani",
+          "url": "https://addyosmani.com/rss.xml",
+          "lang": "en",
+          "desc": "Web 性能与 AI 辅助开发"
+        },
+        {
+          "title": "Aphyr · Jepsen",
+          "url": "https://aphyr.com/posts.atom",
+          "lang": "en",
+          "desc": "分布式数据库一致性测试"
+        },
+        {
+          "title": "Daniel Lemire",
+          "url": "https://lemire.me/blog/feed/",
+          "lang": "en",
+          "desc": "性能优化与算法"
+        },
+        {
+          "title": "Overreacted",
+          "url": "https://overreacted.io/rss.xml",
+          "lang": "en",
+          "desc": "Dan Abramov 谈 React 与编程"
+        },
+        {
+          "title": "Josh Comeau",
+          "url": "https://www.joshwcomeau.com/rss.xml",
+          "lang": "en",
+          "desc": "交互式前端教程"
+        },
+        {
+          "title": "Eli Bendersky",
+          "url": "https://eli.thegreenplace.net/feeds/all.atom.xml",
+          "lang": "en",
+          "desc": "编译器与系统编程"
+        },
+        {
+          "title": "Jake Archibald",
+          "url": "https://jakearchibald.com/posts.rss",
+          "lang": "en",
+          "desc": "Web 平台深度解析"
+        },
+        {
+          "title": "Murat Demirbas",
+          "url": "https://muratbuffalo.blogspot.com/feeds/posts/default",
+          "lang": "en",
+          "desc": "分布式系统论文精读"
+        },
+        {
+          "title": "Cloudflare Blog",
+          "url": "https://blog.cloudflare.com/rss/",
+          "lang": "en",
+          "desc": "网络与基础设施深度技术文"
+        },
+        {
+          "title": "Ink & Switch",
+          "url": "https://www.inkandswitch.com/index.xml",
+          "lang": "en",
+          "desc": "本地优先与工具研究实验室"
+        },
+        {
+          "title": "GitHub Engineering",
+          "url": "https://github.blog/engineering/feed/",
+          "lang": "en",
+          "desc": "GitHub 工程博客"
+        },
+        {
+          "title": "Jane Street Tech Blog",
+          "url": "https://blog.janestreet.com/feed.xml",
+          "lang": "en",
+          "desc": "函数式编程与交易系统"
+        },
+        {
+          "title": "Russ Cox",
+          "url": "https://research.swtch.com/feed.atom",
+          "lang": "en",
+          "desc": "Go 负责人的经典技术长文"
+        },
+        {
+          "title": "Thorsten Ball · Register Spill",
+          "url": "https://registerspill.thorstenball.com/feed",
+          "lang": "en",
+          "desc": "编程、AI 与职业思考"
+        },
+        {
+          "title": "Marc Brooker",
+          "url": "https://brooker.co.za/blog/rss.xml",
+          "lang": "en",
+          "desc": "AWS 工程师谈分布式系统"
+        },
+        {
+          "title": "Phil Eaton",
+          "url": "https://notes.eatonphil.com/rss.xml",
+          "lang": "en",
+          "desc": "数据库与编译器"
+        },
+        {
+          "title": "Krebs on Security",
+          "url": "https://krebsonsecurity.com/feed/",
+          "lang": "en",
+          "desc": "安全调查记者 Brian Krebs"
+        },
+        {
+          "title": "卡瓦邦噶！",
+          "url": "https://www.kawabangga.com/feed",
+          "lang": "zh",
+          "desc": "网络与运维工程"
+        },
+        {
+          "title": "鸟窝",
+          "url": "https://colobu.com/atom.xml",
+          "lang": "zh",
+          "desc": "Go 语言与分布式"
+        },
+        {
+          "title": "戴铭的博客",
+          "url": "https://ming1016.github.io/atom.xml",
+          "lang": "zh",
+          "desc": "iOS 与 Swift"
+        },
+        {
+          "title": "张鑫旭",
+          "url": "https://www.zhangxinxu.com/wordpress/feed/",
+          "lang": "zh",
+          "desc": "前端与 CSS"
+        },
+        {
+          "title": "Frost's Blog",
+          "url": "https://frostming.com/feed.xml",
+          "lang": "zh",
+          "desc": "Python 开源作者随笔"
+        },
+        {
+          "title": "云风的 BLOG",
+          "url": "https://blog.codingnow.com/atom.xml",
+          "lang": "zh",
+          "desc": "游戏引擎与系统编程"
+        },
+        {
+          "title": "字节跳动技术团队",
+          "url": "https://wechat2rss.bestblogs.dev/feed/d3a9e4d6f125cc98d1691dbc30cd97fec7ae2d03.xml",
+          "lang": "zh",
+          "desc": "字节工程实践",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "思特沃克洞见",
+          "url": "https://wechat2rss.bestblogs.dev/feed/6c6865b59e528f6f86d80b9a2071052416ef561f.xml",
+          "lang": "zh",
+          "desc": "Thoughtworks 中国技术洞见",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "HelloGitHub",
+          "url": "https://hellogithub.com/rss",
+          "lang": "zh",
+          "desc": "有趣开源项目月刊"
+        },
+        {
+          "title": "美团技术团队",
+          "url": "https://tech.meituan.com/feed/",
+          "lang": "zh",
+          "desc": "国内一线工程实践"
+        },
+        {
+          "title": "Tony Bai",
+          "url": "https://tonybai.com/index.xml",
+          "lang": "zh",
+          "desc": "Go 语言布道者的技术长文"
+        },
+        {
+          "title": "Python 工匠",
+          "url": "https://www.piglei.com/feeds/latest/",
+          "lang": "zh",
+          "desc": "piglei 的 Python 工程实践"
+        },
+        {
+          "title": "OneV's Den",
+          "url": "https://onevcat.com/feed.xml",
+          "lang": "zh",
+          "desc": "喵神 onevcat 的 Swift 与开发"
+        },
+        {
+          "title": "肘子的 Swift 记事本",
+          "url": "https://fatbobman.com/zh/rss.xml",
+          "lang": "zh",
+          "desc": "SwiftUI 与 Core Data 深度教程"
+        },
+        {
+          "title": "Android Performance",
+          "url": "https://www.androidperformance.com/atom.xml",
+          "lang": "zh",
+          "desc": "Android 性能优化系统讲解"
+        },
+        {
+          "title": "Schneier on Security",
+          "url": "https://www.schneier.com/feed/atom/",
+          "lang": "en",
+          "desc": "安全学者 Bruce Schneier",
+          "tags": [
+            "guarded"
+          ]
+        },
+        {
+          "title": "Rachel by the Bay",
+          "url": "https://rachelbythebay.com/w/atom.xml",
+          "lang": "en",
+          "desc": "运维老兵的事故复盘",
+          "tags": [
+            "unverified"
+          ]
+        },
+        {
+          "title": "Lobsters",
+          "url": "https://lobste.rs/rss",
+          "lang": "en",
+          "desc": "高质量技术社区链接",
+          "tags": [
+            "unverified"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "science",
+      "title": "科学与数学",
+      "desc": "基础科学、数学与进步研究",
+      "feeds": [
+        {
+          "title": "Math ∩ Programming",
+          "url": "https://www.jeremykun.com/index.xml",
+          "lang": "en",
+          "desc": "把数学讲给程序员"
+        },
+        {
+          "title": "Our World in Data",
+          "url": "https://ourworldindata.org/atom.xml",
+          "lang": "en",
+          "desc": "用数据理解世界的大问题"
+        },
+        {
+          "title": "Nautilus",
+          "url": "https://nautil.us/feed/",
+          "lang": "en",
+          "desc": "科学与人文交叉的长文"
+        },
+        {
+          "title": "Nature News",
+          "url": "https://www.nature.com/nature.rss",
+          "lang": "en",
+          "desc": "《自然》期刊"
+        },
+        {
+          "title": "Quanta Magazine",
+          "url": "https://api.quantamagazine.org/feed/",
+          "lang": "en",
+          "desc": "数学与基础科学的深度报道"
+        },
+        {
+          "title": "Carbon Brief",
+          "url": "https://www.carbonbrief.org/feed",
+          "lang": "en",
+          "desc": "气候科学与政策"
+        },
+        {
+          "title": "Experimental History",
+          "url": "https://www.experimental-history.com/feed",
+          "lang": "en",
+          "desc": "Adam Mastroianni 谈科学与心理"
+        },
+        {
+          "title": "Knowable Magazine",
+          "url": "https://knowablemagazine.org/rss",
+          "lang": "en",
+          "desc": "学术综述背后的科学故事"
+        },
+        {
+          "title": "Data Colada",
+          "url": "https://datacolada.org/feed",
+          "lang": "en",
+          "desc": "心理学研究方法与学术打假"
+        },
+        {
+          "title": "Construction Physics",
+          "url": "https://www.construction-physics.com/feed",
+          "lang": "en",
+          "desc": "建造、能源与工业的物理约束"
+        },
+        {
+          "title": "FlowingData",
+          "url": "https://flowingdata.com/feed",
+          "lang": "en",
+          "desc": "数据可视化"
+        },
+        {
+          "title": "Not Even Wrong",
+          "url": "https://www.math.columbia.edu/~woit/wordpress/?feed=rss2",
+          "lang": "en",
+          "desc": "数学物理与弦论批评"
+        },
+        {
+          "title": "Backreaction",
+          "url": "https://backreaction.blogspot.com/feeds/posts/default",
+          "lang": "en",
+          "desc": "物理学家 Sabine Hossenfelder"
+        },
+        {
+          "title": "Works in Progress",
+          "url": "https://www.worksinprogress.news/feed",
+          "lang": "en",
+          "desc": "关于进步的思想杂志"
+        },
+        {
+          "title": "Asterisk",
+          "url": "https://asteriskmag.com/feed",
+          "lang": "en",
+          "desc": "科学、进步与政策的季刊"
+        },
+        {
+          "title": "Eric Topol · Ground Truths",
+          "url": "https://erictopol.substack.com/feed",
+          "lang": "en",
+          "desc": "医学前沿解读"
+        },
+        {
+          "title": "原理",
+          "url": "https://wechat2rss.bestblogs.dev/feed/6277fa743e14d652186218225a5cff02d437d76e.xml",
+          "lang": "zh",
+          "desc": "科学史与科学思想",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "DeepTech深科技",
+          "url": "https://wechat2rss.bestblogs.dev/feed/7229d3e3e0c59e13fb0b8b3626881488bab76156.xml",
+          "lang": "zh",
+          "desc": "MIT 科技评论中国",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "中科院物理所",
+          "url": "https://wechat2rss.bestblogs.dev/feed/ac81c77745a3add18aaaae0bc5832b2f3fb81ccc.xml",
+          "lang": "zh",
+          "desc": "物理科普",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "Statistical Modeling",
+          "url": "https://statmodeling.stat.columbia.edu/feed/",
+          "lang": "en",
+          "desc": "Andrew Gelman 的统计学博客"
+        },
+        {
+          "title": "返朴",
+          "url": "https://wechat2rss.bestblogs.dev/feed/950508da45d4ca1be856422f6fcc6c9822ea0439.xml",
+          "lang": "zh",
+          "desc": "科学家主导的科普平台",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "神经现实",
+          "url": "https://wechat2rss.bestblogs.dev/feed/66c8815235aa2853fb61e2f08d5bd930b4156cef.xml",
+          "lang": "zh",
+          "desc": "脑科学与心智科学",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "星球研究所",
+          "url": "https://wechat2rss.bestblogs.dev/feed/1626938486da8a55e24292d98188a33aa4a6050b.xml",
+          "lang": "zh",
+          "desc": "地理与自然",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "知识分子",
+          "url": "https://wechat2rss.bestblogs.dev/feed/e32f65752d69e5ddab37891db2849a93bde4447b.xml",
+          "lang": "zh",
+          "desc": "科学、人文、思想",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "果壳",
+          "url": "https://wechat2rss.bestblogs.dev/feed/f6110e1e1dd6986dacc3aa77cc3ea15dbe00ebdc.xml",
+          "lang": "zh",
+          "desc": "泛科学科普",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "地球知识局",
+          "url": "https://wechat2rss.bestblogs.dev/feed/c8500fccbf17324e8e865ef13e1fe972c946ee7c.xml",
+          "lang": "zh",
+          "desc": "地缘与地理科普",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "环球科学",
+          "url": "https://wechat2rss.bestblogs.dev/feed/8cbe556234151dbfd436797112383282f3fd3b1c.xml",
+          "lang": "zh",
+          "desc": "《科学美国人》中文版",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "In the Pipeline",
+          "url": "https://www.science.org/blogs/pipeline/feed",
+          "lang": "en",
+          "desc": "Derek Lowe 谈药物研发"
+        },
+        {
+          "title": "卢昌海的个人主页",
+          "url": "https://www.changhai.org/feed.xml",
+          "lang": "zh",
+          "desc": "科普作家卢昌海的物理与科学史"
+        },
+        {
+          "title": "Measure Zero",
+          "url": "https://shiina18.github.io/atom.xml",
+          "lang": "zh",
+          "desc": "机器学习与数学的长篇笔记"
+        },
+        {
+          "title": "Desvl's blog",
+          "url": "https://desvl.xyz/atom.xml",
+          "lang": "zh",
+          "desc": "代数与几何的数学笔记"
+        },
+        {
+          "title": "Terence Tao",
+          "url": "https://terrytao.wordpress.com/feed/",
+          "lang": "en",
+          "desc": "菲尔兹奖得主陶哲轩的数学博客",
+          "tags": [
+            "guarded"
+          ]
+        },
+        {
+          "title": "Shtetl-Optimized",
+          "url": "https://scottaaronson.blog/?feed=rss2",
+          "lang": "en",
+          "desc": "Scott Aaronson 谈量子计算与复杂性",
+          "tags": [
+            "guarded"
+          ]
+        },
+        {
+          "title": "Azimuth",
+          "url": "https://johncarlosbaez.wordpress.com/feed/",
+          "lang": "en",
+          "desc": "数学物理学家 John Baez",
+          "tags": [
+            "guarded"
+          ]
+        },
+        {
+          "title": "Gödel's Lost Letter",
+          "url": "https://rjlipton.com/feed/",
+          "lang": "en",
+          "desc": "理论计算机科学",
+          "tags": [
+            "guarded"
+          ]
+        },
+        {
+          "title": "Slime Mold Time Mold",
+          "url": "https://slimemoldtimemold.com/feed/",
+          "lang": "en",
+          "desc": "非主流科学研究",
+          "tags": [
+            "guarded"
+          ]
+        },
+        {
+          "title": "Ethan Siegel · Starts With a Bang",
+          "url": "https://startswithabang.substack.com/feed",
+          "lang": "en",
+          "desc": "天体物理科普"
+        },
+        {
+          "title": "Roots of Progress",
+          "url": "https://rootsofprogress.org/feed.xml",
+          "lang": "en",
+          "desc": "技术与工业进步史",
+          "tags": [
+            "guarded"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "economics",
+      "title": "经济与投资",
+      "desc": "宏观、金融与投资常识",
+      "feeds": [
+        {
+          "title": "Chartbook",
+          "url": "https://adamtooze.substack.com/feed",
+          "lang": "en",
+          "desc": "Adam Tooze 的全球经济史视角"
+        },
+        {
+          "title": "Paul Krugman",
+          "url": "https://paulkrugman.substack.com/feed",
+          "lang": "en",
+          "desc": "诺奖经济学家的时评"
+        },
+        {
+          "title": "Noahpinion",
+          "url": "https://www.noahpinion.blog/feed",
+          "lang": "en",
+          "desc": "Noah Smith 谈经济与科技"
+        },
+        {
+          "title": "Apricitas Economics",
+          "url": "https://www.apricitas.io/feed",
+          "lang": "en",
+          "desc": "数据驱动的宏观经济分析"
+        },
+        {
+          "title": "Slow Boring",
+          "url": "https://www.slowboring.com/feed",
+          "lang": "en",
+          "desc": "Matt Yglesias 的政策分析"
+        },
+        {
+          "title": "Marginal Revolution",
+          "url": "https://marginalrevolution.com/feed",
+          "lang": "en",
+          "desc": "Tyler Cowen 的经济学日更"
+        },
+        {
+          "title": "Net Interest",
+          "url": "https://www.netinterest.co/feed",
+          "lang": "en",
+          "desc": "Marc Rubinstein 谈金融业"
+        },
+        {
+          "title": "Bits about Money",
+          "url": "https://www.bitsaboutmoney.com/archive/rss/",
+          "lang": "en",
+          "desc": "patio11 谈金融基础设施"
+        },
+        {
+          "title": "Liberty Street Economics",
+          "url": "https://libertystreeteconomics.newyorkfed.org/feed/",
+          "lang": "en",
+          "desc": "纽约联储研究员博客"
+        },
+        {
+          "title": "A Wealth of Common Sense",
+          "url": "https://awealthofcommonsense.com/feed/",
+          "lang": "en",
+          "desc": "Ben Carlson 谈投资常识"
+        },
+        {
+          "title": "Kyla Scanlon",
+          "url": "https://kyla.substack.com/feed",
+          "lang": "en",
+          "desc": "年轻一代的经济学解读"
+        },
+        {
+          "title": "Aswath Damodaran",
+          "url": "https://aswathdamodaran.blogspot.com/feeds/posts/default",
+          "lang": "en",
+          "desc": "估值之父的公司估值"
+        },
+        {
+          "title": "中国金融四十人论坛",
+          "url": "https://wechat2rss.bestblogs.dev/feed/effdfffc5993e7260f3766aaafafc5536b685a54.xml",
+          "lang": "zh",
+          "desc": "中国经济学界主流观点",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "香帅的金融江湖",
+          "url": "https://wechat2rss.bestblogs.dev/feed/14cb1167539ceb3e3b235e1fb01e478056244e23.xml",
+          "lang": "zh",
+          "desc": "金融学者香帅",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "远川研究所",
+          "url": "https://wechat2rss.bestblogs.dev/feed/fae262a71b2c0f867011d3c40e02bff3272d90df.xml",
+          "lang": "zh",
+          "desc": "产业与公司深度研究",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "小Lin说的公众号",
+          "url": "https://wechat2rss.bestblogs.dev/feed/57bdb3ca8c26dd738f78e44985b1030c4d38ddbf.xml",
+          "lang": "zh",
+          "desc": "经济金融通俗讲解",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "也谈钱",
+          "url": "https://wechat2rss.bestblogs.dev/feed/c89b83a7d10ad638414aed3a3524e2a32566a8fa.xml",
+          "lang": "zh",
+          "desc": "个人理财与提前退休",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "一天一篇经济学人",
+          "url": "https://wechat2rss.bestblogs.dev/feed/fc75f34053a2d04d099e2e797b88df189f0cd76a.xml",
+          "lang": "zh",
+          "desc": "《经济学人》精读",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "聪明投资者",
+          "url": "https://wechat2rss.bestblogs.dev/feed/d141c2a7c08d56f573b32c7e2f09b6ee779dc51d.xml",
+          "lang": "zh",
+          "desc": "价值投资访谈",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "孟岩",
+          "url": "https://wechat2rss.bestblogs.dev/feed/625e18375243cf380f7f1bcec4b0b3d79e5a3dea.xml",
+          "lang": "zh",
+          "desc": "有知有行创始人谈投资",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "Collab Fund · Morgan Housel",
+          "url": "http://feeds.feedburner.com/collabfund",
+          "lang": "en",
+          "desc": "《金钱心理学》作者的随笔"
+        },
+        {
+          "title": "半导体行业观察",
+          "url": "https://wechat2rss.bestblogs.dev/feed/39f625822b35f7573a7e70d3b27a735a3c0d24a4.xml",
+          "lang": "zh",
+          "desc": "半导体产业",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "饭统戴老板",
+          "url": "https://wechat2rss.bestblogs.dev/feed/5f4c620560bd63023df9fb7d330aeee524e41676.xml",
+          "lang": "zh",
+          "desc": "商业史与产业故事",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "Conversable Economist",
+          "url": "https://conversableeconomist.com/feed/",
+          "lang": "en",
+          "desc": "Timothy Taylor 的经济学通俗解读",
+          "tags": [
+            "guarded"
+          ]
+        },
+        {
+          "title": "Tim Harford",
+          "url": "https://timharford.com/feed/",
+          "lang": "en",
+          "desc": "卧底经济学家"
+        }
       ]
     },
     {
       "id": "business",
-      "title": "商业、产品与深度阅读",
+      "title": "科技商业与创业",
+      "desc": "创投、公司研究与产业深度",
       "feeds": [
-        { "title": "Y Combinator Blog", "url": "https://www.ycombinator.com/blog/rss", "lang": "en", "desc": "YC 官方博客" },
-        { "title": "Sequoia Capital", "url": "https://www.sequoiacap.com/feed/", "lang": "en", "desc": "红杉资本观点" },
-        { "title": "Nielsen Norman Group", "url": "https://www.nngroup.com/feed/rss/", "lang": "en", "desc": "用户体验研究" },
-        { "title": "Smashing Magazine", "url": "https://www.smashingmagazine.com/feed/", "lang": "en", "desc": "前端与设计" },
-        { "title": "Quanta Magazine", "url": "https://api.quantamagazine.org/feed/", "lang": "en", "desc": "数学与科学的深度报道" },
-        { "title": "Aeon", "url": "https://aeon.co/feed.rss", "lang": "en", "desc": "哲学与思想长文" },
-        { "title": "MIT Technology Review", "url": "https://www.technologyreview.com/feed/", "lang": "en", "desc": "麻省理工科技评论" }
+        {
+          "title": "Paul Graham",
+          "url": "https://raw.githubusercontent.com/Olshansk/pgessays-rss/main/feed.xml",
+          "lang": "en",
+          "desc": "YC 创始人的随笔"
+        },
+        {
+          "title": "Not Boring",
+          "url": "https://www.notboring.co/feed",
+          "lang": "en",
+          "desc": "Packy McCormick 的商业长文"
+        },
+        {
+          "title": "Tomasz Tunguz",
+          "url": "https://tomtunguz.com/index.xml",
+          "lang": "en",
+          "desc": "数据视角的风险投资"
+        },
+        {
+          "title": "Elad Gil",
+          "url": "https://blog.eladgil.com/feed",
+          "lang": "en",
+          "desc": "高增长公司打法"
+        },
+        {
+          "title": "Commoncog",
+          "url": "https://commoncog.com/rss/",
+          "lang": "en",
+          "desc": "商业专长与决策"
+        },
+        {
+          "title": "Sam Altman",
+          "url": "https://blog.samaltman.com/posts.atom",
+          "lang": "en",
+          "desc": "OpenAI CEO 的博客"
+        },
+        {
+          "title": "Andrew Chen",
+          "url": "https://andrewchen.substack.com/feed",
+          "lang": "en",
+          "desc": "增长与网络效应"
+        },
+        {
+          "title": "a16z",
+          "url": "https://a16z.substack.com/feed",
+          "lang": "en",
+          "desc": "a16z 观点"
+        },
+        {
+          "title": "Y Combinator Blog",
+          "url": "https://www.ycombinator.com/blog/rss",
+          "lang": "en",
+          "desc": "YC 官方博客"
+        },
+        {
+          "title": "MIT Technology Review",
+          "url": "https://www.technologyreview.com/feed/",
+          "lang": "en",
+          "desc": "麻省理工科技评论"
+        },
+        {
+          "title": "Benedict Evans",
+          "url": "https://www.ben-evans.com/benedictevans?format=rss",
+          "lang": "en",
+          "desc": "科技行业分析师"
+        },
+        {
+          "title": "Daring Fireball",
+          "url": "https://daringfireball.net/feeds/main",
+          "lang": "en",
+          "desc": "John Gruber 的 Apple 生态评论"
+        },
+        {
+          "title": "Kevin Kelly · The Technium",
+          "url": "https://kk.org/thetechnium/feed/",
+          "lang": "en",
+          "desc": "《失控》作者的技术哲学"
+        },
+        {
+          "title": "First Round Review",
+          "url": "https://review.firstround.com/glossary/rss/",
+          "lang": "en",
+          "desc": "创业公司实操手册"
+        },
+        {
+          "title": "ChinaTalk",
+          "url": "https://www.chinatalk.media/feed",
+          "lang": "en",
+          "desc": "中美科技与政策"
+        },
+        {
+          "title": "42章经",
+          "url": "https://wechat2rss.bestblogs.dev/feed/f6694726ced4ba3d7c7cd65c6edf2160c5978387.xml",
+          "lang": "zh",
+          "desc": "创投认知与访谈",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "暗涌Waves",
+          "url": "https://wechat2rss.bestblogs.dev/feed/bd586c1499b56aaec02dfefa87126232d234b010.xml",
+          "lang": "zh",
+          "desc": "36氪旗下创投深度",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "晚点LatePost",
+          "url": "https://wechat2rss.bestblogs.dev/feed/c442206ec9957f3c52f2f40300ca532079538b31.xml",
+          "lang": "zh",
+          "desc": "中文科技商业深度报道标杆",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "少数派",
+          "url": "https://sspai.com/feed",
+          "lang": "zh",
+          "desc": "效率工具与数字生活"
+        },
+        {
+          "title": "极客公园",
+          "url": "https://wechat2rss.bestblogs.dev/feed/11ea7163fbea99e2ab9fa2812ac3d179574886cc.xml",
+          "lang": "zh",
+          "desc": "科技创新与产品",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "互联网怪盗团",
+          "url": "https://wechat2rss.bestblogs.dev/feed/59d988bead1c70401df2a3a11544e2c5d4df6dc3.xml",
+          "lang": "zh",
+          "desc": "裴培的互联网与游戏产业分析",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "刘润",
+          "url": "https://wechat2rss.bestblogs.dev/feed/c1354f67c314d25d6e236a58724043bdc46d6079.xml",
+          "lang": "zh",
+          "desc": "商业咨询顾问的商业洞察",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "caoz的梦呓",
+          "url": "https://wechat2rss.bestblogs.dev/feed/8e2047ef236238b91abf91562b79ef4a1e7ba39d.xml",
+          "lang": "zh",
+          "desc": "老站长 caoz 的互联网随笔",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "哈佛商业评论",
+          "url": "https://wechat2rss.bestblogs.dev/feed/205f074dd6b962e0f4de876e9ebfe70a33bd8f66.xml",
+          "lang": "zh",
+          "desc": "HBR 中文版",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "硅谷101",
+          "url": "https://wechat2rss.bestblogs.dev/feed/8f8fe34034f6123b168ed7847c51d50ff47cd7ee.xml",
+          "lang": "zh",
+          "desc": "硅谷科技与商业",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "乱翻书",
+          "url": "https://wechat2rss.bestblogs.dev/feed/43e3aa5cabe4ae49ec50410ecefc859d4501aedf.xml",
+          "lang": "zh",
+          "desc": "潘乱的互联网观察",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "阑夕",
+          "url": "https://wechat2rss.bestblogs.dev/feed/fe0fc82458663820d6e91f6331dea05f3db223d4.xml",
+          "lang": "zh",
+          "desc": "科技互联网评论",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "Dan Wang",
+          "url": "https://danwang.co/feed/",
+          "lang": "en",
+          "desc": "中美科技与制造业观察"
+        },
+        {
+          "title": "Stratechery",
+          "url": "https://stratechery.com/feed/",
+          "lang": "en",
+          "desc": "Ben Thompson 的科技商业分析",
+          "tags": [
+            "guarded"
+          ]
+        },
+        {
+          "title": "Steve Blank",
+          "url": "https://steveblank.com/feed/",
+          "lang": "en",
+          "desc": "精益创业之父",
+          "tags": [
+            "guarded"
+          ]
+        },
+        {
+          "title": "Rest of World",
+          "url": "https://restofworld.org/feed/latest",
+          "lang": "en",
+          "desc": "非西方世界的科技报道",
+          "tags": [
+            "guarded"
+          ]
+        }
       ]
     },
     {
-      "id": "zh",
-      "title": "中文博客与技术团队",
+      "id": "product-design",
+      "title": "产品、设计与创作",
+      "desc": "产品方法、体验设计与创作者",
       "feeds": [
-        { "title": "阮一峰的网络日志", "url": "https://www.ruanyifeng.com/blog/atom.xml", "lang": "zh", "desc": "科技爱好者周刊，每周五更新" },
-        { "title": "宝玉的分享", "url": "https://s.baoyu.io/feed.xml", "lang": "zh", "desc": "AI 前沿文章翻译与解读" },
-        { "title": "少数派", "url": "https://sspai.com/feed", "lang": "zh", "desc": "效率工具与数字生活" },
-        { "title": "云风的 BLOG", "url": "https://blog.codingnow.com/atom.xml", "lang": "zh", "desc": "游戏引擎与系统编程" },
-        { "title": "科学空间", "url": "https://kexue.fm/feed", "lang": "zh", "desc": "苏剑林的机器学习与数学推导" },
-        { "title": "美团技术团队", "url": "https://tech.meituan.com/feed/", "lang": "zh", "desc": "国内一线工程实践" },
-        { "title": "唐巧的博客", "url": "https://blog.devtang.com/atom.xml", "lang": "zh", "desc": "创业与产品思考" },
-        { "title": "卡瓦邦噶！", "url": "https://www.kawabangga.com/feed", "lang": "zh", "desc": "网络与运维工程" },
-        { "title": "张鑫旭", "url": "https://www.zhangxinxu.com/wordpress/feed/", "lang": "zh", "desc": "前端与 CSS" },
-        { "title": "鸟窝", "url": "https://colobu.com/atom.xml", "lang": "zh", "desc": "Go 语言与分布式" },
-        { "title": "潮流周刊", "url": "https://weekly.tw93.fun/rss.xml", "lang": "zh", "desc": "tw93 的每周记录" },
-        { "title": "Randy Lu", "url": "https://lutaonan.com/rss.xml", "lang": "zh", "desc": "独立开发者随笔" },
-        { "title": "土木坛子", "url": "https://tumutanzi.com/feed", "lang": "zh", "desc": "老牌独立博客" },
-        { "title": "程序员的喵", "url": "https://catcoding.me/atom.xml", "lang": "zh", "desc": "程序员生活随笔" },
-        { "title": "Innei", "url": "https://innei.in/feed", "lang": "zh", "desc": "前端独立开发者" },
-        { "title": "Frost's Blog", "url": "https://frostming.com/feed.xml", "lang": "zh", "desc": "PDM 作者的 Python 随笔" },
-        { "title": "MacTalk", "url": "https://macshuo.com/?feed=rss2", "lang": "zh", "desc": "池建强的随笔" },
-        { "title": "DIYgod", "url": "https://diygod.cc/feed", "lang": "zh", "desc": "RSSHub 作者" },
-        { "title": "戴铭的博客", "url": "https://ming1016.github.io/atom.xml", "lang": "zh", "desc": "iOS 与 Swift" }
+        {
+          "title": "Lenny's Newsletter",
+          "url": "https://www.lennysnewsletter.com/feed",
+          "lang": "en",
+          "desc": "产品经理与增长圣经"
+        },
+        {
+          "title": "Smashing Magazine",
+          "url": "https://www.smashingmagazine.com/feed/",
+          "lang": "en",
+          "desc": "前端与设计"
+        },
+        {
+          "title": "John Cutler",
+          "url": "https://cutlefish.substack.com/feed",
+          "lang": "en",
+          "desc": "产品运营与组织"
+        },
+        {
+          "title": "Elena Verna",
+          "url": "https://www.elenaverna.com/feed",
+          "lang": "en",
+          "desc": "产品驱动增长"
+        },
+        {
+          "title": "Growth Unhinged",
+          "url": "https://kylepoyar.substack.com/feed",
+          "lang": "en",
+          "desc": "Kyle Poyar 的 SaaS 增长"
+        },
+        {
+          "title": "SVPG · Marty Cagan",
+          "url": "https://www.svpg.com/feed/",
+          "lang": "en",
+          "desc": "《启示录》作者谈产品管理"
+        },
+        {
+          "title": "LukeW",
+          "url": "https://www.lukew.com/ff/rss.xml",
+          "lang": "en",
+          "desc": "交互设计师 Luke Wroblewski"
+        },
+        {
+          "title": "The Looking Glass · Julie Zhuo",
+          "url": "https://lg.substack.com/feed",
+          "lang": "en",
+          "desc": "前 Facebook 设计 VP 谈管理"
+        },
+        {
+          "title": "Nielsen Norman Group",
+          "url": "https://www.nngroup.com/feed/rss/",
+          "lang": "en",
+          "desc": "用户体验研究权威"
+        },
+        {
+          "title": "Robin Sloan",
+          "url": "https://www.robinsloan.com/feed.xml",
+          "lang": "en",
+          "desc": "作家与工具匠人"
+        },
+        {
+          "title": "Maggie Appleton",
+          "url": "https://maggieappleton.com/rss.xml",
+          "lang": "en",
+          "desc": "视觉化思考与数字花园"
+        },
+        {
+          "title": "The Honest Broker",
+          "url": "https://www.honest-broker.com/feed",
+          "lang": "en",
+          "desc": "Ted Gioia 谈音乐与文化"
+        },
+        {
+          "title": "Craig Mod",
+          "url": "https://craigmod.com/index.xml",
+          "lang": "en",
+          "desc": "出版、行走与创作"
+        },
+        {
+          "title": "Forte Labs",
+          "url": "https://fortelabs.com/feed/",
+          "lang": "en",
+          "desc": "第二大脑方法论"
+        },
+        {
+          "title": "Sidebar",
+          "url": "https://sidebar.io/feed.xml",
+          "lang": "en",
+          "desc": "每日五条设计好文"
+        },
+        {
+          "title": "人人都是产品经理",
+          "url": "https://wechat2rss.bestblogs.dev/feed/2d790e38f8af54c5af77fa5fed687a7c66d34c22.xml",
+          "lang": "zh",
+          "desc": "产品经理社区",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "体验进阶",
+          "url": "https://wechat2rss.bestblogs.dev/feed/083c360a74b36b2c33820a995d21cbf60c813c0a.xml",
+          "lang": "zh",
+          "desc": "用户体验设计",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "优设",
+          "url": "https://wechat2rss.bestblogs.dev/feed/8fee9d33e883a769a59a5a3e27d249cf8567b55a.xml",
+          "lang": "zh",
+          "desc": "设计教程与灵感",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "BranD的好奇心",
+          "url": "https://wechat2rss.bestblogs.dev/feed/34d96e92ccf01ddc902863a94dc390794050edd7.xml",
+          "lang": "zh",
+          "desc": "品牌设计",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "Ness Labs",
+          "url": "https://nesslabs.com/feed",
+          "lang": "en",
+          "desc": "元认知与工作方法"
+        },
+        {
+          "title": "Austin Kleon",
+          "url": "https://austinkleon.com/feed/",
+          "lang": "en",
+          "desc": "《偷师学艺》作者的创作笔记"
+        },
+        {
+          "title": "刀法研究所",
+          "url": "https://wechat2rss.bestblogs.dev/feed/9a650290a6093330e410549cea75251cb5a3249c.xml",
+          "lang": "zh",
+          "desc": "消费品牌研究",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "刘言飞语",
+          "url": "https://wechat2rss.bestblogs.dev/feed/0bbf4e1271c70b60721eb2ce4126f11943d14558.xml",
+          "lang": "zh",
+          "desc": "产品经理刘飞",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "运营研究社",
+          "url": "https://wechat2rss.bestblogs.dev/feed/bc7bf2a738eebe7ef9728f407721300ac884ad74.xml",
+          "lang": "zh",
+          "desc": "运营方法论",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "张洪Heo",
+          "url": "https://blog.zhheo.com/rss.xml",
+          "lang": "zh",
+          "desc": "设计师的产品与生活"
+        },
+        {
+          "title": "A List Apart",
+          "url": "https://alistapart.com/main/feed/",
+          "lang": "en",
+          "desc": "Web 设计经典杂志",
+          "tags": [
+            "guarded"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ideas",
+      "title": "思想与人文",
+      "desc": "哲学、文学与长篇思想文章",
+      "feeds": [
+        {
+          "title": "Aeon",
+          "url": "https://aeon.co/feed.rss",
+          "lang": "en",
+          "desc": "哲学与思想长文"
+        },
+        {
+          "title": "Farnam Street",
+          "url": "https://fs.blog/feed/",
+          "lang": "en",
+          "desc": "思维模型与决策"
+        },
+        {
+          "title": "Wait But Why",
+          "url": "https://waitbutwhy.com/feed",
+          "lang": "en",
+          "desc": "Tim Urban 的超长篇深度文章"
+        },
+        {
+          "title": "Astral Codex Ten",
+          "url": "https://www.astralcodexten.com/feed",
+          "lang": "en",
+          "desc": "Scott Alexander 的理性主义长文"
+        },
+        {
+          "title": "Psyche",
+          "url": "https://psyche.co/feed",
+          "lang": "en",
+          "desc": "心理与人生的思想文章"
+        },
+        {
+          "title": "Overcoming Bias",
+          "url": "https://www.overcomingbias.com/feed",
+          "lang": "en",
+          "desc": "Robin Hanson 的反直觉思考"
+        },
+        {
+          "title": "Escaping Flatland",
+          "url": "https://www.henrikkarlsson.xyz/feed",
+          "lang": "en",
+          "desc": "Henrik Karlsson 谈学习与创造"
+        },
+        {
+          "title": "The Marginalian",
+          "url": "https://www.themarginalian.org/feed/",
+          "lang": "en",
+          "desc": "Maria Popova 的人文阅读随笔"
+        },
+        {
+          "title": "The Point",
+          "url": "https://thepointmag.com/feed/",
+          "lang": "en",
+          "desc": "哲学与文化杂志"
+        },
+        {
+          "title": "Palladium",
+          "url": "https://www.palladiummag.com/feed/",
+          "lang": "en",
+          "desc": "治理与文明的长文"
+        },
+        {
+          "title": "Stanford Encyclopedia of Philosophy",
+          "url": "https://plato.stanford.edu/rss/sep.xml",
+          "lang": "en",
+          "desc": "斯坦福哲学百科新增与修订条目"
+        },
+        {
+          "title": "理想国imaginist",
+          "url": "https://wechat2rss.bestblogs.dev/feed/cecf220bb3ee02e582839f1f70df4160a8485ecf.xml",
+          "lang": "zh",
+          "desc": "理想国出版",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "Literary Hub",
+          "url": "https://lithub.com/feed/",
+          "lang": "en",
+          "desc": "文学与出版"
+        },
+        {
+          "title": "单读",
+          "url": "https://wechat2rss.bestblogs.dev/feed/62c32960749b3c7ec9e2619525df1f2f009aaa86.xml",
+          "lang": "zh",
+          "desc": "单向街的文学与思想",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "The Public Domain Review",
+          "url": "https://publicdomainreview.org/rss.xml",
+          "lang": "en",
+          "desc": "公版文献中的奇趣历史"
+        },
+        {
+          "title": "新京报书评周刊",
+          "url": "https://wechat2rss.bestblogs.dev/feed/24adc53cf876f285c77e78254ccb8832ee14dc1c.xml",
+          "lang": "zh",
+          "desc": "书评与人文",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "界面文化",
+          "url": "https://wechat2rss.bestblogs.dev/feed/b51b75b1b2696c32d91ddf300492f2678ba77a0b.xml",
+          "lang": "zh",
+          "desc": "文化与思想",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "孤独大脑",
+          "url": "https://wechat2rss.bestblogs.dev/feed/700f40ffc993431fec55d910ceee880fb4e4eec3.xml",
+          "lang": "zh",
+          "desc": "老喻谈认知与决策",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "张佳玮写字的地方",
+          "url": "https://wechat2rss.bestblogs.dev/feed/5019ddf8938007d443a07a12874aa10d3a5bdfb5.xml",
+          "lang": "zh",
+          "desc": "张佳玮的随笔",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "三联生活周刊",
+          "url": "https://wechat2rss.bestblogs.dev/feed/29d9e4b80072d04e39dc5a25735733853496390d.xml",
+          "lang": "zh",
+          "desc": "深度人文报道",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "Derek Sivers",
+          "url": "https://sive.rs/en.atom",
+          "lang": "en",
+          "desc": "极简的人生与创业思考"
+        },
+        {
+          "title": "利维坦",
+          "url": "https://wechat2rss.bestblogs.dev/feed/46777e07507a7009d645c1ec89917c39ba65334a.xml",
+          "lang": "zh",
+          "desc": "反常识的科学与人文",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "看理想",
+          "url": "https://wechat2rss.bestblogs.dev/feed/8e89bd4921808bd78b1a6a1310c1f333588aea32.xml",
+          "lang": "zh",
+          "desc": "人文视频与音频节目",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "澎湃思想市场",
+          "url": "https://wechat2rss.bestblogs.dev/feed/96795edb72b7a9580b24e6662c46be99dd9a905a.xml",
+          "lang": "zh",
+          "desc": "学术与思想评论",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "Noema",
+          "url": "https://www.noemamag.com/feed/",
+          "lang": "en",
+          "desc": "全球思想与技术的大问题"
+        },
+        {
+          "title": "槽边往事",
+          "url": "https://www.hecaitou.com/feeds/posts/default?alt=rss",
+          "lang": "zh",
+          "desc": "和菜头的随笔"
+        },
+        {
+          "title": "周国平",
+          "url": "https://wechat2rss.bestblogs.dev/feed/50a452615d3b1f0054662056aa25c666a12a37de.xml",
+          "lang": "zh",
+          "desc": "哲学随笔",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "Naval",
+          "url": "https://nav.al/feed",
+          "lang": "en",
+          "desc": "Naval 谈财富与幸福",
+          "tags": [
+            "guarded"
+          ]
+        },
+        {
+          "title": "Longreads",
+          "url": "https://longreads.com/feed/",
+          "lang": "en",
+          "desc": "长篇非虚构精选",
+          "tags": [
+            "guarded"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mind",
+      "title": "心理、健康与学习",
+      "desc": "循证心理、医学与学习方法",
+      "feeds": [
+        {
+          "title": "Sensible Medicine",
+          "url": "https://www.sensible-med.com/feed",
+          "lang": "en",
+          "desc": "循证医学讨论"
+        },
+        {
+          "title": "Barking Up the Wrong Tree",
+          "url": "https://bakadesuyo.com/feed/",
+          "lang": "en",
+          "desc": "用研究回答人生问题"
+        },
+        {
+          "title": "Science-Based Medicine",
+          "url": "https://sciencebasedmedicine.org/feed/",
+          "lang": "en",
+          "desc": "用科学审视医疗"
+        },
+        {
+          "title": "丁香医生",
+          "url": "https://wechat2rss.bestblogs.dev/feed/88a040c0813d22de5d8ffa62131ae40fa70f765f.xml",
+          "lang": "zh",
+          "desc": "医学科普",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "NOV心理",
+          "url": "https://wechat2rss.bestblogs.dev/feed/360c6d90937821e93a076066b7f72401680491bd.xml",
+          "lang": "zh",
+          "desc": "心理学",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "心智工具箱",
+          "url": "https://wechat2rss.bestblogs.dev/feed/f6dd3f7a5ed195c85e62c52a41f95defcd560588.xml",
+          "lang": "zh",
+          "desc": "思维与心理工具",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "Learning Scientists",
+          "url": "https://www.learningscientists.org/blog?format=rss",
+          "lang": "en",
+          "desc": "认知心理学家谈有效学习"
+        },
+        {
+          "title": "Scott H. Young",
+          "url": "https://www.scotthyoung.com/blog/feed/",
+          "lang": "en",
+          "desc": "《超级学习者》作者谈学习方法"
+        },
+        {
+          "title": "范冰的二次学习",
+          "url": "https://wechat2rss.bestblogs.dev/feed/f76c4c4bac53814b2d95010ddfd75305320b5931.xml",
+          "lang": "zh",
+          "desc": "学习方法",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "KnowYourself",
+          "url": "https://wechat2rss.bestblogs.dev/feed/bacffc35c016c560bb0bb4964dd817716ce87ce0.xml",
+          "lang": "zh",
+          "desc": "心理学科普",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "Greater Good",
+          "url": "https://greatergood.berkeley.edu/rss",
+          "lang": "en",
+          "desc": "伯克利幸福科学"
+        },
+        {
+          "title": "Stronger by Science",
+          "url": "https://www.strongerbyscience.com/feed/",
+          "lang": "en",
+          "desc": "循证健身与营养"
+        }
+      ]
+    },
+    {
+      "id": "society",
+      "title": "历史、社会与世界",
+      "desc": "历史、国际与非虚构",
+      "feeds": [
+        {
+          "title": "Foreign Affairs",
+          "url": "https://www.foreignaffairs.com/rss.xml",
+          "lang": "en",
+          "desc": "《外交事务》"
+        },
+        {
+          "title": "ProPublica",
+          "url": "https://www.propublica.org/feeds/propublica/main",
+          "lang": "en",
+          "desc": "非营利调查报道"
+        },
+        {
+          "title": "Pekingnology",
+          "url": "https://www.pekingnology.com/feed",
+          "lang": "en",
+          "desc": "中国观察"
+        },
+        {
+          "title": "九边",
+          "url": "https://wechat2rss.bestblogs.dev/feed/b85be415c6565525bb31dffeceb24109bc5dfc77.xml",
+          "lang": "zh",
+          "desc": "历史与社会分析",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "人物",
+          "url": "https://wechat2rss.bestblogs.dev/feed/ffd27daeb694ea7d39b113aa143deb3669d4a4a4.xml",
+          "lang": "zh",
+          "desc": "人物特稿",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "Sinification",
+          "url": "https://www.sinification.com/feed",
+          "lang": "en",
+          "desc": "中国思想家文章英译"
+        },
+        {
+          "title": "谷雨实验室",
+          "url": "https://wechat2rss.bestblogs.dev/feed/32a2be6b236d2d781cc673bfb7dc2e4ad90916b3.xml",
+          "lang": "zh",
+          "desc": "非虚构写作",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "世界银行",
+          "url": "https://wechat2rss.bestblogs.dev/feed/8914290fa6b113568831e7e8ae52a3c9cbd061e4.xml",
+          "lang": "zh",
+          "desc": "发展经济学",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "斯坦福社会创新评论",
+          "url": "https://wechat2rss.bestblogs.dev/feed/176467712d648b3d629e9a5c229630883cd16eb7.xml",
+          "lang": "zh",
+          "desc": "社会创新",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "南方人物周刊",
+          "url": "https://wechat2rss.bestblogs.dev/feed/aad290f27f2806789b2831faacee8b1d05efe1fd.xml",
+          "lang": "zh",
+          "desc": "人物报道",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "国家人文历史",
+          "url": "https://wechat2rss.bestblogs.dev/feed/be3f8c28433331ae342e0c3dd77da3a4b29a1f0a.xml",
+          "lang": "zh",
+          "desc": "历史人文",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "真实故事计划",
+          "url": "https://wechat2rss.bestblogs.dev/feed/537095dea689bedcd7bf7418cebe0a0aa57ddf4b.xml",
+          "lang": "zh",
+          "desc": "非虚构故事",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "Lawfare",
+          "url": "https://www.lawfaremedia.org/feeds/articles",
+          "lang": "en",
+          "desc": "国家安全与法律"
+        },
+        {
+          "title": "刑辩人在路上",
+          "url": "https://xingbianren.cn/feed.php",
+          "lang": "zh",
+          "desc": "刑辩律师的办案故事"
+        },
+        {
+          "title": "A Collection of Unmitigated Pedantry",
+          "url": "https://acoup.blog/feed/",
+          "lang": "en",
+          "desc": "历史学者 Bret Devereaux 谈古代战争与社会",
+          "tags": [
+            "guarded"
+          ]
+        },
+        {
+          "title": "War on the Rocks",
+          "url": "https://warontherocks.com/feed/",
+          "lang": "en",
+          "desc": "战略与安全",
+          "tags": [
+            "guarded"
+          ]
+        },
+        {
+          "title": "Peter Turchin",
+          "url": "https://peterturchin.com/feed/",
+          "lang": "en",
+          "desc": "历史动力学"
+        }
+      ]
+    },
+    {
+      "id": "zh-blogs",
+      "title": "中文独立博客与周刊",
+      "desc": "长期写作的中文个人站",
+      "feeds": [
+        {
+          "title": "阮一峰的网络日志",
+          "url": "http://feeds.feedburner.com/ruanyifeng",
+          "lang": "zh",
+          "desc": "科技爱好者周刊，每周五更新"
+        },
+        {
+          "title": "潮流周刊",
+          "url": "https://weekly.tw93.fun/rss.xml",
+          "lang": "zh",
+          "desc": "tw93 的每周记录"
+        },
+        {
+          "title": "唐巧的博客",
+          "url": "https://blog.devtang.com/atom.xml",
+          "lang": "zh",
+          "desc": "创业与产品思考"
+        },
+        {
+          "title": "MacTalk",
+          "url": "https://macshuo.com/?feed=rss2",
+          "lang": "zh",
+          "desc": "池建强的随笔"
+        },
+        {
+          "title": "Reorx's Forge",
+          "url": "https://reorx.com/feed.xml",
+          "lang": "zh",
+          "desc": "软件开发与数字生活"
+        },
+        {
+          "title": "DIYgod",
+          "url": "https://diygod.cc/feed",
+          "lang": "zh",
+          "desc": "RSSHub 作者"
+        },
+        {
+          "title": "程序员的喵",
+          "url": "https://catcoding.me/atom.xml",
+          "lang": "zh",
+          "desc": "程序员生活随笔"
+        },
+        {
+          "title": "pseudoyu",
+          "url": "https://www.pseudoyu.com/zh/index.xml",
+          "lang": "zh",
+          "desc": "独立开发与工具"
+        },
+        {
+          "title": "月光博客",
+          "url": "https://www.williamlong.info/rss.xml",
+          "lang": "zh",
+          "desc": "老牌科技博客"
+        },
+        {
+          "title": "Randy Lu",
+          "url": "https://lutaonan.com/rss.xml",
+          "lang": "zh",
+          "desc": "独立开发者随笔"
+        },
+        {
+          "title": "大橘和朋友们的周刊",
+          "url": "https://rrorangeandfriends.de/feed.xml",
+          "lang": "zh",
+          "desc": "独立开发者周刊"
+        },
+        {
+          "title": "土木坛子",
+          "url": "https://tumutanzi.com/feed",
+          "lang": "zh",
+          "desc": "老牌独立博客"
+        },
+        {
+          "title": "小众软件",
+          "url": "https://www.appinn.com/feed/",
+          "lang": "zh",
+          "desc": "发现好软件"
+        },
+        {
+          "title": "Tinyfool的中文Blog",
+          "url": "https://codechina.org/feed/",
+          "lang": "zh",
+          "desc": "老程序员谈读书、历史与经济"
+        },
+        {
+          "title": "limboy's HQ",
+          "url": "http://feeds.feedburner.com/lzyy",
+          "lang": "zh",
+          "desc": "工程师的设计与思考"
+        },
+        {
+          "title": "oldj's blog",
+          "url": "https://oldj.net/feed",
+          "lang": "zh",
+          "desc": "SwitchHosts 作者的编程与写作"
+        },
+        {
+          "title": "Est's Blog",
+          "url": "http://feeds.feedburner.com/initiative",
+          "lang": "zh",
+          "desc": "老牌技术博主的跨界思考"
+        },
+        {
+          "title": "Log4D",
+          "url": "https://blog.alswl.com/atom.xml",
+          "lang": "zh",
+          "desc": "技术管理者的笔记与随笔"
+        },
+        {
+          "title": "王登科-DK博客",
+          "url": "https://greatdk.com/feed",
+          "lang": "zh",
+          "desc": "独立开发者的创业与生活"
+        },
+        {
+          "title": "涛叔",
+          "url": "https://taoshu.in/feed.xml",
+          "lang": "zh",
+          "desc": "技术、学习与思考"
+        },
+        {
+          "title": "笨方法学写作",
+          "url": "https://www.cnfeat.com/feed.xml",
+          "lang": "zh",
+          "desc": "写作方法与刻意练习"
+        },
+        {
+          "title": "独立开发变现周刊",
+          "url": "https://www.ezindie.com/feed/rss.xml",
+          "lang": "zh",
+          "desc": "独立开发者的商业化案例"
+        },
+        {
+          "title": "Lenciel",
+          "url": "https://lenciel.com/feed.xml",
+          "lang": "zh",
+          "desc": "技术管理与创业随笔"
+        },
+        {
+          "title": "罗磊的独立博客",
+          "url": "http://luolei.org/feed/",
+          "lang": "zh",
+          "desc": "编程与旅行"
+        },
+        {
+          "title": "效率工具指南",
+          "url": "https://penghh.fun/atom.xml",
+          "lang": "zh",
+          "desc": "效率软件与工作流"
+        }
       ]
     },
     {
       "id": "media",
-      "title": "科技媒体（更新频繁）",
+      "title": "国际媒体与杂志",
+      "desc": "报刊按栏目订阅，优先低频的深度栏目",
       "feeds": [
-        { "title": "Hacker News 首页", "url": "https://hnrss.org/frontpage", "lang": "en", "desc": "每天几十条，适合浏览不适合精读" },
-        { "title": "The Verge", "url": "https://www.theverge.com/rss/index.xml", "lang": "en", "desc": "科技新闻" },
-        { "title": "Ars Technica", "url": "https://feeds.arstechnica.com/arstechnica/index", "lang": "en", "desc": "偏深度的科技报道" },
-        { "title": "Wired", "url": "https://www.wired.com/feed/rss", "lang": "en", "desc": "连线杂志" },
-        { "title": "虎嗅", "url": "https://rss.huxiu.com/", "lang": "zh", "desc": "商业科技媒体" },
-        { "title": "爱范儿", "url": "https://www.ifanr.com/feed", "lang": "zh", "desc": "消费科技媒体" }
+        {
+          "title": "The Economist · Leaders",
+          "url": "https://www.economist.com/leaders/rss.xml",
+          "lang": "en",
+          "desc": "《经济学人》社论",
+          "tags": [
+            "paywall"
+          ]
+        },
+        {
+          "title": "The Economist · Briefing",
+          "url": "https://www.economist.com/briefing/rss.xml",
+          "lang": "en",
+          "desc": "《经济学人》深度专题",
+          "tags": [
+            "paywall"
+          ]
+        },
+        {
+          "title": "The Economist · Finance & Economics",
+          "url": "https://www.economist.com/finance-and-economics/rss.xml",
+          "lang": "en",
+          "desc": "《经济学人》财经版",
+          "tags": [
+            "paywall"
+          ]
+        },
+        {
+          "title": "The Economist · Science & Technology",
+          "url": "https://www.economist.com/science-and-technology/rss.xml",
+          "lang": "en",
+          "desc": "《经济学人》科技版",
+          "tags": [
+            "paywall"
+          ]
+        },
+        {
+          "title": "The Economist · China",
+          "url": "https://www.economist.com/china/rss.xml",
+          "lang": "en",
+          "desc": "《经济学人》中国版块",
+          "tags": [
+            "paywall"
+          ]
+        },
+        {
+          "title": "The Economist · Culture",
+          "url": "https://www.economist.com/culture/rss.xml",
+          "lang": "en",
+          "desc": "《经济学人》文化与书评",
+          "tags": [
+            "paywall"
+          ]
+        },
+        {
+          "title": "The Economist · The World This Week",
+          "url": "https://www.economist.com/the-world-this-week/rss.xml",
+          "lang": "en",
+          "desc": "《经济学人》一周要闻",
+          "tags": [
+            "paywall"
+          ]
+        },
+        {
+          "title": "The Economist · Graphic Detail",
+          "url": "https://www.economist.com/graphic-detail/rss.xml",
+          "lang": "en",
+          "desc": "《经济学人》数据图表",
+          "tags": [
+            "paywall"
+          ]
+        },
+        {
+          "title": "The New Yorker · Magazine",
+          "url": "https://www.newyorker.com/feed/magazine/rss",
+          "lang": "en",
+          "desc": "《纽约客》每周杂志",
+          "tags": [
+            "paywall"
+          ]
+        },
+        {
+          "title": "The New Yorker · News",
+          "url": "https://www.newyorker.com/feed/news",
+          "lang": "en",
+          "desc": "《纽约客》时评",
+          "tags": [
+            "paywall"
+          ]
+        },
+        {
+          "title": "The New Yorker · Culture",
+          "url": "https://www.newyorker.com/feed/culture",
+          "lang": "en",
+          "desc": "《纽约客》文化",
+          "tags": [
+            "paywall"
+          ]
+        },
+        {
+          "title": "Bloomberg · Businessweek",
+          "url": "https://feeds.bloomberg.com/businessweek/news.rss",
+          "lang": "en",
+          "desc": "《彭博商业周刊》",
+          "tags": [
+            "paywall"
+          ]
+        },
+        {
+          "title": "Bloomberg · Technology",
+          "url": "https://feeds.bloomberg.com/technology/news.rss",
+          "lang": "en",
+          "desc": "彭博科技",
+          "tags": [
+            "paywall"
+          ]
+        },
+        {
+          "title": "Bloomberg · Opinion",
+          "url": "https://feeds.bloomberg.com/bview/news.rss",
+          "lang": "en",
+          "desc": "彭博观点",
+          "tags": [
+            "paywall",
+            "frequent"
+          ]
+        },
+        {
+          "title": "Financial Times · The Big Read",
+          "url": "https://www.ft.com/the-big-read?format=rss",
+          "lang": "en",
+          "desc": "《金融时报》长篇深度",
+          "tags": [
+            "paywall"
+          ]
+        },
+        {
+          "title": "Financial Times · Opinion",
+          "url": "https://www.ft.com/opinion?format=rss",
+          "lang": "en",
+          "desc": "《金融时报》评论",
+          "tags": [
+            "paywall",
+            "frequent"
+          ]
+        },
+        {
+          "title": "New York Times · Magazine",
+          "url": "https://rss.nytimes.com/services/xml/rss/nyt/Magazine.xml",
+          "lang": "en",
+          "desc": "《纽约时报杂志》",
+          "tags": [
+            "paywall"
+          ]
+        },
+        {
+          "title": "New York Times · Opinion",
+          "url": "https://rss.nytimes.com/services/xml/rss/nyt/Opinion.xml",
+          "lang": "en",
+          "desc": "《纽约时报》观点",
+          "tags": [
+            "paywall",
+            "frequent"
+          ]
+        },
+        {
+          "title": "New York Times · Science",
+          "url": "https://rss.nytimes.com/services/xml/rss/nyt/Science.xml",
+          "lang": "en",
+          "desc": "《纽约时报》科学",
+          "tags": [
+            "paywall"
+          ]
+        },
+        {
+          "title": "New York Times · Technology",
+          "url": "https://rss.nytimes.com/services/xml/rss/nyt/Technology.xml",
+          "lang": "en",
+          "desc": "《纽约时报》科技",
+          "tags": [
+            "paywall"
+          ]
+        },
+        {
+          "title": "New York Times · Books",
+          "url": "https://rss.nytimes.com/services/xml/rss/nyt/Books/Review.xml",
+          "lang": "en",
+          "desc": "《纽约时报》书评",
+          "tags": [
+            "paywall"
+          ]
+        },
+        {
+          "title": "The Guardian · The Long Read",
+          "url": "https://www.theguardian.com/news/series/the-long-read/rss",
+          "lang": "en",
+          "desc": "《卫报》长篇深度"
+        },
+        {
+          "title": "The Guardian · Opinion",
+          "url": "https://www.theguardian.com/commentisfree/rss",
+          "lang": "en",
+          "desc": "《卫报》评论"
+        },
+        {
+          "title": "The Guardian · Books",
+          "url": "https://www.theguardian.com/books/rss",
+          "lang": "en",
+          "desc": "《卫报》书评"
+        },
+        {
+          "title": "The Guardian · Science",
+          "url": "https://www.theguardian.com/science/rss",
+          "lang": "en",
+          "desc": "《卫报》科学"
+        },
+        {
+          "title": "The Guardian · Technology",
+          "url": "https://www.theguardian.com/technology/rss",
+          "lang": "en",
+          "desc": "《卫报》科技"
+        },
+        {
+          "title": "BBC Future",
+          "url": "https://www.bbc.com/future/feed.rss",
+          "lang": "en",
+          "desc": "BBC 未来：科学与生活长文"
+        },
+        {
+          "title": "BBC News · World",
+          "url": "https://feeds.bbci.co.uk/news/world/rss.xml",
+          "lang": "en",
+          "desc": "BBC 国际新闻",
+          "tags": [
+            "frequent"
+          ]
+        },
+        {
+          "title": "BBC News · Science",
+          "url": "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml",
+          "lang": "en",
+          "desc": "BBC 科学与环境"
+        },
+        {
+          "title": "BBC News · Technology",
+          "url": "https://feeds.bbci.co.uk/news/technology/rss.xml",
+          "lang": "en",
+          "desc": "BBC 科技"
+        },
+        {
+          "title": "Washington Post · Technology",
+          "url": "https://feeds.washingtonpost.com/rss/business/technology",
+          "lang": "en",
+          "desc": "《华盛顿邮报》科技",
+          "tags": [
+            "paywall"
+          ]
+        },
+        {
+          "title": "Washington Post · Opinions",
+          "url": "https://feeds.washingtonpost.com/rss/opinions",
+          "lang": "en",
+          "desc": "《华盛顿邮报》评论",
+          "tags": [
+            "paywall",
+            "frequent"
+          ]
+        },
+        {
+          "title": "Harper's Magazine",
+          "url": "https://harpers.org/feed/",
+          "lang": "en",
+          "desc": "《哈泼斯》杂志",
+          "tags": [
+            "paywall"
+          ]
+        },
+        {
+          "title": "London Review of Books",
+          "url": "https://www.lrb.co.uk/feeds/rss",
+          "lang": "en",
+          "desc": "《伦敦书评》",
+          "tags": [
+            "paywall"
+          ]
+        },
+        {
+          "title": "The New York Review of Books",
+          "url": "https://www.nybooks.com/feed/",
+          "lang": "en",
+          "desc": "《纽约书评》",
+          "tags": [
+            "paywall"
+          ]
+        },
+        {
+          "title": "Foreign Policy",
+          "url": "https://foreignpolicy.com/feed/",
+          "lang": "en",
+          "desc": "《外交政策》",
+          "tags": [
+            "paywall"
+          ]
+        },
+        {
+          "title": "Project Syndicate",
+          "url": "https://www.project-syndicate.org/rss",
+          "lang": "en",
+          "desc": "全球经济学家与政要专栏",
+          "tags": [
+            "paywall"
+          ]
+        },
+        {
+          "title": "Time",
+          "url": "https://time.com/feed/",
+          "lang": "en",
+          "desc": "《时代》周刊"
+        },
+        {
+          "title": "Vox",
+          "url": "https://www.vox.com/rss/index.xml",
+          "lang": "en",
+          "desc": "解释性新闻"
+        },
+        {
+          "title": "Politico",
+          "url": "https://rss.politico.com/politics-news.xml",
+          "lang": "en",
+          "desc": "美国政治"
+        },
+        {
+          "title": "Nikkei Asia",
+          "url": "https://asia.nikkei.com/rss/feed/nar",
+          "lang": "en",
+          "desc": "日经亚洲",
+          "tags": [
+            "paywall"
+          ]
+        },
+        {
+          "title": "The Diplomat",
+          "url": "https://thediplomat.com/feed/",
+          "lang": "en",
+          "desc": "亚太国际关系"
+        },
+        {
+          "title": "South China Morning Post · China",
+          "url": "https://www.scmp.com/rss/4/feed",
+          "lang": "en",
+          "desc": "《南华早报》中国",
+          "tags": [
+            "paywall",
+            "frequent"
+          ]
+        },
+        {
+          "title": "Der Spiegel International",
+          "url": "https://www.spiegel.de/international/index.rss",
+          "lang": "en",
+          "desc": "《明镜》国际版"
+        },
+        {
+          "title": "The Conversation",
+          "url": "https://theconversation.com/global/articles.atom",
+          "lang": "en",
+          "desc": "学者撰写的新闻解读"
+        },
+        {
+          "title": "Smithsonian Magazine",
+          "url": "https://www.smithsonianmag.com/rss/latest_articles/",
+          "lang": "en",
+          "desc": "《史密森尼》杂志",
+          "tags": [
+            "frequent"
+          ]
+        },
+        {
+          "title": "MIT Sloan Management Review",
+          "url": "https://sloanreview.mit.edu/feed/",
+          "lang": "en",
+          "desc": "《麻省理工斯隆管理评论》"
+        },
+        {
+          "title": "Ars Technica",
+          "url": "https://feeds.arstechnica.com/arstechnica/index",
+          "lang": "en",
+          "desc": "偏深度的科技报道",
+          "tags": [
+            "frequent"
+          ]
+        },
+        {
+          "title": "The Verge",
+          "url": "https://www.theverge.com/rss/index.xml",
+          "lang": "en",
+          "desc": "科技新闻",
+          "tags": [
+            "frequent"
+          ]
+        },
+        {
+          "title": "New Scientist",
+          "url": "https://www.newscientist.com/feed/home/",
+          "lang": "en",
+          "desc": "《新科学家》"
+        },
+        {
+          "title": "Scientific American",
+          "url": "http://rss.sciam.com/ScientificAmerican-Global",
+          "lang": "en",
+          "desc": "《科学美国人》"
+        },
+        {
+          "title": "Science News",
+          "url": "https://www.science.org/rss/news_current.xml",
+          "lang": "en",
+          "desc": "《科学》杂志新闻"
+        },
+        {
+          "title": "The Atlantic",
+          "url": "https://www.theatlantic.com/feed/all/",
+          "lang": "en",
+          "desc": "《大西洋月刊》全部文章",
+          "tags": [
+            "paywall",
+            "unverified"
+          ]
+        },
+        {
+          "title": "The Atlantic · Ideas",
+          "url": "https://www.theatlantic.com/feed/channel/ideas/",
+          "lang": "en",
+          "desc": "《大西洋月刊》思想",
+          "tags": [
+            "paywall",
+            "unverified"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "zh-media",
+      "title": "中文媒体",
+      "desc": "报刊与财经媒体",
+      "feeds": [
+        {
+          "title": "FT中文网",
+          "url": "https://www.ftchinese.com/rss/feed",
+          "lang": "zh",
+          "desc": "《金融时报》中文版",
+          "tags": [
+            "paywall",
+            "frequent"
+          ]
+        },
+        {
+          "title": "FT中文网 · 热门",
+          "url": "https://www.ftchinese.com/rss/hotstoryby7day",
+          "lang": "zh",
+          "desc": "FT 中文网一周热门",
+          "tags": [
+            "paywall"
+          ]
+        },
+        {
+          "title": "纽约时报中文网",
+          "url": "https://cn.nytimes.com/rss/",
+          "lang": "zh",
+          "desc": "《纽约时报》中文版",
+          "tags": [
+            "paywall"
+          ]
+        },
+        {
+          "title": "BBC 中文",
+          "url": "https://feeds.bbci.co.uk/zhongwen/simp/rss.xml",
+          "lang": "zh",
+          "desc": "BBC 中文网"
+        },
+        {
+          "title": "德国之声中文",
+          "url": "https://rss.dw.com/rdf/rss-chi-all",
+          "lang": "zh",
+          "desc": "DW 中文"
+        },
+        {
+          "title": "端传媒",
+          "url": "https://theinitium.com/rss/",
+          "lang": "zh",
+          "desc": "华语深度报道",
+          "tags": [
+            "paywall"
+          ]
+        },
+        {
+          "title": "财新",
+          "url": "https://wechat2rss.bestblogs.dev/feed/871af46d93b7b7370c4ab65330e5d9599f7f540c.xml",
+          "lang": "zh",
+          "desc": "财新传媒",
+          "tags": [
+            "paywall",
+            "frequent",
+            "wechat"
+          ]
+        },
+        {
+          "title": "财经杂志",
+          "url": "https://wechat2rss.bestblogs.dev/feed/746c29d98c0bec3969f2613b04c4755fd4786f53.xml",
+          "lang": "zh",
+          "desc": "《财经》杂志",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "南方周末",
+          "url": "https://wechat2rss.bestblogs.dev/feed/eeb58b367f5515e9e3b56a8517aac4f7a71ce821.xml",
+          "lang": "zh",
+          "desc": "《南方周末》",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "新周刊",
+          "url": "https://wechat2rss.bestblogs.dev/feed/caded2232a667e519168abd292ed0784d1442c69.xml",
+          "lang": "zh",
+          "desc": "《新周刊》",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "经济观察报",
+          "url": "https://wechat2rss.bestblogs.dev/feed/d930069e140c08f249e636f46a2c1f03182b3d0f.xml",
+          "lang": "zh",
+          "desc": "《经济观察报》",
+          "tags": [
+            "wechat"
+          ]
+        },
+        {
+          "title": "界面新闻",
+          "url": "https://wechat2rss.bestblogs.dev/feed/8fb942f54d4395888e787210c710e58631d2dacc.xml",
+          "lang": "zh",
+          "desc": "界面新闻",
+          "tags": [
+            "frequent",
+            "wechat"
+          ]
+        },
+        {
+          "title": "华尔街见闻",
+          "url": "https://wechat2rss.bestblogs.dev/feed/4162e7fc1ecdeca20d88e9ce3fa0d9070af3eaff.xml",
+          "lang": "zh",
+          "desc": "全球财经资讯",
+          "tags": [
+            "frequent",
+            "wechat"
+          ]
+        },
+        {
+          "title": "36氪",
+          "url": "https://www.36kr.com/feed",
+          "lang": "zh",
+          "desc": "科技创投媒体"
+        },
+        {
+          "title": "爱范儿",
+          "url": "https://www.ifanr.com/feed",
+          "lang": "zh",
+          "desc": "消费科技媒体"
+        },
+        {
+          "title": "Barrons巴伦",
+          "url": "https://wechat2rss.bestblogs.dev/feed/707728196d05deab425a8dfa96f0084b6946f8cf.xml",
+          "lang": "zh",
+          "desc": "《巴伦周刊》中文版",
+          "tags": [
+            "paywall",
+            "wechat"
+          ]
+        },
+        {
+          "title": "新华社",
+          "url": "https://wechat2rss.bestblogs.dev/feed/6671f30c6010d2efdd1338836e6063748b5f1e0e.xml",
+          "lang": "zh",
+          "desc": "国家通讯社",
+          "tags": [
+            "frequent",
+            "wechat"
+          ]
+        },
+        {
+          "title": "人民日报",
+          "url": "https://wechat2rss.bestblogs.dev/feed/492cbcab81fba00ffe2d16199c2170f8c1830bb3.xml",
+          "lang": "zh",
+          "desc": "中共中央机关报",
+          "tags": [
+            "frequent",
+            "wechat"
+          ]
+        }
       ]
     }
   ]

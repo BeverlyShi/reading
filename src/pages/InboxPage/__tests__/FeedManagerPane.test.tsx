@@ -1,6 +1,7 @@
 /**
  * FeedManagerPane.test.tsx — 发现页：只有目录分类（「已订阅」标签与表格已退役）、默认打开第一个分类、
- * 页头「添加来源」「OPML」、分类卡片的订阅 / 取消订阅确认、搜索时高亮跳到第一个有命中的分类。
+ * 页头「添加来源」「OPML」、分类卡片的订阅 / 取消订阅确认、搜索时高亮跳到第一个有命中的分类、
+ * 语言与标记筛选、分类说明与卡片标记。
  *
  * 真渲染 FeedManagerPane 与 DeleteFeedDialog；store、目录与添加来源弹窗打桩。
  */
@@ -32,9 +33,10 @@ vi.mock('../AddSourceDialog', () => ({ AddSourceDialog: () => null }));
 
 const CATEGORIES: DirectoryCategory[] = [
   {
-    id: 'tech', title: '科技', feeds: [
+    id: 'tech', title: '科技', desc: '科技新闻与评测', feeds: [
       { title: '少数派', url: 'https://sspai.com/feed', lang: 'zh', desc: '数字生活' },
       { title: 'The Verge', url: 'https://theverge.com/rss', lang: 'en', desc: 'tech news' },
+      { title: 'Wired', url: 'https://wired.com/feed', lang: 'en', desc: '科技杂志', tags: ['paywall', 'guarded'] },
     ],
   },
   {
@@ -110,5 +112,46 @@ describe('分类卡片', () => {
     expect(dialog).toHaveTextContent('取消订阅《少数派》？');
     fireEvent.click(within(dialog).getByRole('button', { name: '取消订阅' }));
     await waitFor(() => expect(state.deleteFeed).toHaveBeenCalledWith('a'));
+  });
+});
+
+describe('语言与标记筛选', () => {
+  const cardTitles = () => screen.queryAllByRole('button', { name: /^(订阅|已订阅)：/ })
+    .map(el => el.getAttribute('aria-label')!.replace(/^(订阅|已订阅)：/, ''));
+
+  it('切「中文」后只剩中文源，没有中文源的分类灰掉；切回「全部」恢复', () => {
+    renderPane();
+    fireEvent.click(screen.getByRole('button', { name: '中文' }));
+    expect(screen.getByRole('button', { name: '中文' })).toHaveAttribute('aria-pressed', 'true');
+    expect(cardTitles()).toEqual(['少数派']);
+    expect(chip(/^设计$/)).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: '全部' }));
+    expect(cardTitles()).toEqual(['少数派', 'The Verge', 'Wired']);
+  });
+
+  it('切「英文」时当前分类有结果就留在原分类', () => {
+    renderPane();
+    fireEvent.click(screen.getByRole('button', { name: '英文' }));
+    expect(isActive(chip(/^科技$/))).toBe(true);
+    expect(cardTitles()).toEqual(['The Verge', 'Wired']);
+  });
+
+  it('勾「隐藏付费墙」后付费墙源消失，筛选按钮呈激活态且不报数', async () => {
+    renderPane();
+    const trigger = screen.getByRole('button', { name: '筛选' });
+    expect(isActive(trigger)).toBe(false);
+    fireEvent.click(trigger);
+    const menu = await screen.findByRole('menu');
+    fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: '隐藏付费墙' }));
+    expect(cardTitles()).toEqual(['少数派', 'The Verge']);
+    expect(isActive(screen.getByRole('button', { name: '筛选' }))).toBe(true);
+    expect(screen.getByRole('button', { name: '筛选' }).textContent).toBe('筛选');
+  });
+
+  it('带 tags 的卡片显示对应标签与悬停说明，分类标题下显示分类说明', () => {
+    renderPane();
+    expect(screen.getByText('付费墙')).toHaveAttribute('title', '全文需要订阅该媒体');
+    expect(screen.getByText('可能拉不到')).toHaveAttribute('title', '站点开着人机验证，部分网络下拉取会失败');
+    expect(screen.getByText('科技新闻与评测')).toBeInTheDocument();
   });
 });
