@@ -166,14 +166,26 @@
 
 - ~~上层「资料」托盘~~：2026-10-06 随工作台首页拆出删除（`MaterialTrays.tsx` 已删），审查提示条也搬去了工作台首页。
   页头改为面包屑「工作台 › 主题」。
-- 「主题」：搜索、「文件夹 / 地图」切换、新建主题。文件夹视图按 研究中 → 待研究 → 阶段完成（默认收起）分组，
-  卡片是 `TopicFolderCard`（可拖进侧栏固定），「⋯」是 `TopicActionsMenu`（固定 / 状态单选 / 重命名 / 删除）。
-  地图视图内嵌整库 `KnowledgeMap`，沿用它的交互（单击聚焦、双击打开）。
-- 旧分组横幅 `LegacyGroupsBanner` 在文件夹视图标题行下方，迁移逻辑见 `services/topics/legacyGroups.ts`。
+- 「主题」页头：搜索、「显示」、「地图」、新建主题（2026-10-07 状态分组批 1，原「文件夹 / 地图」分段控件已删）。
+  - 「显示」面板 `TopicsDisplayMenu`：布局（文件夹 / 列表 / 看板，数组驱动）、分组（按状态 / 不分组；看板下禁用并注明「看板按状态分列」）、排序（最近编辑 / 名称）、恢复默认。
+    偏好连同各状态组的收起落 localStorage `wenji.topicsDisplay`（`services/topics/topicsDisplayPrefs.ts`，单机、不分 wiki 根，
+    默认 文件夹 / 按状态 / 最近编辑 / 阶段完成收起）；收起在各布局间共用，搜索时所有组视为展开；新建或改状态到某组时若收起则自动展开。
+  - 「地图」是独立开关（aria-pressed，不落盘）：内嵌整库 `KnowledgeMap`，沿用它的交互（单击聚焦、双击打开）；再点或在面板里点任一布局回到布局。
+  - 文件夹布局 `TopicsFolders`：按状态分组时 研究中 → 待研究 → 阶段完成 每组一条 `TopicStatusBand`（吸顶、状态色浅底、点整条收起、
+    悬停出「+」在该状态新建，不报数），下面是 `TopicFolderCard`（可拖进侧栏固定）；不分组时一个栅格，卡片标题前带 `StatusRing`。
+  - 列表布局 `TopicsTable`：三列 主题名称 / 状态 / 最近编辑，表头吸顶；点表头切排序（与面板同一偏好）；「状态」表头可按状态筛选，
+    筛选只在列表、组件内 state 不落盘；行内状态胶囊下拉直接改状态（走页面同一个 `handleSetStatus`，带撤销）；行尾「⋯」同文件夹卡菜单。
+  - 看板布局 `TopicsBoard`（2026-10-07 状态分组批 2）：固定按状态分三列，按研究进度 待研究 → 研究中 → 阶段完成（`BOARD_STATUS_ORDER`，
+    与首页分组顺序不同），不看分组偏好，排序决定列内顺序；看板占满剩余高度（滚动容器与主题区改纵向 flex，至少 420），列内各自滚动。
+    收起的列是 52px 竖条（竖排状态名），收起记录与另两种布局共用。卡片可 HTML5 拖到另一列（含竖条）改状态，走 `handleSetStatus`；
+    只有目标状态不同才高亮、才生效，列内不能手动排。拖拽发起元素是 div（WebKit 下 button 拖不起来），dataTransfer 沿用
+    `TOPIC_DRAG_TYPE`，看板卡同样能拖进侧栏固定；键盘路径是卡片「⋯」里的状态单选。
+  - 「⋯」是 `TopicActionsMenu`（固定 / 状态单选 / 重命名 / 删除），状态图标统一为 `StatusRing`（待研究空心圈 / 研究中半圈 / 阶段完成实心对勾）。
+- 旧分组横幅 `LegacyGroupsBanner` 在文件夹 / 列表 / 看板布局的内容最上方，迁移逻辑见 `services/topics/legacyGroups.ts`。
 - 改名 `services/topics/renameTopic.ts`：新建 + 删旧，改写全库指向旧主题的 `[[…]]`、`[文字](路径.md)`（含 URL 编码、
   尖括号写法）、页头 `relations` 各字段与原生主题的 wikiLink 节点 / link 标记，全部 `markUserEdit`，并搬标签布局与固定列表。
 - 状态显示文案 待研究 / 研究中 / 阶段完成（`STATUS_LABEL`），磁盘值 未解答 / 部分回答 / 已回答 不变。原 `QuestionColumns`
-  三列看板与跨列拖动已删除，`pageView.groupQuestionsByStatus` 随之删除。
+  三列看板与跨列拖动已删除，`pageView.groupQuestionsByStatus` 随之删除（2026-10-07 起由「显示」面板里的看板布局 `TopicsBoard` 重新提供）。
 
 ### 资料列表与打开资料
 

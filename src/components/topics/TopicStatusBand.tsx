@@ -1,0 +1,45 @@
+/**
+ * TopicStatusBand — 文件夹布局里每个状态组的分组条（照原型 .design/topic-status-groups 的 `.bandwrap .band`）。
+ *
+ * 整条横跨内容区、状态色浅底；外层一圈不透明底色并吸顶，滚动时卡片不会从条下透出来。
+ * 左边整块是收起 / 展开按钮（箭头 + 状态圈 + 状态名），右边「+」在该状态下新建，悬停或聚焦才出现。不报组内数量。
+ */
+import { ChevronRight, Plus } from 'lucide-react';
+import { cn } from '@/lib/utils';
+import type { QuestionStatus } from '@/services/wiki/frontmatter';
+import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
+import { STATUS_TINT, StatusRing } from './topicVisuals';
+
+export function TopicStatusBand({ status, open, onToggle, onCreate }: {
+  status: QuestionStatus;
+  open: boolean;
+  onToggle: () => void;
+  onCreate: () => void;
+}) {
+  const label = STATUS_LABEL[status];
+  return (
+    <div className="sticky top-0 z-10 bg-background pt-2.5 pb-1">
+      <div className={cn('group/band flex h-10 items-center gap-1 rounded-[10px] pr-1.5 pl-1', STATUS_TINT[status])}>
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={onToggle}
+          className="flex h-10 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <ChevronRight aria-hidden="true" className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform duration-200', open && 'rotate-90')} />
+          <StatusRing status={status} />
+          <span className="text-[14px] font-semibold">{label}</span>
+        </button>
+        <button
+          type="button"
+          aria-label={`在「${label}」新建`}
+          title={`在「${label}」新建`}
+          onClick={onCreate}
+          className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity outline-hidden group-hover/band:opacity-100 hover:bg-black/5 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Plus className="size-[15px]" />
+        </button>
+      </div>
+    </div>
+  );
+}

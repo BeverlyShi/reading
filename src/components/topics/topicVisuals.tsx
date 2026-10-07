@@ -16,6 +16,46 @@ export function StatusDot({ status, className }: { status: QuestionStatus; class
   return <span aria-hidden="true" className={cn('inline-block size-[7px] shrink-0 rounded-full', STATUS_DOT[status], className)} />;
 }
 
+/** 状态的前景色（与 STATUS_DOT 同一组语义色），给 StatusRing 的 currentColor 用 */
+const STATUS_TEXT: Record<QuestionStatus, string> = {
+  '未解答': 'text-warning',
+  '部分回答': 'text-type-epub',
+  '已回答': 'text-success',
+};
+
+/** 状态组的浅色底（分组条、列表分组行） */
+export const STATUS_TINT: Record<QuestionStatus, string> = {
+  '未解答': 'bg-warning/10',
+  '部分回答': 'bg-type-epub/10',
+  '已回答': 'bg-success/10',
+};
+
+/**
+ * 状态进度圈（14px，Linear 式）：待研究 = 空心圈，研究中 = 空心圈 + 右半实心，阶段完成 = 实心圈 + 白对勾。
+ */
+export function StatusRing({ status, className }: { status: QuestionStatus; className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 14 14"
+      data-status-ring={status}
+      className={cn('size-3.5 shrink-0', STATUS_TEXT[status], className)}
+    >
+      {status === '已回答' ? (
+        <>
+          <circle cx="7" cy="7" r="7" fill="currentColor" />
+          <path d="M4.3 7.2 6.1 9l3.6-3.8" fill="none" stroke="#fff" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        </>
+      ) : (
+        <>
+          <circle cx="7" cy="7" r="6.2" fill="none" stroke="currentColor" strokeWidth="1.6" />
+          {status === '部分回答' && <path d="M7 4a3 3 0 0 1 0 6z" fill="currentColor" />}
+        </>
+      )}
+    </svg>
+  );
+}
+
 /** 资料格式 → 类型色（transcript 归音视频）。类名写全，Tailwind 才扫得到 */
 const FORMAT_VISUAL: Record<Book['format'], { tile: string; cssVar: string; Icon: LucideIcon }> = {
   article: { tile: 'bg-type-article/12 text-type-article', cssVar: 'var(--type-article)', Icon: Globe },

@@ -2,9 +2,13 @@
  * QuestionsPage — 主题首页（主题书架合并 · 批 2；工作台首页拆出后只剩主题这一块）
  *
  * 照已验收原型（.design/topic-merge-demo 的 home.js + views.css；页头照 .design/workbench-home 的 TopicsHome）：
- * 标题行左边是面包屑「工作台 › 主题」（不另起大标题，只留 sr-only 的 h1），右边搜索 / 文件夹地图切换 / 新建主题；
- * 下面按状态分组（研究中 → 待研究 → 阶段完成，最后一组默认收起；组标题只有状态点 + 状态名，不报数）的文件夹卡，
- * 可切到整库地图。旧分组横幅在文件夹视图的标题行下方。
+ * 标题行左边是面包屑「工作台 › 主题」（不另起大标题，只留 sr-only 的 h1），右边搜索 /「显示」/「地图」/ 新建主题。
+ * 状态分组（.design/topic-status-groups）：「显示」面板选布局（文件夹 / 列表 / 看板）、分组（按状态 / 不分组）、排序（最近编辑 / 名称），
+ * 偏好连同各组收起落 localStorage（services/topics/topicsDisplayPrefs）。按状态分组时 研究中 → 待研究 → 阶段完成（默认收起），
+ * 文件夹布局每组一条吸顶分组条（TopicStatusBand），列表布局是表格（TopicsTable：表头排序、状态筛选只在列表、行内改状态），
+ * 看板（TopicsBoard）固定按状态分列 待研究 → 研究中 → 阶段完成、占满剩余高度列内各自滚动，拖卡片跨列改状态；
+ * 三种布局改状态都走 handleSetStatus（带撤销）。全程不报数。「地图」是独立开关，进整库地图，再点回到原布局。
+ * 旧分组横幅在各布局的内容最上方。
  *
  * 资料托盘与审查提示条已搬走：资料走侧栏「资料」，审查提示条在工作台首页（WorkbenchHomePage）。
  * 所有写盘都记人工编辑（markUserEdit），免得索引对账把自己的改动当成 AI 写的。
@@ -12,7 +16,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { ChevronDown, ChevronRight, LayoutGrid, Plus, Search, Share2 } from 'lucide-react';
+import { ChevronRight, Plus, Search } from 'lucide-react';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndex, useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useBookStore } from '@/stores/bookStore';
@@ -31,24 +35,24 @@ import {
   legacyGroups, legacyGroupTitle, migrateLegacyGroups, readLegacyGroupsMark, writeLegacyGroupsMark,
   type LegacyGroup,
 } from '@/services/topics/legacyGroups';
-import type { Book } from '@/types/book';
-import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import { WikiRootPrompt, useWikiTree } from '@/components/wiki/WikiTabShared';
 import { KnowledgeMap } from '@/components/wiki/KnowledgeMap';
 import { useRelationMap } from '@/components/wiki/useRelationMap';
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
-import { TopicFolderCard } from '@/components/topics/TopicFolderCard';
+import { TopicsFolders } from '@/components/topics/TopicsFolders';
+import { TopicsTable } from '@/components/topics/TopicsTable';
+import { TopicsBoard } from '@/components/topics/TopicsBoard';
+import { TopicsDisplayMenu, TopicsMapToggle } from '@/components/topics/TopicsDisplayMenu';
+import { useTopicsDisplay } from '@/components/topics/useTopicsDisplay';
+import type { TopicEntry, TopicGroupControls, TopicItemHandlers } from '@/components/topics/topicsLayout';
+import { compareTopics } from '@/services/topics/topicsDisplayPrefs';
 import { LegacyGroupsBanner } from '@/components/topics/LegacyGroupsBanner';
 import { DeleteTopicDialog, MigrateGroupsDialog, NewTopicDialog, RenameTopicDialog } from '@/components/topics/TopicDialogs';
-import { flashElement, HOME_STATUS_ORDER, StatusDot, truncateTitle } from '@/components/topics/topicVisuals';
+import { flashElement, truncateTitle } from '@/components/topics/topicVisuals';
 
 type MaterialsFilter = 'unclassified' | 'all';
-
-interface TopicEntry {
-  page: WikiPage;
-  materials: Book[];
-}
 
 function titleOf(rel: string): string {
   return (rel.split('/').pop() ?? '').replace(/\.md$/i, '');
@@ -74,9 +78,10 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
   const pins = useTopicPinsStore(s => s.pins);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  const [view, setView] = useState<'folders' | 'map'>('folders');
+  const [mapOn, setMapOn] = useState(false);
   const [query, setQuery] = useState('');
-  const [doneOpen, setDoneOpen] = useState(false);
+  const display = useTopicsDisplay();
+  const { prefs, update: updateDisplay, expand: expandGroup } = display;
   const [creating, setCreating] = useState<QuestionStatus | null>(null);
   const [renaming, setRenaming] = useState<WikiPage | null>(null);
   const [deleting, setDeleting] = useState<WikiPage | null>(null);
@@ -97,8 +102,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
     .map(page => ({
       page,
       materials: topicMaterialBookIds(page, books).map(id => booksById.get(id)!),
-    }))
-    .sort((a, b) => (b.page.mtimeMs ?? -Infinity) - (a.page.mtimeMs ?? -Infinity)),
+    })),
   [index, books, booksById]);
 
   const pinned = useMemo(() => new Set(selectPinnedRels(pins, root, index)), [pins, root, index]);
@@ -140,7 +144,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
       const rel = await createTopicFile(root, title, status);
       await refreshAll();
       setCreating(null);
-      if (status === '已回答') setDoneOpen(true);
+      expandGroup(status);
       toast('已新建主题', {
         action: {
           label: '撤销',
@@ -163,7 +167,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
       toast.error(e instanceof Error ? e.message : '新建主题失败，请重试');
       return false;
     }
-  }, [root, refreshAll, flashCard]);
+  }, [root, refreshAll, flashCard, expandGroup]);
 
   // ── 改状态：只动页头 status 那一行，撤销 = 把改之前的原文写回去 ──
   const writeBack = useCallback(async (rel: string, text: string) => {
@@ -178,7 +182,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
     try {
       const text = await readFile(root, page.rel);
       await writeBack(page.rel, setQuestionStatus(text, status));
-      if (status === '已回答') setDoneOpen(true);
+      expandGroup(status);
       toast(`「${truncateTitle(page.title, 14)}」改为${STATUS_LABEL[status]}`, {
         action: {
           label: '撤销',
@@ -189,7 +193,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
     } catch (e) {
       toast.error(e instanceof Error ? e.message : '改状态失败，请重试');
     }
-  }, [root, writeBack, flashCard]);
+  }, [root, writeBack, flashCard, expandGroup]);
 
   // ── 删除：主题文件 + 只链到它的文档。删之前把原文读下来，读全了才给撤销 ──
   const deleteTarget = useMemo(() => {
@@ -319,13 +323,40 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
   const map = useRelationMap(index);
   const [mapContainer, setMapContainer] = useState<HTMLDivElement | null>(null);
 
+  // ── 布局 ──
   const q = query.trim().toLowerCase();
+  const visible = useMemo(() => entries
+    .filter(entry => !q || entry.page.title.toLowerCase().includes(q))
+    .sort((a, b) => compareTopics(prefs.sort)(a.page, b.page)),
+  [entries, q, prefs.sort]);
+
+  const handlers = useMemo<TopicItemHandlers>(() => ({
+    onOpen: page => onOpenPage(page.rel),
+    onTogglePin: page => {
+      if (!root) return;
+      if (pinned.has(page.rel)) unpinTopic(root, page.rel);
+      else pinTopic(root, page.rel, page.title);
+    },
+    onSetStatus: (page, next) => void handleSetStatus(page, next),
+    onRename: setRenaming,
+    onDelete: setDeleting,
+  }), [root, pinned, onOpenPage, handleSetStatus]);
+
+  const groupControls = useMemo<TopicGroupControls>(() => ({
+    collapsed: prefs.collapsed,
+    onToggleGroup: display.toggleCollapsed,
+    onCreate: setCreating,
+  }), [prefs.collapsed, display.toggleCollapsed]);
+
+  // 看板占满剩余高度、列内各自滚动：滚动容器与主题区改成纵向 flex，看板吃掉剩下的高度（太矮时至少 420，整页才滚）
+  const boardOn = !!root && !mapOn && prefs.layout === 'board';
 
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-background">
       <div data-tauri-drag-region className="h-7 shrink-0" />
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto px-6 pt-2 pb-[110px]">
-        <section aria-label="主题">
+      <div ref={scrollRef} className={cn('min-h-0 flex-1 overflow-auto px-6', boardOn ? 'flex flex-col pb-6' : 'pb-[110px]')}>
+        {/* 上边距放在里面：滚动容器自己带 padding-top 时吸顶的分组条 / 表头会停在留白下沿，卡片从缝里透出来 */}
+        <section aria-label="主题" className={cn('pt-2', boardOn && 'flex flex-1 flex-col')}>
           <h1 className="sr-only">主题</h1>
           <div className={ZONE_HEAD}>
             <nav aria-label="主题首页导航" className="flex items-center gap-0.5 text-xs text-muted-foreground">
@@ -334,7 +365,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
               <span aria-current="page" className="px-1.5 py-[3px] text-foreground">主题</span>
             </nav>
             <span className="flex-1" />
-            {view === 'folders' && (
+            {!mapOn && (
               <label className="flex h-8 w-[220px] items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-muted-foreground">
                 <Search aria-hidden="true" className="size-3.5" />
                 <input
@@ -346,22 +377,15 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
                 />
               </label>
             )}
-            <div className="inline-flex h-8 gap-0.5 rounded-lg border border-black/[0.035] bg-muted p-[3px]">
-              {([['folders', '文件夹', LayoutGrid], ['map', '地图', Share2]] as const).map(([key, label, Icon]) => (
-                <button
-                  key={key}
-                  type="button"
-                  aria-pressed={view === key}
-                  onClick={() => setView(key)}
-                  className={cn(
-                    'inline-flex items-center gap-1.5 rounded-md px-2.5 text-[13px] text-muted-foreground',
-                    view === key && 'bg-background text-foreground shadow-[0_1px_2px_rgba(0,0,0,.08)]',
-                  )}
-                >
-                  <Icon aria-hidden="true" className="size-3.5" />{label}
-                </button>
-              ))}
-            </div>
+            <TopicsDisplayMenu
+              prefs={prefs}
+              mapOn={mapOn}
+              onPickLayout={layout => { updateDisplay(() => ({ layout })); setMapOn(false); }}
+              onSetGroup={group => updateDisplay(() => ({ group }))}
+              onSetSort={sort => updateDisplay(() => ({ sort }))}
+              onReset={display.reset}
+            />
+            <TopicsMapToggle on={mapOn} onToggle={() => setMapOn(on => !on)} />
             <Button disabled={!root} onClick={() => setCreating('未解答')} className="h-8 gap-1.5 px-3 text-[13px]">
               <Plus className="size-3.5" />新建主题
             </Button>
@@ -369,7 +393,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
 
           {!root ? (
             <WikiRootPrompt hint="选择知识库目录后，这里会列出你的学习主题。" />
-          ) : view === 'map' ? (
+          ) : mapOn ? (
             <div data-testid="topics-map" className="h-[calc(100vh-180px)] min-h-[540px] overflow-hidden rounded-xl border border-border bg-background p-3">
               <div ref={setMapContainer} className="h-full" />
               {map.root && (
@@ -390,61 +414,37 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
               {showBanner && (
                 <LegacyGroupsBanner groups={groups} onPick={() => setMigrateOpen(true)} onDismiss={dismissBanner} />
               )}
-              {HOME_STATUS_ORDER.map(status => {
-                const list = entries.filter(entry => entry.page.status === status && (!q || entry.page.title.toLowerCase().includes(q)));
-                const folded = status === '已回答' && !doneOpen && !q;
-                return (
-                  <section key={status} data-topic-section={status} aria-label={STATUS_LABEL[status]} className="mb-[22px]">
-                    <div className="mb-2.5 flex h-7 items-center gap-2">
-                      <StatusDot status={status} />
-                      <h3 className="text-[13px] font-semibold">{STATUS_LABEL[status]}</h3>
-                      {status === '已回答' ? (
-                        <button
-                          type="button"
-                          aria-expanded={!folded}
-                          onClick={() => setDoneOpen(open => !open)}
-                          className="inline-flex items-center gap-1 rounded-md px-1.5 py-[3px] text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
-                        >
-                          {folded ? '展开' : '收起'}
-                          {folded ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          aria-label={`在「${STATUS_LABEL[status]}」新建`}
-                          title={`在「${STATUS_LABEL[status]}」新建`}
-                          onClick={() => setCreating(status)}
-                          className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-                        >
-                          <Plus className="size-3.5" />
-                        </button>
-                      )}
-                    </div>
-                    {!folded && (
-                      <div className="grid grid-cols-[repeat(auto-fill,minmax(172px,1fr))] gap-x-5 gap-y-[22px]">
-                        {list.length === 0 ? (
-                          <div className="px-0.5 py-1 text-xs text-muted-foreground">{q ? '没有匹配的主题' : '暂无'}</div>
-                        ) : list.map(({ page, materials }) => (
-                          <TopicFolderCard
-                            key={page.rel}
-                            page={page}
-                            materials={materials}
-                            pinned={pinned.has(page.rel)}
-                            onOpen={() => onOpenPage(page.rel)}
-                            onTogglePin={() => {
-                              if (pinned.has(page.rel)) unpinTopic(root, page.rel);
-                              else pinTopic(root, page.rel, page.title);
-                            }}
-                            onSetStatus={next => void handleSetStatus(page, next)}
-                            onRename={() => setRenaming(page)}
-                            onDelete={() => setDeleting(page)}
-                          />
-                        ))}
-                      </div>
-                    )}
-                  </section>
-                );
-              })}
+              {prefs.layout === 'board' ? (
+                <div className="flex min-h-[420px] flex-1 flex-col">
+                  <TopicsBoard
+                    entries={visible}
+                    searching={!!q}
+                    pinned={pinned}
+                    handlers={handlers}
+                    groups={groupControls}
+                  />
+                </div>
+              ) : prefs.layout === 'list' ? (
+                <TopicsTable
+                  entries={visible}
+                  grouped={prefs.group === 'status'}
+                  searching={!!q}
+                  sort={prefs.sort}
+                  onSort={sort => updateDisplay(() => ({ sort }))}
+                  pinned={pinned}
+                  handlers={handlers}
+                  groups={groupControls}
+                />
+              ) : (
+                <TopicsFolders
+                  entries={visible}
+                  grouped={prefs.group === 'status'}
+                  searching={!!q}
+                  pinned={pinned}
+                  handlers={handlers}
+                  groups={groupControls}
+                />
+              )}
             </>
           )}
         </section>

@@ -11,7 +11,7 @@ import {
   DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu';
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
-import { HOME_STATUS_ORDER, StatusDot } from './topicVisuals';
+import { HOME_STATUS_ORDER, StatusRing } from './topicVisuals';
 
 /** .menu .opt */
 export const MENU_ITEM = 'min-h-8 gap-2.5 px-2 py-1.5 text-[13px]';
@@ -30,7 +30,7 @@ export function TopicStatusRadioGroup({ status, label, onSetStatus }: {
       >
         {HOME_STATUS_ORDER.map(s => (
           <DropdownMenuRadioItem key={s} value={s} closeOnClick className={cn(MENU_ITEM, 'pr-8')}>
-            <StatusDot status={s} />
+            <StatusRing status={s} />
             <span className="flex-1">{STATUS_LABEL[s]}</span>
           </DropdownMenuRadioItem>
         ))}
