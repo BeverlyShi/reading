@@ -1,35 +1,85 @@
 /**
- * InboxPage — 「订阅」一级页的三种视图（PRD §3.2；主题书架合并后订阅独立成一级导航）。
+ * InboxPage — 「订阅」一级页的三种视图（PRD §3.2；订阅页表格化方案 2026-10-07）。
  *
- * 筛选器（全部 / 文件夹 / 单个源）已并进全局侧栏的「订阅」子树（见 AppSidebar），本页自己不再有左栏，
- * 只按 inboxStore 里的当前范围出内容。列表视图收窄居中：标题行（源名 / 文件夹名 / 全部条目 + 一段小灰字
- * 说范围，右边刷新、全部标记已看）下面一道线，条目平铺。
+ * 范围（全部 / 主题 / 单个订阅源）由全局侧栏的「订阅」子树和本页面包屑切换，都存在 inboxStore 里，本页只按它出内容：
+ * - 全部 / 主题：页头面包屑「订阅」或「订阅 › 主题名」+ 刷新，工具条（搜索 / 时间 / 状态 /〔全部页〕主题 / 重置 +
+ *   添加订阅源），下面是订阅源表格（FeedSourceTable）。
+ * - 单个订阅源：面包屑「订阅 › 主题名 › 源名」+ 刷新，下面是这个源的条目流（InboxList）。
  *
  * 「发现」（`view='manager'`，加源与管理已订阅的源）与条目正文（`view='item'`）也在这一屏里，
- * 容器（宽度、面包屑行高）由这里统一给，三种视图字体间距一致。
+ * 容器（宽度、面包屑行高）由这里统一给。
  *
  * 拉取由 inboxStore 的调度器在应用级驱动，本页只订阅结果，不自己发起轮询。
  */
-import { useEffect, useMemo, useRef } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ChevronRight, Plus, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { getAdjacentItemIds } from '@/services/feed/adjacentItems';
-import { selectVisibleItems, useInboxStore } from '@/stores/inboxStore';
+import {
+  buildSourceRows, feedFolderOf, feedsInScope, itemDays, matchPreset, presetRange, readingRange,
+  UNFILED_FOLDER_NAME,
+} from '@/services/feed/feedTable';
+import { useInboxStore } from '@/stores/inboxStore';
 import { InboxList } from './InboxList';
 import { FeedManagerPane } from './FeedManagerPane';
 import { FeedItemReaderPane } from './FeedItemReaderPane';
+import { AddSourceButton, FeedFilterBar } from './FeedFilterBar';
+import { FeedSourceTable } from './FeedSourceTable';
+import { AddSourceDialog } from './AddSourceDialog';
 
-/** 列表工具行的「刷新」「全部标记已看」：照原型 `.btn.sm.ghost`，无边框、#525252 字，悬停浅底字变深 */
-const TOOL_BTN = 'border-0 rounded-md px-2.5 text-xs font-medium text-foreground/80 hover:bg-muted hover:text-foreground';
+/** 页头的「刷新」：ghost，无边框，悬停出浅底 */
+const TOOL_BTN = 'h-8 gap-1.5 rounded-md px-2.5 text-[13px] font-normal';
+
+/** 面包屑：前面各段可点（灰字、悬停变深），最后一段是 20px / 700 的页面标题 */
+function ScopeCrumbs({ items, title, children }: {
+  items: Array<{ label: string; onClick: () => void }>;
+  title: string;
+  /** 标题后面的附件（「已暂停」chip） */
+  children?: ReactNode;
+}) {
+  return (
+    <div className="flex min-w-0 flex-1 items-center gap-1.5">
+      {items.map(item => (
+        <Fragment key={item.label}>
+          <button
+            type="button"
+            onClick={item.onClick}
+            className="shrink-0 rounded-sm text-[13px] text-muted-foreground outline-hidden transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {item.label}
+          </button>
+          <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/60" />
+        </Fragment>
+      ))}
+      <h1 className="min-w-0 truncate text-xl leading-snug font-bold">{title}</h1>
+      {children}
+    </div>
+  );
+}
+
+function LoadingTable() {
+  return (
+    <div className="space-y-3 rounded-xl border border-border p-4">
+      {[0, 1, 2].map(i => (
+        <div key={i} className="flex items-center gap-3">
+          <Skeleton className="size-5 shrink-0 rounded-sm" />
+          <Skeleton className="h-3.5 w-40" />
+          <Skeleton className="h-3.5 flex-1" />
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, onOpenInbox, onOpenBook, onOpenSavedBook }: {
-  /** list = 条目列表；manager = 发现（加源、管理已订阅）；item = 条目正文。 */
+  /** list = 订阅表格 / 订阅源页（看 inboxStore 的范围）；manager = 发现（加源、管理已订阅）；item = 条目正文。 */
   view?: 'list' | 'manager' | 'item';
   /** view='item' 时要读的那一条。 */
   itemId?: string;
   onOpenItem: (itemId: string) => void;
-  /** 进发现页（列表空态用它）。 */
+  /** 进发现页（没有订阅源时的空态用它）。 */
   onOpenManager: () => void;
   /** 回列表视图；给了 feedId 顺带把范围切到那个源（null = 「全部」）。 */
   onOpenInbox: (feedId?: string | null) => void;
@@ -42,37 +92,37 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
   const folders = useInboxStore(s => s.folders);
   const items = useInboxStore(s => s.items);
   const loading = useInboxStore(s => s.loading);
-  const selectedFeedId = useInboxStore(s => s.selectedFeedId);
-  const selectedFolderId = useInboxStore(s => s.selectedFolderId);
-  const selectFeed = useInboxStore(s => s.selectFeed);
-  const markAllSeen = useInboxStore(s => s.markAllSeen);
+  const scope = useInboxStore(s => s.scope);
+  const filters = useInboxStore(s => s.filters);
+  const sort = useInboxStore(s => s.sort);
+  const setScope = useInboxStore(s => s.setScope);
+  const setFilters = useInboxStore(s => s.setFilters);
+  const resetFilters = useInboxStore(s => s.resetFilters);
+  const setSort = useInboxStore(s => s.setSort);
   const refreshNow = useInboxStore(s => s.refreshNow);
+  const [addOpen, setAddOpen] = useState(false);
 
-  const visibleItems = useMemo(
-    () => selectVisibleItems({ items, feeds, selectedFeedId, selectedFolderId }),
-    [items, feeds, selectedFeedId, selectedFolderId],
-  );
-  const selectedFeed = feeds.find(feed => feed.id === selectedFeedId);
-  const selectedFolder = folders.find(folder => folder.id === selectedFolderId);
   const manager = view === 'manager';
   const reading = view === 'item' && !!itemId;
 
-  // 标题行右边那段小灰字：只有单个源报它所在的文件夹（未归类不报）。不报源数——界面不放计数。
-  const scopeNote = selectedFeedId
-    ? folders.find(folder => folder.id === selectedFeed?.folderId)?.name ?? null
-    : null;
+  const scopeFeed = scope.kind === 'feed' ? feeds.find(feed => feed.id === scope.feedId) : undefined;
+  const scopeFolderId = scope.kind === 'folder' ? scope.folderId : scopeFeed ? feedFolderOf(scopeFeed, folders) : undefined;
+  const folderName = (id: string | null) =>
+    (id === null ? UNFILED_FOLDER_NAME : folders.find(folder => folder.id === id)?.name ?? UNFILED_FOLDER_NAME);
 
-  // 选中的源 / 文件夹被删了就退回「全部」，免得标题和列表对着一个不存在的范围。
+  // 范围指向的源 / 主题被删了就退回「全部」，免得标题和表格对着一个不存在的范围。
   // 列表还没加载出来（空数组）时不算「没了」，别在开机那一下把记着的选择清掉。
   useEffect(() => {
-    if (selectedFeedId && feeds.length && !selectedFeed) selectFeed(null);
-    else if (selectedFolderId && folders.length && !selectedFolder) selectFeed(null);
-  }, [selectedFeedId, selectedFolderId, feeds.length, folders.length, selectedFeed, selectedFolder, selectFeed]);
+    if (scope.kind === 'feed' && feeds.length && !scopeFeed) setScope({ kind: 'all' });
+    else if (scope.kind === 'folder' && scope.folderId && folders.length && !folders.some(f => f.id === scope.folderId)) {
+      setScope({ kind: 'all' });
+    }
+  }, [scope, feeds.length, folders, scopeFeed, setScope]);
 
-  // 翻篇的范围就是刚才那一列，顺序与列表一致。
+  // 翻篇的范围就是刚才那一页（订阅源页 = 这个源的全部消息；表格 = 范围内按时间 / 搜索 / 主题筛过的消息）。
   const readingItem = reading ? items.find(item => item.id === itemId) : undefined;
   const { prevId, nextId } = reading
-    ? getAdjacentItemIds(visibleItems, itemId!)
+    ? getAdjacentItemIds(readingRange(feeds, items, scope, filters, folders), itemId!)
     : { prevId: null, nextId: null };
 
   // 正在读的条目被连带删掉（比如它所属的源被取消订阅）时回到列表，
@@ -85,34 +135,133 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
     if (hadReadingItem.current) { hadReadingItem.current = false; onOpenInbox(); }
   }, [reading, readingItem, onOpenInbox]);
 
+  const rows = useMemo(
+    () => (view === 'list' && scope.kind !== 'feed' ? buildSourceRows(feeds, items, scope, filters, sort, folders) : []),
+    [view, feeds, items, scope, filters, sort, folders],
+  );
+  /** 日历上的小蓝点：当前范围里有消息的日子（不看时间 / 状态筛选） */
+  const days = useMemo(() => {
+    if (view !== 'list') return new Set<number>();
+    const ids = new Set(feedsInScope(feeds, folders, scope).map(feed => feed.id));
+    return itemDays(items.filter(item => ids.has(item.feedId)));
+  }, [view, feeds, folders, scope, items]);
+  const hasUnfiled = useMemo(() => feeds.some(feed => feedFolderOf(feed, folders) === null), [feeds, folders]);
+  const feedItems = useMemo(
+    () => (scope.kind === 'feed' ? items.filter(item => item.feedId === scope.feedId && item.status !== 'ignored') : []),
+    [items, scope],
+  );
+
   if (view === 'list') {
-    return (
-      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
-        <div className="mx-auto flex min-h-0 w-full max-w-[880px] flex-1 flex-col">
-          {/* .feeds-main .toolbar */}
-          <div data-tauri-drag-region className="flex min-h-[60px] shrink-0 items-center gap-2 px-6 pt-4 pb-3">
-            <h1 className="min-w-0 truncate text-base font-semibold">
-              {selectedFeed?.title ?? selectedFolder?.name ?? '全部条目'}
-            </h1>
-            {scopeNote && <span className="mr-1.5 shrink-0 text-xs text-muted-foreground">{scopeNote}</span>}
-            <span className="flex-1" />
-            {/* .btn.sm.ghost：无边框，悬停出浅底 */}
-            <Button variant="ghost" size="sm" className={TOOL_BTN} disabled={loading} onClick={() => void refreshNow()}>
-              <RefreshCw className={cn(loading && 'animate-spin')} />刷新
-            </Button>
-            <Button variant="ghost" size="sm" className={TOOL_BTN} onClick={() => void markAllSeen()}>全部标记已看</Button>
-          </div>
-          <div className="flex min-h-0 flex-1 flex-col border-t border-border">
-            <InboxList
-              items={visibleItems}
-              feeds={feeds}
-              loading={loading}
-              onOpenItem={onOpenItem}
-              onOpenManager={onOpenManager}
-              onOpenBook={onOpenBook}
-            />
+    const goAll = () => setScope({ kind: 'all' });
+    const goFolder = (folderId: string | null) => setScope({ kind: 'folder', folderId });
+    const refreshButton = (
+      <Button variant="ghost" className={TOOL_BTN} disabled={loading} onClick={() => void refreshNow()}>
+        <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />刷新
+      </Button>
+    );
+
+    if (scope.kind === 'feed') {
+      return (
+        <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-3.5 px-9 pt-6 pb-10">
+              <div data-tauri-drag-region className="flex min-h-9 flex-wrap items-center gap-2">
+                <ScopeCrumbs
+                  items={[
+                    { label: '订阅', onClick: goAll },
+                    ...(scopeFeed ? [{ label: folderName(scopeFolderId ?? null), onClick: () => goFolder(scopeFolderId ?? null) }] : []),
+                  ]}
+                  title={scopeFeed?.title ?? ''}
+                >
+                  {scopeFeed && !scopeFeed.enabled && (
+                    <span className="ml-1.5 inline-flex h-[22px] shrink-0 items-center rounded-full bg-muted px-2 text-[11px] text-foreground/70">
+                      已暂停更新
+                    </span>
+                  )}
+                </ScopeCrumbs>
+                {refreshButton}
+              </div>
+              <div className="overflow-hidden rounded-xl border border-border">
+                <InboxList
+                  items={feedItems}
+                  feeds={feeds}
+                  loading={loading}
+                  onOpenItem={onOpenItem}
+                  onOpenManager={onOpenManager}
+                  onOpenBook={onOpenBook}
+                />
+              </div>
+            </div>
           </div>
         </div>
+      );
+    }
+
+    const isAll = scope.kind === 'all';
+    const now = Date.now();
+    const todayEmpty = matchPreset(filters.time, now) === 'today' && filters.status === 'all' && !filters.q.trim();
+    const empty = (
+      <div className="flex flex-col items-center gap-2.5 border-t border-border/60 px-4 py-14 text-[13px] text-muted-foreground">
+        <span>{todayEmpty ? '今天还没有更新' : '没有符合条件的内容'}</span>
+        <Button
+          variant="outline"
+          className="h-8 px-3 text-[13px] font-medium text-foreground"
+          onClick={() => (todayEmpty ? setFilters({ time: presetRange('week', Date.now()) }) : resetFilters())}
+        >
+          {todayEmpty ? '看最近 7 天' : '重置筛选'}
+        </Button>
+      </div>
+    );
+
+    return (
+      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-3.5 px-9 pt-6 pb-10">
+            <div data-tauri-drag-region className="flex min-h-9 flex-wrap items-center gap-2">
+              <ScopeCrumbs
+                items={isAll ? [] : [{ label: '订阅', onClick: goAll }]}
+                title={isAll ? '订阅' : folderName(scope.folderId)}
+              />
+              {refreshButton}
+            </div>
+
+            {loading && !feeds.length ? <LoadingTable /> : !feeds.length ? (
+              <div className="flex flex-col items-start gap-3 py-6">
+                <p className="text-sm text-muted-foreground">还没有订阅源。</p>
+                <Button variant="outline" size="sm" onClick={onOpenManager}>
+                  <Plus className="text-muted-foreground" />发现更多源
+                </Button>
+              </div>
+            ) : (
+              <>
+                <FeedFilterBar
+                  filters={filters}
+                  showTopics={isAll}
+                  folders={folders}
+                  hasUnfiled={hasUnfiled}
+                  itemDays={days}
+                  searchPlaceholder="搜索订阅源或消息…"
+                  onChange={setFilters}
+                  onReset={resetFilters}
+                  actions={<AddSourceButton onClick={() => setAddOpen(true)} />}
+                />
+                <FeedSourceTable
+                  key={isAll ? 'all' : `folder:${scope.folderId ?? ''}`}
+                  rows={rows}
+                  folders={folders}
+                  showTopicColumn={isAll}
+                  sort={sort}
+                  onSort={setSort}
+                  onOpenFeed={feedId => setScope({ kind: 'feed', feedId })}
+                  onOpenItem={onOpenItem}
+                  onOpenBook={onOpenBook}
+                  empty={empty}
+                />
+              </>
+            )}
+          </div>
+        </div>
+        <AddSourceDialog open={addOpen} onOpenChange={setAddOpen} />
       </div>
     );
   }

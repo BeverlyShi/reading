@@ -1,7 +1,7 @@
 /**
  * AppSidebar.test.tsx — 左侧主导航：「资料」红点、「主题」一行（点文字进主题首页、箭头只开合）、
  * 固定主题（点击 / 取消 / 拖入 / 排序）、高亮规则、订阅红点与折叠态降级、
- * 订阅子树（文件夹 / 源 / 发现、拖拽、右键、新建改名）。
+ * 订阅子树（主题 / 未分类 / 发现、右键、新建改名）。
  *
  * wiki 两个 store、bookStore 与 inboxStore 全部 mock 成纯数据；固定主题与订阅子树开合用真 store
  * （它们就是 localStorage 偏好），toast 换成桩件看文案。
@@ -13,7 +13,8 @@ import type { WikiPage } from '@/services/wiki/wikiIndex';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
 import type { Feed, FeedFolder, FeedItem } from '@/services/feed/types';
 import { SidebarProvider } from '@/components/ui/sidebar';
-import { FEED_DRAG_TYPE, TOPIC_DRAG_TYPE } from '@/lib/dragTypes';
+import { TOPIC_DRAG_TYPE } from '@/lib/dragTypes';
+import type { FeedScope } from '@/services/feed/feedTable';
 import { useTopicPinsStore } from '@/stores/topicPinsStore';
 import { useFeedSidebarStore } from '@/stores/feedSidebarStore';
 import { AppSidebar, type FeedsView, type TabKey } from '../AppSidebar';
@@ -30,13 +31,11 @@ const state = vi.hoisted(() => ({
   feeds: [] as Feed[],
   folders: [] as FeedFolder[],
   feedItems: [] as FeedItem[],
-  selectedFeedId: null as string | null,
-  selectedFolderId: null as string | null,
+  scope: { kind: 'all' } as FeedScope,
   inbox: {
     createFolder: vi.fn(),
     renameFolder: vi.fn(async (_id: string, _name: string) => {}),
     deleteFolder: vi.fn(async (_id: string) => 0),
-    moveFeedToFolder: vi.fn(async (_feedId: string, _folderId: string | null) => {}),
     markFolderSeen: vi.fn(async (_id: string) => {}),
   },
   toast: Object.assign(vi.fn(), { error: vi.fn() }),
@@ -57,7 +56,7 @@ vi.mock('@/stores/inboxStore', () => {
   const snapshot = () => ({
     unseenTodayCount: state.unseenTodayCount,
     feeds: state.feeds, folders: state.folders, items: state.feedItems,
-    selectedFeedId: state.selectedFeedId, selectedFolderId: state.selectedFolderId,
+    scope: state.scope,
     ...state.inbox,
   });
   return {
@@ -102,7 +101,6 @@ const handlers = {
   openUnclassified: vi.fn(),
   openTopic: vi.fn(),
   openFeeds: vi.fn(),
-  openFeed: vi.fn(),
   openFeedFolder: vi.fn(),
   openFeedDiscover: vi.fn(),
   openSettings: vi.fn(),
@@ -129,7 +127,6 @@ function renderSidebar({
         onOpenUnclassified={handlers.openUnclassified}
         onOpenTopic={handlers.openTopic}
         onOpenFeeds={handlers.openFeeds}
-        onOpenFeed={handlers.openFeed}
         onOpenFeedFolder={handlers.openFeedFolder}
         onOpenFeedDiscover={handlers.openFeedDiscover}
         onOpenSettings={handlers.openSettings}
@@ -165,9 +162,8 @@ beforeEach(() => {
   state.feeds = [];
   state.folders = [];
   state.feedItems = [];
-  state.selectedFeedId = null;
-  state.selectedFolderId = null;
-  useFeedSidebarStore.setState({ feedsOpen: true, closedFolderIds: [] });
+  state.scope = { kind: 'all' };
+  useFeedSidebarStore.setState({ feedsOpen: true });
   state.root = state.indexedRoot = '/wiki';
   state.loading = false;
   state.error = null;
@@ -500,43 +496,46 @@ describe('点击', () => {
 describe('订阅子树', () => {
   const feedsButton = () => screen.getByRole('button', { name: /^订阅/ });
   const feedSubList = () => screen.getByTestId('feed-sub-list');
-  const feedRow = (id: string) => document.querySelector<HTMLElement>(`[data-feed="${id}"]`)!;
-  const folderBox = (id: string) => document.querySelector<HTMLElement>(`[data-feed-folder="${id}"]`)!;
+  const folderButton = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
 
   beforeEach(() => {
     state.folders = [folder('f1', '科技'), folder('f2', '空的', 1)];
     state.feeds = [
       feed('a', '少数派', { folderId: 'f1' }),
       feed('b', '阮一峰'),
-      feed('c', '停掉的源', { enabled: false }),
+      feed('c', '停掉的源', { enabled: false, folderId: 'f2' }),
       feed('d', '孤儿源', { folderId: 'gone' }),
-      feed('e', '失败的源', { failCount: 3 }),
     ];
   });
 
-  it('文件夹在前、未归类的源在后、最后是「发现更多源」；停用的源不显示，空文件夹有提示', () => {
+  it('只列主题，然后是「未分类」，最后是「发现更多源」；不列单个源、主题没有展开箭头', () => {
     renderSidebar();
     const labels = within(feedSubList()).getAllByRole('button')
       .map(button => button.getAttribute('aria-label') ?? button.textContent);
-    expect(labels).toEqual([
-      '科技', '收起「科技」', '少数派',
-      '空的', '收起「空的」',
-      '阮一峰', '孤儿源', '失败的源',
-      '发现更多源',
-    ]);
-    expect(screen.queryByText('停掉的源')).not.toBeInTheDocument();
-    expect(within(folderBox('f2')).getByText('把源拖到这里')).toBeInTheDocument();
-    expect(within(feedRow('e')).getByText('失败的源')).toHaveClass('text-destructive');
+    expect(labels).toEqual(['科技', '空的', '未分类', '发现更多源']);
+    expect(screen.queryByText('少数派')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /收起「/ })).not.toBeInTheDocument();
   });
 
-  it('点父项看全部、点文件夹名看合并条目、点源、点发现', () => {
+  it('没有没归进主题的源时不出「未分类」（指向已删主题的源算未分类）', () => {
+    state.feeds = [feed('a', '少数派', { folderId: 'f1' })];
+    const { unmount } = renderSidebar();
+    expect(within(feedSubList()).queryByText('未分类')).not.toBeInTheDocument();
+    unmount();
+
+    state.feeds = [feed('a', '少数派', { folderId: 'gone' })];
+    renderSidebar();
+    expect(within(feedSubList()).getByText('未分类')).toBeInTheDocument();
+  });
+
+  it('点父项 = 全部、点主题 = 该主题（「未分类」传 null）、点发现', () => {
     renderSidebar();
     fireEvent.click(feedsButton());
     expect(handlers.openFeeds).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole('button', { name: '科技' }));
+    fireEvent.click(folderButton('科技'));
     expect(handlers.openFeedFolder).toHaveBeenCalledWith('f1');
-    fireEvent.click(feedRow('b'));
-    expect(handlers.openFeed).toHaveBeenCalledWith('b');
+    fireEvent.click(folderButton('未分类'));
+    expect(handlers.openFeedFolder).toHaveBeenLastCalledWith(null);
     fireEvent.click(screen.getByRole('button', { name: '发现更多源' }));
     expect(handlers.openFeedDiscover).toHaveBeenCalledOnce();
   });
@@ -546,147 +545,124 @@ describe('订阅子树', () => {
     renderSidebar();
     expect(within(feedsButton()).queryByRole('img', { name: '有新条目' })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '收起订阅源' }));
+    fireEvent.click(screen.getByRole('button', { name: '收起订阅主题' }));
     expect(screen.queryByTestId('feed-sub-list')).not.toBeInTheDocument();
     expect(within(feedsButton()).getByRole('img', { name: '有新条目' })).toBeInTheDocument();
     expect(localStorage.getItem('wenji.sidebar.feedsOpen')).toBe('false');
     expect(handlers.openFeeds).not.toHaveBeenCalled();
   });
 
-  it('源有未看亮红点；文件夹收起时由文件夹替它亮，展开时文件夹不亮', () => {
-    state.feedItems = [feedItem('x', 'a'), feedItem('y', 'b', 'seen')];
+  it('主题里任一源有未看就亮红点（暂停的源也算），未分类同理', () => {
+    state.feedItems = [feedItem('x', 'c'), feedItem('y', 'a', 'seen'), feedItem('z', 'd')];
     renderSidebar();
-    expect(screen.getByRole('img', { name: '少数派有未看内容' })).toBeInTheDocument();
-    expect(screen.queryByRole('img', { name: '阮一峰有未看内容' })).not.toBeInTheDocument();
+    expect(screen.getByRole('img', { name: '空的有未看内容' })).toBeInTheDocument();
     expect(screen.queryByRole('img', { name: '科技有未看内容' })).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: '收起「科技」' }));
-    expect(feedRow('a')).toBeNull();
-    expect(screen.getByRole('img', { name: '科技有未看内容' })).toBeInTheDocument();
-    expect(useFeedSidebarStore.getState().closedFolderIds).toEqual(['f1']);
+    expect(screen.getByRole('img', { name: '未分类有未看内容' })).toBeInTheDocument();
   });
 
-  it('新建文件夹按钮：建好后展开子树并进入改名，回车提交', async () => {
+  it('新建主题按钮：建好后展开子树并进入改名，回车提交', async () => {
     useFeedSidebarStore.setState({ feedsOpen: false });
     state.inbox.createFolder.mockImplementation(async () => {
-      const created = folder('new', '未命名文件夹', 2);
+      const created = folder('new', '未命名主题', 2);
       state.folders = [...state.folders, created];
       return created;
     });
     renderSidebar();
-    fireEvent.click(screen.getByRole('button', { name: '新建文件夹' }));
-    const input = await screen.findByRole('textbox', { name: '文件夹名称' });
+    fireEvent.click(screen.getByRole('button', { name: '新建主题' }));
+    const input = await screen.findByRole('textbox', { name: '主题名称' });
     expect(state.inbox.createFolder).toHaveBeenCalledOnce();
-    expect(input).toHaveValue('未命名文件夹');
+    expect(input).toHaveValue('未命名主题');
     expect(feedSubList()).toContainElement(input);
 
     fireEvent.change(input, { target: { value: '读书' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(state.inbox.renameFolder).toHaveBeenCalledWith('new', '读书');
-    expect(screen.queryByRole('textbox', { name: '文件夹名称' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: '主题名称' })).not.toBeInTheDocument();
   });
 
   it('改名时 Esc 放弃、输入法组字中的回车不提交', async () => {
     state.inbox.createFolder.mockImplementation(async () => {
-      const created = folder('new', '未命名文件夹', 2);
+      const created = folder('new', '未命名主题', 2);
       state.folders = [...state.folders, created];
       return created;
     });
     renderSidebar();
-    fireEvent.click(screen.getByRole('button', { name: '新建文件夹' }));
-    const input = await screen.findByRole('textbox', { name: '文件夹名称' });
+    fireEvent.click(screen.getByRole('button', { name: '新建主题' }));
+    const input = await screen.findByRole('textbox', { name: '主题名称' });
     fireEvent.change(input, { target: { value: '读' } });
     fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
     expect(input).toBeInTheDocument();
     fireEvent.keyDown(input, { key: 'Escape' });
-    expect(screen.queryByRole('textbox', { name: '文件夹名称' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: '主题名称' })).not.toBeInTheDocument();
     expect(state.inbox.renameFolder).not.toHaveBeenCalled();
   });
 
-  it('拖源到文件夹 = 放进去并展开；拖到「订阅」行 = 移出到未归类', () => {
-    useFeedSidebarStore.setState({ closedFolderIds: ['f2'] });
+  it('右键「订阅」只有新建主题', async () => {
     renderSidebar();
-
-    fireEvent.dragStart(feedRow('b'));
-    expect(feedRow('b')).toHaveClass('opacity-40');
-    fireEvent.dragOver(folderBox('f2'), { dataTransfer: { types: [] } });
-    expect(folderBox('f2')).toHaveAttribute('data-feed-drop', 'true');
-    fireEvent.drop(folderBox('f2'), { dataTransfer: { types: [], getData: () => '' } });
-    expect(state.inbox.moveFeedToFolder).toHaveBeenCalledWith('b', 'f2');
-    expect(useFeedSidebarStore.getState().closedFolderIds).toEqual([]);
-    expect(feedRow('b')).not.toHaveClass('opacity-40');
-
-    fireEvent.drop(feedsButton(), { dataTransfer: { types: [FEED_DRAG_TYPE], getData: () => 'a' } });
-    expect(state.inbox.moveFeedToFolder).toHaveBeenLastCalledWith('a', null);
+    fireEvent.contextMenu(feedsButton());
+    expect(await screen.findByRole('menuitem', { name: '新建主题' })).toBeInTheDocument();
+    expect(screen.getAllByRole('menuitem')).toHaveLength(1);
   });
 
-  it('订阅的落点不接主题拖拽，工作台那块也不接源拖拽', () => {
+  it('右键主题删除：只拆主题，说明源回「未分类」，不报数', async () => {
     renderSidebar();
-    fireEvent.dragOver(folderBox('f1'), { dataTransfer: { types: [TOPIC_DRAG_TYPE] } });
-    expect(folderBox('f1')).not.toHaveAttribute('data-feed-drop');
-    fireEvent.drop(folderBox('f1'), { dataTransfer: { types: [TOPIC_DRAG_TYPE], getData: () => '' } });
-    expect(state.inbox.moveFeedToFolder).not.toHaveBeenCalled();
-
-    fireEvent.dragOver(subList(), { dataTransfer: { types: [FEED_DRAG_TYPE] } });
-    expect(subList()).not.toHaveAttribute('data-drop-zone');
-  });
-
-  it('右键文件夹删除：只拆文件夹，toast 报回到未归类的源数', async () => {
-    state.feeds = [...state.feeds, feed('z', '停用的成员', { folderId: 'f1', enabled: false })];
-    state.inbox.deleteFolder.mockResolvedValue(2);
-    renderSidebar();
-    fireEvent.contextMenu(screen.getByRole('button', { name: '科技' }));
-    expect(await screen.findByText('2 个源会回到未归类')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('menuitem', { name: '删除文件夹' }));
+    fireEvent.contextMenu(folderButton('科技'));
+    expect(await screen.findByText('其中的订阅源会回到「未分类」')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitem', { name: '删除主题' }));
     expect(state.inbox.deleteFolder).toHaveBeenCalledWith('f1');
-    await waitFor(() => expect(state.toast).toHaveBeenCalledWith('已删除文件夹「科技」，2 个源回到未归类'));
+    await waitFor(() => expect(state.toast).toHaveBeenCalledWith('已删除主题「科技」，其中的订阅源回到「未分类」'));
   });
 
-  it('右键文件夹：没有未看时「全部标记已看」置灰', async () => {
+  it('右键主题：没有未看时「全部标记已看」置灰', async () => {
     renderSidebar();
-    fireEvent.contextMenu(screen.getByRole('button', { name: '科技' }));
+    fireEvent.contextMenu(folderButton('科技'));
     expect(await screen.findByRole('menuitem', { name: '全部标记已看' })).toHaveAttribute('aria-disabled', 'true');
   });
 
-  it('右键源「移动到…」：勾着当前所在，点别的文件夹就移过去', async () => {
+  it('「未分类」没有右键菜单', () => {
     renderSidebar();
-    fireEvent.contextMenu(feedRow('a'));
-    fireEvent.click(await screen.findByRole('menuitem', { name: '移动到…' }));
-    const target = await screen.findByRole('menuitem', { name: '空的' });
-    expect(screen.getByRole('menuitem', { name: /科技/ })).toContainElement(screen.getByLabelText('当前所在'));
-    fireEvent.click(target);
-    expect(state.inbox.moveFeedToFolder).toHaveBeenCalledWith('a', 'f2');
+    fireEvent.contextMenu(folderButton('未分类'));
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  it('订阅的子树不接主题拖拽', () => {
+    renderSidebar();
+    const box = document.querySelector<HTMLElement>('[data-feed-folder="f1"]')!;
+    fireEvent.dragOver(box, { dataTransfer: { types: [TOPIC_DRAG_TYPE] } });
+    fireEvent.drop(box, { dataTransfer: { types: [TOPIC_DRAG_TYPE], getData: () => rel('甲') } });
+    expect(useTopicPinsStore.getState().pins['/wiki']).toEqual([]);
   });
 
   describe('高亮', () => {
     const lit = () => [...document.querySelectorAll('[aria-current="page"]')].map(el => el.textContent);
 
-    it('列表视图：选中源亮源、选中文件夹亮文件夹、全部亮父项', () => {
-      state.selectedFeedId = 'b';
-      const { unmount } = renderSidebar({ activeTab: 'feeds', feedsView: 'list' });
-      expect(lit()).toEqual(['阮一峰']);
-      unmount();
+    it('表格：主题范围亮主题、未分类亮「未分类」、全部亮父项', () => {
+      state.scope = { kind: 'folder', folderId: 'f1' };
+      const first = renderSidebar({ activeTab: 'feeds', feedsView: 'list' });
+      expect(lit()).toEqual(['科技']);
+      first.unmount();
 
-      state.selectedFeedId = null;
-      state.selectedFolderId = 'f1';
+      state.scope = { kind: 'folder', folderId: null };
       const second = renderSidebar({ activeTab: 'feeds', feedsView: 'list' });
-      expect(screen.getByRole('button', { name: '科技' })).toHaveAttribute('aria-current', 'page');
-      expect(feedsButton()).not.toHaveAttribute('aria-current');
+      expect(lit()).toEqual(['未分类']);
       second.unmount();
 
-      state.selectedFolderId = null;
+      state.scope = { kind: 'all' };
       renderSidebar({ activeTab: 'feeds', feedsView: 'list' });
       expect(feedsButton()).toHaveAttribute('aria-current', 'page');
     });
 
-    it('读正文亮所属源；所在文件夹收起时亮文件夹；源停用了亮父项', () => {
-      const first = renderSidebar({ activeTab: 'feeds', feedsView: 'item', readingFeedId: 'a' });
-      expect(within(feedRow('a')).getByRole('button')).toHaveAttribute('aria-current', 'page');
-      act(() => useFeedSidebarStore.getState().toggleFolder('f1'));
-      expect(screen.getByRole('button', { name: '科技' })).toHaveAttribute('aria-current', 'page');
+    it('订阅源页与读正文：亮它所在的主题；源已不在了亮父项', () => {
+      state.scope = { kind: 'feed', feedId: 'a' };
+      const first = renderSidebar({ activeTab: 'feeds', feedsView: 'list' });
+      expect(lit()).toEqual(['科技']);
       first.unmount();
 
-      renderSidebar({ activeTab: 'feeds', feedsView: 'item', readingFeedId: 'c' });
+      const second = renderSidebar({ activeTab: 'feeds', feedsView: 'item', readingFeedId: 'd' });
+      expect(lit()).toEqual(['未分类']);
+      second.unmount();
+
+      renderSidebar({ activeTab: 'feeds', feedsView: 'item', readingFeedId: 'gone' });
       expect(feedsButton()).toHaveAttribute('aria-current', 'page');
     });
 

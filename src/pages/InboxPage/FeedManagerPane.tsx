@@ -2,7 +2,7 @@
  * FeedManagerPane — 「发现」页，订阅档右栏的另一种内容；入口是全局侧栏订阅子树末尾的「发现更多源」。
  *
  * 订阅页已没有自己的左栏，所以加源和管源都在这一屏：一行标签打头是「已订阅」，后面是内置精选目录的 7 个分类，
- * 默认打开第一个分类。分类下是卡片网格，只管「订阅 / 取消订阅」；已有源的频率、启用、文件夹、改名都在
+ * 默认打开第一个分类。分类下是卡片网格，只管「订阅 / 取消订阅」；已有源的频率、启用、所在主题、改名都在
  * 「已订阅」那张表里做，自己加的源（不在目录里）在表里标「自行添加」。
  *
  * 表格的列宽由表头与行共用一份常量钉死。加源的三条入口收进「添加来源」弹窗（见 AddSourceDialog），这里只留导出 OPML。
@@ -23,6 +23,7 @@ import { useInboxStore } from '@/stores/inboxStore';
 import { exportOpml } from '@/services/feed/opml';
 import { loadFeedDirectory, searchDirectory, type DirectoryFeed } from '@/services/feed/directory';
 import { formatFetchedAt } from '@/services/feed/formatTime';
+import { UNFILED_FOLDER_NAME } from '@/services/feed/feedTable';
 import { isTauri } from '@/services/env';
 import { cn } from '@/lib/utils';
 import type { Feed, FeedFolder } from '@/services/feed/types';
@@ -41,7 +42,7 @@ export const INTERVALS: Array<{ value: string; label: string }> = [
 /** 第一个标签「已订阅」的 id：内置目录的分类 id 都是英文短语，不会撞上。 */
 const FOLLOWED_ID = 'followed';
 
-/** 文件夹下拉里「未归类」的值：Select 的值得是字符串，落库时换回 null。 */
+/** 主题下拉里「未分类」的值：Select 的值得是字符串，落库时换回 null。 */
 const UNFILED = '__unfiled__';
 
 /** 表格各列的宽度，表头与行共用一份，免得对不齐。 */
@@ -80,7 +81,7 @@ function TableHeader() {
   return (
     <div className="flex items-center gap-4 border-b bg-muted/40 px-4 py-2.5 text-[11px] font-medium text-muted-foreground">
       <span className="min-w-0 flex-1">源</span>
-      <span className={COL_FOLDER}>文件夹</span>
+      <span className={COL_FOLDER}>主题</span>
       <span className={COL_INTERVAL}>拉取频率</span>
       <span className={COL_FETCHED}>最近拉取</span>
       <span className={cn(COL_SWITCH, 'text-right')}>启用</span>
@@ -119,7 +120,7 @@ function RenameInput({ feed, onDone }: { feed: Feed; onDone: () => void }) {
   );
 }
 
-/** 已订阅的一行：文件夹、频率、开关、⋯ 都就地做完；origin 是第二行小字（目录分类名或「自行添加」）。 */
+/** 已订阅的一行：所在主题、频率、开关、⋯ 都就地做完；origin 是第二行小字（目录分类名或「自行添加」）。 */
 function FollowedRow({ feed, origin, folders, onDelete }: {
   feed: Feed;
   origin: string;
@@ -131,7 +132,7 @@ function FollowedRow({ feed, origin, folders, onDelete }: {
   const moveFeedToFolder = useInboxStore(s => s.moveFeedToFolder);
   const [renaming, setRenaming] = useState(false);
   const failed = feed.failCount > 0;
-  // 指向已删文件夹的按未归类显示，与侧栏同一口径。
+  // 指向已删主题的按未分类显示，与侧栏同一口径。
   const folderValue = feed.folderId && folders.some(f => f.id === feed.folderId) ? feed.folderId : UNFILED;
 
   return (
@@ -171,13 +172,13 @@ function FollowedRow({ feed, origin, folders, onDelete }: {
           void moveFeedToFolder(feed.id, value === UNFILED ? null : value);
         }}
       >
-        <SelectTrigger size="sm" className={cn(COL_FOLDER, 'shrink-0')} aria-label={`文件夹：${feed.title}`}>
+        <SelectTrigger size="sm" className={cn(COL_FOLDER, 'shrink-0')} aria-label={`主题：${feed.title}`}>
           <SelectValue>
-            {(value: string | null) => folders.find(f => f.id === value)?.name ?? '未归类'}
+            {(value: string | null) => folders.find(f => f.id === value)?.name ?? UNFILED_FOLDER_NAME}
           </SelectValue>
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value={UNFILED}>未归类</SelectItem>
+          <SelectItem value={UNFILED}>{UNFILED_FOLDER_NAME}</SelectItem>
           {folders.map(folder => (
             <SelectItem key={folder.id} value={folder.id}>{folder.name}</SelectItem>
           ))}

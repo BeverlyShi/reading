@@ -1,5 +1,5 @@
 /**
- * FeedManagerPane.test.tsx — 发现页：默认打开第一个分类、「已订阅」表格（出身小字与文件夹下拉）、
+ * FeedManagerPane.test.tsx — 发现页：默认打开第一个分类、「已订阅」表格（出身小字与主题下拉）、
  * 分类卡片的订阅 / 取消订阅确认、搜索时高亮跳到第一个有命中的标签。
  *
  * 真渲染 FeedManagerPane 与 DeleteFeedDialog；store、目录、添加来源弹窗与收录控件打桩。
@@ -107,26 +107,26 @@ describe('「已订阅」表格', () => {
   it('列出全部源：目录内的写分类名，自加的写「自行添加」', () => {
     renderPane();
     fireEvent.click(chip(/^已订阅$/));
-    expect(screen.getByText('文件夹')).toBeInTheDocument();
+    expect(screen.getByText('主题')).toBeInTheDocument();
     // 标签行里也有一枚「科技」（分类标签不再带数字），所以按数量认：表格里那一行是第二处
     expect(screen.getAllByText('科技')).toHaveLength(2);
     expect(screen.getByText('自行添加')).toBeInTheDocument();
   });
 
-  it('改文件夹调 moveFeedToFolder，选「未归类」传 null', async () => {
+  it('改主题调 moveFeedToFolder，选「未分类」传 null', async () => {
     renderPane();
     fireEvent.click(chip(/^已订阅$/));
 
-    const trigger = screen.getByRole('combobox', { name: '文件夹：少数派' });
-    expect(trigger).toHaveTextContent('未归类');
+    const trigger = screen.getByRole('combobox', { name: '主题：少数派' });
+    expect(trigger).toHaveTextContent('未分类');
     fireEvent.click(trigger);
     await pick(await screen.findByRole('option', { name: '博客' }));
     await waitFor(() => expect(state.moveFeedToFolder).toHaveBeenCalledWith('a', 'f1'));
 
-    const second = screen.getByRole('combobox', { name: '文件夹：阮一峰' });
+    const second = screen.getByRole('combobox', { name: '主题：阮一峰' });
     expect(second).toHaveTextContent('博客');
     fireEvent.click(second);
-    await pick(await screen.findByRole('option', { name: '未归类' }));
+    await pick(await screen.findByRole('option', { name: '未分类' }));
     await waitFor(() => expect(state.moveFeedToFolder).toHaveBeenCalledWith('b', null));
   });
 });

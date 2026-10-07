@@ -1,0 +1,253 @@
+/**
+ * feed/feedTable.ts — 订阅表格的范围、筛选与成行（订阅页表格化方案 §二）。
+ *
+ * 订阅页按「范围」出内容：全部订阅源 / 某个主题（feed_folders 一行，null = 虚拟的「未分类」）/ 单个订阅源。
+ * 范围之上再叠一层筛选：时间（本地日零点起止，含两头，null = 全部时间）、状态（全部 / 未看 / 已看）、
+ * 搜索词（命中源名或消息标题）、主题多选（只在全部页出现）。
+ *
+ * 「已看」= 除 unseen 以外的可见状态（seen / saved / archived）；ignored 在所有列表里都隐藏。
+ * 条目的「日」按 itemTime（published_at ?? fetched_at）落在本地哪一天算。
+ *
+ * 纯函数、不碰库也不碰 React，时区跟着运行环境走。
+ */
+import { formatListTime } from './formatTime';
+import { itemTime, sortItemsNewestFirst, startOfDay } from './itemTime';
+import type { Feed, FeedFolder, FeedItem } from './types';
+
+/** 订阅页当前看的范围；folderId = null 是虚拟主题「未分类」（没归进任何主题的源）。 */
+export type FeedScope =
+  | { kind: 'all' }
+  | { kind: 'folder'; folderId: string | null }
+  | { kind: 'feed'; feedId: string };
+
+/** 时间范围：from / to 都是本地日零点，含两头（只看一天时 from === to）。 */
+export interface TimeRange {
+  from: number;
+  to: number;
+}
+
+export type StatusFilter = 'all' | 'unseen' | 'seen';
+
+export interface FeedFilters {
+  /** null = 全部时间 */
+  time: TimeRange | null;
+  status: StatusFilter;
+  q: string;
+  /** 主题多选（只在全部页生效）；null = 「未分类」。空数组 = 不筛。 */
+  folderIds: (string | null)[];
+}
+
+export interface FeedSort {
+  key: 'time' | 'name';
+  dir: 'asc' | 'desc';
+}
+
+/** 虚拟主题（folderId = null）的名字。 */
+export const UNFILED_FOLDER_NAME = '未分类';
+
+export const DEFAULT_SORT: FeedSort = { key: 'time', dir: 'desc' };
+
+/** 时间筛选的四个预设按钮。 */
+export type TimePreset = 'today' | 'yesterday' | 'week' | 'all';
+
+/** 往前 / 往后挪 n 个日历日的零点（跨夏令时也由 Date 自己算，不直接加 86400000）。 */
+export function addDays(dayStart: number, n: number): number {
+  const d = new Date(dayStart);
+  d.setDate(d.getDate() + n);
+  return startOfDay(d.getTime());
+}
+
+export function presetRange(preset: TimePreset, now: number = Date.now()): TimeRange | null {
+  const today = startOfDay(now);
+  switch (preset) {
+    case 'today': return { from: today, to: today };
+    case 'yesterday': { const y = addDays(today, -1); return { from: y, to: y }; }
+    case 'week': return { from: addDays(today, -6), to: today };
+    case 'all': return null;
+  }
+}
+
+/** 默认筛选：今天、全部状态、不搜、不按主题筛。 */
+export function defaultFilters(now: number = Date.now()): FeedFilters {
+  return { time: presetRange('today', now), status: 'all', q: '', folderIds: [] };
+}
+
+export function sameRange(a: TimeRange | null, b: TimeRange | null): boolean {
+  if (!a || !b) return a === b;
+  return a.from === b.from && a.to === b.to;
+}
+
+/** 当前范围对应哪个预设；自选的日子 / 区间返回 null。 */
+export function matchPreset(range: TimeRange | null, now: number = Date.now()): TimePreset | null {
+  for (const preset of ['today', 'yesterday', 'week', 'all'] as const) {
+    if (sameRange(range, presetRange(preset, now))) return preset;
+  }
+  return null;
+}
+
+/** 工具条上「重置 ×」出不出现：与默认筛选（今天 / 全部 / 无搜索 / 无主题）有任何不同就出现。 */
+export function isDefaultFilters(filters: FeedFilters, now: number = Date.now()): boolean {
+  return sameRange(filters.time, presetRange('today', now))
+    && filters.status === 'all'
+    && !filters.q.trim()
+    && filters.folderIds.length === 0;
+}
+
+const PRESET_LABEL: Record<TimePreset, string> = {
+  today: '今天', yesterday: '昨天', week: '最近 7 天', all: '全部时间',
+};
+
+const monthDay = (ts: number) => {
+  const d = new Date(ts);
+  return `${d.getMonth() + 1}月${d.getDate()}日`;
+};
+
+/** 时间筛选按钮上的徽标：预设报预设名，单日报「10月3日」，区间报「10月3日 – 10月5日」。 */
+export function timeRangeLabel(range: TimeRange | null, now: number = Date.now()): string {
+  const preset = matchPreset(range, now);
+  if (preset) return PRESET_LABEL[preset];
+  if (!range) return PRESET_LABEL.all;
+  return range.from === range.to ? monthDay(range.from) : `${monthDay(range.from)} – ${monthDay(range.to)}`;
+}
+
+/** 表格「更新时间」列：今天 12:55 / 昨天 22:10 / 10月3日（与条目列表行尾同一口径）。 */
+export function formatUpdatedAt(ts: number, now: number = Date.now()): string {
+  return formatListTime(ts, now);
+}
+
+/** 时间落在范围里：条目所在的那一天在 [from, to] 之间（含两头）。 */
+export function inTimeRange(ts: number, range: TimeRange | null): boolean {
+  if (!range) return true;
+  const day = startOfDay(ts);
+  return day >= range.from && day <= range.to;
+}
+
+export function matchesStatus(item: FeedItem, status: StatusFilter): boolean {
+  if (status === 'all') return true;
+  return status === 'unseen' ? item.status === 'unseen' : item.status !== 'unseen';
+}
+
+const needleOf = (q: string) => q.trim().toLowerCase();
+const hit = (text: string, needle: string) => !needle || text.toLowerCase().includes(needle);
+
+/**
+ * 条目按时间 + 状态 + 搜索词（只认标题）筛，ignored 一律拿掉。保持入参顺序。
+ * 源名命中的那一层由 buildSourceRows 自己处理（源名命中时它的消息不再按标题筛）。
+ */
+export function filterItems(items: FeedItem[], filters: FeedFilters): FeedItem[] {
+  const needle = needleOf(filters.q);
+  return items.filter(item =>
+    item.status !== 'ignored'
+    && inTimeRange(itemTime(item), filters.time)
+    && matchesStatus(item, filters.status)
+    && hit(item.title, needle));
+}
+
+/** 源实际落在哪个主题：folderId 指向已删的主题按「未分类」算（与侧栏同一口径）。 */
+export function feedFolderOf(feed: Feed, folders: FeedFolder[]): string | null {
+  return feed.folderId && folders.some(folder => folder.id === feed.folderId) ? feed.folderId : null;
+}
+
+/** 范围（再叠全部页的主题多选）里的订阅源，保持入参顺序。暂停的源也在（行上标「已暂停」）。 */
+export function feedsInScope(
+  feeds: Feed[], folders: FeedFolder[], scope: FeedScope, folderIds: (string | null)[] = [],
+): Feed[] {
+  switch (scope.kind) {
+    case 'feed': return feeds.filter(feed => feed.id === scope.feedId);
+    case 'folder': return feeds.filter(feed => feedFolderOf(feed, folders) === scope.folderId);
+    case 'all':
+      return folderIds.length ? feeds.filter(feed => folderIds.includes(feedFolderOf(feed, folders))) : feeds;
+  }
+}
+
+/** 订阅源表格的一行。 */
+export interface SourceRow {
+  feed: Feed;
+  /** 所在主题（null = 未分类） */
+  folderId: string | null;
+  /** 在当前时间 + 状态 + 搜索下命中的消息，新 → 旧；第一条就是「消息」列显示的最新一条 */
+  items: FeedItem[];
+  latest: FeedItem | null;
+  /** 这个源还有没看过的（不受筛选影响，红点用） */
+  hasUnseen: boolean;
+}
+
+/**
+ * 订阅源表格的行：每个范围内的源配上它命中的消息，再排序。
+ *
+ * - 源名命中搜索词时，它在时间 + 状态下的消息都算命中；否则只算标题命中的那些。
+ * - 至少命中一条才成行；时间 = 全部时间且状态 = 全部时，没有消息的源（源名也得命中搜索词）照样成行。
+ * - 排序：更新时间按最新一条比，没有消息的行不论升降都垫底；名称按中文排序规则比。
+ */
+export function buildSourceRows(
+  feeds: Feed[],
+  items: FeedItem[],
+  scope: FeedScope,
+  filters: FeedFilters,
+  sort: FeedSort = DEFAULT_SORT,
+  folders: FeedFolder[] = [],
+): SourceRow[] {
+  const scoped = feedsInScope(feeds, folders, scope, scope.kind === 'all' ? filters.folderIds : []);
+  const byFeed = new Map<string, FeedItem[]>();
+  for (const item of items) {
+    const list = byFeed.get(item.feedId);
+    if (list) list.push(item); else byFeed.set(item.feedId, [item]);
+  }
+  const needle = needleOf(filters.q);
+  const noFilter = filters.time === null && filters.status === 'all';
+
+  const rows: SourceRow[] = [];
+  for (const feed of scoped) {
+    const own = byFeed.get(feed.id) ?? [];
+    const nameHit = hit(feed.title, needle);
+    const matched = sortItemsNewestFirst(filterItems(own, nameHit ? { ...filters, q: '' } : filters));
+    if (!matched.length && !(noFilter && nameHit)) continue;
+    rows.push({
+      feed,
+      folderId: feedFolderOf(feed, folders),
+      items: matched,
+      latest: matched[0] ?? null,
+      hasUnseen: own.some(item => item.status === 'unseen'),
+    });
+  }
+
+  const sign = sort.dir === 'asc' ? 1 : -1;
+  const collator = new Intl.Collator('zh-Hans-CN');
+  return rows
+    .map((row, index) => ({ row, index }))
+    .sort((a, b) => {
+      let diff: number;
+      if (sort.key === 'name') {
+        diff = sign * collator.compare(a.row.feed.title, b.row.feed.title);
+      } else {
+        const la = a.row.latest, lb = b.row.latest;
+        if (!la || !lb) diff = la ? -1 : lb ? 1 : 0;
+        else diff = sign * (itemTime(la) - itemTime(lb));
+      }
+      return diff || a.index - b.index;
+    })
+    .map(({ row }) => row);
+}
+
+/**
+ * 正文页「上一篇 / 下一篇」的范围：订阅源页是这个源的全部消息；全部 / 主题页是范围内按时间 + 搜索 + 主题筛过的消息，
+ * 新 → 旧。故意不按状态筛——打开即已看，按「未看」筛着时刚读的那条会立刻掉出范围，翻篇就断了。
+ */
+export function readingRange(
+  feeds: Feed[], items: FeedItem[], scope: FeedScope, filters: FeedFilters, folders: FeedFolder[] = [],
+): FeedItem[] {
+  if (scope.kind === 'feed') {
+    return sortItemsNewestFirst(items.filter(item => item.feedId === scope.feedId && item.status !== 'ignored'));
+  }
+  const rows = buildSourceRows(feeds, items, scope, { ...filters, status: 'all' }, DEFAULT_SORT, folders);
+  return sortItemsNewestFirst(rows.flatMap(row => row.items));
+}
+
+/** 有消息的日子（本地日零点），日历上点小蓝点用。 */
+export function itemDays(items: FeedItem[]): Set<number> {
+  const days = new Set<number>();
+  for (const item of items) {
+    if (item.status !== 'ignored') days.add(startOfDay(itemTime(item)));
+  }
+  return days;
+}

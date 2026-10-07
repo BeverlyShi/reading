@@ -49,7 +49,7 @@ export function itemHost(item: FeedItem, feed?: Feed): string {
  * 行里的收录按钮平时隐藏（留占位、点不中，点击落到行上开正文），这些时候才出现：悬停这一行、行内有键盘焦点
  * （隐藏时照样能 Tab 到）、⌄ 菜单开着（鼠标移出行也不收）、正在收录、设备没有悬停能力。
  */
-const REVEAL_ON_HOVER = cn(
+export const REVEAL_ON_HOVER = cn(
   'pointer-events-none opacity-0 transition-opacity',
   'group-hover:pointer-events-auto group-hover:opacity-100',
   'group-focus-within:pointer-events-auto group-focus-within:opacity-100',

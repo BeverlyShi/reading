@@ -13,6 +13,7 @@ import { useUpdateCheck } from './hooks/useUpdateCheck';
 import { useTodoAutoComplete } from './hooks/useTodoAutoComplete';
 import { useBookStore } from './stores/bookStore';
 import { useInboxStore } from './stores/inboxStore';
+import type { FeedScope } from './services/feed/feedTable';
 import { useWikiStore } from './stores/wikiStore';
 import { Toaster } from '@/components/ui/sonner';
 import { ApiKeySettingsDialog } from '@/components/ApiKeySettingsDialog';
@@ -175,10 +176,11 @@ function App() {
     if (view.page === 'feedItem') nav.replace(next); else nav.push(next);
   }, [nav, view.page]);
 
-  // 条目阅读页的面包屑：跳到订阅列表那一层（reset 到订阅 tab），点来源名顺带把左栏切到那个源。
-  // 订阅源管理里点左栏的源同样走它：回列表那一层，顺带把左栏切到那个源（null = 「全部」）。
+  // 条目阅读页的面包屑：跳到订阅那一层（reset 到订阅 tab），点来源名顺带把范围切到那个源（null = 「全部」）。
   const openInboxRoot = useCallback((feedId?: string | null) => {
-    if (feedId !== undefined) useInboxStore.getState().selectFeed(feedId);
+    if (feedId !== undefined) {
+      useInboxStore.getState().setScope(feedId === null ? { kind: 'all' } : { kind: 'feed', feedId });
+    }
     nav.reset({ page: 'tab', tab: 'feeds' });
   }, [nav]);
 
@@ -247,17 +249,13 @@ function App() {
     nav.push(target);
   }, [nav, view, confirmLeave]);
 
-  // 侧栏「订阅」子树：父项 = 全部、源 / 文件夹 = 按它筛，都是回到订阅列表那一层（reset）；
-  // 「发现更多源」= 先回订阅列表再压发现页，返回回列表（同「资料」的先回首页再压栈）。
+  // 侧栏「订阅」子树：父项 = 全部订阅源、主题（含「未分类」）= 该主题的订阅源，都是回到订阅表格那一层（reset）；
+  // 「发现更多源」= 先回订阅表格再压发现页，返回回表格（同「资料」的先回首页再压栈）。
   // 离开详情页前照一级项的规矩守门（未保存的 wiki、阅读器里的知识页标签）。
-  const openFeedsFromSidebar = useCallback(async (scope: { feedId: string | null } | { folderId: string }) => {
+  const openFeedsFromSidebar = useCallback(async (scope: FeedScope) => {
     if (!await confirmLeave()) return;
-    if ('folderId' in scope) {
-      useInboxStore.getState().selectFolder(scope.folderId);
-      openInboxRoot();
-    } else {
-      openInboxRoot(scope.feedId);
-    }
+    useInboxStore.getState().setScope(scope);
+    openInboxRoot();
   }, [confirmLeave, openInboxRoot]);
 
   const openFeedDiscover = useCallback(async () => {
@@ -348,9 +346,8 @@ function App() {
             onOpenTopic={rel => void jumpFromHome('questions', { page: 'wiki', rel })}
             feedsView={feedsView}
             readingFeedId={readingFeedId}
-            onOpenFeeds={() => void openFeedsFromSidebar({ feedId: null })}
-            onOpenFeed={feedId => void openFeedsFromSidebar({ feedId })}
-            onOpenFeedFolder={folderId => void openFeedsFromSidebar({ folderId })}
+            onOpenFeeds={() => void openFeedsFromSidebar({ kind: 'all' })}
+            onOpenFeedFolder={folderId => void openFeedsFromSidebar({ kind: 'folder', folderId })}
             onOpenFeedDiscover={() => void openFeedDiscover()}
             onOpenSettings={() => setApiSettingsOpen(true)}
           />
