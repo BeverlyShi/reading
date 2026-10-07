@@ -15,7 +15,7 @@ import { toast } from 'sonner';
 import { appFetch } from '@/services/httpClient';
 import * as feedRepo from '@/services/feed/feedRepo';
 import type { FeedPatch } from '@/services/feed/feedRepo';
-import { fetchFeed } from '@/services/feed/fetchFeed';
+import { fetchFeed, type FetchFeedResult } from '@/services/feed/fetchFeed';
 import { parseFeed } from '@/services/feed/parseFeed';
 import { discoverFeed } from '@/services/feed/discoverFeed';
 import { fetchFavicon } from '@/services/feed/fetchFavicon';
@@ -38,6 +38,8 @@ const LISTED_STATUSES: FeedItemStatus[] = ['unseen', 'seen', 'saved', 'archived'
 const ITEM_LIMIT = 3000;
 /** 新建主题没给名字（或只给了空白）时的默认名。 */
 const DEFAULT_FOLDER_NAME = '未命名主题';
+/** 取消订阅的撤销窗口：过了这么久才真删。toast 的 duration 用同一个值，撤销按钮消失时正好落库。 */
+export const UNSUBSCRIBE_UNDO_MS = 6000;
 
 /** 乐观更新落库失败：内存已回滚，告诉用户这一下没改成。 */
 function reportWriteError(e: unknown) {
@@ -46,6 +48,12 @@ function reportWriteError(e: unknown) {
 
 // 调度器是应用级单例：init 可能被 StrictMode 调两次，多起一个 60s 定时器就等于双倍敲人家的站。
 let scheduler: FeedScheduler | null = null;
+
+// 取消订阅还在撤销窗口里的源 → 它那一批的真删定时器。窗口内只从界面上拿掉、库里原样留着，
+// 撤销 = 从库里原样读回（已看状态、历史消息都在）；窗口过了才真删（连条目一起）。
+// loadFeeds / loadItems 都要滤掉它们：调度器拉完一个源会整表重读，不滤就会闪回来。
+// 已知取舍：撤销窗口内直接退出 app，这次取消不落库、源还在——停在安全的一侧，接受。
+const pendingUnsubscribe = new Map<string, ReturnType<typeof setTimeout>>();
 
 // 正在抓全文的条目 → 那次抓取。StrictMode 双调 effect、或用户快速来回翻篇时，同一条只抓一次。
 const contentFetches = new Map<string, Promise<void>>();
@@ -110,9 +118,15 @@ interface InboxStore {
   /** 贴一个地址就订上：自动发现 feed 地址 → 登记 → 抓图标 → 立刻拉一轮。folderId = 直接放进哪个主题（缺省未分类）。 */
   addFeed: (url: string, folderId?: string | null) => Promise<Feed>;
   updateFeed: (feedId: string, patch: FeedPatch) => Promise<void>;
+  /** 立即删源（连条目）。界面上的取消订阅走 unsubscribeFeeds（可撤销）；这条留给 MCP 删源。 */
   deleteFeed: (feedId: string) => Promise<void>;
-  /** 一次取消订阅多个源（各自连条目一起删），最后统一重读一遍。 */
+  /** 立即删多个源（各自连条目一起删），最后统一重读一遍。也用于撤销刚订上的源（没有用户状态，直接删）。 */
   deleteFeeds: (feedIds: string[]) => Promise<void>;
+  /**
+   * 取消订阅（界面上所有入口都走它）：立刻从界面拿掉，UNSUBSCRIBE_UNDO_MS 后才真删（连条目）。
+   * 返回撤销函数：窗口内调用就原样恢复；已经真删了再调用什么也不做。
+   */
+  unsubscribeFeeds: (feedIds: string[]) => () => void;
   /** 一批源一起放进主题（null = 未分类）；乐观更新，失败回滚并报错，返回是否成功。 */
   setFeedsFolder: (feedIds: string[], folderId: string | null) => Promise<boolean>;
   /** 一批源一起暂停 / 恢复更新；乐观更新，失败回滚并报错，返回是否成功。 */
@@ -124,12 +138,12 @@ interface InboxStore {
   /** 删主题只拆主题，源退回未分类；返回退回未分类的源数。 */
   deleteFolder: (folderId: string) => Promise<number>;
   /**
-   * OPML 导入：url 重复的跳过（已有的源也不挪文件夹），返回真正新增的条数。
+   * OPML 导入：url 重复的跳过（已有的源也不挪文件夹），返回真正新增的源 id（撤销订阅要按它删）。
    * 带分组名的新源落到同名文件夹（没有就新建），不带的进 folderId（缺省未归类——在某个主题页里导入就落进那个主题）。
    */
-  importFeeds: (feeds: OpmlFeed[], folderId?: string | null) => Promise<number>;
-  /** 从内置目录关注：与 OPML 导入同一条路（重复跳过、新增拉一轮），返回新增条数。 */
-  followDirectoryFeeds: (feeds: DirectoryFeed[]) => Promise<number>;
+  importFeeds: (feeds: OpmlFeed[], folderId?: string | null) => Promise<string[]>;
+  /** 从内置目录关注：与 OPML 导入同一条路（重复跳过、新增拉一轮），放进 folderId（缺省未归类），返回新增源的 id。 */
+  followDirectoryFeeds: (feeds: DirectoryFeed[], folderId?: string | null) => Promise<string[]>;
 }
 
 /** 取消订阅后把这些源从订阅源筛选里拿掉。 */
@@ -162,7 +176,9 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
       repo: feedRepo,
       // 拉完一个源就把它的结果拽上屏（scheduler 没有「一轮结束」的回调，而且边拉边上屏
       // 比等一整轮更像回事）。304 和无新增的那些不刷，免得每分钟白重排一次列表。
-      fetchFeed: async feed => {
+      fetchFeed: async (feed): Promise<FetchFeedResult> => {
+        // 撤销窗口里的源马上要删，不再敲人家的站
+        if (pendingUnsubscribe.has(feed.id)) return { outcome: 'notModified', added: 0 };
         const result = await fetchFeed(feed);
         set({ lastFetchedAt: Date.now() });
         if (result.added > 0 || result.outcome === 'failed') {
@@ -177,7 +193,8 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
   },
 
   async loadFeeds() {
-    set({ feeds: await feedRepo.listFeeds() });
+    const feeds = await feedRepo.listFeeds();
+    set({ feeds: feeds.filter(f => !pendingUnsubscribe.has(f.id)) });
   },
 
   async loadFolders() {
@@ -185,7 +202,8 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
   },
 
   async loadItems() {
-    set({ items: await feedRepo.listItems({ statuses: LISTED_STATUSES, limit: ITEM_LIMIT }) });
+    const items = await feedRepo.listItems({ statuses: LISTED_STATUSES, limit: ITEM_LIMIT });
+    set({ items: items.filter(i => !pendingUnsubscribe.has(i.feedId)) });
   },
 
   setScope(scope) {
@@ -388,6 +406,46 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     }
   },
 
+  unsubscribeFeeds(feedIds) {
+    const known = new Set(get().feeds.map(f => f.id));
+    const ids = [...new Set(feedIds)].filter(id => known.has(id) && !pendingUnsubscribe.has(id));
+    if (!ids.length) return () => {};
+    const gone = new Set(ids);
+    const reload = async () => {
+      await get().loadFeeds();
+      await get().loadItems();
+      await get().refreshUnseenToday();
+    };
+    // 真删开始（或撤销过）之后再撤销就是 noop：删到一半不能再「恢复」
+    let settled = false;
+    const commit = async () => {
+      settled = true;
+      try {
+        for (const id of ids) await feedRepo.deleteFeed(id);
+      } catch (e) {
+        // 删到一半失败：没删掉的出了 pending 会随重读回到界面，用户看得到哪些还在
+        reportWriteError(e);
+      } finally {
+        for (const id of ids) pendingUnsubscribe.delete(id);
+        await reload();
+      }
+    };
+    const timer = setTimeout(() => void commit(), UNSUBSCRIBE_UNDO_MS);
+    for (const id of ids) pendingUnsubscribe.set(id, timer);
+    dropFromFeedFilter(ids);
+    set({
+      feeds: get().feeds.filter(f => !gone.has(f.id)),
+      items: get().items.filter(i => !gone.has(i.feedId)),
+    });
+    return () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      for (const id of ids) pendingUnsubscribe.delete(id);
+      void reload();
+    };
+  },
+
   async setFeedsFolder(feedIds, folderId) {
     if (!feedIds.length) return true;
     const ids = new Set(feedIds);
@@ -453,7 +511,7 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
       const key = folder.name.trim();
       if (!folderByName.has(key)) folderByName.set(key, folder.id);
     }
-    let added = 0;
+    const added: string[] = [];
     for (const feed of feeds) {
       if (existing.has(feed.url)) continue;
       existing.add(feed.url);
@@ -468,24 +526,24 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
             folderByName.set(folderName, folderId);
           }
         }
-        await feedRepo.insertFeed({ title: feed.title, url: feed.url, siteUrl: feed.siteUrl ?? null, folderId });
-        added++;
+        const inserted = await feedRepo.insertFeed({ title: feed.title, url: feed.url, siteUrl: feed.siteUrl ?? null, folderId });
+        added.push(inserted.id);
       } catch {
         /* 跳过这一条 */
       }
     }
     await get().loadFeeds();
     // 新源都还没拉过，一律算到期，交给调度器跑一轮（并发上限也在它那儿）
-    if (added) await scheduler?.runOnce();
+    if (added.length) await scheduler?.runOnce();
     await get().loadItems();
     await get().refreshUnseenToday();
     return added;
   },
 
   // 目录条目比 OPML 少一个 siteUrl（首页地址等首次拉取后由 feed 自报），其余同形，直接借道 importFeeds。
-  // 不带分组名，一律进未归类。
-  async followDirectoryFeeds(feeds) {
-    return get().importFeeds(feeds.map(feed => ({ title: feed.title, url: feed.url })));
+  // 不带分组名，全都进 folderId 指定的主题（缺省未归类）。
+  async followDirectoryFeeds(feeds, folderId = null) {
+    return get().importFeeds(feeds.map(feed => ({ title: feed.title, url: feed.url })), folderId);
   },
 }));
 

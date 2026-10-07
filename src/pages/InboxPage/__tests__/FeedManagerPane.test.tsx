@@ -1,10 +1,10 @@
 /**
  * FeedManagerPane.test.tsx — 发现页：只有目录分类（「已订阅」标签与表格已退役）、默认打开第一个分类、
- * 页头「添加来源」「OPML」、分类卡片的订阅 / 取消订阅确认、搜索时高亮跳到第一个有命中的分类。
+ * 页头「添加来源」「OPML」、分类卡片的订阅 / 取消订阅（直接生效 + 撤销）、搜索时高亮跳到第一个有命中的分类。
  *
- * 真渲染 FeedManagerPane 与 DeleteFeedDialog；store、目录与添加来源弹窗打桩。
+ * 真渲染 FeedManagerPane；store、目录与添加来源弹窗打桩。
  */
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Feed, FeedFolder } from '@/services/feed/types';
 import type { DirectoryCategory } from '@/services/feed/directory';
@@ -13,8 +13,9 @@ import { FeedManagerPane } from '../FeedManagerPane';
 const state = vi.hoisted(() => ({
   feeds: [] as Feed[],
   folders: [] as FeedFolder[],
-  deleteFeed: vi.fn(async () => {}),
-  followDirectoryFeeds: vi.fn(async (list: unknown[]) => list.length),
+  undo: vi.fn(),
+  unsubscribeFeeds: vi.fn((_ids: string[]) => state.undo),
+  followDirectoryFeeds: vi.fn(async (list: unknown[]) => list.map((_, i) => `n${i}`)),
   toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }),
 }));
 
@@ -22,9 +23,10 @@ vi.mock('sonner', () => ({ toast: state.toast }));
 vi.mock('@/stores/inboxStore', () => {
   const snapshot = () => ({
     feeds: state.feeds, folders: state.folders,
-    deleteFeed: state.deleteFeed, deleteFeeds: vi.fn(), followDirectoryFeeds: state.followDirectoryFeeds,
+    unsubscribeFeeds: state.unsubscribeFeeds, followDirectoryFeeds: state.followDirectoryFeeds,
   });
   return {
+    UNSUBSCRIBE_UNDO_MS: 6000,
     useInboxStore: Object.assign((select: (s: unknown) => unknown) => select(snapshot()), { getState: snapshot }),
   };
 });
@@ -102,13 +104,13 @@ describe('分类卡片', () => {
     expect(state.toast.success).toHaveBeenCalledWith('已订阅《The Verge》');
   });
 
-  it('已订阅的点「已订阅」先弹取消订阅确认，确认后才删', async () => {
+  it('已订阅的点「已订阅」不弹确认，直接取消订阅，toast 带撤销', () => {
     renderPane();
     fireEvent.click(screen.getByRole('button', { name: '已订阅：少数派' }));
-    expect(state.deleteFeed).not.toHaveBeenCalled();
-    const dialog = await screen.findByRole('alertdialog');
-    expect(dialog).toHaveTextContent('取消订阅《少数派》？');
-    fireEvent.click(within(dialog).getByRole('button', { name: '取消订阅' }));
-    await waitFor(() => expect(state.deleteFeed).toHaveBeenCalledWith('a'));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(state.unsubscribeFeeds).toHaveBeenCalledWith(['a']);
+    expect(state.toast).toHaveBeenCalledWith('已取消订阅《少数派》', {
+      duration: 6000, action: { label: '撤销', onClick: state.undo },
+    });
   });
 });

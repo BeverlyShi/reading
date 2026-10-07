@@ -298,7 +298,8 @@
 **删除消息** = `status` 置 `ignored`（`setItemsStatus`，按 guid 去重，重拉不会回来），所有列表与日历小蓝点都不再出现；
 toast「已删除 N 条，不会再出现在订阅里 · 撤销」，撤销恢复各条删除前的状态。正文页「删除」同语义，删完回列表。
 批量动作与撤销 toast 在 `pages/InboxPage/feedActions.ts`；批量收录 `collectItems` 在 `CollectControls.tsx`（逐条走收录到未归类，
-toast「已收录到资料库」，这次新建的资料可一起撤销）。取消订阅会删条目，不给撤销，走 `DeleteFeedDialog` 确认（支持多个）。
+toast「已收录到资料库」，这次新建的资料可一起撤销）。取消订阅不弹确认：`inboxStore.unsubscribeFeeds` 先从界面拿掉、6 秒撤销窗口过后才真删（级联删条目），
+toast「已取消订阅… · 撤销」；窗口内退出 app 则这次取消不落库。MCP 删源仍走立即删除的 `deleteFeed`。
 
 首次拉取（`fetchFeed` 里 `lastFetchedAt == null`，与首批截 30 条同一条件）入库的条目直接写 `seen`，
 之后拉到的才是 `unseen`——新关注一个源不会亮一排未看，红点只代表「有更新」；首次拉取失败时下次成功仍按首次处理。收录控件 `CollectControls.tsx`：

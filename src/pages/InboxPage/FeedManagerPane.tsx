@@ -23,8 +23,8 @@ import { isTauri } from '@/services/env';
 import { cn } from '@/lib/utils';
 import type { Feed } from '@/services/feed/types';
 import { AddSourceDialog } from './AddSourceDialog';
-import { DeleteFeedDialog } from './DeleteFeedDialog';
 import { FeedAvatar } from './FeedAvatar';
+import { unsubscribeFeeds } from './feedActions';
 
 /** 目录里还没订阅的源没进库，也就没有图标，只能拿标题首字撑住——与 FeedAvatar 的占位同款。 */
 function SourceAvatar({ feed, title, className }: { feed?: Feed; title: string; className?: string }) {
@@ -40,7 +40,7 @@ function SourceAvatar({ feed, title, className }: { feed?: Feed; title: string; 
   );
 }
 
-/** 目录分类下的一张卡：未订阅给「+ 订阅」，已订阅给「✓ 已订阅」，点它走取消订阅确认。 */
+/** 目录分类下的一张卡：未订阅给「+ 订阅」，已订阅给「✓ 已订阅」，点它取消订阅（立即生效、带撤销）。 */
 function DirectoryCard({ entry, feed, busy, onFollow, onUnfollow }: {
   entry: DirectoryFeed;
   feed?: Feed;
@@ -93,7 +93,6 @@ export function FeedManagerPane({ onOpenInbox }: {
   const [activeId, setActiveId] = useState<string | undefined>(() => directory.categories[0]?.id);
   const [busy, setBusy] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
-  const [pendingDelete, setPendingDelete] = useState<Feed | null>(null);
 
   const followedFeeds = useMemo(() => new Map(feeds.map(f => [f.url, f])), [feeds]);
   const searching = keyword.trim() !== '';
@@ -118,7 +117,7 @@ export function FeedManagerPane({ onOpenInbox }: {
     if (!pending.length || busy) return;
     setBusy(true);
     try {
-      const added = await followDirectoryFeeds(pending);
+      const added = (await followDirectoryFeeds(pending)).length;
       if (!quiet || added !== 1) toast.success(`已订阅 ${added} 个源`);
       else toast.success(`已订阅《${pending[0].title}》`);
     } catch (error) {
@@ -223,7 +222,7 @@ export function FeedManagerPane({ onOpenInbox }: {
                       feed={followedFeeds.get(entry.url)}
                       busy={busy}
                       onFollow={() => void follow([entry], true)}
-                      onUnfollow={setPendingDelete}
+                      onUnfollow={feed => unsubscribeFeeds([feed])}
                     />
                   ))}
                 </div>
@@ -236,8 +235,6 @@ export function FeedManagerPane({ onOpenInbox }: {
       </ScrollArea>
 
       <AddSourceDialog open={addOpen} onOpenChange={setAddOpen} />
-
-      <DeleteFeedDialog feeds={pendingDelete ? [pendingDelete] : []} onClose={() => setPendingDelete(null)} />
     </>
   );
 }

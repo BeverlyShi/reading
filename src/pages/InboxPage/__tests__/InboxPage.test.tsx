@@ -4,7 +4,7 @@
  * 消息模式（多源混排、订阅源列、不分组平铺与发布时间、行 ⋯ 已看 / 未看 / 删除、消息浮条标记已看 / 收录 / 删除及撤销、
  * 只筛一个源时的「管理这个订阅源」⋯ 与取消订阅后移出筛选、正文翻篇范围）、
  * 拉取失败 chip、失效范围退回全部；消息表格里「收录 ⌄」两条路径与撤销、已收录标签随归属变化；
- * 表格勾选（Shift 连选、表头全选 / 横杠、换筛选清空）、底部浮条、行 ⋯ 菜单、所在主题 chip、取消订阅确认（单个 / 多个）、
+ * 表格勾选（Shift 连选、表头全选 / 横杠、换筛选清空）、底部浮条、行 ⋯ 菜单、所在主题 chip、取消订阅直接生效 + 撤销（单个 / 多个）、
  * 在主题页添加订阅源带上主题。批量动作本身（乐观更新与撤销）在 tests/feed/feedBulkActions.test.ts。
  *
  * 真渲染 InboxPage / 两种表格 / 工具条 / 收录控件；inboxStore 换成一份同形的小 zustand store（范围与筛选的写法照真 store），
@@ -36,8 +36,10 @@ const state = vi.hoisted(() => ({
     deleteFolder: vi.fn(async () => 0),
     deleteFeeds: vi.fn(async () => {}),
     deleteFeed: vi.fn(async () => {}),
+    unsubscribeFeeds: vi.fn((_ids: string[]) => state.undoUnsubscribe),
     updateFeed: vi.fn(async () => {}),
   },
+  undoUnsubscribe: vi.fn(),
 }));
 
 vi.mock('sonner', () => ({ toast: state.toast }));
@@ -67,6 +69,7 @@ vi.mock('@/stores/inboxStore', async () => {
   }));
   return {
     useInboxStore,
+    UNSUBSCRIBE_UNDO_MS: 6000,
     unseenFeedIds: (items: FeedItem[]) => new Set(items.filter(i => i.status === 'unseen').map(i => i.feedId)),
   };
 });
@@ -554,7 +557,7 @@ describe('消息模式（筛了一个订阅源）', () => {
     expect(state.toast).not.toHaveBeenCalled();
   });
 
-  it('「管理这个订阅源」⋯：与表格行同一份菜单；重命名走小弹窗；取消订阅走确认框，删完它从筛选里剔掉、回到订阅源表格', async () => {
+  it('「管理这个订阅源」⋯：与表格行同一份菜单；重命名走小弹窗；取消订阅直接生效（带撤销），它从筛选里剔掉、回到订阅源表格', async () => {
     renderPage();
     fireEvent.click(screen.getByRole('button', { name: '管理这个订阅源' }));
     expect((await screen.findAllByRole('menuitem')).map(el => el.textContent))
@@ -567,15 +570,17 @@ describe('消息模式（筛了一个订阅源）', () => {
     expect(state.actions.updateFeed).toHaveBeenCalledWith('a', { title: 'SSPAI' });
     await waitFor(() => expect(screen.queryByRole('textbox', { name: '订阅源名称' })).not.toBeInTheDocument());
 
-    state.actions.deleteFeed.mockImplementationOnce(async () => {
+    state.actions.unsubscribeFeeds.mockImplementationOnce(() => {
       useInboxStore.setState(s => ({ feeds: s.feeds.filter(f => f.id !== 'a') }));
+      return state.undoUnsubscribe;
     });
     fireEvent.click(screen.getByRole('button', { name: '管理这个订阅源' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: '取消订阅' }));
-    const dialog = await screen.findByRole('alertdialog');
-    expect(dialog).toHaveTextContent('取消订阅《少数派》？');
-    fireEvent.click(within(dialog).getByRole('button', { name: '取消订阅' }));
-    await waitFor(() => expect(state.actions.deleteFeed).toHaveBeenCalledWith('a'));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(state.actions.unsubscribeFeeds).toHaveBeenCalledWith(['a']);
+    expect(state.toast).toHaveBeenCalledWith('已取消订阅《少数派》', {
+      duration: 6000, action: { label: '撤销', onClick: state.undoUnsubscribe },
+    });
     await waitFor(() => expect(screen.queryByRole('button', { name: '管理这个订阅源' })).not.toBeInTheDocument());
     expect(screen.getByRole('table', { name: '订阅源' })).toBeInTheDocument();
   });
@@ -947,17 +952,17 @@ describe('订阅源表格 · 勾选与浮条', () => {
     expect(bar()).not.toBeInTheDocument();
   });
 
-  it('浮条「取消订阅」：确认框说清楚多个、已收录的不受影响；确认后删并清掉选择', async () => {
+  it('浮条「取消订阅」：不弹确认，直接取消、toast 带撤销，并清掉选择', async () => {
     renderPage();
     fireEvent.click(rowBox('a'));
     fireEvent.click(rowBox('b'));
     fireEvent.click(within(bar()!).getByRole('button', { name: '取消订阅' }));
-    const dialog = await screen.findByRole('alertdialog');
-    expect(dialog).toHaveTextContent('取消订阅这 2 个订阅源？');
-    expect(dialog).toHaveTextContent('已经收录进「全部资料」的那些不受影响');
-    fireEvent.click(within(dialog).getByRole('button', { name: '取消订阅' }));
-    await waitFor(() => expect(state.actions.deleteFeeds).toHaveBeenCalledWith(['a', 'b']));
-    expect(state.toast.success).toHaveBeenCalledWith('已取消订阅 2 个订阅源');
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(state.actions.unsubscribeFeeds).toHaveBeenCalledWith(['a', 'b']);
+    expect(state.toast).toHaveBeenCalledWith('已取消订阅 2 个订阅源', {
+      duration: 6000, action: { label: '撤销', onClick: state.undoUnsubscribe },
+    });
+    expect(state.actions.deleteFeeds).not.toHaveBeenCalled();
     await waitFor(() => expect(bar()).not.toBeInTheDocument());
   });
 });
@@ -1022,15 +1027,16 @@ describe('订阅源表格 · 行 ⋯ 与所在主题', () => {
     await waitFor(() => expect(within(sourceRow('a')).queryByRole('textbox')).not.toBeInTheDocument());
   });
 
-  it('取消订阅（单个）：沿用原确认文案，确认后删这一个', async () => {
+  it('取消订阅（单个）：不弹确认，直接取消这一个，toast 带撤销', async () => {
     renderPage();
     await openMenu('少数派', 'a');
     fireEvent.click(screen.getByRole('menuitem', { name: '取消订阅' }));
-    const dialog = await screen.findByRole('alertdialog');
-    expect(dialog).toHaveTextContent('取消订阅《少数派》？');
-    fireEvent.click(within(dialog).getByRole('button', { name: '取消订阅' }));
-    await waitFor(() => expect(state.actions.deleteFeed).toHaveBeenCalledWith('a'));
-    expect(state.toast.success).toHaveBeenCalledWith('已取消订阅《少数派》');
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(state.actions.unsubscribeFeeds).toHaveBeenCalledWith(['a']);
+    expect(state.toast).toHaveBeenCalledWith('已取消订阅《少数派》', {
+      duration: 6000, action: { label: '撤销', onClick: state.undoUnsubscribe },
+    });
+    expect(state.actions.deleteFeed).not.toHaveBeenCalled();
   });
 
   it('所在主题 chip（只在全部页）：点开选择器，新建主题并移入', async () => {

@@ -34,8 +34,8 @@ import { CHIP, FeedSourceTable, FetchFailedChip } from './FeedSourceTable';
 import { FeedItemTable } from './FeedItemTable';
 import { FeedRowMenu, RenameFeedDialog } from './FeedRowMenu';
 import { AddSourceDialog } from './AddSourceDialog';
-import { DeleteFeedDialog } from './DeleteFeedDialog';
 import { FeedBulkBar, FeedItemBulkBar } from './FeedBulkBar';
+import { unsubscribeFeeds } from './feedActions';
 
 /** 页头的「刷新」：ghost，无边框，悬停出浅底 */
 const TOOL_BTN = 'h-8 gap-1.5 rounded-md px-2.5 text-[13px] font-normal';
@@ -110,7 +110,6 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   /** Shift 连选的起点：上一次点的那一行 */
   const selectAnchor = useRef<string | null>(null);
-  const [unsubscribing, setUnsubscribing] = useState<Feed[]>([]);
   /** 「管理这个订阅源」⋯ 里点了重命名的那个源 */
   const [renaming, setRenaming] = useState<Feed | null>(null);
   const clearSelection = () => { setSelected(new Set()); selectAnchor.current = null; };
@@ -225,7 +224,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
           folders={folders}
           hasUnseen={items.some(item => item.feedId === single.id && item.status === 'unseen')}
           onRename={() => setRenaming(single)}
-          onUnsubscribe={() => setUnsubscribing([single])}
+          onUnsubscribe={() => unsubscribeFeeds([single])}
           triggerLabel="管理这个订阅源"
           className="w-auto shrink-0"
         />
@@ -294,7 +293,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
                     selected={selected}
                     onToggleRow={toggleIn(sourceOrder)}
                     onToggleAll={toggleAllIn(sourceOrder)}
-                    onUnsubscribe={feed => setUnsubscribing([feed])}
+                    onUnsubscribe={feed => unsubscribeFeeds([feed])}
                     onFocusFeed={focusFeed}
                     onOpenItem={onOpenItem}
                     onOpenBook={onOpenBook}
@@ -309,15 +308,10 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
           feeds={selectedFeeds}
           folders={folders}
           onClear={clearSelection}
-          onUnsubscribe={setUnsubscribing}
+          onUnsubscribe={targets => { clearSelection(); unsubscribeFeeds(targets); }}
         />
         <FeedItemBulkBar itemIds={selectedItems} onClear={clearSelection} />
         <AddSourceDialog open={addOpen} onOpenChange={setAddOpen} folderId={isAll ? null : scope.folderId} />
-        <DeleteFeedDialog
-          feeds={unsubscribing}
-          onClose={() => setUnsubscribing([])}
-          onDeleted={clearSelection}
-        />
         <RenameFeedDialog feed={renaming} onClose={() => setRenaming(null)} />
       </div>
     );

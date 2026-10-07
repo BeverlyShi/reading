@@ -100,7 +100,7 @@ export function AddSourceDialog({ open, onOpenChange, folderId = null }: {
       const text = new TextDecoder().decode(await readFile(picked));
       const parsed = importOpml(text);
       if (!parsed.length) { toast.error('这份 OPML 里没有订阅源'); return; }
-      const added = await importFeeds(parsed, folderId);
+      const added = (await importFeeds(parsed, folderId)).length;
       toast.success(added ? `已导入 ${added} 个订阅源` : '这些订阅源都已经订过了');
       onOpenChange(false);
     } catch (e) {
