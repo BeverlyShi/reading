@@ -5,7 +5,7 @@
  * 取消弹窗资料就留在未归类。列表行与正文面板共用，控件上的点击一律不冒泡（列表行本身点了要开正文）。
  *
  * 已收录标签按 savedBookId 实时查归属（buildBookTopicIndex），放进主题、移出之后自己跟着变。
- * 订阅源页的消息浮条另有批量收录（collectItems），撤销规则与单条相同。
+ * 消息表格的浮条另有批量收录（collectItems），撤销规则与单条相同。
  */
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Check, ChevronDown, FolderPlus, Inbox } from 'lucide-react';

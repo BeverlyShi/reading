@@ -1,8 +1,12 @@
 /**
  * FeedFilterBar — 订阅表格上方的工具条（订阅页表格化方案 §5，照原型 Main.dc.html 的工具条）。
  *
- * 左边：搜索框 · 时间 · 状态 ·（只在全部页）主题多选 · 「重置 ×」（与默认筛选不同时才出现）；右边是页面给的动作
- * （全部 / 主题页是「添加订阅源」）。筛选按钮是 shadcn-admin 那种虚线款：图标 + 名字，选了值后竖线隔开挂灰底徽标。
+ * 左边：搜索框 · 时间 · 状态 ·（只在全部页）主题多选 · 订阅源多选 ·（页面给的附件：只筛一个源时的「已暂停」/「拉取失败」/ ⋯）·
+ * 「重置 ×」（与默认筛选不同时才出现）；右边是页面给的动作（「添加订阅源」）。
+ * 筛选按钮是 shadcn-admin 那种虚线款：图标 + 名字，选了值后竖线隔开挂灰底徽标。
+ *
+ * 订阅源多选：主题页列这个主题的源（不分组）；全部页按主题分组（组名小灰字），受主题筛选约束。每项勾选框 + 图标 + 名称，
+ * 底部「清除筛选」。徽标 1–2 个报源名，多于 2 个报「多个订阅源」。
  *
  * 时间：Popover 里上面月历（周一开头、中文、未来禁用、有消息的日子底部小蓝点）、下面一排预设。
  * 点一天 = 只看那一天（弹层不关），再点另一天 = 两天之间的范围（关弹层）；预设一点即关。
@@ -10,7 +14,7 @@
  * 筛选值都在 inboxStore 里（不落盘），本组件只读写它，不自己记筛选。
  */
 import { useMemo, useState, type ComponentProps, type ReactNode } from 'react';
-import { CalendarDays, CircleDot, Folder, Plus, Search, X } from 'lucide-react';
+import { CalendarDays, CircleDot, Folder, Plus, Rss, Search, X } from 'lucide-react';
 import { zhCN } from 'react-day-picker/locale';
 import { Button } from '@/components/ui/button';
 import { Calendar, CalendarDayButton } from '@/components/ui/calendar';
@@ -19,9 +23,10 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { cn } from '@/lib/utils';
 import { startOfDay } from '@/services/feed/itemTime';
 import {
-  isDefaultFilters, matchPreset, resolveTime, timeRangeLabel, UNFILED_FOLDER_NAME,
-  type FeedFilters, type StatusFilter, type TimePreset,
+  feedFilterBadges, isDefaultFilters, matchPreset, resolveTime, timeRangeLabel, UNFILED_FOLDER_NAME,
+  type FeedFilters, type FeedOptionGroup, type StatusFilter, type TimePreset,
 } from '@/services/feed/feedTable';
+import { FeedAvatar } from './FeedAvatar';
 import type { FeedFolder } from '@/services/feed/types';
 
 /** 虚线筛选按钮（.fbtn） */
@@ -214,17 +219,66 @@ function TopicFilterMenu({ options, selected, onChange }: {
   );
 }
 
-export function FeedFilterBar({ filters, showTopics, folders, hasUnfiled, itemDays, searchPlaceholder, onChange, onReset, actions }: {
+function FeedSourceFilterMenu({ groups, grouped, selected, onChange }: {
+  groups: FeedOptionGroup[];
+  /** 全部页按主题分组报组名；主题页只有一组，不报 */
+  grouped: boolean;
+  selected: string[];
+  onChange: (feedIds: string[]) => void;
+}) {
+  const feeds = groups.flatMap(group => group.feeds);
+  return (
+    <Popover>
+      <PopoverTrigger className={FILTER_BTN}>
+        <FilterButtonBody icon={<Rss className="size-3.5" />} label="订阅源" badges={feedFilterBadges(selected, feeds)} />
+      </PopoverTrigger>
+      <PopoverContent align="start" className="max-h-[360px] w-60 overflow-y-auto bg-background p-1">
+        {groups.map(group => (
+          <div key={group.folderId ?? 'unfiled'} role="group" aria-label={grouped ? group.name : undefined}>
+            {grouped && <div className="px-2 pt-1.5 pb-1 text-[11px] text-muted-foreground">{group.name}</div>}
+            {group.feeds.map(feed => {
+              const on = selected.includes(feed.id);
+              return (
+                <label key={feed.id} className={OPTION}>
+                  <Checkbox
+                    checked={on}
+                    onCheckedChange={() => onChange(on ? selected.filter(id => id !== feed.id) : [...selected, feed.id])}
+                  />
+                  <FeedAvatar feed={feed} className="size-[18px] rounded-sm text-[9px]" />
+                  <span className="min-w-0 flex-1 truncate">{feed.title}</span>
+                </label>
+              );
+            })}
+          </div>
+        ))}
+        {selected.length > 0 && (
+          <>
+            <div className="-mx-1 my-1 h-px bg-border" />
+            <button type="button" onClick={() => onChange([])} className={cn(OPTION, 'justify-center')}>清除筛选</button>
+          </>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+export function FeedFilterBar({
+  filters, showTopics, folders, hasUnfiled, feedGroups, itemDays, searchPlaceholder, onChange, onReset, feedExtras, actions,
+}: {
   filters: FeedFilters;
   /** 主题多选只在全部页出现 */
   showTopics: boolean;
   folders: FeedFolder[];
   /** 有没归进主题的源：主题筛选里才列「未分类」 */
   hasUnfiled: boolean;
+  /** 订阅源筛选的选项（feedTable.feedFilterOptions）；全部页分组报组名 */
+  feedGroups: FeedOptionGroup[];
   itemDays: Set<number>;
   searchPlaceholder: string;
   onChange: (patch: Partial<FeedFilters>) => void;
   onReset: () => void;
+  /** 订阅源筛选后面的附件（只筛一个源时的状态 chip 与「管理这个订阅源」⋯） */
+  feedExtras?: ReactNode;
   /** 工具条右侧的动作 */
   actions?: ReactNode;
 }) {
@@ -250,6 +304,13 @@ export function FeedFilterBar({ filters, showTopics, folders, hasUnfiled, itemDa
       {showTopics && (
         <TopicFilterMenu options={topicOptions} selected={filters.folderIds} onChange={folderIds => onChange({ folderIds })} />
       )}
+      <FeedSourceFilterMenu
+        groups={feedGroups}
+        grouped={showTopics}
+        selected={filters.feedIds}
+        onChange={feedIds => onChange({ feedIds })}
+      />
+      {feedExtras}
       {!isDefaultFilters(filters) && (
         <Button variant="ghost" onClick={onReset} className="h-8 gap-1.5 px-2.5 text-[13px]">
           重置<X className="size-3.5" />

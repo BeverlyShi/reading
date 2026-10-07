@@ -1,8 +1,9 @@
 /**
- * FeedItemTable — 订阅源页的消息表格（订阅页表格化方案 §4，照原型 Main.dc.html 的 `.g-feed` / `.grp`）。
+ * FeedItemTable — 消息模式（筛了订阅源）的消息表格（订阅页表格化方案批 4 第 4 条，照原型 Main.dc.html 的 `.g-feed` / `.grp`）。
  *
- * 与订阅源表格同一套视觉（FeedSourceTable 的行 / 格常量）：勾选 | 消息（未看蓝点 + 标题，点了开正文）| 更新时间（HH:MM）|
- * 收录状态（已收录标签常驻；未收录的安静款「收录 ⌄」悬停才出）| ⋯。
+ * 与订阅源表格同一套视觉（FeedSourceTable 的行 / 格常量）：勾选 | 订阅源（小图标 + 名称，点了 = 订阅源筛选只留它）|
+ * 消息（未看蓝点 + 标题，点了开正文）| 更新时间（HH:MM）| 收录状态（已收录标签常驻；未收录的安静款「收录 ⌄」悬停才出）| ⋯。
+ * 多个源的消息混排。
  *
  * 按天分组（itemTime 的本地日，新 → 旧），分组行「今天 10月7日 周三 / 昨天 … / 10月3日 周六」；分组行左侧的勾选框
  * 选中 / 取消当天全部（部分选中显示横杠）。表头勾选框全选可见行，Shift+点击连选一段——选择由页面持有（浮条在页面上）。
@@ -19,14 +20,15 @@ import {
 import { cn } from '@/lib/utils';
 import { formatClock, type DayGroup } from '@/services/feed/feedTable';
 import { itemTime } from '@/services/feed/itemTime';
-import type { FeedItem } from '@/services/feed/types';
+import type { Feed, FeedItem } from '@/services/feed/types';
 import { useInboxStore } from '@/stores/inboxStore';
 import { CollectSplitButton, REVEAL_ON_HOVER, SavedTag, useCollectItem, useSavedTopicLabel } from './CollectControls';
+import { FeedAvatar } from './FeedAvatar';
 import { CELL, ROW, UnseenDot } from './FeedSourceTable';
 import { deleteItems } from './feedActions';
 
-/** 列模板：勾选 | 消息 | 更新时间 | 收录状态 | ⋯ */
-const COLS = 'grid-cols-[44px_minmax(0,1fr)_96px_190px_44px]';
+/** 列模板：勾选 | 订阅源 | 消息 | 更新时间 | 收录状态 | ⋯ */
+const COLS = 'grid-cols-[44px_minmax(120px,180px)_minmax(0,1fr)_96px_190px_44px]';
 
 /** 消息行尾的 ⋯：看过没看过二选一、删除 */
 function ItemRowMenu({ item }: { item: FeedItem }) {
@@ -58,9 +60,13 @@ function ItemRowMenu({ item }: { item: FeedItem }) {
   );
 }
 
-export function FeedItemTable({ groups, selected, onToggleRow, onToggleGroup, onToggleAll, onOpenItem, onOpenBook, empty }: {
+export function FeedItemTable({
+  groups, feeds, selected, onToggleRow, onToggleGroup, onToggleAll, onFocusFeed, onOpenItem, onOpenBook, empty,
+}: {
   /** 按天分好的消息（新 → 旧） */
   groups: DayGroup[];
+  /** 订阅源列查名字 / 图标用 */
+  feeds: Feed[];
   /** 勾选的消息 id */
   selected: ReadonlySet<string>;
   /** 勾 / 取消勾一行；shift = 按住 Shift 点的（连选一段） */
@@ -69,6 +75,8 @@ export function FeedItemTable({ groups, selected, onToggleRow, onToggleGroup, on
   onToggleGroup: (itemIds: string[]) => void;
   /** 表头勾选框：全选 / 全不选当前可见行 */
   onToggleAll: () => void;
+  /** 点订阅源列：订阅源筛选只留这个源 */
+  onFocusFeed: (feedId: string) => void;
   onOpenItem: (itemId: string) => void;
   /** 已收录标签：整屏阅读这份资料 */
   onOpenBook: (bookId: string) => void;
@@ -77,6 +85,7 @@ export function FeedItemTable({ groups, selected, onToggleRow, onToggleGroup, on
 }) {
   const { busyId, collect, collectTo, dialog } = useCollectItem();
   const savedLabel = useSavedTopicLabel();
+  const feedById = new Map(feeds.map(feed => [feed.id, feed]));
   const ids = groups.flatMap(group => group.items.map(item => item.id));
   const allSelected = ids.length > 0 && ids.every(id => selected.has(id));
   const someSelected = !allSelected && ids.some(id => selected.has(id));
@@ -100,7 +109,7 @@ export function FeedItemTable({ groups, selected, onToggleRow, onToggleGroup, on
 
   return (
     <div className="overflow-x-auto rounded-xl border border-border">
-      <div role="table" aria-label="消息" className="min-w-[640px]">
+      <div role="table" aria-label="消息" className="min-w-[760px]">
         <div role="row" className={cn('grid min-h-10 items-center rounded-t-xl bg-muted/50 text-xs font-medium text-muted-foreground', COLS)}>
           <div role="columnheader" className="flex items-center justify-center">
             <Checkbox
@@ -111,6 +120,7 @@ export function FeedItemTable({ groups, selected, onToggleRow, onToggleGroup, on
               onClick={onToggleAll}
             />
           </div>
+          <div role="columnheader" className={CELL}>订阅源</div>
           <div role="columnheader" className={cn(CELL, 'pl-6')}>消息</div>
           <div role="columnheader" className={CELL}>更新时间</div>
           <div role="columnheader" className={CELL}>收录状态</div>
@@ -139,6 +149,7 @@ export function FeedItemTable({ groups, selected, onToggleRow, onToggleGroup, on
 
               {group.items.map(item => {
                 const isSelected = selected.has(item.id);
+                const feed = feedById.get(item.feedId);
                 return (
                   <div
                     key={item.id}
@@ -153,6 +164,17 @@ export function FeedItemTable({ groups, selected, onToggleRow, onToggleGroup, on
                         checked={isSelected}
                         onClick={event => onToggleRow(item.id, event.shiftKey)}
                       />
+                    </div>
+                    <div role="cell" className={CELL}>
+                      <button
+                        type="button"
+                        title={feed?.title}
+                        onClick={() => onFocusFeed(item.feedId)}
+                        className="flex min-w-0 items-center gap-1.5 rounded-sm text-left text-muted-foreground outline-hidden transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <FeedAvatar feed={feed} className="size-[18px] rounded-sm text-[9px]" />
+                        <span className="min-w-0 truncate">{feed?.title ?? '未知来源'}</span>
+                      </button>
                     </div>
                     <div role="cell" className={CELL}>
                       <UnseenDot on={item.status === 'unseen'} />

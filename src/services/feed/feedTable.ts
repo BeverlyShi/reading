@@ -1,10 +1,11 @@
 /**
  * feed/feedTable.ts — 订阅表格的范围、筛选与成行（订阅页表格化方案 §二）。
  *
- * 订阅页按「范围」出内容：全部订阅源 / 某个主题（feed_folders 一行，null = 虚拟的「未分类」）/ 单个订阅源
- * （订阅源页：这个源的消息按天分组，见 feedPageItems / groupItemsByDay）。
+ * 订阅页按「范围」出内容：全部订阅源 / 某个主题（feed_folders 一行，null = 虚拟的「未分类」）。
  * 范围之上再叠一层筛选：时间（预设符号，或日历上点出来的本地日零点起止，含两头）、状态（全部 / 未看 / 已看）、
- * 搜索词（命中源名或消息标题）、主题多选（只在全部页出现）。
+ * 搜索词（命中源名或消息标题）、主题多选（只在全部页出现）、订阅源多选。
+ * 订阅源筛选为空时表格一行一个源（buildSourceRows）；非空时进「消息模式」：筛中的源的消息混排、按天分组
+ * （messageItems / groupItemsByDay）。筛选里不在当前范围的源由 scopedFilters 剔掉，只在算的时候剔，不写回 store。
  *
  * 「已看」= 除 unseen 以外的可见状态（seen / saved / archived）；ignored 在所有列表里都隐藏。
  * 条目的「日」按 itemTime（published_at ?? fetched_at）落在本地哪一天算。
@@ -18,8 +19,7 @@ import type { Feed, FeedFolder, FeedItem } from './types';
 /** 订阅页当前看的范围；folderId = null 是虚拟主题「未分类」（没归进任何主题的源）。 */
 export type FeedScope =
   | { kind: 'all' }
-  | { kind: 'folder'; folderId: string | null }
-  | { kind: 'feed'; feedId: string };
+  | { kind: 'folder'; folderId: string | null };
 
 /** 时间范围：from / to 都是本地日零点，含两头（只看一天时 from === to）。 */
 export interface TimeRange {
@@ -44,6 +44,8 @@ export interface FeedFilters {
   q: string;
   /** 主题多选（只在全部页生效）；null = 「未分类」。空数组 = 不筛。 */
   folderIds: (string | null)[];
+  /** 订阅源多选；空数组 = 不筛（订阅源表格），非空 = 消息模式。 */
+  feedIds: string[];
 }
 
 export interface FeedSort {
@@ -78,9 +80,9 @@ export function resolveTime(time: TimeFilter, now: number = Date.now()): TimeRan
   return typeof time === 'string' ? presetRange(time, now) : time;
 }
 
-/** 默认筛选：今天、全部状态、不搜、不按主题筛。 */
+/** 默认筛选：今天、全部状态、不搜、不按主题筛、不按订阅源筛。 */
 export function defaultFilters(): FeedFilters {
-  return { time: 'today', status: 'all', q: '', folderIds: [] };
+  return { time: 'today', status: 'all', q: '', folderIds: [], feedIds: [] };
 }
 
 export function sameRange(a: TimeRange | null, b: TimeRange | null): boolean {
@@ -97,12 +99,13 @@ export function matchPreset(time: TimeFilter, now: number = Date.now()): TimePre
   return null;
 }
 
-/** 工具条上「重置 ×」出不出现：与默认筛选（今天 / 全部 / 无搜索 / 无主题）有任何不同就出现。 */
+/** 工具条上「重置 ×」出不出现：与默认筛选（今天 / 全部 / 无搜索 / 无主题 / 无订阅源）有任何不同就出现。 */
 export function isDefaultFilters(filters: FeedFilters, now: number = Date.now()): boolean {
   return matchPreset(filters.time, now) === 'today'
     && filters.status === 'all'
     && !filters.q.trim()
-    && filters.folderIds.length === 0;
+    && filters.folderIds.length === 0
+    && filters.feedIds.length === 0;
 }
 
 const PRESET_LABEL: Record<TimePreset, string> = {
@@ -167,7 +170,6 @@ export function feedsInScope(
   feeds: Feed[], folders: FeedFolder[], scope: FeedScope, folderIds: (string | null)[] = [],
 ): Feed[] {
   switch (scope.kind) {
-    case 'feed': return feeds.filter(feed => feed.id === scope.feedId);
     case 'folder': return feeds.filter(feed => feedFolderOf(feed, folders) === scope.folderId);
     case 'all':
       return folderIds.length ? feeds.filter(feed => folderIds.includes(feedFolderOf(feed, folders))) : feeds;
@@ -244,14 +246,7 @@ export function buildSourceRows(
     .map(({ row }) => row);
 }
 
-/** 订阅源页的消息：这个源在时间 + 状态 + 搜索（只认标题）下命中的，新 → 旧；ignored 一律拿掉。 */
-export function feedPageItems(
-  items: FeedItem[], feedId: string, filters: FeedFilters, now: number = Date.now(),
-): FeedItem[] {
-  return sortItemsNewestFirst(filterItems(items.filter(item => item.feedId === feedId), filters, now));
-}
-
-/** 订阅源页按天分组的一组：day 是本地日零点。 */
+/** 消息表格按天分组的一组：day 是本地日零点。 */
 export interface DayGroup {
   day: number;
   /** 分组行的粗体部分：今天 / 昨天 / 10月3日 */
@@ -284,22 +279,114 @@ export function groupItemsByDay(items: FeedItem[], now: number = Date.now()): Da
   return groups;
 }
 
-/** 订阅源页「更新时间」列：同一天的已经分在一组里，只报钟点 HH:MM。 */
+/** 消息表格「更新时间」列：同一天的已经分在一组里，只报钟点 HH:MM。 */
 export function formatClock(ts: number): string {
   const d = new Date(ts);
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
 /**
- * 正文页「上一篇 / 下一篇」的范围：就是刚才那一页的可见顺序。订阅源页是这个源按时间 + 搜索筛过的消息；
- * 全部 / 主题页是范围内按时间 + 搜索 + 主题筛过的消息；都是新 → 旧。
+ * 订阅源筛选里实际生效的源：只留当前范围（全部页再叠主题筛选）里还在的——被删掉、被移出当前主题、
+ * 被主题筛选筛掉的都剔掉。保持入参顺序（用户点选的先后）。
+ */
+export function activeFeedIds(feeds: Feed[], folders: FeedFolder[], scope: FeedScope, filters: FeedFilters): string[] {
+  if (!filters.feedIds.length) return filters.feedIds;
+  const inScope = new Set(
+    feedsInScope(feeds, folders, scope, scope.kind === 'all' ? filters.folderIds : []).map(feed => feed.id),
+  );
+  return filters.feedIds.filter(id => inScope.has(id));
+}
+
+/**
+ * 页面实际用的筛选：订阅源筛选剔掉失效的源（见 activeFeedIds）。只在算的时候剔、不写回 store——
+ * 开机那一下源列表还没读进来时剔空了也不会把记着的筛选冲掉。没有要剔的就原样返回同一个对象（memo 依赖稳定）。
+ */
+export function scopedFilters(feeds: Feed[], folders: FeedFolder[], scope: FeedScope, filters: FeedFilters): FeedFilters {
+  const feedIds = activeFeedIds(feeds, folders, scope, filters);
+  return feedIds.length === filters.feedIds.length ? filters : { ...filters, feedIds };
+}
+
+/** 订阅源筛选弹层里的一组：一个主题（null = 未分类）下的源。 */
+export interface FeedOptionGroup {
+  folderId: string | null;
+  name: string;
+  feeds: Feed[];
+}
+
+/**
+ * 订阅源筛选的选项：主题页 = 这个主题里的源（只有一组，界面上不报组名）；全部页 = 按主题分组（侧栏顺序，未分类最后），
+ * 有主题筛选时只列筛中的主题。组内保持入参顺序，空组不列。
+ */
+export function feedFilterOptions(
+  feeds: Feed[], folders: FeedFolder[], scope: FeedScope, folderIds: (string | null)[] = [],
+): FeedOptionGroup[] {
+  const topics: Array<{ id: string | null; name: string }> = [
+    ...folders.map(folder => ({ id: folder.id as string | null, name: folder.name })),
+    { id: null, name: UNFILED_FOLDER_NAME },
+  ];
+  const wanted = scope.kind === 'folder'
+    ? topics.filter(topic => topic.id === scope.folderId)
+    : folderIds.length ? topics.filter(topic => folderIds.includes(topic.id)) : topics;
+  return wanted
+    .map(topic => ({
+      folderId: topic.id,
+      name: topic.name,
+      feeds: feeds.filter(feed => feedFolderOf(feed, folders) === topic.id),
+    }))
+    .filter(group => group.feeds.length > 0);
+}
+
+/** 订阅源筛选按钮上的徽标：1–2 个报源名，多于 2 个报「多个订阅源」；找不到名字的源不报。 */
+export function feedFilterBadges(feedIds: string[], feeds: Feed[]): string[] {
+  if (feedIds.length > 2) return ['多个订阅源'];
+  return feedIds.flatMap(id => feeds.find(feed => feed.id === id)?.title ?? []);
+}
+
+/**
+ * 消息模式的消息：筛中的源（feedIds，已剔过失效的）在时间 + 状态 + 搜索下命中的，多源混排、新 → 旧；ignored 一律拿掉。
+ * 搜索命中消息标题或源名——源名命中时这个源在时间 + 状态下的消息都算命中（与订阅源表格同一口径）。
+ */
+export function messageItems(
+  feeds: Feed[], items: FeedItem[], feedIds: string[], filters: FeedFilters, now: number = Date.now(),
+): FeedItem[] {
+  const needle = needleOf(filters.q);
+  const wanted = new Set(feedIds);
+  const nameHit = new Set(feeds.filter(feed => wanted.has(feed.id) && hit(feed.title, needle)).map(feed => feed.id));
+  const loose = { ...filters, q: '' };
+  return sortItemsNewestFirst(items.filter(item =>
+    wanted.has(item.feedId) && filterItems([item], nameHit.has(item.feedId) ? loose : filters, now).length > 0));
+}
+
+/**
+ * 「只看这个源」（点源名、正文页面包屑点来源）：订阅源筛选换成只有它（替换，不追加）。
+ * 当前范围装得下它就不换范围；装不下（停在别的主题页）就换到它所在的主题，照换范围的规矩清掉搜索词与主题筛选；
+ * 全部页的主题筛选把它筛掉了，也清掉主题筛选。源不在列表里（还没读进来）时只改订阅源筛选。
+ */
+export function focusFeedState(
+  scope: FeedScope, filters: FeedFilters, feedId: string, feeds: Feed[], folders: FeedFolder[],
+): { scope: FeedScope; filters: FeedFilters } {
+  const feed = feeds.find(f => f.id === feedId);
+  if (!feed) return { scope, filters: { ...filters, feedIds: [feedId] } };
+  const folderId = feedFolderOf(feed, folders);
+  if (scope.kind === 'folder' && scope.folderId !== folderId) {
+    return { scope: { kind: 'folder', folderId }, filters: { ...filters, q: '', folderIds: [], feedIds: [feedId] } };
+  }
+  const folderIds = scope.kind === 'all' && filters.folderIds.length && !filters.folderIds.includes(folderId)
+    ? [] : filters.folderIds;
+  return { scope, filters: { ...filters, folderIds, feedIds: [feedId] } };
+}
+
+/**
+ * 正文页「上一篇 / 下一篇」的范围：就是刚才那一页的可见顺序，新 → 旧。消息模式是筛中的源按时间 + 搜索筛过的消息
+ * （与表格同一份混排顺序）；订阅源表格是范围内按时间 + 搜索 + 主题筛过的消息。
  * 故意不按状态筛——打开即已看，按「未看」筛着时刚读的那条会立刻掉出范围，翻篇就断了。
  */
 export function readingRange(
   feeds: Feed[], items: FeedItem[], scope: FeedScope, filters: FeedFilters, folders: FeedFolder[] = [],
   now: number = Date.now(),
 ): FeedItem[] {
-  if (scope.kind === 'feed') return feedPageItems(items, scope.feedId, { ...filters, status: 'all' }, now);
+  const active = activeFeedIds(feeds, folders, scope, filters);
+  if (active.length) return messageItems(feeds, items, active, { ...filters, status: 'all' }, now);
   const rows = buildSourceRows(feeds, items, scope, { ...filters, status: 'all' }, DEFAULT_SORT, folders, now);
   return sortItemsNewestFirst(rows.flatMap(row => row.items));
 }

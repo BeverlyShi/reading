@@ -1,8 +1,9 @@
 /**
- * FeedRowMenu — 订阅源表格行尾的「⋯」，订阅源页源名旁的 ⋯ 也是它（订阅页表格化方案 §4、§6）。
+ * FeedRowMenu — 订阅源表格行尾的「⋯」，只筛了一个订阅源时工具条上「管理这个订阅源」的 ⋯ 也是它
+ * （订阅页表格化方案 §6、批 4 第 5 条）。
  *
  * 标记已看（这个源有未看才出现）/ 移动到…（TopicPicker）/ 暂停更新·恢复更新 / 拉取频率（子菜单四档，当前档打勾）/
- * 重命名（就地改名，交给表格 / 页头换成 RenameInput）/ 取消订阅（交给页面的确认框）。菜单与选择器都 portal 出去，不会被表格的横向滚动裁掉。
+ * 重命名（交给调用方：表格行就地换成 RenameInput，工具条上弹 RenameFeedDialog）/ 取消订阅（交给页面的确认框）。菜单与选择器都 portal 出去，不会被表格的横向滚动裁掉。
  *
  * 「移动到…」与「重命名」要把焦点交给别处（选择器的输入框 / 行内改名框）：等菜单彻底关完（onOpenChangeComplete）
  * 再打开，且菜单不把焦点还给 ⋯——菜单开着时焦点被它圈住，早一步打开的输入框会被抢走焦点、当场失焦提交。
@@ -10,6 +11,7 @@
 import { useRef, useState } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import {
@@ -59,7 +61,47 @@ export function RenameInput({ feed, onDone, className }: { feed: Feed; onDone: (
   );
 }
 
-export function FeedRowMenu({ feed, folderId, folders, hasUnseen, onRename, onUnsubscribe, className }: {
+/** 改名小弹窗：工具条上的 ⋯ 没有就地可换的源名，改名在这里做。回车或「保存」落库（trim 后为空或没变不改）。 */
+export function RenameFeedDialog({ feed, onClose }: { feed: Feed | null; onClose: () => void }) {
+  const updateFeed = useInboxStore(s => s.updateFeed);
+  const [draft, setDraft] = useState('');
+  const [shownFor, setShownFor] = useState<string | null>(null);
+  // 每次打开都把草稿换成那个源当前的名字（渲染期间同步，不走 effect）
+  const openFor = feed?.id ?? null;
+  if (openFor !== shownFor) { setShownFor(openFor); if (feed) setDraft(feed.title); }
+
+  const commit = () => {
+    if (!feed) return;
+    const next = draft.trim();
+    if (next && next !== feed.title) void updateFeed(feed.id, { title: next });
+    onClose();
+  };
+
+  return (
+    <Dialog open={!!feed} onOpenChange={open => { if (!open) onClose(); }}>
+      <DialogContent className="sm:max-w-[400px]">
+        <DialogHeader>
+          <DialogTitle>重命名订阅源</DialogTitle>
+        </DialogHeader>
+        <Input
+          autoFocus
+          value={draft}
+          onChange={e => setDraft(e.target.value)}
+          onFocus={e => e.currentTarget.select()}
+          onKeyDown={e => { if (e.key === 'Enter') commit(); }}
+          aria-label="订阅源名称"
+          className="h-9 bg-background"
+        />
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>取消</Button>
+          <Button disabled={!draft.trim()} onClick={commit}>保存</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function FeedRowMenu({ feed, folderId, folders, hasUnseen, onRename, onUnsubscribe, triggerLabel, className }: {
   feed: Feed;
   /** 所在主题（null = 未分类） */
   folderId: string | null;
@@ -67,6 +109,8 @@ export function FeedRowMenu({ feed, folderId, folders, hasUnseen, onRename, onUn
   hasUnseen: boolean;
   onRename: () => void;
   onUnsubscribe: () => void;
+  /** ⋯ 的 title / aria-label；缺省「更多操作」（aria 带上源名） */
+  triggerLabel?: string;
   /** 外层容器（选择器的锚点）；缺省撑满表格那一格、居中 */
   className?: string;
 }) {
@@ -95,8 +139,8 @@ export function FeedRowMenu({ feed, folderId, folders, hasUnseen, onRename, onUn
               variant="ghost"
               size="icon"
               className="size-7 text-muted-foreground"
-              title="更多操作"
-              aria-label={`更多操作：${feed.title}`}
+              title={triggerLabel ?? '更多操作'}
+              aria-label={triggerLabel ?? `更多操作：${feed.title}`}
             />
           )}
         >

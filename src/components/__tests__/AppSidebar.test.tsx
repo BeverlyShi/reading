@@ -652,12 +652,7 @@ describe('订阅子树', () => {
       expect(feedsButton()).toHaveAttribute('aria-current', 'page');
     });
 
-    it('订阅源页与读正文：亮它所在的主题；源已不在了亮父项', () => {
-      state.scope = { kind: 'feed', feedId: 'a' };
-      const first = renderSidebar({ activeTab: 'feeds', feedsView: 'list' });
-      expect(lit()).toEqual(['科技']);
-      first.unmount();
-
+    it('读正文：亮那一条的源所在的主题；源已不在了亮父项', () => {
       const second = renderSidebar({ activeTab: 'feeds', feedsView: 'item', readingFeedId: 'd' });
       expect(lit()).toEqual(['未分类']);
       second.unmount();

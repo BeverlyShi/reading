@@ -105,7 +105,7 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
   nextId: string | null;
   /** 换条目（横跳，不堆返回栈——见 App 的 openFeedItem）。 */
   onOpenItem: (itemId: string) => void;
-  /** 回列表；带 feedId 时顺便把左栏切到那个源（面包屑中间那一段）。 */
+  /** 回列表；带 feedId 时顺便把订阅源筛选换成只看那个源（面包屑中间那一段）。 */
   onOpenInbox: (feedId?: string) => void;
   /** 「已收录到 X」标签：整屏阅读这份资料。 */
   onOpenBook: (bookId: string) => void;

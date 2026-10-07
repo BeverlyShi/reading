@@ -3,7 +3,7 @@
  *
  * 一个订阅源一行：订阅源（展开箭头 + 图标 + 名称 + 红点 + 「已暂停」+ 连续失败 ≥3 次的「拉取失败」）｜所在主题（只在全部页）｜消息（筛选范围内最新一条）｜
  * 更新时间｜收录状态。展开箭头只在命中 >1 条时出现，展开后在行下列出其余命中的消息。
- * 点源名进订阅源页；点消息标题开正文；收录列与条目列表同一套（已收录标签常驻，未收录的安静款「收录 ⌄」悬停才出）。
+ * 点源名 = 订阅源筛选只留这个源（进消息模式）；点消息标题开正文；收录列与条目列表同一套（已收录标签常驻，未收录的安静款「收录 ⌄」悬停才出）。
  *
  * 表格是 CSS grid（表头与行共用一份列模板），样式照 shadcn Table：外框 `rounded-xl border`、表头 40 高 `bg-muted/50`
  * 12px 灰字、行高 46。
@@ -99,7 +99,7 @@ function TopicCell({ feed, folderId, folders }: { feed: Feed; folderId: string |
 
 export function FeedSourceTable({
   rows, folders, showTopicColumn, sort, onSort, selected, onToggleRow, onToggleAll, onUnsubscribe,
-  onOpenFeed, onOpenItem, onOpenBook, empty,
+  onFocusFeed, onOpenItem, onOpenBook, empty,
 }: {
   rows: SourceRow[];
   folders: FeedFolder[];
@@ -115,8 +115,8 @@ export function FeedSourceTable({
   onToggleAll: () => void;
   /** 行 ⋯「取消订阅」：交给页面的确认框 */
   onUnsubscribe: (feed: Feed) => void;
-  /** 点源名：进订阅源页 */
-  onOpenFeed: (feedId: string) => void;
+  /** 点源名：订阅源筛选只留这个源 */
+  onFocusFeed: (feedId: string) => void;
   onOpenItem: (itemId: string) => void;
   /** 已收录标签：整屏阅读这份资料 */
   onOpenBook: (bookId: string) => void;
@@ -243,7 +243,7 @@ export function FeedSourceTable({
                     <button
                       type="button"
                       title={feed.title}
-                      onClick={() => onOpenFeed(feed.id)}
+                      onClick={() => onFocusFeed(feed.id)}
                       className="min-w-0 truncate rounded-sm text-left font-medium underline-offset-2 outline-hidden hover:underline focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       {feed.title}

@@ -226,13 +226,14 @@ describe('消息：标记已看与删除', () => {
 });
 
 describe('取消订阅多个', () => {
-  it('逐个删、最后统一重读；正看着其中一个源就退回它所在的主题', async () => {
-    useInboxStore.setState({ scope: { kind: 'feed', feedId: 'a' } });
+  it('逐个删、最后统一重读；删掉的源从订阅源筛选里拿掉，范围不动', async () => {
+    useInboxStore.setState({ scope: { kind: 'folder', folderId: 'd1' }, filters: { ...s().filters, feedIds: ['a', 'c'] } });
     await s().deleteFeeds(['a', 'b']);
     expect(repo.deleteFeed.mock.calls).toEqual([['a'], ['b']]);
     expect(repo.listFeeds).toHaveBeenCalledTimes(1);
     expect(repo.listItems).toHaveBeenCalledTimes(1);
     expect(s().scope).toEqual({ kind: 'folder', folderId: 'd1' });
+    expect(s().filters.feedIds).toEqual(['c']);
   });
 });
 

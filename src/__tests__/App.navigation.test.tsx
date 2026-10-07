@@ -64,7 +64,7 @@ vi.mock('@/stores/bookStore', () => {
 // 订阅的调度器与红点都在应用级起，导航测试只关心「切过去能落到那一屏」。
 vi.mock('@/stores/inboxStore', () => {
   const store = {
-    unseenTodayCount: 0, init: vi.fn(async () => {}), setScope: vi.fn(),
+    unseenTodayCount: 0, init: vi.fn(async () => {}), setScope: vi.fn(), focusFeed: vi.fn(),
     feeds: [{ id: 'feed-1', title: '某个源', enabled: true, folderId: 'folder-1', failCount: 0 }],
     folders: [{ id: 'folder-1', name: '某个文件夹', sortOrder: 0, createdAt: 0 }],
     items: [{ id: 'item-1', feedId: 'feed-1', status: 'seen' }],
@@ -467,7 +467,7 @@ describe('订阅 tab', () => {
 });
 
 describe('侧栏订阅子树', () => {
-  const inbox = () => useInboxStore.getState() as unknown as { setScope: ReturnType<typeof vi.fn> };
+  const inbox = () => useInboxStore.getState() as unknown as { setScope: ReturnType<typeof vi.fn>; focusFeed: ReturnType<typeof vi.fn> };
 
   it('父项看全部、主题按它筛，都回订阅表格；读正文时亮所属的主题', async () => {
     render(<App />);
@@ -485,7 +485,7 @@ describe('侧栏订阅子树', () => {
     await waitFor(() => expect(inbox().setScope).toHaveBeenLastCalledWith({ kind: 'folder', folderId: 'folder-1' }));
   });
 
-  it('正文面包屑：点来源名把范围切到那个源，点「订阅」回全部，单纯返回不动范围', async () => {
+  it('正文面包屑：点来源名把订阅源筛选换成只看它，点「订阅」回全部，单纯返回不动范围', async () => {
     render(<App />);
     fireEvent.click(feeds());
     await screen.findByText('订阅列表');
@@ -494,14 +494,17 @@ describe('侧栏订阅子树', () => {
     fireEvent.click(screen.getByText('打开条目'));
     fireEvent.click(screen.getByText('回某个源'));
     expect(await screen.findByText('订阅列表')).toBeInTheDocument();
-    expect(inbox().setScope).toHaveBeenLastCalledWith({ kind: 'feed', feedId: 'feed-1' });
+    expect(inbox().focusFeed).toHaveBeenLastCalledWith('feed-1');
+    expect(inbox().setScope).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByText('回订阅列表'));
     expect(inbox().setScope).toHaveBeenLastCalledWith({ kind: 'all' });
 
     inbox().setScope.mockClear();
+    inbox().focusFeed.mockClear();
     fireEvent.click(screen.getByText('回订阅档'));
     expect(inbox().setScope).not.toHaveBeenCalled();
+    expect(inbox().focusFeed).not.toHaveBeenCalled();
   });
 
   it('「发现更多源」先回订阅列表再压发现页，返回回列表；从别处点也一样', async () => {

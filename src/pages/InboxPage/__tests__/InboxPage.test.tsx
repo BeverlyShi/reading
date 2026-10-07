@@ -1,7 +1,9 @@
 /**
  * InboxPage.test.tsx — 订阅页：订阅源表格（页头、列、成行与空态、筛选 / 排序 / 展开 / 打开）、
- * 订阅源页（面包屑 + 源 ⋯、按天分组、当天全选、行 ⋯ 已看 / 未看 / 删除、消息浮条标记已看 / 收录 / 删除及撤销）、
- * 拉取失败 chip、失效范围退回全部；订阅源页里「收录 ⌄」两条路径与撤销、已收录标签随归属变化；
+ * 订阅源筛选（选项范围与分组、多选、徽标、清除 / 重置 / 换范围清空、失效的源剔掉、点源名替换筛选）、
+ * 消息模式（多源混排、订阅源列、按天分组、当天全选、行 ⋯ 已看 / 未看 / 删除、消息浮条标记已看 / 收录 / 删除及撤销、
+ * 只筛一个源时的「管理这个订阅源」⋯ 与取消订阅后移出筛选、正文翻篇范围）、
+ * 拉取失败 chip、失效范围退回全部；消息表格里「收录 ⌄」两条路径与撤销、已收录标签随归属变化；
  * 表格勾选（Shift 连选、表头全选 / 横杠、换筛选清空）、底部浮条、行 ⋯ 菜单、所在主题 chip、取消订阅确认（单个 / 多个）、
  * 在主题页添加订阅源带上主题。批量动作本身（乐观更新与撤销）在 tests/feed/feedBulkActions.test.ts。
  *
@@ -45,7 +47,7 @@ vi.mock('@/stores/inboxStore', async () => {
   type Filters = ReturnType<typeof defaults>;
   type Store = {
     feeds: Feed[]; folders: FeedFolder[]; items: FeedItem[]; loading: boolean;
-    scope: { kind: 'all' } | { kind: 'folder'; folderId: string | null } | { kind: 'feed'; feedId: string };
+    scope: { kind: 'all' } | { kind: 'folder'; folderId: string | null };
     filters: Filters; sort: { key: 'time' | 'name'; dir: 'asc' | 'desc' };
     setScope: (scope: Store['scope']) => void; setFilters: (patch: Partial<Filters>) => void;
     resetFilters: () => void; setSort: (sort: Store['sort']) => void;
@@ -53,7 +55,7 @@ vi.mock('@/stores/inboxStore', async () => {
   const useInboxStore = create<Store>((set, get) => ({
     feeds: [], folders: [], items: [], loading: false,
     scope: { kind: 'all' }, filters: defaults(), sort: { key: 'time', dir: 'desc' },
-    setScope: scope => set({ scope, filters: { ...get().filters, q: '', folderIds: [] } }),
+    setScope: scope => set({ scope, filters: { ...get().filters, q: '', folderIds: [], feedIds: [] } }),
     setFilters: patch => set({ filters: { ...get().filters, ...patch } }),
     resetFilters: () => set({ filters: defaults() }),
     setSort: sort => set({ sort }),
@@ -94,7 +96,10 @@ vi.mock('../FeedManagerPane', async importOriginal => ({
   ...(await importOriginal<typeof import('../FeedManagerPane')>()),
   FeedManagerPane: () => <div>发现</div>,
 }));
-vi.mock('../FeedItemReaderPane', () => ({ FeedItemReaderPane: () => <div>条目正文</div> }));
+vi.mock('../FeedItemReaderPane', () => ({
+  FeedItemReaderPane: ({ prevId, nextId }: { prevId: string | null; nextId: string | null }) =>
+    <div>条目正文 上一篇:{prevId ?? '无'} 下一篇:{nextId ?? '无'}</div>,
+}));
 
 const NOW = new Date(2026, 8, 13, 15, 0);
 const at = (month: number, date: number, h: number, m: number) => new Date(2026, month, date, h, m).getTime();
@@ -116,12 +121,19 @@ const handlers = {
   onOpenItem: vi.fn(), onOpenManager: vi.fn(), onOpenInbox: vi.fn(), onOpenBook: vi.fn(), onOpenSavedBook: vi.fn(),
 };
 const renderPage = () => render(<InboxPage view="list" {...handlers} />);
-/** 订阅源页消息表格里的一行（也用于订阅源表格展开出来的消息行） */
+/** 消息表格里的一行（也用于订阅源表格展开出来的消息行） */
 const row = (id: string) => document.querySelector<HTMLElement>(`[data-feed-item="${id}"]`)!;
 /** 表格里一个订阅源的行组 */
 const sourceRow = (id: string) => document.querySelector<HTMLElement>(`[data-feed-row="${id}"]`)!;
 const sourceIds = () => [...document.querySelectorAll<HTMLElement>('[data-feed-row]')].map(el => el.dataset.feedRow);
 const store = () => useInboxStore.getState();
+/** 筛了订阅源（消息模式）的筛选 */
+const msgFilters = (feedIds: string[], patch: Partial<ReturnType<typeof defaultFilters>> = {}) =>
+  ({ ...defaultFilters(), feedIds, ...patch });
+/** 工具条上的「订阅源」筛选按钮（订阅源表格的表头也有一个「订阅源」排序按钮） */
+const sourceFilter = () =>
+  screen.getAllByRole('button', { name: /^订阅源/ }).find(button => !button.closest('[role="table"]'))!;
+const itemIds = () => [...document.querySelectorAll<HTMLElement>('[data-feed-item]')].map(el => el.dataset.feedItem);
 const setStore = (patch: Partial<ReturnType<typeof store>>) => act(() => useInboxStore.setState(patch));
 
 beforeEach(() => {
@@ -220,17 +232,22 @@ describe('订阅源表格 · 交互', () => {
     expect(handlers.onOpenItem).toHaveBeenCalledWith('today2');
   });
 
-  it('点消息标题开正文；点源名进订阅源页（面包屑「订阅 › 主题 › 源名」，条目流不含已删除的）', () => {
+  it('点消息标题开正文；点源名 = 订阅源筛选换成只有它（替换不追加），范围与面包屑不变，换成消息表格', () => {
+    setStore({ filters: { ...defaultFilters(), time: 'all' } });
     renderPage();
     fireEvent.click(within(sourceRow('a')).getByRole('button', { name: '标题today' }));
     expect(handlers.onOpenItem).toHaveBeenCalledWith('today');
 
     fireEvent.click(within(sourceRow('a')).getByRole('button', { name: '少数派' }));
-    expect(store().scope).toEqual({ kind: 'feed', feedId: 'a' });
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('少数派');
-    expect(screen.getByRole('button', { name: '订阅' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '博客' }));
-    expect(store().scope).toEqual({ kind: 'folder', folderId: 'f1' });
+    expect(store().filters.feedIds).toEqual(['a']);
+    expect(store().scope).toEqual({ kind: 'all' });
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('订阅');
+    expect(screen.getByRole('table', { name: '消息' })).toBeInTheDocument();
+    expect(itemIds()).toEqual(['today', 'today2']);
+
+    act(() => store().setFilters({ feedIds: ['a', 'b'] }));
+    fireEvent.click(within(row('yesterday')).getByRole('button', { name: '阮一峰' }));
+    expect(store().filters.feedIds).toEqual(['b']);
   });
 
   it('排序：默认更新时间降序；点表头升序；点「订阅源」按名称', () => {
@@ -340,20 +357,15 @@ describe('订阅源表格 · 交互', () => {
     expect(handlers.onOpenItem).not.toHaveBeenCalled();
   });
 
-  it('范围指向的源或主题已不存在就退回全部；列表还没加载时不动', () => {
-    setStore({ scope: { kind: 'feed', feedId: 'gone' } });
-    const { unmount } = renderPage();
-    expect(store().scope).toEqual({ kind: 'all' });
-    unmount();
-
+  it('范围指向的主题已不存在就退回全部；列表还没加载时不动', () => {
     setStore({ scope: { kind: 'folder', folderId: 'gone' } });
-    const second = renderPage();
+    const first = renderPage();
     expect(store().scope).toEqual({ kind: 'all' });
-    second.unmount();
+    first.unmount();
 
-    setStore({ scope: { kind: 'feed', feedId: 'x' }, feeds: [], folders: [] });
+    setStore({ scope: { kind: 'folder', folderId: 'x' }, feeds: [], folders: [] });
     renderPage();
-    expect(store().scope).toEqual({ kind: 'feed', feedId: 'x' });
+    expect(store().scope).toEqual({ kind: 'folder', folderId: 'x' });
   });
 
   it('发现页容器放宽到 1000px', () => {
@@ -362,11 +374,10 @@ describe('订阅源表格 · 交互', () => {
   });
 });
 
-describe('订阅源页', () => {
-  beforeEach(() => { useInboxStore.setState({ scope: { kind: 'feed', feedId: 'a' } }); });
+describe('消息模式（筛了一个订阅源）', () => {
+  beforeEach(() => { useInboxStore.setState({ filters: msgFilters(['a']) }); });
 
   const groupRows = () => [...document.querySelectorAll<HTMLElement>('[data-day-group]')];
-  const itemIds = () => [...document.querySelectorAll<HTMLElement>('[data-feed-item]')].map(el => el.dataset.feedItem);
   const itemBox = (id: string) => within(row(id)).getByRole('checkbox', { name: /^选择/ });
   const dayBox = (label: string) => screen.getByRole('checkbox', { name: `选中${label}的全部消息` });
   const bar = () => screen.queryByRole('toolbar', { name: '批量操作' });
@@ -375,24 +386,25 @@ describe('订阅源页', () => {
     return { message, undo: options?.action?.onClick };
   };
 
-  it('页头：面包屑「订阅 › 主题 › 源名」，源名旁 ⋯，右侧刷新；工具条「搜索消息…」、没有主题筛选与「添加订阅源」', () => {
+  it('页头仍是范围的面包屑；工具条照旧（主题筛选、添加订阅源都在），订阅源徽标报源名、旁边「管理这个订阅源」⋯；消息表格多一列订阅源', () => {
     renderPage();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('少数派');
-    expect(screen.getByRole('button', { name: '博客' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '更多操作：少数派' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('订阅');
     expect(screen.getByRole('button', { name: /刷新/ })).toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: '搜索' })).toHaveAttribute('placeholder', '搜索消息…');
-    expect(screen.getByRole('button', { name: /时间/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /状态/ })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^主题/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '添加订阅源' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '博客' }));
-    expect(store().scope).toEqual({ kind: 'folder', folderId: 'f1' });
+    expect(screen.getByRole('textbox', { name: '搜索' })).toHaveAttribute('placeholder', '搜索订阅源或消息…');
+    expect(screen.getByRole('button', { name: /^主题/ })).toBeInTheDocument();
+    expect(sourceFilter()).toHaveTextContent('少数派');
+    expect(screen.getByRole('button', { name: '管理这个订阅源' })).toHaveAttribute('title', '管理这个订阅源');
+    expect(screen.getByRole('button', { name: '添加订阅源' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '重置' })).toBeInTheDocument();
+    expect(screen.getAllByRole('columnheader').map(h => h.textContent)).toEqual(
+      ['', '订阅源', '消息', '更新时间', '收录状态', ''],
+    );
+    expect(within(row('today')).getByRole('button', { name: '少数派' })).toBeInTheDocument();
   });
 
   it('按天分组，新 → 旧；分组行「今天 9月13日 周日」/「9月1日 周二」；更新时间只报 HH:MM；ignored 不出现', () => {
     setStore({
-      filters: { ...defaultFilters(), time: 'all' },
+      filters: msgFilters(['a'], { time: 'all' }),
       items: [...store().items, item('lastweek', 'a', at(8, 1, 8, 0)), item('y', 'a', at(8, 12, 7, 30))],
     });
     renderPage();
@@ -406,17 +418,19 @@ describe('订阅源页', () => {
     expect(within(row('today2')).queryByRole('img', { name: '未看' })).not.toBeInTheDocument();
   });
 
-  it('筛选与表格页共用：默认今天只列今天的；搜索按标题筛；状态「未看」只列未看', () => {
+  it('时间 / 状态照常筛：默认今天只列今天的；搜索命中标题或源名；状态「未看」只列未看', () => {
     renderPage();
     expect(itemIds()).toEqual(['today', 'today2']);
     fireEvent.change(screen.getByRole('textbox', { name: '搜索' }), { target: { value: 'today2' } });
     expect(itemIds()).toEqual(['today2']);
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索' }), { target: { value: '少数' } });
+    expect(itemIds()).toEqual(['today', 'today2']);
     act(() => store().setFilters({ q: '', status: 'unseen' }));
     expect(itemIds()).toEqual(['today']);
   });
 
-  it('空态：默认今天没有更新 → 「看最近 7 天」；其他筛选下没有结果 → 「重置筛选」', () => {
-    setStore({ scope: { kind: 'feed', feedId: 'b' } });
+  it('空态：默认今天没有更新 → 「看最近 7 天」；其他筛选下没有结果 → 「重置筛选」（连订阅源筛选一起清，回到订阅源表格）', () => {
+    setStore({ filters: msgFilters(['b']) });
     renderPage();
     fireEvent.click(screen.getByRole('button', { name: '看最近 7 天' }));
     expect(store().filters.time).toBe('last7');
@@ -425,23 +439,23 @@ describe('订阅源页', () => {
     expect(screen.getByText('没有符合条件的内容')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '重置筛选' }));
     expect(store().filters).toEqual(defaultFilters());
+    expect(screen.getByRole('table', { name: '订阅源' })).toBeInTheDocument();
   });
 
-  it('点标题打开正文；暂停的源标题旁有「已暂停更新」', () => {
+  it('点标题打开正文；只筛一个暂停的源时，工具条上有「已暂停」', () => {
     const { unmount } = renderPage();
     fireEvent.click(within(row('today')).getByText('标题today'));
     expect(handlers.onOpenItem).toHaveBeenCalledWith('today');
-    expect(screen.queryByText('已暂停更新')).not.toBeInTheDocument();
+    expect(screen.queryByText('已暂停')).not.toBeInTheDocument();
     unmount();
 
-    setStore({ scope: { kind: 'feed', feedId: 'c' } });
+    setStore({ filters: msgFilters(['c']) });
     renderPage();
-    expect(screen.getByText('已暂停更新')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '未分类' })).toBeInTheDocument();
+    expect(screen.getByText('已暂停')).toBeInTheDocument();
   });
 
   it('分组行勾选框：选中 / 取消当天全部，部分选中显示横杠；表头全选；Shift 连选；浮条「已选 N 条」', () => {
-    setStore({ filters: { ...defaultFilters(), time: 'all' }, items: [...store().items, item('lastweek', 'a', at(8, 1, 8, 0))] });
+    setStore({ filters: msgFilters(['a'], { time: 'all' }), items: [...store().items, item('lastweek', 'a', at(8, 1, 8, 0))] });
     renderPage();
     expect(bar()).not.toBeInTheDocument();
     fireEvent.click(itemBox('today'));
@@ -546,24 +560,151 @@ describe('订阅源页', () => {
     expect(state.toast).not.toHaveBeenCalled();
   });
 
-  it('源名旁 ⋯：与表格行同一份菜单；重命名把标题换成输入框；取消订阅走确认框', async () => {
+  it('「管理这个订阅源」⋯：与表格行同一份菜单；重命名走小弹窗；取消订阅走确认框，删完它从筛选里剔掉、回到订阅源表格', async () => {
     renderPage();
-    fireEvent.click(screen.getByRole('button', { name: '更多操作：少数派' }));
+    fireEvent.click(screen.getByRole('button', { name: '管理这个订阅源' }));
     expect((await screen.findAllByRole('menuitem')).map(el => el.textContent))
       .toEqual(['标记已看', '移动到…', '暂停更新', '拉取频率', '重命名', '取消订阅']);
     fireEvent.click(screen.getByRole('menuitem', { name: '重命名' }));
-    const input = await screen.findByRole('textbox', { name: '订阅源名称：少数派' });
-    fireEvent.change(input, { target: { value: 'SSPAI' } });
+    const input = await screen.findByRole('textbox', { name: '订阅源名称' });
+    expect(input).toHaveValue('少数派');
+    fireEvent.change(input, { target: { value: ' SSPAI ' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(state.actions.updateFeed).toHaveBeenCalledWith('a', { title: 'SSPAI' });
-    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: '订阅源名称' })).not.toBeInTheDocument());
 
-    fireEvent.click(screen.getByRole('button', { name: '更多操作：少数派' }));
+    state.actions.deleteFeed.mockImplementationOnce(async () => {
+      useInboxStore.setState(s => ({ feeds: s.feeds.filter(f => f.id !== 'a') }));
+    });
+    fireEvent.click(screen.getByRole('button', { name: '管理这个订阅源' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: '取消订阅' }));
     const dialog = await screen.findByRole('alertdialog');
     expect(dialog).toHaveTextContent('取消订阅《少数派》？');
     fireEvent.click(within(dialog).getByRole('button', { name: '取消订阅' }));
     await waitFor(() => expect(state.actions.deleteFeed).toHaveBeenCalledWith('a'));
+    await waitFor(() => expect(screen.queryByRole('button', { name: '管理这个订阅源' })).not.toBeInTheDocument());
+    expect(screen.getByRole('table', { name: '订阅源' })).toBeInTheDocument();
+  });
+});
+
+describe('消息模式（筛了多个订阅源）', () => {
+  beforeEach(() => { useInboxStore.setState({ filters: msgFilters(['a', 'b'], { time: 'all' }) }); });
+
+  it('多个源的消息按时间混排、按天分组；每行订阅源列报它自己的源；没有「管理这个订阅源」', () => {
+    renderPage();
+    expect(itemIds()).toEqual(['today', 'today2', 'yesterday', 'old']);
+    expect(within(row('today')).getByRole('button', { name: '少数派' })).toBeInTheDocument();
+    expect(within(row('old')).getByRole('button', { name: '阮一峰' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '管理这个订阅源' })).not.toBeInTheDocument();
+    expect(sourceFilter()).toHaveTextContent('少数派阮一峰');
+  });
+
+  it('搜索命中源名时这个源的消息都算，也命中别的源的消息标题', () => {
+    renderPage();
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索' }), { target: { value: '阮' } });
+    expect(itemIds()).toEqual(['yesterday', 'old']);
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索' }), { target: { value: 'today2' } });
+    expect(itemIds()).toEqual(['today2']);
+  });
+
+  it('勾选、浮条沿用：跨源全选后「已选 N 条」', () => {
+    renderPage();
+    fireEvent.click(screen.getByRole('checkbox', { name: '全选' }));
+    expect(screen.getByRole('toolbar', { name: '批量操作' })).toHaveTextContent('已选 4 条');
+  });
+
+  it('正文翻篇的范围 = 消息表格的可见顺序（不看状态筛选）', () => {
+    setStore({ filters: msgFilters(['a', 'b'], { time: 'all', status: 'unseen' }) });
+    const { unmount } = render(<InboxPage view="item" itemId="today2" {...handlers} />);
+    expect(screen.getByText(/条目正文/)).toHaveTextContent('上一篇:today 下一篇:yesterday');
+    unmount();
+
+    setStore({ filters: msgFilters(['b'], { time: 'all' }) });
+    render(<InboxPage view="item" itemId="yesterday" {...handlers} />);
+    expect(screen.getByText(/条目正文/)).toHaveTextContent('上一篇:无 下一篇:old');
+  });
+});
+
+describe('订阅源筛选', () => {
+  beforeEach(() => { useInboxStore.setState({ filters: { ...defaultFilters(), time: 'all' } }); });
+
+  const openSourceFilter = () => fireEvent.click(sourceFilter());
+  const sourceBox = (name: string) => screen.findByRole('checkbox', { name });
+  const groupNames = () => screen.queryAllByRole('group').map(g => g.getAttribute('aria-label'));
+
+  it('全部页：按主题分组列出全部源（未分类最后），放在主题筛选之后', async () => {
+    renderPage();
+    const buttons = screen.getAllByRole('button').map(b => b.textContent);
+    expect(buttons.indexOf('订阅源')).toBeGreaterThan(buttons.indexOf('主题'));
+    openSourceFilter();
+    await sourceBox('少数派');
+    expect(groupNames()).toEqual(['博客', '未分类']);
+    expect(within(screen.getByRole('group', { name: '未分类' })).getAllByRole('checkbox').map(el => el.closest('label')!.textContent))
+      .toEqual(['阮阮一峰', '停停掉的']);
+  });
+
+  it('全部页有主题筛选时只列这些主题下的源；主题页只列本主题的源、不分组', async () => {
+    setStore({ filters: { ...defaultFilters(), time: 'all', folderIds: [null] } });
+    const { unmount } = renderPage();
+    openSourceFilter();
+    await sourceBox('阮一峰');
+    expect(groupNames()).toEqual(['未分类']);
+    expect(screen.queryByRole('checkbox', { name: '少数派' })).not.toBeInTheDocument();
+    unmount();
+
+    setStore({ scope: { kind: 'folder', folderId: 'f1' }, filters: { ...defaultFilters(), time: 'all' } });
+    renderPage();
+    openSourceFilter();
+    await sourceBox('少数派');
+    expect(screen.queryByRole('checkbox', { name: '阮一峰' })).not.toBeInTheDocument();
+    expect(screen.getByRole('group')).not.toHaveAttribute('aria-label');
+    expect(screen.queryByText('博客', { selector: 'div' })).not.toBeInTheDocument();
+  });
+
+  it('多选：徽标 1–2 个报源名，多于 2 个报「多个订阅源」；「清除筛选」清空回订阅源表格', async () => {
+    renderPage();
+    openSourceFilter();
+    fireEvent.click(await sourceBox('少数派'));
+    expect(store().filters.feedIds).toEqual(['a']);
+    fireEvent.click(await sourceBox('阮一峰'));
+    expect(store().filters.feedIds).toEqual(['a', 'b']);
+    expect(sourceFilter()).toHaveTextContent('订阅源少数派阮一峰');
+    fireEvent.click(await sourceBox('停掉的'));
+    expect(sourceFilter()).toHaveTextContent('订阅源多个订阅源');
+    fireEvent.click(await sourceBox('阮一峰'));
+    expect(store().filters.feedIds).toEqual(['a', 'c']);
+
+    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
+    expect(store().filters.feedIds).toEqual([]);
+    expect(screen.getByRole('table', { name: '订阅源' })).toBeInTheDocument();
+  });
+
+  it('「重置」与换范围都清掉订阅源筛选', () => {
+    setStore({ filters: msgFilters(['a']) });
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: '重置' }));
+    expect(store().filters).toEqual(defaultFilters());
+
+    act(() => store().setFilters({ feedIds: ['b'], q: 'x' }));
+    act(() => store().setScope({ kind: 'folder', folderId: null }));
+    expect(store().filters.feedIds).toEqual([]);
+    expect(store().filters.q).toBe('');
+  });
+
+  it('不在当前范围里的源自动剔掉（只在算的时候剔，不写回 store）：全剔光就是订阅源表格、没有「重置」', () => {
+    setStore({ filters: msgFilters(['gone']) });
+    const { unmount } = renderPage();
+    expect(screen.getByRole('table', { name: '订阅源' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '重置' })).not.toBeInTheDocument();
+    expect(store().filters.feedIds).toEqual(['gone']);
+    unmount();
+
+    // 主题页里筛着别的主题的源：剔掉那个，留下本主题的
+    setStore({ scope: { kind: 'folder', folderId: 'f1' }, filters: msgFilters(['b', 'a'], { time: 'all' }) });
+    renderPage();
+    expect(itemIds()).toEqual(['today', 'today2']);
+    expect(sourceFilter()).toHaveTextContent('订阅源少数派');
+    expect(screen.getByRole('button', { name: '管理这个订阅源' })).toBeInTheDocument();
   });
 });
 
@@ -587,20 +728,20 @@ describe('拉取失败 chip', () => {
     expect(await screen.findByText('HTTP 403')).toBeInTheDocument();
   });
 
-  it('订阅源页：面包屑旁同一枚 chip', () => {
+  it('只筛一个源：工具条上「管理这个订阅源」旁同一枚 chip', () => {
     failing();
-    setStore({ scope: { kind: 'feed', feedId: 'a' } });
+    setStore({ filters: msgFilters(['a']) });
     const { unmount } = renderPage();
     expect(screen.getByText('拉取失败')).toBeInTheDocument();
     unmount();
-    setStore({ scope: { kind: 'feed', feedId: 'b' } });
+    setStore({ filters: msgFilters(['b']) });
     renderPage();
     expect(screen.queryByText('拉取失败')).not.toBeInTheDocument();
   });
 });
 
-describe('订阅源页 · 收录 ⌄', () => {
-  beforeEach(() => { useInboxStore.setState({ scope: { kind: 'feed', feedId: 'a' } }); });
+describe('消息表格 · 收录 ⌄', () => {
+  beforeEach(() => { useInboxStore.setState({ filters: msgFilters(['a']) }); });
 
   it('主按钮收录到未归类：不开正文，toast 带撤销，撤销删资料并还原条目状态', async () => {
     renderPage();
@@ -650,8 +791,8 @@ describe('订阅源页 · 收录 ⌄', () => {
   });
 });
 
-describe('订阅源页 · 列表行收录按钮的样式与显隐', () => {
-  beforeEach(() => { useInboxStore.setState({ scope: { kind: 'feed', feedId: 'a' } }); });
+describe('消息表格 · 列表行收录按钮的样式与显隐', () => {
+  beforeEach(() => { useInboxStore.setState({ filters: msgFilters(['a']) }); });
 
   const split = (id: string) => within(row(id)).getByRole('button', { name: '收录' }).closest<HTMLElement>('[data-variant]')!;
 
@@ -702,8 +843,8 @@ describe('订阅源页 · 列表行收录按钮的样式与显隐', () => {
   });
 });
 
-describe('订阅源页 · 已收录标签', () => {
-  beforeEach(() => { useInboxStore.setState({ scope: { kind: 'feed', feedId: 'a' } }); });
+describe('消息表格 · 已收录标签', () => {
+  beforeEach(() => { useInboxStore.setState({ filters: msgFilters(['a']) }); });
 
   it('按归属实时显示：未归类 / 单个主题（前 10 字）/ 多个主题；点了开整屏阅读', () => {
     useInboxStore.setState({ items: [item('s', 'a', at(8, 13, 9, 0), { status: 'saved', savedBookId: 'b1' })] });
@@ -926,8 +1067,15 @@ describe('添加订阅源落到哪个主题', () => {
     second.unmount();
 
     setStore({ scope: { kind: 'all' } });
-    renderPage();
+    const third = renderPage();
     fireEvent.click(screen.getByRole('button', { name: '添加订阅源' }));
     expect(state.addFolderId).toBeNull();
+    third.unmount();
+
+    // 消息模式也有
+    setStore({ scope: { kind: 'folder', folderId: 'f1' }, filters: msgFilters(['a']) });
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: '添加订阅源' }));
+    expect(state.addFolderId).toBe('f1');
   });
 });

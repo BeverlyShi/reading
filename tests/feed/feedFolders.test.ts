@@ -89,22 +89,31 @@ describe('范围与筛选', () => {
     expect(s().sort).toEqual({ key: 'time', dir: 'desc' });
   });
 
-  it('换范围只清搜索词与主题筛选，时间 / 状态 / 排序保留', () => {
+  it('换范围只清搜索词、主题筛选与订阅源筛选，时间 / 状态 / 排序保留', () => {
     const time = { from: 1, to: 2 };
-    s().setFilters({ time, status: 'unseen', q: 'ai', folderIds: ['d1', null] });
+    s().setFilters({ time, status: 'unseen', q: 'ai', folderIds: ['d1', null], feedIds: ['a'] });
     s().setSort({ key: 'name', dir: 'asc' });
     s().setScope({ kind: 'folder', folderId: 'd1' });
     expect(s().scope).toEqual({ kind: 'folder', folderId: 'd1' });
-    expect(s().filters).toEqual({ time, status: 'unseen', q: '', folderIds: [] });
+    expect(s().filters).toEqual({ time, status: 'unseen', q: '', folderIds: [], feedIds: [] });
     expect(s().sort).toEqual({ key: 'name', dir: 'asc' });
-
-    s().setScope({ kind: 'feed', feedId: 'c' });
-    expect(s().scope).toEqual({ kind: 'feed', feedId: 'c' });
-    expect(s().filters.status).toBe('unseen');
   });
 
-  it('resetFilters 回到默认（今天 / 全部 / 不搜 / 不按主题筛）', () => {
-    s().setFilters({ time: 'all', status: 'seen', q: 'x', folderIds: [null] });
+  it('focusFeed：订阅源筛选换成只有它；范围装不下就换到它所在的主题', () => {
+    s().setFilters({ status: 'unseen', feedIds: ['b'] });
+    s().focusFeed('a');
+    expect(s().scope).toEqual({ kind: 'all' });
+    expect(s().filters.feedIds).toEqual(['a']);
+
+    s().setScope({ kind: 'folder', folderId: 'd1' });
+    s().setFilters({ q: 'x' });
+    s().focusFeed('c');
+    expect(s().scope).toEqual({ kind: 'folder', folderId: null });
+    expect(s().filters).toEqual({ ...defaultFilters(), status: 'unseen', feedIds: ['c'] });
+  });
+
+  it('resetFilters 回到默认（今天 / 全部 / 不搜 / 不按主题、订阅源筛）', () => {
+    s().setFilters({ time: 'all', status: 'seen', q: 'x', folderIds: [null], feedIds: ['a'] });
     s().resetFilters();
     expect(s().filters).toEqual(defaultFilters());
   });
@@ -112,7 +121,7 @@ describe('范围与筛选', () => {
 
 describe('标记已看', () => {
   it('markFolderSeen 认主题不认范围，逐个有未看的成员源清一遍', async () => {
-    useInboxStore.getState().setScope({ kind: 'feed', feedId: 'c' });
+    useInboxStore.getState().setScope({ kind: 'folder', folderId: null });
     await useInboxStore.getState().markFolderSeen('d1');
 
     expect(repo.markFeedSeen.mock.calls).toEqual([['a'], ['b']]);
@@ -155,16 +164,18 @@ describe('主题增删改', () => {
   });
 
   it('deleteFolder 删的不是正看着的，范围不动', async () => {
-    useInboxStore.getState().setScope({ kind: 'feed', feedId: 'c' });
+    useInboxStore.getState().setScope({ kind: 'folder', folderId: null });
     await useInboxStore.getState().deleteFolder('d1');
-    expect(useInboxStore.getState().scope).toEqual({ kind: 'feed', feedId: 'c' });
+    expect(useInboxStore.getState().scope).toEqual({ kind: 'folder', folderId: null });
   });
 
-  it('deleteFeed：正看着这个源就退回它所在的主题', async () => {
-    useInboxStore.getState().setScope({ kind: 'feed', feedId: 'a' });
+  it('deleteFeed：把它从订阅源筛选里拿掉，范围不动', async () => {
+    useInboxStore.getState().setScope({ kind: 'folder', folderId: 'd1' });
+    useInboxStore.getState().setFilters({ feedIds: ['a', 'b'] });
     await useInboxStore.getState().deleteFeed('a');
     expect(repo.deleteFeed).toHaveBeenCalledWith('a');
     expect(useInboxStore.getState().scope).toEqual({ kind: 'folder', folderId: 'd1' });
+    expect(useInboxStore.getState().filters.feedIds).toEqual(['b']);
   });
 });
 

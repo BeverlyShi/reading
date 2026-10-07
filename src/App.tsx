@@ -176,11 +176,11 @@ function App() {
     if (view.page === 'feedItem') nav.replace(next); else nav.push(next);
   }, [nav, view.page]);
 
-  // 条目阅读页的面包屑：跳到订阅那一层（reset 到订阅 tab），点来源名顺带把范围切到那个源（null = 「全部」）。
+  // 条目阅读页的面包屑：跳到订阅那一层（reset 到订阅 tab）。点来源名顺带把订阅源筛选换成只看那个源
+  // （范围装不下它就换到它所在的主题，见 inboxStore.focusFeed）；null = 回「全部」。
   const openInboxRoot = useCallback((feedId?: string | null) => {
-    if (feedId !== undefined) {
-      useInboxStore.getState().setScope(feedId === null ? { kind: 'all' } : { kind: 'feed', feedId });
-    }
+    if (feedId === null) useInboxStore.getState().setScope({ kind: 'all' });
+    else if (feedId !== undefined) useInboxStore.getState().focusFeed(feedId);
     nav.reset({ page: 'tab', tab: 'feeds' });
   }, [nav]);
 

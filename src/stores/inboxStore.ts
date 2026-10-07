@@ -2,11 +2,11 @@
  * inboxStore — 收件箱的内存态（技术方案 §四）。
  *
  * 一次把条目全读进来（除 ignored 外的全部状态，含 14 天后归档的 archived——界面上它就是「已看」，
- * 日历往前翻才看得到老消息），范围（全部 / 某个主题 / 某个源）、筛选与排序都在内存里算（见 feed/feedTable）：
+ * 日历往前翻才看得到老消息），范围（全部 / 某个主题）、筛选与排序都在内存里算（见 feed/feedTable）：
  * 量不大，每次切范围都打一次库反而更慢，也会让「标记已看」的乐观更新闪回。
  *
- * 范围与筛选只在内存里（不落盘），在订阅的几页之间保留：从表格点进订阅源带着同样的时间 / 状态；
- * 换范围只清搜索词与主题筛选。
+ * 范围与筛选只在内存里（不落盘），在订阅表格与正文页之间保留（读完返回还是同一份筛选）；
+ * 换范围只清搜索词、主题筛选与订阅源筛选。
  *
  * 拉取由 feed/scheduler 驱动，store 只负责在有新条目或拉取失败时把结果拽上屏。
  */
@@ -25,7 +25,7 @@ import { fetchFullContent } from '@/services/feed/fetchFullContent';
 import { createFeedScheduler, type FeedScheduler } from '@/services/feed/scheduler';
 import { startOfDay } from '@/services/feed/itemTime';
 import {
-  DEFAULT_SORT, defaultFilters, feedFolderOf,
+  DEFAULT_SORT, defaultFilters, focusFeedState,
   type FeedFilters, type FeedScope, type FeedSort,
 } from '@/services/feed/feedTable';
 import type { DirectoryFeed } from '@/services/feed/directory';
@@ -63,7 +63,7 @@ interface InboxStore {
   /** 订阅主题（feed_folders），按侧栏顺序。 */
   folders: FeedFolder[];
   items: FeedItem[];
-  /** 当前看的范围：全部订阅源 / 某个主题（null = 未分类）/ 单个订阅源。 */
+  /** 当前看的范围：全部订阅源 / 某个主题（null = 未分类）。 */
   scope: FeedScope;
   /** 订阅表格的筛选（时间默认今天）。 */
   filters: FeedFilters;
@@ -78,10 +78,12 @@ interface InboxStore {
   loadFeeds: () => Promise<void>;
   loadFolders: () => Promise<void>;
   loadItems: () => Promise<void>;
-  /** 换范围：搜索词与主题筛选清掉，时间 / 状态 / 排序保留。 */
+  /** 换范围：搜索词、主题筛选与订阅源筛选清掉，时间 / 状态 / 排序保留。 */
   setScope: (scope: FeedScope) => void;
   setFilters: (patch: Partial<FeedFilters>) => void;
-  /** 筛选回到默认（今天 / 全部状态 / 不搜 / 不按主题筛）。 */
+  /** 只看这个源：订阅源筛选换成只有它；当前范围装不下就换到它所在的主题（见 feedTable.focusFeedState）。 */
+  focusFeed: (feedId: string) => void;
+  /** 筛选回到默认（今天 / 全部状态 / 不搜 / 不按主题、订阅源筛）。 */
   resetFilters: () => void;
   setSort: (sort: FeedSort) => void;
   markSeen: (itemId: string) => Promise<void>;
@@ -128,6 +130,13 @@ interface InboxStore {
   importFeeds: (feeds: OpmlFeed[], folderId?: string | null) => Promise<number>;
   /** 从内置目录关注：与 OPML 导入同一条路（重复跳过、新增拉一轮），返回新增条数。 */
   followDirectoryFeeds: (feeds: DirectoryFeed[]) => Promise<number>;
+}
+
+/** 取消订阅后把这些源从订阅源筛选里拿掉。 */
+function dropFromFeedFilter(feedIds: string[]) {
+  const { filters } = useInboxStore.getState();
+  if (!filters.feedIds.some(id => feedIds.includes(id))) return;
+  useInboxStore.setState({ filters: { ...filters, feedIds: filters.feedIds.filter(id => !feedIds.includes(id)) } });
 }
 
 export const useInboxStore = create<InboxStore>((set, get) => ({
@@ -180,11 +189,16 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
   },
 
   setScope(scope) {
-    set({ scope, filters: { ...get().filters, q: '', folderIds: [] } });
+    set({ scope, filters: { ...get().filters, q: '', folderIds: [], feedIds: [] } });
   },
 
   setFilters(patch) {
     set({ filters: { ...get().filters, ...patch } });
+  },
+
+  focusFeed(feedId) {
+    const { scope, filters, feeds, folders } = get();
+    set(focusFeedState(scope, filters, feedId, feeds, folders));
   },
 
   resetFilters() {
@@ -353,14 +367,10 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     set({ feeds: get().feeds.map(f => (f.id === feedId ? { ...f, ...patch } : f)) });
   },
 
-  /** 删源连它的条目一起走（repo 里级联），正看着它就退回它所在的主题，免得主区对着一个不存在的源。 */
+  /** 删源连它的条目一起走（repo 里级联），并把它从订阅源筛选里拿掉（筛选只剩它时回到订阅源表格）。 */
   async deleteFeed(feedId) {
-    const { scope, feeds, folders } = get();
-    const gone = feeds.find(f => f.id === feedId);
     await feedRepo.deleteFeed(feedId);
-    if (scope.kind === 'feed' && scope.feedId === feedId) {
-      get().setScope(gone ? { kind: 'folder', folderId: feedFolderOf(gone, folders) } : { kind: 'all' });
-    }
+    dropFromFeedFilter([feedId]);
     await get().loadFeeds();
     await get().loadItems();
     await get().refreshUnseenToday();
@@ -368,11 +378,7 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
 
   async deleteFeeds(feedIds) {
     if (!feedIds.length) return;
-    const { scope, feeds, folders } = get();
-    if (scope.kind === 'feed' && feedIds.includes(scope.feedId)) {
-      const gone = feeds.find(f => f.id === scope.feedId);
-      get().setScope(gone ? { kind: 'folder', folderId: feedFolderOf(gone, folders) } : { kind: 'all' });
-    }
+    dropFromFeedFilter(feedIds);
     try {
       for (const feedId of feedIds) await feedRepo.deleteFeed(feedId);
     } finally {

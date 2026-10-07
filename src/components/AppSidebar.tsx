@@ -18,7 +18,7 @@
  * - 子列表 = 订阅主题（代码里是 feed_folders，只有一层、没有展开箭头）→ 虚拟主题「未分类」（有没归进主题的源才出现，
  *   固定在最后，不能改名删除）→ 「发现更多源」。单个订阅源不在侧栏里列，在表格里点。
  * - 红点：主题里任一源有未看就亮；子列表看不见时父项按「今天新到」亮。
- * - 高亮：表格跟着范围（主题 / 全部 = 父项），停在订阅源页或读正文时亮它所在的主题，发现页亮「发现更多源」；
+ * - 高亮：表格跟着范围（主题 / 全部 = 父项），读正文时亮那一条的源所在的主题，发现页亮「发现更多源」；
  *   子列表看不见时一律亮父项。
  * - 本文件的拖拽（主题固定）是 HTML5 拖放，靠 tauri.conf.json 的 `dragDropEnabled: false`：开着时
  *   macOS 上 wry 接管 WKWebView 的全部拖放回调，页面里的 dragover/drop 一个都收不到（能拿起、放不下）。
@@ -509,7 +509,6 @@ function FeedsMenuItem({
     if (!subsShown) lit = { kind: 'parent' };
     else if (view === 'manager') lit = { kind: 'discover' };
     else if (view === 'item') lit = litForFeed(readingFeedId);
-    else if (view === 'list' && scope.kind === 'feed') lit = litForFeed(scope.feedId);
     else if (view === 'list' && scope.kind === 'folder') lit = litForFolder(scope.folderId);
     else lit = { kind: 'parent' };
   }
