@@ -506,7 +506,7 @@ describe('动态 · 列表', () => {
     expect(itemIds()).toEqual(['today', 'today2', 'yesterday', 'old']);
   });
 
-  it('未看：蓝点 + 加粗；已看：变淡；有摘要才出两行摘要', () => {
+  it('已看 / 未看只靠左列蓝点区分（字重颜色不变）；标题 / 摘要两行封顶、来源行一行截断；有摘要才出摘要', () => {
     setStore({
       items: [
         item('today', 'a', at(8, 13, 9, 5), { status: 'unseen', summary: '一段摘要' }),
@@ -514,11 +514,23 @@ describe('动态 · 列表', () => {
       ],
     });
     renderPage();
-    expect(within(row('today')).getByRole('img', { name: '未看' })).toBeInTheDocument();
-    expect(title('today')).toHaveClass('font-semibold', 'text-foreground');
+    const gutter = (id: string) => row(id).querySelector<HTMLElement>('[data-row-gutter]')!;
+    // 蓝点在左侧固定列里（和勾选框同一列），已看这列只剩勾选框
+    expect(gutter('today')).toHaveClass('w-[22px]', 'h-5', 'shrink-0');
+    expect(gutter('today')).toContainElement(within(row('today')).getByRole('img', { name: '未看' }));
     expect(within(row('today2')).queryByRole('img', { name: '未看' })).not.toBeInTheDocument();
-    expect(title('today2')).toHaveClass('text-muted-foreground');
-    expect(within(row('today')).getByText('一段摘要')).toHaveClass('line-clamp-2');
+    for (const id of ['today', 'today2']) {
+      expect(title(id)).toHaveClass('text-sm', 'leading-5', 'font-semibold', 'text-foreground');
+      expect(title(id)).not.toHaveClass('text-muted-foreground', 'font-medium');
+      expect(title(id).firstElementChild).toHaveClass('line-clamp-2');
+      // 标题行始终让出右上角操作组的宽度
+      expect(title(id).parentElement).toHaveClass('pr-[140px]');
+      // 来源行一行、放不下截断
+      expect(within(row(id)).getByRole('button', { name: '少数派' }).parentElement).toHaveClass('whitespace-nowrap', 'overflow-hidden');
+    }
+    const summary = within(row('today')).getByText('一段摘要');
+    expect(summary).toHaveClass('line-clamp-2', 'text-muted-foreground');
+    expect(summary).not.toHaveClass('text-muted-foreground/70');
     expect(row('today2').querySelector('p')).toBeNull();
     fireEvent.click(title('today'));
     expect(handlers.onOpenItem).toHaveBeenCalledWith('today');
@@ -628,7 +640,9 @@ describe('动态 · 行操作与勾选', () => {
 
   it('操作区平时隐藏（点不中），悬停 / 键盘焦点 / 无悬停设备时出现；收录菜单开着时常显', async () => {
     renderPage();
-    expect(row('today')).toHaveClass('group');
+    expect(row('today')).toHaveClass('group', 'relative');
+    // 绝对定位在右上角，不占标题那一行的排版
+    expect(actions('today')).toHaveClass('absolute', 'top-3', 'right-2');
     expect(actions('today')).toHaveClass(
       'opacity-0', 'pointer-events-none',
       'group-hover:opacity-100', 'group-hover:pointer-events-auto',
@@ -658,14 +672,20 @@ describe('动态 · 行操作与勾选', () => {
     await waitFor(() => expect(state.actions.setItemsStatus).toHaveBeenLastCalledWith(['today2'], 'seen'));
   });
 
-  it('勾选框平时隐藏、悬停才出；勾上任何一行后全部常显；Shift 连选；浮条', () => {
+  it('勾选框和蓝点同在左列：平时蓝点、悬停 / 聚焦换勾选框；勾上任何一行后全部常显勾选框、蓝点让位；Shift 连选；浮条', () => {
     renderPage();
     const wrap = (id: string) => box(id).parentElement!;
-    expect(wrap('today')).toHaveClass('opacity-0', 'group-hover:opacity-100');
+    const dotWrap = (id: string) => within(row(id)).getByRole('img', { name: '未看' }).parentElement!;
+    expect(wrap('today').parentElement).toHaveAttribute('data-row-gutter');
+    expect(dotWrap('today').parentElement).toBe(wrap('today').parentElement);
+    expect(wrap('today')).toHaveClass('opacity-0', 'group-hover:opacity-100', 'group-focus-within:opacity-100');
+    expect(dotWrap('today')).toHaveClass('group-hover:opacity-0', 'group-focus-within:opacity-0');
+    expect(dotWrap('today')).not.toHaveClass('opacity-0');
     expect(bar()).not.toBeInTheDocument();
 
     fireEvent.click(box('today'));
     for (const id of ['today', 'today2', 'yesterday', 'old']) expect(wrap(id)).not.toHaveClass('opacity-0');
+    expect(dotWrap('today')).toHaveClass('opacity-0');
     expect(bar()).toHaveTextContent('已选 1 条');
 
     fireEvent.click(box('yesterday'), { shiftKey: true });
@@ -676,6 +696,7 @@ describe('动态 · 行操作与勾选', () => {
     fireEvent.click(within(bar()!).getByRole('button', { name: '取消选择' }));
     expect(bar()).not.toBeInTheDocument();
     expect(wrap('today')).toHaveClass('opacity-0');
+    expect(dotWrap('today')).not.toHaveClass('opacity-0');
   });
 
   it('浮条「删除」：选中的都置 ignored；撤销把各条恢复成删除前的状态；做完清掉选择', async () => {

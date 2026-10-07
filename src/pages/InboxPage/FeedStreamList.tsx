@@ -2,12 +2,15 @@
  * FeedStreamList — 订阅页「动态」的阅读列表（订阅页动态方案批 2，照原型 Main.dc.html 的 `.list / .it`）。
  *
  * 一行一条消息，不按天分组，新 → 旧（页面用 feedTable.streamItems 排好传进来）：
- * - 标题是主角（点了开正文）：未看 = 标题前蓝点 + 加粗；已看 = 整行文字变淡。
- * - 标题下两行摘要（没有摘要就不占行）。
- * - 小字 meta 行：源图标 + 源名（点了 = 订阅源筛选只留它）· 主题名（只在概览范围）· 时间 · 已收录到「X」（点了整屏阅读）。
- * - 右侧操作平时隐藏，悬停 / 键盘聚焦 / 收录菜单开着 / 正在收录时出现：收录（安静款分裂按钮，已收录的不给）、
- *   已看 / 未看切换（已收录的不给——「标记未看」会把收录状态冲掉）、删除（置 ignored，toast 带撤销）。
- * - 最左勾选框平时隐藏、悬停这一行才出；有任何一行勾上了就全部常显。Shift+点击连选一段——选择由页面持有（浮条在页面上）。
+ * - 最左固定 22px 一列（照原型 Feed.dc.html 的 `.gut`），和标题第一行垂直居中：未看放蓝点、已看空着；
+ *   悬停 / 键盘聚焦这一行、或已在多选（有任何一行勾上）时，这一列换成勾选框。标题、摘要、来源三行同一条左边线。
+ * - 已看 / 未看只靠蓝点区分，标题、摘要、来源的字重和颜色都不随状态变。
+ * - 标题是主角（点了开正文），最多两行；标题下摘要最多两行（没有摘要就不占行）。
+ * - 小字来源行只一行、放不下从右截断：源图标 + 源名（点了 = 订阅源筛选只留它）· 主题名（只在概览范围）· 时间 · 已收录到「X」（点了整屏阅读）。
+ * - 右上角操作组绝对定位、与标题第一行居中，平时隐藏，悬停 / 键盘聚焦 / 收录菜单开着 / 正在收录时出现：
+ *   收录（安静款分裂按钮，已收录的不给）、已看 / 未看切换（已收录的不给——「标记未看」会把收录状态冲掉）、删除（置 ignored，toast 带撤销）。
+ *   标题那一行始终在右侧让出操作组的宽度，出现 / 消失都不会让文字重新换行；摘要和来源行用满整行。
+ * - Shift+点击勾选框连选一段——选择由页面持有（浮条在页面上）。
  */
 import { useState, type ReactNode } from 'react';
 import { Eye, EyeOff, Trash2 } from 'lucide-react';
@@ -26,8 +29,10 @@ const REVEAL = cn(
   'opacity-0 transition-opacity',
   'group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100',
 );
-/** 行尾的小图标按钮（.ib） */
-const ICON_BTN = 'flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-[15px]';
+/** 悬停 / 行内有焦点 / 设备没有悬停能力时隐去（勾选框出来时让位的蓝点用） */
+const HIDE_ON_REVEAL = 'transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 [@media(hover:none)]:opacity-0';
+/** 操作组里的小图标按钮（.ib） */
+const ICON_BTN = 'flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3.5';
 
 export function FeedStreamList({
   items, feeds, folders, showTopic, selected, onToggleRow, onFocusFeed, onOpenItem, onOpenBook, empty,
@@ -78,6 +83,7 @@ export function FeedStreamList({
           const busy = busyId === item.id;
           const keep = busy || menuOpenId === item.id;
           const label = saved ? savedLabel(item.savedBookId) : '';
+          const showBox = selecting || isSelected;
           return (
             <li
               key={item.id}
@@ -88,41 +94,44 @@ export function FeedStreamList({
                 isSelected && 'bg-primary/5 hover:bg-primary/6',
               )}
             >
-              <div className={cn('flex w-[22px] shrink-0 justify-center pt-1', !(selecting || isSelected) && REVEAL)}>
-                <Checkbox
-                  aria-label={`选择${item.title}`}
-                  checked={isSelected}
-                  onClick={event => onToggleRow(item.id, event.shiftKey)}
-                />
+              {/* 左侧固定列：高度 = 标题行高，蓝点和勾选框叠在同一位置、都与标题第一行居中 */}
+              <div data-row-gutter="" className="relative h-5 w-[22px] shrink-0">
+                {unseen && (
+                  <span className={cn('absolute inset-0 flex items-center justify-center', showBox ? 'opacity-0' : HIDE_ON_REVEAL)}>
+                    <span role="img" aria-label="未看" title="未看" className="size-1.5 rounded-full bg-primary" />
+                  </span>
+                )}
+                <div className={cn('absolute inset-0 flex items-center justify-center', !showBox && REVEAL)}>
+                  <Checkbox
+                    aria-label={`选择${item.title}`}
+                    checked={isSelected}
+                    onClick={event => onToggleRow(item.id, event.shiftKey)}
+                  />
+                </div>
               </div>
 
               <div className="min-w-0 flex-1">
-                <div className="flex items-start gap-2">
-                  {unseen
-                    ? <span role="img" aria-label="未看" title="未看" className="mt-[9px] size-[7px] shrink-0 rounded-full bg-primary" />
-                    : <span aria-hidden="true" className="mt-[9px] size-[7px] shrink-0" />}
+                {/* 右侧始终让出操作组的宽度（收录 ⌄ + 两个图标钮约 128px），操作组出现 / 消失不重新换行 */}
+                <div data-title-row="" className="pr-[140px]">
                   <button
                     type="button"
                     onClick={() => onOpenItem(item.id)}
-                    className={cn(
-                      'min-w-0 rounded-sm text-left text-[15px] leading-normal underline-offset-[3px] outline-hidden decoration-border hover:underline focus-visible:ring-2 focus-visible:ring-ring',
-                      unseen ? 'font-semibold text-foreground' : 'font-medium text-muted-foreground',
-                    )}
+                    className="block max-w-full rounded-sm text-left text-sm leading-5 font-semibold text-foreground underline-offset-[3px] outline-hidden decoration-border hover:underline focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    {item.title}
+                    <span className="line-clamp-2">{item.title}</span>
                   </button>
                 </div>
                 {item.summary && (
-                  <p className={cn('mt-1 ml-[15px] line-clamp-2 text-[13px] leading-relaxed', unseen ? 'text-muted-foreground' : 'text-muted-foreground/70')}>
+                  <p className="mt-1 line-clamp-2 text-[13px] leading-relaxed text-muted-foreground">
                     {item.summary}
                   </p>
                 )}
-                <div className="mt-2 ml-[15px] flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                <div className="mt-2 flex items-center gap-1.5 overflow-hidden text-xs whitespace-nowrap text-muted-foreground">
                   <button
                     type="button"
                     title="只看这个源"
                     onClick={() => onFocusFeed(item.feedId)}
-                    className="inline-flex min-w-0 items-center gap-1.5 rounded-sm font-medium text-foreground/70 underline-offset-2 outline-hidden hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                    className="inline-flex min-w-0 items-center gap-1.5 rounded-sm text-foreground/70 underline-offset-2 outline-hidden hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <FeedAvatar feed={feed} className="size-4 rounded-sm text-[9px]" />
                     <span className="min-w-0 truncate">{feed?.title ?? '未知来源'}</span>
@@ -148,16 +157,18 @@ export function FeedStreamList({
                 </div>
               </div>
 
+              {/* 右上角绝对定位：28px 高的按钮与标题第一行（上内边 16、行高 20）居中 → top 12px */}
               <div
                 data-row-actions=""
                 className={cn(
-                  'flex shrink-0 items-start gap-0.5 pt-px',
+                  'absolute top-3 right-2 flex items-center gap-0.5',
                   keep ? 'opacity-100' : cn(REVEAL, 'pointer-events-none group-hover:pointer-events-auto group-focus-within:pointer-events-auto [@media(hover:none)]:pointer-events-auto'),
                 )}
               >
                 {!saved && (
                   <CollectSplitButton
                     variant="quiet"
+                    className="[&_button]:font-normal"
                     busy={busy}
                     onCollect={() => void collect(item.id)}
                     onCollectTo={() => void collectTo(item.id)}
