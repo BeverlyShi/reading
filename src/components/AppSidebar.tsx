@@ -70,9 +70,9 @@ export const SIDEBAR_WIDTH = '236px';
 /** 折叠态把一级项收成 32px 方块，靠左右内边距把它摆到窄栏正中（(72-32)/2 = 20px） */
 const ICON_INSET = 'group-data-[collapsible=icon]:px-5';
 
-/** .sb-subitem */
+/** .sb-subitem：选中只加底色、字变深，不加粗——加粗的中文看着像大一号，和没选中的同级项对不齐 */
 const SUB_ITEM = 'flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-[13px] text-sidebar-foreground/80 outline-hidden ring-sidebar-ring hover:bg-sidebar-accent focus-visible:ring-2';
-const SUB_ITEM_ON = 'bg-sidebar-accent font-medium text-sidebar-foreground';
+const SUB_ITEM_ON = 'bg-sidebar-accent text-sidebar-foreground';
 
 /** 开合箭头（两个父项、「主题」一行共用）：无边框、灰色，悬停变深 */
 const CHEVRON_BTN = 'absolute right-2 flex size-[18px] items-center justify-center rounded-sm text-muted-foreground outline-hidden transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring';
