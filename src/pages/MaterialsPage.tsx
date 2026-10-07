@@ -1,7 +1,7 @@
 /**
  * MaterialsPage — 资料列表：未归类 / 全部资料（主题书架合并 · 批 3，照原型 materials.js 的 `P.views.materials`）。
  *
- * 工具行：面包屑「工作台 › 资料」、「未归类 | 全部」分段（replace 不压栈）、搜索、格式 / 主题筛选（只在全部）、
+ * 工具行：面包屑「工作台 / 资料」、「未归类 | 全部」分段（replace 不压栈）、搜索、格式 / 主题筛选（只在全部）、
  * 加入时间排序、导入。行 = 勾选框 + 类型色块 + 标题（未读蓝点）与「来源 · 格式」+「所在主题」（只在全部）
  * + 日期 + 悬停动作（阅读 / 放进主题 / ⋯）。勾选后底部浮条批量放进主题或新建主题并放入。
  *
@@ -10,7 +10,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, Download, Hash, ListFilter, Search, X } from 'lucide-react';
+import { ChevronDown, Download, Hash, ListFilter, Search, X } from 'lucide-react';
 import { useBookStore } from '@/stores/bookStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndex, useWikiIndexStore } from '@/stores/wikiIndexStore';
@@ -24,6 +24,7 @@ import {
 } from '@/services/library/materialsFilter';
 import type { Book } from '@/types/book';
 import { cn } from '@/lib/utils';
+import { Breadcrumb } from '@/components/Breadcrumb';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
@@ -47,8 +48,6 @@ const TOPIC_CHIP_DOT = 'var(--muted-foreground)';
 export const CHIP = 'inline-flex h-[22px] max-w-[240px] shrink-0 items-center gap-[5px] rounded-full bg-muted px-2 text-[11px] whitespace-nowrap text-foreground/70';
 /** .chip.link */
 export const CHIP_LINK = cn(CHIP, 'cursor-pointer hover:bg-foreground/8 hover:text-foreground');
-/** .crumbs button */
-export const CRUMB = 'rounded-md px-1.5 py-[3px] whitespace-nowrap hover:bg-muted hover:text-foreground';
 
 function toggleValue<T>(values: T[], value: T): T[] {
   return values.includes(value) ? values.filter(v => v !== value) : [...values, value];
@@ -154,10 +153,8 @@ export function MaterialsPage({
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-background">
       <div data-tauri-drag-region className="flex min-h-[60px] shrink-0 items-center gap-2 px-6 pt-4 pb-3">
-        <nav aria-label="资料导航" className="flex min-w-0 items-center gap-0.5 text-[13px] text-muted-foreground">
-          <button type="button" onClick={onOpenWorkbenchHome} className={CRUMB}>工作台</button>
-          <ChevronRight aria-hidden="true" className="size-3 shrink-0" />
-          <span aria-current="page" className="px-1.5 py-[3px] font-semibold text-foreground">资料</span>
+        <nav aria-label="资料导航" className="flex min-w-0">
+          <Breadcrumb items={[{ label: '工作台', onClick: onOpenWorkbenchHome }, { label: '资料' }]} />
         </nav>
         <div role="tablist" aria-label="资料范围" className="ml-1.5 inline-flex h-8 gap-0.5 rounded-lg border border-black/[0.035] bg-muted p-[3px]">
           {([['unclassified', '未归类'], ['all', '全部']] as const).map(([key, label]) => (

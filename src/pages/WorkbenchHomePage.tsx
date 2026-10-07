@@ -1,7 +1,7 @@
 /**
  * WorkbenchHomePage — 工作台首页（照原型 .design/workbench-home 的 Main 画板）。
  *
- * 标题「工作台」，下面是审查提示条（全库有未审查改动的页面才出现），
+ * 页头面包屑「工作台 / 概览」（侧栏「工作台 › 概览」进这一屏），下面是审查提示条（全库有未审查改动的页面才出现），
  * 再下面左「待办」右「最近」两栏，窄了上下堆叠（flex-wrap，左 3 : 右 2）。内容区最宽 1040 居中。
  * 主题文件夹 / 地图在主题首页（QuestionsPage）。
  *
@@ -13,6 +13,7 @@ import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { useDirtyPages } from '@/hooks/useDirtyPages';
 import type { RecentEntry } from '@/services/recent/recentStore';
 import { cn } from '@/lib/utils';
+import { Breadcrumb } from '@/components/Breadcrumb';
 import { ReviewBanner } from '@/components/wiki/ReviewAnnotation';
 import { useWikiTree } from '@/components/wiki/WikiTabShared';
 import { RecentSection } from '@/components/workbench/RecentSection';
@@ -41,7 +42,7 @@ export function WorkbenchHomePage({ onOpenPage, onOpenBook, onOpenTopic }: {
       <div data-tauri-drag-region className="h-7 shrink-0" />
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="mx-auto w-full max-w-[1040px] px-8 pt-2 pb-10">
-          <h1 className="text-xl leading-[1.3] font-bold">工作台</h1>
+          <Breadcrumb items={[{ label: '工作台' }, { label: '概览' }]} />
 
           {showReview && (
             <div className="mt-4">

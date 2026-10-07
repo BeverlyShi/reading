@@ -1,24 +1,25 @@
 /**
  * AppSidebar — 左侧常驻主导航。
  *
- * 一级项两个：工作台、订阅（设置在底部）。「工作台」下挂两节：「资料」（未归类资料列表的入口）
+ * 一级项两个：工作台、订阅（设置在底部）。「工作台」下挂三节：「概览」（工作台首页）、「资料」（未归类资料列表的入口）
  * 和「主题」（再下一级是用户手动固定的主题，见 topicPinsStore）。视觉与交互照已验收的原型
  * （.design/topic-merge-demo 的 sidebar.js + base.css 的 .sb-*）。
  *
- * 子项与父项的分工：点父项文字回工作台首页，右边的箭头只管收起展开；点「主题」文字进主题首页，
- * 它右边的箭头同样只管收起展开已固定主题；「资料」和已固定主题是「跳到那一层」（App 里先回对应的首页再压栈，
- * 返回回那个首页）。箭头一个写法（订阅那块的也一样）：无边框、灰色，悬停变深。
- * 高亮：停在工作台首页亮父项，停在主题首页亮「主题」，停在未归类列表上亮「资料」，停在某个已固定主题上亮那一行
- * （「主题」一节收起时改亮「主题」），工作台体系内其余页面亮父项；父项收起或整条侧栏折成窄栏时子项看不见，也改亮父项。
+ * 子项与父项的分工：展开态点父项（工作台、订阅）整行只管收起展开（同右边的箭头），不跳页；各组第一项「概览」
+ * 才是原来点父项打开的那一页。折成窄栏时子列表看不见，点父项图标仍直接进该组的概览。
+ * 点「主题」文字进主题首页，它右边的箭头同样只管收起展开已固定主题；「资料」和已固定主题是「跳到那一层」
+ * （App 里先回对应的首页再压栈，返回回那个首页）。箭头一个写法（订阅那块的也一样）：无边框、灰色，悬停变深。
+ * 高亮：停在工作台首页亮「概览」，停在主题首页亮「主题」，停在未归类列表上亮「资料」，停在某个已固定主题上亮那一行
+ * （「主题」一节收起时改亮「主题」），工作台体系内其余页面亮「概览」；父项收起或整条侧栏折成窄栏时子项看不见，改亮父项。
  *
  * 固定主题可以拖着换顺序；首页的主题卡按 TOPIC_DRAG_TYPE 拖进「工作台」这一块（父项或子列表）即固定。
  *
  * 「订阅」与「工作台」同构（见 FeedsMenuItem），订阅页自己不再有左栏筛选器：
- * - 点父项 = 全部订阅源的表格，箭头只管收起展开（feedSidebarStore 记住），悬停出「新建主题」；
- * - 子列表 = 订阅主题（代码里是 feed_folders，只有一层、没有展开箭头）→ 虚拟主题「未分类」（有没归进主题的源才出现，
+ * - 点父项 = 收起展开（同箭头，feedSidebarStore 记住；窄栏时进概览），悬停出「新建主题」；
+ * - 子列表 = 「概览」（全部订阅源的表格）→ 订阅主题（代码里是 feed_folders，只有一层、没有展开箭头）→ 虚拟主题「未分类」（有没归进主题的源才出现，
  *   固定在最后，不能改名删除）→ 「发现更多源」。单个订阅源不在侧栏里列，在表格里点。
  * - 红点：主题里任一源有未看就亮；子列表看不见时父项按「今天新到」亮。
- * - 高亮：表格跟着范围（主题 / 全部 = 父项），读正文时亮那一条的源所在的主题，发现页亮「发现更多源」；
+ * - 高亮：表格跟着范围（主题 / 全部 = 概览），读正文时亮那一条的源所在的主题，发现页亮「发现更多源」；
  *   子列表看不见时一律亮父项。
  * - 本文件的拖拽（主题固定）是 HTML5 拖放，靠 tauri.conf.json 的 `dragDropEnabled: false`：开着时
  *   macOS 上 wry 接管 WKWebView 的全部拖放回调，页面里的 dragover/drop 一个都收不到（能拿起、放不下）。
@@ -35,7 +36,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import {
-  BookOpen, ChevronLeft, ChevronRight, Folder, FolderPlus, Hash, LayoutDashboard, Library, Plus, Rss, Settings, X,
+  BookOpen, ChevronLeft, ChevronRight, Folder, FolderPlus, Hash, LayoutDashboard, LayoutGrid, Library, Plus, Rss, Settings, X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -99,7 +100,7 @@ export function AppSidebar({
   unclassifiedActive?: boolean;
   /** 停在某个 wiki 页上时它的 rel；是已固定主题就亮那一行 */
   currentRel?: string | null;
-  /** 父项「工作台」：回工作台首页 */
+  /** 「工作台 › 概览」（窄栏时点父项图标）：回工作台首页 */
   onOpenWorkbenchHome: () => void;
   /** 子项「主题」：进主题首页 */
   onOpenTopicsHome: () => void;
@@ -109,7 +110,7 @@ export function AppSidebar({
   feedsView?: FeedsView | null;
   /** 读条目正文时，这一条所属的源 */
   readingFeedId?: string | null;
-  /** 点「订阅」父项：全部订阅源 */
+  /** 「订阅 › 概览」（窄栏时点父项图标）：全部订阅源 */
   onOpenFeeds: () => void;
   /** 点主题：该主题的订阅源；null = 虚拟主题「未分类」 */
   onOpenFeedFolder: (folderId: string | null) => void;
@@ -155,7 +156,9 @@ export function AppSidebar({
   const subsShown = !collapsed && topicsOpen;
   const pinOn = currentRel !== null && pinned.includes(currentRel);
   const inWorkbench = activeTab === 'home' || activeTab === 'questions';
-  const topicsOn = inWorkbench && (!subsShown || !(unclassifiedActive || pinOn || topicsHomeActive));
+  // 子列表看得见时亮「概览」，看不见时父项代亮
+  const overviewOn = inWorkbench && subsShown && !(unclassifiedActive || pinOn || topicsHomeActive);
+  const topicsOn = inWorkbench && !subsShown;
   // 「主题」一行：停在主题首页上亮；一节收起时，停在已固定主题上也亮这一行
   const pinSectionOn = inWorkbench && subsShown && (topicsHomeActive || (!pinnedOpen && pinOn));
 
@@ -246,8 +249,9 @@ export function AppSidebar({
                   tooltip="工作台"
                   isActive={topicsOn}
                   aria-current={topicsOn ? 'page' : undefined}
-                  aria-controls="app-page-panel"
-                  onClick={onOpenWorkbenchHome}
+                  aria-expanded={collapsed ? undefined : topicsOpen}
+                  aria-controls={collapsed ? 'app-page-panel' : undefined}
+                  onClick={collapsed ? onOpenWorkbenchHome : () => setTopicsOpen(!topicsOpen)}
                   className={cn('group-hover/topics:bg-sidebar-accent', !collapsed && 'pr-8')}
                 >
                   <LayoutDashboard />
@@ -278,6 +282,17 @@ export function AppSidebar({
                     dropHint === 'zone' && 'rounded-r-md border-l-primary bg-primary/6',
                   )}
                 >
+                  <button
+                    type="button"
+                    aria-current={overviewOn ? 'page' : undefined}
+                    aria-controls="app-page-panel"
+                    onClick={onOpenWorkbenchHome}
+                    className={cn(SUB_ITEM, overviewOn && SUB_ITEM_ON)}
+                  >
+                    <LayoutGrid aria-hidden="true" className="size-3.5 shrink-0" />
+                    <span className="min-w-0 flex-1 truncate">概览</span>
+                  </button>
+
                   <button
                     type="button"
                     aria-current={unclassifiedActive ? 'page' : undefined}
@@ -419,6 +434,7 @@ export function AppSidebar({
 /** 订阅子树里该亮哪一行；folder 的 id 为 null 是「未分类」；整体 null = 不在订阅体系 */
 type FeedsLit =
   | { kind: 'parent' }
+  | { kind: 'overview' }
   | { kind: 'folder'; id: string | null }
   | { kind: 'discover' }
   | null;
@@ -497,22 +513,23 @@ function FeedsMenuItem({
   const subsShown = !collapsed && feedsOpen;
 
   // ── 高亮 ──
-  /** 指向一个侧栏里看得见的主题；看不见（已删 / 未分类此刻没有源）就亮父项 */
+  /** 指向一个侧栏里看得见的主题；看不见（已删 / 未分类此刻没有源）就亮「概览」 */
   const litForFolder = (folderId: string | null): FeedsLit =>
     (folderId === null ? hasUnfiled : folders.some(folder => folder.id === folderId))
       ? { kind: 'folder', id: folderId }
-      : { kind: 'parent' };
+      : { kind: 'overview' };
   const litForFeed = (feedId: string | null): FeedsLit =>
-    (feedId && folderOfFeed.has(feedId) ? litForFolder(folderOfFeed.get(feedId)!) : { kind: 'parent' });
+    (feedId && folderOfFeed.has(feedId) ? litForFolder(folderOfFeed.get(feedId)!) : { kind: 'overview' });
   let lit: FeedsLit = null;
   if (active) {
     if (!subsShown) lit = { kind: 'parent' };
     else if (view === 'manager') lit = { kind: 'discover' };
     else if (view === 'item') lit = litForFeed(readingFeedId);
     else if (view === 'list' && scope.kind === 'folder') lit = litForFolder(scope.folderId);
-    else lit = { kind: 'parent' };
+    else lit = { kind: 'overview' };
   }
   const parentOn = lit?.kind === 'parent';
+  const overviewOn = lit?.kind === 'overview';
   const folderOn = (id: string | null) => lit?.kind === 'folder' && lit.id === id;
   const discoverOn = lit?.kind === 'discover';
 
@@ -571,8 +588,9 @@ function FeedsMenuItem({
             tooltip="订阅"
             isActive={parentOn}
             aria-current={parentOn ? 'page' : undefined}
-            aria-controls="app-page-panel"
-            onClick={onOpenFeeds}
+            aria-expanded={collapsed ? undefined : feedsOpen}
+            aria-controls={collapsed ? 'app-page-panel' : undefined}
+            onClick={collapsed ? onOpenFeeds : () => setFeedsOpen(!feedsOpen)}
             className={cn('group-hover/feeds:bg-sidebar-accent', !collapsed && 'pr-8')}
           >
             <Rss />
@@ -623,6 +641,17 @@ function FeedsMenuItem({
           data-testid="feed-sub-list"
           className="mt-0.5 mb-1.5 ml-[17px] flex flex-col gap-px border-l border-sidebar-border py-px pl-[9px]"
         >
+          <button
+            type="button"
+            aria-current={overviewOn ? 'page' : undefined}
+            aria-controls="app-page-panel"
+            onClick={onOpenFeeds}
+            className={cn(SUB_ITEM, overviewOn && SUB_ITEM_ON)}
+          >
+            <LayoutGrid aria-hidden="true" className="size-3.5 shrink-0" />
+            <span className="min-w-0 flex-1 truncate">概览</span>
+          </button>
+
           {folders.map(folder => (
             <div key={folder.id} data-feed-folder={folder.id}>
               {editingFolderId === folder.id ? (

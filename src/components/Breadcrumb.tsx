@@ -2,7 +2,8 @@
  * Breadcrumb — App 统一顶栏（AppTopBar）里的面包屑
  *
  * 形状：「‹ 返回 | 书库 / 主题名 / 当前项 附注」。前面各段可点即跳，最后一项是当前所在处
- * （粗体、不可点）。字号、分隔符、段间距全部由本组件定死，使用方只给 flex 约束，不再各自
+ * （粗体、不可点）。上一级、分隔符「/」、当前页同为 16px：上一级灰字、悬停变深，分隔符浅灰，当前页深色加粗。
+ * 字号、分隔符、段间距全部由本组件定死，使用方只给 flex 约束，不再各自
  * 加 gap/padding——这样从主题页点进书页时，「‹ 书库 / 主题名」三段原地不动，只是尾巴换了。
  *
  * 可点段的 hover 底色靠 `px-1.5 -mx-1.5` 撑出来：内边距被同量负外边距抵消，布局里只占文字
@@ -41,18 +42,18 @@ export function Breadcrumb({ items, onBack, suffix, className }: {
       )}
       {items.map((item, i) => (
         <Fragment key={i}>
-          {i > 0 && <span className="shrink-0 text-[13px] text-muted-foreground/50">/</span>}
+          {i > 0 && <span className="shrink-0 text-base text-muted-foreground/50">/</span>}
           {i === last ? (
             <h1 className="text-base font-bold min-w-0 truncate">{item.label}</h1>
           ) : item.onClick ? (
             <button
               onClick={item.onClick}
-              className="shrink-0 h-7 px-1.5 -mx-1.5 rounded-md text-[13px] text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+              className="shrink-0 h-7 px-1.5 -mx-1.5 rounded-md text-base text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
             >
               {item.label}
             </button>
           ) : (
-            <span className="shrink-0 text-[13px] text-muted-foreground">{item.label}</span>
+            <span className="shrink-0 text-base text-muted-foreground">{item.label}</span>
           )}
         </Fragment>
       ))}

@@ -168,9 +168,9 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); });
 
 describe('订阅源表格 · 页头与列', () => {
-  it('全部页：标题「订阅」，只留刷新（没有「全部标记已看」），有「添加订阅源」；不报任何计数', () => {
+  it('全部页：面包屑「订阅 / 概览」，只留刷新（没有「全部标记已看」），有「添加订阅源」；不报任何计数', () => {
     renderPage();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('订阅');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('概览');
     expect(screen.getByRole('button', { name: /刷新/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '全部标记已看' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /刷新/ }));
@@ -181,7 +181,7 @@ describe('订阅源表格 · 页头与列', () => {
     expect(screen.getByRole('dialog', { name: '添加来源' })).toBeInTheDocument();
   });
 
-  it('全部页有「所在主题」列与主题筛选；主题页没有，面包屑「订阅 › 主题名」，点「订阅」回全部', () => {
+  it('全部页有「所在主题」列与主题筛选；主题页没有，面包屑「订阅 / 主题名」，点「订阅」回全部', () => {
     const { unmount } = renderPage();
     expect(screen.getAllByRole('columnheader').map(h => h.textContent)).toEqual(
       ['', '订阅源', '所在主题', '消息', '更新时间', '收录状态', ''],
@@ -244,7 +244,7 @@ describe('订阅源表格 · 交互', () => {
     fireEvent.click(within(sourceRow('a')).getByRole('button', { name: '少数派' }));
     expect(store().filters.feedIds).toEqual(['a']);
     expect(store().scope).toEqual({ kind: 'all' });
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('订阅');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('概览');
     expect(screen.getByRole('table', { name: '消息' })).toBeInTheDocument();
     expect(itemIds()).toEqual(['today', 'today2']);
 
@@ -391,7 +391,7 @@ describe('消息模式（筛了一个订阅源）', () => {
 
   it('页头仍是范围的面包屑；工具条照旧（主题筛选、添加订阅源都在），订阅源徽标报源名、旁边「管理这个订阅源」⋯；消息表格多一列订阅源', () => {
     renderPage();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('订阅');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('概览');
     expect(screen.getByRole('button', { name: /刷新/ })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: '搜索' })).toHaveAttribute('placeholder', '搜索订阅源或消息…');
     expect(screen.getByRole('button', { name: /^主题/ })).toBeInTheDocument();

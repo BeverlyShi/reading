@@ -1,5 +1,5 @@
 /**
- * AppSidebar.test.tsx — 左侧主导航：「资料」红点、「主题」一行（点文字进主题首页、箭头只开合）、
+ * AppSidebar.test.tsx — 左侧主导航：分组名只开合 /「概览」进页、「资料」红点、「主题」一行（点文字进主题首页、箭头只开合）、
  * 固定主题（点击 / 取消 / 拖入 / 排序）、高亮规则、订阅红点与折叠态降级、
  * 订阅子树（主题 / 未分类 / 发现、右键、新建改名）。
  *
@@ -136,6 +136,8 @@ function renderSidebar({
 }
 
 const topicsButton = () => screen.getByRole('button', { name: '工作台' });
+/** 「工作台 › 概览」 */
+const topicsOverview = () => within(subList()).getByRole('button', { name: '概览' });
 const unclassifiedButton = () => screen.getByRole('button', { name: /^资料/ });
 const pinSectionButton = () => screen.getByRole('button', { name: '主题' });
 /** 「主题」一行右侧的开合箭头 */
@@ -366,9 +368,11 @@ describe('高亮', () => {
     useTopicPinsStore.setState({ pins: { '/wiki': [rel('甲')] } });
   });
 
-  it('在工作台首页亮父项，「主题」不亮', () => {
+  it('在工作台首页亮「概览」，父项与「主题」不亮', () => {
     renderSidebar({ activeTab: 'home' });
-    expect(topicsButton()).toHaveAttribute('aria-current', 'page');
+    expect(topicsOverview()).toHaveAttribute('aria-current', 'page');
+    expect(topicsOverview()).toHaveClass('bg-sidebar-accent');
+    expect(topicsButton()).not.toHaveAttribute('aria-current');
     expect(pinSectionButton()).not.toHaveAttribute('aria-current');
   });
 
@@ -406,9 +410,10 @@ describe('高亮', () => {
     expect(topicsButton()).not.toHaveAttribute('aria-current');
   });
 
-  it('主题体系内的其他页面（含未固定的主题页）亮父项', () => {
+  it('主题体系内的其他页面（含未固定的主题页）亮「概览」', () => {
     renderSidebar({ currentRel: rel('乙') });
-    expect(topicsButton()).toHaveAttribute('aria-current', 'page');
+    expect(topicsOverview()).toHaveAttribute('aria-current', 'page');
+    expect(topicsButton()).not.toHaveAttribute('aria-current');
     expect(pinButton('甲')).not.toHaveAttribute('aria-current');
     expect(unclassifiedButton()).not.toHaveAttribute('aria-current');
   });
@@ -431,10 +436,11 @@ describe('高亮', () => {
     expect(subList()).toBeInTheDocument();
   });
 
-  it('订阅那边亮「订阅」，主题一侧都不亮', () => {
+  it('订阅那边亮「订阅 › 概览」，主题一侧都不亮', () => {
     renderSidebar({ activeTab: 'feeds' });
-    expect(screen.getByRole('button', { name: /^订阅/ })).toHaveAttribute('aria-current', 'page');
+    expect(within(screen.getByTestId('feed-sub-list')).getByRole('button', { name: '概览' })).toHaveAttribute('aria-current', 'page');
     expect(topicsButton()).not.toHaveAttribute('aria-current');
+    expect(topicsOverview()).not.toHaveAttribute('aria-current');
   });
 });
 
@@ -477,25 +483,59 @@ describe('折叠态', () => {
 });
 
 describe('点击', () => {
-  it('工作台回工作台首页、资料进列表、订阅切 tab、设置开弹窗', () => {
+  it('概览回工作台首页、资料进列表、订阅概览切 tab、设置开弹窗', () => {
     renderSidebar();
 
-    fireEvent.click(topicsButton());
+    fireEvent.click(topicsOverview());
     expect(handlers.openWorkbenchHome).toHaveBeenCalledOnce();
     expect(handlers.openTopicsHome).not.toHaveBeenCalled();
     fireEvent.click(unclassifiedButton());
     expect(handlers.openUnclassified).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole('button', { name: /^订阅/ }));
+    fireEvent.click(within(screen.getByTestId('feed-sub-list')).getByRole('button', { name: '概览' }));
     expect(handlers.openFeeds).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole('button', { name: '设置' }));
     expect(handlers.openSettings).toHaveBeenCalledOnce();
     expect(screen.queryByRole('button', { name: /资料库|书架/ })).not.toBeInTheDocument();
+  });
+
+  it('展开态点分组名（整行）只开合，同箭头，不跳页、不高亮', () => {
+    renderSidebar({ activeTab: 'home' });
+
+    expect(topicsButton()).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(topicsButton());
+    expect(screen.queryByTestId('topic-sub-list')).not.toBeInTheDocument();
+    expect(topicsButton()).toHaveAttribute('aria-expanded', 'false');
+    expect(localStorage.getItem('wenji.sidebar.topicsOpen')).toBe('false');
+    fireEvent.click(topicsButton());
+    expect(subList()).toBeInTheDocument();
+    expect(topicsButton()).not.toHaveAttribute('aria-current');
+
+    const feedsButton = screen.getByRole('button', { name: /^订阅/ });
+    fireEvent.click(feedsButton);
+    expect(screen.queryByTestId('feed-sub-list')).not.toBeInTheDocument();
+    expect(localStorage.getItem('wenji.sidebar.feedsOpen')).toBe('false');
+    fireEvent.click(feedsButton);
+    expect(screen.getByTestId('feed-sub-list')).toBeInTheDocument();
+
+    expect(handlers.openWorkbenchHome).not.toHaveBeenCalled();
+    expect(handlers.openFeeds).not.toHaveBeenCalled();
+  });
+
+  it('折成窄栏时点分组图标直接进概览', () => {
+    renderSidebar({ open: false });
+    fireEvent.click(topicsButton());
+    expect(handlers.openWorkbenchHome).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: /^订阅/ }));
+    expect(handlers.openFeeds).toHaveBeenCalledOnce();
+    expect(topicsButton()).not.toHaveAttribute('aria-expanded');
   });
 });
 
 describe('订阅子树', () => {
   const feedsButton = () => screen.getByRole('button', { name: /^订阅/ });
   const feedSubList = () => screen.getByTestId('feed-sub-list');
+  /** 「订阅 › 概览」 */
+  const feedsOverview = () => within(feedSubList()).getByRole('button', { name: '概览' });
   const folderButton = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
 
   beforeEach(() => {
@@ -508,11 +548,11 @@ describe('订阅子树', () => {
     ];
   });
 
-  it('只列主题，然后是「未分类」，最后是「发现更多源」；不列单个源、主题没有展开箭头', () => {
+  it('先「概览」，再列主题，然后是「未分类」，最后是「发现更多源」；不列单个源、主题没有展开箭头', () => {
     renderSidebar();
     const labels = within(feedSubList()).getAllByRole('button')
       .map(button => button.getAttribute('aria-label') ?? button.textContent);
-    expect(labels).toEqual(['科技', '空的', '未分类', '发现更多源']);
+    expect(labels).toEqual(['概览', '科技', '空的', '未分类', '发现更多源']);
     expect(screen.queryByText('少数派')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /收起「/ })).not.toBeInTheDocument();
   });
@@ -528,9 +568,9 @@ describe('订阅子树', () => {
     expect(within(feedSubList()).getByText('未分类')).toBeInTheDocument();
   });
 
-  it('点父项 = 全部、点主题 = 该主题（「未分类」传 null）、点发现', () => {
+  it('点概览 = 全部、点主题 = 该主题（「未分类」传 null）、点发现', () => {
     renderSidebar();
-    fireEvent.click(feedsButton());
+    fireEvent.click(feedsOverview());
     expect(handlers.openFeeds).toHaveBeenCalledOnce();
     fireEvent.click(folderButton('科技'));
     expect(handlers.openFeedFolder).toHaveBeenCalledWith('f1');
@@ -636,7 +676,7 @@ describe('订阅子树', () => {
   describe('高亮', () => {
     const lit = () => [...document.querySelectorAll('[aria-current="page"]')].map(el => el.textContent);
 
-    it('表格：主题范围亮主题、未分类亮「未分类」、全部亮父项', () => {
+    it('表格：主题范围亮主题、未分类亮「未分类」、全部亮「概览」', () => {
       state.scope = { kind: 'folder', folderId: 'f1' };
       const first = renderSidebar({ activeTab: 'feeds', feedsView: 'list' });
       expect(lit()).toEqual(['科技']);
@@ -649,16 +689,18 @@ describe('订阅子树', () => {
 
       state.scope = { kind: 'all' };
       renderSidebar({ activeTab: 'feeds', feedsView: 'list' });
-      expect(feedsButton()).toHaveAttribute('aria-current', 'page');
+      expect(lit()).toEqual(['概览']);
+      expect(feedsOverview()).toHaveAttribute('aria-current', 'page');
+      expect(feedsButton()).not.toHaveAttribute('aria-current');
     });
 
-    it('读正文：亮那一条的源所在的主题；源已不在了亮父项', () => {
+    it('读正文：亮那一条的源所在的主题；源已不在了亮「概览」', () => {
       const second = renderSidebar({ activeTab: 'feeds', feedsView: 'item', readingFeedId: 'd' });
       expect(lit()).toEqual(['未分类']);
       second.unmount();
 
       renderSidebar({ activeTab: 'feeds', feedsView: 'item', readingFeedId: 'gone' });
-      expect(feedsButton()).toHaveAttribute('aria-current', 'page');
+      expect(feedsOverview()).toHaveAttribute('aria-current', 'page');
     });
 
     it('发现页亮「发现更多源」；子树收起时一律亮父项', () => {

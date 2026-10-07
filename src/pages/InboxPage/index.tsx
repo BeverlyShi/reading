@@ -2,7 +2,7 @@
  * InboxPage — 「订阅」一级页的三种视图（PRD §3.2；订阅页表格化方案 2026-10-07，批 4 订阅源改为筛选）。
  *
  * 范围（全部 / 主题）由全局侧栏的「订阅」子树和本页面包屑切换，都存在 inboxStore 里，本页只按它出内容：
- * 页头面包屑「订阅」或「订阅 › 主题名」+ 刷新，工具条（搜索 / 时间 / 状态 /〔全部页〕主题 / 订阅源 / 重置 + 添加订阅源），
+ * 页头面包屑「订阅 / 概览」或「订阅 / 主题名」（共用 Breadcrumb）+ 刷新，工具条（搜索 / 时间 / 状态 /〔全部页〕主题 / 订阅源 / 重置 + 添加订阅源），
  * 下面的表格看订阅源筛选：
  * - 没筛订阅源：订阅源表格（FeedSourceTable），一行一个源，点源名 = 订阅源筛选只留它；
  * - 筛了订阅源：消息表格（FeedItemTable），筛中的源的消息混排、新 → 旧平铺，消息浮条。只筛了一个源时，
@@ -15,8 +15,9 @@
  *
  * 拉取由 inboxStore 的调度器在应用级驱动，本页只订阅结果，不自己发起轮询。
  */
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronRight, Plus, RefreshCw } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Plus, RefreshCw } from 'lucide-react';
+import { Breadcrumb } from '@/components/Breadcrumb';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
@@ -40,30 +41,6 @@ import { useRowSelection } from './useRowSelection';
 
 /** 页头的「刷新」：ghost，无边框，悬停出浅底 */
 const TOOL_BTN = 'h-8 gap-1.5 rounded-md px-2.5 text-[13px] font-normal';
-
-/** 面包屑：前面各段可点（灰字、悬停变深），最后一段是 20px / 700 的页面标题 */
-function ScopeCrumbs({ items, title }: {
-  items: Array<{ label: string; onClick: () => void }>;
-  title: string;
-}) {
-  return (
-    <div className="flex min-w-0 flex-1 items-center gap-1.5">
-      {items.map(item => (
-        <Fragment key={item.label}>
-          <button
-            type="button"
-            onClick={item.onClick}
-            className="shrink-0 rounded-sm text-[13px] text-muted-foreground outline-hidden transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            {item.label}
-          </button>
-          <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/60" />
-        </Fragment>
-      ))}
-      <h1 className="min-w-0 truncate text-xl leading-snug font-bold">{title}</h1>
-    </div>
-  );
-}
 
 function LoadingTable() {
   return (
@@ -225,9 +202,12 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
         <div className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-3.5 px-9 pt-6 pb-10">
             <div data-tauri-drag-region className="flex min-h-9 flex-wrap items-center gap-2">
-              <ScopeCrumbs
-                items={isAll ? [] : [{ label: '订阅', onClick: goAll }]}
-                title={isAll ? '订阅' : folderName(scope.folderId)}
+              <Breadcrumb
+                className="flex-1"
+                items={[
+                  { label: '订阅', onClick: isAll ? undefined : goAll },
+                  { label: isAll ? '概览' : folderName(scope.folderId) },
+                ]}
               />
               {refreshButton}
             </div>
