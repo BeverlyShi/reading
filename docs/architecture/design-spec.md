@@ -167,7 +167,9 @@ CSS 变量定义在 `src/App.css`（`:root` 浅色 / `.dark` 深色），经 `@t
 
 - 2026-10-06 起（工作台首页拆出）主题首页只放主题：页头「工作台 › 主题」面包屑（验收后去掉了「主题」大标题，只留 sr-only 的 h1），资料托盘已删（资料走侧栏「资料」直达列表），
   审查提示条搬到工作台首页。托盘那套「灰托盘套白卡」的样式由工作台首页的「最近」沿用，见下。
-- 标题行：左面包屑（12px 灰字），右搜索框（宽 220、高 32）/ 文件夹地图切换 / 新建主题，行最小高 36、垂直居中。文件夹卡栅格 `repeat(auto-fill, minmax(172px, 1fr))`，
+- 标题行：左面包屑（12px 灰字），右搜索框（宽 220、高 32）/「显示」/「地图」/ 新建主题，行最小高 36、垂直居中。
+  「显示」「地图」同款细边框按钮（高 32、`rounded-lg`，激活 `bg-muted`）；「显示」面板宽 300，布局大块按钮当前项品牌色描边 + `bg-primary/6`，
+  分组 / 排序是 `bg-muted` 小分段控件（照 .design/topic-status-groups/PlanC）。文件夹卡栅格 `repeat(auto-fill, minmax(172px, 1fr))`，
   文件夹区域按 Rare UI 几何宽高比 321 / 322（约与卡宽等高），标题最多两行，副标题 = 状态点 · 相对时间 ·（已固定）图钉。
 - **局部视觉例外（文件夹卡）**：采用 Rare UI 文件夹（Folder）的几何与动效，浅色白版——白色底板、磨砂翻盖
   （`rgb(245 245 245 / 70%)` + `backdrop-filter: blur(6px)`）、描边 `#d4d4d4`、三张错位纸：封面纸露第一份资料（有封面显示封面，
@@ -175,7 +177,10 @@ CSS 变量定义在 `src/App.css`（`:root` 浅色 / `.dark` 深色），经 `@t
   悬停或键盘聚焦时翻盖 `rotateX(-45deg)`、纸张扇形散开，450ms 标准缓动；`prefers-reduced-motion` 下保持静止造型。
   写在 `components/topics/TopicFolderVisual.tsx` + `topic-folder-visual.css`，许可（MIT）见同目录 `RARE-UI-LICENSE.txt`；不改全局 token。
   「⋯」淡入与新卡 / 改状态后的一闪高亮在 `components/topics/topicHome.css`。
-- 状态分组标题行：状态点 + 状态名 + 右侧「+」（阶段完成组是展开/收起按钮），间距 `gap-2`；不显示组内数量（验收时去掉了「研究中 3」这类计数）。
+- 状态分组条（2026-10-07 起，`TopicStatusBand`）：横跨内容区、高 40、圆角 10、底色状态色 10%（`STATUS_TINT`），外层 `bg-background` 吸顶；
+  左整块按钮 = 箭头（展开朝下、收起朝右）+ `StatusRing`（14px）+ 14px 粗体状态名，右侧「+」平时隐藏、悬停 / 聚焦显示；不显示组内数量。
+- 列表布局表格：`rounded-xl border`，三列 `minmax(0,1fr) 180px 150px`，表头 42 高 `bg-muted` 12.5px 灰字吸顶，行高 48、悬停 `bg-muted/50`；
+  分组行同状态色浅底。最近编辑沿用 `formatRelativeEdited`。
 - 旧分组横幅 `rounded-xl border-primary/14 bg-primary/8`，13px 字。地图视图容器 `rounded-xl border`，高 `calc(100vh - 180px)`、至少 540px。
 
 ### 工作台首页（2026-10-06）
