@@ -185,13 +185,20 @@ function RenameBody({ initial, onCancel, onRename }: {
 
 // ── 删除确认 ────────────────────────────────────────────────────────────────
 
+/** 多选删除时弹窗里列出的标题数，再多的并成「以及另外 N 个」 */
+const LISTED_TITLES = 4;
+
 export function DeleteTopicDialog({ target, busy, onOpenChange, onConfirm }: {
-  /** 待删主题与弹窗里的三个数；null = 不开 */
-  target: { title: string; outputs: number; materials: number; exclusive: number } | null;
+  /**
+   * 待删主题与弹窗里的三个数；null = 不开。多个主题时三个数是汇总：
+   * 文档按 rel 去重、资料与回到未归类的资料按书去重。
+   */
+  target: { titles: string[]; outputs: number; materials: number; exclusive: number } | null;
   busy: boolean;
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void;
 }) {
+  const many = !!target && target.titles.length > 1;
   let body: ReactNode = null;
   if (target) {
     body = (
@@ -199,16 +206,28 @@ export function DeleteTopicDialog({ target, busy, onOpenChange, onConfirm }: {
         {target.outputs > 0 && <><b>{target.outputs} 篇主题页</b>{'会一起删除。'}</>}
         {'里面的 '}
         <b>{target.materials} 份资料不会删</b>
-        {'，只是不再属于这个主题'}
+        {many ? '，只是不再属于这些主题' : '，只是不再属于这个主题'}
         {target.exclusive > 0 && `，其中 ${target.exclusive} 份会回到未归类`}
         {'。'}
       </>
     );
   }
+  const listed = target ? target.titles.slice(0, LISTED_TITLES) : [];
+  const rest = target ? target.titles.length - listed.length : 0;
   return (
     <AlertDialog open={target !== null} onOpenChange={open => { if (!busy) onOpenChange(open); }}>
       <AlertDialogContent className={cn(DIALOG, 'w-[440px] max-w-[calc(100%-2rem)] data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-[440px]')}>
-        <AlertDialogTitle className={TITLE}>删除主题「{target ? truncateTitle(target.title, 18) : ''}」？</AlertDialogTitle>
+        <AlertDialogTitle className={TITLE}>
+          {many ? `删除 ${target!.titles.length} 个主题？` : `删除主题「${target ? truncateTitle(target.titles[0] ?? '', 18) : ''}」？`}
+        </AlertDialogTitle>
+        {many && (
+          <ul aria-label="要删除的主题" className="mx-5 mb-2.5 flex flex-col gap-1 rounded-lg bg-muted px-3 py-2 text-[13px]">
+            {listed.map((title, i) => (
+              <li key={`${i}-${title}`} className="truncate">{truncateTitle(title, 28)}</li>
+            ))}
+            {rest > 0 && <li className="text-muted-foreground">以及另外 {rest} 个</li>}
+          </ul>
+        )}
         <AlertDialogDescription className={SUB}>{body}</AlertDialogDescription>
         <div className={FOOT}>
           <AlertDialogCancel variant="ghost" className={GHOST} disabled={busy}>取消</AlertDialogCancel>

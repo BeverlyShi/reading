@@ -1,7 +1,7 @@
 /**
  * QuestionsPage.test.tsx — 主题首页：状态分组 / 搜索 / 分组收起、卡片菜单（固定、改状态、删除、原地重命名）、
  * 新建主题、页头面包屑、旧分组横幅与迁移、地图开关、「显示」面板（布局 / 分组 / 排序 / 持久化）、
- * 列表布局（平铺不分组、点标题改名、点行打开）、看板布局（含拖拽改状态）。
+ * 列表布局（平铺不分组、点标题改名、点行打开）、看板布局（含拖拽改状态）、多选（勾选 / 区间 / 全选 / 批量改状态 / 批量删除 / 看板拖一组）。
  *
  * 索引用真的 buildWikiIndex 喂内存文件（文档数、归属口径都走真实计算），磁盘命令与归属落库打桩，
  * 固定主题用真 store（它只是 localStorage 偏好）。
@@ -544,13 +544,13 @@ describe('列表布局', () => {
   it('三列表头，永远平铺不分组（偏好是按状态也一样）；行带固定图钉、状态胶囊与最近编辑', () => {
     useTopicPinsStore.setState({ pins: { '/test-wiki': ['questions/研究一.md'] } });
     renderPage();
-    expect(within(table()).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['主题名称', '状态', '最近编辑']);
+    expect(within(table()).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['', '主题名称', '状态', '最近编辑']);
     expect(within(table()).queryAllByRole('rowgroup')).toHaveLength(0);
     expect(document.querySelector('[data-topic-section]')).toBeNull();
     expect(rowsIn(table())).toEqual(['questions/研究二.md', 'questions/待办.md', 'questions/研究一.md', 'questions/完成.md']);
 
     const row = card('questions/研究一.md');
-    expect(within(row).getAllByRole('cell')).toHaveLength(3);
+    expect(within(row).getAllByRole('cell')).toHaveLength(4);
     expect(within(row).getByRole('img', { name: '已固定到侧栏' })).toBeInTheDocument();
     expect(within(row).getByRole('button', { name: '状态：研究一' })).toHaveTextContent('研究中');
   });
@@ -580,7 +580,7 @@ describe('列表布局', () => {
     const row = card('questions/研究一.md');
     fireEvent.click(within(row).getByRole('button', { name: '打开：研究一' }));
     expect(handlers.onOpenPage).toHaveBeenLastCalledWith('questions/研究一.md');
-    const [nameCell, , editedCell] = within(row).getAllByRole('cell');
+    const [, nameCell, , editedCell] = within(row).getAllByRole('cell');
     fireEvent.click(nameCell);
     fireEvent.click(editedCell);
     expect(handlers.onOpenPage).toHaveBeenCalledTimes(3);
@@ -602,7 +602,7 @@ describe('列表布局', () => {
 
     fireEvent.click(within(table()).getByRole('button', { name: '主题名称' }));
     expect(rowsIn(table())).toEqual(['questions/待办.md', 'questions/完成.md', 'questions/研究二.md', 'questions/研究一.md']);
-    expect(within(table()).getAllByRole('columnheader')[0]).toHaveAttribute('aria-sort', 'ascending');
+    expect(within(table()).getAllByRole('columnheader')[1]).toHaveAttribute('aria-sort', 'ascending');
     const panel = await openDisplay();
     expect(within(within(panel).getByRole('group', { name: '排序' })).getByRole('button', { name: '名称' })).toHaveAttribute('aria-pressed', 'true');
 
@@ -831,5 +831,259 @@ describe('看板布局', () => {
     fireEvent.click(within(section('研究中')).getByRole('button', { name: '在「研究中」新建' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('radio', { name: '研究中' })).toHaveAttribute('aria-checked', 'true');
+  });
+});
+
+describe('多选', () => {
+  const checkbox = (name: string, scope: HTMLElement = document.body) => within(scope).getByRole('checkbox', { name });
+  const bar = () => screen.queryByRole('toolbar', { name: '所选主题操作' });
+  const isChecked = (name: string, scope?: HTMLElement) => checkbox(name, scope).getAttribute('aria-checked');
+  const search = () => screen.getByRole('textbox', { name: '搜索主题' });
+
+  describe('列表', () => {
+    beforeEach(() => {
+      localStorage.setItem('wenji.topicsDisplay', JSON.stringify({ layout: 'list', group: 'status', sort: 'recent', collapsed: {} }));
+    });
+
+    it('点勾选框选中、出现操作条（不报数）；有选中时点行是切换不打开，点标题不进改名、点状态格不弹下拉', async () => {
+      renderPage();
+      expect(bar()).toBeNull();
+      fireEvent.click(checkbox('选择：研究一'));
+      expect(isChecked('选择：研究一')).toBe('true');
+      expect(card('questions/研究一.md')).toHaveAttribute('aria-selected', 'true');
+      expect(bar()).not.toBeNull();
+      expect(bar()!.textContent).not.toMatch(/\d/);
+      expect(within(bar()!).getByRole('button', { name: '取消选择' })).toBeInTheDocument();
+
+      fireEvent.click(card('questions/待办.md'));
+      expect(handlers.onOpenPage).not.toHaveBeenCalled();
+      expect(isChecked('选择：待办')).toBe('true');
+
+      fireEvent.click(within(card('questions/研究二.md')).getByRole('button', { name: '重命名：研究二' }));
+      expect(screen.queryByRole('textbox', { name: '主题名称' })).toBeNull();
+      expect(isChecked('选择：研究二')).toBe('true');
+
+      fireEvent.click(within(card('questions/研究二.md')).getByRole('button', { name: '状态：研究二' }));
+      expect(screen.queryByRole('menu')).toBeNull();
+      expect(isChecked('选择：研究二')).toBe('false');
+
+      fireEvent.click(within(bar()!).getByRole('button', { name: '取消选择' }));
+      expect(bar()).toBeNull();
+      fireEvent.click(card('questions/待办.md'));
+      expect(handlers.onOpenPage).toHaveBeenCalledWith('questions/待办.md');
+    });
+
+    it('没有选中时 Cmd/Ctrl+点击行进入选择、不打开；Shift+点击按可见顺序选区间', () => {
+      renderPage();
+      fireEvent.click(card('questions/研究二.md'), { metaKey: true });
+      expect(handlers.onOpenPage).not.toHaveBeenCalled();
+      expect(isChecked('选择：研究二')).toBe('true');
+      fireEvent.click(card('questions/研究一.md'), { shiftKey: true });
+      expect(['研究二', '待办', '研究一'].map(t => isChecked(`选择：${t}`))).toEqual(['true', 'true', 'true']);
+      expect(isChecked('选择：完成')).toBe('false');
+      fireEvent.click(card('questions/待办.md'), { ctrlKey: true });
+      expect(isChecked('选择：待办')).toBe('false');
+      // 勾选框 Shift 点：从上次点的待办到完成
+      fireEvent.click(checkbox('选择：完成'), { shiftKey: true });
+      expect(['研究二', '待办', '研究一', '完成'].map(t => isChecked(`选择：${t}`))).toEqual(['true', 'true', 'true', 'true']);
+    });
+
+    it('表头全选作用于可见行：部分选中为半选，全选后再点全取消', () => {
+      renderPage();
+      expect(isChecked('全选')).toBe('false');
+      fireEvent.click(checkbox('选择：研究一'));
+      expect(isChecked('全选')).toBe('mixed');
+      fireEvent.click(checkbox('全选'));
+      expect(isChecked('全选')).toBe('true');
+      expect(rowsIn(table()).every(rel => card(rel!).getAttribute('aria-selected') === 'true')).toBe(true);
+      fireEvent.click(checkbox('全选'));
+      expect(isChecked('全选')).toBe('false');
+      expect(bar()).toBeNull();
+    });
+
+    it('Esc 清空选择（输入框里按不算）；搜索清空选择；切布局保留选择', async () => {
+      renderPage();
+      fireEvent.click(checkbox('选择：研究一'));
+      search().focus();
+      fireEvent.keyDown(search(), { key: 'Escape' });
+      expect(bar()).not.toBeNull();
+      search().blur();
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(bar()).toBeNull();
+
+      fireEvent.click(checkbox('选择：研究一'));
+      fireEvent.click(within(await openDisplay()).getByRole('button', { name: '看板' }));
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: '显示选项' })).toBeNull());
+      expect(card('questions/研究一.md')).toHaveAttribute('data-selected', 'true');
+      expect(bar()).not.toBeNull();
+
+      fireEvent.change(search(), { target: { value: '研究' } });
+      expect(bar()).toBeNull();
+    });
+
+    it('批量改状态：写每个文件、带撤销 toast，撤销写回原文；选择保留', async () => {
+      renderPage();
+      fireEvent.click(checkbox('选择：研究二'));
+      fireEvent.click(checkbox('选择：待办'));
+      fireEvent.click(within(bar()!).getByRole('button', { name: '改状态' }));
+      fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: '阶段完成' }));
+
+      await waitFor(() => expect(state.toast).toHaveBeenCalledWith('已把所选主题改为阶段完成', expect.objectContaining({ action: expect.objectContaining({ label: '撤销' }) })));
+      expect(state.files.get('questions/研究二.md')!.text).toContain('status: 已回答');
+      expect(state.files.get('questions/待办.md')!.text).toContain('status: 已回答');
+      expect(state.markUserEdit).toHaveBeenCalledTimes(2);
+      expect(state.refreshIndex).toHaveBeenCalledTimes(1);
+      expect(bar()).not.toBeNull();
+
+      const [, options] = state.toast.mock.calls[0] as unknown as [string, { action: { onClick: () => void } }];
+      options.action.onClick();
+      await waitFor(() => expect(state.files.get('questions/待办.md')!.text).toBe(head('未解答', ['b2', 'b3'])));
+      expect(state.files.get('questions/研究二.md')!.text).toBe(head('部分回答'));
+    });
+
+    it('批量改状态跳过已是目标状态的；只剩一个时沿用单个文案', async () => {
+      renderPage();
+      fireEvent.click(checkbox('选择：研究二'));
+      fireEvent.click(checkbox('选择：完成'));
+      fireEvent.click(within(bar()!).getByRole('button', { name: '改状态' }));
+      fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: '阶段完成' }));
+      await waitFor(() => expect(state.toast).toHaveBeenCalledWith('「研究二」改为阶段完成', expect.anything()));
+      expect(state.wiki.writeFile).toHaveBeenCalledTimes(1);
+    });
+
+    it('批量删除：弹窗「删除 N 个主题？」列出标题、汇总计数；确认后删文件、清空选择，撤销恢复文件与固定位置', async () => {
+      useTopicPinsStore.setState({ pins: { '/test-wiki': ['questions/研究二.md', 'questions/研究一.md', 'questions/待办.md'] } });
+      renderPage();
+      fireEvent.click(checkbox('选择：研究一'));
+      fireEvent.click(checkbox('选择：待办'));
+      fireEvent.click(within(bar()!).getByRole('button', { name: '删除' }));
+      const dialog = await screen.findByRole('alertdialog');
+      expect(within(dialog).getByText('删除 2 个主题？')).toBeInTheDocument();
+      expect(within(within(dialog).getByRole('list', { name: '要删除的主题' })).getAllByRole('listitem').map(li => li.textContent)).toEqual(['研究一', '待办']);
+      expect(dialog).toHaveTextContent('1 篇主题页会一起删除。里面的 3 份资料不会删，只是不再属于这些主题，其中 2 份会回到未归类。');
+
+      fireEvent.click(within(dialog).getByRole('button', { name: '删除主题' }));
+      await waitFor(() => expect(state.wiki.deleteFile).toHaveBeenCalledTimes(3));
+      for (const rel of ['questions/研究一.md', '输出/稿一.md', 'questions/待办.md']) expect(state.files.has(rel)).toBe(false);
+      expect(state.files.has('输出/稿二.md')).toBe(true);
+      expect(useTopicPinsStore.getState().pins['/test-wiki']).toEqual(['questions/研究二.md']);
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      expect(bar()).toBeNull();
+      expect(state.toast).toHaveBeenCalledWith('已删除 2 个主题，资料都还在', expect.objectContaining({ action: expect.anything() }));
+
+      const [, options] = state.toast.mock.calls[0] as unknown as [string, { action: { onClick: () => void } }];
+      options.action.onClick();
+      await waitFor(() => expect(useTopicPinsStore.getState().pins['/test-wiki']).toEqual(['questions/研究二.md', 'questions/研究一.md', 'questions/待办.md']));
+      expect(state.files.get('questions/研究一.md')!.text).toBe(head('部分回答', ['b1', 'b2']));
+      expect(state.files.get('questions/待办.md')!.text).toBe(head('未解答', ['b2', 'b3']));
+      expect(state.files.get('输出/稿一.md')!.text).toBe('[[研究一]]');
+    });
+
+    it('有选中时「⋯ → 删除主题」仍是单个文案', async () => {
+      renderPage();
+      fireEvent.click(checkbox('选择：研究二'));
+      const menu = await openMenu('研究一');
+      fireEvent.click(within(menu).getByRole('menuitem', { name: '删除主题' }));
+      const dialog = await screen.findByRole('alertdialog');
+      expect(within(dialog).getByText('删除主题「研究一」？')).toBeInTheDocument();
+      expect(within(dialog).queryByRole('list')).toBeNull();
+    });
+  });
+
+  describe('看板', () => {
+    beforeEach(() => {
+      localStorage.setItem('wenji.topicsDisplay', JSON.stringify({ layout: 'board', group: 'status', sort: 'recent', collapsed: { 已回答: true } }));
+    });
+    const dataTransfer = () => ({ setData: vi.fn(), getData: vi.fn(), effectAllowed: '', dropEffect: '', types: [] as string[] });
+
+    it('拖一张已选中的卡片 = 拖全部选中项：一起变淡，放到另一列把状态不同的都改过去', async () => {
+      renderPage();
+      fireEvent.click(checkbox('选择：研究二'));
+      fireEvent.click(card('questions/待办.md'));
+      expect(handlers.onOpenPage).not.toHaveBeenCalled();
+      expect(card('questions/待办.md')).toHaveAttribute('data-selected', 'true');
+
+      const dt = dataTransfer();
+      fireEvent.dragStart(card('questions/研究二.md'), { dataTransfer: dt });
+      expect(dt.setData).toHaveBeenCalledWith('application/x-wenji-topic', 'questions/研究二.md');
+      expect(card('questions/研究二.md')).toHaveClass('opacity-35');
+      expect(card('questions/待办.md')).toHaveClass('opacity-35');
+      expect(card('questions/研究一.md')).not.toHaveClass('opacity-35');
+      // 待研究列：集合里研究二状态不同，可放
+      fireEvent.dragOver(section('待研究'), { dataTransfer: dt });
+      expect(section('待研究')).toHaveClass('bg-primary/5');
+      fireEvent.drop(section('待研究'), { dataTransfer: dt });
+      fireEvent.dragEnd(card('questions/研究二.md'), { dataTransfer: dt });
+
+      await waitFor(() => expect(state.toast).toHaveBeenCalledWith('「研究二」改为待研究', expect.anything()));
+      expect(state.wiki.writeFile).toHaveBeenCalledTimes(1);
+      expect(state.files.get('questions/研究二.md')!.text).toContain('status: 未解答');
+
+      state.toast.mockClear();
+      const dt2 = dataTransfer();
+      fireEvent.dragStart(card('questions/待办.md'), { dataTransfer: dt2 });
+      fireEvent.dragOver(screen.getByRole('button', { name: '展开「阶段完成」' }), { dataTransfer: dt2 });
+      fireEvent.drop(screen.getByRole('button', { name: '展开「阶段完成」' }), { dataTransfer: dt2 });
+      await waitFor(() => expect(state.toast).toHaveBeenCalledWith('已把所选主题改为阶段完成', expect.anything()));
+      expect(state.files.get('questions/待办.md')!.text).toContain('status: 已回答');
+      expect(state.files.get('questions/研究二.md')!.text).toContain('status: 已回答');
+    });
+
+    it('拖未选中的卡片只拖它自己，选择不变', async () => {
+      renderPage();
+      fireEvent.click(checkbox('选择：研究二'));
+      const dt = dataTransfer();
+      fireEvent.dragStart(card('questions/研究一.md'), { dataTransfer: dt });
+      expect(card('questions/研究二.md')).not.toHaveClass('opacity-35');
+      fireEvent.dragOver(section('待研究'), { dataTransfer: dt });
+      fireEvent.drop(section('待研究'), { dataTransfer: dt });
+      await waitFor(() => expect(state.wiki.writeFile).toHaveBeenCalledWith('/test-wiki', 'questions/研究一.md', expect.stringContaining('status: 未解答')));
+      expect(state.wiki.writeFile).toHaveBeenCalledTimes(1);
+      expect(isChecked('选择：研究二')).toBe('true');
+    });
+
+    it('展开的列头有组勾选框，收起的竖条没有', () => {
+      renderPage();
+      fireEvent.click(checkbox('选择本组', section('研究中')));
+      expect(isChecked('选择：研究二')).toBe('true');
+      expect(isChecked('选择：研究一')).toBe('true');
+      expect(within(screen.getByRole('button', { name: '展开「阶段完成」' })).queryByRole('checkbox')).toBeNull();
+    });
+  });
+
+  describe('文件夹', () => {
+    it('卡片勾选框切换选中；有选中时点文件夹是切换不打开', () => {
+      renderPage();
+      fireEvent.click(checkbox('选择：研究一'));
+      expect(card('questions/研究一.md')).toHaveAttribute('data-selected', 'true');
+      expect(bar()).not.toBeNull();
+      fireEvent.click(card('questions/待办.md').querySelector('.topic-folder')!);
+      expect(handlers.onOpenPage).not.toHaveBeenCalled();
+      expect(isChecked('选择：待办')).toBe('true');
+      fireEvent.click(checkbox('选择：研究一'));
+      expect(card('questions/研究一.md')).not.toHaveAttribute('data-selected');
+    });
+
+    it('分组条组勾选：全选本组 / 部分为半选 / 再点全取消；收起的组没有组勾选框', () => {
+      renderPage();
+      const group = section('研究中');
+      fireEvent.click(checkbox('选择：研究一'));
+      expect(isChecked('选择本组', group)).toBe('mixed');
+      fireEvent.click(checkbox('选择本组', group));
+      expect(isChecked('选择本组', group)).toBe('true');
+      expect(isChecked('选择：研究二')).toBe('true');
+      fireEvent.click(checkbox('选择本组', group));
+      expect(isChecked('选择本组', group)).toBe('false');
+      expect(bar()).toBeNull();
+      expect(within(section('阶段完成')).queryByRole('checkbox')).toBeNull();
+    });
+
+    it('Shift 区间按渲染顺序、跨组，不含收起的组', () => {
+      renderPage();
+      fireEvent.click(checkbox('选择：研究二'));
+      fireEvent.click(card('questions/待办.md'), { shiftKey: true });
+      expect(['研究二', '研究一', '待办'].map(t => isChecked(`选择：${t}`))).toEqual(['true', 'true', 'true']);
+    });
   });
 });

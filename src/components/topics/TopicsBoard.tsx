@@ -11,20 +11,30 @@
  *
  * 卡片：点标题 = 原地改名（InlineTopicTitle），点卡片其余地方 = 打开主题；底行左侧悬停出「打开 ↗」，是键盘可达的打开入口。
  * 改名中卡片不可拖、点卡片也不打开。
+ *
+ * 多选：卡片左上角外溢圆形勾选框（悬停出现，页面有选中时常驻），Cmd/Ctrl+点击切换、Shift+点击按渲染顺序（不含收起的列）选区间，
+ * 已有选中时普通点击卡片 / 标题也是切换。选中卡片品牌色描边 + 浅底。展开的列头悬停出组勾选框，收起的竖条没有。
+ * 拖一张已选中的卡片 = 拖全部选中项（其他选中卡片一起变淡），放到某列把其中状态不同的批量改过去（handlers.onSetStatusMany）；
+ * 列只要拖动集合里有一项状态与它不同就可放。拖未选中的卡片只拖它自己，选择不变。dataTransfer 仍只写被拖那张的 rel。
+ * 有选中时列底部留出底部操作条的高度，最后一张卡片能滚到操作条上方。
  */
 import { useRef, useState, type DragEvent } from 'react';
 import { ChevronDown, ChevronRight, MoreHorizontal, Pin, Plus } from 'lucide-react';
 import { TOPIC_DRAG_TYPE } from '@/lib/dragTypes';
 import { cn } from '@/lib/utils';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
+import type { WikiPage } from '@/services/wiki/wikiIndex';
 import type { Book } from '@/types/book';
 import { formatRelativeEdited } from '@/services/topics/topicStats';
 import { DropdownMenu, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
 import { InlineTopicTitle, OpenTopicButton } from './InlineTopicTitle';
+import { TopicCheckbox } from './TopicCheckbox';
 import { TopicMenuContent } from './TopicActionsMenu';
 import { FormatTile, StatusRing } from './topicVisuals';
-import { isGroupFolded, type TopicEntry, type TopicGroupControls, type TopicItemHandlers } from './topicsLayout';
+import {
+  groupCheckState, isGroupFolded, selectionCapture, type TopicEntry, type TopicGroupControls, type TopicItemHandlers,
+} from './topicsLayout';
 import './topicHome.css';
 
 /** 看板的列顺序：按研究进度 待研究 → 研究中 → 阶段完成 */
@@ -44,7 +54,19 @@ export function TopicsBoard({ entries, searching, pinned, handlers, groups }: {
   const [overStatus, setOverStatus] = useState<QuestionStatus | null>(null);
 
   const dragging = draggingRel ? entries.find(({ page }) => page.rel === draggingRel)?.page ?? null : null;
-  const canDropOn = (status: QuestionStatus) => !!dragging && (dragging.status ?? '未解答') !== status;
+  // 拖的是已选中的卡片：整组选中项一起拖；否则只拖它自己
+  const dragSet: WikiPage[] = !dragging ? []
+    : handlers.selected.has(dragging.rel)
+      ? entries.filter(({ page }) => handlers.selected.has(page.rel)).map(({ page }) => page)
+      : [dragging];
+  const draggingRels = new Set(dragSet.map(page => page.rel));
+  const canDropOn = (status: QuestionStatus) => dragSet.some(page => (page.status ?? '未解答') !== status);
+
+  // Shift 区间的顺序：展开的列从左到右、列内从上到下
+  const listOf = (status: QuestionStatus) => entries.filter(({ page }) => (page.status ?? '未解答') === status);
+  const order = BOARD_STATUS_ORDER
+    .flatMap(status => (isGroupFolded(groups.collapsed, status, searching) ? [] : listOf(status)))
+    .map(({ page }) => page.rel);
 
   const endDrag = () => {
     setDraggingRel(null);
@@ -66,9 +88,12 @@ export function TopicsBoard({ entries, searching, pinned, handlers, groups }: {
     },
     onDrop: (event: DragEvent<HTMLElement>) => {
       event.preventDefault();
-      const page = dragging;
+      const pages = dragSet.filter(page => (page.status ?? '未解答') !== status);
+      const multi = dragSet.length > 1;
       endDrag();
-      if (page && (page.status ?? '未解答') !== status) handlers.onSetStatus(page, status);
+      if (pages.length === 0) return;
+      if (multi) handlers.onSetStatusMany(pages, status);
+      else handlers.onSetStatus(pages[0], status);
     },
   });
 
@@ -103,7 +128,9 @@ export function TopicsBoard({ entries, searching, pinned, handlers, groups }: {
           );
         }
 
-        const list = entries.filter(({ page }) => (page.status ?? '未解答') === status);
+        const list = listOf(status);
+        const rels = list.map(({ page }) => page.rel);
+        const checked = groupCheckState(rels, handlers.selected);
         return (
           <section
             key={status}
@@ -117,6 +144,16 @@ export function TopicsBoard({ entries, searching, pinned, handlers, groups }: {
             )}
           >
             <div className="group/band flex h-11 shrink-0 items-center gap-1">
+              {rels.length > 0 ? (
+                <TopicCheckbox
+                  checked={checked}
+                  label="选择本组"
+                  shown={handlers.selecting}
+                  revealClassName="group-hover/band:opacity-100"
+                  onToggle={() => handlers.onSelectMany(rels, checked !== true)}
+                  className="size-7 rounded-md"
+                />
+              ) : <span aria-hidden="true" className="size-7 shrink-0" />}
               <button
                 type="button"
                 aria-expanded
@@ -137,7 +174,8 @@ export function TopicsBoard({ entries, searching, pinned, handlers, groups }: {
                 <Plus className="size-[15px]" />
               </button>
             </div>
-            <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-0.5 pt-1 pb-0.5">
+            {/* 左右与上边多留出 8px 给卡片外溢的勾选框（负外边距抵消，卡片位置不变）；有选中时底部让出操作条 */}
+            <div className={cn('-mx-2 -mt-1.5 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 pt-2.5', handlers.selecting ? 'pb-14' : 'pb-0.5')}>
               {list.length === 0 ? (
                 <div className="flex h-[72px] shrink-0 items-center justify-center rounded-[10px] border-[1.5px] border-dashed border-border text-[13px] text-muted-foreground">
                   拖到这里
@@ -152,7 +190,10 @@ export function TopicsBoard({ entries, searching, pinned, handlers, groups }: {
                   mtimeMs={page.mtimeMs}
                   materials={materials}
                   pinned={pinned.has(page.rel)}
-                  dragging={draggingRel === page.rel}
+                  dragging={draggingRels.has(page.rel)}
+                  selected={handlers.selected.has(page.rel)}
+                  selecting={handlers.selecting}
+                  onSelect={range => handlers.onSelect(page, { range }, order)}
                   onDragStart={() => setDraggingRel(page.rel)}
                   onDragEnd={endDrag}
                   onOpen={() => handlers.onOpen(page)}
@@ -179,7 +220,7 @@ function distinctFormats(materials: Book[]): Book['format'][] {
 }
 
 function BoardCard({
-  rel, title, status, mtimeMs, materials, pinned, dragging, editing,
+  rel, title, status, mtimeMs, materials, pinned, dragging, editing, selected, selecting, onSelect,
   onDragStart, onDragEnd, onOpen, onTogglePin, onSetStatus, onDelete,
   onStartRename, validateRename, onCommitRename, onCancelRename,
 }: {
@@ -192,6 +233,11 @@ function BoardCard({
   dragging: boolean;
   /** 标题正在原地改名 */
   editing: boolean;
+  selected: boolean;
+  /** 页面有任何选中：勾选框常驻、普通点击变切换 */
+  selecting: boolean;
+  /** 切换选中；range = Shift 区间 */
+  onSelect: (range: boolean) => void;
   onDragStart: () => void;
   onDragEnd: () => void;
   onOpen: () => void;
@@ -207,9 +253,11 @@ function BoardCard({
   const edited = formatRelativeEdited(mtimeMs);
   // 按下时还在改名：这次点击只是让输入框失焦收尾，不算打开
   const editingAtPress = useRef(false);
+  const capture = selectionCapture({ selecting, editing, onSelect });
   return (
     <div
       data-topic-card={rel}
+      data-selected={selected || undefined}
       draggable={!editing}
       onDragStart={event => {
         onDragStart();
@@ -221,7 +269,11 @@ function BoardCard({
         }
       }}
       onDragEnd={onDragEnd}
-      onMouseDownCapture={() => { editingAtPress.current = editing; }}
+      onMouseDownCapture={event => {
+        editingAtPress.current = editing;
+        capture.onMouseDownCapture(event);
+      }}
+      onClickCapture={capture.onClickCapture}
       onClick={event => {
         // 菜单是传送门渲染的，React 事件照样冒泡上来：只认卡片内 DOM 上的点击
         if (!event.currentTarget.contains(event.target as Node)) return;
@@ -231,9 +283,19 @@ function BoardCard({
       className={cn(
         'group/card relative flex shrink-0 flex-col gap-2.5 rounded-[10px] border border-border/70 bg-background px-3.5 py-3 shadow-[0_1px_2px_rgba(0,0,0,.04)] transition-[border-color,box-shadow,opacity] hover:border-border hover:shadow-[0_3px_10px_rgba(0,0,0,.06)]',
         editing ? 'cursor-default' : 'cursor-grab',
+        selected && 'border-primary bg-primary/5 ring-1 ring-primary hover:border-primary',
         dragging && 'opacity-35',
       )}
     >
+      <TopicCheckbox
+        checked={selected}
+        label={`选择：${title}`}
+        shape="round"
+        shown={selecting}
+        revealClassName="group-hover/card:opacity-100"
+        onToggle={event => onSelect(event.shiftKey)}
+        className="absolute -top-2 -left-2 z-[3]"
+      />
       <div className="flex items-start gap-1.5 pr-6 text-[14px] leading-normal font-semibold">
         {pinned && (
           <span role="img" aria-label="已固定到侧栏" title="已固定到侧栏" className="mt-[5px] inline-flex shrink-0 text-muted-foreground">
@@ -253,7 +315,9 @@ function BoardCard({
         />
       </div>
       <div className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
-        <OpenTopicButton title={title} onOpen={onOpen} className={cn('group-hover/card:opacity-100', editing && 'invisible')} />
+        <span data-select-ignore="" className="contents">
+          <OpenTopicButton title={title} onOpen={onOpen} className={cn('group-hover/card:opacity-100', editing && 'invisible')} />
+        </span>
         {formats.map(format => <FormatTile key={format} format={format} size="sm" />)}
         <span className="flex-1" />
         {edited && <span>{edited}</span>}
@@ -262,6 +326,7 @@ function BoardCard({
         <DropdownMenuTrigger
           aria-label={`主题操作：${title}`}
           title="更多"
+          data-select-ignore=""
           onClick={event => event.stopPropagation()}
           className="absolute top-2 right-2 flex size-7 items-center justify-center rounded-md text-muted-foreground opacity-0 outline-hidden group-hover/card:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:opacity-100"
         >

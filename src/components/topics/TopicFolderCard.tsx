@@ -5,6 +5,10 @@
  * 标题下不再挂状态 / 时间行；已固定时标题文字左边带一枚小图钉；不分组显示时（showStatus）标题前带状态圈。
  * 点文件夹造型 = 打开主题；点标题 = 原地改名（InlineTopicTitle，两行省略照旧），改名中卡片不可拖。
  * 卡片可按 TOPIC_DRAG_TYPE 拖进侧栏固定。「⋯」菜单（TopicMenuContent，工作区头部共用）：固定 / 取消固定、状态单选、重命名（进原地改名）、删除。
+ *
+ * 多选（传了 onSelect 才有）：左上角外溢一枚圆形勾选框，悬停卡片时出现、页面有选中时常驻；
+ * Cmd/Ctrl+点击切换、Shift+点击区间，已有选中时点文件夹 / 标题也是切换（不打开、不改名）。
+ * 选中时文件夹造型外层容器加品牌色描边与浅底（不碰 TopicFolderVisual 本身，翻盖动画照旧）。
  */
 
 import { useState } from 'react';
@@ -16,13 +20,15 @@ import type { WikiPage } from '@/services/wiki/wikiIndex';
 import type { Book } from '@/types/book';
 import { DropdownMenu, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { InlineTopicTitle } from './InlineTopicTitle';
+import { TopicCheckbox } from './TopicCheckbox';
 import { TopicFolderVisual } from './TopicFolderVisual';
 import { TopicMenuContent } from './TopicActionsMenu';
 import { StatusRing } from './topicVisuals';
+import { selectionCapture } from './topicsLayout';
 import './topicHome.css';
 
 export function TopicFolderCard({
-  page, materials, pinned, showStatus = false, editing = false,
+  page, materials, pinned, showStatus = false, editing = false, selected = false, selecting = false, onSelect,
   onOpen, onTogglePin, onSetStatus, onDelete,
   onStartRename, validateRename, onCommitRename, onCancelRename,
 }: {
@@ -34,6 +40,12 @@ export function TopicFolderCard({
   showStatus?: boolean;
   /** 标题正在原地改名 */
   editing?: boolean;
+  /** 已选中 */
+  selected?: boolean;
+  /** 页面有任何选中：勾选框常驻、普通点击变切换 */
+  selecting?: boolean;
+  /** 切换选中；range = Shift 区间。不传就没有多选 */
+  onSelect?: (range: boolean) => void;
   onOpen: () => void;
   onTogglePin: () => void;
   onSetStatus: (status: QuestionStatus) => void;
@@ -45,10 +57,14 @@ export function TopicFolderCard({
 }) {
   const [dragging, setDragging] = useState(false);
   const status = page.status ?? '未解答';
+  const capture = onSelect ? selectionCapture({ selecting, editing, onSelect }) : null;
 
   return (
     <div
       data-topic-card={page.rel}
+      data-selected={selected || undefined}
+      onMouseDownCapture={capture?.onMouseDownCapture}
+      onClickCapture={capture?.onClickCapture}
       draggable={!editing}
       onDragStart={event => {
         setDragging(true);
@@ -60,16 +76,32 @@ export function TopicFolderCard({
         }
       }}
       onDragEnd={() => setDragging(false)}
-      className={cn('topic-card topic-folder-trigger relative flex min-w-0 flex-col gap-2 text-left', dragging && 'topic-card--dragging')}
+      className={cn('topic-card topic-folder-trigger group/folder relative flex min-w-0 flex-col gap-2 text-left', dragging && 'topic-card--dragging')}
     >
-      <div className="cursor-pointer" onClick={onOpen}>
+      <div
+        className={cn('cursor-pointer rounded-[14px] transition-[background-color,box-shadow]', selected && 'bg-primary/5 ring-2 ring-primary')}
+        onClick={onOpen}
+      >
         <TopicFolderVisual materials={materials} />
       </div>
+
+      {onSelect && (
+        <TopicCheckbox
+          checked={selected}
+          label={`选择：${page.title}`}
+          shape="round"
+          shown={selecting}
+          revealClassName="group-hover/folder:opacity-100"
+          onToggle={event => onSelect(event.shiftKey)}
+          className="absolute -top-2 -left-2 z-[3]"
+        />
+      )}
 
       <DropdownMenu>
         <DropdownMenuTrigger
           aria-label={`主题操作：${page.title}`}
           title="更多"
+          data-select-ignore=""
           className="topic-card__menu absolute top-[18px] right-1.5 z-[2] flex size-7 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
           <MoreHorizontal className="size-[15px]" />

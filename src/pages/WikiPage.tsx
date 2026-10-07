@@ -594,7 +594,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   };
 
   const deleteTarget = deleting && displayPage ? {
-    title: displayPage.title,
+    titles: [displayPage.title],
     outputs: exclusiveTopicOutputs(index, rel).length,
     materials: topicMaterialBookIds(displayPage, books).length,
     exclusive: exclusiveTopicBookIds(displayPage, displayIndex, books).length,
