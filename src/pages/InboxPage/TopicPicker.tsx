@@ -1,7 +1,7 @@
 /**
  * TopicPicker — 订阅源「放进哪个主题」的选择器（订阅页表格化方案 §7，照原型 Main.dc.html 的主题弹层）。
  *
- * 一个组件四处用：表格「所在主题」列的 chip、行 ⋯「移动到…」、工具条「管理这个订阅源」⋯「移动到…」、底部浮条「移动到…」；
+ * 一个组件几处用：管理订阅表格「所在主题」列的 chip、行 ⋯「移动到…」、底部浮条「移动到…」；
  * 发现页的「+ 订阅」与浮条「订阅到…」也用它（那里没有当前主题，输入框下面多一行 hint 说明这是订到哪）。
  * 顶部输入框「搜索或新建主题…」（自动聚焦）→ 主题列表（全部主题 +「未分类」，当前主题打勾）→ 输入与任何主题都不同名
  * （trim、大小写不敏感）时末尾出「+ 新建主题「xxx」」。「未分类」是虚拟主题，输入它等于选它，不能新建同名。
@@ -9,13 +9,18 @@
  * 点别的主题 = 立即移动；点当前主题 = 只关。回车：同名主题 → 选它；否则有筛选结果 → 第一个；都没有 → 新建。
  * ↑↓ 挪过高亮的，回车认高亮那项。Esc 关。
  *
+ * 给了 onRename（管理订阅的所在主题 chip 与浮条「移动到…」）时，每个主题行悬停出铅笔 → 行内改名：回车 / 失焦保存、Esc 取消
+ * （弹层不关）；「未分类」不能改；空名或没改动直接退出；与别的主题同名（trim、大小写不敏感）不保存，提示「已有同名主题」。
+ * 改名是全局的（调用方走 renameFolder），不移动任何源。不给 onRename 的使用方（发现页、行 ⋯）没有铅笔。
+ *
  * 弹层用 Base UI Popover 直接拼：chip / 浮条按钮当触发器；行 ⋯ 菜单里点「移动到…」时没有自己的触发器，
  * 改用 anchor 贴着 ⋯ 那一格弹出。
  */
-import { useMemo, useState, type ReactElement, type RefObject } from 'react';
+import { useMemo, useRef, useState, type ReactElement, type RefObject } from 'react';
 import { Popover as PopoverPrimitive } from '@base-ui/react/popover';
-import { Plus } from 'lucide-react';
+import { Pencil, Plus } from 'lucide-react';
 import { Command, CommandItem, CommandList } from '@/components/ui/command';
+import { cn } from '@/lib/utils';
 import { UNFILED_FOLDER_NAME } from '@/services/feed/feedTable';
 import type { FeedFolder } from '@/services/feed/types';
 
@@ -44,16 +49,71 @@ export function topicPickerModel(folders: FeedFolder[], query: string) {
   return { q, list, canCreate, defaultValue };
 }
 
-function TopicPickerBody({ folders, current, hint, onPick, onCreate, onClose }: {
+/** 与别的主题（含「未分类」）重名：trim、大小写不敏感。 */
+export function topicNameTaken(folders: FeedFolder[], folderId: string, name: string): boolean {
+  const needle = name.trim().toLowerCase();
+  return needle === UNFILED_FOLDER_NAME.toLowerCase()
+    || folders.some(folder => folder.id !== folderId && folder.name.trim().toLowerCase() === needle);
+}
+
+/** 行内改名框：回车 / 失焦保存，Esc 取消；按键不往外冒（不触发选择器的回车选中，也不关弹层）。 */
+function RenameTopicInput({ folders, option, onRename, onDone }: {
+  folders: FeedFolder[];
+  option: TopicOption;
+  onRename: (folderId: string, name: string) => Promise<void> | void;
+  onDone: () => void;
+}) {
+  const [draft, setDraft] = useState(option.name);
+  const [taken, setTaken] = useState(false);
+  const finished = useRef(false);
+  const folderId = option.folderId!;
+
+  const commit = () => {
+    if (finished.current) return;
+    const name = draft.trim();
+    if (!name || name === option.name) { finished.current = true; onDone(); return; }
+    if (topicNameTaken(folders, folderId, name)) { setTaken(true); return; }
+    finished.current = true;
+    void onRename(folderId, name);
+    onDone();
+  };
+
+  return (
+    <div className="px-0.5 py-px">
+      <input
+        autoFocus
+        value={draft}
+        onChange={event => { setDraft(event.target.value); setTaken(false); }}
+        onFocus={event => event.currentTarget.select()}
+        onBlur={commit}
+        onKeyDown={event => {
+          event.stopPropagation();
+          if (event.nativeEvent.isComposing) return;
+          if (event.key === 'Enter') { event.preventDefault(); commit(); }
+          if (event.key === 'Escape') { event.preventDefault(); finished.current = true; onDone(); }
+        }}
+        aria-label="主题新名称"
+        aria-invalid={taken || undefined}
+        className="h-[30px] w-full rounded-md border border-primary bg-background px-2 text-[13px] text-foreground ring-3 ring-primary/15 outline-none"
+      />
+      {taken && <p role="alert" className="px-1 pt-1 pb-0.5 text-[11.5px] text-destructive">已有同名主题</p>}
+    </div>
+  );
+}
+
+function TopicPickerBody({ folders, current, hint, onPick, onCreate, onRename, onClose }: {
   folders: FeedFolder[];
   current: string | null | undefined;
   hint?: string;
   onPick: (folderId: string | null) => void;
   onCreate: (name: string) => void;
+  onRename?: (folderId: string, name: string) => Promise<void> | void;
   onClose: () => void;
 }) {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState('');
+  /** 正在改名的主题 */
+  const [editing, setEditing] = useState<string | null>(null);
   const { q, list, canCreate, defaultValue } = useMemo(() => topicPickerModel(folders, query), [folders, query]);
   const values = [...list.map(option => option.value), ...(canCreate ? [CREATE_VALUE] : [])];
   const value = values.includes(active) ? active : defaultValue;
@@ -95,17 +155,43 @@ function TopicPickerBody({ folders, current, hint, onPick, onCreate, onClose }: 
       {hint && <p className="px-2 pb-1 text-[11.5px] text-muted-foreground">{hint}</p>}
       <div className="-mx-1 my-1 h-px bg-border" />
       <CommandList aria-label="主题" className="max-h-[min(280px,50vh)]">
-        {list.map(option => (
-          <CommandItem
-            key={option.value}
-            value={option.value}
-            data-checked={option.folderId === current}
-            onSelect={() => choose(option.value)}
-            className="h-8 gap-2 rounded-md px-2 py-0 text-[13px] [&>svg:last-child]:text-primary"
-          >
-            <span className="min-w-0 flex-1 truncate" title={option.name}>{option.name}</span>
-          </CommandItem>
-        ))}
+        {list.map(option => {
+          const renamable = !!onRename && option.folderId !== null;
+          if (renamable && editing === option.folderId) {
+            return (
+              <RenameTopicInput
+                key={option.value}
+                folders={folders}
+                option={option}
+                onRename={onRename}
+                onDone={() => setEditing(null)}
+              />
+            );
+          }
+          return (
+            <div key={option.value} className="group/topic relative">
+              <CommandItem
+                value={option.value}
+                data-checked={option.folderId === current}
+                onSelect={() => choose(option.value)}
+                className={cn('h-8 gap-2 rounded-md px-2 py-0 text-[13px] [&>svg:last-child]:text-primary', renamable && 'pr-9')}
+              >
+                <span className="min-w-0 flex-1 truncate" title={option.name}>{option.name}</span>
+              </CommandItem>
+              {renamable && (
+                <button
+                  type="button"
+                  title="改名"
+                  aria-label={`给主题改名：${option.name}`}
+                  onClick={() => setEditing(option.folderId)}
+                  className="absolute top-[3px] right-1 flex size-[26px] items-center justify-center rounded-md text-muted-foreground opacity-0 outline-hidden transition-opacity group-hover/topic:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:opacity-100"
+                >
+                  <Pencil className="size-[13px]" />
+                </button>
+              )}
+            </div>
+          );
+        })}
         {canCreate && (
           <CommandItem
             value={CREATE_VALUE}
@@ -122,7 +208,7 @@ function TopicPickerBody({ folders, current, hint, onPick, onCreate, onClose }: 
 }
 
 export function TopicPicker({
-  folders, current, hint, open, onOpenChange, onPick, onCreate, trigger, anchor, side = 'bottom', align = 'start',
+  folders, current, hint, open, onOpenChange, onPick, onCreate, onRename, trigger, anchor, side = 'bottom', align = 'start',
 }: {
   folders: FeedFolder[];
   /** 当前所在主题（null = 未分类）；undefined = 选中的几个源不在同一个主题，谁都不打勾 */
@@ -135,6 +221,8 @@ export function TopicPicker({
   onPick: (folderId: string | null) => void;
   /** 新建这个名字的主题并移进去（名字已 trim） */
   onCreate: (name: string) => void;
+  /** 给主题改名（名字已 trim、确认不重名）；不给就没有铅笔 */
+  onRename?: (folderId: string, name: string) => Promise<void> | void;
   /** 触发器（所在主题 chip / 浮条按钮）；不给就用 anchor 定位 */
   trigger?: ReactElement;
   anchor?: RefObject<Element | null>;
@@ -162,6 +250,7 @@ export function TopicPicker({
               hint={hint}
               onPick={onPick}
               onCreate={onCreate}
+              onRename={onRename}
               onClose={() => onOpenChange(false)}
             />
           </PopoverPrimitive.Popup>

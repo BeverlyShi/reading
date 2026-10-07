@@ -6,7 +6,7 @@
  * - 标题下两行摘要（没有摘要就不占行）。
  * - 小字 meta 行：源图标 + 源名（点了 = 订阅源筛选只留它）· 主题名（只在概览范围）· 时间 · 已收录到「X」（点了整屏阅读）。
  * - 右侧操作平时隐藏，悬停 / 键盘聚焦 / 收录菜单开着 / 正在收录时出现：收录（安静款分裂按钮，已收录的不给）、
- *   已看 / 未看切换、删除（置 ignored，toast 带撤销）。
+ *   已看 / 未看切换（已收录的不给——「标记未看」会把收录状态冲掉）、删除（置 ignored，toast 带撤销）。
  * - 最左勾选框平时隐藏、悬停这一行才出；有任何一行勾上了就全部常显。Shift+点击连选一段——选择由页面持有（浮条在页面上）。
  */
 import { useState, type ReactNode } from 'react';
@@ -164,15 +164,17 @@ export function FeedStreamList({
                     onMenuOpenChange={open => setMenuOpenId(current => (open ? item.id : current === item.id ? null : current))}
                   />
                 )}
-                <button
-                  type="button"
-                  aria-label={unseen ? '标记已看' : '标记未看'}
-                  title={unseen ? '标记已看' : '标记未看'}
-                  onClick={() => void setItemsStatus([item.id], unseen ? 'seen' : 'unseen')}
-                  className={ICON_BTN}
-                >
-                  {unseen ? <Eye /> : <EyeOff />}
-                </button>
+                {!saved && (
+                  <button
+                    type="button"
+                    aria-label={unseen ? '标记已看' : '标记未看'}
+                    title={unseen ? '标记已看' : '标记未看'}
+                    onClick={() => void setItemsStatus([item.id], unseen ? 'seen' : 'unseen')}
+                    className={ICON_BTN}
+                  >
+                    {unseen ? <Eye /> : <EyeOff />}
+                  </button>
+                )}
                 <button
                   type="button"
                   aria-label="删除"

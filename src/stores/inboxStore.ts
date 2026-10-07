@@ -6,7 +6,8 @@
  * 量不大，每次切范围都打一次库反而更慢，也会让「标记已看」的乐观更新闪回。
  *
  * 范围、视图（动态 / 管理订阅）与筛选只在内存里（不落盘），在列表与正文页之间保留（读完返回还是同一份筛选）；
- * 换范围只清搜索词、主题筛选与订阅源筛选。
+ * 动态的筛选（filters）与管理订阅的筛选 / 排序（manageFilters / manageSort）各存各的。
+ * 换范围只清搜索词、主题筛选与订阅源筛选（两边都清）。
  *
  * 拉取由 feed/scheduler 驱动，store 只负责在有新条目或拉取失败时把结果拽上屏。
  */
@@ -25,8 +26,8 @@ import { fetchFullContent } from '@/services/feed/fetchFullContent';
 import { createFeedScheduler, type FeedScheduler } from '@/services/feed/scheduler';
 import { startOfDay } from '@/services/feed/itemTime';
 import {
-  DEFAULT_SORT, defaultFilters, focusFeedState,
-  type FeedFilters, type FeedScope, type FeedSort,
+  DEFAULT_SORT, defaultFilters, defaultManageFilters, focusFeedState,
+  type FeedFilters, type FeedScope, type FeedSort, type ManageFilters,
 } from '@/services/feed/feedTable';
 import type { DirectoryFeed } from '@/services/feed/directory';
 import type { OpmlFeed } from '@/services/feed/opml';
@@ -91,9 +92,12 @@ interface InboxStore {
   scope: FeedScope;
   /** 订阅页当前视图（默认动态）；侧栏范围对两个视图都生效。 */
   feedView: FeedView;
-  /** 订阅表格的筛选（时间默认今天）。 */
+  /** 动态的筛选（时间默认今天）。 */
   filters: FeedFilters;
-  sort: FeedSort;
+  /** 管理订阅的筛选（搜索源名 / 主题 / 健康状态），与动态的筛选互不影响。 */
+  manageFilters: ManageFilters;
+  /** 管理订阅表格的排序（默认最近更新降序）。 */
+  manageSort: FeedSort;
   loading: boolean;
   /** 顶栏红点的数据源（§5.3）：今天到达且还没看的条数。 */
   unseenTodayCount: number;
@@ -104,7 +108,7 @@ interface InboxStore {
   loadFeeds: () => Promise<void>;
   loadFolders: () => Promise<void>;
   loadItems: () => Promise<void>;
-  /** 换范围：搜索词、主题筛选与订阅源筛选清掉，时间 / 状态 / 排序保留。 */
+  /** 换范围：搜索词、主题筛选与订阅源筛选清掉（动态与管理订阅两边），时间 / 状态 / 健康状态 / 排序保留。 */
   setScope: (scope: FeedScope) => void;
   /** 换视图；顺带改一部分筛选（比如管理订阅里点源名 = 回动态只看这个源）。 */
   setFeedView: (view: FeedView, patch?: Partial<FeedFilters>) => void;
@@ -113,7 +117,9 @@ interface InboxStore {
   focusFeed: (feedId: string) => void;
   /** 筛选回到默认（今天 / 全部状态 / 不搜 / 不按主题、订阅源筛）。 */
   resetFilters: () => void;
-  setSort: (sort: FeedSort) => void;
+  setManageFilters: (patch: Partial<ManageFilters>) => void;
+  resetManageFilters: () => void;
+  setManageSort: (sort: FeedSort) => void;
   markSeen: (itemId: string) => Promise<void>;
   /** 某个主题的「全部标记已看」（侧栏右键）：认主题不认筛选。 */
   markFolderSeen: (folderId: string) => Promise<void>;
@@ -135,6 +141,11 @@ interface InboxStore {
   refreshUnseenToday: () => Promise<void>;
   /** 手动刷新：立刻跑一轮调度（到期的源），结果照常由调度回调拽上屏。 */
   refreshNow: () => Promise<void>;
+  /**
+   * 管理订阅里「重试」：不管到没到期，单拉这一个源（与调度器同一层，失败照样记进 last_error），
+   * 之后重读源、条目与未看计数，按拉取后的 failCount / lastError 判成败；失败带上原因。
+   */
+  retryFeed: (feedId: string) => Promise<{ ok: boolean; error?: string }>;
   /** 贴一个地址就订上：自动发现 feed 地址 → 登记 → 抓图标 → 立刻拉一轮。folderId = 直接放进哪个主题（缺省未分类）。 */
   addFeed: (url: string, folderId?: string | null) => Promise<Feed>;
   updateFeed: (feedId: string, patch: FeedPatch) => Promise<void>;
@@ -167,6 +178,25 @@ interface InboxStore {
   followDirectoryFeeds: (feeds: DirectoryFeed[], folderId?: string | null) => Promise<string[]>;
 }
 
+/**
+ * 拉一个源并把结果拽上屏：调度器每个源走它，「重试」也走它。
+ * 拉完一个源就拽（scheduler 没有「一轮结束」的回调，而且边拉边上屏比等一整轮更像回事）；
+ * 304 和无新增的那些不刷，免得每分钟白重排一次列表。
+ */
+async function fetchAndPublish(feed: Feed): Promise<FetchFeedResult> {
+  // 撤销窗口里的源马上要删，不再敲人家的站
+  if (pendingUnsubscribe.has(feed.id)) return { outcome: 'notModified', added: 0 };
+  const result = await fetchFeed(feed);
+  const store = useInboxStore.getState();
+  useInboxStore.setState({ lastFetchedAt: Date.now() });
+  if (result.added > 0 || result.outcome === 'failed') {
+    await store.loadFeeds();
+    await store.loadItems();
+    await store.refreshUnseenToday();
+  }
+  return result;
+}
+
 /** 取消订阅后把这些源从订阅源筛选里拿掉。 */
 function dropFromFeedFilter(feedIds: string[]) {
   const { filters } = useInboxStore.getState();
@@ -181,7 +211,8 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
   scope: { kind: 'all' },
   feedView: 'stream',
   filters: defaultFilters(),
-  sort: DEFAULT_SORT,
+  manageFilters: defaultManageFilters(),
+  manageSort: DEFAULT_SORT,
   loading: false,
   unseenTodayCount: 0,
   lastFetchedAt: null,
@@ -194,23 +225,7 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
       set({ loading: false });
     }
     if (scheduler) return;
-    scheduler = createFeedScheduler({
-      repo: feedRepo,
-      // 拉完一个源就把它的结果拽上屏（scheduler 没有「一轮结束」的回调，而且边拉边上屏
-      // 比等一整轮更像回事）。304 和无新增的那些不刷，免得每分钟白重排一次列表。
-      fetchFeed: async (feed): Promise<FetchFeedResult> => {
-        // 撤销窗口里的源马上要删，不再敲人家的站
-        if (pendingUnsubscribe.has(feed.id)) return { outcome: 'notModified', added: 0 };
-        const result = await fetchFeed(feed);
-        set({ lastFetchedAt: Date.now() });
-        if (result.added > 0 || result.outcome === 'failed') {
-          await get().loadFeeds();
-          await get().loadItems();
-          await get().refreshUnseenToday();
-        }
-        return result;
-      },
-    });
+    scheduler = createFeedScheduler({ repo: feedRepo, fetchFeed: fetchAndPublish });
     scheduler.start();
   },
 
@@ -229,7 +244,11 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
   },
 
   setScope(scope) {
-    set({ scope, filters: { ...get().filters, q: '', folderIds: [], feedIds: [] } });
+    set({
+      scope,
+      filters: { ...get().filters, q: '', folderIds: [], feedIds: [] },
+      manageFilters: { ...get().manageFilters, q: '', folderIds: [] },
+    });
   },
 
   setFeedView(feedView, patch) {
@@ -249,8 +268,16 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     set({ filters: defaultFilters() });
   },
 
-  setSort(sort) {
-    set({ sort });
+  setManageFilters(patch) {
+    set({ manageFilters: { ...get().manageFilters, ...patch } });
+  },
+
+  resetManageFilters() {
+    set({ manageFilters: defaultManageFilters() });
+  },
+
+  setManageSort(manageSort) {
+    set({ manageSort });
   },
 
   /** 点开即已看：库里改一行，内存里就地改一条（列表不重排，红点跟着重算）。 */
@@ -368,6 +395,24 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     } finally {
       set({ loading: false });
     }
+  },
+
+  async retryFeed(feedId) {
+    const feed = get().feeds.find(f => f.id === feedId);
+    if (!feed) return { ok: false, error: '这个订阅源已经不在了' };
+    let thrown: string | undefined;
+    try {
+      await fetchAndPublish(feed);
+    } catch (e) {
+      // fetchFeed 自己会把拉取错误记进库；能抛到这里的是落库本身出了错
+      thrown = e instanceof Error ? e.message : String(e);
+    }
+    await get().loadFeeds();
+    await get().loadItems();
+    await get().refreshUnseenToday();
+    const after = get().feeds.find(f => f.id === feedId);
+    if (!thrown && after && after.failCount === 0 && !after.lastError) return { ok: true };
+    return { ok: false, error: thrown ?? after?.lastError ?? '没拉下来' };
   },
 
   async addFeed(url, folderId = null) {

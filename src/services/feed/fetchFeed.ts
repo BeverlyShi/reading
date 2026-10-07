@@ -2,7 +2,7 @@
  * feed/fetchFeed.ts — 拉一个源（技术方案 §5.1）。
  *
  * 一次拉取只有三种结局，全部落在 feeds 这一行上，不弹任何提示（失败只在源列表里显示）：
- *   304  → 内容没变，只更新 last_fetched_at；
+ *   304  → 内容没变，只更新 last_fetched_at，并清掉之前的失败记录（对方能正常应答就算恢复）；
  *   2xx  → 解析 → INSERT OR IGNORE → 回写 etag / last_modified，fail_count 归零；
  *   出错 → fail_count++、last_error 记原文，≥3 次由 UI 红标。
  *
@@ -63,7 +63,7 @@ export async function fetchFeed(feed: Feed, deps: FetchFeedDeps = {}): Promise<F
     const res = await fetchImpl(resolveFeedUrl(feed.url), { headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
 
     if (res.status === 304) {
-      await repo.updateFeed(feed.id, { lastFetchedAt: now() });
+      await repo.updateFeed(feed.id, { lastFetchedAt: now(), lastError: null, failCount: 0 });
       return { outcome: 'notModified', added: 0 };
     }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);

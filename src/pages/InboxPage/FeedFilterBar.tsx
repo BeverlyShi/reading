@@ -1,17 +1,19 @@
 /**
- * FeedFilterBar — 订阅表格上方的工具条（订阅页表格化方案 §5，照原型 Main.dc.html 的工具条）。
+ * FeedFilterBar — 订阅页的两条工具条（订阅页表格化方案 §5；订阅页动态与管理订阅方案批 2–3，照原型 Main.dc.html 的工具条）。
  *
- * 左边：搜索框 · 时间 · 状态 ·（只在全部页）主题多选 · 订阅源多选 ·（页面给的附件：只筛一个源时的「已暂停」/「拉取失败」/ ⋯）·
- * 「重置 ×」（与默认筛选不同时才出现）；右边是页面给的动作（「添加订阅源」）。
+ * 动态（FeedFilterBar）：左边 搜索框 · 时间 · 状态 · 订阅源多选 ·「重置 ×」（与默认筛选不同时才出现）；右边是页面给的动作
+ * （「当前全部已看」）。没有主题筛选——侧栏管范围。
+ * 管理订阅（ManageFilterBar）：搜索订阅源名 ·（只在概览）主题多选（含「未分类」）· 状态（正常 / 已暂停 / 拉取失败，单选再点取消）·
+ * 「重置 ×」；右边「添加订阅源」。筛选值是 inboxStore 的 manageFilters，与动态的各存各的。
  * 筛选按钮是 shadcn-admin 那种虚线款：图标 + 名字，选了值后竖线隔开挂灰底徽标。
  *
- * 订阅源多选：主题页列这个主题的源（不分组）；全部页按主题分组（组名小灰字），受主题筛选约束。每项勾选框 + 图标 + 名称，
+ * 订阅源多选：主题页列这个主题的源（不分组）；全部页按主题分组（组名小灰字）。每项勾选框 + 图标 + 名称，
  * 底部「清除筛选」。徽标 1–2 个报源名，多于 2 个报「多个订阅源」。
  *
  * 时间：Popover 里上面月历（周一开头、中文、未来禁用、有消息的日子底部小蓝点）、下面一排预设。
  * 点一天 = 只看那一天（弹层不关），再点另一天 = 两天之间的范围（关弹层）；预设一点即关。
  *
- * 筛选值都在 inboxStore 里（不落盘），本组件只读写它，不自己记筛选。
+ * 筛选值都在 inboxStore 里（不落盘），本组件只经页面读写它，不自己记筛选。
  *
  * 虚线筛选按钮的样式与小件（FILTER_BTN / OPTION / FilterButtonBody）、搜索框、「重置 ×」也给发现页的工具条用。
  */
@@ -25,8 +27,8 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { cn } from '@/lib/utils';
 import { startOfDay } from '@/services/feed/itemTime';
 import {
-  feedFilterBadges, isDefaultFilters, matchPreset, resolveTime, timeRangeLabel, UNFILED_FOLDER_NAME,
-  type FeedFilters, type FeedOptionGroup, type StatusFilter, type TimePreset,
+  feedFilterBadges, isDefaultFilters, isDefaultManageFilters, matchPreset, resolveTime, timeRangeLabel, UNFILED_FOLDER_NAME,
+  type FeedFilters, type FeedHealth, type FeedOptionGroup, type ManageFilters, type StatusFilter, type TimePreset,
 } from '@/services/feed/feedTable';
 import { FeedAvatar } from './FeedAvatar';
 import type { FeedFolder } from '@/services/feed/types';
@@ -49,6 +51,12 @@ const STATUS_OPTIONS: Array<{ value: StatusFilter; label: string }> = [
   { value: 'all', label: '全部' },
   { value: 'unseen', label: '未看' },
   { value: 'seen', label: '已看' },
+];
+
+const HEALTH_OPTIONS: Array<{ value: FeedHealth; label: string }> = [
+  { value: 'ok', label: '正常' },
+  { value: 'paused', label: '已暂停' },
+  { value: 'failing', label: '拉取失败' },
 ];
 
 const WEEKDAYS = '日一二三四五六';
@@ -294,25 +302,71 @@ export function ResetFiltersButton({ onClick }: { onClick: () => void }) {
 }
 
 export function FeedFilterBar({
-  filters, showTopics, groupedFeeds = showTopics, folders, hasUnfiled, feedGroups, itemDays, searchPlaceholder, onChange, onReset,
-  feedExtras, actions,
+  filters, groupedFeeds, feedGroups, itemDays, searchPlaceholder, onChange, onReset, actions,
 }: {
   filters: FeedFilters;
-  /** 主题多选只在全部页出现（动态视图不出现，侧栏管范围） */
-  showTopics: boolean;
-  /** 订阅源筛选按主题分组报组名（缺省跟着 showTopics：全部页分组） */
-  groupedFeeds?: boolean;
-  folders: FeedFolder[];
-  /** 有没归进主题的源：主题筛选里才列「未分类」 */
-  hasUnfiled: boolean;
-  /** 订阅源筛选的选项（feedTable.feedFilterOptions）；全部页分组报组名 */
+  /** 订阅源筛选按主题分组报组名（概览范围分组，主题范围不分） */
+  groupedFeeds: boolean;
+  /** 订阅源筛选的选项（feedTable.feedFilterOptions） */
   feedGroups: FeedOptionGroup[];
   itemDays: Set<number>;
   searchPlaceholder: string;
   onChange: (patch: Partial<FeedFilters>) => void;
   onReset: () => void;
-  /** 订阅源筛选后面的附件（只筛一个源时的状态 chip 与「管理这个订阅源」⋯） */
-  feedExtras?: ReactNode;
+  /** 工具条右侧的动作 */
+  actions?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <FilterSearchBox value={filters.q} placeholder={searchPlaceholder} onChange={q => onChange({ q })} />
+      <TimeFilter time={filters.time} itemDays={itemDays} onChange={time => onChange({ time })} />
+      <StatusFilterMenu status={filters.status} onChange={status => onChange({ status })} />
+      <FeedSourceFilterMenu
+        groups={feedGroups}
+        grouped={groupedFeeds}
+        selected={filters.feedIds}
+        onChange={feedIds => onChange({ feedIds })}
+      />
+      {!isDefaultFilters(filters) && <ResetFiltersButton onClick={onReset} />}
+      <span className="flex-1" />
+      {actions}
+    </div>
+  );
+}
+
+/** 管理订阅的状态筛选：正常 / 已暂停 / 拉取失败单选，再点选中的那个就取消 */
+function HealthFilterMenu({ health, onChange }: { health: FeedHealth | null; onChange: (health: FeedHealth | null) => void }) {
+  const [open, setOpen] = useState(false);
+  const label = HEALTH_OPTIONS.find(option => option.value === health)?.label;
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger className={FILTER_BTN}>
+        <FilterButtonBody icon={<CircleDot className="size-3.5" />} label="状态" badges={label ? [label] : []} />
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-auto min-w-[160px] bg-background p-1">
+        {HEALTH_OPTIONS.map(option => (
+          <label key={option.value} className={OPTION}>
+            <Checkbox
+              checked={health === option.value}
+              onCheckedChange={() => { onChange(health === option.value ? null : option.value); setOpen(false); }}
+            />
+            {option.label}
+          </label>
+        ))}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+export function ManageFilterBar({ filters, showTopics, folders, hasUnfiled, onChange, onReset, actions }: {
+  filters: ManageFilters;
+  /** 主题多选只在概览范围出现 */
+  showTopics: boolean;
+  folders: FeedFolder[];
+  /** 有没归进主题的源：主题筛选里才列「未分类」 */
+  hasUnfiled: boolean;
+  onChange: (patch: Partial<ManageFilters>) => void;
+  onReset: () => void;
   /** 工具条右侧的动作 */
   actions?: ReactNode;
 }) {
@@ -323,20 +377,12 @@ export function FeedFilterBar({
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <FilterSearchBox value={filters.q} placeholder={searchPlaceholder} onChange={q => onChange({ q })} />
-      <TimeFilter time={filters.time} itemDays={itemDays} onChange={time => onChange({ time })} />
-      <StatusFilterMenu status={filters.status} onChange={status => onChange({ status })} />
+      <FilterSearchBox value={filters.q} placeholder="搜索订阅源" onChange={q => onChange({ q })} />
       {showTopics && (
         <TopicFilterMenu options={topicOptions} selected={filters.folderIds} onChange={folderIds => onChange({ folderIds })} />
       )}
-      <FeedSourceFilterMenu
-        groups={feedGroups}
-        grouped={groupedFeeds}
-        selected={filters.feedIds}
-        onChange={feedIds => onChange({ feedIds })}
-      />
-      {feedExtras}
-      {!isDefaultFilters(filters) && <ResetFiltersButton onClick={onReset} />}
+      <HealthFilterMenu health={filters.health} onChange={health => onChange({ health })} />
+      {!isDefaultManageFilters(filters) && <ResetFiltersButton onClick={onReset} />}
       <span className="flex-1" />
       {actions}
     </div>

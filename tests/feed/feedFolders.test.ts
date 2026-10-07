@@ -42,7 +42,7 @@ vi.mock('@/services/feed/feedRepo', () => ({
 }));
 
 import { useInboxStore } from '@/stores/inboxStore';
-import { defaultFilters } from '@/services/feed/feedTable';
+import { defaultFilters, defaultManageFilters } from '@/services/feed/feedTable';
 
 const feed = (id: string, folderId: string | null, url = `https://${id}.example.com/feed`): Feed => ({
   id, title: id, url, siteUrl: null, iconDataUrl: null, intervalMin: 60, enabled: true, etag: null,
@@ -65,7 +65,8 @@ beforeEach(() => {
     items: ITEMS,
     scope: { kind: 'all' },
     filters: defaultFilters(),
-    sort: { key: 'time', dir: 'desc' },
+    manageFilters: defaultManageFilters(),
+    manageSort: { key: 'time', dir: 'desc' },
     unseenTodayCount: 0,
   });
 });
@@ -82,21 +83,31 @@ describe('数据窗口', () => {
 describe('范围与筛选', () => {
   const s = useInboxStore.getState;
 
-  it('默认：全部订阅源、时间今天、状态全部、更新时间降序', () => {
+  it('默认：全部订阅源、时间今天、状态全部；管理订阅不筛、最近更新降序', () => {
     useInboxStore.setState({ scope: { kind: 'all' }, filters: defaultFilters() });
     expect(s().scope).toEqual({ kind: 'all' });
     expect(s().filters).toEqual(defaultFilters());
-    expect(s().sort).toEqual({ key: 'time', dir: 'desc' });
+    expect(s().manageFilters).toEqual({ q: '', folderIds: [], health: null });
+    expect(s().manageSort).toEqual({ key: 'time', dir: 'desc' });
   });
 
-  it('换范围只清搜索词、主题筛选与订阅源筛选，时间 / 状态 / 排序保留', () => {
+  it('换范围只清搜索词、主题筛选与订阅源筛选（动态与管理订阅两边），时间 / 状态 / 健康状态 / 排序保留', () => {
     const time = { from: 1, to: 2 };
     s().setFilters({ time, status: 'unseen', q: 'ai', folderIds: ['d1', null], feedIds: ['a'] });
-    s().setSort({ key: 'name', dir: 'asc' });
+    s().setManageFilters({ q: '少数', folderIds: [null], health: 'failing' });
+    s().setManageSort({ key: 'name', dir: 'asc' });
     s().setScope({ kind: 'folder', folderId: 'd1' });
     expect(s().scope).toEqual({ kind: 'folder', folderId: 'd1' });
     expect(s().filters).toEqual({ time, status: 'unseen', q: '', folderIds: [], feedIds: [] });
-    expect(s().sort).toEqual({ key: 'name', dir: 'asc' });
+    expect(s().manageFilters).toEqual({ q: '', folderIds: [], health: 'failing' });
+    expect(s().manageSort).toEqual({ key: 'name', dir: 'asc' });
+  });
+
+  it('管理订阅的筛选单独存：改它不动动态的筛选；重置回默认', () => {
+    s().setManageFilters({ q: 'x', health: 'paused' });
+    expect(s().filters).toEqual(defaultFilters());
+    s().resetManageFilters();
+    expect(s().manageFilters).toEqual(defaultManageFilters());
   });
 
   it('focusFeed：订阅源筛选换成只有它；范围装不下就换到它所在的主题', () => {

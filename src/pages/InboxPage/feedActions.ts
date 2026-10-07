@@ -6,7 +6,7 @@
  * 带「撤销」：移动主题（移回各自原来的主题）、新建主题并移入（移回 + 删掉这个新主题）、暂停 / 恢复（恢复各自原来的
  * enabled）、标记已看（把这次被改的条目恢复成 unseen）、删除消息（恢复各条删除前的状态）、
  * 取消订阅（撤销窗口内原样恢复，过了窗口才真删，见 inboxStore.unsubscribeFeeds）、
- * 从目录订阅（删掉刚订上的源；这次新建了主题的连主题一起删）。
+ * 从目录订阅（删掉刚订上的源；这次新建了主题的连主题一起删）。主题改名不带撤销（再改一次就是）。
  * 批量收录走收录那条路（CollectControls 的 collectItems）。
  */
 import { toast } from 'sonner';
@@ -84,6 +84,15 @@ export async function createTopicAndMove(feedIds: string[], name: string) {
       })(),
     },
   });
+}
+
+/** 主题改名（主题选择器里的铅笔）：全局生效，侧栏同步变。落库失败报错。 */
+export async function renameTopic(folderId: string, name: string) {
+  try {
+    await useInboxStore.getState().renameFolder(folderId, name);
+  } catch (e) {
+    toast.error(e instanceof Error ? `改名失败：${e.message}` : '改名失败，请重试');
+  }
 }
 
 /** 暂停 / 恢复更新：选中的全都已暂停 → 恢复；否则全部暂停。 */

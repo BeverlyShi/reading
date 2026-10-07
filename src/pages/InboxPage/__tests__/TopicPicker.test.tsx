@@ -2,21 +2,24 @@
  * TopicPicker.test.tsx — 「搜索或新建主题」选择器（订阅页表格化方案 §7）。
  *
  * 覆盖：列表（全部主题 + 未分类，当前打勾）、输入过滤、不同名才出「新建主题「xxx」」（trim、大小写不敏感、
- * 「未分类」不能新建）、点别的移动 / 点当前只关、回车三条规则（同名 → 它；否则第一个；都没有 → 新建）、Esc 关。
+ * 「未分类」不能新建）、点别的移动 / 点当前只关、回车三条规则（同名 → 它；否则第一个；都没有 → 新建）、Esc 关；
+ * 给了 onRename 才有铅笔：行内改名（回车 / 失焦保存、Esc 取消且弹层不关、空名 / 未改动直接退出、「未分类」不能改、
+ * 与别的主题同名不保存并提示「已有同名主题」），不给就没有铅笔。
  */
 import { useState } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { FeedFolder } from '@/services/feed/types';
-import { TopicPicker, topicPickerModel } from '../TopicPicker';
+import { TopicPicker, topicNameTaken, topicPickerModel } from '../TopicPicker';
 
 const folder = (id: string, name: string): FeedFolder => ({ id, name, sortOrder: 0, createdAt: 0 });
 const FOLDERS = [folder('d1', '科技'), folder('d2', 'AI 前沿'), folder('d3', '设计')];
 
-function Harness({ current, onPick, onCreate }: {
+function Harness({ current, onPick, onCreate, onRename }: {
   current: string | null | undefined;
   onPick: (id: string | null) => void;
   onCreate: (name: string) => void;
+  onRename?: (folderId: string, name: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -27,6 +30,7 @@ function Harness({ current, onPick, onCreate }: {
       onOpenChange={setOpen}
       onPick={onPick}
       onCreate={onCreate}
+      onRename={onRename}
       trigger={<button type="button">所在主题</button>}
     />
   );
@@ -44,6 +48,19 @@ const setup = (...args: [current?: string | null]) => {
   const enter = () => fireEvent.keyDown(input, { key: 'Enter' });
   const options = () => screen.queryAllByRole('option').map(o => o.textContent);
   return { onPick, onCreate, input, type, enter, options };
+};
+/** 传了 onRename 的选择器（管理订阅用的那种） */
+const setupRename = () => {
+  const onPick = vi.fn();
+  const onCreate = vi.fn();
+  const onRename = vi.fn();
+  render(<Harness current="d1" onPick={onPick} onCreate={onCreate} onRename={onRename} />);
+  fireEvent.click(screen.getByRole('button', { name: '所在主题' }));
+  const startEdit = (name: string) => {
+    fireEvent.click(screen.getByRole('button', { name: `给主题改名：${name}` }));
+    return screen.getByRole('textbox', { name: '主题新名称' });
+  };
+  return { onPick, onCreate, onRename, startEdit };
 };
 const closed = () => waitFor(() => expect(screen.queryByRole('textbox', { name: '搜索或新建主题' })).not.toBeInTheDocument());
 
@@ -142,5 +159,83 @@ describe('TopicPicker', () => {
     fireEvent.keyDown(input, { key: 'Escape' });
     await closed();
     expect(onPick).not.toHaveBeenCalled();
+  });
+
+  it('不给 onRename：没有铅笔', () => {
+    setup('d1');
+    expect(screen.queryByRole('button', { name: /给主题改名/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('TopicPicker · 改名', () => {
+  it('每个主题行有铅笔（悬停才出），「未分类」没有', () => {
+    setupRename();
+    for (const name of ['科技', 'AI 前沿', '设计']) {
+      expect(screen.getByRole('button', { name: `给主题改名：${name}` })).toHaveClass('opacity-0', 'group-hover/topic:opacity-100');
+    }
+    expect(screen.queryByRole('button', { name: '给主题改名：未分类' })).not.toBeInTheDocument();
+  });
+
+  it('回车保存（trim 过），不移动、弹层不关', async () => {
+    const { startEdit, onRename, onPick } = setupRename();
+    const input = startEdit('设计');
+    expect(input).toHaveValue('设计');
+    expect(input).toHaveFocus();
+    fireEvent.change(input, { target: { value: '  视觉设计 ' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onRename).toHaveBeenCalledWith('d3', '视觉设计');
+    expect(onPick).not.toHaveBeenCalled();
+    expect(screen.queryByRole('textbox', { name: '主题新名称' })).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: '搜索或新建主题' })).toBeInTheDocument();
+  });
+
+  it('失焦也保存', () => {
+    const { startEdit, onRename } = setupRename();
+    const input = startEdit('科技');
+    fireEvent.change(input, { target: { value: '科技新闻' } });
+    fireEvent.blur(input);
+    expect(onRename).toHaveBeenCalledWith('d1', '科技新闻');
+  });
+
+  it('Esc 取消：不保存，弹层不关', async () => {
+    const { startEdit, onRename } = setupRename();
+    const input = startEdit('科技');
+    fireEvent.change(input, { target: { value: '别的' } });
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.queryByRole('textbox', { name: '主题新名称' })).not.toBeInTheDocument();
+    expect(onRename).not.toHaveBeenCalled();
+    expect(screen.getByRole('textbox', { name: '搜索或新建主题' })).toBeInTheDocument();
+  });
+
+  it('空名或没改动：直接退出，不保存', () => {
+    const { startEdit, onRename } = setupRename();
+    let input = startEdit('科技');
+    fireEvent.change(input, { target: { value: '   ' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(screen.queryByRole('textbox', { name: '主题新名称' })).not.toBeInTheDocument();
+    input = startEdit('科技');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(screen.queryByRole('textbox', { name: '主题新名称' })).not.toBeInTheDocument();
+    expect(onRename).not.toHaveBeenCalled();
+  });
+
+  it('与别的主题同名（trim、大小写不敏感）：不保存，提示「已有同名主题」，改了字提示消失', () => {
+    const { startEdit, onRename } = setupRename();
+    const input = startEdit('科技');
+    fireEvent.change(input, { target: { value: ' ai 前沿 ' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onRename).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('已有同名主题');
+    expect(screen.getByRole('textbox', { name: '主题新名称' })).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: 'AI 科技' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onRename).toHaveBeenCalledWith('d1', 'AI 科技');
+  });
+
+  it('topicNameTaken：「未分类」也算重名；自己原来的名字不算', () => {
+    expect(topicNameTaken(FOLDERS, 'd1', '未分类')).toBe(true);
+    expect(topicNameTaken(FOLDERS, 'd1', ' 科技 ')).toBe(false);
+    expect(topicNameTaken(FOLDERS, 'd1', '设计')).toBe(true);
   });
 });
