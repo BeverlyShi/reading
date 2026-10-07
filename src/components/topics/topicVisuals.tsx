@@ -23,7 +23,7 @@ const STATUS_TEXT: Record<QuestionStatus, string> = {
   '已回答': 'text-success',
 };
 
-/** 状态组的浅色底（分组条、列表分组行） */
+/** 状态组的浅色底（文件夹布局的分组条） */
 export const STATUS_TINT: Record<QuestionStatus, string> = {
   '未解答': 'bg-warning/10',
   '部分回答': 'bg-type-epub/10',

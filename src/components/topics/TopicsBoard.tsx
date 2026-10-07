@@ -8,8 +8,11 @@
  * 拖卡片到另一列（含收起的竖条）= 改状态，走页面的 handleSetStatus（带撤销 toast）；只有目标状态与卡片当前状态不同才亮、才生效。
  * 拖拽发起元素是 div（macOS WebKit 下 button 拖不起来），dataTransfer 沿用 TOPIC_DRAG_TYPE，所以看板卡也能拖进侧栏固定。
  * 键盘可达路径是卡片右上角「⋯」里的状态单选。
+ *
+ * 卡片：点标题 = 原地改名（InlineTopicTitle），点卡片其余地方 = 打开主题；底行左侧悬停出「打开 ↗」，是键盘可达的打开入口。
+ * 改名中卡片不可拖、点卡片也不打开。
  */
-import { useState, type DragEvent } from 'react';
+import { useRef, useState, type DragEvent } from 'react';
 import { ChevronDown, ChevronRight, MoreHorizontal, Pin, Plus } from 'lucide-react';
 import { TOPIC_DRAG_TYPE } from '@/lib/dragTypes';
 import { cn } from '@/lib/utils';
@@ -18,6 +21,7 @@ import type { Book } from '@/types/book';
 import { formatRelativeEdited } from '@/services/topics/topicStats';
 import { DropdownMenu, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
+import { InlineTopicTitle, OpenTopicButton } from './InlineTopicTitle';
 import { TopicMenuContent } from './TopicActionsMenu';
 import { FormatTile, StatusRing } from './topicVisuals';
 import { isGroupFolded, type TopicEntry, type TopicGroupControls, type TopicItemHandlers } from './topicsLayout';
@@ -143,6 +147,7 @@ export function TopicsBoard({ entries, searching, pinned, handlers, groups }: {
                   key={page.rel}
                   rel={page.rel}
                   title={page.title}
+                  editing={handlers.editingRel === page.rel}
                   status={page.status ?? '未解答'}
                   mtimeMs={page.mtimeMs}
                   materials={materials}
@@ -153,8 +158,11 @@ export function TopicsBoard({ entries, searching, pinned, handlers, groups }: {
                   onOpen={() => handlers.onOpen(page)}
                   onTogglePin={() => handlers.onTogglePin(page)}
                   onSetStatus={next => handlers.onSetStatus(page, next)}
-                  onRename={() => handlers.onRename(page)}
                   onDelete={() => handlers.onDelete(page)}
+                  onStartRename={() => handlers.onStartRename(page)}
+                  validateRename={next => handlers.validateRename(page, next)}
+                  onCommitRename={next => handlers.onCommitRename(page, next)}
+                  onCancelRename={handlers.onCancelRename}
                 />
               ))}
             </div>
@@ -171,8 +179,9 @@ function distinctFormats(materials: Book[]): Book['format'][] {
 }
 
 function BoardCard({
-  rel, title, status, mtimeMs, materials, pinned, dragging,
-  onDragStart, onDragEnd, onOpen, onTogglePin, onSetStatus, onRename, onDelete,
+  rel, title, status, mtimeMs, materials, pinned, dragging, editing,
+  onDragStart, onDragEnd, onOpen, onTogglePin, onSetStatus, onDelete,
+  onStartRename, validateRename, onCommitRename, onCancelRename,
 }: {
   rel: string;
   title: string;
@@ -181,20 +190,27 @@ function BoardCard({
   materials: Book[];
   pinned: boolean;
   dragging: boolean;
+  /** 标题正在原地改名 */
+  editing: boolean;
   onDragStart: () => void;
   onDragEnd: () => void;
   onOpen: () => void;
   onTogglePin: () => void;
   onSetStatus: (status: QuestionStatus) => void;
-  onRename: () => void;
   onDelete: () => void;
+  onStartRename: () => void;
+  validateRename: (title: string) => string | null;
+  onCommitRename: (title: string) => Promise<string | null>;
+  onCancelRename: () => void;
 }) {
   const formats = distinctFormats(materials);
   const edited = formatRelativeEdited(mtimeMs);
+  // 按下时还在改名：这次点击只是让输入框失焦收尾，不算打开
+  const editingAtPress = useRef(false);
   return (
     <div
       data-topic-card={rel}
-      draggable
+      draggable={!editing}
       onDragStart={event => {
         onDragStart();
         try {
@@ -205,44 +221,48 @@ function BoardCard({
         }
       }}
       onDragEnd={onDragEnd}
+      onMouseDownCapture={() => { editingAtPress.current = editing; }}
+      onClick={event => {
+        // 菜单是传送门渲染的，React 事件照样冒泡上来：只认卡片内 DOM 上的点击
+        if (!event.currentTarget.contains(event.target as Node)) return;
+        if (editing || editingAtPress.current) return;
+        onOpen();
+      }}
       className={cn(
-        'group/card relative shrink-0 cursor-grab rounded-[10px] border border-border/70 bg-background shadow-[0_1px_2px_rgba(0,0,0,.04)] transition-[border-color,box-shadow,opacity] hover:border-border hover:shadow-[0_3px_10px_rgba(0,0,0,.06)]',
+        'group/card relative flex shrink-0 flex-col gap-2.5 rounded-[10px] border border-border/70 bg-background px-3.5 py-3 shadow-[0_1px_2px_rgba(0,0,0,.04)] transition-[border-color,box-shadow,opacity] hover:border-border hover:shadow-[0_3px_10px_rgba(0,0,0,.06)]',
+        editing ? 'cursor-default' : 'cursor-grab',
         dragging && 'opacity-35',
       )}
     >
-      <div
-        role="button"
-        tabIndex={0}
-        aria-label={title}
-        title={title}
-        onClick={onOpen}
-        onKeyDown={event => {
-          if (event.key !== 'Enter' && event.key !== ' ') return;
-          event.preventDefault();
-          onOpen();
-        }}
-        className="flex flex-col gap-2.5 rounded-[10px] px-3.5 py-3 outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <div className="flex items-start gap-1.5 pr-6 text-[14px] leading-normal font-semibold">
-          {pinned && (
-            <span role="img" aria-label="已固定到侧栏" title="已固定到侧栏" className="mt-[5px] inline-flex shrink-0 text-muted-foreground">
-              <Pin className="size-[12px]" />
-            </span>
-          )}
-          <span className="line-clamp-2 min-w-0">{title}</span>
-        </div>
-        {(formats.length > 0 || edited) && (
-          <div className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
-            {formats.map(format => <FormatTile key={format} format={format} size="sm" />)}
-            <span className="flex-1" />
-            {edited && <span>{edited}</span>}
-          </div>
+      <div className="flex items-start gap-1.5 pr-6 text-[14px] leading-normal font-semibold">
+        {pinned && (
+          <span role="img" aria-label="已固定到侧栏" title="已固定到侧栏" className="mt-[5px] inline-flex shrink-0 text-muted-foreground">
+            <Pin className="size-[12px]" />
+          </span>
         )}
+        <InlineTopicTitle
+          title={title}
+          editing={editing}
+          onStartEdit={onStartRename}
+          validate={validateRename}
+          onCommit={onCommitRename}
+          onCancel={onCancelRename}
+          className="line-clamp-2"
+          editClassName="flex-1"
+          inputClassName="h-[26px]"
+        />
+      </div>
+      <div className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+        <OpenTopicButton title={title} onOpen={onOpen} className={cn('group-hover/card:opacity-100', editing && 'invisible')} />
+        {formats.map(format => <FormatTile key={format} format={format} size="sm" />)}
+        <span className="flex-1" />
+        {edited && <span>{edited}</span>}
       </div>
       <DropdownMenu>
         <DropdownMenuTrigger
           aria-label={`主题操作：${title}`}
           title="更多"
+          onClick={event => event.stopPropagation()}
           className="absolute top-2 right-2 flex size-7 items-center justify-center rounded-md text-muted-foreground opacity-0 outline-hidden group-hover/card:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:opacity-100"
         >
           <MoreHorizontal className="size-[15px]" />
@@ -250,9 +270,10 @@ function BoardCard({
         <TopicMenuContent
           pinned={pinned}
           status={status}
+          renameInline
           onTogglePin={onTogglePin}
           onSetStatus={onSetStatus}
-          onRename={onRename}
+          onRename={onStartRename}
           onDelete={onDelete}
         />
       </DropdownMenu>

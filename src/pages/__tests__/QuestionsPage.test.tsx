@@ -1,6 +1,7 @@
 /**
- * QuestionsPage.test.tsx — 主题首页：状态分组 / 搜索 / 分组收起、卡片菜单（固定、改状态、删除、重命名）、
- * 新建主题、页头面包屑、旧分组横幅与迁移、地图开关、「显示」面板（布局 / 分组 / 排序 / 持久化）、列表布局、看板布局（含拖拽改状态）。
+ * QuestionsPage.test.tsx — 主题首页：状态分组 / 搜索 / 分组收起、卡片菜单（固定、改状态、删除、原地重命名）、
+ * 新建主题、页头面包屑、旧分组横幅与迁移、地图开关、「显示」面板（布局 / 分组 / 排序 / 持久化）、
+ * 列表布局（平铺不分组、点标题改名、点行打开）、看板布局（含拖拽改状态）。
  *
  * 索引用真的 buildWikiIndex 喂内存文件（文档数、归属口径都走真实计算），磁盘命令与归属落库打桩，
  * 固定主题用真 store（它只是 localStorage 偏好）。
@@ -79,10 +80,10 @@ const handlers = {
 };
 
 const renderPage = () => render(<QuestionsPage {...handlers} />);
-/** 一个状态组：文件夹布局是 region，列表布局是表格里的 rowgroup */
-const section = (name: string) => screen.queryByRole('region', { name }) ?? screen.getByRole('rowgroup', { name });
+/** 一个状态组：文件夹布局与看板都是 region */
+const section = (name: string) => screen.getByRole('region', { name });
 const cardsIn = (name: string) => [...section(name).querySelectorAll<HTMLElement>('[data-topic-card]')].map(el => el.dataset.topicCard);
-/** 分组条 / 分组行的收起按钮（名字就是状态名） */
+/** 分组条 / 列头的收起按钮（名字就是状态名） */
 const bandToggle = (name: string) => within(section(name)).getByRole('button', { name });
 /** 组标题里不报数：整条分组条没有数字 */
 const bandHasCount = (name: string) => /\d/.test(bandToggle(name).parentElement!.textContent ?? '');
@@ -95,6 +96,7 @@ const pickInPanel = (panel: HTMLElement, group: string, option: string) =>
   fireEvent.click(within(within(panel).getByRole('group', { name: group })).getByRole('button', { name: option }));
 const table = () => screen.getByRole('table', { name: '主题列表' });
 const rowsIn = (scope: HTMLElement) => [...scope.querySelectorAll<HTMLElement>('[data-topic-card]')].map(el => el.dataset.topicCard);
+const renameInput = () => screen.getByRole('textbox', { name: '主题名称' });
 const openMenu = async (title: string) => {
   fireEvent.click(screen.getByRole('button', { name: `主题操作：${title}` }));
   return await screen.findByRole('menu');
@@ -158,14 +160,20 @@ describe('状态分组', () => {
     expect(JSON.parse(localStorage.getItem('wenji.topicsDisplay')!).collapsed).toEqual({ 已回答: false, 部分回答: true });
   });
 
-  it('卡片不写资料数与文档数，纸张露出资料；点标题打开主题', () => {
+  it('卡片不写资料数与文档数，纸张露出资料；点文件夹打开主题，点标题进入改名', () => {
     renderPage();
     for (const rel of ['questions/研究一.md', 'questions/待办.md', 'questions/研究二.md']) {
       expect(card(rel)).not.toHaveTextContent(/份资料|篇文档|篇主题页/);
     }
     expect(card('questions/研究一.md').querySelectorAll('.topic-folder__paper--typed')).toHaveLength(2);
     expect(card('questions/研究二.md').querySelector('.topic-folder__paper--typed')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '研究一' }));
+    fireEvent.click(screen.getByRole('button', { name: '重命名：研究一' }));
+    expect(handlers.onOpenPage).not.toHaveBeenCalled();
+    expect(renameInput()).toHaveValue('研究一');
+    expect(card('questions/研究一.md')).toHaveAttribute('draggable', 'false');
+    fireEvent.keyDown(renameInput(), { key: 'Escape' });
+    expect(screen.queryByRole('textbox', { name: '主题名称' })).toBeNull();
+    fireEvent.click(card('questions/研究一.md').querySelector('.topic-folder')!);
     expect(handlers.onOpenPage).toHaveBeenCalledWith('questions/研究一.md');
   });
 
@@ -259,29 +267,44 @@ describe('卡片菜单', () => {
     expect(state.wiki.deleteFile).not.toHaveBeenCalled();
   });
 
-  it('重命名：预填原标题，重名报错不关窗；改成新名后改写链接并同步固定列表', async () => {
+  it('重命名：标题原地变输入框、预填原标题，重名报错不提交；回车改名后改写链接并同步固定列表，不弹成功提示', async () => {
     useTopicPinsStore.setState({ pins: { '/test-wiki': ['questions/研究一.md'] } });
     renderPage();
     const menu = await openMenu('研究一');
     fireEvent.click(within(menu).getByRole('menuitem', { name: '重命名' }));
-    const dialog = await screen.findByRole('dialog');
-    const input = within(dialog).getByRole('textbox');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const input = within(card('questions/研究一.md')).getByRole('textbox', { name: '主题名称' });
     expect(input).toHaveValue('研究一');
+    // 菜单关闭不把焦点还给「⋯」：输入框保持聚焦
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(input).toHaveFocus();
 
     fireEvent.change(input, { target: { value: '研究二' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: '重命名' }));
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('已有同名主题「研究二」');
+    expect(within(card('questions/研究一.md')).getByRole('alert')).toHaveTextContent('已有同名主题「研究二」');
+    fireEvent.keyDown(input, { key: 'Enter' });
     expect(state.wiki.createFile).not.toHaveBeenCalled();
 
     fireEvent.change(input, { target: { value: '新名字' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: '重命名' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: '主题名称' })).toBeNull());
     expect(state.files.has('questions/研究一.md')).toBe(false);
     expect(state.files.has('questions/新名字.md')).toBe(true);
     expect(state.files.get('输出/稿二.md')!.text).toBe('[[新名字]] [[待办]]');
     expect(useTopicPinsStore.getState().pins['/test-wiki']).toEqual(['questions/新名字.md']);
     expect(state.refreshTree).toHaveBeenCalled();
     expect(state.refreshIndex).toHaveBeenCalled();
+    expect(state.toast.success).not.toHaveBeenCalled();
+  });
+
+  it('同时只改一个：开始改另一个主题，前一个收起；搜索时也收起', () => {
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: '重命名：研究一' }));
+    fireEvent.click(screen.getByRole('button', { name: '重命名：待办' }));
+    expect(screen.getAllByRole('textbox', { name: '主题名称' })).toHaveLength(1);
+    expect(renameInput()).toHaveValue('待办');
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索主题' }), { target: { value: '待' } });
+    expect(screen.queryByRole('textbox', { name: '主题名称' })).toBeNull();
   });
 });
 
@@ -518,34 +541,57 @@ describe('列表布局', () => {
     localStorage.setItem('wenji.topicsDisplay', JSON.stringify({ layout: 'list', group: 'status', sort: 'recent', collapsed: { 已回答: true } }));
   });
 
-  it('三列表头 + 分组行（不报数），行带固定图钉、状态胶囊与最近编辑；阶段完成沿用收起', () => {
+  it('三列表头，永远平铺不分组（偏好是按状态也一样）；行带固定图钉、状态胶囊与最近编辑', () => {
     useTopicPinsStore.setState({ pins: { '/test-wiki': ['questions/研究一.md'] } });
     renderPage();
     expect(within(table()).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['主题名称', '状态', '最近编辑']);
-    const groups = within(table()).getAllByRole('rowgroup').map(g => g.getAttribute('aria-label'));
-    expect(groups).toEqual(['研究中', '待研究', '阶段完成']);
-    expect(rowsIn(section('研究中'))).toEqual(['questions/研究二.md', 'questions/研究一.md']);
-    expect(bandHasCount('研究中')).toBe(false);
-    expect(bandHasCount('阶段完成')).toBe(false);
-    expect(rowsIn(section('阶段完成'))).toEqual([]);
-    expect(bandToggle('阶段完成')).toHaveAttribute('aria-expanded', 'false');
+    expect(within(table()).queryAllByRole('rowgroup')).toHaveLength(0);
+    expect(document.querySelector('[data-topic-section]')).toBeNull();
+    expect(rowsIn(table())).toEqual(['questions/研究二.md', 'questions/待办.md', 'questions/研究一.md', 'questions/完成.md']);
 
     const row = card('questions/研究一.md');
     expect(within(row).getAllByRole('cell')).toHaveLength(3);
     expect(within(row).getByRole('img', { name: '已固定到侧栏' })).toBeInTheDocument();
     expect(within(row).getByRole('button', { name: '状态：研究一' })).toHaveTextContent('研究中');
-    fireEvent.click(within(within(row).getAllByRole('cell')[0]).getByRole('button'));
-    expect(handlers.onOpenPage).toHaveBeenCalledWith('questions/研究一.md');
   });
 
-  it('收起状态跨布局共用：列表里收起研究中，切回文件夹也是收起的', async () => {
+  it('点标题进入改名（不打开），回车后调用改名、改写链接', async () => {
     renderPage();
-    fireEvent.click(bandToggle('研究中'));
-    expect(rowsIn(section('研究中'))).toEqual([]);
-    fireEvent.click(within(await openDisplay()).getByRole('button', { name: '文件夹' }));
-    expect(bandToggle('研究中')).toHaveAttribute('aria-expanded', 'false');
-    expect(cardsIn('研究中')).toEqual([]);
-    expect(cardsIn('待研究')).toEqual(['questions/待办.md']);
+    const row = card('questions/研究一.md');
+    fireEvent.click(within(row).getByRole('button', { name: '重命名：研究一' }));
+    expect(handlers.onOpenPage).not.toHaveBeenCalled();
+    const input = within(row).getByRole('textbox', { name: '主题名称' });
+    expect(input).toHaveValue('研究一');
+    expect(within(row).queryByRole('button', { name: '打开：研究一' })).toBeNull();
+    fireEvent.click(input);
+    expect(handlers.onOpenPage).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: '改过的' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(state.files.has('questions/改过的.md')).toBe(true));
+    expect(state.files.has('questions/研究一.md')).toBe(false);
+    expect(state.files.get('输出/稿一.md')!.text).toBe('[[改过的]]');
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: '主题名称' })).toBeNull());
+    expect(handlers.onOpenPage).not.toHaveBeenCalled();
+  });
+
+  it('点「打开 ↗」、名称格空白或「最近编辑」格打开主题；状态胶囊与「⋯」不打开', async () => {
+    renderPage();
+    const row = card('questions/研究一.md');
+    fireEvent.click(within(row).getByRole('button', { name: '打开：研究一' }));
+    expect(handlers.onOpenPage).toHaveBeenLastCalledWith('questions/研究一.md');
+    const [nameCell, , editedCell] = within(row).getAllByRole('cell');
+    fireEvent.click(nameCell);
+    fireEvent.click(editedCell);
+    expect(handlers.onOpenPage).toHaveBeenCalledTimes(3);
+
+    fireEvent.click(within(row).getByRole('button', { name: '状态：研究一' }));
+    fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitemradio', { name: '研究中' }));
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    const menu = await openMenu('研究一');
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '重命名' }));
+    expect(handlers.onOpenPage).toHaveBeenCalledTimes(3);
+    expect(within(row).getByRole('textbox', { name: '主题名称' })).toHaveValue('研究一');
   });
 
   it('表头点「主题名称」按名称排、与面板同步；点「最近编辑」切回', async () => {
@@ -565,35 +611,36 @@ describe('列表布局', () => {
     expect(JSON.parse(localStorage.getItem('wenji.topicsDisplay')!).sort).toBe('recent');
   });
 
-  it('状态筛选只在列表生效：去掉研究中整组消失，切到文件夹不受影响，切回来筛选已清空；全筛掉给空态与「全部显示」', async () => {
+  it('状态筛选只在列表生效：去掉研究中对应行消失，切到文件夹不受影响，切回来筛选已清空；全筛掉给空态与「全部显示」', async () => {
     renderPage();
+    const all = ['questions/研究二.md', 'questions/待办.md', 'questions/研究一.md', 'questions/完成.md'];
     fireEvent.click(within(table()).getByRole('button', { name: '状态' }));
     const menu = await screen.findByRole('menu');
     fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: '研究中' }));
-    expect(screen.queryByRole('rowgroup', { name: '研究中' })).toBeNull();
+    expect(rowsIn(table())).toEqual(['questions/待办.md', 'questions/完成.md']);
     expect(within(table()).getByRole('button', { name: '状态' })).toHaveClass('text-primary');
 
     fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: '待研究' }));
     fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: '阶段完成' }));
     expect(within(table()).getByText('没有符合筛选的主题')).toBeInTheDocument();
     fireEvent.click(within(table()).getByRole('button', { name: '全部显示' }));
-    expect(within(table()).getAllByRole('rowgroup')).toHaveLength(3);
+    expect(rowsIn(table())).toEqual(all);
     fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: '研究中' }));
-    expect(screen.queryByRole('rowgroup', { name: '研究中' })).toBeNull();
+    expect(rowsIn(table())).toHaveLength(2);
     fireEvent.click(within(menu).getByRole('menuitem', { name: '全部显示' }));
-    expect(within(table()).getAllByRole('rowgroup')).toHaveLength(3);
+    expect(rowsIn(table())).toEqual(all);
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
 
     fireEvent.click(within(table()).getByRole('button', { name: '状态' }));
     fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitemcheckbox', { name: '研究中' }));
-    expect(screen.queryByRole('rowgroup', { name: '研究中' })).toBeNull();
+    expect(rowsIn(table())).toHaveLength(2);
     fireEvent.click(within(await openDisplay()).getByRole('button', { name: '文件夹' }));
     expect(cardsIn('研究中')).toEqual(['questions/研究二.md', 'questions/研究一.md']);
     fireEvent.click(screen.getByRole('button', { name: '列表' }));
-    expect(screen.getByRole('rowgroup', { name: '研究中' })).toBeInTheDocument();
+    expect(rowsIn(table())).toEqual(all);
   });
 
-  it('行内状态胶囊改状态：写页头、带撤销 toast、目标组自动展开', async () => {
+  it('行内状态胶囊改状态：写页头、带撤销 toast，不打开主题', async () => {
     renderPage();
     fireEvent.click(within(card('questions/研究一.md')).getByRole('button', { name: '状态：研究一' }));
     const menu = await screen.findByRole('menu');
@@ -601,7 +648,7 @@ describe('列表布局', () => {
     fireEvent.click(within(menu).getByRole('menuitemradio', { name: '阶段完成' }));
     await waitFor(() => expect(state.wiki.writeFile).toHaveBeenCalledWith('/test-wiki', 'questions/研究一.md', expect.stringContaining('status: 已回答')));
     await waitFor(() => expect(state.toast).toHaveBeenCalledWith('「研究一」改为阶段完成', expect.objectContaining({ action: expect.objectContaining({ label: '撤销' }) })));
-    expect(bandToggle('阶段完成')).toHaveAttribute('aria-expanded', 'true');
+    expect(handlers.onOpenPage).not.toHaveBeenCalled();
   });
 
   it('行尾「⋯」与文件夹卡同一套菜单', async () => {
@@ -611,14 +658,23 @@ describe('列表布局', () => {
     expect(useTopicPinsStore.getState().pins['/test-wiki']).toEqual(['questions/研究一.md']);
   });
 
-  it('搜索：所有组展开，没有命中的组提示；不分组时整表提示', async () => {
+  it('搜索：按标题过滤行，没有命中时整表提示', () => {
     renderPage();
     fireEvent.change(screen.getByRole('textbox', { name: '搜索主题' }), { target: { value: '完' } });
-    expect(rowsIn(section('阶段完成'))).toEqual(['questions/完成.md']);
-    expect(within(section('研究中')).getByText('没有匹配的主题')).toBeInTheDocument();
-    pickInPanel(await openDisplay(), '分组', '不分组');
+    expect(rowsIn(table())).toEqual(['questions/完成.md']);
     fireEvent.change(screen.getByRole('textbox', { name: '搜索主题' }), { target: { value: '不存在' } });
     expect(within(table()).getByText('没有匹配的主题')).toBeInTheDocument();
+  });
+
+  it('列表下「分组」禁用并说明列表不分组，分组偏好不动，切回文件夹照旧按状态分组', async () => {
+    renderPage();
+    const panel = await openDisplay();
+    for (const button of within(within(panel).getByRole('group', { name: '分组' })).getAllByRole('button')) expect(button).toBeDisabled();
+    expect(within(panel).getByText('列表不分组')).toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole('button', { name: '文件夹' }));
+    expect(within(within(panel).getByRole('group', { name: '分组' })).getByRole('button', { name: '按状态' })).toBeEnabled();
+    expect(within(panel).queryByText('列表不分组')).toBeNull();
+    expect(cardsIn('研究中')).toEqual(['questions/研究二.md', 'questions/研究一.md']);
   });
 });
 
@@ -683,10 +739,24 @@ describe('看板布局', () => {
     expect(card('questions/研究二.md').querySelector('svg.lucide-globe, svg.lucide-book, svg.lucide-file, svg.lucide-play')).toBeNull();
     expect(one).not.toHaveTextContent(/份资料|篇文档/);
 
-    fireEvent.click(within(one).getByRole('button', { name: '研究一' }));
+    fireEvent.click(one);
     expect(handlers.onOpenPage).toHaveBeenCalledWith('questions/研究一.md');
-    fireEvent.keyDown(within(card('questions/待办.md')).getByRole('button', { name: '待办' }), { key: 'Enter' });
+    fireEvent.click(within(card('questions/待办.md')).getByRole('button', { name: '打开：待办' }));
     expect(handlers.onOpenPage).toHaveBeenCalledWith('questions/待办.md');
+  });
+
+  it('卡片点标题进入改名：不打开、不可拖，回车改名', async () => {
+    renderPage();
+    const one = card('questions/研究一.md');
+    fireEvent.click(within(one).getByRole('button', { name: '重命名：研究一' }));
+    expect(handlers.onOpenPage).not.toHaveBeenCalled();
+    expect(one).toHaveAttribute('draggable', 'false');
+    fireEvent.click(one);
+    expect(handlers.onOpenPage).not.toHaveBeenCalled();
+    const input = within(one).getByRole('textbox', { name: '主题名称' });
+    fireEvent.change(input, { target: { value: '看板改名' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(state.files.has('questions/看板改名.md')).toBe(true));
   });
 
   it('看板下「分组」禁用并说明按状态分列，排序照常可选', async () => {
@@ -698,7 +768,7 @@ describe('看板布局', () => {
     pickInPanel(panel, '排序', '名称');
     expect(JSON.parse(localStorage.getItem('wenji.topicsDisplay')!).sort).toBe('name');
 
-    fireEvent.click(within(panel).getByRole('button', { name: '列表' }));
+    fireEvent.click(within(panel).getByRole('button', { name: '文件夹' }));
     expect(within(within(panel).getByRole('group', { name: '分组' })).getByRole('button', { name: '不分组' })).toBeEnabled();
     expect(within(panel).queryByText('看板按状态分列')).toBeNull();
   });

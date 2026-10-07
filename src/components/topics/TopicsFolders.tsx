@@ -3,6 +3,7 @@
  *
  * 按状态分组：研究中 → 待研究 → 阶段完成，每组一条 TopicStatusBand（吸顶、可收起），展开时下面是文件夹卡栅格；
  * 不分组：一个栅格列全部主题，卡片标题前带状态圈。入参 entries 已按搜索过滤、按偏好排好序。
+ * 点文件夹打开主题，点标题原地改名（同时只改一个，由页面的 editingRel 决定）。
  */
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
 import { TopicFolderCard } from './TopicFolderCard';
@@ -28,11 +29,15 @@ export function TopicsFolders({ entries, grouped, searching, pinned, handlers, g
       materials={materials}
       pinned={pinned.has(page.rel)}
       showStatus={showStatus}
+      editing={handlers.editingRel === page.rel}
       onOpen={() => handlers.onOpen(page)}
       onTogglePin={() => handlers.onTogglePin(page)}
       onSetStatus={next => handlers.onSetStatus(page, next)}
-      onRename={() => handlers.onRename(page)}
       onDelete={() => handlers.onDelete(page)}
+      onStartRename={() => handlers.onStartRename(page)}
+      validateRename={next => handlers.validateRename(page, next)}
+      onCommitRename={next => handlers.onCommitRename(page, next)}
+      onCancelRename={handlers.onCancelRename}
     />
   );
   const empty = <div className="px-0.5 py-1 text-xs text-muted-foreground">{emptyText}</div>;

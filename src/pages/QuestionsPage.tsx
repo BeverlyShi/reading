@@ -5,9 +5,11 @@
  * 标题行左边是面包屑「工作台 › 主题」（不另起大标题，只留 sr-only 的 h1），右边搜索 /「显示」/「地图」/ 新建主题。
  * 状态分组（.design/topic-status-groups）：「显示」面板选布局（文件夹 / 列表 / 看板）、分组（按状态 / 不分组）、排序（最近编辑 / 名称），
  * 偏好连同各组收起落 localStorage（services/topics/topicsDisplayPrefs）。按状态分组时 研究中 → 待研究 → 阶段完成（默认收起），
- * 文件夹布局每组一条吸顶分组条（TopicStatusBand），列表布局是表格（TopicsTable：表头排序、状态筛选只在列表、行内改状态），
+ * 文件夹布局每组一条吸顶分组条（TopicStatusBand），列表布局是平铺不分组的表格（TopicsTable：表头排序、状态筛选只在列表、行内改状态），
  * 看板（TopicsBoard）固定按状态分列 待研究 → 研究中 → 阶段完成、占满剩余高度列内各自滚动，拖卡片跨列改状态；
  * 三种布局改状态都走 handleSetStatus（带撤销）。全程不报数。「地图」是独立开关，进整库地图，再点回到原布局。
+ * 改名是原地的（InlineTopicTitle）：三种布局点标题文字、或「⋯」菜单里的「重命名」，标题就地变输入框，回车保存；
+ * 同时只改一个（editingRel），搜索、切布局、进地图都会收掉。改名成功不弹 toast，卡片一闪就够。
  * 旧分组横幅在各布局的内容最上方。
  *
  * 资料托盘与审查提示条已搬走：资料走侧栏「资料」，审查提示条在工作台首页（WorkbenchHomePage）。
@@ -49,7 +51,7 @@ import { useTopicsDisplay } from '@/components/topics/useTopicsDisplay';
 import type { TopicEntry, TopicGroupControls, TopicItemHandlers } from '@/components/topics/topicsLayout';
 import { compareTopics } from '@/services/topics/topicsDisplayPrefs';
 import { LegacyGroupsBanner } from '@/components/topics/LegacyGroupsBanner';
-import { DeleteTopicDialog, MigrateGroupsDialog, NewTopicDialog, RenameTopicDialog } from '@/components/topics/TopicDialogs';
+import { DeleteTopicDialog, MigrateGroupsDialog, NewTopicDialog } from '@/components/topics/TopicDialogs';
 import { flashElement, truncateTitle } from '@/components/topics/topicVisuals';
 
 type MaterialsFilter = 'unclassified' | 'all';
@@ -83,7 +85,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
   const display = useTopicsDisplay();
   const { prefs, update: updateDisplay, expand: expandGroup } = display;
   const [creating, setCreating] = useState<QuestionStatus | null>(null);
-  const [renaming, setRenaming] = useState<WikiPage | null>(null);
+  const [editingRel, setEditingRel] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<WikiPage | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [migrateOpen, setMigrateOpen] = useState(false);
@@ -256,24 +258,30 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
     }
   }, [root, deleting, deleteBusy, index, refreshAll]);
 
-  // ── 重命名 ──
-  const handleRename = useCallback(async (title: string): Promise<string | null> => {
-    if (!root || !renaming) return null;
-    if (title === renaming.title) { setRenaming(null); return null; }
+  // ── 重命名（原地）──
+  const validateRename = useCallback((page: WikiPage, title: string): string | null => {
+    if (!title) return '标题不能为空';
     if (!isValidTopicTitle(title)) return TITLE_RULE_MESSAGE;
-    if (index.byType.question.some(page => page.rel !== renaming.rel && page.title === title)) return `已有同名主题「${title}」`;
+    if (index.byType.question.some(other => other.rel !== page.rel && other.title === title)) return `已有同名主题「${title}」`;
+    return null;
+  }, [index]);
+
+  const renamePage = useCallback(async (page: WikiPage, title: string): Promise<string | null> => {
+    if (!root) return null;
+    if (title === page.title) { setEditingRel(null); return null; }
+    const invalid = validateRename(page, title);
+    if (invalid) return invalid;
     try {
-      const next = await renameTopic(root, index, renaming.rel, title);
-      useTopicPinsStore.getState().renameRel(root, renaming.rel, next);
+      const next = await renameTopic(root, index, page.rel, title);
+      useTopicPinsStore.getState().renameRel(root, page.rel, next);
       await refreshAll();
-      setRenaming(null);
-      toast.success(`已重命名为「${truncateTitle(title, 14)}」`);
+      setEditingRel(null);
       flashCard(next);
       return null;
     } catch (e) {
       return e instanceof Error ? e.message : '重命名失败，请重试';
     }
-  }, [root, renaming, index, refreshAll, flashCard]);
+  }, [root, index, validateRename, refreshAll, flashCard]);
 
   // ── 旧分组迁移 ──
   const dismissBanner = useCallback(() => {
@@ -338,9 +346,13 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
       else pinTopic(root, page.rel, page.title);
     },
     onSetStatus: (page, next) => void handleSetStatus(page, next),
-    onRename: setRenaming,
     onDelete: setDeleting,
-  }), [root, pinned, onOpenPage, handleSetStatus]);
+    editingRel,
+    onStartRename: page => setEditingRel(page.rel),
+    validateRename,
+    onCommitRename: renamePage,
+    onCancelRename: () => setEditingRel(null),
+  }), [root, pinned, onOpenPage, handleSetStatus, editingRel, validateRename, renamePage]);
 
   const groupControls = useMemo<TopicGroupControls>(() => ({
     collapsed: prefs.collapsed,
@@ -370,7 +382,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
                 <Search aria-hidden="true" className="size-3.5" />
                 <input
                   value={query}
-                  onChange={event => setQuery(event.target.value)}
+                  onChange={event => { setQuery(event.target.value); setEditingRel(null); }}
                   placeholder="搜索主题"
                   aria-label="搜索主题"
                   className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
@@ -380,12 +392,12 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
             <TopicsDisplayMenu
               prefs={prefs}
               mapOn={mapOn}
-              onPickLayout={layout => { updateDisplay(() => ({ layout })); setMapOn(false); }}
+              onPickLayout={layout => { updateDisplay(() => ({ layout })); setMapOn(false); setEditingRel(null); }}
               onSetGroup={group => updateDisplay(() => ({ group }))}
               onSetSort={sort => updateDisplay(() => ({ sort }))}
               onReset={display.reset}
             />
-            <TopicsMapToggle on={mapOn} onToggle={() => setMapOn(on => !on)} />
+            <TopicsMapToggle on={mapOn} onToggle={() => { setMapOn(on => !on); setEditingRel(null); }} />
             <Button disabled={!root} onClick={() => setCreating('未解答')} className="h-8 gap-1.5 px-3 text-[13px]">
               <Plus className="size-3.5" />新建主题
             </Button>
@@ -427,13 +439,11 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
               ) : prefs.layout === 'list' ? (
                 <TopicsTable
                   entries={visible}
-                  grouped={prefs.group === 'status'}
                   searching={!!q}
                   sort={prefs.sort}
                   onSort={sort => updateDisplay(() => ({ sort }))}
                   pinned={pinned}
                   handlers={handlers}
-                  groups={groupControls}
                 />
               ) : (
                 <TopicsFolders
@@ -455,11 +465,6 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
         initialStatus={creating ?? '未解答'}
         onOpenChange={open => { if (!open) setCreating(null); }}
         onCreate={createTopic}
-      />
-      <RenameTopicDialog
-        title={renaming?.title ?? null}
-        onOpenChange={open => { if (!open) setRenaming(null); }}
-        onRename={handleRename}
       />
       <DeleteTopicDialog
         target={deleteTarget}

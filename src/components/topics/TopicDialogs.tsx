@@ -1,5 +1,5 @@
 /**
- * TopicDialogs — 主题首页的弹窗：新建主题、重命名、删除确认、旧分组迁移；主题工作台的删除文档确认。
+ * TopicDialogs — 主题首页的弹窗：新建主题、删除确认、旧分组迁移；主题工作台的重命名（首页改为原地改名）与删除文档确认。
  * 版式照原型 base.css 的 `.dialog .dlg-h .dlg-sub .dlg-body .dlg-f .opt .cb .chip`，
  * 文案照 home.js 的 `P.modals.newTopic / delTopic / migrate`。
  */

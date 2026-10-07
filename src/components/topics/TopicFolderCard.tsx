@@ -3,7 +3,8 @@
  *
  * 文件夹造型用 TopicFolderVisual（Rare UI 白色磨砂文件夹）：纸张露出前两份资料，卡片上不写数量，悬停 / 聚焦翻盖、右上角「⋯」淡入。
  * 标题下不再挂状态 / 时间行；已固定时标题文字左边带一枚小图钉；不分组显示时（showStatus）标题前带状态圈。
- * 卡片可按 TOPIC_DRAG_TYPE 拖进侧栏固定。「⋯」菜单（TopicMenuContent，工作区头部共用）：固定 / 取消固定、状态单选、重命名、删除。
+ * 点文件夹造型 = 打开主题；点标题 = 原地改名（InlineTopicTitle，两行省略照旧），改名中卡片不可拖。
+ * 卡片可按 TOPIC_DRAG_TYPE 拖进侧栏固定。「⋯」菜单（TopicMenuContent，工作区头部共用）：固定 / 取消固定、状态单选、重命名（进原地改名）、删除。
  */
 
 import { useState } from 'react';
@@ -14,14 +15,16 @@ import type { QuestionStatus } from '@/services/wiki/frontmatter';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
 import type { Book } from '@/types/book';
 import { DropdownMenu, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { InlineTopicTitle } from './InlineTopicTitle';
 import { TopicFolderVisual } from './TopicFolderVisual';
 import { TopicMenuContent } from './TopicActionsMenu';
 import { StatusRing } from './topicVisuals';
 import './topicHome.css';
 
 export function TopicFolderCard({
-  page, materials, pinned, showStatus = false,
-  onOpen, onTogglePin, onSetStatus, onRename, onDelete,
+  page, materials, pinned, showStatus = false, editing = false,
+  onOpen, onTogglePin, onSetStatus, onDelete,
+  onStartRename, validateRename, onCommitRename, onCancelRename,
 }: {
   page: WikiPage;
   /** 该主题的资料（已按归属口径去重、过滤），纸张取前两份 */
@@ -29,11 +32,16 @@ export function TopicFolderCard({
   pinned: boolean;
   /** 标题前显示状态圈（不按状态分组时用） */
   showStatus?: boolean;
+  /** 标题正在原地改名 */
+  editing?: boolean;
   onOpen: () => void;
   onTogglePin: () => void;
   onSetStatus: (status: QuestionStatus) => void;
-  onRename: () => void;
   onDelete: () => void;
+  onStartRename: () => void;
+  validateRename: (title: string) => string | null;
+  onCommitRename: (title: string) => Promise<string | null>;
+  onCancelRename: () => void;
 }) {
   const [dragging, setDragging] = useState(false);
   const status = page.status ?? '未解答';
@@ -41,7 +49,7 @@ export function TopicFolderCard({
   return (
     <div
       data-topic-card={page.rel}
-      draggable
+      draggable={!editing}
       onDragStart={event => {
         setDragging(true);
         try {
@@ -71,25 +79,30 @@ export function TopicFolderCard({
           status={status}
           onTogglePin={onTogglePin}
           onSetStatus={onSetStatus}
-          onRename={onRename}
+          renameInline
+          onRename={onStartRename}
           onDelete={onDelete}
         />
       </DropdownMenu>
 
-      <button
-        type="button"
+      <InlineTopicTitle
         title={page.title}
-        onClick={onOpen}
-        className="line-clamp-2 cursor-pointer px-0.5 text-left text-[13px] leading-[1.35] font-semibold outline-hidden focus-visible:underline"
+        editing={editing}
+        onStartEdit={onStartRename}
+        validate={validateRename}
+        onCommit={onCommitRename}
+        onCancel={onCancelRename}
+        className="-mx-1 line-clamp-2 w-fit max-w-[calc(100%+8px)] text-[13px] leading-[1.35] font-semibold"
+        editClassName="text-[13px] leading-[1.35] font-semibold"
+        inputClassName="h-[26px]"
       >
-        {showStatus && <StatusRing status={status} className="mr-1.5 inline-block align-[-2px]" />}
+        {showStatus && <StatusRing status={status} className="mr-1.5 inline-block shrink-0 align-[-2px]" />}
         {pinned && (
-          <span role="img" aria-label="已固定到侧栏" title="已固定到侧栏" className="mr-1 inline-flex align-[-1px] text-muted-foreground">
+          <span role="img" aria-label="已固定到侧栏" title="已固定到侧栏" className="mr-1 inline-flex shrink-0 align-[-1px] text-muted-foreground">
             <Pin className="size-[11px]" />
           </span>
         )}
-        {page.title}
-      </button>
+      </InlineTopicTitle>
     </div>
   );
 }
