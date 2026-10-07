@@ -3,7 +3,8 @@
  *
  * 目录是随 app 走的静态 JSON，源死了 app 里不会自己发现，只能靠这一脚本：
  * 每条拉一次，body 前 4KB 里能看见 <rss / <feed / <rdf:RDF 就算活着。
- * 顺带校验字段齐全与 url 全局唯一（重复的会在库里撞 UNIQUE，导入时被静默跳过）。
+ * 顺带校验字段齐全、标记合法与 url 全局唯一（重复的会在库里撞 UNIQUE，导入时被静默跳过）。
+ * 带 guarded（人机验证）或 unverified（收录时不可达）标记的源拉不到只算警告，不让脚本失败。
  *
  * 纯 Node（>=20 自带 fetch），不装依赖：`pnpm feeds:verify`。
  */
@@ -19,6 +20,8 @@ const TIMEOUT_MS = 25_000;
 // 公共实例对陌生 UA 更容易 403，带上产品名比裸 fetch 好过；同时也让对面知道是谁在敲。
 const USER_AGENT = 'Wenji/1.0';
 const MARKERS = ['<rss', '<feed', '<rdf:RDF'];
+const TAGS = new Set(['paywall', 'frequent', 'wechat', 'guarded', 'unverified']);
+const KNOWN_FLAKY = ['guarded', 'unverified'];
 
 async function probe(feed) {
   const controller = new AbortController();
@@ -44,7 +47,7 @@ async function probe(feed) {
   }
 }
 
-/** 固定并发的工作池：128 个源一把梭出去会被当成攻击，也容易把本机端口耗光。 */
+/** 固定并发的工作池：几百个源一把梭出去会被当成攻击，也容易把本机端口耗光。 */
 async function runPool(feeds) {
   const results = [];
   let cursor = 0;
@@ -66,10 +69,17 @@ function checkShape(directory) {
       problems.push(`分类字段不全：${JSON.stringify(category.id ?? category)}`);
       continue;
     }
+    if (category.desc !== undefined && (typeof category.desc !== 'string' || !category.desc.trim())) {
+      problems.push(`分类说明为空：${category.id}`);
+    }
     for (const feed of category.feeds) {
       const where = `${category.id} · ${feed.title ?? '(无标题)'}`;
       if (!feed.title || !feed.url || !feed.desc) problems.push(`字段不全：${where}`);
       if (feed.lang !== 'en' && feed.lang !== 'zh') problems.push(`lang 非法（${feed.lang}）：${where}`);
+      if (feed.tags !== undefined) {
+        if (!Array.isArray(feed.tags)) problems.push(`tags 不是数组：${where}`);
+        else for (const tag of feed.tags) if (!TAGS.has(tag)) problems.push(`tag 非法（${tag}）：${where}`);
+      }
       if (seen.has(feed.url)) problems.push(`url 重复：${feed.url}（${seen.get(feed.url)} / ${where}）`);
       else seen.set(feed.url, where);
     }
@@ -92,8 +102,18 @@ if (problems.length) {
 console.log(`目录 v${directory.version}（${directory.updatedAt}）：${directory.categories.length} 个分类、${feeds.length} 个源，开始拉取…`);
 const started = Date.now();
 const results = await runPool(feeds);
-const failed = results.filter(r => !r.ok);
+const flaky = r => r.feed.tags?.some(tag => KNOWN_FLAKY.includes(tag));
+const warned = results.filter(r => !r.ok && flaky(r));
+const failed = results.filter(r => !r.ok && !flaky(r));
+const passed = results.filter(r => r.ok).length;
 const seconds = ((Date.now() - started) / 1000).toFixed(1);
+
+if (warned.length) {
+  console.warn(`\n警告 ${warned.length} 个（已知开着人机验证或收录时不可达的站点，不算失败）：`);
+  for (const { feed, reason } of warned) {
+    console.warn(`  · [${reason}] [${feed.tags.filter(tag => KNOWN_FLAKY.includes(tag)).join(',')}] ${feed.title} — ${feed.url}`);
+  }
+}
 
 if (failed.length) {
   console.error(`\n失败 ${failed.length} / ${feeds.length}（${seconds}s）：`);
@@ -103,4 +123,4 @@ if (failed.length) {
   process.exit(1);
 }
 
-console.log(`全部通过：${feeds.length} / ${feeds.length}（${seconds}s）`);
+console.log(`\n通过：${passed} / ${feeds.length}，警告 ${warned.length}（${seconds}s）`);

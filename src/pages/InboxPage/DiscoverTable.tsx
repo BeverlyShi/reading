@@ -1,7 +1,8 @@
 /**
  * DiscoverTable — 发现页的目录表（发现页表格化方案 §3）：精选目录一行一个源，按目录顺序。
  *
- * 列：勾选 | 信源（图标 + 名称）| 分类（灰底 chip）| 介绍（单行省略，悬停看全文）| 订阅。
+ * 列：勾选 | 信源（图标 + 名称 + 标记小标签）| 分类（灰底 chip，悬停看分类说明）| 介绍（单行省略，悬停看全文）| 订阅。
+ * 标记（付费墙 / 高频 / 公众号 / 可能拉不到 / 未验证）跟在名称后面、悬停看原因；名称挤了先省略名称，标记不缩。
  * 订阅列：未订阅右对齐「+ 订阅」，点开 TopicPicker 选主题（或新建）即订进去；已订阅只显示「✓ 已订阅 · 主题名」
  * （改主题在订阅页做，这里不可点）+ 安静的「取消订阅」（悬停变红，立即生效、带撤销）。
  *
@@ -15,7 +16,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { cn } from '@/lib/utils';
 import { feedFolderOf, UNFILED_FOLDER_NAME } from '@/services/feed/feedTable';
 import type { DiscoverRow } from '@/services/feed/discoverTable';
-import type { DirectoryFeed } from '@/services/feed/directory';
+import type { DirectoryFeed, DirectoryFeedTag } from '@/services/feed/directory';
 import type { Feed, FeedFolder } from '@/services/feed/types';
 import { FeedAvatar } from './FeedAvatar';
 import { CELL, CHIP, ROW } from './FeedSourceTable';
@@ -23,7 +24,15 @@ import { TopicPicker } from './TopicPicker';
 import { createTopicAndFollow, followToTopic, unsubscribeFeeds } from './feedActions';
 
 /** 列模板：勾选 | 信源 | 分类 | 介绍 | 订阅 */
-const COLS = 'grid-cols-[44px_minmax(200px,1.15fr)_184px_minmax(0,2fr)_250px]';
+const COLS = 'grid-cols-[44px_minmax(240px,1.15fr)_184px_minmax(0,2fr)_250px]';
+
+const TAG_INFO: Record<DirectoryFeedTag, { label: string; hint: string }> = {
+  paywall: { label: '付费墙', hint: '全文需要订阅该媒体' },
+  frequent: { label: '高频', hint: '每周超过 50 篇，会占满收件箱' },
+  wechat: { label: '公众号', hint: '经第三方服务转成 RSS，服务停了会失效' },
+  guarded: { label: '可能拉不到', hint: '站点开着人机验证，部分网络下拉取会失败' },
+  unverified: { label: '未验证', hint: '收录时没能连上，现状未确认' },
+};
 
 /** 目录里还没订阅的源没进库，也就没有图标，只能拿标题首字撑住——与 FeedAvatar 的占位同款。 */
 function SourceAvatar({ feed, title }: { feed?: Feed; title: string }) {
@@ -140,9 +149,18 @@ export function DiscoverTable({ rows, folders, selected, onToggleRow, onToggleAl
               <div role="cell" className={CELL}>
                 <SourceAvatar feed={feed} title={entry.title} />
                 <span className="min-w-0 truncate font-medium" title={entry.title}>{entry.title}</span>
+                {entry.tags?.map(tag => (
+                  <span
+                    key={tag}
+                    title={TAG_INFO[tag].hint}
+                    className="-ml-1 shrink-0 rounded border border-border px-1 text-[10.5px] leading-4 whitespace-nowrap text-muted-foreground"
+                  >
+                    {TAG_INFO[tag].label}
+                  </span>
+                ))}
               </div>
               <div role="cell" className={CELL}>
-                <span className={cn(CHIP, 'text-[11.5px]')}>{row.categoryTitle}</span>
+                <span className={cn(CHIP, 'text-[11.5px]')} title={row.categoryDesc || undefined}>{row.categoryTitle}</span>
               </div>
               <div role="cell" className={CELL}>
                 <span className="min-w-0 truncate text-muted-foreground" title={entry.desc}>{entry.desc}</span>

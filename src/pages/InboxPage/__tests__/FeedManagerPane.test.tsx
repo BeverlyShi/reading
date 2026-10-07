@@ -1,6 +1,7 @@
 /**
  * FeedManagerPane.test.tsx — 发现页表格（发现页表格化方案 §3）：目录一行一个源（信源 / 分类 / 介绍 / 订阅）、
- * 没有分类标签行与「全部订阅」、页头「添加来源」「OPML」、工具条的搜索 / 分类 / 状态筛选与「重置 ×」、
+ * 没有分类标签行与「全部订阅」、页头「添加来源」「OPML」、工具条的搜索 / 分类 / 状态 / 语言 / 隐藏筛选与「重置 ×」、
+ * 信源列的标记小标签与分类说明悬停、
  * 行内「+ 订阅」弹主题选择器选完即订、已订阅行「✓ 已订阅 · 主题名」+「取消订阅」、多选浮条（混选时各管各的、置灰规则）。
  *
  * 真渲染 FeedManagerPane；store、目录、feedActions 与添加来源弹窗打桩。
@@ -39,14 +40,14 @@ vi.mock('../CollectControls', () => ({}));
 
 const CATEGORIES: DirectoryCategory[] = [
   {
-    id: 'tech', title: '科技', feeds: [
+    id: 'tech', title: '科技', desc: '科技新闻与评论', feeds: [
       { title: '少数派', url: 'https://sspai.com/feed', lang: 'zh', desc: '数字生活' },
-      { title: 'The Verge', url: 'https://theverge.com/rss', lang: 'en', desc: 'tech news' },
+      { title: 'The Verge', url: 'https://theverge.com/rss', lang: 'en', desc: 'tech news', tags: ['paywall', 'frequent'] },
     ],
   },
   {
     id: 'design', title: '设计', feeds: [
-      { title: 'Sidebar', url: 'https://sidebar.io/feed', lang: 'en', desc: '每日设计链接' },
+      { title: 'Sidebar', url: 'https://sidebar.io/feed', lang: 'en', desc: '每日设计链接', tags: ['guarded'] },
       { title: '阮一峰', url: 'https://ruanyifeng.com/atom.xml', lang: 'zh', desc: '科技爱好者周刊' },
     ],
   },
@@ -95,6 +96,16 @@ describe('表格', () => {
     expect(screen.queryByText(/\d+ ?\/ ?\d+|个源|个启用/)).not.toBeInTheDocument();
   });
 
+  it('信源列在名称后显示标记小标签（悬停看原因）；分类 chip 悬停看分类说明，没有说明就不挂', () => {
+    renderPane();
+    expect(within(rowOf('The Verge')).getByText('付费墙')).toHaveAttribute('title', '全文需要订阅该媒体');
+    expect(within(rowOf('The Verge')).getByText('高频')).toHaveAttribute('title', '每周超过 50 篇，会占满收件箱');
+    expect(within(rowOf('Sidebar')).getByText('可能拉不到')).toHaveAttribute('title', '站点开着人机验证，部分网络下拉取会失败');
+    expect(within(rowOf('少数派')).queryByText(/付费墙|高频|公众号|可能拉不到|未验证/)).not.toBeInTheDocument();
+    expect(within(rowOf('少数派')).getByText('科技')).toHaveAttribute('title', '科技新闻与评论');
+    expect(within(rowOf('Sidebar')).getByText('设计')).not.toHaveAttribute('title');
+  });
+
   it('页头保留「添加来源」「OPML」', () => {
     renderPane();
     expect(screen.getByRole('button', { name: '添加来源' })).toBeInTheDocument();
@@ -139,6 +150,42 @@ describe('工具条筛选', () => {
     expect(rowTitles()).toEqual(['The Verge', 'Sidebar']);
     openFilter(/^状态/);
     fireEvent.click(screen.getByRole('checkbox', { name: '未订阅' }));
+    expect(rowTitles()).toHaveLength(4);
+  });
+
+  it('语言：中文 / 英文，选完关弹层、徽标报语言名，再点同一个取消', async () => {
+    renderPane();
+    openFilter(/^语言/);
+    fireEvent.click(screen.getByRole('checkbox', { name: '中文' }));
+    expect(rowTitles()).toEqual(['少数派', '阮一峰']);
+    expect(screen.getByRole('button', { name: /^语言/ })).toHaveTextContent('语言中文');
+    await waitFor(() => expect(screen.queryByRole('checkbox', { name: '英文' })).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: '重置' })).toBeInTheDocument();
+    openFilter(/^语言/);
+    fireEvent.click(screen.getByRole('checkbox', { name: '中文' }));
+    expect(rowTitles()).toHaveLength(4);
+  });
+
+  it('隐藏：勾上的标记，带它的源整条消失；多选不关弹层，徽标报名字，「清除筛选」复原', () => {
+    renderPane();
+    openFilter(/^隐藏/);
+    fireEvent.click(screen.getByRole('checkbox', { name: '付费墙' }));
+    expect(rowTitles()).toEqual(['少数派', 'Sidebar', '阮一峰']);
+    fireEvent.click(screen.getByRole('checkbox', { name: '高频' }));
+    expect(screen.getByRole('button', { name: /^隐藏/ })).toHaveTextContent('隐藏付费墙高频');
+    expect(rowTitles()).toEqual(['少数派', 'Sidebar', '阮一峰']);
+    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
+    expect(rowTitles()).toHaveLength(4);
+  });
+
+  it('「重置 ×」连语言、隐藏一起清掉', () => {
+    renderPane();
+    openFilter(/^语言/);
+    fireEvent.click(screen.getByRole('checkbox', { name: '英文' }));
+    openFilter(/^隐藏/);
+    fireEvent.click(screen.getByRole('checkbox', { name: '付费墙' }));
+    expect(rowTitles()).toEqual(['Sidebar']);
+    fireEvent.click(screen.getByRole('button', { name: '重置' }));
     expect(rowTitles()).toHaveLength(4);
   });
 

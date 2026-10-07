@@ -2,7 +2,8 @@
  * FeedManagerPane — 「发现」页，订阅档右栏的另一种内容；入口是全局侧栏订阅子树末尾的「发现更多源」。
  *
  * 只管「找源、加源」（发现页表格化方案 §3）：内置精选目录摊成一张表（DiscoverTable），一行一个源、按目录顺序，
- * 上面一条工具条：搜索（名称 / 介绍 / 分类名）· 分类（多选）· 状态（已订阅 / 未订阅，单选可取消）·「重置 ×」。
+ * 上面一条工具条：搜索（名称 / 介绍 / 分类名）· 分类（多选）· 状态（已订阅 / 未订阅，单选可取消）
+ * · 语言（中文 / 英文，单选可取消）· 隐藏（付费墙 / 高频 / 公众号，多选）·「重置 ×」。
  * 筛选只在本页内存里（不进 inboxStore、不落盘），行怎么筛见 feed/discoverTable。
  * 表里每行订阅 / 取消订阅；勾选后底部浮条（DiscoverBulkBar）批量「订阅到…」/「取消订阅」。改筛选就清掉勾选。
  * 订阅、取消订阅都立即生效、带撤销（feedActions）。
@@ -11,7 +12,7 @@
  * 加源的三条入口收进「添加来源」弹窗（见 AddSourceDialog），这里只留导出 OPML。
  */
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, CircleDot, LayoutGrid } from 'lucide-react';
+import { ChevronDown, CircleDot, EyeOff, Languages, LayoutGrid } from 'lucide-react';
 import { toast } from 'sonner';
 import { Breadcrumb } from '@/components/Breadcrumb';
 import { Button } from '@/components/ui/button';
@@ -23,7 +24,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { useInboxStore } from '@/stores/inboxStore';
 import { exportOpml } from '@/services/feed/opml';
-import { loadFeedDirectory, type DirectoryCategory } from '@/services/feed/directory';
+import { loadFeedDirectory, type DirectoryCategory, type HideableFeedTag } from '@/services/feed/directory';
 import {
   buildDiscoverRows, defaultDiscoverFilters, isDefaultDiscoverFilters, type DiscoverFilters, type DiscoverStatus,
 } from '@/services/feed/discoverTable';
@@ -38,6 +39,19 @@ import { useRowSelection } from './useRowSelection';
 const STATUS_OPTIONS: Array<{ value: Exclude<DiscoverStatus, 'all'>; label: string }> = [
   { value: 'subscribed', label: '已订阅' },
   { value: 'unsubscribed', label: '未订阅' },
+];
+
+type DiscoverLang = DiscoverFilters['lang'];
+
+const LANG_OPTIONS: Array<{ value: Exclude<DiscoverLang, 'all'>; label: string }> = [
+  { value: 'zh', label: '中文' },
+  { value: 'en', label: '英文' },
+];
+
+const HIDE_OPTIONS: Array<{ value: HideableFeedTag; label: string }> = [
+  { value: 'paywall', label: '付费墙' },
+  { value: 'frequent', label: '高频' },
+  { value: 'wechat', label: '公众号' },
 ];
 
 /** 分类多选：徽标 1–2 个报名字，多于 2 个报「多个分类」（同订阅源筛选） */
@@ -97,6 +111,62 @@ function StatusFilterMenu({ status, onChange }: { status: DiscoverStatus; onChan
             {option.label}
           </label>
         ))}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** 语言：中文 / 英文二选一，再点选中的那个就取消（回到全部） */
+function LangFilterMenu({ lang, onChange }: { lang: DiscoverLang; onChange: (lang: DiscoverLang) => void }) {
+  const [open, setOpen] = useState(false);
+  const label = LANG_OPTIONS.find(option => option.value === lang)?.label;
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger className={FILTER_BTN}>
+        <FilterButtonBody icon={<Languages className="size-3.5" />} label="语言" badges={label ? [label] : []} />
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-auto min-w-[160px] bg-background p-1">
+        {LANG_OPTIONS.map(option => (
+          <label key={option.value} className={OPTION}>
+            <Checkbox
+              checked={lang === option.value}
+              onCheckedChange={() => { onChange(lang === option.value ? 'all' : option.value); setOpen(false); }}
+            />
+            {option.label}
+          </label>
+        ))}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** 隐藏：勾上的标记，带其中任一的源整条不显示；多选，弹层不自动关 */
+function HideFilterMenu({ hide, onChange }: { hide: HideableFeedTag[]; onChange: (hide: HideableFeedTag[]) => void }) {
+  const badges = HIDE_OPTIONS.filter(option => hide.includes(option.value)).map(option => option.label);
+  return (
+    <Popover>
+      <PopoverTrigger className={FILTER_BTN}>
+        <FilterButtonBody icon={<EyeOff className="size-3.5" />} label="隐藏" badges={badges} />
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-auto min-w-[160px] bg-background p-1">
+        {HIDE_OPTIONS.map(option => {
+          const on = hide.includes(option.value);
+          return (
+            <label key={option.value} className={OPTION}>
+              <Checkbox
+                checked={on}
+                onCheckedChange={() => onChange(on ? hide.filter(tag => tag !== option.value) : [...hide, option.value])}
+              />
+              {option.label}
+            </label>
+          );
+        })}
+        {hide.length > 0 && (
+          <>
+            <div className="-mx-1 my-1 h-px bg-border" />
+            <button type="button" onClick={() => onChange([])} className={cn(OPTION, 'justify-center')}>清除筛选</button>
+          </>
+        )}
       </PopoverContent>
     </Popover>
   );
@@ -176,6 +246,8 @@ export function FeedManagerPane({ onOpenInbox }: {
           onChange={categoryIds => patchFilters({ categoryIds })}
         />
         <StatusFilterMenu status={filters.status} onChange={status => patchFilters({ status })} />
+        <LangFilterMenu lang={filters.lang} onChange={lang => patchFilters({ lang })} />
+        <HideFilterMenu hide={filters.hide} onChange={hide => patchFilters({ hide })} />
         {!isDefaultDiscoverFilters(filters) && <ResetFiltersButton onClick={resetFilters} />}
       </div>
 
