@@ -186,7 +186,7 @@ describe('fetchFeed · 2xx', () => {
 });
 
 describe('fetchFeed · 304', () => {
-  it('内容没变：不入库，只更新 last_fetched_at', async () => {
+  it('内容没变：不入库，只更新 last_fetched_at 并清掉失败记录', async () => {
     const repo = makeRepo();
     const fetchImpl = vi.fn(async () => response({ status: 304 }));
 
@@ -196,7 +196,7 @@ describe('fetchFeed · 304', () => {
 
     expect(result).toEqual({ outcome: 'notModified', added: 0 });
     expect(repo.inserted).toHaveLength(0);
-    expect(repo.patches).toEqual([{ lastFetchedAt: 4242 }]);
+    expect(repo.patches).toEqual([{ lastFetchedAt: 4242, lastError: null, failCount: 0 }]);
   });
 });
 

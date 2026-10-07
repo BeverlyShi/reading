@@ -6,7 +6,7 @@
  * 订阅列：未订阅右对齐「+ 订阅」，点开 TopicPicker 选主题（或新建）即订进去；已订阅只显示「✓ 已订阅 · 主题名」
  * （改主题在订阅页做，这里不可点）+ 安静的「取消订阅」（悬停变红，立即生效、带撤销）。
  *
- * 表格写法照 FeedSourceTable（CSS grid、表头与行共用一份列模板）。勾选列常显，Shift+点击连选、表头全选当前可见行；
+ * 表格写法照 FeedManageTable（CSS grid、表头与行共用一份列模板）。勾选列常显，Shift+点击连选、表头全选当前可见行；
  * 选择由页面持有（浮条在页面上）。行怎么筛见 feed/discoverTable 的 buildDiscoverRows，这里只管画。
  */
 import { useState, type ReactNode } from 'react';
@@ -19,7 +19,7 @@ import type { DiscoverRow } from '@/services/feed/discoverTable';
 import type { DirectoryFeed, DirectoryFeedTag } from '@/services/feed/directory';
 import type { Feed, FeedFolder } from '@/services/feed/types';
 import { FeedAvatar } from './FeedAvatar';
-import { CELL, CHIP, ROW } from './FeedSourceTable';
+import { CELL, CHIP, ROW } from './FeedManageTable';
 import { TopicPicker } from './TopicPicker';
 import { createTopicAndFollow, followToTopic, unsubscribeFeeds } from './feedActions';
 

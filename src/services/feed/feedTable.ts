@@ -1,11 +1,12 @@
 /**
- * feed/feedTable.ts — 订阅表格的范围、筛选与成行（订阅页表格化方案 §二）。
+ * feed/feedTable.ts — 订阅页的范围、筛选与成行（订阅页表格化方案 §二；订阅页动态与管理订阅方案批 2–3）。
  *
- * 订阅页按「范围」出内容：全部订阅源 / 某个主题（feed_folders 一行，null = 虚拟的「未分类」）。
- * 范围之上再叠一层筛选：时间（预设符号，或日历上点出来的本地日零点起止，含两头）、状态（全部 / 未看 / 已看）、
- * 搜索词（命中源名或消息标题）、主题多选（只在全部页出现）、订阅源多选。
- * 订阅源筛选为空时表格一行一个源（buildSourceRows）；非空时进「消息模式」：筛中的源的消息混排、新 → 旧平铺
- * （messageItems），时间列报「发布时间」（formatPublishedAt）。筛选里不在当前范围的源由 scopedFilters 剔掉，只在算的时候剔，不写回 store。
+ * 订阅页按「范围」出内容：全部订阅源 / 某个主题（feed_folders 一行，null = 虚拟的「未分类」），两个视图各算各的：
+ * - 动态（streamItems）：范围之上叠时间（预设符号，或日历上点出来的本地日零点起止，含两头）、状态（全部 / 未看 / 已看）、
+ *   搜索词（标题 / 摘要 / 源名）、订阅源多选，消息不分组、新 → 旧。筛选里不在当前范围的源由 scopedFilters 剔掉，
+ *   只在算的时候剔，不写回 store。
+ * - 管理订阅（manageRows）：范围内的**全部**源，不看时间与消息状态；只叠搜索源名、主题多选（只在全部页）、
+ *   健康状态（正常 / 已暂停 / 拉取失败），按最近更新或名字排序。
  *
  * 「已看」= 除 unseen 以外的可见状态（seen / saved / archived）；ignored 在所有列表里都隐藏。
  * 条目的「日」按 itemTime（published_at ?? fetched_at）落在本地哪一天算。
@@ -44,7 +45,7 @@ export interface FeedFilters {
   q: string;
   /** 主题多选（只在全部页生效）；null = 「未分类」。空数组 = 不筛。 */
   folderIds: (string | null)[];
-  /** 订阅源多选；空数组 = 不筛（订阅源表格），非空 = 消息模式。 */
+  /** 订阅源多选；空数组 = 不筛。 */
   feedIds: string[];
 }
 
@@ -126,7 +127,7 @@ export function timeRangeLabel(time: TimeFilter, now: number = Date.now()): stri
   return range.from === range.to ? monthDay(range.from) : `${monthDay(range.from)} – ${monthDay(range.to)}`;
 }
 
-/** 表格「更新时间」列：今天 12:55 / 昨天 22:10 / 10月3日（与条目列表行尾同一口径）。 */
+/** 动态 meta 行的时间：今天 12:55 / 昨天 22:10 / 10月3日（与条目列表行尾同一口径）。 */
 export function formatUpdatedAt(ts: number, now: number = Date.now()): string {
   return formatListTime(ts, now);
 }
@@ -148,7 +149,7 @@ const hit = (text: string, needle: string) => !needle || text.toLowerCase().incl
 
 /**
  * 条目按时间 + 状态 + 搜索词（只认标题）筛，ignored 一律拿掉。保持入参顺序。
- * 源名命中的那一层由 buildSourceRows 自己处理（源名命中时它的消息不再按标题筛）。
+ * 摘要与源名命中的那一层由 streamItems 自己处理。
  */
 export function filterItems(items: FeedItem[], filters: FeedFilters, now: number = Date.now()): FeedItem[] {
   const needle = needleOf(filters.q);
@@ -174,91 +175,6 @@ export function feedsInScope(
     case 'all':
       return folderIds.length ? feeds.filter(feed => folderIds.includes(feedFolderOf(feed, folders))) : feeds;
   }
-}
-
-/** 订阅源表格的一行。 */
-export interface SourceRow {
-  feed: Feed;
-  /** 所在主题（null = 未分类） */
-  folderId: string | null;
-  /** 在当前时间 + 状态 + 搜索下命中的消息，新 → 旧；第一条就是「消息」列显示的最新一条 */
-  items: FeedItem[];
-  latest: FeedItem | null;
-  /** 这个源还有没看过的（不受筛选影响，红点用） */
-  hasUnseen: boolean;
-}
-
-/**
- * 订阅源表格的行：每个范围内的源配上它命中的消息，再排序。
- *
- * - 源名命中搜索词时，它在时间 + 状态下的消息都算命中；否则只算标题命中的那些。
- * - 至少命中一条才成行；时间 = 全部时间且状态 = 全部时，没有消息的源（源名也得命中搜索词）照样成行。
- * - 排序：更新时间按最新一条比，没有消息的行不论升降都垫底；名称按中文排序规则比。
- */
-export function buildSourceRows(
-  feeds: Feed[],
-  items: FeedItem[],
-  scope: FeedScope,
-  filters: FeedFilters,
-  sort: FeedSort = DEFAULT_SORT,
-  folders: FeedFolder[] = [],
-  now: number = Date.now(),
-): SourceRow[] {
-  const scoped = feedsInScope(feeds, folders, scope, scope.kind === 'all' ? filters.folderIds : []);
-  const byFeed = new Map<string, FeedItem[]>();
-  for (const item of items) {
-    const list = byFeed.get(item.feedId);
-    if (list) list.push(item); else byFeed.set(item.feedId, [item]);
-  }
-  const needle = needleOf(filters.q);
-  const noFilter = resolveTime(filters.time, now) === null && filters.status === 'all';
-
-  const rows: SourceRow[] = [];
-  for (const feed of scoped) {
-    const own = byFeed.get(feed.id) ?? [];
-    const nameHit = hit(feed.title, needle);
-    const matched = sortItemsNewestFirst(filterItems(own, nameHit ? { ...filters, q: '' } : filters, now));
-    if (!matched.length && !(noFilter && nameHit)) continue;
-    rows.push({
-      feed,
-      folderId: feedFolderOf(feed, folders),
-      items: matched,
-      latest: matched[0] ?? null,
-      hasUnseen: own.some(item => item.status === 'unseen'),
-    });
-  }
-
-  const sign = sort.dir === 'asc' ? 1 : -1;
-  const collator = new Intl.Collator('zh-Hans-CN');
-  return rows
-    .map((row, index) => ({ row, index }))
-    .sort((a, b) => {
-      let diff: number;
-      if (sort.key === 'name') {
-        diff = sign * collator.compare(a.row.feed.title, b.row.feed.title);
-      } else {
-        const la = a.row.latest, lb = b.row.latest;
-        if (!la || !lb) diff = la ? -1 : lb ? 1 : 0;
-        else diff = sign * (itemTime(la) - itemTime(lb));
-      }
-      return diff || a.index - b.index;
-    })
-    .map(({ row }) => row);
-}
-
-/**
- * 消息表格「发布时间」列（itemTime 口径）：今天 12:55 / 昨天 14:28 / 10月3日 16:45；不在今年的带年份（2025年12月3日 16:45）。
- * 未来的时间（feed 把发布时间写到了明天）不单独说法，照日历日报。
- */
-export function formatPublishedAt(ts: number, now: number = Date.now()): string {
-  const d = new Date(ts);
-  const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  const day = startOfDay(ts);
-  const today = startOfDay(now);
-  if (day === today) return `今天 ${hm}`;
-  if (day === addDays(today, -1)) return `昨天 ${hm}`;
-  const year = d.getFullYear() === new Date(now).getFullYear() ? '' : `${d.getFullYear()}年`;
-  return `${year}${monthDay(ts)} ${hm}`;
 }
 
 /**
@@ -319,21 +235,6 @@ export function feedFilterBadges(feedIds: string[], feeds: Feed[]): string[] {
 }
 
 /**
- * 消息模式的消息：筛中的源（feedIds，已剔过失效的）在时间 + 状态 + 搜索下命中的，多源混排、新 → 旧；ignored 一律拿掉。
- * 搜索命中消息标题或源名——源名命中时这个源在时间 + 状态下的消息都算命中（与订阅源表格同一口径）。
- */
-export function messageItems(
-  feeds: Feed[], items: FeedItem[], feedIds: string[], filters: FeedFilters, now: number = Date.now(),
-): FeedItem[] {
-  const needle = needleOf(filters.q);
-  const wanted = new Set(feedIds);
-  const nameHit = new Set(feeds.filter(feed => wanted.has(feed.id) && hit(feed.title, needle)).map(feed => feed.id));
-  const loose = { ...filters, q: '' };
-  return sortItemsNewestFirst(items.filter(item =>
-    wanted.has(item.feedId) && filterItems([item], nameHit.has(item.feedId) ? loose : filters, now).length > 0));
-}
-
-/**
  * 「只看这个源」（点源名、正文页面包屑点来源）：订阅源筛选换成只有它（替换，不追加）。
  * 当前范围装得下它就不换范围；装不下（停在别的主题页）就换到它所在的主题，照换范围的规矩清掉搜索词与主题筛选；
  * 全部页的主题筛选把它筛掉了，也清掉主题筛选。源不在列表里（还没读进来）时只改订阅源筛选。
@@ -353,18 +254,125 @@ export function focusFeedState(
 }
 
 /**
- * 正文页「上一篇 / 下一篇」的范围：就是刚才那一页的可见顺序，新 → 旧。消息模式是筛中的源按时间 + 搜索筛过的消息
- * （与表格同一份混排顺序）；订阅源表格是范围内按时间 + 搜索 + 主题筛过的消息。
+ * 「动态」的阅读列表（订阅页动态方案批 2）：范围内的源（不认主题多选——侧栏管范围）、再叠订阅源筛选（失效的剔掉，
+ * 剔光了就是不筛）里，按时间 + 状态 + 搜索命中的消息，不分组、新 → 旧；ignored 一律拿掉。
+ * 搜索命中标题、摘要或源名——源名命中时这个源在时间 + 状态下的消息都算。
+ */
+export function streamItems(
+  feeds: Feed[], items: FeedItem[], scope: FeedScope, filters: FeedFilters, folders: FeedFolder[] = [],
+  now: number = Date.now(),
+): FeedItem[] {
+  const own = { ...filters, folderIds: [] };
+  const active = activeFeedIds(feeds, folders, scope, own);
+  const wanted = new Set(active.length ? active : feedsInScope(feeds, folders, scope).map(feed => feed.id));
+  const needle = needleOf(filters.q);
+  const nameHit = new Set(feeds.filter(feed => wanted.has(feed.id) && hit(feed.title, needle)).map(feed => feed.id));
+  const loose = { ...own, q: '' };
+  return sortItemsNewestFirst(filterItems(items.filter(item => wanted.has(item.feedId)), loose, now).filter(item =>
+    nameHit.has(item.feedId) || hit(item.title, needle) || hit(item.summary ?? '', needle)));
+}
+
+/**
+ * 正文页「上一篇 / 下一篇」的范围：与「动态」列表同一顺序、同一套筛选（streamItems），新 → 旧。
  * 故意不按状态筛——打开即已看，按「未看」筛着时刚读的那条会立刻掉出范围，翻篇就断了。
  */
 export function readingRange(
   feeds: Feed[], items: FeedItem[], scope: FeedScope, filters: FeedFilters, folders: FeedFolder[] = [],
   now: number = Date.now(),
 ): FeedItem[] {
-  const active = activeFeedIds(feeds, folders, scope, filters);
-  if (active.length) return messageItems(feeds, items, active, { ...filters, status: 'all' }, now);
-  const rows = buildSourceRows(feeds, items, scope, { ...filters, status: 'all' }, DEFAULT_SORT, folders, now);
-  return sortItemsNewestFirst(rows.flatMap(row => row.items));
+  return streamItems(feeds, items, scope, { ...filters, status: 'all' }, folders, now);
+}
+
+/** 连续拉取失败到这个次数才算「拉取失败」（偶发一两次不打扰）。 */
+export const FETCH_FAIL_THRESHOLD = 3;
+
+/** 订阅源的健康状态：正常 / 已暂停 / 拉取失败。 */
+export type FeedHealth = 'ok' | 'paused' | 'failing';
+
+/** 暂停优先于失败：暂停期间不拉，失败记录是暂停前留下的，不该再催人去修。 */
+export function feedHealth(feed: Feed): FeedHealth {
+  if (!feed.enabled) return 'paused';
+  return feed.failCount >= FETCH_FAIL_THRESHOLD ? 'failing' : 'ok';
+}
+
+/** 管理订阅的筛选（与动态的 FeedFilters 各存各的）。 */
+export interface ManageFilters {
+  /** 搜索源名 */
+  q: string;
+  /** 主题多选（只在全部页生效）；null = 「未分类」。空数组 = 不筛。 */
+  folderIds: (string | null)[];
+  /** 健康状态单选；null = 不筛。 */
+  health: FeedHealth | null;
+}
+
+export function defaultManageFilters(): ManageFilters {
+  return { q: '', folderIds: [], health: null };
+}
+
+export function isDefaultManageFilters(filters: ManageFilters): boolean {
+  return !filters.q.trim() && filters.folderIds.length === 0 && filters.health === null;
+}
+
+/** 管理订阅表格的一行。 */
+export interface ManageRow {
+  feed: Feed;
+  /** 所在主题（null = 未分类） */
+  folderId: string | null;
+  /** 最新一条消息的时间（itemTime 口径，ignored 不算）；null = 还没有消息 */
+  latestAt: number | null;
+  /** 这个源还有没看过的（未看小蓝点） */
+  hasUnseen: boolean;
+  health: FeedHealth;
+}
+
+/**
+ * 管理订阅的行：范围内的全部源（不看时间、消息状态），叠搜索源名、主题多选（只在全部页）、健康状态，再排序。
+ * 排序：最近更新按最新一条比，没有消息的行不论升降都垫底；名字按中文排序规则比。
+ */
+export function manageRows(
+  feeds: Feed[],
+  items: FeedItem[],
+  scope: FeedScope,
+  filters: ManageFilters,
+  sort: FeedSort = DEFAULT_SORT,
+  folders: FeedFolder[] = [],
+): ManageRow[] {
+  const latest = new Map<string, number>();
+  const unseen = new Set<string>();
+  for (const item of items) {
+    if (item.status === 'ignored') continue;
+    if (item.status === 'unseen') unseen.add(item.feedId);
+    const ts = itemTime(item);
+    if (ts > (latest.get(item.feedId) ?? -Infinity)) latest.set(item.feedId, ts);
+  }
+  const needle = needleOf(filters.q);
+  const rows = feedsInScope(feeds, folders, scope, scope.kind === 'all' ? filters.folderIds : [])
+    .filter(feed => hit(feed.title, needle))
+    .map((feed): ManageRow => ({
+      feed,
+      folderId: feedFolderOf(feed, folders),
+      latestAt: latest.get(feed.id) ?? null,
+      hasUnseen: unseen.has(feed.id),
+      health: feedHealth(feed),
+    }))
+    .filter(row => !filters.health || row.health === filters.health);
+
+  const sign = sort.dir === 'asc' ? 1 : -1;
+  const collator = new Intl.Collator('zh-Hans-CN');
+  return rows
+    .map((row, index) => ({ row, index }))
+    .sort((a, b) => {
+      let diff: number;
+      if (sort.key === 'name') {
+        diff = sign * collator.compare(a.row.feed.title, b.row.feed.title);
+      } else {
+        const la = a.row.latestAt, lb = b.row.latestAt;
+        if (la === null || lb === null) diff = la !== null ? -1 : lb !== null ? 1 : 0;
+        else diff = sign * (la - lb);
+      }
+      return diff || a.index - b.index;
+    })
+    .map(({ row }) => row);
 }
 
 /** 有消息的日子（本地日零点），日历上点小蓝点用。 */

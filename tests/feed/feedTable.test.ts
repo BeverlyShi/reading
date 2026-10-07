@@ -1,19 +1,21 @@
 /**
- * 订阅表格 · 范围、筛选与成行
+ * 订阅页 · 范围、筛选与成行
  *
  * 覆盖：时间预设与徽标、更新时间说法、默认筛选判定、条目筛选（时间含两头 / 未看已看 / 标题搜索 / ignored 隐藏）、
- * 范围内的源（主题 / 未分类 / 指向已删主题 / 主题多选）、成行规则（源名命中、全部时间 + 全部状态时空源也成行）、
- * 两种排序（空行垫底）、翻篇范围（不按状态筛）、有消息的日子；预设存符号、用时按当前时间解析（跨午夜不过期）；
- * 勾选（Shift 连选一段）；订阅源筛选（失效的源剔掉、选项范围与分组、徽标、点源名替换筛选）、
- * 消息模式的消息（多源混排、源名命中搜索）与翻篇范围、发布时间说法（今天 / 昨天 / 日期 / 跨年带年份）。
+ * 范围内的源（主题 / 未分类 / 指向已删主题 / 主题多选）、管理订阅的行（全部源、搜索源名 / 主题 / 健康状态、
+ * 两种排序空行垫底、暂停优先于失败）与「最近更新」相对时间、翻篇范围（不按状态筛）、有消息的日子；
+ * 预设存符号、用时按当前时间解析（跨午夜不过期）；勾选（Shift 连选一段）；
+ * 订阅源筛选（失效的源剔掉、选项范围与分组、徽标、点源名替换筛选）、动态列表（范围 / 订阅源筛选 / 不认主题筛选 /
+ * 搜索标题摘要源名）与翻篇范围。
  */
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import {
-  activeFeedIds, addDays, buildSourceRows, defaultFilters, feedFilterBadges, feedFilterOptions, feedFolderOf,
-  feedsInScope, filterItems, focusFeedState, formatPublishedAt, formatUpdatedAt, isDefaultFilters, itemDays,
-  matchPreset, messageItems, presetRange, readingRange, resolveTime, scopedFilters, timeRangeLabel, toggleRowSelection,
+  activeFeedIds, addDays, defaultFilters, defaultManageFilters, feedFilterBadges, feedFilterOptions, feedFolderOf,
+  feedHealth, feedsInScope, filterItems, focusFeedState, formatUpdatedAt, isDefaultFilters, isDefaultManageFilters, itemDays,
+  manageRows, matchPreset, presetRange, readingRange, resolveTime, scopedFilters, streamItems, timeRangeLabel, toggleRowSelection,
   type FeedFilters,
 } from '../../src/services/feed/feedTable';
+import { formatAgo, formatMonthDay, STALE_AFTER_MS } from '../../src/services/feed/formatTime';
 import { startOfDay } from '../../src/services/feed/itemTime';
 import type { Feed, FeedFolder, FeedItem } from '../../src/services/feed/types';
 
@@ -145,64 +147,112 @@ describe('范围里的源', () => {
   });
 });
 
-describe('buildSourceRows', () => {
+describe('manageRows', () => {
   const folders = [folder('ai', 'AI 前沿')];
   const feeds = [
     feed('a', 'Anthropic', 'ai'),
-    feed('b', 'Bloomberg', null, { enabled: false }),
+    feed('b', 'Bloomberg', null, { enabled: false, failCount: 5 }),
     feed('c', 'Cnn', null),
+    feed('d', 'Dw', null, { failCount: 3, lastError: 'HTTP 503' }),
+    feed('e', 'Engadget', null, { failCount: 2 }),
   ];
   const items = [
-    item('a1', 'a', at(7, 10), 'unseen', '可解释性'),
-    item('a2', 'a', at(7, 8), 'seen', '模型发布'),
-    item('a3', 'a', at(3), 'seen'),
-    item('b1', 'b', at(7, 12), 'seen', 'Markets'),
-    item('b2', 'b', at(5), 'unseen'),
+    item('a1', 'a', at(7, 10), 'unseen'),
+    item('a2', 'a', at(3), 'seen'),
+    item('b1', 'b', at(5), 'seen'),
+    item('bi', 'b', at(7, 12), 'ignored'),
+    item('d1', 'd', at(6), 'seen'),
   ];
-  const rowIds = (rows: ReturnType<typeof buildSourceRows>) => rows.map(row => row.feed.id);
+  const none = defaultManageFilters();
+  const rowIds = (rows: ReturnType<typeof manageRows>) => rows.map(row => row.feed.id);
 
-  it('至少命中一条才成行；命中的消息新 → 旧，最新一条做「消息」列；红点不受筛选影响', () => {
-    const rows = buildSourceRows(feeds, items, { kind: 'all' }, filters(), undefined, folders);
-    expect(rowIds(rows)).toEqual(['b', 'a']);
-    const [b, a] = rows;
-    expect(ids(a.items)).toEqual(['a1', 'a2']);
-    expect(a.latest?.id).toBe('a1');
-    expect(a.folderId).toBe('ai');
-    expect(b.hasUnseen).toBe(true);
-    expect(b.folderId).toBeNull();
+  it('列出范围内全部源（没有消息的也在），最近更新 = 最新一条（ignored 不算），未看小蓝点、主题、健康状态', () => {
+    const rows = manageRows(feeds, items, { kind: 'all' }, none, undefined, folders);
+    expect(rowIds(rows)).toEqual(['a', 'd', 'b', 'c', 'e']);
+    const [a, , b, c] = rows;
+    expect(a).toMatchObject({ folderId: 'ai', latestAt: at(7, 10), hasUnseen: true, health: 'ok' });
+    expect(b).toMatchObject({ folderId: null, latestAt: at(5), hasUnseen: false, health: 'paused' });
+    expect(c.latestAt).toBeNull();
   });
 
-  it('全部时间 + 全部状态：没有消息的源也成行，排在最后', () => {
-    const rows = buildSourceRows(feeds, items, { kind: 'all' }, filters({ time: 'all' }), undefined, folders);
-    expect(rowIds(rows)).toEqual(['b', 'a', 'c']);
-    expect(rows[2].latest).toBeNull();
-    expect(rowIds(buildSourceRows(feeds, items, { kind: 'all' }, filters({ time: 'all', status: 'seen' }), undefined, folders)))
-      .toEqual(['b', 'a']);
+  it('搜索只认源名；主题多选只在全部页生效；健康状态单选', () => {
+    expect(rowIds(manageRows(feeds, items, { kind: 'all' }, { ...none, q: 'BLOOM' }, undefined, folders))).toEqual(['b']);
+    expect(rowIds(manageRows(feeds, items, { kind: 'all' }, { ...none, folderIds: ['ai'] }, undefined, folders))).toEqual(['a']);
+    expect(rowIds(manageRows(feeds, items, { kind: 'folder', folderId: null }, { ...none, folderIds: ['ai'] }, undefined, folders)))
+      .toEqual(['d', 'b', 'c', 'e']);
+    expect(rowIds(manageRows(feeds, items, { kind: 'all' }, { ...none, health: 'failing' }, undefined, folders))).toEqual(['d']);
+    expect(rowIds(manageRows(feeds, items, { kind: 'all' }, { ...none, health: 'paused' }, undefined, folders))).toEqual(['b']);
+    expect(rowIds(manageRows(feeds, items, { kind: 'all' }, { ...none, health: 'ok' }, undefined, folders))).toEqual(['a', 'c', 'e']);
   });
 
-  it('搜索：源名命中时它的消息都算；否则只算标题命中的', () => {
-    const byName = buildSourceRows(feeds, items, { kind: 'all' }, filters({ q: 'anthro' }), undefined, folders);
-    expect(rowIds(byName)).toEqual(['a']);
-    expect(ids(byName[0].items)).toEqual(['a1', 'a2']);
-    const byTitle = buildSourceRows(feeds, items, { kind: 'all' }, filters({ q: '模型' }), undefined, folders);
-    expect(rowIds(byTitle)).toEqual(['a']);
-    expect(ids(byTitle[0].items)).toEqual(['a2']);
-    expect(rowIds(buildSourceRows(feeds, items, { kind: 'all' }, filters({ time: 'all', q: 'cnn' }), undefined, folders)))
-      .toEqual(['c']);
+  it('排序：最近更新升降（没有消息的都垫底）、名字升降', () => {
+    expect(rowIds(manageRows(feeds, items, { kind: 'all' }, none, { key: 'time', dir: 'asc' }, folders))).toEqual(['b', 'd', 'a', 'c', 'e']);
+    expect(rowIds(manageRows(feeds, items, { kind: 'all' }, none, { key: 'name', dir: 'asc' }, folders))).toEqual(['a', 'b', 'c', 'd', 'e']);
+    expect(rowIds(manageRows(feeds, items, { kind: 'all' }, none, { key: 'name', dir: 'desc' }, folders))).toEqual(['e', 'd', 'c', 'b', 'a']);
   });
 
-  it('主题范围与全部页的主题多选（多选只在全部页生效）', () => {
-    expect(rowIds(buildSourceRows(feeds, items, { kind: 'folder', folderId: 'ai' }, filters(), undefined, folders))).toEqual(['a']);
-    expect(rowIds(buildSourceRows(feeds, items, { kind: 'all' }, filters({ folderIds: ['ai'] }), undefined, folders))).toEqual(['a']);
-    expect(rowIds(buildSourceRows(feeds, items, { kind: 'folder', folderId: null }, filters({ folderIds: ['ai'] }), undefined, folders)))
-      .toEqual(['b']);
+  it('feedHealth：暂停优先于失败；连续失败 ≥3 次才算拉取失败', () => {
+    expect(feedHealth(feeds[1])).toBe('paused');
+    expect(feedHealth(feeds[3])).toBe('failing');
+    expect(feedHealth(feeds[4])).toBe('ok');
+    expect(isDefaultManageFilters(none)).toBe(true);
+    expect(isDefaultManageFilters({ ...none, health: 'ok' })).toBe(false);
+    expect(isDefaultManageFilters({ ...none, q: '  ' })).toBe(true);
   });
 
-  it('排序：更新时间升降（空行都垫底）、名称升降', () => {
-    const all = filters({ time: 'all' });
-    expect(rowIds(buildSourceRows(feeds, items, { kind: 'all' }, all, { key: 'time', dir: 'asc' }, folders))).toEqual(['a', 'b', 'c']);
-    expect(rowIds(buildSourceRows(feeds, items, { kind: 'all' }, all, { key: 'name', dir: 'asc' }, folders))).toEqual(['a', 'b', 'c']);
-    expect(rowIds(buildSourceRows(feeds, items, { kind: 'all' }, all, { key: 'name', dir: 'desc' }, folders))).toEqual(['c', 'b', 'a']);
+  it('formatAgo：刚刚 / N 分钟前 / N 小时前 / N 天前 / N 个月前；formatMonthDay 不在今年的带年份', () => {
+    expect(formatAgo(NOW - 20_000, NOW)).toBe('刚刚');
+    expect(formatAgo(NOW + 3_600_000, NOW)).toBe('刚刚');
+    expect(formatAgo(NOW - 5 * 60_000, NOW)).toBe('5 分钟前');
+    expect(formatAgo(NOW - 3 * 3_600_000, NOW)).toBe('3 小时前');
+    expect(formatAgo(NOW - 29 * 86_400_000, NOW)).toBe('29 天前');
+    expect(formatAgo(NOW - STALE_AFTER_MS, NOW)).toBe('1 个月前');
+    expect(formatAgo(NOW - 95 * 86_400_000, NOW)).toBe('3 个月前');
+    expect(formatMonthDay(at(3), NOW)).toBe('10月3日');
+    expect(formatMonthDay(new Date(2025, 11, 3).getTime(), NOW)).toBe('2025年12月3日');
+  });
+});
+
+describe('streamItems', () => {
+  const feeds = [feed('a', '甲', 'f1'), feed('b', '乙'), feed('c', '丙', 'gone')];
+  const folders = [folder('f1', '博客')];
+  const items = [
+    item('a1', 'a', at(7, 10), 'unseen'),
+    { ...item('b1', 'b', at(7, 12), 'seen'), summary: '摘要里有关键词' },
+    item('c1', 'c', at(7, 8), 'saved'),
+    item('a0', 'a', at(3), 'seen'),
+    item('ig', 'a', at(7, 11), 'ignored'),
+  ];
+  const all = { kind: 'all' } as const;
+
+  it('概览：范围内全部源混排、新 → 旧，默认只看今天，ignored 拿掉', () => {
+    expect(ids(streamItems(feeds, items, all, filters(), folders))).toEqual(['b1', 'a1', 'c1']);
+    expect(ids(streamItems(feeds, items, all, filters({ time: 'all' }), folders))).toEqual(['b1', 'a1', 'c1', 'a0']);
+  });
+
+  it('主题范围：只要这个主题的源；指向已删主题的源算未分类', () => {
+    expect(ids(streamItems(feeds, items, { kind: 'folder', folderId: 'f1' }, filters({ time: 'all' }), folders))).toEqual(['a1', 'a0']);
+    expect(ids(streamItems(feeds, items, { kind: 'folder', folderId: null }, filters(), folders))).toEqual(['b1', 'c1']);
+  });
+
+  it('不认主题多选（侧栏管范围）', () => {
+    expect(ids(streamItems(feeds, items, all, filters({ folderIds: ['f1'] }), folders))).toEqual(['b1', 'a1', 'c1']);
+  });
+
+  it('订阅源筛选：只留筛中的源；不在范围里的剔掉，剔光了就是不筛', () => {
+    expect(ids(streamItems(feeds, items, all, filters({ feedIds: ['a'], time: 'all' }), folders))).toEqual(['a1', 'a0']);
+    expect(ids(streamItems(feeds, items, { kind: 'folder', folderId: 'f1' }, filters({ feedIds: ['b'] }), folders))).toEqual(['a1']);
+  });
+
+  it('状态：未看 / 已看（saved 算已看）', () => {
+    expect(ids(streamItems(feeds, items, all, filters({ status: 'unseen' }), folders))).toEqual(['a1']);
+    expect(ids(streamItems(feeds, items, all, filters({ status: 'seen' }), folders))).toEqual(['b1', 'c1']);
+  });
+
+  it('搜索命中标题、摘要或源名（源名命中时这个源的都算）', () => {
+    expect(ids(streamItems(feeds, items, all, filters({ q: 'A1' }), folders))).toEqual(['a1']);
+    expect(ids(streamItems(feeds, items, all, filters({ q: '关键词' }), folders))).toEqual(['b1']);
+    expect(ids(streamItems(feeds, items, all, filters({ q: '甲', time: 'all' }), folders))).toEqual(['a1', 'a0']);
   });
 });
 
@@ -215,11 +265,11 @@ describe('readingRange', () => {
     item('ig', 'a', at(7, 11), 'ignored'),
   ];
 
-  it('表格范围：按时间 / 搜索筛、不按状态筛，新 → 旧', () => {
+  it('与动态列表同一顺序：按时间 / 搜索筛、不按状态筛，新 → 旧', () => {
     expect(ids(readingRange(feeds, items, { kind: 'all' }, filters({ status: 'unseen' })))).toEqual(['b1', 'a1']);
   });
 
-  it('消息模式：就是消息表格的可见顺序——筛中的源按时间 / 搜索筛（不按状态筛、ignored 除外），多源混排、新 → 旧', () => {
+  it('筛了订阅源：筛中的源按时间 / 搜索筛（不按状态筛、ignored 除外），多源混排、新 → 旧', () => {
     const all = { kind: 'all' } as const;
     expect(ids(readingRange(feeds, items, all, filters({ feedIds: ['a'] })))).toEqual(['a1']);
     expect(ids(readingRange(feeds, items, all, filters({ feedIds: ['a'], time: 'all', status: 'unseen' })))).toEqual(['a1', 'a0']);
@@ -227,7 +277,7 @@ describe('readingRange', () => {
     expect(ids(readingRange(feeds, items, all, filters({ feedIds: ['a', 'b'], time: 'all' })))).toEqual(['b1', 'a1', 'a0']);
   });
 
-  it('筛选里的源都不在范围里（被删了）就按订阅源表格的规则', () => {
+  it('筛选里的源都不在范围里（被删了）就当没筛', () => {
     expect(ids(readingRange(feeds, items, { kind: 'all' }, filters({ feedIds: ['gone'] })))).toEqual(['b1', 'a1']);
   });
 });
@@ -328,52 +378,5 @@ describe('订阅源筛选', () => {
     // 源还没读进来：只改订阅源筛选
     expect(focusFeedState({ kind: 'folder', folderId: 'dev' }, f, 'x', feeds, folders))
       .toEqual({ scope: { kind: 'folder', folderId: 'dev' }, filters: { ...f, feedIds: ['x'] } });
-  });
-});
-
-describe('消息模式', () => {
-  const items = [
-    item('a3', 'a', at(3, 8), 'seen', '旧闻'),
-    item('a7', 'a', at(7, 10), 'unseen', '今天的'),
-    item('a7b', 'a', at(7, 12, 30), 'saved', '今天中午'),
-    item('a6', 'a', at(6, 23, 59), 'archived', '昨晚'),
-    item('ig', 'a', at(7, 11), 'ignored'),
-    item('b7', 'b', at(7, 9)),
-  ];
-
-  const feeds = [feed('a', '甲'), feed('b', '乙报')];
-
-  it('messageItems：只要筛中的源，按时间 + 状态 + 标题筛，ignored 拿掉，新 → 旧', () => {
-    expect(ids(messageItems(feeds, items, ['a'], filters()))).toEqual(['a7b', 'a7']);
-    expect(ids(messageItems(feeds, items, ['a'], filters({ time: 'all' })))).toEqual(['a7b', 'a7', 'a6', 'a3']);
-    expect(ids(messageItems(feeds, items, ['a'], filters({ time: 'all', status: 'seen' })))).toEqual(['a7b', 'a6', 'a3']);
-    expect(ids(messageItems(feeds, items, ['a'], filters({ time: 'all', q: '今天' })))).toEqual(['a7b', 'a7']);
-  });
-
-  it('messageItems：多个源按时间混排；搜索命中源名时这个源在时间 + 状态下的都算', () => {
-    expect(ids(messageItems(feeds, items, ['a', 'b'], filters()))).toEqual(['a7b', 'a7', 'b7']);
-    expect(ids(messageItems(feeds, items, ['a', 'b'], filters({ q: '乙' })))).toEqual(['b7']);
-    expect(ids(messageItems(feeds, items, ['a', 'b'], filters({ q: '乙', status: 'unseen' })))).toEqual([]);
-    expect(ids(messageItems(feeds, items, ['a', 'b'], filters({ q: '中午' })))).toEqual(['a7b']);
-  });
-
-  it('formatPublishedAt：今天 / 昨天带钟点，更早报「M月D日 HH:MM」', () => {
-    expect(formatPublishedAt(at(7, 12, 55), NOW)).toBe('今天 12:55');
-    expect(formatPublishedAt(at(7, 0, 0), NOW)).toBe('今天 00:00');
-    expect(formatPublishedAt(at(6, 14, 28), NOW)).toBe('昨天 14:28');
-    expect(formatPublishedAt(at(6, 23, 59), NOW)).toBe('昨天 23:59');
-    expect(formatPublishedAt(at(3, 16, 45), NOW)).toBe('10月3日 16:45');
-    expect(formatPublishedAt(new Date(2026, 0, 1, 9, 5).getTime(), NOW)).toBe('1月1日 09:05');
-  });
-
-  it('formatPublishedAt：不在今年的带年份；跨年时 1月1日 的「昨天」仍是昨天', () => {
-    expect(formatPublishedAt(new Date(2025, 11, 3, 16, 45).getTime(), NOW)).toBe('2025年12月3日 16:45');
-    const newYear = new Date(2027, 0, 1, 10, 0).getTime();
-    expect(formatPublishedAt(new Date(2026, 11, 31, 22, 10).getTime(), newYear)).toBe('昨天 22:10');
-    expect(formatPublishedAt(new Date(2026, 11, 30, 22, 10).getTime(), newYear)).toBe('2026年12月30日 22:10');
-  });
-
-  it('formatPublishedAt：未来的时间照日历日报', () => {
-    expect(formatPublishedAt(at(8, 9, 0), NOW)).toBe('10月8日 09:00');
   });
 });

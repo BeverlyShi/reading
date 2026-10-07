@@ -2,7 +2,7 @@
  * QuestionsPage — 主题首页（主题书架合并 · 批 2；工作台首页拆出后只剩主题这一块）
  *
  * 照已验收原型（.design/topic-merge-demo 的 home.js + views.css；页头照 .design/workbench-home 的 TopicsHome）：
- * 标题行左边是面包屑「工作台 › 主题」（不另起大标题，只留 sr-only 的 h1），右边搜索 /「显示」/「地图」/ 新建主题。
+ * 标题行左边是面包屑「工作台 / 主题」（共用 Breadcrumb，「主题」即本页 h1），右边搜索 /「显示」/「地图」/ 新建主题。
  * 状态分组（.design/topic-status-groups）：「显示」面板选布局（文件夹 / 列表 / 看板）、分组（按状态 / 不分组）、排序（最近编辑 / 名称），
  * 偏好连同各组收起落 localStorage（services/topics/topicsDisplayPrefs）。按状态分组时 研究中 → 待研究 → 阶段完成（默认收起），
  * 文件夹布局每组一条吸顶分组条（TopicStatusBand），列表布局是平铺不分组的表格（TopicsTable：表头排序、状态筛选只在列表、行内改状态），
@@ -26,7 +26,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { ChevronRight, Plus, Search } from 'lucide-react';
+import { Plus, Search } from 'lucide-react';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndex, useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useBookStore } from '@/stores/bookStore';
@@ -47,6 +47,7 @@ import {
 } from '@/services/topics/legacyGroups';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { Breadcrumb } from '@/components/Breadcrumb';
 import { WikiRootPrompt, useWikiTree } from '@/components/wiki/WikiTabShared';
 import { KnowledgeMap } from '@/components/wiki/KnowledgeMap';
 import { useRelationMap } from '@/components/wiki/useRelationMap';
@@ -70,8 +71,6 @@ function titleOf(rel: string): string {
 }
 
 const ZONE_HEAD = 'mb-3.5 flex min-h-9 items-center gap-2';
-/** .crumbs button */
-const CRUMB = 'rounded-md px-1.5 py-[3px] whitespace-nowrap hover:bg-muted hover:text-foreground';
 
 export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
   onOpenPage: (rel: string) => void;
@@ -508,12 +507,9 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
       <div ref={scrollRef} className={cn('min-h-0 flex-1 overflow-auto px-6', boardOn ? 'flex flex-col pb-6' : 'pb-[110px]')}>
         {/* 上边距放在里面：滚动容器自己带 padding-top 时吸顶的分组条 / 表头会停在留白下沿，卡片从缝里透出来 */}
         <section aria-label="主题" className={cn('pt-2', boardOn && 'flex flex-1 flex-col')}>
-          <h1 className="sr-only">主题</h1>
           <div className={ZONE_HEAD}>
-            <nav aria-label="主题首页导航" className="flex items-center gap-0.5 text-xs text-muted-foreground">
-              <button type="button" onClick={onOpenWorkbenchHome} className={CRUMB}>工作台</button>
-              <ChevronRight aria-hidden="true" className="size-3 shrink-0" />
-              <span aria-current="page" className="px-1.5 py-[3px] text-foreground">主题</span>
+            <nav aria-label="主题首页导航" className="flex min-w-0">
+              <Breadcrumb items={[{ label: '工作台', onClick: onOpenWorkbenchHome }, { label: '主题' }]} />
             </nav>
             <span className="flex-1" />
             {!mapOn && (

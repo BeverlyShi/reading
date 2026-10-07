@@ -1,12 +1,13 @@
 /**
  * TopicWorkspaceHeader — 主题工作区头部（照原型 topic.js 的 `.ws-head`，高 56，横跨左栏与标签区）。
  *
- * 左：面包屑「主题 › 主题标题」（「主题」回主题首页）。右：目录开关、状态胶囊（.status-btn，下拉改状态）、添加资料、
+ * 左：面包屑「主题 / 主题标题」（共用 Breadcrumb）（「主题」回主题首页）。右：目录开关、状态胶囊（.status-btn，下拉改状态）、添加资料、
  * 新建文档、图钉切换、「⋯」（与首页主题卡同一套菜单）。动作都由调用方给。主题没有正文，不出目录开关（只有还没迁过正文的存量主题才出）。
  */
 
-import { ChevronDown, ChevronRight, List, MoreHorizontal, PenLine, Pin, Plus } from 'lucide-react';
+import { ChevronDown, List, MoreHorizontal, PenLine, Pin, Plus } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { Breadcrumb } from '@/components/Breadcrumb';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -15,8 +16,6 @@ import { BTN_SM_GHOST } from '@/components/materials/MaterialActions';
 import { StatusDot } from './topicVisuals';
 import { TopicMenuContent, TopicStatusRadioGroup } from './TopicActionsMenu';
 
-/** .crumbs button */
-const CRUMB = 'rounded-md px-1.5 py-[3px] whitespace-nowrap hover:bg-muted hover:text-foreground';
 /** .icon-btn */
 const ICON_BTN = 'flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring';
 
@@ -44,10 +43,8 @@ export function TopicWorkspaceHeader({
   const pinTitle = pinned ? '已固定到侧栏，点击取消' : '固定到侧栏';
   return (
     <div data-tauri-drag-region className="flex min-h-14 shrink-0 items-center gap-2 border-b border-border pt-3 pr-4 pb-2.5 pl-[18px]">
-      <nav aria-label="主题导航" className="flex min-w-0 flex-1 items-center gap-0.5 text-[13px] text-muted-foreground">
-        <button type="button" onClick={onOpenTopicsRoot} className={CRUMB}>主题</button>
-        <ChevronRight aria-hidden="true" className="size-3 shrink-0" />
-        <span aria-current="page" title={title} className="truncate px-1.5 py-[3px] font-semibold text-foreground">{title}</span>
+      <nav aria-label="主题导航" title={title} className="flex min-w-0 flex-1">
+        <Breadcrumb items={[{ label: '主题', onClick: onOpenTopicsRoot }, { label: title }]} />
       </nav>
 
       {showOutline && (

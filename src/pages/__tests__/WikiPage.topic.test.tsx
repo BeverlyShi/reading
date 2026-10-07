@@ -353,7 +353,7 @@ describe('WikiPage · 主题导入与导航竞态', () => {
     render(<WikiPageView {...props({ onOpenTopicsRoot, onBack })} />);
 
     const crumbs = within(screen.getByRole('navigation', { name: '主题导航' }));
-    expect(crumbs.getByText(state.page.title, { selector: '[aria-current="page"]' })).toBeInTheDocument();
+    expect(crumbs.getByRole('heading', { level: 1, name: state.page.title })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '主题' }));
     expect(onOpenTopicsRoot).not.toHaveBeenCalled();
     await act(async () => { finishSave(true); });

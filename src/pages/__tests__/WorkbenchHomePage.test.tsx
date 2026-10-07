@@ -75,10 +75,11 @@ beforeEach(async () => {
 });
 
 describe('标题行与审查提示条', () => {
-  it('标题只有「工作台」，不报数；没有未审查改动时不出提示条', () => {
+  it('页头是面包屑「工作台 / 概览」，不报数；没有未审查改动时不出提示条', () => {
     useTodoStore.setState({ root: '/wiki', status: 'ready', items: [todo('甲'), todo('乙'), todo('丙', true)] });
     renderPage();
-    expect(screen.getByRole('heading', { level: 1, name: '工作台' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: '概览' })).toBeInTheDocument();
+    expect(screen.getByText('工作台')).not.toHaveAttribute('role', 'button');
     expect(screen.queryByText(/个主题在研究中|件待办/)).toBeNull();
     expect(screen.queryByText(/个页面有未审查改动/)).toBeNull();
   });

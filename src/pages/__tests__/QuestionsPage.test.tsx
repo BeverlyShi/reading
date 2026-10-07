@@ -370,13 +370,12 @@ describe('原生主题（回归）', () => {
 });
 
 describe('页头', () => {
-  it('面包屑「工作台 › 主题」，点「工作台」回工作台首页；资料托盘与导入已搬走', () => {
+  it('面包屑「工作台 / 主题」，点「工作台」回工作台首页；资料托盘与导入已搬走', () => {
     renderPage();
     const crumbs = within(screen.getByRole('navigation', { name: '主题首页导航' }));
-    expect(crumbs.getByText('主题', { selector: '[aria-current="page"]' })).toBeInTheDocument();
+    expect(crumbs.getByRole('heading', { level: 1, name: '主题' })).toHaveClass('text-base', 'font-bold');
     fireEvent.click(crumbs.getByRole('button', { name: '工作台' }));
     expect(handlers.onOpenWorkbenchHome).toHaveBeenCalledOnce();
-    expect(screen.getByRole('heading', { level: 1, name: '主题' })).toHaveClass('sr-only');
     expect(screen.queryByRole('region', { name: '资料' })).toBeNull();
     expect(screen.queryByRole('button', { name: /^未归类|^全部资料|导入资料/ })).toBeNull();
   });

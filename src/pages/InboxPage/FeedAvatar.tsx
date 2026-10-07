@@ -1,5 +1,5 @@
 /**
- * FeedAvatar — 订阅源头像：有 favicon 用 favicon，没有就灰底首字母。订阅源表格、消息表格、订阅源筛选、发现页共用。
+ * FeedAvatar — 订阅源头像：有 favicon 用 favicon，没有就灰底首字母。管理订阅表格、动态列表、订阅源筛选、发现页共用。
  */
 import { cn } from '@/lib/utils';
 import type { Feed } from '@/services/feed/types';

@@ -35,7 +35,7 @@ vi.mock('../feedActions', async importOriginal => ({
   ...actions,
 }));
 vi.mock('../AddSourceDialog', () => ({ AddSourceDialog: () => null }));
-// 表格样式借自 FeedSourceTable，它连带的收录控件会一路引到 PDF 解析（jsdom 没有 DOMMatrix）；发现页用不到收录
+// 浮条外壳借自 FeedBulkBar，它连带的收录控件会一路引到 PDF 解析（jsdom 没有 DOMMatrix）；发现页用不到收录
 vi.mock('../CollectControls', () => ({}));
 
 const CATEGORIES: DirectoryCategory[] = [
