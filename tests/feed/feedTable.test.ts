@@ -5,13 +5,14 @@
  * 范围内的源（主题 / 未分类 / 指向已删主题 / 主题多选）、成行规则（源名命中、全部时间 + 全部状态时空源也成行）、
  * 两种排序（空行垫底）、翻篇范围（不按状态筛）、有消息的日子；预设存符号、用时按当前时间解析（跨午夜不过期）；
  * 勾选（Shift 连选一段）；订阅源筛选（失效的源剔掉、选项范围与分组、徽标、点源名替换筛选）、
- * 消息模式的消息（多源混排、源名命中搜索）与翻篇范围、发布时间说法（今天 / 昨天 / 日期 / 跨年带年份）。
+ * 消息模式的消息（多源混排、源名命中搜索）、动态列表（范围 / 订阅源筛选 / 不认主题筛选 / 搜索标题摘要源名）与翻篇范围、
+ * 发布时间说法（今天 / 昨天 / 日期 / 跨年带年份）。
  */
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import {
   activeFeedIds, addDays, buildSourceRows, defaultFilters, feedFilterBadges, feedFilterOptions, feedFolderOf,
   feedsInScope, filterItems, focusFeedState, formatPublishedAt, formatUpdatedAt, isDefaultFilters, itemDays,
-  matchPreset, messageItems, presetRange, readingRange, resolveTime, scopedFilters, timeRangeLabel, toggleRowSelection,
+  matchPreset, messageItems, presetRange, readingRange, resolveTime, scopedFilters, streamItems, timeRangeLabel, toggleRowSelection,
   type FeedFilters,
 } from '../../src/services/feed/feedTable';
 import { startOfDay } from '../../src/services/feed/itemTime';
@@ -206,6 +207,49 @@ describe('buildSourceRows', () => {
   });
 });
 
+describe('streamItems', () => {
+  const feeds = [feed('a', '甲', 'f1'), feed('b', '乙'), feed('c', '丙', 'gone')];
+  const folders = [folder('f1', '博客')];
+  const items = [
+    item('a1', 'a', at(7, 10), 'unseen'),
+    { ...item('b1', 'b', at(7, 12), 'seen'), summary: '摘要里有关键词' },
+    item('c1', 'c', at(7, 8), 'saved'),
+    item('a0', 'a', at(3), 'seen'),
+    item('ig', 'a', at(7, 11), 'ignored'),
+  ];
+  const all = { kind: 'all' } as const;
+
+  it('概览：范围内全部源混排、新 → 旧，默认只看今天，ignored 拿掉', () => {
+    expect(ids(streamItems(feeds, items, all, filters(), folders))).toEqual(['b1', 'a1', 'c1']);
+    expect(ids(streamItems(feeds, items, all, filters({ time: 'all' }), folders))).toEqual(['b1', 'a1', 'c1', 'a0']);
+  });
+
+  it('主题范围：只要这个主题的源；指向已删主题的源算未分类', () => {
+    expect(ids(streamItems(feeds, items, { kind: 'folder', folderId: 'f1' }, filters({ time: 'all' }), folders))).toEqual(['a1', 'a0']);
+    expect(ids(streamItems(feeds, items, { kind: 'folder', folderId: null }, filters(), folders))).toEqual(['b1', 'c1']);
+  });
+
+  it('不认主题多选（侧栏管范围）', () => {
+    expect(ids(streamItems(feeds, items, all, filters({ folderIds: ['f1'] }), folders))).toEqual(['b1', 'a1', 'c1']);
+  });
+
+  it('订阅源筛选：只留筛中的源；不在范围里的剔掉，剔光了就是不筛', () => {
+    expect(ids(streamItems(feeds, items, all, filters({ feedIds: ['a'], time: 'all' }), folders))).toEqual(['a1', 'a0']);
+    expect(ids(streamItems(feeds, items, { kind: 'folder', folderId: 'f1' }, filters({ feedIds: ['b'] }), folders))).toEqual(['a1']);
+  });
+
+  it('状态：未看 / 已看（saved 算已看）', () => {
+    expect(ids(streamItems(feeds, items, all, filters({ status: 'unseen' }), folders))).toEqual(['a1']);
+    expect(ids(streamItems(feeds, items, all, filters({ status: 'seen' }), folders))).toEqual(['b1', 'c1']);
+  });
+
+  it('搜索命中标题、摘要或源名（源名命中时这个源的都算）', () => {
+    expect(ids(streamItems(feeds, items, all, filters({ q: 'A1' }), folders))).toEqual(['a1']);
+    expect(ids(streamItems(feeds, items, all, filters({ q: '关键词' }), folders))).toEqual(['b1']);
+    expect(ids(streamItems(feeds, items, all, filters({ q: '甲', time: 'all' }), folders))).toEqual(['a1', 'a0']);
+  });
+});
+
 describe('readingRange', () => {
   const feeds = [feed('a', '甲'), feed('b', '乙')];
   const items = [
@@ -215,11 +259,11 @@ describe('readingRange', () => {
     item('ig', 'a', at(7, 11), 'ignored'),
   ];
 
-  it('表格范围：按时间 / 搜索筛、不按状态筛，新 → 旧', () => {
+  it('与动态列表同一顺序：按时间 / 搜索筛、不按状态筛，新 → 旧', () => {
     expect(ids(readingRange(feeds, items, { kind: 'all' }, filters({ status: 'unseen' })))).toEqual(['b1', 'a1']);
   });
 
-  it('消息模式：就是消息表格的可见顺序——筛中的源按时间 / 搜索筛（不按状态筛、ignored 除外），多源混排、新 → 旧', () => {
+  it('筛了订阅源：筛中的源按时间 / 搜索筛（不按状态筛、ignored 除外），多源混排、新 → 旧', () => {
     const all = { kind: 'all' } as const;
     expect(ids(readingRange(feeds, items, all, filters({ feedIds: ['a'] })))).toEqual(['a1']);
     expect(ids(readingRange(feeds, items, all, filters({ feedIds: ['a'], time: 'all', status: 'unseen' })))).toEqual(['a1', 'a0']);
@@ -227,7 +271,7 @@ describe('readingRange', () => {
     expect(ids(readingRange(feeds, items, all, filters({ feedIds: ['a', 'b'], time: 'all' })))).toEqual(['b1', 'a1', 'a0']);
   });
 
-  it('筛选里的源都不在范围里（被删了）就按订阅源表格的规则', () => {
+  it('筛选里的源都不在范围里（被删了）就当没筛', () => {
     expect(ids(readingRange(feeds, items, { kind: 'all' }, filters({ feedIds: ['gone'] })))).toEqual(['b1', 'a1']);
   });
 });

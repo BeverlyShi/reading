@@ -353,18 +353,33 @@ export function focusFeedState(
 }
 
 /**
- * 正文页「上一篇 / 下一篇」的范围：就是刚才那一页的可见顺序，新 → 旧。消息模式是筛中的源按时间 + 搜索筛过的消息
- * （与表格同一份混排顺序）；订阅源表格是范围内按时间 + 搜索 + 主题筛过的消息。
+ * 「动态」的阅读列表（订阅页动态方案批 2）：范围内的源（不认主题多选——侧栏管范围）、再叠订阅源筛选（失效的剔掉，
+ * 剔光了就是不筛）里，按时间 + 状态 + 搜索命中的消息，不分组、新 → 旧；ignored 一律拿掉。
+ * 搜索命中标题、摘要或源名——源名命中时这个源在时间 + 状态下的消息都算。
+ */
+export function streamItems(
+  feeds: Feed[], items: FeedItem[], scope: FeedScope, filters: FeedFilters, folders: FeedFolder[] = [],
+  now: number = Date.now(),
+): FeedItem[] {
+  const own = { ...filters, folderIds: [] };
+  const active = activeFeedIds(feeds, folders, scope, own);
+  const wanted = new Set(active.length ? active : feedsInScope(feeds, folders, scope).map(feed => feed.id));
+  const needle = needleOf(filters.q);
+  const nameHit = new Set(feeds.filter(feed => wanted.has(feed.id) && hit(feed.title, needle)).map(feed => feed.id));
+  const loose = { ...own, q: '' };
+  return sortItemsNewestFirst(filterItems(items.filter(item => wanted.has(item.feedId)), loose, now).filter(item =>
+    nameHit.has(item.feedId) || hit(item.title, needle) || hit(item.summary ?? '', needle)));
+}
+
+/**
+ * 正文页「上一篇 / 下一篇」的范围：与「动态」列表同一顺序、同一套筛选（streamItems），新 → 旧。
  * 故意不按状态筛——打开即已看，按「未看」筛着时刚读的那条会立刻掉出范围，翻篇就断了。
  */
 export function readingRange(
   feeds: Feed[], items: FeedItem[], scope: FeedScope, filters: FeedFilters, folders: FeedFolder[] = [],
   now: number = Date.now(),
 ): FeedItem[] {
-  const active = activeFeedIds(feeds, folders, scope, filters);
-  if (active.length) return messageItems(feeds, items, active, { ...filters, status: 'all' }, now);
-  const rows = buildSourceRows(feeds, items, scope, { ...filters, status: 'all' }, DEFAULT_SORT, folders, now);
-  return sortItemsNewestFirst(rows.flatMap(row => row.items));
+  return streamItems(feeds, items, scope, { ...filters, status: 'all' }, folders, now);
 }
 
 /** 有消息的日子（本地日零点），日历上点小蓝点用。 */

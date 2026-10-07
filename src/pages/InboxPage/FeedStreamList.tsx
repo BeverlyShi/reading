@@ -1,0 +1,200 @@
+/**
+ * FeedStreamList — 订阅页「动态」的阅读列表（订阅页动态方案批 2，照原型 Main.dc.html 的 `.list / .it`）。
+ *
+ * 一行一条消息，不按天分组，新 → 旧（页面用 feedTable.streamItems 排好传进来）：
+ * - 标题是主角（点了开正文）：未看 = 标题前蓝点 + 加粗；已看 = 整行文字变淡。
+ * - 标题下两行摘要（没有摘要就不占行）。
+ * - 小字 meta 行：源图标 + 源名（点了 = 订阅源筛选只留它）· 主题名（只在概览范围）· 时间 · 已收录到「X」（点了整屏阅读）。
+ * - 右侧操作平时隐藏，悬停 / 键盘聚焦 / 收录菜单开着 / 正在收录时出现：收录（安静款分裂按钮，已收录的不给）、
+ *   已看 / 未看切换、删除（置 ignored，toast 带撤销）。
+ * - 最左勾选框平时隐藏、悬停这一行才出；有任何一行勾上了就全部常显。Shift+点击连选一段——选择由页面持有（浮条在页面上）。
+ */
+import { useState, type ReactNode } from 'react';
+import { Eye, EyeOff, Trash2 } from 'lucide-react';
+import { Checkbox } from '@/components/ui/checkbox';
+import { cn } from '@/lib/utils';
+import { feedFolderOf, formatUpdatedAt, UNFILED_FOLDER_NAME } from '@/services/feed/feedTable';
+import { itemTime } from '@/services/feed/itemTime';
+import type { Feed, FeedFolder, FeedItem } from '@/services/feed/types';
+import { useInboxStore } from '@/stores/inboxStore';
+import { CollectSplitButton, useCollectItem, useSavedTopicLabel } from './CollectControls';
+import { FeedAvatar } from './FeedAvatar';
+import { deleteItems } from './feedActions';
+
+/** 平时隐藏、这一行悬停 / 行内有焦点 / 设备没有悬停能力时出现（行要带 `group`） */
+const REVEAL = cn(
+  'opacity-0 transition-opacity',
+  'group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100',
+);
+/** 行尾的小图标按钮（.ib） */
+const ICON_BTN = 'flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-[15px]';
+
+export function FeedStreamList({
+  items, feeds, folders, showTopic, selected, onToggleRow, onFocusFeed, onOpenItem, onOpenBook, empty,
+}: {
+  /** 消息，新 → 旧 */
+  items: FeedItem[];
+  /** meta 行查源名 / 图标用 */
+  feeds: Feed[];
+  folders: FeedFolder[];
+  /** meta 行报主题名：只在概览（全部）范围 */
+  showTopic: boolean;
+  /** 勾选的消息 id */
+  selected: ReadonlySet<string>;
+  /** 勾 / 取消勾一行；shift = 按住 Shift 点的（连选一段） */
+  onToggleRow: (itemId: string, shift: boolean) => void;
+  /** 点源名：订阅源筛选只留这个源 */
+  onFocusFeed: (feedId: string) => void;
+  onOpenItem: (itemId: string) => void;
+  /** 已收录到「X」：整屏阅读这份资料 */
+  onOpenBook: (bookId: string) => void;
+  /** 没有消息时显示的空态 */
+  empty: ReactNode;
+}) {
+  const setItemsStatus = useInboxStore(s => s.setItemsStatus);
+  const { busyId, collect, collectTo, dialog } = useCollectItem();
+  const savedLabel = useSavedTopicLabel();
+  /** 收录 ⌄ 菜单开着的那一行：鼠标移出也别收起操作区 */
+  const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
+  const feedById = new Map(feeds.map(feed => [feed.id, feed]));
+  const selecting = items.some(item => selected.has(item.id));
+  const now = Date.now();
+
+  const topicName = (feed: Feed | undefined) => {
+    const folderId = feed ? feedFolderOf(feed, folders) : null;
+    return folderId === null ? UNFILED_FOLDER_NAME : folders.find(folder => folder.id === folderId)?.name ?? UNFILED_FOLDER_NAME;
+  };
+
+  if (!items.length) return <>{empty}{dialog}</>;
+
+  return (
+    <>
+      <ul aria-label="动态" className="flex flex-col">
+        {items.map(item => {
+          const feed = feedById.get(item.feedId);
+          const isSelected = selected.has(item.id);
+          const unseen = item.status === 'unseen';
+          const saved = item.status === 'saved';
+          const busy = busyId === item.id;
+          const keep = busy || menuOpenId === item.id;
+          const label = saved ? savedLabel(item.savedBookId) : '';
+          return (
+            <li
+              key={item.id}
+              data-feed-item={item.id}
+              data-selected={isSelected || undefined}
+              className={cn(
+                'group relative flex gap-2.5 rounded-[10px] border-b border-border/60 py-4 pr-2.5 pl-1 transition-colors hover:bg-muted/40',
+                isSelected && 'bg-primary/5 hover:bg-primary/6',
+              )}
+            >
+              <div className={cn('flex w-[22px] shrink-0 justify-center pt-1', !(selecting || isSelected) && REVEAL)}>
+                <Checkbox
+                  aria-label={`选择${item.title}`}
+                  checked={isSelected}
+                  onClick={event => onToggleRow(item.id, event.shiftKey)}
+                />
+              </div>
+
+              <div className="min-w-0 flex-1">
+                <div className="flex items-start gap-2">
+                  {unseen
+                    ? <span role="img" aria-label="未看" title="未看" className="mt-[9px] size-[7px] shrink-0 rounded-full bg-primary" />
+                    : <span aria-hidden="true" className="mt-[9px] size-[7px] shrink-0" />}
+                  <button
+                    type="button"
+                    onClick={() => onOpenItem(item.id)}
+                    className={cn(
+                      'min-w-0 rounded-sm text-left text-[15px] leading-normal underline-offset-[3px] outline-hidden decoration-border hover:underline focus-visible:ring-2 focus-visible:ring-ring',
+                      unseen ? 'font-semibold text-foreground' : 'font-medium text-muted-foreground',
+                    )}
+                  >
+                    {item.title}
+                  </button>
+                </div>
+                {item.summary && (
+                  <p className={cn('mt-1 ml-[15px] line-clamp-2 text-[13px] leading-relaxed', unseen ? 'text-muted-foreground' : 'text-muted-foreground/70')}>
+                    {item.summary}
+                  </p>
+                )}
+                <div className="mt-2 ml-[15px] flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                  <button
+                    type="button"
+                    title="只看这个源"
+                    onClick={() => onFocusFeed(item.feedId)}
+                    className="inline-flex min-w-0 items-center gap-1.5 rounded-sm font-medium text-foreground/70 underline-offset-2 outline-hidden hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <FeedAvatar feed={feed} className="size-4 rounded-sm text-[9px]" />
+                    <span className="min-w-0 truncate">{feed?.title ?? '未知来源'}</span>
+                  </button>
+                  {showTopic && <><Sep /><span>{topicName(feed)}</span></>}
+                  <Sep />
+                  <span className="tabular-nums">{formatUpdatedAt(itemTime(item), now)}</span>
+                  {saved && (
+                    <>
+                      <Sep />
+                      {item.savedBookId ? (
+                        <button
+                          type="button"
+                          title="打开资料"
+                          onClick={() => onOpenBook(item.savedBookId!)}
+                          className="rounded-sm text-primary underline-offset-2 outline-hidden hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          已收录到{label === UNFILED_LABEL ? '「未归类」' : label}
+                        </button>
+                      ) : <span className="text-primary">已收录</span>}
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <div
+                data-row-actions=""
+                className={cn(
+                  'flex shrink-0 items-start gap-0.5 pt-px',
+                  keep ? 'opacity-100' : cn(REVEAL, 'pointer-events-none group-hover:pointer-events-auto group-focus-within:pointer-events-auto [@media(hover:none)]:pointer-events-auto'),
+                )}
+              >
+                {!saved && (
+                  <CollectSplitButton
+                    variant="quiet"
+                    busy={busy}
+                    onCollect={() => void collect(item.id)}
+                    onCollectTo={() => void collectTo(item.id)}
+                    onMenuOpenChange={open => setMenuOpenId(current => (open ? item.id : current === item.id ? null : current))}
+                  />
+                )}
+                <button
+                  type="button"
+                  aria-label={unseen ? '标记已看' : '标记未看'}
+                  title={unseen ? '标记已看' : '标记未看'}
+                  onClick={() => void setItemsStatus([item.id], unseen ? 'seen' : 'unseen')}
+                  className={ICON_BTN}
+                >
+                  {unseen ? <Eye /> : <EyeOff />}
+                </button>
+                <button
+                  type="button"
+                  aria-label="删除"
+                  title="删除"
+                  onClick={() => void deleteItems([item.id])}
+                  className={cn(ICON_BTN, 'hover:bg-destructive/8 hover:text-destructive')}
+                >
+                  <Trash2 />
+                </button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {dialog}
+    </>
+  );
+}
+
+/** savedTopicLabel 没有主题时的说法 */
+const UNFILED_LABEL = '未归类';
+
+function Sep() {
+  return <span aria-hidden="true" className="text-border">·</span>;
+}

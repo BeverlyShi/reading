@@ -294,11 +294,14 @@ export function ResetFiltersButton({ onClick }: { onClick: () => void }) {
 }
 
 export function FeedFilterBar({
-  filters, showTopics, folders, hasUnfiled, feedGroups, itemDays, searchPlaceholder, onChange, onReset, feedExtras, actions,
+  filters, showTopics, groupedFeeds = showTopics, folders, hasUnfiled, feedGroups, itemDays, searchPlaceholder, onChange, onReset,
+  feedExtras, actions,
 }: {
   filters: FeedFilters;
-  /** 主题多选只在全部页出现 */
+  /** 主题多选只在全部页出现（动态视图不出现，侧栏管范围） */
   showTopics: boolean;
+  /** 订阅源筛选按主题分组报组名（缺省跟着 showTopics：全部页分组） */
+  groupedFeeds?: boolean;
   folders: FeedFolder[];
   /** 有没归进主题的源：主题筛选里才列「未分类」 */
   hasUnfiled: boolean;
@@ -328,7 +331,7 @@ export function FeedFilterBar({
       )}
       <FeedSourceFilterMenu
         groups={feedGroups}
-        grouped={showTopics}
+        grouped={groupedFeeds}
         selected={filters.feedIds}
         onChange={feedIds => onChange({ feedIds })}
       />

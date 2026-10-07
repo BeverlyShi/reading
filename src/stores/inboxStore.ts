@@ -5,7 +5,7 @@
  * 日历往前翻才看得到老消息），范围（全部 / 某个主题）、筛选与排序都在内存里算（见 feed/feedTable）：
  * 量不大，每次切范围都打一次库反而更慢，也会让「标记已看」的乐观更新闪回。
  *
- * 范围与筛选只在内存里（不落盘），在订阅表格与正文页之间保留（读完返回还是同一份筛选）；
+ * 范围、视图（动态 / 管理订阅）与筛选只在内存里（不落盘），在列表与正文页之间保留（读完返回还是同一份筛选）；
  * 换范围只清搜索词、主题筛选与订阅源筛选。
  *
  * 拉取由 feed/scheduler 驱动，store 只负责在有新条目或拉取失败时把结果拽上屏。
@@ -71,6 +71,9 @@ function revivePendingUnsubscribe(url: string): string | null {
 // 正在抓全文的条目 → 那次抓取。StrictMode 双调 effect、或用户快速来回翻篇时，同一条只抓一次。
 const contentFetches = new Map<string, Promise<void>>();
 
+/** 订阅页的两个视图：动态（一行一条消息的阅读列表）/ 管理订阅（订阅源表格）。 */
+export type FeedView = 'stream' | 'manage';
+
 /** 一次收录的来龙去脉：撤销收录要知道资料是不是这次新建的、条目原先是什么状态。 */
 export interface SaveOrigin {
   bookId: string;
@@ -86,6 +89,8 @@ interface InboxStore {
   items: FeedItem[];
   /** 当前看的范围：全部订阅源 / 某个主题（null = 未分类）。 */
   scope: FeedScope;
+  /** 订阅页当前视图（默认动态）；侧栏范围对两个视图都生效。 */
+  feedView: FeedView;
   /** 订阅表格的筛选（时间默认今天）。 */
   filters: FeedFilters;
   sort: FeedSort;
@@ -101,6 +106,8 @@ interface InboxStore {
   loadItems: () => Promise<void>;
   /** 换范围：搜索词、主题筛选与订阅源筛选清掉，时间 / 状态 / 排序保留。 */
   setScope: (scope: FeedScope) => void;
+  /** 换视图；顺带改一部分筛选（比如管理订阅里点源名 = 回动态只看这个源）。 */
+  setFeedView: (view: FeedView, patch?: Partial<FeedFilters>) => void;
   setFilters: (patch: Partial<FeedFilters>) => void;
   /** 只看这个源：订阅源筛选换成只有它；当前范围装不下就换到它所在的主题（见 feedTable.focusFeedState）。 */
   focusFeed: (feedId: string) => void;
@@ -172,6 +179,7 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
   folders: [],
   items: [],
   scope: { kind: 'all' },
+  feedView: 'stream',
   filters: defaultFilters(),
   sort: DEFAULT_SORT,
   loading: false,
@@ -222,6 +230,10 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
 
   setScope(scope) {
     set({ scope, filters: { ...get().filters, q: '', folderIds: [], feedIds: [] } });
+  },
+
+  setFeedView(feedView, patch) {
+    set(patch ? { feedView, filters: { ...get().filters, ...patch } } : { feedView });
   },
 
   setFilters(patch) {
