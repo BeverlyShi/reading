@@ -1,7 +1,7 @@
 /**
  * InboxPage.test.tsx — 订阅页：订阅源表格（页头、列、成行与空态、筛选 / 排序 / 展开 / 打开）、
  * 订阅源筛选（选项范围与分组、多选、徽标、清除 / 重置 / 换范围清空、失效的源剔掉、点源名替换筛选）、
- * 消息模式（多源混排、订阅源列、按天分组、当天全选、行 ⋯ 已看 / 未看 / 删除、消息浮条标记已看 / 收录 / 删除及撤销、
+ * 消息模式（多源混排、订阅源列、不分组平铺与发布时间、行 ⋯ 已看 / 未看 / 删除、消息浮条标记已看 / 收录 / 删除及撤销、
  * 只筛一个源时的「管理这个订阅源」⋯ 与取消订阅后移出筛选、正文翻篇范围）、
  * 拉取失败 chip、失效范围退回全部；消息表格里「收录 ⌄」两条路径与撤销、已收录标签随归属变化；
  * 表格勾选（Shift 连选、表头全选 / 横杠、换筛选清空）、底部浮条、行 ⋯ 菜单、所在主题 chip、取消订阅确认（单个 / 多个）、
@@ -377,9 +377,8 @@ describe('订阅源表格 · 交互', () => {
 describe('消息模式（筛了一个订阅源）', () => {
   beforeEach(() => { useInboxStore.setState({ filters: msgFilters(['a']) }); });
 
-  const groupRows = () => [...document.querySelectorAll<HTMLElement>('[data-day-group]')];
   const itemBox = (id: string) => within(row(id)).getByRole('checkbox', { name: /^选择/ });
-  const dayBox = (label: string) => screen.getByRole('checkbox', { name: `选中${label}的全部消息` });
+  const allBox = () => screen.getByRole('checkbox', { name: '全选' });
   const bar = () => screen.queryByRole('toolbar', { name: '批量操作' });
   const lastToast = () => {
     const [message, options] = state.toast.mock.calls[state.toast.mock.calls.length - 1] as [string, { action?: { label: string; onClick: () => void } } | undefined];
@@ -397,23 +396,22 @@ describe('消息模式（筛了一个订阅源）', () => {
     expect(screen.getByRole('button', { name: '添加订阅源' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '重置' })).toBeInTheDocument();
     expect(screen.getAllByRole('columnheader').map(h => h.textContent)).toEqual(
-      ['', '订阅源', '消息', '更新时间', '收录状态', ''],
+      ['', '订阅源', '消息', '发布时间', '收录状态', ''],
     );
     expect(within(row('today')).getByRole('button', { name: '少数派' })).toBeInTheDocument();
   });
 
-  it('按天分组，新 → 旧；分组行「今天 9月13日 周日」/「9月1日 周二」；更新时间只报 HH:MM；ignored 不出现', () => {
+  it('不分组，新 → 旧平铺；发布时间带日期「今天 09:05 / 昨天 07:30 / 9月1日 08:00」；ignored 不出现', () => {
     setStore({
       filters: msgFilters(['a'], { time: 'all' }),
       items: [...store().items, item('lastweek', 'a', at(8, 1, 8, 0)), item('y', 'a', at(8, 12, 7, 30))],
     });
     renderPage();
-    expect(groupRows().map(el => el.querySelector('[role="row"]')!.textContent)).toEqual([
-      '今天9月13日 周日', '昨天9月12日 周六', '9月1日周二',
-    ]);
+    expect(screen.getAllByRole('row')).toHaveLength(5);
     expect(itemIds()).toEqual(['today', 'today2', 'y', 'lastweek']);
-    expect(row('today')).toHaveTextContent('09:05');
-    expect(row('today')).not.toHaveTextContent('今天');
+    expect(row('today')).toHaveTextContent('今天 09:05');
+    expect(row('y')).toHaveTextContent('昨天 07:30');
+    expect(row('lastweek')).toHaveTextContent('9月1日 08:00');
     expect(within(row('today')).getByRole('img', { name: '未看' })).toBeInTheDocument();
     expect(within(row('today2')).queryByRole('img', { name: '未看' })).not.toBeInTheDocument();
   });
@@ -454,30 +452,26 @@ describe('消息模式（筛了一个订阅源）', () => {
     expect(screen.getByText('已暂停')).toBeInTheDocument();
   });
 
-  it('分组行勾选框：选中 / 取消当天全部，部分选中显示横杠；表头全选；Shift 连选；浮条「已选 N 条」', () => {
+  it('没有分组行勾选框；表头全选（部分选中显示横杠）；Shift 连选；浮条「已选 N 条」', () => {
     setStore({ filters: msgFilters(['a'], { time: 'all' }), items: [...store().items, item('lastweek', 'a', at(8, 1, 8, 0))] });
     renderPage();
+    expect(screen.queryByRole('checkbox', { name: /的全部消息$/ })).not.toBeInTheDocument();
     expect(bar()).not.toBeInTheDocument();
     fireEvent.click(itemBox('today'));
-    expect(dayBox('今天')).toHaveAttribute('data-indeterminate');
+    expect(allBox()).toHaveAttribute('data-indeterminate');
     expect(bar()).toHaveTextContent('已选 1 条');
 
-    fireEvent.click(dayBox('今天'));
-    expect(itemBox('today2')).toHaveAttribute('aria-checked', 'true');
-    expect(dayBox('今天')).toHaveAttribute('aria-checked', 'true');
-    expect(itemBox('lastweek')).toHaveAttribute('aria-checked', 'false');
-    expect(screen.getByRole('checkbox', { name: '全选' })).toHaveAttribute('data-indeterminate');
-    expect(bar()).toHaveTextContent('已选 2 条');
-
-    fireEvent.click(dayBox('今天'));
+    fireEvent.click(itemBox('today'));
     expect(bar()).not.toBeInTheDocument();
 
     fireEvent.click(itemBox('today'));
     fireEvent.click(itemBox('lastweek'), { shiftKey: true });
+    expect(itemBox('today2')).toHaveAttribute('aria-checked', 'true');
+    expect(allBox()).toHaveAttribute('aria-checked', 'true');
     expect(bar()).toHaveTextContent('已选 3 条');
-    fireEvent.click(screen.getByRole('checkbox', { name: '全选' }));
+    fireEvent.click(allBox());
     expect(bar()).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('checkbox', { name: '全选' }));
+    fireEvent.click(allBox());
     expect(bar()).toHaveTextContent('已选 3 条');
   });
 
@@ -507,7 +501,7 @@ describe('消息模式（筛了一个订阅源）', () => {
 
   it('浮条「删除」：选中的都置 ignored；撤销把各条恢复成删除前的状态；做完清掉选择', async () => {
     renderPage();
-    fireEvent.click(dayBox('今天'));
+    fireEvent.click(allBox());
     fireEvent.click(within(bar()!).getByRole('button', { name: '删除' }));
     await waitFor(() => expect(state.actions.setItemsStatus).toHaveBeenCalledWith(['today', 'today2'], 'ignored'));
     expect(bar()).not.toBeInTheDocument();
@@ -519,7 +513,7 @@ describe('消息模式（筛了一个订阅源）', () => {
 
   it('浮条「标记已看」：只改其中没看过的，toast 带撤销（恢复成未看）', async () => {
     renderPage();
-    fireEvent.click(dayBox('今天'));
+    fireEvent.click(allBox());
     fireEvent.click(within(bar()!).getByRole('button', { name: '标记已看' }));
     await waitFor(() => expect(state.actions.setItemsStatus).toHaveBeenCalledWith(['today'], 'seen'));
     expect(lastToast().message).toBe('已标记为已看');
@@ -530,7 +524,7 @@ describe('消息模式（筛了一个订阅源）', () => {
   it('浮条「收录」：逐条收到资料库（已收录的跳过），toast「已收录到资料库」带撤销', async () => {
     setStore({ items: [...store().items, item('s', 'a', at(8, 13, 7, 0), { status: 'saved', savedBookId: 'b1' })] });
     renderPage();
-    fireEvent.click(dayBox('今天'));
+    fireEvent.click(allBox());
     expect(bar()).toHaveTextContent('已选 3 条');
     fireEvent.click(within(bar()!).getByRole('button', { name: '收录' }));
     await waitFor(() => expect(state.toast).toHaveBeenCalledWith('已收录到资料库', expect.anything()));
@@ -590,7 +584,7 @@ describe('消息模式（筛了一个订阅源）', () => {
 describe('消息模式（筛了多个订阅源）', () => {
   beforeEach(() => { useInboxStore.setState({ filters: msgFilters(['a', 'b'], { time: 'all' }) }); });
 
-  it('多个源的消息按时间混排、按天分组；每行订阅源列报它自己的源；没有「管理这个订阅源」', () => {
+  it('多个源的消息按时间混排、平铺；每行订阅源列报它自己的源；没有「管理这个订阅源」', () => {
     renderPage();
     expect(itemIds()).toEqual(['today', 'today2', 'yesterday', 'old']);
     expect(within(row('today')).getByRole('button', { name: '少数派' })).toBeInTheDocument();

@@ -284,7 +284,7 @@
 - **订阅源表格**（没筛订阅源）：`FeedSourceTable`，一个源一行（最新一条消息、更新时间、收录状态、⋯），
   勾选后底部 `FeedBulkBar`（标记已看 / 移动到… / 暂停·恢复 / 取消订阅）。成行与排序在 `services/feed/feedTable.ts`（`buildSourceRows`）。
   点源名 = `filters.feedIds` 换成只有它。
-- **消息表格**（筛了订阅源，「消息模式」）：`FeedItemTable`，筛中的源的消息混排、按天分组（`messageItems` / `groupItemsByDay`），
+- **消息表格**（筛了订阅源，「消息模式」）：`FeedItemTable`，筛中的源的消息混排、新 → 旧平铺不分组（`messageItems`；发布时间列 `formatPublishedAt`），
   多一列订阅源（点了 = 筛选只留它），勾选后底部 `FeedItemBulkBar`（标记已看 / 收录 / 删除）。只筛一个源时工具条上出它的
   「已暂停」/「拉取失败」与「管理这个订阅源」⋯（与表格行 ⋯ 同一个 `FeedRowMenu`，重命名走 `RenameFeedDialog`）。
 - **正文** `FeedItemReaderPane`：上一篇 / 下一篇的范围 = 刚才那一页的可见顺序（`readingRange`：消息模式是筛中的源按时间 / 搜索筛；

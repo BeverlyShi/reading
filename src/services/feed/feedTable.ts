@@ -4,8 +4,8 @@
  * 订阅页按「范围」出内容：全部订阅源 / 某个主题（feed_folders 一行，null = 虚拟的「未分类」）。
  * 范围之上再叠一层筛选：时间（预设符号，或日历上点出来的本地日零点起止，含两头）、状态（全部 / 未看 / 已看）、
  * 搜索词（命中源名或消息标题）、主题多选（只在全部页出现）、订阅源多选。
- * 订阅源筛选为空时表格一行一个源（buildSourceRows）；非空时进「消息模式」：筛中的源的消息混排、按天分组
- * （messageItems / groupItemsByDay）。筛选里不在当前范围的源由 scopedFilters 剔掉，只在算的时候剔，不写回 store。
+ * 订阅源筛选为空时表格一行一个源（buildSourceRows）；非空时进「消息模式」：筛中的源的消息混排、新 → 旧平铺
+ * （messageItems），时间列报「发布时间」（formatPublishedAt）。筛选里不在当前范围的源由 scopedFilters 剔掉，只在算的时候剔，不写回 store。
  *
  * 「已看」= 除 unseen 以外的可见状态（seen / saved / archived）；ignored 在所有列表里都隐藏。
  * 条目的「日」按 itemTime（published_at ?? fetched_at）落在本地哪一天算。
@@ -246,43 +246,19 @@ export function buildSourceRows(
     .map(({ row }) => row);
 }
 
-/** 消息表格按天分组的一组：day 是本地日零点。 */
-export interface DayGroup {
-  day: number;
-  /** 分组行的粗体部分：今天 / 昨天 / 10月3日 */
-  label: string;
-  /** 跟在后面的灰字：今天、昨天带日期和星期（10月7日 周三），更早的只报星期（周六） */
-  sub: string;
-  items: FeedItem[];
-}
-
-const WEEKDAY = '日一二三四五六';
-
-/** 分组行的说法：「今天 10月7日 周三 / 昨天 10月6日 周二 / 10月3日 周六」。 */
-export function dayGroupLabel(day: number, now: number = Date.now()): { label: string; sub: string } {
-  const today = startOfDay(now);
-  const week = `周${WEEKDAY[new Date(day).getDay()]}`;
-  if (day === today) return { label: '今天', sub: `${monthDay(day)} ${week}` };
-  if (day === addDays(today, -1)) return { label: '昨天', sub: `${monthDay(day)} ${week}` };
-  return { label: monthDay(day), sub: week };
-}
-
-/** 按 itemTime 落在本地哪一天分组，组与组内都新 → 旧。 */
-export function groupItemsByDay(items: FeedItem[], now: number = Date.now()): DayGroup[] {
-  const groups: DayGroup[] = [];
-  for (const item of sortItemsNewestFirst(items)) {
-    const day = startOfDay(itemTime(item));
-    const last = groups[groups.length - 1];
-    if (last && last.day === day) last.items.push(item);
-    else groups.push({ day, ...dayGroupLabel(day, now), items: [item] });
-  }
-  return groups;
-}
-
-/** 消息表格「更新时间」列：同一天的已经分在一组里，只报钟点 HH:MM。 */
-export function formatClock(ts: number): string {
+/**
+ * 消息表格「发布时间」列（itemTime 口径）：今天 12:55 / 昨天 14:28 / 10月3日 16:45；不在今年的带年份（2025年12月3日 16:45）。
+ * 未来的时间（feed 把发布时间写到了明天）不单独说法，照日历日报。
+ */
+export function formatPublishedAt(ts: number, now: number = Date.now()): string {
   const d = new Date(ts);
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const day = startOfDay(ts);
+  const today = startOfDay(now);
+  if (day === today) return `今天 ${hm}`;
+  if (day === addDays(today, -1)) return `昨天 ${hm}`;
+  const year = d.getFullYear() === new Date(now).getFullYear() ? '' : `${d.getFullYear()}年`;
+  return `${year}${monthDay(ts)} ${hm}`;
 }
 
 /**
@@ -416,16 +392,6 @@ export function toggleRowSelection(
     next.delete(id);
   } else {
     next.add(id);
-  }
-  return next;
-}
-
-/** 分组行的勾选框：这一组全选着就整组取消，否则整组补选上。返回新的选择集合，不改入参。 */
-export function toggleGroupSelection(selected: ReadonlySet<string>, ids: string[]): Set<string> {
-  const next = new Set(selected);
-  const all = ids.length > 0 && ids.every(id => next.has(id));
-  for (const id of ids) {
-    if (all) next.delete(id); else next.add(id);
   }
   return next;
 }

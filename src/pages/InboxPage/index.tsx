@@ -5,7 +5,7 @@
  * 页头面包屑「订阅」或「订阅 › 主题名」+ 刷新，工具条（搜索 / 时间 / 状态 /〔全部页〕主题 / 订阅源 / 重置 + 添加订阅源），
  * 下面的表格看订阅源筛选：
  * - 没筛订阅源：订阅源表格（FeedSourceTable），一行一个源，点源名 = 订阅源筛选只留它；
- * - 筛了订阅源：消息表格（FeedItemTable），筛中的源的消息混排、按天分组，消息浮条。只筛了一个源时，
+ * - 筛了订阅源：消息表格（FeedItemTable），筛中的源的消息混排、新 → 旧平铺，消息浮条。只筛了一个源时，
  *   工具条上跟着它的「已暂停」/「拉取失败」与「管理这个订阅源」⋯（同表格行 ⋯，重命名走小弹窗）。
  *
  * 筛选里不在当前范围的源由 feedTable.scopedFilters 在算的时候剔掉（不写回 store）。勾选只在本页内存里，换范围、改筛选就清掉。
@@ -22,8 +22,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { getAdjacentItemIds } from '@/services/feed/adjacentItems';
 import {
-  buildSourceRows, feedFilterOptions, feedFolderOf, feedsInScope, groupItemsByDay, itemDays, matchPreset, messageItems,
-  readingRange, scopedFilters, toggleGroupSelection, toggleRowSelection, UNFILED_FOLDER_NAME,
+  buildSourceRows, feedFilterOptions, feedFolderOf, feedsInScope, itemDays, matchPreset, messageItems,
+  readingRange, scopedFilters, toggleRowSelection, UNFILED_FOLDER_NAME,
 } from '@/services/feed/feedTable';
 import type { Feed } from '@/services/feed/types';
 import { useInboxStore } from '@/stores/inboxStore';
@@ -161,8 +161,8 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
     () => (view === 'list' && !msgMode ? buildSourceRows(feeds, items, scope, filters, sort, folders) : []),
     [view, msgMode, feeds, items, scope, filters, sort, folders],
   );
-  const dayGroups = useMemo(
-    () => (view === 'list' && msgMode ? groupItemsByDay(messageItems(feeds, items, filters.feedIds, filters)) : []),
+  const msgItems = useMemo(
+    () => (view === 'list' && msgMode ? messageItems(feeds, items, filters.feedIds, filters) : []),
     [view, msgMode, feeds, items, filters],
   );
   /** 日历上的小蓝点：当前范围（筛了订阅源就是这些源）里有消息的日子（不看时间 / 状态筛选） */
@@ -233,7 +233,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
     );
 
     const sourceOrder = rows.map(row => row.feed.id);
-    const itemOrder = dayGroups.flatMap(group => group.items.map(item => item.id));
+    const itemOrder = msgItems.map(item => item.id);
     const selectedFeeds = msgMode ? [] : rows.filter(row => selected.has(row.feed.id)).map(row => row.feed);
     const selectedItems = msgMode ? itemOrder.filter(id => selected.has(id)) : [];
 
@@ -273,11 +273,10 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
                 />
                 {msgMode ? (
                   <FeedItemTable
-                    groups={dayGroups}
+                    items={msgItems}
                     feeds={feeds}
                     selected={selected}
                     onToggleRow={toggleIn(itemOrder)}
-                    onToggleGroup={ids => { setSelected(prev => toggleGroupSelection(prev, ids)); selectAnchor.current = null; }}
                     onToggleAll={toggleAllIn(itemOrder)}
                     onFocusFeed={focusFeed}
                     onOpenItem={onOpenItem}

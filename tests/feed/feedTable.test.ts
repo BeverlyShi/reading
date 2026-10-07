@@ -4,15 +4,14 @@
  * 覆盖：时间预设与徽标、更新时间说法、默认筛选判定、条目筛选（时间含两头 / 未看已看 / 标题搜索 / ignored 隐藏）、
  * 范围内的源（主题 / 未分类 / 指向已删主题 / 主题多选）、成行规则（源名命中、全部时间 + 全部状态时空源也成行）、
  * 两种排序（空行垫底）、翻篇范围（不按状态筛）、有消息的日子；预设存符号、用时按当前时间解析（跨午夜不过期）；
- * 勾选（Shift 连选一段、分组行整天勾选）；订阅源筛选（失效的源剔掉、选项范围与分组、徽标、点源名替换筛选）、
- * 消息模式的消息（多源混排、源名命中搜索）与翻篇范围、按天分组与分组行说法、HH:MM。
+ * 勾选（Shift 连选一段）；订阅源筛选（失效的源剔掉、选项范围与分组、徽标、点源名替换筛选）、
+ * 消息模式的消息（多源混排、源名命中搜索）与翻篇范围、发布时间说法（今天 / 昨天 / 日期 / 跨年带年份）。
  */
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import {
-  activeFeedIds, addDays, buildSourceRows, dayGroupLabel, defaultFilters, feedFilterBadges, feedFilterOptions, feedFolderOf,
-  feedsInScope, filterItems, focusFeedState, formatClock, formatUpdatedAt, groupItemsByDay, isDefaultFilters, itemDays,
-  matchPreset, messageItems, presetRange, readingRange, resolveTime, scopedFilters, timeRangeLabel, toggleGroupSelection,
-  toggleRowSelection,
+  activeFeedIds, addDays, buildSourceRows, defaultFilters, feedFilterBadges, feedFilterOptions, feedFolderOf,
+  feedsInScope, filterItems, focusFeedState, formatPublishedAt, formatUpdatedAt, isDefaultFilters, itemDays,
+  matchPreset, messageItems, presetRange, readingRange, resolveTime, scopedFilters, timeRangeLabel, toggleRowSelection,
   type FeedFilters,
 } from '../../src/services/feed/feedTable';
 import { startOfDay } from '../../src/services/feed/itemTime';
@@ -266,21 +265,6 @@ describe('toggleRowSelection', () => {
   });
 });
 
-describe('toggleGroupSelection', () => {
-  const sorted = (set: Set<string>) => [...set].sort();
-
-  it('没选全就把这一组补齐（不动组外的）；已选全就整组取消', () => {
-    expect(sorted(toggleGroupSelection(new Set(['x', 'a']), ['a', 'b']))).toEqual(['a', 'b', 'x']);
-    expect(sorted(toggleGroupSelection(new Set(['x', 'a', 'b']), ['a', 'b']))).toEqual(['x']);
-  });
-
-  it('不改入参', () => {
-    const before = new Set(['a']);
-    toggleGroupSelection(before, ['a', 'b']);
-    expect([...before]).toEqual(['a']);
-  });
-});
-
 describe('订阅源筛选', () => {
   const folders = [folder('ai', 'AI 前沿'), folder('dev', '开发')];
   const feeds = [feed('a', '甲', 'ai'), feed('b', '乙', null), feed('c', '丙', 'dev'), feed('d', '丁', 'ai'), feed('e', '戊', 'gone')];
@@ -373,21 +357,23 @@ describe('消息模式', () => {
     expect(ids(messageItems(feeds, items, ['a', 'b'], filters({ q: '中午' })))).toEqual(['a7b']);
   });
 
-  it('groupItemsByDay：按本地日分组，组与组内都新 → 旧', () => {
-    const groups = groupItemsByDay(items.filter(i => i.feedId === 'a' && i.status !== 'ignored'), NOW);
-    expect(groups.map(g => g.day)).toEqual([day(7), day(6), day(3)]);
-    expect(groups.map(g => ids(g.items))).toEqual([['a7b', 'a7'], ['a6'], ['a3']]);
-    expect(groupItemsByDay([], NOW)).toEqual([]);
+  it('formatPublishedAt：今天 / 昨天带钟点，更早报「M月D日 HH:MM」', () => {
+    expect(formatPublishedAt(at(7, 12, 55), NOW)).toBe('今天 12:55');
+    expect(formatPublishedAt(at(7, 0, 0), NOW)).toBe('今天 00:00');
+    expect(formatPublishedAt(at(6, 14, 28), NOW)).toBe('昨天 14:28');
+    expect(formatPublishedAt(at(6, 23, 59), NOW)).toBe('昨天 23:59');
+    expect(formatPublishedAt(at(3, 16, 45), NOW)).toBe('10月3日 16:45');
+    expect(formatPublishedAt(new Date(2026, 0, 1, 9, 5).getTime(), NOW)).toBe('1月1日 09:05');
   });
 
-  it('分组行：今天 10月7日 周三 / 昨天 10月6日 周二 / 10月3日 周六', () => {
-    expect(dayGroupLabel(day(7), NOW)).toEqual({ label: '今天', sub: '10月7日 周三' });
-    expect(dayGroupLabel(day(6), NOW)).toEqual({ label: '昨天', sub: '10月6日 周二' });
-    expect(dayGroupLabel(day(3), NOW)).toEqual({ label: '10月3日', sub: '周六' });
+  it('formatPublishedAt：不在今年的带年份；跨年时 1月1日 的「昨天」仍是昨天', () => {
+    expect(formatPublishedAt(new Date(2025, 11, 3, 16, 45).getTime(), NOW)).toBe('2025年12月3日 16:45');
+    const newYear = new Date(2027, 0, 1, 10, 0).getTime();
+    expect(formatPublishedAt(new Date(2026, 11, 31, 22, 10).getTime(), newYear)).toBe('昨天 22:10');
+    expect(formatPublishedAt(new Date(2026, 11, 30, 22, 10).getTime(), newYear)).toBe('2026年12月30日 22:10');
   });
 
-  it('更新时间只报 HH:MM', () => {
-    expect(formatClock(at(7, 9, 5))).toBe('09:05');
-    expect(formatClock(at(6, 23, 59))).toBe('23:59');
+  it('formatPublishedAt：未来的时间照日历日报', () => {
+    expect(formatPublishedAt(at(8, 9, 0), NOW)).toBe('10月8日 09:00');
   });
 });
