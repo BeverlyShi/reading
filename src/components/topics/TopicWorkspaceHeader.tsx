@@ -49,7 +49,7 @@ export function TopicWorkspaceHeader({
 
       {showOutline && (
         <Button variant="ghost" aria-expanded={outlineOpen} onClick={onToggleOutline} className={cn(BTN_SM_GHOST, 'gap-1.5')}>
-          <List className="size-[13px]" />目录
+          <List className="size-3.5" />目录
         </Button>
       )}
 
@@ -68,11 +68,11 @@ export function TopicWorkspaceHeader({
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <Button variant="outline" disabled={!editable} onClick={onAddMaterial} className="h-7 gap-1.5 rounded-md px-2.5 text-xs font-medium">
-        <Plus className="size-[13px]" />添加资料
+      <Button variant="outline" disabled={!editable} onClick={onAddMaterial} className="h-7 gap-1.5 rounded-md px-2.5">
+        <Plus className="size-3.5" />添加资料
       </Button>
-      <Button onClick={onNewOutput} className="h-7 gap-1.5 rounded-md px-2.5 text-xs font-medium">
-        <PenLine className="size-[13px]" />新建主题页
+      <Button onClick={onNewOutput} className="h-7 gap-1.5 rounded-md px-2.5">
+        <PenLine className="size-3.5" />新建主题页
       </Button>
 
       <button
@@ -83,12 +83,12 @@ export function TopicWorkspaceHeader({
         onClick={onTogglePin}
         className={cn(ICON_BTN, pinned && 'bg-primary/10 text-primary hover:bg-primary/10 hover:text-primary')}
       >
-        <Pin className="size-[15px]" />
+        <Pin className="size-3.5" />
       </button>
 
       <DropdownMenu>
         <DropdownMenuTrigger aria-label={`主题操作：${title}`} title="更多" className={ICON_BTN}>
-          <MoreHorizontal className="size-[15px]" />
+          <MoreHorizontal className="size-3.5" />
         </DropdownMenuTrigger>
         <TopicMenuContent
           pinned={pinned}

@@ -12,9 +12,9 @@ import {
 } from '@/components/ui/dropdown-menu';
 
 /** .btn.sm.ghost */
-export const BTN_SM_GHOST = 'h-7 rounded-md px-2.5 text-xs font-medium text-foreground/70 hover:bg-muted hover:text-foreground';
+export const BTN_SM_GHOST = 'h-7 rounded-md px-2.5 text-[13px] text-foreground/70 hover:bg-muted hover:text-foreground';
 /** .btn.sm.quiet */
-export const BTN_SM_QUIET = 'h-7 gap-1.5 rounded-md bg-primary/10 px-2.5 text-xs font-medium text-primary hover:bg-primary/16 hover:text-primary';
+export const BTN_SM_QUIET = 'h-7 gap-1.5 rounded-md bg-primary/10 px-2.5 text-[13px] text-primary hover:bg-primary/16 hover:text-primary';
 
 /** .menu .opt */
 const MENU_ITEM = 'min-h-8 gap-2.5 px-2 py-1.5 text-[13px]';
@@ -60,7 +60,7 @@ export function MaterialMenu({ bookId, title, onOpenSettings, onAssign, onDelete
           className,
         )}
       >
-        <MoreHorizontal className="size-[15px]" />
+        <MoreHorizontal className="size-3.5" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-auto min-w-[196px]">
         {onOpenSettings && (

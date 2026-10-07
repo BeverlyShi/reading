@@ -34,7 +34,7 @@ import { FeedAvatar } from './FeedAvatar';
 import type { FeedFolder } from '@/services/feed/types';
 
 /** 虚线筛选按钮（.fbtn） */
-export const FILTER_BTN = 'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-dashed border-border bg-background px-2.5 text-[13px] font-medium outline-hidden transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-muted';
+export const FILTER_BTN = 'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-dashed border-border bg-background px-2.5 text-[13px] outline-hidden transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-muted';
 /** 按钮里竖线后面的灰底徽标（.bdg） */
 export const BADGE = 'rounded-sm bg-muted px-1.5 py-0.5 text-xs font-normal text-foreground';
 /** 弹层里的一行选项（.opt） */
@@ -145,7 +145,7 @@ function TimeFilter({ time, itemDays, onChange }: {
           }}
           components={{ DayButton: DotDayButton }}
           className="[--cell-size:--spacing(8)]"
-          classNames={{ weekday: 'flex-1 text-[11px] font-normal text-muted-foreground select-none' }}
+          classNames={{ weekday: 'flex-1 text-xs font-normal text-muted-foreground select-none' }}
         />
         <div className="-mx-1 -mb-1 flex flex-wrap gap-1.5 border-t border-border p-2">
           {PRESETS.map(option => (
@@ -245,7 +245,7 @@ function FeedSourceFilterMenu({ groups, grouped, selected, onChange }: {
       <PopoverContent align="start" className="max-h-[360px] w-60 overflow-y-auto bg-background p-1">
         {groups.map(group => (
           <div key={group.folderId ?? 'unfiled'} role="group" aria-label={grouped ? group.name : undefined}>
-            {grouped && <div className="px-2 pt-1.5 pb-1 text-[11px] text-muted-foreground">{group.name}</div>}
+            {grouped && <div className="px-2 pt-1.5 pb-1 text-xs text-muted-foreground">{group.name}</div>}
             {group.feeds.map(feed => {
               const on = selected.includes(feed.id);
               return (
@@ -254,7 +254,7 @@ function FeedSourceFilterMenu({ groups, grouped, selected, onChange }: {
                     checked={on}
                     onCheckedChange={() => onChange(on ? selected.filter(id => id !== feed.id) : [...selected, feed.id])}
                   />
-                  <FeedAvatar feed={feed} className="size-[18px] rounded-sm text-[9px]" />
+                  <FeedAvatar feed={feed} className="size-[18px] rounded-sm text-xs" />
                   <span className="min-w-0 flex-1 truncate">{feed.title}</span>
                 </label>
               );
@@ -392,7 +392,7 @@ export function ManageFilterBar({ filters, showTopics, folders, hasUnfiled, onCh
 /** 工具条右侧的「添加订阅源」 */
 export function AddSourceButton({ onClick }: { onClick: () => void }) {
   return (
-    <Button variant="outline" onClick={onClick} className="h-8 gap-1.5 px-3 text-[13px] font-medium">
+    <Button variant="outline" onClick={onClick} className="h-8 gap-1.5 px-3 text-[13px]">
       <Plus className="size-3.5" />添加订阅源
     </Button>
   );

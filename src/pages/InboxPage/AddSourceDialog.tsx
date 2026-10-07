@@ -39,7 +39,7 @@ function RssHubInstanceSetting() {
 
   return (
     <div className="space-y-2">
-      <label className="text-sm font-medium">RSSHub 实例</label>
+      <label className="text-xs text-muted-foreground">RSSHub 实例</label>
       <div className="flex gap-2">
         <Input
           value={draft}
@@ -120,7 +120,7 @@ export function AddSourceDialog({ open, onOpenChange, folderId = null }: {
 
         <div className="space-y-5">
           <div className="space-y-2">
-            <label className="text-sm font-medium">粘贴地址</label>
+            <label className="text-xs text-muted-foreground">粘贴地址</label>
             <div className="flex gap-2">
               <div className="relative flex-1">
                 <Rss className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -144,7 +144,7 @@ export function AddSourceDialog({ open, onOpenChange, folderId = null }: {
           <Separator />
 
           <div className="space-y-2">
-            <label className="text-sm font-medium">导入 OPML</label>
+            <label className="text-xs text-muted-foreground">导入 OPML</label>
             <div>
               <Button variant="outline" onClick={() => void importFromFile()}>
                 <FileUp />

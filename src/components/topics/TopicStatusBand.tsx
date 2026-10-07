@@ -33,7 +33,7 @@ export function TopicStatusBand({ status, open, onToggle, onCreate, selection }:
         >
           <ChevronRight aria-hidden="true" className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform duration-200', open && 'rotate-90')} />
           <StatusRing status={status} />
-          <span className="text-[14px] font-semibold">{label}</span>
+          <span className="text-sm font-semibold">{label}</span>
         </button>
         {selection && (
           <TopicCheckbox
@@ -52,7 +52,7 @@ export function TopicStatusBand({ status, open, onToggle, onCreate, selection }:
           onClick={onCreate}
           className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity outline-hidden group-hover/band:opacity-100 hover:bg-black/5 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <Plus className="size-[15px]" />
+          <Plus className="size-3.5" />
         </button>
       </div>
     </div>

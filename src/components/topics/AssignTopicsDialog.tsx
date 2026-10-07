@@ -151,7 +151,7 @@ function AssignBody({ bookIds, onCancel, onNewTopic, onFinish }: {
           <div className="py-5 text-center text-[13px] text-muted-foreground">没有匹配的主题</div>
         ) : groups.map(({ status, pages }) => (
           <div key={status} role="group" aria-label={STATUS_LABEL[status]}>
-            <div className="px-2 pt-1.5 pb-0.5 text-[11px] text-muted-foreground">{STATUS_LABEL[status]}</div>
+            <div className="px-2 pt-1.5 pb-0.5 text-xs text-muted-foreground">{STATUS_LABEL[status]}</div>
             {pages.map(page => {
               const on = picked.includes(page.rel);
               return (
@@ -167,7 +167,7 @@ function AssignBody({ bookIds, onCancel, onNewTopic, onFinish }: {
                   <CheckBox on={on} />
                   <StatusDot status={page.status as QuestionStatus} />
                   <span className="min-w-0 flex-1 truncate" title={page.title}>{page.title}</span>
-                  <span className="text-[11px] text-muted-foreground tabular-nums">{topicMaterialBookIds(page, books).length} 份</span>
+                  <span className="text-xs text-muted-foreground tabular-nums">{topicMaterialBookIds(page, books).length} 份</span>
                 </button>
               );
             })}

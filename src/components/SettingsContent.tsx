@@ -35,11 +35,11 @@ export function SettingsContent({
     <>
       {/* Header */}
       <div className="flex items-center justify-between px-4 py-3 border-b border-border/40 shrink-0">
-        <span className="text-sm font-medium">设置</span>
+        <span className="text-base font-semibold">设置</span>
         <SheetClose render={
           <Button variant="ghost" size="icon" className="h-7 w-7" />
         }>
-          <X className="h-4 w-4" />
+          <X className="size-4" />
         </SheetClose>
       </div>
 
@@ -47,7 +47,7 @@ export function SettingsContent({
 
         {/* Font family */}
         <div>
-          <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground mb-2">字体</p>
+          <p className="text-xs uppercase tracking-widest text-muted-foreground mb-2">字体</p>
           <div className="grid grid-cols-2 gap-1.5">
             {READER_FONTS.map(f => (
               <button
@@ -71,7 +71,7 @@ export function SettingsContent({
 
         {/* Font size */}
         <div>
-          <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground mb-2">字号</p>
+          <p className="text-xs uppercase tracking-widest text-muted-foreground mb-2">字号</p>
           <div className="flex gap-1">
             {READER_FONT_SIZES.map(size => (
               <button
@@ -94,7 +94,7 @@ export function SettingsContent({
 
         {/* DeepSeek API Key */}
         <div>
-          <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground mb-2">翻译 · DeepSeek Key</p>
+          <p className="text-xs uppercase tracking-widest text-muted-foreground mb-2">翻译 · DeepSeek Key</p>
           <div className="flex gap-1.5">
             <Input
               type="password"
@@ -119,7 +119,7 @@ export function SettingsContent({
 
         {/* 硅基流动 API Key（向量检索与精排） */}
         <div>
-          <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground mb-2">语义检索 · 硅基流动 Key</p>
+          <p className="text-xs uppercase tracking-widest text-muted-foreground mb-2">语义检索 · 硅基流动 Key</p>
           <div className="flex gap-1.5">
             <Input
               type="password"

@@ -258,7 +258,7 @@ export function TranscriptReaderPage({
       <div className="border-b border-border/50 bg-black/[0.02] p-3">
         {mediaError || !mediaUrl ? (
           <div className="flex items-center gap-2 rounded-lg bg-warning/10 px-3 py-2.5 text-[13px] text-warning">
-            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <AlertTriangle className="size-4 shrink-0" />
             源文件不可用（可能已被移动或删除）——文本仍可阅读，但无法播放。
           </div>
         ) : isVideo ? (
@@ -306,14 +306,14 @@ export function TranscriptReaderPage({
               >
                 {/* BEV-250：说话人切换处显示说话人标签（diarization；无说话人信息时不展示） */}
                 {b.speakerId != null && (i === 0 || blocks[i - 1].speakerId !== b.speakerId) && (
-                  <div className="mb-1 text-[11px] font-semibold text-progress">
+                  <div className="mb-1 text-xs font-semibold text-progress">
                     {speakerLabel(b.speakerId)}
                   </div>
                 )}
                 <button
                   onClick={e => { e.stopPropagation(); seekTo(b.startMs); }}
                   className={
-                    'mb-1.5 inline-flex items-center rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums transition-colors ' +
+                    'mb-1.5 inline-flex items-center rounded-md px-1.5 py-0.5 font-mono text-xs tabular-nums transition-colors ' +
                     (i === curIdx
                       ? 'bg-white text-warning'
                       : 'bg-muted text-muted-foreground group-hover:bg-progress/15 group-hover:text-progress')
@@ -322,6 +322,7 @@ export function TranscriptReaderPage({
                 >
                   {formatTimecode(b.startMs)}
                 </button>
+                {/* design-token-exception: 阅读器正文字号，不收敛 */}
                 <p className="font-serif text-[16.5px] leading-[1.95] text-foreground">{b.text}</p>
               </div>
             ))}

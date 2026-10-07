@@ -29,7 +29,7 @@ import { HOME_STATUS_ORDER, StatusRing } from './topicVisuals';
 import { groupCheckState, selectionCapture, type TopicEntry, type TopicItemHandlers } from './topicsLayout';
 
 const COLS = 'grid grid-cols-[44px_minmax(0,1fr)_180px_150px]';
-const TH = 'flex h-[42px] items-center gap-1.5 px-4 text-left font-medium outline-hidden hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset';
+const TH = 'flex h-[42px] items-center gap-1.5 px-4 text-left outline-hidden hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset';
 
 const ALL_SHOWN: Record<QuestionStatus, boolean> = { '未解答': true, '部分回答': true, '已回答': true };
 
@@ -63,7 +63,7 @@ export function TopicsTable({ entries, searching, sort, onSort, pinned, handlers
     body = (
       <div role="row" className="flex h-24 items-center justify-center gap-2.5 text-[13px] text-muted-foreground">
         <span role="cell">没有符合筛选的主题</span>
-        <button type="button" onClick={clearFilter} className="font-medium text-primary hover:underline">全部显示</button>
+        <button type="button" onClick={clearFilter} className="text-primary hover:underline">全部显示</button>
       </div>
     );
   } else if (visible.length === 0) {
@@ -74,7 +74,7 @@ export function TopicsTable({ entries, searching, sort, onSort, pinned, handlers
 
   return (
     <div role="table" aria-label="主题列表" className="mt-1 rounded-xl border border-border bg-background">
-      <div role="row" className={cn(COLS, 'group/head sticky top-0 z-10 rounded-t-xl border-b border-border bg-muted text-[12.5px] text-muted-foreground')}>
+      <div role="row" className={cn(COLS, 'group/head sticky top-0 z-10 rounded-t-xl border-b border-border bg-muted text-xs text-muted-foreground')}>
         <div role="columnheader" className="flex items-center justify-center">
           {order.length > 0 && (
             <TopicCheckbox
@@ -174,10 +174,10 @@ function TopicRow({ page, pinned, handlers, order }: {
           className="size-full"
         />
       </div>
-      <div role="cell" className="flex h-12 min-w-0 items-center gap-2 pr-4 pl-1 text-[14px] font-medium">
+      <div role="cell" className="flex h-12 min-w-0 items-center gap-2 pr-4 pl-1 text-sm font-semibold">
         {pinned && (
           <span role="img" aria-label="已固定到侧栏" title="已固定到侧栏" className="inline-flex shrink-0 text-muted-foreground">
-            <Pin className="size-[12px]" />
+            <Pin className="size-3" />
           </span>
         )}
         <InlineTopicTitle
@@ -231,7 +231,7 @@ function TopicRow({ page, pinned, handlers, order }: {
           onClick={event => event.stopPropagation()}
           className="absolute top-1/2 right-2 flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground opacity-0 outline-hidden group-hover/row:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:opacity-100"
         >
-          <MoreHorizontal className="size-[15px]" />
+          <MoreHorizontal className="size-3.5" />
         </DropdownMenuTrigger>
         <TopicMenuContent
           pinned={pinned}

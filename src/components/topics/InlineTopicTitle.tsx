@@ -168,7 +168,7 @@ function TitleEditor({ title, validate, onCommit, onCancel, inputClassName, clas
         {error && (
           <span
             role="alert"
-            className="absolute top-full left-0 z-20 mt-1 max-w-[280px] rounded-md bg-background px-1.5 py-0.5 text-[11.5px] leading-snug font-normal text-destructive shadow-[0_2px_8px_rgba(0,0,0,.08)] ring-1 ring-destructive/25"
+            className="absolute top-full left-0 z-20 mt-1 max-w-[280px] rounded-md bg-background px-1.5 py-0.5 text-xs leading-snug font-normal text-destructive shadow-[0_2px_8px_rgba(0,0,0,.08)] ring-1 ring-destructive/25"
           >
             {error}
           </span>
@@ -194,7 +194,7 @@ export function OpenTopicButton({ title, onOpen, className }: {
         onOpen();
       }}
       className={cn(
-        'inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md border border-border bg-background pr-1 pl-1.5 text-[12px] font-normal text-muted-foreground opacity-0 outline-hidden transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring',
+        'inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md border border-border bg-background pr-1 pl-1.5 text-xs font-normal text-muted-foreground opacity-0 outline-hidden transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring',
         className,
       )}
     >

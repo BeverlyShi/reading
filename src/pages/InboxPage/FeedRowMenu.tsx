@@ -54,7 +54,7 @@ export function RenameInput({ feed, onDone, className }: { feed: Feed; onDone: (
         if (e.key === 'Escape') { cancelled.current = true; onDone(); }
       }}
       aria-label={`订阅源名称：${feed.title}`}
-      className={cn('h-7 bg-background px-1.5 text-sm font-medium', className)}
+      className={cn('h-7 bg-background px-1.5 text-[13px]', className)}
     />
   );
 }

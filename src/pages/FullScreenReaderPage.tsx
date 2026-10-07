@@ -242,7 +242,7 @@ export function FullScreenReaderPage({ bookId, onBack, onOpenPage, onOpenBook, o
         )}
       </div>
       <Button variant="ghost" className={BTN_SM_QUIET} onClick={() => setAssigning(true)}>
-        <FolderPlus className="size-[13px]" />放进主题
+        <FolderPlus className="size-3.5" />放进主题
       </Button>
       <MaterialMenu
         bookId={book.id}
@@ -321,7 +321,7 @@ export function FullScreenReaderPage({ bookId, onBack, onOpenPage, onOpenBook, o
               drag.target.side === 'left' ? (split ? 'left-6' : 'left-3') : (split ? 'right-6' : 'right-3'),
             )}
           >
-            <span className="text-[12px] text-primary [writing-mode:vertical-rl]">分屏打开</span>
+            <span className="text-xs text-primary [writing-mode:vertical-rl]">分屏打开</span>
             <span
               className={cn(
                 'absolute inset-y-0 w-[3px] rounded-full bg-primary',

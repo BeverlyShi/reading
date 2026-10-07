@@ -43,23 +43,23 @@ export function LibraryFilterMenu({
       <PopoverTrigger
         className={cn(
           // .btn.ghost：与排序钮同款
-          'flex items-center gap-1.5 h-8 px-3 rounded-lg text-[13px] font-medium text-foreground/70 hover:bg-muted hover:text-foreground transition-colors',
+          'flex items-center gap-1.5 h-8 px-3 rounded-lg text-[13px] text-foreground/70 hover:bg-muted hover:text-foreground transition-colors',
           active && 'text-primary bg-primary/10 hover:bg-primary/10 hover:text-primary',
         )}
       >
         {icon}
         {label}
         {active && (
-          <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[11px] font-semibold text-primary-foreground tabular-nums">
+          <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-xs text-primary-foreground tabular-nums">
             {selected.length}
           </span>
         )}
-        <ChevronDown className="h-3.5 w-3.5 opacity-55" />
+        <ChevronDown className="size-3.5 opacity-55" />
       </PopoverTrigger>
       <PopoverContent align="end" className={width}>
         {/* Command 自带不透明的 bg-popover，会盖掉浮层那层毛玻璃，这里让它透出去 */}
         <Command shouldFilter={false} className="bg-transparent">
-          <div className="px-2 pt-1.5 pb-1 text-[11px] font-medium text-muted-foreground">{heading}</div>
+          <div className="px-2 pt-1.5 pb-1 text-xs text-muted-foreground">{heading}</div>
           <CommandList>
             {options.map(option => {
               const checked = selected.includes(option.value);
@@ -71,7 +71,7 @@ export function LibraryFilterMenu({
                   disabled={option.count === 0 && !checked}
                   data-checked={checked}
                   onSelect={() => onToggle(option.value)}
-                  className={cn('text-[13px]', checked && 'font-medium')}
+                  className="text-[13px]"
                 >
                   {option.dotColor ? (
                     <span className="size-2 shrink-0 rounded-full" style={{ background: option.dotColor }} />
@@ -137,7 +137,7 @@ export function LibraryFilterChips({ chips, total, matched, onClearAll }: {
             aria-label="移除筛选"
             className="flex size-4 items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/10 hover:text-foreground transition-colors"
           >
-            <X className="size-[11px]" />
+            <X className="size-3" />
           </button>
         </Badge>
       ))}

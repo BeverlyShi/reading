@@ -45,7 +45,7 @@ const SORT_OPTIONS: Array<{ value: MaterialsSort; label: string }> = [
 const TOPIC_CHIP_DOT = 'var(--muted-foreground)';
 
 /** .chip */
-export const CHIP = 'inline-flex h-[22px] max-w-[240px] shrink-0 items-center gap-[5px] rounded-full bg-muted px-2 text-[11px] whitespace-nowrap text-foreground/70';
+export const CHIP = 'inline-flex h-[22px] max-w-[240px] shrink-0 items-center gap-[5px] rounded-full bg-muted px-2 text-xs whitespace-nowrap text-foreground/70';
 /** .chip.link */
 export const CHIP_LINK = cn(CHIP, 'cursor-pointer hover:bg-foreground/8 hover:text-foreground');
 
@@ -211,7 +211,7 @@ export function MaterialsPage({
         <DropdownMenu>
           <DropdownMenuTrigger
             aria-label="排序"
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium text-foreground/70 outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] text-foreground/70 outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           >
             加入时间<ChevronDown aria-hidden="true" className="size-3" />
           </DropdownMenuTrigger>
@@ -281,14 +281,14 @@ export function MaterialsPage({
                     type="button"
                     title={book.title}
                     onClick={() => onOpenBook(book.id, filter)}
-                    className="group/title flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 text-left text-[13px] font-medium"
+                    className="group/title flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 text-left text-sm font-semibold"
                   >
                     {book.firstOpenedAt == null && (
                       <span role="img" aria-label="未读" title="未读" className="size-1.5 shrink-0 rounded-full bg-primary" />
                     )}
                     <span className="truncate group-hover/title:text-primary">{book.title}</span>
                   </button>
-                  <div className="truncate text-[11px] text-muted-foreground">{materialSubtitle(book)}</div>
+                  <div className="truncate text-xs text-muted-foreground">{materialSubtitle(book)}</div>
                 </div>
                 {isAll && (
                   <div data-testid="material-topics" className="flex w-[250px] shrink-0 gap-1 overflow-hidden">
@@ -305,7 +305,7 @@ export function MaterialsPage({
                     ) : <span className={CHIP}>未归类</span>}
                   </div>
                 )}
-                <div className="w-[60px] shrink-0 text-right text-[11px] text-muted-foreground tabular-nums">
+                <div className="w-[60px] shrink-0 text-right text-xs text-muted-foreground tabular-nums">
                   {formatMonthDayFromMs(book.createdAt)}
                 </div>
                 <div

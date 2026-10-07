@@ -61,7 +61,7 @@ function ViewTabs({ value, onChange }: { value: FeedView; onChange: (view: FeedV
             aria-selected={on}
             onClick={() => onChange(view)}
             className={cn(
-              'inline-flex h-7 items-center gap-1.5 rounded-[7px] px-3.5 text-[13px] font-medium outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring',
+              'inline-flex h-7 items-center gap-1.5 rounded-[7px] px-3.5 text-[13px] outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring',
               on
                 ? 'bg-background text-foreground shadow-[0_1px_2px_rgba(0,0,0,.08),0_0_0_1px_rgba(0,0,0,.03)]'
                 : 'text-muted-foreground hover:text-foreground',
@@ -190,7 +190,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
     const emptyState = (text: string, action: string, onAction: () => void) => (
       <div className="flex flex-col items-center gap-2.5 border-t border-border/60 px-4 py-14 text-[13px] text-muted-foreground">
         <span>{text}</span>
-        <Button variant="outline" className="h-8 px-3 text-[13px] font-medium text-foreground" onClick={onAction}>
+        <Button variant="outline" className="h-8 px-3 text-[13px] text-foreground" onClick={onAction}>
           {action}
         </Button>
       </div>

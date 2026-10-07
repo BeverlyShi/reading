@@ -106,11 +106,11 @@ function NewKnowledgeBody({ target, index, extraTitles, busy, onCancel, onCreate
     <div key={page.rel} role="group" aria-label={page.title} className="flex min-h-9 items-center gap-2.5 rounded-md px-2 py-1.5 text-[13px]">
       <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
       <span className="min-w-0 flex-1 truncate" title={page.title}>{page.title}</span>
-      <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">{inUse(page)}</span>
+      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{inUse(page)}</span>
       {tail}
     </div>
   );
-  const caption = (text: string) => <div className="px-2 pt-1.5 pb-0.5 text-[11px] text-muted-foreground">{text}</div>;
+  const caption = (text: string) => <div className="px-2 pt-1.5 pb-0.5 text-xs text-muted-foreground">{text}</div>;
   const hasList = !!check.hit || similar.length > 0;
 
   return (
@@ -155,7 +155,7 @@ function NewKnowledgeBody({ target, index, extraTitles, busy, onCancel, onCreate
             <>
               {caption(`相近的${label}`)}
               {similar.map(({ page, attached }) => row(page, attached ? (
-                <span className="shrink-0 text-[11px] text-muted-foreground">已挂在这里</span>
+                <span className="shrink-0 text-xs text-muted-foreground">已挂在这里</span>
               ) : (
                 <Button variant="ghost" className={BTN_SM_QUIET} disabled={busy} onClick={() => onAttach(page.rel)}>挂过来</Button>
               )))}

@@ -19,7 +19,7 @@ import { HOME_STATUS_ORDER, StatusDot, truncateTitle } from './topicVisuals';
 
 export const DIALOG = 'gap-0 overflow-hidden rounded-xl p-0 sm:max-w-none';
 export const TITLE = 'px-5 pt-[18px] pb-1.5 text-base font-semibold';
-export const SUB = 'px-5 pb-3 text-[13px] leading-[1.65] text-muted-foreground [&_b]:font-medium [&_b]:text-foreground';
+export const SUB = 'px-5 pb-3 text-[13px] leading-[1.65] text-muted-foreground [&_b]:font-semibold [&_b]:text-foreground';
 export const FOOT = 'flex items-center justify-end gap-2 border-t border-border px-5 pt-3 pb-4';
 export const BTN = 'h-8 px-3 text-[13px]';
 export const GHOST = cn(BTN, 'text-foreground/70');
@@ -115,7 +115,7 @@ function NewTopicBody({ initialStatus, initialTitle, bookIds, onCancel, onCreate
               aria-checked={status === s}
               onClick={() => setStatus(s)}
               className={cn(
-                'inline-flex h-[22px] cursor-pointer items-center gap-[5px] rounded-full px-2 text-[11px] whitespace-nowrap',
+                'inline-flex h-[22px] cursor-pointer items-center gap-[5px] rounded-full px-2 text-xs whitespace-nowrap',
                 status === s ? 'bg-primary/8 text-primary' : 'bg-muted text-foreground/70 hover:bg-foreground/8 hover:text-foreground',
               )}
             >

@@ -214,7 +214,7 @@ export function FeedManagerPane({ onOpenInbox }: {
   const empty = (
     <div className="flex flex-col items-center gap-2.5 border-t border-border/60 px-4 py-14 text-[13px] text-muted-foreground">
       <span>没有匹配的源，换个词试试。</span>
-      <Button variant="outline" className="h-8 px-3 text-[13px] font-medium text-foreground" onClick={resetFilters}>
+      <Button variant="outline" className="h-8 px-3 text-[13px] text-foreground" onClick={resetFilters}>
         重置筛选
       </Button>
     </div>

@@ -51,7 +51,7 @@ export function CoverLoading({ title, author, coverData, phase }: CoverLoadingPr
               className="h-full w-28 flex items-end p-3"
               style={{ backgroundColor: placeholderColor }}
             >
-              <span className="text-white/80 text-xs font-medium leading-snug line-clamp-3">{title}</span>
+              <span className="text-white/80 text-xs leading-snug line-clamp-3">{title}</span>
             </div>
           )}
         </div>

@@ -36,9 +36,9 @@ const COLS = 'grid-cols-[44px_minmax(220px,1.6fr)_160px_150px_130px_48px]';
 
 export const ROW = 'grid min-h-[46px] items-center border-t border-border/60 text-[13px]';
 export const CELL = 'flex min-w-0 items-center gap-2 px-2.5';
-export const CHIP = 'inline-flex h-[22px] max-w-full shrink-0 items-center rounded-full bg-muted px-2 text-[11px] whitespace-nowrap text-foreground/70';
+export const CHIP = 'inline-flex h-[22px] max-w-full shrink-0 items-center rounded-full bg-muted px-2 text-xs whitespace-nowrap text-foreground/70';
 /** 所在主题：可点的 chip（带 ⌄），点开主题选择器 */
-const CHIP_BTN = 'inline-flex h-6 max-w-full min-w-0 items-center gap-1 rounded-full bg-muted pr-1.5 pl-2.5 text-[11.5px] whitespace-nowrap text-foreground/70 outline-hidden transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:text-foreground';
+const CHIP_BTN = 'inline-flex h-6 max-w-full min-w-0 items-center gap-1 rounded-full bg-muted pr-1.5 pl-2.5 text-xs whitespace-nowrap text-foreground/70 outline-hidden transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:text-foreground';
 const SORT_BTN = 'inline-flex items-center gap-1 rounded-sm text-muted-foreground outline-hidden transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring';
 /** 「重试成功」停留多久再回「正常」 */
 const RETRY_OK_MS = 3000;
@@ -67,7 +67,7 @@ function TopicCell({ feed, folderId, folders }: { feed: Feed; folderId: string |
       trigger={(
         <button type="button" title={name} aria-label={`所在主题：${name}，点击切换`} className={CHIP_BTN}>
           <span className="min-w-0 truncate">{name}</span>
-          <ChevronDown aria-hidden="true" className="size-2.5 shrink-0" />
+          <ChevronDown aria-hidden="true" className="size-3 shrink-0" />
         </button>
       )}
     />
@@ -78,7 +78,7 @@ function TopicCell({ feed, folderId, folders }: { feed: Feed; folderId: string |
 function StatusCell({ row, retry, onRetry }: { row: ManageRow; retry: RetryState | undefined; onRetry: () => void }) {
   const { feed, health } = row;
   const label = (dot: string, text: string, title?: string) => (
-    <span title={title} className="inline-flex min-w-0 items-center gap-1.5 text-[12.5px] whitespace-nowrap text-muted-foreground">
+    <span title={title} className="inline-flex min-w-0 items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground">
       <span aria-hidden="true" className={cn('size-[7px] shrink-0 rounded-full', dot)} />
       {text}
     </span>
@@ -87,7 +87,7 @@ function StatusCell({ row, retry, onRetry }: { row: ManageRow; retry: RetryState
   if (health === 'paused') return label('bg-muted-foreground/50', '已暂停');
   if (retry === 'busy') {
     return (
-      <span className="inline-flex items-center gap-1.5 text-[12.5px] whitespace-nowrap text-muted-foreground">
+      <span className="inline-flex items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground">
         <Loader2 aria-hidden="true" className="size-3 shrink-0 animate-spin" />正在重试…
       </span>
     );
@@ -104,7 +104,7 @@ function StatusCell({ row, retry, onRetry }: { row: ManageRow; retry: RetryState
         onClick={onRetry}
         className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <RotateCw className="size-[13px]" />
+        <RotateCw className="size-3.5" />
       </button>
     </>
   );
@@ -174,7 +174,7 @@ export function FeedManageTable({
   return (
     <div className="overflow-x-auto rounded-xl border border-border">
       <div role="table" aria-label="订阅源" className="min-w-[860px]">
-        <div role="row" className={cn('grid min-h-10 items-center rounded-t-xl bg-muted/50 text-xs font-medium text-muted-foreground', COLS)}>
+        <div role="row" className={cn('grid min-h-10 items-center rounded-t-xl bg-muted/50 text-xs text-muted-foreground', COLS)}>
           <div role="columnheader" className="flex items-center justify-center">
             <Checkbox
               aria-label="全选"
@@ -219,7 +219,7 @@ export function FeedManageTable({
                 />
               </div>
               <div role="cell" className={CELL}>
-                <FeedAvatar feed={feed} className="size-5 rounded-sm text-[10px]" />
+                <FeedAvatar feed={feed} className="size-5 rounded-sm text-xs" />
                 {renaming === feed.id ? (
                   <RenameInput feed={feed} onDone={() => setRenaming(null)} className="min-w-0 flex-1 text-[13px]" />
                 ) : (
@@ -227,7 +227,7 @@ export function FeedManageTable({
                     type="button"
                     title="在动态里只看这个源"
                     onClick={() => onFocusFeed(feed.id)}
-                    className="min-w-0 truncate rounded-sm text-left font-medium underline-offset-2 outline-hidden hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                    className="min-w-0 truncate rounded-sm text-left underline-offset-2 outline-hidden hover:underline focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     {feed.title}
                   </button>
@@ -243,7 +243,7 @@ export function FeedManageTable({
                 <span
                   data-stale={stale || undefined}
                   title={latestAt === null ? undefined : `最近一条发布于 ${formatMonthDay(latestAt, now)}`}
-                  className={cn('text-[12.5px] whitespace-nowrap tabular-nums', stale ? 'text-muted-foreground/60' : 'text-foreground/70')}
+                  className={cn('text-xs whitespace-nowrap tabular-nums', stale ? 'text-muted-foreground/60' : 'text-foreground/70')}
                 >
                   {latestAt === null ? '还没有消息' : formatAgo(latestAt, now)}
                 </span>

@@ -53,8 +53,8 @@ export function TopicCheckbox({ checked, label, onToggle, shown, revealClassName
         )}
       >
         {checked === 'mixed'
-          ? <Minus strokeWidth={3} className={shape === 'round' ? 'size-3' : 'size-2.5'} />
-          : checked && <Check strokeWidth={3} className={shape === 'round' ? 'size-3.5' : 'size-3'} />}
+          ? <Minus className="size-3" />
+          : checked && <Check className={shape === 'round' ? 'size-3.5' : 'size-3'} />}
       </span>
     </button>
   );

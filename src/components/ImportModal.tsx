@@ -121,7 +121,7 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
       <DialogContent className="sm:max-w-[420px]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Plus className="h-4 w-4 text-foreground/70" />
+            <Plus className="size-4 text-foreground/70" />
             添加内容
           </DialogTitle>
         </DialogHeader>
@@ -131,7 +131,7 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
           {TABS.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
-              className={`relative flex-1 flex items-center justify-center gap-2 py-2.5 text-sm font-medium transition-colors duration-200 ${
+              className={`relative flex-1 flex items-center justify-center gap-2 py-2.5 text-[13px] transition-colors duration-200 ${
                 tab === id
                   ? 'text-foreground'
                   : 'text-muted-foreground hover:text-foreground'
@@ -142,7 +142,7 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
               }}
               disabled={loading}
             >
-              <Icon className="h-4 w-4" />
+              <Icon className="size-4" />
               {label}
             </button>
           ))}
@@ -164,15 +164,15 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
               className="group flex flex-col items-center justify-center gap-3 rounded-lg border-2 border-dashed border-border py-8 px-4 transition-colors duration-200 hover:border-foreground/25 hover:bg-muted/30 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <div className="flex h-12 w-12 items-center justify-center rounded-full bg-muted/50 transition-colors duration-200 group-hover:bg-muted">
-                <Upload className="h-5 w-5 text-muted-foreground" />
+                <Upload className="size-5 text-muted-foreground" />
               </div>
               <div className="flex flex-col items-center gap-1">
-                <p className="text-sm font-medium text-foreground">点击选择文件</p>
+                <p className="text-sm text-foreground">点击选择文件</p>
                 <div className="flex flex-wrap items-center justify-center gap-1.5">
                   {['EPUB', 'PDF', 'TXT', 'MP4', 'MP3'].map(fmt => (
                     <span
                       key={fmt}
-                      className="inline-flex items-center rounded-md border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
+                      className="inline-flex items-center rounded-md border border-border px-2 py-0.5 text-xs text-muted-foreground"
                     >
                       {fmt}
                     </span>
@@ -182,7 +182,7 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
             </button>
             {loading && (
               <div className="flex items-center justify-center gap-2 text-sm text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <Loader2 className="size-4 animate-spin" />
                 导入中…
               </div>
             )}
@@ -194,7 +194,7 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
           <div className="flex flex-col gap-3 py-1">
             <p className="text-sm text-muted-foreground">粘贴文章链接提取正文，或播客单集链接（小宇宙 / RSS）转写为文字</p>
             <div className="relative">
-              <Globe className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
+              <Globe className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none" />
               <Input
                 ref={urlInputRef}
                 placeholder="https://example.com/article"
@@ -211,7 +211,7 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
               className="w-full"
             >
               {loading
-                ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />正在抓取…</>
+                ? <><Loader2 className="size-4 mr-2 animate-spin" />正在抓取…</>
                 : '导入文章'}
             </Button>
           </div>

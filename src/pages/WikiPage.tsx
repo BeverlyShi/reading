@@ -690,7 +690,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
           title="返回"
           className="w-7 h-7 shrink-0 flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
         >
-          <ChevronLeft className="h-4 w-4" />
+          <ChevronLeft className="size-4" />
         </button>
         <div className="flex-1 min-w-0 text-sm font-semibold truncate" title={rel}>{rel}</div>
         {/* 源码是逃生口：所见即所得渲染不了或改不动的地方，切过去直接改正文原文 */}
@@ -704,12 +704,12 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
               : 'text-muted-foreground/60 hover:bg-muted hover:text-foreground',
           )}
         >
-          {source ? <Eye className="h-3.5 w-3.5" /> : <Code2 className="h-3.5 w-3.5" />}
+          {source ? <Eye className="size-3.5" /> : <Code2 className="size-3.5" />}
         </button>
         <span
           title="自动保存：停笔即落盘，稍后记入 git"
           className={cn(
-            'shrink-0 text-[12px] tabular-nums transition-colors',
+            'shrink-0 text-xs tabular-nums transition-colors',
             saveState === 'error' ? 'text-danger' : 'text-muted-foreground/70',
           )}
         >

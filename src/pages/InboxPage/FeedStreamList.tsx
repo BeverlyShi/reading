@@ -133,7 +133,7 @@ export function FeedStreamList({
                     onClick={() => onFocusFeed(item.feedId)}
                     className="inline-flex min-w-0 items-center gap-1.5 rounded-sm text-foreground/70 underline-offset-2 outline-hidden hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <FeedAvatar feed={feed} className="size-4 rounded-sm text-[9px]" />
+                    <FeedAvatar feed={feed} className="size-4 rounded-sm text-xs" />
                     <span className="min-w-0 truncate">{feed?.title ?? '未知来源'}</span>
                   </button>
                   {showTopic && <><Sep /><span>{topicName(feed)}</span></>}

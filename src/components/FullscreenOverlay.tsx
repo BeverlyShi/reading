@@ -74,7 +74,7 @@ export function FullscreenOverlay({ open, title, onClose, children, cover = 'con
           <ChevronLeft size={14} />
           <span>返回阅读</span>
         </button>
-        <span className="absolute inset-x-0 text-center text-[13px] font-medium text-foreground/70 pointer-events-none">
+        <span className="absolute inset-x-0 text-center text-[13px] font-semibold text-foreground/70 pointer-events-none">
           {title}
         </span>
       </div>

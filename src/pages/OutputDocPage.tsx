@@ -184,7 +184,7 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
           title="返回"
           className="w-7 h-7 shrink-0 flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
         >
-          <ChevronLeft className="h-4 w-4" />
+          <ChevronLeft className="size-4" />
         </button>
         <input
           ref={titleInput}
@@ -202,7 +202,7 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
         <span
           title="自动保存：停笔即落盘，稍后记入 git"
           className={cn(
-            'shrink-0 text-[12px] tabular-nums transition-colors',
+            'shrink-0 text-xs tabular-nums transition-colors',
             saveState === 'error' ? 'text-danger' : 'text-muted-foreground/70',
           )}
         >

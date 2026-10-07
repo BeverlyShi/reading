@@ -39,7 +39,7 @@ function Segmented<T extends string>({ label, value, options, onChange, disabled
             disabled={disabled}
             onClick={() => onChange(key)}
             className={cn(
-              'h-7 rounded-md px-2.5 text-[12.5px] text-muted-foreground outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+              'h-7 rounded-md px-2.5 text-[13px] text-muted-foreground outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
               value === key && 'bg-background text-foreground shadow-[0_1px_2px_rgba(0,0,0,.08)]',
             )}
           >
@@ -86,7 +86,7 @@ export function TopicsDisplayMenu({ prefs, mapOn, onPickLayout, onSetGroup, onSe
                   on && 'border-primary bg-primary/6 text-primary shadow-[inset_0_0_0_1px_var(--primary)] hover:bg-primary/6 hover:text-primary',
                 )}
               >
-                <Icon aria-hidden="true" className="size-[18px]" />
+                <Icon aria-hidden="true" className="size-4" />
                 {label}
               </button>
             );
@@ -101,12 +101,12 @@ export function TopicsDisplayMenu({ prefs, mapOn, onPickLayout, onSetGroup, onSe
             onChange={onSetGroup}
             disabled={groupNote !== null}
           />
-          {groupNote && <p className="text-[11.5px] text-muted-foreground">{groupNote}</p>}
+          {groupNote && <p className="text-xs text-muted-foreground">{groupNote}</p>}
         </div>
         <Segmented<TopicsSort> label="排序" value={prefs.sort} options={[['recent', '最近编辑'], ['name', '名称']]} onChange={onSetSort} />
         <div className="-mx-3.5 h-px bg-border/70" />
         <div className="flex justify-end">
-          <button type="button" onClick={onReset} className="rounded-md px-1.5 py-1 text-[12.5px] text-muted-foreground hover:bg-muted hover:text-foreground">
+          <button type="button" onClick={onReset} className="rounded-md px-1.5 py-1 text-[13px] text-muted-foreground hover:bg-muted hover:text-foreground">
             恢复默认
           </button>
         </div>

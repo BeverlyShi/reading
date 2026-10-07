@@ -112,7 +112,7 @@ function TimelineDate({
 }: TimelineDateProps) {
   const defaultProps = {
     className: cn(
-      "mb-1 block font-medium text-muted-foreground text-xs group-data-[orientation=vertical]/timeline:max-sm:h-4",
+      "mb-1 block text-muted-foreground text-xs group-data-[orientation=vertical]/timeline:max-sm:h-4",
       className
     ),
     "data-slot": "timeline-date",
@@ -235,7 +235,7 @@ function TimelineTitle({
   ...props
 }: useRender.ComponentProps<"h3">) {
   const defaultProps = {
-    className: cn("font-medium text-sm", className),
+    className: cn("font-semibold text-sm", className),
     "data-slot": "timeline-title",
     children,
   }

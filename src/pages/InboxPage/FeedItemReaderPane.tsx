@@ -92,7 +92,7 @@ function ItemHeader({ title, sourceTitle, publishedAt, contentHtml }: {
 
   return (
     <header className="mb-6">
-      <h1 className="text-[30px] font-bold leading-[1.25] tracking-[-0.015em]">{title}</h1>
+      <h1 className="text-xl font-semibold leading-[1.35]">{title}</h1>
       <p className="mt-2 text-[13px] text-muted-foreground">{meta}</p>
     </header>
   );
@@ -400,7 +400,7 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
                   <p className="text-sm text-muted-foreground" role="status">正在获取全文…</p>
                 ) : (
                   <>
-                    <p className="text-[15px] leading-relaxed text-muted-foreground">
+                    <p className="text-sm leading-relaxed text-muted-foreground">
                       {item.summary ?? '这个源只给了标题，正文要到原文去看。'}
                     </p>
                     {item.link && (

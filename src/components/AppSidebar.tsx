@@ -374,7 +374,7 @@ export function AppSidebar({
                                 event.stopPropagation();
                                 if (root) unpinTopic(root, rel);
                               }}
-                              className="hidden size-[18px] shrink-0 items-center justify-center rounded-sm text-muted-foreground group-focus-within/pin:flex group-hover/pin:flex hover:bg-foreground/8 hover:text-foreground"
+                              className="hidden size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground group-focus-within/pin:flex group-hover/pin:flex hover:bg-foreground/8 hover:text-foreground"
                             >
                               <X className="size-3" />
                             </button>
@@ -383,7 +383,7 @@ export function AppSidebar({
                       })}
 
                       {pinned.length === 0 && indexReady && (
-                        <div className="px-2 pt-0.5 pb-1.5 text-[11px] leading-normal text-muted-foreground">
+                        <div className="px-2 pt-0.5 pb-1.5 text-xs leading-normal text-muted-foreground">
                           在主题的「⋯」里选「固定到侧栏」，或把主题卡拖到这里
                         </div>
                       )}
@@ -673,7 +673,7 @@ function FeedsMenuItem({
                     <ContextMenuItem variant="destructive" onClick={() => void removeFolder(folder.id, folder.name)}>
                       删除主题
                     </ContextMenuItem>
-                    <div className="px-1.5 pb-1 text-[11px] text-muted-foreground">
+                    <div className="px-1.5 pb-1 text-xs text-muted-foreground">
                       其中的订阅源会回到「未分类」
                     </div>
                   </ContextMenuContent>

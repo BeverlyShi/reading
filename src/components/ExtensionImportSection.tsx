@@ -32,7 +32,7 @@ export function ExtensionImportSection() {
 
   return (
     <div>
-      <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground mb-2">浏览器插件 · 连接信息</p>
+      <p className="text-xs uppercase tracking-widest text-muted-foreground mb-2">浏览器插件 · 连接信息</p>
       {endpoint ? (
         <>
           <div className="flex gap-1.5 items-center">
@@ -54,12 +54,12 @@ export function ExtensionImportSection() {
               复制
             </button>
           </div>
-          <p className="text-[11px] text-muted-foreground mt-1.5 leading-relaxed">
+          <p className="text-xs text-muted-foreground mt-1.5 leading-relaxed">
             这个 token 供浏览器插件与 Claude 桌面版的 MCP 扩展连接本应用使用：插件见 extension/README.md，MCP 扩展见 docs/mcp桥安装指南.md，把上面的 token 填进对应的配置即可。
           </p>
         </>
       ) : (
-        <p className="text-[11px] text-muted-foreground leading-relaxed">
+        <p className="text-xs text-muted-foreground leading-relaxed">
           {error ? `连接信息不可用：${error}` : '读取中……'}
         </p>
       )}

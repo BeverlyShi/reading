@@ -70,7 +70,7 @@ export function resolveRecent(
         title: book.title,
         subtitle: ['资料', FORMAT_NAME[book.format] ?? book.format, unclassified && '未归类'].filter(Boolean).join(' · '),
         tile: formatTileClass(book.format),
-        icon: <FormatIcon format={book.format} className="size-[15px]" />,
+        icon: <FormatIcon format={book.format} className="size-3.5" />,
       });
       continue;
     }
@@ -84,7 +84,7 @@ export function resolveRecent(
       const topic = outputTopicRels(page, index).map(rel => index.byRel.get(rel)?.title).find(Boolean);
       subtitle = topic ? `主题页 · ${topic}` : '主题页';
     } else subtitle = TYPE_META[page.type].label;
-    items.push({ entry, title: page.title, subtitle, tile, icon: <Icon className="size-[15px]" /> });
+    items.push({ entry, title: page.title, subtitle, tile, icon: <Icon className="size-3.5" /> });
   }
   return items;
 }
@@ -133,7 +133,7 @@ export function RecentSection({ onOpen }: {
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate text-[13px] leading-[1.4]">{item.title}</span>
-                    <span className="truncate text-[11px] leading-[1.4] text-muted-foreground">{item.subtitle}</span>
+                    <span className="truncate text-xs leading-[1.4] text-muted-foreground">{item.subtitle}</span>
                   </span>
                 </button>
               </li>

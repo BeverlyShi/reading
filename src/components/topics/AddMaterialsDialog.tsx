@@ -86,7 +86,7 @@ function PickBody({ topicTitle, topicRel, existingBookIds, index, onCancel, onIm
         <CheckBox on={on} />
         <FormatTile format={book.format} />
         <span className="min-w-0 flex-1 truncate" title={book.title}>{book.title}</span>
-        {count > 0 && <span className="shrink-0 text-[11px] text-muted-foreground">在 {count} 个主题</span>}
+        {count > 0 && <span className="shrink-0 text-xs text-muted-foreground">在 {count} 个主题</span>}
       </button>
     );
   };
@@ -111,13 +111,13 @@ function PickBody({ topicTitle, topicRel, existingBookIds, index, onCancel, onIm
       <div className="max-h-[340px] min-h-0 overflow-auto px-3 pt-1 pb-2">
         {unclassified.length > 0 && (
           <div role="group" aria-label="未归类">
-            <div className="px-2 pt-1.5 pb-0.5 text-[11px] text-muted-foreground">未归类 · {unclassified.length}</div>
+            <div className="px-2 pt-1.5 pb-0.5 text-xs text-muted-foreground">未归类 · {unclassified.length}</div>
             {unclassified.map(row)}
           </div>
         )}
         {elsewhere.length > 0 && (
           <div role="group" aria-label="已在其他主题">
-            <div className="px-2 pt-1.5 pb-0.5 text-[11px] text-muted-foreground">已在其他主题</div>
+            <div className="px-2 pt-1.5 pb-0.5 text-xs text-muted-foreground">已在其他主题</div>
             {elsewhere.map(row)}
           </div>
         )}

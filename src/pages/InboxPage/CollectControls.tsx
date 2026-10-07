@@ -43,7 +43,7 @@ export function useSavedTopicLabel(): (bookId: string | null) => string {
 
 /** .done-tag：整块可点，整屏阅读这份资料；没有去向（老数据）就只是一行字 */
 export function SavedTag({ label, onOpen }: { label: string; onOpen?: () => void }) {
-  const body = <><Check aria-hidden="true" className="size-[13px]" />已收录到 <b className="font-medium text-foreground">{label}</b></>;
+  const body = <><Check aria-hidden="true" className="size-3" />已收录到 <b className="font-normal text-foreground">{label}</b></>;
   const cls = 'inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground';
   if (!onOpen) return <span className={cls} onClick={event => event.stopPropagation()}>{body}</span>;
   return (
@@ -114,7 +114,7 @@ export function CollectSplitButton({ variant = 'solid', className, busy, onColle
           <DropdownMenuItem className={OPT} onClick={onCollect}>
             <Inbox className="size-3.5" />
             <span className="min-w-0 flex-1 truncate">收录到未归类</span>
-            <span className="text-[11px] text-muted-foreground">默认</span>
+            <span className="text-xs text-muted-foreground">默认</span>
           </DropdownMenuItem>
           <DropdownMenuItem className={OPT} onClick={onCollectTo}>
             <FolderPlus className="size-3.5" />

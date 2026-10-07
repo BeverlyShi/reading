@@ -123,7 +123,7 @@ export function TopicsBoard({ entries, searching, pinned, handlers, groups }: {
             >
               <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
               <StatusRing status={status} />
-              <span className="text-[15px] font-semibold tracking-[3px] [writing-mode:vertical-rl]">{label}</span>
+              <span className="text-sm font-semibold tracking-[3px] [writing-mode:vertical-rl]">{label}</span>
             </button>
           );
         }
@@ -152,7 +152,7 @@ export function TopicsBoard({ entries, searching, pinned, handlers, groups }: {
               >
                 <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
                 <StatusRing status={status} />
-                <span className="truncate text-[15px] font-semibold">{label}</span>
+                <span className="truncate text-sm font-semibold">{label}</span>
               </button>
               {rels.length > 0 && (
                 <TopicCheckbox
@@ -171,7 +171,7 @@ export function TopicsBoard({ entries, searching, pinned, handlers, groups }: {
                 onClick={() => groups.onCreate(status)}
                 className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity outline-hidden group-hover/band:opacity-100 hover:bg-black/5 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <Plus className="size-[15px]" />
+                <Plus className="size-3.5" />
               </button>
             </div>
             {/* 左右与上边多留出 8px 给卡片外溢的勾选框（负外边距抵消，卡片位置不变）；有选中时底部让出操作条 */}
@@ -306,10 +306,10 @@ function BoardCard({
         onToggle={event => onSelect(event.shiftKey)}
         className="absolute -top-2 -left-2 z-[3]"
       />
-      <div className="flex items-start gap-1.5 pr-6 text-[14px] leading-normal font-semibold">
+      <div className="flex items-start gap-1.5 pr-6 text-sm leading-normal font-semibold">
         {pinned && (
           <span role="img" aria-label="已固定到侧栏" title="已固定到侧栏" className="mt-[5px] inline-flex shrink-0 text-muted-foreground">
-            <Pin className="size-[12px]" />
+            <Pin className="size-3" />
           </span>
         )}
         <InlineTopicTitle
@@ -325,7 +325,7 @@ function BoardCard({
         />
       </div>
       {(formats.length > 0 || edited) && (
-        <div className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
           {formats.map(format => <FormatTile key={format} format={format} size="sm" />)}
           <span className="flex-1" />
           {edited && <span>{edited}</span>}
@@ -339,7 +339,7 @@ function BoardCard({
           onClick={event => event.stopPropagation()}
           className="absolute top-2 right-2 flex size-7 items-center justify-center rounded-md text-muted-foreground opacity-0 outline-hidden group-hover/card:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:opacity-100"
         >
-          <MoreHorizontal className="size-[15px]" />
+          <MoreHorizontal className="size-3.5" />
         </DropdownMenuTrigger>
         <TopicMenuContent
           pinned={pinned}

@@ -96,7 +96,7 @@ function RenameTopicInput({ folders, option, onRename, onDone }: {
         aria-invalid={taken || undefined}
         className="h-[30px] w-full rounded-md border border-primary bg-background px-2 text-[13px] text-foreground ring-3 ring-primary/15 outline-none"
       />
-      {taken && <p role="alert" className="px-1 pt-1 pb-0.5 text-[11.5px] text-destructive">已有同名主题</p>}
+      {taken && <p role="alert" className="px-1 pt-1 pb-0.5 text-xs text-destructive">已有同名主题</p>}
     </div>
   );
 }
@@ -152,7 +152,7 @@ function TopicPickerBody({ folders, current, hint, onPick, onCreate, onRename, o
         aria-label="搜索或新建主题"
         className="h-8 w-full bg-transparent px-2 text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
       />
-      {hint && <p className="px-2 pb-1 text-[11.5px] text-muted-foreground">{hint}</p>}
+      {hint && <p className="px-2 pb-1 text-xs text-muted-foreground">{hint}</p>}
       <div className="-mx-1 my-1 h-px bg-border" />
       <CommandList aria-label="主题" className="max-h-[min(280px,50vh)]">
         {list.map(option => {
@@ -186,7 +186,7 @@ function TopicPickerBody({ folders, current, hint, onPick, onCreate, onRename, o
                   onClick={() => setEditing(option.folderId)}
                   className="absolute top-[3px] right-1 flex size-[26px] items-center justify-center rounded-md text-muted-foreground opacity-0 outline-hidden transition-opacity group-hover/topic:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:opacity-100"
                 >
-                  <Pencil className="size-[13px]" />
+                  <Pencil className="size-3.5" />
                 </button>
               )}
             </div>

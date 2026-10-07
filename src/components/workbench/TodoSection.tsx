@@ -106,7 +106,7 @@ function TopicChip({ page, onOpen }: { page: WikiPage; onOpen: () => void }) {
       type="button"
       title={`进入主题「${page.title}」`}
       onClick={onOpen}
-      className="inline-flex h-6 max-w-[260px] min-w-0 flex-[0_1_auto] items-center gap-1.5 rounded-full bg-muted px-2.5 text-[11px] text-muted-foreground outline-hidden hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring"
+      className="inline-flex h-6 max-w-[260px] min-w-0 flex-[0_1_auto] items-center gap-1.5 rounded-full bg-muted px-2.5 text-xs text-muted-foreground outline-hidden hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring"
     >
       <span aria-hidden="true" className={cn('size-1.5 shrink-0 rounded-full', STATUS_DOT[status])} />
       <span className="shrink-0">{STATUS_LABEL[status]}</span>
@@ -143,7 +143,7 @@ function OpenRow({ item, topic, onToggle, onStart, onLink, onUnlink, onRemove, o
 
       {topic && <TopicChip page={topic} onOpen={() => onOpenTopic(topic.rel)} />}
       {linked && !topic && (
-        <span className="inline-flex h-6 shrink-0 items-center rounded-full bg-muted px-2.5 text-[11px] text-muted-foreground">主题已删除</span>
+        <span className="inline-flex h-6 shrink-0 items-center rounded-full bg-muted px-2.5 text-xs text-muted-foreground">主题已删除</span>
       )}
 
       <div className={cn(ROW_ACTIONS, !menuOpen && HOVER_ONLY)}>
@@ -151,7 +151,7 @@ function OpenRow({ item, topic, onToggle, onStart, onLink, onUnlink, onRemove, o
           <button
             type="button"
             onClick={onStart}
-            className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-primary/10 px-2.5 text-xs font-medium text-primary outline-hidden hover:bg-primary/15 focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-primary/10 px-2.5 text-[13px] text-primary outline-hidden hover:bg-primary/15 focus-visible:ring-2 focus-visible:ring-ring"
           >
             <FolderPlus aria-hidden="true" className="size-3.5" />
             开始研究
@@ -205,10 +205,10 @@ function DoneRow({ item, onToggle }: { item: TodoItem; onToggle: () => void }) {
         onClick={onToggle}
         className="flex size-4 shrink-0 items-center justify-center rounded-[5px] bg-muted-foreground/70 text-background outline-hidden hover:bg-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
       >
-        <Check aria-hidden="true" strokeWidth={3} className="size-[11px]" />
+        <Check aria-hidden="true" className="size-3" />
       </button>
       <span title={item.text} className="min-w-0 flex-[1_1_auto] truncate text-[13px] text-muted-foreground line-through">{item.text}</span>
-      <span className="shrink-0 text-[11px] text-muted-foreground">
+      <span className="shrink-0 text-xs text-muted-foreground">
         {item.doneDate ? `${how} · ${formatDoneDate(item.doneDate)}` : how}
       </span>
     </li>
@@ -236,7 +236,7 @@ function AddRow({ empty, onAdd }: { empty: boolean; onAdd: (text: string) => voi
         placeholder={empty ? '比如：研究 AI 生物医药' : '写下要做的事，回车添加'}
         className="h-10 min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground/70"
       />
-      {draft.trim() && <span aria-hidden="true" className="shrink-0 text-[11px] text-muted-foreground/70">回车</span>}
+      {draft.trim() && <span aria-hidden="true" className="shrink-0 text-xs text-muted-foreground/70">回车</span>}
     </label>
   );
 }
@@ -359,7 +359,7 @@ export function TodoSection({ onOpenTopic }: {
         <button
           type="button"
           onClick={() => { void chooseRoot().catch(e => toast.error(messageOf(e, '选择目录失败，请重试'))); }}
-          className="mt-0.5 inline-flex h-7 items-center gap-1.5 rounded-lg bg-primary/10 px-2.5 text-xs font-medium text-primary hover:bg-primary/15"
+          className="mt-0.5 inline-flex h-7 items-center gap-1.5 rounded-lg bg-primary/10 px-2.5 text-[13px] text-primary hover:bg-primary/15"
         >
           <FolderPlus aria-hidden="true" className="size-3.5" />
           选择 wiki 目录
