@@ -55,12 +55,12 @@ export function YouTubePlayer({ videoId }: { videoId: string }) {
   return (
     <section aria-label="YouTube 视频" className="mx-auto max-w-[720px] px-8 pt-8">
       {blocked ? (
-        <div role="status" className="rounded-lg bg-muted p-4 text-sm text-muted-foreground">
+        <div role="status" className="rounded-lg bg-muted p-4 text-[13px] text-muted-foreground">
           <p>这个视频的上传者不允许在其他网站播放</p>
           <p className="mt-2">{openOnYouTube}</p>
         </div>
       ) : error ? (
-        <p role="status" className="rounded-lg bg-muted p-4 text-sm text-muted-foreground">
+        <p role="status" className="rounded-lg bg-muted p-4 text-[13px] text-muted-foreground">
           播放器加载失败，文字仍可阅读。
         </p>
       ) : src ? (
@@ -75,10 +75,10 @@ export function YouTubePlayer({ videoId }: { videoId: string }) {
           onError={() => setError(true)}
         />
       ) : (
-        <p role="status" className="text-sm text-muted-foreground">正在加载播放器…</p>
+        <p role="status" className="text-[13px] text-muted-foreground">正在加载播放器…</p>
       )}
       {!blocked && (
-        <p className="mt-2 text-xs text-muted-foreground">
+        <p className="mt-2 text-[11px] text-muted-foreground">
           需要联网。若视频无法播放，可<span className="ml-1">{openOnYouTube}</span>。
         </p>
       )}

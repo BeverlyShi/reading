@@ -26,7 +26,7 @@ export function EditorAvatars({ editors }: { editors: PageEditors | undefined })
           title="你编辑过"
           className="size-5 rounded-full bg-type-article text-white flex items-center justify-center ring-2 ring-card"
         >
-          <User className="size-3" />
+          <User className="size-2.5" />
         </span>
       )}
       {editors.ai && (
@@ -34,7 +34,7 @@ export function EditorAvatars({ editors }: { editors: PageEditors | undefined })
           title="AI 编辑"
           className={`size-5 rounded-full bg-primary text-primary-foreground flex items-center justify-center ring-2 ring-card ${editors.user ? '-ml-1.5' : ''}`}
         >
-          <Sparkles className="size-3" />
+          <Sparkles className="size-2.5" />
         </span>
       )}
     </div>

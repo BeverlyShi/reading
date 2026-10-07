@@ -48,7 +48,7 @@ export function ReaderKnowledgePanel({ bookId, onOpenPage }: {
       )}
     >
       <div className="flex h-11 shrink-0 items-center gap-1 px-1.5">
-        {expanded && <h2 className="min-w-0 flex-1 px-2 text-base font-semibold">相关知识</h2>}
+        {expanded && <h2 className="min-w-0 flex-1 px-2 text-sm font-semibold">相关知识</h2>}
         <Button
           variant="ghost"
           size="icon-sm"
@@ -61,9 +61,9 @@ export function ReaderKnowledgePanel({ bookId, onOpenPage }: {
         </Button>
       </div>
       {expanded && (
-        !root ? <p className="px-4 py-2 text-xs text-muted-foreground">尚未设置知识库目录。</p>
-          : error ? <p role="alert" className="px-4 py-2 text-xs text-destructive">相关知识读取失败，请稍后重试。</p>
-            : loading || indexedRoot !== root ? <p className="px-4 py-2 text-xs text-muted-foreground">正在加载相关知识…</p>
+        !root ? <p className="px-4 py-2 text-[11px] text-muted-foreground">尚未设置知识库目录。</p>
+          : error ? <p role="alert" className="px-4 py-2 text-[11px] text-destructive">相关知识读取失败，请稍后重试。</p>
+            : loading || indexedRoot !== root ? <p className="px-4 py-2 text-[11px] text-muted-foreground">正在加载相关知识…</p>
               : previewRel ? (
                 <>
                   <div className="flex items-center justify-between border-b border-border/50 px-3 pb-2">
@@ -74,23 +74,23 @@ export function ReaderKnowledgePanel({ bookId, onOpenPage }: {
                     <div className="overflow-hidden px-4 py-3 [overflow-wrap:anywhere]">
                       {preview ? (
                         <>
-                          <h3 className="mb-4 text-base font-semibold leading-relaxed">{preview.title}</h3>
+                          <h3 className="mb-4 text-sm font-semibold leading-relaxed">{preview.title}</h3>
                           <KnowledgePreview root={root} page={preview} names={names} onOpenPage={setPreviewRel} />
                         </>
-                      ) : <p className="text-xs text-muted-foreground">这个页面已不存在。</p>}
+                      ) : <p className="text-[11px] text-muted-foreground">这个页面已不存在。</p>}
                     </div>
                   </ScrollArea>
                 </>
               ) : (
                 <ScrollArea className="min-h-0 flex-1">
                   <div className="space-y-5 px-3 pb-5">
-                    {index.readFailures.length > 0 && <p role="status" className="text-xs text-muted-foreground">部分知识页读取失败，列表可能不完整。</p>}
+                    {index.readFailures.length > 0 && <p role="status" className="text-[11px] text-muted-foreground">部分知识页读取失败，列表可能不完整。</p>}
                     {groups.map(group => (
                       <section key={group.label} aria-label={group.label}>
-                        <h3 className="mb-1 px-1 text-xs text-muted-foreground">{group.label} <span className="tabular-nums">{group.pages.length}</span></h3>
-                        {group.pages.length === 0 ? <p className="px-1 py-2 text-xs leading-relaxed text-muted-foreground">{group.type === 'source' ? '这份资料还没有整理成内容总结。' : group.type === 'excerpt' ? '还没有摘录，选中原文点「摘录」即可加入。' : `暂无直接关联的${group.label}。`}</p> : group.pages.map(page => (
-                          <Button key={page.rel} variant="ghost" className="h-auto min-h-8 w-full justify-start py-2 text-left text-xs font-normal" title={page.title} aria-label={`预览：${page.title}`} onClick={() => setPreviewRel(page.rel)}>
-                            <FileText className="size-3.5 text-muted-foreground" />
+                        <h3 className="mb-1 px-1 text-[11px] text-muted-foreground">{group.label} <span className="tabular-nums">{group.pages.length}</span></h3>
+                        {group.pages.length === 0 ? <p className="px-1 py-2 text-[11px] leading-relaxed text-muted-foreground">{group.type === 'source' ? '这份资料还没有整理成内容总结。' : group.type === 'excerpt' ? '还没有摘录，选中原文点「摘录」即可加入。' : `暂无直接关联的${group.label}。`}</p> : group.pages.map(page => (
+                          <Button key={page.rel} variant="ghost" className="h-auto min-h-8 w-full justify-start py-2 text-left text-[11px] font-normal" title={page.title} aria-label={`预览：${page.title}`} onClick={() => setPreviewRel(page.rel)}>
+                            <FileText className="size-3 text-muted-foreground" />
                             <span className="truncate">{page.title}</span>
                           </Button>
                         ))}
@@ -120,8 +120,8 @@ function KnowledgePreview({ root, page, names, onOpenPage }: {
     return () => { alive = false; };
   }, [root, page.rel]);
 
-  if (error) return <p role="alert" className="text-xs text-destructive">页面读取失败，请返回列表后重试。</p>;
-  if (body === null) return <p className="text-xs text-muted-foreground">加载中…</p>;
+  if (error) return <p role="alert" className="text-[11px] text-destructive">页面读取失败，请返回列表后重试。</p>;
+  if (body === null) return <p className="text-[11px] text-muted-foreground">加载中…</p>;
   // 只读也用编辑器出正文：从这里选中复制，粘到别的页面照样带出处（见 WikiEditor.handleRefCopy）
   return <WikiEditor key={page.rel} body={body} readOnly names={names} fromType={page.type} rel={page.rel} onOpenPage={onOpenPage} />;
 }

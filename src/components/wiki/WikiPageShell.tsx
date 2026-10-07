@@ -94,7 +94,7 @@ function BookTabCard({ bookId, active, onFocusIn, onRead, locate, onLocated }: {
     <DocCardFrame label="原文" dataPeek={bookTabRel(bookId)} onFocusIn={onFocusIn}>
       {book
         ? <BookOriginalBody book={book} onRead={onRead} />
-        : <div className="text-[13px] text-muted-foreground">这份资料已不在全部资料中</div>}
+        : <div className="text-xs text-muted-foreground">这份资料已不在全部资料中</div>}
     </DocCardFrame>
   );
 }
@@ -447,7 +447,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                 drag.target.side === 'left' ? (left ? 'left-2' : 'left-6') : (left ? 'right-2' : 'right-6'),
               )}
             >
-              <span className="text-xs text-primary [writing-mode:vertical-rl]">分屏打开</span>
+              <span className="text-[11px] text-primary [writing-mode:vertical-rl]">分屏打开</span>
               <span
                 className={cn(
                   'absolute inset-y-0 w-[3px] rounded-full bg-primary',

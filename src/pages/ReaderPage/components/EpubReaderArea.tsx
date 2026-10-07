@@ -40,7 +40,7 @@ export function EpubReaderArea({ vm }: ReaderViewProps) {
       {/* Error */}
       {vm.error && vm.coverPhase === 'done' && (
         <div className="absolute inset-0 flex items-center justify-center z-10">
-          <span className="text-sm text-destructive">加载失败：{vm.error}</span>
+          <span className="text-[13px] text-destructive">加载失败：{vm.error}</span>
         </div>
       )}
 
@@ -109,7 +109,7 @@ export function EpubReaderArea({ vm }: ReaderViewProps) {
           onMouseLeave={vm.hideLeftBtn}
           aria-label="上一页"
         >
-          <ChevronLeft className="size-4" />
+          <ChevronLeft className="size-3.5" />
         </button>
       )}
 
@@ -135,7 +135,7 @@ export function EpubReaderArea({ vm }: ReaderViewProps) {
           onMouseLeave={vm.hideRightBtn}
           aria-label="下一页"
         >
-          <ChevronRight className="size-4" />
+          <ChevronRight className="size-3.5" />
 
         </button>
       )}
@@ -169,11 +169,11 @@ export function EpubReaderArea({ vm }: ReaderViewProps) {
       >
         <div className="rounded-full px-4 py-1.5 text-center" style={{ ...glassBarStyle, color: glass.text }}>
           {vm.chapterLabel && (
-            <p className="text-xs truncate max-w-[16rem] leading-none">
+            <p className="text-[11px] truncate max-w-[16rem] leading-none">
               {vm.chapterLabel}
             </p>
           )}
-          <p className="text-xs tabular-nums leading-none mt-0.5 opacity-70">
+          <p className="text-[11px] tabular-nums leading-none mt-0.5 opacity-70">
             {location ? `${location.percentage}%` : '--'}
           </p>
         </div>

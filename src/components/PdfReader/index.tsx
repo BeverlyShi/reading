@@ -172,7 +172,7 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
     // ── Render ────────────────────────────────────────────────────────────────
     if (loading) {
       return (
-        <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
+        <div className="flex h-full items-center justify-center text-[13px] text-muted-foreground">
           正在加载 PDF…
         </div>
       );
@@ -180,7 +180,7 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
 
     if (error) {
       return (
-        <div className="flex h-full items-center justify-center text-sm text-destructive">
+        <div className="flex h-full items-center justify-center text-[13px] text-destructive">
           加载失败：{error}
         </div>
       );
@@ -189,7 +189,7 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
     return (
       <div ref={scrollRef} className="h-full overflow-y-auto bg-muted px-4 py-2">
         {isScanned && (
-          <div className="mb-2 flex items-center gap-2 rounded-md bg-warning/10 border border-warning/30 px-3 py-2 text-xs text-warning">
+          <div className="mb-2 flex items-center gap-2 rounded-md bg-warning/10 border border-warning/30 px-3 py-2 text-[11px] text-warning">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
             此 PDF 为扫描版，暂不支持划词翻译
           </div>

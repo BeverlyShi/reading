@@ -43,23 +43,23 @@ export function LibraryFilterMenu({
       <PopoverTrigger
         className={cn(
           // .btn.ghost：与排序钮同款
-          'flex items-center gap-1.5 h-8 px-3 rounded-lg text-[13px] text-foreground/70 hover:bg-muted hover:text-foreground transition-colors',
+          'flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs text-foreground/70 hover:bg-muted hover:text-foreground transition-colors',
           active && 'text-primary bg-primary/10 hover:bg-primary/10 hover:text-primary',
         )}
       >
         {icon}
         {label}
         {active && (
-          <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-xs text-primary-foreground tabular-nums">
+          <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[11px] text-primary-foreground tabular-nums">
             {selected.length}
           </span>
         )}
-        <ChevronDown className="size-3.5 opacity-55" />
+        <ChevronDown className="size-3 opacity-55" />
       </PopoverTrigger>
       <PopoverContent align="end" className={width}>
         {/* Command 自带不透明的 bg-popover，会盖掉浮层那层毛玻璃，这里让它透出去 */}
         <Command shouldFilter={false} className="bg-transparent">
-          <div className="px-2 pt-1.5 pb-1 text-xs text-muted-foreground">{heading}</div>
+          <div className="px-2 pt-1.5 pb-1 text-[11px] text-muted-foreground">{heading}</div>
           <CommandList>
             {options.map(option => {
               const checked = selected.includes(option.value);
@@ -71,12 +71,12 @@ export function LibraryFilterMenu({
                   disabled={option.count === 0 && !checked}
                   data-checked={checked}
                   onSelect={() => onToggle(option.value)}
-                  className="text-[13px]"
+                  className="text-xs"
                 >
                   {option.dotColor ? (
                     <span className="size-2 shrink-0 rounded-full" style={{ background: option.dotColor }} />
                   ) : (
-                    <span className={cn('w-3.5 shrink-0 text-[13px] text-muted-foreground', option.muted && 'opacity-45')}>
+                    <span className={cn('w-3.5 shrink-0 text-xs text-muted-foreground', option.muted && 'opacity-45')}>
                       {option.muted ? '—' : '#'}
                     </span>
                   )}
@@ -90,7 +90,7 @@ export function LibraryFilterMenu({
               <div className="mx-1.5 my-1 h-px bg-border" />
               <button
                 onClick={onClear}
-                className="flex w-full justify-center rounded-sm p-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                className="flex w-full justify-center rounded-sm p-1.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
               >
                 清除{label}筛选
               </button>
@@ -126,7 +126,7 @@ export function LibraryFilterChips({ chips, total, matched, onClearAll }: {
     <div className="flex items-center flex-wrap gap-1.5 px-6 pb-3">
       {chips.map(chip => (
         // Badge 原生 h-5 放不下可点的 ×，这里放到 h-6
-        <Badge key={chip.key} variant="secondary" className="h-6 gap-1.5 pl-2.5 pr-1.5 text-xs">
+        <Badge key={chip.key} variant="secondary" className="h-6 gap-1.5 pl-2.5 pr-1.5 text-[11px]">
           <span
             className={cn('size-[7px] shrink-0 rounded-full', chip.dotMuted && 'opacity-45')}
             style={{ background: chip.dotColor }}
@@ -137,17 +137,17 @@ export function LibraryFilterChips({ chips, total, matched, onClearAll }: {
             aria-label="移除筛选"
             className="flex size-4 items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/10 hover:text-foreground transition-colors"
           >
-            <X className="size-3" />
+            <X className="size-2.5" />
           </button>
         </Badge>
       ))}
       <button
         onClick={onClearAll}
-        className="flex h-6 items-center rounded-md px-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+        className="flex h-6 items-center rounded-md px-1.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
       >
         清除全部
       </button>
-      <span className="ml-0.5 text-xs text-muted-foreground">{matched} / {total} 份资料</span>
+      <span className="ml-0.5 text-[11px] text-muted-foreground">{matched} / {total} 份资料</span>
     </div>
   );
 }

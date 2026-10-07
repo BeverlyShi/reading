@@ -277,13 +277,13 @@ function SlashMenuList({ items, active, query, onActiveChange, onPick }: {
       onMouseDown={event => event.preventDefault()}
       className="h-auto w-80 max-w-[calc(100vw-1rem)] border border-border shadow-xl"
     >
-      <div className="flex items-center gap-2 px-3 py-2.5 text-xs">
+      <div className="flex items-center gap-2 px-3 py-2.5 text-[11px]">
         <span className="flex size-5 shrink-0 items-center justify-center rounded bg-muted font-mono text-muted-foreground">/</span>
         <span className="min-w-0 truncate text-muted-foreground">{query || '输入关键词筛选内容'}</span>
       </div>
       <Separator />
       <CommandList aria-label="插入内容" className="max-h-[min(320px,50vh)]">
-        <CommandEmpty className="px-4 text-xs text-muted-foreground">没有匹配的内容，试试其他关键词</CommandEmpty>
+        <CommandEmpty className="px-4 text-[11px] text-muted-foreground">没有匹配的内容，试试其他关键词</CommandEmpty>
         {groups.map((group, groupIndex) => (
           <CommandGroup key={`${group.heading}-${groupIndex}`} heading={group.heading}>
             {group.items.map(item => {
@@ -299,11 +299,11 @@ function SlashMenuList({ items, active, query, onActiveChange, onPick }: {
                 >
                   <Icon
                     aria-hidden="true"
-                    className="size-4 shrink-0 text-muted-foreground group-data-[selected=true]/command-item:text-foreground"
+                    className="size-3.5 shrink-0 text-muted-foreground group-data-[selected=true]/command-item:text-foreground"
                   />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[13px]">{item.title}</span>
-                    <span className="block truncate text-xs text-muted-foreground">{item.description}</span>
+                    <span className="block truncate text-xs">{item.title}</span>
+                    <span className="block truncate text-[11px] text-muted-foreground">{item.description}</span>
                   </span>
                 </CommandItem>
               );
@@ -312,7 +312,7 @@ function SlashMenuList({ items, active, query, onActiveChange, onPick }: {
         ))}
       </CommandList>
       <Separator />
-      <div className="flex gap-3 px-3 py-2 text-xs text-muted-foreground">
+      <div className="flex gap-3 px-3 py-2 text-[10px] text-muted-foreground">
         <span><kbd>↑↓</kbd> 选择</span>
         <span><kbd>↵</kbd> 插入</span>
         <span className="ml-auto"><kbd>Esc</kbd> 关闭</span>
@@ -342,7 +342,7 @@ function ImagePrompt({ onSubmit, onCancel }: {
           if (e.key === 'Enter') { e.preventDefault(); onSubmit(value.trim()); }
           if (e.key === 'Escape') { e.preventDefault(); onCancel(); }
         }}
-        className="w-[260px] rounded border border-border bg-muted/40 px-2 py-1 text-[13px] outline-none"
+        className="w-[260px] rounded border border-border bg-muted/40 px-2 py-1 text-xs outline-none"
       />
     </div>
   );

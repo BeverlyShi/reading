@@ -61,10 +61,10 @@ export function PeekColumn({ rel, page, names, className, readOnly = false, onFo
       bodyClassName="px-6 pt-4 pb-6"
     >
       {!page ? (
-        <div className="text-xs text-muted-foreground">库中没有这个页面</div>
+        <div className="text-[11px] text-muted-foreground">库中没有这个页面</div>
       ) : (
         <>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
             {/* 类型色点原先在栏头上，栏头撤了就落到这一行：一眼看出这是哪一类页面 */}
             <span className={typeDotClass(page.type)} />
             <span className="min-w-0 truncate">
@@ -77,9 +77,9 @@ export function PeekColumn({ rel, page, names, className, readOnly = false, onFo
           </div>
           <div className="mt-3">
             {loading ? (
-              <div className="text-xs text-muted-foreground">加载中…</div>
+              <div className="text-[11px] text-muted-foreground">加载中…</div>
             ) : error ? (
-              <div className="text-xs text-danger">读取失败</div>
+              <div className="text-[11px] text-danger">读取失败</div>
             ) : (
               <>
                 {doc.externalChange && (

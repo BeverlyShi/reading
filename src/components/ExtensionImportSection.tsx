@@ -32,11 +32,11 @@ export function ExtensionImportSection() {
 
   return (
     <div>
-      <p className="text-xs uppercase tracking-widest text-muted-foreground mb-2">浏览器插件 · 连接信息</p>
+      <p className="text-[10px] uppercase tracking-widest text-muted-foreground mb-2">浏览器插件 · 连接信息</p>
       {endpoint ? (
         <>
           <div className="flex gap-1.5 items-center">
-            <div className="flex-1 h-7 px-2 rounded-md bg-muted/30 text-xs font-mono flex items-center gap-2 min-w-0">
+            <div className="flex-1 h-7 px-2 rounded-md bg-muted/30 text-[11px] font-mono flex items-center gap-2 min-w-0">
               <span className="text-muted-foreground shrink-0">:{endpoint.port}</span>
               <span className="truncate">{endpoint.token.slice(0, 8)}……</span>
             </div>
@@ -49,17 +49,17 @@ export function ExtensionImportSection() {
                   toast.error('复制失败，请手动选取');
                 }
               }}
-              className="h-7 px-2 rounded-md text-xs shrink-0 bg-primary text-primary-foreground"
+              className="h-7 px-2 rounded-md text-[11px] shrink-0 bg-primary text-primary-foreground"
             >
               复制
             </button>
           </div>
-          <p className="text-xs text-muted-foreground mt-1.5 leading-relaxed">
+          <p className="text-[11px] text-muted-foreground mt-1.5 leading-relaxed">
             这个 token 供浏览器插件与 Claude 桌面版的 MCP 扩展连接本应用使用：插件见 extension/README.md，MCP 扩展见 docs/mcp桥安装指南.md，把上面的 token 填进对应的配置即可。
           </p>
         </>
       ) : (
-        <p className="text-xs text-muted-foreground leading-relaxed">
+        <p className="text-[11px] text-muted-foreground leading-relaxed">
           {error ? `连接信息不可用：${error}` : '读取中……'}
         </p>
       )}

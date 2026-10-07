@@ -78,21 +78,21 @@ export function ReaderSidePanel({ bookId, collapsed, onCollapsedChange, onOpenPa
       </div>
       <div hidden={collapsed} className="flex h-full min-h-0 flex-col">
         <div className="flex shrink-0 items-center gap-2 px-3 pt-4 pb-3">
-          <h2 className="min-w-0 flex-1 text-base font-semibold">相关知识</h2>
+          <h2 className="min-w-0 flex-1 text-sm font-semibold">相关知识</h2>
           <Button ref={collapseButton} variant="ghost" size="icon-sm" title="收起相关知识" aria-label="收起相关知识" aria-expanded={true} onClick={toggleCollapsed}>
             <PanelLeftClose />
           </Button>
         </div>
-        {!root ? <p className="px-4 py-2 text-xs text-muted-foreground">尚未设置知识库目录。</p>
-          : error ? <p role="alert" className="px-4 py-2 text-xs text-destructive">相关知识读取失败，请稍后重试。</p>
-            : loading || indexedRoot !== root ? <p className="px-4 py-2 text-xs text-muted-foreground">正在加载相关知识…</p>
+        {!root ? <p className="px-4 py-2 text-[11px] text-muted-foreground">尚未设置知识库目录。</p>
+          : error ? <p role="alert" className="px-4 py-2 text-[11px] text-destructive">相关知识读取失败，请稍后重试。</p>
+            : loading || indexedRoot !== root ? <p className="px-4 py-2 text-[11px] text-muted-foreground">正在加载相关知识…</p>
               : (
                 <ScrollArea className="min-h-0 flex-1">
                   <div className="space-y-5 px-3 pb-5">
-                    {index.readFailures.length > 0 && <p role="status" className="text-xs text-muted-foreground">部分知识页读取失败，列表可能不完整。</p>}
+                    {index.readFailures.length > 0 && <p role="status" className="text-[11px] text-muted-foreground">部分知识页读取失败，列表可能不完整。</p>}
                     {groups.map(group => (
                       <section key={group.label} aria-label={group.label}>
-                        <h3 className="mb-1 flex items-center gap-1.5 px-1 text-xs text-muted-foreground">
+                        <h3 className="mb-1 flex items-center gap-1.5 px-1 text-[11px] text-muted-foreground">
                           <span className="min-w-0 flex-1 truncate">{group.label} <span className="tabular-nums">{group.pages.length}</span></span>
                           {(group.type === 'concept' || group.type === 'entity') && onNewKnowledge && (
                             <button
@@ -102,7 +102,7 @@ export function ReaderSidePanel({ bookId, collapsed, onCollapsedChange, onOpenPa
                               onClick={() => onNewKnowledge(group.type)}
                               className={cn(TREE_ACTION, 'size-6')}
                             >
-                              <Plus className="size-3.5" />
+                              <Plus className="size-3" />
                             </button>
                           )}
                         </h3>
@@ -110,13 +110,13 @@ export function ReaderSidePanel({ bookId, collapsed, onCollapsedChange, onOpenPa
                           group.type === 'source' && onCreateSummary
                             // 没有内容总结：这一行直接可点，写一篇去
                             ? <PendingSummaryNode iconClassName="size-3.5" onClick={onCreateSummary} />
-                            : <p className="px-1 py-2 text-xs leading-relaxed text-muted-foreground">{group.type === 'source' ? '这份资料还没有整理成内容总结。' : group.type === 'excerpt' ? '还没有摘录，选中原文点「摘录」即可加入。' : `暂无直接关联的${group.label}。`}</p>
+                            : <p className="px-1 py-2 text-[11px] leading-relaxed text-muted-foreground">{group.type === 'source' ? '这份资料还没有整理成内容总结。' : group.type === 'excerpt' ? '还没有摘录，选中原文点「摘录」即可加入。' : `暂无直接关联的${group.label}。`}</p>
                         ) : group.pages.map(page => (
                           <Button
                             key={page.rel}
                             variant="ghost"
                             className={cn(
-                              'h-auto min-h-8 w-full justify-start py-2 text-left text-xs font-normal hover:bg-sidebar-accent',
+                              'h-auto min-h-8 w-full justify-start py-2 text-left text-[11px] font-normal hover:bg-sidebar-accent',
                               openRels?.has(page.rel) && 'bg-sidebar-accent text-foreground',
                             )}
                             title={page.title}
@@ -124,7 +124,7 @@ export function ReaderSidePanel({ bookId, collapsed, onCollapsedChange, onOpenPa
                             aria-current={openRels?.has(page.rel) ? 'page' : undefined}
                             onClick={() => onOpenPage(page.rel)}
                           >
-                            <FileText className="size-3.5 text-muted-foreground" />
+                            <FileText className="size-3 text-muted-foreground" />
                             <span className="truncate">{page.title}</span>
                           </Button>
                         ))}

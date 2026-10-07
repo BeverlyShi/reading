@@ -22,7 +22,7 @@ export function EpubTopBarActions({ vm }: ReaderViewProps) {
         data-toc-trigger
         onClick={() => { vm.setTocOpen(o => !o); vm.setSettingsOpen(false); }}
       >
-        <List className="size-3.5" />
+        <List className="size-3" />
       </Button>
 
       {vm.embedded && <EpubSettingsSheet vm={vm} withTrigger />}
@@ -45,7 +45,7 @@ export function EpubSettingsSheet({ vm, withTrigger }: ReaderViewProps & { withT
       {withTrigger && (
         <SheetTrigger render={
           <Button variant="ghost" size="icon" className="size-7" style={vm.embedded ? undefined : vm.glassIconStyle}>
-            <Settings2 className="size-3.5" />
+            <Settings2 className="size-3" />
           </Button>
         } />
       )}

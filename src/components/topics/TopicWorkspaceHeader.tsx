@@ -49,7 +49,7 @@ export function TopicWorkspaceHeader({
 
       {showOutline && (
         <Button variant="ghost" aria-expanded={outlineOpen} onClick={onToggleOutline} className={cn(BTN_SM_GHOST, 'gap-1.5')}>
-          <List className="size-3.5" />目录
+          <List className="size-3" />目录
         </Button>
       )}
 
@@ -57,11 +57,11 @@ export function TopicWorkspaceHeader({
         <DropdownMenuTrigger
           aria-label={`研究状态：${STATUS_LABEL[status]}`}
           disabled={!editable}
-          className="inline-flex h-[26px] shrink-0 items-center gap-1.5 rounded-full border border-border px-[9px] text-xs text-foreground/70 outline-hidden hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+          className="inline-flex h-[26px] shrink-0 items-center gap-1.5 rounded-full border border-border px-[9px] text-[11px] text-foreground/70 outline-hidden hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
         >
           <StatusDot status={status} />
           {STATUS_LABEL[status]}
-          <ChevronDown aria-hidden="true" className="size-3" />
+          <ChevronDown aria-hidden="true" className="size-2.5" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-auto min-w-[196px]">
           <TopicStatusRadioGroup status={status} label="研究状态" onSetStatus={onSetStatus} />
@@ -69,10 +69,10 @@ export function TopicWorkspaceHeader({
       </DropdownMenu>
 
       <Button variant="outline" disabled={!editable} onClick={onAddMaterial} className="h-7 gap-1.5 rounded-md px-2.5">
-        <Plus className="size-3.5" />添加资料
+        <Plus className="size-3" />添加资料
       </Button>
       <Button onClick={onNewOutput} className="h-7 gap-1.5 rounded-md px-2.5">
-        <PenLine className="size-3.5" />新建主题页
+        <PenLine className="size-3" />新建主题页
       </Button>
 
       <button
@@ -83,12 +83,12 @@ export function TopicWorkspaceHeader({
         onClick={onTogglePin}
         className={cn(ICON_BTN, pinned && 'bg-primary/10 text-primary hover:bg-primary/10 hover:text-primary')}
       >
-        <Pin className="size-3.5" />
+        <Pin className="size-3" />
       </button>
 
       <DropdownMenu>
         <DropdownMenuTrigger aria-label={`主题操作：${title}`} title="更多" className={ICON_BTN}>
-          <MoreHorizontal className="size-3.5" />
+          <MoreHorizontal className="size-3" />
         </DropdownMenuTrigger>
         <TopicMenuContent
           pinned={pinned}

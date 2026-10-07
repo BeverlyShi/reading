@@ -95,7 +95,7 @@ export function UpdateDialog({ open, onOpenChange, update, onPostpone }: UpdateD
         {phase === 'downloading' && (
           <div className="space-y-2">
             <Progress value={percent} />
-            <p className="text-xs text-muted-foreground tabular-nums">
+            <p className="text-[11px] text-muted-foreground tabular-nums">
               {total > 0
                 ? `正在下载 ${formatMB(downloaded)} / ${formatMB(total)} MB`
                 : `正在下载 ${formatMB(downloaded)} MB`}
@@ -104,11 +104,11 @@ export function UpdateDialog({ open, onOpenChange, update, onPostpone }: UpdateD
         )}
 
         {phase === 'installed' && (
-          <p className="text-xs text-muted-foreground">新版本已安装，重启后生效。</p>
+          <p className="text-[11px] text-muted-foreground">新版本已安装，重启后生效。</p>
         )}
 
         {phase === 'error' && (
-          <p className="text-xs text-destructive">更新失败：{errorMessage || '未知错误'}</p>
+          <p className="text-[11px] text-destructive">更新失败：{errorMessage || '未知错误'}</p>
         )}
 
         <DialogFooter>

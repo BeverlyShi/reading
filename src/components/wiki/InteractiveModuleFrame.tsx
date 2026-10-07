@@ -122,8 +122,8 @@ export function InteractiveModuleFrame({ html, format = 'html', code = '', title
 
   return (
     <div className="relative">
-      {loading && <div className="px-3 py-2 text-xs text-muted-foreground" role="status">正在加载模块…</div>}
-      {error && <div className="flex items-start gap-2 px-3 py-2 text-xs text-destructive" role="alert">
+      {loading && <div className="px-3 py-2 text-[11px] text-muted-foreground" role="status">正在加载模块…</div>}
+      {error && <div className="flex items-start gap-2 px-3 py-2 text-[11px] text-destructive" role="alert">
         <span className="min-w-0 flex-1 break-words">{error}</span>
         <button type="button" className="shrink-0 underline" onClick={() => setRevision(value => value + 1)}>重新加载</button>
       </div>}
