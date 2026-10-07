@@ -23,12 +23,12 @@ import { useBookStore } from '@/stores/bookStore';
 import { useInboxStore, type SaveOrigin } from '@/stores/inboxStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 
-/** 已收录去向的说法：没有主题 → 未归类；一个 → 「名」；多个 → 「名」 等 N 个主题（名取前 10 字，照原型「等」前空一格） */
+/** 已收录去向的说法：没有主题 → 未归类；一个 → 「名」；多个 → 「名」 等多个主题（名取前 10 字，照原型「等」前空一格） */
 export function savedTopicLabel(rels: string[], index: WikiIndex): string {
   const titles = rels.map(rel => index.byRel.get(rel)?.title).filter((title): title is string => !!title);
   if (titles.length === 0) return '未归类';
   const first = `「${truncateTitle(titles[0], 10)}」`;
-  return titles.length > 1 ? `${first} 等 ${titles.length} 个主题` : first;
+  return titles.length > 1 ? `${first} 等多个主题` : first;
 }
 
 /** 按 bookId 查已收录去向；索引一变（放进主题、移出）标签就跟着变 */

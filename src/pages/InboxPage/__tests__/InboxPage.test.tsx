@@ -940,7 +940,8 @@ describe('动态 · 已收录到「X」', () => {
       topic('questions/短.md', '短主题', ['b1']),
     ]);
     rerender(<InboxPage view="list" {...handlers} />);
-    expect(tag()).toHaveTextContent('已收录到「一二三四五六七八九十…」 等 2 个主题');
+    expect(tag()).toHaveTextContent('已收录到「一二三四五六七八九十…」 等多个主题');
+    expect(tag()).not.toHaveTextContent(/\d+ 个主题/);
 
     fireEvent.click(tag());
     expect(handlers.onOpenBook).toHaveBeenCalledWith('b1');
