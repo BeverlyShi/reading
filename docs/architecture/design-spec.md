@@ -181,6 +181,11 @@ CSS 变量定义在 `src/App.css`（`:root` 浅色 / `.dark` 深色），经 `@t
   左整块按钮 = 箭头（展开朝下、收起朝右）+ `StatusRing`（14px）+ 14px 粗体状态名，右侧「+」平时隐藏、悬停 / 聚焦显示；不显示组内数量。
 - 列表布局表格：`rounded-xl border`，三列 `minmax(0,1fr) 180px 150px`，表头 42 高 `bg-muted` 12.5px 灰字吸顶，行高 48、悬停 `bg-muted/50`；
   分组行同状态色浅底。最近编辑沿用 `formatRelativeEdited`。
+- 看板布局（2026-10-07，`TopicsBoard`，照 PlanC `isBoard`）：列间距 14；展开的列 `flex: 1 1 0`、`bg-muted`、圆角 14、内边距 6 / 8，
+  列头高 44 = 整块收起按钮（向下箭头 + `StatusRing` + 15px 粗体状态名）+ 悬停出现的「+」；收起的列是宽 52 的同色竖条，
+  向右箭头 + 状态圈 + 竖排状态名（`writing-mode: vertical-rl`、字距 3px）。卡片白底、1px 浅边框、圆角 10、内边距 12×14，悬停边框加深 + 轻阴影；
+  标题 14px 粗体最多两行（已固定带图钉），底行 12px 灰字：左资料类型色块（`FormatTile sm`，按格式去重最多 3 个）、右最近编辑。
+  拖动中卡片透明度 .35，可放的列内描边 2px 品牌色 + 品牌色 5% 浅底；空列 1.5px 虚线框（圆角 10、高 72）「拖到这里」。不报数。
 - 旧分组横幅 `rounded-xl border-primary/14 bg-primary/8`，13px 字。地图视图容器 `rounded-xl border`，高 `calc(100vh - 180px)`、至少 540px。
 
 ### 工作台首页（2026-10-06）

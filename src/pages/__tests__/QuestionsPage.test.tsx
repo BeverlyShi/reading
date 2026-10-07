@@ -1,6 +1,6 @@
 /**
  * QuestionsPage.test.tsx — 主题首页：状态分组 / 搜索 / 分组收起、卡片菜单（固定、改状态、删除、重命名）、
- * 新建主题、页头面包屑、旧分组横幅与迁移、地图开关、「显示」面板（布局 / 分组 / 排序 / 持久化）、列表布局。
+ * 新建主题、页头面包屑、旧分组横幅与迁移、地图开关、「显示」面板（布局 / 分组 / 排序 / 持久化）、列表布局、看板布局（含拖拽改状态）。
  *
  * 索引用真的 buildWikiIndex 喂内存文件（文档数、归属口径都走真实计算），磁盘命令与归属落库打桩，
  * 固定主题用真 store（它只是 localStorage 偏好）。
@@ -461,11 +461,11 @@ describe('地图视图', () => {
 });
 
 describe('「显示」面板', () => {
-  it('页头：搜索｜显示｜地图｜新建，没有旧的分段切换；面板里布局两块、分组、排序、恢复默认', async () => {
+  it('页头：搜索｜显示｜地图｜新建，没有旧的分段切换；面板里布局三块、分组、排序、恢复默认', async () => {
     renderPage();
     expect(screen.getByRole('button', { name: '显示：文件夹' })).toBeInTheDocument();
     const panel = await openDisplay();
-    expect(within(within(panel).getByRole('group', { name: '布局' })).getAllByRole('button').map(b => b.textContent)).toEqual(['文件夹', '列表']);
+    expect(within(within(panel).getByRole('group', { name: '布局' })).getAllByRole('button').map(b => b.textContent)).toEqual(['文件夹', '列表', '看板']);
     expect(within(panel).getByRole('button', { name: '文件夹' })).toHaveAttribute('aria-pressed', 'true');
     expect(within(within(panel).getByRole('group', { name: '分组' })).getByRole('button', { name: '按状态' })).toHaveAttribute('aria-pressed', 'true');
     expect(within(within(panel).getByRole('group', { name: '排序' })).getByRole('button', { name: '最近编辑' })).toHaveAttribute('aria-pressed', 'true');
@@ -619,5 +619,147 @@ describe('列表布局', () => {
     pickInPanel(await openDisplay(), '分组', '不分组');
     fireEvent.change(screen.getByRole('textbox', { name: '搜索主题' }), { target: { value: '不存在' } });
     expect(within(table()).getByText('没有匹配的主题')).toBeInTheDocument();
+  });
+});
+
+describe('看板布局', () => {
+  beforeEach(() => {
+    localStorage.setItem('wenji.topicsDisplay', JSON.stringify({ layout: 'board', group: 'status', sort: 'recent', collapsed: { 已回答: true } }));
+  });
+
+  const columns = () => [...document.querySelectorAll<HTMLElement>('[data-board-column]')];
+  const strip = (name: string) => screen.getByRole('button', { name: `展开「${name}」` });
+  const dataTransfer = () => ({ setData: vi.fn(), getData: vi.fn(), effectAllowed: '', dropEffect: '', types: [] as string[] });
+  /** 从卡片拖到目标上放下（dragStart → dragOver → drop → dragEnd） */
+  const dragTo = (rel: string, target: HTMLElement) => {
+    const dt = dataTransfer();
+    fireEvent.dragStart(card(rel), { dataTransfer: dt });
+    fireEvent.dragOver(target, { dataTransfer: dt });
+    fireEvent.drop(target, { dataTransfer: dt });
+    fireEvent.dragEnd(card(rel) ?? document.body, { dataTransfer: dt });
+  };
+
+  it('三列 待研究 → 研究中 → 阶段完成，阶段完成默认是收起的竖条；点开展开并落盘，收起与文件夹布局共用', async () => {
+    renderPage();
+    expect(screen.getByRole('button', { name: '显示：看板' })).toBeInTheDocument();
+    expect(columns().map(el => el.dataset.boardColumn)).toEqual(['未解答', '部分回答', '已回答']);
+    expect(cardsIn('待研究')).toEqual(['questions/待办.md']);
+    expect(cardsIn('研究中')).toEqual(['questions/研究二.md', 'questions/研究一.md']);
+    expect(screen.queryByRole('region', { name: '阶段完成' })).toBeNull();
+    expect(strip('阶段完成')).toHaveAttribute('aria-expanded', 'false');
+    expect(card('questions/完成.md')).toBeNull();
+
+    fireEvent.click(strip('阶段完成'));
+    expect(cardsIn('阶段完成')).toEqual(['questions/完成.md']);
+    expect(bandToggle('阶段完成')).toHaveAttribute('aria-expanded', 'true');
+    expect(JSON.parse(localStorage.getItem('wenji.topicsDisplay')!).collapsed).toEqual({ 已回答: false });
+
+    fireEvent.click(bandToggle('研究中'));
+    expect(screen.queryByRole('region', { name: '研究中' })).toBeNull();
+    expect(strip('研究中')).toHaveAttribute('aria-expanded', 'false');
+    expect(columns().map(el => el.dataset.boardColumn)).toEqual(['未解答', '部分回答', '已回答']);
+
+    fireEvent.click(within(await openDisplay()).getByRole('button', { name: '文件夹' }));
+    expect(bandToggle('研究中')).toHaveAttribute('aria-expanded', 'false');
+    expect(bandToggle('阶段完成')).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('列头与竖条都不报数；空列显示「拖到这里」', () => {
+    state.index = { ...state.index, byType: { ...state.index.byType, question: state.index.byType.question.filter(p => p.title !== '待办') } };
+    renderPage();
+    for (const column of columns()) {
+      const head = column.tagName === 'BUTTON' ? column : column.firstElementChild!;
+      expect(head.textContent).not.toMatch(/\d/);
+    }
+    expect(within(section('待研究')).getByText('拖到这里')).toBeInTheDocument();
+  });
+
+  it('卡片：固定图钉、资料类型色块按格式去重，点击或回车打开主题', () => {
+    useTopicPinsStore.setState({ pins: { '/test-wiki': ['questions/研究一.md'] } });
+    renderPage();
+    const one = card('questions/研究一.md');
+    expect(within(one).getByRole('img', { name: '已固定到侧栏' })).toBeInTheDocument();
+    expect(one.querySelectorAll('svg.lucide-globe, svg.lucide-book')).toHaveLength(2);
+    expect(card('questions/研究二.md').querySelector('svg.lucide-globe, svg.lucide-book, svg.lucide-file, svg.lucide-play')).toBeNull();
+    expect(one).not.toHaveTextContent(/份资料|篇文档/);
+
+    fireEvent.click(within(one).getByRole('button', { name: '研究一' }));
+    expect(handlers.onOpenPage).toHaveBeenCalledWith('questions/研究一.md');
+    fireEvent.keyDown(within(card('questions/待办.md')).getByRole('button', { name: '待办' }), { key: 'Enter' });
+    expect(handlers.onOpenPage).toHaveBeenCalledWith('questions/待办.md');
+  });
+
+  it('看板下「分组」禁用并说明按状态分列，排序照常可选', async () => {
+    renderPage();
+    const panel = await openDisplay();
+    expect(within(panel).getByRole('button', { name: '看板' })).toHaveAttribute('aria-pressed', 'true');
+    for (const button of within(within(panel).getByRole('group', { name: '分组' })).getAllByRole('button')) expect(button).toBeDisabled();
+    expect(within(panel).getByText('看板按状态分列')).toBeInTheDocument();
+    pickInPanel(panel, '排序', '名称');
+    expect(JSON.parse(localStorage.getItem('wenji.topicsDisplay')!).sort).toBe('name');
+
+    fireEvent.click(within(panel).getByRole('button', { name: '列表' }));
+    expect(within(within(panel).getByRole('group', { name: '分组' })).getByRole('button', { name: '不分组' })).toBeEnabled();
+    expect(within(panel).queryByText('看板按状态分列')).toBeNull();
+  });
+
+  it('搜索过滤卡片，收起的列搜索时展开', () => {
+    renderPage();
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索主题' }), { target: { value: '完' } });
+    expect(cardsIn('阶段完成')).toEqual(['questions/完成.md']);
+    expect(cardsIn('研究中')).toEqual([]);
+    expect(cardsIn('待研究')).toEqual([]);
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索主题' }), { target: { value: '研究一' } });
+    expect(cardsIn('研究中')).toEqual(['questions/研究一.md']);
+  });
+
+  it('拖卡片到另一列：拖动中卡片变淡、目标列高亮，放下写页头、带撤销 toast', async () => {
+    renderPage();
+    const dt = dataTransfer();
+    fireEvent.dragStart(card('questions/研究一.md'), { dataTransfer: dt });
+    expect(dt.setData).toHaveBeenCalledWith('application/x-wenji-topic', 'questions/研究一.md');
+    expect(card('questions/研究一.md')).toHaveClass('opacity-35');
+    fireEvent.dragOver(section('待研究'), { dataTransfer: dt });
+    expect(section('待研究')).toHaveClass('bg-primary/5');
+    fireEvent.dragOver(section('研究中'), { dataTransfer: dt });
+    expect(section('研究中')).not.toHaveClass('bg-primary/5');
+    fireEvent.dragOver(section('待研究'), { dataTransfer: dt });
+    fireEvent.drop(section('待研究'), { dataTransfer: dt });
+    expect(section('待研究')).not.toHaveClass('bg-primary/5');
+
+    await waitFor(() => expect(state.wiki.writeFile).toHaveBeenCalledWith('/test-wiki', 'questions/研究一.md', expect.stringContaining('status: 未解答')));
+    await waitFor(() => expect(state.toast).toHaveBeenCalledWith('「研究一」改为待研究', expect.objectContaining({ action: expect.objectContaining({ label: '撤销' }) })));
+    fireEvent.dragEnd(card('questions/研究一.md'), { dataTransfer: dt });
+    expect(card('questions/研究一.md')).not.toHaveClass('opacity-35');
+  });
+
+  it('拖到同一列不写盘', async () => {
+    renderPage();
+    dragTo('questions/研究一.md', section('研究中'));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(state.wiki.writeFile).not.toHaveBeenCalled();
+    expect(state.toast).not.toHaveBeenCalled();
+  });
+
+  it('拖到收起的竖条也能改状态，改完该列自动展开', async () => {
+    renderPage();
+    dragTo('questions/待办.md', strip('阶段完成'));
+    await waitFor(() => expect(state.wiki.writeFile).toHaveBeenCalledWith('/test-wiki', 'questions/待办.md', expect.stringContaining('status: 已回答')));
+    await waitFor(() => expect(screen.getByRole('region', { name: '阶段完成' })).toBeInTheDocument());
+  });
+
+  it('卡片「⋯」菜单可改状态', async () => {
+    renderPage();
+    const menu = await openMenu('研究一');
+    expect(within(menu).getByRole('menuitemradio', { name: '研究中' })).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(within(menu).getByRole('menuitemradio', { name: '阶段完成' }));
+    await waitFor(() => expect(state.wiki.writeFile).toHaveBeenCalledWith('/test-wiki', 'questions/研究一.md', expect.stringContaining('status: 已回答')));
+  });
+
+  it('列头「+」在该状态新建', async () => {
+    renderPage();
+    fireEvent.click(within(section('研究中')).getByRole('button', { name: '在「研究中」新建' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('radio', { name: '研究中' })).toHaveAttribute('aria-checked', 'true');
   });
 });

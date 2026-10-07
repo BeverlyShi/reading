@@ -18,6 +18,11 @@ describe('readTopicsDisplay / writeTopicsDisplay', () => {
     expect(readTopicsDisplay()).toEqual(prefs);
   });
 
+  it('看板布局合法，读回一致', () => {
+    writeTopicsDisplay({ layout: 'board', group: 'status', sort: 'name', collapsed: { 已回答: true } });
+    expect(readTopicsDisplay()).toEqual({ layout: 'board', group: 'status', sort: 'name', collapsed: { 已回答: true } });
+  });
+
   it('非法 JSON / 非对象回默认', () => {
     localStorage.setItem(TOPICS_DISPLAY_KEY, '{oops');
     expect(readTopicsDisplay()).toEqual(defaultTopicsDisplay());
@@ -27,7 +32,7 @@ describe('readTopicsDisplay / writeTopicsDisplay', () => {
 
   it('不认识的字段值逐项回默认，收起只留认识的状态与布尔值', () => {
     localStorage.setItem(TOPICS_DISPLAY_KEY, JSON.stringify({
-      layout: 'board', group: 'status', sort: 'size', collapsed: { 部分回答: true, 已回答: 'yes', 别的: true },
+      layout: 'kanban', group: 'status', sort: 'size', collapsed: { 部分回答: true, 已回答: 'yes', 别的: true },
     }));
     expect(readTopicsDisplay()).toEqual({ layout: 'folder', group: 'status', sort: 'recent', collapsed: { 部分回答: true } });
   });

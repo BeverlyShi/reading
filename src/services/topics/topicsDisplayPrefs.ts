@@ -1,17 +1,17 @@
 /**
- * topicsDisplayPrefs — 主题首页「显示」面板的偏好：布局（文件夹 / 列表）、分组（按状态 / 不分组）、
- * 排序（最近编辑 / 名称）、各状态组的收起。
+ * topicsDisplayPrefs — 主题首页「显示」面板的偏好：布局（文件夹 / 列表 / 看板）、分组（按状态 / 不分组）、
+ * 排序（最近编辑 / 名称）、各状态组的收起。看板固定按状态分列，不看分组偏好，排序决定列内顺序。
  *
  * 单机偏好，不分 wiki 根，落 localStorage `wenji.topicsDisplay`（口径同 topicPinsStore：读写全兜底，
  * 解析失败或字段不认识就退回默认值，丢了只是回到默认显示）。地图开关不在这里，进出地图不记。
- * 收起状态各布局共用：文件夹里收起的组，切到列表也是收起的。
+ * 收起状态各布局共用：文件夹里收起的组，切到列表也是收起的，在看板里是收起的竖条。
  */
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
 
 export const TOPICS_DISPLAY_KEY = 'wenji.topicsDisplay';
 
-export type TopicsLayout = 'folder' | 'list';
+export type TopicsLayout = 'folder' | 'list' | 'board';
 export type TopicsGroup = 'status' | 'none';
 export type TopicsSort = 'recent' | 'name';
 
@@ -22,7 +22,7 @@ export interface TopicsDisplayPrefs {
   collapsed: Partial<Record<QuestionStatus, boolean>>;
 }
 
-const LAYOUTS: readonly TopicsLayout[] = ['folder', 'list'];
+const LAYOUTS: readonly TopicsLayout[] = ['folder', 'list', 'board'];
 const GROUPS: readonly TopicsGroup[] = ['status', 'none'];
 const SORTS: readonly TopicsSort[] = ['recent', 'name'];
 const STATUSES: readonly QuestionStatus[] = ['未解答', '部分回答', '已回答'];

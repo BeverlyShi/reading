@@ -3,10 +3,12 @@
  *
  * 照已验收原型（.design/topic-merge-demo 的 home.js + views.css；页头照 .design/workbench-home 的 TopicsHome）：
  * 标题行左边是面包屑「工作台 › 主题」（不另起大标题，只留 sr-only 的 h1），右边搜索 /「显示」/「地图」/ 新建主题。
- * 状态分组（.design/topic-status-groups）：「显示」面板选布局（文件夹 / 列表）、分组（按状态 / 不分组）、排序（最近编辑 / 名称），
+ * 状态分组（.design/topic-status-groups）：「显示」面板选布局（文件夹 / 列表 / 看板）、分组（按状态 / 不分组）、排序（最近编辑 / 名称），
  * 偏好连同各组收起落 localStorage（services/topics/topicsDisplayPrefs）。按状态分组时 研究中 → 待研究 → 阶段完成（默认收起），
- * 文件夹布局每组一条吸顶分组条（TopicStatusBand），列表布局是表格（TopicsTable：表头排序、状态筛选只在列表、行内改状态）；
- * 全程不报数。「地图」是独立开关，进整库地图，再点回到原布局。旧分组横幅在两种布局的内容最上方。
+ * 文件夹布局每组一条吸顶分组条（TopicStatusBand），列表布局是表格（TopicsTable：表头排序、状态筛选只在列表、行内改状态），
+ * 看板（TopicsBoard）固定按状态分列 待研究 → 研究中 → 阶段完成、占满剩余高度列内各自滚动，拖卡片跨列改状态；
+ * 三种布局改状态都走 handleSetStatus（带撤销）。全程不报数。「地图」是独立开关，进整库地图，再点回到原布局。
+ * 旧分组横幅在各布局的内容最上方。
  *
  * 资料托盘与审查提示条已搬走：资料走侧栏「资料」，审查提示条在工作台首页（WorkbenchHomePage）。
  * 所有写盘都记人工编辑（markUserEdit），免得索引对账把自己的改动当成 AI 写的。
@@ -34,12 +36,14 @@ import {
   type LegacyGroup,
 } from '@/services/topics/legacyGroups';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import { WikiRootPrompt, useWikiTree } from '@/components/wiki/WikiTabShared';
 import { KnowledgeMap } from '@/components/wiki/KnowledgeMap';
 import { useRelationMap } from '@/components/wiki/useRelationMap';
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
 import { TopicsFolders } from '@/components/topics/TopicsFolders';
 import { TopicsTable } from '@/components/topics/TopicsTable';
+import { TopicsBoard } from '@/components/topics/TopicsBoard';
 import { TopicsDisplayMenu, TopicsMapToggle } from '@/components/topics/TopicsDisplayMenu';
 import { useTopicsDisplay } from '@/components/topics/useTopicsDisplay';
 import type { TopicEntry, TopicGroupControls, TopicItemHandlers } from '@/components/topics/topicsLayout';
@@ -344,12 +348,15 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
     onCreate: setCreating,
   }), [prefs.collapsed, display.toggleCollapsed]);
 
+  // 看板占满剩余高度、列内各自滚动：滚动容器与主题区改成纵向 flex，看板吃掉剩下的高度（太矮时至少 420，整页才滚）
+  const boardOn = !!root && !mapOn && prefs.layout === 'board';
+
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-background">
       <div data-tauri-drag-region className="h-7 shrink-0" />
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto px-6 pb-[110px]">
+      <div ref={scrollRef} className={cn('min-h-0 flex-1 overflow-auto px-6', boardOn ? 'flex flex-col pb-6' : 'pb-[110px]')}>
         {/* 上边距放在里面：滚动容器自己带 padding-top 时吸顶的分组条 / 表头会停在留白下沿，卡片从缝里透出来 */}
-        <section aria-label="主题" className="pt-2">
+        <section aria-label="主题" className={cn('pt-2', boardOn && 'flex flex-1 flex-col')}>
           <h1 className="sr-only">主题</h1>
           <div className={ZONE_HEAD}>
             <nav aria-label="主题首页导航" className="flex items-center gap-0.5 text-xs text-muted-foreground">
@@ -407,7 +414,17 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
               {showBanner && (
                 <LegacyGroupsBanner groups={groups} onPick={() => setMigrateOpen(true)} onDismiss={dismissBanner} />
               )}
-              {prefs.layout === 'list' ? (
+              {prefs.layout === 'board' ? (
+                <div className="flex min-h-[420px] flex-1 flex-col">
+                  <TopicsBoard
+                    entries={visible}
+                    searching={!!q}
+                    pinned={pinned}
+                    handlers={handlers}
+                    groups={groupControls}
+                  />
+                </div>
+              ) : prefs.layout === 'list' ? (
                 <TopicsTable
                   entries={visible}
                   grouped={prefs.group === 'status'}
