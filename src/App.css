@@ -364,9 +364,13 @@
   margin: 0;
 }
 
-* {
-  border-color: var(--border);
-  outline-color: var(--ring);
+/* 全局默认边框/描边色必须放进 base 层：不分层的规则压过所有 utilities，
+   border-transparent、border-primary 这类边框颜色工具类会全部失效 */
+@layer base {
+  * {
+    border-color: var(--border);
+    outline-color: var(--ring);
+  }
 }
 
 body {

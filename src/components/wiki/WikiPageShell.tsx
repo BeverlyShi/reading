@@ -463,7 +463,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
               className={cn(
                 'flex-1 min-w-0 flex flex-col bg-card overflow-hidden',
                 left
-                  ? cn(paneIndex > 0 && 'border-l', split && state.focusedPane === pane.id ? 'border-primary' : 'border-border')
+                  // 主题工作区两栏之间只有一条分隔线，不跟聚焦变色：只有右栏有这条线，左栏聚焦时无处可亮
+                  ? cn(paneIndex > 0 && 'border-l border-border')
                   : cn('rounded-xl border', split && state.focusedPane === pane.id ? 'border-primary' : 'border-border'),
               )}
               onMouseDownCapture={() => dispatch({ type: 'focusPane', pane: pane.id })}
