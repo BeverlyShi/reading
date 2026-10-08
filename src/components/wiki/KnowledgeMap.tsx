@@ -14,7 +14,8 @@ const TYPES: RelationMapNodeType[] = ['question', 'source', 'excerpt', 'concept'
 const typeLabel = (type: RelationMapNodeType) => type === 'book' ? '书' : TYPE_META[type].label;
 type View = { x: number; y: number; scale: number };
 
-function knowledgeNeighborhood(graph: RelationMap, centerId: string): Set<string> {
+/** 某节点自己 + 一层邻居（连带书与它的内容总结）：局部小图的范围、「查看关系」的取景都按它 */
+export function knowledgeNeighborhood(graph: RelationMap, centerId: string): Set<string> {
   const result = new Set([centerId]);
   for (const edge of graph.edges) {
     if (edge.source === centerId) result.add(edge.target);
@@ -89,9 +90,11 @@ export interface KnowledgeMapProps {
   onOpenBook: (id: string) => void;
   /** 展示层范围；布局和坐标仍由完整 graph 计算，避免范围切换破坏全局位置。 */
   scope?: Set<string>;
+  /** 局部小图不出自己的标题行（「局部关系图」+ 放大）：外面的容器已经有标题和放大按钮 */
+  bare?: boolean;
 }
 
-export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loading = false, error, embedded = false, container, onExpand, homeRequest, output, onClose, onOpenPage, onOpenBook, scope }: KnowledgeMapProps) {
+export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loading = false, error, embedded = false, container, onExpand, homeRequest, output, onClose, onOpenPage, onOpenBook, scope, bare = false }: KnowledgeMapProps) {
   const outputEmpty = !!output && output.citedRels.size === 0;
   /** 挂在某一页边上的局部小图；整库嵌入（无中心）虽然也不开浮层，但按完整地图的版式排 */
   const compact = embedded && !!centerId;
@@ -402,7 +405,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   return createPortal(
     <div data-knowledge-map={embedded ? 'embedded' : 'true'} className={compact ? 'w-full' : embedded ? 'h-full w-full' : 'fixed inset-0 z-[70] flex items-center justify-center bg-black/35 p-4'} onClick={embedded ? undefined : onClose}>
       <div ref={dialogRef} role={embedded ? 'region' : 'dialog'} aria-modal={embedded ? undefined : true} aria-label="知识库地图" className={compact ? `flex ${output ? 'h-[520px]' : 'h-[460px]'} w-full flex-col bg-background` : embedded ? 'flex h-full w-full flex-col bg-background' : 'flex h-[min(720px,82vh)] w-[min(1200px,92%)] flex-col rounded-xl bg-background p-5 shadow-2xl'} onClick={e => e.stopPropagation()}>
-        {embedded && !centerId ? null : (
+        {(embedded && !centerId) || (compact && bare) ? null : (
           <header className="flex items-start gap-4">
             <div className="min-w-0 flex-1"><h2 className={embedded ? 'text-[11px] font-semibold' : 'text-sm font-semibold'}>{embedded ? '局部关系图' : '知识库地图'}</h2></div>
             {embedded ? <button ref={expandRef} type="button" aria-label="放大知识库地图" className="rounded-md p-1 hover:bg-muted" onClick={() => { restoreEmbeddedFocus.current = true; onExpand?.(); }}><Maximize2 className="size-3" /></button> : <button type="button" aria-label="关闭知识库地图" className="rounded-md p-1.5 hover:bg-muted" onClick={onClose}><X className="size-3.5" /></button>}

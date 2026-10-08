@@ -11,13 +11,14 @@
  * 分屏最多两栏（panes.map），每栏一条自己的标签条与前进后退；右栏（RailPanel）单栏是 400
  * 整块，分屏时缩成 240 文字栏。非主题页局部关系图钉在最右；主题页合并到左侧资料 / 关系面板。
  *
- * 主题页（给了 left）是主题工作区（照原型 topic.js）：头部（head）横跨左栏与标签区；左栏 296 灰底；
- * 标签区不再套卡片，标签按「原文 · 书名 / 内容总结 · 书名 / 概念 · 名称」起名；
+ * 主题页（给了 left）是主题工作区：头部（head）横跨整宽，下面就是标签区（不再有左栏）；
+ * 页头「地图」开关右侧滑出的地图抽屉（TopicMapDrawer）：上半是以焦点标签为中心的一层局部关系图，
+ * 下半是 left 渲染的引用列表。标签区不再套卡片，标签按「原文 · 书名 / 内容总结 · 书名 / 概念 · 名称」起名；
  * 主标签（主题概览）在这里不画出来（TabStrip 的 hideMain），一个标签都没开时内容区就是概览卡；
  * 其余标签是 WikiDocCard；`book:<id>` 标签里 article / pdf / epub 直接读（嵌入阅读器，
  * 挂载上限与焦点口径见 originalTabs），转写稿与已删资料仍是原文卡片。主题没有正文（`page.noResearchNote`）
  * 主标签照旧在，目录不出（没有正文可提取）。
- * 头部与左栏拿到一份 TopicWorkspace（开关标签、切左栏、目录开关），新建文档这类动作由调用方做完再回调。
+ * 头部与抽屉拿到一份 TopicWorkspace（开关标签、地图开关、目录开关），新建总结这类动作由调用方做完再回调。
  * 进主题时除主标签外一个标签都没有（恢复完之后看），自动打开最近更新的那篇总结，每个主题只做一次。
  *
  * 右栏元信息跟着「聚焦栏当前标签」走；地图始终以主页面为 home，小窗与大窗共享同一探索状态。
@@ -36,13 +37,13 @@ import { useBookStore } from '@/stores/bookStore';
 import { cn } from '@/lib/utils';
 import { truncateTitle } from '@/components/topics/topicVisuals';
 import { topicOutputs } from '@/services/topics/topicStats';
-import { TopicSidePanel, type TopicPanelTab } from './TopicSidePanel';
+import { TopicMapDrawer } from './TopicMapDrawer';
 import { TopicDocumentLayout } from './TopicDocumentLayout';
 import { ColumnFrame } from './ColumnFrame';
 import { BookOriginalBody, bookIdOfTabRel, bookTabRel, DocCardFrame, docTitle } from './DocCard';
 import { PeekColumn } from './PeekColumn';
 import { PeekContext, type OpenBook, type OpenPeek, type PeekOpenOptions } from './peekContext';
-import { PageBrief, RailPanel } from './RailPanel';
+import { RailPanel } from './RailPanel';
 import { RelationGraph } from './RelationGraph';
 import { domIndexToTabIndex, findTab, focusedTab, mainPane, type PageTab, type PaneId } from './pageTabs';
 import { topicTabsStorageKey } from './pageTabsStorage';
@@ -50,7 +51,7 @@ import { TabStrip, type TabLabel } from './TabStrip';
 import type { TopicWorkspace } from './topicWorkspace';
 import { usePageTabs } from './usePageTabs';
 import { useTabDrag, type TabDropTarget } from './useTabDrag';
-import { KnowledgeMap, type OutputMapContext } from './KnowledgeMap';
+import { KnowledgeMap, knowledgeNeighborhood, type OutputMapContext } from './KnowledgeMap';
 import { canReadInTab, EmbeddedBookReader } from './EmbeddedBookReader';
 import { isFocusedTab, pickMountedOriginalTabs, touchRecentOriginals, visibleOriginalTabIds } from './originalTabs';
 import { useRelationMap } from './useRelationMap';
@@ -112,11 +113,13 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
    * 宽屏要开预览栏、窄屏要整页跳转，处理器只有外壳知道。
    */
   body: (onOpenPage: OpenPeek) => ReactNode;
-  /** 关系区域里地图之外的内容；主题在左侧，其余页面在右侧 */
+  /** 右栏里地图之外的内容（主题工作区不用：抽屉里只有地图与引用列表） */
   aside?: ReactNode;
-  /** 主题工作区头部：横跨左栏与标签区 */
+  /** 主题工作区头部：横跨整宽 */
   head?: (workspace: TopicWorkspace) => ReactNode;
-  /** 主题工作台左侧资料栏；回调沿用外壳的预览/跳转口径 */
+  /**
+   * 给了就是主题工作区：地图抽屉里关系图下方的列表（名字是左栏时代留下的）；回调沿用外壳的预览/跳转口径
+   */
   left?: (onOpenPage: OpenPeek, focusedRel: string | null, workspace: TopicWorkspace) => ReactNode;
   /** 输出文档的引用状态与插入动作，其余地图交互与普通页面共用。 */
   outputMap?: OutputMapContext;
@@ -207,16 +210,14 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   const [mapContainer, setMapContainer] = useState<HTMLDivElement | null>(null);
   const [homeRequest, setHomeRequest] = useState(0);
   const [revealGraph, setRevealGraph] = useState(0);
-  const [topicTab, setTopicTab] = useState<TopicPanelTab>('materials');
-  const [topicCollapsed, setTopicCollapsed] = useState(false);
+  const [mapOpen, setMapOpen] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);
   const mapRequest = useRef(0);
   const pendingCite = useRef<(() => void) | null>(null);
   useEffect(() => {
     setExpanded(false);
     setRevealGraph(0);
-    setTopicTab('materials');
-    setTopicCollapsed(false);
+    setMapOpen(false);
     pendingCite.current = null;
     return () => { mapRequest.current++; pendingCite.current = null; };
   }, [map.root, page.rel]);
@@ -244,10 +245,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   };
   const openMapPage = (rel: string) => {
     setExpanded(false);
-    if (left) {
-      setTopicCollapsed(false);
-      setTopicTab('relations');
-    } else setRevealGraph(value => value + 1);
+    if (!left) setRevealGraph(value => value + 1);
     // 开的正是主页面时 openPeek 会切回主题标签，不会重复开一个
     if (tabs.enabled) tabs.openPeek(rel);
     else onOpenPage(rel);
@@ -267,35 +265,36 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     if (bookId) onOpenBook(bookId);
     else onOpenPage(rel);
   };
-  const mapLayer = map.root ? (
+  /**
+   * 地图中心：主题工作区跟着焦点标签走（总结等 wiki 页 / 原文标签的书 / 停在概览就是主题自己），
+   * 图里还没有这个节点（比如刚建、索引没跟上）就退回主题；其余页面恒是本页
+   */
+  const focusCenter = !left || !focusedRel ? null : bookIdOfTabRel(focusedRel) ? `book:${bookIdOfTabRel(focusedRel)}` : `page:${focusedRel}`;
+  const centerId = focusCenter && map.graph.nodes.some(node => node.id === focusCenter) ? focusCenter : `page:${page.rel}`;
+  // 抽屉里只画中心与它的一层邻居；放大成全屏就是整库
+  const drawerScope = useMemo(() => (left ? knowledgeNeighborhood(map.graph, centerId) : undefined), [left, map.graph, centerId]);
+  const shownScope = left ? (expanded ? undefined : drawerScope) : mapScope;
+  // 主题工作区的地图只在抽屉开着（或全屏中）时挂载
+  const mapMounted = !left || mapOpen || expanded;
+  const mapLayer = map.root && mapMounted ? (
     <KnowledgeMap
-      key={`${map.root}:${page.rel}`}
+      key={`${map.root}:${page.rel}:${left ? centerId : ''}`}
       {...map}
       root={map.root}
-      centerId={`page:${page.rel}`}
+      centerId={centerId}
+      bare={!!left}
       openRels={openRels}
       embedded={!expanded}
       container={mapContainer}
       homeRequest={homeRequest}
       output={outputMap ? { ...outputMap, onCite: citeFromMap } : undefined}
-      scope={mapScope}
+      scope={shownScope}
       onExpand={() => void openMap()}
       onClose={() => setExpanded(false)}
       onOpenPage={openMapPage}
       onOpenBook={id => { setExpanded(false); onOpenBook(id); }}
     />
   ) : null;
-
-  const topicRelations = (
-    <>
-      <RelationGraph onContainer={setMapContainer} />
-      <div className="space-y-4 border-t border-border/50 pt-4">
-        {focusedPage.rel === page.rel ? aside : (
-          <PageBrief page={focusedPage} index={index} names={names} onOpenPage={tabs.enabled ? tabs.openPeek : onOpenPage} />
-        )}
-      </div>
-    </>
-  );
 
   // 资料栏开页面：宽屏在聚焦栏开标签，窄屏整页跳转（原文走阅读器）
   const openFromRail: OpenPeek = (rel, opts) => {
@@ -320,34 +319,34 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     renameRel: (from, to) => {
       if (tabs.enabled) dispatch({ type: 'renameRel', from, to });
     },
-    revealMaterials: () => {
-      setTopicCollapsed(false);
-      setTopicTab('materials');
-    },
     activeRel: focusedRel,
+    mapOpen,
+    toggleMap: () => setMapOpen(value => !value),
     outlineOpen,
     toggleOutline: () => setOutlineOpen(value => !value),
   };
 
-  // 窄屏：资料与关系放在正文上方，不开标签页。
+  const drawer = left && mapOpen ? (
+    <TopicMapDrawer
+      onClose={() => setMapOpen(false)}
+      onExpand={() => void openMap()}
+      graph={<RelationGraph onContainer={setMapContainer} />}
+    >
+      {left(openFromRail, focusedRel, workspace)}
+    </TopicMapDrawer>
+  ) : null;
+
+  // 窄屏：不开标签页，正文整页滚动；地图抽屉照样盖在右侧。
   if (!tabs.enabled) {
     return (
       <div className={cn('h-full', left && 'flex flex-col')}>
         {left && head?.(workspace)}
-        <div ref={documentScrollRef} className={cn(left ? 'min-h-0 flex-1 overflow-y-auto bg-background' : 'h-full overflow-y-auto px-6 py-5')}>
+        <div className={cn(left ? 'relative min-h-0 flex-1' : 'h-full')}>
+        <div ref={documentScrollRef} className={cn(left ? 'h-full overflow-y-auto bg-background' : 'h-full overflow-y-auto px-6 py-5')}>
           {mapLayer}
           <div className={cn(!left && 'max-w-[1180px] mx-auto')}>
             {left ? (
               <div className="flex flex-col">
-                <TopicSidePanel
-                  compact
-                  tab={topicTab}
-                  onTabChange={setTopicTab}
-                  collapsed={topicCollapsed}
-                  onCollapsedChange={setTopicCollapsed}
-                  materials={left(openFromRail, null, workspace)}
-                  relations={topicRelations}
-                />
                 <div className={cn('min-w-0', head ? 'px-4 pt-5 pb-[110px] sm:px-7' : 'px-4 pb-4 sm:px-6 sm:pb-6')}>
                   <TopicDocumentLayout header={header} scrollRef={documentScrollRef} outlineOpen={head ? outlineOpen && !page.noResearchNote : undefined}>
                     {body(onOpenPage)}
@@ -368,20 +367,11 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
             )}
           </div>
         </div>
+        {drawer}
+        </div>
       </div>
     );
   }
-
-  const leftPanel = left ? (
-    <TopicSidePanel
-      tab={topicTab}
-      onTabChange={setTopicTab}
-      collapsed={topicCollapsed}
-      onCollapsedChange={setTopicCollapsed}
-      materials={left(openFromRail, focusedRel, workspace)}
-      relations={topicRelations}
-    />
-  ) : null;
 
   /**
    * 某个标签正文里点了 wiki 链接：钉住的标签开新标签（浏览器固定标签就是这个脾气），
@@ -419,7 +409,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     if (other) dispatch({ type: 'moveToPane', tabId, pane: other.id });
     else dispatch({ type: 'split', tabId, side: 'right' });
   }
-  // 主题标签那张卡片：只建一次并始终挂在左栏里，切标签只是把它 hidden 掉，编辑器实例不动
+  // 主题标签那张卡片：只建一次并始终挂在主栏里，切标签只是把它 hidden 掉，编辑器实例不动
   const mainCard = (
     <ColumnFrame
       onFocusIn={() => dispatch({ type: 'focusPane', pane: mainPaneId })}
@@ -441,11 +431,10 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   );
 
   const row = (
-    <div className={cn('flex', left ? 'min-h-0 flex-1' : 'h-full')}>
+    <div className={cn('flex', left ? 'relative min-h-0 flex-1' : 'h-full')}>
       {mapLayer}
       {/* 标签区子树都能拿到开标签函数：主题正文里的常驻编辑器由 WikiPage 构造，只能靠 context 接 */}
       <PeekContext.Provider value={openInNewTab}>
-        {leftPanel}
         {/* 栏区留白照原型：上下 20、左右 24，两栏之间 16；主题工作区标签区贴边，不再套卡片 */}
         <div data-tab-dropzone className={cn('relative flex-1 min-w-0 flex', !left && 'gap-4 px-6 py-5')}>
           {/* 投放高亮照原型：与栏卡片同一圈留白与圆角的虚线框，靠内那侧压一条 3px 品牌色实线 */}
@@ -578,6 +567,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
             </div>
           ))}
         </div>
+        {drawer}
       </PeekContext.Provider>
       {!left && <RailPanel
         tier={split ? 'text' : 'full'}

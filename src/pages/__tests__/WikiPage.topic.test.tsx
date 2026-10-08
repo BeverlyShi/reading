@@ -67,9 +67,9 @@ const state = vi.hoisted(() => {
       return { outputRel: '输出/研究笔记.md', topic: noNoteText() };
     }),
     workspace: {
-      openPeek: vi.fn(), openNote: vi.fn(), closeTabs: vi.fn(), closeRel: vi.fn(), renameRel: vi.fn(), revealMaterials: vi.fn(),
-      activeRel: null, outlineOpen: false, toggleOutline: vi.fn(),
-    } as unknown as TopicWorkspace & Record<'openPeek' | 'openNote' | 'closeTabs' | 'closeRel' | 'renameRel' | 'revealMaterials' | 'toggleOutline', ReturnType<typeof vi.fn>>,
+      openPeek: vi.fn(), openNote: vi.fn(), closeTabs: vi.fn(), closeRel: vi.fn(), renameRel: vi.fn(),
+      activeRel: null, mapOpen: false, toggleMap: vi.fn(), outlineOpen: false, toggleOutline: vi.fn(),
+    } as unknown as TopicWorkspace & Record<'openPeek' | 'openNote' | 'closeTabs' | 'closeRel' | 'renameRel' | 'toggleMap' | 'toggleOutline', ReturnType<typeof vi.fn>>,
   };
 });
 
@@ -169,13 +169,11 @@ vi.mock('@/components/wiki/WikiReadingView', () => ({
     );
   },
 }));
-vi.mock('@/components/wiki/TopicMaterialsRail', () => ({
-  TopicMaterialsRail: (props: {
+vi.mock('@/components/wiki/TopicMapDrawer', () => ({
+  TopicMapList: (props: {
     onRemoveBook?: (bookId: string) => void;
     onNewSummary?: (bookId: string) => void;
     onNewKnowledge?: (kind: 'concept' | 'entity', bookId: string) => void;
-    onDeleteOutput?: (output: { rel: string; title: string }) => void;
-    onRenameOutput?: (output: { rel: string; title: string }) => void;
     onAddExisting?: () => void;
   }) => {
     state.materialsProps(props);
@@ -184,8 +182,6 @@ vi.mock('@/components/wiki/TopicMaterialsRail', () => ({
         <button onClick={() => props.onRemoveBook?.('existing')}>移出资料</button>
         <button onClick={() => props.onNewSummary?.('existing')}>写内容总结</button>
         <button onClick={() => props.onNewKnowledge?.('concept', 'existing')}>新建概念</button>
-        <button onClick={() => props.onDeleteOutput?.({ rel: '输出/稿一.md', title: '稿一' })}>删除文档</button>
-        <button onClick={() => props.onRenameOutput?.({ rel: '输出/稿一.md', title: '稿一' })}>重命名文档</button>
         <button onClick={() => props.onAddExisting?.()}>添加资料</button>
       </>
     );
@@ -245,7 +241,7 @@ beforeEach(() => {
   state.linkKnowledgeToBook.mockResolvedValue(true);
   state.unlinkKnowledgeFromBook.mockClear();
   state.dialogProps.mockReset();
-  for (const fn of ['openPeek', 'openNote', 'closeTabs', 'closeRel', 'renameRel', 'revealMaterials', 'toggleOutline'] as const) state.workspace[fn].mockReset();
+  for (const fn of ['openPeek', 'openNote', 'closeTabs', 'closeRel', 'renameRel', 'toggleMap', 'toggleOutline'] as const) state.workspace[fn].mockReset();
   localStorage.clear();
   useTopicPinsStore.setState({ pins: {}, topicsOpen: false });
 });
@@ -282,23 +278,23 @@ describe('WikiPage · 主题导入与导航竞态', () => {
     expect(state.onImportConsumed).toHaveBeenCalledOnce();
   });
 
-  it('资料栏与关系视图共用未保存草稿索引，撤销关联立即更新', () => {
+  it('地图抽屉列表与关系图共用未保存草稿索引，撤销关联立即更新', () => {
     const view = render(<WikiPageView {...props()} />);
     state.doc.fullText = serializeNativeTopic(migrateTopicMarkdown('---\nbook_ids: [new-book]\n---\n\n[[sources/文章.md]]'));
     view.rerender(<WikiPageView {...props()} />);
     const materials = state.materialsProps.mock.lastCall?.[0];
-    expect(materials.page.bookIds).toEqual(['new-book']);
+    expect(materials.topic.bookIds).toEqual(['new-book']);
     expect(materials.bookIds).toEqual(['new-book']);
-    expect(materials.page.linkNames).toEqual(['sources/文章.md']);
+    expect(materials.topic.linkNames).toEqual(['sources/文章.md']);
     expect(state.readingProps.mock.lastCall?.[0].index).toBe(materials.index);
     expect(state.doc.flush).not.toHaveBeenCalled();
     expect(state.index.byRel.get(state.page.rel)?.bookIds).toEqual(['existing']);
     state.doc.fullText = '正文';
     view.rerender(<WikiPageView {...props()} />);
-    expect(state.materialsProps.mock.lastCall?.[0].page.linkNames).toEqual([]);
+    expect(state.materialsProps.mock.lastCall?.[0].topic.linkNames).toEqual([]);
   });
 
-  it('把阅读外壳的当前预览 rel 透传给主题资料栏', () => {
+  it('把阅读外壳的当前预览 rel 透传给地图抽屉列表', () => {
     state.focusedRel = 'sources/current.md';
     render(<WikiPageView {...props()} />);
     expect(state.materialsProps.mock.lastCall?.[0].focusedRel).toBe('sources/current.md');
@@ -469,10 +465,14 @@ describe('WikiPage · 主题工作区头部', () => {
   it('「⋯」：固定到侧栏 / 取消固定、重命名主题、删除主题；停在概览时没有删除总结', async () => {
     render(<WikiPageView {...props()} />);
     expect(screen.queryByRole('button', { name: '目录' })).not.toBeInTheDocument();
-    // 页头不再有添加资料：只剩资料栏里那一个
+    // 页头不再有添加资料：只剩地图抽屉里那一个
     expect(screen.getAllByRole('button', { name: '添加资料' })).toHaveLength(1);
     expect(screen.queryByRole('button', { name: /固定到侧栏/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '地图' })).not.toBeInTheDocument();
+    // 「地图」开关接到工作区的抽屉开合上
+    const map = screen.getByRole('button', { name: '地图' });
+    expect(map).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(map);
+    expect(state.workspace.toggleMap).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole('button', { name: '主题操作：主题' }));
     let menu = await screen.findByRole('menu');
     expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['固定到侧栏', '重命名主题', '删除主题']);
@@ -603,7 +603,7 @@ describe('WikiPage · 主题工作区资料', () => {
     }
   });
 
-  it('添加资料弹窗：勾选后追加进 book_ids，toast 可撤销，左栏切回资料', async () => {
+  it('添加资料弹窗：勾选后追加进 book_ids，toast 可撤销', async () => {
     state.books = [
       { id: 'existing', filePath: '/e', title: '已有资料', author: '', language: 'zh', format: 'epub', createdAt: 1 },
       { id: 'fresh', filePath: '/f', title: '新资料', author: '', language: 'zh', format: 'article', createdAt: 1 },
@@ -616,21 +616,19 @@ describe('WikiPage · 主题工作区资料', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: '添加' }));
     expect(state.doc.setBookIds).toHaveBeenLastCalledWith(['existing', 'fresh']);
     expect(state.toast).toHaveBeenLastCalledWith('已添加 1 份资料', expect.anything());
-    expect(state.workspace.revealMaterials).toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 
     undoOf(state.toast.mock.lastCall)();
     expect(state.doc.setBookIds).toHaveBeenLastCalledWith(['existing']);
   });
 
-  it('新建文档：落盘后先刷新树与索引再开标签、左栏切回资料；撤销关标签、先作废欠着的保存再删文件', async () => {
+  it('新建文档：落盘后先刷新树与索引再开标签；撤销关标签、先作废欠着的保存再删文件', async () => {
     state.workspace.openPeek.mockImplementation(() => { state.calls.push('openPeek'); });
     render(<WikiPageView {...props()} />);
     await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: '新建总结' })[0]); });
     expect(state.createTopicOutput).toHaveBeenCalledWith(state.root, '主题', expect.any(Array));
     expect(state.calls).toEqual(['refreshTree', 'refreshIndex', 'openPeek']);
     expect(state.workspace.openPeek).toHaveBeenCalledWith('输出/未命名文档.md', { focusTitle: true });
-    expect(state.workspace.revealMaterials).toHaveBeenCalled();
     expect(state.toast).toHaveBeenLastCalledWith('已新建总结', expect.anything());
 
     await act(async () => { undoOf(state.toast.mock.lastCall)(); });
@@ -660,20 +658,39 @@ describe('WikiPage · 删除文档', () => {
     };
   }
 
+  // 删总结的入口在页头「⋯ → 删除这篇总结」：焦点停在这篇总结上它才出现
+  const outputPage: WikiPage = { ...state.page, rel: OUTPUT, type: 'output', title: '稿一', bookIds: [], linkNames: ['主题', '稿一'] };
+  let unseed: () => void = () => {};
+  beforeEach(() => {
+    const clear = seedPages([outputPage]);
+    state.index.backlinks.set(state.page.rel, [OUTPUT]);
+    (state.workspace as { activeRel: string | null }).activeRel = OUTPUT;
+    unseed = () => {
+      clear();
+      state.index.backlinks.delete(state.page.rel);
+      (state.workspace as { activeRel: string | null }).activeRel = null;
+    };
+  });
+  afterEach(() => unseed());
+
+  async function openDeleteDialog() {
+    fireEvent.click(screen.getByRole('button', { name: '主题操作：主题' }));
+    const menu = await screen.findByRole('menu');
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '删除这篇总结' }));
+    return screen.findByRole('alertdialog');
+  }
+
   async function confirmInDialog() {
-    fireEvent.click(screen.getByRole('button', { name: '删除文档' }));
-    const dialog = await screen.findByRole('alertdialog');
+    const dialog = await openDeleteDialog();
     fireEvent.click(within(dialog).getByRole('button', { name: '删除' }));
   }
 
   it('确认框：别的页面链到它时说链接会失效（去重、不含自己）；没有反链时不说', async () => {
-    const output: WikiPage = { ...state.page, rel: OUTPUT, type: 'output', title: '稿一', bookIds: [], linkNames: ['主题', '稿一'] };
     const referrer: WikiPage = { ...state.page, rel: 'concepts/引用者.md', type: 'concept', title: '引用者', bookIds: [], linkNames: ['稿一', '稿一'] };
-    const cleanup = seedPages([output, referrer]);
+    const cleanup = seedPages([referrer]);
     try {
       const view = render(<WikiPageView {...props()} />);
-      fireEvent.click(screen.getByRole('button', { name: '删除文档' }));
-      const dialog = await screen.findByRole('alertdialog');
+      const dialog = await openDeleteDialog();
       expect(within(dialog).getByText('删除总结「稿一」？')).toBeInTheDocument();
       expect(dialog).toHaveTextContent('删除后无法在应用里恢复。有 1 个页面链接到它，删除后这些链接会失效。');
       fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
@@ -684,8 +701,7 @@ describe('WikiPage · 删除文档', () => {
     }
 
     render(<WikiPageView {...props()} />);
-    fireEvent.click(screen.getByRole('button', { name: '删除文档' }));
-    const dialog = await screen.findByRole('alertdialog');
+    const dialog = await openDeleteDialog();
     expect(dialog).toHaveTextContent('删除后无法在应用里恢复。');
     expect(dialog).not.toHaveTextContent('链接到它');
   });
@@ -765,12 +781,6 @@ describe('WikiPage · 文档改名', () => {
   afterEach(() => {
     cleanup();
     cleanup = () => {};
-  });
-
-  it('工作台「⋯ → 重命名」：开或切到这篇的标签，带聚焦标题意图', () => {
-    render(<WikiPageView {...props()} />);
-    fireEvent.click(screen.getByRole('button', { name: '重命名文档' }));
-    expect(state.workspace.openPeek).toHaveBeenCalledWith(OUTPUT, { focusTitle: true });
   });
 
   it('能改：flush → 作废保存 → 建新删旧 → 标签换 rel → 刷新；标题先清洗；成功不弹 toast、新建撤销 toast 被关掉', async () => {
@@ -940,7 +950,6 @@ describe('WikiPage · 在资料下自建页面', () => {
     });
     expect(state.calls).toEqual(['refreshTree', 'refreshIndex', 'openPeek']);
     expect(state.workspace.openPeek).toHaveBeenCalledWith('sources/第一本书.md', { editing: true });
-    expect(state.workspace.revealMaterials).toHaveBeenCalled();
     expect(state.toast).toHaveBeenLastCalledWith('已新建内容总结「第一本书」', expect.anything());
 
     await act(async () => { undoOf(state.toast.mock.lastCall)(); });
@@ -965,7 +974,6 @@ describe('WikiPage · 在资料下自建页面', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '弹窗新建' })); });
     expect(state.createKnowledgePage).toHaveBeenCalledWith(state.root, { kind: 'concept', name: '上下文工程', bookId: 'existing' });
     expect(state.workspace.openPeek).toHaveBeenCalledWith('concepts/上下文工程.md', { editing: true });
-    expect(state.workspace.revealMaterials).toHaveBeenCalled();
     expect(dialogTarget()).toBeNull();
     expect(state.toast).toHaveBeenLastCalledWith('已新建概念「上下文工程」，挂在这份资料下', expect.anything());
 

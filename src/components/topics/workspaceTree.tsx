@@ -1,11 +1,11 @@
 /**
- * workspaceTree — 主题工作区左栏与整屏阅读左栏共用的树零件（照原型 views.css 的 `.ws-tree .grp .node .share-n`）。
+ * workspaceTree — 整屏阅读左栏的树零件（照原型 views.css 的 `.ws-tree .node`）；行尾小按钮样式也给主题地图抽屉用。
  *
- * 节点最小高 32、圆角 8，悬停 4.5% 黑底，选中白底带一层轻投影；组标题 12px / 600。
+ * 节点最小高 32、圆角 8，悬停 4.5% 黑底，选中白底带一层轻投影。
  */
 
-import type { HTMLAttributes, ReactNode } from 'react';
-import { File, Plus, Users } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { File, Plus } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 /** .node */
@@ -56,34 +56,9 @@ export function TreeNode({ active, disabled, add, icon, label, title, ariaLabel,
   );
 }
 
-/** .grp：组标题（图标 + 名称 + 动作） */
-export function TreeGroup({ icon, label, action, className, ...rest }: {
-  icon?: ReactNode;
-  label: string;
-  action?: ReactNode;
-} & Omit<HTMLAttributes<HTMLDivElement>, 'children'>) {
-  return (
-    <div {...rest} className={cn('mt-1.5 flex h-[34px] items-center gap-1.5 rounded-md px-1.5 text-[11px] text-foreground/70', className)}>
-      {icon}
-      <span className="min-w-0 flex-1 truncate">{label}</span>
-      {action}
-    </div>
-  );
-}
-
-/** .share-n：被多个主题使用时只画一个共享图标，不显示人数；1 个及以下不显示 */
-export function ShareCount({ count, title }: { count: number; title?: string }) {
-  if (count <= 1) return null;
-  return (
-    <span title={title ?? '也在其他主题里'} className="inline-flex shrink-0 items-center pr-0.5 text-muted-foreground">
-      <Users aria-hidden="true" className="size-2.5" />
-    </span>
-  );
-}
-
 /**
  * .node.pend：没有内容总结时那一行可点，直接写一篇（照原型 create.js 的 `P.pendSummary`）。
- * 灰字，行尾「＋ 写一篇」；悬停整行时行尾变品牌色、标题加深一档。工作区资料树与整屏阅读左栏共用
+ * 灰字，行尾「＋ 写一篇」；悬停整行时行尾变品牌色、标题加深一档。
  */
 export function PendingSummaryNode({ iconClassName, onClick }: { iconClassName: string; onClick: () => void }) {
   return (
@@ -100,9 +75,4 @@ export function PendingSummaryNode({ iconClassName, onClick }: { iconClassName: 
       onClick={onClick}
     />
   );
-}
-
-/** 树里对应这一页的那一行（`data-tree-rel`）；scope 限定在某份资料或某个侧栏里找 */
-export function treeRowOf(rel: string, scope: ParentNode = document): HTMLElement | undefined {
-  return [...scope.querySelectorAll<HTMLElement>('[data-tree-rel]')].find(el => el.dataset.treeRel === rel);
 }

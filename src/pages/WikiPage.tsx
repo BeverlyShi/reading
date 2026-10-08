@@ -56,14 +56,13 @@ import type { TopicWorkspace } from '@/components/wiki/topicWorkspace';
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
 import { cn } from '@/lib/utils';
 import { isMac } from '@/lib/platform';
-import { TopicMaterialsRail } from '@/components/wiki/TopicMaterialsRail';
+import { TopicMapList } from '@/components/wiki/TopicMapDrawer';
 import { useTopicDraftIndex } from '@/components/wiki/useTopicDraftIndex';
 import { AddMaterialsDialog } from '@/components/topics/AddMaterialsDialog';
 import { NewKnowledgeDialog, type NewKnowledgeTarget } from '@/components/topics/NewKnowledgeDialog';
-import { treeRowOf } from '@/components/topics/workspaceTree';
 import { DeleteOutputDialog, DeleteTopicDialog, RenameTopicDialog } from '@/components/topics/TopicDialogs';
 import { TopicWorkspaceHeader } from '@/components/topics/TopicWorkspaceHeader';
-import { flashElement, truncateTitle } from '@/components/topics/topicVisuals';
+import { truncateTitle } from '@/components/topics/topicVisuals';
 import { Button } from '@/components/ui/button';
 
 /**
@@ -102,14 +101,6 @@ function NoteCreateButton({ disabled, onCreate }: { disabled: boolean; onCreate:
 
 /** rel → 文件名（去目录与 .md） */
 const fileTitleOf = (rel: string) => (rel.split('/').pop() ?? rel).replace(/\.md$/, '');
-
-/** 资料树里这份资料下对应这一页的那一行：同一页可能挂在几份资料下，只高亮刚建到的那份 */
-function flashMaterialRow(bookId: string, rel: string) {
-  flashElement(() => {
-    const material = [...document.querySelectorAll<HTMLElement>('[data-material]')].find(el => el.dataset.material === bookId);
-    return treeRowOf(rel, material ?? document);
-  });
-}
 
 export interface WikiPageNavigation {
   flush: () => Promise<boolean>;
@@ -307,8 +298,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
         },
       },
     });
-    workspaceRef.current?.revealMaterials();
-    flashElement(() => document.querySelector('[data-materials-group]'));
   };
 
   const removeBook = (bookId: string, workspace: TopicWorkspace) => {
@@ -364,7 +353,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       await refreshAll();
       if (!mounted.current) return;
       workspace.openPeek(outputRel, { focusTitle: true });
-      workspace.revealMaterials();
       const toastId: string | number = toast('已新建总结', {
         onDismiss: () => forgetCreatedOutputToast(outputRel, toastId),
         onAutoClose: () => forgetCreatedOutputToast(outputRel, toastId),
@@ -487,8 +475,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       await refreshAll();
       if (!mounted.current) return;
       workspace.openPeek(summaryRel, { editing: true });
-      workspace.revealMaterials();
-      flashMaterialRow(bookId, summaryRel);
       toast(`已新建内容总结「${truncateTitle(fileTitleOf(summaryRel), 16)}」`, {
         action: { label: '撤销', onClick: () => undoCreatedPage(root, summaryRel, workspace) },
       });
@@ -517,8 +503,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       setKnowledgeTarget(null);
       const workspace = workspaceRef.current;
       workspace?.openPeek(pageRel, { editing: true });
-      workspace?.revealMaterials();
-      flashMaterialRow(target.bookId, pageRel);
       toast(`已新建${label}「${truncateTitle(name, 12)}」，挂在这份资料下`, {
         action: { label: '撤销', onClick: () => undoCreatedPage(root, pageRel, workspace) },
       });
@@ -541,7 +525,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       if (!mounted.current) return;
       setKnowledgeTarget(null);
       workspaceRef.current?.openPeek(pageRel);
-      flashMaterialRow(target.bookId, pageRel);
       if (wrote) {
         toast(`已把${label}「${truncateTitle(title, 12)}」挂到这份资料下`, {
           action: {
@@ -567,10 +550,8 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   };
 
   const openKnowledge = (pageRel: string) => {
-    const target = knowledgeTarget;
     setKnowledgeTarget(null);
     workspaceRef.current?.openPeek(pageRel);
-    if (target) flashMaterialRow(target.bookId, pageRel);
   };
 
   const handleRename = async (title: string): Promise<string | null> => {
@@ -758,6 +739,8 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                   editable={organizable}
                   onOpenTopicsRoot={() => afterFlush(() => onOpenTopicsRoot?.(), '正文保存失败，请重试后返回主题首页')}
                   onSetStatus={changeStatus}
+                  mapOpen={workspace.mapOpen}
+                  onToggleMap={workspace.toggleMap}
                   onOpenOutput={outputRel => workspace.openPeek(outputRel)}
                   onNewOutput={() => void createOutput(workspace)}
                   onTogglePin={togglePin}
@@ -770,26 +753,19 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
             left={isTopic ? (openLink, focusedRel, workspace) => {
               workspaceRef.current = workspace;
               return (
-                <TopicMaterialsRail
-                  page={displayPage}
+                <TopicMapList
+                  topic={displayPage}
                   index={displayIndex}
                   bookIds={topicBookIds}
                   focusedRel={focusedRel}
-                  materials={materials}
-                  onChangeMaterials={setMaterials}
                   disabled={!organizable}
                   onOpenPage={openLink}
-                  onNewOutput={() => void createOutput(workspace)}
                   onAddExisting={() => setAdding(true)}
-                  onImport={onImport}
-                  onInsertLink={target => editorRef.current?.insertWikiLink(target)}
+                  onImport={onImport ? () => onImport(null) : undefined}
                   onOpenMaterialFullScreen={openReferencedBook}
-                  onOpenTopic={onOpenPage}
                   onRemoveBook={bookId => removeBook(bookId, workspace)}
                   onNewSummary={root ? bookId => void createSummary(bookId, workspace) : undefined}
                   onNewKnowledge={root ? openNewKnowledge : undefined}
-                  onRenameOutput={root ? output => workspace.openPeek(output.rel, { focusTitle: true }) : undefined}
-                  onDeleteOutput={root ? output => setDeletingOutput({ rel: output.rel, title: output.title }) : undefined}
                 />
               );
             } : undefined}
