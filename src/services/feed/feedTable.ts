@@ -81,9 +81,12 @@ export function resolveTime(time: TimeFilter, now: number = Date.now()): TimeRan
   return typeof time === 'string' ? presetRange(time, now) : time;
 }
 
-/** 默认筛选：今天、全部状态、不搜、不按主题筛、不按订阅源筛。 */
+/**
+ * 默认筛选：全部时间、全部状态、不搜、不按主题筛、不按订阅源筛。
+ * 默认看全部时间：侧栏主题红点 = 范围里还有未看，列表默认只看今天的话更早的未看够不着、红点灭不掉。
+ */
 export function defaultFilters(): FeedFilters {
-  return { time: 'today', status: 'all', q: '', folderIds: [], feedIds: [] };
+  return { time: 'all', status: 'all', q: '', folderIds: [], feedIds: [] };
 }
 
 export function sameRange(a: TimeRange | null, b: TimeRange | null): boolean {
@@ -100,9 +103,9 @@ export function matchPreset(time: TimeFilter, now: number = Date.now()): TimePre
   return null;
 }
 
-/** 工具条上「重置 ×」出不出现：与默认筛选（今天 / 全部 / 无搜索 / 无主题 / 无订阅源）有任何不同就出现。 */
+/** 工具条上「重置 ×」出不出现：与默认筛选（全部时间 / 全部 / 无搜索 / 无主题 / 无订阅源）有任何不同就出现。 */
 export function isDefaultFilters(filters: FeedFilters, now: number = Date.now()): boolean {
-  return matchPreset(filters.time, now) === 'today'
+  return matchPreset(filters.time, now) === 'all'
     && filters.status === 'all'
     && !filters.q.trim()
     && filters.folderIds.length === 0

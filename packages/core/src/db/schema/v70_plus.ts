@@ -910,4 +910,17 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
          AND NOT EXISTS (SELECT 1 FROM feeds WHERE url = 'https://feeds.feedburner.com/ruanyifeng');
     `,
   },
+  {
+    // v107: 未看消息一次性清零。侧栏主题红点 = 该主题下还有 unseen 条目；但动态列表过去默认只看
+    //  「今天」，更早的未看条目不在列表里，「当前全部已看」够不着，红点永远灭不掉。默认时间改成
+    //  「全部」的同时，把这一刻之前攒下的 unseen 一次性视为已看：之后新拉到的才提示。
+    //
+    //  只动 unseen → seen；saved / ignored / archived 是用户处理过（或 sweep 过）的结果，不碰。
+    //  纯 DML，重放（多分支共用开发库把 schema_version 拨回）会把当时的 unseen 再清一遍——
+    //  只影响开发库，接受。
+    version: 107,
+    sql: `
+      UPDATE feed_items SET status = 'seen' WHERE status = 'unseen';
+    `,
+  },
 ];

@@ -5,7 +5,10 @@
  * 都存在 inboxStore 里，本页只按它出内容；范围对两个视图都生效。页头：面包屑「订阅 / 概览」或「订阅 / 主题名」
  * （共用 Breadcrumb）+ 仅图标的刷新 +「动态 | 管理订阅」，随内容同宽（动态 800px、管理订阅 1120px）。
  * - 动态：工具条（搜索 / 时间 / 状态 / 订阅源 / 重置 + 右侧「当前全部已看」）+ 阅读列表（FeedStreamList，
- *   一行一条、新 → 旧，feedTable.streamItems），消息浮条。不要主题筛选——侧栏管范围。
+ *   一行一条、新 → 旧，feedTable.streamItems，滚到底自动分批追加），消息浮条。不要主题筛选——侧栏管范围。
+ *   时间默认「全部」，空态只说一句「这里还没有消息」；筛过才给「重置筛选」。
+ *   「当前全部已看」与 Shift 连选按筛选结果的全量算，不管列表眼下画了多少条。
+ *   滚过一屏后底部居中出「返回顶部」胶囊（多选浮条出来时上移让开）。从正文返回时列表回到原来的条数与滚动位置。
  * - 管理订阅（批 3）：工具条（搜索源名 /（概览）主题 / 状态 / 重置 + 右侧「添加订阅源」）+ 订阅源表格（FeedManageTable，
  *   范围内全部源、不看时间与消息状态，feedTable.manageRows），订阅源浮条（移动到… / 暂停·恢复 / 取消订阅）。
  *   点源名 = 回动态、只看这个源、时间放到「全部」。筛选与排序是 store 里单独的 manageFilters / manageSort。
@@ -75,6 +78,35 @@ function ViewTabs({ value, onChange }: { value: FeedView; onChange: (view: FeedV
   );
 }
 
+/**
+ * 动态列表的「返回顶部」：滚动容器滚过一屏（scrollTop > clientHeight）才出现，回到第一屏内就藏起来。
+ * 圆角胶囊里写「返回顶部」，悬浮在列表区域底部居中，多选浮条出来时（lifted）上移让开；点了平滑滚回顶部，已加载的条数不收回。
+ */
+function BackToTopButton({ scrollRoot, lifted }: { scrollRoot: HTMLElement | null; lifted: boolean }) {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    if (!scrollRoot) return;
+    const update = () => setShown(scrollRoot.scrollTop > scrollRoot.clientHeight);
+    update();
+    scrollRoot.addEventListener('scroll', update, { passive: true });
+    return () => scrollRoot.removeEventListener('scroll', update);
+  }, [scrollRoot]);
+  if (!shown || !scrollRoot) return null;
+  return (
+    <Button
+      variant="outline"
+      onClick={() => scrollRoot.scrollTo({ top: 0, behavior: 'smooth' })}
+      className={cn(
+        'absolute left-1/2 z-20 h-7 -translate-x-1/2 rounded-full px-3.5 text-xs text-muted-foreground shadow-[0_12px_32px_rgba(0,0,0,.14)] transition-[bottom]',
+        // 浮条 bottom-6、高约 42px：上移到它上面再留一点空
+        lifted ? 'bottom-20' : 'bottom-6',
+      )}
+    >
+      返回顶部
+    </Button>
+  );
+}
+
 function LoadingTable() {
   return (
     <div className="space-y-3 rounded-xl border border-border p-4">
@@ -122,6 +154,11 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
   const setManageSort = useInboxStore(s => s.setManageSort);
   const refreshNow = useInboxStore(s => s.refreshNow);
   const [addOpen, setAddOpen] = useState(false);
+  /**
+   * 列表页的滚动容器：动态列表分批加载的观察根、「返回顶部」盯的也是它。
+   * 用 state 回调 ref 而不是 ref 对象：子组件的 layout effect 先于这个 div 的 ref 挂上，拿 state 才能在挂上后再跑一轮。
+   */
+  const [scrollRoot, setScrollRoot] = useState<HTMLDivElement | null>(null);
   /** 勾选的消息（动态）或订阅源（管理订阅）；换范围、换视图、改筛选就清掉 */
   const { selected, clear: clearSelection, toggleIn, toggleAllIn } = useRowSelection();
 
@@ -169,6 +206,8 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
     () => (view === 'list' && stream ? streamItems(feeds, items, scope, filters, folders) : []),
     [view, stream, feeds, items, scope, filters, folders],
   );
+  /** 动态列表的身份：范围或筛选一变，列表退回第一批、滚回顶部，记着的位置作废 */
+  const listKey = useMemo(() => JSON.stringify([scope, filters]), [scope, filters]);
   const rows = useMemo(
     () => (view === 'list' && !stream ? manageRows(feeds, items, scope, manageFilters, manageSort, folders) : []),
     [view, stream, feeds, items, scope, manageFilters, manageSort, folders],
@@ -186,7 +225,6 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
     const isAll = scope.kind === 'all';
     const goAll = () => setScope({ kind: 'all' });
 
-    const now = Date.now();
     const emptyState = (text: string, action: string, onAction: () => void) => (
       <div className="flex flex-col items-center gap-2.5 border-t border-border/60 px-4 py-14 text-xs text-muted-foreground">
         <span>{text}</span>
@@ -195,12 +233,11 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
         </Button>
       </div>
     );
-    const widen = () => setFilters({ time: 'last7' });
 
-    // 动态：今天且没有别的筛选才说「今天还没有新消息」
-    const streamEmpty = isDefaultFilters(filters, now)
-      ? emptyState('今天还没有新消息', '看最近 7 天', widen)
-      : emptyState('没有符合条件的消息', '重置筛选', resetFilters);
+    // 动态：没筛（默认全部时间）还是空就只说一句；筛光了给「重置筛选」
+    const streamEmpty = isDefaultFilters(filters) ? (
+      <div className="border-t border-border/60 px-4 py-14 text-center text-xs text-muted-foreground">这里还没有消息</div>
+    ) : emptyState('没有符合条件的消息', '重置筛选', resetFilters);
     // 管理订阅：被筛光了给「重置筛选」；没筛也没有（空主题）就只说一句
     const manageEmpty = isDefaultManageFilters(manageFilters) ? (
       <div className="border-t border-border/60 px-4 py-14 text-center text-xs text-muted-foreground">这里还没有订阅源</div>
@@ -210,12 +247,15 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
     const itemOrder = streamList.map(item => item.id);
     const selectedFeeds = stream ? [] : rows.filter(row => selected.has(row.feed.id)).map(row => row.feed);
     const selectedItems = stream ? itemOrder.filter(id => selected.has(id)) : [];
-    /** 「当前全部已看」只管列表里看得见的未看 */
+    /**
+     * 「当前全部已看」管的是筛选结果里的全部未看（streamList 全量），不是列表眼下已画出来的那一批——
+     * 分批只是渲染层的事，按钮的口径跟着筛选走。itemOrder 同理，Shift 连选按全量顺序。
+     */
     const visibleUnseen = streamList.filter(item => item.status === 'unseen').map(item => item.id);
 
     return (
       <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div ref={setScrollRoot} className="min-h-0 flex-1 overflow-y-auto">
           <div className={cn('mx-auto flex w-full flex-col gap-3.5 px-9 pt-6 pb-10', stream ? 'max-w-[800px]' : 'max-w-[1120px]')}>
             <div data-tauri-drag-region className="flex min-h-9 flex-wrap items-center gap-2">
               <Breadcrumb
@@ -273,6 +313,8 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
                   folders={folders}
                   showTopic={isAll}
                   selected={selected}
+                  scrollRoot={scrollRoot}
+                  listKey={listKey}
                   onToggleRow={toggleIn(itemOrder)}
                   onFocusFeed={feedId => setFilters({ feedIds: [feedId] })}
                   onOpenItem={onOpenItem}
@@ -314,6 +356,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
           onUnsubscribe={targets => { clearSelection(); unsubscribeFeeds(targets); }}
         />
         <FeedItemBulkBar itemIds={selectedItems} onClear={clearSelection} />
+        {stream && feeds.length > 0 && <BackToTopButton scrollRoot={scrollRoot} lifted={selectedItems.length > 0} />}
         <AddSourceDialog open={addOpen} onOpenChange={setAddOpen} folderId={isAll ? null : scope.folderId} />
       </div>
     );

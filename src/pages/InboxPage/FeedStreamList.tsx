@@ -11,8 +11,18 @@
  *   收录（安静款分裂按钮，已收录的不给）、已看 / 未看切换（已收录的不给——「标记未看」会把收录状态冲掉）、删除（置 ignored，toast 带撤销）。
  *   标题那一行始终在右侧让出操作组的宽度，出现 / 消失都不会让文字重新换行；摘要和来源行用满整行。
  * - Shift+点击勾选框连选一段——选择由页面持有（浮条在页面上）。
+ *
+ * 分批渲染（消息最多几千条，一次全画会卡）：先画前 PAGE_SIZE 条，列表底下放一个哨兵，哨兵进入页面滚动容器
+ * （页面传进来的 scrollRoot）往下约一屏的范围时再追加一批，直到画完。不报「还有几条」。
+ * - 范围或筛选（页面给的 listKey）一变：条数退回第一批、滚回顶部。
+ * - 从正文返回：按 listKey 在模块级记着已加载条数与滚动位置，重新挂载时 key 对得上就恢复，对不上就作废。
+ * - 运行环境没有 IntersectionObserver（jsdom）就不分批、直接全画——测分批的用例自己打桩。
+ * 页面的「当前全部已看」与 Shift 连选都按全量消息算，不受这里只画了多少条影响。
+ *
+ * 单行是 memo 组件（StreamRow），回调经 ref 稳定成不变的引用：勾选 / 标已看一行时别的行不重画
+ * （进入 / 退出多选那一下所有行跟着变一次，接受）。
  */
-import { useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Eye, EyeOff, Trash2 } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
 import { cn } from '@/lib/utils';
@@ -34,8 +44,19 @@ const HIDE_ON_REVEAL = 'transition-opacity group-hover:opacity-0 group-focus-wit
 /** 操作组里的小图标按钮（.ib） */
 const ICON_BTN = 'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3';
 
+/** 每批画多少条 */
+export const PAGE_SIZE = 100;
+
+/** 最近一次动态列表的样子：哪个范围 + 筛选（listKey）、画到第几条、滚到哪；组件卸载（进正文）后还留着 */
+let lastView: { key: string; limit: number; scrollTop: number } | null = null;
+
+/** 忘掉记着的列表位置（测试在用例之间清场用） */
+export function resetStreamListMemory() {
+  lastView = null;
+}
+
 export function FeedStreamList({
-  items, feeds, folders, showTopic, selected, onToggleRow, onFocusFeed, onOpenItem, onOpenBook, empty,
+  items, feeds, folders, showTopic, selected, scrollRoot, listKey, onToggleRow, onFocusFeed, onOpenItem, onOpenBook, empty,
 }: {
   /** 消息，新 → 旧 */
   items: FeedItem[];
@@ -46,6 +67,13 @@ export function FeedStreamList({
   showTopic: boolean;
   /** 勾选的消息 id */
   selected: ReadonlySet<string>;
+  /**
+   * 页面的滚动容器：哨兵的观察根，也是记 / 恢复滚动位置的地方。页面用 state 回调 ref 拿到它再传进来——
+   * 子组件的 layout effect 跑在父级 DOM 的 ref 挂上之前，读 ref 对象会读到 null；首帧为 null，挂上后再来一轮。
+   */
+  scrollRoot: HTMLElement | null;
+  /** 当前范围 + 筛选的身份：一变就退回第一批、滚回顶部 */
+  listKey: string;
   /** 勾 / 取消勾一行；shift = 按住 Shift 点的（连选一段） */
   onToggleRow: (itemId: string, shift: boolean) => void;
   /** 点源名：订阅源筛选只留这个源 */
@@ -63,7 +91,72 @@ export function FeedStreamList({
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
   const feedById = new Map(feeds.map(feed => [feed.id, feed]));
   const selecting = items.some(item => selected.has(item.id));
-  const now = Date.now();
+
+  // ── 分批 ────────────────────────────────────────────────────────────────
+  const [paging, setPaging] = useState(() => ({
+    key: listKey,
+    limit: lastView?.key === listKey ? lastView.limit : PAGE_SIZE,
+  }));
+  let limit = paging.limit;
+  if (paging.key !== listKey) {
+    // 范围或筛选变了：渲染期就退回第一批（React 认可的「随 props 重置 state」写法）
+    limit = PAGE_SIZE;
+    setPaging({ key: listKey, limit });
+  }
+  const pageable = typeof IntersectionObserver !== 'undefined';
+  const shown = pageable ? items.slice(0, limit) : items;
+  const hasMore = shown.length < items.length;
+  const sentinelRef = useRef<HTMLDivElement>(null);
+
+  // 挂载时 key 对得上就恢复上次的滚动位置（条数已在 useState 初值里恢复），对不上就从顶部开始
+  // （滚动容器的 DOM 节点可能被 React 跨视图复用，带着别处的 scrollTop）；之后 key 每变一次就滚回顶部。
+  // 这个 layout effect 必须排在下面记位置的那个前面：先定好位置再记。
+  const placedKey = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!scrollRoot) return;
+    if (placedKey.current === null) {
+      placedKey.current = listKey;
+      scrollRoot.scrollTop = lastView?.key === listKey ? lastView.scrollTop : 0;
+      return;
+    }
+    if (placedKey.current === listKey) return;
+    placedKey.current = listKey;
+    scrollRoot.scrollTop = 0;
+  }, [listKey, scrollRoot]);
+
+  // 记下当前的样子，滚动时跟着更新；用 layout effect，卸载时先于 DOM 移除解绑，不会记到被清空后的位置
+  useLayoutEffect(() => {
+    if (!scrollRoot) return;
+    const record = () => { lastView = { key: listKey, limit, scrollTop: scrollRoot.scrollTop }; };
+    record();
+    scrollRoot.addEventListener('scroll', record, { passive: true });
+    return () => scrollRoot.removeEventListener('scroll', record);
+  }, [listKey, limit, scrollRoot]);
+
+  // 哨兵进入滚动容器往下约一屏的范围就追加一批。每批画完重建观察者：新观察者会先报一次当前状态，
+  // 追加完哨兵还在范围里（这批太矮）就接着加，不用等用户再滚。
+  useEffect(() => {
+    const target = sentinelRef.current;
+    if (!pageable || !hasMore || !target || !scrollRoot) return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        setPaging(prev => ({ ...prev, limit: prev.limit + PAGE_SIZE }));
+      }
+    }, { root: scrollRoot, rootMargin: '0px 0px 100% 0px' });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [pageable, hasMore, limit, scrollRoot]);
+
+  // ── 稳定回调：页面每次渲染都给新函数，经 ref 转一道，memo 行才不会白白重画 ──────────
+  const latest = useRef({ onToggleRow, onFocusFeed, onOpenItem, onOpenBook });
+  useLayoutEffect(() => { latest.current = { onToggleRow, onFocusFeed, onOpenItem, onOpenBook }; });
+  const toggleRow = useCallback((id: string, shift: boolean) => latest.current.onToggleRow(id, shift), []);
+  const focusFeed = useCallback((feedId: string) => latest.current.onFocusFeed(feedId), []);
+  const openItem = useCallback((id: string) => latest.current.onOpenItem(id), []);
+  const openBook = useCallback((bookId: string) => latest.current.onOpenBook(bookId), []);
+  const menuOpenChange = useCallback((id: string, open: boolean) => {
+    setMenuOpenId(current => (open ? id : current === id ? null : current));
+  }, []);
 
   const topicName = (feed: Feed | undefined) => {
     const folderId = feed ? feedFolderOf(feed, folders) : null;
@@ -75,135 +168,183 @@ export function FeedStreamList({
   return (
     <>
       <ul aria-label="动态" className="flex flex-col">
-        {items.map(item => {
+        {shown.map(item => {
           const feed = feedById.get(item.feedId);
-          const isSelected = selected.has(item.id);
-          const unseen = item.status === 'unseen';
-          const saved = item.status === 'saved';
-          const busy = busyId === item.id;
-          const keep = busy || menuOpenId === item.id;
-          const label = saved ? savedLabel(item.savedBookId) : '';
-          const showBox = selecting || isSelected;
           return (
-            <li
+            <StreamRow
               key={item.id}
-              data-feed-item={item.id}
-              data-selected={isSelected || undefined}
-              className={cn(
-                'group relative flex gap-2.5 rounded-[10px] border-b border-border/60 py-3.5 pr-2.5 pl-1 transition-colors hover:bg-muted/40',
-                isSelected && 'bg-primary/5 hover:bg-primary/6',
-              )}
-            >
-              {/* 左侧固定列：高度 = 标题行高，蓝点和勾选框叠在同一位置、都与标题第一行居中 */}
-              <div data-row-gutter="" className="relative h-5 w-[22px] shrink-0">
-                {unseen && (
-                  <span className={cn('absolute inset-0 flex items-center justify-center', showBox ? 'opacity-0' : HIDE_ON_REVEAL)}>
-                    <span role="img" aria-label="未看" title="未看" className="size-1.5 rounded-full bg-primary" />
-                  </span>
-                )}
-                <div className={cn('absolute inset-0 flex items-center justify-center', !showBox && REVEAL)}>
-                  <Checkbox
-                    aria-label={`选择${item.title}`}
-                    checked={isSelected}
-                    onClick={event => onToggleRow(item.id, event.shiftKey)}
-                  />
-                </div>
-              </div>
-
-              <div className="min-w-0 flex-1">
-                {/* 右侧始终让出操作组的宽度（收录 ⌄ + 两个图标钮约 108px），操作组出现 / 消失不重新换行 */}
-                <div data-title-row="" className="pr-[120px]">
-                  <button
-                    type="button"
-                    onClick={() => onOpenItem(item.id)}
-                    className="block max-w-full rounded-sm text-left text-[13px] leading-5 font-semibold text-foreground underline-offset-[3px] outline-hidden decoration-border hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <span className="line-clamp-2">{item.title}</span>
-                  </button>
-                </div>
-                {item.summary && (
-                  <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-                    {item.summary}
-                  </p>
-                )}
-                <div className="mt-2 flex items-center gap-1.5 overflow-hidden text-[11px] whitespace-nowrap text-muted-foreground">
-                  <button
-                    type="button"
-                    title="只看这个源"
-                    onClick={() => onFocusFeed(item.feedId)}
-                    className="inline-flex min-w-0 items-center gap-1.5 rounded-sm text-foreground/70 underline-offset-2 outline-hidden hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <FeedAvatar feed={feed} className="size-4 rounded-sm text-[10px]" />
-                    <span className="min-w-0 truncate">{feed?.title ?? '未知来源'}</span>
-                  </button>
-                  {showTopic && <><Sep /><span>{topicName(feed)}</span></>}
-                  <Sep />
-                  <span className="tabular-nums">{formatUpdatedAt(itemTime(item), now)}</span>
-                  {saved && (
-                    <>
-                      <Sep />
-                      {item.savedBookId ? (
-                        <button
-                          type="button"
-                          title="打开资料"
-                          onClick={() => onOpenBook(item.savedBookId!)}
-                          className="rounded-sm text-primary underline-offset-2 outline-hidden hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-                        >
-                          已收录到{label === UNFILED_LABEL ? '「未归类」' : label}
-                        </button>
-                      ) : <span className="text-primary">已收录</span>}
-                    </>
-                  )}
-                </div>
-              </div>
-
-              {/* 右上角绝对定位：24px 高的按钮与标题第一行（上内边 14、行高 20）居中 → top 12px */}
-              <div
-                data-row-actions=""
-                className={cn(
-                  'absolute top-3 right-2 flex items-center gap-0.5',
-                  keep ? 'opacity-100' : cn(REVEAL, 'pointer-events-none group-hover:pointer-events-auto group-focus-within:pointer-events-auto [@media(hover:none)]:pointer-events-auto'),
-                )}
-              >
-                {!saved && (
-                  <CollectSplitButton
-                    variant="quiet"
-                    className="[&_button]:font-normal"
-                    busy={busy}
-                    onCollect={() => void collect(item.id)}
-                    onCollectTo={() => void collectTo(item.id)}
-                    onMenuOpenChange={open => setMenuOpenId(current => (open ? item.id : current === item.id ? null : current))}
-                  />
-                )}
-                {!saved && (
-                  <button
-                    type="button"
-                    aria-label={unseen ? '标记已看' : '标记未看'}
-                    title={unseen ? '标记已看' : '标记未看'}
-                    onClick={() => void setItemsStatus([item.id], unseen ? 'seen' : 'unseen')}
-                    className={ICON_BTN}
-                  >
-                    {unseen ? <Eye /> : <EyeOff />}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  aria-label="删除"
-                  title="删除"
-                  onClick={() => void deleteItems([item.id])}
-                  className={cn(ICON_BTN, 'hover:bg-destructive/8 hover:text-destructive')}
-                >
-                  <Trash2 />
-                </button>
-              </div>
-            </li>
+              item={item}
+              feed={feed}
+              topic={showTopic ? topicName(feed) : null}
+              isSelected={selected.has(item.id)}
+              selecting={selecting}
+              busy={busyId === item.id}
+              menuOpen={menuOpenId === item.id}
+              savedLabel={item.status === 'saved' ? savedLabel(item.savedBookId) : ''}
+              onToggleRow={toggleRow}
+              onFocusFeed={focusFeed}
+              onOpenItem={openItem}
+              onOpenBook={openBook}
+              onCollect={collect}
+              onCollectTo={collectTo}
+              onMenuOpenChange={menuOpenChange}
+              onSetStatus={setItemsStatus}
+            />
           );
         })}
       </ul>
+      {hasMore && <div ref={sentinelRef} aria-hidden="true" data-stream-sentinel="" className="h-px" />}
       {dialog}
     </>
   );
 }
+
+/** 一行消息。props 全是值或稳定引用：别的行勾选 / 改状态时这一行不重画 */
+const StreamRow = memo(function StreamRow({
+  item, feed, topic, isSelected, selecting, busy, menuOpen, savedLabel: label,
+  onToggleRow, onFocusFeed, onOpenItem, onOpenBook, onCollect, onCollectTo, onMenuOpenChange, onSetStatus,
+}: {
+  item: FeedItem;
+  feed: Feed | undefined;
+  /** meta 行报的主题名；null = 不报（主题范围） */
+  topic: string | null;
+  isSelected: boolean;
+  /** 列表里有任何一行勾上了：所有行都亮出勾选框 */
+  selecting: boolean;
+  /** 这一行正在收录 */
+  busy: boolean;
+  /** 这一行的收录 ⌄ 菜单开着 */
+  menuOpen: boolean;
+  /** 已收录去向的说法（没收录给空串） */
+  savedLabel: string;
+  onToggleRow: (itemId: string, shift: boolean) => void;
+  onFocusFeed: (feedId: string) => void;
+  onOpenItem: (itemId: string) => void;
+  onOpenBook: (bookId: string) => void;
+  onCollect: (itemId: string) => Promise<void>;
+  onCollectTo: (itemId: string) => Promise<void>;
+  onMenuOpenChange: (itemId: string, open: boolean) => void;
+  onSetStatus: (ids: string[], status: 'seen' | 'unseen') => Promise<unknown>;
+}) {
+  const unseen = item.status === 'unseen';
+  const saved = item.status === 'saved';
+  const keep = busy || menuOpen;
+  const showBox = selecting || isSelected;
+  return (
+    <li
+      data-feed-item={item.id}
+      data-selected={isSelected || undefined}
+      className={cn(
+        'group relative flex gap-2.5 rounded-[10px] border-b border-border/60 py-3.5 pr-2.5 pl-1 transition-colors hover:bg-muted/40',
+        isSelected && 'bg-primary/5 hover:bg-primary/6',
+      )}
+    >
+      {/* 左侧固定列：高度 = 标题行高，蓝点和勾选框叠在同一位置、都与标题第一行居中 */}
+      <div data-row-gutter="" className="relative h-5 w-[22px] shrink-0">
+        {unseen && (
+          <span className={cn('absolute inset-0 flex items-center justify-center', showBox ? 'opacity-0' : HIDE_ON_REVEAL)}>
+            <span role="img" aria-label="未看" title="未看" className="size-1.5 rounded-full bg-primary" />
+          </span>
+        )}
+        <div className={cn('absolute inset-0 flex items-center justify-center', !showBox && REVEAL)}>
+          <Checkbox
+            aria-label={`选择${item.title}`}
+            checked={isSelected}
+            onClick={event => onToggleRow(item.id, event.shiftKey)}
+          />
+        </div>
+      </div>
+
+      <div className="min-w-0 flex-1">
+        {/* 右侧始终让出操作组的宽度（收录 ⌄ + 两个图标钮约 108px），操作组出现 / 消失不重新换行 */}
+        <div data-title-row="" className="pr-[120px]">
+          <button
+            type="button"
+            onClick={() => onOpenItem(item.id)}
+            className="block max-w-full rounded-sm text-left text-[13px] leading-5 font-semibold text-foreground underline-offset-[3px] outline-hidden decoration-border hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span className="line-clamp-2">{item.title}</span>
+          </button>
+        </div>
+        {item.summary && (
+          <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+            {item.summary}
+          </p>
+        )}
+        <div className="mt-2 flex items-center gap-1.5 overflow-hidden text-[11px] whitespace-nowrap text-muted-foreground">
+          <button
+            type="button"
+            title="只看这个源"
+            onClick={() => onFocusFeed(item.feedId)}
+            className="inline-flex min-w-0 items-center gap-1.5 rounded-sm text-foreground/70 underline-offset-2 outline-hidden hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <FeedAvatar feed={feed} className="size-4 rounded-sm text-[10px]" />
+            <span className="min-w-0 truncate">{feed?.title ?? '未知来源'}</span>
+          </button>
+          {topic !== null && <><Sep /><span>{topic}</span></>}
+          <Sep />
+          {/* 时间按画这一行时的当前时间说（今天 / 昨天）；行是 memo 的，不随页面每次渲染重算 */}
+          <span className="tabular-nums">{formatUpdatedAt(itemTime(item), Date.now())}</span>
+          {saved && (
+            <>
+              <Sep />
+              {item.savedBookId ? (
+                <button
+                  type="button"
+                  title="打开资料"
+                  onClick={() => onOpenBook(item.savedBookId!)}
+                  className="rounded-sm text-primary underline-offset-2 outline-hidden hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  已收录到{label === UNFILED_LABEL ? '「未归类」' : label}
+                </button>
+              ) : <span className="text-primary">已收录</span>}
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* 右上角绝对定位：24px 高的按钮与标题第一行（上内边 14、行高 20）居中 → top 12px */}
+      <div
+        data-row-actions=""
+        className={cn(
+          'absolute top-3 right-2 flex items-center gap-0.5',
+          keep ? 'opacity-100' : cn(REVEAL, 'pointer-events-none group-hover:pointer-events-auto group-focus-within:pointer-events-auto [@media(hover:none)]:pointer-events-auto'),
+        )}
+      >
+        {!saved && (
+          <CollectSplitButton
+            variant="quiet"
+            className="[&_button]:font-normal"
+            busy={busy}
+            onCollect={() => void onCollect(item.id)}
+            onCollectTo={() => void onCollectTo(item.id)}
+            onMenuOpenChange={open => onMenuOpenChange(item.id, open)}
+          />
+        )}
+        {!saved && (
+          <button
+            type="button"
+            aria-label={unseen ? '标记已看' : '标记未看'}
+            title={unseen ? '标记已看' : '标记未看'}
+            onClick={() => void onSetStatus([item.id], unseen ? 'seen' : 'unseen')}
+            className={ICON_BTN}
+          >
+            {unseen ? <Eye /> : <EyeOff />}
+          </button>
+        )}
+        <button
+          type="button"
+          aria-label="删除"
+          title="删除"
+          onClick={() => void deleteItems([item.id])}
+          className={cn(ICON_BTN, 'hover:bg-destructive/8 hover:text-destructive')}
+        >
+          <Trash2 />
+        </button>
+      </div>
+    </li>
+  );
+});
 
 /** savedTopicLabel 没有主题时的说法 */
 const UNFILED_LABEL = '未归类';
