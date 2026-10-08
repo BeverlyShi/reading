@@ -8,7 +8,7 @@ const layoutHook = vi.hoisted(() => vi.fn());
 const fileRead = vi.hoisted(() => vi.fn());
 vi.mock('../useKnowledgeMapLayout', () => ({ useKnowledgeMapLayout: layoutHook }));
 vi.mock('@/services/wiki/wikiService', async importOriginal => ({ ...await importOriginal<typeof import('@/services/wiki/wikiService')>(), readFile: fileRead }));
-import { fitKnowledgeView, KnowledgeMap, visibleKnowledgeNodes, type OutputMapContext } from '../KnowledgeMap';
+import { fitKnowledgeView, KnowledgeMap, knowledgeNeighborhood, visibleKnowledgeNodes, type OutputMapContext } from '../KnowledgeMap';
 import { GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH } from '../GraphNodeGlyph';
 
 let graph: RelationMap;
@@ -47,6 +47,26 @@ function mount() {
   const callbacks = { onClose: vi.fn(), onOpenPage: vi.fn(), onOpenBook: vi.fn() };
   render(<KnowledgeMap root="/wiki" graph={graph} centerId={concept} canPrune {...callbacks} />);
   return callbacks;
+}
+
+const topic = 'page:questions/投资.md';
+const article = 'page:输出/文章.md';
+
+/** 主题「投资」收录了 gone 这本书，文章挂在它下面：成员 = 书、书的内容总结、文章、文章链接的概念 */
+function addTopic() {
+  const base = graph.nodes.find(n => n.id === concept)!.page!;
+  graph.nodes.push({ id: topic, type: 'question', title: '投资', summary: '', page: { ...base, rel: 'questions/投资.md', type: 'question', title: '投资' }, available: true, outputCitations: 0 });
+  graph.edges.push(
+    { id: 'q-book', source: topic, target: 'book:gone', conflict: false, relations: [{ source: topic, target: 'book:gone', kind: 'book' }] },
+    { id: 'q-out', source: topic, target: article, conflict: false, relations: [{ source: topic, target: article, kind: 'parent' }] },
+  );
+  layout.positions[topic] = { x: 400, y: 300 };
+}
+
+function regionRect(id: string) {
+  const rect = document.querySelector(`[data-topic-region="${id}"]`)!;
+  const [x, y, width, height] = ['x', 'y', 'width', 'height'].map(name => Number(rect.getAttribute(name)));
+  return { x, y, width, height };
 }
 
 function currentView() {
@@ -594,6 +614,101 @@ describe('KnowledgeMap', () => {
     expect(editor).toHaveFocus();
     expect(screen.getByRole('button', { name: '放大知识库地图' })).not.toHaveFocus();
     editor.remove(); slot.remove();
+  });
+
+  it('主题不画节点也不画它的连线，画成包住成员的区域；点主题名打开主题页', () => {
+    addTopic();
+    layout.positions[entity] = { x: -600, y: 80 };
+    const callbacks = mount();
+    expect(document.querySelector(`[data-node="${topic}"]`)).toBeNull();
+    expect(document.querySelectorAll('[data-node]')).toHaveLength(graph.nodes.length - 1);
+    expect([...document.querySelectorAll('line')].some(line => line.textContent?.includes('投资'))).toBe(false);
+    expect(document.querySelectorAll('line').length).toBeGreaterThan(0);
+    expect(document.querySelector('mask')!.children).toHaveLength(graph.nodes.length);
+    const region = document.querySelector(`[data-topic-region="${topic}"]`)!;
+    expect(region).toHaveAttribute('pointer-events', 'none');
+    const rect = regionRect(topic);
+    for (const id of ['book:gone', source, article, concept]) {
+      const p = layout.positions[id];
+      expect(p.x).toBeGreaterThan(rect.x);
+      expect(p.x).toBeLessThan(rect.x + rect.width);
+    }
+    expect(layout.positions[entity].x).toBeLessThan(rect.x);
+    const label = screen.getByRole('button', { name: '主题：投资' });
+    const before = currentView();
+    fireEvent.pointerDown(label, { button: 0, clientX: 10, clientY: 10 });
+    fireEvent.pointerMove(screen.getByTestId('knowledge-map-svg'), { clientX: 80, clientY: 60 });
+    fireEvent.pointerUp(screen.getByTestId('knowledge-map-svg'), { clientX: 80, clientY: 60 });
+    expect(currentView()).toEqual(before);
+    expect(layout.move).not.toHaveBeenCalled();
+    fireEvent.click(label);
+    expect(callbacks.onOpenPage).toHaveBeenCalledWith('questions/投资.md');
+    fireEvent.keyDown(label, { key: 'Enter' });
+    expect(callbacks.onOpenPage).toHaveBeenCalledTimes(2);
+  });
+
+  it('关掉「主题」chip 区域消失，打开回来', () => {
+    addTopic();
+    mount();
+    fireEvent.click(screen.getByRole('button', { name: '主题' }));
+    expect(document.querySelector('[data-topic-region]')).toBeNull();
+    expect(screen.queryByRole('button', { name: '主题：投资' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '主题' }));
+    expect(document.querySelector(`[data-topic-region="${topic}"]`)).toBeTruthy();
+  });
+
+  it('没有成员的空主题也画最小区域；搜索定位到主题后区域加描边、卡片首行只写「主题」、成员之外的节点淡化', () => {
+    addTopic();
+    graph.nodes.push({ id: 'page:questions/空.md', type: 'question', title: '空', summary: '', available: true, outputCitations: 0 });
+    layout.positions['page:questions/空.md'] = { x: 2000, y: 2000 };
+    mount();
+    expect(regionRect('page:questions/空.md')).toEqual({ x: 1920, y: 1944, width: 160, height: 112 });
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '投资' } });
+    expect(screen.getByRole('option')).toHaveTextContent('主题 · 投资');
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
+    expect(document.querySelector(`[data-topic-region="${topic}"]`)).toHaveAttribute('data-focused', 'true');
+    expect(document.querySelector('[data-topic-region="page:questions/空.md"]')).not.toHaveAttribute('data-focused');
+    const card = screen.getByLabelText('节点详情');
+    expect(card.firstElementChild).toHaveTextContent(/^主题$/);
+    expect(within(card).getAllByRole('button').map(b => b.textContent)).toEqual(['打开', '查看关系']);
+    expect(document.querySelector(`[data-node="${entity}"]`)).toHaveAttribute('opacity', '0.38');
+    expect(document.querySelector(`[data-node="${concept}"]`)).toHaveAttribute('opacity', '1');
+  });
+
+  it('局部图以主题为中心：不出中心节点，区域聚焦带卡片，回到本页可用', () => {
+    addTopic();
+    const slot = document.createElement('div');
+    document.body.append(slot);
+    const callbacks = { onClose: vi.fn(), onOpenPage: vi.fn(), onOpenBook: vi.fn() };
+    render(<KnowledgeMap root="/wiki" graph={graph} centerId={topic} canPrune embedded bare container={slot} scope={knowledgeNeighborhood(graph, topic)} {...callbacks} />);
+    expect(document.querySelector(`[data-node="${topic}"]`)).toBeNull();
+    expect(document.querySelector(`[data-topic-region="${topic}"]`)).toHaveAttribute('data-focused', 'true');
+    expect(screen.getByLabelText('节点详情').firstElementChild).toHaveTextContent(/^主题$/);
+    const home = screen.getByRole('button', { name: '回到本页' });
+    expect(home).toBeEnabled();
+    fireEvent.click(home);
+    expect(document.querySelector(`[data-topic-region="${topic}"]`)).toHaveAttribute('data-focused', 'true');
+    fireEvent.click(within(screen.getByLabelText('节点详情')).getByRole('button', { name: '打开' }));
+    expect(callbacks.onOpenPage).toHaveBeenCalledWith('questions/投资.md');
+    slot.remove();
+  });
+
+  it('范围只含部分成员时区域只包这些成员', () => {
+    addTopic();
+    layout.positions[article] = { x: 0, y: 0 };
+    layout.positions[concept] = { x: 200, y: 100 };
+    layout.positions[source] = { x: 1000, y: 800 };
+    layout.positions['book:gone'] = { x: -900, y: -700 };
+    const slot = document.createElement('div');
+    document.body.append(slot);
+    render(<KnowledgeMap root="/wiki" graph={graph} centerId={article} canPrune embedded bare container={slot} scope={new Set([topic, article, concept])} onClose={vi.fn()} onOpenPage={vi.fn()} onOpenBook={vi.fn()} />);
+    const rect = regionRect(topic);
+    expect(rect).toEqual({ x: -GRAPH_NODE_WIDTH / 2 - 36, y: -GRAPH_NODE_HEIGHT / 2 - 36, width: 200 + GRAPH_NODE_WIDTH + 72, height: 100 + GRAPH_NODE_HEIGHT + 72 });
+    for (const id of [source, 'book:gone']) {
+      const p = layout.positions[id];
+      expect(p.x > rect.x && p.x < rect.x + rect.width && p.y > rect.y && p.y < rect.y + rect.height).toBe(false);
+    }
+    slot.remove();
   });
 
   it('空输出大图的Tab循环不进入保留但隐藏的地图控件', () => {

@@ -56,16 +56,18 @@ export function MapCategorySwatch({ category, on }: { category: MapCategoryKey; 
   );
 }
 
-/** SVG text has no text-overflow: reserve the final character for the ellipsis. */
-function shortLabel(title: string): string {
+/** SVG text has no text-overflow: reserve the final character for the ellipsis. 字宽按 12px 字号估 */
+export function fitLabel(title: string, maxWidth: number): string {
   let width = 0;
   const chars = Array.from(title);
   for (let i = 0; i < chars.length; i += 1) {
     width += chars[i].codePointAt(0)! < 256 ? 7 : 12;
-    if (width > GRAPH_NODE_WIDTH - 12 && i < chars.length - 1) return `${chars.slice(0, i).join('')}…`;
+    if (width > maxWidth && i < chars.length - 1) return `${chars.slice(0, i).join('')}…`;
   }
   return title;
 }
+
+const shortLabel = (title: string) => fitLabel(title, GRAPH_NODE_WIDTH - 12);
 
 export function GraphNodeGlyph({ node, x, y, focused, previewed, cited, labelVisible = true, dimmed, onClick, onDoubleClick, onPointerDown, onPointerEnter, onPointerLeave }: {
   node: RelationMapNode;

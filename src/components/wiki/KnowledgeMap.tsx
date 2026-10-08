@@ -6,7 +6,8 @@ import type { GraphPoint, GraphPositions, RelationMap, RelationMapNode, Relation
 import type { WikiPage } from '@/services/wiki/wikiIndex';
 import { readFile } from '@/services/wiki/wikiService';
 import { findBlockText } from '@/services/wiki/blockIds';
-import { GraphNodeGlyph, GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH, INK, MapCategorySwatch } from './GraphNodeGlyph';
+import { topicMembers, topicRegionRect } from '@/services/wiki/topicRegions';
+import { fitLabel, GraphNodeGlyph, GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH, INK, MapCategorySwatch } from './GraphNodeGlyph';
 import { MAP_CATEGORIES, mapCategoryOf } from './wikiVisuals';
 import { useKnowledgeMapLayout } from './useKnowledgeMapLayout';
 
@@ -144,10 +145,19 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const cardRef = useRef<HTMLElement>(null);
   const [cardHeight, setCardHeight] = useState(0);
   const nodes = useMemo(() => new Map(graph.nodes.map(n => [n.id, n])), [graph]);
+  const members = useMemo(() => topicMembers(graph), [graph]);
   const visible = useMemo(() => {
     const all = visibleKnowledgeNodes(graph, types);
     return scope ? new Set([...all].filter(id => scope.has(id))) : all;
   }, [graph, scope, types]);
+  /** 主题不画成节点，画成包住可见成员的区域；主题自己的坐标只在没有可见成员时当落脚点 */
+  const regions = useMemo(() => graph.nodes.flatMap(node => {
+    const anchor = layout.positions[node.id];
+    if (node.type !== 'question' || !visible.has(node.id) || !anchor) return [];
+    const points = [...members.get(node.id) ?? []].filter(id => visible.has(id)).map(id => layout.positions[id]).filter(Boolean);
+    return [{ node, rect: topicRegionRect(points, anchor) }];
+  }), [graph, members, visible, layout.positions]);
+  const glyphNodes = graph.nodes.filter(n => n.type !== 'question' && visible.has(n.id) && layout.positions[n.id]);
   const focused = focusId && visible.has(focusId) ? nodes.get(focusId) : undefined;
   const citablePage = focusContext.current.root === root && focusContext.current.centerId === centerId && focused?.id !== centerId && focused?.type !== 'book' ? focused?.page : undefined;
   const cited = !!citablePage && !!output?.citedRels.has(citablePage.rel);
@@ -160,12 +170,16 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     const id = hoverId ?? focused?.id;
     if (!id) return null;
     const result = new Set([id]);
+    if (nodes.get(id)?.type === 'question') {
+      for (const member of members.get(id) ?? []) result.add(member);
+      return result;
+    }
     for (const edge of graph.edges) {
       if (edge.source === id) result.add(edge.target);
       if (edge.target === id) result.add(edge.source);
     }
     return result;
-  }, [graph, hoverId, focused?.id]);
+  }, [graph, nodes, members, hoverId, focused?.id]);
 
   const updateView = (next: View) => { viewRef.current = next; setView(next); };
   const markInteracted = () => { autoFit.current = false; };
@@ -436,7 +450,9 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     if (height !== cardHeight) setCardHeight(height);
   });
 
-  const focusPoint = focused ? layout.positions[focused.id] : undefined;
+  // 主题的卡片锚在区域左上角的主题名旁
+  const focusedRegion = focused?.type === 'question' ? regions.find(region => region.node.id === focused.id)?.rect : undefined;
+  const focusPoint = focusedRegion ? { x: focusedRegion.x + 20, y: focusedRegion.y + 24 } : focused ? layout.positions[focused.id] : undefined;
   const cardPosition = (() => {
     if (!focusPoint) return { left: 8, top: 8 };
     const sx = focusPoint.x * view.scale + view.x, sy = focusPoint.y * view.scale + view.y;
@@ -490,15 +506,20 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
               <g transform={`translate(${view.x},${view.y}) scale(${view.scale})`}>
                 <defs><mask id={maskId} maskUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000">
                   <rect x="-100000" y="-100000" width="200000" height="200000" fill="white" />
-                  {graph.nodes.filter(n => visible.has(n.id) && layout.positions[n.id]).map(node => {
+                  {glyphNodes.map(node => {
                     const p = layout.positions[node.id];
                     return view.scale < 0.55
                       ? <circle key={node.id} cx={p.x} cy={p.y - 8} r={12} fill="black" />
                       : <rect key={node.id} x={p.x - GRAPH_NODE_WIDTH / 2 - 3} y={p.y - GRAPH_NODE_HEIGHT / 2 - 3} width={GRAPH_NODE_WIDTH + 6} height={GRAPH_NODE_HEIGHT + 6} fill="black" rx="4" />;
                   })}
                 </mask></defs>
+                {regions.map(({ node, rect }) => {
+                  const isFocused = focused?.id === node.id;
+                  // design-token-exception: 主题区域是自绘图形的灰阶底与聚焦描边
+                  return <rect key={node.id} data-topic-region={node.id} data-focused={isFocused || undefined} x={rect.x} y={rect.y} width={rect.width} height={rect.height} rx={rect.rx} fill={INK[100]} stroke={isFocused ? 'var(--foreground)' : 'none'} strokeWidth={isFocused ? 1 : undefined} pointerEvents="none" style={{ mixBlendMode: 'multiply' }} />;
+                })}
                 <g mask={`url(#${maskId})`}>
-                  {graph.edges.filter(e => visible.has(e.source) && visible.has(e.target)).map(edge => {
+                  {graph.edges.filter(e => visible.has(e.source) && visible.has(e.target) && nodes.get(e.source)?.type !== 'question' && nodes.get(e.target)?.type !== 'question').map(edge => {
                     const a = layout.positions[edge.source], b = layout.positions[edge.target];
                     if (!a || !b) return null;
                     const activeId = hoverId ?? focused?.id;
@@ -507,7 +528,15 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
                     return <line key={edge.id} x1={a.x} y1={a.y - 8} x2={b.x} y2={b.y - 8} stroke={adjacent ? 'var(--foreground)' : INK[300]} strokeWidth={adjacent ? 1.25 : 1} opacity={!highlights ? 1 : adjacent ? 0.45 : 0.35}><title>{describeMapEdge(edge, graph)}</title></line>;
                   })}
                 </g>
-                {graph.nodes.filter(n => visible.has(n.id) && layout.positions[n.id]).map(node => <GraphNodeGlyph key={node.id} node={node} {...layout.positions[node.id]} focused={focused?.id === node.id} previewed={node.page ? openRels?.has(node.page.rel) : false} cited={output && node.page && node.id !== centerId ? output.citedRels.has(node.page.rel) : undefined} labelVisible={view.scale >= 0.55} dimmed={!!highlights && !highlights.has(node.id)} onClick={() => { if (performance.now() >= suppressClickUntil.current) { markInteracted(); setFocusId(node.id); } }} onDoubleClick={() => open(node)} onPointerDown={e => pointerDown(e, node.id)} onPointerEnter={() => setHoverId(node.id)} onPointerLeave={() => setHoverId(null)} />)}
+                {glyphNodes.map(node => <GraphNodeGlyph key={node.id} node={node} {...layout.positions[node.id]} focused={focused?.id === node.id} previewed={node.page ? openRels?.has(node.page.rel) : false} cited={output && node.page && node.id !== centerId ? output.citedRels.has(node.page.rel) : undefined} labelVisible={view.scale >= 0.55} dimmed={!!highlights && !highlights.has(node.id)} onClick={() => { if (performance.now() >= suppressClickUntil.current) { markInteracted(); setFocusId(node.id); } }} onDoubleClick={() => open(node)} onPointerDown={e => pointerDown(e, node.id)} onPointerEnter={() => setHoverId(node.id)} onPointerLeave={() => setHoverId(null)} />)}
+                {regions.map(({ node, rect }) => (
+                  <g key={node.id} data-topic-label={node.id} role="button" tabIndex={0} aria-label={`主题：${node.title}`} className="cursor-pointer outline-none focus-visible:[&>text]:underline" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); open(node); }} onKeyDown={e => {
+                    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); open(node); }
+                  }}>
+                    <title>{`主题：${node.title}`}</title>
+                    <text x={rect.x + 20} y={rect.y + 24} fontSize={12} fontWeight={600} fill={INK[500]}>{fitLabel(node.title, rect.width - 40)}</text>
+                  </g>
+                ))}
               </g>
             </svg>
             {(loading || layout.busy) && <div role="status" className="pointer-events-none absolute top-3 left-3 rounded bg-background/90 px-3 py-2 text-[11px] text-muted-foreground">{loading ? '正在读取知识库…' : '正在计算地图位置…'}</div>}
