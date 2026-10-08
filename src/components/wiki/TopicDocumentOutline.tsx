@@ -67,15 +67,16 @@ export function TopicDocumentOutline({ body, scrollRef, action }: {
   const minLevel = Math.min(...headings.map(heading => heading.level));
   return (
     <nav ref={navRef} aria-label="文档目录">
-      <div className="mb-3 flex h-6 items-center gap-1 pl-3">
+      <div className="mb-2 flex h-6 items-center gap-1 pl-[11px]">
         <h2 className="flex-1 text-xs font-semibold text-muted-foreground">目录</h2>
         {action}
       </div>
-      {headings.length === 0 ? <p className="px-3 text-[11px] leading-relaxed text-muted-foreground">添加正文标题后会显示在这里。</p> : (
+      {headings.length === 0 ? <p className="pl-[11px] text-[11px] leading-relaxed text-muted-foreground">添加正文标题后会显示在这里。</p> : (
         <ScrollArea className="max-h-[calc(100dvh-220px)] [&_[data-slot=scroll-area-viewport]]:max-h-[calc(100dvh-220px)]">
-          <Scrollspy targetRef={scrollRef} getSectionElement={getSectionElement} onUpdate={revealActive} history={false} offset={64} className="space-y-1 border-l border-border/60">
+          {/* 照原型：每项左边一道 1px 细线连成一条，读到的那一节细线与文字加深、文字加粗 */}
+          <Scrollspy targetRef={scrollRef} getSectionElement={getSectionElement} onUpdate={revealActive} history={false} offset={64}>
             {headings.map((heading, index) => (
-              <button key={index} type="button" title={heading.text} data-scrollspy-anchor={`${id}-${index}`} className="block w-full border-l-2 border-transparent py-1.5 pr-3 text-left text-[11px] leading-relaxed break-words text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[active=true]:border-foreground data-[active=true]:font-semibold data-[active=true]:text-foreground" style={{ paddingLeft: 12 + Math.min(heading.level - minLevel, 3) * 12 }}>
+              <button key={index} type="button" title={heading.text} data-scrollspy-anchor={`${id}-${index}`} className="block w-full border-0 border-l border-solid border-l-border py-1 pr-2.5 text-left text-xs leading-normal break-words text-muted-foreground/80 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[active=true]:border-l-foreground data-[active=true]:font-semibold data-[active=true]:text-foreground" style={{ paddingLeft: 10 + Math.min(heading.level - minLevel, 3) * 12 }}>
                 {heading.text}
               </button>
             ))}
