@@ -1,18 +1,34 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { Maximize2, Search, X } from 'lucide-react';
+import { LocateFixed, Maximize2, Minus, Plus, Search, X } from 'lucide-react';
 import { describeMapEdge } from '@/services/wiki/relationMap';
 import type { GraphPoint, GraphPositions, RelationMap, RelationMapNode, RelationMapNodeType } from '@/services/wiki/relationMapTypes';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
 import { readFile } from '@/services/wiki/wikiService';
 import { findBlockText } from '@/services/wiki/blockIds';
-import { GraphNodeGlyph, GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH } from './GraphNodeGlyph';
-import { TYPE_META } from './wikiVisuals';
+import { GraphNodeGlyph, GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH, INK, MapCategorySwatch } from './GraphNodeGlyph';
+import { MAP_CATEGORIES, mapCategoryOf } from './wikiVisuals';
 import { useKnowledgeMapLayout } from './useKnowledgeMapLayout';
 
-const TYPES: RelationMapNodeType[] = ['question', 'source', 'excerpt', 'concept', 'entity', 'output', 'book'];
-const typeLabel = (type: RelationMapNodeType) => type === 'book' ? '书' : TYPE_META[type].label;
+const TYPES: RelationMapNodeType[] = MAP_CATEGORIES.flatMap(category => category.types);
+const typeLabel = (type: RelationMapNodeType) => mapCategoryOf(type).label;
 type View = { x: number; y: number; scale: number };
+const CARD_WIDTH = 236;
+
+/** 详情卡第一行「分类 · 挂在哪」的后半段：主题总结挂在父主题下，内容总结与摘录挂在原书下，其他类型没有 */
+export function describeAttachment(node: RelationMapNode, graph: RelationMap): string | null {
+  const relations = graph.edges.flatMap(edge => edge.relations);
+  const titleOf = (id: string) => graph.nodes.find(n => n.id === id)?.title ?? null;
+  if (node.type === 'output') {
+    const parent = relations.find(r => r.kind === 'parent' && r.target === node.id);
+    return parent ? titleOf(parent.source) : null;
+  }
+  if (node.type === 'source' || node.type === 'excerpt') {
+    const book = relations.find(r => r.kind === 'book' && r.source === node.id);
+    return book ? titleOf(book.target) : null;
+  }
+  return null;
+}
 
 /** 某节点自己 + 一层邻居（连带书与它的内容总结）：局部小图的范围、「查看关系」的取景都按它 */
 export function knowledgeNeighborhood(graph: RelationMap, centerId: string): Set<string> {
@@ -125,6 +141,8 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const pointers = useRef(new Map<number, GraphPoint>());
   const drag = useRef<{ nodeId?: string; moved: boolean; start: GraphPoint; nodeStart?: GraphPoint } | null>(null);
   const suppressClickUntil = useRef(0);
+  const cardRef = useRef<HTMLElement>(null);
+  const [cardHeight, setCardHeight] = useState(0);
   const nodes = useMemo(() => new Map(graph.nodes.map(n => [n.id, n])), [graph]);
   const visible = useMemo(() => {
     const all = visibleKnowledgeNodes(graph, types);
@@ -134,7 +152,6 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const citablePage = focusContext.current.root === root && focusContext.current.centerId === centerId && focused?.id !== centerId && focused?.type !== 'book' ? focused?.page : undefined;
   const cited = !!citablePage && !!output?.citedRels.has(citablePage.rel);
   const quote = useOutputQuote(root, cited ? citablePage : undefined, cited ? output?.citedBlocks.get(citablePage!.rel)?.[0] : undefined);
-  const hovered = hoverId && visible.has(hoverId) ? nodes.get(hoverId) : undefined;
   const candidates = useMemo(() => {
     const term = query.trim().toLocaleLowerCase();
     return term ? graph.nodes.filter(n => scope?.has(n.id) !== false && n.title.toLocaleLowerCase().includes(term)) : [];
@@ -167,7 +184,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   }, []);
   const locate = (node: RelationMapNode) => {
     markInteracted();
-    setTypes(current => new Set([...current, node.type]));
+    setTypes(current => new Set([...current, ...mapCategoryOf(node.type).types]));
     setFocusId(node.id);
     setLocateId(node.id);
     setCandidatesOpen(false);
@@ -179,6 +196,19 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     else if (node.page) onOpenPage(node.page.rel);
   };
   const clearFilters = () => { setTypes(new Set(TYPES)); };
+  const toggleCategory = (categoryTypes: RelationMapNodeType[], on: boolean) => setTypes(current => {
+    const next = new Set(current);
+    for (const type of categoryTypes) { if (on) next.add(type); else next.delete(type); }
+    return next;
+  });
+  const zoomBy = (factor: number) => {
+    markInteracted();
+    const { width, height } = sizeRef.current;
+    const previous = viewRef.current;
+    const scale = Math.max(0.15, Math.min(3, previous.scale * factor));
+    const ratio = scale / previous.scale;
+    updateView({ scale, x: width / 2 - (width / 2 - previous.x) * ratio, y: height / 2 - (height / 2 - previous.y) * ratio });
+  };
   const viewRelations = (id: string) => {
     clearFilters();
     setQuery('');
@@ -236,7 +266,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     }
   }, [embedded, container]);
 
-  // 定位可能同时重新打开详情栏；提交 DOM 后量画布，避免用展开前宽度算中心。
+  // 定位后要把节点挪到画布中心；提交 DOM 后再量画布，避免用旧尺寸算中心。
   useLayoutEffect(() => {
     const point = locateId ? layout.positions[locateId] : undefined;
     if (!point || !svgRef.current || outputEmpty) return;
@@ -400,6 +430,28 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   };
 
+  // 卡片高度随内容变：每次提交后量一次，用于判断下方放不下时翻到节点上面
+  useLayoutEffect(() => {
+    const height = cardRef.current?.offsetHeight ?? 0;
+    if (height !== cardHeight) setCardHeight(height);
+  });
+
+  const focusPoint = focused ? layout.positions[focused.id] : undefined;
+  const cardPosition = (() => {
+    if (!focusPoint) return { left: 8, top: 8 };
+    const sx = focusPoint.x * view.scale + view.x, sy = focusPoint.y * view.scale + view.y;
+    let left = sx + 18, top = sy - 16;
+    if (left + CARD_WIDTH > size.width) left = sx - 18 - CARD_WIDTH;
+    if (top + cardHeight > size.height) top = sy + 16 - cardHeight;
+    return {
+      left: Math.max(8, Math.min(left, size.width - CARD_WIDTH - 8)),
+      top: Math.max(8, Math.min(top, size.height - cardHeight - 8)),
+    };
+  })();
+  const attachment = focused ? describeAttachment(focused, graph) : null;
+  const homeLabel = centerId ? '回到本页' : '显示全部';
+  const homeDisabled = !!centerId && !nodes.has(centerId);
+
   const portalTarget = embedded ? container : document.body;
   if (!portalTarget) return null;
   return createPortal(
@@ -411,32 +463,37 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
             {embedded ? <button ref={expandRef} type="button" aria-label="放大知识库地图" className="rounded-md p-1 hover:bg-muted" onClick={() => { restoreEmbeddedFocus.current = true; onExpand?.(); }}><Maximize2 className="size-3" /></button> : <button type="button" aria-label="关闭知识库地图" className="rounded-md p-1.5 hover:bg-muted" onClick={onClose}><X className="size-3.5" /></button>}
           </header>
         )}
-        {!compact && !outputEmpty && <><div className="relative mt-3">
-          <Search className="pointer-events-none absolute top-2.5 left-3 size-3.5 text-muted-foreground" />
-          <input ref={searchRef} aria-label="搜索地图页面或书" aria-controls={`${maskId}-results`} aria-expanded={candidatesOpen} role="combobox" value={query} placeholder="搜索标题，定位页面或书…" className="h-9 w-full rounded-md border border-border bg-background pr-3 pl-9 text-[13px]" onFocus={() => { if (query.trim()) setCandidatesOpen(true); }} onChange={e => { markInteracted(); setQuery(e.target.value); setCandidateIndex(0); setCandidatesOpen(!!e.target.value.trim()); }} onKeyDown={e => {
-            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setCandidatesOpen(!!query.trim()); setCandidateIndex(i => Math.max(0, Math.min(candidates.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))); }
-            if (e.key === 'Enter' && candidatesOpen && candidates.length) { e.preventDefault(); locate(candidates[Math.min(candidateIndex, candidates.length - 1)]); }
-          }} />
-          {candidatesOpen && query.trim() && <div id={`${maskId}-results`} role="listbox" className="absolute top-10 right-0 left-0 z-20 max-h-56 overflow-auto rounded-md border border-border bg-background p-1 shadow-lg">
-            {!candidates.length && <p className="p-3 text-[13px] text-muted-foreground">没有匹配的页面或书</p>}
-            {candidates.map((node, i) => <button type="button" role="option" aria-selected={i === candidateIndex} key={node.id} className={`block w-full rounded p-2 text-left text-[13px] hover:bg-muted ${i === candidateIndex ? 'bg-muted' : ''}`} onClick={() => locate(node)}><span>{typeLabel(node.type)} · {node.title}</span><span className="block truncate text-[11px] text-muted-foreground">{node.page?.rel ?? node.bookId}</span></button>)}
-          </div>}
-        </div>
-        <div className="my-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px]">
-          {TYPES.map(type => <label key={type} className="flex items-center gap-1.5"><input type="checkbox" checked={types.has(type)} onChange={e => setTypes(current => { const next = new Set(current); if (e.target.checked) next.add(type); else next.delete(type); return next; })} />{typeLabel(type)}</label>)}
-        </div></>}
+        {!compact && !outputEmpty && <div className={`flex h-9 shrink-0 items-center gap-1.5 ${embedded ? '' : 'mt-2'}`}>
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-2 size-3 -translate-y-1/2 text-muted-foreground" />
+            <input ref={searchRef} aria-label="搜索页面或原文" aria-controls={`${maskId}-results`} aria-expanded={candidatesOpen} role="combobox" value={query} placeholder="搜索页面或原文…" className="h-7 w-60 rounded-md bg-transparent pr-2 pl-7 text-xs outline-none placeholder:text-muted-foreground hover:bg-muted focus:bg-muted" onFocus={() => { if (query.trim()) setCandidatesOpen(true); }} onChange={e => { markInteracted(); setQuery(e.target.value); setCandidateIndex(0); setCandidatesOpen(!!e.target.value.trim()); }} onKeyDown={e => {
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setCandidatesOpen(!!query.trim()); setCandidateIndex(i => Math.max(0, Math.min(candidates.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))); }
+              if (e.key === 'Enter' && candidatesOpen && candidates.length) { e.preventDefault(); locate(candidates[Math.min(candidateIndex, candidates.length - 1)]); }
+            }} />
+            {candidatesOpen && query.trim() && <div id={`${maskId}-results`} role="listbox" className="absolute top-8 left-0 z-20 max-h-56 w-72 overflow-auto rounded-md border border-border bg-background p-1 shadow-lg">
+              {!candidates.length && <p className="p-3 text-[13px] text-muted-foreground">没有匹配的页面或原文</p>}
+              {candidates.map((node, i) => <button type="button" role="option" aria-selected={i === candidateIndex} key={node.id} className={`block w-full rounded p-2 text-left text-[13px] hover:bg-muted ${i === candidateIndex ? 'bg-muted' : ''}`} onClick={() => locate(node)}><span>{typeLabel(node.type)} · {node.title}</span><span className="block truncate text-[11px] text-muted-foreground">{node.page?.rel ?? node.bookId}</span></button>)}
+            </div>}
+          </div>
+          <div className="ml-auto flex items-center gap-1.5">
+            {MAP_CATEGORIES.map(category => {
+              const on = category.types.every(type => types.has(type));
+              return <button key={category.key} type="button" aria-pressed={on} className={`flex h-6 items-center gap-1.5 rounded-full px-2.5 text-xs ${on ? 'bg-muted text-foreground' : 'bg-transparent text-muted-foreground'}`} onClick={() => toggleCategory(category.types, !on)}><MapCategorySwatch category={category.key} on={on} />{category.label}</button>;
+            })}
+          </div>
+        </div>}
         {(error || layout.error) && <div role="alert" className="mb-2 flex items-center gap-2 text-[11px] text-destructive"><span>{error || layout.error}</span>{layout.error && <button type="button" className="underline" onClick={layout.retry}>重试</button>}</div>}
         {outputEmpty && <div data-testid="output-map-empty" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-border px-5 text-center text-[11px] text-muted-foreground"><p>引用第一个知识页后，这里会显示它与本篇的关系图。</p><p>可以链接页面，或把带出处的原文片段粘贴进正文。</p><button type="button" className="rounded-md border border-border px-3 py-1.5 text-foreground hover:bg-muted" onMouseDown={event => event.preventDefault()} onClick={() => { restoreEmbeddedFocus.current = false; output.onBrowse(); }}>浏览知识库</button></div>}
-        <div style={outputEmpty ? { display: 'none' } : undefined} aria-hidden={outputEmpty || undefined} className={`relative flex min-h-0 flex-1 overflow-hidden rounded-lg border border-border ${compact ? 'flex-col' : ''}`}>
+        <div style={outputEmpty ? { display: 'none' } : undefined} aria-hidden={outputEmpty || undefined} className="relative flex min-h-0 flex-1 overflow-hidden">
           <div className="relative min-w-0 flex-1">
-            <svg ref={svgRef} data-testid="knowledge-map-svg" className="h-full w-full touch-none select-none" aria-label="知识库关系地图画布" onPointerDown={e => pointerDown(e)} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp}>
+            <svg ref={svgRef} data-testid="knowledge-map-svg" className="h-full w-full touch-none select-none" aria-label="知识库关系地图画布" onPointerDown={e => pointerDown(e)} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} onClick={e => { if (performance.now() >= suppressClickUntil.current && !(e.target as Element).closest('[data-node]')) setFocusId(null); }}>
               <g transform={`translate(${view.x},${view.y}) scale(${view.scale})`}>
                 <defs><mask id={maskId} maskUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000">
                   <rect x="-100000" y="-100000" width="200000" height="200000" fill="white" />
                   {graph.nodes.filter(n => visible.has(n.id) && layout.positions[n.id]).map(node => {
                     const p = layout.positions[node.id];
                     return view.scale < 0.55
-                      ? <circle key={node.id} cx={p.x} cy={p.y - 8} r={15} fill="black" />
+                      ? <circle key={node.id} cx={p.x} cy={p.y - 8} r={12} fill="black" />
                       : <rect key={node.id} x={p.x - GRAPH_NODE_WIDTH / 2 - 3} y={p.y - GRAPH_NODE_HEIGHT / 2 - 3} width={GRAPH_NODE_WIDTH + 6} height={GRAPH_NODE_HEIGHT + 6} fill="black" rx="4" />;
                   })}
                 </mask></defs>
@@ -444,36 +501,33 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
                   {graph.edges.filter(e => visible.has(e.source) && visible.has(e.target)).map(edge => {
                     const a = layout.positions[edge.source], b = layout.positions[edge.target];
                     if (!a || !b) return null;
-                    const bright = !highlights || (edge.source === (hoverId ?? focused?.id) || edge.target === (hoverId ?? focused?.id));
+                    const activeId = hoverId ?? focused?.id;
+                    const adjacent = !!highlights && (edge.source === activeId || edge.target === activeId);
                     // design-token-exception: 关系图连线的 SVG 描边，不是 lucide 图标
-                    return <line key={edge.id} x1={a.x} y1={a.y - 8} x2={b.x} y2={b.y - 8} stroke={edge.conflict ? 'var(--destructive)' : 'var(--muted-foreground)'} strokeWidth={bright ? 1.5 : 1} opacity={bright ? 0.6 : 0.12}><title>{describeMapEdge(edge, graph)}</title></line>;
+                    return <line key={edge.id} x1={a.x} y1={a.y - 8} x2={b.x} y2={b.y - 8} stroke={adjacent ? 'var(--foreground)' : INK[300]} strokeWidth={adjacent ? 1.25 : 1} opacity={!highlights ? 1 : adjacent ? 0.45 : 0.35}><title>{describeMapEdge(edge, graph)}</title></line>;
                   })}
                 </g>
                 {graph.nodes.filter(n => visible.has(n.id) && layout.positions[n.id]).map(node => <GraphNodeGlyph key={node.id} node={node} {...layout.positions[node.id]} focused={focused?.id === node.id} previewed={node.page ? openRels?.has(node.page.rel) : false} cited={output && node.page && node.id !== centerId ? output.citedRels.has(node.page.rel) : undefined} labelVisible={view.scale >= 0.55} dimmed={!!highlights && !highlights.has(node.id)} onClick={() => { if (performance.now() >= suppressClickUntil.current) { markInteracted(); setFocusId(node.id); } }} onDoubleClick={() => open(node)} onPointerDown={e => pointerDown(e, node.id)} onPointerEnter={() => setHoverId(node.id)} onPointerLeave={() => setHoverId(null)} />)}
               </g>
             </svg>
-            {hovered && <div data-testid="knowledge-map-hover" className="pointer-events-none absolute top-2 right-2 left-2 max-w-72 rounded-md border border-border bg-background/95 p-2 text-[11px] shadow-sm"><p className="break-words font-semibold">{typeLabel(hovered.type)} · {hovered.title}</p>{hovered.summary && <p className="mt-1 line-clamp-2 text-muted-foreground">{hovered.summary}</p>}</div>}
             {(loading || layout.busy) && <div role="status" className="pointer-events-none absolute top-3 left-3 rounded bg-background/90 px-3 py-2 text-[11px] text-muted-foreground">{loading ? '正在读取知识库…' : '正在计算地图位置…'}</div>}
             {!loading && !layout.busy && !error && !layout.error && !visible.size && <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-[13px] text-muted-foreground"><p>{!graph.nodes.length ? '知识库中还没有页面' : '当前类型筛选下没有结果'}</p>{!!graph.nodes.length && <button type="button" className="text-primary underline" onClick={clearFilters}>清除筛选</button>}</div>}
-            {!compact && <div className="absolute bottom-12 left-3 rounded bg-background/80 px-2 py-1 text-[11px] text-muted-foreground">拖空白平移 · 滚轮或双指缩放 · 双击打开 · {Math.round(view.scale * 100)}%</div>}
-            <button type="button" disabled={!!centerId && !nodes.has(centerId)} onClick={returnHome} className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-border bg-background/95 px-4 py-1.5 text-[11px] shadow-sm hover:bg-muted disabled:cursor-default disabled:opacity-40">{centerId ? '回到本页' : '显示全部'}</button>
+            {compact
+              ? <button type="button" disabled={homeDisabled} onClick={returnHome} className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-border bg-background/95 px-4 py-1.5 text-[11px] shadow-sm hover:bg-muted disabled:cursor-default disabled:opacity-40">{homeLabel}</button>
+              : <div className="absolute right-3 bottom-3 flex flex-col overflow-hidden rounded-md border border-border bg-background shadow-sm">
+                <button type="button" aria-label="放大" className="flex size-7 items-center justify-center hover:bg-muted" onClick={() => zoomBy(1.25)}><Plus className="size-3" /></button>
+                <button type="button" aria-label="缩小" className="flex size-7 items-center justify-center hover:bg-muted" onClick={() => zoomBy(1 / 1.25)}><Minus className="size-3" /></button>
+                <button type="button" aria-label={homeLabel} disabled={homeDisabled} className="flex size-7 items-center justify-center hover:bg-muted disabled:cursor-default disabled:opacity-40" onClick={returnHome}>{centerId ? <LocateFixed className="size-3" /> : <Maximize2 className="size-3" />}</button>
+              </div>}
+            {focused && <aside ref={cardRef} aria-label="节点详情" className="absolute z-10 w-[236px] rounded-lg border border-border bg-background p-3 shadow-md" style={cardPosition}>
+              <div className="flex items-center gap-2 text-[11px] text-muted-foreground"><span className="min-w-0 truncate">{attachment ? `${typeLabel(focused.type)} · ${attachment}` : typeLabel(focused.type)}</span>{output && citablePage && <span className="ml-auto shrink-0">{cited ? '本篇已引用' : '本篇未引用'}</span>}</div>
+              <h3 className="mt-1 break-words text-[13px] font-semibold">{focused.title}</h3>
+              {focused.summary && !quote && <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{focused.summary}</p>}
+              {quote && <blockquote aria-label="已引用原文片段" className="mt-1 line-clamp-2 border-l-2 border-primary/30 pl-2 text-xs text-muted-foreground">{quote}</blockquote>}
+              {!focused.available && <p className="mt-1 text-[11px] text-muted-foreground">原书不可用，已不在全部资料中</p>}
+              <div className="mt-2 flex gap-1.5"><button type="button" disabled={!focused.available} className="h-6 rounded-md bg-foreground px-2.5 text-xs text-background disabled:opacity-40" onClick={() => open(focused)}>打开</button><button type="button" className="h-6 rounded-md border border-border px-2.5 text-xs hover:bg-muted" onClick={() => viewRelations(focused.id)}>查看关系</button>{output && citablePage && <button type="button" className="h-6 rounded-md border border-primary/30 bg-primary/10 px-2.5 text-xs text-primary hover:bg-primary/20" onMouseDown={event => event.preventDefault()} onClick={() => { restoreEmbeddedFocus.current = false; output.onCite(citablePage); }}>引用进正文</button>}</div>
+            </aside>}
           </div>
-          {focused && <aside className={compact ? `order-first ${output ? 'flex max-h-40 flex-col overflow-hidden' : 'max-h-24 overflow-y-auto'} shrink-0 border-b border-border p-2` : 'w-60 shrink-0 overflow-y-auto border-l border-border p-4'} aria-label="节点详情">
-            <div className={compact && output ? 'min-h-0 overflow-y-auto' : undefined}>
-            <div className="flex items-center gap-2"><p className={`min-w-0 flex-1 text-[10px] text-muted-foreground ${compact ? 'truncate' : ''}`} title={compact ? focused.title : undefined}>{typeLabel(focused.type)}{compact && <span className="ml-2 font-semibold text-foreground">{focused.title}</span>}</p>{output && citablePage && <span className="shrink-0 text-[11px] text-muted-foreground">
-{cited ? '本篇已引用' : '本篇未引用'}</span>}</div>{!compact && <h3 className="mt-1 break-words text-[13px] font-semibold">{focused.title}</h3>}
-            {focused.summary && !quote && <p className={compact ? 'mt-1 line-clamp-1 text-[11px] text-muted-foreground' : 'mt-3 whitespace-pre-wrap break-words text-[11px] leading-relaxed text-muted-foreground'}>{focused.summary}</p>}
-            {quote && <blockquote aria-label="已引用原文片段" className={`mt-2 border-l-2 border-primary/30 pl-2 text-[11px] leading-relaxed text-muted-foreground ${compact ? 'line-clamp-3' : 'whitespace-pre-wrap'}`}>{quote}</blockquote>}
-            {!compact && !output && focused.type !== 'book' && focused.outputCitations > 0 && <p className="mt-3 text-[11px] text-muted-foreground">被主题总结直接引用</p>}
-            {!compact && !focused.available && <p className="mt-1 text-[11px] text-muted-foreground">原书不可用，已不在全部资料中</p>}
-            </div>
-            <div className={`flex shrink-0 flex-wrap gap-2 ${compact ? 'mt-1.5' : 'mt-3'}`}><button type="button" disabled={!focused.available} className="rounded-md bg-primary px-3 py-1.5 text-[11px] text-primary-foreground disabled:opacity-40" onClick={() => open(focused)}>{focused.type === 'book' ? '阅读原书' : '打开文章'}</button><button type="button" className="rounded-md border border-border px-3 py-1.5 text-[11px] hover:bg-muted" onClick={() => viewRelations(focused.id)}>查看关系</button>{output && citablePage && <button type="button" className="rounded-md border border-primary/30 bg-primary/10 px-3 py-1.5 text-[11px] text-primary hover:bg-primary/20" onMouseDown={event => event.preventDefault()} onClick={() => { restoreEmbeddedFocus.current = false; output.onCite(citablePage); }}>引用进正文</button>}</div>
-            {!compact && <><h4 className="mt-5 text-[11px] font-semibold">全部关联</h4>
-            <ul className="mt-2 space-y-3">{graph.edges.filter(e => e.source === focused.id || e.target === focused.id).map(edge => {
-              const other = nodes.get(edge.source === focused.id ? edge.target : edge.source);
-              return other ? <li key={edge.id} className="text-[11px]"><button type="button" className="text-left text-primary hover:underline" onClick={() => locate(other)}>{other.title}</button><p className="mt-1 break-words text-muted-foreground">{describeMapEdge(edge, graph)}</p></li> : null;
-            })}</ul></>}
-          </aside>}
         </div>
       </div>
     </div>, portalTarget,
