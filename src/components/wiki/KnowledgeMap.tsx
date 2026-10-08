@@ -7,6 +7,7 @@ import type { WikiPage } from '@/services/wiki/wikiIndex';
 import { readFile } from '@/services/wiki/wikiService';
 import { findBlockText } from '@/services/wiki/blockIds';
 import { topicMembers, topicRegionRect } from '@/services/wiki/topicRegions';
+import { labelVisibleAt, satelliteBookOf, satellitePositions } from '@/services/wiki/satellites';
 import { fitLabel, GraphNodeGlyph, GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH, INK, MapCategorySwatch } from './GraphNodeGlyph';
 import { MAP_CATEGORIES, mapCategoryOf } from './wikiVisuals';
 import { useKnowledgeMapLayout } from './useKnowledgeMapLayout';
@@ -115,7 +116,14 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const outputEmpty = !!output && output.citedRels.size === 0;
   /** 挂在某一页边上的局部小图；整库嵌入（无中心）虽然也不开浮层，但按完整地图的版式排 */
   const compact = embedded && !!centerId;
-  const layout = useKnowledgeMapLayout(root, graph, canPrune, loading || outputEmpty);
+  /** 内容总结与摘录是贴在原文旁的卫星：不进力导向，坐标由原文派生 */
+  const satelliteBooks = useMemo(() => satelliteBookOf(graph), [graph]);
+  const layoutGraph = useMemo<RelationMap>(() => ({
+    nodes: graph.nodes.filter(n => !satelliteBooks.has(n.id)),
+    edges: graph.edges.filter(e => !satelliteBooks.has(e.source) && !satelliteBooks.has(e.target)),
+  }), [graph, satelliteBooks]);
+  const layout = useKnowledgeMapLayout(root, layoutGraph, canPrune, loading || outputEmpty);
+  const positions = useMemo(() => ({ ...layout.positions, ...satellitePositions(graph, layout.positions) }), [graph, layout.positions]);
   const maskId = `knowledge-map-${useId().replace(/:/g, '')}`;
   const svgRef = useRef<SVGSVGElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -148,16 +156,23 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const members = useMemo(() => topicMembers(graph), [graph]);
   const visible = useMemo(() => {
     const all = visibleKnowledgeNodes(graph, types);
-    return scope ? new Set([...all].filter(id => scope.has(id))) : all;
-  }, [graph, scope, types]);
+    const result = scope ? new Set([...all].filter(id => scope.has(id))) : all;
+    // 卫星只跟着自己的原文出现
+    for (const [id, book] of satelliteBooks) if (!result.has(book)) result.delete(id);
+    return result;
+  }, [graph, scope, types, satelliteBooks]);
   /** 主题不画成节点，画成包住可见成员的区域；主题自己的坐标只在没有可见成员时当落脚点 */
   const regions = useMemo(() => graph.nodes.flatMap(node => {
-    const anchor = layout.positions[node.id];
+    const anchor = positions[node.id];
     if (node.type !== 'question' || !visible.has(node.id) || !anchor) return [];
-    const points = [...members.get(node.id) ?? []].filter(id => visible.has(id)).map(id => layout.positions[id]).filter(Boolean);
+    const points = [...members.get(node.id) ?? []].filter(id => visible.has(id)).map(id => positions[id]).filter(Boolean);
     return [{ node, rect: topicRegionRect(points, anchor) }];
-  }), [graph, members, visible, layout.positions]);
-  const glyphNodes = graph.nodes.filter(n => n.type !== 'question' && visible.has(n.id) && layout.positions[n.id]);
+  }), [graph, members, visible, positions]);
+  /** 拉远只看骨架：卫星和柄都不画 */
+  /** 抽屉局部图本来就小、取景常低于 0.45：不按整库那套「拉远只看骨架」，卫星与标签按 1:1 的档位显示 */
+  const tierScale = compact ? Math.max(view.scale, 1) : view.scale;
+  const showSatellites = tierScale >= 0.45;
+  const glyphNodes = graph.nodes.filter(n => n.type !== 'question' && visible.has(n.id) && positions[n.id] && (showSatellites || !satelliteBooks.has(n.id)));
   const focused = focusId && visible.has(focusId) ? nodes.get(focusId) : undefined;
   const citablePage = focusContext.current.root === root && focusContext.current.centerId === centerId && focused?.id !== centerId && focused?.type !== 'book' ? focused?.page : undefined;
   const cited = !!citablePage && !!output?.citedRels.has(citablePage.rel);
@@ -198,7 +213,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   }, []);
   const locate = (node: RelationMapNode) => {
     markInteracted();
-    setTypes(current => new Set([...current, ...mapCategoryOf(node.type).types]));
+    setTypes(current => new Set([...current, ...mapCategoryOf(node.type).types, ...(satelliteBooks.has(node.id) ? mapCategoryOf('book').types : [])]));
     setFocusId(node.id);
     setLocateId(node.id);
     setCandidatesOpen(false);
@@ -282,7 +297,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
 
   // 定位后要把节点挪到画布中心；提交 DOM 后再量画布，避免用旧尺寸算中心。
   useLayoutEffect(() => {
-    const point = locateId ? layout.positions[locateId] : undefined;
+    const point = locateId ? positions[locateId] : undefined;
     if (!point || !svgRef.current || outputEmpty) return;
     const viewport = measureViewport();
     const current = viewRef.current;
@@ -290,15 +305,15 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     viewRef.current = next;
     setView(next);
     setLocateId(null);
-  }, [locateId, layout.positions, size, embedded, container, measureViewport, outputEmpty]);
+  }, [locateId, positions, size, embedded, container, measureViewport, outputEmpty]);
 
   useLayoutEffect(() => {
     if (!fitRequested || layout.busy || !svgRef.current || outputEmpty) return;
     const viewport = measureViewport();
-    const next = fitKnowledgeView(layout.positions, visible, viewport.width, viewport.height);
+    const next = fitKnowledgeView(positions, visible, viewport.width, viewport.height);
     if (next) { viewRef.current = next; setView(next); fittedSize.current = viewport; }
     setFitRequested(false);
-  }, [fitRequested, layout.busy, layout.positions, visible, size, embedded, container, measureViewport, outputEmpty]);
+  }, [fitRequested, layout.busy, positions, visible, size, embedded, container, measureViewport, outputEmpty]);
 
   useLayoutEffect(() => {
     const fitted = fittedSize.current;
@@ -307,13 +322,13 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   }, [size, embedded, centerId]);
 
   useLayoutEffect(() => {
-    const point = relationId ? layout.positions[relationId] : undefined;
+    const point = relationId ? positions[relationId] : undefined;
     if (!relationId || layout.busy || !point || !svgRef.current || outputEmpty) return;
     const viewport = measureViewport();
-    const next = fitKnowledgeView(layout.positions, knowledgeNeighborhood(graph, relationId), viewport.width, viewport.height, point);
+    const next = fitKnowledgeView(positions, knowledgeNeighborhood(graph, relationId), viewport.width, viewport.height, point);
     if (next) { viewRef.current = next; setView(next); }
     setRelationId(null);
-  }, [relationId, layout.busy, layout.positions, graph, size, embedded, container, measureViewport, outputEmpty]);
+  }, [relationId, layout.busy, positions, graph, size, embedded, container, measureViewport, outputEmpty]);
 
   useEffect(() => {
     if (focusId && nodes.has(focusId) && !visible.has(focusId)) setFocusId(null);
@@ -404,7 +419,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     if (pointers.current.size > 1) {
       if (drag.current?.nodeId && drag.current.moved) layout.save();
       drag.current = { moved: true, start: point };
-    } else drag.current = { nodeId, moved: false, start: point, nodeStart: nodeId ? layout.positions[nodeId] : undefined };
+    } else drag.current = { nodeId, moved: false, start: point, nodeStart: nodeId ? positions[nodeId] : undefined };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
   const pointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
@@ -452,7 +467,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
 
   // 主题的卡片锚在区域左上角的主题名旁
   const focusedRegion = focused?.type === 'question' ? regions.find(region => region.node.id === focused.id)?.rect : undefined;
-  const focusPoint = focusedRegion ? { x: focusedRegion.x + 20, y: focusedRegion.y + 24 } : focused ? layout.positions[focused.id] : undefined;
+  const focusPoint = focusedRegion ? { x: focusedRegion.x + 20, y: focusedRegion.y + 24 } : focused ? positions[focused.id] : undefined;
   const cardPosition = (() => {
     if (!focusPoint) return { left: 8, top: 8 };
     const sx = focusPoint.x * view.scale + view.x, sy = focusPoint.y * view.scale + view.y;
@@ -465,6 +480,8 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     };
   })();
   const attachment = focused ? describeAttachment(focused, graph) : null;
+  /** 文字按缩放分层；悬停或聚焦的节点始终出字 */
+  const labelShown = (node: RelationMapNode) => hoverId === node.id || focused?.id === node.id || labelVisibleAt(node.type, tierScale, satelliteBooks.has(node.id));
   const homeLabel = centerId ? '回到本页' : '显示全部';
   const homeDisabled = !!centerId && !nodes.has(centerId);
 
@@ -507,8 +524,8 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
                 <defs><mask id={maskId} maskUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000">
                   <rect x="-100000" y="-100000" width="200000" height="200000" fill="white" />
                   {glyphNodes.map(node => {
-                    const p = layout.positions[node.id];
-                    return view.scale < 0.55
+                    const p = positions[node.id];
+                    return !labelShown(node)
                       ? <circle key={node.id} cx={p.x} cy={p.y - 8} r={12} fill="black" />
                       : <rect key={node.id} x={p.x - GRAPH_NODE_WIDTH / 2 - 3} y={p.y - GRAPH_NODE_HEIGHT / 2 - 3} width={GRAPH_NODE_WIDTH + 6} height={GRAPH_NODE_HEIGHT + 6} fill="black" rx="4" />;
                   })}
@@ -519,8 +536,8 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
                   return <rect key={node.id} data-topic-region={node.id} data-focused={isFocused || undefined} x={rect.x} y={rect.y} width={rect.width} height={rect.height} rx={rect.rx} fill={INK[100]} stroke={isFocused ? 'var(--foreground)' : 'none'} strokeWidth={isFocused ? 1 : undefined} pointerEvents="none" style={{ mixBlendMode: 'multiply' }} />;
                 })}
                 <g mask={`url(#${maskId})`}>
-                  {graph.edges.filter(e => visible.has(e.source) && visible.has(e.target) && nodes.get(e.source)?.type !== 'question' && nodes.get(e.target)?.type !== 'question').map(edge => {
-                    const a = layout.positions[edge.source], b = layout.positions[edge.target];
+                  {graph.edges.filter(e => visible.has(e.source) && visible.has(e.target) && nodes.get(e.source)?.type !== 'question' && nodes.get(e.target)?.type !== 'question' && satelliteBooks.get(e.source) !== e.target && satelliteBooks.get(e.target) !== e.source).map(edge => {
+                    const a = positions[edge.source], b = positions[edge.target];
                     if (!a || !b) return null;
                     const activeId = hoverId ?? focused?.id;
                     const adjacent = !!highlights && (edge.source === activeId || edge.target === activeId);
@@ -528,7 +545,16 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
                     return <line key={edge.id} x1={a.x} y1={a.y - 8} x2={b.x} y2={b.y - 8} stroke={adjacent ? 'var(--foreground)' : INK[300]} strokeWidth={adjacent ? 1.25 : 1} opacity={!highlights ? 1 : adjacent ? 0.45 : 0.35}><title>{describeMapEdge(edge, graph)}</title></line>;
                   })}
                 </g>
-                {glyphNodes.map(node => <GraphNodeGlyph key={node.id} node={node} {...layout.positions[node.id]} focused={focused?.id === node.id} previewed={node.page ? openRels?.has(node.page.rel) : false} cited={output && node.page && node.id !== centerId ? output.citedRels.has(node.page.rel) : undefined} labelVisible={view.scale >= 0.55} dimmed={!!highlights && !highlights.has(node.id)} onClick={() => { if (performance.now() >= suppressClickUntil.current) { markInteracted(); setFocusId(node.id); } }} onDoubleClick={() => open(node)} onPointerDown={e => pointerDown(e, node.id)} onPointerEnter={() => setHoverId(node.id)} onPointerLeave={() => setHoverId(null)} />)}
+                {glyphNodes.map(node => {
+                  const book = satelliteBooks.get(node.id);
+                  const a = book ? positions[book] : undefined, b = positions[node.id];
+                  // design-token-exception: 卫星贴原文的短柄，SVG 描边
+                  return a ? <line key={node.id} data-stem={node.id} x1={a.x} y1={a.y - 8} x2={b.x} y2={b.y - 8} stroke={INK[300]} strokeWidth={0.75} pointerEvents="none" /> : null;
+                })}
+                {glyphNodes.map(node => {
+                  const satellite = satelliteBooks.has(node.id);
+                  return <GraphNodeGlyph key={node.id} node={node} {...positions[node.id]} satellite={satellite} focused={focused?.id === node.id} previewed={node.page ? openRels?.has(node.page.rel) : false} cited={output && node.page && node.id !== centerId ? output.citedRels.has(node.page.rel) : undefined} labelVisible={labelShown(node)} dimmed={!!highlights && !highlights.has(node.id)} onClick={() => { if (performance.now() >= suppressClickUntil.current) { markInteracted(); setFocusId(node.id); } }} onDoubleClick={() => open(node)} onPointerDown={satellite ? e => e.stopPropagation() : e => pointerDown(e, node.id)} onPointerEnter={() => setHoverId(node.id)} onPointerLeave={() => setHoverId(null)} />;
+                })}
                 {regions.map(({ node, rect }) => (
                   <g key={node.id} data-topic-label={node.id} role="button" tabIndex={0} aria-label={`主题：${node.title}`} className="cursor-pointer outline-none focus-visible:[&>text]:underline" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); open(node); }} onKeyDown={e => {
                     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); open(node); }

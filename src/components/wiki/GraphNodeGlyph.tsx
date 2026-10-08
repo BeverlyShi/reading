@@ -26,18 +26,26 @@ const PAINT: Record<RelationMapNodeType, Paint> = {
 
 const MINOR_LABEL = new Set<RelationMapNodeType>(['concept', 'entity', 'excerpt']);
 
-function paintOf(type: RelationMapNodeType, available: boolean, cited?: boolean): Paint {
-  const base = available ? PAINT[type] : { fill: INK[300] };
+/** 贴在原文旁的内容总结卫星：缩成浅灰小方块，大方块留给主题总结 */
+const SATELLITE_SOURCE_RADIUS = 3.5;
+const SATELLITE_SOURCE_PAINT: Paint = { fill: INK[400] };
+/** 卫星的命中区：比整格节点小，免得盖住原文 */
+const SATELLITE_HIT = 20;
+
+const radiusOf = (type: RelationMapNodeType, satellite?: boolean) => satellite && type === 'source' ? SATELLITE_SOURCE_RADIUS : RADIUS[type];
+
+function paintOf(type: RelationMapNodeType, available: boolean, cited?: boolean, satellite?: boolean): Paint {
+  const base: Paint = !available ? { fill: INK[300] } : satellite && type === 'source' ? SATELLITE_SOURCE_PAINT : PAINT[type];
   if (cited !== false) return base;
   return { fill: 'var(--background)', stroke: base.stroke ?? base.fill, width: base.width ?? 1.5 };
 }
 
 /** 图形中心固定在 (0, -8)：连线端点与已保存的位置都按这个约定 */
-function GlyphShape({ type, paint, glyph }: { type: RelationMapNodeType; paint: Paint; glyph?: boolean }) {
-  const r = RADIUS[type];
+function GlyphShape({ type, paint, glyph, satellite }: { type: RelationMapNodeType; paint: Paint; glyph?: boolean; satellite?: boolean }) {
+  const r = radiusOf(type, satellite);
   // design-token-exception: SVG 图形描边，不是 lucide 图标
   const common = { 'data-glyph': glyph || undefined, fill: paint.fill, stroke: paint.stroke ?? 'none', strokeWidth: paint.width };
-  if (type === 'source' || type === 'output') return <rect x={-r} y={-8 - r} width={r * 2} height={r * 2} rx={3} {...common} />;
+  if (type === 'source' || type === 'output') return <rect x={-r} y={-8 - r} width={r * 2} height={r * 2} rx={satellite ? 1.5 : 3} {...common} />;
   if (type === 'entity') return <rect x={-4.5} y={-12.5} width={9} height={9} transform="rotate(45 0 -8)" {...common} />;
   return <circle cx={0} cy={-8} r={r} {...common} />;
 }
@@ -69,7 +77,7 @@ export function fitLabel(title: string, maxWidth: number): string {
 
 const shortLabel = (title: string) => fitLabel(title, GRAPH_NODE_WIDTH - 12);
 
-export function GraphNodeGlyph({ node, x, y, focused, previewed, cited, labelVisible = true, dimmed, onClick, onDoubleClick, onPointerDown, onPointerEnter, onPointerLeave }: {
+export function GraphNodeGlyph({ node, x, y, focused, previewed, cited, labelVisible = true, satellite, dimmed, onClick, onDoubleClick, onPointerDown, onPointerEnter, onPointerLeave }: {
   node: RelationMapNode;
   x: number;
   y: number;
@@ -77,6 +85,8 @@ export function GraphNodeGlyph({ node, x, y, focused, previewed, cited, labelVis
   previewed?: boolean;
   cited?: boolean;
   labelVisible?: boolean;
+  /** 贴在原文旁的内容总结 / 摘录：图形更小、命中区缩成 20×20 */
+  satellite?: boolean;
   dimmed?: boolean;
   onClick?: () => void;
   onDoubleClick?: () => void;
@@ -86,7 +96,7 @@ export function GraphNodeGlyph({ node, x, y, focused, previewed, cited, labelVis
 }) {
   const clipId = useId();
   const label = mapCategoryOf(node.type).label;
-  const radius = RADIUS[node.type];
+  const radius = radiusOf(node.type, satellite);
   const minor = MINOR_LABEL.has(node.type);
   const interactive = !!(onClick || onDoubleClick);
 
@@ -117,7 +127,9 @@ export function GraphNodeGlyph({ node, x, y, focused, previewed, cited, labelVis
       }}
     >
       <title>{`${label}：${node.title}${node.summary ? `\n${node.summary}` : ''}${node.available ? '' : '\n原书已不可用'}`}</title>
-      <rect data-focus x={-GRAPH_NODE_WIDTH / 2} y={-GRAPH_NODE_HEIGHT / 2} width={GRAPH_NODE_WIDTH} height={GRAPH_NODE_HEIGHT} rx={5} fill="transparent" stroke="transparent" />
+      {satellite
+        ? <rect data-focus x={-SATELLITE_HIT / 2} y={-8 - SATELLITE_HIT / 2} width={SATELLITE_HIT} height={SATELLITE_HIT} rx={5} fill="transparent" stroke="transparent" />
+        : <rect data-focus x={-GRAPH_NODE_WIDTH / 2} y={-GRAPH_NODE_HEIGHT / 2} width={GRAPH_NODE_WIDTH} height={GRAPH_NODE_HEIGHT} rx={5} fill="transparent" stroke="transparent" />}
       {/* design-token-exception: 预览圈的 SVG 描边，不是 lucide 图标 */}
       {previewed && <circle data-preview-ring cx={0} cy={-8} r={radius + 4} fill="none" stroke={INK[400]} strokeWidth={1} />}
       {focused && <>
@@ -126,7 +138,7 @@ export function GraphNodeGlyph({ node, x, y, focused, previewed, cited, labelVis
         {/* design-token-exception: 同上 */}
         <circle data-focus-gap cx={0} cy={-8} r={radius + 3} fill="none" stroke="var(--background)" strokeWidth={2.5} />
       </>}
-      <GlyphShape type={node.type} paint={paintOf(node.type, node.available, cited)} glyph />
+      <GlyphShape type={node.type} paint={paintOf(node.type, node.available, cited, satellite)} glyph satellite={satellite} />
       {labelVisible && (
         <>
           <defs><clipPath id={clipId}><rect x={-GRAPH_NODE_WIDTH / 2} y={3} width={GRAPH_NODE_WIDTH} height={17} /></clipPath></defs>

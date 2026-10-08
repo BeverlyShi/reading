@@ -53,6 +53,23 @@ describe('GraphNodeGlyph', () => {
     expect(glyphOf('question')).toMatchObject({ tag: 'circle', r: '7', fill: INK[100], stroke: INK[500], label: { size: '12', weight: null } });
   });
 
+  it('卫星：内容总结缩成 7×7 浅灰小方块，摘录不变，选中圈按各自半径外扩，命中区 20×20', () => {
+    const render1 = (type: RelationMapNode['type']) => render(<svg><GraphNodeGlyph node={{ ...node, type }} x={0} y={0} satellite focused /></svg>);
+    const source = render1('source');
+    const glyph = source.container.querySelector('[data-glyph]')!;
+    expect([glyph.tagName, glyph.getAttribute('width'), glyph.getAttribute('height'), glyph.getAttribute('rx'), glyph.getAttribute('fill')]).toEqual(['rect', '7', '7', '1.5', INK[400]]);
+    expect(source.container.querySelector('[data-focus-ring]')?.getAttribute('r')).toBe('8.5');
+    expect(source.container.querySelector('rect[data-focus]')?.getAttribute('width')).toBe('20');
+    expect(source.container.querySelector('rect[data-focus]')?.getAttribute('height')).toBe('20');
+    source.unmount();
+    const excerpt = render1('excerpt');
+    expect(excerpt.container.querySelector('[data-glyph]')).toMatchObject({ tagName: 'circle' });
+    expect(excerpt.container.querySelector('[data-glyph]')?.getAttribute('r')).toBe('3');
+    expect(excerpt.container.querySelector('[data-glyph]')?.getAttribute('fill')).toBe(INK[300]);
+    expect(excerpt.container.querySelector('[data-focus-ring]')?.getAttribute('r')).toBe('8');
+    expect(excerpt.container.querySelector('rect[data-focus]')?.getAttribute('width')).toBe('20');
+  });
+
   it('不可用原文退成浅灰，仍可在大图键盘聚焦', () => {
     const onClick = vi.fn();
     const { container } = render(<svg><GraphNodeGlyph node={{ ...node, type: 'book', available: false }} x={0} y={0} onClick={onClick} /></svg>);

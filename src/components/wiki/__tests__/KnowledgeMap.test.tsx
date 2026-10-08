@@ -1,8 +1,10 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildRelationMap } from '@/services/wiki/relationMap';
 import { buildWikiIndex } from '@/services/wiki/wikiIndex';
-import type { RelationMap } from '@/services/wiki/relationMapTypes';
+import type { GraphPositions, RelationMap } from '@/services/wiki/relationMapTypes';
+import { satellitePositions } from '@/services/wiki/satellites';
 const layout = vi.hoisted(() => ({ positions: {} as Record<string, { x: number; y: number }>, busy: false, error: null, move: vi.fn(), save: vi.fn(), retry: vi.fn() }));
 const layoutHook = vi.hoisted(() => vi.fn());
 const fileRead = vi.hoisted(() => vi.fn());
@@ -69,6 +71,9 @@ function regionRect(id: string) {
   return { x, y, width, height };
 }
 
+/** 画面上的坐标：布局坐标 + 卫星（内容总结 / 摘录）贴原文的派生坐标 */
+const placed = () => ({ ...layout.positions, ...satellitePositions(graph, layout.positions) });
+
 function currentView() {
   const value = screen.getByTestId('knowledge-map-svg').firstElementChild!.getAttribute('transform')!;
   const [, x, y, scale] = value.match(/translate\(([^,]+),([^)]+)\) scale\(([^)]+)\)/)!;
@@ -124,15 +129,15 @@ describe('KnowledgeMap', () => {
     const slot = document.createElement('div');
     document.body.append(slot);
     render(<KnowledgeMap root="/wiki" graph={graph} canPrune embedded container={slot} onClose={vi.fn()} onOpenPage={vi.fn()} onOpenBook={vi.fn()} />);
-    const tiny = fitKnowledgeView(layout.positions, all, 900, 40);
+    const tiny = fitKnowledgeView(placed(), all, 900, 40);
     expect(tiny).toBeNull();
 
     resize({ width: 900, height: 650 });
-    const fit = fitKnowledgeView(layout.positions, all, 900, 650)!;
+    const fit = fitKnowledgeView(placed(), all, 900, 650)!;
     expect(currentView()).toEqual(fit);
 
     resize({ width: 1200, height: 650 });
-    const wider = fitKnowledgeView(layout.positions, all, 1200, 650)!;
+    const wider = fitKnowledgeView(placed(), all, 1200, 650)!;
     expect(currentView()).toEqual(wider);
 
     const svg = screen.getByTestId('knowledge-map-svg');
@@ -144,7 +149,7 @@ describe('KnowledgeMap', () => {
 
     resize({ width: 800, height: 500 });
     const afterResize = currentView();
-    expect(afterResize).not.toEqual(fitKnowledgeView(layout.positions, all, 800, 500));
+    expect(afterResize).not.toEqual(fitKnowledgeView(placed(), all, 800, 500));
     expect(afterResize.scale).toBe(panned.scale);
     rect.mockRestore();
     slot.remove();
@@ -309,7 +314,6 @@ describe('KnowledgeMap', () => {
   it('平移缩放、搜索选中其他页后回到入口本页，居中并容纳关联原书，不改坐标', () => {
     graph.edges.push({ id: 'concept-source', source: concept, target: source, conflict: false, relations: [{ source: concept, target: source, kind: 'link' }] });
     layout.positions[concept] = { x: 200, y: 80 };
-    layout.positions[source] = { x: 900, y: 400 };
     layout.positions['book:gone'] = { x: 1600, y: 700 };
     const original = structuredClone(layout.positions);
     const rect = vi.spyOn(SVGSVGElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({ width: screen.queryByLabelText('节点详情') ? 560 : 800, height: 400, x: 0, y: 0, top: 0, left: 0, bottom: 400, right: 800, toJSON() {} }));
@@ -323,9 +327,9 @@ describe('KnowledgeMap', () => {
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'ArrowDown' });
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
     expect(document.querySelector(`[data-node="${entity}"]`)).toHaveAttribute('data-focused', 'true');
-    fireEvent.pointerEnter(screen.getByRole('button', { name: '总结：来源' }));
+    fireEvent.pointerEnter(screen.getByRole('button', { name: '总结：文章' }));
     fireEvent.click(screen.getByRole('button', { name: '回到本页' }));
-    const fit = fitKnowledgeView(layout.positions, new Set(graph.nodes.map(n => n.id)), 560, 400, layout.positions[concept])!;
+    const fit = fitKnowledgeView(placed(), new Set(graph.nodes.map(n => n.id)), 560, 400, layout.positions[concept])!;
     expect(svg.firstElementChild).toHaveAttribute('transform', `translate(${fit.x},${fit.y}) scale(${fit.scale})`);
     expect(layout.positions[concept].x * fit.scale + fit.x).toBeCloseTo(280);
     expect(layout.positions[concept].y * fit.scale + fit.y).toBeCloseTo(200);
@@ -382,8 +386,8 @@ describe('KnowledgeMap', () => {
     expect(callbacks.onOpenPage).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '查看关系' }));
     const related = currentView();
-    expect(related.x + layout.positions[source].x * related.scale).toBeCloseTo(400);
-    expect(related.y + layout.positions[source].y * related.scale).toBeCloseTo(240);
+    expect(related.x + placed()[source].x * related.scale).toBeCloseTo(400);
+    expect(related.y + placed()[source].y * related.scale).toBeCloseTo(240);
     expect(document.querySelectorAll('[data-node]')).toHaveLength(graph.nodes.length);
     fireEvent.click(screen.getByRole('button', { name: '打开' }));
     expect(callbacks.onOpenPage).toHaveBeenCalledWith('sources/来源.md');
@@ -404,7 +408,7 @@ describe('KnowledgeMap', () => {
     });
     const props = { root: '/wiki', graph, centerId: concept, canPrune: true, onClose: vi.fn(), onOpenPage: vi.fn(), onOpenBook: vi.fn(), homeRequest: 0 };
     const rendered = render(<KnowledgeMap {...props} embedded container={slot} />);
-    fireEvent.click(screen.getByRole('button', { name: '总结：来源' }));
+    fireEvent.click(screen.getByRole('button', { name: '实体：重名' }));
     fireEvent.click(screen.getByRole('button', { name: '查看关系' }));
     let svg = screen.getByTestId('knowledge-map-svg');
     fireEvent.wheel(svg, { deltaY: -200, clientX: 100, clientY: 100 });
@@ -418,7 +422,7 @@ describe('KnowledgeMap', () => {
     expect(expanded.scale).toBe(small.scale);
     expect((450 - expanded.x) / expanded.scale).toBeCloseTo(world.x);
     expect((250 - expanded.y) / expanded.scale).toBeCloseTo(world.y);
-    expect(document.querySelector(`[data-node="${source}"]`)).toHaveAttribute('data-focused', 'true');
+    expect(document.querySelector(`[data-node="${entity}"]`)).toHaveAttribute('data-focused', 'true');
     fireEvent.change(screen.getByRole('combobox'), { target: { value: '重名' } });
     rendered.rerender(<KnowledgeMap {...props} embedded container={null} />);
     expect(screen.queryByTestId('knowledge-map-svg')).toBeNull();
@@ -510,7 +514,7 @@ describe('KnowledgeMap', () => {
     const output: OutputMapContext = { citedRels: new Set(), citedBlocks: new Map(), onCite: vi.fn(), onBrowse: vi.fn() };
     const props = { root: '/wiki', graph, centerId: outputId, canPrune: true, onClose: vi.fn(), onOpenPage: vi.fn(), onOpenBook: vi.fn(), embedded: true, container: slot };
     const rendered = render(<KnowledgeMap {...props} output={output} />);
-    expect(layoutHook).toHaveBeenLastCalledWith('/wiki', graph, true, true);
+    expect(layoutHook).toHaveBeenLastCalledWith('/wiki', expect.anything(), true, true);
     const svg = screen.getByTestId('knowledge-map-svg');
     const shellClass = screen.getByRole('region').className;
     expect(svg).not.toBeVisible();
@@ -518,7 +522,7 @@ describe('KnowledgeMap', () => {
     fireEvent.click(screen.getByRole('button', { name: '浏览知识库' }));
     expect(output.onBrowse).toHaveBeenCalledOnce();
     rendered.rerender(<KnowledgeMap {...props} output={{ ...output, citedRels: new Set(['concepts/重名.md']) }} />);
-    expect(layoutHook).toHaveBeenLastCalledWith('/wiki', graph, true, false);
+    expect(layoutHook).toHaveBeenLastCalledWith('/wiki', expect.anything(), true, false);
     expect(screen.getByTestId('knowledge-map-svg')).toBe(svg);
     expect(svg).toBeVisible();
     expect(screen.getByRole('region').className).toBe(shellClass);
@@ -532,7 +536,7 @@ describe('KnowledgeMap', () => {
     expect(currentView()).toEqual(explored);
     expect(document.querySelector(`[data-node="${entity}"]`)).toHaveAttribute('data-focused', 'true');
     rendered.rerender(<KnowledgeMap {...props} output={output} />);
-    expect(layoutHook).toHaveBeenLastCalledWith('/wiki', graph, true, true);
+    expect(layoutHook).toHaveBeenLastCalledWith('/wiki', expect.anything(), true, true);
     expect(svg).not.toBeVisible();
     expect(screen.getByTestId('output-map-empty')).toBeVisible();
     expect(layout.move).not.toHaveBeenCalled();
@@ -618,7 +622,7 @@ describe('KnowledgeMap', () => {
 
   it('主题不画节点也不画它的连线，画成包住成员的区域；点主题名打开主题页', () => {
     addTopic();
-    layout.positions[entity] = { x: -600, y: 80 };
+    layout.positions[entity] = { x: -500, y: 80 };
     const callbacks = mount();
     expect(document.querySelector(`[data-node="${topic}"]`)).toBeNull();
     expect(document.querySelectorAll('[data-node]')).toHaveLength(graph.nodes.length - 1);
@@ -722,5 +726,151 @@ describe('KnowledgeMap', () => {
     fireEvent.keyDown(window, { key: 'Tab' });
     expect(close).toHaveFocus();
     expect(screen.getByTestId('knowledge-map-svg')).not.toBeVisible();
+  });
+});
+
+const excerpt = 'page:excerpts/摘.md';
+
+/** 文章引用了一条出自 gone 这本书的摘录 */
+function addExcerpt() {
+  const base = graph.nodes.find(n => n.id === concept)!.page!;
+  graph.nodes.push({ id: excerpt, type: 'excerpt', title: '摘', summary: '', page: { ...base, rel: 'excerpts/摘.md', type: 'excerpt', title: '摘' }, available: true, outputCitations: 0 });
+  graph.edges.push(
+    { id: 'ex-book', source: excerpt, target: 'book:gone', conflict: false, relations: [{ source: excerpt, target: 'book:gone', kind: 'book' }] },
+    { id: 'ex-out', source: article, target: excerpt, conflict: false, relations: [{ source: article, target: excerpt, kind: 'link' }] },
+  );
+}
+
+function glyphAt(id: string) {
+  const [, x, y] = document.querySelector(`[data-node="${id}"]`)!.getAttribute('transform')!.match(/translate\(([^ ]+) ([^)]+)\)/)!;
+  return { x: Number(x), y: Number(y) };
+}
+
+const labelOf = (id: string) => document.querySelector(`[data-node="${id}"] text`);
+
+function zoomTo(scale: number) {
+  fireEvent.wheel(screen.getByTestId('knowledge-map-svg'), { deltaY: -Math.log(scale / currentView().scale) / 0.002, clientX: 100, clientY: 100 });
+  expect(currentView().scale).toBeCloseTo(scale);
+}
+
+describe('KnowledgeMap 卫星：内容总结与摘录贴在原文身上', () => {
+  it('卫星画在原文 20px 处、用短柄连着原文，不画它到原文的长线；柄不进遮罩', () => {
+    addExcerpt();
+    mount();
+    const book = glyphAt('book:gone');
+    for (const id of [source, excerpt]) {
+      const p = glyphAt(id);
+      expect(Math.hypot(p.x - book.x, p.y - book.y)).toBeCloseTo(20);
+      const stem = document.querySelector(`[data-stem="${id}"]`)!;
+      expect([stem.getAttribute('x1'), stem.getAttribute('y1'), stem.getAttribute('x2'), stem.getAttribute('y2')].map(Number)).toEqual([book.x, book.y - 8, p.x, p.y - 8]);
+      expect(stem.closest('[mask]')).toBeNull();
+    }
+    expect(document.querySelector(`[data-node="${source}"] rect[data-focus]`)).toHaveAttribute('width', '20');
+    expect([...document.querySelectorAll('line')].some(line => line.textContent?.includes('原文书籍'))).toBe(false);
+  });
+
+  it('布局输入不含卫星节点和与卫星相连的边', () => {
+    addExcerpt();
+    mount();
+    const input = layoutHook.mock.lastCall![1] as RelationMap;
+    expect(input.nodes.map(n => n.id).sort()).toEqual(['book:gone', concept, entity, article].sort());
+    expect(input.edges.some(e => [source, excerpt].includes(e.source) || [source, excerpt].includes(e.target))).toBe(false);
+    expect(input.edges.length).toBeGreaterThan(0);
+  });
+
+  it('引用摘录的线画到卫星位置', () => {
+    addExcerpt();
+    mount();
+    const line = [...document.querySelectorAll('line')].find(l => l.textContent === '「文章」在正文中链接「摘」')!;
+    const p = glyphAt(excerpt), a = glyphAt(article);
+    expect([line.getAttribute('x1'), line.getAttribute('y1'), line.getAttribute('x2'), line.getAttribute('y2')].map(Number)).toEqual([a.x, a.y - 8, p.x, p.y - 8]);
+  });
+
+  it('拖卫星不动节点也不平移画布，仍可单击聚焦', () => {
+    mount();
+    const satellite = screen.getByRole('button', { name: '总结：来源' });
+    const svg = screen.getByTestId('knowledge-map-svg');
+    const before = currentView();
+    fireEvent.pointerDown(satellite, { button: 0, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(svg, { clientX: 160, clientY: 130 });
+    fireEvent.pointerUp(svg, { clientX: 160, clientY: 130 });
+    expect(layout.move).not.toHaveBeenCalled();
+    expect(layout.save).not.toHaveBeenCalled();
+    expect(currentView()).toEqual(before);
+    fireEvent.click(satellite);
+    expect(satellite).toHaveAttribute('data-focused', 'true');
+  });
+
+  it('拖原文时卫星跟着走，布局只收到原文的移动', () => {
+    addExcerpt();
+    layoutHook.mockImplementation(() => {
+      const [positions, setPositions] = useState<GraphPositions>(layout.positions);
+      return { ...layout, positions, move: (id: string, x: number, y: number) => { layout.move(id, x, y); setPositions(current => ({ ...current, [id]: { x, y } })); } };
+    });
+    mount();
+    const offset = (id: string) => { const p = glyphAt(id), b = glyphAt('book:gone'); return { x: p.x - b.x, y: p.y - b.y }; };
+    const before = { book: glyphAt('book:gone'), source: offset(source), excerpt: offset(excerpt) };
+    const svg = screen.getByTestId('knowledge-map-svg');
+    fireEvent.pointerDown(screen.getByRole('button', { name: /原文：原书已不可用/ }), { button: 0, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(svg, { clientX: 140, clientY: 110 });
+    fireEvent.pointerUp(svg, { clientX: 140, clientY: 110 });
+    expect(glyphAt('book:gone').x).not.toBeCloseTo(before.book.x);
+    expect(offset(source).x).toBeCloseTo(before.source.x);
+    expect(offset(source).y).toBeCloseTo(before.source.y);
+    expect(offset(excerpt).x).toBeCloseTo(before.excerpt.x);
+    expect(document.querySelector(`[data-stem="${source}"]`)).toHaveAttribute('x1', String(glyphAt('book:gone').x));
+    expect(layout.move.mock.calls.every(([id]) => id === 'book:gone')).toBe(true);
+    expect(layout.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('关掉「原文」卫星和柄一起消失，打开回来；范围不含原文时卫星也不画', () => {
+    addExcerpt();
+    const rendered = render(<KnowledgeMap root="/wiki" graph={graph} centerId={concept} canPrune onClose={vi.fn()} onOpenPage={vi.fn()} onOpenBook={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: '原文' }));
+    for (const id of [source, excerpt]) expect(document.querySelector(`[data-node="${id}"]`)).toBeNull();
+    expect(document.querySelector('[data-stem]')).toBeNull();
+    expect(screen.getByRole('button', { name: '总结：文章' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '原文' }));
+    for (const id of [source, excerpt]) expect(document.querySelector(`[data-node="${id}"]`)).toBeTruthy();
+    rendered.rerender(<KnowledgeMap root="/wiki" graph={graph} centerId={concept} canPrune scope={new Set([concept, source, excerpt, article])} onClose={vi.fn()} onOpenPage={vi.fn()} onOpenBook={vi.fn()} />);
+    for (const id of [source, excerpt]) expect(document.querySelector(`[data-node="${id}"]`)).toBeNull();
+  });
+
+  it('文字按缩放分层：拉远到 0.3 只剩原文的字、卫星不画；1.5 时卫星出字；悬停与聚焦始终出字', () => {
+    mount();
+    expect(labelOf(source)).toBeNull();
+    zoomTo(0.3);
+    expect(document.querySelector(`[data-node="${source}"]`)).toBeNull();
+    expect(document.querySelector('[data-stem]')).toBeNull();
+    expect(labelOf(article)).toBeNull();
+    expect(labelOf(entity)).toBeNull();
+    expect(labelOf('book:gone')).toBeInTheDocument();
+    expect(labelOf(concept)).toBeInTheDocument();
+    fireEvent.pointerEnter(screen.getByRole('button', { name: '总结：文章' }));
+    expect(labelOf(article)).toBeInTheDocument();
+    fireEvent.pointerLeave(screen.getByRole('button', { name: '总结：文章' }));
+    zoomTo(0.6);
+    expect(labelOf(article)).toBeInTheDocument();
+    expect(labelOf(entity)).toBeNull();
+    expect(labelOf(source)).toBeNull();
+    zoomTo(1.5);
+    expect(labelOf(source)).toBeInTheDocument();
+    expect(labelOf(entity)).toBeInTheDocument();
+  });
+
+  it('搜索定位卫星：原文被关掉时一起打开，以卫星坐标居中，原文在高亮里', () => {
+    const rect = vi.spyOn(SVGSVGElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({ width: 800, height: 400, x: 0, y: 0, top: 0, left: 0, bottom: 400, right: 800, toJSON() {} }));
+    mount();
+    fireEvent.click(screen.getByRole('button', { name: '原文' }));
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '来源' } });
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
+    expect(screen.getByRole('button', { name: '原文' })).toHaveAttribute('aria-pressed', 'true');
+    expect(document.querySelector(`[data-node="${source}"]`)).toHaveAttribute('data-focused', 'true');
+    const view = currentView(), p = placed()[source];
+    expect(view.x + p.x * view.scale).toBeCloseTo(400);
+    expect(view.y + p.y * view.scale).toBeCloseTo(200);
+    expect(document.querySelector('[data-node="book:gone"]')).toHaveAttribute('opacity', '0.55');
+    expect(document.querySelector(`[data-node="${entity}"]`)).toHaveAttribute('opacity', '0.38');
+    rect.mockRestore();
   });
 });
