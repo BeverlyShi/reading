@@ -14,6 +14,7 @@
  * 「光标进正文」记在新 rel 上，换页的复位不会把它擦掉。改名途中标签已换到新 rel、索引还没刷新时，沿用改名前的页面信息
  * 与框里的草稿，不闪「库中没有这个页面」。标题框可写与正文同一口径：只读标签、加载中、审查锁定时只读，也不提交改名。
  * 页尾：「被 N 篇输出引用」与概念 / 实体的「出现在这些资料里」。
+ * 主题总结给了 outline 时，卡片右边并排一列可收起的目录（读正文里已渲染的标题，开合由调用方记）。
  *
  * 读-改-存-审整套仍在 useWikiDocument：审查横幅、所见即所得、停笔自动保存与 PeekColumn 同一口径。
  */
@@ -40,6 +41,7 @@ import { OutputCitations } from './OutputCitations';
 import type { OpenBook, OpenPeek } from './peekContext';
 import { ReviewBody } from './ReviewBody';
 import { ReviewDirtyBar } from './ReviewAnnotation';
+import { CollapsibleOutline } from './TopicDocumentOutline';
 import { SAVE_LABEL, useWikiDocument } from './useWikiDocument';
 import { WikiEditor } from './WikiEditor';
 
@@ -62,7 +64,7 @@ const EDITOR_FLOW = '[&_[data-slot=wiki-editor]]:h-auto [&_[data-slot=wiki-edito
 export function WikiDocCard({
   rel, page: indexedPage, index, names, active = true, readOnly = false, onFocusIn,
   onOpenPeek, onOpenBook, onOpenOriginal, onOpenTopic, onOpenMaterial, fromTopic, locate, onLocated, navigationRef, startEditing = false,
-  focusTitle = false, onStartedEditing, onRenameOutput,
+  focusTitle = false, onStartedEditing, onRenameOutput, outline,
 }: {
   rel: string;
   /** 不在索引里（悬空）时为 undefined */
@@ -96,6 +98,8 @@ export function WikiDocCard({
   onStartedEditing?: () => void;
   /** 给了，文档页的标题就是可改名的输入框 */
   onRenameOutput?: RenameOutput;
+  /** 主题总结右边的目录开合（主题工作区里给）；其他类型的页面不出目录 */
+  outline?: { open: boolean; onToggle: () => void };
 }) {
   const doc = useWikiDocument(rel);
   const { content, draft, setDraft, loading, error, editorKey, editable, review, saveState, flush } = doc;
@@ -235,9 +239,15 @@ export function WikiDocCard({
 
   const dirty = review.state === 'dirty';
   const updated = page ? formatMonthDayFromMs(page.mtimeMs) : null;
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [bodyEl, setBodyEl] = useState<HTMLDivElement | null>(null);
+  const outlineFrame = outline && page?.type === 'output' ? {
+    open: outline.open,
+    content: <CollapsibleOutline body={bodyEl} scrollRef={scrollRef} open={outline.open} onToggle={outline.onToggle} />,
+  } : undefined;
 
   return (
-    <DocCardFrame dataPeek={rel} onFocusIn={onFocusIn}>
+    <DocCardFrame dataPeek={rel} onFocusIn={onFocusIn} scrollRef={scrollRef} outline={outlineFrame}>
       {!page ? (
         <div className="text-xs text-muted-foreground">库中没有这个页面</div>
       ) : (
@@ -323,6 +333,7 @@ export function WikiDocCard({
                 />
               )}
               <div
+                ref={setBodyEl}
                 data-shared-editing={shared && editing ? '' : undefined}
                 className={cn(EDITOR_FLOW, shared && editing && '-mx-3 rounded-lg px-3 py-2.5 outline-[1.5px] outline-offset-0 outline-warning/55 outline-dashed')}
               >

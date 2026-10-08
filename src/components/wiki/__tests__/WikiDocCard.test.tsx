@@ -490,3 +490,25 @@ describe('文档标题 · 改名途中与只读', () => {
     expect(onRenameOutput).toHaveBeenCalledOnce();
   });
 });
+
+describe('主题总结的目录', () => {
+  it('给了 outline：主题总结右边并排目录，「收起目录」交给调用方；收起态是展开条', () => {
+    const onToggle = vi.fn();
+    const { view, props } = renderCard('输出/稿子.md', { outline: { open: true, onToggle } });
+    const outline = screen.getByRole('navigation', { name: '文档目录' });
+    expect(outline.closest('aside')?.parentElement).toBe(screen.getByTestId('wiki-editor').closest('[data-doc-card]')?.parentElement);
+    fireEvent.click(screen.getByRole('button', { name: '收起目录' }));
+    expect(onToggle).toHaveBeenCalledOnce();
+    view.rerender(<WikiDocCard {...props} outline={{ open: false, onToggle }} />);
+    expect(screen.queryByRole('navigation', { name: '文档目录' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '展开目录' }));
+    expect(onToggle).toHaveBeenCalledTimes(2);
+  });
+
+  it('其他类型的页面不出目录；不给 outline 的主题总结也不出', () => {
+    renderCard('concepts/共享概念.md', { outline: { open: true, onToggle: vi.fn() } });
+    expect(screen.queryByRole('navigation', { name: '文档目录' })).not.toBeInTheDocument();
+    renderCard('输出/页头稿.md');
+    expect(screen.queryByRole('navigation', { name: '文档目录' })).not.toBeInTheDocument();
+  });
+});

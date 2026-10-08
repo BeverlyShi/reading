@@ -273,22 +273,27 @@ describe('WikiPageShell · 标签页', () => {
     const topicEditor = () => screen.getByRole('textbox', { name: '主题正文', hidden: true });
     const editor = topicEditor();
     fireEvent.change(editor, { target: { value: '尚未保存的草稿' } });
+    // 目录默认展开，与正文卡片并排
     const toggle = screen.getByRole('button', { name: '目录' });
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryByRole('navigation', { name: '文档目录' })).not.toBeInTheDocument();
-    fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     const outline = screen.getByRole('navigation', { name: '文档目录' });
     const card = editor.closest('[data-doc-card]');
     expect(outline.closest('aside')?.parentElement).toBe(card?.parentElement);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    // 目录里的「收起」：缩成一列小横线，点它展开回来
+    fireEvent.click(screen.getByRole('button', { name: '收起目录' }));
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('navigation', { name: '文档目录' })).not.toBeInTheDocument();
+    expect(topicEditor()).toBe(editor);
+    fireEvent.click(screen.getByRole('button', { name: '展开目录' }));
+    expect(screen.getByRole('navigation', { name: '文档目录' })).toBeInTheDocument();
     expect(topicEditor()).toBe(editor);
     fireEvent.click(screen.getByRole('button', { name: '预览资料' }));
     expect(document.querySelector(`[data-peek="${CONCEPT}"]`)).toBeInTheDocument();
     expect(topicEditor()).toBe(editor);
     expect(editor).toHaveValue('尚未保存的草稿');
     fireEvent.click(toggle);
-    expect(screen.queryByRole('navigation', { name: '文档目录' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: '文档目录', hidden: true })).not.toBeInTheDocument();
     expect(topicEditor()).toBe(editor);
     closeTab('概念 · 某个概念');
     expect(document.querySelector(`[data-peek="${CONCEPT}"]`)).not.toBeInTheDocument();
@@ -624,9 +629,11 @@ describe('WikiPageShell · 主题工作区', () => {
     expect(noteShown()).toBe(true);
 
     const toggle = screen.getByRole('button', { name: '目录' });
-    fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('navigation', { name: '文档目录' })).toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('button', { name: '展开目录' })).toBeInTheDocument();
 
     const map = screen.getByRole('button', { name: '地图' });
     expect(map).toHaveAttribute('aria-pressed', 'true');
@@ -635,7 +642,7 @@ describe('WikiPageShell · 主题工作区', () => {
     expect(screen.queryByRole('complementary', { name: '地图' })).not.toBeInTheDocument();
   });
 
-  it('研究笔记已删：标签条空着，概览卡照旧在，目录开关开着也不出目录（没有正文可提取）', async () => {
+  it('研究笔记已删：标签条空着，概览卡照旧在，目录开着也不出目录、也没有收起条（没有正文可提取）', async () => {
     const index = await buildWikiIndex(memoryPorts(FILES));
     render(
       <WikiPageShell
@@ -651,11 +658,21 @@ describe('WikiPageShell · 主题工作区', () => {
         body={() => <p>还没有研究笔记</p>}
       />,
     );
-    fireEvent.click(screen.getByRole('button', { name: '目录' }));
     expect(screen.getByRole('button', { name: '目录' })).toHaveAttribute('aria-expanded', 'true');
     expect(screen.queryByRole('navigation', { name: '文档目录' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '展开目录' })).not.toBeInTheDocument();
     expect(pageTabTexts()).toEqual([]);
     expect(screen.getByText('还没有研究笔记')).toBeInTheDocument();
+  });
+
+  it('目录开合记在本机：收起后重开主题还是收起的', async () => {
+    const view = await renderWorkspace();
+    fireEvent.click(screen.getByRole('button', { name: '收起目录' }));
+    expect(screen.getByRole('button', { name: '展开目录' })).toBeInTheDocument();
+    view.unmount();
+    await renderWorkspace();
+    expect(screen.getByRole('button', { name: '目录' })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('button', { name: '展开目录' })).toBeInTheDocument();
   });
 
   it('原文标签按格式分发：文章 / PDF / EPUB 在标签里读，转写稿仍是原文卡片', async () => {

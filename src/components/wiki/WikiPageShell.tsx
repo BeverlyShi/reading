@@ -17,7 +17,7 @@
  * 主标签（主题概览）在这里不画出来（TabStrip 的 hideMain），一个标签都没开时内容区就是概览卡；
  * 其余标签是 WikiDocCard；`book:<id>` 标签里 article / pdf / epub 直接读（嵌入阅读器，
  * 挂载上限与焦点口径见 originalTabs），转写稿与已删资料仍是原文卡片。主题没有正文（`page.noResearchNote`）
- * 主标签照旧在，目录不出（没有正文可提取）。
+ * 主标签照旧在，目录不出（没有正文可提取）。总结标签与研究笔记右边并排可收起的目录，开合全工作区共用、记在本机。
  * 头部与抽屉拿到一份 TopicWorkspace（开关标签、地图开关、目录开关），新建总结这类动作由调用方做完再回调。
  * 进主题时除主标签外一个标签都没有（恢复完之后看），自动打开最近更新的那篇总结，每个主题只做一次。
  *
@@ -57,6 +57,15 @@ import { isFocusedTab, pickMountedOriginalTabs, touchRecentOriginals, visibleOri
 import { useRelationMap } from './useRelationMap';
 import { WikiDocCard, type RenameOutput } from './WikiDocCard';
 import { typeDotClass } from './wikiVisuals';
+
+/** 主题工作区的目录开合：所有总结标签共用一份，记在本机，重开 app 还是上次的样子 */
+const OUTLINE_OPEN_KEY = 'wiki.topicOutlineOpen';
+function readOutlineOpen(): boolean {
+  try { return localStorage.getItem(OUTLINE_OPEN_KEY) !== 'false'; } catch { return true; }
+}
+function writeOutlineOpen(open: boolean) {
+  try { localStorage.setItem(OUTLINE_OPEN_KEY, String(open)); } catch { /* 存不下就只在这次会话里生效 */ }
+}
 
 function expandThemeScope(graph: ReturnType<typeof useRelationMap>['graph'], seedIds: Iterable<string>): Set<string> {
   const seeds = new Set(seedIds);
@@ -211,7 +220,13 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   const [homeRequest, setHomeRequest] = useState(0);
   const [revealGraph, setRevealGraph] = useState(0);
   const [mapOpen, setMapOpen] = useState(false);
-  const [outlineOpen, setOutlineOpen] = useState(false);
+  const [outlineOpen, setOutlineOpen] = useState(readOutlineOpen);
+  const toggleOutline = () => {
+    writeOutlineOpen(!outlineOpen);
+    setOutlineOpen(!outlineOpen);
+  };
+  // 研究笔记（主标签）有正文才出目录；没正文的主题主标签是概览卡
+  const mainOutline = page.noResearchNote ? null : { open: outlineOpen, onToggle: toggleOutline };
   const mapRequest = useRef(0);
   const pendingCite = useRef<(() => void) | null>(null);
   useEffect(() => {
@@ -323,7 +338,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     mapOpen,
     toggleMap: () => setMapOpen(value => !value),
     outlineOpen,
-    toggleOutline: () => setOutlineOpen(value => !value),
+    toggleOutline,
   };
 
   const drawer = left && mapOpen ? (
@@ -348,7 +363,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
             {left ? (
               <div className="flex flex-col">
                 <div className={cn('min-w-0', head ? 'px-4 pt-5 pb-[110px] sm:px-7' : 'px-4 pb-4 sm:px-6 sm:pb-6')}>
-                  <TopicDocumentLayout header={header} scrollRef={documentScrollRef} outlineOpen={head ? outlineOpen && !page.noResearchNote : undefined}>
+                  <TopicDocumentLayout header={header} scrollRef={documentScrollRef} outline={head ? mainOutline : undefined}>
                     {body(onOpenPage)}
                   </TopicDocumentLayout>
                 </div>
@@ -417,7 +432,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
       bodyRef={documentScrollRef}
     >
       {left ? (
-        <TopicDocumentLayout header={header} scrollRef={documentScrollRef} outlineOpen={outlineOpen && !page.noResearchNote}>
+        <TopicDocumentLayout header={header} scrollRef={documentScrollRef} outline={mainOutline}>
           {body(openInNewTab)}
         </TopicDocumentLayout>
       ) : (
@@ -546,6 +561,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                           focusTitle={!!tab.focusTitle}
                           onStartedEditing={() => dispatch({ type: 'clearStartEditing', tabId: tab.id })}
                           onRenameOutput={onRenameOutput}
+                          outline={{ open: outlineOpen, onToggle: toggleOutline }}
                         />
                       ) : (
                         <PeekColumn

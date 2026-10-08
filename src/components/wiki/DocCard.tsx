@@ -22,6 +22,14 @@ export const DOC_WRAP = 'h-full min-h-0 overflow-y-auto scrollbar-thin bg-backgr
 export const DOC = 'mx-auto w-full max-w-[760px]';
 /** .doc-card */
 export const DOC_CARD = 'min-w-0 rounded-xl px-9 pt-7 pb-10 shadow-[0_0_0_1px_rgba(0,0,0,.07)]';
+/**
+ * 卡片旁边并排一列目录：展开时目录占 140–220、整体放宽到 1000；收起成小横线时只留 28 宽一条，放宽到 800
+ */
+export const outlineDocWidth = (open: boolean) => (open ? 'max-w-[1000px]' : 'max-w-[800px]');
+export const outlineGrid = (open: boolean) => cn(
+  'grid items-start',
+  open ? 'grid-cols-[minmax(0,1fr)_clamp(140px,22%,220px)] gap-4 xl:gap-8' : 'grid-cols-[minmax(0,1fr)_28px] gap-3',
+);
 /** .doc h1 */
 export const DOC_H1 = 'mb-2.5 text-base leading-[1.35] font-semibold break-words';
 /** .doc .meta */
@@ -64,20 +72,28 @@ export function docTitle(page: WikiPage, books: Book[], max?: number): string {
 }
 
 /** .doc-wrap > .doc > .doc-card；给了 label 卡片就是一个带名字的 article */
-export function DocCardFrame({ label, scrollRef, dataPeek, onFocusIn, children }: {
+export function DocCardFrame({ label, scrollRef, dataPeek, onFocusIn, outline, children }: {
   label?: string;
   scrollRef?: Ref<HTMLDivElement>;
   /** 测试与定位用的标记（同 ColumnFrame） */
   dataPeek?: string;
   /** 卡片内一有鼠标按下或焦点进来就认作聚焦 */
   onFocusIn?: () => void;
+  /** 卡片右边并排的目录（随卡片外层滚动，目录自己吸顶） */
+  outline?: { open: boolean; content: ReactNode };
   children: ReactNode;
 }) {
   const Card = label ? 'article' : 'div';
+  const card = <Card aria-label={label} data-doc-card="" className={DOC_CARD}>{children}</Card>;
   return (
     <div ref={scrollRef} data-peek={dataPeek} onMouseDownCapture={onFocusIn} onFocusCapture={onFocusIn} className={DOC_WRAP}>
-      <div className={DOC}>
-        <Card aria-label={label} data-doc-card="" className={DOC_CARD}>{children}</Card>
+      <div className={cn(DOC, outline && outlineDocWidth(outline.open))}>
+        {outline ? (
+          <div className={outlineGrid(outline.open)}>
+            {card}
+            <aside className="sticky top-0 min-w-0">{outline.content}</aside>
+          </div>
+        ) : card}
       </div>
     </div>
   );
