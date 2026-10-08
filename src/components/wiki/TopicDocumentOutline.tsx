@@ -73,10 +73,11 @@ export function TopicDocumentOutline({ body, scrollRef, action }: {
       </div>
       {headings.length === 0 ? <p className="pl-[11px] text-[11px] leading-relaxed text-muted-foreground">添加正文标题后会显示在这里。</p> : (
         <ScrollArea className="max-h-[calc(100dvh-220px)] [&_[data-slot=scroll-area-viewport]]:max-h-[calc(100dvh-220px)]">
-          {/* 照原型：每项左边一道 1px 细线连成一条，读到的那一节细线与文字加深、文字加粗 */}
+          {/* 照原型：每项左边一道 1px 细线连成一条，读到的那一节细线与文字加深、文字加粗。
+              App.css 里有条不分层的 `* { border-color }` 会压过所有边框色工具类，加深那一下得用 ! 才盖得住 */}
           <Scrollspy targetRef={scrollRef} getSectionElement={getSectionElement} onUpdate={revealActive} history={false} offset={64}>
             {headings.map((heading, index) => (
-              <button key={index} type="button" title={heading.text} data-scrollspy-anchor={`${id}-${index}`} className="block w-full border-0 border-l border-solid border-l-border py-1 pr-2.5 text-left text-xs leading-normal break-words text-muted-foreground/80 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[active=true]:border-l-foreground data-[active=true]:font-semibold data-[active=true]:text-foreground" style={{ paddingLeft: 10 + Math.min(heading.level - minLevel, 3) * 12 }}>
+              <button key={index} type="button" title={heading.text} data-scrollspy-anchor={`${id}-${index}`} className="block w-full border-0 border-l border-solid border-l-border py-1 pr-2.5 text-left text-xs leading-normal break-words text-muted-foreground/80 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[active=true]:border-l-foreground! data-[active=true]:font-semibold data-[active=true]:text-foreground" style={{ paddingLeft: 10 + Math.min(heading.level - minLevel, 3) * 12 }}>
                 {heading.text}
               </button>
             ))}
