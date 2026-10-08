@@ -1210,7 +1210,7 @@ describe('动态 · 分批渲染与返回顶部', () => {
   const scroller = () => document.querySelector<HTMLElement>('.overflow-y-auto')!;
   const sentinel = () => document.querySelector('[data-stream-sentinel]');
   // 几百行的 DOM 上 *ByRole 很慢（要算可访问性树），这组用例尽量直接按属性找
-  const backToTop = () => document.querySelector<HTMLElement>('button[aria-label="返回顶部"]');
+  const backToTop = () => [...document.querySelectorAll<HTMLElement>('button')].find(b => b.textContent === '返回顶部') ?? null;
   const bulkBar = () => document.querySelector('[role="toolbar"][aria-label="批量操作"]');
   const boxOf = (id: string) => row(id).querySelector<HTMLElement>('[role="checkbox"]')!;
   /** 250 条阮一峰的消息，新 → 旧 n000…n249；n003 / n150 / n240 未看 */
@@ -1333,9 +1333,7 @@ describe('动态 · 分批渲染与返回顶部', () => {
     el.scrollTop = 1200;
     fireEvent.scroll(el);
     const button = backToTop()!;
-    expect(button).toHaveAttribute('title', '返回顶部');
-    expect(button).toHaveClass('absolute', 'right-6', 'bottom-6', 'rounded-full');
-    expect(button.querySelector('svg')).toHaveClass('size-3');
+    expect(button).toHaveClass('absolute', 'left-1/2', '-translate-x-1/2', 'bottom-6', 'rounded-full');
     fireEvent.click(button);
     expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' });
     expect(itemIds()).toHaveLength(200);

@@ -8,7 +8,7 @@
  *   一行一条、新 → 旧，feedTable.streamItems，滚到底自动分批追加），消息浮条。不要主题筛选——侧栏管范围。
  *   时间默认「全部」，空态只说一句「这里还没有消息」；筛过才给「重置筛选」。
  *   「当前全部已看」与 Shift 连选按筛选结果的全量算，不管列表眼下画了多少条。
- *   滚过一屏后右下角出「返回顶部」（多选浮条出来时上移让开）。从正文返回时列表回到原来的条数与滚动位置。
+ *   滚过一屏后底部居中出「返回顶部」胶囊（多选浮条出来时上移让开）。从正文返回时列表回到原来的条数与滚动位置。
  * - 管理订阅（批 3）：工具条（搜索源名 /（概览）主题 / 状态 / 重置 + 右侧「添加订阅源」）+ 订阅源表格（FeedManageTable，
  *   范围内全部源、不看时间与消息状态，feedTable.manageRows），订阅源浮条（移动到… / 暂停·恢复 / 取消订阅）。
  *   点源名 = 回动态、只看这个源、时间放到「全部」。筛选与排序是 store 里单独的 manageFilters / manageSort。
@@ -21,7 +21,7 @@
  * 拉取由 inboxStore 的调度器在应用级驱动，本页只订阅结果，不自己发起轮询。
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlignLeft, ArrowUp, CheckCheck, Plus, RefreshCw, Rss } from 'lucide-react';
+import { AlignLeft, CheckCheck, Plus, RefreshCw, Rss } from 'lucide-react';
 import { Breadcrumb } from '@/components/Breadcrumb';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -80,7 +80,7 @@ function ViewTabs({ value, onChange }: { value: FeedView; onChange: (view: FeedV
 
 /**
  * 动态列表的「返回顶部」：滚动容器滚过一屏（scrollTop > clientHeight）才出现，回到第一屏内就藏起来。
- * 悬浮在列表区域右下角，多选浮条出来时（lifted）上移让开；点了平滑滚回顶部，已加载的条数不收回。
+ * 圆角胶囊里写「返回顶部」，悬浮在列表区域底部居中，多选浮条出来时（lifted）上移让开；点了平滑滚回顶部，已加载的条数不收回。
  */
 function BackToTopButton({ scrollRoot, lifted }: { scrollRoot: HTMLElement | null; lifted: boolean }) {
   const [shown, setShown] = useState(false);
@@ -95,17 +95,14 @@ function BackToTopButton({ scrollRoot, lifted }: { scrollRoot: HTMLElement | nul
   return (
     <Button
       variant="outline"
-      size="icon"
-      aria-label="返回顶部"
-      title="返回顶部"
       onClick={() => scrollRoot.scrollTo({ top: 0, behavior: 'smooth' })}
       className={cn(
-        'absolute right-6 z-20 rounded-full text-muted-foreground shadow-[0_12px_32px_rgba(0,0,0,.14)] transition-[bottom]',
+        'absolute left-1/2 z-20 h-7 -translate-x-1/2 rounded-full px-3.5 text-xs text-muted-foreground shadow-[0_12px_32px_rgba(0,0,0,.14)] transition-[bottom]',
         // 浮条 bottom-6、高约 42px：上移到它上面再留一点空
         lifted ? 'bottom-20' : 'bottom-6',
       )}
     >
-      <ArrowUp className="size-3" />
+      返回顶部
     </Button>
   );
 }
