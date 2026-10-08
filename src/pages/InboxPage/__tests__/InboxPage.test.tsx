@@ -686,12 +686,12 @@ describe('动态 · 行操作与勾选', () => {
     fireEvent.click(box('today'));
     for (const id of ['today', 'today2', 'yesterday', 'old']) expect(wrap(id)).not.toHaveClass('opacity-0');
     expect(dotWrap('today')).toHaveClass('opacity-0');
-    expect(bar()).toHaveTextContent('已选 1 条');
+    expect(bar()).toBeInTheDocument();
+    expect(bar()).not.toHaveTextContent(/已选|\d/);
 
     fireEvent.click(box('yesterday'), { shiftKey: true });
     expect(box('today2')).toHaveAttribute('aria-checked', 'true');
     expect(box('old')).toHaveAttribute('aria-checked', 'false');
-    expect(bar()).toHaveTextContent('已选 3 条');
 
     fireEvent.click(within(bar()!).getByRole('button', { name: '取消选择' }));
     expect(bar()).not.toBeInTheDocument();
@@ -728,7 +728,7 @@ describe('动态 · 行操作与勾选', () => {
     renderPage();
     fireEvent.click(box('today'));
     fireEvent.click(box('s'), { shiftKey: true });
-    expect(bar()).toHaveTextContent('已选 3 条');
+    expect(box('today2')).toHaveAttribute('aria-checked', 'true');
     fireEvent.click(within(bar()!).getByRole('button', { name: '收录' }));
     await waitFor(() => expect(state.toast).toHaveBeenCalledWith('已收录到资料库', expect.anything()));
     expect(state.saveWithOrigin.mock.calls.map(call => call[0])).toEqual(['today', 'today2']);
@@ -940,7 +940,8 @@ describe('动态 · 已收录到「X」', () => {
       topic('questions/短.md', '短主题', ['b1']),
     ]);
     rerender(<InboxPage view="list" {...handlers} />);
-    expect(tag()).toHaveTextContent('已收录到「一二三四五六七八九十…」 等 2 个主题');
+    expect(tag()).toHaveTextContent('已收录到「一二三四五六七八九十…」 等多个主题');
+    expect(tag()).not.toHaveTextContent(/\d+ 个主题/);
 
     fireEvent.click(tag());
     expect(handlers.onOpenBook).toHaveBeenCalledWith('b1');
@@ -954,17 +955,17 @@ describe('管理订阅 · 勾选与浮条', () => {
   const headBox = () => screen.getByRole('checkbox', { name: '全选' });
   const bar = () => screen.queryByRole('toolbar', { name: '批量操作' });
 
-  it('勾选框常显；Shift+点击按可见顺序连选一段；浮条报「已选 N 个订阅源」', () => {
+  it('勾选框常显；Shift+点击按可见顺序连选一段；浮条不报数', () => {
     renderPage();
     expect(sourceIds()).toEqual(['a', 'b', 'c']);
     expect(bar()).not.toBeInTheDocument();
     fireEvent.click(rowBox('a'));
     expect(rowBox('a')).toHaveAttribute('aria-checked', 'true');
-    expect(bar()).toHaveTextContent('已选 1 个订阅源');
+    expect(bar()).toBeInTheDocument();
+    expect(bar()).not.toHaveTextContent(/已选|\d/);
 
     fireEvent.click(rowBox('c'), { shiftKey: true });
     expect(['a', 'b', 'c'].map(id => rowBox(id).getAttribute('aria-checked'))).toEqual(['true', 'true', 'true']);
-    expect(bar()).toHaveTextContent('已选 3 个订阅源');
 
     fireEvent.click(within(bar()!).getByRole('button', { name: '取消选择' }));
     expect(bar()).not.toBeInTheDocument();
@@ -975,7 +976,7 @@ describe('管理订阅 · 勾选与浮条', () => {
     fireEvent.click(rowBox('b'));
     expect(headBox()).toHaveAttribute('data-indeterminate');
     fireEvent.click(headBox());
-    expect(bar()).toHaveTextContent('已选 3 个订阅源');
+    expect(['a', 'b', 'c'].map(id => rowBox(id).getAttribute('aria-checked'))).toEqual(['true', 'true', 'true']);
     expect(headBox()).toHaveAttribute('aria-checked', 'true');
     expect(headBox()).not.toHaveAttribute('data-indeterminate');
     fireEvent.click(headBox());

@@ -49,11 +49,6 @@ export function LibraryFilterMenu({
       >
         {icon}
         {label}
-        {active && (
-          <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[11px] text-primary-foreground tabular-nums">
-            {selected.length}
-          </span>
-        )}
         <ChevronDown className="size-3 opacity-55" />
       </PopoverTrigger>
       <PopoverContent align="end" className={width}>
@@ -111,12 +106,8 @@ export interface LibraryFilterChip {
   onRemove: () => void;
 }
 
-export function LibraryFilterChips({ chips, total, matched, onClearAll }: {
+export function LibraryFilterChips({ chips, onClearAll }: {
   chips: LibraryFilterChip[];
-  /** 库里一共多少份资料 */
-  total: number;
-  /** 当前筛出多少份 */
-  matched: number;
   onClearAll: () => void;
 }) {
   // 没筛就整行不渲染：工具栏和书网格之间不留一条空带子
@@ -147,7 +138,6 @@ export function LibraryFilterChips({ chips, total, matched, onClearAll }: {
       >
         清除全部
       </button>
-      <span className="ml-0.5 text-[11px] text-muted-foreground">{matched} / {total} 份资料</span>
     </div>
   );
 }

@@ -520,7 +520,7 @@ describe('WikiPage · 主题工作区资料', () => {
     const dialog = await screen.findByRole('dialog', { name: '添加资料到「主题」' });
     expect(within(dialog).queryByRole('checkbox', { name: '已有资料' })).not.toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('checkbox', { name: '新资料' }));
-    fireEvent.click(within(dialog).getByRole('button', { name: '添加 1 份' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: '添加' }));
     expect(state.doc.setBookIds).toHaveBeenLastCalledWith(['existing', 'fresh']);
     expect(state.toast).toHaveBeenLastCalledWith('已添加 1 份资料', expect.anything());
     expect(state.workspace.revealMaterials).toHaveBeenCalled();

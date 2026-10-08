@@ -127,14 +127,17 @@ describe('分段', () => {
     expect(state.handlers.onOpenWorkbenchHome).toHaveBeenCalledOnce();
   });
 
-  it('全部：所在主题最多两个 chip 加 +N，没有主题显示未归类，点 chip 打开主题', () => {
+  it('全部：所在主题最多两个 chip，多出的折成「…」（悬停列出其余主题），没有主题显示未归类，点 chip 打开主题', () => {
     renderPage('all');
     expect(rowIds()).toEqual(['d', 'c', 'b', 'a']);
     expect(screen.getByText('所有资料都在这里。在主题里「移出」不会删资料；真正删除只能在这里做。')).toBeInTheDocument();
 
     const topicsOfC = within(within(row('c')).getByTestId('material-topics'));
     expect(topicsOfC.getAllByRole('button')).toHaveLength(2);
-    expect(topicsOfC.getByText('+1')).toBeInTheDocument();
+    const shown = topicsOfC.getAllByRole('button').map(button => button.getAttribute('title'));
+    const rest = ['研究一', '研究二', '研究三'].filter(title => !shown.includes(title));
+    expect(topicsOfC.getByText('…')).toHaveAttribute('title', rest.join('、'));
+    expect(topicsOfC.queryByText(/\+\d/)).toBeNull();
     expect(within(within(row('a')).getByTestId('material-topics')).getByText('未归类')).toBeInTheDocument();
 
     fireEvent.click(within(within(row('b')).getByTestId('material-topics')).getByRole('button', { name: '研究一' }));
@@ -193,7 +196,7 @@ describe('筛选', () => {
 
     fireEvent.click(screen.getByText('网页文章'));
     expect(rowIds()).toEqual(['a']);
-    expect(screen.getByText('1 / 4 份资料')).toBeInTheDocument();
+    expect(screen.queryByText(/份资料/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '移除筛选' }));
     expect(rowIds()).toEqual(['d', 'c', 'b', 'a']);
 
@@ -214,7 +217,8 @@ describe('选中与浮条', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: '选择：丁播客' }));
     fireEvent.click(screen.getByRole('checkbox', { name: '选择：甲文章' }));
     const bar = within(screen.getByRole('toolbar', { name: '批量操作' }));
-    expect(bar.getByText('已选 2 项')).toBeInTheDocument();
+    expect(bar.queryByText(/已选/)).toBeNull();
+    expect(screen.getByRole('toolbar', { name: '批量操作' })).not.toHaveTextContent(/\d/);
     expect(row('d')).toHaveAttribute('data-selected', 'true');
 
     fireEvent.click(bar.getByRole('button', { name: '取消选择' }));
@@ -223,7 +227,7 @@ describe('选中与浮条', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: '选择：丁播客' }));
     fireEvent.click(screen.getByRole('checkbox', { name: '选择：甲文章' }));
     fireEvent.click(screen.getByRole('button', { name: '放进主题…' }));
-    expect(await screen.findByRole('dialog', { name: '放进主题' })).toHaveTextContent('选中的 2 份资料可以同时放进多个主题，资料本身始终只有一份。');
+    expect(await screen.findByRole('dialog', { name: '放进主题' })).toHaveTextContent('选中的资料可以同时放进多个主题，资料本身始终只有一份。');
 
     fireEvent.click(screen.getByRole('checkbox', { name: '研究二' }));
     fireEvent.click(screen.getByRole('button', { name: '确定' }));
@@ -237,7 +241,7 @@ describe('选中与浮条', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: '选择：甲文章' }));
     fireEvent.click(screen.getByRole('button', { name: '新建主题并放入' }));
     const dialog = await screen.findByRole('dialog', { name: '新建主题' });
-    expect(dialog).toHaveTextContent('创建后会放入选中的 2 份资料');
+    expect(dialog).toHaveTextContent('创建后会放入选中的资料。');
     expect(within(dialog).getByRole('radio', { name: '研究中' })).toHaveAttribute('aria-checked', 'true');
 
     fireEvent.change(within(dialog).getByPlaceholderText(/比如/), { target: { value: '新主题' } });

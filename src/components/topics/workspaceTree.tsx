@@ -56,38 +56,27 @@ export function TreeNode({ active, disabled, add, icon, label, title, ariaLabel,
   );
 }
 
-/** .grp：组标题（图标 + 名称 + 计数 + 动作） */
-export function TreeGroup({ icon, label, badge, action, className, ...rest }: {
+/** .grp：组标题（图标 + 名称 + 动作） */
+export function TreeGroup({ icon, label, action, className, ...rest }: {
   icon?: ReactNode;
   label: string;
-  badge?: number;
   action?: ReactNode;
 } & Omit<HTMLAttributes<HTMLDivElement>, 'children'>) {
   return (
     <div {...rest} className={cn('mt-1.5 flex h-[34px] items-center gap-1.5 rounded-md px-1.5 text-[11px] text-foreground/70', className)}>
       {icon}
       <span className="min-w-0 flex-1 truncate">{label}</span>
-      {badge !== undefined && <TreeBadge count={badge} />}
       {action}
     </div>
   );
 }
 
-/** .badge */
-export function TreeBadge({ count, className }: { count: number; className?: string }) {
-  return (
-    <span className={cn('inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md bg-muted px-1.5 text-[11px] font-normal text-muted-foreground tabular-nums', className)}>
-      {count}
-    </span>
-  );
-}
-
-/** .share-n：被多个主题使用时的人数；1 个及以下不显示 */
+/** .share-n：被多个主题使用时只画一个共享图标，不显示人数；1 个及以下不显示 */
 export function ShareCount({ count, title }: { count: number; title?: string }) {
   if (count <= 1) return null;
   return (
-    <span title={title ?? `${count} 个主题在用这页`} className="inline-flex shrink-0 items-center gap-[3px] pr-0.5 text-[10px] text-muted-foreground tabular-nums">
-      <Users aria-hidden="true" className="size-2.5" />{count}
+    <span title={title ?? '也在其他主题里'} className="inline-flex shrink-0 items-center pr-0.5 text-muted-foreground">
+      <Users aria-hidden="true" className="size-2.5" />
     </span>
   );
 }

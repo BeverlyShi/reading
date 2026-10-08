@@ -47,11 +47,12 @@ function change(over: Partial<ReviewChange> = {}): ReviewChange {
 describe('ReviewBanner', () => {
   const pages = [page('久期是什么', 'question'), page('折现率', 'concept')];
 
-  it('按页数报数，展开后能跳到页面（问题之外的类型也算）', () => {
+  it('不报页数，展开后能跳到页面（问题之外的类型也算）', () => {
     const onOpenPage = vi.fn();
     render(<ReviewBanner pages={pages} onOpenPage={onOpenPage} />);
-    expect(screen.getByText('2 个页面有未审查改动')).toBeTruthy();
-    fireEvent.click(screen.getByText('2 个页面有未审查改动'));
+    expect(screen.getByText('有页面存在未审查改动')).toBeTruthy();
+    expect(screen.queryByText(/\d/)).toBeNull();
+    fireEvent.click(screen.getByText('有页面存在未审查改动'));
     fireEvent.click(screen.getByTitle('concepts/折现率.md'));
     expect(onOpenPage).toHaveBeenCalledWith('concepts/折现率.md');
   });

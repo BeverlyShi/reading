@@ -10,7 +10,7 @@
  * 块 id 怎么拿到、怎么安全地进磁盘，全在 citeSource 里（源页面正开着编辑时不许直接写盘）。
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { ChevronLeft, Loader2, Search, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { listCitableBlocks, type CitableBlock } from '@/services/wiki/blockIds';
@@ -29,9 +29,6 @@ export type CiteMode = 'block' | 'inline';
 
 const CONFIRM_LABEL: Record<CiteMode, string> = { block: '插入引用块', inline: '补出处' };
 
-/** 步骤一右侧那个「N 段」现读源页面算，同一页只读一次（弹层关掉就作废） */
-type CountMap = Map<string, number>;
-
 export function CiteParagraphPicker({ pages, currentRel, mode, onCancel, onPick }: {
   /** 全部候选页（含输出页：输出页也能引用输出页） */
   pages: WikiPage[];
@@ -49,34 +46,11 @@ export function CiteParagraphPicker({ pages, currentRel, mode, onCancel, onPick 
   const [blocks, setBlocks] = useState<CitableBlock[] | null>(null);
   const [picked, setPicked] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [counts, setCounts] = useState<CountMap>(() => new Map());
-  const countsRef = useRef(counts);
-  countsRef.current = counts;
 
   const candidates = useMemo(
     () => matchPages(pages.filter(p => p.rel !== currentRel), query),
     [pages, currentRel, query],
   );
-
-  // 候选的段落数：列出来的这几页才读，读过的记着不重读
-  useEffect(() => {
-    if (!root) return;
-    let alive = true;
-    const missing = candidates.filter(p => !countsRef.current.has(p.rel));
-    if (missing.length === 0) return;
-    void Promise.all(missing.map(async p => {
-      const text = await readFile(root, p.rel).catch(() => null);
-      return [p.rel, text === null ? -1 : listCitableBlocks(text).length] as const;
-    })).then(pairs => {
-      if (!alive) return;
-      setCounts(prev => {
-        const next = new Map(prev);
-        for (const [rel, n] of pairs) next.set(rel, n);
-        return next;
-      });
-    });
-    return () => { alive = false; };
-  }, [root, candidates]);
 
   const openPage = (target: WikiPage) => {
     if (!root) return;
@@ -157,9 +131,7 @@ export function CiteParagraphPicker({ pages, currentRel, mode, onCancel, onPick 
               </button>
               <span className={typeDotClass(page.type)} />
               <span className="min-w-0 flex-1 truncate text-xs font-semibold">{page.title}</span>
-              <span className="shrink-0 text-[11px] text-muted-foreground">
-                {blocks ? `${blocks.length} 段` : '读取中…'}
-              </span>
+              {!blocks && <span className="shrink-0 text-[11px] text-muted-foreground">读取中…</span>}
             </div>
             <ParagraphList blocks={blocks} picked={picked} onPick={setPicked} />
             <div className="mt-3 flex items-center gap-2.5 border-t border-border pt-2.5">
@@ -205,27 +177,21 @@ export function CiteParagraphPicker({ pages, currentRel, mode, onCancel, onPick 
               {candidates.length === 0 ? (
                 <div className="px-1 py-2 text-[11px]
  text-muted-foreground">没有匹配的页面</div>
-              ) : candidates.map((p, i) => {
-                const n = counts.get(p.rel);
-                return (
-                  <button
-                    key={p.rel}
-                    type="button"
-                    title={p.rel}
-                    onMouseDown={e => { e.preventDefault(); openPage(p); }}
-                    className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
-                      i === picked ? 'bg-muted text-foreground' : 'text-foreground/80 hover:bg-muted/60'
-                    }`}
-                  >
-                    <span className={typeDotClass(p.type)} />
-                    <span className="min-w-0 flex-1 truncate">{p.title}</span>
-                    <span className="shrink-0 text-[11px] text-muted-foreground">
-                      {TYPE_META[p.type].label}
-                      {n !== undefined && n >= 0 ? ` · ${n} 段` : ''}
-                    </span>
-                  </button>
-                );
-              })}
+              ) : candidates.map((p, i) => (
+                <button
+                  key={p.rel}
+                  type="button"
+                  title={p.rel}
+                  onMouseDown={e => { e.preventDefault(); openPage(p); }}
+                  className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
+                    i === picked ? 'bg-muted text-foreground' : 'text-foreground/80 hover:bg-muted/60'
+                  }`}
+                >
+                  <span className={typeDotClass(p.type)} />
+                  <span className="min-w-0 flex-1 truncate">{p.title}</span>
+                  <span className="shrink-0 text-[11px] text-muted-foreground">{TYPE_META[p.type].label}</span>
+                </button>
+              ))}
             </div>
           </>
         )}

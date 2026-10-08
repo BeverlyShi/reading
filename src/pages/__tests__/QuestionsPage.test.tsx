@@ -394,7 +394,8 @@ describe('旧分组横幅', () => {
   it('有非空旧分组且没打标记时显示；「以后再说」打标记收起，可撤销', async () => {
     renderPage();
     const banner = await screen.findByRole('region', { name: '旧分组' });
-    expect(banner).toHaveTextContent('书库里还有 3 个旧分组（3 份资料），是合并前的整理成果。可以把它们转成「待研究」主题，资料会一起放进去。');
+    expect(banner).toHaveTextContent('书库里还有合并前的旧分组，是之前的整理成果。可以把它们转成「待研究」主题，资料会一起放进去。');
+    expect(banner).not.toHaveTextContent(/\d/);
 
     fireEvent.click(within(banner).getByRole('button', { name: '以后再说' }));
     expect(screen.queryByRole('region', { name: '旧分组' })).toBeNull();
@@ -428,9 +429,10 @@ describe('旧分组横幅', () => {
     expect(within(dialog).getByRole('checkbox', { name: /待办/ })).toHaveAttribute('aria-checked', 'true');
     expect(within(dialog).getByRole('checkbox', { name: /空的/ })).toHaveAttribute('aria-checked', 'false');
     expect(within(dialog).getByRole('checkbox', { name: /空的/ })).toHaveTextContent('空分组');
-    expect(within(dialog).getByText('已选 2 个')).toBeInTheDocument();
+    expect(within(dialog).getByRole('checkbox', { name: /投资/ })).not.toHaveTextContent(/\d/);
+    expect(within(dialog).queryByText(/已选/)).toBeNull();
 
-    fireEvent.click(within(dialog).getByRole('button', { name: '转成 2 个待研究主题' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: '转成待研究主题' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(state.wiki.createFile).toHaveBeenCalledOnce();
     expect(state.wiki.createFile).toHaveBeenCalledWith('/test-wiki', 'questions/投资.md', expect.stringContaining('b4'));

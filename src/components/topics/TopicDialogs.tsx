@@ -102,7 +102,7 @@ function NewTopicBody({ initialStatus, initialTitle, bookIds, onCancel, onCreate
       <DialogTitle className={TITLE}>新建主题</DialogTitle>
       <DialogDescription className={SUB}>
         用一个你想弄清楚的问题来命名。
-        {bookIds && <>创建后会放入选中的 <b>{bookIds.length} 份资料</b>。</>}
+        {bookIds && '创建后会放入选中的资料。'}
       </DialogDescription>
       <div className="px-5 pb-3.5">
         <TitleInput value={name} onChange={setName} onSubmit={() => void submit()} placeholder="比如：harness 层是智能的一部分还是临时脚手架" />
@@ -334,15 +334,14 @@ function MigrateBody({ groups, onCancel, onConfirm }: {
                 {on && <Check className="size-2.5" />}
               </span>
               <span className="min-w-0 flex-1 truncate">{group.name}</span>
-              <span className="text-[11px] text-muted-foreground">{group.bookIds.length ? `${group.bookIds.length} 份` : '空分组'}</span>
+              {!group.bookIds.length && <span className="text-[11px] text-muted-foreground">空分组</span>}
             </button>
           );
         })}
       </div>
       <div className={FOOT}>
-        <span className="flex-1 text-[11px] text-muted-foreground">已选 {picked.length} 个</span>
         <Button variant="ghost" className={GHOST} onClick={onCancel}>取消</Button>
-        <Button className={BTN} disabled={!picked.length || busy} onClick={() => void submit()}>转成 {picked.length} 个待研究主题</Button>
+        <Button className={BTN} disabled={!picked.length || busy} onClick={() => void submit()}>转成待研究主题</Button>
       </div>
     </DialogContent>
   );

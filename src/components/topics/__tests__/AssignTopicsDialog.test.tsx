@@ -79,16 +79,16 @@ const bookIdsOf = (rel: string) => parsePage(state.files.get(rel)!).meta.bookIds
 const confirm = () => fireEvent.click(screen.getByRole('button', { name: '确定' }));
 
 describe('预勾选与列表', () => {
-  it('多份资料：只勾同时包含全部选中资料的主题；按研究中 → 待研究 → 阶段完成分组，右侧写份数', async () => {
+  it('多份资料：只勾同时包含全部选中资料的主题；按研究中 → 待研究 → 阶段完成分组，不写份数', async () => {
     render(<Harness ids={['a', 'b']} />);
     const dialog = await screen.findByRole('dialog', { name: '放进主题' });
-    expect(dialog).toHaveTextContent('选中的 2 份资料可以同时放进多个主题，资料本身始终只有一份。');
+    expect(dialog).toHaveTextContent('选中的资料可以同时放进多个主题，资料本身始终只有一份。');
     expect(within(dialog).getAllByRole('group').map(group => group.getAttribute('aria-label'))).toEqual(['研究中', '待研究', '阶段完成']);
     expect(box('研究一')).toHaveAttribute('aria-checked', 'true');
     expect(box('研究二')).toHaveAttribute('aria-checked', 'false');
     expect(box('研究三')).toHaveAttribute('aria-checked', 'false');
-    expect(box('研究一')).toHaveTextContent('2 份');
-    expect(box('空主题')).toHaveTextContent('0 份');
+    expect(box('研究一')).not.toHaveTextContent(/\d/);
+    expect(box('空主题')).not.toHaveTextContent(/\d/);
   });
 
   it('单份资料：写资料标题；正文引用到它的主题也算已勾', async () => {
@@ -156,7 +156,7 @@ describe('搜索与新建主题', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '新建主题' }));
     const dialog = await screen.findByRole('dialog', { name: '新建主题' });
-    expect(dialog).toHaveTextContent('创建后会放入选中的 1 份资料');
+    expect(dialog).toHaveTextContent('创建后会放入选中的资料。');
     expect(within(dialog).getByPlaceholderText(/比如/)).toHaveValue('新问题');
     expect(screen.queryByRole('dialog', { name: '放进主题' })).not.toBeInTheDocument();
 

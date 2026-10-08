@@ -12,7 +12,6 @@ import { parsePage, setQuestionBookIds } from '@/services/wiki/frontmatter';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import type { WikiIndex, WikiPage, WikiPageType } from '@/services/wiki/wikiIndex';
 import { createFile, readFile, seedWiki, writeFile } from '@/services/wiki/wikiService';
-import { buildKnowledgeUsage } from './knowledgeUsage';
 import { ILLEGAL_TITLE_CHARS } from './createTopic';
 
 export type KnowledgeKind = 'concept' | 'entity';
@@ -109,15 +108,14 @@ function attachedRels(index: WikiIndex, bookId: string): Set<string> {
 
 /**
  * 起名校验，状态与提示文案见实施方案批 7 的表格。
- * `extraTitles` = 文件树里有、索引里没有的文件名（外部刚建、解析不进索引的）；`usage` 可传 buildKnowledgeUsage 的结果免得重算。
+ * `extraTitles` = 文件树里有、索引里没有的文件名（外部刚建、解析不进索引的）。
  */
-export function checkKnowledgeName({ index, kind, name, bookId, extraTitles, usage }: {
+export function checkKnowledgeName({ index, kind, name, bookId, extraTitles }: {
   index: WikiIndex;
   kind: KnowledgeKind;
   name: string;
   bookId: string;
   extraTitles?: Iterable<string>;
-  usage?: Map<string, string[]>;
 }): KnowledgeNameCheck {
   const label = KNOWLEDGE_LABEL[kind];
   const trimmed = name.trim();
@@ -140,10 +138,9 @@ export function checkKnowledgeName({ index, kind, name, bookId, extraTitles, usa
     if (attachedRels(index, bookId).has(hit.rel)) {
       return { state: 'attached', name: trimmed, hit, message: `「${hit.title}」已经挂在这份资料下了。` };
     }
-    const users = (usage ?? buildKnowledgeUsage(index)).get(hit.rel)?.length ?? 0;
     return {
       state: 'exists', name: trimmed, hit,
-      message: `库里已有${label}「${hit.title}」，${users} 个主题在用。挂过来就行，不会多出一份。`,
+      message: `库里已有${label}「${hit.title}」。挂过来就行，不会多出一份。`,
     };
   }
 

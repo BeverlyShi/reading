@@ -52,20 +52,24 @@ describe('添加资料弹窗', () => {
 
     const groups = within(dialog).getAllByRole('group');
     expect(groups.map(group => group.getAttribute('aria-label'))).toEqual(['未归类', '已在其他主题']);
-    expect(groups[0]).toHaveTextContent('未归类 · 2');
+    expect(within(groups[0]).getByText('未归类')).toBeInTheDocument();
+    expect(groups[0].firstElementChild).not.toHaveTextContent(/\d/);
     expect(within(groups[0]).getAllByRole('checkbox').map(item => item.getAttribute('aria-label'))).toEqual(['未归类资料', '另一份未归类']);
-    expect(within(groups[1]).getByRole('checkbox', { name: '别处资料' })).toHaveTextContent('在 1 个主题');
+    expect(within(groups[1]).getByRole('checkbox', { name: '别处资料' })).toHaveTextContent('已在其他主题');
+    expect(within(groups[1]).getByRole('checkbox', { name: '别处资料' })).not.toHaveTextContent(/\d/);
     expect(within(dialog).queryByRole('checkbox', { name: '已在本主题' })).not.toBeInTheDocument();
   });
 
-  it('没勾选时「添加」禁用；勾选后写份数，确定报回勾选的资料', () => {
+  it('没勾选时「添加」禁用；勾选后不写份数，确定报回勾选的资料', () => {
     const props = renderDialog();
     const add = screen.getByRole('button', { name: '添加' });
     expect(add).toBeDisabled();
     fireEvent.click(screen.getByRole('checkbox', { name: '未归类资料' }));
     fireEvent.click(screen.getByRole('checkbox', { name: '别处资料' }));
     expect(screen.getByRole('checkbox', { name: '未归类资料' })).toHaveAttribute('aria-checked', 'true');
-    fireEvent.click(screen.getByRole('button', { name: '添加 2 份' }));
+    expect(add).toBeEnabled();
+    expect(add).toHaveTextContent(/^添加$/);
+    fireEvent.click(add);
     expect(props.onConfirm).toHaveBeenCalledWith(['b2', 'b3']);
   });
 

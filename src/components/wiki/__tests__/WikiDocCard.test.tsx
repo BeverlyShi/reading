@@ -93,17 +93,18 @@ const banner = () => screen.getByRole('group', { name: '共享页' });
 const editor = () => screen.getByTestId('wiki-editor');
 
 describe('共享横幅', () => {
-  it('多个主题在用：「共享页 · N 个主题在用：」+ 主题 chip，点 chip 打开主题', () => {
+  it('多个主题在用：「共享页 · 在用的主题：」+ 主题 chip（不报人数），点 chip 打开主题', () => {
     const { props } = renderCard('concepts/共享概念.md');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('概念 · 共享概念');
-    expect(banner()).toHaveTextContent('共享页 · 2 个主题在用：研究甲研究乙编辑');
+    expect(banner()).toHaveTextContent('共享页 · 在用的主题：研究甲研究乙编辑');
+    expect(banner()).not.toHaveTextContent(/\d/);
     fireEvent.click(within(banner()).getByRole('button', { name: '研究乙' }));
     expect(props.onOpenTopic).toHaveBeenCalledWith('questions/研究乙.md');
   });
 
-  it('一个主题在用写「目前只有 1 个主题在用」，chip 最多 12 字；没有主题在用写「还没有主题在用」', () => {
+  it('一个主题在用写「目前只有这个主题在用」，chip 最多 12 字；没有主题在用写「还没有主题在用」', () => {
     const { view } = renderCard('concepts/独享概念.md');
-    expect(banner()).toHaveTextContent('目前只有 1 个主题在用：');
+    expect(banner()).toHaveTextContent('目前只有这个主题在用：');
     expect(within(banner()).getByRole('button', { name: '研究丙是一个名字很长很长…' })).toHaveAttribute('title', '研究丙是一个名字很长很长的主题');
     view.unmount();
 
@@ -119,7 +120,7 @@ describe('共享横幅', () => {
 
     fireEvent.click(within(banner()).getByRole('button', { name: '编辑' }));
     expect(banner()).toHaveAttribute('data-editing', 'true');
-    expect(banner()).toHaveTextContent('正在编辑共享页，改动会同步到这 2 个主题：');
+    expect(banner()).toHaveTextContent('正在编辑共享页，改动会同步到这些主题：');
     expect(editor()).toHaveAttribute('data-readonly', 'false');
 
     await act(async () => { fireEvent.click(within(banner()).getByRole('button', { name: '完成' })); });
@@ -129,10 +130,10 @@ describe('共享横幅', () => {
     expect(editor()).toHaveAttribute('data-readonly', 'true');
   });
 
-  it('编辑态文案按人数：1 个主题、没有主题；「完成」只写「已保存」', async () => {
+  it('编辑态文案分一个主题、没有主题；「完成」只写「已保存」', async () => {
     const { view } = renderCard('concepts/独享概念.md');
     fireEvent.click(within(banner()).getByRole('button', { name: '编辑' }));
-    expect(banner()).toHaveTextContent('正在编辑 · 目前只有 1 个主题在用：');
+    expect(banner()).toHaveTextContent('正在编辑 · 目前只有这个主题在用：');
     await act(async () => { fireEvent.click(within(banner()).getByRole('button', { name: '完成' })); });
     expect(state.toast).toHaveBeenCalledWith('已保存');
     view.unmount();

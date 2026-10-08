@@ -91,7 +91,7 @@ const files = {
   'sources/笔记二.md': '---\nbook_id: a\n---\n正文',
   'concepts/共享概念.md': '概念正文',
   'excerpts/某段摘录.md': '---\nbook_id: a\n---\n摘的一段',
-  // 三个主题都收了第一本书：顶栏只显示前两个，第三个折进「+1」
+  // 三个主题都收了第一本书：顶栏只显示前两个，第三个折进「…」
   'questions/主题甲.md': '---\nbook_ids:\n  - a\nstatus: exploring\n---\n甲',
   'questions/主题乙.md': '---\nbook_ids:\n  - a\nstatus: exploring\n---\n乙',
   'questions/主题丙.md': '---\nbook_ids:\n  - a\nstatus: exploring\n---\n丙',
@@ -414,13 +414,14 @@ describe('阅读器三栏 · 拖拽与分栏', () => {
 
 
 describe('阅读器三栏 · 资料页并进来的能力（批 A）', () => {
-  it('顶栏动作区：所在主题最多两个 chip + 「+N」、放进主题、「···」里有阅读设置', () => {
+  it('顶栏动作区：所在主题最多两个 chip + 「…」（不报数）、放进主题、「···」里有阅读设置', () => {
     render(reader());
     const actions = within(slot);
-    // 三个主题只显示两个，多出来的折成「+1」
+    // 三个主题只显示两个，多出来的折成「…」，不写数字
     const group = actions.getByRole('group', { name: '所在主题' });
     expect(within(group).getAllByTitle(/^主题/)).toHaveLength(2);
-    expect(actions.getByText('+1')).toBeInTheDocument();
+    expect(within(group).getByRole('button', { name: '…' })).toHaveAttribute('title', '查看全部所在主题');
+    expect(group).not.toHaveTextContent(/\+\d/);
     expect(actions.getByRole('button', { name: '放进主题' })).toBeInTheDocument();
 
     fireEvent.click(actions.getByRole('button', { name: /更多操作/ }));

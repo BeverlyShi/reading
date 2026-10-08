@@ -40,12 +40,11 @@ import {
 import type { PageEditors } from '@/services/wiki/pageAttribution';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
 import { booksUsingKnowledge, topicsUsingKnowledge } from '@/services/topics/knowledgeUsage';
-import { formatRelativeEdited, topicMaterialBookIds, topicOutputs } from '@/services/topics/topicStats';
-import { useBookStore } from '@/stores/bookStore';
+import { formatRelativeEdited, topicOutputs } from '@/services/topics/topicStats';
 import { cn } from '@/lib/utils';
 import { flashElement, StatusDot } from '@/components/topics/topicVisuals';
 import '@/components/topics/topicHome.css';
-import { CHIP, DOC_H1, DOC_META, KnowledgeBacklinks, SharedKnowledgeBanner } from './DocCard';
+import { DOC_H1, DOC_META, KnowledgeBacklinks, SharedKnowledgeBanner } from './DocCard';
 import type { TopicWorkspace } from './topicWorkspace';
 import type { PageReview } from './usePageReview';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
@@ -121,7 +120,6 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
     : review.state === 'dirty'
       ? (
         <ReviewDirtyBar
-          count={review.changes.length}
           open={annotationsOpen}
           onToggle={() => setAnnotationsOpen(v => !v)}
           busy={review.busy}
@@ -131,7 +129,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
       )
       : null;
   const reviewLine = review.state
-    ? <ReviewStateLine state={review.state} remaining={review.changes.length} />
+    ? <ReviewStateLine state={review.state} />
     : null;
 
   if (page?.type === 'question') {
@@ -219,7 +217,7 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
       left={left}
       onRenameOutput={onRenameOutput}
       title={page.title}
-      header={head ? <TopicNoteHeader page={page} index={index} onRename={onRenameTopic} /> : <PageHeader page={page} names={names} onOpenPage={onOpenPage} />}
+      header={head ? <TopicNoteHeader page={page} onRename={onRenameTopic} /> : <PageHeader page={page} names={names} onOpenPage={onOpenPage} />}
       body={openLink => (page.noResearchNote && (outputs.length > 0 || noteEmpty) ? (
         outputs.length > 0
           ? <TopicDocList outputs={outputs} onOpen={openLink} footer={noteFooter} />
@@ -284,14 +282,11 @@ function PageHeader({ page, names, onOpenPage }: {
 
 /**
  * 主题概览的页头（照原型 pages.js 的 metaChips）：h1 20px / 600，
- * 元信息行 = 状态点 + 状态 + 「N 份资料」+「M 篇文档」（没有不出）+「X 编辑」（口径同首页卡片）。
+ * 元信息行 = 状态点 + 状态 +「X 编辑」（口径同首页卡片，不画数量）。
  * 给了 onRename 时标题可点着改名（h1 语义留着，里面套一个按钮）。
  */
-function TopicNoteHeader({ page, index, onRename }: { page: WikiPage; index: WikiIndex; onRename?: () => void }) {
-  const books = useBookStore(s => s.books);
+function TopicNoteHeader({ page, onRename }: { page: WikiPage; onRename?: () => void }) {
   const status = (page.status ?? '未解答') as QuestionStatus;
-  const materials = topicMaterialBookIds(page, books).length;
-  const outputs = topicOutputs(index, page.rel).length;
   const edited = formatRelativeEdited(page.mtimeMs);
   return (
     <div>
@@ -312,8 +307,6 @@ function TopicNoteHeader({ page, index, onRename }: { page: WikiPage; index: Wik
       <div className={DOC_META}>
         <StatusDot status={status} />
         <span className="text-[11px] text-muted-foreground">{STATUS_LABEL[status]}</span>
-        <span className={CHIP}>{materials} 份资料</span>
-        {outputs > 0 && <span className={CHIP}>{outputs} 篇主题页</span>}
         {edited && <span className="text-[11px] text-muted-foreground">{edited}编辑</span>}
       </div>
     </div>
@@ -409,7 +402,7 @@ function ConflictBanner({ pages, onOpenPage }: {
         className="w-full flex items-center gap-2 text-xs text-foreground"
       >
         <AlertTriangle className="size-3 shrink-0 text-danger" />
-        <span className="flex-1 text-left">与 {pages.length} 个页面存在未裁决冲突</span>
+        <span className="flex-1 text-left">与其他页面存在未裁决冲突</span>
         {open ? <ChevronDown className="size-3 text-muted-foreground" /> : <ChevronRight className="size-3 text-muted-foreground" />}
       </button>
       {open && (
@@ -446,7 +439,7 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
   onFlush?: () => Promise<boolean>;
 }) {
   const type = TYPE_META[page.type];
-  // 概念 / 实体页跨主题共享：页头横幅写明几个主题在用，默认只读，点「编辑」才挂可写编辑器
+  // 概念 / 实体页跨主题共享：页头横幅写明哪些主题在用，默认只读，点「编辑」才挂可写编辑器
   const shared = page.type === 'concept' || page.type === 'entity';
   const [editing, setEditing] = useState(false);
   const bannerRef = useRef<HTMLDivElement>(null);

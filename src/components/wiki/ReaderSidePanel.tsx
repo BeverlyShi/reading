@@ -93,7 +93,7 @@ export function ReaderSidePanel({ bookId, collapsed, onCollapsedChange, onOpenPa
                     {groups.map(group => (
                       <section key={group.label} aria-label={group.label}>
                         <h3 className="mb-1 flex items-center gap-1.5 px-1 text-[11px] text-muted-foreground">
-                          <span className="min-w-0 flex-1 truncate">{group.label} <span className="tabular-nums">{group.pages.length}</span></span>
+                          <span className="min-w-0 flex-1 truncate">{group.label}</span>
                           {(group.type === 'concept' || group.type === 'entity') && onNewKnowledge && (
                             <button
                               type="button"

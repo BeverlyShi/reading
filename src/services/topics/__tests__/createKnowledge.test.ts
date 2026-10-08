@@ -94,9 +94,9 @@ describe('checkKnowledgeName', () => {
     expect(await check(' Claude ')).toMatchObject({ state: 'invalid', message: '这个名字留给规范文件了，换一个吧' });
   });
 
-  it('同类同名：没挂是「已存在」带主题在用数；经内容总结链接挂上的算「已挂」', async () => {
+  it('同类同名：没挂是「已存在」（不报主题数）；经内容总结链接挂上的算「已挂」', async () => {
     const exists = await check(' harness ');
-    expect(exists).toMatchObject({ state: 'exists', name: 'harness', message: '库里已有概念「Harness」，0 个主题在用。挂过来就行，不会多出一份。' });
+    expect(exists).toMatchObject({ state: 'exists', name: 'harness', message: '库里已有概念「Harness」。挂过来就行，不会多出一份。' });
     expect(exists.hit?.rel).toBe('concepts/Harness.md');
     expect(await check('上下文工程')).toMatchObject({ state: 'attached', message: '「上下文工程」已经挂在这份资料下了。' });
     expect(await check('工程')).toMatchObject({ state: 'attached' });
@@ -104,10 +104,11 @@ describe('checkKnowledgeName', () => {
     expect(used.hit?.rel).toBe('concepts/上下文工程.md');
   });
 
-  it('「已存在」的主题数按全库用量算', async () => {
+  it('「已存在」的提示不报主题数，被多个主题在用也一样', async () => {
     const index = await indexOf(library);
-    expect(checkKnowledgeName({ index, kind: 'concept', name: '上下文工程', bookId: 'b2' }).message)
-      .toBe('库里已有概念「上下文工程」，2 个主题在用。挂过来就行，不会多出一份。');
+    const message = checkKnowledgeName({ index, kind: 'concept', name: '上下文工程', bookId: 'b2' }).message;
+    expect(message).toBe('库里已有概念「上下文工程」。挂过来就行，不会多出一份。');
+    expect(message).not.toMatch(/\d/);
   });
 
   it('被占用：类型词随占用方；文件树里有、索引里没有的写「页面」', async () => {

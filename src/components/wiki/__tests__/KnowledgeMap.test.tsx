@@ -157,6 +157,18 @@ describe('KnowledgeMap', () => {
     expect(document.querySelector(`[data-node="${concept}"]`)).toHaveAttribute('data-focused', 'true');
   });
 
+  it('详情里「被主题页直接引用」只在有引用时出，不报篇数', () => {
+    graph.nodes.find(n => n.id === concept)!.outputCitations = 2;
+    graph.nodes.find(n => n.id === entity)!.outputCitations = 0;
+    mount();
+    fireEvent.click(screen.getByRole('button', { name: '概念：重名' }));
+    const detail = within(screen.getByLabelText('节点详情'));
+    expect(detail.getByText('被主题页直接引用')).toBeInTheDocument();
+    expect(detail.queryByText(/\d+ 篇/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '实体：重名' }));
+    expect(within(screen.getByLabelText('节点详情')).queryByText(/主题页直接引用/)).toBeNull();
+  });
+
   it('单击只聚焦；详情打开、双击均导航；灰态书保留详情且不能打开', () => {
     const callbacks = mount();
     fireEvent.click(screen.getByRole('button', { name: '内容总结：来源' }));
@@ -168,7 +180,7 @@ describe('KnowledgeMap', () => {
     expect(callbacks.onOpenPage).toHaveBeenLastCalledWith('entities/重名.md');
     fireEvent.click(screen.getByRole('button', { name: /书：原书已不可用/ }));
     expect(screen.getByRole('button', { name: '阅读原书' })).toBeDisabled();
-    expect(within(screen.getByLabelText('节点详情')).queryByText(/篇主题页直接引用/)).toBeNull();
+    expect(within(screen.getByLabelText('节点详情')).queryByText(/主题页直接引用/)).toBeNull();
     fireEvent.doubleClick(screen.getByRole('button', { name: /书：原书已不可用/ }));
     expect(callbacks.onOpenBook).not.toHaveBeenCalled();
     expect(callbacks.onClose).not.toHaveBeenCalled();
@@ -483,7 +495,7 @@ describe('KnowledgeMap', () => {
     const rendered = render(<KnowledgeMap {...props} output={output} />);
     fireEvent.click(screen.getByRole('button', { name: '概念：重名' }));
     expect(screen.getByText('本篇未引用')).toBeVisible();
-    expect(screen.queryByText(/99 篇主题页/)).toBeNull();
+    expect(screen.queryByText(/主题页直接引用/)).toBeNull();
     expect(document.querySelector(`[data-node="${concept}"]`)).toHaveAttribute('data-cited', 'false');
     const cite = screen.getByRole('button', { name: '引用进正文' });
     expect(fireEvent.mouseDown(cite)).toBe(false);

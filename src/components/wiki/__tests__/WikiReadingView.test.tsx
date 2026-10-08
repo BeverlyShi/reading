@@ -218,13 +218,13 @@ describe('WikiReadingView', () => {
     view.container.remove();
 
     render(<Harness rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} head={() => <span>主题头部</span>} />);
-    // 主题页头（TopicNoteHeader）的元信息行在，摘要不在
-    expect(await screen.findByText(/份资料/)).toBeInTheDocument();
+    // 主题页头（TopicNoteHeader）的元信息行在（状态），摘要不在
+    expect(await screen.findByText('研究中')).toBeInTheDocument();
     expect(screen.queryByText(firstParagraph)).not.toBeInTheDocument();
     expect(screen.getAllByText(/正文提到/).length).toBeGreaterThan(0);
   });
 
-  it('主题概览：页头照旧（主题名、状态、资料数），正文位置整块换成空状态，不出正文与审查条', async () => {
+  it('主题概览：页头照旧（主题名、状态，不报资料数），正文位置整块换成空状态，不出正文与审查条', async () => {
     const rel = 'questions/没有笔记的主题.md';
     const text = serializeNativeTopic({
       ...migrateTopicMarkdown('---\nstatus: 部分回答\n---\n\n'), doc: { type: 'doc', content: [{ type: 'paragraph' }] }, noResearchNote: true,
@@ -236,12 +236,12 @@ describe('WikiReadingView', () => {
     );
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('没有笔记的主题');
     expect(screen.getByText('研究中')).toBeInTheDocument();
-    expect(screen.getByText(/份资料/)).toBeInTheDocument();
+    expect(screen.queryByText(/份资料|篇主题页/)).toBeNull();
     expect(screen.getByText('空状态占位')).toBeInTheDocument();
     expect(document.querySelector('[data-slot=wiki-editor]')).toBeNull();
   });
 
-  it('主题概览：已有文档就列出来（口径同元信息的「N 篇文档」），点一条打开，底部留新建入口', async () => {
+  it('主题概览：已有文档就列出来（页头不报篇数），点一条打开，底部留新建入口', async () => {
     const rel = 'questions/有文档的主题.md';
     const text = serializeNativeTopic({
       ...migrateTopicMarkdown('---\nstatus: 未解答\n---\n\n'), doc: { type: 'doc', content: [{ type: 'paragraph' }] }, noResearchNote: true,
@@ -263,8 +263,8 @@ describe('WikiReadingView', () => {
         noteFooter={<button>新建主题页</button>}
       />,
     );
-    // 元信息说几篇，下面就列几篇——不再一边「1 篇文档」一边「还没有文档」
-    expect(screen.getByText('1 篇主题页')).toBeInTheDocument();
+    expect(screen.queryByText(/篇主题页/)).toBeNull();
+    expect(screen.getByRole('button', { name: /稿一/ })).toBeInTheDocument();
     expect(screen.queryByText('空状态占位')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '新建主题页' })).toBeInTheDocument();
 
@@ -294,16 +294,16 @@ describe('WikiReadingView', () => {
     expect(screen.queryByText(/conflicts_with/)).toBeNull();
   });
 
-  it('矛盾提示条按冲突数出现，展开后能跳到冲突页', () => {
+  it('有冲突就出矛盾提示条（不报冲突数），展开后能跳到冲突页', () => {
     const { onOpenPage } = open('questions/利率如何影响估值.md');
-    fireEvent.click(screen.getByText('与 1 个页面存在未裁决冲突'));
+    fireEvent.click(screen.getByText('与其他页面存在未裁决冲突'));
     fireEvent.click(screen.getByTitle('questions/估值只看盈利.md'));
     expect(onOpenPage).toHaveBeenCalledWith('questions/估值只看盈利.md');
   });
 
   it('入链方向的冲突同样出提示条', () => {
     open('questions/估值只看盈利.md');
-    expect(screen.getByText('与 1 个页面存在未裁决冲突')).toBeTruthy();
+    expect(screen.getByText('与其他页面存在未裁决冲突')).toBeTruthy();
   });
 
   it('没有冲突的页面不出提示条', () => {
@@ -396,8 +396,9 @@ describe('WikiReadingView', () => {
       expect(screen.getAllByText('无。').length).toBeGreaterThan(0); // 批注里的「现在」+ 正文那一块
       expect(screen.getByText('✓ 保留')).toBeTruthy();
       expect(screen.getByText('✗ 撤销')).toBeTruthy();
-      expect(screen.getByText(/有 1 条未审查改动/)).toBeTruthy();
-      expect(screen.getByText('有未审查改动 · 还剩 1 条')).toBeTruthy();
+      expect(screen.getByText('有未审查改动 · 审查完才能编辑')).toBeTruthy();
+      expect(screen.getByText('有未审查改动')).toBeTruthy();
+      expect(screen.queryByText(/还剩|\d+ 条/)).toBeNull();
     });
 
     it('✓ 保留：只落快照，磁盘文件一个字不动', async () => {
@@ -503,12 +504,12 @@ describe('WikiReadingView', () => {
       state.index = await buildWikiIndex(memoryPorts(files));
     };
 
-    it('概念页页头报数，展开能看到篇名并跳过去', async () => {
+    it('概念页页头写「被主题页引用」（不报篇数），展开能看到篇名并跳过去', async () => {
       await withOutputs(2);
       const rel = 'concepts/折现率.md';
       const onOpenPage = vi.fn();
       render(<Harness rel={rel} content={FILES[rel]} onOpenPage={onOpenPage} />);
-      fireEvent.click(screen.getByText('被 2 篇主题页引用'));
+      fireEvent.click(screen.getByText('被主题页引用'));
       fireEvent.click(screen.getByTitle('输出/文章1.md'));
       expect(onOpenPage).toHaveBeenCalledWith('输出/文章1.md');
     });
@@ -525,7 +526,7 @@ describe('WikiReadingView', () => {
       }));
       const rel = 'sources/某本书.md';
       render(<Harness rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
-      expect(screen.getByText('被 1 篇主题页引用')).toBeTruthy();
+      expect(screen.getByText('被主题页引用')).toBeTruthy();
     });
 
     it('问题页右栏也出这一行', async () => {
@@ -535,7 +536,7 @@ describe('WikiReadingView', () => {
       }));
       const rel = 'questions/利率如何影响估值.md';
       render(<Harness rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
-      expect(screen.getByText('被 1 篇主题页引用')).toBeTruthy();
+      expect(screen.getByText('被主题页引用')).toBeTruthy();
     });
   });
 
@@ -555,17 +556,17 @@ describe('WikiReadingView', () => {
       );
     }
 
-    it('概念页顶部出共享横幅：人数与主题 chip；默认只读，点「编辑」才挂编辑器，「完成」先存再退出', async () => {
+    it('概念页顶部出共享横幅：在用的主题 chip（不报人数）；默认只读，点「编辑」才挂编辑器，「完成」先存再退出', async () => {
       const onFlush = vi.fn(async () => true);
       render(<SharedHarness rel="concepts/折现率.md" onFlush={onFlush} />);
       const banner = screen.getByRole('group', { name: '共享页' });
-      expect(banner).toHaveTextContent('目前只有 1 个主题在用：');
+      expect(banner).toHaveTextContent('目前只有这个主题在用：');
       expect(within(banner).getByRole('button', { name: '利率如何影响估值' })).toBeInTheDocument();
       expect(screen.queryByTestId('live-editor')).toBeNull();
 
       fireEvent.click(within(banner).getByRole('button', { name: '编辑' }));
       expect(banner).toHaveAttribute('data-editing', 'true');
-      expect(banner).toHaveTextContent('正在编辑 · 目前只有 1 个主题在用：');
+      expect(banner).toHaveTextContent('正在编辑 · 目前只有这个主题在用：');
       expect(screen.getByTestId('live-editor')).toBeTruthy();
 
       fireEvent.click(within(banner).getByRole('button', { name: '完成' }));
