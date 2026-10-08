@@ -5,7 +5,8 @@
  * 「收录 ⌄」两条路径与撤销、已收录到「X」随归属变化）、订阅源筛选（选项范围与分组、多选、徽标、清除 / 重置 / 换范围清空、失效的源剔掉）；
  * 管理订阅（列出范围内全部源、不受动态筛选影响、列与最近更新 / 状态说法、排序、空态、点源名回动态只看它；工具条搜索源名 / 主题 /
  * 状态 / 重置；拉取失败的重试三态；勾选与浮条移动 / 暂停 / 取消订阅、主题选择器里改名；行 ⋯ 菜单、所在主题 chip）、
- * 失效范围退回全部、在主题页添加订阅源带上主题。批量动作本身（乐观更新与撤销）在 tests/feed/feedBulkActions.test.ts。
+ * 失效范围退回全部、在主题页添加订阅源带上主题；动态分批渲染（首批、滚到底追加、换筛选重置、从正文返回恢复、
+ * 「当前全部已看」够得着没画出来的）与「返回顶部」。批量动作本身（乐观更新与撤销）在 tests/feed/feedBulkActions.test.ts。
  *
  * 真渲染 InboxPage / 列表与表格 / 工具条 / 收录控件；inboxStore 换成一份同形的小 zustand store（范围与筛选的写法照真 store），
  * 放进主题弹窗、添加订阅源弹窗、发现与正文两档打桩。
@@ -17,6 +18,7 @@ import type { WikiIndex } from '@/services/wiki/wikiIndex';
 import { defaultFilters, defaultManageFilters } from '@/services/feed/feedTable';
 import { useInboxStore } from '@/stores/inboxStore';
 import { InboxPage } from '../index';
+import { PAGE_SIZE, resetStreamListMemory } from '../FeedStreamList';
 
 const state = vi.hoisted(() => ({
   index: null as unknown as WikiIndex,
@@ -497,13 +499,15 @@ describe('动态 · 列表', () => {
 
   const title = (id: string) => within(row(id)).getByRole('button', { name: `标题${id}` });
 
-  it('一行一条、不分组，新 → 旧，多个源混排；ignored 不出现；默认只看今天', () => {
+  it('一行一条、不分组，新 → 旧，多个源混排；ignored 不出现；默认看全部时间', () => {
     const { unmount } = renderPage();
-    expect(itemIds()).toEqual(['today', 'today2']);
-    unmount();
-    setStore({ filters: { ...defaultFilters(), time: 'all' } });
-    renderPage();
     expect(itemIds()).toEqual(['today', 'today2', 'yesterday', 'old']);
+    expect(screen.getByRole('button', { name: /^时间/ })).toHaveTextContent('全部时间');
+    expect(screen.queryByRole('button', { name: '重置' })).not.toBeInTheDocument();
+    unmount();
+    setStore({ filters: { ...defaultFilters(), time: 'today' } });
+    renderPage();
+    expect(itemIds()).toEqual(['today', 'today2']);
   });
 
   it('已看 / 未看只靠左列蓝点区分（字重颜色不变）；标题 / 摘要两行封顶、来源行一行截断；有摘要才出摘要', () => {
@@ -575,14 +579,17 @@ describe('动态 · 列表', () => {
     expect(sourceFilter()).toHaveTextContent('阮一峰');
   });
 
-  it('空态：今天且没有别的筛选 →「今天还没有新消息」+「看最近 7 天」；否则「没有符合条件的消息」+「重置筛选」', () => {
+  it('空态：没有筛选 → 只说「这里还没有消息」、不带按钮；筛过 →「没有符合条件的消息」+「重置筛选」', () => {
+    setStore({ items: [] });
+    const { unmount } = renderPage();
+    expect(screen.getByText('这里还没有消息')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '重置筛选' })).not.toBeInTheDocument();
+    expect(screen.queryByText('今天还没有新消息')).not.toBeInTheDocument();
+    unmount();
+
     setStore({ items: [item('old', 'b', at(8, 10, 8, 0))] });
     renderPage();
-    expect(screen.getByText('今天还没有新消息')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '看最近 7 天' }));
-    expect(store().filters.time).toBe('last7');
     expect(itemIds()).toEqual(['old']);
-
     fireEvent.change(screen.getByRole('textbox', { name: '搜索' }), { target: { value: '没有这个' } });
     expect(screen.getByText('没有符合条件的消息')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '重置筛选' }));
@@ -610,8 +617,11 @@ describe('动态 · 当前全部已看', () => {
     return { message, undo: options?.action?.onClick };
   };
 
-  it('只标当前看得见的未看，toast 带撤销（恢复成未看）', async () => {
-    setStore({ items: [...store().items, item('y-unseen', 'b', at(8, 12, 8, 0), { status: 'unseen' })] });
+  it('只标筛选结果里的未看，toast 带撤销（恢复成未看）', async () => {
+    setStore({
+      items: [...store().items, item('y-unseen', 'b', at(8, 12, 8, 0), { status: 'unseen' })],
+      filters: { ...defaultFilters(), time: 'today' },
+    });
     renderPage();
     fireEvent.click(screen.getByRole('button', { name: '当前全部已看' }));
     await waitFor(() => expect(state.actions.setItemsStatus).toHaveBeenCalledWith(['today'], 'seen'));
@@ -817,7 +827,7 @@ describe('动态 · 订阅源筛选', () => {
   it('不在当前范围里的源自动剔掉（只在算的时候剔，不写回 store）：全剔光就是不筛、没有「重置」', () => {
     setStore({ filters: msgFilters(['gone']) });
     const { unmount } = renderPage();
-    expect(itemIds()).toEqual(['today', 'today2']);
+    expect(itemIds()).toEqual(['today', 'today2', 'yesterday', 'old']);
     expect(screen.queryByRole('button', { name: '重置' })).not.toBeInTheDocument();
     expect(store().filters.feedIds).toEqual(['gone']);
     unmount();
@@ -1176,5 +1186,174 @@ describe('添加订阅源落到哪个主题', () => {
     fireEvent.click(screen.getByRole('button', { name: '添加订阅源' }));
     expect(state.addFolderId).toBeNull();
     third.unmount();
+  });
+});
+
+describe('动态 · 分批渲染与返回顶部', () => {
+  /** 打桩的 IntersectionObserver：记下每个观察者，用例里手动报「哨兵进入视野」 */
+  class FakeIO {
+    static all: FakeIO[] = [];
+    targets: Element[] = [];
+    disconnected = false;
+    constructor(public cb: IntersectionObserverCallback, public options?: IntersectionObserverInit) { FakeIO.all.push(this); }
+    observe(target: Element) { this.targets.push(target); }
+    unobserve() {}
+    disconnect() { this.disconnected = true; }
+    takeRecords() { return []; }
+  }
+  const liveObserver = (): FakeIO | undefined => FakeIO.all.filter(io => !io.disconnected).slice(-1)[0];
+  /** 哨兵进入视野一次 */
+  const reachBottom = () => act(() => {
+    const io = liveObserver()!;
+    io.cb([{ isIntersecting: true, target: io.targets[0] } as IntersectionObserverEntry], io as unknown as IntersectionObserver);
+  });
+  const scroller = () => document.querySelector<HTMLElement>('.overflow-y-auto')!;
+  const sentinel = () => document.querySelector('[data-stream-sentinel]');
+  // 几百行的 DOM 上 *ByRole 很慢（要算可访问性树），这组用例尽量直接按属性找
+  const backToTop = () => document.querySelector<HTMLElement>('button[aria-label="返回顶部"]');
+  const bulkBar = () => document.querySelector('[role="toolbar"][aria-label="批量操作"]');
+  const boxOf = (id: string) => row(id).querySelector<HTMLElement>('[role="checkbox"]')!;
+  /** 250 条阮一峰的消息，新 → 旧 n000…n249；n003 / n150 / n240 未看 */
+  const UNSEEN = ['n003', 'n150', 'n240'];
+  const many = Array.from({ length: 250 }, (_, i) => {
+    const id = `n${String(i).padStart(3, '0')}`;
+    return item(id, 'b', at(8, 13, 9, 0) - i * 60_000, { status: UNSEEN.includes(id) ? 'unseen' : 'seen' });
+  });
+
+  beforeEach(() => {
+    FakeIO.all = [];
+    vi.stubGlobal('IntersectionObserver', FakeIO);
+    resetStreamListMemory();
+    useInboxStore.setState({ feedView: 'stream', filters: { ...defaultFilters(), time: 'all' }, items: many });
+  });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('首批只画 PAGE_SIZE 条；哨兵以页面滚动容器为根、提前一屏，进入视野就追加一批，画完哨兵撤掉', () => {
+    renderPage();
+    expect(PAGE_SIZE).toBe(100);
+    expect(itemIds()).toHaveLength(100);
+    expect(sentinel()).toBeInTheDocument();
+    // DOM 节点带着 React 的环状引用，别丢进 toMatchObject / toEqual 深比，逐项 toBe
+    expect(liveObserver()!.options?.root).toBe(scroller());
+    expect(liveObserver()!.options?.rootMargin).toBe('0px 0px 100% 0px');
+    expect(liveObserver()!.targets).toHaveLength(1);
+    expect(liveObserver()!.targets[0]).toBe(sentinel());
+
+    reachBottom();
+    expect(itemIds()).toHaveLength(200);
+    reachBottom();
+    expect(itemIds()).toHaveLength(250);
+    expect(itemIds()[249]).toBe('n249');
+    expect(sentinel()).not.toBeInTheDocument();
+    expect(liveObserver()).toBeUndefined();
+    expect(document.body.textContent).not.toMatch(/\d+\s*(个|条|项)/);
+  });
+
+  it('换筛选 / 换范围：退回第一批、滚回顶部', () => {
+    renderPage();
+    reachBottom();
+    expect(itemIds()).toHaveLength(200);
+    scroller().scrollTop = 4000;
+
+    act(() => store().setFilters({ q: '标题n' }));
+    expect(itemIds()).toHaveLength(100);
+    expect(scroller().scrollTop).toBe(0);
+
+    reachBottom();
+    scroller().scrollTop = 4000;
+    act(() => store().setScope({ kind: 'folder', folderId: null }));
+    expect(itemIds()).toHaveLength(100);
+    expect(scroller().scrollTop).toBe(0);
+  });
+
+  it('「当前全部已看」标的是筛选结果里的全部未看，包括还没画出来的', async () => {
+    renderPage();
+    expect(itemIds()).not.toContain('n150');
+    fireEvent.click(screen.getByRole('button', { name: '当前全部已看' }));
+    await waitFor(() => expect(state.actions.setItemsStatus).toHaveBeenCalledWith(UNSEEN, 'seen'));
+  });
+
+  it('Shift 连选按全量顺序：画出来的一段照常连选', () => {
+    renderPage();
+    fireEvent.click(boxOf('n001'));
+    fireEvent.click(boxOf('n004'), { shiftKey: true });
+    for (const id of ['n001', 'n002', 'n003', 'n004']) expect(row(id)).toHaveAttribute('data-selected', 'true');
+    expect(row('n005')).not.toHaveAttribute('data-selected');
+  });
+
+  it('从正文返回：恢复已加载的条数与滚动位置；期间换了筛选就作废', () => {
+    const { rerender } = renderPage();
+    reachBottom();
+    scroller().scrollTop = 3000;
+    fireEvent.scroll(scroller());
+
+    const el = scroller();
+    rerender(<InboxPage view="item" itemId="n150" {...handlers} />);
+    expect(screen.getByText(/条目正文/)).toBeInTheDocument();
+    // 正文页不滚动：浏览器会把这个（被 React 复用的）节点的 scrollTop 夹回 0，jsdom 不会，手动模拟
+    el.scrollTop = 0;
+    rerender(<InboxPage view="list" {...handlers} />);
+    expect(itemIds()).toHaveLength(200);
+    expect(scroller().scrollTop).toBe(3000);
+
+    rerender(<InboxPage view="item" itemId="n150" {...handlers} />);
+    act(() => store().setFilters({ status: 'seen' }));
+    rerender(<InboxPage view="list" {...handlers} />);
+    expect(itemIds()).toHaveLength(100);
+    expect(scroller().scrollTop).toBe(0);
+  });
+
+  it('不支持 IntersectionObserver 时不分批，直接全画', () => {
+    vi.unstubAllGlobals();
+    const saved = globalThis.IntersectionObserver;
+    // jsdom 本来就没有；保险起见显式拿掉
+    // @ts-expect-error 测试里临时删掉全局
+    delete globalThis.IntersectionObserver;
+    try {
+      renderPage();
+      expect(itemIds()).toHaveLength(250);
+      expect(sentinel()).not.toBeInTheDocument();
+    } finally {
+      if (saved) globalThis.IntersectionObserver = saved;
+    }
+  });
+
+  it('返回顶部：滚过一屏才出现、回到第一屏内藏起；点了平滑滚到顶、条数不收回；多选浮条出来时上移；管理订阅没有', () => {
+    renderPage();
+    reachBottom();
+    const el = scroller();
+    Object.defineProperty(el, 'clientHeight', { configurable: true, value: 600 });
+    const scrollTo = vi.fn();
+    el.scrollTo = scrollTo as never;
+
+    el.scrollTop = 500;
+    fireEvent.scroll(el);
+    expect(backToTop()).not.toBeInTheDocument();
+
+    el.scrollTop = 1200;
+    fireEvent.scroll(el);
+    const button = backToTop()!;
+    expect(button).toHaveAttribute('title', '返回顶部');
+    expect(button).toHaveClass('absolute', 'right-6', 'bottom-6', 'rounded-full');
+    expect(button.querySelector('svg')).toHaveClass('size-3');
+    fireEvent.click(button);
+    expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' });
+    expect(itemIds()).toHaveLength(200);
+
+    fireEvent.click(boxOf('n001'));
+    expect(bulkBar()).toBeInTheDocument();
+    expect(backToTop()).toHaveClass('bottom-20');
+    expect(backToTop()).not.toHaveClass('bottom-6');
+
+    el.scrollTop = 200;
+    fireEvent.scroll(el);
+    expect(backToTop()).not.toBeInTheDocument();
+
+    el.scrollTop = 1200;
+    fireEvent.scroll(el);
+    expect(backToTop()).toBeInTheDocument();
+    fireEvent.click(document.querySelectorAll<HTMLElement>('[role="tab"]')[1]);
+    expect(store().feedView).toBe('manage');
+    expect(backToTop()).not.toBeInTheDocument();
   });
 });

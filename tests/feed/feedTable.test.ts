@@ -34,7 +34,8 @@ const item = (id: string, feedId: string, publishedAt: number | null, status: Fe
 });
 const folder = (id: string, name: string): FeedFolder => ({ id, name, sortOrder: 0, createdAt: 0 });
 
-const filters = (patch: Partial<FeedFilters> = {}): FeedFilters => ({ ...defaultFilters(), ...patch });
+/** 这里的用例测筛选算法本身，时间一律从「今天」起手（默认是全部时间，见「默认筛选」那条） */
+const filters = (patch: Partial<FeedFilters> = {}): FeedFilters => ({ ...defaultFilters(), time: 'today', ...patch });
 const ids = (list: Array<{ id: string }>) => list.map(x => x.id);
 
 // 预设在用的时候才按当前时间解析：把「现在」钉在 NOW
@@ -52,14 +53,15 @@ describe('时间范围', () => {
     expect(presetRange('all', NOW)).toBeNull();
   });
 
-  it('默认筛选存的是符号「今天」，按用的时候的当前时间解析：跨了午夜仍是新的今天', () => {
-    const f = defaultFilters();
+  it('默认筛选是全部时间；预设存的是符号，按用的时候的当前时间解析：跨了午夜仍是新的今天', () => {
+    expect(defaultFilters().time).toBe('all');
+    expect(resolveTime(defaultFilters().time, NOW)).toBeNull();
+    const f = filters();
     expect(f.time).toBe('today');
     expect(resolveTime(f.time, NOW)).toEqual({ from: day(7), to: day(7) });
     const nextDay = at(8, 0, 5);
     expect(resolveTime(f.time, nextDay)).toEqual({ from: day(8), to: day(8) });
     expect(timeRangeLabel(f.time, nextDay)).toBe('今天');
-    expect(isDefaultFilters(f, nextDay)).toBe(true);
     const items = [item('old', 'a', at(7, 10)), item('new', 'a', at(8, 0, 1))];
     expect(ids(filterItems(items, f, nextDay))).toEqual(['new']);
     // 日历上点出来的具体日子不随时间漂
@@ -89,14 +91,17 @@ describe('时间范围', () => {
     expect(formatUpdatedAt(at(3, 8, 0), NOW)).toBe('10月3日');
   });
 
-  it('默认筛选 = 今天 / 全部 / 无搜索 / 无主题；任何一项不同都不算默认', () => {
-    expect(isDefaultFilters(filters(), NOW)).toBe(true);
-    expect(isDefaultFilters(filters({ q: '  ' }), NOW)).toBe(true);
-    expect(isDefaultFilters(filters({ time: 'all' }), NOW)).toBe(false);
-    expect(isDefaultFilters(filters({ status: 'unseen' }), NOW)).toBe(false);
-    expect(isDefaultFilters(filters({ q: 'ai' }), NOW)).toBe(false);
-    expect(isDefaultFilters(filters({ folderIds: [null] }), NOW)).toBe(false);
-    expect(isDefaultFilters(filters({ feedIds: ['a'] }), NOW)).toBe(false);
+  it('默认筛选 = 全部时间 / 全部 / 无搜索 / 无主题；任何一项不同都不算默认', () => {
+    const defaults = (patch: Partial<FeedFilters> = {}): FeedFilters => ({ ...defaultFilters(), ...patch });
+    expect(isDefaultFilters(defaults(), NOW)).toBe(true);
+    expect(isDefaultFilters(defaults({ q: '  ' }), NOW)).toBe(true);
+    expect(timeRangeLabel(defaultFilters().time, NOW)).toBe('全部时间');
+    expect(isDefaultFilters(filters(), NOW)).toBe(false);
+    expect(isDefaultFilters(defaults({ time: 'last7' }), NOW)).toBe(false);
+    expect(isDefaultFilters(defaults({ status: 'unseen' }), NOW)).toBe(false);
+    expect(isDefaultFilters(defaults({ q: 'ai' }), NOW)).toBe(false);
+    expect(isDefaultFilters(defaults({ folderIds: [null] }), NOW)).toBe(false);
+    expect(isDefaultFilters(defaults({ feedIds: ['a'] }), NOW)).toBe(false);
   });
 });
 

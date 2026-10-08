@@ -83,10 +83,11 @@ describe('数据窗口', () => {
 describe('范围与筛选', () => {
   const s = useInboxStore.getState;
 
-  it('默认：全部订阅源、时间今天、状态全部；管理订阅不筛、最近更新降序', () => {
+  it('默认：全部订阅源、时间全部、状态全部；管理订阅不筛、最近更新降序', () => {
     useInboxStore.setState({ scope: { kind: 'all' }, filters: defaultFilters() });
     expect(s().scope).toEqual({ kind: 'all' });
     expect(s().filters).toEqual(defaultFilters());
+    expect(s().filters.time).toBe('all');
     expect(s().manageFilters).toEqual({ q: '', folderIds: [], health: null });
     expect(s().manageSort).toEqual({ key: 'time', dir: 'desc' });
   });
@@ -123,8 +124,8 @@ describe('范围与筛选', () => {
     expect(s().filters).toEqual({ ...defaultFilters(), status: 'unseen', feedIds: ['c'] });
   });
 
-  it('resetFilters 回到默认（今天 / 全部 / 不搜 / 不按主题、订阅源筛）', () => {
-    s().setFilters({ time: 'all', status: 'seen', q: 'x', folderIds: [null], feedIds: ['a'] });
+  it('resetFilters 回到默认（全部时间 / 全部 / 不搜 / 不按主题、订阅源筛）', () => {
+    s().setFilters({ time: 'today', status: 'seen', q: 'x', folderIds: [null], feedIds: ['a'] });
     s().resetFilters();
     expect(s().filters).toEqual(defaultFilters());
   });
