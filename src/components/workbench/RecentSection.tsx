@@ -82,7 +82,7 @@ export function resolveRecent(
     if (page.type === 'question') subtitle = `主题 · ${STATUS_LABEL[page.status]}`;
     else if (page.type === 'output') {
       const topic = outputTopicRels(page, index).map(rel => index.byRel.get(rel)?.title).find(Boolean);
-      subtitle = topic ? `主题页 · ${topic}` : '主题页';
+      subtitle = topic ? `主题总结 · ${topic}` : '主题总结';
     } else subtitle = TYPE_META[page.type].label;
     items.push({ entry, title: page.title, subtitle, tile, icon: <Icon className="size-3" /> });
   }
@@ -115,7 +115,7 @@ export function RecentSection({ onOpen }: {
       </div>
       {items && (items.length === 0 ? (
         <div className="rounded-2xl bg-muted px-4 py-[18px] text-[11px] leading-relaxed text-muted-foreground">
-          打开过的主题、主题页和资料会按顺序出现在这里，点一下回到原处。
+          打开过的主题、总结和资料会按顺序出现在这里，点一下回到原处。
         </div>
       ) : (
         <div className="rounded-2xl border border-border/70 bg-muted p-1.5">

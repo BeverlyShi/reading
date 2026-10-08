@@ -50,7 +50,7 @@ export const TYPE_META: Record<WikiPageType, { label: string; dot: string; tile:
   excerpt: { label: '摘录', dot: 'bg-type-epub', tile: 'bg-type-epub/12 text-type-epub' },
   concept: { label: '概念', dot: 'bg-type-article', tile: 'bg-type-article/12 text-type-article' },
   entity: { label: '实体', dot: 'bg-type-video', tile: 'bg-type-video/12 text-type-video' },
-  output: { label: '主题页', dot: 'bg-primary', tile: 'bg-primary/10 text-primary', square: true },
+  output: { label: '主题总结', dot: 'bg-primary', tile: 'bg-primary/10 text-primary', square: true },
 };
 
 /** 类型色点的完整类名：四类知识页是圆点，输出页是方块。各屏的色点都从这里取 */

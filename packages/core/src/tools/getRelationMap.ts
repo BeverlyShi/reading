@@ -17,7 +17,7 @@
  */
 
 import { asString } from './args.js';
-import { PAGE_TYPE_LABEL, bookShortId, pageBookIds, wikiBody } from './browseTopics.js';
+import { PAGE_TYPE_LABEL, bookShortId, canonicalKind, pageBookIds, wikiBody } from './browseTopics.js';
 import { formatArg } from './format.js';
 import { matchByName, unmatchedMessage } from './fuzzy.js';
 import { pickNamed, type CandidateFacts } from './pickNamed.js';
@@ -274,10 +274,10 @@ export function hopsArg(raw: unknown): number {
 }
 
 /** kind 入参：同 browse_topics 那套中文类型，限定 center 是哪一类 */
-const CENTER_KINDS = ['主题', '原文', '总结页', '概念', '实体', '摘录', '主题页'];
+const CENTER_KINDS = ['主题', '原文', '总结页', '概念', '实体', '摘录', '主题总结'];
 
 export function centerKindArg(raw: unknown): string {
-  const text = asString(raw).trim();
+  const text = canonicalKind(asString(raw).trim());
   if (text && !CENTER_KINDS.includes(text)) {
     throw new McpToolError(`kind「${text}」认不出来。可选：${CENTER_KINDS.join(' / ')}。`);
   }

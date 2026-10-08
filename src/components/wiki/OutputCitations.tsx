@@ -38,7 +38,7 @@ export function OutputCitations({ page, index, onOpenPage }: {
         onClick={() => setOpen(v => !v)}
         className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground transition-colors"
       >
-        <span>被主题页引用</span>
+        <span>被主题总结引用</span>
         {open ? <ChevronDown className="size-2.5" /> : <ChevronRight className="size-2.5" />}
       </button>
       {open && (

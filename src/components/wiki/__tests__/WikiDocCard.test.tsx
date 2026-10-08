@@ -189,13 +189,30 @@ describe('卡片头', () => {
     expect(editor()).toHaveAttribute('data-readonly', 'true');
   });
 
-  it('文档：「文档」chip 与「来自主题」chip，点了回研究笔记', () => {
+  it('主题总结：不出品牌色 chip，一行淡色元信息「主题总结 · 保存状态」；给了 fromTopic 且挂在它下面出「来自主题」', () => {
     const onOpen = vi.fn();
-    renderCard('输出/稿子.md', { fromTopic: { rel: 'questions/研究甲.md', title: '研究甲', onOpen } });
+    const { view } = renderCard('输出/稿子.md', { fromTopic: { rel: 'questions/研究甲.md', title: '研究甲', onOpen } });
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('稿子');
-    expect(screen.getByText('主题页')).toBeInTheDocument();
+    const meta = view.container.querySelector('[data-output-meta]');
+    expect(meta).toHaveTextContent(/^主题总结( · \d+月\d+日更新)? · 已保存$/);
+    expect(view.container.querySelector('.bg-primary\\/10')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '来自主题：研究甲' }));
     expect(onOpen).toHaveBeenCalledOnce();
+  });
+
+  it('主题总结保存失败：元信息里的保存状态标红', () => {
+    state.doc.saveState = 'error';
+    try {
+      const { view } = renderCard('输出/稿子.md');
+      expect(within(view.container.querySelector('[data-output-meta]') as HTMLElement).getByText('保存失败')).toHaveClass('text-danger');
+    } finally {
+      state.doc.saveState = 'saved';
+    }
+  });
+
+  it('不给 fromTopic（主题工作区里）：不出「来自主题」', () => {
+    renderCard('输出/稿子.md');
+    expect(screen.queryByRole('button', { name: /来自主题/ })).not.toBeInTheDocument();
   });
 
   it('文档只在页头 relations.parent 写了主题，一样出来源 chip', () => {
@@ -293,7 +310,7 @@ describe('打开即编辑的光标', () => {
 
 describe('文档标题改名', () => {
   const OUTPUT = '输出/稿子.md';
-  const titleBox = () => screen.getByRole('textbox', { name: '主题页标题' }) as HTMLInputElement;
+  const titleBox = () => screen.getByRole('textbox', { name: '总结标题' }) as HTMLInputElement;
 
   /** 可以手动放行的改名回调 */
   function deferredRename() {
@@ -304,18 +321,18 @@ describe('文档标题改名', () => {
 
   it('没给回调的文档、其他类型的页面仍是只读标题', () => {
     const { view } = renderCard(OUTPUT);
-    expect(screen.queryByRole('textbox', { name: '主题页标题' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: '总结标题' })).not.toBeInTheDocument();
     view.unmount();
     renderCard('sources/来源.md', { onRenameOutput: vi.fn() });
-    expect(screen.queryByRole('textbox', { name: '主题页标题' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: '总结标题' })).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('内容总结 · 第一本书');
   });
 
-  it('文档标题是输入框：占位符「未命名文档」；回车只提交一次（紧跟的失焦不再提交），执行中禁用', async () => {
+  it('文档标题是输入框：占位符「未命名总结」；回车只提交一次（紧跟的失焦不再提交），执行中禁用', async () => {
     const rename = deferredRename();
     renderCard(OUTPUT, { onRenameOutput: rename.fn });
     expect(titleBox()).toHaveValue('稿子');
-    expect(titleBox()).toHaveAttribute('placeholder', '未命名文档');
+    expect(titleBox()).toHaveAttribute('placeholder', '未命名总结');
     fireEvent.change(titleBox(), { target: { value: '新稿' } });
     fireEvent.keyDown(titleBox(), { key: 'Enter' });
     fireEvent.blur(titleBox());
@@ -412,7 +429,7 @@ describe('文档标题改名', () => {
 
 describe('文档标题 · 改名途中与只读', () => {
   const OUTPUT = '输出/稿子.md';
-  const titleBox = () => screen.getByRole('textbox', { name: '主题页标题' }) as HTMLInputElement;
+  const titleBox = () => screen.getByRole('textbox', { name: '总结标题' }) as HTMLInputElement;
 
   it('改名途中标签先换到新 rel、索引还没刷新：沿用改名前的页面与框里的名字，不出「库中没有这个页面」', async () => {
     let resolve!: (rel: string | null) => void;

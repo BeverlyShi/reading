@@ -3,7 +3,7 @@
  *
  * 文档 = `输出/` 下的一篇 markdown，页头 `relations.parent` 写主题：文档挂在哪个主题，看的是这一条
  * 并上正文里链到主题的 `[[…]]`（见 outputTopicRels），正文本身开局是空的。
- * 文件名从「未命名文档」起，重名依次试「未命名文档 2」「未命名文档 3」……起名前缀可换（存量研究笔记迁移过来时用）。
+ * 文件名从「未命名总结」起，重名依次试「未命名总结 2」「未命名总结 3」……起名前缀可换（存量研究笔记迁移过来时用）。
  * 刷新文件树、索引与开标签留给调用方。
  */
 
@@ -13,7 +13,14 @@ import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { OUTPUT_DIR } from '@/services/wiki/wikiIndex';
 import { createFile } from '@/services/wiki/wikiService';
 
-export const UNTITLED_OUTPUT = '未命名文档';
+export const UNTITLED_OUTPUT = '未命名总结';
+/** 改叫「总结」之前新建的文档用的起名前缀：盘上还有这样起名的存量文件 */
+export const LEGACY_UNTITLED_OUTPUT = '未命名文档';
+
+/** 标题是不是新建时自动起的名字（新旧两种前缀，可带重名序号） */
+export function isUntitledOutputTitle(title: string): boolean {
+  return [UNTITLED_OUTPUT, LEGACY_UNTITLED_OUTPUT].some(name => title === name || new RegExp(`^${name} \\d+$`).test(title));
+}
 
 /** 盘上已知路径之外，createFile 撞上重名时最多再往后试几个名字 */
 const CREATE_RETRIES = 5;
@@ -61,5 +68,5 @@ export async function createTopicOutput(
     }
     return rel;
   }
-  throw lastError instanceof Error ? lastError : new Error('新建主题页失败，请重试');
+  throw lastError instanceof Error ? lastError : new Error('新建总结失败，请重试');
 }

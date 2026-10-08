@@ -94,7 +94,7 @@ const wikiStore = vi.hoisted(() => Object.assign(
 const loadBooks = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock('@/stores/bookStore', () => ({ useBookStore: (select: (value: { books: Book[]; loadBooks: typeof loadBooks }) => unknown) => select({ books: state.books, loadBooks }) }));
 vi.mock('@/services/topics/createOutput', async () => ({
-  nextOutputRel: (await vi.importActual<typeof import('@/services/topics/createOutput')>('@/services/topics/createOutput')).nextOutputRel,
+  ...await vi.importActual<typeof import('@/services/topics/createOutput')>('@/services/topics/createOutput'),
   createTopicOutput: state.createTopicOutput,
 }));
 vi.mock('@/services/topics/renameOutput', async importOriginal => ({
@@ -137,7 +137,10 @@ vi.mock('@/services/topics/migrateTopicNote', () => ({ migrateTopicNote: state.m
 vi.mock('sonner', () => ({ toast: state.toast }));
 vi.mock('@/stores/wikiStore', () => ({ useWikiStore: wikiStore }));
 vi.mock('@/stores/wikiIndexStore', () => ({ useWikiIndex: () => ({ index: state.index, refresh: state.refreshIndex }) }));
-vi.mock('@/services/wiki/pageView', () => ({ buildNameIndex: () => new Map() }));
+vi.mock('@/services/wiki/pageView', async importOriginal => ({
+  ...await importOriginal<typeof import('@/services/wiki/pageView')>(),
+  buildNameIndex: () => new Map(),
+}));
 vi.mock('@/components/wiki/useWikiDocument', () => ({
   SAVE_LABEL: { saved: '已保存', pending: '未保存', saving: '保存中', error: '保存失败' },
   useWikiDocument: () => state.doc,
@@ -173,6 +176,7 @@ vi.mock('@/components/wiki/TopicMaterialsRail', () => ({
     onNewKnowledge?: (kind: 'concept' | 'entity', bookId: string) => void;
     onDeleteOutput?: (output: { rel: string; title: string }) => void;
     onRenameOutput?: (output: { rel: string; title: string }) => void;
+    onAddExisting?: () => void;
   }) => {
     state.materialsProps(props);
     return (
@@ -182,6 +186,7 @@ vi.mock('@/components/wiki/TopicMaterialsRail', () => ({
         <button onClick={() => props.onNewKnowledge?.('concept', 'existing')}>新建概念</button>
         <button onClick={() => props.onDeleteOutput?.({ rel: '输出/稿一.md', title: '稿一' })}>删除文档</button>
         <button onClick={() => props.onRenameOutput?.({ rel: '输出/稿一.md', title: '稿一' })}>重命名文档</button>
+        <button onClick={() => props.onAddExisting?.()}>添加资料</button>
       </>
     );
   },
@@ -304,7 +309,7 @@ describe('WikiPage · 主题导入与导航竞态', () => {
     view.unmount();
   });
 
-  it('还没迁过的存量主题：迁完之前正文照旧是原生编辑器，头部还有目录开关', () => {
+  it('还没迁过的存量主题：迁完之前正文照旧是原生编辑器，头部不再出目录开关', () => {
     state.doc.fullText = withNoteText();
     // 迁移挂在半路，停在「还没迁过」这一帧
     state.migrateTopicNote.mockReturnValueOnce(new Promise(() => {}));
@@ -313,8 +318,7 @@ describe('WikiPage · 主题导入与导航竞态', () => {
     expect(editorProps.document).toBe(state.doc.document);
     expect(editorProps.onDocumentChange).toBe(state.doc.setDocument);
     expect(screen.queryByTitle('改源码')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '目录' }));
-    expect(state.workspace.toggleOutline).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('button', { name: '目录' })).not.toBeInTheDocument();
   });
 
   it('审阅锁定时不开放原生编辑器', () => {
@@ -354,6 +358,7 @@ describe('WikiPage · 主题导入与导航竞态', () => {
 
     const crumbs = within(screen.getByRole('navigation', { name: '主题导航' }));
     expect(crumbs.getByRole('heading', { level: 1, name: state.page.title })).toBeInTheDocument();
+    expect(crumbs.getByRole('button', { name: '切换总结：还没有总结' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '主题' }));
     expect(onOpenTopicsRoot).not.toHaveBeenCalled();
     await act(async () => { finishSave(true); });
@@ -448,7 +453,10 @@ describe('WikiPage · 主题导入与导航竞态', () => {
 describe('WikiPage · 主题工作区头部', () => {
   it('状态胶囊显示当前状态；改状态写进打开中的文档页头，toast 可撤销', async () => {
     render(<WikiPageView {...props()} />);
-    fireEvent.click(screen.getByRole('button', { name: '研究状态：待研究' }));
+    const pill = screen.getByRole('button', { name: '研究状态：待研究' });
+    expect(pill).toHaveClass('rounded-full');
+    expect(pill.querySelector('[data-status-dot="未解答"]')).not.toBeNull();
+    fireEvent.click(pill);
     const menu = await screen.findByRole('menu');
     expect(menu).toHaveTextContent('研究状态');
     fireEvent.click(within(menu).getByRole('menuitemradio', { name: '研究中' }));
@@ -458,24 +466,109 @@ describe('WikiPage · 主题工作区头部', () => {
     expect(state.doc.setStatus).toHaveBeenLastCalledWith('未解答');
   });
 
-  it('图钉切换固定到侧栏，已固定时换 title 与按下态', () => {
-    render(<WikiPageView {...props()} />);
-    fireEvent.click(screen.getByRole('button', { name: '固定到侧栏' }));
-    expect(useTopicPinsStore.getState().pins[state.root]).toEqual([state.page.rel]);
-    const pinned = screen.getByRole('button', { name: '已固定到侧栏，点击取消' });
-    expect(pinned).toHaveAttribute('aria-pressed', 'true');
-    expect(pinned).toHaveAttribute('title', '已固定到侧栏，点击取消');
-    fireEvent.click(pinned);
-    expect(useTopicPinsStore.getState().pins[state.root]).toEqual([]);
-    expect(screen.getByRole('button', { name: '固定到侧栏' })).toHaveAttribute('aria-pressed', 'false');
-  });
-
-  it('主题没有正文就不出目录；「⋯」是主题卡同款菜单', async () => {
+  it('「⋯」：固定到侧栏 / 取消固定、重命名主题、删除主题；停在概览时没有删除总结', async () => {
     render(<WikiPageView {...props()} />);
     expect(screen.queryByRole('button', { name: '目录' })).not.toBeInTheDocument();
+    // 页头不再有添加资料：只剩资料栏里那一个
+    expect(screen.getAllByRole('button', { name: '添加资料' })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: /固定到侧栏/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '地图' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '主题操作：主题' }));
+    let menu = await screen.findByRole('menu');
+    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['固定到侧栏', '重命名主题', '删除主题']);
+    expect(within(menu).queryByRole('menuitemradio')).toBeNull();
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '固定到侧栏' }));
+    expect(useTopicPinsStore.getState().pins[state.root]).toEqual([state.page.rel]);
+
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: '主题操作：主题' }));
+    menu = await screen.findByRole('menu');
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '从侧栏取消固定' }));
+    expect(useTopicPinsStore.getState().pins[state.root]).toEqual([]);
+  });
+});
+
+describe('WikiPage · 页头总结切换', () => {
+  const output = (rel: string, title: string, mtimeMs: number): WikiPage => ({
+    ...state.page, rel, type: 'output', title, mtimeMs, bookIds: [], linkNames: ['主题'],
+    relations: { ...state.page.relations, parent: ['主题'] },
+  });
+  const OLD = output('输出/旧稿.md', '旧稿', new Date(2026, 8, 3).getTime());
+  const NEW = output('输出/新稿.md', '新稿', new Date(2026, 9, 5).getTime());
+  let cleanup: () => void = () => {};
+
+  beforeEach(() => {
+    for (const item of [OLD, NEW]) {
+      state.index.byRel.set(item.rel, item);
+      state.index.byType.output.push(item);
+    }
+    state.index.backlinks.set(state.page.rel, [OLD.rel, NEW.rel]);
+    cleanup = () => {
+      for (const item of [OLD, NEW]) state.index.byRel.delete(item.rel);
+      state.index.byType.output = [];
+      state.index.backlinks.delete(state.page.rel);
+    };
+  });
+  afterEach(() => {
+    cleanup();
+    (state.workspace as { activeRel: string | null }).activeRel = null;
+  });
+
+  it('停在概览：第三段是最近一篇（不加粗）；下拉列全部总结（最近在前、带日期），选中走 openPeek', async () => {
+    render(<WikiPageView {...props()} />);
+    const trigger = screen.getByRole('button', { name: '切换总结：新稿' });
+    expect(trigger.querySelector('[data-current-output]')).toBeNull();
+    fireEvent.click(trigger);
     const menu = await screen.findByRole('menu');
-    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['固定到侧栏', '重命名', '删除主题']);
+    expect(menu).toHaveTextContent('主题的总结');
+    const items = within(menu).getAllByRole('menuitem');
+    expect(items.map(item => item.textContent)).toEqual(['新稿10月5日', '旧稿9月3日', '新建总结']);
+    expect(menu.querySelector('[data-selected]')).toBeNull();
+    fireEvent.click(items[1]);
+    expect(state.workspace.openPeek).toHaveBeenCalledWith(OLD.rel);
+  });
+
+  it('焦点在本主题某篇总结上：第三段是它（加粗）、菜单里打勾；「⋯」多出删除这篇总结，走确认框', async () => {
+    (state.workspace as { activeRel: string | null }).activeRel = OLD.rel;
+    render(<WikiPageView {...props()} />);
+    const trigger = screen.getByRole('button', { name: '切换总结：旧稿' });
+    expect(trigger.querySelector('[data-current-output]')).toHaveClass('font-semibold');
+    fireEvent.click(trigger);
+    const menu = await screen.findByRole('menu');
+    expect(menu.querySelector('[data-selected]')).toHaveTextContent('旧稿');
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: '主题操作：主题' }));
+    const more = await screen.findByRole('menu');
+    expect(within(more).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['固定到侧栏', '重命名主题', '删除这篇总结', '删除主题']);
+    fireEvent.click(within(more).getByRole('menuitem', { name: '删除这篇总结' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText('删除总结「旧稿」？')).toBeInTheDocument();
+  });
+
+  it('焦点在别的标签（原文等）：第三段退回最近一篇', () => {
+    (state.workspace as { activeRel: string | null }).activeRel = 'book:existing';
+    render(<WikiPageView {...props()} />);
+    expect(screen.getByRole('button', { name: '切换总结：新稿' }).querySelector('[data-current-output]')).toBeNull();
+  });
+
+  it('下拉末尾「新建总结」走新建链路', async () => {
+    render(<WikiPageView {...props()} />);
+    fireEvent.click(screen.getByRole('button', { name: '切换总结：新稿' }));
+    const menu = await screen.findByRole('menu');
+    await act(async () => { fireEvent.click(within(menu).getByRole('menuitem', { name: '新建总结' })); });
+    expect(state.createTopicOutput).toHaveBeenCalledWith(state.root, '主题', expect.any(Array));
+    expect(state.workspace.openPeek).toHaveBeenCalledWith('输出/未命名文档.md', { focusTitle: true });
+  });
+
+  it('没有总结：第三段写「还没有总结」，菜单里只有新建总结', async () => {
+    cleanup();
+    cleanup = () => {};
+    render(<WikiPageView {...props()} />);
+    fireEvent.click(screen.getByRole('button', { name: '切换总结：还没有总结' }));
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['新建总结']);
   });
 });
 
@@ -533,12 +626,12 @@ describe('WikiPage · 主题工作区资料', () => {
   it('新建文档：落盘后先刷新树与索引再开标签、左栏切回资料；撤销关标签、先作废欠着的保存再删文件', async () => {
     state.workspace.openPeek.mockImplementation(() => { state.calls.push('openPeek'); });
     render(<WikiPageView {...props()} />);
-    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: '新建主题页' })[0]); });
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: '新建总结' })[0]); });
     expect(state.createTopicOutput).toHaveBeenCalledWith(state.root, '主题', expect.any(Array));
     expect(state.calls).toEqual(['refreshTree', 'refreshIndex', 'openPeek']);
     expect(state.workspace.openPeek).toHaveBeenCalledWith('输出/未命名文档.md', { focusTitle: true });
     expect(state.workspace.revealMaterials).toHaveBeenCalled();
-    expect(state.toast).toHaveBeenLastCalledWith('已新建主题页，挂在这个主题的工作台里', expect.anything());
+    expect(state.toast).toHaveBeenLastCalledWith('已新建总结', expect.anything());
 
     await act(async () => { undoOf(state.toast.mock.lastCall)(); });
     const match = state.workspace.closeTabs.mock.lastCall?.[0] as (rel: string) => boolean;
@@ -581,7 +674,7 @@ describe('WikiPage · 删除文档', () => {
       const view = render(<WikiPageView {...props()} />);
       fireEvent.click(screen.getByRole('button', { name: '删除文档' }));
       const dialog = await screen.findByRole('alertdialog');
-      expect(within(dialog).getByText('删除主题页「稿一」？')).toBeInTheDocument();
+      expect(within(dialog).getByText('删除总结「稿一」？')).toBeInTheDocument();
       expect(dialog).toHaveTextContent('删除后无法在应用里恢复。有 1 个页面链接到它，删除后这些链接会失效。');
       fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
       await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
@@ -614,7 +707,7 @@ describe('WikiPage · 删除文档', () => {
     state.createTopicOutput.mockResolvedValueOnce(OUTPUT);
     state.toast.mockReturnValueOnce('created-toast');
     const view = render(<WikiPageView {...props()} />);
-    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: '新建主题页' })[0]); });
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: '新建总结' })[0]); });
     await confirmInDialog();
     await waitFor(() => expect(state.toast.dismiss).toHaveBeenCalledWith('created-toast'));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
@@ -624,7 +717,7 @@ describe('WikiPage · 删除文档', () => {
     state.createTopicOutput.mockResolvedValueOnce(OUTPUT);
     state.toast.mockReturnValueOnce('closed-toast');
     render(<WikiPageView {...props()} />);
-    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: '新建主题页' })[0]); });
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: '新建总结' })[0]); });
     (state.toast.mock.lastCall?.[1] as { onAutoClose: () => void }).onAutoClose();
     await confirmInDialog();
     await waitFor(() => expect(state.toast.success).toHaveBeenCalledTimes(2));
@@ -685,7 +778,7 @@ describe('WikiPage · 文档改名', () => {
     state.createTopicOutput.mockResolvedValueOnce(OUTPUT);
     state.toast.mockReturnValueOnce('created-toast');
     render(<WikiPageView {...props()} />);
-    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: '新建主题页' })[0]); });
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: '新建总结' })[0]); });
     state.calls = [];
     state.toast.mockClear();
 
@@ -711,11 +804,11 @@ describe('WikiPage · 文档改名', () => {
     expect(state.renameOutput).not.toHaveBeenCalled();
   });
 
-  it('清空：改成「未命名文档」，被别的文档占了就加序号', async () => {
-    seed(page(OUTPUT, 'output', '稿一'), page('输出/未命名文档.md', 'output', '未命名文档'));
+  it('清空：改成「未命名总结」，被别的文档占了就加序号', async () => {
+    seed(page(OUTPUT, 'output', '稿一'), page('输出/未命名总结.md', 'output', '未命名总结'));
     render(<WikiPageView {...props()} />);
     await act(async () => { await renameFrom()(OUTPUT, '', cardFlush); });
-    expect(state.renameOutput).toHaveBeenCalledWith(state.root, state.index, OUTPUT, '未命名文档 2');
+    expect(state.renameOutput).toHaveBeenCalledWith(state.root, state.index, OUTPUT, '未命名总结 2');
   });
 
   it('与其他类型页面同名（不分大小写）：toast.error 并返回 null，不 flush、不作废保存、不动盘', async () => {
@@ -769,7 +862,7 @@ describe('WikiPage · 存量主题的正文迁移', () => {
       ['discardWikiWrites', 'migrateTopicNote', 'adoptSavedContent', 'resumeWikiWrites', 'refreshTree', 'refreshIndex'],
     ));
     expect(state.doc.adoptSavedContent).toHaveBeenCalledWith(noNoteText());
-    expect(state.toast).toHaveBeenCalledWith('已把研究笔记转成主题页「研究笔记」，在工作台里');
+    expect(state.toast).toHaveBeenCalledWith('已把研究笔记转成主题总结「研究笔记」，在工作台里');
   });
 
   it('正文本来就是空的：只打标记，不报转成了文档', async () => {
@@ -785,7 +878,7 @@ describe('WikiPage · 存量主题的正文迁移', () => {
     expect(state.migrateTopicNote).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: '目录' })).not.toBeInTheDocument();
     expect(state.editorProps).not.toHaveBeenCalled();
-    expect(screen.getByText('这个主题还没有主题页')).toBeInTheDocument();
+    expect(screen.getByText('这个主题还没有总结')).toBeInTheDocument();
   });
 
   it('有待审查改动（只读）时不迁，正文照老样子渲染', async () => {
@@ -811,7 +904,7 @@ describe('WikiPage · 存量主题的正文迁移', () => {
 describe('WikiPage · 主题概览', () => {
   it('空状态的「新建文档」走新建文档那条链路', async () => {
     render(<WikiPageView {...props()} />);
-    const buttons = screen.getAllByRole('button', { name: '新建主题页' });
+    const buttons = screen.getAllByRole('button', { name: '新建总结' });
     await act(async () => { fireEvent.click(buttons[buttons.length - 1]); });
     expect(state.createTopicOutput).toHaveBeenCalledWith(state.root, state.page.title, expect.anything());
     expect(state.workspace.openPeek).toHaveBeenCalledWith('输出/未命名文档.md', { focusTitle: true });

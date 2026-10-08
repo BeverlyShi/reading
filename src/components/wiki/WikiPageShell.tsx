@@ -18,6 +18,7 @@
  * 挂载上限与焦点口径见 originalTabs），转写稿与已删资料仍是原文卡片。主题没有正文（`page.noResearchNote`）
  * 主标签照旧在，目录不出（没有正文可提取）。
  * 头部与左栏拿到一份 TopicWorkspace（开关标签、切左栏、目录开关），新建文档这类动作由调用方做完再回调。
+ * 进主题时除主标签外一个标签都没有（恢复完之后看），自动打开最近更新的那篇总结，每个主题只做一次。
  *
  * 右栏元信息跟着「聚焦栏当前标签」走；地图始终以主页面为 home，小窗与大窗共享同一探索状态。
  *
@@ -34,6 +35,7 @@ import { pageTypeOf, type WikiIndex, type WikiPage } from '@/services/wiki/wikiI
 import { useBookStore } from '@/stores/bookStore';
 import { cn } from '@/lib/utils';
 import { truncateTitle } from '@/components/topics/topicVisuals';
+import { topicOutputs } from '@/services/topics/topicStats';
 import { TopicSidePanel, type TopicPanelTab } from './TopicSidePanel';
 import { TopicDocumentLayout } from './TopicDocumentLayout';
 import { ColumnFrame } from './ColumnFrame';
@@ -135,6 +137,17 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   stateRef.current = state;
   // 主题工作区（给了 left）不画主标签：标签条只放用户开的文档与原文，概览卡在没开标签时自己占着内容区
   const hideMain = !!left;
+  // 进主题那一刻（标签恢复完之后）除主标签外什么都没开，就打开最近更新的那篇总结。
+  // 每个主题只做一次：之后用户自己把标签关光了，停在概览上，不再自动开
+  const autoOpenedTopic = useRef<string | null>(null);
+  const { enabled: tabsEnabled, restored: tabsRestored, openPeek: openTab } = tabs;
+  useEffect(() => {
+    if (!hideMain || !tabsEnabled || !tabsRestored || autoOpenedTopic.current === page.rel) return;
+    autoOpenedTopic.current = page.rel;
+    if (stateRef.current.panes.some(pane => pane.tabs.some(tab => !tab.main))) return;
+    const latest = topicOutputs(index, page.rel)[0];
+    if (latest) openTab(latest.rel);
+  }, [hideMain, tabsEnabled, tabsRestored, page.rel, index, openTab]);
   const books = useBookStore(s => s.books);
   const documentScrollRef = useRef<HTMLDivElement | null>(null);
   // 地图上标「已开着」的节点：主题页本身不算，它永远在
@@ -538,7 +551,6 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                             if (source) tabs.openPeek(source);
                             else tabs.openPeek(bookTabRel(id));
                           }}
-                          fromTopic={{ rel: page.rel, title: page.title, onOpen: workspace.openNote }}
                           locate={locate}
                           onLocated={clearAnchor}
                           startEditing={!!tab.startEditing}

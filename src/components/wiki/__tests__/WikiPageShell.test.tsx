@@ -838,6 +838,79 @@ describe('WikiPageShell · 主题工作区', () => {
   });
 });
 
+describe('WikiPageShell · 进主题默认开最近一篇总结', () => {
+  const original = window.matchMedia;
+  beforeEach(() => {
+    window.matchMedia = vi.fn().mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  });
+  afterEach(() => {
+    window.matchMedia = original;
+  });
+
+  const OLD = '输出/旧稿.md';
+  const NEW = '输出/新稿.md';
+  const pageTabTexts = () => within(screen.getByRole('tablist', { name: '页面标签' })).queryAllByRole('tab').map(tab => tab.textContent);
+
+  async function renderTopic(withOutputs: boolean) {
+    const files: Record<string, string> = { ...FILES };
+    const mtimes: Record<string, number> = {};
+    if (withOutputs) {
+      files[OLD] = '---\nrelations:\n  parent: [久期是什么]\n---\n\n旧\n';
+      files[NEW] = '---\nrelations:\n  parent: [久期是什么]\n---\n\n新\n';
+      mtimes[OLD] = 1_000;
+      mtimes[NEW] = 2_000;
+    }
+    const index = await buildWikiIndex({
+      listTree: async () => Object.keys(files).map(rel => ({ relPath: rel, name: rel.split('/').pop()!, isDir: false, mtimeMs: mtimes[rel] })),
+      readFile: async (rel: string) => files[rel] ?? '',
+    });
+    return render(
+      <WikiPageShell
+        page={index.byRel.get(QUESTION)!}
+        title="久期是什么"
+        header={<h1>久期是什么</h1>}
+        index={index}
+        names={buildNameIndex(index)}
+        onOpenPage={vi.fn()}
+        onOpenBook={vi.fn()}
+        head={() => <div data-testid="ws-head" />}
+        left={openPeek => <button onClick={() => openPeek(CONCEPT)}>开概念</button>}
+        body={() => <h2>笔记正文</h2>}
+      />,
+    );
+  }
+
+  it('有总结、除主标签外没开标签：进主题就打开最近更新的那篇并切过去', async () => {
+    await renderTopic(true);
+    await waitFor(() => expect(pageTabTexts()).toEqual(['新稿']));
+    expect(within(screen.getByRole('tablist', { name: '页面标签' })).getByRole('tab', { selected: true })).toHaveTextContent('新稿');
+  });
+
+  it('一篇总结都没有：不开标签，停在概览', async () => {
+    await renderTopic(false);
+    await act(async () => {});
+    expect(pageTabTexts()).toEqual([]);
+  });
+
+  it('用户自己把标签关光后不再自动打开', async () => {
+    await renderTopic(true);
+    await waitFor(() => expect(pageTabTexts()).toEqual(['新稿']));
+    closeTab('新稿');
+    await act(async () => {});
+    expect(pageTabTexts()).toEqual([]);
+  });
+
+  it('恢复出来的标签已经有了：不再另开总结', async () => {
+    const view = await renderTopic(false);
+    fireEvent.click(screen.getByRole('button', { name: '开概念' }));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); });
+    view.unmount();
+    await renderTopic(true);
+    await act(async () => {});
+    expect(pageTabTexts()).toEqual(['概念 · 某个概念']);
+  });
+});
+
 describe('WikiPageShell · 大小窗口共享探索', () => {
   const original = window.matchMedia;
   beforeEach(() => {

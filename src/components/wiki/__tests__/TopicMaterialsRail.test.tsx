@@ -94,7 +94,7 @@ describe('工作台组', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '稿一' }));
     expect(props.onOpenPage).toHaveBeenCalledWith('输出/稿一.md');
-    fireEvent.click(screen.getByRole('button', { name: '新建主题页' }));
+    fireEvent.click(screen.getByRole('button', { name: '新建总结' }));
     expect(props.onNewOutput).toHaveBeenCalledOnce();
 
     view.rerender(<TopicMaterialsRail {...props} focusedRel="输出/稿一.md" />);
@@ -106,15 +106,15 @@ describe('工作台组', () => {
     base.index.backlinks.set(TOPIC, []);
     renderRail({}, base.index, base.topic);
     expect(screen.queryByText('还没有主题页')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '新建主题页' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '新建总结' })).toBeInTheDocument();
   });
 
   it('文档行「⋯」：重命名、分隔线、删除，都交给调用方；两个回调都不给就不出', async () => {
     const onRenameOutput = vi.fn();
     const onDeleteOutput = vi.fn();
     const { props, view } = renderRail({ onRenameOutput, onDeleteOutput });
-    expect(screen.getAllByRole('button', { name: /^主题页操作：/ })).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: '主题页操作：稿一' }));
+    expect(screen.getAllByRole('button', { name: /^总结操作：/ })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: '总结操作：稿一' }));
     let menu = await screen.findByRole('menu');
     expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['重命名', '删除']);
     expect(within(menu).getAllByRole('separator')).toHaveLength(1);
@@ -122,14 +122,14 @@ describe('工作台组', () => {
     expect(onRenameOutput).toHaveBeenCalledWith(expect.objectContaining({ rel: '输出/稿一.md', title: '稿一' }));
     await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
 
-    fireEvent.click(screen.getByRole('button', { name: '主题页操作：稿一' }));
+    fireEvent.click(screen.getByRole('button', { name: '总结操作：稿一' }));
     menu = await screen.findByRole('menu');
     fireEvent.click(within(menu).getByRole('menuitem', { name: '删除' }));
     expect(onDeleteOutput).toHaveBeenCalledWith(expect.objectContaining({ rel: '输出/稿一.md', title: '稿一' }));
     await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
 
     view.rerender(<TopicMaterialsRail {...props} onRenameOutput={undefined} />);
-    fireEvent.click(screen.getByRole('button', { name: '主题页操作：稿一' }));
+    fireEvent.click(screen.getByRole('button', { name: '总结操作：稿一' }));
     menu = await screen.findByRole('menu');
     expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['删除']);
     expect(within(menu).queryByRole('separator')).not.toBeInTheDocument();
@@ -137,7 +137,7 @@ describe('工作台组', () => {
     await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
 
     view.rerender(<TopicMaterialsRail {...props} onRenameOutput={undefined} onDeleteOutput={undefined} />);
-    expect(screen.queryByRole('button', { name: /^主题页操作：/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^总结操作：/ })).not.toBeInTheDocument();
   });
 });
 

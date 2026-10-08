@@ -5,7 +5,7 @@
  * markdown 页的 `[[…]]` 与 `[文字](路径.md)`、页头 relations、原生主题 JSON 的 wikiLink 节点与 link 标记，
  * 是否指向旧文档按索引同一套名字解析。每页写盘记人工编辑；某一页改写失败跳过、不回滚。
  *
- * 起名规则（planOutputRename，纯函数）按顺序：清洗 → 没变 → 清空取「未命名文档」→ 只改大小写 → 保留名 → 查重。
+ * 起名规则（planOutputRename，纯函数）按顺序：清洗 → 没变 → 清空取「未命名总结」（本来就是自动起的名字则不动）→ 只改大小写 → 保留名 → 查重。
  * 只改大小写一律不支持：macOS 默认不分大小写，`稿.md` 与 `稿.MD` 是同一个文件，「先建后删」有删掉原文件的可能。
  *
  * 作废欠着的保存、标签换 rel（renameRel）、刷新树与索引留给调用方。
@@ -16,7 +16,7 @@ import { buildNameIndex } from '@/services/wiki/pageView';
 import { OUTPUT_DIR, type WikiIndex } from '@/services/wiki/wikiIndex';
 import { createFile, deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
 import { cleanPageTitle, isReservedPageName, treeFileTitles } from './createKnowledge';
-import { nextOutputRel } from './createOutput';
+import { isUntitledOutputTitle, nextOutputRel } from './createOutput';
 import { rewriteTopicLinksInText } from './renameTopic';
 
 export const CASE_ONLY_MESSAGE = '暂不支持只改大小写';
@@ -52,6 +52,7 @@ export function planOutputRename({ index, tree, rel, input }: {
   if (title === current) return { kind: 'same' };
   const entries = [...tree];
   if (!title) {
+    if (isUntitledOutputTitle(current)) return { kind: 'same' };
     const taken = [...index.byRel.keys(), ...entries.map(entry => entry.relPath)].filter(item => item !== rel);
     title = fileTitleOf(nextOutputRel(taken));
     if (title === current) return { kind: 'same' };
