@@ -12,7 +12,7 @@
  * 整块，分屏时缩成 240 文字栏。非主题页局部关系图钉在最右；主题页合并到左侧资料 / 关系面板。
  *
  * 主题页（给了 left）是主题工作区：头部（head）横跨整宽，下面是整宽的标签条，再下面是正文滚动区，
- * 页头「地图」开关打开的地图抽屉（TopicMapDrawer，340 宽）挂在标签条下方、与正文并排（分屏时在最右那栏里）：
+ * 页头「地图」开关打开的地图抽屉（TopicMapDrawer，shadcn Drawer 从右侧滑出、盖在正文上，非模态）：
  * 上半是以焦点标签为中心的一层局部关系图，下半是 left 渲染的引用列表。标签区与正文都不套卡片，正文直接铺白；
  * 标签只显示名字（书名 / 页面标题），不带类型前缀与类型点；标签末尾「+」新建或打开本主题的总结；
  * 主标签（主题概览）在这里不画出来（TabStrip 的 hideMain），一个标签都没开时内容区就是概览卡；
@@ -363,16 +363,17 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     toggleOutline,
   };
 
-  const drawer = (docked: boolean) => (left && mapOpen ? (
+  // vaul 的抽屉是 portal 到 body 的浮层，放在哪一层渲染都一样；关着时不挂（里面的地图随之卸载）
+  const drawer = left && mapOpen ? (
     <TopicMapDrawer
-      docked={docked}
+      open
       onClose={() => setMapOpen(false)}
       onExpand={() => void openMap()}
       graph={<RelationGraph onContainer={setMapContainer} />}
     >
       {left(openFromRail, focusedRel, workspace)}
     </TopicMapDrawer>
-  ) : null);
+  ) : null;
 
   // 窄屏：不开标签页，正文整页滚动；地图抽屉照样盖在右侧。
   if (!tabs.enabled) {
@@ -405,7 +406,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
             )}
           </div>
         </div>
-        {drawer(false)}
+        {drawer}
         </div>
       </div>
     );
@@ -617,7 +618,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                   );
                 })}
               </div>
-              {paneIndex === state.panes.length - 1 && drawer(true)}
+              {paneIndex === state.panes.length - 1 && drawer}
               </div>
             </div>
           ))}

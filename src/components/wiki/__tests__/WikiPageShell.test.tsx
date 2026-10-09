@@ -281,7 +281,8 @@ describe('WikiPageShell · 标签页', () => {
     const outline = screen.getByRole('navigation', { name: '文档目录' });
     const card = editor.closest('[data-doc-card]');
     expect(outline.closest('aside')?.parentElement).toBe(card?.parentElement);
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    // 目录不是弹层（页面上唯一的 dialog 是地图抽屉）
+    expect(screen.queryAllByRole('dialog').map(dialog => dialog.getAttribute('aria-labelledby') && within(dialog).queryByText('地图') ? '地图' : '?')).toEqual(['地图']);
     // 目录里的「收起」：缩成一列小横线，点它展开回来
     fireEvent.click(screen.getByRole('button', { name: '收起目录' }));
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -457,21 +458,21 @@ describe('WikiPageShell · 主题地图抽屉', () => {
   it('默认关着、没有右栏也不挂地图；开了是右侧抽屉，局部图以主题为中心；✕ 与 Esc 都能关', async () => {
     await renderTopic();
     expect(rail()).toBeNull();
-    expect(screen.queryByRole('complementary', { name: '地图' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: '地图' })).not.toBeInTheDocument();
     expect(screen.queryByTestId('inline-map')).not.toBeInTheDocument();
     openDrawer();
     expect(screen.getByRole('button', { name: '地图' })).toHaveAttribute('aria-pressed', 'true');
-    const drawer = screen.getByRole('complementary', { name: '地图' });
+    const drawer = screen.getByRole('dialog', { name: '地图' });
     expect(within(drawer).getByTestId('inline-map')).toHaveAttribute('data-home', `page:${QUESTION}`);
     expect(within(drawer).getByRole('button', { name: '预览资料' })).toBeInTheDocument();
     // 主题元信息（右栏附加内容）不进抽屉
     expect(screen.queryByText('主题元信息')).not.toBeInTheDocument();
     fireEvent.click(within(drawer).getByRole('button', { name: '关闭地图' }));
-    expect(screen.queryByRole('complementary', { name: '地图' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: '地图' })).not.toBeInTheDocument();
     expect(screen.queryByTestId('inline-map')).not.toBeInTheDocument();
     openDrawer();
-    fireEvent.keyDown(within(screen.getByRole('complementary', { name: '地图' })).getByRole('button', { name: '预览资料' }), { key: 'Escape' });
-    expect(screen.queryByRole('complementary', { name: '地图' })).not.toBeInTheDocument();
+    fireEvent.keyDown(within(screen.getByRole('dialog', { name: '地图' })).getByRole('button', { name: '预览资料' }), { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: '地图' })).not.toBeInTheDocument();
   });
 
   it('局部图中心跟着焦点标签走：开出概念就以它为中心，关掉回到主题', async () => {
@@ -493,7 +494,7 @@ describe('WikiPageShell · 主题地图抽屉', () => {
     expect(screen.getByTestId('expanded-map')).toBeInTheDocument();
     fireEvent.click(screen.getByText('从地图打开概念'));
     expect(screen.queryByTestId('expanded-map')).not.toBeInTheDocument();
-    expect(screen.getByRole('complementary', { name: '地图' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: '地图' })).toBeInTheDocument();
     expect(document.querySelector(`[data-peek="${CONCEPT}"]`)).toBeInTheDocument();
     expect(rail()).toBeNull();
   });
@@ -575,23 +576,17 @@ describe('WikiPageShell · 主题工作区', () => {
     return { ...utils, onOpenBook, onOpenPage, index, rerenderTitle: (title: string) => utils.rerender(build(title)) };
   }
 
-  it('头部 → 整宽标签条 → 正文与地图抽屉并排；主标签不画出来，标签条空着也在，内容区就是概览卡', async () => {
+  it('头部 → 整宽标签条 → 正文；地图抽屉是右侧浮层；主标签不画出来，标签条空着也在，内容区就是概览卡', async () => {
     const { rerenderTitle } = await renderWorkspace();
     const head = screen.getByTestId('ws-head');
     expect(screen.queryByRole('complementary', { name: '主题资料与关系' })).not.toBeInTheDocument();
-    const drawer = screen.getByRole('complementary', { name: '地图' });
+    const drawer = screen.getByRole('dialog', { name: '地图' });
     const tablist = screen.getByRole('tablist', { name: '页面标签' });
-    expect(head.compareDocumentPosition(drawer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // 抽屉是从右侧滑出、盖在正文上的浮层（portal 到 body）：不在头部里、不在标签条里、不占布局
     expect(head.contains(drawer)).toBe(false);
-    // 抽屉挂在标签条下方：标签条在它前面、不在它里面，也不跟它挤在同一行
-    expect(tablist.compareDocumentPosition(drawer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(drawer.contains(tablist)).toBe(false);
-    expect(drawer.parentElement?.contains(tablist)).toBe(false);
-    // 抽屉与正文滚动区是兄弟：同在标签条下面那一行
-    expect(drawer.parentElement?.contains(screen.getByRole('heading', { name: '笔记正文' }))).toBe(true);
-    expect(drawer).toHaveClass('w-[340px]', 'border-l', 'border-border');
-    expect(drawer.className).not.toMatch(/shadow/);
-    expect(drawer).not.toHaveClass('absolute');
+    expect(drawer).toHaveAttribute('data-side', 'right');
+    expect(drawer).toHaveClass('fixed', 'w-[360px]');
 
     // 一个标签都没开：标签条还在，只是不画主题名那一格；没有前进后退
     expect(pageTabTexts()).toEqual([]);
@@ -682,7 +677,7 @@ describe('WikiPageShell · 主题工作区', () => {
     fireEvent.click(screen.getByText('从地图打开原文'));
     expect(onOpenBook).not.toHaveBeenCalled();
     expect(screen.queryByTestId('expanded-map')).not.toBeInTheDocument();
-    expect(screen.getByRole('complementary', { name: '地图' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: '地图' })).toBeInTheDocument();
     expect(activePageTab()).toHaveTextContent(BOOK_TITLE);
     expect(screen.getByRole('article', { name: '原文' })).toHaveAttribute('data-peek', 'book:b1');
     expect(pageTabTexts()).toHaveLength(2);
@@ -721,7 +716,7 @@ describe('WikiPageShell · 主题工作区', () => {
     expect(map).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(map);
     expect(map).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.queryByRole('complementary', { name: '地图' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: '地图' })).not.toBeInTheDocument();
   });
 
   it('研究笔记已删：标签条空着，概览卡照旧在，目录开着也不出目录、也没有收起条（没有正文可提取）', async () => {

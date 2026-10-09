@@ -50,8 +50,8 @@ describe('TopicMapDrawer', () => {
   it('头部只有「地图」、放大和关闭；焦点在抽屉里按 Esc 关', () => {
     const onClose = vi.fn();
     const onExpand = vi.fn();
-    render(<TopicMapDrawer onClose={onClose} onExpand={onExpand} graph={<div data-testid="graph" />}><button>里面</button></TopicMapDrawer>);
-    const drawer = screen.getByRole('complementary', { name: '地图' });
+    render(<TopicMapDrawer open onClose={onClose} onExpand={onExpand} graph={<div data-testid="graph" />}><button>里面</button></TopicMapDrawer>);
+    const drawer = screen.getByRole('dialog', { name: '地图' });
     expect(within(drawer).getByRole('heading', { name: '地图' })).toBeInTheDocument();
     expect(within(drawer).getAllByRole('button').map(button => button.getAttribute('aria-label') ?? button.textContent))
       .toEqual(['在全库地图中查看', '关闭地图', '里面']);

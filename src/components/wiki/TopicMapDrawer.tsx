@@ -1,15 +1,14 @@
 /**
  * TopicMapDrawer — 主题工作区的「地图」抽屉（页头「地图」按钮开关），取代原来的左栏（资料 / 关系）。
  *
- * 宽屏（docked）挂在标签条下方、与正文滚动区并排：340 宽、左边一条 1px 线、不带投影，标签条整宽铺过它头顶；
- * 窄屏仍是从右侧滑出、盖在正文上的那一版（样式与 ui/sheet 的 SheetContent 一致）。两种都**不是模态**：
- * 没有遮罩、不抢焦点，用户要边看地图边写。头部只有「地图」+ 放大到全库地图 + 关闭；焦点在抽屉里按 Esc 也关。
+ * ui/drawer（shadcn Drawer 样式、base-ui Dialog 引擎）从右侧滑出、盖在正文上，360 宽；宽窄屏同一套。**不是模态**：
+ * 没有遮罩、不抢焦点、不困焦点，用户要边看地图边写。头部只有「地图」+ 放大到全库地图 + 关闭；焦点在抽屉里按 Esc 也关。
  *
  * 内容自上而下：以当前焦点为中心的一层局部关系图（外壳把 KnowledgeMap portal 进 graph 槽位）、
  * 引用列表（TopicMapList）。
  */
 
-import { useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { BookOpen, ChevronRight, Download, FileText, Lightbulb, LogOut, Maximize2, MoreHorizontal, PenLine, Plus, User, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { referencedBookIds } from '@/services/wiki/bookReference';
@@ -25,6 +24,7 @@ import {
 import { FormatIcon } from '@/components/topics/topicVisuals';
 import { MENU_ITEM } from '@/components/topics/TopicActionsMenu';
 import { TREE_ACTION } from '@/components/topics/workspaceTree';
+import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from '@/components/ui/drawer';
 import { bookIdOfTabRel, bookTabRel } from './DocCard';
 import type { OpenPeek } from './peekContext';
 
@@ -33,9 +33,8 @@ const ROW = 'flex h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 text-lef
 const CAPTION = 'px-2 pb-1 text-xs font-semibold text-muted-foreground';
 const NOTE = 'px-2 py-1 text-xs leading-relaxed text-muted-foreground/80';
 
-export function TopicMapDrawer({ docked = false, onClose, onExpand, graph, children }: {
-  /** 宽屏：在布局流里与正文并排；不给就是窄屏那种盖在正文上的浮层 */
-  docked?: boolean;
+export function TopicMapDrawer({ open, onClose, onExpand, graph, children }: {
+  open: boolean;
   onClose: () => void;
   /** 放大成全库地图（定位到当前中心） */
   onExpand: () => void;
@@ -43,37 +42,47 @@ export function TopicMapDrawer({ docked = false, onClose, onExpand, graph, child
   graph: ReactNode;
   children?: ReactNode;
 }) {
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape' || event.defaultPrevented) return;
-    event.stopPropagation();
-    onClose();
-  };
+  const popupRef = useRef<HTMLDivElement>(null);
   return (
-    <aside
-      aria-label="地图"
-      data-map-drawer=""
-      onKeyDown={onKeyDown}
-      className={cn(
-        'flex flex-col border-l border-border bg-background',
-        docked
-          ? 'relative w-[340px] shrink-0'
-          : 'absolute inset-y-0 right-0 z-30 w-[360px] max-w-full shadow-xl animate-in slide-in-from-right duration-200',
-      )}
+    // 非模态：没有遮罩、不锁页面、不困焦点，用户要边看地图边写。点外面不关（点正文是常态）；
+    // Esc 只在焦点落在抽屉里时关——正文里的 Esc 另有用途（关目录、关标签），不能顺手把地图也关了
+    <Drawer
+      open={open}
+      modal={false}
+      disablePointerDismissal
+      onOpenChange={(next, details) => {
+        if (next) return;
+        if (details.reason === 'escape-key' && !popupRef.current?.contains(details.event.target as Node)) {
+          details.cancel();
+          details.allowPropagation(); // 这下 Esc 不归抽屉：别截住，让工作区自己的 Esc 处理照常收到
+          return;
+        }
+        onClose();
+      }}
     >
-      <div className="flex h-11 shrink-0 items-center gap-1 pr-2 pl-4">
-        <h2 className="flex-1 text-[13px] font-semibold">地图</h2>
-        <button type="button" aria-label="在全库地图中查看" title="在全库地图中查看" onClick={onExpand} className={ICON_BTN}>
-          <Maximize2 className="size-3" />
-        </button>
-        <button type="button" aria-label="关闭地图" title="关闭地图" onClick={onClose} className={ICON_BTN}>
-          <X className="size-3.5" />
-        </button>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-6">
-        {graph}
-        {children}
-      </div>
-    </aside>
+      <DrawerContent
+        ref={popupRef}
+        side="right"
+        overlay={false}
+        initialFocus={false}
+        data-map-drawer=""
+        className="w-[360px] max-w-full shadow-xl sm:max-w-none"
+      >
+        <DrawerHeader className="flex h-11 flex-row items-center gap-1 p-0 pr-2 pl-4 md:gap-1">
+          <DrawerTitle className="flex-1 text-[13px]">地图</DrawerTitle>
+          <button type="button" aria-label="在全库地图中查看" title="在全库地图中查看" onClick={onExpand} className={ICON_BTN}>
+            <Maximize2 className="size-3" />
+          </button>
+          <button type="button" aria-label="关闭地图" title="关闭地图" onClick={onClose} className={ICON_BTN}>
+            <X className="size-3.5" />
+          </button>
+        </DrawerHeader>
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-6">
+          {graph}
+          {children}
+        </div>
+      </DrawerContent>
+    </Drawer>
   );
 }
 
