@@ -1,7 +1,8 @@
 /**
  * TableControls — 表格的工具条与行列抓手（wiki 编辑器 · 输出文档共用）
  *
- * 光标进表格（或选中整行 / 整列 / 一片格子 / 整张表）时，表格上方浮出工具条；鼠标移到表格上时，
+ * 选中了表格的一部分（整行 / 整列 / 一片格子 / 整张表）时，表格上方浮出工具条；光标只是落在格子里打字
+ * 不出，免得挡字。鼠标移到表格上时，
  * 每行左边出竖抓手、每列上方出横抓手、左上角出整表抓手。点抓手选中，按住 ⇧ 再点连选。
  * 操作本身都在 tableActions，这里只管画在哪、什么时候出。
  *
@@ -12,7 +13,6 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react';
 import { useEditorState, type Editor } from '@tiptap/react';
-import { TextSelection } from '@tiptap/pm/state';
 import { TableMap, findTable } from '@tiptap/pm/tables';
 import {
   ArrowDownToLine,
@@ -147,7 +147,7 @@ function toolGroups(mode: TableMode, top: number): ToolItem[][] {
   if (mode === 'rows') return [rowAdd, [clear], [delRow], [delTable]];
   if (mode === 'cols') return [colAdd, [clear], [delCol], [delTable]];
   if (mode === 'cells') return [rowAdd, colAdd, [clear], [delRow, delCol], [delTable]];
-  // 光标在格子里 / 整张表选中
+  // 整张表选中
   return [rowAdd, colAdd, [delRow, delCol], [delTable]];
 }
 
@@ -156,14 +156,13 @@ export function TableControls({ editor, container }: {
   /** 定位容器：浮层按它的左上角摆，要求它是 position: relative 且随正文一起滚 */
   container: HTMLElement | null;
 }) {
-  // 选区落在哪张表、哪种选法；文字选中（非空的文本选区）时工具条让位给文字气泡菜单
+  // 选区落在哪张表、哪种选法
   const active = useEditorState({
     editor,
     selector: ({ editor: instance }) => {
       if (!instance || !instance.isEditable) return null;
       const target = tableTarget(instance.state);
       if (!target) return null;
-      const { selection } = instance.state;
       return {
         pos: target.pos,
         mode: target.mode,
@@ -172,7 +171,6 @@ export function TableControls({ editor, container }: {
         left: target.left,
         right: target.right,
         focused: instance.isFocused,
-        textSelected: selection instanceof TextSelection && !selection.empty,
       };
     },
   });
@@ -244,7 +242,8 @@ export function TableControls({ editor, container }: {
   if (!editor || !editor.isEditable || !layout || layout.pos !== targetPos) return null;
 
   const on = isActive && active.pos === layout.pos ? active : null;
-  const showBar = !!on && !on.textSelected;
+  // 只认「选中」：光标在格子里（含格子里选中几个字，那归文字气泡菜单）不出
+  const showBar = !!on && on.mode !== 'cursor';
   const keep = (event: ReactMouseEvent) => event.preventDefault();
 
   const gripClass = 'absolute flex items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground';
