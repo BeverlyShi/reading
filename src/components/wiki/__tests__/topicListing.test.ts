@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { topicMembers } from '@/services/wiki/topicRegions';
 import { topicListing, type TopicListRow } from '../topicListing';
-import { referenceGroups } from '../wikiLinkCandidates';
 import {
   BACKLINKER, DURATION, EXCERPT, FED, NOTE, OTHER_EXCERPT, OTHER_OUT, OTHER_TOPIC, RATE, SGOV, SUMMARY, TOPIC,
   fixtureBooks, fixtureGraph, fixtureIndex,
@@ -13,7 +12,7 @@ const flat = (rows: TopicListRow[]) => rows.flatMap(row => [row.id, ...(row.sate
 async function listing(focusId: string | null = null) {
   const index = await fixtureIndex();
   const graph = fixtureGraph(index);
-  return { index, graph, result: topicListing({ graph, topicId, focusId, books: fixtureBooks(), index }) };
+  return { index, graph, result: topicListing({ graph, topicId, focusId, books: fixtureBooks() }) };
 }
 
 describe('topicListing · 组 1 本主题', () => {
@@ -53,49 +52,57 @@ describe('topicListing · 组 1 本主题', () => {
     expect(cited((await listing(topicId)).result.members)).toEqual([]);
   });
 
+  it('焦点页自己标「本页」', async () => {
+    const { result } = await listing(`page:${NOTE}`);
+    expect(result.members.filter(row => row.current).map(row => [row.id, row.label])).toEqual([[`page:${NOTE}`, '本页']]);
+    expect((await listing(null)).result.members.some(row => row.current)).toBe(false);
+  });
+
   it('主题里什么都没有：组 1 为空', async () => {
     const index = await fixtureIndex({ [TOPIC]: ['正文\n', 1] });
-    const result = topicListing({ graph: fixtureGraph(index), topicId, focusId: null, books: fixtureBooks(), index });
+    const result = topicListing({ graph: fixtureGraph(index), topicId, focusId: null, books: fixtureBooks() });
     expect(result).toEqual({ members: [], linked: [] });
   });
 });
 
-describe('topicListing · 组 2 关联的内容', () => {
-  it('只含框里来源与主题页链接出去、落在框外的目标；去重，按 原文 → 总结 → 概念 → 实体 → 主题 → 摘录', async () => {
+describe('topicListing · 框外按区域分组', () => {
+  it('框里链接出去的按落在哪块主题区域分组：组名=区域名，行里只写类型；主题本身被链接标「被引用」；没区域的进「其他」排最后', async () => {
     const { result } = await listing();
-    expect(result.linked.map(row => [row.id, row.label])).toEqual([
-      ['book:b5', '原文 · 外部主题'],
-      ['book:b9', '原文 · 美债'],
-      [`page:${OTHER_OUT}`, '总结 · 外部主题'],
-      [`page:${RATE}`, '概念'],
-      [`page:${OTHER_TOPIC}`, '主题'],
-      [`page:${OTHER_EXCERPT}`, '摘录 · 《外部书》'],
+    expect(result.linked.map(group => [group.title, group.rel ?? null, group.cited, group.rows.map(row => [row.id, row.label])])).toEqual([
+      ['外部主题', OTHER_TOPIC, true, [
+        ['book:b5', '原文'],
+        [`page:${OTHER_OUT}`, '总结'],
+        [`page:${OTHER_EXCERPT}`, '摘录'],
+      ]],
+      ['其他', null, false, [
+        ['book:b9', '原文'],
+        [`page:${RATE}`, '概念'],
+      ]],
     ]);
-    const ids = result.linked.map(row => row.id);
-    // 反向链接（链进框里的）不进，框内目标不进
+    const ids = result.linked.flatMap(group => group.rows.map(row => row.id));
+    // 反向链接（链进框里的）不进，框内目标不进，主题本身不当一行
     expect(ids).not.toContain(`page:${BACKLINKER}`);
     expect(ids).not.toContain(`page:${DURATION}`);
     expect(ids).not.toContain(topicId);
+    expect(ids).not.toContain(`page:${OTHER_TOPIC}`);
   });
 
-  it('「类型 · 挂在哪」与 [[ 菜单同一口径', async () => {
-    const { index, result } = await listing();
-    const books = fixtureBooks();
-    for (const row of result.linked) {
-      if (row.type === 'excerpt' || row.id === 'book:b9') continue; // 摘录不进菜单；b9 不在书库
-      const item = referenceGroups({ index, books, query: row.title }).flatMap(group => group.items)
-        .find(candidate => candidate.target === (row.bookId ? `book:${row.bookId}` : row.rel));
-      expect(item?.detail).toBe(row.label);
-    }
+  it('只链了主题本身：那一组只有组名', async () => {
+    const index = await fixtureIndex({
+      [TOPIC]: ['---\nbook_ids: [b1]\n---\n\n见 [[外部主题]]\n', 1],
+      [OTHER_TOPIC]: ['---\nbook_ids: [b5]\n---\n\n正文\n', 1],
+    });
+    const result = topicListing({ graph: fixtureGraph(index), topicId, focusId: null, books: fixtureBooks() });
+    expect(result.linked).toEqual([{ topicId: `page:${OTHER_TOPIC}`, title: '外部主题', rel: OTHER_TOPIC, cited: true, rows: [] }]);
   });
 
-  it('框里没有往外链的：组 2 为空', async () => {
+  it('框里没有往外链的：没有框外分组', async () => {
     const index = await fixtureIndex({
       [TOPIC]: ['---\nbook_ids: [b1]\n---\n\n正文\n', 1],
       [NOTE]: ['---\nrelations:\n  parent: [美债]\n---\n\n[[book:b1]]\n', 2],
       [BACKLINKER]: ['链到 [[入门笔记]]\n', 3],
     });
-    const result = topicListing({ graph: fixtureGraph(index), topicId, focusId: null, books: fixtureBooks(), index });
+    const result = topicListing({ graph: fixtureGraph(index), topicId, focusId: null, books: fixtureBooks() });
     expect(result.members.map(row => row.id)).toEqual(['book:b1', `page:${NOTE}`]);
     expect(result.linked).toEqual([]);
   });

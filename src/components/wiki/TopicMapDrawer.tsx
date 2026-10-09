@@ -15,23 +15,36 @@ import type { RelationMap } from '@/services/wiki/relationMapTypes';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import type { KnowledgeKind } from '@/services/topics/createKnowledge';
 import { useBookStore } from '@/stores/bookStore';
+import { useMapHoverStore } from '@/stores/mapHoverStore';
 import type { Book } from '@/types/book';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { FormatIcon } from '@/components/topics/topicVisuals';
 import { MENU_ITEM } from '@/components/topics/TopicActionsMenu';
 import { TREE_ACTION } from '@/components/topics/workspaceTree';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from '@/components/ui/drawer';
 import { bookIdOfTabRel, bookTabRel } from './DocCard';
 import type { OpenPeek } from './peekContext';
-import { topicListing, type TopicListRow } from './topicListing';
+import { topicListing, type TopicListGroup, type TopicListRow } from './topicListing';
 
 const ICON_BTN = 'flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring';
-const ROW = 'flex h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-[13px] outline-hidden hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring';
-const CAPTION = 'px-2 pb-1 text-xs font-semibold text-muted-foreground';
+/** 列表行：左边空出组名前色块那一格，标题与组名对齐 */
+const ROW = 'flex h-[30px] w-full min-w-0 items-center gap-2 rounded-md pr-2 pl-7 text-left text-[13px] outline-hidden data-[hover]:bg-muted focus-visible:ring-2 focus-visible:ring-ring';
 /** 行右侧的类型小字 */
 const DETAIL = 'max-w-[50%] shrink-0 truncate text-xs text-muted-foreground';
+/** 组名行里的小图标按钮（添加资料 / 导入） */
+const GROUP_ACTION = 'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 disabled:hover:bg-transparent';
+
+/** 与地图联动的悬停：停在这一行 → 地图那个节点出字、连线加深；地图上停在那个节点 → 这一行出底 */
+function useRowHover(id: string) {
+  const hovered = useMapHoverStore(s => s.id === id);
+  const set = useMapHoverStore(s => s.set);
+  return {
+    'data-hover': hovered || undefined,
+    onPointerEnter: () => set(id),
+    onPointerLeave: () => { if (useMapHoverStore.getState().id === id) set(null); },
+  };
+}
 
 export function TopicMapDrawer({ open, onClose, onExpand, graph, children }: {
   open: boolean;
@@ -109,6 +122,7 @@ function MaterialRow({ bookId, book, title, label, index, onOpen, actions }: {
   const hasSummary = (index.bookIdToSources.get(bookId) ?? []).some(rel => index.byRel.has(rel));
   const canNewSummary = !!book && !!actions.onNewSummary && !hasSummary;
   const canNewKnowledge = !!book && !!actions.onNewKnowledge;
+  const hover = useRowHover(`book:${bookId}`);
   return (
     <div className="group/row relative" data-material={bookId}>
       <button
@@ -117,9 +131,9 @@ function MaterialRow({ bookId, book, title, label, index, onOpen, actions }: {
         title={title}
         disabled={!book}
         onClick={onOpen}
-        className={cn(ROW, 'pr-8 text-foreground disabled:cursor-default')}
+        {...hover}
+        className={cn(ROW, 'pr-8 text-foreground hover:bg-muted disabled:cursor-default')}
       >
-        {book ? <FormatIcon format={book.format} className="size-3 shrink-0 text-muted-foreground" /> : <BookOpen aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />}
         <span className="min-w-0 flex-1 truncate">{title}</span>
         <span className={DETAIL}>{label}</span>
       </button>
@@ -168,21 +182,57 @@ function MaterialRow({ bookId, book, title, label, index, onOpen, actions }: {
   );
 }
 
-/** 普通行：标题截断，右边浅灰小字 */
+/** 普通行：标题截断，右边浅灰小字；当前这篇浅底、右边写「本页」 */
 function ListRow({ row, indent, onOpen }: { row: TopicListRow; indent?: boolean; onOpen: () => void }) {
+  const hover = useRowHover(row.id);
   return (
-    <button type="button" title={row.title} data-row={row.id} onClick={onOpen} className={cn(ROW, 'text-foreground', indent && 'pl-7')}>
+    <button
+      type="button"
+      title={row.title}
+      data-row={row.id}
+      aria-current={row.current ? 'page' : undefined}
+      onClick={onOpen}
+      {...hover}
+      className={cn(ROW, 'text-foreground hover:bg-muted', row.current && 'bg-muted', indent && 'pl-11')}
+    >
       <span className="min-w-0 flex-1 truncate">{row.title}</span>
-      <span className={DETAIL}>{row.label}</span>
+      <span className={cn(DETAIL, row.current && 'text-foreground/75')}>{row.label}</span>
     </button>
   );
 }
 
+/** 组名前的小色块：与地图上主题区域同色；主题本身被引用时描一圈边，与地图上那块区域描边一致 */
+function RegionSwatch({ cited }: { cited?: boolean }) {
+  return <span aria-hidden="true" className={cn('h-[9px] w-3 shrink-0 rounded-[3px] bg-foreground/[0.08]', cited && 'ring-1 ring-foreground/35 ring-inset')} />;
+}
+
+/** 框外一块区域：组名可点（打开那个主题），下面只列被链接到的条目 */
+function LinkedGroup({ group, onOpenTopic, onOpen }: { group: TopicListGroup; onOpenTopic: (rel: string) => void; onOpen: (row: TopicListRow) => void }) {
+  const hover = useRowHover(group.topicId ?? '');
+  const head = (
+    <>
+      <RegionSwatch cited={group.cited} />
+      <span className="min-w-0 truncate text-xs font-semibold text-foreground/80">{group.title}</span>
+      {group.cited && <span className="shrink-0 text-xs text-muted-foreground">被引用</span>}
+    </>
+  );
+  return (
+    <section aria-label={group.title}>
+      {group.rel
+        ? <button type="button" title={`打开主题：${group.title}`} data-region={group.topicId} onClick={() => onOpenTopic(group.rel!)} {...hover} className="flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left outline-hidden hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">{head}</button>
+        : <h3 className="flex h-7 min-w-0 items-center gap-2 px-2">{head}</h3>}
+      {group.rows.map(row => <ListRow key={row.id} row={row} onOpen={() => onOpen(row)} />)}
+    </section>
+  );
+}
+
 /**
- * 抽屉里关系图下方的列表 = 地图的文字版，固定列当前主题，不跟标签页切换（数据见 topicListing）：
- *   · 「本主题 · 主题名」：主题区域框住的全部内容，原文下缩进挂内容总结与摘录；焦点页引用了的标「本篇引用」。
- *     组末始终有「添加资料」「导入」两行；主题里什么都没有时只剩这两行。
- *   · 「关联的内容」：框里链接出去、落在框外的一切；没有就整组不出。
+ * 抽屉里关系图下方的列表 = 地图的文字版，固定列当前主题，不跟标签页切换（数据见 topicListing）。
+ * 一组对应地图上一块主题区域，组名前的小色块与区域同色：
+ *   · 第一组是本主题，组名旁标「本主题」，右侧两个小按钮「添加资料」「导入」；原文下缩进挂内容总结与摘录；
+ *     焦点页引用了的标「本篇引用」，焦点页自己浅底标「本页」。主题里什么都没有时只剩组名行。
+ *   · 其余每组是框里链接出去、落在别的主题区域里的内容；主题本身被链接的标「被引用」；没有区域的收进「其他」。
+ * 悬停与地图联动（mapHoverStore）。
  */
 export function TopicMapList({
   topic, graph, index, focusedRel, disabled = false,
@@ -210,18 +260,30 @@ export function TopicMapList({
   const focusId = focusedRel && !bookIdOfTabRel(focusedRel) ? `page:${focusedRel}` : null;
   const topicId = `page:${topic.rel}`;
   const { members, linked } = useMemo(
-    () => topicListing({ graph, topicId, focusId, books, index }),
-    [graph, topicId, focusId, books, index],
+    () => topicListing({ graph, topicId, focusId, books }),
+    [graph, topicId, focusId, books],
   );
+  const topicHover = useRowHover(topicId);
 
   const actions: MaterialActions = { inTopic: true, disabled, onOpenMaterialFullScreen, onRemoveBook, onNewSummary, onNewKnowledge };
   const open = (row: TopicListRow) => onOpenPage(row.bookId && row.type === 'book' ? bookTabRel(row.bookId) : row.rel!);
   const caption = `本主题 · ${topic.title}`;
 
   return (
-    <div className="mt-4 space-y-5">
+    <div className="mt-5 space-y-3.5">
       <section aria-label={caption}>
-        <h3 className={cn(CAPTION, 'truncate')}>{caption}</h3>
+        <div {...topicHover} className="flex h-7 min-w-0 items-center gap-2 pr-1 pl-2">
+          <RegionSwatch />
+          <h3 className="min-w-0 truncate text-xs font-semibold text-foreground/80">{topic.title}</h3>
+          <span className="shrink-0 text-xs text-muted-foreground">本主题</span>
+          <span className="flex-1" />
+          <button type="button" aria-label="添加资料" title="添加资料" disabled={disabled || !onAddExisting} onClick={onAddExisting} className={GROUP_ACTION}>
+            <Plus aria-hidden="true" className="size-3" />
+          </button>
+          <button type="button" aria-label="导入" title="导入" disabled={disabled || !onImport} onClick={onImport} className={GROUP_ACTION}>
+            <Download aria-hidden="true" className="size-3" />
+          </button>
+        </div>
         {members.map(row => row.type === 'book' ? (
           <div key={row.id}>
             <MaterialRow
@@ -236,19 +298,10 @@ export function TopicMapList({
             {row.satellites?.map(satellite => <ListRow key={satellite.id} row={satellite} indent onOpen={() => open(satellite)} />)}
           </div>
         ) : <ListRow key={row.id} row={row} onOpen={() => open(row)} />)}
-        <button type="button" disabled={disabled || !onAddExisting} onClick={onAddExisting} className={cn(ROW, 'text-xs text-muted-foreground/80 disabled:opacity-50')}>
-          <Plus aria-hidden="true" className="size-3 shrink-0" />添加资料
-        </button>
-        <button type="button" disabled={disabled || !onImport} onClick={onImport} className={cn(ROW, 'text-xs text-muted-foreground/80 disabled:opacity-50')}>
-          <Download aria-hidden="true" className="size-3 shrink-0" />导入
-        </button>
       </section>
-      {linked.length > 0 && (
-        <section aria-label="关联的内容">
-          <h3 className={CAPTION}>关联的内容</h3>
-          {linked.map(row => <ListRow key={row.id} row={row} onOpen={() => open(row)} />)}
-        </section>
-      )}
+      {linked.map(group => (
+        <LinkedGroup key={group.topicId ?? 'other'} group={group} onOpenTopic={rel => onOpenPage(rel)} onOpen={open} />
+      ))}
     </div>
   );
 }

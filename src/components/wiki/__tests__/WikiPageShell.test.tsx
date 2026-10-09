@@ -407,7 +407,7 @@ describe('WikiPageShell · 主题地图抽屉', () => {
     return JSON.parse(screen.getByTestId('inline-map').dataset.emphasis!) as string[];
   };
 
-  it.each(['questions/agent 学习.md', '输出/agent 学习.md'])('原生正文链接 %s 后局部图立即带上它、抽屉列表跟着草稿在「关联的内容」出现，撤销后移除；放大是整库', async target => {
+  it.each(['questions/agent 学习.md', '输出/agent 学习.md'])('原生正文链接 %s 后局部图立即带上它、抽屉列表跟着草稿在框外分组里出现，撤销后移除；放大是整库', async target => {
     const rel = 'questions/harness层是智能的一部分还是临时脚手架.md';
     const source = 'sources/lilian-weng-harness-engineering-2026.md';
     const baseline = serializeNativeTopic(migrateTopicMarkdown(`[[${source}]]`));
@@ -422,11 +422,10 @@ describe('WikiPageShell · 主题地图抽屉', () => {
         left={(onOpenPage, focusedRel, workspace) => <TopicMapList topic={page} graph={workspace.mapGraph} index={live} focusedRel={focusedRel} onOpenPage={onOpenPage} />}
       />;
     }
-    // 列表与地图同一张图：主题正文链出去的书与页面进「关联的内容」
-    const linkedRows = () => {
-      const section = screen.queryByRole('region', { name: '关联的内容' });
-      return section ? [...section.querySelectorAll('[data-row]')].map(row => row.getAttribute('data-row')) : [];
-    };
+    // 列表与地图同一张图：主题正文链出去的书与页面进框外各区域分组（主题本身是组名）
+    const linkedRows = () => screen.queryAllByRole('region')
+      .filter(section => !section.getAttribute('aria-label')?.startsWith('本主题 · '))
+      .flatMap(section => [...section.querySelectorAll('[data-row], [data-region]')].map(row => row.getAttribute('data-row') ?? row.getAttribute('data-region')));
     const view = render(<DraftTopic text={baseline} />);
     openDrawer();
     expect(linkedRows()).toEqual([`page:${source}`]);

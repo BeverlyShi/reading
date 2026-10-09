@@ -277,7 +277,13 @@ function Tab({
           'group relative shrink basis-auto grow-0 min-w-0 max-w-[240px] h-[30px]',
           'flex items-center gap-1 pl-3 pr-1.5 rounded-t-[7px] text-xs cursor-default select-none',
           !dragging && 'transition-colors',
-          active ? 'bg-background text-foreground' : 'text-muted-foreground hover:text-foreground',
+          active ? 'bg-background text-foreground' : 'text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground',
+          // 标签之间的细竖线（画在每个标签左缘，落在 2px 间隙正中）：第一个、选中的、悬停的、被拎起的不画，
+          // 紧跟在选中 / 悬停标签后面的那个也不画——选中白底、悬停浅底已经自成一块。最后一个与「+」之间本就没有
+          "before:pointer-events-none before:absolute before:top-[7px] before:-left-[1.5px] before:h-4 before:w-px before:bg-foreground/15 before:content-['']",
+          'first:before:hidden aria-selected:before:hidden hover:before:hidden',
+          '[[aria-selected=true]+&]:before:hidden [:hover+&]:before:hidden',
+          dragging && 'before:hidden',
           // 跟手的那个浮在最上层，带一层投影表示它被拎起来了
           dragging && 'bg-background text-foreground shadow-[0_8px_22px_rgba(30,41,80,0.16)]',
           // main 不出 ✕，不用留那一格的位
