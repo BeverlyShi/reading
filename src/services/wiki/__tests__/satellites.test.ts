@@ -76,13 +76,13 @@ describe('satellitePositions', () => {
 });
 
 describe('labelVisibleAt', () => {
-  it('原文始终出字，主题总结 ≥0.45，概念 / 实体 ≥0.8，卫星 ≥1.3', () => {
+  it('原文始终出字，主题总结 ≥0.75，概念 / 实体 / 摘录默认不出字，卫星 ≥1.3', () => {
     expect(labelVisibleAt('book', 0.15, false)).toBe(true);
-    expect(labelVisibleAt('output', 0.44, false)).toBe(false);
-    expect(labelVisibleAt('output', 0.45, false)).toBe(true);
-    for (const type of ['concept', 'entity'] as const) {
-      expect(labelVisibleAt(type, 0.79, false)).toBe(false);
-      expect(labelVisibleAt(type, 0.8, false)).toBe(true);
+    expect(labelVisibleAt('output', 0.74, false)).toBe(false);
+    expect(labelVisibleAt('output', 0.75, false)).toBe(true);
+    for (const type of ['concept', 'entity', 'excerpt'] as const) {
+      expect(labelVisibleAt(type, 0.8, false)).toBe(false);
+      expect(labelVisibleAt(type, 3, false)).toBe(false);
     }
     for (const type of ['source', 'excerpt'] as const) {
       expect(labelVisibleAt(type, 1.29, true)).toBe(false);

@@ -50,17 +50,15 @@ export function satellitePositions(graph: RelationMap, positions: GraphPositions
 }
 
 /**
- * 文字按缩放分层：原文始终显示，主题总结 ≥0.45，概念 / 实体 ≥0.8，卫星 ≥1.3；悬停或聚焦由调用处覆盖。
- * 找不到原文、没贴成卫星的内容总结按主题总结算，摘录按概念算
+ * 文字按缩放分层：原文始终显示，主题总结（和没贴成卫星的内容总结）≥0.75，卫星 ≥1.3；
+ * 概念 / 实体 / 摘录默认不出字——悬停、被点亮的邻居、聚焦区域内、未归类软区里由调用处覆盖
  */
 export function labelVisibleAt(type: RelationMapNodeType, scale: number, satellite: boolean): boolean {
   if (satellite) return scale >= 1.3;
   switch (type) {
+    case 'book': return true;
     case 'output':
-    case 'source': return scale >= 0.45;
-    case 'concept':
-    case 'entity':
-    case 'excerpt': return scale >= 0.8;
-    default: return true;
+    case 'source': return scale >= 0.75;
+    default: return false;
   }
 }

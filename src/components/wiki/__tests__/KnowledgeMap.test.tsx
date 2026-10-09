@@ -401,16 +401,16 @@ describe('KnowledgeMap', () => {
     expect(document.querySelector(`[data-node="${entity}"]`)).toHaveAttribute('data-focused', 'true');
     fireEvent.pointerEnter(screen.getByRole('button', { name: '总结：文章' }));
     fireEvent.click(screen.getByRole('button', { name: '回到本页' }));
-    // 回到本页不弹卡片，画布不让出卡片的位置：按整宽 800 取景
+    // 回到本页不弹卡片，画布不让出卡片的位置：按整宽 800 取景；倍率不缩到 0.75 以下，装不下的原书留在屏外出指引签
     expect(screen.queryByLabelText('节点详情')).toBeNull();
-    const fit = fitKnowledgeView(placed(), new Set(graph.nodes.map(n => n.id)), 800, 400, layout.positions[concept])!;
+    const fit = fitKnowledgeView(placed(), new Set(graph.nodes.map(n => n.id)), 800, 400, layout.positions[concept], 0.75)!;
+    expect(fit.scale).toBe(0.75);
     expect(svg.firstElementChild).toHaveAttribute('transform', `translate(${fit.x},${fit.y}) scale(${fit.scale})`);
     expect(layout.positions[concept].x * fit.scale + fit.x).toBeCloseTo(400);
     expect(layout.positions[concept].y * fit.scale + fit.y).toBeCloseTo(200);
-    expect((layout.positions['book:gone'].x + GRAPH_NODE_WIDTH / 2) * fit.scale + fit.x).toBeLessThanOrEqual(776);
-    expect((layout.positions['book:gone'].y + GRAPH_NODE_HEIGHT / 2) * fit.scale + fit.y).toBeLessThanOrEqual(376);
+    expect((layout.positions['book:gone'].x + GRAPH_NODE_WIDTH / 2) * fit.scale + fit.x).toBeGreaterThan(800);
     expect(document.querySelector(`[data-node="${concept}"]`)).toHaveAttribute('data-focused', 'true');
-    expect(document.querySelector('[data-node="book:gone"]')).toHaveAttribute('opacity', '0.38');
+    expect(document.querySelector('[data-node="book:gone"]')).toHaveAttribute('opacity', '0.25');
     expect(screen.getByRole('combobox')).toHaveValue('');
     expect(screen.queryByRole('listbox')).toBeNull();
     expect(layout.positions).toEqual(original);
@@ -704,8 +704,6 @@ describe('KnowledgeMap', () => {
     expect([...document.querySelectorAll('line')].some(line => line.textContent?.includes('投资'))).toBe(false);
     expect(document.querySelectorAll('line').length).toBeGreaterThan(0);
     expect(document.querySelector('mask')!.children).toHaveLength(graph.nodes.length);
-    const region = document.querySelector(`[data-topic-region="${topic}"]`)!;
-    expect(region).toHaveAttribute('pointer-events', 'none');
     const rect = regionRect(topic);
     for (const id of ['book:gone', source, article, concept]) {
       const p = layout.positions[id];
@@ -750,7 +748,7 @@ describe('KnowledgeMap', () => {
     const card = screen.getByLabelText('节点详情');
     expect(card.firstElementChild).toHaveTextContent(/^主题$/);
     expect(within(card).getAllByRole('button').map(b => b.textContent)).toEqual(['打开', '查看关系']);
-    expect(document.querySelector(`[data-node="${entity}"]`)).toHaveAttribute('opacity', '0.38');
+    expect(document.querySelector(`[data-node="${entity}"]`)).toHaveAttribute('opacity', '0.25');
     expect(document.querySelector(`[data-node="${concept}"]`)).toHaveAttribute('opacity', '1');
   });
 
@@ -912,26 +910,39 @@ describe('KnowledgeMap 卫星：内容总结与摘录贴在原文身上', () => 
     for (const id of [source, excerpt]) expect(document.querySelector(`[data-node="${id}"]`)).toBeNull();
   });
 
-  it('文字按缩放分层：拉远到 0.3 只剩原文的字、卫星不画；1.5 时卫星出字；悬停与聚焦始终出字', () => {
+  it('语义缩放：0.3 远看只剩主题卡片不画节点；0.6 只画原文与主题总结、藏起卫星和概念实体；1.5 近看全画、卫星出字、概念实体默认不出字悬停才出', () => {
+    addTopic();
     mount();
+    // 入口本页默认选中，它的邻居实体跟着出字；点空白取消选中后按分层规则来
+    expect(labelOf(entity)).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('knowledge-map-svg'));
     expect(labelOf(source)).toBeNull();
+    expect(labelOf(entity)).toBeNull();
     zoomTo(0.3);
+    expect(document.querySelector('[data-knowledge-map]')).toHaveAttribute('data-map-mode', 'far');
+    expect(document.querySelector('[data-node]')).toBeNull();
+    expect(document.querySelector(`[data-topic-card="${topic}"]`)).toBeTruthy();
+    expect(document.querySelectorAll('[data-far-dot]').length).toBeGreaterThan(0);
+    zoomTo(0.6);
+    expect(document.querySelector('[data-knowledge-map]')).toHaveAttribute('data-map-mode', 'mid');
     expect(document.querySelector(`[data-node="${source}"]`)).toBeNull();
     expect(document.querySelector('[data-stem]')).toBeNull();
-    expect(labelOf(article)).toBeNull();
-    expect(labelOf(entity)).toBeNull();
+    expect(document.querySelector(`[data-node="${entity}"]`)).toBeNull();
+    expect(document.querySelector(`[data-node="${concept}"]`)).toBeNull();
     expect(labelOf('book:gone')).toBeInTheDocument();
-    expect(labelOf(concept)).toBeInTheDocument();
-    fireEvent.pointerEnter(screen.getByRole('button', { name: '总结：文章' }));
-    expect(labelOf(article)).toBeInTheDocument();
-    fireEvent.pointerLeave(screen.getByRole('button', { name: '总结：文章' }));
-    zoomTo(0.6);
+    expect(labelOf(article)).toBeNull();
+    zoomTo(1.5);
+    expect(document.querySelector('[data-knowledge-map]')).toHaveAttribute('data-map-mode', 'near');
+    expect(labelOf(source)).toBeInTheDocument();
     expect(labelOf(article)).toBeInTheDocument();
     expect(labelOf(entity)).toBeNull();
-    expect(labelOf(source)).toBeNull();
-    zoomTo(1.5);
-    expect(labelOf(source)).toBeInTheDocument();
+    fireEvent.pointerEnter(screen.getByRole('button', { name: /实体：重名/ }));
     expect(labelOf(entity)).toBeInTheDocument();
+    // 悬停实体：它的邻居概念被点亮并出字
+    expect(labelOf(concept)).toBeInTheDocument();
+    expect(document.querySelector(`[data-node="${concept}"]`)).toHaveAttribute('data-lit', 'true');
+    fireEvent.pointerLeave(screen.getByRole('button', { name: /实体：重名/ }));
+    expect(labelOf(entity)).toBeNull();
   });
 
   it('搜索定位卫星：原文被关掉时一起打开，以卫星坐标居中，原文在高亮里', () => {
@@ -946,7 +957,7 @@ describe('KnowledgeMap 卫星：内容总结与摘录贴在原文身上', () => 
     expect(view.x + p.x * view.scale).toBeCloseTo(400);
     expect(view.y + p.y * view.scale).toBeCloseTo(200);
     expect(document.querySelector('[data-node="book:gone"]')).toHaveAttribute('opacity', '0.55');
-    expect(document.querySelector(`[data-node="${entity}"]`)).toHaveAttribute('opacity', '0.38');
+    expect(document.querySelector(`[data-node="${entity}"]`)).toHaveAttribute('opacity', '0.25');
     rect.mockRestore();
   });
 });
@@ -993,18 +1004,21 @@ describe('引用主题的线', () => {
     mount();
     const region = () => document.querySelector(`[data-topic-region="${topic}"]`)!;
     const line = () => document.querySelector(`[data-topic-link="${topic}"]`)!;
-    // 入口本页是概念（主题成员），它没有引用主题的边
-    expect(region()).toHaveAttribute('stroke', 'none');
+    // 入口本页是概念（主题成员），它没有引用主题的边：区域只有发丝描边，跨区域的引用线默认几乎不见
+    expect(region()).toHaveAttribute('stroke', '#E5E5E3');
+    expect(line()).toHaveAttribute('data-cross', 'true');
+    expect(Number(line().getAttribute('opacity'))).toBeLessThan(0.2);
     fireEvent.click(document.querySelector(`[data-node="${entity}"]`)!);
-    expect(region()).toHaveAttribute('stroke', 'var(--foreground)');
+    expect(region()).toHaveAttribute('stroke', '#262626');
     expect(region()).toHaveAttribute('stroke-width', '1');
     expect(region()).toHaveAttribute('data-linked', 'true');
     expect(region()).not.toHaveAttribute('data-focused');
-    expect(line()).toHaveAttribute('stroke', 'var(--foreground)');
+    expect(line()).toHaveAttribute('stroke', '#262626');
+    expect(line()).toHaveAttribute('opacity', '1');
     fireEvent.pointerEnter(document.querySelector(`[data-node="${source}"]`)!);
-    expect(region()).toHaveAttribute('stroke', 'none');
+    expect(region()).toHaveAttribute('stroke', '#E5E5E3');
     fireEvent.pointerLeave(document.querySelector(`[data-node="${source}"]`)!);
-    expect(region()).toHaveAttribute('stroke', 'var(--foreground)');
+    expect(region()).toHaveAttribute('stroke', '#262626');
   });
 
   it('强调范围外的一端让线一起淡成背景', () => {

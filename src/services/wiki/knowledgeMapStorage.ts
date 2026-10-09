@@ -1,7 +1,7 @@
 import { getDb } from '@/services/db';
 import type { GraphPositions } from './relationMapTypes';
 
-const KEY = 'wiki_graph_layout';
+const KEY = 'wiki_graph_layout_v2';
 type LayoutStore = Record<string, GraphPositions>;
 let writes: Promise<void> = Promise.resolve();
 

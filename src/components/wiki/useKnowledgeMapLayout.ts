@@ -1,7 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { readKnowledgeLayout, saveKnowledgeLayout } from '@/services/wiki/knowledgeMapStorage';
 import type { GraphPositions, RelationMap } from '@/services/wiki/relationMapTypes';
-import { GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH } from './GraphNodeGlyph';
+import { orphanNodes, regionAssignment } from '@/services/wiki/topicRegions';
+import { GRAPH_MINOR_NODE_SIZE, GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH } from '@/services/wiki/graphNodeMetrics';
+import { nodeTier } from './GraphNodeGlyph';
+
+/** 喂给布局 worker 的图（不含坐标）：主题成了簇，节点带归属与孤立标记，三级节点的格子更小 */
+export function layoutInputOf(graph: RelationMap) {
+  const assigned = regionAssignment(graph);
+  const orphans = orphanNodes(graph);
+  return {
+    nodes: graph.nodes.filter(n => n.type !== 'question').map(n => ({
+      id: n.id,
+      width: nodeTier(n.type) === 3 ? GRAPH_MINOR_NODE_SIZE : GRAPH_NODE_WIDTH,
+      height: nodeTier(n.type) === 3 ? GRAPH_MINOR_NODE_SIZE : GRAPH_NODE_HEIGHT,
+      ...(assigned.has(n.id) ? { cluster: assigned.get(n.id) } : {}),
+      ...(orphans.has(n.id) ? { orphan: true } : {}),
+    })),
+    clusters: graph.nodes.filter(n => n.type === 'question').map(n => ({ id: n.id })),
+    edges: graph.edges.map(e => ({ source: e.source, target: e.target })),
+  };
+}
 
 export function useKnowledgeMapLayout(root: string, graph: RelationMap, canPrune: boolean, loading: boolean) {
   const memory = useRef<{ root: string; positions: GraphPositions }>({ root, positions: {} });
@@ -53,10 +72,7 @@ export function useKnowledgeMapLayout(root: string, graph: RelationMap, canPrune
           worker?.terminate();
           if (active()) { setBusy(false); setError('地图布局计算失败，请重试。'); }
         };
-        worker.postMessage({
-          nodes: graph.nodes.map(n => ({ id: n.id, width: GRAPH_NODE_WIDTH, height: GRAPH_NODE_HEIGHT })),
-          edges: graph.edges.map(e => ({ source: e.source, target: e.target })), positions: previous,
-        });
+        worker.postMessage({ ...layoutInputOf(graph), positions: previous });
       } catch {
         if (active()) { setBusy(false); setError('地图布局计算失败，请重试。'); }
       }

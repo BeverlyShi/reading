@@ -145,3 +145,13 @@ export function nearestPointOnRect(point: GraphPoint, rect: { x: number; y: numb
   if (nearest === 2) return { x: point.x, y: top };
   return { x: point.x, y: bottom };
 }
+
+/** 两个矩形之间的空隙小于 gap（含互相压住）就算相交；正好隔 gap 不算 */
+export function rectsIntersect(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+  gap = 0,
+): boolean {
+  return a.x < b.x + b.width + gap && b.x < a.x + a.width + gap
+    && a.y < b.y + b.height + gap && b.y < a.y + a.height + gap;
+}
