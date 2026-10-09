@@ -503,7 +503,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
 
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-background">
-      <div data-tauri-drag-region="deep" className="h-0.5 shrink-0" />
+      <div data-tauri-drag-region="deep" className="h-1.5 shrink-0" />
       <div ref={scrollRef} className={cn('min-h-0 flex-1 overflow-auto px-6', boardOn ? 'flex flex-col pb-6' : 'pb-[110px]')}>
         {/* 顶上留白只放在滚动容器外的拖拽带里：滚动容器自己带 padding-top 时吸顶的分组条 / 表头会停在留白下沿，卡片从缝里透出来 */}
         <section aria-label="主题" className={cn(boardOn && 'flex flex-1 flex-col')}>

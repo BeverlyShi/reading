@@ -257,7 +257,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
       <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
         <div ref={setScrollRoot} className="min-h-0 flex-1 overflow-y-auto">
           {/* 顶部留白单独成一条拖拽区：整宽可拖窗口 */}
-          <div data-tauri-drag-region="deep" className="h-0.5" />
+          <div data-tauri-drag-region="deep" className="h-1.5" />
           <div className={cn('mx-auto flex w-full flex-col gap-3.5 px-9 pb-10', stream ? 'max-w-[800px]' : 'max-w-[1120px]')}>
             <div data-tauri-drag-region="deep" className="flex min-h-9 flex-wrap items-center gap-2">
               <Breadcrumb
@@ -364,12 +364,12 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
     );
   }
 
-  // 发现与正文两档：顶上那一排（面包屑 + 动作）上面 2px 留白、标题行 min-h-9。
+  // 发现与正文两档：顶上那一排（面包屑 + 动作）上面 6px 留白、标题行 min-h-9。
   // 发现页是五列的表，宽度与订阅表格页一致；relative 给它的底部浮条定位。
   return (
     <div className={cn('flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background px-4 pb-4 lg:px-6 lg:pb-6', manager && 'relative')}>
       {/* 顶部留白单独成一条拖拽区 */}
-      <div data-tauri-drag-region="deep" className="h-0.5 shrink-0" />
+      <div data-tauri-drag-region="deep" className="h-1.5 shrink-0" />
       <div className={cn('mx-auto flex min-h-0 w-full flex-1 flex-col', manager ? 'max-w-[1120px]' : 'max-w-[820px]')}>
         {manager ? (
           <FeedManagerPane onOpenInbox={() => onOpenInbox()} />
