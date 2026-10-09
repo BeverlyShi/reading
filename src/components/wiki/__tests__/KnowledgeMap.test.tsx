@@ -155,6 +155,74 @@ describe('KnowledgeMap', () => {
     slot.remove();
   });
 
+  it('取景给了最低倍率：装得下照装（不超过 1），装不下夹到最低倍率', () => {
+    const near = { a: { x: 0, y: 0 }, b: { x: 100, y: 40 } };
+    const fits = fitKnowledgeView(near, new Set(['a', 'b']), 360, 460, near.a, 0.75)!;
+    expect(fits.scale).toBeLessThanOrEqual(1);
+    expect(fits.scale).toBeGreaterThanOrEqual(0.75);
+    expect(fits).toEqual(fitKnowledgeView(near, new Set(['a', 'b']), 360, 460, near.a));
+    const far = { a: { x: 0, y: 0 }, b: { x: 3000, y: 2000 } };
+    expect(fitKnowledgeView(far, new Set(['a', 'b']), 360, 460, far.a)!.scale).toBeLessThan(0.2);
+    const clamped = fitKnowledgeView(far, new Set(['a', 'b']), 360, 460, far.a, 0.75)!;
+    expect(clamped.scale).toBe(0.75);
+    // 本篇仍在正中
+    expect(clamped.x).toBe(180);
+    expect(clamped.y).toBe(230);
+  });
+
+  it('强调范围：画整张图，范围外的节点、区域与线淡成背景，仍可点', () => {
+    addTopic();
+    const slot = document.createElement('div');
+    document.body.append(slot);
+    render(<KnowledgeMap root="/wiki" graph={graph} centerId={entity} canPrune embedded bare container={slot} emphasis={knowledgeNeighborhood(graph, entity)} onClose={vi.fn()} onOpenPage={vi.fn()} onOpenBook={vi.fn()} />);
+    // 范围外的节点照样画出来，外面包一层淡化
+    const far = document.querySelector(`[data-node="${article}"]`)!;
+    expect(far).toBeInTheDocument();
+    expect(far.parentElement).toHaveAttribute('data-background');
+    expect(far.parentElement).toHaveAttribute('opacity', '0.28');
+    expect(document.querySelector(`[data-node="${concept}"]`)!.parentElement).not.toHaveAttribute('data-background');
+    expect(document.querySelector(`[data-topic-region="${topic}"]`)).toHaveAttribute('opacity', '0.28');
+    expect(document.querySelector(`[data-topic-label="${topic}"]`)).toHaveAttribute('opacity', '0.28');
+    const lines = [...document.querySelectorAll('line:not([data-stem])')];
+    const backgroundLine = lines.find(line => line.textContent?.includes('文章'))!;
+    expect(backgroundLine).toHaveAttribute('data-background', 'true');
+    const nearLine = lines.find(line => !line.hasAttribute('data-background'));
+    expect(nearLine).toBeTruthy();
+    // 背景节点仍可点出详情
+    fireEvent.click(far);
+    expect(screen.getByLabelText('节点详情')).toHaveTextContent('文章');
+    slot.remove();
+  });
+
+  it('局部图：屏外邻居出指引签，点签把它平移到中心并聚焦、不弹卡片', () => {
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: true }));
+    const rect = vi.spyOn(SVGSVGElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({ width: 360, height: 460, x: 0, y: 0, top: 0, left: 0, bottom: 460, right: 360, toJSON() {} }));
+    layout.positions = Object.fromEntries(graph.nodes.map(n => [n.id, { x: 0, y: 0 }]));
+    layout.positions[concept] = { x: 0, y: 0 };
+    layout.positions[entity] = { x: 4000, y: 0 };
+    layout.positions[article] = { x: 60, y: 60 };
+    const slot = document.createElement('div');
+    document.body.append(slot);
+    render(<KnowledgeMap root="/wiki" graph={graph} centerId={concept} canPrune embedded bare container={slot} emphasis={knowledgeNeighborhood(graph, concept)} onClose={vi.fn()} onOpenPage={vi.fn()} onOpenBook={vi.fn()} />);
+    expect(currentView().scale).toBe(0.75);
+    // 实体远在右边：签贴在右边；文章就在旁边，不出签
+    const pin = screen.getByRole('button', { name: '定位到：重名' });
+    expect(pin).toHaveAttribute('data-edge', 'right');
+    expect(pin).toHaveTextContent('实体');
+    expect(pin).not.toHaveTextContent(/\d/);
+    expect(screen.queryByRole('button', { name: '定位到：文章' })).toBeNull();
+    fireEvent.click(pin);
+    const view = currentView();
+    expect(view.scale).toBe(0.75);
+    expect(4000 * view.scale + view.x).toBeCloseTo(180);
+    expect(document.querySelector(`[data-node="${entity}"]`)).toHaveAttribute('data-focused', 'true');
+    expect(screen.queryByLabelText('节点详情')).toBeNull();
+    // 平移走之后本篇出屏，签换成「本篇」
+    expect(screen.getByRole('button', { name: '定位到：重名' })).toHaveTextContent('本篇');
+    rect.mockRestore();
+    slot.remove();
+  });
+
   it('可见节点只按类型筛选', () => {
     const allTypes = new Set(graph.nodes.map(n => n.type));
     expect(visibleKnowledgeNodes(graph, allTypes).size).toBe(graph.nodes.length);
@@ -691,7 +759,7 @@ describe('KnowledgeMap', () => {
     const slot = document.createElement('div');
     document.body.append(slot);
     const callbacks = { onClose: vi.fn(), onOpenPage: vi.fn(), onOpenBook: vi.fn() };
-    render(<KnowledgeMap root="/wiki" graph={graph} centerId={topic} canPrune embedded bare container={slot} scope={knowledgeNeighborhood(graph, topic)} {...callbacks} />);
+    render(<KnowledgeMap root="/wiki" graph={graph} centerId={topic} canPrune embedded bare container={slot} emphasis={knowledgeNeighborhood(graph, topic)} {...callbacks} />);
     expect(document.querySelector(`[data-node="${topic}"]`)).toBeNull();
     expect(document.querySelector(`[data-topic-region="${topic}"]`)).toHaveAttribute('data-focused', 'true');
     // 本页是主题：区域描边表示聚焦，卡片不自己弹出
