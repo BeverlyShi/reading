@@ -77,7 +77,7 @@ export function TopicDocumentOutline({ body, scrollRef, action }: {
               App.css 里有条不分层的 `* { border-color }` 会压过所有边框色工具类，加深那一下得用 ! 才盖得住 */}
           <Scrollspy targetRef={scrollRef} getSectionElement={getSectionElement} onUpdate={revealActive} history={false} offset={64}>
             {headings.map((heading, index) => (
-              <button key={index} type="button" title={heading.text} data-scrollspy-anchor={`${id}-${index}`} className="block w-full border-0 border-l border-solid border-l-border py-1 pr-2.5 text-left text-xs leading-normal break-words text-muted-foreground/80 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[active=true]:border-l-foreground! data-[active=true]:font-semibold data-[active=true]:text-foreground" style={{ paddingLeft: 10 + Math.min(heading.level - minLevel, 3) * 12 }}>
+              <button key={index} type="button" title={heading.text} data-scrollspy-anchor={`${id}-${index}`} className="block w-full border-0 border-l border-solid border-l-border py-1 pr-2.5 text-left text-xs leading-normal break-words text-muted-foreground/80 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[active=true]:border-l-foreground data-[active=true]:font-semibold data-[active=true]:text-foreground" style={{ paddingLeft: 10 + Math.min(heading.level - minLevel, 3) * 12 }}>
                 {heading.text}
               </button>
             ))}

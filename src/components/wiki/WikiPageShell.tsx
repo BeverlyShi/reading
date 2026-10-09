@@ -506,13 +506,14 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
           )}
           {state.panes.map((pane, paneIndex) => (
             // 非主题页一栏 = 一张卡片：标签条与内容共一圈边框，overflow-hidden 让标签条的浅底贴着上圆角；
-            // 主题工作区不套卡片，正文直接铺白，抽屉挂在最右那栏的标签条下方
+            // 主题工作区不套卡片，正文直接铺白；地图抽屉挂在最右那栏（portal 出去浮在右侧，React 事件仍冒泡到这栏）
             <div
               key={pane.id}
               className={cn(
                 'flex-1 min-w-0 flex flex-col overflow-hidden',
                 left
-                  ? cn('bg-background', paneIndex > 0 && 'border-l', split && state.focusedPane === pane.id ? 'border-primary' : 'border-border')
+                  // 主题工作区两栏之间只有一条分隔线，不跟聚焦变色：只有右栏有这条线，左栏聚焦时无处可亮
+                  ? cn('bg-background', paneIndex > 0 && 'border-l border-border')
                   : cn('bg-card rounded-xl border', split && state.focusedPane === pane.id ? 'border-primary' : 'border-border'),
               )}
               // 抽屉里的点击不算聚焦这一栏：地图中心跟着聚焦栏走，点抽屉不该把它换掉
