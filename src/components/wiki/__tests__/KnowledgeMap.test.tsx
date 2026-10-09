@@ -81,6 +81,25 @@ function currentView() {
   return { x: Number(x), y: Number(y), scale: Number(scale) };
 }
 
+const typeTrigger = () => screen.getByRole('button', { name: /^类型/ });
+const topicTrigger = () => screen.getByRole('button', { name: /^主题:/ });
+
+/** 打开类型下拉（已开着就直接用），返回菜单 */
+async function typeMenu() {
+  const opened = screen.queryAllByRole('menu').find(menu => within(menu).queryAllByRole('menuitemcheckbox').length);
+  if (opened) return opened;
+  fireEvent.click(typeTrigger());
+  return waitFor(() => screen.getAllByRole('menu').find(menu => within(menu).queryAllByRole('menuitemcheckbox').length)!);
+}
+
+/** 在类型下拉里勾 / 取消一类 */
+async function toggleType(...labels: string[]) {
+  const menu = await typeMenu();
+  for (const label of labels) fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: label }));
+}
+
+const ALL_LABELS = ['原文', '总结', '概念', '实体', '摘录', '主题'];
+
 describe('KnowledgeMap', () => {
   it('不传中心 = 整库地图：就地嵌入也带搜索与类型筛选，不聚焦节点，底部按钮铺开全部', () => {
     const slot = document.createElement('div');
@@ -91,7 +110,8 @@ describe('KnowledgeMap', () => {
     expect(within(region).queryByText('局部关系图')).toBeNull();
     expect(within(region).queryByRole('button', { name: '放大知识库地图' })).toBeNull();
     expect(within(region).getByRole('combobox')).toBeInTheDocument();
-    expect(within(region).getByRole('button', { name: '概念' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(region).getByRole('button', { name: /^类型/ })).toHaveTextContent('类型:全部');
+    expect(within(region).getByRole('button', { name: /^主题:/ })).toHaveTextContent('主题:全部');
     expect(within(region).queryByLabelText('节点详情')).toBeNull();
     expect(document.querySelector('[data-focused="true"]')).toBeNull();
     fireEvent.click(within(region).getByRole('button', { name: '总结：来源' }));
@@ -230,37 +250,49 @@ describe('KnowledgeMap', () => {
     expect([...visibleKnowledgeNodes(graph, new Set(['concept']))]).toEqual([concept]);
   });
 
-  it('类型筛选为空时保持原视口', () => {
+  it('类型筛选为空时保持原视口', async () => {
     mount();
     const group = screen.getByTestId('knowledge-map-svg').firstElementChild!;
     const previous = group.getAttribute('transform');
-    for (const label of ['原文', '总结', '概念', '实体', '摘录', '主题']) fireEvent.click(screen.getByRole('button', { name: label }));
+    await toggleType(...ALL_LABELS);
     expect(group).toHaveAttribute('transform', previous);
     expect(screen.getByText('当前类型筛选下没有结果')).toBeVisible();
     expect(fitKnowledgeView({}, new Set(), 800, 400)).toBeNull();
   });
 
-  it('搜索重名候选带路径，定位被隐藏的页面时恢复类型', () => {
+  it('搜索重名候选带路径，定位被隐藏的页面时恢复类型', async () => {
     mount();
-    fireEvent.click(screen.getByRole('button', { name: '概念' }));
+    await toggleType('概念');
+    expect(typeTrigger()).toHaveTextContent('类型:部分');
     const search = screen.getByRole('combobox');
     fireEvent.change(search, { target: { value: '重名' } });
     expect(screen.getAllByRole('option')).toHaveLength(2);
     expect(screen.getByText('concepts/重名.md')).toBeVisible();
     fireEvent.keyDown(search, { key: 'Enter' });
-    expect(screen.getByRole('button', { name: '概念' })).toHaveAttribute('aria-pressed', 'true');
+    expect(typeTrigger()).toHaveTextContent('类型:全部');
     expect(document.querySelector(`[data-node="${concept}"]`)).toHaveAttribute('data-focused', 'true');
   });
 
-  it('六个分类 chip 默认全开；关掉「总结」同时藏起内容总结与主题总结，再开回来都回来', () => {
+  it('类型下拉六项默认全勾、按钮写「全部」；关掉「总结」同时藏起内容总结与主题总结、按钮写「部分」，再勾回来都回来；「全部显示」全勾回来', async () => {
     mount();
-    for (const label of ['原文', '总结', '概念', '实体', '摘录', '主题']) expect(screen.getByRole('button', { name: label })).toHaveAttribute('aria-pressed', 'true');
+    expect(typeTrigger()).toHaveTextContent('类型:全部');
+    const menu = await typeMenu();
+    expect(within(menu).getAllByRole('menuitemcheckbox').map(item => item.textContent)).toEqual(ALL_LABELS);
+    for (const label of ALL_LABELS) expect(within(menu).getByRole('menuitemcheckbox', { name: label })).toHaveAttribute('aria-checked', 'true');
     const summaries = [source, 'page:输出/文章.md'];
-    fireEvent.click(screen.getByRole('button', { name: '总结' }));
-    expect(screen.getByRole('button', { name: '总结' })).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: '总结' }));
+    expect(within(menu).getByRole('menuitemcheckbox', { name: '总结' })).toHaveAttribute('aria-checked', 'false');
+    expect(typeTrigger()).toHaveTextContent('类型:部分');
     for (const id of summaries) expect(document.querySelector(`[data-node="${id}"]`)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '总结' }));
+    fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: '总结' }));
     for (const id of summaries) expect(document.querySelector(`[data-node="${id}"]`)).toBeTruthy();
+    expect(typeTrigger()).toHaveTextContent('类型:全部');
+    fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: '概念' }));
+    fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: '实体' }));
+    expect(document.querySelector(`[data-node="${concept}"]`)).toBeNull();
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '全部显示' }));
+    expect(typeTrigger()).toHaveTextContent('类型:全部');
+    expect(document.querySelector(`[data-node="${concept}"]`)).toBeTruthy();
   });
 
   it('详情卡贴着节点：首行写分类与挂在哪，按钮只有打开与查看关系；点空白收起', () => {
@@ -330,10 +362,10 @@ describe('KnowledgeMap', () => {
     window.removeEventListener('keydown', underlying);
   });
 
-  it('定位恢复详情栏后以实际画布中心居中', () => {
+  it('定位恢复详情栏后以实际画布中心居中', async () => {
     const rect = vi.spyOn(SVGSVGElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({ width: screen.queryByLabelText('节点详情') ? 560 : 800, height: 400, x: 0, y: 0, top: 0, left: 0, bottom: 400, right: 800, toJSON() {} }));
     mount();
-    fireEvent.click(screen.getByRole('button', { name: '概念' }));
+    await toggleType('概念');
     expect(screen.queryByLabelText('节点详情')).toBeNull();
     fireEvent.change(screen.getByRole('combobox'), { target: { value: '重名' } });
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
@@ -422,15 +454,17 @@ describe('KnowledgeMap', () => {
     rect.mockRestore();
   });
 
-  it('回到本页恢复全部类型，入口页面不随搜索改变；本页不存在时禁用', () => {
+  it('回到本页恢复全部类型，入口页面不随搜索改变；本页不存在时禁用', async () => {
     mount();
     fireEvent.change(screen.getByRole('combobox'), { target: { value: '来源' } });
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
     expect(document.querySelector(`[data-node="${source}"]`)).toHaveAttribute('data-focused', 'true');
-    for (const label of ['原文', '总结', '概念', '实体', '摘录', '主题']) fireEvent.click(screen.getByRole('button', { name: label }));
+    await toggleType(...ALL_LABELS);
+    expect(typeTrigger()).toHaveTextContent('类型:部分');
     fireEvent.change(screen.getByRole('combobox'), { target: { value: '重名' } });
     fireEvent.click(screen.getByRole('button', { name: '回到本页' }));
-    for (const label of ['原文', '总结', '概念', '实体', '摘录', '主题']) expect(screen.getByRole('button', { name: label })).toHaveAttribute('aria-pressed', 'true');
+    expect(typeTrigger()).toHaveTextContent('类型:全部');
+    for (const label of ALL_LABELS) expect(within(await typeMenu()).getByRole('menuitemcheckbox', { name: label })).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByRole('combobox')).toHaveValue('');
     expect(screen.queryByRole('listbox')).toBeNull();
     expect(document.querySelectorAll('[data-node]')).toHaveLength(graph.nodes.length);
@@ -696,7 +730,7 @@ describe('KnowledgeMap', () => {
     editor.remove(); slot.remove();
   });
 
-  it('主题不画节点也不画它的连线，画成包住成员的区域；点主题名打开主题页', () => {
+  it('主题不画节点也不画它的连线，画成包住成员的区域；单击主题名选中、双击或回车打开主题页', () => {
     addTopic();
     layout.positions[entity] = { x: -500, y: 80 };
     const callbacks = mount();
@@ -720,22 +754,25 @@ describe('KnowledgeMap', () => {
     expect(currentView()).toEqual(before);
     expect(layout.move).not.toHaveBeenCalled();
     fireEvent.click(label);
+    expect(callbacks.onOpenPage).not.toHaveBeenCalled();
+    expect(document.querySelector(`[data-topic-region="${topic}"]`)).toHaveAttribute('data-focused', 'true');
+    fireEvent.doubleClick(label);
     expect(callbacks.onOpenPage).toHaveBeenCalledWith('questions/投资.md');
     fireEvent.keyDown(label, { key: 'Enter' });
     expect(callbacks.onOpenPage).toHaveBeenCalledTimes(2);
   });
 
-  it('关掉「主题」chip 区域消失，打开回来', () => {
+  it('类型下拉关掉「主题」区域消失，勾回来', async () => {
     addTopic();
     mount();
-    fireEvent.click(screen.getByRole('button', { name: '主题' }));
+    await toggleType('主题');
     expect(document.querySelector('[data-topic-region]')).toBeNull();
     expect(screen.queryByRole('button', { name: '主题：投资' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '主题' }));
+    await toggleType('主题');
     expect(document.querySelector(`[data-topic-region="${topic}"]`)).toBeTruthy();
   });
 
-  it('没有成员的空主题也画最小区域；搜索定位到主题后区域加描边、卡片首行只写「主题」、成员之外的节点淡化', () => {
+  it('没有成员的空主题也画最小区域；搜索定位到主题 = 选中它：区域加描边、卡片首行只写「主题」、成员之外淡成背景且不再叠一层淡化', () => {
     addTopic();
     graph.nodes.push({ id: 'page:questions/空.md', type: 'question', title: '空', summary: '', available: true, outputCitations: 0 });
     layout.positions['page:questions/空.md'] = { x: 2000, y: 2000 };
@@ -749,8 +786,12 @@ describe('KnowledgeMap', () => {
     const card = screen.getByLabelText('节点详情');
     expect(card.firstElementChild).toHaveTextContent(/^主题$/);
     expect(within(card).getAllByRole('button').map(b => b.textContent)).toEqual(['打开', '查看关系']);
-    expect(document.querySelector(`[data-node="${entity}"]`)).toHaveAttribute('opacity', '0.25');
+    expect(document.querySelector(`[data-node="${entity}"]`)!.parentElement).toHaveAttribute('data-background');
+    expect(document.querySelector(`[data-node="${entity}"]`)).toHaveAttribute('opacity', '1');
+    expect(document.querySelector(`[data-node="${concept}"]`)!.parentElement).not.toHaveAttribute('data-background');
     expect(document.querySelector(`[data-node="${concept}"]`)).toHaveAttribute('opacity', '1');
+    expect(document.querySelector('[data-topic-region="page:questions/空.md"]')).toHaveAttribute('data-background', 'true');
+    expect(topicTrigger()).toHaveTextContent('主题:投资');
   });
 
   it('局部图以主题为中心：不出中心节点，区域聚焦但不弹卡片，回到本页可用', () => {
@@ -900,14 +941,14 @@ describe('KnowledgeMap 卫星：内容总结与摘录贴在原文身上', () => 
     expect(layout.save).toHaveBeenCalledTimes(1);
   });
 
-  it('关掉「原文」卫星和柄一起消失，打开回来；范围不含原文时卫星也不画', () => {
+  it('关掉「原文」卫星和柄一起消失，打开回来；范围不含原文时卫星也不画', async () => {
     addExcerpt();
     const rendered = render(<KnowledgeMap root="/wiki" graph={graph} centerId={concept} canPrune onClose={vi.fn()} onOpenPage={vi.fn()} onOpenBook={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: '原文' }));
+    await toggleType('原文');
     for (const id of [source, excerpt]) expect(document.querySelector(`[data-node="${id}"]`)).toBeNull();
     expect(document.querySelector('[data-stem]')).toBeNull();
     expect(screen.getByRole('button', { name: '总结：文章' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '原文' }));
+    await toggleType('原文');
     for (const id of [source, excerpt]) expect(document.querySelector(`[data-node="${id}"]`)).toBeTruthy();
     rendered.rerender(<KnowledgeMap root="/wiki" graph={graph} centerId={concept} canPrune scope={new Set([concept, source, excerpt, article])} onClose={vi.fn()} onOpenPage={vi.fn()} onOpenBook={vi.fn()} />);
     for (const id of [source, excerpt]) expect(document.querySelector(`[data-node="${id}"]`)).toBeNull();
@@ -948,13 +989,13 @@ describe('KnowledgeMap 卫星：内容总结与摘录贴在原文身上', () => 
     expect(labelOf(entity)).toBeNull();
   });
 
-  it('搜索定位卫星：原文被关掉时一起打开，以卫星坐标居中，原文在高亮里', () => {
+  it('搜索定位卫星：原文被关掉时一起打开，以卫星坐标居中，原文在高亮里', async () => {
     const rect = vi.spyOn(SVGSVGElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({ width: 800, height: 400, x: 0, y: 0, top: 0, left: 0, bottom: 400, right: 800, toJSON() {} }));
     mount();
-    fireEvent.click(screen.getByRole('button', { name: '原文' }));
+    await toggleType('原文');
     fireEvent.change(screen.getByRole('combobox'), { target: { value: '来源' } });
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
-    expect(screen.getByRole('button', { name: '原文' })).toHaveAttribute('aria-pressed', 'true');
+    expect(typeTrigger()).toHaveTextContent('类型:全部');
     expect(document.querySelector(`[data-node="${source}"]`)).toHaveAttribute('data-focused', 'true');
     const view = currentView(), p = placed()[source];
     expect(view.x + p.x * view.scale).toBeCloseTo(400);
@@ -1080,5 +1121,150 @@ describe('新连上的线闪一下', () => {
     // 别的页之间多了边，与本篇无关，也不闪
     rendered.rerender(<KnowledgeMap {...props} graph={{ ...next, edges: [...next.edges, linkEdge('c-s', concept, source)] }} centerId={entity} />);
     expect(document.querySelector('[data-flash]')).toBeNull();
+  });
+});
+
+const emptyTopic = 'page:questions/空.md';
+
+/** 再加一个没有成员的主题「空」，落在右下远处 */
+function addEmptyTopic() {
+  graph.nodes.push({ id: emptyTopic, type: 'question', title: '空', summary: '', available: true, outputCitations: 0 });
+  layout.positions[emptyTopic] = { x: 2000, y: 2000 };
+}
+
+const regionEl = (id: string) => document.querySelector(`[data-topic-region="${id}"]`)!;
+
+describe('选中主题', () => {
+  beforeEach(() => { vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: true })); });
+
+  it('主题下拉：列「全部」+ 按名排序的主题；选一个 = 选中并取景到它，其他区域淡成背景、出面包屑；选「全部」恢复', async () => {
+    addTopic();
+    addEmptyTopic();
+    mount();
+    expect(topicTrigger()).toHaveTextContent('主题:全部');
+    fireEvent.click(topicTrigger());
+    let menu = await screen.findByRole('menu');
+    expect(within(menu).getAllByRole('menuitemradio').map(item => item.textContent)).toEqual(['全部', ...['投资', '空'].sort((a, b) => a.localeCompare(b))]);
+    fireEvent.click(within(menu).getByRole('menuitemradio', { name: '投资' }));
+    expect(regionEl(topic)).toHaveAttribute('data-focused', 'true');
+    expect(regionEl(topic)).not.toHaveAttribute('data-background');
+    expect(regionEl(emptyTopic)).toHaveAttribute('data-background', 'true');
+    expect(screen.getByRole('navigation', { name: '地图位置' })).toHaveTextContent('知识库地图›投资');
+    expect(topicTrigger()).toHaveTextContent('主题:投资');
+    expect(screen.getByLabelText('节点详情').firstElementChild).toHaveTextContent(/^主题$/);
+    const rect = regionRect(topic), view = currentView();
+    expect(view.scale).toBeGreaterThanOrEqual(0.75);
+    expect((rect.x + rect.width / 2) * view.scale + view.x).toBeCloseTo(400);
+    expect((rect.y + rect.height / 2) * view.scale + view.y).toBeCloseTo(240);
+    fireEvent.click(topicTrigger());
+    menu = await waitFor(() => screen.getByRole('menu'));
+    fireEvent.click(within(menu).getByRole('menuitemradio', { name: '全部' }));
+    // 回整库铺开：两块区域隔得远，倍率落进远看
+    expect(currentView()).toEqual(fitKnowledgeView(placed(), new Set(graph.nodes.map(n => n.id)), 800, 480));
+    expect(document.querySelector(`[data-topic-card="${topic}"]`)).not.toHaveAttribute('data-focused');
+    expect(document.querySelector('[data-background]')).toBeNull();
+    expect(screen.queryByRole('navigation', { name: '地图位置' })).toBeNull();
+    expect(topicTrigger()).toHaveTextContent('主题:全部');
+  });
+
+  it('单击区域只选中、不动取景；「查看关系」才取景；双击区域或标题打开主题页；点空白清选中；Esc 先清选中再关地图', () => {
+    addTopic();
+    addEmptyTopic();
+    const callbacks = mount();
+    const before = currentView();
+    fireEvent.click(regionEl(topic));
+    expect(currentView()).toEqual(before);
+    expect(regionEl(topic)).toHaveAttribute('data-focused', 'true');
+    expect(regionEl(emptyTopic)).toHaveAttribute('data-background', 'true');
+    expect(screen.getByRole('navigation', { name: '地图位置' })).toHaveTextContent('投资');
+    const card = screen.getByLabelText('节点详情');
+    expect(card.firstElementChild).toHaveTextContent(/^主题$/);
+    expect(within(card).getAllByRole('button').map(b => b.textContent)).toEqual(['打开', '查看关系']);
+    expect(callbacks.onOpenPage).not.toHaveBeenCalled();
+    fireEvent.click(within(card).getByRole('button', { name: '查看关系' }));
+    const rect = regionRect(topic), framed = currentView();
+    expect((rect.x + rect.width / 2) * framed.scale + framed.x).toBeCloseTo(400);
+    expect(regionEl(topic)).toHaveAttribute('data-focused', 'true');
+    fireEvent.doubleClick(regionEl(topic));
+    expect(callbacks.onOpenPage).toHaveBeenLastCalledWith('questions/投资.md');
+    fireEvent.doubleClick(screen.getByRole('button', { name: '主题：投资' }));
+    expect(callbacks.onOpenPage).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByTestId('knowledge-map-svg'));
+    expect(regionEl(topic)).not.toHaveAttribute('data-focused');
+    expect(document.querySelector('[data-background]')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '主题：投资' }));
+    expect(regionEl(topic)).toHaveAttribute('data-focused', 'true');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(regionEl(topic)).not.toHaveAttribute('data-focused');
+    expect(document.querySelector('[data-background]')).toBeNull();
+    expect(callbacks.onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(callbacks.onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('远看：固定尺寸的主题卡片网格', () => {
+  beforeEach(() => { vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: true })); });
+
+  it('0.3 不画节点、每个可见主题一张卡（未归类另一张），卡片 184×84 不随缩放变，按阅读顺序横排、在画布里居中', () => {
+    addTopic();
+    addEmptyTopic();
+    mount();
+    zoomTo(0.3);
+    expect(document.querySelector('[data-knowledge-map]')).toHaveAttribute('data-map-mode', 'far');
+    expect(document.querySelector('[data-node]')).toBeNull();
+    expect(document.querySelector('[data-topic-region]')).toBeNull();
+    const cards = [...document.querySelectorAll('[data-topic-card]')];
+    const orphanCards = document.querySelectorAll('[data-orphan-card]').length;
+    expect(cards).toHaveLength(2 + orphanCards);
+    expect(cards.slice(0, 2).map(card => card.getAttribute('data-topic-card'))).toEqual([topic, emptyTopic]);
+    const box = () => document.querySelector(`[data-topic-card="${topic}"] rect`)!;
+    expect(box()).toHaveAttribute('width', '184');
+    expect(box()).toHaveAttribute('height', '84');
+    expect(document.querySelector(`[data-topic-card="${topic}"] text`)).toHaveAttribute('font-size', '12');
+    expect(document.querySelectorAll(`[data-topic-card="${topic}"] [data-far-dot]`).length).toBeGreaterThan(0);
+    expect(document.querySelectorAll(`[data-topic-card="${emptyTopic}"] [data-far-dot]`)).toHaveLength(0);
+    // 同一行：第二张在第一张右边 184 + 16 处；整张网格在 800 宽的画布里水平居中
+    expect(cards[1]).toHaveAttribute('transform', 'translate(200 0)');
+    const grid = document.querySelector('[data-far-grid]')!;
+    const width = cards.length * 184 + (cards.length - 1) * 16;
+    expect(grid).toHaveAttribute('transform', `translate(${(800 - width) / 2},${(480 - 84) / 2}) scale(1)`);
+    zoomTo(0.2);
+    expect(box()).toHaveAttribute('width', '184');
+    expect(grid).toHaveAttribute('transform', `translate(${(800 - width) / 2},${(480 - 84) / 2}) scale(1)`);
+    // 远看里不出详情卡
+    expect(screen.queryByLabelText('节点详情')).toBeNull();
+  });
+
+  it('单击卡片：立即选中（其他卡淡成背景），随后取景进近看；双击打开主题页、不再取景', async () => {
+    addTopic();
+    addEmptyTopic();
+    const callbacks = mount();
+    zoomTo(0.3);
+    fireEvent.doubleClick(document.querySelector(`[data-topic-card="${emptyTopic}"]`)!);
+    expect(callbacks.onOpenPage).not.toHaveBeenCalled();
+    fireEvent.click(document.querySelector(`[data-topic-card="${topic}"]`)!);
+    fireEvent.doubleClick(document.querySelector(`[data-topic-card="${topic}"]`)!);
+    expect(callbacks.onOpenPage).toHaveBeenCalledWith('questions/投资.md');
+    await new Promise(resolve => setTimeout(resolve, 300));
+    expect(currentView().scale).toBeCloseTo(0.3);
+    fireEvent.click(document.querySelector(`[data-topic-card="${topic}"]`)!);
+    expect(document.querySelector(`[data-topic-card="${topic}"]`)).toHaveAttribute('data-focused', 'true');
+    expect(document.querySelector(`[data-topic-card="${emptyTopic}"]`)).toHaveAttribute('data-background', 'true');
+    expect(screen.getByRole('navigation', { name: '地图位置' })).toHaveTextContent('投资');
+    await waitFor(() => expect(currentView().scale).toBeGreaterThanOrEqual(0.75));
+    expect(document.querySelector('[data-knowledge-map]')).not.toHaveAttribute('data-map-mode', 'far');
+    expect(regionEl(topic)).toHaveAttribute('data-focused', 'true');
+  });
+
+  it('搜索定位时倍率低于 0.75 先抬到 0.75 再居中', () => {
+    mount();
+    zoomTo(0.3);
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '来源' } });
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
+    const view = currentView(), p = placed()[source];
+    expect(view.scale).toBe(0.75);
+    expect(view.x + p.x * view.scale).toBeCloseTo(400);
+    expect(view.y + p.y * view.scale).toBeCloseTo(240);
   });
 });
