@@ -1,7 +1,8 @@
 import { getDb } from '@/services/db';
 import type { GraphPositions } from './relationMapTypes';
 
-const KEY = 'wiki_graph_layout_v2';
+/** 布局算法换代就升一位：老坐标整体作废、从头铺一次（v2 力导打包 → v3 行列流式） */
+const KEY = 'wiki_graph_layout_v3';
 type LayoutStore = Record<string, GraphPositions>;
 let writes: Promise<void> = Promise.resolve();
 
