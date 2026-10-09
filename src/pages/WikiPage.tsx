@@ -661,9 +661,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       {pageTypeOf(rel) !== 'question' && <div
         data-tauri-drag-region={isMac ? 'deep' : undefined}
         className={cn(
-          'flex items-center gap-2 h-12 shrink-0 px-3 border-b border-border',
-          // pt-4 让开 macOS overlay 标题栏那条；Windows 有原生标题栏，留一点点即可
-          isMac ? 'pt-4' : 'pt-1',
+          'flex items-center gap-2 h-12 shrink-0 px-3 pt-2 border-b border-border',
         )}
       >
         <button

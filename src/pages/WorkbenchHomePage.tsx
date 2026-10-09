@@ -39,10 +39,10 @@ export function WorkbenchHomePage({ onOpenPage, onOpenBook, onOpenTopic }: {
 
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-background">
-      <div data-tauri-drag-region="deep" className="h-7 shrink-0" />
+      <div data-tauri-drag-region="deep" className="h-2.5 shrink-0" />
       <div className="min-h-0 flex-1 overflow-auto">
-        <div className="mx-auto w-full max-w-[1040px] px-8 pt-2 pb-10">
-          <div data-tauri-drag-region="deep">
+        <div className="mx-auto w-full max-w-[1040px] px-8 pb-10">
+          <div data-tauri-drag-region="deep" className="flex min-h-9 items-center">
             <Breadcrumb items={[{ label: '工作台' }, { label: '概览' }]} />
           </div>
 

@@ -78,7 +78,7 @@ export function TopicWorkspaceHeader({
   const current = activeRel ? topicOutputs(index, topicRel).find(output => output.rel === activeRel) : undefined;
 
   return (
-    <div data-tauri-drag-region="deep" className="flex h-12 shrink-0 items-center gap-2 border-b border-border pr-4 pl-[18px]">
+    <div data-tauri-drag-region="deep" className="flex h-12 shrink-0 items-center gap-2 border-b border-border pt-2 pr-4 pl-[18px]">
       <div className="flex min-w-0 flex-1 items-center gap-2.5">
         <Breadcrumb aria-label="主题导航" className="min-w-0">
           <BreadcrumbList className="flex-nowrap gap-1.5 text-sm">
