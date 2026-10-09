@@ -149,13 +149,9 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const compact = embedded && !!centerId;
   /** 主题工作区地图抽屉里的那张小图：卡片外观、字号反缩放、横排工具组、图例，并与下方列表悬停联动 */
   const drawer = compact && bare;
-  /** 内容总结与摘录是贴在原文旁的卫星：不进力导向，坐标由原文派生 */
+  /** 内容总结与摘录是贴在原文旁的卫星：不进力导向（布局 hook 自己剔掉），坐标由原文派生 */
   const satelliteBooks = useMemo(() => satelliteBookOf(graph), [graph]);
-  const layoutGraph = useMemo<RelationMap>(() => ({
-    nodes: graph.nodes.filter(n => !satelliteBooks.has(n.id)),
-    edges: graph.edges.filter(e => !satelliteBooks.has(e.source) && !satelliteBooks.has(e.target)),
-  }), [graph, satelliteBooks]);
-  const layout = useKnowledgeMapLayout(root, layoutGraph, canPrune, loading || outputEmpty);
+  const layout = useKnowledgeMapLayout(root, graph, canPrune, loading || outputEmpty);
   const positions = useMemo(() => ({ ...layout.positions, ...satellitePositions(graph, layout.positions) }), [graph, layout.positions]);
   const maskId = `knowledge-map-${useId().replace(/:/g, '')}`;
   const svgRef = useRef<SVGSVGElement>(null);

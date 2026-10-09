@@ -8,7 +8,8 @@ import { satellitePositions } from '@/services/wiki/satellites';
 const layout = vi.hoisted(() => ({ positions: {} as Record<string, { x: number; y: number }>, busy: false, error: null, move: vi.fn(), save: vi.fn(), retry: vi.fn() }));
 const layoutHook = vi.hoisted(() => vi.fn());
 const fileRead = vi.hoisted(() => vi.fn());
-vi.mock('../useKnowledgeMapLayout', () => ({ useKnowledgeMapLayout: layoutHook }));
+vi.mock('../useKnowledgeMapLayout', async importOriginal => ({ ...(await importOriginal<typeof import('../useKnowledgeMapLayout')>()), useKnowledgeMapLayout: layoutHook }));
+import { layoutInputOf } from '../useKnowledgeMapLayout';
 vi.mock('@/services/wiki/wikiService', async importOriginal => ({ ...await importOriginal<typeof import('@/services/wiki/wikiService')>(), readFile: fileRead }));
 import { fitKnowledgeView, KnowledgeMap, knowledgeNeighborhood, visibleKnowledgeNodes, type OutputMapContext } from '../KnowledgeMap';
 import { GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH } from '../GraphNodeGlyph';
@@ -843,11 +844,13 @@ describe('KnowledgeMap 卫星：内容总结与摘录贴在原文身上', () => 
     expect([...document.querySelectorAll('line')].some(line => line.textContent?.includes('原文书籍'))).toBe(false);
   });
 
-  it('布局输入不含卫星节点和与卫星相连的边', () => {
+  it('布局 hook 收到完整图，由它自己剔掉卫星节点和与卫星相连的边', () => {
     addExcerpt();
     mount();
-    const input = layoutHook.mock.lastCall![1] as RelationMap;
+    const input = layoutInputOf(layoutHook.mock.lastCall![1] as RelationMap);
     expect(input.nodes.map(n => n.id).sort()).toEqual(['book:gone', concept, entity, article].sort());
+    expect(input.ids).toEqual(expect.arrayContaining(['book:gone', concept, entity, article]));
+    expect(input.ids).not.toContain(source);
     expect(input.edges.some(e => [source, excerpt].includes(e.source) || [source, excerpt].includes(e.target))).toBe(false);
     expect(input.edges.length).toBeGreaterThan(0);
   });

@@ -3,7 +3,7 @@ import {
 } from 'd3-force';
 import { GRAPH_NODE_GAP } from './graphNodeMetrics';
 import type { GraphPoint, GraphPositions } from './relationMapTypes';
-import { REGION_GAP, orphanZoneRect, rectsIntersect, topicRegionRect } from './topicRegions';
+import { orphanZoneRect, rectsIntersect, topicRegionRect } from './topicRegions';
 
 export interface KnowledgeLayoutInput {
   /** 要摆的节点（不含主题、不含卫星）。cluster = 归属的主题 id（regionAssignment 给的）；没有 = 自由节点；orphan = 孤立节点（orphanNodes 给的） */
@@ -20,14 +20,25 @@ type LayoutNode = KnowledgeLayoutInput['nodes'][number];
 type Edge = { source: string; target: string };
 interface Box { x: number; y: number; width: number; height: number }
 interface SimNode extends SimulationNodeDatum { id: string; width: number; height: number; anchorX: number; anchorY: number }
-interface PackNode extends SimulationNodeDatum {
-  id: string; width: number; height: number; homeX: number; homeY: number; saved: boolean;
-}
+/** 流式排版里的一张卡：x / y 是排好后的左上角 */
+interface Card { width: number; height: number; x: number; y: number }
+interface Row { top: number; bottom: number; right: number }
+/** 自由节点的横向沟槽：top / bottom 是能放节点的纵向范围（最外两条朝外不设限），y 是中心线，right 是横向范围 */
+interface Band { y: number; top: number; bottom: number; right: number }
 
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
-/** 推开时多留的一点，免得浮点误差让「正好隔 REGION_GAP」被判成相交 */
-const EPSILON = 0.01;
-const SEPARATE_ROUNDS = 200;
+/** 流式排版：同一行相邻两张卡的水平间距 */
+export const COLUMN_GAP = 48;
+/** 流式排版：上一行底到下一行顶的距离，这条带子是自由节点的沟槽 */
+export const ROW_GAP = 72;
+/** 目标行宽的下限；实际按全部卡片面积取 16:10 偏宽 */
+export const MIN_ROW_WIDTH = 1100;
+const ROW_AREA_FACTOR = 1.8;
+const ORPHAN_COLUMNS = 6;
+/** 按老坐标排序时，顶边相差不到这么多算同一行 */
+const SAME_ROW_TOLERANCE = 1;
+/** 去重叠判「间距不足」时让掉的浮点误差：推到正好隔开后不会因为舍入又被判成相撞 */
+const EPSILON = 1e-6;
 /** 簇内力导的轮数：成员多的大簇按比例少跑几轮（冷却更快），保住 1000 节点 2s 内 */
 const clusterTicks = (count: number) => Math.round(Math.min(300, Math.max(80, 300 * 200 / count)));
 
@@ -39,10 +50,6 @@ function centroid(points: GraphPoint[]): GraphPoint | null {
   };
 }
 
-function settle(sim: { alphaMin(): number; alphaDecay(): number; tick(n: number): unknown }) {
-  sim.tick(Math.ceil(Math.log(sim.alphaMin()) / Math.log(1 - sim.alphaDecay())));
-}
-
 function adjacency(edges: Edge[]): Map<string, string[]> {
   const result = new Map<string, string[]>();
   for (const { source, target } of edges) {
@@ -51,9 +58,6 @@ function adjacency(edges: Edge[]): Map<string, string[]> {
   }
   return result;
 }
-
-const boxAt = (center: GraphPoint, width: number, height: number): Box =>
-  ({ x: center.x - width / 2, y: center.y - height / 2, width, height });
 
 /**
  * 簇内布局：成员的相对坐标。有保存坐标的成员按它们相对质心的偏移钉住不动，只摆新成员；
@@ -93,117 +97,86 @@ function layoutCluster(members: LayoutNode[], links: Edge[], positions: GraphPos
   return { rel: new Map(simNodes.map(n => [n.id, rel.get(n.id) ?? { x: n.x!, y: n.y! }])), origin };
 }
 
-/** 矩形之间的碰撞力：按中心与宽高算穿透，沿穿透小的那根轴把两块推开（含 REGION_GAP） */
-function rectCollide(nodes: PackNode[]) {
-  return (alpha: number) => {
-    for (let i = 0; i < nodes.length; i++) {
-      for (let j = i + 1; j < nodes.length; j++) {
-        const a = nodes[i], b = nodes[j];
-        const dx = b.x! - a.x!, dy = b.y! - a.y!;
-        const ox = (a.width + b.width) / 2 + REGION_GAP - Math.abs(dx);
-        const oy = (a.height + b.height) / 2 + REGION_GAP - Math.abs(dy);
-        if (ox <= 0 || oy <= 0) continue;
-        const aFixed = a.fx != null, bFixed = b.fx != null;
-        if (aFixed && bFixed) continue;
-        const shareA = aFixed ? 0 : bFixed ? 1 : 0.5;
-        const shareB = 1 - shareA;
-        const k = 0.5 + alpha * 0.5;
-        if (ox < oy) {
-          const s = dx === 0 ? 1 : Math.sign(dx);
-          a.vx! -= s * ox * shareA * k;
-          b.vx! += s * ox * shareB * k;
-        } else {
-          const s = dy === 0 ? 1 : Math.sign(dy);
-          a.vy! -= s * oy * shareA * k;
-          b.vy! += s * oy * shareB * k;
-        }
-      }
+const compareIds = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * 无空间记忆时的簇顺序：从成员最多的簇开始，每次挑与已排簇跨簇边最多的（并列取成员多的，再并列取 id 字典序）；
+ * 一个连通块排完就从剩下成员最多的再起一块；完全没有跨簇边的按成员数降序、id 排在最后
+ */
+function connectivityOrder(ids: string[], size: (id: string) => number, cross: Map<string, Map<string, number>>): string[] {
+  const byWeight = (a: string, b: string) => size(b) - size(a) || compareIds(a, b);
+  const linked = ids.filter(id => cross.get(id)?.size).sort(byWeight);
+  const lonely = ids.filter(id => !cross.get(id)?.size).sort(byWeight);
+  const score = new Map(linked.map(id => [id, 0]));
+  const order: string[] = [];
+  while (score.size) {
+    let best = '';
+    let bestScore = -1;
+    for (const id of linked) {
+      const s = score.get(id);
+      if (s !== undefined && s > bestScore) { best = id; bestScore = s; }
     }
-  };
+    order.push(best);
+    score.delete(best);
+    for (const [other, count] of cross.get(best)!) {
+      const s = score.get(other);
+      if (s !== undefined) score.set(other, s + count);
+    }
+  }
+  return [...order, ...lonely];
 }
 
 /**
- * 确定性去重叠：逐对检查（含 REGION_GAP），沿穿透最小的轴推开；前一半轮次老簇尽量不动、让新簇让位。
- * 200 轮还没理清就按横向扫描兜底：从左到右逐块右移到与纵向重合的已摆块之间留出 REGION_GAP，必然不相交
+ * 行列流式排版：按顺序往当前行放，放不下就换行（单张比行宽还宽的独占一行）；
+ * 行内顶对齐、相邻隔 COLUMN_GAP，行间隔 ROW_GAP，每行从 x = 0 开始，第一行 y = 0
  */
-function separate(packs: Array<{ x: number; y: number; width: number; height: number; saved: boolean }>) {
-  for (let round = 0; round < SEPARATE_ROUNDS; round++) {
-    let moved = false;
-    const weighted = round < SEPARATE_ROUNDS / 2;
-    for (let i = 0; i < packs.length; i++) {
-      for (let j = i + 1; j < packs.length; j++) {
-        const a = packs[i], b = packs[j];
-        const dx = b.x - a.x, dy = b.y - a.y;
-        const ox = (a.width + b.width) / 2 + REGION_GAP - Math.abs(dx);
-        const oy = (a.height + b.height) / 2 + REGION_GAP - Math.abs(dy);
-        if (ox <= 0 || oy <= 0) continue;
-        moved = true;
-        const shareA = weighted && a.saved !== b.saved ? (a.saved ? 0 : 1) : 0.5;
-        const shareB = 1 - shareA;
-        if (ox < oy) {
-          const s = dx === 0 ? 1 : Math.sign(dx);
-          a.x -= s * (ox + EPSILON) * shareA;
-          b.x += s * (ox + EPSILON) * shareB;
-        } else {
-          const s = dy === 0 ? 1 : Math.sign(dy);
-          a.y -= s * (oy + EPSILON) * shareA;
-          b.y += s * (oy + EPSILON) * shareB;
-        }
-      }
+function flow(cards: Card[]): Row[] {
+  const area = cards.reduce((sum, c) => sum + c.width * c.height, 0);
+  const rowWidth = Math.max(MIN_ROW_WIDTH, Math.sqrt(area * ROW_AREA_FACTOR));
+  const rows: Row[] = [];
+  let row: Row | null = null;
+  let x = 0;
+  for (const card of cards) {
+    if (!row || x + card.width > rowWidth) {
+      const top: number = row ? row.bottom + ROW_GAP : 0;
+      row = { top, bottom: top, right: 0 };
+      rows.push(row);
+      x = 0;
     }
-    if (!moved) return;
+    card.x = x;
+    card.y = row.top;
+    row.bottom = Math.max(row.bottom, row.top + card.height);
+    row.right = x + card.width;
+    x += card.width + COLUMN_GAP;
   }
-  const order = packs.map((_, i) => i).sort((i, j) => (packs[i].x - packs[i].width / 2) - (packs[j].x - packs[j].width / 2) || i - j);
-  const placed: number[] = [];
-  for (const i of order) {
-    const a = packs[i];
-    let left = a.x - a.width / 2;
-    for (const j of placed) {
-      const b = packs[j];
-      if (Math.abs(b.y - a.y) < (a.height + b.height) / 2 + REGION_GAP) left = Math.max(left, b.x + b.width / 2 + REGION_GAP + EPSILON);
-    }
-    a.x = left + a.width / 2;
-    placed.push(i);
-  }
+  return rows;
 }
 
-/** 新簇的初始落点：从 start 出发沿阿基米德螺线找第一个不压住已摆矩形（含 REGION_GAP）的位置 */
-function spiralPlace(start: GraphPoint, width: number, height: number, placed: Box[]): GraphPoint {
-  const step = Math.max(40, Math.min(width, height) / 2);
-  let theta = 0;
-  for (let k = 0; k < 200000; k++) {
-    const r = step * theta / (2 * Math.PI);
-    const point = { x: start.x + r * Math.cos(theta), y: start.y + r * Math.sin(theta) };
-    const box = boxAt(point, width, height);
-    if (!placed.some(b => rectsIntersect(box, b, REGION_GAP))) return point;
-    theta += step / Math.max(r, step);
-  }
-  const bottom = Math.max(...placed.map(b => b.y + b.height));
-  return { x: start.x, y: bottom + REGION_GAP + height / 2 + EPSILON };
+/** 行间沟槽：最上方一条、每两行之间一条、最下方一条；没有行就只有一条以 0 为中心线的 */
+function bandsOf(rows: Row[]): Band[] {
+  if (!rows.length) return [{ y: 0, top: -Infinity, bottom: Infinity, right: MIN_ROW_WIDTH }];
+  const first = rows[0], last = rows[rows.length - 1];
+  return [
+    { y: first.top - ROW_GAP / 2, top: -Infinity, bottom: first.top, right: first.right },
+    ...rows.slice(1).map((row, i) => ({
+      y: rows[i].bottom + ROW_GAP / 2, top: rows[i].bottom, bottom: row.top, right: Math.max(rows[i].right, row.right),
+    })),
+    { y: last.bottom + ROW_GAP / 2, top: last.bottom, bottom: Infinity, right: last.right },
+  ];
 }
 
-/**
- * 把节点推出所有矩形：节点框（半宽 halfWidth、半高 halfHeight）与区域之间至少留 REGION_GAP / 2，
- * 压住哪块就沿最近的边出去；没压住返回 null
- */
-function pushOut(point: GraphPoint, rects: Box[], halfWidth: number, halfHeight: number): GraphPoint | null {
-  const padX = REGION_GAP / 2 + halfWidth, padY = REGION_GAP / 2 + halfHeight;
-  for (const r of rects) {
-    const left = r.x - padX, right = r.x + r.width + padX, top = r.y - padY, bottom = r.y + r.height + padY;
-    if (point.x <= left || point.x >= right || point.y <= top || point.y >= bottom) continue;
-    const gaps = [point.x - left, right - point.x, point.y - top, bottom - point.y];
-    const nearest = gaps.indexOf(Math.min(...gaps));
-    if (nearest === 0) return { x: left - EPSILON, y: point.y };
-    if (nearest === 1) return { x: right + EPSILON, y: point.y };
-    if (nearest === 2) return { x: point.x, y: top - EPSILON };
-    return { x: point.x, y: bottom + EPSILON };
-  }
+/** 高 height 的节点在这条带子里的中心 y：放得进中心线就用中心线，最外两条朝外让开，中间放不下返回 null */
+function bandY(band: Band, height: number): number | null {
+  const fits = (y: number) => y - height / 2 >= band.top && y + height / 2 <= band.bottom;
+  if (fits(band.y)) return band.y;
+  if (band.top === -Infinity) return band.bottom - height / 2 - GRAPH_NODE_GAP;
+  if (band.bottom === Infinity) return band.top + height / 2 + GRAPH_NODE_GAP;
   return null;
 }
 
 /**
- * 两级布局：先在每个主题簇里单独摆成员，再把每个簇当刚性矩形打包（两两至少隔 REGION_GAP），
- * 然后把跨主题的自由节点摆在区域之外、孤立节点排进右下角的「未归类」软区。
+ * 两级布局：先在每个主题簇里单独摆成员，再把每个簇当刚性矩形做行列流式排版（「未归类」软区是流里最后一张卡），
+ * 然后把跨主题的自由节点摆进行与行之间的横向沟槽。
  * 返回每个节点与每个主题的坐标；主题的坐标 = 它的区域矩形中心
  */
 export function calculateKnowledgeLayout({ nodes: rawNodes, clusters: rawClusters, edges: rawEdges, positions }: KnowledgeLayoutInput): GraphPositions {
@@ -227,176 +200,151 @@ export function calculateKnowledgeLayout({ nodes: rawNodes, clusters: rawCluster
     const c = clusterOf.get(n.id);
     if (c) membersOf.get(c)!.push(n);
   }
-  const packs = clusterIds.map(id => {
+  const packs = new Map(clusterIds.map(id => {
     const members = membersOf.get(id)!;
     const memberIds = new Set(members.map(n => n.id));
     const links = edges.filter(e => memberIds.has(e.source) && memberIds.has(e.target));
-    const { rel, origin } = layoutCluster(members, links, positions);
+    const { rel } = layoutCluster(members, links, positions);
     const rect = topicRegionRect([...rel.values()], { x: 0, y: 0 });
-    const offset = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
-    const remembered = positions[id] ?? (origin ? { x: origin.x + offset.x, y: origin.y + offset.y } : null);
-    return { id, rel, offset, width: rect.width, height: rect.height, remembered, x: 0, y: 0, saved: !!remembered };
-  });
+    const card: Card = { width: rect.width, height: rect.height, x: 0, y: 0 };
+    return [id, { rel, rect, card }];
+  }));
 
-  // 第二步：簇打包。跨簇边按两端所属簇计数
-  const crossCount = new Map<string, number>();
+  // 第二步：流式排版。先定簇的顺序
+  const cross = new Map<string, Map<string, number>>();
   for (const e of edges) {
     const a = clusterOf.get(e.source), b = clusterOf.get(e.target);
     if (!a || !b || a === b) continue;
-    const key = a < b ? `${a}\u0000${b}` : `${b}\u0000${a}`;
-    crossCount.set(key, (crossCount.get(key) ?? 0) + 1);
-  }
-  const crossLinks = [...crossCount].map(([key, count]) => {
-    const [source, target] = key.split('\u0000');
-    return { source, target, count };
-  });
-  const crossNeighbors = adjacency(crossLinks);
-  const packIndex = new Map(packs.map((p, i) => [p.id, i]));
-  const placedBoxes: Box[] = [];
-  const placedCenters = new Map<string, GraphPoint>();
-  for (const p of packs) {
-    if (!p.remembered) continue;
-    p.x = p.remembered.x;
-    p.y = p.remembered.y;
-    placedBoxes.push(boxAt(p, p.width, p.height));
-    placedCenters.set(p.id, p);
-  }
-  const fresh = packs.filter(p => !p.remembered)
-    .sort((a, b) => b.width * b.height - a.width * a.height || packIndex.get(a.id)! - packIndex.get(b.id)!);
-  for (const p of fresh) {
-    const start = centroid((crossNeighbors.get(p.id) ?? []).flatMap(id => placedCenters.get(id) ?? []))
-      ?? centroid([...placedCenters.values()]) ?? { x: 0, y: 0 };
-    const point = spiralPlace(start, p.width, p.height, placedBoxes);
-    p.x = point.x;
-    p.y = point.y;
-    placedBoxes.push(boxAt(point, p.width, p.height));
-    placedCenters.set(p.id, point);
-  }
-  if (packs.length > 1) {
-    const simPacks: PackNode[] = packs.map(p => ({
-      id: p.id, width: p.width, height: p.height, saved: p.saved, homeX: p.x, homeY: p.y, x: p.x, y: p.y,
-      ...(p.saved ? { fx: p.x, fy: p.y } : {}),
-    }));
-    const halfDiagonal = (n: PackNode) => Math.hypot(n.width, n.height) / 2;
-    type PackLink = { source: string | PackNode; target: string | PackNode; count: number };
-    const sim = forceSimulation(simPacks)
-      .force('link', forceLink<PackNode, PackLink>(crossLinks.map(l => ({ ...l })))
-        .id(n => n.id)
-        .distance(l => halfDiagonal(l.source as PackNode) + halfDiagonal(l.target as PackNode) + REGION_GAP)
-        .strength(l => 0.15 * Math.min(1, l.count / 3)))
-      .force('collide', rectCollide(simPacks))
-      .force('x', forceX<PackNode>(n => n.homeX).strength(0.05))
-      .force('y', forceY<PackNode>(n => n.homeY).strength(0.05))
-      .stop();
-    settle(sim);
-    simPacks.forEach((n, i) => { packs[i].x = n.x!; packs[i].y = n.y!; });
-    separate(packs);
-  }
-
-  const result: GraphPositions = {};
-  const clusterRects: Box[] = [];
-  for (const p of packs) {
-    const points: GraphPoint[] = [];
-    for (const [id, r] of p.rel) {
-      const point = { x: p.x + r.x - p.offset.x, y: p.y + r.y - p.offset.y };
-      result[id] = point;
-      points.push(point);
+    for (const [p, q] of [[a, b], [b, a]]) {
+      const row = cross.get(p) ?? new Map<string, number>();
+      row.set(q, (row.get(q) ?? 0) + 1);
+      cross.set(p, row);
     }
-    const rect = topicRegionRect(points, { x: p.x, y: p.y });
-    result[p.id] = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
-    clusterRects.push(rect);
   }
-
-  // 第三步：自由节点
-  const free = nodes.filter(n => !clusterOf.has(n.id) && !n.orphan);
-  if (free.length) {
-    const freeIds = new Set(free.map(n => n.id));
-    const anchorFrom = (id: string, fallback: Map<string, GraphPoint>) => centroid((neighbors.get(id) ?? []).flatMap(other => {
-      const c = clusterOf.get(other);
-      if (c) return [result[c]];
-      if (freeIds.has(other)) return positions[other] ?? fallback.get(other) ?? [];
-      return [];
-    }));
-    const firstPass = new Map<string, GraphPoint>();
-    for (const n of free) {
-      const anchor = anchorFrom(n.id, new Map());
-      if (anchor) firstPass.set(n.id, anchor);
-    }
-    const everything = centroid(clusterRects.map(r => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 }))) ?? { x: 0, y: 0 };
-    const simFree: SimNode[] = free.map((n, i) => {
-      const anchor = firstPass.get(n.id) ?? anchorFrom(n.id, firstPass) ?? everything;
-      const saved = positions[n.id];
-      const angle = i * GOLDEN_ANGLE;
-      const start = saved ?? { x: anchor.x + Math.cos(angle) * 40, y: anchor.y + Math.sin(angle) * 40 };
-      return {
-        id: n.id, width: n.width, height: n.height, anchorX: anchor.x, anchorY: anchor.y, x: start.x, y: start.y,
-        ...(saved ? { fx: saved.x, fy: saved.y } : {}),
-      };
+  const size = (id: string) => membersOf.get(id)!.length;
+  const remembered = clusterIds.filter(id => positions[id]);
+  let order: string[];
+  if (clusterIds.length && remembered.length * 2 >= clusterIds.length) {
+    // 空间记忆：按上次的区域矩形先顶边（同一行顶对齐）后 x 排，新簇追加在末尾
+    const oldTop = new Map(remembered.map(id => [id, topicRegionRect(
+      membersOf.get(id)!.flatMap(n => positions[n.id] ?? []),
+      positions[id],
+    ).y]));
+    const old = [...remembered].sort((a, b) => {
+      const dy = oldTop.get(a)! - oldTop.get(b)!;
+      if (Math.abs(dy) > SAME_ROW_TOLERANCE) return dy;
+      return positions[a].x - positions[b].x || compareIds(a, b);
     });
-    const outside = (alpha: number) => {
-      for (const n of simFree) {
-        if (n.fx != null) continue;
-        const out = pushOut({ x: n.x! + n.vx!, y: n.y! + n.vy! }, clusterRects, n.width / 2, n.height / 2);
-        if (!out) continue;
-        n.vx! += (out.x - n.x! - n.vx!) * (0.5 + alpha * 0.5);
-        n.vy! += (out.y - n.y! - n.vy!) * (0.5 + alpha * 0.5);
-      }
-    };
-    const sim = forceSimulation(simFree)
-      .force('x', forceX<SimNode>(n => n.anchorX).strength(0.1))
-      .force('y', forceY<SimNode>(n => n.anchorY).strength(0.1))
-      .force('collide', forceCollide<SimNode>().radius(n => Math.hypot(n.width, n.height) / 2 + GRAPH_NODE_GAP / 2).iterations(2))
-      .force('outside', outside)
-      .stop();
-    settle(sim);
-    const bounds = clusterRects.length ? {
-      left: Math.min(...clusterRects.map(r => r.x)), right: Math.max(...clusterRects.map(r => r.x + r.width)),
-      top: Math.min(...clusterRects.map(r => r.y)), bottom: Math.max(...clusterRects.map(r => r.y + r.height)),
-    } : null;
-    for (const n of simFree) {
-      let point: GraphPoint = { x: n.x!, y: n.y! };
-      for (let round = 0; round < 50; round++) {
-        const out = pushOut(point, clusterRects, n.width / 2, n.height / 2);
-        if (!out) break;
-        point = out;
-      }
-      if (bounds && pushOut(point, clusterRects, n.width / 2, n.height / 2)) {
-        const padX = REGION_GAP / 2 + n.width / 2 + EPSILON, padY = REGION_GAP / 2 + n.height / 2 + EPSILON;
-        const exits = [
-          { x: bounds.left - padX, y: point.y }, { x: bounds.right + padX, y: point.y },
-          { x: point.x, y: bounds.top - padY }, { x: point.x, y: bounds.bottom + padY },
-        ];
-        const dist = exits.map(e => Math.hypot(e.x - point.x, e.y - point.y));
-        point = exits[dist.indexOf(Math.min(...dist))];
-      }
-      result[n.id] = point;
-    }
+    const oldSet = new Set(old);
+    order = [...old, ...connectivityOrder(clusterIds.filter(id => !oldSet.has(id)), size, cross)];
+  } else {
+    order = connectivityOrder(clusterIds, size, cross);
   }
 
-  // 孤立节点：右下角「未归类」软区里排网格
-  const orphans = nodes.filter(n => !clusterOf.has(n.id) && n.orphan);
+  // 孤立节点（含没有任何邻居的自由节点）先排网格，围成「未归类」卡，作为流里的最后一张
+  const orphans = nodes.filter(n => !clusterOf.has(n.id) && (n.orphan || !neighbors.get(n.id)?.length));
+  let orphanGrid: GraphPoint[] = [];
+  let orphanZone: Box | null = null;
+  let orphanCard: Card | null = null;
   if (orphans.length) {
-    const columns = Math.min(6, orphans.length);
+    const columns = Math.min(ORPHAN_COLUMNS, orphans.length);
     const cellWidth = Math.max(...orphans.map(n => n.width)) + GRAPH_NODE_GAP;
     const cellHeight = Math.max(...orphans.map(n => n.height)) + GRAPH_NODE_GAP;
-    const grid = orphans.map((_, i) => ({ x: (i % columns) * cellWidth, y: Math.floor(i / columns) * cellHeight }));
-    const zone = orphanZoneRect(grid)!;
-    const obstacles: Box[] = [
-      ...clusterRects,
-      ...free.map(n => boxAt(result[n.id], n.width + GRAPH_NODE_GAP * 2, n.height + GRAPH_NODE_GAP * 2)),
-    ];
-    let dx = 0, dy = 0;
-    if (obstacles.length) {
-      dx = Math.max(...obstacles.map(b => b.x + b.width)) - (zone.x + zone.width);
-      dy = Math.max(...obstacles.map(b => b.y + b.height)) - (zone.y + zone.height);
-    }
-    for (let round = 0; round <= obstacles.length; round++) {
-      const moved = { ...zone, x: zone.x + dx, y: zone.y + dy };
-      const hits = obstacles.filter(b => rectsIntersect(moved, b, REGION_GAP));
-      if (!hits.length) break;
-      dy = Math.max(...hits.map(b => b.y + b.height)) + REGION_GAP + EPSILON - zone.y;
-    }
-    orphans.forEach((n, i) => { result[n.id] = { x: grid[i].x + dx, y: grid[i].y + dy }; });
+    orphanGrid = orphans.map((_, i) => ({ x: (i % columns) * cellWidth, y: Math.floor(i / columns) * cellHeight }));
+    orphanZone = orphanZoneRect(orphanGrid)!;
+    orphanCard = { width: orphanZone.width, height: orphanZone.height, x: 0, y: 0 };
   }
+  const rows = flow([...order.map(id => packs.get(id)!.card), ...(orphanCard ? [orphanCard] : [])]);
+
+  const result: GraphPositions = {};
+  const obstacles: Box[] = [];
+  for (const id of clusterIds) {
+    const { rel, rect, card } = packs.get(id)!;
+    const dx = card.x - rect.x, dy = card.y - rect.y;
+    const points: GraphPoint[] = [];
+    for (const [memberId, r] of rel) {
+      const point = { x: r.x + dx, y: r.y + dy };
+      result[memberId] = point;
+      points.push(point);
+    }
+    const placed = topicRegionRect(points, { x: card.x + card.width / 2, y: card.y + card.height / 2 });
+    result[id] = { x: placed.x + placed.width / 2, y: placed.y + placed.height / 2 };
+    obstacles.push(placed);
+  }
+  if (orphanCard && orphanZone) {
+    const dx = orphanCard.x - orphanZone.x, dy = orphanCard.y - orphanZone.y;
+    orphans.forEach((n, i) => { result[n.id] = { x: orphanGrid[i].x + dx, y: orphanGrid[i].y + dy }; });
+    obstacles.push(orphanZoneRect(orphans.map(n => result[n.id]))!);
+  }
+
+  // 第三步：自由节点落进行间沟槽
+  const orphanIds = new Set(orphans.map(n => n.id));
+  const free = nodes.filter(n => !clusterOf.has(n.id) && !orphanIds.has(n.id));
+  if (!free.length) return result;
+  const bands = bandsOf(rows);
+  const boxOf = (n: LayoutNode, p: GraphPoint): Box => ({ x: p.x - n.width / 2, y: p.y - n.height / 2, width: n.width, height: n.height });
+  const keeps = (n: LayoutNode, p: GraphPoint) => bands.some(b => p.y - n.height / 2 >= b.top && p.y + n.height / 2 <= b.bottom)
+    && !obstacles.some(r => rectsIntersect(boxOf(n, p), r));
+  const land = (n: LayoutNode, anchor: GraphPoint): GraphPoint => {
+    let best: GraphPoint | null = null;
+    let bestDistance = Infinity;
+    for (const band of bands) {
+      const y = bandY(band, n.height);
+      if (y === null || Math.abs(anchor.y - y) >= bestDistance) continue;
+      bestDistance = Math.abs(anchor.y - y);
+      best = { x: Math.max(0, Math.min(anchor.x, band.right)), y };
+    }
+    return best!;
+  };
+
+  /** 已定坐标（去重叠之前）：沿用的保存坐标与已经算出锚点落点的 */
+  const settled = new Map<string, GraphPoint>();
+  const fixed = new Set<string>();
+  for (const n of free) {
+    const saved = positions[n.id];
+    if (saved && keeps(n, saved)) {
+      settled.set(n.id, saved);
+      fixed.add(n.id);
+    }
+  }
+  const fallback = { x: 0, y: bands[bands.length - 1].y };
+  let pending = free.filter(n => !fixed.has(n.id));
+  while (pending.length) {
+    const rest: LayoutNode[] = [];
+    for (const n of pending) {
+      const anchor = centroid((neighbors.get(n.id) ?? []).flatMap(other => {
+        const c = clusterOf.get(other);
+        return c ? [result[c]] : settled.get(other) ?? [];
+      }));
+      if (anchor) settled.set(n.id, land(n, anchor));
+      else rest.push(n);
+    }
+    // 只和别的自由节点相连、一个都还没定的：先把第一个放到最下方的沟槽，其余跟着它
+    if (rest.length === pending.length) {
+      const first = rest.shift()!;
+      settled.set(first.id, land(first, fallback));
+    }
+    pending = rest;
+  }
+
+  // 去重叠：保存坐标不动；其余按带子、x 排序，与已摆的节点横向间距不足就往右推
+  const placed: Array<{ point: GraphPoint; width: number; height: number }> = [];
+  for (const n of free) if (fixed.has(n.id)) placed.push({ point: settled.get(n.id)!, width: n.width, height: n.height });
+  const bandIndex = (p: GraphPoint) => bands.findIndex(b => p.y >= b.top && p.y <= b.bottom);
+  const movable = free.map((n, i) => ({ n, i, p: settled.get(n.id)! })).filter(({ n }) => !fixed.has(n.id))
+    .sort((a, b) => bandIndex(a.p) - bandIndex(b.p) || a.p.x - b.p.x || a.i - b.i);
+  for (const { n, p } of movable) {
+    let x = p.x;
+    for (;;) {
+      const hit = placed.find(o => Math.abs(o.point.x - x) < (o.width + n.width) / 2 + GRAPH_NODE_GAP - EPSILON
+        && Math.abs(o.point.y - p.y) < (o.height + n.height) / 2);
+      if (!hit) break;
+      x = hit.point.x + (hit.width + n.width) / 2 + GRAPH_NODE_GAP;
+    }
+    const point = { x, y: p.y };
+    placed.push({ point, width: n.width, height: n.height });
+    settled.set(n.id, point);
+  }
+  for (const n of free) result[n.id] = settled.get(n.id)!;
   return result;
 }

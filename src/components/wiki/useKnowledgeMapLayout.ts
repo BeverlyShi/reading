@@ -2,15 +2,24 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { readKnowledgeLayout, saveKnowledgeLayout } from '@/services/wiki/knowledgeMapStorage';
 import type { GraphPositions, RelationMap } from '@/services/wiki/relationMapTypes';
 import { orphanNodes, regionAssignment } from '@/services/wiki/topicRegions';
+import { satelliteBookOf } from '@/services/wiki/satellites';
 import { GRAPH_MINOR_NODE_SIZE, GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH } from '@/services/wiki/graphNodeMetrics';
 import { nodeTier } from './GraphNodeGlyph';
 
-/** 喂给布局 worker 的图（不含坐标）：主题成了簇，节点带归属与孤立标记，三级节点的格子更小 */
+/**
+ * 喂给布局 worker 的图（不含坐标）：主题成了簇，节点带归属与孤立标记，三级节点的格子更小。
+ * 卫星（内容总结 / 摘录）不进布局、坐标由原文派生，但归属与孤立按**完整图**判断——
+ * 只被别的原文的总结引用的书不算孤立，画出来才和连线一致
+ */
 export function layoutInputOf(graph: RelationMap) {
   const assigned = regionAssignment(graph);
   const orphans = orphanNodes(graph);
+  const satellites = satelliteBookOf(graph);
+  const layoutNodes = graph.nodes.filter(n => n.type !== 'question' && !satellites.has(n.id));
   return {
-    nodes: graph.nodes.filter(n => n.type !== 'question').map(n => ({
+    /** 参与布局的全部 id（节点 + 主题）：判断「都有坐标」与清理失效坐标都按它 */
+    ids: [...layoutNodes.map(n => n.id), ...graph.nodes.filter(n => n.type === 'question').map(n => n.id)],
+    nodes: layoutNodes.map(n => ({
       id: n.id,
       width: nodeTier(n.type) === 3 ? GRAPH_MINOR_NODE_SIZE : GRAPH_NODE_WIDTH,
       height: nodeTier(n.type) === 3 ? GRAPH_MINOR_NODE_SIZE : GRAPH_NODE_HEIGHT,
@@ -18,7 +27,7 @@ export function layoutInputOf(graph: RelationMap) {
       ...(orphans.has(n.id) ? { orphan: true } : {}),
     })),
     clusters: graph.nodes.filter(n => n.type === 'question').map(n => ({ id: n.id })),
-    edges: graph.edges.map(e => ({ source: e.source, target: e.target })),
+    edges: graph.edges.filter(e => !satellites.has(e.source) && !satellites.has(e.target)).map(e => ({ source: e.source, target: e.target })),
   };
 }
 
@@ -50,20 +59,21 @@ export function useKnowledgeMapLayout(root: string, graph: RelationMap, canPrune
       }
       if (!active()) return;
       const previous = { ...stored, ...memory.current.positions };
+      const input = layoutInputOf(graph);
       setWritable(true);
       const finish = (next: GraphPositions) => {
         if (!active()) return;
         // 增量布局期间可能仍有已开始的拖动；worker 只补新点，不能复位用户的新位置。
         const merged = { ...previous, ...next, ...memory.current.positions };
         memory.current = { root, positions: canPrune
-          ? Object.fromEntries(graph.nodes.filter(n => merged[n.id]).map(n => [n.id, merged[n.id]]))
+          ? Object.fromEntries(input.ids.filter(id => merged[id]).map(id => [id, merged[id]]))
           : merged };
         setPositions(memory.current.positions);
         setBusy(false);
-        void saveKnowledgeLayout(root, memory.current.positions, graph.nodes.map(n => n.id), canPrune)
+        void saveKnowledgeLayout(root, memory.current.positions, input.ids, canPrune)
           .catch(() => { if (active()) setError('位置未保存，请重试。'); });
       };
-      if (graph.nodes.every(n => previous[n.id])) { finish(previous); return; }
+      if (input.ids.every(id => previous[id])) { finish(previous); return; }
       setPositions(previous);
       try {
         worker = new Worker(new URL('../../workers/forceWorker.ts', import.meta.url), { type: 'module' });
@@ -72,7 +82,8 @@ export function useKnowledgeMapLayout(root: string, graph: RelationMap, canPrune
           worker?.terminate();
           if (active()) { setBusy(false); setError('地图布局计算失败，请重试。'); }
         };
-        worker.postMessage({ ...layoutInputOf(graph), positions: previous });
+        const { ids: _ids, ...message } = input;
+        worker.postMessage({ ...message, positions: previous });
       } catch {
         if (active()) { setBusy(false); setError('地图布局计算失败，请重试。'); }
       }
@@ -89,7 +100,7 @@ export function useKnowledgeMapLayout(root: string, graph: RelationMap, canPrune
   const save = useCallback(() => {
     if (!writable || memory.current.root !== root) return;
     const task = generation.current;
-    void saveKnowledgeLayout(root, memory.current.positions, graph.nodes.map(n => n.id), canPrune)
+    void saveKnowledgeLayout(root, memory.current.positions, layoutInputOf(graph).ids, canPrune)
       .then(() => { if (task === generation.current) setError(null); })
       .catch(() => { if (task === generation.current) setError('位置未保存，请重试。'); });
   }, [root, graph, canPrune, writable]);
