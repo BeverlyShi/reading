@@ -248,15 +248,14 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     return [{ edge, topicId, nodeId, from, to: nearestPointOnRect(from, rect) }];
   }), [graph, nodes, regions, positions, visible, assigned]);
   /**
-   * 语义缩放：整库地图拉远到 FAR 以下只看主题卡片，MID 以下只看原文；局部小图本来就小、取景常低于 0.75，始终按近看画
+   * 语义缩放：整库地图拉远到 FAR 以下只看主题卡片，MID 以下不画卫星（缩到几像素看不清）；局部小图本来就小、取景常低于 0.75，始终按近看画
    */
   const mode: 'far' | 'mid' | 'near' = compact ? 'near' : view.scale < FAR_SCALE ? 'far' : view.scale < MID_SCALE ? 'mid' : 'near';
   const tierScale = compact ? Math.max(view.scale, 1) : view.scale;
   const showSatellites = mode === 'near';
   const glyphNodes = graph.nodes.filter(n => {
     if (n.type === 'question' || !visible.has(n.id) || !positions[n.id] || mode === 'far') return false;
-    if (satelliteBooks.has(n.id)) return showSatellites;
-    return mode === 'near' || nodeTier(n.type) !== 3;
+    return satelliteBooks.has(n.id) ? showSatellites : true;
   });
   /** 聚焦区域时的强调范围：主题 + 画在它里面的成员；外面传的 emphasis 优先 */
   const focusSet = useMemo(() => {
@@ -760,7 +759,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
         {!compact && !outputEmpty && <div className={`flex h-9 shrink-0 items-center gap-1.5 ${embedded ? '' : 'mt-2'}`}>
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-2 size-3 -translate-y-1/2 text-muted-foreground" />
-            <input ref={searchRef} aria-label="搜索页面或原文" aria-controls={`${maskId}-results`} aria-expanded={candidatesOpen} role="combobox" value={query} placeholder="搜索页面或原文…" className="h-7 w-60 rounded-md bg-transparent pr-2 pl-7 text-xs outline-none placeholder:text-muted-foreground hover:bg-muted focus:bg-muted" onFocus={() => { if (query.trim()) setCandidatesOpen(true); }} onChange={e => { markInteracted(); setQuery(e.target.value); setCandidateIndex(0); setCandidatesOpen(!!e.target.value.trim()); }} onKeyDown={e => {
+            <input ref={searchRef} aria-label="搜索页面或原文" aria-controls={`${maskId}-results`} aria-expanded={candidatesOpen} role="combobox" value={query} placeholder="搜索页面或原文…" className="h-7 w-60 rounded-md border border-border bg-background pr-2 pl-7 text-xs outline-none placeholder:text-muted-foreground focus:border-foreground/40" onFocus={() => { if (query.trim()) setCandidatesOpen(true); }} onChange={e => { markInteracted(); setQuery(e.target.value); setCandidateIndex(0); setCandidatesOpen(!!e.target.value.trim()); }} onKeyDown={e => {
               if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setCandidatesOpen(!!query.trim()); setCandidateIndex(i => Math.max(0, Math.min(candidates.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))); }
               if (e.key === 'Enter' && candidatesOpen && candidates.length) { e.preventDefault(); locate(candidates[Math.min(candidateIndex, candidates.length - 1)]); }
             }} />
@@ -854,7 +853,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
             {breadcrumb && embedded && !centerId && <div className="absolute top-3 left-3 z-[6] rounded-md border border-border bg-background px-2 py-1 shadow-xs">{breadcrumb}</div>}
             {/* 四边渐隐：卡片边缘把区域与连线柔和地收住，不像被硬切 */}
             {drawer && <div aria-hidden="true" className="pointer-events-none absolute inset-0 shadow-[inset_0_0_20px_6px_#fafafa]" />}
-            {!compact && <MapLegend className="pointer-events-none absolute bottom-3 left-3" />}
+            {!compact && <MapLegend className="pointer-events-none absolute bottom-3 left-3 rounded-md border border-border bg-background px-2.5 py-1 shadow-xs" />}
             {drawer
               ? <div className="absolute right-2 bottom-2 z-[6] flex items-center rounded-lg border border-border bg-background p-0.5 shadow-xs">
                 <button type="button" aria-label="缩小" title="缩小" className={DRAWER_TOOL} onClick={() => zoomBy(1 / 1.25)}><Minus className="size-3" /></button>

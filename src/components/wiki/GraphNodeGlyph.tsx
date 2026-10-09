@@ -114,21 +114,35 @@ export function fitLabel(title: string, maxWidth: number): string {
   return title;
 }
 
-/** 名字折成最多 lines 行，装不下的最后一行以省略号收尾 */
+/** 名字切成可换行的单元：西文单词（连同后面的空格）整个算一个，中文逐字 */
+function labelTokens(title: string): string[] {
+  return title.trim().match(/[\p{L}\p{N}\p{P}]*[A-Za-z0-9][\p{L}\p{N}\p{P}]*\s*|\S\s*/gu) ?? [];
+}
+const textWidth = (text: string, size: number) => Array.from(text).reduce((sum, ch) => sum + charWidth(ch, size), 0);
+
+/** 名字折成最多 lines 行：西文按单词换行不拦腰切断，装不下的最后一行以省略号收尾 */
 export function wrapLabel(title: string, maxWidth: number, lines = LABEL_LINES, size = LABEL_SIZE): string[] {
-  const chars = Array.from(title.trim());
+  const tokens = labelTokens(title);
   const result: string[] = [];
-  let line = '', width = 0;
-  for (let i = 0; i < chars.length; i += 1) {
-    const w = charWidth(chars[i], size);
-    if (width + w > maxWidth && line) {
-      if (result.length === lines - 1) return [...result, fitLabel(chars.slice(i - Array.from(line).length).join(''), maxWidth * 12 / size)];
-      result.push(line);
-      line = ''; width = 0;
+  let line = '';
+  let i = 0;
+  while (i < tokens.length) {
+    const token = tokens[i];
+    if (textWidth((line + token).trimEnd(), size) <= maxWidth) { line += token; i += 1; continue; }
+    if (!line) {
+      // 单个超宽的词：按字符切开塞满本行，剩下的留给下一行
+      const chars = Array.from(token);
+      let fit = '';
+      for (const ch of chars) { if (fit && textWidth(fit + ch, size) > maxWidth) break; fit += ch; }
+      line = fit;
+      tokens[i] = token.slice(fit.length);
+      if (!tokens[i].trim()) i += 1;
     }
-    line += chars[i]; width += w;
+    if (result.length === lines - 1) return [...result, fitLabel((line + tokens.slice(i).join('')).trimEnd(), maxWidth * 12 / size)];
+    result.push(line.trimEnd());
+    line = '';
   }
-  if (line) result.push(line);
+  if (line.trimEnd()) result.push(line.trimEnd());
   return result;
 }
 

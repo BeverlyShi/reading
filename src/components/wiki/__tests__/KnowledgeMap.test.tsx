@@ -910,7 +910,7 @@ describe('KnowledgeMap 卫星：内容总结与摘录贴在原文身上', () => 
     for (const id of [source, excerpt]) expect(document.querySelector(`[data-node="${id}"]`)).toBeNull();
   });
 
-  it('语义缩放：0.3 远看只剩主题卡片不画节点；0.6 只画原文与主题总结、藏起卫星和概念实体；1.5 近看全画、卫星出字、概念实体默认不出字悬停才出', () => {
+  it('语义缩放：0.3 远看只剩主题卡片不画节点；0.6 藏起卫星、原文和主题总结带字、概念实体不带字；1.5 近看全画、卫星出字、概念实体默认不出字悬停才出', () => {
     addTopic();
     mount();
     // 入口本页默认选中，它的邻居实体跟着出字；点空白取消选中后按分层规则来
@@ -927,10 +927,10 @@ describe('KnowledgeMap 卫星：内容总结与摘录贴在原文身上', () => 
     expect(document.querySelector('[data-knowledge-map]')).toHaveAttribute('data-map-mode', 'mid');
     expect(document.querySelector(`[data-node="${source}"]`)).toBeNull();
     expect(document.querySelector('[data-stem]')).toBeNull();
-    expect(document.querySelector(`[data-node="${entity}"]`)).toBeNull();
-    expect(document.querySelector(`[data-node="${concept}"]`)).toBeNull();
+    expect(document.querySelector(`[data-node="${entity}"]`)).toBeTruthy();
+    expect(labelOf(entity)).toBeNull();
     expect(labelOf('book:gone')).toBeInTheDocument();
-    expect(labelOf(article)).toBeNull();
+    expect(labelOf(article)).toBeInTheDocument();
     zoomTo(1.5);
     expect(document.querySelector('[data-knowledge-map]')).toHaveAttribute('data-map-mode', 'near');
     expect(labelOf(source)).toBeInTheDocument();
