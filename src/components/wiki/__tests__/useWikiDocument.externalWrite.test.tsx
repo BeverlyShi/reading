@@ -16,7 +16,7 @@ const { readFile, writeFile, commitWiki, markUserEdit } = vi.hoisted(() => ({
 vi.mock('@/services/wiki/wikiService', () => ({ readFile, writeFile, commitWiki }));
 vi.mock('@/services/wiki/pageAttribution', () => ({ markUserEdit }));
 vi.mock('@/stores/wikiIndexStore', () => ({
-  useWikiIndex: () => ({ index: { byRel: new Map() }, updatePageSoon: () => {} }),
+  useWikiIndex: () => ({ index: { byRel: new Map() }, updatePageSoon: () => {}, applyDraft: () => {} }),
 }));
 // 审查另有自己的测试，这里只要它别真去读库
 vi.mock('@/components/wiki/usePageReview', () => ({

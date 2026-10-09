@@ -5,6 +5,7 @@
  * （要碰打开中的文档），做完需要回头开标签、关标签——就走这一份。
  */
 
+import type { RelationMap } from '@/services/wiki/relationMapTypes';
 import type { OpenPeek } from './peekContext';
 
 export interface TopicWorkspace {
@@ -26,4 +27,6 @@ export interface TopicWorkspace {
   /** 总结与研究笔记右边的目录展开着（收起是一列小横线）；全工作区共用、记在本机 */
   outlineOpen: boolean;
   toggleOutline: () => void;
+  /** 地图抽屉画的那张全库关系图；抽屉下方的列表拿它算，与地图同源同步 */
+  mapGraph: RelationMap;
 }

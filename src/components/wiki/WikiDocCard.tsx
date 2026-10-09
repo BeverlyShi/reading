@@ -63,7 +63,7 @@ const EDITOR_FLOW = '[&_[data-slot=wiki-editor]]:h-auto [&_[data-slot=wiki-edito
 
 export function WikiDocCard({
   rel, page: indexedPage, index, names, active = true, readOnly = false, onFocusIn,
-  onOpenPeek, onOpenBook, onOpenOriginal, onOpenTopic, onOpenMaterial, fromTopic, locate, onLocated, navigationRef, startEditing = false,
+  onOpenPeek, onOpenBook, onOpenOriginal, onOpenTopic, onOpenMaterial, fromTopic, topicRel, locate, onLocated, navigationRef, startEditing = false,
   focusTitle = false, onStartedEditing, onRenameOutput, outline,
 }: {
   rel: string;
@@ -87,6 +87,8 @@ export function WikiDocCard({
   onOpenMaterial: (bookId: string) => void;
   /** 在主题工作区里：文档页头出「来自主题」chip，点了回主题概览 */
   fromTopic?: { rel: string; title: string; onOpen: () => void };
+  /** 所在主题工作区的主题：正文 `[[` 补全据此出「本主题」 */
+  topicRel?: string;
   locate?: { blockId: string; seq: number };
   onLocated?: () => void;
   navigationRef?: Ref<{ flush: () => Promise<boolean> }>;
@@ -354,6 +356,7 @@ export function WikiDocCard({
                       fromType={page.type}
                       onOpenPage={onOpenPeek}
                       onSuggestingChange={doc.setSuggesting}
+                      getTopicRel={() => topicRel}
                       locate={locate}
                       onLocated={onLocated}
                       kind={page.type === 'output' ? 'output' : 'wiki'}

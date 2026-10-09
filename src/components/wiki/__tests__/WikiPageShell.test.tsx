@@ -62,7 +62,7 @@ vi.mock('@/components/wiki/KnowledgeMap', async importOriginal => {
   const { createPortal } = await import('react-dom');
   return {
     ...await importOriginal<typeof import('../KnowledgeMap')>(),
-    KnowledgeMap: ({ centerId, embedded, container, homeRequest, onExpand, onClose, onOpenPage, onOpenBook, output, scope }: KnowledgeMapProps) => {
+    KnowledgeMap: ({ centerId, embedded, container, homeRequest, onExpand, onClose, onOpenPage, onOpenBook, output, scope, emphasis }: KnowledgeMapProps) => {
       const [focus, setFocus] = useState(centerId);
       const [panned, setPanned] = useState(false);
       useEffect(() => { setFocus(centerId); setPanned(false); }, [centerId, homeRequest]);
@@ -76,7 +76,7 @@ vi.mock('@/components/wiki/KnowledgeMap', async importOriginal => {
       }, [embedded, onClose]);
       if (embedded && !container) return null;
       return createPortal(
-        <div data-testid={embedded ? 'inline-map' : 'expanded-map'} data-scope={JSON.stringify(scope ? [...scope] : [])} data-knowledge-map={embedded ? undefined : 'true'} data-home={centerId} data-focus={focus} data-panned={panned}>
+        <div data-testid={embedded ? 'inline-map' : 'expanded-map'} data-scope={JSON.stringify(scope ? [...scope] : [])} data-emphasis={JSON.stringify(emphasis ? [...emphasis] : [])} data-knowledge-map={embedded ? undefined : 'true'} data-home={centerId} data-focus={focus} data-panned={panned}>
           <button onClick={() => setFocus('page:concepts/某个概念.md')}>聚焦地图概念</button>
           <button onClick={() => setPanned(true)}>平移地图</button>
           <button onClick={() => onOpenPage('concepts/某个概念.md')}>从地图打开概念</button>
@@ -401,9 +401,13 @@ describe('WikiPageShell · 主题地图抽屉', () => {
   afterEach(() => { window.matchMedia = original; });
 
   const openDrawer = () => fireEvent.click(screen.getByRole('button', { name: '地图' }));
-  const inlineScope = () => JSON.parse(screen.getByTestId('inline-map').dataset.scope!) as string[];
+  /** 抽屉画整张图（不限范围），一层邻居走强调范围 */
+  const inlineScope = () => {
+    expect(JSON.parse(screen.getByTestId('inline-map').dataset.scope!)).toEqual([]);
+    return JSON.parse(screen.getByTestId('inline-map').dataset.emphasis!) as string[];
+  };
 
-  it.each(['questions/agent 学习.md', '输出/agent 学习.md'])('原生正文链接 %s 后局部图立即带上它、抽屉列表跟着草稿出现资料，撤销后移除；放大是整库', async target => {
+  it.each(['questions/agent 学习.md', '输出/agent 学习.md'])('原生正文链接 %s 后局部图立即带上它、抽屉列表跟着草稿在「关联的内容」出现，撤销后移除；放大是整库', async target => {
     const rel = 'questions/harness层是智能的一部分还是临时脚手架.md';
     const source = 'sources/lilian-weng-harness-engineering-2026.md';
     const baseline = serializeNativeTopic(migrateTopicMarkdown(`[[${source}]]`));
@@ -415,24 +419,29 @@ describe('WikiPageShell · 主题地图抽屉', () => {
         page={page} title={page.title} header={<h1>{page.title}</h1>} index={live} names={buildNameIndex(live)}
         onOpenPage={vi.fn()} onOpenBook={vi.fn()} body={() => null}
         head={workspace => <button onClick={workspace.toggleMap}>地图</button>}
-        left={(onOpenPage, focusedRel) => <TopicMapList topic={page} index={live} focusedRel={focusedRel} onOpenPage={onOpenPage} />}
+        left={(onOpenPage, focusedRel, workspace) => <TopicMapList topic={page} graph={workspace.mapGraph} index={live} focusedRel={focusedRel} onOpenPage={onOpenPage} />}
       />;
     }
-    const materialRows = () => screen.queryAllByRole('button', { name: /^资料：/ }).length;
+    // 列表与地图同一张图：主题正文链出去的书与页面进「关联的内容」
+    const linkedRows = () => {
+      const section = screen.queryByRole('region', { name: '关联的内容' });
+      return section ? [...section.querySelectorAll('[data-row]')].map(row => row.getAttribute('data-row')) : [];
+    };
     const view = render(<DraftTopic text={baseline} />);
     openDrawer();
-    expect(materialRows()).toBe(0);
+    expect(linkedRows()).toEqual([`page:${source}`]);
     const linked = serializeNativeTopic(migrateTopicMarkdown(`[[${source}]]\n\n[[agent 学习]]\n\n[[book:b1]]`));
     view.rerender(<DraftTopic text={linked} />);
-    expect(materialRows()).toBe(1);
+    expect(linkedRows()).toEqual(expect.arrayContaining(['book:b1', `page:${target}`]));
     expect(inlineScope()).toContain(`page:${target}`);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '在全库地图中查看' })); });
-    // 放大成全屏是整库地图：不再限定范围
+    // 放大成全屏是整库地图：不再限定范围，也不再强调邻居
     expect(JSON.parse(screen.getByTestId('expanded-map').dataset.scope!)).toEqual([]);
+    expect(JSON.parse(screen.getByTestId('expanded-map').dataset.emphasis!)).toEqual([]);
     fireEvent.click(screen.getByRole('button', { name: '收回地图' }));
     view.rerender(<DraftTopic text={baseline} />);
     expect(inlineScope()).not.toContain(`page:${target}`);
-    expect(materialRows()).toBe(0);
+    expect(linkedRows()).toEqual([`page:${source}`]);
     expect(index.byRel.get(rel)?.outLinks).toEqual([source]);
   });
 

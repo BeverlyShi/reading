@@ -752,8 +752,8 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
               return (
                 <TopicMapList
                   topic={displayPage}
+                  graph={workspace.mapGraph}
                   index={displayIndex}
-                  bookIds={topicBookIds}
                   focusedRel={focusedRel}
                   disabled={!organizable}
                   onOpenPage={openLink}

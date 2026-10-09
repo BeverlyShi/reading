@@ -308,9 +308,10 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
    */
   const focusCenter = !left || !focusedRel ? null : bookIdOfTabRel(focusedRel) ? `book:${bookIdOfTabRel(focusedRel)}` : `page:${focusedRel}`;
   const centerId = focusCenter && map.graph.nodes.some(node => node.id === focusCenter) ? focusCenter : `page:${page.rel}`;
-  // 抽屉里只画中心与它的一层邻居；放大成全屏就是整库
+  // 抽屉里画整张图，中心与它的一层邻居之外淡成背景；放大成全屏就是整库、不再强调
   const drawerScope = useMemo(() => (left ? knowledgeNeighborhood(map.graph, centerId) : undefined), [left, map.graph, centerId]);
-  const shownScope = left ? (expanded ? undefined : drawerScope) : mapScope;
+  const shownScope = left ? undefined : mapScope;
+  const shownEmphasis = left && !expanded ? drawerScope : undefined;
   // 主题工作区的地图只在抽屉开着（或全屏中）时挂载
   const mapMounted = !left || mapOpen || expanded;
   const mapLayer = map.root && mapMounted ? (
@@ -326,6 +327,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
       homeRequest={homeRequest}
       output={outputMap ? { ...outputMap, onCite: citeFromMap } : undefined}
       scope={shownScope}
+      emphasis={shownEmphasis}
       onExpand={() => void openMap()}
       onClose={() => setExpanded(false)}
       onOpenPage={openMapPage}
@@ -361,6 +363,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     toggleMap: () => setMapOpen(value => !value),
     outlineOpen,
     toggleOutline,
+    mapGraph: map.graph,
   };
 
   // vaul 的抽屉是 portal 到 body 的浮层，放在哪一层渲染都一样；关着时不挂（里面的地图随之卸载）
@@ -578,6 +581,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                       ) : left ? (
                         <WikiDocCard
                           rel={tab.rel}
+                          topicRel={page.type === 'question' ? page.rel : undefined}
                           page={index.byRel.get(tab.rel)}
                           index={index}
                           names={names}

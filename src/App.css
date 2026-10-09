@@ -281,6 +281,23 @@
   .group-shine::after { display: none; }
 }
 
+/* 知识库地图：本篇新连上的线闪一下——从加粗深色、不透明淡回这根线自己的样式
+   （只写 from，终点落回线上的展示属性）；那一端在屏外时，它的指引签外圈同时一闪。
+   减弱动态时不动画，闪的这段时间里静态加粗加深。 */
+.map-edge-flash { animation: mapEdgeFlash 1.2s ease-out; }
+@keyframes mapEdgeFlash {
+  from { stroke: var(--foreground); stroke-width: 2px; opacity: 1; }
+}
+.map-pin-flash { outline: 2px solid transparent; outline-offset: 2px; animation: mapPinFlash 1.2s ease-out; }
+@keyframes mapPinFlash {
+  from { outline-color: var(--foreground); }
+  to { outline-color: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .map-edge-flash { animation: none; stroke: var(--foreground); stroke-width: 2px; opacity: 1; }
+  .map-pin-flash { animation: none; outline-color: var(--foreground); }
+}
+
 /* ── wiki 所见即所得编辑器（wiki 编辑器 · 批 1）────────────────────────
    版面吃 prose（见 WikiEditor 的 editorProps），这里只补 ProseMirror 自己那几样：
    空文档占位、任务列表的复选框、以及批 1 还认不出的语法（容器块/公式/`[[链接]]`）——

@@ -13,6 +13,8 @@ import {
   buildWikiIndex,
   createWikiIndexPorts,
   emptyWikiIndex,
+  linkSignature,
+  pageLinkSignature,
   updateWikiIndexPage,
   type WikiIndex,
 } from '@/services/wiki/wikiIndex';
@@ -46,6 +48,11 @@ interface WikiIndexStore {
   updatePageSoon: (rel: string) => void;
   /** 单页局部更新：保留/撤销/我看过了 之后徽标要马上跟着变，不必等下一次全量重建 */
   setReviewState: (rel: string, state: PageReviewState) => void;
+  /**
+   * 编辑器里还没落盘的全文：链接相关的部分（正文链接、页头关系、归属书）变了才立刻并进索引，
+   * 地图不等保存就跟上；打字不动链接时什么也不做。落盘后照旧走 updatePageSoon 以磁盘为准再对一遍
+   */
+  applyDraft: (rel: string, text: string) => void;
 }
 
 /** 并发/迟到的重建结果按序号丢弃，避免旧结果盖掉新索引 */
@@ -158,6 +165,18 @@ export const useWikiIndexStore = create<WikiIndexStore>(set => ({
     armSoonTimer();
   },
 
+  applyDraft: (rel, text) => {
+    const store = useWikiIndexStore.getState();
+    // 没有底（还没建过、根已换、正在重建）就不插手，等全量那一趟
+    if (!built || store.loading || !store.indexedRoot || store.indexedRoot !== useWikiStore.getState().root) return;
+    const page = store.index.byRel.get(rel);
+    // 拿索引里这一页现有的同类字段当基准：上一笔草稿并进去过就是它，被全量重建盖回磁盘版也跟着回来
+    if (page && pageLinkSignature(page) === linkSignature(rel, text)) return;
+    const next = updateWikiIndexPage(store.index, rel, text, page?.mtimeMs ?? null);
+    if (next === store.index) return;
+    set({ index: next, warnings: next.warnings });
+  },
+
   setReviewState: (rel, state) => set(s => {
     const next = new Map(s.reviewStates);
     next.set(rel, state);
@@ -231,6 +250,7 @@ export function useWikiIndex() {
   const refresh = useWikiIndexStore(s => s.refresh);
   const refreshSoon = useWikiIndexStore(s => s.refreshSoon);
   const updatePageSoon = useWikiIndexStore(s => s.updatePageSoon);
+  const applyDraft = useWikiIndexStore(s => s.applyDraft);
   const root = useWikiStore(s => s.root);
   const lastRefreshAt = useRef(0);
 
@@ -250,5 +270,5 @@ export function useWikiIndex() {
     return () => window.removeEventListener('focus', onFocus);
   }, [refresh]);
 
-  return { index, loading, warnings, attribution, reviewStates, refresh, refreshSoon, updatePageSoon };
+  return { index, loading, warnings, attribution, reviewStates, refresh, refreshSoon, updatePageSoon, applyDraft };
 }

@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { buildWikiIndex, pageTypeOf, updateWikiIndexPage, type WikiIndex, type WikiIndexPorts } from '../wikiIndex';
+import { buildWikiIndex, linkSignature, pageLinkSignature, pageTypeOf, updateWikiIndexPage, type WikiIndex, type WikiIndexPorts } from '../wikiIndex';
+import { serializeNativeTopic } from '../nativeTopic';
+import { migrateTopicMarkdown } from '../topicDocument';
 import type { WikiEntry } from '../wikiService';
 
 /** 内存 ports：喂一张 rel → 文件内容的表，不碰 Tauri */
@@ -427,5 +429,26 @@ describe('buildWikiIndex · 一行摘要', () => {
     expect(summaryOf(index)).toBe('');
     const next = updateWikiIndexPage(index, 'concepts/概念.md', page('', '补了一句正文。'), null);
     expect(summaryOf(next)).toBe('补了一句正文。');
+  });
+});
+
+describe('linkSignature', () => {
+  it('只随链接、页头关系与归属书变；改正文字不变；与索引里那一页同口径', async () => {
+    const text = page('book_ids: [b1]\nrelations:\n  related: [乙]', '正文 [[甲]]');
+    const index = await buildWikiIndex(memoryPorts({ 'questions/q.md': text }));
+    const base = linkSignature('questions/q.md', text);
+    expect(pageLinkSignature(index.byRel.get('questions/q.md')!)).toBe(base);
+    expect(linkSignature('questions/q.md', page('book_ids: [b1]\nrelations:\n  related: [乙]', '改了正文 [[甲]] 接着写'))).toBe(base);
+    expect(linkSignature('questions/q.md', page('book_ids: [b1]\nrelations:\n  related: [乙]', '正文 [[甲]] [[丙]]'))).not.toBe(base);
+    expect(linkSignature('questions/q.md', page('book_ids: [b2]\nrelations:\n  related: [乙]', '正文 [[甲]]'))).not.toBe(base);
+    expect(linkSignature('questions/q.md', page('book_ids: [b1]', '正文 [[甲]]'))).not.toBe(base);
+  });
+
+  it('主题原生 JSON 全文同样解析出正文链接', () => {
+    const native = (body: string) => serializeNativeTopic(migrateTopicMarkdown(`---\nstatus: open\n---\n\n${body}\n`));
+    const plain = linkSignature('questions/q.md', native('正文'));
+    const linked = linkSignature('questions/q.md', native('正文 [[concepts/甲.md|甲]]'));
+    expect(linked).not.toBe(plain);
+    expect(linked).toContain('concepts/甲.md');
   });
 });

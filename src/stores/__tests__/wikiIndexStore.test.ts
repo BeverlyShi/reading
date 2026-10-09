@@ -109,3 +109,53 @@ describe('wikiIndexStore · 地图索引的根与失败状态', () => {
     expect(useWikiIndexStore.getState()).toMatchObject({ indexedRoot: null, error: null, loading: false });
   });
 });
+
+describe('wikiIndexStore · 编辑中的草稿立即并进索引', () => {
+  const files: Record<string, string> = { 'questions/A.md': '# 内容', 'concepts/乙.md': '乙的正文' };
+  beforeEach(() => {
+    vi.mocked(listTree).mockResolvedValue(Object.keys(files).flatMap(tree));
+    vi.mocked(readFile).mockImplementation(async (_root, rel) => files[rel]);
+  });
+
+  it('链接变了立刻更新：新目标出现在出链里，删掉链接又回去', async () => {
+    await useWikiIndexStore.getState().refresh();
+    const before = useWikiIndexStore.getState().index;
+    useWikiIndexStore.getState().applyDraft('questions/A.md', '# 内容\n\n引用 [[乙]]');
+    const after = useWikiIndexStore.getState().index;
+    expect(after).not.toBe(before);
+    expect(after.byRel.get('questions/A.md')!.outLinks).toEqual(['concepts/乙.md']);
+    expect(after.backlinks.get('concepts/乙.md')).toEqual(['questions/A.md']);
+    useWikiIndexStore.getState().applyDraft('questions/A.md', '# 内容\n\n引用');
+    expect(useWikiIndexStore.getState().index.byRel.get('questions/A.md')!.outLinks).toEqual([]);
+  });
+
+  it('链接没变（只是打字）不重建，索引还是同一个对象', async () => {
+    await useWikiIndexStore.getState().refresh();
+    useWikiIndexStore.getState().applyDraft('questions/A.md', '# 内容\n\n引用 [[乙]]');
+    const linked = useWikiIndexStore.getState().index;
+    useWikiIndexStore.getState().applyDraft('questions/A.md', '# 内容改了几个字\n\n引用 [[乙]] 后面接着写');
+    expect(useWikiIndexStore.getState().index).toBe(linked);
+    // 与盘上那一版链接相同的草稿也不动
+    await useWikiIndexStore.getState().refresh();
+    const disk = useWikiIndexStore.getState().index;
+    useWikiIndexStore.getState().applyDraft('questions/A.md', '# 改了标题行');
+    expect(useWikiIndexStore.getState().index).toBe(disk);
+  });
+
+  it('索引还没建好、正在重建或根已换时不生效', async () => {
+    const empty = useWikiIndexStore.getState().index;
+    useWikiIndexStore.getState().applyDraft('questions/A.md', '[[乙]]');
+    expect(useWikiIndexStore.getState().index).toBe(empty);
+
+    await useWikiIndexStore.getState().refresh();
+    const built = useWikiIndexStore.getState().index;
+    useWikiIndexStore.setState({ loading: true });
+    useWikiIndexStore.getState().applyDraft('questions/A.md', '[[乙]]');
+    expect(useWikiIndexStore.getState().index).toBe(built);
+
+    useWikiIndexStore.setState({ loading: false });
+    useWikiStore.setState({ root: '/wiki/b' });
+    useWikiIndexStore.getState().applyDraft('questions/A.md', '[[乙]]');
+    expect(useWikiIndexStore.getState().index).toBe(built);
+  });
+});
