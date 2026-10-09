@@ -5,17 +5,15 @@
  * 没有遮罩、不抢焦点、不困焦点，用户要边看地图边写。头部只有「地图」+ 放大到全库地图 + 关闭；焦点在抽屉里按 Esc 也关。
  *
  * 内容自上而下：以当前焦点为中心的一层局部关系图（外壳把 KnowledgeMap portal 进 graph 槽位）、
- * 引用列表（TopicMapList）。
+ * 地图的文字版列表（TopicMapList）。
  */
 
-import { useMemo, useRef, useState, type ReactNode } from 'react';
-import { BookOpen, ChevronRight, Download, FileText, Lightbulb, LogOut, Maximize2, MoreHorizontal, PenLine, Plus, User, X } from 'lucide-react';
+import { useMemo, useRef, type ReactNode } from 'react';
+import { BookOpen, Download, FileText, Lightbulb, LogOut, Maximize2, MoreHorizontal, Plus, User, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { referencedBookIds } from '@/services/wiki/bookReference';
-import { formatMonthDayFromMs } from '@/services/wiki/pageView';
+import type { RelationMap } from '@/services/wiki/relationMapTypes';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import type { KnowledgeKind } from '@/services/topics/createKnowledge';
-import { topicOutputs } from '@/services/topics/topicStats';
 import { useBookStore } from '@/stores/bookStore';
 import type { Book } from '@/types/book';
 import {
@@ -27,11 +25,13 @@ import { TREE_ACTION } from '@/components/topics/workspaceTree';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from '@/components/ui/drawer';
 import { bookIdOfTabRel, bookTabRel } from './DocCard';
 import type { OpenPeek } from './peekContext';
+import { topicListing, type TopicListRow } from './topicListing';
 
 const ICON_BTN = 'flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring';
 const ROW = 'flex h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-[13px] outline-hidden hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring';
 const CAPTION = 'px-2 pb-1 text-xs font-semibold text-muted-foreground';
-const NOTE = 'px-2 py-1 text-xs leading-relaxed text-muted-foreground/80';
+/** 行右侧的类型小字 */
+const DETAIL = 'max-w-[50%] shrink-0 truncate text-xs text-muted-foreground';
 
 export function TopicMapDrawer({ open, onClose, onExpand, graph, children }: {
   open: boolean;
@@ -86,11 +86,6 @@ export function TopicMapDrawer({ open, onClose, onExpand, graph, children }: {
   );
 }
 
-/** 一页引用了哪些资料：页头 book_ids 并上正文 `[[book:]]` 引用（与主题资料同一口径） */
-function citedBookIds(page: WikiPage): string[] {
-  return [...new Set([...(page.bookIds ?? []), ...referencedBookIds(page.linkNames)])];
-}
-
 type MaterialActions = {
   /** 这份资料在本主题里才能「从本主题移出」 */
   inTopic: boolean;
@@ -101,15 +96,16 @@ type MaterialActions = {
   onNewKnowledge?: (kind: KnowledgeKind, bookId: string) => void;
 };
 
-function MaterialRow({ bookId, book, index, muted, onOpen, actions }: {
+function MaterialRow({ bookId, book, title, label, index, onOpen, actions }: {
   bookId: string;
   book: Book | undefined;
+  title: string;
+  /** 右侧浅灰小字 */
+  label: string;
   index: WikiIndex;
-  muted?: boolean;
   onOpen: () => void;
   actions: MaterialActions;
 }) {
-  const title = book?.title ?? `原书已不可用（${bookId}）`;
   const hasSummary = (index.bookIdToSources.get(bookId) ?? []).some(rel => index.byRel.has(rel));
   const canNewSummary = !!book && !!actions.onNewSummary && !hasSummary;
   const canNewKnowledge = !!book && !!actions.onNewKnowledge;
@@ -121,10 +117,11 @@ function MaterialRow({ bookId, book, index, muted, onOpen, actions }: {
         title={title}
         disabled={!book}
         onClick={onOpen}
-        className={cn(ROW, 'pr-8 disabled:cursor-default', muted ? 'text-muted-foreground/80' : 'text-foreground')}
+        className={cn(ROW, 'pr-8 text-foreground disabled:cursor-default')}
       >
         {book ? <FormatIcon format={book.format} className="size-3 shrink-0 text-muted-foreground" /> : <BookOpen aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />}
         <span className="min-w-0 flex-1 truncate">{title}</span>
+        <span className={DETAIL}>{label}</span>
       </button>
       <DropdownMenu>
         <DropdownMenuTrigger
@@ -171,20 +168,29 @@ function MaterialRow({ bookId, book, index, muted, onOpen, actions }: {
   );
 }
 
+/** 普通行：标题截断，右边浅灰小字 */
+function ListRow({ row, indent, onOpen }: { row: TopicListRow; indent?: boolean; onOpen: () => void }) {
+  return (
+    <button type="button" title={row.title} data-row={row.id} onClick={onOpen} className={cn(ROW, 'text-foreground', indent && 'pl-7')}>
+      <span className="min-w-0 flex-1 truncate">{row.title}</span>
+      <span className={DETAIL}>{row.label}</span>
+    </button>
+  );
+}
+
 /**
- * 抽屉里关系图下方的列表，跟着焦点标签走：
- *   · 焦点是总结（或别的 wiki 页）→「本篇引用的资料」；
- *   · 焦点是原文标签 →「引用了它的总结」（本主题里的）；
- *   · 停在主题概览 →「本主题的资料」。
- * 最底下一行淡色「还没引用的资料」，默认收起：主题收了、但本主题哪篇总结都没引用的资料，外加添加 / 导入入口。
+ * 抽屉里关系图下方的列表 = 地图的文字版，固定列当前主题，不跟标签页切换（数据见 topicListing）：
+ *   · 「本主题 · 主题名」：主题区域框住的全部内容，原文下缩进挂内容总结与摘录；焦点页引用了的标「本篇引用」。
+ *     组末始终有「添加资料」「导入」两行；主题里什么都没有时只剩这两行。
+ *   · 「关联的内容」：框里链接出去、落在框外的一切；没有就整组不出。
  */
 export function TopicMapList({
-  topic, bookIds: bookIdsOverride, index, focusedRel, disabled = false,
+  topic, graph, index, focusedRel, disabled = false,
   onOpenPage, onAddExisting, onImport, onOpenMaterialFullScreen, onRemoveBook, onNewSummary, onNewKnowledge,
 }: {
   topic: WikiPage;
-  /** 打开中主题文档的 book_ids（草稿版）；不给就用索引里的 */
-  bookIds?: string[];
+  /** 地图抽屉画的那张图（与索引同步，含编辑器草稿） */
+  graph: RelationMap;
   index: WikiIndex;
   /** 聚焦栏当前那一页；null = 停在主题概览 */
   focusedRel: string | null;
@@ -200,98 +206,49 @@ export function TopicMapList({
 }) {
   const books = useBookStore(s => s.books);
   const booksById = useMemo(() => new Map(books.map(book => [book.id, book])), [books]);
-  const [uncitedOpen, setUncitedOpen] = useState(false);
-
-  const topicBookIds = bookIdsOverride ?? topic.bookIds ?? [];
-  const materialIds = useMemo(
-    () => [...new Set([...topicBookIds, ...referencedBookIds(topic.linkNames)])],
-    [topicBookIds, topic.linkNames],
-  );
-  const outputs = useMemo(() => topicOutputs(index, topic.rel), [index, topic.rel]);
-  const citedByOutputs = useMemo(() => new Set(outputs.flatMap(citedBookIds)), [outputs]);
-  const uncited = materialIds.filter(id => !citedByOutputs.has(id));
-
-  const actionsFor = (bookId: string): MaterialActions => ({
-    inTopic: materialIds.includes(bookId), disabled, onOpenMaterialFullScreen, onRemoveBook, onNewSummary, onNewKnowledge,
-  });
-  const materialRow = (bookId: string, muted?: boolean) => (
-    <MaterialRow
-      key={bookId}
-      bookId={bookId}
-      book={booksById.get(bookId)}
-      index={index}
-      muted={muted}
-      onOpen={() => onOpenPage(bookTabRel(bookId))}
-      actions={actionsFor(bookId)}
-    />
+  // 原文标签不算焦点页：书不会引用别的
+  const focusId = focusedRel && !bookIdOfTabRel(focusedRel) ? `page:${focusedRel}` : null;
+  const topicId = `page:${topic.rel}`;
+  const { members, linked } = useMemo(
+    () => topicListing({ graph, topicId, focusId, books, index }),
+    [graph, topicId, focusId, books, index],
   );
 
-  const focusBookId = focusedRel ? bookIdOfTabRel(focusedRel) : null;
-  const focusPage = focusedRel && !focusBookId ? index.byRel.get(focusedRel) : undefined;
-
-  // 空的区块整块不出：没有可列的就什么都不显示，不写「还没有……」占位
-  let list: ReactNode = null;
-  if (focusBookId) {
-    const citing = outputs.filter(output => citedBookIds(output).includes(focusBookId));
-    if (citing.length > 0) list = (
-      <section aria-label="引用了它的总结">
-        <h3 className={CAPTION}>引用了它的总结</h3>
-        {citing.map(output => (
-          <button key={output.rel} type="button" title={output.title} onClick={() => onOpenPage(output.rel)} className={ROW}>
-            <PenLine aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate">{output.title}</span>
-            <span className="shrink-0 text-xs text-muted-foreground">{formatMonthDayFromMs(output.mtimeMs)}</span>
-          </button>
-        ))}
-      </section>
-    );
-  } else if (focusPage && focusPage.rel !== topic.rel) {
-    const ids = citedBookIds(focusPage);
-    if (ids.length > 0) list = (
-      <section aria-label="本篇引用的资料">
-        <h3 className={CAPTION}>本篇引用的资料</h3>
-        {ids.map(id => materialRow(id))}
-      </section>
-    );
-  } else if (materialIds.length > 0) {
-    list = (
-      <section aria-label="本主题的资料">
-        <h3 className={CAPTION}>本主题的资料</h3>
-        {materialIds.map(id => materialRow(id))}
-      </section>
-    );
-  }
-  // 「还没引用的资料」：有没引用的才出；主题一份资料都没有时也出（里面是添加 / 导入，是这屏唯一的入口）
-  const showUncited = uncited.length > 0 || materialIds.length === 0;
-  if (!list && !showUncited) return null;
+  const actions: MaterialActions = { inTopic: true, disabled, onOpenMaterialFullScreen, onRemoveBook, onNewSummary, onNewKnowledge };
+  const open = (row: TopicListRow) => onOpenPage(row.bookId && row.type === 'book' ? bookTabRel(row.bookId) : row.rel!);
+  const caption = `本主题 · ${topic.title}`;
 
   return (
     <div className="mt-4 space-y-5">
-      {list}
-      {showUncited && <section aria-label="还没引用的资料">
-        <button
-          type="button"
-          aria-expanded={uncitedOpen}
-          onClick={() => setUncitedOpen(open => !open)}
-          className="flex h-6 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground/80 outline-hidden hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          还没引用的资料
-          <ChevronRight aria-hidden="true" className={cn('size-3 transition-transform', uncitedOpen && 'rotate-90')} />
-        </button>
-        {uncitedOpen && (
-          <div className="mt-1">
-            {uncited.length > 0
-              ? uncited.map(id => materialRow(id, true))
-              : <p className={NOTE}>主题里还没有资料。</p>}
-            <button type="button" disabled={disabled || !onAddExisting} onClick={onAddExisting} className={cn(ROW, 'text-xs text-muted-foreground/80 disabled:opacity-50')}>
-              <Plus aria-hidden="true" className="size-3 shrink-0" />添加资料
-            </button>
-            <button type="button" disabled={disabled || !onImport} onClick={onImport} className={cn(ROW, 'text-xs text-muted-foreground/80 disabled:opacity-50')}>
-              <Download aria-hidden="true" className="size-3 shrink-0" />导入
-            </button>
+      <section aria-label={caption}>
+        <h3 className={cn(CAPTION, 'truncate')}>{caption}</h3>
+        {members.map(row => row.type === 'book' ? (
+          <div key={row.id}>
+            <MaterialRow
+              bookId={row.bookId!}
+              book={booksById.get(row.bookId!)}
+              title={row.title}
+              label={row.label}
+              index={index}
+              onOpen={() => open(row)}
+              actions={actions}
+            />
+            {row.satellites?.map(satellite => <ListRow key={satellite.id} row={satellite} indent onOpen={() => open(satellite)} />)}
           </div>
-        )}
-      </section>}
+        ) : <ListRow key={row.id} row={row} onOpen={() => open(row)} />)}
+        <button type="button" disabled={disabled || !onAddExisting} onClick={onAddExisting} className={cn(ROW, 'text-xs text-muted-foreground/80 disabled:opacity-50')}>
+          <Plus aria-hidden="true" className="size-3 shrink-0" />添加资料
+        </button>
+        <button type="button" disabled={disabled || !onImport} onClick={onImport} className={cn(ROW, 'text-xs text-muted-foreground/80 disabled:opacity-50')}>
+          <Download aria-hidden="true" className="size-3 shrink-0" />导入
+        </button>
+      </section>
+      {linked.length > 0 && (
+        <section aria-label="关联的内容">
+          <h3 className={CAPTION}>关联的内容</h3>
+          {linked.map(row => <ListRow key={row.id} row={row} onOpen={() => open(row)} />)}
+        </section>
+      )}
     </div>
   );
 }

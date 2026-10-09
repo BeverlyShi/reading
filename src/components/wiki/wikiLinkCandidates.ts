@@ -48,8 +48,46 @@ export function inferTopicRel(index: WikiIndex, currentRel: string | undefined):
   return undefined;
 }
 
-function bookRecent(book: Book): number {
+/** 书的最近时间：最近阅读 / 首次打开 / 加入书库里最晚的那个 */
+export function bookRecent(book: Book): number {
   return Math.max(book.progress?.lastReadAt ?? 0, book.firstOpenedAt ?? 0, book.createdAt ?? 0);
+}
+
+/** 生成「类型 · 挂在哪」要查的表：书库按 id、书 → 收下它的主题 */
+export type ReferenceDetailContext = {
+  index: WikiIndex;
+  bookById: Map<string, { title: string }>;
+  bookTopics: Map<string, string[]>;
+};
+
+export function referenceDetailContext(index: WikiIndex, books: Array<{ id: string; title: string }>): ReferenceDetailContext {
+  return { index, bookById: new Map(books.map(book => [book.id, book])), bookTopics: buildBookTopicIndex(index) };
+}
+
+/** 原文的「类型 · 挂在哪」：挂在收下它的第一个主题 */
+export function bookReferenceDetail(bookId: string, { index, bookTopics }: ReferenceDetailContext): string {
+  const topic = (bookTopics.get(bookId) ?? []).map(rel => index.byRel.get(rel)?.title).find(Boolean);
+  return topic ? `原文 · ${topic}` : '原文';
+}
+
+/** 页面的「类型 · 挂在哪」：主题总结挂主题，内容总结与摘录挂原文书名，其余只有类型 */
+export function pageReferenceDetail(page: WikiPage, { index, bookById }: ReferenceDetailContext): string {
+  switch (page.type) {
+    case 'output': {
+      const topic = outputTopicRels(page, index).map(rel => index.byRel.get(rel)?.title).find(Boolean);
+      return topic ? `总结 · ${topic}` : '总结';
+    }
+    case 'source':
+    case 'excerpt': {
+      const label = page.type === 'source' ? '内容总结' : '摘录';
+      const bookTitle = page.bookId ? bookById.get(page.bookId)?.title : undefined;
+      return bookTitle ? `${label} · 《${bookTitle}》` : label;
+    }
+    case 'concept': return '概念';
+    case 'entity': return '实体';
+    case 'question': return '主题';
+    default: return '';
+  }
 }
 
 function pageKind(page: WikiPage): ReferenceKind | null {
@@ -96,30 +134,20 @@ export function referenceGroups({ index, books, currentRel, topicRel, query }: {
   topicRel?: string;
   query: string;
 }): ReferenceGroup[] {
-  const titleOf = (rel: string) => index.byRel.get(rel)?.title;
-  const bookTopics = buildBookTopicIndex(index);
-  const bookById = new Map(books.map(book => [book.id, book]));
+  const detailContext = referenceDetailContext(index, books);
   const candidates: ReferenceItem[] = [];
-  for (const book of bookById.values()) {
-    const topic = (bookTopics.get(book.id) ?? []).map(titleOf).find(Boolean);
+  for (const book of new Map(books.map(book => [book.id, book])).values()) {
     candidates.push({
       target: `book:${book.id}`, title: book.title, bookId: book.id, type: 'book', kind: 'book',
-      detail: topic ? `原文 · ${topic}` : '原文', recent: bookRecent(book), group: '',
+      detail: bookReferenceDetail(book.id, detailContext), recent: bookRecent(book), group: '',
     });
   }
   for (const page of index.byRel.values()) {
     const kind = pageKind(page);
     if (!kind || page.rel === currentRel) continue;
-    let detail = kind === 'concept' ? '概念' : kind === 'entity' ? '实体' : '主题';
-    if (page.type === 'output') {
-      const topic = outputTopicRels(page, index).map(titleOf).find(Boolean);
-      detail = topic ? `总结 · ${topic}` : '总结';
-    } else if (page.type === 'source') {
-      const bookTitle = page.bookId ? bookById.get(page.bookId)?.title : undefined;
-      detail = bookTitle ? `内容总结 · 《${bookTitle}》` : '内容总结';
-    }
     candidates.push({
-      target: page.rel, title: page.title, type: page.type, kind, detail, recent: page.mtimeMs ?? 0, group: '',
+      target: page.rel, title: page.title, type: page.type, kind, detail: pageReferenceDetail(page, detailContext),
+      recent: page.mtimeMs ?? 0, group: '',
       ...(page.type === 'source' && page.bookId ? { bookId: page.bookId } : {}),
     });
   }

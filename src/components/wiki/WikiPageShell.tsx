@@ -363,6 +363,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     toggleMap: () => setMapOpen(value => !value),
     outlineOpen,
     toggleOutline,
+    mapGraph: map.graph,
   };
 
   // vaul 的抽屉是 portal 到 body 的浮层，放在哪一层渲染都一样；关着时不挂（里面的地图随之卸载）

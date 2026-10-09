@@ -69,6 +69,7 @@ const state = vi.hoisted(() => {
     workspace: {
       openPeek: vi.fn(), openNote: vi.fn(), closeTabs: vi.fn(), closeRel: vi.fn(), renameRel: vi.fn(),
       activeRel: null, mapOpen: false, toggleMap: vi.fn(), outlineOpen: false, toggleOutline: vi.fn(),
+      mapGraph: { nodes: [], edges: [] },
     } as unknown as TopicWorkspace & Record<'openPeek' | 'openNote' | 'closeTabs' | 'closeRel' | 'renameRel' | 'toggleMap' | 'toggleOutline', ReturnType<typeof vi.fn>>,
   };
 });
@@ -284,7 +285,8 @@ describe('WikiPage · 主题导入与导航竞态', () => {
     view.rerender(<WikiPageView {...props()} />);
     const materials = state.materialsProps.mock.lastCall?.[0];
     expect(materials.topic.bookIds).toEqual(['new-book']);
-    expect(materials.bookIds).toEqual(['new-book']);
+    // 列表拿的是外壳交出来的地图那张图（外壳由同一份草稿索引算出）
+    expect(materials.graph).toBe(state.workspace.mapGraph);
     expect(materials.topic.linkNames).toEqual(['sources/文章.md']);
     expect(state.readingProps.mock.lastCall?.[0].index).toBe(materials.index);
     expect(state.doc.flush).not.toHaveBeenCalled();
