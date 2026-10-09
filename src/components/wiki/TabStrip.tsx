@@ -1,52 +1,69 @@
 /**
  * TabStrip — 一栏顶部的标签条（浏览器式标签页）
  *
- * 它是栏卡片的顶盖：38px 高、浅底、压一条底线，左边 ← → 按当前标签自己的历史走，中间是标签，
- * 分屏时右端多一个「关闭此栏」。尺寸全部照设计原型（views.css `.tabs .tab`）：标签 28px 高、最大宽 210、圆角 8、字号 12、类型点 6、
- * 间距 3；当前标签是白底 + 1px border + 一层极浅投影的小卡片，非当前标签透明底、文字六成灰、
- * 悬停才浮出底色与 ✕。
+ * 样式照定稿原型：整宽 36px、浅灰底（muted）、没有底线，标签贴底排；当前标签是白底、顶部两角圆角 7、
+ * 与下方白底正文连成一片（两者之间不能有分界线），非当前标签只是淡色文字，悬停变深。标签 30px 高、
+ * 最大宽 240、字号 12，名字前不出类型点、图钉或任何图形，当前标签名字加粗。✕ 悬停才出（visibility，
+ * 不是 display：出不出都不改标签宽度），钉住的标签不出 ✕。分屏时右端多一个「关闭此栏」。
+ * 前进 / 后退按钮只在调用方给了 onBack / onForward 时才出（整屏阅读页还在用；wiki 外壳不再给）。
  *
  * **标签条绝不横向滚**：标签一律 `flex:0 1 auto` + `min-w-0`，位置不够就一起压、标题 truncate，
- * 压到极限也还剩类型点 + ✕（这两个不参与收缩）。滚动条一出现就说明这条已经不是标签条了。
- * 非当前标签之间那道 1px 竖线画在标签自己的 ::before 上（挨着当前标签的不画、拖动中不画），
- * 不占 flex 位——占位的话间距会随「画不画」忽宽忽窄。
+ * 压到极限也还剩 ✕（它不参与收缩）。滚动条一出现就说明这条已经不是标签条了。
+ *
+ * 主题工作区给 `addMenu`：标签末尾一个「+」，点开是「新建总结」+ 本主题的全部总结（已开着标签的打勾，
+ * 点了只切过去）。
  *
  * 拖动排序（手势在 useTabDrag）：被拖的那个跟着指针平移并提到最上层，其余按落点用 transform
  * 滑开让位（150ms），松手才真正派 reorder / moveToPane —— 拖动中不动状态，React 只在收尾时重排，
  * 肉眼看不出跳变。让位的落点与 reducer 用同一只 insertIndex 算，钉住区与未钉住区不互相插队。
+ * 投放命中区（`data-tab-strip`）是整条标签条，拖到最后一个标签右边的空白处也算落在条上。
  *
  * 右键菜单走 ui/context-menu；「在本页打开」「钉住」从原先的卡片栏头挪进来了——栏头已经撤掉，
  * 那两件事只剩这一个入口。宿主页标签（main）只是不能关、不能钉、不能拖，右键照样能复制链接。
  *
  * 主题页给 `hideMain`：宿主标签（主题概览）不画出来，标签条只放用户开的文档与原文，没开标签时
- * 这条仍在（留着前进后退），只是一个标签都没有。状态机不动——main 照旧存在、钉住、关不掉，
+ * 这条仍在，只是一个标签都没有。状态机不动——main 照旧存在、钉住、关不掉，
  * 「关掉最后一个标签落回 main」全靠它；藏掉之后 DOM 少一格，拖拽落点按 domIndexToTabIndex 补回来。
  */
 
-import { ChevronLeft, ChevronRight, Pin, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Plus, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { pageTitleFromRel } from '@/services/wiki/refClipboard';
-import type { WikiIndex } from '@/services/wiki/wikiIndex';
+import { formatMonthDayFromMs } from '@/services/wiki/pageView';
+import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { cn } from '@/lib/utils';
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger,
 } from '@/components/ui/context-menu';
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { MENU_ITEM } from '@/components/topics/TopicActionsMenu';
 import { domIndexToTabIndex, insertIndex, type Pane, type PageTab } from './pageTabs';
 import type { TabDragState } from './useTabDrag';
-import { typeDotClass } from './wikiVisuals';
 
-/** 调用方自定的标签文案与类型点：主题工作区按「原文 · 书名」「概念 · 名称」这套规则起名 */
+/** 调用方自定的标签文案：主题工作区里原文标签显示书名（rel 是 `book:<id>` 哨兵，索引里查不到） */
 export interface TabLabel {
   title: string;
-  /** 类型点的完整类名；不给就不出点（研究笔记只有图钉） */
-  dot?: string;
-  /** 悬停提示；不给就是 rel（主标签显示主题名，被截断时靠它看全名） */
+  /** 悬停提示；不给就是 rel（标签窄会截断，靠它看全名） */
   tooltip?: string;
+}
+
+/** 标签末尾「+」菜单：新建总结 + 本主题的全部总结（主题工作区才给） */
+export interface TabAddMenu {
+  /** 本主题的总结，最近更新的在前 */
+  outputs: WikiPage[];
+  /** 已经开着标签的 rel：菜单里打勾 */
+  openRels: Set<string>;
+  /** 开 / 切到这篇总结（已开的只切过去） */
+  onOpen: (rel: string) => void;
+  onNew: () => void;
 }
 
 export function TabStrip({
   pane, index, mainTitle, labelOf, hideMain, drag, split, onActivate, onClose, onCloseOthers, onCloseRight,
-  onTogglePin, onSplit, onOpenPage, onDragStart, onBack, onForward, onClosePane,
+  onTogglePin, onSplit, onOpenPage, onDragStart, onBack, onForward, onClosePane, addMenu,
 }: {
   pane: Pane;
   index: WikiIndex;
@@ -70,10 +87,13 @@ export function TabStrip({
   /** 在本页打开：离开标签工作区，整页跳到那一页 */
   onOpenPage: (rel: string) => void;
   onDragStart: (e: React.PointerEvent, tab: PageTab, paneId: string) => void;
-  onBack: () => void;
-  onForward: () => void;
+  /** 给了才出后退 / 前进按钮（整屏阅读页用；wiki 外壳不给） */
+  onBack?: () => void;
+  onForward?: () => void;
   /** 仅分屏时给：点了关掉这一栏全部标签 */
   onClosePane?: () => void;
+  /** 给了就在标签末尾出「+」菜单 */
+  addMenu?: TabAddMenu;
 }) {
   const active = pane.tabs.find(tab => tab.id === pane.activeId);
   const from = drag && drag.paneId === pane.id ? pane.tabs.findIndex(tab => tab.id === drag.tabId) : -1;
@@ -93,26 +113,26 @@ export function TabStrip({
   }
 
   return (
-    <div className="h-[38px] shrink-0 flex items-center gap-1 px-1.5 border-b border-border bg-muted/50">
-      <NavButton label="后退" disabled={!active || active.cursor === 0} onClick={onBack}>
-        <ChevronLeft className="size-3" />
-      </NavButton>
-      <NavButton label="前进" disabled={!active || active.cursor >= active.history.length - 1} onClick={onForward}>
-        <ChevronRight className="size-3" />
-      </NavButton>
-      <span aria-hidden className="shrink-0 w-px h-[18px] mx-1 bg-border" />
+    <div data-tab-strip={pane.id} className="h-9 shrink-0 flex items-end gap-0.5 pl-3 pr-1.5 bg-muted">
+      {onBack && onForward && (
+        <div className="self-center shrink-0 flex items-center gap-0.5 mr-1">
+          <NavButton label="后退" disabled={!active || active.cursor === 0} onClick={onBack}>
+            <ChevronLeft className="size-3" />
+          </NavButton>
+          <NavButton label="前进" disabled={!active || active.cursor >= active.history.length - 1} onClick={onForward}>
+            <ChevronRight className="size-3" />
+          </NavButton>
+          <span aria-hidden className="shrink-0 w-px h-[18px] ml-1 bg-border" />
+        </div>
+      )}
       <div
         role="tablist"
         aria-label="页面标签"
-        data-tab-strip={pane.id}
-        className="flex-1 min-w-0 flex items-center gap-[3px] overflow-hidden"
+        className="min-w-0 shrink flex items-end gap-0.5 overflow-hidden"
       >
         {pane.tabs.map((tab, i) => {
           // 藏起来的宿主标签连 data-tab-id 都不留：拖拽命中判定数的就是它
           if (hideMain && tab.main) return null;
-          // 左边那个被藏掉时不算邻居：分隔线得画在两个看得见的标签之间
-          const before = pane.tabs[i - 1];
-          const previous = before && hideMain && before.main ? undefined : before;
           return (
             <Tab
               key={tab.id}
@@ -124,8 +144,6 @@ export function TabStrip({
               position={i}
               split={split}
               active={tab.id === pane.activeId}
-              // 竖分隔线：两边都不是当前标签才画；拖动中整块在平移，画了会跟着跑
-              divider={!drag && !!previous && previous.id !== pane.activeId && tab.id !== pane.activeId}
               dragging={drag?.tabId === tab.id}
               offset={drag?.tabId === tab.id ? drag.dx : shiftOf(i)}
               animated={!!drag && drag.tabId !== tab.id}
@@ -141,6 +159,8 @@ export function TabStrip({
           );
         })}
       </div>
+      {addMenu && <AddMenu menu={addMenu} />}
+      <span aria-hidden className="flex-1" />
       {onClosePane && (
         <NavButton label="关闭此栏" onClick={onClosePane}>
           <X className="size-3" />
@@ -150,8 +170,55 @@ export function TabStrip({
   );
 }
 
+/** 标签末尾的「+」：第一项新建总结，下面列本主题的全部总结 */
+function AddMenu({ menu }: { menu: TabAddMenu }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label="新建或打开总结"
+        title="新建或打开总结"
+        className="mb-[3px] ml-0.5 flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-expanded:text-foreground"
+      >
+        <Plus aria-hidden="true" className="size-3" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-auto min-w-[240px] max-w-[360px]">
+        <DropdownMenuItem className={MENU_ITEM} onClick={menu.onNew}>
+          <Plus aria-hidden="true" className="size-3" />
+          <span className="flex-1">新建总结</span>
+        </DropdownMenuItem>
+        {menu.outputs.length > 0 && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              <DropdownMenuLabel className="px-2 pt-1.5 pb-0.5 text-[11px] font-normal">本主题的总结</DropdownMenuLabel>
+              {menu.outputs.map(output => {
+                const updated = formatMonthDayFromMs(output.mtimeMs);
+                const open = menu.openRels.has(output.rel);
+                return (
+                  <DropdownMenuItem
+                    key={output.rel}
+                    data-open={open ? '' : undefined}
+                    className={MENU_ITEM}
+                    onClick={() => menu.onOpen(output.rel)}
+                  >
+                    <span className="flex size-3 shrink-0 items-center justify-center">
+                      {open && <Check aria-hidden="true" className="size-3" />}
+                    </span>
+                    <span title={output.title} className="min-w-0 flex-1 truncate">{output.title}</span>
+                    {updated && <span className="shrink-0 text-[11px] text-muted-foreground/70">{updated}</span>}
+                  </DropdownMenuItem>
+                );
+              })}
+            </DropdownMenuGroup>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 function Tab({
-  tab, index, mainTitle, labelOf, pane, position, active, split, divider, dragging, offset, animated,
+  tab, index, mainTitle, labelOf, pane, position, active, split, dragging, offset, animated,
   onActivate, onClose, onCloseOthers, onCloseRight, onTogglePin, onSplit, onOpenPage, onDragStart,
 }: {
   tab: PageTab;
@@ -162,8 +229,6 @@ function Tab({
   position: number;
   active: boolean;
   split: boolean;
-  /** 左边那道竖分隔线画不画 */
-  divider: boolean;
   /** 正被拖的就是这一个：跟手平移并提到最上层 */
   dragging: boolean;
   offset: number;
@@ -181,7 +246,6 @@ function Tab({
   const page = index.byRel.get(tab.rel);
   const label = labelOf?.(tab) ?? null;
   const title = label?.title ?? (tab.main ? mainTitle : page?.title ?? tab.rel);
-  const dot = label ? label.dot : page ? typeDotClass(page.type) : undefined;
   const hasRight = pane.tabs.slice(position + 1).some(item => !item.pinned);
 
   async function copyLink() {
@@ -209,28 +273,17 @@ function Tab({
           zIndex: dragging ? 20 : undefined,
         }}
         className={cn(
-          'group relative shrink basis-auto grow-0 min-w-0 max-w-[210px] h-7',
-          'flex items-center gap-1.5 pl-[9px] pr-[5px] rounded-md text-xs cursor-default select-none border',
+          'group relative shrink basis-auto grow-0 min-w-0 max-w-[240px] h-[30px]',
+          'flex items-center gap-1 pl-3 pr-1.5 rounded-t-[7px] text-xs cursor-default select-none',
           !dragging && 'transition-colors',
-          active
-            ? 'border-border bg-card text-foreground shadow-[0_1px_2px_rgba(30,41,80,0.08)]'
-            : 'border-transparent text-foreground/60 hover:bg-muted hover:text-foreground',
-          // 分隔线画在 3px 间距的正中间，不占位：画不画都不改标签的宽和距
-          divider && 'before:absolute before:-left-[2px] before:top-1/2 before:h-3.5 before:w-px before:-translate-y-1/2 before:bg-border',
-          // 跟手的那个浮在最上层，投影加重一档表示它被拎起来了
-          dragging && 'border-border bg-card text-foreground shadow-[0_8px_22px_rgba(30,41,80,0.16)]',
-          // main 只放得下点 + 钉子 + 短名，不用留 ✕ 的位
+          active ? 'bg-background text-foreground' : 'text-muted-foreground hover:text-foreground',
+          // 跟手的那个浮在最上层，带一层投影表示它被拎起来了
+          dragging && 'bg-background text-foreground shadow-[0_8px_22px_rgba(30,41,80,0.16)]',
+          // main 不出 ✕，不用留那一格的位
           tab.main && 'max-w-[160px]',
         )}
       >
-        {dot && <span className={dot} />}
-        {(tab.main || tab.pinned) && (
-          <Pin
-            className="size-2.5 shrink-0 text-muted-foreground"
-            aria-label={tab.main ? `${title} 固定在这里` : `${title} 已钉住`}
-          />
-        )}
-        <span className="flex-1 min-w-0 truncate">{title}</span>
+        <span className={cn('flex-1 min-w-0 truncate', active && 'font-semibold')}>{title}</span>
         {!tab.main && !tab.pinned && (
           <button
             aria-label={`关闭 ${title}`}
@@ -240,9 +293,9 @@ function Tab({
             onClick={e => { e.stopPropagation(); onClose(); }}
             className={cn(
               'size-4 shrink-0 flex items-center justify-center rounded-[4px] text-muted-foreground',
-              'opacity-0 transition-opacity duration-[120ms] group-hover:opacity-100 focus-visible:opacity-100',
+              // 用 visibility 而不是 display：出不出 ✕ 标签宽度都不变
+              'invisible group-hover:visible focus-visible:visible',
               'hover:bg-border hover:text-foreground',
-              active && 'opacity-100',
             )}
           >
             <X className="size-2.5" />
@@ -276,7 +329,7 @@ function NavButton({ label, disabled, onClick, children }: {
       disabled={disabled}
       title={label}
       aria-label={label}
-      className="size-6 shrink-0 flex items-center justify-center rounded-sm text-foreground/70 transition-colors hover:bg-background hover:text-foreground disabled:text-foreground/20 disabled:hover:bg-transparent"
+      className="self-center size-6 shrink-0 flex items-center justify-center rounded-sm text-foreground/70 transition-colors hover:bg-background hover:text-foreground disabled:text-foreground/20 disabled:hover:bg-transparent"
     >
       {children}
     </button>

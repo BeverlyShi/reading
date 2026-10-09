@@ -8,12 +8,13 @@
  * **已开的标签一律保持挂载**，非激活的用 hidden 藏起来——切标签不能丢编辑器的光标、undo 栈与
  * 滚动位置。
  *
- * 分屏最多两栏（panes.map），每栏一条自己的标签条与前进后退；右栏（RailPanel）单栏是 400
+ * 分屏最多两栏（panes.map），每栏一条自己的标签条；右栏（RailPanel）单栏是 400
  * 整块，分屏时缩成 240 文字栏。非主题页局部关系图钉在最右；主题页合并到左侧资料 / 关系面板。
  *
- * 主题页（给了 left）是主题工作区：头部（head）横跨整宽，下面就是标签区（不再有左栏）；
- * 页头「地图」开关右侧滑出的地图抽屉（TopicMapDrawer）：上半是以焦点标签为中心的一层局部关系图，
- * 下半是 left 渲染的引用列表。标签区不再套卡片，标签按「原文 · 书名 / 内容总结 · 书名 / 概念 · 名称」起名；
+ * 主题页（给了 left）是主题工作区：头部（head）横跨整宽，下面是整宽的标签条，再下面是正文滚动区，
+ * 页头「地图」开关打开的地图抽屉（TopicMapDrawer，340 宽）挂在标签条下方、与正文并排（分屏时在最右那栏里）：
+ * 上半是以焦点标签为中心的一层局部关系图，下半是 left 渲染的引用列表。标签区与正文都不套卡片，正文直接铺白；
+ * 标签只显示名字（书名 / 页面标题），不带类型前缀与类型点；标签末尾「+」新建或打开本主题的总结；
  * 主标签（主题概览）在这里不画出来（TabStrip 的 hideMain），一个标签都没开时内容区就是概览卡；
  * 其余标签是 WikiDocCard；`book:<id>` 标签里 article / pdf / epub 直接读（嵌入阅读器，
  * 挂载上限与焦点口径见 originalTabs），转写稿与已删资料仍是原文卡片。主题没有正文（`page.noResearchNote`）
@@ -35,12 +36,11 @@ import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
 import { pageTypeOf, type WikiIndex, type WikiPage } from '@/services/wiki/wikiIndex';
 import { useBookStore } from '@/stores/bookStore';
 import { cn } from '@/lib/utils';
-import { truncateTitle } from '@/components/topics/topicVisuals';
 import { topicOutputs } from '@/services/topics/topicStats';
 import { TopicMapDrawer } from './TopicMapDrawer';
 import { TopicDocumentLayout } from './TopicDocumentLayout';
 import { ColumnFrame } from './ColumnFrame';
-import { BookOriginalBody, bookIdOfTabRel, bookTabRel, DocCardFrame, docTitle } from './DocCard';
+import { BookOriginalBody, bookIdOfTabRel, bookTabRel, DocCardFrame } from './DocCard';
 import { PeekColumn } from './PeekColumn';
 import { PeekContext, type OpenBook, type OpenPeek, type PeekOpenOptions } from './peekContext';
 import { RailPanel } from './RailPanel';
@@ -56,7 +56,6 @@ import { canReadInTab, EmbeddedBookReader } from './EmbeddedBookReader';
 import { isFocusedTab, pickMountedOriginalTabs, touchRecentOriginals, visibleOriginalTabIds } from './originalTabs';
 import { useRelationMap } from './useRelationMap';
 import { WikiDocCard, type RenameOutput } from './WikiDocCard';
-import { typeDotClass } from './wikiVisuals';
 
 /** 主题工作区的目录开合：所有总结标签共用一份，记在本机，重开 app 还是上次的样子 */
 const OUTLINE_OPEN_KEY = 'wiki.topicOutlineOpen';
@@ -111,7 +110,7 @@ function BookTabCard({ bookId, active, onFocusIn, onRead, locate, onLocated }: {
   );
 }
 
-export function WikiPageShell({ page, title, header, body, aside, head, left, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap, onRenameOutput }: {
+export function WikiPageShell({ page, title, header, body, aside, head, left, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap, onRenameOutput, onNewOutput }: {
   page: WikiPage;
   /** 页面标题：进主题标签那一格（栏头撤了之后，标题只在标签上） */
   title: string;
@@ -140,6 +139,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   beforeOpenMap?: () => Promise<void>;
   /** 主题工作区：文档标签的标题框提交改名（编排在调用方） */
   onRenameOutput?: RenameOutput;
+  /** 主题工作区：标签条「+」菜单里的「新建总结」（建文件在调用方，做完回头用 workspace 开标签） */
+  onNewOutput?: (workspace: TopicWorkspace) => void;
 }) {
   // 恢复存下来的标签时拿它筛：删掉/改名的页面不该被恢复出来；原文标签的哨兵 rel 照认
   const pageExists = useCallback((rel: string) => bookIdOfTabRel(rel) !== null || index.byRel.has(rel), [index]);
@@ -341,15 +342,16 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     toggleOutline,
   };
 
-  const drawer = left && mapOpen ? (
+  const drawer = (docked: boolean) => (left && mapOpen ? (
     <TopicMapDrawer
+      docked={docked}
       onClose={() => setMapOpen(false)}
       onExpand={() => void openMap()}
       graph={<RelationGraph onContainer={setMapContainer} />}
     >
       {left(openFromRail, focusedRel, workspace)}
     </TopicMapDrawer>
-  ) : null;
+  ) : null);
 
   // 窄屏：不开标签页，正文整页滚动；地图抽屉照样盖在右侧。
   if (!tabs.enabled) {
@@ -382,7 +384,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
             )}
           </div>
         </div>
-        {drawer}
+        {drawer(false)}
         </div>
       </div>
     );
@@ -403,18 +405,25 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     }
   }
 
-  /** 工作区标签的名字：主题名（主题概览）/ 原文 · 书名 / 内容总结 · 书名 / 概念 · 名称 / 实体 · 名称 / 文档标题 */
+  /** 工作区标签的名字：只显示名字——主题名（主标签）/ 书名（原文标签）/ 页面标题，不带类型前缀 */
   const labelOf = (tab: PageTab): TabLabel | null => {
     // 主标签与页头大标题同源，主题改名后跟着变；标签窄会截断，悬停看全名
     if (tab.main) return { title, tooltip: title };
     const bookId = bookIdOfTabRel(tab.rel);
     if (bookId) {
-      const book = books.find(item => item.id === bookId);
-      return { title: `原文 · ${truncateTitle(book?.title ?? bookId, 16)}`, dot: 'size-1.5 shrink-0 rounded-full bg-type-article' };
+      const bookTitle = books.find(item => item.id === bookId)?.title ?? bookId;
+      return { title: bookTitle, tooltip: bookTitle };
     }
     const target = index.byRel.get(tab.rel);
-    return target ? { title: docTitle(target, books, 16), dot: typeDotClass(target.type) } : null;
+    return target ? { title: target.title, tooltip: target.title } : null;
   };
+  // 标签末尾「+」：本主题的总结，开着标签的打勾，点了开 / 切过去
+  const addMenu = left ? {
+    outputs: topicOutputs(index, page.rel),
+    openRels,
+    onOpen: (rel: string) => openFromRail(rel),
+    onNew: () => onNewOutput?.(workspace),
+  } : undefined;
 
   const split = state.panes.length > 1;
   const mountedOriginals = pickMountedOriginalTabs(state.panes, recentOriginals);
@@ -474,16 +483,21 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
             </div>
           )}
           {state.panes.map((pane, paneIndex) => (
-            // 一栏 = 一张卡片：标签条与内容共一圈边框，overflow-hidden 让标签条的浅底贴着上圆角
+            // 非主题页一栏 = 一张卡片：标签条与内容共一圈边框，overflow-hidden 让标签条的浅底贴着上圆角；
+            // 主题工作区不套卡片，正文直接铺白，抽屉挂在最右那栏的标签条下方
             <div
               key={pane.id}
               className={cn(
-                'flex-1 min-w-0 flex flex-col bg-card overflow-hidden',
+                'flex-1 min-w-0 flex flex-col overflow-hidden',
                 left
-                  ? cn(paneIndex > 0 && 'border-l', split && state.focusedPane === pane.id ? 'border-primary' : 'border-border')
-                  : cn('rounded-xl border', split && state.focusedPane === pane.id ? 'border-primary' : 'border-border'),
+                  ? cn('bg-background', paneIndex > 0 && 'border-l', split && state.focusedPane === pane.id ? 'border-primary' : 'border-border')
+                  : cn('bg-card rounded-xl border', split && state.focusedPane === pane.id ? 'border-primary' : 'border-border'),
               )}
-              onMouseDownCapture={() => dispatch({ type: 'focusPane', pane: pane.id })}
+              // 抽屉里的点击不算聚焦这一栏：地图中心跟着聚焦栏走，点抽屉不该把它换掉
+              onMouseDownCapture={event => {
+                if ((event.target as Element).closest?.('[data-map-drawer]')) return;
+                dispatch({ type: 'focusPane', pane: pane.id });
+              }}
             >
               <TabStrip
                 pane={pane}
@@ -501,11 +515,11 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                 onSplit={splitOrMove}
                 onOpenPage={navigate}
                 onDragStart={(event: React.PointerEvent, tab: PageTab, paneId: PaneId) => startDrag(event, tab.id, paneId, tab.pinned)}
-                onBack={() => dispatch({ type: 'back', tabId: pane.activeId })}
-                onForward={() => dispatch({ type: 'forward', tabId: pane.activeId })}
                 onClosePane={split ? () => dispatch({ type: 'closePane', pane: pane.id }) : undefined}
+                addMenu={addMenu}
               />
-              <div className="relative flex-1 min-h-0">
+              <div className="flex-1 min-h-0 flex">
+              <div className="relative flex-1 min-w-0 min-h-0">
                 {pane.tabs.map(tab => {
                   const bookId = bookIdOfTabRel(tab.rel);
                   const focusIn = () => dispatch({ type: 'focusPane', pane: pane.id });
@@ -580,10 +594,11 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                   );
                 })}
               </div>
+              {paneIndex === state.panes.length - 1 && drawer(true)}
+              </div>
             </div>
           ))}
         </div>
-        {drawer}
       </PeekContext.Provider>
       {!left && <RailPanel
         tier={split ? 'text' : 'full'}

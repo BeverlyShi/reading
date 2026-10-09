@@ -9,7 +9,7 @@ import { CollapsibleOutline, TopicDocumentOutline } from './TopicDocumentOutline
 /**
  * 目录与正文同处布局流；开关只改变列宽，保留编辑器实例。
  *
- * 给了 outline 就是主题工作区：正文是文档卡片（.doc-card，最大宽 760），右边并排一列可收起的目录
+ * 给了 outline 就是主题工作区：正文铺白、不套外框（.doc-card 只剩版心，最大宽 760），右边并排一列可收起的目录
  * （开合由外壳记）；outline 给 null = 没有正文可提取（主题没有研究笔记），不出目录。
  * 不给则保留自带「目录」按钮的老版面（窄屏堆叠布局用）。
  */

@@ -12,6 +12,7 @@ import { migrateTopicMarkdown } from '@/services/wiki/topicDocument';
 import { serializeNativeTopic } from '@/services/wiki/nativeTopic';
 import { useTopicDraftIndex } from '../useTopicDraftIndex';
 import { TopicMapList } from '../TopicMapDrawer';
+import type { TopicWorkspace } from '../topicWorkspace';
 
 // 标签页按主题写 localStorage：用例之间清干净，免得上一条的标签被下一条恢复出来
 beforeEach(() => localStorage.clear());
@@ -295,7 +296,7 @@ describe('WikiPageShell · 标签页', () => {
     fireEvent.click(toggle);
     expect(screen.queryByRole('navigation', { name: '文档目录', hidden: true })).not.toBeInTheDocument();
     expect(topicEditor()).toBe(editor);
-    closeTab('概念 · 某个概念');
+    closeTab('某个概念');
     expect(document.querySelector(`[data-peek="${CONCEPT}"]`)).not.toBeInTheDocument();
     expect(topicEditor()).toBe(editor);
     expect(editor).toHaveValue('尚未保存的草稿');
@@ -381,9 +382,9 @@ describe('WikiPageShell · 标签页', () => {
     fireEvent.click(screen.getByRole('button', { name: '切换实体' }));
     expect(screen.getByTestId('focused-material')).toHaveTextContent(ENTITY);
     // 关掉当前标签落到相邻标签，全关完才回到主题标签
-    closeTab('实体 · 某个人');
+    closeTab('某个人');
     expect(screen.getByTestId('focused-material')).toHaveTextContent(CONCEPT);
-    closeTab('概念 · 某个概念');
+    closeTab('某个概念');
     expect(screen.getByTestId('focused-material')).toHaveTextContent('主栏');
   });
 
@@ -480,7 +481,7 @@ describe('WikiPageShell · 主题地图抽屉', () => {
     expect(screen.getByTestId('inline-map')).toHaveAttribute('data-home', `page:${CONCEPT}`);
     // 一层邻居：中心自己在范围里
     expect(inlineScope()).toContain(`page:${CONCEPT}`);
-    closeTab('概念 · 某个概念');
+    closeTab('某个概念');
     expect(screen.getByTestId('inline-map')).toHaveAttribute('data-home', `page:${QUESTION}`);
   });
 
@@ -573,20 +574,29 @@ describe('WikiPageShell · 主题工作区', () => {
     return { ...utils, onOpenBook, onOpenPage, index, rerenderTitle: (title: string) => utils.rerender(build(title)) };
   }
 
-  it('头部横跨整宽，下面没有左栏；地图抽屉盖在标签区上；主标签不画出来，标签条空着也在，内容区就是概览卡', async () => {
+  it('头部 → 整宽标签条 → 正文与地图抽屉并排；主标签不画出来，标签条空着也在，内容区就是概览卡', async () => {
     const { rerenderTitle } = await renderWorkspace();
     const head = screen.getByTestId('ws-head');
     expect(screen.queryByRole('complementary', { name: '主题资料与关系' })).not.toBeInTheDocument();
     const drawer = screen.getByRole('complementary', { name: '地图' });
+    const tablist = screen.getByRole('tablist', { name: '页面标签' });
     expect(head.compareDocumentPosition(drawer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(head.contains(drawer)).toBe(false);
-    expect(drawer.parentElement?.contains(screen.getByRole('tablist', { name: '页面标签' }))).toBe(true);
-    expect(head.parentElement?.contains(screen.getByRole('tablist', { name: '页面标签' }))).toBe(true);
+    // 抽屉挂在标签条下方：标签条在它前面、不在它里面，也不跟它挤在同一行
+    expect(tablist.compareDocumentPosition(drawer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(drawer.contains(tablist)).toBe(false);
+    expect(drawer.parentElement?.contains(tablist)).toBe(false);
+    // 抽屉与正文滚动区是兄弟：同在标签条下面那一行
+    expect(drawer.parentElement?.contains(screen.getByRole('heading', { name: '笔记正文' }))).toBe(true);
+    expect(drawer).toHaveClass('w-[340px]', 'border-l', 'border-border');
+    expect(drawer.className).not.toMatch(/shadow/);
+    expect(drawer).not.toHaveClass('absolute');
 
-    // 一个标签都没开：标签条（连同前进后退）还在，只是不画主题名那一格
+    // 一个标签都没开：标签条还在，只是不画主题名那一格；没有前进后退
     expect(pageTabTexts()).toEqual([]);
     expect(screen.queryByLabelText('久期是什么 固定在这里')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '后退' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '后退' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '前进' })).not.toBeInTheDocument();
     expect(noteShown()).toBe(true);
     expect(screen.getByRole('heading', { name: '笔记正文' }).closest('[data-doc-card]')).toBeTruthy();
 
@@ -595,14 +605,62 @@ describe('WikiPageShell · 主题工作区', () => {
     expect(screen.getByRole('heading', { name: '久期到底是什么' })).toBeInTheDocument();
   });
 
-  it('标签按「概念 · 名称」「原文 · 书名前 16 字」起名；原文标签里直接读，整屏阅读开阅读器', async () => {
+  it('标签条照原型：整宽浅灰底、无底线、标签贴底；当前标签白底顶部圆角、名字加粗；名字前没有类型点与任何图形', async () => {
+    await renderWorkspace();
+    fireEvent.click(screen.getByRole('button', { name: '开概念' }));
+    fireEvent.click(screen.getByRole('button', { name: '开原文' }));
+    const strip = screen.getByRole('tablist', { name: '页面标签' }).closest<HTMLElement>('[data-tab-strip]')!;
+    expect(strip).toHaveClass('h-9', 'bg-muted', 'items-end');
+    expect(strip.className).not.toMatch(/border-b/);
+    const active = activePageTab();
+    expect(active).toHaveClass('bg-background', 'text-foreground', 'rounded-t-[7px]', 'h-[30px]', 'max-w-[240px]');
+    expect(active.querySelector('.truncate')).toHaveClass('font-semibold');
+    const idle = pageTabs().getByRole('tab', { name: '某个概念' });
+    expect(idle).toHaveClass('text-muted-foreground', 'hover:text-foreground');
+    expect(idle).not.toHaveClass('bg-background');
+    expect(idle.querySelector('.truncate')).not.toHaveClass('font-semibold');
+    for (const tab of pageTabs().getAllByRole('tab')) {
+      expect(tab.querySelector('.rounded-full')).toBeNull();
+      expect(tab.querySelector('svg:not(button svg)')).toBeNull();
+      expect(tab.textContent).not.toMatch(/·/);
+    }
+  });
+
+  it('✕ 悬停才出（visibility，不改宽度），当前标签也一样；钉住的不出 ✕', async () => {
+    await renderWorkspace();
+    fireEvent.click(screen.getByRole('button', { name: '开概念' }));
+    fireEvent.click(screen.getByRole('button', { name: '开原文' }));
+    for (const title of ['某个概念', BOOK_TITLE]) {
+      const close = screen.getByRole('button', { name: `关闭 ${title}` });
+      expect(close).toHaveClass('invisible', 'group-hover:visible');
+      expect(close.className).not.toMatch(/\bhidden\b|opacity-/);
+    }
+    fireEvent.contextMenu(pageTabs().getByRole('tab', { name: '某个概念' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '钉住' }));
+    expect(screen.queryByRole('button', { name: '关闭 某个概念' })).not.toBeInTheDocument();
+  });
+
+  it('主题工作区正文不套卡片外框：栏与文档卡都没有圆角描边', async () => {
+    await renderWorkspace();
+    const card = screen.getByRole('heading', { name: '笔记正文' }).closest<HTMLElement>('[data-doc-card]')!;
+    expect(card.className).not.toMatch(/rounded|shadow|border/);
+    const tablist = screen.getByRole('tablist', { name: '页面标签' });
+    let el: HTMLElement | null = tablist;
+    while (el && !el.hasAttribute('data-tab-dropzone')) {
+      expect(el.className).not.toMatch(/rounded-xl/);
+      el = el.parentElement;
+    }
+    expect(card.closest('.rounded-xl')).toBeNull();
+  });
+
+  it('标签只显示名字（概念名 / 书名），不带类型前缀；原文标签里直接读，整屏阅读开阅读器', async () => {
     const { onOpenBook } = await renderWorkspace();
     fireEvent.click(screen.getByRole('button', { name: '开概念' }));
-    expect(activePageTab()).toHaveTextContent('概念 · 某个概念');
+    expect(activePageTab()).toHaveTextContent('某个概念');
     expect(screen.getByTestId('active-rel')).toHaveTextContent(CONCEPT);
 
     fireEvent.click(screen.getByRole('button', { name: '开原文' }));
-    expect(activePageTab()).toHaveTextContent(`原文 · ${BOOK_TITLE.slice(0, 16)}…`);
+    expect(activePageTab()).toHaveTextContent(BOOK_TITLE);
     const original = screen.getByRole('article', { name: '原文' });
     expect(original).toHaveAttribute('data-peek', 'book:b1');
     expect(within(original).getByTestId('embedded-reader')).toHaveAttribute('data-book', 'b1');
@@ -622,7 +680,7 @@ describe('WikiPageShell · 主题工作区', () => {
     expect(noteShown()).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: '关原文标签' }));
-    expect(pageTabTexts()).toEqual(['概念 · 某个概念']);
+    expect(pageTabTexts()).toEqual(['某个概念']);
     fireEvent.click(screen.getByRole('button', { name: '关概念页' }));
     // 最后一个标签关掉：落回主标签，标签条空着，概览卡回到内容区
     expect(pageTabTexts()).toEqual([]);
@@ -703,7 +761,7 @@ describe('WikiPageShell · 主题工作区', () => {
     const card = document.querySelector(`[data-peek="${CONCEPT}"]`)!;
 
     fireEvent.click(within(card as HTMLElement).getByRole('button', { name: '原文位置' }));
-    expect(activePageTab()).toHaveTextContent('原文 · ');
+    expect(activePageTab()).toHaveTextContent(BOOK_TITLE);
     expect(pageTabTexts()).toHaveLength(2);
     // 整屏阅读没被调起来：位置只有标签里的阅读器接得住
     expect(onOpenBook).not.toHaveBeenCalled();
@@ -716,7 +774,7 @@ describe('WikiPageShell · 主题工作区', () => {
     fireEvent.click(screen.getByRole('button', { name: '开概念' }));
     fireEvent.click(within(card as HTMLElement).getByRole('button', { name: '原文位置' }));
     expect(pageTabTexts()).toHaveLength(2);
-    expect(activePageTab()).toHaveTextContent('原文 · ');
+    expect(activePageTab()).toHaveTextContent(BOOK_TITLE);
     expect(screen.getByTestId('embedded-reader')).toHaveAttribute('data-locate', 'para:3');
 
     // 不带位置的书链接照旧整屏阅读（位置原样转交，这一次是空）
@@ -749,7 +807,7 @@ describe('WikiPageShell · 主题工作区', () => {
     fireEvent.click(screen.getByRole('button', { name: '开原文' }));
     expect(reader()).toHaveAttribute('data-active', 'true');
 
-    fireEvent.contextMenu(pageTabs().getByRole('tab', { name: /原文/ }));
+    fireEvent.contextMenu(pageTabs().getByRole('tab', { name: BOOK_TITLE }));
     fireEvent.click(screen.getByRole('menuitem', { name: '在右侧分屏打开' }));
     expect(screen.getAllByRole('tablist', { name: '页面标签' })).toHaveLength(2);
 
@@ -767,7 +825,7 @@ describe('WikiPageShell · 主题工作区', () => {
 
     fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(reader()).toHaveAttribute('data-toc', 'false');
-    expect(pageTabTexts()).toEqual([`原文 · ${BOOK_TITLE.slice(0, 16)}…`]);
+    expect(pageTabTexts()).toEqual([BOOK_TITLE]);
 
     fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(pageTabTexts()).toEqual([]);
@@ -856,7 +914,7 @@ describe('WikiPageShell · 主题工作区', () => {
     document.addEventListener('keydown', consume);
     fireEvent.keyDown(document.body, { key: 'Escape' });
     document.removeEventListener('keydown', consume);
-    expect(pageTabTexts()).toEqual(['概念 · 某个概念']);
+    expect(pageTabTexts()).toEqual(['某个概念']);
 
     fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(pageTabTexts()).toEqual([]);
@@ -868,7 +926,7 @@ describe('WikiPageShell · 主题工作区', () => {
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); });
     cleanup();
     await renderWorkspace();
-    expect(pageTabTexts()).toEqual([`原文 · ${BOOK_TITLE.slice(0, 16)}…`]);
+    expect(pageTabTexts()).toEqual([BOOK_TITLE]);
   });
 });
 
@@ -885,7 +943,7 @@ describe('WikiPageShell · 进主题默认开最近一篇总结', () => {
   const NEW = '输出/新稿.md';
   const pageTabTexts = () => within(screen.getByRole('tablist', { name: '页面标签' })).queryAllByRole('tab').map(tab => tab.textContent);
 
-  async function renderTopic(withOutputs: boolean) {
+  async function renderTopic(withOutputs: boolean, onNewOutput?: (workspace: TopicWorkspace) => void) {
     const files: Record<string, string> = { ...FILES };
     const mtimes: Record<string, number> = {};
     if (withOutputs) {
@@ -909,10 +967,57 @@ describe('WikiPageShell · 进主题默认开最近一篇总结', () => {
         onOpenBook={vi.fn()}
         head={workspace => <div data-testid="ws-head"><button onClick={workspace.toggleMap}>地图</button></div>}
         left={openPeek => <button onClick={() => openPeek(CONCEPT)}>开概念</button>}
+        onNewOutput={onNewOutput}
         body={() => <h2>笔记正文</h2>}
       />,
     );
   }
+
+  it('标签末尾「+」：第一项新建总结，下面列本主题的总结（带日期、开着的打勾），点了开 / 切过去不重复开', async () => {
+    const onNewOutput = vi.fn();
+    await renderTopic(true, onNewOutput);
+    await waitFor(() => expect(pageTabTexts()).toEqual(['新稿']));
+    const plus = screen.getByRole('button', { name: '新建或打开总结' });
+    // 「+」在标签条上、在标签列表后面
+    const strip = screen.getByRole('tablist', { name: '页面标签' });
+    expect(strip.closest('[data-tab-strip]')?.contains(plus)).toBe(true);
+    expect(strip.compareDocumentPosition(plus) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(plus.querySelector('svg')).toHaveClass('size-3');
+
+    fireEvent.click(plus);
+    let menu = await screen.findByRole('menu');
+    expect(menu).toHaveTextContent('本主题的总结');
+    const items = within(menu).getAllByRole('menuitem');
+    expect(items.map(item => item.textContent?.replace(/\d+月\d+日$/, ''))).toEqual(['新建总结', '新稿', '旧稿']);
+    expect(items[1]).toHaveAttribute('data-open');
+    expect(items[2]).not.toHaveAttribute('data-open');
+    fireEvent.click(items[2]);
+    expect(pageTabTexts()).toEqual(['新稿', '旧稿']);
+    expect(within(strip).getByRole('tab', { selected: true })).toHaveTextContent('旧稿');
+
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    fireEvent.click(plus);
+    menu = await screen.findByRole('menu');
+    fireEvent.click(within(menu).getByRole('menuitem', { name: /新稿/ }));
+    expect(pageTabTexts()).toEqual(['新稿', '旧稿']);
+    expect(within(strip).getByRole('tab', { selected: true })).toHaveTextContent('新稿');
+
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    fireEvent.click(plus);
+    menu = await screen.findByRole('menu');
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '新建总结' }));
+    expect(onNewOutput).toHaveBeenCalledOnce();
+    expect(onNewOutput.mock.lastCall?.[0]).toEqual(expect.objectContaining({ openPeek: expect.any(Function) }));
+  });
+
+  it('没有总结：「+」菜单里只有新建总结', async () => {
+    await renderTopic(false, vi.fn());
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: '新建或打开总结' }));
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['新建总结']);
+    expect(menu).not.toHaveTextContent('本主题的总结');
+  });
 
   it('有总结、除主标签外没开标签：进主题就打开最近更新的那篇并切过去', async () => {
     await renderTopic(true);
@@ -942,7 +1047,7 @@ describe('WikiPageShell · 进主题默认开最近一篇总结', () => {
     view.unmount();
     await renderTopic(true);
     await act(async () => {});
-    expect(pageTabTexts()).toEqual(['概念 · 某个概念']);
+    expect(pageTabTexts()).toEqual(['某个概念']);
   });
 });
 

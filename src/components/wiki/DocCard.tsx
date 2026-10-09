@@ -1,7 +1,7 @@
 /**
  * DocCard — 主题工作区与整屏阅读共用的文档卡片（照原型 pages.js 的 `P.pageBody`，views.css 的 `.doc-wrap .doc .doc-card`）。
  *
- * 外层白底，留白 24 / 28 / 110；卡片最大宽 760 居中，圆角 14、1px 描边，内边距 28 / 36 / 40。
+ * 外层白底，留白 24 / 28 / 110；版心最大宽 760 居中，内边距 28 / 36 / 40。正文直接铺白，不再画圆角描边的外框。
  * 卡片里只放页头与正文，不嵌标签条、局部关系图、文件路径头。这里是骨架与几块零件：
  * 原文信息条、概念 / 实体页的共享横幅、页尾「出现在这些资料里」。
  */
@@ -20,8 +20,8 @@ import { FormatIcon, truncateTitle } from '@/components/topics/topicVisuals';
 export const DOC_WRAP = 'h-full min-h-0 overflow-y-auto scrollbar-thin bg-background px-7 pt-6 pb-[110px]';
 /** .doc */
 export const DOC = 'mx-auto w-full max-w-[760px]';
-/** .doc-card */
-export const DOC_CARD = 'min-w-0 rounded-xl px-9 pt-7 pb-10 shadow-[0_0_0_1px_rgba(0,0,0,.07)]';
+/** .doc-card：只留版心内边距，不带外框 */
+export const DOC_CARD = 'min-w-0 px-9 pt-7 pb-10';
 /**
  * 卡片旁边并排一列目录：展开时目录占 140–220、整体放宽到 1000；收起成小横线时只留 28 宽一条，放宽到 800
  */

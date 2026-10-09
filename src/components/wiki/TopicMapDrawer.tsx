@@ -1,8 +1,9 @@
 /**
  * TopicMapDrawer — 主题工作区的「地图」抽屉（页头「地图」按钮开关），取代原来的左栏（资料 / 关系）。
  *
- * 从右侧滑出、盖在标签区上，样式与 ui/sheet 的 SheetContent 一致；但**不是模态**：没有遮罩、不抢焦点，
- * 用户要边看地图边写。头部只有「地图」+ 放大到全库地图 + 关闭；焦点在抽屉里按 Esc 也关。
+ * 宽屏（docked）挂在标签条下方、与正文滚动区并排：340 宽、左边一条 1px 线、不带投影，标签条整宽铺过它头顶；
+ * 窄屏仍是从右侧滑出、盖在正文上的那一版（样式与 ui/sheet 的 SheetContent 一致）。两种都**不是模态**：
+ * 没有遮罩、不抢焦点，用户要边看地图边写。头部只有「地图」+ 放大到全库地图 + 关闭；焦点在抽屉里按 Esc 也关。
  *
  * 内容自上而下：以当前焦点为中心的一层局部关系图（外壳把 KnowledgeMap portal 进 graph 槽位）、
  * 引用列表（TopicMapList）。
@@ -32,7 +33,9 @@ const ROW = 'flex h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 text-lef
 const CAPTION = 'px-2 pb-1 text-xs font-semibold text-muted-foreground';
 const NOTE = 'px-2 py-1 text-xs leading-relaxed text-muted-foreground/80';
 
-export function TopicMapDrawer({ onClose, onExpand, graph, children }: {
+export function TopicMapDrawer({ docked = false, onClose, onExpand, graph, children }: {
+  /** 宽屏：在布局流里与正文并排；不给就是窄屏那种盖在正文上的浮层 */
+  docked?: boolean;
   onClose: () => void;
   /** 放大成全库地图（定位到当前中心） */
   onExpand: () => void;
@@ -48,10 +51,13 @@ export function TopicMapDrawer({ onClose, onExpand, graph, children }: {
   return (
     <aside
       aria-label="地图"
+      data-map-drawer=""
       onKeyDown={onKeyDown}
       className={cn(
-        'absolute inset-y-0 right-0 z-30 flex w-[360px] max-w-full flex-col border-l border-border bg-background shadow-xl',
-        'animate-in slide-in-from-right duration-200',
+        'flex flex-col border-l border-border bg-background',
+        docked
+          ? 'relative w-[340px] shrink-0'
+          : 'absolute inset-y-0 right-0 z-30 w-[360px] max-w-full shadow-xl animate-in slide-in-from-right duration-200',
       )}
     >
       <div className="flex h-11 shrink-0 items-center gap-1 pr-2 pl-4">

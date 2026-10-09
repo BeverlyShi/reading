@@ -723,6 +723,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
             review={review}
             editor={editable && legacyNote ? editor : undefined}
             onRenameOutput={isTopic && root ? renameOutputTitle : undefined}
+            onNewOutput={isTopic ? workspace => void createOutput(workspace) : undefined}
             noteEmpty={isTopic ? <NoteEmptyState disabled={!organizable} onCreate={createOutputFromNote} /> : undefined}
             noteFooter={isTopic ? <NoteCreateButton disabled={!organizable} onCreate={createOutputFromNote} /> : undefined}
             onRenameTopic={isTopic && organizable ? () => setRenaming(true) : undefined}
@@ -741,8 +742,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                   onSetStatus={changeStatus}
                   mapOpen={workspace.mapOpen}
                   onToggleMap={workspace.toggleMap}
-                  onOpenOutput={outputRel => workspace.openPeek(outputRel)}
-                  onNewOutput={() => void createOutput(workspace)}
                   onTogglePin={togglePin}
                   onRename={() => setRenaming(true)}
                   onDelete={() => setDeleting(true)}

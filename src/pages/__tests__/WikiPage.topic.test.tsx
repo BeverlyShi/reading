@@ -354,7 +354,7 @@ describe('WikiPage · 主题导入与导航竞态', () => {
 
     const crumbs = within(screen.getByRole('navigation', { name: '主题导航' }));
     expect(crumbs.getByRole('heading', { level: 1, name: state.page.title })).toBeInTheDocument();
-    expect(crumbs.getByRole('button', { name: '切换总结：还没有总结' })).toBeInTheDocument();
+    expect(crumbs.queryByRole('button', { name: /切换总结/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '主题' }));
     expect(onOpenTopicsRoot).not.toHaveBeenCalled();
     await act(async () => { finishSave(true); });
@@ -488,7 +488,7 @@ describe('WikiPage · 主题工作区头部', () => {
   });
 });
 
-describe('WikiPage · 页头总结切换', () => {
+describe('WikiPage · 页头面包屑与总结', () => {
   const output = (rel: string, title: string, mtimeMs: number): WikiPage => ({
     ...state.page, rel, type: 'output', title, mtimeMs, bookIds: [], linkNames: ['主题'],
     relations: { ...state.page.relations, parent: ['主题'] },
@@ -514,31 +514,22 @@ describe('WikiPage · 页头总结切换', () => {
     (state.workspace as { activeRel: string | null }).activeRel = null;
   });
 
-  it('停在概览：第三段是最近一篇（不加粗）；下拉列全部总结（最近在前、带日期），选中走 openPeek', async () => {
-    render(<WikiPageView {...props()} />);
-    const trigger = screen.getByRole('button', { name: '切换总结：新稿' });
-    expect(trigger.querySelector('[data-current-output]')).toBeNull();
-    fireEvent.click(trigger);
-    const menu = await screen.findByRole('menu');
-    expect(menu).toHaveTextContent('主题的总结');
-    const items = within(menu).getAllByRole('menuitem');
-    expect(items.map(item => item.textContent)).toEqual(['新稿10月5日', '旧稿9月3日', '新建总结']);
-    expect(menu.querySelector('[data-selected]')).toBeNull();
-    fireEvent.click(items[1]);
-    expect(state.workspace.openPeek).toHaveBeenCalledWith(OLD.rel);
+  it('面包屑只到主题：焦点在哪篇总结上都不出总结名与切换下拉；主题名是当前位置（加粗）', () => {
+    for (const activeRel of [null, OLD.rel, 'book:existing']) {
+      (state.workspace as { activeRel: string | null }).activeRel = activeRel;
+      const view = render(<WikiPageView {...props()} />);
+      const nav = screen.getByRole('navigation', { name: '主题导航' });
+      expect(within(nav).queryByRole('button', { name: /切换总结/ })).toBeNull();
+      expect(nav).not.toHaveTextContent('旧稿');
+      expect(nav).not.toHaveTextContent('新稿');
+      expect(within(nav).getByRole('heading', { level: 1, name: state.page.title })).toHaveClass('font-semibold', 'text-foreground');
+      view.unmount();
+    }
   });
 
-  it('焦点在本主题某篇总结上：第三段是它（加粗）、菜单里打勾；「⋯」多出删除这篇总结，走确认框', async () => {
+  it('焦点在本主题某篇总结上：「⋯」多出删除这篇总结，走确认框', async () => {
     (state.workspace as { activeRel: string | null }).activeRel = OLD.rel;
     render(<WikiPageView {...props()} />);
-    const trigger = screen.getByRole('button', { name: '切换总结：旧稿' });
-    expect(trigger.querySelector('[data-current-output]')).toHaveClass('font-semibold');
-    fireEvent.click(trigger);
-    const menu = await screen.findByRole('menu');
-    expect(menu.querySelector('[data-selected]')).toHaveTextContent('旧稿');
-    fireEvent.keyDown(menu, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
-
     fireEvent.click(screen.getByRole('button', { name: '主题操作：主题' }));
     const more = await screen.findByRole('menu');
     expect(within(more).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['固定到侧栏', '重命名主题', '删除这篇总结', '删除主题']);
@@ -547,28 +538,12 @@ describe('WikiPage · 页头总结切换', () => {
     expect(within(dialog).getByText('删除总结「旧稿」？')).toBeInTheDocument();
   });
 
-  it('焦点在别的标签（原文等）：第三段退回最近一篇', () => {
-    (state.workspace as { activeRel: string | null }).activeRel = 'book:existing';
+  it('标签条「+」菜单的「新建总结」接到新建链路', async () => {
     render(<WikiPageView {...props()} />);
-    expect(screen.getByRole('button', { name: '切换总结：新稿' }).querySelector('[data-current-output]')).toBeNull();
-  });
-
-  it('下拉末尾「新建总结」走新建链路', async () => {
-    render(<WikiPageView {...props()} />);
-    fireEvent.click(screen.getByRole('button', { name: '切换总结：新稿' }));
-    const menu = await screen.findByRole('menu');
-    await act(async () => { fireEvent.click(within(menu).getByRole('menuitem', { name: '新建总结' })); });
+    const { onNewOutput } = state.readingProps.mock.lastCall?.[0] as { onNewOutput?: (workspace: TopicWorkspace) => void };
+    await act(async () => { onNewOutput!(state.workspace); });
     expect(state.createTopicOutput).toHaveBeenCalledWith(state.root, '主题', expect.any(Array));
     expect(state.workspace.openPeek).toHaveBeenCalledWith('输出/未命名文档.md', { focusTitle: true });
-  });
-
-  it('没有总结：第三段写「还没有总结」，菜单里只有新建总结', async () => {
-    cleanup();
-    cleanup = () => {};
-    render(<WikiPageView {...props()} />);
-    fireEvent.click(screen.getByRole('button', { name: '切换总结：还没有总结' }));
-    const menu = await screen.findByRole('menu');
-    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['新建总结']);
   });
 });
 
