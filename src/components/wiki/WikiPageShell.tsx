@@ -580,6 +580,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                       ) : left ? (
                         <WikiDocCard
                           rel={tab.rel}
+                          topicRel={page.type === 'question' ? page.rel : undefined}
                           page={index.byRel.get(tab.rel)}
                           index={index}
                           names={names}

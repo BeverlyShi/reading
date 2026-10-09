@@ -1,17 +1,11 @@
-/** `[[` 补全保留编辑器焦点；书籍的第二级复用 shadcn 子菜单。 */
+/** `[[` 补全保留编辑器焦点：一层平铺列表，分组只是标题，上下键跨组移动。 */
 import { createRoot, type Root } from 'react-dom/client';
 import type { ReactNode } from 'react';
 import { Extension } from '@tiptap/react';
 import Suggestion, { exitSuggestion } from '@tiptap/suggestion';
-import { BookOpen } from 'lucide-react';
 import { Menu as MenuPrimitive } from '@base-ui/react/menu';
-import type { WikiPage } from '@/services/wiki/wikiIndex';
-import {
-  DropdownMenu, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel,
-  DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger,
-} from '@/components/ui/dropdown-menu';
-import { TYPE_META, typeDotClass } from './wikiVisuals';
-import { referenceAttrs, referenceCandidates, type ReferenceCandidate, type ReferenceLibrary, type ReferenceTarget } from './wikiLinkCandidates';
+import { DropdownMenu, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
+import { referenceAttrs, referenceGroups, type ReferenceItem, type ReferenceLibrary, type ReferenceTarget } from './wikiLinkCandidates';
 
 export { matchPages } from './wikiLinkCandidates';
 
@@ -33,66 +27,41 @@ function HighlightedText({ text, query }: { text: string; query: string }) {
   return <>{parts}</>;
 }
 
-export function ReferenceSuggestionList({ items, query, active, opened, childActive, onActive, onOpen, onPick, anchor }: {
-  items: ReferenceCandidate[];
+export function ReferenceSuggestionList({ items, query, active, onActive, onPick, anchor }: {
+  /** 已平铺的候选，同组相邻；组首出一次分组标题 */
+  items: ReferenceItem[];
   query: string;
   anchor: HTMLElement | null;
   active: number;
-  opened: number | null;
-  childActive: number | null;
   onActive: (index: number) => void;
-  onOpen: (index: number | null) => void;
   onPick: (reference: ReferenceTarget) => void;
 }) {
   return (
     <DropdownMenu open modal={false} highlightItemOnHover={false}>
       <MenuPrimitive.Portal>
       <MenuPrimitive.Positioner anchor={anchor} align="start" sideOffset={4} className="z-50">
-      {/* 根列表由 TipTap 管理方向键与焦点，避免菜单打开时抢走正文的输入焦点。 */}
+      {/* 列表由 TipTap 管理方向键与焦点，避免菜单打开时抢走正文的输入焦点。 */}
       <div role="menu" aria-label="插入引用" data-reference-suggestion="" onMouseDown={event => event.preventDefault()}
-        className="max-h-[min(360px,60vh)] w-72 max-w-[calc(100vw-16px)] overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg">
-        {!items.length && <p className="px-2 py-2 text-[11px] text-muted-foreground">没有匹配的主题或资料</p>}
-        {items.map((item, i) => {
-          const group = item.kind !== 'page' || item.page.type !== 'question' ? '全部资料' : '主题';
-          const previous = items[i - 1];
-          const previousGroup = previous && (previous.kind !== 'page' || previous.page.type !== 'question') ? '全部资料' : '主题';
-          const key = item.kind === 'book' ? `book:${item.book.id}` : item.page.rel;
-          return <div key={key}>
-            {i > 0 && group !== previousGroup && <DropdownMenuSeparator />}
-            {(i === 0 || group !== previousGroup) && <div className="px-2 py-1 text-[11px] text-muted-foreground">{group}</div>}
-            {item.kind === 'page' ? <button type="button" role="menuitem" data-reference-active={active === i || undefined}
-              title={item.page.rel}
-              onMouseEnter={() => { onActive(i); onOpen(null); }}
-              onMouseDown={event => { event.preventDefault(); onPick(item.reference); }}
-              className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs ${i === active ? 'bg-accent' : 'hover:bg-accent'}`}>
-              <span className={typeDotClass(item.page.type)} />
-              <span className="min-w-0 flex-1 truncate"><HighlightedText text={item.page.title} query={query} /></span>
-              <span className="max-w-[45%] shrink-0 truncate text-right text-[11px] text-muted-foreground">
-                {TYPE_META[item.page.type].label}
-              </span>
-            </button> : <DropdownMenuSub open={opened === i} highlightItemOnHover={false}
-              onOpenChange={value => { if (value) { onActive(i); onOpen(i); } else if (opened === i) onOpen(null); }}>
-              <DropdownMenuSubTrigger data-reference-active={active === i || undefined} title={item.book.title} className={`w-full px-2 py-1.5 text-xs ${i === active ? 'bg-accent' : ''}`}
-                onMouseEnter={event => { event.preventBaseUIHandler(); onActive(i); onOpen(i); }}
-                onClick={event => { event.preventDefault(); event.preventBaseUIHandler(); }}
-                onMouseDown={event => { event.preventDefault(); event.preventBaseUIHandler(); onActive(i); onOpen(i); }}>
-                <BookOpen /><span className="min-w-0 flex-1 truncate text-left"><HighlightedText text={item.book.title} query={query} /></span>
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent finalFocus={false} className="max-h-[min(360px,60vh)] w-72 max-w-[calc(100vw-16px)] overflow-y-auto"
-                onMouseDown={event => event.preventDefault()}>
-                {[...new Set(item.entries.map(entry => entry.group))].map(label => <DropdownMenuGroup key={label}>
-                  <DropdownMenuLabel>{label}</DropdownMenuLabel>
-                  {item.entries.map((entry, j) => entry.group === label && <DropdownMenuItem key={entry.target}
-                    title={entry.target} className={childActive === j ? 'bg-accent' : 'hover:bg-accent'}
-                    onMouseDown={event => { event.preventDefault(); onPick(entry); }}>
-                    {entry.type === 'book' ? <BookOpen /> : <span className={typeDotClass(entry.type)} />}
-                    <span className="truncate"><HighlightedText text={entry.title} query={query} /></span>
-                  </DropdownMenuItem>)}
-                </DropdownMenuGroup>)}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>}
-          </div>;
-        })}
+        className="flex w-[360px] max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-lg">
+        <div className="max-h-[min(360px,60vh)] overflow-y-auto p-1">
+          {!items.length && <p className="px-2 py-2 text-[11px] text-muted-foreground">没有匹配的内容</p>}
+          {items.map((item, i) => {
+            const groupStart = i === 0 || items[i - 1].group !== item.group;
+            return <div key={`${item.group}:${item.target}`}>
+              {groupStart && i > 0 && <DropdownMenuSeparator />}
+              {groupStart && <div className="px-2 py-1 text-[11px] text-muted-foreground">{item.group}</div>}
+              <button type="button" role="menuitem" data-reference-active={active === i || undefined}
+                title={item.title}
+                onMouseEnter={() => onActive(i)}
+                onMouseDown={event => { event.preventDefault(); onPick(item); }}
+                className={`flex h-8 w-full items-center gap-3 rounded-md px-2 text-left ${i === active ? 'bg-accent' : 'hover:bg-accent'}`}>
+                <span className="min-w-0 flex-1 truncate text-[13px]"><HighlightedText text={item.title} query={query} /></span>
+                <span className="max-w-[50%] shrink-0 truncate text-right text-[11px] text-muted-foreground">{item.detail}</span>
+              </button>
+            </div>;
+          })}
+        </div>
+        <div className="border-t border-border px-3 py-1.5 text-[11px] text-muted-foreground">↑↓ 选择　↵ 插入　Esc 关闭</div>
       </div>
       </MenuPrimitive.Positioner>
       </MenuPrimitive.Portal>
@@ -101,26 +70,23 @@ export function ReferenceSuggestionList({ items, query, active, opened, childAct
 }
 
 export function createWikiLinkSuggestion(
-  getPages: () => WikiPage[],
+  getLibrary: () => ReferenceLibrary,
   onActiveChange: (active: boolean) => void = () => {},
-  getLibrary: () => ReferenceLibrary | undefined = () => undefined,
   getCurrentRel: () => string | undefined = () => undefined,
+  getTopicRel: () => string | undefined = () => undefined,
 ) {
   return Extension.create({
     name: 'wikiLinkSuggestion',
     addProseMirrorPlugins() {
       let container: HTMLDivElement | null = null;
       let root: Root | null = null;
-      let items: ReferenceCandidate[] = [];
+      let items: ReferenceItem[] = [];
       let query = '';
       let active = 0;
-      let opened: number | null = null;
-      let childActive: number | null = null;
       let pick: (reference: ReferenceTarget) => void = () => {};
       const draw = () => {
-        root?.render(<ReferenceSuggestionList anchor={container} items={items} query={query} active={active} opened={opened} childActive={childActive}
-          onActive={index => { active = index; draw(); }}
-          onOpen={index => { opened = index; childActive = null; draw(); }} onPick={pick} />);
+        root?.render(<ReferenceSuggestionList anchor={container} items={items} query={query} active={active}
+          onActive={index => { active = index; draw(); }} onPick={pick} />);
       };
       const place = (rect: DOMRect | null | undefined) => {
         if (!container || !rect) return;
@@ -132,7 +98,7 @@ export function createWikiLinkSuggestion(
       const dismiss = () => exitSuggestion(this.editor.view);
       const outside = (event: PointerEvent) => {
         const target = event.target as HTMLElement;
-        if (!container?.contains(target) && !target.closest('[data-reference-suggestion], [data-slot="dropdown-menu-sub-content"]')) dismiss();
+        if (!container?.contains(target) && !target.closest('[data-reference-suggestion]')) dismiss();
       };
       const close = () => {
         document.removeEventListener('pointerdown', outside);
@@ -144,15 +110,19 @@ export function createWikiLinkSuggestion(
         container = null;
         onActiveChange(false);
       };
-      return [Suggestion<ReferenceCandidate, ReferenceTarget>({
+      return [Suggestion<ReferenceItem, ReferenceTarget>({
         editor: this.editor, char: '[[', allowSpaces: true, allowedPrefixes: null,
-        items: ({ query }) => referenceCandidates(getPages(), query, getLibrary(), getCurrentRel()),
+        items: ({ query }) => {
+          const { books, index } = getLibrary();
+          return referenceGroups({ index, books, currentRel: getCurrentRel(), topicRel: getTopicRel(), query })
+            .flatMap(group => group.items);
+        },
         command: ({ editor, range, props }) => {
           editor.chain().focus().insertContentAt(range, { type: 'wikiLink', attrs: referenceAttrs(props) }).run();
         },
         render: () => ({
           onStart: props => {
-            items = props.items; query = props.query; active = 0; opened = null; childActive = null;
+            items = props.items; query = props.query; active = 0;
             pick = reference => props.command(reference);
             container = document.createElement('div');
             container.style.position = 'fixed'; container.style.zIndex = '50';
@@ -162,33 +132,21 @@ export function createWikiLinkSuggestion(
             onActiveChange(true); draw(); place(props.clientRect?.());
           },
           onUpdate: props => {
-            items = props.items; query = props.query; active = 0; opened = null; childActive = null;
+            items = props.items; query = props.query; active = 0;
             pick = reference => props.command(reference);
             draw(); place(props.clientRect?.());
           },
           onKeyDown: ({ event }) => {
-            if (event.key === 'Escape') {
-              if (opened !== null) { opened = null; childActive = null; draw(); } else dismiss();
-              return true;
-            }
+            if (event.key === 'Escape') { dismiss(); return true; }
             if (!items.length) return false;
-            const item = items[active];
-            if (event.key === 'ArrowLeft' && opened !== null) { opened = null; childActive = null; draw(); return true; }
-            if (event.key === 'ArrowRight' && item.kind === 'book') { opened = active; childActive = 0; draw(); return true; }
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
               const delta = event.key === 'ArrowDown' ? 1 : -1;
-              if (opened === active && item.kind === 'book') childActive = ((childActive ?? (delta === 1 ? -1 : 0)) + delta + item.entries.length) % item.entries.length;
-              else { active = (active + delta + items.length) % items.length; opened = null; childActive = null; }
+              active = (active + delta + items.length) % items.length;
               draw();
-              queueMicrotask(() => document.querySelector(opened !== null ? '[data-slot="dropdown-menu-sub-content"] .bg-accent' : '[data-reference-active="true"]')?.scrollIntoView({ block: 'nearest' }));
+              queueMicrotask(() => document.querySelector('[data-reference-active="true"]')?.scrollIntoView?.({ block: 'nearest' }));
               return true;
             }
-            if (event.key === 'Enter') {
-              if (item.kind === 'page') pick(item.reference);
-              else if (opened === active && childActive !== null) pick(item.entries[childActive]);
-              else { opened = active; childActive = 0; draw(); }
-              return true;
-            }
+            if (event.key === 'Enter') { pick(items[active]); return true; }
             return false;
           },
           onExit: close,
