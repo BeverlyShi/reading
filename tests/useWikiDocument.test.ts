@@ -9,6 +9,7 @@ import { renderHook, act } from '@testing-library/react';
 import { splitEditable, useWikiDocument } from '@/components/wiki/useWikiDocument';
 
 const readFile = vi.fn(async () => '');
+const applyDraft = vi.fn();
 
 vi.mock('@/services/wiki/wikiService', () => ({
   readFile: (...args: unknown[]) => readFile(...(args as [])),
@@ -20,7 +21,7 @@ vi.mock('@/stores/wikiStore', () => ({
   useWikiStore: (select: (s: { root: string }) => unknown) => select({ root: '/wiki' }),
 }));
 vi.mock('@/stores/wikiIndexStore', () => ({
-  useWikiIndex: () => ({ index: { byRel: new Map() }, updatePageSoon: () => {} }),
+  useWikiIndex: () => ({ index: { byRel: new Map() }, updatePageSoon: () => {}, applyDraft: (...args: unknown[]) => applyDraft(...args) }),
 }));
 // 审查另有自己的测试，这里只要它别真去读库
 vi.mock('@/components/wiki/usePageReview', () => ({
@@ -95,6 +96,29 @@ describe('useWikiDocument', () => {
     expect(head + result.current.draft + tail).toBe(FILE);
     act(() => { result.current.setDraft('用户修改的正文'); });
     expect(result.current.fullText).toBe('---\ntitle: 甲\n---\n用户修改的正文\n\n\n');
+  });
+
+  it('正文里新写了链接：不等落盘，约 100ms 后把全文交给索引；补全菜单开着时不交', async () => {
+    vi.useFakeTimers();
+    try {
+      readFile.mockResolvedValueOnce(FILE);
+      const { result } = renderHook(() => useWikiDocument('concepts/甲.md'));
+      await act(async () => { await Promise.resolve(); });
+      expect(result.current.loading).toBe(false);
+      act(() => { result.current.setSuggesting(true); });
+      applyDraft.mockClear();
+      act(() => { result.current.setDraft('写到一半 [['); });
+      act(() => { vi.advanceTimersByTime(300); });
+      expect(applyDraft).not.toHaveBeenCalled();
+      act(() => { result.current.setDraft('引用 [[乙]]'); result.current.setSuggesting(false); });
+      act(() => { vi.advanceTimersByTime(99); });
+      expect(applyDraft).not.toHaveBeenCalled();
+      act(() => { vi.advanceTimersByTime(1); });
+      expect(applyDraft).toHaveBeenCalledTimes(1);
+      expect(applyDraft).toHaveBeenCalledWith('concepts/甲.md', '---\ntitle: 甲\n---\n引用 [[乙]]\n\n\n');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('读不到文件就报错，不挂编辑器那一套', async () => {

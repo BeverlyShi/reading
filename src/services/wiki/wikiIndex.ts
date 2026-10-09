@@ -188,7 +188,7 @@ function summaryFromBody(body: string): string {
   return '';
 }
 
-function seedFromText(rel: string, text: string, mtimeMs: number | null): PageSeed {
+function seedFromText(rel: string, text: string, mtimeMs: number | null): Exclude<PageSeed, { failed: true }> {
   const parsed = parsePage(text);
   const native = parseNativeTopic(text);
   return {
@@ -208,6 +208,25 @@ function seedFromText(rel: string, text: string, mtimeMs: number | null): PageSe
     linkNames: extractLinks(parsed.body),
     parseWarnings: parsed.warnings,
   };
+}
+
+type LinkFields = Pick<WikiPage, 'title' | 'linkNames' | 'relations' | 'bookId'> & { bookIds?: string[] };
+
+function signatureOf(fields: LinkFields): string {
+  return JSON.stringify([fields.title, fields.linkNames, fields.relations, fields.bookId, fields.bookIds ?? []]);
+}
+
+/**
+ * 一页全文的「链接签名」：只含会改变关系图的那几样（正文链接名、页头关系、归属书、标题）。
+ * 编辑中的草稿拿它比对，签名没变就不必为了打字重新装配全库索引。
+ */
+export function linkSignature(rel: string, text: string): string {
+  return signatureOf(seedFromText(rel, text, null));
+}
+
+/** 索引里现有那一页的链接签名，与 linkSignature 同一口径 */
+export function pageLinkSignature(page: WikiPage): string {
+  return signatureOf(page);
 }
 
 /**

@@ -107,10 +107,13 @@ export interface WikiDocument {
   pageType: WikiPageType | undefined;
 }
 
+/** 草稿并进索引前的去抖：插入 / 删掉链接后地图几乎立刻跟上，又不至于每个键都去比一次签名 */
+const DRAFT_INDEX_DELAY = 100;
+
 export function useWikiDocument(rel: string): WikiDocument {
   const root = useWikiStore(s => s.root);
   const lastExternalWrite = useWikiStore(s => s.lastExternalWrite);
-  const { index, updatePageSoon } = useWikiIndex();
+  const { index, updatePageSoon, applyDraft } = useWikiIndex();
   const pageType = index.byRel.get(rel)?.type;
   const isTopic = rel.startsWith('questions/');
 
@@ -218,6 +221,14 @@ export function useWikiDocument(rel: string): WikiDocument {
       updatePageSoon(rel);
     }, [review, updatePageSoon, rel, isTopic, content]),
   });
+
+  // 还没落盘的全文先并进索引：链接一变地图就跟上，不等自动保存与落盘后的单页重读。
+  // `[[` 补全菜单开着时链接还没写完，不算
+  useEffect(() => {
+    if (loadedIdentity !== identity || loading || error || suggesting) return;
+    const timer = setTimeout(() => applyDraft(rel, composed), DRAFT_INDEX_DELAY);
+    return () => clearTimeout(timer);
+  }, [applyDraft, rel, composed, loadedIdentity, identity, loading, error, suggesting]);
 
   // 换文件（rel 变）= 整页重读。上一页欠着的落盘由 useWikiAutoSave 的 flush 负责
   useEffect(() => {

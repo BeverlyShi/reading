@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildRelationMap } from '../relationMap';
 import { buildWikiIndex } from '../wikiIndex';
 import { GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH } from '../graphNodeMetrics';
-import { nodeTopics, topicMembers, topicRegionRect } from '../topicRegions';
+import { nearestPointOnRect, nodeTopics, topicMembers, topicRegionRect } from '../topicRegions';
 
 const page = (front = '', body = '') => `---\n${front}\n---\n\n${body}\n`;
 const id = (rel: string) => `page:${rel}`;
@@ -97,5 +97,21 @@ describe('topicRegionRect', () => {
 
   it('没有成员用主题自己的坐标为中心画最小尺寸', () => {
     expect(topicRegionRect([], { x: 10, y: 20 })).toMatchObject({ x: -70, y: -36, width: 160, height: 112, rx: 56 });
+  });
+});
+
+describe('nearestPointOnRect', () => {
+  const rect = { x: 0, y: 0, width: 200, height: 100 };
+
+  it('点在矩形外：正对一条边落在边上，斜对角落在角上', () => {
+    expect(nearestPointOnRect({ x: 80, y: -50 }, rect)).toEqual({ x: 80, y: 0 });
+    expect(nearestPointOnRect({ x: 300, y: 40 }, rect)).toEqual({ x: 200, y: 40 });
+    expect(nearestPointOnRect({ x: -30, y: 160 }, rect)).toEqual({ x: 0, y: 100 });
+  });
+
+  it('点在矩形里：投到最近的那条边上', () => {
+    expect(nearestPointOnRect({ x: 10, y: 50 }, rect)).toEqual({ x: 0, y: 50 });
+    expect(nearestPointOnRect({ x: 100, y: 90 }, rect)).toEqual({ x: 100, y: 100 });
+    expect(nearestPointOnRect({ x: 190, y: 50 }, rect)).toEqual({ x: 200, y: 50 });
   });
 });

@@ -78,3 +78,20 @@ export function topicRegionRect(points: GraphPoint[], anchor: GraphPoint): { x: 
   const width = right - left, height = bottom - top;
   return { x: left, y: top, width, height, rx: Math.min(REGION_MAX_RADIUS, width / 2, height / 2) };
 }
+
+/**
+ * 区域边框上离 point 最近的点（按直角矩形算，圆角不管）：引用主题的线画到这里。
+ * 点在矩形外就夹进矩形；点在里面就投到最近的那条边上。
+ */
+export function nearestPointOnRect(point: GraphPoint, rect: { x: number; y: number; width: number; height: number }): GraphPoint {
+  const left = rect.x, right = rect.x + rect.width, top = rect.y, bottom = rect.y + rect.height;
+  const x = Math.max(left, Math.min(point.x, right));
+  const y = Math.max(top, Math.min(point.y, bottom));
+  if (x !== point.x || y !== point.y) return { x, y };
+  const gaps = [point.x - left, right - point.x, point.y - top, bottom - point.y];
+  const nearest = gaps.indexOf(Math.min(...gaps));
+  if (nearest === 0) return { x: left, y: point.y };
+  if (nearest === 1) return { x: right, y: point.y };
+  if (nearest === 2) return { x: point.x, y: top };
+  return { x: point.x, y: bottom };
+}
