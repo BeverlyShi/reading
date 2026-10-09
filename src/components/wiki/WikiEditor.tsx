@@ -7,6 +7,8 @@
  * 认不出的语法仍以源码块的样子待着，能改、能删、存回去一个字节不差（见往返测试）。
  * 批 2b 起输入 `[[` 弹页面补全（见 wikiLinkSuggestion），行首输入 `/` 弹块菜单（见 slashMenu）。
  * 批 3 起页面打开就是这个编辑器，所以不抢光标——点哪儿光标落哪儿，只想读的人不会被打扰。
+ * 整块的东西各有自己的浮层：表格进去就出工具条与行列抓手（TableControls），图片公式点选出删除条
+ * （MediaBubbleMenu）；选中文字的气泡菜单只管字，三者不叠在一起。
  *
  * 段落引用在这里接两头：复制时给源段落补块 id 并往剪贴板多塞一份私有数据，跨页面粘贴一律落成
  * 正文 + 句尾角标（造节点的纯函数在 refClipboard）——复制的粒度不该决定粘出来的形状。
@@ -45,7 +47,9 @@ import { createWikiLinkSuggestion } from './wikiLinkSuggestion';
 import type { ReferenceLibrary } from './wikiLinkCandidates';
 import { createSlashMenu, type SlashKind } from './slashMenu';
 import { listTypeInputRules } from './listTypeInputRules';
-import { EditorBubbleMenu } from './EditorBubbleMenu';
+import { EditorBubbleMenu, MediaBubbleMenu } from './EditorBubbleMenu';
+import { TableControls } from './TableControls';
+import { TableKeys } from './tableActions';
 import { CiteParagraphPicker, type CiteMode } from './CiteParagraphPicker';
 import { excerptFromTarget, persistBlockIdsFromReadOnly, registerWikiEditor, type CiteTarget, type ReadOnlyStamp } from './citeSource';
 import type { OpenBook, OpenPeek } from './peekContext';
@@ -333,6 +337,7 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
       suggestion,
       slashMenu,
       listTypeInputRules,
+      TableKeys,
       Placeholder.configure({ placeholder: '写点什么…' }),
     ],
     content: initialDoc,
@@ -358,6 +363,8 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
     },
   });
   instanceRef.current = editor;
+  // 正文那一栏：表格浮层的定位容器，挂好了才量得出位置，所以用 state 不用 ref
+  const [columnEl, setColumnEl] = useState<HTMLDivElement | null>(null);
 
   // 别处（输出页的「引用段落」）要给这一页的某一段现打块 id 时得先找到这只编辑器：
   // 直接写盘会被这里的自动保存原样冲掉（见 citeSource）
@@ -433,7 +440,8 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
 
   return (
     <div data-slot="wiki-editor" className={readOnly ? '' : 'h-full overflow-y-auto px-6 py-5'}>
-      <div className="max-w-[720px] mx-auto">
+      {/* relative：表格的工具条与行列抓手按这一层定位，随正文一起滚（见 TableControls） */}
+      <div ref={setColumnEl} className="relative max-w-[720px] mx-auto">
         {/* NodeView 走 portal 挂在这棵树上，context 因此能继承下去 */}
         <WikiEditorProvider value={context}>
           <EditorBubbleMenu
@@ -442,7 +450,9 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
             suppressed={suggesting || cite !== null}
             onCiteParagraph={() => requestCite('inline')}
           />
+          <MediaBubbleMenu editor={editor} />
           <EditorContent editor={editor} />
+          {!readOnly && <TableControls editor={editor} container={columnEl} />}
           {cite && (
             <CiteParagraphPicker
               pages={pagesRef.current}
