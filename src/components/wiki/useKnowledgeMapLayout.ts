@@ -100,6 +100,13 @@ export function useKnowledgeMapLayout(root: string, graph: RelationMap, canPrune
     setPositions(next);
   }, [root]);
 
+  /** 一次挪多个节点（拖整块主题框）：只产生一次状态更新 */
+  const moveMany = useCallback((updates: GraphPositions) => {
+    const next = { ...memory.current.positions, ...updates };
+    memory.current = { root, positions: next };
+    setPositions(next);
+  }, [root]);
+
   const save = useCallback(() => {
     if (!writable || memory.current.root !== root) return;
     const task = generation.current;
@@ -109,5 +116,5 @@ export function useKnowledgeMapLayout(root: string, graph: RelationMap, canPrune
   }, [root, graph, canPrune, writable]);
 
   const currentRoot = memory.current.root === root;
-  return { positions: currentRoot ? positions : {}, busy: busy || !currentRoot, error, move, save, retry: () => setRetry(n => n + 1) };
+  return { positions: currentRoot ? positions : {}, busy: busy || !currentRoot, error, move, moveMany, save, retry: () => setRetry(n => n + 1) };
 }

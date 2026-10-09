@@ -3,7 +3,7 @@ import {
 } from 'd3-force';
 import { GRAPH_NODE_GAP } from './graphNodeMetrics';
 import type { GraphPoint, GraphPositions } from './relationMapTypes';
-import { orphanZoneRect, rectsIntersect, topicRegionRect } from './topicRegions';
+import { orphanZoneRect, rectsIntersect, regionAnchor, topicRegionRect } from './topicRegions';
 
 export interface KnowledgeLayoutInput {
   /** 要摆的节点（不含主题、不含卫星）。cluster = 归属的主题 id（regionAssignment 给的）；没有 = 自由节点；orphan = 孤立节点（orphanNodes 给的） */
@@ -267,8 +267,9 @@ export function calculateKnowledgeLayout({ nodes: rawNodes, clusters: rawCluster
       result[memberId] = point;
       points.push(point);
     }
-    const placed = topicRegionRect(points, { x: card.x + card.width / 2, y: card.y + card.height / 2 });
-    result[id] = { x: placed.x + placed.width / 2, y: placed.y + placed.height / 2 };
+    const placed = topicRegionRect(points, regionAnchor(card));
+    // 主题坐标存落点而不是矩形中心：空主题（或成员被筛掉时）按落点画最小框，框顶才和同一行对齐
+    result[id] = regionAnchor(placed);
     obstacles.push(placed);
   }
   if (orphanCard && orphanZone) {

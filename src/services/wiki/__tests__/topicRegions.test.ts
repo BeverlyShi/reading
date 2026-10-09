@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildRelationMap } from '../relationMap';
 import { buildWikiIndex } from '../wikiIndex';
 import { GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH } from '../graphNodeMetrics';
-import { nearestPointOnRect, nodeTopics, orphanNodes, orphanZoneRect, regionAssignment, topicMembers, topicRegionRect } from '../topicRegions';
+import { nearestPointOnRect, nodeTopics, orphanNodes, orphanZoneRect, regionAnchor, regionAssignment, topicMembers, topicRegionRect } from '../topicRegions';
 
 const page = (front = '', body = '') => `---\n${front}\n---\n\n${body}\n`;
 const id = (rel: string) => `page:${rel}`;
@@ -133,6 +133,15 @@ describe('topicRegionRect', () => {
 
   it('没有成员用主题自己的坐标为中心画最小尺寸', () => {
     expect(topicRegionRect([], { x: 10, y: 20 })).toMatchObject({ x: -90, y: -50, width: 200, height: 120, rx: 12 });
+  });
+});
+
+describe('regionAnchor', () => {
+  it('按落点画出的最小框正好落回原矩形的位置；矩形中心当落点会往上偏', () => {
+    const rect = { x: 300, y: 40, width: 200, height: 120 };
+    const anchor = regionAnchor(rect);
+    expect(topicRegionRect([], anchor)).toMatchObject({ x: 300, y: 40, width: 200, height: 120 });
+    expect(topicRegionRect([], { x: 400, y: 100 }).y).toBeLessThan(40);
   });
 });
 

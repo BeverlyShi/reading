@@ -213,7 +213,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const viewRef = useRef(view);
   const panFrame = useRef<number | null>(null);
   const pointers = useRef(new Map<number, GraphPoint>());
-  const drag = useRef<{ nodeId?: string; moved: boolean; start: GraphPoint; nodeStart?: GraphPoint } | null>(null);
+  const drag = useRef<{ nodeId?: string; regionId?: string; moved: boolean; start: GraphPoint; nodeStart?: GraphPoint; regionStart?: GraphPositions } | null>(null);
   const suppressClickUntil = useRef(0);
   const cardRef = useRef<HTMLElement>(null);
   const [cardHeight, setCardHeight] = useState(0);
@@ -382,12 +382,12 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     const scale = Math.max(MID_SCALE, Math.min(FOCUS_MAX_SCALE, (width - 64) / rect.width, (height - 64) / rect.height));
     return { scale, x: width / 2 - (rect.x + rect.width / 2) * scale, y: height / 2 - (rect.y + rect.height / 2) * scale };
   };
-  /** 选中一个主题：它保持原样并描边、其他淡成背景，弹出详情卡；不动取景 */
+  /** 选中一个主题（单击 = 查看）：它保持原样并描边、其他淡成背景；不弹详情卡、不动取景。双击才打开 */
   const selectTopic = (topicId: string) => {
     if (!regionOf(topicId)) return;
     markInteracted();
     setFocusId(topicId);
-    setCardId(topicId);
+    setCardId(null);
   };
   /** 取景到一块主题区域（「查看关系」、主题下拉、远看点卡片） */
   const frameTopic = (topicId: string) => {
@@ -599,17 +599,22 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     };
   }, [embedded, container]);
 
-  const pointerDown = (event: ReactPointerEvent, nodeId?: string) => {
+  /** 整块主题框一起走的坐标：框里画着的成员（不含卫星，它们跟原文派生）加主题自己的落点 */
+  const regionMembers = (topicId: string): GraphPositions => Object.fromEntries(
+    graph.nodes.filter(n => (n.id === topicId || assigned.get(n.id) === topicId) && !satelliteBooks.has(n.id) && positions[n.id]).map(n => [n.id, positions[n.id]]),
+  );
+  /** 按下：nodeId = 拖单个节点，regionId = 拖整块主题框（成员一起平移），都不传 = 平移画布 */
+  const pointerDown = (event: ReactPointerEvent, nodeId?: string, regionId?: string) => {
     if (event.button !== 0) return;
     event.stopPropagation();
     stopPan();
-    if (nodeId && layout.busy) return;
+    if ((nodeId || regionId) && layout.busy) return;
     const point = { x: event.clientX, y: event.clientY };
     pointers.current.set(event.pointerId, point);
     if (pointers.current.size > 1) {
-      if (drag.current?.nodeId && drag.current.moved) layout.save();
+      if ((drag.current?.nodeId || drag.current?.regionId) && drag.current.moved) layout.save();
       drag.current = { moved: true, start: point };
-    } else drag.current = { nodeId, moved: false, start: point, nodeStart: nodeId ? positions[nodeId] : undefined };
+    } else drag.current = { nodeId, regionId, moved: false, start: point, nodeStart: nodeId ? positions[nodeId] : undefined, regionStart: regionId ? regionMembers(regionId) : undefined };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
   const pointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
@@ -636,6 +641,9 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
       if (currentDrag.nodeId) {
         const point = currentDrag.nodeStart;
         if (point) layout.move(currentDrag.nodeId, point.x + (after.x - currentDrag.start.x) / viewRef.current.scale, point.y + (after.y - currentDrag.start.y) / viewRef.current.scale);
+      } else if (currentDrag.regionId) {
+        const dx = (after.x - currentDrag.start.x) / viewRef.current.scale, dy = (after.y - currentDrag.start.y) / viewRef.current.scale;
+        layout.moveMany(Object.fromEntries(Object.entries(currentDrag.regionStart ?? {}).map(([id, p]) => [id, { x: p.x + dx, y: p.y + dy }])));
       } else if (farPanRef.current !== undefined) {
         // 远看的卡片网格只上下平移，装得下就不动
         const range = farPanRef.current;
@@ -647,7 +655,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     pointers.current.delete(event.pointerId);
     if (drag.current?.moved) {
       suppressClickUntil.current = performance.now() + 300;
-      if (drag.current.nodeId) layout.save();
+      if (drag.current.nodeId || drag.current.regionId) layout.save();
     }
     if (!pointers.current.size) drag.current = null;
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
@@ -906,7 +914,8 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
                       const background = inBackground(node.id);
                       // design-token-exception: 主题区域是自绘图形的灰阶底与描边
                       return <rect key={node.id} data-topic-region={node.id} data-focused={isFocused || undefined} data-linked={linked || undefined} x={rect.x} y={rect.y} width={rect.width} height={rect.height} rx={rect.rx} fill={REGION_FILL} stroke={regionStroke(node.id, outlined)} strokeWidth={1} opacity={background ? BACKGROUND_OPACITY : undefined} data-background={background || undefined}
-                        onPointerDown={compact ? undefined : e => pointerDown(e)}
+                        onPointerDown={compact ? undefined : e => pointerDown(e, undefined, node.id)}
+                        className={compact ? undefined : 'cursor-grab'}
                         onPointerEnter={() => setHoverTopic(node.id)} onPointerLeave={() => setHoverTopic(null)}
                         onClick={compact ? undefined : e => { e.stopPropagation(); if (performance.now() >= suppressClickUntil.current) selectTopic(node.id); }}
                         onDoubleClick={compact ? undefined : e => { e.stopPropagation(); open(node); }} />;
@@ -937,7 +946,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
                       return inBackground(node.id) ? <g key={node.id} data-background opacity={BACKGROUND_OPACITY}>{glyph}</g> : glyph;
                     })}
                     {regions.map(({ node, rect }) => (
-                      <g key={node.id} data-topic-label={node.id} opacity={inBackground(node.id) ? BACKGROUND_OPACITY : undefined} role="button" tabIndex={0} aria-label={`主题：${node.title}`} className="cursor-pointer outline-none focus-visible:[&>text]:underline" onPointerDown={e => e.stopPropagation()} onClick={e => {
+                      <g key={node.id} data-topic-label={node.id} opacity={inBackground(node.id) ? BACKGROUND_OPACITY : undefined} role="button" tabIndex={0} aria-label={`主题：${node.title}`} className="cursor-pointer outline-none focus-visible:[&>text]:underline" onPointerDown={compact ? e => e.stopPropagation() : e => pointerDown(e, undefined, node.id)} onClick={e => {
                         e.stopPropagation();
                         // 局部小图的区域不可选，点名字照旧打开主题页
                         if (compact) open(node);

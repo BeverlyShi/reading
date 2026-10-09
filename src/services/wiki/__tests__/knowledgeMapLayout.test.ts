@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { GRAPH_NODE_GAP } from '../graphNodeMetrics';
 import { COLUMN_GAP, MIN_ROW_WIDTH, ROW_GAP, calculateKnowledgeLayout, type KnowledgeLayoutInput } from '../knowledgeMapLayout';
 import type { GraphPoint, GraphPositions } from '../relationMapTypes';
-import { REGION_GAP, orphanZoneRect, rectsIntersect, topicRegionRect, type RegionRect } from '../topicRegions';
+import { REGION_GAP, orphanZoneRect, rectsIntersect, topicRegionRect, type RegionRect, regionAnchor } from '../topicRegions';
 
 type Node = KnowledgeLayoutInput['nodes'][number];
 const node = (id: string, extra: Partial<Node> = {}): Node => ({ id, width: 96, height: 52, ...extra });
@@ -95,14 +95,14 @@ function sixClusters(): KnowledgeLayoutInput {
 }
 
 describe('整库地图两级布局', () => {
-  it('区域两两不相交且留足间距，自由节点在区域外，未归类软区不压区域，主题坐标是区域中心', () => {
+  it('区域两两不相交且留足间距，自由节点在区域外，未归类软区不压区域，主题坐标是区域落点', () => {
     const input = sample();
     const result = calculateKnowledgeLayout(input);
     const rects = rectsOf(input, result);
     expectDisjoint([...rects.values()]);
     for (const [id, rect] of rects) {
-      expect(result[id].x).toBeCloseTo(rect.x + rect.width / 2, 6);
-      expect(result[id].y).toBeCloseTo(rect.y + rect.height / 2, 6);
+      expect(result[id].x).toBeCloseTo(regionAnchor(rect).x, 6);
+      expect(result[id].y).toBeCloseTo(regionAnchor(rect).y, 6);
     }
     for (const n of input.nodes.filter(n => n.id.startsWith('free'))) {
       for (const rect of rects.values()) expect(overlaps(n, result[n.id], rect)).toBe(false);

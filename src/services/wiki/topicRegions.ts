@@ -103,6 +103,14 @@ export function orphanNodes(graph: RelationMap): Set<string> {
   return result;
 }
 
+/**
+ * 一块区域矩形对应的「主题落点」：主题自己的坐标存这个点，`topicRegionRect([], 落点)` 画出来的最小框正好就是这块矩形的位置
+ * （框顶多留标题带，所以落点在矩形中心偏下 REGION_TITLE_BAND / 2，不是矩形中心——存中心的话每倒一手框就往上偏 10）
+ */
+export function regionAnchor(rect: { x: number; y: number; width: number; height: number }): GraphPoint {
+  return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 + REGION_TITLE_BAND / 2 };
+}
+
 /** 「未归类」软区：孤立节点外接框加边距；没有孤立节点就没有这块 */
 export function orphanZoneRect(points: GraphPoint[]): RegionRect | null {
   return points.length ? topicRegionRect(points, points[0]) : null;

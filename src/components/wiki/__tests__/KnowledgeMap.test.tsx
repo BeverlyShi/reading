@@ -6,7 +6,7 @@ import { buildWikiIndex } from '@/services/wiki/wikiIndex';
 import type { GraphPositions, RelationMap } from '@/services/wiki/relationMapTypes';
 import { satellitePositions } from '@/services/wiki/satellites';
 import { topicRegionRect } from '@/services/wiki/topicRegions';
-const layout = vi.hoisted(() => ({ positions: {} as Record<string, { x: number; y: number }>, busy: false, error: null, move: vi.fn(), save: vi.fn(), retry: vi.fn() }));
+const layout = vi.hoisted(() => ({ positions: {} as Record<string, { x: number; y: number }>, busy: false, error: null, move: vi.fn(), moveMany: vi.fn(), save: vi.fn(), retry: vi.fn() }));
 const layoutHook = vi.hoisted(() => vi.fn());
 const fileRead = vi.hoisted(() => vi.fn());
 vi.mock('../useKnowledgeMapLayout', async importOriginal => ({ ...(await importOriginal<typeof import('../useKnowledgeMapLayout')>()), useKnowledgeMapLayout: layoutHook }));
@@ -41,7 +41,7 @@ beforeEach(async () => {
     graph.edges.push({ id: `${a}-${b}`, source: a, target: b, conflict: false, relations: [{ source: a, target: b, kind: 'link' }] });
   }
   layout.positions = Object.fromEntries(graph.nodes.map((n, i) => [n.id, { x: 50 + i * 150, y: 80 }]));
-  layout.move.mockClear(); layout.save.mockClear();
+  layout.move.mockClear(); layout.moveMany.mockClear(); layout.save.mockClear();
   layoutHook.mockReset().mockImplementation(() => layout);
   fileRead.mockReset().mockResolvedValue('');
 });
@@ -748,12 +748,6 @@ describe('KnowledgeMap', () => {
     }
     expect(layout.positions[entity].x).toBeLessThan(rect.x);
     const label = screen.getByRole('button', { name: '主题：投资' });
-    const before = currentView();
-    fireEvent.pointerDown(label, { button: 0, clientX: 10, clientY: 10 });
-    fireEvent.pointerMove(screen.getByTestId('knowledge-map-svg'), { clientX: 80, clientY: 60 });
-    fireEvent.pointerUp(screen.getByTestId('knowledge-map-svg'), { clientX: 80, clientY: 60 });
-    expect(currentView()).toEqual(before);
-    expect(layout.move).not.toHaveBeenCalled();
     fireEvent.click(label);
     expect(callbacks.onOpenPage).not.toHaveBeenCalled();
     expect(document.querySelector(`[data-topic-region="${topic}"]`)).toHaveAttribute('data-focused', 'true');
@@ -761,6 +755,22 @@ describe('KnowledgeMap', () => {
     expect(callbacks.onOpenPage).toHaveBeenCalledWith('questions/投资.md');
     fireEvent.keyDown(label, { key: 'Enter' });
     expect(callbacks.onOpenPage).toHaveBeenCalledTimes(2);
+    // 拖主题名 = 整块框平移：框里画着的成员（不含卫星）和主题落点一起走，画布不动，松手保存
+    const before = currentView();
+    const scale = before.scale;
+    const startPositions = structuredClone(layout.positions);
+    fireEvent.pointerDown(label, { button: 0, clientX: 10, clientY: 10 });
+    fireEvent.pointerMove(screen.getByTestId('knowledge-map-svg'), { clientX: 80, clientY: 60 });
+    fireEvent.pointerUp(screen.getByTestId('knowledge-map-svg'), { clientX: 80, clientY: 60 });
+    expect(currentView()).toEqual(before);
+    expect(layout.move).not.toHaveBeenCalled();
+    const moved = layout.moveMany.mock.lastCall![0] as Record<string, { x: number; y: number }>;
+    expect(Object.keys(moved).sort()).toEqual([topic, 'book:gone', article, concept].sort());
+    for (const id of Object.keys(moved)) {
+      expect(moved[id].x).toBeCloseTo(startPositions[id].x + 70 / scale);
+      expect(moved[id].y).toBeCloseTo(startPositions[id].y + 50 / scale);
+    }
+    expect(layout.save).toHaveBeenCalled();
   });
 
   it('区域外接框不把卫星算进去：贴在原文上方的内容总结不会把框顶撑高', () => {
@@ -1163,7 +1173,7 @@ describe('选中主题', () => {
     expect(regionEl(emptyTopic)).toHaveAttribute('data-background', 'true');
     expect(screen.getByRole('navigation', { name: '地图位置' })).toHaveTextContent('知识库地图›投资');
     expect(topicTrigger()).toHaveTextContent('主题:投资');
-    expect(screen.getByLabelText('节点详情').firstElementChild).toHaveTextContent(/^主题$/);
+    expect(screen.queryByLabelText('节点详情')).toBeNull();
     const rect = regionRect(topic), view = currentView();
     expect(view.scale).toBeGreaterThanOrEqual(0.75);
     expect((rect.x + rect.width / 2) * view.scale + view.x).toBeCloseTo(400);
@@ -1179,7 +1189,7 @@ describe('选中主题', () => {
     expect(topicTrigger()).toHaveTextContent('主题:全部');
   });
 
-  it('单击区域只选中、不动取景；「查看关系」才取景；双击区域或标题打开主题页；点空白清选中；Esc 先清选中再关地图', () => {
+  it('单击区域只选中、不弹详情卡、不动取景；双击区域或标题打开主题页；点空白清选中；Esc 先清选中再关地图', () => {
     addTopic();
     addEmptyTopic();
     const callbacks = mount();
@@ -1189,14 +1199,9 @@ describe('选中主题', () => {
     expect(regionEl(topic)).toHaveAttribute('data-focused', 'true');
     expect(regionEl(emptyTopic)).toHaveAttribute('data-background', 'true');
     expect(screen.getByRole('navigation', { name: '地图位置' })).toHaveTextContent('投资');
-    const card = screen.getByLabelText('节点详情');
-    expect(card.firstElementChild).toHaveTextContent(/^主题$/);
-    expect(within(card).getAllByRole('button').map(b => b.textContent)).toEqual(['打开', '查看关系']);
+    // 单击只是查看：不弹详情卡
+    expect(screen.queryByLabelText('节点详情')).toBeNull();
     expect(callbacks.onOpenPage).not.toHaveBeenCalled();
-    fireEvent.click(within(card).getByRole('button', { name: '查看关系' }));
-    const rect = regionRect(topic), framed = currentView();
-    expect((rect.x + rect.width / 2) * framed.scale + framed.x).toBeCloseTo(400);
-    expect(regionEl(topic)).toHaveAttribute('data-focused', 'true');
     fireEvent.doubleClick(regionEl(topic));
     expect(callbacks.onOpenPage).toHaveBeenLastCalledWith('questions/投资.md');
     fireEvent.doubleClick(screen.getByRole('button', { name: '主题：投资' }));
