@@ -5,6 +5,7 @@ import { buildRelationMap } from '@/services/wiki/relationMap';
 import { buildWikiIndex } from '@/services/wiki/wikiIndex';
 import type { GraphPositions, RelationMap } from '@/services/wiki/relationMapTypes';
 import { satellitePositions } from '@/services/wiki/satellites';
+import { topicRegionRect } from '@/services/wiki/topicRegions';
 const layout = vi.hoisted(() => ({ positions: {} as Record<string, { x: number; y: number }>, busy: false, error: null, move: vi.fn(), save: vi.fn(), retry: vi.fn() }));
 const layoutHook = vi.hoisted(() => vi.fn());
 const fileRead = vi.hoisted(() => vi.fn());
@@ -760,6 +761,17 @@ describe('KnowledgeMap', () => {
     expect(callbacks.onOpenPage).toHaveBeenCalledWith('questions/投资.md');
     fireEvent.keyDown(label, { key: 'Enter' });
     expect(callbacks.onOpenPage).toHaveBeenCalledTimes(2);
+  });
+
+  it('区域外接框不把卫星算进去：贴在原文上方的内容总结不会把框顶撑高', () => {
+    addTopic();
+    mount();
+    // 书的内容总结卫星贴在书上方 17px 处；框只按整格成员（书、文章、概念）算，把卫星算进去框顶会更高
+    const members = ['book:gone', article, concept].map(id => layout.positions[id]);
+    const expected = topicRegionRect(members, layout.positions[topic]);
+    expect(placed()[source].y).toBeLessThan(layout.positions['book:gone'].y);
+    expect(regionRect(topic)).toEqual({ x: expected.x, y: expected.y, width: expected.width, height: expected.height });
+    expect(topicRegionRect([...members, placed()[source]], layout.positions[topic]).y).toBeLessThan(expected.y);
   });
 
   it('类型下拉关掉「主题」区域消失，勾回来', async () => {

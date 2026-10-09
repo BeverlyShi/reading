@@ -239,9 +239,10 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const regions = useMemo(() => graph.nodes.flatMap(node => {
     const anchor = positions[node.id];
     if (node.type !== 'question' || !visible.has(node.id) || !anchor) return [];
-    const points = graph.nodes.filter(n => assigned.get(n.id) === node.id && visible.has(n.id)).map(n => positions[n.id]).filter(Boolean);
+    // 卫星贴在原文身上、离它不超过 24px，落在内边距里；不把它们当整格节点算，免得把框顶撑高、同一行的框对不齐
+    const points = graph.nodes.filter(n => assigned.get(n.id) === node.id && visible.has(n.id) && !satelliteBooks.has(n.id)).map(n => positions[n.id]).filter(Boolean);
     return [{ node, rect: topicRegionRect(points, anchor) }];
-  }), [graph, assigned, visible, positions]);
+  }), [graph, assigned, visible, positions, satelliteBooks]);
   const regionOf = (topicId: string) => regions.find(region => region.node.id === topicId)?.rect;
   /** 未归类软区：可见孤立节点的外接框 */
   const orphanZone = useMemo(() => orphanZoneRect([...orphans].filter(id => visible.has(id)).map(id => positions[id]).filter(Boolean)), [orphans, visible, positions]);
