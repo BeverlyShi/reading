@@ -68,7 +68,7 @@ export function TopicMapDrawer({ open, onClose, onExpand, graph, children }: {
         data-map-drawer=""
         className="inset-y-3 right-3 w-[360px] max-w-[calc(100%-24px)] overflow-hidden rounded-xl border shadow-xl sm:max-w-none"
       >
-        <DrawerHeader className="flex h-11 flex-row items-center gap-1 p-0 pr-2 pl-4 md:gap-1">
+        <DrawerHeader data-tauri-drag-region="deep" className="flex h-11 flex-row items-center gap-1 p-0 pr-2 pl-4 md:gap-1">
           <DrawerTitle className="flex-1 text-[13px]">地图</DrawerTitle>
           <button type="button" aria-label="在全库地图中查看" title="在全库地图中查看" onClick={onExpand} className={ICON_BTN}>
             <Maximize2 className="size-3" />

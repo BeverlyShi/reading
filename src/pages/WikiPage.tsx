@@ -659,11 +659,9 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     <div className="flex flex-col h-full bg-background">
       {/* 主题详情不显示独立顶栏；其余 wiki 页保留返回、源码开关和保存状态。 */}
       {pageTypeOf(rel) !== 'question' && <div
-        data-tauri-drag-region={isMac || undefined}
+        data-tauri-drag-region={isMac ? 'deep' : undefined}
         className={cn(
           'flex items-center gap-2 h-12 shrink-0 px-3 border-b border-border',
-          // pt-4 让开 macOS overlay 标题栏那条；Windows 有原生标题栏，留一点点即可
-          isMac ? 'pt-4' : 'pt-1',
         )}
       >
         <button
