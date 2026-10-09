@@ -378,9 +378,15 @@ describe('browse_topics · 第 3 档（query）', () => {
     await expect(browseTopics({ query: '工' }, appDeps())).rejects.toThrow(/至少 2 个字符/);
   });
 
+  it('kind 的老说法「主题页」「文档」照认成主题总结', async () => {
+    for (const kind of ['主题页', '文档']) {
+      await expect(browseTopics({ query: '工具', kind }, appDeps())).resolves.toBeDefined();
+    }
+  });
+
   it('kind 写错 → 列出七个可选值', async () => {
     await expect(browseTopics({ query: '工具', kind: '笔记' }, appDeps()))
-      .rejects.toThrow(/主题 \/ 原文 \/ 总结页 \/ 摘录 \/ 概念 \/ 实体 \/ 主题页/);
+      .rejects.toThrow(/主题 \/ 原文 \/ 总结页 \/ 摘录 \/ 概念 \/ 实体 \/ 主题总结/);
   });
 
   it('app 没开 → 只搜原文与主题，注明 wiki 页面读不到', async () => {
@@ -445,7 +451,7 @@ describe('browse_topics · 第 4 档（book / page）', () => {
     const result = await browseTopics({ page: 'harness 设计原则草稿' }, appDeps()) as {
       type: string; topic: string; relations: Record<string, string[]>;
     };
-    expect(result).toMatchObject({ type: '主题页', topic: 'Harness' });
+    expect(result).toMatchObject({ type: '主题总结', topic: 'Harness' });
     expect(result.relations.related).toEqual(['Anthropic']);
   });
 
@@ -545,7 +551,7 @@ describe('browse_topics · page 重名（三件工具共用的规则）', () => 
 
   it('同名同类型 → 每个候选列所属与关联、带路径；无关联的列修改时间与空白页；路径原样传回就能读', async () => {
     const failure = await browseTopics({ page: '未命名' }, twinDeps()).catch(e => e as McpToolError) as McpToolError;
-    expect(failure.message).toContain('「未命名」匹配到 2 张主题页，请让用户选');
+    expect(failure.message).toContain('「未命名」匹配到 2 篇主题总结，请让用户选');
     expect(failure.message).toContain('① 未命名文档 · 属于 Harness 主题 · 关联了《Harness》《Anthropic》《增强型 LLM》 · 路径 输出/未命名文档.md');
     expect(failure.message).toContain('② 未命名 2 · 属于 投资 主题 · 没有关联页面 · 2026-09-21 10:00 修改 · 空白页 · 路径 输出/未命名 2.md');
     expect(failure.message).toMatch(/原样填回 page；路径只用于回传，不必念给用户/);

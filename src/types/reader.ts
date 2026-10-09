@@ -59,9 +59,13 @@ export interface ReaderShell {
 
 /**
  * 嵌入模式：阅读器装在别的屏里（主题工作区的「原文」标签），不占整屏。
- * 不进沉浸、Esc 不离开这一屏、工具按钮与资料信息条渲染在阅读器自己的顶部工具行里。
+ * 不进沉浸、Esc 不离开这一屏、工具按钮渲染在阅读器自己的顶部工具行里，书名与所在主题在正文上方的文档头里。
  */
 export interface ReaderEmbedded {
   /** 工具行右端「整屏阅读」 */
   onOpenFullScreen: () => void;
+  /** 所在的主题工作区（主题 rel）：给了，文档头在书不属于它时出「放进「主题」」 */
+  topicRel?: string;
+  /** 文档头里的所在主题 chip：打开那个主题；不给则 chip 只显示不可点 */
+  onOpenTopic?: (rel: string) => void;
 }

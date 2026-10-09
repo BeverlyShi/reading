@@ -3,7 +3,7 @@
   "name": "reading-sby-mcp",
   "display_name": "Reading 书库",
   "version": "0.3.0",
-  "description": "让 Claude 用上本机 Reading app 的订阅、主题知识库与关系地图：查更新、逛主题、读正文，也能关注订阅源、把内容收进主题、写主题页",
+  "description": "让 Claude 用上本机 Reading app 的订阅、主题知识库与关系地图：查更新、逛主题、读正文，也能关注订阅源、把内容收进主题、写主题总结",
   "long_description": "这是一座薄桥：Claude 的工具调用经由它转发给本机运行的 Reading app（127.0.0.1，只走回环地址），由 app 执行后把结果原样带回。共六件工具，按 app 的标签页切分。只读三件：check_feeds 看订阅里有什么更新、读某一篇；browse_topics 逛主题、搜关键词、读资料与页面正文；get_relation_map 看整库或某个内容周围的关系网。会写入你的数据三件：manage_feeds 关注 / 取消关注订阅源；manage_topics 新建改名删主题、把链接与条目收进主题；edit_page 新建与改写页面正文。删除类动作 Claude 会先跟你确认。使用前请保持 Reading app 处于运行状态，并在扩展配置里填入 app「设置 → API 设置」里的插件 token。",
   "author": {
     "name": "lime"

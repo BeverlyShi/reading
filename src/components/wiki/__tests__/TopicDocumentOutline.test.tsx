@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { StrictMode } from 'react';
-import { TopicDocumentOutline } from '../TopicDocumentOutline';
+import { StrictMode, useState } from 'react';
+import { CollapsibleOutline, TopicDocumentOutline } from '../TopicDocumentOutline';
 
 function scrollContainer(body: HTMLElement) {
   const container = document.createElement('div');
@@ -125,6 +125,52 @@ describe('TopicDocumentOutline', () => {
     expect(screen.getByRole('button', { name: '新文档的后续编辑' })).toBeInTheDocument();
     rerender(<TopicDocumentOutline body={null} scrollRef={{ current: null }} />);
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.getByText('添加正文标题后会显示在这里。')).toBeInTheDocument();
+  });
+});
+
+describe('CollapsibleOutline', () => {
+  function Harness({ body, scrollRef, initial }: { body: HTMLElement; scrollRef: { current: HTMLDivElement }; initial: boolean }) {
+    const [open, setOpen] = useState(initial);
+    return <CollapsibleOutline body={body} scrollRef={scrollRef} open={open} onToggle={() => setOpen(value => !value)} />;
+  }
+  const dashes = () => [...document.querySelectorAll('[data-outline-dash]')].map(dash => dash.getAttribute('data-outline-dash'));
+
+  it('展开时是完整目录，标题行带「收起目录」；收起后一节一根小横线，点它展开回来', () => {
+    const body = document.createElement('div');
+    body.innerHTML = '<h2>一、是什么</h2><p>内容</p><h3>小节</h3><h2>二、怎么用</h2>';
+    const scrollRef = scrollContainer(body) as { current: HTMLDivElement };
+    body.querySelectorAll('h2, h3').forEach((heading, index) => position(heading, 240 + index * 400, scrollRef.current));
+    render(<Harness body={body} scrollRef={scrollRef} initial />);
+    expect(screen.getByRole('navigation', { name: '文档目录' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '收起目录' }));
+    expect(screen.queryByRole('navigation', { name: '文档目录' })).not.toBeInTheDocument();
+    expect(dashes()).toEqual(['active', '', '']);
+    fireEvent.click(screen.getByRole('button', { name: '展开目录' }));
+    expect(screen.getByRole('button', { name: '二、怎么用' })).toBeInTheDocument();
+  });
+
+  it('收起时那根加长的横线跟着滚动走到读到的那一节', () => {
+    const body = document.createElement('div');
+    body.innerHTML = '<h2>第一章</h2><p>内容</p><h2>第二章</h2>';
+    const headings = body.querySelectorAll('h2');
+    const scrollRef = scrollContainer(body) as { current: HTMLDivElement };
+    position(headings[0], 240, scrollRef.current);
+    position(headings[1], 800, scrollRef.current);
+    render(<Harness body={body} scrollRef={scrollRef} initial={false} />);
+    expect(dashes()).toEqual(['active', '']);
+    act(() => {
+      scrollRef.current.scrollTop = 750;
+      scrollRef.current.dispatchEvent(new Event('scroll'));
+    });
+    expect(dashes()).toEqual(['', 'active']);
+  });
+
+  it('正文没有标题：收起条只有一个目录图标，照样能展开', () => {
+    const body = document.createElement('div');
+    render(<Harness body={body} scrollRef={scrollContainer(body) as { current: HTMLDivElement }} initial={false} />);
+    expect(dashes()).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: '展开目录' }));
     expect(screen.getByText('添加正文标题后会显示在这里。')).toBeInTheDocument();
   });
 });

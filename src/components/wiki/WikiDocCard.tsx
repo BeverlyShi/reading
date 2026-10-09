@@ -1,9 +1,10 @@
 /**
  * WikiDocCard — 把一页 wiki 放进文档卡片里读写（主题工作区的非主标签、整屏阅读的标签共用，照原型 `P.pageBody`）。
  *
- * 卡片头：h1（20px / 700）+ 元信息 chip 行。内容总结与摘录页写「看原文」（内容总结另写文件路径），文档写「文档」与「来自主题」
- * （挂在这个主题下才出，页头 relations.parent 与正文链接同算），
- * 各类都带保存状态。概念 / 实体页多一条共享横幅：默认只读，点「编辑」进暖色警示态，编辑器才可写；
+ * 卡片头：h1（20px / 700）+ 元信息 chip 行。内容总结与摘录页写「看原文」（内容总结另写文件路径）；
+ * 主题总结不出 chip，一行淡色小字「主题总结 · M月D日更新 · 保存状态」，给了 fromTopic 且挂在它下面时多一枚「来自主题」
+ * （页头 relations.parent 与正文链接同算；主题工作区里 fromTopic 就是所在主题，不给）；其余各类带保存状态。
+ * 概念 / 实体页多一条共享横幅：默认只读，点「编辑」进暖色警示态，编辑器才可写；
  * 点「完成」先 flush 再退出。编辑态只记在这张卡片里，切到别的标签（active=false）就退回只读。
  * 调用方可以带一次性意图 startEditing（新建的页面）：挂上或换到这一页时共享页直接进编辑态，进了就回调让调用方擦掉；
  * 同时记下「待聚焦」，等编辑器可写并挂好后把光标放到正文末尾，聚焦一次就清掉（平时打开页面不抢焦点）。
@@ -13,6 +14,7 @@
  * 「光标进正文」记在新 rel 上，换页的复位不会把它擦掉。改名途中标签已换到新 rel、索引还没刷新时，沿用改名前的页面信息
  * 与框里的草稿，不闪「库中没有这个页面」。标题框可写与正文同一口径：只读标签、加载中、审查锁定时只读，也不提交改名。
  * 页尾：「被 N 篇输出引用」与概念 / 实体的「出现在这些资料里」。
+ * 主题总结给了 outline 时，卡片右边并排一列可收起的目录（读正文里已渲染的标题，开合由调用方记）。
  *
  * 读-改-存-审整套仍在 useWikiDocument：审查横幅、所见即所得、停笔自动保存与 PeekColumn 同一口径。
  */
@@ -32,13 +34,14 @@ import { flashElement, truncateTitle } from '@/components/topics/topicVisuals';
 import { Input } from '@/components/ui/input';
 import '@/components/topics/topicHome.css';
 import {
-  CHIP, CHIP_BRAND, CHIP_LINK, DOC_H1, DOC_META, DocCardFrame, docTitle, ExternalWriteBar, KnowledgeBacklinks,
+  CHIP, CHIP_LINK, DOC_H1, DOC_META, DocCardFrame, docTitle, ExternalWriteBar, KnowledgeBacklinks,
   SharedKnowledgeBanner,
 } from './DocCard';
 import { OutputCitations } from './OutputCitations';
 import type { OpenBook, OpenPeek } from './peekContext';
 import { ReviewBody } from './ReviewBody';
 import { ReviewDirtyBar } from './ReviewAnnotation';
+import { CollapsibleOutline } from './TopicDocumentOutline';
 import { SAVE_LABEL, useWikiDocument } from './useWikiDocument';
 import { WikiEditor } from './WikiEditor';
 
@@ -61,7 +64,7 @@ const EDITOR_FLOW = '[&_[data-slot=wiki-editor]]:h-auto [&_[data-slot=wiki-edito
 export function WikiDocCard({
   rel, page: indexedPage, index, names, active = true, readOnly = false, onFocusIn,
   onOpenPeek, onOpenBook, onOpenOriginal, onOpenTopic, onOpenMaterial, fromTopic, locate, onLocated, navigationRef, startEditing = false,
-  focusTitle = false, onStartedEditing, onRenameOutput,
+  focusTitle = false, onStartedEditing, onRenameOutput, outline,
 }: {
   rel: string;
   /** 不在索引里（悬空）时为 undefined */
@@ -95,6 +98,8 @@ export function WikiDocCard({
   onStartedEditing?: () => void;
   /** 给了，文档页的标题就是可改名的输入框 */
   onRenameOutput?: RenameOutput;
+  /** 主题总结右边的目录开合（主题工作区里给）；其他类型的页面不出目录 */
+  outline?: { open: boolean; onToggle: () => void };
 }) {
   const doc = useWikiDocument(rel);
   const { content, draft, setDraft, loading, error, editorKey, editable, review, saveState, flush } = doc;
@@ -234,9 +239,15 @@ export function WikiDocCard({
 
   const dirty = review.state === 'dirty';
   const updated = page ? formatMonthDayFromMs(page.mtimeMs) : null;
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [bodyEl, setBodyEl] = useState<HTMLDivElement | null>(null);
+  const outlineFrame = outline && page?.type === 'output' ? {
+    open: outline.open,
+    content: <CollapsibleOutline body={bodyEl} scrollRef={scrollRef} open={outline.open} onToggle={outline.onToggle} />,
+  } : undefined;
 
   return (
-    <DocCardFrame dataPeek={rel} onFocusIn={onFocusIn}>
+    <DocCardFrame dataPeek={rel} onFocusIn={onFocusIn} scrollRef={scrollRef} outline={outlineFrame}>
       {!page ? (
         <div className="text-xs text-muted-foreground">库中没有这个页面</div>
       ) : (
@@ -245,7 +256,7 @@ export function WikiDocCard({
             <h1 className={DOC_H1}>
               <Input
                 ref={titleRef}
-                aria-label="主题页标题"
+                aria-label="总结标题"
                 value={titleDraft ?? page.title}
                 placeholder={UNTITLED_OUTPUT}
                 disabled={titleBusy}
@@ -267,19 +278,30 @@ export function WikiDocCard({
                 <BookOpen aria-hidden="true" className="size-2.5" /><span>看原文</span>
               </button>
             )}
-            {page.type === 'output' && <span className={CHIP_BRAND}>主题页</span>}
             {page.type === 'output' && fromTopic && outputTopicRels(page, index).includes(fromTopic.rel) && (
               <button type="button" title={fromTopic.title} onClick={fromTopic.onOpen} className={CHIP_LINK}>
                 <Pin aria-hidden="true" className="size-2.5" />
                 <span className="truncate">来自主题：{truncateTitle(fromTopic.title, 16)}</span>
               </button>
             )}
-            <span
-              title="自动保存：停笔即落盘，稍后记入 git"
-              className={cn('text-[11px] text-muted-foreground tabular-nums', saveState === 'error' && 'text-danger')}
-            >
-              {SAVE_LABEL[saveState]}{updated ? ` · ${updated}更新` : ''}
-            </span>
+            {page.type === 'output' ? (
+              <span data-output-meta className="text-[11px] text-muted-foreground/80 tabular-nums">
+                主题总结{updated ? ` · ${updated}更新` : ''}{' · '}
+                <span
+                  title="自动保存：停笔即落盘，稍后记入 git"
+                  className={cn(saveState === 'error' && 'font-semibold text-danger')}
+                >
+                  {SAVE_LABEL[saveState]}
+                </span>
+              </span>
+            ) : (
+              <span
+                title="自动保存：停笔即落盘，稍后记入 git"
+                className={cn('text-[11px] text-muted-foreground tabular-nums', saveState === 'error' && 'text-danger')}
+              >
+                {SAVE_LABEL[saveState]}{updated ? ` · ${updated}更新` : ''}
+              </span>
+            )}
           </div>
           {shared && (
             <SharedKnowledgeBanner
@@ -311,6 +333,7 @@ export function WikiDocCard({
                 />
               )}
               <div
+                ref={setBodyEl}
                 data-shared-editing={shared && editing ? '' : undefined}
                 className={cn(EDITOR_FLOW, shared && editing && '-mx-3 rounded-lg px-3 py-2.5 outline-[1.5px] outline-offset-0 outline-warning/55 outline-dashed')}
               >

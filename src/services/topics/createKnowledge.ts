@@ -27,7 +27,7 @@ export const KNOWLEDGE_LABEL: Record<KnowledgeKind, string> = { concept: '概念
 const KNOWLEDGE_DIR: Record<KnowledgeKind, string> = { concept: 'concepts', entity: 'entities' };
 
 const OWNER_LABEL: Record<WikiPageType, string> = {
-  question: '主题', source: '内容总结', excerpt: '摘录', concept: '概念', entity: '实体', output: '主题页',
+  question: '主题', source: '内容总结', excerpt: '摘录', concept: '概念', entity: '实体', output: '主题总结',
 };
 
 export const UNTITLED_SUMMARY = '未命名内容总结';

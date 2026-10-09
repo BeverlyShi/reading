@@ -1,8 +1,8 @@
 /**
  * topicWorkspace — 主题工作区外壳（WikiPageShell）交给头部与左栏的能力。
  *
- * 标签状态、左栏开合、目录开关都归外壳管；新建文档、添加资料、移出资料这些动作在 WikiPage 里
- * （要碰打开中的文档），做完需要回头开标签、关标签、把左栏切回资料——就走这一份。
+ * 标签状态、地图抽屉开合、目录开关都归外壳管；新建总结、添加资料、移出资料这些动作在 WikiPage 里
+ * （要碰打开中的文档），做完需要回头开标签、关标签——就走这一份。
  */
 
 import type { OpenPeek } from './peekContext';
@@ -18,10 +18,12 @@ export interface TopicWorkspace {
   closeRel: (rel: string) => void;
   /** 页面已改名：标签的当前页与历史里的旧 rel 换成新 rel（窄屏没有标签，什么都不做） */
   renameRel: (from: string, to: string) => void;
-  /** 左栏切到「资料」并展开 */
-  revealMaterials: () => void;
   /** 聚焦栏当前那一页；正停在研究笔记时为 null */
   activeRel: string | null;
+  /** 地图抽屉开着 */
+  mapOpen: boolean;
+  toggleMap: () => void;
+  /** 总结与研究笔记右边的目录展开着（收起是一列小横线）；全工作区共用、记在本机 */
   outlineOpen: boolean;
   toggleOutline: () => void;
 }

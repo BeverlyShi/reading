@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useId, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { ChevronsRight, List } from 'lucide-react';
 import { Scrollspy } from '@/components/reui/scrollspy';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { cn } from '@/lib/utils';
 
-/** 直接读取已渲染的正文标题，不向编辑器或磁盘写入目录锚点。 */
-export function TopicDocumentOutline({ body, scrollRef }: { body: HTMLElement | null; scrollRef: RefObject<HTMLDivElement | null> }) {
-  const id = useId();
-  const navRef = useRef<HTMLElement | null>(null);
-  const [headings, setHeadings] = useState<{ element: HTMLHeadingElement; text: string; level: number }[]>([]);
+type OutlineHeading = { element: HTMLHeadingElement; text: string; level: number };
 
+/** 正文里已渲染的标题（正文变了跟着变）；不向编辑器或磁盘写入目录锚点 */
+function useOutlineHeadings(body: HTMLElement | null): OutlineHeading[] {
+  const [headings, setHeadings] = useState<OutlineHeading[]>([]);
   useEffect(() => {
     if (!body) { setHeadings([]); return; }
     const update = () => {
@@ -20,6 +21,38 @@ export function TopicDocumentOutline({ body, scrollRef }: { body: HTMLElement | 
     observer.observe(body, { childList: true, subtree: true, characterData: true });
     return () => observer.disconnect();
   }, [body]);
+  return headings;
+}
+
+/** 读到哪一节：顶端越过滚动容器上沿 offset 的最后一个标题（与 Scrollspy 同一偏移） */
+function useActiveHeading(headings: OutlineHeading[], scrollRef: RefObject<HTMLDivElement | null>, offset = 64): number {
+  const [active, setActive] = useState(0);
+  useEffect(() => {
+    const container = scrollRef.current;
+    if (!container || headings.length === 0) { setActive(0); return; }
+    const update = () => {
+      const top = container.getBoundingClientRect().top + offset;
+      let current = 0;
+      headings.forEach((heading, index) => { if (heading.element.getBoundingClientRect().top <= top) current = index; });
+      setActive(current);
+    };
+    update();
+    container.addEventListener('scroll', update, { passive: true });
+    return () => container.removeEventListener('scroll', update);
+  }, [headings, scrollRef, offset]);
+  return active;
+}
+
+/** 目录列表：标题行（可带动作）+ 随滚动高亮当前一节的标题按钮 */
+export function TopicDocumentOutline({ body, scrollRef, action }: {
+  body: HTMLElement | null;
+  scrollRef: RefObject<HTMLDivElement | null>;
+  /** 标题行右侧的动作（收起按钮） */
+  action?: ReactNode;
+}) {
+  const id = useId();
+  const navRef = useRef<HTMLElement | null>(null);
+  const headings = useOutlineHeadings(body);
 
   const getSectionElement = useCallback((anchor: string) => headings[Number(anchor.slice(id.length + 1))]?.element ?? null, [headings, id]);
   const revealActive = useCallback(() => {
@@ -34,12 +67,17 @@ export function TopicDocumentOutline({ body, scrollRef }: { body: HTMLElement | 
   const minLevel = Math.min(...headings.map(heading => heading.level));
   return (
     <nav ref={navRef} aria-label="文档目录">
-      <h2 className="mb-4 px-3 text-[13px] font-semibold text-foreground">文档目录</h2>
-      {headings.length === 0 ? <p className="px-2 text-[11px] leading-relaxed text-muted-foreground">添加正文标题后会显示在这里。</p> : (
+      <div className="mb-2 flex h-6 items-center gap-1 pl-[11px]">
+        <h2 className="flex-1 text-xs font-semibold text-muted-foreground">目录</h2>
+        {action}
+      </div>
+      {headings.length === 0 ? <p className="pl-[11px] text-[11px] leading-relaxed text-muted-foreground">添加正文标题后会显示在这里。</p> : (
         <ScrollArea className="max-h-[calc(100dvh-220px)] [&_[data-slot=scroll-area-viewport]]:max-h-[calc(100dvh-220px)]">
-          <Scrollspy targetRef={scrollRef} getSectionElement={getSectionElement} onUpdate={revealActive} history={false} offset={64} className="space-y-1 border-l border-border/60">
+          {/* 照原型：每项左边一道 1px 细线连成一条，读到的那一节细线与文字加深、文字加粗。
+              App.css 里有条不分层的 `* { border-color }` 会压过所有边框色工具类，加深那一下得用 ! 才盖得住 */}
+          <Scrollspy targetRef={scrollRef} getSectionElement={getSectionElement} onUpdate={revealActive} history={false} offset={64}>
             {headings.map((heading, index) => (
-              <button key={index} type="button" title={heading.text} data-scrollspy-anchor={`${id}-${index}`} className="block w-full border-l-2 border-transparent py-1.5 pr-3 text-left text-[11px] leading-relaxed break-words text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[active=true]:border-primary data-[active=true]:text-primary" style={{ paddingLeft: 12 + Math.min(heading.level - minLevel, 3) * 12 }}>
+              <button key={index} type="button" title={heading.text} data-scrollspy-anchor={`${id}-${index}`} className="block w-full border-0 border-l border-solid border-l-border py-1 pr-2.5 text-left text-xs leading-normal break-words text-muted-foreground/80 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[active=true]:border-l-foreground data-[active=true]:font-semibold data-[active=true]:text-foreground" style={{ paddingLeft: 10 + Math.min(heading.level - minLevel, 3) * 12 }}>
                 {heading.text}
               </button>
             ))}
@@ -47,5 +85,56 @@ export function TopicDocumentOutline({ body, scrollRef }: { body: HTMLElement | 
         </ScrollArea>
       )}
     </nav>
+  );
+}
+
+const FOLD_BTN = 'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/70 outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring';
+
+/**
+ * 可收起的目录：展开是完整目录（标题行带「收起」）；收起后缩成一列小横线，一节一根，读到的那一节更长更深，
+ * 点它展开回来（照 Notion 页面右侧的目录条）。开合由调用方记（跨标签、跨重开保持一致）。
+ */
+export function CollapsibleOutline({ body, scrollRef, open, onToggle }: {
+  body: HTMLElement | null;
+  scrollRef: RefObject<HTMLDivElement | null>;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const headings = useOutlineHeadings(body);
+  const active = useActiveHeading(open ? [] : headings, scrollRef);
+  if (open) {
+    return (
+      <TopicDocumentOutline
+        body={body}
+        scrollRef={scrollRef}
+        action={(
+          <button type="button" aria-label="收起目录" title="收起目录" onClick={onToggle} className={FOLD_BTN}>
+            <ChevronsRight className="size-3" />
+          </button>
+        )}
+      />
+    );
+  }
+  const minLevel = Math.min(...headings.map(heading => heading.level));
+  return (
+    <button
+      type="button"
+      aria-label="展开目录"
+      title="展开目录"
+      onClick={onToggle}
+      className="flex w-7 flex-col items-end gap-2 rounded-md px-1.5 py-2 outline-hidden hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      {headings.length === 0 ? <List aria-hidden="true" className="size-3 text-muted-foreground" /> : headings.map((heading, index) => (
+        <span
+          key={index}
+          aria-hidden="true"
+          data-outline-dash={index === active ? 'active' : ''}
+          className={cn(
+            'block h-0.5 shrink-0 rounded-full',
+            index === active ? 'w-4 bg-foreground' : cn('bg-muted-foreground/30', heading.level - minLevel > 0 ? 'w-2' : 'w-3'),
+          )}
+        />
+      ))}
+    </button>
   );
 }

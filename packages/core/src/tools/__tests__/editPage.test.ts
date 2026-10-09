@@ -130,16 +130,25 @@ describe('create', () => {
     }, d)).rejects.toThrow(/已经有概念页[\s\S]*set_meta/);
   });
 
-  it('主题页：topic 模糊匹配到那个主题，标题与归属一起交给 app', async () => {
+  it('主题总结：topic 模糊匹配到那个主题，标题与归属一起交给 app', async () => {
     const { deps: d, createWikiPage } = writing();
     const result = await editPage({
-      action: 'create', kind: '主题页', title: '设计原则', topic: 'harness', body: '# 设计原则\n\n先读再写。',
+      action: 'create', kind: '主题总结', title: '设计原则', topic: 'harness', body: '# 设计原则\n\n先读再写。',
     }, d) as Receipt;
 
     expect(createWikiPage).toHaveBeenCalledWith({
       kind: 'output', title: '设计原则', topic: 'Harness', body: '# 设计原则\n\n先读再写。',
     });
-    expect(result.kind).toBe('主题页');
+    expect(result.kind).toBe('主题总结');
+  });
+
+  it('kind 的老说法「主题页」「文档」照认成主题总结', async () => {
+    for (const kind of ['主题页', '文档']) {
+      const { deps: d, createWikiPage } = writing();
+      const result = await editPage({ action: 'create', kind, title: '设计原则', topic: 'harness', body: '正文' }, d) as Receipt;
+      expect(createWikiPage).toHaveBeenCalledWith(expect.objectContaining({ kind: 'output' }));
+      expect(result.kind).toBe('主题总结');
+    }
   });
 
   it('主题不存在 → 给候选，不自动建', async () => {
@@ -433,7 +442,7 @@ describe('page 重名（三件工具共用的规则）', () => {
   it('同名不同类型 → 列「标题（类型）」；传 kind 限定后写到那一张', async () => {
     const { deps: d, writeWikiPage } = twinWriting();
     await expect(editPage({ action: 'append', page: '评测记录', body: '补一段。' }, d))
-      .rejects.toThrow(/评测记录（主题页）[\s\S]*评测记录（概念页）[\s\S]*kind/);
+      .rejects.toThrow(/评测记录（主题总结）[\s\S]*评测记录（概念页）[\s\S]*kind/);
     expect(writeWikiPage).not.toHaveBeenCalled();
 
     const result = await editPage({ action: 'append', page: '评测记录', kind: '概念页', body: '补一段。' }, d) as Receipt;

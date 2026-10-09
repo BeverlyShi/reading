@@ -1,17 +1,18 @@
 import { useEffect, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { TocPanel } from '@/components/TocPanel';
-import { BookInfoBar } from '@/components/materials/BookInfoBar';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { EpubSettingsSheet, EpubTopBarActions } from './EpubTopBarActions';
 import { EpubReaderArea } from './EpubReaderArea';
 import { EmbeddedToolbar } from './EmbeddedToolbar';
+import { ReaderDocHead } from './ReaderDocHead';
 import type { ReaderViewProps } from '../viewTypes';
 
 /**
  * EPUB 外壳：装配目录浮层与阅读区。
  * 整屏时顶栏是 App 那条常驻的，本视图只往它右侧投放目录按钮，设置面板在本视图里受控渲染
- * （入口在承载页的「···」→ 阅读设置）；嵌入时动作与信息条都在自己的顶部工具行里。
+ * （入口在承载页的「···」→ 阅读设置）；嵌入时动作在自己的顶部工具行里，文档头固定在阅读区上方
+ * （EPUB 分页、正文在 iframe 里，没有外层滚动容器可随）。
  */
 export function EpubReaderView({ vm }: ReaderViewProps) {
   const { book, themeBg, themeFg, embedded } = vm;
@@ -48,7 +49,6 @@ export function EpubReaderView({ vm }: ReaderViewProps) {
     >
       {embedded ? (
         <EmbeddedToolbar
-          info={<BookInfoBar book={book} variant="inline" />}
           actions={<EpubTopBarActions vm={vm} />}
           onOpenFullScreen={vm.openFullScreen}
         />
@@ -63,6 +63,8 @@ export function EpubReaderView({ vm }: ReaderViewProps) {
 
       {/* TOC 悬浮面板：贴顶 popover，跟着 ≡ 按钮落在右上角（嵌入时落在下面正文区的右上角） */}
       {!embedded && toc}
+
+      {embedded && <ReaderDocHead book={book} embedded={embedded} className="shrink-0 bg-background px-10 pt-5 [&>div]:mb-3" />}
 
       {/* ── Content area（对话已升级为全局浮层，阅读区独占）───────────── */}
       <div ref={vm.contentAreaRef} className="relative flex flex-1 min-h-0 overflow-hidden">

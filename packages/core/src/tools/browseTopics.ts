@@ -64,8 +64,16 @@ export const PAGE_TYPE_LABEL: Record<McpWikiPageType, string> = {
   excerpt: '摘录',
   concept: '概念',
   entity: '实体',
-  output: '主题页',
+  output: '主题总结',
 };
+
+/** 主题总结的老说法：改名前的「主题页」「文档」照认（老调用、模型记忆里的叫法） */
+const OUTPUT_KIND_ALIASES = ['主题页', '文档'];
+
+/** kind 入参的老说法换成现行说法，其余原样返回 */
+export function canonicalKind(text: string): string {
+  return OUTPUT_KIND_ALIASES.includes(text) ? PAGE_TYPE_LABEL.output : text;
+}
 
 /** 搜索的 kind 枚举 → 页面类型；「主题」搜主题名、「原文」搜资料正文，都不在这张表里 */
 const KIND_TYPES: Record<string, McpWikiPageType> = {
@@ -73,7 +81,7 @@ const KIND_TYPES: Record<string, McpWikiPageType> = {
   '摘录': 'excerpt',
   '概念': 'concept',
   '实体': 'entity',
-  '主题页': 'output',
+  '主题总结': 'output',
 };
 
 const SEARCH_KINDS = ['主题', '原文', ...Object.keys(KIND_TYPES)];
@@ -520,7 +528,7 @@ async function topicDetail(
     ...(pages
       ? {
         topic_pages: {
-          note: '主题自己没有正文，只有挂在它下面的主题页',
+          note: '主题自己没有正文，只有挂在它下面的主题总结',
           count: outputs.length,
           pages: await pageViews(outputs, deps, detailed),
         },
@@ -528,7 +536,7 @@ async function topicDetail(
       : {}),
     sources,
     ...(pages ? {} : { data_note: `${APP_OFF_NOTE}${LEGACY_NOTE}` }),
-    note: '总结页 / 概念页 / 实体页 / 摘录都挂在某一份原文上，主题页挂在主题上。'
+    note: '总结页 / 概念页 / 实体页 / 摘录都挂在某一份原文上，主题总结挂在主题上。'
       + '要读某份原文把它的 book_id 传给 book，要读某张页面把标题传给 page。',
   };
 }
@@ -546,7 +554,7 @@ interface Hit {
 }
 
 function kindArg(raw: string): string {
-  const text = raw.trim();
+  const text = canonicalKind(raw.trim());
   if (!text) return '';
   if (!SEARCH_KINDS.includes(text)) {
     throw new McpToolError(`kind「${raw}」认不出来。可选：${SEARCH_KINDS.join(' / ')}。`);

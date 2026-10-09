@@ -5,7 +5,7 @@
  * replace（整页重写）、set_meta（只改页头）、delete（删这一张）。
  * 主题这个容器归 manage_topics，读页面归 browse_topics。
  *
- * 能写四种：主题页 / 总结页 / 概念页 / 实体页。**摘录只读**（阅读器生成、每段带块 id 与位置角标，
+ * 能写四种：主题总结 / 总结页 / 概念页 / 实体页。**摘录只读**（阅读器生成、每段带块 id 与位置角标，
  * 改坏了跨页引用就断），**主题文件没有正文**（状态与改名走 manage_topics）。
  *
  * **校验全在这里**（纯函数、可单测），拒绝就不落盘：正文里不许有 `---` 页头块、`[[链接]]` 必须
@@ -38,7 +38,10 @@ type WritableType = 'output' | 'source' | 'concept' | 'entity';
 
 /** kind 入参 → 页面类型：对外说法与磁盘上的类型 id 都收（模型两种都可能抄） */
 const KIND_TYPES: Record<string, WritableType> = {
+  '主题总结': 'output',
+  // 改名前的老说法照认
   '主题页': 'output',
+  '文档': 'output',
   '总结页': 'source',
   '概念页': 'concept',
   '实体页': 'entity',
@@ -55,11 +58,11 @@ const PAGE_LABEL: Record<McpWikiPageType, string> = {
   excerpt: '摘录',
   concept: '概念页',
   entity: '实体页',
-  output: '主题页',
+  output: '主题总结',
 };
 
 /** 能写的四种，报错里列出来给模型挑 */
-const WRITABLE_LABELS = ['主题页', '总结页', '概念页', '实体页'];
+const WRITABLE_LABELS = ['主题总结', '总结页', '概念页', '实体页'];
 
 /** 标题就是文件名，非法字符照 app 的 createKnowledge / createTopic 拒 */
 const ILLEGAL_TITLE_CHARS = /[/\\:*?"<>|]/;
@@ -264,10 +267,10 @@ function writableKind(raw: string): WritableType {
       + '如实告诉用户摘录只能在 app 的阅读器里改。',
     );
   }
-  if (/主题|question|topic/i.test(text) && text !== '主题页') {
+  if (/主题|question|topic/i.test(text)) {
     throw new McpToolError(
       '主题没有正文（它只是个容器），建主题用 manage_topics 的 create。'
-      + '要在某个主题下写一篇页面，kind 传「主题页」并带上 topic。',
+      + '要在某个主题下写一篇页面，kind 传「主题总结」并带上 topic。',
     );
   }
   throw new McpToolError(
@@ -331,7 +334,7 @@ async function resolvePage(
   if (page.type === 'question') {
     throw new McpToolError(
       `「${page.title}」是一个主题，主题文件没有正文（它只是个容器）：状态和改名走 manage_topics。`
-      + `要在这个主题下写一篇，用 action="create"、kind="主题页"、topic="${page.title}"。`,
+      + `要在这个主题下写一篇，用 action="create"、kind="主题总结"、topic="${page.title}"。`,
     );
   }
   if (page.type === 'excerpt') {
@@ -591,7 +594,7 @@ async function setMeta(args: Record<string, unknown>, deps: McpToolDeps): Promis
   if (Object.keys(relations).length === 0 && bookRefs.length === 0 && !topic) {
     throw new McpToolError(
       'set_meta 至少要改一样：relations（关系数组）、books（挂在哪几份原文上）、'
-      + 'topic（主题页归属哪个主题）。只改正文用 edit / append / replace。',
+      + 'topic（主题总结归属哪个主题）。只改正文用 edit / append / replace。',
     );
   }
 
@@ -616,7 +619,7 @@ async function setMeta(args: Record<string, unknown>, deps: McpToolDeps): Promis
       throw new McpToolError(
         type === 'source'
           ? '总结页挂在哪份原文上是建页时定的，不能改：一份原文一张总结页。'
-          : '主题页不挂原文（它挂在主题下）：要改它归属哪个主题，传 topic。',
+          : '主题总结不挂原文（它挂在主题下）：要改它归属哪个主题，传 topic。',
       );
     }
     const bookIds = bookRefs.map(ref => resolveBook(ref, world.books).id);
