@@ -133,6 +133,8 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const [size, setSize] = useState({ width: 800, height: 480 });
   const sizeRef = useRef(size);
   const [focusId, setFocusId] = useState<string | null>(centerId ?? null);
+  /** 详情卡片只跟着用户点出来的节点走：打开页面时默认聚焦本页，但不弹卡片 */
+  const [cardId, setCardId] = useState<string | null>(null);
   const focusContext = useRef({ root, centerId });
   const [locateId, setLocateId] = useState<string | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
@@ -215,6 +217,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     markInteracted();
     setTypes(current => new Set([...current, ...mapCategoryOf(node.type).types, ...(satelliteBooks.has(node.id) ? mapCategoryOf('book').types : [])]));
     setFocusId(node.id);
+    setCardId(node.id);
     setLocateId(node.id);
     setCandidatesOpen(false);
   };
@@ -250,6 +253,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     setRelationId(id);
   };
   const returnHome = () => {
+    setCardId(null);
     if (centerId) { viewRelations(centerId); return; }
     clearFilters();
     setFocusId(null);
@@ -259,6 +263,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   useEffect(() => {
     focusContext.current = { root, centerId };
     setFocusId(centerId ?? null);
+    setCardId(null);
     setTypes(new Set(TYPES));
     setQuery('');
     setCandidatesOpen(false);
@@ -553,7 +558,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
                 })}
                 {glyphNodes.map(node => {
                   const satellite = satelliteBooks.has(node.id);
-                  return <GraphNodeGlyph key={node.id} node={node} {...positions[node.id]} satellite={satellite} focused={focused?.id === node.id} previewed={node.page ? openRels?.has(node.page.rel) : false} cited={output && node.page && node.id !== centerId ? output.citedRels.has(node.page.rel) : undefined} labelVisible={labelShown(node)} dimmed={!!highlights && !highlights.has(node.id)} onClick={() => { if (performance.now() >= suppressClickUntil.current) { markInteracted(); setFocusId(node.id); } }} onDoubleClick={() => open(node)} onPointerDown={satellite ? e => e.stopPropagation() : e => pointerDown(e, node.id)} onPointerEnter={() => setHoverId(node.id)} onPointerLeave={() => setHoverId(null)} />;
+                  return <GraphNodeGlyph key={node.id} node={node} {...positions[node.id]} satellite={satellite} focused={focused?.id === node.id} previewed={node.page ? openRels?.has(node.page.rel) : false} cited={output && node.page && node.id !== centerId ? output.citedRels.has(node.page.rel) : undefined} labelVisible={labelShown(node)} dimmed={!!highlights && !highlights.has(node.id)} onClick={() => { if (performance.now() >= suppressClickUntil.current) { markInteracted(); setFocusId(node.id); setCardId(node.id); } }} onDoubleClick={() => open(node)} onPointerDown={satellite ? e => e.stopPropagation() : e => pointerDown(e, node.id)} onPointerEnter={() => setHoverId(node.id)} onPointerLeave={() => setHoverId(null)} />;
                 })}
                 {regions.map(({ node, rect }) => (
                   <g key={node.id} data-topic-label={node.id} role="button" tabIndex={0} aria-label={`主题：${node.title}`} className="cursor-pointer outline-none focus-visible:[&>text]:underline" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); open(node); }} onKeyDown={e => {
@@ -574,7 +579,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
                 <button type="button" aria-label="缩小" className="flex size-7 items-center justify-center hover:bg-muted" onClick={() => zoomBy(1 / 1.25)}><Minus className="size-3" /></button>
                 <button type="button" aria-label={homeLabel} disabled={homeDisabled} className="flex size-7 items-center justify-center hover:bg-muted disabled:cursor-default disabled:opacity-40" onClick={returnHome}>{centerId ? <LocateFixed className="size-3" /> : <Maximize2 className="size-3" />}</button>
               </div>}
-            {focused && <aside ref={cardRef} aria-label="节点详情" className="absolute z-10 w-[236px] rounded-lg border border-border bg-background p-3 shadow-md" style={cardPosition}>
+            {focused && cardId === focused.id && <aside ref={cardRef} aria-label="节点详情" className="absolute z-10 w-[236px] rounded-lg border border-border bg-background p-3 shadow-md" style={cardPosition}>
               <div className="flex items-center gap-2 text-[11px] text-muted-foreground"><span className="min-w-0 truncate">{attachment ? `${typeLabel(focused.type)} · ${attachment}` : typeLabel(focused.type)}</span>{output && citablePage && <span className="ml-auto shrink-0">{cited ? '本篇已引用' : '本篇未引用'}</span>}</div>
               <h3 className="mt-1 break-words text-[13px] font-semibold">{focused.title}</h3>
               {focused.summary && !quote && <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{focused.summary}</p>}

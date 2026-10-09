@@ -586,7 +586,8 @@ describe('WikiPageShell · 主题工作区', () => {
     expect(head.contains(drawer)).toBe(false);
     expect(drawer.contains(tablist)).toBe(false);
     expect(drawer).toHaveAttribute('data-side', 'right');
-    expect(drawer).toHaveClass('fixed', 'w-[360px]');
+    // 浮起的卡片：四周留白、圆角
+    expect(drawer).toHaveClass('fixed', 'w-[360px]', 'inset-y-3', 'right-3', 'rounded-xl');
 
     // 一个标签都没开：标签条还在，只是不画主题名那一格；没有前进后退
     expect(pageTabTexts()).toEqual([]);

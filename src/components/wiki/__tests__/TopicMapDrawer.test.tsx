@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { buildWikiIndex, type WikiIndex, type WikiIndexPorts } from '@/services/wiki/wikiIndex';
 import type { WikiEntry } from '@/services/wiki/wikiService';
 import { TopicMapDrawer, TopicMapList } from '../TopicMapDrawer';
@@ -90,13 +90,23 @@ describe('TopicMapList', () => {
     expect(handlers.onOpenPage).toHaveBeenCalledWith('book:b1');
   });
 
-  it('焦点是没引资料的页：给出引用提示', async () => {
+  it('资料都被总结引用过：「还没引用的资料」整块不出', async () => {
+    const index = await buildWikiIndex(memoryPorts({
+      [TOPIC]: '---\nbook_ids: [b1]\n---\n\n正文\n',
+      [NOTE]: '---\nbook_ids: [b1]\nrelations:\n  parent: [美债]\n---\n\n引了 b1\n',
+    }));
+    renderList(index, null);
+    expect(screen.getByRole('region', { name: '本主题的资料' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: '还没引用的资料' })).toBeNull();
+  });
+
+  it('焦点是没引资料的页：「本篇引用的资料」整块不出', async () => {
     const index = await buildWikiIndex(memoryPorts({
       [TOPIC]: '---\nbook_ids: [b1]\n---\n\n正文\n',
       [NOTE]: '---\nrelations:\n  parent: [美债]\n---\n\n还没引\n',
     }));
     renderList(index, NOTE);
-    expect(screen.getByRole('region', { name: '本篇引用的资料' })).toHaveTextContent('还没引用资料。在正文里输入 / 就能引用。');
+    expect(screen.queryByRole('region', { name: '本篇引用的资料' })).toBeNull();
   });
 
   it('焦点是原文标签：「引用了它的总结」列本主题里引了这本书的总结，点了开那篇', async () => {
@@ -106,8 +116,10 @@ describe('TopicMapList', () => {
     expect(within(section).getAllByRole('button').map(button => button.getAttribute('title'))).toEqual(['SGOV 操作']);
     fireEvent.click(within(section).getByRole('button', { name: /SGOV 操作/ }));
     expect(handlers.onOpenPage).toHaveBeenCalledWith(SGOV);
+    cleanup();
     renderList(index, 'book:b3');
-    expect(screen.getAllByRole('region', { name: '引用了它的总结' })[1]).toHaveTextContent('还没有总结引用它。');
+    // 没有总结引用它：整块不出
+    expect(screen.queryByRole('region', { name: '引用了它的总结' })).toBeNull();
   });
 
   it('资料行「⋯」：打开原文、整屏阅读、写内容总结、新建概念 / 实体、从本主题移出各走各的回调', async () => {

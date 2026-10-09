@@ -66,7 +66,7 @@ export function TopicMapDrawer({ open, onClose, onExpand, graph, children }: {
         overlay={false}
         initialFocus={false}
         data-map-drawer=""
-        className="w-[360px] max-w-full shadow-xl sm:max-w-none"
+        className="inset-y-3 right-3 w-[360px] max-w-[calc(100%-24px)] overflow-hidden rounded-xl border shadow-xl sm:max-w-none"
       >
         <DrawerHeader className="flex h-11 flex-row items-center gap-1 p-0 pr-2 pl-4 md:gap-1">
           <DrawerTitle className="flex-1 text-[13px]">地图</DrawerTitle>
@@ -229,42 +229,46 @@ export function TopicMapList({
   const focusBookId = focusedRel ? bookIdOfTabRel(focusedRel) : null;
   const focusPage = focusedRel && !focusBookId ? index.byRel.get(focusedRel) : undefined;
 
-  let list: ReactNode;
+  // 空的区块整块不出：没有可列的就什么都不显示，不写「还没有……」占位
+  let list: ReactNode = null;
   if (focusBookId) {
     const citing = outputs.filter(output => citedBookIds(output).includes(focusBookId));
-    list = (
+    if (citing.length > 0) list = (
       <section aria-label="引用了它的总结">
         <h3 className={CAPTION}>引用了它的总结</h3>
-        {citing.length > 0 ? citing.map(output => (
+        {citing.map(output => (
           <button key={output.rel} type="button" title={output.title} onClick={() => onOpenPage(output.rel)} className={ROW}>
             <PenLine aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
             <span className="min-w-0 flex-1 truncate">{output.title}</span>
             <span className="shrink-0 text-xs text-muted-foreground">{formatMonthDayFromMs(output.mtimeMs)}</span>
           </button>
-        )) : <p className={NOTE}>还没有总结引用它。</p>}
+        ))}
       </section>
     );
   } else if (focusPage && focusPage.rel !== topic.rel) {
     const ids = citedBookIds(focusPage);
-    list = (
+    if (ids.length > 0) list = (
       <section aria-label="本篇引用的资料">
         <h3 className={CAPTION}>本篇引用的资料</h3>
-        {ids.length > 0 ? ids.map(id => materialRow(id)) : <p className={NOTE}>还没引用资料。在正文里输入 / 就能引用。</p>}
+        {ids.map(id => materialRow(id))}
       </section>
     );
-  } else {
+  } else if (materialIds.length > 0) {
     list = (
       <section aria-label="本主题的资料">
         <h3 className={CAPTION}>本主题的资料</h3>
-        {materialIds.length > 0 ? materialIds.map(id => materialRow(id)) : <p className={NOTE}>主题里还没有资料。</p>}
+        {materialIds.map(id => materialRow(id))}
       </section>
     );
   }
+  // 「还没引用的资料」：有没引用的才出；主题一份资料都没有时也出（里面是添加 / 导入，是这屏唯一的入口）
+  const showUncited = uncited.length > 0 || materialIds.length === 0;
+  if (!list && !showUncited) return null;
 
   return (
     <div className="mt-4 space-y-5">
       {list}
-      <section aria-label="还没引用的资料">
+      {showUncited && <section aria-label="还没引用的资料">
         <button
           type="button"
           aria-expanded={uncitedOpen}
@@ -278,7 +282,7 @@ export function TopicMapList({
           <div className="mt-1">
             {uncited.length > 0
               ? uncited.map(id => materialRow(id, true))
-              : <p className={NOTE}>{materialIds.length > 0 ? '主题里的资料都被总结引用过了。' : '主题里还没有资料。'}</p>}
+              : <p className={NOTE}>主题里还没有资料。</p>}
             <button type="button" disabled={disabled || !onAddExisting} onClick={onAddExisting} className={cn(ROW, 'text-xs text-muted-foreground/80 disabled:opacity-50')}>
               <Plus aria-hidden="true" className="size-3 shrink-0" />添加资料
             </button>
@@ -287,7 +291,7 @@ export function TopicMapList({
             </button>
           </div>
         )}
-      </section>
+      </section>}
     </div>
   );
 }

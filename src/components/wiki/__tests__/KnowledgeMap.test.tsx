@@ -199,6 +199,10 @@ describe('KnowledgeMap', () => {
     graph.edges.push({ id: 'q-out', source: 'page:questions/投资.md', target: 'page:输出/文章.md', conflict: false, relations: [{ source: 'page:questions/投资.md', target: 'page:输出/文章.md', kind: 'parent' }] });
     layout.positions['page:questions/投资.md'] = { x: 900, y: 80 };
     mount();
+    // 打开时默认聚焦本页，但卡片要用户点了节点才出
+    expect(document.querySelector(`[data-node="${concept}"]`)).toHaveAttribute('data-focused', 'true');
+    expect(screen.queryByLabelText('节点详情')).toBeNull();
+    fireEvent.click(document.querySelector(`[data-node="${concept}"]`)!);
     expect(within(screen.getByLabelText('节点详情')).getByText('概念')).toBeInTheDocument();
     expect(screen.getByLabelText('节点详情')).not.toHaveTextContent('·');
     fireEvent.click(screen.getByRole('button', { name: '总结：文章' }));
@@ -329,11 +333,13 @@ describe('KnowledgeMap', () => {
     expect(document.querySelector(`[data-node="${entity}"]`)).toHaveAttribute('data-focused', 'true');
     fireEvent.pointerEnter(screen.getByRole('button', { name: '总结：文章' }));
     fireEvent.click(screen.getByRole('button', { name: '回到本页' }));
-    const fit = fitKnowledgeView(placed(), new Set(graph.nodes.map(n => n.id)), 560, 400, layout.positions[concept])!;
+    // 回到本页不弹卡片，画布不让出卡片的位置：按整宽 800 取景
+    expect(screen.queryByLabelText('节点详情')).toBeNull();
+    const fit = fitKnowledgeView(placed(), new Set(graph.nodes.map(n => n.id)), 800, 400, layout.positions[concept])!;
     expect(svg.firstElementChild).toHaveAttribute('transform', `translate(${fit.x},${fit.y}) scale(${fit.scale})`);
-    expect(layout.positions[concept].x * fit.scale + fit.x).toBeCloseTo(280);
+    expect(layout.positions[concept].x * fit.scale + fit.x).toBeCloseTo(400);
     expect(layout.positions[concept].y * fit.scale + fit.y).toBeCloseTo(200);
-    expect((layout.positions['book:gone'].x + GRAPH_NODE_WIDTH / 2) * fit.scale + fit.x).toBeLessThanOrEqual(536);
+    expect((layout.positions['book:gone'].x + GRAPH_NODE_WIDTH / 2) * fit.scale + fit.x).toBeLessThanOrEqual(776);
     expect((layout.positions['book:gone'].y + GRAPH_NODE_HEIGHT / 2) * fit.scale + fit.y).toBeLessThanOrEqual(376);
     expect(document.querySelector(`[data-node="${concept}"]`)).toHaveAttribute('data-focused', 'true');
     expect(document.querySelector('[data-node="book:gone"]')).toHaveAttribute('opacity', '0.38');
@@ -370,7 +376,7 @@ describe('KnowledgeMap', () => {
     expect(screen.getByRole('button', { name: '回到本页' })).toBeDisabled();
   });
 
-  it('嵌入图hover仅预览，单击固定卡片，查看关系才移动；打开文章由父级导航', () => {
+  it('嵌入图默认不弹卡片，hover仅预览，单击才出卡片，查看关系才移动；打开文章由父级导航', () => {
     const slot = document.createElement('div');
     document.body.append(slot);
     const callbacks = { onClose: vi.fn(), onOpenPage: vi.fn(), onOpenBook: vi.fn(), onExpand: vi.fn() };
@@ -378,7 +384,7 @@ describe('KnowledgeMap', () => {
     const before = currentView();
     fireEvent.pointerEnter(screen.getByRole('button', { name: '总结：来源' }));
     expect(screen.queryByTestId('knowledge-map-hover')).toBeNull();
-    expect(screen.getByLabelText('节点详情')).toHaveTextContent('重名');
+    expect(screen.queryByLabelText('节点详情')).toBeNull();
     expect(currentView()).toEqual(before);
     fireEvent.click(screen.getByRole('button', { name: '总结：来源' }));
     expect(currentView()).toEqual(before);
@@ -500,6 +506,7 @@ describe('KnowledgeMap', () => {
     expect(screen.getByRole('button', { name: '放大知识库地图' })).toHaveFocus();
     fireEvent.click(screen.getByRole('button', { name: '放大知识库地图' }));
     rendered.rerender(<KnowledgeMap {...props} embedded={false} container={slot} />);
+    fireEvent.click(document.querySelector(`[data-node="${concept}"]`)!);
     fireEvent.click(screen.getByRole('button', { name: '打开' }));
     editor.focus();
     rendered.rerender(<KnowledgeMap {...props} embedded container={slot} />);
@@ -679,7 +686,7 @@ describe('KnowledgeMap', () => {
     expect(document.querySelector(`[data-node="${concept}"]`)).toHaveAttribute('opacity', '1');
   });
 
-  it('局部图以主题为中心：不出中心节点，区域聚焦带卡片，回到本页可用', () => {
+  it('局部图以主题为中心：不出中心节点，区域聚焦但不弹卡片，回到本页可用', () => {
     addTopic();
     const slot = document.createElement('div');
     document.body.append(slot);
@@ -687,12 +694,13 @@ describe('KnowledgeMap', () => {
     render(<KnowledgeMap root="/wiki" graph={graph} centerId={topic} canPrune embedded bare container={slot} scope={knowledgeNeighborhood(graph, topic)} {...callbacks} />);
     expect(document.querySelector(`[data-node="${topic}"]`)).toBeNull();
     expect(document.querySelector(`[data-topic-region="${topic}"]`)).toHaveAttribute('data-focused', 'true');
-    expect(screen.getByLabelText('节点详情').firstElementChild).toHaveTextContent(/^主题$/);
+    // 本页是主题：区域描边表示聚焦，卡片不自己弹出
+    expect(screen.queryByLabelText('节点详情')).toBeNull();
     const home = screen.getByRole('button', { name: '回到本页' });
     expect(home).toBeEnabled();
     fireEvent.click(home);
     expect(document.querySelector(`[data-topic-region="${topic}"]`)).toHaveAttribute('data-focused', 'true');
-    fireEvent.click(within(screen.getByLabelText('节点详情')).getByRole('button', { name: '打开' }));
+    fireEvent.click(screen.getByRole('button', { name: '主题：投资' }));
     expect(callbacks.onOpenPage).toHaveBeenCalledWith('questions/投资.md');
     slot.remove();
   });
