@@ -344,7 +344,7 @@
   font-size: 0.92em;
 }
 /* 表格：prose 默认只画行底线、表头不加底，空表看着就是几条横线。这里画整格边框、表头浅底、
-   格子里的段落不留段距；拖选的格子与整表选中给一层主色淡底（工具条与抓手见 TableControls）。
+   格子里的段落不留段距；选中的格子换主色淡底（工具条与抓手见 TableControls）。
    上下留白要容得下表格上方的列抓手与下沿的「新增一行」。 */
 .ProseMirror .tableWrapper {
   margin: 2rem 0 2.25rem;
@@ -358,7 +358,6 @@
 }
 .ProseMirror th,
 .ProseMirror td {
-  position: relative;
   border: 1px solid var(--border);
   padding: 6px 10px;
   vertical-align: top;
@@ -372,18 +371,13 @@
 .ProseMirror td > p {
   margin: 0;
 }
-.ProseMirror .selectedCell::after,
-.ProseMirror .tableWrapper.ProseMirror-selectednode td::after,
-.ProseMirror .tableWrapper.ProseMirror-selectednode th::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: color-mix(in srgb, var(--primary) 12%, transparent);
+/* 选中的格子直接换底色，不用 ::after 叠一层：WKWebView 里格子伪元素随 class 变化常常不重画，
+   点了抓手工具条出来了、格子却不变蓝，要等失焦才补画 */
+.ProseMirror td.selectedCell {
+  background: color-mix(in srgb, var(--primary) 12%, var(--background));
 }
-.ProseMirror .tableWrapper.ProseMirror-selectednode table {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
+.ProseMirror th.selectedCell {
+  background: color-mix(in srgb, var(--primary) 16%, var(--muted));
 }
 /* 拖选格子时浏览器自己的文字选区高亮会和格子底色叠成一团，藏掉 */
 .ProseMirror:has(.selectedCell) ::selection {

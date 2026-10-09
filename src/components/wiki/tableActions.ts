@@ -227,10 +227,17 @@ function deleteBySelection(editor: Editor): boolean {
 /**
  * 优先级要压过表格插件自己的 Backspace（它只认「所有格子都选中」才删表），
  * 不是整行 / 整列 / 整表选区时一律放行，不影响正常删字与补全菜单的按键。
+ *
+ * 失焦时把格子选区收回成光标：工具条只在编辑器有焦点时出，而格子的选中底色是装饰、失焦也留着，
+ * 不收就会剩下「格子蓝着、工具条没了」的半截状态。点工具条与抓手都拦了 mousedown，不会触发失焦。
  */
 export const TableKeys = Extension.create({
   name: 'tableKeys',
   priority: 1000,
+  onBlur() {
+    const target = tableTarget(this.editor.state);
+    if (target && target.mode !== 'cursor') putCursor(this.editor, target.pos, target.top, target.left);
+  },
   addKeyboardShortcuts() {
     return {
       Backspace: ({ editor }) => deleteBySelection(editor),
