@@ -226,10 +226,10 @@ export function AppSidebar({
     <Sidebar collapsible="icon">
       {/* 红绿灯的空带：不画灯，只把这一条让出来并留成拖拽区。非 macOS 没有灯也没有覆盖式标题栏 */}
       {isMac
-        ? <div data-tauri-drag-region className="h-[38px] shrink-0" />
+        ? <div data-tauri-drag-region="deep" className="h-[38px] shrink-0" />
         : <div className="h-2 shrink-0" />}
       <SidebarHeader className={ICON_INSET}>
-        <div data-tauri-drag-region className="flex h-8 items-center gap-2 overflow-hidden p-0.5">
+        <div data-tauri-drag-region="deep" className="flex h-8 items-center gap-2 overflow-hidden p-0.5">
           <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-foreground text-background">
             <BookOpen aria-hidden="true" className="size-3.5" />
           </span>

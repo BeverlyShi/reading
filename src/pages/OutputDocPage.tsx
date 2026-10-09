@@ -173,7 +173,7 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
       {/* 顶栏：返回 + 标题（可改） + 保存状态。pt-4 让开 macOS overlay 标题栏那条；
           Windows 有原生标题栏，不用让也不用拖拽区 */}
       <div
-        data-tauri-drag-region={isMac || undefined}
+        data-tauri-drag-region={isMac ? 'deep' : undefined}
         className={cn(
           'flex items-center gap-2 h-12 shrink-0 px-3 border-b border-border',
           isMac ? 'pt-4' : 'pt-1',

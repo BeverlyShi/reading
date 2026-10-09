@@ -222,7 +222,7 @@ export function FeedManagerPane({ onOpenInbox }: {
 
   return (
     <>
-      <div data-tauri-drag-region className="flex min-h-9 shrink-0 items-center gap-3">
+      <div data-tauri-drag-region="deep" className="flex min-h-9 shrink-0 items-center gap-3">
         <Breadcrumb
           className="flex-1"
           items={[{ label: '订阅', onClick: onOpenInbox }, { label: '发现' }]}

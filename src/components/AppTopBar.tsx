@@ -88,7 +88,7 @@ export function AppTopBar({
 
   return (
     <div
-      data-tauri-drag-region
+      data-tauri-drag-region="deep"
       className={cn(
         'h-11 flex items-center shrink-0 gap-2 pr-3 select-none border-b border-border/50',
         'transition-all duration-300 ease-in-out overflow-hidden pl-6',
