@@ -739,7 +739,7 @@ describe('KnowledgeMap', () => {
     graph.nodes.push({ id: 'page:questions/空.md', type: 'question', title: '空', summary: '', available: true, outputCitations: 0 });
     layout.positions['page:questions/空.md'] = { x: 2000, y: 2000 };
     mount();
-    expect(regionRect('page:questions/空.md')).toEqual({ x: 1920, y: 1934, width: 160, height: 112 });
+    expect(regionRect('page:questions/空.md')).toEqual({ x: 1900, y: 1930, width: 200, height: 120 });
     fireEvent.change(screen.getByRole('combobox'), { target: { value: '投资' } });
     expect(screen.getByRole('option')).toHaveTextContent('主题 · 投资');
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });

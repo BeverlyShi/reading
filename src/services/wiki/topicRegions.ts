@@ -6,8 +6,8 @@ import { satelliteBookOf } from './satellites';
 export const REGION_PADDING = 20;
 /** 区域顶部给主题名留的一条带：成员不会顶到标题 */
 export const REGION_TITLE_BAND = 20;
-export const REGION_MIN_WIDTH = 160;
-export const REGION_MIN_HEIGHT = 112;
+export const REGION_MIN_WIDTH = 200;
+export const REGION_MIN_HEIGHT = 120;
 /** 区域圆角 */
 export const REGION_RADIUS = 12;
 /** 相邻区域之间至少留的空隙：布局与「区域不相交」验收都按它 */

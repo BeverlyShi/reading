@@ -123,13 +123,13 @@ describe('topicRegionRect', () => {
     });
   });
 
-  it('不足最小尺寸时以中心撑到 160×112', () => {
+  it('不足最小尺寸时以中心撑到 200×120', () => {
     const rect = topicRegionRect([{ x: 100, y: 50 }], { x: 0, y: 0 });
-    expect(rect).toMatchObject({ x: 20, y: -16, width: 160, height: 112, rx: 12 });
+    expect(rect).toMatchObject({ x: 0, y: -20, width: 200, height: 120, rx: 12 });
   });
 
   it('没有成员用主题自己的坐标为中心画最小尺寸', () => {
-    expect(topicRegionRect([], { x: 10, y: 20 })).toMatchObject({ x: -70, y: -46, width: 160, height: 112, rx: 12 });
+    expect(topicRegionRect([], { x: 10, y: 20 })).toMatchObject({ x: -90, y: -50, width: 200, height: 120, rx: 12 });
   });
 });
 
