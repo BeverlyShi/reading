@@ -77,7 +77,7 @@ export function fitLabel(title: string, maxWidth: number): string {
 
 const shortLabel = (title: string) => fitLabel(title, GRAPH_NODE_WIDTH - 12);
 
-export function GraphNodeGlyph({ node, x, y, focused, previewed, cited, labelVisible = true, satellite, dimmed, onClick, onDoubleClick, onPointerDown, onPointerEnter, onPointerLeave }: {
+export function GraphNodeGlyph({ node, x, y, focused, previewed, cited, labelVisible = true, labelScale, satellite, dimmed, onClick, onDoubleClick, onPointerDown, onPointerEnter, onPointerLeave }: {
   node: RelationMapNode;
   x: number;
   y: number;
@@ -85,6 +85,11 @@ export function GraphNodeGlyph({ node, x, y, focused, previewed, cited, labelVis
   previewed?: boolean;
   cited?: boolean;
   labelVisible?: boolean;
+  /**
+   * 名字反向放大的倍数（地图抽屉缩到 0.75 倍时传 1/0.75，屏幕上仍是原字号），同时给字加一圈底色描边，
+   * 压在线与区域上也读得清。不传 = 原样
+   */
+  labelScale?: number;
   /** 贴在原文旁的内容总结 / 摘录：图形更小、命中区缩成 20×20 */
   satellite?: boolean;
   dimmed?: boolean;
@@ -142,9 +147,12 @@ export function GraphNodeGlyph({ node, x, y, focused, previewed, cited, labelVis
       {labelVisible && (
         <>
           <defs><clipPath id={clipId}><rect x={-GRAPH_NODE_WIDTH / 2} y={3} width={GRAPH_NODE_WIDTH} height={17} /></clipPath></defs>
-          <text x={0} y={14} textAnchor="middle" fontSize={minor ? 11 : 12} fontWeight={node.type === 'book' ? 600 : undefined} fill={minor ? 'var(--muted-foreground)' : 'var(--foreground)'} clipPath={`url(#${clipId})`}>
-            {shortLabel(node.title)}
-          </text>
+          <g transform={labelScale ? `translate(0 3) scale(${labelScale}) translate(0 -3)` : undefined}>
+            {/* design-token-exception: 字的底色描边（halo），SVG 文字描边不是 lucide 图标 */}
+            <text x={0} y={14} textAnchor="middle" fontSize={minor ? 11 : 12} fontWeight={node.type === 'book' ? 600 : undefined} fill={minor ? 'var(--muted-foreground)' : 'var(--foreground)'} stroke={labelScale ? '#fafafa' : undefined} strokeWidth={labelScale ? 3 : undefined} strokeLinejoin="round" paintOrder="stroke" clipPath={`url(#${clipId})`}>
+              {shortLabel(node.title)}
+            </text>
+          </g>
         </>
       )}
     </g>

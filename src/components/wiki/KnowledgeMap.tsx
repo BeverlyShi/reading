@@ -12,6 +12,7 @@ import { fitLabel, GraphNodeGlyph, GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH, INK, Map
 import { MAP_CATEGORIES, mapCategoryOf } from './wikiVisuals';
 import { useKnowledgeMapLayout } from './useKnowledgeMapLayout';
 import { estimatePinWidth, offscreenPins, PIN_HEIGHT, type PinTarget } from './mapPins';
+import { useMapHoverStore } from '@/stores/mapHoverStore';
 
 const TYPES: RelationMapNodeType[] = MAP_CATEGORIES.flatMap(category => category.types);
 const typeLabel = (type: RelationMapNodeType) => mapCategoryOf(type).label;
@@ -21,6 +22,10 @@ const CARD_WIDTH = 236;
 const COMPACT_MIN_SCALE = 0.75;
 /** 不在强调范围里的节点、区域与线画成背景的不透明度 */
 const BACKGROUND_OPACITY = 0.28;
+/** 抽屉小图的点阵底 */
+const DRAWER_GRID = { backgroundImage: 'radial-gradient(#e5e5e5 1px, transparent 1px)', backgroundSize: '16px 16px' } as const;
+/** 抽屉小图右下角工具组里的按钮 */
+const DRAWER_TOOL = 'flex size-6 items-center justify-center rounded-md text-foreground/70 hover:bg-muted hover:text-foreground disabled:cursor-default disabled:opacity-40';
 /** 本篇新连上的线（与屏外那一端的指引签）闪多久 */
 const FLASH_MS = 1200;
 
@@ -126,6 +131,8 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const outputEmpty = !!output && output.citedRels.size === 0;
   /** 挂在某一页边上的局部小图；整库嵌入（无中心）虽然也不开浮层，但按完整地图的版式排 */
   const compact = embedded && !!centerId;
+  /** 主题工作区地图抽屉里的那张小图：卡片外观、字号反缩放、横排工具组、图例，并与下方列表悬停联动 */
+  const drawer = compact && bare;
   /** 内容总结与摘录是贴在原文旁的卫星：不进力导向，坐标由原文派生 */
   const satelliteBooks = useMemo(() => satelliteBookOf(graph), [graph]);
   const layoutGraph = useMemo<RelationMap>(() => ({
@@ -148,6 +155,15 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const focusContext = useRef({ root, centerId });
   const [locateId, setLocateId] = useState<string | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
+  const listHover = useMapHoverStore(s => (drawer ? s.id : null));
+  const setSharedHover = useMapHoverStore(s => s.set);
+  /** 地图上自己悬停的优先；抽屉里再看列表那边停在哪 */
+  const hoverAny = hoverId ?? listHover;
+  useEffect(() => {
+    if (!drawer) return;
+    setSharedHover(hoverId);
+  }, [drawer, hoverId, setSharedHover]);
+  useEffect(() => () => { if (drawer) setSharedHover(null); }, [drawer, setSharedHover]);
   const [types, setTypes] = useState(() => new Set(TYPES));
   const [fitRequested, setFitRequested] = useState(!centerId);
   /** 整库嵌入：用户动手（拖动、缩放、聚焦、定位、搜索）之前，画布尺寸变了就重新铺开全部 */
@@ -216,7 +232,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     return term ? graph.nodes.filter(n => scope?.has(n.id) !== false && n.title.toLocaleLowerCase().includes(term)) : [];
   }, [graph, query, scope]);
   const highlights = useMemo(() => {
-    const id = hoverId ?? focused?.id;
+    const id = hoverAny ?? focused?.id;
     if (!id) return null;
     const result = new Set([id]);
     if (nodes.get(id)?.type === 'question') {
@@ -228,7 +244,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
       if (edge.target === id) result.add(edge.source);
     }
     return result;
-  }, [graph, nodes, members, hoverId, focused?.id]);
+  }, [graph, nodes, members, hoverAny, focused?.id]);
 
   const inBackground = (id: string) => !!emphasis && !emphasis.has(id);
 
@@ -542,9 +558,11 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   })();
   const attachment = focused ? describeAttachment(focused, graph) : null;
   /** 文字按缩放分层；悬停或聚焦的节点始终出字 */
-  const labelShown = (node: RelationMapNode) => hoverId === node.id || focused?.id === node.id || labelVisibleAt(node.type, tierScale, satelliteBooks.has(node.id));
+  const labelShown = (node: RelationMapNode) => hoverAny === node.id || focused?.id === node.id || labelVisibleAt(node.type, tierScale, satelliteBooks.has(node.id));
   const homeLabel = centerId ? '回到本页' : '显示全部';
-  const activeId = hoverId ?? focused?.id;
+  /** 抽屉里倍率可能低到 0.75，字跟着缩到 9px 读不清：按倍率反向放大，屏幕上保持原字号 */
+  const labelScale = drawer ? Math.max(1, Math.min(1 / view.scale, 1 / COMPACT_MIN_SCALE)) : undefined;
+  const activeId = hoverAny ?? focused?.id;
   /** 悬停 / 聚焦的节点引用了哪些主题：这些区域描边，与区域自己被聚焦时同一种 */
   const linkedTopics = new Set(topicLinks.filter(link => link.nodeId === activeId).map(link => link.topicId));
   /** 正在闪的边在本篇之外的那一端：它要是在屏外，指引签跟着闪 */
@@ -601,7 +619,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   if (!portalTarget) return null;
   return createPortal(
     <div data-knowledge-map={embedded ? 'embedded' : 'true'} className={compact ? 'w-full' : embedded ? 'h-full w-full' : 'fixed inset-0 z-[70] flex items-center justify-center bg-black/35 p-4'} onClick={embedded ? undefined : onClose}>
-      <div ref={dialogRef} role={embedded ? 'region' : 'dialog'} aria-modal={embedded ? undefined : true} aria-label="知识库地图" className={compact ? `flex ${output ? 'h-[520px]' : 'h-[460px]'} w-full flex-col bg-background` : embedded ? 'flex h-full w-full flex-col bg-background' : 'flex h-[min(720px,82vh)] w-[min(1200px,92%)] flex-col rounded-xl bg-background p-5 shadow-2xl'} onClick={e => e.stopPropagation()}>
+      <div ref={dialogRef} role={embedded ? 'region' : 'dialog'} aria-modal={embedded ? undefined : true} aria-label="知识库地图" style={drawer ? DRAWER_GRID : undefined} className={drawer ? 'flex h-[300px] w-full flex-col overflow-hidden rounded-[10px] border border-[#ebebeb] bg-[#fafafa]' : compact ? `flex ${output ? 'h-[520px]' : 'h-[460px]'} w-full flex-col bg-background` : embedded ? 'flex h-full w-full flex-col bg-background' : 'flex h-[min(720px,82vh)] w-[min(1200px,92%)] flex-col rounded-xl bg-background p-5 shadow-2xl'} onClick={e => e.stopPropagation()}>
         {(embedded && !centerId) || (compact && bare) ? null : (
           <header className="flex items-start gap-4">
             <div className="min-w-0 flex-1"><h2 className={embedded ? 'text-[11px] font-semibold' : 'text-sm font-semibold'}>{embedded ? '局部关系图' : '知识库地图'}</h2></div>
@@ -645,7 +663,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
                 {regions.map(({ node, rect }) => {
                   const isFocused = focused?.id === node.id;
                   const linked = !isFocused && linkedTopics.has(node.id);
-                  const outlined = isFocused || linked;
+                  const outlined = isFocused || linked || (drawer && listHover === node.id);
                   const background = inBackground(node.id);
                   // design-token-exception: 主题区域是自绘图形的灰阶底与聚焦描边
                   return <rect key={node.id} data-topic-region={node.id} data-focused={isFocused || undefined} data-linked={linked || undefined} x={rect.x} y={rect.y} width={rect.width} height={rect.height} rx={rect.rx} fill={INK[100]} stroke={outlined ? 'var(--foreground)' : 'none'} strokeWidth={outlined ? 1 : undefined} pointerEvents="none" opacity={background ? BACKGROUND_OPACITY : undefined} data-background={background || undefined} style={{ mixBlendMode: 'multiply' }} />;
@@ -666,7 +684,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
                 })}
                 {glyphNodes.map(node => {
                   const satellite = satelliteBooks.has(node.id);
-                  const glyph = <GraphNodeGlyph key={node.id} node={node} {...positions[node.id]} satellite={satellite} focused={focused?.id === node.id} previewed={node.page ? openRels?.has(node.page.rel) : false} cited={output && node.page && node.id !== centerId ? output.citedRels.has(node.page.rel) : undefined} labelVisible={labelShown(node)} dimmed={!!highlights && !highlights.has(node.id)} onClick={() => { if (performance.now() >= suppressClickUntil.current) { markInteracted(); setFocusId(node.id); setCardId(node.id); } }} onDoubleClick={() => open(node)} onPointerDown={satellite ? e => e.stopPropagation() : e => pointerDown(e, node.id)} onPointerEnter={() => setHoverId(node.id)} onPointerLeave={() => setHoverId(null)} />;
+                  const glyph = <GraphNodeGlyph key={node.id} node={node} {...positions[node.id]} satellite={satellite} focused={focused?.id === node.id} previewed={node.page ? openRels?.has(node.page.rel) : false} cited={output && node.page && node.id !== centerId ? output.citedRels.has(node.page.rel) : undefined} labelVisible={labelShown(node)} labelScale={labelScale} dimmed={!!highlights && !highlights.has(node.id)} onClick={() => { if (performance.now() >= suppressClickUntil.current) { markInteracted(); setFocusId(node.id); setCardId(node.id); } }} onDoubleClick={() => open(node)} onPointerDown={satellite ? e => e.stopPropagation() : e => pointerDown(e, node.id)} onPointerEnter={() => setHoverId(node.id)} onPointerLeave={() => setHoverId(null)} />;
                   // 背景节点包一层降不透明度，叠在节点自己的悬停 / 聚焦淡化之上
                   return inBackground(node.id) ? <g key={node.id} data-background opacity={BACKGROUND_OPACITY}>{glyph}</g> : glyph;
                 })}
@@ -675,14 +693,23 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
                     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); open(node); }
                   }}>
                     <title>{`主题：${node.title}`}</title>
-                    <text x={rect.x + 20} y={rect.y + 24} fontSize={12} fontWeight={600} fill={INK[500]}>{fitLabel(node.title, rect.width - 40)}</text>
+                    <text x={rect.x + 20} y={rect.y + 24} fontSize={12 * (labelScale ?? 1)} fontWeight={600} fill={INK[500]}>{fitLabel(node.title, (rect.width - 40) / (labelScale ?? 1))}</text>
                   </g>
                 ))}
               </g>
             </svg>
             {(loading || layout.busy) && <div role="status" className="pointer-events-none absolute top-3 left-3 rounded bg-background/90 px-3 py-2 text-[11px] text-muted-foreground">{loading ? '正在读取知识库…' : '正在计算地图位置…'}</div>}
             {!loading && !layout.busy && !error && !layout.error && !visible.size && <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-[13px] text-muted-foreground"><p>{!graph.nodes.length ? '知识库中还没有页面' : '当前类型筛选下没有结果'}</p>{!!graph.nodes.length && <button type="button" className="text-primary underline" onClick={clearFilters}>清除筛选</button>}</div>}
-            {compact
+            {/* 四边渐隐：卡片边缘把区域与连线柔和地收住，不像被硬切 */}
+            {drawer && <div aria-hidden="true" className="pointer-events-none absolute inset-0 shadow-[inset_0_0_20px_6px_#fafafa]" />}
+            {drawer
+              ? <div className="absolute right-2 bottom-2 z-[6] flex items-center rounded-lg border border-border bg-background p-0.5 shadow-xs">
+                <button type="button" aria-label="缩小" title="缩小" className={DRAWER_TOOL} onClick={() => zoomBy(1 / 1.25)}><Minus className="size-3" /></button>
+                <button type="button" aria-label="放大" title="放大" className={DRAWER_TOOL} onClick={() => zoomBy(1.25)}><Plus className="size-3" /></button>
+                <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border" />
+                <button type="button" aria-label={homeLabel} title={homeLabel} disabled={homeDisabled} className={DRAWER_TOOL} onClick={returnHome}><LocateFixed className="size-3" /></button>
+              </div>
+              : compact
               ? <button type="button" disabled={homeDisabled} onClick={returnHome} className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-border bg-background/95 px-4 py-1.5 text-[11px] shadow-sm hover:bg-muted disabled:cursor-default disabled:opacity-40">{homeLabel}</button>
               : <div className="absolute right-3 bottom-3 flex flex-col overflow-hidden rounded-md border border-border bg-background shadow-sm">
                 <button type="button" aria-label="放大" className="flex size-7 items-center justify-center hover:bg-muted" onClick={() => zoomBy(1.25)}><Plus className="size-3" /></button>
@@ -713,6 +740,11 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
           </div>
         </div>
       </div>
+      {drawer && (
+        <div aria-label="图例" className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 pt-2.5 text-[11px] text-muted-foreground">
+          {MAP_CATEGORIES.map(category => <span key={category.key} className="flex items-center gap-1"><MapCategorySwatch category={category.key} on />{category.label}</span>)}
+        </div>
+      )}
     </div>, portalTarget,
   );
 }

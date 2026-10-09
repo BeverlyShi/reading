@@ -83,16 +83,16 @@ describe('TopicMapList', () => {
     expect(cited()).toEqual([]);
   });
 
-  it('组 2「关联的内容」：框里链出去的，右边是类型 · 挂在哪；点行在标签里开', async () => {
+  it('框外按区域分组：组名=区域名（主题本身被引用标「被引用」），行里只写类型，没区域的进「其他」；点行在标签里开、点组名开主题', async () => {
     const index = await fixtureIndex();
     const { handlers } = renderList(index, null);
-    const linked = screen.getByRole('region', { name: '关联的内容' });
-    expect(rows(linked)).toEqual([
-      '外部书原文 · 外部主题', '原书已不可用（b9）原文 · 美债', '别的总结总结 · 外部主题', '利率概念', '外部主题主题', '外面摘录摘录 · 《外部书》',
-    ]);
-    fireEvent.click(within(linked).getByRole('button', { name: /^外部书/ }));
+    expect(screen.getAllByRole('region').map(region => region.getAttribute('aria-label'))).toEqual(['本主题 · 美债', '外部主题', '其他']);
+    const ext = screen.getByRole('region', { name: '外部主题' });
+    expect(rows(ext)).toEqual(['外部书原文', '别的总结总结', '外面摘录摘录']);
+    expect(rows(screen.getByRole('region', { name: '其他' }))).toEqual(['原书已不可用（b9）原文', '利率概念']);
+    fireEvent.click(within(ext).getByRole('button', { name: /^外部书/ }));
     expect(handlers.onOpenPage).toHaveBeenLastCalledWith('book:b5');
-    fireEvent.click(within(linked).getByRole('button', { name: /^外部主题/ }));
+    fireEvent.click(within(ext).getByRole('button', { name: '外部主题被引用' }));
     expect(handlers.onOpenPage).toHaveBeenLastCalledWith(OTHER_TOPIC);
     fireEvent.click(within(members()).getByRole('button', { name: /^入门笔记/ }));
     expect(handlers.onOpenPage).toHaveBeenLastCalledWith(NOTE);
@@ -100,14 +100,21 @@ describe('TopicMapList', () => {
     expect(handlers.onOpenPage).toHaveBeenLastCalledWith('book:b1');
   });
 
-  it('索引里新增一条链接：组 2 立即多出一行；删掉又没了，组 2 空了整组不出', async () => {
+  it('当前这篇浅底标「本页」', async () => {
+    const index = await fixtureIndex();
+    renderList(index, NOTE);
+    const current = within(members()).getByRole('button', { current: 'page' });
+    expect(current.textContent).toBe('入门笔记本页');
+  });
+
+  it('索引里新增一条链接：框外立即多出那块区域的一组；删掉又没了', async () => {
     const index = await fixtureIndex({
       [TOPIC]: ['---\nbook_ids: [b1]\n---\n\n正文\n', 1],
       [NOTE]: ['---\nrelations:\n  parent: [美债]\n---\n\n[[book:b1]]\n', 2],
       [RATE]: FILES[RATE],
     });
     const { rerender } = renderList(index, NOTE);
-    expect(screen.queryByRole('region', { name: '关联的内容' })).toBeNull();
+    expect(screen.getAllByRole('region')).toHaveLength(1);
     const linkedIndex = updateWikiIndexPage(index, NOTE, '---\nrelations:\n  parent: [美债]\n---\n\n[[book:b1]] [[利率]]\n', 3);
     rerender(linkedIndex);
     // 只被一个主题的总结链到：利率进了框里
@@ -115,16 +122,16 @@ describe('TopicMapList', () => {
     const outside = updateWikiIndexPage(linkedIndex, NOTE, '---\nrelations:\n  parent: [美债]\n---\n\n[[book:b1]] [[外部书摘]]\n', 4);
     const withOther = updateWikiIndexPage(outside, 'questions/别处.md', '---\nbook_ids: [b5]\n---\n\n正文\n', 1);
     rerender(updateWikiIndexPage(withOther, 'excerpts/外部书摘.md', '---\nbook_id: b5\n---\n\n一段\n', 1));
-    expect(rows(screen.getByRole('region', { name: '关联的内容' }))).toEqual(['外部书摘摘录 · 《外部书》']);
+    expect(rows(screen.getByRole('region', { name: '别处' }))).toEqual(['外部书摘摘录']);
     rerender(updateWikiIndexPage(withOther, NOTE, '---\nrelations:\n  parent: [美债]\n---\n\n[[book:b1]]\n', 5));
-    expect(screen.queryByRole('region', { name: '关联的内容' })).toBeNull();
+    expect(screen.queryByRole('region', { name: '别处' })).toBeNull();
   });
 
-  it('主题里什么都没有：组 1 只剩添加 / 导入两行，不写占位', async () => {
+  it('主题里什么都没有：只剩组名行和添加 / 导入两个按钮，不写占位', async () => {
     const index = await fixtureIndex({ [TOPIC]: ['正文\n', 1] });
     renderList(index, null);
-    expect(within(members()).getAllByRole('button').map(button => button.textContent)).toEqual(['添加资料', '导入']);
-    expect(screen.queryByRole('region', { name: '关联的内容' })).toBeNull();
+    expect(within(members()).getAllByRole('button').map(button => button.getAttribute('aria-label') ?? button.textContent)).toEqual(['添加资料', '导入']);
+    expect(screen.getAllByRole('region')).toHaveLength(1);
     expect(screen.queryByText(/还没有/)).toBeNull();
   });
 

@@ -4,18 +4,20 @@
  *   · 组 1「本主题」= 地图上主题区域框住的全部内容（topicMembers）：原文在前，每本原文下面缩进挂它的
  *     内容总结与摘录（地图上贴在原文旁的卫星），然后主题总结 → 概念 → 实体，各类按最近时间倒序。
  *     焦点页（聚焦标签对应的 wiki 页）引用了的条目标「本篇引用」。
- *   · 组 2「关联的内容」= 框里的内容与主题页自己用 `[[ ]]` 链接出去、落在框外的一切；反向链接与
- *     parent / related / depends / conflict 声明关系不算。右侧文字与 `[[` 菜单同一口径。
+ *     焦点页自己标「本页」。
+ *   · 其余各组 = 框里的内容与主题页自己用 `[[ ]]` 链接出去、落在框外的一切，按它落在地图上哪块主题区域分组：
+ *     一组对应一块区域，组名就是区域名（「挂在哪」由组名交代，行里只写类型）；主题本身被链接的标「被引用」；
+ *     不在任何区域里的（没归属的原文、被多个主题用到的概念实体等）收进最后的「其他」。
+ *     反向链接与 parent / related / depends / conflict 声明关系不算。
  *
- * 纯函数吃关系图，与抽屉上半的地图同源：索引一变（含编辑器草稿并进索引）两边同时跟上。
+ * 纯函数只吃关系图，与抽屉上半的地图同源：索引一变（含编辑器草稿并进索引）两边同时跟上。
  */
 
 import type { Book } from '@/types/book';
 import type { RelationMap, RelationMapNode, RelationMapNodeType } from '@/services/wiki/relationMapTypes';
-import type { WikiIndex } from '@/services/wiki/wikiIndex';
 import { satelliteBookOf } from '@/services/wiki/satellites';
 import { topicMembers } from '@/services/wiki/topicRegions';
-import { bookRecent, bookReferenceDetail, pageReferenceDetail, referenceDetailContext } from './wikiLinkCandidates';
+import { bookRecent } from './wikiLinkCandidates';
 
 export type TopicListRow = {
   /** 图里的节点 id（`page:<rel>` / `book:<id>`） */
@@ -30,13 +32,30 @@ export type TopicListRow = {
   label: string;
   /** 原文下面缩进列出的内容总结与摘录 */
   satellites?: TopicListRow[];
+  /** 焦点页本身（标「本页」） */
+  current?: boolean;
+};
+
+/** 框外的一块主题区域（或最后的「其他」）里被链接到的内容 */
+export type TopicListGroup = {
+  /** 主题节点 id；「其他」组为 null */
+  topicId: string | null;
+  title: string;
+  /** 主题页的 rel，点组名打开；「其他」组没有 */
+  rel?: string;
+  /** 主题本身被框里的内容链接了 */
+  cited: boolean;
+  /** 可以为空：只有主题本身被链接 */
+  rows: TopicListRow[];
 };
 
 export type TopicListing = {
   members: TopicListRow[];
-  /** 为空时整组不出 */
-  linked: TopicListRow[];
+  /** 框外各区域，按区域名排，「其他」在最后；为空时整块不出 */
+  linked: TopicListGroup[];
 };
+
+export const OTHER_GROUP_TITLE = '其他';
 
 const TYPE_LABEL: Partial<Record<RelationMapNodeType, string>> = {
   book: '原文', source: '内容总结', excerpt: '摘录', output: '总结', concept: '概念', entity: '实体', question: '主题',
@@ -49,19 +68,19 @@ const LINKED_RANK: Partial<Record<RelationMapNodeType, number>> = {
   book: 0, source: 1, output: 1, concept: 2, entity: 3, question: 4, excerpt: 5,
 };
 
-export function topicListing({ graph, topicId, focusId, books, index }: {
+export function topicListing({ graph, topicId, focusId, books }: {
   graph: RelationMap;
   /** 主题节点 `page:<主题 rel>` */
   topicId: string;
   /** 焦点页节点；停在主题概览或原文标签时为 null，不标「本篇引用」 */
   focusId: string | null;
   books: Book[];
-  index: WikiIndex;
 }): TopicListing {
   const nodes = new Map(graph.nodes.map(node => [node.id, node]));
   const relations = graph.edges.flatMap(edge => edge.relations);
   const bookById = new Map(books.map(book => [book.id, book]));
-  const members = topicMembers(graph).get(topicId) ?? new Set<string>();
+  const regions = topicMembers(graph);
+  const members = regions.get(topicId) ?? new Set<string>();
 
   // 焦点页引用的：它连出去的 [[链接]]（含 [[book:…]]）与页头 book_ids 归属
   const cited = new Set(focusId && focusId !== topicId
@@ -79,6 +98,7 @@ export function topicListing({ graph, topicId, focusId, books, index }: {
   });
   const memberRow = (node: RelationMapNode): TopicListRow => {
     const type = TYPE_LABEL[node.type] ?? '';
+    if (node.id === focusId) return { ...row(node, '本页'), current: true };
     return row(node, cited.has(node.id) ? `本篇引用 · ${type}` : type);
   };
 
@@ -104,10 +124,32 @@ export function topicListing({ graph, topicId, focusId, books, index }: {
     .map(id => nodes.get(id))
     .filter((node): node is RelationMapNode => !!node && LINKED_RANK[node.type] !== undefined)
     .sort((a, b) => LINKED_RANK[a.type]! - LINKED_RANK[b.type]! || byRecent(a, b));
-  const detailContext = referenceDetailContext(index, books);
-  const linked = linkedNodes.map(node => row(node, node.type === 'book'
-    ? bookReferenceDetail(node.bookId!, detailContext)
-    : node.page ? pageReferenceDetail(node.page, detailContext) : TYPE_LABEL[node.type] ?? ''));
+
+  // 按落在哪块区域分组：主题本身被链接 = 组名标「被引用」；落在多块区域交叠处的，归名字排前的那块
+  const regionTitles = new Map([...regions.keys()].map(id => [id, nodes.get(id)?.title ?? id]));
+  const byTitle = (a: string, b: string) => regionTitles.get(a)!.localeCompare(regionTitles.get(b)!);
+  const groups = new Map<string | null, TopicListGroup>();
+  const groupOf = (id: string | null): TopicListGroup => {
+    let group = groups.get(id);
+    if (!group) {
+      const page = id ? nodes.get(id)?.page : undefined;
+      group = { topicId: id, title: id ? regionTitles.get(id)! : OTHER_GROUP_TITLE, ...(page ? { rel: page.rel } : {}), cited: false, rows: [] };
+      groups.set(id, group);
+    }
+    return group;
+  };
+  for (const node of linkedNodes) {
+    if (node.type === 'question' && regions.has(node.id)) {
+      groupOf(node.id).cited = true;
+      continue;
+    }
+    const home = [...regions.entries()].filter(([id, set]) => id !== topicId && set.has(node.id)).map(([id]) => id).sort(byTitle)[0] ?? null;
+    groupOf(home).rows.push(row(node, TYPE_LABEL[node.type] ?? ''));
+  }
+  const linked = [...groups.values()].sort((a, b) => {
+    if (!a.topicId || !b.topicId) return a.topicId ? -1 : b.topicId ? 1 : 0;
+    return byTitle(a.topicId, b.topicId);
+  });
 
   return { members: memberRows, linked };
 }
