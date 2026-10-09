@@ -152,7 +152,7 @@ export function MaterialsPage({
 
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-background">
-      <div data-tauri-drag-region="deep" className="flex min-h-[58px] shrink-0 items-center gap-2 px-6 pt-2.5 pb-3">
+      <div data-tauri-drag-region="deep" className="flex min-h-[50px] shrink-0 items-center gap-2 px-6 pt-0.5 pb-3">
         <nav aria-label="资料导航" className="flex min-w-0">
           <Breadcrumb items={[{ label: '工作台', onClick: onOpenWorkbenchHome }, { label: '资料' }]} />
         </nav>

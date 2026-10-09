@@ -27,7 +27,7 @@
  * - 右键：「订阅」行只有新建主题；主题有重命名 / 全部标记已看 / 删除主题（只拆主题，源回未分类）；
  *   「未分类」没有右键。新建的主题直接进入行内改名。
  *
- * 顶上先空出一条 38px 的拖拽带给 macOS overlay 标题栏的红绿灯：灯在 x≈12–66，
+ * 顶上先空出一条 30px 的拖拽带给 macOS overlay 标题栏的红绿灯：灯在 x≈12–66，
  * 所以折叠态的窄栏也得比 shadcn 默认的 3rem 宽（见 App.tsx 里覆盖的 --sidebar-width-icon）。
  * Windows 有原生标题栏，这一条只留一点点留白。
  *
@@ -226,7 +226,7 @@ export function AppSidebar({
     <Sidebar collapsible="icon">
       {/* 红绿灯的空带：不画灯，只把这一条让出来并留成拖拽区。非 macOS 没有灯也没有覆盖式标题栏 */}
       {isMac
-        ? <div data-tauri-drag-region="deep" className="h-[38px] shrink-0" />
+        ? <div data-tauri-drag-region="deep" className="h-[30px] shrink-0" />
         : <div className="h-2 shrink-0" />}
       <SidebarHeader className={ICON_INSET}>
         <div data-tauri-drag-region="deep" className="flex h-8 items-center gap-2 overflow-hidden p-0.5">
@@ -423,7 +423,7 @@ export function AppSidebar({
         onClick={toggleSidebar}
         aria-label={collapsed ? '展开侧栏' : '折叠侧栏'}
         title={collapsed ? '展开侧栏（⌘B）' : '折叠侧栏（⌘B）'}
-        className="absolute top-[46px] right-0 z-20 flex size-[22px] translate-x-1/2 items-center justify-center rounded-full border border-sidebar-border bg-background text-muted-foreground shadow-xs transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+        className="absolute top-[38px] right-0 z-20 flex size-[22px] translate-x-1/2 items-center justify-center rounded-full border border-sidebar-border bg-background text-muted-foreground shadow-xs transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
       >
         <ChevronLeft className={cn('size-3 transition-transform', collapsed && 'rotate-180')} />
       </button>

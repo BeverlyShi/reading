@@ -174,7 +174,7 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
       <div
         data-tauri-drag-region={isMac ? 'deep' : undefined}
         className={cn(
-          'flex items-center gap-2 h-12 shrink-0 px-3 pt-2 border-b border-border',
+          'flex items-center gap-2 h-10 shrink-0 px-3 border-b border-border',
         )}
       >
         <button
