@@ -14,7 +14,7 @@ async function build(files: Record<string, string>) {
     listTree: async () => Object.keys(files).map(rel => ({ relPath: rel, name: rel.split('/').pop()!, isDir: false })),
     readFile: async rel => files[rel] ?? '',
   });
-  return buildRelationMap(index, [{ id: 'b1', title: '书一' }, { id: 'b2', title: '书二' }, { id: 'b3', title: '书三' }]);
+  return buildRelationMap(index, [{ id: 'b1', title: '书一' }, { id: 'b2', title: '书二' }, { id: 'b3', title: '书三' }, { id: 'b4', title: '书四' }]);
 }
 
 const files: Record<string, string> = {
@@ -27,6 +27,7 @@ const files: Record<string, string> = {
   'sources/书一总结.md': page('book_id: b1'),
   'sources/书二总结.md': page('book_id: b2'),
   'sources/书三总结.md': page('book_id: b3'),
+  'sources/书四总结.md': page('book_id: b4', '[[散稿概念]]'),
   'excerpts/书一摘录.md': page('book_id: b1'),
   'concepts/独占概念.md': page(),
   'concepts/共享概念.md': page(),
@@ -94,10 +95,12 @@ describe('regionAssignment / orphanNodes', () => {
     expect(assigned.has(id('concepts/孤立概念.md'))).toBe(false);
   });
 
-  it('孤立节点 = 没主题也没连着别的内容；散稿和它引用的概念互相连着不算，书三只连着自己的总结算孤立，卫星不算', async () => {
+  it('孤立节点 = 没主题也没连着别的内容；散稿和它引用的概念互相连着不算，书三只连着自己的总结算孤立，书四的总结连出去了就不算，卫星不算', async () => {
     const orphans = orphanNodes(await build(files));
     expect(orphans.has(id('concepts/孤立概念.md'))).toBe(true);
     expect(orphans.has('book:b3')).toBe(true);
+    expect(orphans.has('book:b4')).toBe(false);
+    expect(orphans.has(id('sources/书四总结.md'))).toBe(false);
     expect(orphans.has(id('sources/书三总结.md'))).toBe(false);
     expect(orphans.has(id('输出/散稿.md'))).toBe(false);
     expect(orphans.has(id('concepts/散稿概念.md'))).toBe(false);

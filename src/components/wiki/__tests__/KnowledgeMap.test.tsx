@@ -844,7 +844,7 @@ describe('KnowledgeMap 卫星：内容总结与摘录贴在原文身上', () => 
     expect([...document.querySelectorAll('line')].some(line => line.textContent?.includes('原文书籍'))).toBe(false);
   });
 
-  it('布局 hook 收到完整图，由它自己剔掉卫星节点和与卫星相连的边', () => {
+  it('布局 hook 收到完整图，由它自己剔掉卫星节点，碰到卫星的边折算到原文上', () => {
     addExcerpt();
     mount();
     const input = layoutInputOf(layoutHook.mock.lastCall![1] as RelationMap);

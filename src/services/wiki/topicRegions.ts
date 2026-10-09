@@ -78,19 +78,22 @@ export function regionAssignment(graph: RelationMap): Map<string, string> {
 }
 
 /**
- * 孤立节点：不属于任何主题、也没有和别的内容相连（只连着自己的卫星不算）的非主题节点。
- * 卫星本身不算孤立——它跟着原文走。地图把它们收进右下角的「未归类」软区
+ * 孤立节点：不属于任何主题、也没有和别的内容相连的非主题节点。原文和它的卫星算一体：
+ * 只连着自己的卫星不算相连，卫星连出去的线算原文的。卫星本身不算孤立——它跟着原文走。地图把它们收进右下角的「未归类」软区
  */
 export function orphanNodes(graph: RelationMap): Set<string> {
   const types = new Map(graph.nodes.map(node => [node.id, node.type]));
   const satellites = satelliteBookOf(graph);
   const topics = nodeTopics(graph);
   const linked = new Set<string>();
+  // 卫星贴在原文身上：它连出去的线算原文的线
+  const owner = (id: string) => satellites.get(id) ?? id;
   for (const edge of graph.edges) {
     if (types.get(edge.source) === 'question' || types.get(edge.target) === 'question') continue;
-    if (satellites.get(edge.source) === edge.target || satellites.get(edge.target) === edge.source) continue;
-    linked.add(edge.source);
-    linked.add(edge.target);
+    const a = owner(edge.source), b = owner(edge.target);
+    if (a === b) continue;
+    linked.add(a);
+    linked.add(b);
   }
   const result = new Set<string>();
   for (const node of graph.nodes) {

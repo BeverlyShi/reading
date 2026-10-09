@@ -27,7 +27,10 @@ export function layoutInputOf(graph: RelationMap) {
       ...(orphans.has(n.id) ? { orphan: true } : {}),
     })),
     clusters: graph.nodes.filter(n => n.type === 'question').map(n => ({ id: n.id })),
-    edges: graph.edges.filter(e => !satellites.has(e.source) && !satellites.has(e.target)).map(e => ({ source: e.source, target: e.target })),
+    // 卫星画在原文身上：碰到卫星的边折算成原文的边（只剩原文自己的去掉），布局才知道谁和谁挨着
+    edges: graph.edges
+      .map(e => ({ source: satellites.get(e.source) ?? e.source, target: satellites.get(e.target) ?? e.target }))
+      .filter(e => e.source !== e.target),
   };
 }
 
