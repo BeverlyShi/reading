@@ -1,7 +1,7 @@
 /**
  * EmbeddedBookReader — 主题工作区「原文」标签里直接读（article / pdf / epub）。
  *
- * 装的是嵌入模式的 ReaderPage：不沉浸、Esc 不离开、工具行与资料信息条在阅读器自己顶上，
+ * 装的是嵌入模式的 ReaderPage：不沉浸、Esc 不离开、工具行与文档头（书名 · 所在主题 · 放进本主题）在阅读器自己顶上，
  * 进度与整屏共用（卸载即存）、首次挂载标记已读——这些都归阅读器，这里只管外壳：
  * - 铺满标签内容区，不套 DOC_WRAP 滚动与 760 卡片，滚动与版心由阅读器自己管；
  * - 沿用原文卡片的标记（article「原文」、data-peek）与焦点上报：鼠标按下 / 焦点进来就让所在栏获得焦点；
@@ -90,7 +90,7 @@ function useIframeFocusRelay(rootRef: RefObject<HTMLElement | null>, onFocusIn: 
   }, [rootRef]);
 }
 
-export function EmbeddedBookReader({ bookId, active, onFocusIn, onRead, locate, onLocated }: {
+export function EmbeddedBookReader({ bookId, active, onFocusIn, onRead, onOpenTopic, topicRel, locate, onLocated }: {
   bookId: string;
   /** 聚焦栏的当前标签就是它：只有这时键盘翻页、Esc 才归阅读器 */
   active: boolean;
@@ -98,6 +98,10 @@ export function EmbeddedBookReader({ bookId, active, onFocusIn, onRead, locate, 
   onFocusIn: () => void;
   /** 工具行「整屏阅读」 */
   onRead: () => void;
+  /** 文档头里的所在主题 chip */
+  onOpenTopic?: (rel: string) => void;
+  /** 所在主题工作区的主题 rel：书不属于它时文档头出「放进「主题」」；不在主题工作区就不给 */
+  topicRel?: string;
   /** 待跳转位置（摘录页的「原文位置」）：阅读器就绪后跳过去 */
   locate?: string;
   /** 跳完（或确定跳不了）：调用方把待跳转位置清掉 */
@@ -106,8 +110,15 @@ export function EmbeddedBookReader({ bookId, active, onFocusIn, onRead, locate, 
   const rootRef = useRef<HTMLElement>(null);
   const onReadRef = useRef(onRead);
   onReadRef.current = onRead;
+  const onOpenTopicRef = useRef(onOpenTopic);
+  onOpenTopicRef.current = onOpenTopic;
+  const canOpenTopic = !!onOpenTopic;
   // 调用方每次渲染都给新的回调；阅读器拿到的对象保持同一个引用，免得跟着重新初始化
-  const embedded = useMemo<ReaderEmbedded>(() => ({ onOpenFullScreen: () => onReadRef.current() }), []);
+  const embedded = useMemo<ReaderEmbedded>(() => ({
+    onOpenFullScreen: () => onReadRef.current(),
+    topicRel,
+    onOpenTopic: canOpenTopic ? (rel: string) => onOpenTopicRef.current?.(rel) : undefined,
+  }), [topicRel, canOpenTopic]);
   useIframeFocusRelay(rootRef, onFocusIn);
 
   return (

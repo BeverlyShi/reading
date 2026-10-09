@@ -27,7 +27,7 @@ vi.mock('@/pages/ReaderPage', async () => {
   const noop = () => {};
   return {
     ReaderPage: ({ bookId, active, shell, embedded, locate, onLocated }: {
-      bookId: string; active?: boolean; shell: { onClose: () => void }; embedded?: { onOpenFullScreen: () => void };
+      bookId: string; active?: boolean; shell: { onClose: () => void }; embedded?: { onOpenFullScreen: () => void; topicRel?: string };
       locate?: string; onLocated?: () => void;
     }) => {
       const [tocOpen, setTocOpen] = useState(false);
@@ -39,7 +39,7 @@ vi.mock('@/pages/ReaderPage', async () => {
         active, embedded: !!embedded,
       });
       return (
-        <div data-testid="embedded-reader" data-book={bookId} data-active={String(active)} data-toc={String(tocOpen)} data-locate={locate ?? ''}>
+        <div data-testid="embedded-reader" data-book={bookId} data-active={String(active)} data-toc={String(tocOpen)} data-locate={locate ?? ''} data-topic={embedded?.topicRel ?? ''}>
           <button onClick={() => setTocOpen(true)}>打开目录</button>
           <button onClick={embedded?.onOpenFullScreen}>整屏阅读</button>
           <button onClick={onLocated}>跳完了</button>
@@ -62,7 +62,7 @@ vi.mock('@/components/wiki/KnowledgeMap', async importOriginal => {
   const { createPortal } = await import('react-dom');
   return {
     ...await importOriginal<typeof import('../KnowledgeMap')>(),
-    KnowledgeMap: ({ centerId, embedded, container, homeRequest, onExpand, onClose, onOpenPage, output, scope }: KnowledgeMapProps) => {
+    KnowledgeMap: ({ centerId, embedded, container, homeRequest, onExpand, onClose, onOpenPage, onOpenBook, output, scope }: KnowledgeMapProps) => {
       const [focus, setFocus] = useState(centerId);
       const [panned, setPanned] = useState(false);
       useEffect(() => { setFocus(centerId); setPanned(false); }, [centerId, homeRequest]);
@@ -81,6 +81,7 @@ vi.mock('@/components/wiki/KnowledgeMap', async importOriginal => {
           <button onClick={() => setPanned(true)}>平移地图</button>
           <button onClick={() => onOpenPage('concepts/某个概念.md')}>从地图打开概念</button>
           <button onClick={() => onOpenPage(centerId!.slice(5))}>从地图打开主页</button>
+          <button onClick={() => onOpenBook('b1')}>从地图打开原文</button>
           {output && <button onClick={() => output.onCite({ rel: CONCEPT, title: '某个概念' } as WikiPage)}>引用地图概念</button>}
           <button onClick={embedded ? onExpand : onClose}>{embedded ? '放大地图' : '收回地图'}</button>
         </div>, embedded ? container! : document.body,
@@ -664,11 +665,34 @@ describe('WikiPageShell · 主题工作区', () => {
     const original = screen.getByRole('article', { name: '原文' });
     expect(original).toHaveAttribute('data-peek', 'book:b1');
     expect(within(original).getByTestId('embedded-reader')).toHaveAttribute('data-book', 'b1');
+    // 主题工作区把主题 rel 交给阅读器的文档头（「放进「主题」」用）
+    expect(within(original).getByTestId('embedded-reader')).toHaveAttribute('data-topic', QUESTION);
     fireEvent.click(within(original).getByRole('button', { name: '整屏阅读' }));
     expect(onOpenBook).toHaveBeenCalledWith('b1');
 
     fireEvent.click(screen.getByRole('button', { name: '开已删资料' }));
     expect(screen.getByText('这份资料已不在全部资料中')).toBeInTheDocument();
+  });
+
+  it('放大后从全库地图打开原文：在工作区开出原文标签，大图收回、抽屉还在、原标签都在；再点只切过去', async () => {
+    const { onOpenBook } = await renderWorkspace();
+    fireEvent.click(screen.getByRole('button', { name: '开概念' }));
+    await act(async () => { fireEvent.click(screen.getByText('放大地图')); });
+    expect(screen.getByTestId('expanded-map')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('从地图打开原文'));
+    expect(onOpenBook).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('expanded-map')).not.toBeInTheDocument();
+    expect(screen.getByRole('complementary', { name: '地图' })).toBeInTheDocument();
+    expect(activePageTab()).toHaveTextContent(BOOK_TITLE);
+    expect(screen.getByRole('article', { name: '原文' })).toHaveAttribute('data-peek', 'book:b1');
+    expect(pageTabTexts()).toHaveLength(2);
+    expect(pageTabTexts().some(text => text?.includes('某个概念'))).toBe(true);
+
+    fireEvent.mouseDown(pageTabs().getByRole('tab', { name: /某个概念/ }));
+    expect(activePageTab()).toHaveTextContent('某个概念');
+    fireEvent.click(screen.getByText('从地图打开原文'));
+    expect(activePageTab()).toHaveTextContent(BOOK_TITLE);
+    expect(pageTabTexts()).toHaveLength(2);
   });
 
   it('工作区能力：回研究笔记、按 rel 关标签、按页关标签、目录开关、地图开关', async () => {

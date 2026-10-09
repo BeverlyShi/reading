@@ -87,19 +87,34 @@ function expandThemeScope(graph: ReturnType<typeof useRelationMap>['graph'], see
  * `book:<id>` 标签：article / pdf / epub 在标签里直接读（嵌入阅读器）；
  * 转写稿与已不在资料库的书仍是原文卡片（资料信息条 +「整屏阅读」+ 摘要）
  */
-function BookTabCard({ bookId, active, onFocusIn, onRead, locate, onLocated }: {
+function BookTabCard({ bookId, active, onFocusIn, onRead, onOpenTopic, topicRel, locate, onLocated }: {
   bookId: string;
   /** 聚焦栏的当前标签就是它 */
   active: boolean;
   onFocusIn: () => void;
   onRead: () => void;
+  /** 文档头里的所在主题 chip */
+  onOpenTopic: (rel: string) => void;
+  /** 主题工作区的主题 rel（文档头的「放进「主题」」）；其余页面不给 */
+  topicRel?: string;
   /** 待跳转位置（摘录页的「原文位置」）：读得了的格式才有阅读器接得住 */
   locate?: string;
   onLocated?: () => void;
 }) {
   const book = useBookStore(s => s.books.find(item => item.id === bookId));
   if (book && canReadInTab(book.format)) {
-    return <EmbeddedBookReader bookId={bookId} active={active} onFocusIn={onFocusIn} onRead={onRead} locate={locate} onLocated={onLocated} />;
+    return (
+      <EmbeddedBookReader
+        bookId={bookId}
+        active={active}
+        onFocusIn={onFocusIn}
+        onRead={onRead}
+        onOpenTopic={onOpenTopic}
+        topicRel={topicRel}
+        locate={locate}
+        onLocated={onLocated}
+      />
+    );
   }
   return (
     <DocCardFrame label="原文" dataPeek={bookTabRel(bookId)} onFocusIn={onFocusIn}>
@@ -266,6 +281,12 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     if (tabs.enabled) tabs.openPeek(rel);
     else onOpenPage(rel);
   };
+  /** 地图里点原文：宽屏在工作区开 / 切到原文标签（放大的全库图收回、抽屉留着），窄屏照旧整屏阅读 */
+  const openMapBook = (bookId: string) => {
+    setExpanded(false);
+    if (tabs.enabled) tabs.openPeek(bookTabRel(bookId));
+    else onOpenBook(bookId);
+  };
   /**
    * 正文里点书链接：带位置的（摘录页的「原文位置」、正文里的书角标）在工作区里开 / 切到原文标签
    * 并把位置交给阅读器，不带位置的照旧整屏阅读。窄屏没有标签页，连位置一起交给整屏阅读器去跳。
@@ -308,7 +329,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
       onExpand={() => void openMap()}
       onClose={() => setExpanded(false)}
       onOpenPage={openMapPage}
-      onOpenBook={id => { setExpanded(false); onOpenBook(id); }}
+      onOpenBook={openMapBook}
     />
   ) : null;
 
@@ -546,6 +567,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                             active={isFocusedTab(state, tab.id)}
                             onFocusIn={focusIn}
                             onRead={() => onOpenBook(bookId)}
+                            onOpenTopic={onOpenPage}
+                            topicRel={left && pageTypeOf(page.rel) === 'question' ? page.rel : undefined}
                             locate={anchor?.position}
                             onLocated={clearAnchor}
                           />
