@@ -19,7 +19,7 @@ describe('GraphNodeGlyph', () => {
     expect(container.querySelector('text')?.textContent).toContain('…');
     expect(container.querySelector('text')?.getAttribute('font-size')).toBe('11');
     expect(container.querySelector('text')?.getAttribute('fill')).toBe('var(--muted-foreground)');
-    expect(container.querySelector('rect[data-focus]')?.getAttribute('width')).toBe('76');
+    expect(container.querySelector('rect[data-focus]')?.getAttribute('width')).toBe('96');
   });
 
   it('键盘可操作交互节点，嵌在星图按钮里的被动节点没有二重button', () => {

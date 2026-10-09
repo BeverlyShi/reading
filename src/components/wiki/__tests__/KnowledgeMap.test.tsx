@@ -741,7 +741,7 @@ describe('KnowledgeMap', () => {
     graph.nodes.push({ id: 'page:questions/空.md', type: 'question', title: '空', summary: '', available: true, outputCitations: 0 });
     layout.positions['page:questions/空.md'] = { x: 2000, y: 2000 };
     mount();
-    expect(regionRect('page:questions/空.md')).toEqual({ x: 1920, y: 1944, width: 160, height: 112 });
+    expect(regionRect('page:questions/空.md')).toEqual({ x: 1920, y: 1934, width: 160, height: 112 });
     fireEvent.change(screen.getByRole('combobox'), { target: { value: '投资' } });
     expect(screen.getByRole('option')).toHaveTextContent('主题 · 投资');
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
@@ -783,7 +783,7 @@ describe('KnowledgeMap', () => {
     document.body.append(slot);
     render(<KnowledgeMap root="/wiki" graph={graph} centerId={article} canPrune embedded bare container={slot} scope={new Set([topic, article, concept])} onClose={vi.fn()} onOpenPage={vi.fn()} onOpenBook={vi.fn()} />);
     const rect = regionRect(topic);
-    expect(rect).toEqual({ x: -GRAPH_NODE_WIDTH / 2 - 36, y: -GRAPH_NODE_HEIGHT / 2 - 36, width: 200 + GRAPH_NODE_WIDTH + 72, height: 100 + GRAPH_NODE_HEIGHT + 72 });
+    expect(rect).toEqual({ x: -GRAPH_NODE_WIDTH / 2 - 20, y: -GRAPH_NODE_HEIGHT / 2 - 40, width: 200 + GRAPH_NODE_WIDTH + 40, height: 100 + GRAPH_NODE_HEIGHT + 60 });
     for (const id of [source, 'book:gone']) {
       const p = layout.positions[id];
       expect(p.x > rect.x && p.x < rect.x + rect.width && p.y > rect.y && p.y < rect.y + rect.height).toBe(false);

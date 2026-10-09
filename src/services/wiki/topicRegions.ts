@@ -1,11 +1,17 @@
 import { GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH } from './graphNodeMetrics';
 import type { GraphPoint, RelationMap } from './relationMapTypes';
+import { satelliteBookOf } from './satellites';
 
-/** 区域四边在成员外接框之外再留的边距 */
-const REGION_PADDING = 36;
-const REGION_MIN_WIDTH = 160;
-const REGION_MIN_HEIGHT = 112;
-const REGION_MAX_RADIUS = 64;
+/** 区域四边在成员外接框之外再留的边距（地图改版：区域贴着内容） */
+export const REGION_PADDING = 20;
+/** 区域顶部给主题名留的一条带：成员不会顶到标题 */
+export const REGION_TITLE_BAND = 20;
+export const REGION_MIN_WIDTH = 160;
+export const REGION_MIN_HEIGHT = 112;
+/** 区域圆角 */
+export const REGION_RADIUS = 12;
+/** 相邻区域之间至少留的空隙：布局与「区域不相交」验收都按它 */
+export const REGION_GAP = 40;
 
 /**
  * 每个节点所在 / 有关的主题。主题对原文与总结是「包含」：
@@ -58,12 +64,56 @@ export function topicMembers(graph: RelationMap): Map<string, Set<string>> {
   return result;
 }
 
-/** 区域矩形：成员节点框（以坐标为中心的整格节点）的外接框再加边距，不足最小尺寸时以中心撑开；没有成员就以主题自己的坐标为中心 */
-export function topicRegionRect(points: GraphPoint[], anchor: GraphPoint): { x: number; y: number; width: number; height: number; rx: number } {
+export interface RegionRect { x: number; y: number; width: number; height: number; rx: number }
+
+/**
+ * 每个节点被画进哪个主题区域：只与一个主题有关才有归属（任何类型，含跟着原文走的卫星）；
+ * 与多个主题有关的（同时收进两个主题的原文、跨主题概念…）停在区域之间，由引用线连到各自的区域。
+ * 这是地图画区域、算布局用的口径；列表那边的 topicMembers 仍按语义给全部成员
+ */
+export function regionAssignment(graph: RelationMap): Map<string, string> {
+  const result = new Map<string, string>();
+  for (const [nodeId, topics] of nodeTopics(graph)) if (topics.length === 1) result.set(nodeId, topics[0]);
+  return result;
+}
+
+/**
+ * 孤立节点：不属于任何主题、也没有和别的内容相连（只连着自己的卫星不算）的非主题节点。
+ * 卫星本身不算孤立——它跟着原文走。地图把它们收进右下角的「未归类」软区
+ */
+export function orphanNodes(graph: RelationMap): Set<string> {
+  const types = new Map(graph.nodes.map(node => [node.id, node.type]));
+  const satellites = satelliteBookOf(graph);
+  const topics = nodeTopics(graph);
+  const linked = new Set<string>();
+  for (const edge of graph.edges) {
+    if (types.get(edge.source) === 'question' || types.get(edge.target) === 'question') continue;
+    if (satellites.get(edge.source) === edge.target || satellites.get(edge.target) === edge.source) continue;
+    linked.add(edge.source);
+    linked.add(edge.target);
+  }
+  const result = new Set<string>();
+  for (const node of graph.nodes) {
+    if (node.type === 'question' || satellites.has(node.id) || topics.has(node.id) || linked.has(node.id)) continue;
+    result.add(node.id);
+  }
+  return result;
+}
+
+/** 「未归类」软区：孤立节点外接框加边距；没有孤立节点就没有这块 */
+export function orphanZoneRect(points: GraphPoint[]): RegionRect | null {
+  return points.length ? topicRegionRect(points, points[0]) : null;
+}
+
+/**
+ * 区域矩形：成员节点框（以坐标为中心的整格节点）的外接框再加边距（顶上多留一条标题带），
+ * 不足最小尺寸时以中心撑开；没有成员就以主题自己的坐标为中心
+ */
+export function topicRegionRect(points: GraphPoint[], anchor: GraphPoint): RegionRect {
   const all = points.length ? points : [anchor];
   let left = Math.min(...all.map(p => p.x)) - GRAPH_NODE_WIDTH / 2 - REGION_PADDING;
   let right = Math.max(...all.map(p => p.x)) + GRAPH_NODE_WIDTH / 2 + REGION_PADDING;
-  let top = Math.min(...all.map(p => p.y)) - GRAPH_NODE_HEIGHT / 2 - REGION_PADDING;
+  let top = Math.min(...all.map(p => p.y)) - GRAPH_NODE_HEIGHT / 2 - REGION_PADDING - REGION_TITLE_BAND;
   let bottom = Math.max(...all.map(p => p.y)) + GRAPH_NODE_HEIGHT / 2 + REGION_PADDING;
   if (right - left < REGION_MIN_WIDTH) {
     const cx = (left + right) / 2;
@@ -76,7 +126,7 @@ export function topicRegionRect(points: GraphPoint[], anchor: GraphPoint): { x: 
     bottom = cy + REGION_MIN_HEIGHT / 2;
   }
   const width = right - left, height = bottom - top;
-  return { x: left, y: top, width, height, rx: Math.min(REGION_MAX_RADIUS, width / 2, height / 2) };
+  return { x: left, y: top, width, height, rx: Math.min(REGION_RADIUS, width / 2, height / 2) };
 }
 
 /**
