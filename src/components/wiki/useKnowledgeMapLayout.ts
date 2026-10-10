@@ -101,18 +101,23 @@ export function useKnowledgeMapLayout(root: string, graph: RelationMap, canPrune
       }
       if (!active()) return;
       const input = layoutInputOf(graph);
-      const stale = staleIds({ ...storedGroups, ...memory.current.groups }, input.groups);
+      // 索引没加载完（canPrune = false）时图不完整，归属可能判错：不按组丢坐标、也不记组，等完整图再说
+      const stale = canPrune ? staleIds({ ...storedGroups, ...memory.current.groups }, input.groups) : [];
       memory.current = { ...memory.current, positions: without(memory.current.positions, stale) };
       const previous = without({ ...stored, ...memory.current.positions }, stale);
+      /** 本轮开始时的内存坐标：finish 只让这之后拖过的点盖住新布局 */
+      const startPositions = memory.current.positions;
       setWritable(true);
       const finish = (next: GraphPositions) => {
         if (!active()) return;
-        // 增量布局期间可能仍有已开始的拖动；worker 只补新点，不能复位用户的新位置。
-        const merged = { ...previous, ...next, ...memory.current.positions };
+        // 布局期间用户可能还在拖：本轮开始后拖过的点（move 每次都换新对象）不能被复位；
+        // 其余以 worker 结果为准——框长大后同一行的邻居要让开、新成员要和老成员一起平移，不能拿内存里的旧坐标盖回去
+        const dragged = Object.fromEntries(Object.entries(memory.current.positions).filter(([id, p]) => startPositions[id] !== p));
+        const merged = { ...previous, ...next, ...dragged };
         memory.current = {
           root,
           positions: canPrune ? Object.fromEntries(input.ids.filter(id => merged[id]).map(id => [id, merged[id]])) : merged,
-          groups: canPrune ? input.groups : { ...memory.current.groups, ...input.groups },
+          groups: canPrune ? input.groups : memory.current.groups,
         };
         setPositions(memory.current.positions);
         setBusy(false);

@@ -755,7 +755,7 @@ describe('KnowledgeMap', () => {
     expect(callbacks.onOpenPage).toHaveBeenCalledWith('questions/投资.md');
     fireEvent.keyDown(label, { key: 'Enter' });
     expect(callbacks.onOpenPage).toHaveBeenCalledTimes(2);
-    // 拖主题名 = 整块框平移：框里画着的成员（不含卫星）和主题落点一起走，画布不动，松手保存
+    // 拖主题名 = 整块框平移：框里画着的成员（不含卫星）、贴在框旁的（实体只连着成员概念）和主题落点一起走，画布不动，松手保存
     const before = currentView();
     const scale = before.scale;
     const startPositions = structuredClone(layout.positions);
@@ -765,7 +765,7 @@ describe('KnowledgeMap', () => {
     expect(currentView()).toEqual(before);
     expect(layout.move).not.toHaveBeenCalled();
     const moved = layout.moveMany.mock.lastCall![0] as Record<string, { x: number; y: number }>;
-    expect(Object.keys(moved).sort()).toEqual([topic, 'book:gone', article, concept].sort());
+    expect(Object.keys(moved).sort()).toEqual([topic, 'book:gone', article, concept, entity].sort());
     for (const id of Object.keys(moved)) {
       expect(moved[id].x).toBeCloseTo(startPositions[id].x + 70 / scale);
       expect(moved[id].y).toBeCloseTo(startPositions[id].y + 50 / scale);
@@ -782,6 +782,25 @@ describe('KnowledgeMap', () => {
     expect(placed()[source].y).toBeLessThan(layout.positions['book:gone'].y);
     expect(regionRect(topic)).toEqual({ x: expected.x, y: expected.y, width: expected.width, height: expected.height });
     expect(topicRegionRect([...members, placed()[source]], layout.positions[topic]).y).toBeLessThan(expected.y);
+  });
+
+  it('未归类框像主题框一样：单击选中（面包屑「未归类」、框外淡成背景）、拖动整块只带框里的节点', () => {
+    addTopic();
+    const lone = 'page:输出/孤.md';
+    graph.nodes.push({ ...graph.nodes.find(n => n.id === article)!, id: lone, title: '孤' });
+    layout.positions[lone] = { x: 900, y: 600 };
+    mount();
+    const zone = document.querySelector('[data-orphan-zone]')!;
+    fireEvent.click(zone);
+    expect(zone).toHaveAttribute('data-focused', 'true');
+    expect(screen.getByRole('navigation', { name: '地图位置' })).toHaveTextContent('未归类');
+    expect(document.querySelector(`[data-node="${concept}"]`)!.parentElement).toHaveAttribute('data-background');
+    expect(document.querySelector(`[data-node="${lone}"]`)!.parentElement).not.toHaveAttribute('data-background');
+    fireEvent.pointerDown(zone, { button: 0, clientX: 10, clientY: 10 });
+    fireEvent.pointerMove(screen.getByTestId('knowledge-map-svg'), { clientX: 80, clientY: 60 });
+    fireEvent.pointerUp(screen.getByTestId('knowledge-map-svg'), { clientX: 80, clientY: 60 });
+    expect(Object.keys(layout.moveMany.mock.lastCall![0])).toEqual([lone]);
+    expect(layout.save).toHaveBeenCalled();
   });
 
   it('类型下拉关掉「主题」区域消失，勾回来', async () => {
@@ -808,7 +827,8 @@ describe('KnowledgeMap', () => {
     const card = screen.getByLabelText('节点详情');
     expect(card.firstElementChild).toHaveTextContent(/^主题$/);
     expect(within(card).getAllByRole('button').map(b => b.textContent)).toEqual(['打开', '查看关系']);
-    expect(document.querySelector(`[data-node="${entity}"]`)!.parentElement).toHaveAttribute('data-background');
+    // 实体只连着这个主题的成员 = 贴在框旁，跟主题一起亮
+    expect(document.querySelector(`[data-node="${entity}"]`)!.parentElement).not.toHaveAttribute('data-background');
     expect(document.querySelector(`[data-node="${entity}"]`)).toHaveAttribute('opacity', '1');
     expect(document.querySelector(`[data-node="${concept}"]`)!.parentElement).not.toHaveAttribute('data-background');
     expect(document.querySelector(`[data-node="${concept}"]`)).toHaveAttribute('opacity', '1');
