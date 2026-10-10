@@ -13,6 +13,7 @@ import { useUpdateCheck } from './hooks/useUpdateCheck';
 import { useTodoAutoComplete } from './hooks/useTodoAutoComplete';
 import { useBookStore } from './stores/bookStore';
 import { useInboxStore } from './stores/inboxStore';
+import { useFeedTabRequestStore } from './stores/feedTabRequestStore';
 import type { FeedScope } from './services/feed/feedTable';
 import { useWikiStore } from './stores/wikiStore';
 import { Toaster } from '@/components/ui/sonner';
@@ -254,9 +255,26 @@ function App() {
   // 离开详情页前照一级项的规矩守门（未保存的 wiki、阅读器里的知识页标签）。
   const openFeedsFromSidebar = useCallback(async (scope: FeedScope) => {
     if (!await confirmLeave()) return;
-    useInboxStore.getState().setScope(scope);
+    const inbox = useInboxStore.getState();
+    inbox.setScope(scope);
+    // 速递只属于概览：点某个分类（含未分类）直接看它的条目
+    if (scope.kind === 'folder' && inbox.feedView === 'digest') inbox.setFeedView('stream');
     openInboxRoot();
   }, [confirmLeave, openInboxRoot]);
+
+  // 出处角标 `[[feed:]]` 在别处被点（复制进主题总结的速递段落）：回到订阅 › 动态，由速递工作区开原文标签
+  const feedTabRequest = useFeedTabRequestStore(s => s.request);
+  useEffect(() => {
+    if (!feedTabRequest) return;
+    const inbox = useInboxStore.getState();
+    if (inbox.scope.kind !== 'all') inbox.setScope({ kind: 'all' });
+    if (inbox.feedView !== 'digest') inbox.setFeedView('digest');
+    if (view.page === 'tab' && view.tab === 'feeds') return;
+    void (async () => {
+      if (await confirmLeave()) nav.reset({ page: 'tab', tab: 'feeds' });
+      else useFeedTabRequestStore.getState().clear(feedTabRequest.seq);
+    })();
+  }, [feedTabRequest, view, nav, confirmLeave]);
 
   const openFeedDiscover = useCallback(async () => {
     if (view.page === 'feedManager') return;
@@ -403,6 +421,7 @@ function App() {
                   onOpenInbox={openInboxRoot}
                   onOpenBook={bookId => void openBookFromSidebar(bookId)}
                   onOpenSavedBook={openSavedFeedBook}
+                  onOpenPage={rel => void openWikiPage(rel)}
                 />
               </div>
             )}

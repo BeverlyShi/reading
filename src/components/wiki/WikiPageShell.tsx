@@ -35,6 +35,7 @@ import { toast } from 'sonner';
 import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
 import { pageTypeOf, type WikiIndex, type WikiPage } from '@/services/wiki/wikiIndex';
 import { useBookStore } from '@/stores/bookStore';
+import { useTopicTabRequestStore } from '@/stores/topicTabRequestStore';
 import { cn } from '@/lib/utils';
 import { topicOutputs } from '@/services/topics/topicStats';
 import { TopicMapDrawer } from './TopicMapDrawer';
@@ -176,6 +177,13 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     const latest = topicOutputs(index, page.rel)[0];
     if (latest) openTab(latest.rel);
   }, [hideMain, tabsEnabled, tabsRestored, page.rel, index, openTab]);
+  // 别处要「进这个主题并开那一篇」（速递里的「说法不同」）：标签恢复完再开，免得被恢复盖掉
+  const tabRequest = useTopicTabRequestStore(s => s.request);
+  useEffect(() => {
+    if (!tabRequest || tabRequest.topicRel !== page.rel || !tabsEnabled || !tabsRestored) return;
+    useTopicTabRequestStore.getState().clear();
+    if (index.byRel.has(tabRequest.rel)) openTab(tabRequest.rel);
+  }, [tabRequest, page.rel, tabsEnabled, tabsRestored, index, openTab]);
   const books = useBookStore(s => s.books);
   const documentScrollRef = useRef<HTMLDivElement | null>(null);
   // 地图上标「已开着」的节点：主题页本身不算，它永远在

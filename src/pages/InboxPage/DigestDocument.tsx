@@ -1,0 +1,253 @@
+/**
+ * DigestDocument — 订阅「动态」视图首标签的内容：某一天的信息速递（信息速递 · 批 2，PRD §3.3 / §3.7）。
+ *
+ * 版式与主题总结页同一套（DocCardFrame：版心 760、右侧可收起目录）：标题「10月9日 信息速递」、meta 行
+ * 「信息速递 · 08:00 生成 · 已保存 / 已编辑」，正文是 WikiEditor（所见即所得、自动保存），出处角标
+ * `[[feed:<id>]]` 由 FeedCitationView 画。文件读写见 services/digest/digestFile。
+ *
+ * 自动保存只认用户真的动过手（键盘、粘贴、剪切、拖放）：编辑器挂载时 Markdown 往返可能把正文规整一遍，
+ * 那不算用户编辑，不能因此把 edited_by_user 置 true、挡住 agent 下次重跑。停笔 800ms 落盘，离开时补存。
+ * 磁盘上被 MCP 重写（收到 reading:digest-written，或窗口重新聚焦）且本地没有没存的改动时，原地换成新内容。
+ *
+ * 没有这一天的文件时分三种：从没生成过（开启引导）、今天还没生成（指向最近一份）、往期这天没有生成。
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronRight } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+import { DOC_H1, DOC_META, DocCardFrame } from '@/components/wiki/DocCard';
+import { CollapsibleOutline } from '@/components/wiki/TopicDocumentOutline';
+import { WikiEditor } from '@/components/wiki/WikiEditor';
+import type { OpenPeek } from '@/components/wiki/peekContext';
+import {
+  DIGEST_WRITTEN_EVENT, digestRel, localDate, monthDayLabel, readDigest, saveEditedDigest, type DigestDoc,
+} from '@/services/digest/digestFile';
+import type { WikiNameIndex } from '@/services/wiki/pageView';
+import { useInboxStore } from '@/stores/inboxStore';
+
+const EDITOR_FLOW = '[&_[data-slot=wiki-editor]]:h-auto [&_[data-slot=wiki-editor]]:overflow-visible [&_[data-slot=wiki-editor]]:p-0';
+const SAVE_DELAY = 800;
+const OUTLINE_OPEN_KEY = 'inbox.digestOutlineOpen';
+
+function readOutlineOpen(): boolean {
+  try { return localStorage.getItem(OUTLINE_OPEN_KEY) !== 'false'; } catch { return true; }
+}
+function writeOutlineOpen(open: boolean) {
+  try { localStorage.setItem(OUTLINE_OPEN_KEY, String(open)); } catch { /* 存不下就只在这次会话里生效 */ }
+}
+
+function clock(ms: number): string {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+type SaveState = 'idle' | 'saving' | 'error';
+
+/** 空状态里的一行说明 + 可选动作，版心里靠上居左（与总结页「加载中」同一位置） */
+function Notice({ text, action }: { text: string; action?: { label: string; onClick: () => void; solid?: boolean } }) {
+  return (
+    <div className="flex flex-wrap items-center gap-3 py-2 text-xs text-muted-foreground">
+      <span>{text}</span>
+      {action && (action.solid ? (
+        <Button className="h-7 px-3 text-xs" onClick={action.onClick}>{action.label}</Button>
+      ) : (
+        <button type="button" onClick={action.onClick} className="inline-flex items-center gap-0.5 text-primary hover:underline">
+          {action.label}<ChevronRight className="size-3" />
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function DigestDocument({ root, date, dates, names, onFocusIn, onOpenPage, onPickDate, onStart, onShowItems }: {
+  root: string;
+  date: string;
+  /** 有速递的日期，旧 → 新（判断「从没生成过」「最近一份是哪天」） */
+  dates: string[];
+  names: WikiNameIndex;
+  onFocusIn: () => void;
+  /** 正文里的 `[[主题名]]`、「说法不同」链接 */
+  onOpenPage: OpenPeek;
+  onPickDate: (date: string) => void;
+  /** 从没生成过：打开开启引导 */
+  onStart: () => void;
+  /** 「在条目里看这一天」：切到条目视图并带这一天的筛选 */
+  onShowItems: (date: string) => void;
+}) {
+  const [doc, setDoc] = useState<DigestDoc | null>(null);
+  const [loading, setLoading] = useState(true);
+  /** 换了内容（重读、换天）就换编辑器实例，正文从新内容起 */
+  const [editorKey, setEditorKey] = useState(0);
+  const [saveState, setSaveState] = useState<SaveState>('idle');
+  const [outlineOpen, setOutlineOpen] = useState(readOutlineOpen);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [bodyEl, setBodyEl] = useState<HTMLDivElement | null>(null);
+
+  // 最新值给计时器与卸载收尾用
+  const docRef = useRef<DigestDoc | null>(null);
+  docRef.current = doc;
+  /** 用户动过手之后的正文；null = 没有没存的改动 */
+  const pending = useRef<string | null>(null);
+  const touched = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const flush = useCallback(async () => {
+    if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+    const body = pending.current;
+    const current = docRef.current;
+    if (body === null || !current) return;
+    pending.current = null;
+    setSaveState('saving');
+    try {
+      const next = await saveEditedDigest(root, current, body);
+      // 存的这一拍里又改了：留着新的待存正文，只把页头换成已编辑
+      docRef.current = next;
+      setDoc(next);
+      setSaveState('idle');
+    } catch {
+      pending.current = pending.current ?? body;
+      setSaveState('error');
+    }
+  }, [root]);
+
+  const load = useCallback(async (opts?: { quiet?: boolean }) => {
+    if (pending.current !== null) return; // 本地有没存的改动：不拿磁盘的盖掉
+    if (!opts?.quiet) setLoading(true);
+    const next = await readDigest(root, date);
+    if (pending.current !== null) return;
+    const same = next && docRef.current
+      && next.body === docRef.current.body && next.meta.editedByUser === docRef.current.meta.editedByUser
+      && next.meta.generatedAt === docRef.current.meta.generatedAt;
+    if (!same) {
+      setDoc(next);
+      setEditorKey(k => k + 1);
+      touched.current = false;
+    }
+    setLoading(false);
+  }, [root, date]);
+
+  // 换天：先把上一天没存的存掉，再读这一天
+  useEffect(() => {
+    touched.current = false;
+    void load();
+    return () => { void flush(); };
+  }, [load, flush]);
+
+  // MCP 写了这一天 / 窗口重新聚焦：没有没存的改动就重读
+  useEffect(() => {
+    const onWritten = (e: Event) => {
+      const written = (e as CustomEvent<{ date?: string }>).detail?.date;
+      if (!written || written === date) void load({ quiet: true });
+    };
+    const onFocus = () => { void load({ quiet: true }); };
+    window.addEventListener(DIGEST_WRITTEN_EVENT, onWritten);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.removeEventListener(DIGEST_WRITTEN_EVENT, onWritten);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [date, load]);
+
+  const onChange = useCallback((markdown: string) => {
+    if (!touched.current || !docRef.current) return;
+    if (markdown === docRef.current.body && pending.current === null) return;
+    pending.current = markdown;
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => { void flush(); }, SAVE_DELAY);
+  }, [flush]);
+
+  const markTouched = () => { touched.current = true; };
+
+  // 之后又来了新动态：窗口截止之后到达、没删掉的条目
+  const items = useInboxStore(s => s.items);
+  const windowEnd = doc?.meta.windowEnd ?? null;
+  const newer = useMemo(
+    () => windowEnd !== null && items.some(item => item.status !== 'ignored' && item.fetchedAt > windowEnd),
+    [items, windowEnd],
+  );
+
+  const today = localDate();
+  const title = `${monthDayLabel(date)} 信息速递`;
+  const latest = [...dates].reverse().find(d => d < date) ?? null;
+
+  const outline = doc ? {
+    open: outlineOpen,
+    content: (
+      <CollapsibleOutline
+        body={bodyEl}
+        scrollRef={scrollRef}
+        open={outlineOpen}
+        onToggle={() => setOutlineOpen(open => { writeOutlineOpen(!open); return !open; })}
+      />
+    ),
+  } : undefined;
+
+  let content;
+  if (loading && !doc) {
+    content = <div className="text-xs text-muted-foreground">加载中…</div>;
+  } else if (!doc) {
+    content = !dates.length ? (
+      <Notice text="每天自动总结订阅里的更新" action={{ label: '开启', onClick: onStart, solid: true }} />
+    ) : date === today ? (
+      <Notice
+        text="今天的速递还没生成"
+        action={latest ? { label: `看 ${monthDayLabel(latest)} 的速递`, onClick: () => onPickDate(latest) } : undefined}
+      />
+    ) : (
+      <Notice text="这一天没有生成速递" />
+    );
+  } else {
+    const generated = doc.meta.generatedAt;
+    const status = saveState === 'saving' ? '保存中…'
+      : saveState === 'error' ? '保存失败'
+        : doc.meta.editedByUser ? '已编辑' : '已保存';
+    content = (
+      <>
+        <div className={DOC_META}>
+          <span data-digest-meta className="text-[11px] text-muted-foreground/80 tabular-nums">
+            信息速递{generated ? ` · ${clock(generated)} 生成` : ''}{' · '}
+            <span className={cn(saveState === 'error' && 'font-semibold text-danger')}>{status}</span>
+          </span>
+        </div>
+        {newer && (
+          <p className="-mt-3 mb-5 text-[11px] text-muted-foreground/80">之后又来了新动态，下次生成会一并带上</p>
+        )}
+        <div
+          ref={setBodyEl}
+          className={EDITOR_FLOW}
+          onKeyDownCapture={markTouched}
+          onPasteCapture={markTouched}
+          onCutCapture={markTouched}
+          onDropCapture={markTouched}
+        >
+          <WikiEditor
+            key={`${date}:${editorKey}`}
+            body={doc.body}
+            onChange={onChange}
+            names={names}
+            rel={digestRel(date)}
+            onOpenPage={onOpenPage}
+            kind="output"
+          />
+        </div>
+        <div className="mt-8 border-t border-border/60 pt-3">
+          <button
+            type="button"
+            onClick={() => onShowItems(date)}
+            className="inline-flex items-center gap-0.5 text-xs text-muted-foreground hover:text-foreground"
+          >
+            在条目里看这一天<ChevronRight className="size-3" />
+          </button>
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <DocCardFrame dataPeek={digestRel(date)} onFocusIn={onFocusIn} scrollRef={scrollRef} outline={outline}>
+      <h1 className={DOC_H1}>{title}</h1>
+      {content}
+    </DocCardFrame>
+  );
+}

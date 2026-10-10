@@ -98,8 +98,13 @@ function ItemHeader({ title, sourceTitle, publishedAt, contentHtml }: {
   );
 }
 
-export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenInbox, onOpenBook, onOpenSavedBook }: {
+export function FeedItemReaderPane({ itemId, prevId, nextId, embedded = false, onOpenItem, onOpenInbox, onOpenBook, onOpenSavedBook }: {
   itemId: string;
+  /**
+   * 嵌在「动态」视图的原文标签里（信息速递 · 批 2）：不出面包屑与上一篇 / 下一篇（标签就是位置），
+   * 顶上一行只剩源名与收录 / 删除；删掉之后 onOpenInbox 由调用方关掉这个标签。
+   */
+  embedded?: boolean;
   /** 上一篇 / 下一篇：列表里紧邻的两条，到头为 null（按钮禁用）。 */
   prevId: string | null;
   nextId: string | null;
@@ -162,7 +167,7 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
   // j/→ 下一篇、k/← 上一篇；在输入框里打字不算翻篇，带修饰键的组合也让给系统。
   // 收录菜单或放进主题弹窗开着时一律不翻篇；落在正文上的空格也拦住，免得菜单开着时底下的正文在滚。
   const handleKeyDown = useCallback((e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (embedded || e.metaKey || e.ctrlKey || e.altKey) return;
     if (shortcutsBlocked) {
       const inOverlay = (e.target as HTMLElement | null)?.closest('[role="menu"], [role="dialog"]');
       if (!inOverlay && e.key === ' ') e.preventDefault();
@@ -175,7 +180,7 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
     if (!to) return;
     e.preventDefault();
     onOpenItem(to);
-  }, [shortcutsBlocked, nextId, prevId, onOpenItem]);
+  }, [embedded, shortcutsBlocked, nextId, prevId, onOpenItem]);
 
   const book = useMemo(
     () => (item ? toTempBook(item.id, item.title, item.link) : null),
@@ -277,8 +282,8 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
   if (!item || !book) {
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 text-[13px] text-muted-foreground">
-        <p role="status">这条内容已不在收件箱里。</p>
-        <Button variant="outline" onClick={() => onOpenInbox()}>返回收件箱</Button>
+        <p role="status">{embedded ? '这条已删除，或已不在订阅列表里。' : '这条内容已不在收件箱里。'}</p>
+        <Button variant="outline" onClick={() => onOpenInbox()}>{embedded ? '关闭标签' : '返回收件箱'}</Button>
       </div>
     );
   }
@@ -293,16 +298,20 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
     // 翻篇快捷键才有地方接得住。放进主题弹窗摆在这块外面：弹窗里的方向键不该翻篇。
     <>
     <div ref={paneRef} tabIndex={-1} onKeyDown={handleKeyDown} className="flex min-h-0 flex-1 flex-col outline-none">
-      <div data-tauri-drag-region="deep" className="mb-3 flex min-h-9 shrink-0 items-center gap-3">
-        <Breadcrumb
-          className="flex-1"
-          items={[
-            { label: '订阅', onClick: () => onOpenInbox() },
-            { label: feed?.title ?? '未知来源', onClick: () => onOpenInbox(item.feedId) },
-            { label: item.title },
-          ]}
-        />
-        <div className="flex shrink-0 items-center gap-1">
+      <div data-tauri-drag-region={embedded ? undefined : 'deep'} className="mb-3 flex min-h-9 shrink-0 items-center gap-3">
+        {embedded ? (
+          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{feed?.title ?? '未知来源'}</span>
+        ) : (
+          <Breadcrumb
+            className="flex-1"
+            items={[
+              { label: '订阅', onClick: () => onOpenInbox() },
+              { label: feed?.title ?? '未知来源', onClick: () => onOpenInbox(item.feedId) },
+              { label: item.title },
+            ]}
+          />
+        )}
+        {!embedded && <div className="flex shrink-0 items-center gap-1">
           <Button variant="outline" size="icon-sm" title="上一篇" aria-label="上一篇"
             disabled={!prevId} onClick={() => { if (prevId) onOpenItem(prevId); }}>
             <ChevronLeft />
@@ -311,7 +320,7 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
             disabled={!nextId} onClick={() => { if (nextId) onOpenItem(nextId); }}>
             <ChevronRight />
           </Button>
-        </div>
+        </div>}
         {/* 顶部收录：只收录，留在这一屏（按钮换成「已收录到 X」） */}
         {saved ? (
           <SavedTag

@@ -17,6 +17,7 @@ import type { Feed, FeedFolder, FeedItem } from '@/services/feed/types';
 import type { WikiIndex } from '@/services/wiki/wikiIndex';
 import { defaultFilters, defaultManageFilters } from '@/services/feed/feedTable';
 import { useInboxStore } from '@/stores/inboxStore';
+import { useFeedTabRequestStore } from '@/stores/feedTabRequestStore';
 import { InboxPage } from '../index';
 import { PAGE_SIZE, resetStreamListMemory } from '../FeedStreamList';
 
@@ -55,7 +56,7 @@ vi.mock('@/stores/inboxStore', async () => {
   type Store = {
     feeds: Feed[]; folders: FeedFolder[]; items: FeedItem[]; loading: boolean;
     scope: { kind: 'all' } | { kind: 'folder'; folderId: string | null };
-    feedView: 'stream' | 'manage';
+    feedView: 'digest' | 'stream' | 'manage';
     filters: Filters; manageFilters: ManageFilters; manageSort: { key: 'time' | 'name'; dir: 'asc' | 'desc' };
     setScope: (scope: Store['scope']) => void; setFilters: (patch: Partial<Filters>) => void;
     resetFilters: () => void; setManageFilters: (patch: Partial<ManageFilters>) => void;
@@ -65,7 +66,7 @@ vi.mock('@/stores/inboxStore', async () => {
     feeds: [], folders: [], items: [], loading: false,
     scope: { kind: 'all' }, feedView: 'stream', filters: defaults(),
     manageFilters: manageDefaults(), manageSort: { key: 'time', dir: 'desc' },
-    setFeedView: (feedView: 'stream' | 'manage', patch?: Partial<Filters>) =>
+    setFeedView: (feedView: 'digest' | 'stream' | 'manage', patch?: Partial<Filters>) =>
       set(patch ? { feedView, filters: { ...get().filters, ...patch } } : { feedView }),
     setScope: scope => set({
       scope,
@@ -138,7 +139,7 @@ const makeIndex = (pages: ReturnType<typeof topic>[]) =>
   ({ byType: { question: pages }, byRel: new Map(pages.map(p => [p.rel, p])) }) as unknown as WikiIndex;
 
 const handlers = {
-  onOpenItem: vi.fn(), onOpenManager: vi.fn(), onOpenInbox: vi.fn(), onOpenBook: vi.fn(), onOpenSavedBook: vi.fn(),
+  onOpenItem: vi.fn(), onOpenManager: vi.fn(), onOpenInbox: vi.fn(), onOpenBook: vi.fn(), onOpenSavedBook: vi.fn(), onOpenPage: vi.fn(),
 };
 const renderPage = () => render(<InboxPage view="list" {...handlers} />);
 /** 动态列表里的一条 */
@@ -446,7 +447,7 @@ describe('订阅页 · 其他', () => {
 describe('动态 · 页头与视图切换', () => {
   beforeEach(() => { useInboxStore.setState({ feedView: 'stream' }); });
 
-  it('面包屑 + 仅图标的刷新 +「动态 | 管理订阅」；动态 800px 宽、管理订阅 1120px；工具条没有主题筛选和添加订阅源；不报任何计数', () => {
+  it('面包屑 + 仅图标的刷新 +「动态 | 条目 | 管理订阅」；条目 800px 宽、管理订阅 1120px；工具条没有分类筛选和添加订阅源；不报任何计数', () => {
     renderPage();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('概览');
     const refresh = screen.getByRole('button', { name: '刷新' });
@@ -456,9 +457,10 @@ describe('动态 · 页头与视图切换', () => {
     expect(state.refreshNow).toHaveBeenCalled();
 
     const tabs = within(screen.getByRole('tablist', { name: '订阅视图' })).getAllByRole('tab');
-    expect(tabs.map(tab => tab.textContent)).toEqual(['动态', '管理订阅']);
-    expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
-    expect(tabs[1]).toHaveAttribute('aria-selected', 'false');
+    expect(tabs.map(tab => tab.textContent)).toEqual(['动态', '条目', '管理订阅']);
+    expect(tabs[0]).toHaveAttribute('aria-selected', 'false');
+    expect(tabs[1]).toHaveAttribute('aria-selected', 'true');
+    expect(tabs[2]).toHaveAttribute('aria-selected', 'false');
     expect(document.querySelector('.max-w-\\[800px\\]')).toContainElement(screen.getByRole('tablist'));
 
     expect(screen.getByRole('textbox', { name: '搜索' })).toHaveAttribute('placeholder', '搜索标题、摘要或订阅源…');
@@ -467,7 +469,7 @@ describe('动态 · 页头与视图切换', () => {
     expect(screen.getByRole('button', { name: '当前全部已看' })).toBeEnabled();
     expect(document.body.textContent).not.toMatch(/\d+\s*(个|条|项)/);
 
-    fireEvent.click(tabs[1]);
+    fireEvent.click(tabs[2]);
     expect(store().feedView).toBe('manage');
     expect(screen.getByRole('tab', { name: '管理订阅' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('table', { name: '订阅源' })).toBeInTheDocument();
@@ -480,7 +482,7 @@ describe('动态 · 页头与视图切换', () => {
     expect(screen.getByRole('toolbar', { name: '批量操作' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: '管理订阅' }));
     expect(screen.queryByRole('toolbar', { name: '批量操作' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('tab', { name: '动态' }));
+    fireEvent.click(screen.getByRole('tab', { name: '条目' }));
     expect(within(row('today')).getByRole('checkbox', { name: '选择标题today' })).toHaveAttribute('aria-checked', 'false');
   });
 
@@ -536,8 +538,10 @@ describe('动态 · 列表', () => {
     expect(summary).toHaveClass('line-clamp-2', 'text-muted-foreground');
     expect(summary).not.toHaveClass('text-muted-foreground/70');
     expect(row('today2').querySelector('p')).toBeNull();
+    // 条目视图点一行 = 回到「动态」开这篇的原文标签
     fireEvent.click(title('today'));
-    expect(handlers.onOpenItem).toHaveBeenCalledWith('today');
+    expect(useFeedTabRequestStore.getState().request).toMatchObject({ itemId: 'today', background: false });
+    expect(store().feedView).toBe('digest');
   });
 
   it('meta 行：源名 · 主题（只在概览）· 时间（今天 / 昨天 HH:mm / M月D日）；点源名 = 订阅源筛选只留它', () => {
@@ -1350,7 +1354,7 @@ describe('动态 · 分批渲染与返回顶部', () => {
     el.scrollTop = 1200;
     fireEvent.scroll(el);
     expect(backToTop()).toBeInTheDocument();
-    fireEvent.click(document.querySelectorAll<HTMLElement>('[role="tab"]')[1]);
+    fireEvent.click(document.querySelectorAll<HTMLElement>('[role="tab"]')[2]);
     expect(store().feedView).toBe('manage');
     expect(backToTop()).not.toBeInTheDocument();
   });

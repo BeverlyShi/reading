@@ -32,6 +32,8 @@ import { InteractiveModuleView } from './InteractiveModuleView';
 import { useWikiEditorContext } from './wikiEditorContext';
 import { bookIdFromTarget, bookPositionFromTarget } from '@/services/wiki/bookReference';
 import { BookCitationMark } from './BookCitationMark';
+import { FeedCitationView } from './FeedCitationView';
+import { feedItemIdFromTarget } from '@/services/digest/feedReference';
 import { typeDotClass } from './wikiVisuals';
 // 顶层 katex 0.18 自己那份 CSS：类名都带 katex- 前缀，与阅读态引的 rehype-katex 0.16
 // 那份（类名不带前缀）选择器不重叠，两份同时加载互不干扰。
@@ -224,13 +226,15 @@ function ExcerptSourceLine({ rel, blockId }: { rel: string; blockId: string }) {
 // ── wiki 链接 ─────────────────────────────────────────────────────────────
 
 /**
- * wikiLink 有三副面孔：普通 `[[链接]]`、带块 id 的出处角标（段落引用 · 形态二），
- * 以及摘录条目段尾那个回原文的书角标——不带别名的书链接就是它（带别名的仍是链接文字）。
+ * wikiLink 有四副面孔：普通 `[[链接]]`、带块 id 的出处角标（段落引用 · 形态二）、
+ * 摘录条目段尾那个回原文的书角标——不带别名的书链接就是它（带别名的仍是链接文字），
+ * 以及信息速递里的订阅条目角标 `[[feed:<id>]]`（FeedCitationView）。
  */
 function WikiLinkView(props: NodeViewProps) {
   if (props.node.attrs.blockId) return <CitationView {...props} />;
   const target = String(props.node.attrs.target ?? '');
   if (props.node.attrs.alias == null && bookIdFromTarget(target)) return <BookCitationView {...props} />;
+  if (props.node.attrs.alias == null && feedItemIdFromTarget(target)) return <FeedCitationView {...props} />;
   return <PlainLinkView {...props} />;
 }
 

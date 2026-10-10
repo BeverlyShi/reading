@@ -21,7 +21,7 @@
  * 拉取由 inboxStore 的调度器在应用级驱动，本页只订阅结果，不自己发起轮询。
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlignLeft, CheckCheck, Plus, RefreshCw, Rss } from 'lucide-react';
+import { AlignLeft, CheckCheck, Newspaper, Plus, RefreshCw, Rss } from 'lucide-react';
 import { Breadcrumb } from '@/components/Breadcrumb';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -32,6 +32,11 @@ import {
   readingRange, scopedFilters, streamItems, UNFILED_FOLDER_NAME, type FeedFilters,
 } from '@/services/feed/feedTable';
 import { useInboxStore, type FeedView } from '@/stores/inboxStore';
+import { openFeedItemTab } from '@/stores/feedTabRequestStore';
+import { useWikiStore } from '@/stores/wikiStore';
+import { dateStart } from '@/services/digest/digestFile';
+import { DigestWorkspace } from './DigestWorkspace';
+import { DigestOnboardingDialog } from './DigestOnboardingDialog';
 import { FeedManagerPane } from './FeedManagerPane';
 import { FeedItemReaderPane } from './FeedItemReaderPane';
 import { AddSourceButton, FeedFilterBar, ManageFilterBar } from './FeedFilterBar';
@@ -45,9 +50,10 @@ import { useRowSelection } from './useRowSelection';
 /** 工具条右侧的 ghost 按钮（「当前全部已看」）：无边框，悬停出浅底 */
 const TOOL_BTN = 'h-7 gap-1.5 rounded-md px-2.5 text-xs font-normal';
 
-/** 页头「动态 | 管理订阅」分段切换（灰底胶囊，选中白底） */
+/** 页头「动态 | 条目 | 管理订阅」分段切换（灰底胶囊，选中白底）；动态 = 信息速递，条目 = 逐条列表 */
 const VIEW_TABS: Array<{ view: FeedView; label: string; icon: typeof Rss }> = [
-  { view: 'stream', label: '动态', icon: AlignLeft },
+  { view: 'digest', label: '动态', icon: Newspaper },
+  { view: 'stream', label: '条目', icon: AlignLeft },
   { view: 'manage', label: '管理订阅', icon: Rss },
 ];
 
@@ -121,7 +127,7 @@ function LoadingTable() {
   );
 }
 
-export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, onOpenInbox, onOpenBook, onOpenSavedBook }: {
+export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, onOpenInbox, onOpenBook, onOpenSavedBook, onOpenPage }: {
   /** list = 订阅页（看 inboxStore 的范围、视图与筛选）；manager = 发现（从精选目录加源）；item = 条目正文。 */
   view?: 'list' | 'manager' | 'item';
   /** view='item' 时要读的那一条。 */
@@ -135,6 +141,8 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
   onOpenBook: (bookId: string) => void;
   /** 正文里一划即收之后原地换成资料阅读器。 */
   onOpenSavedBook: (bookId: string) => void;
+  /** 速递正文里的 wiki 链接（研究主题、主题总结） */
+  onOpenPage: (rel: string) => void;
 }) {
   const feeds = useInboxStore(s => s.feeds);
   const folders = useInboxStore(s => s.folders);
@@ -154,6 +162,8 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
   const setManageSort = useInboxStore(s => s.setManageSort);
   const refreshNow = useInboxStore(s => s.refreshNow);
   const [addOpen, setAddOpen] = useState(false);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const wikiRoot = useWikiStore(s => s.root);
   /**
    * 列表页的滚动容器：动态列表分批加载的观察根、「返回顶部」盯的也是它。
    * 用 state 回调 ref 而不是 ref 对象：子组件的 layout effect 先于这个 div 的 ref 挂上，拿 state 才能在挂上后再跑一轮。
@@ -162,7 +172,25 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
   /** 勾选的消息（动态）或订阅源（管理订阅）；换范围、换视图、改筛选就清掉 */
   const { selected, clear: clearSelection, toggleIn, toggleAllIn } = useRowSelection();
 
-  const stream = feedView === 'stream';
+  // 速递只属于概览：在某个分类（含未分类）里时「动态」退成条目（侧栏点分类本来就切到条目，这里兜底）
+  const digestView = feedView === 'digest' && scope.kind === 'all';
+  const stream = feedView === 'stream' || (feedView === 'digest' && !digestView);
+  /** 条目视图点一行 = 回到「动态」开这篇的原文标签；速递只属于概览，在分类里先回概览 */
+  const openItemTab = (id: string) => {
+    if (scope.kind !== 'all') setScope({ kind: 'all' });
+    setFeedView('digest');
+    openFeedItemTab(id);
+  };
+  /** 页头切视图：在分类里点「动态」，侧栏回到概览 */
+  const changeView = (next: FeedView) => {
+    if (next === 'digest' && scope.kind !== 'all') setScope({ kind: 'all' });
+    setFeedView(next);
+  };
+  /** 速递末尾「在条目里看这一天」：切到条目并带这一天的时间筛选 */
+  const showItemsOfDay = (date: string) => {
+    const day = dateStart(date);
+    setFeedView('stream', { time: { from: day, to: day } });
+  };
 
   /** 动态实际生效的筛选：订阅源筛选里剔掉不在当前范围的源；不认主题筛选（侧栏管范围） */
   const filters = useMemo(() => {
@@ -225,6 +253,46 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
     const isAll = scope.kind === 'all';
     const goAll = () => setScope({ kind: 'all' });
 
+    // 动态 = 标签栏 + 信息速递：整宽铺开（与主题工作区同一种版面），页头只留一行
+    if (digestView) {
+      return (
+        <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
+          <div data-tauri-drag-region="deep" className="h-1.5 shrink-0" />
+          <div data-tauri-drag-region="deep" className="flex min-h-9 shrink-0 items-center gap-2 px-6 pb-2">
+            <Breadcrumb className="flex-1" items={[{ label: '订阅' }, { label: '概览' }]} />
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7 text-muted-foreground"
+              title="刷新"
+              aria-label="刷新"
+              disabled={loading}
+              onClick={() => void refreshNow()}
+            >
+              <RefreshCw className={cn('size-3', loading && 'animate-spin')} />
+            </Button>
+            <ViewTabs value="digest" onChange={changeView} />
+          </div>
+          {wikiRoot ? (
+            <DigestWorkspace
+              root={wikiRoot}
+              onOpenPage={onOpenPage}
+              onOpenItemPage={onOpenItem}
+              onOpenBook={onOpenBook}
+              onOpenSavedBook={onOpenSavedBook}
+              onStart={() => setOnboardingOpen(true)}
+              onShowItems={showItemsOfDay}
+            />
+          ) : (
+            <p className="border-t border-border/60 px-6 py-14 text-center text-xs text-muted-foreground">
+              信息速递存在 wiki 目录里，先在工作台选好目录。
+            </p>
+          )}
+          <DigestOnboardingDialog open={onboardingOpen} onOpenChange={setOnboardingOpen} />
+        </div>
+      );
+    }
+
     const emptyState = (text: string, action: string, onAction: () => void) => (
       <div className="flex flex-col items-center gap-2.5 border-t border-border/60 px-4 py-14 text-xs text-muted-foreground">
         <span>{text}</span>
@@ -278,7 +346,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
               >
                 <RefreshCw className={cn('size-3', loading && 'animate-spin')} />
               </Button>
-              <ViewTabs value={feedView} onChange={next => setFeedView(next)} />
+              <ViewTabs value={digestView ? 'digest' : stream ? 'stream' : 'manage'} onChange={changeView} />
             </div>
 
             {loading && !feeds.length ? <LoadingTable /> : !feeds.length ? (
@@ -319,7 +387,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
                   listKey={listKey}
                   onToggleRow={toggleIn(itemOrder)}
                   onFocusFeed={feedId => setFilters({ feedIds: [feedId] })}
-                  onOpenItem={onOpenItem}
+                  onOpenItem={openItemTab}
                   onOpenBook={onOpenBook}
                   empty={streamEmpty}
                 />
