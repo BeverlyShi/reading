@@ -47,6 +47,7 @@ import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
 import { pageTypeOf, type WikiIndex, type WikiPage } from '@/services/wiki/wikiIndex';
 import { useBookStore } from '@/stores/bookStore';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
+import { truncateTitle } from '@/components/topics/topicVisuals';
 import { useCiteStore } from '@/stores/citeStore';
 import { cn } from '@/lib/utils';
 import { topicOutputs } from '@/services/topics/topicStats';
@@ -154,13 +155,13 @@ function CiteSelectingChrome({ title, onFinish }: { title: string; onFinish: () 
       <div aria-hidden="true" data-cite-glow="" className="cite-glow pointer-events-none absolute inset-0 z-20" />
       <div
         role="status"
-        className="absolute bottom-4 left-1/2 z-30 flex h-9 -translate-x-1/2 items-center gap-2.5 whitespace-nowrap rounded-full border border-border bg-background px-3.5 shadow-lg"
+        className="absolute bottom-3 left-1/2 z-30 flex h-8 max-w-[calc(100%-32px)] -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full border border-border bg-background px-3 shadow-md"
       >
-        <span className="text-xs text-muted-foreground">
-          引用到 <span className="font-semibold text-foreground">〈{title}〉</span>
+        <span className="min-w-0 truncate text-xs text-muted-foreground" title={title}>
+          引用到 <span className="font-semibold text-foreground">〈{truncateTitle(title, 12)}〉</span>
         </span>
-        <span aria-hidden="true" className="h-3.5 w-px bg-border" />
-        <button type="button" onClick={onFinish} className="h-6 px-0.5 text-xs font-semibold text-primary hover:underline">完成</button>
+        <span aria-hidden="true" className="h-3 w-px shrink-0 bg-border" />
+        <button type="button" onClick={onFinish} className="shrink-0 text-xs font-semibold text-primary hover:underline">完成</button>
       </div>
     </>
   );
@@ -644,7 +645,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
               inert={hiddenByFocus || undefined}
               aria-hidden={hiddenByFocus || undefined}
               className={cn(
-                'flex-1 min-w-0 flex flex-col overflow-hidden',
+                // relative：引用选取态的光环罩住整栏（标签条到栏底），胶囊贴栏底
+                'relative flex-1 min-w-0 flex flex-col overflow-hidden',
                 hiddenByFocus && 'invisible absolute inset-0',
                 left
                   // 主题工作区两栏之间只有一条分隔线，不跟聚焦变色：只有右栏有这条线，左栏聚焦时无处可亮
@@ -657,6 +659,9 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                 dispatch({ type: 'focusPane', pane: pane.id });
               }}
             >
+              {citeSession && pane.tabs.find(tab => tab.id === pane.activeId)?.rel === citeSession.sourceRel && (
+                <CiteSelectingChrome title={citeSession.targetTitle} onFinish={finishCite} />
+              )}
               {!focusing && <TabStrip
                 pane={pane}
                 index={index}
@@ -678,9 +683,6 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
               />}
               <div className="flex-1 min-h-0 flex">
               <div className="relative flex-1 min-w-0 min-h-0">
-                {citeSession && pane.tabs.find(tab => tab.id === pane.activeId)?.rel === citeSession.sourceRel && (
-                  <CiteSelectingChrome title={citeSession.targetTitle} onFinish={finishCite} />
-                )}
                 {pane.tabs.map(tab => {
                   const bookId = bookIdOfTabRel(tab.rel);
                   const focusIn = () => dispatch({ type: 'focusPane', pane: pane.id });
