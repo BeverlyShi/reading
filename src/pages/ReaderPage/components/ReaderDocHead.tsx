@@ -8,9 +8,12 @@
  * 不在任何主题、也没有当前主题（未归类的阅读壳）时给「放进主题」，开同一个弹窗。
  * 右：三枚纯图标——目录（只有 EPUB 有）、阅读设置（EPUB / 文章）、专注（⤢，专注态里是按下态，再点退出）。
  * 所在主题与资料列表同一口径（buildBookTopicIndex）。
+ *
+ * 外壳（DocHeadBar）与右侧图标（DocHeadSettingsButton / DocHeadFocusButton）单独导出：订阅正文（FeedItemReaderPane）
+ * 用同一只外壳，左边换成「源名 · 时间 · 时长 + 收录」，保证资料、主题、订阅三处的文档头长得一样。
  */
 
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { List, Maximize2, MoreHorizontal, Plus, SlidersHorizontal } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
@@ -35,6 +38,48 @@ export const TOPIC_CHIP_LIMIT = 2;
 const ICON_BTN = 'size-7 text-muted-foreground hover:text-foreground';
 /** 当前主题的 chip：实底 */
 const CHIP_CURRENT = 'bg-foreground text-background hover:bg-foreground/90 hover:text-background';
+
+/** 文档头外壳：一行、钉在阅读区顶上；左边元信息与归属动作，右边纯图标工具条 */
+export function DocHeadBar({ left, tools, className }: { left: ReactNode; tools: ReactNode; className?: string }) {
+  return (
+    <header
+      data-reader-doc-head=""
+      className={cn('flex min-h-11 shrink-0 items-center justify-between gap-3 border-b border-border bg-background px-6 py-1.5', className)}
+    >
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-muted-foreground">{left}</div>
+      <div role="toolbar" aria-label="阅读工具" className="flex shrink-0 items-center gap-0.5">{tools}</div>
+    </header>
+  );
+}
+
+/** 右侧纯图标：阅读设置 */
+export function DocHeadSettingsButton({ onClick }: { onClick: () => void }) {
+  return (
+    <Button variant="ghost" size="icon" aria-label="阅读设置" title="阅读设置" className={ICON_BTN} onClick={onClick}>
+      <SlidersHorizontal className="size-3" />
+    </Button>
+  );
+}
+
+/** 右侧纯图标：专注（整屏阅读），专注态里是按下态 */
+export function DocHeadFocusButton({ focused, onToggle }: { focused?: boolean; onToggle: () => void }) {
+  return (
+    <Button
+      variant="ghost"
+      size="icon"
+      aria-label={focused ? '退出整屏阅读' : '整屏阅读'}
+      title={focused ? '退出整屏阅读（Esc）' : '整屏阅读'}
+      aria-pressed={!!focused}
+      className={cn(ICON_BTN, focused && 'bg-muted text-foreground')}
+      onClick={onToggle}
+    >
+      <Maximize2 className="size-3" />
+    </Button>
+  );
+}
+
+/** 右侧纯图标按钮的样式（别处加图标时对齐用） */
+export const DOC_HEAD_ICON_BTN = ICON_BTN;
 
 export function ReaderDocHead({ book, embedded, toc, onOpenSettings, className }: {
   book: Pick<Book, 'id' | 'title' | 'author' | 'format'>;
@@ -84,11 +129,11 @@ export function ReaderDocHead({ book, embedded, toc, onOpenSettings, className }
   };
 
   return (
-    <header
-      data-reader-doc-head=""
-      className={cn('flex min-h-11 shrink-0 items-center justify-between gap-3 border-b border-border bg-background px-6 py-1.5', className)}
-    >
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+    <>
+    <DocHeadBar
+      className={className}
+      left={(
+      <>
         <span>{meta}</span>
         {(ordered.length > 0 || !current) && <span>· 所在主题</span>}
         {ordered.length > 0 && (
@@ -150,8 +195,10 @@ export function ReaderDocHead({ book, embedded, toc, onOpenSettings, className }
             <Plus className="size-3" />放进主题
           </Button>
         )}
-      </div>
-      <div role="toolbar" aria-label="阅读工具" className="flex shrink-0 items-center gap-0.5">
+      </>
+      )}
+      tools={(
+      <>
         {toc && (
           <Button
             variant="ghost"
@@ -166,24 +213,12 @@ export function ReaderDocHead({ book, embedded, toc, onOpenSettings, className }
             <List className="size-3" />
           </Button>
         )}
-        {onOpenSettings && (
-          <Button variant="ghost" size="icon" aria-label="阅读设置" title="阅读设置" className={ICON_BTN} onClick={onOpenSettings}>
-            <SlidersHorizontal className="size-3" />
-          </Button>
-        )}
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label={focused ? '退出整屏阅读' : '整屏阅读'}
-          title={focused ? '退出整屏阅读（Esc）' : '整屏阅读'}
-          aria-pressed={!!focused}
-          className={cn(ICON_BTN, focused && 'bg-muted text-foreground')}
-          onClick={onToggleFocus}
-        >
-          <Maximize2 className="size-3" />
-        </Button>
-      </div>
-      <AssignTopicsDialog bookIds={assigning ? [book.id] : null} onOpenChange={setAssigning} />
-    </header>
+        {onOpenSettings && <DocHeadSettingsButton onClick={onOpenSettings} />}
+        <DocHeadFocusButton focused={focused} onToggle={onToggleFocus} />
+      </>
+      )}
+    />
+    <AssignTopicsDialog bookIds={assigning ? [book.id] : null} onOpenChange={setAssigning} />
+    </>
   );
 }

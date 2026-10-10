@@ -326,8 +326,9 @@ describe('左侧主导航', () => {
     expect(await screen.findByText('整屏阅读 book-1')).toBeInTheDocument();
     expect(state.markOpened).toHaveBeenCalledWith('book-1');
     expect(within(readerTopBar()).getByRole('button', { name: '未归类' })).toBeInTheDocument();
-    // 进阅读壳侧栏才折成窄栏，分组名晚一帧才亮
-    await waitFor(() => expect(topics()).toHaveAttribute('aria-current', 'page'));
+    // 打开是普通态：侧栏不折，「资料」照旧亮着
+    expect(sidebarState()).toBe('expanded');
+    expect(unclassified()).toHaveAttribute('aria-current', 'page');
     fireEvent.click(within(readerTopBar()).getByRole('button', { name: '返回' }));
     expect(await screen.findByText('资料列表 unclassified')).toBeInTheDocument();
   });
@@ -386,7 +387,7 @@ describe('左侧主导航', () => {
     expect(state.markOpened).toHaveBeenCalledWith('book-1');
   });
 
-  it('阅读壳面包屑「主题 / 未归类 / 标题 ⤢ Esc 退出」，⤢ 是返回；点中间那段跳到对应资料列表', async () => {
+  it('阅读壳面包屑「主题 / 未归类 / 标题」，专注态才接 ⤢ Esc 退出（⤢ 退出专注）；点中间那段跳到对应资料列表', async () => {
     await renderAtTopicsHome();
     fireEvent.click(screen.getByText('打开学习主题'));
     fireEvent.click(screen.getByText('阅读原文'));
@@ -395,22 +396,27 @@ describe('左侧主导航', () => {
     const crumbs = readerTopBar();
     expect(within(crumbs).getByRole('button', { name: '主题' })).toBeInTheDocument();
     expect(within(crumbs).queryByRole('button', { name: '工作台' })).not.toBeInTheDocument();
+    // 普通态没有 ⤢；进专注态（文档头的 ⤢ 写 readerFocus）才出，点它退出专注、留在这一屏
+    expect(within(crumbs).queryByRole('button', { name: '退出整屏阅读' })).not.toBeInTheDocument();
+    act(() => useAppTopBarStore.getState().setReaderFocus(true));
     expect(within(crumbs).getByRole('button', { name: '退出整屏阅读' })).toHaveAttribute('aria-pressed', 'true');
     expect(within(crumbs).getByText('Esc 退出')).toBeInTheDocument();
+    fireEvent.click(within(crumbs).getByRole('button', { name: '退出整屏阅读' }));
+    expect(useAppTopBarStore.getState().readerFocus).toBe(false);
+    expect(screen.getByText('整屏阅读 book-1')).toBeInTheDocument();
     fireEvent.click(within(crumbs).getByRole('button', { name: '未归类' }));
     expect(await screen.findByText('资料列表 unclassified')).toBeInTheDocument();
-    // 离开阅读器侧栏才从窄栏恢复，子项晚一帧才回来
-    await waitFor(() => expect(unclassified()).toHaveAttribute('aria-current', 'page'));
+    expect(unclassified()).toHaveAttribute('aria-current', 'page');
     fireEvent.click(screen.getByText('打开资料'));
     expect(await screen.findByText('整屏阅读 book-1')).toBeInTheDocument();
   });
 
-  it('阅读壳的 ⤢ 返回原主题，恢复后设置和导入仍可用', async () => {
+  it('阅读壳返回原主题，恢复后设置和导入仍可用', async () => {
     await renderAtTopicsHome();
     fireEvent.click(screen.getByText('打开学习主题'));
     fireEvent.click(screen.getByText('阅读原文'));
     await screen.findByText('整屏阅读 book-1');
-    fireEvent.click(within(readerTopBar()).getByRole('button', { name: '退出整屏阅读' }));
+    fireEvent.click(within(readerTopBar()).getByRole('button', { name: '返回' }));
     expect(await screen.findByText(/学习主题详情/)).toBeInTheDocument();
     // 离开阅读器侧栏才从窄栏恢复，子项晚一帧才回来
     fireEvent.click(await waitFor(unclassified));
@@ -420,14 +426,17 @@ describe('左侧主导航', () => {
     expect(screen.getByText('API 密钥')).toBeInTheDocument();
   });
 
-  it('进阅读器侧栏折成窄栏，返回恢复成进来前那一档', async () => {
+  it('进阅读壳侧栏不折；进专注态才折成窄栏，退出恢复成进来前那一档', async () => {
     render(<App />);
     expect(sidebarState()).toBe('expanded');
     fireEvent.click(topicsHome());
     fireEvent.click(await screen.findByText('打开学习主题'));
     fireEvent.click(screen.getByText('阅读原文'));
+    await screen.findByText('整屏阅读 book-1');
+    expect(sidebarState()).toBe('expanded');
+    act(() => useAppTopBarStore.getState().setReaderFocus(true));
     await waitFor(() => expect(sidebarState()).toBe('collapsed'));
-    fireEvent.click(screen.getByRole('button', { name: '返回' }));
+    act(() => useAppTopBarStore.getState().setReaderFocus(false));
     await waitFor(() => expect(sidebarState()).toBe('expanded'));
   });
 

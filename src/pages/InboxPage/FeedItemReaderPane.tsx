@@ -15,17 +15,24 @@
  * 动作——就先把这条收录到未归类拿到真 bookId，把当前段落写进 reading_progress，摘录落到这份
  * 资料的摘录页上，最后原地把这一屏换成资料阅读器。用户感知是面包屑从「订阅 › 来源 › 标题」
  * 变成资料阅读器的「标题」，位置不跳。
+ *
+ * 长相与资料阅读器一致（阅读页统一）：不套卡片、整栏铺白，正文上方是同一只文档头（DocHeadBar）——
+ * 左「源名 · 发布时间 · N 分钟」+ 收录（实心主色分裂按钮，订阅里这是每篇都要做的决定）/ 已收录到 X；
+ * 右纯图标：删除、阅读设置、⤢ 专注（只在速递标签里有）。标题只在标签（或整页的面包屑）上，正文里不再写一遍。
+ * 字体字号读资料阅读器同一份 settingsStore.reader，「阅读设置」改的也是它。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ExternalLink, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Breadcrumb } from '@/components/Breadcrumb';
 import { ArticleReader } from '@/components/ArticleReader';
 import { SelectionActionBar } from '@/components/SelectionActionBar';
 import { TranslationBubble } from '@/components/TranslationBubble';
 import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
+import { ArticleSettingsSheet } from '@/components/ArticleSettingsSheet';
+import { DocHeadBar, DocHeadFocusButton, DocHeadSettingsButton, DOC_HEAD_ICON_BTN } from '@/pages/ReaderPage/components/ReaderDocHead';
+import { useSettingsStore } from '@/stores/settingsStore';
 import { useInboxStore } from '@/stores/inboxStore';
 import { useBookStore } from '@/stores/bookStore';
 import { useTranslationStore } from '@/stores/translationStore';
@@ -33,7 +40,7 @@ import { useSaveExcerpt } from '@/hooks/useSaveExcerpt';
 import { translate } from '@/services/translationService';
 import { isTauri } from '@/services/env';
 import { getReaderHeight, getReaderWidth } from '@/pages/ReaderPage/helpers';
-import { READER_SETTINGS_DEFAULTS, type Book } from '@/types/book';
+import type { Book } from '@/types/book';
 import type { SelectionParams } from '@/types/translation';
 import { CollectSplitButton, SavedTag, useCollectItem, useSavedTopicLabel } from './CollectControls';
 import { deleteItems } from './feedActions';
@@ -72,39 +79,15 @@ export function estimateReadingMinutes(html: string): number {
   return Math.max(1, Math.ceil(cjk / 400 + words / 200));
 }
 
-/**
- * 正文头部：大标题 + 一行灰字元信息。它是文章的一部分——正文视图里当 ArticleReader 的
- * `header` 塞进 `<article>` 内部，跟着正文一起滚（不吸顶）；退化视图里由外层容器给同样的
- * 720px 宽和内边距，免得两种状态下标题的位置跳来跳去。宽度和内边距都由容器给，这里只排版。
- */
-function ItemHeader({ title, sourceTitle, publishedAt, contentHtml }: {
-  title: string;
-  sourceTitle: string;
-  publishedAt: number | null;
-  /** 有正文才报阅读时长（退化视图手里只有摘要，估不出来）。 */
-  contentHtml: string | null;
-}) {
-  const meta = [
-    sourceTitle,
-    publishedAt != null ? formatPublishedAt(publishedAt) : null,
-    contentHtml ? `${estimateReadingMinutes(contentHtml)} 分钟` : null,
-  ].filter(Boolean).join(' · ');
-
-  return (
-    <header className="mb-6">
-      <h1 className="text-base font-semibold leading-[1.35]">{title}</h1>
-      <p className="mt-2 text-xs text-muted-foreground">{meta}</p>
-    </header>
-  );
-}
-
-export function FeedItemReaderPane({ itemId, prevId, nextId, embedded = false, onOpenItem, onOpenInbox, onOpenBook, onOpenSavedBook }: {
+export function FeedItemReaderPane({ itemId, prevId, nextId, embedded = false, focus, onOpenItem, onOpenInbox, onOpenBook, onOpenSavedBook }: {
   itemId: string;
   /**
    * 嵌在「动态」视图的原文标签里（信息速递 · 批 2）：不出面包屑与上一篇 / 下一篇（标签就是位置），
    * 顶上一行只剩源名与收录 / 删除；删掉之后 onOpenInbox 由调用方关掉这个标签。
    */
   embedded?: boolean;
+  /** 专注态（速递标签里才给）：文档头出 ⤢，专注时 Esc 退出 */
+  focus?: { focused: boolean; onToggle: () => void };
   /** 上一篇 / 下一篇：列表里紧邻的两条，到头为 null（按钮禁用）。 */
   prevId: string | null;
   nextId: string | null;
@@ -130,6 +113,11 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, embedded = false, o
   const loadApiKey = useTranslationStore(s => s.loadApiKey);
 
   const saveExcerpt = useSaveExcerpt();
+  const readerSettings = useSettingsStore(s => s.reader);
+  const settingsLoaded = useSettingsStore(s => s.loaded);
+  const loadSettings = useSettingsStore(s => s.load);
+  useEffect(() => { if (!settingsLoaded) void loadSettings(); }, [settingsLoaded, loadSettings]);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const paneRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -141,7 +129,7 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, embedded = false, o
   const { busyId, collect, collectTo, dialog, dialogOpen } = useCollectItem();
   const [collectMenuOpen, setCollectMenuOpen] = useState(false);
   // 收录菜单、放进主题弹窗开着时，方向键和空格是给它们用的：不翻篇，也不滚正文
-  const shortcutsBlocked = collectMenuOpen || dialogOpen;
+  const shortcutsBlocked = collectMenuOpen || dialogOpen || settingsOpen;
   const savedLabel = useSavedTopicLabel();
 
   // 打开即已看：不留痕的动作里只有这一个写库（红点靠它消）。
@@ -166,7 +154,14 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, embedded = false, o
 
   // j/→ 下一篇、k/← 上一篇；在输入框里打字不算翻篇，带修饰键的组合也让给系统。
   // 收录菜单或放进主题弹窗开着时一律不翻篇；落在正文上的空格也拦住，免得菜单开着时底下的正文在滚。
+  const bubbleShown = bubble.visible || bubble.showActionBar;
   const handleKeyDown = useCallback((e: KeyboardEvent<HTMLDivElement>) => {
+    // 专注态里 Esc 退出专注（选区工具栏 / 翻译气泡 / 菜单开着时先让它们收）
+    if (e.key === 'Escape' && focus?.focused && !shortcutsBlocked && !bubbleShown) {
+      e.preventDefault();
+      focus.onToggle();
+      return;
+    }
     if (embedded || e.metaKey || e.ctrlKey || e.altKey) return;
     if (shortcutsBlocked) {
       const inOverlay = (e.target as HTMLElement | null)?.closest('[role="menu"], [role="dialog"]');
@@ -180,7 +175,7 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, embedded = false, o
     if (!to) return;
     e.preventDefault();
     onOpenItem(to);
-  }, [embedded, shortcutsBlocked, nextId, prevId, onOpenItem]);
+  }, [embedded, focus, bubbleShown, shortcutsBlocked, nextId, prevId, onOpenItem]);
 
   const book = useMemo(
     () => (item ? toTempBook(item.id, item.title, item.link) : null),
@@ -293,139 +288,145 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, embedded = false, o
   const containerWidth = getReaderWidth(contentRef.current);
   const containerHeight = getReaderHeight(contentRef.current);
 
+  const meta = [
+    feed?.title ?? '未知来源',
+    item.publishedAt != null ? formatPublishedAt(item.publishedAt) : null,
+    item.contentHtml ? `${estimateReadingMinutes(item.contentHtml)} 分钟` : null,
+  ].filter(Boolean).join(' · ');
+
   return (
     // tabIndex 让点进正文的鼠标停在这块上（点不可聚焦的元素会聚焦最近的可聚焦祖先），
     // 翻篇快捷键才有地方接得住。放进主题弹窗摆在这块外面：弹窗里的方向键不该翻篇。
     <>
-    <div ref={paneRef} tabIndex={-1} onKeyDown={handleKeyDown} className="flex min-h-0 flex-1 flex-col outline-none">
-      <div data-tauri-drag-region={embedded ? undefined : 'deep'} className="mb-3 flex min-h-9 shrink-0 items-center gap-3">
-        {embedded ? (
-          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{feed?.title ?? '未知来源'}</span>
-        ) : (
+    <div ref={paneRef} tabIndex={-1} onKeyDown={handleKeyDown} className="flex h-full min-h-0 flex-1 flex-col bg-background outline-none">
+      {!embedded && (
+        <div data-tauri-drag-region="deep" className="flex h-12 shrink-0 items-center gap-2 border-b border-border pr-4 pl-6">
           <Breadcrumb
-            className="flex-1"
+            className="min-w-0 flex-1"
             items={[
               { label: '订阅', onClick: () => onOpenInbox() },
               { label: feed?.title ?? '未知来源', onClick: () => onOpenInbox(item.feedId) },
               { label: item.title },
             ]}
           />
-        )}
-        {!embedded && <div className="flex shrink-0 items-center gap-1">
-          <Button variant="outline" size="icon-sm" title="上一篇" aria-label="上一篇"
-            disabled={!prevId} onClick={() => { if (prevId) onOpenItem(prevId); }}>
-            <ChevronLeft />
-          </Button>
-          <Button variant="outline" size="icon-sm" title="下一篇" aria-label="下一篇"
-            disabled={!nextId} onClick={() => { if (nextId) onOpenItem(nextId); }}>
-            <ChevronRight />
-          </Button>
-        </div>}
-        {/* 顶部收录：只收录，留在这一屏（按钮换成「已收录到 X」） */}
-        {saved ? (
-          <SavedTag
-            label={savedLabel(item.savedBookId)}
-            onOpen={item.savedBookId ? () => onOpenBook(item.savedBookId!) : undefined}
-          />
-        ) : (
-          <CollectSplitButton
-            variant="solid"
-            busy={saving || busyId === item.id}
-            onCollect={() => void collect(item.id)}
-            onCollectTo={() => void collectTo(item.id)}
-            onMenuOpenChange={setCollectMenuOpen}
-          />
-        )}
-        {/* 删除 = 置 ignored（所有列表隐藏），toast 带撤销；删完回列表 */}
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => { void deleteItems([item.id]).then(done => { if (done) onOpenInbox(); }); }}
-        >
-          删除
-        </Button>
-      </div>
-      <Card className="min-h-0 flex-1 gap-0 overflow-hidden rounded-lg py-0 shadow-none ring-border/40">
-        <div className="flex h-full min-h-0 flex-col">
-          {item.contentHtml ? (
-            <div
-              ref={contentRef}
-              className="relative min-h-0 flex-1"
-              // 点空白收起工具栏，与整屏阅读器同一手（操作条与气泡自己 stopPropagation，
-              // 点它们不会关）；按下即关旧的，松开新选区再弹
-              onMouseDown={() => { if (bubble.visible || bubble.showActionBar) closeBubble(); }}
-            >
-              <ArticleReader
-                key={item.id}
-                book={book}
-                html={item.contentHtml}
-                settings={READER_SETTINGS_DEFAULTS}
-                onProgress={handleProgress}
-                onSelect={handleSelected}
-                header={(
-                  <ItemHeader
-                    title={item.title}
-                    sourceTitle={feed?.title ?? '未知来源'}
-                    publishedAt={item.publishedAt}
-                    contentHtml={item.contentHtml}
-                  />
-                )}
-              />
-              {/* 没有「复制」：条目是临时 Book（`feed:` 前缀，库里没有这一行），
-                  带出处也跳不回来，不如照常复制（见 lib/readerCopy） */}
-              {bubble.showActionBar && (
-                <SelectionActionBar
-                  x={bubble.x}
-                  y={bubble.y}
-                  yBottom={bubble.yBottom}
-                  containerWidth={containerWidth}
-                  containerHeight={containerHeight}
-                  onTranslate={() => void runTranslate()}
-                  onSave={() => void saveHighlight()}
-                  hint="摘录后自动收录到未归类"
-                />
-              )}
-              <TranslationBubble
-                bubble={bubble}
-                containerWidth={containerWidth}
-                containerHeight={containerHeight}
-                onSave={saveTranslated}
-                onClose={closeBubble}
-                onRetry={() => void retryTranslate()}
-              />
-            </div>
-          ) : (
-            // 没正文的两种状态：外层容器补上 ArticleReader 那一份 720px + 40/32 内边距，
-            // 标题位置和正文视图分毫不差。
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              <div className="mx-auto w-full max-w-[720px] px-8 py-10">
-                <ItemHeader
-                  title={item.title}
-                  sourceTitle={feed?.title ?? '未知来源'}
-                  publishedAt={item.publishedAt}
-                  contentHtml={item.contentHtml}
-                />
-                {fetchingContent ? (
-                  <p className="text-[13px] text-muted-foreground" role="status">正在获取全文…</p>
-                ) : (
-                  <>
-                    <p className="text-[13px] leading-relaxed text-muted-foreground">
-                      {item.summary ?? '这个源只给了标题，正文要到原文去看。'}
-                    </p>
-                    {item.link && (
-                      <Button variant="link" className="mt-4 px-0" onClick={openOriginal}>
-                        <ExternalLink />在浏览器打开原文
-                      </Button>
-                    )}
-                  </>
-                )}
-              </div>
-            </div>
-          )}
+          <div className="flex shrink-0 items-center gap-1">
+            <Button variant="outline" size="icon-sm" title="上一篇" aria-label="上一篇"
+              disabled={!prevId} onClick={() => { if (prevId) onOpenItem(prevId); }}>
+              <ChevronLeft />
+            </Button>
+            <Button variant="outline" size="icon-sm" title="下一篇" aria-label="下一篇"
+              disabled={!nextId} onClick={() => { if (nextId) onOpenItem(nextId); }}>
+              <ChevronRight />
+            </Button>
+          </div>
         </div>
-      </Card>
+      )}
+      <DocHeadBar
+        left={(
+          <>
+            <span>{meta}</span>
+            {/* 收录：只收录，留在这一屏（按钮换成「已收录到 X」） */}
+            {saved ? (
+              <>
+                <span>·</span>
+                <SavedTag
+                  label={savedLabel(item.savedBookId)}
+                  onOpen={item.savedBookId ? () => onOpenBook(item.savedBookId!) : undefined}
+                />
+              </>
+            ) : (
+              <CollectSplitButton
+                variant="solid"
+                className="ml-1"
+                busy={saving || busyId === item.id}
+                onCollect={() => void collect(item.id)}
+                onCollectTo={() => void collectTo(item.id)}
+                onMenuOpenChange={setCollectMenuOpen}
+              />
+            )}
+          </>
+        )}
+        tools={(
+          <>
+            {/* 删除 = 置 ignored（所有列表隐藏），toast 带撤销；删完回列表 / 关标签 */}
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="删除"
+              title="删除"
+              className={DOC_HEAD_ICON_BTN}
+              onClick={() => { void deleteItems([item.id]).then(done => { if (done) onOpenInbox(); }); }}
+            >
+              <Trash2 className="size-3" />
+            </Button>
+            {item.contentHtml && <DocHeadSettingsButton onClick={() => setSettingsOpen(true)} />}
+            {focus && <DocHeadFocusButton focused={focus.focused} onToggle={focus.onToggle} />}
+          </>
+        )}
+      />
+      {item.contentHtml ? (
+        <div
+          ref={contentRef}
+          className="relative min-h-0 flex-1"
+          // 点空白收起工具栏，与整屏阅读器同一手（操作条与气泡自己 stopPropagation，
+          // 点它们不会关）；按下即关旧的，松开新选区再弹
+          onMouseDown={() => { if (bubble.visible || bubble.showActionBar) closeBubble(); }}
+        >
+          <ArticleReader
+            key={item.id}
+            book={book}
+            html={item.contentHtml}
+            settings={readerSettings}
+            onProgress={handleProgress}
+            onSelect={handleSelected}
+          />
+          {/* 没有「复制」：条目是临时 Book（`feed:` 前缀，库里没有这一行），
+              带出处也跳不回来，不如照常复制（见 lib/readerCopy） */}
+          {bubble.showActionBar && (
+            <SelectionActionBar
+              x={bubble.x}
+              y={bubble.y}
+              yBottom={bubble.yBottom}
+              containerWidth={containerWidth}
+              containerHeight={containerHeight}
+              onTranslate={() => void runTranslate()}
+              onSave={() => void saveHighlight()}
+              hint="摘录后自动收录到未归类"
+            />
+          )}
+          <TranslationBubble
+            bubble={bubble}
+            containerWidth={containerWidth}
+            containerHeight={containerHeight}
+            onSave={saveTranslated}
+            onClose={closeBubble}
+            onRetry={() => void retryTranslate()}
+          />
+        </div>
+      ) : (
+        // 没正文的两种状态：版心与 ArticleReader 同宽（720px + 40/32 内边距），只放摘要与去浏览器看
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto w-full max-w-[720px] px-8 py-10">
+            {fetchingContent ? (
+              <p className="text-[13px] text-muted-foreground" role="status">正在获取全文…</p>
+            ) : (
+              <>
+                <p className="text-[13px] leading-relaxed text-muted-foreground">
+                  {item.summary ?? '这个源只给了标题，正文要到原文去看。'}
+                </p>
+                {item.link && (
+                  <Button variant="link" className="mt-4 px-0" onClick={openOriginal}>
+                    <ExternalLink />在浏览器打开原文
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      )}
     </div>
     {dialog}
+    <ArticleSettingsSheet open={settingsOpen} onOpenChange={setSettingsOpen} />
     </>
   );
 }

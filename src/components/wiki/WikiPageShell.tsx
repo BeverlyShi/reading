@@ -27,7 +27,7 @@
  * 阅读器不重挂，只是外壳换了：⤢ 再点、面包屑的 ⤢、Esc（阅读器的 Esc 链用完自己的东西之后）都退出。
  * 那个标签不再是它所在栏的当前标签（关掉了、地图里开了别的页）就自动退出。
  * 从工作区外面打开一本书（资料列表、书角标、首页最近……）由 App 落到书所在的主题，带一份 openBookRequest：
- * 开 / 切到那个原文标签（带位置就交给阅读器跳）并直接进专注态。
+ * 开 / 切到那个原文标签（带位置就交给阅读器跳），普通态打开——专注要自己点 ⤢。
  *
  * 引用选取态（citeStore 的会话，斜杠「引用」挑好来源后开）：来源开在另一栏（单栏就在右边分一栏），
  * 那一栏内缘亮呼吸光环、栏底居中浮「引用到〈总结〉| 完成」。「完成」结束会话，右栏是这次会话分出来的
@@ -288,7 +288,6 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     handledRequest.current = openBookRequest.seq;
     const rel = bookTabRel(openBookRequest.bookId);
     openTab(rel, openBookRequest.position ? { position: openBookRequest.position } : undefined);
-    setFocusRel(rel);
     onOpenBookHandledRef.current?.();
   }, [openBookRequest, tabsEnabled, tabsRestored, openTab]);
 
