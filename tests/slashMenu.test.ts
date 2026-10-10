@@ -11,19 +11,22 @@ import { wikiEditorExtensions } from '@/components/wiki/wikiEditorExtensions';
 import { docToMarkdown, markdownToDoc } from '@/services/wiki/markdownRoundtrip';
 
 describe('/ 菜单候选', () => {
-  it('空查询给全部，输出文档比 wiki 页面多「标题 1」与「引用段落」', () => {
+  it('空查询给全部，输出文档比 wiki 页面多「引用段落」；两边都没有「标题 1」', () => {
     const wiki = filterSlashItems('', 'wiki').map(i => i.id);
     const output = filterSlashItems('', 'output').map(i => i.id);
-    const onlyOutput = ['heading1', 'citeParagraph'];
+    const onlyOutput = ['citeParagraph'];
     for (const id of onlyOutput) {
       expect(output).toContain(id);
       expect(wiki).not.toContain(id);
     }
     expect(output.filter(id => !onlyOutput.includes(id))).toEqual(wiki);
+    // 一级标题由页头的页面名承担，正文从二级标题开始
+    expect(output).not.toContain('heading1');
+    expect(wiki).not.toContain('heading1');
   });
 
   it('英文缩写命中标题', () => {
-    expect(filterSlashItems('bt', 'output').map(i => i.id)).toEqual(['heading1', 'heading2', 'heading3']);
+    expect(filterSlashItems('bt', 'output').map(i => i.id)).toEqual(['heading2', 'heading3']);
   });
 
   it('中文命中表格', () => {

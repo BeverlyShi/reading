@@ -11,11 +11,14 @@
  * **校验全在这里**（纯函数、可单测），拒绝就不落盘：正文里不许有 `---` 页头块、`[[链接]]` 必须
  * 指向存在的页、行尾块 id 一个都不能少、精确替换必须唯一命中、标题全库唯一。app 那侧只负责落盘
  * （复用既有的建页与写盘链路），两边的分工同 manage_topics。
+ * 一级标题归页面名（页头显示的就是它）：正文开头写了 `# ` 不拒绝，落盘前自动修正——同名删掉、
+ * 不同降成二级——并在回执的 note 里说一句（见 fixLeadingTitle）。
  *
  * 这一件**只在 app 侧跑**（无头侧由 appBridge 整件转发），所以 `?:` 依赖缺席就是接线出错，
  * 如实报出来，不按「app 没开」降级。
  */
 
+import { normalizeLeadingTitle } from '../wikiMarkup.js';
 import { asString, asStringArray, requiredArg } from './args.js';
 import { bookShortId } from './browseTopics.js';
 import { matchByName, unmatchedMessage } from './fuzzy.js';
@@ -140,6 +143,21 @@ export function countOccurrences(haystack: string, needle: string): number {
     count += 1;
   }
   return count;
+}
+
+/**
+ * 正文开头的一级标题按页面名修正（同 app 打开页面时的口径，见 wikiMarkup.normalizeLeadingTitle），
+ * 动了就给回执补一句说明，没动 note 是空串。
+ */
+export function fixLeadingTitle(body: string, title: string): { body: string; note: string } {
+  const { body: next, change } = normalizeLeadingTitle(body, title);
+  if (change === 'removed') {
+    return { body: next, note: '正文开头的一级标题已去掉（与页面名重复）：标题由页面名决定，正文从二级标题开始。' };
+  }
+  if (change === 'demoted') {
+    return { body: next, note: '正文开头的一级标题已降成二级标题：标题由页面名决定，正文从二级标题开始。' };
+  }
+  return { body, note: '' };
 }
 
 // ── 硬校验 ──────────────────────────────────────────────────────────────────
@@ -444,11 +462,14 @@ async function create(args: Record<string, unknown>, deps: McpToolDeps): Promise
   const add = requireApp(deps.createWikiPage, 'create');
   const world = await loadWorld(deps, 'create');
   const type = writableKind(requiredArg(args, 'kind', 'kind'));
-  const body = requiredArg(args, 'body', 'body');
-  checkNoFrontmatter(body);
+  const original = requiredArg(args, 'body', 'body');
+  checkNoFrontmatter(original);
 
   const warnings: string[] = [];
   let input: Parameters<typeof add>[0];
+  // 开头一级标题先按预期的页面名修正；app 落盘时撞名会带后缀，下面拿最终的名字再对一次
+  let expectedTitle: string;
+  let body: string;
 
   if (type === 'source') {
     const book = resolveBook(requiredArg(args, 'book', 'book'), world.books);
@@ -459,13 +480,17 @@ async function create(args: Record<string, unknown>, deps: McpToolDeps): Promise
         + `用 action="edit" 精确替换其中一段，或 action="append" 往后补充。不做隐式合并。`,
       );
     }
-    checkLinks(body, world.pages);
+    checkLinks(original, world.pages);
+    expectedTitle = book.title;
+    body = fixLeadingTitle(original, expectedTitle).body;
     input = { kind: 'source', bookId: book.id, body };
   } else if (type === 'output') {
     const title = requiredArg(args, 'title', 'title');
     const topic = await resolveTopic(requiredArg(args, 'topic', 'topic'), world, deps);
     checkNewTitle(title, world);
-    checkLinks(body, world.pages, title);
+    checkLinks(original, world.pages, title);
+    expectedTitle = title;
+    body = fixLeadingTitle(original, expectedTitle).body;
     input = { kind: 'output', title, topic: topic.title, body };
   } else {
     const title = requiredArg(args, 'title', 'title');
@@ -484,7 +509,9 @@ async function create(args: Record<string, unknown>, deps: McpToolDeps): Promise
       );
     }
     checkNewTitle(title, world);
-    checkLinks(body, world.pages, title);
+    checkLinks(original, world.pages, title);
+    expectedTitle = title;
+    body = fixLeadingTitle(original, expectedTitle).body;
     // 近似标题不阻断，只提醒：真是同一个概念就该并成一页，不是就照写
     const similar = similarTitles(title, type, world.pages);
     if (similar.length > 0) {
@@ -497,10 +524,17 @@ async function create(args: Record<string, unknown>, deps: McpToolDeps): Promise
   }
 
   const created = await add(input);
+  const fixed = fixLeadingTitle(original, created.title);
+  if (created.title !== expectedTitle && fixed.body !== body) {
+    // 落盘的名字与预期不同（撞名带了后缀、非法字符被清掉）：以最终的名字为准重写一次正文，页头原样
+    const { head } = splitPage(await requireApp(deps.readWikiPage, 'create')(created.rel));
+    await requireApp(deps.writeWikiPage, 'create')(created.rel, `${head}\n${fixed.body.trim()}\n`);
+  }
   return receipt('create', { ...created, type }, deps, world, {
     warnings,
     note: `已新建${PAGE_LABEL[type]}「${created.title}」并写进正文，已提交。`
-      + '页头是本地生成的，别在正文里重写一遍；后续补充用 edit 或 append。',
+      + '页头是本地生成的，别在正文里重写一遍；后续补充用 edit 或 append。'
+      + fixed.note,
   });
 }
 
@@ -532,14 +566,15 @@ async function edit(args: Record<string, unknown>, deps: McpToolDeps): Promise<u
   }
 
   const at = body.indexOf(oldText);
-  const next = body.slice(0, at) + newText + body.slice(at + oldText.length);
+  const fixed = fixLeadingTitle(body.slice(0, at) + newText + body.slice(at + oldText.length), page.title);
+  const next = fixed.body;
   checkNoFrontmatter(next);
   checkLinks(next, world.pages, page.title);
   checkBlockIds(body, next);
 
   await write(page.rel, head + next);
   return receipt('edit', { rel: page.rel, title: page.title, type: page.type as WritableType }, deps, world, {
-    note: `已替换「${page.title}」里的那一段，已提交。改别处再调一次 edit，别整页重写。`,
+    note: `已替换「${page.title}」里的那一段，已提交。改别处再调一次 edit，别整页重写。${fixed.note}`,
   });
 }
 
@@ -553,11 +588,12 @@ async function append(args: Record<string, unknown>, deps: McpToolDeps): Promise
 
   const current = await loadPage(page, deps, 'append');
   const kept = current.body.replace(/\s+$/, '');
-  const next = kept === '' ? `\n${body.trim()}\n` : `${kept}\n\n${body.trim()}\n`;
+  const fixed = fixLeadingTitle(kept === '' ? `\n${body.trim()}\n` : `${kept}\n\n${body.trim()}\n`, page.title);
 
-  await write(page.rel, current.head + next);
+  await write(page.rel, current.head + fixed.body);
   return receipt('append', { rel: page.rel, title: page.title, type: page.type as WritableType }, deps, world, {
-    note: `已在「${page.title}」末尾追加一段，已提交。原有正文一个字没动。`,
+    note: `已在「${page.title}」末尾追加一段，已提交。`
+      + (fixed.note || '原有正文一个字没动。'),
   });
 }
 
@@ -570,14 +606,16 @@ async function replace(args: Record<string, unknown>, deps: McpToolDeps): Promis
   checkLinks(body, world.pages, page.title);
 
   const current = await loadPage(page, deps, 'replace');
-  const next = `\n${body.trim()}\n`;
+  const fixed = fixLeadingTitle(`\n${body.trim()}\n`, page.title);
+  const next = fixed.body;
   // 整页重写也不许丢块 id：别的页面正拿它们引用这一页的段落
   checkBlockIds(current.body, next);
 
   await write(page.rel, current.head + next);
   return receipt('replace', { rel: page.rel, title: page.title, type: page.type as WritableType }, deps, world, {
     note: `已整页重写「${page.title}」，已提交。这一版覆盖了之前的全部正文，`
-      + '如果用户没要求整体重写，下次改一句就用 edit。',
+      + '如果用户没要求整体重写，下次改一句就用 edit。'
+      + fixed.note,
   });
 }
 

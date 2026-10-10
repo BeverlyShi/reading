@@ -4,8 +4,8 @@
  * @tiptap/suggestion 处理匹配与光标，shadcn Command 呈现插入菜单。
  * 两个 suggestion 同时挂在一个编辑器上，pluginKey 必须各用各的，否则后挂的会顶掉先挂的状态。
  *
- * 菜单项是公共的一张表，按页面类型（wiki 正文 / 输出文档）微调：wiki 页面的一级标题由页头
- * 的页面名承担，正文里再来一个 `# ` 是重复的，所以「标题 1」只给输出文档。
+ * 菜单项是公共的一张表，按页面类型（wiki 正文 / 输出文档）微调。所有页面（含输出文档）的一级标题
+ * 都由页头的页面名承担，正文从二级标题开始，所以菜单里没有「标题 1」。
  */
 
 import { useState } from 'react';
@@ -17,7 +17,6 @@ import Suggestion, { type SuggestionProps } from '@tiptap/suggestion';
 import {
   Code,
   Blocks,
-  Heading1,
   Heading2,
   Heading3,
   Image as ImageIcon,
@@ -79,16 +78,6 @@ const SLASH_ITEMS: SlashItem[] = [
     icon: Pilcrow,
     keywords: ['正文', '段落', 'text', 'zw', 'dl'],
     run: (editor, range) => chain(editor, range).setParagraph().run(),
-  },
-  {
-    id: 'heading1',
-    title: '标题 1',
-    description: '一级标题',
-    group: '文字',
-    icon: Heading1,
-    keywords: ['h1', '标题1', 'bt1'],
-    kinds: ['output'],
-    run: (editor, range) => chain(editor, range).setHeading({ level: 1 }).run(),
   },
   {
     id: 'heading2',

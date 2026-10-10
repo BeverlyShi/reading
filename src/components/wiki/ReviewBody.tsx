@@ -90,6 +90,7 @@ export function ReviewBody({ content, body, editor, names, fromType, rel, change
               document={{ type: 'doc', content: [JSON.parse(block.text)] }}
               readOnly
               citable={false}
+              fragment
               names={names}
               fromType={fromType}
               rel={rel}
