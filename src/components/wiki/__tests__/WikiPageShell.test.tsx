@@ -954,21 +954,20 @@ describe('WikiPageShell · 主题工作区', () => {
     expect(useAppTopBarStore.getState().readerFocus).toBe(false);
   });
 
-  it('App 递来的打开请求：开原文标签、带位置交给阅读器、直接进专注，处理完回调一次；同一个请求不重复处理', async () => {
+  it('App 递来的打开请求：开原文标签、带位置交给阅读器、普通态打开（不进专注），处理完回调一次；同一个请求不重复处理', async () => {
     const onOpenBookHandled = vi.fn();
     const request = { bookId: 'b1', position: 'para:5', seq: 1 };
     const { rerenderRequest, unmount } = await renderWorkspace({ openBookRequest: request, onOpenBookHandled });
-    await waitFor(() => expect(screen.getByTestId('embedded-reader')).toHaveAttribute('data-focused', 'true'));
-    expect(screen.getByTestId('embedded-reader')).toHaveAttribute('data-locate', 'para:5');
+    await waitFor(() => expect(screen.getByTestId('embedded-reader')).toHaveAttribute('data-locate', 'para:5'));
+    expect(screen.getByTestId('embedded-reader')).toHaveAttribute('data-focused', 'false');
+    expect(useAppTopBarStore.getState().readerFocus).toBe(false);
     expect(onOpenBookHandled).toHaveBeenCalledOnce();
 
-    fireEvent.click(screen.getByRole('button', { name: '面包屑退出专注' }));
     rerenderRequest(request);
     expect(onOpenBookHandled).toHaveBeenCalledOnce();
-    expect(screen.getByTestId('embedded-reader')).toHaveAttribute('data-focused', 'false');
 
-    // 离开这一页：侧栏标记复位
-    rerenderRequest({ ...request, seq: 2 });
+    // 自己点 ⤢ 才进专注；离开这一页：侧栏标记复位
+    fireEvent.click(screen.getByRole('button', { name: '整屏阅读' }));
     await waitFor(() => expect(useAppTopBarStore.getState().readerFocus).toBe(true));
     unmount();
     expect(useAppTopBarStore.getState().readerFocus).toBe(false);

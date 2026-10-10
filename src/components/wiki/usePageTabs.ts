@@ -46,6 +46,20 @@ function matchWide(): boolean {
   return window.matchMedia(WIDE_QUERY).matches;
 }
 
+/** 宽屏（≥1024，有标签页）与否，跟着窗口宽度变 */
+export function useIsWide(): boolean {
+  const [wide, setWide] = useState(matchWide);
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia(WIDE_QUERY);
+    const onChange = () => setWide(mql.matches);
+    onChange();
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, []);
+  return wide;
+}
+
 export interface PageTabsOptions {
   /** 这套标签存在哪个键下；不给就不持久化 */
   storageKey?: string;

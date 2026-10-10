@@ -7,8 +7,9 @@
  * 左边面包屑由导航状态（scene + bookId + from）直接算；右边动作区是一块空槽，
  * 由当前页面 portal 进来（原文阅读壳注入「···」，见 appTopBarStore）。
  *
- * 原文阅读壳（未归类 / 转写稿 / 窄屏，见 ReaderFocusPage）的形状与主题页专注态一致：「主题 / 未归类 / 书名 ⤢ Esc 退出」，
- * ⤢ 是按下态，点它与返回钮同一个动作。第二段跟着导航状态里的 from 走：从某个主题页进来就写那个主题的名字
+ * 原文阅读壳（未归类 / 转写稿 / 窄屏，见 ReaderFocusPage）的形状与主题页一致：普通态「主题 / 未归类」（书名在标签上；
+ * 窄屏没有标签，书名接在面包屑末尾），专注态「主题 / 未归类 / 书名 ⤢ Esc 退出」，⤢ 是按下态，点了退出专注。
+ * 第二段跟着导航状态里的 from 走：从某个主题页进来就写那个主题的名字
  * （点它回那一页）；从资料列表进来写那一档，「全部资料」那档第一段是「工作台」；
  * 没记（从别处横跳进来的）就按这本书归没归主题兜底。
  */
@@ -18,6 +19,7 @@ import { Maximize2 } from 'lucide-react';
 import { Breadcrumb, type BreadcrumbItem } from '@/components/Breadcrumb';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
+import { useIsWide } from '@/components/wiki/usePageTabs';
 import { useBookStore } from '@/stores/bookStore';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { cn } from '@/lib/utils';
@@ -41,7 +43,7 @@ export function AppTopBar({
   bookId?: string;
   /** 从哪进来的（资料列表的那一档 / 某个主题页）：面包屑第二段跟着它走，缺省按这本书归没归主题判断 */
   from?: ReaderFrom;
-  /** 返回钮：阅读弹栈回来时那一屏；资料列表由调用方决定是否提供 */
+  /** 返回钮：阅读弹栈回来时那一屏；只在窄屏出（宽屏有书名标签，它的 ✕ 就是返回） */
   onBack?: () => void;
   /** 面包屑「工作台」：回工作台首页 */
   onOpenWorkbenchHome: () => void;
@@ -55,6 +57,11 @@ export function AppTopBar({
   const book = useBookStore(s => (bookId ? s.books.find(b => b.id === bookId) : undefined));
   const { index } = useWikiIndex();
   const setActionsSlot = useAppTopBarStore(s => s.setActionsSlot);
+  const focused = useAppTopBarStore(s => s.readerFocus);
+  const setReaderFocus = useAppTopBarStore(s => s.setReaderFocus);
+  const wide = useIsWide();
+  // 书名：专注态或窄屏（没有标签）才接在面包屑末尾
+  const showTitle = focused || !wide;
   const hasTopics = useMemo(
     () => (bookId ? (buildBookTopicIndex(index).get(bookId)?.length ?? 0) > 0 : false),
     [index, bookId],
@@ -78,14 +85,14 @@ export function AppTopBar({
         })();
       // 未归类是「主题」下的一个壳：第一段同主题页写「主题」；全部资料那一档归工作台
       const underTopics = topic || middle.label === '未归类';
-      return [
+      const head: BreadcrumbItem[] = [
         underTopics ? { label: '主题', onClick: onOpenTopicsHome } : { label: '工作台', onClick: onOpenWorkbenchHome },
         middle,
-        { label: book?.title ?? '阅读' },
       ];
+      return showTitle ? [...head, { label: book?.title ?? '阅读' }] : head;
     }
     return [{ label: '全部资料' }];
-  }, [scene, book?.title, from, hasTopics, index, onOpenWorkbenchHome, onOpenTopicsHome, onOpenMaterials, onOpenTopic]);
+  }, [scene, book?.title, from, hasTopics, index, showTitle, onOpenWorkbenchHome, onOpenTopicsHome, onOpenMaterials, onOpenTopic]);
 
   const slotRef = useCallback((el: HTMLDivElement | null) => { setActionsSlot(el); }, [setActionsSlot]);
 
@@ -99,15 +106,15 @@ export function AppTopBar({
     >
       <Breadcrumb
         items={items}
-        onBack={onBack}
-        suffix={scene === 'reader' && onBack ? (
+        onBack={wide ? undefined : onBack}
+        suffix={scene === 'reader' && focused ? (
           <>
             <button
               type="button"
               aria-label="退出整屏阅读"
               aria-pressed="true"
               title="退出整屏阅读（Esc）"
-              onClick={onBack}
+              onClick={() => setReaderFocus(false)}
               className="ml-1 flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-foreground transition-colors hover:bg-foreground/10"
             >
               <Maximize2 className="size-3" />
