@@ -11,8 +11,10 @@
  * 产出是「规范化的目标名」（去目录、去扩展名、去锚点），落到哪一页由 wikiIndex 解析。
  */
 
+import { WIKI_LINK_INNER } from '@reading/core/wikiMarkup';
+
 /** 两种写法合一条扫，保证结果是正文里的出现顺序：`[[名]]` 与 `[文字](路径 "标题")` */
-const ANY_LINK = /\[\[([^[\]]+)\]\]|\[[^\]]*\]\(([^)\s]+)(?:[ \t]+"[^"]*")?\)/g;
+const ANY_LINK = new RegExp(String.raw`\[\[(${WIKI_LINK_INNER})\]\]|\[[^\]]*\]\(([^)\s]+)(?:[ \t]+"[^"]*")?\)`, 'g');
 /** 引用块的围栏行：`:::excerpt{src=… block=…}`，取花括号里的属性 */
 const EXCERPT_FENCE = /^[ \t]*:{3,}excerpt[ \t]*(\{[^}\n]*\})/gm;
 /** 围栏属性里的 src：值可带引号（路径里有空格时） */

@@ -17,6 +17,7 @@
 
 import { matchByName, noMatchMessage, type FuzzyMatch } from './fuzzy.js';
 import { McpToolError, type McpBook, type McpWikiPage } from './types.js';
+import { WIKI_LINK_INNER, wikiLinkRegExp, wikiLinkText } from '../wikiMarkup.js';
 
 /** 同名同类型时一行候选最多列几张关联页面，多了写「等 N 个」 */
 const RELATED_MAX = 3;
@@ -76,7 +77,7 @@ export function firstSentence(body: string): string {
     .map(line => line.replace(/^\s*(>\s*|[-*+]\s+(\[[ xX]\]\s+)?|\d+[.)]\s+)/, '').trim())
     .filter(line => line && !/^(-{3,}|\*{3,}|_{3,}|`{3,}.*|~{3,}.*|\$\$)$/.test(line))
     .join(' ')
-    .replace(/!?\[\[([^\]|]+)(\|([^\]]+))?\]\]/g, (_, target: string, _pipe, label?: string) =>
+    .replace(new RegExp(String.raw`!?\[\[(${wikiLinkText('|')})(\|(${WIKI_LINK_INNER}))?\]\]`, 'g'), (_, target: string, _pipe, label?: string) =>
       label ?? target.replace(/^book:/i, ''))
     .replace(/[*_`~]/g, '')
     .replace(/\s+/g, ' ')
@@ -194,7 +195,7 @@ export function stripCode(body: string): string {
  */
 export function wikiLinks(body: string): string[] {
   const found: string[] = [];
-  for (const match of stripCode(body).matchAll(/\[\[([^[\]]+)\]\]/g)) {
+  for (const match of stripCode(body).matchAll(wikiLinkRegExp())) {
     let target = match[1].trim();
     const pipe = target.indexOf('|');
     if (pipe !== -1) target = target.slice(0, pipe);

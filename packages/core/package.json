@@ -19,6 +19,7 @@
     "./keychain": "./src/keychain/index.ts",
     "./paths": "./src/paths.ts",
     "./refs": "./src/refs.ts",
+    "./wikiMarkup": "./src/wikiMarkup.ts",
     "./tools": "./src/tools/index.ts",
     "./tools/*": "./src/tools/*.ts",
     "./node": "./src/node/index.ts"

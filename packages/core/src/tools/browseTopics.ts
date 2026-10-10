@@ -22,6 +22,7 @@ import { matchByName, unmatchedMessage } from './fuzzy.js';
 import { pickNamed, wikiPageFacts } from './pickNamed.js';
 import { toPlainText } from './plainText.js';
 import { paginateText, truncateList } from './truncate.js';
+import { WIKI_LINK_INNER, wikiLinkText } from '../wikiMarkup.js';
 import {
   McpToolError,
   type McpBook,
@@ -148,7 +149,7 @@ function firstParagraph(body: string): string {
     .split(/\n{2,}/)
     .map(block => block.trim())
     .find(block => block && !block.startsWith('#')) ?? '';
-  const text = para.replace(/\[\[([^\]|]+)(\|[^\]]+)?\]\]/g, '$1').replace(/\s+/g, ' ').trim();
+  const text = para.replace(new RegExp(String.raw`\[\[(${wikiLinkText('|')})(\|${WIKI_LINK_INNER})?\]\]`, 'g'), '$1').replace(/\s+/g, ' ').trim();
   return text.length > SUMMARY_MAX ? `${text.slice(0, SUMMARY_MAX)}…` : text;
 }
 

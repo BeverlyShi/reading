@@ -62,6 +62,12 @@ describe('rewriteMarkdownLinks', () => {
     const out = rewriteMarkdownLinks(text, inner => inner.startsWith('旧'), 'questions/新.md');
     expect(out).toBe('[[新]]\r\n`[[旧]]`\n```\n[[旧]]\n```\n末行 [[新|别名]] [[别的]]');
   });
+
+  it('名字与别名里带方括号的链接也认得出、改得对', () => {
+    const text = '见 [[questions/[AINews] 旧.md|[AINews] 旧]] 与 [[[AINews] 旧]]';
+    const out = rewriteMarkdownLinks(text, inner => inner.includes('[AINews] 旧'), 'questions/[AINews] 新.md');
+    expect(out).toBe('见 [[questions/[AINews] 新.md|[AINews] 旧]] 与 [[[AINews] 新]]');
+  });
 });
 
 describe('rewriteMarkdownLinks · markdown 链接', () => {

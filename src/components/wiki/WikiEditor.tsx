@@ -28,6 +28,7 @@ import { isListBlock, newBlockId } from '@/services/wiki/blockIds';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { docToMarkdown, markdownToDoc } from '@/services/wiki/markdownRoundtrip';
+import { normalizeLeadingTitle, normalizeLeadingTitleDoc } from '@reading/core/wikiMarkup';
 import {
   REF_CLIPBOARD_MIME,
   REF_CLIPBOARD_ATTR,
@@ -276,12 +277,18 @@ function scrollToBlock(editor: Editor, blockId: string): boolean {
   return true;
 }
 
+/** 装进编辑器的初始文档：开头的一级标题按页面名处理（同名删除、不同降级），见 normalizeLeadingTitle */
+function initialTitleDoc(document: JSONContent | undefined, body: string, pageTitle: string): JSONContent {
+  if (document) return normalizeLeadingTitleDoc(document, pageTitle).doc;
+  return markdownToDoc(normalizeLeadingTitle(body, pageTitle).body);
+}
+
 /** 外部能对编辑器做的事：地图的「引用到正文」要在光标处插一个 `[[页面]]` */
 export interface WikiEditorHandle {
   insertWikiLink: (title: string, alias?: string) => void;
 }
 
-export function WikiEditor({ body = '', onChange, document, onDocumentChange, readOnly = false, citable = true, names, rel, fromType, onOpenPage, onOpenBook, library, getTopicRel, onSuggestingChange, kind = 'wiki', locate, onLocated, editorRef, focusEnd = false, onFocusedEnd }: {
+export function WikiEditor({ body = '', onChange, document, onDocumentChange, readOnly = false, citable = true, names, rel, fromType, onOpenPage, onOpenBook, library, getTopicRel, onSuggestingChange, kind = 'wiki', locate, onLocated, editorRef, focusEnd = false, onFocusedEnd, fragment = false }: {
   /** 初始正文（已剥掉 frontmatter）。换页面/换编辑模式时由 key 强制重建，不做受控同步 */
   body?: string;
   /** 每次改动回调一次最新正文 markdown，外壳拿它判断脏与保存 */
@@ -316,9 +323,15 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
   focusEnd?: boolean;
   /** 已经按 focusEnd 聚焦过：调用方据此擦掉意图 */
   onFocusedEnd?: () => void;
+  /** 只是正文的一个片段（审查态逐块渲染）：不在页面开头，不处理开头的一级标题 */
+  fragment?: boolean;
 }) {
-  // 初始文档只在挂载时转一次：body 会随着编辑回流（外壳拿它当草稿），不冻住就是每次按键白转一遍
-  const [initialDoc] = useState(() => document ?? markdownToDoc(body));
+  // 初始文档只在挂载时转一次：body 会随着编辑回流（外壳拿它当草稿），不冻住就是每次按键白转一遍。
+  // 一级标题归页头的页面名：开头那行 `# ` 同名就去掉、不同就降成二级（initialTitleDoc）。只改装进编辑器的这一份，
+  // 不触发保存——用户之后动了正文，处理过的样子才随自动保存写回去；不动就一个字节不碰盘
+  const [initialDoc] = useState(() => (fragment
+    ? document ?? markdownToDoc(body)
+    : initialTitleDoc(document, body, pageTitleFromRel(rel))));
   const context = useMemo(
     () => ({ names, rel, fromType, onOpenPage, onOpenBook, books: library?.books }),
     [names, rel, fromType, onOpenPage, onOpenBook, library?.books],

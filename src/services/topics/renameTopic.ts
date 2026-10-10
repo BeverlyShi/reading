@@ -15,6 +15,7 @@
  */
 
 import type { JSONContent } from '@tiptap/react';
+import { WIKI_LINK_INNER } from '@reading/core/wikiMarkup';
 import { topicTabsStorageKey } from '@/components/wiki/pageTabsStorage';
 import { parseNativeTopic, serializeNativeTopic } from '@/services/wiki/nativeTopic';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
@@ -53,7 +54,7 @@ export function rewriteLinkInner(inner: string, newRel: string): string {
 }
 
 /** 一行里的两种链接合一条扫：`[[…]]` 与 `[文字](路径 "标题")`（路径可以是 `<带 空格>` 或 URL 编码） */
-const ANY_LINK = /\[\[([^[\]]+)\]\]|(\[[^\]\n]*\]\(\s*)(<[^>\n]*>|[^)\n]*?)((?:\s+"[^"\n]*")?\s*\))/g;
+const ANY_LINK = new RegExp(String.raw`\[\[(${WIKI_LINK_INNER})\]\]|(\[[^\]\n]*\]\(\s*)(<[^>\n]*>|[^)\n]*?)((?:\s+"[^"\n]*")?\s*\))`, 'g');
 /** 协议头（http:、mailto: 等）——外链不是页面互链 */
 const PROTOCOL = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 
@@ -118,9 +119,11 @@ export function rewriteMarkdownLinks(text: string, matches: (inner: string) => b
 
 const RELATION_DISK_KEYS = new Set(['parent', 'children', 'related', 'depends_on', 'conflicts_with']);
 
+const WRAPPED_LINK = new RegExp(String.raw`^\[\[(${WIKI_LINK_INNER})\]\]$`);
+
 /** relations 里的一个值（已去引号）：`[[…]]` 按链接改，其余按链接目标改；不指向目标返回 null */
 function rewriteRelationValue(value: string, matches: (inner: string) => boolean, newRel: string): string | null {
-  const wrapped = /^\[\[([^[\]]+)\]\]$/.exec(value);
+  const wrapped = WRAPPED_LINK.exec(value);
   if (wrapped) return matches(wrapped[1]) ? `[[${rewriteLinkInner(wrapped[1], newRel)}]]` : null;
   return value && matches(value) ? rewriteLinkInner(value, newRel) : null;
 }

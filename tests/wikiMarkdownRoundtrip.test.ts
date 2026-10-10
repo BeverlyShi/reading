@@ -530,3 +530,15 @@ describe('空段落', () => {
     expect(docToMarkdown({ type: 'doc', content: [{ type: 'paragraph' }] })).toBe('');
   });
 });
+
+describe('名字里带方括号的 wiki 链接', () => {
+  const title = '[AINews] Quasi-Riemann-Hypothesis OpenAI publishes 722 math papers solving 90 of';
+  const raw = `[[sources/${title}.md|${title}]]`;
+
+  it('整段认成一个 wikiLink 节点，拆出目标与别名，往返一字不差', () => {
+    const src = `今天读了 ${raw} 这一篇。`;
+    keepsBytes(src);
+    const link = markdownToDoc(src).content?.[0]?.content?.find(node => node.type === 'wikiLink');
+    expect(link?.attrs).toMatchObject({ raw, target: `sources/${title}.md`, alias: title });
+  });
+});

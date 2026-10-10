@@ -452,3 +452,16 @@ describe('linkSignature', () => {
     expect(linked).toContain('concepts/甲.md');
   });
 });
+
+describe('名字里带方括号的页面', () => {
+  const title = '[AINews] Quasi-Riemann-Hypothesis OpenAI publishes 722 math papers solving 90 of';
+
+  it('带路径与别名的链接解析到那一页：反链连得上，摘要显示别名', async () => {
+    const index = await buildWikiIndex(memoryPorts({
+      [`sources/${title}.md`]: page('book_id: bk-1', '## AINews 总结'),
+      '输出/AI日报索引.md': page('relations:\n  parent: []', `今天读了 [[sources/${title}.md|${title}]]。`),
+    }));
+    expect(index.backlinks.get(`sources/${title}.md`)).toEqual(['输出/AI日报索引.md']);
+    expect(index.byRel.get('输出/AI日报索引.md')!.summary).toMatch(/^今天读了 \[AINews\] Quasi/);
+  });
+});

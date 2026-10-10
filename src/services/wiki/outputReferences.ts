@@ -1,9 +1,10 @@
 import { bookIdFromTarget } from './bookReference';
 import { resolveName, type WikiNameIndex } from './pageView';
 import type { WikiIndex } from './wikiIndex';
+import { wikiLinkText } from '@reading/core/wikiMarkup';
 
 /** 正文里的出处角标：`[[页面#^块id]]`，抽出引用的来源段落。 */
-const CITED_BLOCK_RE = /\[\[([^\]#|]+)#\^([a-z0-9]{4,12})/g;
+const CITED_BLOCK_RE = new RegExp(String.raw`\[\[(${wikiLinkText('#|')})#\^([a-z0-9]{4,12})`, 'g');
 
 /** 本篇输出已经引用的页面：正文链接解析后的目标，去重、去自身、只留库里还在的 */
 export function citedRels(index: WikiIndex, outputRel: string): string[] {
