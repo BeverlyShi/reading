@@ -58,6 +58,8 @@ export function BookCitationMark({ position, bookTitle, onOpen, onMouseDown, cla
       <PopoverContent
         align="start"
         side="bottom"
+        // 锚点（角标）所在的标签被藏起来时，定位层整块不显示，免得飘到窗口左上角
+        positionerClassName="data-[anchor-hidden]:hidden"
         className={cn(
           'w-[320px] rounded-lg border border-border bg-background p-2.5 shadow-none backdrop-blur-none',
           onOpen && 'cursor-pointer hover:bg-muted/60',
