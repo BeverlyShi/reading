@@ -1,10 +1,11 @@
 /**
  * TopicDialogs.test.tsx — 删除文档确认框：标题、有反链时的「N 个页面链接到它」、确认与取消、执行中按钮禁用；
- * 删除主题确认框的多个主题形态：标题报个数、列前 4 个标题、其余并成「以及另外 N 个」。
+ * 删除主题确认框的多个主题形态：标题报个数、列前 4 个标题、其余并成「以及另外 N 个」；
+ * 新建主题：没有说明文字、名称与简介都必填、名称框回车先跳简介。
  */
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { DeleteOutputDialog, DeleteTopicDialog } from '../TopicDialogs';
+import { DeleteOutputDialog, DeleteTopicDialog, NewTopicDialog } from '../TopicDialogs';
 
 describe('DeleteOutputDialog', () => {
   it('有页面链接到它时，说明里追加 N 句', () => {
@@ -53,5 +54,33 @@ describe('DeleteTopicDialog', () => {
     expect(within(dialog).getByText('删除主题「研究」？')).toBeInTheDocument();
     expect(within(dialog).queryByRole('list')).toBeNull();
     expect(dialog).toHaveTextContent('1 篇主题总结会一起删除。里面的 2 份资料不会删，只是不再属于这个主题，其中 1 份会回到未归类。');
+  });
+});
+
+describe('NewTopicDialog', () => {
+  it('标题下没有说明；名称与简介都填了才能创建，回调拿到 trim 过的值与状态', async () => {
+    const onCreate = vi.fn(async () => true);
+    render(<NewTopicDialog open initialStatus="未解答" onOpenChange={vi.fn()} onCreate={onCreate} />);
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).not.toHaveTextContent('用一个你想弄清楚的问题来命名');
+    const create = within(dialog).getByRole('button', { name: '创建' });
+    expect(create).toBeDisabled();
+
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '主题名称' }), { target: { value: ' 美债 ' } });
+    expect(create).toBeDisabled();
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '主题简介' }), { target: { value: '  收益率由什么决定 ' } });
+    expect(create).toBeEnabled();
+    fireEvent.click(within(dialog).getByRole('radio', { name: /研究中/ }));
+    fireEvent.click(create);
+    expect(onCreate).toHaveBeenCalledWith('美债', '收益率由什么决定', '部分回答');
+  });
+
+  it('名称框回车：简介空着就跳到简介框，不创建', async () => {
+    const onCreate = vi.fn(async () => true);
+    render(<NewTopicDialog open initialStatus="未解答" initialTitle="美债" onOpenChange={vi.fn()} onCreate={onCreate} />);
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.keyDown(within(dialog).getByRole('textbox', { name: '主题名称' }), { key: 'Enter' });
+    expect(onCreate).not.toHaveBeenCalled();
+    expect(within(dialog).getByRole('textbox', { name: '主题简介' })).toHaveFocus();
   });
 });

@@ -203,18 +203,18 @@ describe('行内订阅 / 取消订阅', () => {
   it('「+ 订阅」弹主题选择器（带提示），选了主题就订进去', async () => {
     renderPane();
     fireEvent.click(screen.getByRole('button', { name: '订阅：The Verge' }));
-    expect(screen.getByText('订阅到哪个主题')).toBeInTheDocument();
+    expect(screen.getByText('订阅到哪个分类')).toBeInTheDocument();
     for (const option of screen.getAllByRole('option')) expect(option).toHaveAttribute('data-checked', 'false');
     fireEvent.click(screen.getByRole('option', { name: '博客' }));
     expect(actions.followToTopic).toHaveBeenCalledWith([CATEGORIES[0].feeds[1]], 'f1');
-    await waitFor(() => expect(screen.queryByText('订阅到哪个主题')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText('订阅到哪个分类')).not.toBeInTheDocument());
   });
 
   it('选择器里新建主题：createTopicAndFollow', () => {
     renderPane();
     fireEvent.click(screen.getByRole('button', { name: '订阅：Sidebar' }));
-    fireEvent.change(screen.getByRole('textbox', { name: '搜索或新建主题' }), { target: { value: '设计灵感' } });
-    fireEvent.click(screen.getByRole('option', { name: '新建主题「设计灵感」' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索或新建分类' }), { target: { value: '设计灵感' } });
+    fireEvent.click(screen.getByRole('option', { name: '新建分类「设计灵感」' }));
     expect(actions.createTopicAndFollow).toHaveBeenCalledWith([CATEGORIES[1].feeds[0]], '设计灵感');
   });
 
@@ -247,7 +247,7 @@ describe('多选浮条', () => {
     tick('The Verge');
     tick('Sidebar');
     fireEvent.click(within(bar()!).getByRole('button', { name: '订阅到…' }));
-    expect(screen.getByText('订阅到哪个主题（已订阅的会跳过）')).toBeInTheDocument();
+    expect(screen.getByText('订阅到哪个分类（已订阅的会跳过）')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('option', { name: '未分类' }));
     expect(actions.followToTopic).toHaveBeenCalledWith([CATEGORIES[0].feeds[1], CATEGORIES[1].feeds[0]], null);
     await waitFor(() => expect(bar()).not.toBeInTheDocument());

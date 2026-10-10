@@ -155,6 +155,8 @@ export function buildListItemsQuery(opts: ListItemsOptions = {}): { sql: string;
 
 export interface SearchItemsOptions {
   feedId?: string;
+  /** 只看这几个源（MCP 按分类筛）；空数组 = 一条都不要 */
+  feedIds?: string[];
   statuses?: FeedItemStatus[];
   /** 时间窗，两端都含，按「发布时间，没有就用到达时间」比（与排序同一把尺子）。 */
   since?: number;
@@ -181,6 +183,11 @@ export function buildSearchItemsQuery(opts: SearchItemsOptions = {}): { sql: str
   if (opts.feedId) {
     where.push('feed_id = ?');
     params.push(opts.feedId);
+  }
+  if (opts.feedIds) {
+    // 空数组 = 这个分类下一个源都没有：IN () 不合法，写成恒假
+    where.push(opts.feedIds.length ? `feed_id IN (${opts.feedIds.map(() => '?').join(', ')})` : '0');
+    params.push(...opts.feedIds);
   }
   if (opts.statuses?.length) {
     where.push(`status IN (${opts.statuses.map(() => '?').join(', ')})`);
@@ -448,6 +455,30 @@ export async function searchItems(opts: SearchItemsOptions = {}): Promise<FeedIt
   const { sql, params } = buildSearchItemsQuery(opts);
   const rows = await db.select<FeedItemRow[]>(sql, params);
   return rows.map(toFeedItem);
+}
+
+/**
+ * 按到达时间取条目（MCP 信息速递的窗口）：start < fetched_at ≤ end，不限状态，到达时间升序。
+ * 与 packages/core/src/node/deps.ts 的 listFeedItemsFetchedBetweenFromDb 同一句 SQL。
+ */
+export async function listItemsFetchedBetween(start: number, end: number): Promise<FeedItem[]> {
+  if (!isTauri()) return [];
+  const db = await getDb();
+  const rows = await db.select<FeedItemRow[]>(
+    'SELECT * FROM feed_items WHERE fetched_at > ? AND fetched_at <= ? ORDER BY fetched_at',
+    [start, end],
+  );
+  return rows.map(toFeedItem);
+}
+
+/** 未删除条目里最晚的到达时间（信息速递的「数据截至」）；一条都没有 → null */
+export async function latestFetchedAt(): Promise<number | null> {
+  if (!isTauri()) return null;
+  const db = await getDb();
+  const rows = await db.select<Array<{ latest: number | null }>>(
+    "SELECT MAX(fetched_at) AS latest FROM feed_items WHERE status != 'ignored'",
+  );
+  return rows[0]?.latest ?? null;
 }
 
 /** 按 id 前缀找条目（MCP 的条目短 ID 解析）：substr 比 LIKE 省一层通配符转义。 */

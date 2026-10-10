@@ -31,7 +31,7 @@ function Harness({ current, onPick, onCreate, onRename }: {
       onPick={onPick}
       onCreate={onCreate}
       onRename={onRename}
-      trigger={<button type="button">所在主题</button>}
+      trigger={<button type="button">所在分类</button>}
     />
   );
 }
@@ -42,8 +42,8 @@ const setup = (...args: [current?: string | null]) => {
   const onPick = vi.fn();
   const onCreate = vi.fn();
   render(<Harness current={current} onPick={onPick} onCreate={onCreate} />);
-  fireEvent.click(screen.getByRole('button', { name: '所在主题' }));
-  const input = screen.getByRole('textbox', { name: '搜索或新建主题' });
+  fireEvent.click(screen.getByRole('button', { name: '所在分类' }));
+  const input = screen.getByRole('textbox', { name: '搜索或新建分类' });
   const type = (value: string) => fireEvent.change(input, { target: { value } });
   const enter = () => fireEvent.keyDown(input, { key: 'Enter' });
   const options = () => screen.queryAllByRole('option').map(o => o.textContent);
@@ -55,14 +55,14 @@ const setupRename = () => {
   const onCreate = vi.fn();
   const onRename = vi.fn();
   render(<Harness current="d1" onPick={onPick} onCreate={onCreate} onRename={onRename} />);
-  fireEvent.click(screen.getByRole('button', { name: '所在主题' }));
+  fireEvent.click(screen.getByRole('button', { name: '所在分类' }));
   const startEdit = (name: string) => {
-    fireEvent.click(screen.getByRole('button', { name: `给主题改名：${name}` }));
-    return screen.getByRole('textbox', { name: '主题新名称' });
+    fireEvent.click(screen.getByRole('button', { name: `给分类改名：${name}` }));
+    return screen.getByRole('textbox', { name: '分类新名称' });
   };
   return { onPick, onCreate, onRename, startEdit };
 };
-const closed = () => waitFor(() => expect(screen.queryByRole('textbox', { name: '搜索或新建主题' })).not.toBeInTheDocument());
+const closed = () => waitFor(() => expect(screen.queryByRole('textbox', { name: '搜索或新建分类' })).not.toBeInTheDocument());
 
 describe('topicPickerModel', () => {
   it('不同名才能新建（trim、大小写不敏感）；「未分类」等于选它', () => {
@@ -77,7 +77,7 @@ describe('TopicPicker', () => {
   it('打开即聚焦输入框；列出全部主题 + 未分类，当前主题打勾', () => {
     const { input, options } = setup('d1');
     expect(input).toHaveFocus();
-    expect(input).toHaveAttribute('placeholder', '搜索或新建主题…');
+    expect(input).toHaveAttribute('placeholder', '搜索或新建分类…');
     expect(options()).toEqual(['科技', 'AI 前沿', '设计', '未分类']);
     expect(screen.getByRole('option', { name: '科技' })).toHaveAttribute('data-checked', 'true');
     expect(screen.getByRole('option', { name: '设计' })).toHaveAttribute('data-checked', 'false');
@@ -96,7 +96,7 @@ describe('TopicPicker', () => {
   it('输入过滤（大小写不敏感）；与任何主题都不同名时末尾出「新建主题「xxx」」', () => {
     const { type, options } = setup();
     type('ai');
-    expect(options()).toEqual(['AI 前沿', '新建主题「ai」']);
+    expect(options()).toEqual(['AI 前沿', '新建分类「ai」']);
     type(' AI 前沿 ');
     expect(options()).toEqual(['AI 前沿']);
     type('未分类');
@@ -109,7 +109,7 @@ describe('TopicPicker', () => {
     expect(first.onPick).toHaveBeenCalledWith('d3');
     await closed();
 
-    fireEvent.click(screen.getByRole('button', { name: '所在主题' }));
+    fireEvent.click(screen.getByRole('button', { name: '所在分类' }));
     fireEvent.click(screen.getByRole('option', { name: '科技' }));
     expect(first.onPick).toHaveBeenCalledTimes(1);
     await closed();
@@ -150,7 +150,7 @@ describe('TopicPicker', () => {
   it('点「+ 新建主题「xxx」」新建', () => {
     const { type, onCreate } = setup('d1');
     type('ai 产品');
-    fireEvent.click(screen.getByRole('option', { name: /新建主题「ai 产品」/ }));
+    fireEvent.click(screen.getByRole('option', { name: /新建分类「ai 产品」/ }));
     expect(onCreate).toHaveBeenCalledWith('ai 产品');
   });
 
@@ -163,7 +163,7 @@ describe('TopicPicker', () => {
 
   it('不给 onRename：没有铅笔', () => {
     setup('d1');
-    expect(screen.queryByRole('button', { name: /给主题改名/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /给分类改名/ })).not.toBeInTheDocument();
   });
 });
 
@@ -171,9 +171,9 @@ describe('TopicPicker · 改名', () => {
   it('每个主题行有铅笔（悬停才出），「未分类」没有', () => {
     setupRename();
     for (const name of ['科技', 'AI 前沿', '设计']) {
-      expect(screen.getByRole('button', { name: `给主题改名：${name}` })).toHaveClass('opacity-0', 'group-hover/topic:opacity-100');
+      expect(screen.getByRole('button', { name: `给分类改名：${name}` })).toHaveClass('opacity-0', 'group-hover/topic:opacity-100');
     }
-    expect(screen.queryByRole('button', { name: '给主题改名：未分类' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '给分类改名：未分类' })).not.toBeInTheDocument();
   });
 
   it('回车保存（trim 过），不移动、弹层不关', async () => {
@@ -185,8 +185,8 @@ describe('TopicPicker · 改名', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(onRename).toHaveBeenCalledWith('d3', '视觉设计');
     expect(onPick).not.toHaveBeenCalled();
-    expect(screen.queryByRole('textbox', { name: '主题新名称' })).not.toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: '搜索或新建主题' })).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: '分类新名称' })).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: '搜索或新建分类' })).toBeInTheDocument();
   });
 
   it('失焦也保存', () => {
@@ -202,9 +202,9 @@ describe('TopicPicker · 改名', () => {
     const input = startEdit('科技');
     fireEvent.change(input, { target: { value: '别的' } });
     fireEvent.keyDown(input, { key: 'Escape' });
-    expect(screen.queryByRole('textbox', { name: '主题新名称' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: '分类新名称' })).not.toBeInTheDocument();
     expect(onRename).not.toHaveBeenCalled();
-    expect(screen.getByRole('textbox', { name: '搜索或新建主题' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: '搜索或新建分类' })).toBeInTheDocument();
   });
 
   it('空名或没改动：直接退出，不保存', () => {
@@ -212,10 +212,10 @@ describe('TopicPicker · 改名', () => {
     let input = startEdit('科技');
     fireEvent.change(input, { target: { value: '   ' } });
     fireEvent.keyDown(input, { key: 'Enter' });
-    expect(screen.queryByRole('textbox', { name: '主题新名称' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: '分类新名称' })).not.toBeInTheDocument();
     input = startEdit('科技');
     fireEvent.keyDown(input, { key: 'Enter' });
-    expect(screen.queryByRole('textbox', { name: '主题新名称' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: '分类新名称' })).not.toBeInTheDocument();
     expect(onRename).not.toHaveBeenCalled();
   });
 
@@ -225,8 +225,8 @@ describe('TopicPicker · 改名', () => {
     fireEvent.change(input, { target: { value: ' ai 前沿 ' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(onRename).not.toHaveBeenCalled();
-    expect(screen.getByRole('alert')).toHaveTextContent('已有同名主题');
-    expect(screen.getByRole('textbox', { name: '主题新名称' })).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('已有同名分类');
+    expect(screen.getByRole('textbox', { name: '分类新名称' })).toBeInTheDocument();
     fireEvent.change(input, { target: { value: 'AI 科技' } });
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     fireEvent.keyDown(input, { key: 'Enter' });

@@ -1,0 +1,239 @@
+/**
+ * DigestWorkspace — 订阅「动态」视图：标签栏 + 信息速递（信息速递 · 批 2，PRD §3.2，定案 D）。
+ *
+ * 复用主题页的标签状态机（usePageTabs / TabStrip / useTabDrag），持久化键固定 `pageTabs:inbox`。
+ * 标签只有两种，靠 rel 区分，状态机不用改：
+ *   · 宿主标签 rel = `digest`：固定、不可关，标签里是日期切换（DigestDateNav），内容是 DigestDocument；
+ *     换日期只换这一个标签的内容，不新开标签；日期不落盘，打开 app 默认今天。
+ *   · 原文标签 rel = `feed:<条目 id>`：点出处角标 / 条目视图点一行打开（feedTabRequestStore），内容是嵌入式的
+ *     FeedItemReaderPane（打开即已看）；可关、可拖到内容区左右缘分屏。分屏后在速递那一栏再点角标，
+ *     在另一栏原地换篇（另一栏当前是原文就换掉它，否则在那一栏新开）。
+ * 不放「+」：速递不能手动新建。窄屏（<1024）不启用标签，只显示速递，点角标走整页的条目阅读。
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { cn } from '@/lib/utils';
+import { domIndexToTabIndex, mainPane, type PageTab, type PaneId } from '@/components/wiki/pageTabs';
+import { TabStrip } from '@/components/wiki/TabStrip';
+import { usePageTabs } from '@/components/wiki/usePageTabs';
+import { useTabDrag, type TabDropTarget } from '@/components/wiki/useTabDrag';
+import type { PeekOpenOptions } from '@/components/wiki/peekContext';
+import { DIGEST_WRITTEN_EVENT, listDigestDates, localDate } from '@/services/digest/digestFile';
+import { outputTopicRels } from '@/services/topics/topicStats';
+import { buildNameIndex } from '@/services/wiki/pageView';
+import { useFeedTabRequestStore } from '@/stores/feedTabRequestStore';
+import { useInboxStore } from '@/stores/inboxStore';
+import { useTopicTabRequestStore } from '@/stores/topicTabRequestStore';
+import { useWikiIndexStore } from '@/stores/wikiIndexStore';
+import { DigestDateNav } from './DigestDateNav';
+import { DigestDocument } from './DigestDocument';
+import { FeedItemReaderPane } from './FeedItemReaderPane';
+
+export const DIGEST_TAB_REL = 'digest';
+export const INBOX_TABS_KEY = 'pageTabs:inbox';
+
+const FEED_TAB_PREFIX = 'feed:';
+export function feedTabRel(itemId: string): string {
+  return `${FEED_TAB_PREFIX}${itemId}`;
+}
+function itemIdOfTabRel(rel: string): string | null {
+  return rel.startsWith(FEED_TAB_PREFIX) ? rel.slice(FEED_TAB_PREFIX.length) : null;
+}
+
+const tabExists = (rel: string) => rel === DIGEST_TAB_REL || rel.startsWith(FEED_TAB_PREFIX);
+
+export function DigestWorkspace({ root, onOpenPage, onOpenItemPage, onOpenBook, onOpenSavedBook, onStart, onShowItems }: {
+  root: string;
+  /** 正文里的 wiki 链接：App 级跳转（主题页 / 总结页） */
+  onOpenPage: (rel: string) => void;
+  /** 窄屏没有标签：整页读这一条 */
+  onOpenItemPage: (itemId: string) => void;
+  onOpenBook: (bookId: string) => void;
+  onOpenSavedBook: (bookId: string) => void;
+  onStart: () => void;
+  onShowItems: (date: string) => void;
+}) {
+  const tabs = usePageTabs(DIGEST_TAB_REL, { storageKey: INBOX_TABS_KEY, pageExists: tabExists });
+  const { state, dispatch, enabled } = tabs;
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const split = state.panes.length > 1;
+
+  const [date, setDate] = useState(localDate);
+  const [dates, setDates] = useState<string[]>([]);
+  const loadDates = useCallback(() => {
+    listDigestDates(root).then(setDates).catch(() => setDates([]));
+  }, [root]);
+  useEffect(() => {
+    loadDates();
+    window.addEventListener(DIGEST_WRITTEN_EVENT, loadDates);
+    window.addEventListener('focus', loadDates);
+    return () => {
+      window.removeEventListener(DIGEST_WRITTEN_EVENT, loadDates);
+      window.removeEventListener('focus', loadDates);
+    };
+  }, [loadDates]);
+
+  const index = useWikiIndexStore(s => s.index);
+  const names = useMemo(() => buildNameIndex(index), [index]);
+  const items = useInboxStore(s => s.items);
+
+  /** 速递正文里的链接：总结页落到它所在主题的工作区里开那篇（定案 E），其余照常跳 */
+  const openWikiTarget = useCallback((rel: string, _opts?: PeekOpenOptions) => {
+    const page = index.byRel.get(rel);
+    const topicRel = page?.type === 'output' ? outputTopicRels(page, index)[0] : undefined;
+    if (topicRel) {
+      useTopicTabRequestStore.getState().open(topicRel, rel);
+      onOpenPage(topicRel);
+    } else {
+      onOpenPage(rel);
+    }
+  }, [index, onOpenPage]);
+
+  /** 开原文标签：分屏且焦点在速递那一栏时，落到另一栏（另一栏当前是原文就原地换篇） */
+  const openItem = useCallback((itemId: string, background: boolean) => {
+    const rel = feedTabRel(itemId);
+    const current = stateRef.current;
+    const home = mainPane(current);
+    if (current.panes.length > 1 && current.focusedPane === home.id) {
+      const other = current.panes.find(pane => pane.id !== home.id)!;
+      const shown = other.tabs.find(tab => tab.id === other.activeId);
+      const already = current.panes.some(pane => pane.tabs.some(tab => tab.rel === rel));
+      if (!already && shown && !shown.main && itemIdOfTabRel(shown.rel) && !shown.pinned) {
+        dispatch({ type: 'navigate', tabId: shown.id, rel });
+        return;
+      }
+      dispatch({ type: 'open', rel, pane: other.id, background });
+      return;
+    }
+    dispatch({ type: 'open', rel, background });
+  }, [dispatch]);
+
+  // 消费「开这条原文」的请求（出处角标、条目视图点一行）
+  const request = useFeedTabRequestStore(s => s.request);
+  useEffect(() => {
+    // 宽屏要等存下的标签恢复完再开，不然会被恢复盖掉；窄屏没有标签，直接走整页
+    if (!request || (enabled && !tabs.restored)) return;
+    useFeedTabRequestStore.getState().clear(request.seq);
+    if (enabled) openItem(request.itemId, request.background);
+    else onOpenItemPage(request.itemId);
+  }, [request, tabs.restored, enabled, openItem, onOpenItemPage]);
+
+  const onTabDrop = useCallback((tabId: string, target: TabDropTarget) => {
+    if (target.kind === 'edge') {
+      dispatch({ type: 'split', tabId, side: target.side });
+      return;
+    }
+    const pane = stateRef.current.panes.find(item => item.id === target.paneId);
+    const at = pane ? domIndexToTabIndex(pane, target.index, false) : target.index;
+    dispatch({ type: 'moveToPane', tabId, pane: target.paneId, index: at });
+  }, [dispatch]);
+  const { drag, startDrag } = useTabDrag(onTabDrop);
+
+  const labelOf = useCallback((tab: PageTab) => {
+    const itemId = itemIdOfTabRel(tab.rel);
+    if (!itemId) return null;
+    const item = items.find(entry => entry.id === itemId);
+    return { title: item?.title ?? '原文', tooltip: item?.title };
+  }, [items]);
+
+  const digest = (paneId: PaneId) => (
+    <DigestDocument
+      root={root}
+      date={date}
+      dates={dates}
+      names={names}
+      onFocusIn={() => dispatch({ type: 'focusPane', pane: paneId })}
+      onOpenPage={openWikiTarget}
+      onPickDate={setDate}
+      onStart={onStart}
+      onShowItems={onShowItems}
+    />
+  );
+
+  if (!enabled) {
+    return <div className="min-h-0 flex-1">{digest(state.focusedPane)}</div>;
+  }
+
+  return (
+    <div data-tab-dropzone className="relative flex min-h-0 flex-1">
+      {drag?.target?.kind === 'edge' && (
+        <div
+          aria-hidden
+          data-drop-edge={drag.target.side}
+          className={cn(
+            'pointer-events-none absolute inset-y-2 z-10 flex w-[calc(15%-8px)] items-center justify-center rounded-xl',
+            'border border-dashed border-primary bg-primary/5',
+            drag.target.side === 'left' ? 'left-2' : 'right-2',
+          )}
+        >
+          <span className="text-[11px] text-primary [writing-mode:vertical-rl]">分屏打开</span>
+        </div>
+      )}
+      {state.panes.map((pane, paneIndex) => (
+        <div
+          key={pane.id}
+          className={cn('flex min-w-0 flex-1 flex-col overflow-hidden bg-background', paneIndex > 0 && 'border-l border-border')}
+          onMouseDownCapture={() => dispatch({ type: 'focusPane', pane: pane.id })}
+        >
+          <TabStrip
+            pane={pane}
+            index={index}
+            mainTitle={`${date} 信息速递`}
+            mainSlot={(
+              <DigestDateNav
+                date={date}
+                dates={dates}
+                active={pane.activeId === pane.tabs[0]?.id}
+                onChange={setDate}
+              />
+            )}
+            pageActions={false}
+            labelOf={labelOf}
+            drag={drag}
+            split={split}
+            onActivate={tabId => dispatch({ type: 'activate', pane: pane.id, tabId })}
+            onClose={tabId => dispatch({ type: 'close', tabId })}
+            onCloseOthers={tabId => dispatch({ type: 'closeOthers', tabId })}
+            onCloseRight={tabId => dispatch({ type: 'closeRight', tabId })}
+            onTogglePin={tabId => dispatch({ type: 'togglePin', tabId })}
+            onSplit={tabId => dispatch(split
+              ? { type: 'moveToPane', tabId, pane: state.panes.find(other => other.id !== pane.id)!.id }
+              : { type: 'split', tabId, side: 'right' })}
+            onOpenPage={() => {}}
+            onDragStart={(event, tab, paneId) => startDrag(event, tab.id, paneId, tab.pinned)}
+            onClosePane={split ? () => dispatch({ type: 'closePane', pane: pane.id }) : undefined}
+          />
+          <div className="relative min-h-0 flex-1">
+            {pane.tabs.map(tab => {
+              const itemId = itemIdOfTabRel(tab.rel);
+              const active = tab.id === pane.activeId;
+              return (
+                // 速递常驻（保住编辑器的光标与撤销栈）；原文标签只挂当前那一个：
+                // 阅读器挂载即标已看、还要排版，后台标签没必要一直挂着
+                <div key={tab.id} hidden={!active} className="h-full">
+                  {tab.main ? digest(pane.id) : itemId && active ? (
+                    <div className="flex h-full min-h-0 flex-col px-6 pt-3 pb-5">
+                      <div className="mx-auto flex min-h-0 w-full max-w-[820px] flex-1 flex-col">
+                        <FeedItemReaderPane
+                          itemId={itemId}
+                          prevId={null}
+                          nextId={null}
+                          embedded
+                          onOpenItem={id => openItem(id, false)}
+                          onOpenInbox={() => dispatch({ type: 'close', tabId: tab.id })}
+                          onOpenBook={onOpenBook}
+                          onOpenSavedBook={onOpenSavedBook}
+                        />
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}

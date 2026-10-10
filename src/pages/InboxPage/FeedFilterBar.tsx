@@ -199,11 +199,11 @@ function TopicFilterMenu({ options, selected, onChange }: {
   onChange: (folderIds: (string | null)[]) => void;
 }) {
   const nameOf = (id: string | null) => options.find(option => option.id === id)?.name ?? UNFILED_FOLDER_NAME;
-  const badges = selected.length > 2 ? ['多个主题'] : selected.map(nameOf);
+  const badges = selected.length > 2 ? ['多个分类'] : selected.map(nameOf);
   return (
     <Popover>
       <PopoverTrigger className={FILTER_BTN}>
-        <FilterButtonBody icon={<Folder className="size-3" />} label="主题" badges={badges} />
+        <FilterButtonBody icon={<Folder className="size-3" />} label="分类" badges={badges} />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto min-w-[200px] bg-background p-1">
         {options.map(option => {

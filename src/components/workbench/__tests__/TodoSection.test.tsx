@@ -1,5 +1,5 @@
 /**
- * TodoSection.test.tsx — 工作台首页待办栏：添加（组字回车、空白）、开始研究（新建 / 同名 / 名字不合法）、
+ * TodoSection.test.tsx — 工作台首页待办栏：添加（组字回车、空白）、开始研究（弹窗补简介新建 / 同名 / 名字不合法）、
  * 关联已有主题弹层、主题标签、已完成折叠、删除撤销、各状态的空态。
  *
  * todoStore 用真的，磁盘（wikiService）换成内存文件；索引 store 换成一个能 refresh 的小 store，
@@ -160,12 +160,17 @@ describe('添加', () => {
 });
 
 describe('开始研究', () => {
-  it('新建待研究主题并关联；撤销 = 待办复原 + 删掉刚建的主题', async () => {
+  it('打开新建弹窗预填待办文字，写好简介后新建待研究主题并关联；撤销 = 待办复原 + 删掉刚建的主题', async () => {
     await mount({ '待办.md': '- [ ] 研究 AI 生物医药\n' });
     fireEvent.click(section().getByRole('button', { name: '开始研究' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('textbox', { name: '主题名称' })).toHaveValue('AI 生物医药');
+    expect(within(dialog).getByRole('button', { name: '创建' })).toBeDisabled();
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '主题简介' }), { target: { value: 'AI 怎么改变新药研发' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '创建' }));
 
     await waitFor(() => expect(todoFile()).toBe('- [ ] 研究 AI 生物医药 [[AI 生物医药]]\n'));
-    expect(createTopicFile).toHaveBeenCalledWith('/wiki', 'AI 生物医药', '未解答');
+    expect(createTopicFile).toHaveBeenCalledWith('/wiki', 'AI 生物医药', '未解答', [], { intro: 'AI 怎么改变新药研发' });
     expect(toast).toHaveBeenCalledWith('已新建主题「AI 生物医药」并关联到这条待办', expect.objectContaining({ action: expect.anything() }));
     const chip = await section().findByRole('button', { name: /^待研究/ });
     expect(chip).toHaveTextContent('待研究·AI 生物医药');
@@ -190,14 +195,15 @@ describe('开始研究', () => {
     await mount({ '待办.md': '- [ ] 研究 A/B 测试\n' });
     fireEvent.click(section().getByRole('button', { name: '开始研究' }));
     const dialog = await screen.findByRole('dialog');
-    const title = within(dialog).getByRole('textbox');
+    const title = within(dialog).getByRole('textbox', { name: '主题名称' });
     expect(title).toHaveValue('A/B 测试');
     expect(createTopicFile).not.toHaveBeenCalled();
 
     fireEvent.change(title, { target: { value: 'AB 测试' } });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '主题简介' }), { target: { value: '怎么做 AB 测试' } });
     fireEvent.click(within(dialog).getByRole('button', { name: '创建' }));
     await waitFor(() => expect(todoFile()).toBe('- [ ] 研究 A/B 测试 [[AB 测试]]\n'));
-    expect(createTopicFile).toHaveBeenCalledWith('/wiki', 'AB 测试', '未解答');
+    expect(createTopicFile).toHaveBeenCalledWith('/wiki', 'AB 测试', '未解答', [], { intro: '怎么做 AB 测试' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 });

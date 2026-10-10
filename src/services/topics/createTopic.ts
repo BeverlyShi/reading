@@ -12,6 +12,7 @@ import { serializeNativeTopic, type NativeTopicDocument } from '@/services/wiki/
 import { migrateTopicMarkdown } from '@/services/wiki/topicDocument';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { createFile, seedWiki } from '@/services/wiki/wikiService';
+import { addTopicIntro } from './topicIntro';
 
 export const QUESTIONS_DIR = 'questions';
 
@@ -65,13 +66,15 @@ export function topicFileContent(status: QuestionStatus, bookIds: string[] = [])
 /**
  * 落一个新主题文件，返回它的 rel。标题非法直接抛错；文件已存在由 Rust 侧报错。
  * `seed: false` 给批量调用：调用方已经补播过骨架，不必每个文件播一次。
+ * `intro` = 主题简介，补进 wiki 根的「主题介绍.md」（新建弹窗与 manage_topics 必传；旧分组迁移没有）。
+ * 简介写不进去不影响主题本身，只记一条警告。
  */
 export async function createTopicFile(
   root: string,
   title: string,
   status: QuestionStatus,
   bookIds: string[] = [],
-  opts?: { seed?: boolean },
+  opts?: { seed?: boolean; intro?: string },
 ): Promise<string> {
   if (!isValidTopicTitle(title)) throw new Error(TITLE_RULE_MESSAGE);
   const rel = topicRelOf(title);
@@ -79,5 +82,10 @@ export async function createTopicFile(
   if (opts?.seed !== false) await seedWiki(root);
   await createFile(root, rel, content);
   await markUserEdit(root, rel, content).catch(() => { /* 归属记不上不影响新建 */ });
+  if (opts?.intro?.trim()) {
+    await addTopicIntro(root, title, opts.intro).catch(e => {
+      console.warn('[createTopic] 主题介绍补不上，已跳过：', title, e);
+    });
+  }
   return rel;
 }
