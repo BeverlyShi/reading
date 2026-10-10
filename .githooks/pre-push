@@ -7,8 +7,8 @@
 # 已在 5b6a657（2026-07-24，「移除旧的 .claude 工具链配置」）随旧 .claude 工具链一并删除。
 # 因为下面曾经的 [ -x "$CHECK" ] 保护，钩子从那之后一直静默 exit 0——门禁形同虚设，
 # 直到很久之后才被发现（配合 CI 连红 12 次、5 天无人管一起暴露）。
-# 这里不重建文档同步检查（那是另一个需求），改为直接跑真门禁：tsc + test，
-# 与 GitHub Actions CI（.github/workflows/ci.yml）跑同一组命令，本地先拦一道，CI 兜底。
+# 这里不重建文档同步检查（那是另一个需求），改为直接跑真门禁：tsc + 改动牵连到的测试，
+# 本地先拦一道；全量测试由 GitHub Actions CI（.github/workflows/ci.yml）在 PR 上跑，绿了才合入。
 #
 # 逃生口：SKIP_CHECKS=1 git push ...
 
@@ -51,7 +51,7 @@ if ! printf '%s\n' "$FILES" | grep -qE "$CODE_PATTERN"; then
   exit 0
 fi
 
-echo "▶ pre-push: 检测到代码/配置文件改动，跑 tsc + test 门禁（逃生口 SKIP_CHECKS=1 git push ...）"
+echo "▶ pre-push: 检测到代码/配置文件改动，跑 tsc + 相关测试门禁（逃生口 SKIP_CHECKS=1 git push ...）"
 
 echo "▶ pnpm tsc --noEmit ..."
 if ! pnpm tsc --noEmit; then
@@ -59,10 +59,57 @@ if ! pnpm tsc --noEmit; then
   exit 1
 fi
 
-echo "▶ pnpm test ..."
-if ! pnpm test; then
+# 测试只跑这次改动牵连到的（vitest related 按 import 关系反查改动文件被哪些测试用到），
+# 全量交给 PR 的 CI——那才是合入前的硬门禁（绿了才合，见 CLAUDE.md「两道门禁」）。
+# 本地也跑全量的话与 CI 重复，几个 worktree 同时开发时还会互相抢 CPU、按 5 秒超时误报。
+# 改了配置 / 依赖 / 测试环境 / 门禁本身，牵连面算不出来，退回全量；FULL_TESTS=1 git push ... 强制全量。
+test_failed() {
   echo "✗ 单元测试失败，push 已阻止。修好测试后重试；紧急情况下 SKIP_CHECKS=1 git push ... 可强行跳过（不推荐）。" >&2
   exit 1
+}
+
+SRC_PATTERN='\.(ts|tsx|js|jsx|mjs|cjs)$'
+FULL_PATTERN='(^|/)(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig[^/]*\.json|vitest\.config\.[cm]?[jt]s|vite\.config\.[cm]?[jt]s|test-setup\.ts)$|^\.githooks/|^\.github/'
+
+FULL_REASON=""
+if [ -n "${FULL_TESTS:-}" ]; then
+  FULL_REASON="FULL_TESTS=1"
+elif printf '%s\n' "$FILES" | grep -qE "$FULL_PATTERN"; then
+  FULL_REASON="改动涉及配置 / 依赖 / 测试环境 / 门禁"
+fi
+
+if [ -n "$FULL_REASON" ]; then
+  echo "▶ pnpm test（全量：$FULL_REASON）..."
+  pnpm test || test_failed
+else
+  ROOT_FILES=()
+  CORE_FILES=()
+  while IFS= read -r f; do
+    [ -z "$f" ] && continue
+    printf '%s' "$f" | grep -qE "$SRC_PATTERN" || continue
+    # 删掉的文件反查不了；还在引用它的地方由上面的 tsc 拦住
+    [ -f "$f" ] || continue
+    case "$f" in
+      # core 自己的测试在 core 包里跑；app 侧（src/）也经别名引 core，一并交给 root 反查
+      packages/core/*) CORE_FILES+=("${f#packages/core/}"); ROOT_FILES+=("$f") ;;
+      # 其他 workspace 包不在 pnpm test 里
+      packages/*) ;;
+      *) ROOT_FILES+=("$f") ;;
+    esac
+  done <<< "$FILES"
+
+  if [ ${#ROOT_FILES[@]} -eq 0 ] && [ ${#CORE_FILES[@]} -eq 0 ]; then
+    echo "✓ 改动里没有 TS/JS 源码，跳过单元测试（全量由 PR 的 CI 跑）"
+  else
+    if [ ${#ROOT_FILES[@]} -gt 0 ]; then
+      echo "▶ vitest related（${#ROOT_FILES[@]} 个改动文件牵连到的测试；全量由 PR 的 CI 跑）..."
+      pnpm vitest related --run --passWithNoTests "${ROOT_FILES[@]}" || test_failed
+    fi
+    if [ ${#CORE_FILES[@]} -gt 0 ]; then
+      echo "▶ @reading/core vitest related（${#CORE_FILES[@]} 个改动文件）..."
+      pnpm --filter @reading/core exec vitest related --run --passWithNoTests "${CORE_FILES[@]}" || test_failed
+    fi
+  fi
 fi
 
 echo "✓ pre-push 门禁通过"
