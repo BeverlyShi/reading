@@ -71,6 +71,49 @@ describe('renameOutput', () => {
     expect(vi.mocked(service.createFile).mock.invocationCallOrder[0]).toBeLessThan(deleteOrder);
   });
 
+  it('引用块出处 src 指着旧文档的一并改到新 rel：markdown 围栏行与原生 excerpt 节点，代码块与引原书的不动', async () => {
+    fs.files.set('输出/旧稿.md', '一段 ^abc123\n');
+    fs.files.set('concepts/概念.md', [
+      ':::excerpt{src=输出/旧稿.md block=abc123}',
+      '一段',
+      ':::',
+      '',
+      ':::excerpt{src=book:b1 block=k3f9a2}',
+      '原文',
+      ':::',
+      '',
+      '```',
+      ':::excerpt{src=输出/旧稿.md block=abc123}',
+      '```',
+    ].join('\n'));
+    fs.files.set('questions/主题.md', serializeNativeTopic({
+      format: 'reading-topic', version: 1, head: '---\nstatus: 未解答\n---\n\n',
+      doc: { type: 'doc', content: [{
+        type: 'wikiContainer',
+        attrs: { name: 'excerpt', attrsRaw: '{src=输出/旧稿.md block=abc123}' },
+        content: [{ type: 'paragraph', content: [{ type: 'text', text: '一段' }] }],
+      }] },
+    }));
+
+    await renameOutput('/wiki', await index(), '输出/旧稿.md', '新 稿');
+
+    expect(fs.files.get('concepts/概念.md')).toBe([
+      ':::excerpt{src="输出/新 稿.md" block=abc123}',
+      '一段',
+      ':::',
+      '',
+      ':::excerpt{src=book:b1 block=k3f9a2}',
+      '原文',
+      ':::',
+      '',
+      '```',
+      ':::excerpt{src=输出/旧稿.md block=abc123}',
+      '```',
+    ].join('\n'));
+    const native = parseNativeTopic(fs.files.get('questions/主题.md')!)!;
+    expect(native.doc.content![0].attrs!.attrsRaw).toBe('{src="输出/新 稿.md" block=abc123}');
+  });
+
   it('某一页改写失败跳过，不回滚改名', async () => {
     fs.files.set('输出/旧稿.md', '正文');
     fs.files.set('concepts/甲.md', '[[旧稿]]');

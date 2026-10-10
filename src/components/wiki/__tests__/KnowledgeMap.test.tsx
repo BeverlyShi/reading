@@ -16,7 +16,7 @@ import { fitKnowledgeView, KnowledgeMap, knowledgeNeighborhood, visibleKnowledge
 import { GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH } from '../GraphNodeGlyph';
 
 let graph: RelationMap;
-const source = 'page:sources/来源.md';
+const source = 'page:excerpts/来源.md';
 const concept = 'page:concepts/重名.md';
 const entity = 'page:entities/重名.md';
 
@@ -27,7 +27,7 @@ beforeEach(async () => {
   Element.prototype.releasePointerCapture = vi.fn();
   Element.prototype.hasPointerCapture = vi.fn(() => false);
   const files: Record<string, string> = {
-    'sources/来源.md': '---\nbook_id: gone\n---\n来源摘要',
+    'excerpts/来源.md': '---\nbook_id: gone\n---\n来源摘要',
     'concepts/重名.md': '概念摘要 [[entities/重名]]',
     'entities/重名.md': '实体摘要',
     '输出/文章.md': '[[concepts/重名]]',
@@ -56,7 +56,7 @@ function mount() {
 const topic = 'page:questions/投资.md';
 const article = 'page:输出/文章.md';
 
-/** 主题「投资」收录了 gone 这本书，文章挂在它下面：成员 = 书、书的内容总结、文章、文章链接的概念 */
+/** 主题「投资」收录了 gone 这本书，文章挂在它下面：成员 = 书、书的摘录、文章、文章链接的概念 */
 function addTopic() {
   const base = graph.nodes.find(n => n.id === concept)!.page!;
   graph.nodes.push({ id: topic, type: 'question', title: '投资', summary: '', page: { ...base, rel: 'questions/投资.md', type: 'question', title: '投资' }, available: true, outputCitations: 0 });
@@ -73,7 +73,7 @@ function regionRect(id: string) {
   return { x, y, width, height };
 }
 
-/** 画面上的坐标：布局坐标 + 卫星（内容总结 / 摘录）贴原文的派生坐标 */
+/** 画面上的坐标：布局坐标 + 卫星（摘录）贴原文的派生坐标 */
 const placed = () => ({ ...layout.positions, ...satellitePositions(graph, layout.positions) });
 
 function currentView() {
@@ -115,9 +115,9 @@ describe('KnowledgeMap', () => {
     expect(within(region).getByRole('button', { name: /^主题:/ })).toHaveTextContent('主题:全部');
     expect(within(region).queryByLabelText('节点详情')).toBeNull();
     expect(document.querySelector('[data-focused="true"]')).toBeNull();
-    fireEvent.click(within(region).getByRole('button', { name: '总结：来源' }));
+    fireEvent.click(within(region).getByRole('button', { name: '摘录：来源' }));
     fireEvent.click(within(region).getByRole('button', { name: '打开' }));
-    expect(callbacks.onOpenPage).toHaveBeenCalledWith('sources/来源.md');
+    expect(callbacks.onOpenPage).toHaveBeenCalledWith('excerpts/来源.md');
     expect(within(region).getByRole('button', { name: '显示全部' })).toBeEnabled();
     fireEvent.click(within(region).getByRole('button', { name: '显示全部' }));
     expect(within(region).queryByLabelText('节点详情')).toBeNull();
@@ -274,13 +274,13 @@ describe('KnowledgeMap', () => {
     expect(document.querySelector(`[data-node="${concept}"]`)).toHaveAttribute('data-focused', 'true');
   });
 
-  it('类型下拉六项默认全勾、按钮写「全部」；关掉「总结」同时藏起内容总结与主题总结、按钮写「部分」，再勾回来都回来；「全部显示」全勾回来', async () => {
+  it('类型下拉六项默认全勾、按钮写「全部」；关掉「总结」藏起主题总结、按钮写「部分」，再勾回来都回来；「全部显示」全勾回来', async () => {
     mount();
     expect(typeTrigger()).toHaveTextContent('类型:全部');
     const menu = await typeMenu();
     expect(within(menu).getAllByRole('menuitemcheckbox').map(item => item.textContent)).toEqual(ALL_LABELS);
     for (const label of ALL_LABELS) expect(within(menu).getByRole('menuitemcheckbox', { name: label })).toHaveAttribute('aria-checked', 'true');
-    const summaries = [source, 'page:输出/文章.md'];
+    const summaries = ['page:输出/文章.md'];
     fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: '总结' }));
     expect(within(menu).getByRole('menuitemcheckbox', { name: '总结' })).toHaveAttribute('aria-checked', 'false');
     expect(typeTrigger()).toHaveTextContent('类型:部分');
@@ -309,9 +309,9 @@ describe('KnowledgeMap', () => {
     expect(screen.getByLabelText('节点详情')).not.toHaveTextContent('·');
     fireEvent.click(screen.getByRole('button', { name: '总结：文章' }));
     expect(within(screen.getByLabelText('节点详情')).getByText('总结 · 投资')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '总结：来源' }));
+    fireEvent.click(screen.getByRole('button', { name: '摘录：来源' }));
     const detail = within(screen.getByLabelText('节点详情'));
-    expect(detail.getByText('总结 · 原书已不可用（gone）')).toBeInTheDocument();
+    expect(detail.getByText('摘录 · 原书已不可用（gone）')).toBeInTheDocument();
     expect(detail.getAllByRole('button').map(b => b.textContent)).toEqual(['打开', '查看关系']);
     expect(detail.queryByText('全部关联')).toBeNull();
     expect(screen.getByLabelText('节点详情').style.left).toMatch(/px$/);
@@ -335,11 +335,11 @@ describe('KnowledgeMap', () => {
 
   it('单击只聚焦；详情打开、双击均导航；灰态书保留详情且不能打开', () => {
     const callbacks = mount();
-    fireEvent.click(screen.getByRole('button', { name: '总结：来源' }));
+    fireEvent.click(screen.getByRole('button', { name: '摘录：来源' }));
     expect(callbacks.onOpenPage).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '打开' }));
     expect(callbacks.onClose).not.toHaveBeenCalled();
-    expect(callbacks.onOpenPage).toHaveBeenCalledWith('sources/来源.md');
+    expect(callbacks.onOpenPage).toHaveBeenCalledWith('excerpts/来源.md');
     fireEvent.doubleClick(screen.getByRole('button', { name: '实体：重名' }));
     expect(callbacks.onOpenPage).toHaveBeenLastCalledWith('entities/重名.md');
     fireEvent.click(screen.getByRole('button', { name: /原文：原书已不可用/ }));
@@ -486,11 +486,11 @@ describe('KnowledgeMap', () => {
     const callbacks = { onClose: vi.fn(), onOpenPage: vi.fn(), onOpenBook: vi.fn(), onExpand: vi.fn() };
     render(<KnowledgeMap root="/wiki" graph={graph} centerId={concept} canPrune embedded container={slot} {...callbacks} />);
     const before = currentView();
-    fireEvent.pointerEnter(screen.getByRole('button', { name: '总结：来源' }));
+    fireEvent.pointerEnter(screen.getByRole('button', { name: '摘录：来源' }));
     expect(screen.queryByTestId('knowledge-map-hover')).toBeNull();
     expect(screen.queryByLabelText('节点详情')).toBeNull();
     expect(currentView()).toEqual(before);
-    fireEvent.click(screen.getByRole('button', { name: '总结：来源' }));
+    fireEvent.click(screen.getByRole('button', { name: '摘录：来源' }));
     expect(currentView()).toEqual(before);
     expect(screen.getByLabelText('节点详情')).toHaveTextContent('来源');
     expect(callbacks.onOpenPage).not.toHaveBeenCalled();
@@ -500,7 +500,7 @@ describe('KnowledgeMap', () => {
     expect(related.y + placed()[source].y * related.scale).toBeCloseTo(240);
     expect(document.querySelectorAll('[data-node]')).toHaveLength(graph.nodes.length);
     fireEvent.click(screen.getByRole('button', { name: '打开' }));
-    expect(callbacks.onOpenPage).toHaveBeenCalledWith('sources/来源.md');
+    expect(callbacks.onOpenPage).toHaveBeenCalledWith('excerpts/来源.md');
     expect(callbacks.onClose).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '放大知识库地图' }));
     expect(callbacks.onExpand).toHaveBeenCalledOnce();
@@ -643,7 +643,7 @@ describe('KnowledgeMap', () => {
     fireEvent.click(screen.getByRole('button', { name: '实体：重名' }));
     fireEvent.wheel(svg, { deltaY: -100, clientX: 100, clientY: 100 });
     const explored = currentView();
-    rendered.rerender(<KnowledgeMap {...props} output={{ ...output, citedRels: new Set(['concepts/重名.md', 'sources/来源.md']) }} />);
+    rendered.rerender(<KnowledgeMap {...props} output={{ ...output, citedRels: new Set(['concepts/重名.md', 'excerpts/来源.md']) }} />);
     expect(currentView()).toEqual(explored);
     expect(document.querySelector(`[data-node="${entity}"]`)).toHaveAttribute('data-focused', 'true');
     rendered.rerender(<KnowledgeMap {...props} output={output} />);
@@ -657,7 +657,7 @@ describe('KnowledgeMap', () => {
 
   it('输出引用状态只看本篇，已引用也可重复插入，书和本输出无引用操作', () => {
     graph.nodes.find(n => n.id === concept)!.outputCitations = 99;
-    const output: OutputMapContext = { citedRels: new Set(['sources/来源.md']), citedBlocks: new Map(), onCite: vi.fn(), onBrowse: vi.fn() };
+    const output: OutputMapContext = { citedRels: new Set(['excerpts/来源.md']), citedBlocks: new Map(), onCite: vi.fn(), onBrowse: vi.fn() };
     const props = { root: '/wiki', graph, centerId: 'page:输出/文章.md', canPrune: true, onClose: vi.fn(), onOpenPage: vi.fn(), onOpenBook: vi.fn() };
     const rendered = render(<KnowledgeMap {...props} output={output} />);
     fireEvent.click(screen.getByRole('button', { name: '概念：重名' }));
@@ -668,7 +668,7 @@ describe('KnowledgeMap', () => {
     fireEvent.click(cite); fireEvent.click(cite);
     expect(output.onCite).toHaveBeenCalledTimes(2);
     expect(output.onCite).toHaveBeenLastCalledWith(graph.nodes.find(n => n.id === concept)!.page);
-    rendered.rerender(<KnowledgeMap {...props} output={{ ...output, citedRels: new Set(['sources/来源.md', 'concepts/重名.md']) }} />);
+    rendered.rerender(<KnowledgeMap {...props} output={{ ...output, citedRels: new Set(['excerpts/来源.md', 'concepts/重名.md']) }} />);
     expect(screen.getByText('本篇已引用')).toBeVisible();
     expect(screen.getByRole('button', { name: '引用进正文' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: '引用进正文' }));
@@ -684,7 +684,7 @@ describe('KnowledgeMap', () => {
   it('仅读取焦点已引用页的首block，切根和mtime更新时不接受迟到原文', async () => {
     const pending: Array<(text: string) => void> = [];
     fileRead.mockImplementation(() => new Promise<string>(resolve => pending.push(resolve)));
-    const output: OutputMapContext = { citedRels: new Set(['concepts/重名.md', 'sources/来源.md']), citedBlocks: new Map([['concepts/重名.md', ['aaaa', 'bbbb']], ['sources/来源.md', ['cccc']]]), onCite: vi.fn(), onBrowse: vi.fn() };
+    const output: OutputMapContext = { citedRels: new Set(['concepts/重名.md', 'excerpts/来源.md']), citedBlocks: new Map([['concepts/重名.md', ['aaaa', 'bbbb']], ['excerpts/来源.md', ['cccc']]]), onCite: vi.fn(), onBrowse: vi.fn() };
     const props = { root: '/wiki', graph, centerId: 'page:输出/文章.md', canPrune: true, onClose: vi.fn(), onOpenPage: vi.fn(), onOpenBook: vi.fn(), output };
     const rendered = render(<KnowledgeMap {...props} />);
     expect(fileRead).not.toHaveBeenCalled();
@@ -696,7 +696,7 @@ describe('KnowledgeMap', () => {
     fireEvent.click(screen.getByRole('button', { name: '实体：重名' }));
     expect(screen.queryByLabelText('已引用原文片段')).toBeNull();
     expect(fileRead).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole('button', { name: '总结：来源' }));
+    fireEvent.click(screen.getByRole('button', { name: '摘录：来源' }));
     rendered.rerender(<KnowledgeMap {...props} root="/other" />);
     fireEvent.click(screen.getByRole('button', { name: '概念：重名' }));
     expect(fileRead).toHaveBeenLastCalledWith('/other', 'concepts/重名.md');
@@ -773,10 +773,10 @@ describe('KnowledgeMap', () => {
     expect(layout.save).toHaveBeenCalled();
   });
 
-  it('区域外接框不把卫星算进去：贴在原文上方的内容总结不会把框顶撑高', () => {
+  it('区域外接框不把卫星算进去：贴在原文上方的摘录不会把框顶撑高', () => {
     addTopic();
     mount();
-    // 书的内容总结卫星贴在书上方 17px 处；框只按整格成员（书、文章、概念）算，把卫星算进去框顶会更高
+    // 书的摘录卫星贴在书上方 17px 处；框只按整格成员（书、文章、概念）算，把卫星算进去框顶会更高
     const members = ['book:gone', article, concept].map(id => layout.positions[id]);
     const expected = topicRegionRect(members, layout.positions[topic]);
     expect(placed()[source].y).toBeLessThan(layout.positions['book:gone'].y);
@@ -891,7 +891,7 @@ function zoomTo(scale: number) {
   expect(currentView().scale).toBeCloseTo(scale);
 }
 
-describe('KnowledgeMap 卫星：内容总结与摘录贴在原文身上', () => {
+describe('KnowledgeMap 卫星：摘录贴在原文身上', () => {
   it('卫星画在原文 20px 处、用短柄连着原文，不画它到原文的长线；柄不进遮罩', () => {
     addExcerpt();
     mount();
@@ -928,7 +928,7 @@ describe('KnowledgeMap 卫星：内容总结与摘录贴在原文身上', () => 
 
   it('拖卫星不动节点也不平移画布，仍可单击聚焦', () => {
     mount();
-    const satellite = screen.getByRole('button', { name: '总结：来源' });
+    const satellite = screen.getByRole('button', { name: '摘录：来源' });
     const svg = screen.getByTestId('knowledge-map-svg');
     const before = currentView();
     fireEvent.pointerDown(satellite, { button: 0, clientX: 100, clientY: 100 });

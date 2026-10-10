@@ -276,14 +276,13 @@ describe('WikiPage · 主题导入与导航竞态', () => {
 
   it('地图抽屉列表与关系图共用未保存草稿索引，撤销关联立即更新', () => {
     const view = render(<WikiPageView {...props()} />);
-    state.doc.fullText = serializeNativeTopic(migrateTopicMarkdown('---\nbook_ids: [new-book]\n---\n\n[[sources/文章.md]]'));
+    state.doc.fullText = serializeNativeTopic(migrateTopicMarkdown('---\nbook_ids: [new-book]\n---\n\n[[输出/文章.md]]'));
     view.rerender(<WikiPageView {...props()} />);
     const materials = state.materialsProps.mock.lastCall?.[0];
     expect(materials.topic.bookIds).toEqual(['new-book']);
     // 列表拿的是外壳交出来的地图那张图（外壳由同一份草稿索引算出）
     expect(materials.graph).toBe(state.workspace.mapGraph);
-    expect(materials.topic.linkNames).toEqual(['sources/文章.md']);
-    expect(state.readingProps.mock.lastCall?.[0].index).toBe(materials.index);
+    expect(materials.topic.linkNames).toEqual(['输出/文章.md']);
     expect(state.doc.flush).not.toHaveBeenCalled();
     expect(state.index.byRel.get(state.page.rel)?.bookIds).toEqual(['existing']);
     state.doc.fullText = '正文';
@@ -292,9 +291,9 @@ describe('WikiPage · 主题导入与导航竞态', () => {
   });
 
   it('把阅读外壳的当前预览 rel 透传给地图抽屉列表', () => {
-    state.focusedRel = 'sources/current.md';
+    state.focusedRel = '输出/current.md';
     render(<WikiPageView {...props()} />);
-    expect(state.materialsProps.mock.lastCall?.[0].focusedRel).toBe('sources/current.md');
+    expect(state.materialsProps.mock.lastCall?.[0].focusedRel).toBe('输出/current.md');
 
     state.focusedRel = null;
     const view = render(<WikiPageView {...props()} />);

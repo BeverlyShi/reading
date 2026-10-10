@@ -52,11 +52,11 @@ describe('TopicMapDrawer', () => {
 });
 
 describe('TopicMapList', () => {
-  it('固定列当前主题：组 1 是区域里的全部内容，原文下缩进内容总结与摘录；组末添加 / 导入', async () => {
+  it('固定列当前主题：组 1 是区域里的全部内容，原文下缩进摘录；组末添加 / 导入', async () => {
     const index = await fixtureIndex();
     const { handlers } = renderList(index, null);
     expect(rows(members())).toEqual([
-      'SGOV 说明书原文', '收益率推文原文', '收益率总结内容总结', '一段话摘录',
+      'SGOV 说明书原文', '收益率推文原文', '一段话摘录', '收益率摘抄摘录',
       '入门笔记总结', 'SGOV 操作总结', '久期概念', '美联储实体',
     ]);
     // 多主题共用的概念不在本主题里
@@ -74,7 +74,7 @@ describe('TopicMapList', () => {
     const index = await fixtureIndex();
     const { rerender } = renderList(index, NOTE);
     const cited = () => rows(members()).filter(text => text?.includes('本篇引用'));
-    expect(cited()).toEqual(['收益率推文本篇引用 · 原文', '收益率总结本篇引用 · 内容总结', '久期本篇引用 · 概念']);
+    expect(cited()).toEqual(['收益率推文本篇引用 · 原文', '收益率摘抄本篇引用 · 摘录', '久期本篇引用 · 概念']);
     rerender(index, SGOV);
     expect(cited()).toEqual(['SGOV 说明书本篇引用 · 原文', '久期本篇引用 · 概念']);
     rerender(index, 'book:b1');
