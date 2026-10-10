@@ -21,7 +21,7 @@
  * 拉取由 inboxStore 的调度器在应用级驱动，本页只订阅结果，不自己发起轮询。
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlarmClock, AlignLeft, CheckCheck, Newspaper, Plus, RefreshCw, Rss } from 'lucide-react';
+import { AlarmClock, AlignLeft, CheckCheck, Maximize2, Newspaper, Plus, RefreshCw, Rss } from 'lucide-react';
 import { Breadcrumb } from '@/components/Breadcrumb';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -35,7 +35,7 @@ import { useInboxStore, type FeedView } from '@/stores/inboxStore';
 import { openFeedItemTab } from '@/stores/feedTabRequestStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { dateStart } from '@/services/digest/digestFile';
-import { DigestWorkspace } from './DigestWorkspace';
+import { DigestWorkspace, type DigestFocus } from './DigestWorkspace';
 import { DigestOnboardingDialog } from './DigestOnboardingDialog';
 import { FeedManagerPane } from './FeedManagerPane';
 import { FeedItemReaderPane } from './FeedItemReaderPane';
@@ -163,6 +163,8 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
   const refreshNow = useInboxStore(s => s.refreshNow);
   const [addOpen, setAddOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
+  // 速递标签的专注态：页头面包屑接「/ 标题 ⤢ Esc 退出」（DigestWorkspace 报上来）
+  const [digestFocus, setDigestFocus] = useState<DigestFocus | null>(null);
   const wikiRoot = useWikiStore(s => s.root);
   /**
    * 列表页的滚动容器：动态列表分批加载的观察根、「返回顶部」盯的也是它。
@@ -259,7 +261,27 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
         <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
           <div data-tauri-drag-region="deep" className="h-1.5 shrink-0" />
           <div data-tauri-drag-region="deep" className="flex min-h-9 shrink-0 items-center gap-2 px-6 pb-2">
-            <Breadcrumb className="flex-1" items={[{ label: '订阅' }, { label: '概览' }]} />
+            <Breadcrumb
+              className="flex-1"
+              items={digestFocus
+                ? [{ label: '订阅', onClick: digestFocus.onExit }, { label: '概览', onClick: digestFocus.onExit }, { label: digestFocus.title }]
+                : [{ label: '订阅' }, { label: '概览' }]}
+              suffix={digestFocus ? (
+                <>
+                  <button
+                    type="button"
+                    aria-label="退出整屏阅读"
+                    aria-pressed="true"
+                    title="退出整屏阅读（Esc）"
+                    onClick={digestFocus.onExit}
+                    className="ml-1 flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-foreground transition-colors hover:bg-foreground/10"
+                  >
+                    <Maximize2 className="size-3" />
+                  </button>
+                  <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground/70">Esc 退出</span>
+                </>
+              ) : undefined}
+            />
             {/* 速递生成方式的常驻入口：生成过之后空状态的「开启」就不在了，引导（复制任务说明）还要能找到 */}
             <Button
               variant="ghost"
@@ -290,6 +312,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
               onOpenSavedBook={onOpenSavedBook}
               onStart={() => setOnboardingOpen(true)}
               onShowItems={showItemsOfDay}
+              onFocusChange={setDigestFocus}
             />
           ) : (
             <p className="border-t border-border/60 px-6 py-14 text-center text-xs text-muted-foreground">
@@ -440,27 +463,32 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
     );
   }
 
-  // 发现与正文两档：顶上那一排（面包屑 + 动作）上面 6px 留白、标题行 min-h-9。
-  // 发现页是五列的表，宽度与订阅表格页一致；relative 给它的底部浮条定位。
+  // 正文整页（窄屏 / 条目视图）：与资料阅读器同一种版面——整栏铺白，页头与文档头由正文面板自己画
+  if (reading) {
+    return (
+      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
+        <FeedItemReaderPane
+          key={itemId}
+          itemId={itemId!}
+          prevId={prevId}
+          nextId={nextId}
+          onOpenItem={onOpenItem}
+          onOpenInbox={onOpenInbox}
+          onOpenBook={onOpenBook}
+          onOpenSavedBook={onOpenSavedBook}
+        />
+      </div>
+    );
+  }
+
+  // 发现页：顶上那一排（面包屑 + 动作）上面 6px 留白、标题行 min-h-9。
+  // 五列的表，宽度与订阅表格页一致；relative 给它的底部浮条定位。
   return (
     <div className={cn('flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background px-4 pb-4 lg:px-6 lg:pb-6', manager && 'relative')}>
       {/* 顶部留白单独成一条拖拽区 */}
       <div data-tauri-drag-region="deep" className="h-1.5 shrink-0" />
       <div className={cn('mx-auto flex min-h-0 w-full flex-1 flex-col', manager ? 'max-w-[1120px]' : 'max-w-[820px]')}>
-        {manager ? (
-          <FeedManagerPane onOpenInbox={() => onOpenInbox()} />
-        ) : reading ? (
-          <FeedItemReaderPane
-            key={itemId}
-            itemId={itemId!}
-            prevId={prevId}
-            nextId={nextId}
-            onOpenItem={onOpenItem}
-            onOpenInbox={onOpenInbox}
-            onOpenBook={onOpenBook}
-            onOpenSavedBook={onOpenSavedBook}
-          />
-        ) : null}
+        {manager ? <FeedManagerPane onOpenInbox={() => onOpenInbox()} /> : null}
       </div>
     </div>
   );

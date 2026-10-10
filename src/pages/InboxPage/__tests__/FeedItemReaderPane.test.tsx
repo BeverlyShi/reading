@@ -3,7 +3,7 @@
  *
  * 阅读器、翻译、打开外链全部打桩；条目不给正文也不给链接，免得触发现抓全文。
  */
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Feed, FeedItem } from '@/services/feed/types';
 import type { WikiIndex } from '@/services/wiki/wikiIndex';
@@ -25,6 +25,15 @@ const state = vi.hoisted(() => ({
 vi.mock('sonner', () => ({ toast: state.toast }));
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn() }));
 vi.mock('@/components/ArticleReader', () => ({ ArticleReader: () => null }));
+// 阅读设置走 settingsStore → bookService（连带 pdf 解析，jsdom 没有 DOMMatrix）：桩成默认设置
+vi.mock('@/stores/settingsStore', () => ({
+  useSettingsStore: (selector: (s: unknown) => unknown) => selector({
+    reader: { fontFamily: 'serif', fontSize: 18 }, loaded: true, load: async () => {}, update: async () => {},
+  }),
+}));
+vi.mock('@/components/ArticleSettingsSheet', () => ({
+  ArticleSettingsSheet: ({ open }: { open: boolean }) => (open ? <div>阅读设置面板</div> : null),
+}));
 // 操作条用真的：点它不关工具栏靠的是它自己的 stopPropagation，桩掉就测了个寂寞
 vi.mock('@/components/TranslationBubble', () => ({ TranslationBubble: () => null }));
 vi.mock('@/services/translationService', () => ({ translate: vi.fn() }));
@@ -201,5 +210,35 @@ describe('正文面板的删除', () => {
     await Promise.resolve();
     expect(handlers.onOpenInbox).not.toHaveBeenCalled();
     expect(state.toast).not.toHaveBeenCalled();
+  });
+});
+
+describe('文档头（与资料阅读器同一只）', () => {
+  it('一行文档头：源名 · 发布时间 · 时长；正文里不再写标题；右侧删除 + 阅读设置，没有 ⤢（整页阅读不给专注）', () => {
+    state.items = [item({ contentHtml: '<p>正文</p>', publishedAt: new Date(2026, 9, 10, 6, 48).getTime() })];
+    renderPane();
+    const head = document.querySelector<HTMLElement>('[data-reader-doc-head]')!;
+    expect(head).toHaveTextContent('少数派 · 2026 年 10 月 10 日 06:48 · 1 分钟');
+    // 标题只在面包屑末段（速递里是标签）
+    expect(screen.getAllByText('一篇文章')).toHaveLength(1);
+    const tools = within(head).getByRole('toolbar', { name: '阅读工具' });
+    expect(within(tools).getByRole('button', { name: '删除' })).toBeInTheDocument();
+    fireEvent.click(within(tools).getByRole('button', { name: '阅读设置' }));
+    expect(screen.getByText('阅读设置面板')).toBeInTheDocument();
+    expect(within(tools).queryByRole('button', { name: '整屏阅读' })).not.toBeInTheDocument();
+  });
+
+  it('速递标签里给 focus：⤢ 进 / 出专注，专注时 Esc 退出', () => {
+    const onToggle = vi.fn();
+    const { rerender } = render(
+      <FeedItemReaderPane itemId="i1" prevId={null} nextId={null} embedded focus={{ focused: false, onToggle }} {...handlers} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '整屏阅读' }));
+    expect(onToggle).toHaveBeenCalledOnce();
+    rerender(<FeedItemReaderPane itemId="i1" prevId={null} nextId={null} embedded focus={{ focused: true, onToggle }} {...handlers} />);
+    const exit = screen.getByRole('button', { name: '退出整屏阅读' });
+    expect(exit).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.keyDown(exit, { key: 'Escape' });
+    expect(onToggle).toHaveBeenCalledTimes(2);
   });
 });
