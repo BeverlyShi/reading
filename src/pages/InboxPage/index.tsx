@@ -21,7 +21,7 @@
  * 拉取由 inboxStore 的调度器在应用级驱动，本页只订阅结果，不自己发起轮询。
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlignLeft, CheckCheck, Newspaper, Plus, RefreshCw, Rss } from 'lucide-react';
+import { AlarmClock, AlignLeft, CheckCheck, Newspaper, Plus, RefreshCw, Rss } from 'lucide-react';
 import { Breadcrumb } from '@/components/Breadcrumb';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -260,6 +260,14 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
           <div data-tauri-drag-region="deep" className="h-1.5 shrink-0" />
           <div data-tauri-drag-region="deep" className="flex min-h-9 shrink-0 items-center gap-2 px-6 pb-2">
             <Breadcrumb className="flex-1" items={[{ label: '订阅' }, { label: '概览' }]} />
+            {/* 速递生成方式的常驻入口：生成过之后空状态的「开启」就不在了，引导（复制任务说明）还要能找到 */}
+            <Button
+              variant="ghost"
+              className="h-7 gap-1.5 px-2 text-xs text-foreground/70"
+              onClick={() => setOnboardingOpen(true)}
+            >
+              <AlarmClock className="size-3" />定时生成
+            </Button>
             <Button
               variant="ghost"
               size="icon"
