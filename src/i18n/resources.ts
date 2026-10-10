@@ -6,14 +6,24 @@ import zhCommon from './locales/zh/common.json';
 import zhSidebar from './locales/zh/sidebar.json';
 import zhSettings from './locales/zh/settings.json';
 import zhTime from './locales/zh/time.json';
+import zhEditor from './locales/zh/editor.json';
+import zhTopics from './locales/zh/topics.json';
+import zhMap from './locales/zh/map.json';
+import zhWorkbench from './locales/zh/workbench.json';
+import zhMaterials from './locales/zh/materials.json';
 import enCommon from './locales/en/common.json';
 import enSidebar from './locales/en/sidebar.json';
 import enSettings from './locales/en/settings.json';
 import enTime from './locales/en/time.json';
+import enEditor from './locales/en/editor.json';
+import enTopics from './locales/en/topics.json';
+import enMap from './locales/en/map.json';
+import enWorkbench from './locales/en/workbench.json';
+import enMaterials from './locales/en/materials.json';
 
 export const defaultNS = 'common';
 
 export const resources = {
-  zh: { common: zhCommon, sidebar: zhSidebar, settings: zhSettings, time: zhTime },
-  en: { common: enCommon, sidebar: enSidebar, settings: enSettings, time: enTime },
+  zh: { common: zhCommon, sidebar: zhSidebar, settings: zhSettings, time: zhTime, editor: zhEditor, topics: zhTopics, map: zhMap, workbench: zhWorkbench, materials: zhMaterials },
+  en: { common: enCommon, sidebar: enSidebar, settings: enSettings, time: enTime, editor: enEditor, topics: enTopics, map: enMap, workbench: enWorkbench, materials: enMaterials },
 } as const;
