@@ -130,9 +130,11 @@ export function DigestDocument({ root, date, dates, names, onFocusIn, onOpenPage
   // 换天：先把上一天没存的存掉，再读这一天
   useEffect(() => {
     touched.current = false;
+    // 上一天的收尾（cleanup 里的 flush）已经同步拿走了它的文档；这里先清掉，免得读盘期间标题是新日期、正文还是旧的
+    if (docRef.current && docRef.current.meta.date !== date) { docRef.current = null; setDoc(null); }
     void load();
     return () => { void flush(); };
-  }, [load, flush]);
+  }, [date, load, flush]);
 
   // MCP 写了这一天 / 窗口重新聚焦：没有没存的改动就重读
   useEffect(() => {
@@ -229,6 +231,9 @@ export function DigestDocument({ root, date, dates, names, onFocusIn, onOpenPage
             rel={digestRel(date)}
             onOpenPage={onOpenPage}
             kind="output"
+            // 速递不在 wiki 索引里，复制出去不给它挂「出自哪一页」的出处（那会指向一个查不到的页面）；
+            // 段落里的订阅条目角标随内容照常带走
+            citable={false}
           />
         </div>
         <div className="mt-8 border-t border-border/60 pt-3">

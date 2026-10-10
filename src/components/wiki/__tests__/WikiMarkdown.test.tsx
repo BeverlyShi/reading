@@ -113,7 +113,7 @@ describe('WikiMarkdown 富渲染', () => {
     );
     expect(container.textContent).not.toContain('[[book:');
     expect(container.textContent).not.toContain('^k3f9a2');
-    const mark = screen.getByTitle('原文 · 跳到原文位置');
+    const mark = screen.getByLabelText('原文 · 跳到原文位置');
     expect(mark.tagName).toBe('SUP');
     mark.click();
     expect(onOpenBook).toHaveBeenCalledExactlyOnceWith('b1', { position: 'para:3' });

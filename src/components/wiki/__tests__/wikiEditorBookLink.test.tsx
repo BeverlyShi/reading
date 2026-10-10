@@ -31,7 +31,7 @@ describe('正文里的书链接', () => {
 
   it('不带别名的书角标：画成角标而不是裸文本，点了连位置一起交出去', async () => {
     const onOpenBook = renderBody(`原文一段 [[book:b1?pos=${encodeURIComponent(POSITION)}]]`);
-    const mark = await waitFor(() => screen.getByTitle('原文 · 跳到原文位置'));
+    const mark = await waitFor(() => screen.getByLabelText('原文 · 跳到原文位置'));
     expect(mark.tagName).toBe('SUP');
     expect(screen.queryByText(/\[\[book:/)).not.toBeInTheDocument();
     mark.click();
@@ -40,14 +40,14 @@ describe('正文里的书链接', () => {
 
   it('没有位置的书角标（转写稿）：提示只说「原文」，点了只给 book id', async () => {
     const onOpenBook = renderBody('原文一段 [[book:b1]]');
-    const mark = await waitFor(() => screen.getByTitle('原文'));
+    const mark = await waitFor(() => screen.getByLabelText('原文'));
     mark.click();
     expect(onOpenBook).toHaveBeenCalledExactlyOnceWith('b1');
   });
 
   it('书角标不参与页面出处的序号计数', async () => {
     renderBody('一段 [[某页#^aaa111]] 又一段 [[book:b1]] 再一段 [[某页#^bbb222]]');
-    await waitFor(() => screen.getByTitle('原文'));
+    await waitFor(() => screen.getByLabelText('原文'));
     expect(screen.getAllByText(/^[12]$/).map(node => node.textContent)).toEqual(['1', '2']);
   });
 });

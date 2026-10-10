@@ -19,6 +19,7 @@ import { parsePage, type QuestionStatus, type WikiRelations } from './frontmatte
 import { extractLinks, normalizeLinkRel, normalizeLinkTarget } from './links';
 import { listTree, readFile, type WikiEntry } from './wikiService';
 import { bookIdFromTarget, collectReferenceBooks } from './bookReference';
+import { feedItemIdFromTarget } from '@/services/digest/feedReference';
 import { parseNativeTopic } from './nativeTopic';
 
 export type WikiPageType = 'question' | 'source' | 'excerpt' | 'concept' | 'entity' | 'output';
@@ -327,7 +328,8 @@ function assembleWikiIndex(seeds: PageSeed[]): WikiIndex {
 
   for (const page of index.byRel.values()) {
     for (const name of rawLinks.get(page.rel) ?? []) {
-      if (bookIdFromTarget(name)) continue;
+      // 书角标、订阅条目角标指的不是 wiki 页：既不连边，也不算悬空链接
+      if (bookIdFromTarget(name) || feedItemIdFromTarget(name)) continue;
       const target = resolve(name, page);
       if (target) {
         if (!page.outLinks.includes(target)) page.outLinks.push(target);

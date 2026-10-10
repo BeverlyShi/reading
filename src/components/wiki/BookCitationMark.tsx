@@ -10,6 +10,7 @@
 
 import { BookOpen } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
 /** 角标的提示语：有位置才说得出「跳到原文位置」；知道是哪本书就先报书名 */
 export function bookCitationTitle(position?: string | null, available = true, bookTitle?: string | null): string {
@@ -27,21 +28,40 @@ export function BookCitationMark({ position, bookTitle, onOpen, onMouseDown, cla
   onMouseDown?: (event: React.MouseEvent) => void;
   className?: string;
 }) {
+  const label = bookCitationTitle(position, !!onOpen, bookTitle);
+  // 悬停浮层与订阅条目角标同一副样子（信息速递 · 批 2）：白底细边框、无阴影；第一行出处类型，第二行书名，第三行点了做什么
   return (
-    <sup
-      contentEditable={false}
-      title={bookCitationTitle(position, !!onOpen, bookTitle)}
-      onMouseDown={onMouseDown}
-      onClick={onOpen ? event => { event.preventDefault(); onOpen(); } : undefined}
-      className={cn(
-        'mx-px align-super rounded-sm px-1',
-        onOpen
-          ? 'bg-primary/10 text-primary cursor-pointer hover:outline-2 hover:outline hover:outline-primary/25 hover:outline-offset-1'
-          : 'bg-muted text-muted-foreground/60',
-        className,
-      )}
-    >
-      <BookOpen className="inline size-2.5 align-baseline" />
-    </sup>
+    <Popover>
+      <PopoverTrigger
+        nativeButton={false}
+        openOnHover
+        delay={300}
+        render={<sup />}
+        contentEditable={false}
+        aria-label={label}
+        onMouseDown={onMouseDown}
+        onClick={onOpen ? (event: React.MouseEvent) => { event.preventDefault(); onOpen(); } : undefined}
+        className={cn(
+          'mx-px align-super rounded-sm px-1',
+          onOpen
+            ? 'bg-primary/10 text-primary cursor-pointer hover:outline-2 hover:outline hover:outline-primary/25 hover:outline-offset-1'
+            : 'bg-muted text-muted-foreground/60',
+          className,
+        )}
+      >
+        <BookOpen className="inline size-2.5 align-baseline" />
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        side="bottom"
+        className="w-[320px] rounded-lg border border-border bg-background p-2.5 shadow-none backdrop-blur-none"
+      >
+        <div className="text-[11px] text-muted-foreground">{position ? '原文 · 摘录位置' : '原文'}</div>
+        <div className="mt-1 text-xs font-semibold leading-[1.45] text-foreground line-clamp-2">{bookTitle?.trim() || '原书'}</div>
+        <div className="mt-1 text-[11px] text-muted-foreground">
+          {!onOpen ? '原书当前不可用' : position ? '点击跳到原文位置' : '点击打开原文'}
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
