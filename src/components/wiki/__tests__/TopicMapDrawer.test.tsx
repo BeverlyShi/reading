@@ -89,7 +89,7 @@ describe('TopicMapList', () => {
     expect(screen.getAllByRole('region').map(region => region.getAttribute('aria-label'))).toEqual(['本主题 · 美债', '外部主题', '其他']);
     const ext = screen.getByRole('region', { name: '外部主题' });
     expect(rows(ext)).toEqual(['外部书原文', '别的总结总结', '外面摘录摘录']);
-    expect(rows(screen.getByRole('region', { name: '其他' }))).toEqual(['原书已不可用（b9）原文', '利率概念']);
+    expect(rows(screen.getByRole('region', { name: '其他' }))).toEqual(['利率概念']);
     fireEvent.click(within(ext).getByRole('button', { name: /^外部书/ }));
     expect(handlers.onOpenPage).toHaveBeenLastCalledWith('book:b5');
     fireEvent.click(within(ext).getByRole('button', { name: '外部主题被引用' }));

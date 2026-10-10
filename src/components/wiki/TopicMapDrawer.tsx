@@ -175,15 +175,18 @@ function RowMenu({ title, label, topics, onMove, onCreateMove, children }: {
   onCreateMove?: (topicTitle: string) => void;
   children: (openMove: () => void) => ReactNode;
 }) {
+  const [open, setOpen] = useState(false);
   const [moving, setMoving] = useState(false);
+  // 输入框里回车不经过菜单项，要自己关菜单
+  const done = <T,>(run?: (value: T) => void) => run && ((value: T) => { setOpen(false); setMoving(false); run(value); });
   return (
-    <DropdownMenu onOpenChange={open => { if (!open) setMoving(false); }}>
+    <DropdownMenu open={open} onOpenChange={next => { setOpen(next); if (!next) setMoving(false); }}>
       <DropdownMenuTrigger aria-label={label ?? `操作：${title}`} title="更多" className={ROW_TRIGGER}>
         <MoreHorizontal className="size-3" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-auto min-w-[200px]">
         {moving && onMove
-          ? <MoveTopicPanel topics={topics} onBack={() => setMoving(false)} onPick={onMove} onCreate={onCreateMove} />
+          ? <MoveTopicPanel topics={topics} onBack={() => setMoving(false)} onPick={done(onMove)!} onCreate={done(onCreateMove)} />
           : children(() => setMoving(true))}
       </DropdownMenuContent>
     </DropdownMenu>

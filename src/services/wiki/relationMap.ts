@@ -16,8 +16,16 @@ export function relationMapBookIds(index: WikiIndex): string[] {
   return [...new Set([...index.byRel.values()].flatMap(page => [...ownedBookIds(page), ...referencedBookIds(page.linkNames)]))].sort();
 }
 
-/** 全库只读图。父子统一按父 → 子存储，其余页面关系保留声明方向；归属按来源 / 主题 / 概念 / 实体 → 书。 */
-export function buildRelationMap(index: WikiIndex, books: Array<{ id: string; title: string }>): RelationMap {
+/**
+ * 全库只读图。父子统一按父 → 子存储，其余页面关系保留声明方向；归属按来源 / 主题 / 概念 / 实体 → 书。
+ * `dropMissingBooks`：书库里已经没有的书不画节点（连带它的边）。只有书名确实读完了才能开——
+ * 还在读、读失败时 books 是空的，开了会把所有原文都当成删掉。
+ */
+export function buildRelationMap(
+  index: WikiIndex,
+  books: Array<{ id: string; title: string }>,
+  opts?: { dropMissingBooks?: boolean },
+): RelationMap {
   const nodes = new Map<string, RelationMapNode>();
   const edges = new Map<string, RelationMapEdge>();
   const names = buildNameIndex(index);
@@ -31,6 +39,7 @@ export function buildRelationMap(index: WikiIndex, books: Array<{ id: string; ti
     });
     for (const rawBookId of [...ownedBookIds(page), ...referencedBookIds(page.linkNames)]) {
       const book = booksById.get(rawBookId);
+      if (!book && opts?.dropMissingBooks) continue;
       const bookId = `book:${rawBookId}`;
       nodes.set(bookId, {
         id: bookId, type: 'book', title: book?.title || `原书已不可用（${rawBookId}）`,
