@@ -36,11 +36,12 @@
  */
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import {
-  BookOpen, ChevronLeft, ChevronRight, Folder, FolderPlus, Hash, Languages, LayoutDashboard, LayoutGrid, Library, Plus, Rss, Settings, X,
+  BookOpen, ChevronLeft, ChevronRight, Folder, FolderPlus, Globe, Hash, LayoutDashboard, LayoutGrid, Library, Plus, Rss, Settings, X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { currentUiLanguage, i18nAvailable, setUiLanguage } from '@/i18n';
+import type { UiLanguage } from '@/i18n';
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarHeader,
   SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar,
@@ -411,7 +412,7 @@ export function AppSidebar({
 
       <SidebarFooter className={cn('px-2.5 py-2', ICON_INSET)}>
         <SidebarMenu>
-          {i18nAvailable && <LanguageMenuItem />}
+          {i18nAvailable && <LanguageMenuItem collapsed={collapsed} />}
           <SidebarMenuItem>
             <SidebarMenuButton tooltip={t('settings')} onClick={onOpenSettings}>
               <Settings />
@@ -707,22 +708,66 @@ function FeedsMenuItem({
 }
 
 /**
- * 语言切换（设置上方，仅 i18nAvailable）：文字是「要切换到的语言」，语言名本身不翻译。
+ * 语言切换（设置上方，仅 i18nAvailable）：展开态是「地球 + 语言 + 中文|EN 分段开关」一行，
+ * 收起态只剩地球图标、点一下切到另一种语言。语言名本身不翻译。
  * 点了立即切；App 按语言 key 整棵重挂，这一行也跟着换成另一种语言。
  */
-function LanguageMenuItem() {
+const LANGUAGE_OPTIONS: { value: UiLanguage; label: string }[] = [
+  { value: 'zh', label: '中文' }, // i18n-exception: 语言名本身不翻译
+  { value: 'en', label: 'EN' },
+];
+
+function LanguageMenuItem({ collapsed }: { collapsed: boolean }) {
   const { t } = useTranslation(['sidebar', 'common']);
-  const target = currentUiLanguage() === 'zh' ? 'en' : 'zh';
-  const targetName = t(target === 'en' ? 'common:language.en' : 'common:language.zh');
+  const current = currentUiLanguage();
+  const target = current === 'zh' ? 'en' : 'zh';
+
+  if (collapsed) {
+    return (
+      <SidebarMenuItem>
+        <SidebarMenuButton
+          tooltip={t('switchLanguage', { lang: t(`common:language.${target}`) })}
+          onClick={() => void setUiLanguage(target)}
+        >
+          <Globe />
+          <span className="flex-1 truncate">{t('language')}</span>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    );
+  }
+
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton
-        tooltip={t('switchLanguage', { lang: targetName })}
-        onClick={() => void setUiLanguage(target)}
-      >
-        <Languages />
-        <span className="flex-1 truncate">{targetName}</span>
-      </SidebarMenuButton>
+      <div className="flex h-7 w-full items-center gap-2 p-2 text-[13px] [&_svg]:size-3.5 [&_svg]:shrink-0">
+        <Globe />
+        <span className="min-w-0 flex-1 truncate">{t('language')}</span>
+        <div
+          role="radiogroup"
+          aria-label={t('language')}
+          className="flex shrink-0 items-center rounded-md border border-sidebar-border bg-sidebar-accent p-0.5"
+        >
+          {LANGUAGE_OPTIONS.map(opt => {
+            const on = opt.value === current;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                onClick={() => { if (!on) void setUiLanguage(opt.value); }}
+                className={cn(
+                  'flex h-5 items-center rounded-[4px] border px-2 text-[12px] leading-none transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+                  on
+                    ? 'border-sidebar-border bg-background text-foreground shadow-xs'
+                    : 'border-transparent text-muted-foreground hover:text-foreground',
+                )}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
     </SidebarMenuItem>
   );
 }

@@ -35,5 +35,6 @@
   "folderDeleted": "已删除分类「{{name}}」，其中的订阅源回到「未分类」",
   "deleteFolderFailed": "删除分类失败：{{error}}",
   "uncategorized": "未分类",
-  "discoverMore": "发现更多源"
+  "discoverMore": "发现更多源",
+  "language": "语言"
 }

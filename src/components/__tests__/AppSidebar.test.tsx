@@ -715,16 +715,18 @@ describe('订阅子树', () => {
 });
 
 describe('语言切换', () => {
-  it('设置上方的按钮写着要切到的语言，点了侧栏换成英文并记住', async () => {
+  it('设置上方是「语言」一行的中文 | EN 分段开关，点 EN 侧栏换成英文并记住', async () => {
     renderSidebar();
-    const button = screen.getByRole('button', { name: 'English' });
-    expect(button.closest('li')?.nextElementSibling).toContainElement(screen.getByRole('button', { name: '设置' }));
+    const group = screen.getByRole('radiogroup', { name: '语言' });
+    expect(group.closest('li')?.nextElementSibling).toContainElement(screen.getByRole('button', { name: '设置' }));
+    expect(screen.getByRole('radio', { name: '中文' })).toHaveAttribute('aria-checked', 'true');
 
-    fireEvent.click(button);
+    fireEvent.click(screen.getByRole('radio', { name: 'EN' }));
     expect(await screen.findByRole('button', { name: 'Workspace' })).toBeInTheDocument();
     expect(screen.getByText('ReadingWiki')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Settings' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '中文' })).toBeInTheDocument();
+    expect(screen.getByRole('radiogroup', { name: 'Language' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'EN' })).toHaveAttribute('aria-checked', 'true');
     expect(document.documentElement.lang).toBe('en');
     expect(localStorage.getItem('ui_language')).toBe('en');
     localStorage.removeItem('ui_language');

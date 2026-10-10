@@ -35,5 +35,6 @@
   "folderDeleted": "Deleted folder \"{{name}}\". Its feeds moved to Uncategorized.",
   "deleteFolderFailed": "Couldn't delete folder: {{error}}",
   "uncategorized": "Uncategorized",
-  "discoverMore": "Discover more feeds"
+  "discoverMore": "Discover more feeds",
+  "language": "Language"
 }
