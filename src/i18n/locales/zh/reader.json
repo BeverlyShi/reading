@@ -2,6 +2,7 @@
   "loadFailed": "加载失败：{{error}}",
   "youtube": {
     "openOnYouTube": "在 YouTube 打开",
+    "openOnYouTubeStandalone": "在 YouTube 打开",
     "sectionLabel": "YouTube 视频",
     "embedBlocked": "这个视频的上传者不允许在其他网站播放",
     "loadFailed": "播放器加载失败，文字仍可阅读。",

@@ -43,6 +43,7 @@ pub struct WikiImageData {
 const SEED_FILES: &[(&str, &str)] = &[("CLAUDE.md", SEED_CLAUDE)];
 const SEED_DIRS: &[&str] = &["questions", "sources", "excerpts", "concepts", "entities"];
 
+// i18n-exception: 写进用户 wiki 的规范文件正文（给 agent 读的数据），中英版本批 4 处理
 const SEED_CLAUDE: &str = r##"# Wiki 维护规范（schema 层）
 
 本目录是「问题导向知识库」。你（agent）是主要写入者，人负责审查。规范随实践演进——发现不合用时，与用户确认后直接修订本文件。
@@ -174,16 +175,16 @@ const IMAGE_MAX_BYTES: u64 = 10 * 1024 * 1024;
 /// 前端 validateWikiRel 与此保持同一份口径。
 fn check_rel_shape(rel: &str) -> Result<(), String> {
     if rel.trim().is_empty() {
-        return Err("wiki 路径为空".into());
+        return Err(tr!("wiki 路径为空", "Wiki path is empty"));
     }
     let p = Path::new(rel);
     if p.is_absolute() || rel.starts_with('/') || rel.starts_with('\\') {
-        return Err("wiki 路径不能是绝对路径".into());
+        return Err(tr!("wiki 路径不能是绝对路径", "Wiki path can't be absolute"));
     }
     for comp in p.components() {
         match comp {
             Component::Normal(s) if !s.is_empty() => {}
-            _ => return Err("wiki 路径非法".into()),
+            _ => return Err(tr!("wiki 路径非法", "Invalid wiki path")),
         }
     }
     Ok(())
@@ -192,9 +193,9 @@ fn check_rel_shape(rel: &str) -> Result<(), String> {
 /// 根目录规范化：必须已存在（用户经 dialog 选的目录），软链一并解开。
 fn canonical_root(root: &str) -> Result<PathBuf, String> {
     if root.trim().is_empty() {
-        return Err("wiki 根目录未配置".into());
+        return Err(tr!("wiki 根目录未配置", "Wiki root folder isn't set"));
     }
-    fs::canonicalize(root).map_err(|e| format!("读取 wiki 根目录失败: {e}"))
+    fs::canonicalize(root).map_err(|e| tr!("读取 wiki 根目录失败: {e}", "Failed to read wiki root folder: {e}"))
 }
 
 /// rel → 绝对路径，并保证落点确实在 root 之下（父目录 canonical 后比对，挡住软链外逃）。
@@ -202,24 +203,24 @@ fn canonical_root(root: &str) -> Result<PathBuf, String> {
 fn safe_join(root: &str, rel: &str, require_md: bool) -> Result<PathBuf, String> {
     check_rel_shape(rel)?;
     if require_md && !rel.to_ascii_lowercase().ends_with(".md") {
-        return Err("wiki 只支持 .md 文件".into());
+        return Err(tr!("wiki 只支持 .md 文件", "Wiki only supports .md files"));
     }
     let root_c = canonical_root(root)?;
     let target = root_c.join(rel);
-    let parent = target.parent().ok_or_else(|| "wiki 路径非法".to_string())?;
-    let parent_c = fs::canonicalize(parent).map_err(|e| format!("目录不存在: {e}"))?;
+    let parent = target.parent().ok_or_else(|| tr!("wiki 路径非法", "Invalid wiki path"))?;
+    let parent_c = fs::canonicalize(parent).map_err(|e| tr!("目录不存在: {e}", "Folder not found: {e}"))?;
     if !parent_c.starts_with(&root_c) {
-        return Err("wiki 路径越界".into());
+        return Err(tr!("wiki 路径越界", "Wiki path is outside the wiki folder"));
     }
     let name = target
         .file_name()
-        .ok_or_else(|| "wiki 路径非法".to_string())?;
+        .ok_or_else(|| tr!("wiki 路径非法", "Invalid wiki path"))?;
     let resolved = parent_c.join(name);
     // 目标自身是软链时，解开后同样必须在根之下
     if resolved.exists() {
-        let self_c = fs::canonicalize(&resolved).map_err(|e| format!("读取失败: {e}"))?;
+        let self_c = fs::canonicalize(&resolved).map_err(|e| tr!("读取失败: {e}", "Failed to read: {e}"))?;
         if !self_c.starts_with(&root_c) {
-            return Err("wiki 路径越界".into());
+            return Err(tr!("wiki 路径越界", "Wiki path is outside the wiki folder"));
         }
     }
     Ok(resolved)
@@ -242,20 +243,20 @@ fn file_present(path: &Path) -> Result<bool, String> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(format!("读取文档状态失败: {e}")),
+        Err(e) => Err(tr!("读取文档状态失败: {e}", "Failed to read document status: {e}")),
     }
 }
 
 fn validate_topic_document(content: &str) -> Result<(), String> {
     let value: serde_json::Value = serde_json::from_str(content)
-        .map_err(|e| format!("主题原生文档 JSON 损坏: {e}"))?;
+        .map_err(|e| tr!("主题原生文档 JSON 损坏: {e}", "Topic document JSON is corrupted: {e}"))?;
     if value["format"] != "reading-topic"
         || value["version"].as_u64() != Some(1)
         || !value["head"].is_string()
         || value["doc"]["type"] != "doc"
         || !value["doc"]["content"].is_array()
     {
-        return Err("主题原生文档格式无效".into());
+        return Err(tr!("主题原生文档格式无效", "Invalid topic document format"));
     }
     Ok(())
 }
@@ -274,7 +275,7 @@ fn write_topic_document(path: &Path, content: &str) -> Result<(), String> {
         std::process::id(), NEXT_WRITE.fetch_add(1, Ordering::Relaxed),
     ));
     let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&temp)
-        .map_err(|e| format!("创建主题临时文件失败: {e}"))?;
+        .map_err(|e| tr!("创建主题临时文件失败: {e}", "Failed to create temporary topic file: {e}"))?;
     let result = (|| {
         file.write_all(content.as_bytes())?;
         file.sync_all()?;
@@ -283,7 +284,7 @@ fn write_topic_document(path: &Path, content: &str) -> Result<(), String> {
     if result.is_err() {
         let _ = fs::remove_file(&temp);
     }
-    result.map_err(|e| format!("保存主题原生文档失败: {e}"))
+    result.map_err(|e| tr!("保存主题原生文档失败: {e}", "Failed to save topic document: {e}"))
 }
 
 // ── git（尽力而为，失败只打日志）────────────────────────────────────────────
@@ -293,11 +294,11 @@ fn run_git(root: &Path, args: &[&str]) -> Result<String, String> {
         .args(args)
         .current_dir(root)
         .output()
-        .map_err(|e| format!("git 调用失败: {e}"))?;
+        .map_err(|e| tr!("git 调用失败: {e}", "Failed to run git: {e}"))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
         return Err(if stderr.is_empty() {
-            format!("git {} 失败", args.join(" "))
+            tr!("git {} 失败", "git {} failed", args.join(" "))
         } else {
             stderr
         });
@@ -311,12 +312,12 @@ fn run_git(root: &Path, args: &[&str]) -> Result<String, String> {
 fn git_commit(root: &Path, message: &str) {
     if !root.join(".git").exists() {
         if let Err(e) = run_git(root, &["init"]) {
-            eprintln!("[wiki] git init 跳过: {e}");
+            eprintln!("[wiki] git init skipped: {e}");
             return;
         }
     }
     if let Err(e) = run_git(root, &["add", "-A"]) {
-        eprintln!("[wiki] git add 跳过: {e}");
+        eprintln!("[wiki] git add skipped: {e}");
         return;
     }
     if let Err(e) = run_git(
@@ -331,7 +332,7 @@ fn git_commit(root: &Path, message: &str) {
             message,
         ],
     ) {
-        eprintln!("[wiki] git commit 跳过: {e}");
+        eprintln!("[wiki] git commit skipped: {e}");
     }
 }
 
@@ -344,19 +345,19 @@ pub fn wiki_seed(root: String) -> Result<(), String> {
     for (name, body) in SEED_FILES {
         let path = root_c.join(name);
         if !path.exists() {
-            fs::write(&path, body).map_err(|e| format!("写入 {name} 失败: {e}"))?;
+            fs::write(&path, body).map_err(|e| tr!("写入 {name} 失败: {e}", "Failed to write {name}: {e}"))?;
         }
     }
     for dir in SEED_DIRS {
         let path = root_c.join(dir);
-        fs::create_dir_all(&path).map_err(|e| format!("创建 {dir} 失败: {e}"))?;
+        fs::create_dir_all(&path).map_err(|e| tr!("创建 {dir} 失败: {e}", "Failed to create {dir}: {e}"))?;
         // 空目录进不了 git，各放一枚 .gitkeep（列树时跳过）
         let keep = path.join(".gitkeep");
         if !keep.exists() {
-            fs::write(&keep, "").map_err(|e| format!("创建 {dir}/.gitkeep 失败: {e}"))?;
+            fs::write(&keep, "").map_err(|e| tr!("创建 {dir}/.gitkeep 失败: {e}", "Failed to create {dir}/.gitkeep: {e}"))?;
         }
     }
-    git_commit(&root_c, "wiki: 初始化知识库骨架");
+    git_commit(&root_c, "wiki: 初始化知识库骨架"); // i18n-exception: git 提交信息写进用户 wiki 的历史，是数据不是界面
     Ok(())
 }
 
@@ -419,12 +420,12 @@ pub fn wiki_read_file(root: String, rel: String) -> Result<String, String> {
     let path = safe_join(&root, &rel, true)?;
     if let Some(native) = topic_native_path(&root, &rel)? {
         if file_present(&native)? {
-            let content = fs::read_to_string(native).map_err(|e| format!("读取 {rel} 失败: {e}"))?;
+            let content = fs::read_to_string(native).map_err(|e| tr!("读取 {rel} 失败: {e}", "Failed to read {rel}: {e}"))?;
             validate_topic_document(&content)?;
             return Ok(content);
         }
     }
-    fs::read_to_string(&path).map_err(|e| format!("读取 {rel} 失败: {e}"))
+    fs::read_to_string(&path).map_err(|e| tr!("读取 {rel} 失败: {e}", "Failed to read {rel}: {e}"))
 }
 
 /// 写入，默认顺手提交一次。git 失败不影响写入结果（见 git_commit）。
@@ -442,20 +443,20 @@ pub fn wiki_write_file(
     let path = safe_join(&root, &rel, true)?;
     let native = topic_native_path(&root, &rel)?;
     if is_topic_document(&content) {
-        let native = native.ok_or("原生文档仅支持学习主题")?;
+        let native = native.ok_or_else(|| tr!("原生文档仅支持学习主题", "Native documents are only supported for topics"))?;
         validate_topic_document(&content)?;
         write_topic_document(&native, &content)?;
     } else {
         if let Some(native) = native {
             if file_present(&native)? {
-                return Err("主题已使用原生文档，不能写入 Markdown".into());
+                return Err(tr!("主题已使用原生文档，不能写入 Markdown", "This topic uses a native document; Markdown can't be written to it"));
             }
         }
-        fs::write(&path, content).map_err(|e| format!("写入 {rel} 失败: {e}"))?;
+        fs::write(&path, content).map_err(|e| tr!("写入 {rel} 失败: {e}", "Failed to write {rel}: {e}"))?;
     }
     if commit.unwrap_or(true) {
         let root_c = canonical_root(&root)?;
-        git_commit(&root_c, &format!("wiki: 更新 {rel}"));
+        git_commit(&root_c, &format!("wiki: 更新 {rel}")); // i18n-exception: git 提交信息写进用户 wiki 的历史，是数据不是界面
     }
     Ok(())
 }
@@ -466,8 +467,8 @@ pub fn wiki_write_file(
 pub fn wiki_commit(root: String, rel: Option<String>) -> Result<(), String> {
     let root_c = canonical_root(&root)?;
     let message = match rel.as_deref() {
-        Some(r) if !r.is_empty() => format!("wiki: 更新 {r}"),
-        _ => "wiki: 更新".to_string(),
+        Some(r) if !r.is_empty() => format!("wiki: 更新 {r}"), // i18n-exception: git 提交信息写进用户 wiki 的历史，是数据不是界面
+        _ => "wiki: 更新".to_string(), // i18n-exception: 同上，git 提交信息
     };
     git_commit(&root_c, &message);
     Ok(())
@@ -480,10 +481,10 @@ pub fn wiki_commit(root: String, rel: Option<String>) -> Result<(), String> {
 pub fn wiki_ensure_dir(root: String, dir: String) -> Result<(), String> {
     check_rel_shape(&dir)?;
     if dir.contains('/') || dir.contains('\\') {
-        return Err("只支持根下的一级目录".into());
+        return Err(tr!("只支持根下的一级目录", "Only top-level folders under the root are supported"));
     }
     let root_c = canonical_root(&root)?;
-    fs::create_dir_all(root_c.join(&dir)).map_err(|e| format!("创建 {dir} 失败: {e}"))
+    fs::create_dir_all(root_c.join(&dir)).map_err(|e| tr!("创建 {dir} 失败: {e}", "Failed to create {dir}: {e}"))
 }
 
 /// 新建页面：父目录须已存在（safe_join 保证），重名直接报错，不覆盖既有内容。
@@ -492,17 +493,17 @@ pub fn wiki_create_file(root: String, rel: String, content: String) -> Result<()
     let path = safe_join(&root, &rel, true)?;
     let native = topic_native_path(&root, &rel)?;
     if file_present(&path)? || native.as_ref().map(|p| file_present(p)).transpose()?.unwrap_or(false) {
-        return Err(format!("{rel} 已存在"));
+        return Err(tr!("{rel} 已存在", "{rel} already exists"));
     }
     if is_topic_document(&content) {
-        let native = native.ok_or("原生文档仅支持学习主题")?;
+        let native = native.ok_or_else(|| tr!("原生文档仅支持学习主题", "Native documents are only supported for topics"))?;
         validate_topic_document(&content)?;
         write_topic_document(&native, &content)?;
     } else {
-        fs::write(&path, content).map_err(|e| format!("新建 {rel} 失败: {e}"))?;
+        fs::write(&path, content).map_err(|e| tr!("新建 {rel} 失败: {e}", "Failed to create {rel}: {e}"))?;
     }
     let root_c = canonical_root(&root)?;
-    git_commit(&root_c, &format!("wiki: 新建 {rel}"));
+    git_commit(&root_c, &format!("wiki: 新建 {rel}")); // i18n-exception: git 提交信息写进用户 wiki 的历史，是数据不是界面
     Ok(())
 }
 
@@ -514,16 +515,16 @@ pub fn wiki_delete_file(root: String, rel: String) -> Result<(), String> {
     let has_legacy = file_present(&path)?;
     let has_native = native.as_ref().map(|p| file_present(p)).transpose()?.unwrap_or(false);
     if !has_legacy && !has_native {
-        return Err(format!("{rel} 不存在"));
+        return Err(tr!("{rel} 不存在", "{rel} doesn't exist"));
     }
     if has_legacy {
-        fs::remove_file(&path).map_err(|e| format!("删除 {rel} 失败: {e}"))?;
+        fs::remove_file(&path).map_err(|e| tr!("删除 {rel} 失败: {e}", "Failed to delete {rel}: {e}"))?;
     }
     if has_native {
-        fs::remove_file(native.unwrap()).map_err(|e| format!("删除 {rel} 失败: {e}"))?;
+        fs::remove_file(native.unwrap()).map_err(|e| tr!("删除 {rel} 失败: {e}", "Failed to delete {rel}: {e}"))?;
     }
     let root_c = canonical_root(&root)?;
-    git_commit(&root_c, &format!("wiki: 删除 {rel}"));
+    git_commit(&root_c, &format!("wiki: 删除 {rel}")); // i18n-exception: git 提交信息写进用户 wiki 的历史，是数据不是界面
     Ok(())
 }
 
@@ -532,16 +533,16 @@ pub fn wiki_delete_file(root: String, rel: String) -> Result<(), String> {
 /// 路径守卫与 .md 那几个命令同一条（safe_join），只是放行非 .md、另按扩展名白名单收口。
 #[tauri::command]
 pub fn wiki_read_image(root: String, rel: String) -> Result<WikiImageData, String> {
-    let mime = image_mime(&rel).ok_or_else(|| format!("不支持的图片格式: {rel}"))?;
+    let mime = image_mime(&rel).ok_or_else(|| tr!("不支持的图片格式: {rel}", "Unsupported image format: {rel}"))?;
     let path = safe_join(&root, &rel, false)?;
-    let meta = fs::metadata(&path).map_err(|e| format!("读取 {rel} 失败: {e}"))?;
+    let meta = fs::metadata(&path).map_err(|e| tr!("读取 {rel} 失败: {e}", "Failed to read {rel}: {e}"))?;
     if !meta.is_file() {
-        return Err(format!("{rel} 不是文件"));
+        return Err(tr!("{rel} 不是文件", "{rel} is not a file"));
     }
     if meta.len() > IMAGE_MAX_BYTES {
-        return Err(format!("图片超过 10MB: {rel}"));
+        return Err(tr!("图片超过 10MB: {rel}", "Image exceeds 10 MB: {rel}"));
     }
-    let bytes = fs::read(&path).map_err(|e| format!("读取 {rel} 失败: {e}"))?;
+    let bytes = fs::read(&path).map_err(|e| tr!("读取 {rel} 失败: {e}", "Failed to read {rel}: {e}"))?;
     Ok(WikiImageData {
         mime: mime.to_string(),
         data: BASE64.encode(bytes),

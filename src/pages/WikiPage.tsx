@@ -660,11 +660,11 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       setKnowledgeTarget(null);
       const workspace = workspaceRef.current;
       workspace?.openPeek(pageRel, { editing: true });
-      toast(t('topic.knowledgeCreated', { kind: label, title: truncateTitle(name, 12) }), {
+      toast(t('topic.knowledgeCreated', { kind: label.toLowerCase(), title: truncateTitle(name, 12) }), {
         action: { label: t('undo'), onClick: () => undoCreatedPage(root, pageRel, workspace) },
       });
     } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : t('topic.knowledgeCreateFailed', { kind: label }));
+      toast.error(e instanceof Error && e.message ? e.message : t('topic.knowledgeCreateFailed', { kind: label.toLowerCase() }));
     } finally {
       if (mounted.current) setKnowledgeBusy(false);
     }
@@ -683,7 +683,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       setKnowledgeTarget(null);
       workspaceRef.current?.openPeek(pageRel);
       if (wrote) {
-        toast(t('topic.knowledgeAttached', { kind: label, title: truncateTitle(title, 12) }), {
+        toast(t('topic.knowledgeAttached', { kind: label.toLowerCase(), title: truncateTitle(title, 12) }), {
           action: {
             label: t('undo'),
             onClick: () => {

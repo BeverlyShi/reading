@@ -12,7 +12,7 @@ import { parsePage, setQuestionBookIds } from '@/services/wiki/frontmatter';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { LEGACY_SOURCE_DIR, type WikiIndex, type WikiPage, type WikiPageType } from '@/services/wiki/wikiIndex';
 import { createFile, readFile, seedWiki, writeFile } from '@/services/wiki/wikiService';
-import i18n from '@/i18n';
+import i18n, { currentUiLanguage, type UiLanguage } from '@/i18n';
 import { ILLEGAL_TITLE_CHARS } from './createTopic';
 
 export type KnowledgeKind = 'concept' | 'entity';
@@ -33,9 +33,16 @@ const KNOWLEDGE_DIR: Record<KnowledgeKind, string> = { concept: 'concepts', enti
 
 const ownerLabel = (type: WikiPageType | 'page'): string => i18n.t(`topics:pageKind.${type}`);
 
-/** 资料标题清洗完是空的：按资料起名的页面（摘录页）落这个名字 */
-// i18n-exception: 落盘的默认文件名，新用户按语言起名放到批 3
-export const UNTITLED_BOOK_PAGE = '未命名资料';
+/** 资料标题清洗完是空的：按资料起名的页面（摘录页）落这个名字，按新建当时的界面语言起 */
+export const UNTITLED_BOOK_PAGE_NAMES: Record<UiLanguage, string> = {
+  zh: '未命名资料', // i18n-exception: 落盘的默认文件名，中文界面新建时用
+  en: 'Untitled source',
+};
+
+/** 资料没有可用标题时的默认页面名，默认取当前界面语言 */
+export function untitledBookPageName(lang: UiLanguage = currentUiLanguage()): string {
+  return UNTITLED_BOOK_PAGE_NAMES[lang];
+}
 
 /** 名字最长多少字（按字符计，不按 UTF-16 码元） */
 export const NAME_MAX = 80;
@@ -83,7 +90,7 @@ export function cleanPageTitle(raw: string): string {
  * 与 takenTitles（全库页面标题）撞名时依次加「 2」「 3」，比较不分大小写。
  */
 export function bookPageFileName(bookTitle: string, takenTitles: Iterable<string>): string {
-  const base = cleanPageTitle(bookTitle) || UNTITLED_BOOK_PAGE;
+  const base = cleanPageTitle(bookTitle) || untitledBookPageName();
   const used = new Set([...takenTitles].map(fold));
   used.add(RESERVED_NAME);
   let name = base;
@@ -126,7 +133,7 @@ export function checkKnowledgeName({ index, kind, name, bookId, extraTitles }: {
   const trimmed = name.trim();
   const low = trimmed.toLowerCase();
   if (!trimmed) {
-    return { state: 'empty', name: trimmed, message: i18n.t('topics:knowledgeName.empty', { label }) };
+    return { state: 'empty', name: trimmed, message: i18n.t('topics:knowledgeName.empty', { label: label.toLowerCase() }) };
   }
   if (ILLEGAL_TITLE_CHARS.test(trimmed) || trimmed.startsWith('.')) {
     return { state: 'invalid', name: trimmed, message: i18n.t('topics:knowledgeName.illegal') };
@@ -161,10 +168,10 @@ export function checkKnowledgeName({ index, kind, name, bookId, extraTitles }: {
   if (owner) {
     return {
       state: 'taken', name: trimmed, owner,
-      message: i18n.t('topics:knowledgeName.taken', { label: owner.label, title: owner.title }),
+      message: i18n.t('topics:knowledgeName.taken', { label: owner.label.toLowerCase(), title: owner.title }),
     };
   }
-  return { state: 'new', name: trimmed, message: i18n.t('topics:knowledgeName.new', { label, name: trimmed }) };
+  return { state: 'new', name: trimmed, message: i18n.t('topics:knowledgeName.new', { label: label.toLowerCase(), name: trimmed }) };
 }
 
 /** 相近的同类页：名字互相包含（不分大小写），排除完全同名，最多 4 条；attached = 已挂在这份资料下 */

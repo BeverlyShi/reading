@@ -120,7 +120,7 @@ function NewKnowledgeBody({ target, index, extraTitles, busy, onCancel, onCreate
       <DialogTitle className={TITLE}>{t('newKnowledge.title', { label })}</DialogTitle>
       <DialogDescription className={SUB}>
         {t('newKnowledge.attachTo', { title: truncateTitle(bookTitle, 30) })}
-        {topicCount > 1 && <Trans t={t} i18nKey="newKnowledge.inTopics" count={topicCount} values={{ label }} components={{ b: <b /> }} />}
+        {topicCount > 1 && <Trans t={t} i18nKey="newKnowledge.inTopics" count={topicCount} values={{ label: label.toLowerCase() }} components={{ b: <b /> }} />}
         {topicCount === 0 && t('newKnowledge.noTopic')}
       </DialogDescription>
       <div className="px-5 pb-3">

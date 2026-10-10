@@ -13,12 +13,20 @@ import type { JSONContent } from '@tiptap/react';
 import { docToMarkdown } from '@/services/wiki/markdownRoundtrip';
 import { migrateTopicMarkdown } from '@/services/wiki/topicDocument';
 import { readFile } from '@/services/wiki/wikiService';
+import { currentUiLanguage, type UiLanguage } from '@/i18n';
 import { createTopicOutput } from './createOutput';
 import { deleteResearchNote } from './researchNote';
 
-/** 迁出来的文档起名用它 */
-// i18n-exception: 落盘的文档名，新用户按语言起名放到批 3
-export const RESEARCH_NOTE_TITLE = '研究笔记';
+/** 迁出来的文档起名用它：按迁移当时的界面语言起，之后不随语言变 */
+const RESEARCH_NOTE_TITLES: Record<UiLanguage, string> = {
+  zh: '研究笔记', // i18n-exception: 落盘的文档名，中文界面迁移时用
+  en: 'Research notes',
+};
+
+/** 迁出来的文档名，默认取当前界面语言 */
+export function researchNoteTitle(lang: UiLanguage = currentUiLanguage()): string {
+  return RESEARCH_NOTE_TITLES[lang];
+}
 
 /** 主题正文算不算空：只有空段落（没有文字，也没有图片 / 公式 / 引用之类的节点）就是空 */
 export function isEmptyTopicDoc(doc: JSONContent | undefined): boolean {
@@ -46,6 +54,6 @@ export async function migrateTopicNote(
   if (native.noResearchNote) return null;
   const outputRel = isEmptyTopicDoc(native.doc)
     ? null
-    : await createTopicOutput(root, topicTitle, taken, { name: RESEARCH_NOTE_TITLE, body: docToMarkdown(native.doc) });
+    : await createTopicOutput(root, topicTitle, taken, { name: researchNoteTitle(), body: docToMarkdown(native.doc) });
   return { outputRel, topic: await deleteResearchNote(root, rel) };
 }

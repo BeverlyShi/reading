@@ -233,14 +233,22 @@ export function DeleteTopicDialog({ target, busy, onOpenChange, onConfirm }: {
     body = (
       <>
         {target.outputs > 0 && <Trans t={t} i18nKey="deleteDialog.outputs" count={target.outputs} components={{ b: <b /> }} />}
-        <Trans
-          t={t}
-          i18nKey={many ? 'deleteDialog.materialsMany' : 'deleteDialog.materialsOne'}
-          count={target.materials}
-          components={{ b: <b /> }}
-        />
-        {target.exclusive > 0 && t('deleteDialog.exclusive', { count: target.exclusive })}
-        {t('deleteDialog.end')}
+        {target.exclusive > 0 ? (
+          <Trans
+            t={t}
+            i18nKey={many ? 'deleteDialog.materialsManyExclusive' : 'deleteDialog.materialsOneExclusive'}
+            count={target.materials}
+            values={{ exclusive: target.exclusive }}
+            components={{ b: <b /> }}
+          />
+        ) : (
+          <Trans
+            t={t}
+            i18nKey={many ? 'deleteDialog.materialsMany' : 'deleteDialog.materialsOne'}
+            count={target.materials}
+            components={{ b: <b /> }}
+          />
+        )}
       </>
     );
   }

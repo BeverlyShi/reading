@@ -81,7 +81,7 @@ fn call_timeout(tool: &str) -> Duration {
 
 /// 解析请求体：tool 必须是非空字符串，args 缺省即空对象。
 fn parse_call(body: &str) -> Result<(String, Value), String> {
-    let parsed: Value = serde_json::from_str(body).map_err(|e| format!("JSON 不合法: {e}"))?;
+    let parsed: Value = serde_json::from_str(body).map_err(|e| format!("JSON 不合法: {e}"))?; // i18n-exception: 返回给 MCP 客户端（Claude）的结果，不是界面
     let tool = parsed
         .get("tool")
         .and_then(Value::as_str)
@@ -89,14 +89,14 @@ fn parse_call(body: &str) -> Result<(String, Value), String> {
         .trim()
         .to_string();
     if tool.is_empty() {
-        return Err("缺少 tool".into());
+        return Err("缺少 tool".into()); // i18n-exception: 返回给 MCP 客户端（Claude）的结果，不是界面
     }
     let args = match parsed.get("args") {
         None | Some(Value::Null) => json!({}),
         Some(value) => value.clone(),
     };
     if !args.is_object() {
-        return Err("args 必须是 JSON 对象".into());
+        return Err("args 必须是 JSON 对象".into()); // i18n-exception: 返回给 MCP 客户端（Claude）的结果，不是界面
     }
     Ok((tool, args))
 }
@@ -108,7 +108,7 @@ fn reply_body(reply: &ToolReply) -> String {
     } else {
         json!({
             "ok": false,
-            "error": reply.error.clone().unwrap_or_else(|| "工具执行失败".into()),
+            "error": reply.error.clone().unwrap_or_else(|| "工具执行失败".into()), // i18n-exception: 返回给 MCP 客户端（Claude）的结果，不是界面
         })
     };
     value.to_string()
@@ -152,7 +152,7 @@ fn run_call(mut request: Request, app: &AppHandle, token: &str) {
         .take(MAX_BODY_BYTES as u64 + 1)
         .read_to_string(&mut body)
     {
-        eprintln!("[mcp] 读取 body 失败: {e}");
+        eprintln!("[mcp] failed to read body: {e}");
         respond(request, 400, r#"{"ok":false,"error":"BAD_BODY"}"#);
         return;
     }
@@ -164,7 +164,7 @@ fn run_call(mut request: Request, app: &AppHandle, token: &str) {
     let (tool, args) = match parse_call(&body) {
         Ok(x) => x,
         Err(e) => {
-            eprintln!("[mcp] 请求无效: {e}");
+            eprintln!("[mcp] invalid request: {e}");
             respond(request, 400, &error_body(&e));
             return;
         }
@@ -180,7 +180,7 @@ fn run_call(mut request: Request, app: &AppHandle, token: &str) {
         },
     ) {
         take_pending(id);
-        eprintln!("[mcp] 事件派发失败: {e}");
+        eprintln!("[mcp] failed to emit event: {e}");
         respond(request, 500, r#"{"ok":false,"error":"EMIT_FAILED"}"#);
         return;
     }
@@ -190,7 +190,7 @@ fn run_call(mut request: Request, app: &AppHandle, token: &str) {
         Err(_) => {
             // 迟到的回执没有去处，先摘掉登记再应答——不摘就会一直占着 map
             take_pending(id);
-            eprintln!("[mcp] 工具「{tool}」等待前端回执超时（id={id}）");
+            eprintln!("[mcp] tool \"{tool}\" timed out waiting for frontend reply (id={id})");
             respond(request, 200, &error_body("timeout"));
         }
     }
@@ -201,7 +201,7 @@ fn run_call(mut request: Request, app: &AppHandle, token: &str) {
 #[tauri::command]
 pub fn mcp_tool_result(id: u64, ok: bool, result: Option<Value>, error: Option<String>) {
     if !resolve_pending(id, ToolReply { ok, result, error }) {
-        eprintln!("[mcp] 回执无人接收（请求已超时或已应答）: id={id}");
+        eprintln!("[mcp] reply has no receiver (request timed out or already answered): id={id}");
     }
 }
 

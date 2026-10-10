@@ -100,6 +100,8 @@
     "computeFailed": "地图布局计算失败，请重试。"
   },
   "relationMap": {
+    "missingBookTitle": "原书已不可用（{{id}}）",
+    "missingBookSummary": "这本书已不在书库中，仍保留来源关系。",
     "booksFailed": "原书信息读取失败，请重新打开地图重试",
     "partialRead": "部分知识页读取失败，地图暂不完整，已保留原位置"
   },

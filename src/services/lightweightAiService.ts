@@ -3,6 +3,7 @@ import { isTauri } from './env';
 import { getApiKey } from './translationService';
 import { chatComplete } from './llm/llmClient';
 import { buildPrompt } from './prompts/category';
+import { currentUiLanguage } from '@/i18n';
 
 export function stripHtml(html: string): string {
   // 用 DOMParser 代替 innerHTML：避免 img src 等发起网络请求的副作用
@@ -126,7 +127,7 @@ async function runLightweightAi(
 
     console.log('[lightweightAi] → Calling DeepSeek API…');
     const t0 = Date.now();
-    const raw = await callDeepSeek(buildPrompt(topicNames, seedText), apiKey);
+    const raw = await callDeepSeek(buildPrompt(topicNames, seedText, currentUiLanguage()), apiKey);
     console.log(`[lightweightAi] ✓ API call succeeded (${Date.now() - t0}ms)`);
 
     const parsed = parseAiResponse(raw);
