@@ -2,19 +2,19 @@ import { describe, expect, it } from 'vitest';
 import { buildRelationMap } from '../relationMap';
 import { buildWikiIndex } from '../wikiIndex';
 import { GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH } from '../graphNodeMetrics';
-import { nearestPointOnRect, nodeTopics, orphanNodes, orphanZoneRect, regionAnchor, regionAssignment, topicMembers, topicRegionRect } from '../topicRegions';
+import { mapPlacement, nearestPointOnRect, nodeTopics, orphanNodes, orphanZoneRect, regionAnchor, regionAssignment, topicMembers, topicRegionRect } from '../topicRegions';
 
 const page = (front = '', body = '') => `---\n${front}\n---\n\n${body}\n`;
 const id = (rel: string) => `page:${rel}`;
 const A = id('questions/甲主题.md');
 const B = id('questions/乙主题.md');
 
-async function build(files: Record<string, string>) {
+async function build(files: Record<string, string>, extraBooks: Array<{ id: string; title: string }> = []) {
   const index = await buildWikiIndex({
     listTree: async () => Object.keys(files).map(rel => ({ relPath: rel, name: rel.split('/').pop()!, isDir: false })),
     readFile: async rel => files[rel] ?? '',
   });
-  return buildRelationMap(index, [{ id: 'b1', title: '书一' }, { id: 'b2', title: '书二' }, { id: 'b3', title: '书三' }, { id: 'b4', title: '书四' }]);
+  return buildRelationMap(index, [{ id: 'b1', title: '书一' }, { id: 'b2', title: '书二' }, { id: 'b3', title: '书三' }, { id: 'b4', title: '书四' }, ...extraBooks]);
 }
 
 const files: Record<string, string> = {
@@ -76,6 +76,56 @@ describe('topicMembers / nodeTopics', () => {
       expect(topics.has(id(rel))).toBe(false);
       expect([...members.values()].some(set => set.has(id(rel)))).toBe(false);
     }
+  });
+});
+
+describe('mapPlacement', () => {
+  const placementFiles: Record<string, string> = {
+    ...files,
+    '输出/引甲主题.md': page('', '[[甲主题]]'),
+    '输出/引成员.md': page('', '[[独占概念]]'),
+    '输出/链中.md': page('', '[[独占概念]] [[链尾概念]]'),
+    'concepts/链尾概念.md': page(),
+    '输出/两头.md': page('', '[[甲总结]] [[乙总结]]'),
+    '输出/成对.md': page('', '[[成对概念]]'),
+    'concepts/成对概念.md': page(),
+    'sources/书五总结.md': page('book_id: b5', '[[独占概念]]'),
+  };
+  const placements = async () => mapPlacement(await build(placementFiles, [{ id: 'b5', title: '书五' }]));
+
+  it('主题成员是 member；直连主题或连到成员、且只碰一个主题的是 near；链条整串继承 near', async () => {
+    const placed = await placements();
+    expect(placed.get('book:b1')).toEqual({ kind: 'member', topic: A });
+    expect(placed.get(id('concepts/独占概念.md'))).toEqual({ kind: 'member', topic: A });
+    expect(placed.get(id('输出/引甲主题.md'))).toEqual({ kind: 'near', topic: A });
+    expect(placed.get(id('输出/引成员.md'))).toEqual({ kind: 'near', topic: A });
+    expect(placed.get(id('输出/链中.md'))).toEqual({ kind: 'near', topic: A });
+    expect(placed.get(id('concepts/链尾概念.md'))).toEqual({ kind: 'near', topic: A });
+  });
+
+  it('碰两个主题的与跨主题概念 / 原文是 between', async () => {
+    const placed = await placements();
+    expect(placed.get(id('输出/两头.md'))).toEqual({ kind: 'between' });
+    expect(placed.get(id('concepts/共享概念.md'))).toEqual({ kind: 'between' });
+    expect(placed.get(id('concepts/跨书概念.md'))).toEqual({ kind: 'between' });
+    expect(placed.get('book:b2')).toEqual({ kind: 'between' });
+  });
+
+  it('不碰任何主题的是 unclassified：孤立的、只互相连着的一对、只连着自己卫星的原文', async () => {
+    const placed = await placements();
+    expect(placed.get(id('concepts/孤立概念.md'))).toEqual({ kind: 'unclassified' });
+    expect(placed.get(id('输出/成对.md'))).toEqual({ kind: 'unclassified' });
+    expect(placed.get(id('concepts/成对概念.md'))).toEqual({ kind: 'unclassified' });
+    expect(placed.get('book:b3')).toEqual({ kind: 'unclassified' });
+    expect(placed.get(id('输出/散稿.md'))).toEqual({ kind: 'unclassified' });
+    expect(placed.get('book:b4')).toEqual({ kind: 'unclassified' });
+  });
+
+  it('卫星连出去的线算原文的；卫星与主题本身不在结果里', async () => {
+    const placed = await placements();
+    expect(placed.get('book:b5')).toEqual({ kind: 'near', topic: A });
+    for (const satellite of ['sources/书一总结.md', 'sources/书五总结.md', 'excerpts/书一摘录.md']) expect(placed.has(id(satellite))).toBe(false);
+    expect(placed.has(A)).toBe(false);
   });
 });
 

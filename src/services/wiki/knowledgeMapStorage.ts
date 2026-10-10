@@ -54,3 +54,55 @@ export function saveKnowledgeLayout(root: string, positions: GraphPositions, liv
   writes = next.catch(() => {});
   return next;
 }
+
+/**
+ * 每个节点上次布局时的归属组（`member:<主题>` / `near:<主题>` / `between` / `unclassified`）：
+ * 归属变了的节点要丢掉旧坐标重新摆。与坐标分两行存，共用同一条串行写链
+ */
+const GROUPS_KEY = 'wiki_graph_groups_v1';
+export type KnowledgeGroups = Record<string, string>;
+type GroupStore = Record<string, KnowledgeGroups>;
+
+export function parseKnowledgeGroups(value: string | null): GroupStore {
+  if (value === null) return {};
+  const parsed: unknown = JSON.parse(value);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('地图归属数据格式错误');
+  for (const groups of Object.values(parsed)) {
+    if (!groups || typeof groups !== 'object' || Array.isArray(groups)) throw new Error('地图归属数据格式错误');
+    for (const group of Object.values(groups)) if (typeof group !== 'string') throw new Error('地图归属数据格式错误');
+  }
+  return parsed as GroupStore;
+}
+
+export function mergeKnowledgeGroups(
+  store: GroupStore, root: string, groups: KnowledgeGroups, liveIds: string[], canPrune: boolean,
+): GroupStore {
+  const merged = { ...store[root], ...groups };
+  const live = new Set(liveIds);
+  return { ...store, [root]: canPrune ? Object.fromEntries(Object.entries(merged).filter(([id]) => live.has(id))) : merged };
+}
+
+async function readGroupStore(): Promise<GroupStore> {
+  const db = await getDb();
+  const rows = await db.select<Array<{ value: string }>>('SELECT value FROM settings WHERE key = ?', [GROUPS_KEY]);
+  return parseKnowledgeGroups(rows[0]?.value ?? null);
+}
+
+export async function readKnowledgeGroups(root: string): Promise<KnowledgeGroups> {
+  await writes;
+  return (await readGroupStore())[root] ?? {};
+}
+
+export function saveKnowledgeGroups(root: string, groups: KnowledgeGroups, liveIds: string[], canPrune: boolean): Promise<void> {
+  const snapshot = { ...groups };
+  const next = writes.then(async () => {
+    const store = mergeKnowledgeGroups(await readGroupStore(), root, snapshot, liveIds, canPrune);
+    const db = await getDb();
+    await db.execute(
+      'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+      [GROUPS_KEY, JSON.stringify(store)],
+    );
+  });
+  writes = next.catch(() => {});
+  return next;
+}
