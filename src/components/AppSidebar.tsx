@@ -36,9 +36,11 @@
  */
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import {
-  BookOpen, ChevronLeft, ChevronRight, Folder, FolderPlus, Hash, LayoutDashboard, LayoutGrid, Library, Plus, Rss, Settings, X,
+  BookOpen, ChevronLeft, ChevronRight, Folder, FolderPlus, Hash, Languages, LayoutDashboard, LayoutGrid, Library, Plus, Rss, Settings, X,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { useTranslation } from 'react-i18next';
+import { currentUiLanguage, i18nAvailable, setUiLanguage } from '@/i18n';
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarHeader,
   SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar,
@@ -55,7 +57,7 @@ import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useBookStore } from '@/stores/bookStore';
 import { unseenFeedIds, useInboxStore } from '@/stores/inboxStore';
 import { useFeedSidebarStore } from '@/stores/feedSidebarStore';
-import { feedFolderOf, UNFILED_FOLDER_NAME } from '@/services/feed/feedTable';
+import { feedFolderOf } from '@/services/feed/feedTable';
 import { pinTopic, selectPinnedRels, unpinTopic, useTopicPinsStore } from '@/stores/topicPinsStore';
 
 /** home = 工作台首页，questions = 主题首页（二者同属「工作台」一级项），feeds = 订阅 */
@@ -118,6 +120,7 @@ export function AppSidebar({
   onOpenFeedDiscover: () => void;
   onOpenSettings: () => void;
 }) {
+  const { t } = useTranslation(['sidebar', 'common']);
   const { state, toggleSidebar } = useSidebar();
   const collapsed = state === 'collapsed';
   const root = useWikiStore(s => s.root);
@@ -236,7 +239,7 @@ export function AppSidebar({
           <span className={cn(
             'min-w-0 flex-1 truncate text-[13px] font-semibold transition-opacity duration-100',
             collapsed && 'opacity-0',
-          )}>深读</span>
+          )}>{t('common:app.name')}</span>
         </div>
       </SidebarHeader>
 
@@ -246,7 +249,7 @@ export function AppSidebar({
             <SidebarMenuItem {...zoneProps}>
               <div className="group/topics relative">
                 <SidebarMenuButton
-                  tooltip="工作台"
+                  tooltip={t('workspace')}
                   isActive={topicsOn}
                   aria-current={topicsOn ? 'page' : undefined}
                   aria-expanded={collapsed ? undefined : topicsOpen}
@@ -255,13 +258,13 @@ export function AppSidebar({
                   className={cn('group-hover/topics:bg-sidebar-accent', !collapsed && 'pr-8')}
                 >
                   <LayoutDashboard />
-                  <span className="flex-1 truncate">工作台</span>
+                  <span className="flex-1 truncate">{t('workspace')}</span>
                 </SidebarMenuButton>
                 {!collapsed && (
                   <button
                     type="button"
                     aria-expanded={topicsOpen}
-                    aria-label={topicsOpen ? '收起工作台子列表' : '展开工作台子列表'}
+                    aria-label={topicsOpen ? t('collapseWorkspace') : t('expandWorkspace')}
                     onClick={event => { event.stopPropagation(); setTopicsOpen(!topicsOpen); }}
                     className={cn(CHEVRON_BTN, 'top-[5px]')}
                   >
@@ -269,7 +272,7 @@ export function AppSidebar({
                   </button>
                 )}
                 {collapsed && unclassifiedUnread && (
-                  <span role="img" aria-label="资料里有未读" className={cn(RED_DOT, PIP)} />
+                  <span role="img" aria-label={t('sourcesHaveUnread')} className={cn(RED_DOT, PIP)} />
                 )}
               </div>
 
@@ -290,7 +293,7 @@ export function AppSidebar({
                     className={cn(SUB_ITEM, overviewOn && SUB_ITEM_ON)}
                   >
                     <LayoutGrid aria-hidden="true" className="size-3 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate">概览</span>
+                    <span className="min-w-0 flex-1 truncate">{t('overview')}</span>
                   </button>
 
                   <button
@@ -301,8 +304,8 @@ export function AppSidebar({
                     className={cn(SUB_ITEM, unclassifiedActive && SUB_ITEM_ON)}
                   >
                     <Library aria-hidden="true" className="size-3 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate">资料</span>
-                    {unclassifiedUnread && <span role="img" aria-label="有未读资料" className={RED_DOT} />}
+                    <span className="min-w-0 flex-1 truncate">{t('sources')}</span>
+                    {unclassifiedUnread && <span role="img" aria-label={t('unreadSources')} className={RED_DOT} />}
                   </button>
 
                   <div className="relative">
@@ -314,12 +317,12 @@ export function AppSidebar({
                       className={cn(SUB_ITEM, 'pr-8', pinSectionOn && SUB_ITEM_ON)}
                     >
                       <Hash aria-hidden="true" className="size-3 shrink-0" />
-                      <span className="min-w-0 flex-1 truncate">主题</span>
+                      <span className="min-w-0 flex-1 truncate">{t('topics')}</span>
                     </button>
                     <button
                       type="button"
                       aria-expanded={pinnedOpen}
-                      aria-label={pinnedOpen ? '收起常用主题' : '展开常用主题'}
+                      aria-label={pinnedOpen ? t('collapsePinned') : t('expandPinned')}
                       onClick={() => setPinnedOpen(!pinnedOpen)}
                       className={cn(CHEVRON_BTN, 'top-[3px]')}
                     >
@@ -338,7 +341,7 @@ export function AppSidebar({
                             key={rel}
                             data-pin={rel}
                             draggable
-                            title={`${title}（拖动排序）`}
+                            title={t('dragToReorder', { title })}
                             onDragStart={event => {
                               draggingRel.current = rel;
                               setDragging(rel);
@@ -368,8 +371,8 @@ export function AppSidebar({
                             </button>
                             <button
                               type="button"
-                              aria-label={`取消固定「${title}」`}
-                              title="取消固定"
+                              aria-label={t('unpinNamed', { title })}
+                              title={t('unpin')}
                               onClick={event => {
                                 event.stopPropagation();
                                 if (root) unpinTopic(root, rel);
@@ -384,7 +387,7 @@ export function AppSidebar({
 
                       {pinned.length === 0 && indexReady && (
                         <div className="px-2 pt-0.5 pb-1.5 text-[11px] leading-normal text-muted-foreground">
-                          在主题的「⋯」里选「固定到侧栏」，或把主题卡拖到这里
+                          {t('pinnedEmpty')}
                         </div>
                       )}
                     </div>
@@ -408,10 +411,11 @@ export function AppSidebar({
 
       <SidebarFooter className={cn('px-2.5 py-2', ICON_INSET)}>
         <SidebarMenu>
+          {i18nAvailable && <LanguageMenuItem />}
           <SidebarMenuItem>
-            <SidebarMenuButton tooltip="设置" onClick={onOpenSettings}>
+            <SidebarMenuButton tooltip={t('settings')} onClick={onOpenSettings}>
               <Settings />
-              <span className="flex-1 truncate">设置</span>
+              <span className="flex-1 truncate">{t('settings')}</span>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
@@ -421,8 +425,8 @@ export function AppSidebar({
       <button
         type="button"
         onClick={toggleSidebar}
-        aria-label={collapsed ? '展开侧栏' : '折叠侧栏'}
-        title={collapsed ? '展开侧栏（⌘B）' : '折叠侧栏（⌘B）'}
+        aria-label={collapsed ? t('expandSidebar') : t('collapseSidebar')}
+        title={collapsed ? t('expandSidebarShortcut') : t('collapseSidebarShortcut')}
         className="absolute top-[42px] right-0 z-20 flex size-[22px] translate-x-1/2 items-center justify-center rounded-full border border-sidebar-border bg-background text-muted-foreground shadow-xs transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
       >
         <ChevronLeft className={cn('size-3 transition-transform', collapsed && 'rotate-180')} />
@@ -444,6 +448,7 @@ type FeedsLit =
  * 提交与放弃都只认第一次（Enter 之后卸载可能再补一次 blur）。
  */
 function FolderNameInput({ name, onDone }: { name: string; onDone: (next: string | null) => void }) {
+  const { t } = useTranslation('sidebar');
   const done = useRef(false);
   const finish = (next: string | null) => {
     if (done.current) return;
@@ -454,7 +459,7 @@ function FolderNameInput({ name, onDone }: { name: string; onDone: (next: string
     <input
       autoFocus
       defaultValue={name}
-      aria-label="分类名称"
+      aria-label={t('folderName')}
       onFocus={event => event.currentTarget.select()}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -481,6 +486,7 @@ function FeedsMenuItem({
   onOpenFolder: (folderId: string | null) => void;
   onOpenDiscover: () => void;
 }) {
+  const { t } = useTranslation('sidebar');
   const hasNewItems = useInboxStore(s => s.unseenTodayCount > 0);
   const feeds = useInboxStore(s => s.feeds);
   const folders = useInboxStore(s => s.folders);
@@ -541,7 +547,7 @@ function FeedsMenuItem({
       setFeedsOpen(true);
       setEditingFolderId(folder.id);
     } catch (e) {
-      toast.error(`新建分类失败：${e instanceof Error ? e.message : String(e)}`);
+      toast.error(t('newFolderFailed', { error: e instanceof Error ? e.message : String(e) }));
     }
   };
 
@@ -554,9 +560,9 @@ function FeedsMenuItem({
   const removeFolder = async (folderId: string, name: string) => {
     try {
       await deleteFolder(folderId);
-      toast(`已删除分类「${name}」，其中的订阅源回到「未分类」`);
+      toast(t('folderDeleted', { name }));
     } catch (e) {
-      toast.error(`删除分类失败：${e instanceof Error ? e.message : String(e)}`);
+      toast.error(t('deleteFolderFailed', { error: e instanceof Error ? e.message : String(e) }));
     }
   };
 
@@ -575,7 +581,7 @@ function FeedsMenuItem({
       >
         <Folder aria-hidden="true" className="size-3 shrink-0" />
         <span className="min-w-0 flex-1 truncate">{name}</span>
-        {dot && <span role="img" aria-label={`${name}有未看内容`} className={RED_DOT} />}
+        {dot && <span role="img" aria-label={t('folderHasUnseen', { name })} className={RED_DOT} />}
       </button>
     );
   };
@@ -585,7 +591,7 @@ function FeedsMenuItem({
       <ContextMenu disabled={collapsed}>
         <ContextMenuTrigger className="group/feeds relative rounded-md">
           <SidebarMenuButton
-            tooltip="订阅"
+            tooltip={t('feeds')}
             isActive={parentOn}
             aria-current={parentOn ? 'page' : undefined}
             aria-expanded={collapsed ? undefined : feedsOpen}
@@ -594,11 +600,11 @@ function FeedsMenuItem({
             className={cn('group-hover/feeds:bg-sidebar-accent', !collapsed && 'pr-8')}
           >
             <Rss />
-            <span className="flex-1 truncate">订阅</span>
+            <span className="flex-1 truncate">{t('feeds')}</span>
             {!collapsed && !feedsOpen && hasNewItems && (
               <span
                 role="img"
-                aria-label="有新条目"
+                aria-label={t('newItems')}
                 className={cn(RED_DOT, 'group-focus-within/feeds:invisible group-hover/feeds:invisible')}
               />
             )}
@@ -607,8 +613,8 @@ function FeedsMenuItem({
             <>
               <button
                 type="button"
-                aria-label="新建分类"
-                title="新建分类"
+                aria-label={t('newFolder')}
+                title={t('newFolder')}
                 onClick={event => { event.stopPropagation(); void startNewFolder(); }}
                 className="absolute top-[5px] right-[30px] hidden size-[18px] items-center justify-center rounded-sm text-muted-foreground outline-hidden group-focus-within/feeds:flex group-hover/feeds:flex hover:bg-foreground/8 hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
               >
@@ -617,7 +623,7 @@ function FeedsMenuItem({
               <button
                 type="button"
                 aria-expanded={feedsOpen}
-                aria-label={feedsOpen ? '收起订阅分类' : '展开订阅分类'}
+                aria-label={feedsOpen ? t('collapseFolders') : t('expandFolders')}
                 onClick={event => { event.stopPropagation(); setFeedsOpen(!feedsOpen); }}
                 className={cn(CHEVRON_BTN, 'top-[5px]')}
               >
@@ -626,12 +632,12 @@ function FeedsMenuItem({
             </>
           )}
           {collapsed && hasNewItems && (
-            <span role="img" aria-label="订阅有新条目" className={cn(RED_DOT, PIP)} />
+            <span role="img" aria-label={t('feedsHaveNewItems')} className={cn(RED_DOT, PIP)} />
           )}
         </ContextMenuTrigger>
         <ContextMenuContent finalFocus={false}>
           <ContextMenuItem onClick={() => void startNewFolder()}>
-            <FolderPlus className="text-muted-foreground" />新建分类
+            <FolderPlus className="text-muted-foreground" />{t('newFolder')}
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
@@ -649,7 +655,7 @@ function FeedsMenuItem({
             className={cn(SUB_ITEM, overviewOn && SUB_ITEM_ON)}
           >
             <LayoutGrid aria-hidden="true" className="size-3 shrink-0" />
-            <span className="min-w-0 flex-1 truncate">概览</span>
+            <span className="min-w-0 flex-1 truncate">{t('overview')}</span>
           </button>
 
           {folders.map(folder => (
@@ -665,16 +671,16 @@ function FeedsMenuItem({
                     {folderButton(folder.id, folder.name)}
                   </ContextMenuTrigger>
                   <ContextMenuContent finalFocus={false}>
-                    <ContextMenuItem onClick={() => setEditingFolderId(folder.id)}>重命名</ContextMenuItem>
+                    <ContextMenuItem onClick={() => setEditingFolderId(folder.id)}>{t('rename')}</ContextMenuItem>
                     <ContextMenuItem disabled={!unseenFolders.has(folder.id)} onClick={() => void markFolderSeen(folder.id)}>
-                      全部标记已看
+                      {t('markAllSeen')}
                     </ContextMenuItem>
                     <ContextMenuSeparator />
                     <ContextMenuItem variant="destructive" onClick={() => void removeFolder(folder.id, folder.name)}>
-                      删除分类
+                      {t('deleteFolder')}
                     </ContextMenuItem>
                     <div className="px-1.5 pb-1 text-[11px] text-muted-foreground">
-                      其中的订阅源会回到「未分类」
+                      {t('deleteFolderHint')}
                     </div>
                   </ContextMenuContent>
                 </ContextMenu>
@@ -682,7 +688,7 @@ function FeedsMenuItem({
             </div>
           ))}
 
-          {hasUnfiled && <div data-feed-folder="unfiled">{folderButton(null, UNFILED_FOLDER_NAME)}</div>}
+          {hasUnfiled && <div data-feed-folder="unfiled">{folderButton(null, t('uncategorized'))}</div>}
 
           <button
             type="button"
@@ -692,10 +698,31 @@ function FeedsMenuItem({
             className={cn(SUB_ITEM, 'text-muted-foreground', discoverOn && SUB_ITEM_ON)}
           >
             <Plus aria-hidden="true" className="size-3 shrink-0" />
-            <span className="min-w-0 flex-1 truncate">发现更多源</span>
+            <span className="min-w-0 flex-1 truncate">{t('discoverMore')}</span>
           </button>
         </div>
       )}
+    </SidebarMenuItem>
+  );
+}
+
+/**
+ * 语言切换（设置上方，仅 i18nAvailable）：文字是「要切换到的语言」，语言名本身不翻译。
+ * 点了立即切；App 按语言 key 整棵重挂，这一行也跟着换成另一种语言。
+ */
+function LanguageMenuItem() {
+  const { t } = useTranslation(['sidebar', 'common']);
+  const target = currentUiLanguage() === 'zh' ? 'en' : 'zh';
+  const targetName = t(target === 'en' ? 'common:language.en' : 'common:language.zh');
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton
+        tooltip={t('switchLanguage', { lang: targetName })}
+        onClick={() => void setUiLanguage(target)}
+      >
+        <Languages />
+        <span className="flex-1 truncate">{targetName}</span>
+      </SidebarMenuButton>
     </SidebarMenuItem>
   );
 }

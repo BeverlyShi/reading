@@ -1,4 +1,5 @@
 import { X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -31,11 +32,12 @@ export function SettingsContent({
   onProxyTokenDraft,
   onSaveProxyToken,
 }: SettingsContentProps) {
+  const { t } = useTranslation(['settings', 'common']);
   return (
     <>
       {/* Header */}
       <div className="flex items-center justify-between px-4 py-3 border-b border-border/40 shrink-0">
-        <span className="text-sm font-semibold">设置</span>
+        <span className="text-sm font-semibold">{t('title')}</span>
         <SheetClose render={
           <Button variant="ghost" size="icon" className="h-7 w-7" />
         }>
@@ -47,7 +49,7 @@ export function SettingsContent({
 
         {/* Font family */}
         <div>
-          <p className="text-[10px] uppercase tracking-widest text-muted-foreground mb-2">字体</p>
+          <p className="text-[10px] uppercase tracking-widest text-muted-foreground mb-2">{t('font')}</p>
           <div className="grid grid-cols-2 gap-1.5">
             {READER_FONTS.map(f => (
               <button
@@ -71,7 +73,7 @@ export function SettingsContent({
 
         {/* Font size */}
         <div>
-          <p className="text-[10px] uppercase tracking-widest text-muted-foreground mb-2">字号</p>
+          <p className="text-[10px] uppercase tracking-widest text-muted-foreground mb-2">{t('fontSize')}</p>
           <div className="flex gap-1">
             {READER_FONT_SIZES.map(size => (
               <button
@@ -94,7 +96,7 @@ export function SettingsContent({
 
         {/* DeepSeek API Key */}
         <div>
-          <p className="text-[10px] uppercase tracking-widest text-muted-foreground mb-2">翻译 · DeepSeek Key</p>
+          <p className="text-[10px] uppercase tracking-widest text-muted-foreground mb-2">{t('translationKey')}</p>
           <div className="flex gap-1.5">
             <Input
               type="password"
@@ -106,11 +108,11 @@ export function SettingsContent({
             <button
               onClick={() => {
                 onSaveApiKey();
-                toast.success('API Key 已保存');
+                toast.success(t('apiKeySaved'));
               }}
               className="h-7 px-2 rounded-md text-[11px] shrink-0 bg-primary text-primary-foreground"
             >
-              保存
+              {t('common:save')}
             </button>
           </div>
         </div>
@@ -119,28 +121,28 @@ export function SettingsContent({
 
         {/* 硅基流动 API Key（向量检索与精排） */}
         <div>
-          <p className="text-[10px] uppercase tracking-widest text-muted-foreground mb-2">语义检索 · 硅基流动 Key</p>
+          <p className="text-[10px] uppercase tracking-widest text-muted-foreground mb-2">{t('semanticSearchKey')}</p>
           <div className="flex gap-1.5">
             <Input
               type="password"
-              placeholder="sk-...（硅基流动）"
+              placeholder={t('siliconflowPlaceholder')}
               value={proxyTokenDraft}
               onChange={e => onProxyTokenDraft(e.target.value)}
               className="h-7 text-[11px] flex-1"
             />
             <button
-              aria-label="保存硅基流动 API Key"
+              aria-label={t('saveSiliconflowKey')}
               onClick={async () => {
                 try {
                   await onSaveProxyToken();
-                  toast.success('硅基流动 API Key 已保存');
+                  toast.success(t('siliconflowKeySaved'));
                 } catch {
-                  toast.error('保存失败，请查看控制台');
+                  toast.error(t('common:saveFailedSeeConsole'));
                 }
               }}
               className="h-7 px-2 rounded-md text-[11px] shrink-0 bg-primary text-primary-foreground"
             >
-              保存
+              {t('common:save')}
             </button>
           </div>
         </div>

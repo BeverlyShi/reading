@@ -713,3 +713,20 @@ describe('订阅子树', () => {
     });
   });
 });
+
+describe('语言切换', () => {
+  it('设置上方的按钮写着要切到的语言，点了侧栏换成英文并记住', async () => {
+    renderSidebar();
+    const button = screen.getByRole('button', { name: 'English' });
+    expect(button.closest('li')?.nextElementSibling).toContainElement(screen.getByRole('button', { name: '设置' }));
+
+    fireEvent.click(button);
+    expect(await screen.findByRole('button', { name: 'Workspace' })).toBeInTheDocument();
+    expect(screen.getByText('ReadingWiki')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Settings' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '中文' })).toBeInTheDocument();
+    expect(document.documentElement.lang).toBe('en');
+    expect(localStorage.getItem('ui_language')).toBe('en');
+    localStorage.removeItem('ui_language');
+  });
+});

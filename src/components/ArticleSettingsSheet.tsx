@@ -7,6 +7,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import { useTranslation } from 'react-i18next';
 import { Sheet, SheetContent } from '@/components/ui/sheet';
 import { SettingsContent } from '@/components/SettingsContent';
 import { getSiliconflowKey, saveSiliconflowKey } from '@/services/embeddingService';
@@ -14,6 +15,7 @@ import { useSettingsStore } from '@/stores/settingsStore';
 import { useTranslationStore } from '@/stores/translationStore';
 
 export function ArticleSettingsSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const { t } = useTranslation('settings');
   const settings = useSettingsStore(s => s.reader);
   const updateSettings = useSettingsStore(s => s.update);
   const apiKey = useTranslationStore(s => s.apiKey);
@@ -31,10 +33,10 @@ export function ArticleSettingsSheet({ open, onOpenChange }: { open: boolean; on
     try {
       await saveSiliconflowKey(proxyTokenDraft);
     } catch (e) {
-      console.error('[feed] 保存硅基流动 API Key 失败:', e);
-      toast.error('保存失败：无法写入 Keychain');
+      console.error('[feed] failed to save SiliconFlow API key:', e);
+      toast.error(t('keychainSaveFailed'));
     }
-  }, [proxyTokenDraft]);
+  }, [proxyTokenDraft, t]);
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
