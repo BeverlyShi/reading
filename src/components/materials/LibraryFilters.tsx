@@ -46,13 +46,13 @@ export function LibraryFilterMenu({
     <Popover open={open} onOpenChange={next => { setOpen(next); if (!next) setQuery(''); }}>
       <PopoverTrigger
         className={cn(
-          'flex h-7 max-w-[320px] items-center gap-1.5 rounded-md border border-border px-2.5 text-xs text-foreground/70 outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+          'flex h-6 max-w-[320px] items-center gap-1 rounded-md border border-border px-2 text-[11px] text-foreground/70 outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
           active && 'border-primary/20 bg-primary/8 text-primary hover:bg-primary/12 hover:text-primary',
         )}
       >
         {icon}
         <span className="min-w-0 truncate">{active ? `${label}：${names.join('、')}` : label}</span>
-        <ChevronDown className="size-2.5 shrink-0 opacity-60" />
+        <ChevronDown className="size-2 shrink-0 opacity-60" />
       </PopoverTrigger>
       <PopoverContent align="start" sideOffset={6} className={cn('p-1', width)}>
         {searchPlaceholder && (

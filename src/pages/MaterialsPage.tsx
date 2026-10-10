@@ -139,10 +139,10 @@ export function MaterialsPage({ onOpenWorkbenchHome, onOpenBook, onImport }: {
         </Button>
       </div>
 
-      <div role="toolbar" aria-label="筛选" className="flex min-h-[38px] shrink-0 flex-wrap items-center gap-1.5 border-b border-border px-6 pb-2.5">
+      <div role="toolbar" aria-label="筛选" className="flex min-h-[34px] shrink-0 flex-wrap items-center gap-1.5 border-b border-border px-6 pb-2.5">
         <LibraryFilterMenu
           label="格式"
-          icon={<ListFilter className="size-3 shrink-0" />}
+          icon={<ListFilter className="size-2.5 shrink-0" />}
           width="w-[216px]"
           options={formatFilterOptions}
           selected={formats}
@@ -150,7 +150,7 @@ export function MaterialsPage({ onOpenWorkbenchHome, onOpenBook, onImport }: {
         />
         <LibraryFilterMenu
           label="主题"
-          icon={<Hash className="size-3 shrink-0" />}
+          icon={<Hash className="size-2.5 shrink-0" />}
           width="w-[260px]"
           options={topicFilterOptions}
           selected={liveTopics}
@@ -161,7 +161,7 @@ export function MaterialsPage({ onOpenWorkbenchHome, onOpenBook, onImport }: {
           <button
             type="button"
             onClick={clearFilters}
-            className="flex h-7 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+            className="flex h-6 items-center gap-1 rounded-md px-2 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
           >
             <X className="size-2.5" />清除筛选
           </button>
