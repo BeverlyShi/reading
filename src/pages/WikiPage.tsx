@@ -27,10 +27,10 @@ import { ChevronLeft, Code2, Eye, FileText, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import { pageTypeOf } from '@/services/wiki/wikiIndex';
-import type { QuestionStatus } from '@/services/wiki/frontmatter';
+import { setOutputTopic, type QuestionStatus } from '@/services/wiki/frontmatter';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import { moveTopicMaterials } from '@/services/wiki/topicMaterials';
-import { deleteFile } from '@/services/wiki/wikiService';
+import { deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
 import { isValidTopicTitle, TITLE_RULE_MESSAGE } from '@/services/topics/createTopic';
 import {
   createKnowledgePage, createSummaryPage, KNOWLEDGE_LABEL, linkKnowledgeToBook, treeFileTitles, unlinkKnowledgeFromBook,
@@ -60,6 +60,7 @@ import { isMac } from '@/lib/platform';
 import { TopicMapList } from '@/components/wiki/TopicMapDrawer';
 import { useTopicDraftIndex } from '@/components/wiki/useTopicDraftIndex';
 import { AddMaterialsDialog } from '@/components/topics/AddMaterialsDialog';
+import { DeleteMaterialDialog } from '@/components/materials/DeleteMaterialDialog';
 import { NewKnowledgeDialog, type NewKnowledgeTarget } from '@/components/topics/NewKnowledgeDialog';
 import { DeleteOutputDialog, DeleteTopicDialog, RenameTopicDialog } from '@/components/topics/TopicDialogs';
 import { TopicWorkspaceHeader } from '@/components/topics/TopicWorkspaceHeader';
@@ -157,6 +158,9 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   const [knowledgeTarget, setKnowledgeTarget] = useState<NewKnowledgeTarget | null>(null);
   const [knowledgeBusy, setKnowledgeBusy] = useState(false);
   const [deletingOutput, setDeletingOutput] = useState<{ rel: string; title: string } | null>(null);
+  /** 地图列表里要删的原文（删原文不可撤销，走确认框）；确认后本主题这边走文档链路摘掉 */
+  const [deletingBookId, setDeletingBookId] = useState<string | null>(null);
+  const deleteBookWorkspace = useRef<TopicWorkspace | null>(null);
   const [deleteOutputBusy, setDeleteOutputBusy] = useState(false);
   /** 已经试过迁移的主题（root + rel）：迁失败不在本次会话里反复重试，下次打开再迁 */
   const migratedTopics = useRef(new Set<string>());
@@ -294,7 +298,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     else pinTopic(root, rel, displayPage.title);
   };
 
-  const addBooks = (bookIds: string[]) => {
+  const addBooks = (bookIds: string[], message?: string) => {
     const before = latest.current.topicBookIds;
     const added = bookIds.filter(id => !before.includes(id));
     setAdding(false);
@@ -309,7 +313,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
         return [];
       })
       : Promise.resolve([]);
-    toast(`已添加 ${added.length} 份资料${otherRels.length > 0 ? '，并从原主题移出' : ''}`, {
+    toast(message ?? `已添加 ${added.length} 份资料${otherRels.length > 0 ? '，并从原主题移出' : ''}`, {
       action: {
         label: '撤销',
         onClick: () => {
@@ -323,8 +327,16 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     });
   };
 
-  const removeBook = (bookId: string, workspace: TopicWorkspace) => {
-    if (!displayPage) return;
+  /** 「《标题》」：撤销提示里点名用；概念 / 实体用「」 */
+  const quoted = (title: string, kind: 'book' | 'page' | 'knowledge' = 'page') =>
+    kind === 'knowledge' ? `「${truncateTitle(title, 16)}」` : `《${truncateTitle(title.replace(/^《|》$/g, ''), 16)}》`;
+  const bookTitle = (bookId: string) => books.find(book => book.id === bookId)?.title ?? '资料';
+
+  /**
+   * 把一份资料从本主题摘掉（走打开中文档的写入链路，连同资料文件夹位置），关掉它相关的标签。
+   * 返回「放回去」：撤销时用。
+   */
+  const detachBook = (bookId: string, workspace: TopicWorkspace) => {
     const { topicBookIds: currentIds, materials: currentMaterials } = latest.current;
     const key = `book:${bookId}`;
     const hadPlacement = Object.prototype.hasOwnProperty.call(currentMaterials.placements, key);
@@ -338,20 +350,125 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     // 这份资料相关的标签一并关掉：原文、内容总结
     const sourceRels = displayIndex.bookIdToSources.get(bookId) ?? [];
     workspace.closeTabs(tabRel => tabRel === key || sourceRels.includes(tabRel));
-    const elsewhere = (buildBookTopicIndex(displayIndex).get(bookId) ?? []).some(topicRel => topicRel !== rel);
-    toast(elsewhere ? '已移出本主题，资料还在其他主题和「全部资料」里' : '已移出本主题，资料回到了「未归类」', {
+    return () => {
+      const current = latest.current;
+      current.changeTopicBooks([...current.topicBookIds, bookId]);
+      if (hadPlacement) {
+        const folderId = placement && current.materials.folders.some(folder => folder.id === placement) ? placement : null;
+        current.doc.setMaterials({ ...current.materials, placements: { ...current.materials.placements, [key]: folderId } });
+      }
+    };
+  };
+
+  /** 移出本主题：单一归属下原文只在这一个主题，移出就回到未归类 */
+  const removeBook = (bookId: string, workspace: TopicWorkspace) => {
+    if (!displayPage) return;
+    const restore = detachBook(bookId, workspace);
+    toast(`已从${truncateTitle(displayPage.title, 12)}移出${quoted(bookTitle(bookId), 'book')}，落到未归类`, {
+      action: { label: '撤销', onClick: restore },
+    });
+  };
+
+  /** 原文移到别的主题：本主题这边走文档链路摘掉，目标主题定点写盘；撤销两边都还原 */
+  const moveBook = (bookId: string, targetRel: string, workspace: TopicWorkspace) => {
+    const target = displayIndex.byRel.get(targetRel);
+    if (!root || !displayPage || !target) return;
+    const restore = detachBook(bookId, workspace);
+    const moving: Promise<TopicBooksChange[]> = setBooksTopics(root, [bookId], [targetRel], []).catch(e => {
+      toast.error(e instanceof Error && e.message ? e.message : '放进目标主题失败，请重试');
+      return [];
+    });
+    toast(`已把${quoted(bookTitle(bookId), 'book')}移到 ${truncateTitle(target.title, 12)}`, {
       action: {
         label: '撤销',
         onClick: () => {
-          const current = latest.current;
-          current.changeTopicBooks([...current.topicBookIds, bookId]);
-          if (hadPlacement) {
-            const folderId = placement && current.materials.folders.some(folder => folder.id === placement) ? placement : null;
-            current.doc.setMaterials({ ...current.materials, placements: { ...current.materials.placements, [key]: folderId } });
-          }
+          restore();
+          void moving
+            .then(changes => (changes.length > 0 ? revertBooksTopics(root, changes) : undefined))
+            .catch(e => toast.error(e instanceof Error && e.message ? e.message : '撤销失败'));
         },
       },
     });
+  };
+
+  /** 「其他」组里未归类的原文加入本主题 */
+  const addListedBook = (bookId: string) => {
+    if (!displayPage) return;
+    addBooks([bookId], `已把${quoted(bookTitle(bookId), 'book')}加入${truncateTitle(displayPage.title, 12)}`);
+  };
+
+  /**
+   * 页面要被改写 / 删掉前：关掉它的标签，等卸载保存起跑、在路上的写完，再作废之后的保存。
+   * 关标签后让一拍，卸载保存才来得及发出去——直接作废会把还没落盘的编辑丢掉。
+   */
+  const settlePage = async (pageRel: string, workspace: TopicWorkspace) => {
+    if (!root) return;
+    workspace.closeRel(pageRel);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await discardWikiWrites(root, pageRel);
+  };
+
+  /** 总结移到别的主题：定点改页头归属；撤销写回原文 */
+  const movePage = async (pageRel: string, targetRel: string, workspace: TopicWorkspace) => {
+    const target = displayIndex.byRel.get(targetRel);
+    const title = displayIndex.byRel.get(pageRel)?.title ?? fileTitleOf(pageRel);
+    if (!root || !target) return;
+    try {
+      await settlePage(pageRel, workspace);
+      const before = await readFile(root, pageRel);
+      await writeFile(root, pageRel, setOutputTopic(before, target.title));
+      resumeWikiWrites(root, pageRel);
+      await refreshAll();
+      toast(`已把${quoted(title)}移到 ${truncateTitle(target.title, 12)}`, {
+        action: {
+          label: '撤销',
+          onClick: () => void (async () => {
+            try {
+              await writeFile(root, pageRel, before);
+              await refreshAll();
+            } catch (e) {
+              toast.error(e instanceof Error && e.message ? e.message : '撤销失败，请重试');
+            }
+          })(),
+        },
+      });
+    } catch (e) {
+      resumeWikiWrites(root, pageRel);
+      toast.error(e instanceof Error && e.message ? e.message : '移动失败，请重试');
+    }
+  };
+
+  /** 删本主题的一篇总结 / 概念 / 实体：不弹确认，删前存一份原文，撤销写回；别处的引用断开几处写在提示里 */
+  const deletePage = async (pageRel: string, workspace: TopicWorkspace) => {
+    const page = displayIndex.byRel.get(pageRel);
+    if (!root || !page) return;
+    const refs = new Set((displayIndex.backlinks.get(pageRel) ?? []).filter(from => from !== pageRel)).size;
+    const name = quoted(page.title, page.type === 'concept' || page.type === 'entity' ? 'knowledge' : 'page');
+    try {
+      await settlePage(pageRel, workspace);
+      const before = await readFile(root, pageRel);
+      await deleteFile(root, pageRel);
+      dismissCreatedOutputToast(pageRel);
+      await refreshAll();
+      toast(`已删除${name}${refs > 0 ? `，${refs} 处引用已断开` : ''}`, {
+        action: {
+          label: '撤销',
+          onClick: () => void (async () => {
+            try {
+              await writeFile(root, pageRel, before);
+              resumeWikiWrites(root, pageRel);
+              await refreshAll();
+            } catch (e) {
+              toast.error(e instanceof Error && e.message ? e.message : '撤销失败，请重试');
+            }
+          })(),
+        },
+      });
+    } catch (e) {
+      resumeWikiWrites(root, pageRel);
+      toast.error(e instanceof Error && e.message ? e.message : '删除失败，请重试');
+      if (mounted.current) await refreshAll().catch(() => {});
+    }
   };
 
   /** 注销新建文档的撤销 toast；同一 rel 可能已被后来新建的同名文档重新登记，id 对得上才删 */
@@ -786,6 +903,11 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                   onImport={onImport ? () => onImport(null) : undefined}
                   onOpenMaterialFullScreen={openReferencedBook}
                   onRemoveBook={bookId => removeBook(bookId, workspace)}
+                  onMoveBook={root ? (bookId, topicRel) => moveBook(bookId, topicRel, workspace) : undefined}
+                  onAddBook={addListedBook}
+                  onDeleteBook={bookId => { deleteBookWorkspace.current = workspace; setDeletingBookId(bookId); }}
+                  onMovePage={root ? (pageRel, topicRel) => void movePage(pageRel, topicRel, workspace) : undefined}
+                  onDeletePage={root ? pageRel => void deletePage(pageRel, workspace) : undefined}
                   onNewSummary={root ? bookId => void createSummary(bookId, workspace) : undefined}
                   onNewKnowledge={root ? openNewKnowledge : undefined}
                 />
@@ -797,6 +919,16 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
 
       {isTopic && (
         <>
+          <DeleteMaterialDialog
+            book={deletingBookId ? books.find(book => book.id === deletingBookId) ?? null : null}
+            skipTopicRels={[rel]}
+            onOpenChange={open => { if (!open) setDeletingBookId(null); }}
+            onDeleted={bookId => {
+              // 本主题这边的 book_ids 由打开中的文档摘（别从盘上改，免得被自动保存盖回去）
+              if (deleteBookWorkspace.current) detachBook(bookId, deleteBookWorkspace.current);
+              setDeletingBookId(null);
+            }}
+          />
           <AddMaterialsDialog
             open={adding}
             topicTitle={displayPage.title}

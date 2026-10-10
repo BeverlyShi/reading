@@ -151,7 +151,7 @@ describe('TopicMapList', () => {
     };
     let menu = await open();
     expect(within(menu).getAllByRole('menuitem').map(item => item.textContent))
-      .toEqual(['打开原文', '整屏阅读', '写内容总结', '新建概念…', '新建实体…', '从本主题移出']);
+      .toEqual(['打开原文', '整屏阅读', '写内容总结', '新建概念…', '新建实体…', '移出本主题']);
     const pick = async (name: string) => {
       fireEvent.click(within(menu).getByRole('menuitem', { name }));
       menu = await open();
@@ -161,13 +161,40 @@ describe('TopicMapList', () => {
     await pick('写内容总结');
     await pick('新建概念…');
     await pick('新建实体…');
-    fireEvent.click(within(menu).getByRole('menuitem', { name: '从本主题移出' }));
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '移出本主题' }));
     expect(handlers.onOpenPage).toHaveBeenCalledWith('book:b2');
     expect(handlers.onOpenMaterialFullScreen).toHaveBeenCalledWith('b2');
     expect(handlers.onNewSummary).toHaveBeenCalledWith('b2');
     expect(handlers.onNewKnowledge).toHaveBeenCalledWith('concept', 'b2');
     expect(handlers.onNewKnowledge).toHaveBeenCalledWith('entity', 'b2');
     expect(handlers.onRemoveBook).toHaveBeenCalledWith('b2');
+  });
+
+  it('总结行「⋯」：移到其他主题…（原地换成选主题）/ 删除；概念只有删除', async () => {
+    const index = await fixtureIndex();
+    const onMovePage = vi.fn();
+    const onDeletePage = vi.fn();
+    renderList(index, null, { onMovePage, onDeletePage });
+    const note = index.byType.output.find(page => page.title === '入门笔记')!;
+    const target = index.byRel.get(OTHER_TOPIC)!;
+
+    fireEvent.click(screen.getByRole('button', { name: '操作：入门笔记' }));
+    let menu = await screen.findByRole('menu');
+    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['移到其他主题…', '删除']);
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '删除' }));
+    expect(onDeletePage).toHaveBeenCalledWith(note.rel);
+
+    fireEvent.click(screen.getByRole('button', { name: '操作：入门笔记' }));
+    menu = await screen.findByRole('menu');
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '移到其他主题…' }));
+    expect(within(menu).getByRole('textbox', { name: '搜索主题' })).toBeInTheDocument();
+    expect(within(menu).queryByRole('menuitem', { name: TOPIC })).toBeNull();
+    fireEvent.click(within(menu).getByRole('menuitem', { name: target.title }));
+    expect(onMovePage).toHaveBeenCalledWith(note.rel, OTHER_TOPIC);
+
+    fireEvent.click(screen.getByRole('button', { name: '操作：久期' }));
+    menu = await screen.findByRole('menu');
+    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['删除']);
   });
 
   it('已有内容总结的原文：菜单里没有「写内容总结」', async () => {

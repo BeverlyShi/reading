@@ -428,7 +428,7 @@ describe('WikiPageShell · 主题地图抽屉', () => {
     // 列表与地图同一张图：主题正文链出去的书与页面进框外各区域分组（主题本身是组名）
     const linkedRows = () => screen.queryAllByRole('region')
       .filter(section => !section.getAttribute('aria-label')?.startsWith('本主题 · '))
-      .flatMap(section => [...section.querySelectorAll('[data-row], [data-region]')].map(row => row.getAttribute('data-row') ?? row.getAttribute('data-region')));
+      .flatMap(section => [...section.querySelectorAll('[data-row], [data-region], [data-material]')].map(row => row.getAttribute('data-row') ?? row.getAttribute('data-region') ?? `book:${row.getAttribute('data-material')}`));
     const view = render(<DraftTopic text={baseline} />);
     openDrawer();
     expect(linkedRows()).toEqual([`page:${source}`]);
