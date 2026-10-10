@@ -165,8 +165,8 @@
     "topics": "Topics",
     "statusFor": "Research status: {{status}}",
     "status": "Research status",
-    "exitFocus": "Exit full-screen reading",
-    "exitFocusEsc": "Exit full-screen reading (Esc)",
+    "exitFocus": "Exit focus mode",
+    "exitFocusEsc": "Exit focus mode (Esc)",
     "escToExit": "Esc to exit",
     "map": "Map",
     "deleteOutput": "Delete this summary"

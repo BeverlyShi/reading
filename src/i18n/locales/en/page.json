@@ -22,8 +22,8 @@
     "entity": "Entity · {{title}}"
   },
   "docCard": {
-    "readFullScreen": "Read full screen",
-    "readFullScreenHint": "Click \"Read full screen\" to open the source",
+    "readFullScreen": "Read in focus mode",
+    "readFullScreenHint": "Click “Read in focus mode” to open the source",
     "saveFailedRetryDone": "Couldn't save. Try again, then click Done.",
     "savedShared_one": "Saved. {{count}} topic now shows the new version.",
     "savedShared_other": "Saved. All {{count}} topics now show the new version.",

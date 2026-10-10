@@ -13,6 +13,7 @@
 
 import { useEffect } from 'react';
 import { toast } from 'sonner';
+import i18n from '@/i18n';
 import { discardWikiWrites, resumeWikiWrites } from '@/components/wiki/useWikiAutoSave';
 import { migrateSourcePages } from '@/services/topics/migrateSourcePages';
 import { isLegacySourceRel } from '@/services/wiki/wikiIndex';
@@ -58,15 +59,15 @@ export async function runSourceMigration(): Promise<void> {
       });
       for (const { rel, error } of result.failures) {
         failed.add(failKey(root, rel));
-        console.warn('[sourceMigration] 内容总结转成总结失败，旧文件已保留：', rel, error);
+        console.warn('[sourceMigration] failed to convert legacy content summary, old file kept:', rel, error);
       }
       if (useWikiStore.getState().root === root) {
         useWikiStore.getState().noteRelMoves(root, result.moves);
         await useWikiStore.getState().refreshTree();
         await useWikiIndexStore.getState().refresh();
       }
-      if (result.moves.length > 0) toast('已把内容总结转成总结，挂在原文所在的主题下');
-      if (result.failures.length > 0) toast.error('有内容总结没能转成总结，原文件已保留，下次打开会再试');
+      if (result.moves.length > 0) toast(i18n.t('reader:migration.done'));
+      if (result.failures.length > 0) toast.error(i18n.t('reader:migration.failed'));
     } while (again);
   } finally {
     running = false;

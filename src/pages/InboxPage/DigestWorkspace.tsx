@@ -16,6 +16,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { domIndexToTabIndex, mainPane, type PageTab, type PaneId } from '@/components/wiki/pageTabs';
 import { TabStrip } from '@/components/wiki/TabStrip';
@@ -66,6 +67,7 @@ export function DigestWorkspace({ root, onOpenPage, onOpenItemPage, onOpenBook, 
   /** 进 / 出专注态：页头据此接「/ 标题 ⤢ Esc 退出」 */
   onFocusChange?: (focus: DigestFocus | null) => void;
 }) {
+  const { t } = useTranslation('digest');
   const tabs = usePageTabs(DIGEST_TAB_REL, { storageKey: INBOX_TABS_KEY, pageExists: tabExists });
   const { state, dispatch, enabled } = tabs;
   const stateRef = useRef(state);
@@ -157,7 +159,7 @@ export function DigestWorkspace({ root, onOpenPage, onOpenItemPage, onOpenBook, 
   useEffect(() => () => setReaderFocus(false), [setReaderFocus]);
   const exitFocus = useCallback(() => setFocusRel(null), []);
   const focusItemId = focusing && focusRel ? itemIdOfTabRel(focusRel) : null;
-  const focusTitle = focusItemId ? items.find(entry => entry.id === focusItemId)?.title ?? '原文' : null;
+  const focusTitle = focusItemId ? items.find(entry => entry.id === focusItemId)?.title ?? t('workspace.source') : null;
   const onFocusChangeRef = useRef(onFocusChange);
   onFocusChangeRef.current = onFocusChange;
   useEffect(() => {
@@ -169,8 +171,8 @@ export function DigestWorkspace({ root, onOpenPage, onOpenItemPage, onOpenBook, 
     const itemId = itemIdOfTabRel(tab.rel);
     if (!itemId) return null;
     const item = items.find(entry => entry.id === itemId);
-    return { title: item?.title ?? '原文', tooltip: item?.title };
-  }, [items]);
+    return { title: item?.title ?? t('workspace.source'), tooltip: item?.title };
+  }, [items, t]);
 
   const digest = (paneId: PaneId) => (
     <DigestDocument
@@ -202,7 +204,7 @@ export function DigestWorkspace({ root, onOpenPage, onOpenItemPage, onOpenBook, 
             drag.target.side === 'left' ? 'left-2' : 'right-2',
           )}
         >
-          <span className="text-[11px] text-primary [writing-mode:vertical-rl]">分屏打开</span>
+          <span className="text-[11px] text-primary [writing-mode:vertical-rl]">{t('workspace.splitOpen')}</span>
         </div>
       )}
       {state.panes.map((pane, paneIndex) => (
@@ -219,7 +221,7 @@ export function DigestWorkspace({ root, onOpenPage, onOpenItemPage, onOpenBook, 
           {!focusing && <TabStrip
             pane={pane}
             index={index}
-            mainTitle={`${date} 信息速递`}
+            mainTitle={t('dateNav.title', { date })}
             mainSlot={(
               <DigestDateNav
                 date={date}

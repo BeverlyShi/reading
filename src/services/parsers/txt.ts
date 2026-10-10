@@ -32,7 +32,7 @@ export class TxtParser implements BookParser {
   async quickParse(source: ParseSource): Promise<QuickParseResult> {
     const text = await readText(source);
     return {
-      title: fileNameNoExt(source.path) || '未命名文本',
+      title: fileNameNoExt(source.path) || '未命名文本', // i18n-exception: 落库的书名兜底值，不随界面语言变
       author: '',
       language: '',
       coverData: null,

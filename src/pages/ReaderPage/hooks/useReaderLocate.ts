@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { toast } from 'sonner';
+import i18n from '@/i18n';
 import { parsePosition } from '@/types/reader';
 import type { ReaderHandle } from '@/types/reader';
 import type { RefObject } from 'react';
@@ -37,6 +38,7 @@ export function useReaderLocate({ locate, onLocated, isEpub, ready, nonEpubReade
     if (!locate || !active) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const notFound = i18n.t('reader:locate.notFound');
     const done = (failure?: string) => {
       if (cancelled) return;
       if (failure) toast.error(failure);
@@ -45,17 +47,17 @@ export function useReaderLocate({ locate, onLocated, isEpub, ready, nonEpubReade
 
     const parsed = parsePosition(locate);
     if (parsed.type === 'unknown') {
-      done('没找到对应的原文位置');
+      done(notFound);
       return;
     }
     if (parsed.type === 'cfi') {
       // EPUB 的位置落在非 EPUB 阅读器上（或反过来）不该乱跳，格式对不上就当没这个位置
-      if (!isEpub) { done('没找到对应的原文位置'); return; }
+      if (!isEpub) { done(notFound); return; }
       if (!ready) return; // rendition 还没就绪，等 ready 那一轮再来
       displayToCfi(locate).catch(() => {}).finally(() => done());
       return;
     }
-    if (isEpub) { done('没找到对应的原文位置'); return; }
+    if (isEpub) { done(notFound); return; }
 
     let tries = 0;
     const attempt = () => {
@@ -63,7 +65,7 @@ export function useReaderLocate({ locate, onLocated, isEpub, ready, nonEpubReade
       void (nonEpubReaderRef.current?.jumpTo(locate) ?? Promise.resolve(false)).then(ok => {
         if (cancelled) return;
         if (ok) { done(); return; }
-        if (++tries >= MAX_TRIES) { done('没找到对应的原文位置'); return; }
+        if (++tries >= MAX_TRIES) { done(notFound); return; }
         timer = setTimeout(attempt, RETRY_DELAY);
       });
     };

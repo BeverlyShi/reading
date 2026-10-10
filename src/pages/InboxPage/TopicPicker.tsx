@@ -17,11 +17,12 @@
  * 改用 anchor 贴着 ⋯ 那一格弹出。
  */
 import { useMemo, useRef, useState, type ReactElement, type RefObject } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Popover as PopoverPrimitive } from '@base-ui/react/popover';
 import { Pencil, Plus } from 'lucide-react';
 import { Command, CommandItem, CommandList } from '@/components/ui/command';
 import { cn } from '@/lib/utils';
-import { UNFILED_FOLDER_NAME } from '@/services/feed/feedTable';
+import { unfiledFolderName } from '@/services/feed/feedTable';
 import type { FeedFolder } from '@/services/feed/types';
 
 /** cmdk 的值得是字符串：「未分类」与「新建」各占一个不会撞上 uuid 的值。 */
@@ -40,7 +41,7 @@ export function topicPickerModel(folders: FeedFolder[], query: string) {
   const needle = q.toLowerCase();
   const all: TopicOption[] = [
     ...folders.map(folder => ({ value: folder.id, folderId: folder.id as string | null, name: folder.name })),
-    { value: UNFILED_VALUE, folderId: null, name: UNFILED_FOLDER_NAME },
+    { value: UNFILED_VALUE, folderId: null, name: unfiledFolderName() },
   ];
   const list = needle ? all.filter(option => option.name.toLowerCase().includes(needle)) : all;
   const exact = needle ? all.find(option => option.name.trim().toLowerCase() === needle) : undefined;
@@ -52,7 +53,7 @@ export function topicPickerModel(folders: FeedFolder[], query: string) {
 /** 与别的主题（含「未分类」）重名：trim、大小写不敏感。 */
 export function topicNameTaken(folders: FeedFolder[], folderId: string, name: string): boolean {
   const needle = name.trim().toLowerCase();
-  return needle === UNFILED_FOLDER_NAME.toLowerCase()
+  return needle === unfiledFolderName().toLowerCase()
     || folders.some(folder => folder.id !== folderId && folder.name.trim().toLowerCase() === needle);
 }
 
@@ -63,6 +64,7 @@ function RenameTopicInput({ folders, option, onRename, onDone }: {
   onRename: (folderId: string, name: string) => Promise<void> | void;
   onDone: () => void;
 }) {
+  const { t } = useTranslation('feeds');
   const [draft, setDraft] = useState(option.name);
   const [taken, setTaken] = useState(false);
   const finished = useRef(false);
@@ -92,11 +94,11 @@ function RenameTopicInput({ folders, option, onRename, onDone }: {
           if (event.key === 'Enter') { event.preventDefault(); commit(); }
           if (event.key === 'Escape') { event.preventDefault(); finished.current = true; onDone(); }
         }}
-        aria-label="分类新名称"
+        aria-label={t('picker.newName')}
         aria-invalid={taken || undefined}
         className="h-[30px] w-full rounded-md border border-primary bg-background px-2 text-xs text-foreground ring-3 ring-primary/15 outline-none"
       />
-      {taken && <p role="alert" className="px-1 pt-1 pb-0.5 text-[11px] text-destructive">已有同名分类</p>}
+      {taken && <p role="alert" className="px-1 pt-1 pb-0.5 text-[11px] text-destructive">{t('picker.nameTaken')}</p>}
     </div>
   );
 }
@@ -110,6 +112,7 @@ function TopicPickerBody({ folders, current, hint, onPick, onCreate, onRename, o
   onRename?: (folderId: string, name: string) => Promise<void> | void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation('feeds');
   const [query, setQuery] = useState('');
   const [active, setActive] = useState('');
   /** 正在改名的主题 */
@@ -133,7 +136,7 @@ function TopicPickerBody({ folders, current, hint, onPick, onCreate, onRename, o
 
   return (
     <Command
-      label="移动到分类"
+      label={t('picker.label')}
       shouldFilter={false}
       value={value}
       onValueChange={setActive}
@@ -148,13 +151,13 @@ function TopicPickerBody({ folders, current, hint, onPick, onCreate, onRename, o
           event.preventDefault();
           if (value) choose(value);
         }}
-        placeholder="搜索或新建分类…"
-        aria-label="搜索或新建分类"
+        placeholder={t('picker.searchPlaceholder')}
+        aria-label={t('picker.searchAria')}
         className="h-7 w-full bg-transparent px-2 text-xs text-foreground outline-none placeholder:text-muted-foreground"
       />
       {hint && <p className="px-2 pb-1 text-[11px] text-muted-foreground">{hint}</p>}
       <div className="-mx-1 my-1 h-px bg-border" />
-      <CommandList aria-label="分类" className="max-h-[min(280px,50vh)]">
+      <CommandList aria-label={t('filter.folder')} className="max-h-[min(280px,50vh)]">
         {list.map(option => {
           const renamable = !!onRename && option.folderId !== null;
           if (renamable && editing === option.folderId) {
@@ -181,8 +184,8 @@ function TopicPickerBody({ folders, current, hint, onPick, onCreate, onRename, o
               {renamable && (
                 <button
                   type="button"
-                  title="改名"
-                  aria-label={`给分类改名：${option.name}`}
+                  title={t('picker.rename')}
+                  aria-label={t('picker.renameAria', { name: option.name })}
                   onClick={() => setEditing(option.folderId)}
                   className="absolute top-[3px] right-1 flex size-[26px] items-center justify-center rounded-md text-muted-foreground opacity-0 outline-hidden transition-opacity group-hover/topic:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:opacity-100"
                 >
@@ -199,7 +202,7 @@ function TopicPickerBody({ folders, current, hint, onPick, onCreate, onRename, o
             className="h-7 gap-2 rounded-md px-2 py-0 text-xs text-primary data-[selected=true]:text-primary [&>svg:last-child]:hidden"
           >
             <Plus className="size-3 text-primary" />
-            <span className="min-w-0 flex-1 truncate">新建分类「{q}」</span>
+            <span className="min-w-0 flex-1 truncate">{t('picker.create', { name: q })}</span>
           </CommandItem>
         )}
       </CommandList>
@@ -229,6 +232,7 @@ export function TopicPicker({
   side?: 'top' | 'bottom';
   align?: 'start' | 'end';
 }) {
+  const { t } = useTranslation('feeds');
   return (
     <PopoverPrimitive.Root open={open} onOpenChange={onOpenChange}>
       {trigger && <PopoverPrimitive.Trigger render={trigger} />}
@@ -241,7 +245,7 @@ export function TopicPicker({
           anchor={anchor}
         >
           <PopoverPrimitive.Popup
-            aria-label="移动到分类"
+            aria-label={t('picker.label')}
             className="w-[220px] rounded-[10px] border border-border bg-popover p-1 text-popover-foreground shadow-[0_10px_30px_rgba(0,0,0,.12)] outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 motion-reduce:animate-none"
           >
             <TopicPickerBody

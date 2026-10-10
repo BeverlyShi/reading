@@ -17,6 +17,7 @@
 
 import { useEffect, useState } from 'react';
 import { ChevronLeft } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 interface FullscreenOverlayProps {
   open: boolean;
@@ -31,6 +32,7 @@ const EXIT_MS = 200; // 与下方 transition-duration 对齐
 
 export function FullscreenOverlay({ open, title, onClose, children, cover = 'content' }: FullscreenOverlayProps) {
   // mounted: 是否在 DOM 中（退出动画期间仍需保留）；visible: 过渡目标态
+  const { t } = useTranslation('app');
   const [mounted, setMounted] = useState(open);
   const [visible, setVisible] = useState(false);
 
@@ -72,7 +74,7 @@ export function FullscreenOverlay({ open, title, onClose, children, cover = 'con
           onClick={onClose}
         >
           <ChevronLeft size={14} />
-          <span>返回阅读</span>
+          <span>{t('fullscreen.backToReading')}</span>
         </button>
         <span className="absolute inset-x-0 text-center text-xs font-semibold text-foreground/70 pointer-events-none">
           {title}

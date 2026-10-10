@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { openUrl } from '@tauri-apps/plugin-opener';
+import { useTranslation } from 'react-i18next';
 import { isTauri } from '@/services/env';
 import { checkYouTubeEmbeddable } from '@/services/youtubeEmbed';
 
 export function YouTubePlayer({ videoId }: { videoId: string }) {
+  const { t } = useTranslation('reader');
   const [src, setSrc] = useState('');
   const [error, setError] = useState(false);
   /** 上传者禁止外站播放：挂 iframe 只会得到 YouTube 的一屏黑，换成提示卡 */
@@ -49,24 +51,24 @@ export function YouTubePlayer({ videoId }: { videoId: string }) {
           void openUrl(watchUrl).catch(() => setError(true));
         }
       }}
-    >在 YouTube 打开</a>
+    >{t('youtube.openOnYouTube')}</a>
   );
 
   return (
-    <section aria-label="YouTube 视频" className="mx-auto max-w-[720px] px-8 pt-8">
+    <section aria-label={t('youtube.sectionLabel')} className="mx-auto max-w-[720px] px-8 pt-8">
       {blocked ? (
         <div role="status" className="rounded-lg bg-muted p-4 text-[13px] text-muted-foreground">
-          <p>这个视频的上传者不允许在其他网站播放</p>
+          <p>{t('youtube.embedBlocked')}</p>
           <p className="mt-2">{openOnYouTube}</p>
         </div>
       ) : error ? (
         <p role="status" className="rounded-lg bg-muted p-4 text-[13px] text-muted-foreground">
-          播放器加载失败，文字仍可阅读。
+          {t('youtube.loadFailed')}
         </p>
       ) : src ? (
         <iframe
           key={src}
-          title="YouTube 视频播放器"
+          title={t('youtube.playerTitle')}
           src={src}
           className="aspect-video min-h-[200px] w-full rounded-lg border-0 bg-black"
           allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
@@ -75,11 +77,11 @@ export function YouTubePlayer({ videoId }: { videoId: string }) {
           onError={() => setError(true)}
         />
       ) : (
-        <p role="status" className="text-[13px] text-muted-foreground">正在加载播放器…</p>
+        <p role="status" className="text-[13px] text-muted-foreground">{t('youtube.loading')}</p>
       )}
       {!blocked && (
         <p className="mt-2 text-[11px] text-muted-foreground">
-          需要联网。若视频无法播放，可<span className="ml-1">{openOnYouTube}</span>。
+          {t('youtube.networkHintBefore')}<span className="ml-1">{openOnYouTube}</span>{t('youtube.networkHintAfter')}
         </p>
       )}
     </section>

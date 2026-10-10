@@ -7,10 +7,12 @@
  */
 
 import { memo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { zhCN } from 'react-day-picker/locale';
+import { enUS, zhCN } from 'react-day-picker/locale';
 import { Calendar } from '@/components/ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { currentUiLanguage } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { dateStart, localDate, monthDayLabel, shiftDate } from '@/services/digest/digestFile';
 
@@ -28,6 +30,7 @@ export const DigestDateNav = memo(function DigestDateNav({ date, dates, active, 
   active: boolean;
   onChange: (date: string) => void;
 }) {
+  const { t } = useTranslation('digest');
   const [open, setOpen] = useState(false);
   const today = localDate();
   const has = new Set(dates);
@@ -37,8 +40,8 @@ export const DigestDateNav = memo(function DigestDateNav({ date, dates, active, 
     <span className="flex min-w-0 flex-1 items-center gap-0.5">
       <button
         type="button"
-        aria-label="前一天"
-        title="前一天"
+        aria-label={t('dateNav.prevDay')}
+        title={t('dateNav.prevDay')}
         disabled={date <= earliest}
         onClick={e => { e.stopPropagation(); onChange(shiftDate(date, -1)); }}
         className={ARROW}
@@ -47,15 +50,15 @@ export const DigestDateNav = memo(function DigestDateNav({ date, dates, active, 
       </button>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger
-          aria-label="选择日期"
+          aria-label={t('dateNav.pickDate')}
           className={cn('min-w-0 truncate rounded-[4px] px-1 text-xs hover:bg-border/60', active && 'font-semibold')}
         >
-          {monthDayLabel(date)} 信息速递
+          {t('dateNav.title', { date: monthDayLabel(date) })}
         </PopoverTrigger>
         <PopoverContent align="start" className="w-auto rounded-lg border border-border bg-background p-1 shadow-none backdrop-blur-none">
           <Calendar
             mode="single"
-            locale={zhCN}
+            locale={currentUiLanguage() === 'en' ? enUS : zhCN}
             weekStartsOn={1}
             selected={new Date(dateStart(date))}
             defaultMonth={new Date(dateStart(date))}
@@ -70,13 +73,13 @@ export const DigestDateNav = memo(function DigestDateNav({ date, dates, active, 
               onChange(localDate(day.getTime()));
             }}
           />
-          <p className="px-2 pb-1.5 text-[11px] text-muted-foreground/80">灰色的日子没有生成速递</p>
+          <p className="px-2 pb-1.5 text-[11px] text-muted-foreground/80">{t('dateNav.grayHint')}</p>
         </PopoverContent>
       </Popover>
       <button
         type="button"
-        aria-label="后一天"
-        title="后一天"
+        aria-label={t('dateNav.nextDay')}
+        title={t('dateNav.nextDay')}
         disabled={date >= today}
         onClick={e => { e.stopPropagation(); onChange(shiftDate(date, 1)); }}
         className={ARROW}

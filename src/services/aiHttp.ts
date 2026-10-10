@@ -1,4 +1,5 @@
 import { appFetch } from './httpClient';
+import i18n from '@/i18n';
 export { isAbortError } from './llm/types';
 
 /**
@@ -71,7 +72,7 @@ export async function aiFetch(url: string, init: RequestInit, opts: AiFetchOpts 
         continue;
       }
       if (timedOut) {
-        throw new Error(`AI 请求超时（${Math.round(timeoutMs / 1000)} 秒无响应），请重试`);
+        throw new Error(i18n.t('app:ai.requestTimeout', { seconds: Math.round(timeoutMs / 1000) }));
       }
       throw e;
     } finally {
@@ -99,7 +100,7 @@ export async function readChunkIdleGuarded(
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
           void reader.cancel().catch(() => {});
-          reject(new Error(`AI 响应中断（${Math.round(idleMs / 1000)} 秒未收到数据），请重试`));
+          reject(new Error(i18n.t('app:ai.streamIdle', { seconds: Math.round(idleMs / 1000) })));
         }, idleMs);
       }),
     ]);

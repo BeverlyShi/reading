@@ -13,6 +13,7 @@
  */
 import { create } from 'zustand';
 import { toast } from 'sonner';
+import i18n from '@/i18n';
 import { appFetch } from '@/services/httpClient';
 import * as feedRepo from '@/services/feed/feedRepo';
 import type { FeedPatch } from '@/services/feed/feedRepo';
@@ -38,13 +39,13 @@ const LISTED_STATUSES: FeedItemStatus[] = ['unseen', 'seen', 'saved', 'archived'
 /** 一次最多读这么多条（新 → 旧）：兜住畸形源灌爆列表，也给日历往前翻留够余量。 */
 const ITEM_LIMIT = 3000;
 /** 新建主题没给名字（或只给了空白）时的默认名。 */
-const DEFAULT_FOLDER_NAME = '未命名分类';
+const DEFAULT_FOLDER_NAME = '未命名分类'; // i18n-exception: 默认主题名写进数据库
 /** 取消订阅的撤销窗口：过了这么久才真删。toast 的 duration 用同一个值，撤销按钮消失时正好落库。 */
 export const UNSUBSCRIBE_UNDO_MS = 6000;
 
 /** 乐观更新落库失败：内存已回滚，告诉用户这一下没改成。 */
 function reportWriteError(e: unknown) {
-  toast.error(e instanceof Error ? `没改成：${e.message}` : '没改成，请重试');
+  toast.error(e instanceof Error ? i18n.t('feeds:errors.writeFailedWithReason', { reason: e.message }) : i18n.t('feeds:errors.writeFailed'));
 }
 
 // 调度器是应用级单例：init 可能被 StrictMode 调两次，多起一个 60s 定时器就等于双倍敲人家的站。
@@ -333,9 +334,9 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
    */
   async saveWithOrigin(itemId) {
     const item = get().items.find(i => i.id === itemId);
-    if (!item) throw new Error('这条内容已不在收件箱里');
+    if (!item) throw new Error(i18n.t('feeds:errors.itemGone'));
     const feed = get().feeds.find(f => f.id === item.feedId);
-    if (!feed) throw new Error('这条内容的订阅源已被删除');
+    if (!feed) throw new Error(i18n.t('feeds:errors.itemFeedDeleted'));
     const prevStatus = item.status;
     const { bookId, created } = await saveToLibrary(item, feed);
     set({ items: get().items.map(i => (i.id === itemId ? { ...i, status: 'saved', savedBookId: bookId } : i)) });
@@ -399,7 +400,7 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
 
   async retryFeed(feedId) {
     const feed = get().feeds.find(f => f.id === feedId);
-    if (!feed) return { ok: false, error: '这个订阅源已经不在了' };
+    if (!feed) return { ok: false, error: i18n.t('feeds:errors.feedGone') };
     let thrown: string | undefined;
     try {
       await fetchAndPublish(feed);
@@ -412,7 +413,7 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     await get().refreshUnseenToday();
     const after = get().feeds.find(f => f.id === feedId);
     if (!thrown && after && after.failCount === 0 && !after.lastError) return { ok: true };
-    return { ok: false, error: thrown ?? after?.lastError ?? '没拉下来' };
+    return { ok: false, error: thrown ?? after?.lastError ?? i18n.t('feeds:errors.fetchFailed') };
   },
 
   async addFeed(url, folderId = null) {
@@ -421,7 +422,7 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     const rssHub = isRssHubUrl(url);
     const discovered = rssHub ? { feedUrl: url.trim(), iconUrl: undefined } : await discoverFeed(url);
     if (!discovered) {
-      throw new Error('这个网站没有公开订阅源（RSS/Atom）。可以直接粘贴 feed 地址、rsshub:// 路由或第三方镜像地址');
+      throw new Error(i18n.t('feeds:errors.noPublicFeed'));
     }
     const requestUrl = resolveFeedUrl(discovered.feedUrl);
     // 源的名字用 feed 自报的标题，取不到就退回域名（rsshub 退回路由本身）——左栏总得有个能认的词。
@@ -434,7 +435,7 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
       siteUrl = parsed.siteUrl;
     } catch (e) {
       // rsshub 路由没有「发现」那步兜底，这一把拉不动就是真拉不动，早说比订上一个死源强
-      if (rssHub) throw new Error(`这个 RSSHub 路由拉不动：${e instanceof Error ? e.message : String(e)}`);
+      if (rssHub) throw new Error(i18n.t('feeds:errors.rssHubFailed', { reason: e instanceof Error ? e.message : String(e) }));
       /* 名字取不到不算失败，先订上，拉取那步自己会记错误 */
     }
     const feed = await feedRepo.insertFeed({ title, url: discovered.feedUrl, siteUrl, folderId });

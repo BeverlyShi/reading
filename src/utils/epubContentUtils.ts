@@ -4,10 +4,10 @@ import { normalizeHref } from '@/utils/hrefUtils';
 // TOC label keywords (lowercase match) that indicate non-content pages
 const NON_CONTENT_LABEL_KEYWORDS = [
   'contents', 'table of contents', 'toc',
-  '目录', '内容', '索引',
-  'copyright', 'copyrights', '版权', '版权页',
-  'cover', 'front cover', '封面',
-  'title page', 'titlepage', 'colophon', 'imprint', '扉页', '出版', '版本',
+  '目录', '内容', '索引', // i18n-exception: 匹配用户内容（EPUB 目录里的中文章节名）
+  'copyright', 'copyrights', '版权', '版权页', // i18n-exception: 匹配用户内容（EPUB 目录里的中文章节名）
+  'cover', 'front cover', '封面', // i18n-exception: 匹配用户内容（EPUB 目录里的中文章节名）
+  'title page', 'titlepage', 'colophon', 'imprint', '扉页', '出版', '版本', // i18n-exception: 匹配用户内容（EPUB 目录里的中文章节名）
 ] as const;
 
 // TOC href filename keywords (lowercase match, extension stripped)

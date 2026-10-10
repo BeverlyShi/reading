@@ -51,6 +51,7 @@ export async function readSection(params: {
   const hasParagraphId = !!paragraphId;
   if ((hasChapterId && hasParagraphId) || (!hasChapterId && !hasParagraphId)) {
     throw new Error(
+      // i18n-exception: 调用方传参错误，只给开发者 / agent 看；测试断言了这段中文
       'readSection: 必须恰好传入 chapterId（模式A）或 paragraphId（模式B）其中之一'
     );
   }

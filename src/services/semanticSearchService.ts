@@ -20,6 +20,7 @@ import { getDb } from './db';
 import { embedQuery, getSiliconflowKey } from './embeddingService';
 import { rerankDocuments } from './rerankService';
 import { NoApiKeyError } from './llm/types';
+import i18n from '@/i18n';
 import type { ParagraphChunk } from '../types/mindmap';
 import { normalizeHref } from '../utils/hrefUtils';
 import { rrfMerge } from './retrieval/rrf';
@@ -92,7 +93,7 @@ export async function getBookIndexedChars(bookId: string): Promise<number | null
     bookIndexedCharsCache.set(bookId, total);
     return total;
   } catch (e) {
-    console.warn(`[search] 查询已索引字数失败（book=${bookId}），按"未知"处理，跳过直读判定:`, e);
+    console.warn(`[search] 查询已索引字数失败（book=${bookId}），按"未知"处理，跳过直读判定:`, e); // i18n-exception: 开发者日志 / 报错，现有测试断言了这段中文
     return null;
   }
 }
@@ -116,7 +117,7 @@ export async function getBookLanguage(bookId: string): Promise<string | null> {
     bookLanguageCache.set(bookId, language);
     return language;
   } catch (e) {
-    console.warn(`[search] 查询书籍语言失败（book=${bookId}），按"未知"处理:`, e);
+    console.warn(`[search] Failed to read book language (book=${bookId}); treating as unknown:`, e);
     return null;
   }
 }
@@ -217,8 +218,8 @@ export async function fetchAllChunksOfBook(
 async function embedQueryPort(text: string): Promise<number[]> {
   const apiKey = await getSiliconflowKey();
   if (!apiKey) {
-    console.warn('[search] 无 siliconflow key，跳过语义检索');
-    throw new NoApiKeyError('硅基流动');
+    console.warn('[search] No siliconflow key; skipping semantic search');
+    throw new NoApiKeyError(i18n.t('app:providers.siliconflow'));
   }
   return embedQuery(text, apiKey);
 }
@@ -234,7 +235,7 @@ function buildPorts(): RetrievalPorts {
         chapterChunkIds,
       });
       if (raw.skipped > 0) {
-        console.warn(`[search] ${raw.skipped} 条向量因损坏/维度不符被跳过`);
+        console.warn(`[search] Skipped ${raw.skipped} vectors (corrupt or dimension mismatch)`);
       }
       return raw.results;
     },

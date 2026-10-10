@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 
@@ -31,6 +32,7 @@ const BADGE_CLASS =
  * 非预览环境（如主仓库跑 dev）或 preview_git_state 调用失败时退化为纯展示，行为等同原静态角标。
  */
 export function BranchSwitcher() {
+  const { t } = useTranslation('app');
   const [state, setState] = useState<PreviewGitState | null>(null);
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState(false);
@@ -84,8 +86,8 @@ export function BranchSwitcher() {
       setOpen(false);
       toast(
         result.rustChanged
-          ? `已切到 ${branch}，Rust 有变动，窗口将自动重编译重启（需等待）`
-          : `已切到 ${branch}，界面即将热更新`
+          ? t('branchSwitcher.switchedRust', { branch })
+          : t('branchSwitcher.switchedHmr', { branch })
       );
       fetchState();
     } catch (err) {
@@ -132,7 +134,7 @@ export function BranchSwitcher() {
       )}
       <div
         onClick={handleToggle}
-        title={clickable ? '点击切换预览分支' : '开发分支（仅 dev 显示）'}
+        title={clickable ? t('branchSwitcher.clickToSwitch') : t('branchSwitcher.devBranch')}
         className={BADGE_CLASS + (clickable ? ' cursor-pointer' : ' pointer-events-none')}
       >
         {label}

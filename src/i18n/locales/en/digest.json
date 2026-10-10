@@ -1,1 +1,42 @@
-{}
+{
+  "dateNav": {
+    "prevDay": "Previous day",
+    "nextDay": "Next day",
+    "pickDate": "Pick a date",
+    "title": "{{date}} Briefing",
+    "grayHint": "No briefing was generated on grayed-out days"
+  },
+  "document": {
+    "loading": "Loading…",
+    "neverGenerated": "Summarize your feed updates automatically every day",
+    "enable": "Turn on",
+    "todayNotYet": "Today's briefing hasn't been generated yet",
+    "viewDate": "View the {{date}} briefing",
+    "noneThatDay": "No briefing was generated on this day",
+    "saving": "Saving…",
+    "saveFailed": "Couldn't save",
+    "edited": "Edited",
+    "saved": "Saved",
+    "metaLabel": "Briefing",
+    "generatedAt": "Generated at {{time}}",
+    "newerItems": "New updates have arrived since. They'll be included next time.",
+    "showItems": "View this day's items"
+  },
+  "onboarding": {
+    "copyFailed": "Couldn't copy. Try again.",
+    "title": "Turn on Briefing",
+    "description": "Every day, Claude reads your feed updates, writes a briefing based on your research topics, and puts it here.",
+    "step1Title": "Connect Claude",
+    "step1Body": "Install the Reading extension in Claude Desktop (the .mcpb package; see the MCP bridge setup guide). Skip this if it's already installed.",
+    "step2Title": "Copy task instructions",
+    "copied": "Copied",
+    "step3Title": "Create a scheduled task",
+    "step3Body": "In Claude Desktop, create a task that runs every day and paste in the instructions. 08:00 is a good time.",
+    "footnote": "Your computer must be on and Claude running when the task runs. Data is freshest when Reading is open; otherwise the briefing only covers up to the last fetch.",
+    "gotIt": "Got it"
+  },
+  "workspace": {
+    "source": "Source",
+    "splitOpen": "Open in split view"
+  }
+}

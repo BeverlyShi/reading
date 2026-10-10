@@ -11,6 +11,7 @@
  * 在某个订阅主题页里打开时带上 folderId：新源（及 OPML 里没带分组的源）直接放进这个主题。
  */
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ChevronDown, FileUp, Loader2, Rss } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -30,29 +31,30 @@ import { isTauri } from '@/services/env';
  * 值落 localStorage（见 services/feed/rsshub.ts），所以这里只管草稿与保存。
  */
 function RssHubInstanceSetting() {
+  const { t } = useTranslation('feeds');
   const [draft, setDraft] = useState(() => getRssHubInstance());
 
   const save = () => {
     setDraft(setRssHubInstance(draft));
-    toast.success('已保存');
+    toast.success(t('addSource.saved'));
   };
 
   return (
     <div className="space-y-2">
-      <label className="text-[11px] text-muted-foreground">RSSHub 实例</label>
+      <label className="text-[11px] text-muted-foreground">{t('addSource.rssHubInstance')}</label>
       <div className="flex gap-2">
         <Input
           value={draft}
           onChange={e => setDraft(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter') save(); }}
           placeholder={DEFAULT_RSSHUB_INSTANCE}
-          aria-label="RSSHub 实例"
+          aria-label={t('addSource.rssHubInstance')}
           className="h-8 bg-background"
         />
-        <Button variant="outline" className="shrink-0" onClick={save}>保存</Button>
+        <Button variant="outline" className="shrink-0" onClick={save}>{t('addSource.save')}</Button>
       </div>
       <p className="text-[11px] text-muted-foreground">
-        rsshub:// 开头的订阅会通过这个实例拉取。公共实例限流较严，部分路由需要自建实例。
+        {t('addSource.rssHubHint')}
       </p>
     </div>
   );
@@ -64,6 +66,7 @@ export function AddSourceDialog({ open, onOpenChange, folderId = null }: {
   /** 新源放进哪个主题；null（缺省）= 未分类 */
   folderId?: string | null;
 }) {
+  const { t } = useTranslation('feeds');
   const addFeed = useInboxStore(s => s.addFeed);
   const importFeeds = useInboxStore(s => s.importFeeds);
 
@@ -80,10 +83,10 @@ export function AddSourceDialog({ open, onOpenChange, folderId = null }: {
     try {
       const feed = await addFeed(url, folderId);
       setDraftUrl('');
-      toast.success(`已订阅《${feed.title}》`);
+      toast.success(t('addSource.subscribed', { title: feed.title }));
       onOpenChange(false);
     } catch (e) {
-      setError(e instanceof Error ? e.message : '订阅失败，请重试');
+      setError(e instanceof Error ? e.message : t('addSource.subscribeFailed'));
     } finally {
       setAdding(false);
     }
@@ -99,12 +102,12 @@ export function AddSourceDialog({ open, onOpenChange, folderId = null }: {
       const { readFile } = await import('@tauri-apps/plugin-fs');
       const text = new TextDecoder().decode(await readFile(picked));
       const parsed = importOpml(text);
-      if (!parsed.length) { toast.error('这份 OPML 里没有订阅源'); return; }
+      if (!parsed.length) { toast.error(t('addSource.opmlEmpty')); return; }
       const added = (await importFeeds(parsed, folderId)).length;
-      toast.success(added ? `已导入 ${added} 个订阅源` : '这些订阅源都已经订过了');
+      toast.success(added ? t('addSource.imported', { count: added }) : t('addSource.allSubscribed'));
       onOpenChange(false);
     } catch (e) {
-      toast.error(e instanceof Error ? `导入失败：${e.message}` : '导入失败');
+      toast.error(e instanceof Error ? t('addSource.importFailedWithReason', { reason: e.message }) : t('addSource.importFailed'));
     }
   };
 
@@ -112,15 +115,15 @@ export function AddSourceDialog({ open, onOpenChange, folderId = null }: {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[520px]">
         <DialogHeader>
-          <DialogTitle>添加来源</DialogTitle>
+          <DialogTitle>{t('addSource.title')}</DialogTitle>
           <DialogDescription>
-            贴一个网站首页或 feed 地址就行，会自动找到订阅地址。
+            {t('addSource.description')}
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-5">
           <div className="space-y-2">
-            <label className="text-[11px] text-muted-foreground">粘贴地址</label>
+            <label className="text-[11px] text-muted-foreground">{t('addSource.pasteLabel')}</label>
             <div className="flex gap-2">
               <div className="relative flex-1">
                 <Rss className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -128,14 +131,14 @@ export function AddSourceDialog({ open, onOpenChange, folderId = null }: {
                   value={draftUrl}
                   onChange={e => { setDraftUrl(e.target.value); if (error) setError(''); }}
                   onKeyDown={e => { if (e.key === 'Enter') void add(); }}
-                  placeholder="粘贴网址、feed 地址或 rsshub:// 路由"
-                  aria-label="添加订阅源"
+                  placeholder={t('addSource.pastePlaceholder')}
+                  aria-label={t('addSource.pasteAria')}
                   className="h-8 bg-background pl-9"
                 />
               </div>
               <Button className="shrink-0" disabled={adding || !draftUrl.trim()} onClick={() => void add()}>
                 {adding && <Loader2 className="animate-spin" />}
-                {adding ? '添加中…' : '添加'}
+                {adding ? t('addSource.adding') : t('addSource.add')}
               </Button>
             </div>
             {error && <p className="text-[11px] text-destructive">{error}</p>}
@@ -144,15 +147,15 @@ export function AddSourceDialog({ open, onOpenChange, folderId = null }: {
           <Separator />
 
           <div className="space-y-2">
-            <label className="text-[11px] text-muted-foreground">导入 OPML</label>
+            <label className="text-[11px] text-muted-foreground">{t('addSource.importOpml')}</label>
             <div>
               <Button variant="outline" onClick={() => void importFromFile()}>
                 <FileUp />
-                选择 OPML 文件
+                {t('addSource.chooseOpml')}
               </Button>
             </div>
             <p className="text-[11px] text-muted-foreground">
-              从别的阅读器搬家用它，已经订过的会自动跳过。
+              {t('addSource.opmlHint')}
             </p>
           </div>
 
@@ -160,7 +163,7 @@ export function AddSourceDialog({ open, onOpenChange, folderId = null }: {
 
           <Collapsible open={advanced} onOpenChange={setAdvanced}>
             <CollapsibleTrigger className="group flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground">
-              高级选项
+              {t('addSource.advanced')}
               <ChevronDown className="size-3 transition-transform group-aria-expanded:rotate-180" />
             </CollapsibleTrigger>
             <CollapsibleContent className="pt-3">

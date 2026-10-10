@@ -1,1 +1,42 @@
-{}
+{
+  "dateNav": {
+    "prevDay": "前一天",
+    "nextDay": "后一天",
+    "pickDate": "选择日期",
+    "title": "{{date}} 信息速递",
+    "grayHint": "灰色的日子没有生成速递"
+  },
+  "document": {
+    "loading": "加载中…",
+    "neverGenerated": "每天自动总结订阅里的更新",
+    "enable": "开启",
+    "todayNotYet": "今天的速递还没生成",
+    "viewDate": "看 {{date}} 的速递",
+    "noneThatDay": "这一天没有生成速递",
+    "saving": "保存中…",
+    "saveFailed": "保存失败",
+    "edited": "已编辑",
+    "saved": "已保存",
+    "metaLabel": "信息速递",
+    "generatedAt": "{{time}} 生成",
+    "newerItems": "之后又来了新动态，下次生成会一并带上",
+    "showItems": "在条目里看这一天"
+  },
+  "onboarding": {
+    "copyFailed": "复制失败，请重试",
+    "title": "开启信息速递",
+    "description": "每天由 Claude 读一遍订阅里的更新，对照你的研究主题写成一篇速递，放在这里。",
+    "step1Title": "连上 Claude",
+    "step1Body": "在 Claude 桌面版装好 Reading 扩展（.mcpb 安装包，步骤见《MCP 桥安装指南》）。已经装好就跳过。",
+    "step2Title": "复制任务说明",
+    "copied": "已复制",
+    "step3Title": "新建定时任务",
+    "step3Body": "在 Claude 桌面版新建一个每天执行的定时任务，把任务说明粘进去，时间建议 08:00。",
+    "footnote": "定时任务运行时电脑要开着、Claude 要在运行；Reading 开着时数据最新，没开时速递只覆盖到上次拉取。",
+    "gotIt": "知道了"
+  },
+  "workspace": {
+    "source": "原文",
+    "splitOpen": "分屏打开"
+  }
+}

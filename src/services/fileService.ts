@@ -1,5 +1,6 @@
 import type { ParseSource } from './parsers/base';
 import { isTauri } from './env';
+import i18n from '@/i18n';
 
 // ── 受支持的导入扩展名（BEV-214）──────────────────────────────────────────────
 // 文本类（走 epub/pdf/txt 解析器）+ 媒体类（走 MediaParser 转写）。冷门容器（mkv/webm 等）
@@ -63,9 +64,9 @@ export async function pickBookFiles(): Promise<ParseSource[]> {
       multiple: true,
       filters: [
         // 一个「全部支持」项让用户一次看到所有可选类型，再按类别细分
-        { name: '支持的内容', extensions: [...BOOK_EXTENSIONS, ...MEDIA_EXTENSIONS] },
-        { name: '电子书', extensions: [...BOOK_EXTENSIONS] },
-        { name: '视频/音频', extensions: [...MEDIA_EXTENSIONS] },
+        { name: i18n.t('import:filePicker.supported'), extensions: [...BOOK_EXTENSIONS, ...MEDIA_EXTENSIONS] },
+        { name: i18n.t('import:filePicker.ebooks'), extensions: [...BOOK_EXTENSIONS] },
+        { name: i18n.t('import:filePicker.media'), extensions: [...MEDIA_EXTENSIONS] },
       ],
     });
     if (!result) return [];

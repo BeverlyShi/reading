@@ -1,1 +1,277 @@
-{}
+{
+  "unfiled": "Uncategorized",
+  "time": {
+    "presets": {
+      "today": "Today",
+      "yesterday": "Yesterday",
+      "last7": "Last 7 days",
+      "all": "All time"
+    }
+  },
+  "filter": {
+    "multipleFeeds": "Multiple feeds",
+    "time": "Time",
+    "statusLabel": "Status",
+    "status": {
+      "all": "All",
+      "unseen": "Unseen",
+      "seen": "Seen"
+    },
+    "health": {
+      "ok": "OK",
+      "paused": "Paused",
+      "failing": "Fetch failed"
+    },
+    "multipleFolders": "Multiple folders",
+    "folder": "Folder",
+    "feed": "Feed",
+    "search": "Search",
+    "searchFeeds": "Search feeds",
+    "reset": "Reset",
+    "clearFilter": "Clear filter",
+    "addFeed": "Add feed"
+  },
+  "errors": {
+    "noContentNoLink": "This item has no content or source link, so it can't be saved.",
+    "writeFailedWithReason": "Couldn't save the change: {{reason}}",
+    "writeFailed": "Couldn't save the change. Try again.",
+    "itemGone": "This item is no longer in your feeds.",
+    "itemFeedDeleted": "The feed for this item was deleted.",
+    "feedGone": "This feed no longer exists.",
+    "fetchFailed": "Couldn't fetch",
+    "noPublicFeed": "This site has no public feed (RSS/Atom). Paste a feed URL, an rsshub:// route, or a mirror URL instead.",
+    "rssHubFailed": "Couldn't fetch this RSSHub route: {{reason}}"
+  },
+  "addSource": {
+    "saved": "Saved",
+    "rssHubInstance": "RSSHub instance",
+    "save": "Save",
+    "rssHubHint": "Feeds starting with rsshub:// are fetched through this instance. The public instance is heavily rate-limited, and some routes need a self-hosted instance.",
+    "subscribed": "Subscribed to “{{title}}”",
+    "subscribeFailed": "Couldn't subscribe. Try again.",
+    "opmlEmpty": "This OPML file has no feeds",
+    "imported_one": "Imported {{count}} feed",
+    "imported_other": "Imported {{count}} feeds",
+    "allSubscribed": "You're already subscribed to all of these feeds",
+    "importFailedWithReason": "Import failed: {{reason}}",
+    "importFailed": "Import failed",
+    "title": "Add source",
+    "description": "Paste a website or feed URL. The feed address is found automatically.",
+    "pasteLabel": "Paste URL",
+    "pastePlaceholder": "Paste a website, feed URL, or rsshub:// route",
+    "pasteAria": "Add feed",
+    "adding": "Adding…",
+    "add": "Add",
+    "importOpml": "Import OPML",
+    "chooseOpml": "Choose OPML file",
+    "opmlHint": "Use this to move from another reader. Feeds you already follow are skipped.",
+    "advanced": "Advanced"
+  },
+  "undo": "Undo",
+  "collect": {
+    "unsorted": "Unsorted",
+    "topicQuoted": "“{{title}}”",
+    "multipleTopics": "{{first}} and other topics",
+    "savedTagPrefix": "Saved to",
+    "openSource": "Open source",
+    "collecting": "Saving…",
+    "collect": "Save",
+    "collectToMenu": "Save to…",
+    "collectToUnsorted": "Save to Unsorted",
+    "default": "Default",
+    "collectToTopic": "Save to topic…",
+    "undoBlocked": "It's already in a topic, so this can't be undone. To remove it, delete it from All sources.",
+    "undoFailed": "Couldn't undo. Try again.",
+    "partialFailed_one": "{{count}} item couldn't be saved. Try again.",
+    "partialFailed_other": "{{count}} items couldn't be saved. Try again.",
+    "failed": "Couldn't save. Try again.",
+    "savedToLibrary": "Saved to library",
+    "savedToUnsorted": "Saved to Unsorted",
+    "savedTo": "Saved to {{label}}"
+  },
+  "selectAll": "Select all",
+  "selectItem": "Select {{title}}",
+  "discover": {
+    "pickFolderSkip": "Subscribe to which folder (already subscribed feeds are skipped)",
+    "pickFolder": "Subscribe to which folder",
+    "subscribeTo": "Subscribe to…",
+    "unsubscribe": "Unsubscribe",
+    "subscribe": "Subscribe",
+    "subscribeAria": "Subscribe: {{title}}",
+    "unsubscribeAria": "Unsubscribe: {{title}}",
+    "subscribedPrefix": "Subscribed ·",
+    "tableLabel": "Curated feeds",
+    "columns": {
+      "source": "Source",
+      "category": "Category",
+      "description": "Description",
+      "subscribe": "Subscribe"
+    },
+    "tags": {
+      "paywall": {
+        "label": "Paywall",
+        "hint": "Full text requires a subscription to this outlet"
+      },
+      "frequent": {
+        "label": "High volume",
+        "hint": "More than 50 posts a week; it will flood your feeds"
+      },
+      "wechat": {
+        "label": "WeChat",
+        "hint": "Converted to RSS by a third-party service; it stops working if the service goes down"
+      },
+      "guarded": {
+        "label": "May fail to fetch",
+        "hint": "The site uses bot verification, so fetching fails on some networks"
+      },
+      "unverified": {
+        "label": "Unverified",
+        "hint": "Couldn't connect when it was added; current status unknown"
+      }
+    },
+    "filter": {
+      "multipleCategories": "Multiple categories",
+      "status": {
+        "subscribed": "Subscribed",
+        "unsubscribed": "Not subscribed"
+      },
+      "langLabel": "Language",
+      "lang": {
+        "zh": "Chinese",
+        "en": "English"
+      },
+      "hideLabel": "Hide"
+    },
+    "exported": "Feed list exported",
+    "exportFailedWithReason": "Export failed: {{reason}}",
+    "exportFailed": "Export failed",
+    "noMatch": "No matching feeds. Try another search.",
+    "resetFilters": "Reset filters",
+    "export": "Export feed list",
+    "searchPlaceholder": "Search names or descriptions"
+  },
+  "bulk": {
+    "label": "Bulk actions",
+    "clear": "Clear selection",
+    "moveTo": "Move to…",
+    "resume": "Resume updates",
+    "pause": "Pause updates",
+    "markSeen": "Mark as seen",
+    "delete": "Delete"
+  },
+  "nav": {
+    "feeds": "Feeds",
+    "discover": "Discover",
+    "updates": "Updates",
+    "overview": "Overview"
+  },
+  "reader": {
+    "publishedAt": "{{date}} {{time}}",
+    "needApiKey": "Add a DeepSeek API key in Settings first.",
+    "goneEmbedded": "This item was deleted or is no longer in your feeds.",
+    "gone": "This item is no longer in your feeds.",
+    "closeTab": "Close tab",
+    "backToFeeds": "Back to Feeds",
+    "unknownSource": "Unknown source",
+    "minutes": "{{count}} min",
+    "prev": "Previous",
+    "next": "Next",
+    "excerptHint": "Excerpting saves this item to Unsorted",
+    "fetchingContent": "Fetching full text…",
+    "titleOnly": "This feed only provides titles. Open the original to read it.",
+    "openInBrowser": "Open original in browser"
+  },
+  "manage": {
+    "folderChipAria": "Folder: {{name}}. Click to change",
+    "retrying": "Retrying…",
+    "retryOk": "Retry succeeded",
+    "retryFailed": "Retry failed",
+    "failingHint": "Failed to fetch several times in a row",
+    "retry": "Retry fetch",
+    "retryAria": "Retry fetch: {{title}}",
+    "retryOkToast": "“{{title}}” is back and up to date",
+    "retryFailedToast": "Retry failed for “{{title}}”: {{reason}}",
+    "columns": {
+      "folder": "Folder",
+      "updated": "Last updated",
+      "actions": "Actions"
+    },
+    "onlyThisFeed": "Show only this feed in Updates",
+    "hasUnseen": "{{title}} has unseen items",
+    "latestAt": "Latest item published {{date}}",
+    "noItems": "No items yet"
+  },
+  "rowMenu": {
+    "intervals": {
+      "m15": "15 minutes",
+      "h1": "1 hour",
+      "h6": "6 hours",
+      "d1": "1 day"
+    },
+    "nameAria": "Feed name: {{title}}",
+    "more": "More actions",
+    "moreAria": "More actions: {{title}}",
+    "interval": "Fetch frequency",
+    "rename": "Rename"
+  },
+  "stream": {
+    "onlyThisFeed": "Show only this feed",
+    "saved": "Saved",
+    "markUnseen": "Mark as unseen"
+  },
+  "picker": {
+    "newName": "New folder name",
+    "nameTaken": "A folder with this name already exists",
+    "label": "Move to folder",
+    "searchPlaceholder": "Search or create a folder…",
+    "searchAria": "Search or create a folder",
+    "rename": "Rename",
+    "renameAria": "Rename folder: {{name}}",
+    "create": "Create folder “{{name}}”"
+  },
+  "actions": {
+    "moved": "Moved to “{{name}}”",
+    "createFolderFailedWithReason": "Couldn't create folder: {{reason}}",
+    "createFolderFailed": "Couldn't create folder. Try again.",
+    "createdAndMoved": "Created folder “{{name}}” and moved the feeds into it",
+    "renameFailedWithReason": "Couldn't rename: {{reason}}",
+    "renameFailed": "Couldn't rename. Try again.",
+    "resumed": "Updates resumed",
+    "paused": "Updates paused. No new items will be fetched while paused.",
+    "markedSeen": "Marked as seen",
+    "deleted_one": "Deleted {{count}} item. It won't appear in your feeds again.",
+    "deleted_other": "Deleted {{count}} items. They won't appear in your feeds again.",
+    "unsubscribedOne": "Unsubscribed from “{{title}}”",
+    "unsubscribedMany_one": "Unsubscribed from {{count}} feed",
+    "unsubscribedMany_other": "Unsubscribed from {{count}} feeds",
+    "followedMany_one": "Subscribed to {{count}} feed in “{{name}}”",
+    "followedMany_other": "Subscribed to {{count}} feeds in “{{name}}”",
+    "followedOne": "Subscribed to “{{title}}” in “{{name}}”",
+    "followFailedWithReason": "Couldn't subscribe: {{reason}}",
+    "followFailed": "Couldn't subscribe"
+  },
+  "views": {
+    "label": "Feed views",
+    "digest": "Updates",
+    "stream": "Items",
+    "manage": "Manage feeds"
+  },
+  "page": {
+    "backToTop": "Back to top",
+    "exitFocus": "Exit focus mode",
+    "exitFocusTitle": "Exit focus mode (Esc)",
+    "escToExit": "Esc to exit",
+    "schedule": "Schedule",
+    "refresh": "Refresh",
+    "needWikiRoot": "Briefings are stored in your wiki folder. Choose a folder in Workspace first.",
+    "noItems": "No items here yet",
+    "noMatchingItems": "No items match these filters",
+    "noFeeds": "No feeds here yet",
+    "noMatchingFeeds": "No feeds match these filters",
+    "noFeedsYet": "No feeds yet.",
+    "discoverMore": "Discover more feeds",
+    "searchItems": "Search titles, summaries, or feeds…",
+    "markAllSeen": "Mark all as seen"
+  },
+  "exportFileName": "ReadingWiki feeds.opml"
+}

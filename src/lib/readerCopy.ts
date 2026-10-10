@@ -16,6 +16,7 @@
  */
 
 import { toast } from 'sonner';
+import i18n from '@/i18n';
 import type { SelectionParams } from '@/types/translation';
 import {
   REF_CLIPBOARD_ATTR,
@@ -135,14 +136,14 @@ export async function copySelectionAsBookRef(
       'text/html': new Blob([bookRefHtml(payload)], { type: 'text/html' }),
       'text/plain': new Blob([text], { type: 'text/plain' }),
     })]);
-    toast('已复制，粘贴时自动带出处', { duration: 1500 });
+    toast(i18n.t('reader:copy.copiedWithSource'), { duration: 1500 });
     return true;
   } catch {
     try {
       await navigator.clipboard.writeText(text);
-      toast('已复制（未带出处）', { duration: 1500 });
+      toast(i18n.t('reader:copy.copiedWithoutSource'), { duration: 1500 });
     } catch {
-      toast.error('复制失败，请重试');
+      toast.error(i18n.t('reader:copy.failed'));
     }
     return false;
   }

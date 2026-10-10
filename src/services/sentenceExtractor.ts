@@ -389,7 +389,7 @@ export async function annotateAllChapters(
     // 通过 spine.get() 拿到有 load() 方法的 Section 对象
     const item = (epubBook as any).spine.get(spineItem.href ?? spineItem.index ?? i);
     if (!item || typeof item.load !== 'function') {
-      console.warn(`[sentenceExtractor] 章节 ${chapterHref} 无法获取 Section，跳过`);
+      console.warn(`[sentenceExtractor] Chapter ${chapterHref}: no Section available; skipping`);
       onProgress?.({ done: i + 1, total, chapterHref, charCount: 0, chunkCount: 0 });
       continue;
     }
@@ -403,7 +403,7 @@ export async function annotateAllChapters(
       // ── 章节字数校验（需求 6.2）──────────────────────────────────────────
       const charCount = doc ? estimateCharCount(doc) : 0;
       if (isChapterTooShort(charCount)) {
-        console.log(`[sentenceExtractor] 章节 ${chapterHref} 字数 ${charCount} < 最小阈值，跳过`);
+        console.log(`[sentenceExtractor] Chapter ${chapterHref}: ${charCount} chars below minimum; skipping`);
         onProgress?.({ done: i + 1, total, chapterHref, charCount, chunkCount: 0 });
         continue;
       }
@@ -470,7 +470,7 @@ export async function annotateAllChapters(
       });
     } catch (err) {
       // 单章失败不中断整体流程，继续下一章
-      console.warn(`[sentenceExtractor] 章节 ${chapterHref} 提取失败:`, err);
+      console.warn(`[sentenceExtractor] Chapter ${chapterHref} extraction failed:`, err);
       onProgress?.({ done: i + 1, total, chapterHref, charCount: 0, chunkCount: 0 });
     } finally {
       // 立即释放内存（用局部 item 变量，避免闭包问题）
@@ -696,7 +696,7 @@ export async function annotateChapterUnits(
     const { href: chapterHref, text, charCount, positionRef, title, pageTexts } = units[i];
 
     if (isChapterTooShort(charCount)) {
-      console.log(`[sentenceExtractor] 章节 ${chapterHref} 字数 ${charCount} < 最小阈值，跳过`);
+      console.log(`[sentenceExtractor] Chapter ${chapterHref}: ${charCount} chars below minimum; skipping`);
       onProgress?.({ done: i + 1, total, chapterHref, charCount, chunkCount: 0 });
       continue;
     }
@@ -761,7 +761,7 @@ export async function annotateChapterUnits(
         chunkCount: paragraphChunks.length,
       });
     } catch (err) {
-      console.warn(`[sentenceExtractor] 章节 ${chapterHref} 写入失败:`, err);
+      console.warn(`[sentenceExtractor] Chapter ${chapterHref} write failed:`, err);
       onProgress?.({ done: i + 1, total, chapterHref, charCount: 0, chunkCount: 0 });
     }
   }

@@ -1,4 +1,5 @@
 import { useCallback } from 'react';
+import i18n from '@/i18n';
 import { translate } from '@/services/translationService';
 import type { Book } from '@/types/book';
 import type { BubbleState } from '@/types/translation';
@@ -28,7 +29,7 @@ export function useBubbleActions(params: {
   const handleActionBarTranslate = useCallback(async () => {
     if (!apiKey) {
       setBubble({ showActionBar: false, visible: true, loading: false,
-        error: '请先在右上角设置中填写 DeepSeek API Key' });
+        error: i18n.t('reader:translation.noApiKeyTopRight') });
       return;
     }
     setBubble({ showActionBar: false, visible: true, loading: true, error: null });

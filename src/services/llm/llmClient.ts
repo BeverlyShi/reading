@@ -29,7 +29,7 @@ import {
  */
 function guardResult(result: ChatResult): ChatResult {
   if (!result.content || !containsDsml(result.content)) return result;
-  console.warn('[llm] 检测到 DSML 工具标记泄漏为正文，已拦截', result.content.slice(0, 200));
+  console.warn('[llm] DSML tool markup leaked into content; blocked', result.content.slice(0, 200));
   const salvaged = salvageDsmlToolCalls(result.content);
   const content = stripDsml(result.content);
   if (salvaged.length > 0) {
@@ -184,7 +184,7 @@ export async function chatStream(
   }
   if (!suppressed) return { content: full, finishReason, reasoningContent, usage, model };
 
-  console.warn('[llm] 流式响应中检测到 DSML 工具标记泄漏，已截留', suppressed.slice(0, 200));
+  console.warn('[llm] DSML tool markup leaked into streamed response; held back', suppressed.slice(0, 200));
   const salvaged = salvageDsmlToolCalls(suppressed);
   return salvaged.length > 0
     ? { content: full, finishReason: 'tool_calls', toolCalls: salvaged, salvaged: true, reasoningContent, usage, model }

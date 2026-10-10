@@ -1,4 +1,5 @@
 import { isTauri } from './env';
+import i18n from '@/i18n';
 import { getDb } from './db';
 import { chatComplete } from './llm/llmClient';
 import { TRANSLATE_SYSTEM_PROMPT, buildTranslateUserPrompt } from './prompts/translation';
@@ -50,7 +51,7 @@ export async function translate(
   } catch {
     // 完整 JSON 解析失败 → 多半是被截断的残缺 JSON，尝试抢救前半部分
     const salvaged = salvagePartialTranslation(content);
-    if (!salvaged) throw new Error('翻译解析失败，请重试');
+    if (!salvaged) throw new Error(i18n.t('reader:translation.parseFailed'));
     return salvaged;
   }
 

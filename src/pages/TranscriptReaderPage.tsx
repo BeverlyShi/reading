@@ -9,6 +9,8 @@ import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'r
 import type { Ref } from 'react';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { AlertTriangle } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import i18n from '@/i18n';
 import { useBookStore } from '@/stores/bookStore';
 import { useTranslationStore } from '@/stores/translationStore';
 import { useSaveExcerpt } from '@/hooks/useSaveExcerpt';
@@ -31,7 +33,7 @@ const VIDEO_EXTS = ['mp4', 'mov'];
 
 /** 说话人编号 → 展示名（BEV-250 diarization）。0 基转 1 基，更符合人类阅读。 */
 function speakerLabel(id: number): string {
-  return `说话人 ${id + 1}`;
+  return i18n.t('reader:transcript.speaker', { n: id + 1 });
 }
 
 /** 命令式句柄：供工作台在 AI 引用点句跳播时驱动播放器（红线②：用时间，不套 CFI）。 */
@@ -50,6 +52,7 @@ export function TranscriptReaderPage({
   /** BEV-218④：命令式跳播句柄（React 19 ref prop；工作台 AI 引用点句跳播用） */
   ref?: Ref<TranscriptReaderHandle>;
 }) {
+  const { t } = useTranslation('reader');
   const book = useBookStore(s => s.books.find(b => b.id === bookId));
   const saveProgress = useBookStore(s => s.saveProgress);
 
@@ -83,7 +86,7 @@ export function TranscriptReaderPage({
 
   const handleActionBarTranslate = useCallback(async () => {
     if (!apiKey) {
-      setBubble({ showActionBar: false, visible: true, loading: false, error: '请先在设置中填写 DeepSeek API Key' });
+      setBubble({ showActionBar: false, visible: true, loading: false, error: i18n.t('reader:translation.noApiKey') });
       return;
     }
     setBubble({ showActionBar: false, visible: true, loading: true, error: null });
@@ -259,7 +262,7 @@ export function TranscriptReaderPage({
         {mediaError || !mediaUrl ? (
           <div className="flex items-center gap-2 rounded-lg bg-warning/10 px-3 py-2.5 text-xs text-warning">
             <AlertTriangle className="size-3.5 shrink-0" />
-            源文件不可用（可能已被移动或删除）——文本仍可阅读，但无法播放。
+            {t('transcript.mediaMissing')}
           </div>
         ) : isVideo ? (
           <video
@@ -287,9 +290,9 @@ export function TranscriptReaderPage({
       {/* 正文：时间块 */}
       <div ref={scrollRef} onMouseUp={handleMouseUp} className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
         {blocks === null ? (
-          <div className="py-12 text-center text-xs text-muted-foreground">加载中…</div>
+          <div className="py-12 text-center text-xs text-muted-foreground">{t('transcript.loading')}</div>
         ) : blocks.length === 0 ? (
-          <div className="py-12 text-center text-xs text-muted-foreground">转写尚未完成，完成后即可在此阅读。</div>
+          <div className="py-12 text-center text-xs text-muted-foreground">{t('transcript.notReady')}</div>
         ) : (
           <div className="mx-auto max-w-[680px]">
             {blocks.map((b, i) => (
@@ -318,7 +321,7 @@ export function TranscriptReaderPage({
                       ? 'bg-white text-warning'
                       : 'bg-muted text-muted-foreground group-hover:bg-progress/15 group-hover:text-progress')
                   }
-                  title="跳到这一刻"
+                  title={t('transcript.seekHere')}
                 >
                   {formatTimecode(b.startMs)}
                 </button>

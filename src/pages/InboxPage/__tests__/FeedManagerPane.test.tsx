@@ -55,6 +55,8 @@ const CATEGORIES: DirectoryCategory[] = [
 vi.mock('@/services/feed/directory', async importOriginal => ({
   ...(await importOriginal<typeof import('@/services/feed/directory')>()),
   loadFeedDirectory: () => ({ version: 1, updatedAt: '2026-10-01', categories: CATEGORIES }),
+  // 发现页读的是按界面语言本地化后的目录；测试固定中文，本地化等于原样
+  loadLocalizedFeedDirectory: () => ({ version: 1, updatedAt: '2026-10-01', categories: CATEGORIES }),
 }));
 
 const feed = (id: string, title: string, url: string, patch: Partial<Feed> = {}): Feed => ({

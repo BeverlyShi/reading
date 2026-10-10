@@ -5,169 +5,198 @@
     {
       "id": "ai",
       "title": "AI 前沿",
+      "titleEn": "AI frontier",
       "desc": "实验室官方发布与一线研究者",
+      "descEn": "Official lab releases and leading researchers",
       "feeds": [
         {
           "title": "Apple Machine Learning Research",
           "url": "https://machinelearning.apple.com/rss.xml",
           "lang": "en",
-          "desc": "苹果机器学习研究"
+          "desc": "苹果机器学习研究",
+          "descEn": "Apple's machine learning research"
         },
         {
           "title": "Anthropic Engineering",
           "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_engineering.xml",
           "lang": "en",
-          "desc": "Anthropic 工程实践长文（社区镜像）"
+          "desc": "Anthropic 工程实践长文（社区镜像）",
+          "descEn": "Long-form engineering posts from Anthropic (community mirror)"
         },
         {
           "title": "Qwen Blog",
           "url": "https://qwenlm.github.io/blog/index.xml",
           "lang": "en",
-          "desc": "通义千问团队技术博客"
+          "desc": "通义千问团队技术博客",
+          "descEn": "Technical blog of the Qwen team"
         },
         {
           "title": "Anthropic News",
           "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_news.xml",
           "lang": "en",
-          "desc": "Anthropic 官方新闻（社区镜像）"
+          "desc": "Anthropic 官方新闻（社区镜像）",
+          "descEn": "Official Anthropic news (community mirror)"
         },
         {
           "title": "Google DeepMind",
           "url": "https://deepmind.google/blog/rss.xml",
           "lang": "en",
-          "desc": "DeepMind 官方博客"
+          "desc": "DeepMind 官方博客",
+          "descEn": "DeepMind's official blog"
         },
         {
           "title": "OpenAI Research",
           "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_openai_research.xml",
           "lang": "en",
-          "desc": "OpenAI 研究页面（社区镜像）"
+          "desc": "OpenAI 研究页面（社区镜像）",
+          "descEn": "OpenAI research page (community mirror)"
         },
         {
           "title": "OpenAI News",
           "url": "https://openai.com/news/rss.xml",
           "lang": "en",
-          "desc": "OpenAI 官方发布与研究动态"
+          "desc": "OpenAI 官方发布与研究动态",
+          "descEn": "Official OpenAI releases and research updates"
         },
         {
           "title": "Anthropic Research",
           "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_research.xml",
           "lang": "en",
-          "desc": "Anthropic 研究论文与报告（社区镜像）"
+          "desc": "Anthropic 研究论文与报告（社区镜像）",
+          "descEn": "Anthropic research papers and reports (community mirror)"
         },
         {
           "title": "Meta AI",
           "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_meta_ai.xml",
           "lang": "en",
-          "desc": "Meta AI 博客（社区镜像）"
+          "desc": "Meta AI 博客（社区镜像）",
+          "descEn": "Meta AI blog (community mirror)"
         },
         {
           "title": "Lilian Weng",
           "url": "https://lilianweng.github.io/index.xml",
           "lang": "en",
-          "desc": "教科书级的 AI 研究综述"
+          "desc": "教科书级的 AI 研究综述",
+          "descEn": "Textbook-quality surveys of AI research"
         },
         {
           "title": "Hugging Face Blog",
           "url": "https://huggingface.co/blog/feed.xml",
           "lang": "en",
-          "desc": "开源模型社区博客"
+          "desc": "开源模型社区博客",
+          "descEn": "Blog of the open-source model community"
         },
         {
           "title": "Andrej Karpathy",
           "url": "https://karpathy.github.io/feed.xml",
           "lang": "en",
-          "desc": "前 OpenAI / Tesla AI 负责人，低频精品"
+          "desc": "前 OpenAI / Tesla AI 负责人，低频精品",
+          "descEn": "Former AI lead at OpenAI and Tesla; rare but excellent posts"
         },
         {
           "title": "Google Research",
           "url": "https://research.google/blog/rss/",
           "lang": "en",
-          "desc": "Google 研究院博客"
+          "desc": "Google 研究院博客",
+          "descEn": "Google Research blog"
         },
         {
           "title": "Eugene Yan",
           "url": "https://eugeneyan.com/rss/",
           "lang": "en",
-          "desc": "机器学习系统落地"
+          "desc": "机器学习系统落地",
+          "descEn": "Putting machine learning systems into production"
         },
         {
           "title": "METR",
           "url": "https://metr.org/feed.xml",
           "lang": "en",
-          "desc": "前沿模型能力与风险评测"
+          "desc": "前沿模型能力与风险评测",
+          "descEn": "Evaluating frontier model capabilities and risks"
         },
         {
           "title": "Answer.AI",
           "url": "https://www.answer.ai/index.xml",
           "lang": "en",
-          "desc": "Jeremy Howard 团队的研究与工具"
+          "desc": "Jeremy Howard 团队的研究与工具",
+          "descEn": "Research and tools from Jeremy Howard's team"
         },
         {
           "title": "Interconnects",
           "url": "https://www.interconnects.ai/feed",
           "lang": "en",
-          "desc": "Nathan Lambert 谈开源模型与后训练"
+          "desc": "Nathan Lambert 谈开源模型与后训练",
+          "descEn": "Nathan Lambert on open models and post-training"
         },
         {
           "title": "Hamel Husain",
           "url": "https://hamel.dev/index.xml",
           "lang": "en",
-          "desc": "LLM 评测与应用实践"
+          "desc": "LLM 评测与应用实践",
+          "descEn": "LLM evals and applied practice"
         },
         {
           "title": "Jay Alammar",
           "url": "https://jalammar.github.io/feed.xml",
           "lang": "en",
-          "desc": "图解 Transformer 的作者"
+          "desc": "图解 Transformer 的作者",
+          "descEn": "Author of The Illustrated Transformer"
         },
         {
           "title": "Sebastian Raschka · Ahead of AI",
           "url": "https://magazine.sebastianraschka.com/feed",
           "lang": "en",
-          "desc": "LLM 研究的细致解读"
+          "desc": "LLM 研究的细致解读",
+          "descEn": "Careful breakdowns of LLM research"
         },
         {
           "title": "Simon Willison",
           "url": "https://simonwillison.net/atom/everything/",
           "lang": "en",
-          "desc": "LLM 工具实践最勤奋的记录者"
+          "desc": "LLM 工具实践最勤奋的记录者",
+          "descEn": "The most diligent chronicler of hands-on LLM tooling"
         },
         {
           "title": "Alignment Forum",
           "url": "https://www.alignmentforum.org/feed.xml",
           "lang": "en",
-          "desc": "AI 对齐研究社区精选"
+          "desc": "AI 对齐研究社区精选",
+          "descEn": "Curated posts from the AI alignment research community"
         },
         {
           "title": "Jason Wei",
           "url": "https://www.jasonwei.net/blog?format=rss",
           "lang": "en",
-          "desc": "思维链论文作者的研究笔记"
+          "desc": "思维链论文作者的研究笔记",
+          "descEn": "Research notes from the author of the chain-of-thought paper"
         },
         {
           "title": "Thinking Machines Lab",
           "url": "https://thinkingmachines.ai/blog/index.xml",
           "lang": "en",
-          "desc": "Thinking Machines Lab 研究博客"
+          "desc": "Thinking Machines Lab 研究博客",
+          "descEn": "Research blog of Thinking Machines Lab"
         },
         {
           "title": "BAIR Blog",
           "url": "https://bair.berkeley.edu/blog/feed.xml",
           "lang": "en",
-          "desc": "伯克利 AI 研究院博客"
+          "desc": "伯克利 AI 研究院博客",
+          "descEn": "Berkeley AI Research blog"
         },
         {
           "title": "Sander Dieleman",
           "url": "https://sander.ai/feed.xml",
           "lang": "en",
-          "desc": "扩散模型的深度讲解"
+          "desc": "扩散模型的深度讲解",
+          "descEn": "In-depth explanations of diffusion models"
         },
         {
           "title": "LessWrong 精选",
           "url": "https://www.lesswrong.com/feed.xml?view=curated-rss",
           "lang": "en",
-          "desc": "理性主义社区编辑精选"
+          "desc": "理性主义社区编辑精选",
+          "descEn": "Editors' picks from the rationalist community"
         },
         {
           "title": "机器之心",
@@ -191,7 +220,8 @@
           "title": "Chip Huyen",
           "url": "https://huyenchip.com/feed.xml",
           "lang": "en",
-          "desc": "《AI Engineering》作者"
+          "desc": "《AI Engineering》作者",
+          "descEn": "Author of AI Engineering"
         },
         {
           "title": "科学空间",
@@ -203,7 +233,8 @@
           "title": "Tim Dettmers",
           "url": "https://timdettmers.com/feed/",
           "lang": "en",
-          "desc": "量化与硬件视角的深度学习"
+          "desc": "量化与硬件视角的深度学习",
+          "descEn": "Deep learning from a quantization and hardware angle"
         },
         {
           "title": "通义实验室",
@@ -227,7 +258,8 @@
           "title": "Transformer Circuits",
           "url": "https://transformer-circuits.pub/feed.xml",
           "lang": "en",
-          "desc": "Anthropic 可解释性研究"
+          "desc": "Anthropic 可解释性研究",
+          "descEn": "Anthropic's interpretability research"
         },
         {
           "title": "集智俱乐部",
@@ -242,13 +274,15 @@
           "title": "Microsoft Research",
           "url": "https://www.microsoft.com/en-us/research/feed/",
           "lang": "en",
-          "desc": "微软研究院博客"
+          "desc": "微软研究院博客",
+          "descEn": "Microsoft Research blog"
         },
         {
           "title": "Karpathy Bear Blog",
           "url": "https://karpathy.bearblog.dev/feed/",
           "lang": "en",
           "desc": "Karpathy 的近期短文",
+          "descEn": "Karpathy's recent short posts",
           "tags": [
             "unverified"
           ]
@@ -258,91 +292,107 @@
     {
       "id": "ai-reads",
       "title": "AI 解读与通讯",
+      "titleEn": "AI analysis and newsletters",
       "desc": "把前沿翻译成可理解的判断",
+      "descEn": "Turning the frontier into judgments you can follow",
       "feeds": [
         {
           "title": "The Batch",
           "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_the_batch.xml",
           "lang": "en",
-          "desc": "吴恩达团队每周简报（社区镜像）"
+          "desc": "吴恩达团队每周简报（社区镜像）",
+          "descEn": "Weekly newsletter from Andrew Ng's team (community mirror)"
         },
         {
           "title": "Import AI",
           "url": "https://importai.substack.com/feed",
           "lang": "en",
-          "desc": "Jack Clark 的每周 AI 研究简报"
+          "desc": "Jack Clark 的每周 AI 研究简报",
+          "descEn": "Jack Clark's weekly AI research newsletter"
         },
         {
           "title": "Latent Space",
           "url": "https://www.latent.space/feed",
           "lang": "en",
-          "desc": "swyx 的 AI 工程师通讯与访谈"
+          "desc": "swyx 的 AI 工程师通讯与访谈",
+          "descEn": "swyx's newsletter and interviews for AI engineers"
         },
         {
           "title": "One Useful Thing",
           "url": "https://www.oneusefulthing.org/feed",
           "lang": "en",
-          "desc": "Ethan Mollick 谈 AI 与工作学习"
+          "desc": "Ethan Mollick 谈 AI 与工作学习",
+          "descEn": "Ethan Mollick on AI, work and learning"
         },
         {
           "title": "Exponential View",
           "url": "https://www.exponentialview.co/feed",
           "lang": "en",
-          "desc": "Azeem Azhar 谈技术与社会"
+          "desc": "Azeem Azhar 谈技术与社会",
+          "descEn": "Azeem Azhar on technology and society"
         },
         {
           "title": "Don't Worry About the Vase",
           "url": "https://thezvi.substack.com/feed",
           "lang": "en",
-          "desc": "Zvi 的超长篇 AI 周评"
+          "desc": "Zvi 的超长篇 AI 周评",
+          "descEn": "Zvi's very long weekly AI roundups"
         },
         {
           "title": "Dwarkesh Podcast",
           "url": "https://www.dwarkesh.com/feed",
           "lang": "en",
-          "desc": "与顶尖研究者的长访谈，附全文稿"
+          "desc": "与顶尖研究者的长访谈，附全文稿",
+          "descEn": "Long interviews with top researchers, with full transcripts"
         },
         {
           "title": "SemiAnalysis",
           "url": "https://newsletter.semianalysis.com/feed",
           "lang": "en",
-          "desc": "半导体与 AI 基础设施深度分析"
+          "desc": "半导体与 AI 基础设施深度分析",
+          "descEn": "Deep analysis of semiconductors and AI infrastructure"
         },
         {
           "title": "Gary Marcus",
           "url": "https://garymarcus.substack.com/feed",
           "lang": "en",
-          "desc": "深度学习批评者的反方视角"
+          "desc": "深度学习批评者的反方视角",
+          "descEn": "A contrarian view from a deep learning critic"
         },
         {
           "title": "Strange Loop Canon",
           "url": "https://www.strangeloopcanon.com/feed",
           "lang": "en",
-          "desc": "Rohit Krishnan 的 AI 与经济随笔"
+          "desc": "Rohit Krishnan 的 AI 与经济随笔",
+          "descEn": "Rohit Krishnan's essays on AI and economics"
         },
         {
           "title": "Understanding AI",
           "url": "https://www.understandingai.org/feed",
           "lang": "en",
-          "desc": "Timothy B. Lee 把 AI 讲给普通人"
+          "desc": "Timothy B. Lee 把 AI 讲给普通人",
+          "descEn": "Timothy B. Lee explains AI for everyone"
         },
         {
           "title": "Hyperdimensional",
           "url": "https://www.hyperdimensional.co/feed",
           "lang": "en",
-          "desc": "Dean Ball 谈 AI 政策"
+          "desc": "Dean Ball 谈 AI 政策",
+          "descEn": "Dean Ball on AI policy"
         },
         {
           "title": "Turing Post",
           "url": "https://rss.beehiiv.com/feeds/UJIoBuf5BX.xml",
           "lang": "en",
-          "desc": "AI 历史、概念与周报"
+          "desc": "AI 历史、概念与周报",
+          "descEn": "AI history, concepts and weekly digests"
         },
         {
           "title": "Platformer",
           "url": "https://www.platformer.news/rss/",
           "lang": "en",
-          "desc": "Casey Newton 的平台与 AI 报道"
+          "desc": "Casey Newton 的平台与 AI 报道",
+          "descEn": "Casey Newton's reporting on platforms and AI"
         },
         {
           "title": "李继刚",
@@ -357,7 +407,8 @@
           "title": "The Gradient",
           "url": "https://thegradient.pub/rss/",
           "lang": "en",
-          "desc": "AI 研究与社会影响长文"
+          "desc": "AI 研究与社会影响长文",
+          "descEn": "Long-form essays on AI research and its impact on society"
         },
         {
           "title": "宝玉的分享",
@@ -414,7 +465,8 @@
           "title": "AI Snake Oil",
           "url": "https://www.aisnakeoil.com/feed",
           "lang": "en",
-          "desc": "普林斯顿学者对 AI 炒作的冷静审视"
+          "desc": "普林斯顿学者对 AI 炒作的冷静审视",
+          "descEn": "Princeton scholars take a sober look at AI hype"
         },
         {
           "title": "AIGC Weekly",
@@ -460,6 +512,7 @@
           "url": "https://gradientflow.com/feed/",
           "lang": "en",
           "desc": "Ben Lorica 的数据与 AI 产业观察",
+          "descEn": "Ben Lorica on the data and AI industry",
           "tags": [
             "guarded"
           ]
@@ -469,211 +522,247 @@
     {
       "id": "engineering",
       "title": "软件工程",
+      "titleEn": "Software engineering",
       "desc": "工程师个人博客与少量团队博客",
+      "descEn": "Personal blogs from engineers, plus a few team blogs",
       "feeds": [
         {
           "title": "Julia Evans",
           "url": "https://jvns.ca/atom.xml",
           "lang": "en",
-          "desc": "把底层技术讲清楚"
+          "desc": "把底层技术讲清楚",
+          "descEn": "Making low-level tech easy to understand"
         },
         {
           "title": "The Pragmatic Engineer",
           "url": "https://newsletter.pragmaticengineer.com/feed",
           "lang": "en",
-          "desc": "Gergely Orosz 谈工程文化"
+          "desc": "Gergely Orosz 谈工程文化",
+          "descEn": "Gergely Orosz on engineering culture"
         },
         {
           "title": "ByteByteGo",
           "url": "https://blog.bytebytego.com/feed",
           "lang": "en",
-          "desc": "系统设计图解"
+          "desc": "系统设计图解",
+          "descEn": "System design, illustrated"
         },
         {
           "title": "Will Larson · Irrational Exuberance",
           "url": "https://lethain.com/feeds/",
           "lang": "en",
-          "desc": "工程管理与技术战略"
+          "desc": "工程管理与技术战略",
+          "descEn": "Engineering management and technical strategy"
         },
         {
           "title": "Dan Luu",
           "url": "https://danluu.com/atom.xml",
           "lang": "en",
-          "desc": "硬核工程与行业观察"
+          "desc": "硬核工程与行业观察",
+          "descEn": "Hardcore engineering and industry observations"
         },
         {
           "title": "Charity Majors",
           "url": "https://charity.wtf/feed/",
           "lang": "en",
-          "desc": "可观测性与工程领导力"
+          "desc": "可观测性与工程领导力",
+          "descEn": "Observability and engineering leadership"
         },
         {
           "title": "Mitchell Hashimoto",
           "url": "https://mitchellh.com/feed.xml",
           "lang": "en",
-          "desc": "HashiCorp 创始人的工程笔记"
+          "desc": "HashiCorp 创始人的工程笔记",
+          "descEn": "Engineering notes from the HashiCorp founder"
         },
         {
           "title": "matklad",
           "url": "https://matklad.github.io/feed.xml",
           "lang": "en",
-          "desc": "rust-analyzer 作者的工程随笔"
+          "desc": "rust-analyzer 作者的工程随笔",
+          "descEn": "Engineering essays from the author of rust-analyzer"
         },
         {
           "title": "Armin Ronacher",
           "url": "https://lucumr.pocoo.org/feed.atom",
           "lang": "en",
-          "desc": "Flask 作者谈软件与 AI 编程"
+          "desc": "Flask 作者谈软件与 AI 编程",
+          "descEn": "The creator of Flask on software and AI-assisted coding"
         },
         {
           "title": "Brendan Gregg",
           "url": "https://www.brendangregg.com/blog/rss.xml",
           "lang": "en",
-          "desc": "系统性能分析大师"
+          "desc": "系统性能分析大师",
+          "descEn": "A master of systems performance analysis"
         },
         {
           "title": "Kent Beck · Tidy First",
           "url": "https://tidyfirst.substack.com/feed",
           "lang": "en",
-          "desc": "极限编程之父谈软件设计"
+          "desc": "极限编程之父谈软件设计",
+          "descEn": "The father of Extreme Programming on software design"
         },
         {
           "title": "Hillel Wayne",
           "url": "https://www.hillelwayne.com/index.xml",
           "lang": "en",
-          "desc": "形式化方法与软件史"
+          "desc": "形式化方法与软件史",
+          "descEn": "Formal methods and software history"
         },
         {
           "title": "Ken Shirriff",
           "url": "https://www.righto.com/feeds/posts/default",
           "lang": "en",
-          "desc": "芯片与老计算机逆向"
+          "desc": "芯片与老计算机逆向",
+          "descEn": "Reverse-engineering chips and vintage computers"
         },
         {
           "title": "Martin Fowler",
           "url": "https://martinfowler.com/feed.atom",
           "lang": "en",
-          "desc": "软件架构与重构"
+          "desc": "软件架构与重构",
+          "descEn": "Software architecture and refactoring"
         },
         {
           "title": "Sam Who",
           "url": "https://samwho.dev/rss.xml",
           "lang": "en",
-          "desc": "交互式图解计算机原理"
+          "desc": "交互式图解计算机原理",
+          "descEn": "Interactive visual explainers of how computers work"
         },
         {
           "title": "Bartosz Ciechanowski",
           "url": "https://ciechanow.ski/atom.xml",
           "lang": "en",
-          "desc": "交互式科普，篇篇精品"
+          "desc": "交互式科普，篇篇精品",
+          "descEn": "Interactive science explainers, each one a gem"
         },
         {
           "title": "fasterthanlime",
           "url": "https://fasterthanli.me/index.xml",
           "lang": "en",
-          "desc": "超长篇的系统编程探索"
+          "desc": "超长篇的系统编程探索",
+          "descEn": "Very long explorations of systems programming"
         },
         {
           "title": "Addy Osmani",
           "url": "https://addyosmani.com/rss.xml",
           "lang": "en",
-          "desc": "Web 性能与 AI 辅助开发"
+          "desc": "Web 性能与 AI 辅助开发",
+          "descEn": "Web performance and AI-assisted development"
         },
         {
           "title": "Aphyr · Jepsen",
           "url": "https://aphyr.com/posts.atom",
           "lang": "en",
-          "desc": "分布式数据库一致性测试"
+          "desc": "分布式数据库一致性测试",
+          "descEn": "Consistency testing of distributed databases"
         },
         {
           "title": "Daniel Lemire",
           "url": "https://lemire.me/blog/feed/",
           "lang": "en",
-          "desc": "性能优化与算法"
+          "desc": "性能优化与算法",
+          "descEn": "Performance optimization and algorithms"
         },
         {
           "title": "Overreacted",
           "url": "https://overreacted.io/rss.xml",
           "lang": "en",
-          "desc": "Dan Abramov 谈 React 与编程"
+          "desc": "Dan Abramov 谈 React 与编程",
+          "descEn": "Dan Abramov on React and programming"
         },
         {
           "title": "Josh Comeau",
           "url": "https://www.joshwcomeau.com/rss.xml",
           "lang": "en",
-          "desc": "交互式前端教程"
+          "desc": "交互式前端教程",
+          "descEn": "Interactive front-end tutorials"
         },
         {
           "title": "Eli Bendersky",
           "url": "https://eli.thegreenplace.net/feeds/all.atom.xml",
           "lang": "en",
-          "desc": "编译器与系统编程"
+          "desc": "编译器与系统编程",
+          "descEn": "Compilers and systems programming"
         },
         {
           "title": "Jake Archibald",
           "url": "https://jakearchibald.com/posts.rss",
           "lang": "en",
-          "desc": "Web 平台深度解析"
+          "desc": "Web 平台深度解析",
+          "descEn": "Deep dives into the web platform"
         },
         {
           "title": "Murat Demirbas",
           "url": "https://muratbuffalo.blogspot.com/feeds/posts/default",
           "lang": "en",
-          "desc": "分布式系统论文精读"
+          "desc": "分布式系统论文精读",
+          "descEn": "Close readings of distributed systems papers"
         },
         {
           "title": "Cloudflare Blog",
           "url": "https://blog.cloudflare.com/rss/",
           "lang": "en",
-          "desc": "网络与基础设施深度技术文"
+          "desc": "网络与基础设施深度技术文",
+          "descEn": "In-depth technical posts on networking and infrastructure"
         },
         {
           "title": "Ink & Switch",
           "url": "https://www.inkandswitch.com/index.xml",
           "lang": "en",
-          "desc": "本地优先与工具研究实验室"
+          "desc": "本地优先与工具研究实验室",
+          "descEn": "Research lab for local-first software and tools"
         },
         {
           "title": "GitHub Engineering",
           "url": "https://github.blog/engineering/feed/",
           "lang": "en",
-          "desc": "GitHub 工程博客"
+          "desc": "GitHub 工程博客",
+          "descEn": "GitHub's engineering blog"
         },
         {
           "title": "Jane Street Tech Blog",
           "url": "https://blog.janestreet.com/feed.xml",
           "lang": "en",
-          "desc": "函数式编程与交易系统"
+          "desc": "函数式编程与交易系统",
+          "descEn": "Functional programming and trading systems"
         },
         {
           "title": "Russ Cox",
           "url": "https://research.swtch.com/feed.atom",
           "lang": "en",
-          "desc": "Go 负责人的经典技术长文"
+          "desc": "Go 负责人的经典技术长文",
+          "descEn": "Classic long-form technical essays from the Go lead"
         },
         {
           "title": "Thorsten Ball · Register Spill",
           "url": "https://registerspill.thorstenball.com/feed",
           "lang": "en",
-          "desc": "编程、AI 与职业思考"
+          "desc": "编程、AI 与职业思考",
+          "descEn": "Programming, AI and career reflections"
         },
         {
           "title": "Marc Brooker",
           "url": "https://brooker.co.za/blog/rss.xml",
           "lang": "en",
-          "desc": "AWS 工程师谈分布式系统"
+          "desc": "AWS 工程师谈分布式系统",
+          "descEn": "An AWS engineer on distributed systems"
         },
         {
           "title": "Phil Eaton",
           "url": "https://notes.eatonphil.com/rss.xml",
           "lang": "en",
-          "desc": "数据库与编译器"
+          "desc": "数据库与编译器",
+          "descEn": "Databases and compilers"
         },
         {
           "title": "Krebs on Security",
           "url": "https://krebsonsecurity.com/feed/",
           "lang": "en",
-          "desc": "安全调查记者 Brian Krebs"
+          "desc": "安全调查记者 Brian Krebs",
+          "descEn": "Security investigative reporter Brian Krebs"
         },
         {
           "title": "卡瓦邦噶！",
@@ -776,6 +865,7 @@
           "url": "https://www.schneier.com/feed/atom/",
           "lang": "en",
           "desc": "安全学者 Bruce Schneier",
+          "descEn": "Security expert Bruce Schneier",
           "tags": [
             "guarded"
           ]
@@ -785,6 +875,7 @@
           "url": "https://rachelbythebay.com/w/atom.xml",
           "lang": "en",
           "desc": "运维老兵的事故复盘",
+          "descEn": "Incident write-ups from a veteran sysadmin",
           "tags": [
             "unverified"
           ]
@@ -794,6 +885,7 @@
           "url": "https://lobste.rs/rss",
           "lang": "en",
           "desc": "高质量技术社区链接",
+          "descEn": "High-quality tech community links",
           "tags": [
             "unverified"
           ]
@@ -803,103 +895,121 @@
     {
       "id": "science",
       "title": "科学与数学",
+      "titleEn": "Science and math",
       "desc": "基础科学、数学与进步研究",
+      "descEn": "Basic science, mathematics and progress studies",
       "feeds": [
         {
           "title": "Math ∩ Programming",
           "url": "https://www.jeremykun.com/index.xml",
           "lang": "en",
-          "desc": "把数学讲给程序员"
+          "desc": "把数学讲给程序员",
+          "descEn": "Math explained for programmers"
         },
         {
           "title": "Our World in Data",
           "url": "https://ourworldindata.org/atom.xml",
           "lang": "en",
-          "desc": "用数据理解世界的大问题"
+          "desc": "用数据理解世界的大问题",
+          "descEn": "Understanding the world's big problems through data"
         },
         {
           "title": "Nautilus",
           "url": "https://nautil.us/feed/",
           "lang": "en",
-          "desc": "科学与人文交叉的长文"
+          "desc": "科学与人文交叉的长文",
+          "descEn": "Long-form essays where science meets the humanities"
         },
         {
           "title": "Nature News",
           "url": "https://www.nature.com/nature.rss",
           "lang": "en",
-          "desc": "《自然》期刊"
+          "desc": "《自然》期刊",
+          "descEn": "News from the journal Nature"
         },
         {
           "title": "Quanta Magazine",
           "url": "https://api.quantamagazine.org/feed/",
           "lang": "en",
-          "desc": "数学与基础科学的深度报道"
+          "desc": "数学与基础科学的深度报道",
+          "descEn": "In-depth coverage of math and basic science"
         },
         {
           "title": "Carbon Brief",
           "url": "https://www.carbonbrief.org/feed",
           "lang": "en",
-          "desc": "气候科学与政策"
+          "desc": "气候科学与政策",
+          "descEn": "Climate science and policy"
         },
         {
           "title": "Experimental History",
           "url": "https://www.experimental-history.com/feed",
           "lang": "en",
-          "desc": "Adam Mastroianni 谈科学与心理"
+          "desc": "Adam Mastroianni 谈科学与心理",
+          "descEn": "Adam Mastroianni on science and psychology"
         },
         {
           "title": "Knowable Magazine",
           "url": "https://knowablemagazine.org/rss",
           "lang": "en",
-          "desc": "学术综述背后的科学故事"
+          "desc": "学术综述背后的科学故事",
+          "descEn": "The science stories behind academic reviews"
         },
         {
           "title": "Data Colada",
           "url": "https://datacolada.org/feed",
           "lang": "en",
-          "desc": "心理学研究方法与学术打假"
+          "desc": "心理学研究方法与学术打假",
+          "descEn": "Research methods in psychology and exposing academic fraud"
         },
         {
           "title": "Construction Physics",
           "url": "https://www.construction-physics.com/feed",
           "lang": "en",
-          "desc": "建造、能源与工业的物理约束"
+          "desc": "建造、能源与工业的物理约束",
+          "descEn": "The physical constraints of construction, energy and industry"
         },
         {
           "title": "FlowingData",
           "url": "https://flowingdata.com/feed",
           "lang": "en",
-          "desc": "数据可视化"
+          "desc": "数据可视化",
+          "descEn": "Data visualization"
         },
         {
           "title": "Not Even Wrong",
           "url": "https://www.math.columbia.edu/~woit/wordpress/?feed=rss2",
           "lang": "en",
-          "desc": "数学物理与弦论批评"
+          "desc": "数学物理与弦论批评",
+          "descEn": "Mathematical physics and criticism of string theory"
         },
         {
           "title": "Backreaction",
           "url": "https://backreaction.blogspot.com/feeds/posts/default",
           "lang": "en",
-          "desc": "物理学家 Sabine Hossenfelder"
+          "desc": "物理学家 Sabine Hossenfelder",
+          "descEn": "Physicist Sabine Hossenfelder"
         },
         {
           "title": "Works in Progress",
           "url": "https://www.worksinprogress.news/feed",
           "lang": "en",
-          "desc": "关于进步的思想杂志"
+          "desc": "关于进步的思想杂志",
+          "descEn": "A magazine of ideas about progress"
         },
         {
           "title": "Asterisk",
           "url": "https://asteriskmag.com/feed",
           "lang": "en",
-          "desc": "科学、进步与政策的季刊"
+          "desc": "科学、进步与政策的季刊",
+          "descEn": "A quarterly on science, progress and policy"
         },
         {
           "title": "Eric Topol · Ground Truths",
           "url": "https://erictopol.substack.com/feed",
           "lang": "en",
-          "desc": "医学前沿解读"
+          "desc": "医学前沿解读",
+          "descEn": "Commentary on frontier medicine"
         },
         {
           "title": "原理",
@@ -932,7 +1042,8 @@
           "title": "Statistical Modeling",
           "url": "https://statmodeling.stat.columbia.edu/feed/",
           "lang": "en",
-          "desc": "Andrew Gelman 的统计学博客"
+          "desc": "Andrew Gelman 的统计学博客",
+          "descEn": "Andrew Gelman's statistics blog"
         },
         {
           "title": "返朴",
@@ -1001,7 +1112,8 @@
           "title": "In the Pipeline",
           "url": "https://www.science.org/blogs/pipeline/feed",
           "lang": "en",
-          "desc": "Derek Lowe 谈药物研发"
+          "desc": "Derek Lowe 谈药物研发",
+          "descEn": "Derek Lowe on drug discovery"
         },
         {
           "title": "卢昌海的个人主页",
@@ -1026,6 +1138,7 @@
           "url": "https://terrytao.wordpress.com/feed/",
           "lang": "en",
           "desc": "菲尔兹奖得主陶哲轩的数学博客",
+          "descEn": "Fields Medalist Terence Tao's math blog",
           "tags": [
             "guarded"
           ]
@@ -1035,6 +1148,7 @@
           "url": "https://scottaaronson.blog/?feed=rss2",
           "lang": "en",
           "desc": "Scott Aaronson 谈量子计算与复杂性",
+          "descEn": "Scott Aaronson on quantum computing and complexity",
           "tags": [
             "guarded"
           ]
@@ -1044,6 +1158,7 @@
           "url": "https://johncarlosbaez.wordpress.com/feed/",
           "lang": "en",
           "desc": "数学物理学家 John Baez",
+          "descEn": "Mathematical physicist John Baez",
           "tags": [
             "guarded"
           ]
@@ -1053,6 +1168,7 @@
           "url": "https://rjlipton.com/feed/",
           "lang": "en",
           "desc": "理论计算机科学",
+          "descEn": "Theoretical computer science",
           "tags": [
             "guarded"
           ]
@@ -1062,6 +1178,7 @@
           "url": "https://slimemoldtimemold.com/feed/",
           "lang": "en",
           "desc": "非主流科学研究",
+          "descEn": "Unconventional scientific research",
           "tags": [
             "guarded"
           ]
@@ -1070,13 +1187,15 @@
           "title": "Ethan Siegel · Starts With a Bang",
           "url": "https://startswithabang.substack.com/feed",
           "lang": "en",
-          "desc": "天体物理科普"
+          "desc": "天体物理科普",
+          "descEn": "Popular astrophysics"
         },
         {
           "title": "Roots of Progress",
           "url": "https://rootsofprogress.org/feed.xml",
           "lang": "en",
           "desc": "技术与工业进步史",
+          "descEn": "History of technological and industrial progress",
           "tags": [
             "guarded"
           ]
@@ -1086,79 +1205,93 @@
     {
       "id": "economics",
       "title": "经济与投资",
+      "titleEn": "Economics and investing",
       "desc": "宏观、金融与投资常识",
+      "descEn": "Macro, finance and investing basics",
       "feeds": [
         {
           "title": "Chartbook",
           "url": "https://adamtooze.substack.com/feed",
           "lang": "en",
-          "desc": "Adam Tooze 的全球经济史视角"
+          "desc": "Adam Tooze 的全球经济史视角",
+          "descEn": "Adam Tooze's global economic history lens"
         },
         {
           "title": "Paul Krugman",
           "url": "https://paulkrugman.substack.com/feed",
           "lang": "en",
-          "desc": "诺奖经济学家的时评"
+          "desc": "诺奖经济学家的时评",
+          "descEn": "Commentary from a Nobel-winning economist"
         },
         {
           "title": "Noahpinion",
           "url": "https://www.noahpinion.blog/feed",
           "lang": "en",
-          "desc": "Noah Smith 谈经济与科技"
+          "desc": "Noah Smith 谈经济与科技",
+          "descEn": "Noah Smith on economics and technology"
         },
         {
           "title": "Apricitas Economics",
           "url": "https://www.apricitas.io/feed",
           "lang": "en",
-          "desc": "数据驱动的宏观经济分析"
+          "desc": "数据驱动的宏观经济分析",
+          "descEn": "Data-driven macroeconomic analysis"
         },
         {
           "title": "Slow Boring",
           "url": "https://www.slowboring.com/feed",
           "lang": "en",
-          "desc": "Matt Yglesias 的政策分析"
+          "desc": "Matt Yglesias 的政策分析",
+          "descEn": "Matt Yglesias's policy analysis"
         },
         {
           "title": "Marginal Revolution",
           "url": "https://marginalrevolution.com/feed",
           "lang": "en",
-          "desc": "Tyler Cowen 的经济学日更"
+          "desc": "Tyler Cowen 的经济学日更",
+          "descEn": "Tyler Cowen's daily economics blog"
         },
         {
           "title": "Net Interest",
           "url": "https://www.netinterest.co/feed",
           "lang": "en",
-          "desc": "Marc Rubinstein 谈金融业"
+          "desc": "Marc Rubinstein 谈金融业",
+          "descEn": "Marc Rubinstein on the financial industry"
         },
         {
           "title": "Bits about Money",
           "url": "https://www.bitsaboutmoney.com/archive/rss/",
           "lang": "en",
-          "desc": "patio11 谈金融基础设施"
+          "desc": "patio11 谈金融基础设施",
+          "descEn": "patio11 on financial infrastructure"
         },
         {
           "title": "Liberty Street Economics",
           "url": "https://libertystreeteconomics.newyorkfed.org/feed/",
           "lang": "en",
-          "desc": "纽约联储研究员博客"
+          "desc": "纽约联储研究员博客",
+          "descEn": "Blog of New York Fed researchers"
         },
         {
           "title": "A Wealth of Common Sense",
           "url": "https://awealthofcommonsense.com/feed/",
           "lang": "en",
-          "desc": "Ben Carlson 谈投资常识"
+          "desc": "Ben Carlson 谈投资常识",
+          "descEn": "Ben Carlson on common-sense investing"
         },
         {
           "title": "Kyla Scanlon",
           "url": "https://kyla.substack.com/feed",
           "lang": "en",
-          "desc": "年轻一代的经济学解读"
+          "desc": "年轻一代的经济学解读",
+          "descEn": "Economics explained for a younger generation"
         },
         {
           "title": "Aswath Damodaran",
           "url": "https://aswathdamodaran.blogspot.com/feeds/posts/default",
           "lang": "en",
-          "desc": "估值之父的公司估值"
+          "desc": "估值之父的公司估值",
+          "descEn": "Company valuation from the dean of valuation"
         },
         {
           "title": "中国金融四十人论坛",
@@ -1236,7 +1369,8 @@
           "title": "Collab Fund · Morgan Housel",
           "url": "http://feeds.feedburner.com/collabfund",
           "lang": "en",
-          "desc": "《金钱心理学》作者的随笔"
+          "desc": "《金钱心理学》作者的随笔",
+          "descEn": "Essays from the author of The Psychology of Money"
         },
         {
           "title": "半导体行业观察",
@@ -1261,6 +1395,7 @@
           "url": "https://conversableeconomist.com/feed/",
           "lang": "en",
           "desc": "Timothy Taylor 的经济学通俗解读",
+          "descEn": "Timothy Taylor's accessible take on economics",
           "tags": [
             "guarded"
           ]
@@ -1269,104 +1404,122 @@
           "title": "Tim Harford",
           "url": "https://timharford.com/feed/",
           "lang": "en",
-          "desc": "卧底经济学家"
+          "desc": "卧底经济学家",
+          "descEn": "The Undercover Economist"
         }
       ]
     },
     {
       "id": "business",
       "title": "科技商业与创业",
+      "titleEn": "Tech business and startups",
       "desc": "创投、公司研究与产业深度",
+      "descEn": "Venture capital, company research and industry deep dives",
       "feeds": [
         {
           "title": "Paul Graham",
           "url": "https://raw.githubusercontent.com/Olshansk/pgessays-rss/main/feed.xml",
           "lang": "en",
-          "desc": "YC 创始人的随笔"
+          "desc": "YC 创始人的随笔",
+          "descEn": "Essays from the founder of YC"
         },
         {
           "title": "Not Boring",
           "url": "https://www.notboring.co/feed",
           "lang": "en",
-          "desc": "Packy McCormick 的商业长文"
+          "desc": "Packy McCormick 的商业长文",
+          "descEn": "Packy McCormick's long-form business essays"
         },
         {
           "title": "Tomasz Tunguz",
           "url": "https://tomtunguz.com/index.xml",
           "lang": "en",
-          "desc": "数据视角的风险投资"
+          "desc": "数据视角的风险投资",
+          "descEn": "Venture capital through a data lens"
         },
         {
           "title": "Elad Gil",
           "url": "https://blog.eladgil.com/feed",
           "lang": "en",
-          "desc": "高增长公司打法"
+          "desc": "高增长公司打法",
+          "descEn": "Playbooks for high-growth companies"
         },
         {
           "title": "Commoncog",
           "url": "https://commoncog.com/rss/",
           "lang": "en",
-          "desc": "商业专长与决策"
+          "desc": "商业专长与决策",
+          "descEn": "Business expertise and decision-making"
         },
         {
           "title": "Sam Altman",
           "url": "https://blog.samaltman.com/posts.atom",
           "lang": "en",
-          "desc": "OpenAI CEO 的博客"
+          "desc": "OpenAI CEO 的博客",
+          "descEn": "Blog of the OpenAI CEO"
         },
         {
           "title": "Andrew Chen",
           "url": "https://andrewchen.substack.com/feed",
           "lang": "en",
-          "desc": "增长与网络效应"
+          "desc": "增长与网络效应",
+          "descEn": "Growth and network effects"
         },
         {
           "title": "a16z",
           "url": "https://a16z.substack.com/feed",
           "lang": "en",
-          "desc": "a16z 观点"
+          "desc": "a16z 观点",
+          "descEn": "Perspectives from a16z"
         },
         {
           "title": "Y Combinator Blog",
           "url": "https://www.ycombinator.com/blog/rss",
           "lang": "en",
-          "desc": "YC 官方博客"
+          "desc": "YC 官方博客",
+          "descEn": "The official YC blog"
         },
         {
           "title": "MIT Technology Review",
           "url": "https://www.technologyreview.com/feed/",
           "lang": "en",
-          "desc": "麻省理工科技评论"
+          "desc": "麻省理工科技评论",
+          "descEn": "MIT's technology magazine"
         },
         {
           "title": "Benedict Evans",
           "url": "https://www.ben-evans.com/benedictevans?format=rss",
           "lang": "en",
-          "desc": "科技行业分析师"
+          "desc": "科技行业分析师",
+          "descEn": "Tech industry analyst"
         },
         {
           "title": "Daring Fireball",
           "url": "https://daringfireball.net/feeds/main",
           "lang": "en",
-          "desc": "John Gruber 的 Apple 生态评论"
+          "desc": "John Gruber 的 Apple 生态评论",
+          "descEn": "John Gruber on the Apple ecosystem"
         },
         {
           "title": "Kevin Kelly · The Technium",
           "url": "https://kk.org/thetechnium/feed/",
           "lang": "en",
-          "desc": "《失控》作者的技术哲学"
+          "desc": "《失控》作者的技术哲学",
+          "descEn": "Philosophy of technology from the author of Out of Control"
         },
         {
           "title": "First Round Review",
           "url": "https://review.firstround.com/glossary/rss/",
           "lang": "en",
-          "desc": "创业公司实操手册"
+          "desc": "创业公司实操手册",
+          "descEn": "Practical playbooks for startups"
         },
         {
           "title": "ChinaTalk",
           "url": "https://www.chinatalk.media/feed",
           "lang": "en",
-          "desc": "中美科技与政策"
+          "desc": "中美科技与政策",
+          "descEn": "US-China technology and policy"
         },
         {
           "title": "42章经",
@@ -1477,13 +1630,15 @@
           "title": "Dan Wang",
           "url": "https://danwang.co/feed/",
           "lang": "en",
-          "desc": "中美科技与制造业观察"
+          "desc": "中美科技与制造业观察",
+          "descEn": "Observations on US-China tech and manufacturing"
         },
         {
           "title": "Stratechery",
           "url": "https://stratechery.com/feed/",
           "lang": "en",
           "desc": "Ben Thompson 的科技商业分析",
+          "descEn": "Ben Thompson's analysis of tech business",
           "tags": [
             "guarded"
           ]
@@ -1493,6 +1648,7 @@
           "url": "https://steveblank.com/feed/",
           "lang": "en",
           "desc": "精益创业之父",
+          "descEn": "The father of the Lean Startup",
           "tags": [
             "guarded"
           ]
@@ -1502,6 +1658,7 @@
           "url": "https://restofworld.org/feed/latest",
           "lang": "en",
           "desc": "非西方世界的科技报道",
+          "descEn": "Tech reporting from outside the Western world",
           "tags": [
             "guarded"
           ]
@@ -1511,97 +1668,114 @@
     {
       "id": "product-design",
       "title": "产品、设计与创作",
+      "titleEn": "Product, design and craft",
       "desc": "产品方法、体验设计与创作者",
+      "descEn": "Product methods, experience design and creators",
       "feeds": [
         {
           "title": "Lenny's Newsletter",
           "url": "https://www.lennysnewsletter.com/feed",
           "lang": "en",
-          "desc": "产品经理与增长圣经"
+          "desc": "产品经理与增长圣经",
+          "descEn": "The go-to guide for product managers and growth"
         },
         {
           "title": "Smashing Magazine",
           "url": "https://www.smashingmagazine.com/feed/",
           "lang": "en",
-          "desc": "前端与设计"
+          "desc": "前端与设计",
+          "descEn": "Front-end development and design"
         },
         {
           "title": "John Cutler",
           "url": "https://cutlefish.substack.com/feed",
           "lang": "en",
-          "desc": "产品运营与组织"
+          "desc": "产品运营与组织",
+          "descEn": "Product operations and organizations"
         },
         {
           "title": "Elena Verna",
           "url": "https://www.elenaverna.com/feed",
           "lang": "en",
-          "desc": "产品驱动增长"
+          "desc": "产品驱动增长",
+          "descEn": "Product-led growth"
         },
         {
           "title": "Growth Unhinged",
           "url": "https://kylepoyar.substack.com/feed",
           "lang": "en",
-          "desc": "Kyle Poyar 的 SaaS 增长"
+          "desc": "Kyle Poyar 的 SaaS 增长",
+          "descEn": "Kyle Poyar on SaaS growth"
         },
         {
           "title": "SVPG · Marty Cagan",
           "url": "https://www.svpg.com/feed/",
           "lang": "en",
-          "desc": "《启示录》作者谈产品管理"
+          "desc": "《启示录》作者谈产品管理",
+          "descEn": "The author of Inspired on product management"
         },
         {
           "title": "LukeW",
           "url": "https://www.lukew.com/ff/rss.xml",
           "lang": "en",
-          "desc": "交互设计师 Luke Wroblewski"
+          "desc": "交互设计师 Luke Wroblewski",
+          "descEn": "Interaction designer Luke Wroblewski"
         },
         {
           "title": "The Looking Glass · Julie Zhuo",
           "url": "https://lg.substack.com/feed",
           "lang": "en",
-          "desc": "前 Facebook 设计 VP 谈管理"
+          "desc": "前 Facebook 设计 VP 谈管理",
+          "descEn": "Former Facebook VP of Design on management"
         },
         {
           "title": "Nielsen Norman Group",
           "url": "https://www.nngroup.com/feed/rss/",
           "lang": "en",
-          "desc": "用户体验研究权威"
+          "desc": "用户体验研究权威",
+          "descEn": "The authority on user experience research"
         },
         {
           "title": "Robin Sloan",
           "url": "https://www.robinsloan.com/feed.xml",
           "lang": "en",
-          "desc": "作家与工具匠人"
+          "desc": "作家与工具匠人",
+          "descEn": "Writer and toolmaker"
         },
         {
           "title": "Maggie Appleton",
           "url": "https://maggieappleton.com/rss.xml",
           "lang": "en",
-          "desc": "视觉化思考与数字花园"
+          "desc": "视觉化思考与数字花园",
+          "descEn": "Visual thinking and digital gardens"
         },
         {
           "title": "The Honest Broker",
           "url": "https://www.honest-broker.com/feed",
           "lang": "en",
-          "desc": "Ted Gioia 谈音乐与文化"
+          "desc": "Ted Gioia 谈音乐与文化",
+          "descEn": "Ted Gioia on music and culture"
         },
         {
           "title": "Craig Mod",
           "url": "https://craigmod.com/index.xml",
           "lang": "en",
-          "desc": "出版、行走与创作"
+          "desc": "出版、行走与创作",
+          "descEn": "Publishing, walking and making things"
         },
         {
           "title": "Forte Labs",
           "url": "https://fortelabs.com/feed/",
           "lang": "en",
-          "desc": "第二大脑方法论"
+          "desc": "第二大脑方法论",
+          "descEn": "The Second Brain method"
         },
         {
           "title": "Sidebar",
           "url": "https://sidebar.io/feed.xml",
           "lang": "en",
-          "desc": "每日五条设计好文"
+          "desc": "每日五条设计好文",
+          "descEn": "Five great design links every day"
         },
         {
           "title": "人人都是产品经理",
@@ -1643,13 +1817,15 @@
           "title": "Ness Labs",
           "url": "https://nesslabs.com/feed",
           "lang": "en",
-          "desc": "元认知与工作方法"
+          "desc": "元认知与工作方法",
+          "descEn": "Metacognition and ways of working"
         },
         {
           "title": "Austin Kleon",
           "url": "https://austinkleon.com/feed/",
           "lang": "en",
-          "desc": "《偷师学艺》作者的创作笔记"
+          "desc": "《偷师学艺》作者的创作笔记",
+          "descEn": "Creative notes from the author of Steal Like an Artist"
         },
         {
           "title": "刀法研究所",
@@ -1689,6 +1865,7 @@
           "url": "https://alistapart.com/main/feed/",
           "lang": "en",
           "desc": "Web 设计经典杂志",
+          "descEn": "A classic web design magazine",
           "tags": [
             "guarded"
           ]
@@ -1698,73 +1875,86 @@
     {
       "id": "ideas",
       "title": "思想与人文",
+      "titleEn": "Ideas and humanities",
       "desc": "哲学、文学与长篇思想文章",
+      "descEn": "Philosophy, literature and long-form essays",
       "feeds": [
         {
           "title": "Aeon",
           "url": "https://aeon.co/feed.rss",
           "lang": "en",
-          "desc": "哲学与思想长文"
+          "desc": "哲学与思想长文",
+          "descEn": "Long-form essays on philosophy and ideas"
         },
         {
           "title": "Farnam Street",
           "url": "https://fs.blog/feed/",
           "lang": "en",
-          "desc": "思维模型与决策"
+          "desc": "思维模型与决策",
+          "descEn": "Mental models and decision-making"
         },
         {
           "title": "Wait But Why",
           "url": "https://waitbutwhy.com/feed",
           "lang": "en",
-          "desc": "Tim Urban 的超长篇深度文章"
+          "desc": "Tim Urban 的超长篇深度文章",
+          "descEn": "Tim Urban's very long deep dives"
         },
         {
           "title": "Astral Codex Ten",
           "url": "https://www.astralcodexten.com/feed",
           "lang": "en",
-          "desc": "Scott Alexander 的理性主义长文"
+          "desc": "Scott Alexander 的理性主义长文",
+          "descEn": "Scott Alexander's long rationalist essays"
         },
         {
           "title": "Psyche",
           "url": "https://psyche.co/feed",
           "lang": "en",
-          "desc": "心理与人生的思想文章"
+          "desc": "心理与人生的思想文章",
+          "descEn": "Essays on psychology and the human condition"
         },
         {
           "title": "Overcoming Bias",
           "url": "https://www.overcomingbias.com/feed",
           "lang": "en",
-          "desc": "Robin Hanson 的反直觉思考"
+          "desc": "Robin Hanson 的反直觉思考",
+          "descEn": "Robin Hanson's counterintuitive thinking"
         },
         {
           "title": "Escaping Flatland",
           "url": "https://www.henrikkarlsson.xyz/feed",
           "lang": "en",
-          "desc": "Henrik Karlsson 谈学习与创造"
+          "desc": "Henrik Karlsson 谈学习与创造",
+          "descEn": "Henrik Karlsson on learning and creativity"
         },
         {
           "title": "The Marginalian",
           "url": "https://www.themarginalian.org/feed/",
           "lang": "en",
-          "desc": "Maria Popova 的人文阅读随笔"
+          "desc": "Maria Popova 的人文阅读随笔",
+          "descEn": "Maria Popova's reading notes on the humanities"
         },
         {
           "title": "The Point",
           "url": "https://thepointmag.com/feed/",
           "lang": "en",
-          "desc": "哲学与文化杂志"
+          "desc": "哲学与文化杂志",
+          "descEn": "A magazine of philosophy and culture"
         },
         {
           "title": "Palladium",
           "url": "https://www.palladiummag.com/feed/",
           "lang": "en",
-          "desc": "治理与文明的长文"
+          "desc": "治理与文明的长文",
+          "descEn": "Long-form essays on governance and civilization"
         },
         {
           "title": "Stanford Encyclopedia of Philosophy",
           "url": "https://plato.stanford.edu/rss/sep.xml",
           "lang": "en",
-          "desc": "斯坦福哲学百科新增与修订条目"
+          "desc": "斯坦福哲学百科新增与修订条目",
+          "descEn": "New and revised entries from the Stanford Encyclopedia of Philosophy"
         },
         {
           "title": "理想国imaginist",
@@ -1779,7 +1969,8 @@
           "title": "Literary Hub",
           "url": "https://lithub.com/feed/",
           "lang": "en",
-          "desc": "文学与出版"
+          "desc": "文学与出版",
+          "descEn": "Literature and publishing"
         },
         {
           "title": "单读",
@@ -1794,7 +1985,8 @@
           "title": "The Public Domain Review",
           "url": "https://publicdomainreview.org/rss.xml",
           "lang": "en",
-          "desc": "公版文献中的奇趣历史"
+          "desc": "公版文献中的奇趣历史",
+          "descEn": "Curious history from public domain works"
         },
         {
           "title": "新京报书评周刊",
@@ -1845,7 +2037,8 @@
           "title": "Derek Sivers",
           "url": "https://sive.rs/en.atom",
           "lang": "en",
-          "desc": "极简的人生与创业思考"
+          "desc": "极简的人生与创业思考",
+          "descEn": "Minimalist thoughts on life and business"
         },
         {
           "title": "利维坦",
@@ -1878,7 +2071,8 @@
           "title": "Noema",
           "url": "https://www.noemamag.com/feed/",
           "lang": "en",
-          "desc": "全球思想与技术的大问题"
+          "desc": "全球思想与技术的大问题",
+          "descEn": "The big questions of global thought and technology"
         },
         {
           "title": "槽边往事",
@@ -1900,6 +2094,7 @@
           "url": "https://nav.al/feed",
           "lang": "en",
           "desc": "Naval 谈财富与幸福",
+          "descEn": "Naval on wealth and happiness",
           "tags": [
             "guarded"
           ]
@@ -1909,6 +2104,7 @@
           "url": "https://longreads.com/feed/",
           "lang": "en",
           "desc": "长篇非虚构精选",
+          "descEn": "The best long-form nonfiction",
           "tags": [
             "guarded"
           ]
@@ -1918,25 +2114,30 @@
     {
       "id": "mind",
       "title": "心理、健康与学习",
+      "titleEn": "Mind, health and learning",
       "desc": "循证心理、医学与学习方法",
+      "descEn": "Evidence-based psychology, medicine and learning methods",
       "feeds": [
         {
           "title": "Sensible Medicine",
           "url": "https://www.sensible-med.com/feed",
           "lang": "en",
-          "desc": "循证医学讨论"
+          "desc": "循证医学讨论",
+          "descEn": "Discussions of evidence-based medicine"
         },
         {
           "title": "Barking Up the Wrong Tree",
           "url": "https://bakadesuyo.com/feed/",
           "lang": "en",
-          "desc": "用研究回答人生问题"
+          "desc": "用研究回答人生问题",
+          "descEn": "Answering life's questions with research"
         },
         {
           "title": "Science-Based Medicine",
           "url": "https://sciencebasedmedicine.org/feed/",
           "lang": "en",
-          "desc": "用科学审视医疗"
+          "desc": "用科学审视医疗",
+          "descEn": "Taking a scientific look at medicine"
         },
         {
           "title": "丁香医生",
@@ -1969,13 +2170,15 @@
           "title": "Learning Scientists",
           "url": "https://www.learningscientists.org/blog?format=rss",
           "lang": "en",
-          "desc": "认知心理学家谈有效学习"
+          "desc": "认知心理学家谈有效学习",
+          "descEn": "Cognitive psychologists on effective learning"
         },
         {
           "title": "Scott H. Young",
           "url": "https://www.scotthyoung.com/blog/feed/",
           "lang": "en",
-          "desc": "《超级学习者》作者谈学习方法"
+          "desc": "《超级学习者》作者谈学习方法",
+          "descEn": "The author of Ultralearning on how to learn"
         },
         {
           "title": "范冰的二次学习",
@@ -1999,38 +2202,45 @@
           "title": "Greater Good",
           "url": "https://greatergood.berkeley.edu/rss",
           "lang": "en",
-          "desc": "伯克利幸福科学"
+          "desc": "伯克利幸福科学",
+          "descEn": "The science of well-being from Berkeley"
         },
         {
           "title": "Stronger by Science",
           "url": "https://www.strongerbyscience.com/feed/",
           "lang": "en",
-          "desc": "循证健身与营养"
+          "desc": "循证健身与营养",
+          "descEn": "Evidence-based fitness and nutrition"
         }
       ]
     },
     {
       "id": "society",
       "title": "历史、社会与世界",
+      "titleEn": "History, society and the world",
       "desc": "历史、国际与非虚构",
+      "descEn": "History, world affairs and nonfiction",
       "feeds": [
         {
           "title": "Foreign Affairs",
           "url": "https://www.foreignaffairs.com/rss.xml",
           "lang": "en",
-          "desc": "《外交事务》"
+          "desc": "《外交事务》",
+          "descEn": "The journal Foreign Affairs"
         },
         {
           "title": "ProPublica",
           "url": "https://www.propublica.org/feeds/propublica/main",
           "lang": "en",
-          "desc": "非营利调查报道"
+          "desc": "非营利调查报道",
+          "descEn": "Nonprofit investigative journalism"
         },
         {
           "title": "Pekingnology",
           "url": "https://www.pekingnology.com/feed",
           "lang": "en",
-          "desc": "中国观察"
+          "desc": "中国观察",
+          "descEn": "Observing China"
         },
         {
           "title": "九边",
@@ -2054,7 +2264,8 @@
           "title": "Sinification",
           "url": "https://www.sinification.com/feed",
           "lang": "en",
-          "desc": "中国思想家文章英译"
+          "desc": "中国思想家文章英译",
+          "descEn": "English translations of Chinese thinkers"
         },
         {
           "title": "谷雨实验室",
@@ -2114,7 +2325,8 @@
           "title": "Lawfare",
           "url": "https://www.lawfaremedia.org/feeds/articles",
           "lang": "en",
-          "desc": "国家安全与法律"
+          "desc": "国家安全与法律",
+          "descEn": "National security and the law"
         },
         {
           "title": "刑辩人在路上",
@@ -2127,6 +2339,7 @@
           "url": "https://acoup.blog/feed/",
           "lang": "en",
           "desc": "历史学者 Bret Devereaux 谈古代战争与社会",
+          "descEn": "Historian Bret Devereaux on ancient warfare and society",
           "tags": [
             "guarded"
           ]
@@ -2136,6 +2349,7 @@
           "url": "https://warontherocks.com/feed/",
           "lang": "en",
           "desc": "战略与安全",
+          "descEn": "Strategy and security",
           "tags": [
             "guarded"
           ]
@@ -2144,7 +2358,8 @@
           "title": "Peter Turchin",
           "url": "https://peterturchin.com/feed/",
           "lang": "en",
-          "desc": "历史动力学"
+          "desc": "历史动力学",
+          "descEn": "Cliodynamics, the science of history"
         }
       ]
     },
@@ -2308,13 +2523,16 @@
     {
       "id": "media",
       "title": "国际媒体与杂志",
+      "titleEn": "International media and magazines",
       "desc": "报刊按栏目订阅，优先低频的深度栏目",
+      "descEn": "Publications by section, favoring low-frequency in-depth sections",
       "feeds": [
         {
           "title": "The Economist · Leaders",
           "url": "https://www.economist.com/leaders/rss.xml",
           "lang": "en",
           "desc": "《经济学人》社论",
+          "descEn": "The Economist's editorials",
           "tags": [
             "paywall"
           ]
@@ -2324,6 +2542,7 @@
           "url": "https://www.economist.com/briefing/rss.xml",
           "lang": "en",
           "desc": "《经济学人》深度专题",
+          "descEn": "The Economist's in-depth briefings",
           "tags": [
             "paywall"
           ]
@@ -2333,6 +2552,7 @@
           "url": "https://www.economist.com/finance-and-economics/rss.xml",
           "lang": "en",
           "desc": "《经济学人》财经版",
+          "descEn": "The Economist's finance section",
           "tags": [
             "paywall"
           ]
@@ -2342,6 +2562,7 @@
           "url": "https://www.economist.com/science-and-technology/rss.xml",
           "lang": "en",
           "desc": "《经济学人》科技版",
+          "descEn": "The Economist's science and technology section",
           "tags": [
             "paywall"
           ]
@@ -2351,6 +2572,7 @@
           "url": "https://www.economist.com/china/rss.xml",
           "lang": "en",
           "desc": "《经济学人》中国版块",
+          "descEn": "The Economist's China section",
           "tags": [
             "paywall"
           ]
@@ -2360,6 +2582,7 @@
           "url": "https://www.economist.com/culture/rss.xml",
           "lang": "en",
           "desc": "《经济学人》文化与书评",
+          "descEn": "The Economist on culture and books",
           "tags": [
             "paywall"
           ]
@@ -2369,6 +2592,7 @@
           "url": "https://www.economist.com/the-world-this-week/rss.xml",
           "lang": "en",
           "desc": "《经济学人》一周要闻",
+          "descEn": "The Economist's weekly news roundup",
           "tags": [
             "paywall"
           ]
@@ -2378,6 +2602,7 @@
           "url": "https://www.economist.com/graphic-detail/rss.xml",
           "lang": "en",
           "desc": "《经济学人》数据图表",
+          "descEn": "The Economist's data and charts",
           "tags": [
             "paywall"
           ]
@@ -2387,6 +2612,7 @@
           "url": "https://www.newyorker.com/feed/magazine/rss",
           "lang": "en",
           "desc": "《纽约客》每周杂志",
+          "descEn": "The New Yorker's weekly magazine",
           "tags": [
             "paywall"
           ]
@@ -2396,6 +2622,7 @@
           "url": "https://www.newyorker.com/feed/news",
           "lang": "en",
           "desc": "《纽约客》时评",
+          "descEn": "The New Yorker's commentary",
           "tags": [
             "paywall"
           ]
@@ -2405,6 +2632,7 @@
           "url": "https://www.newyorker.com/feed/culture",
           "lang": "en",
           "desc": "《纽约客》文化",
+          "descEn": "The New Yorker on culture",
           "tags": [
             "paywall"
           ]
@@ -2414,6 +2642,7 @@
           "url": "https://feeds.bloomberg.com/businessweek/news.rss",
           "lang": "en",
           "desc": "《彭博商业周刊》",
+          "descEn": "Bloomberg Businessweek",
           "tags": [
             "paywall"
           ]
@@ -2423,6 +2652,7 @@
           "url": "https://feeds.bloomberg.com/technology/news.rss",
           "lang": "en",
           "desc": "彭博科技",
+          "descEn": "Bloomberg technology news",
           "tags": [
             "paywall"
           ]
@@ -2432,6 +2662,7 @@
           "url": "https://feeds.bloomberg.com/bview/news.rss",
           "lang": "en",
           "desc": "彭博观点",
+          "descEn": "Bloomberg opinion",
           "tags": [
             "paywall",
             "frequent"
@@ -2442,6 +2673,7 @@
           "url": "https://www.ft.com/the-big-read?format=rss",
           "lang": "en",
           "desc": "《金融时报》长篇深度",
+          "descEn": "The Financial Times' long-form deep dives",
           "tags": [
             "paywall"
           ]
@@ -2451,6 +2683,7 @@
           "url": "https://www.ft.com/opinion?format=rss",
           "lang": "en",
           "desc": "《金融时报》评论",
+          "descEn": "The Financial Times' opinion pieces",
           "tags": [
             "paywall",
             "frequent"
@@ -2461,6 +2694,7 @@
           "url": "https://rss.nytimes.com/services/xml/rss/nyt/Magazine.xml",
           "lang": "en",
           "desc": "《纽约时报杂志》",
+          "descEn": "The New York Times Magazine",
           "tags": [
             "paywall"
           ]
@@ -2470,6 +2704,7 @@
           "url": "https://rss.nytimes.com/services/xml/rss/nyt/Opinion.xml",
           "lang": "en",
           "desc": "《纽约时报》观点",
+          "descEn": "The New York Times' opinion section",
           "tags": [
             "paywall",
             "frequent"
@@ -2480,6 +2715,7 @@
           "url": "https://rss.nytimes.com/services/xml/rss/nyt/Science.xml",
           "lang": "en",
           "desc": "《纽约时报》科学",
+          "descEn": "The New York Times on science",
           "tags": [
             "paywall"
           ]
@@ -2489,6 +2725,7 @@
           "url": "https://rss.nytimes.com/services/xml/rss/nyt/Technology.xml",
           "lang": "en",
           "desc": "《纽约时报》科技",
+          "descEn": "The New York Times on technology",
           "tags": [
             "paywall"
           ]
@@ -2498,6 +2735,7 @@
           "url": "https://rss.nytimes.com/services/xml/rss/nyt/Books/Review.xml",
           "lang": "en",
           "desc": "《纽约时报》书评",
+          "descEn": "The New York Times book reviews",
           "tags": [
             "paywall"
           ]
@@ -2506,43 +2744,50 @@
           "title": "The Guardian · The Long Read",
           "url": "https://www.theguardian.com/news/series/the-long-read/rss",
           "lang": "en",
-          "desc": "《卫报》长篇深度"
+          "desc": "《卫报》长篇深度",
+          "descEn": "The Guardian's long-form deep dives"
         },
         {
           "title": "The Guardian · Opinion",
           "url": "https://www.theguardian.com/commentisfree/rss",
           "lang": "en",
-          "desc": "《卫报》评论"
+          "desc": "《卫报》评论",
+          "descEn": "The Guardian's opinion pieces"
         },
         {
           "title": "The Guardian · Books",
           "url": "https://www.theguardian.com/books/rss",
           "lang": "en",
-          "desc": "《卫报》书评"
+          "desc": "《卫报》书评",
+          "descEn": "The Guardian's book reviews"
         },
         {
           "title": "The Guardian · Science",
           "url": "https://www.theguardian.com/science/rss",
           "lang": "en",
-          "desc": "《卫报》科学"
+          "desc": "《卫报》科学",
+          "descEn": "The Guardian on science"
         },
         {
           "title": "The Guardian · Technology",
           "url": "https://www.theguardian.com/technology/rss",
           "lang": "en",
-          "desc": "《卫报》科技"
+          "desc": "《卫报》科技",
+          "descEn": "The Guardian on technology"
         },
         {
           "title": "BBC Future",
           "url": "https://www.bbc.com/future/feed.rss",
           "lang": "en",
-          "desc": "BBC 未来：科学与生活长文"
+          "desc": "BBC 未来：科学与生活长文",
+          "descEn": "BBC Future: long reads on science and life"
         },
         {
           "title": "BBC News · World",
           "url": "https://feeds.bbci.co.uk/news/world/rss.xml",
           "lang": "en",
           "desc": "BBC 国际新闻",
+          "descEn": "BBC world news",
           "tags": [
             "frequent"
           ]
@@ -2551,19 +2796,22 @@
           "title": "BBC News · Science",
           "url": "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml",
           "lang": "en",
-          "desc": "BBC 科学与环境"
+          "desc": "BBC 科学与环境",
+          "descEn": "BBC science and environment"
         },
         {
           "title": "BBC News · Technology",
           "url": "https://feeds.bbci.co.uk/news/technology/rss.xml",
           "lang": "en",
-          "desc": "BBC 科技"
+          "desc": "BBC 科技",
+          "descEn": "BBC technology news"
         },
         {
           "title": "Washington Post · Technology",
           "url": "https://feeds.washingtonpost.com/rss/business/technology",
           "lang": "en",
           "desc": "《华盛顿邮报》科技",
+          "descEn": "The Washington Post on technology",
           "tags": [
             "paywall"
           ]
@@ -2573,6 +2821,7 @@
           "url": "https://feeds.washingtonpost.com/rss/opinions",
           "lang": "en",
           "desc": "《华盛顿邮报》评论",
+          "descEn": "The Washington Post's opinion pieces",
           "tags": [
             "paywall",
             "frequent"
@@ -2583,6 +2832,7 @@
           "url": "https://harpers.org/feed/",
           "lang": "en",
           "desc": "《哈泼斯》杂志",
+          "descEn": "Harper's Magazine",
           "tags": [
             "paywall"
           ]
@@ -2592,6 +2842,7 @@
           "url": "https://www.lrb.co.uk/feeds/rss",
           "lang": "en",
           "desc": "《伦敦书评》",
+          "descEn": "The London Review of Books",
           "tags": [
             "paywall"
           ]
@@ -2601,6 +2852,7 @@
           "url": "https://www.nybooks.com/feed/",
           "lang": "en",
           "desc": "《纽约书评》",
+          "descEn": "The New York Review of Books",
           "tags": [
             "paywall"
           ]
@@ -2610,6 +2862,7 @@
           "url": "https://foreignpolicy.com/feed/",
           "lang": "en",
           "desc": "《外交政策》",
+          "descEn": "The magazine Foreign Policy",
           "tags": [
             "paywall"
           ]
@@ -2619,6 +2872,7 @@
           "url": "https://www.project-syndicate.org/rss",
           "lang": "en",
           "desc": "全球经济学家与政要专栏",
+          "descEn": "Columns from global economists and policymakers",
           "tags": [
             "paywall"
           ]
@@ -2627,25 +2881,29 @@
           "title": "Time",
           "url": "https://time.com/feed/",
           "lang": "en",
-          "desc": "《时代》周刊"
+          "desc": "《时代》周刊",
+          "descEn": "Time magazine"
         },
         {
           "title": "Vox",
           "url": "https://www.vox.com/rss/index.xml",
           "lang": "en",
-          "desc": "解释性新闻"
+          "desc": "解释性新闻",
+          "descEn": "Explanatory journalism"
         },
         {
           "title": "Politico",
           "url": "https://rss.politico.com/politics-news.xml",
           "lang": "en",
-          "desc": "美国政治"
+          "desc": "美国政治",
+          "descEn": "US politics"
         },
         {
           "title": "Nikkei Asia",
           "url": "https://asia.nikkei.com/rss/feed/nar",
           "lang": "en",
           "desc": "日经亚洲",
+          "descEn": "Nikkei Asia",
           "tags": [
             "paywall"
           ]
@@ -2654,13 +2912,15 @@
           "title": "The Diplomat",
           "url": "https://thediplomat.com/feed/",
           "lang": "en",
-          "desc": "亚太国际关系"
+          "desc": "亚太国际关系",
+          "descEn": "Asia-Pacific international relations"
         },
         {
           "title": "South China Morning Post · China",
           "url": "https://www.scmp.com/rss/4/feed",
           "lang": "en",
           "desc": "《南华早报》中国",
+          "descEn": "The South China Morning Post on China",
           "tags": [
             "paywall",
             "frequent"
@@ -2670,19 +2930,22 @@
           "title": "Der Spiegel International",
           "url": "https://www.spiegel.de/international/index.rss",
           "lang": "en",
-          "desc": "《明镜》国际版"
+          "desc": "《明镜》国际版",
+          "descEn": "Der Spiegel's international edition"
         },
         {
           "title": "The Conversation",
           "url": "https://theconversation.com/global/articles.atom",
           "lang": "en",
-          "desc": "学者撰写的新闻解读"
+          "desc": "学者撰写的新闻解读",
+          "descEn": "News analysis written by academics"
         },
         {
           "title": "Smithsonian Magazine",
           "url": "https://www.smithsonianmag.com/rss/latest_articles/",
           "lang": "en",
           "desc": "《史密森尼》杂志",
+          "descEn": "Smithsonian Magazine",
           "tags": [
             "frequent"
           ]
@@ -2691,13 +2954,15 @@
           "title": "MIT Sloan Management Review",
           "url": "https://sloanreview.mit.edu/feed/",
           "lang": "en",
-          "desc": "《麻省理工斯隆管理评论》"
+          "desc": "《麻省理工斯隆管理评论》",
+          "descEn": "MIT Sloan Management Review"
         },
         {
           "title": "Ars Technica",
           "url": "https://feeds.arstechnica.com/arstechnica/index",
           "lang": "en",
           "desc": "偏深度的科技报道",
+          "descEn": "In-depth tech reporting",
           "tags": [
             "frequent"
           ]
@@ -2707,6 +2972,7 @@
           "url": "https://www.theverge.com/rss/index.xml",
           "lang": "en",
           "desc": "科技新闻",
+          "descEn": "Tech news",
           "tags": [
             "frequent"
           ]
@@ -2715,25 +2981,29 @@
           "title": "New Scientist",
           "url": "https://www.newscientist.com/feed/home/",
           "lang": "en",
-          "desc": "《新科学家》"
+          "desc": "《新科学家》",
+          "descEn": "New Scientist magazine"
         },
         {
           "title": "Scientific American",
           "url": "http://rss.sciam.com/ScientificAmerican-Global",
           "lang": "en",
-          "desc": "《科学美国人》"
+          "desc": "《科学美国人》",
+          "descEn": "Scientific American magazine"
         },
         {
           "title": "Science News",
           "url": "https://www.science.org/rss/news_current.xml",
           "lang": "en",
-          "desc": "《科学》杂志新闻"
+          "desc": "《科学》杂志新闻",
+          "descEn": "News from the journal Science"
         },
         {
           "title": "The Atlantic",
           "url": "https://www.theatlantic.com/feed/all/",
           "lang": "en",
           "desc": "《大西洋月刊》全部文章",
+          "descEn": "All articles from The Atlantic",
           "tags": [
             "paywall",
             "unverified"
@@ -2744,6 +3014,7 @@
           "url": "https://www.theatlantic.com/feed/channel/ideas/",
           "lang": "en",
           "desc": "《大西洋月刊》思想",
+          "descEn": "The Atlantic's Ideas section",
           "tags": [
             "paywall",
             "unverified"

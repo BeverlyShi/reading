@@ -141,7 +141,7 @@ function App() {
   // 语言一变，下面整棵界面按 key 重挂（类似刷新）：memo 过的文案、非 hook 的时间格式化都换成新语言。
   // App 自己不重挂——导航栈、侧栏开合、上面这些只该跑一次的全局监听与初始化都留着。
   useEffect(() => { void syncUiLanguageFromDb(); }, []);
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation('app');
 
   // 待办：跟着 wiki 根加载，主题阶段完成时把关联的待办自动打勾（见 useTodoAutoComplete）
   useTodoAutoComplete();
@@ -185,9 +185,9 @@ function App() {
   const confirmLeave = useCallback(async (): Promise<boolean> => {
     if ((view.page === 'wiki' || view.page === 'outputDoc')
       && useWikiStore.getState().dirty
-      && !await confirmDialog('有未保存的修改，确定离开吗？')) return false;
+      && !await confirmDialog(t('unsavedLeaveConfirm'))) return false;
     return true;
-  }, [view.page]);
+  }, [view.page, t]);
 
   // 所有「打开一份资料」的入口：归了主题的落到那个主题页的专注态（整屏阅读），开 / 切到它的原文标签；
   // 主题工作区接不住的（未归类、转写稿、窄屏没有标签页）进原文阅读壳。
@@ -201,7 +201,7 @@ function App() {
     // 点了就算读过（未读红点消失），即便转写没完成、这次进不去阅读器
     enterReading(bookId);
     if (book.format === 'transcript' && !book.transcriptReady) {
-      toast('转写完成后即可阅读');
+      toast(t('transcriptNotReady'));
       return;
     }
     const topic = book.format === 'transcript' || !isWide() ? null
@@ -277,7 +277,7 @@ function App() {
   const openWikiPage = useCallback(async (rel: string) => {
     if (view.page === 'wiki' || view.page === 'outputDoc') {
       if (view.rel === rel) return;
-      if (useWikiStore.getState().dirty && !await confirmDialog('有未保存的修改，确定离开吗？')) return;
+      if (useWikiStore.getState().dirty && !await confirmDialog(t('unsavedLeaveConfirm'))) return;
     }
     // 输出页之间换文件与 wiki 页同款：压栈，返回能回到上一篇（改名才是 replace，见 openOutputDoc）
     nav.push(isOutputRel(rel) ? { page: 'outputDoc', rel } : { page: 'wiki', rel });

@@ -159,7 +159,7 @@ export interface PromoteResult {
  */
 export async function createProjectFromBook(bookId: string, bookTitle: string): Promise<PromoteResult> {
   const id = crypto.randomUUID();
-  const name = bookTitle.trim() || '未命名研究';
+  const name = bookTitle.trim() || '未命名研究'; // i18n-exception: 写进 projects 表的项目名
   if (!isTauri()) return { id, name, created: true };
   const db = await getDb();
   const now = Date.now();
@@ -218,7 +218,7 @@ export async function promoteTopicToProject(topicId: string): Promise<PromoteRes
 
   // 2. 主题名 → 项目名
   const topicRows = await db.select<Array<{ name: string }>>('SELECT name FROM topics WHERE id = ?', [topicId]);
-  const name = topicRows[0]?.name ?? '未命名主题';
+  const name = topicRows[0]?.name ?? '未命名主题'; // i18n-exception: 写进 projects 表的项目名
 
   // 3. 建项目 + 灌成员书（该主题所有书）
   const id = crypto.randomUUID();

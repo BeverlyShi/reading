@@ -1,1 +1,102 @@
-{}
+{
+  "loadFailed": "Failed to load: {{error}}",
+  "youtube": {
+    "openOnYouTube": "open it on YouTube",
+    "sectionLabel": "YouTube video",
+    "embedBlocked": "The uploader doesn't allow this video to play on other sites",
+    "loadFailed": "The player failed to load. You can still read the text.",
+    "playerTitle": "YouTube video player",
+    "loading": "Loading player…",
+    "networkHintBefore": "Requires an internet connection. If the video won't play, you can",
+    "networkHintAfter": "."
+  },
+  "article": {
+    "empty": "No content",
+    "loading": "Loading article…"
+  },
+  "pdf": {
+    "tauriOnly": "Only available in the desktop app",
+    "loading": "Loading PDF…",
+    "scanned": "This PDF is a scan, so text selection and translation aren't available",
+    "pageN": "Page {{page}}"
+  },
+  "plainText": {
+    "loading": "Loading text…",
+    "empty": "No text to show",
+    "emptyHint": "If this PDF was just imported, its text may still be processing in the background. For scanned PDFs, the parsing error appears in the mind map panel."
+  },
+  "toc": {
+    "title": "Contents",
+    "empty": "No table of contents"
+  },
+  "translation": {
+    "truncated": "The selection is long, so only the first part was translated. Select less text and try again for a full translation.",
+    "noApiKeyTopRight": "Add your DeepSeek API key in Settings (top right) first",
+    "noApiKey": "Add your DeepSeek API key in Settings first",
+    "parseFailed": "Couldn't read the translation. Try again."
+  },
+  "excerpt": {
+    "saved": "Added to excerpts",
+    "save": "Save as excerpt",
+    "noWikiRoot": "Set a wiki folder first to save excerpts",
+    "failed": "Couldn't save the excerpt. Try again."
+  },
+  "actionBar": {
+    "cite": "Cite",
+    "translate": "Translate",
+    "excerpt": "Excerpt",
+    "copy": "Copy"
+  },
+  "migration": {
+    "done": "Converted content summaries to summaries under the source's topic",
+    "failed": "Some content summaries couldn't be converted. The original files were kept and will be retried next time."
+  },
+  "copy": {
+    "copiedWithSource": "Copied. The source citation is added when you paste.",
+    "copiedWithoutSource": "Copied (without source citation)",
+    "failed": "Copy failed. Try again."
+  },
+  "docHead": {
+    "toolbar": "Reading tools",
+    "settings": "Reading settings",
+    "focus": "Focus mode",
+    "exitFocus": "Exit focus mode",
+    "exitFocusWithKey": "Exit focus mode (Esc)",
+    "sourceFallback": "Source",
+    "putIntoDone": "Added to “{{title}}”",
+    "putIntoDoneMoved": "Added to “{{title}}” and removed from its previous topic",
+    "undo": "Undo",
+    "undoFailed": "Undo failed",
+    "putIntoFailed": "Couldn't add to topic. Try again.",
+    "inTopics": "In topics",
+    "allTopics": "All topics it's in",
+    "unsorted": "Unsorted",
+    "putInto": "Add to “{{title}}”",
+    "putIntoTopic": "Add to topic"
+  },
+  "page": {
+    "bookMissing": "This book doesn't exist",
+    "cannotOpen": "Can't open this book",
+    "browserPreviewHint": "In browser preview, open it right after importing"
+  },
+  "settings": {
+    "saveKeyFailed": "Save failed: couldn't write to Keychain"
+  },
+  "locate": {
+    "notFound": "Couldn't find that spot in the source"
+  },
+  "epub": {
+    "prevPage": "Previous page",
+    "nextPage": "Next page"
+  },
+  "focus": {
+    "sourceFallback": "Source"
+  },
+  "transcript": {
+    "speaker": "Speaker {{n}}",
+    "mediaMissing": "The source file is unavailable (it may have been moved or deleted). You can still read the text, but it can't be played.",
+    "loading": "Loading…",
+    "notReady": "Transcription isn't finished yet. You can read it here once it's done.",
+    "seekHere": "Jump to this moment"
+  }
+}

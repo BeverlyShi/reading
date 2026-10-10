@@ -85,6 +85,7 @@ export class EpubParser implements BookParser {
   private async findIntroHref(book: any): Promise<string | null> {
     try {
       const navigation = await book.loaded.navigation;
+      // i18n-exception: 匹配用户内容（EPUB 目录里的中文章节名）
       const keywords = ['introduction', 'preface', 'prologue', '前言', '序言', '引言'];
       const walk = (items: any[]): string | null => {
         for (const item of items) {
@@ -143,11 +144,11 @@ export class EpubParser implements BookParser {
 
   private buildMetaSeedText(title: string, author: string, toc: TocItem[]): string {
     const lines: string[] = [];
-    if (title) lines.push(`书名：${title}`);
-    if (author) lines.push(`作者：${author}`);
+    if (title) lines.push(`书名：${title}`); // i18n-exception: 种子文本落库并喂给 LLM，属数据
+    if (author) lines.push(`作者：${author}`); // i18n-exception: 种子文本落库并喂给 LLM，属数据
     const chapterTitles = toc.map(t => t.label).filter(Boolean);
     if (chapterTitles.length > 0) {
-      lines.push(`目录：${chapterTitles.join('、')}`);
+      lines.push(`目录：${chapterTitles.join('、')}`); // i18n-exception: 种子文本落库并喂给 LLM，属数据
     }
     return lines.join('\n');
   }

@@ -1,8 +1,9 @@
 /**
- * transcribeProgress.ts — BEV-216 转写进度的「视图态」派生（纯函数，零运行时依赖）。
+ * transcribeProgress.ts — BEV-216 转写进度的「视图态」派生（纯函数，只依赖 i18n 取阶段文案）。
  * 独立成模块：让单测无需 import bookStore（会牵入 pdfjs 等重依赖）。
  */
 import type { TranscribeProgress } from '@/services/transcriptionService';
+import i18n from '@/i18n';
 
 export interface TranscribeView {
   phase: string;
@@ -16,35 +17,35 @@ export function deriveProgress(p: TranscribeProgress): TranscribeView {
   const n = (v: unknown, d = 0) => (typeof v === 'number' ? v : d);
   switch (p.phase) {
     case 'extract':
-      return { phase: p.phase, percent: 5, label: '抽取音频中…' };
+      return { phase: p.phase, percent: 5, label: i18n.t('import:transcribe.phase.extract') };
     // BEV-258 本地链路：抽出的音频上传百炼临时存储（换 oss:// 链接喂带 diarization 的录音文件识别）
     case 'upload':
-      return { phase: p.phase, percent: 8, label: '上传音频中…' };
+      return { phase: p.phase, percent: 8, label: i18n.t('import:transcribe.phase.upload') };
     // BEV-250 播客远端链路：下载远端音频
     case 'download':
-      return { phase: p.phase, percent: 8, label: '下载音频中…' };
+      return { phase: p.phase, percent: 8, label: i18n.t('import:transcribe.phase.download') };
     case 'chunked':
-      return { phase: p.phase, percent: 10, label: `准备转写 ${n(p.segments)} 段` };
+      return { phase: p.phase, percent: 10, label: i18n.t('import:transcribe.phase.chunked', { count: n(p.segments) }) };
     case 'asr': {
       // 本地链路带 done/total（逐段）；播客远端链路无（异步任务整文件一把过）→ 显示「提交转写」
-      if (p.total == null) return { phase: p.phase, percent: 15, label: '提交转写任务…' };
+      if (p.total == null) return { phase: p.phase, percent: 15, label: i18n.t('import:transcribe.phase.submit') };
       const done = n(p.done);
       const total = n(p.total, 1);
       const percent = total > 0 ? Math.min(99, Math.round((done / total) * 100)) : 10;
-      return { phase: p.phase, percent, label: `转写中 ${done}/${total} 段` };
+      return { phase: p.phase, percent, label: i18n.t('import:transcribe.phase.asr', { done, total }) };
     }
     // BEV-250 播客远端链路：轮询云端异步任务（不确定进度，固定显示推进）
     case 'asr_polling':
-      return { phase: p.phase, percent: 55, label: '云端识别中…' };
+      return { phase: p.phase, percent: 55, label: i18n.t('import:transcribe.phase.polling') };
     case 'asr_sentence':
-      return { phase: p.phase, percent: -1, label: `转写中…已 ${n(p.sentences)} 句` };
+      return { phase: p.phase, percent: -1, label: i18n.t('import:transcribe.phase.sentences', { count: n(p.sentences) }) };
     case 'cache_hit':
-      return { phase: p.phase, percent: 95, label: '命中缓存…' };
+      return { phase: p.phase, percent: 95, label: i18n.t('import:transcribe.phase.cacheHit') };
     case 'writing':
-      return { phase: p.phase, percent: 98, label: '写入中…' };
+      return { phase: p.phase, percent: 98, label: i18n.t('import:transcribe.phase.writing') };
     case 'done':
-      return { phase: p.phase, percent: 100, label: '转写完成' };
+      return { phase: p.phase, percent: 100, label: i18n.t('import:transcribe.phase.done') };
     default:
-      return { phase: p.phase, percent: 0, label: '处理中…' };
+      return { phase: p.phase, percent: 0, label: i18n.t('import:transcribe.phase.processing') };
   }
 }

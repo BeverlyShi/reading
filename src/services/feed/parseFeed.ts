@@ -103,7 +103,7 @@ function makeItem(input: {
 }): ParsedItem {
   const link = input.link?.trim() || null;
   // 标题本该单行：解码后连 nbsp 带换行一起压成单个空格
-  const title = decodeEntities(input.title ?? '').replace(/\s+/g, ' ').trim() || '（无标题）';
+  const title = decodeEntities(input.title ?? '').replace(/\s+/g, ' ').trim() || '（无标题）'; // i18n-exception: 缺省标题写进数据库（也参与 guid）
   return {
     guid: resolveGuid(input.guid, link, title),
     title,
@@ -121,7 +121,7 @@ export function parseFeed(text: string): ParsedFeed {
   if (parsed.format === 'json') {
     const feed = parsed.feed;
     return {
-      title: decodeEntities(feed.title ?? '').trim() || '未命名订阅源',
+      title: decodeEntities(feed.title ?? '').trim() || '未命名订阅源', // i18n-exception: 缺省源名写进数据库
       siteUrl: feed.home_page_url ?? null,
       items: (feed.items ?? []).map(item => makeItem({
         guid: item.id,
@@ -137,7 +137,7 @@ export function parseFeed(text: string): ParsedFeed {
   if (parsed.format === 'atom') {
     const feed = parsed.feed;
     return {
-      title: decodeEntities(feed.title ?? '').trim() || '未命名订阅源',
+      title: decodeEntities(feed.title ?? '').trim() || '未命名订阅源', // i18n-exception: 缺省源名写进数据库
       siteUrl: pickAtomLink(feed.links) ?? null,
       items: (feed.entries ?? []).map(entry => makeItem({
         guid: entry.id,
@@ -154,7 +154,7 @@ export function parseFeed(text: string): ParsedFeed {
   // rss 与 rdf 的条目形状几乎一致（title/link/description + content:encoded + dc:date）
   const feed = parsed.feed;
   return {
-    title: decodeEntities(feed.title ?? '').trim() || '未命名订阅源',
+    title: decodeEntities(feed.title ?? '').trim() || '未命名订阅源', // i18n-exception: 缺省源名写进数据库
     siteUrl: feed.link ?? null,
     items: (feed.items ?? []).map(item => makeItem({
       guid: 'guid' in item ? item.guid?.value : undefined,

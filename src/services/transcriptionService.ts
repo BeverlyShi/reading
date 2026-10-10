@@ -9,6 +9,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { isTauri } from './env';
+import i18n from '@/i18n';
 import { chatComplete } from './llm/llmClient';
 import { buildCleanupPrompt } from './prompts/transcript';
 import { getDb } from './db';
@@ -62,7 +63,7 @@ export async function startTranscription(
   if (book.format !== 'transcript' || !book.mediaPath) return;
 
   const key = await getDashscopeKey();
-  if (!key) throw new Error('未配置阿里云百炼 API Key，请在设置中填写');
+  if (!key) throw new Error(i18n.t('import:transcribe.noDashscopeKey'));
 
   let unlisten: UnlistenFn | undefined;
   if (onProgress) {
@@ -78,7 +79,7 @@ export async function startTranscription(
     });
     // 清洗是锦上添花——失败绝不能拖垮已转好的结果
     await cleanupTranscript(book.id, segments).catch(err =>
-      console.warn('[transcription] 清洗跳过，沿用原始转写：', err),
+      console.warn('[transcription] cleanup skipped, keeping raw transcript:', err),
     );
   } finally {
     unlisten?.();
@@ -106,10 +107,10 @@ export async function startPodcastTranscription(
   if (!isTauri()) return;
   if (book.format !== 'transcript') return;
   const url = book.sourceUrl;
-  if (!url) throw new Error('该播客缺少来源链接，无法转写');
+  if (!url) throw new Error(i18n.t('import:transcribe.noSourceUrl'));
 
   const key = await getDashscopeKey();
-  if (!key) throw new Error('未配置阿里云百炼 API Key，请在设置中填写');
+  if (!key) throw new Error(i18n.t('import:transcribe.noDashscopeKey'));
 
   // 重新解析音频直链（适配器联网，~1 次请求）——音频 URL 不入库，保证可重试 / 结构变更自愈
   const episode = await resolvePodcastEpisode(url);
@@ -129,12 +130,12 @@ export async function startPodcastTranscription(
     if (result.mediaPath) {
       await getDb()
         .then(db => db.execute('UPDATE books SET media_path = ? WHERE id = ?', [result.mediaPath, book.id]))
-        .catch(err => console.warn('[podcast] 回写 media_path 失败：', err));
+        .catch(err => console.warn('[podcast] failed to write back media_path:', err));
       onMediaPath?.(result.mediaPath);
     }
     // 清洗是锦上添花——失败绝不能拖垮已转好的结果
     await cleanupTranscript(book.id, result.segments).catch(err =>
-      console.warn('[podcast] 清洗跳过，沿用原始转写：', err),
+      console.warn('[podcast] cleanup skipped, keeping raw transcript:', err),
     );
   } finally {
     unlisten?.();
@@ -233,7 +234,7 @@ async function cleanupTranscript(bookId: string, segments: TranscriptSegment[]):
         batches.push({ idxs, cleanText: fallback, groups: [idxs] });
       }
     } catch (err) {
-      console.warn('[transcription] 批清洗失败，本批回退原文：', err);
+      console.warn('[transcription] batch cleanup failed, falling back to raw text for this batch:', err);
       batches.push({ idxs, cleanText: fallback, groups: [idxs] });
     }
   }

@@ -68,7 +68,7 @@ export async function getRerankThresholds(): Promise<RerankThresholds> {
     const value = rows.length > 0 ? rows[0].value : null;
     cachedThresholds = parseRerankThresholds(value);
   } catch (e) {
-    console.warn('[rerank] 读取阈值配置失败，使用默认值:', e);
+    console.warn('[rerank] Failed to read threshold config; using defaults:', e);
     cachedThresholds = { tHigh: 0.25, tLow: 0.15 };
   }
 
@@ -96,7 +96,7 @@ export async function getWebRerankThresholds(): Promise<RerankThresholds> {
     const value = rows.length > 0 ? rows[0].value : null;
     cachedWebThresholds = value ? parseRerankThresholds(value) : WEB_DEFAULT_THRESHOLDS;
   } catch (e) {
-    console.warn('[rerank] 读取 web 阈值配置失败，使用 web 默认值:', e);
+    console.warn('[rerank] Failed to read web threshold config; using web defaults:', e);
     cachedWebThresholds = WEB_DEFAULT_THRESHOLDS;
   }
 
@@ -130,6 +130,7 @@ export function detectQueryLang(text: string): 'zh' | 'en' | 'other' {
   if (!text) return 'other';
 
   // CJK 字符范围
+  // i18n-exception: 按 CJK 字符估算 token 数（匹配内容）
   const cjkRegex = /[一-鿿㐀-䶿]/g;
   // ASCII 字母
   const asciiRegex = /[a-zA-Z]/g;
@@ -156,12 +157,12 @@ export async function rerankDocuments(query: string, documents: string[]): Promi
 
   const apiKey = await getSiliconflowKey();
   if (!apiKey) {
-    console.warn('[rerank] 无 siliconflow key，跳过精排');
+    console.warn('[rerank] No siliconflow key; skipping rerank');
     return [];
   }
 
   if (!isTauri()) {
-    console.warn('[rerank] 非 Tauri 环境，跳过精排');
+    console.warn('[rerank] Not running in Tauri; skipping rerank');
     return [];
   }
 
@@ -188,7 +189,7 @@ export async function rerankDocuments(query: string, documents: string[]): Promi
         await sleep(backoffMs(attempt));
         continue;
       }
-      console.warn('[rerank] 网络错误，降级回纯 cosine:', e);
+      console.warn('[rerank] Network error; falling back to cosine only:', e);
       return [];
     }
 
@@ -200,7 +201,7 @@ export async function rerankDocuments(query: string, documents: string[]): Promi
       }
       // 4xx 直接放弃（不可重试）
       const body = await res.text().catch(() => '');
-      console.warn(`[rerank] HTTP ${res.status}，降级回纯 cosine: ${body.slice(0, 120)}`);
+      console.warn(`[rerank] HTTP ${res.status}; falling back to cosine only: ${body.slice(0, 120)}`);
       return [];
     }
 
@@ -210,7 +211,7 @@ export async function rerankDocuments(query: string, documents: string[]): Promi
 
       // 部分返回（缺失下标）→ 按失败处理，返回 [] 走降级路径（补 0 会被误当真实低分）
       if (results.length !== documents.length) {
-        console.warn(`[rerank] 部分返回：期望 ${documents.length} 个，得到 ${results.length} 个，降级回纯 cosine`);
+        console.warn(`[rerank] Partial response: expected ${documents.length}, got ${results.length}; falling back to cosine only`);
         return [];
       }
 
@@ -223,7 +224,7 @@ export async function rerankDocuments(query: string, documents: string[]): Promi
       }
       return scores;
     } catch (e) {
-      console.warn('[rerank] 响应解析失败，降级回纯 cosine:', e);
+      console.warn('[rerank] Failed to parse response; falling back to cosine only:', e);
       return [];
     }
   }

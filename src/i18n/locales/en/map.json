@@ -82,7 +82,7 @@
     "source": "Source: {{title}}",
     "sourceActions": "Source actions: {{title}}",
     "openSource": "Open source",
-    "readFullScreen": "Read full screen",
+    "readFullScreen": "Read in focus mode",
     "newConcept": "New concept…",
     "newEntity": "New entity…",
     "removeFromTopic": "Remove from this topic",

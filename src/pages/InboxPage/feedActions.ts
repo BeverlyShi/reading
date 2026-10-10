@@ -10,12 +10,13 @@
  * 批量收录走收录那条路（CollectControls 的 collectItems）。
  */
 import { toast } from 'sonner';
+import i18n from '@/i18n';
 import { UNSUBSCRIBE_UNDO_MS, useInboxStore } from '@/stores/inboxStore';
-import { UNFILED_FOLDER_NAME } from '@/services/feed/feedTable';
+import { unfiledFolderName } from '@/services/feed/feedTable';
 import type { DirectoryFeed } from '@/services/feed/directory';
 import type { Feed, FeedItemStatus } from '@/services/feed/types';
 
-const UNDO = '撤销';
+const undoLabel = () => i18n.t('feeds:undo');
 
 /** 按原值分组逐组写回：一批源原先各在各的主题 / 各有各的开关，撤销要各回各家。 */
 function groupByValue<T>(before: Map<string, T>): Map<T, string[]> {
@@ -51,9 +52,9 @@ export async function moveFeeds(feedIds: string[], folderId: string | null) {
   const before = snapshot(feedIds, f => f.folderId);
   if (!(await store.setFeedsFolder(feedIds, folderId))) return;
   const name = folderId === null
-    ? UNFILED_FOLDER_NAME
-    : useInboxStore.getState().folders.find(f => f.id === folderId)?.name ?? UNFILED_FOLDER_NAME;
-  toast(`已移动到「${name}」`, { action: { label: UNDO, onClick: () => void restoreFolders(before) } });
+    ? unfiledFolderName()
+    : useInboxStore.getState().folders.find(f => f.id === folderId)?.name ?? unfiledFolderName();
+  toast(i18n.t('feeds:actions.moved', { name }), { action: { label: undoLabel(), onClick: () => void restoreFolders(before) } });
 }
 
 /** 新建主题（排在最后，侧栏立刻出现）并把这些源移进去。 */
@@ -68,16 +69,16 @@ export async function createTopicAndMove(feedIds: string[], name: string) {
     folderId = folder.id;
     folderName = folder.name;
   } catch (e) {
-    toast.error(e instanceof Error ? `新建分类失败：${e.message}` : '新建分类失败，请重试');
+    toast.error(e instanceof Error ? i18n.t('feeds:actions.createFolderFailedWithReason', { reason: e.message }) : i18n.t('feeds:actions.createFolderFailed'));
     return;
   }
   if (!(await useInboxStore.getState().setFeedsFolder(feedIds, folderId))) {
     await useInboxStore.getState().deleteFolder(folderId).catch(() => {});
     return;
   }
-  toast(`已新建分类「${folderName}」，并把订阅源移了进去`, {
+  toast(i18n.t('feeds:actions.createdAndMoved', { name: folderName }), {
     action: {
-      label: UNDO,
+      label: undoLabel(),
       onClick: () => void (async () => {
         await restoreFolders(before);
         await useInboxStore.getState().deleteFolder(folderId);
@@ -91,7 +92,7 @@ export async function renameTopic(folderId: string, name: string) {
   try {
     await useInboxStore.getState().renameFolder(folderId, name);
   } catch (e) {
-    toast.error(e instanceof Error ? `改名失败：${e.message}` : '改名失败，请重试');
+    toast.error(e instanceof Error ? i18n.t('feeds:actions.renameFailedWithReason', { reason: e.message }) : i18n.t('feeds:actions.renameFailed'));
   }
 }
 
@@ -101,9 +102,9 @@ export async function toggleFeedsPaused(feedIds: string[]) {
   const before = snapshot(feedIds, f => f.enabled);
   const enabled = [...before.values()].every(on => !on);
   if (!(await useInboxStore.getState().setFeedsEnabled(feedIds, enabled))) return;
-  toast(enabled ? '已恢复更新' : '已暂停更新，暂停期间不再拉取新消息', {
+  toast(enabled ? i18n.t('feeds:actions.resumed') : i18n.t('feeds:actions.paused'), {
     action: {
-      label: UNDO,
+      label: undoLabel(),
       onClick: () => void (async () => {
         for (const [on, ids] of groupByValue(before)) await useInboxStore.getState().setFeedsEnabled(ids, on);
       })(),
@@ -116,8 +117,8 @@ export async function markFeedsSeen(feedIds: string[]) {
   if (!feedIds.length) return;
   const changed = await useInboxStore.getState().markFeedsSeen(feedIds);
   if (changed === null) return;
-  toast('已标记为已看', changed.length
-    ? { action: { label: UNDO, onClick: () => void useInboxStore.getState().setItemsStatus(changed, 'unseen') } }
+  toast(i18n.t('feeds:actions.markedSeen'), changed.length
+    ? { action: { label: undoLabel(), onClick: () => void useInboxStore.getState().setItemsStatus(changed, 'unseen') } }
     : undefined);
 }
 
@@ -125,8 +126,8 @@ export async function markFeedsSeen(feedIds: string[]) {
 export async function markItemsSeen(itemIds: string[]) {
   const changed = [...itemSnapshot(itemIds)].filter(([, status]) => status === 'unseen').map(([id]) => id);
   if (changed.length && !(await useInboxStore.getState().setItemsStatus(changed, 'seen'))) return;
-  toast('已标记为已看', changed.length
-    ? { action: { label: UNDO, onClick: () => void useInboxStore.getState().setItemsStatus(changed, 'unseen') } }
+  toast(i18n.t('feeds:actions.markedSeen'), changed.length
+    ? { action: { label: undoLabel(), onClick: () => void useInboxStore.getState().setItemsStatus(changed, 'unseen') } }
     : undefined);
 }
 
@@ -139,9 +140,9 @@ export async function deleteItems(itemIds: string[]): Promise<boolean> {
   const ids = [...before.keys()];
   if (!ids.length) return false;
   if (!(await useInboxStore.getState().setItemsStatus(ids, 'ignored'))) return false;
-  toast(`已删除 ${ids.length} 条，不会再出现在订阅里`, {
+  toast(i18n.t('feeds:actions.deleted', { count: ids.length }), {
     action: {
-      label: UNDO,
+      label: undoLabel(),
       onClick: () => void (async () => {
         for (const [status, group] of groupByValue(before)) await useInboxStore.getState().setItemsStatus(group, status);
       })(),
@@ -154,17 +155,17 @@ export async function deleteItems(itemIds: string[]): Promise<boolean> {
 export function unsubscribeFeeds(feeds: Feed[]) {
   if (!feeds.length) return;
   const undo = useInboxStore.getState().unsubscribeFeeds(feeds.map(feed => feed.id));
-  toast(feeds.length === 1 ? `已取消订阅《${feeds[0].title}》` : `已取消订阅 ${feeds.length} 个订阅源`, {
+  toast(feeds.length === 1 ? i18n.t('feeds:actions.unsubscribedOne', { title: feeds[0].title }) : i18n.t('feeds:actions.unsubscribedMany', { count: feeds.length }), {
     duration: UNSUBSCRIBE_UNDO_MS,
-    action: { label: UNDO, onClick: undo },
+    action: { label: undoLabel(), onClick: undo },
   });
 }
 
 /** 「已订阅《X》，放在「主题」」：只新增了一个就报它的名字（目录里可能混着已订阅的，按新增的 id 找）。 */
 function followedMessage(feedIds: string[], entries: DirectoryFeed[], folderName: string) {
-  if (feedIds.length !== 1) return `已订阅 ${feedIds.length} 个源，放在「${folderName}」`;
+  if (feedIds.length !== 1) return i18n.t('feeds:actions.followedMany', { count: feedIds.length, name: folderName });
   const title = useInboxStore.getState().feeds.find(f => f.id === feedIds[0])?.title ?? entries[0].title;
-  return `已订阅《${title}》，放在「${folderName}」`;
+  return i18n.t('feeds:actions.followedOne', { title, name: folderName });
 }
 
 /** 订阅失败（登记之外的错，比如重读失败）：报错，返回 null。 */
@@ -172,7 +173,7 @@ async function follow(entries: DirectoryFeed[], folderId: string | null): Promis
   try {
     return await useInboxStore.getState().followDirectoryFeeds(entries, folderId);
   } catch (e) {
-    toast.error(e instanceof Error ? `订阅失败：${e.message}` : '订阅失败');
+    toast.error(e instanceof Error ? i18n.t('feeds:actions.followFailedWithReason', { reason: e.message }) : i18n.t('feeds:actions.followFailed'));
     return null;
   }
 }
@@ -182,12 +183,12 @@ export async function followToTopic(entries: DirectoryFeed[], folderId: string |
   if (!entries.length) return;
   const added = await follow(entries, folderId);
   if (!added) return;
-  if (!added.length) { toast('这些订阅源都已经订过了'); return; }
+  if (!added.length) { toast(i18n.t('feeds:addSource.allSubscribed')); return; }
   const name = folderId === null
-    ? UNFILED_FOLDER_NAME
-    : useInboxStore.getState().folders.find(f => f.id === folderId)?.name ?? UNFILED_FOLDER_NAME;
+    ? unfiledFolderName()
+    : useInboxStore.getState().folders.find(f => f.id === folderId)?.name ?? unfiledFolderName();
   toast(followedMessage(added, entries, name), {
-    action: { label: UNDO, onClick: () => void useInboxStore.getState().deleteFeeds(added) },
+    action: { label: undoLabel(), onClick: () => void useInboxStore.getState().deleteFeeds(added) },
   });
 }
 
@@ -201,19 +202,19 @@ export async function createTopicAndFollow(entries: DirectoryFeed[], name: strin
     folderId = folder.id;
     folderName = folder.name;
   } catch (e) {
-    toast.error(e instanceof Error ? `新建分类失败：${e.message}` : '新建分类失败，请重试');
+    toast.error(e instanceof Error ? i18n.t('feeds:actions.createFolderFailedWithReason', { reason: e.message }) : i18n.t('feeds:actions.createFolderFailed'));
     return;
   }
   const added = await follow(entries, folderId);
   // 一个都没订上就别留下一个空主题
   if (!added?.length) {
     await useInboxStore.getState().deleteFolder(folderId).catch(() => {});
-    if (added) toast('这些订阅源都已经订过了');
+    if (added) toast(i18n.t('feeds:addSource.allSubscribed'));
     return;
   }
   toast(followedMessage(added, entries, folderName), {
     action: {
-      label: UNDO,
+      label: undoLabel(),
       onClick: () => void (async () => {
         await useInboxStore.getState().deleteFeeds(added);
         await useInboxStore.getState().deleteFolder(folderId);

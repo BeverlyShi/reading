@@ -1,1 +1,108 @@
-{}
+{
+  "card": {
+    "importFirstBook": "Click to import your first book"
+  },
+  "modal": {
+    "title": "Add content",
+    "tabs": {
+      "file": "Choose files",
+      "url": "Paste link"
+    },
+    "scannedPdf": "This PDF is a scan with no text layer, so its text can't be extracted. It was imported anyway.",
+    "linkTopicFailed": "Imported to Unsorted, but couldn't link it to the current topic. Try again later.",
+    "listSeparator": ", ",
+    "unsupportedFormat": "Unsupported format ({{exts}}). Supported: epub/pdf/txt and mp4/mov/m4a/mp3/wav.",
+    "importedFiles_one": "Imported {{count}} file",
+    "importedFiles_other": "Imported {{count}} files",
+    "duplicateFiles_one": "{{count}} file is already in All sources",
+    "duplicateFiles_other": "{{count}} files are already in All sources",
+    "failedFiles_one": "Couldn't parse {{count}} file",
+    "failedFiles_other": "Couldn't parse {{count}} files",
+    "importFailed": "Import failed. Try again.",
+    "invalidUrl": "Enter a full web address (starting with http:// or https://)",
+    "podcastImported": "Podcast imported. Transcribing…",
+    "articleImported": "Article imported",
+    "duplicateUrl": "This link is already in All sources",
+    "parseUrlFailed": "Couldn't parse this page. Check that the address is correct.",
+    "networkFailed": "Import failed. Check your network or the URL.",
+    "clickToChoose": "Click to choose files",
+    "importing": "Importing…",
+    "urlHint": "Paste an article link to extract its text, or a podcast episode link (Xiaoyuzhou / RSS) to transcribe it",
+    "fetching": "Fetching…",
+    "importArticle": "Import article"
+  },
+  "errors": {
+    "unsupportedPodcastSource": "This podcast source (e.g. Apple / Spotify) isn't supported yet. Supported: Xiaoyuzhou and standard RSS / Fireside.",
+    "privateEpisode": "This episode is paid or members-only, so its audio can't be fetched.",
+    "rssEpisodeNotFound": "Couldn't find this episode in the podcast's RSS. Make sure it's an episode link.",
+    "podcastAudioNotFound": "Couldn't find podcast audio at this link. Check that the address is correct.",
+    "zhihuLoginRequired": "This Zhihu answer requires login to view, so it can't be imported for now.",
+    "zhihuRiskWall": "Zhihu triggered a security check. Try again later.",
+    "zhihuChallengeFailed": "Zhihu's security check didn't pass. Try again later.",
+    "zhihuTimeout": "Fetching the Zhihu answer timed out. Check your network and try again.",
+    "zhihuFailed": "Couldn't fetch the Zhihu answer. Try again later.",
+    "loginRequired": "This page requires login, so it can't be imported.",
+    "httpFailed": "Couldn't load the page ({{status}}). Check that the address is correct.",
+    "readabilityFailed": "Couldn't extract the main text. The page may need JavaScript or login.",
+    "unsupportedFormat": "This format isn't supported yet"
+  },
+  "chat": {
+    "importedToday": "Imported today",
+    "importedYesterday": "Imported yesterday",
+    "importedDaysAgo_one": "Imported {{count}} day ago",
+    "importedDaysAgo_other": "Imported {{count}} days ago",
+    "done": {
+      "imported": "“{{title}}” imported to Unsorted",
+      "transcribing": "“{{title}}” imported. Transcribing…",
+      "duplicate": "“{{title}}” is already in your library",
+      "failed": "“{{title}}” failed to import: {{reason}}",
+      "default": "“{{title}}” imported"
+    },
+    "unknownReason": "unknown reason",
+    "desktopOnly": "Importing to the library only works in the desktop app",
+    "noResult": "The import returned no result",
+    "parseFailed": "Parsing failed: couldn't get the main text",
+    "importError": "Something went wrong during import",
+    "emptySource": "No link or file path was given",
+    "badUrl": "Not a full web address (must start with http:// or https://)",
+    "unsupportedFormat": "This format isn't supported yet. Supported: epub/pdf/txt and mp4/mov/m4a/mp3/wav."
+  },
+  "parser": {
+    "tweetFetchFailed": "Couldn't fetch the post data",
+    "tweetFailed": "Failed to fetch the post",
+    "urlUnreachable": "Couldn't reach {{url}}",
+    "readabilityFailed": "Couldn't extract the article text. The page may need login or JavaScript.",
+    "pdfNoText": "This PDF has no extractable text (it may be a scan), so a mind map can't be generated."
+  },
+  "topic": {
+    "nameEmpty": "Topic name can't be empty",
+    "nameExists": "Topic “{{name}}” already exists"
+  },
+  "filePicker": {
+    "supported": "Supported content",
+    "ebooks": "Ebooks",
+    "media": "Video/audio"
+  },
+  "transcribe": {
+    "noDashscopeKey": "No Alibaba Cloud Model Studio API key. Add one in Settings.",
+    "noSourceUrl": "This podcast has no source link, so it can't be transcribed",
+    "stalled": "Transcription stopped making progress and was abandoned. Try again.",
+    "phase": {
+      "preparing": "Preparing…",
+      "extract": "Extracting audio…",
+      "upload": "Uploading audio…",
+      "download": "Downloading audio…",
+      "chunked_one": "Preparing to transcribe {{count}} segment",
+      "chunked_other": "Preparing to transcribe {{count}} segments",
+      "submit": "Submitting transcription job…",
+      "asr": "Transcribing {{done}}/{{total}} segments",
+      "polling": "Recognizing in the cloud…",
+      "sentences_one": "Transcribing… {{count}} sentence so far",
+      "sentences_other": "Transcribing… {{count}} sentences so far",
+      "cacheHit": "Using cached result…",
+      "writing": "Writing…",
+      "done": "Transcription complete",
+      "processing": "Processing…"
+    }
+  }
+}

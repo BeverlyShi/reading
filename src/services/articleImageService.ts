@@ -92,7 +92,7 @@ export async function localizeArticleImages(bookId: string, sourceUrl?: string):
           });
           local = convertFileSrc(path);
         } catch (err) {
-          console.warn('[articleImage] 图片下载失败，保留外链:', src, err);
+          console.warn('[articleImage] image download failed, keeping remote URL:', src, err);
         }
         resolved.set(src, local);
       }
@@ -103,10 +103,10 @@ export async function localizeArticleImages(bookId: string, sourceUrl?: string):
     const succeeded = Array.from(resolved.values()).filter(Boolean).length;
     if (succeeded === 0) return 0;
     await updateArticleRawText(bookId, doc.body.innerHTML);
-    console.log(`[articleImage] 本地化完成：${succeeded}/${resolved.size} 张（book ${bookId}）`);
+    console.log(`[articleImage] localized ${succeeded}/${resolved.size} images (book ${bookId})`);
     return succeeded;
   } catch (err) {
-    console.error('[articleImage] 本地化异常:', err);
+    console.error('[articleImage] localization failed:', err);
     return 0;
   } finally {
     localizing.delete(bookId);

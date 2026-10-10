@@ -7,6 +7,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
@@ -18,7 +19,7 @@ export function InputDialog({
   title,
   placeholder,
   defaultValue = '',
-  submitLabel = '确定',
+  submitLabel,
   onSubmit,
   onCancel,
 }: {
@@ -30,6 +31,7 @@ export function InputDialog({
   onSubmit: (value: string) => void;
   onCancel: () => void;
 }) {
+  const { t } = useTranslation('app');
   const [value, setValue] = useState(defaultValue);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -37,11 +39,11 @@ export function InputDialog({
   useEffect(() => {
     if (!open) return;
     setValue(defaultValue);
-    const t = setTimeout(() => {
+    const timer = setTimeout(() => {
       inputRef.current?.focus();
       inputRef.current?.select();
     }, 0);
-    return () => clearTimeout(t);
+    return () => clearTimeout(timer);
   }, [open, defaultValue]);
 
   const submit = () => {
@@ -72,7 +74,7 @@ export function InputDialog({
 
         <div className="mt-5 flex justify-end gap-3">
           <Button variant="outline" size="lg" className="min-w-[88px] rounded-xl" onClick={onCancel}>
-            取消
+            {t('common.cancel')}
           </Button>
           <Button
             size="lg"
@@ -80,7 +82,7 @@ export function InputDialog({
             disabled={!value.trim()}
             onClick={submit}
           >
-            {submitLabel}
+            {submitLabel ?? t('common.ok')}
           </Button>
         </div>
       </DialogContent>

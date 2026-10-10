@@ -133,7 +133,7 @@ export async function indexTranscriptForRag(bookId: string): Promise<void> {
   if (!rows.length) return;
 
   const titleRows = await db.select<Array<{ title: string }>>('SELECT title FROM books WHERE id = ? LIMIT 1', [bookId]);
-  const title = titleRows[0]?.title ?? '视频';
+  const title = titleRows[0]?.title ?? '视频'; // i18n-exception: 写进检索索引的章节标题
 
   const segments: TranscriptSegmentInput[] = rows.map(r => ({
     idx: r.idx,

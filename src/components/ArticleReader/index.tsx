@@ -1,5 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
+import { useTranslation } from 'react-i18next';
 import { getYouTubeVideoId } from '@/services/youtube';
 import { YouTubePlayer } from './YouTubePlayer';
 import { getContentRawText } from '@/services/contentRawService';
@@ -95,6 +96,7 @@ interface ArticleReaderProps {
 
 export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
   ({ book, settings, onProgress, onSelect, html: htmlOverride, header }, ref) => {
+    const { t } = useTranslation('reader');
     const scrollRef      = useRef<HTMLDivElement>(null);
     const articleRef     = useRef<HTMLDivElement>(null);
     const [html, setHtml] = useState('');
@@ -326,7 +328,7 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
     const themeFg = READER_FG;
     const youtubeVideoId = getYouTubeVideoId(book.sourceUrl);
 
-    const articleHtml = html || '<p class="text-muted-foreground">暂无内容</p>';
+    const articleHtml = html || `<p class="text-muted-foreground">${t('article.empty')}</p>`;
     // 这个对象必须 useMemo 固定住身份，别写回内联的 `{{ __html: ... }}`：React 19 对
     // dangerouslySetInnerHTML 只按对象身份比较（不比较里头的 __html 字符串），每次重渲染
     // 拿到新对象就会无条件重设 innerHTML，把正文整块销毁重建——用户正拖着的选区会被截断、
@@ -354,7 +356,7 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
     if (loading) {
       return (
         <div className="flex h-full items-center justify-center text-[13px] text-muted-foreground">
-          正在加载文章…
+          {t('article.loading')}
         </div>
       );
     }
@@ -390,7 +392,7 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
             outline-offset: 2px;
             transition: background-color 0.3s ease-out, outline-color 0.3s ease-out;
           }
-          /* 长块级公式自己横向滚动，别把 720px 的正文撑破 */
+          /* long display math scrolls horizontally instead of widening the 720px column */
           article .katex-display {
             overflow-x: auto;
             overflow-y: hidden;
