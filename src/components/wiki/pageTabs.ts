@@ -327,10 +327,15 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
     case 'activate': {
       const pane = state.panes.find(item => item.id === action.pane);
       if (!pane || !pane.tabs.some(tab => tab.id === action.tabId)) return state;
+      // 已经是当前栏的当前标签：原样返回。按下即切（mousedown）每点一下都会派一次，
+      // 换出新对象会让整片标签区白重绘一遍，按下与松开之间被重建的控件就收不到 click
+      if (pane.activeId === action.tabId && state.focusedPane === action.pane) return state;
       return activate(state, action.pane, action.tabId);
     }
 
     case 'focusPane':
+      // 同上：栏区每次按下都会派它（捕获阶段），已经聚焦就不换对象
+      if (state.focusedPane === action.pane) return state;
       return state.panes.some(pane => pane.id === action.pane) ? { ...state, focusedPane: action.pane } : state;
 
     case 'close': {

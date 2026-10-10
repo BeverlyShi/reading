@@ -6,7 +6,7 @@
  * 整块嵌在标签里：按钮的 mousedown 照常冒泡给标签（按下即切到这个标签），点击只在这里处理。
  */
 
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { zhCN } from 'react-day-picker/locale';
 import { Calendar } from '@/components/ui/calendar';
@@ -16,7 +16,11 @@ import { dateStart, localDate, monthDayLabel, shiftDate } from '@/services/diges
 
 const ARROW = 'flex size-5 shrink-0 items-center justify-center rounded-[4px] text-muted-foreground hover:bg-border hover:text-foreground disabled:text-muted-foreground/30 disabled:hover:bg-transparent';
 
-export function DigestDateNav({ date, dates, active, onChange }: {
+/**
+ * memo：日历（ui/calendar 的内部零件是内联组件）每重绘一次就整片重建，按下与松开之间重建了就点不中日子；
+ * 标签区别的状态变化不该连带它重绘，只在日期、可选日期、是否当前标签变了时才画。
+ */
+export const DigestDateNav = memo(function DigestDateNav({ date, dates, active, onChange }: {
   date: string;
   /** 有速递的日期 */
   dates: string[];
@@ -81,4 +85,4 @@ export function DigestDateNav({ date, dates, active, onChange }: {
       </button>
     </span>
   );
-}
+});

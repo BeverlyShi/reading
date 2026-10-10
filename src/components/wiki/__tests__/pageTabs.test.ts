@@ -438,3 +438,15 @@ describe('藏起 main 时的拖拽落点换算（domIndexToTabIndex）', () => {
     expect(domIndexToTabIndex(right, 1, true)).toBe(1);
   });
 });
+
+describe('无变化的激活 / 聚焦不换对象', () => {
+  it('已是当前栏的当前标签再 activate、已聚焦的栏再 focusPane：原样返回同一个 state（按下即切每次都会派，换对象会白重绘整片标签区）', () => {
+    const state = start({ type: 'open', rel: A });
+    const pane = state.panes[0];
+    expect(tabsReducer(state, { type: 'activate', pane: pane.id, tabId: pane.activeId })).toBe(state);
+    expect(tabsReducer(state, { type: 'focusPane', pane: state.focusedPane })).toBe(state);
+    // 真的换了标签照常出新对象
+    const main = pane.tabs[0];
+    expect(tabsReducer(state, { type: 'activate', pane: pane.id, tabId: main.id })).not.toBe(state);
+  });
+});
