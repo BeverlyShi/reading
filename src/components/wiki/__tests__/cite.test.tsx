@@ -2,7 +2,7 @@
  * cite.test.tsx — 引用改版：斜杠「引用」/ 选区工具栏「引用」/ 选取态 / 「引用到…」
  *
  * 钉住这几件：
- * ① 入口：斜杠「引用」只在输出文档（总结）里、先删掉 `/查询词` 再请出来源搜索；气泡菜单「引用」恒排第一；
+ * ① 入口：斜杠「引用」所有可写的编辑器里都有、先删掉 `/查询词` 再请出来源搜索；气泡菜单「引用」恒排第一；
  * ② 引用块整块落下，光标落到块**之后**（块常在文末，留在里面就出不来），返回块的起点给闪一下用；
  * ③ 选中一段引用：出处 = 这一页 + 选区起点所在段的块 id（没有就现打进编辑器），正文只是选中的那几个字；
  * ④ 有选取态就插进会话那一篇（不许引回自己），没有就落到菜单选的那篇：开着走编辑器、没开着写盘；
@@ -156,9 +156,10 @@ describe('地图 · 引用到正文', () => {
 });
 
 describe('入口 · 菜单里的那一项', () => {
-  it('斜杠菜单：只有输出文档（总结）给「引用」，中英文与拼音都搜得到', () => {
+  it('斜杠菜单：总结与 wiki 页（概念 / 实体 / 研究笔记）都给「引用」，中英文与拼音都搜得到', () => {
     expect(filterSlashItems('', 'output').map(i => i.id)).toContain('cite');
-    expect(filterSlashItems('', 'wiki').map(i => i.id)).not.toContain('cite');
+    expect(filterSlashItems('', 'wiki').map(i => i.id)).toContain('cite');
+    expect(filterSlashItems('', 'wiki', true).map(i => i.id)).toContain('cite');
     for (const typed of ['引用', 'cite', 'yy']) {
       expect(filterSlashItems(typed, 'output').map(i => i.id)).toContain('cite');
     }

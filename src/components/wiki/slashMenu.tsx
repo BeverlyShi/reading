@@ -220,8 +220,7 @@ const SLASH_ITEMS: SlashItem[] = [
     group: '关联',
     icon: TextQuote,
     keywords: ['引用', '引用段落', '出处', '摘录', 'cite', 'quote', 'yy', 'cc'],
-    // 粘贴接管本来就只在输出页，这个入口跟着一样
-    kinds: ['output'],
+    // 总结、概念、实体、研究笔记都能引：哪只编辑器里写着，引用块就落在哪只编辑器的光标处
     // 先把 `/查询词` 删掉再弹来源搜索：引用块落在这里
     run: (editor, range, ctx) => { chain(editor, range).run(); ctx.requestCite(); },
   },
