@@ -11,6 +11,7 @@ import zhTopics from './locales/zh/topics.json';
 import zhMap from './locales/zh/map.json';
 import zhWorkbench from './locales/zh/workbench.json';
 import zhMaterials from './locales/zh/materials.json';
+import zhPage from './locales/zh/page.json';
 import enCommon from './locales/en/common.json';
 import enSidebar from './locales/en/sidebar.json';
 import enSettings from './locales/en/settings.json';
@@ -20,10 +21,11 @@ import enTopics from './locales/en/topics.json';
 import enMap from './locales/en/map.json';
 import enWorkbench from './locales/en/workbench.json';
 import enMaterials from './locales/en/materials.json';
+import enPage from './locales/en/page.json';
 
 export const defaultNS = 'common';
 
 export const resources = {
-  zh: { common: zhCommon, sidebar: zhSidebar, settings: zhSettings, time: zhTime, editor: zhEditor, topics: zhTopics, map: zhMap, workbench: zhWorkbench, materials: zhMaterials },
-  en: { common: enCommon, sidebar: enSidebar, settings: enSettings, time: enTime, editor: enEditor, topics: enTopics, map: enMap, workbench: enWorkbench, materials: enMaterials },
+  zh: { common: zhCommon, sidebar: zhSidebar, settings: zhSettings, time: zhTime, editor: zhEditor, topics: zhTopics, map: zhMap, workbench: zhWorkbench, materials: zhMaterials, page: zhPage },
+  en: { common: enCommon, sidebar: enSidebar, settings: enSettings, time: enTime, editor: enEditor, topics: enTopics, map: enMap, workbench: enWorkbench, materials: enMaterials, page: enPage },
 } as const;
