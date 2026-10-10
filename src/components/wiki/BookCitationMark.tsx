@@ -8,10 +8,10 @@
  * 编辑态（wikiEditorExtensions 的 NodeView）与阅读态（WikiMarkdown）共用这一份。
  */
 
-import { useCallback, useRef, useState } from 'react';
 import { BookOpen } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { useCitationPopover } from './useCitationPopover';
 
 /** 角标的提示语：有位置才说得出「跳到原文位置」；知道是哪本书就先报书名 */
 export function bookCitationTitle(position?: string | null, available = true, bookTitle?: string | null): string {
@@ -30,15 +30,8 @@ export function BookCitationMark({ position, bookTitle, onOpen, onMouseDown, cla
   className?: string;
 }) {
   const label = bookCitationTitle(position, !!onOpen, bookTitle);
-  const [open, setOpenRaw] = useState(false);
-  // 触发器实际渲染成 <sup>，类型上按按钮声明只为过 PopoverTrigger 的 ref 签名；只用到 getClientRects
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
-  // 角标看不见（所在标签被藏起来了）时不弹：浮层没有锚点会飘到窗口左上角
-  const setOpen = useCallback((next: boolean) => {
-    if (next && !triggerRef.current?.getClientRects().length) return;
-    setOpenRaw(next);
-  }, []);
-  const go = onOpen ? (event: React.MouseEvent) => { event.preventDefault(); setOpenRaw(false); onOpen(); } : undefined;
+  const { open, setOpen, close, triggerRef } = useCitationPopover();
+  const go = onOpen ? (event: React.MouseEvent) => { event.preventDefault(); close(); onOpen(); } : undefined;
   // 悬停浮层与订阅条目角标同一副样子（信息速递 · 批 2）：白底细边框、无阴影；第一行出处类型，第二行书名，第三行点了做什么
   return (
     <Popover open={open} onOpenChange={setOpen}>
