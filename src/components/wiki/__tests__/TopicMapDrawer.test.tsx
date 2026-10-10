@@ -197,6 +197,33 @@ describe('TopicMapList', () => {
     expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['删除']);
   });
 
+  it('移到其他主题…里输入没有的名字：出「新建主题」，回车新建并移过去；恰好一个匹配时回车选它', async () => {
+    const index = await fixtureIndex();
+    const onMovePage = vi.fn();
+    const onCreateTopicMove = vi.fn();
+    renderList(index, null, { onMovePage, onCreateTopicMove });
+    const note = index.byType.output.find(page => page.title === '入门笔记')!;
+    const target = index.byRel.get(OTHER_TOPIC)!;
+    const openPicker = async () => {
+      fireEvent.click(screen.getByRole('button', { name: '操作：入门笔记' }));
+      const menu = await screen.findByRole('menu');
+      fireEvent.click(within(menu).getByRole('menuitem', { name: '移到其他主题…' }));
+      return { menu, input: within(menu).getByRole('textbox', { name: '搜索主题' }) };
+    };
+
+    let { menu, input } = await openPicker();
+    fireEvent.change(input, { target: { value: '  全新主题 ' } });
+    expect(within(menu).getByRole('menuitem', { name: '新建主题「全新主题」' })).toBeInTheDocument();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onCreateTopicMove).toHaveBeenCalledWith('全新主题', { rel: note.rel });
+
+    ({ menu, input } = await openPicker());
+    fireEvent.change(input, { target: { value: target.title } });
+    expect(within(menu).queryByRole('menuitem', { name: `新建主题「${target.title}」` })).toBeNull();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onMovePage).toHaveBeenCalledWith(note.rel, OTHER_TOPIC);
+  });
+
   it('已有内容总结的原文：菜单里没有「写内容总结」', async () => {
     const index = await fixtureIndex();
     renderList(index, null);

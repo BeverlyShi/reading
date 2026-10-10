@@ -105,11 +105,21 @@ export function TopicMapDrawer({ open, onClose, onExpand, graph, children }: {
 /** 「移到其他主题…」的候选主题 */
 export type TopicOption = { rel: string; title: string };
 
-/** 「移到其他主题…」：菜单原地换成可搜索的主题列表，‹ 返回动作列表 */
-function MoveTopicPanel({ topics, onBack, onPick }: { topics: TopicOption[]; onBack: () => void; onPick: (rel: string) => void }) {
+/**
+ * 「移到其他主题…」：菜单原地换成可搜索的主题列表，‹ 返回动作列表。
+ * 输入的名字没有同名主题时，列表末尾多一项「新建主题「…」」；输入框里回车：恰好一个匹配就选它，否则新建。
+ */
+function MoveTopicPanel({ topics, onBack, onPick, onCreate }: {
+  topics: TopicOption[];
+  onBack: () => void;
+  onPick: (rel: string) => void;
+  onCreate?: (title: string) => void;
+}) {
   const [query, setQuery] = useState('');
-  const q = query.trim().toLowerCase();
+  const title = query.trim();
+  const q = title.toLowerCase();
   const shown = q ? topics.filter(topic => topic.title.toLowerCase().includes(q)) : topics;
+  const canCreate = !!onCreate && !!title && !topics.some(topic => topic.title.toLowerCase() === q);
   return (
     <>
       <div className="flex h-7 items-center gap-1 px-0.5">
@@ -120,9 +130,18 @@ function MoveTopicPanel({ topics, onBack, onPick }: { topics: TopicOption[]; onB
           autoFocus
           value={query}
           onChange={e => setQuery(e.target.value)}
-          // 打字别被菜单的首字母跳转吃掉；上下键、回车、Esc 照常交给菜单
-          onKeyDown={e => { if (!['ArrowDown', 'ArrowUp', 'Enter', 'Escape', 'Tab'].includes(e.key)) e.stopPropagation(); }}
-          placeholder="移到哪个主题…"
+          onKeyDown={e => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing && title) {
+              e.preventDefault();
+              e.stopPropagation();
+              if (shown.length === 1) onPick(shown[0].rel);
+              else if (canCreate) onCreate?.(title);
+              return;
+            }
+            // 打字别被菜单的首字母跳转吃掉；上下键、Esc 照常交给菜单
+            if (!['ArrowDown', 'ArrowUp', 'Escape', 'Tab'].includes(e.key)) e.stopPropagation();
+          }}
+          placeholder={onCreate ? '移到哪个主题，或输入新主题名…' : '移到哪个主题…'}
           aria-label="搜索主题"
           className="h-6 min-w-0 flex-1 bg-transparent px-1 text-xs outline-none placeholder:text-muted-foreground/70"
         />
@@ -134,19 +153,26 @@ function MoveTopicPanel({ topics, onBack, onPick }: { topics: TopicOption[]; onB
             <RegionSwatch /><span className="min-w-0 flex-1 truncate">{topic.title}</span>
           </DropdownMenuItem>
         ))}
-        {shown.length === 0 && <p className="px-2 py-1.5 text-xs text-muted-foreground">没有匹配的主题</p>}
+        {canCreate && (
+          <DropdownMenuItem className={MENU_ITEM} onClick={() => onCreate?.(title)}>
+            <Plus className="size-3" /><span className="min-w-0 flex-1 truncate">新建主题「{title}」</span>
+          </DropdownMenuItem>
+        )}
+        {shown.length === 0 && !canCreate && <p className="px-2 py-1.5 text-xs text-muted-foreground">没有匹配的主题</p>}
       </div>
     </>
   );
 }
 
 /** 行尾「⋯」菜单：菜单只写动作，后果写在执行后的撤销提示里。children 拿到「切到选主题」的开关 */
-function RowMenu({ title, label, topics, onMove, children }: {
+function RowMenu({ title, label, topics, onMove, onCreateMove, children }: {
   title: string;
   /** 触发按钮的读屏名；缺省「操作：标题」 */
   label?: string;
   topics: TopicOption[];
   onMove?: (topicRel: string) => void;
+  /** 新建一个主题并移过去 */
+  onCreateMove?: (topicTitle: string) => void;
   children: (openMove: () => void) => ReactNode;
 }) {
   const [moving, setMoving] = useState(false);
@@ -157,7 +183,7 @@ function RowMenu({ title, label, topics, onMove, children }: {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-auto min-w-[200px]">
         {moving && onMove
-          ? <MoveTopicPanel topics={topics} onBack={() => setMoving(false)} onPick={onMove} />
+          ? <MoveTopicPanel topics={topics} onBack={() => setMoving(false)} onPick={onMove} onCreate={onCreateMove} />
           : children(() => setMoving(true))}
       </DropdownMenuContent>
     </DropdownMenu>
@@ -190,6 +216,7 @@ type MaterialActions = {
   onOpenMaterialFullScreen?: (bookId: string) => void;
   onRemoveBook?: (bookId: string) => void;
   onMoveBook?: (bookId: string, topicRel: string) => void;
+  onCreateMoveBook?: (bookId: string, topicTitle: string) => void;
   onAddBook?: (bookId: string) => void;
   onDeleteBook?: (bookId: string) => void;
   onNewSummary?: (bookId: string) => void;
@@ -210,7 +237,7 @@ function MaterialRow({ bookId, book, title, label, index, onOpen, actions }: {
   const canNewSummary = !!book && !!actions.onNewSummary && !hasSummary;
   const canNewKnowledge = !!book && !!actions.onNewKnowledge;
   const hover = useRowHover(`book:${bookId}`);
-  const canMove = actions.inTopic && !!actions.onMoveBook && actions.topics.length > 0;
+  const canMove = actions.inTopic && !!actions.onMoveBook && (actions.topics.length > 0 || !!actions.onCreateMoveBook);
   return (
     <div className="group/row relative" data-material={bookId}>
       <button
@@ -225,7 +252,9 @@ function MaterialRow({ bookId, book, title, label, index, onOpen, actions }: {
         <span className="min-w-0 flex-1 truncate">{title}</span>
         <span className={cn(DETAIL, LABEL_SWAP)}>{label}</span>
       </button>
-      <RowMenu title={title} label={`资料操作：${title}`} topics={actions.topics} onMove={canMove ? topicRel => actions.onMoveBook?.(bookId, topicRel) : undefined}>
+      <RowMenu title={title} label={`资料操作：${title}`} topics={actions.topics}
+        onMove={canMove ? topicRel => actions.onMoveBook?.(bookId, topicRel) : undefined}
+        onCreateMove={canMove && actions.onCreateMoveBook ? topicTitle => actions.onCreateMoveBook?.(bookId, topicTitle) : undefined}>
         {openMove => (
           <>
             <DropdownMenuItem className={MENU_ITEM} disabled={!book} onClick={onOpen}>
@@ -281,13 +310,14 @@ type PageActions = {
   disabled: boolean;
   topics: TopicOption[];
   onMove?: (topicRel: string) => void;
+  onCreateMove?: (topicTitle: string) => void;
   onDelete?: () => void;
 };
 
 /** 普通行：标题截断，右边浅灰小字；当前这篇浅底、右边写「本页」。带 actions 的行悬停出「⋯」 */
 function ListRow({ row, indent, onOpen, actions }: { row: TopicListRow; indent?: boolean; onOpen: () => void; actions?: PageActions }) {
   const hover = useRowHover(row.id);
-  const canMove = !!actions?.onMove && actions.topics.length > 0;
+  const canMove = !!actions?.onMove && (actions.topics.length > 0 || !!actions.onCreateMove);
   const button = (
     <button
       type="button"
@@ -306,7 +336,7 @@ function ListRow({ row, indent, onOpen, actions }: { row: TopicListRow; indent?:
   return (
     <div className="group/row relative">
       {button}
-      <RowMenu title={row.title} topics={actions.topics} onMove={canMove ? actions.onMove : undefined}>
+      <RowMenu title={row.title} topics={actions.topics} onMove={canMove ? actions.onMove : undefined} onCreateMove={canMove ? actions.onCreateMove : undefined}>
         {openMove => (
           <>
             {canMove && <MoveToItem disabled={actions.disabled} onOpen={openMove} />}
@@ -355,7 +385,7 @@ function LinkedGroup({ group, onOpenTopic, renderRow }: { group: TopicListGroup;
 export function TopicMapList({
   topic, graph, index, focusedRel, disabled = false,
   onOpenPage, onAddExisting, onImport, onOpenMaterialFullScreen, onRemoveBook, onMoveBook, onAddBook, onDeleteBook,
-  onMovePage, onDeletePage, onNewSummary, onNewKnowledge,
+  onMovePage, onDeletePage, onCreateTopicMove, onNewSummary, onNewKnowledge,
 }: {
   topic: WikiPage;
   /** 地图抽屉画的那张图（与索引同步，含编辑器草稿） */
@@ -380,6 +410,8 @@ export function TopicMapList({
   onMovePage?: (rel: string, topicRel: string) => void;
   /** 删除本主题的一篇总结 / 概念 / 实体（带撤销） */
   onDeletePage?: (rel: string) => void;
+  /** 「移到其他主题…」里输入新名字：新建这个主题并把原文（bookId）或总结（rel）移过去 */
+  onCreateTopicMove?: (topicTitle: string, item: { bookId: string } | { rel: string }) => void;
   onNewSummary?: (bookId: string) => void;
   onNewKnowledge?: (kind: KnowledgeKind, bookId: string) => void;
 }) {
@@ -400,7 +432,10 @@ export function TopicMapList({
     .sort((a, b) => (b.mtimeMs ?? -Infinity) - (a.mtimeMs ?? -Infinity))
     .map(page => ({ rel: page.rel, title: page.title })), [index, topic.rel]);
   const shared = { disabled, topics, onOpenMaterialFullScreen, onDeleteBook, onNewSummary, onNewKnowledge };
-  const actions: MaterialActions = { ...shared, inTopic: true, onRemoveBook, onMoveBook };
+  const actions: MaterialActions = {
+    ...shared, inTopic: true, onRemoveBook, onMoveBook,
+    onCreateMoveBook: onCreateTopicMove ? (bookId, topicTitle) => onCreateTopicMove(topicTitle, { bookId }) : undefined,
+  };
   const unfiledActions: MaterialActions = { ...shared, inTopic: false, onAddBook };
   const open = (row: TopicListRow) => onOpenPage(row.bookId && row.type === 'book' ? bookTabRel(row.bookId) : row.rel!);
   const pageActions = (row: TopicListRow): PageActions | undefined => {
@@ -410,6 +445,7 @@ export function TopicMapList({
       disabled,
       topics,
       onMove: row.type === 'output' && onMovePage ? topicRel => onMovePage(rel, topicRel) : undefined,
+      onCreateMove: row.type === 'output' && onCreateTopicMove ? topicTitle => onCreateTopicMove(topicTitle, { rel }) : undefined,
       onDelete: onDeletePage ? () => onDeletePage(rel) : undefined,
     };
   };

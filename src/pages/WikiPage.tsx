@@ -31,7 +31,7 @@ import { setOutputTopic, type QuestionStatus } from '@/services/wiki/frontmatter
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import { moveTopicMaterials } from '@/services/wiki/topicMaterials';
 import { deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
-import { isValidTopicTitle, TITLE_RULE_MESSAGE } from '@/services/topics/createTopic';
+import { createTopicFile, isValidTopicTitle, TITLE_RULE_MESSAGE } from '@/services/topics/createTopic';
 import {
   createKnowledgePage, createSummaryPage, KNOWLEDGE_LABEL, linkKnowledgeToBook, treeFileTitles, unlinkKnowledgeFromBook,
   type KnowledgeKind,
@@ -370,21 +370,22 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   };
 
   /** 原文移到别的主题：本主题这边走文档链路摘掉，目标主题定点写盘；撤销两边都还原 */
-  const moveBook = (bookId: string, targetRel: string, workspace: TopicWorkspace) => {
-    const target = displayIndex.byRel.get(targetRel);
-    if (!root || !displayPage || !target) return;
+  const moveBook = (bookId: string, targetRel: string, workspace: TopicWorkspace, created?: string) => {
+    const targetTitle = created ?? displayIndex.byRel.get(targetRel)?.title;
+    if (!root || !displayPage || !targetTitle) return;
     const restore = detachBook(bookId, workspace);
     const moving: Promise<TopicBooksChange[]> = setBooksTopics(root, [bookId], [targetRel], []).catch(e => {
       toast.error(e instanceof Error && e.message ? e.message : '放进目标主题失败，请重试');
       return [];
     });
-    toast(`已把${quoted(bookTitle(bookId), 'book')}移到 ${truncateTitle(target.title, 12)}`, {
+    toast(`${created ? `已新建主题「${truncateTitle(created, 12)}」，并把` : '已把'}${quoted(bookTitle(bookId), 'book')}移${created ? '过去' : `到 ${truncateTitle(targetTitle, 12)}`}`, {
       action: {
         label: '撤销',
         onClick: () => {
           restore();
           void moving
             .then(changes => (changes.length > 0 ? revertBooksTopics(root, changes) : undefined))
+            .then(() => (created ? dropCreatedTopic(targetRel) : undefined))
             .catch(e => toast.error(e instanceof Error && e.message ? e.message : '撤销失败'));
         },
       },
@@ -395,6 +396,38 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   const addListedBook = (bookId: string) => {
     if (!displayPage) return;
     addBooks([bookId], `已把${quoted(bookTitle(bookId), 'book')}加入${truncateTitle(displayPage.title, 12)}`);
+  };
+
+  /** 撤销「新建主题并移过去」时把那个新主题删掉（连同侧栏固定） */
+  const dropCreatedTopic = async (topicRel: string) => {
+    if (!root) return;
+    await deleteFile(root, topicRel);
+    useTopicPinsStore.getState().removeRel(root, topicRel);
+    await refreshAll();
+  };
+
+  /** 「移到其他主题…」里输入新名字回车：新建主题（同名已存在就直接用它），再把原文 / 总结移过去 */
+  const createTopicMove = async (topicTitle: string, item: { bookId: string } | { rel: string }, workspace: TopicWorkspace) => {
+    if (!root) return;
+    const title = topicTitle.trim();
+    if (!isValidTopicTitle(title)) {
+      toast.error(TITLE_RULE_MESSAGE);
+      return;
+    }
+    const existing = displayIndex.byType.question.find(page => page.title === title);
+    let targetRel = existing?.rel;
+    try {
+      if (!targetRel) {
+        targetRel = await createTopicFile(root, title, '未解答');
+        await refreshAll();
+      }
+    } catch (e) {
+      toast.error(e instanceof Error && e.message ? e.message : '新建主题失败，请重试');
+      return;
+    }
+    const created = existing ? undefined : title;
+    if ('bookId' in item) moveBook(item.bookId, targetRel, workspace, created);
+    else await movePage(item.rel, targetRel, workspace, created);
   };
 
   /**
@@ -409,22 +442,23 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   };
 
   /** 总结移到别的主题：定点改页头归属；撤销写回原文 */
-  const movePage = async (pageRel: string, targetRel: string, workspace: TopicWorkspace) => {
-    const target = displayIndex.byRel.get(targetRel);
+  const movePage = async (pageRel: string, targetRel: string, workspace: TopicWorkspace, created?: string) => {
+    const targetTitle = created ?? displayIndex.byRel.get(targetRel)?.title;
     const title = displayIndex.byRel.get(pageRel)?.title ?? fileTitleOf(pageRel);
-    if (!root || !target) return;
+    if (!root || !targetTitle) return;
     try {
       await settlePage(pageRel, workspace);
       const before = await readFile(root, pageRel);
-      await writeFile(root, pageRel, setOutputTopic(before, target.title));
+      await writeFile(root, pageRel, setOutputTopic(before, targetTitle));
       resumeWikiWrites(root, pageRel);
       await refreshAll();
-      toast(`已把${quoted(title)}移到 ${truncateTitle(target.title, 12)}`, {
+      toast(`${created ? `已新建主题「${truncateTitle(created, 12)}」，并把` : '已把'}${quoted(title)}移${created ? '过去' : `到 ${truncateTitle(targetTitle, 12)}`}`, {
         action: {
           label: '撤销',
           onClick: () => void (async () => {
             try {
               await writeFile(root, pageRel, before);
+              if (created) await dropCreatedTopic(targetRel);
               await refreshAll();
             } catch (e) {
               toast.error(e instanceof Error && e.message ? e.message : '撤销失败，请重试');
@@ -908,6 +942,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                   onDeleteBook={bookId => { deleteBookWorkspace.current = workspace; setDeletingBookId(bookId); }}
                   onMovePage={root ? (pageRel, topicRel) => void movePage(pageRel, topicRel, workspace) : undefined}
                   onDeletePage={root ? pageRel => void deletePage(pageRel, workspace) : undefined}
+                  onCreateTopicMove={root && organizable ? (topicTitle, item) => void createTopicMove(topicTitle, item, workspace) : undefined}
                   onNewSummary={root ? bookId => void createSummary(bookId, workspace) : undefined}
                   onNewKnowledge={root ? openNewKnowledge : undefined}
                 />
