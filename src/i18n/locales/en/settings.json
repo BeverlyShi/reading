@@ -1,0 +1,41 @@
+{
+  "title": "Settings",
+  "font": "Font",
+  "fontSize": "Font size",
+  "translationKey": "Translation · DeepSeek key",
+  "semanticSearchKey": "Semantic search · SiliconFlow key",
+  "siliconflowPlaceholder": "sk-... (SiliconFlow)",
+  "saveSiliconflowKey": "Save SiliconFlow API key",
+  "apiKeySaved": "API key saved",
+  "siliconflowKeySaved": "SiliconFlow API key saved",
+  "keychainSaveFailed": "Couldn't save: unable to write to Keychain",
+  "apiSettings": {
+    "title": "API settings",
+    "description": "The app doesn't include an AI account. AI features use your own API keys, which are stored only in this device's system keychain.",
+    "getKey": "Get key",
+    "deepseekDesc": "Chat, translation, wiki extraction",
+    "siliconflowLabel": "SiliconFlow API key",
+    "siliconflowDesc": "Vector search and reranking",
+    "dashscopeLabel": "Alibaba Cloud Model Studio API key",
+    "dashscopeDesc": "Audio/video transcription",
+    "dashscopePlaceholder": "sk-... (for Paraformer transcription)",
+    "tavilyDesc": "Web search and page content extraction",
+    "bochaLabel": "Bocha API key",
+    "bochaDesc": "Web search, better for Chinese results"
+  },
+  "about": {
+    "version": "Version {{version}}",
+    "checkForUpdates": "Check for updates",
+    "checking": "Checking",
+    "upToDate": "You're up to date",
+    "checkFailed": "Check failed. Try again later."
+  },
+  "extension": {
+    "heading": "Browser extension · Connection info",
+    "tokenCopied": "Token copied",
+    "copyFailed": "Couldn't copy. Select it manually.",
+    "help": "This token lets the browser extension and the Claude Desktop MCP extension connect to this app. See extension/README.md for the browser extension and the MCP bridge install guide under docs/ for the MCP extension, then paste the token above into the matching config.",
+    "unavailable": "Connection info unavailable: {{error}}",
+    "loading": "Loading…"
+  }
+}

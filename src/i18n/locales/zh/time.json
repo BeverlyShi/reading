@@ -1,0 +1,9 @@
+{
+  "today": "今天 {{time}}",
+  "yesterday": "昨天 {{time}}",
+  "justNow": "刚刚",
+  "minutesAgo": "{{count}} 分钟前",
+  "hoursAgo": "{{count}} 小时前",
+  "daysAgo_other": "{{count}} 天前",
+  "monthsAgo_other": "{{count}} 个月前"
+}

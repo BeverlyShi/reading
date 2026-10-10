@@ -9,6 +9,7 @@ import { isPodcastUrl, isUnsupportedPodcastUrl, resolvePodcastEpisode } from './
 import type { ParseSource } from './parsers/base';
 import type { Book, BookProgress, ReaderSettings, Topic, TopicSource } from '@/types/book';
 import { READER_SETTINGS_DEFAULTS } from '@/types/book';
+import type { UiLanguage } from '@/i18n';
 
 // ── DB row shapes ──────────────────────────────────────────────────────────
 
@@ -430,6 +431,26 @@ export async function saveReaderSettings(patch: Partial<ReaderSettings>): Promis
       [k, v]
     );
   }
+}
+
+// 界面语言：只存用户手动切过的显式选择，没有记录 = 跟随系统（见 src/i18n）
+export async function getUiLanguage(): Promise<UiLanguage | null> {
+  if (!isTauri()) return null;
+  const db = await getDb();
+  const rows = await db.select<Array<{ value: string }>>(
+    "SELECT value FROM settings WHERE key = 'ui_language'"
+  );
+  const value = rows[0]?.value;
+  return value === 'zh' || value === 'en' ? value : null;
+}
+
+export async function saveUiLanguage(lang: UiLanguage): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await db.execute(
+    "INSERT INTO settings (key, value) VALUES ('ui_language', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    [lang]
+  );
 }
 
 // 通用面板宽度读写（AI 对话面板、右侧画布/知识图谱面板）

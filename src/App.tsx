@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useTranslation } from 'react-i18next';
 import './App.css';
 import { ReaderFocusPage } from './pages/ReaderFocusPage';
 import { WikiPage } from './pages/WikiPage';
@@ -39,6 +40,7 @@ import { enterReading } from '@/services/library/enterReading';
 import { confirmDialog } from '@/lib/nativeDialog';
 import { topicOf, type ReaderFrom } from '@/types/navigation';
 import { toast } from 'sonner';
+import { syncUiLanguageFromDb } from '@/i18n';
 
 // 左侧主导航（工作台 / 订阅），wiki 页面可从主题和原文阅读器打开。
 // 工作台下有两个 tab 视图：工作台首页（home）与主题首页（questions）；资料（未归类 / 全部资料）也挂在工作台下面。
@@ -134,6 +136,12 @@ function App() {
   // 书库：应用级加载一次。侧栏的未归类计数、工作台首页的「最近」都靠这份数据，
   // 不能等用户进资料页才读。失败只落 store 的 error（loadBooks 自己兜住），不打扰用户。
   useEffect(() => { void useBookStore.getState().loadBooks(); }, []);
+
+  // 界面语言：启动语言已按本机缓存 / 系统语言同步定好（见 src/i18n），这里再对一次 settings 表里的显式选择。
+  // 语言一变，下面整棵界面按 key 重挂（类似刷新）：memo 过的文案、非 hook 的时间格式化都换成新语言。
+  // App 自己不重挂——导航栈、侧栏开合、上面这些只该跑一次的全局监听与初始化都留着。
+  useEffect(() => { void syncUiLanguageFromDb(); }, []);
+  const { i18n } = useTranslation();
 
   // 待办：跟着 wiki 根加载，主题阶段完成时把关联的待办自动打勾（见 useTodoAutoComplete）
   useTodoAutoComplete();
@@ -387,148 +395,150 @@ function App() {
 
   return (
     <>
-      <SidebarProvider
-        open={sidebarOpen}
-        onOpenChange={changeSidebarOpen}
-        style={{ '--sidebar-width': SIDEBAR_WIDTH, '--sidebar-width-icon': SIDEBAR_WIDTH_ICON } as CSSProperties}
-        className="h-screen min-h-0 bg-background"
-      >
-        <AppSidebar
-          activeTab={activeTab}
-          topicsHomeActive={view.page === 'tab' && view.tab === 'questions'}
-          // 原文阅读壳：从主题页进来亮那个主题，否则亮「资料」（未归类原文的家）
-          unclassifiedActive={(view.page === 'materials' && view.filter === 'unclassified') || (view.page === 'reader' && !topicOf(view.from))}
-          currentRel={view.page === 'wiki' ? view.rel : view.page === 'reader' ? topicOf(view.from) : null}
-          onOpenWorkbenchHome={() => void resetToTab('home')}
-          onOpenTopicsHome={() => void resetToTab('questions')}
-          onOpenUnclassified={() => void jumpFromHome('home', { page: 'materials', filter: 'unclassified' })}
-          onOpenTopic={rel => void jumpFromHome('questions', { page: 'wiki', rel })}
-          feedsView={feedsView}
-          readingFeedId={readingFeedId}
-          onOpenFeeds={() => void openFeedsFromSidebar({ kind: 'all' })}
-          onOpenFeedFolder={folderId => void openFeedsFromSidebar({ kind: 'folder', folderId })}
-          onOpenFeedDiscover={() => void openFeedDiscover()}
-          onOpenSettings={() => setApiSettingsOpen(true)}
-        />
-        <SidebarInset className="min-w-0 min-h-0 overflow-hidden">
-          {/* 阅读页的面包屑顶栏；其他页面各自管自己的头部。 */}
-          {view.page === 'reader' && (
-            <AppTopBar
-              scene="reader"
-              bookId={view.bookId}
-              from={view.from}
-              onBack={backFromReader}
-              onOpenWorkbenchHome={() => void resetToTab('home')}
-              onOpenTopicsHome={() => void resetToTab('questions')}
-              onOpenMaterials={filter => void jumpFromHome('home', { page: 'materials', filter })}
-              onOpenTopic={rel => void jumpFromHome('questions', { page: 'wiki', rel })}
-            />
-          )}
-          <div id="app-page-panel" className="flex-1 min-h-0 overflow-hidden">
-            {view.page === 'tab' && view.tab === 'home' && (
-              <WorkbenchHomePage
-                onOpenPage={rel => void openWikiPage(rel)}
-                onOpenBook={bookId => void openBookFromSidebar(bookId)}
-                onOpenTopic={rel => void jumpFromHome('home', { page: 'wiki', rel })}
-              />
-            )}
-            {view.page === 'tab' && view.tab === 'questions' && (
-              <QuestionsPage
-                onOpenPage={rel => void openWikiPage(rel)}
-                onOpenBook={(bookId, from) => void openBookFromSidebar(bookId, from)}
-                onOpenWorkbenchHome={() => void resetToTab('home')}
-              />
-            )}
-            {/* 资料列表：分段切换是原屏换参（replace），搜索与选择跟着留下 */}
-            {view.page === 'materials' && (
-              <MaterialsPage
-                filter={view.filter}
-                onChangeFilter={filter => nav.replace({ page: 'materials', filter })}
-                onOpenWorkbenchHome={() => void resetToTab('home')}
-                onOpenBook={(bookId, from) => void openBookFromSidebar(bookId, from)}
-                onOpenPage={rel => void openWikiPage(rel)}
-                onImport={openImport}
-              />
-            )}
-            {/* 发现页与条目正文都是订阅那一屏的下一级（筛选器在全局侧栏的订阅子树里）。 */}
-            {((view.page === 'tab' && view.tab === 'feeds') || view.page === 'feedManager' || view.page === 'feedItem') && (
-              <div className="flex h-full">
-                <InboxPage
-                  view={view.page === 'feedManager' ? 'manager' : view.page === 'feedItem' ? 'item' : 'list'}
-                  itemId={view.page === 'feedItem' ? view.itemId : undefined}
-                  onOpenItem={openFeedItem}
-                  onOpenManager={openFeedManager}
-                  onOpenInbox={openInboxRoot}
-                  onOpenBook={bookId => void openBookFromSidebar(bookId)}
-                  onOpenSavedBook={openSavedFeedBook}
-                  onOpenPage={rel => void openWikiPage(rel)}
-                />
-              </div>
-            )}
-            {/* 原文阅读壳（未归类 / 转写稿 / 窄屏）。key 跟随 bookId，换书整页重挂 */}
+      <Fragment key={i18n.language}>
+        <SidebarProvider
+          open={sidebarOpen}
+          onOpenChange={changeSidebarOpen}
+          style={{ '--sidebar-width': SIDEBAR_WIDTH, '--sidebar-width-icon': SIDEBAR_WIDTH_ICON } as CSSProperties}
+          className="h-screen min-h-0 bg-background"
+        >
+          <AppSidebar
+            activeTab={activeTab}
+            topicsHomeActive={view.page === 'tab' && view.tab === 'questions'}
+            // 原文阅读壳：从主题页进来亮那个主题，否则亮「资料」（未归类原文的家）
+            unclassifiedActive={(view.page === 'materials' && view.filter === 'unclassified') || (view.page === 'reader' && !topicOf(view.from))}
+            currentRel={view.page === 'wiki' ? view.rel : view.page === 'reader' ? topicOf(view.from) : null}
+            onOpenWorkbenchHome={() => void resetToTab('home')}
+            onOpenTopicsHome={() => void resetToTab('questions')}
+            onOpenUnclassified={() => void jumpFromHome('home', { page: 'materials', filter: 'unclassified' })}
+            onOpenTopic={rel => void jumpFromHome('questions', { page: 'wiki', rel })}
+            feedsView={feedsView}
+            readingFeedId={readingFeedId}
+            onOpenFeeds={() => void openFeedsFromSidebar({ kind: 'all' })}
+            onOpenFeedFolder={folderId => void openFeedsFromSidebar({ kind: 'folder', folderId })}
+            onOpenFeedDiscover={() => void openFeedDiscover()}
+            onOpenSettings={() => setApiSettingsOpen(true)}
+          />
+          <SidebarInset className="min-w-0 min-h-0 overflow-hidden">
+            {/* 阅读页的面包屑顶栏；其他页面各自管自己的头部。 */}
             {view.page === 'reader' && (
-              <ReaderFocusPage
-                key={view.bookId}
+              <AppTopBar
+                scene="reader"
                 bookId={view.bookId}
                 from={view.from}
-                locate={view.locate}
-                onLocated={clearReaderLocate}
-                onOpenTopic={rel => void jumpFromHome('questions', { page: 'wiki', rel })}
-                onDeleted={() => void jumpFromHome('home', { page: 'materials', filter: 'all' })}
                 onBack={backFromReader}
+                onOpenWorkbenchHome={() => void resetToTab('home')}
+                onOpenTopicsHome={() => void resetToTab('questions')}
+                onOpenMaterials={filter => void jumpFromHome('home', { page: 'materials', filter })}
+                onOpenTopic={rel => void jumpFromHome('questions', { page: 'wiki', rel })}
               />
             )}
-            {/* wiki 区域 · 批1：一页 markdown 的阅读/编辑。key 跟随 rel，换文件整页重挂 */}
-            {view.page === 'wiki' && (
-              <WikiPage
-                key={view.rel}
-                rel={view.rel}
-                onBack={nav.back}
-                onOpenTopicsRoot={() => nav.reset({ page: 'tab', tab: 'questions' })}
-                onOpenPage={rel => void openWikiPage(rel)}
-                onOpenBook={(id, opts) => void openBookFromSidebar(id, opts?.from, opts?.position)}
-                onRenamed={next => nav.replace({ page: 'wiki', rel: next })}
-                onImport={folderId => openImportForTopic(view.rel, folderId)}
-                importEvent={topicImports.find(item => item.root === wikiRoot && item.rel === view.rel)}
-                onImportConsumed={id => setTopicImports(items => items.filter(item => item.id !== id))}
-                openBookRequest={view.openBook}
-                onOpenBookHandled={clearOpenBook}
-              />
-            )}
-            {/* 输出 tab · 批1：一篇输出文档的块编辑器。key 跟随 rel，换文档整页重挂 */}
-            {view.page === 'outputDoc' && (
-              <OutputDocPage
-                key={view.rel}
-                rel={view.rel}
-                onBack={nav.back}
-                onRenamed={openOutputDoc}
-                onOpenPage={rel => void openWikiPage(rel)}
-                onOpenBook={(id, opts) => void openBookFromSidebar(id, opts?.from, opts?.position)}
-                onBrowse={() => void selectTab('questions')}
-              />
-            )}
-          </div>
-        </SidebarInset>
-      </SidebarProvider>
-      <ImportModal
-        open={importOpen}
-        onOpenChange={setImportOpen}
-        onImported={ids => {
-          if (importTopic) {
-            const id = ++topicImportSeq.current;
-            setTopicImports(items => [...items, { id, ...importTopic, ids }]);
-          }
-        }}
-      />
-      <ApiKeySettingsDialog open={apiSettingsOpen} onOpenChange={setApiSettingsOpen} />
-      <UpdateDialog
-        open={updateDialogOpen}
-        onOpenChange={setUpdateDialogOpen}
-        update={update}
-        onPostpone={postponeUpdate}
-      />
-      {/* BYOK 首次引导：两把必填 Key 都没有时弹一次，「去设置」直接开上面那个弹窗 */}
-      <OnboardingKeyDialog onOpenSettings={() => setApiSettingsOpen(true)} />
+            <div id="app-page-panel" className="flex-1 min-h-0 overflow-hidden">
+              {view.page === 'tab' && view.tab === 'home' && (
+                <WorkbenchHomePage
+                  onOpenPage={rel => void openWikiPage(rel)}
+                  onOpenBook={bookId => void openBookFromSidebar(bookId)}
+                  onOpenTopic={rel => void jumpFromHome('home', { page: 'wiki', rel })}
+                />
+              )}
+              {view.page === 'tab' && view.tab === 'questions' && (
+                <QuestionsPage
+                  onOpenPage={rel => void openWikiPage(rel)}
+                  onOpenBook={(bookId, from) => void openBookFromSidebar(bookId, from)}
+                  onOpenWorkbenchHome={() => void resetToTab('home')}
+                />
+              )}
+              {/* 资料列表：分段切换是原屏换参（replace），搜索与选择跟着留下 */}
+              {view.page === 'materials' && (
+                <MaterialsPage
+                  filter={view.filter}
+                  onChangeFilter={filter => nav.replace({ page: 'materials', filter })}
+                  onOpenWorkbenchHome={() => void resetToTab('home')}
+                  onOpenBook={(bookId, from) => void openBookFromSidebar(bookId, from)}
+                  onOpenPage={rel => void openWikiPage(rel)}
+                  onImport={openImport}
+                />
+              )}
+              {/* 发现页与条目正文都是订阅那一屏的下一级（筛选器在全局侧栏的订阅子树里）。 */}
+              {((view.page === 'tab' && view.tab === 'feeds') || view.page === 'feedManager' || view.page === 'feedItem') && (
+                <div className="flex h-full">
+                  <InboxPage
+                    view={view.page === 'feedManager' ? 'manager' : view.page === 'feedItem' ? 'item' : 'list'}
+                    itemId={view.page === 'feedItem' ? view.itemId : undefined}
+                    onOpenItem={openFeedItem}
+                    onOpenManager={openFeedManager}
+                    onOpenInbox={openInboxRoot}
+                    onOpenBook={bookId => void openBookFromSidebar(bookId)}
+                    onOpenSavedBook={openSavedFeedBook}
+                    onOpenPage={rel => void openWikiPage(rel)}
+                  />
+                </div>
+              )}
+              {/* 原文阅读壳（未归类 / 转写稿 / 窄屏）。key 跟随 bookId，换书整页重挂 */}
+              {view.page === 'reader' && (
+                <ReaderFocusPage
+                  key={view.bookId}
+                  bookId={view.bookId}
+                  from={view.from}
+                  locate={view.locate}
+                  onLocated={clearReaderLocate}
+                  onOpenTopic={rel => void jumpFromHome('questions', { page: 'wiki', rel })}
+                  onDeleted={() => void jumpFromHome('home', { page: 'materials', filter: 'all' })}
+                  onBack={backFromReader}
+                />
+              )}
+              {/* wiki 区域 · 批1：一页 markdown 的阅读/编辑。key 跟随 rel，换文件整页重挂 */}
+              {view.page === 'wiki' && (
+                <WikiPage
+                  key={view.rel}
+                  rel={view.rel}
+                  onBack={nav.back}
+                  onOpenTopicsRoot={() => nav.reset({ page: 'tab', tab: 'questions' })}
+                  onOpenPage={rel => void openWikiPage(rel)}
+                  onOpenBook={(id, opts) => void openBookFromSidebar(id, opts?.from, opts?.position)}
+                  onRenamed={next => nav.replace({ page: 'wiki', rel: next })}
+                  onImport={folderId => openImportForTopic(view.rel, folderId)}
+                  importEvent={topicImports.find(item => item.root === wikiRoot && item.rel === view.rel)}
+                  onImportConsumed={id => setTopicImports(items => items.filter(item => item.id !== id))}
+                  openBookRequest={view.openBook}
+                  onOpenBookHandled={clearOpenBook}
+                />
+              )}
+              {/* 输出 tab · 批1：一篇输出文档的块编辑器。key 跟随 rel，换文档整页重挂 */}
+              {view.page === 'outputDoc' && (
+                <OutputDocPage
+                  key={view.rel}
+                  rel={view.rel}
+                  onBack={nav.back}
+                  onRenamed={openOutputDoc}
+                  onOpenPage={rel => void openWikiPage(rel)}
+                  onOpenBook={(id, opts) => void openBookFromSidebar(id, opts?.from, opts?.position)}
+                  onBrowse={() => void selectTab('questions')}
+                />
+              )}
+            </div>
+          </SidebarInset>
+        </SidebarProvider>
+        <ImportModal
+          open={importOpen}
+          onOpenChange={setImportOpen}
+          onImported={ids => {
+            if (importTopic) {
+              const id = ++topicImportSeq.current;
+              setTopicImports(items => [...items, { id, ...importTopic, ids }]);
+            }
+          }}
+        />
+        <ApiKeySettingsDialog open={apiSettingsOpen} onOpenChange={setApiSettingsOpen} />
+        <UpdateDialog
+          open={updateDialogOpen}
+          onOpenChange={setUpdateDialogOpen}
+          update={update}
+          onPostpone={postponeUpdate}
+        />
+        {/* BYOK 首次引导：两把必填 Key 都没有时弹一次，「去设置」直接开上面那个弹窗 */}
+        <OnboardingKeyDialog onOpenSettings={() => setApiSettingsOpen(true)} />
+      </Fragment>
       <Toaster />
       {/* Dev-only 分支角标：多 worktree 并行开发时区分当前窗口属于哪个分支；预览 app 里可点击切分支；生产构建不渲染 */}
       {import.meta.env.DEV && <BranchSwitcher />}
