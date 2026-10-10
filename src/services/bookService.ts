@@ -454,6 +454,19 @@ export async function saveUiLanguage(lang: UiLanguage): Promise<void> {
   );
 }
 
+/**
+ * 是不是界面语言上线前就在用的老安装：库里已有书或主题。
+ * 老用户第一次碰到语言设置时默认中文（他们一直用的就是中文，系统语言是英文也不该突然变英文），新安装才跟随系统。
+ */
+export async function hasExistingLibrary(): Promise<boolean> {
+  if (!isTauri()) return false;
+  const db = await getDb();
+  const rows = await db.select<Array<{ n: number }>>(
+    'SELECT (SELECT COUNT(*) FROM books) + (SELECT COUNT(*) FROM topics) AS n'
+  );
+  return Number(rows[0]?.n ?? 0) > 0;
+}
+
 // 通用面板宽度读写（AI 对话面板、右侧画布/知识图谱面板）
 export async function getPanelWidthByKey(key: string, defaultWidth: number): Promise<number> {
   if (!isTauri()) return defaultWidth;

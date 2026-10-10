@@ -1,9 +1,10 @@
 /**
  * i18n/index.ts — 界面语言（i18next + react-i18next）。规范见 docs/architecture/design-spec.md §8「界面语言（i18n）」。
  *
- * - 启动语言同步决定，免得先闪一下中文再变英文：本机缓存（localStorage `ui_language`）→ 系统语言。
- *   之后 App 读一次 settings 表里的显式选择（syncUiLanguageFromDb），与当前不同再切。
- * - settings 表只存用户手动切过的选择；没切过就每次跟随系统。
+ * - 启动语言同步决定，免得先闪一下中文再变英文：本机缓存（localStorage `ui_language`）→ 老安装（本机存储里已有别的键）
+ *   按中文 → 系统语言。之后 App 读一次 settings 表（syncUiLanguageFromDb），与当前不同再切。
+ * - 第一次启动就把语言定下来写进 settings 表：老安装（库里已有书或主题）定中文——语言功能上线前他们一直用中文，
+ *   系统是英文也不该升级后突然变英文；新安装定为系统语言。之后只随用户手动切换改变。
  * - Rust 侧的用户可见文案跟随界面语言：每次 languageChanged 都 invoke `set_ui_language` 同步过去。
  * - 发布开关：I18N_RELEASED 为 false 时只有开发版能切，发布版固定中文、不读系统语言、侧栏不出切换按钮。
  */
@@ -13,8 +14,8 @@ import { defaultNS, resources } from './resources';
 
 export type UiLanguage = 'zh' | 'en';
 
-/** 批 3 全部翻完后改成 true */
-export const I18N_RELEASED = false;
+/** 发布开关：false 时只有开发版能切、发布版固定中文（批 0–2 开发期间用），批 3 起正式开放 */
+export const I18N_RELEASED = true;
 export const i18nAvailable = I18N_RELEASED || import.meta.env.DEV;
 
 const CACHE_KEY = 'ui_language';
@@ -46,9 +47,18 @@ function writeCache(lang: UiLanguage) {
   }
 }
 
+/** 本机存储里有别的键 = 这台机器上已经用过 app（老安装），没缓存时先按中文，免得老用户启动时闪一下英文 */
+function looksLikeExistingInstall(): boolean {
+  try {
+    return localStorage.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 function initialLanguage(): UiLanguage {
   if (!i18nAvailable) return 'zh';
-  return readCache() ?? detectSystemLanguage();
+  return readCache() ?? (looksLikeExistingInstall() ? 'zh' : detectSystemLanguage());
 }
 
 function syncDocumentLang(lng: string) {
@@ -99,13 +109,19 @@ export async function setUiLanguage(lang: UiLanguage): Promise<void> {
   }
 }
 
-/** 启动时读一次 settings 表里的显式选择；和当前不同就切过去并回写缓存 */
+/**
+ * 启动时读一次 settings 表；和当前不同就切过去并回写缓存。
+ * 表里还没有（第一次碰到语言设置）：老安装定中文、新安装定当前（系统）语言，写进表里，以后不再按系统重判。
+ */
 export async function syncUiLanguageFromDb(): Promise<void> {
   if (!i18nAvailable) return;
   try {
-    const { getUiLanguage } = await import('@/services/bookService');
-    const saved = await getUiLanguage();
-    if (!saved) return;
+    const { getUiLanguage, saveUiLanguage, hasExistingLibrary } = await import('@/services/bookService');
+    let saved = await getUiLanguage();
+    if (!saved) {
+      saved = (await hasExistingLibrary()) ? 'zh' : currentUiLanguage();
+      await saveUiLanguage(saved);
+    }
     writeCache(saved);
     if (saved !== currentUiLanguage()) await i18n.changeLanguage(saved);
   } catch (e) {
