@@ -136,8 +136,9 @@ describe('create', () => {
       action: 'create', kind: '主题总结', title: '设计原则', topic: 'harness', body: '# 设计原则\n\n先读再写。',
     }, d) as Receipt;
 
+    // 开头那行一级标题与页面名重复，落盘前就去掉了
     expect(createWikiPage).toHaveBeenCalledWith({
-      kind: 'output', title: '设计原则', topic: 'Harness', body: '# 设计原则\n\n先读再写。',
+      kind: 'output', title: '设计原则', topic: 'Harness', body: '先读再写。',
     });
     expect(result.kind).toBe('主题总结');
   });
@@ -307,6 +308,63 @@ describe('edit / append / replace', () => {
     expect(content).toContain('重写过的一整页。');
     expect(content).not.toContain('做 Claude 的公司。');
     expect(result.note).toContain('整页重写');
+  });
+});
+
+describe('开头的一级标题：标题由页面名决定，正文从二级标题开始', () => {
+  it('create 时与页面名相同 → 去掉，note 里说明', async () => {
+    const { deps: d, createWikiPage } = writing();
+    const result = await editPage({
+      action: 'create', kind: '概念页', title: '上下文工程', books: ['b_b3f2a1'], body: '#  上下文工程 \n\n正文。',
+    }, d) as Receipt;
+    expect(createWikiPage).toHaveBeenCalledWith(expect.objectContaining({ body: '正文。' }));
+    expect(result.note).toContain('正文开头的一级标题已去掉（与页面名重复）');
+  });
+
+  it('create 时与页面名不同 → 降成二级标题，内容不丢', async () => {
+    const { deps: d, createWikiPage } = writing();
+    const result = await editPage({
+      action: 'create', kind: '主题总结', title: '设计原则', topic: 'harness', body: '# 先读再写\n\n正文。',
+    }, d) as Receipt;
+    expect(createWikiPage).toHaveBeenCalledWith(expect.objectContaining({ body: '## 先读再写\n\n正文。' }));
+    expect(result.note).toContain('已降成二级标题');
+  });
+
+  it('create 落盘的名字与预期不同时，以最终的名字为准再修一次', async () => {
+    // 桩把总结页一律落成「Writing effective tools」，而这份原文的标题是「另一篇原文」
+    const { deps: d, createWikiPage, disk } = writing();
+    const result = await editPage({
+      action: 'create', kind: '总结页', book: 'b_b9c11b', body: '# Writing effective tools\n\n正文。',
+    }, d) as Receipt;
+    expect(createWikiPage).toHaveBeenCalledWith(expect.objectContaining({ body: '## Writing effective tools\n\n正文。' }));
+    expect(disk['sources/Writing effective tools.md']).toBe('---\ncreated_at: 2026-09-02\n---\n\n正文。\n');
+    expect(result.note).toContain('已去掉');
+  });
+
+  it('replace / append / edit 也按页面名修正最终正文', async () => {
+    const replaced = writing();
+    const r1 = await editPage({ action: 'replace', page: 'Anthropic', body: '# anthropic\n\n重写过的一整页。' }, replaced.deps) as Receipt;
+    expect(replaced.writeWikiPage.mock.calls[0][1]).toMatch(/---\n\n重写过的一整页。\n$/);
+    expect(r1.note).toContain('已去掉');
+
+    const edited = writing();
+    const r2 = await editPage({
+      action: 'edit', page: 'Anthropic', old_text: '做 Claude 的公司。', new_text: '# 公司简介\n\n做 Claude 的公司。',
+    }, edited.deps) as Receipt;
+    expect(edited.writeWikiPage.mock.calls[0][1]).toContain('\n## 公司简介\n\n做 Claude 的公司。');
+    expect(r2.note).toContain('已降成二级标题');
+
+    const appended = writing({ readWikiPage: async () => '---\na: 1\n---\n' });
+    const r3 = await editPage({ action: 'append', page: 'Anthropic', body: '# Anthropic\n\n补一段。' }, appended.deps) as Receipt;
+    expect(appended.writeWikiPage.mock.calls[0][1]).toBe('---\na: 1\n---\n\n补一段。\n');
+    expect(r3.note).toContain('已去掉');
+  });
+
+  it('没写一级标题就一个字不改，note 里也不提', async () => {
+    const { deps: d, writeWikiPage } = writing();
+    const result = await editPage({ action: 'replace', page: 'Anthropic', body: '## 小节\n\n正文。' }, d) as Receipt;
+    expect(writeWikiPage.mock.calls[0][1]).toContain('\n## 小节\n\n正文。\n');
+    expect(result.note).not.toContain('一级标题');
   });
 });
 

@@ -116,7 +116,7 @@ export function PeekColumn({ rel, page, names, className, readOnly = false, onFo
                       onSuggestingChange={doc.setSuggesting}
                       locate={locate}
                       onLocated={onLocated}
-                      // 输出页的 `/` 菜单多一项「标题 1」：它的一级标题归正文，不像 wiki 页归页头
+                      // 输出页的 `/` 菜单多一项「引用段落」（粘贴接管也只在输出页）
                       kind={page.type === 'output' ? 'output' : 'wiki'}
                     />
                   ) : undefined}

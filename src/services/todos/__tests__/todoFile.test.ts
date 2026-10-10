@@ -56,6 +56,11 @@ describe('parseTodos / serializeTodos', () => {
     ]);
   });
 
+  it('行尾链接的名字里带方括号也整段剥成链接', () => {
+    const items = todosOf(parseTodos('- [ ] 读完它 [[sources/[AINews] 日报.md|[AINews] 日报]]'));
+    expect(items[0]).toMatchObject({ text: '读完它', link: 'sources/[AINews] 日报.md|[AINews] 日报' });
+  });
+
   it('认不出的行不算待办：标题、段落、围栏里的、别家状态、缩进子项、空任务', () => {
     const doc = parseTodos('# 标题\n段落\n```\n- [ ] 代码\n```\n- [-] 取消\n  - [ ] 子项\n- [ ]\n-[ ] 没空格\n- [ ] 真的\n');
     expect(todosOf(doc).map(item => item.text)).toEqual(['真的']);

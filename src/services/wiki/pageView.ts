@@ -9,6 +9,7 @@
  */
 
 import { bookIdFromTarget, bookPositionFromTarget } from './bookReference';
+import { wikiLinkRegExp } from '@reading/core/wikiMarkup';
 import { listBlockTexts, stripBlockIdLine } from './blockIds';
 import { normalizeLinkRel, normalizeLinkTarget } from './links';
 import { PAGE_TYPE_ORDER, type WikiIndex, type WikiPage, type WikiPageType } from './wikiIndex';
@@ -17,7 +18,7 @@ import { PAGE_TYPE_ORDER, type WikiIndex, type WikiPage, type WikiPageType } fro
 export const WIKI_LINK_SCHEME = 'wiki:';
 export const WIKI_DANGLING_SCHEME = 'wiki-dangling:';
 
-const WIKI_LINK = /\[\[([^[\]]+)\]\]/g;
+const WIKI_LINK = wikiLinkRegExp();
 /** `[[页面#^块id]]` 里的块锚点：带它的链接是出处角标，不是普通页面链接 */
 const BLOCK_REF = /#\^([a-z0-9]{4,12})[ \t]*$/;
 const PROTOCOL = /^[A-Za-z][A-Za-z0-9+.-]*:/;
@@ -170,7 +171,8 @@ export function preprocessWikiLinks(body: string, names: WikiNameIndex, fromType
         const pipe = raw.indexOf('|');
         const head = pipe === -1 ? raw : raw.slice(0, pipe);
         const anchor = BLOCK_REF.exec(head);
-        const label = (pipe === -1 ? raw : raw.slice(pipe + 1)).trim() || raw.trim();
+        // 名字里可能带方括号（`[AINews] …`），转义掉才不会把外面那层 markdown 链接拆坏
+        const label = ((pipe === -1 ? raw : raw.slice(pipe + 1)).trim() || raw.trim()).replace(/[[\]]/g, '\\$&');
         const hit = resolveName(names, raw, fromType);
         const suffix = anchor ? '#^' + anchor[1] : '';
         const bookTarget = head.trim();

@@ -20,6 +20,7 @@ import { extractLinks, normalizeLinkRel, normalizeLinkTarget } from './links';
 import { listTree, readFile, type WikiEntry } from './wikiService';
 import { bookIdFromTarget, collectReferenceBooks } from './bookReference';
 import { parseNativeTopic } from './nativeTopic';
+import { wikiLinkRegExp } from '@reading/core/wikiMarkup';
 
 export type WikiPageType = 'question' | 'source' | 'excerpt' | 'concept' | 'entity' | 'output';
 
@@ -177,7 +178,7 @@ function summaryFromBody(body: string): string {
     if (line === '&nbsp;' || line === '\u00a0') continue;
     const text = line
       // `[[页|别名]]` 显示别名，`[[页#^id]]` / `[[页]]` 显示页名
-      .replace(/\[\[([^[\]]+)\]\]/g, (_, inner: string) => {
+      .replace(wikiLinkRegExp(), (_, inner: string) => {
         const [target, alias] = inner.split('|');
         return (alias ?? target.replace(/#.*$/, '')).trim();
       })

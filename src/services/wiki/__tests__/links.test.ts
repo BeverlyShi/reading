@@ -62,3 +62,13 @@ describe('stripCode', () => {
     expect(stripCode('a\n```\nb\n```\nc')).toBe('a\n\n\n\nc');
   });
 });
+
+describe('名字里带方括号的链接', () => {
+  const title = '[AINews] Quasi-Riemann-Hypothesis OpenAI publishes 722 math papers solving 90 of';
+
+  it('`[[sources/[AINews] ….md|[AINews] …]]` 认成一个链接，目标与路径都解析得出', () => {
+    const raw = `[[sources/${title}.md|${title}]]`;
+    expect(extractLinks(`见 ${raw}。`)).toEqual([`sources/${title}.md`]);
+    expect(normalizeLinkTarget(raw)).toBe(title);
+  });
+});

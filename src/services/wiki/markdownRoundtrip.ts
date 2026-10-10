@@ -28,6 +28,7 @@ import { ListItem, TaskItem, TaskList, getListMarker } from '@tiptap/extension-l
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
 import { BLOCK_ID_RE, BLOCK_ID_TAIL, isListBlock } from '@/services/wiki/blockIds';
 import { WIKI_BLOCK_NAMES } from '@/services/wiki/remarkWikiBlocks';
+import { WIKI_LINK_INNER } from '@reading/core/wikiMarkup';
 import { InteractiveModule } from './interactiveModule';
 
 // @tiptap/markdown 序列化文本节点时无条件做两件我们担不起的事：HTML 实体编码（`<` → `&lt;`）
@@ -77,8 +78,9 @@ function matchInlineMath(src: string): string | null {
 }
 
 /** `[[页面]]` / `[[页面|别名]]`：批 1 不渲染，但也不能被 marked 的强调配对拆掉 */
+const WIKI_LINK_AT_START = new RegExp(String.raw`^\[\[${WIKI_LINK_INNER}\]\]`);
 function matchWikiLink(src: string): string | null {
-  const m = /^\[\[[^[\]\n]+\]\]/.exec(src);
+  const m = WIKI_LINK_AT_START.exec(src);
   return m ? m[0] : null;
 }
 
