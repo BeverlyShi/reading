@@ -391,11 +391,21 @@ function resolveTopic(name: string, world: PageWorld, deps: McpToolDeps): Promis
   return pickNamed(name, topics, pageSpec(world, deps, 'topic', '主题'));
 }
 
-/** relations 入参 → 传了哪几组；名字必须都指向存在的页（不存在给候选，重名按 pickNamed 的规则说清楚） */
+/** 主题总结的 relations.parent 传了多个：单一归属，直接拒 */
+const SINGLE_TOPIC_MESSAGE = '一篇文档只能属于一个主题，请只给一个';
+/** 主题总结的 relations.parent 传了空数组：文档一定有主题，不能清空 */
+const NO_TOPIC_MESSAGE = '一篇文档一定属于某个主题，不能清空归属：要换主题就只给新主题一个名字，'
+  + '或用 manage_topics 的 move 把它挪到别的主题；不要这篇了就用 action="delete" 删掉。';
+
+/**
+ * relations 入参 → 传了哪几组；名字必须都指向存在的页（不存在给候选，重名按 pickNamed 的规则说清楚）。
+ * singleParent = 主题总结：parent 就是它属于哪个主题，只收恰好一个（单一归属），解析名字之前先拦。
+ */
 async function resolveRelations(
   raw: unknown,
   world: PageWorld,
   deps: McpToolDeps,
+  singleParent = false,
 ): Promise<Partial<McpWikiRelations>> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const source = raw as Record<string, unknown>;
@@ -410,6 +420,11 @@ async function resolveRelations(
   for (const [field, aliases] of keys) {
     const key = aliases.find(alias => source[alias] !== undefined);
     if (key === undefined) continue;
+    if (singleParent && field === 'parent') {
+      const names = [...new Set(asStringArray(source[key]))];
+      if (names.length > 1) throw new McpToolError(SINGLE_TOPIC_MESSAGE);
+      if (names.length === 0) throw new McpToolError(NO_TOPIC_MESSAGE);
+    }
     const titles: string[] = [];
     for (const name of asStringArray(source[key])) {
       try {
@@ -625,9 +640,10 @@ async function setMeta(args: Record<string, unknown>, deps: McpToolDeps): Promis
   const world = await loadWorld(deps, 'set_meta');
   const page = await resolvePage(args, world, deps);
   const type = page.type as WritableType;
-  const relations = await resolveRelations(args.relations, world, deps);
-  const bookRefs = asStringArray(args.books);
   const topic = asString(args.topic).trim();
+  // 传了 topic 时 relations.parent 不生效（下面以 topic 为准），不必再按单一归属拦一遍
+  const relations = await resolveRelations(args.relations, world, deps, type === 'output' && !topic);
+  const bookRefs = asStringArray(args.books);
 
   if (Object.keys(relations).length === 0 && bookRefs.length === 0 && !topic) {
     throw new McpToolError(
@@ -638,7 +654,7 @@ async function setMeta(args: Record<string, unknown>, deps: McpToolDeps): Promis
 
   const changed: string[] = [];
 
-  // 主题页的归属就是页头的 relations.parent，走定点改写那一条（只动 parent 那几行）
+  // 主题总结的归属就是页头的 relations.parent（单一归属，恰好一个），走定点改写那一条（只动 parent 那几行）
   const parents = topic
     ? [(await resolveTopic(topic, world, deps)).title]
     : (type === 'output' ? relations.parent : undefined);
@@ -649,7 +665,7 @@ async function setMeta(args: Record<string, unknown>, deps: McpToolDeps): Promis
       );
     }
     await requireApp(deps.setOutputParent, 'set_meta')(page.rel, parents);
-    changed.push(`归属主题改成「${parents.join('、')}」`);
+    changed.push(`归属主题改成「${parents[0]}」`);
   }
 
   if (bookRefs.length > 0) {

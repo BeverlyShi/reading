@@ -350,7 +350,7 @@ describe('manage_topics · move', () => {
     expect(result.results[0]).toMatchObject({ status: '已存在', title: 'agent - verification', topic: 'Harness' });
   });
 
-  it('显式「未归类」把东西挪出主题：资料摘掉归属，主题页摘掉 parent', async () => {
+  it('显式「未归类」把原文挪出主题；主题总结一定有主题，挪到未归类单条报失败、不写盘', async () => {
     const moveBooksToTopic = vi.fn(async () => {});
     const setOutputParent = vi.fn(async () => {});
     const result = await manageTopics(
@@ -364,9 +364,31 @@ describe('manage_topics · move', () => {
       addRel: null,
       removeRels: ['questions/Harness.md'],
     });
-    expect(setOutputParent).toHaveBeenCalledWith('输出/agent - verification.md', []);
+    expect(setOutputParent).not.toHaveBeenCalled();
+    expect(result.results[1]).toMatchObject({ input: 'agent - verification', status: '失败' });
+    expect(result.results[1].reason).toContain('不能挪到未归类');
     expect(result.topic_books).toBeUndefined();
     expect(result.summary).toContain('未归类');
+  });
+
+  it('topic 传了多个主题：单一归属，直接报错，什么都不动', async () => {
+    const moveBooksToTopic = vi.fn(async () => {});
+    const setOutputParent = vi.fn(async () => {});
+    await expect(manageTopics(
+      { action: 'move', topic: ['Harness', '另一个'], items: ['b_b3f2a1'] },
+      writing({ moveBooksToTopic, setOutputParent }),
+    )).rejects.toThrow('topic 只能给一个主题');
+    expect(moveBooksToTopic).not.toHaveBeenCalled();
+    expect(setOutputParent).not.toHaveBeenCalled();
+  });
+
+  it('topic 写成单元素数组照收', async () => {
+    const setOutputParent = vi.fn(async () => {});
+    await manageTopics(
+      { action: 'move', topic: ['Harness'], items: ['agent - verification'] },
+      writing({ setOutputParent }),
+    );
+    expect(setOutputParent).toHaveBeenCalledWith('输出/agent - verification.md', ['Harness']);
   });
 
   it('目标主题不存在时不自动建，给候选并说要 new_topic=true', async () => {

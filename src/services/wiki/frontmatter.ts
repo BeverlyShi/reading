@@ -426,6 +426,11 @@ export function setOutputParent(text: string, parents: string[]): string {
   return bom + lines.map(l => l.content + l.eol).join('');
 }
 
+/** 把一篇主题总结放进 topicName 这个主题：单一归属，写成单元素的 relations.parent（替换掉原来的） */
+export function setOutputTopic(text: string, topicName: string): string {
+  return setOutputParent(text, [topicName]);
+}
+
 // ── 整份序列化 ────────────────────────────────────────────────────────────
 
 /** 页头里可能出现的顶层字段，序列化时按这个顺序写（同新建模板的字段顺序） */

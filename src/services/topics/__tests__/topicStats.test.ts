@@ -18,49 +18,44 @@ async function indexOf(files: Record<string, { text: string; mtimeMs?: number }>
 const head = (bookIds: string[] = []) => `---\nstatus: 部分回答\nbook_ids: [${bookIds.join(', ')}]\n---\n\n`;
 
 describe('topicMaterialBookIds', () => {
-  it('book_ids 并上正文 [[book:]] 引用，去重，过滤掉书库里不在的书', async () => {
+  it('只取页头 book_ids，去重，过滤掉书库里不在的书；正文 [[book:]] 引用不算归属', async () => {
     const index = await indexOf({
       'questions/甲.md': { text: `${head(['b1', 'b2', 'gone'])}见 [[book:b3]] 和 [[book:b1]]` },
     });
     const page = index.byRel.get('questions/甲.md')!;
-    expect(topicMaterialBookIds(page, [{ id: 'b1' }, { id: 'b2' }, { id: 'b3' }])).toEqual(['b1', 'b2', 'b3']);
+    expect(topicMaterialBookIds(page, [{ id: 'b1' }, { id: 'b2' }, { id: 'b3' }])).toEqual(['b1', 'b2']);
   });
 });
 
 describe('topicOutputs / exclusiveTopicOutputs', () => {
-  it('只取链到主题的输出页，按 mtime 倒序；只链这一个主题的才算独占', async () => {
+  it('只取页头 parent 归属到主题的输出页，按 mtime 倒序；单一归属下独占 = 全部', async () => {
     const index = await indexOf({
       'questions/甲.md': { text: head() },
       'questions/乙.md': { text: head() },
-      'concepts/概念.md': { text: '---\n---\n\n[[甲]]' },
-      '输出/旧稿.md': { text: '[[甲]]', mtimeMs: 1 },
-      '输出/新稿.md': { text: '[[甲]] 还引了 [[概念]]', mtimeMs: 9 },
-      '输出/共用.md': { text: '[[甲]] [[乙]]', mtimeMs: 5 },
-      '输出/别的.md': { text: '[[乙]]', mtimeMs: 7 },
+      '输出/旧稿.md': { text: outputFileContent('甲'), mtimeMs: 1 },
+      '输出/新稿.md': { text: outputFileContent('甲'), mtimeMs: 9 },
+      '输出/引用甲.md': { text: `${outputFileContent('乙')}[[甲]]`, mtimeMs: 5 },
     });
-    expect(topicOutputs(index, 'questions/甲.md').map(p => p.rel)).toEqual(['输出/新稿.md', '输出/共用.md', '输出/旧稿.md']);
+    expect(topicOutputs(index, 'questions/甲.md').map(p => p.rel)).toEqual(['输出/新稿.md', '输出/旧稿.md']);
     expect(exclusiveTopicOutputs(index, 'questions/甲.md').map(p => p.rel)).toEqual(['输出/新稿.md', '输出/旧稿.md']);
+    expect(topicOutputs(index, 'questions/乙.md').map(p => p.rel)).toEqual(['输出/引用甲.md']);
     expect(topicOutputs(index, 'questions/不存在.md')).toEqual([]);
   });
 
-  it('页头 relations.parent 与正文链接同算归属：两种写法都进 topicOutputs，挂两个主题的不算独占', async () => {
+  it('正文链接不算归属：只有正文链接的文档不属于任何主题，outputTopicRels 只看页头', async () => {
     const index = await indexOf({
       'questions/甲.md': { text: head() },
       'questions/乙.md': { text: head() },
       '输出/只有页头.md': { text: outputFileContent('甲'), mtimeMs: 9 },
       '输出/只有正文.md': { text: '[[甲]]', mtimeMs: 7 },
-      '输出/两样都有.md': { text: `${outputFileContent('甲')}[[甲]]`, mtimeMs: 5 },
-      '输出/挂两个.md': { text: `${outputFileContent('甲')}也写了 [[乙]]`, mtimeMs: 3 },
+      '输出/页头甲正文乙.md': { text: `${outputFileContent('甲')}也写了 [[乙]]`, mtimeMs: 3 },
     });
     const rels = (rel: string) => outputTopicRels(index.byRel.get(rel)!, index);
     expect(rels('输出/只有页头.md')).toEqual(['questions/甲.md']);
-    expect(rels('输出/只有正文.md')).toEqual(['questions/甲.md']);
-    expect(rels('输出/两样都有.md')).toEqual(['questions/甲.md']);
-    expect(rels('输出/挂两个.md')).toEqual(['questions/甲.md', 'questions/乙.md']);
-    expect(topicOutputs(index, 'questions/甲.md').map(p => p.rel))
-      .toEqual(['输出/只有页头.md', '输出/只有正文.md', '输出/两样都有.md', '输出/挂两个.md']);
-    expect(exclusiveTopicOutputs(index, 'questions/甲.md').map(p => p.rel))
-      .toEqual(['输出/只有页头.md', '输出/只有正文.md', '输出/两样都有.md']);
+    expect(rels('输出/只有正文.md')).toEqual([]);
+    expect(rels('输出/页头甲正文乙.md')).toEqual(['questions/甲.md']);
+    expect(topicOutputs(index, 'questions/甲.md').map(p => p.rel)).toEqual(['输出/只有页头.md', '输出/页头甲正文乙.md']);
+    expect(topicOutputs(index, 'questions/乙.md')).toEqual([]);
   });
 
   it('归属只认主题页：页头 parent 指到概念页不算，指到不存在的名字也不算', async () => {
@@ -77,10 +72,10 @@ describe('topicOutputs / exclusiveTopicOutputs', () => {
 });
 
 describe('exclusiveTopicBookIds / unclassifiedBooks', () => {
-  it('只属于本主题的资料与不属于任何主题的资料', async () => {
+  it('主题删掉后回未归类的 = 它的全部资料；只被正文引用的书仍算未归类', async () => {
     const index = await indexOf({
-      'questions/甲.md': { text: head(['b1', 'b2']) },
-      'questions/乙.md': { text: `${head(['b2'])}` },
+      'questions/甲.md': { text: `${head(['b1'])}见 [[book:b3]]` },
+      'questions/乙.md': { text: head(['b2']) },
     });
     const books = [{ id: 'b1' }, { id: 'b2' }, { id: 'b3' }];
     expect(exclusiveTopicBookIds(index.byRel.get('questions/甲.md')!, index, books)).toEqual(['b1']);
@@ -89,22 +84,22 @@ describe('exclusiveTopicBookIds / unclassifiedBooks', () => {
 });
 
 describe('exclusiveBookIdsForTopics', () => {
-  it('按整批删完后算：只被这批主题共同引用的资料计入，仍属于其他未删主题的不计入', async () => {
+  it('整批删除：这批主题页头资料的并集，正文引用的不算', async () => {
     const index = await indexOf({
-      'questions/甲.md': { text: `${head(['b1', 'b2', 'gone'])}见 [[book:b4]]` },
-      'questions/乙.md': { text: head(['b2', 'b3']) },
+      'questions/甲.md': { text: `${head(['b1', 'gone'])}见 [[book:b4]]` },
+      'questions/乙.md': { text: head(['b2']) },
       'questions/丙.md': { text: head(['b3']) },
     });
     const books = [{ id: 'b1' }, { id: 'b2' }, { id: 'b3' }, { id: 'b4' }];
     const pages = ['questions/甲.md', 'questions/乙.md'].map(rel => index.byRel.get(rel)!);
-    expect(exclusiveBookIdsForTopics(pages, index, books).sort()).toEqual(['b1', 'b2', 'b4']);
+    expect(exclusiveBookIdsForTopics(pages, index, books).sort()).toEqual(['b1', 'b2']);
     expect(exclusiveBookIdsForTopics([], index, books)).toEqual([]);
   });
 
   it('单个主题时与 exclusiveTopicBookIds 一致', async () => {
     const index = await indexOf({
-      'questions/甲.md': { text: `${head(['b1', 'b2', 'gone'])}见 [[book:b4]] 和 [[book:b1]]` },
-      'questions/乙.md': { text: head(['b2', 'b3']) },
+      'questions/甲.md': { text: `${head(['b1', 'gone'])}见 [[book:b4]] 和 [[book:b1]]` },
+      'questions/乙.md': { text: head(['b2']) },
       'questions/丙.md': { text: head(['b3']) },
     });
     const books = [{ id: 'b1' }, { id: 'b2' }, { id: 'b3' }, { id: 'b4' }];

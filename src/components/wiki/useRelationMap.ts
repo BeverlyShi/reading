@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { getBookDigests } from '@/services/bookService';
 import { buildRelationMap, relationMapBookIds } from '@/services/wiki/relationMap';
 import type { WikiIndex } from '@/services/wiki/wikiIndex';
+import { useBookStore } from '@/stores/bookStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
 
@@ -12,6 +13,8 @@ export function useRelationMap(index: WikiIndex) {
   const indexLoading = useWikiIndexStore(s => s.loading);
   const indexError = useWikiIndexStore(s => s.error);
   const storedIndex = useWikiIndexStore(s => s.index);
+  // 书库变了（删书、改名）也要重取：正文里的引用还在，ids 不变，光看 ids 会一直拿着删掉之前的书名
+  const library = useBookStore(s => s.books);
   const ids = useMemo(() => relationMapBookIds(index), [index]);
   const key = JSON.stringify([root, ids]);
   const [books, setBooks] = useState<{ key: string; values: { id: string; title: string }[]; error: string | null }>({ key: '', values: [], error: null });
@@ -25,12 +28,14 @@ export function useRelationMap(index: WikiIndex) {
       if (alive) setBooks({ key, values: [], error: '原书信息读取失败，请重新打开地图重试' });
     });
     return () => { alive = false; };
-  }, [key, ids]);
+  }, [key, ids, library]);
 
   const bookLoading = ids.length > 0 && books.key !== key;
   const graph = useMemo(() => root && indexedRoot !== root
     ? { nodes: [], edges: [] }
-    : buildRelationMap(index, books.key === key ? books.values : []), [index, books, key, root, indexedRoot]);
+    // 书名读完了才把书库里已删掉的原文从图上拿掉（读的过程中所有书都像「不可用」）
+    : buildRelationMap(index, books.key === key ? books.values : [], { dropMissingBooks: books.key === key && !books.error }),
+  [index, books, key, root, indexedRoot]);
   const error = indexError || (index.readFailures.length > 0 ? '部分知识页读取失败，地图暂不完整，已保留原位置' : null)
     || (books.key === key ? books.error : null);
   return {

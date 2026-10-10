@@ -271,8 +271,8 @@ export const productionMcpToolDeps: McpToolDeps = {
 
   // wiki：页面索引已经在内存里（窗口获焦时全量重建），工具只取它的子集；
   // 索引还空着（app 刚起来、还没建过）就先触发一次重建，别让模型拿到一个「知识库是空的」。
-  // 主题的资料归属与主题页的归属是**正文也算数**的派生数（topicStats 那套口径，与侧栏、
-  // 资料列表同一份），core 拿不到正文，所以在这里算好再交出去。
+  // 主题的资料归属与主题总结的归属是单一归属的派生数（topicStats 那套口径，只看页头，与侧栏、
+  // 资料列表同一份），在这里算好再交出去，core 不必自己再解析一遍。
   listWikiPages: async () => {
     const { useWikiIndexStore } = await import('../stores/wikiIndexStore');
     if (useWikiIndexStore.getState().index.byRel.size === 0) {
@@ -384,19 +384,21 @@ export const productionMcpToolDeps: McpToolDeps = {
     for (const bookId of bookIds) {
       await (await import('./bookService')).moveBookToTopic(bookId, topicId);
     }
-    if (addRel || removeRels.length > 0) {
-      await (await import('./topics/setBooksTopics'))
-        .setBooksTopics(await wikiRoot(), bookIds, addRel ? [addRel] : [], removeRels);
-    }
+    // 单一归属：放进主题一律是「移动」（从原主题摘掉再放进），只有移出时才按给定的主题摘
+    const topics = await import('./topics/setBooksTopics');
+    if (addRel) await topics.moveBooksToTopic(await wikiRoot(), bookIds, addRel);
+    else if (removeRels.length > 0) await topics.setBooksTopics(await wikiRoot(), bookIds, [], removeRels);
     // 书库那一侧的内存态重读一次，否则资料列表里的归属还停在改之前
     await (await import('../stores/bookStore')).useBookStore.getState().loadBooks();
   },
   setOutputParent: async (rel, parents) => {
+    // 单一归属：一篇主题总结只能属于一个主题（core 那边已拦过，这里兜底）
+    if (parents.length !== 1) throw new Error('一篇文档只能属于一个主题');
     const root = await wikiRoot();
     const wiki = await import('./wiki/wikiService');
-    const { setOutputParent } = await import('./wiki/frontmatter');
+    const { setOutputTopic } = await import('./wiki/frontmatter');
     const text = await wiki.readFile(root, rel);
-    await wiki.writeFile(root, rel, setOutputParent(text, parents));
+    await wiki.writeFile(root, rel, setOutputTopic(text, parents[0]));
     await noteWikiWrite(root, rel);
   },
   saveFeedItemAsBook: async itemId => {

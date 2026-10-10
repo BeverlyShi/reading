@@ -1,24 +1,24 @@
 /**
  * AssignTopicsDialog — 放进主题（照原型 materials.js 的 `P.modals.assign`）。
  *
- * 一份资料可以同时放进多个主题：已经同时包含全部选中资料的主题预先勾上，取消勾选 = 从那个主题移出。
- * 确定时按差集落盘（setBooksTopics），toast 汇总并可撤销（反向执行）。底部「新建主题」切到新建主题弹窗，
- * 搜索词带过去当标题。资料列表、整屏阅读、订阅收录（批 5）共用。
+ * 一份资料只属于一个主题：单选「放进哪个主题」，也可以选「不放进任何主题」回未归类。选中资料现在
+ * 同在一个主题（或都未归类）时预先选上它。确定时走移动语义落盘（moveBooksToTopic：从原主题摘掉再放进），
+ * toast 可撤销（反向执行）。底部「新建主题」切到新建主题弹窗，搜索词带过去当标题。
+ * 资料列表、整屏阅读、订阅收录（批 5）共用。
  *
- * NewTopicWithBooksDialog 是「新建主题并放入」：建一个带 book_ids 的主题，默认研究中。
+ * NewTopicWithBooksDialog 是「新建主题并放入」：建一个带 book_ids 的主题，默认研究中，资料从原主题移过来。
  */
 
 import { useMemo, useState } from 'react';
 import { Check, Plus, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
-import { referencedBookIds } from '@/services/wiki/bookReference';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import { deleteFile } from '@/services/wiki/wikiService';
 import { createTopicFile, isValidTopicTitle, TITLE_RULE_MESSAGE } from '@/services/topics/createTopic';
+import { moveBooksToTopic, revertBooksTopics } from '@/services/topics/setBooksTopics';
 import { dropTopicIntros } from '@/services/topics/topicIntro';
-import { revertBooksTopics, setBooksTopics } from '@/services/topics/setBooksTopics';
 import { useBookStore } from '@/stores/bookStore';
 import { useTopicPinsStore } from '@/stores/topicPinsStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
@@ -62,6 +62,9 @@ export function AssignTopicsDialog({ bookIds, onOpenChange, onDone }: {
   );
 }
 
+/** 单选里「不放进任何主题」那一项的值 */
+const NO_TOPIC = '';
+
 function AssignBody({ bookIds, onCancel, onNewTopic, onFinish }: {
   bookIds: string[];
   onCancel: () => void;
@@ -72,11 +75,13 @@ function AssignBody({ bookIds, onCancel, onNewTopic, onFinish }: {
   const index = useWikiIndexStore(s => s.index);
   const books = useBookStore(s => s.books);
   const bookTopics = useMemo(() => buildBookTopicIndex(index), [index]);
-  // 预勾选只在打开那一刻算一次：之后索引刷新也不该把用户手上的勾选冲掉
-  const [pre] = useState(() => index.byType.question
-    .filter(page => bookIds.every(id => (bookTopics.get(id) ?? []).includes(page.rel)))
-    .map(page => page.rel));
-  const [picked, setPicked] = useState<string[]>(pre);
+  // 预选只在打开那一刻算一次：之后索引刷新也不该把用户手上的选择冲掉。
+  // 选中资料同在一个主题 → 那个主题；都未归类 → 「不放进任何主题」；各在各处 → 不预选
+  const [pre] = useState<string | undefined>(() => {
+    const homes = new Set(bookIds.map(id => bookTopics.get(id)?.[0] ?? NO_TOPIC));
+    return homes.size === 1 ? [...homes][0] : undefined;
+  });
+  const [picked, setPicked] = useState<string | undefined>(pre);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -89,41 +94,52 @@ function AssignBody({ bookIds, onCancel, onNewTopic, onFinish }: {
     }))
     .filter(group => group.pages.length > 0);
 
-  const toggle = (rel: string) => setPicked(list => (list.includes(rel) ? list.filter(x => x !== rel) : [...list, rel]));
-
   const submit = async () => {
-    if (busy) return;
-    const add = picked.filter(rel => !pre.includes(rel));
-    const remove = pre.filter(rel => !picked.includes(rel));
-    if (add.length === 0 && remove.length === 0) {
-      toast('没有变化');
-      onFinish([]);
-      return;
-    }
+    if (busy || picked === undefined) return;
     if (!root) return;
+    const target = picked === NO_TOPIC ? null : picked;
     setBusy(true);
     try {
-      const changes = await setBooksTopics(root, bookIds, add, remove);
-      const names = add.map(rel => `「${truncateTitle(index.byRel.get(rel)?.title ?? rel, 12)}」`).join('、');
-      let message = add.length > 0
-        ? `已放进${names}${remove.length > 0 ? `，并移出 ${remove.length} 个主题` : ''}`
-        : `已从 ${remove.length} 个主题移出，资料还在`;
-      const stillReferenced = remove.some(rel => {
-        const page = index.byRel.get(rel);
-        return !!page && referencedBookIds(page.linkNames).some(id => bookIds.includes(id));
-      });
-      if (stillReferenced) message += '（正文里还引用着它，仍会算在主题里）';
+      const changes = await moveBooksToTopic(root, bookIds, target);
+      if (changes.length === 0) {
+        toast('没有变化');
+        onFinish([]);
+        return;
+      }
+      const moved = changes.some(change => change.rel !== target && change.removed.length > 0);
+      const message = target
+        ? `已放进「${truncateTitle(index.byRel.get(target)?.title ?? target, 12)}」${moved ? '，并从原主题移出' : ''}`
+        : '已移出主题，资料回到了「未归类」';
       toast(message, {
         action: {
           label: '撤销',
           onClick: () => { void revertBooksTopics(root, changes).catch(e => toast.error(e instanceof Error ? e.message : '撤销失败')); },
         },
       });
-      onFinish(add);
+      onFinish(target && changes.some(change => change.rel === target) ? [target] : []);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : '放进主题失败，请重试');
       setBusy(false);
     }
+  };
+
+  const option = (value: string, label: string, dot?: QuestionStatus) => {
+    const on = picked === value;
+    return (
+      <button
+        key={value || 'none'}
+        type="button"
+        role="radio"
+        aria-checked={on}
+        aria-label={label}
+        onClick={() => setPicked(value)}
+        className="flex min-h-9 w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted"
+      >
+        <RadioDot on={on} />
+        {dot && <StatusDot status={dot} />}
+        <span className="min-w-0 flex-1 truncate" title={label}>{label}</span>
+      </button>
+    );
   };
 
   return (
@@ -131,7 +147,7 @@ function AssignBody({ bookIds, onCancel, onNewTopic, onFinish }: {
       <DialogTitle className={TITLE}>放进主题</DialogTitle>
       <DialogDescription className={SUB}>
         {one ? `「${truncateTitle(one.title, 32)}」` : '选中的资料'}
-        可以同时放进多个主题，资料本身始终只有一份。
+        只能放进一个主题，放进新主题会从原主题移出。
       </DialogDescription>
       <div className="px-5 pb-2">
         <label className="flex h-8 w-full items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-muted-foreground">
@@ -146,30 +162,14 @@ function AssignBody({ bookIds, onCancel, onNewTopic, onFinish }: {
           />
         </label>
       </div>
-      <div className="max-h-[320px] min-h-0 overflow-auto px-3 pt-1 pb-2">
+      <div role="radiogroup" aria-label="放进哪个主题" className="max-h-[320px] min-h-0 overflow-auto px-3 pt-1 pb-2">
+        {!q && option(NO_TOPIC, '不放进任何主题（未归类）')}
         {groups.length === 0 ? (
           <div className="py-5 text-center text-xs text-muted-foreground">没有匹配的主题</div>
         ) : groups.map(({ status, pages }) => (
           <div key={status} role="group" aria-label={STATUS_LABEL[status]}>
             <div className="px-2 pt-1.5 pb-0.5 text-[11px] text-muted-foreground">{STATUS_LABEL[status]}</div>
-            {pages.map(page => {
-              const on = picked.includes(page.rel);
-              return (
-                <button
-                  key={page.rel}
-                  type="button"
-                  role="checkbox"
-                  aria-checked={on}
-                  aria-label={page.title}
-                  onClick={() => toggle(page.rel)}
-                  className="flex min-h-9 w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted"
-                >
-                  <CheckBox on={on} />
-                  <StatusDot status={page.status as QuestionStatus} />
-                  <span className="min-w-0 flex-1 truncate" title={page.title}>{page.title}</span>
-                </button>
-              );
-            })}
+            {pages.map(page => option(page.rel, page.title, page.status as QuestionStatus))}
           </div>
         ))}
       </div>
@@ -179,9 +179,24 @@ function AssignBody({ bookIds, onCancel, onNewTopic, onFinish }: {
         </Button>
         <span className="flex-1" />
         <Button variant="ghost" className={GHOST} onClick={onCancel}>取消</Button>
-        <Button className={BTN} disabled={busy} onClick={() => void submit()}>确定</Button>
+        <Button className={BTN} disabled={busy || picked === undefined} onClick={() => void submit()}>确定</Button>
       </div>
     </DialogContent>
+  );
+}
+
+/** 单选圆点：与勾选框同尺寸 */
+function RadioDot({ on }: { on: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        'flex size-4 shrink-0 items-center justify-center rounded-full border',
+        on ? 'border-primary' : 'border-foreground/20 bg-background',
+      )}
+    >
+      {on && <span className="size-2 rounded-full bg-primary" />}
+    </span>
   );
 }
 
@@ -223,6 +238,8 @@ export function NewTopicWithBooksDialog({ bookIds, initialTitle = '', initialSta
     };
     try {
       const rel = await createTopicFile(root, title, status, bookIds, { intro });
+      // 单一归属：资料从原来的主题摘掉（新主题里已经写好，不再动它）
+      const moved = await moveBooksToTopic(root, bookIds, rel);
       await refreshAll();
       onOpenChange(false);
       toast(`已新建主题并放入 ${bookIds.length} 份资料`, {
@@ -232,6 +249,7 @@ export function NewTopicWithBooksDialog({ bookIds, initialTitle = '', initialSta
             void (async () => {
               try {
                 await deleteFile(root, rel);
+                if (moved.length > 0) await revertBooksTopics(root, moved);
                 await dropTopicIntros(root, [title]).catch(() => { /* 简介行删不掉不影响撤销 */ });
                 useTopicPinsStore.getState().removeRel(root, rel);
                 await refreshAll();

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 import { act, cleanup, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { useEffect } from 'react';
 import type { KnowledgeMapProps, OutputMapContext } from '../KnowledgeMap';
@@ -56,7 +56,8 @@ vi.mock('@/stores/bookStore', () => ({
 }));
 
 vi.mock('@/components/wiki/useRelationMap', () => ({
-  useRelationMap: (index: WikiIndex) => ({ root: '/wiki', graph: buildRelationMap(index, []), loading: false, error: null, canPrune: true }),
+  // 书名取自桩书库：书库里没有的原文在地图列表里不列（已删的书）
+  useRelationMap: (index: WikiIndex) => ({ root: '/wiki', graph: buildRelationMap(index, shellBooks.books.map(book => ({ id: book.id, title: book.title }))), loading: false, error: null, canPrune: true }),
 }));
 
 // Capture the same component's exploration state while its portal changes target.
@@ -428,7 +429,9 @@ describe('WikiPageShell · 主题地图抽屉', () => {
     // 列表与地图同一张图：主题正文链出去的书与页面进框外各区域分组（主题本身是组名）
     const linkedRows = () => screen.queryAllByRole('region')
       .filter(section => !section.getAttribute('aria-label')?.startsWith('本主题 · '))
-      .flatMap(section => [...section.querySelectorAll('[data-row], [data-region]')].map(row => row.getAttribute('data-row') ?? row.getAttribute('data-region')));
+      .flatMap(section => [...section.querySelectorAll('[data-row], [data-region], [data-material]')].map(row => row.getAttribute('data-row') ?? row.getAttribute('data-region') ?? `book:${row.getAttribute('data-material')}`));
+    shellBooks.books = [{ id: 'b1', title: '一本书', format: 'epub', createdAt: 1 }];
+    onTestFinished(() => { shellBooks.books = []; });
     const view = render(<DraftTopic text={baseline} />);
     openDrawer();
     expect(linkedRows()).toEqual([`page:${source}`]);

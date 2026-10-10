@@ -22,9 +22,11 @@ import {
 import { DANGER, DIALOG, FOOT, GHOST, SUB, TITLE } from '@/components/topics/TopicDialogs';
 import { truncateTitle } from '@/components/topics/topicVisuals';
 
-export function DeleteMaterialDialog({ book, onOpenChange, onDeleted }: {
+export function DeleteMaterialDialog({ book, skipTopicRels, onOpenChange, onDeleted }: {
   /** 待删资料；null = 不开 */
   book: Book | null;
+  /** 这些主题的 book_ids 不从盘上改：调用方正开着它、会走打开中文档的写入链路自己摘（在 onDeleted 里） */
+  skipTopicRels?: string[];
   onOpenChange: (open: boolean) => void;
   onDeleted?: (bookId: string) => void;
 }) {
@@ -41,7 +43,8 @@ export function DeleteMaterialDialog({ book, onOpenChange, onDeleted }: {
     if (!book || busy) return;
     setBusy(true);
     try {
-      if (root && topics.length > 0) await setBooksTopics(root, [book.id], [], topics.map(page => page.rel));
+      const onDisk = topics.map(page => page.rel).filter(topicRel => !skipTopicRels?.includes(topicRel));
+      if (root && onDisk.length > 0) await setBooksTopics(root, [book.id], [], onDisk);
       await removeBook(book.id);
       onOpenChange(false);
       toast('资料已删除');

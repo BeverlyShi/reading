@@ -6,7 +6,7 @@
  *
  * 建图不在这里：节点（页面 + 原文）与边（父子 / 相关 / 依赖 / 冲突 / 正文链接 / 页面挂原文）
  * 由前端的 relationMap.ts 算好，经 deps.getRelationMap 交过来一张窄图。前端那张图把主题收录
- * 资料也记成「页面挂原文」或正文链接，取进来时改记成第七种「主题收录资料」（见 withMaterialEdges）。那是 **app 独有的能力**
+ * 资料也记成「页面挂原文」，取进来时改记成第七种「主题收录资料」（见 withMaterialEdges）。那是 **app 独有的能力**
  * （页面关系存在 wiki 文件里），缺席 = app 没开：整件直接拒绝并让用户打开 app，不做降级——
  * 没有页面就没有关系可言，半张图比没有更误导。
  *
@@ -137,14 +137,14 @@ function subgraph(graph: McpRelationMap, keep: ReadonlySet<string>): McpRelation
 }
 
 /**
- * 主题 → 原文的边改记成「主题收录资料」。前端的图把主题页头 book_ids 记成「页面挂原文」、
- * 正文 `[[book:]]` 记成正文链接，可那两种都是主题的收录关系（即 materialBookIds），
- * 说成「X 的原文书籍是 Y」会把主题当成页面。两种同时存在时合成一条。
+ * 主题 → 原文的边改记成「主题收录资料」。前端的图把主题页头 book_ids 记成「页面挂原文」，可那是
+ * 主题的收录关系（即 materialBookIds），说成「X 的原文书籍是 Y」会把主题当成页面。
+ * 单一归属：只有页头 book_ids 算收录，主题正文里的 `[[book:]]` 只是引用，照旧记正文链接。
  */
 export function withMaterialEdges(graph: McpRelationMap): McpRelationMap {
   const typeOf = new Map(graph.nodes.map(node => [node.id, node.type]));
   const isMaterial = (relation: McpRelationMapRelation) =>
-    (relation.kind === 'book' || relation.kind === 'link')
+    relation.kind === 'book'
     && typeOf.get(relation.source) === 'question'
     && typeOf.get(relation.target) === 'book';
   return {

@@ -389,6 +389,31 @@ describe('set_meta', () => {
     expect(writeWikiMeta).not.toHaveBeenCalled();
   });
 
+  it('主题总结 relations.parent 给一个：正常改归属', async () => {
+    const { deps: d, setOutputParent } = writing();
+    await editPage({ action: 'set_meta', page: '评测记录', relations: { parent: ['Harness'] } }, d);
+    expect(setOutputParent).toHaveBeenCalledWith('输出/评测记录.md', ['Harness']);
+  });
+
+  it('主题总结 relations.parent 给两个：单一归属，直接报错，不写盘', async () => {
+    const { deps: d, setOutputParent, writeWikiMeta } = writing();
+    await expect(editPage({
+      action: 'set_meta', page: '评测记录', relations: { parent: ['Harness', '工具描述即提示词'] },
+    }, d)).rejects.toThrow('一篇文档只能属于一个主题，请只给一个');
+    expect(setOutputParent).not.toHaveBeenCalled();
+    expect(writeWikiMeta).not.toHaveBeenCalled();
+  });
+
+  it('主题总结 relations.parent 给空数组：文档一定有主题，报错并指去 manage_topics 或删除', async () => {
+    const { deps: d, setOutputParent } = writing();
+    const error = await editPage({ action: 'set_meta', page: '评测记录', relations: { parent: [] } }, d)
+      .catch((e: Error) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain('manage_topics');
+    expect((error as Error).message).toContain('delete');
+    expect(setOutputParent).not.toHaveBeenCalled();
+  });
+
   it('关系数组写进页头，名字必须是已有的页面', async () => {
     const { deps: d, writeWikiMeta } = writing();
     await editPage({

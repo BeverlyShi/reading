@@ -1,7 +1,7 @@
 /**
  * AddMaterialsDialog — 主题工作区的「添加资料」（照原型 topic.js 的 `P.modals.pick`）。
  *
- * 从已有资料里挑：未归类在前，已经在别的主题里的在后（资料始终只有一份，加进来只是多一个归属）。
+ * 从已有资料里挑：未归类在前，已经在别的主题里的在后（单一归属：加进来会从原主题移出）。
  * 本主题里已有的不列。落盘由调用方走打开中文档的写入链路，这里只报勾了哪些。
  */
 
@@ -94,7 +94,7 @@ function PickBody({ topicTitle, topicRel, existingBookIds, index, onCancel, onIm
   return (
     <DialogContent showCloseButton={false} className={cn(DIALOG, 'flex max-h-[80vh] w-[540px] max-w-[calc(100%-2rem)] flex-col')}>
       <DialogTitle className={TITLE}>添加资料到「{truncateTitle(topicTitle, 16)}」</DialogTitle>
-      <DialogDescription className={SUB}>从已有资料里挑；已经在别的主题里的也能加，资料始终只有一份。</DialogDescription>
+      <DialogDescription className={SUB}>从已有资料里挑；已在其他主题的会从原主题移过来。</DialogDescription>
       <div className="px-5 pb-2">
         <label className="flex h-8 w-full items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-muted-foreground">
           <Search aria-hidden="true" className="size-3" />
