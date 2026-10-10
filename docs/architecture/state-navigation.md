@@ -383,6 +383,10 @@ toast「已取消订阅… · 撤销」；窗口内退出 app 则这次取消不
   （界面 toast「已有新改动，无法撤销」）。条目 id 按「行内容 + 顺序」跨重读接回（`rebaseTodoIds`）。
 - App 级 `hooks/useTodoAutoComplete.ts`（App 里挂一次）：跟着 `wikiStore.root` 调 `setRoot`，窗口聚焦重读（2 秒节流），
   并订阅索引做随主题自动完成（规则见 data-model）。
+- App 级 `hooks/useSourcePageMigration.ts`（App 里挂一次）：wiki 根与它的索引就绪、文件树里有 `sources/*.md` 就把内容总结迁成总结
+  （口径见 data-model「内容总结迁成总结」）。动一页前 `discardWikiWrites`，改写完 `resumeWikiWrites` + `noteExternalWrite`
+  （打开中的编辑器就地重读；手上有没落盘的改动就挂撞写提示条）；迁完 `wikiStore.noteRelMoves` 广播 `lastRelMoves`：
+  `WikiPageShell` 对每条派 `renameRel` 换开着的标签，App 用导航栈的 `rewrite` 把停在旧页的那几屏换成新路径（总结走 `outputDoc`）。
 - 界面 `components/workbench/TodoSection.tsx` + `LinkTopicDialog.tsx`：输入行回车添加（组字回车不算）；主题标签用
   `resolveTodoTopic(link, buildNameIndex(index))` 解析，点击 `jumpFromHome('home', { page: 'wiki', rel })`；
   「开始研究」= 主题名去开头「研究」→ 同名主题（不分大小写）已存在直接关联 → 名字不合法开 `NewTopicDialog` 预填 →

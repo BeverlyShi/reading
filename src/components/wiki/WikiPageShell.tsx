@@ -46,6 +46,7 @@ import { toast } from 'sonner';
 import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
 import { pageTypeOf, type WikiIndex, type WikiPage } from '@/services/wiki/wikiIndex';
 import { useBookStore } from '@/stores/bookStore';
+import { useWikiStore } from '@/stores/wikiStore';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { truncateTitle } from '@/components/topics/topicVisuals';
 import { useCiteStore } from '@/stores/citeStore';
@@ -215,6 +216,13 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   const { state, dispatch } = tabs;
   const stateRef = useRef(state);
   stateRef.current = state;
+  // 应用把页面挪了路径（内容总结迁成总结）：开着的标签与标签历史里的旧 rel 换成新的，免得指着已删掉的旧页
+  const lastRelMoves = useWikiStore(s => s.lastRelMoves);
+  const tabsOn = tabs.enabled;
+  useEffect(() => {
+    if (!lastRelMoves || !tabsOn) return;
+    for (const { from, to } of lastRelMoves.moves) dispatch({ type: 'renameRel', from, to });
+  }, [lastRelMoves, tabsOn, dispatch]);
   // 主题工作区（给了 left）不画主标签：标签条只放用户开的文档与原文，概览卡在没开标签时自己占着内容区
   const hideMain = !!left;
   // 进主题那一刻（标签恢复完之后）除主标签外什么都没开，就打开最近更新的那篇总结。

@@ -62,12 +62,32 @@ function safeDecode(s: string): string {
   try { return decodeURIComponent(s); } catch { return s; }
 }
 
+function dirPathOf(rel: string): string {
+  return rel.slice(0, rel.lastIndexOf('/') + 1);
+}
+
+/**
+ * 跨目录搬家（内容总结迁成总结：`sources/` → `输出/`）时，地址里写着旧目录的那一段换成新目录；
+ * 同目录改名、地址只写了文件名（相对本页目录，认不出来）都原样返回。原来目录段是 URL 编码的，新目录也编码。
+ */
+function moveHrefDir(dir: string, oldRel: string | undefined, newRel: string): string {
+  if (!oldRel || !dir) return dir;
+  const from = dirPathOf(oldRel);
+  const to = dirPathOf(newRel);
+  if (from === to) return dir;
+  const decoded = safeDecode(dir);
+  if (decoded !== from && !decoded.endsWith(`/${from}`)) return dir;
+  const nextDir = decoded !== dir ? to.split('/').map(seg => encodeURIComponent(seg)).join('/') : to;
+  return `${decoded.slice(0, decoded.length - from.length)}${nextDir}`;
+}
+
 /**
  * markdown 链接的地址里指向目标就换掉文件名那一段，否则返回 null。
  * 口径照 extractLinks：只认相对路径的 .md，外链、绝对路径、纯锚点不算。
  * 原来是 URL 编码的，新文件名也编码（原来中文没编码、只编了空格的，只编空格）。
+ * 给了 oldRel 且新旧不在同一目录：地址里的旧目录段一并换掉（见 moveHrefDir）。
  */
-export function rewriteMarkdownHref(href: string, matches: (target: string) => boolean, newRel: string): string | null {
+export function rewriteMarkdownHref(href: string, matches: (target: string) => boolean, newRel: string, oldRel?: string): string | null {
   const bracket = href.startsWith('<') && href.endsWith('>');
   const url = bracket ? href.slice(1, -1) : href;
   if (!url.trim() || url.startsWith('#') || url.startsWith('/') || PROTOCOL.test(url)) return null;
@@ -84,21 +104,21 @@ export function rewriteMarkdownHref(href: string, matches: (target: string) => b
     nextName = /[^\x00-\x7F]/.test(file) ? title.replace(/ /g, '%20') : encodeURIComponent(title);
   }
   const ext = /\.md\s*$/i.exec(file)![0];
-  const next = `${path.slice(0, slash + 1)}${nextName}${ext}${anchor}`;
+  const next = `${moveHrefDir(path.slice(0, slash + 1), oldRel, newRel)}${nextName}${ext}${anchor}`;
   return bracket ? `<${next}>` : next;
 }
 
 /** 一段（非代码）文字里指向目标的 `[[…]]` 与 markdown 链接换掉 */
-function rewriteInlineLinks(seg: string, matches: (inner: string) => boolean, newRel: string): string {
+function rewriteInlineLinks(seg: string, matches: (inner: string) => boolean, newRel: string, oldRel?: string): string {
   return seg.replace(ANY_LINK, (all, inner: string | undefined, open: string, href: string, close: string) => {
     if (inner !== undefined) return matches(inner) ? `[[${rewriteLinkInner(inner, newRel)}]]` : all;
-    const next = rewriteMarkdownHref(href, matches, newRel);
+    const next = rewriteMarkdownHref(href, matches, newRel, oldRel);
     return next === null ? all : `${open}${next}${close}`;
   });
 }
 
 /** markdown 全文里指向目标的 `[[…]]` 与 `[文字](路径.md)` 换掉；围栏代码块与行内代码里的不动 */
-export function rewriteMarkdownLinks(text: string, matches: (inner: string) => boolean, newRel: string): string {
+export function rewriteMarkdownLinks(text: string, matches: (inner: string) => boolean, newRel: string, oldRel?: string): string {
   const parts = text.split(/(\r?\n)/);
   let fence: string | null = null;
   for (let i = 0; i < parts.length; i += 2) {
@@ -111,7 +131,7 @@ export function rewriteMarkdownLinks(text: string, matches: (inner: string) => b
     if (m) { fence = m[1]; continue; }
     parts[i] = line
       .split(/(`+[^`\n]*`+)/)
-      .map((seg, j) => (j % 2 === 1 ? seg : rewriteInlineLinks(seg, matches, newRel)))
+      .map((seg, j) => (j % 2 === 1 ? seg : rewriteInlineLinks(seg, matches, newRel, oldRel)))
       .join('');
   }
   return parts.join('');
@@ -199,7 +219,7 @@ export function rewriteFrontmatterRelations(text: string, matches: (inner: strin
 }
 
 /** 原生文档里指向目标的 wikiLink 节点改 target 与 raw，link 标记改 href，其余属性原样。没改动返回原对象 */
-export function rewriteNativeLinks(doc: JSONContent, matches: (inner: string) => boolean, newRel: string): JSONContent {
+export function rewriteNativeLinks(doc: JSONContent, matches: (inner: string) => boolean, newRel: string, oldRel?: string): JSONContent {
   const visit = (node: JSONContent): JSONContent => {
     let next = node;
     if (node.type === 'wikiLink' && node.attrs) {
@@ -221,7 +241,7 @@ export function rewriteNativeLinks(doc: JSONContent, matches: (inner: string) =>
       let changed = false;
       const marks = node.marks.map(mark => {
         if (mark.type !== 'link' || typeof mark.attrs?.href !== 'string') return mark;
-        const href = rewriteMarkdownHref(mark.attrs.href, matches, newRel);
+        const href = rewriteMarkdownHref(mark.attrs.href, matches, newRel, oldRel);
         if (href === null) return mark;
         changed = true;
         return { ...mark, attrs: { ...mark.attrs, href } };
@@ -246,11 +266,11 @@ export function rewriteTopicLinksInText(
   const matches = (inner: string) => resolveName(names, inner, fromType)?.rel === oldRel;
   const native = parseNativeTopic(text);
   if (native) {
-    const doc = rewriteNativeLinks(native.doc, matches, newRel);
+    const doc = rewriteNativeLinks(native.doc, matches, newRel, oldRel);
     const head = rewriteFrontmatterRelations(native.head, matches, newRel);
     return doc === native.doc && head === native.head ? text : serializeNativeTopic({ ...native, head, doc });
   }
-  return rewriteMarkdownLinks(rewriteFrontmatterRelations(text, matches, newRel), matches, newRel);
+  return rewriteMarkdownLinks(rewriteFrontmatterRelations(text, matches, newRel), matches, newRel, oldRel);
 }
 
 /** 标签布局按主题 rel 记在 localStorage：跟着搬到新 rel 下 */

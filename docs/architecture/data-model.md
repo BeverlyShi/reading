@@ -93,6 +93,33 @@
   主题改名在索引里是旧 rel 消失、新 rel 出现，新 rel 没有基线，不会误判。
 - localStorage：`wenji.recent:<wikiRoot>`（工作台首页「最近」，最多 20 条）、`wenji.todoDoneOpen`（「已完成」折叠开合）。
 
+### 内容总结迁成总结（2026-10-10，内容总结退役 · 批 ②A）
+
+内容总结（`sources/*.md`，页头 `book_id`）退役，全库只剩 总结 / 概念 / 实体（+ 摘录）。本批只做存量迁移：`'source'` 类型、
+新建入口与 MCP 写入口仍在（下一批 ②B 再去），所以迁移**不是一次性的**——App 级 `hooks/useSourcePageMigration.ts`
+在 wiki 根就绪、该根索引建好后，只要文件树里有 `sources/*.md` 就迁（每次打开 app 扫一遍；app 开着时外部 AI 经 MCP
+新写出来的，文件树一刷新同样触发）。同一时刻只跑一轮，跑的期间又被触发就跑完再扫。逻辑在
+`services/topics/migrateSourcePages.ts`，每篇 `sources/X.md`（书 B）：
+
+- **挂哪个主题**：`buildBookTopicIndex(index).get(B)[0]`——主题按标题 zh 排序，取排第一的那个，只挂这一个，
+  写进页头 `relations.parent`；原 parent 里指向主题的值去掉，指向别的页面的保留在后。书不在任何主题里就 `parent: []`。
+- **落盘**：`输出/X.md`，标题不变；路径被占、或别的页面（内容总结除外）已用了这个标题（不分大小写）就依次「X 2」「X 3」，
+  全库按旧标题指向它的链接一并改名。页头 `created_at`、其余四项 relations、不认识的键逐字节保留；**`book_id` 行去掉**
+  （总结类型的索引与地图不认它，`ownedBookIds` 只给来源 / 摘录），与书的关系改由正文开头一行 `[[book:B]]` 承担
+  （地图「正文链接 → 书」、`referencedBookIds` 反查都认）；正文（含 `:::excerpt{src=book:B}` 引用块）已引到这本书就不加。
+- **引用改写**：索引反链里的每一页过 `rewriteTopicLinksInText`（`[[…]]`、markdown 链接、页头 relations、原生主题节点；
+  跨目录时 markdown 地址里的 `sources/` 段换成 `输出/`）+ 引用块出处 `:::excerpt{src=sources/X.md …}` 换成新 rel；
+  `待办.md` 同样改一遍。只写标题的 `[[X]]` 标题没变就不动（照样解析到新页）。
+  改写不算用户编辑：`noteAppRewrite` 只把 `wiki_page_state` 指纹推到改写后（指纹仍是改写前那版时）、审查快照用同一改写过一遍。
+- **按 rel 存的状态改键**（运行时 UPDATE，**无 schema 迁移，下一个迁移仍是 v108**）：`wiki_page_state` 整行搬到新 rel
+  （`moveRelState`：标位与审查快照原样，指纹同上）；localStorage 全部 `pageTabs:*` 标签布局里的旧 rel（以旧页为宿主的那套整份挪到
+  新键）、`wenji.recent:<root>`（改成 `outputDoc` 那一类）、`wenji.topicPins`（真固定过才动）。知识地图坐标不用动：内容总结是卫星，
+  不进布局、不存坐标。开着的标签与导航栈经 `wikiStore.lastRelMoves` 换 rel（见 [状态与导航](state-navigation.md)）。
+- **顺序与幂等**：建新文件 → 改反链与待办 → 状态改键 → 最后删旧文件；任何一步失败只抛错、留着旧文件。重跑时候选路径上已有文件且
+  **正文**（去页头）与这次要落的一致，就认定是上一轮建好的、接着往下做——页头不比（主题归属或用户改过页头都不该再生出「X 2」）；
+  链接改写只改仍解析到旧页的，状态搬家旧行没了就不做。失败的页 toast.error，本次会话不再重试，下次打开 app 再迁。
+  有迁移发生时 toast「已把内容总结转成总结，挂在原文所在的主题下」。
+
 ## 迁移
 
 `MIGRATIONS` 数组，**当前 v91**（v87 留给并行开发的画布媒体卡片分支，跳号无害——`migrate()` 按

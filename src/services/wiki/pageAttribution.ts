@@ -136,3 +136,78 @@ export async function reconcile(
   await ports.executeBatch(statements);
   return attribution;
 }
+
+interface MovableRow {
+  last_seen_hash: string;
+  edited_by_user: number;
+  edited_by_ai: number;
+  review_snapshot: string | null;
+  reviewed_at: number | null;
+}
+
+async function loadRow(root: string, rel: string, ports: PageAttributionPorts): Promise<MovableRow | null> {
+  const rows = await ports.select<MovableRow[]>(
+    `SELECT last_seen_hash, edited_by_user, edited_by_ai, review_snapshot, reviewed_at
+     FROM wiki_page_state WHERE root = ? AND rel = ?`,
+    [root, rel],
+  );
+  return rows[0] ?? null;
+}
+
+/**
+ * 页面换了路径（内容总结迁成总结）：旧 rel 的那一行整行搬到新 rel 下——编辑者标位与审查快照原样带走，旧行删掉。
+ * 应用顺手改过内容（from → to）：旧行指纹正是 from 的，就推到 to 的，免得对账把这次搬家认成 AI 写的；
+ * 旧行指纹已经不是 from 的（上次对账之后外部又改过），指纹原样带走，下一轮对账照旧认出那次外部改动。
+ * 旧 rel 没有行（从没对过账）就什么都不写，新页由对账按「凭空出现」处理。新 rel 上已有的行（对账抢先插的）被盖掉。
+ */
+export async function moveRelState(
+  root: string,
+  from: string,
+  to: string,
+  content: { from: string; to: string },
+  ports: PageAttributionPorts = createPageAttributionPorts(),
+): Promise<void> {
+  if (from === to) return;
+  const row = await loadRow(root, from, ports);
+  if (!row) return;
+  const hash = row.last_seen_hash === await hashContent(content.from) ? await hashContent(content.to) : row.last_seen_hash;
+  await ports.executeBatch([
+    {
+      sql: `INSERT INTO wiki_page_state (root, rel, last_seen_hash, edited_by_user, edited_by_ai, review_snapshot, reviewed_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(root, rel) DO UPDATE SET
+              last_seen_hash = excluded.last_seen_hash,
+              edited_by_user = excluded.edited_by_user,
+              edited_by_ai = excluded.edited_by_ai,
+              review_snapshot = excluded.review_snapshot,
+              reviewed_at = excluded.reviewed_at,
+              updated_at = excluded.updated_at`,
+      params: [root, to, hash, row.edited_by_user, row.edited_by_ai, row.review_snapshot, row.reviewed_at, Date.now()],
+    },
+    { sql: 'DELETE FROM wiki_page_state WHERE root = ? AND rel = ?', params: [root, from] },
+  ]);
+}
+
+/**
+ * 应用替用户改写了一页（迁移时改链接）：既不是用户编辑也不是 AI 写的，标位都不动。
+ * 指纹正是改写前那一版的就推到改写后；审查快照用同一个改写函数过一遍，审查条目不因这次改写多出一条。
+ * 没有行就不写（交给对账）。
+ */
+export async function noteAppRewrite(
+  root: string,
+  rel: string,
+  content: { before: string; after: string },
+  rewriteSnapshot: (snapshot: string) => string,
+  ports: PageAttributionPorts = createPageAttributionPorts(),
+): Promise<void> {
+  const row = await loadRow(root, rel, ports);
+  if (!row) return;
+  const hash = row.last_seen_hash === await hashContent(content.before) ? await hashContent(content.after) : row.last_seen_hash;
+  const snapshot = row.review_snapshot === null ? null : rewriteSnapshot(row.review_snapshot);
+  if (hash === row.last_seen_hash && snapshot === row.review_snapshot) return;
+  await ports.executeBatch([{
+    sql: `UPDATE wiki_page_state SET last_seen_hash = ?, review_snapshot = ?, updated_at = ?
+          WHERE root = ? AND rel = ?`,
+    params: [hash, snapshot, Date.now(), root, rel],
+  }]);
+}

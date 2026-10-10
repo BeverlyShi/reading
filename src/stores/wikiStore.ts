@@ -15,11 +15,14 @@ interface WikiStore {
   dirty: boolean;
   /** 应用自己在别处改写了某一页（追加摘录）：正开着这一页的编辑器据此重读磁盘，免得被旧正文盖回去 */
   lastExternalWrite: { rel: string; at: number } | null;
+  /** 应用把一批页面挪了路径（内容总结迁成总结）：开着的标签与导航栈据此把旧 rel 换成新 rel */
+  lastRelMoves: { root: string; moves: Array<{ from: string; to: string }>; at: number } | null;
   loadRoot: () => Promise<void>;
   chooseRoot: () => Promise<void>;
   refreshTree: () => Promise<void>;
   setDirty: (v: boolean) => void;
   noteExternalWrite: (rel: string) => void;
+  noteRelMoves: (root: string, moves: Array<{ from: string; to: string }>) => void;
 }
 
 export const useWikiStore = create<WikiStore>((set, get) => ({
@@ -27,6 +30,7 @@ export const useWikiStore = create<WikiStore>((set, get) => ({
   tree: [],
   dirty: false,
   lastExternalWrite: null,
+  lastRelMoves: null,
 
   loadRoot: async () => {
     const root = await svc.getWikiRoot().catch(() => null);
@@ -51,4 +55,8 @@ export const useWikiStore = create<WikiStore>((set, get) => ({
   setDirty: (v) => set({ dirty: v }),
 
   noteExternalWrite: (rel) => set({ lastExternalWrite: { rel, at: Date.now() } }),
+
+  noteRelMoves: (root, moves) => {
+    if (moves.length > 0) set({ lastRelMoves: { root, moves, at: Date.now() } });
+  },
 }));
