@@ -1,7 +1,8 @@
 /**
- * 阅读进度卸载即存 / 进整屏前 flush（EPUB 的 useSaveProgress 与 PDF / 文章的 useNonEpubProgress），
- * 以及嵌入阅读器的「进入阅读」副作用只做一次。
- * useReaderPage 的用例只看「整屏阅读」的先写后走，其余子 hook 与 store 一律桩掉。
+ * 阅读进度卸载即存（EPUB 的 useSaveProgress 与 PDF / 文章的 useNonEpubProgress），
+ * 以及阅读器的「进入阅读」副作用只做一次。
+ * useReaderPage 的用例只看卸载时把待写进度落盘（专注态不重挂阅读器，离开标签 / 阅读壳靠的就是这一下），
+ * 其余子 hook 与 store 一律桩掉。
  */
 
 import { act, renderHook } from '@testing-library/react';
@@ -200,41 +201,29 @@ describe('useNonEpubProgress', () => {
   });
 });
 
-describe('useReaderPage · 嵌入「整屏阅读」', () => {
-  const shell = { onClose: () => {} };
+describe('useReaderPage · 卸载即存', () => {
+  const embedded = { onToggleFocus: () => {} };
 
-  it('EPUB：先写掉待写进度，再调 onOpenFullScreen；之后卸载不再写', () => {
+  it('EPUB：卸载时写掉待写进度，只写一次', () => {
     state.books = [{ id: 'b1', format: 'epub', title: 'EPUB 书', toc: [], progress: { progressPercent: 10, cfiPosition: 'epubcfi(/6/2)' } }];
     state.epubLocation = loc('epubcfi(/6/8)', 42);
-    const onOpenFullScreen = vi.fn();
-    const embedded = { onOpenFullScreen };
-    const hook = renderHook(() => useReaderPage({ bookId: 'b1', shell, embedded }));
+    const hook = renderHook(() => useReaderPage({ bookId: 'b1', embedded }));
     expect(state.saveProgress).not.toHaveBeenCalled();
 
-    act(() => hook.result.current.openFullScreen());
-    expect(state.saveProgress).toHaveBeenCalledExactlyOnceWith('b1', expect.objectContaining({ cfiPosition: 'epubcfi(/6/8)', progressPercent: 42 }));
-    expect(onOpenFullScreen).toHaveBeenCalledOnce();
-    expect(state.saveProgress.mock.invocationCallOrder[0]).toBeLessThan(onOpenFullScreen.mock.invocationCallOrder[0]);
-
     hook.unmount();
+    expect(state.saveProgress).toHaveBeenCalledExactlyOnceWith('b1', expect.objectContaining({ cfiPosition: 'epubcfi(/6/8)', progressPercent: 42 }));
     vi.advanceTimersByTime(5000);
     expect(state.saveProgress).toHaveBeenCalledOnce();
   });
 
-  it('文章：先写掉待写进度，再调 onOpenFullScreen；之后卸载不再写', () => {
+  it('文章：卸载时写掉待写进度，只写一次', () => {
     state.books = [{ id: 'a1', format: 'article', title: '网页文章', toc: [], progress: { progressPercent: 20, cfiPosition: 'para:1' } }];
-    const onOpenFullScreen = vi.fn();
-    const embedded = { onOpenFullScreen };
-    const hook = renderHook(() => useReaderPage({ bookId: 'a1', shell, embedded }));
+    const hook = renderHook(() => useReaderPage({ bookId: 'a1', embedded }));
     act(() => hook.result.current.handleNonEpubProgress('para:7', 40));
     expect(state.saveProgress).not.toHaveBeenCalled();
 
-    act(() => hook.result.current.openFullScreen());
-    expect(state.saveProgress).toHaveBeenCalledExactlyOnceWith('a1', expect.objectContaining({ cfiPosition: 'para:7', progressPercent: 40 }));
-    expect(onOpenFullScreen).toHaveBeenCalledOnce();
-    expect(state.saveProgress.mock.invocationCallOrder[0]).toBeLessThan(onOpenFullScreen.mock.invocationCallOrder[0]);
-
     hook.unmount();
+    expect(state.saveProgress).toHaveBeenCalledExactlyOnceWith('a1', expect.objectContaining({ cfiPosition: 'para:7', progressPercent: 40 }));
     vi.advanceTimersByTime(5000);
     expect(state.saveProgress).toHaveBeenCalledOnce();
   });

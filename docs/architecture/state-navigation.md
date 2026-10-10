@@ -34,7 +34,7 @@
 | Store | 管什么 | 主要消费者 |
 |---|---|---|
 | `bookStore.ts` | **全局中枢**：书籍库存、导入、AI 分类动效、转写全流程（BEV-189/216；applyClassifyResult 合并多 set 调用 + patch 前实时判钉住、动效 timer 模块级管理；runTranscription 带 15 分钟无进度看门狗，BEV-298；转写成功/失败均**单次 set 原子清理** transcribingIds+transcribeProgress，无中间态；transcribeProgress 细粒度订阅于 ContentCard 内部） | 所有页面 |
-| `appTopBarStore.ts` | App 级常驻顶栏与页面之间的细通道：右侧动作区挂载点（页面 createPortal 投按钮进来）+ 沉浸阅读时整条收起 | AppTopBar、阅读页视图 |
+| `appTopBarStore.ts` | App 级常驻顶栏与页面之间的细通道：右侧动作区挂载点（页面 createPortal 投按钮进来）+ `readerFocus`（主题页专注态时 App 折侧栏） | AppTopBar、ReaderFocusPage、WikiPageShell |
 | `wikiStore.ts` | wiki 区域的根目录与扁平文件树（层级由 relPath 表达）+ 当前页 dirty 标记 | App、QuestionsPage、wiki/输出各页与其 hooks |
 | `wikiIndexStore.ts` | 全库索引的内存态（不落库）：全量重建 + 单页增量、编辑者归属对账与审查三态；`indexedRoot` / `error` 区分当前根的可靠索引与读盘失败 | AppSidebar、QuestionsPage、MaterialsPage、CollectControls、WikiReadingView、usePageReview、useRelationMap |
 | `translationStore.ts` | **单源化改造**：allTranslations 唯一数据源（去双数组同步）；bookTranslations 改为使用侧派生。只留阅读器一口加载：`loadBookTranslations(bookId)`（按书查询后**合并**进单源，不做全表 IO；全表口 `loadAllTranslations` 随词库页删除后已一并摘除） | ReaderPage、TranscriptReaderPage |
@@ -114,8 +114,8 @@
 - `TabKey = 'home' | 'questions' | 'feeds'`（2026-10-06 加 `home`，见下「工作台首页」）。`AppView` 里与本次相关的几种：
   - `{ page: 'tab', tab }`：工作台首页 `WorkbenchHomePage` / 主题首页 `QuestionsPage` / 订阅 `InboxPage`；
   - `{ page: 'materials', filter: 'unclassified' | 'all' }`：资料列表 `MaterialsPage`，两档之间切换走 `replace`；
-  - `{ page: 'reader', bookId, from? }`：整屏阅读 `FullScreenReaderPage`（打开一份资料就是它，没有单独的资料页），
-    `from` 只给面包屑用（「主题 › 未归类 / 全部资料 › 标题」）；
+  - `{ page: 'reader', bookId, from?, locate? }`：原文阅读壳 `ReaderFocusPage`，只接主题工作区接不住的原文（未归类 / 转写稿 / 窄屏），
+    `from` 给面包屑用（「主题 / 未归类 / 标题 ⤢ Esc 退出」）；归了主题的原文落到 `{ page: 'wiki', rel: 主题, openBook }` 的专注态；
   - `{ page: 'feedItem', itemId }` / `{ page: 'feedManager' }`：订阅下面的条目正文与「发现」（原订阅源管理），归「订阅」。
 - 高亮：栈顶是 `feedItem` / `feedManager` 时归订阅；其余取栈里最近的 `tab`。侧栏子项在停在未归类列表或对应固定主题时亮，
   工作台首页与主题体系内其他页面亮「概览」；子列表收起或侧栏折叠时子项看不见，改亮分组名。订阅子树的高亮规则见下「侧栏订阅子树」。
@@ -192,12 +192,13 @@
 
 - `MaterialsPage`：面包屑「主题 › 资料」、「未归类 N | 全部 N」分段、搜索、格式 / 主题筛选（只在全部，`components/materials/LibraryFilters.tsx`）、
   加入时间排序、导入；行悬停出 阅读 / 放进主题 / ⋯；勾选后底部浮条批量放进主题或新建主题并放入。
-- 放进主题弹窗 `components/topics/AssignTopicsDialog.tsx` 是共用组件（资料列表、整屏阅读、订阅收录到主题），
-  写入走 `services/topics/setBooksTopics.ts`，toast 可撤销。删除资料只在全部资料 / 整屏阅读做（`DeleteMaterialDialog`）。
-- **打开一份资料 = 整屏阅读**（2026-09-15，批 B）：资料列表主点击与「阅读」、主题首页托盘、概念 / 实体页尾的资料 chip、
-  关系图书籍 chip、订阅「已收录到 X」全部 push `reader`（已在阅读屏则 replace），带上 `from`。
-  顶栏「所在主题」chip 行 + 放进主题 + ⋯（阅读设置 / 复制 ID / 删除资料），左栏自建内容总结 / 概念 / 实体
-  （`useBookKnowledgeActions`，落盘走 `services/topics/createKnowledge.ts`），知识页在标签里可编辑、离开前 flush，失败拦下。
+- 放进主题弹窗 `components/topics/AssignTopicsDialog.tsx` 是共用组件（资料列表、阅读器文档头的「…」/「放进主题」、阅读壳的 ⋯、订阅收录到主题），
+  写入走 `services/topics/setBooksTopics.ts`，toast 可撤销。删除资料只在全部资料 / 阅读壳的 ⋯ 做（`DeleteMaterialDialog`）。
+- **打开一份资料 = 在它的主题里整屏读**（2026-10-10，批①；取代 2026-09-15 的整屏阅读页）：资料列表主点击与「阅读」、主题首页托盘、
+  概念 / 实体页尾的资料 chip、关系图书籍 chip、书角标、工作台「最近」、订阅「已收录到 X」都走 App 的 `openBookFromSidebar`：
+  宽屏且书归了主题（`from` 是主题页就用它，否则取 `buildBookTopicIndex` 的第一个）→ `{ page: 'wiki', rel: 主题, openBook: { bookId, position?, seq } }`
+  （已停在那个主题页则 replace，否则 push；「最近」另记这本书）；主题页开 / 切到原文标签、把位置交给阅读器、直接进专注态，处理完回调
+  `onOpenBookHandled`，App 用栈的 `replace` 把 `openBook` 抹掉（不再记一次「最近」）。其余（未归类、转写稿、窄屏）push `reader` 阅读壳。
   原来的资料页 `BookSpacePage` 随之删除。
 
 ### 主题工作区（WikiPage + WikiPageShell）
@@ -253,13 +254,13 @@
 - **一次性意图**：标签上的 `startEditing`（进编辑态、光标进正文）与 `focusTitle`（聚焦标题并全选）都由 `open` 动作带上，卡片消费后
   派 `clearStartEditing` 一并擦掉；不持久化，最近关闭栈重开也不带。`closeRel` 过滤掉宿主页标签，误传主题 rel 也关不到它。
 - **标签**：主标签（主题概览）显示主题名（`TabLabel.tooltip` 悬停看全名）、带图钉、不可关，其余标签带类型色点与 ×；拖动、分屏、右键菜单、快捷键见上「页面标签页」。
-- **文档卡片**：非主标签与整屏阅读右侧都是 `WikiDocCard`（最大宽 760）。概念 / 实体页顶部共享横幅写「共享页 · N 个主题在用」
+- **文档卡片**：非主标签都是 `WikiDocCard`（最大宽 760）。概念 / 实体页顶部共享横幅写「共享页 · N 个主题在用」
   或「目前只有 1 个主题在用」；默认只读，点「编辑」进入暖色警示态（正文虚线外框），点「完成」先 flush 再退出；
   切到别的标签即退回只读。页尾「出现在这些资料里」。
 - **原文标签直接读**（2026-09-14，批 B2）：`book:<id>` 标签按格式分发（`WikiPageShell` 的 `BookTabCard`）——article / pdf / epub
   挂 `EmbeddedBookReader`（`ReaderPage` 嵌入模式，铺满标签内容区，滚动与版心归阅读器，不套 760 卡片；沿用 `article「原文」` 与
   `data-peek` 标记和焦点上报，EPUB iframe 里的 pointerdown 另行转发，跨域 iframe 靠父窗口 blur 兜底）；transcript 与已不在资料库的书
-  仍是原文卡片（信息条用共用的 `BookInfoBar`）。窄屏没有标签页，点原文照旧跳整屏。
+  仍是原文卡片（信息条用共用的 `BookInfoBar`），卡片上的「整屏阅读」进阅读壳。窄屏没有标签页，点原文进阅读壳。
   - **active**：`isFocusedTab(state, tab.id)`——聚焦栏的当前标签就是它。分屏时在另一栏按下即失活（键盘翻页、Esc 都让路），点回原文那一栏立即生效。
   - **保活上限**（`originalTabs.ts` 纯函数）：各栏正在显示的原文标签必挂；另按「最近激活」（`touchRecentOriginals`，外壳 state 维护）
     保活隐藏的原文标签，总数上限 `max(2, 正在显示的原文标签数)`（`pickMountedOriginalTabs`）。超出的隐藏原文标签不渲染阅读器，卸载时
@@ -268,13 +269,16 @@
     `aria-hidden`（标签内容区容器 `relative`、无内边距，与当前标签的 `h-full` 同尺寸）。原因：display:none 时阅读器容器量到 0×0，
     EPUB 的尺寸监听会按 0 宽重排再 display，位置跑偏，2s 后还把错位置存盘。保留布局只藏起来，尺寸不变、点不到也聚焦不到、读屏跳过。
     当前标签、非原文标签、超出上限不挂阅读器的原文标签仍用 `hidden`。
-  - **整屏往返**：App 只渲染导航栈顶，进整屏时 `WikiPage` 整个卸载，返回时重挂、从 localStorage 恢复标签后阅读器才挂上，读的是整屏卸载时刚存的进度。
-    为此 `bookStore.saveProgress` 改为先改内存再落库（主题索引有缓存，标签恢复可能早于落库回来）。进整屏前，嵌入阅读器的「整屏阅读」先写掉
-    没到期的防抖进度再导航（`vm.openFullScreen`，见 reader「嵌入模式」），整屏阅读器首次渲染就读到最新位置。
-    返回时整屏阅读器卸载补存进度，同一次提交里 `WikiPage` 挂载就调 `loadBooks` 整份重读书单；SQL 插件底下是连接池，读可能早于写落定、拿到旧进度把内存里的新进度盖回去
-    （EPUB 写完库不再改内存，旧值会一直留着并被 2s 防抖写回库）。所以 `bookStore` 记下没写完的进度写库，`loadBooks` 读库前先 `Promise.allSettled` 等它们落定（写失败也不挡读）。
+  - **专注态 = 整屏阅读**（2026-10-10，批①）：文档头的 ⤢ 让这个原文标签独占工作区——外壳记 `focusRel`（原文标签的 rel），它必须是所在栏的
+    当前标签才算数（关掉了、地图里开了别的页就自动退出）。专注时：标签条不渲染；另一栏不卸载，`invisible absolute inset-0` + `inert` +
+    `aria-hidden` 叠在底下（理由同下「隐藏方式」，EPUB 不能按 0 宽重排）；`appTopBarStore.readerFocus` 置真，App 把全局侧栏折成窄条、
+    退出恢复进来前那一档；`TopicWorkspace.focus = { title, onExit }`，头部面包屑接「/ 书名 ⤢ Esc 退出」、主题名变可点（也是退出）。
+    阅读器不重挂，退出就是外壳换回来。进专注时顺手 `focusPane` 那一栏。
+  - **进度与重挂**：从别处进主题页（App 只渲染导航栈顶）时 `WikiPage` 重挂、从 localStorage 恢复标签后阅读器才挂上，读的是上一个实例卸载时
+    刚存的进度。为此 `bookStore.saveProgress` 先改内存再落库；`WikiPage` 挂载就调 `loadBooks` 整份重读书单，SQL 插件底下是连接池，
+    读可能早于写落定——所以 `bookStore` 记下没写完的进度写库，`loadBooks` 读库前先 `Promise.allSettled` 等它们落定（写失败也不挡读）。
   - **Esc**：嵌入阅读器在 window **捕获阶段**处理 Esc，关了选区条 / 气泡 / 目录就 `stopPropagation`，工作区的 Esc（关聚焦栏当前未钉住的标签）
-    收不到这一次；没东西可关就放行，原文标签上的 Esc 与其他标签一致（关掉它）。整屏阅读器的 Esc 链不变。
+    收不到这一次；专注态时链尾多一步「退出专注」，同样截断；都没有就放行，原文标签上的 Esc 与其他标签一致（关掉它）。
     工作区的 Esc 遇到 `e.defaultPrevented` 也让路：谁先用掉这次 Esc 并 `preventDefault`，工作区就不再关标签。另外，项目的抽屉 / 菜单 /
     对话框底座是 Base UI（`src/components/ui/*`），其 `useDismiss` 在 document 冒泡阶段关掉弹层后 `stopPropagation`，这次 Esc 本就到不了
     工作区在 window 上的监听——弹层开着按 Esc 只关弹层。
@@ -388,10 +392,10 @@ toast「已取消订阅… · 撤销」；窗口内退出 app 则这次取消不
 |---|---|---|
 | `tab` (tab: home/questions/feeds) | WorkbenchHomePage / QuestionsPage / InboxPage | 工作台首页（启动视图）/ 主题首页 / 订阅；`library` 档位已退役 |
 | `materials` (filter: unclassified/all) | MaterialsPage | 资料列表；两档切换 `replace`，从首页 / 侧栏进入走「跳到那一层」 |
-| `reader` (bookId, from?) | FullScreenReaderPage | 整屏阅读，也是「打开一份资料」的唯一落点；`from` 决定面包屑中间层，顶栏那一段 = 跳到那一层，右侧提供可收起的相关知识面板；返回按钮按导航栈回到来时一屏 |
-| ~~`bookSpace`~~ | — | **已退役**（2026-09-15）：资料页 `BookSpacePage` 连同这一路由删除，能力并进整屏阅读 |
+| `reader` (bookId, from?, locate?) | ReaderFocusPage | 原文阅读壳：未归类 / 转写稿 / 窄屏；`from` 决定面包屑中间层，顶栏那一段 = 跳到那一层；⤢ / Esc / 返回按导航栈回到来时一屏。归了主题的原文不来这里（见 `wiki` 的 `openBook`） |
+| ~~`bookSpace`~~ | — | **已退役**（2026-09-15）：资料页 `BookSpacePage` 连同这一路由删除（当时并进的整屏阅读页又于 2026-10-10 退役） |
 | `feedItem` (itemId) / `feedManager` | InboxPage（view=item / manager） | 订阅下级屏，高亮归订阅；一划即收后 `replace` 成 `reader` |
-| `wiki` (rel) | WikiPage | wiki 文档；主题的逻辑 `.md` 身份映射到 `.tiptap.json`，其余仍是 Markdown |
+| `wiki` (rel, openBook?) | WikiPage | wiki 文档；`openBook` = 一次性的「在这个主题里打开这本书并进专注态」；主题的逻辑 `.md` 身份映射到 `.tiptap.json`，其余仍是 Markdown |
 | `outputDoc` (rel) | OutputDocPage | 旧输出链接的兼容编辑入口（wiki 根 `输出/` 下的 Markdown），无独立主导航和新建流程 |
 | ~~`bookshelf`~~ / ~~`canvasWorkspace`~~ / ~~`vocabulary`~~ / ~~`devsearch`~~ | — | **已退役**：画布工作台整条路由随画布线退役（2026-08-30）删除，连同 `CanvasWorkspacePage` / `ConversationCanvas` / 大纲 rail / 大纲浮层 / 生成文章入口等（见 [canvas.md](canvas.md)、[outline.md](outline.md)）；内容库曾改为 `tab: library`，2026-09-13 随主题书架合并再改为 `materials`；`VocabularyPage` / `__DevSearchPage` 两个无路由挂载的页文件已于 2026-09-02 删除 |
 

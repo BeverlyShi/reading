@@ -25,6 +25,11 @@ interface UseKeyboardShortcutsInput {
    * 没东西可关就放行，归承载页。
    */
   embedded?: boolean;
+  /**
+   * 嵌入模式下正处于专注态（整屏阅读）：Esc 链关完选区条 / 气泡、目录还有一步——退出专注，同样截断传播，
+   * 承载页的 Esc（关标签）收不到这一次。不在专注态就不给。
+   */
+  onExitFocus?: () => void;
 }
 
 export function useKeyboardShortcuts({
@@ -34,6 +39,7 @@ export function useKeyboardShortcuts({
   bubble, closeBubble,
   active = true,
   embedded = false,
+  onExitFocus,
 }: UseKeyboardShortcutsInput) {
   const handleKey = useCallback((e: KeyboardEvent) => {
     // 正文不在屏幕上当前这一页时，整条链让路——守卫必须在 Esc 判断之前：翻页那几个键
@@ -85,10 +91,11 @@ export function useKeyboardShortcuts({
     if (!active || e.key !== 'Escape') return;
     if (bubble.showActionBar || bubble.visible) closeBubble();
     else if (tocOpen) setTocOpen(false);
+    else if (onExitFocus) onExitFocus();
     else return; // 没东西可关：放行给承载页
     e.preventDefault();
     e.stopPropagation();
-  }, [active, bubble.showActionBar, bubble.visible, closeBubble, tocOpen, setTocOpen]);
+  }, [active, bubble.showActionBar, bubble.visible, closeBubble, tocOpen, setTocOpen, onExitFocus]);
 
   useEffect(() => {
     if (!embedded) return;

@@ -22,6 +22,13 @@
  * 头部与抽屉拿到一份 TopicWorkspace（开关标签、地图开关、目录开关），新建总结这类动作由调用方做完再回调。
  * 进主题时除主标签外一个标签都没有（恢复完之后看），自动打开最近更新的那篇总结，每个主题只做一次。
  *
+ * 专注态（整屏阅读）：原文标签文档头的 ⤢ 让这一个标签独占工作区——标签条藏起、另一栏藏起（不卸载、不关，
+ * 退出后原样回来）、全局侧栏折成窄条（appTopBarStore.readerFocus，App 管）、头部面包屑接「/ 书名 ⤢ Esc 退出」。
+ * 阅读器不重挂，只是外壳换了：⤢ 再点、面包屑的 ⤢、Esc（阅读器的 Esc 链用完自己的东西之后）都退出。
+ * 那个标签不再是它所在栏的当前标签（关掉了、地图里开了别的页）就自动退出。
+ * 从工作区外面打开一本书（资料列表、书角标、首页最近……）由 App 落到书所在的主题，带一份 openBookRequest：
+ * 开 / 切到那个原文标签（带位置就交给阅读器跳）并直接进专注态。
+ *
  * 右栏元信息跟着「聚焦栏当前标签」走；地图始终以主页面为 home，小窗与大窗共享同一探索状态。
  *
  * 窄屏（<1024px）不启用标签页：退回今天的上下堆叠版面，节点点击照旧整页跳转。
@@ -35,6 +42,7 @@ import { toast } from 'sonner';
 import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
 import { pageTypeOf, type WikiIndex, type WikiPage } from '@/services/wiki/wikiIndex';
 import { useBookStore } from '@/stores/bookStore';
+import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { cn } from '@/lib/utils';
 import { topicOutputs } from '@/services/topics/topicStats';
 import { TopicMapDrawer } from './TopicMapDrawer';
@@ -87,12 +95,17 @@ function expandThemeScope(graph: ReturnType<typeof useRelationMap>['graph'], see
  * `book:<id>` 标签：article / pdf / epub 在标签里直接读（嵌入阅读器）；
  * 转写稿与已不在资料库的书仍是原文卡片（资料信息条 +「整屏阅读」+ 摘要）
  */
-function BookTabCard({ bookId, active, onFocusIn, onRead, onOpenTopic, topicRel, locate, onLocated }: {
+function BookTabCard({ bookId, active, onFocusIn, onRead, focused, onToggleFocus, onOpenTopic, topicRel, locate, onLocated }: {
   bookId: string;
   /** 聚焦栏的当前标签就是它 */
   active: boolean;
   onFocusIn: () => void;
+  /** 转写稿 / 已删资料的原文卡片上的「整屏阅读」：交给 App 去阅读壳 */
   onRead: () => void;
+  /** 正处于专注态 */
+  focused: boolean;
+  /** 文档头的 ⤢ */
+  onToggleFocus: () => void;
   /** 文档头里的所在主题 chip */
   onOpenTopic: (rel: string) => void;
   /** 主题工作区的主题 rel（文档头的「放进「主题」」）；其余页面不给 */
@@ -108,7 +121,8 @@ function BookTabCard({ bookId, active, onFocusIn, onRead, onOpenTopic, topicRel,
         bookId={bookId}
         active={active}
         onFocusIn={onFocusIn}
-        onRead={onRead}
+        focused={focused}
+        onToggleFocus={onToggleFocus}
         onOpenTopic={onOpenTopic}
         topicRel={topicRel}
         locate={locate}
@@ -125,7 +139,14 @@ function BookTabCard({ bookId, active, onFocusIn, onRead, onOpenTopic, topicRel,
   );
 }
 
-export function WikiPageShell({ page, title, header, body, aside, head, left, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap, onRenameOutput, onNewOutput }: {
+/** App 递来的「打开这本书」：开 / 切到原文标签、带位置就跳，并进专注态。seq 区分同一本书的两次请求 */
+export interface OpenBookRequest {
+  bookId: string;
+  position?: string;
+  seq: number;
+}
+
+export function WikiPageShell({ page, title, header, body, aside, head, left, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap, onRenameOutput, onNewOutput, openBookRequest, onOpenBookHandled }: {
   page: WikiPage;
   /** 页面标题：进主题标签那一格（栏头撤了之后，标题只在标签上） */
   title: string;
@@ -156,6 +177,9 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   onRenameOutput?: RenameOutput;
   /** 主题工作区：标签条「+」菜单里的「新建总结」（建文件在调用方，做完回头用 workspace 开标签） */
   onNewOutput?: (workspace: TopicWorkspace) => void;
+  /** 主题工作区：从外面打开一本书（见 OpenBookRequest）；处理完调 onOpenBookHandled 让 App 抹掉 */
+  openBookRequest?: OpenBookRequest;
+  onOpenBookHandled?: () => void;
 }) {
   // 恢复存下来的标签时拿它筛：删掉/改名的页面不该被恢复出来；原文标签的哨兵 rel 照认
   const pageExists = useCallback((rel: string) => bookIdOfTabRel(rel) !== null || index.byRel.has(rel), [index]);
@@ -191,6 +215,39 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     if (!visibleOriginals) return;
     setRecentOriginals(recent => touchRecentOriginals(recent, visibleOriginals.split('\n')));
   }, [visibleOriginals]);
+  // 专注态：记的是原文标签的 rel，它得是所在栏的当前标签才算数（关掉了 / 栏里换了别的页就自动退出）
+  const [focusRel, setFocusRel] = useState<string | null>(null);
+  const focusPane = focusRel && tabsEnabled
+    ? state.panes.find(pane => pane.tabs.find(tab => tab.id === pane.activeId)?.rel === focusRel)
+    : undefined;
+  const focusing = !!focusPane;
+  useEffect(() => {
+    if (focusRel && !focusing) setFocusRel(null);
+  }, [focusRel, focusing]);
+  // 全局侧栏跟着折起（App 读这个标记），离开这一页一并复位
+  const setReaderFocus = useAppTopBarStore(s => s.setReaderFocus);
+  useEffect(() => { setReaderFocus(focusing); }, [focusing, setReaderFocus]);
+  useEffect(() => () => setReaderFocus(false), [setReaderFocus]);
+  const exitFocus = useCallback(() => setFocusRel(null), []);
+  /** 文档头的 ⤢：进专注时顺手让这一栏获得焦点（Esc 与键盘翻页都认聚焦栏） */
+  const toggleFocus = (paneId: PaneId, rel: string) => {
+    if (focusing) { setFocusRel(null); return; }
+    dispatch({ type: 'focusPane', pane: paneId });
+    setFocusRel(rel);
+  };
+  // App 递来的「打开这本书」：等标签恢复完再开，否则恢复回填会把它挤掉
+  const handledRequest = useRef<number | null>(null);
+  const onOpenBookHandledRef = useRef(onOpenBookHandled);
+  onOpenBookHandledRef.current = onOpenBookHandled;
+  useEffect(() => {
+    if (!openBookRequest || !tabsEnabled || !tabsRestored || handledRequest.current === openBookRequest.seq) return;
+    handledRequest.current = openBookRequest.seq;
+    const rel = bookTabRel(openBookRequest.bookId);
+    openTab(rel, openBookRequest.position ? { position: openBookRequest.position } : undefined);
+    setFocusRel(rel);
+    onOpenBookHandledRef.current?.();
+  }, [openBookRequest, tabsEnabled, tabsRestored, openTab]);
+
   // 主题标签那一栏：分屏后它可能站到右边，栏 id 不带方位，只能现问
   const mainPaneId = mainPane(state).id;
   // 主题标签恒是钉住的：正文里点链接一律开新标签，主题页永远不被换掉
@@ -364,6 +421,10 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     outlineOpen,
     toggleOutline,
     mapGraph: map.graph,
+    focus: focusPane && focusRel ? {
+      title: books.find(item => item.id === bookIdOfTabRel(focusRel))?.title ?? '原文',
+      onExit: exitFocus,
+    } : null,
   };
 
   // vaul 的抽屉是 portal 到 body 的浮层，放在哪一层渲染都一样；关着时不挂（里面的地图随之卸载）
@@ -507,16 +568,22 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
               />
             </div>
           )}
-          {state.panes.map((pane, paneIndex) => (
+          {state.panes.map((pane, paneIndex) => {
+            // 专注态里另一栏藏起来：不能 display:none（里面的 EPUB 会按 0 宽重排、存错位置），叠在底下、看不见也点不到
+            const hiddenByFocus = focusing && pane.id !== focusPane?.id;
+            return (
             // 非主题页一栏 = 一张卡片：标签条与内容共一圈边框，overflow-hidden 让标签条的浅底贴着上圆角；
             // 主题工作区不套卡片，正文直接铺白；地图抽屉挂在最右那栏（portal 出去浮在右侧，React 事件仍冒泡到这栏）
             <div
               key={pane.id}
+              inert={hiddenByFocus || undefined}
+              aria-hidden={hiddenByFocus || undefined}
               className={cn(
                 'flex-1 min-w-0 flex flex-col overflow-hidden',
+                hiddenByFocus && 'invisible absolute inset-0',
                 left
                   // 主题工作区两栏之间只有一条分隔线，不跟聚焦变色：只有右栏有这条线，左栏聚焦时无处可亮
-                  ? cn('bg-background', paneIndex > 0 && 'border-l border-border')
+                  ? cn('bg-background', paneIndex > 0 && !focusing && 'border-l border-border')
                   : cn('bg-card rounded-xl border', split && state.focusedPane === pane.id ? 'border-primary' : 'border-border'),
               )}
               // 抽屉里的点击不算聚焦这一栏：地图中心跟着聚焦栏走，点抽屉不该把它换掉
@@ -525,7 +592,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                 dispatch({ type: 'focusPane', pane: pane.id });
               }}
             >
-              <TabStrip
+              {!focusing && <TabStrip
                 pane={pane}
                 index={index}
                 mainTitle={title}
@@ -543,7 +610,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                 onDragStart={(event: React.PointerEvent, tab: PageTab, paneId: PaneId) => startDrag(event, tab.id, paneId, tab.pinned)}
                 onClosePane={split ? () => dispatch({ type: 'closePane', pane: pane.id }) : undefined}
                 addMenu={addMenu}
-              />
+              />}
               <div className="flex-1 min-h-0 flex">
               <div className="relative flex-1 min-w-0 min-h-0">
                 {pane.tabs.map(tab => {
@@ -572,6 +639,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                             active={isFocusedTab(state, tab.id)}
                             onFocusIn={focusIn}
                             onRead={() => onOpenBook(bookId)}
+                            focused={focusing && focusPane?.id === pane.id && isActive}
+                            onToggleFocus={() => toggleFocus(pane.id, tab.rel)}
                             onOpenTopic={onOpenPage}
                             topicRel={left && pageTypeOf(page.rel) === 'question' ? page.rel : undefined}
                             locate={anchor?.position}
@@ -626,7 +695,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
               {paneIndex === state.panes.length - 1 && drawer}
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       </PeekContext.Provider>
       {!left && <RailPanel

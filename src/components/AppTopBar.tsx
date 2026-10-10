@@ -5,14 +5,16 @@
  * 几段在切页时原地不动——位置稳定是结构保证，不靠两处样式对齐。
  *
  * 左边面包屑由导航状态（scene + bookId + from）直接算；右边动作区是一块空槽，
- * 由当前页面 portal 进来（EPUB 注入目录，阅读页注入所在主题 / 放进主题 / 「···」，见 appTopBarStore）。
+ * 由当前页面 portal 进来（原文阅读壳注入「···」，见 appTopBarStore）。
  *
- * 阅读时的形状与退役前的资料页一致：「工作台 › 全部资料 / 未归类 › 标题」。第二段跟着导航状态里的
- * from 走：从某个主题页进来就写那个主题的名字（点它回那一页），第一段随之换成「主题」（回主题首页，
- * 与主题页头的面包屑同一层级）；从资料列表进来写那一档；没记（从别处横跳进来的）就按这本书归没归主题兜底。
+ * 原文阅读壳（未归类 / 转写稿 / 窄屏，见 ReaderFocusPage）的形状与主题页专注态一致：「主题 / 未归类 / 书名 ⤢ Esc 退出」，
+ * ⤢ 是按下态，点它与返回钮同一个动作。第二段跟着导航状态里的 from 走：从某个主题页进来就写那个主题的名字
+ * （点它回那一页）；从资料列表进来写那一档，「全部资料」那档第一段是「工作台」；
+ * 没记（从别处横跳进来的）就按这本书归没归主题兜底。
  */
 
 import { useCallback, useMemo } from 'react';
+import { Maximize2 } from 'lucide-react';
 import { Breadcrumb, type BreadcrumbItem } from '@/components/Breadcrumb';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
@@ -52,7 +54,6 @@ export function AppTopBar({
 }) {
   const book = useBookStore(s => (bookId ? s.books.find(b => b.id === bookId) : undefined));
   const { index } = useWikiIndex();
-  const immersive = useAppTopBarStore(s => s.immersive);
   const setActionsSlot = useAppTopBarStore(s => s.setActionsSlot);
   const hasTopics = useMemo(
     () => (bookId ? (buildBookTopicIndex(index).get(bookId)?.length ?? 0) > 0 : false),
@@ -75,8 +76,10 @@ export function AppTopBar({
             onClick: () => onOpenMaterials(filter),
           };
         })();
+      // 未归类是「主题」下的一个壳：第一段同主题页写「主题」；全部资料那一档归工作台
+      const underTopics = topic || middle.label === '未归类';
       return [
-        topic ? { label: '主题', onClick: onOpenTopicsHome } : { label: '工作台', onClick: onOpenWorkbenchHome },
+        underTopics ? { label: '主题', onClick: onOpenTopicsHome } : { label: '工作台', onClick: onOpenWorkbenchHome },
         middle,
         { label: book?.title ?? '阅读' },
       ];
@@ -91,14 +94,27 @@ export function AppTopBar({
       data-tauri-drag-region="deep"
       className={cn(
         'h-12 flex items-center shrink-0 gap-2 pr-3 select-none border-b border-border/50',
-        'transition-all duration-300 ease-in-out overflow-hidden pl-6',
-        // 沉浸阅读：整条收起
-        immersive && 'h-0 opacity-0 pointer-events-none',
+        'overflow-hidden pl-6',
       )}
     >
       <Breadcrumb
         items={items}
         onBack={onBack}
+        suffix={scene === 'reader' && onBack ? (
+          <>
+            <button
+              type="button"
+              aria-label="退出整屏阅读"
+              aria-pressed="true"
+              title="退出整屏阅读（Esc）"
+              onClick={onBack}
+              className="ml-1 flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-foreground transition-colors hover:bg-foreground/10"
+            >
+              <Maximize2 className="size-3" />
+            </button>
+            <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground/70">Esc 退出</span>
+          </>
+        ) : undefined}
         className="flex-1"
       />
       {/* 动作区：当前页面 portal 进来的按钮落在这儿 */}
