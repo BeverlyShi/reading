@@ -9,7 +9,7 @@
 
 - **主题工作区的「原文」标签**（article / pdf / epub；转写稿仍是原文卡片）。
 - **主题页的专注态 = 整屏阅读**：同一个原文标签独占工作区，阅读器不重挂，只是外壳换了（见 state-navigation「主题工作区 · 专注态」）。
-- **原文阅读壳 `ReaderFocusPage`**（App 的 `reader` 路由）：主题工作区接不住的原文——未归类、转写稿、窄屏（<1024 没有标签页）。长相同专注态：侧栏折起、面包屑「主题 / 未归类 / 书名 ⤢ Esc 退出」，⤢ / Esc / 返回都是回来时那一屏；顶栏右侧只留「···」（放进主题 / 复制 ID / 删除资料）。转写稿在这里走 `TranscriptReaderPage`。
+- **原文阅读壳 `ReaderFocusPage`**（App 的 `reader` 路由）：主题工作区接不住的原文——未归类、转写稿、窄屏（<1024 没有标签页）。长相同专注态：面包屑「工作台 / 资料 / 书名 ⤢ Esc 退出」（从主题进来是「主题 / 主题名 / 书名」），⤢ / Esc / 返回都是回来时那一屏；顶栏右侧只留「···」（放进主题 / 复制 ID / 删除资料）。转写稿在这里走 `TranscriptReaderPage`。
 
 `ReaderEmbedded = { focused?, onToggleFocus, topicRel?, onOpenTopic? }`：`focused` 是不是正处于专注态，`onToggleFocus` 是文档头 ⤢ 的进 / 出。
 
@@ -18,7 +18,7 @@
   其余收进「…」开放进主题弹窗；不写「N 个主题」计数。书不在当前主题里给「放进「主题」」（setBooksTopics，toast 可撤销）；
   没有当前主题又未归类时写「未归类」+「放进主题」。右三枚纯图标：目录（仅 EPUB）、阅读设置（EPUB / 文章）、⤢（专注态里按下态）。
   旧的顶部工具行 `EmbeddedToolbar` 与 PDF 的 `header` 插槽已删；文章的 `header` 插槽只剩收件箱条目在用。
-- **不沉浸**：`useReaderChrome({ immersiveEnabled: false })`，`immersive` 恒为 false。全局 `appTopBarStore.immersive` 已删，换成 `readerFocus`（主题页专注态时 App 折侧栏）。
+- **不沉浸**：`useReaderChrome({ immersiveEnabled: false })`，`immersive` 恒为 false。全局 `appTopBarStore.immersive` 已删；全局侧栏任何页面都不自动折起，开合只听用户（折叠钮 / ⌘B）。
 - **Esc 链**（`useKeyboardShortcuts` 的嵌入分支，window 捕获阶段）：关选区条 / 气泡 → 关目录 → 专注态时退出专注（`onExitFocus`）；用掉了就截断传播，承载页的 Esc（关标签）收不到；都没有就放行。键盘翻页只在 `active` 为真时生效。
 - **设置面板**：EPUB 的 `EpubSettingsSheet`、文章的 Sheet 都是受控、没有自己的触发器，文档头的「阅读设置」开；目录与设置互斥。EPUB 目录浮层 `TocPanel contained` 落在阅读区容器内。
 - **进入阅读的副作用**：`enterReading(bookId)`。App 的 `openBookFromSidebar` 在导航前调；阅读器挂上后 `useEnterReadingOnce` 再补一次（同一实例同一本书不重复）。

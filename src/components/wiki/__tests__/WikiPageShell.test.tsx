@@ -4,7 +4,6 @@ import { useEffect } from 'react';
 import type { KnowledgeMapProps, OutputMapContext } from '../KnowledgeMap';
 
 import { WikiPageShell, type OpenBookRequest } from '@/components/wiki/WikiPageShell';
-import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { useCiteStore } from '@/stores/citeStore';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import { buildWikiIndex, type WikiIndex, type WikiIndexPorts, type WikiPage } from '@/services/wiki/wikiIndex';
@@ -883,12 +882,11 @@ describe('WikiPageShell · 主题工作区', () => {
     function reader() { return screen.getByTestId('embedded-reader'); }
   });
 
-  it('专注态：⤢ 让原文标签独占——标签条藏起、头部接书名、全局侧栏标记置位；阅读器不重挂；⤢ / 面包屑都退出，标签原样都在', async () => {
+  it('专注态：⤢ 让原文标签独占——标签条藏起、头部接书名；阅读器不重挂；⤢ / 面包屑都退出，标签原样都在', async () => {
     await renderWorkspace();
     fireEvent.click(screen.getByRole('button', { name: '开概念' }));
     fireEvent.click(screen.getByRole('button', { name: '开原文' }));
     const reader = screen.getByTestId('embedded-reader');
-    expect(useAppTopBarStore.getState().readerFocus).toBe(false);
 
     fireEvent.click(within(reader).getByRole('button', { name: '整屏阅读' }));
     expect(screen.queryByRole('tablist', { name: '页面标签' })).not.toBeInTheDocument();
@@ -896,13 +894,11 @@ describe('WikiPageShell · 主题工作区', () => {
     expect(screen.getByTestId('embedded-reader')).toBe(reader);
     expect(reader).toHaveAttribute('data-focused', 'true');
     expect(reader).toHaveAttribute('data-active', 'true');
-    expect(useAppTopBarStore.getState().readerFocus).toBe(true);
 
     fireEvent.click(within(reader).getByRole('button', { name: '整屏阅读' }));
     expect(pageTabTexts()).toEqual(['某个概念', BOOK_TITLE]);
     expect(screen.getByTestId('focus-title')).toHaveTextContent('');
     expect(reader).toHaveAttribute('data-focused', 'false');
-    expect(useAppTopBarStore.getState().readerFocus).toBe(false);
 
     fireEvent.click(within(reader).getByRole('button', { name: '整屏阅读' }));
     fireEvent.click(screen.getByRole('button', { name: '面包屑退出专注' }));
@@ -947,11 +943,10 @@ describe('WikiPageShell · 主题工作区', () => {
     await renderWorkspace();
     fireEvent.click(screen.getByRole('button', { name: '开原文' }));
     fireEvent.click(screen.getByRole('button', { name: '整屏阅读' }));
-    expect(useAppTopBarStore.getState().readerFocus).toBe(true);
+    expect(screen.getByTestId('focus-title')).toHaveTextContent(BOOK_TITLE);
     fireEvent.click(screen.getByRole('button', { name: '关原文标签' }));
     expect(screen.getByRole('tablist', { name: '页面标签' })).toBeInTheDocument();
     expect(screen.getByTestId('focus-title')).toHaveTextContent('');
-    expect(useAppTopBarStore.getState().readerFocus).toBe(false);
   });
 
   it('App 递来的打开请求：开原文标签、带位置交给阅读器、直接进专注，处理完回调一次；同一个请求不重复处理', async () => {
@@ -966,12 +961,7 @@ describe('WikiPageShell · 主题工作区', () => {
     rerenderRequest(request);
     expect(onOpenBookHandled).toHaveBeenCalledOnce();
     expect(screen.getByTestId('embedded-reader')).toHaveAttribute('data-focused', 'false');
-
-    // 离开这一页：侧栏标记复位
-    rerenderRequest({ ...request, seq: 2 });
-    await waitFor(() => expect(useAppTopBarStore.getState().readerFocus).toBe(true));
     unmount();
-    expect(useAppTopBarStore.getState().readerFocus).toBe(false);
   });
 
   it('引用选取态：来源在右边分出的一栏打开、亮光环与「引用到〈x〉| 完成」；完成后这次分出的栏收掉', async () => {

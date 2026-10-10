@@ -226,7 +226,7 @@ beforeEach(() => {
   state.enterReading.mockReset();
   state.loadBooks.mockClear();
   state.readerMounts.clear();
-  useAppTopBarStore.setState({ readerFocus: false, actionsSlot: null });
+  useAppTopBarStore.setState({ actionsSlot: null });
   useTopicPinsStore.setState({ pins: { '/wiki': [TOPIC] }, topicsOpen: true, pinnedOpen: true });
 });
 
@@ -323,8 +323,8 @@ describe('左侧主导航', () => {
     expect(state.markOpened).toHaveBeenCalledWith('book-1');
     expect(within(readerTopBar()).getByRole('button', { name: '工作台' })).toBeInTheDocument();
     expect(within(readerTopBar()).getByRole('button', { name: '资料' })).toBeInTheDocument();
-    // 进阅读壳侧栏才折成窄栏，分组名晚一帧才亮
-    await waitFor(() => expect(topics()).toHaveAttribute('aria-current', 'page'));
+    // 侧栏不跟着阅读器自动折起
+    expect(sidebarState()).toBe('expanded');
     fireEvent.click(within(readerTopBar()).getByRole('button', { name: '返回' }));
     expect(await screen.findByText('资料列表')).toBeInTheDocument();
   });
@@ -383,7 +383,6 @@ describe('左侧主导航', () => {
     expect(within(crumbs).getByText('Esc 退出')).toBeInTheDocument();
     fireEvent.click(within(crumbs).getByRole('button', { name: '资料' }));
     expect(await screen.findByText('资料列表')).toBeInTheDocument();
-    // 离开阅读器侧栏才从窄栏恢复，子项晚一帧才回来
     await waitFor(() => expect(materials()).toHaveAttribute('aria-current', 'page'));
     fireEvent.click(screen.getByText('打开资料'));
     expect(await screen.findByText('整屏阅读 book-1')).toBeInTheDocument();
@@ -396,7 +395,6 @@ describe('左侧主导航', () => {
     await screen.findByText('整屏阅读 book-1');
     fireEvent.click(within(readerTopBar()).getByRole('button', { name: '退出整屏阅读' }));
     expect(await screen.findByText(/学习主题详情/)).toBeInTheDocument();
-    // 离开阅读器侧栏才从窄栏恢复，子项晚一帧才回来
     fireEvent.click(await waitFor(materials));
     fireEvent.click(await screen.findByRole('button', { name: '导入' }));
     expect(screen.getByText('导入资料')).toBeInTheDocument();
@@ -404,15 +402,19 @@ describe('左侧主导航', () => {
     expect(screen.getByText('API 密钥')).toBeInTheDocument();
   });
 
-  it('进阅读器侧栏折成窄栏，返回恢复成进来前那一档', async () => {
+  it('进阅读器侧栏不自动折起；只有用户手动折，折了之后换页也保持', async () => {
     render(<App />);
     expect(sidebarState()).toBe('expanded');
     fireEvent.click(topicsHome());
     fireEvent.click(await screen.findByText('打开学习主题'));
     fireEvent.click(screen.getByText('阅读原文'));
-    await waitFor(() => expect(sidebarState()).toBe('collapsed'));
+    await screen.findByText('整屏阅读 book-1');
+    expect(sidebarState()).toBe('expanded');
+    fireEvent.click(screen.getByRole('button', { name: '折叠侧栏' }));
+    expect(sidebarState()).toBe('collapsed');
     fireEvent.click(screen.getByRole('button', { name: '返回' }));
-    await waitFor(() => expect(sidebarState()).toBe('expanded'));
+    expect(await screen.findByText(/学习主题详情/)).toBeInTheDocument();
+    expect(sidebarState()).toBe('collapsed');
   });
 
   it('键盘只移动焦点，不会在用户确认前离开编辑页', async () => {
@@ -602,14 +604,5 @@ describe('整屏阅读 = 主题页专注态（宽屏）', () => {
     fireEvent.click(materials());
     fireEvent.click(await screen.findByText('打开资料'));
     expect(await screen.findByText('整屏阅读 book-1')).toBeInTheDocument();
-  });
-
-  it('主题页进专注态：侧栏折成窄栏，退出恢复成进来前那一档', async () => {
-    render(<App />);
-    expect(sidebarState()).toBe('expanded');
-    act(() => useAppTopBarStore.getState().setReaderFocus(true));
-    await waitFor(() => expect(sidebarState()).toBe('collapsed'));
-    act(() => useAppTopBarStore.getState().setReaderFocus(false));
-    await waitFor(() => expect(sidebarState()).toBe('expanded'));
   });
 });
