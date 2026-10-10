@@ -29,13 +29,20 @@ PR 在这里不是为了 review（没人 review），是为了**把 CI 变成合
 
 ## 两道门禁
 
-1. `.githooks/pre-push`（本地，拦在 push 之前）：跑 `pnpm tsc --noEmit` + `pnpm test`。纯
-   文档/非代码改动会自动跳过重检查。逃生口 `SKIP_CHECKS=1 git push ...`。
+1. `.githooks/pre-push`（本地，拦在 push 之前）：跑 `pnpm tsc --noEmit` + **只跑这次改动
+   牵连到的测试**（`vitest related`，按 import 关系反查；改到 `packages/core` 另在 core 包里反查）。
+   改了配置 / 依赖 / 测试环境 / 门禁本身（package.json、lock、tsconfig、vitest/vite 配置、
+   test-setup、`.githooks/`、`.github/`）牵连面算不出来，退回全量 `pnpm test`；`FULL_TESTS=1 git push ...`
+   强制全量。纯文档/非代码改动跳过检查。逃生口 `SKIP_CHECKS=1 git push ...`。
 2. GitHub Actions CI（`.github/workflows/ci.yml`，远端）：`push: main` 与 `pull_request`
-   触发，跑同一组命令，兜住「只在 CI 环境才暴露」的问题（比如本地有 `.env` 掩盖了缺失的环境
-   变量，CI 没有就会红）。
+   触发，跑 tsc + **全量** `pnpm test`，是合入前的硬门禁；也兜住「只在 CI 环境才暴露」的问题
+   （比如本地有 `.env` 掩盖了缺失的环境变量，CI 没有就会红）。
 
-两者跑同一组命令，但不是互相替代——pre-push 挡不住只在纯净 CI 环境才出现的问题。所以走
+为什么本地不跑全量：全量与 CI 重复，几个 worktree 同时开发时还互相抢 CPU、按 5 秒超时误报
+（2026-10-10 合 PR#696 时连着两次被无关用例超时拦下）。按 import 反查会漏掉少数间接依赖
+（靠 mock 连着的测试），漏掉的在 PR 的 CI 上红，合入前照样拦得住。
+
+两者不是互相替代——pre-push 只是早一点发现问题，挡不住只在纯净 CI 环境才出现的问题。所以走
 `/ship` 时必须**在合入前**用 `gh pr checks --watch` 确认 PR 的 CI 结论，绿了才 merge；直改
 main 的例外路径没有 PR，则 push 后必须 `gh run watch` 确认。**CI 红了必须立刻修，不允许带着
 红继续推进**：曾经 `tests/embeddingService.test.ts` 隐式依赖本机 `.env`，CI 连续红了 12 次、
@@ -55,11 +62,12 @@ main 的例外路径没有 PR，则 push 后必须 `gh run watch` 确认。**CI 
 `vitest.config.ts` 的 `test.env` 里给桩值，不要指望本机 `.env` 兜底。
 
 worktree 开发目录里天然没有 `.env`（gitignore，纯净检出），所以**在 worktree 内跑
-`pnpm test` 约等于跑 CI**——这是验证「push 后 CI 会不会绿」最快的办法，不用真推一次去看。
+全量 `pnpm test` 约等于跑 CI**——这是验证「push 后 CI 会不会绿」最快的办法，不用真推一次去看。
 
 ## 常用命令
 
 - `pnpm test` — 跑全部单元测试（vitest）
+- `pnpm vitest related --run <文件…>` — 只跑这些文件牵连到的测试（pre-push 用的就是它）
 - `pnpm tsc --noEmit` — 类型检查
 - `pnpm dev:branch <分支>` — 开一个 worktree 开发分支
   - worktree 里**不要直接 `pnpm add`**（node_modules 是软链接主仓库的，会报
