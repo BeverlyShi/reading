@@ -252,11 +252,11 @@ export const productionMcpToolDeps: McpToolDeps = {
   // 主题写入：一律复用 app 内「新建 / 改名 / 改状态 / 删除 / 放进主题」的那几条既有链路，
   // 不为 MCP 另写一套落盘。**绝不调 markUserEdit**（AI 写的靠 reconcile 对账认），
   // 定点改一行的那两件写完直接刷单页索引，不进自动保存那条防抖窗口。
-  createTopic: async (name, status) => {
+  createTopic: async (name, status, intro) => {
     const root = await wikiRoot();
     const books = await import('./bookService');
     const rel = await (await import('./topics/createTopic'))
-      .createTopicFile(root, name, status as QuestionStatus);
+      .createTopicFile(root, name, status as QuestionStatus, [], { intro });
     // 表那一侧只为 books.topic_id 的归属服务：已经有同名行就复用，没有才登记一行
     const existing = (await books.getAllTopics()).find(topic => topic.name === name);
     const row = existing ?? await books.createTopic(name).catch(() => null);

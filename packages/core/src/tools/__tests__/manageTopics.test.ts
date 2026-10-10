@@ -90,18 +90,18 @@ describe('manage_topics · create', () => {
   it('新建主题默认「待研究」，页头落的是未解答', async () => {
     const createTopic = vi.fn(async (name: string) => ({ topicId: 't9', rel: `questions/${name}.md` }));
     const result = await manageTopics(
-      { action: 'create', name: '模型评测' },
+      { action: 'create', name: '模型评测', intro: '视频模型怎么评。\n关注题目设置' },
       writing({ createTopic }),
     ) as { topic: string; status: string };
 
-    expect(createTopic).toHaveBeenCalledWith('模型评测', '未解答');
+    expect(createTopic).toHaveBeenCalledWith('模型评测', '未解答', '视频模型怎么评。 关注题目设置');
     expect(result).toMatchObject({ topic: '模型评测', status: '待研究' });
   });
 
   it('带 items 一次调用建完并把东西收进去', async () => {
     const moveBooksToTopic = vi.fn(async () => {});
     const result = await manageTopics(
-      { action: 'create', name: '模型评测', status: '研究中', items: ['b_b9c11b'] },
+      { action: 'create', name: '模型评测', intro: '简介', status: '研究中', items: ['b_b9c11b'] },
       writing({ moveBooksToTopic }),
     ) as MoveResult & { status: string };
 
@@ -118,13 +118,20 @@ describe('manage_topics · create', () => {
 
   it('名字带文件名非法字符时拒绝，不落盘', async () => {
     const createTopic = vi.fn();
-    await expect(manageTopics({ action: 'create', name: 'A/B 测试' }, writing({ createTopic })))
+    await expect(manageTopics({ action: 'create', name: 'A/B 测试', intro: '简介' }, writing({ createTopic })))
       .rejects.toThrow(/不合法/);
     expect(createTopic).not.toHaveBeenCalled();
   });
 
+  it('没传 intro 时拒绝，说清要写什么，不落盘', async () => {
+    const createTopic = vi.fn();
+    await expect(manageTopics({ action: 'create', name: '模型评测', intro: '  ' }, writing({ createTopic })))
+      .rejects.toThrow(/要传 intro/);
+    expect(createTopic).not.toHaveBeenCalled();
+  });
+
   it('已有同名主题时拒绝，引导把东西 move 进已有那个', async () => {
-    await expect(manageTopics({ action: 'create', name: 'Harness' }, writing()))
+    await expect(manageTopics({ action: 'create', name: 'Harness', intro: '简介' }, writing()))
       .rejects.toThrow(/已有主题叫「Harness」/);
   });
 });
@@ -374,12 +381,21 @@ describe('manage_topics · move', () => {
   it('确认过之后带 new_topic=true 才新建并收录', async () => {
     const createTopic = vi.fn(async (name: string) => ({ topicId: 't9', rel: `questions/${name}.md` }));
     const result = await manageTopics(
-      { action: 'move', topic: 'LLM 评测', items: ['b_b3f2a1'], new_topic: true },
+      { action: 'move', topic: 'LLM 评测', items: ['b_b3f2a1'], new_topic: true, intro: 'LLM 怎么评' },
       writing({ createTopic }),
     ) as MoveResult;
 
-    expect(createTopic).toHaveBeenCalledWith('LLM 评测', '未解答');
+    expect(createTopic).toHaveBeenCalledWith('LLM 评测', '未解答', 'LLM 怎么评');
     expect(result).toMatchObject({ topic: 'LLM 评测', created_topic: true });
+  });
+
+  it('new_topic=true 新建时也要 intro，缺了不建', async () => {
+    const createTopic = vi.fn();
+    await expect(manageTopics(
+      { action: 'move', topic: 'LLM 评测', items: ['b_b3f2a1'], new_topic: true },
+      writing({ createTopic }),
+    )).rejects.toThrow(/要传 intro/);
+    expect(createTopic).not.toHaveBeenCalled();
   });
 
   it('认不出形状的那一条标失败，其余照常执行（不整批回滚）', async () => {

@@ -592,7 +592,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       }
       const pinsBefore = useTopicPinsStore.getState().pins[root] ?? [];
       const pinAt = pinsBefore.indexOf(rel);
-      const backups = await deleteTopicFiles(root, index, rel);
+      const { backups, intros } = await deleteTopicFiles(root, index, rel);
       useTopicPinsStore.getState().removeRel(root, rel);
       await refreshAll();
       toast(`已删除主题「${truncateTitle(title, 14)}」，资料都还在`, backups ? {
@@ -601,7 +601,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
           onClick: () => {
             void (async () => {
               try {
-                await restoreTopicFiles(root, backups);
+                await restoreTopicFiles(root, backups, intros);
                 if (pinAt !== -1) {
                   const store = useTopicPinsStore.getState();
                   store.pin(root, rel);

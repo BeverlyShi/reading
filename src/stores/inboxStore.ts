@@ -38,7 +38,7 @@ const LISTED_STATUSES: FeedItemStatus[] = ['unseen', 'seen', 'saved', 'archived'
 /** 一次最多读这么多条（新 → 旧）：兜住畸形源灌爆列表，也给日历往前翻留够余量。 */
 const ITEM_LIMIT = 3000;
 /** 新建主题没给名字（或只给了空白）时的默认名。 */
-const DEFAULT_FOLDER_NAME = '未命名主题';
+const DEFAULT_FOLDER_NAME = '未命名分类';
 /** 取消订阅的撤销窗口：过了这么久才真删。toast 的 duration 用同一个值，撤销按钮消失时正好落库。 */
 export const UNSUBSCRIBE_UNDO_MS = 6000;
 

@@ -386,8 +386,8 @@ export interface McpToolDeps {
   // 不按「app 没开」降级。字段形状刻意窄：core 只给名字、状态字面值与 rel，
   // 主题文件怎么落盘、索引怎么刷新全在 app 内的既有服务里，这里不复述一遍。
 
-  /** 新建主题：登记一行 topics 表 + 落 questions/ 下的主题文件。status 是页头值 */
-  createTopic?: (name: string, status: string) => Promise<McpTopicRef>;
+  /** 新建主题：登记一行 topics 表 + 落 questions/ 下的主题文件 + 「主题介绍.md」补一行简介。status 是页头值 */
+  createTopic?: (name: string, status: string, intro: string) => Promise<McpTopicRef>;
   /** 改名：表与文件都改，并级联改反链与归属；返回新 rel 与改了几处反链 */
   renameTopic?: (
     topic: McpTopicRef,

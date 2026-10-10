@@ -17,6 +17,7 @@ import type { QuestionStatus } from '@/services/wiki/frontmatter';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import { deleteFile } from '@/services/wiki/wikiService';
 import { createTopicFile, isValidTopicTitle, TITLE_RULE_MESSAGE } from '@/services/topics/createTopic';
+import { dropTopicIntros } from '@/services/topics/topicIntro';
 import { revertBooksTopics, setBooksTopics } from '@/services/topics/setBooksTopics';
 import { useBookStore } from '@/stores/bookStore';
 import { useTopicPinsStore } from '@/stores/topicPinsStore';
@@ -210,7 +211,7 @@ export function NewTopicWithBooksDialog({ bookIds, initialTitle = '', initialSta
   const root = useWikiStore(s => s.root);
   const refreshTree = useWikiStore(s => s.refreshTree);
 
-  const create = async (title: string, status: QuestionStatus): Promise<boolean> => {
+  const create = async (title: string, intro: string, status: QuestionStatus): Promise<boolean> => {
     if (!root || !bookIds) return false;
     if (!isValidTopicTitle(title)) {
       toast.error(TITLE_RULE_MESSAGE);
@@ -221,7 +222,7 @@ export function NewTopicWithBooksDialog({ bookIds, initialTitle = '', initialSta
       await useWikiIndexStore.getState().refresh();
     };
     try {
-      const rel = await createTopicFile(root, title, status, bookIds);
+      const rel = await createTopicFile(root, title, status, bookIds, { intro });
       await refreshAll();
       onOpenChange(false);
       toast(`已新建主题并放入 ${bookIds.length} 份资料`, {
@@ -231,6 +232,7 @@ export function NewTopicWithBooksDialog({ bookIds, initialTitle = '', initialSta
             void (async () => {
               try {
                 await deleteFile(root, rel);
+                await dropTopicIntros(root, [title]).catch(() => { /* 简介行删不掉不影响撤销 */ });
                 useTopicPinsStore.getState().removeRel(root, rel);
                 await refreshAll();
               } catch (e) {
@@ -253,7 +255,6 @@ export function NewTopicWithBooksDialog({ bookIds, initialTitle = '', initialSta
       open={bookIds !== null}
       initialStatus={initialStatus}
       initialTitle={initialTitle}
-      bookIds={bookIds ?? undefined}
       onOpenChange={onOpenChange}
       onCreate={create}
     />

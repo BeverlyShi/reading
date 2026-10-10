@@ -585,7 +585,7 @@ describe('订阅子树', () => {
     renderSidebar();
     expect(within(feedsButton()).queryByRole('img', { name: '有新条目' })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '收起订阅主题' }));
+    fireEvent.click(screen.getByRole('button', { name: '收起订阅分类' }));
     expect(screen.queryByTestId('feed-sub-list')).not.toBeInTheDocument();
     expect(within(feedsButton()).getByRole('img', { name: '有新条目' })).toBeInTheDocument();
     expect(localStorage.getItem('wenji.sidebar.feedsOpen')).toBe('false');
@@ -608,8 +608,8 @@ describe('订阅子树', () => {
       return created;
     });
     renderSidebar();
-    fireEvent.click(screen.getByRole('button', { name: '新建主题' }));
-    const input = await screen.findByRole('textbox', { name: '主题名称' });
+    fireEvent.click(screen.getByRole('button', { name: '新建分类' }));
+    const input = await screen.findByRole('textbox', { name: '分类名称' });
     expect(state.inbox.createFolder).toHaveBeenCalledOnce();
     expect(input).toHaveValue('未命名主题');
     expect(feedSubList()).toContainElement(input);
@@ -617,7 +617,7 @@ describe('订阅子树', () => {
     fireEvent.change(input, { target: { value: '读书' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(state.inbox.renameFolder).toHaveBeenCalledWith('new', '读书');
-    expect(screen.queryByRole('textbox', { name: '主题名称' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: '分类名称' })).not.toBeInTheDocument();
   });
 
   it('改名时 Esc 放弃、输入法组字中的回车不提交', async () => {
@@ -627,20 +627,20 @@ describe('订阅子树', () => {
       return created;
     });
     renderSidebar();
-    fireEvent.click(screen.getByRole('button', { name: '新建主题' }));
-    const input = await screen.findByRole('textbox', { name: '主题名称' });
+    fireEvent.click(screen.getByRole('button', { name: '新建分类' }));
+    const input = await screen.findByRole('textbox', { name: '分类名称' });
     fireEvent.change(input, { target: { value: '读' } });
     fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
     expect(input).toBeInTheDocument();
     fireEvent.keyDown(input, { key: 'Escape' });
-    expect(screen.queryByRole('textbox', { name: '主题名称' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: '分类名称' })).not.toBeInTheDocument();
     expect(state.inbox.renameFolder).not.toHaveBeenCalled();
   });
 
   it('右键「订阅」只有新建主题', async () => {
     renderSidebar();
     fireEvent.contextMenu(feedsButton());
-    expect(await screen.findByRole('menuitem', { name: '新建主题' })).toBeInTheDocument();
+    expect(await screen.findByRole('menuitem', { name: '新建分类' })).toBeInTheDocument();
     expect(screen.getAllByRole('menuitem')).toHaveLength(1);
   });
 
@@ -648,9 +648,9 @@ describe('订阅子树', () => {
     renderSidebar();
     fireEvent.contextMenu(folderButton('科技'));
     expect(await screen.findByText('其中的订阅源会回到「未分类」')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('menuitem', { name: '删除主题' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '删除分类' }));
     expect(state.inbox.deleteFolder).toHaveBeenCalledWith('f1');
-    await waitFor(() => expect(state.toast).toHaveBeenCalledWith('已删除主题「科技」，其中的订阅源回到「未分类」'));
+    await waitFor(() => expect(state.toast).toHaveBeenCalledWith('已删除分类「科技」，其中的订阅源回到「未分类」'));
   });
 
   it('右键主题：没有未看时「全部标记已看」置灰', async () => {

@@ -4,7 +4,7 @@
  * 文案照 home.js 的 `P.modals.newTopic / delTopic / migrate`。
  */
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Check } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
@@ -26,24 +26,30 @@ export const GHOST = cn(BTN, 'text-foreground/70');
 /** .btn.danger：删除类确认按钮 */
 export const DANGER = cn(BTN, 'border-destructive/45 bg-transparent text-destructive hover:bg-destructive/8 hover:text-destructive');
 
-/** .search 样式的单行输入 */
-function TitleInput({ value, placeholder, onChange, onSubmit }: {
+/** .search 样式的单行输入；默认一打开就聚焦并全选，`autoFocus={false}` 的不抢 */
+function TitleInput({ value, placeholder, label, autoFocus = true, inputRef, onChange, onSubmit }: {
   value: string;
   placeholder?: string;
+  label?: string;
+  autoFocus?: boolean;
+  inputRef?: RefObject<HTMLInputElement | null>;
   onChange: (value: string) => void;
   onSubmit: () => void;
 }) {
-  const ref = useRef<HTMLInputElement>(null);
+  const own = useRef<HTMLInputElement>(null);
+  const ref = inputRef ?? own;
   useEffect(() => {
+    if (!autoFocus) return;
     const t = setTimeout(() => { ref.current?.focus(); ref.current?.select(); }, 0);
     return () => clearTimeout(t);
-  }, []);
+  }, [autoFocus, ref]);
   return (
     <label className="flex h-9 w-full items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-muted-foreground">
       <input
         ref={ref}
         value={value}
         placeholder={placeholder}
+        aria-label={label}
         onChange={event => onChange(event.target.value)}
         onKeyDown={event => {
           if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); onSubmit(); }
@@ -56,57 +62,76 @@ function TitleInput({ value, placeholder, onChange, onSubmit }: {
 
 // ── 新建主题 ────────────────────────────────────────────────────────────────
 
-export function NewTopicDialog({ open, initialStatus, initialTitle = '', bookIds, onOpenChange, onCreate }: {
+export function NewTopicDialog({ open, initialStatus, initialTitle = '', onOpenChange, onCreate }: {
   open: boolean;
   initialStatus: QuestionStatus;
   /** 标题框的初始值（放进主题弹窗切过来时带上搜索词） */
   initialTitle?: string;
-  /** 创建后要放进去的资料（批 3 的「新建主题并放入」用）；不传就是空主题 */
-  bookIds?: string[];
   onOpenChange: (open: boolean) => void;
-  /** 落盘成功返回 true 关窗；失败返回 false，弹窗留着好改一改重试 */
-  onCreate: (title: string, status: QuestionStatus) => Promise<boolean>;
+  /**
+   * 落盘成功返回 true 关窗；失败返回 false，弹窗留着好改一改重试。
+   * intro = 主题简介（必填，已 trim），会补进 wiki 根的「主题介绍.md」
+   */
+  onCreate: (title: string, intro: string, status: QuestionStatus) => Promise<boolean>;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       {open && (
-        <NewTopicBody key={initialStatus} initialStatus={initialStatus} initialTitle={initialTitle} bookIds={bookIds} onCancel={() => onOpenChange(false)} onCreate={onCreate} />
+        <NewTopicBody key={initialStatus} initialStatus={initialStatus} initialTitle={initialTitle} onCancel={() => onOpenChange(false)} onCreate={onCreate} />
       )}
     </Dialog>
   );
 }
 
-function NewTopicBody({ initialStatus, initialTitle, bookIds, onCancel, onCreate }: {
+/**
+ * 名称一行、简介一行，都必填；状态三选一。标题下不放说明（订阅信息速递 PRD §2.2）。
+ * 名称框回车：简介还空着就跳到简介框，填了就创建。
+ */
+function NewTopicBody({ initialStatus, initialTitle, onCancel, onCreate }: {
   initialStatus: QuestionStatus;
   initialTitle: string;
-  bookIds?: string[];
   onCancel: () => void;
-  onCreate: (title: string, status: QuestionStatus) => Promise<boolean>;
+  onCreate: (title: string, intro: string, status: QuestionStatus) => Promise<boolean>;
 }) {
   const [name, setName] = useState(initialTitle);
+  const [intro, setIntro] = useState('');
   const [status, setStatus] = useState(initialStatus);
   const [busy, setBusy] = useState(false);
+  const introRef = useRef<HTMLInputElement>(null);
   const title = name.trim();
+  const introText = intro.trim();
+  const ready = !!title && !!introText;
   const submit = async () => {
-    if (!title || busy) return;
+    if (!ready || busy) return;
     setBusy(true);
     try {
-      await onCreate(title, status);
+      await onCreate(title, introText, status);
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <DialogContent showCloseButton={false} className={cn(DIALOG, 'w-[420px] max-w-[calc(100%-2rem)]')}>
-      <DialogTitle className={TITLE}>新建主题</DialogTitle>
-      <DialogDescription className={SUB}>
-        用一个你想弄清楚的问题来命名。
-        {bookIds && '创建后会放入选中的资料。'}
-      </DialogDescription>
-      <div className="px-5 pb-3.5">
-        <TitleInput value={name} onChange={setName} onSubmit={() => void submit()} placeholder="比如：harness 层是智能的一部分还是临时脚手架" />
-        <div className="mt-2.5 flex gap-1.5" role="radiogroup" aria-label="状态">
+    <DialogContent showCloseButton={false} aria-describedby={undefined} className={cn(DIALOG, 'w-[420px] max-w-[calc(100%-2rem)]')}>
+      <DialogTitle className={cn(TITLE, 'pb-3')}>新建主题</DialogTitle>
+      <div className="flex flex-col gap-2 px-5 pb-3.5">
+        <TitleInput
+          value={name}
+          label="主题名称"
+          placeholder="主题名称：一个你想弄清楚的问题"
+          onChange={setName}
+          onSubmit={() => { if (title && !introText) introRef.current?.focus(); else void submit(); }}
+        />
+        <TitleInput
+          value={intro}
+          label="主题简介"
+          placeholder="主题简介：研究什么问题、关注什么、不关注什么"
+          autoFocus={false}
+          inputRef={introRef}
+          onChange={setIntro}
+          onSubmit={() => void submit()}
+        />
+        <div className="mt-0.5 flex gap-1.5" role="radiogroup" aria-label="状态">
           {HOME_STATUS_ORDER.map(s => (
             <button
               key={s}
@@ -127,7 +152,7 @@ function NewTopicBody({ initialStatus, initialTitle, bookIds, onCancel, onCreate
       </div>
       <div className={FOOT}>
         <Button variant="ghost" className={GHOST} onClick={onCancel}>取消</Button>
-        <Button className={BTN} disabled={!title || busy} onClick={() => void submit()}>创建</Button>
+        <Button className={BTN} disabled={!ready || busy} onClick={() => void submit()}>创建</Button>
       </div>
     </DialogContent>
   );

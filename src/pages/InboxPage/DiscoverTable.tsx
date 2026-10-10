@@ -55,7 +55,7 @@ function SubscribeButton({ entry, folders }: { entry: DirectoryFeed; folders: Fe
     <TopicPicker
       folders={folders}
       current={undefined}
-      hint="订阅到哪个主题"
+      hint="订阅到哪个分类"
       open={open}
       onOpenChange={setOpen}
       onPick={folderId => void followToTopic([entry], folderId)}

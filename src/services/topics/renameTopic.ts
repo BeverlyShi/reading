@@ -9,7 +9,7 @@
  *   · 页头 relations 各字段里指向旧主题的值：写标题换新标题，写路径换新路径，引号与行尾注释原样；
  *   · 原生主题 JSON：页头同上；改 wikiLink 节点的 target 与 raw（alias、blockId 原样），以及 link 标记的 href。
  * 链接是否指向旧主题，按索引同一套名字解析（同目录优先、跨目录按类型顺序），不是简单比字符串。
- * 每页写盘都记人工编辑，免得对账把这批改动当成 AI 写的。根目录的 `待办.md` 不在索引里，单独改一遍。
+ * 每页写盘都记人工编辑，免得对账把这批改动当成 AI 写的。根目录的 `待办.md`、`主题介绍.md` 不在索引里，单独改一遍。
  *
  * 固定列表（renameRel）与刷新树 / 索引留给调用方。
  */
@@ -24,6 +24,7 @@ import { createFile, deleteFile, readFile, writeFile } from '@/services/wiki/wik
 import { TODO_FILE_REL } from '@/services/todos/todoFile';
 import { useTodoStore } from '@/stores/todoStore';
 import { isValidTopicTitle, TITLE_RULE_MESSAGE } from './createTopic';
+import { rewriteTopicIntro, TOPIC_INTRO_REL } from './topicIntro';
 
 const FENCE = /^[ \t]*(`{3,}|~{3,})/;
 
@@ -301,6 +302,12 @@ export async function renameTopic(root: string, index: WikiIndex, oldRel: string
     await useTodoStore.getState().rewriteText(root, text => rewriteTopicLinksInText(text, names, 'question', oldRel, newRel));
   } catch (e) {
     console.warn('[renameTopic] 改写待办链接失败，已跳过：', TODO_FILE_REL, e);
+  }
+  // 主题介绍同样在根目录、不进索引：它那一行写的是 [[主题名]]，跟着改过去
+  try {
+    await rewriteTopicIntro(root, text => rewriteTopicLinksInText(text, names, 'question', oldRel, newRel));
+  } catch (e) {
+    console.warn('[renameTopic] 改写主题介绍链接失败，已跳过：', TOPIC_INTRO_REL, e);
   }
 
   moveTopicTabs(oldRel, newRel);
