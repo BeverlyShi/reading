@@ -30,6 +30,7 @@ import { BLOCK_CLASS, gridClass } from './wikiBlockStyles';
 import { WikiInlineImage } from './WikiInlineImage';
 import { InteractiveModuleView } from './InteractiveModuleView';
 import { useWikiEditorContext } from './wikiEditorContext';
+import { openEditorsFor } from './citeSource';
 import { bookIdFromTarget, bookPositionFromTarget } from '@/services/wiki/bookReference';
 import { BookCitationMark } from './BookCitationMark';
 import { FeedCitationView } from './FeedCitationView';
@@ -152,14 +153,63 @@ function ContainerView({ node }: NodeViewProps) {
   const name = String(node.attrs.name ?? 'card');
   const attrsRaw = String(node.attrs.attrsRaw ?? '');
   const className = name === 'grid' ? gridClass(gridCols(attrsRaw)) : (BLOCK_CLASS[name] ?? '');
-  // 带出处的 `:::excerpt` 就是引用块（段落引用 · 形态一）；手写的普通摘录块没有这两项属性
+  // 带出处的 `:::excerpt` 就是引用块（段落引用 · 形态一）；手写的普通摘录块没有出处属性
   const source = name === 'excerpt' ? parseExcerptSource(attrsRaw) : null;
 
   return (
     <NodeViewWrapper className={className}>
       <NodeViewContent />
-      {source && <ExcerptSourceLine rel={source.rel} blockId={source.blockId} />}
+      {source?.kind === 'page' && <ExcerptSourceLine rel={source.rel} blockId={source.blockId} />}
+      {source?.kind === 'book' && <ExcerptBookSourceLine bookId={source.bookId} position={source.position} />}
     </NodeViewWrapper>
+  );
+}
+
+/** 文档里有没有哪个块带着这个 id */
+function hasBlockId(doc: { descendants: (fn: (node: { attrs: Record<string, unknown> }) => boolean | void) => void }, blockId: string): boolean {
+  let found = false;
+  doc.descendants(node => {
+    if (node.attrs.blockId === blockId) found = true;
+    return !found;
+  });
+  return found;
+}
+
+/**
+ * 引原文的引用块底部那行「出自《书名》」：点了回原文那一处（有位置就跳过去）。
+ * 书已不在资料库里就整行灰掉不可点，同出处角标的失效口径。
+ */
+function ExcerptBookSourceLine({ bookId, position }: { bookId: string; position: string | null }) {
+  const { onOpenBook, books } = useWikiEditorContext();
+  const book = books?.find(item => item.id === bookId);
+  // 编辑器没拿到书库（books 没给）时不算失效，只是叫不出书名
+  const gone = !!books && !book;
+  return (
+    <div
+      contentEditable={false}
+      title={gone ? '原文已不在资料库中' : book?.title}
+      className={cn(
+        'mt-2 flex items-center gap-1.5 font-sans not-italic text-[11px]',
+        gone ? 'text-muted-foreground/60' : 'text-muted-foreground',
+      )}
+    >
+      <span className="size-1.5 shrink-0 rounded-full bg-foreground/70" />
+      <span className="min-w-0 truncate">
+        出自
+        {!gone && onOpenBook ? (
+          <span
+            // 编辑器里点内容默认是挪光标，这里拦下来改成回原文
+            onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}
+            onClick={() => onOpenBook(bookId, position ? { position } : undefined)}
+            className="text-primary cursor-pointer hover:underline"
+          >
+            《{book?.title ?? '原文'}》
+          </span>
+        ) : (
+          <span>《{book?.title ?? '原文'}》</span>
+        )}
+      </span>
+    </div>
   );
 }
 
@@ -185,7 +235,8 @@ function ExcerptSourceLine({ rel, blockId }: { rel: string; blockId: string }) {
         if (!alive) return;
         const index = findBlockIndex(markdown, blockId);
         setSeq(index);
-        setGone(index === null);
+        // 盘上还没有，但开着的编辑器里已经有了（刚划选引用、现打的 id 还没等到自动保存）：不算删了
+        setGone(index === null && !openEditorsFor(page.rel).some(editor => hasBlockId(editor.state.doc, blockId)));
       })
       .catch(() => { if (alive) setGone(true); });
     return () => { alive = false; };

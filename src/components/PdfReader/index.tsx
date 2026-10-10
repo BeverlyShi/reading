@@ -1,5 +1,5 @@
 import 'pdfjs-dist/web/pdf_viewer.css';
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { AlertTriangle } from 'lucide-react';
@@ -21,12 +21,10 @@ interface PdfReaderProps {
   book: Book;
   onProgress: (position: string, percent: number) => void;
   onSelect?: (params: SelectionParams) => void;
-  /** 页面列表之上、同一个滚动容器里的内容（嵌入阅读器的文档头），跟着页面一起滚走 */
-  header?: ReactNode;
 }
 
 export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
-  ({ book, onProgress, onSelect, header }, ref) => {
+  ({ book, onProgress, onSelect }, ref) => {
     const scrollRef        = useRef<HTMLDivElement>(null);
     const [pdfDoc, setPdfDoc]         = useState<PDFDocumentProxy | null>(null);
     const [numPages, setNumPages]     = useState(0);
@@ -190,7 +188,6 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
 
     return (
       <div ref={scrollRef} className="h-full overflow-y-auto bg-muted px-4 py-2">
-        {header}
         {isScanned && (
           <div className="mb-2 flex items-center gap-2 rounded-md bg-warning/10 border border-warning/30 px-3 py-2 text-[11px] text-warning">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0" />

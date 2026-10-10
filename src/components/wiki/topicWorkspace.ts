@@ -29,4 +29,6 @@ export interface TopicWorkspace {
   toggleOutline: () => void;
   /** 地图抽屉画的那张全库关系图；抽屉下方的列表拿它算，与地图同源同步 */
   mapGraph: RelationMap;
+  /** 专注态（整屏阅读）：头部面包屑接「/ 书名 ⤢ Esc 退出」；不在专注态为 null */
+  focus: { title: string; onExit: () => void } | null;
 }

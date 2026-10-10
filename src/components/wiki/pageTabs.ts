@@ -98,6 +98,11 @@ export type TabsAction =
   | { type: 'moveToPane'; tabId: string; pane: PaneId; index?: number }
   /** 投到内容区左/右缘：单栏时在那一侧新开一栏，已分屏就是移到那一侧那栏 */
   | { type: 'split'; tabId: string; side: PaneSide }
+  /**
+   * 在 from 之外的那一栏打开 rel（引用选取态）：已分屏就开在另一栏（已开着就挪过去），
+   * 单栏就在右边新分一栏只放它。焦点给新开的那一栏。
+   */
+  | { type: 'openBeside'; rel: string; from: PaneId }
   | { type: 'closePane'; pane: PaneId }
   | { type: 'reopenClosed' }
   | { type: 'clearAnchor' }
@@ -443,6 +448,24 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
         focusedPane: fresh.id,
         seq: state.seq + 1,
       });
+    }
+
+    case 'openBeside': {
+      const from = state.panes.find(pane => pane.id === action.from) ?? state.panes[0];
+      const other = state.panes.find(pane => pane.id !== from.id);
+      const existing = findByRel(state, action.rel);
+      if (existing?.tab.main) return state;
+      if (other) {
+        if (existing && existing.pane.id !== other.id) return normalize({ ...moveToPane(state, existing.tab.id, other.id), focusedPane: other.id });
+        return tabsReducer(state, { type: 'open', rel: action.rel, pane: other.id });
+      }
+      let seq = state.seq;
+      const tab: PageTab = existing?.tab ?? { id: `tab-${seq++}`, rel: action.rel, history: [action.rel], cursor: 0, readOnly: false, pinned: false };
+      const rest: Pane = existing
+        ? { ...from, tabs: from.tabs.filter(item => item.id !== tab.id), activeId: from.activeId === tab.id ? fallbackActive(from, tab.id) : from.activeId }
+        : from;
+      const fresh: Pane = { id: `pane-${seq++}`, tabs: [tab], activeId: tab.id };
+      return normalize({ ...state, panes: [rest, fresh], focusedPane: fresh.id, seq });
     }
 
     case 'closePane': {

@@ -181,3 +181,59 @@ export function referenceAttrs(reference: ReferenceTarget) {
     alias: reference.title, bookId: reference.bookId ?? null, blockId: null,
   };
 }
+
+/** 斜杠「引用」能选的来源：原文（标签里读得了的格式）、总结、概念、实体；内容总结、摘录、主题不进 */
+export type CiteSourceKind = 'book' | 'summary' | 'concept' | 'entity';
+export type CiteSourceItem = {
+  /** 在工作区里开哪个标签：wiki 页 rel 或 `book:<id>` */
+  rel: string;
+  title: string;
+  kind: CiteSourceKind;
+  /** 右侧浅灰小字：原文 · EPUB / 总结 / 概念 / 实体 */
+  detail: string;
+  recent: number;
+};
+export type CiteSourceGroup = { label: string; items: CiteSourceItem[] };
+
+const CITE_GROUP_LIMIT = 8;
+const CITE_PAGE_KIND: Partial<Record<WikiPage['type'], CiteSourceKind>> = { output: 'summary', concept: 'concept', entity: 'entity' };
+const CITE_KIND_LABEL: Record<Exclude<CiteSourceKind, 'book'>, string> = { summary: '总结', concept: '概念', entity: '实体' };
+const CITE_BOOK_FORMATS = new Set(['article', 'pdf', 'epub']);
+const CITE_FORMAT_LABEL: Record<string, string> = { article: '网页文章', pdf: 'PDF', epub: 'EPUB' };
+
+/**
+ * 斜杠「引用」弹窗的候选：全库都能引，分「本主题」与「全库」两组（本主题在前，范围同 `[[` 补全的本主题）；
+ * 打字后两组都按标题筛，标题以查询开头的在前、再按最近，每组 ≤8。正在写的那一页自己不进。
+ */
+export function citeSourceGroups({ index, books, currentRel, topicRel, query }: {
+  index: WikiIndex;
+  books: Book[];
+  currentRel?: string;
+  topicRel?: string;
+  query: string;
+}): CiteSourceGroup[] {
+  const items: CiteSourceItem[] = [];
+  for (const book of new Map(books.map(item => [item.id, item])).values()) {
+    if (!CITE_BOOK_FORMATS.has(book.format)) continue;
+    items.push({ rel: `book:${book.id}`, title: book.title, kind: 'book', detail: `原文 · ${CITE_FORMAT_LABEL[book.format]}`, recent: bookRecent(book) });
+  }
+  for (const page of index.byRel.values()) {
+    const kind = CITE_PAGE_KIND[page.type];
+    if (!kind || page.rel === currentRel) continue;
+    items.push({ rel: page.rel, title: page.title, kind, detail: CITE_KIND_LABEL[kind as Exclude<CiteSourceKind, 'book'>], recent: page.mtimeMs ?? 0 });
+  }
+  const unique = [...new Map(items.map(item => [item.rel, item])).values()];
+  const q = query.trim().toLowerCase();
+  const matched = q ? unique.filter(item => item.title.toLowerCase().includes(q)) : unique;
+  const order = (a: CiteSourceItem, b: CiteSourceItem) =>
+    (q ? Number(!a.title.toLowerCase().startsWith(q)) - Number(!b.title.toLowerCase().startsWith(q)) : 0) || b.recent - a.recent;
+
+  const topic = topicRel ? index.byRel.get(topicRel) : undefined;
+  const scope = topic?.type === 'question' ? topicScopeKeys(index, books, topic) : new Set<string>();
+  const groups: CiteSourceGroup[] = [];
+  const inTopic = matched.filter(item => scope.has(item.rel)).sort(order).slice(0, CITE_GROUP_LIMIT);
+  const rest = matched.filter(item => !scope.has(item.rel)).sort(order).slice(0, CITE_GROUP_LIMIT);
+  if (inTopic.length) groups.push({ label: '本主题', items: inTopic });
+  if (rest.length) groups.push({ label: '全库', items: rest });
+  return groups;
+}

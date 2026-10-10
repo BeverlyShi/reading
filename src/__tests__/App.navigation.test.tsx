@@ -1,5 +1,4 @@
-import { useEffect, useImperativeHandle, type Ref } from 'react';
-import type { WikiPageNavigation } from '@/pages/WikiPage';
+import { useEffect } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
@@ -12,7 +11,6 @@ const TOPIC = 'questions/topic.md';
 
 const state = vi.hoisted(() => ({
   dirty: false,
-  flush: vi.fn(async () => true),
   root: '/wiki',
   indexedRoot: '/wiki',
   loading: false,
@@ -22,10 +20,12 @@ const state = vi.hoisted(() => ({
     return { byType: { question: [page], output: [{}] }, byRel: new Map([[page.rel, page]]), readFailures: [] as string[] };
   })(),
   confirm: vi.fn(async () => false),
+  /** 宽屏（有主题工作区标签页）：归了主题的书落到主题页的专注态 */
+  wide: false,
   markOpened: vi.fn(),
   enterReading: vi.fn(),
   loadBooks: vi.fn(async () => {}),
-  /** 每本书的整屏阅读挂载次数：验「只换位置不重挂」 */
+  /** 每本书的阅读壳挂载次数：验「只换位置不重挂」 */
   readerMounts: new Map<string, number>(),
 }));
 
@@ -48,7 +48,10 @@ vi.mock('@/stores/wikiStore', () => ({
 }));
 vi.mock('@/stores/wikiIndexStore', () => ({
   useWikiIndex: () => ({ index: state.index, loading: state.loading }),
-  useWikiIndexStore: (select: (s: typeof state) => unknown) => select(state),
+  useWikiIndexStore: Object.assign(
+    (select: (s: typeof state) => unknown) => select(state),
+    { getState: () => state },
+  ),
 }));
 vi.mock('@/stores/bookStore', () => {
   const books = [
@@ -112,9 +115,15 @@ vi.mock('@/pages/QuestionsPage', () => ({
   ),
 }));
 vi.mock('@/pages/WikiPage', () => ({
-  WikiPage: ({ rel, onBack, onOpenBook, onOpenPage }: { rel: string; onBack: () => void; onOpenBook: (id: string, opts?: { position?: string; from?: { topic: string } }) => void; onOpenPage: (rel: string) => void }) => (
+  WikiPage: ({ rel, onBack, onOpenBook, onOpenPage, openBookRequest, onOpenBookHandled }: {
+    rel: string; onBack: () => void; onOpenBook: (id: string, opts?: { position?: string; from?: { topic: string } }) => void; onOpenPage: (rel: string) => void;
+    openBookRequest?: { bookId: string; position?: string; seq: number }; onOpenBookHandled?: () => void;
+  }) => (
     <div>
       <span>学习主题详情 {rel}</span>
+      {/* 主题页的「打开这本书并进专注态」：书与位置；处理完由主题页回调抹掉 */}
+      <span data-testid="open-book">{openBookRequest ? [openBookRequest.bookId, openBookRequest.position].filter(Boolean).join(' ') : ''}</span>
+      <button onClick={() => onOpenBookHandled?.()}>主题页开好了原文</button>
       <button onClick={onBack}>返回主题列表</button>
       <button onClick={() => onOpenBook('book-1')}>阅读原文</button>
       <button onClick={() => onOpenBook('book-1', { from: { topic: rel } })}>从主题读原文</button>
@@ -155,27 +164,18 @@ vi.mock('@/pages/InboxPage', () => ({
     </div>
   ),
 }));
-vi.mock('@/pages/FullScreenReaderPage', () => ({
-  FullScreenReaderPage: ({ bookId, onOpenPage, onOpenBook, onDeleted, navigationRef, locate, onLocated }: {
-    bookId: string; onOpenPage: (rel: string) => void;
-    onOpenBook: (id: string, opts?: { position?: string; from?: { topic: string } }) => void;
-    onDeleted: () => void; navigationRef: Ref<WikiPageNavigation>;
-    locate?: string; onLocated?: () => void;
+vi.mock('@/pages/ReaderFocusPage', () => ({
+  ReaderFocusPage: ({ bookId, locate, onLocated, onBack, onDeleted }: {
+    bookId: string; locate?: string; onLocated?: () => void; onBack: () => void; onDeleted: () => void;
   }) => {
-    useImperativeHandle(navigationRef, () => ({ flush: state.flush }), []);
-    // 挂载计数（不是渲染计数）：换位置不该让这一屏重挂
+    // 挂载计数（不是渲染计数）：抹掉位置不该让这一屏重挂
     useEffect(() => { state.readerMounts.set(bookId, (state.readerMounts.get(bookId) ?? 0) + 1); }, [bookId]);
     return (
       <div>
         <span>整屏阅读 {bookId}</span>
         <span data-testid="reader-locate">{locate ?? ''}</span>
         <button onClick={() => onLocated?.()}>跳到位置了</button>
-        <button onClick={() => onOpenBook('book-2', { position: 'para:9' })}>带位置阅读另一份资料</button>
-        <button onClick={() => useAppTopBarStore.getState().setImmersive(true)}>沉浸阅读</button>
-        <button onClick={() => onOpenPage('sources/book.md')}>打开知识完整页</button>
-        <button onClick={() => onOpenBook('book-2')}>阅读另一份资料</button>
-        {/* 标签里开着的主题页点「整屏阅读」：来处是那个主题，不是当前这一屏的 */}
-        <button onClick={() => onOpenBook('book-2', { from: { topic: 'questions/topic.md' } })}>标签里的主题读原文</button>
+        <button onClick={onBack}>文档头退出专注</button>
         <button onClick={onDeleted}>资料删掉了</button>
       </div>
     );
@@ -212,7 +212,14 @@ async function renderAtTopicsHome() {
 beforeEach(() => {
   localStorage.clear();
   state.dirty = false;
-  state.flush.mockReset().mockResolvedValue(true);
+  state.wide = false;
+  (state.index.byRel.get(TOPIC) as { bookIds: string[] }).bookIds = [];
+  // jsdom 没有 matchMedia：桩成按 state.wide 回答（App 判宽屏、侧栏判移动端都问它）
+  window.matchMedia = ((query: string) => ({
+    matches: query.includes('min-width: 1024px') ? state.wide : false,
+    media: query, onchange: null,
+    addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
   state.root = state.indexedRoot = '/wiki';
   state.loading = false;
   state.error = null;
@@ -221,7 +228,7 @@ beforeEach(() => {
   state.enterReading.mockReset();
   state.loadBooks.mockClear();
   state.readerMounts.clear();
-  useAppTopBarStore.setState({ immersive: false, actionsSlot: null });
+  useAppTopBarStore.setState({ readerFocus: false, actionsSlot: null });
   useTopicPinsStore.setState({ pins: { '/wiki': [TOPIC] }, topicsOpen: true, pinnedOpen: true });
 });
 
@@ -317,7 +324,8 @@ describe('左侧主导航', () => {
     expect(await screen.findByText('整屏阅读 book-1')).toBeInTheDocument();
     expect(state.markOpened).toHaveBeenCalledWith('book-1');
     expect(within(readerTopBar()).getByRole('button', { name: '未归类' })).toBeInTheDocument();
-    expect(topics()).toHaveAttribute('aria-current', 'page');
+    // 进阅读壳侧栏才折成窄栏，分组名晚一帧才亮
+    await waitFor(() => expect(topics()).toHaveAttribute('aria-current', 'page'));
     fireEvent.click(within(readerTopBar()).getByRole('button', { name: '返回' }));
     expect(await screen.findByText('资料列表 unclassified')).toBeInTheDocument();
   });
@@ -345,7 +353,6 @@ describe('左侧主导航', () => {
     fireEvent.click(screen.getByText('打开资料'));
     fireEvent.click(await screen.findByText('资料删掉了'));
     expect(await screen.findByText('资料列表 all')).toBeInTheDocument();
-    expect(state.flush).toHaveBeenCalled();
   });
 
   it('固定主题：跳到那一页并亮那一行，返回回到首页而不是来时那一页', async () => {
@@ -377,13 +384,17 @@ describe('左侧主导航', () => {
     expect(state.markOpened).toHaveBeenCalledWith('book-1');
   });
 
-  it('阅读器面包屑「主题 › 未归类 › 标题」，点中间那段跳到对应资料列表', async () => {
+  it('阅读壳面包屑「主题 / 未归类 / 标题 ⤢ Esc 退出」，⤢ 是返回；点中间那段跳到对应资料列表', async () => {
     await renderAtTopicsHome();
     fireEvent.click(screen.getByText('打开学习主题'));
     fireEvent.click(screen.getByText('阅读原文'));
-    // 这本书没归任何主题：第二段按兜底规则是「未归类」
-    const crumbs = await waitFor(readerTopBar);
-    expect(within(crumbs).getByRole('button', { name: '工作台' })).toBeInTheDocument();
+    // 这本书没归任何主题：第二段按兜底规则是「未归类」，未归类是「主题」下的一个壳
+    await screen.findByText('整屏阅读 book-1');
+    const crumbs = readerTopBar();
+    expect(within(crumbs).getByRole('button', { name: '主题' })).toBeInTheDocument();
+    expect(within(crumbs).queryByRole('button', { name: '工作台' })).not.toBeInTheDocument();
+    expect(within(crumbs).getByRole('button', { name: '退出整屏阅读' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(crumbs).getByText('Esc 退出')).toBeInTheDocument();
     fireEvent.click(within(crumbs).getByRole('button', { name: '未归类' }));
     expect(await screen.findByText('资料列表 unclassified')).toBeInTheDocument();
     // 离开阅读器侧栏才从窄栏恢复，子项晚一帧才回来
@@ -392,14 +403,12 @@ describe('左侧主导航', () => {
     expect(await screen.findByText('整屏阅读 book-1')).toBeInTheDocument();
   });
 
-  it('阅读返回原主题，沉浸时整条侧栏都不在，恢复后设置和导入仍可用', async () => {
+  it('阅读壳的 ⤢ 返回原主题，恢复后设置和导入仍可用', async () => {
     await renderAtTopicsHome();
     fireEvent.click(screen.getByText('打开学习主题'));
     fireEvent.click(screen.getByText('阅读原文'));
-    fireEvent.click(screen.getByText('沉浸阅读'));
-    expect(sidebarState()).toBeUndefined();
-    act(() => useAppTopBarStore.getState().setImmersive(false));
-    fireEvent.click(screen.getByRole('button', { name: '返回' }));
+    await screen.findByText('整屏阅读 book-1');
+    fireEvent.click(within(readerTopBar()).getByRole('button', { name: '退出整屏阅读' }));
     expect(await screen.findByText(/学习主题详情/)).toBeInTheDocument();
     // 离开阅读器侧栏才从窄栏恢复，子项晚一帧才回来
     fireEvent.click(await waitFor(unclassified));
@@ -418,16 +427,6 @@ describe('左侧主导航', () => {
     await waitFor(() => expect(sidebarState()).toBe('collapsed'));
     fireEvent.click(screen.getByRole('button', { name: '返回' }));
     await waitFor(() => expect(sidebarState()).toBe('expanded'));
-  });
-
-  it('阅读知识面板可以打开详情，返回时回到原文阅读器', async () => {
-    await renderAtTopicsHome();
-    fireEvent.click(screen.getByText('打开学习主题'));
-    fireEvent.click(screen.getByText('阅读原文'));
-    fireEvent.click(screen.getByText('打开知识完整页'));
-    expect(await screen.findByText(/学习主题详情/)).toBeInTheDocument();
-    fireEvent.click(screen.getByText('返回主题列表'));
-    expect(screen.getByText('打开知识完整页')).toBeInTheDocument();
   });
 
   it('键盘只移动焦点，不会在用户确认前离开编辑页', async () => {
@@ -549,15 +548,14 @@ describe('整屏阅读', () => {
     expect(screen.getByTestId('reader-locate')).toHaveTextContent('');
   });
 
-  it('不带位置打开资料时 locate 为空；阅读屏里换书带着位置横跳', async () => {
+  it('不带位置打开资料时 locate 为空；文档头的 ⤢ 回来时那一屏', async () => {
     render(<App />);
     fireEvent.click(unclassified());
     fireEvent.click(await screen.findByText('打开资料'));
     await screen.findByText('整屏阅读 book-1');
     expect(screen.getByTestId('reader-locate')).toHaveTextContent('');
-    fireEvent.click(screen.getByText('带位置阅读另一份资料'));
-    expect(await screen.findByText('整屏阅读 book-2')).toBeInTheDocument();
-    expect(screen.getByTestId('reader-locate')).toHaveTextContent('para:9');
+    fireEvent.click(screen.getByText('文档头退出专注'));
+    expect(await screen.findByText('资料列表 unclassified')).toBeInTheDocument();
   });
 
   it('从主题页进阅读：面包屑第二段是主题名，点它回那一页，返回也回那一页', async () => {
@@ -579,58 +577,53 @@ describe('整屏阅读', () => {
     fireEvent.click(within(readerTopBar()).getByRole('button', { name: '返回' }));
     expect(await screen.findByText(`学习主题详情 ${TOPIC}`)).toBeInTheDocument();
   });
+});
 
-  it('主题里换了书再返回，仍回那个主题而不是掉回主题首页', async () => {
+describe('整屏阅读 = 主题页专注态（宽屏）', () => {
+  beforeEach(() => {
+    state.wide = true;
+    (state.index.byRel.get(TOPIC) as { bookIds: string[] }).bookIds = ['book-1'];
+  });
+
+  it('资料列表打开归了主题的书：落到那个主题页、带上打开请求；「最近」记这本书；处理完抹掉，返回回资料列表', async () => {
+    render(<App />);
+    fireEvent.click(unclassified());
+    fireEvent.click(await screen.findByText('打开资料'));
+    expect(await screen.findByText(`学习主题详情 ${TOPIC}`)).toBeInTheDocument();
+    expect(screen.getByTestId('open-book')).toHaveTextContent('book-1');
+    expect(screen.queryByText(/整屏阅读 book-1/)).toBeNull();
+    expect(state.enterReading).toHaveBeenCalledWith('book-1');
+    expect(readRecent('/wiki')[0]).toEqual({ kind: 'reader', key: 'book-1' });
+
+    fireEvent.click(screen.getByText('主题页开好了原文'));
+    await waitFor(() => expect(screen.getByTestId('open-book')).toHaveTextContent(''));
+    fireEvent.click(screen.getByText('返回主题列表'));
+    expect(await screen.findByText('资料列表 unclassified')).toBeInTheDocument();
+  });
+
+  it('停在那个主题页上读原文：原地换参不压栈，书角标的位置一并带上', async () => {
     await renderAtTopicsHome();
     fireEvent.click(screen.getByText('打开固定的主题'));
-    fireEvent.click(await screen.findByText('从主题读原文'));
-    await screen.findByText('整屏阅读 book-1');
-    // 阅读屏里横跳换书：来处跟着走，第二段还是这个主题
-    fireEvent.click(screen.getByText('阅读另一份资料'));
-    await screen.findByText('整屏阅读 book-2');
-    expect(within(readerTopBar()).getByRole('button', { name: '固定的主题' })).toBeInTheDocument();
-    fireEvent.click(within(readerTopBar()).getByRole('button', { name: '返回' }));
-    expect(await screen.findByText(`学习主题详情 ${TOPIC}`)).toBeInTheDocument();
+    fireEvent.click(await screen.findByText('点书角标'));
+    await waitFor(() => expect(screen.getByTestId('open-book')).toHaveTextContent('book-1 para:7'));
+    fireEvent.click(screen.getByText('返回主题列表'));
+    expect(await screen.findByText('打开学习主题')).toBeInTheDocument();
   });
 
-  it('阅读屏标签里的主题点整屏阅读：来处换成那个主题，返回回它而不是原来的资料列表', async () => {
+  it('未归类的书照旧进阅读壳', async () => {
+    (state.index.byRel.get(TOPIC) as { bookIds: string[] }).bookIds = [];
     render(<App />);
     fireEvent.click(unclassified());
     fireEvent.click(await screen.findByText('打开资料'));
-    await screen.findByText('整屏阅读 book-1');
-    expect(within(readerTopBar()).getByRole('button', { name: '未归类' })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByText('标签里的主题读原文'));
-    await screen.findByText('整屏阅读 book-2');
-    expect(within(readerTopBar()).getByRole('button', { name: '固定的主题' })).toBeInTheDocument();
-    // 栈的上一层是资料列表（不是这个主题）：返回原地换成主题页，不掉回资料列表
-    fireEvent.click(within(readerTopBar()).getByRole('button', { name: '返回' }));
-    expect(await screen.findByText(`学习主题详情 ${TOPIC}`)).toBeInTheDocument();
+    expect(await screen.findByText('整屏阅读 book-1')).toBeInTheDocument();
   });
 
-  it.each(['tab', 'sub', 'reader', 'wiki'])('知识页标签存不下时阻止 %s 导航，存成功才离开', async target => {
+  it('主题页进专注态：侧栏折成窄栏，退出恢复成进来前那一档', async () => {
     render(<App />);
-    fireEvent.click(unclassified());
-    fireEvent.click(await screen.findByText('打开资料'));
-    await screen.findByText('整屏阅读 book-1');
-    state.flush.mockResolvedValue(false);
-    const leave = () => {
-      // 进阅读器侧栏自动折成窄栏，子项得先展开才点得到
-      const expand = screen.queryByRole('button', { name: '展开侧栏' });
-      if (target === 'sub' && expand) fireEvent.click(expand);
-      fireEvent.click(
-        target === 'tab' ? topics()
-          : target === 'sub' ? pinned()
-            : screen.getByText(target === 'reader' ? '阅读另一份资料' : '打开知识完整页'),
-      );
-    };
-    leave();
-    await waitFor(() => expect(state.flush).toHaveBeenCalledOnce());
-    expect(screen.getByText('整屏阅读 book-1')).toBeInTheDocument();
-    state.flush.mockResolvedValue(true);
-    leave();
-    expect(await screen.findByText(
-      target === 'tab' ? '工作台首页' : target === 'reader' ? '整屏阅读 book-2' : /学习主题详情/,
-    )).toBeInTheDocument();
+    expect(sidebarState()).toBe('expanded');
+    act(() => useAppTopBarStore.getState().setReaderFocus(true));
+    await waitFor(() => expect(sidebarState()).toBe('collapsed'));
+    act(() => useAppTopBarStore.getState().setReaderFocus(false));
+    await waitFor(() => expect(sidebarState()).toBe('expanded'));
   });
 });

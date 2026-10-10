@@ -29,6 +29,7 @@ import {
   Quote,
   Sigma,
   Table as TableIcon,
+  TextQuote,
   type LucideIcon,
 } from 'lucide-react';
 import { requestMathBlockEdit } from './wikiEditorExtensions';
@@ -39,7 +40,7 @@ import { Separator } from '@/components/ui/separator';
 export type SlashKind = 'wiki' | 'output';
 
 /**
- * 菜单项要用到的、编辑器之外的东西。目前只有一件：「引用段落」得弹段落搜索器，
+ * 菜单项要用到的、编辑器之外的东西。目前只有一件：「引用」得弹来源搜索，
  * 而弹层归 WikiEditor 持有（局部 state），菜单项自己弹不出来，只能发一声请求。
  */
 export interface SlashContext {
@@ -99,11 +100,12 @@ const SLASH_ITEMS: SlashItem[] = [
   },
   {
     id: 'blockquote',
-    title: '引用',
-    description: '引用一段话',
+    // 只是排版成引述格式，不带出处；「引用」这个名字留给带出处的那一项（见下方「关联」组），两个同名会点错
+    title: '引述',
+    description: '把一段排成引述格式',
     group: '文字',
     icon: Quote,
-    keywords: ['引用', 'quote', 'yy'],
+    keywords: ['引述', 'quote', 'blockquote', 'ys'],
     run: (editor, range) => chain(editor, range).toggleBlockquote().run(),
   },
   {
@@ -201,15 +203,14 @@ const SLASH_ITEMS: SlashItem[] = [
     ]).run(),
   },
   {
-    id: 'citeParagraph',
-    title: '引用段落',
-    description: '从别的页面挑一段，插入时自动带出处',
+    id: 'cite',
+    title: '引用',
+    description: '从原文、总结、概念里引一段，带出处',
     group: '关联',
-    icon: Quote,
-    keywords: ['引用段落', '引用', '出处', '摘录', 'cite', 'quote', 'yydl', 'cc'],
-    // 粘贴接管本来就只在输出页，这个入口跟着一样
-    kinds: ['output'],
-    // 先把 `/查询词` 删掉再弹搜索器：选完段落时光标要落在这里
+    icon: TextQuote,
+    keywords: ['引用', '引用段落', '出处', '摘录', 'cite', 'quote', 'yy', 'cc'],
+    // 总结、概念、实体、研究笔记都能引：哪只编辑器里写着，引用块就落在哪只编辑器的光标处
+    // 先把 `/查询词` 删掉再弹来源搜索：引用块落在这里
     run: (editor, range, ctx) => { chain(editor, range).run(); ctx.requestCite(); },
   },
   {
@@ -402,14 +403,14 @@ export function allowSlashAt(state: EditorState, from: number): boolean {
   return /^\s?$/.test(state.doc.textBetween(from - 1, from, '\n', '\n'));
 }
 
-export function createSlashMenu({ getKind, isNativeDocument = () => false, onActiveChange = () => {}, onCiteParagraph = () => {} }: {
+export function createSlashMenu({ getKind, isNativeDocument = () => false, onActiveChange = () => {}, onCite = () => {} }: {
   /** 现取而不是配置时定死：编辑器挂载一次用到底 */
   getKind: () => SlashKind;
   isNativeDocument?: () => boolean;
   /** 菜单开/关：外层据此暂缓自动保存，免得半截的 `/` 命令进 git */
   onActiveChange?: (active: boolean) => void;
-  /** 「引用段落」被选中：弹层在 WikiEditor 那边，这里只把请求转出去 */
-  onCiteParagraph?: () => void;
+  /** 「引用」被选中：来源搜索弹窗在 WikiEditor 那边，这里只把请求转出去 */
+  onCite?: () => void;
 }) {
   return Extension.create({
     name: 'slashMenu',
@@ -460,7 +461,7 @@ export function createSlashMenu({ getKind, isNativeDocument = () => false, onAct
           items: ({ query }) => filterSlashItems(query, getKind(), isNativeDocument()),
 
           command: ({ editor, range, props: item }) =>
-            item.run(editor, range, { requestCite: onCiteParagraph }),
+            item.run(editor, range, { requestCite: onCite }),
 
           render: () => ({
             onStart: props => {

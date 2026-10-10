@@ -2,7 +2,7 @@ import type { CSSProperties, Dispatch, RefObject, SetStateAction } from 'react';
 import type { Book, ReaderSettings } from '@/types/book';
 import type { BubbleState, SelectionParams } from '@/types/translation';
 import type { CanvasScope } from '@/services/canvasService';
-import type { ReaderEmbedded, ReaderHandle, ReaderShell } from '@/types/reader';
+import type { ReaderEmbedded, ReaderHandle } from '@/types/reader';
 import type { ParseSource } from '@/services/parsers/base';
 import type { EpubLocation } from '@/hooks/useEpub';
 import type { GlassBundle, ResizeOverlayStyle } from './glass';
@@ -17,9 +17,7 @@ export interface ReaderViewModel {
   book: Book;                       // 仅当 bookMissing=false 时有效（index.tsx 已守卫）
   bookMissing: boolean;             // 书不存在：index 渲染「书籍不存在」兜底，不进任何视图
   bookId: string;
-  shell: ReaderShell;               // 阅读器外壳：离开这一屏（Esc / 打不开书的兜底返回）
-  embedded?: ReaderEmbedded;        // 嵌入模式：有值时工具按钮与信息条进阅读器自己的顶部工具行
-  openFullScreen: () => void;       // 嵌入模式「整屏阅读」：先写掉待写进度，再调 embedded.onOpenFullScreen
+  embedded: ReaderEmbedded;         // 装在哪个屏里：文档头的所在主题 / 专注开关都从这儿来
   chatCanvasScope?: CanvasScope;
   source: ParseSource | null;       // epub 打不开时 index 走「无法打开此书」兜底
 

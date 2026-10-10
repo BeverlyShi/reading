@@ -5,7 +5,6 @@
  */
 
 import type { ReactNode } from 'react';
-import { File, Plus } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 /** .node */
@@ -56,23 +55,3 @@ export function TreeNode({ active, disabled, add, icon, label, title, ariaLabel,
   );
 }
 
-/**
- * .node.pend：没有内容总结时那一行可点，直接写一篇（照原型 create.js 的 `P.pendSummary`）。
- * 灰字，行尾「＋ 写一篇」；悬停整行时行尾变品牌色、标题加深一档。
- */
-export function PendingSummaryNode({ iconClassName, onClick }: { iconClassName: string; onClick: () => void }) {
-  return (
-    <TreeNode
-      icon={<File aria-hidden="true" className={cn('shrink-0', iconClassName)} />}
-      label="内容总结 · 未收录"
-      title="写一篇内容总结，名字默认用资料标题"
-      className="group/pend text-muted-foreground hover:text-foreground/75"
-      tail={(
-        <span className="inline-flex shrink-0 items-center gap-[3px] pr-1 text-[11px] text-muted-foreground group-hover/pend:text-primary">
-          <Plus aria-hidden="true" className="size-2.5" />写一篇
-        </span>
-      )}
-      onClick={onClick}
-    />
-  );
-}

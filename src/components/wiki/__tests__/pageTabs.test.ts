@@ -439,6 +439,39 @@ describe('藏起 main 时的拖拽落点换算（domIndexToTabIndex）', () => {
   });
 });
 
+describe('openBeside（引用选取态：来源开在另一栏）', () => {
+  it('单栏：在右边新分一栏只放来源，焦点给它；原来那一栏（含正在写的那篇）原样留在左边', () => {
+    const before = start({ type: 'open', rel: A });
+    const state = run(before, { type: 'openBeside', rel: B, from: before.panes[0].id });
+    expect(state.panes).toHaveLength(2);
+    expect(rels(state, 0)).toEqual([MAIN, A]);
+    expect(activeTab(state, state.panes[0].id)?.rel).toBe(A);
+    expect(rels(state, 1)).toEqual([B]);
+    expect(state.focusedPane).toBe(state.panes[1].id);
+  });
+
+  it('单栏且来源已经开在这一栏：把它挪到新分出的右栏，不重复开', () => {
+    const before = start({ type: 'open', rel: B }, { type: 'open', rel: A });
+    const state = run(before, { type: 'openBeside', rel: B, from: before.panes[0].id });
+    expect(rels(state, 0)).toEqual([MAIN, A]);
+    expect(rels(state, 1)).toEqual([B]);
+  });
+
+  it('已分屏：开在另一栏；来源在发起那一栏就挪过去', () => {
+    const split = start({ type: 'open', rel: A }, { type: 'open', rel: C });
+    const twoPanes = run(split, { type: 'split', tabId: idOf(split, C), side: 'right' });
+    const left = twoPanes.panes[0].id;
+    const opened = run(twoPanes, { type: 'openBeside', rel: B, from: left });
+    expect(rels(opened, 1)).toEqual([C, B]);
+    expect(activeTab(opened, opened.panes[1].id)?.rel).toBe(B);
+
+    const withB = run(twoPanes, { type: 'open', rel: B, pane: left });
+    const moved = run(withB, { type: 'openBeside', rel: B, from: left });
+    expect(rels(moved, 0)).not.toContain(B);
+    expect(rels(moved, 1)).toContain(B);
+  });
+});
+
 describe('无变化的激活 / 聚焦不换对象', () => {
   it('已是当前栏的当前标签再 activate、已聚焦的栏再 focusPane：原样返回同一个 state（按下即切每次都会派，换对象会白重绘整片标签区）', () => {
     const state = start({ type: 'open', rel: A });

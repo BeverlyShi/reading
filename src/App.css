@@ -434,3 +434,23 @@ body {
   background-color: var(--background);
   color: var(--foreground);
 }
+
+/* 引用选取态（照原型 Glow 做法 A）：来源那一栏内缘一圈品牌蓝内阴影，透明度在 .45 ↔ 1 之间缓慢往返；
+   新落下的引用块闪一下淡蓝。减弱动态时光环静止在中间亮度，引用块不闪。 */
+.cite-glow {
+  box-shadow: inset 0 0 0 1.5px rgba(37,99,235,.55), inset 0 0 28px rgba(37,99,235,.18);
+  animation: citeGlowBreathe 2.4s ease-in-out infinite;
+}
+@keyframes citeGlowBreathe {
+  0%, 100% { opacity: .45; }
+  50% { opacity: 1; }
+}
+.cite-flash { animation: citeFlash 1s ease-out 1; }
+@keyframes citeFlash {
+  from { background-color: rgba(37,99,235,.08); }
+  to { background-color: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cite-glow { animation: none; opacity: .75; }
+  .cite-flash { animation: none; }
+}

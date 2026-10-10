@@ -17,7 +17,7 @@ import type { SelectionParams } from '@/types/translation';
 import { findActiveHref, findChapterLabel } from './helpers';
 import { buildGlass } from './glass';
 import type { ReaderViewModel } from './viewTypes';
-import type { ReaderEmbedded, ReaderShell } from '@/types/reader';
+import type { ReaderEmbedded } from '@/types/reader';
 import { useReaderChrome } from './hooks/useReaderChrome';
 import { useBubbleActions } from './hooks/useBubbleActions';
 import { useReaderReconcile } from './hooks/useReaderReconcile';
@@ -29,17 +29,18 @@ import { useReaderLocate } from './hooks/useReaderLocate';
 export interface UseReaderPageParams {
   bookId: string;
   canvasScope?: CanvasScope;
-  /** 阅读器外壳能力（离开这一屏）：上下文在承载页那边 */
-  shell: ReaderShell;
   /** 正文是不是屏幕上当前这一页；false 时 Esc 让给标签页（默认 true） */
   active?: boolean;
-  /** 嵌入模式（见 ReaderEmbedded）；不传 = 整屏阅读 */
-  embedded?: ReaderEmbedded;
+  /** 装在哪个屏里（主题工作区的原文标签 / 专注态 / 未归类的阅读壳），见 ReaderEmbedded */
+  embedded: ReaderEmbedded;
   /** 一次性指令：挂上（或已经挂着）就跳到这个位置（`para:N` / `page:N` / `epubcfi(…)`） */
   locate?: string;
   /** 跳完（或确定跳不了）回调，调用方据此把待跳转位置清掉 */
   onLocated?: () => void;
 }
+
+/** 阅读器不再有「离开这一屏」：Esc 链的最后一步是退出专注（见 useKeyboardShortcuts 的 onExitFocus） */
+const NOOP = () => {};
 
 /**
  * ReaderPage 编排容器 hook：集中挂全部 store / 副作用 / 子 hook，返回视图所需的一切（ReaderViewModel）。
@@ -49,8 +50,7 @@ export interface UseReaderPageParams {
  * → useEpub → useBubbleActions/useReaderReconcile（把 epub 句柄当入参传入）。
  * 打乱顺序会静默改变 effect 执行时序或触发 TDZ。
  */
-export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell, active = true, embedded, locate, onLocated }: UseReaderPageParams): ReaderViewModel {
-  const { onClose } = shell;
+export function useReaderPage({ bookId, canvasScope: chatCanvasScope, active = true, embedded, locate, onLocated }: UseReaderPageParams): ReaderViewModel {
   const book         = useBookStore(s => s.books.find(b => b.id === bookId));
   const saveProgress = useBookStore(s => s.saveProgress);
 
@@ -68,7 +68,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell, act
   const [nonEpubProgress, setNonEpubProgress] = useState(0);
   const [nonEpubCurPage,  setNonEpubCurPage]  = useState(1);
 
-  const { handleProgress: saveNonEpubProgress, flush: flushNonEpubProgress } = useNonEpubProgress(book);
+  const { handleProgress: saveNonEpubProgress } = useNonEpubProgress(book);
 
   const handleNonEpubProgress = useCallback((position: string, pct: number) => {
     setNonEpubProgress(pct);
@@ -78,14 +78,14 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell, act
   }, [saveNonEpubProgress]);
 
   // ── Reader chrome：沉浸 / 悬浮导航 / 边缘翻页按钮（须在 useEpub 之前）──────
-  // 嵌入模式不沉浸：EPUB 点正文中间、Esc 链都经这里，关掉即全部失效
+  // 阅读器一律是嵌入的，不沉浸：EPUB 点正文中间、Esc 链都经这里，关掉即全部失效
   const {
     immersive, setImmersive, toggleImmersive,
     navVisible, showNav, scheduleHide,
     leftBtnVisible, rightBtnVisible,
     showLeftBtn, hideLeftBtn, showRightBtn, hideRightBtn,
     handleIframeMouseMove,
-  } = useReaderChrome({ immersiveEnabled: !embedded });
+  } = useReaderChrome({ immersiveEnabled: false });
 
   // ── Translation store ───────────────────────────────────────────────────
   const {
@@ -247,27 +247,24 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell, act
   }, [location?.cfi, onLocationChange]);
 
   // ── Save progress (debounced) ─────────────────────────────────────────────
-  const { flush: flushEpubProgress } = useSaveProgress({ location, bookId, chapterLabel, saveProgress });
+  useSaveProgress({ location, bookId, chapterLabel, saveProgress });
 
-  // 嵌入模式「整屏阅读」：先写掉待写进度（saveProgress 同步先改内存），整屏阅读器首次渲染就读到最新位置
-  const openFullScreen = useCallback(() => {
-    flushEpubProgress();
-    flushNonEpubProgress();
-    embedded?.onOpenFullScreen();
-  }, [flushEpubProgress, flushNonEpubProgress, embedded]);
+  // 文档头的 ⤢：进 / 出专注态。阅读器不重挂（同一个标签换了外壳），进度照常由防抖与卸载落盘
+  const { focused, onToggleFocus } = embedded;
 
   // ── Keyboard shortcuts ────────────────────────────────────────────────────
   useKeyboardShortcuts({
-    goNext, goPrev, onClose,
+    goNext, goPrev, onClose: NOOP,
     tocOpen, setTocOpen,
     immersive, setImmersive,
     bubble, closeBubble,
     active,
-    embedded: !!embedded,
+    embedded: true,
+    onExitFocus: focused ? onToggleFocus : undefined,
   });
 
-  // ── 进入阅读的副作用：整屏在 App 导航前做过，嵌入的在这里补一次 ─────────────
-  useEnterReadingOnce(bookId, !!embedded, !!book);
+  // ── 进入阅读的副作用：从资料列表等处打开时 App 导航前做过，标签里直接读的在这里补一次 ─────────────
+  useEnterReadingOnce(bookId, true, !!book);
 
   // ── 待跳转位置（摘录页的「原文位置」）：就绪后跳一次，跳完回调清待办 ──────────
   useReaderLocate({
@@ -280,7 +277,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell, act
   });
 
   return {
-    book: book!, bookMissing: !book, bookId, shell, embedded, openFullScreen, chatCanvasScope, source,
+    book: book!, bookMissing: !book, bookId, embedded, chatCanvasScope, source,
     readerSettings, updateSettings,
     fontFamily, fontSize, handleFontFamily, handleFontSize,
     settingsOpen, setSettingsOpen, apiKeyDraft, setApiKeyDraft, proxyTokenDraft, setProxyTokenDraft,

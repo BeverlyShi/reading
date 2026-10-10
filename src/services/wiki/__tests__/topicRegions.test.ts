@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildRelationMap } from '../relationMap';
 import { buildWikiIndex } from '../wikiIndex';
 import { GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH } from '../graphNodeMetrics';
-import { nearestPointOnRect, nodeTopics, topicMembers, topicRegionRect } from '../topicRegions';
+import { nearestPointOnRect, nodeTopics, orphanNodes, orphanZoneRect, regionAnchor, regionAssignment, topicMembers, topicRegionRect } from '../topicRegions';
 
 const page = (front = '', body = '') => `---\n${front}\n---\n\n${body}\n`;
 const id = (rel: string) => `page:${rel}`;
@@ -14,7 +14,7 @@ async function build(files: Record<string, string>) {
     listTree: async () => Object.keys(files).map(rel => ({ relPath: rel, name: rel.split('/').pop()!, isDir: false })),
     readFile: async rel => files[rel] ?? '',
   });
-  return buildRelationMap(index, [{ id: 'b1', title: '书一' }, { id: 'b2', title: '书二' }, { id: 'b3', title: '书三' }]);
+  return buildRelationMap(index, [{ id: 'b1', title: '书一' }, { id: 'b2', title: '书二' }, { id: 'b3', title: '书三' }, { id: 'b4', title: '书四' }]);
 }
 
 const files: Record<string, string> = {
@@ -27,6 +27,7 @@ const files: Record<string, string> = {
   'sources/书一总结.md': page('book_id: b1'),
   'sources/书二总结.md': page('book_id: b2'),
   'sources/书三总结.md': page('book_id: b3'),
+  'sources/书四总结.md': page('book_id: b4', '[[散稿概念]]'),
   'excerpts/书一摘录.md': page('book_id: b1'),
   'concepts/独占概念.md': page(),
   'concepts/共享概念.md': page(),
@@ -78,25 +79,69 @@ describe('topicMembers / nodeTopics', () => {
   });
 });
 
+describe('regionAssignment / orphanNodes', () => {
+  it('只与一个主题有关的节点归那个区域（含跟着原文的卫星）；同时收进两个主题的原文与跨主题概念没有归属', async () => {
+    const graph = await build(files);
+    const assigned = regionAssignment(graph);
+    expect(assigned.get('book:b1')).toBe(A);
+    expect(assigned.get(id('sources/书一总结.md'))).toBe(A);
+    expect(assigned.get(id('excerpts/书一摘录.md'))).toBe(A);
+    expect(assigned.get(id('concepts/独占概念.md'))).toBe(A);
+    expect(assigned.get(id('输出/乙总结.md'))).toBe(B);
+    expect(assigned.has('book:b2')).toBe(false);
+    expect(assigned.has(id('sources/书二总结.md'))).toBe(false);
+    expect(assigned.has(id('concepts/共享概念.md'))).toBe(false);
+    expect(assigned.has(id('concepts/跨书概念.md'))).toBe(false);
+    expect(assigned.has(id('concepts/孤立概念.md'))).toBe(false);
+  });
+
+  it('孤立节点 = 没主题也没连着别的内容；散稿和它引用的概念互相连着不算，书三只连着自己的总结算孤立，书四的总结连出去了就不算，卫星不算', async () => {
+    const orphans = orphanNodes(await build(files));
+    expect(orphans.has(id('concepts/孤立概念.md'))).toBe(true);
+    expect(orphans.has('book:b3')).toBe(true);
+    expect(orphans.has('book:b4')).toBe(false);
+    expect(orphans.has(id('sources/书四总结.md'))).toBe(false);
+    expect(orphans.has(id('sources/书三总结.md'))).toBe(false);
+    expect(orphans.has(id('输出/散稿.md'))).toBe(false);
+    expect(orphans.has(id('concepts/散稿概念.md'))).toBe(false);
+    expect(orphans.has('book:b1')).toBe(false);
+    expect(orphans.has(A)).toBe(false);
+  });
+
+  it('未归类软区就是孤立节点的区域矩形；没有孤立节点就没有', () => {
+    expect(orphanZoneRect([])).toBeNull();
+    expect(orphanZoneRect([{ x: 0, y: 0 }, { x: 400, y: 300 }])).toEqual(topicRegionRect([{ x: 0, y: 0 }, { x: 400, y: 300 }], { x: 0, y: 0 }));
+  });
+});
+
 describe('topicRegionRect', () => {
-  it('成员节点框外接再加 36 边距', () => {
+  it('成员节点框外接再加 20 边距，顶上多留 20 的标题带，圆角 12', () => {
     const rect = topicRegionRect([{ x: 0, y: 0 }, { x: 400, y: 300 }], { x: 9999, y: 9999 });
     expect(rect).toMatchObject({
-      x: -GRAPH_NODE_WIDTH / 2 - 36,
-      y: -GRAPH_NODE_HEIGHT / 2 - 36,
-      width: 400 + GRAPH_NODE_WIDTH + 72,
-      height: 300 + GRAPH_NODE_HEIGHT + 72,
-      rx: 64,
+      x: -GRAPH_NODE_WIDTH / 2 - 20,
+      y: -GRAPH_NODE_HEIGHT / 2 - 40,
+      width: 400 + GRAPH_NODE_WIDTH + 40,
+      height: 300 + GRAPH_NODE_HEIGHT + 60,
+      rx: 12,
     });
   });
 
-  it('不足最小尺寸时以中心撑到 160×112，rx 不超过半边', () => {
+  it('不足最小尺寸时以中心撑到 200×120', () => {
     const rect = topicRegionRect([{ x: 100, y: 50 }], { x: 0, y: 0 });
-    expect(rect).toMatchObject({ x: 20, y: -6, width: 160, height: 112, rx: 56 });
+    expect(rect).toMatchObject({ x: 0, y: -20, width: 200, height: 120, rx: 12 });
   });
 
   it('没有成员用主题自己的坐标为中心画最小尺寸', () => {
-    expect(topicRegionRect([], { x: 10, y: 20 })).toMatchObject({ x: -70, y: -36, width: 160, height: 112, rx: 56 });
+    expect(topicRegionRect([], { x: 10, y: 20 })).toMatchObject({ x: -90, y: -50, width: 200, height: 120, rx: 12 });
+  });
+});
+
+describe('regionAnchor', () => {
+  it('按落点画出的最小框正好落回原矩形的位置；矩形中心当落点会往上偏', () => {
+    const rect = { x: 300, y: 40, width: 200, height: 120 };
+    const anchor = regionAnchor(rect);
+    expect(topicRegionRect([], anchor)).toMatchObject({ x: 300, y: 40, width: 200, height: 120 });
+    expect(topicRegionRect([], { x: 400, y: 100 }).y).toBeLessThan(40);
   });
 });
 

@@ -5,8 +5,9 @@
  * 这几段各自出自哪一页的哪个块 id。跨页面粘贴一律落成普通正文 + 句尾出处角标
  * `[[页面#^块id]]`（磁盘上就是 Obsidian 的块引用写法）——复制的粒度不该改变粘出来的形状，
  * 用户要的是「把这段话搬过来，顺带记得它出自哪」。
- * 引用块 `:::excerpt{src=… block=…}` 只留给斜杠菜单的「引用段落」主动插入：那是明确要一个
- * 摘录框。两者指的是同一个东西（源页面 + 块 id），只是一个挂在块上、一个挂在行内。
+ * 引用块 `:::excerpt{src=… block=…}`（引原文是 `{src=book:<id> pos=…}`）只留给「引用」动作主动插入
+ * （斜杠「引用」的选取态、选区工具栏的「引用」）：那是明确要一个摘录框。与角标指的是同一个东西，
+ * 只是一个挂在块上、一个挂在行内。
  *
  * 剪贴板上还有另一种来源：阅读器里选中原文复制（见 lib/readerCopy），出处是原书的某个
  * 位置，粘出来的段尾挂的是书角标 `[[book:<id>?pos=…]]`。两种共用同一个私有格式，按 `kind` 分。
@@ -213,21 +214,53 @@ export function appendBookCitations(nodes: JSONContent[], payload: BookRefPayloa
 
 // ── 形态一：引用块 ────────────────────────────────────────────────────────
 
-/** 引用块围栏上的两个属性名：源页面 rel 与源块 id */
+/** 引用块围栏上的属性名：出处（页面 rel 或 `book:<id>`）、源块 id（页面）、原文位置（书） */
 const EXCERPT_SRC = 'src';
 const EXCERPT_BLOCK = 'block';
+const EXCERPT_POS = 'pos';
+
+/** 引用块指向哪里：某一页的某个块，或某本书的某个位置（位置可能没有） */
+export type ExcerptSource =
+  | { kind: 'page'; rel: string; blockId: string }
+  | { kind: 'book'; bookId: string; position: string | null };
 
 /** 引用块的围栏属性：`{src=概念/提取练习.md block=k3f9a2}` */
 export function excerptAttrsRaw(rel: string, blockId: string): string {
   return formatBlockAttrs({ [EXCERPT_SRC]: rel, [EXCERPT_BLOCK]: blockId });
 }
 
-/** 反向：从围栏属性里读出处。两项缺一就不是引用块（普通 `:::excerpt` 照旧） */
-export function parseExcerptSource(attrsRaw: string | null | undefined): { rel: string; blockId: string } | null {
+/** 引用原文的围栏属性：`{src=book:<id> pos=<编码后的位置>}`；位置里带 `:` `/` `,`，一律编码 */
+export function bookExcerptAttrsRaw(bookId: string, position?: string | null): string {
+  return formatBlockAttrs({
+    [EXCERPT_SRC]: `book:${bookId}`,
+    ...(position ? { [EXCERPT_POS]: encodeURIComponent(position) } : {}),
+  });
+}
+
+/** 反向：从围栏属性里读出处。页面要 src + block 两项都在，书只要 src；都不成就不是引用块（普通 `:::excerpt` 照旧） */
+export function parseExcerptSource(attrsRaw: string | null | undefined): ExcerptSource | null {
   const attrs = parseBlockAttrs(attrsRaw);
-  const rel = attrs[EXCERPT_SRC];
+  const src = attrs[EXCERPT_SRC];
+  if (!src) return null;
+  const bookId = bookIdFromTarget(src);
+  if (bookId) {
+    const raw = attrs[EXCERPT_POS];
+    let position: string | null = null;
+    if (raw) { try { position = decodeURIComponent(raw); } catch { position = raw; } }
+    return { kind: 'book', bookId, position };
+  }
   const blockId = attrs[EXCERPT_BLOCK];
-  return rel && blockId ? { rel, blockId } : null;
+  return blockId ? { kind: 'page', rel: src, blockId } : null;
+}
+
+/** 引用块节点：正文是 nodes，出处只作为围栏属性存在 */
+function excerptContainer(attrsRaw: string, nodes: JSONContent[]): JSONContent {
+  return {
+    type: 'wikiContainer',
+    // 没有原文可保真，序列化按规范形状拼（见 markdownRoundtrip 的 WikiContainer）
+    attrs: { name: 'excerpt', attrsRaw, fence: ':::', raw: null },
+    content: nodes,
+  };
 }
 
 /**
@@ -236,15 +269,18 @@ export function parseExcerptSource(attrsRaw: string | null | undefined): { rel: 
  * 多段一起复制时出处记第一段（一个引用块只指一处），其余段落照样在块里。
  */
 export function excerptBlock(nodes: JSONContent[], payload: RefPayload): JSONContent {
-  return {
-    type: 'wikiContainer',
-    attrs: {
-      name: 'excerpt',
-      attrsRaw: excerptAttrsRaw(payload.rel, payload.blocks[0].blockId),
-      fence: ':::',
-      // 没有原文可保真，序列化按规范形状拼（见 markdownRoundtrip 的 WikiContainer）
-      raw: null,
-    },
-    content: nodes,
-  };
+  return excerptContainer(excerptAttrsRaw(payload.rel, payload.blocks[0].blockId), nodes);
+}
+
+/**
+ * 从原文里划选的一段裹成引用块：按换行拆段（空行跳过），整块指向选区的那个位置
+ * （文章是选区起点所在段 `para:N`、PDF 是页 `page:N`、EPUB 是选区的 cfiRange）。
+ */
+export function bookExcerptBlock(bookId: string, position: string | null | undefined, text: string): JSONContent {
+  const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const paragraphs = (lines.length > 0 ? lines : [text.trim()]).map(line => ({
+    type: 'paragraph',
+    content: line ? [{ type: 'text', text: line }] : [],
+  }));
+  return excerptContainer(bookExcerptAttrsRaw(bookId, position), paragraphs);
 }
