@@ -12,6 +12,11 @@ import zhMap from './locales/zh/map.json';
 import zhWorkbench from './locales/zh/workbench.json';
 import zhMaterials from './locales/zh/materials.json';
 import zhPage from './locales/zh/page.json';
+import zhFeeds from './locales/zh/feeds.json';
+import zhDigest from './locales/zh/digest.json';
+import zhReader from './locales/zh/reader.json';
+import zhImport from './locales/zh/import.json';
+import zhApp from './locales/zh/app.json';
 import enCommon from './locales/en/common.json';
 import enSidebar from './locales/en/sidebar.json';
 import enSettings from './locales/en/settings.json';
@@ -22,10 +27,15 @@ import enMap from './locales/en/map.json';
 import enWorkbench from './locales/en/workbench.json';
 import enMaterials from './locales/en/materials.json';
 import enPage from './locales/en/page.json';
+import enFeeds from './locales/en/feeds.json';
+import enDigest from './locales/en/digest.json';
+import enReader from './locales/en/reader.json';
+import enImport from './locales/en/import.json';
+import enApp from './locales/en/app.json';
 
 export const defaultNS = 'common';
 
 export const resources = {
-  zh: { common: zhCommon, sidebar: zhSidebar, settings: zhSettings, time: zhTime, editor: zhEditor, topics: zhTopics, map: zhMap, workbench: zhWorkbench, materials: zhMaterials, page: zhPage },
-  en: { common: enCommon, sidebar: enSidebar, settings: enSettings, time: enTime, editor: enEditor, topics: enTopics, map: enMap, workbench: enWorkbench, materials: enMaterials, page: enPage },
+  zh: { common: zhCommon, sidebar: zhSidebar, settings: zhSettings, time: zhTime, editor: zhEditor, topics: zhTopics, map: zhMap, workbench: zhWorkbench, materials: zhMaterials, page: zhPage, feeds: zhFeeds, digest: zhDigest, reader: zhReader, import: zhImport, app: zhApp },
+  en: { common: enCommon, sidebar: enSidebar, settings: enSettings, time: enTime, editor: enEditor, topics: enTopics, map: enMap, workbench: enWorkbench, materials: enMaterials, page: enPage, feeds: enFeeds, digest: enDigest, reader: enReader, import: enImport, app: enApp },
 } as const;
