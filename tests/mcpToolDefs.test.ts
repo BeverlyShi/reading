@@ -13,13 +13,15 @@
 import { describe, it, expect } from 'vitest';
 
 import {
-  TOOLS, MCP_TOOLS, READONLY_MCP_TOOLS, PENDING_TOOLS, pendingToolError,
+  TOOLS, MCP_TOOLS, LOCAL_MCP_TOOLS, PENDING_TOOLS, pendingToolError,
 } from '@reading/core/tools';
 // @ts-expect-error mcpb-bridge 是纯 JS 包，没有类型声明（批 6 会随薄桥一起删）
 import { TOOLS as BRIDGE_TOOLS } from '../mcpb-bridge/bridge.js';
 
-/** 会真实写入用户数据的三件 */
-const WRITE_TOOLS = ['manage_feeds', 'manage_topics', 'edit_page'];
+/** 会真实写入用户数据的四件（write_feed_digest 只写 digests/，但同样是写） */
+const WRITE_TOOLS = ['manage_feeds', 'manage_topics', 'edit_page', 'write_feed_digest'];
+/** 只读三件：靠传哪个参数定档、都有精简 / 详细两档 */
+const READ_TOOLS = ['check_feeds', 'browse_topics', 'get_relation_map'];
 /** 带删除动作的三件（取消关注 / 删主题 / 删页面），description 必须要求先跟用户确认 */
 const DELETE_TOOLS = ['manage_feeds', 'manage_topics', 'edit_page'];
 
@@ -30,18 +32,18 @@ describe('MCP 工具定义', () => {
     expect(BRIDGE_TOOLS).toEqual(TOOLS);
   });
 
-  it('对外六件工具，按 app 的 tab 排：订阅两件、主题三件、地图一件', () => {
+  it('对外七件工具，按 app 的 tab 排：订阅三件、主题三件、地图一件', () => {
     expect(MCP_TOOLS).toEqual([
-      'check_feeds', 'manage_feeds',
+      'check_feeds', 'manage_feeds', 'write_feed_digest',
       'browse_topics', 'manage_topics', 'edit_page',
       'get_relation_map',
     ]);
   });
 
-  it('只读三件：不写数据、分发时先探 app 的那几件（地图那件没有本地降级版）', () => {
-    expect(READONLY_MCP_TOOLS).toEqual(['check_feeds', 'browse_topics', 'get_relation_map']);
-    for (const name of WRITE_TOOLS) {
-      expect(READONLY_MCP_TOOLS as readonly string[]).not.toContain(name);
+  it('可本地执行（先探 app、没开在无头侧跑）：读三件 + 写速递；其余写工具只能转发给 app', () => {
+    expect(LOCAL_MCP_TOOLS).toEqual(['check_feeds', 'browse_topics', 'get_relation_map', 'write_feed_digest']);
+    for (const name of ['manage_feeds', 'manage_topics', 'edit_page']) {
+      expect(LOCAL_MCP_TOOLS as readonly string[]).not.toContain(name);
     }
   });
 
@@ -64,7 +66,7 @@ describe('MCP 工具定义', () => {
   });
 
   it('精简 / 详细两档在三件读工具上都摆出来，取值只有这两个', () => {
-    for (const name of READONLY_MCP_TOOLS) {
+    for (const name of READ_TOOLS) {
       expect(tool(name).inputSchema.properties.format).toBeDefined();
     }
     for (const item of TOOLS) {
@@ -101,15 +103,30 @@ describe('MCP 工具定义', () => {
     expect(tool('get_relation_map').inputSchema.properties.hops).toBeDefined();
   });
 
-  it('六件全部接线：待实现表已空（函数留着，下一轮再先放后做）', () => {
+  it('七件全部接线：待实现表已空（函数留着，下一轮再先放后做）', () => {
     expect(PENDING_TOOLS).toEqual({});
     for (const name of MCP_TOOLS) expect(PENDING_TOOLS[name]).toBeUndefined();
     expect(pendingToolError('将来某件').message).toMatch(/还在开发中/);
   });
 
   it('读工具靠传哪个参数定档，一个必填都没有', () => {
-    for (const name of READONLY_MCP_TOOLS) {
+    for (const name of READ_TOOLS) {
       expect(tool(name).inputSchema.required ?? []).toEqual([]);
     }
+  });
+
+  it('check_feeds 四档：分类、只读不标已看、速递素材三个参数都摆出来', () => {
+    const props = tool('check_feeds').inputSchema.properties;
+    expect(props.category).toBeDefined();
+    expect(props.mark_seen.type).toBe('boolean');
+    expect(props.digest.type).toBe('boolean');
+    expect(tool('check_feeds').description).toMatch(/四档/);
+  });
+
+  it('write_feed_digest 只要 markdown 必传，写明角标写法与「用户编辑过就停」', () => {
+    const def = tool('write_feed_digest');
+    expect(def.inputSchema.required).toEqual(['markdown']);
+    expect(def.description).toMatch(/\[\[feed:短ID\]\]/);
+    expect(def.description).toMatch(/用户编辑过就停/);
   });
 });

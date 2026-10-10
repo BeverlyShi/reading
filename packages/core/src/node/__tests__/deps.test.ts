@@ -2,10 +2,20 @@
  * 无头侧取数（core/node/deps.ts）：SQL 与前端 bookService 同口径——列、排序、null 处理
  * 三样对上，MCP 在 app 关着时给出的结果才与 app 内一致。
  */
-import { describe, it, expect } from 'vitest';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import { afterEach, describe, it, expect } from 'vitest';
 import { parsePeriod } from '../../tools/checkFeeds.js';
 import {
+  NO_WIKI_ROOT,
   countFeedUpdatesFromDb,
+  createNodeToolDeps,
+  latestFeedItemFetchedAtFromDb,
+  listFeedFoldersFromDb,
+  listFeedItemsFetchedBetweenFromDb,
+  listFeedsFromDb,
   findBookBySourceUrlFromDb,
   findChunkFromDb,
   getBookRawTextFromDb,
@@ -194,6 +204,118 @@ describe('countFeedUpdatesFromDb', () => {
     expect(counts).toMatchObject({ feedId: 'f1', unseen: 3, today: 2 });
     expect(listed.map(row => row.id).sort()).toEqual(['fresh', 'undated']);
     expect(counts.today).toBe(listed.length);
+    db.close();
+  });
+});
+
+describe('订阅分类与按到达时间取条目（信息速递）', () => {
+  async function seeded(): Promise<TestDb> {
+    const db = await makeMigratedDb();
+    await db.execute("INSERT INTO feed_folders (id, name, sort_order, created_at) VALUES ('d2', '投资', 1, 0), ('d1', 'AI科技', 0, 5)");
+    await db.execute(
+      "INSERT INTO feeds (id, title, url, created_at, folder_id) VALUES ('f1', 'A', 'https://a.test', 0, 'd1'), ('f2', 'B', 'https://b.test', 1, NULL)",
+    );
+    const item = async (id: string, feedId: string, fetchedAt: number, status = 'unseen') => {
+      await db.execute(
+        'INSERT INTO feed_items (id, feed_id, guid, title, fetched_at, status) VALUES (?, ?, ?, ?, ?, ?)',
+        [id, feedId, id, id, fetchedAt, status],
+      );
+    };
+    await item('i1', 'f1', 100);
+    await item('i2', 'f2', 200);
+    await item('i3', 'f1', 300, 'ignored');
+    return db;
+  }
+
+  it('分类按侧栏顺序，源带上所属分类', async () => {
+    const db = await seeded();
+    expect(await listFeedFoldersFromDb(db)).toEqual([
+      { id: 'd1', name: 'AI科技', position: 0 },
+      { id: 'd2', name: '投资', position: 1 },
+    ]);
+    expect((await listFeedsFromDb(db)).map(feed => feed.folderId)).toEqual(['d1', null]);
+    db.close();
+  });
+
+  it('按到达时间左开右闭取条目（不限状态）；最晚到达不算已删除的', async () => {
+    const db = await seeded();
+    expect((await listFeedItemsFetchedBetweenFromDb(db, 100, 300)).map(item => item.id)).toEqual(['i2', 'i3']);
+    expect(await latestFeedItemFetchedAtFromDb(db)).toBe(200);
+    db.close();
+  });
+
+  it('feedIds 按一组源筛，空组一条都不要', async () => {
+    const db = await seeded();
+    expect((await listFeedItemsFromDb(db, { feedIds: ['f1'] })).map(item => item.id).sort()).toEqual(['i1', 'i3']);
+    expect(await listFeedItemsFromDb(db, { feedIds: [] })).toEqual([]);
+    db.close();
+  });
+});
+
+describe('wiki 文件（信息速递）', () => {
+  let root = '';
+  afterEach(async () => {
+    if (root) await rm(root, { recursive: true, force: true });
+    root = '';
+  });
+
+  async function withRoot(): Promise<TestDb> {
+    root = await mkdtemp(path.join(tmpdir(), 'reading-wiki-'));
+    const db = await makeMigratedDb();
+    await db.execute("INSERT INTO settings (key, value) VALUES ('wiki_root', ?)", [root]);
+    return db;
+  }
+
+  it('wiki 根读 settings 表的 wiki_root；没选过时速递几件都说清楚', async () => {
+    const db = await makeMigratedDb();
+    const deps = createNodeToolDeps(db);
+    await expect(deps.listDigests()).rejects.toThrow(NO_WIKI_ROOT);
+    await expect(deps.writeDigest('2026-10-09', 'x')).rejects.toThrow(/还没在 Reading 里选过 wiki 目录/);
+    db.close();
+  });
+
+  it('写速递：没有 digests/ 就建，整份落盘、不留临时文件；读回与列表都对得上', async () => {
+    const db = await withRoot();
+    const deps = createNodeToolDeps(db);
+    const text = '---\nkind: digest\ndate: 2026-10-09\nwindow_end: 2026-10-09T00:00:00.000Z\nedited_by_user: true\n---\n正文\n';
+
+    await deps.writeDigest('2026-10-09', text);
+    expect(await readFile(path.join(root, 'digests', '2026-10-09.md'), 'utf8')).toBe(text);
+    expect(await readdir(path.join(root, 'digests'))).toEqual(['2026-10-09.md']);
+    expect(await deps.readDigest('2026-10-09')).toBe(text);
+    expect(await deps.readDigest('2026-10-08')).toBeNull();
+
+    await writeFile(path.join(root, 'digests', 'notes.md'), '不是速递');
+    const listed = await deps.listDigests();
+    expect(listed).toHaveLength(1);
+    expect(listed[0].meta).toMatchObject({
+      date: '2026-10-09', windowEnd: Date.parse('2026-10-09T00:00:00.000Z'), editedByUser: true,
+    });
+    await expect(deps.writeDigest('../evil', 'x')).rejects.toThrow(/不是 YYYY-MM-DD/);
+    db.close();
+  });
+
+  it('主题介绍、研究主题（.md 与原生 .tiptap.json 去重）、主题总结的归属', async () => {
+    const db = await withRoot();
+    const deps = createNodeToolDeps(db);
+    expect(await deps.readTopicIntro()).toBeNull();
+    expect(await deps.listResearchTopics()).toEqual([]);
+
+    await writeFile(path.join(root, '主题介绍.md'), '# 主题介绍\n- [[美债]]：利率\n');
+    await mkdir(path.join(root, 'questions'));
+    await writeFile(path.join(root, 'questions', '美债.md'), '');
+    await writeFile(path.join(root, 'questions', '美债.tiptap.json'), '{}');
+    await writeFile(path.join(root, 'questions', 'AI 安全.tiptap.json'), '{}');
+    await mkdir(path.join(root, '输出'));
+    await writeFile(path.join(root, '输出', '利率判断.md'), '---\nrelations:\n  parent:\n    - 美债\n---\n正文');
+    await writeFile(path.join(root, '输出', '散页.md'), '没有页头');
+
+    expect(await deps.readTopicIntro()).toContain('[[美债]]');
+    expect((await deps.listResearchTopics()).sort()).toEqual(['AI 安全', '美债']);
+    expect((await deps.listTopicSummaries()).sort((a, b) => a.title.localeCompare(b.title))).toEqual([
+      { title: '利率判断', topics: ['美债'] },
+      { title: '散页', topics: [] },
+    ]);
     db.close();
   });
 });

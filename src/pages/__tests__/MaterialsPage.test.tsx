@@ -242,10 +242,10 @@ describe('选中与浮条', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: '选择：甲文章' }));
     fireEvent.click(screen.getByRole('button', { name: '新建主题并放入' }));
     const dialog = await screen.findByRole('dialog', { name: '新建主题' });
-    expect(dialog).toHaveTextContent('创建后会放入选中的资料。');
     expect(within(dialog).getByRole('radio', { name: '研究中' })).toHaveAttribute('aria-checked', 'true');
 
-    fireEvent.change(within(dialog).getByPlaceholderText(/比如/), { target: { value: '新主题' } });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '主题名称' }), { target: { value: '新主题' } });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '主题简介' }), { target: { value: '新主题的简介' } });
     fireEvent.click(within(dialog).getByRole('button', { name: '创建' }));
     await waitFor(() => expect(state.files.has('questions/新主题.md')).toBe(true));
     expect(bookIdsOf('questions/新主题.md')).toEqual(['d', 'a']);

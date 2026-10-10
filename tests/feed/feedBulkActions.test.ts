@@ -121,7 +121,7 @@ describe('新建主题并移入', () => {
     expect(folderOf('a')).toBe('new-阅读');
     expect(folderOf('b')).toBe('new-阅读');
     const { message, undo } = lastToast();
-    expect(message).toBe('已新建主题「阅读」，并把订阅源移了进去');
+    expect(message).toBe('已新建分类「阅读」，并把订阅源移了进去');
 
     undo!();
     await flush();
@@ -399,7 +399,7 @@ describe('从目录订阅进主题', () => {
 
     repo.insertFolder.mockRejectedValueOnce(new Error('坏了'));
     await createTopicAndFollow([entry('甲')], '新');
-    expect(toast.error).toHaveBeenCalledWith('新建主题失败：坏了');
+    expect(toast.error).toHaveBeenCalledWith('新建分类失败：坏了');
     expect(repo.insertFeed).not.toHaveBeenCalled();
   });
 });

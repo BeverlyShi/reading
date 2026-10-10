@@ -440,7 +440,7 @@ type FeedsLit =
   | null;
 
 /**
- * 主题的行内改名：Enter / 失焦提交，Esc 放弃。输入法组字中的回车不算提交。
+ * 订阅分类的行内改名：Enter / 失焦提交，Esc 放弃。输入法组字中的回车不算提交。
  * 提交与放弃都只认第一次（Enter 之后卸载可能再补一次 blur）。
  */
 function FolderNameInput({ name, onDone }: { name: string; onDone: (next: string | null) => void }) {
@@ -454,7 +454,7 @@ function FolderNameInput({ name, onDone }: { name: string; onDone: (next: string
     <input
       autoFocus
       defaultValue={name}
-      aria-label="主题名称"
+      aria-label="分类名称"
       onFocus={event => event.currentTarget.select()}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -541,7 +541,7 @@ function FeedsMenuItem({
       setFeedsOpen(true);
       setEditingFolderId(folder.id);
     } catch (e) {
-      toast.error(`新建主题失败：${e instanceof Error ? e.message : String(e)}`);
+      toast.error(`新建分类失败：${e instanceof Error ? e.message : String(e)}`);
     }
   };
 
@@ -554,9 +554,9 @@ function FeedsMenuItem({
   const removeFolder = async (folderId: string, name: string) => {
     try {
       await deleteFolder(folderId);
-      toast(`已删除主题「${name}」，其中的订阅源回到「未分类」`);
+      toast(`已删除分类「${name}」，其中的订阅源回到「未分类」`);
     } catch (e) {
-      toast.error(`删除主题失败：${e instanceof Error ? e.message : String(e)}`);
+      toast.error(`删除分类失败：${e instanceof Error ? e.message : String(e)}`);
     }
   };
 
@@ -607,8 +607,8 @@ function FeedsMenuItem({
             <>
               <button
                 type="button"
-                aria-label="新建主题"
-                title="新建主题"
+                aria-label="新建分类"
+                title="新建分类"
                 onClick={event => { event.stopPropagation(); void startNewFolder(); }}
                 className="absolute top-[5px] right-[30px] hidden size-[18px] items-center justify-center rounded-sm text-muted-foreground outline-hidden group-focus-within/feeds:flex group-hover/feeds:flex hover:bg-foreground/8 hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
               >
@@ -617,7 +617,7 @@ function FeedsMenuItem({
               <button
                 type="button"
                 aria-expanded={feedsOpen}
-                aria-label={feedsOpen ? '收起订阅主题' : '展开订阅主题'}
+                aria-label={feedsOpen ? '收起订阅分类' : '展开订阅分类'}
                 onClick={event => { event.stopPropagation(); setFeedsOpen(!feedsOpen); }}
                 className={cn(CHEVRON_BTN, 'top-[5px]')}
               >
@@ -631,7 +631,7 @@ function FeedsMenuItem({
         </ContextMenuTrigger>
         <ContextMenuContent finalFocus={false}>
           <ContextMenuItem onClick={() => void startNewFolder()}>
-            <FolderPlus className="text-muted-foreground" />新建主题
+            <FolderPlus className="text-muted-foreground" />新建分类
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
@@ -671,7 +671,7 @@ function FeedsMenuItem({
                     </ContextMenuItem>
                     <ContextMenuSeparator />
                     <ContextMenuItem variant="destructive" onClick={() => void removeFolder(folder.id, folder.name)}>
-                      删除主题
+                      删除分类
                     </ContextMenuItem>
                     <div className="px-1.5 pb-1 text-[11px] text-muted-foreground">
                       其中的订阅源会回到「未分类」

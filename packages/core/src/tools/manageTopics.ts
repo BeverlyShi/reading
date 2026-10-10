@@ -133,16 +133,32 @@ function checkNewName(name: string, world: TopicWorld, exclude?: TopicRef): void
   }
 }
 
+/**
+ * 新主题的简介（必传，与 app 新建弹窗同一口径）：写进 wiki 根「主题介绍.md」的一行，
+ * 所以压成一行——换行与连续空白并成一个空格。
+ */
+function introArg(args: Record<string, unknown>, action: string): string {
+  const intro = asString(args.intro).replace(/\s+/g, ' ').trim();
+  if (!intro) {
+    throw new McpToolError(
+      `${action} 新建主题要传 intro：一到三句话写这个主题研究什么问题、关注什么、不关注什么，`
+      + '会记进「主题介绍」文档，以后对照订阅新内容时用。本次没有动任何东西。',
+    );
+  }
+  return intro;
+}
+
 // ── create ──────────────────────────────────────────────────────────────────
 
 async function create(args: Record<string, unknown>, deps: McpToolDeps): Promise<unknown> {
   const name = requiredArg(args, 'name', 'name');
   const add = requireApp(deps.createTopic, 'create');
+  const intro = introArg(args, 'create');
   const world = await loadWorld(deps, 'create');
   checkNewName(name, world);
 
   const status = topicStatusValue(asString(args.status)) || DEFAULT_STATUS;
-  const created = await add(name, status);
+  const created = await add(name, status, intro);
   const target: TopicRef = { name, topicId: created.topicId, rel: created.rel, page: null };
 
   const items = asStringArray(args.items);
@@ -543,13 +559,14 @@ async function move(args: Record<string, unknown>, deps: McpToolDeps): Promise<u
     if (!boolArg(args.new_topic ?? args.newTopic)) {
       throw new McpToolError(
         `${unmatchedMessage('主题', name, match, ref => ref.name)}。`
-        + '先问用户是不是其中之一；确认要新建这个主题，再带 new_topic=true 重调一次，本次没有动任何东西。',
+        + '先问用户是不是其中之一；确认要新建这个主题，再带 new_topic=true 与 intro（新主题的简介）重调一次，本次没有动任何东西。',
       );
     }
     checkNewName(name.trim(), world);
+    const intro = introArg(args, 'move');
     const add = requireApp(deps.createTopic, 'move');
     const status = topicStatusValue(asString(args.status)) || DEFAULT_STATUS;
-    const fresh = await add(name.trim(), status);
+    const fresh = await add(name.trim(), status, intro);
     target = { name: name.trim(), topicId: fresh.topicId, rel: fresh.rel, page: null };
     created = true;
   }

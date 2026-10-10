@@ -317,13 +317,16 @@ describe('新建主题', () => {
     renderPage();
     fireEvent.click(screen.getByRole('button', { name: '新建主题' }));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText('用一个你想弄清楚的问题来命名。')).toBeInTheDocument();
+    expect(dialog).not.toHaveTextContent('用一个你想弄清楚的问题来命名。');
     expect(within(dialog).getByRole('radio', { name: '待研究' })).toHaveAttribute('aria-checked', 'true');
     expect(within(dialog).getByRole('button', { name: '创建' })).toBeDisabled();
 
-    fireEvent.change(within(dialog).getByPlaceholderText('比如：harness 层是智能的一部分还是临时脚手架'), { target: { value: '系统思维' } });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '主题名称' }), { target: { value: '系统思维' } });
+    expect(within(dialog).getByRole('button', { name: '创建' })).toBeDisabled();
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '主题简介' }), { target: { value: '怎么用系统的眼光看问题' } });
     fireEvent.click(within(dialog).getByRole('button', { name: '创建' }));
     await waitFor(() => expect(state.wiki.createFile).toHaveBeenCalledWith('/test-wiki', 'questions/系统思维.md', expect.any(String)));
+    await waitFor(() => expect(state.wiki.createFile).toHaveBeenCalledWith('/test-wiki', '主题介绍.md', expect.stringContaining('- [[系统思维]]：怎么用系统的眼光看问题\n')));
     const document = JSON.parse(state.files.get('questions/系统思维.md')!.text);
     expect(document).toMatchObject({ format: 'reading-topic', version: 1, head: expect.stringContaining('status: 未解答\n') });
     expect(state.markUserEdit).toHaveBeenCalled();
@@ -342,11 +345,13 @@ describe('新建主题', () => {
     fireEvent.click(within(section('研究中')).getByRole('button', { name: '在「研究中」新建' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('radio', { name: '研究中' })).toHaveAttribute('aria-checked', 'true');
-    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: '系统思维' } });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '主题名称' }), { target: { value: '系统思维' } });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '主题简介' }), { target: { value: '简介' } });
     fireEvent.click(within(dialog).getByRole('button', { name: '创建' }));
     await waitFor(() => expect(state.toast.error).toHaveBeenCalledWith('文件已存在'));
     expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(within(dialog).getByRole('textbox')).toHaveValue('系统思维');
+    expect(within(dialog).getByRole('textbox', { name: '主题名称' })).toHaveValue('系统思维');
+    expect(within(dialog).getByRole('textbox', { name: '主题简介' })).toHaveValue('简介');
     const content = (state.wiki.createFile.mock.calls[0] as unknown as [string, string, string])[2];
     expect(JSON.parse(content).head).toContain('status: 部分回答\n');
   });

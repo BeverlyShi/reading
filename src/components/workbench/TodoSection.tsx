@@ -15,7 +15,7 @@
  * 写操作都可能抛 IO 错误，一律 toast.error；删除、关联类操作的 toast 带撤销（todoStore.restore）。
  */
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
 import { Check, ChevronDown, ChevronRight, FolderPlus, Link2, MoreHorizontal, Plus, Trash2, Unlink } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
@@ -25,6 +25,7 @@ import type { WikiPage } from '@/services/wiki/wikiIndex';
 import { deleteFile } from '@/services/wiki/wikiService';
 import { resolveTodoTopic, type TodoItem } from '@/services/todos/todoFile';
 import { createTopicFile, isValidTopicTitle, TITLE_RULE_MESSAGE } from '@/services/topics/createTopic';
+import { dropTopicIntros } from '@/services/topics/topicIntro';
 import { useTodoStore, type TodoSnapshot } from '@/stores/todoStore';
 import { useTopicPinsStore } from '@/stores/topicPinsStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
@@ -258,10 +259,8 @@ export function TodoSection({ onOpenTopic }: {
   const [doneOpen, setDoneOpen] = useState(readDoneOpen);
   /** 「⋯ → 关联到已有主题」正在给哪一条选 */
   const [linking, setLinking] = useState<string | null>(null);
-  /** 名字不能直接当主题名时，弹新建主题窗让用户改：给哪一条、预填什么 */
+  /** 「开始研究」要新建主题时弹新建主题窗（补简介、名字不合法的顺手改）：给哪一条、预填什么 */
   const [creating, setCreating] = useState<{ id: string; title: string } | null>(null);
-  /** 「开始研究」进行中的条目，连点不重复建 */
-  const starting = useRef(new Set<string>());
 
   // 这条待办在弹窗开着时被删掉 / 外部改掉了，弹窗跟着关
   useEffect(() => {
@@ -294,11 +293,11 @@ export function TodoSection({ onOpenTopic }: {
   }, '关联主题失败，请重试');
 
   /** 新建主题并关联；成功返回 true（新建弹窗据此关窗） */
-  const createAndLink = async (id: string, title: string, topicStatus: QuestionStatus): Promise<boolean> => {
+  const createAndLink = async (id: string, title: string, intro: string, topicStatus: QuestionStatus): Promise<boolean> => {
     if (!root) return false;
     let rel: string;
     try {
-      rel = await createTopicFile(root, title, topicStatus);
+      rel = await createTopicFile(root, title, topicStatus, [], { intro });
       await refreshWiki();
     } catch (e) {
       toast.error(messageOf(e, '新建主题失败，请重试'));
@@ -316,6 +315,7 @@ export function TodoSection({ onOpenTopic }: {
           label: '撤销',
           onClick: () => undoTodo(snapshot, async () => {
             await deleteFile(root, rel);
+            await dropTopicIntros(root, [title]).catch(() => { /* 简介行删不掉不影响撤销 */ });
             useTopicPinsStore.getState().removeRel(root, rel);
             await refreshWiki();
           }),
@@ -328,7 +328,6 @@ export function TodoSection({ onOpenTopic }: {
   };
 
   const startResearch = (item: TodoItem) => {
-    if (starting.current.has(item.id)) return;
     const title = topicTitleFromTodo(item.text);
     const lower = title.toLowerCase();
     const existing = index.byType.question.find(page => page.title.toLowerCase() === lower);
@@ -336,12 +335,8 @@ export function TodoSection({ onOpenTopic }: {
       linkExisting(item.id, existing, `已关联到现有主题「${truncateTitle(existing.title, 14)}」`);
       return;
     }
-    if (!isValidTopicTitle(title)) {
-      setCreating({ id: item.id, title });
-      return;
-    }
-    starting.current.add(item.id);
-    void createAndLink(item.id, title, '未解答').finally(() => starting.current.delete(item.id));
+    // 新建主题都要写简介：带着待办文字打开新建弹窗，名字不合法的也在弹窗里改
+    setCreating({ id: item.id, title });
   };
 
   const toggleDoneOpen = () => {
@@ -456,13 +451,13 @@ export function TodoSection({ onOpenTopic }: {
         initialStatus="未解答"
         initialTitle={creating?.title ?? ''}
         onOpenChange={next => { if (!next) setCreating(null); }}
-        onCreate={async (title, topicStatus) => {
+        onCreate={async (title, intro, topicStatus) => {
           if (!creating) return false;
           if (!isValidTopicTitle(title)) {
             toast.error(TITLE_RULE_MESSAGE);
             return false;
           }
-          const ok = await createAndLink(creating.id, title, topicStatus);
+          const ok = await createAndLink(creating.id, title, intro, topicStatus);
           if (ok) setCreating(null);
           return ok;
         }}

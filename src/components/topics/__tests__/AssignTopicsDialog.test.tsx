@@ -170,10 +170,10 @@ describe('搜索与新建主题', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '新建主题' }));
     const dialog = await screen.findByRole('dialog', { name: '新建主题' });
-    expect(dialog).toHaveTextContent('创建后会放入选中的资料。');
-    expect(within(dialog).getByPlaceholderText(/比如/)).toHaveValue('新问题');
+    expect(within(dialog).getByRole('textbox', { name: '主题名称' })).toHaveValue('新问题');
     expect(screen.queryByRole('dialog', { name: '放进主题' })).not.toBeInTheDocument();
 
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '主题简介' }), { target: { value: '想弄清的新问题' } });
     fireEvent.click(within(dialog).getByRole('button', { name: '创建' }));
     await waitFor(() => expect(state.onDone).toHaveBeenCalledWith(['questions/新问题.md']));
     expect(bookIdsOf('questions/新问题.md')).toEqual(['c']);
@@ -186,6 +186,7 @@ describe('搜索与新建主题', () => {
     fireEvent.change(screen.getByPlaceholderText('搜索主题'), { target: { value: '另起' } });
     fireEvent.click(screen.getByRole('button', { name: '新建主题' }));
     const dialog = await screen.findByRole('dialog', { name: '新建主题' });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '主题简介' }), { target: { value: '另起一个问题' } });
     fireEvent.click(within(dialog).getByRole('button', { name: '创建' }));
     await waitFor(() => expect(state.onDone).toHaveBeenCalledWith(['questions/另起.md']));
     expect(bookIdsOf('questions/另起.md')).toEqual(['a']);

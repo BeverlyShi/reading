@@ -1,8 +1,12 @@
 /**
  * tools/checkFeeds.ts — check_feeds 的工具语义层：订阅里的**内容**。
  *
- * 三档一件，靠传哪个参数区分：不传参 = 更新概览、传 feed/period/query = 条目清单、
- * 传 item = 读这一篇。源本身的增删与内置目录归 manage_feeds，资料库的原文归 browse_topics。
+ * 四档一件，靠传哪个参数区分：不传参 = 按分类的更新概览、传 category/feed/period/query = 条目清单、
+ * 传 item = 读这一篇、传 digest = 信息速递的素材（窗口内全部条目按分类分组，交给 write_feed_digest
+ * 去写）。源本身的增删与内置目录归 manage_feeds，资料库的原文归 browse_topics。
+ *
+ * 「分类」是订阅侧的源分组（feed_folders），和研究主题是两回事；没归进分类的源一律算「未分类」，
+ * 排在最后。分类名不唯一，同名的几个当成一个。
  *
  * 两个宿主同一份实现：app 在跑时依赖里带着「让调度器拉一遍」「现抓全文」这两件 app 独有的
  * 能力（McpToolDeps 里那几个 `?:` 字段），无头侧接不上就降级成直读库并在返回里说明——
@@ -11,7 +15,15 @@
  * 纯函数，取数一律走 deps。
  */
 
-import { asString, isoTime } from './args.js';
+import { asString, boolArg, clip, isoTime } from './args.js';
+import {
+  DIGEST_WRITING_RULES,
+  EMPTY_DIGEST_TEXT,
+  digestOutline,
+  loadDigestWindow,
+  localDate,
+  parseDigestFile,
+} from './digest.js';
 import { formatArg } from './format.js';
 import { matchByName, unmatchedMessage } from './fuzzy.js';
 import { toPlainText } from './plainText.js';
@@ -19,6 +31,7 @@ import { paginateText, truncateList } from './truncate.js';
 import {
   McpToolError,
   type McpFeed,
+  type McpFeedFolder,
   type McpFeedItem,
   type McpFeedItemStatus,
   type McpToolDeps,
@@ -35,6 +48,11 @@ const BODY_MAX_CHARS = 20_000;
 const REFRESH_TIMEOUT_MS = 10_000;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** 第 4 档最多给几条：一天正常 5–30 条，兜住新关注一批源的那一天 */
+const DIGEST_ITEM_CAP = 80;
+/** 第 4 档每条摘录的字数上限：给足摘录，模型就不必逐篇再读全文 */
+const DIGEST_EXCERPT_CHARS = 1500;
 
 // ── period 解析 ─────────────────────────────────────────────────────────────
 
@@ -147,6 +165,60 @@ export function feedItemShortId(id: string): string {
   return id.slice(0, 8);
 }
 
+// ── 分类 ────────────────────────────────────────────────────────────────────
+
+/** 没归进任何分类的源（也是 category 参数的特殊值） */
+export const UNCATEGORIZED = '未分类';
+
+export interface FeedCategory {
+  name: string;
+  feeds: McpFeed[];
+}
+
+/**
+ * 源按分类分组：分类按侧栏顺序，同名的并成一个，「未分类」排最后；一个源都没有的分类默认不出
+ * （按名字认分类时要带上它们，传 keepEmpty）。源的 folderId 指向已经不在的分类（被删了）也算未分类。
+ */
+export function feedCategories(
+  folders: readonly McpFeedFolder[],
+  feeds: readonly McpFeed[],
+  keepEmpty = false,
+): FeedCategory[] {
+  const ordered = [...folders].sort((a, b) => a.position - b.position);
+  const nameOf = new Map(ordered.map(folder => [folder.id, folder.name]));
+  const groups = new Map<string, McpFeed[]>(ordered.map(folder => [folder.name, []]));
+  groups.set(UNCATEGORIZED, []);
+  for (const feed of feeds) {
+    const name = (feed.folderId && nameOf.get(feed.folderId)) || UNCATEGORIZED;
+    groups.get(name)!.push(feed);
+  }
+  const uncategorized = groups.get(UNCATEGORIZED)!;
+  groups.delete(UNCATEGORIZED);
+  groups.set(UNCATEGORIZED, uncategorized);
+  return [...groups.entries()]
+    .filter(([name, members]) => members.length > 0 || (keepEmpty && name !== UNCATEGORIZED))
+    .map(([name, members]) => ({ name, feeds: members }));
+}
+
+/** 源 id → 分类名 */
+function categoryLookup(categories: readonly FeedCategory[]): (feedId: string) => string {
+  const byFeed = new Map(categories.flatMap(category => category.feeds.map(feed => [feed.id, category.name])));
+  return feedId => byFeed.get(feedId) ?? UNCATEGORIZED;
+}
+
+/** category 入参 → 那个分类；「未分类」是特殊值，不命中把候选还给模型 */
+function pickCategory(name: string, categories: readonly FeedCategory[]): FeedCategory {
+  if (name.trim() === UNCATEGORIZED) {
+    return categories.find(category => category.name === UNCATEGORIZED) ?? { name: UNCATEGORIZED, feeds: [] };
+  }
+  const match = matchByName(name, categories, category => category.name);
+  if (match.hit) return match.hit;
+  throw new McpToolError(
+    `${unmatchedMessage('分类', name, match, category => category.name)}。`
+    + `现有分类：${categories.map(category => category.name).join('、') || '还没有'}。`,
+  );
+}
+
 // ── 出参视图 ────────────────────────────────────────────────────────────────
 
 const itemTime = (item: McpFeedItem) => item.publishedAt ?? item.fetchedAt;
@@ -155,6 +227,7 @@ interface ItemView {
   item: string;
   title: string;
   feed: string;
+  category: string;
   published_at?: string;
   summary?: string;
   status: string;
@@ -168,6 +241,7 @@ interface ItemView {
 function itemView(
   item: McpFeedItem,
   feedName: (feedId: string) => string,
+  categoryOf: (feedId: string) => string,
   topicOf: (bookId: string) => string | undefined,
   detailed: boolean,
 ): ItemView {
@@ -176,6 +250,7 @@ function itemView(
     item: feedItemShortId(item.id),
     title: item.title,
     feed: feedName(item.feedId),
+    category: categoryOf(item.feedId),
     ...(isoTime(itemTime(item)) ? { published_at: isoTime(itemTime(item)) } : {}),
     ...(item.summary ? { summary: item.summary } : {}),
     status: topic ? `${STATUS_LABEL.saved} · ${topic}` : STATUS_LABEL[item.status],
@@ -198,7 +273,7 @@ async function topicLookup(
 // ── 拉新 ────────────────────────────────────────────────────────────────────
 
 /**
- * 第 1、2 档先让 app 把到期的源拉一遍（限时 10 秒）。app 没开就直接读库，返回一句
+ * 第 1、2、4 档先让 app 把到期的源拉一遍（限时 10 秒）。app 没开就直接读库，返回一句
  * 「数据截至上次拉取」——不说这句，模型会把库里的旧数据当成「刚刚查过的最新情况」。
  */
 async function pullDueFeeds(deps: McpToolDeps): Promise<string | undefined> {
@@ -219,32 +294,38 @@ async function overview(deps: McpToolDeps): Promise<unknown> {
   const staleNote = await pullDueFeeds(deps);
   // 「今天」与 period=today 同一个时间窗，概览里的数按 today 查出来对得上
   const today = parsePeriod('today');
-  const [feeds, counts] = await Promise.all([
+  const [feeds, folders, counts] = await Promise.all([
     deps.listFeeds(),
+    deps.listFeedFolders(),
     deps.countFeedUpdates(today.since, today.until),
   ]);
   const countOf = new Map(counts.map(row => [row.feedId, row]));
 
-  const rows = feeds
-    .map(feed => {
-      const count = countOf.get(feed.id);
-      return {
-        feed: feed.title,
-        unseen: count?.unseen ?? 0,
-        today_new: count?.today ?? 0,
-        ...(feed.lastError ? { failing: `最近一次拉取失败：${feed.lastError}` } : {}),
-      };
-    })
-    .sort((a, b) => b.unseen - a.unseen || b.today_new - a.today_new || a.feed.localeCompare(b.feed));
+  // 分类按侧栏顺序，分类里有未看的源排前面
+  const categories = feedCategories(folders, feeds).map(category => ({
+    category: category.name,
+    feeds: category.feeds
+      .map(feed => {
+        const count = countOf.get(feed.id);
+        return {
+          feed: feed.title,
+          unseen: count?.unseen ?? 0,
+          today_new: count?.today ?? 0,
+          ...(feed.lastError ? { failing: `最近一次拉取失败：${feed.lastError}` } : {}),
+        };
+      })
+      .sort((a, b) => b.unseen - a.unseen || b.today_new - a.today_new || a.feed.localeCompare(b.feed)),
+  }));
 
   const lastFetched = feeds.reduce((max, feed) => Math.max(max, feed.lastFetchedAt ?? 0), 0);
   return {
-    feeds: rows,
+    categories,
     total_feeds: feeds.length,
-    total_unseen: rows.reduce((sum, row) => sum + row.unseen, 0),
+    total_unseen: categories.reduce(
+      (sum, category) => sum + category.feeds.reduce((inner, row) => inner + row.unseen, 0), 0),
     ...(isoTime(lastFetched) ? { data_as_of: isoTime(lastFetched) } : {}),
     ...(staleNote ? { data_note: staleNote } : {}),
-    note: '要看某个源更新了什么，把它的名字传给 feed；要看某段时间的更新传 period。'
+    note: '要看某个分类更新了什么传 category，某个源传 feed，某段时间传 period。'
       + '站点、拉取间隔、是否暂停这些管理信息在 manage_feeds。',
   };
 }
@@ -261,16 +342,25 @@ function pickFeed(name: string, feeds: readonly McpFeed[]): McpFeed {
 async function listItems(
   args: Record<string, unknown>,
   deps: McpToolDeps,
-  input: { feed: string; period: string; query: string },
+  input: { category: string; feed: string; period: string; query: string },
 ): Promise<unknown> {
   const staleNote = await pullDueFeeds(deps);
-  const feeds = await deps.listFeeds();
+  const [feeds, folders] = await Promise.all([deps.listFeeds(), deps.listFeedFolders()]);
+  const categories = feedCategories(folders, feeds, true);
+  const categoryOf = categoryLookup(categories);
+  const category = input.category ? pickCategory(input.category, categories) : null;
   const feed = input.feed ? pickFeed(input.feed, feeds) : null;
+  if (feed && category && categoryOf(feed.id) !== category.name) {
+    throw new McpToolError(
+      `来源「${feed.title}」不在分类「${category.name}」里，它在「${categoryOf(feed.id)}」。只传其中一个，或换成对的分类。`,
+    );
+  }
   const range = input.period ? parsePeriod(input.period) : null;
   const status = statusesArg(asString(args.status), Boolean(input.period));
 
   const items = await deps.listFeedItems({
     ...(feed ? { feedId: feed.id } : {}),
+    ...(category && !feed ? { feedIds: category.feeds.map(member => member.id) } : {}),
     ...(status.statuses ? { statuses: status.statuses } : {}),
     ...(range ? { since: range.since, until: range.until } : {}),
     ...(input.query ? { query: input.query } : {}),
@@ -281,11 +371,12 @@ async function listItems(
   const feedName = new Map(feeds.map(item => [item.id, item.title]));
   const topicOf = await topicLookup(items, deps);
   const views = items.map(item =>
-    itemView(item, id => feedName.get(id) ?? '未知来源', topicOf, detailed));
+    itemView(item, id => feedName.get(id) ?? '未知来源', categoryOf, topicOf, detailed));
   const page = truncateList(views, LIST_LIMIT, '加 feed 或 period 缩小范围');
 
   return {
     filter: {
+      ...(category ? { category: category.name } : {}),
       ...(feed ? { feed: feed.title } : {}),
       ...(range ? { period: range.label } : {}),
       ...(input.query ? { query: input.query } : {}),
@@ -354,9 +445,13 @@ async function readItem(
   const feeds = await deps.listFeeds();
   const body = await resolveBody(item, deps);
 
-  // 读完标已看，与 app 里的未看蓝点同一个口径（列清单那两档一个字都不改）
+  // 读完标已看，与 app 里的未看蓝点同一个口径（列清单那两档一个字都不改）；
+  // mark_seen: false 只读不改（定时任务写速递时细看一篇，不该替用户把它标成看过）
+  const markSeen = args.mark_seen === undefined && args.markSeen === undefined
+    ? true
+    : boolArg(args.mark_seen ?? args.markSeen);
   let seenNote: string | undefined;
-  if (item.status === 'unseen') {
+  if (markSeen && item.status === 'unseen') {
     await deps.setFeedItemStatus(item.id, 'seen');
     seenNote = '这一条已标为已看。';
   }
@@ -378,26 +473,122 @@ async function readItem(
   };
 }
 
+// ── 第 4 档：信息速递的素材 ─────────────────────────────────────────────────
+
+/** 第 4 档与其它参数互斥：传了的照实说一句忽略了 */
+const NON_DIGEST_ARGS = ['category', 'feed', 'period', 'query', 'status', 'item', 'offset', 'max_chars', 'mark_seen'];
+
+/** 一条条目的摘录：正文（没有就摘要）去 HTML，最多 1500 字 */
+function excerptOf(item: McpFeedItem): string {
+  return clip(toPlainText(item.contentHtml || item.summary || ''), DIGEST_EXCERPT_CHARS);
+}
+
+/**
+ * 素材档：这次窗口里的全部条目按分类分好组（顺序同第 1 档，「未分类」最后，空组不出），附主题介绍、
+ * 上一份速递的提要、今天是否已有速递、写作规则。**不改任何条目的状态。**
+ */
+async function digestMaterial(
+  args: Record<string, unknown>,
+  deps: McpToolDeps,
+  now: number = Date.now(),
+): Promise<unknown> {
+  const ignored = NON_DIGEST_ARGS.filter(name => args[name] !== undefined && args[name] !== '');
+  const staleNote = await pullDueFeeds(deps);
+  const date = localDate(now);
+  const [digests, feeds, folders, intro] = await Promise.all([
+    deps.listDigests(),
+    deps.listFeeds(),
+    deps.listFeedFolders(),
+    deps.readTopicIntro(),
+  ]);
+  const { prev, window, items } = await loadDigestWindow(date, digests, deps, now);
+  const today = digests.find(entry => entry.date === date);
+
+  // 超出上限按到达时间取最新的那些
+  const kept = items.length > DIGEST_ITEM_CAP
+    ? [...items].sort((a, b) => b.fetchedAt - a.fetchedAt).slice(0, DIGEST_ITEM_CAP)
+    : items;
+  const feedName = new Map(feeds.map(feed => [feed.id, feed.title]));
+  const groups = feedCategories(folders, feeds)
+    .map(category => {
+      const members = new Set(category.feeds.map(feed => feed.id));
+      return {
+        category: category.name,
+        items: kept
+          .filter(item => members.has(item.feedId))
+          .sort((a, b) => itemTime(b) - itemTime(a))
+          .map(item => ({
+            item: feedItemShortId(item.id),
+            title: item.title,
+            feed: feedName.get(item.feedId) ?? '未知来源',
+            ...(isoTime(item.publishedAt ?? undefined) ? { published_at: isoTime(item.publishedAt ?? undefined) } : {}),
+            excerpt: excerptOf(item),
+          })),
+      };
+    })
+    .filter(group => group.items.length > 0);
+
+  const previousText = prev ? await deps.readDigest(prev.date) : null;
+  const outline = previousText !== null && prev ? digestOutline(parseDigestFile(previousText, prev.date).body) : null;
+
+  const notes: string[] = [];
+  if (today?.meta.editedByUser) notes.push('用户已编辑过今天的速递，不要再写，告诉用户今天的速递他已经改过了。');
+  if (items.length === 0) {
+    notes.push(`这次窗口里没有新的条目：只写一句「${EMPTY_DIGEST_TEXT}」交给 write_feed_digest。`);
+  } else if (kept.length < items.length) {
+    notes.push(`窗口里有 ${items.length} 条，按到达时间只给了最新的 ${DIGEST_ITEM_CAP} 条。`);
+  }
+  if (ignored.length > 0) notes.push(`digest 档不看其它参数，这次忽略了：${ignored.join('、')}。`);
+  notes.push(
+    '照 rules 写好正文交给 write_feed_digest（不传 date 就是今天）。这一档不改任何条目的状态；'
+    + '要细看某一篇，用 check_feeds 的 item 并传 mark_seen: false。',
+  );
+
+  return {
+    date,
+    window: { start: new Date(window.start).toISOString(), end: new Date(window.end).toISOString() },
+    item_count: kept.length,
+    groups,
+    topic_intro: intro?.trim() || '还没有主题介绍文档（wiki 根的「主题介绍.md」），关联研究主题时只能凭主题名判断。',
+    previous: outline && prev
+      ? { date: prev.date, summary: outline.summary, sections: outline.sections }
+      : '这是第一份速递，没有上一份可对照。',
+    today_exists: {
+      exists: Boolean(today),
+      edited_by_user: Boolean(today?.meta.editedByUser),
+    },
+    rules: DIGEST_WRITING_RULES,
+    ...(staleNote ? { data_note: staleNote } : {}),
+    note: notes.join(''),
+  };
+}
+
 // ── 入口 ────────────────────────────────────────────────────────────────────
 
 /**
- * 订阅内容的三档：更新概览 → 条目清单 → 读一篇。传了 item 就是第 3 档（读一篇是更具体的
- * 意图），其余参数任传其一走第 2 档，什么都不传是第 1 档。
+ * 订阅内容的四档：更新概览 → 条目清单 → 读一篇，外加速递素材。传了 digest 就是第 4 档（与其它参数
+ * 互斥，其它的忽略并注明）；传了 item 是第 3 档（读一篇是更具体的意图）；其余参数任传其一走第 2 档，
+ * 什么都不传是第 1 档。
  */
 export async function checkFeeds(
   args: Record<string, unknown>,
   deps: McpToolDeps,
 ): Promise<unknown> {
+  if (boolArg(args.digest)) return digestMaterial(args, deps);
+
   const item = asString(args.item).trim();
   if (item) return readItem(item, args, deps);
 
-  const feed = asString(args.feed).trim();
-  const period = asString(args.period).trim();
-  const query = asString(args.query).trim();
-  if (feed || period || query) return listItems(args, deps, { feed, period, query });
+  const input = {
+    category: asString(args.category).trim(),
+    feed: asString(args.feed).trim(),
+    period: asString(args.period).trim(),
+    query: asString(args.query).trim(),
+  };
+  if (input.category || input.feed || input.period || input.query) return listItems(args, deps, input);
 
   // 只传了 status 也算第 2 档：「有哪些已收录的」问的是条目，不是概览
-  if (asString(args.status).trim()) return listItems(args, deps, { feed, period, query });
+  if (asString(args.status).trim()) return listItems(args, deps, input);
 
   return overview(deps);
 }

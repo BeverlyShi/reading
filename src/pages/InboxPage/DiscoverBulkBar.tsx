@@ -34,7 +34,7 @@ export function DiscoverBulkBar({ rows, folders, onClear }: {
       <TopicPicker
         folders={folders}
         current={undefined}
-        hint={mixed ? '订阅到哪个主题（已订阅的会跳过）' : '订阅到哪个主题'}
+        hint={mixed ? '订阅到哪个分类（已订阅的会跳过）' : '订阅到哪个分类'}
         open={picking}
         onOpenChange={setPicking}
         onPick={folderId => { onClear(); void followToTopic(toFollow, folderId); }}

@@ -11,16 +11,20 @@ function PopoverTrigger({ ...props }: PopoverPrimitive.Trigger.Props) {
 
 function PopoverContent({
   className,
+  positionerClassName,
   side = "bottom",
   align = "end",
   sideOffset = 8,
   ...props
 }: PopoverPrimitive.Popup.Props &
-  Pick<PopoverPrimitive.Positioner.Props, "side" | "align" | "sideOffset">) {
+  Pick<PopoverPrimitive.Positioner.Props, "side" | "align" | "sideOffset"> & {
+    /** 定位层的额外样式（如锚点被藏起来时整块不显示：data-[anchor-hidden]:hidden） */
+    positionerClassName?: string
+  }) {
   return (
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Positioner
-        className="isolate z-50 outline-none"
+        className={cn("isolate z-50 outline-none", positionerClassName)}
         side={side}
         align={align}
         sideOffset={sideOffset}

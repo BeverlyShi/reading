@@ -1,16 +1,18 @@
 /**
- * check_feeds：订阅内容的三档（更新概览 / 条目清单 / 读一篇）。
+ * check_feeds：订阅内容的四档（按分类的更新概览 / 条目清单 / 读一篇 / 速递素材）。
  *
- * 覆盖：不传参给概览（有未看的排前、总计、app 没开时注明数据截至上次拉取）、传 feed/period/query
- * 走清单（模糊匹配不命中给候选、period 把 status 放宽成 all、截断尾行、已收录带主题名、
- * 列清单不改状态）、传 item 读全文（库里有全文直接用、没有就现抓并回写、app 没开退回摘要、
- * 读完标已看、短 ID 不唯一给候选），以及 period 解析本身。
+ * 覆盖：不传参给概览（按分类分组、未分类最后、分类内有未看的排前、总计、app 没开时注明数据截至
+ * 上次拉取）、传 category/feed/period/query 走清单（分类模糊匹配与「未分类」、每条带分类、模糊匹配
+ * 不命中给候选、period 把 status 放宽成 all、截断尾行、已收录带主题名、列清单不改状态）、传 item
+ * 读全文（库里有全文直接用、没有就现抓并回写、app 没开退回摘要、读完标已看、mark_seen:false 不改
+ * 状态、短 ID 不唯一给候选）、传 digest 拿速递素材（按分类分组、摘录、主题介绍、上一份提要、
+ * 今天已编辑、空窗口、上限 80、不改状态、忽略其它参数），以及 period 解析本身。
  */
 
 import { describe, it, expect, vi } from 'vitest';
 
-import { checkFeeds, parsePeriod } from '../checkFeeds.js';
-import { McpToolError } from '../types.js';
+import { checkFeeds, feedCategories, parsePeriod } from '../checkFeeds.js';
+import { McpToolError, type McpDigestEntry, type McpFeedFolder } from '../types.js';
 import { book, deps, feed, feedItem, topic } from './stubs.js';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -19,10 +21,30 @@ const NOW = new Date(2026, 8, 21, 10, 0, 0).getTime();
 const midnight = (offsetDays: number) => new Date(2026, 8, 21 + offsetDays).getTime();
 
 const feeds = [
-  feed({ id: 'f1', title: 'Latent Space', lastFetchedAt: 1_700_000_000_000 }),
-  feed({ id: 'f2', title: 'Anthropic 工程博客' }),
+  feed({ id: 'f1', title: 'Latent Space', lastFetchedAt: 1_700_000_000_000, folderId: 'd1' }),
+  feed({ id: 'f2', title: 'Anthropic 工程博客', folderId: 'd1' }),
   feed({ id: 'f3', title: 'Anthropic 新闻', lastError: 'HTTP 503' }),
+  feed({ id: 'f4', title: '雪球', folderId: 'd2' }),
 ];
+/** 侧栏顺序：投资在前；「空分类」一个源都没有 */
+const folders: McpFeedFolder[] = [
+  { id: 'd1', name: 'AI科技', position: 1 },
+  { id: 'd2', name: '投资', position: 0 },
+  { id: 'd3', name: '空分类', position: 2 },
+];
+
+describe('feedCategories', () => {
+  it('分类按侧栏顺序、同名并成一个、未分类最后、空分类默认不出；指向已删分类的源算未分类', () => {
+    const twins: McpFeedFolder[] = [...folders, { id: 'd4', name: 'AI科技', position: 3 }];
+    const list = feedCategories(twins, [...feeds, feed({ id: 'f5', folderId: 'd4' }), feed({ id: 'f6', folderId: 'gone' })]);
+    expect(list.map(category => [category.name, category.feeds.map(item => item.id)])).toEqual([
+      ['投资', ['f4']],
+      ['AI科技', ['f1', 'f2', 'f5']],
+      ['未分类', ['f3', 'f6']],
+    ]);
+    expect(feedCategories(folders, feeds, true).map(category => category.name)).toEqual(['投资', 'AI科技', '空分类', '未分类']);
+  });
+});
 
 describe('check_feeds · 第 1 档（不传参）', () => {
   const counts = [
@@ -30,27 +52,44 @@ describe('check_feeds · 第 1 档（不传参）', () => {
     { feedId: 'f2', unseen: 3, today: 2 },
     { feedId: 'f3', unseen: 1, today: 0 },
   ];
+  type Overview = {
+    categories: Array<{ category: string; feeds: Array<Record<string, unknown>> }>;
+    total_feeds: number;
+    total_unseen: number;
+    data_as_of: string;
+  };
 
-  it('有未看的排前面，给未看总数与源总数', async () => {
+  it('按分类分组（侧栏顺序、未分类最后、空分类不出），分类里有未看的排前面，给未看总数与源总数', async () => {
     const result = await checkFeeds({}, deps({
       listFeeds: async () => feeds,
+      listFeedFolders: async () => folders,
       countFeedUpdates: async () => counts,
-    })) as { feeds: Array<Record<string, unknown>>; total_feeds: number; total_unseen: number };
+    })) as Overview;
 
-    expect(result.feeds.map(row => row.feed)).toEqual(['Anthropic 工程博客', 'Anthropic 新闻', 'Latent Space']);
-    expect(result.feeds[0]).toMatchObject({ unseen: 3, today_new: 2 });
-    expect(result.total_feeds).toBe(3);
+    expect(result.categories.map(group => [group.category, group.feeds.map(row => row.feed)])).toEqual([
+      ['投资', ['雪球']],
+      ['AI科技', ['Anthropic 工程博客', 'Latent Space']],
+      ['未分类', ['Anthropic 新闻']],
+    ]);
+    expect(result.categories[1].feeds[0]).toMatchObject({ unseen: 3, today_new: 2 });
+    expect(result.total_feeds).toBe(4);
     expect(result.total_unseen).toBe(4);
   });
 
   it('拉取失败的源带失败标记，数据截至时间取最近一次拉取', async () => {
     const result = await checkFeeds({}, deps({
       listFeeds: async () => feeds,
+      listFeedFolders: async () => folders,
       countFeedUpdates: async () => counts,
-    })) as { feeds: Array<Record<string, unknown>>; data_as_of: string };
+    })) as Overview;
 
-    expect(result.feeds.find(row => row.feed === 'Anthropic 新闻')!.failing).toContain('HTTP 503');
+    expect(result.categories[2].feeds[0].failing).toContain('HTTP 503');
     expect(result.data_as_of).toBe(new Date(1_700_000_000_000).toISOString());
+  });
+
+  it('一个分类都没有时全部算未分类', async () => {
+    const result = await checkFeeds({}, deps({ listFeeds: async () => feeds })) as Overview;
+    expect(result.categories.map(group => group.category)).toEqual(['未分类']);
   });
 
   it('app 没开（依赖里没有拉新这件事）→ 注明数据截至上次拉取', async () => {
@@ -76,7 +115,7 @@ describe('check_feeds · 第 1 档（不传参）', () => {
       refreshDueFeeds: async () => { throw new Error('超时'); },
     })) as { data_note: string; total_feeds: number };
 
-    expect(result.total_feeds).toBe(3);
+    expect(result.total_feeds).toBe(4);
     expect(result.data_note).toContain('数据截至上次拉取');
   });
 });
@@ -91,6 +130,7 @@ describe('check_feeds · 第 2 档（feed / period / query）', () => {
   ];
   const listing = (patch = {}) => deps({
     listFeeds: async () => feeds,
+    listFeedFolders: async () => folders,
     listFeedItems: async () => items,
     listBooks: async () => [book({ id: 'b1', topicId: 't1' })],
     listTopics: async () => [topic({ id: 't1', name: 'Harness' })],
@@ -103,9 +143,42 @@ describe('check_feeds · 第 2 档（feed / period / query）', () => {
     };
 
     expect(result.count).toBe(2);
-    expect(result.items[0]).toMatchObject({ item: 'aaaa1111', title: '一篇新的', feed: 'Anthropic 工程博客', status: '未看' });
+    expect(result.items[0]).toMatchObject({
+      item: 'aaaa1111', title: '一篇新的', feed: 'Anthropic 工程博客', category: 'AI科技', status: '未看',
+    });
     expect(result.items[1].status).toBe('已收录 · Harness');
     expect(result.items[1].link).toBeUndefined();
+  });
+
+  it('category 按分类名模糊匹配，筛这个分类下的全部源，可与 period 叠加', async () => {
+    const listFeedItems = vi.fn().mockResolvedValue([]);
+    const result = await checkFeeds({ category: 'ai', period: 'today' }, listing({ listFeedItems })) as {
+      filter: Record<string, unknown>;
+    };
+    expect(listFeedItems.mock.calls[0][0]).toMatchObject({ feedIds: ['f1', 'f2'], since: expect.any(Number) });
+    expect(listFeedItems.mock.calls[0][0].feedId).toBeUndefined();
+    expect(result.filter).toMatchObject({ category: 'AI科技', period: '今天' });
+  });
+
+  it('category 传「未分类」→ 没归分类的源；分类下一个源都没有 → 空组', async () => {
+    const listFeedItems = vi.fn().mockResolvedValue([]);
+    await checkFeeds({ category: '未分类' }, listing({ listFeedItems }));
+    expect(listFeedItems.mock.calls[0][0]).toMatchObject({ feedIds: ['f3'] });
+    await checkFeeds({ category: '空分类' }, listing({ listFeedItems }));
+    expect(listFeedItems.mock.calls[1][0]).toMatchObject({ feedIds: [] });
+  });
+
+  it('category 不命中 → 给相近的分类名与现有分类', async () => {
+    await expect(checkFeeds({ category: 'AI 科技' }, listing()))
+      .rejects.toThrow(/没有叫「AI 科技」的分类，相近的有：AI科技[\s\S]*现有分类：投资、AI科技、空分类、未分类/);
+  });
+
+  it('category 与 feed 叠加：源不在这个分类里就说它在哪', async () => {
+    await expect(checkFeeds({ category: '投资', feed: 'Latent' }, listing()))
+      .rejects.toThrow(/「Latent Space」不在分类「投资」里，它在「AI科技」/);
+    const listFeedItems = vi.fn().mockResolvedValue([]);
+    await checkFeeds({ category: 'AI科技', feed: 'Latent' }, listing({ listFeedItems }));
+    expect(listFeedItems.mock.calls[0][0]).toMatchObject({ feedId: 'f1' });
   });
 
   it('detailed 才给原文链接', async () => {
@@ -214,6 +287,16 @@ describe('check_feeds · 第 3 档（item）', () => {
     expect(result.status_note).toContain('已标为已看');
   });
 
+  it('mark_seen: false 只读不改状态（写速递时细看一篇）', async () => {
+    const setFeedItemStatus = vi.fn();
+    const result = await checkFeeds({ item: 'cccc3333', mark_seen: false }, reading({ setFeedItemStatus })) as {
+      text: string; status_note?: string;
+    };
+    expect(result.text).toBe('第一段\n\n第二段');
+    expect(setFeedItemStatus).not.toHaveBeenCalled();
+    expect(result.status_note).toBeUndefined();
+  });
+
   it('已经看过的不重复写状态', async () => {
     const setFeedItemStatus = vi.fn();
     await checkFeeds({ item: 'cccc3333' }, reading({
@@ -287,6 +370,135 @@ describe('check_feeds · 第 3 档（item）', () => {
     const refreshDueFeeds = vi.fn();
     await checkFeeds({ item: 'cccc3333' }, reading({ refreshDueFeeds }));
     expect(refreshDueFeeds).not.toHaveBeenCalled();
+  });
+});
+
+describe('check_feeds · 第 4 档（digest）', () => {
+  const HOUR = 60 * 60 * 1000;
+  const now = Date.now();
+  const latest = now - HOUR;
+  const today = (() => {
+    const date = new Date(now);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  })();
+  const yesterday: McpDigestEntry = {
+    date: '2000-01-01',
+    meta: {
+      date: '2000-01-01', windowStart: null, windowEnd: latest - 10 * HOUR, generatedAt: null,
+      generator: 'claude-scheduled', editedByUser: false,
+    },
+  };
+  const windowed = [
+    feedItem({
+      id: 'aaaa1111-x', feedId: 'f2', title: 'AI 新闻', fetchedAt: latest - 2 * HOUR, publishedAt: latest - 3 * HOUR,
+      contentHtml: `<p>${'长'.repeat(2000)}</p>`,
+    }),
+    feedItem({ id: 'bbbb2222-x', feedId: 'f4', title: '投资周报', fetchedAt: latest, summary: '一句摘要' }),
+    feedItem({ id: 'cccc3333-x', feedId: 'f3', title: '未分类那篇', fetchedAt: latest - HOUR }),
+    feedItem({ id: 'dddd4444-x', feedId: 'f1', title: '删掉的', fetchedAt: latest - HOUR, status: 'ignored' }),
+    feedItem({ id: 'eeee5555-x', feedId: 'f1', title: '补抓的旧文', fetchedAt: latest - HOUR, publishedAt: latest - 100 * HOUR }),
+  ];
+  const material = (patch = {}) => deps({
+    listFeeds: async () => feeds,
+    listFeedFolders: async () => folders,
+    listDigests: async () => [yesterday],
+    readDigest: async date => (date === '2000-01-01'
+      ? '---\nkind: digest\n---\n昨天的总结[[feed:zzzz]]。\n\n## AI科技\n头一句。第二句。\n'
+      : null),
+    readTopicIntro: async () => '# 主题介绍\n- [[美债]]：利率\n',
+    latestFeedItemFetchedAt: async () => latest,
+    listFeedItemsFetchedBetween: async () => windowed,
+    ...patch,
+  });
+  type Material = {
+    date: string;
+    window: { start: string; end: string };
+    item_count: number;
+    groups: Array<{ category: string; items: Array<Record<string, string>> }>;
+    topic_intro: string;
+    previous: { date: string; summary: string; sections: unknown[] } | string;
+    today_exists: { exists: boolean; edited_by_user: boolean };
+    rules: string[];
+    note: string;
+  };
+
+  it('窗口内条目按分类分组（侧栏顺序、未分类最后、空组不出），排除已删除与历史补抓', async () => {
+    const listFeedItemsFetchedBetween = vi.fn().mockResolvedValue(windowed);
+    const result = await checkFeeds({ digest: true }, material({ listFeedItemsFetchedBetween })) as Material;
+
+    expect(listFeedItemsFetchedBetween).toHaveBeenCalledWith(latest - 10 * HOUR, latest);
+    expect(result.date).toBe(today);
+    expect(result.window).toEqual({
+      start: new Date(latest - 10 * HOUR).toISOString(), end: new Date(latest).toISOString(),
+    });
+    expect(result.groups.map(group => [group.category, group.items.map(item => item.item)])).toEqual([
+      ['投资', ['bbbb2222']],
+      ['AI科技', ['aaaa1111']],
+      ['未分类', ['cccc3333']],
+    ]);
+    expect(result.item_count).toBe(3);
+    expect(result.groups[1].items[0]).toMatchObject({ title: 'AI 新闻', feed: 'Anthropic 工程博客' });
+    expect(result.groups[1].items[0].published_at).toBe(new Date(latest - 3 * HOUR).toISOString());
+    expect([...result.groups[1].items[0].excerpt]).toHaveLength(1501);
+    expect(result.groups[0].items[0].excerpt).toBe('一句摘要');
+  });
+
+  it('附主题介绍、上一份的提要（去角标）、今天是否已有、写作规则', async () => {
+    const result = await checkFeeds({ digest: true }, material()) as Material;
+    expect(result.topic_intro).toContain('[[美债]]');
+    expect(result.previous).toEqual({
+      date: '2000-01-01', summary: '昨天的总结。', sections: [{ heading: 'AI科技', first: '头一句。' }],
+    });
+    expect(result.today_exists).toEqual({ exists: false, edited_by_user: false });
+    expect(result.rules.join('')).toMatch(/\[\[feed:短ID\]\]/);
+    expect(result.note).toMatch(/write_feed_digest/);
+  });
+
+  it('不改任何条目的状态，app 在跑时先拉新', async () => {
+    const setFeedItemStatus = vi.fn();
+    const refreshDueFeeds = vi.fn().mockResolvedValue(undefined);
+    await checkFeeds({ digest: true }, material({ setFeedItemStatus, refreshDueFeeds }));
+    expect(setFeedItemStatus).not.toHaveBeenCalled();
+    expect(refreshDueFeeds).toHaveBeenCalledWith(10_000);
+  });
+
+  it('今天的速递用户编辑过 → note 里直说不要再写', async () => {
+    const edited: McpDigestEntry = { date: today, meta: { ...yesterday.meta, date: today, editedByUser: true } };
+    const result = await checkFeeds({ digest: true }, material({ listDigests: async () => [yesterday, edited] })) as Material;
+    expect(result.today_exists).toEqual({ exists: true, edited_by_user: true });
+    expect(result.note).toMatch(/用户已编辑过今天的速递，不要再写/);
+  });
+
+  it('空窗口 → groups 为空，note 说只写一句', async () => {
+    const result = await checkFeeds({ digest: true }, material({
+      latestFeedItemFetchedAt: async () => latest - 20 * HOUR,
+    })) as Material;
+    expect(result.groups).toEqual([]);
+    expect(result.note).toMatch(/只写一句「今天没有新的动态」/);
+  });
+
+  it('首份没有上一份，也没有主题介绍时说清楚', async () => {
+    const result = await checkFeeds({ digest: true }, material({
+      listDigests: async () => [],
+      readTopicIntro: async () => null,
+    })) as Material;
+    expect(result.previous).toMatch(/第一份速递/);
+    expect(result.topic_intro).toMatch(/还没有主题介绍/);
+  });
+
+  it('超过 80 条按到达时间取最新的 80 条并注明', async () => {
+    const many = Array.from({ length: 90 }, (_, i) =>
+      feedItem({ id: `m${String(i).padStart(7, '0')}`, feedId: 'f2', fetchedAt: latest - (90 - i) * 1000 }));
+    const result = await checkFeeds({ digest: true }, material({ listFeedItemsFetchedBetween: async () => many })) as Material;
+    expect(result.item_count).toBe(80);
+    expect(result.groups[0].items.some(item => item.item === 'm0000000')).toBe(false);
+    expect(result.note).toMatch(/窗口里有 90 条，按到达时间只给了最新的 80 条/);
+  });
+
+  it('与其它参数互斥：传了的注明忽略', async () => {
+    const result = await checkFeeds({ digest: true, feed: 'Latent', item: 'aaaa' }, material()) as Material;
+    expect(result.note).toMatch(/忽略了：feed、item/);
   });
 });
 

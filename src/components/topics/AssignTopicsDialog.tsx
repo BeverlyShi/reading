@@ -18,6 +18,7 @@ import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import { deleteFile } from '@/services/wiki/wikiService';
 import { createTopicFile, isValidTopicTitle, TITLE_RULE_MESSAGE } from '@/services/topics/createTopic';
 import { moveBooksToTopic, revertBooksTopics } from '@/services/topics/setBooksTopics';
+import { dropTopicIntros } from '@/services/topics/topicIntro';
 import { useBookStore } from '@/stores/bookStore';
 import { useTopicPinsStore } from '@/stores/topicPinsStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
@@ -225,7 +226,7 @@ export function NewTopicWithBooksDialog({ bookIds, initialTitle = '', initialSta
   const root = useWikiStore(s => s.root);
   const refreshTree = useWikiStore(s => s.refreshTree);
 
-  const create = async (title: string, status: QuestionStatus): Promise<boolean> => {
+  const create = async (title: string, intro: string, status: QuestionStatus): Promise<boolean> => {
     if (!root || !bookIds) return false;
     if (!isValidTopicTitle(title)) {
       toast.error(TITLE_RULE_MESSAGE);
@@ -236,7 +237,7 @@ export function NewTopicWithBooksDialog({ bookIds, initialTitle = '', initialSta
       await useWikiIndexStore.getState().refresh();
     };
     try {
-      const rel = await createTopicFile(root, title, status, bookIds);
+      const rel = await createTopicFile(root, title, status, bookIds, { intro });
       // 单一归属：资料从原来的主题摘掉（新主题里已经写好，不再动它）
       const moved = await moveBooksToTopic(root, bookIds, rel);
       await refreshAll();
@@ -249,6 +250,7 @@ export function NewTopicWithBooksDialog({ bookIds, initialTitle = '', initialSta
               try {
                 await deleteFile(root, rel);
                 if (moved.length > 0) await revertBooksTopics(root, moved);
+                await dropTopicIntros(root, [title]).catch(() => { /* 简介行删不掉不影响撤销 */ });
                 useTopicPinsStore.getState().removeRel(root, rel);
                 await refreshAll();
               } catch (e) {
@@ -271,7 +273,6 @@ export function NewTopicWithBooksDialog({ bookIds, initialTitle = '', initialSta
       open={bookIds !== null}
       initialStatus={initialStatus}
       initialTitle={initialTitle}
-      bookIds={bookIds ?? undefined}
       onOpenChange={onOpenChange}
       onCreate={create}
     />

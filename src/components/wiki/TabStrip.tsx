@@ -26,6 +26,7 @@
  * 「关掉最后一个标签落回 main」全靠它；藏掉之后 DOM 少一格，拖拽落点按 domIndexToTabIndex 补回来。
  */
 
+import type { ReactNode } from 'react';
 import { Check, ChevronLeft, ChevronRight, Plus, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { pageTitleFromRel } from '@/services/wiki/refClipboard';
@@ -62,13 +63,17 @@ export interface TabAddMenu {
 }
 
 export function TabStrip({
-  pane, index, mainTitle, labelOf, hideMain, drag, split, onActivate, onClose, onCloseOthers, onCloseRight,
+  pane, index, mainTitle, mainSlot, pageActions = true, labelOf, hideMain, drag, split, onActivate, onClose, onCloseOthers, onCloseRight,
   onTogglePin, onSplit, onOpenPage, onDragStart, onBack, onForward, onClosePane, addMenu,
 }: {
   pane: Pane;
   index: WikiIndex;
   /** 宿主页标签（main）的标题由外壳给：输出页这类标题不在索引里的，只有调用方说了算 */
   mainTitle: string;
+  /** 宿主标签里画这一块而不是标题文字（订阅速递：‹ 日期 › 与日历），标签放宽到 280 */
+  mainSlot?: ReactNode;
+  /** 右键菜单里「在本页打开」「复制页面链接」：标签不是 wiki 页（订阅原文）时给 false 藏掉 */
+  pageActions?: boolean;
   /** 给了就按它起标签名；返回 null 的标签退回页面标题 */
   labelOf?: (tab: PageTab) => TabLabel | null;
   /** 主题页：宿主标签不画出来（状态机里照旧在） */
@@ -140,6 +145,8 @@ export function TabStrip({
               tab={tab}
               index={index}
               mainTitle={mainTitle}
+              mainSlot={mainSlot}
+              pageActions={pageActions}
               labelOf={labelOf}
               pane={pane}
               position={i}
@@ -219,12 +226,14 @@ function AddMenu({ menu }: { menu: TabAddMenu }) {
 }
 
 function Tab({
-  tab, index, mainTitle, labelOf, pane, position, active, split, dragging, offset, animated,
+  tab, index, mainTitle, mainSlot, pageActions, labelOf, pane, position, active, split, dragging, offset, animated,
   onActivate, onClose, onCloseOthers, onCloseRight, onTogglePin, onSplit, onOpenPage, onDragStart,
 }: {
   tab: PageTab;
   index: WikiIndex;
   mainTitle: string;
+  mainSlot?: ReactNode;
+  pageActions: boolean;
   labelOf?: (tab: PageTab) => TabLabel | null;
   pane: Pane;
   position: number;
@@ -286,11 +295,11 @@ function Tab({
           dragging && 'before:hidden',
           // 跟手的那个浮在最上层，带一层投影表示它被拎起来了
           dragging && 'bg-background text-foreground shadow-[0_8px_22px_rgba(30,41,80,0.16)]',
-          // main 不出 ✕，不用留那一格的位
-          tab.main && 'max-w-[160px]',
+          // main 不出 ✕，不用留那一格的位；带自定内容的（速递的日期切换）放宽
+          tab.main && (mainSlot ? 'max-w-[280px] pl-1.5' : 'max-w-[160px]'),
         )}
       >
-        <span className={cn('flex-1 min-w-0 truncate', active && 'font-semibold')}>{title}</span>
+        {tab.main && mainSlot ? mainSlot : <span className={cn('flex-1 min-w-0 truncate', active && 'font-semibold')}>{title}</span>}
         {!tab.main && !tab.pinned && (
           <button
             aria-label={`关闭 ${title}`}
@@ -316,9 +325,13 @@ function Tab({
         <ContextMenuSeparator />
         <ContextMenuItem disabled={!!tab.main} onClick={onTogglePin}>{tab.pinned ? '取消钉住' : '钉住'}</ContextMenuItem>
         <ContextMenuItem disabled={!!tab.main} onClick={onSplit}>{split ? '移到另一栏' : '在右侧分屏打开'}</ContextMenuItem>
-        <ContextMenuSeparator />
-        <ContextMenuItem disabled={!!tab.main} onClick={onOpenPage}>在本页打开</ContextMenuItem>
-        <ContextMenuItem onClick={() => void copyLink()}>复制页面链接</ContextMenuItem>
+        {pageActions && (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem disabled={!!tab.main} onClick={onOpenPage}>在本页打开</ContextMenuItem>
+            <ContextMenuItem onClick={() => void copyLink()}>复制页面链接</ContextMenuItem>
+          </>
+        )}
       </ContextMenuContent>
     </ContextMenu>
   );
