@@ -8,6 +8,7 @@
  * 编辑态（wikiEditorExtensions 的 NodeView）与阅读态（WikiMarkdown）共用这一份。
  */
 
+import { useCallback, useRef, useState } from 'react';
 import { BookOpen } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -29,18 +30,28 @@ export function BookCitationMark({ position, bookTitle, onOpen, onMouseDown, cla
   className?: string;
 }) {
   const label = bookCitationTitle(position, !!onOpen, bookTitle);
+  const [open, setOpenRaw] = useState(false);
+  // 触发器实际渲染成 <sup>，类型上按按钮声明只为过 PopoverTrigger 的 ref 签名；只用到 getClientRects
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  // 角标看不见（所在标签被藏起来了）时不弹：浮层没有锚点会飘到窗口左上角
+  const setOpen = useCallback((next: boolean) => {
+    if (next && !triggerRef.current?.getClientRects().length) return;
+    setOpenRaw(next);
+  }, []);
+  const go = onOpen ? (event: React.MouseEvent) => { event.preventDefault(); setOpenRaw(false); onOpen(); } : undefined;
   // 悬停浮层与订阅条目角标同一副样子（信息速递 · 批 2）：白底细边框、无阴影；第一行出处类型，第二行书名，第三行点了做什么
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         nativeButton={false}
         openOnHover
         delay={300}
+        ref={triggerRef}
         render={<sup />}
         contentEditable={false}
         aria-label={label}
         onMouseDown={onMouseDown}
-        onClick={onOpen ? (event: React.MouseEvent) => { event.preventDefault(); onOpen(); } : undefined}
+        onClick={go}
         className={cn(
           'mx-px align-super rounded-sm px-1',
           onOpen
@@ -54,7 +65,13 @@ export function BookCitationMark({ position, bookTitle, onOpen, onMouseDown, cla
       <PopoverContent
         align="start"
         side="bottom"
-        className="w-[320px] rounded-lg border border-border bg-background p-2.5 shadow-none backdrop-blur-none"
+        className={cn(
+          'w-[320px] rounded-lg border border-border bg-background p-2.5 shadow-none backdrop-blur-none',
+          onOpen && 'cursor-pointer hover:bg-muted/60',
+        )}
+        // 浮层整块可点：和点角标一样跳原文
+        onClick={go}
+        onMouseDown={(event: React.MouseEvent) => event.preventDefault()}
       >
         <div className="text-[11px] text-muted-foreground">{position ? '原文 · 摘录位置' : '原文'}</div>
         <div className="mt-1 text-xs font-semibold leading-[1.45] text-foreground line-clamp-2">{bookTitle?.trim() || '原书'}</div>
