@@ -19,7 +19,7 @@ export const BTN_SM_QUIET = 'h-7 gap-1.5 rounded-md bg-primary/10 px-2.5 text-xs
 /** .menu .opt */
 const MENU_ITEM = 'min-h-8 gap-2.5 px-2 py-1.5 text-xs';
 
-/** 复制书籍 id——写来源页 frontmatter 的 book_id 时要用（WKWebView 支持 clipboard；兜底走临时 textarea） */
+/** 复制书籍 id——写页头 book_id / book_ids 时要用（WKWebView 支持 clipboard；兜底走临时 textarea） */
 async function copyBookId(id: string) {
   try {
     await navigator.clipboard.writeText(id);

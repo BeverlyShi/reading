@@ -60,7 +60,7 @@ const DRAWER_TOOL = 'flex size-6 items-center justify-center rounded-md text-for
 /** 本篇新连上的线（与屏外那一端的指引签）闪多久 */
 const FLASH_MS = 1200;
 
-/** 详情卡第一行「分类 · 挂在哪」的后半段：主题总结挂在父主题下，内容总结与摘录挂在原书下，其他类型没有 */
+/** 详情卡第一行「分类 · 挂在哪」的后半段：主题总结挂在父主题下，摘录挂在原书下，其他类型没有 */
 export function describeAttachment(node: RelationMapNode, graph: RelationMap): string | null {
   const relations = graph.edges.flatMap(edge => edge.relations);
   const titleOf = (id: string) => graph.nodes.find(n => n.id === id)?.title ?? null;
@@ -68,14 +68,14 @@ export function describeAttachment(node: RelationMapNode, graph: RelationMap): s
     const parent = relations.find(r => r.kind === 'parent' && r.target === node.id);
     return parent ? titleOf(parent.source) : null;
   }
-  if (node.type === 'source' || node.type === 'excerpt') {
+  if (node.type === 'excerpt') {
     const book = relations.find(r => r.kind === 'book' && r.source === node.id);
     return book ? titleOf(book.target) : null;
   }
   return null;
 }
 
-/** 某节点自己 + 一层邻居（连带书与它的内容总结）：局部小图的范围、「查看关系」的取景都按它 */
+/** 某节点自己 + 一层邻居（连带邻居归属的原书）：局部小图的范围、「查看关系」的取景都按它 */
 export function knowledgeNeighborhood(graph: RelationMap, centerId: string): Set<string> {
   const result = new Set([centerId]);
   for (const edge of graph.edges) {
@@ -164,7 +164,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const compact = embedded && !!centerId;
   /** 主题工作区地图抽屉里的那张小图：卡片外观、字号反缩放、横排工具组、图例，并与下方列表悬停联动 */
   const drawer = compact && bare;
-  /** 内容总结与摘录是贴在原文旁的卫星：不进力导向（布局 hook 自己剔掉），坐标由原文派生 */
+  /** 摘录是贴在原文旁的卫星：不进力导向（布局 hook 自己剔掉），坐标由原文派生 */
   const satelliteBooks = useMemo(() => satelliteBookOf(graph), [graph]);
   const layout = useKnowledgeMapLayout(root, graph, canPrune, loading || outputEmpty);
   const positions = useMemo(() => ({ ...layout.positions, ...satellitePositions(graph, layout.positions) }), [graph, layout.positions]);

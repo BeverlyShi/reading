@@ -1,7 +1,7 @@
 /**
- * useBookTitles — 把来源页的 book_id 翻成书名（问题导向知识库 · 局部关系图）
+ * useBookTitles — 把页头里的 book_id 翻成书名（问题导向知识库 · 局部关系图）
  *
- * 关系图上的来源节点、来源页页头的「回原文」都要报书名，一屏可能有十几个 book_id，
+ * 关系图上的原文节点、概念 / 实体页尾的资料都要报书名，一屏可能有十几个 book_id，
  * 所以一次批量查（getBookDigests 只拉 id/title，不背整个书库的封面）。
  *
  * 三态由调用方自己组合：loaded 之前是「还没查回来」（先出占位），loaded 之后 titles 里

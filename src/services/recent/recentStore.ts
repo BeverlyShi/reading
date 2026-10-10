@@ -62,3 +62,22 @@ export function recordRecent(root: string | null, entry: RecentEntry): RecentEnt
   }
   return next;
 }
+
+/**
+ * 页面换了路径（内容总结迁成总结）：「最近」里指向旧 rel 的那条换成新 rel，类型一并换（总结走输出文档那一屏），
+ * 位置不变；新 rel 本来就在列表里就只留靠前的那条。
+ */
+export function renameRecentRel(root: string | null, from: string, to: RecentEntry): void {
+  const entries = readRecent(root);
+  if (!entries.some(e => (e.kind === 'wiki' || e.kind === 'outputDoc') && e.key === from)) return;
+  const next: RecentEntry[] = [];
+  for (const entry of entries) {
+    const moved = (entry.kind === 'wiki' || entry.kind === 'outputDoc') && entry.key === from ? to : entry;
+    if (!next.some(e => sameEntry(e, moved))) next.push(moved);
+  }
+  try {
+    localStorage.setItem(recentStorageKey(root), JSON.stringify(next));
+  } catch {
+    // 写不进去就算了：首页渲染时取不到旧页会直接跳过
+  }
+}

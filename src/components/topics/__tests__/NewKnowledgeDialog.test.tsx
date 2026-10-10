@@ -11,7 +11,7 @@ const files: Record<string, string> = {
   'questions/主题一.md': '---\nbook_ids: [b1]\n---\n\n',
   'questions/主题二.md': '---\nbook_ids: [b1]\n---\n\n',
   'questions/主题三.md': '---\nbook_ids: [b2]\n---\n\n',
-  'sources/来源.md': '---\nbook_id: b1\n---\n\n[[上下文工程]]',
+  '输出/来源.md': '[[book:b1]]\n\n[[上下文工程]]',
   'concepts/上下文工程.md': '正文',
   'concepts/工程.md': '正文',
   'concepts/Harness.md': '---\nbook_ids: [b2]\n---\n\n正文',

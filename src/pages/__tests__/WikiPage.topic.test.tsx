@@ -20,8 +20,8 @@ const state = vi.hoisted(() => {
     summary: '', outLinks: [], danglingLinks: [], linkNames: [], parseWarnings: [],
   };
   const index: WikiIndex = {
-    byRel: new Map(), byType: { question: [], source: [], excerpt: [], concept: [], entity: [], output: [] },
-    backlinks: new Map(), bookIdToSource: new Map(), bookIdToSources: new Map(), bookIdToExcerpts: new Map(),
+    byRel: new Map(), byType: { question: [], excerpt: [], concept: [], entity: [], output: [] },
+    backlinks: new Map(), bookIdToExcerpts: new Map(),
     warnings: [], readFailures: [],
   };
   index.byRel.set(page.rel, page);
@@ -54,7 +54,6 @@ const state = vi.hoisted(() => {
       state.calls.push('renameOutput');
       return `输出/${title}.md`;
     }),
-    createSummaryPage: vi.fn(async () => 'sources/第一本书.md'),
     createKnowledgePage: vi.fn(async (_root: string, { name }: { name: string }) => `concepts/${name}.md`),
     linkKnowledgeToBook: vi.fn(async () => true),
     unlinkKnowledgeFromBook: vi.fn(async () => true),
@@ -108,7 +107,6 @@ vi.mock('@/services/topics/createKnowledge', async () => ({
   ),
   KNOWLEDGE_LABEL: { concept: '概念', entity: '实体' },
   treeFileTitles: () => [],
-  createSummaryPage: state.createSummaryPage,
   createKnowledgePage: state.createKnowledgePage,
   linkKnowledgeToBook: state.linkKnowledgeToBook,
   unlinkKnowledgeFromBook: state.unlinkKnowledgeFromBook,
@@ -170,7 +168,6 @@ vi.mock('@/components/wiki/WikiReadingView', () => ({
 vi.mock('@/components/wiki/TopicMapDrawer', () => ({
   TopicMapList: (props: {
     onRemoveBook?: (bookId: string) => void;
-    onNewSummary?: (bookId: string) => void;
     onNewKnowledge?: (kind: 'concept' | 'entity', bookId: string) => void;
     onAddExisting?: () => void;
   }) => {
@@ -178,7 +175,6 @@ vi.mock('@/components/wiki/TopicMapDrawer', () => ({
     return (
       <>
         <button onClick={() => props.onRemoveBook?.('existing')}>移出资料</button>
-        <button onClick={() => props.onNewSummary?.('existing')}>写内容总结</button>
         <button onClick={() => props.onNewKnowledge?.('concept', 'existing')}>新建概念</button>
         <button onClick={() => props.onAddExisting?.()}>添加资料</button>
       </>
@@ -233,7 +229,6 @@ beforeEach(() => {
   state.migrateTopicNote.mockClear();
   state.doc.adoptSavedContent.mockClear();
   state.doc.review = {};
-  state.createSummaryPage.mockClear();
   state.createKnowledgePage.mockClear();
   state.linkKnowledgeToBook.mockReset();
   state.linkKnowledgeToBook.mockResolvedValue(true);
@@ -278,14 +273,13 @@ describe('WikiPage · 主题导入与导航竞态', () => {
 
   it('地图抽屉列表与关系图共用未保存草稿索引，撤销关联立即更新', () => {
     const view = render(<WikiPageView {...props()} />);
-    state.doc.fullText = serializeNativeTopic(migrateTopicMarkdown('---\nbook_ids: [new-book]\n---\n\n[[sources/文章.md]]'));
+    state.doc.fullText = serializeNativeTopic(migrateTopicMarkdown('---\nbook_ids: [new-book]\n---\n\n[[输出/文章.md]]'));
     view.rerender(<WikiPageView {...props()} />);
     const materials = state.materialsProps.mock.lastCall?.[0];
     expect(materials.topic.bookIds).toEqual(['new-book']);
     // 列表拿的是外壳交出来的地图那张图（外壳由同一份草稿索引算出）
     expect(materials.graph).toBe(state.workspace.mapGraph);
-    expect(materials.topic.linkNames).toEqual(['sources/文章.md']);
-    expect(state.readingProps.mock.lastCall?.[0].index).toBe(materials.index);
+    expect(materials.topic.linkNames).toEqual(['输出/文章.md']);
     expect(state.doc.flush).not.toHaveBeenCalled();
     expect(state.index.byRel.get(state.page.rel)?.bookIds).toEqual(['existing']);
     state.doc.fullText = '正文';
@@ -294,9 +288,9 @@ describe('WikiPage · 主题导入与导航竞态', () => {
   });
 
   it('把阅读外壳的当前预览 rel 透传给地图抽屉列表', () => {
-    state.focusedRel = 'sources/current.md';
+    state.focusedRel = '输出/current.md';
     render(<WikiPageView {...props()} />);
-    expect(state.materialsProps.mock.lastCall?.[0].focusedRel).toBe('sources/current.md');
+    expect(state.materialsProps.mock.lastCall?.[0].focusedRel).toBe('输出/current.md');
 
     state.focusedRel = null;
     const view = render(<WikiPageView {...props()} />);
@@ -917,31 +911,6 @@ describe('WikiPage · 在资料下自建页面', () => {
   beforeEach(() => {
     state.books = [existingBook];
     state.workspace.openPeek.mockImplementation(() => { state.calls.push('openPeek'); });
-  });
-
-  it('写内容总结：带书名与全库标题落盘，刷新后可编辑打开、左栏切回资料；撤销关标签、作废保存再删文件', async () => {
-    render(<WikiPageView {...props()} />);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '写内容总结' })); });
-    expect(state.createSummaryPage).toHaveBeenCalledWith(state.root, {
-      bookId: 'existing', bookTitle: '第一本书', takenTitles: expect.arrayContaining(['主题']),
-    });
-    expect(state.calls).toEqual(['refreshTree', 'refreshIndex', 'openPeek']);
-    expect(state.workspace.openPeek).toHaveBeenCalledWith('sources/第一本书.md', { editing: true });
-    expect(state.toast).toHaveBeenLastCalledWith('已新建内容总结「第一本书」', expect.anything());
-
-    await act(async () => { undoOf(state.toast.mock.lastCall)(); });
-    const match = state.workspace.closeTabs.mock.lastCall?.[0] as (rel: string) => boolean;
-    expect(match('sources/第一本书.md')).toBe(true);
-    await waitFor(() => expect(state.deleteFile).toHaveBeenCalledWith(state.root, 'sources/第一本书.md'));
-    expect(state.calls.indexOf('discardWikiWrites')).toBeLessThan(state.calls.indexOf('deleteFile'));
-  });
-
-  it('写内容总结失败：toast.error 带错误信息，不开标签', async () => {
-    state.createSummaryPage.mockRejectedValueOnce(new Error('磁盘满了'));
-    render(<WikiPageView {...props()} />);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '写内容总结' })); });
-    expect(state.toast.error).toHaveBeenCalledWith('磁盘满了');
-    expect(state.workspace.openPeek).not.toHaveBeenCalled();
   });
 
   it('新建概念：弹窗带资料，新建后关弹窗、打开即编辑；撤销删文件', async () => {

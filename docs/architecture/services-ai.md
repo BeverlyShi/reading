@@ -118,7 +118,9 @@ signal 监听器在返回 Response 时就移除了，此后的 SSE 读取不感�
 唯一、建已有的页拒绝；能写四种（主题页 / 总结页 / 概念页 / 实体页），**摘录只读**（阅读器生成、带块
 id 与位置角标），**主题文件没有正文**。页头不让模型手写 YAML，一律结构化传参后由
 `serializeWikiMeta` 序列化。app 侧只负责落盘（复用既有建页与写盘链路，`attribution` 参数让 MCP
-写入跳过 `markUserEdit`）。
+写入跳过 `markUserEdit`）。core 的「总结页」（`kind: 'source'`）仍是内容总结的旧口径：app 侧经 `createLegacySourcePage`
+落到 `sources/`，文件树一刷新就被 `useSourcePageMigration` 迁成 `输出/` 下的总结（内容总结已退役，见 data-model「内容总结迁成总结」）；
+app 的 `listWikiPages` 不再交出 `sources/` 下的页。core 侧的口径之后统一改。
 
 **撞写防护**：页面落盘后除了刷单页索引，还调 `wikiStore.noteExternalWrite(rel)` 做进程内广播；
 正开着这一页的编辑器（`useWikiDocument`）没有未保存改动就自动重载磁盘版本，脏了就挂提示条并暂停

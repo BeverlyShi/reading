@@ -1,7 +1,7 @@
 /**
  * WikiDocCard — 把一页 wiki 放进文档卡片里读写（主题工作区的非主标签、整屏阅读的标签共用，照原型 `P.pageBody`）。
  *
- * 卡片头：h1（20px / 700）+ 元信息 chip 行。内容总结与摘录页写「看原文」（内容总结另写文件路径）；
+ * 卡片头：h1（20px / 700）+ 元信息 chip 行。摘录页写「看原文」；
  * 主题总结不出 chip，一行淡色小字「主题总结 · M月D日更新 · 保存状态」，给了 fromTopic 且挂在它下面时多一枚「来自主题」
  * （只看页头 relations.parent，正文链接不算归属；主题工作区里 fromTopic 就是所在主题，不给）；其余各类带保存状态。
  * 概念 / 实体页多一条共享横幅：默认只读，点「编辑」进暖色警示态，编辑器才可写；
@@ -34,7 +34,7 @@ import { flashElement, truncateTitle } from '@/components/topics/topicVisuals';
 import { Input } from '@/components/ui/input';
 import '@/components/topics/topicHome.css';
 import {
-  CHIP, CHIP_LINK, DOC_H1, DOC_META, DocCardFrame, docTitle, ExternalWriteBar, KnowledgeBacklinks,
+  CHIP_LINK, DOC_H1, DOC_META, DocCardFrame, docTitle, ExternalWriteBar, KnowledgeBacklinks,
   SharedKnowledgeBanner,
 } from './DocCard';
 import { OutputCitations } from './OutputCitations';
@@ -73,13 +73,13 @@ export function WikiDocCard({
   names: WikiNameIndex;
   /** 当前是不是屏幕上这一页；切走就退出共享页编辑态 */
   active?: boolean;
-  /** 内容总结等非共享页的只读（资料栏开出来的侧预览）；共享页由编辑态决定；摘录页从不只读 */
+  /** 非共享页的只读（标签以只读打开）；共享页由编辑态决定 */
   readOnly?: boolean;
   onFocusIn?: () => void;
   /** 正文里的 wiki 链接、「被输出引用」 */
   onOpenPeek: OpenPeek;
   onOpenBook?: OpenBook;
-  /** 内容总结与摘录页的「看原文」（不带位置，就是打开这份资料的原文） */
+  /** 摘录页的「看原文」（不带位置，就是打开这份资料的原文） */
   onOpenOriginal?: (bookId: string) => void;
   /** 共享横幅里的主题 chip */
   onOpenTopic: (rel: string) => void;
@@ -274,8 +274,7 @@ export function WikiDocCard({
             <h1 className={DOC_H1}>{docTitle(page, books)}</h1>
           )}
           <div className={DOC_META}>
-            {page.type === 'source' && <span className={CHIP} title={rel}><span className="truncate">{rel}</span></span>}
-            {(page.type === 'source' || page.type === 'excerpt') && page.bookId && onOpenOriginal && (
+            {page.type === 'excerpt' && page.bookId && onOpenOriginal && (
               <button type="button" onClick={() => onOpenOriginal(page.bookId!)} className={CHIP_LINK}>
                 <BookOpen aria-hidden="true" className="size-2.5" /><span>看原文</span>
               </button>

@@ -24,10 +24,10 @@ const files: Record<string, string> = {
   '输出/甲总结.md': page('relations:\n  parent: [甲主题]', '[[独占概念]] [[共享概念]] [[独占实体]]'),
   '输出/乙总结.md': page('relations:\n  parent: [乙主题]', '[[共享概念]]'),
   '输出/散稿.md': page('', '[[散稿概念]]'),
-  'sources/书一总结.md': page('book_id: b1'),
-  'sources/书二总结.md': page('book_id: b2'),
-  'sources/书三总结.md': page('book_id: b3'),
-  'sources/书四总结.md': page('book_id: b4', '[[散稿概念]]'),
+  'excerpts/书一总结.md': page('book_id: b1'),
+  'excerpts/书二总结.md': page('book_id: b2'),
+  'excerpts/书三总结.md': page('book_id: b3'),
+  'excerpts/书四总结.md': page('book_id: b4', '[[散稿概念]]'),
   'excerpts/书一摘录.md': page('book_id: b1'),
   'concepts/独占概念.md': page(),
   'concepts/共享概念.md': page(),
@@ -39,7 +39,7 @@ const files: Record<string, string> = {
 };
 
 describe('topicMembers / nodeTopics', () => {
-  it('原文可同时在两个主题；挂主题的总结只在父主题；内容总结与摘录跟着原文走', async () => {
+  it('原文可同时在两个主题；挂主题的总结只在父主题；摘录跟着原文走', async () => {
     const graph = await build(files);
     const members = topicMembers(graph);
     const topics = nodeTopics(graph);
@@ -51,10 +51,10 @@ describe('topicMembers / nodeTopics', () => {
     expect(topics.get(id('输出/甲总结.md'))).toEqual([A]);
     expect(topics.get(id('输出/乙总结.md'))).toEqual([B]);
     expect(topics.has(id('输出/散稿.md'))).toBe(false);
-    expect(topics.get(id('sources/书一总结.md'))).toEqual([A]);
+    expect(topics.get(id('excerpts/书一总结.md'))).toEqual([A]);
     expect(topics.get(id('excerpts/书一摘录.md'))).toEqual([A]);
-    expect(topics.get(id('sources/书二总结.md'))).toEqual(expect.arrayContaining([A, B]));
-    expect(topics.has(id('sources/书三总结.md'))).toBe(false);
+    expect(topics.get(id('excerpts/书二总结.md'))).toEqual(expect.arrayContaining([A, B]));
+    expect(topics.has(id('excerpts/书三总结.md'))).toBe(false);
     expect(members.get(id('questions/空主题.md'))).toEqual(new Set());
     for (const set of members.values()) for (const topic of [A, B]) expect(set.has(topic)).toBe(false);
   });
@@ -89,7 +89,7 @@ describe('mapPlacement', () => {
     '输出/两头.md': page('', '[[甲总结]] [[乙总结]]'),
     '输出/成对.md': page('', '[[成对概念]]'),
     'concepts/成对概念.md': page(),
-    'sources/书五总结.md': page('book_id: b5', '[[独占概念]]'),
+    'excerpts/书五总结.md': page('book_id: b5', '[[独占概念]]'),
   };
   const placements = async () => mapPlacement(await build(placementFiles, [{ id: 'b5', title: '书五' }]));
 
@@ -124,7 +124,7 @@ describe('mapPlacement', () => {
   it('卫星连出去的线算原文的；卫星与主题本身不在结果里', async () => {
     const placed = await placements();
     expect(placed.get('book:b5')).toEqual({ kind: 'near', topic: A });
-    for (const satellite of ['sources/书一总结.md', 'sources/书五总结.md', 'excerpts/书一摘录.md']) expect(placed.has(id(satellite))).toBe(false);
+    for (const satellite of ['excerpts/书一总结.md', 'excerpts/书五总结.md', 'excerpts/书一摘录.md']) expect(placed.has(id(satellite))).toBe(false);
     expect(placed.has(A)).toBe(false);
   });
 });
@@ -134,12 +134,12 @@ describe('regionAssignment / orphanNodes', () => {
     const graph = await build(files);
     const assigned = regionAssignment(graph);
     expect(assigned.get('book:b1')).toBe(A);
-    expect(assigned.get(id('sources/书一总结.md'))).toBe(A);
+    expect(assigned.get(id('excerpts/书一总结.md'))).toBe(A);
     expect(assigned.get(id('excerpts/书一摘录.md'))).toBe(A);
     expect(assigned.get(id('concepts/独占概念.md'))).toBe(A);
     expect(assigned.get(id('输出/乙总结.md'))).toBe(B);
     expect(assigned.has('book:b2')).toBe(false);
-    expect(assigned.has(id('sources/书二总结.md'))).toBe(false);
+    expect(assigned.has(id('excerpts/书二总结.md'))).toBe(false);
     expect(assigned.has(id('concepts/共享概念.md'))).toBe(false);
     expect(assigned.has(id('concepts/跨书概念.md'))).toBe(false);
     expect(assigned.has(id('concepts/孤立概念.md'))).toBe(false);
@@ -150,8 +150,8 @@ describe('regionAssignment / orphanNodes', () => {
     expect(orphans.has(id('concepts/孤立概念.md'))).toBe(true);
     expect(orphans.has('book:b3')).toBe(true);
     expect(orphans.has('book:b4')).toBe(false);
-    expect(orphans.has(id('sources/书四总结.md'))).toBe(false);
-    expect(orphans.has(id('sources/书三总结.md'))).toBe(false);
+    expect(orphans.has(id('excerpts/书四总结.md'))).toBe(false);
+    expect(orphans.has(id('excerpts/书三总结.md'))).toBe(false);
     expect(orphans.has(id('输出/散稿.md'))).toBe(false);
     expect(orphans.has(id('concepts/散稿概念.md'))).toBe(false);
     expect(orphans.has('book:b1')).toBe(false);

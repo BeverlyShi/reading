@@ -12,7 +12,7 @@
  * 不进审查流——落盘后由 noteUserSave 把快照一并推到新内容，否则纯内容比对会把用户
  * 自己敲的字列成待审查条目（审查引擎不看是谁改的，见 reviewEngine）。
  *
- * 不参与审查的页面（来源页、索引之外的页）整块静默：state 恒为 null，什么都不出。
+ * 不参与审查的页面（摘录、主题总结、索引之外的页）整块静默：state 恒为 null，什么都不出。
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';

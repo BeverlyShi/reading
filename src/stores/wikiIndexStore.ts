@@ -225,7 +225,7 @@ export const useWikiIndexStore = create<WikiIndexStore>(set => ({
       .then(attribution => { if (seq === buildSeq) set({ attribution }); })
       .catch(() => { /* 归属只是锦上添花，对账失败就维持现状 */ });
 
-    // 审查三态：只对参与审查的三类页面算（来源页与索引外的页不进审查）
+    // 审查三态：只对参与审查的三类页面算（摘录、主题总结与索引外的页不进审查）
     const reviewPages = [...texts]
       .map(([rel, content]) => ({ rel, type: index.byRel.get(rel)?.type, content }))
       .filter((p): p is { rel: string; type: NonNullable<typeof p.type>; content: string } =>

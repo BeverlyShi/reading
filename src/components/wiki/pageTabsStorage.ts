@@ -189,3 +189,58 @@ export function saveTabs(storageKey: string, state: TabsState): void {
     // 无痕模式 / 配额满：存不下就算了，标签页本身照常用
   }
 }
+
+const TOPIC_TABS_PREFIX = topicTabsStorageKey('');
+
+/** 存下来的一套标签里旧 rel 换成新 rel（当前页与历史都换）；没碰到就原样返回同一个对象 */
+export function renameSavedTabsRel(saved: unknown, from: string, to: string): unknown {
+  if (!isRecord(saved) || !Array.isArray(saved.panes)) return saved;
+  let changed = false;
+  const panes = saved.panes.map(pane => {
+    if (!isRecord(pane) || !Array.isArray(pane.tabs)) return pane;
+    const tabs = pane.tabs.map(tab => {
+      if (!isRecord(tab)) return tab;
+      const hitRel = tab.rel === from;
+      const hitHistory = Array.isArray(tab.history) && tab.history.includes(from);
+      if (!hitRel && !hitHistory) return tab;
+      changed = true;
+      return {
+        ...tab,
+        ...(hitRel ? { rel: to } : {}),
+        ...(hitHistory ? { history: (tab.history as unknown[]).map(rel => (rel === from ? to : rel)) } : {}),
+      };
+    });
+    return { ...pane, tabs };
+  });
+  return changed ? { ...saved, panes } : saved;
+}
+
+/**
+ * 页面换了路径（内容总结迁成总结）：localStorage 里所有工作台的标签布局跟着改——
+ * 各套标签里的旧 rel 换新 rel；以旧页为宿主的那一套整份挪到新键下（新键已有就留新键那份）。
+ */
+export function renameRelInAllSavedTabs(from: string, to: string): void {
+  if (typeof localStorage === 'undefined' || from === to) return;
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key?.startsWith(TOPIC_TABS_PREFIX)) keys.push(key);
+    }
+    for (const key of keys) {
+      const raw = localStorage.getItem(key);
+      if (raw === null) continue;
+      let parsed: unknown;
+      try { parsed = JSON.parse(raw); } catch { continue; }
+      const next = renameSavedTabsRel(parsed, from, to);
+      if (key === topicTabsStorageKey(from)) {
+        if (localStorage.getItem(topicTabsStorageKey(to)) === null) localStorage.setItem(topicTabsStorageKey(to), JSON.stringify(next));
+        localStorage.removeItem(key);
+      } else if (next !== parsed) {
+        localStorage.setItem(key, JSON.stringify(next));
+      }
+    }
+  } catch {
+    // 读写不了就算了：恢复时会把找不到的页面筛掉，标签布局只是少几条
+  }
+}

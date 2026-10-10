@@ -211,6 +211,16 @@ describe('renameTopic', () => {
     expect(fs.files.get('concepts/引用.md')).toBe('---\n---\n\n[[重名]] 与 [[questions/改后.md]]');
   });
 
+  it('引用块出处 src 指着旧主题的一并改到新 rel，别的出处不动', async () => {
+    fs.files.set('questions/旧主题.md', nativeTopic([]));
+    fs.files.set('输出/稿.md', ':::excerpt{src=questions/旧主题.md block=abc123}\n一段\n:::\n\n:::excerpt{src=concepts/别处.md block=abc123}\n另一段\n:::\n');
+    fs.files.set('concepts/别处.md', '一段 ^abc123\n');
+
+    await renameTopic('/wiki', await index(), 'questions/旧主题.md', '新主题');
+
+    expect(fs.files.get('输出/稿.md')).toBe(':::excerpt{src=questions/新主题.md block=abc123}\n一段\n:::\n\n:::excerpt{src=concepts/别处.md block=abc123}\n另一段\n:::\n');
+  });
+
   it('根目录的待办.md 不在索引里，也跟着改；没有待办文件不报错', async () => {
     fs.files.set('questions/旧主题.md', nativeTopic([]));
     fs.files.set('concepts/旧主题.md', '---\n---\n\n');

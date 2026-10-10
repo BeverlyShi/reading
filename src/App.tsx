@@ -10,6 +10,7 @@ import { OutputDocPage } from './pages/OutputDocPage';
 import { useNavigationStack } from './hooks/useNavigationStack';
 import { useUpdateCheck } from './hooks/useUpdateCheck';
 import { useTodoAutoComplete } from './hooks/useTodoAutoComplete';
+import { useSourcePageMigration } from './hooks/useSourcePageMigration';
 import { useBookStore } from './stores/bookStore';
 import { useInboxStore } from './stores/inboxStore';
 import { useFeedTabRequestStore } from './stores/feedTabRequestStore';
@@ -48,8 +49,8 @@ type AppView =
   | { page: 'tab'; tab: TabKey }
   // 资料列表：未归类 / 全部资料（见 MaterialsPage）
   | { page: 'materials'; filter: 'unclassified' | 'all' }
-  // 原文阅读壳：主题工作区接不住的原文（未归类 / 转写稿 / 窄屏）在这儿读，长相同专注态（见 ReaderFocusPage）。
-  // 归了主题的原文不进这一屏，落到主题页的专注态（wiki 那一项的 openBook）。
+  // 原文阅读壳：主题工作区接不住的原文（未归类 / 转写稿 / 窄屏）在这儿读，长相同主题页（见 ReaderFocusPage）。
+  // 归了主题的原文不进这一屏，落到主题页里开它的标签（wiki 那一项的 openBook）。
   // from = 从哪个资料列表、或哪个主题页进来（面包屑第二段与返回都用它），缺省按这本书归没归主题兜底。
   // locate = 一次性的待跳转位置（wiki 正文里点书角标带过来的 `?pos=`），阅读器跳完就把它从这一屏抹掉。
   | { page: 'reader'; bookId: string; from?: ReaderFrom; locate?: string }
@@ -59,7 +60,7 @@ type AppView =
   | { page: 'feedManager' }
   // wiki 区域 · 批1：自选磁盘目录里的一页 markdown（rel = 相对 wiki 根的路径）。
   // 同样走导航栈：从哪进来返回哪去。
-  // openBook = 一次性的「在这个主题里打开这本书并进专注态」（整屏阅读），主题页处理完就把它从这一屏抹掉。
+  // openBook = 一次性的「在这个主题里开这本书的标签」，主题页处理完就把它从这一屏抹掉。
   | { page: 'wiki'; rel: string; openBook?: OpenBookRequest }
   // 旧输出文档的兼容编辑入口，保留已有链接与内容（wiki 根 `输出/` 下）。
   | { page: 'outputDoc'; rel: string };
@@ -105,7 +106,7 @@ function App() {
   };
   const view = nav.current;
   const wikiRoot = useWikiStore(s => s.root);
-  // 主题页的专注态（整屏阅读）：侧栏跟着折起，同进阅读壳
+  // 专注态（整屏阅读）：侧栏跟着折起
   const readerFocus = useAppTopBarStore(s => s.readerFocus);
   const [apiSettingsOpen, setApiSettingsOpen] = useState(false);
   // 侧栏开合：受控放在这儿，进阅读器要自动折起来（见下面的 effect）
@@ -136,6 +137,22 @@ function App() {
 
   // 待办：跟着 wiki 根加载，主题阶段完成时把关联的待办自动打勾（见 useTodoAutoComplete）
   useTodoAutoComplete();
+
+  // 内容总结退役：wiki 根就绪后把 `sources/` 下的内容总结迁成总结，之后再冒出来的也迁（见 useSourcePageMigration）。
+  // 迁走的页面：导航栈里停着它的那一屏换到新路径（总结走输出文档那一屏），返回不会落到已删掉的旧页上
+  useSourcePageMigration();
+  const lastRelMoves = useWikiStore(s => s.lastRelMoves);
+  const rewriteStack = stack.rewrite;
+  useEffect(() => {
+    if (!lastRelMoves || lastRelMoves.root !== useWikiStore.getState().root) return;
+    const moved = new Map(lastRelMoves.moves.map(({ from, to }) => [from, to]));
+    rewriteStack(screen => {
+      if (screen.page !== 'wiki' && screen.page !== 'outputDoc') return screen;
+      const to = moved.get(screen.rel);
+      if (!to) return screen;
+      return isOutputRel(to) ? { page: 'outputDoc', rel: to } : { ...screen, rel: to };
+    });
+  }, [lastRelMoves, rewriteStack]);
 
   // 自动更新：挂载 8 秒后静默查一次，有新版先出 toast（见 useUpdateCheck）。
   // 弹窗全 app 只此一份，设置里的手动检查也开它，状态走 useUpdateStore。
@@ -354,8 +371,8 @@ function App() {
     if (beforeReader.current !== null) beforeReader.current = open;
   }, []);
 
-  // 进阅读壳、或主题页进专注态（整屏阅读），把侧栏折成窄栏（正文让出宽度），离开时恢复进来前那一档。
-  const inReader = view.page === 'reader' || readerFocus;
+  // 主题页、未归类阅读壳、订阅速递进专注态（整屏阅读），把侧栏折成窄栏（正文让出宽度），退出时恢复进来前那一档。
+  const inReader = readerFocus;
   useEffect(() => {
     if (inReader) {
       if (beforeReader.current === null) {
@@ -379,8 +396,9 @@ function App() {
         <AppSidebar
           activeTab={activeTab}
           topicsHomeActive={view.page === 'tab' && view.tab === 'questions'}
-          unclassifiedActive={view.page === 'materials' && view.filter === 'unclassified'}
-          currentRel={view.page === 'wiki' ? view.rel : null}
+          // 原文阅读壳：从主题页进来亮那个主题，否则亮「资料」（未归类原文的家）
+          unclassifiedActive={(view.page === 'materials' && view.filter === 'unclassified') || (view.page === 'reader' && !topicOf(view.from))}
+          currentRel={view.page === 'wiki' ? view.rel : view.page === 'reader' ? topicOf(view.from) : null}
           onOpenWorkbenchHome={() => void resetToTab('home')}
           onOpenTopicsHome={() => void resetToTab('questions')}
           onOpenUnclassified={() => void jumpFromHome('home', { page: 'materials', filter: 'unclassified' })}

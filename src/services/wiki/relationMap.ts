@@ -4,9 +4,9 @@ import type { RelationMap, RelationMapEdge, RelationMapNode, RelationMapRelation
 import type { WikiIndex, WikiPage } from './wikiIndex';
 import { referencedBookIds } from './bookReference';
 
-/** 页头声明的归属书：来源 / 摘录取 book_id，主题 / 概念 / 实体取 book_ids。 */
+/** 页头声明的归属书：摘录取 book_id，主题 / 概念 / 实体取 book_ids。 */
 export function ownedBookIds(page: WikiPage): string[] {
-  if (page.type === 'source' || page.type === 'excerpt') return page.bookId ? [page.bookId] : [];
+  if (page.type === 'excerpt') return page.bookId ? [page.bookId] : [];
   if (page.type === 'question' || page.type === 'concept' || page.type === 'entity') return page.bookIds ?? [];
   return [];
 }

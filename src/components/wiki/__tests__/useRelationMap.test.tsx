@@ -19,7 +19,7 @@ function deferred<T>() {
 const digest = (id: string, title = id): BookDigest => ({ id, title, topicId: null });
 async function sources(bookIds: string[]): Promise<WikiIndex> {
   return buildWikiIndex({
-    listTree: async () => bookIds.map((_, i) => ({ relPath: `sources/${i}.md`, name: `${i}.md`, isDir: false })),
+    listTree: async () => bookIds.map((_, i) => ({ relPath: `excerpts/${i}.md`, name: `${i}.md`, isDir: false })),
     readFile: async rel => `---\nbook_id: ${bookIds[Number(rel.split('/')[1].split('.')[0])]}\n---\n内容`,
   });
 }
@@ -55,7 +55,7 @@ describe('useRelationMap · 数据完整性与异步书名', () => {
 
   it('部分页失败显示不完整提示且不允许清坐标', () => {
     const index = emptyWikiIndex();
-    index.readFailures = ['sources/暂不可读.md'];
+    index.readFailures = ['excerpts/暂不可读.md'];
     ready(index);
     const { result } = renderHook(() => useRelationMap(index));
     expect(result.current.error).toContain('部分知识页读取失败');

@@ -73,7 +73,7 @@ vi.mock('@/services/wiki/wikiService', async importOriginal => ({
   ...(await importOriginal<typeof import('@/services/wiki/wikiService')>()),
   writeFile: review.writeFile,
 }));
-// 来源页背后的书名走 DB（Tauri），测试里桩掉
+// 书名走 DB（Tauri），测试里桩掉
 const books = vi.hoisted(() => ({ getBookDigests: vi.fn() }));
 vi.mock('@/services/bookService', () => ({ getBookDigests: books.getBookDigests }));
 vi.mock('@/services/wiki/pageAttribution', async importOriginal => ({
@@ -147,7 +147,7 @@ const FILES: Record<string, string> = {
   'questions/估值只看盈利.md': '---\nstatus: 未解答\n---\n\n无。\n',
   'concepts/折现率.md': '---\ncreated_at: 2026-06-06\n---\n\n概念正文。\n',
   'entities/利率与估值.md': '---\n---\n\n实体正文。\n',
-  'sources/某本书.md': '---\nbook_id: bk-1\n---\n\n来源正文。\n',
+  'excerpts/某本书.md': '---\nbook_id: bk-1\n---\n\n来源正文。\n',
 };
 
 /** 模拟「用户自己存盘」：内容换成新版本，同时按生产代码的做法推一次审查快照 */
@@ -188,7 +188,7 @@ describe('WikiReadingView', () => {
 
   it('关系图接收主题草稿索引，未提供时仍使用持久索引', () => {
     const rel = 'questions/利率如何影响估值.md';
-    const projected = updateWikiIndexPage(state.index, rel, `${FILES[rel]}\n[[sources/某本书.md]]`, null);
+    const projected = updateWikiIndexPage(state.index, rel, `${FILES[rel]}\n[[excerpts/某本书.md]]`, null);
     const view = render(<Harness rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} index={projected} />);
     expect(state.mapIndex.mock.lastCall?.[0]).toBe(projected);
     view.rerender(<Harness rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
@@ -321,24 +321,15 @@ describe('WikiReadingView', () => {
     expect(body.getByText('压根没有的页').title).toBe('这个页面还不存在');
   });
 
-  it('来源页：出类型标识与可点的「回原文」，关系图落在右栏且不带视图切换', async () => {
-    const { onOpenBook, container } = open('sources/某本书.md');
-    expect(screen.getByText('内容总结')).toBeTruthy();
-    fireEvent.click(await screen.findByText('回原文：某本书原文'));
-    expect(onOpenBook).toHaveBeenCalledWith('bk-1');
+  it('摘录页：出类型标识，关系图落在右栏且不带视图切换', async () => {
+    const { container } = open('excerpts/某本书.md');
+    expect(screen.getByText('摘录')).toBeTruthy();
     // 与问题页同形态：关系图在右栏 aside 里，不再挂在正文之后
     const aside = container.querySelector('aside')!;
     expect(aside.textContent).toContain('局部关系图');
     expect(aside.className).toContain('lg:w-[400px]');
     // 非问题页单视图：没有「问题/素材」切换
     expect(screen.queryByText('素材')).toBeNull();
-  });
-
-  it('来源页：书已不在全部资料中时「回原文」退成灰态文字', async () => {
-    books.getBookDigests.mockResolvedValue([]);
-    open('sources/某本书.md');
-    expect(await screen.findByText('原文已不在全部资料中')).toBeTruthy();
-    expect(screen.queryByText(/回原文/)).toBeNull();
   });
 
   it('右栏编辑者行：三态各出各的文案与头像', () => {
@@ -476,10 +467,10 @@ describe('WikiReadingView', () => {
       expect(review.saveSnapshot).not.toHaveBeenCalled();
     });
 
-    it('来源页不进审查：一个审查元素都不出，连审查行都不读', async () => {
-      const rel = 'sources/某本书.md';
+    it('摘录页不进审查：一个审查元素都不出，连审查行都不读', async () => {
+      const rel = 'excerpts/某本书.md';
       await openWithRow({ rel, reviewSnapshot: '---\nbook_id: bk-1\n---\n\n旧的来源正文。\n' }, rel, FILES[rel]);
-      expect(await screen.findByText('内容总结')).toBeTruthy();
+      expect(await screen.findByText('摘录')).toBeTruthy();
       expect(screen.queryByText('此页从未审查')).toBeNull();
       expect(screen.queryByText(/未审查改动/)).toBeNull();
       expect(screen.queryByText('已审查')).toBeNull();
@@ -519,12 +510,12 @@ describe('WikiReadingView', () => {
       expect(screen.queryByText(/篇主题页引用/)).toBeNull();
     });
 
-    it('来源页同样出这一行（四类页面一视同仁）', async () => {
+    it('摘录页同样出这一行（各类页面一视同仁）', async () => {
       state.index = await buildWikiIndex(memoryPorts({
         ...FILES,
         '输出/文章1.md': '正文引了 [[某本书]]。\n',
       }));
-      const rel = 'sources/某本书.md';
+      const rel = 'excerpts/某本书.md';
       render(<Harness rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
       expect(screen.getByText('被主题总结引用')).toBeTruthy();
     });
@@ -584,11 +575,11 @@ describe('WikiReadingView', () => {
       await waitFor(() => expect(toast).toHaveBeenCalledWith('已保存，2 个主题里看到的都是新版本'));
     });
 
-    it('没有主题在用的实体页写「还没有主题在用」；来源页不出横幅', () => {
+    it('没有主题在用的实体页写「还没有主题在用」；摘录页不出横幅', () => {
       const view = render(<SharedHarness rel="entities/利率与估值.md" />);
       expect(screen.getByRole('group', { name: '共享页' })).toHaveTextContent('还没有主题在用');
       view.unmount();
-      render(<SharedHarness rel="sources/某本书.md" />);
+      render(<SharedHarness rel="excerpts/某本书.md" />);
       expect(screen.queryByRole('group', { name: '共享页' })).toBeNull();
       expect(screen.getByTestId('live-editor')).toBeTruthy();
     });

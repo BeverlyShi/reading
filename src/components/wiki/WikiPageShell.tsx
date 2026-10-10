@@ -27,7 +27,7 @@
  * 阅读器不重挂，只是外壳换了：⤢ 再点、面包屑的 ⤢、Esc（阅读器的 Esc 链用完自己的东西之后）都退出。
  * 那个标签不再是它所在栏的当前标签（关掉了、地图里开了别的页）就自动退出。
  * 从工作区外面打开一本书（资料列表、书角标、首页最近……）由 App 落到书所在的主题，带一份 openBookRequest：
- * 开 / 切到那个原文标签（带位置就交给阅读器跳）并直接进专注态。
+ * 开 / 切到那个原文标签（带位置就交给阅读器跳），普通态打开——专注要自己点 ⤢。
  *
  * 引用选取态（citeStore 的会话，斜杠「引用」挑好来源后开）：来源开在另一栏（单栏就在右边分一栏），
  * 那一栏内缘亮呼吸光环、栏底居中浮「引用到〈总结〉| 完成」。「完成」结束会话，右栏是这次会话分出来的
@@ -46,6 +46,7 @@ import { toast } from 'sonner';
 import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
 import { pageTypeOf, type WikiIndex, type WikiPage } from '@/services/wiki/wikiIndex';
 import { useBookStore } from '@/stores/bookStore';
+import { useWikiStore } from '@/stores/wikiStore';
 import { useTopicTabRequestStore } from '@/stores/topicTabRequestStore';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { truncateTitle } from '@/components/topics/topicVisuals';
@@ -84,7 +85,7 @@ function writeOutlineOpen(open: boolean) {
 function expandThemeScope(graph: ReturnType<typeof useRelationMap>['graph'], seedIds: Iterable<string>): Set<string> {
   const seeds = new Set(seedIds);
   const result = new Set(seeds);
-  const allowed = new Set(['source', 'excerpt', 'concept', 'entity', 'book']);
+  const allowed = new Set(['excerpt', 'concept', 'entity', 'book']);
   for (const edge of graph.edges) {
     if (seeds.has(edge.source)) {
       const node = graph.nodes.find(candidate => candidate.id === edge.target);
@@ -216,6 +217,13 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   const { state, dispatch } = tabs;
   const stateRef = useRef(state);
   stateRef.current = state;
+  // 应用把页面挪了路径（内容总结迁成总结）：开着的标签与标签历史里的旧 rel 换成新的，免得指着已删掉的旧页
+  const lastRelMoves = useWikiStore(s => s.lastRelMoves);
+  const tabsOn = tabs.enabled;
+  useEffect(() => {
+    if (!lastRelMoves || !tabsOn) return;
+    for (const { from, to } of lastRelMoves.moves) dispatch({ type: 'renameRel', from, to });
+  }, [lastRelMoves, tabsOn, dispatch]);
   // 主题工作区（给了 left）不画主标签：标签条只放用户开的文档与原文，概览卡在没开标签时自己占着内容区
   const hideMain = !!left;
   // 进主题那一刻（标签恢复完之后）除主标签外什么都没开，就打开最近更新的那篇总结。
@@ -280,7 +288,6 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     handledRequest.current = openBookRequest.seq;
     const rel = bookTabRel(openBookRequest.bookId);
     openTab(rel, openBookRequest.position ? { position: openBookRequest.position } : undefined);
-    setFocusRel(rel);
     onOpenBookHandledRef.current?.();
   }, [openBookRequest, tabsEnabled, tabsRestored, openTab]);
 
@@ -353,12 +360,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
       const linked = index.byRel.get(name) ?? resolveName(names, name, page.type);
       if (linked) scope.add(`page:${linked.rel}`);
     }
-    for (const bookId of page.bookIds ?? []) {
-      scope.add(`book:${bookId}`);
-      for (const source of index.byType.source) {
-        if (source.bookId === bookId) scope.add(`page:${source.rel}`);
-      }
-    }
+    for (const bookId of page.bookIds ?? []) scope.add(`book:${bookId}`);
     // Extend the explicit theme links by one graph edge to include their concepts/entities.
     return expandThemeScope(map.graph, scope);
   }, [index, map.graph.edges, names, page]);
@@ -742,12 +744,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                           onOpenPeek={(target, opts) => openFrom(tab.id, pane.id, target, opts)}
                           onOpenOriginal={id => tabs.openPeek(bookTabRel(id))}
                           onOpenTopic={rel => (rel === page.rel ? workspace.openNote() : onOpenPage(rel))}
-                          onOpenMaterial={id => {
-                            // 工作区里点资料：有内容总结开内容总结，没有就开原文
-                            const source = index.bookIdToSources.get(id)?.find(rel => index.byRel.has(rel));
-                            if (source) tabs.openPeek(source);
-                            else tabs.openPeek(bookTabRel(id));
-                          }}
+                          onOpenMaterial={id => tabs.openPeek(bookTabRel(id))}
                           locate={locate}
                           onLocated={clearAnchor}
                           startEditing={!!tab.startEditing}

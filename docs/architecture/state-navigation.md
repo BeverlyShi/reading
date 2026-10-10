@@ -10,7 +10,7 @@
 > 这条链路一并消失（`citationJumpStore` 已于 2026-09-02 随画布/大纲退役删除，剩下的
 > `ReaderPage/hooks/useCitationJump` 唯一消费方是助手浮层，本批删除）。
 >
-> 当前一级导航为 **工作台 / 订阅 / 设置**（左侧常驻 `AppSidebar`；「订阅」下只挂订阅主题与「未分类」，订阅页自己的中间栏已撤，见下「侧栏订阅子树」）；资料库档位、书架页与 `librarySectionStore` 已随主题书架合并退役。来源（内容总结）、概念和实体通过主题工作区、整屏阅读（左栏与知识页标签）与 wiki 链接访问；旧画布相关段落仅作退役记录。
+> 当前一级导航为 **工作台 / 订阅 / 设置**（左侧常驻 `AppSidebar`；「订阅」下只挂订阅主题与「未分类」，订阅页自己的中间栏已撤，见下「侧栏订阅子树」）；资料库档位、书架页与 `librarySectionStore` 已随主题书架合并退役。摘录、概念和实体通过主题工作区、整屏阅读（左栏与知识页标签）与 wiki 链接访问；旧画布相关段落仅作退役记录。
 
 ## 应用外壳与错误捕获（BEV-349）
 
@@ -34,7 +34,7 @@
 | Store | 管什么 | 主要消费者 |
 |---|---|---|
 | `bookStore.ts` | **全局中枢**：书籍库存、导入、AI 分类动效、转写全流程（BEV-189/216；applyClassifyResult 合并多 set 调用 + patch 前实时判钉住、动效 timer 模块级管理；runTranscription 带 15 分钟无进度看门狗，BEV-298；转写成功/失败均**单次 set 原子清理** transcribingIds+transcribeProgress，无中间态；transcribeProgress 细粒度订阅于 ContentCard 内部） | 所有页面 |
-| `appTopBarStore.ts` | App 级常驻顶栏与页面之间的细通道：右侧动作区挂载点（页面 createPortal 投按钮进来）+ `readerFocus`（主题页专注态时 App 折侧栏） | AppTopBar、ReaderFocusPage、WikiPageShell |
+| `appTopBarStore.ts` | App 级常驻顶栏与页面之间的细通道：右侧动作区挂载点（页面 createPortal 投按钮进来）+ `readerFocus`（主题页 / 原文阅读壳 / 订阅速递专注态时 App 折侧栏；阅读壳的专注与否就存在这里） | AppTopBar、ReaderFocusPage、WikiPageShell、DigestWorkspace |
 | `wikiStore.ts` | wiki 区域的根目录与扁平文件树（层级由 relPath 表达）+ 当前页 dirty 标记 | App、QuestionsPage、wiki/输出各页与其 hooks |
 | `wikiIndexStore.ts` | 全库索引的内存态（不落库）：全量重建 + 单页增量、编辑者归属对账与审查三态；`indexedRoot` / `error` 区分当前根的可靠索引与读盘失败 | AppSidebar、QuestionsPage、MaterialsPage、CollectControls、WikiReadingView、usePageReview、useRelationMap |
 | `translationStore.ts` | **单源化改造**：allTranslations 唯一数据源（去双数组同步）；bookTranslations 改为使用侧派生。只留阅读器一口加载：`loadBookTranslations(bookId)`（按书查询后**合并**进单源，不做全表 IO；全表口 `loadAllTranslations` 随词库页删除后已一并摘除） | ReaderPage、TranscriptReaderPage |
@@ -48,7 +48,7 @@
 ## 知识库关系地图
 
 - `services/wiki/relationMap.ts` 从当前索引的五类页面与来源 `bookId` 建图，一书可连多个来源；
-  不使用只保留一个来源的 `bookIdToSource` 枚举边。同端点边合并，但保留每种关系的方向；冲突红线、其余中性线。
+  归属书边只来自页头（摘录 `book_id`，主题 / 概念 / 实体 `book_ids`）与正文书链接。同端点边合并，但保留每种关系的方向；冲突红线、其余中性线。
 - 普通页面的小图、大图、侧边弹出图使用完整关系网络及同一套持久坐标。学习主题只过滤展示相关范围，布局与坐标清理仍以完整可信索引为准；不采用独立局部布局。
   所有页面复用 `KnowledgeMap` 和 `GraphNodeGlyph`；输出星图及内外圈、面包屑、光标自动跟随已移除。
 - `WikiPageShell` 持有普通地图实例、嵌入目标与放大状态；主页面是稳定锚点，聚焦栏当前标签只影响右栏元信息。
@@ -115,7 +115,7 @@
   - `{ page: 'tab', tab }`：工作台首页 `WorkbenchHomePage` / 主题首页 `QuestionsPage` / 订阅 `InboxPage`；
   - `{ page: 'materials', filter: 'unclassified' | 'all' }`：资料列表 `MaterialsPage`，两档之间切换走 `replace`；
   - `{ page: 'reader', bookId, from?, locate? }`：原文阅读壳 `ReaderFocusPage`，只接主题工作区接不住的原文（未归类 / 转写稿 / 窄屏），
-    `from` 给面包屑用（「主题 / 未归类 / 标题 ⤢ Esc 退出」）；归了主题的原文落到 `{ page: 'wiki', rel: 主题, openBook }` 的专注态；
+    `from` 给面包屑用（普通态「主题 / 未归类」，专注态接「/ 标题 ⤢ Esc 退出」）；归了主题的原文落到 `{ page: 'wiki', rel: 主题, openBook }` 开标签；
   - `{ page: 'feedItem', itemId }` / `{ page: 'feedManager' }`：订阅下面的条目正文与「发现」（原订阅源管理），归「订阅」。
 - 高亮：栈顶是 `feedItem` / `feedManager` 时归订阅；其余取栈里最近的 `tab`。侧栏子项在停在未归类列表或对应固定主题时亮，
   工作台首页与主题体系内其他页面亮「概览」；子列表收起或侧栏折叠时子项看不见，改亮分组名。订阅子树的高亮规则见下「侧栏订阅子树」。
@@ -197,7 +197,7 @@
 - **打开一份资料 = 在它的主题里整屏读**（2026-10-10，批①；取代 2026-09-15 的整屏阅读页）：资料列表主点击与「阅读」、主题首页托盘、
   概念 / 实体页尾的资料 chip、关系图书籍 chip、书角标、工作台「最近」、订阅「已收录到 X」都走 App 的 `openBookFromSidebar`：
   宽屏且书归了主题（`from` 是主题页就用它，否则取 `buildBookTopicIndex` 的第一个）→ `{ page: 'wiki', rel: 主题, openBook: { bookId, position?, seq } }`
-  （已停在那个主题页则 replace，否则 push；「最近」另记这本书）；主题页开 / 切到原文标签、把位置交给阅读器、直接进专注态，处理完回调
+  （已停在那个主题页则 replace，否则 push；「最近」另记这本书）；主题页开 / 切到原文标签、把位置交给阅读器（普通态打开，2026-10-10 起不再直接进专注），处理完回调
   `onOpenBookHandled`，App 用栈的 `replace` 把 `openBook` 抹掉（不再记一次「最近」）。其余（未归类、转写稿、窄屏）push `reader` 阅读壳。
   原来的资料页 `BookSpacePage` 随之删除。
 
@@ -209,11 +209,11 @@
   - 工作台：用户自己建的各篇文档（`topicOutputs`：链到本主题的输出文档；行尾「⋯」→ 重命名 / 删除，见下）、新建文档。
     主题本身是容器、不是文档，工作台没有固定首行；一篇都没有时给一行「还没有文档」；
   - 资料：计数 +「+」（添加已有资料… / 导入新资料 / 新建文件夹）、文件夹、资料节点。资料节点展开依次是
-    「也在：」其他主题、原文、内容总结、概念 · x、实体 · x；被多个主题使用时带共享人数。资料「⋯」：打开原文 / 整屏阅读 /
-    引用到文章 / 移到文件夹… /（写内容总结 / 新建概念… / 新建实体…）/ 从本主题移出。
-    自建入口（批 7）：展开区没有内容总结时那一行可点「＋ 写一篇」，末行「＋ 新建…」下拉（内容总结 / 概念… / 实体…）；
+    「也在：」其他主题、原文、概念 · x、实体 · x；被多个主题使用时带共享人数。资料「⋯」：打开原文 / 整屏阅读 /
+    引用到文章 / 移到文件夹… /（新建概念… / 新建实体…）/ 从本主题移出。
+    自建入口（批 7）：末行「＋ 新建…」下拉（概念… / 实体…）；
     `WikiPage` 负责落盘、刷新、开标签（`openPeek(rel, { editing: true })`，光标落正文末尾）、高亮新行与撤销。
-    工作区里打开内容总结可编辑（资料树与页尾资料 chip），概念 / 实体仍由共享横幅的编辑态控制。
+    页尾资料 chip 一律打开原文；概念 / 实体仍由共享横幅的编辑态控制。（内容总结与它的「写内容总结」入口已在批 ②B 退役。）
   - 文件夹最多两层（界面限制）：二级文件夹的「+」里没有新建文件夹，拖动不许移成第三层；存量多层数据照常显示、不迁移。
 - **新建文档** `services/topics/createOutput.ts`：`输出/未命名文档.md`（重名加 2、3…），页头 `relations.parent` 写主题、正文留空，
   刷新树与索引后在聚焦栏开标签，带一次性意图 `openPeek(rel, { focusTitle: true })`：卡片挂上后聚焦标题框并全选，
@@ -303,7 +303,8 @@
 - **主题选择器** `TopicPicker`：搜索（回车：同名选它，否则第一项，都没有则新建）、「新建主题「xxx」」；传了 `onRename` 的
   （管理订阅的所在主题 chip、浮条「移动到…」）每行悬停出铅笔行内改名（`feedActions.renameTopic` → `renameFolder`，全局生效；
   「未分类」不能改，与已有主题重名不保存并提示）。发现页与行 ⋯「移动到…」不传，没有铅笔。
-- **正文** `FeedItemReaderPane`：上一篇 / 下一篇的范围 = 动态列表的可见顺序（`readingRange`：同 `streamItems` 但不按状态筛）。
+- **正文** `FeedItemReaderPane`（整页与速递标签共用，长相同资料阅读器，见 reader.md）：速递标签里文档头多 ⤢，`DigestWorkspace` 记 `focusRel`
+  做专注态（藏标签条与另一栏、`readerFocus` 折侧栏、`onFocusChange` 让订阅页头接「/ 标题 ⤢ Esc 退出」，专注时 Esc 退出）。上一篇 / 下一篇的范围 = 动态列表的可见顺序（`readingRange`：同 `streamItems` 但不按状态筛）。
   面包屑点来源名 = `inboxStore.focusFeed`（筛选换成只看它，当前范围装不下就换到它所在的主题）后 reset 回订阅 tab。
 
 动态的筛选（`filters`：时间预设符号或本地日起止、状态 全部 / 未看 / 已看、搜索词、订阅源多选 `feedIds`）存在 store 里不落盘，
@@ -334,7 +335,7 @@ toast「已取消订阅… · 撤销」；窗口内退出 app 则这次取消不
 - `TopicDocumentLayout` 在面包屑右侧提供「目录」按钮，默认收起；展开后正文与右侧目录通过 Grid 并排占宽，正文收窄，目录 sticky 保持可见。窄屏仍使用占宽目录，资料区置顶并限高滚动，不使用目录浮层。开关目录、切标签与分屏都不重建编辑器。
 - `TopicDocumentOutline` 从主文档已渲染的 h1–h6 构建目录，用 MutationObserver 跟随编辑更新；采用 ReUI Scrollspy，宽屏监测 ColumnFrame 的正文纵向滚动容器，窄屏监测页面容器。点击平滑定位，滚动高亮当前章节，长目录自动显露当前项。通过 DOM resolver 映射标题并按容器坐标定位，不写入标题 ID、正文、磁盘或 URL hash；同名标题分别定位。
 - 中央用一张低边界、无阴影 Card 容纳标题及现有编辑器；笔记页头不显示学习状态标签，状态仍由主题看板管理。页头不显示摘要（2026-09-14 去掉）：索引的 `page.summary` 取自正文第一段，放在页头必然与正文重复；它只留给关系地图悬停 / 聚焦等列表型场合。主题容器单独消除 WikiEditor 默认内边距，其他页面不变。切标签与分屏保留 Card 与主编辑器挂载；主题的关系图与元信息合并到左侧关系标签，不再显示独立右栏；左栏展开宽 288px，收起宽 48px。地图实例仍由外壳唯一持有，仅在关系标签可见时提供小图挂载槽，切标签、收起和放大保持探索状态；大图打开页面后回到展开的关系标签。非主题页右栏只剩 full / text 两档（单栏 400、分屏 240），icon 档与 `railTier()` 已删。
-- `wikiIndex.bookIdToSources` 保留每本书的全部来源，旧的首项映射继续供旧调用方使用。无来源页的原始资料也能关联；移出仅解除主题关系。
+- 原始资料按主题页头 `book_ids` 与正文书链接关联；移出仅解除主题关系（内容总结已退役，`bookIdToSource(s)` 随之删除）。
 - `ImportModal` 回传本次实际成功导入的 book IDs；App 记录包含 wiki 根、主题路径和唯一ID的导入事件，文档成功加载后消费，防止再次返回主题时重复添加已移出的资料。导入失败与资料已入书库但关联失败分别反馈。
 - 进入 `WikiPage` 时加载书库，直接从主题启动也可引用资料，不依赖先访问资料库。`[[` 候选按完整页面路径去重并排除当前页；根面板只分「主题／资料库」，主题按标题直接选择，资料库按书名使用现有 shadcn DropdownMenu 子菜单展开原书、全部来源与双向一跳概念／实体。输入标题时资料库只返回按书级去重的资料文件夹：书名或任一来源／概念／实体标题命中即可出现，展开后仍显示该资料全部现有文件，并对命中标题做轻量关键词高亮；文件夹不可直接引用。浏览子菜单过滤当前页，空分组省略，原书叶项显示实际书名。根菜单由 TipTap 保持输入焦点和方向键，子菜单复用组件定位，方向键 → 进入、← 返回、Enter 选取、Escape 分层退出。引用使用现有编辑器插入链接能力，完整 wiki 路径优先精确解析以区分同名文件，普通标题链接保持兼容。原书 target 为 `book:<id>`，以 alias 显示书名，点击经过保存保护后阅读原文；原生 wikiLink 的可选 `bookId` 记录选取书籍上下文，索引投影为 `referenceBooks` 并参与草稿变化判定。同一页面只收录一次，优先首次显式上下文；没有上下文时按来源归属或知识关联择书。用户文件夹 placement 优先保留。书名组是视图，不创建文件夹或复制知识页。主题正文即持续完善的成果，不再提供生成输出按钮或独立输出列表；既有 `输出/` Markdown 不删除、不迁移，通过旧链接仍可进入兼容编辑器。
 - `WikiEditor` 跨页复制粘贴自动携带出处：顶层段落/标题及列表中的段落/标题均按需写入 `blockId`；只读打开的源页复制时也写块 id（同页另有可编辑栏则打进该栏由其自动保存落盘，否则直接写盘并 `markUserEdit`）；有未审查改动的页面不带出处并 toast 提示。粘贴一律为正文 + 句尾出处角标（整段/多段每块各挂一个），引用块只由「引用」动作插入（见下「引用」）。Markdown 与原生 JSON 保存后均可预览、定位列表来源，补 ID 不触发未审阅状态。同页或无出处数据按普通粘贴处理。
@@ -383,6 +384,10 @@ toast「已取消订阅… · 撤销」；窗口内退出 app 则这次取消不
   （界面 toast「已有新改动，无法撤销」）。条目 id 按「行内容 + 顺序」跨重读接回（`rebaseTodoIds`）。
 - App 级 `hooks/useTodoAutoComplete.ts`（App 里挂一次）：跟着 `wikiStore.root` 调 `setRoot`，窗口聚焦重读（2 秒节流），
   并订阅索引做随主题自动完成（规则见 data-model）。
+- App 级 `hooks/useSourcePageMigration.ts`（App 里挂一次）：wiki 根与它的索引就绪、文件树里有 `sources/*.md` 就把内容总结迁成总结
+  （口径见 data-model「内容总结迁成总结」）。动一页前 `discardWikiWrites`，改写完 `resumeWikiWrites` + `noteExternalWrite`
+  （打开中的编辑器就地重读；手上有没落盘的改动就挂撞写提示条）；迁完 `wikiStore.noteRelMoves` 广播 `lastRelMoves`：
+  `WikiPageShell` 对每条派 `renameRel` 换开着的标签，App 用导航栈的 `rewrite` 把停在旧页的那几屏换成新路径（总结走 `outputDoc`）。
 - 界面 `components/workbench/TodoSection.tsx` + `LinkTopicDialog.tsx`：输入行回车添加（组字回车不算）；主题标签用
   `resolveTodoTopic(link, buildNameIndex(index))` 解析，点击 `jumpFromHome('home', { page: 'wiki', rel })`；
   「开始研究」= 主题名去开头「研究」→ 同名主题（不分大小写）已存在直接关联 → 名字不合法开 `NewTopicDialog` 预填 →
@@ -403,10 +408,10 @@ toast「已取消订阅… · 撤销」；窗口内退出 app 则这次取消不
 |---|---|---|
 | `tab` (tab: home/questions/feeds) | WorkbenchHomePage / QuestionsPage / InboxPage | 工作台首页（启动视图）/ 主题首页 / 订阅；`library` 档位已退役 |
 | `materials` (filter: unclassified/all) | MaterialsPage | 资料列表；两档切换 `replace`，从首页 / 侧栏进入走「跳到那一层」 |
-| `reader` (bookId, from?, locate?) | ReaderFocusPage | 原文阅读壳：未归类 / 转写稿 / 窄屏；`from` 决定面包屑中间层，顶栏那一段 = 跳到那一层；⤢ / Esc / 返回按导航栈回到来时一屏。归了主题的原文不来这里（见 `wiki` 的 `openBook`） |
+| `reader` (bookId, from?, locate?) | ReaderFocusPage | 原文阅读壳：未归类 / 转写稿 / 窄屏；`from` 决定面包屑中间层，顶栏那一段 = 跳到那一层；书名标签的 ✕ / 窄屏返回钮按导航栈回到来时一屏，⤢ / Esc 只进出专注。归了主题的原文不来这里（见 `wiki` 的 `openBook`） |
 | ~~`bookSpace`~~ | — | **已退役**（2026-09-15）：资料页 `BookSpacePage` 连同这一路由删除（当时并进的整屏阅读页又于 2026-10-10 退役） |
 | `feedItem` (itemId) / `feedManager` | InboxPage（view=item / manager） | 订阅下级屏，高亮归订阅；一划即收后 `replace` 成 `reader` |
-| `wiki` (rel, openBook?) | WikiPage | wiki 文档；`openBook` = 一次性的「在这个主题里打开这本书并进专注态」；主题的逻辑 `.md` 身份映射到 `.tiptap.json`，其余仍是 Markdown |
+| `wiki` (rel, openBook?) | WikiPage | wiki 文档；`openBook` = 一次性的「在这个主题里开这本书的标签」；主题的逻辑 `.md` 身份映射到 `.tiptap.json`，其余仍是 Markdown |
 | `outputDoc` (rel) | OutputDocPage | 旧输出链接的兼容编辑入口（wiki 根 `输出/` 下的 Markdown），无独立主导航和新建流程 |
 | ~~`bookshelf`~~ / ~~`canvasWorkspace`~~ / ~~`vocabulary`~~ / ~~`devsearch`~~ | — | **已退役**：画布工作台整条路由随画布线退役（2026-08-30）删除，连同 `CanvasWorkspacePage` / `ConversationCanvas` / 大纲 rail / 大纲浮层 / 生成文章入口等（见 [canvas.md](canvas.md)、[outline.md](outline.md)）；内容库曾改为 `tab: library`，2026-09-13 随主题书架合并再改为 `materials`；`VocabularyPage` / `__DevSearchPage` 两个无路由挂载的页文件已于 2026-09-02 删除 |
 

@@ -28,7 +28,7 @@
 
 `wikiLink` 仍是行内节点：页面 `target` 保存完整 rel、`alias` 显示标题；原书 `target` 使用 `book:<id>`。可选 `bookId` 属性仅保存选取时的书籍上下文，缺省 null，不复制页面、不写入 `book_ids`。`wikiIndex` 直接从原生节点提取 `referenceBooks`（同一目标取首次带上下文的引用），正文原书目标保留在 `linkNames`，不计入悬空 wiki 链接；图谱从这些原书目标派生 link 边。删除／撤销正文引用会同步更新资料栏与图谱。书名分组属于视图投影，不落为 `materials.folders`。
 
-`nativeTopic.ts` 定义原生 envelope，`topicDocument.ts` 提供旧内容迁移与 schema 校验，`frontmatter.ts` 生成只读 Markdown 投影。索引摘要和链接使用投影，编辑保存和逐段审阅直接操作 JSON；磁盘读取、编辑归属和审阅快照均使用原始文件字符串。`frontmatter.ts` 解析为 `WikiMeta.bookIds`，`wikiIndex.ts` 传播为 `WikiPage.bookIds`；反向写页头只有一个出口 `serializeWikiMeta`（与 `toWikiMeta` 互为往返，serialize 出来的文本解析回去逐字段相等；`metaFields` 给出这份页头本来有哪些字段，定点改写按原样写回，不凭空补字段），MCP 写页头也走它，不让模型手写 YAML。来源页既有的单值 `book_id` 及旧主题正文链接继续生效。一书多来源按完整索引派生，不将 `bookIdToSource` 的首项视作全部来源。关系图由主题的 `bookIds` 增加到原书的关联边。
+`nativeTopic.ts` 定义原生 envelope，`topicDocument.ts` 提供旧内容迁移与 schema 校验，`frontmatter.ts` 生成只读 Markdown 投影。索引摘要和链接使用投影，编辑保存和逐段审阅直接操作 JSON；磁盘读取、编辑归属和审阅快照均使用原始文件字符串。`frontmatter.ts` 解析为 `WikiMeta.bookIds`，`wikiIndex.ts` 传播为 `WikiPage.bookIds`；反向写页头只有一个出口 `serializeWikiMeta`（与 `toWikiMeta` 互为往返，serialize 出来的文本解析回去逐字段相等；`metaFields` 给出这份页头本来有哪些字段，定点改写按原样写回，不凭空补字段），MCP 写页头也走它，不让模型手写 YAML。摘录页的单值 `book_id` 及旧主题正文链接继续生效。关系图由主题的 `bookIds` 增加到原书的关联边。
 
 ### 单一归属（2026-10-10）
 
@@ -67,12 +67,16 @@
   （口径同主题改名，某页失败跳过不回滚）→ 删旧文件；每步照 Rust 命令各自提交 git。只差大小写的改名不支持：`wiki_create_file`
   靠 `symlink_metadata` 判重，大小写不敏感的盘上会报「已存在」而停下，但前端仍一律拒绝，不把数据安全押在文件系统上。
   主题改名时全库指向旧主题的链接（`[[…]]`、`[文字](路径.md)`、页头 `relations`、原生 wikiLink / link 标记）一起改写，文档归属随之保持。
-- **知识页归属（批 7）**：概念 / 实体属于哪份资料 = 与该资料内容总结直接相连（正文链接、relations、反链）∪ 页头 `book_ids` 写了这份资料
-  （`services/wiki/bookKnowledge.ts` 的 `collectBookKnowledge`，资料没有内容总结时后者照样成立）。共享人数、主题用量（`buildKnowledgeUsage`）、
-  资料树随之生效；页尾「出现在这些资料里」（`booksUsingKnowledge`）把页面自己的 `bookIds` 并进遍历。
+  主题 / 文档改名与内容总结迁移共用 `renameTopic.rewriteTopicLinksInText` 一个入口，引用块出处 `:::excerpt{src=<旧 rel> …}`
+  （markdown 围栏行与原生 excerpt 容器节点）也在里面一并换成新 rel，引原书的 `src=book:…` 不动（2026-10-10 批 ②B 修：此前改名后引用块会断）。
+- **知识页归属（批 7，批 ②B 改口径）**：`services/wiki/bookKnowledge.ts` 的 `collectBookKnowledge` 出四组——
+  总结 = 正文里引到这本书的总结（`输出/`，书链接 `[[book:<id>…]]` 或原文引用块 `:::excerpt{src=book:<id> …}`，都在索引 `linkNames` 里）；
+  摘录 = 页头 `book_id` 是这本书的摘录页；概念 / 实体 = 与上面那些总结直接相连（正文链接、relations、反链）∪ 页头 `book_ids` 写了这本书
+  （书没有总结引它时后者照样成立）。界面不直接列这四组，用在「已挂在这份资料下」判断、共享人数、主题用量（`buildKnowledgeUsage`）
+  与页尾「出现在这些资料里」（`booksUsingKnowledge`，遍历总结引到的书并上页面自己的 `bookIds`）。
   `buildBookTopicIndex` 只看主题页、**不受影响**：概念页写了 `book_ids` 不会让资料离开「未归类」。
   关系图：概念 / 实体页的 `bookIds` 与主题一样生成到原书的 `book` 边（`relationMap.ts`）。
-  用户自建页面走 `services/topics/createKnowledge.ts`：内容总结 `sources/<资料标题清洗>.md`（页头 `book_id`），
+  用户自建页面走 `services/topics/createKnowledge.ts`：摘录页 `excerpts/<资料标题清洗>.md`（页头 `book_id`），
   概念 / 实体 `concepts/`、`entities/` 下 `<名字>.md`（页头 `book_ids` 块列表）；名字 trim 后不分大小写全库唯一；挂上 / 摘下只定点改写 `book_ids`。
 - **localStorage（单机偏好，丢了只回到默认）**：
   - `wenji.topicPins` = `{ [wikiRoot]: rel[] }`：侧栏固定主题，数组顺序即显示顺序；某根没有 key 时才做一次种子（最近编辑的研究中主题最多 3 个），
@@ -114,6 +118,40 @@
   主题改回别的状态不撤销；但主题重开后**再次**阶段完成，会把那时未完成的关联待办再勾一次（又是一次跳变）。
   主题改名在索引里是旧 rel 消失、新 rel 出现，新 rel 没有基线，不会误判。
 - localStorage：`wenji.recent:<wikiRoot>`（工作台首页「最近」，最多 20 条）、`wenji.todoDoneOpen`（「已完成」折叠开合）。
+
+### 内容总结迁成总结（2026-10-10，内容总结退役 · 批 ②A）
+
+内容总结（`sources/*.md`，页头 `book_id`）退役，全库只剩 总结 / 概念 / 实体（+ 摘录）。②A 做存量迁移；②B 去掉界面入口
+（见下「批 ②B」）。外部 AI 经 MCP 仍可能往 `sources/` 写新页，所以迁移**不是一次性的**——App 级 `hooks/useSourcePageMigration.ts`
+在 wiki 根就绪、该根索引建好后，只要文件树里有 `sources/*.md` 就迁（每次打开 app 扫一遍；app 开着时外部 AI 经 MCP
+新写出来的，文件树一刷新同样触发）。同一时刻只跑一轮，跑的期间又被触发就跑完再扫。逻辑在
+`services/topics/migrateSourcePages.ts`，每篇 `sources/X.md`（书 B）：
+
+- **挂哪个主题**：`buildBookTopicIndex(index).get(B)[0]`——主题按标题 zh 排序，取排第一的那个，只挂这一个，
+  写进页头 `relations.parent`；原 parent 里指向主题的值去掉，指向别的页面的保留在后。书不在任何主题里就 `parent: []`。
+- **落盘**：`输出/X.md`，标题不变；路径被占、或别的页面（内容总结除外）已用了这个标题（不分大小写）就依次「X 2」「X 3」，
+  全库按旧标题指向它的链接一并改名。页头 `created_at`、其余四项 relations、不认识的键逐字节保留；**`book_id` 行去掉**
+  （总结类型的索引与地图不认它，`ownedBookIds` 只给来源 / 摘录），与书的关系改由正文开头一行 `[[book:B]]` 承担
+  （地图「正文链接 → 书」、`referencedBookIds` 反查都认）；正文（含 `:::excerpt{src=book:B}` 引用块）已引到这本书就不加。
+- **引用改写**：索引反链里的每一页过 `rewriteTopicLinksInText`（`[[…]]`、markdown 链接、页头 relations、原生主题节点；
+  跨目录时 markdown 地址里的 `sources/` 段换成 `输出/`）+ 引用块出处 `:::excerpt{src=sources/X.md …}` 换成新 rel；
+  `待办.md` 同样改一遍。只写标题的 `[[X]]` 标题没变就不动（照样解析到新页）。
+  改写不算用户编辑：`noteAppRewrite` 只把 `wiki_page_state` 指纹推到改写后（指纹仍是改写前那版时）、审查快照用同一改写过一遍。
+- **按 rel 存的状态改键**（运行时 UPDATE，**无 schema 迁移，下一个迁移仍是 v108**）：`wiki_page_state` 整行搬到新 rel
+  （`moveRelState`：标位与审查快照原样，指纹同上）；localStorage 全部 `pageTabs:*` 标签布局里的旧 rel（以旧页为宿主的那套整份挪到
+  新键）、`wenji.recent:<root>`（改成 `outputDoc` 那一类）、`wenji.topicPins`（真固定过才动）。知识地图坐标不用动：内容总结是卫星，
+  不进布局、不存坐标。开着的标签与导航栈经 `wikiStore.lastRelMoves` 换 rel（见 [状态与导航](state-navigation.md)）。
+- **顺序与幂等**：建新文件 → 改反链与待办 → 状态改键 → 最后删旧文件；任何一步失败只抛错、留着旧文件。重跑时候选路径上已有文件且
+  **正文**（去页头）与这次要落的一致，就认定是上一轮建好的、接着往下做——页头不比（主题归属或用户改过页头都不该再生出「X 2」）；
+  链接改写只改仍解析到旧页的，状态搬家旧行没了就不做。失败的页 toast.error，本次会话不再重试，下次打开 app 再迁。
+  有迁移发生时 toast「已把内容总结转成总结，挂在原文所在的主题下」。
+
+**批 ②B（去类型与入口）**：界面索引（`buildWikiIndex` / `updateWikiIndexPage`）不再收 `sources/`——`WikiPageType` 只剩五类，
+`pageTypeOf('sources/…')` 为 null，`bookIdToSource(s)` 删除；`isLegacySourceRel` 认出待迁旧页。遗留识别只留给迁移：
+`migrateSourcePages` 把文件树里全部 `sources/*.md` 读进来，经 `withLegacySourcePages` 并成一份迁移用索引
+（类型 `LegacyAwareWikiIndex`，旧页类型仍是 `'source'`，重名裁决排位不变），主题归属、反链、名字解析都按它。
+资料下「写内容总结」、地图上的内容总结卫星与分类、`[[` 补全分组、卡片标题与路径 chip、来源页「回原文」一并删除。
+MCP（packages/core 的 edit_page 还按旧口径建「总结页」）经桥建内容总结走 `createLegacySourcePage`，照旧落 `sources/`，文件树一刷新就被迁走。
 
 ## 迁移
 

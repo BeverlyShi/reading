@@ -52,7 +52,8 @@ const files: Record<string, string> = {
   'questions/研究甲.md': '---\nstatus: 部分回答\nbook_ids: [b1]\n---\n\n',
   'questions/研究乙.md': '---\nstatus: 未解答\nbook_ids: [b1]\n---\n\n',
   'questions/研究丙是一个名字很长很长的主题.md': '---\nstatus: 未解答\n---\n\n[[独享概念]]',
-  'sources/来源.md': '---\nbook_id: b1\n---\n\n[[共享概念]] [[某个人]]',
+  'excerpts/来源.md': '---\nbook_id: b1\n---\n\n划下的一段',
+  '输出/读书笔记.md': '[[book:b1]]\n\n[[共享概念]] [[某个人]]',
   'concepts/共享概念.md': '正文',
   'concepts/独享概念.md': '正文',
   'concepts/无人概念.md': '正文',
@@ -174,18 +175,18 @@ describe('共享横幅', () => {
 });
 
 describe('卡片头', () => {
-  it('内容总结：标题带书名，chip 写文件路径与「看原文」；不出共享横幅；非只读时可写', () => {
-    const { props } = renderCard('sources/来源.md');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('内容总结 · 第一本书');
-    expect(screen.getByText('sources/来源.md')).toBeInTheDocument();
+  it('摘录页：标题带书名，chip 写「看原文」、不写文件路径；不出共享横幅；非只读时可写', () => {
+    const { props } = renderCard('excerpts/来源.md');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('摘录 · 第一本书');
+    expect(screen.queryByText('excerpts/来源.md')).not.toBeInTheDocument();
     expect(screen.queryByRole('group', { name: '共享页' })).not.toBeInTheDocument();
     expect(editor()).toHaveAttribute('data-readonly', 'false');
     fireEvent.click(screen.getByRole('button', { name: '看原文' }));
     expect(props.onOpenOriginal).toHaveBeenCalledWith('b1');
   });
 
-  it('内容总结只读标签不挂可写编辑器', () => {
-    renderCard('sources/来源.md', { readOnly: true });
+  it('只读标签不挂可写编辑器', () => {
+    renderCard('excerpts/来源.md', { readOnly: true });
     expect(editor()).toHaveAttribute('data-readonly', 'true');
   });
 
@@ -281,7 +282,7 @@ describe('打开即编辑（startEditing）', () => {
     view.unmount();
 
     const onSource = vi.fn();
-    renderCard('sources/来源.md', { startEditing: true, onStartedEditing: onSource, readOnly: true });
+    renderCard('excerpts/来源.md', { startEditing: true, onStartedEditing: onSource, readOnly: true });
     expect(onSource).toHaveBeenCalledOnce();
     expect(editor()).toHaveAttribute('data-readonly', 'true');
   });
@@ -297,13 +298,13 @@ describe('打开即编辑的光标', () => {
     expect(editor()).toHaveAttribute('data-focus-end', 'false');
     view.unmount();
 
-    renderCard('sources/来源.md', { startEditing: true, onStartedEditing: vi.fn() });
+    renderCard('excerpts/来源.md', { startEditing: true, onStartedEditing: vi.fn() });
     expect(editor()).toHaveAttribute('data-readonly', 'false');
     expect(editor()).toHaveAttribute('data-focus-end', 'true');
   });
 
   it('没有意图的页面不聚焦', () => {
-    renderCard('sources/来源.md');
+    renderCard('excerpts/来源.md');
     expect(editor()).toHaveAttribute('data-focus-end', 'false');
   });
 });
@@ -323,9 +324,9 @@ describe('文档标题改名', () => {
     const { view } = renderCard(OUTPUT);
     expect(screen.queryByRole('textbox', { name: '总结标题' })).not.toBeInTheDocument();
     view.unmount();
-    renderCard('sources/来源.md', { onRenameOutput: vi.fn() });
+    renderCard('excerpts/来源.md', { onRenameOutput: vi.fn() });
     expect(screen.queryByRole('textbox', { name: '总结标题' })).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('内容总结 · 第一本书');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('摘录 · 第一本书');
   });
 
   it('文档标题是输入框：占位符「未命名总结」；回车只提交一次（紧跟的失焦不再提交），执行中禁用', async () => {

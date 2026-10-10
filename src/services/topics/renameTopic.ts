@@ -8,6 +8,7 @@
  *     代码块与行内反引号里的是字面量，不动；
  *   · 页头 relations 各字段里指向旧主题的值：写标题换新标题，写路径换新路径，引号与行尾注释原样；
  *   · 原生主题 JSON：页头同上；改 wikiLink 节点的 target 与 raw（alias、blockId 原样），以及 link 标记的 href。
+ *   · 引用块出处 `:::excerpt{src=<旧 rel> block=…}`（markdown 围栏行 / 原生的 excerpt 容器节点）：src 换成新 rel，其余属性原样。
  * 链接是否指向旧主题，按索引同一套名字解析（同目录优先、跨目录按类型顺序），不是简单比字符串。
  * 每页写盘都记人工编辑，免得对账把这批改动当成 AI 写的。根目录的 `待办.md`、`主题介绍.md` 不在索引里，单独改一遍。
  *
@@ -20,7 +21,7 @@ import { topicTabsStorageKey } from '@/components/wiki/pageTabsStorage';
 import { parseNativeTopic, serializeNativeTopic } from '@/services/wiki/nativeTopic';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { buildNameIndex, resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
-import type { WikiIndex, WikiPageType } from '@/services/wiki/wikiIndex';
+import type { LegacyAwarePageType, WikiIndex } from '@/services/wiki/wikiIndex';
 import { createFile, deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
 import { TODO_FILE_REL } from '@/services/todos/todoFile';
 import { useTodoStore } from '@/stores/todoStore';
@@ -63,12 +64,32 @@ function safeDecode(s: string): string {
   try { return decodeURIComponent(s); } catch { return s; }
 }
 
+function dirPathOf(rel: string): string {
+  return rel.slice(0, rel.lastIndexOf('/') + 1);
+}
+
+/**
+ * 跨目录搬家（内容总结迁成总结：`sources/` → `输出/`）时，地址里写着旧目录的那一段换成新目录；
+ * 同目录改名、地址只写了文件名（相对本页目录，认不出来）都原样返回。原来目录段是 URL 编码的，新目录也编码。
+ */
+function moveHrefDir(dir: string, oldRel: string | undefined, newRel: string): string {
+  if (!oldRel || !dir) return dir;
+  const from = dirPathOf(oldRel);
+  const to = dirPathOf(newRel);
+  if (from === to) return dir;
+  const decoded = safeDecode(dir);
+  if (decoded !== from && !decoded.endsWith(`/${from}`)) return dir;
+  const nextDir = decoded !== dir ? to.split('/').map(seg => encodeURIComponent(seg)).join('/') : to;
+  return `${decoded.slice(0, decoded.length - from.length)}${nextDir}`;
+}
+
 /**
  * markdown 链接的地址里指向目标就换掉文件名那一段，否则返回 null。
  * 口径照 extractLinks：只认相对路径的 .md，外链、绝对路径、纯锚点不算。
  * 原来是 URL 编码的，新文件名也编码（原来中文没编码、只编了空格的，只编空格）。
+ * 给了 oldRel 且新旧不在同一目录：地址里的旧目录段一并换掉（见 moveHrefDir）。
  */
-export function rewriteMarkdownHref(href: string, matches: (target: string) => boolean, newRel: string): string | null {
+export function rewriteMarkdownHref(href: string, matches: (target: string) => boolean, newRel: string, oldRel?: string): string | null {
   const bracket = href.startsWith('<') && href.endsWith('>');
   const url = bracket ? href.slice(1, -1) : href;
   if (!url.trim() || url.startsWith('#') || url.startsWith('/') || PROTOCOL.test(url)) return null;
@@ -85,21 +106,21 @@ export function rewriteMarkdownHref(href: string, matches: (target: string) => b
     nextName = /[^\x00-\x7F]/.test(file) ? title.replace(/ /g, '%20') : encodeURIComponent(title);
   }
   const ext = /\.md\s*$/i.exec(file)![0];
-  const next = `${path.slice(0, slash + 1)}${nextName}${ext}${anchor}`;
+  const next = `${moveHrefDir(path.slice(0, slash + 1), oldRel, newRel)}${nextName}${ext}${anchor}`;
   return bracket ? `<${next}>` : next;
 }
 
 /** 一段（非代码）文字里指向目标的 `[[…]]` 与 markdown 链接换掉 */
-function rewriteInlineLinks(seg: string, matches: (inner: string) => boolean, newRel: string): string {
+function rewriteInlineLinks(seg: string, matches: (inner: string) => boolean, newRel: string, oldRel?: string): string {
   return seg.replace(ANY_LINK, (all, inner: string | undefined, open: string, href: string, close: string) => {
     if (inner !== undefined) return matches(inner) ? `[[${rewriteLinkInner(inner, newRel)}]]` : all;
-    const next = rewriteMarkdownHref(href, matches, newRel);
+    const next = rewriteMarkdownHref(href, matches, newRel, oldRel);
     return next === null ? all : `${open}${next}${close}`;
   });
 }
 
 /** markdown 全文里指向目标的 `[[…]]` 与 `[文字](路径.md)` 换掉；围栏代码块与行内代码里的不动 */
-export function rewriteMarkdownLinks(text: string, matches: (inner: string) => boolean, newRel: string): string {
+export function rewriteMarkdownLinks(text: string, matches: (inner: string) => boolean, newRel: string, oldRel?: string): string {
   const parts = text.split(/(\r?\n)/);
   let fence: string | null = null;
   for (let i = 0; i < parts.length; i += 2) {
@@ -112,7 +133,7 @@ export function rewriteMarkdownLinks(text: string, matches: (inner: string) => b
     if (m) { fence = m[1]; continue; }
     parts[i] = line
       .split(/(`+[^`\n]*`+)/)
-      .map((seg, j) => (j % 2 === 1 ? seg : rewriteInlineLinks(seg, matches, newRel)))
+      .map((seg, j) => (j % 2 === 1 ? seg : rewriteInlineLinks(seg, matches, newRel, oldRel)))
       .join('');
   }
   return parts.join('');
@@ -200,7 +221,7 @@ export function rewriteFrontmatterRelations(text: string, matches: (inner: strin
 }
 
 /** 原生文档里指向目标的 wikiLink 节点改 target 与 raw，link 标记改 href，其余属性原样。没改动返回原对象 */
-export function rewriteNativeLinks(doc: JSONContent, matches: (inner: string) => boolean, newRel: string): JSONContent {
+export function rewriteNativeLinks(doc: JSONContent, matches: (inner: string) => boolean, newRel: string, oldRel?: string): JSONContent {
   const visit = (node: JSONContent): JSONContent => {
     let next = node;
     if (node.type === 'wikiLink' && node.attrs) {
@@ -222,7 +243,7 @@ export function rewriteNativeLinks(doc: JSONContent, matches: (inner: string) =>
       let changed = false;
       const marks = node.marks.map(mark => {
         if (mark.type !== 'link' || typeof mark.attrs?.href !== 'string') return mark;
-        const href = rewriteMarkdownHref(mark.attrs.href, matches, newRel);
+        const href = rewriteMarkdownHref(mark.attrs.href, matches, newRel, oldRel);
         if (href === null) return mark;
         changed = true;
         return { ...mark, attrs: { ...mark.attrs, href } };
@@ -236,22 +257,81 @@ export function rewriteNativeLinks(doc: JSONContent, matches: (inner: string) =>
   return visit(doc);
 }
 
-/** 一页的全文改写：页头 relations 先改；原生主题正文走节点，其余按 markdown 走 */
+// ── 引用块出处 ───────────────────────────────────────────────────────────────
+
+/** 引用块围栏：`:::excerpt{…}`，取花括号里的属性 */
+const EXCERPT_LINE = /^([ \t]*:{3,}excerpt[ \t]*)(\{[^}\n]*\})/;
+/** 围栏属性里的 src（与 links.ts 的 EXCERPT_SRC 同一写法） */
+const EXCERPT_SRC = /(^|[\s{])src=(?:"([^"]*)"|'([^']*)'|([^\s}]+))/;
+
+/** 引用块属性里 src 指向目标就换成新 rel（有空白等字符时加引号，同 formatBlockAttrs），其余属性原样；引原书的不动 */
+export function rewriteExcerptAttrs(attrsRaw: string, matches: (target: string) => boolean, newRel: string): string {
+  const m = EXCERPT_SRC.exec(attrsRaw);
+  if (!m) return attrsRaw;
+  const value = (m[2] ?? m[3] ?? m[4] ?? '').trim();
+  if (!value || value.startsWith('book:') || !matches(value)) return attrsRaw;
+  const next = /[\s"'{}]/.test(newRel) ? `"${newRel.replace(/"/g, '')}"` : newRel;
+  return `${attrsRaw.slice(0, m.index)}${m[1]}src=${next}${attrsRaw.slice(m.index + m[0].length)}`;
+}
+
+/** 原生文档里出处指向目标的引用块（excerpt 容器节点的 attrsRaw）换成新 rel。没改动返回原对象 */
+export function rewriteNativeExcerpts(doc: JSONContent, matches: (target: string) => boolean, newRel: string): JSONContent {
+  const visit = (node: JSONContent): JSONContent => {
+    let next = node;
+    if (node.type === 'wikiContainer' && node.attrs?.name === 'excerpt' && typeof node.attrs.attrsRaw === 'string') {
+      const attrsRaw = rewriteExcerptAttrs(node.attrs.attrsRaw, matches, newRel);
+      if (attrsRaw !== node.attrs.attrsRaw) next = { ...node, attrs: { ...node.attrs, attrsRaw } };
+    }
+    if (!node.content) return next;
+    const content = node.content.map(visit);
+    return content.some((child, i) => child !== node.content![i]) ? { ...next, content } : next;
+  };
+  return visit(doc);
+}
+
+/** markdown 全文里出处指向目标的引用块围栏行换成新 rel；代码块里的不动 */
+export function rewriteMarkdownExcerpts(text: string, matches: (target: string) => boolean, newRel: string): string {
+  const parts = text.split(/(\r?\n)/);
+  let fence: string | null = null;
+  for (let i = 0; i < parts.length; i += 2) {
+    const line = parts[i];
+    const code = FENCE.exec(line);
+    if (fence) {
+      if (code && code[1][0] === fence[0] && code[1].length >= fence.length) fence = null;
+      continue;
+    }
+    if (code) { fence = code[1]; continue; }
+    const m = EXCERPT_LINE.exec(line);
+    if (!m) continue;
+    const attrs = rewriteExcerptAttrs(m[2], matches, newRel);
+    if (attrs !== m[2]) parts[i] = m[1] + attrs + line.slice(m[0].length);
+  }
+  return parts.join('');
+}
+
+// ── 一页全文 ────────────────────────────────────────────────────────────────
+
+/**
+ * 一页的全文改写：页头 relations、正文链接、引用块出处都换到新页；原生主题正文走节点，其余按 markdown 走。
+ * 改名（主题 / 文档）与迁移（内容总结迁成总结）共用这一个入口，引用块不会被哪条路径漏掉。
+ * 名字索引与 fromType 在迁移时放宽到含遗留内容总结（见 withLegacySourcePages），其余一律是界面五类。
+ */
 export function rewriteTopicLinksInText(
   text: string,
-  names: WikiNameIndex,
-  fromType: WikiPageType,
+  names: WikiNameIndex<LegacyAwarePageType>,
+  fromType: LegacyAwarePageType,
   oldRel: string,
   newRel: string,
 ): string {
   const matches = (inner: string) => resolveName(names, inner, fromType)?.rel === oldRel;
   const native = parseNativeTopic(text);
   if (native) {
-    const doc = rewriteNativeLinks(native.doc, matches, newRel);
+    const doc = rewriteNativeExcerpts(rewriteNativeLinks(native.doc, matches, newRel, oldRel), matches, newRel);
     const head = rewriteFrontmatterRelations(native.head, matches, newRel);
     return doc === native.doc && head === native.head ? text : serializeNativeTopic({ ...native, head, doc });
   }
-  return rewriteMarkdownLinks(rewriteFrontmatterRelations(text, matches, newRel), matches, newRel);
+  const linked = rewriteMarkdownLinks(rewriteFrontmatterRelations(text, matches, newRel), matches, newRel, oldRel);
+  return rewriteMarkdownExcerpts(linked, matches, newRel);
 }
 
 /** 标签布局按主题 rel 记在 localStorage：跟着搬到新 rel 下 */

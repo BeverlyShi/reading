@@ -9,25 +9,24 @@ export { GRAPH_NODE_WIDTH, GRAPH_NODE_HEIGHT } from '@/services/wiki/graphNodeMe
 export const INK = { 900: '#262626', 700: '#525252', 500: '#737373', 400: '#A3A3A3', 300: '#D4D4D4', 100: '#F2F2F0' } as const;
 
 /**
- * 节点分三档：一级原文（最大、永远带名字）；二级总结 / 摘录（贴在原文旁的卫星，主题总结是自由的方块）；
+ * 节点分三档：一级原文（最大、永远带名字）；二级主题总结（自由的方块）/ 摘录（贴在原文旁的卫星）；
  * 三级概念 / 实体（空心小图形，默认不出名字）。
  */
 export type NodeTier = 1 | 2 | 3;
 export function nodeTier(type: RelationMapNodeType): NodeTier {
   if (type === 'book') return 1;
-  if (type === 'source' || type === 'output' || type === 'excerpt') return 2;
+  if (type === 'output' || type === 'excerpt') return 2;
   return 3;
 }
 
 /** 图形半径：选中圈按它外扩。方块与菱形取半边长 */
-const RADIUS: Record<RelationMapNodeType, number> = { book: 8, source: 6.5, output: 6.5, concept: 4.5, entity: 5, excerpt: 3, question: 7 };
+const RADIUS: Record<RelationMapNodeType, number> = { book: 8, output: 6.5, concept: 4.5, entity: 5, excerpt: 3, question: 7 };
 
 type Paint = { fill: string; stroke?: string; width?: number };
 
 /** design-token-exception: SVG 图形描边粗细，不是 lucide 图标 */
 const PAINT: Record<RelationMapNodeType, Paint> = {
   book: { fill: INK[900] },
-  source: { fill: INK[700] },
   output: { fill: INK[700] },
   concept: { fill: 'var(--background)', stroke: INK[400], width: 1.25 },
   entity: { fill: 'var(--background)', stroke: INK[500], width: 1.5 },
@@ -38,9 +37,6 @@ const PAINT: Record<RelationMapNodeType, Paint> = {
 /** 三级节点被点亮（悬停 / 选中的邻居）：描边加深 */
 const LIT_STROKE = INK[900];
 
-/** 贴在原文旁的内容总结卫星：缩成小方块，大方块留给主题总结 */
-const SATELLITE_SOURCE_RADIUS = 3.5;
-const SATELLITE_SOURCE_PAINT: Paint = { fill: INK[700] };
 /** 卫星的命中区：比整格节点小，免得盖住原文 */
 const SATELLITE_HIT = 20;
 /** 名字：11px、最多两行、带底色描边 */
@@ -48,26 +44,24 @@ const LABEL_SIZE = 11;
 const LABEL_LINE = 13;
 const LABEL_LINES = 2;
 
-const radiusOf = (type: RelationMapNodeType, satellite?: boolean) => satellite && type === 'source' ? SATELLITE_SOURCE_RADIUS : RADIUS[type];
-
-function paintOf(type: RelationMapNodeType, available: boolean, cited?: boolean, satellite?: boolean, lit?: boolean): Paint {
-  const base: Paint = !available ? { fill: INK[300] } : satellite && type === 'source' ? SATELLITE_SOURCE_PAINT : PAINT[type];
+function paintOf(type: RelationMapNodeType, available: boolean, cited?: boolean, lit?: boolean): Paint {
+  const base: Paint = !available ? { fill: INK[300] } : PAINT[type];
   if (cited === false) return { fill: 'var(--background)', stroke: base.stroke ?? base.fill, width: base.width ?? 1.5 };
   if (lit && base.stroke && available) return { ...base, stroke: LIT_STROKE };
   return base;
 }
 
 /** 图形中心固定在 (0, -8)：连线端点与已保存的位置都按这个约定 */
-function GlyphShape({ type, paint, glyph, satellite }: { type: RelationMapNodeType; paint: Paint; glyph?: boolean; satellite?: boolean }) {
-  const r = radiusOf(type, satellite);
+function GlyphShape({ type, paint, glyph }: { type: RelationMapNodeType; paint: Paint; glyph?: boolean }) {
+  const r = RADIUS[type];
   // design-token-exception: SVG 图形描边，不是 lucide 图标
   const common = { 'data-glyph': glyph || undefined, fill: paint.fill, stroke: paint.stroke ?? 'none', strokeWidth: paint.width };
-  if (type === 'source' || type === 'output') return <rect x={-r} y={-8 - r} width={r * 2} height={r * 2} rx={satellite ? 1.5 : 3} {...common} />;
+  if (type === 'output') return <rect x={-r} y={-8 - r} width={r * 2} height={r * 2} rx={3} {...common} />;
   if (type === 'entity') return <rect x={-r} y={-8 - r} width={r * 2} height={r * 2} transform="rotate(45 0 -8)" {...common} />;
   return <circle cx={0} cy={-8} r={r} {...common} />;
 }
 
-const SWATCH_TYPE: Record<MapCategoryKey, RelationMapNodeType> = { book: 'book', summary: 'source', concept: 'concept', entity: 'entity', excerpt: 'excerpt', question: 'question' };
+const SWATCH_TYPE: Record<MapCategoryKey, RelationMapNodeType> = { book: 'book', summary: 'output', concept: 'concept', entity: 'entity', excerpt: 'excerpt', question: 'question' };
 
 /** 筛选 chip 前的小图形：与地图节点同形同比例；关掉时整体褪成最浅灰 */
 export function MapCategorySwatch({ category, on }: { category: MapCategoryKey; on: boolean }) {
@@ -83,19 +77,19 @@ export function MapCategorySwatch({ category, on }: { category: MapCategoryKey; 
 
 /** 图例只讲三档，不再逐一列六种形状 */
 export function MapLegend({ className = '' }: { className?: string }) {
-  const item = (label: string, shapes: Array<{ type: RelationMapNodeType; satellite?: boolean }>) => (
+  const item = (label: string, shapes: RelationMapNodeType[]) => (
     <span key={label} className="flex items-center gap-1">
       <svg aria-hidden="true" className="h-2.5 shrink-0" style={{ width: shapes.length * 12 }} viewBox={`-9 -17 ${shapes.length * 18} 18`}>
-        {shapes.map((shape, i) => <g key={i} transform={`translate(${i * 18} 0)`}><GlyphShape type={shape.type} paint={shape.type === 'source' && shape.satellite ? SATELLITE_SOURCE_PAINT : PAINT[shape.type]} satellite={shape.satellite} /></g>)}
+        {shapes.map((type, i) => <g key={i} transform={`translate(${i * 18} 0)`}><GlyphShape type={type} paint={PAINT[type]} /></g>)}
       </svg>
       {label}
     </span>
   );
   return (
     <div aria-label="图例" className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground ${className}`}>
-      {item('原文', [{ type: 'book' }])}
-      {item('总结 · 摘录', [{ type: 'source', satellite: true }, { type: 'excerpt' }])}
-      {item('概念 · 实体', [{ type: 'concept' }, { type: 'entity' }])}
+      {item('原文', ['book'])}
+      {item('总结 · 摘录', ['output', 'excerpt'])}
+      {item('概念 · 实体', ['concept', 'entity'])}
     </div>
   );
 }
@@ -158,7 +152,7 @@ export function GraphNodeGlyph({ node, x, y, focused, previewed, cited, labelVis
    * 名字反向放大的倍数（地图抽屉缩到 0.75 倍时传 1/0.75，屏幕上仍是原字号）。不传 = 原样
    */
   labelScale?: number;
-  /** 贴在原文旁的内容总结 / 摘录：图形更小、命中区缩成 20×20 */
+  /** 贴在原文旁的摘录：命中区缩成 20×20 */
   satellite?: boolean;
   dimmed?: boolean;
   /** 悬停 / 选中节点的邻居：三级空心图形描边加深 */
@@ -171,7 +165,7 @@ export function GraphNodeGlyph({ node, x, y, focused, previewed, cited, labelVis
 }) {
   const clipId = useId();
   const label = mapCategoryOf(node.type).label;
-  const radius = radiusOf(node.type, satellite);
+  const radius = RADIUS[node.type];
   const tier = nodeTier(node.type);
   const minor = tier === 3 || (tier === 2 && !satellite && node.type !== 'output') || satellite;
   const interactive = !!(onClick || onDoubleClick);
@@ -216,7 +210,7 @@ export function GraphNodeGlyph({ node, x, y, focused, previewed, cited, labelVis
       {previewed && !focused && <circle data-preview-ring cx={0} cy={-8} r={radius + 4} fill="none" stroke={INK[400]} strokeWidth={1} />}
       {/* design-token-exception: 选中一圈细环的 SVG 描边 */}
       {focused && <circle data-focus-ring cx={0} cy={-8} r={radius + 4.5} fill="none" stroke={INK[900]} strokeWidth={1} />}
-      <GlyphShape type={node.type} paint={paintOf(node.type, node.available, cited, satellite, lit)} glyph satellite={satellite} />
+      <GlyphShape type={node.type} paint={paintOf(node.type, node.available, cited, lit)} glyph />
       {labelVisible && (
         <>
           <defs><clipPath id={clipId}><rect x={-GRAPH_NODE_WIDTH / 2} y={3} width={GRAPH_NODE_WIDTH} height={LABEL_LINE * LABEL_LINES + 4} /></clipPath></defs>

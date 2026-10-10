@@ -1,17 +1,21 @@
 /**
  * wikiIndex — 全库内存索引（问题导向知识库 · 批 2a）
  *
- * 把 wiki 根六个目录（questions / sources / excerpts / concepts / entities / 输出）下的 .md 全读一遍，
+ * 把 wiki 根五个目录（questions / excerpts / concepts / entities / 输出）下的 .md 全读一遍，
  * 解析页头与正文链接，算出「每页是什么 + 链到谁 + 被谁链」。零新增存储，纯内存。
  *
  * 贵的只有扫盘：装配（重名裁决、出入链、警告）几百页也就毫秒级。所以拆成两段——
  * 全量重建读全库后装配，编辑保存只重读那一页、其余页复用上一轮的解析产物再装配一次。
  * 装配段共用，两条路径算出的索引一模一样，不会各自漂。
  *
- * 页面类型由目录决定；`CLAUDE.md` 与六目录之外的一切（含旧口径遗留的
- * `analyses/`）一律忽略，不报错。输出文档（`输出/`）是第五类页面：一样能被 `[[ ]]` 链接、
- * 一样进关系图，只是不走审查，重名裁决也排在四类骨架页之后。IO 走注入的 ports，
+ * 页面类型由目录决定；`CLAUDE.md` 与五目录之外的一切（含旧口径遗留的
+ * `analyses/`）一律忽略，不报错。输出文档（`输出/`）一样能被 `[[ ]]` 链接、
+ * 一样进关系图，只是不走审查，重名裁决也排在骨架页之后。IO 走注入的 ports，
  * 测试直接喂内存数据（参照 packages/core 的 retrieval ports 风格）。
+ *
+ * 遗留：`sources/` 是已退役的内容总结。界面用的索引（buildWikiIndex / updateWikiIndexPage）不收它；
+ * 只有迁移（migrateSourcePages）经 withLegacySourcePages 把盘上还没迁走的旧页并进来，
+ * 好按同一套名字解析算出谁链着它们，迁完改写引用。
  */
 
 import { stripBlockId } from './blockIds';
@@ -23,7 +27,16 @@ import { feedItemIdFromTarget } from '@/services/digest/feedReference';
 import { parseNativeTopic } from './nativeTopic';
 import { wikiLinkRegExp } from '@reading/core/wikiMarkup';
 
-export type WikiPageType = 'question' | 'source' | 'excerpt' | 'concept' | 'entity' | 'output';
+export type WikiPageType = 'question' | 'excerpt' | 'concept' | 'entity' | 'output';
+
+/** 遗留：`sources/` 下待迁移的旧内容总结。只出现在迁移用的索引里（见 withLegacySourcePages） */
+export type LegacySourceType = 'source';
+
+/** 迁移用索引里的页面类型：界面五类加上待迁移的旧页 */
+export type LegacyAwarePageType = WikiPageType | LegacySourceType;
+
+/** 遗留内容总结的目录 */
+export const LEGACY_SOURCE_DIR = 'sources';
 
 /** 输出文档所在目录（相对 wiki 根）；常量落在这儿，outputService 从这里取，免得两边互相 import */
 export const OUTPUT_DIR = '输出';
@@ -32,9 +45,10 @@ export const OUTPUT_DIR = '输出';
  * 目录 → 页面类型；数组顺序同时是跨目录重名时的裁决顺序。
  * 输出排最后：输出文档与骨架页同名时，链接指向骨架页那一边。
  */
-const DIR_TYPES: Array<[string, WikiPageType]> = [
+const DIR_TYPES: Array<[string, LegacyAwarePageType]> = [
   ['questions', 'question'],
-  ['sources', 'source'],
+  // 遗留：排位保持内容总结在时的样子，迁移期间的重名裁决与原来一致
+  [LEGACY_SOURCE_DIR, 'source'],
   ['excerpts', 'excerpt'],
   ['concepts', 'concept'],
   ['entities', 'entity'],
@@ -42,13 +56,16 @@ const DIR_TYPES: Array<[string, WikiPageType]> = [
 ];
 
 /** 重名裁决用的类型优先级——建索引与视图层解析链接共用同一份顺序 */
-export const PAGE_TYPE_ORDER: WikiPageType[] = DIR_TYPES.map(([, t]) => t);
+export const PAGE_TYPE_ORDER: LegacyAwarePageType[] = DIR_TYPES.map(([, t]) => t);
+
+const LIVE_TYPES: WikiPageType[] = ['question', 'excerpt', 'concept', 'entity', 'output'];
+const LEGACY_AWARE_TYPES: LegacyAwarePageType[] = [...LIVE_TYPES, 'source'];
 
 const IGNORED_NAMES = ['CLAUDE.md'];
 
-export interface WikiPage {
+export interface WikiPage<T extends LegacyAwarePageType = WikiPageType> {
   rel: string;
-  type: WikiPageType;
+  type: T;
   /** 文件名去扩展名——链接与展示都用它 */
   title: string;
   status: QuestionStatus;
@@ -57,8 +74,9 @@ export interface WikiPage {
   mtimeMs: number | null;
   mergedFrom: string[];
   relations: WikiRelations;
+  /** 摘录页页头的 book_id（遗留的内容总结也写它） */
   bookId: string | null;
-  /** 主题、概念、实体页头直接关联的原书 id；来源页仍使用 bookId */
+  /** 主题、概念、实体页头直接关联的原书 id */
   bookIds?: string[];
   /** 正文知识引用的书籍上下文，不等于显式关联原书。 */
   referenceBooks?: Record<string, string>;
@@ -76,20 +94,20 @@ export interface WikiPage {
   parseWarnings: string[];
 }
 
-export interface WikiIndex {
-  byRel: Map<string, WikiPage>;
-  byType: Record<WikiPageType, WikiPage[]>;
+export interface WikiIndex<T extends LegacyAwarePageType = WikiPageType> {
+  byRel: Map<string, WikiPage<T>>;
+  byType: Record<T, WikiPage<T>[]>;
   /** rel → 链到它的页面 rel[]（正文 outLinks + relations 一起反推） */
   backlinks: Map<string, string[]>;
-  bookIdToSource: Map<string, string>;
-  /** book id → all来源页 rel；bookIdToSource 保留首条兼容旧入口 */
-  bookIdToSources: Map<string, string[]>;
   /** book id → 摘录页 rel；摘录页页头同样写 book_id，一份资料正常只有一页 */
   bookIdToExcerpts: Map<string, string[]>;
   warnings: string[];
   /** 本轮读取失败被跳过的页；增量重建要把它们原样传下去，警告才不会凭空消失 */
   readFailures: string[];
 }
+
+/** 迁移用索引：界面五类之外还收着盘上待迁移的旧内容总结 */
+export type LegacyAwareWikiIndex = WikiIndex<LegacyAwarePageType>;
 
 /** 索引要的两件 IO——产品侧接 Tauri 命令，测试侧喂内存数据 */
 export interface WikiIndexPorts {
@@ -98,12 +116,14 @@ export interface WikiIndexPorts {
 }
 
 export function emptyWikiIndex(): WikiIndex {
+  return emptyIndexOf(LIVE_TYPES);
+}
+
+function emptyIndexOf<T extends LegacyAwarePageType>(types: readonly T[]): WikiIndex<T> {
   return {
     byRel: new Map(),
-    byType: { question: [], source: [], excerpt: [], concept: [], entity: [], output: [] },
+    byType: Object.fromEntries(types.map(type => [type, []])) as unknown as Record<T, WikiPage<T>[]>,
     backlinks: new Map(),
-    bookIdToSource: new Map(),
-    bookIdToSources: new Map(),
     bookIdToExcerpts: new Map(),
     warnings: [],
     readFailures: [],
@@ -118,11 +138,8 @@ export function createWikiIndexPorts(root: string): WikiIndexPorts {
   };
 }
 
-/**
- * 六目录之内的 .md 才进索引；固定页与目录外的一切忽略。
- * 骨架五目录连子目录一起认，`输出/` 只认直接挂着的文件（与 isOutputRel 同一口径）。
- */
-export function pageTypeOf(rel: string): WikiPageType | null {
+/** 不论新旧，目录认得的页面类型（含遗留的 `sources/`） */
+function legacyAwareTypeOf(rel: string): LegacyAwarePageType | null {
   if (!rel.toLowerCase().endsWith('.md')) return null;
   const segs = rel.split('/');
   const name = segs[segs.length - 1];
@@ -130,6 +147,20 @@ export function pageTypeOf(rel: string): WikiPageType | null {
   const dir = segs[0];
   if (dir === OUTPUT_DIR) return segs.length === 2 ? 'output' : null;
   return DIR_TYPES.find(([d]) => d === dir)?.[1] ?? null;
+}
+
+/**
+ * 五目录之内的 .md 才进索引；固定页与目录外的一切（含遗留的 `sources/`）忽略。
+ * 骨架目录连子目录一起认，`输出/` 只认直接挂着的文件（与 isOutputRel 同一口径）。
+ */
+export function pageTypeOf(rel: string): WikiPageType | null {
+  const type = legacyAwareTypeOf(rel);
+  return type === 'source' ? null : type;
+}
+
+/** 遗留：这个文件是不是 `sources/` 下待迁移的旧内容总结 */
+export function isLegacySourceRel(rel: string): boolean {
+  return legacyAwareTypeOf(rel) === 'source';
 }
 
 function titleOf(rel: string): string {
@@ -145,7 +176,7 @@ type PageSeed =
   | {
       rel: string;
       failed?: false;
-      type: WikiPageType;
+      type: LegacyAwarePageType;
       title: string;
       status: QuestionStatus;
       createdAt: string | null;
@@ -195,7 +226,7 @@ function seedFromText(rel: string, text: string, mtimeMs: number | null): Exclud
   const native = parseNativeTopic(text);
   return {
     rel,
-    type: pageTypeOf(rel)!,
+    type: legacyAwareTypeOf(rel)!,
     title: titleOf(rel),
     status: parsed.meta.status,
     createdAt: parsed.meta.createdAt,
@@ -212,7 +243,7 @@ function seedFromText(rel: string, text: string, mtimeMs: number | null): Exclud
   };
 }
 
-type LinkFields = Pick<WikiPage, 'title' | 'linkNames' | 'relations' | 'bookId'> & { bookIds?: string[] };
+type LinkFields = Pick<WikiPage<LegacyAwarePageType>, 'title' | 'linkNames' | 'relations' | 'bookId'> & { bookIds?: string[] };
 
 function signatureOf(fields: LinkFields): string {
   return JSON.stringify([fields.title, fields.linkNames, fields.relations, fields.bookId, fields.bookIds ?? []]);
@@ -227,16 +258,17 @@ export function linkSignature(rel: string, text: string): string {
 }
 
 /** 索引里现有那一页的链接签名，与 linkSignature 同一口径 */
-export function pageLinkSignature(page: WikiPage): string {
+export function pageLinkSignature(page: WikiPage<LegacyAwarePageType>): string {
   return signatureOf(page);
 }
 
 /**
  * 装配段：seed 列表（树序）→ 索引。纯内存、几百页也是毫秒级，
  * 所以全量与单页增量共用这一段，两条路径的语义不会漂。
+ * 界面索引的 seed 里没有遗留页（pageTypeOf 不收），装出来的就只有五类，见 assembleWikiIndex。
  */
-function assembleWikiIndex(seeds: PageSeed[]): WikiIndex {
-  const index = emptyWikiIndex();
+function assembleIndex(seeds: PageSeed[], types: readonly LegacyAwarePageType[]): LegacyAwareWikiIndex {
+  const index = emptyIndexOf(types) as LegacyAwareWikiIndex;
 
   // 第一遍：落页对象与链接名（链接此时还是名字，全库齐了才能解析成 rel）
   const rawLinks = new Map<string, string[]>();
@@ -248,7 +280,7 @@ function assembleWikiIndex(seeds: PageSeed[]): WikiIndex {
     }
     const { rel, type } = seed;
     for (const w of seed.parseWarnings) index.warnings.push(`${rel}: ${w}`);
-    const page: WikiPage = {
+    const page: WikiPage<LegacyAwarePageType> = {
       rel,
       type,
       title: seed.title,
@@ -270,12 +302,6 @@ function assembleWikiIndex(seeds: PageSeed[]): WikiIndex {
     index.byRel.set(rel, page);
     index.byType[type].push(page);
     rawLinks.set(rel, seed.linkNames);
-    if (page.type === 'source' && page.bookId) {
-      const sources = index.bookIdToSources.get(page.bookId);
-      if (sources) sources.push(rel);
-      else index.bookIdToSources.set(page.bookId, [rel]);
-      if (!index.bookIdToSource.has(page.bookId)) index.bookIdToSource.set(page.bookId, rel);
-    }
     if (page.type === 'excerpt' && page.bookId) {
       const excerpts = index.bookIdToExcerpts.get(page.bookId);
       if (excerpts) excerpts.push(rel);
@@ -287,8 +313,8 @@ function assembleWikiIndex(seeds: PageSeed[]): WikiIndex {
     list.sort((a, b) => a.title.localeCompare(b.title, 'zh'));
   }
 
-  // 第二遍：名字 → rel。同目录优先，其次按 questions→sources→excerpts→concepts→entities→输出 取第一个。
-  const byName = new Map<string, WikiPage[]>();
+  // 第二遍：名字 → rel。同目录优先，其次按 questions→（遗留 sources）→excerpts→concepts→entities→输出 取第一个。
+  const byName = new Map<string, WikiPage<LegacyAwarePageType>[]>();
   for (const page of index.byRel.values()) {
     const bucket = byName.get(page.title);
     if (bucket) bucket.push(page);
@@ -302,7 +328,7 @@ function assembleWikiIndex(seeds: PageSeed[]): WikiIndex {
     });
   }
   const warnedNames = new Set<string>();
-  const resolve = (name: string, from: WikiPage): string | null => {
+  const resolve = (name: string, from: WikiPage<LegacyAwarePageType>): string | null => {
     const rel = normalizeLinkRel(name);
     if (rel) {
       const exact = index.byRel.get(rel) ?? (!rel.toLowerCase().endsWith('.md') ? index.byRel.get(`${rel}.md`) : undefined);
@@ -359,6 +385,45 @@ function assembleWikiIndex(seeds: PageSeed[]): WikiIndex {
   return index;
 }
 
+/** 界面索引：seed 里没有遗留页，五类之外的键不存在 */
+function assembleWikiIndex(seeds: PageSeed[]): WikiIndex {
+  return assembleIndex(seeds, LIVE_TYPES) as WikiIndex;
+}
+
+/** 索引里现有一页 → seed（增量重建与并入遗留页时复用上一轮的解析产物） */
+function seedOfPage(page: WikiPage<LegacyAwarePageType>): PageSeed {
+  return {
+    rel: page.rel,
+    type: page.type,
+    title: page.title,
+    status: page.status,
+    createdAt: page.createdAt,
+    mtimeMs: page.mtimeMs,
+    mergedFrom: page.mergedFrom,
+    relations: page.relations,
+    bookId: page.bookId,
+    bookIds: page.bookIds ?? [],
+    referenceBooks: page.referenceBooks,
+    noResearchNote: page.noResearchNote,
+    summary: page.summary,
+    linkNames: page.linkNames,
+    parseWarnings: page.parseWarnings,
+  };
+}
+
+/**
+ * 遗留：界面索引并上盘上待迁移的旧内容总结（rel 须在 `sources/` 下，其余忽略），供迁移用——
+ * 名字解析、反链按同一套装配算，谁链着旧页、旧页链着谁都和内容总结还在时一样。
+ */
+export function withLegacySourcePages(index: WikiIndex, legacy: Array<{ rel: string; text: string }>): LegacyAwareWikiIndex {
+  const seeds: PageSeed[] = [...index.byRel.values()].map(seedOfPage);
+  for (const failed of index.readFailures) seeds.push({ rel: failed, failed: true });
+  for (const { rel, text } of legacy) {
+    if (isLegacySourceRel(rel) && !index.byRel.has(rel)) seeds.push(seedFromText(rel, text, null));
+  }
+  return assembleIndex(seeds, LEGACY_AWARE_TYPES);
+}
+
 /**
  * 全量重建索引。读失败的单个文件跳过并留 warning，不影响其余页面。
  */
@@ -398,23 +463,7 @@ export function updateWikiIndexPage(
       seeds.push(seedFromText(rel, text, mtimeMs));
       replaced = true;
     } else {
-      seeds.push({
-        rel: page.rel,
-        type: page.type,
-        title: page.title,
-        status: page.status,
-        createdAt: page.createdAt,
-        mtimeMs: page.mtimeMs,
-        mergedFrom: page.mergedFrom,
-        relations: page.relations,
-        bookId: page.bookId,
-        bookIds: page.bookIds ?? [],
-        referenceBooks: page.referenceBooks,
-        noResearchNote: page.noResearchNote,
-        summary: page.summary,
-        linkNames: page.linkNames,
-        parseWarnings: page.parseWarnings,
-      });
+      seeds.push(seedOfPage(page));
     }
   }
   // 读失败的页在上一轮没有页对象，树序无从恢复，只能补在末尾：

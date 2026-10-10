@@ -53,15 +53,11 @@ export function bookIdOfTabRel(rel: string): string | null {
 }
 
 /**
- * 文档卡片与工作区标签的标题：内容总结「内容总结 · 书名」、摘录「摘录 · 书名」、概念「概念 · 名称」、实体「实体 · 名称」，
+ * 文档卡片与工作区标签的标题：摘录「摘录 · 书名」、概念「概念 · 名称」、实体「实体 · 名称」，
  * 其余用页面标题。max 只截书名（标签上用 16 字）。
  */
 export function docTitle(page: WikiPage, books: Book[], max?: number): string {
   const cut = (text: string) => (max ? truncateTitle(text, max) : text);
-  if (page.type === 'source') {
-    const book = page.bookId ? books.find(item => item.id === page.bookId) : undefined;
-    return `内容总结 · ${cut(book?.title ?? page.title)}`;
-  }
   if (page.type === 'excerpt') {
     const book = page.bookId ? books.find(item => item.id === page.bookId) : undefined;
     return `摘录 · ${cut(book?.title ?? page.title)}`;
