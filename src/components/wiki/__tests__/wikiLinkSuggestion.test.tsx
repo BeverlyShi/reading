@@ -21,13 +21,12 @@ function page(rel: string, type: WikiPage['type'], title: string, extra: Partial
   return { rel, type, title, status: '未解答', createdAt: null, mtimeMs: 1, mergedFrom: [], relations: emptyRelations(),
     bookId: null, summary: '', outLinks: [], danglingLinks: [], linkNames: [], parseWarnings: [], ...extra };
 }
-/** 装一份索引：出入链按 outLinks 反推，内容总结按 bookId 归书 */
+/** 装一份索引：出入链按 outLinks 反推 */
 function makeIndex(pages: WikiPage[]): WikiIndex {
   const index = emptyWikiIndex();
   for (const item of pages) { index.byRel.set(item.rel, item); index.byType[item.type].push(item); }
   for (const item of pages) {
     for (const target of item.outLinks) index.backlinks.set(target, [...(index.backlinks.get(target) ?? []), item.rel]);
-    if (item.type === 'source' && item.bookId) index.bookIdToSources.set(item.bookId, [...(index.bookIdToSources.get(item.bookId) ?? []), item.rel]);
   }
   return index;
 }
@@ -39,10 +38,9 @@ const topic = page('questions/当前主题.md', 'question', '当前主题', { bo
 const other = page('questions/另一个主题.md', 'question', '另一个主题', { bookIds: ['b3'], mtimeMs: 9 });
 const concept = page('concepts/锚定效应.md', 'concept', '锚定效应', { mtimeMs: 5 });
 const entity = page('entities/卡尼曼.md', 'entity', '卡尼曼', { mtimeMs: 6 });
-const source = page('sources/笔记.md', 'source', '笔记', { bookId: 'b1', mtimeMs: 30 });
 const output = page('输出/当前总结.md', 'output', '当前总结', { outLinks: [topic.rel, concept.rel], mtimeMs: 40 });
 const excerpt = page('excerpts/锚定摘录.md', 'excerpt', '锚定摘录', { bookId: 'b1', mtimeMs: 100 });
-const index = makeIndex([topic, other, concept, entity, source, output, excerpt]);
+const index = makeIndex([topic, other, concept, entity, output, excerpt]);
 const books = [book, looseBook, otherBook];
 const library = { books, index };
 
@@ -60,11 +58,11 @@ describe('引用候选', () => {
     expect(matchPages([concept, concept, sameName, sameName], '锚定')).toEqual([concept, sameName]);
   });
 
-  it('没打字：先本主题（收录的书、本主题总结、书的内容总结、总结里引用的概念），再最近', () => {
+  it('没打字：先本主题（收录的书、本主题总结、总结里引用的概念），再最近', () => {
     const groups = referenceGroups({ index, books, currentRel: output.rel, topicRel: topic.rel, query: '' });
     expect(labels(groups)).toEqual(['本主题 · 当前主题', '最近']);
     // 书按最近阅读（50）排，页面按修改时间；当前页（总结自己）不进
-    expect(groups[0].items.map(item => item.target)).toEqual(['book:b1', source.rel, concept.rel]);
+    expect(groups[0].items.map(item => item.target)).toEqual(['book:b1', concept.rel]);
     expect(groups[1].items.map(item => item.target)).toEqual([topic.rel, other.rel, entity.rel, 'book:b3']);
     expect(targets(groups)).not.toContain(excerpt.rel);
   });
@@ -73,7 +71,7 @@ describe('引用候选', () => {
     const many = Array.from({ length: 9 }, (_, i) => page(`concepts/概念${i}.md`, 'concept', `概念${i}`, { mtimeMs: 100 + i }));
     const bigOutput = { ...output, outLinks: [topic.rel, ...many.map(item => item.rel)] };
     const extra = Array.from({ length: 6 }, (_, i) => page(`entities/实体${i}.md`, 'entity', `实体${i}`, { mtimeMs: 200 + i }));
-    const big = makeIndex([topic, source, bigOutput, ...many, ...extra]);
+    const big = makeIndex([topic, bigOutput, ...many, ...extra]);
     const groups = referenceGroups({ index: big, books, topicRel: topic.rel, query: '' });
     expect(groups[0].items).toHaveLength(6);
     expect(groups[0].items[0].target).toBe('concepts/概念8.md');
@@ -100,7 +98,6 @@ describe('引用候选', () => {
     const pages = [
       ...concepts,
       page('concepts/关于心智.md', 'concept', '关于心智', { mtimeMs: 999 }),
-      page('sources/心智笔记.md', 'source', '心智笔记', { bookId: 'm1' }),
       page('输出/心智总结.md', 'output', '心智总结'),
       page('entities/心智实体.md', 'entity', '心智实体'),
       page('questions/心智主题.md', 'question', '心智主题'),
@@ -126,7 +123,6 @@ describe('引用候选', () => {
     expect(detail('思考', 'book:b1')).toBe('原文 · 当前主题');
     expect(detail('第二本', 'book:b2')).toBe('原文');
     expect(detail('当前总结', output.rel)).toBe('总结 · 当前主题');
-    expect(detail('笔记', source.rel)).toBe('内容总结 · 《思考，快与慢》');
     expect(detail('锚定', concept.rel)).toBe('概念');
     expect(detail('卡尼曼', entity.rel)).toBe('实体');
     expect(detail('另一个', other.rel)).toBe('主题');

@@ -30,7 +30,7 @@ export interface WikiMeta {
   createdAt: string | null;
   mergedFrom: string[];
   relations: WikiRelations;
-  /** 仅来源页有意义：书库中对应书籍的 id */
+  /** 仅摘录页有意义（遗留的内容总结也写它）：书库中对应书籍的 id */
   bookId: string | null;
   /** 仅学习主题页有意义：直接关联的原书 id，可跨主题复用 */
   bookIds: string[];

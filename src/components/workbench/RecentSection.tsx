@@ -10,7 +10,7 @@
  */
 
 import { useMemo, type ReactNode } from 'react';
-import { Boxes, FileText, Folder, Lightbulb, Quote, ScrollText, type LucideIcon } from 'lucide-react';
+import { Boxes, FileText, Folder, Lightbulb, Quote, type LucideIcon } from 'lucide-react';
 import { useBookStore } from '@/stores/bookStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
@@ -33,7 +33,6 @@ const PAGE_ICON: Record<WikiPageType, LucideIcon> = {
   output: FileText,
   concept: Lightbulb,
   entity: Boxes,
-  source: ScrollText,
   excerpt: Quote,
 };
 

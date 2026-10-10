@@ -8,6 +8,7 @@
  *     代码块与行内反引号里的是字面量，不动；
  *   · 页头 relations 各字段里指向旧主题的值：写标题换新标题，写路径换新路径，引号与行尾注释原样；
  *   · 原生主题 JSON：页头同上；改 wikiLink 节点的 target 与 raw（alias、blockId 原样），以及 link 标记的 href。
+ *   · 引用块出处 `:::excerpt{src=<旧 rel> block=…}`（markdown 围栏行 / 原生的 excerpt 容器节点）：src 换成新 rel，其余属性原样。
  * 链接是否指向旧主题，按索引同一套名字解析（同目录优先、跨目录按类型顺序），不是简单比字符串。
  * 每页写盘都记人工编辑，免得对账把这批改动当成 AI 写的。根目录的 `待办.md` 不在索引里，单独改一遍。
  *
@@ -20,7 +21,7 @@ import { topicTabsStorageKey } from '@/components/wiki/pageTabsStorage';
 import { parseNativeTopic, serializeNativeTopic } from '@/services/wiki/nativeTopic';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { buildNameIndex, resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
-import type { WikiIndex, WikiPageType } from '@/services/wiki/wikiIndex';
+import type { LegacyAwarePageType, WikiIndex } from '@/services/wiki/wikiIndex';
 import { createFile, deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
 import { TODO_FILE_REL } from '@/services/todos/todoFile';
 import { useTodoStore } from '@/stores/todoStore';
@@ -255,22 +256,81 @@ export function rewriteNativeLinks(doc: JSONContent, matches: (inner: string) =>
   return visit(doc);
 }
 
-/** 一页的全文改写：页头 relations 先改；原生主题正文走节点，其余按 markdown 走 */
+// ── 引用块出处 ───────────────────────────────────────────────────────────────
+
+/** 引用块围栏：`:::excerpt{…}`，取花括号里的属性 */
+const EXCERPT_LINE = /^([ \t]*:{3,}excerpt[ \t]*)(\{[^}\n]*\})/;
+/** 围栏属性里的 src（与 links.ts 的 EXCERPT_SRC 同一写法） */
+const EXCERPT_SRC = /(^|[\s{])src=(?:"([^"]*)"|'([^']*)'|([^\s}]+))/;
+
+/** 引用块属性里 src 指向目标就换成新 rel（有空白等字符时加引号，同 formatBlockAttrs），其余属性原样；引原书的不动 */
+export function rewriteExcerptAttrs(attrsRaw: string, matches: (target: string) => boolean, newRel: string): string {
+  const m = EXCERPT_SRC.exec(attrsRaw);
+  if (!m) return attrsRaw;
+  const value = (m[2] ?? m[3] ?? m[4] ?? '').trim();
+  if (!value || value.startsWith('book:') || !matches(value)) return attrsRaw;
+  const next = /[\s"'{}]/.test(newRel) ? `"${newRel.replace(/"/g, '')}"` : newRel;
+  return `${attrsRaw.slice(0, m.index)}${m[1]}src=${next}${attrsRaw.slice(m.index + m[0].length)}`;
+}
+
+/** 原生文档里出处指向目标的引用块（excerpt 容器节点的 attrsRaw）换成新 rel。没改动返回原对象 */
+export function rewriteNativeExcerpts(doc: JSONContent, matches: (target: string) => boolean, newRel: string): JSONContent {
+  const visit = (node: JSONContent): JSONContent => {
+    let next = node;
+    if (node.type === 'wikiContainer' && node.attrs?.name === 'excerpt' && typeof node.attrs.attrsRaw === 'string') {
+      const attrsRaw = rewriteExcerptAttrs(node.attrs.attrsRaw, matches, newRel);
+      if (attrsRaw !== node.attrs.attrsRaw) next = { ...node, attrs: { ...node.attrs, attrsRaw } };
+    }
+    if (!node.content) return next;
+    const content = node.content.map(visit);
+    return content.some((child, i) => child !== node.content![i]) ? { ...next, content } : next;
+  };
+  return visit(doc);
+}
+
+/** markdown 全文里出处指向目标的引用块围栏行换成新 rel；代码块里的不动 */
+export function rewriteMarkdownExcerpts(text: string, matches: (target: string) => boolean, newRel: string): string {
+  const parts = text.split(/(\r?\n)/);
+  let fence: string | null = null;
+  for (let i = 0; i < parts.length; i += 2) {
+    const line = parts[i];
+    const code = FENCE.exec(line);
+    if (fence) {
+      if (code && code[1][0] === fence[0] && code[1].length >= fence.length) fence = null;
+      continue;
+    }
+    if (code) { fence = code[1]; continue; }
+    const m = EXCERPT_LINE.exec(line);
+    if (!m) continue;
+    const attrs = rewriteExcerptAttrs(m[2], matches, newRel);
+    if (attrs !== m[2]) parts[i] = m[1] + attrs + line.slice(m[0].length);
+  }
+  return parts.join('');
+}
+
+// ── 一页全文 ────────────────────────────────────────────────────────────────
+
+/**
+ * 一页的全文改写：页头 relations、正文链接、引用块出处都换到新页；原生主题正文走节点，其余按 markdown 走。
+ * 改名（主题 / 文档）与迁移（内容总结迁成总结）共用这一个入口，引用块不会被哪条路径漏掉。
+ * 名字索引与 fromType 在迁移时放宽到含遗留内容总结（见 withLegacySourcePages），其余一律是界面五类。
+ */
 export function rewriteTopicLinksInText(
   text: string,
-  names: WikiNameIndex,
-  fromType: WikiPageType,
+  names: WikiNameIndex<LegacyAwarePageType>,
+  fromType: LegacyAwarePageType,
   oldRel: string,
   newRel: string,
 ): string {
   const matches = (inner: string) => resolveName(names, inner, fromType)?.rel === oldRel;
   const native = parseNativeTopic(text);
   if (native) {
-    const doc = rewriteNativeLinks(native.doc, matches, newRel, oldRel);
+    const doc = rewriteNativeExcerpts(rewriteNativeLinks(native.doc, matches, newRel, oldRel), matches, newRel);
     const head = rewriteFrontmatterRelations(native.head, matches, newRel);
     return doc === native.doc && head === native.head ? text : serializeNativeTopic({ ...native, head, doc });
   }
-  return rewriteMarkdownLinks(rewriteFrontmatterRelations(text, matches, newRel), matches, newRel, oldRel);
+  const linked = rewriteMarkdownLinks(rewriteFrontmatterRelations(text, matches, newRel), matches, newRel, oldRel);
+  return rewriteMarkdownExcerpts(linked, matches, newRel);
 }
 
 /** 标签布局按主题 rel 记在 localStorage：跟着搬到新 rel 下 */

@@ -84,7 +84,7 @@ function writeOutlineOpen(open: boolean) {
 function expandThemeScope(graph: ReturnType<typeof useRelationMap>['graph'], seedIds: Iterable<string>): Set<string> {
   const seeds = new Set(seedIds);
   const result = new Set(seeds);
-  const allowed = new Set(['source', 'excerpt', 'concept', 'entity', 'book']);
+  const allowed = new Set(['excerpt', 'concept', 'entity', 'book']);
   for (const edge of graph.edges) {
     if (seeds.has(edge.source)) {
       const node = graph.nodes.find(candidate => candidate.id === edge.target);
@@ -353,12 +353,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
       const linked = index.byRel.get(name) ?? resolveName(names, name, page.type);
       if (linked) scope.add(`page:${linked.rel}`);
     }
-    for (const bookId of page.bookIds ?? []) {
-      scope.add(`book:${bookId}`);
-      for (const source of index.byType.source) {
-        if (source.bookId === bookId) scope.add(`page:${source.rel}`);
-      }
-    }
+    for (const bookId of page.bookIds ?? []) scope.add(`book:${bookId}`);
     // Extend the explicit theme links by one graph edge to include their concepts/entities.
     return expandThemeScope(map.graph, scope);
   }, [index, map.graph.edges, names, page]);
@@ -739,12 +734,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                           onOpenPeek={(target, opts) => openFrom(tab.id, pane.id, target, opts)}
                           onOpenOriginal={id => tabs.openPeek(bookTabRel(id))}
                           onOpenTopic={rel => (rel === page.rel ? workspace.openNote() : onOpenPage(rel))}
-                          onOpenMaterial={id => {
-                            // 工作区里点资料：有内容总结开内容总结，没有就开原文
-                            const source = index.bookIdToSources.get(id)?.find(rel => index.byRel.has(rel));
-                            if (source) tabs.openPeek(source);
-                            else tabs.openPeek(bookTabRel(id));
-                          }}
+                          onOpenMaterial={id => tabs.openPeek(bookTabRel(id))}
                           locate={locate}
                           onLocated={clearAnchor}
                           startEditing={!!tab.startEditing}

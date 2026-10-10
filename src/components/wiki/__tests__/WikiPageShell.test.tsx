@@ -422,7 +422,7 @@ describe('WikiPageShell · 主题地图抽屉', () => {
         page={page} title={page.title} header={<h1>{page.title}</h1>} index={live} names={buildNameIndex(live)}
         onOpenPage={vi.fn()} onOpenBook={vi.fn()} body={() => null}
         head={workspace => <button onClick={workspace.toggleMap}>地图</button>}
-        left={(onOpenPage, focusedRel, workspace) => <TopicMapList topic={page} graph={workspace.mapGraph} index={live} focusedRel={focusedRel} onOpenPage={onOpenPage} />}
+        left={(onOpenPage, focusedRel, workspace) => <TopicMapList topic={page} graph={workspace.mapGraph} focusedRel={focusedRel} onOpenPage={onOpenPage} />}
       />;
     }
     // 列表与地图同一张图：主题正文链出去的书与页面进框外各区域分组（主题本身是组名）

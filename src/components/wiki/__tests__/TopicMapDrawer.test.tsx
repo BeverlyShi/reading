@@ -15,11 +15,11 @@ beforeEach(() => {
 
 const makeHandlers = () => ({
   onOpenPage: vi.fn(), onAddExisting: vi.fn(), onImport: vi.fn(), onOpenMaterialFullScreen: vi.fn(),
-  onRemoveBook: vi.fn(), onNewSummary: vi.fn(), onNewKnowledge: vi.fn(),
+  onRemoveBook: vi.fn(), onNewKnowledge: vi.fn(),
 });
 
 function listElement(index: WikiIndex, focusedRel: string | null, handlers: ReturnType<typeof makeHandlers>, extra: Partial<React.ComponentProps<typeof TopicMapList>> = {}) {
-  return <TopicMapList topic={index.byRel.get(TOPIC)!} graph={fixtureGraph(index)} index={index} focusedRel={focusedRel} {...handlers} {...extra} />;
+  return <TopicMapList topic={index.byRel.get(TOPIC)!} graph={fixtureGraph(index)} focusedRel={focusedRel} {...handlers} {...extra} />;
 }
 
 function renderList(index: WikiIndex, focusedRel: string | null, extra: Partial<React.ComponentProps<typeof TopicMapList>> = {}) {
@@ -142,7 +142,7 @@ describe('TopicMapList', () => {
     expect(within(members()).getByRole('button', { name: '导入' })).toBeDisabled();
   });
 
-  it('原文行「⋯」：打开原文、整屏阅读、写内容总结、新建概念 / 实体、从本主题移出各走各的回调', async () => {
+  it('原文行「⋯」：打开原文、整屏阅读、新建概念 / 实体、从本主题移出各走各的回调', async () => {
     const index = await fixtureIndex();
     const { handlers } = renderList(index, null);
     const open = async () => {
@@ -151,30 +151,21 @@ describe('TopicMapList', () => {
     };
     let menu = await open();
     expect(within(menu).getAllByRole('menuitem').map(item => item.textContent))
-      .toEqual(['打开原文', '整屏阅读', '写内容总结', '新建概念…', '新建实体…', '从本主题移出']);
+      .toEqual(['打开原文', '整屏阅读', '新建概念…', '新建实体…', '从本主题移出']);
     const pick = async (name: string) => {
       fireEvent.click(within(menu).getByRole('menuitem', { name }));
       menu = await open();
     };
     await pick('打开原文');
     await pick('整屏阅读');
-    await pick('写内容总结');
     await pick('新建概念…');
     await pick('新建实体…');
     fireEvent.click(within(menu).getByRole('menuitem', { name: '从本主题移出' }));
     expect(handlers.onOpenPage).toHaveBeenCalledWith('book:b2');
     expect(handlers.onOpenMaterialFullScreen).toHaveBeenCalledWith('b2');
-    expect(handlers.onNewSummary).toHaveBeenCalledWith('b2');
     expect(handlers.onNewKnowledge).toHaveBeenCalledWith('concept', 'b2');
     expect(handlers.onNewKnowledge).toHaveBeenCalledWith('entity', 'b2');
     expect(handlers.onRemoveBook).toHaveBeenCalledWith('b2');
   });
 
-  it('已有内容总结的原文：菜单里没有「写内容总结」', async () => {
-    const index = await fixtureIndex();
-    renderList(index, null);
-    fireEvent.click(screen.getByRole('button', { name: '资料操作：收益率推文' }));
-    const menu = await screen.findByRole('menu');
-    expect(within(menu).queryByRole('menuitem', { name: '写内容总结' })).toBeNull();
-  });
 });

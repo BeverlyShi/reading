@@ -9,10 +9,10 @@
  */
 
 import { useMemo, useRef, type ReactNode } from 'react';
-import { BookOpen, Download, FileText, Lightbulb, LogOut, Maximize2, MoreHorizontal, Plus, User, X } from 'lucide-react';
+import { BookOpen, Download, Lightbulb, LogOut, Maximize2, MoreHorizontal, Plus, User, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { RelationMap } from '@/services/wiki/relationMapTypes';
-import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
+import type { WikiPage } from '@/services/wiki/wikiIndex';
 import type { KnowledgeKind } from '@/services/topics/createKnowledge';
 import { useBookStore } from '@/stores/bookStore';
 import { useMapHoverStore } from '@/stores/mapHoverStore';
@@ -105,22 +105,18 @@ type MaterialActions = {
   disabled: boolean;
   onOpenMaterialFullScreen?: (bookId: string) => void;
   onRemoveBook?: (bookId: string) => void;
-  onNewSummary?: (bookId: string) => void;
   onNewKnowledge?: (kind: KnowledgeKind, bookId: string) => void;
 };
 
-function MaterialRow({ bookId, book, title, label, index, onOpen, actions }: {
+function MaterialRow({ bookId, book, title, label, onOpen, actions }: {
   bookId: string;
   book: Book | undefined;
   title: string;
   /** 右侧浅灰小字 */
   label: string;
-  index: WikiIndex;
   onOpen: () => void;
   actions: MaterialActions;
 }) {
-  const hasSummary = (index.bookIdToSources.get(bookId) ?? []).some(rel => index.byRel.has(rel));
-  const canNewSummary = !!book && !!actions.onNewSummary && !hasSummary;
   const canNewKnowledge = !!book && !!actions.onNewKnowledge;
   const hover = useRowHover(`book:${bookId}`);
   return (
@@ -152,14 +148,9 @@ function MaterialRow({ bookId, book, title, label, index, onOpen, actions }: {
           <DropdownMenuItem className={MENU_ITEM} disabled={!book || !actions.onOpenMaterialFullScreen} onClick={() => actions.onOpenMaterialFullScreen?.(bookId)}>
             <Maximize2 className="size-3" /><span className="flex-1">整屏阅读</span>
           </DropdownMenuItem>
-          {(canNewSummary || canNewKnowledge) && <DropdownMenuSeparator />}
-          {canNewSummary && (
-            <DropdownMenuItem className={MENU_ITEM} onClick={() => actions.onNewSummary?.(bookId)}>
-              <FileText className="size-3" /><span className="flex-1">写内容总结</span>
-            </DropdownMenuItem>
-          )}
           {canNewKnowledge && (
             <>
+              <DropdownMenuSeparator />
               <DropdownMenuItem className={MENU_ITEM} onClick={() => actions.onNewKnowledge?.('concept', bookId)}>
                 <Lightbulb className="size-3" /><span className="flex-1">新建概念…</span>
               </DropdownMenuItem>
@@ -229,19 +220,18 @@ function LinkedGroup({ group, onOpenTopic, onOpen }: { group: TopicListGroup; on
 /**
  * 抽屉里关系图下方的列表 = 地图的文字版，固定列当前主题，不跟标签页切换（数据见 topicListing）。
  * 一组对应地图上一块主题区域，组名前的小色块与区域同色：
- *   · 第一组是本主题，组名旁标「本主题」，右侧两个小按钮「添加资料」「导入」；原文下缩进挂内容总结与摘录；
+ *   · 第一组是本主题，组名旁标「本主题」，右侧两个小按钮「添加资料」「导入」；原文下缩进挂摘录；
  *     焦点页引用了的标「本篇引用」，焦点页自己浅底标「本页」。主题里什么都没有时只剩组名行。
  *   · 其余每组是框里链接出去、落在别的主题区域里的内容；主题本身被链接的标「被引用」；没有区域的收进「其他」。
  * 悬停与地图联动（mapHoverStore）。
  */
 export function TopicMapList({
-  topic, graph, index, focusedRel, disabled = false,
-  onOpenPage, onAddExisting, onImport, onOpenMaterialFullScreen, onRemoveBook, onNewSummary, onNewKnowledge,
+  topic, graph, focusedRel, disabled = false,
+  onOpenPage, onAddExisting, onImport, onOpenMaterialFullScreen, onRemoveBook, onNewKnowledge,
 }: {
   topic: WikiPage;
   /** 地图抽屉画的那张图（与索引同步，含编辑器草稿） */
   graph: RelationMap;
-  index: WikiIndex;
   /** 聚焦栏当前那一页；null = 停在主题概览 */
   focusedRel: string | null;
   disabled?: boolean;
@@ -251,7 +241,6 @@ export function TopicMapList({
   onImport?: () => void;
   onOpenMaterialFullScreen?: (bookId: string) => void;
   onRemoveBook?: (bookId: string) => void;
-  onNewSummary?: (bookId: string) => void;
   onNewKnowledge?: (kind: KnowledgeKind, bookId: string) => void;
 }) {
   const books = useBookStore(s => s.books);
@@ -265,7 +254,7 @@ export function TopicMapList({
   );
   const topicHover = useRowHover(topicId);
 
-  const actions: MaterialActions = { inTopic: true, disabled, onOpenMaterialFullScreen, onRemoveBook, onNewSummary, onNewKnowledge };
+  const actions: MaterialActions = { inTopic: true, disabled, onOpenMaterialFullScreen, onRemoveBook, onNewKnowledge };
   const open = (row: TopicListRow) => onOpenPage(row.bookId && row.type === 'book' ? bookTabRel(row.bookId) : row.rel!);
   const caption = `本主题 · ${topic.title}`;
 
@@ -291,7 +280,6 @@ export function TopicMapList({
               book={booksById.get(row.bookId!)}
               title={row.title}
               label={row.label}
-              index={index}
               onOpen={() => open(row)}
               actions={actions}
             />

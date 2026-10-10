@@ -332,7 +332,7 @@ export const productionMcpToolDeps: McpToolDeps = {
   importToBookshelf: async sources =>
     (await import('./chatImportService')).importToBookshelf(sources),
 
-  // 页面写入：建页复用 app 内那三条既有链路（内容总结 / 概念实体 / 主题页），正文与页头
+  // 页面写入：建页复用 app 内的既有链路（概念实体 / 主题总结；遗留的内容总结落 sources/ 等迁移转走），正文与页头
   // 由 wikiService.writeFile 落盘（默认 git 提交）。**绝不调 markUserEdit**——建页函数那一步
   // 由 attribution: 'none' 跳过，AI 写的靠 reconcile 对账认。写完刷单页索引并通知编辑器。
   createWikiPage: async ({ kind, title, topic, bookId, bookIds, body }) => {
@@ -345,9 +345,9 @@ export const productionMcpToolDeps: McpToolDeps = {
         .createTopicOutput(root, topic ?? '', taken.rels, { name: title, attribution: 'none' });
     } else if (kind === 'source') {
       const book = (await (await import('./bookService')).getAllBooks()).find(item => item.id === bookId);
-      rel = await knowledge.createSummaryPage(root, {
+      rel = await knowledge.createLegacySourcePage(root, {
         bookId: bookId ?? '',
-        bookTitle: book?.title ?? knowledge.UNTITLED_SUMMARY,
+        bookTitle: book?.title ?? knowledge.UNTITLED_BOOK_PAGE,
         takenTitles: taken.titles,
         attribution: 'none',
       });

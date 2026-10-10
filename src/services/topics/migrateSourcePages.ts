@@ -11,9 +11,9 @@
  *   · 内容：created_at 保留；`book_id` 那一行去掉——总结类型的索引与地图不认它（ownedBookIds 只给来源 / 摘录），
  *     和书的关系改由正文开头一行书链接 `[[book:B]]` 承担（地图连「正文链接 → 书」、反查按 referencedBookIds）；
  *     正文（含引用块）里已经引到这本书就不加。正文其余原样。
- *   · 引用不断：链到旧页的页面（索引反链）逐页改写——`[[…]]`、markdown 链接、页头 relations、原生主题的 wikiLink 节点
- *     （整套复用 renameTopic，跨目录时地址里的 `sources/` 段换成 `输出/`），外加引用块 `:::excerpt{src=sources/X.md …}`
- *     的出处；根目录待办同样改一遍。改写不算用户编辑：编辑者标位不动，只把指纹推到改写后那一版，审查快照用同一改写过一遍。
+ *   · 引用不断：链到旧页的页面（索引反链）逐页改写——`[[…]]`、markdown 链接、页头 relations、原生主题的 wikiLink 节点、
+ *     引用块 `:::excerpt{src=sources/X.md …}` 的出处（整套复用 renameTopic 的 rewriteTopicLinksInText，跨目录时地址里的
+ *     `sources/` 段换成 `输出/`）；根目录待办同样改一遍。改写不算用户编辑：编辑者标位不动，只把指纹推到改写后那一版，审查快照用同一改写过一遍。
  *   · 按 rel 存的状态改键：wiki_page_state 整行搬到新 rel（标位、审查快照，见 moveRelState）；localStorage 里
  *     全部工作台的标签布局（含以旧页为宿主的那一套）、「最近」（改成输出文档那一类）、固定主题。
  *     运行时 UPDATE 改键，没有 schema 迁移。开着的标签与导航栈由调用方据返回的 moves 换 rel。
@@ -26,20 +26,23 @@
  *   · 链接改写是幂等的（只改仍解析到旧页的链接）；状态搬家旧行没了就什么都不做；旧文件只在全部做完后删。
  *     所以任何一步失败都只是抛错、留着旧文件，下一轮从头再走一遍，不会多出重复的总结，也不丢内容。
  *
+ * 索引：界面索引已不收 `sources/`（内容总结退役 · 批 ②B）。这里把文件树里全部待迁的旧页读进来，经 withLegacySourcePages
+ * 并成一份迁移用索引，主题归属、反链、名字解析都按它，与内容总结还在索引里时同一口径；读不出来的旧页不进（链着它的不改）。
+ *
  * 作废 / 恢复打开中编辑器的保存、通知重读由调用方经 hooks 接入（服务层不碰组件）；刷新树、索引与 toast 也留给调用方。
  */
 
-import type { JSONContent } from '@tiptap/react';
 import { renameRelInAllSavedTabs } from '@/components/wiki/pageTabsStorage';
 import { renameRecentRel } from '@/services/recent/recentStore';
 import { bookCitationRaw, referencedBookIds } from '@/services/wiki/bookReference';
 import { parsePage, setOutputParent } from '@/services/wiki/frontmatter';
 import { extractLinks } from '@/services/wiki/links';
-import { parseNativeTopic, serializeNativeTopic } from '@/services/wiki/nativeTopic';
 import { moveRelState, noteAppRewrite, type PageAttributionPorts } from '@/services/wiki/pageAttribution';
 import { buildNameIndex, resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
-import { OUTPUT_DIR, type WikiIndex, type WikiPageType } from '@/services/wiki/wikiIndex';
+import {
+  isLegacySourceRel, OUTPUT_DIR, withLegacySourcePages, type LegacyAwarePageType, type WikiIndex,
+} from '@/services/wiki/wikiIndex';
 import { createFile, deleteFile, ensureDir, readFile, writeFile } from '@/services/wiki/wikiService';
 import { useTodoStore } from '@/stores/todoStore';
 import { useTopicPinsStore } from '@/stores/topicPinsStore';
@@ -99,7 +102,7 @@ function withBookLink(text: string, bookId: string): string {
 }
 
 /** 新页头的 parent：选中的主题排第一，原 parent 里指向主题的去掉（只挂一个），其余保留 */
-export function migratedParents(original: string[], topicTitle: string | null, names: WikiNameIndex): string[] {
+export function migratedParents(original: string[], topicTitle: string | null, names: WikiNameIndex<LegacyAwarePageType>): string[] {
   const kept = original.filter(name => resolveName(names, name, 'source')?.type !== 'question');
   return [...new Set([...(topicTitle ? [topicTitle] : []), ...kept].map(name => name.trim()).filter(Boolean))];
 }
@@ -118,75 +121,6 @@ export function migratedContent(sourceText: string, { bookId, parents }: { bookI
 export function sameMigratedBody(existing: string, expected: string): boolean {
   const body = (text: string) => parsePage(text).body.replace(/\r\n/g, '\n').trim();
   return body(existing) === body(expected);
-}
-
-// ── 链接改写 ─────────────────────────────────────────────────────────────────
-
-/** 引用块围栏：`:::excerpt{…}`，取花括号里的属性 */
-const EXCERPT_LINE = /^([ \t]*:{3,}excerpt[ \t]*)(\{[^}\n]*\})/;
-/** 围栏属性里的 src（与 links.ts 的 EXCERPT_SRC 同一写法） */
-const EXCERPT_SRC = /(^|[\s{])src=(?:"([^"]*)"|'([^']*)'|([^\s}]+))/;
-const FENCE = /^[ \t]*(`{3,}|~{3,})/;
-
-/** 引用块属性里 src 指向目标就换成新 rel（有空白等字符时加引号，同 formatBlockAttrs），其余属性原样 */
-export function rewriteExcerptAttrs(attrsRaw: string, matches: (target: string) => boolean, newRel: string): string {
-  const m = EXCERPT_SRC.exec(attrsRaw);
-  if (!m) return attrsRaw;
-  const value = (m[2] ?? m[3] ?? m[4] ?? '').trim();
-  if (!value || value.startsWith('book:') || !matches(value)) return attrsRaw;
-  const next = /[\s"'{}]/.test(newRel) ? `"${newRel.replace(/"/g, '')}"` : newRel;
-  return `${attrsRaw.slice(0, m.index)}${m[1]}src=${next}${attrsRaw.slice(m.index + m[0].length)}`;
-}
-
-function rewriteNativeExcerpts(doc: JSONContent, matches: (target: string) => boolean, newRel: string): JSONContent {
-  const visit = (node: JSONContent): JSONContent => {
-    let next = node;
-    if (node.type === 'wikiContainer' && node.attrs?.name === 'excerpt' && typeof node.attrs.attrsRaw === 'string') {
-      const attrsRaw = rewriteExcerptAttrs(node.attrs.attrsRaw, matches, newRel);
-      if (attrsRaw !== node.attrs.attrsRaw) next = { ...node, attrs: { ...node.attrs, attrsRaw } };
-    }
-    if (!node.content) return next;
-    const content = node.content.map(visit);
-    return content.some((child, i) => child !== node.content![i]) ? { ...next, content } : next;
-  };
-  return visit(doc);
-}
-
-/** 全文里出处指向目标的引用块换成新 rel：markdown 页逐行改围栏（代码块里的不动），原生主题改节点属性 */
-export function rewriteExcerptSources(text: string, matches: (target: string) => boolean, newRel: string): string {
-  const native = parseNativeTopic(text);
-  if (native) {
-    const doc = rewriteNativeExcerpts(native.doc, matches, newRel);
-    return doc === native.doc ? text : serializeNativeTopic({ ...native, doc });
-  }
-  const parts = splitKeepEol(text);
-  let fence: string | null = null;
-  for (let i = 0; i < parts.length; i += 2) {
-    const line = parts[i];
-    const code = FENCE.exec(line);
-    if (fence) {
-      if (code && code[1][0] === fence[0] && code[1].length >= fence.length) fence = null;
-      continue;
-    }
-    if (code) { fence = code[1]; continue; }
-    const m = EXCERPT_LINE.exec(line);
-    if (!m) continue;
-    const attrs = rewriteExcerptAttrs(m[2], matches, newRel);
-    if (attrs !== m[2]) parts[i] = m[1] + attrs + line.slice(m[0].length);
-  }
-  return parts.join('');
-}
-
-/** 一页全文里指向旧页的链接与引用块出处都换到新页；是否指向旧页按索引同一套名字解析 */
-export function rewriteMovedPageRefs(
-  text: string,
-  names: WikiNameIndex,
-  fromType: WikiPageType,
-  oldRel: string,
-  newRel: string,
-): string {
-  const matches = (target: string) => resolveName(names, target, fromType)?.rel === oldRel;
-  return rewriteExcerptSources(rewriteTopicLinksInText(text, names, fromType, oldRel, newRel), matches, newRel);
 }
 
 // ── 落盘 ─────────────────────────────────────────────────────────────────────
@@ -208,23 +142,35 @@ export interface SourceMigrationResult {
 }
 
 /**
- * 把 sourceRels 这几篇内容总结迁成总结。index = 迁移前的全库索引（主题归属、反链、名字解析都按它）；
- * tree = 文件树（索引之外的文件也算占用）。一篇失败不影响其余几篇。
+ * 把 sourceRels 这几篇内容总结迁成总结。index = 迁移前的界面索引，tree = 文件树（索引之外的文件也算占用；
+ * 其中 `sources/` 下的旧页都读进来并成迁移用索引，见文件头）。一篇失败不影响其余几篇。
  */
 export async function migrateSourcePages(
   root: string,
-  { index, tree, sourceRels }: {
+  { index: liveIndex, tree, sourceRels }: {
     index: WikiIndex;
     tree: Iterable<{ relPath: string; isDir: boolean }>;
     sourceRels: string[];
   },
   hooks: SourceMigrationHooks = {},
 ): Promise<SourceMigrationResult> {
+  if (sourceRels.length === 0) return { moves: [], failures: [] };
+  const entries = [...tree];
+  const legacy: Array<{ rel: string; text: string }> = [];
+  for (const entry of entries) {
+    if (entry.isDir || !isLegacySourceRel(entry.relPath)) continue;
+    try {
+      legacy.push({ rel: entry.relPath, text: await readFile(root, entry.relPath) });
+    } catch {
+      // 读不出来的旧页不进迁移用索引；它在 sourceRels 里的话，下面 migrateOne 读盘同样失败、记为失败
+    }
+  }
+  const index = withLegacySourcePages(liveIndex, legacy);
   const names = buildNameIndex(index);
   const bookTopics = buildBookTopicIndex(index);
   /** 盘上已有的文件：不分大小写的 rel → 实际 rel（macOS 默认不分大小写，`X.md` 与 `x.md` 是同一个文件） */
   const onDisk = new Map<string, string>();
-  for (const entry of tree) if (!entry.isDir) onDisk.set(fold(entry.relPath), entry.relPath);
+  for (const entry of entries) if (!entry.isDir) onDisk.set(fold(entry.relPath), entry.relPath);
   for (const rel of index.byRel.keys()) if (!onDisk.has(fold(rel))) onDisk.set(fold(rel), rel);
   /** 这一轮已经迁走的：后面几篇的反链里还写着它们的旧 rel，读写要落到新 rel 上 */
   const moved = new Map<string, string>();
@@ -250,7 +196,7 @@ export async function migrateSourcePages(
       const name = n === 1 ? title : `${title} ${n}`;
       const rel = `${OUTPUT_DIR}/${name}.md`;
       // 正文里链到自己的（按旧名）也跟着换名
-      const expected = rewriteMovedPageRefs(base, names, 'source', oldRel, rel);
+      const expected = rewriteTopicLinksInText(base, names, 'source', oldRel, rel);
       const existing = onDisk.get(fold(rel));
       if (existing !== undefined) {
         const content = await readSame(existing, expected);
@@ -289,13 +235,13 @@ export async function migrateSourcePages(
       let rewritten = false;
       try {
         const before = await readFile(root, actual);
-        const after = rewriteMovedPageRefs(before, names, from.type, oldRel, newRel);
+        const after = rewriteTopicLinksInText(before, names, from.type, oldRel, newRel);
         if (after !== before) {
           await writeFile(root, actual, after);
           rewritten = true;
           await noteAppRewrite(
             root, actual, { before, after },
-            snapshot => rewriteMovedPageRefs(snapshot, names, from.type, oldRel, newRel),
+            snapshot => rewriteTopicLinksInText(snapshot, names, from.type, oldRel, newRel),
             hooks.statePorts,
           ).catch(e => console.warn('[migrateSourcePages] 同步指纹失败，已跳过：', actual, e));
         }
@@ -305,7 +251,7 @@ export async function migrateSourcePages(
     }
     // 根目录的待办不进索引，反链里没有它，单独改一遍（同 renameTopic，按主题优先解析）；待办改不了不拦迁移
     try {
-      await useTodoStore.getState().rewriteText(root, todo => rewriteMovedPageRefs(todo, names, 'question', oldRel, newRel));
+      await useTodoStore.getState().rewriteText(root, todo => rewriteTopicLinksInText(todo, names, 'question', oldRel, newRel));
     } catch (e) {
       console.warn('[migrateSourcePages] 改写待办链接失败，已跳过：', e);
     }
@@ -324,7 +270,6 @@ export async function migrateSourcePages(
     return newRel;
   };
 
-  if (sourceRels.length === 0) return result;
   try {
     await ensureDir(root, OUTPUT_DIR);
   } catch (error) {

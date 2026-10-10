@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { buildWikiIndex, linkSignature, pageLinkSignature, pageTypeOf, updateWikiIndexPage, type WikiIndex, type WikiIndexPorts } from '../wikiIndex';
+import {
+  buildWikiIndex, isLegacySourceRel, linkSignature, pageLinkSignature, pageTypeOf, updateWikiIndexPage, withLegacySourcePages,
+  type WikiIndex, type WikiIndexPorts,
+} from '../wikiIndex';
 import { serializeNativeTopic } from '../nativeTopic';
 import { migrateTopicMarkdown } from '../topicDocument';
 import type { WikiEntry } from '../wikiService';
@@ -29,7 +32,6 @@ const page = (front: string, body = '') => `---\n${front}\n---\n\n${body}\n`;
 describe('pageTypeOf', () => {
   it('五目录按目录定类型，子目录也算', () => {
     expect(pageTypeOf('questions/a.md')).toBe('question');
-    expect(pageTypeOf('sources/2026/b.md')).toBe('source');
     expect(pageTypeOf('excerpts/x.md')).toBe('excerpt');
     expect(pageTypeOf('concepts/c.md')).toBe('concept');
     expect(pageTypeOf('entities/d.md')).toBe('entity');
@@ -38,6 +40,14 @@ describe('pageTypeOf', () => {
   it('输出目录是第五类页面，只认直接挂着的文件', () => {
     expect(pageTypeOf('输出/一篇文章.md')).toBe('output');
     expect(pageTypeOf('输出/子目录/y.md')).toBeNull();
+  });
+
+  it('遗留的 sources/ 不算页面，只认作待迁移的旧内容总结', () => {
+    expect(pageTypeOf('sources/b.md')).toBeNull();
+    expect(pageTypeOf('sources/2026/b.md')).toBeNull();
+    expect(isLegacySourceRel('sources/2026/b.md')).toBe(true);
+    expect(isLegacySourceRel('sources/CLAUDE.md')).toBe(false);
+    expect(isLegacySourceRel('输出/b.md')).toBe(false);
   });
 
   it('固定页与目录外的一切忽略（含残留 log.md）', () => {
@@ -49,7 +59,7 @@ describe('pageTypeOf', () => {
 });
 
 describe('buildWikiIndex · 摘录页', () => {
-  it('摘录页按页头 book_id 归到这份资料下，来源页不受影响', async () => {
+  it('摘录页按页头 book_id 归到这份资料下', async () => {
     const index = await buildWikiIndex(memoryPorts({
       'sources/一本书.md': page('book_id: b1'),
       'excerpts/一本书.md': page('book_id: b1', '划下的一段 ^k3f9a2'),
@@ -60,7 +70,7 @@ describe('buildWikiIndex · 摘录页', () => {
     expect([...index.byType.excerpt.map(p => p.rel)].sort()).toEqual(['excerpts/一本书.md', 'excerpts/另一本.md', 'excerpts/没写页头.md']);
     expect(index.bookIdToExcerpts.get('b1')).toEqual(['excerpts/一本书.md']);
     expect(index.bookIdToExcerpts.get('b2')).toEqual(['excerpts/另一本.md']);
-    expect(index.bookIdToSources.get('b1')).toEqual(['sources/一本书.md']);
+    expect(index.byRel.has('sources/一本书.md')).toBe(false);
   });
 
   it('摘录页的「原文位置」链接是书链接，不算悬空的页面互链', async () => {
@@ -113,7 +123,7 @@ describe('buildWikiIndex · 输出页', () => {
 });
 
 describe('buildWikiIndex', () => {
-  it('按目录归类、忽略非四目录文件', async () => {
+  it('按目录归类、忽略五目录之外的文件（含遗留的 sources/）', async () => {
     const index = await buildWikiIndex(memoryPorts({
       'questions/问题A.md': page('status: 已回答'),
       'questions/问题B.md': page('status: 未解答'),
@@ -124,24 +134,34 @@ describe('buildWikiIndex', () => {
       'CLAUDE.md': '# 规范',
       'analyses/旧分析.md': page('status: 已回答'),
     }));
-    expect(index.byRel.size).toBe(5);
+    expect(index.byRel.size).toBe(4);
     expect(index.byType.question.map(p => p.title)).toEqual(['问题A', '问题B']);
-    expect(index.byType.source).toHaveLength(1);
+    expect(Object.keys(index.byType).sort()).toEqual(['concept', 'entity', 'excerpt', 'output', 'question']);
+    expect(index.byRel.has('sources/某本书.md')).toBe(false);
     expect(index.byRel.get('questions/问题A.md')?.status).toBe('已回答');
     expect(index.byRel.has('analyses/旧分析.md')).toBe(false);
   });
 
-  it('book_id → 来源页；重复认领以树序第一个为准', async () => {
-    const index = await buildWikiIndex(memoryPorts({
-      'sources/a.md': page('book_id: bk-1'),
-      'sources/b.md': page('book_id: bk-1'),
-      'sources/c.md': page('book_id: bk-2'),
-      'questions/q.md': page('book_id: bk-3'),
+  it('迁移用索引：并进遗留的内容总结，名字解析与反链同内容总结还在时一样，界面索引不受影响', async () => {
+    const live = await buildWikiIndex(memoryPorts({
+      'questions/问题.md': page('status: 未解答', '见 [[某本书]]'),
+      'concepts/某本书.md': page(''),
+      'sources/某本书.md': page('book_id: bk-1', '讲了 [[问题]]'),
     }));
-    expect(index.bookIdToSource.get('bk-1')).toBe('sources/a.md');
-    expect(index.bookIdToSource.get('bk-2')).toBe('sources/c.md');
-    expect(index.bookIdToSource.has('bk-3')).toBe(false); // 只有来源页认领书
-    expect(index.bookIdToSources.get('bk-1')).toEqual(['sources/a.md', 'sources/b.md']);
+    expect(live.byRel.get('questions/问题.md')!.outLinks).toEqual(['concepts/某本书.md']);
+
+    const full = withLegacySourcePages(live, [
+      { rel: 'sources/某本书.md', text: page('book_id: bk-1', '讲了 [[问题]]') },
+      { rel: 'concepts/冒名.md', text: page('') },
+    ]);
+    expect(full.byRel.get('sources/某本书.md')?.type).toBe('source');
+    expect(full.byRel.get('sources/某本书.md')?.bookId).toBe('bk-1');
+    expect(full.byRel.has('concepts/冒名.md')).toBe(false);
+    // 重名裁决的排位照旧：questions → sources → 其余
+    expect(full.byRel.get('questions/问题.md')!.outLinks).toEqual(['sources/某本书.md']);
+    expect(full.backlinks.get('sources/某本书.md')).toEqual(['questions/问题.md']);
+    expect(full.backlinks.get('questions/问题.md')).toEqual(['sources/某本书.md']);
+    expect(live.byRel.has('sources/某本书.md')).toBe(false);
   });
 
   it('主题页 book_ids 解析为去重后的直接原书关联', async () => {
@@ -154,25 +174,24 @@ describe('buildWikiIndex', () => {
   it('链接解析成 rel，悬空的保留原名', async () => {
     const index = await buildWikiIndex(memoryPorts({
       'questions/问题.md': page('status: 未解答', '见 [[某本书]] 与 [[还没写的页]]'),
-      'sources/某本书.md': page('book_id: bk-1'),
+      'concepts/某本书.md': page(''),
     }));
     const q = index.byRel.get('questions/问题.md')!;
-    expect(q.outLinks).toEqual(['sources/某本书.md']);
+    expect(q.outLinks).toEqual(['concepts/某本书.md']);
     expect(q.danglingLinks).toEqual(['还没写的页']);
   });
 
-  it('跨目录重名：同目录优先，其次 questions→sources→concepts→entities', async () => {
+  it('跨目录重名：同目录优先，其次 questions→excerpts→concepts→entities→输出', async () => {
     const index = await buildWikiIndex(memoryPorts({
+      'entities/重名.md': page('', ''),
       'concepts/重名.md': page('', ''),
-      'sources/重名.md': page('', ''),
-      'entities/来源侧.md': page('', ''),
-      'sources/发起页.md': page('', '看 [[重名]]'),
+      'entities/发起页.md': page('', '看 [[重名]]'),
       'questions/发问页.md': page('', '看 [[重名]]'),
     }));
-    // 同目录（sources）优先
-    expect(index.byRel.get('sources/发起页.md')!.outLinks).toEqual(['sources/重名.md']);
-    // 没有同目录候选时按 questions→sources→concepts→entities 取第一个
-    expect(index.byRel.get('questions/发问页.md')!.outLinks).toEqual(['sources/重名.md']);
+    // 同目录（entities）优先
+    expect(index.byRel.get('entities/发起页.md')!.outLinks).toEqual(['entities/重名.md']);
+    // 没有同目录候选时按类型顺序取第一个
+    expect(index.byRel.get('questions/发问页.md')!.outLinks).toEqual(['concepts/重名.md']);
     expect(index.warnings.join()).toContain('重名');
   });
 
@@ -191,10 +210,10 @@ describe('buildWikiIndex', () => {
     const index = await buildWikiIndex(memoryPorts({
       'questions/父问题.md': page('relations:\n  children:\n    - 子问题.md'),
       'questions/子问题.md': page('relations:\n  parent:\n    - 父问题.md'),
-      'sources/书.md': page('book_id: bk-1', '回答了 [[子问题]]'),
+      'concepts/书.md': page('', '回答了 [[子问题]]'),
       'concepts/无人链.md': page(''),
     }));
-    expect(index.backlinks.get('questions/子问题.md')).toEqual(['questions/父问题.md', 'sources/书.md']);
+    expect(index.backlinks.get('questions/子问题.md')).toEqual(['concepts/书.md', 'questions/父问题.md']);
     expect(index.backlinks.get('questions/父问题.md')).toEqual(['questions/子问题.md']);
     expect(index.backlinks.has('concepts/无人链.md')).toBe(false);
   });
@@ -254,7 +273,7 @@ describe('updateWikiIndexPage', () => {
         Object.entries(index.byType).map(([type, list]) => [type, list.map(p => p.title)]),
       ),
       backlinks: [...index.backlinks],
-      bookIdToSource: [...index.bookIdToSource],
+      bookIdToExcerpts: [...index.bookIdToExcerpts],
       warnings: index.warnings,
     };
   }
@@ -270,11 +289,11 @@ describe('updateWikiIndexPage', () => {
   it('正文加链接：目标多出一条入链', async () => {
     const { incremental, full } = await bothWays({
       'questions/问题.md': page('status: 未解答', '还没引用什么'),
-      'sources/某本书.md': page('book_id: bk-1'),
+      'concepts/某本书.md': page(''),
     }, 'questions/问题.md', page('status: 未解答', '见 [[某本书]]'));
 
-    expect(incremental.byRel.get('questions/问题.md')!.outLinks).toEqual(['sources/某本书.md']);
-    expect(incremental.backlinks.get('sources/某本书.md')).toEqual(['questions/问题.md']);
+    expect(incremental.byRel.get('questions/问题.md')!.outLinks).toEqual(['concepts/某本书.md']);
+    expect(incremental.backlinks.get('concepts/某本书.md')).toEqual(['questions/问题.md']);
     expect(shape(incremental)).toEqual(shape(full));
   });
 
@@ -282,11 +301,11 @@ describe('updateWikiIndexPage', () => {
     const { incremental, full } = await bothWays({
       'questions/甲.md': page('', '见 [[某本书]]'),
       'questions/乙.md': page('', '也见 [[某本书]]'),
-      'sources/某本书.md': page('book_id: bk-1'),
+      'concepts/某本书.md': page(''),
     }, 'questions/甲.md', page('', '不提了'));
 
     expect(incremental.byRel.get('questions/甲.md')!.outLinks).toEqual([]);
-    expect(incremental.backlinks.get('sources/某本书.md')).toEqual(['questions/乙.md']);
+    expect(incremental.backlinks.get('concepts/某本书.md')).toEqual(['questions/乙.md']);
     expect(shape(incremental)).toEqual(shape(full));
   });
 
@@ -326,7 +345,7 @@ describe('updateWikiIndexPage', () => {
   it('跨目录重名警告随唯一一处链接的增删出现和消失', async () => {
     const files = {
       'concepts/重名.md': page(''),
-      'sources/重名.md': page(''),
+      'entities/重名.md': page(''),
       'questions/发问页.md': page('', '正文'),
     };
     const added = await bothWays(files, 'questions/发问页.md', page('', '看 [[重名]]'));
@@ -342,14 +361,14 @@ describe('updateWikiIndexPage', () => {
     expect(shape(removed.incremental)).toEqual(shape(removed.full));
   });
 
-  it('来源页改 book_id：认领关系换绑', async () => {
+  it('摘录页改 book_id：归属换绑', async () => {
     const { incremental, full } = await bothWays({
-      'sources/甲书.md': page('book_id: bk-1'),
-      'sources/乙书.md': page('book_id: bk-2'),
-    }, 'sources/甲书.md', page('book_id: bk-9'));
+      'excerpts/甲书.md': page('book_id: bk-1'),
+      'excerpts/乙书.md': page('book_id: bk-2'),
+    }, 'excerpts/甲书.md', page('book_id: bk-9'));
 
-    expect(incremental.bookIdToSource.get('bk-9')).toBe('sources/甲书.md');
-    expect(incremental.bookIdToSource.has('bk-1')).toBe(false);
+    expect(incremental.bookIdToExcerpts.get('bk-9')).toEqual(['excerpts/甲书.md']);
+    expect(incremental.bookIdToExcerpts.has('bk-1')).toBe(false);
     expect(shape(incremental)).toEqual(shape(full));
   });
 
@@ -375,9 +394,10 @@ describe('updateWikiIndexPage', () => {
       .toEqual({ ...shape(full), warnings: [...full.warnings].sort() });
   });
 
-  it('四目录之外的 rel 原样返回，不重建', async () => {
+  it('五目录之外的 rel（含遗留的 sources/）原样返回，不重建', async () => {
     const prev = await buildWikiIndex(memoryPorts({ 'questions/问题.md': page('') }));
     expect(updateWikiIndexPage(prev, 'log.md', '# Log', null)).toBe(prev);
+    expect(updateWikiIndexPage(prev, 'sources/旧.md', page('book_id: bk-1'), null)).toBe(prev);
   });
 
   it('旧索引不被改动，新旧不共享页对象', async () => {
@@ -458,10 +478,10 @@ describe('名字里带方括号的页面', () => {
 
   it('带路径与别名的链接解析到那一页：反链连得上，摘要显示别名', async () => {
     const index = await buildWikiIndex(memoryPorts({
-      [`sources/${title}.md`]: page('book_id: bk-1', '## AINews 总结'),
-      '输出/AI日报索引.md': page('relations:\n  parent: []', `今天读了 [[sources/${title}.md|${title}]]。`),
+      [`concepts/${title}.md`]: page('', '## AINews 总结'),
+      '输出/AI日报索引.md': page('relations:\n  parent: []', `今天读了 [[concepts/${title}.md|${title}]]。`),
     }));
-    expect(index.backlinks.get(`sources/${title}.md`)).toEqual(['输出/AI日报索引.md']);
+    expect(index.backlinks.get(`concepts/${title}.md`)).toEqual(['输出/AI日报索引.md']);
     expect(index.byRel.get('输出/AI日报索引.md')!.summary).toMatch(/^今天读了 \[AINews\] Quasi/);
   });
 });

@@ -22,8 +22,8 @@ vi.mock('@/services/wiki/pageAttribution', () => ({ markUserEdit: state.markUser
 
 const { buildWikiIndex } = await import('@/services/wiki/wikiIndex');
 const {
-  checkKnowledgeName, createKnowledgePage, createSummaryPage, knowledgePageContent, linkKnowledgeToBook,
-  similarKnowledge, sourcePageContent, summaryFileName, unlinkKnowledgeFromBook,
+  bookPageFileName, checkKnowledgeName, createExcerptPage, createKnowledgePage, createLegacySourcePage, excerptPageContent,
+  knowledgePageContent, linkKnowledgeToBook, similarKnowledge, unlinkKnowledgeFromBook,
 } = await import('../createKnowledge');
 
 const RELATIONS = 'relations:\n  parent: []\n  children: []\n  related: []\n  depends_on: []\n  conflicts_with: []\n';
@@ -57,8 +57,8 @@ const library = {
   'questions/主题一.md': '---\nbook_ids: [b1]\n---\n\n',
   'questions/主题二.md': '---\nbook_ids: [b1]\n---\n\n',
   'questions/Harness 是什么.md': '---\n---\n\n',
-  'sources/来源.md': '---\nbook_id: b1\n---\n\n[[上下文工程]]',
-  'sources/第二本书.md': '---\nbook_id: b2\n---\n\n',
+  '输出/读书笔记.md': '[[book:b1]]\n\n[[上下文工程]]',
+  'excerpts/第二本书.md': '---\nbook_id: b2\n---\n\n',
   'concepts/上下文工程.md': '正文',
   'concepts/Harness.md': '---\nbook_ids:\n  - b2\n---\n\n正文',
   'concepts/Harness 层.md': '正文',
@@ -67,17 +67,17 @@ const library = {
   '输出/周报.md': '[[主题一]]\n\n',
 };
 
-describe('summaryFileName', () => {
+describe('bookPageFileName', () => {
   it('非法字符换空格、空白合一、去开头的点、最长 80 字', () => {
-    expect(summaryFileName('  ..利率/估值:*入门?  "指南"  ', [])).toBe('利率 估值 入门 指南');
-    expect(summaryFileName('a'.repeat(100), [])).toBe('a'.repeat(80));
-    expect(summaryFileName('/:*', [])).toBe('未命名内容总结');
+    expect(bookPageFileName('  ..利率/估值:*入门?  "指南"  ', [])).toBe('利率 估值 入门 指南');
+    expect(bookPageFileName('a'.repeat(100), [])).toBe('a'.repeat(80));
+    expect(bookPageFileName('/:*', [])).toBe('未命名资料');
   });
 
   it('撞名不分大小写，依次加「 2」「 3」；CLAUDE 留给规范文件', () => {
-    expect(summaryFileName('Harness', ['harness'])).toBe('Harness 2');
-    expect(summaryFileName('Harness', ['HARNESS', 'harness 2'])).toBe('Harness 3');
-    expect(summaryFileName('claude', [])).toBe('claude 2');
+    expect(bookPageFileName('Harness', ['harness'])).toBe('Harness 2');
+    expect(bookPageFileName('Harness', ['HARNESS', 'harness 2'])).toBe('Harness 3');
+    expect(bookPageFileName('claude', [])).toBe('claude 2');
   });
 });
 
@@ -94,7 +94,7 @@ describe('checkKnowledgeName', () => {
     expect(await check(' Claude ')).toMatchObject({ state: 'invalid', message: '这个名字留给规范文件了，换一个吧' });
   });
 
-  it('同类同名：没挂是「已存在」（不报主题数）；经内容总结链接挂上的算「已挂」', async () => {
+  it('同类同名：没挂是「已存在」（不报主题数）；经引到这本书的总结链接挂上的算「已挂」', async () => {
     const exists = await check(' harness ');
     expect(exists).toMatchObject({ state: 'exists', name: 'harness', message: '库里已有概念「Harness」。挂过来就行，不会多出一份。' });
     expect(exists.hit?.rel).toBe('concepts/Harness.md');
@@ -116,7 +116,7 @@ describe('checkKnowledgeName', () => {
       state: 'taken', owner: { label: '主题', title: 'Harness 是什么' },
       message: '「Harness 是什么」已经是一个主题的名字。页面名字全库不能重复，换一个吧。',
     });
-    expect((await check('来源')).owner).toEqual({ label: '内容总结', title: '来源' });
+    expect((await check('第二本书')).owner).toEqual({ label: '摘录', title: '第二本书' });
     expect((await check('anthropic')).owner).toEqual({ label: '实体', title: 'Anthropic' });
     expect((await check('Harness', 'entity')).owner).toEqual({ label: '概念', title: 'Harness' });
     expect((await check('周报')).owner).toEqual({ label: '主题总结', title: '周报' });
@@ -147,11 +147,11 @@ describe('similarKnowledge', () => {
 describe('页头模板', () => {
   const today = new Date(2026, 8, 4);
 
-  it('内容总结：created_at + book_id + 五项空 relations，正文空', async () => {
-    const content = sourcePageContent('b1', today);
+  it('摘录页：created_at + book_id + 五项空 relations，正文空', async () => {
+    const content = excerptPageContent('b1', today);
     expect(content).toBe(`---\ncreated_at: 2026-09-04\nbook_id: b1\n${RELATIONS}---\n\n`);
-    const index = await indexOf({ 'sources/新.md': content });
-    expect(index.byRel.get('sources/新.md')).toMatchObject({ bookId: 'b1', parseWarnings: [] });
+    const index = await indexOf({ 'excerpts/新.md': content });
+    expect(index.byRel.get('excerpts/新.md')).toMatchObject({ bookId: 'b1', parseWarnings: [] });
   });
 
   it('概念 / 实体：book_ids 写成块列表', async () => {
@@ -163,19 +163,26 @@ describe('页头模板', () => {
 });
 
 describe('落盘', () => {
-  it('新建内容总结：seed → 按资料标题建 → 记人工编辑', async () => {
-    const rel = await createSummaryPage('/wiki', { bookId: 'b1', bookTitle: '利率/估值', takenTitles: ['利率 估值'] });
-    expect(rel).toBe('sources/利率 估值 2.md');
-    expect(state.calls).toEqual(['seed', 'create:sources/利率 估值 2.md', 'mark:sources/利率 估值 2.md']);
+  it('新建摘录页：seed → 按资料标题建 → 记人工编辑', async () => {
+    const rel = await createExcerptPage('/wiki', { bookId: 'b1', bookTitle: '利率/估值', takenTitles: ['利率 估值'] });
+    expect(rel).toBe('excerpts/利率 估值 2.md');
+    expect(state.calls).toEqual(['seed', 'create:excerpts/利率 估值 2.md', 'mark:excerpts/利率 估值 2.md']);
     expect(state.files.get(rel)).toContain('book_id: b1\n');
   });
 
-  it('新建内容总结时盘上有索引不知道的同名文件：换下一个名字', async () => {
-    state.files.set('sources/利率.md', '');
-    state.files.set('sources/利率 2.md', '');
-    const rel = await createSummaryPage('/wiki', { bookId: 'b1', bookTitle: '利率', takenTitles: [] });
-    expect(rel).toBe('sources/利率 3.md');
+  it('新建摘录页时盘上有索引不知道的同名文件：换下一个名字', async () => {
+    state.files.set('excerpts/利率.md', '');
+    state.files.set('excerpts/利率 2.md', '');
+    const rel = await createExcerptPage('/wiki', { bookId: 'b1', bookTitle: '利率', takenTitles: [] });
+    expect(rel).toBe('excerpts/利率 3.md');
     expect(state.createFile).toHaveBeenCalledTimes(3);
+  });
+
+  it('遗留：MCP 经桥建内容总结仍落 sources/（等迁移转走），attribution none 不记人工编辑', async () => {
+    const rel = await createLegacySourcePage('/wiki', { bookId: 'b1', bookTitle: '利率', takenTitles: [], attribution: 'none' });
+    expect(rel).toBe('sources/利率.md');
+    expect(state.calls).toEqual(['seed', 'create:sources/利率.md']);
+    expect(state.files.get(rel)).toContain('book_id: b1\n');
   });
 
   it('新建概念 / 实体：seed → 建 → 记人工编辑；文件已存在透传报错', async () => {

@@ -5,14 +5,14 @@
  * 相关概念、正文里的可跳转链接）都是从索引现算的。这里全是纯函数，UI 只负责画。
  *
  * 链接解析口径与 wikiIndex 建索引时一致：按名字找页，同目录优先，其次按
- * questions → sources → concepts → entities 取第一个。
+ * questions → excerpts → concepts → entities → 输出 取第一个。
  */
 
 import { bookIdFromTarget, bookPositionFromTarget } from './bookReference';
 import { wikiLinkRegExp } from '@reading/core/wikiMarkup';
 import { listBlockTexts, stripBlockIdLine } from './blockIds';
 import { normalizeLinkRel, normalizeLinkTarget } from './links';
-import { PAGE_TYPE_ORDER, type WikiIndex, type WikiPage, type WikiPageType } from './wikiIndex';
+import { PAGE_TYPE_ORDER, type LegacyAwarePageType, type WikiIndex, type WikiPage, type WikiPageType } from './wikiIndex';
 
 /** 正文预处理后，应用内链接与悬空链接各自的 href 前缀（渲染期靠它认出来） */
 export const WIKI_LINK_SCHEME = 'wiki:';
@@ -25,13 +25,14 @@ const PROTOCOL = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 
 // ── 名字 → 页面 ────────────────────────────────────────────────────────────
 
-export type WikiNameIndex = Map<string, WikiPage[]>;
+/** 类型参数只在迁移时放宽（并进了待迁移的旧内容总结，见 withLegacySourcePages），界面一律用默认 */
+export type WikiNameIndex<T extends LegacyAwarePageType = WikiPageType> = Map<string, WikiPage<T>[]>;
 
 const REL_KEY_PREFIX = '\u0000rel:';
 
 /** 规范化名字 → 候选页（按类型顺序排好），一次算好给整页的链接复用 */
-export function buildNameIndex(index: WikiIndex): WikiNameIndex {
-  const names: WikiNameIndex = new Map();
+export function buildNameIndex<T extends LegacyAwarePageType = WikiPageType>(index: WikiIndex<T>): WikiNameIndex<T> {
+  const names: WikiNameIndex<T> = new Map();
   for (const page of index.byRel.values()) {
     const relKey = normalizeLinkRel(page.rel);
     if (relKey) names.set(REL_KEY_PREFIX + relKey, [page]);
@@ -51,7 +52,11 @@ export function buildNameIndex(index: WikiIndex): WikiNameIndex {
 }
 
 /** 按名字取页；fromType 给的话同目录优先。找不到返回 null（= 悬空） */
-export function resolveName(names: WikiNameIndex, name: string, fromType?: WikiPageType): WikiPage | null {
+export function resolveName<T extends LegacyAwarePageType = WikiPageType>(
+  names: WikiNameIndex<T>,
+  name: string,
+  fromType?: LegacyAwarePageType,
+): WikiPage<T> | null {
   const rel = normalizeLinkRel(name);
   if (rel) {
     const exact = names.get(REL_KEY_PREFIX + rel) ?? (!rel.toLowerCase().endsWith('.md')

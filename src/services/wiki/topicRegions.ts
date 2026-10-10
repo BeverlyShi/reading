@@ -16,7 +16,7 @@ export const REGION_GAP = 40;
 /**
  * 每个节点所在 / 有关的主题。主题对原文与总结是「包含」：
  * 原文看主题页头 book_ids（主题 → 书的 book 边），挂主题的总结看 parent（主题 → 总结），
- * 内容总结与摘录跟着它的原文走；概念 / 实体不属于主题，「有关」由引用推算——
+ * 摘录跟着它的原文走；概念 / 实体不属于主题，「有关」由引用推算——
  * 主题的总结在正文里链接了它，或它出自主题收录的原文。概念 / 实体在这里给出全部有关的主题。
  */
 export function nodeTopics(graph: RelationMap): Map<string, string[]> {

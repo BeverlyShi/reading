@@ -15,7 +15,7 @@ import { useEffect } from 'react';
 import { toast } from 'sonner';
 import { discardWikiWrites, resumeWikiWrites } from '@/components/wiki/useWikiAutoSave';
 import { migrateSourcePages } from '@/services/topics/migrateSourcePages';
-import { pageTypeOf } from '@/services/wiki/wikiIndex';
+import { isLegacySourceRel } from '@/services/wiki/wikiIndex';
 import type { WikiEntry } from '@/services/wiki/wikiService';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
@@ -30,7 +30,7 @@ const failKey = (root: string, rel: string) => `${root}\0${rel}`;
 /** 文件树里待迁的内容总结（以盘为准：索引可能还没跟上新写的，也可能还留着刚删掉的） */
 export function pendingSourceRels(root: string, tree: WikiEntry[]): string[] {
   return tree
-    .filter(entry => !entry.isDir && pageTypeOf(entry.relPath) === 'source' && !failed.has(failKey(root, entry.relPath)))
+    .filter(entry => !entry.isDir && isLegacySourceRel(entry.relPath) && !failed.has(failKey(root, entry.relPath)))
     .map(entry => entry.relPath)
     .sort((a, b) => a.localeCompare(b));
 }
@@ -44,7 +44,7 @@ export async function runSourceMigration(): Promise<void> {
       again = false;
       const { root, tree } = useWikiStore.getState();
       const { index, indexedRoot, loading } = useWikiIndexStore.getState();
-      // 索引没建好就先不动：主题归属与反链都靠它，建好那一下 effect 会再叫一次
+      // 索引没建好就先不动：主题归属与反链都靠它（迁移再把旧页并进去），建好那一下 effect 会再叫一次
       if (!root || indexedRoot !== root || loading) break;
       const sourceRels = pendingSourceRels(root, tree);
       if (sourceRels.length === 0) break;

@@ -7,10 +7,10 @@
  */
 
 import { referencedBookIds } from './bookReference';
-import type { WikiIndex } from './wikiIndex';
+import type { LegacyAwarePageType, WikiPage } from './wikiIndex';
 
 /** 书 id → 收下它的学习主题 rel[]；一本书可以同时属于多个主题 */
-export function buildBookTopicIndex(index: WikiIndex): Map<string, string[]> {
+export function buildBookTopicIndex(index: { byType: { question: WikiPage<LegacyAwarePageType>[] } }): Map<string, string[]> {
   const result = new Map<string, string[]>();
   for (const page of index.byType.question) {
     for (const bookId of new Set([...(page.bookIds ?? []), ...referencedBookIds(page.linkNames)])) {
