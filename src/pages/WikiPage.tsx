@@ -11,7 +11,7 @@
  * 主题页是主题工作区（主题书架合并 · 批 4）：头部（总结切换、状态、⋯）与左栏资料树的动作
  * 都在这里——改状态、增删资料要走打开中文档的写入链路（setStatus / setBookIds / setMaterials），
  * 否则会和自动保存打架；开关标签、切左栏借外壳给的 TopicWorkspace。
- * 资料树里在某份资料下自建内容总结 / 概念 / 实体（批 7）也在这里：落盘 → 刷新 → 开标签（直接可写、光标进正文）
+ * 资料树里在某份资料下自建概念 / 实体（批 7）也在这里：落盘 → 刷新 → 开标签（直接可写、光标进正文）
  * → 左栏切回资料并高亮新行 → toast 撤销。
  * 主题概览下方按文档数分两态（文档列表 / 空状态）由 WikiReadingView 出，这里只给「新建文档」入口。
  * 工作台文档的删除也在这里：确认框 → 作废欠着的保存 → 删文件 → 关标签 → 刷新；这篇文档的新建撤销 toast 还开着就一并关掉。
@@ -33,7 +33,7 @@ import { moveTopicMaterials } from '@/services/wiki/topicMaterials';
 import { deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
 import { createTopicFile, isValidTopicTitle, TITLE_RULE_MESSAGE } from '@/services/topics/createTopic';
 import {
-  createKnowledgePage, createSummaryPage, KNOWLEDGE_LABEL, linkKnowledgeToBook, treeFileTitles, unlinkKnowledgeFromBook,
+  createKnowledgePage, KNOWLEDGE_LABEL, linkKnowledgeToBook, treeFileTitles, unlinkKnowledgeFromBook,
   type KnowledgeKind,
 } from '@/services/topics/createKnowledge';
 import { createTopicOutput } from '@/services/topics/createOutput';
@@ -169,8 +169,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
    * 要先把它关掉，免得用户还能点撤销去删一个已经不在的文件。
    */
   const createdOutputToasts = useRef(new Map<string, string | number>());
-  /** 正在建内容总结的资料：连点两下会各建一篇（第二篇撞名加「 2」），在建时不再触发 */
-  const summaryInFlight = useRef(new Set<string>());
   const editorRef = useRef<WikiEditorHandle>(null);
   const consumedImportIds = useRef(new Set<number>());
   /** 外壳最近一次交出来的工作区能力：弹窗确认时要用它切左栏 */
@@ -347,9 +345,8 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       delete placements[key];
       setMaterials({ ...currentMaterials, placements });
     }
-    // 这份资料相关的标签一并关掉：原文、内容总结
-    const sourceRels = displayIndex.bookIdToSources.get(bookId) ?? [];
-    workspace.closeTabs(tabRel => tabRel === key || sourceRels.includes(tabRel));
+    // 这份资料的原文标签一并关掉
+    workspace.closeTabs(tabRel => tabRel === key);
     return () => {
       const current = latest.current;
       current.changeTopicBooks([...current.topicBookIds, bookId]);
@@ -615,7 +612,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     }
   };
 
-  // ── 在资料下自建内容总结 / 概念 / 实体 ──
+  // ── 在资料下自建概念 / 实体 ──
 
   /** 起名查重的补充：文件树里有、索引里没有的文件名 */
   const extraTitles = useMemo(() => treeFileTitles(tree, index.byRel), [tree, index]);
@@ -632,30 +629,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
         toast.error('撤销失败，请手动删除');
       }
     })();
-  };
-
-  const createSummary = async (bookId: string, workspace: TopicWorkspace) => {
-    if (!root || summaryInFlight.current.has(bookId)) return;
-    const book = books.find(item => item.id === bookId);
-    if (!book) return;
-    const takenTitles = [
-      ...[...index.byRel.values()].map(item => item.title),
-      ...treeFileTitles(useWikiStore.getState().tree ?? []),
-    ];
-    summaryInFlight.current.add(bookId);
-    try {
-      const summaryRel = await createSummaryPage(root, { bookId, bookTitle: book.title, takenTitles });
-      await refreshAll();
-      if (!mounted.current) return;
-      workspace.openPeek(summaryRel, { editing: true });
-      toast(`已新建内容总结「${truncateTitle(fileTitleOf(summaryRel), 16)}」`, {
-        action: { label: '撤销', onClick: () => undoCreatedPage(root, summaryRel, workspace) },
-      });
-    } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : '新建内容总结失败，请重试');
-    } finally {
-      summaryInFlight.current.delete(bookId);
-    }
   };
 
   const openNewKnowledge = (kind: KnowledgeKind, bookId: string) => {
@@ -943,7 +916,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                   onMovePage={root ? (pageRel, topicRel) => void movePage(pageRel, topicRel, workspace) : undefined}
                   onDeletePage={root ? pageRel => void deletePage(pageRel, workspace) : undefined}
                   onCreateTopicMove={root && organizable ? (topicTitle, item) => void createTopicMove(topicTitle, item, workspace) : undefined}
-                  onNewSummary={root ? bookId => void createSummary(bookId, workspace) : undefined}
                   onNewKnowledge={root ? openNewKnowledge : undefined}
                 />
               );

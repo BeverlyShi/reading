@@ -3,7 +3,7 @@ import {
   emptyMeta, metaFields, parsePage, serializeWikiMeta, setOutputParent, setOutputTopic, setQuestionBookIds,
   setQuestionStatus, splitFrontmatter, type WikiMeta,
 } from '../frontmatter';
-import { knowledgePageContent, sourcePageContent } from '@/services/topics/createKnowledge';
+import { excerptPageContent, knowledgePageContent } from '@/services/topics/createKnowledge';
 import { outputFileContent } from '@/services/topics/createOutput';
 import { questionTemplate } from '@/services/topics/createTopic';
 
@@ -307,7 +307,7 @@ describe('serializeWikiMeta — 页头整份序列化（MCP 写页头走它）',
   it('四份新建模板：解析再序列化，逐字节等于模板自己的页头', () => {
     const templates = [
       questionTemplate('未解答'),
-      sourcePageContent('bk-1', new Date(2026, 8, 21)),
+      excerptPageContent('bk-1', new Date(2026, 8, 21)),
       knowledgePageContent('bk-1', new Date(2026, 8, 21)),
       outputFileContent('Harness'),
     ];
@@ -321,6 +321,6 @@ describe('serializeWikiMeta — 页头整份序列化（MCP 写页头走它）',
   it('metaFields 只报页头里真有的字段', () => {
     expect(metaFields(outputFileContent('Harness'))).toEqual({ fields: ['relations'], relationKeys: ['parent'] });
     expect(metaFields('没有页头的正文')).toEqual({ fields: [], relationKeys: [] });
-    expect(metaFields(sourcePageContent('bk-1')).fields).toEqual(['created_at', 'book_id', 'relations']);
+    expect(metaFields(excerptPageContent('bk-1')).fields).toEqual(['created_at', 'book_id', 'relations']);
   });
 });

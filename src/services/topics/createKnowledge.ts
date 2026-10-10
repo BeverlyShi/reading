@@ -1,7 +1,7 @@
 /**
- * createKnowledge — 用户在资料下自建内容总结 / 概念 / 实体（主题书架合并 · 批 7）。
+ * createKnowledge — 用户在资料下自建概念 / 实体（主题书架合并 · 批 7），以及一份资料的摘录页。
  *
- * 页面都挂在某份资料下建：内容总结页头写 `book_id`，概念 / 实体页头写 `book_ids`（块列表）。
+ * 页面都挂在某份资料下建：摘录页页头写 `book_id`，概念 / 实体页头写 `book_ids`（块列表）。
  * 名字就是页面身份：trim 后不分大小写全库唯一（macOS 文件系统不分大小写，`Harness.md` 与 `harness.md` 会撞）。
  * 起名校验、相近列表、页头模板是纯函数；落盘顺序同 createTopicFile：seedWiki → createFile → markUserEdit，
  * 刷新文件树、索引与开标签留给调用方。
@@ -10,7 +10,7 @@
 import { collectBookKnowledge } from '@/services/wiki/bookKnowledge';
 import { parsePage, setQuestionBookIds } from '@/services/wiki/frontmatter';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
-import type { WikiIndex, WikiPage, WikiPageType } from '@/services/wiki/wikiIndex';
+import { LEGACY_SOURCE_DIR, type WikiIndex, type WikiPage, type WikiPageType } from '@/services/wiki/wikiIndex';
 import { createFile, readFile, seedWiki, writeFile } from '@/services/wiki/wikiService';
 import { ILLEGAL_TITLE_CHARS } from './createTopic';
 
@@ -27,10 +27,11 @@ export const KNOWLEDGE_LABEL: Record<KnowledgeKind, string> = { concept: '概念
 const KNOWLEDGE_DIR: Record<KnowledgeKind, string> = { concept: 'concepts', entity: 'entities' };
 
 const OWNER_LABEL: Record<WikiPageType, string> = {
-  question: '主题', source: '内容总结', excerpt: '摘录', concept: '概念', entity: '实体', output: '主题总结',
+  question: '主题', excerpt: '摘录', concept: '概念', entity: '实体', output: '主题总结',
 };
 
-export const UNTITLED_SUMMARY = '未命名内容总结';
+/** 资料标题清洗完是空的：按资料起名的页面（摘录页）落这个名字 */
+export const UNTITLED_BOOK_PAGE = '未命名资料';
 
 /** 名字最长多少字（按字符计，不按 UTF-16 码元） */
 export const NAME_MAX = 80;
@@ -74,11 +75,11 @@ export function cleanPageTitle(raw: string): string {
 }
 
 /**
- * 资料标题 → 内容总结的文件名：清洗口径见 cleanPageTitle；
+ * 资料标题 → 按资料起名的页面（摘录页）的文件名：清洗口径见 cleanPageTitle；
  * 与 takenTitles（全库页面标题）撞名时依次加「 2」「 3」，比较不分大小写。
  */
-export function summaryFileName(bookTitle: string, takenTitles: Iterable<string>): string {
-  const base = cleanPageTitle(bookTitle) || UNTITLED_SUMMARY;
+export function bookPageFileName(bookTitle: string, takenTitles: Iterable<string>): string {
+  const base = cleanPageTitle(bookTitle) || UNTITLED_BOOK_PAGE;
   const used = new Set([...takenTitles].map(fold));
   used.add(RESERVED_NAME);
   let name = base;
@@ -96,11 +97,11 @@ export interface KnowledgeNameCheck {
   message: string;
   /** 同类同名的那一页（exists / attached） */
   hit?: WikiPage;
-  /** 占着这个名字的别的页面（taken）；label = 主题 / 内容总结 / 概念 / 实体 / 文档，文件树里有、索引里没有的写「页面」 */
+  /** 占着这个名字的别的页面（taken）；label = 主题 / 摘录 / 概念 / 实体 / 主题总结，文件树里有、索引里没有的写「页面」 */
   owner?: { label: string; title: string };
 }
 
-/** 页面 rel 集合：这份资料下已挂的概念 / 实体（含经内容总结链接挂上的） */
+/** 页面 rel 集合：这份资料下已挂的概念 / 实体（含经引到这本书的总结链接挂上的，见 collectBookKnowledge） */
 function attachedRels(index: WikiIndex, bookId: string): Set<string> {
   const [, , concepts, entities] = collectBookKnowledge(index, bookId);
   return new Set([...concepts.pages, ...entities.pages].map(page => page.rel));
@@ -145,7 +146,7 @@ export function checkKnowledgeName({ index, kind, name, bookId, extraTitles }: {
   }
 
   let owner: KnowledgeNameCheck['owner'];
-  for (const type of ['question', 'source', 'excerpt', 'concept', 'entity', 'output'] as const) {
+  for (const type of ['question', 'excerpt', 'concept', 'entity', 'output'] as const) {
     const page = index.byType[type].find(item => item.title.toLowerCase() === low);
     if (page) { owner = { label: OWNER_LABEL[type], title: page.title }; break; }
   }
@@ -182,8 +183,8 @@ export function similarKnowledge({ index, kind, name, bookId }: {
 
 // ── 页头模板 ─────────────────────────────────────────────────────────────────
 
-/** 内容总结的初始正文：created_at + book_id + 五项空 relations，正文空。frontmatter 口径见 wiki 根的 CLAUDE.md */
-export function sourcePageContent(bookId: string, today: Date = new Date()): string {
+/** 摘录页的初始正文：created_at + book_id + 五项空 relations，正文空，条目由 appendExcerpt 往后追加。frontmatter 口径见 wiki 根的 CLAUDE.md */
+export function excerptPageContent(bookId: string, today: Date = new Date()): string {
   return `---
 created_at: ${formatDay(today)}
 book_id: ${bookId}
@@ -191,11 +192,6 @@ ${RELATIONS_BLOCK}
 ---
 
 `;
-}
-
-/** 摘录页的初始正文：与内容总结同一副页头（created_at + book_id），条目由 appendExcerpt 往后追加 */
-export function excerptPageContent(bookId: string, today: Date = new Date()): string {
-  return sourcePageContent(bookId, today);
 }
 
 /** 概念 / 实体的初始正文：created_at + book_ids（块列表）+ 五项空 relations，正文空 */
@@ -230,7 +226,7 @@ export function knowledgeRelOf(kind: KnowledgeKind, name: string): string {
 
 // ── 落盘 ─────────────────────────────────────────────────────────────────────
 
-/** 按资料标题起名、撞上就换下一个名字：内容总结与摘录页共用这一段落盘逻辑 */
+/** 按资料标题起名、撞上就换下一个名字：摘录页与遗留的内容总结共用这一段落盘逻辑 */
 async function createBookPage(root: string, dir: string, { bookTitle, takenTitles, content, failMessage, attribution }: {
   bookTitle: string;
   takenTitles: Iterable<string>;
@@ -242,7 +238,7 @@ async function createBookPage(root: string, dir: string, { bookTitle, takenTitle
   await seedWiki(root);
   let lastError: unknown;
   for (let attempt = 0; attempt <= CREATE_RETRIES; attempt++) {
-    const rel = `${dir}/${summaryFileName(bookTitle, used)}.md`;
+    const rel = `${dir}/${bookPageFileName(bookTitle, used)}.md`;
     try {
       await createFile(root, rel, content);
     } catch (e) {
@@ -259,20 +255,22 @@ async function createBookPage(root: string, dir: string, { bookTitle, takenTitle
   throw lastError instanceof Error ? lastError : new Error(failMessage);
 }
 
-/** 落一篇内容总结，返回 rel。takenTitles = 调用方已知占用的页面标题（索引 + 文件树） */
-export function createSummaryPage(root: string, { bookId, bookTitle, takenTitles, attribution }: {
+/**
+ * 遗留：MCP（packages/core 的 edit_page 还按旧口径建「总结页」）经桥要建内容总结时，照旧落到 `sources/`，
+ * 页头同摘录页（created_at + book_id）。app 里没有入口；文件树一刷新，useSourcePageMigration 就把它迁成 `输出/` 下的总结。
+ */
+export function createLegacySourcePage(root: string, { bookId, bookTitle, takenTitles, attribution }: {
   bookId: string;
   bookTitle: string;
   takenTitles: Iterable<string>;
-  /** 不传按 'user'：app 里的新建就是用户手建的 */
   attribution?: PageAttribution;
 }): Promise<string> {
-  return createBookPage(root, 'sources', {
-    bookTitle, takenTitles, attribution, content: sourcePageContent(bookId), failMessage: '新建内容总结失败，请重试',
+  return createBookPage(root, LEGACY_SOURCE_DIR, {
+    bookTitle, takenTitles, attribution, content: excerptPageContent(bookId), failMessage: '新建页面失败，请重试',
   });
 }
 
-/** 落一份资料的摘录页，返回 rel。起名与撞名重试同内容总结 */
+/** 落一份资料的摘录页，返回 rel。takenTitles = 调用方已知占用的页面标题（索引 + 文件树） */
 export function createExcerptPage(root: string, { bookId, bookTitle, takenTitles }: {
   bookId: string;
   bookTitle: string;

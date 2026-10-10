@@ -7,7 +7,7 @@ import { buildRelationMap } from '@/services/wiki/relationMap';
 import { useTopicDraftIndex } from '../useTopicDraftIndex';
 
 const rel = 'questions/主题.md';
-const source = 'sources/文章.md';
+const source = 'concepts/文章.md';
 const native = (body: string, bookIds: string[] = []) => serializeNativeTopic(migrateTopicMarkdown(
   `---\nbook_ids: ${JSON.stringify(bookIds)}\n---\n\n${body}`,
 ));

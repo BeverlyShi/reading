@@ -48,7 +48,7 @@ export interface ReviewRow {
   reviewedAt: number | null;
 }
 
-/** 参与审查的三类页面：来源页是导入产物、log 与 CLAUDE.md 不是知识页，都不进审查 */
+/** 参与审查的三类页面：摘录是原文划下来的、主题总结是自己写的，log 与 CLAUDE.md 不是知识页，都不进审查 */
 export const REVIEWABLE_PAGE_TYPES: WikiPageType[] = ['question', 'concept', 'entity'];
 
 export function isReviewable(type: WikiPageType): boolean {

@@ -308,20 +308,21 @@ describe('审查范围与汇总', () => {
     expect(isReviewable('question')).toBe(true);
     expect(isReviewable('concept')).toBe(true);
     expect(isReviewable('entity')).toBe(true);
-    expect(isReviewable('source')).toBe(false);
+    expect(isReviewable('excerpt')).toBe(false);
+    expect(isReviewable('output')).toBe(false);
   });
 
   it('countDirtyPages 只数可审查类型里有未审查改动的页', () => {
     const rows = new Map<string, ReviewRow>([
       ['questions/a.md', { rel: 'questions/a.md', reviewSnapshot: '旧', reviewedAt: 1 }],
       ['concepts/b.md', { rel: 'concepts/b.md', reviewSnapshot: '同', reviewedAt: 1 }],
-      ['sources/s.md', { rel: 'sources/s.md', reviewSnapshot: '旧', reviewedAt: 1 }],
+      ['excerpts/s.md', { rel: 'excerpts/s.md', reviewSnapshot: '旧', reviewedAt: 1 }],
     ]);
     const pages = [
       { rel: 'questions/a.md', type: 'question' as const, content: '新' },
       { rel: 'concepts/b.md', type: 'concept' as const, content: '同' },
       { rel: 'entities/c.md', type: 'entity' as const, content: '从没审过' },
-      { rel: 'sources/s.md', type: 'source' as const, content: '新' },
+      { rel: 'excerpts/s.md', type: 'excerpt' as const, content: '新' },
     ];
 
     expect(countDirtyPages(pages, rows)).toBe(1);

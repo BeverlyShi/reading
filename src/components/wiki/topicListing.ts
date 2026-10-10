@@ -2,7 +2,7 @@
  * topicListing — 地图抽屉下方列表的数据：列表就是地图的文字版，固定列当前主题，不跟标签页切换。
  *
  *   · 组 1「本主题」= 地图上主题区域框住的全部内容（topicMembers）：原文在前，每本原文下面缩进挂它的
- *     内容总结与摘录（地图上贴在原文旁的卫星），然后主题总结 → 概念 → 实体，各类按最近时间倒序。
+ *     摘录（地图上贴在原文旁的卫星），然后主题总结 → 概念 → 实体，各类按最近时间倒序。
  *     焦点页（聚焦标签对应的 wiki 页）引用了的条目标「本篇引用」。
  *     焦点页自己标「本页」。
  *   · 其余各组 = 框里的内容与主题页自己用 `[[ ]]` 链接出去、落在框外的一切，按它落在地图上哪块主题区域分组：
@@ -30,7 +30,7 @@ export type TopicListRow = {
   bookId?: string;
   /** 右侧浅灰小字 */
   label: string;
-  /** 原文下面缩进列出的内容总结与摘录 */
+  /** 原文下面缩进列出的摘录 */
   satellites?: TopicListRow[];
   /** 焦点页本身（标「本页」） */
   current?: boolean;
@@ -58,14 +58,14 @@ export type TopicListing = {
 export const OTHER_GROUP_TITLE = '其他';
 
 const TYPE_LABEL: Partial<Record<RelationMapNodeType, string>> = {
-  book: '原文', source: '内容总结', excerpt: '摘录', output: '总结', concept: '概念', entity: '实体', question: '主题',
+  book: '原文', excerpt: '摘录', output: '总结', concept: '概念', entity: '实体', question: '主题',
 };
 
-/** 组 1 原文之后的顺序（内容总结与摘录挂在原文下面，不单列） */
+/** 组 1 原文之后的顺序（摘录挂在原文下面，不单列） */
 const MEMBER_ORDER: RelationMapNodeType[] = ['output', 'concept', 'entity'];
-/** 组 2 的类型顺序：原文 → 总结（内容总结 + 主题总结）→ 概念 → 实体 → 主题 → 摘录 */
+/** 组 2 的类型顺序：原文 → 主题总结 → 概念 → 实体 → 主题 → 摘录 */
 const LINKED_RANK: Partial<Record<RelationMapNodeType, number>> = {
-  book: 0, source: 1, output: 1, concept: 2, entity: 3, question: 4, excerpt: 5,
+  book: 0, output: 1, concept: 2, entity: 3, question: 4, excerpt: 5,
 };
 
 export function topicListing({ graph, topicId, focusId, books }: {
@@ -108,8 +108,7 @@ export function topicListing({ graph, topicId, focusId, books }: {
     const satellites = memberNodes.filter(node => satelliteBook.get(node.id) === book.id);
     return {
       ...memberRow(book),
-      satellites: (['source', 'excerpt'] as const)
-        .flatMap(type => satellites.filter(node => node.type === type).sort(byRecent)).map(memberRow),
+      satellites: satellites.filter(node => node.type === 'excerpt').sort(byRecent).map(memberRow),
     };
   });
   for (const type of MEMBER_ORDER) {

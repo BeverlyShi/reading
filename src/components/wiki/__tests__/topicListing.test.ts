@@ -16,11 +16,11 @@ async function listing(focusId: string | null = null) {
 }
 
 describe('topicListing · 组 1 本主题', () => {
-  it('等于地图上主题区域的成员：原文在前、下面缩进内容总结与摘录，然后总结 → 概念 → 实体，各按最近倒序', async () => {
+  it('等于地图上主题区域的成员：原文在前、下面缩进摘录，然后总结 → 概念 → 实体，各按最近倒序', async () => {
     const { graph, result } = await listing();
     expect(result.members.map(row => [row.id, row.label, (row.satellites ?? []).map(s => [s.id, s.label])])).toEqual([
       ['book:b2', '原文', []],
-      ['book:b1', '原文', [[`page:${SUMMARY}`, '内容总结'], [`page:${EXCERPT}`, '摘录']]],
+      ['book:b1', '原文', [[`page:${EXCERPT}`, '摘录'], [`page:${SUMMARY}`, '摘录']]],
       [`page:${NOTE}`, '总结', []],
       [`page:${SGOV}`, '总结', []],
       [`page:${DURATION}`, '概念', []],
@@ -41,7 +41,7 @@ describe('topicListing · 组 1 本主题', () => {
     const cited = (rows: TopicListRow[]) => rows.flatMap(row => [row, ...(row.satellites ?? [])])
       .filter(row => row.label.startsWith('本篇引用')).map(row => [row.id, row.label]);
     expect(cited((await listing(`page:${NOTE}`)).result.members)).toEqual([
-      ['book:b1', '本篇引用 · 原文'], [`page:${SUMMARY}`, '本篇引用 · 内容总结'], [`page:${DURATION}`, '本篇引用 · 概念'],
+      ['book:b1', '本篇引用 · 原文'], [`page:${SUMMARY}`, '本篇引用 · 摘录'], [`page:${DURATION}`, '本篇引用 · 概念'],
     ]);
     expect(cited((await listing(`page:${SGOV}`)).result.members)).toEqual([
       ['book:b2', '本篇引用 · 原文'], [`page:${DURATION}`, '本篇引用 · 概念'],

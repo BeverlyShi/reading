@@ -10,6 +10,7 @@ import { OutputDocPage } from './pages/OutputDocPage';
 import { useNavigationStack } from './hooks/useNavigationStack';
 import { useUpdateCheck } from './hooks/useUpdateCheck';
 import { useTodoAutoComplete } from './hooks/useTodoAutoComplete';
+import { useSourcePageMigration } from './hooks/useSourcePageMigration';
 import { useBookStore } from './stores/bookStore';
 import { useInboxStore } from './stores/inboxStore';
 import { useFeedTabRequestStore } from './stores/feedTabRequestStore';
@@ -136,6 +137,22 @@ function App() {
 
   // 待办：跟着 wiki 根加载，主题阶段完成时把关联的待办自动打勾（见 useTodoAutoComplete）
   useTodoAutoComplete();
+
+  // 内容总结退役：wiki 根就绪后把 `sources/` 下的内容总结迁成总结，之后再冒出来的也迁（见 useSourcePageMigration）。
+  // 迁走的页面：导航栈里停着它的那一屏换到新路径（总结走输出文档那一屏），返回不会落到已删掉的旧页上
+  useSourcePageMigration();
+  const lastRelMoves = useWikiStore(s => s.lastRelMoves);
+  const rewriteStack = stack.rewrite;
+  useEffect(() => {
+    if (!lastRelMoves || lastRelMoves.root !== useWikiStore.getState().root) return;
+    const moved = new Map(lastRelMoves.moves.map(({ from, to }) => [from, to]));
+    rewriteStack(screen => {
+      if (screen.page !== 'wiki' && screen.page !== 'outputDoc') return screen;
+      const to = moved.get(screen.rel);
+      if (!to) return screen;
+      return isOutputRel(to) ? { page: 'outputDoc', rel: to } : { ...screen, rel: to };
+    });
+  }, [lastRelMoves, rewriteStack]);
 
   // 自动更新：挂载 8 秒后静默查一次，有新版先出 toast（见 useUpdateCheck）。
   // 弹窗全 app 只此一份，设置里的手动检查也开它，状态走 useUpdateStore。

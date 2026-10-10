@@ -265,7 +265,7 @@ CSS 变量定义在 `src/App.css`（`:root` 浅色 / `.dark` 深色），经 `@t
   阶段完成 分组（12px 灰字组名），行高 32 = 6px 状态点 + 标题（命中段半粗）+ 选中时 12px「↵ 关联」，底部快捷键提示行。
 - 最近：灰托盘 `rounded-2xl bg-muted border-border/70 p-1.5` 套白卡 `rounded-lg bg-background p-1`；一行 = 28px 类型色块（`rounded-lg`）+
   13px 标题 + 12px 灰字副标题，悬停 `bg-black/[0.035]`。色块颜色**不照原型**，统一取 app 的类型色：wiki 页取
-  `TYPE_META[type].tile`（主题 = warning，与类型色点同源；主题页 = 品牌色淡底；概念 = article 紫；实体 = video 青；内容总结 / 摘录 = epub），
+  `TYPE_META[type].tile`（主题 = warning，与类型色点同源；主题页 = 品牌色淡底；概念 = article 紫；实体 = video 青；摘录 = epub），
   资料取格式色（`topicVisuals.formatTileClass`）。
 - toast：一律走 sonner（深色底），删除、关联、解除关联、开始研究、随主题自动打勾都带「撤销」。
 

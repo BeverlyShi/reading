@@ -15,7 +15,7 @@ beforeEach(() => {
 
 const makeHandlers = () => ({
   onOpenPage: vi.fn(), onAddExisting: vi.fn(), onImport: vi.fn(), onOpenMaterialFullScreen: vi.fn(),
-  onRemoveBook: vi.fn(), onNewSummary: vi.fn(), onNewKnowledge: vi.fn(),
+  onRemoveBook: vi.fn(), onNewKnowledge: vi.fn(),
 });
 
 function listElement(index: WikiIndex, focusedRel: string | null, handlers: ReturnType<typeof makeHandlers>, extra: Partial<React.ComponentProps<typeof TopicMapList>> = {}) {
@@ -52,11 +52,11 @@ describe('TopicMapDrawer', () => {
 });
 
 describe('TopicMapList', () => {
-  it('固定列当前主题：组 1 是区域里的全部内容，原文下缩进内容总结与摘录；组末添加 / 导入', async () => {
+  it('固定列当前主题：组 1 是区域里的全部内容，原文下缩进摘录；组末添加 / 导入', async () => {
     const index = await fixtureIndex();
     const { handlers } = renderList(index, null);
     expect(rows(members())).toEqual([
-      'SGOV 说明书原文', '收益率推文原文', '收益率总结内容总结', '一段话摘录',
+      'SGOV 说明书原文', '收益率推文原文', '一段话摘录', '收益率摘抄摘录',
       '入门笔记总结', 'SGOV 操作总结', '久期概念', '美联储实体',
     ]);
     // 多主题共用的概念不在本主题里
@@ -74,7 +74,7 @@ describe('TopicMapList', () => {
     const index = await fixtureIndex();
     const { rerender } = renderList(index, NOTE);
     const cited = () => rows(members()).filter(text => text?.includes('本篇引用'));
-    expect(cited()).toEqual(['收益率推文本篇引用 · 原文', '收益率总结本篇引用 · 内容总结', '久期本篇引用 · 概念']);
+    expect(cited()).toEqual(['收益率推文本篇引用 · 原文', '收益率摘抄本篇引用 · 摘录', '久期本篇引用 · 概念']);
     rerender(index, SGOV);
     expect(cited()).toEqual(['SGOV 说明书本篇引用 · 原文', '久期本篇引用 · 概念']);
     rerender(index, 'book:b1');
@@ -142,7 +142,7 @@ describe('TopicMapList', () => {
     expect(within(members()).getByRole('button', { name: '导入' })).toBeDisabled();
   });
 
-  it('原文行「⋯」：打开原文、整屏阅读、写内容总结、新建概念 / 实体、从本主题移出各走各的回调', async () => {
+  it('原文行「⋯」：打开原文、整屏阅读、新建概念 / 实体、从本主题移出各走各的回调', async () => {
     const index = await fixtureIndex();
     const { handlers } = renderList(index, null);
     const open = async () => {
@@ -151,20 +151,18 @@ describe('TopicMapList', () => {
     };
     let menu = await open();
     expect(within(menu).getAllByRole('menuitem').map(item => item.textContent))
-      .toEqual(['打开原文', '整屏阅读', '写内容总结', '新建概念…', '新建实体…', '移出本主题']);
+      .toEqual(['打开原文', '整屏阅读', '新建概念…', '新建实体…', '移出本主题']);
     const pick = async (name: string) => {
       fireEvent.click(within(menu).getByRole('menuitem', { name }));
       menu = await open();
     };
     await pick('打开原文');
     await pick('整屏阅读');
-    await pick('写内容总结');
     await pick('新建概念…');
     await pick('新建实体…');
     fireEvent.click(within(menu).getByRole('menuitem', { name: '移出本主题' }));
     expect(handlers.onOpenPage).toHaveBeenCalledWith('book:b2');
     expect(handlers.onOpenMaterialFullScreen).toHaveBeenCalledWith('b2');
-    expect(handlers.onNewSummary).toHaveBeenCalledWith('b2');
     expect(handlers.onNewKnowledge).toHaveBeenCalledWith('concept', 'b2');
     expect(handlers.onNewKnowledge).toHaveBeenCalledWith('entity', 'b2');
     expect(handlers.onRemoveBook).toHaveBeenCalledWith('b2');
@@ -224,11 +222,4 @@ describe('TopicMapList', () => {
     expect(onMovePage).toHaveBeenCalledWith(note.rel, OTHER_TOPIC);
   });
 
-  it('已有内容总结的原文：菜单里没有「写内容总结」', async () => {
-    const index = await fixtureIndex();
-    renderList(index, null);
-    fireEvent.click(screen.getByRole('button', { name: '资料操作：收益率推文' }));
-    const menu = await screen.findByRole('menu');
-    expect(within(menu).queryByRole('menuitem', { name: '写内容总结' })).toBeNull();
-  });
 });

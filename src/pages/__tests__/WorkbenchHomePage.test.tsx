@@ -65,7 +65,7 @@ beforeEach(async () => {
     '输出/稿一.md': '---\nrelations:\n  parent:\n    - 研究一\n---\n\n[[研究一]]',
     '输出/散稿.md': '没有挂主题',
     'concepts/上下文工程.md': '---\n---\n\n概念',
-    'sources/某篇总结.md': '---\n---\n\n总结',
+    'excerpts/某篇摘录.md': '---\n---\n\n总结',
   }));
   state.index = await buildWikiIndex({
     listTree: async () => [...files.keys()].map(relPath => ({ relPath, name: relPath.split('/').pop()!, isDir: false, mtimeMs: 1 })),
@@ -135,7 +135,7 @@ describe('最近', () => {
       { kind: 'wiki', key: 'concepts/上下文工程.md' },
       { kind: 'outputDoc', key: '输出/散稿.md' },
       { kind: 'reader', key: 'gone' },
-      { kind: 'wiki', key: 'sources/某篇总结.md' },
+      { kind: 'wiki', key: 'excerpts/某篇摘录.md' },
       { kind: 'wiki', key: 'questions/待研究.md' },
     );
     renderPage();
@@ -147,7 +147,7 @@ describe('最近', () => {
       '归了主题的文章资料 · 网页文章',
       '上下文工程概念',
       '散稿主题总结',
-      '某篇总结内容总结',
+      '某篇摘录摘录',
       '待研究主题 · 待研究',
     ]);
   });

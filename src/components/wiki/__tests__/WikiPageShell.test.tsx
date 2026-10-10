@@ -413,7 +413,7 @@ describe('WikiPageShell · 主题地图抽屉', () => {
 
   it.each(['questions/agent 学习.md', '输出/agent 学习.md'])('原生正文链接 %s 后局部图立即带上它、抽屉列表跟着草稿在框外分组里出现，撤销后移除；放大是整库', async target => {
     const rel = 'questions/harness层是智能的一部分还是临时脚手架.md';
-    const source = 'sources/lilian-weng-harness-engineering-2026.md';
+    const source = 'concepts/lilian-weng-harness-engineering-2026.md';
     const baseline = serializeNativeTopic(migrateTopicMarkdown(`[[${source}]]`));
     const index = await buildWikiIndex(memoryPorts({ [rel]: baseline, [source]: '来源', [target]: '学习笔记' }));
     function DraftTopic({ text }: { text: string }) {

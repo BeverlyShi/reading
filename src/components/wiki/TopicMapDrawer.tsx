@@ -9,7 +9,7 @@
  */
 
 import { useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, BookOpen, ChevronLeft, ChevronRight, Download, FileText, Lightbulb, LogOut, Maximize2, MoreHorizontal, Plus, Trash2, User, X } from 'lucide-react';
+import { ArrowRight, BookOpen, ChevronLeft, ChevronRight, Download, Lightbulb, LogOut, Maximize2, MoreHorizontal, Plus, Trash2, User, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { RelationMap } from '@/services/wiki/relationMapTypes';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
@@ -222,22 +222,18 @@ type MaterialActions = {
   onCreateMoveBook?: (bookId: string, topicTitle: string) => void;
   onAddBook?: (bookId: string) => void;
   onDeleteBook?: (bookId: string) => void;
-  onNewSummary?: (bookId: string) => void;
   onNewKnowledge?: (kind: KnowledgeKind, bookId: string) => void;
 };
 
-function MaterialRow({ bookId, book, title, label, index, onOpen, actions }: {
+function MaterialRow({ bookId, book, title, label, onOpen, actions }: {
   bookId: string;
   book: Book | undefined;
   title: string;
   /** 右侧浅灰小字 */
   label: string;
-  index: WikiIndex;
   onOpen: () => void;
   actions: MaterialActions;
 }) {
-  const hasSummary = (index.bookIdToSources.get(bookId) ?? []).some(rel => index.byRel.has(rel));
-  const canNewSummary = !!book && !!actions.onNewSummary && !hasSummary;
   const canNewKnowledge = !!book && !!actions.onNewKnowledge;
   const hover = useRowHover(`book:${bookId}`);
   const canMove = actions.inTopic && !!actions.onMoveBook && (actions.topics.length > 0 || !!actions.onCreateMoveBook);
@@ -266,14 +262,9 @@ function MaterialRow({ bookId, book, title, label, index, onOpen, actions }: {
             <DropdownMenuItem className={MENU_ITEM} disabled={!book || !actions.onOpenMaterialFullScreen} onClick={() => actions.onOpenMaterialFullScreen?.(bookId)}>
               <Maximize2 className="size-3" /><span className="flex-1">整屏阅读</span>
             </DropdownMenuItem>
-            {(canNewSummary || canNewKnowledge) && <DropdownMenuSeparator />}
-            {canNewSummary && (
-              <DropdownMenuItem className={MENU_ITEM} onClick={() => actions.onNewSummary?.(bookId)}>
-                <FileText className="size-3" /><span className="flex-1">写内容总结</span>
-              </DropdownMenuItem>
-            )}
             {canNewKnowledge && (
               <>
+                <DropdownMenuSeparator />
                 <DropdownMenuItem className={MENU_ITEM} onClick={() => actions.onNewKnowledge?.('concept', bookId)}>
                   <Lightbulb className="size-3" /><span className="flex-1">新建概念…</span>
                 </DropdownMenuItem>
@@ -380,7 +371,7 @@ function LinkedGroup({ group, onOpenTopic, renderRow }: { group: TopicListGroup;
 /**
  * 抽屉里关系图下方的列表 = 地图的文字版，固定列当前主题，不跟标签页切换（数据见 topicListing）。
  * 一组对应地图上一块主题区域，组名前的小色块与区域同色：
- *   · 第一组是本主题，组名旁标「本主题」，右侧两个小按钮「添加资料」「导入」；原文下缩进挂内容总结与摘录；
+ *   · 第一组是本主题，组名旁标「本主题」，右侧两个小按钮「添加资料」「导入」；原文下缩进挂摘录；
  *     焦点页引用了的标「本篇引用」，焦点页自己浅底标「本页」。主题里什么都没有时只剩组名行。
  *   · 其余每组是框里链接出去、落在别的主题区域里的内容；主题本身被链接的标「被引用」；没有区域的收进「其他」。
  * 悬停与地图联动（mapHoverStore）。
@@ -388,11 +379,12 @@ function LinkedGroup({ group, onOpenTopic, renderRow }: { group: TopicListGroup;
 export function TopicMapList({
   topic, graph, index, focusedRel, disabled = false,
   onOpenPage, onAddExisting, onImport, onOpenMaterialFullScreen, onRemoveBook, onMoveBook, onAddBook, onDeleteBook,
-  onMovePage, onDeletePage, onCreateTopicMove, onNewSummary, onNewKnowledge,
+  onMovePage, onDeletePage, onCreateTopicMove, onNewKnowledge,
 }: {
   topic: WikiPage;
   /** 地图抽屉画的那张图（与索引同步，含编辑器草稿） */
   graph: RelationMap;
+  /** 全库索引：「移到其他主题…」的候选主题从这里取 */
   index: WikiIndex;
   /** 聚焦栏当前那一页；null = 停在主题概览 */
   focusedRel: string | null;
@@ -415,7 +407,6 @@ export function TopicMapList({
   onDeletePage?: (rel: string) => void;
   /** 「移到其他主题…」里输入新名字：新建这个主题并把原文（bookId）或总结（rel）移过去 */
   onCreateTopicMove?: (topicTitle: string, item: { bookId: string } | { rel: string }) => void;
-  onNewSummary?: (bookId: string) => void;
   onNewKnowledge?: (kind: KnowledgeKind, bookId: string) => void;
 }) {
   const books = useBookStore(s => s.books);
@@ -434,7 +425,7 @@ export function TopicMapList({
     .filter(page => page.rel !== topic.rel)
     .sort((a, b) => (b.mtimeMs ?? -Infinity) - (a.mtimeMs ?? -Infinity))
     .map(page => ({ rel: page.rel, title: page.title })), [index, topic.rel]);
-  const shared = { disabled, topics, onOpenMaterialFullScreen, onDeleteBook, onNewSummary, onNewKnowledge };
+  const shared = { disabled, topics, onOpenMaterialFullScreen, onDeleteBook, onNewKnowledge };
   const actions: MaterialActions = {
     ...shared, inTopic: true, onRemoveBook, onMoveBook,
     onCreateMoveBook: onCreateTopicMove ? (bookId, topicTitle) => onCreateTopicMove(topicTitle, { bookId }) : undefined,
@@ -454,7 +445,7 @@ export function TopicMapList({
   };
   // 框外各组：「其他」里未归类的原文能加入本主题 / 删除；别的主题区域里的只是引用，不出菜单
   const linkedRow = (group: TopicListGroup) => (row: TopicListRow) => group.topicId === null && row.type === 'book' && row.bookId
-    ? <MaterialRow key={row.id} bookId={row.bookId} book={booksById.get(row.bookId)} title={row.title} label={row.label} index={index} onOpen={() => open(row)} actions={unfiledActions} />
+    ? <MaterialRow key={row.id} bookId={row.bookId} book={booksById.get(row.bookId)} title={row.title} label={row.label} onOpen={() => open(row)} actions={unfiledActions} />
     : <ListRow key={row.id} row={row} onOpen={() => open(row)} />;
   const caption = `本主题 · ${topic.title}`;
 
@@ -480,7 +471,6 @@ export function TopicMapList({
               book={booksById.get(row.bookId!)}
               title={row.title}
               label={row.label}
-              index={index}
               onOpen={() => open(row)}
               actions={actions}
             />

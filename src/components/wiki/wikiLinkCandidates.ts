@@ -5,7 +5,7 @@ import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 
 export type ReferenceTarget = { target: string; title: string; bookId?: string; type: WikiPage['type'] | 'book' };
 export type ReferenceLibrary = { books: Book[]; index: WikiIndex };
-/** 补全里的五类：原文、总结（内容总结 + 主题总结）、概念、实体、主题；摘录不进 */
+/** 补全里的五类：原文、总结（主题总结）、概念、实体、主题；摘录不进 */
 export type ReferenceKind = 'book' | 'summary' | 'concept' | 'entity' | 'topic';
 export type ReferenceItem = ReferenceTarget & {
   kind: ReferenceKind;
@@ -70,18 +70,16 @@ export function bookReferenceDetail(bookId: string, { index, bookTopics }: Refer
   return topic ? `原文 · ${topic}` : '原文';
 }
 
-/** 页面的「类型 · 挂在哪」：主题总结挂主题，内容总结与摘录挂原文书名，其余只有类型 */
+/** 页面的「类型 · 挂在哪」：主题总结挂主题，摘录挂原文书名，其余只有类型 */
 export function pageReferenceDetail(page: WikiPage, { index, bookById }: ReferenceDetailContext): string {
   switch (page.type) {
     case 'output': {
       const topic = outputTopicRels(page, index).map(rel => index.byRel.get(rel)?.title).find(Boolean);
       return topic ? `总结 · ${topic}` : '总结';
     }
-    case 'source':
     case 'excerpt': {
-      const label = page.type === 'source' ? '内容总结' : '摘录';
       const bookTitle = page.bookId ? bookById.get(page.bookId)?.title : undefined;
-      return bookTitle ? `${label} · 《${bookTitle}》` : label;
+      return bookTitle ? `摘录 · 《${bookTitle}》` : '摘录';
     }
     case 'concept': return '概念';
     case 'entity': return '实体';
@@ -92,7 +90,7 @@ export function pageReferenceDetail(page: WikiPage, { index, bookById }: Referen
 
 function pageKind(page: WikiPage): ReferenceKind | null {
   switch (page.type) {
-    case 'source': case 'output': return 'summary';
+    case 'output': return 'summary';
     case 'concept': return 'concept';
     case 'entity': return 'entity';
     case 'question': return 'topic';
@@ -100,14 +98,11 @@ function pageKind(page: WikiPage): ReferenceKind | null {
   }
 }
 
-/** 本主题的内容：收录的书、本主题的总结、这些书的内容总结、总结正文里引用到的概念 / 实体 */
+/** 本主题的内容：收录的书、本主题的总结、总结正文里引用到的概念 / 实体 */
 function topicScopeKeys(index: WikiIndex, books: Book[], topic: WikiPage): Set<string> {
   const keys = new Set<string>();
   const bookIds = topicMaterialBookIds(topic, books);
-  for (const id of bookIds) {
-    keys.add(`book:${id}`);
-    for (const rel of index.bookIdToSources.get(id) ?? []) if (index.byRel.get(rel)?.type === 'source') keys.add(rel);
-  }
+  for (const id of bookIds) keys.add(`book:${id}`);
   for (const output of topicOutputs(index, topic.rel)) {
     keys.add(output.rel);
     for (const rel of output.outLinks) {
@@ -148,7 +143,6 @@ export function referenceGroups({ index, books, currentRel, topicRel, query }: {
     candidates.push({
       target: page.rel, title: page.title, type: page.type, kind, detail: pageReferenceDetail(page, detailContext),
       recent: page.mtimeMs ?? 0, group: '',
-      ...(page.type === 'source' && page.bookId ? { bookId: page.bookId } : {}),
     });
   }
 
@@ -182,7 +176,7 @@ export function referenceAttrs(reference: ReferenceTarget) {
   };
 }
 
-/** 斜杠「引用」能选的来源：原文（标签里读得了的格式）、总结、概念、实体；内容总结、摘录、主题不进 */
+/** 斜杠「引用」能选的来源：原文（标签里读得了的格式）、总结、概念、实体；摘录、主题不进 */
 export type CiteSourceKind = 'book' | 'summary' | 'concept' | 'entity';
 export type CiteSourceItem = {
   /** 在工作区里开哪个标签：wiki 页 rel 或 `book:<id>` */

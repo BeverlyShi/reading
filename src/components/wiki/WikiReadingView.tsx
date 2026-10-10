@@ -8,7 +8,7 @@
  *
  * 参与审查的三类页（问题/概念/实体）多两件事：顶部一条 bar（从未审查 / 有未审查改动）与
  * 元信息区的三态行；有未审查改动时正文不再整体一个 WikiMarkdown，改成逐块渲染、在每条改动
- * 的锚点插一枚批注块（见 ReviewBody / usePageReview）。来源页与索引外的页不出任何审查元素。
+ * 的锚点插一枚批注块（见 ReviewBody / usePageReview）。不走审查的页与索引外的页不出任何审查元素。
  *
  * 版面本身（栏区 + 常驻右栏）由 WikiPageShell 出：两类版面只负责给它页头、正文、右栏附加内容，
  * 关系图与预览栏的多栏并置在外壳里，两类页面因此同一套行为。
@@ -26,7 +26,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import type { OpenBook, OpenPeek } from './peekContext';
-import { AlertTriangle, Book, ChevronDown, ChevronRight } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
 import { splitFrontmatter } from '@/services/wiki/frontmatter';
 import {
   buildNameIndex,
@@ -54,7 +54,6 @@ import { OutputCitations } from './OutputCitations';
 import { ReviewBody } from './ReviewBody';
 import { WikiEditor } from './WikiEditor';
 import { ReviewDirtyBar, ReviewNeverBar, ReviewStateLine } from './ReviewAnnotation';
-import { useBookTitles } from './useBookTitles';
 import type { RenameOutput } from './WikiDocCard';
 import { WikiPageShell, type OpenBookRequest } from './WikiPageShell';
 import { STATUS_LABEL, TYPE_META, typeDotClass } from './wikiVisuals';
@@ -66,7 +65,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
   /** 磁盘原文（含页头），渲染前在这里剥 */
   content: string;
   onOpenPage: (rel: string) => void;
-  /** 来源页背后的真实原文：页头的「回原文」、关系图上的书籍 chip 与概念 / 实体页尾的资料 chip 都走它开整屏阅读页 */
+  /** 打开原文：关系图上的书籍 chip 与概念 / 实体页尾的资料 chip 都走它开整屏阅读页 */
   onOpenBook: OpenBook;
   /** 共享页点「完成」前先把正文存掉 */
   onFlush?: () => Promise<boolean>;
@@ -445,7 +444,7 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
   body: (onOpenPage: (rel: string) => void, withEditor?: boolean) => ReactNode;
   index: WikiIndex;
   names: WikiNameIndex;
-  /** 审查态的顶部条与三态行；来源页传 null，整块不出 */
+  /** 审查态的顶部条与三态行；不走审查的页（摘录）传 null，整块不出 */
   reviewBar: ReactNode;
   reviewLine: ReactNode;
   onOpenPage: (rel: string) => void;
@@ -486,9 +485,6 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
   );
   const headerFoot = (
     <>
-      {page.type === 'source' && page.bookId && (
-        <BookBacklink bookId={page.bookId} onOpenBook={onOpenBook} />
-      )}
       {/* 这一页被自己写的哪几篇文章用过：四类页面一视同仁，写出去的东西要能反向找回来 */}
       <OutputCitations page={page} index={index} onOpenPage={onOpenPage} />
       {reviewLine && <div className="mt-2">{reviewLine}</div>}
@@ -530,30 +526,5 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
         </div>
       )}
     />
-  );
-}
-
-/**
- * 来源页页头的「回原文」：这一页是从那份资料的原文提炼出来的，一键跳回去读。
- * 书已被删掉（查得到 id 查不到书）就退成灰态文字，不给点。
- */
-function BookBacklink({ bookId, onOpenBook }: {
-  bookId: string;
-  onOpenBook: OpenBook;
-}) {
-  const books = useBookTitles([bookId]);
-  const title = books.titles.get(bookId);
-
-  if (books.loaded && !title) {
-    return <div className="mt-1 text-[11px] text-muted-foreground/70">原文已不在全部资料中</div>;
-  }
-  return (
-    <button
-      onClick={() => onOpenBook(bookId)}
-      className="mt-1 inline-flex items-center gap-1 text-[11px] text-primary hover:underline"
-    >
-      <Book className="size-2.5" />
-      回原文{title ? `：${title}` : ''}
-    </button>
   );
 }

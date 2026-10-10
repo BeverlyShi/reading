@@ -6,10 +6,10 @@
  * 纯函数吃全库索引，不碰盘、不碰旧的 SQLite topic 分组。
  */
 
-import type { WikiIndex } from './wikiIndex';
+import type { LegacyAwarePageType, WikiPage } from './wikiIndex';
 
 /** 书 id → 收下它的学习主题 rel[]；正常至多一个（写入口都已收成移动语义），数组形状只为容错 */
-export function buildBookTopicIndex(index: WikiIndex): Map<string, string[]> {
+export function buildBookTopicIndex(index: { byType: { question: WikiPage<LegacyAwarePageType>[] } }): Map<string, string[]> {
   const result = new Map<string, string[]>();
   for (const page of index.byType.question) {
     for (const bookId of new Set(page.bookIds ?? [])) {

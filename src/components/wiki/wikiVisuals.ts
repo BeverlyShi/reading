@@ -47,7 +47,6 @@ export const REVIEW_LABEL: Record<PageReviewState, string> = {
  */
 export const TYPE_META: Record<WikiPageType, { label: string; dot: string; tile: string; square?: boolean }> = {
   question: { label: '学习主题', dot: 'bg-warning', tile: 'bg-warning/12 text-warning' },
-  source: { label: '内容总结', dot: 'bg-type-epub', tile: 'bg-type-epub/12 text-type-epub' },
   excerpt: { label: '摘录', dot: 'bg-type-epub', tile: 'bg-type-epub/12 text-type-epub' },
   concept: { label: '概念', dot: 'bg-type-article', tile: 'bg-type-article/12 text-type-article' },
   entity: { label: '实体', dot: 'bg-type-video', tile: 'bg-type-video/12 text-type-video' },
@@ -71,10 +70,10 @@ export const EDGE_STYLE: Record<RelationKind, { stroke: string; width: number; d
 
 export type MapCategoryKey = 'book' | 'summary' | 'concept' | 'entity' | 'excerpt' | 'question';
 
-/** 知识库地图里用户看到的六类：内容总结与主题总结合成「总结」，其余一一对应。顺序即筛选 chip 的顺序 */
+/** 知识库地图里用户看到的六类：主题总结叫「总结」，其余一一对应。顺序即筛选 chip 的顺序 */
 export const MAP_CATEGORIES: { key: MapCategoryKey; label: string; types: RelationMapNodeType[] }[] = [
   { key: 'book', label: '原文', types: ['book'] },
-  { key: 'summary', label: '总结', types: ['source', 'output'] },
+  { key: 'summary', label: '总结', types: ['output'] },
   { key: 'concept', label: '概念', types: ['concept'] },
   { key: 'entity', label: '实体', types: ['entity'] },
   { key: 'excerpt', label: '摘录', types: ['excerpt'] },

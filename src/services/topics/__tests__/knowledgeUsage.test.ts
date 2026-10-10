@@ -3,8 +3,8 @@ import { buildWikiIndex } from '@/services/wiki/wikiIndex';
 import { buildKnowledgeUsage, topicsUsingKnowledge } from '../knowledgeUsage';
 
 const files: Record<string, string> = {
-  'sources/s1.md': '---\nbook_id: a\n---\n[[概念甲]] [[实体甲]]',
-  'sources/s2.md': '---\nbook_id: b\n---\n[[概念甲]]',
+  '输出/s1.md': '[[book:a]]\n\n[[概念甲]] [[实体甲]]',
+  '输出/s2.md': '[[book:b]]\n\n[[概念甲]]',
   'concepts/概念甲.md': '正文',
   'concepts/概念乙.md': '正文',
   'concepts/无人用.md': '正文',

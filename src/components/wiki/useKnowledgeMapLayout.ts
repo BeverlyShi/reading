@@ -8,7 +8,7 @@ import { nodeTier } from './GraphNodeGlyph';
 
 /**
  * 喂给布局 worker 的图（不含坐标）：主题成了簇，节点带归属与孤立标记，三级节点的格子更小。
- * 卫星（内容总结 / 摘录）不进布局、坐标由原文派生，但归属与孤立按**完整图**判断——
+ * 卫星（摘录）不进布局、坐标由原文派生，但归属与孤立按**完整图**判断——
  * 只被别的原文的总结引用的书不算孤立，画出来才和连线一致
  */
 export function layoutInputOf(graph: RelationMap) {
