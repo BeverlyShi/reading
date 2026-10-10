@@ -8,7 +8,7 @@
  * 读-改-存-审那一整套在 useWikiDocument 里（预览栏共用同一只钩子），这一层只多两件事：
  * 源码模式（预览栏不给这个开关）与全局 dirty（wikiStore 的 dirty 是单值，只由主栏管）。
  *
- * 主题页是主题工作区（主题书架合并 · 批 4）：头部（状态、添加资料、新建文档、图钉、⋯）与左栏资料树的动作
+ * 主题页是主题工作区（主题书架合并 · 批 4）：头部（总结切换、状态、⋯）与左栏资料树的动作
  * 都在这里——改状态、增删资料要走打开中文档的写入链路（setStatus / setBookIds / setMaterials），
  * 否则会和自动保存打架；开关标签、切左栏借外壳给的 TopicWorkspace。
  * 资料树里在某份资料下自建内容总结 / 概念 / 实体（批 7）也在这里：落盘 → 刷新 → 开标签（直接可写、光标进正文）
@@ -56,14 +56,13 @@ import type { TopicWorkspace } from '@/components/wiki/topicWorkspace';
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
 import { cn } from '@/lib/utils';
 import { isMac } from '@/lib/platform';
-import { TopicMaterialsRail } from '@/components/wiki/TopicMaterialsRail';
+import { TopicMapList } from '@/components/wiki/TopicMapDrawer';
 import { useTopicDraftIndex } from '@/components/wiki/useTopicDraftIndex';
 import { AddMaterialsDialog } from '@/components/topics/AddMaterialsDialog';
 import { NewKnowledgeDialog, type NewKnowledgeTarget } from '@/components/topics/NewKnowledgeDialog';
-import { treeRowOf } from '@/components/topics/workspaceTree';
 import { DeleteOutputDialog, DeleteTopicDialog, RenameTopicDialog } from '@/components/topics/TopicDialogs';
 import { TopicWorkspaceHeader } from '@/components/topics/TopicWorkspaceHeader';
-import { flashElement, truncateTitle } from '@/components/topics/topicVisuals';
+import { truncateTitle } from '@/components/topics/topicVisuals';
 import { Button } from '@/components/ui/button';
 
 /**
@@ -83,9 +82,9 @@ function NoteEmptyState({ disabled, onCreate }: { disabled: boolean; onCreate: (
   return (
     <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border px-6 py-12 text-center">
       <FileText aria-hidden="true" className="size-6 text-muted-foreground/60" />
-      <p className="text-xs text-muted-foreground">这个主题还没有主题页</p>
+      <p className="text-xs text-muted-foreground">这个主题还没有总结</p>
       <Button size="sm" disabled={disabled} onClick={onCreate}>
-        <Plus />新建主题页
+        <Plus />新建总结
       </Button>
     </div>
   );
@@ -95,21 +94,13 @@ function NoteEmptyState({ disabled, onCreate }: { disabled: boolean; onCreate: (
 function NoteCreateButton({ disabled, onCreate }: { disabled: boolean; onCreate: () => void }) {
   return (
     <Button variant="ghost" size="sm" disabled={disabled} onClick={onCreate} className="w-full justify-start text-muted-foreground hover:text-primary">
-      <Plus />新建主题页
+      <Plus />新建总结
     </Button>
   );
 }
 
 /** rel → 文件名（去目录与 .md） */
 const fileTitleOf = (rel: string) => (rel.split('/').pop() ?? rel).replace(/\.md$/, '');
-
-/** 资料树里这份资料下对应这一页的那一行：同一页可能挂在几份资料下，只高亮刚建到的那份 */
-function flashMaterialRow(bookId: string, rel: string) {
-  flashElement(() => {
-    const material = [...document.querySelectorAll<HTMLElement>('[data-material]')].find(el => el.dataset.material === bookId);
-    return treeRowOf(rel, material ?? document);
-  });
-}
 
 export interface WikiPageNavigation {
   flush: () => Promise<boolean>;
@@ -225,9 +216,9 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
         if (!migration) return;
         await refreshTree?.();
         await refreshIndex?.();
-        if (migration.outputRel) toast(`已把研究笔记转成主题页「${truncateTitle(fileTitleOf(migration.outputRel), 16)}」，在工作台里`);
+        if (migration.outputRel) toast(`已把研究笔记转成主题总结「${truncateTitle(fileTitleOf(migration.outputRel), 16)}」，在工作台里`);
       } catch (e) {
-        toast.error(e instanceof Error && e.message ? e.message : '研究笔记转成主题页失败，请重新打开主题重试');
+        toast.error(e instanceof Error && e.message ? e.message : '研究笔记转成主题总结失败，请重新打开主题重试');
       }
     })();
   }, [displayPage, editable, error, index, loading, page?.type, refreshIndex, refreshTree, rel, root]);
@@ -307,8 +298,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
         },
       },
     });
-    workspaceRef.current?.revealMaterials();
-    flashElement(() => document.querySelector('[data-materials-group]'));
   };
 
   const removeBook = (bookId: string, workspace: TopicWorkspace) => {
@@ -364,8 +353,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       await refreshAll();
       if (!mounted.current) return;
       workspace.openPeek(outputRel, { focusTitle: true });
-      workspace.revealMaterials();
-      const toastId: string | number = toast('已新建主题页，挂在这个主题的工作台里', {
+      const toastId: string | number = toast('已新建总结', {
         onDismiss: () => forgetCreatedOutputToast(outputRel, toastId),
         onAutoClose: () => forgetCreatedOutputToast(outputRel, toastId),
         action: {
@@ -388,7 +376,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       });
       createdOutputToasts.current.set(outputRel, toastId);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : '新建主题页失败，请重试');
+      toast.error(e instanceof Error ? e.message : '新建总结失败，请重试');
     }
   };
 
@@ -410,7 +398,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       await refreshAll();
       toast.success(`已删除「${truncateTitle(target.title, 16)}」`);
     } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : '删除主题页失败，请重试');
+      toast.error(e instanceof Error && e.message ? e.message : '删除总结失败，请重试');
       if (mounted.current) await refreshAll().catch(() => {});
     } finally {
       if (mounted.current) {
@@ -421,7 +409,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   };
 
   /**
-   * 文档标题框提交：清洗 → 没变 / 清空取「未命名文档」→ 只改大小写不支持 → 查重；
+   * 文档标题框提交：清洗 → 没变 / 清空取「未命名总结」→ 只改大小写不支持 → 查重；
    * 能改就 flush → 作废欠着的保存 → 建新删旧并改写反链 → 标签换 rel → 刷新 → 关掉新建撤销 toast。成功不弹 toast。
    */
   const renameOutputTitle = async (outputRel: string, input: string, flushCard: () => Promise<boolean>): Promise<string | null> => {
@@ -487,8 +475,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       await refreshAll();
       if (!mounted.current) return;
       workspace.openPeek(summaryRel, { editing: true });
-      workspace.revealMaterials();
-      flashMaterialRow(bookId, summaryRel);
       toast(`已新建内容总结「${truncateTitle(fileTitleOf(summaryRel), 16)}」`, {
         action: { label: '撤销', onClick: () => undoCreatedPage(root, summaryRel, workspace) },
       });
@@ -517,8 +503,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       setKnowledgeTarget(null);
       const workspace = workspaceRef.current;
       workspace?.openPeek(pageRel, { editing: true });
-      workspace?.revealMaterials();
-      flashMaterialRow(target.bookId, pageRel);
       toast(`已新建${label}「${truncateTitle(name, 12)}」，挂在这份资料下`, {
         action: { label: '撤销', onClick: () => undoCreatedPage(root, pageRel, workspace) },
       });
@@ -541,7 +525,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       if (!mounted.current) return;
       setKnowledgeTarget(null);
       workspaceRef.current?.openPeek(pageRel);
-      flashMaterialRow(target.bookId, pageRel);
       if (wrote) {
         toast(`已把${label}「${truncateTitle(title, 12)}」挂到这份资料下`, {
           action: {
@@ -567,10 +550,8 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   };
 
   const openKnowledge = (pageRel: string) => {
-    const target = knowledgeTarget;
     setKnowledgeTarget(null);
     workspaceRef.current?.openPeek(pageRel);
-    if (target) flashMaterialRow(target.bookId, pageRel);
   };
 
   const handleRename = async (title: string): Promise<string | null> => {
@@ -678,11 +659,9 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     <div className="flex flex-col h-full bg-background">
       {/* 主题详情不显示独立顶栏；其余 wiki 页保留返回、源码开关和保存状态。 */}
       {pageTypeOf(rel) !== 'question' && <div
-        data-tauri-drag-region={isMac || undefined}
+        data-tauri-drag-region={isMac ? 'deep' : undefined}
         className={cn(
           'flex items-center gap-2 h-12 shrink-0 px-3 border-b border-border',
-          // pt-4 让开 macOS overlay 标题栏那条；Windows 有原生标题栏，留一点点即可
-          isMac ? 'pt-4' : 'pt-1',
         )}
       >
         <button
@@ -742,6 +721,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
             review={review}
             editor={editable && legacyNote ? editor : undefined}
             onRenameOutput={isTopic && root ? renameOutputTitle : undefined}
+            onNewOutput={isTopic ? workspace => void createOutput(workspace) : undefined}
             noteEmpty={isTopic ? <NoteEmptyState disabled={!organizable} onCreate={createOutputFromNote} /> : undefined}
             noteFooter={isTopic ? <NoteCreateButton disabled={!organizable} onCreate={createOutputFromNote} /> : undefined}
             onRenameTopic={isTopic && organizable ? () => setRenaming(true) : undefined}
@@ -750,45 +730,39 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
               return (
                 <TopicWorkspaceHeader
                   title={displayPage.title}
+                  topicRel={rel}
+                  index={displayIndex}
+                  activeRel={workspace.activeRel}
                   status={(displayPage.status ?? '未解答') as QuestionStatus}
                   pinned={pinned}
-                  outlineOpen={workspace.outlineOpen}
                   editable={organizable}
-                  showOutline={legacyNote}
                   onOpenTopicsRoot={() => afterFlush(() => onOpenTopicsRoot?.(), '正文保存失败，请重试后返回主题首页')}
-                  onToggleOutline={workspace.toggleOutline}
                   onSetStatus={changeStatus}
-                  onAddMaterial={() => setAdding(true)}
-                  onNewOutput={() => void createOutput(workspace)}
+                  mapOpen={workspace.mapOpen}
+                  onToggleMap={workspace.toggleMap}
                   onTogglePin={togglePin}
                   onRename={() => setRenaming(true)}
                   onDelete={() => setDeleting(true)}
+                  onDeleteOutput={root ? output => setDeletingOutput(output) : undefined}
                 />
               );
             } : undefined}
             left={isTopic ? (openLink, focusedRel, workspace) => {
               workspaceRef.current = workspace;
               return (
-                <TopicMaterialsRail
-                  page={displayPage}
+                <TopicMapList
+                  topic={displayPage}
+                  graph={workspace.mapGraph}
                   index={displayIndex}
-                  bookIds={topicBookIds}
                   focusedRel={focusedRel}
-                  materials={materials}
-                  onChangeMaterials={setMaterials}
                   disabled={!organizable}
                   onOpenPage={openLink}
-                  onNewOutput={() => void createOutput(workspace)}
                   onAddExisting={() => setAdding(true)}
-                  onImport={onImport}
-                  onInsertLink={target => editorRef.current?.insertWikiLink(target)}
+                  onImport={onImport ? () => onImport(null) : undefined}
                   onOpenMaterialFullScreen={openReferencedBook}
-                  onOpenTopic={onOpenPage}
                   onRemoveBook={bookId => removeBook(bookId, workspace)}
                   onNewSummary={root ? bookId => void createSummary(bookId, workspace) : undefined}
                   onNewKnowledge={root ? openNewKnowledge : undefined}
-                  onRenameOutput={root ? output => workspace.openPeek(output.rel, { focusTitle: true }) : undefined}
-                  onDeleteOutput={root ? output => setDeletingOutput({ rel: output.rel, title: output.title }) : undefined}
                 />
               );
             } : undefined}

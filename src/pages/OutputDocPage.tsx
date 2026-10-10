@@ -156,7 +156,7 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
       refreshSoon();
       onRenamed(nextRel);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : '改名失败，可能已有同名主题页');
+      toast.error(e instanceof Error ? e.message : '改名失败，可能已有同名主题总结');
       setTitle(current);
     } finally {
       setRenaming(false);
@@ -170,13 +170,11 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
 
   return (
     <div className="flex flex-col h-full bg-background">
-      {/* 顶栏：返回 + 标题（可改） + 保存状态。pt-4 让开 macOS overlay 标题栏那条；
-          Windows 有原生标题栏，不用让也不用拖拽区 */}
+      {/* 顶栏：返回 + 标题（可改） + 保存状态。Windows 有原生标题栏，不用拖拽区 */}
       <div
-        data-tauri-drag-region={isMac || undefined}
+        data-tauri-drag-region={isMac ? 'deep' : undefined}
         className={cn(
           'flex items-center gap-2 h-12 shrink-0 px-3 border-b border-border',
-          isMac ? 'pt-4' : 'pt-1',
         )}
       >
         <button
@@ -196,7 +194,7 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
             if (e.key === 'Enter') titleInput.current?.blur();
             if (e.key === 'Escape') { setTitle(outputTitle(rel)); titleInput.current?.blur(); }
           }}
-          title="主题页标题就是文件名，改了会重命名磁盘文件"
+          title="总结标题就是文件名，改了会重命名磁盘文件"
           className="flex-1 min-w-0 h-7 px-1.5 rounded-md bg-transparent text-[13px] font-semibold outline-none hover:bg-muted focus:bg-muted transition-colors"
         />
         <span

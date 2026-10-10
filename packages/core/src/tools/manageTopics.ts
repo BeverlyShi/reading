@@ -211,7 +211,7 @@ async function remove(args: Record<string, unknown>, deps: McpToolDeps): Promise
     topic: ref.name,
     removed_topic_pages: result.removedPages,
     books_to_uncategorized: books,
-    note: `已删除主题「${ref.name}」：连带删掉只属于它的 ${result.removedPages} 篇主题页；`
+    note: `已删除主题「${ref.name}」：连带删掉只属于它的 ${result.removedPages} 篇主题总结；`
       + `里面的 ${books} 份原文没有删，回到了未归类。挂在原文上的总结页 / 概念页 / 实体页 / 摘录也都还在。`,
   };
 }
@@ -413,7 +413,7 @@ async function moveOutputPage(
   const match = matchByName(input, outputs, page => page.title);
   if (!match.hit) {
     if (match.candidates.length === 0) return null;
-    throw new McpToolError(unmatchedMessage('主题页', input, match, page => page.title));
+    throw new McpToolError(unmatchedMessage('主题总结', input, match, page => page.title));
   }
   const page = match.hit;
   const setParent = requireApp(deps.setOutputParent, 'move');
@@ -423,7 +423,7 @@ async function moveOutputPage(
     status: '已存在',
     title: page.title,
     topic: target.rel ? target.name : UNCATEGORIZED,
-    reason: target.rel ? '主题页，只改了归属' : '主题页，已摘掉归属（主题页不属于任何主题）',
+    reason: target.rel ? '主题总结，只改了归属' : '主题总结，已摘掉归属（主题总结不属于任何主题）',
   };
 }
 
@@ -456,7 +456,7 @@ async function runItem(
 
     throw new McpToolError(
       `不认识的输入：「${input}」。可以是订阅条目短 ID（抄自 check_feeds）、链接、`
-      + '本机文件路径、原文短 ID（b_ 开头）或主题页标题',
+      + '本机文件路径、原文短 ID（b_ 开头）或主题总结标题',
     );
   } catch (e) {
     return { input, status: '失败', reason: e instanceof Error ? e.message : String(e) };
@@ -493,7 +493,7 @@ async function move(args: Record<string, unknown>, deps: McpToolDeps): Promise<u
   if (items.length === 0) {
     throw new McpToolError(
       '缺少 items 参数：要收进主题的东西至少给一条，可以是订阅条目短 ID、链接、本机文件路径、'
-      + '原文短 ID 或主题页标题。用户没指明收哪几篇时，先用 check_feeds 或 browse_topics 列候选给他确认。',
+      + '原文短 ID 或主题总结标题。用户没指明收哪几篇时，先用 check_feeds 或 browse_topics 列候选给他确认。',
     );
   }
   const name = requiredArg(args, 'topic', 'topic');

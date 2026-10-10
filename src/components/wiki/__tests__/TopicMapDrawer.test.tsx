@@ -1,0 +1,180 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { updateWikiIndexPage, type WikiIndex } from '@/services/wiki/wikiIndex';
+import { TopicMapDrawer, TopicMapList } from '../TopicMapDrawer';
+import { FILES, NOTE, OTHER_TOPIC, RATE, SGOV, TOPIC, fixtureBooks, fixtureGraph, fixtureIndex } from './topicListingFixture';
+
+const store = vi.hoisted(() => ({ books: [] as unknown[] }));
+vi.mock('@/stores/bookStore', () => ({
+  useBookStore: (selector: (state: { books: typeof store.books }) => unknown) => selector({ books: store.books }),
+}));
+
+beforeEach(() => {
+  store.books = fixtureBooks();
+});
+
+const makeHandlers = () => ({
+  onOpenPage: vi.fn(), onAddExisting: vi.fn(), onImport: vi.fn(), onOpenMaterialFullScreen: vi.fn(),
+  onRemoveBook: vi.fn(), onNewSummary: vi.fn(), onNewKnowledge: vi.fn(),
+});
+
+function listElement(index: WikiIndex, focusedRel: string | null, handlers: ReturnType<typeof makeHandlers>, extra: Partial<React.ComponentProps<typeof TopicMapList>> = {}) {
+  return <TopicMapList topic={index.byRel.get(TOPIC)!} graph={fixtureGraph(index)} index={index} focusedRel={focusedRel} {...handlers} {...extra} />;
+}
+
+function renderList(index: WikiIndex, focusedRel: string | null, extra: Partial<React.ComponentProps<typeof TopicMapList>> = {}) {
+  const handlers = makeHandlers();
+  const view = render(listElement(index, focusedRel, handlers, extra));
+  return { handlers, rerender: (next: WikiIndex, focus = focusedRel) => view.rerender(listElement(next, focus, handlers, extra)) };
+}
+
+/** 一组里各行：标题与右侧小字（缩进的卫星行一并按出现顺序） */
+const rows = (section: HTMLElement) => [...section.querySelectorAll('[data-row], [data-material]')]
+  .map(row => row.querySelector('button')?.textContent ?? row.textContent);
+const members = () => screen.getByRole('region', { name: '本主题 · 美债' });
+
+describe('TopicMapDrawer', () => {
+  it('头部只有「地图」、放大和关闭；焦点在抽屉里按 Esc 关', () => {
+    const onClose = vi.fn();
+    const onExpand = vi.fn();
+    render(<TopicMapDrawer open onClose={onClose} onExpand={onExpand} graph={<div data-testid="graph" />}><button>里面</button></TopicMapDrawer>);
+    const drawer = screen.getByRole('dialog', { name: '地图' });
+    expect(within(drawer).getByRole('heading', { name: '地图' })).toBeInTheDocument();
+    expect(within(drawer).getAllByRole('button').map(button => button.getAttribute('aria-label') ?? button.textContent))
+      .toEqual(['在全库地图中查看', '关闭地图', '里面']);
+    fireEvent.click(screen.getByRole('button', { name: '在全库地图中查看' }));
+    expect(onExpand).toHaveBeenCalledOnce();
+    fireEvent.keyDown(screen.getByRole('button', { name: '里面' }), { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: '关闭地图' }));
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('TopicMapList', () => {
+  it('固定列当前主题：组 1 是区域里的全部内容，原文下缩进内容总结与摘录；组末添加 / 导入', async () => {
+    const index = await fixtureIndex();
+    const { handlers } = renderList(index, null);
+    expect(rows(members())).toEqual([
+      'SGOV 说明书原文', '收益率推文原文', '收益率总结内容总结', '一段话摘录',
+      '入门笔记总结', 'SGOV 操作总结', '久期概念', '美联储实体',
+    ]);
+    // 多主题共用的概念不在本主题里
+    expect(within(members()).queryByText('利率')).toBeNull();
+    fireEvent.click(within(members()).getByRole('button', { name: '添加资料' }));
+    fireEvent.click(within(members()).getByRole('button', { name: '导入' }));
+    expect(handlers.onAddExisting).toHaveBeenCalledOnce();
+    expect(handlers.onImport).toHaveBeenCalledOnce();
+    // 旧的三种切换与「还没引用的资料」都没了
+    expect(screen.queryByRole('region', { name: '本主题的资料' })).toBeNull();
+    expect(screen.queryByRole('region', { name: '还没引用的资料' })).toBeNull();
+  });
+
+  it('「本篇引用」随焦点页变：总结标签标出它引用的；原文标签与主题概览不标', async () => {
+    const index = await fixtureIndex();
+    const { rerender } = renderList(index, NOTE);
+    const cited = () => rows(members()).filter(text => text?.includes('本篇引用'));
+    expect(cited()).toEqual(['收益率推文本篇引用 · 原文', '收益率总结本篇引用 · 内容总结', '久期本篇引用 · 概念']);
+    rerender(index, SGOV);
+    expect(cited()).toEqual(['SGOV 说明书本篇引用 · 原文', '久期本篇引用 · 概念']);
+    rerender(index, 'book:b1');
+    expect(cited()).toEqual([]);
+    rerender(index, null);
+    expect(cited()).toEqual([]);
+  });
+
+  it('框外按区域分组：组名=区域名（主题本身被引用标「被引用」），行里只写类型，没区域的进「其他」；点行在标签里开、点组名开主题', async () => {
+    const index = await fixtureIndex();
+    const { handlers } = renderList(index, null);
+    expect(screen.getAllByRole('region').map(region => region.getAttribute('aria-label'))).toEqual(['本主题 · 美债', '外部主题', '其他']);
+    const ext = screen.getByRole('region', { name: '外部主题' });
+    expect(rows(ext)).toEqual(['外部书原文', '别的总结总结', '外面摘录摘录']);
+    expect(rows(screen.getByRole('region', { name: '其他' }))).toEqual(['原书已不可用（b9）原文', '利率概念']);
+    fireEvent.click(within(ext).getByRole('button', { name: /^外部书/ }));
+    expect(handlers.onOpenPage).toHaveBeenLastCalledWith('book:b5');
+    fireEvent.click(within(ext).getByRole('button', { name: '外部主题被引用' }));
+    expect(handlers.onOpenPage).toHaveBeenLastCalledWith(OTHER_TOPIC);
+    fireEvent.click(within(members()).getByRole('button', { name: /^入门笔记/ }));
+    expect(handlers.onOpenPage).toHaveBeenLastCalledWith(NOTE);
+    fireEvent.click(within(members()).getByRole('button', { name: '资料：收益率推文' }));
+    expect(handlers.onOpenPage).toHaveBeenLastCalledWith('book:b1');
+  });
+
+  it('当前这篇浅底标「本页」', async () => {
+    const index = await fixtureIndex();
+    renderList(index, NOTE);
+    const current = within(members()).getByRole('button', { current: 'page' });
+    expect(current.textContent).toBe('入门笔记本页');
+  });
+
+  it('索引里新增一条链接：框外立即多出那块区域的一组；删掉又没了', async () => {
+    const index = await fixtureIndex({
+      [TOPIC]: ['---\nbook_ids: [b1]\n---\n\n正文\n', 1],
+      [NOTE]: ['---\nrelations:\n  parent: [美债]\n---\n\n[[book:b1]]\n', 2],
+      [RATE]: FILES[RATE],
+    });
+    const { rerender } = renderList(index, NOTE);
+    expect(screen.getAllByRole('region')).toHaveLength(1);
+    const linkedIndex = updateWikiIndexPage(index, NOTE, '---\nrelations:\n  parent: [美债]\n---\n\n[[book:b1]] [[利率]]\n', 3);
+    rerender(linkedIndex);
+    // 只被一个主题的总结链到：利率进了框里
+    expect(rows(members())).toContain('利率本篇引用 · 概念');
+    const outside = updateWikiIndexPage(linkedIndex, NOTE, '---\nrelations:\n  parent: [美债]\n---\n\n[[book:b1]] [[外部书摘]]\n', 4);
+    const withOther = updateWikiIndexPage(outside, 'questions/别处.md', '---\nbook_ids: [b5]\n---\n\n正文\n', 1);
+    rerender(updateWikiIndexPage(withOther, 'excerpts/外部书摘.md', '---\nbook_id: b5\n---\n\n一段\n', 1));
+    expect(rows(screen.getByRole('region', { name: '别处' }))).toEqual(['外部书摘摘录']);
+    rerender(updateWikiIndexPage(withOther, NOTE, '---\nrelations:\n  parent: [美债]\n---\n\n[[book:b1]]\n', 5));
+    expect(screen.queryByRole('region', { name: '别处' })).toBeNull();
+  });
+
+  it('主题里什么都没有：只剩组名行和添加 / 导入两个按钮，不写占位', async () => {
+    const index = await fixtureIndex({ [TOPIC]: ['正文\n', 1] });
+    renderList(index, null);
+    expect(within(members()).getAllByRole('button').map(button => button.getAttribute('aria-label') ?? button.textContent)).toEqual(['添加资料', '导入']);
+    expect(screen.getAllByRole('region')).toHaveLength(1);
+    expect(screen.queryByText(/还没有/)).toBeNull();
+  });
+
+  it('只读时添加 / 导入照样在，只是点不了', async () => {
+    const index = await fixtureIndex();
+    renderList(index, null, { disabled: true });
+    expect(within(members()).getByRole('button', { name: '添加资料' })).toBeDisabled();
+    expect(within(members()).getByRole('button', { name: '导入' })).toBeDisabled();
+  });
+
+  it('原文行「⋯」：打开原文、整屏阅读、写内容总结、新建概念 / 实体、从本主题移出各走各的回调', async () => {
+    const index = await fixtureIndex();
+    const { handlers } = renderList(index, null);
+    const open = async () => {
+      fireEvent.click(screen.getByRole('button', { name: '资料操作：SGOV 说明书' }));
+      return screen.findByRole('menu');
+    };
+    let menu = await open();
+    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent))
+      .toEqual(['打开原文', '整屏阅读', '写内容总结', '新建概念…', '新建实体…', '从本主题移出']);
+    const pick = async (name: string) => {
+      fireEvent.click(within(menu).getByRole('menuitem', { name }));
+      menu = await open();
+    };
+    await pick('打开原文');
+    await pick('整屏阅读');
+    await pick('写内容总结');
+    await pick('新建概念…');
+    await pick('新建实体…');
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '从本主题移出' }));
+    expect(handlers.onOpenPage).toHaveBeenCalledWith('book:b2');
+    expect(handlers.onOpenMaterialFullScreen).toHaveBeenCalledWith('b2');
+    expect(handlers.onNewSummary).toHaveBeenCalledWith('b2');
+    expect(handlers.onNewKnowledge).toHaveBeenCalledWith('concept', 'b2');
+    expect(handlers.onNewKnowledge).toHaveBeenCalledWith('entity', 'b2');
+    expect(handlers.onRemoveBook).toHaveBeenCalledWith('b2');
+  });
+
+  it('已有内容总结的原文：菜单里没有「写内容总结」', async () => {
+    const index = await fixtureIndex();
+    renderList(index, null);
+    fireEvent.click(screen.getByRole('button', { name: '资料操作：收益率推文' }));
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).queryByRole('menuitem', { name: '写内容总结' })).toBeNull();
+  });
+});

@@ -59,7 +59,7 @@ import type { RenameOutput } from './WikiDocCard';
 import { WikiPageShell } from './WikiPageShell';
 import { STATUS_LABEL, TYPE_META, typeDotClass } from './wikiVisuals';
 
-export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush, review, editor, head, left, onRenameOutput, onRenameTopic, noteEmpty, noteFooter, index: displayIndex }: {
+export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush, review, editor, head, left, onRenameOutput, onNewOutput, onRenameTopic, noteEmpty, noteFooter, index: displayIndex }: {
   rel: string;
   /** 主题编辑时共用当前草稿的关系索引。 */
   index?: WikiIndex;
@@ -80,6 +80,8 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
   left?: (onOpenPage: OpenPeek, focusedRel: string | null, workspace: TopicWorkspace) => ReactNode;
   /** 主题工作区里文档标签的标题改名；只在问题页使用 */
   onRenameOutput?: RenameOutput;
+  /** 主题工作区标签条「+」菜单的「新建总结」；只在问题页使用 */
+  onNewOutput?: (workspace: TopicWorkspace) => void;
   /** 主题概览的 h1 点击改名（调用方弹重命名框）；只读时不给，标题就不可点 */
   onRenameTopic?: () => void;
   /** 主题概览正文位置的空状态（一篇文档都没有时）；只在问题页使用 */
@@ -147,6 +149,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
         head={head}
         left={left}
         onRenameOutput={onRenameOutput}
+        onNewOutput={onNewOutput}
         onRenameTopic={onRenameTopic}
         noteEmpty={noteEmpty}
         noteFooter={noteFooter}
@@ -180,7 +183,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
 
 // ── 问题页：左正文 + 右元信息 ──────────────────────────────────────────────
 
-function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLine, onOpenPage, onOpenBook, head, left, onRenameOutput, onRenameTopic, noteEmpty, noteFooter }: {
+function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLine, onOpenPage, onOpenBook, head, left, onRenameOutput, onNewOutput, onRenameTopic, noteEmpty, noteFooter }: {
   page: WikiPage;
   /** 正文按外壳给的链接处理器渲染（宽屏开预览栏，窄屏整页跳转） */
   body: (onOpenPage: (rel: string) => void) => ReactNode;
@@ -196,6 +199,7 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
   head?: (workspace: TopicWorkspace) => ReactNode;
   left?: (onOpenPage: OpenPeek, focusedRel: string | null, workspace: TopicWorkspace) => ReactNode;
   onRenameOutput?: RenameOutput;
+  onNewOutput?: (workspace: TopicWorkspace) => void;
   onRenameTopic?: () => void;
   noteEmpty?: ReactNode;
   noteFooter?: ReactNode;
@@ -216,6 +220,7 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
       head={head}
       left={left}
       onRenameOutput={onRenameOutput}
+      onNewOutput={onNewOutput}
       title={page.title}
       header={head ? <TopicNoteHeader page={page} onRename={onRenameTopic} /> : <PageHeader page={page} names={names} onOpenPage={onOpenPage} />}
       body={openLink => (page.noResearchNote && (outputs.length > 0 || noteEmpty) ? (

@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 
 /**
  * 嵌入阅读器的顶部工具行：钉在容器顶上、不随正文滚动。
- * 左侧放资料信息条（文章的信息条随正文走 header 插槽，这里留空），右侧是阅读器自带的工具按钮 +「整屏阅读」。
+ * 右侧是阅读器自带的工具按钮 +「整屏阅读」；左侧 info 插槽目前留空（书名与所在主题在正文上方的文档头里）。
  */
 export function EmbeddedToolbar({ info, actions, onOpenFullScreen }: {
   info?: ReactNode;

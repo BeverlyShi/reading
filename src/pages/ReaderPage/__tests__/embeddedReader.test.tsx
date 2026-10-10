@@ -1,5 +1,6 @@
 /**
- * 阅读器嵌入模式：不沉浸、不碰全局顶栏、工具按钮与资料信息条落在自己的顶部工具行 / 文章 header 插槽。
+ * 阅读器嵌入模式：不沉浸、不碰全局顶栏、工具按钮落在自己的顶部工具行；不再有资料信息条，
+ * 书名与所在主题在正文上方的文档头（文章 / PDF 进正文滚动容器的 header 插槽，EPUB 固定在阅读区上方）。
  * 整屏这边顺带守住「设置不再投顶栏」（批 A：收进承载页的「···」→ 阅读设置，面板本体受控渲染）。
  * 视图层用假 vm 测，EPUB 阅读区与 PDF / 文章渲染器一律 mock。Esc 链的用例在 hooks/__tests__/ReaderHooks.test.ts。
  */
@@ -18,8 +19,10 @@ vi.mock('@/components/ArticleReader', () => ({
   ArticleReader: forwardRef<unknown, { header?: ReactNode }>(({ header }, _ref) => <div data-testid="article">{header}</div>),
 }));
 vi.mock('@/components/PdfReader', () => ({
-  PdfReader: forwardRef<unknown, object>((_props, _ref) => <div data-testid="pdf" />),
+  PdfReader: forwardRef<unknown, { header?: ReactNode }>(({ header }, _ref) => <div data-testid="pdf">{header}</div>),
 }));
+// 文档头的样式常量与 DocCard 同源，DocCard 连着书库 store（→ 解析器 → pdfjs，jsdom 里加载不了），桩掉
+vi.mock('@/stores/bookStore', () => ({ useBookStore: (selector: (state: { books: [] }) => unknown) => selector({ books: [] }) }));
 vi.mock('@/components/PlainTextReader', () => ({ PlainTextReader: () => <div data-testid="plain" /> }));
 
 import { useReaderChrome } from '../hooks/useReaderChrome';
@@ -32,7 +35,7 @@ const TITLE = '一本很长很长的书';
 
 function makeVm(format: 'epub' | 'pdf' | 'article', overrides: Partial<ReaderViewModel> = {}): ReaderViewModel {
   return {
-    book: { id: 'b1', title: TITLE, format, sourceUrl: 'https://www.example.com/post', createdAt: new Date(2026, 8, 3).getTime(), toc: [] },
+    book: { id: 'b1', title: TITLE, author: '某作者', format, sourceUrl: 'https://www.example.com/post', createdAt: new Date(2026, 8, 3).getTime(), toc: [] },
     bookId: 'b1',
     bookMissing: false,
     shell: { onClose: vi.fn() },
@@ -109,12 +112,16 @@ describe('EpubReaderView', () => {
     expect(useAppTopBarStore.getState().immersive).toBe(true);
   });
 
-  it('嵌入：信息条 + 目录 / 设置 +「整屏阅读」都在顶部工具行里', () => {
+  it('嵌入：目录 / 设置 +「整屏阅读」在顶部工具行里，没有信息条；文档头固定在阅读区上方', () => {
     const onOpenFullScreen = vi.fn();
     render(<EpubReaderView vm={makeVm('epub', { embedded: { onOpenFullScreen } })} />);
     const toolbar = screen.getByRole('toolbar', { name: '阅读工具' });
-    expect(within(toolbar).getByText(TITLE)).toBeInTheDocument();
-    expect(within(toolbar).getByText('example.com · EPUB · 9月3日加入')).toBeInTheDocument();
+    expect(within(toolbar).queryByText(TITLE)).toBeNull();
+    expect(document.querySelector('[data-book-info]')).toBeNull();
+    const head = document.querySelector<HTMLElement>('[data-reader-doc-head]')!;
+    expect(within(head).getByRole('heading', { name: TITLE })).toBeInTheDocument();
+    expect(within(head).getByText('某作者 · EPUB')).toBeInTheDocument();
+    expect(head).not.toContainElement(screen.getByTestId('epub-area'));
     // 目录、设置、整屏阅读
     expect(within(toolbar).getAllByRole('button')).toHaveLength(3);
     fireEvent.click(within(toolbar).getByRole('button', { name: /整屏阅读/ }));
@@ -131,20 +138,26 @@ describe('EpubReaderView', () => {
 });
 
 describe('NonEpubReaderView', () => {
-  it('嵌入文章：信息条在 header 插槽里随正文滚，工具行只有设置与「整屏阅读」', () => {
+  it('嵌入文章：文档头在 header 插槽里随正文滚，没有信息条，工具行只有设置与「整屏阅读」', () => {
     render(<NonEpubReaderView vm={makeVm('article', { embedded: { onOpenFullScreen: vi.fn() } })} />);
-    expect(within(screen.getByTestId('article')).getByText(TITLE)).toBeInTheDocument();
+    const head = within(screen.getByTestId('article')).getByRole('banner');
+    expect(within(head).getByRole('heading', { name: TITLE })).toBeInTheDocument();
+    expect(within(head).getByText('某作者 · 网页文章')).toBeInTheDocument();
+    expect(document.querySelector('[data-book-info]')).toBeNull();
     const toolbar = screen.getByRole('toolbar', { name: '阅读工具' });
     expect(within(toolbar).queryByText(TITLE)).toBeNull();
     expect(within(toolbar).getAllByRole('button')).toHaveLength(2);
     expect(slot.childElementCount).toBe(0);
   });
 
-  it('嵌入 PDF：信息条在工具行左侧', () => {
+  it('嵌入 PDF：文档头交给 PDF 阅读器的 header 插槽（同一个滚动容器），工具行里没有信息条', () => {
     const onOpenFullScreen = vi.fn();
     render(<NonEpubReaderView vm={makeVm('pdf', { embedded: { onOpenFullScreen } })} />);
     const toolbar = screen.getByRole('toolbar', { name: '阅读工具' });
-    expect(within(toolbar).getByText(TITLE)).toBeInTheDocument();
+    expect(within(toolbar).queryByText(TITLE)).toBeNull();
+    expect(document.querySelector('[data-book-info]')).toBeNull();
+    expect(within(screen.getByTestId('pdf')).getByRole('heading', { name: TITLE })).toBeInTheDocument();
+    expect(within(screen.getByTestId('pdf')).getByText('某作者 · PDF')).toBeInTheDocument();
     fireEvent.click(within(toolbar).getByRole('button', { name: /整屏阅读/ }));
     expect(onOpenFullScreen).toHaveBeenCalledOnce();
   });

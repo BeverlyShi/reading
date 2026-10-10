@@ -281,6 +281,23 @@
   .group-shine::after { display: none; }
 }
 
+/* 知识库地图：本篇新连上的线闪一下——从加粗深色、不透明淡回这根线自己的样式
+   （只写 from，终点落回线上的展示属性）；那一端在屏外时，它的指引签外圈同时一闪。
+   减弱动态时不动画，闪的这段时间里静态加粗加深。 */
+.map-edge-flash { animation: mapEdgeFlash 1.2s ease-out; }
+@keyframes mapEdgeFlash {
+  from { stroke: var(--foreground); stroke-width: 2px; opacity: 1; }
+}
+.map-pin-flash { outline: 2px solid transparent; outline-offset: 2px; animation: mapPinFlash 1.2s ease-out; }
+@keyframes mapPinFlash {
+  from { outline-color: var(--foreground); }
+  to { outline-color: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .map-edge-flash { animation: none; stroke: var(--foreground); stroke-width: 2px; opacity: 1; }
+  .map-pin-flash { animation: none; outline-color: var(--foreground); }
+}
+
 /* ── wiki 所见即所得编辑器（wiki 编辑器 · 批 1）────────────────────────
    版面吃 prose（见 WikiEditor 的 editorProps），这里只补 ProseMirror 自己那几样：
    空文档占位、任务列表的复选框、以及批 1 还认不出的语法（容器块/公式/`[[链接]]`）——
@@ -343,6 +360,46 @@
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 0.92em;
 }
+/* 表格：prose 默认只画行底线、表头不加底，空表看着就是几条横线。这里画整格边框、表头浅底、
+   格子里的段落不留段距；选中的格子换主色淡底（工具条与抓手见 TableControls）。
+   上下留白要容得下表格上方的列抓手与下沿的「新增一行」。 */
+.ProseMirror .tableWrapper {
+  margin: 2rem 0 2.25rem;
+  overflow-x: auto;
+}
+.ProseMirror table {
+  width: 100%;
+  margin: 0;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.ProseMirror th,
+.ProseMirror td {
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+  vertical-align: top;
+  text-align: left;
+}
+.ProseMirror th {
+  background: var(--muted);
+  font-weight: 600;
+}
+.ProseMirror th > p,
+.ProseMirror td > p {
+  margin: 0;
+}
+/* 选中的格子直接换底色，不用 ::after 叠一层：WKWebView 里格子伪元素随 class 变化常常不重画，
+   点了抓手工具条出来了、格子却不变蓝，要等失焦才补画 */
+.ProseMirror td.selectedCell {
+  background: color-mix(in srgb, var(--primary) 12%, var(--background));
+}
+.ProseMirror th.selectedCell {
+  background: color-mix(in srgb, var(--primary) 16%, var(--muted));
+}
+/* 拖选格子时浏览器自己的文字选区高亮会和格子底色叠成一团，藏掉 */
+.ProseMirror:has(.selectedCell) ::selection {
+  background: transparent;
+}
 .ProseMirror ul[data-type='taskList'] {
   list-style: none;
   padding-left: 0.25rem;
@@ -364,9 +421,13 @@
   margin: 0;
 }
 
-* {
-  border-color: var(--border);
-  outline-color: var(--ring);
+/* 全局默认边框/描边色必须放进 base 层：不分层的规则压过所有 utilities，
+   border-transparent、border-primary 这类边框颜色工具类会全部失效 */
+@layer base {
+  * {
+    border-color: var(--border);
+    outline-color: var(--ring);
+  }
 }
 
 body {

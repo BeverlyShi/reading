@@ -1,20 +1,51 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { Maximize2, Search, X } from 'lucide-react';
+import { ArrowRight, LocateFixed, Maximize2, Minus, Plus, Search, X } from 'lucide-react';
 import { describeMapEdge } from '@/services/wiki/relationMap';
-import type { GraphPoint, GraphPositions, RelationMap, RelationMapNode, RelationMapNodeType } from '@/services/wiki/relationMapTypes';
+import type { GraphPoint, GraphPositions, RelationMap, RelationMapEdge, RelationMapNode, RelationMapNodeType } from '@/services/wiki/relationMapTypes';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
 import { readFile } from '@/services/wiki/wikiService';
 import { findBlockText } from '@/services/wiki/blockIds';
-import { GraphNodeGlyph, GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH } from './GraphNodeGlyph';
-import { TYPE_META } from './wikiVisuals';
+import { nearestPointOnRect, topicMembers, topicRegionRect } from '@/services/wiki/topicRegions';
+import { labelVisibleAt, satelliteBookOf, satellitePositions } from '@/services/wiki/satellites';
+import { fitLabel, GraphNodeGlyph, GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH, INK, MapCategorySwatch } from './GraphNodeGlyph';
+import { MAP_CATEGORIES, mapCategoryOf } from './wikiVisuals';
 import { useKnowledgeMapLayout } from './useKnowledgeMapLayout';
+import { estimatePinWidth, offscreenPins, PIN_HEIGHT, type PinTarget } from './mapPins';
+import { useMapHoverStore } from '@/stores/mapHoverStore';
 
-const TYPES: RelationMapNodeType[] = ['question', 'source', 'excerpt', 'concept', 'entity', 'output', 'book'];
-const typeLabel = (type: RelationMapNodeType) => type === 'book' ? '书' : TYPE_META[type].label;
+const TYPES: RelationMapNodeType[] = MAP_CATEGORIES.flatMap(category => category.types);
+const typeLabel = (type: RelationMapNodeType) => mapCategoryOf(type).label;
 type View = { x: number; y: number; scale: number };
+const CARD_WIDTH = 236;
+/** 局部小图打开时的最低倍率：邻居装不下也不再缩到字看不清 */
+const COMPACT_MIN_SCALE = 0.75;
+/** 不在强调范围里的节点、区域与线画成背景的不透明度 */
+const BACKGROUND_OPACITY = 0.28;
+/** 抽屉小图的点阵底 */
+const DRAWER_GRID = { backgroundImage: 'radial-gradient(#e5e5e5 1px, transparent 1px)', backgroundSize: '16px 16px' } as const;
+/** 抽屉小图右下角工具组里的按钮 */
+const DRAWER_TOOL = 'flex size-6 items-center justify-center rounded-md text-foreground/70 hover:bg-muted hover:text-foreground disabled:cursor-default disabled:opacity-40';
+/** 本篇新连上的线（与屏外那一端的指引签）闪多久 */
+const FLASH_MS = 1200;
 
-function knowledgeNeighborhood(graph: RelationMap, centerId: string): Set<string> {
+/** 详情卡第一行「分类 · 挂在哪」的后半段：主题总结挂在父主题下，内容总结与摘录挂在原书下，其他类型没有 */
+export function describeAttachment(node: RelationMapNode, graph: RelationMap): string | null {
+  const relations = graph.edges.flatMap(edge => edge.relations);
+  const titleOf = (id: string) => graph.nodes.find(n => n.id === id)?.title ?? null;
+  if (node.type === 'output') {
+    const parent = relations.find(r => r.kind === 'parent' && r.target === node.id);
+    return parent ? titleOf(parent.source) : null;
+  }
+  if (node.type === 'source' || node.type === 'excerpt') {
+    const book = relations.find(r => r.kind === 'book' && r.source === node.id);
+    return book ? titleOf(book.target) : null;
+  }
+  return null;
+}
+
+/** 某节点自己 + 一层邻居（连带书与它的内容总结）：局部小图的范围、「查看关系」的取景都按它 */
+export function knowledgeNeighborhood(graph: RelationMap, centerId: string): Set<string> {
   const result = new Set([centerId]);
   for (const edge of graph.edges) {
     if (edge.source === centerId) result.add(edge.target);
@@ -28,7 +59,8 @@ function knowledgeNeighborhood(graph: RelationMap, centerId: string): Set<string
   return result;
 }
 
-export function fitKnowledgeView(positions: GraphPositions, visible: Set<string>, width: number, height: number, center?: GraphPoint): View | null {
+/** 取景装下 visible：倍率不超过 1；给了 minScale 就不再缩到它以下（装不下的部分留在屏外） */
+export function fitKnowledgeView(positions: GraphPositions, visible: Set<string>, width: number, height: number, center?: GraphPoint, minScale = 0): View | null {
   const points = [...visible].map(id => positions[id]).filter(Boolean);
   if (!points.length || width <= 48 || height <= 48) return null;
   const left = Math.min(...points.map(p => p.x)) - GRAPH_NODE_WIDTH / 2;
@@ -36,7 +68,7 @@ export function fitKnowledgeView(positions: GraphPositions, visible: Set<string>
   const top = Math.min(...points.map(p => p.y)) - GRAPH_NODE_HEIGHT / 2;
   const bottom = Math.max(...points.map(p => p.y)) + GRAPH_NODE_HEIGHT / 2;
   const x = center?.x ?? (left + right) / 2, y = center?.y ?? (top + bottom) / 2;
-  const scale = Math.min(1, (width - 48) / (2 * Math.max(x - left, right - x)), (height - 48) / (2 * Math.max(y - top, bottom - y)));
+  const scale = Math.max(minScale, Math.min(1, (width - 48) / (2 * Math.max(x - left, right - x)), (height - 48) / (2 * Math.max(y - top, bottom - y))));
   return { scale, x: width / 2 - x * scale, y: height / 2 - y * scale };
 }
 
@@ -89,13 +121,26 @@ export interface KnowledgeMapProps {
   onOpenBook: (id: string) => void;
   /** 展示层范围；布局和坐标仍由完整 graph 计算，避免范围切换破坏全局位置。 */
   scope?: Set<string>;
+  /** 局部小图不出自己的标题行（「局部关系图」+ 放大）：外面的容器已经有标题和放大按钮 */
+  bare?: boolean;
+  /** 强调范围：传了就照画整张图，范围外的节点、主题区域与线淡成背景（仍可点、可悬停） */
+  emphasis?: Set<string>;
 }
 
-export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loading = false, error, embedded = false, container, onExpand, homeRequest, output, onClose, onOpenPage, onOpenBook, scope }: KnowledgeMapProps) {
+export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loading = false, error, embedded = false, container, onExpand, homeRequest, output, onClose, onOpenPage, onOpenBook, scope, bare = false, emphasis }: KnowledgeMapProps) {
   const outputEmpty = !!output && output.citedRels.size === 0;
   /** 挂在某一页边上的局部小图；整库嵌入（无中心）虽然也不开浮层，但按完整地图的版式排 */
   const compact = embedded && !!centerId;
-  const layout = useKnowledgeMapLayout(root, graph, canPrune, loading || outputEmpty);
+  /** 主题工作区地图抽屉里的那张小图：卡片外观、字号反缩放、横排工具组、图例，并与下方列表悬停联动 */
+  const drawer = compact && bare;
+  /** 内容总结与摘录是贴在原文旁的卫星：不进力导向，坐标由原文派生 */
+  const satelliteBooks = useMemo(() => satelliteBookOf(graph), [graph]);
+  const layoutGraph = useMemo<RelationMap>(() => ({
+    nodes: graph.nodes.filter(n => !satelliteBooks.has(n.id)),
+    edges: graph.edges.filter(e => !satelliteBooks.has(e.source) && !satelliteBooks.has(e.target)),
+  }), [graph, satelliteBooks]);
+  const layout = useKnowledgeMapLayout(root, layoutGraph, canPrune, loading || outputEmpty);
+  const positions = useMemo(() => ({ ...layout.positions, ...satellitePositions(graph, layout.positions) }), [graph, layout.positions]);
   const maskId = `knowledge-map-${useId().replace(/:/g, '')}`;
   const svgRef = useRef<SVGSVGElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -105,9 +150,20 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const [size, setSize] = useState({ width: 800, height: 480 });
   const sizeRef = useRef(size);
   const [focusId, setFocusId] = useState<string | null>(centerId ?? null);
+  /** 详情卡片只跟着用户点出来的节点走：打开页面时默认聚焦本页，但不弹卡片 */
+  const [cardId, setCardId] = useState<string | null>(null);
   const focusContext = useRef({ root, centerId });
   const [locateId, setLocateId] = useState<string | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
+  const listHover = useMapHoverStore(s => (drawer ? s.id : null));
+  const setSharedHover = useMapHoverStore(s => s.set);
+  /** 地图上自己悬停的优先；抽屉里再看列表那边停在哪 */
+  const hoverAny = hoverId ?? listHover;
+  useEffect(() => {
+    if (!drawer) return;
+    setSharedHover(hoverId);
+  }, [drawer, hoverId, setSharedHover]);
+  useEffect(() => () => { if (drawer) setSharedHover(null); }, [drawer, setSharedHover]);
   const [types, setTypes] = useState(() => new Set(TYPES));
   const [fitRequested, setFitRequested] = useState(!centerId);
   /** 整库嵌入：用户动手（拖动、缩放、聚焦、定位、搜索）之前，画布尺寸变了就重新铺开全部 */
@@ -119,35 +175,81 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const [candidateIndex, setCandidateIndex] = useState(0);
   const [view, setView] = useState<View>({ x: 0, y: 0, scale: 1 });
   const viewRef = useRef(view);
+  const panFrame = useRef<number | null>(null);
   const pointers = useRef(new Map<number, GraphPoint>());
   const drag = useRef<{ nodeId?: string; moved: boolean; start: GraphPoint; nodeStart?: GraphPoint } | null>(null);
   const suppressClickUntil = useRef(0);
+  const cardRef = useRef<HTMLElement>(null);
+  const [cardHeight, setCardHeight] = useState(0);
+  /** 本篇新连上的边：闪 FLASH_MS 后清空 */
+  const [flashIds, setFlashIds] = useState<Set<string>>(() => new Set());
+  /** 上一版图里与本篇相连的边，连同当时的根与中心：只有同根同中心的前后两版才比 */
+  const centerEdges = useRef<{ root: string; centerId?: string; ids: Set<string> } | null>(null);
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const nodes = useMemo(() => new Map(graph.nodes.map(n => [n.id, n])), [graph]);
+  const members = useMemo(() => topicMembers(graph), [graph]);
   const visible = useMemo(() => {
     const all = visibleKnowledgeNodes(graph, types);
-    return scope ? new Set([...all].filter(id => scope.has(id))) : all;
-  }, [graph, scope, types]);
+    const result = scope ? new Set([...all].filter(id => scope.has(id))) : all;
+    // 卫星只跟着自己的原文出现
+    for (const [id, book] of satelliteBooks) if (!result.has(book)) result.delete(id);
+    return result;
+  }, [graph, scope, types, satelliteBooks]);
+  /** 主题不画成节点，画成包住可见成员的区域；主题自己的坐标只在没有可见成员时当落脚点 */
+  const regions = useMemo(() => graph.nodes.flatMap(node => {
+    const anchor = positions[node.id];
+    if (node.type !== 'question' || !visible.has(node.id) || !anchor) return [];
+    const points = [...members.get(node.id) ?? []].filter(id => visible.has(id)).map(id => positions[id]).filter(Boolean);
+    return [{ node, rect: topicRegionRect(points, anchor) }];
+  }), [graph, members, visible, positions]);
+  /**
+   * 引用主题的线：一端是主题、另一端是普通节点的边，从节点画到区域边框上离它最近的点。
+   * 节点是主题成员（挂在本主题的总结、主题收录的原文…）就是归属不是引用，不画；节点落在区域里也不画
+   */
+  const topicLinks = useMemo(() => graph.edges.flatMap(edge => {
+    const sourceIsTopic = nodes.get(edge.source)?.type === 'question';
+    if (sourceIsTopic === (nodes.get(edge.target)?.type === 'question')) return [];
+    const topicId = sourceIsTopic ? edge.source : edge.target;
+    const nodeId = sourceIsTopic ? edge.target : edge.source;
+    const rect = regions.find(region => region.node.id === topicId)?.rect;
+    const point = positions[nodeId];
+    if (!rect || !point || !visible.has(nodeId) || members.get(topicId)?.has(nodeId)) return [];
+    if (point.x >= rect.x && point.x <= rect.x + rect.width && point.y >= rect.y && point.y <= rect.y + rect.height) return [];
+    const from = { x: point.x, y: point.y - 8 };
+    return [{ edge, topicId, nodeId, from, to: nearestPointOnRect(from, rect) }];
+  }), [graph, nodes, regions, positions, visible, members]);
+  /** 拉远只看骨架：卫星和柄都不画 */
+  /** 抽屉局部图本来就小、取景常低于 0.45：不按整库那套「拉远只看骨架」，卫星与标签按 1:1 的档位显示 */
+  const tierScale = compact ? Math.max(view.scale, 1) : view.scale;
+  const showSatellites = tierScale >= 0.45;
+  const glyphNodes = graph.nodes.filter(n => n.type !== 'question' && visible.has(n.id) && positions[n.id] && (showSatellites || !satelliteBooks.has(n.id)));
   const focused = focusId && visible.has(focusId) ? nodes.get(focusId) : undefined;
   const citablePage = focusContext.current.root === root && focusContext.current.centerId === centerId && focused?.id !== centerId && focused?.type !== 'book' ? focused?.page : undefined;
   const cited = !!citablePage && !!output?.citedRels.has(citablePage.rel);
   const quote = useOutputQuote(root, cited ? citablePage : undefined, cited ? output?.citedBlocks.get(citablePage!.rel)?.[0] : undefined);
-  const hovered = hoverId && visible.has(hoverId) ? nodes.get(hoverId) : undefined;
   const candidates = useMemo(() => {
     const term = query.trim().toLocaleLowerCase();
     return term ? graph.nodes.filter(n => scope?.has(n.id) !== false && n.title.toLocaleLowerCase().includes(term)) : [];
   }, [graph, query, scope]);
   const highlights = useMemo(() => {
-    const id = hoverId ?? focused?.id;
+    const id = hoverAny ?? focused?.id;
     if (!id) return null;
     const result = new Set([id]);
+    if (nodes.get(id)?.type === 'question') {
+      for (const member of members.get(id) ?? []) result.add(member);
+      return result;
+    }
     for (const edge of graph.edges) {
       if (edge.source === id) result.add(edge.target);
       if (edge.target === id) result.add(edge.source);
     }
     return result;
-  }, [graph, hoverId, focused?.id]);
+  }, [graph, nodes, members, hoverAny, focused?.id]);
+
+  const inBackground = (id: string) => !!emphasis && !emphasis.has(id);
 
   const updateView = (next: View) => { viewRef.current = next; setView(next); };
+  const stopPan = () => { if (panFrame.current !== null) { cancelAnimationFrame(panFrame.current); panFrame.current = null; } };
   const markInteracted = () => { autoFit.current = false; };
   const measureViewport = useCallback(() => {
     const rect = svgRef.current?.getBoundingClientRect();
@@ -164,8 +266,9 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   }, []);
   const locate = (node: RelationMapNode) => {
     markInteracted();
-    setTypes(current => new Set([...current, node.type]));
+    setTypes(current => new Set([...current, ...mapCategoryOf(node.type).types, ...(satelliteBooks.has(node.id) ? mapCategoryOf('book').types : [])]));
     setFocusId(node.id);
+    setCardId(node.id);
     setLocateId(node.id);
     setCandidatesOpen(false);
   };
@@ -176,6 +279,19 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     else if (node.page) onOpenPage(node.page.rel);
   };
   const clearFilters = () => { setTypes(new Set(TYPES)); };
+  const toggleCategory = (categoryTypes: RelationMapNodeType[], on: boolean) => setTypes(current => {
+    const next = new Set(current);
+    for (const type of categoryTypes) { if (on) next.add(type); else next.delete(type); }
+    return next;
+  });
+  const zoomBy = (factor: number) => {
+    markInteracted();
+    const { width, height } = sizeRef.current;
+    const previous = viewRef.current;
+    const scale = Math.max(0.15, Math.min(3, previous.scale * factor));
+    const ratio = scale / previous.scale;
+    updateView({ scale, x: width / 2 - (width / 2 - previous.x) * ratio, y: height / 2 - (height / 2 - previous.y) * ratio });
+  };
   const viewRelations = (id: string) => {
     clearFilters();
     setQuery('');
@@ -188,6 +304,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     setRelationId(id);
   };
   const returnHome = () => {
+    setCardId(null);
     if (centerId) { viewRelations(centerId); return; }
     clearFilters();
     setFocusId(null);
@@ -197,6 +314,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   useEffect(() => {
     focusContext.current = { root, centerId };
     setFocusId(centerId ?? null);
+    setCardId(null);
     setTypes(new Set(TYPES));
     setQuery('');
     setCandidatesOpen(false);
@@ -233,9 +351,9 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     }
   }, [embedded, container]);
 
-  // 定位可能同时重新打开详情栏；提交 DOM 后量画布，避免用展开前宽度算中心。
+  // 定位后要把节点挪到画布中心；提交 DOM 后再量画布，避免用旧尺寸算中心。
   useLayoutEffect(() => {
-    const point = locateId ? layout.positions[locateId] : undefined;
+    const point = locateId ? positions[locateId] : undefined;
     if (!point || !svgRef.current || outputEmpty) return;
     const viewport = measureViewport();
     const current = viewRef.current;
@@ -243,15 +361,15 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     viewRef.current = next;
     setView(next);
     setLocateId(null);
-  }, [locateId, layout.positions, size, embedded, container, measureViewport, outputEmpty]);
+  }, [locateId, positions, size, embedded, container, measureViewport, outputEmpty]);
 
   useLayoutEffect(() => {
     if (!fitRequested || layout.busy || !svgRef.current || outputEmpty) return;
     const viewport = measureViewport();
-    const next = fitKnowledgeView(layout.positions, visible, viewport.width, viewport.height);
+    const next = fitKnowledgeView(positions, visible, viewport.width, viewport.height);
     if (next) { viewRef.current = next; setView(next); fittedSize.current = viewport; }
     setFitRequested(false);
-  }, [fitRequested, layout.busy, layout.positions, visible, size, embedded, container, measureViewport, outputEmpty]);
+  }, [fitRequested, layout.busy, positions, visible, size, embedded, container, measureViewport, outputEmpty]);
 
   useLayoutEffect(() => {
     const fitted = fittedSize.current;
@@ -260,13 +378,32 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   }, [size, embedded, centerId]);
 
   useLayoutEffect(() => {
-    const point = relationId ? layout.positions[relationId] : undefined;
+    const point = relationId ? positions[relationId] : undefined;
     if (!relationId || layout.busy || !point || !svgRef.current || outputEmpty) return;
     const viewport = measureViewport();
-    const next = fitKnowledgeView(layout.positions, knowledgeNeighborhood(graph, relationId), viewport.width, viewport.height, point);
+    const next = fitKnowledgeView(positions, knowledgeNeighborhood(graph, relationId), viewport.width, viewport.height, point, compact ? COMPACT_MIN_SCALE : 0);
     if (next) { viewRef.current = next; setView(next); }
     setRelationId(null);
-  }, [relationId, layout.busy, layout.positions, graph, size, embedded, container, measureViewport, outputEmpty]);
+  }, [relationId, layout.busy, positions, graph, size, embedded, container, measureViewport, outputEmpty, compact]);
+
+  useEffect(() => stopPan, []);
+
+  // 本篇新连上的线闪一下（写下链接那一刻地图就变，闪一下让人看见变在哪）：刚挂载、换根、换中心都不算新连上
+  useEffect(() => {
+    const ids = new Set(centerId ? graph.edges.filter(e => e.source === centerId || e.target === centerId).map(e => e.id) : []);
+    const previous = centerEdges.current;
+    centerEdges.current = { root, centerId, ids };
+    const sameContext = !!previous && previous.root === root && previous.centerId === centerId;
+    const added = sameContext ? [...ids].filter(id => !previous.ids.has(id)) : [];
+    // 同一张图上没有新边：正在闪的照旧闪完
+    if (sameContext && !added.length) return;
+    if (flashTimer.current) { clearTimeout(flashTimer.current); flashTimer.current = null; }
+    if (!added.length) { setFlashIds(current => current.size ? new Set() : current); return; }
+    setFlashIds(new Set(added));
+    flashTimer.current = setTimeout(() => { flashTimer.current = null; setFlashIds(new Set()); }, FLASH_MS);
+  }, [graph, root, centerId]);
+
+  useEffect(() => () => { if (flashTimer.current) clearTimeout(flashTimer.current); }, []);
 
   useEffect(() => {
     if (focusId && nodes.has(focusId) && !visible.has(focusId)) setFocusId(null);
@@ -309,6 +446,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     const wheel = (event: WheelEvent) => {
       event.preventDefault();
       autoFit.current = false;
+      if (panFrame.current !== null) { cancelAnimationFrame(panFrame.current); panFrame.current = null; }
       const rect = svg.getBoundingClientRect();
       const p = { x: event.clientX - rect.left, y: event.clientY - rect.top };
       const previous = viewRef.current;
@@ -351,13 +489,14 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const pointerDown = (event: ReactPointerEvent, nodeId?: string) => {
     if (event.button !== 0) return;
     event.stopPropagation();
+    stopPan();
     if (nodeId && layout.busy) return;
     const point = { x: event.clientX, y: event.clientY };
     pointers.current.set(event.pointerId, point);
     if (pointers.current.size > 1) {
       if (drag.current?.nodeId && drag.current.moved) layout.save();
       drag.current = { moved: true, start: point };
-    } else drag.current = { nodeId, moved: false, start: point, nodeStart: nodeId ? layout.positions[nodeId] : undefined };
+    } else drag.current = { nodeId, moved: false, start: point, nodeStart: nodeId ? positions[nodeId] : undefined };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
   const pointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
@@ -397,82 +536,215 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   };
 
+  // 卡片高度随内容变：每次提交后量一次，用于判断下方放不下时翻到节点上面
+  useLayoutEffect(() => {
+    const height = cardRef.current?.offsetHeight ?? 0;
+    if (height !== cardHeight) setCardHeight(height);
+  });
+
+  // 主题的卡片锚在区域左上角的主题名旁
+  const focusedRegion = focused?.type === 'question' ? regions.find(region => region.node.id === focused.id)?.rect : undefined;
+  const focusPoint = focusedRegion ? { x: focusedRegion.x + 20, y: focusedRegion.y + 24 } : focused ? positions[focused.id] : undefined;
+  const cardPosition = (() => {
+    if (!focusPoint) return { left: 8, top: 8 };
+    const sx = focusPoint.x * view.scale + view.x, sy = focusPoint.y * view.scale + view.y;
+    let left = sx + 18, top = sy - 16;
+    if (left + CARD_WIDTH > size.width) left = sx - 18 - CARD_WIDTH;
+    if (top + cardHeight > size.height) top = sy + 16 - cardHeight;
+    return {
+      left: Math.max(8, Math.min(left, size.width - CARD_WIDTH - 8)),
+      top: Math.max(8, Math.min(top, size.height - cardHeight - 8)),
+    };
+  })();
+  const attachment = focused ? describeAttachment(focused, graph) : null;
+  /** 文字按缩放分层；悬停或聚焦的节点始终出字 */
+  const labelShown = (node: RelationMapNode) => hoverAny === node.id || focused?.id === node.id || labelVisibleAt(node.type, tierScale, satelliteBooks.has(node.id));
+  const homeLabel = centerId ? '回到本页' : '显示全部';
+  /** 抽屉里倍率可能低到 0.75，字跟着缩到 9px 读不清：按倍率反向放大，屏幕上保持原字号 */
+  const labelScale = drawer ? Math.max(1, Math.min(1 / view.scale, 1 / COMPACT_MIN_SCALE)) : undefined;
+  const activeId = hoverAny ?? focused?.id;
+  /** 悬停 / 聚焦的节点引用了哪些主题：这些区域描边，与区域自己被聚焦时同一种 */
+  const linkedTopics = new Set(topicLinks.filter(link => link.nodeId === activeId).map(link => link.topicId));
+  /** 正在闪的边在本篇之外的那一端：它要是在屏外，指引签跟着闪 */
+  const flashEnds = new Set(graph.edges.filter(edge => flashIds.has(edge.id)).map(edge => edge.source === centerId ? edge.target : edge.source));
+  /** 普通引用线与引用主题的线同一套画法：端点被悬停 / 聚焦时加深，任一端在强调范围外淡成背景，新连上的闪一下 */
+  const renderEdge = (edge: RelationMapEdge, a: GraphPoint, b: GraphPoint, topicId?: string) => {
+    const adjacent = !!highlights && (edge.source === activeId || edge.target === activeId);
+    const background = inBackground(edge.source) || inBackground(edge.target);
+    const opacity = (!highlights ? 1 : adjacent ? 0.45 : 0.35) * (background ? BACKGROUND_OPACITY : 1);
+    const flash = flashIds.has(edge.id);
+    // design-token-exception: 关系图连线的 SVG 描边，不是 lucide 图标
+    return <line key={edge.id} data-topic-link={topicId} data-flash={flash || undefined} data-background={background || undefined} className={flash ? 'map-edge-flash' : undefined} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={adjacent ? 'var(--foreground)' : INK[300]} strokeWidth={adjacent ? 1.25 : 1} opacity={opacity}><title>{describeMapEdge(edge, graph)}</title></line>;
+  };
+  /** 局部小图的指引签：与本篇直接相连的节点（卫星不算、没有区域的主题不算）外加本篇自己，跑出视野的才出签 */
+  const pinTargets: PinTarget[] = !compact || !centerId || layout.busy || outputEmpty ? [] : (() => {
+    const ids = new Set([centerId]);
+    for (const edge of graph.edges) {
+      if (edge.source === centerId) ids.add(edge.target);
+      if (edge.target === centerId) ids.add(edge.source);
+    }
+    return [...ids].flatMap(id => {
+      const node = nodes.get(id);
+      if (!node || !visible.has(id) || (id !== centerId && satelliteBooks.has(id))) return [];
+      const width = estimatePinWidth(node.title, id === centerId ? '本篇' : typeLabel(node.type));
+      if (node.type === 'question') {
+        const rect = regions.find(region => region.node.id === id)?.rect;
+        return rect ? [{ id, point: { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }, rect, width }] : [];
+      }
+      const point = positions[id];
+      return point ? [{ id, point, width }] : [];
+    });
+  })();
+  const pins = offscreenPins(pinTargets, view, size);
+  /** 点签：倍率不变，把目标平移到画布中心并聚焦（不弹卡片）；减弱动态时直接跳过去 */
+  const panTo = (target: PinTarget) => {
+    markInteracted();
+    stopPan();
+    setFocusId(target.id);
+    const { width, height } = sizeRef.current;
+    const from = viewRef.current;
+    const to = { scale: from.scale, x: width / 2 - target.point.x * from.scale, y: height / 2 - target.point.y * from.scale };
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) { updateView(to); return; }
+    const start = performance.now();
+    const step = (now: number) => {
+      const k = Math.min(1, (now - start) / 200), eased = 1 - (1 - k) ** 3;
+      updateView({ scale: from.scale, x: from.x + (to.x - from.x) * eased, y: from.y + (to.y - from.y) * eased });
+      panFrame.current = k < 1 ? requestAnimationFrame(step) : null;
+    };
+    panFrame.current = requestAnimationFrame(step);
+  };
+  const homeDisabled = !!centerId && !nodes.has(centerId);
+
   const portalTarget = embedded ? container : document.body;
   if (!portalTarget) return null;
   return createPortal(
     <div data-knowledge-map={embedded ? 'embedded' : 'true'} className={compact ? 'w-full' : embedded ? 'h-full w-full' : 'fixed inset-0 z-[70] flex items-center justify-center bg-black/35 p-4'} onClick={embedded ? undefined : onClose}>
-      <div ref={dialogRef} role={embedded ? 'region' : 'dialog'} aria-modal={embedded ? undefined : true} aria-label="知识库地图" className={compact ? `flex ${output ? 'h-[520px]' : 'h-[460px]'} w-full flex-col bg-background` : embedded ? 'flex h-full w-full flex-col bg-background' : 'flex h-[min(720px,82vh)] w-[min(1200px,92%)] flex-col rounded-xl bg-background p-5 shadow-2xl'} onClick={e => e.stopPropagation()}>
-        {embedded && !centerId ? null : (
+      <div ref={dialogRef} role={embedded ? 'region' : 'dialog'} aria-modal={embedded ? undefined : true} aria-label="知识库地图" style={drawer ? DRAWER_GRID : undefined} className={drawer ? 'flex h-[300px] w-full flex-col overflow-hidden rounded-[10px] border border-[#ebebeb] bg-[#fafafa]' : compact ? `flex ${output ? 'h-[520px]' : 'h-[460px]'} w-full flex-col bg-background` : embedded ? 'flex h-full w-full flex-col bg-background' : 'flex h-[min(720px,82vh)] w-[min(1200px,92%)] flex-col rounded-xl bg-background p-5 shadow-2xl'} onClick={e => e.stopPropagation()}>
+        {(embedded && !centerId) || (compact && bare) ? null : (
           <header className="flex items-start gap-4">
             <div className="min-w-0 flex-1"><h2 className={embedded ? 'text-[11px] font-semibold' : 'text-sm font-semibold'}>{embedded ? '局部关系图' : '知识库地图'}</h2></div>
             {embedded ? <button ref={expandRef} type="button" aria-label="放大知识库地图" className="rounded-md p-1 hover:bg-muted" onClick={() => { restoreEmbeddedFocus.current = true; onExpand?.(); }}><Maximize2 className="size-3" /></button> : <button type="button" aria-label="关闭知识库地图" className="rounded-md p-1.5 hover:bg-muted" onClick={onClose}><X className="size-3.5" /></button>}
           </header>
         )}
-        {!compact && !outputEmpty && <><div className="relative mt-3">
-          <Search className="pointer-events-none absolute top-2.5 left-3 size-3.5 text-muted-foreground" />
-          <input ref={searchRef} aria-label="搜索地图页面或书" aria-controls={`${maskId}-results`} aria-expanded={candidatesOpen} role="combobox" value={query} placeholder="搜索标题，定位页面或书…" className="h-9 w-full rounded-md border border-border bg-background pr-3 pl-9 text-[13px]" onFocus={() => { if (query.trim()) setCandidatesOpen(true); }} onChange={e => { markInteracted(); setQuery(e.target.value); setCandidateIndex(0); setCandidatesOpen(!!e.target.value.trim()); }} onKeyDown={e => {
-            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setCandidatesOpen(!!query.trim()); setCandidateIndex(i => Math.max(0, Math.min(candidates.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))); }
-            if (e.key === 'Enter' && candidatesOpen && candidates.length) { e.preventDefault(); locate(candidates[Math.min(candidateIndex, candidates.length - 1)]); }
-          }} />
-          {candidatesOpen && query.trim() && <div id={`${maskId}-results`} role="listbox" className="absolute top-10 right-0 left-0 z-20 max-h-56 overflow-auto rounded-md border border-border bg-background p-1 shadow-lg">
-            {!candidates.length && <p className="p-3 text-[13px] text-muted-foreground">没有匹配的页面或书</p>}
-            {candidates.map((node, i) => <button type="button" role="option" aria-selected={i === candidateIndex} key={node.id} className={`block w-full rounded p-2 text-left text-[13px] hover:bg-muted ${i === candidateIndex ? 'bg-muted' : ''}`} onClick={() => locate(node)}><span>{typeLabel(node.type)} · {node.title}</span><span className="block truncate text-[11px] text-muted-foreground">{node.page?.rel ?? node.bookId}</span></button>)}
-          </div>}
-        </div>
-        <div className="my-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px]">
-          {TYPES.map(type => <label key={type} className="flex items-center gap-1.5"><input type="checkbox" checked={types.has(type)} onChange={e => setTypes(current => { const next = new Set(current); if (e.target.checked) next.add(type); else next.delete(type); return next; })} />{typeLabel(type)}</label>)}
-        </div></>}
+        {!compact && !outputEmpty && <div className={`flex h-9 shrink-0 items-center gap-1.5 ${embedded ? '' : 'mt-2'}`}>
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-2 size-3 -translate-y-1/2 text-muted-foreground" />
+            <input ref={searchRef} aria-label="搜索页面或原文" aria-controls={`${maskId}-results`} aria-expanded={candidatesOpen} role="combobox" value={query} placeholder="搜索页面或原文…" className="h-7 w-60 rounded-md bg-transparent pr-2 pl-7 text-xs outline-none placeholder:text-muted-foreground hover:bg-muted focus:bg-muted" onFocus={() => { if (query.trim()) setCandidatesOpen(true); }} onChange={e => { markInteracted(); setQuery(e.target.value); setCandidateIndex(0); setCandidatesOpen(!!e.target.value.trim()); }} onKeyDown={e => {
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setCandidatesOpen(!!query.trim()); setCandidateIndex(i => Math.max(0, Math.min(candidates.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))); }
+              if (e.key === 'Enter' && candidatesOpen && candidates.length) { e.preventDefault(); locate(candidates[Math.min(candidateIndex, candidates.length - 1)]); }
+            }} />
+            {candidatesOpen && query.trim() && <div id={`${maskId}-results`} role="listbox" className="absolute top-8 left-0 z-20 max-h-56 w-72 overflow-auto rounded-md border border-border bg-background p-1 shadow-lg">
+              {!candidates.length && <p className="p-3 text-[13px] text-muted-foreground">没有匹配的页面或原文</p>}
+              {candidates.map((node, i) => <button type="button" role="option" aria-selected={i === candidateIndex} key={node.id} className={`block w-full rounded p-2 text-left text-[13px] hover:bg-muted ${i === candidateIndex ? 'bg-muted' : ''}`} onClick={() => locate(node)}><span>{typeLabel(node.type)} · {node.title}</span><span className="block truncate text-[11px] text-muted-foreground">{node.page?.rel ?? node.bookId}</span></button>)}
+            </div>}
+          </div>
+          <div className="ml-auto flex items-center gap-1.5">
+            {MAP_CATEGORIES.map(category => {
+              const on = category.types.every(type => types.has(type));
+              return <button key={category.key} type="button" aria-pressed={on} className={`flex h-6 items-center gap-1.5 rounded-full px-2.5 text-xs ${on ? 'bg-muted text-foreground' : 'bg-transparent text-muted-foreground'}`} onClick={() => toggleCategory(category.types, !on)}><MapCategorySwatch category={category.key} on={on} />{category.label}</button>;
+            })}
+          </div>
+        </div>}
         {(error || layout.error) && <div role="alert" className="mb-2 flex items-center gap-2 text-[11px] text-destructive"><span>{error || layout.error}</span>{layout.error && <button type="button" className="underline" onClick={layout.retry}>重试</button>}</div>}
         {outputEmpty && <div data-testid="output-map-empty" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-border px-5 text-center text-[11px] text-muted-foreground"><p>引用第一个知识页后，这里会显示它与本篇的关系图。</p><p>可以链接页面，或把带出处的原文片段粘贴进正文。</p><button type="button" className="rounded-md border border-border px-3 py-1.5 text-foreground hover:bg-muted" onMouseDown={event => event.preventDefault()} onClick={() => { restoreEmbeddedFocus.current = false; output.onBrowse(); }}>浏览知识库</button></div>}
-        <div style={outputEmpty ? { display: 'none' } : undefined} aria-hidden={outputEmpty || undefined} className={`relative flex min-h-0 flex-1 overflow-hidden rounded-lg border border-border ${compact ? 'flex-col' : ''}`}>
+        <div style={outputEmpty ? { display: 'none' } : undefined} aria-hidden={outputEmpty || undefined} className="relative flex min-h-0 flex-1 overflow-hidden">
           <div className="relative min-w-0 flex-1">
-            <svg ref={svgRef} data-testid="knowledge-map-svg" className="h-full w-full touch-none select-none" aria-label="知识库关系地图画布" onPointerDown={e => pointerDown(e)} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp}>
+            <svg ref={svgRef} data-testid="knowledge-map-svg" className="h-full w-full touch-none select-none" aria-label="知识库关系地图画布" onPointerDown={e => pointerDown(e)} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} onClick={e => { if (performance.now() >= suppressClickUntil.current && !(e.target as Element).closest('[data-node]')) setFocusId(null); }}>
               <g transform={`translate(${view.x},${view.y}) scale(${view.scale})`}>
                 <defs><mask id={maskId} maskUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000">
                   <rect x="-100000" y="-100000" width="200000" height="200000" fill="white" />
-                  {graph.nodes.filter(n => visible.has(n.id) && layout.positions[n.id]).map(node => {
-                    const p = layout.positions[node.id];
-                    return view.scale < 0.55
-                      ? <circle key={node.id} cx={p.x} cy={p.y - 8} r={15} fill="black" />
+                  {glyphNodes.map(node => {
+                    const p = positions[node.id];
+                    return !labelShown(node)
+                      ? <circle key={node.id} cx={p.x} cy={p.y - 8} r={12} fill="black" />
                       : <rect key={node.id} x={p.x - GRAPH_NODE_WIDTH / 2 - 3} y={p.y - GRAPH_NODE_HEIGHT / 2 - 3} width={GRAPH_NODE_WIDTH + 6} height={GRAPH_NODE_HEIGHT + 6} fill="black" rx="4" />;
                   })}
                 </mask></defs>
+                {regions.map(({ node, rect }) => {
+                  const isFocused = focused?.id === node.id;
+                  const linked = !isFocused && linkedTopics.has(node.id);
+                  const outlined = isFocused || linked || (drawer && listHover === node.id);
+                  const background = inBackground(node.id);
+                  // design-token-exception: 主题区域是自绘图形的灰阶底与聚焦描边
+                  return <rect key={node.id} data-topic-region={node.id} data-focused={isFocused || undefined} data-linked={linked || undefined} x={rect.x} y={rect.y} width={rect.width} height={rect.height} rx={rect.rx} fill={INK[100]} stroke={outlined ? 'var(--foreground)' : 'none'} strokeWidth={outlined ? 1 : undefined} pointerEvents="none" opacity={background ? BACKGROUND_OPACITY : undefined} data-background={background || undefined} style={{ mixBlendMode: 'multiply' }} />;
+                })}
                 <g mask={`url(#${maskId})`}>
-                  {graph.edges.filter(e => visible.has(e.source) && visible.has(e.target)).map(edge => {
-                    const a = layout.positions[edge.source], b = layout.positions[edge.target];
-                    if (!a || !b) return null;
-                    const bright = !highlights || (edge.source === (hoverId ?? focused?.id) || edge.target === (hoverId ?? focused?.id));
-                    // design-token-exception: 关系图连线的 SVG 描边，不是 lucide 图标
-                    return <line key={edge.id} x1={a.x} y1={a.y - 8} x2={b.x} y2={b.y - 8} stroke={edge.conflict ? 'var(--destructive)' : 'var(--muted-foreground)'} strokeWidth={bright ? 1.5 : 1} opacity={bright ? 0.6 : 0.12}><title>{describeMapEdge(edge, graph)}</title></line>;
+                  {graph.edges.filter(e => visible.has(e.source) && visible.has(e.target) && nodes.get(e.source)?.type !== 'question' && nodes.get(e.target)?.type !== 'question' && satelliteBooks.get(e.source) !== e.target && satelliteBooks.get(e.target) !== e.source).map(edge => {
+                    const a = positions[edge.source], b = positions[edge.target];
+                    return a && b ? renderEdge(edge, { x: a.x, y: a.y - 8 }, { x: b.x, y: b.y - 8 }) : null;
                   })}
+                  {/* 拉远不画卫星时，从卫星出发的主题连线也不画 */}
+                  {topicLinks.map(({ edge, topicId, nodeId, from, to }) => showSatellites || !satelliteBooks.has(nodeId) ? renderEdge(edge, from, to, topicId) : null)}
                 </g>
-                {graph.nodes.filter(n => visible.has(n.id) && layout.positions[n.id]).map(node => <GraphNodeGlyph key={node.id} node={node} {...layout.positions[node.id]} focused={focused?.id === node.id} previewed={node.page ? openRels?.has(node.page.rel) : false} cited={output && node.page && node.id !== centerId ? output.citedRels.has(node.page.rel) : undefined} labelVisible={view.scale >= 0.55} dimmed={!!highlights && !highlights.has(node.id)} onClick={() => { if (performance.now() >= suppressClickUntil.current) { markInteracted(); setFocusId(node.id); } }} onDoubleClick={() => open(node)} onPointerDown={e => pointerDown(e, node.id)} onPointerEnter={() => setHoverId(node.id)} onPointerLeave={() => setHoverId(null)} />)}
+                {glyphNodes.map(node => {
+                  const book = satelliteBooks.get(node.id);
+                  const a = book ? positions[book] : undefined, b = positions[node.id];
+                  // design-token-exception: 卫星贴原文的短柄，SVG 描边
+                  return a ? <line key={node.id} data-stem={node.id} opacity={inBackground(node.id) ? BACKGROUND_OPACITY : undefined} x1={a.x} y1={a.y - 8} x2={b.x} y2={b.y - 8} stroke={INK[300]} strokeWidth={0.75} pointerEvents="none" /> : null;
+                })}
+                {glyphNodes.map(node => {
+                  const satellite = satelliteBooks.has(node.id);
+                  const glyph = <GraphNodeGlyph key={node.id} node={node} {...positions[node.id]} satellite={satellite} focused={focused?.id === node.id} previewed={node.page ? openRels?.has(node.page.rel) : false} cited={output && node.page && node.id !== centerId ? output.citedRels.has(node.page.rel) : undefined} labelVisible={labelShown(node)} labelScale={labelScale} dimmed={!!highlights && !highlights.has(node.id)} onClick={() => { if (performance.now() >= suppressClickUntil.current) { markInteracted(); setFocusId(node.id); setCardId(node.id); } }} onDoubleClick={() => open(node)} onPointerDown={satellite ? e => e.stopPropagation() : e => pointerDown(e, node.id)} onPointerEnter={() => setHoverId(node.id)} onPointerLeave={() => setHoverId(null)} />;
+                  // 背景节点包一层降不透明度，叠在节点自己的悬停 / 聚焦淡化之上
+                  return inBackground(node.id) ? <g key={node.id} data-background opacity={BACKGROUND_OPACITY}>{glyph}</g> : glyph;
+                })}
+                {regions.map(({ node, rect }) => (
+                  <g key={node.id} data-topic-label={node.id} opacity={inBackground(node.id) ? BACKGROUND_OPACITY : undefined} role="button" tabIndex={0} aria-label={`主题：${node.title}`} className="cursor-pointer outline-none focus-visible:[&>text]:underline" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); open(node); }} onKeyDown={e => {
+                    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); open(node); }
+                  }}>
+                    <title>{`主题：${node.title}`}</title>
+                    <text x={rect.x + 20} y={rect.y + 24} fontSize={12 * (labelScale ?? 1)} fontWeight={600} fill={INK[500]}>{fitLabel(node.title, (rect.width - 40) / (labelScale ?? 1))}</text>
+                  </g>
+                ))}
               </g>
             </svg>
-            {hovered && <div data-testid="knowledge-map-hover" className="pointer-events-none absolute top-2 right-2 left-2 max-w-72 rounded-md border border-border bg-background/95 p-2 text-[11px] shadow-sm"><p className="break-words font-semibold">{typeLabel(hovered.type)} · {hovered.title}</p>{hovered.summary && <p className="mt-1 line-clamp-2 text-muted-foreground">{hovered.summary}</p>}</div>}
             {(loading || layout.busy) && <div role="status" className="pointer-events-none absolute top-3 left-3 rounded bg-background/90 px-3 py-2 text-[11px] text-muted-foreground">{loading ? '正在读取知识库…' : '正在计算地图位置…'}</div>}
             {!loading && !layout.busy && !error && !layout.error && !visible.size && <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-[13px] text-muted-foreground"><p>{!graph.nodes.length ? '知识库中还没有页面' : '当前类型筛选下没有结果'}</p>{!!graph.nodes.length && <button type="button" className="text-primary underline" onClick={clearFilters}>清除筛选</button>}</div>}
-            {!compact && <div className="absolute bottom-12 left-3 rounded bg-background/80 px-2 py-1 text-[11px] text-muted-foreground">拖空白平移 · 滚轮或双指缩放 · 双击打开 · {Math.round(view.scale * 100)}%</div>}
-            <button type="button" disabled={!!centerId && !nodes.has(centerId)} onClick={returnHome} className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-border bg-background/95 px-4 py-1.5 text-[11px] shadow-sm hover:bg-muted disabled:cursor-default disabled:opacity-40">{centerId ? '回到本页' : '显示全部'}</button>
+            {/* 四边渐隐：卡片边缘把区域与连线柔和地收住，不像被硬切 */}
+            {drawer && <div aria-hidden="true" className="pointer-events-none absolute inset-0 shadow-[inset_0_0_20px_6px_#fafafa]" />}
+            {drawer
+              ? <div className="absolute right-2 bottom-2 z-[6] flex items-center rounded-lg border border-border bg-background p-0.5 shadow-xs">
+                <button type="button" aria-label="缩小" title="缩小" className={DRAWER_TOOL} onClick={() => zoomBy(1 / 1.25)}><Minus className="size-3" /></button>
+                <button type="button" aria-label="放大" title="放大" className={DRAWER_TOOL} onClick={() => zoomBy(1.25)}><Plus className="size-3" /></button>
+                <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border" />
+                <button type="button" aria-label={homeLabel} title={homeLabel} disabled={homeDisabled} className={DRAWER_TOOL} onClick={returnHome}><LocateFixed className="size-3" /></button>
+              </div>
+              : compact
+              ? <button type="button" disabled={homeDisabled} onClick={returnHome} className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-border bg-background/95 px-4 py-1.5 text-[11px] shadow-sm hover:bg-muted disabled:cursor-default disabled:opacity-40">{homeLabel}</button>
+              : <div className="absolute right-3 bottom-3 flex flex-col overflow-hidden rounded-md border border-border bg-background shadow-sm">
+                <button type="button" aria-label="放大" className="flex size-7 items-center justify-center hover:bg-muted" onClick={() => zoomBy(1.25)}><Plus className="size-3" /></button>
+                <button type="button" aria-label="缩小" className="flex size-7 items-center justify-center hover:bg-muted" onClick={() => zoomBy(1 / 1.25)}><Minus className="size-3" /></button>
+                <button type="button" aria-label={homeLabel} disabled={homeDisabled} className="flex size-7 items-center justify-center hover:bg-muted disabled:cursor-default disabled:opacity-40" onClick={returnHome}>{centerId ? <LocateFixed className="size-3" /> : <Maximize2 className="size-3" />}</button>
+              </div>}
+            {pins.map(pin => {
+              const target = pinTargets.find(item => item.id === pin.id)!;
+              const node = nodes.get(pin.id)!;
+              return (
+                <button key={pin.id} type="button" data-map-pin={pin.id} data-edge={pin.edge} data-flash={flashEnds.has(pin.id) || undefined} aria-label={`定位到：${node.title}`} title={node.title} onClick={() => panTo(target)}
+                  className={`${flashEnds.has(pin.id) ? 'map-pin-flash ' : ''}absolute z-[5] flex items-center gap-1 rounded-full border border-[#e5e5e5] bg-white px-2.5 text-[12px] whitespace-nowrap hover:bg-muted`}
+                  style={{ left: pin.left, top: pin.top, width: pin.width, height: PIN_HEIGHT, boxShadow: '0 2px 8px rgba(0,0,0,0.08)' }}>
+                  <ArrowRight aria-hidden className="size-3 shrink-0" style={{ transform: `rotate(${pin.angle}deg)` }} />
+                  <span className="min-w-0 max-w-[120px] truncate">{node.title}</span>
+                  <span className="shrink-0 text-muted-foreground">{pin.id === centerId ? '本篇' : typeLabel(node.type)}</span>
+                </button>
+              );
+            })}
+            {focused && cardId === focused.id && <aside ref={cardRef} aria-label="节点详情" className="absolute z-10 w-[236px] rounded-lg border border-border bg-background p-3 shadow-md" style={cardPosition}>
+              <div className="flex items-center gap-2 text-[11px] text-muted-foreground"><span className="min-w-0 truncate">{attachment ? `${typeLabel(focused.type)} · ${attachment}` : typeLabel(focused.type)}</span>{output && citablePage && <span className="ml-auto shrink-0">{cited ? '本篇已引用' : '本篇未引用'}</span>}</div>
+              <h3 className="mt-1 break-words text-[13px] font-semibold">{focused.title}</h3>
+              {focused.summary && !quote && <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{focused.summary}</p>}
+              {quote && <blockquote aria-label="已引用原文片段" className="mt-1 line-clamp-2 border-l-2 border-primary/30 pl-2 text-xs text-muted-foreground">{quote}</blockquote>}
+              {!focused.available && <p className="mt-1 text-[11px] text-muted-foreground">原书不可用，已不在全部资料中</p>}
+              <div className="mt-2 flex gap-1.5"><button type="button" disabled={!focused.available} className="h-6 rounded-md bg-foreground px-2.5 text-xs text-background disabled:opacity-40" onClick={() => open(focused)}>打开</button><button type="button" className="h-6 rounded-md border border-border px-2.5 text-xs hover:bg-muted" onClick={() => viewRelations(focused.id)}>查看关系</button>{output && citablePage && <button type="button" className="h-6 rounded-md border border-primary/30 bg-primary/10 px-2.5 text-xs text-primary hover:bg-primary/20" onMouseDown={event => event.preventDefault()} onClick={() => { restoreEmbeddedFocus.current = false; output.onCite(citablePage); }}>引用进正文</button>}</div>
+            </aside>}
           </div>
-          {focused && <aside className={compact ? `order-first ${output ? 'flex max-h-40 flex-col overflow-hidden' : 'max-h-24 overflow-y-auto'} shrink-0 border-b border-border p-2` : 'w-60 shrink-0 overflow-y-auto border-l border-border p-4'} aria-label="节点详情">
-            <div className={compact && output ? 'min-h-0 overflow-y-auto' : undefined}>
-            <div className="flex items-center gap-2"><p className={`min-w-0 flex-1 text-[10px] text-muted-foreground ${compact ? 'truncate' : ''}`} title={compact ? focused.title : undefined}>{typeLabel(focused.type)}{compact && <span className="ml-2 font-semibold text-foreground">{focused.title}</span>}</p>{output && citablePage && <span className="shrink-0 text-[11px] text-muted-foreground">
-{cited ? '本篇已引用' : '本篇未引用'}</span>}</div>{!compact && <h3 className="mt-1 break-words text-[13px] font-semibold">{focused.title}</h3>}
-            {focused.summary && !quote && <p className={compact ? 'mt-1 line-clamp-1 text-[11px] text-muted-foreground' : 'mt-3 whitespace-pre-wrap break-words text-[11px] leading-relaxed text-muted-foreground'}>{focused.summary}</p>}
-            {quote && <blockquote aria-label="已引用原文片段" className={`mt-2 border-l-2 border-primary/30 pl-2 text-[11px] leading-relaxed text-muted-foreground ${compact ? 'line-clamp-3' : 'whitespace-pre-wrap'}`}>{quote}</blockquote>}
-            {!compact && !output && focused.type !== 'book' && focused.outputCitations > 0 && <p className="mt-3 text-[11px] text-muted-foreground">被主题页直接引用</p>}
-            {!compact && !focused.available && <p className="mt-1 text-[11px] text-muted-foreground">原书不可用，已不在全部资料中</p>}
-            </div>
-            <div className={`flex shrink-0 flex-wrap gap-2 ${compact ? 'mt-1.5' : 'mt-3'}`}><button type="button" disabled={!focused.available} className="rounded-md bg-primary px-3 py-1.5 text-[11px] text-primary-foreground disabled:opacity-40" onClick={() => open(focused)}>{focused.type === 'book' ? '阅读原书' : '打开文章'}</button><button type="button" className="rounded-md border border-border px-3 py-1.5 text-[11px] hover:bg-muted" onClick={() => viewRelations(focused.id)}>查看关系</button>{output && citablePage && <button type="button" className="rounded-md border border-primary/30 bg-primary/10 px-3 py-1.5 text-[11px] text-primary hover:bg-primary/20" onMouseDown={event => event.preventDefault()} onClick={() => { restoreEmbeddedFocus.current = false; output.onCite(citablePage); }}>引用进正文</button>}</div>
-            {!compact && <><h4 className="mt-5 text-[11px] font-semibold">全部关联</h4>
-            <ul className="mt-2 space-y-3">{graph.edges.filter(e => e.source === focused.id || e.target === focused.id).map(edge => {
-              const other = nodes.get(edge.source === focused.id ? edge.target : edge.source);
-              return other ? <li key={edge.id} className="text-[11px]"><button type="button" className="text-left text-primary hover:underline" onClick={() => locate(other)}>{other.title}</button><p className="mt-1 break-words text-muted-foreground">{describeMapEdge(edge, graph)}</p></li> : null;
-            })}</ul></>}
-          </aside>}
         </div>
       </div>
+      {drawer && (
+        <div aria-label="图例" className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 pt-2.5 text-[11px] text-muted-foreground">
+          {MAP_CATEGORIES.map(category => <span key={category.key} className="flex items-center gap-1"><MapCategorySwatch category={category.key} on />{category.label}</span>)}
+        </div>
+      )}
     </div>, portalTarget,
   );
 }

@@ -86,10 +86,11 @@ export function firstSentence(body: string): string {
   return [...sentence].length > SENTENCE_MAX ? `${[...sentence].slice(0, SENTENCE_MAX).join('')}…` : sentence;
 }
 
-/** 量词：原文论份、主题论个，其余页面论张（「概念」说成「概念页」） */
+/** 量词：原文论份、主题论个、主题总结论篇，其余页面论张（「概念」说成「概念页」） */
 function countPhrase(count: number, label: string): string {
   if (label === '原文') return `${count} 份原文`;
   if (label === '主题') return `${count} 个主题`;
+  if (label === '主题总结') return `${count} 篇主题总结`;
   return `${count} 张${label.endsWith('页') ? label : `${label}页`}`;
 }
 

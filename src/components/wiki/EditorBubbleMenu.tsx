@@ -10,9 +10,31 @@
  */
 
 import { useEditorState, type Editor } from '@tiptap/react';
-import { BubbleMenu } from '@tiptap/react/menus';
-import { Bold, Italic, Link2, Quote, type LucideIcon } from 'lucide-react';
+import { BubbleMenu, type BubbleMenuProps } from '@tiptap/react/menus';
+import { NodeSelection } from '@tiptap/pm/state';
+import { CellSelection } from '@tiptap/pm/tables';
+import { Bold, Italic, Link2, Quote, Trash2, type LucideIcon } from 'lucide-react';
+import { toast } from 'sonner';
 import type { SlashKind } from './slashMenu';
+
+type ShouldShow = NonNullable<BubbleMenuProps['shouldShow']>;
+
+/** 编辑器有焦点（或焦点就在菜单里）才出：两只菜单同一个口径 */
+function hasFocus({ view, element }: Parameters<ShouldShow>[0]): boolean {
+  return view.hasFocus() || element.contains(document.activeElement);
+}
+
+/**
+ * 只认选中的字：整行整列 / 一片格子（归表格工具条）、点选的图片公式（归下面的删除条）都不出，
+ * 否则两只浮层叠在一起。其余与 Tiptap 默认口径一致：空选区、选中的全是空段落也不出。
+ */
+const showForText: ShouldShow = props => {
+  const { state, from, to } = props;
+  const { selection } = state;
+  if (selection instanceof CellSelection || selection instanceof NodeSelection) return false;
+  if (selection.empty || !state.doc.textBetween(from, to).length) return false;
+  return hasFocus(props);
+};
 
 /** 菜单项要用到的、编辑器之外的东西（与 slashMenu 的 SlashContext 同一个意思） */
 export interface BubbleContext {
@@ -100,6 +122,7 @@ export function EditorBubbleMenu({ editor, kind, suppressed = false, onCiteParag
   return (
     <BubbleMenu
       editor={editor}
+      shouldShow={showForText}
       // 卸载会注销插件、重建全部 plugin view，连带关闭刚打开的补全菜单并丢失焦点。
       style={{ display: suppressed ? 'none' : undefined }}
       className="flex items-center gap-0.5 rounded-lg border border-border bg-background p-1 shadow-lg"
@@ -128,6 +151,62 @@ export function EditorBubbleMenu({ editor, kind, suppressed = false, onCiteParag
           </button>
         );
       })}
+    </BubbleMenu>
+  );
+}
+
+// ── 图片、公式：点选后出的删除条 ─────────────────────────────────────────────
+
+/** 点选后能整块删的东西 → 删完提示里怎么称呼它 */
+const MEDIA_LABEL: Record<string, string> = {
+  image: '图片',
+  mathInline: '公式',
+  mathBlock: '公式',
+};
+
+function selectedMedia(editor: Editor): string | null {
+  const { selection } = editor.state;
+  return selection instanceof NodeSelection ? MEDIA_LABEL[selection.node.type.name] ?? null : null;
+}
+
+const showForMedia: ShouldShow = props => {
+  const { selection } = props.state;
+  return selection instanceof NodeSelection && selection.node.type.name in MEDIA_LABEL && hasFocus(props);
+};
+
+/**
+ * 点选图片 / 公式时浮出的小条，只有「删除」：这类东西没有字可选，光靠 ⌫ 用户不知道能删。
+ * 删完给一条可撤销的提示，撤销就是编辑器自己的 undo（与 ⌘Z 同一条历史）。
+ */
+export function MediaBubbleMenu({ editor }: { editor: Editor | null }) {
+  if (!editor || !editor.isEditable) return null;
+
+  const remove = () => {
+    const label = selectedMedia(editor);
+    if (!label || !editor.chain().focus().deleteSelection().run()) return;
+    toast(`已删除${label}`, {
+      action: { label: '撤销', onClick: () => { if (!editor.isDestroyed) editor.chain().focus().undo().run(); } },
+    });
+  };
+
+  return (
+    <BubbleMenu
+      editor={editor}
+      pluginKey="mediaBubbleMenu"
+      shouldShow={showForMedia}
+      className="flex items-center rounded-lg border border-border bg-background p-1 shadow-lg"
+    >
+      <button
+        type="button"
+        title="删除（⌘Z 可撤销）"
+        aria-label="删除"
+        onMouseDown={e => e.preventDefault()}
+        onClick={remove}
+        className="flex h-6 items-center gap-1 rounded-md px-2 text-xs text-danger transition-colors hover:bg-danger/10"
+      >
+        <Trash2 className="size-3" />
+        删除
+      </button>
     </BubbleMenu>
   );
 }

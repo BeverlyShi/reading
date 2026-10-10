@@ -3,32 +3,31 @@ import { List } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
-import { DOC, DOC_CARD } from './DocCard';
-import { TopicDocumentOutline } from './TopicDocumentOutline';
+import { DOC, DOC_CARD, outlineDocWidth, outlineGrid } from './DocCard';
+import { CollapsibleOutline, TopicDocumentOutline } from './TopicDocumentOutline';
 
 /**
  * 目录与正文同处布局流；开关只改变列宽，保留编辑器实例。
  *
- * 给了 outlineOpen 就是主题工作区：目录开关在工作区头部（受控），正文是文档卡片（.doc-card，最大宽 760），
- * 目录打开时并排在卡片右边。没给则保留自带「目录」按钮的老版面（窄屏堆叠布局用）。
+ * 给了 outline 就是主题工作区：正文铺白、不套外框（.doc-card 只剩版心，最大宽 760），右边并排一列可收起的目录
+ * （开合由外壳记）；outline 给 null = 没有正文可提取（主题没有研究笔记），不出目录。
+ * 不给则保留自带「目录」按钮的老版面（窄屏堆叠布局用）。
  */
-export function TopicDocumentLayout({ header, scrollRef, compact, outlineOpen, children }: {
+export function TopicDocumentLayout({ header, scrollRef, compact, outline, children }: {
   header: ReactNode;
   scrollRef: RefObject<HTMLDivElement | null>;
   compact?: boolean;
-  outlineOpen?: boolean;
+  outline?: { open: boolean; onToggle: () => void } | null;
   children: ReactNode;
 }) {
   const [ownOpen, setOwnOpen] = useState(false);
   const [body, setBody] = useState<HTMLDivElement | null>(null);
   const outlineId = useId();
-  const controlled = outlineOpen !== undefined;
-  const open = controlled ? outlineOpen : ownOpen;
 
-  if (controlled) {
+  if (outline !== undefined) {
     return (
-      <div className={cn(DOC, open && 'max-w-[1000px]')}>
-        <div className={cn('grid items-start', open ? 'grid-cols-[minmax(0,1fr)_clamp(140px,22%,220px)] gap-4 xl:gap-8' : 'grid-cols-[minmax(0,1fr)]')}>
+      <div className={cn(DOC, outline && outlineDocWidth(outline.open))}>
+        <div className={outline ? outlineGrid(outline.open) : 'grid grid-cols-[minmax(0,1fr)] items-start'}>
           <div data-doc-card="" className={DOC_CARD}>
             {header}
             <div
@@ -38,9 +37,9 @@ export function TopicDocumentLayout({ header, scrollRef, compact, outlineOpen, c
               {children}
             </div>
           </div>
-          {open && (
+          {outline && (
             <aside id={outlineId} className="sticky top-0 min-w-0">
-              <TopicDocumentOutline body={body} scrollRef={scrollRef} />
+              <CollapsibleOutline body={body} scrollRef={scrollRef} open={outline.open} onToggle={outline.onToggle} />
             </aside>
           )}
         </div>
@@ -48,6 +47,7 @@ export function TopicDocumentLayout({ header, scrollRef, compact, outlineOpen, c
     );
   }
 
+  const open = ownOpen;
   return (
     <div className={cn('mx-auto w-full', compact ? 'pt-3' : 'pt-5 xl:pt-8', open ? 'max-w-[1000px]' : 'max-w-[800px]')}>
       <div className="sticky top-0 z-10 mb-3 flex min-h-10 items-center justify-end gap-3 bg-background py-1">

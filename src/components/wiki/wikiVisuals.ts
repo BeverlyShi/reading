@@ -7,6 +7,7 @@
 
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
 import type { RelationKind } from '@/services/wiki/localGraph';
+import type { RelationMapNodeType } from '@/services/wiki/relationMapTypes';
 import type { PageReviewState } from '@/services/wiki/reviewEngine';
 import type { WikiPageType } from '@/services/wiki/wikiIndex';
 
@@ -50,7 +51,7 @@ export const TYPE_META: Record<WikiPageType, { label: string; dot: string; tile:
   excerpt: { label: '摘录', dot: 'bg-type-epub', tile: 'bg-type-epub/12 text-type-epub' },
   concept: { label: '概念', dot: 'bg-type-article', tile: 'bg-type-article/12 text-type-article' },
   entity: { label: '实体', dot: 'bg-type-video', tile: 'bg-type-video/12 text-type-video' },
-  output: { label: '主题页', dot: 'bg-primary', tile: 'bg-primary/10 text-primary', square: true },
+  output: { label: '主题总结', dot: 'bg-primary', tile: 'bg-primary/10 text-primary', square: true },
 };
 
 /** 类型色点的完整类名：四类知识页是圆点，输出页是方块。各屏的色点都从这里取 */
@@ -67,3 +68,19 @@ export const EDGE_STYLE: Record<RelationKind, { stroke: string; width: number; d
   conflict: { stroke: 'var(--danger)', width: 1.5 },
   link: { stroke: 'var(--canvas-edge)', width: 1 },
 };
+
+export type MapCategoryKey = 'book' | 'summary' | 'concept' | 'entity' | 'excerpt' | 'question';
+
+/** 知识库地图里用户看到的六类：内容总结与主题总结合成「总结」，其余一一对应。顺序即筛选 chip 的顺序 */
+export const MAP_CATEGORIES: { key: MapCategoryKey; label: string; types: RelationMapNodeType[] }[] = [
+  { key: 'book', label: '原文', types: ['book'] },
+  { key: 'summary', label: '总结', types: ['source', 'output'] },
+  { key: 'concept', label: '概念', types: ['concept'] },
+  { key: 'entity', label: '实体', types: ['entity'] },
+  { key: 'excerpt', label: '摘录', types: ['excerpt'] },
+  { key: 'question', label: '主题', types: ['question'] },
+];
+
+export function mapCategoryOf(type: RelationMapNodeType): (typeof MAP_CATEGORIES)[number] {
+  return MAP_CATEGORIES.find(category => category.types.includes(type))!;
+}

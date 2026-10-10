@@ -1,6 +1,7 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getBookDigests, type BookDigest } from '@/services/bookService';
+import { topicMembers } from '@/services/wiki/topicRegions';
 import { buildWikiIndex, emptyWikiIndex, type WikiIndex } from '@/services/wiki/wikiIndex';
 import { __resetWikiIndexScheduling, useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
@@ -154,5 +155,30 @@ describe('useRelationMap · 数据完整性与异步书名', () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     const books = result.current.graph.nodes.filter(node => node.type === 'book');
     expect(books.map(node => [node.title, node.available])).toEqual([['书一', true], ['书二', true], ['书三', true]]);
+  });
+
+  it('原文放进另一个主题（索引刷新出新的 book_ids）：图跟着重建，两个主题区域都收下这本书', async () => {
+    const topics = (second: string[]) => buildWikiIndex({
+      listTree: async () => ['questions/甲.md', 'questions/乙.md'].map(relPath => ({ relPath, name: relPath.split('/')[1], isDir: false })),
+      readFile: async rel => (rel === 'questions/甲.md'
+        ? '---\nstatus: 未解答\nbook_ids: [b1]\n---\n'
+        : `---\nstatus: 未解答\nbook_ids: [${second.join(', ')}]\n---\n`),
+    });
+    vi.mocked(getBookDigests).mockResolvedValue([digest('b1', '书一')]);
+    ready(await topics([]));
+    // 与 WikiPage → WikiPageShell 同一条链：图吃的是索引 store 里的那份索引
+    const { result } = renderHook(() => useRelationMap(useWikiIndexStore(s => s.index)));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const bookEdge = () => result.current.graph.edges.some(edge => edge.relations.some(relation =>
+      relation.kind === 'book' && relation.source === 'page:questions/乙.md' && relation.target === 'book:b1'));
+    expect(bookEdge()).toBe(false);
+    expect(topicMembers(result.current.graph).get('page:questions/乙.md')?.has('book:b1')).toBe(false);
+
+    const next = await topics(['b1']);
+    act(() => ready(next));
+    expect(bookEdge()).toBe(true);
+    const members = topicMembers(result.current.graph);
+    expect(members.get('page:questions/甲.md')?.has('book:b1')).toBe(true);
+    expect(members.get('page:questions/乙.md')?.has('book:b1')).toBe(true);
   });
 });

@@ -7,6 +7,8 @@
  * 认不出的语法仍以源码块的样子待着，能改、能删、存回去一个字节不差（见往返测试）。
  * 批 2b 起输入 `[[` 弹页面补全（见 wikiLinkSuggestion），行首输入 `/` 弹块菜单（见 slashMenu）。
  * 批 3 起页面打开就是这个编辑器，所以不抢光标——点哪儿光标落哪儿，只想读的人不会被打扰。
+ * 整块的东西各有自己的浮层：表格出行列抓手、选中行列格子才出工具条（TableControls），图片公式点选出删除条
+ * （MediaBubbleMenu）；选中文字的气泡菜单只管字，三者不叠在一起。
  *
  * 段落引用在这里接两头：复制时给源段落补块 id 并往剪贴板多塞一份私有数据，跨页面粘贴一律落成
  * 正文 + 句尾角标（造节点的纯函数在 refClipboard）——复制的粒度不该决定粘出来的形状。
@@ -24,6 +26,7 @@ import type { EditorView } from '@tiptap/pm/view';
 import { toast } from 'sonner';
 import { isListBlock, newBlockId } from '@/services/wiki/blockIds';
 import { useWikiStore } from '@/stores/wikiStore';
+import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { docToMarkdown, markdownToDoc } from '@/services/wiki/markdownRoundtrip';
 import {
   REF_CLIPBOARD_MIME,
@@ -42,14 +45,26 @@ import { bookIdFromTarget } from '@/services/wiki/bookReference';
 import type { WikiPage, WikiPageType } from '@/services/wiki/wikiIndex';
 import { wikiEditorExtensions } from './wikiEditorExtensions';
 import { createWikiLinkSuggestion } from './wikiLinkSuggestion';
-import type { ReferenceLibrary } from './wikiLinkCandidates';
+import { inferTopicRel, type ReferenceLibrary } from './wikiLinkCandidates';
 import { createSlashMenu, type SlashKind } from './slashMenu';
 import { listTypeInputRules } from './listTypeInputRules';
-import { EditorBubbleMenu } from './EditorBubbleMenu';
+import { EditorBubbleMenu, MediaBubbleMenu } from './EditorBubbleMenu';
+import { TableControls } from './TableControls';
+import { TableKeys } from './tableActions';
 import { CiteParagraphPicker, type CiteMode } from './CiteParagraphPicker';
 import { excerptFromTarget, persistBlockIdsFromReadOnly, registerWikiEditor, type CiteTarget, type ReadOnlyStamp } from './citeSource';
 import type { OpenBook, OpenPeek } from './peekContext';
 import { WikiEditorProvider } from './wikiEditorContext';
+
+/**
+ * 书库 store 连着解析器与 pdfjs，静态引进来会让每个挂编辑器的地方都背上它（测试环境更是直接加载失败）。
+ * 可编辑的编辑器挂载时异步取一次模块：App 启动时早已加载过，这里拿到的就是现成的那一份。
+ */
+let bookStoreModule: typeof import('@/stores/bookStore') | null = null;
+function preloadBookStore(): void {
+  if (bookStoreModule) return;
+  import('@/stores/bookStore').then(module => { bookStoreModule = module; }).catch(() => {});
+}
 
 /** 定位到某一段时的高亮：只加在 DOM 上，1.5 秒后自己撤掉，不进文档 */
 const LOCATE_HIGHLIGHT = ['bg-warning/20', 'rounded', 'transition-colors'];
@@ -235,7 +250,7 @@ export interface WikiEditorHandle {
   insertWikiLink: (title: string, alias?: string) => void;
 }
 
-export function WikiEditor({ body = '', onChange, document, onDocumentChange, readOnly = false, citable = true, names, rel, fromType, onOpenPage, onOpenBook, library, onSuggestingChange, kind = 'wiki', locate, onLocated, editorRef, focusEnd = false, onFocusedEnd }: {
+export function WikiEditor({ body = '', onChange, document, onDocumentChange, readOnly = false, citable = true, names, rel, fromType, onOpenPage, onOpenBook, library, getTopicRel, onSuggestingChange, kind = 'wiki', locate, onLocated, editorRef, focusEnd = false, onFocusedEnd }: {
   /** 初始正文（已剥掉 frontmatter）。换页面/换编辑模式时由 key 强制重建，不做受控同步 */
   body?: string;
   /** 每次改动回调一次最新正文 markdown，外壳拿它判断脏与保存 */
@@ -252,7 +267,10 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
   fromType?: WikiPageType;
   onOpenPage: OpenPeek;
   onOpenBook?: OpenBook;
+  /** `[[` 补全的书库与索引：不给就现取全局书库与全库索引（见下方 getLibrary），给了以它为准（主题页带草稿索引） */
   library?: ReferenceLibrary;
+  /** 当前所在主题（主题工作区里由外壳给）：补全据此出「本主题」一组；不给或取不到就从当前页推 */
+  getTopicRel?: () => string | undefined;
   /** `[[` 补全与 `/` 菜单开/关：外层据此暂缓自动保存 */
   onSuggestingChange?: (active: boolean) => void;
   /** 编辑的是 wiki 正文还是输出文档：影响 `/` 菜单给哪几项 */
@@ -281,6 +299,8 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
   pagesRef.current = useMemo(() => [...new Map([...names.values()].flat().map(page => [page.rel, page])).values()], [names]);
   const libraryRef = useRef(library);
   libraryRef.current = library;
+  const topicGetterRef = useRef(getTopicRel);
+  topicGetterRef.current = getTopicRel;
   const suggestingRef = useRef(onSuggestingChange);
   suggestingRef.current = onSuggestingChange;
   // 同一个信号两处用：外层据此暂缓自动保存，选中文字的气泡菜单据此让位（两个弹层不叠一起）
@@ -289,11 +309,14 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
     setSuggesting(active);
     suggestingRef.current?.(active);
   };
+  // 补全不靠调用方传不传 library：没传就在弹出那一刻现取全局书库与全库索引，不订阅、不引起重渲染
+  const getLibrary = (): ReferenceLibrary => libraryRef.current
+    ?? { books: bookStoreModule?.useBookStore.getState().books ?? [], index: useWikiIndexStore.getState().index };
   const [suggestion] = useState(() => createWikiLinkSuggestion(
-    () => pagesRef.current,
+    getLibrary,
     notifySuggesting,
-    () => libraryRef.current,
     () => relRef.current,
+    () => topicGetterRef.current?.() ?? inferTopicRel(getLibrary().index, relRef.current),
   ));
 
   // 同样现取：kind 变了不该把编辑器连同文档一起重建
@@ -333,6 +356,7 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
       suggestion,
       slashMenu,
       listTypeInputRules,
+      TableKeys,
       Placeholder.configure({ placeholder: '写点什么…' }),
     ],
     content: initialDoc,
@@ -358,6 +382,8 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
     },
   });
   instanceRef.current = editor;
+  // 正文那一栏：表格浮层的定位容器，挂好了才量得出位置，所以用 state 不用 ref
+  const [columnEl, setColumnEl] = useState<HTMLDivElement | null>(null);
 
   // 别处（输出页的「引用段落」）要给这一页的某一段现打块 id 时得先找到这只编辑器：
   // 直接写盘会被这里的自动保存原样冲掉（见 citeSource）
@@ -365,6 +391,10 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
     if (!editor || readOnly) return;
     return registerWikiEditor(rel, editor);
   }, [editor, rel, readOnly]);
+
+  useEffect(() => {
+    if (!readOnly && !library) preloadBookStore();
+  }, [readOnly, library]);
 
   /** 搜索器挑完了：引用块整块落下，角标只添在选区末尾（选中的字一个都不改） */
   const insertCite = (target: CiteTarget) => {
@@ -433,7 +463,8 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
 
   return (
     <div data-slot="wiki-editor" className={readOnly ? '' : 'h-full overflow-y-auto px-6 py-5'}>
-      <div className="max-w-[720px] mx-auto">
+      {/* relative：表格的工具条与行列抓手按这一层定位，随正文一起滚（见 TableControls） */}
+      <div ref={setColumnEl} className="relative max-w-[720px] mx-auto">
         {/* NodeView 走 portal 挂在这棵树上，context 因此能继承下去 */}
         <WikiEditorProvider value={context}>
           <EditorBubbleMenu
@@ -442,7 +473,9 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
             suppressed={suggesting || cite !== null}
             onCiteParagraph={() => requestCite('inline')}
           />
+          <MediaBubbleMenu editor={editor} />
           <EditorContent editor={editor} />
+          {!readOnly && <TableControls editor={editor} container={columnEl} />}
           {cite && (
             <CiteParagraphPicker
               pages={pagesRef.current}

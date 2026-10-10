@@ -5,15 +5,15 @@ import { SettingsContent } from '@/components/SettingsContent';
 import { PlainTextReader } from '@/components/PlainTextReader';
 import { PdfReader } from '@/components/PdfReader';
 import { ArticleReader } from '@/components/ArticleReader';
-import { BookInfoBar } from '@/components/materials/BookInfoBar';
 import { SelectionOverlay } from './SelectionOverlay';
 import { EmbeddedToolbar } from './EmbeddedToolbar';
+import { ReaderDocHead } from './ReaderDocHead';
 import type { ReaderViewProps } from '../viewTypes';
 
 /**
  * PDF / 文章 / 纯文本分支。整屏时顶栏是 App 那条常驻的，本视图什么都不往它右侧投——
  * 文章的设置面板受控渲染在这儿，入口收在承载页的「···」→ 阅读设置。
- * 嵌入时设置进自己的顶部工具行；资料信息条文章放正文顶部（随正文滚），其余放工具行左侧。
+ * 嵌入时设置进自己的顶部工具行；文档头（书名 + 作者 · 格式 · 所在主题）放进正文的滚动容器顶上，随正文滚走。
  */
 export function NonEpubReaderView({ vm }: ReaderViewProps) {
   const { book, embedded } = vm;
@@ -50,7 +50,6 @@ export function NonEpubReaderView({ vm }: ReaderViewProps) {
     <div className="flex flex-col h-full bg-background text-foreground">
       {embedded ? (
         <EmbeddedToolbar
-          info={book.format === 'article' ? undefined : <BookInfoBar book={book} variant="inline" />}
           actions={articleSettings || undefined}
           onOpenFullScreen={vm.openFullScreen}
         />
@@ -67,6 +66,7 @@ export function NonEpubReaderView({ vm }: ReaderViewProps) {
               book={book}
               onProgress={vm.handleNonEpubProgress}
               onSelect={vm.handleSelected}
+              header={embedded ? <ReaderDocHead book={book} embedded={embedded} className="px-2 pt-4" /> : undefined}
             />
           )}
           {book.format === 'article' && (
@@ -76,7 +76,7 @@ export function NonEpubReaderView({ vm }: ReaderViewProps) {
               settings={vm.readerSettings}
               onProgress={vm.handleNonEpubProgress}
               onSelect={vm.handleSelected}
-              header={embedded ? <BookInfoBar book={book} className="mb-6" /> : undefined}
+              header={embedded ? <ReaderDocHead book={book} embedded={embedded} /> : undefined}
             />
           )}
           {book.format !== 'pdf' && book.format !== 'article' && (

@@ -293,7 +293,7 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
     // 翻篇快捷键才有地方接得住。放进主题弹窗摆在这块外面：弹窗里的方向键不该翻篇。
     <>
     <div ref={paneRef} tabIndex={-1} onKeyDown={handleKeyDown} className="flex min-h-0 flex-1 flex-col outline-none">
-      <div data-tauri-drag-region className="mb-3 flex min-h-9 shrink-0 items-center gap-3">
+      <div data-tauri-drag-region="deep" className="mb-3 flex min-h-9 shrink-0 items-center gap-3">
         <Breadcrumb
           className="flex-1"
           items={[

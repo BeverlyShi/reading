@@ -321,7 +321,7 @@ describe('第 2 档 · 邻域子图', () => {
     const failure = await getRelationMap({ center: '未命名' }, twinDeps)
       .catch(error => error as Error) as Error;
     expect(failure).toBeInstanceOf(McpToolError);
-    expect(failure.message).toContain('「未命名」匹配到 2 张主题页，请让用户选');
+    expect(failure.message).toContain('「未命名」匹配到 2 篇主题总结，请让用户选');
     expect(failure.message).toContain(
       '① 未命名文档 · 属于 Harness 主题 · 关联了《工具描述即提示词》《增强型 LLM》《Anthropic》 等 4 个 · 路径 outputs/未命名文档.md',
     );
@@ -329,7 +329,7 @@ describe('第 2 档 · 邻域子图', () => {
     expect(failure.message).toMatch(/原样填回 center；路径只用于回传，不必念给用户/);
 
     const picked = await around({ center: 'outputs/未命名 2.md' }, twinDeps);
-    expect(picked.center).toMatchObject({ title: '未命名 2', type: '主题页' });
+    expect(picked.center).toMatchObject({ title: '未命名 2', type: '主题总结' });
   });
 
   it('同名同类型且没有关联：列最后修改时间与正文第一句', async () => {
