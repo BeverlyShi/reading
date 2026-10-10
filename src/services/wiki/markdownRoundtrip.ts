@@ -14,6 +14,7 @@ import {
   Extension,
   Node,
   mergeAttributes,
+  textblockTypeInputRule,
   type AnyExtension,
   type JSONContent,
   type MarkdownParseHelpers,
@@ -28,6 +29,7 @@ import { ListItem, TaskItem, TaskList, getListMarker } from '@tiptap/extension-l
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
 import { BLOCK_ID_RE, BLOCK_ID_TAIL, isListBlock } from '@/services/wiki/blockIds';
 import { WIKI_BLOCK_NAMES } from '@/services/wiki/remarkWikiBlocks';
+import { WIKI_LINK_INNER } from '@reading/core/wikiMarkup';
 import { InteractiveModule } from './interactiveModule';
 
 // @tiptap/markdown 序列化文本节点时无条件做两件我们担不起的事：HTML 实体编码（`<` → `&lt;`）
@@ -77,8 +79,9 @@ function matchInlineMath(src: string): string | null {
 }
 
 /** `[[页面]]` / `[[页面|别名]]`：批 1 不渲染，但也不能被 marked 的强调配对拆掉 */
+const WIKI_LINK_AT_START = new RegExp(String.raw`^\[\[${WIKI_LINK_INNER}\]\]`);
 function matchWikiLink(src: string): string | null {
-  const m = /^\[\[[^[\]\n]+\]\]/.exec(src);
+  const m = WIKI_LINK_AT_START.exec(src);
   return m ? m[0] : null;
 }
 
@@ -849,12 +852,31 @@ function isEmptyParagraphMarker(node: JSONContent): boolean {
   return core === EMPTY_PARAGRAPH_MARKDOWN || core === '\u00A0';
 }
 
-/** StarterKit 原样用，只把段落与标题换成带块 id 的那两个 */
+/**
+ * 一级标题归页头的页面名，正文从二级开始：行首打 `# ` 也只出二级标题，`##`–`######` 照常。
+ * 只换输入规则，schema 仍认一级标题——正文中间已有的 `# ` 读写不受影响
+ */
+function withoutH1InputRule(extension: AnyExtension): AnyExtension {
+  return (extension as unknown as {
+    extend: (config: Record<string, unknown>) => AnyExtension;
+  }).extend({
+    addInputRules(this: { type: Parameters<typeof textblockTypeInputRule>[0]['type'] }) {
+      return [1, 2, 3, 4, 5, 6].map(hashes => textblockTypeInputRule({
+        find: new RegExp(`^(#{${hashes}})\\s$`),
+        type: this.type,
+        getAttributes: { level: Math.max(2, hashes) },
+      }));
+    },
+  });
+}
+
+/** StarterKit 原样用，只把段落与标题换成带块 id 的那两个，标题再去掉 `# ` 出一级的输入规则 */
 const WikiStarterKit = StarterKit.extend({
   addExtensions() {
     const children = (this.parent?.() ?? []) as AnyExtension[];
     return children.map(child => (
-      child.name === 'paragraph' || child.name === 'heading' ? withBlockId(child) : child
+      child.name === 'heading' ? withoutH1InputRule(withBlockId(child))
+        : child.name === 'paragraph' ? withBlockId(child) : child
     ));
   },
 });

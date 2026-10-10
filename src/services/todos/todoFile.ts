@@ -19,6 +19,7 @@
 
 import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
+import { WIKI_LINK_INNER } from '@reading/core/wikiMarkup';
 
 /** 待办文件在 wiki 根下的 rel */
 export const TODO_FILE_REL = '待办.md';
@@ -58,7 +59,7 @@ const FENCE = /^[ \t]*(`{3,}|~{3,})/;
 const TASK = /^([-*+])[ \t]+\[([ xX])\](?:[ \t]+(.*?))?[ \t]*$/;
 const TAIL_VIA = /(?:^|[ \t]+)#随主题$/;
 const TAIL_DATE = /(?:^|[ \t]+)✅\uFE0F?[ \t]*(\d{4}-\d{2}-\d{2})$/;
-const TAIL_LINK = /(?:^|[ \t]+)\[\[([^[\]\n]+)\]\]$/;
+const TAIL_LINK = new RegExp(String.raw`(?:^|[ \t]+)\[\[(${WIKI_LINK_INNER})\]\]$`);
 
 /** 一行任务的正文段（复选框之后）：行尾标记各剥一次，顺序不限 */
 function parseBody(body: string): Omit<TodoFields, 'done'> {
