@@ -38,6 +38,7 @@
  * 只读工具不改书库；写工具复用 app 内既有的链路，本文件只做分发与依赖接线。
  */
 
+import { DIGEST_WRITTEN_EVENT } from './digest/digestFile';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import {
@@ -100,9 +101,6 @@ async function noteWikiWrite(root: string, rel: string): Promise<void> {
 }
 
 // ── 信息速递 ───────────────────────────────────────────────────────────────
-
-/** 速递写完广播的事件：订阅页的速递标签据此重读（detail.date = 写的是哪天） */
-export const DIGEST_WRITTEN_EVENT = 'reading:digest-written';
 
 /** 一天的速递全文；文件不在返回 null（读失败但文件在树上的照常抛，同 topicIntro.readTopicIntro） */
 async function readDigestText(root: string, date: string): Promise<string | null> {

@@ -1305,7 +1305,8 @@ describe('动态 · 分批渲染与返回顶部', () => {
     rerender(<InboxPage view="list" {...handlers} />);
     expect(itemIds()).toHaveLength(100);
     expect(scroller().scrollTop).toBe(0);
-  });
+    // 250 行来回重渲染四次，机器忙时会擦着默认 5 秒的线，放宽
+  }, 15_000);
 
   it('不支持 IntersectionObserver 时不分批，直接全画', () => {
     vi.unstubAllGlobals();
