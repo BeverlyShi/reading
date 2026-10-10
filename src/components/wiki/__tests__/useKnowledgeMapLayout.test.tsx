@@ -1,7 +1,9 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GraphPositions, RelationMap } from '@/services/wiki/relationMapTypes';
-const storage = vi.hoisted(() => ({ readKnowledgeLayout: vi.fn(), saveKnowledgeLayout: vi.fn() }));
+const storage = vi.hoisted(() => ({
+  readKnowledgeLayout: vi.fn(), saveKnowledgeLayout: vi.fn(), readKnowledgeGroups: vi.fn(), saveKnowledgeGroups: vi.fn(),
+}));
 vi.mock('@/services/wiki/knowledgeMapStorage', () => storage);
 import { useKnowledgeMapLayout } from '../useKnowledgeMapLayout';
 
@@ -21,6 +23,8 @@ describe('整库地图异步布局', () => {
     vi.stubGlobal('Worker', FakeWorker);
     storage.readKnowledgeLayout.mockReset().mockResolvedValue({});
     storage.saveKnowledgeLayout.mockReset().mockResolvedValue(undefined);
+    storage.readKnowledgeGroups.mockReset().mockResolvedValue({ 'page:x': 'unclassified' });
+    storage.saveKnowledgeGroups.mockReset().mockResolvedValue(undefined);
   });
   afterEach(() => vi.unstubAllGlobals());
 
@@ -75,5 +79,41 @@ describe('整库地图异步布局', () => {
     act(() => FakeWorker.instances[0].onmessage?.({ data: { 'page:x': { x: 2, y: 3 }, 'page:new': { x: 90, y: 10 } } }));
     expect(hook.result.current.positions).toEqual({ 'page:x': { x: 70, y: 80 }, 'page:new': { x: 90, y: 10 } });
     await waitFor(() => expect(storage.saveKnowledgeLayout).toHaveBeenLastCalledWith('/a', { 'page:x': { x: 70, y: 80 }, 'page:new': { x: 90, y: 10 } }, ['page:x', 'page:new'], true));
+  });
+
+  it('节点从未归类加入主题：丢掉旧坐标重新布局；组没变的节点坐标保持', async () => {
+    const node = (id: string, type: RelationMap['nodes'][number]['type']) => ({ id, title: id, type, summary: '', available: true, outputCitations: 0 });
+    const contains = (book: string) => ({
+      id: `page:t-${book}`, source: 'page:t', target: book, conflict: false,
+      relations: [{ source: 'page:t', target: book, kind: 'book' as const }],
+    });
+    const nodes = [node('page:t', 'question'), node('book:b', 'book'), node('book:c', 'book')];
+    const before: RelationMap = { nodes, edges: [contains('book:c')] };
+    const after: RelationMap = { nodes, edges: [contains('book:c'), contains('book:b')] };
+    storage.readKnowledgeLayout.mockResolvedValue({ 'page:t': { x: 100, y: 100 }, 'book:b': { x: 2, y: 3 }, 'book:c': { x: 90, y: 90 } });
+    storage.readKnowledgeGroups.mockResolvedValue({ 'book:b': 'unclassified', 'book:c': 'member:page:t' });
+    const hook = renderHook(({ data }) => useKnowledgeMapLayout('/a', data, true, false), { initialProps: { data: before } });
+    await waitFor(() => expect(hook.result.current.busy).toBe(false));
+    expect(FakeWorker.instances).toHaveLength(0);
+
+    hook.rerender({ data: after });
+    await waitFor(() => expect(FakeWorker.instances).toHaveLength(1));
+    const sent = FakeWorker.instances[0].postMessage.mock.calls[0][0].positions as GraphPositions;
+    expect(sent['book:b']).toBeUndefined();
+    expect(sent['book:c']).toEqual({ x: 90, y: 90 });
+    act(() => FakeWorker.instances[0].onmessage?.({ data: { 'page:t': { x: 100, y: 100 }, 'book:b': { x: 60, y: 70 }, 'book:c': { x: 90, y: 90 } } }));
+    expect(hook.result.current.positions['book:b']).toEqual({ x: 60, y: 70 });
+    expect(hook.result.current.positions['book:c']).toEqual({ x: 90, y: 90 });
+    await waitFor(() => expect(storage.saveKnowledgeGroups).toHaveBeenLastCalledWith(
+      '/a', { 'book:b': 'member:page:t', 'book:c': 'member:page:t' }, ['book:b', 'book:c', 'page:t'], true,
+    ));
+  });
+
+  it('升级后第一次没有旧组：不是主题成员的节点重排，成员保留坐标', async () => {
+    storage.readKnowledgeLayout.mockResolvedValue({ 'page:x': { x: 2, y: 3 } });
+    storage.readKnowledgeGroups.mockResolvedValue({});
+    renderHook(() => useKnowledgeMapLayout('/a', graph, true, false));
+    await waitFor(() => expect(FakeWorker.instances).toHaveLength(1));
+    expect(FakeWorker.instances[0].postMessage.mock.calls[0][0].positions).toEqual({});
   });
 });

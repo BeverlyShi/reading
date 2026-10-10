@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const db = vi.hoisted(() => ({ select: vi.fn(), execute: vi.fn() }));
 vi.mock('@/services/db', () => ({ getDb: async () => db }));
-import { mergeKnowledgeLayout, parseKnowledgeLayouts, readKnowledgeLayout, saveKnowledgeLayout } from '../knowledgeMapStorage';
+import {
+  mergeKnowledgeLayout, parseKnowledgeGroups, parseKnowledgeLayouts, readKnowledgeGroups, readKnowledgeLayout, saveKnowledgeGroups, saveKnowledgeLayout,
+} from '../knowledgeMapStorage';
 
 describe('整库地图坐标持久化', () => {
   let stored: string | null;
@@ -39,5 +41,26 @@ describe('整库地图坐标持久化', () => {
     expect(db.execute).not.toHaveBeenCalled();
     expect(() => parseKnowledgeLayouts('{oops')).toThrow();
     expect(() => parseKnowledgeLayouts('{"/a":{"x":{"x":null,"y":0}}}')).toThrow();
+  });
+});
+
+describe('整库地图归属组持久化', () => {
+  let rows: Record<string, string>;
+  beforeEach(() => {
+    rows = {};
+    db.select.mockReset().mockImplementation(async (_sql, args) => rows[args[0]] === undefined ? [] : [{ value: rows[args[0]] }]);
+    db.execute.mockReset().mockImplementation(async (_sql, args) => { rows[args[0]] = args[1]; });
+  });
+
+  it('与坐标分开存、按根目录隔离，完整读取时清理失效节点', async () => {
+    await Promise.all([
+      saveKnowledgeLayout('/a', { 'page:x': { x: 1, y: 2 } }, ['page:x'], true),
+      saveKnowledgeGroups('/a', { 'page:x': 'member:page:t', 'page:gone': 'between' }, ['page:x'], true),
+      saveKnowledgeGroups('/b', { 'page:y': 'unclassified' }, ['page:y'], false),
+    ]);
+    expect(await readKnowledgeLayout('/a')).toEqual({ 'page:x': { x: 1, y: 2 } });
+    expect(await readKnowledgeGroups('/a')).toEqual({ 'page:x': 'member:page:t' });
+    expect(await readKnowledgeGroups('/b')).toEqual({ 'page:y': 'unclassified' });
+    expect(() => parseKnowledgeGroups('{"/a":{"x":1}}')).toThrow();
   });
 });

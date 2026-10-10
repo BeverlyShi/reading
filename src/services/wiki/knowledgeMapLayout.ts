@@ -6,8 +6,11 @@ import type { GraphPoint, GraphPositions } from './relationMapTypes';
 import { orphanZoneRect, rectsIntersect, regionAnchor, topicRegionRect } from './topicRegions';
 
 export interface KnowledgeLayoutInput {
-  /** 要摆的节点（不含主题、不含卫星）。cluster = 归属的主题 id（regionAssignment 给的）；没有 = 自由节点；orphan = 孤立节点（orphanNodes 给的） */
-  nodes: Array<{ id: string; width: number; height: number; cluster?: string; orphan?: boolean }>;
+  /**
+   * 要摆的节点（不含主题、不含卫星），口径来自 mapPlacement：cluster = 归属的主题 id；near = 贴靠的主题 id（贴在框上下的沟槽里）；
+   * unclassified = 收进「未归类」网格；都没有 = 跨主题的自由节点，停在框与框之间
+   */
+  nodes: Array<{ id: string; width: number; height: number; cluster?: string; near?: string; unclassified?: boolean }>;
   /** 全部主题（含没有成员的空主题），id = 主题节点 id */
   clusters: Array<{ id: string }>;
   /** 节点之间 / 节点与主题之间 / 主题之间的边（调用方已过滤掉卫星相关的边） */
@@ -241,8 +244,24 @@ export function calculateKnowledgeLayout({ nodes: rawNodes, clusters: rawCluster
     order = connectivityOrder(clusterIds, size, cross);
   }
 
-  // 孤立节点（含没有任何邻居的自由节点）先排网格，围成「未归类」卡，作为流里的最后一张
-  const orphans = nodes.filter(n => !clusterOf.has(n.id) && (n.orphan || !neighbors.get(n.id)?.length));
+  // 未归类节点（含没有任何邻居、也不贴靠主题的自由节点）先排网格，围成「未归类」卡，作为流里的最后一张。
+  // 互相连着的挨在一起：按未归类节点之间的连通块分组，块按块内第一个节点的输入顺序排，块内按广度优先
+  const loose = nodes.filter(n => !clusterOf.has(n.id) && (n.unclassified || (!(n.near && clusterSet.has(n.near)) && !neighbors.get(n.id)?.length)));
+  const looseIds = new Set(loose.map(n => n.id));
+  const orphans: LayoutNode[] = [];
+  const queued = new Set<string>();
+  for (const start of loose) {
+    if (queued.has(start.id)) continue;
+    queued.add(start.id);
+    const queue = [start.id];
+    while (queue.length) {
+      const id = queue.shift()!;
+      orphans.push(nodeById.get(id)!);
+      for (const next of neighbors.get(id) ?? []) {
+        if (looseIds.has(next) && !queued.has(next)) { queued.add(next); queue.push(next); }
+      }
+    }
+  }
   let orphanGrid: GraphPoint[] = [];
   let orphanZone: Box | null = null;
   let orphanCard: Card | null = null;
@@ -258,6 +277,7 @@ export function calculateKnowledgeLayout({ nodes: rawNodes, clusters: rawCluster
 
   const result: GraphPositions = {};
   const obstacles: Box[] = [];
+  const rectOf = new Map<string, Box>();
   for (const id of clusterIds) {
     const { rel, rect, card } = packs.get(id)!;
     const dx = card.x - rect.x, dy = card.y - rect.y;
@@ -270,6 +290,7 @@ export function calculateKnowledgeLayout({ nodes: rawNodes, clusters: rawCluster
     const placed = topicRegionRect(points, regionAnchor(card));
     // 主题坐标存落点而不是矩形中心：空主题（或成员被筛掉时）按落点画最小框，框顶才和同一行对齐
     result[id] = regionAnchor(placed);
+    rectOf.set(id, placed);
     obstacles.push(placed);
   }
   if (orphanCard && orphanZone) {
@@ -284,8 +305,21 @@ export function calculateKnowledgeLayout({ nodes: rawNodes, clusters: rawCluster
   if (!free.length) return result;
   const bands = bandsOf(rows);
   const boxOf = (n: LayoutNode, p: GraphPoint): Box => ({ x: p.x - n.width / 2, y: p.y - n.height / 2, width: n.width, height: n.height });
-  const keeps = (n: LayoutNode, p: GraphPoint) => bands.some(b => p.y - n.height / 2 >= b.top && p.y + n.height / 2 <= b.bottom)
-    && !obstacles.some(r => rectsIntersect(boxOf(n, p), r));
+  const nearOf = (n: LayoutNode) => (n.near && clusterSet.has(n.near) ? n.near : undefined);
+  /** 主题框所在行的上下两条沟槽（bands 第 i 条在第 i 行之上） */
+  const adjacentBands = (topic: string) => {
+    const row = rows.findIndex(r => r.top === packs.get(topic)!.card.y);
+    return [bands[row], bands[row + 1]];
+  };
+  const keeps = (n: LayoutNode, p: GraphPoint) => {
+    const inBand = (b: Band) => p.y - n.height / 2 >= b.top && p.y + n.height / 2 <= b.bottom;
+    if (!bands.some(inBand) || obstacles.some(r => rectsIntersect(boxOf(n, p), r))) return false;
+    // 贴靠节点：主题框被流式排版挪走后要跟过去——只认紧挨框的上下沟槽、且横向对着框（两侧各放宽一个节点宽）
+    const near = nearOf(n);
+    if (!near) return true;
+    const rect = rectOf.get(near)!;
+    return adjacentBands(near).some(inBand) && p.x >= rect.x - n.width && p.x <= rect.x + rect.width + n.width;
+  };
   const land = (n: LayoutNode, anchor: GraphPoint): GraphPoint => {
     let best: GraphPoint | null = null;
     let bestDistance = Infinity;
@@ -313,7 +347,9 @@ export function calculateKnowledgeLayout({ nodes: rawNodes, clusters: rawCluster
   while (pending.length) {
     const rest: LayoutNode[] = [];
     for (const n of pending) {
-      const anchor = centroid((neighbors.get(n.id) ?? []).flatMap(other => {
+      const near = nearOf(n);
+      // 贴靠节点的锚点固定是它主题的落点：落进紧挨主题框的沟槽、横向对着框
+      const anchor = near ? result[near] : centroid((neighbors.get(n.id) ?? []).flatMap(other => {
         const c = clusterOf.get(other);
         return c ? [result[c]] : settled.get(other) ?? [];
       }));
