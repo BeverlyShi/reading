@@ -1,0 +1,269 @@
+/**
+ * tools/digest.ts — 信息速递的文件契约与窗口（check_feeds 素材档与 write_feed_digest 共用）。
+ *
+ * 速递是 wiki 根下 `digests/YYYY-MM-DD.md` 的一份纯 Markdown，一天一份，页头固定七个字段：
+ *
+ *   ---
+ *   kind: digest
+ *   date: 2026-10-09
+ *   window_start: 2026-10-08T00:02:11.000Z
+ *   window_end: 2026-10-09T00:01:57.000Z
+ *   generated_at: 2026-10-09T00:03:40.000Z
+ *   generator: claude-scheduled
+ *   edited_by_user: false
+ *   ---
+ *   今日总结段……[[feed:完整 id]]
+ *
+ * `digests/` 不在 wiki 索引的目录表里，地图、搜索、[[ 菜单天然看不到它（见开发方案 §0）。
+ * 正文不含 H1，标题由界面生成；edited_by_user 只由 app 在用户改过之后写成 true，MCP 永远写 false。
+ *
+ * 窗口按**到达时间**切：上一份（日期早于目标日）的 window_end 接着往后，到全部未删除条目里最晚的
+ * fetched_at 为止；没有上一份时往前取 24 小时。历史补抓（发布时间早于窗口起点 48 小时）与已删除的不进素材。
+ *
+ * 全是纯函数，取数在调用方。
+ */
+
+import { firstSentence } from './pickNamed.js';
+import type { McpDigestEntry, McpDigestMeta, McpFeedItem } from './types.js';
+
+/** 速递所在的目录（wiki 根下） */
+export const DIGEST_DIR = 'digests';
+
+const HOUR_MS = 60 * 60 * 1000;
+/** 没有上一份时窗口往前取多久 */
+export const FIRST_WINDOW_MS = 24 * HOUR_MS;
+/** 发布时间早于窗口起点这么久的算历史补抓（新关注一个源时首批拉到的旧文章） */
+export const BACKFILL_MS = 48 * HOUR_MS;
+
+/** 一天的速递在 wiki 根下的 rel */
+export function digestRel(date: string): string {
+  return `${DIGEST_DIR}/${date}.md`;
+}
+
+/** YYYY-MM-DD 且是日历上真有的一天（2026-02-30 不算） */
+export function isDigestDate(text: string): boolean {
+  const matched = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (!matched) return false;
+  const [, year, month, day] = matched.map(Number);
+  const date = new Date(year, month - 1, day);
+  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
+}
+
+/** 本机时区的自然日 YYYY-MM-DD（速递的日期归属） */
+export function localDate(ms: number = Date.now()): string {
+  const date = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+// ── 页头 ────────────────────────────────────────────────────────────────────
+
+const FRONTMATTER = /^---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/;
+
+const unquote = (raw: string) => raw.trim().replace(/^(["'])(.*)\1$/, '$2').trim();
+
+function timeOf(raw: string | undefined): number | null {
+  if (!raw) return null;
+  const ms = Date.parse(raw);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * 读一份速递：页头只认顶格的 `键: 值`（契约里就这七个标量），其余原样当正文。
+ * 没有页头的（用户手动建的、写坏了的）按「没生成过窗口、没编辑过」处理，日期取文件名。
+ */
+export function parseDigestFile(text: string, date: string): { meta: McpDigestMeta; body: string } {
+  const matched = FRONTMATTER.exec(text);
+  const fields = new Map<string, string>();
+  if (matched) {
+    for (const line of matched[1].split(/\r?\n/)) {
+      const kv = /^([A-Za-z_][A-Za-z0-9_]*)[ \t]*:(.*)$/.exec(line);
+      if (kv) fields.set(kv[1], unquote(kv[2]));
+    }
+  }
+  return {
+    meta: {
+      date,
+      windowStart: timeOf(fields.get('window_start')),
+      windowEnd: timeOf(fields.get('window_end')),
+      generatedAt: timeOf(fields.get('generated_at')),
+      generator: fields.get('generator') || null,
+      editedByUser: fields.get('edited_by_user')?.toLowerCase() === 'true',
+    },
+    body: matched ? text.slice(matched[0].length) : text,
+  };
+}
+
+/** 拼一份速递的全文：七个字段的页头 + 正文（MCP 写入一律 edited_by_user: false） */
+export function serializeDigest(
+  meta: { date: string; windowStart: number; windowEnd: number; generatedAt: number; generator: string },
+  body: string,
+): string {
+  const iso = (ms: number) => new Date(ms).toISOString();
+  return [
+    '---',
+    'kind: digest',
+    `date: ${meta.date}`,
+    `window_start: ${iso(meta.windowStart)}`,
+    `window_end: ${iso(meta.windowEnd)}`,
+    `generated_at: ${iso(meta.generatedAt)}`,
+    `generator: ${meta.generator}`,
+    'edited_by_user: false',
+    '---',
+    `${body.trim()}\n`,
+  ].join('\n');
+}
+
+// ── 写作规则（write_feed_digest 校验它们，check_feeds 素材档把摘要交给模型照着写）──
+
+/** 固定节：值得留意、其余 */
+export const WATCH_HEADING = '值得留意';
+export const REST_HEADING = '其余';
+/** 窗口为空时正文只能是这一句 */
+export const EMPTY_DIGEST_TEXT = '今天没有新的动态';
+/** 可见字数上限（角标与标记不算） */
+export const DIGEST_MAX_CHARS = 500;
+/** 值得留意最多几条 */
+export const WATCH_MAX = 3;
+/** 值得留意的三种理由（写给模型看的原样） */
+export const WATCH_REASONS = ['（多个源都在说）', '（与 [[研究主题]] 相邻）', '（知识库里还没有）'];
+
+/** 写作规则摘要：素材档原样交给模型，与 digestRules 的校验一一对应 */
+export const DIGEST_WRITING_RULES: readonly string[] = [
+  '不写一级标题，也不写页头；标题和页头由工具与 app 生成。',
+  '开头先写一段今日总结，再按分类分节：二级标题只能写分类名原文（groups 里的 category），'
+    + `外加两个固定节「${WATCH_HEADING}」「${REST_HEADING}」；不用三级标题，同一分类只写一节。`,
+  '今日总结、分类节、值得留意的每一段 / 每一条列表项都至少带一个出处角标 [[feed:短ID]]，'
+    + '短 ID 照抄 groups 里的 item，只能引用这次列出的条目。',
+  `「${REST_HEADING}」节只写一段话、不用列表，把没展开的条目一句带过，角标可有可无。`,
+  `「${WATCH_HEADING}」最多 ${WATCH_MAX} 条，每条在句末用全角括号写且只写一个理由：${WATCH_REASONS.join('、')}。`,
+  '提到用户的研究主题写成 [[主题名]]（主题名照 topic_intro 里的写）；别的双方括号链接一律不要。',
+  '和某篇主题总结说法相反时写「与《总结名》说法不同」，总结名要真有其篇（可用 browse_topics 查），不确定就别写。',
+  `全文可见字数不超过 ${DIGEST_MAX_CHARS}（角标与 Markdown 记号不算）。`,
+  `窗口里没有条目时只写一句「${EMPTY_DIGEST_TEXT}」。`,
+  '用户编辑过当天的速递就不要再写。',
+];
+
+// ── 窗口 ────────────────────────────────────────────────────────────────────
+
+/** 一份速递覆盖的到达时间区间：左开右闭 (start, end]；start === end 即空窗口 */
+export interface DigestWindow {
+  start: number;
+  end: number;
+}
+
+/**
+ * 上一份：日期**早于**目标日的最新一份（同一天重跑不算），且页头里读得出 window_end——
+ * 读不出来的（用户写坏了页头）接不上窗口，跳过它找再前面一份。
+ */
+export function previousDigest(date: string, digests: readonly McpDigestEntry[]): McpDigestEntry | null {
+  return digests
+    .filter(entry => entry.date < date && entry.meta.windowEnd !== null)
+    .sort((a, b) => b.date.localeCompare(a.date))[0] ?? null;
+}
+
+/**
+ * 窗口：start = 上一份的 window_end，没有上一份时 = end − 24h；
+ * end = 全部未删除条目里最晚的到达时间，比 start 还早（或没有条目）时 end = start。
+ * 从没生成过、库里也一条条目都没有：两头都取此刻，下一份从此刻接着往后。
+ */
+export function resolveDigestWindow(
+  prev: McpDigestEntry | null,
+  latestFetchedAt: number | null,
+  now: number,
+): DigestWindow {
+  if (prev?.meta.windowEnd != null) {
+    const start = prev.meta.windowEnd;
+    return { start, end: latestFetchedAt !== null && latestFetchedAt > start ? latestFetchedAt : start };
+  }
+  if (latestFetchedAt === null) return { start: now, end: now };
+  return { start: latestFetchedAt - FIRST_WINDOW_MS, end: latestFetchedAt };
+}
+
+/** 历史补抓：发布时间存在、且早于窗口起点 48 小时 */
+export function isBackfill(item: McpFeedItem, window: DigestWindow): boolean {
+  return item.publishedAt != null && item.publishedAt < window.start - BACKFILL_MS;
+}
+
+/** 入选条目：start < fetched_at ≤ end、没被删除、不是历史补抓 */
+export function windowItems(items: readonly McpFeedItem[], window: DigestWindow): McpFeedItem[] {
+  return items.filter(item =>
+    item.fetchedAt > window.start
+    && item.fetchedAt <= window.end
+    && item.status !== 'ignored'
+    && !isBackfill(item, window));
+}
+
+// ── 上一份的提要（素材档给模型对照，免得连着两天说同一件事）────────────────
+
+/** 去掉出处角标、把链接换成文字、压成一行 */
+export function digestPlainText(markdown: string): string {
+  return markdown
+    .replace(/\[\[feed:[^\]]*\]\]/gi, '')
+    .replace(/\[\[book:[^\]]*\]\]/gi, '')
+    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2')
+    .replace(/\[\[([^\]]+)\]\]/g, '$1')
+    .replace(/^\s*([-*+]|\d+[.)])\s+/gm, '')
+    .replace(/[*_`~]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * 一份速递的提要：今日总结段（第一个 `## ` 之前的全部）与各节「标题 + 第一句」。
+ * 角标全部去掉——上一份引用的条目这次已经不在窗口里，留着只会让模型照抄。
+ */
+export function digestOutline(body: string): { summary: string; sections: Array<{ heading: string; first: string }> } {
+  const lines = body.split(/\r?\n/);
+  const intro: string[] = [];
+  const sections: Array<{ heading: string; lines: string[] }> = [];
+  for (const line of lines) {
+    const heading = /^##[ \t]+(.+?)[ \t#]*$/.exec(line);
+    if (heading) sections.push({ heading: heading[1].trim(), lines: [] });
+    else if (sections.length) sections[sections.length - 1].lines.push(line);
+    else intro.push(line);
+  }
+  return {
+    summary: digestPlainText(intro.filter(line => !/^#\s/.test(line)).join('\n')),
+    sections: sections.map(section => ({
+      heading: section.heading,
+      first: firstSentence(section.lines.join('\n').replace(/\[\[feed:[^\]]*\]\]/gi, '')),
+    })),
+  };
+}
+
+// ── 主题总结的归属（无头侧扫 `输出/` 时读页头用）──────────────────────────────
+
+/**
+ * 页头 `relations.parent` 的取值（主题名），去掉 `[[ ]]` 与引号。只认顶格的 `relations:` 下面
+ * 缩进的 `parent:`，与前端 frontmatter.parseYamlSubset 同一口径；行内 `[a, b]` 与块状 `- a` 都收。
+ */
+export function parentTopicsOf(text: string): string[] {
+  const matched = FRONTMATTER.exec(text);
+  if (!matched) return [];
+  const lines = matched[1].split(/\r?\n/);
+  const clean = (raw: string) => unquote(raw).replace(/^\[\[(.*)\]\]$/, '$1').split('|')[0].trim();
+  const relationsAt = lines.findIndex(line => /^relations[ \t]*:[ \t]*$/.test(line));
+  if (relationsAt === -1) return [];
+
+  for (let i = relationsAt + 1; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (/^\S/.test(line)) break;
+    const parent = /^([ \t]+)parent[ \t]*:(.*)$/.exec(line);
+    if (!parent) continue;
+    const inline = parent[2].trim();
+    if (inline.startsWith('[') && !inline.startsWith('[[')) {
+      return inline.slice(1, -1).split(',').map(clean).filter(Boolean);
+    }
+    if (inline) return [clean(inline)].filter(Boolean);
+    const names: string[] = [];
+    for (let j = i + 1; j < lines.length; j += 1) {
+      const item = /^[ \t]+-[ \t]*(.*)$/.exec(lines[j]);
+      if (!item) break;
+      const name = clean(item[1]);
+      if (name) names.push(name);
+    }
+    return names;
+  }
+  return [];
+}

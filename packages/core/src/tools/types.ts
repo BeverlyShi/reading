@@ -109,6 +109,19 @@ export interface McpFeed {
   lastFetchedAt?: number | null;
   lastError?: string | null;
   failCount?: number;
+  /** 所属分类（feeds.folder_id → feed_folders.id）；null / 缺席 = 未分类 */
+  folderId?: string | null;
+}
+
+/**
+ * 一个订阅分类（feed_folders 表一行）。界面上叫「分类」，表名沿用文件夹时代的 feed_folders。
+ * 名字不唯一（同名由用户自己分辨），工具按名字认分类时同名的几个当成一个。
+ */
+export interface McpFeedFolder {
+  id: string;
+  name: string;
+  /** 侧栏顺序（feed_folders.sort_order），升序 */
+  position: number;
 }
 
 /** 一条订阅条目（feed_items 表的子集） */
@@ -153,6 +166,35 @@ export interface McpFeedUpdateCount {
    * 与 check_feeds(period=today) 的清单同一口径，概览说「今天 N 条」按 today 查出来就是 N 条
    */
   today: number;
+}
+
+/**
+ * 一份信息速递的页头（wiki 根下 `digests/YYYY-MM-DD.md` 的 frontmatter，契约见 digest.ts）。
+ * 时间在文件里是 ISO 字符串，这里解析成毫秒；读不出来的记 null。
+ */
+export interface McpDigestMeta {
+  /** 这份速递属于哪一天（本机时区的自然日，YYYY-MM-DD） */
+  date: string;
+  windowStart: number | null;
+  /** 这份速递的「数据截至」：下一份的窗口从这里接 */
+  windowEnd: number | null;
+  generatedAt: number | null;
+  /** 'claude-scheduled' | 'manual' | 将来的 'builtin'（core 不枚举） */
+  generator: string | null;
+  /** 用户在 app 里改过这一天的速递：MCP 不再覆盖 */
+  editedByUser: boolean;
+}
+
+/** 一份速递：日期 + 只读出来的页头（正文要时再 readDigest 单取） */
+export interface McpDigestEntry {
+  date: string;
+  meta: McpDigestMeta;
+}
+
+/** 一篇主题总结（`输出/` 下的文档）与它挂在哪几个研究主题下（页头 relations.parent，已去掉 [[ ]]） */
+export interface McpTopicSummary {
+  title: string;
+  topics: string[];
 }
 
 /** 内置精选目录里的一个源（manage_feeds 的 directory 档） */
