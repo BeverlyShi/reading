@@ -1189,7 +1189,8 @@ describe('添加订阅源落到哪个主题', () => {
   });
 });
 
-describe('动态 · 分批渲染与返回顶部', () => {
+// 这组用例要渲染上百条动态再逐批滚动，CI 上单条常跑 3–5s，默认 5s 上限会偶发超时
+describe('动态 · 分批渲染与返回顶部', { timeout: 15000 }, () => {
   /** 打桩的 IntersectionObserver：记下每个观察者，用例里手动报「哨兵进入视野」 */
   class FakeIO {
     static all: FakeIO[] = [];
