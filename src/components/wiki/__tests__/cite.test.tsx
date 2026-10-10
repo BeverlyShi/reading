@@ -6,7 +6,7 @@
  * ② 引用块整块落下，光标落到块**之后**（块常在文末，留在里面就出不来），返回块的起点给闪一下用；
  * ③ 选中一段引用：出处 = 这一页 + 选区起点所在段的块 id（没有就现打进编辑器），正文只是选中的那几个字；
  * ④ 有选取态就插进会话那一篇（不许引回自己），没有就落到菜单选的那篇：开着走编辑器、没开着写盘；
- * ⑤ 来源搜索分「本主题」「全库」，原文只收标签里读得了的格式，内容总结与摘录不进；
+ * ⑤ 来源搜索分「本主题」「全库」，原文只收标签里读得了的格式，摘录不进；
  * ⑥ 只读页的复制带出处时，新打的块 id 照两条路落盘。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -335,7 +335,7 @@ describe('来源搜索', () => {
       'outputs/美债笔记.md': '---\nrelations:\n  parent:\n    - 美债\n---\n\n正文 [[提取练习]]\n',
       'concepts/提取练习.md': '---\ntype: concept\n---\n\n概念正文。\n',
       'entities/英伟达.md': '---\ntype: entity\n---\n\n实体正文。\n',
-      'sources/某书.md': '---\ntype: source\nbook_id: b1\n---\n\n内容总结。\n',
+      'excerpts/某书.md': '---\nbook_id: b1\n---\n\n摘录。\n',
     };
     const index = await buildWikiIndex({
       listTree: async () => Object.keys(files).map(relPath => ({ relPath, name: relPath.split('/')[1], isDir: false })),
@@ -349,7 +349,7 @@ describe('来源搜索', () => {
     return { index, books };
   }
 
-  it('本主题在前、全库在后；原文只收读得了的格式，内容总结与正在写的那篇不进', async () => {
+  it('本主题在前、全库在后；原文只收读得了的格式，摘录与正在写的那篇不进', async () => {
     const { index, books } = await library();
     const groups = citeSourceGroups({ index, books, currentRel: 'outputs/美债笔记.md', topicRel: 'questions/美债.md', query: '' });
     expect(groups.map(group => group.label)).toEqual(['本主题', '全库']);
@@ -357,7 +357,7 @@ describe('来源搜索', () => {
     const all = groups.flatMap(group => group.items.map(item => item.rel));
     expect(all).toEqual(expect.arrayContaining(['book:b3', 'concepts/提取练习.md', 'entities/英伟达.md']));
     expect(all).not.toContain('book:b2');
-    expect(all).not.toContain('sources/某书.md');
+    expect(all).not.toContain('excerpts/某书.md');
     expect(all).not.toContain('outputs/美债笔记.md');
     expect(groups[0].items.find(item => item.rel === 'book:b1')?.detail).toBe('原文 · EPUB');
   });
