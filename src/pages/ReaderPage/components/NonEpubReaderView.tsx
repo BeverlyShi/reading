@@ -1,33 +1,22 @@
-import { Settings2 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Sheet, SheetTrigger, SheetContent } from '@/components/ui/sheet';
+import { Sheet, SheetContent } from '@/components/ui/sheet';
 import { SettingsContent } from '@/components/SettingsContent';
 import { PlainTextReader } from '@/components/PlainTextReader';
 import { PdfReader } from '@/components/PdfReader';
 import { ArticleReader } from '@/components/ArticleReader';
 import { SelectionOverlay } from './SelectionOverlay';
-import { EmbeddedToolbar } from './EmbeddedToolbar';
 import { ReaderDocHead } from './ReaderDocHead';
 import type { ReaderViewProps } from '../viewTypes';
 
 /**
- * PDF / 文章 / 纯文本分支。整屏时顶栏是 App 那条常驻的，本视图什么都不往它右侧投——
- * 文章的设置面板受控渲染在这儿，入口收在承载页的「···」→ 阅读设置。
- * 嵌入时设置进自己的顶部工具行；文档头（书名 + 作者 · 格式 · 所在主题）放进正文的滚动容器顶上，随正文滚走。
+ * PDF / 文章 / 纯文本分支。一行文档头（作者 · 格式 · 所在主题 + 设置 / 专注）钉在正文滚动容器上方，
+ * 不随正文滚走；文章的设置面板受控渲染在这儿，入口是文档头的「阅读设置」。PDF / 纯文本没有设置、没有目录。
  */
 export function NonEpubReaderView({ vm }: ReaderViewProps) {
   const { book, embedded } = vm;
 
-  /* 文章的字体 / 字号设置：嵌入时自带齿轮，整屏时没有触发器（由 shell.settingsRef 开） */
+  /* 文章的字体 / 字号设置：受控，由文档头的「阅读设置」打开 */
   const articleSettings = book.format === 'article' && (
     <Sheet open={vm.settingsOpen} onOpenChange={vm.setSettingsOpen}>
-      {embedded && (
-        <SheetTrigger render={
-          <Button variant="ghost" size="icon" className="size-7">
-            <Settings2 className="size-3" />
-          </Button>
-        } />
-      )}
       <SheetContent>
         <SettingsContent
           fontFamily={vm.readerSettings.fontFamily}
@@ -48,14 +37,12 @@ export function NonEpubReaderView({ vm }: ReaderViewProps) {
   return (
     // 阅读栏：尺寸一律撑满父容器
     <div className="flex flex-col h-full bg-background text-foreground">
-      {embedded ? (
-        <EmbeddedToolbar
-          actions={articleSettings || undefined}
-          onOpenFullScreen={vm.openFullScreen}
-        />
-      ) : (
-        articleSettings || null
-      )}
+      <ReaderDocHead
+        book={book}
+        embedded={embedded}
+        onOpenSettings={book.format === 'article' ? () => vm.setSettingsOpen(true) : undefined}
+      />
+      {articleSettings || null}
 
       {/* ── Content area ───────────────────────────────────────────────── */}
       <div ref={vm.contentAreaRef} className="relative flex flex-1 min-h-0 overflow-hidden">
@@ -66,7 +53,6 @@ export function NonEpubReaderView({ vm }: ReaderViewProps) {
               book={book}
               onProgress={vm.handleNonEpubProgress}
               onSelect={vm.handleSelected}
-              header={embedded ? <ReaderDocHead book={book} embedded={embedded} className="px-2 pt-4" /> : undefined}
             />
           )}
           {book.format === 'article' && (
@@ -76,7 +62,6 @@ export function NonEpubReaderView({ vm }: ReaderViewProps) {
               settings={vm.readerSettings}
               onProgress={vm.handleNonEpubProgress}
               onSelect={vm.handleSelected}
-              header={embedded ? <ReaderDocHead book={book} embedded={embedded} /> : undefined}
             />
           )}
           {book.format !== 'pdf' && book.format !== 'article' && (

@@ -1,18 +1,18 @@
 /**
- * 原文标签里的嵌入阅读器外壳：传给 ReaderPage 的参数稳定、「整屏阅读」回调、焦点上报（含 iframe 内按下）。
+ * 原文标签里的嵌入阅读器外壳：传给 ReaderPage 的参数稳定、专注开关回调、焦点上报（含 iframe 内按下）。
  * ReaderPage 整个桩掉，只记下每次渲染拿到的 props。
  */
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ReaderEmbedded, ReaderShell } from '@/types/reader';
+import type { ReaderEmbedded } from '@/types/reader';
 
 const readerStub = vi.hoisted(() => ({
-  calls: [] as Array<{ bookId: string; shell: ReaderShell; active?: boolean; embedded?: ReaderEmbedded }>,
+  calls: [] as Array<{ bookId: string; active?: boolean; embedded: ReaderEmbedded }>,
 }));
 
 vi.mock('@/pages/ReaderPage', () => ({
-  ReaderPage: (props: { bookId: string; shell: ReaderShell; active?: boolean; embedded?: ReaderEmbedded }) => {
+  ReaderPage: (props: { bookId: string; active?: boolean; embedded: ReaderEmbedded }) => {
     readerStub.calls.push(props);
     return (
       <div data-testid="reader" data-active={String(props.active)}>
@@ -45,32 +45,35 @@ describe('EmbeddedBookReader', () => {
     expect(canReadInTab('transcript')).toBe(false);
   });
 
-  it('沿用原文卡片的标记，嵌入模式挂阅读器；shell 与 embedded 跨渲染是同一个引用，整屏阅读调最新的 onRead', () => {
+  it('沿用原文卡片的标记，嵌入模式挂阅读器；embedded 跨渲染是同一个引用，⤢ 调最新的 onToggleFocus', () => {
     const first = vi.fn();
-    const { rerender } = render(<EmbeddedBookReader bookId="b1" active onFocusIn={vi.fn()} onRead={first} />);
+    const { rerender } = render(<EmbeddedBookReader bookId="b1" active onFocusIn={vi.fn()} onToggleFocus={first} />);
     const article = screen.getByRole('article', { name: '原文' });
     expect(article).toHaveAttribute('data-peek', 'book:b1');
     expect(screen.getByTestId('reader')).toHaveAttribute('data-active', 'true');
 
     const latest = vi.fn();
-    rerender(<EmbeddedBookReader bookId="b1" active={false} onFocusIn={vi.fn()} onRead={latest} />);
+    rerender(<EmbeddedBookReader bookId="b1" active={false} onFocusIn={vi.fn()} onToggleFocus={latest} />);
     expect(screen.getByTestId('reader')).toHaveAttribute('data-active', 'false');
 
     const [a, b] = [readerStub.calls[0], readerStub.calls[readerStub.calls.length - 1]];
     expect(a.bookId).toBe('b1');
-    expect(b.shell).toBe(a.shell);
     expect(b.embedded).toBe(a.embedded);
+    expect(b.embedded.focused).toBeFalsy();
 
-    b.embedded!.onOpenFullScreen();
+    b.embedded.onToggleFocus();
     expect(latest).toHaveBeenCalledOnce();
     expect(first).not.toHaveBeenCalled();
-    // Esc 不离开：shell 是空操作
-    expect(() => b.shell.onClose()).not.toThrow();
+  });
+
+  it('专注态透传给阅读器（文档头的 ⤢ 是按下态）', () => {
+    render(<EmbeddedBookReader bookId="b1" active focused onFocusIn={vi.fn()} onToggleFocus={vi.fn()} />);
+    expect(readerStub.calls[readerStub.calls.length - 1].embedded.focused).toBe(true);
   });
 
   it('阅读器区域里按下或焦点进来：让所在栏获得焦点', () => {
     const onFocusIn = vi.fn();
-    render(<EmbeddedBookReader bookId="b1" active onFocusIn={onFocusIn} onRead={vi.fn()} />);
+    render(<EmbeddedBookReader bookId="b1" active onFocusIn={onFocusIn} onToggleFocus={vi.fn()} />);
     fireEvent.mouseDown(screen.getByTestId('reader'));
     expect(onFocusIn).toHaveBeenCalledTimes(1);
     fireEvent.focus(screen.getByTestId('reader'));
@@ -79,7 +82,7 @@ describe('EmbeddedBookReader', () => {
 
   it('EPUB 正文 iframe 里按下（事件冒不出 iframe）同样上报焦点，翻章换上的新 iframe 也认', async () => {
     const onFocusIn = vi.fn();
-    render(<EmbeddedBookReader bookId="b1" active onFocusIn={onFocusIn} onRead={vi.fn()} />);
+    render(<EmbeddedBookReader bookId="b1" active onFocusIn={onFocusIn} onToggleFocus={vi.fn()} />);
     await settle();
 
     const frame = screen.getByTitle('正文') as HTMLIFrameElement;
@@ -95,7 +98,7 @@ describe('EmbeddedBookReader', () => {
 
   it('卸载后 iframe 里的按下不再上报', async () => {
     const onFocusIn = vi.fn();
-    const { unmount } = render(<EmbeddedBookReader bookId="b1" active onFocusIn={onFocusIn} onRead={vi.fn()} />);
+    const { unmount } = render(<EmbeddedBookReader bookId="b1" active onFocusIn={onFocusIn} onToggleFocus={vi.fn()} />);
     await settle();
     const doc = (screen.getByTitle('正文') as HTMLIFrameElement).contentDocument!;
     unmount();

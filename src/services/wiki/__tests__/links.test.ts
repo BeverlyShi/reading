@@ -55,6 +55,27 @@ describe('extractLinks', () => {
   it('没有链接时是空数组', () => {
     expect(extractLinks('干干净净的一段话')).toEqual([]);
   });
+
+  it('引用块的出处也算链接：引页面链到那一页，引原文链到 book:<id>（不带位置）', () => {
+    const body = [
+      ':::excerpt{src=concepts/提取练习.md block=k3f9a2}',
+      '被引的那一段。',
+      ':::',
+      '',
+      ':::excerpt{src=book:b1 pos=epubcfi(%2F6%2F4)}',
+      'A quoted line.',
+      ':::',
+      '',
+      ':::excerpt{src="outputs/带 空格.md" block=a1b2c3}',
+      '又一段。',
+      ':::',
+      '',
+      ':::excerpt',
+      '手写的普通摘录块没有出处。',
+      ':::',
+    ].join('\n');
+    expect(extractLinks(body)).toEqual(['concepts/提取练习.md', 'book:b1', 'outputs/带 空格.md']);
+  });
 });
 
 describe('stripCode', () => {

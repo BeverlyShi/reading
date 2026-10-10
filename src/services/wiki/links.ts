@@ -5,6 +5,9 @@
  * 相对路径的 markdown 链接 `[文字](../sources/xxx.md)`，两种都认。
  * 代码块（``` 围栏与行内反引号）里的一律不算——那是被引用的字面量，不是链接。
  *
+ * 引用块 `:::excerpt{src=…}` 的出处同样算一条链接（引用页面 = 链到那一页，引原文 = 链到 `book:<id>`）：
+ * 总结与它引的原文 / 概念之间的关系就靠它，地图上才连得上线。
+ *
  * 产出是「规范化的目标名」（去目录、去扩展名、去锚点），落到哪一页由 wikiIndex 解析。
  */
 
@@ -12,6 +15,10 @@ import { WIKI_LINK_INNER } from '@reading/core/wikiMarkup';
 
 /** 两种写法合一条扫，保证结果是正文里的出现顺序：`[[名]]` 与 `[文字](路径 "标题")` */
 const ANY_LINK = new RegExp(String.raw`\[\[(${WIKI_LINK_INNER})\]\]|\[[^\]]*\]\(([^)\s]+)(?:[ \t]+"[^"]*")?\)`, 'g');
+/** 引用块的围栏行：`:::excerpt{src=… block=…}`，取花括号里的属性 */
+const EXCERPT_FENCE = /^[ \t]*:{3,}excerpt[ \t]*(\{[^}\n]*\})/gm;
+/** 围栏属性里的 src：值可带引号（路径里有空格时） */
+const EXCERPT_SRC = /(?:^|[\s{])src=(?:"([^"]*)"|'([^']*)'|([^\s}]+))/;
 /** 协议头（http:、mailto: 等）——外链不是页面互链 */
 const PROTOCOL = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 
@@ -86,6 +93,18 @@ export function extractLinks(body: string): string[] {
     const path = url.split('#')[0];
     if (!/\.md$/i.test(path)) continue;
     push(normalizeLinkRel(path) ?? normalizeLinkTarget(path));
+  }
+
+  for (const m of text.matchAll(EXCERPT_FENCE)) {
+    const src = EXCERPT_SRC.exec(m[1]);
+    const value = (src?.[1] ?? src?.[2] ?? src?.[3] ?? '').trim();
+    if (!value) continue;
+    if (value.startsWith('book:')) {
+      const id = value.slice(5).split('?')[0];
+      if (id) push(`book:${id}`);
+      continue;
+    }
+    push(normalizeLinkRel(value) ?? normalizeLinkTarget(value));
   }
 
   return found;

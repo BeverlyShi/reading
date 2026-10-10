@@ -7,7 +7,7 @@
 | 文件 | 职责 |
 |---|---|
 | `src/pages/MaterialsPage.tsx` | 资料列表：未归类 / 全部资料两档；搜索、格式 / 主题筛选（只在全部）、加入时间排序、导入、批量放进主题 |
-| `src/components/materials/` | `LibraryFilters`（格式 / 主题筛选下拉与 chip）、`MaterialActions`（行与整屏阅读的 ⋯ 动作）、`DeleteMaterialDialog`（删除确认，同时从各主题摘掉） |
+| `src/components/materials/` | `LibraryFilters`（格式 / 主题筛选下拉与 chip）、`MaterialActions`（行与阅读壳的 ⋯ 动作）、`DeleteMaterialDialog`（删除确认，同时从各主题摘掉） |
 | `src/components/topics/AssignTopicsDialog.tsx` | 放进主题弹窗：搜索、按状态分组多选、新建主题；资料列表、整屏阅读、订阅收录共用 |
 | `src/services/topics/setBooksTopics.ts` | 批量改主题页头 `book_ids`（放进 / 移出），移出时清 `materials.placements`；返回变化供撤销 |
 | `src/services/topics/legacyGroups.ts` | 旧 SQLite 分组 → 待研究主题的迁移与横幅标记 |
@@ -61,15 +61,15 @@
 - **放进主题 / 移出**：`AssignTopicsDialog` 预先勾上「已同时包含全部选中资料」的主题，取消勾选 = 移出；确定后
   `setBooksTopics` 每个主题读一次写一次、`markUserEdit`，全部写完刷新索引，toast 汇总并可撤销（只撤这次真的改了的项）。
   正文里还 `[[book:]]` 引用着的书移出后仍算在主题里，toast 会说明。主题工作区的「从本主题移出」只解除关联，不删资料。
-- **删除资料**只在全部资料 / 整屏阅读做：确认弹窗写明它还在几个主题里，删除时同时从各主题 `book_ids` 摘掉。
+- **删除资料**只在全部资料 / 阅读壳的 ⋯ 做：确认弹窗写明它还在几个主题里，删除时同时从各主题 `book_ids` 摘掉。
 - **订阅收录**：「收录」= `inboxStore.saveWithOrigin` 落库到未归类，toast「已收录到「未归类」」；只有这次新建了资料才带撤销，
   且期间已被放进主题的不撤。「收录到主题…」先收录拿到 bookId 再开放进主题弹窗，取消弹窗资料就留在未归类。
   已收录标签按 bookId 实时查归属：未归类 /「主题名前 10 字」/「「主题名」 等 N 个主题」。
 - **旧分组迁移**：旧 SQLite `topics` 表 + `books.topic_id` 不删不改（MCP 仍在读）。主题首页在存在非空分组时显示横幅，
   迁移弹窗默认勾选非空分组，每组新建一个「未解答」（显示为待研究）主题、组内书写进 `book_ids`；与现有主题重名的跳过并在
   toast 里说明，toast 可撤销。横幅「已迁移 / 以后再说」记在 localStorage `wenji.legacyGroups`（结构见 [data-model.md](data-model.md)）。
-- **打开一份资料 = 整屏阅读**（`FullScreenReaderPage`，2026-09-15 起单独的资料页已删除）：所在主题 chip、放进主题、⋯ 菜单、
-  左栏自建内容总结 / 概念 / 实体都在阅读屏里，知识页在标签里可编辑、离开前 flush。右侧知识面板复用 `collectBookKnowledge`；详见 [阅读器](reader.md)。
+- **打开一份资料 = 在它的主题里整屏读**（2026-10-10 起整屏阅读页已退役）：归了主题的原文落到那个主题页的专注态，
+  未归类 / 转写稿 / 窄屏进原文阅读壳 `ReaderFocusPage`。所在主题 chip 与放进主题在阅读器的一行文档头里，复制 ID / 删除资料在阅读壳的 ⋯；详见 [阅读器](reader.md)。
 - **学习主题**是 `questions/` 下的 TipTap 原生文档（`.tiptap.json`，逻辑 `.md` 身份兼容旧链接），与旧书库分组是不同对象。
   主题内的资料文件夹只是组织视图（`materials`），界面限两层，删除文件夹不删资料；接线见 [状态与导航](state-navigation.md)。
 

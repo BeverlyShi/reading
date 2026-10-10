@@ -53,6 +53,7 @@ import { WikiReadingView } from '@/components/wiki/WikiReadingView';
 import { useOpenPeekOrNavigate, type OpenBook } from '@/components/wiki/peekContext';
 import { SAVE_LABEL, useWikiDocument } from '@/components/wiki/useWikiDocument';
 import type { TopicWorkspace } from '@/components/wiki/topicWorkspace';
+import type { OpenBookRequest } from '@/components/wiki/WikiPageShell';
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
 import { cn } from '@/lib/utils';
 import { isMac } from '@/lib/platform';
@@ -106,15 +107,15 @@ export interface WikiPageNavigation {
   flush: () => Promise<boolean>;
 }
 
-export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook, onRenamed, onImport, importEvent, onImportConsumed }: {
+export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook, onRenamed, onImport, importEvent, onImportConsumed, openBookRequest, onOpenBookHandled }: {
   navigationRef?: Ref<WikiPageNavigation>;
   rel: string;
   onBack: () => void;
   onOpenTopicsRoot?: () => void;
   /** 正文里的 wiki 链接、元信息里的关联页都走它跳转 */
   onOpenPage: (rel: string) => void;
-  /** 打开一份资料 = 整屏阅读：页头「回原文」、关系图与概念 / 实体页尾的书籍 chip、主题资料「⋯」都走它。
-   *  带 position 的（正文里的书角标）由整屏阅读器接着跳到那一处 */
+  /** 打开一份资料：页头「回原文」、关系图与概念 / 实体页尾的书籍 chip、主题资料「⋯」都走它。
+   *  App 把它落到书所在主题的专注态（主题页自己的会带上 from = 本主题）；带 position 的（正文里的书角标）由阅读器接着跳到那一处 */
   onOpenBook: OpenBook;
   /** 主题在工作区里改了名：换到新路径 */
   onRenamed?: (rel: string) => void;
@@ -123,6 +124,9 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   /** 当前主题发起的导入结果；由文档自身安全合并进 book_ids */
   importEvent?: { id: number; root: string; rel: string; ids: string[]; folderId?: string | null };
   onImportConsumed?: (id: number) => void;
+  /** 主题页：App 递来的「打开这本书并进专注态」（见 WikiPageShell 的 OpenBookRequest） */
+  openBookRequest?: OpenBookRequest;
+  onOpenBookHandled?: () => void;
 }) {
   const setDirty = useWikiStore(s => s.setDirty);
   const root = useWikiStore(s => s.root);
@@ -724,6 +728,8 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
             onNewOutput={isTopic ? workspace => void createOutput(workspace) : undefined}
             noteEmpty={isTopic ? <NoteEmptyState disabled={!organizable} onCreate={createOutputFromNote} /> : undefined}
             noteFooter={isTopic ? <NoteCreateButton disabled={!organizable} onCreate={createOutputFromNote} /> : undefined}
+            openBookRequest={isTopic ? openBookRequest : undefined}
+            onOpenBookHandled={onOpenBookHandled}
             onRenameTopic={isTopic && organizable ? () => setRenaming(true) : undefined}
             head={isTopic ? workspace => {
               workspaceRef.current = workspace;
@@ -739,6 +745,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                   onOpenTopicsRoot={() => afterFlush(() => onOpenTopicsRoot?.(), '正文保存失败，请重试后返回主题首页')}
                   onSetStatus={changeStatus}
                   mapOpen={workspace.mapOpen}
+                  focus={workspace.focus}
                   onToggleMap={workspace.toggleMap}
                   onTogglePin={togglePin}
                   onRename={() => setRenaming(true)}

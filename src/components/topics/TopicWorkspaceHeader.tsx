@@ -3,11 +3,12 @@
  *
  * 左：面包屑「主题 / 主题名」+ 研究状态胶囊。面包屑只到主题，不管当前标签是什么都不变；
  * 切换 / 新建总结在标签条末尾的「+」菜单里。状态胶囊点开是状态单选。
+ * 专注态（整屏阅读）时标签条藏了，面包屑接「/ 书名」+ 按下态的 ⤢ +「Esc 退出」；主题名变成可点，点了也是退出专注。
  * 右：「地图」开关（给了 onToggleMap 才出）与「⋯」——固定 / 取消固定、重命名主题、
  * 删除当前这篇总结（焦点在本主题总结上才出）、删除主题。动作都由调用方给。
  */
 
-import { Map as MapIcon, MoreHorizontal, Pencil, Pin, PinOff, Trash2 } from 'lucide-react';
+import { Map as MapIcon, Maximize2, MoreHorizontal, Pencil, Pin, PinOff, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
 import type { WikiIndex } from '@/services/wiki/wikiIndex';
@@ -50,7 +51,7 @@ function StatusPillDot({ status }: { status: QuestionStatus }) {
 }
 
 export function TopicWorkspaceHeader({
-  title, topicRel, index, activeRel, status, pinned, editable, mapOpen = false,
+  title, topicRel, index, activeRel, status, pinned, editable, mapOpen = false, focus,
   onOpenTopicsRoot, onSetStatus, onToggleMap, onTogglePin, onRename, onDelete, onDeleteOutput,
 }: {
   title: string;
@@ -65,6 +66,8 @@ export function TopicWorkspaceHeader({
   editable: boolean;
   /** 地图开着：「地图」按钮是按下态 */
   mapOpen?: boolean;
+  /** 专注态：正在整屏读的那本书与退出动作 */
+  focus?: { title: string; onExit: () => void } | null;
   onOpenTopicsRoot: () => void;
   onSetStatus: (status: QuestionStatus) => void;
   /** 不给就不出「地图」按钮 */
@@ -93,7 +96,20 @@ export function TopicWorkspaceHeader({
             </BreadcrumbItem>
             <BreadcrumbSeparator className="shrink-0 text-muted-foreground/50">/</BreadcrumbSeparator>
             <BreadcrumbItem className="min-w-0 shrink">
-              <h1 title={title} aria-current="page" className="truncate text-sm font-semibold text-foreground">{title}</h1>
+              {focus ? (
+                <h1 className="min-w-0">
+                  <button
+                    type="button"
+                    title={title}
+                    onClick={focus.onExit}
+                    className="h-7 -mx-1.5 max-w-full truncate rounded-md px-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  >
+                    {title}
+                  </button>
+                </h1>
+              ) : (
+                <h1 title={title} aria-current="page" className="truncate text-sm font-semibold text-foreground">{title}</h1>
+              )}
             </BreadcrumbItem>
           </BreadcrumbList>
         </Breadcrumb>
@@ -111,6 +127,24 @@ export function TopicWorkspaceHeader({
             <TopicStatusRadioGroup status={status} label="研究状态" onSetStatus={onSetStatus} />
           </DropdownMenuContent>
         </DropdownMenu>
+
+        {focus && (
+          <>
+            <span aria-hidden="true" className="shrink-0 text-sm text-muted-foreground/50">/</span>
+            <span title={focus.title} aria-current="page" className="min-w-0 truncate text-sm font-semibold text-foreground">{focus.title}</span>
+            <button
+              type="button"
+              aria-label="退出整屏阅读"
+              aria-pressed="true"
+              title="退出整屏阅读（Esc）"
+              onClick={focus.onExit}
+              className={cn(ICON_BTN, 'bg-muted text-foreground')}
+            >
+              <Maximize2 className="size-3" />
+            </button>
+            <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground/70">Esc 退出</span>
+          </>
+        )}
       </div>
 
       {onToggleMap && (

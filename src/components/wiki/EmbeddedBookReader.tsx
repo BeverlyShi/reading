@@ -1,8 +1,9 @@
 /**
- * EmbeddedBookReader — 主题工作区「原文」标签里直接读（article / pdf / epub）。
+ * EmbeddedBookReader — 主题工作区「原文」标签里直接读（article / pdf / epub）；专注态（整屏阅读）也是它，
+ * 未归类原文的阅读壳（ReaderFocusPage）同样装它。
  *
- * 装的是嵌入模式的 ReaderPage：不沉浸、Esc 不离开、工具行与文档头（书名 · 所在主题 · 放进本主题）在阅读器自己顶上，
- * 进度与整屏共用（卸载即存）、首次挂载标记已读——这些都归阅读器，这里只管外壳：
+ * 装的是 ReaderPage：不沉浸、Esc 不离开、一行文档头（作者 · 格式 · 所在主题 + 目录 / 设置 / 专注）在阅读器自己顶上，
+ * 进度卸载即存、首次挂载标记已读——这些都归阅读器，这里只管外壳：
  * - 铺满标签内容区，不套 DOC_WRAP 滚动与 760 卡片，滚动与版心由阅读器自己管；
  * - 沿用原文卡片的标记（article「原文」、data-peek）与焦点上报：鼠标按下 / 焦点进来就让所在栏获得焦点；
  * - EPUB 正文在 iframe 里，按下事件冒不到外层文档，另把 iframe 文档里的 pointerdown 转成焦点上报。
@@ -12,7 +13,7 @@
 import { useEffect, useMemo, useRef, type RefObject } from 'react';
 import { ReaderPage } from '@/pages/ReaderPage';
 import type { Book } from '@/types/book';
-import type { ReaderEmbedded, ReaderShell } from '@/types/reader';
+import type { ReaderEmbedded } from '@/types/reader';
 import { bookTabRel } from './DocCard';
 
 /** 标签里直接读的格式；其余（transcript）仍是原文信息卡 */
@@ -21,9 +22,6 @@ const EMBEDDED_FORMATS: ReadonlySet<Book['format']> = new Set(['article', 'pdf',
 export function canReadInTab(format: Book['format']): boolean {
   return EMBEDDED_FORMATS.has(format);
 }
-
-/** 嵌入没有「这一屏」可离开：Esc 不调它，兜底页也不给返回钮，给个稳定的空操作 */
-const NOOP_SHELL: ReaderShell = { onClose: () => {} };
 
 /**
  * iframe 里的按下事件转成焦点上报：iframe 是阅读器翻章时换的，盯住子树里新挂的 iframe，
@@ -90,14 +88,16 @@ function useIframeFocusRelay(rootRef: RefObject<HTMLElement | null>, onFocusIn: 
   }, [rootRef]);
 }
 
-export function EmbeddedBookReader({ bookId, active, onFocusIn, onRead, onOpenTopic, topicRel, locate, onLocated }: {
+export function EmbeddedBookReader({ bookId, active, onFocusIn, focused, onToggleFocus, onOpenTopic, topicRel, locate, onLocated }: {
   bookId: string;
   /** 聚焦栏的当前标签就是它：只有这时键盘翻页、Esc 才归阅读器 */
   active: boolean;
   /** 阅读器里有鼠标按下或焦点进来：让所在栏获得焦点 */
   onFocusIn: () => void;
-  /** 工具行「整屏阅读」 */
-  onRead: () => void;
+  /** 正处于专注态（整屏阅读）：文档头的 ⤢ 是按下态，Esc 退出专注 */
+  focused?: boolean;
+  /** 文档头的 ⤢：进 / 出专注态 */
+  onToggleFocus: () => void;
   /** 文档头里的所在主题 chip */
   onOpenTopic?: (rel: string) => void;
   /** 所在主题工作区的主题 rel：书不属于它时文档头出「放进「主题」」；不在主题工作区就不给 */
@@ -108,17 +108,18 @@ export function EmbeddedBookReader({ bookId, active, onFocusIn, onRead, onOpenTo
   onLocated?: () => void;
 }) {
   const rootRef = useRef<HTMLElement>(null);
-  const onReadRef = useRef(onRead);
-  onReadRef.current = onRead;
+  const onToggleFocusRef = useRef(onToggleFocus);
+  onToggleFocusRef.current = onToggleFocus;
   const onOpenTopicRef = useRef(onOpenTopic);
   onOpenTopicRef.current = onOpenTopic;
   const canOpenTopic = !!onOpenTopic;
   // 调用方每次渲染都给新的回调；阅读器拿到的对象保持同一个引用，免得跟着重新初始化
   const embedded = useMemo<ReaderEmbedded>(() => ({
-    onOpenFullScreen: () => onReadRef.current(),
+    focused,
+    onToggleFocus: () => onToggleFocusRef.current(),
     topicRel,
     onOpenTopic: canOpenTopic ? (rel: string) => onOpenTopicRef.current?.(rel) : undefined,
-  }), [topicRel, canOpenTopic]);
+  }), [focused, topicRel, canOpenTopic]);
   useIframeFocusRelay(rootRef, onFocusIn);
 
   return (
@@ -131,7 +132,7 @@ export function EmbeddedBookReader({ bookId, active, onFocusIn, onRead, onOpenTo
       onFocusCapture={onFocusIn}
       className="h-full min-h-0 overflow-hidden bg-background"
     >
-      <ReaderPage key={bookId} bookId={bookId} shell={NOOP_SHELL} active={active} embedded={embedded} locate={locate} onLocated={onLocated} />
+      <ReaderPage key={bookId} bookId={bookId} active={active} embedded={embedded} locate={locate} onLocated={onLocated} />
     </article>
   );
 }
