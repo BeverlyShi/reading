@@ -49,7 +49,6 @@ import {
 import { cn } from '@/lib/utils';
 import { isMac } from '@/lib/platform';
 import { TOPIC_DRAG_TYPE } from '@/lib/dragTypes';
-import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useBookStore } from '@/stores/bookStore';
@@ -87,24 +86,24 @@ type DropHint = { rel: string; after: boolean } | 'zone' | null;
 export type FeedsView = 'list' | 'manager' | 'item';
 
 export function AppSidebar({
-  activeTab, topicsHomeActive = false, unclassifiedActive = false, currentRel = null,
+  activeTab, topicsHomeActive = false, materialsActive = false, currentRel = null,
   feedsView = null, readingFeedId = null,
-  onOpenWorkbenchHome, onOpenTopicsHome, onOpenUnclassified, onOpenTopic,
+  onOpenWorkbenchHome, onOpenTopicsHome, onOpenMaterials, onOpenTopic,
   onOpenFeeds, onOpenFeedFolder, onOpenFeedDiscover, onOpenSettings,
 }: {
   /** 当前属于哪个一级项（阅读器按栈里最近的 tab 算） */
   activeTab: TabKey;
   /** 正停在主题首页本身（侧栏里亮「主题」） */
   topicsHomeActive?: boolean;
-  /** 停在未归类列表上（侧栏里叫「资料」） */
-  unclassifiedActive?: boolean;
+  /** 停在资料列表上 */
+  materialsActive?: boolean;
   /** 停在某个 wiki 页上时它的 rel；是已固定主题就亮那一行 */
   currentRel?: string | null;
   /** 「工作台 › 概览」（窄栏时点父项图标）：回工作台首页 */
   onOpenWorkbenchHome: () => void;
   /** 子项「主题」：进主题首页 */
   onOpenTopicsHome: () => void;
-  onOpenUnclassified: () => void;
+  onOpenMaterials: () => void;
   onOpenTopic: (rel: string) => void;
   /** 停在订阅体系的哪一档（列表 / 发现 / 条目正文）；不在订阅里为 null */
   feedsView?: FeedsView | null;
@@ -141,15 +140,9 @@ export function AppSidebar({
     useTopicPinsStore.getState().seedIfAbsent(root, questionPages);
   }, [root, indexedRoot, loading, error, questionPages]);
 
-  // 未归类 = 不属于任何主题的资料（口径同资料列表的主题筛选，见 buildBookTopicIndex）。
-  // 索引还没对上当前根、或书库还没加载完一次时不报数，免得先闪一个错的数（全算未归类 / 0）。
+  // 「资料」上的红点：有任何一份没打开过的资料就亮（不论在不在主题里）。书库还没加载完一次时不亮
   const indexReady = !root || indexedRoot === root;
-  const unclassified = useMemo(() => {
-    if (!indexReady || !booksLoaded) return null;
-    const bookTopics = buildBookTopicIndex(index);
-    return books.filter(book => !bookTopics.has(book.id));
-  }, [indexReady, booksLoaded, index, books]);
-  const unclassifiedUnread = !!unclassified?.some(book => book.firstOpenedAt == null);
+  const materialsUnread = booksLoaded && books.some(book => book.firstOpenedAt == null);
 
   const pinned = useMemo(() => selectPinnedRels(pins, root, index), [pins, root, index]);
 
@@ -157,7 +150,7 @@ export function AppSidebar({
   const pinOn = currentRel !== null && pinned.includes(currentRel);
   const inWorkbench = activeTab === 'home' || activeTab === 'questions';
   // 子列表看得见时亮「概览」，看不见时父项代亮
-  const overviewOn = inWorkbench && subsShown && !(unclassifiedActive || pinOn || topicsHomeActive);
+  const overviewOn = inWorkbench && subsShown && !(materialsActive || pinOn || topicsHomeActive);
   const topicsOn = inWorkbench && !subsShown;
   // 「主题」一行：停在主题首页上亮；一节收起时，停在已固定主题上也亮这一行
   const pinSectionOn = inWorkbench && subsShown && (topicsHomeActive || (!pinnedOpen && pinOn));
@@ -268,7 +261,7 @@ export function AppSidebar({
                     <ChevronRight className={cn('size-3 transition-transform duration-150', topicsOpen && 'rotate-90')} />
                   </button>
                 )}
-                {collapsed && unclassifiedUnread && (
+                {collapsed && materialsUnread && (
                   <span role="img" aria-label="资料里有未读" className={cn(RED_DOT, PIP)} />
                 )}
               </div>
@@ -295,14 +288,14 @@ export function AppSidebar({
 
                   <button
                     type="button"
-                    aria-current={unclassifiedActive ? 'page' : undefined}
+                    aria-current={materialsActive ? 'page' : undefined}
                     aria-controls="app-page-panel"
-                    onClick={onOpenUnclassified}
-                    className={cn(SUB_ITEM, unclassifiedActive && SUB_ITEM_ON)}
+                    onClick={onOpenMaterials}
+                    className={cn(SUB_ITEM, materialsActive && SUB_ITEM_ON)}
                   >
                     <Library aria-hidden="true" className="size-3 shrink-0" />
                     <span className="min-w-0 flex-1 truncate">资料</span>
-                    {unclassifiedUnread && <span role="img" aria-label="有未读资料" className={RED_DOT} />}
+                    {materialsUnread && <span role="img" aria-label="有未读资料" className={RED_DOT} />}
                   </button>
 
                   <div className="relative">

@@ -1,143 +1,115 @@
 /**
- * LibraryFilters — 资料列表「全部」视图工具栏上的筛选控件（格式 / 主题）与筛完那行 chip。
+ * LibraryFilters — 资料列表筛选条上的筛选按钮（格式 / 主题）。
  *
- * 两组筛选共用同一个多选下拉：差别只在图标、标题和选项左边的记号（格式是类型色圆点，
- * 主题是 #），所以做成一个组件由页面喂数据，免得两处样式各飘各的。
- * 选项计数由页面按「另一组筛完的集合」算好传进来，只用来给 0 的项置灰，界面上不显示数量。
+ * 两组筛选共用同一个下拉：差别只在图标、按钮文字和选项左边的记号，所以做成一个组件由页面喂数据。
+ * 选了条件后按钮自己变成「主题：A、B」的高亮态，不另起一行 chip。
+ * 选项两种点法：点名字 = 只看这一项并关掉下拉；点左边的勾选框 = 多选，下拉不关。界面上不显示数量。
  */
 
-import type { ReactNode } from 'react';
-import { ChevronDown, X } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
-import { Command, CommandItem, CommandList } from '@/components/ui/command';
+import { useState, type ReactNode } from 'react';
+import { Check, ChevronDown, Search } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 
 export interface LibraryFilterOption {
   value: string;
   label: string;
-  count: number;
-  /** 给了就在左边画一枚类型色圆点，没给就是一个 # */
-  dotColor?: string;
-  /** 「未归入主题」这类兜底项：记号与文字都压灰，和真主题拉开 */
-  muted?: boolean;
+  /** 左边的记号（类型色块 / 状态圆点 / 未归类的虚线圈） */
+  mark: ReactNode;
+  /** 名字后面的淡色补充说明 */
+  hint?: string;
+  /** 画完这一项后跟一条分隔线（「未归类」和真主题之间） */
+  divider?: boolean;
 }
 
 export function LibraryFilterMenu({
-  label, icon, heading, width, options, selected, onToggle, onClear,
+  label, icon, width, options, selected, searchPlaceholder, onChange,
 }: {
   label: string;
   icon: ReactNode;
-  heading: string;
-  /** PopoverContent 的宽度 class；不给就是浮层默认的 270px */
+  /** PopoverContent 的宽度 class */
   width: string;
   options: LibraryFilterOption[];
   selected: string[];
-  onToggle: (value: string) => void;
-  onClear: () => void;
+  /** 给了就在顶上出搜索框 */
+  searchPlaceholder?: string;
+  onChange: (values: string[]) => void;
 }) {
-  const active = selected.length > 0;
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const q = query.trim().toLowerCase();
+  const shown = q ? options.filter(option => option.label.toLowerCase().includes(q)) : options;
+  const names = options.filter(option => selected.includes(option.value)).map(option => option.label);
+  const active = names.length > 0;
 
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={next => { setOpen(next); if (!next) setQuery(''); }}>
       <PopoverTrigger
         className={cn(
-          // .btn.ghost：与排序钮同款
-          'flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs text-foreground/70 hover:bg-muted hover:text-foreground transition-colors',
-          active && 'text-primary bg-primary/10 hover:bg-primary/10 hover:text-primary',
+          'flex h-7 max-w-[320px] items-center gap-1.5 rounded-md border border-border px-2.5 text-xs text-foreground/70 outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+          active && 'border-primary/20 bg-primary/8 text-primary hover:bg-primary/12 hover:text-primary',
         )}
       >
         {icon}
-        {label}
-        <ChevronDown className="size-3 opacity-55" />
+        <span className="min-w-0 truncate">{active ? `${label}：${names.join('、')}` : label}</span>
+        <ChevronDown className="size-2.5 shrink-0 opacity-60" />
       </PopoverTrigger>
-      <PopoverContent align="end" className={width}>
-        {/* Command 自带不透明的 bg-popover，会盖掉浮层那层毛玻璃，这里让它透出去 */}
-        <Command shouldFilter={false} className="bg-transparent">
-          <div className="px-2 pt-1.5 pb-1 text-[11px] text-muted-foreground">{heading}</div>
-          <CommandList>
-            {options.map(option => {
-              const checked = selected.includes(option.value);
-              return (
-                <CommandItem
-                  key={option.value}
-                  value={option.value}
-                  // 已选中的即使算出来是 0 也得留着能点，否则筛到空集就再也取消不掉
-                  disabled={option.count === 0 && !checked}
-                  data-checked={checked}
-                  onSelect={() => onToggle(option.value)}
-                  className="text-xs"
-                >
-                  {option.dotColor ? (
-                    <span className="size-2 shrink-0 rounded-full" style={{ background: option.dotColor }} />
-                  ) : (
-                    <span className={cn('w-3.5 shrink-0 text-xs text-muted-foreground', option.muted && 'opacity-45')}>
-                      {option.muted ? '—' : '#'}
+      <PopoverContent align="start" sideOffset={6} className={cn('p-1', width)}>
+        {searchPlaceholder && (
+          <label className="mb-1 flex h-8 items-center gap-1.5 border-b border-border/70 px-2 text-muted-foreground">
+            <Search aria-hidden="true" className="size-3 shrink-0" />
+            <input
+              autoFocus
+              value={query}
+              onChange={e => setQuery(e.target.value)}
+              placeholder={searchPlaceholder}
+              aria-label={searchPlaceholder}
+              className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/70"
+            />
+          </label>
+        )}
+        <div className="max-h-[300px] overflow-y-auto">
+          {shown.map(option => {
+            const checked = selected.includes(option.value);
+            return (
+              <div key={option.value}>
+                <div className="flex h-8 items-center rounded-md pl-1 hover:bg-muted">
+                  <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={checked}
+                    aria-label={`多选：${option.label}`}
+                    title="多选"
+                    onClick={() => onChange(checked ? selected.filter(v => v !== option.value) : [...selected, option.value])}
+                    className="flex size-6 shrink-0 items-center justify-center rounded-[5px] hover:bg-foreground/8"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        'flex size-3.5 items-center justify-center rounded-[4px] border text-primary-foreground',
+                        checked ? 'border-primary bg-primary' : 'border-foreground/20 bg-background',
+                      )}
+                    >
+                      {checked && <Check className="size-2.5" />}
                     </span>
-                  )}
-                  <span className={cn(option.muted && 'text-muted-foreground')}>{option.label}</span>
-                </CommandItem>
-              );
-            })}
-          </CommandList>
-          {active && (
-            <>
-              <div className="mx-1.5 my-1 h-px bg-border" />
-              <button
-                onClick={onClear}
-                className="flex w-full justify-center rounded-sm p-1.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-              >
-                清除{label}筛选
-              </button>
-            </>
-          )}
-        </Command>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { onChange([option.value]); setOpen(false); setQuery(''); }}
+                    className="flex h-full min-w-0 flex-1 items-center gap-2 px-1.5 text-left text-xs"
+                  >
+                    {option.mark}
+                    <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                    {option.hint && <span className="shrink-0 text-[11px] text-muted-foreground">{option.hint}</span>}
+                  </button>
+                </div>
+                {option.divider && !q && <div className="mx-1.5 my-1 h-px bg-border" />}
+              </div>
+            );
+          })}
+          {shown.length === 0 && <p className="px-2 py-1.5 text-xs text-muted-foreground">没有匹配的项</p>}
+        </div>
       </PopoverContent>
     </Popover>
-  );
-}
-
-export interface LibraryFilterChip {
-  key: string;
-  label: string;
-  /** 格式 chip 是类型色，主题 chip 是一枚淡灰点 */
-  dotColor: string;
-  dotMuted?: boolean;
-  onRemove: () => void;
-}
-
-export function LibraryFilterChips({ chips, onClearAll }: {
-  chips: LibraryFilterChip[];
-  onClearAll: () => void;
-}) {
-  // 没筛就整行不渲染：工具栏和书网格之间不留一条空带子
-  if (chips.length === 0) return null;
-
-  return (
-    <div className="flex items-center flex-wrap gap-1.5 px-6 pb-3">
-      {chips.map(chip => (
-        // Badge 原生 h-5 放不下可点的 ×，这里放到 h-6
-        <Badge key={chip.key} variant="secondary" className="h-6 gap-1.5 pl-2.5 pr-1.5 text-[11px]">
-          <span
-            className={cn('size-[7px] shrink-0 rounded-full', chip.dotMuted && 'opacity-45')}
-            style={{ background: chip.dotColor }}
-          />
-          {chip.label}
-          <button
-            onClick={chip.onRemove}
-            aria-label="移除筛选"
-            className="flex size-4 items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/10 hover:text-foreground transition-colors"
-          >
-            <X className="size-2.5" />
-          </button>
-        </Badge>
-      ))}
-      <button
-        onClick={onClearAll}
-        className="flex h-6 items-center rounded-md px-1.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-      >
-        清除全部
-      </button>
-    </div>
   );
 }

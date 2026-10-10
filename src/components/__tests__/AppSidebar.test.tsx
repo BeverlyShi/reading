@@ -98,7 +98,7 @@ const feedItem = (id: string, feedId: string, status: FeedItem['status'] = 'unse
 const handlers = {
   openWorkbenchHome: vi.fn(),
   openTopicsHome: vi.fn(),
-  openUnclassified: vi.fn(),
+  openMaterials: vi.fn(),
   openTopic: vi.fn(),
   openFeeds: vi.fn(),
   openFeedFolder: vi.fn(),
@@ -107,10 +107,10 @@ const handlers = {
 };
 
 function renderSidebar({
-  activeTab = 'questions', open = true, topicsHomeActive = false, unclassifiedActive = false, currentRel = null,
+  activeTab = 'questions', open = true, topicsHomeActive = false, materialsActive = false, currentRel = null,
   feedsView = null, readingFeedId = null,
 }: {
-  activeTab?: TabKey; open?: boolean; topicsHomeActive?: boolean; unclassifiedActive?: boolean; currentRel?: string | null;
+  activeTab?: TabKey; open?: boolean; topicsHomeActive?: boolean; materialsActive?: boolean; currentRel?: string | null;
   feedsView?: FeedsView | null; readingFeedId?: string | null;
 } = {}) {
   return render(
@@ -118,13 +118,13 @@ function renderSidebar({
       <AppSidebar
         activeTab={activeTab}
         topicsHomeActive={topicsHomeActive}
-        unclassifiedActive={unclassifiedActive}
+        materialsActive={materialsActive}
         currentRel={currentRel}
         feedsView={feedsView}
         readingFeedId={readingFeedId}
         onOpenWorkbenchHome={handlers.openWorkbenchHome}
         onOpenTopicsHome={handlers.openTopicsHome}
-        onOpenUnclassified={handlers.openUnclassified}
+        onOpenMaterials={handlers.openMaterials}
         onOpenTopic={handlers.openTopic}
         onOpenFeeds={handlers.openFeeds}
         onOpenFeedFolder={handlers.openFeedFolder}
@@ -138,7 +138,7 @@ function renderSidebar({
 const topicsButton = () => screen.getByRole('button', { name: '工作台' });
 /** 「工作台 › 概览」 */
 const topicsOverview = () => within(subList()).getByRole('button', { name: '概览' });
-const unclassifiedButton = () => screen.getByRole('button', { name: /^资料/ });
+const materialsButton = () => screen.getByRole('button', { name: /^资料/ });
 const pinSectionButton = () => screen.getByRole('button', { name: '主题' });
 /** 「主题」一行右侧的开合箭头 */
 const pinToggle = () => screen.getByRole('button', { name: /常用主题$/ });
@@ -179,21 +179,21 @@ describe('资料', () => {
     state.books = [book('in-topic', null), book('fresh', null), book('read', 500)];
     renderSidebar();
 
-    const button = unclassifiedButton();
+    const button = materialsButton();
     expect(button.querySelector('svg')).not.toBeNull();
     expect(button).not.toHaveTextContent(/\d/);
     expect(screen.queryByText('未归类')).not.toBeInTheDocument();
     expect(screen.queryByText('已固定')).not.toBeInTheDocument();
   });
 
-  it('有不属于任何主题的未读资料时亮红点', () => {
-    state.books = [book('in-topic', null), book('fresh', null), book('read', 500)];
+  it('有未读资料就亮红点，在不在主题里都算', () => {
+    state.books = [book('in-topic', null), book('read', 500)];
     renderSidebar();
-    expect(within(unclassifiedButton()).getByRole('img', { name: '有未读资料' })).toHaveClass('bg-red-500');
+    expect(within(materialsButton()).getByRole('img', { name: '有未读资料' })).toHaveClass('bg-red-500');
   });
 
-  it('未读的资料都在主题里时不亮红点', () => {
-    state.books = [book('in-topic', null), book('read', 500)];
+  it('资料都读过时不亮红点', () => {
+    state.books = [book('in-topic', 400), book('read', 500)];
     renderSidebar();
     expect(screen.queryByRole('img', { name: '有未读资料' })).not.toBeInTheDocument();
   });
@@ -390,9 +390,9 @@ describe('高亮', () => {
     expect(topicsButton()).toHaveAttribute('aria-current', 'page');
   });
 
-  it('在未归类列表上亮「资料」，父项不亮', () => {
-    renderSidebar({ unclassifiedActive: true });
-    expect(unclassifiedButton()).toHaveAttribute('aria-current', 'page');
+  it('在资料列表上亮「资料」，父项不亮', () => {
+    renderSidebar({ materialsActive: true });
+    expect(materialsButton()).toHaveAttribute('aria-current', 'page');
     expect(topicsButton()).not.toHaveAttribute('aria-current');
   });
 
@@ -415,11 +415,11 @@ describe('高亮', () => {
     expect(topicsOverview()).toHaveAttribute('aria-current', 'page');
     expect(topicsButton()).not.toHaveAttribute('aria-current');
     expect(pinButton('甲')).not.toHaveAttribute('aria-current');
-    expect(unclassifiedButton()).not.toHaveAttribute('aria-current');
+    expect(materialsButton()).not.toHaveAttribute('aria-current');
   });
 
   it('子列表收起后改亮父项，收起状态记下来', () => {
-    renderSidebar({ unclassifiedActive: true });
+    renderSidebar({ materialsActive: true });
     fireEvent.click(screen.getByRole('button', { name: '收起工作台子列表' }));
     expect(topicsButton()).toHaveAttribute('aria-current', 'page');
     expect(localStorage.getItem('wenji.sidebar.topicsOpen')).toBe('false');
@@ -464,7 +464,7 @@ describe('折叠态', () => {
     state.books = [book('fresh', null)];
     state.unseenTodayCount = 1;
     useTopicPinsStore.setState({ pins: { '/wiki': [rel('甲')] } });
-    renderSidebar({ open: false, unclassifiedActive: true });
+    renderSidebar({ open: false, materialsActive: true });
 
     expect(screen.queryByTestId('topic-sub-list')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '收起工作台子列表' })).not.toBeInTheDocument();
@@ -476,7 +476,7 @@ describe('折叠态', () => {
   });
 
   it('都没有未读时没有小点', () => {
-    state.books = [book('in-topic', null)];
+    state.books = [book('in-topic', 400)];
     renderSidebar({ open: false });
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
   });
@@ -489,8 +489,8 @@ describe('点击', () => {
     fireEvent.click(topicsOverview());
     expect(handlers.openWorkbenchHome).toHaveBeenCalledOnce();
     expect(handlers.openTopicsHome).not.toHaveBeenCalled();
-    fireEvent.click(unclassifiedButton());
-    expect(handlers.openUnclassified).toHaveBeenCalledOnce();
+    fireEvent.click(materialsButton());
+    expect(handlers.openMaterials).toHaveBeenCalledOnce();
     fireEvent.click(within(screen.getByTestId('feed-sub-list')).getByRole('button', { name: '概览' }));
     expect(handlers.openFeeds).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole('button', { name: '设置' }));

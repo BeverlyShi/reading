@@ -1,8 +1,8 @@
 /**
- * materialsFilter — 资料列表（未归类 / 全部资料）的筛选、搜索与排序纯函数。
+ * materialsFilter — 资料列表的筛选、搜索与排序纯函数。
  *
  * 从原书架页挪过来：格式与主题两组筛选之间是「且」、组内是「或」，主题那组的归属口径与主题页
- * 资料栏一致（见 buildBookTopicIndex）。「未归入主题」这一档随书架退役——未归类有自己的分段。
+ * 资料栏一致（见 buildBookTopicIndex）。「未归类」是主题那组里的一项（UNCLASSIFIED），和真主题一样参与「或」。
  */
 
 import type { Book } from '@/types/book';
@@ -49,6 +49,9 @@ export function matchesMaterialQuery(book: Pick<Book, 'title' | 'sourceUrl'>, qu
   return book.title.toLowerCase().includes(q) || (sourceHost(book.sourceUrl) ?? '').toLowerCase().includes(q);
 }
 
+/** 主题筛选里的「未归类」：不属于任何主题的资料 */
+export const UNCLASSIFIED = '__unclassified';
+
 /** 两组筛选之间是「且」，组内是「或」；空的那组等于不筛 */
 export function filterBooks<T extends Pick<Book, 'id' | 'format'>>(
   books: T[],
@@ -58,6 +61,8 @@ export function filterBooks<T extends Pick<Book, 'id' | 'format'>>(
   return books.filter(book => {
     if (filters.formats.length > 0 && !filters.formats.includes(book.format)) return false;
     if (filters.topics.length === 0) return true;
-    return (bookTopics.get(book.id) ?? []).some(rel => filters.topics.includes(rel));
+    const rels = bookTopics.get(book.id) ?? [];
+    if (rels.length === 0) return filters.topics.includes(UNCLASSIFIED);
+    return rels.some(rel => filters.topics.includes(rel));
   });
 }

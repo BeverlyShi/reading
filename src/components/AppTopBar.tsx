@@ -16,14 +16,12 @@
 import { useCallback, useMemo } from 'react';
 import { Maximize2 } from 'lucide-react';
 import { Breadcrumb, type BreadcrumbItem } from '@/components/Breadcrumb';
-import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { useBookStore } from '@/stores/bookStore';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { cn } from '@/lib/utils';
 import { truncateTitle } from '@/components/topics/topicVisuals';
 import { topicOf, type ReaderFrom } from '@/types/navigation';
-import type { MaterialsFilter } from '@/pages/MaterialsPage';
 
 export function AppTopBar({
   scene,
@@ -39,7 +37,7 @@ export function AppTopBar({
   scene: 'library' | 'reader';
   /** scene = reader 时的当前这本书 */
   bookId?: string;
-  /** 从哪进来的（资料列表的那一档 / 某个主题页）：面包屑第二段跟着它走，缺省按这本书归没归主题判断 */
+  /** 从哪进来的（资料列表 / 某个主题页）：面包屑第二段跟着它走，缺省是资料 */
   from?: ReaderFrom;
   /** 返回钮：阅读弹栈回来时那一屏；资料列表由调用方决定是否提供 */
   onBack?: () => void;
@@ -47,18 +45,14 @@ export function AppTopBar({
   onOpenWorkbenchHome: () => void;
   /** 面包屑「主题」（从主题页进来时的第一段）：回主题首页 */
   onOpenTopicsHome: () => void;
-  /** 面包屑「全部资料 / 未归类」：跳到那一层 */
-  onOpenMaterials: (filter: MaterialsFilter) => void;
+  /** 面包屑「资料」：回资料列表 */
+  onOpenMaterials: () => void;
   /** 面包屑第二段是主题时：回那个主题页 */
   onOpenTopic?: (rel: string) => void;
 }) {
   const book = useBookStore(s => (bookId ? s.books.find(b => b.id === bookId) : undefined));
   const { index } = useWikiIndex();
   const setActionsSlot = useAppTopBarStore(s => s.setActionsSlot);
-  const hasTopics = useMemo(
-    () => (bookId ? (buildBookTopicIndex(index).get(bookId)?.length ?? 0) > 0 : false),
-    [index, bookId],
-  );
 
   const items = useMemo<BreadcrumbItem[]>(() => {
     if (scene === 'reader') {
@@ -69,23 +63,15 @@ export function AppTopBar({
           label: truncateTitle(index.byRel.get(topic)?.title ?? (topic.split('/').pop() ?? '').replace(/\.md$/i, ''), 16),
           onClick: onOpenTopic ? () => onOpenTopic(topic) : undefined,
         }
-        : (() => {
-          const filter: MaterialsFilter = typeof from === 'string' ? from : (hasTopics ? 'all' : 'unclassified');
-          return {
-            label: filter === 'unclassified' ? '未归类' : '全部资料',
-            onClick: () => onOpenMaterials(filter),
-          };
-        })();
-      // 未归类是「主题」下的一个壳：第一段同主题页写「主题」；全部资料那一档归工作台
-      const underTopics = topic || middle.label === '未归类';
+        : { label: '资料', onClick: onOpenMaterials };
       return [
-        underTopics ? { label: '主题', onClick: onOpenTopicsHome } : { label: '工作台', onClick: onOpenWorkbenchHome },
+        topic ? { label: '主题', onClick: onOpenTopicsHome } : { label: '工作台', onClick: onOpenWorkbenchHome },
         middle,
         { label: book?.title ?? '阅读' },
       ];
     }
-    return [{ label: '全部资料' }];
-  }, [scene, book?.title, from, hasTopics, index, onOpenWorkbenchHome, onOpenTopicsHome, onOpenMaterials, onOpenTopic]);
+    return [{ label: '资料' }];
+  }, [scene, book?.title, from, index, onOpenWorkbenchHome, onOpenTopicsHome, onOpenMaterials, onOpenTopic]);
 
   const slotRef = useCallback((el: HTMLDivElement | null) => { setActionsSlot(el); }, [setActionsSlot]);
 

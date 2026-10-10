@@ -48,7 +48,7 @@ type AppView =
   // tab 主视图
   | { page: 'tab'; tab: TabKey }
   // 资料列表：未归类 / 全部资料（见 MaterialsPage）
-  | { page: 'materials'; filter: 'unclassified' | 'all' }
+  | { page: 'materials' }
   // 原文阅读壳：主题工作区接不住的原文（未归类 / 转写稿 / 窄屏）在这儿读，长相同专注态（见 ReaderFocusPage）。
   // 归了主题的原文不进这一屏，落到主题页的专注态（wiki 那一项的 openBook）。
   // from = 从哪个资料列表、或哪个主题页进来（面包屑第二段与返回都用它），缺省按这本书归没归主题兜底。
@@ -396,11 +396,11 @@ function App() {
         <AppSidebar
           activeTab={activeTab}
           topicsHomeActive={view.page === 'tab' && view.tab === 'questions'}
-          unclassifiedActive={view.page === 'materials' && view.filter === 'unclassified'}
+          materialsActive={view.page === 'materials'}
           currentRel={view.page === 'wiki' ? view.rel : null}
           onOpenWorkbenchHome={() => void resetToTab('home')}
           onOpenTopicsHome={() => void resetToTab('questions')}
-          onOpenUnclassified={() => void jumpFromHome('home', { page: 'materials', filter: 'unclassified' })}
+          onOpenMaterials={() => void jumpFromHome('home', { page: 'materials' })}
           onOpenTopic={rel => void jumpFromHome('questions', { page: 'wiki', rel })}
           feedsView={feedsView}
           readingFeedId={readingFeedId}
@@ -419,7 +419,7 @@ function App() {
               onBack={backFromReader}
               onOpenWorkbenchHome={() => void resetToTab('home')}
               onOpenTopicsHome={() => void resetToTab('questions')}
-              onOpenMaterials={filter => void jumpFromHome('home', { page: 'materials', filter })}
+              onOpenMaterials={() => void jumpFromHome('home', { page: 'materials' })}
               onOpenTopic={rel => void jumpFromHome('questions', { page: 'wiki', rel })}
             />
           )}
@@ -438,14 +438,11 @@ function App() {
                 onOpenWorkbenchHome={() => void resetToTab('home')}
               />
             )}
-            {/* 资料列表：分段切换是原屏换参（replace），搜索与选择跟着留下 */}
+            {/* 资料列表：搜索、筛选、排序存在 materialsViewStore，进阅读器再返回时还在 */}
             {view.page === 'materials' && (
               <MaterialsPage
-                filter={view.filter}
-                onChangeFilter={filter => nav.replace({ page: 'materials', filter })}
                 onOpenWorkbenchHome={() => void resetToTab('home')}
-                onOpenBook={(bookId, from) => void openBookFromSidebar(bookId, from)}
-                onOpenPage={rel => void openWikiPage(rel)}
+                onOpenBook={bookId => void openBookFromSidebar(bookId, 'materials')}
                 onImport={openImport}
               />
             )}
@@ -473,7 +470,7 @@ function App() {
                 locate={view.locate}
                 onLocated={clearReaderLocate}
                 onOpenTopic={rel => void jumpFromHome('questions', { page: 'wiki', rel })}
-                onDeleted={() => void jumpFromHome('home', { page: 'materials', filter: 'all' })}
+                onDeleted={() => void jumpFromHome('home', { page: 'materials' })}
                 onBack={backFromReader}
               />
             )}
