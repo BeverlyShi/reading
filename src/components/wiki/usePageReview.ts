@@ -17,6 +17,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
+import i18n from '@/i18n';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import type { ReviewChange } from '@/services/wiki/reviewDiff';
 import {
@@ -101,7 +102,7 @@ export function usePageReview(
         await saveSnapshot(root, rel, next);
         applySnapshot(next, content);
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : '保留失败，请重试');
+        toast.error(e instanceof Error ? e.message : i18n.t('editor:review.keepFailed'));
       } finally {
         setBusy(false);
       }
@@ -123,7 +124,7 @@ export function usePageReview(
         applySnapshot(settled, next);
         onContentChange?.(next);
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : '撤销失败，请重试');
+        toast.error(e instanceof Error ? e.message : i18n.t('editor:review.revertFailed'));
       } finally {
         setBusy(false);
       }
@@ -155,7 +156,7 @@ export function usePageReview(
         await markReviewed(root, rel, content);
         applySnapshot(content, content);
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : '标记失败，请重试');
+        toast.error(e instanceof Error ? e.message : i18n.t('editor:review.markFailed'));
       } finally {
         setBusy(false);
       }

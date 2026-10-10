@@ -21,6 +21,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { DANGER, DIALOG, FOOT, GHOST, SUB, TITLE } from '@/components/topics/TopicDialogs';
 import { truncateTitle } from '@/components/topics/topicVisuals';
+import { Trans, useTranslation } from 'react-i18next';
 
 export function DeleteMaterialDialog({ book, skipTopicRels, onOpenChange, onDeleted }: {
   /** 待删资料；null = 不开 */
@@ -34,6 +35,7 @@ export function DeleteMaterialDialog({ book, skipTopicRels, onOpenChange, onDele
   const index = useWikiIndexStore(s => s.index);
   const removeBook = useBookStore(s => s.removeBook);
   const [busy, setBusy] = useState(false);
+  const { t } = useTranslation('materials');
 
   const topics = useMemo(() => (book ? buildBookTopicIndex(index).get(book.id) ?? [] : [])
     .map(rel => index.byRel.get(rel))
@@ -47,10 +49,10 @@ export function DeleteMaterialDialog({ book, skipTopicRels, onOpenChange, onDele
       if (root && onDisk.length > 0) await setBooksTopics(root, [book.id], [], onDisk);
       await removeBook(book.id);
       onOpenChange(false);
-      toast('资料已删除');
+      toast(t('deleteDialog.deleted'));
       onDeleted?.(book.id);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : '删除失败，请重试');
+      toast.error(e instanceof Error ? e.message : t('deleteDialog.failed'));
     } finally {
       setBusy(false);
     }
@@ -59,21 +61,27 @@ export function DeleteMaterialDialog({ book, skipTopicRels, onOpenChange, onDele
   return (
     <AlertDialog open={book !== null} onOpenChange={open => { if (!busy) onOpenChange(open); }}>
       <AlertDialogContent className={cn(DIALOG, 'w-[440px] max-w-[calc(100%-2rem)] data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-[440px]')}>
-        <AlertDialogTitle className={TITLE}>删除这份资料？</AlertDialogTitle>
+        <AlertDialogTitle className={TITLE}>{t('deleteDialog.title')}</AlertDialogTitle>
         <AlertDialogDescription className={SUB}>
-          {book && `「${truncateTitle(book.title, 40)}」`}
+          {book && t('deleteDialog.bookTitle', { title: truncateTitle(book.title, 40) })}
           {topics.length > 0 ? (
             <>
-              还在 <b>{topics.length} 个主题</b>里：{topics.map(page => truncateTitle(page.title, 16)).join('、')}。删除后会从这些主题里一起消失。
+              <Trans
+                t={t}
+                i18nKey="deleteDialog.inTopics"
+                count={topics.length}
+                values={{ titles: topics.map(page => truncateTitle(page.title, 16)).join(t('listSeparator')) }}
+                components={{ b: <b /> }}
+              />
               <br />
-              只想让它离开某个主题，到那个主题里点「移出」就行。
+              {t('deleteDialog.removeHint')}
             </>
-          ) : '不在任何主题里。'}
+          ) : t('deleteDialog.notInTopics')}
         </AlertDialogDescription>
         <div className={FOOT}>
-          <AlertDialogCancel variant="ghost" className={GHOST} disabled={busy}>取消</AlertDialogCancel>
+          <AlertDialogCancel variant="ghost" className={GHOST} disabled={busy}>{t('cancel')}</AlertDialogCancel>
           <Button variant="outline" disabled={busy} onClick={() => void confirm()} className={DANGER}>
-            {busy ? '删除中…' : '删除资料'}
+            {busy ? t('deleteDialog.deleting') : t('deleteDialog.confirm')}
           </Button>
         </div>
       </AlertDialogContent>

@@ -1,4 +1,5 @@
 import { Quote, X, RotateCcw } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { calcPosition } from '@/lib/bubblePosition';
@@ -70,6 +71,7 @@ function ResultBody({
   onRetry: () => void;
   isLarge?: boolean;
 }) {
+  const { t } = useTranslation('reader');
   return (
     <>
       {error && !loading && (
@@ -96,7 +98,7 @@ function ResultBody({
           )}
           {result.truncated && (
             <p className="text-[11px] leading-snug text-warning">
-              内容较长，仅翻译了前面部分；如需完整译文，请缩短选择后重试
+              {t('translation.truncated')}
             </p>
           )}
         </div>
@@ -107,11 +109,12 @@ function ResultBody({
 
 // ── SaveAction ────────────────────────────────────────────────────────────────
 function SaveAction({ savedId, onSave }: { savedId: string | null; onSave: () => void }) {
+  const { t } = useTranslation('reader');
   return savedId ? (
-    <span className="text-[11px] text-muted-foreground">已加入摘录</span>
+    <span className="text-[11px] text-muted-foreground">{t('excerpt.saved')}</span>
   ) : (
     <Button variant="ghost" size="sm" className="h-6 px-2 text-xs gap-1" onClick={onSave}>
-      <Quote className="size-3" />存为摘录
+      <Quote className="size-3" />{t('excerpt.save')}
     </Button>
   );
 }

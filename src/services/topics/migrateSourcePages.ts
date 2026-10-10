@@ -47,6 +47,7 @@ import { createFile, deleteFile, ensureDir, readFile, writeFile } from '@/servic
 import { useTodoStore } from '@/stores/todoStore';
 import { useTopicPinsStore } from '@/stores/topicPinsStore';
 import { rewriteTopicLinksInText } from './renameTopic';
+import i18n from '@/i18n';
 
 /** 起名最多往后试几个序号：再多就是盘上出了怪事，抛错留着旧文件 */
 const NAME_TRIES = 50;
@@ -213,7 +214,7 @@ export async function migrateSourcePages(
         if (content !== null) return { rel, content };
       }
     }
-    throw new Error(`「${title}」找不到能落脚的文件名`);
+    throw new Error(i18n.t('topics:errors.noFreeFileName', { title }));
   };
 
   const migrateOne = async (oldRel: string): Promise<string> => {
@@ -243,7 +244,7 @@ export async function migrateSourcePages(
             root, actual, { before, after },
             snapshot => rewriteTopicLinksInText(snapshot, names, from.type, oldRel, newRel),
             hooks.statePorts,
-          ).catch(e => console.warn('[migrateSourcePages] 同步指纹失败，已跳过：', actual, e));
+          ).catch(e => console.warn('[migrateSourcePages] failed to sync fingerprint, skipped:', actual, e));
         }
       } finally {
         hooks.releaseWrites?.(actual, rewritten);
@@ -253,7 +254,7 @@ export async function migrateSourcePages(
     try {
       await useTodoStore.getState().rewriteText(root, todo => rewriteTopicLinksInText(todo, names, 'question', oldRel, newRel));
     } catch (e) {
-      console.warn('[migrateSourcePages] 改写待办链接失败，已跳过：', e);
+      console.warn('[migrateSourcePages] failed to rewrite to-do links, skipped:', e);
     }
 
     // 按 rel 存的状态改键

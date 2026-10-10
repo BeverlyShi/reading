@@ -4,6 +4,7 @@ import { splitFrontmatter } from './frontmatter';
 import { markdownToDoc, wikiMarkdownExtensions } from './markdownRoundtrip';
 import { parseNativeTopic, type NativeTopicDocument } from './nativeTopic';
 import { validateModuleAttrs } from './interactiveModule';
+import i18n from '@/i18n';
 
 let schema: ReturnType<typeof getSchema> | undefined;
 function topicSchema() {
@@ -27,16 +28,16 @@ export function validateTopicDoc(doc: JSONContent): void {
   const schema = topicSchema();
   const check = (node: JSONContent) => {
     const spec = schema.nodes[node.type ?? ''];
-    if (!spec) throw new Error(`主题包含暂不支持的内容类型：${node.type}`);
+    if (!spec) throw new Error(i18n.t('page:topicDoc.unsupportedNode', { type: node.type }));
     if (node.type === 'interactiveModule') validateModuleAttrs(node.attrs ?? {});
     for (const key of Object.keys(node.attrs ?? {})) {
-      if (!(key in (spec.spec.attrs ?? {}))) throw new Error(`主题包含暂不支持的属性：${key}`);
+      if (!(key in (spec.spec.attrs ?? {}))) throw new Error(i18n.t('page:topicDoc.unsupportedAttr', { key }));
     }
     for (const mark of node.marks ?? []) {
       const markSpec = schema.marks[mark.type];
-      if (!markSpec) throw new Error(`主题包含暂不支持的格式：${mark.type}`);
+      if (!markSpec) throw new Error(i18n.t('page:topicDoc.unsupportedMark', { type: mark.type }));
       for (const key of Object.keys(mark.attrs ?? {})) {
-        if (!(key in (markSpec.spec.attrs ?? {}))) throw new Error(`主题包含暂不支持的格式属性：${key}`);
+        if (!(key in (markSpec.spec.attrs ?? {}))) throw new Error(i18n.t('page:topicDoc.unsupportedMarkAttr', { key }));
       }
     }
     node.content?.forEach(check);

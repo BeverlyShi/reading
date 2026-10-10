@@ -16,7 +16,9 @@ import { BubbleMenu, type BubbleMenuProps } from '@tiptap/react/menus';
 import { NodeSelection } from '@tiptap/pm/state';
 import { CellSelection } from '@tiptap/pm/tables';
 import { Bold, Italic, Link2, TextQuote, Trash2, type LucideIcon } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
+import i18n from '@/i18n';
 import type { SlashKind } from './slashMenu';
 
 type ShouldShow = NonNullable<BubbleMenuProps['shouldShow']>;
@@ -45,7 +47,8 @@ export interface BubbleContext {
 
 export interface BubbleItem {
   id: string;
-  label: string;
+  /** editor 文案 bubble.<labelKey>，渲染时再翻 */
+  labelKey: 'cite' | 'bold' | 'italic' | 'link';
   icon: LucideIcon;
   /** 不写就是没有激活态（像「链接」这种一次性动作） */
   isActive?: (editor: Editor) => boolean;
@@ -57,28 +60,28 @@ export interface BubbleItem {
 const BUBBLE_ITEMS: BubbleItem[] = [
   {
     id: 'cite',
-    label: '引用',
+    labelKey: 'cite',
     icon: TextQuote,
     // 引用块怎么造、落到哪都在 WikiEditor（要用到页面 rel 与选取态），这里只把请求转出去
     run: (_editor, ctx) => ctx.cite(),
   },
   {
     id: 'bold',
-    label: '加粗',
+    labelKey: 'bold',
     icon: Bold,
     isActive: editor => editor.isActive('bold'),
     run: editor => editor.chain().focus().toggleBold().run(),
   },
   {
     id: 'italic',
-    label: '斜体',
+    labelKey: 'italic',
     icon: Italic,
     isActive: editor => editor.isActive('italic'),
     run: editor => editor.chain().focus().toggleItalic().run(),
   },
   {
     id: 'wikiLink',
-    label: '链接',
+    labelKey: 'link',
     icon: Link2,
     // 选中的字就是查询词：连同 `[[` 一起替换回去，剩下的交给 wikiLinkSuggestion 接管。
     // 不在选区末尾插 `[[`——那样查询词还得用户自己再打一遍。
@@ -109,6 +112,7 @@ export function EditorBubbleMenu({ editor, kind, suppressed = false, onCite }: {
   /** 「引用」被点；不给（待审查页，块 id 写不进去）就不出这一项 */
   onCite?: () => void;
 }) {
+  const { t } = useTranslation('editor');
   // 激活态要跟着每次事务重算，不然点完加粗按钮的高亮不亮
   const items = bubbleItems(kind).filter(item => item.id !== 'cite' || onCite);
   const active = useEditorState({
@@ -130,13 +134,14 @@ export function EditorBubbleMenu({ editor, kind, suppressed = false, onCite }: {
       {items.map((item, i) => {
         const Icon = item.icon;
         const on = active?.[i] ?? false;
+        const label = t(`bubble.${item.labelKey}`);
 
         return (
           <Fragment key={item.id}>
           <button
             type="button"
-            title={item.label}
-            aria-label={item.label}
+            title={label}
+            aria-label={label}
             aria-pressed={item.isActive ? on : undefined}
             // mousedown 会把编辑器的选区抢走，拦住才不会点一下就丢了要格式化的那段
             onMouseDown={e => e.preventDefault()}
@@ -147,7 +152,7 @@ export function EditorBubbleMenu({ editor, kind, suppressed = false, onCite }: {
           >
             <Icon className="size-3" />
 
-            {item.label}
+            {label}
           </button>
           {/* 「引用」与格式那几项分开：一个是把这段带走，一个是改这段的样子 */}
           {item.id === 'cite' && i < items.length - 1 && <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border" />}
@@ -160,14 +165,14 @@ export function EditorBubbleMenu({ editor, kind, suppressed = false, onCite }: {
 
 // ── 图片、公式：点选后出的删除条 ─────────────────────────────────────────────
 
-/** 点选后能整块删的东西 → 删完提示里怎么称呼它 */
-const MEDIA_LABEL: Record<string, string> = {
-  image: '图片',
-  mathInline: '公式',
-  mathBlock: '公式',
+/** 点选后能整块删的东西 → 删完提示里怎么称呼它（editor 文案 media.<值>） */
+const MEDIA_LABEL: Record<string, 'image' | 'math'> = {
+  image: 'image',
+  mathInline: 'math',
+  mathBlock: 'math',
 };
 
-function selectedMedia(editor: Editor): string | null {
+function selectedMedia(editor: Editor): 'image' | 'math' | null {
   const { selection } = editor.state;
   return selection instanceof NodeSelection ? MEDIA_LABEL[selection.node.type.name] ?? null : null;
 }
@@ -182,13 +187,14 @@ const showForMedia: ShouldShow = props => {
  * 删完给一条可撤销的提示，撤销就是编辑器自己的 undo（与 ⌘Z 同一条历史）。
  */
 export function MediaBubbleMenu({ editor }: { editor: Editor | null }) {
+  const { t } = useTranslation('editor');
   if (!editor || !editor.isEditable) return null;
 
   const remove = () => {
-    const label = selectedMedia(editor);
-    if (!label || !editor.chain().focus().deleteSelection().run()) return;
-    toast(`已删除${label}`, {
-      action: { label: '撤销', onClick: () => { if (!editor.isDestroyed) editor.chain().focus().undo().run(); } },
+    const media = selectedMedia(editor);
+    if (!media || !editor.chain().focus().deleteSelection().run()) return;
+    toast(i18n.t(`editor:media.deleted.${media}`), {
+      action: { label: i18n.t('editor:common.undo'), onClick: () => { if (!editor.isDestroyed) editor.chain().focus().undo().run(); } },
     });
   };
 
@@ -201,14 +207,14 @@ export function MediaBubbleMenu({ editor }: { editor: Editor | null }) {
     >
       <button
         type="button"
-        title="删除（⌘Z 可撤销）"
-        aria-label="删除"
+        title={t('media.deleteTitle')}
+        aria-label={t('common.delete')}
         onMouseDown={e => e.preventDefault()}
         onClick={remove}
         className="flex h-6 items-center gap-1 rounded-md px-2 text-xs text-danger transition-colors hover:bg-danger/10"
       >
         <Trash2 className="size-3" />
-        删除
+        {t('common.delete')}
       </button>
     </BubbleMenu>
   );

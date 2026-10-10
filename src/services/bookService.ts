@@ -9,6 +9,7 @@ import { isPodcastUrl, isUnsupportedPodcastUrl, resolvePodcastEpisode } from './
 import type { ParseSource } from './parsers/base';
 import type { Book, BookProgress, ReaderSettings, Topic, TopicSource } from '@/types/book';
 import { READER_SETTINGS_DEFAULTS } from '@/types/book';
+import i18n, { type UiLanguage } from '@/i18n';
 
 // ── DB row shapes ──────────────────────────────────────────────────────────
 
@@ -85,13 +86,14 @@ function toBook(row: BookRow, progress?: ProgressRow): Book {
 // ── BEV-189：扫描版 PDF 书名信息量判断 ─────────────────────────────────────
 // 低信息量书名不值得让 AI 猜主题（猜出来大概率是错的，比留在未归类更糟）。
 // 满足任一条件即视为低信息量：纯数字/日期格式、长度 < 4 个字符、通用词开头。
+// i18n-exception: 匹配用户内容（书名里的中文通用词）
 const LOW_INFO_PREFIXES = ['扫描件', '文档', '未命名', 'scan', 'untitled', 'document', 'img', 'doc'];
 
 export function isLowInfoTitle(title: string): boolean {
   const t = title.trim();
   if (t.length < 4) return true;
   // 纯数字/日期/序号（允许分隔符：- _ . 空格）
-  if (/^[\d\-_.\s年月日]+$/.test(t)) return true;
+  if (/^[\d\-_.\s年月日]+$/.test(t)) return true; // i18n-exception: 匹配用户内容（中文日期书名）
   const lower = t.toLowerCase();
   return LOW_INFO_PREFIXES.some(p => lower.startsWith(p));
 }
@@ -235,7 +237,7 @@ export async function importBook(
   const parser = getParser(source);
   const parsed = await parser.quickParse(source);
 
-  console.log(`[importBook] quickParse 完成 format=${parsed.format} title="${parsed.title}" rawText=${parsed.rawText?.length ?? 0}字 seedText=${parsed.seedText?.length ?? 0}字`);
+  console.log(`[importBook] quickParse done format=${parsed.format} title="${parsed.title}" rawText=${parsed.rawText?.length ?? 0} chars seedText=${parsed.seedText?.length ?? 0} chars`);
 
   const id = crypto.randomUUID();
   const now = Date.now();
@@ -247,7 +249,7 @@ export async function importBook(
   const fallback = parsed.format === 'article' && isUrlSource
     ? (() => { try { return new URL(filePath).hostname; } catch { return ''; } })()
     : getFileName(filePath).replace(/\.(epub|pdf|txt)$/i, '');
-  const title = clampTitle(parsed.title || fallback || '未知书名');
+  const title = clampTitle(parsed.title || fallback || '未知书名'); // i18n-exception: 落库的书名兜底值，不随界面语言变
 
   const sourceUrl = parsed.format === 'article' && isUrlSource ? filePath : null;
 
@@ -319,7 +321,7 @@ async function importPodcastEpisode(url: string): Promise<Book> {
   const episode = await resolvePodcastEpisode(url); // 抛 UNSUPPORTED_PODCAST_SOURCE / NOT_A_PODCAST
   const id = crypto.randomUUID();
   const now = Date.now();
-  const title = episode.title || '未命名单集';
+  const title = episode.title || '未命名单集'; // i18n-exception: 落库的书名兜底值，不随界面语言变
 
   if (isTauri()) {
     const db = await getDb();
@@ -430,6 +432,26 @@ export async function saveReaderSettings(patch: Partial<ReaderSettings>): Promis
       [k, v]
     );
   }
+}
+
+// 界面语言：只存用户手动切过的显式选择，没有记录 = 跟随系统（见 src/i18n）
+export async function getUiLanguage(): Promise<UiLanguage | null> {
+  if (!isTauri()) return null;
+  const db = await getDb();
+  const rows = await db.select<Array<{ value: string }>>(
+    "SELECT value FROM settings WHERE key = 'ui_language'"
+  );
+  const value = rows[0]?.value;
+  return value === 'zh' || value === 'en' ? value : null;
+}
+
+export async function saveUiLanguage(lang: UiLanguage): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await db.execute(
+    "INSERT INTO settings (key, value) VALUES ('ui_language', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    [lang]
+  );
 }
 
 // 通用面板宽度读写（AI 对话面板、右侧画布/知识图谱面板）
@@ -565,14 +587,14 @@ export async function getAllTopics(): Promise<Topic[]> {
 /** 新建用户主题（source='user'，AI 永不解散/改名）。同名主题已存在时报错。 */
 export async function createTopic(name: string): Promise<Topic> {
   const normalized = name.trim();
-  if (!normalized) throw new Error('主题名不能为空');
+  if (!normalized) throw new Error(i18n.t('import:topic.nameEmpty'));
   if (!isTauri()) return { id: crypto.randomUUID(), name: normalized, source: 'user' };
   const db = await getDb();
   const dup = await db.select<Array<{ id: string }>>(
     'SELECT id FROM topics WHERE name = ? COLLATE NOCASE LIMIT 1',
     [normalized],
   );
-  if (dup.length > 0) throw new Error(`主题「${normalized}」已存在`);
+  if (dup.length > 0) throw new Error(i18n.t('import:topic.nameExists', { name: normalized }));
   const id = crypto.randomUUID();
   const now = Date.now();
   await db.execute(
@@ -585,14 +607,14 @@ export async function createTopic(name: string): Promise<Topic> {
 /** 主题改名。手动动作 → source 置 'user'（此后 AI 不得解散/改名，AC4）。 */
 export async function renameTopic(id: string, name: string): Promise<void> {
   const normalized = name.trim();
-  if (!normalized) throw new Error('主题名不能为空');
+  if (!normalized) throw new Error(i18n.t('import:topic.nameEmpty'));
   if (!isTauri()) return;
   const db = await getDb();
   const dup = await db.select<Array<{ id: string }>>(
     'SELECT id FROM topics WHERE name = ? COLLATE NOCASE AND id != ? LIMIT 1',
     [normalized, id],
   );
-  if (dup.length > 0) throw new Error(`主题「${normalized}」已存在`);
+  if (dup.length > 0) throw new Error(i18n.t('import:topic.nameExists', { name: normalized }));
   await db.execute(
     "UPDATE topics SET name = ?, source = 'user', updated_at = ? WHERE id = ?",
     [normalized, Date.now(), id],

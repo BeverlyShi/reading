@@ -16,6 +16,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { clampPanelWidth } from '@/stores/panelWidthStore';
 
@@ -61,6 +62,7 @@ export function ResizeHandle({
   panel, width, onResize, onCommit, onReset, onActiveChange, clamp,
   axis = 'x', edge = 'top', height = 0, onResizeHeight, clampHeight, className,
 }: ResizeHandleProps) {
+  const { t } = useTranslation('app');
   const [active, setActive] = useState(false);
   const startX = useRef(0);
   const startY = useRef(0);
@@ -128,9 +130,9 @@ export function ResizeHandle({
     };
   }, []);
 
-  const title = axis === 'y' ? '拖动调整高度 · 双击复位'
-    : axis === 'both' ? '拖动调整大小 · 双击复位'
-      : '拖动调整宽度 · 双击复位';
+  const title = axis === 'y' ? t('resize.height')
+    : axis === 'both' ? t('resize.both')
+      : t('resize.width');
 
   return (
     <div

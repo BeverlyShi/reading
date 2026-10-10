@@ -1,0 +1,75 @@
+{
+  "format": {
+    "article": "Web article",
+    "transcript": "Audio/Video"
+  },
+  "formatOption": {
+    "epub": "EPUB ebook",
+    "article": "Web article",
+    "transcript": "Audio/Video transcript"
+  },
+  "source": "Source",
+  "cancel": "Cancel",
+  "listSeparator": ", ",
+  "bookInfo": {
+    "added": "Added {{date}}"
+  },
+  "deleteDialog": {
+    "deleted": "Source deleted",
+    "failed": "Couldn't delete. Try again.",
+    "title": "Delete this source?",
+    "bookTitle": "“{{title}}” ",
+    "inTopics_one": "It's still in <b>{{count}} topic</b>: {{titles}}. Deleting it removes it from this topic too.",
+    "inTopics_other": "It's still in <b>{{count}} topics</b>: {{titles}}. Deleting it removes it from these topics too.",
+    "removeHint": "To take it out of just one topic, open that topic and click “Remove”.",
+    "notInTopics": "It isn't in any topic.",
+    "deleting": "Deleting…",
+    "confirm": "Delete source"
+  },
+  "filters": {
+    "clearGroup": "Clear {{label}} filter",
+    "remove": "Remove filter",
+    "clearAll": "Clear all"
+  },
+  "actions": {
+    "copyIdFailed": "Couldn't copy. Note down the book ID manually.",
+    "copiedId": "Book ID copied",
+    "moreFor": "More actions: {{title}}",
+    "more": "More",
+    "readingSettings": "Reading settings",
+    "assignTopic": "Add to topic…",
+    "copyId": "Copy ID",
+    "delete": "Delete source"
+  },
+  "page": {
+    "sortNewest": "Newest first",
+    "sortOldest": "Oldest first",
+    "navLabel": "Sources navigation",
+    "workspace": "Workspace",
+    "title": "Sources",
+    "scopeLabel": "Sources scope",
+    "unclassified": "Unsorted",
+    "all": "All",
+    "searchPlaceholder": "Search titles or sources",
+    "formatFilter": "Format",
+    "formatFilterHeading": "By content format",
+    "topicFilter": "Topic",
+    "topicFilterHeading": "By topic",
+    "sort": "Sort",
+    "sortByAdded": "Date added",
+    "import": "Import",
+    "allHint": "All your sources are here. Removing a source from a topic doesn't delete it; you can only delete sources here.",
+    "unclassifiedHint": "New imports and saved feed items land here first. Select them to add to a topic, or just read without sorting.",
+    "allListLabel": "All sources",
+    "unclassifiedListLabel": "Unsorted sources",
+    "unclassifiedEmpty": "All sorted. Every source has a topic.",
+    "noMatch": "No matching sources",
+    "selectItem": "Select: {{title}}",
+    "unread": "Unread",
+    "read": "Read",
+    "assign": "Add to topic",
+    "bulkActions": "Bulk actions",
+    "createTopicWith": "New topic with these",
+    "clearSelection": "Clear selection"
+  }
+}

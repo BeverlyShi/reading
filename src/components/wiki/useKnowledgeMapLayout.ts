@@ -6,6 +6,7 @@ import type { GraphPositions, RelationMap } from '@/services/wiki/relationMapTyp
 import { mapPlacement, type Placement } from '@/services/wiki/topicRegions';
 import { satelliteBookOf } from '@/services/wiki/satellites';
 import { GRAPH_MINOR_NODE_SIZE, GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH } from '@/services/wiki/graphNodeMetrics';
+import i18n from '@/i18n';
 import { nodeTier } from './GraphNodeGlyph';
 
 /** 归属组：记住上次布局时节点在哪一组，组变了就重新摆 */
@@ -96,7 +97,7 @@ export function useKnowledgeMapLayout(root: string, graph: RelationMap, canPrune
       try {
         [stored, storedGroups] = await Promise.all([readKnowledgeLayout(root), readKnowledgeGroups(root)]);
       } catch {
-        if (active()) { setBusy(false); setError('地图位置读取失败，请重试；原位置不会被覆盖。'); }
+        if (active()) { setBusy(false); setError(i18n.t('map:layout.readFailed')); }
         return;
       }
       if (!active()) return;
@@ -124,7 +125,7 @@ export function useKnowledgeMapLayout(root: string, graph: RelationMap, canPrune
         void Promise.all([
           saveKnowledgeLayout(root, memory.current.positions, input.ids, canPrune),
           saveKnowledgeGroups(root, memory.current.groups, input.ids, canPrune),
-        ]).catch(() => { if (active()) setError('位置未保存，请重试。'); });
+        ]).catch(() => { if (active()) setError(i18n.t('map:layout.saveFailed')); });
       };
       if (input.ids.every(id => previous[id])) { finish(previous); return; }
       setPositions(previous);
@@ -133,12 +134,12 @@ export function useKnowledgeMapLayout(root: string, graph: RelationMap, canPrune
         worker.onmessage = (event: MessageEvent<GraphPositions>) => { worker?.terminate(); finish(event.data); };
         worker.onerror = () => {
           worker?.terminate();
-          if (active()) { setBusy(false); setError('地图布局计算失败，请重试。'); }
+          if (active()) { setBusy(false); setError(i18n.t('map:layout.computeFailed')); }
         };
         const { ids: _ids, groups: _groups, ...message } = input;
         worker.postMessage({ ...message, positions: previous });
       } catch {
-        if (active()) { setBusy(false); setError('地图布局计算失败，请重试。'); }
+        if (active()) { setBusy(false); setError(i18n.t('map:layout.computeFailed')); }
       }
     })();
     return () => { generation.current++; worker?.terminate(); };
@@ -165,7 +166,7 @@ export function useKnowledgeMapLayout(root: string, graph: RelationMap, canPrune
       saveKnowledgeLayout(root, memory.current.positions, ids, canPrune),
       saveKnowledgeGroups(root, memory.current.groups, ids, canPrune),
     ]).then(() => { if (task === generation.current) setError(null); })
-      .catch(() => { if (task === generation.current) setError('位置未保存，请重试。'); });
+      .catch(() => { if (task === generation.current) setError(i18n.t('map:layout.saveFailed')); });
   }, [root, graph, canPrune, writable]);
 
   const currentRoot = memory.current.root === root;

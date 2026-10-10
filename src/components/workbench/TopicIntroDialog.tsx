@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { BTN, DIALOG, FOOT, GHOST, SUB, TITLE } from '@/components/topics/TopicDialogs';
 import { readTopicIntro, saveTopicIntro, TOPIC_INTRO_HEADER } from '@/services/topics/topicIntro';
+import { useTranslation } from 'react-i18next';
 
 export function TopicIntroDialog({ root, open, onOpenChange }: {
   root: string;
@@ -27,6 +28,7 @@ export function TopicIntroDialog({ root, open, onOpenChange }: {
 
 function TopicIntroBody({ root, onClose }: { root: string; onClose: () => void }) {
   /** null = 还在读 */
+  const { t } = useTranslation('workbench');
   const [loaded, setLoaded] = useState<string | null>(null);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -45,7 +47,7 @@ function TopicIntroBody({ root, onClose }: { root: string; onClose: () => void }
       })
       .catch(e => {
         if (!alive) return;
-        toast.error(e instanceof Error ? `主题介绍读不出来：${e.message}` : '主题介绍读不出来');
+        toast.error(e instanceof Error ? t('topicIntro.loadFailedWith', { message: e.message }) : t('topicIntro.loadFailed'));
         closeRef.current();
       });
     return () => { alive = false; };
@@ -59,7 +61,7 @@ function TopicIntroBody({ root, onClose }: { root: string; onClose: () => void }
       await saveTopicIntro(root, text);
       onClose();
     } catch (e) {
-      toast.error(e instanceof Error ? `保存失败：${e.message}` : '保存失败，请重试');
+      toast.error(e instanceof Error ? t('topicIntro.saveFailedWith', { message: e.message }) : t('todo.saveFailed'));
     } finally {
       setBusy(false);
     }
@@ -67,13 +69,13 @@ function TopicIntroBody({ root, onClose }: { root: string; onClose: () => void }
 
   return (
     <DialogContent showCloseButton={false} className={cn(DIALOG, 'w-[560px] max-w-[calc(100%-2rem)]')}>
-      <DialogTitle className={TITLE}>主题介绍</DialogTitle>
+      <DialogTitle className={TITLE}>{t('topicIntro.title')}</DialogTitle>
       <DialogDescription className={SUB}>
-        每个研究主题一行：研究什么问题、关注什么、不关注什么。订阅速递靠它判断新内容和哪个主题有关。
+        {t('topicIntro.description')}
       </DialogDescription>
       <div className="px-5 pb-3.5">
         <textarea
-          aria-label="主题介绍"
+          aria-label={t('topicIntro.title')}
           value={text}
           disabled={loaded === null}
           onChange={event => setText(event.target.value)}
@@ -84,8 +86,8 @@ function TopicIntroBody({ root, onClose }: { root: string; onClose: () => void }
         />
       </div>
       <div className={FOOT}>
-        <Button variant="ghost" className={GHOST} onClick={onClose}>取消</Button>
-        <Button className={BTN} disabled={loaded === null || busy} onClick={() => void save()}>保存</Button>
+        <Button variant="ghost" className={GHOST} onClick={onClose}>{t('cancel')}</Button>
+        <Button className={BTN} disabled={loaded === null || busy} onClick={() => void save()}>{t('save')}</Button>
       </div>
     </DialogContent>
   );

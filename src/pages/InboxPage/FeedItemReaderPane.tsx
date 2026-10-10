@@ -22,6 +22,7 @@
  * 字体字号读资料阅读器同一份 settingsStore.reader，「阅读设置」改的也是它。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { ChevronLeft, ChevronRight, ExternalLink, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -30,6 +31,7 @@ import { ArticleReader } from '@/components/ArticleReader';
 import { SelectionActionBar } from '@/components/SelectionActionBar';
 import { TranslationBubble } from '@/components/TranslationBubble';
 import { Button } from '@/components/ui/button';
+import i18n, { currentUiLanguage } from '@/i18n';
 import { ArticleSettingsSheet } from '@/components/ArticleSettingsSheet';
 import { DocHeadBar, DocHeadFocusButton, DocHeadSettingsButton, DOC_HEAD_ICON_BTN } from '@/pages/ReaderPage/components/ReaderDocHead';
 import { useSettingsStore } from '@/stores/settingsStore';
@@ -59,11 +61,16 @@ function toTempBook(itemId: string, title: string, link: string | null): Book {
   };
 }
 
-/** 发布时间：`2026 年 9 月 10 日 07:50`（元信息那一行的中间一段）。 */
+/** 发布时间：zh `2026 年 9 月 10 日 07:50` / en `Sep 10, 2026 07:50`（元信息那一行的中间一段）。 */
 export function formatPublishedAt(ts: number): string {
   const d = new Date(ts);
   const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const date = currentUiLanguage() === 'en'
+    ? new Intl.DateTimeFormat('en', { year: 'numeric', month: 'short', day: 'numeric' }).format(d)
+    : '';
+  return i18n.t('feeds:reader.publishedAt', {
+    year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate(), date, time: `${pad(d.getHours())}:${pad(d.getMinutes())}`,
+  });
 }
 
 /**
@@ -100,6 +107,7 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, embedded = false, f
   /** 一划即收之后原地换成资料阅读器。 */
   onOpenSavedBook: (bookId: string) => void;
 }) {
+  const { t } = useTranslation('feeds');
   const item = useInboxStore(s => s.items.find(i => i.id === itemId));
   const feed = useInboxStore(s => s.feeds.find(f => f.id === item?.feedId));
   const markSeen = useInboxStore(s => s.markSeen);
@@ -200,7 +208,7 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, embedded = false, f
   const runTranslate = useCallback(async () => {
     if (!apiKey) {
       setBubble({ showActionBar: false, visible: true, loading: false,
-        error: '请先在右上角设置中填写 DeepSeek API Key' });
+        error: t('reader.needApiKey') });
       return;
     }
     setBubble({ showActionBar: false, visible: true, loading: true, error: null });
@@ -210,7 +218,7 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, embedded = false, f
     } catch (err) {
       setBubble({ loading: false, error: String(err).replace('Error: ', '').slice(0, 80) });
     }
-  }, [apiKey, bubble.selectedText, bubble.contextSentence, setBubble]);
+  }, [apiKey, bubble.selectedText, bubble.contextSentence, setBubble, t]);
 
   const retryTranslate = useCallback(async () => {
     if (!bubble.selectedText || !apiKey) return;
@@ -245,11 +253,11 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, embedded = false, f
       useBookStore.getState().markOpened(bookId);
       onOpenSavedBook(bookId);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : '收录失败，请重试');
+      toast.error(error instanceof Error ? error.message : t('collect.failed'));
     } finally {
       setSaving(false);
     }
-  }, [item, saving, saveItem, closeBubble, onOpenSavedBook]);
+  }, [item, saving, saveItem, closeBubble, onOpenSavedBook, t]);
 
   const saveHighlight = useCallback(() => keepMark(async bookId => {
     await saveExcerpt({
@@ -277,8 +285,8 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, embedded = false, f
   if (!item || !book) {
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 text-[13px] text-muted-foreground">
-        <p role="status">{embedded ? '这条已删除，或已不在订阅列表里。' : '这条内容已不在收件箱里。'}</p>
-        <Button variant="outline" onClick={() => onOpenInbox()}>{embedded ? '关闭标签' : '返回收件箱'}</Button>
+        <p role="status">{embedded ? t('reader.goneEmbedded') : t('reader.gone')}</p>
+        <Button variant="outline" onClick={() => onOpenInbox()}>{embedded ? t('reader.closeTab') : t('reader.backToFeeds')}</Button>
       </div>
     );
   }
@@ -289,9 +297,9 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, embedded = false, f
   const containerHeight = getReaderHeight(contentRef.current);
 
   const meta = [
-    feed?.title ?? '未知来源',
+    feed?.title ?? t('reader.unknownSource'),
     item.publishedAt != null ? formatPublishedAt(item.publishedAt) : null,
-    item.contentHtml ? `${estimateReadingMinutes(item.contentHtml)} 分钟` : null,
+    item.contentHtml ? t('reader.minutes', { count: estimateReadingMinutes(item.contentHtml) }) : null,
   ].filter(Boolean).join(' · ');
 
   return (
@@ -304,17 +312,17 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, embedded = false, f
           <Breadcrumb
             className="min-w-0 flex-1"
             items={[
-              { label: '订阅', onClick: () => onOpenInbox() },
-              { label: feed?.title ?? '未知来源', onClick: () => onOpenInbox(item.feedId) },
+              { label: t('nav.feeds'), onClick: () => onOpenInbox() },
+              { label: feed?.title ?? t('reader.unknownSource'), onClick: () => onOpenInbox(item.feedId) },
               { label: item.title },
             ]}
           />
           <div className="flex shrink-0 items-center gap-1">
-            <Button variant="outline" size="icon-sm" title="上一篇" aria-label="上一篇"
+            <Button variant="outline" size="icon-sm" title={t('reader.prev')} aria-label={t('reader.prev')}
               disabled={!prevId} onClick={() => { if (prevId) onOpenItem(prevId); }}>
               <ChevronLeft />
             </Button>
-            <Button variant="outline" size="icon-sm" title="下一篇" aria-label="下一篇"
+            <Button variant="outline" size="icon-sm" title={t('reader.next')} aria-label={t('reader.next')}
               disabled={!nextId} onClick={() => { if (nextId) onOpenItem(nextId); }}>
               <ChevronRight />
             </Button>
@@ -352,8 +360,8 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, embedded = false, f
             <Button
               variant="ghost"
               size="icon"
-              aria-label="删除"
-              title="删除"
+              aria-label={t('bulk.delete')}
+              title={t('bulk.delete')}
               className={DOC_HEAD_ICON_BTN}
               onClick={() => { void deleteItems([item.id]).then(done => { if (done) onOpenInbox(); }); }}
             >
@@ -391,7 +399,7 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, embedded = false, f
               containerHeight={containerHeight}
               onTranslate={() => void runTranslate()}
               onSave={() => void saveHighlight()}
-              hint="摘录后自动收录到未归类"
+              hint={t('reader.excerptHint')}
             />
           )}
           <TranslationBubble
@@ -408,15 +416,15 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, embedded = false, f
         <div className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-[720px] px-8 py-10">
             {fetchingContent ? (
-              <p className="text-[13px] text-muted-foreground" role="status">正在获取全文…</p>
+              <p className="text-[13px] text-muted-foreground" role="status">{t('reader.fetchingContent')}</p>
             ) : (
               <>
                 <p className="text-[13px] leading-relaxed text-muted-foreground">
-                  {item.summary ?? '这个源只给了标题，正文要到原文去看。'}
+                  {item.summary ?? t('reader.titleOnly')}
                 </p>
                 {item.link && (
                   <Button variant="link" className="mt-4 px-0" onClick={openOriginal}>
-                    <ExternalLink />在浏览器打开原文
+                    <ExternalLink />{t('reader.openInBrowser')}
                   </Button>
                 )}
               </>

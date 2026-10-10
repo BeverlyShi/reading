@@ -1,0 +1,221 @@
+{
+  "pageKind": {
+    "question": "主题",
+    "excerpt": "摘录",
+    "concept": "概念",
+    "entity": "实体",
+    "output": "主题总结",
+    "page": "页面"
+  },
+  "knowledgeName": {
+    "empty": "名字就是这一页的身份，全库唯一。库里已有同名{{label}}时，会直接挂过来。",
+    "illegal": "名字里不能有 / \\ : * ? \" < > |，也不能以 . 开头",
+    "tooLong": "名字最多 {{max}} 个字",
+    "reserved": "这个名字留给规范文件了，换一个吧",
+    "attached": "「{{title}}」已经挂在这份资料下了。",
+    "exists": "库里已有{{label}}「{{title}}」。挂过来就行，不会多出一份。",
+    "taken": "「{{title}}」已经是一个{{label}}的名字。页面名字全库不能重复，换一个吧。",
+    "new": "会新建{{label}}「{{name}}」，建好直接打开编辑。"
+  },
+  "errors": {
+    "createPageFailed": "新建页面失败，请重试",
+    "createExcerptFailed": "新建摘录页失败，请重试",
+    "createOutputFailed": "新建总结失败，请重试",
+    "titleRule": "标题不能包含 / \\ : * ? \" < > | ，也不能以 . 开头",
+    "noFreeFileName": "「{{title}}」找不到能落脚的文件名",
+    "caseOnly": "暂不支持只改大小写",
+    "pageNameTaken": "已有同名页面「{{title}}」",
+    "topicNameTaken": "已有同名主题「{{title}}」",
+    "oneTopicPerSource": "一份资料只能属于一个主题",
+    "titleEmpty": "标题不能为空",
+    "titleIllegalChars": "标题不能包含 / \\ : * ? \" < > |",
+    "titleLeadingDot": "标题不能以 . 开头",
+    "createTopicFailed": "新建主题失败，请重试"
+  },
+  "edited": {
+    "today": "今天",
+    "daysAgo_other": "{{count}} 天前",
+    "weeksAgo_other": "{{count}} 周前"
+  },
+  "cancel": "取消",
+  "confirm": "确定",
+  "undo": "撤销",
+  "undoFailed": "撤销失败",
+  "unclassified": "未归类",
+  "listSeparator": "、",
+  "addMaterials": {
+    "inOtherTopic": "已在其他主题",
+    "title": "添加资料到「{{topic}}」",
+    "description": "从已有资料里挑；已在其他主题的会从原主题移过来。",
+    "search": "搜索资料",
+    "empty": "没有可添加的资料",
+    "importNew": "导入新资料",
+    "add": "添加"
+  },
+  "newTopic": "新建主题",
+  "assign": {
+    "noChange": "没有变化",
+    "added": "已放进「{{topic}}」",
+    "movedFrom": "已放进「{{topic}}」，并从原主题移出",
+    "removed": "已移出主题，资料回到了「未归类」",
+    "failed": "放进主题失败，请重试",
+    "title": "放进主题",
+    "descriptionOne": "「{{title}}」只能放进一个主题，放进新主题会从原主题移出。",
+    "descriptionMany": "选中的资料只能放进一个主题，放进新主题会从原主题移出。",
+    "search": "搜索主题",
+    "pickLabel": "放进哪个主题",
+    "noTopic": "不放进任何主题（未归类）",
+    "noMatch": "没有匹配的主题",
+    "createdWith_other": "已新建主题并放入 {{count}} 份资料",
+    "undoCreateFailed": "撤销失败，请手动删除"
+  },
+  "open": "打开",
+  "inlineTitle": {
+    "rename": "重命名：{{title}}",
+    "renameFailed": "重命名失败，请重试",
+    "nameLabel": "主题名称",
+    "renaming": "正在重命名",
+    "openNamed": "打开：{{title}}"
+  },
+  "legacyBanner": {
+    "label": "旧分组",
+    "body": "<b>书库里还有合并前的旧分组</b>，是之前的整理成果。可以把它们转成「待研究」主题，资料会一起放进去。",
+    "pick": "选择要转的分组",
+    "later": "以后再说"
+  },
+  "newKnowledge": {
+    "exampleConcept": "上下文工程",
+    "exampleEntity": "Anthropic",
+    "create": "新建",
+    "attachHere": "挂到这份资料下",
+    "inUse": "已在用",
+    "title": "新建{{label}}",
+    "attachTo": "挂到「{{title}}」下。",
+    "inTopics_other": "这份资料在 <b>{{count}} 个主题</b>里，新{{label}}会同时出现在这些主题。",
+    "noTopic": "这份资料还没放进主题。",
+    "placeholder": "{{label}}名，比如：{{example}}",
+    "nameLabel": "{{label}}名",
+    "existing": "库里已有",
+    "similar": "相近的{{label}}",
+    "attachedHere": "已挂在这里",
+    "attach": "挂过来"
+  },
+  "menu": {
+    "unpin": "从侧栏取消固定",
+    "pin": "固定到侧栏",
+    "status": "状态",
+    "rename": "重命名",
+    "delete": "删除主题"
+  },
+  "delete": "删除",
+  "deleting": "删除中…",
+  "newTopicDialog": {
+    "nameLabel": "主题名称",
+    "namePlaceholder": "主题名称：一个你想弄清楚的问题",
+    "introLabel": "主题简介",
+    "introPlaceholder": "主题简介：研究什么问题、关注什么、不关注什么",
+    "create": "创建"
+  },
+  "renameDialog": {
+    "title": "重命名主题",
+    "description": "链到这个主题的页面会一起改过来。"
+  },
+  "deleteDialog": {
+    "outputs_other": "<b>{{count}} 篇主题总结</b>会一起删除。",
+    "materialsOne_other": "里面的 <b>{{count}} 份资料不会删</b>，只是不再属于这个主题",
+    "materialsMany_other": "里面的 <b>{{count}} 份资料不会删</b>，只是不再属于这些主题",
+    "exclusive_other": "，其中 {{count}} 份会回到未归类",
+    "end": "。",
+    "titleMany_other": "删除 {{count}} 个主题？",
+    "titleOne": "删除主题「{{title}}」？",
+    "listLabel": "要删除的主题",
+    "rest_other": "以及另外 {{count}} 个"
+  },
+  "deleteOutput": {
+    "title": "删除总结「{{title}}」？",
+    "irreversible": "删除后无法在应用里恢复。",
+    "backlinks_other": "有 {{count}} 个页面链接到它，删除后这些链接会失效。"
+  },
+  "migrateGroups": {
+    "title": "把旧分组转成主题",
+    "description": "勾选的分组会变成「待研究」主题，里面的资料自动放进去，资料本身不移动、不复制。已经在别的主题里的资料，会同时出现在两个主题。",
+    "empty": "空分组",
+    "confirm": "转成待研究主题"
+  },
+  "selectItem": "选择：{{title}}",
+  "actionsFor": "主题操作：{{title}}",
+  "more": "更多",
+  "pinned": "已固定到侧栏",
+  "untitledSource": "未命名资料",
+  "selectGroup": "选择本组",
+  "createIn": "在「{{label}}」新建",
+  "header": {
+    "navLabel": "主题导航",
+    "topics": "主题",
+    "statusFor": "研究状态：{{status}}",
+    "status": "研究状态",
+    "exitFocus": "退出整屏阅读",
+    "exitFocusEsc": "退出整屏阅读（Esc）",
+    "escToExit": "Esc 退出",
+    "map": "地图",
+    "deleteOutput": "删除这篇总结"
+  },
+  "board": {
+    "label": "主题看板",
+    "expand": "展开「{{label}}」",
+    "dropHere": "拖到这里"
+  },
+  "display": {
+    "layout": {
+      "folder": "文件夹",
+      "list": "列表",
+      "board": "看板"
+    },
+    "boardNote": "看板按状态分列",
+    "listNote": "列表不分组",
+    "triggerLabel": "显示：{{layout}}",
+    "trigger": "显示",
+    "options": "显示选项",
+    "layoutLabel": "布局",
+    "group": "分组",
+    "groupByStatus": "按状态",
+    "noGroup": "不分组",
+    "sort": "排序",
+    "sortRecent": "最近编辑",
+    "sortName": "名称",
+    "reset": "恢复默认"
+  },
+  "emptyGroup": "暂无",
+  "allTopics": "全部主题",
+  "selectionBar": {
+    "label": "所选主题操作",
+    "clear": "取消选择",
+    "setStatus": "改状态"
+  },
+  "table": {
+    "noFilterMatch": "没有符合筛选的主题",
+    "showAll": "全部显示",
+    "label": "主题列表",
+    "selectAll": "全选",
+    "statusFor": "状态：{{title}}"
+  },
+  "home": {
+    "created": "已新建主题",
+    "statusChangedOne": "「{{title}}」改为{{status}}",
+    "statusChangedMany": "已把所选主题改为{{status}}",
+    "statusPartialFailed": "部分主题没改成，请重试",
+    "statusFailed": "改状态失败，请重试",
+    "deletedOne": "已删除主题「{{title}}」，资料都还在",
+    "deletedMany_other": "已删除 {{count}} 个主题，资料都还在",
+    "restoreFailed": "恢复失败",
+    "deleteFailed": "删除主题失败，请重试",
+    "bannerDismissed": "横幅已收起",
+    "migrated_other": "已新建 {{count}} 个待研究主题，未归类从 {{before}} 份降到 {{after}} 份",
+    "migratedSkipped_other": "，{{count}} 个重名已跳过",
+    "migrateFailed": "转换失败，请重试",
+    "title": "主题",
+    "navLabel": "主题首页导航",
+    "workspace": "工作台",
+    "rootHint": "选择知识库目录后，这里会列出你的学习主题。"
+  }
+}

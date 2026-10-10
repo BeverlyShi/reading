@@ -3,6 +3,7 @@ import { compile } from 'tailwindcss';
 import themeCss from 'tailwindcss/theme.css?raw';
 import preflightCss from 'tailwindcss/preflight.css?raw';
 import appCss from '@/App.css?raw';
+import i18n from '@/i18n';
 import { MODULE_HTML_LIMIT } from '@/services/wiki/interactiveModule';
 
 // 已提供组件的完整类名和粘贴源码一起编译，不依赖宿主构建时是否扫描到用户代码。
@@ -12,13 +13,13 @@ const tokens = appCss.match(/@theme inline\s*\{[\s\S]*?\}/)?.[0] ?? '';
 const variables = appCss.match(/:root\s*\{[\s\S]*?\}/)?.[0] ?? '';
 
 export async function compileReactModule(source: string): Promise<{ code: string; css: string }> {
-  if (new TextEncoder().encode(source).byteLength > MODULE_HTML_LIMIT) throw new Error('模块代码最多 512 KB');
+  if (new TextEncoder().encode(source).byteLength > MODULE_HTML_LIMIT) throw new Error(i18n.t('editor:module.codeTooLarge'));
   const { code } = transform(source, {
     transforms: ['typescript', 'jsx', 'imports'],
     jsxRuntime: 'automatic',
     production: true,
     keepUnusedImports: true,
-    filePath: '自定义模块.tsx',
+    filePath: i18n.t('editor:module.virtualFile'),
   });
   // 每次使用独立 builder，避免编辑许多模块后候选样式无限累积。
   const styles = await compile(`${themeCss}\n${preflightCss}\n${tokens}\n${variables}\n@tailwind utilities;`);

@@ -5,6 +5,7 @@
  */
 
 import * as pdfjsLib from 'pdfjs-dist';
+import i18n from '@/i18n';
 import { getDb } from '../db';
 import type { Book } from '../../types/book';
 
@@ -64,8 +65,8 @@ async function extractChaptersFromPdf(filePath: string): Promise<ChapterUnit[]> 
 
   if (pageTexts.length === 0) {
     await loadingTask.destroy();
-    console.warn('[chapterExtractor] PDF 无可提取文本，可能是扫描版');
-    throw new Error('PDF 无可提取文本，可能是扫描版，无法生成脑图');
+    console.warn('[chapterExtractor] PDF has no extractable text, probably scanned');
+    throw new Error(i18n.t('import:parser.pdfNoText'));
   }
 
   const outlineUnits = await buildPdfUnitsFromOutline(pdfDoc, pageTexts, numPages);
@@ -183,6 +184,7 @@ function buildPdfUnit(
     startPage === endPage ? `page:${startPage}` : `page:${startPage}-${endPage}`;
   return {
     href,
+    // i18n-exception: 章节单元标题落库（深度解析结果），不随界面语言变
     title: title ?? (startPage === endPage ? `第 ${startPage} 页` : `第 ${startPage}–${endPage} 页`),
     text,
     charCount: text.replace(/\s+/g, '').length,
@@ -224,7 +226,7 @@ async function extractChaptersFromArticle(bookId: string): Promise<ChapterUnit[]
   return [
     {
       href: 'article',
-      title: '全文',
+      title: '全文', // i18n-exception: 章节单元标题落库（深度解析结果），不随界面语言变
       text: rawText,
       charCount: rawText.replace(/\s+/g, '').length,
       positionRef: 'article',

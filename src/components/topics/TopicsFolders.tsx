@@ -13,6 +13,7 @@ import { TopicFolderCard } from './TopicFolderCard';
 import { TopicStatusBand } from './TopicStatusBand';
 import { HOME_STATUS_ORDER } from './topicVisuals';
 import { groupCheckState, isGroupFolded, type TopicEntry, type TopicGroupControls, type TopicItemHandlers } from './topicsLayout';
+import { useTranslation } from 'react-i18next';
 
 const GRID = 'grid grid-cols-[repeat(auto-fill,minmax(172px,1fr))] gap-x-5 gap-y-[22px]';
 
@@ -24,7 +25,8 @@ export function TopicsFolders({ entries, grouped, searching, pinned, handlers, g
   handlers: TopicItemHandlers;
   groups: TopicGroupControls;
 }) {
-  const emptyText = searching ? '没有匹配的主题' : '暂无';
+  const { t } = useTranslation('topics');
+  const emptyText = searching ? t('assign.noMatch') : t('emptyGroup');
   const listOf = (status: QuestionStatus) => entries.filter(({ page }) => page.status === status);
   // Shift 区间的顺序：页面上实际渲染出来的卡片，收起的组不算
   const order = (grouped
@@ -56,7 +58,7 @@ export function TopicsFolders({ entries, grouped, searching, pinned, handlers, g
 
   if (!grouped) {
     return (
-      <section aria-label="全部主题" className={`${GRID} pt-4`}>
+      <section aria-label={t('allTopics')} className={`${GRID} pt-4`}>
         {entries.length === 0 ? empty : entries.map(entry => renderCard(entry, true))}
       </section>
     );

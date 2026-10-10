@@ -7,6 +7,7 @@
 
 import { Fragment, useCallback, useMemo, type ReactNode } from 'react';
 import { toast } from 'sonner';
+import i18n from '@/i18n';
 import type { WikiNameIndex } from '@/services/wiki/pageView';
 import type { ReviewChange } from '@/services/wiki/reviewDiff';
 import { splitBlocks } from '@/services/wiki/reviewBlocks';
@@ -50,7 +51,7 @@ export function ReviewBody({ content, body, editor, names, fromType, rel, change
   // 只提示，不拦截：普通复制照常。
   const warnNoRef = useCallback(() => {
     if (!window.getSelection()?.toString().trim()) return;
-    toast('这页有未审查改动，审查完才能带出处引用', { duration: 2500 });
+    toast(i18n.t('editor:review.citeBlocked'), { duration: 2500 });
   }, []);
 
   if (!annotated) {

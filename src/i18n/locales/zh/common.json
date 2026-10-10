@@ -1,0 +1,16 @@
+{
+  "app": {
+    "name": "深读"
+  },
+  "save": "保存",
+  "saving": "保存中",
+  "cancel": "取消",
+  "copy": "复制",
+  "required": "必填",
+  "optional": "可选",
+  "saveFailedSeeConsole": "保存失败，请查看控制台",
+  "language": {
+    "zh": "中文",
+    "en": "English"
+  }
+}

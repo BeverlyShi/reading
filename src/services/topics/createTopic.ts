@@ -13,13 +13,17 @@ import { migrateTopicMarkdown } from '@/services/wiki/topicDocument';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { createFile, seedWiki } from '@/services/wiki/wikiService';
 import { addTopicIntro } from './topicIntro';
+import i18n from '@/i18n';
 
 export const QUESTIONS_DIR = 'questions';
 
 /** 文件名里不能出现的字符：路径分隔符与各平台保留符号 */
 export const ILLEGAL_TITLE_CHARS = /[/\\:*?"<>|]/;
 
-export const TITLE_RULE_MESSAGE = '标题不能包含 / \\ : * ? " < > | ，也不能以 . 开头';
+/** 标题非法时给界面的提示，跟随界面语言 */
+export function titleRuleMessage(): string {
+  return i18n.t('topics:errors.titleRule');
+}
 
 export function isValidTopicTitle(title: string): boolean {
   return title.trim() !== '' && !ILLEGAL_TITLE_CHARS.test(title) && !title.startsWith('.');
@@ -76,7 +80,7 @@ export async function createTopicFile(
   bookIds: string[] = [],
   opts?: { seed?: boolean; intro?: string },
 ): Promise<string> {
-  if (!isValidTopicTitle(title)) throw new Error(TITLE_RULE_MESSAGE);
+  if (!isValidTopicTitle(title)) throw new Error(titleRuleMessage());
   const rel = topicRelOf(title);
   const content = topicFileContent(status, bookIds);
   if (opts?.seed !== false) await seedWiki(root);
@@ -84,7 +88,7 @@ export async function createTopicFile(
   await markUserEdit(root, rel, content).catch(() => { /* 归属记不上不影响新建 */ });
   if (opts?.intro?.trim()) {
     await addTopicIntro(root, title, opts.intro).catch(e => {
-      console.warn('[createTopic] 主题介绍补不上，已跳过：', title, e);
+      console.warn('[createTopic] failed to add topic intro, skipped:', title, e);
     });
   }
   return rel;

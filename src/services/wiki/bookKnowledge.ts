@@ -1,3 +1,4 @@
+import i18n from '@/i18n';
 import { referencedBookIds } from './bookReference';
 import { buildNameIndex, resolveName } from './pageView';
 import type { WikiIndex, WikiPage } from './wikiIndex';
@@ -33,9 +34,9 @@ export function collectBookKnowledge(index: WikiIndex, bookId: string) {
     }
   }
   return [
-    { type: 'output' as const, label: '总结', pages: summaries },
-    { type: 'excerpt' as const, label: '摘录', pages: excerpts },
-    { type: 'concept' as const, label: '概念', pages: [...knowledge.values()].filter(page => page.type === 'concept') },
-    { type: 'entity' as const, label: '实体', pages: [...knowledge.values()].filter(page => page.type === 'entity') },
+    { type: 'output' as const, label: i18n.t('editor:wikiLink.kind.summary'), pages: summaries },
+    { type: 'excerpt' as const, label: i18n.t('editor:wikiLink.kind.excerpt'), pages: excerpts },
+    { type: 'concept' as const, label: i18n.t('editor:wikiLink.kind.concept'), pages: [...knowledge.values()].filter(page => page.type === 'concept') },
+    { type: 'entity' as const, label: i18n.t('editor:wikiLink.kind.entity'), pages: [...knowledge.values()].filter(page => page.type === 'entity') },
   ];
 }

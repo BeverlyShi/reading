@@ -13,6 +13,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -75,6 +76,7 @@ export function DigestDocument({ root, date, dates, names, onFocusIn, onOpenPage
   /** 「在条目里看这一天」：切到条目视图并带这一天的筛选 */
   onShowItems: (date: string) => void;
 }) {
+  const { t } = useTranslation('digest');
   const [doc, setDoc] = useState<DigestDoc | null>(null);
   const [loading, setLoading] = useState(true);
   /** 换了内容（重读、换天）就换编辑器实例，正文从新内容起 */
@@ -170,7 +172,7 @@ export function DigestDocument({ root, date, dates, names, onFocusIn, onOpenPage
   );
 
   const today = localDate();
-  const title = `${monthDayLabel(date)} 信息速递`;
+  const title = t('dateNav.title', { date: monthDayLabel(date) });
   const latest = [...dates].reverse().find(d => d < date) ?? null;
 
   const outline = doc ? {
@@ -187,33 +189,33 @@ export function DigestDocument({ root, date, dates, names, onFocusIn, onOpenPage
 
   let content;
   if (loading && !doc) {
-    content = <div className="text-xs text-muted-foreground">加载中…</div>;
+    content = <div className="text-xs text-muted-foreground">{t('document.loading')}</div>;
   } else if (!doc) {
     content = !dates.length ? (
-      <Notice text="每天自动总结订阅里的更新" action={{ label: '开启', onClick: onStart, solid: true }} />
+      <Notice text={t('document.neverGenerated')} action={{ label: t('document.enable'), onClick: onStart, solid: true }} />
     ) : date === today ? (
       <Notice
-        text="今天的速递还没生成"
-        action={latest ? { label: `看 ${monthDayLabel(latest)} 的速递`, onClick: () => onPickDate(latest) } : undefined}
+        text={t('document.todayNotYet')}
+        action={latest ? { label: t('document.viewDate', { date: monthDayLabel(latest) }), onClick: () => onPickDate(latest) } : undefined}
       />
     ) : (
-      <Notice text="这一天没有生成速递" />
+      <Notice text={t('document.noneThatDay')} />
     );
   } else {
     const generated = doc.meta.generatedAt;
-    const status = saveState === 'saving' ? '保存中…'
-      : saveState === 'error' ? '保存失败'
-        : doc.meta.editedByUser ? '已编辑' : '已保存';
+    const status = saveState === 'saving' ? t('document.saving')
+      : saveState === 'error' ? t('document.saveFailed')
+        : doc.meta.editedByUser ? t('document.edited') : t('document.saved');
     content = (
       <>
         <div className={DOC_META}>
           <span data-digest-meta className="text-[11px] text-muted-foreground/80 tabular-nums">
-            信息速递{generated ? ` · ${clock(generated)} 生成` : ''}{' · '}
+            {t('document.metaLabel')}{generated ? ` · ${t('document.generatedAt', { time: clock(generated) })}` : ''}{' · '}
             <span className={cn(saveState === 'error' && 'font-semibold text-danger')}>{status}</span>
           </span>
         </div>
         {newer && (
-          <p className="-mt-3 mb-5 text-[11px] text-muted-foreground/80">之后又来了新动态，下次生成会一并带上</p>
+          <p className="-mt-3 mb-5 text-[11px] text-muted-foreground/80">{t('document.newerItems')}</p>
         )}
         <div
           ref={setBodyEl}
@@ -242,7 +244,7 @@ export function DigestDocument({ root, date, dates, names, onFocusIn, onOpenPage
             onClick={() => onShowItems(date)}
             className="inline-flex items-center gap-0.5 text-xs text-muted-foreground hover:text-foreground"
           >
-            在条目里看这一天<ChevronRight className="size-3" />
+            {t('document.showItems')}<ChevronRight className="size-3" />
           </button>
         </div>
       </>

@@ -25,6 +25,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
+import { useTranslation } from 'react-i18next';
 import type { OpenBook, OpenPeek } from './peekContext';
 import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
 import { splitFrontmatter } from '@/services/wiki/frontmatter';
@@ -210,6 +211,7 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
   openBookRequest?: OpenBookRequest;
   onOpenBookHandled?: () => void;
 }) {
+  const { t } = useTranslation('editor');
   const conflicts = useMemo(() => conflictPages(page, index, names), [page, index, names]);
   const concepts = useMemo(() => relatedConceptPages(page, index, names), [page, index, names]);
   // 概览卡下方列的就是页头元信息数的那几篇：两处同一份口径，不会一边说「2 篇文档」一边说「还没有文档」
@@ -256,7 +258,7 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
           )}
           {concepts.length > 0 && (
             <div>
-              <div className="text-[11px] text-muted-foreground mb-2">相关概念</div>
+              <div className="text-[11px] text-muted-foreground mb-2">{t('readingView.relatedConcepts')}</div>
               <div className="flex flex-wrap gap-1.5">
                 {concepts.map(c => (
                   <button
@@ -299,6 +301,8 @@ function PageHeader({ page, names, onOpenPage }: {
  * 给了 onRename 时标题可点着改名（h1 语义留着，里面套一个按钮）。
  */
 function TopicNoteHeader({ page, onRename }: { page: WikiPage; onRename?: () => void }) {
+  const { t } = useTranslation('editor');
+  // i18n-exception: frontmatter 的状态值（落盘数据），显示名走 STATUS_LABEL
   const status = (page.status ?? '未解答') as QuestionStatus;
   const edited = formatRelativeEdited(page.mtimeMs);
   return (
@@ -308,7 +312,7 @@ function TopicNoteHeader({ page, onRename }: { page: WikiPage; onRename?: () => 
           ? (
             <button
               type="button"
-              title="点击重命名"
+              title={t('readingView.clickToRename')}
               onClick={onRename}
               className="max-w-full cursor-text text-left break-words decoration-foreground/25 underline-offset-4 hover:underline"
             >
@@ -320,7 +324,7 @@ function TopicNoteHeader({ page, onRename }: { page: WikiPage; onRename?: () => 
       <div className={DOC_META}>
         <StatusDot status={status} />
         <span className="text-[11px] text-muted-foreground">{STATUS_LABEL[status]}</span>
-        {edited && <span className="text-[11px] text-muted-foreground">{edited}编辑</span>}
+        {edited && <span className="text-[11px] text-muted-foreground">{t('readingView.edited', { time: edited })}</span>}
       </div>
     </div>
   );
@@ -335,6 +339,7 @@ function TopicDocList({ outputs, onOpen, footer }: {
   onOpen: (rel: string) => void;
   footer?: ReactNode;
 }) {
+  const { t } = useTranslation('editor');
   return (
     <div className="max-w-[720px] overflow-hidden rounded-lg border border-border">
       {outputs.map((output, i) => {
@@ -352,7 +357,7 @@ function TopicDocList({ outputs, onOpen, footer }: {
           >
             <span className={typeDotClass(output.type)} />
             <span className="min-w-0 flex-1 truncate">{output.title}</span>
-            {edited && <span className="shrink-0 text-[11px] text-muted-foreground">{edited}编辑</span>}
+            {edited && <span className="shrink-0 text-[11px] text-muted-foreground">{t('readingView.edited', { time: edited })}</span>}
           </button>
         );
       })}
@@ -370,6 +375,7 @@ function PageMeta({ page, names, onOpenPage }: {
   names: WikiNameIndex;
   onOpenPage: (rel: string) => void;
 }) {
+  const { t } = useTranslation('editor');
   const updated = formatMonthDayFromMs(page.mtimeMs);
   const created = formatMonthDay(page.createdAt);
   const merged = mergedFromEntries(page, names);
@@ -377,11 +383,11 @@ function PageMeta({ page, names, onOpenPage }: {
   return (
     <>
       {updated
-        ? <div className="mt-1.5 text-[11px] text-muted-foreground tabular-nums">{updated}更新</div>
-        : created && <div className="mt-1.5 text-[11px] text-muted-foreground tabular-nums">{created}创建</div>}
+        ? <div className="mt-1.5 text-[11px] text-muted-foreground tabular-nums">{t('readingView.updated', { date: updated })}</div>
+        : created && <div className="mt-1.5 text-[11px] text-muted-foreground tabular-nums">{t('readingView.created', { date: created })}</div>}
       {merged.length > 0 && (
         <div className="mt-1 text-[11px] text-muted-foreground">
-          合并自：
+          {t('readingView.mergedFrom')}
           {merged.map((m, i) => (
             <span key={`${m.name}-${i}`}>
               {i > 0 && '、'}
@@ -406,6 +412,7 @@ function ConflictBanner({ pages, onOpenPage }: {
   pages: WikiPage[];
   onOpenPage: (rel: string) => void;
 }) {
+  const { t } = useTranslation('editor');
   const [open, setOpen] = useState(false);
 
   return (
@@ -415,7 +422,7 @@ function ConflictBanner({ pages, onOpenPage }: {
         className="w-full flex items-center gap-2 text-xs text-foreground"
       >
         <AlertTriangle className="size-3 shrink-0 text-danger" />
-        <span className="flex-1 text-left">与其他页面存在未裁决冲突</span>
+        <span className="flex-1 text-left">{t('readingView.conflicts')}</span>
         {open ? <ChevronDown className="size-3 text-muted-foreground" /> : <ChevronRight className="size-3 text-muted-foreground" />}
       </button>
       {open && (
@@ -451,6 +458,7 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
   onOpenBook: OpenBook;
   onFlush?: () => Promise<boolean>;
 }) {
+  const { t } = useTranslation('editor');
   const type = TYPE_META[page.type];
   // 概念 / 实体页跨主题共享：页头横幅写明哪些主题在用，默认只读，点「编辑」才挂可写编辑器
   const shared = page.type === 'concept' || page.type === 'entity';
@@ -470,11 +478,11 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
       return;
     }
     if (onFlush && !await onFlush()) {
-      toast.error('保存失败，请重试后再点完成');
+      toast.error(t('readingView.saveFailedRetry'));
       return;
     }
     setEditing(false);
-    toast(users.length > 1 ? `已保存，${users.length} 个主题里看到的都是新版本` : '已保存');
+    toast(users.length > 1 ? t('readingView.savedShared', { count: users.length }) : t('common.saved'));
   };
   // 页头的类型行与页脚：夹着 PageHeader 一起出，宽窄屏同一块
   const typeLine = (

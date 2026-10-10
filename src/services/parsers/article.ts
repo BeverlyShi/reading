@@ -1,4 +1,5 @@
 import { Readability } from '@mozilla/readability';
+import i18n from '@/i18n';
 import { appFetch } from '../httpClient';
 import { fetchZhihuAnswer, isZhihuAnswerUrl } from '../zhihuFetch';
 import { sanitizeArticleHtml } from '../htmlSanitize';
@@ -373,7 +374,7 @@ export class ArticleParser implements BookParser {
 
   private async parseZhihuAnswer(url: string): Promise<QuickParseResult> {
     const answer = await fetchZhihuAnswer(url);
-    const title = answer.title?.trim() || '知乎回答';
+    const title = answer.title?.trim() || '知乎回答'; // i18n-exception: 落库的标题兜底值，不随界面语言变
     return {
       title,
       author: answer.author || '',
@@ -396,13 +397,13 @@ export class ArticleParser implements BookParser {
     });
 
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: 无法获取推文数据`);
+      throw new Error(`HTTP ${response.status}: ${i18n.t('import:parser.tweetFetchFailed')}`);
     }
 
     const data: FxTweetResponse = await response.json();
 
     if (data.code !== 200 || !data.tweet) {
-      throw new Error(`fxtwitter: ${data.message ?? '获取推文失败'}`);
+      throw new Error(`fxtwitter: ${data.message ?? i18n.t('import:parser.tweetFailed')}`);
     }
 
     const { tweet } = data;
@@ -449,7 +450,7 @@ export class ArticleParser implements BookParser {
     });
 
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: 无法访问 ${url}`);
+      throw new Error(`HTTP ${response.status}: ${i18n.t('import:parser.urlUnreachable', { url })}`);
     }
 
     const html = await response.text();
@@ -480,13 +481,13 @@ export class ArticleParser implements BookParser {
     const rawText  = article?.textContent?.trim() || ogDesc || twDesc;
     const rawHtml  = article?.content?.trim() ?? null;
     const title    = article?.title || ogTitle || twTitle || (() => {
-      try { return new URL(url).hostname; } catch { return '未知文章'; }
+      try { return new URL(url).hostname; } catch { return '未知文章'; } // i18n-exception: 落库的标题兜底值，不随界面语言变
     })();
     const author   = wechatName || article?.byline || metaAuthor || twCreator || '';
     const language = langAttr.toLowerCase().slice(0, 2) || 'zh';
 
     if (!rawText && !ogTitle && !twTitle) {
-      throw new Error('READABILITY_FAILED: 无法提取文章正文，该页面可能需要登录或 JavaScript 渲染');
+      throw new Error(`READABILITY_FAILED: ${i18n.t('import:parser.readabilityFailed')}`);
     }
 
     let coverData: string | null = null;

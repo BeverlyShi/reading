@@ -10,6 +10,7 @@
 
 import { useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { useTranslation } from 'react-i18next';
 import { Extension, type Editor, type Range } from '@tiptap/react';
 import { PluginKey, type EditorState } from '@tiptap/pm/state';
 import type { ResolvedPos } from '@tiptap/pm/model';
@@ -32,6 +33,7 @@ import {
   TextQuote,
   type LucideIcon,
 } from 'lucide-react';
+import i18n from '@/i18n';
 import { requestMathBlockEdit } from './wikiEditorExtensions';
 import { Command, CommandEmpty, CommandGroup, CommandItem, CommandList } from '@/components/ui/command';
 import { Separator } from '@/components/ui/separator';
@@ -47,12 +49,15 @@ export interface SlashContext {
   requestCite: () => void;
 }
 
-export interface SlashItem {
-  id: string;
-  title: string;
-  description: string;
-  /** 分组标题，同组的项必须在表里相邻（菜单按相邻关系断组） */
-  group: string;
+type SlashItemId = 'paragraph' | 'heading2' | 'heading3' | 'blockquote' | 'horizontalRule' | 'bulletList' | 'orderedList'
+  | 'taskList' | 'codeBlock' | 'table' | 'image' | 'mathBlock' | 'interactiveModule' | 'cite' | 'wikiLink';
+type SlashGroup = 'text' | 'list' | 'block' | 'relation';
+
+/** 表里存的定义：显示名与说明取 editor 文案 slash.items.<id>，分组名取 slash.groups.<group> */
+interface SlashItemDef {
+  id: SlashItemId;
+  /** 分组，同组的项必须在表里相邻（菜单按相邻关系断组） */
+  group: SlashGroup;
   icon: LucideIcon;
   /** 中文别名 + 英文名 + 拼音首字母，三种打法都能搜到 */
   keywords: string[];
@@ -60,6 +65,27 @@ export interface SlashItem {
   kinds?: SlashKind[];
   nativeOnly?: boolean;
   run: (editor: Editor, range: Range, ctx: SlashContext) => void;
+}
+
+/** 交给菜单的项：显示文字在取用时按当前语言翻好 */
+export interface SlashItem extends Omit<SlashItemDef, 'group'> {
+  title: string;
+  description: string;
+  /** 分组标题 */
+  group: string;
+  /** 中英两种显示名都能搜到 */
+  titles: string[];
+}
+
+function resolveItem(def: SlashItemDef): SlashItem {
+  const titleKey = `editor:slash.items.${def.id}.title` as const;
+  return {
+    ...def,
+    title: i18n.t(titleKey),
+    description: i18n.t(`editor:slash.items.${def.id}.description`),
+    group: i18n.t(`editor:slash.groups.${def.group}`),
+    titles: [i18n.t(titleKey, { lng: 'zh' }), i18n.t(titleKey, { lng: 'en' })],
+  };
 }
 
 /** 每项都先把 `/查询词` 删掉再落内容，不然会剩一截命令文本在正文里 */
@@ -70,106 +96,95 @@ function chain(editor: Editor, range: Range) {
 /** 空的块级公式：包裹形式与 MathView 的 wrapMath 一致 */
 const EMPTY_MATH_BLOCK = '$$\n\n$$';
 
-const SLASH_ITEMS: SlashItem[] = [
+const SLASH_ITEMS: SlashItemDef[] = [
   {
     id: 'paragraph',
-    title: '正文',
-    description: '普通段落',
-    group: '文字',
+    group: 'text',
     icon: Pilcrow,
-    keywords: ['正文', '段落', 'text', 'zw', 'dl'],
+    // i18n-exception: 搜索别名，中英文关键词任何界面下都能搜到
+    keywords: ['正文', '段落', 'text', 'zw', 'dl', 'paragraph', 'plain'],
     run: (editor, range) => chain(editor, range).setParagraph().run(),
   },
   {
     id: 'heading2',
-    title: '标题 2',
-    description: '二级标题',
-    group: '文字',
+    group: 'text',
     icon: Heading2,
-    keywords: ['h2', '标题2', 'bt2', '标题', 'bt'],
+    // i18n-exception: 搜索别名，中英文关键词任何界面下都能搜到
+    keywords: ['h2', '标题2', 'bt2', '标题', 'bt', 'heading', 'heading 2'],
     run: (editor, range) => chain(editor, range).setHeading({ level: 2 }).run(),
   },
   {
     id: 'heading3',
-    title: '标题 3',
-    description: '三级标题',
-    group: '文字',
+    group: 'text',
     icon: Heading3,
-    keywords: ['h3', '标题3', 'bt3'],
+    // i18n-exception: 搜索别名，中英文关键词任何界面下都能搜到
+    keywords: ['h3', '标题3', 'bt3', 'heading 3'],
     run: (editor, range) => chain(editor, range).setHeading({ level: 3 }).run(),
   },
   {
     id: 'blockquote',
     // 只是排版成引述格式，不带出处；「引用」这个名字留给带出处的那一项（见下方「关联」组），两个同名会点错
-    title: '引述',
-    description: '把一段排成引述格式',
-    group: '文字',
+    group: 'text',
     icon: Quote,
+    // i18n-exception: 搜索别名，中英文关键词任何界面下都能搜到
     keywords: ['引述', 'quote', 'blockquote', 'ys'],
     run: (editor, range) => chain(editor, range).toggleBlockquote().run(),
   },
   {
     id: 'horizontalRule',
-    title: '分割线',
-    description: '一条横线分隔上下文',
-    group: '文字',
+    group: 'text',
     icon: Minus,
-    keywords: ['分割线', '分隔线', 'hr', 'divider', 'fgx'],
+    // i18n-exception: 搜索别名，中英文关键词任何界面下都能搜到
+    keywords: ['分割线', '分隔线', 'hr', 'divider', 'fgx', 'separator', 'line'],
     run: (editor, range) => chain(editor, range).setHorizontalRule().run(),
   },
   {
     id: 'bulletList',
-    title: '无序列表',
-    description: '带圆点的列表',
-    group: '列表',
+    group: 'list',
     icon: List,
-    keywords: ['无序', '列表', 'bullet', 'wx', 'lb'],
+    // i18n-exception: 搜索别名，中英文关键词任何界面下都能搜到
+    keywords: ['无序', '列表', 'bullet', 'wx', 'lb', 'list', 'unordered'],
     run: (editor, range) => chain(editor, range).toggleBulletList().run(),
   },
   {
     id: 'orderedList',
-    title: '有序列表',
-    description: '带编号的列表',
-    group: '列表',
+    group: 'list',
     icon: ListOrdered,
-    keywords: ['有序', '编号', 'number', 'yx'],
+    // i18n-exception: 搜索别名，中英文关键词任何界面下都能搜到
+    keywords: ['有序', '编号', 'number', 'yx', 'numbered', 'ordered'],
     run: (editor, range) => chain(editor, range).toggleOrderedList().run(),
   },
   {
     id: 'taskList',
-    title: '待办列表',
-    description: '可勾选的清单',
-    group: '列表',
+    group: 'list',
     icon: ListTodo,
-    keywords: ['待办', '任务', 'todo', 'task', 'db'],
+    // i18n-exception: 搜索别名，中英文关键词任何界面下都能搜到
+    keywords: ['待办', '任务', 'todo', 'task', 'db', 'checklist', 'checkbox'],
     run: (editor, range) => chain(editor, range).toggleTaskList().run(),
   },
   {
     id: 'codeBlock',
-    title: '代码块',
-    description: '等宽字体的代码',
-    group: '内容块',
+    group: 'block',
     icon: Code,
-    keywords: ['代码', 'code', 'dm'],
+    // i18n-exception: 搜索别名，中英文关键词任何界面下都能搜到
+    keywords: ['代码', 'code', 'dm', 'codeblock', 'snippet'],
     run: (editor, range) => chain(editor, range).toggleCodeBlock().run(),
   },
   {
     id: 'table',
-    title: '表格',
-    description: '三行三列，带表头',
-    group: '内容块',
+    group: 'block',
     icon: TableIcon,
-    keywords: ['表格', 'table', 'bg'],
+    // i18n-exception: 搜索别名，中英文关键词任何界面下都能搜到
+    keywords: ['表格', 'table', 'bg', 'grid'],
     run: (editor, range) =>
       chain(editor, range).insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
   },
   {
     id: 'image',
-    title: '图片',
-    description: '按路径或网址插入',
-    group: '内容块',
+    group: 'block',
     icon: ImageIcon,
-    keywords: ['图片', 'image', 'img', 'tp'],
+    // i18n-exception: 搜索别名，中英文关键词任何界面下都能搜到
+    keywords: ['图片', 'image', 'img', 'tp', 'picture', 'photo'],
     run: (editor, range) => {
       chain(editor, range).run();
       openImagePrompt(editor);
@@ -177,11 +192,10 @@ const SLASH_ITEMS: SlashItem[] = [
   },
   {
     id: 'mathBlock',
-    title: '公式块',
-    description: '独占一行的 LaTeX 公式',
-    group: '内容块',
+    group: 'block',
     icon: Sigma,
-    keywords: ['公式', 'math', 'latex', 'gs'],
+    // i18n-exception: 搜索别名，中英文关键词任何界面下都能搜到
+    keywords: ['公式', 'math', 'latex', 'gs', 'equation', 'formula'],
     run: (editor, range) => {
       // 插完直接进源码编辑态：新公式一定要打字，不该再要求用户双击一次
       requestMathBlockEdit();
@@ -192,11 +206,10 @@ const SLASH_ITEMS: SlashItem[] = [
   },
   {
     id: 'interactiveModule',
-    title: '自定义模块',
-    description: '嵌入 AI 生成的交互内容',
-    group: '内容块',
+    group: 'block',
     icon: Blocks,
-    keywords: ['自定义', '交互', '模块', 'react', 'jsx', 'embed', 'widget', 'jh', 'mk'],
+    // i18n-exception: 搜索别名，中英文关键词任何界面下都能搜到
+    keywords: ['自定义', '交互', '模块', 'react', 'jsx', 'embed', 'widget', 'jh', 'mk', 'module', 'interactive', 'custom'],
     nativeOnly: true,
     run: (editor, range) => chain(editor, range).insertContent([
       { type: 'interactiveModule', attrs: { format: 'react' } }, { type: 'paragraph' },
@@ -204,22 +217,20 @@ const SLASH_ITEMS: SlashItem[] = [
   },
   {
     id: 'cite',
-    title: '引用',
-    description: '从原文、总结、概念里引一段，带出处',
-    group: '关联',
+    group: 'relation',
     icon: TextQuote,
-    keywords: ['引用', '引用段落', '出处', '摘录', 'cite', 'quote', 'yy', 'cc'],
+    // i18n-exception: 搜索别名，中英文关键词任何界面下都能搜到
+    keywords: ['引用', '引用段落', '出处', '摘录', 'cite', 'quote', 'yy', 'cc', 'reference', 'citation'],
     // 总结、概念、实体、研究笔记都能引：哪只编辑器里写着，引用块就落在哪只编辑器的光标处
     // 先把 `/查询词` 删掉再弹来源搜索：引用块落在这里
     run: (editor, range, ctx) => { chain(editor, range).run(); ctx.requestCite(); },
   },
   {
     id: 'wikiLink',
-    title: '链接到页面',
-    description: '插入 `[[`，接着选页面',
-    group: '关联',
+    group: 'relation',
     icon: Link2,
-    keywords: ['链接', '页面', 'link', 'page', 'lj', 'wiki'],
+    // i18n-exception: 搜索别名，中英文关键词任何界面下都能搜到
+    keywords: ['链接', '页面', 'link', 'page', 'lj', 'wiki', 'wikilink'],
     // 只把 `[[` 打进去，剩下的交给 wikiLinkSuggestion 接管
     run: (editor, range) => chain(editor, range).insertContent('[[').run(),
   },
@@ -227,12 +238,14 @@ const SLASH_ITEMS: SlashItem[] = [
 
 /** 一项能被搜到的全部文本 */
 function haystack(item: SlashItem): string[] {
-  return [item.title.toLowerCase(), ...item.keywords.map(k => k.toLowerCase())];
+  return [...item.titles.map(t => t.toLowerCase()), ...item.keywords.map(k => k.toLowerCase())];
 }
 
 /** 候选匹配与排序（导出供测试钉住口径） */
 export function filterSlashItems(query: string, kind: SlashKind, nativeDocument = false): SlashItem[] {
-  const pool = SLASH_ITEMS.filter(item => (!item.kinds || item.kinds.includes(kind)) && (!item.nativeOnly || nativeDocument));
+  const pool = SLASH_ITEMS
+    .filter(item => (!item.kinds || item.kinds.includes(kind)) && (!item.nativeOnly || nativeDocument))
+    .map(resolveItem);
   const q = query.trim().toLowerCase();
   if (!q) return pool;
   const hit = pool.filter(item => haystack(item).some(text => text.includes(q)));
@@ -248,6 +261,7 @@ function SlashMenuList({ items, active, query, onActiveChange, onPick }: {
   onActiveChange: (index: number) => void;
   onPick: (item: SlashItem) => void;
 }) {
+  const { t } = useTranslation('editor');
   const groups: { heading: string; items: SlashItem[] }[] = [];
   for (const item of items) {
     const previous = groups[groups.length - 1];
@@ -257,7 +271,7 @@ function SlashMenuList({ items, active, query, onActiveChange, onPick }: {
 
   return (
     <Command
-      label="插入内容"
+      label={t('slash.label')}
       shouldFilter={false}
       value={items[active]?.id ?? ''}
       onValueChange={value => {
@@ -269,11 +283,11 @@ function SlashMenuList({ items, active, query, onActiveChange, onPick }: {
     >
       <div className="flex items-center gap-2 px-3 py-2.5 text-[11px]">
         <span className="flex size-5 shrink-0 items-center justify-center rounded bg-muted font-mono text-muted-foreground">/</span>
-        <span className="min-w-0 truncate text-muted-foreground">{query || '输入关键词筛选内容'}</span>
+        <span className="min-w-0 truncate text-muted-foreground">{query || t('slash.filterHint')}</span>
       </div>
       <Separator />
-      <CommandList aria-label="插入内容" className="max-h-[min(320px,50vh)]">
-        <CommandEmpty className="px-4 text-[11px] text-muted-foreground">没有匹配的内容，试试其他关键词</CommandEmpty>
+      <CommandList aria-label={t('slash.label')} className="max-h-[min(320px,50vh)]">
+        <CommandEmpty className="px-4 text-[11px] text-muted-foreground">{t('slash.empty')}</CommandEmpty>
         {groups.map((group, groupIndex) => (
           <CommandGroup key={`${group.heading}-${groupIndex}`} heading={group.heading}>
             {group.items.map(item => {
@@ -303,9 +317,9 @@ function SlashMenuList({ items, active, query, onActiveChange, onPick }: {
       </CommandList>
       <Separator />
       <div className="flex gap-3 px-3 py-2 text-[10px] text-muted-foreground">
-        <span><kbd>↑↓</kbd> 选择</span>
-        <span><kbd>↵</kbd> 插入</span>
-        <span className="ml-auto"><kbd>Esc</kbd> 关闭</span>
+        <span><kbd>↑↓</kbd> {t('slash.select')}</span>
+        <span><kbd>↵</kbd> {t('slash.insert')}</span>
+        <span className="ml-auto"><kbd>Esc</kbd> {t('common.close')}</span>
       </div>
     </Command>
   );
@@ -317,6 +331,7 @@ function ImagePrompt({ onSubmit, onCancel }: {
   onSubmit: (src: string) => void;
   onCancel: () => void;
 }) {
+  const { t } = useTranslation('editor');
   const [value, setValue] = useState('');
 
   return (
@@ -324,7 +339,7 @@ function ImagePrompt({ onSubmit, onCancel }: {
       <input
         autoFocus
         value={value}
-        placeholder="图片路径或网址，回车插入"
+        placeholder={t('slash.imagePrompt')}
         spellCheck={false}
         onChange={e => setValue(e.target.value)}
         onBlur={onCancel}

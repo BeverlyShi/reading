@@ -9,6 +9,7 @@
  * 之后 agent 重跑就不再覆盖这一天。页头的其余字段原样保留。
  */
 
+import { currentUiLanguage } from '@/i18n';
 import { splitFrontmatter } from '@/services/wiki/frontmatter';
 import { listTree, readFile, writeFile } from '@/services/wiki/wikiService';
 
@@ -59,10 +60,11 @@ export function shiftDate(date: string, n: number): string {
   return localDate(new Date(y, m - 1, d + n).getTime());
 }
 
-/** 「10月9日」 */
+/** 界面上的月日：zh「10月9日」/ en「Oct 9」 */
 export function monthDayLabel(date: string): string {
-  const [, m, d] = date.split('-').map(Number);
-  return `${m}月${d}日`;
+  const [y, m, d] = date.split('-').map(Number);
+  const locale = currentUiLanguage() === 'en' ? 'en' : 'zh-CN';
+  return new Intl.DateTimeFormat(locale, { month: locale === 'en' ? 'short' : 'long', day: 'numeric' }).format(new Date(y, m - 1, d));
 }
 
 function scalar(head: string[], key: string): string | null {

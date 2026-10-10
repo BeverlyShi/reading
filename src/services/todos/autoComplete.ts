@@ -12,6 +12,7 @@
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 
+// i18n-exception: 主题状态是落盘的 frontmatter 值
 export const STAGE_DONE_STATUS: QuestionStatus = '已回答';
 
 export interface StatusBaseline {

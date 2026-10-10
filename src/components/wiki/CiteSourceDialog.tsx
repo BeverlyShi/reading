@@ -9,6 +9,7 @@
 
 import { useMemo, useState } from 'react';
 import { Search, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import type { Book } from '@/types/book';
 import type { WikiIndex } from '@/services/wiki/wikiIndex';
@@ -40,6 +41,7 @@ export function CiteSourceDialog({ index, books, currentRel, topicRel, onCancel,
   onCancel: () => void;
   onPick: (item: CiteSourceItem) => void;
 }) {
+  const { t } = useTranslation('editor');
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState(0);
   const groups = useMemo(
@@ -67,15 +69,15 @@ export function CiteSourceDialog({ index, books, currentRel, topicRel, onCancel,
       <div className="absolute inset-0 bg-foreground/15" onMouseDown={onCancel} />
       <div
         role="dialog"
-        aria-label="引用"
+        aria-label={t('citeDialog.title')}
         className="relative mt-[14vh] flex w-[520px] max-w-[calc(100vw-32px)] flex-col rounded-xl border border-border bg-background shadow-2xl"
       >
         <div className="flex items-center justify-between px-4 pt-3.5 pb-2.5">
-          <div className="text-base font-semibold">引用</div>
+          <div className="text-base font-semibold">{t('citeDialog.title')}</div>
           <button
             type="button"
-            aria-label="关闭"
-            title="关闭"
+            aria-label={t('common.close')}
+            title={t('common.close')}
             onClick={onCancel}
             className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           >
@@ -89,15 +91,15 @@ export function CiteSourceDialog({ index, books, currentRel, topicRel, onCancel,
               autoFocus
               value={query}
               spellCheck={false}
-              placeholder="搜原文、总结、概念、实体"
-              aria-label="搜原文、总结、概念、实体"
+              placeholder={t('citeDialog.searchPlaceholder')}
+              aria-label={t('citeDialog.searchPlaceholder')}
               onChange={e => { setQuery(e.target.value); setPicked(0); }}
               className="min-w-0 flex-1 bg-transparent text-sm outline-none"
             />
           </label>
         </div>
         <div className="flex max-h-[360px] flex-col overflow-y-auto px-2.5 pb-1.5">
-          {groups.length === 0 && <div className="px-2 py-3.5 text-xs text-muted-foreground/70">没有匹配的页面</div>}
+          {groups.length === 0 && <div className="px-2 py-3.5 text-xs text-muted-foreground/70">{t('citeDialog.noMatch')}</div>}
           {groups.map((group, g) => (
             <div key={group.label} role="group" aria-label={group.label}>
               <div className={cn('px-2 pb-1 text-xs text-muted-foreground', g === 0 ? 'pt-1.5' : 'pt-3')}>{group.label}</div>
@@ -125,7 +127,7 @@ export function CiteSourceDialog({ index, books, currentRel, topicRel, onCancel,
             </div>
           ))}
         </div>
-        <div className="border-t border-border px-4 py-2.5 text-xs text-muted-foreground">选中后在右侧打开，划选文字即可引用</div>
+        <div className="border-t border-border px-4 py-2.5 text-xs text-muted-foreground">{t('citeDialog.hint')}</div>
       </div>
     </div>
   );

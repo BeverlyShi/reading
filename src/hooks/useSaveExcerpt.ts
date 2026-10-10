@@ -11,6 +11,7 @@
 
 import { useCallback } from 'react';
 import { toast } from 'sonner';
+import { useTranslation } from 'react-i18next';
 import { appendExcerpt } from '@/services/wiki/excerpts';
 import { treeFileTitles } from '@/services/topics/createKnowledge';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
@@ -28,10 +29,11 @@ export interface SaveExcerptInput {
 }
 
 export function useSaveExcerpt() {
+  const { t } = useTranslation('reader');
   return useCallback(async (input: SaveExcerptInput): Promise<{ rel: string; blockId: string } | null> => {
     const root = useWikiStore.getState().root;
     if (!root) {
-      toast.error('请先在知识库里设置目录，才能保存摘录');
+      toast.error(t('excerpt.noWikiRoot'));
       return null;
     }
     if (!input.text.trim()) return null;
@@ -46,11 +48,11 @@ export function useSaveExcerpt() {
       useWikiStore.getState().noteExternalWrite(saved.rel);
       await useWikiStore.getState().refreshTree();
       await useWikiIndexStore.getState().refresh();
-      toast('已加入摘录');
+      toast(t('excerpt.saved'));
       return saved;
     } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : '摘录失败，请重试');
+      toast.error(e instanceof Error && e.message ? e.message : t('excerpt.failed'));
       return null;
     }
-  }, []);
+  }, [t]);
 }

@@ -15,6 +15,7 @@
  */
 
 import { useCallback, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Maximize2 } from 'lucide-react';
 import { Breadcrumb, type BreadcrumbItem } from '@/components/Breadcrumb';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
@@ -54,6 +55,7 @@ export function AppTopBar({
   /** 面包屑第二段是主题时：回那个主题页 */
   onOpenTopic?: (rel: string) => void;
 }) {
+  const { t } = useTranslation('app');
   const book = useBookStore(s => (bookId ? s.books.find(b => b.id === bookId) : undefined));
   const { index } = useWikiIndex();
   const setActionsSlot = useAppTopBarStore(s => s.setActionsSlot);
@@ -70,29 +72,27 @@ export function AppTopBar({
   const items = useMemo<BreadcrumbItem[]>(() => {
     if (scene === 'reader') {
       const topic = topicOf(from);
+      const filter: MaterialsFilter = typeof from === 'string' ? from : (hasTopics ? 'all' : 'unclassified');
       // 主题页进来的：第二段是那个主题的名字（索引里没有这一页就退回文件名）
       const middle: BreadcrumbItem = topic
         ? {
           label: truncateTitle(index.byRel.get(topic)?.title ?? (topic.split('/').pop() ?? '').replace(/\.md$/i, ''), 16),
           onClick: onOpenTopic ? () => onOpenTopic(topic) : undefined,
         }
-        : (() => {
-          const filter: MaterialsFilter = typeof from === 'string' ? from : (hasTopics ? 'all' : 'unclassified');
-          return {
-            label: filter === 'unclassified' ? '未归类' : '全部资料',
-            onClick: () => onOpenMaterials(filter),
-          };
-        })();
+        : {
+          label: filter === 'unclassified' ? t('topBar.unsorted') : t('topBar.allSources'),
+          onClick: () => onOpenMaterials(filter),
+        };
       // 未归类是「主题」下的一个壳：第一段同主题页写「主题」；全部资料那一档归工作台
-      const underTopics = topic || middle.label === '未归类';
+      const underTopics = topic || filter === 'unclassified';
       const head: BreadcrumbItem[] = [
-        underTopics ? { label: '主题', onClick: onOpenTopicsHome } : { label: '工作台', onClick: onOpenWorkbenchHome },
+        underTopics ? { label: t('topBar.topics'), onClick: onOpenTopicsHome } : { label: t('topBar.workspace'), onClick: onOpenWorkbenchHome },
         middle,
       ];
-      return showTitle ? [...head, { label: book?.title ?? '阅读' }] : head;
+      return showTitle ? [...head, { label: book?.title ?? t('topBar.reading') }] : head;
     }
-    return [{ label: '全部资料' }];
-  }, [scene, book?.title, from, hasTopics, index, showTitle, onOpenWorkbenchHome, onOpenTopicsHome, onOpenMaterials, onOpenTopic]);
+    return [{ label: t('topBar.allSources') }];
+  }, [t, scene, book?.title, from, hasTopics, index, showTitle, onOpenWorkbenchHome, onOpenTopicsHome, onOpenMaterials, onOpenTopic]);
 
   const slotRef = useCallback((el: HTMLDivElement | null) => { setActionsSlot(el); }, [setActionsSlot]);
 
@@ -111,15 +111,15 @@ export function AppTopBar({
           <>
             <button
               type="button"
-              aria-label="退出整屏阅读"
+              aria-label={t('topBar.exitFocus')}
               aria-pressed="true"
-              title="退出整屏阅读（Esc）"
+              title={t('topBar.exitFocusTitle')}
               onClick={() => setReaderFocus(false)}
               className="ml-1 flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-foreground transition-colors hover:bg-foreground/10"
             >
               <Maximize2 className="size-3" />
             </button>
-            <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground/70">Esc 退出</span>
+            <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground/70">{t('topBar.escExit')}</span>
           </>
         ) : undefined}
         className="flex-1"

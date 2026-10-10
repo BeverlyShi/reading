@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import i18n from '@/i18n';
 import { useEpub, READER_BG, READER_FG } from '@/hooks/useEpub';
 import { useBookStore, getBookSource } from '@/stores/bookStore';
 import { useSettingsStore } from '@/stores/settingsStore';
@@ -113,8 +114,8 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, active = t
     try {
       await saveSiliconflowKey(proxyTokenDraft);
     } catch (e) {
-      console.error('[reader] 保存硅基流动 API Key 失败:', e);
-      toast.error('保存失败：无法写入 Keychain');
+      console.error('[reader] failed to save SiliconFlow API key:', e);
+      toast.error(i18n.t('reader:settings.saveKeyFailed'));
     }
   }, [proxyTokenDraft]);
 

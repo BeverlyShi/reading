@@ -1,5 +1,6 @@
 import { useId, useState, type ReactNode, type RefObject } from 'react';
 import { List } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
@@ -20,6 +21,7 @@ export function TopicDocumentLayout({ header, scrollRef, compact, outline, child
   outline?: { open: boolean; onToggle: () => void } | null;
   children: ReactNode;
 }) {
+  const { t } = useTranslation('page');
   const [ownOpen, setOwnOpen] = useState(false);
   const [body, setBody] = useState<HTMLDivElement | null>(null);
   const outlineId = useId();
@@ -52,7 +54,7 @@ export function TopicDocumentLayout({ header, scrollRef, compact, outline, child
     <div className={cn('mx-auto w-full', compact ? 'pt-3' : 'pt-5 xl:pt-8', open ? 'max-w-[1000px]' : 'max-w-[800px]')}>
       <div className="sticky top-0 z-10 mb-3 flex min-h-10 items-center justify-end gap-3 bg-background py-1">
         <Button variant="ghost" size="sm" aria-expanded={open} aria-controls={outlineId} onClick={() => setOwnOpen(value => !value)}>
-          <List />目录
+          <List />{t('outline.title')}
         </Button>
       </div>
       <div className={cn('grid items-start', open ? 'grid-cols-[minmax(0,1fr)_clamp(140px,22%,220px)] gap-4 xl:gap-8' : 'grid-cols-[minmax(0,1fr)]')}>

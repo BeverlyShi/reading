@@ -14,6 +14,7 @@ import {
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
 import { MENU_ITEM } from './TopicActionsMenu';
 import { HOME_STATUS_ORDER, StatusRing } from './topicVisuals';
+import { useTranslation } from 'react-i18next';
 
 const BAR_BTN = 'inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs whitespace-nowrap outline-hidden hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring';
 
@@ -22,20 +23,21 @@ export function TopicsSelectionBar({ onClear, onSetStatus, onDelete }: {
   onSetStatus: (status: QuestionStatus) => void;
   onDelete: () => void;
 }) {
+  const { t } = useTranslation('topics');
   return (
     <div
       role="toolbar"
-      aria-label="所选主题操作"
+      aria-label={t('selectionBar.label')}
       className="absolute bottom-6 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 rounded-xl border border-border bg-background p-1.5 shadow-[0_8px_28px_rgba(0,0,0,.12)] duration-200 animate-in fade-in-0 slide-in-from-bottom-2"
     >
       <button type="button" onClick={onClear} className={cn(BAR_BTN, 'text-muted-foreground hover:text-foreground')}>
         <X aria-hidden="true" className="size-3" />
-        取消选择
+        {t('selectionBar.clear')}
       </button>
       <span aria-hidden="true" className="mx-0.5 h-5 w-px bg-border" />
       <DropdownMenu>
         <DropdownMenuTrigger className={cn(BAR_BTN, 'aria-expanded:bg-muted')}>
-          改状态
+          {t('selectionBar.setStatus')}
           <ChevronDown aria-hidden="true" className="size-3 text-muted-foreground" />
         </DropdownMenuTrigger>
         <DropdownMenuContent side="top" align="center" sideOffset={8} className="w-auto min-w-[168px]">
@@ -49,7 +51,7 @@ export function TopicsSelectionBar({ onClear, onSetStatus, onDelete }: {
       </DropdownMenu>
       <button type="button" onClick={onDelete} className={cn(BAR_BTN, 'text-destructive hover:bg-destructive/8')}>
         <Trash2 aria-hidden="true" className="size-3" />
-        删除
+        {t('delete')}
       </button>
     </div>
   );

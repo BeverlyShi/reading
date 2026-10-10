@@ -399,7 +399,7 @@ export async function searchBooks(
   try {
     results.push(...await expandStructuralNeighbors(results, seen, input, neighbors));
   } catch (e) {
-    console.warn('[search] 结构邻接扩展失败，本次只交付检索锚点:', e);
+    console.warn('[search] Structural neighbor expansion failed; returning search anchors only:', e);
   }
   return results;
 }

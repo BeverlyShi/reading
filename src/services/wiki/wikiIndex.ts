@@ -39,6 +39,7 @@ export type LegacyAwarePageType = WikiPageType | LegacySourceType;
 export const LEGACY_SOURCE_DIR = 'sources';
 
 /** 输出文档所在目录（相对 wiki 根）；常量落在这儿，outputService 从这里取，免得两边互相 import */
+// i18n-exception: wiki 里的文件夹名（落盘数据）
 export const OUTPUT_DIR = '输出';
 
 /**
@@ -275,6 +276,7 @@ function assembleIndex(seeds: PageSeed[], types: readonly LegacyAwarePageType[])
   for (const seed of seeds) {
     if (seed.failed) {
       index.readFailures.push(seed.rel);
+      // i18n-exception: 索引诊断信息（warnings），不显示在界面上
       index.warnings.push(`${seed.rel}: 读取失败，已跳过`);
       continue;
     }
@@ -339,6 +341,7 @@ function assembleIndex(seeds: PageSeed[], types: readonly LegacyAwarePageType[])
     const hit = bucket.find(p => p.type === from.type) ?? bucket[0];
     if (bucket.length > 1 && !warnedNames.has(name)) {
       warnedNames.add(name);
+      // i18n-exception: 索引诊断信息（warnings），不显示在界面上；现有测试断言中文
       index.warnings.push(`「${name}」跨目录重名（${bucket.map(p => p.rel).join(' / ')}），按同目录优先解析`);
     }
     return hit.rel;

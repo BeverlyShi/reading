@@ -1,5 +1,5 @@
 /**
- * importErrorMessages.ts — 导入失败的错误码 → 中文文案（导入弹窗与对话内导入共用）
+ * importErrorMessages.ts — 导入失败的错误码 → 界面文案（导入弹窗与对话内导入共用；文案在 i18n import:errors，调用时按当前界面语言取）
  *
  * 原来这套映射只长在 ImportModal 里；对话内导入（决策 9：失败要说人话并引导去导入弹窗手动导）
  * 需要同一份措辞，抄第二份必然漂移，故整体抽到这里。纯函数、无 IO。
@@ -8,42 +8,44 @@
  * 认不出来的一律交给调用方给的兜底句——错误码是内部约定，不该原样漏给用户。
  */
 
+import i18n from '@/i18n';
+
 /** 播客适配器错误码（BEV-250） */
 export function podcastImportError(msg?: string): string | null {
   if (!msg) return null;
   if (msg.includes('UNSUPPORTED_PODCAST_SOURCE'))
-    return '暂不支持该播客来源（如 Apple / Spotify），目前支持小宇宙和标准 RSS / Fireside';
-  if (msg.includes('XIAOYUZHOU_PRIVATE_MEDIA')) return '该单集为付费 / 会员内容，无法获取音频';
-  if (msg.includes('RSS_EPISODE_NOT_FOUND')) return '未在该播客 RSS 中找到这一期，请确认是单集链接';
+    return i18n.t('import:errors.unsupportedPodcastSource');
+  if (msg.includes('XIAOYUZHOU_PRIVATE_MEDIA')) return i18n.t('import:errors.privateEpisode');
+  if (msg.includes('RSS_EPISODE_NOT_FOUND')) return i18n.t('import:errors.rssEpisodeNotFound');
   if (
     msg.includes('AUDIO_NOT_FOUND') ||
     msg.includes('ENCLOSURE_NOT_FOUND') ||
     msg.includes('RSS_NO_ITEMS') ||
     msg.includes('RSS_PARSE_FAILED')
   )
-    return '未能从该链接解析出播客音频，请确认地址是否正确';
+    return i18n.t('import:errors.podcastAudioNotFound');
   return null;
 }
 
 /** 知乎抓取失败码（BEV-201） */
 export function zhihuImportError(msg?: string): string | null {
   if (!msg) return null;
-  if (msg.includes('ZHIHU_LOGIN_REQUIRED')) return '该知乎回答需要登录才能查看，暂时无法导入';
-  if (msg.includes('ZHIHU_RISK_WALL')) return '知乎触发了安全验证，请稍后再试';
-  if (msg.includes('ZHIHU_CHALLENGE_FAILED')) return '知乎安全验证未通过，请稍后重试';
-  if (msg.includes('ZHIHU_TIMEOUT')) return '抓取知乎回答超时，请检查网络后重试';
-  if (msg.includes('ZHIHU_')) return '知乎回答抓取失败，请稍后重试';
+  if (msg.includes('ZHIHU_LOGIN_REQUIRED')) return i18n.t('import:errors.zhihuLoginRequired');
+  if (msg.includes('ZHIHU_RISK_WALL')) return i18n.t('import:errors.zhihuRiskWall');
+  if (msg.includes('ZHIHU_CHALLENGE_FAILED')) return i18n.t('import:errors.zhihuChallengeFailed');
+  if (msg.includes('ZHIHU_TIMEOUT')) return i18n.t('import:errors.zhihuTimeout');
+  if (msg.includes('ZHIHU_')) return i18n.t('import:errors.zhihuFailed');
   return null;
 }
 
 /** 网络与正文提取失败：HTTP 状态码、Readability、扫描版 PDF */
 export function networkImportError(msg?: string): string | null {
   if (!msg) return null;
-  if (msg.includes('HTTP 403') || msg.includes('HTTP 401')) return '该网页需要登录才能访问，无法导入';
+  if (msg.includes('HTTP 403') || msg.includes('HTTP 401')) return i18n.t('import:errors.loginRequired');
   const http = msg.match(/HTTP \d+/)?.[0];
-  if (http) return `网页访问失败（${http}），请检查地址是否正确`;
-  if (msg.includes('READABILITY_FAILED')) return '无法提取正文，该页面可能需要 JavaScript 渲染或登录';
-  if (msg.includes('Unsupported format')) return '暂不支持这种格式';
+  if (http) return i18n.t('import:errors.httpFailed', { status: http });
+  if (msg.includes('READABILITY_FAILED')) return i18n.t('import:errors.readabilityFailed');
+  if (msg.includes('Unsupported format')) return i18n.t('import:errors.unsupportedFormat');
   return null;
 }
 

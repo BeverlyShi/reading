@@ -58,6 +58,7 @@ export function formatExcerptEntry({ text, translation, bookId, position }: Exce
     return [paragraph, citation, `^${blockIds[i] ?? newBlockId()}`].filter(Boolean).join(' ');
   });
   const translated = translation?.trim();
+  // i18n-exception: 写进摘录页正文的固定前缀（落盘数据）
   if (translated) lines.push(`译：${flattenText(translated)}`);
   return lines.join('\n\n');
 }

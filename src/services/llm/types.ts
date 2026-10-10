@@ -6,6 +6,8 @@
  * 接新服务商 = 新增一个 ProviderAdapter 实现 + 在 models.ts 里改任务映射，业务零改动。
  */
 
+import i18n from '@/i18n';
+
 export type LlmRole = 'system' | 'user' | 'assistant' | 'tool';
 
 /** OpenAI 风格 tool call（对话 Agent 的 Tool Calling 回路：assistant→tool→assistant） */
@@ -137,7 +139,7 @@ export interface ProviderAdapter {
 /** 未配置 Key。调用方可 instanceof 识别，保持各链路「静默跳过 / 明确报错」的既有口径 */
 export class NoApiKeyError extends Error {
   constructor(providerLabel: string) {
-    super(`未配置 ${providerLabel} API Key，请在设置中填写。`);
+    super(i18n.t('app:ai.noApiKey', { provider: providerLabel }));
     this.name = 'NoApiKeyError';
   }
 }

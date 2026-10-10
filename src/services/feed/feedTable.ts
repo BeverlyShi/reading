@@ -13,6 +13,7 @@
  *
  * 纯函数、不碰库也不碰 React，时区跟着运行环境走。
  */
+import i18n, { currentUiLanguage } from '@/i18n';
 import { formatListTime } from './formatTime';
 import { itemTime, sortItemsNewestFirst, startOfDay } from './itemTime';
 import type { Feed, FeedFolder, FeedItem } from './types';
@@ -54,8 +55,10 @@ export interface FeedSort {
   dir: 'asc' | 'desc';
 }
 
-/** 虚拟主题（folderId = null）的名字。 */
-export const UNFILED_FOLDER_NAME = '未分类';
+/** 虚拟主题（folderId = null）的名字：只用于显示，不落盘，跟随界面语言。 */
+export function unfiledFolderName(): string {
+  return i18n.t('feeds:unfiled');
+}
 
 export const DEFAULT_SORT: FeedSort = { key: 'time', dir: 'desc' };
 
@@ -112,21 +115,22 @@ export function isDefaultFilters(filters: FeedFilters, now: number = Date.now())
     && filters.feedIds.length === 0;
 }
 
-const PRESET_LABEL: Record<TimePreset, string> = {
-  today: '今天', yesterday: '昨天', last7: '最近 7 天', all: '全部时间',
-};
+/** 预设的显示名（按当前界面语言取） */
+export function presetLabel(preset: TimePreset): string {
+  return i18n.t(`feeds:time.presets.${preset}`);
+}
 
 const monthDay = (ts: number) => {
-  const d = new Date(ts);
-  return `${d.getMonth() + 1}月${d.getDate()}日`;
+  const locale = currentUiLanguage() === 'en' ? 'en' : 'zh-CN';
+  return new Intl.DateTimeFormat(locale, { month: locale === 'en' ? 'short' : 'long', day: 'numeric' }).format(new Date(ts));
 };
 
 /** 时间筛选按钮上的徽标：预设报预设名，单日报「10月3日」，区间报「10月3日 – 10月5日」。 */
 export function timeRangeLabel(time: TimeFilter, now: number = Date.now()): string {
   const preset = matchPreset(time, now);
-  if (preset) return PRESET_LABEL[preset];
+  if (preset) return presetLabel(preset);
   const range = resolveTime(time, now);
-  if (!range) return PRESET_LABEL.all;
+  if (!range) return presetLabel('all');
   return range.from === range.to ? monthDay(range.from) : `${monthDay(range.from)} – ${monthDay(range.to)}`;
 }
 
@@ -217,7 +221,7 @@ export function feedFilterOptions(
 ): FeedOptionGroup[] {
   const topics: Array<{ id: string | null; name: string }> = [
     ...folders.map(folder => ({ id: folder.id as string | null, name: folder.name })),
-    { id: null, name: UNFILED_FOLDER_NAME },
+    { id: null, name: unfiledFolderName() },
   ];
   const wanted = scope.kind === 'folder'
     ? topics.filter(topic => topic.id === scope.folderId)
@@ -233,7 +237,7 @@ export function feedFilterOptions(
 
 /** 订阅源筛选按钮上的徽标：1–2 个报源名，多于 2 个报「多个订阅源」；找不到名字的源不报。 */
 export function feedFilterBadges(feedIds: string[], feeds: Feed[]): string[] {
-  if (feedIds.length > 2) return ['多个订阅源'];
+  if (feedIds.length > 2) return [i18n.t('feeds:filter.multipleFeeds')];
   return feedIds.flatMap(id => feeds.find(feed => feed.id === id)?.title ?? []);
 }
 

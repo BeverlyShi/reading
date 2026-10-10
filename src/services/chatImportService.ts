@@ -12,6 +12,7 @@
  */
 
 import { toast } from 'sonner';
+import i18n from '@/i18n';
 import { isTauri } from './env';
 import { getAllTopics } from './bookService';
 import { isSupportedImportPath, getFileName } from './fileService';
@@ -104,25 +105,25 @@ function isHttpUrl(value: string): boolean {
 /** 「N 天前导入」——只做到天，具体到分钟对这句话没有价值 */
 export function importedAgoText(createdAt: number, now: number): string {
   const days = Math.floor((now - createdAt) / 86_400_000);
-  if (days <= 0) return '今天导入';
-  if (days === 1) return '昨天导入';
-  return `${days} 天前导入`;
+  if (days <= 0) return i18n.t('import:chat.importedToday');
+  if (days === 1) return i18n.t('import:chat.importedYesterday');
+  return i18n.t('import:chat.importedDaysAgo', { count: days });
 }
 
 /** 后台跑完的提示文案（决策 14），与对话里的说法同一口径 */
 export function backgroundDoneText(outcome: ChatImportOutcome): string {
-  const title = `《${outcome.title}》`;
+  const title = outcome.title;
   switch (outcome.status) {
     case 'imported':
-      return `${title}已导入，落在未整理`;
+      return i18n.t('import:chat.done.imported', { title });
     case 'transcribing':
-      return `${title}已导入，正在转写中`;
+      return i18n.t('import:chat.done.transcribing', { title });
     case 'duplicate':
-      return `${title}已经在书架里了`;
+      return i18n.t('import:chat.done.duplicate', { title });
     case 'failed':
-      return `${title}导入失败：${outcome.reason ?? '未知原因'}`;
+      return i18n.t('import:chat.done.failed', { title, reason: outcome.reason ?? i18n.t('import:chat.unknownReason') });
     default:
-      return `${title}导入完成`;
+      return i18n.t('import:chat.done.default', { title });
   }
 }
 
@@ -142,7 +143,7 @@ export async function importToBookshelf(
       status: 'failed' as const,
       title: displayName(item),
       errorCode: 'DESKTOP_ONLY',
-      reason: '导入书架只能在桌面 App 里进行',
+      reason: i18n.t('import:chat.desktopOnly'),
     }));
   }
 
@@ -153,7 +154,7 @@ export async function importToBookshelf(
     );
 
     if (!result) {
-      return { ...base, status: 'failed', errorCode: 'PARSE_FAILED', reason: '导入没有返回结果' };
+      return { ...base, status: 'failed', errorCode: 'PARSE_FAILED', reason: i18n.t('import:chat.noResult') };
     }
     if (result.error === 'DUPLICATE') {
       const existing = deps.findBookByPath(item.value);
@@ -171,7 +172,7 @@ export async function importToBookshelf(
         ...base,
         status: 'failed',
         errorCode: importErrorCode(result.errorMessage),
-        reason: importErrorText(result.errorMessage, '解析失败，没能取到正文'),
+        reason: importErrorText(result.errorMessage, i18n.t('import:chat.parseFailed')),
       };
     }
 
@@ -207,7 +208,7 @@ export async function importToBookshelf(
     tail = tail
       .then(() => runOne(item))
       .then(outcome => { deps.notify(backgroundDoneText(outcome)); })
-      .catch(err => { console.warn('[chatImport] 后台导入异常:', item.value, err); });
+      .catch(err => { console.warn('[chatImport] background import failed:', item.value, err); });
   };
 
   try {
@@ -227,7 +228,7 @@ export async function importToBookshelf(
         status: 'failed' as const,
         title: displayName(item),
         errorCode: importErrorCode(String(err)),
-        reason: importErrorText(String(err), '导入过程出错'),
+        reason: importErrorText(String(err), i18n.t('import:chat.importError')),
       }));
       // 已经在飞的那一条不撤销：超时只是「不等了」，它继续跑完再 toast
       tail = running.then(() => undefined, () => undefined);
@@ -250,15 +251,15 @@ export async function importToBookshelf(
 function validate(item: ChatImportSource): Pick<ChatImportOutcome, 'status' | 'errorCode' | 'reason'> | null {
   const value = item.value.trim();
   if (!value) {
-    return { status: 'failed', errorCode: 'EMPTY_SOURCE', reason: '没有给出链接或文件路径' };
+    return { status: 'failed', errorCode: 'EMPTY_SOURCE', reason: i18n.t('import:chat.emptySource') };
   }
   if (item.kind === 'url') {
     return isHttpUrl(value)
       ? null
-      : { status: 'failed', errorCode: 'BAD_URL', reason: '不是完整的网页地址（要以 http:// 或 https:// 开头）' };
+      : { status: 'failed', errorCode: 'BAD_URL', reason: i18n.t('import:chat.badUrl') };
   }
   if (isHttpUrl(value)) return null; // 模型把 kind 标错时按内容走，不为一个标签报错
   return isSupportedImportPath(value)
     ? null
-    : { status: 'failed', errorCode: 'UNSUPPORTED_FORMAT', reason: '暂不支持这种格式，目前支持 epub/pdf/txt 与 mp4/mov/m4a/mp3/wav' };
+    : { status: 'failed', errorCode: 'UNSUPPORTED_FORMAT', reason: i18n.t('import:chat.unsupportedFormat') };
 }

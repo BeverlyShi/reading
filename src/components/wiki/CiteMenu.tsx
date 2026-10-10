@@ -10,6 +10,7 @@
 import { useContext, useState } from 'react';
 import type { JSONContent } from '@tiptap/react';
 import { Plus } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { topicOutputs } from '@/services/topics/topicStats';
@@ -35,6 +36,7 @@ export function CiteMenu({ node, topicRel, excludeRel, onDone, className, style 
   className?: string;
   style?: React.CSSProperties;
 }) {
+  const { t } = useTranslation('editor');
   const index = useWikiIndexStore(s => s.index);
   const openPeek = useContext(PeekContext);
   const [busy, setBusy] = useState(false);
@@ -45,11 +47,11 @@ export function CiteMenu({ node, topicRel, excludeRel, onDone, className, style 
   ).filter(page => page.rel !== excludeRel);
 
   const done = (message: string, rel: string) => {
-    toast(message, openPeek ? { action: { label: '查看', onClick: () => openPeek(rel) } } : undefined);
+    toast(message, openPeek ? { action: { label: t('cite.view'), onClick: () => openPeek(rel) } } : undefined);
     onDone();
   };
   const fail = (e: unknown) => {
-    toast.error(e instanceof Error && e.message ? e.message : '引用失败，请重试');
+    toast.error(e instanceof Error && e.message ? e.message : t('cite.failed'));
     onDone();
   };
 
@@ -58,7 +60,7 @@ export function CiteMenu({ node, topicRel, excludeRel, onDone, className, style 
     setBusy(true);
     try {
       await appendCiteToPage(rel, node);
-      done(`已加到〈${truncateTitle(title, 16)}〉`, rel);
+      done(t('cite.addedTo', { title: truncateTitle(title, 16) }), rel);
     } catch (e) { fail(e); }
   };
   const pickNew = async () => {
@@ -66,37 +68,37 @@ export function CiteMenu({ node, topicRel, excludeRel, onDone, className, style 
     setBusy(true);
     try {
       const rel = await createSummaryWithCite(topicRel, node);
-      const title = useWikiIndexStore.getState().index.byRel.get(rel)?.title ?? '新总结';
-      done(`已新建〈${truncateTitle(title, 16)}〉并引用`, rel);
+      const title = useWikiIndexStore.getState().index.byRel.get(rel)?.title ?? t('cite.newSummaryTitle');
+      done(t('cite.createdAndCited', { title: truncateTitle(title, 16) }), rel);
     } catch (e) { fail(e); }
   };
 
   return (
     <div
       role="menu"
-      aria-label="引用到"
+      aria-label={t('cite.menuLabel')}
       // 选区在正文里：点菜单不能把它抢走，也不能冒到阅读器根上把工具栏关掉
       onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}
       className={cn('w-[280px] rounded-lg border border-border bg-background p-1.5 shadow-lg', className)}
       style={style}
     >
-      <div className="px-2 pt-1.5 pb-1 text-xs text-muted-foreground">{inTopic ? '引用到本主题的总结' : '引用到总结'}</div>
+      <div className="px-2 pt-1.5 pb-1 text-xs text-muted-foreground">{inTopic ? t('cite.toTopicSummary') : t('cite.toSummary')}</div>
       {targets.map((page, i) => (
         <button key={page.rel} type="button" role="menuitem" disabled={busy} className={ROW} onClick={() => void pick(page.rel, page.title)}>
           <span aria-hidden="true" className="size-2 shrink-0 rounded-[2px] bg-foreground/70" />
           <span className="min-w-0 flex-1 truncate">{page.title}</span>
-          {i === 0 && <span className="shrink-0 text-xs text-muted-foreground/70">最近</span>}
+          {i === 0 && <span className="shrink-0 text-xs text-muted-foreground/70">{t('cite.recent')}</span>}
         </button>
       ))}
       {targets.length === 0 && !inTopic && (
-        <div className="px-2 py-2 text-xs text-muted-foreground/70">还没有总结</div>
+        <div className="px-2 py-2 text-xs text-muted-foreground/70">{t('cite.noSummaries')}</div>
       )}
       {inTopic && (
         <>
           {targets.length > 0 && <div className="mx-0.5 my-1.5 h-px bg-border" />}
           <button type="button" role="menuitem" disabled={busy} className={ROW} onClick={() => void pickNew()}>
             <Plus aria-hidden="true" className="size-3 shrink-0" />
-            <span>新建总结并引用</span>
+            <span>{t('cite.newSummaryAndCite')}</span>
           </button>
         </>
       )}

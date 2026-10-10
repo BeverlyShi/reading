@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback } from 'react';
 import { toast } from 'sonner';
+import { useTranslation } from 'react-i18next';
 import { Loader2, FileText, Link, Upload, Plus, Globe } from 'lucide-react';
 import {
   Dialog,
@@ -22,12 +23,13 @@ interface ImportModalProps {
 
 type Tab = 'file' | 'url';
 
-const TABS: { id: Tab; label: string; icon: typeof FileText }[] = [
-  { id: 'file', label: '选择文件', icon: FileText },
-  { id: 'url', label: '粘贴链接', icon: Link },
-];
+const TABS = [
+  { id: 'file', labelKey: 'modal.tabs.file', icon: FileText },
+  { id: 'url', labelKey: 'modal.tabs.url', icon: Link },
+] as const satisfies readonly { id: Tab; labelKey: string; icon: typeof FileText }[];
 
 export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps) {
+  const { t } = useTranslation('import');
   const { importBooks } = useBookStore();
   const [tab, setTab] = useState<Tab>('file');
   const [url, setUrl] = useState('');
@@ -36,9 +38,9 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
 
   const handleDeepParseError = useCallback((_bookId: string, error: string) => {
     if (error === 'SCANNED_PDF') {
-      toast.warning('该 PDF 为扫描版（无文字层），无法提取文本，但已导入');
+      toast.warning(t('modal.scannedPdf'));
     }
-  }, []);
+  }, [t]);
 
   const notifyImported = useCallback(async (bookIds: string[]) => {
     if (!bookIds.length || !onImported) return;
@@ -46,9 +48,9 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
       await onImported(bookIds);
     } catch {
       // 原始资料已经成功落库；关联是后续动作，失败不能把导入误报成失败。
-      toast.error('已导入到「未归类」，但关联当前主题失败，请稍后重试');
+      toast.error(t('modal.linkTopicFailed'));
     }
-  }, [onImported]);
+  }, [onImported, t]);
 
   const handleFileImport = useCallback(async () => {
     const picked = await pickBookFiles();
@@ -56,8 +58,8 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
     // 冷门容器（mkv/webm 等）兜底：原生对话框已按扩展名过滤，但浏览器 accept 非强制/未来拖拽可能混入 → 拦下并提示
     const unsupported = picked.filter(s => !isSupportedImportPath(s.path));
     if (unsupported.length) {
-      const exts = [...new Set(unsupported.map(s => '.' + getExtension(s.path)))].join('、');
-      toast.error(`暂不支持该格式（${exts}），目前支持 epub/pdf/txt 与 mp4/mov/m4a/mp3/wav`);
+      const exts = [...new Set(unsupported.map(s => '.' + getExtension(s.path)))].join(t('modal.listSeparator'));
+      toast.error(t('modal.unsupportedFormat', { exts }));
     }
     const sources = picked.filter(s => isSupportedImportPath(s.path));
     if (!sources.length) return;
@@ -68,23 +70,23 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
       const added  = results.filter(r => r.book).length;
       const dupes  = results.filter(r => r.error === 'DUPLICATE').length;
       const failed = results.filter(r => r.error === 'PARSE_FAILED').length;
-      if (added  > 0) toast.success(`已导入 ${added} 个文件`);
-      if (dupes  > 0) toast.warning(`${dupes} 个文件已在「全部资料」中`);
-      if (failed > 0) toast.error(`${failed} 个文件解析失败`);
+      if (added  > 0) toast.success(t('modal.importedFiles', { count: added }));
+      if (dupes  > 0) toast.warning(t('modal.duplicateFiles', { count: dupes }));
+      if (failed > 0) toast.error(t('modal.failedFiles', { count: failed }));
       await notifyImported(importedIds);
       if (added > 0) onOpenChange(false);
     } catch {
-      toast.error('导入失败，请重试');
+      toast.error(t('modal.importFailed'));
     } finally {
       setLoading(false);
     }
-  }, [importBooks, handleDeepParseError, notifyImported, onOpenChange]);
+  }, [importBooks, handleDeepParseError, notifyImported, onOpenChange, t]);
 
   const handleUrlImport = useCallback(async () => {
     const trimmed = url.trim();
     if (!trimmed) return;
     if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
-      toast.error('请输入完整的网页地址（以 http:// 或 https:// 开头）');
+      toast.error(t('modal.invalidUrl'));
       return;
     }
     setLoading(true);
@@ -96,21 +98,21 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
       const result = results[0];
       if (result?.book) {
         // BEV-250：播客单集落 transcript，导入即后台转写
-        toast.success(result.book.format === 'transcript' ? '播客已导入，正在转写…' : '文章已导入');
+        toast.success(result.book.format === 'transcript' ? t('modal.podcastImported') : t('modal.articleImported'));
         setUrl('');
         await notifyImported([result.book.id]);
         onOpenChange(false);
       } else if (result?.error === 'DUPLICATE') {
-        toast.warning('该链接已在「全部资料」中');
+        toast.warning(t('modal.duplicateUrl'));
       } else {
-        toast.error(importErrorText(result?.errorMessage, '无法解析该网页，请确认地址是否正确'));
+        toast.error(importErrorText(result?.errorMessage, t('modal.parseUrlFailed')));
       }
     } catch (err) {
-      toast.error(importErrorText(String(err), '导入失败，请检查网络或 URL 是否有效'));
+      toast.error(importErrorText(String(err), t('modal.networkFailed')));
     } finally {
       setLoading(false);
     }
-  }, [url, importBooks, handleDeepParseError, notifyImported, onOpenChange]);
+  }, [url, importBooks, handleDeepParseError, notifyImported, onOpenChange, t]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !loading) handleUrlImport();
@@ -122,13 +124,13 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Plus className="size-3.5 text-foreground/70" />
-            添加内容
+            {t('modal.title')}
           </DialogTitle>
         </DialogHeader>
 
         {/* Tab switcher with underline indicator */}
         <div className="relative flex border-b border-border">
-          {TABS.map(({ id, label, icon: Icon }) => (
+          {TABS.map(({ id, labelKey, icon: Icon }) => (
             <button
               key={id}
               className={`relative flex-1 flex items-center justify-center gap-2 py-2.5 text-xs transition-colors duration-200 ${
@@ -143,7 +145,7 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
               disabled={loading}
             >
               <Icon className="size-3.5" />
-              {label}
+              {t(labelKey)}
             </button>
           ))}
           <span
@@ -167,7 +169,7 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
                 <Upload className="size-4 text-muted-foreground" />
               </div>
               <div className="flex flex-col items-center gap-1">
-                <p className="text-[13px] text-foreground">点击选择文件</p>
+                <p className="text-[13px] text-foreground">{t('modal.clickToChoose')}</p>
                 <div className="flex flex-wrap items-center justify-center gap-1.5">
                   {['EPUB', 'PDF', 'TXT', 'MP4', 'MP3'].map(fmt => (
                     <span
@@ -183,7 +185,7 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
             {loading && (
               <div className="flex items-center justify-center gap-2 text-[13px] text-muted-foreground">
                 <Loader2 className="size-3.5 animate-spin" />
-                导入中…
+                {t('modal.importing')}
               </div>
             )}
           </div>
@@ -192,7 +194,7 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
         {/* URL import panel */}
         {tab === 'url' && (
           <div className="flex flex-col gap-3 py-1">
-            <p className="text-[13px] text-muted-foreground">粘贴文章链接提取正文，或播客单集链接（小宇宙 / RSS）转写为文字</p>
+            <p className="text-[13px] text-muted-foreground">{t('modal.urlHint')}</p>
             <div className="relative">
               <Globe className="absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground pointer-events-none" />
               <Input
@@ -211,8 +213,8 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
               className="w-full"
             >
               {loading
-                ? <><Loader2 className="size-3.5 mr-2 animate-spin" />正在抓取…</>
-                : '导入文章'}
+                ? <><Loader2 className="size-3.5 mr-2 animate-spin" />{t('modal.fetching')}</>
+                : t('modal.importArticle')}
             </Button>
           </div>
         )}

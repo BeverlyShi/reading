@@ -38,6 +38,7 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
+import i18n from '@/i18n';
 import { isTauri } from './env';
 import { getDb } from './db';
 import { annotateAllChapters, annotateChapterUnits } from './sentenceExtractor';
@@ -118,7 +119,7 @@ export async function runPhase1(book: Book, getEpubBook?: () => any): Promise<vo
   const progressCb = (progress: { done: number; total: number; chapterHref: string; charCount: number; chunkCount: number }) => {
     if (progress.chunkCount > 0) {
       console.debug(
-        `[Phase1] ${progress.chapterHref}：${progress.charCount} 字，${progress.chunkCount} 个段落组`,
+        `[Phase1] ${progress.chapterHref}: ${progress.charCount} chars, ${progress.chunkCount} paragraph groups`,
       );
     }
   };
@@ -142,7 +143,7 @@ export async function runPhase1(book: Book, getEpubBook?: () => any): Promise<vo
       // PDF / Article：从 chapterExtractor 获取 ChapterUnit[]，走纯文本路径
       const units = await extractChapters(book);
       if (units.length === 0) {
-        throw new Error(`${book.format === 'pdf' ? 'PDF' : '文章'}无可解析正文，无法建立语义索引`);
+        throw new Error(book.format === 'pdf' ? i18n.t('app:indexing.noTextPdf') : i18n.t('app:indexing.noTextArticle'));
       }
       await annotateChapterUnits(
         units, bookId,
@@ -167,22 +168,22 @@ export async function runPhase1(book: Book, getEpubBook?: () => any): Promise<vo
       // 故保持 phase1 开头写入的 pending，终态由 settleIndexing 的
       // annotateBookChunks → runBackfill 链路收敛。
       await updateEmbeddingStatus(bookId, 'pending', null);
-      console.info('[embedding] 已跳过裸嵌入，向量化由上下文注释的章级重嵌入承担');
+      console.info('[embedding] Skipped raw embedding; chapter-level re-embedding after context annotation will handle it');
     } else {
       const embeddingStatus = resolveEmbeddingStatus(embedKey, embedCounters.fail);
       await updateEmbeddingStatus(bookId, embeddingStatus.status, embeddingStatus.model);
       if (!embedKey) {
-        console.info('[embedding] 未配置 siliconflow key，已跳过向量化');
+        console.info('[embedding] No siliconflow key; skipped embedding');
       } else if (embedCounters.fail > 0) {
         console.warn(
-          `[embedding] 向量化完成：成功 ${embedCounters.ok} / 失败 ${embedCounters.fail} 个 chunk`,
+          `[embedding] Embedding done: ${embedCounters.ok} ok / ${embedCounters.fail} failed chunks`,
         );
       } else {
-        console.info(`[embedding] 向量化完成：成功 ${embedCounters.ok} 个 chunk`);
+        console.info(`[embedding] Embedding done: ${embedCounters.ok} chunks ok`);
       }
     }
   } catch (err) {
-    console.error('[indexingService] 阶段一失败:', err);
+    console.error('[indexingService] Phase 1 failed:', err);
     await setBookStatusError(bookId, String(err));
   } finally {
     phase1Running.delete(bookId);
@@ -221,12 +222,12 @@ export async function backfillBookLanguage(bookId: string): Promise<void> {
       await db.execute('UPDATE books SET language = $1 WHERE id = $2', [detected, bookId]);
     }
   } catch (e) {
-    console.warn('[indexingService] 语言回填异常:', e);
+    console.warn('[indexingService] Language backfill error:', e);
   } finally {
     try {
       await markLanguageBackfilled(bookId);
     } catch (e) {
-      console.warn('[indexingService] 语言回填状态标记异常:', e);
+      console.warn('[indexingService] Failed to mark language backfill status:', e);
     }
   }
 }
@@ -247,7 +248,7 @@ async function backfillChunkFts(bookId: string): Promise<void> {
   try {
     await invoke('backfill_chunk_fts', { bookId });
   } catch (e) {
-    console.warn('[fts] chunk_fts 补跑异常:', e);
+    console.warn('[fts] chunk_fts backfill error:', e);
   }
 }
 
@@ -273,12 +274,12 @@ export async function runBackfill(bookId: string): Promise<void> {
     if (r.ok === 0 && r.fail === 0) {
       // 无缺失 embedding，静默
     } else if (r.fail > 0) {
-      console.warn(`[embedding] 补跑完成：成功 ${r.ok} / 失败 ${r.fail} 个 chunk`);
+      console.warn(`[embedding] Backfill done: ${r.ok} ok / ${r.fail} failed chunks`);
     } else {
-      console.info(`[embedding] 补跑完成：补齐 ${r.ok} 个 chunk`);
+      console.info(`[embedding] Backfill done: ${r.ok} chunks filled`);
     }
   } catch (e) {
-    console.warn('[embedding] 补跑异常:', e);
+    console.warn('[embedding] Backfill error:', e);
   }
 }
 
@@ -301,7 +302,7 @@ export async function resetBookIndex(bookId: string): Promise<void> {
     );
   } catch (e) {
     // 老库尚未迁移出 chunk_fts 时删不了，不该拖累主流程（与 Rust 侧同款护栏）
-    console.warn('[indexingService] 清 chunk_fts 失败，跳过:', e);
+    console.warn('[indexingService] Failed to clear chunk_fts; skipping:', e);
   }
   await db.execute('DELETE FROM sentences WHERE book_id = ?', [bookId]);
   await db.execute('DELETE FROM paragraph_chunks WHERE book_id = ?', [bookId]);
@@ -347,7 +348,7 @@ export async function settleIndexing(bookId: string): Promise<void> {
     try {
       await annotateBookChunks(bookId);
     } catch (e) {
-      console.warn('[indexingService] 上下文注释异常，转由 backfill 兜底:', e);
+      console.warn('[indexingService] Context annotation error; backfill will handle it:', e);
     }
     await runBackfill(bookId);
   } finally {
@@ -374,8 +375,10 @@ export async function ensureBookIndexed(book: Book, opts?: { getEpubBook?: () =>
     // 超大书籍提示（需求 3.3 节）
     if (book.totalChars && book.totalChars > LARGE_BOOK_CHAR_THRESHOLD) {
       toast.info(
-        `这是一本大型书籍（约 ${Math.round(book.totalChars / 10_000)} 万字），` +
-        `语义索引预计需要较长时间，处理过程中不影响正常阅读。`,
+        i18n.t('app:indexing.largeBook', {
+          tenThousands: Math.round(book.totalChars / 10_000),
+          chars: (Math.round(book.totalChars / 10_000) * 10_000).toLocaleString('en-US'),
+        }),
         { duration: 6000 },
       );
     }
@@ -417,7 +420,7 @@ export async function ensureBooksIndexed(books: Book[]): Promise<void> {
           await ensureBookIndexed(book);
         } else {
           // transcript：正文由转写流程负责索引，跳过
-          console.debug(`[ensureBooksIndexed] ${book.format}《${book.title}》缺 phase1，跳过（transcript 走转写流程）`);
+          console.debug(`[ensureBooksIndexed] ${book.format} "${book.title}" has no phase1; skipping (transcripts go through the transcription flow)`);
         }
       } else if (needsCtxRebuild(status)) {
         // BEV-377 第三步：模型版本号落后——存量书全量重建（重分块+重嵌入），runPhase1 对
@@ -443,7 +446,7 @@ export async function ensureBooksIndexed(books: Book[]): Promise<void> {
         }
       }
     } catch (e) {
-      console.warn(`[ensureBooksIndexed] 处理 ${book.id} 异常:`, e);
+      console.warn(`[ensureBooksIndexed] Error processing ${book.id}:`, e);
     }
   }
 }

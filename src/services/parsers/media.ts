@@ -23,7 +23,7 @@ export class MediaParser implements BookParser {
 
   async quickParse(source: ParseSource): Promise<QuickParseResult> {
     return {
-      title: fileNameNoExt(source.path) || '未命名媒体',
+      title: fileNameNoExt(source.path) || '未命名媒体', // i18n-exception: 落库的书名兜底值，不随界面语言变
       author: '',
       language: '',
       coverData: null,

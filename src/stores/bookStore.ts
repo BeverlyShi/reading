@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import i18n from '@/i18n';
 import * as svc from '@/services/bookService';
 import { isTauri } from '@/services/env';
 import { startTranscription, startPodcastTranscription, type TranscribeProgress } from '@/services/transcriptionService';
@@ -137,7 +138,7 @@ export const useBookStore = create<BookStore>((set, get) => ({
             try {
               onClassified?.(id, data);
             } catch (err) {
-              console.warn('[importBooks] 归类结果旁路回调抛错:', err);
+              console.warn('[importBooks] onClassified side callback threw:', err);
             }
           },
         );
@@ -151,7 +152,7 @@ export const useBookStore = create<BookStore>((set, get) => ({
         if (book.format === 'transcript') void get().runTranscription(book);
         results.push({ filePath: source.path, book });
       } catch (err) {
-        console.error('[importBooks] 导入失败:', source.path, err);
+        console.error('[importBooks] import failed:', source.path, err);
         const msg = String(err);
         results.push({
           filePath: source.path,
@@ -270,7 +271,7 @@ export const useBookStore = create<BookStore>((set, get) => ({
       delete errs[id];
       return {
         transcribingIds: new Set(s.transcribingIds).add(id),
-        transcribeProgress: { ...s.transcribeProgress, [id]: { phase: 'extract', percent: 3, label: '准备中…' } },
+        transcribeProgress: { ...s.transcribeProgress, [id]: { phase: 'extract', percent: 3, label: i18n.t('import:transcribe.phase.preparing') } },
         transcribeErrors: errs,
       };
     });
@@ -289,7 +290,7 @@ export const useBookStore = create<BookStore>((set, get) => ({
       const armWatchdog = () => {
         clearTimeout(stallTimer);
         stallTimer = setTimeout(
-          () => stallReject(new Error('转写长时间无进度，已中止等待，请重试')),
+          () => stallReject(new Error(i18n.t('import:transcribe.stalled'))),
           STALL_MS,
         );
       };

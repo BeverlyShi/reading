@@ -18,16 +18,18 @@
  * 虚线筛选按钮的样式与小件（FILTER_BTN / OPTION / FilterButtonBody）、搜索框、「重置 ×」也给发现页的工具条用。
  */
 import { useMemo, useState, type ComponentProps, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { CalendarDays, CircleDot, Folder, Plus, Rss, Search, X } from 'lucide-react';
-import { zhCN } from 'react-day-picker/locale';
+import { enUS, zhCN } from 'react-day-picker/locale';
 import { Button } from '@/components/ui/button';
 import { Calendar, CalendarDayButton } from '@/components/ui/calendar';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { currentUiLanguage } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { startOfDay } from '@/services/feed/itemTime';
 import {
-  feedFilterBadges, isDefaultFilters, isDefaultManageFilters, matchPreset, resolveTime, timeRangeLabel, UNFILED_FOLDER_NAME,
+  feedFilterBadges, isDefaultFilters, isDefaultManageFilters, matchPreset, resolveTime, timeRangeLabel, unfiledFolderName,
   type FeedFilters, type FeedHealth, type FeedOptionGroup, type ManageFilters, type StatusFilter, type TimePreset,
 } from '@/services/feed/feedTable';
 import { FeedAvatar } from './FeedAvatar';
@@ -40,26 +42,23 @@ export const BADGE = 'rounded-sm bg-muted px-1.5 py-0.5 text-[11px] font-normal 
 /** 弹层里的一行选项（.opt） */
 export const OPTION = 'flex h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-xs whitespace-nowrap hover:bg-muted';
 
-const PRESETS: Array<{ preset: TimePreset; label: string }> = [
-  { preset: 'today', label: '今天' },
-  { preset: 'yesterday', label: '昨天' },
-  { preset: 'last7', label: '最近 7 天' },
-  { preset: 'all', label: '全部时间' },
-];
+const PRESETS: TimePreset[] = ['today', 'yesterday', 'last7', 'all'];
 
-const STATUS_OPTIONS: Array<{ value: StatusFilter; label: string }> = [
-  { value: 'all', label: '全部' },
-  { value: 'unseen', label: '未看' },
-  { value: 'seen', label: '已看' },
-];
+/** 状态 / 健康筛选的值；显示名渲染时按 feeds:filter.status.* / feeds:filter.health.* 取 */
+const STATUS_OPTIONS: StatusFilter[] = ['all', 'unseen', 'seen'];
 
-const HEALTH_OPTIONS: Array<{ value: FeedHealth; label: string }> = [
-  { value: 'ok', label: '正常' },
-  { value: 'paused', label: '已暂停' },
-  { value: 'failing', label: '拉取失败' },
-];
+const HEALTH_OPTIONS: FeedHealth[] = ['ok', 'paused', 'failing'];
 
-const WEEKDAYS = '日一二三四五六';
+const dayPickerLocale = () => (currentUiLanguage() === 'en' ? enUS : zhCN);
+const intlLocale = () => (currentUiLanguage() === 'en' ? 'en' : 'zh-CN');
+
+/** 月历标题：zh「2026年10月」/ en「October 2026」 */
+const formatCaption = (month: Date) =>
+  new Intl.DateTimeFormat(intlLocale(), { year: 'numeric', month: 'long' }).format(month);
+
+/** 星期表头：zh 单字「一」/ en「Mon」 */
+const formatWeekdayName = (weekday: Date) =>
+  new Intl.DateTimeFormat(intlLocale(), { weekday: intlLocale() === 'en' ? 'short' : 'narrow' }).format(weekday);
 
 export function FilterButtonBody({ icon, label, badges }: { icon: ReactNode; label: string; badges: string[] }) {
   return (
@@ -79,7 +78,7 @@ export function FilterButtonBody({ icon, label, badges }: { icon: ReactNode; lab
 /** 月历的一天：有消息的日子底部一颗小蓝点（选中的实心格里换成白点） */
 function DotDayButton({ children, modifiers, ...props }: ComponentProps<typeof CalendarDayButton>) {
   return (
-    <CalendarDayButton locale={zhCN} modifiers={modifiers} {...props}>
+    <CalendarDayButton locale={dayPickerLocale()} modifiers={modifiers} {...props}>
       {children}
       {modifiers.hasItems && (
         <i
@@ -101,6 +100,7 @@ function TimeFilter({ time, itemDays, onChange }: {
   itemDays: Set<number>;
   onChange: (time: FeedFilters['time']) => void;
 }) {
+  const { t } = useTranslation('feeds');
   const [open, setOpen] = useState(false);
   /** 点了第一天、等着点第二天（那一天的零点） */
   const [pending, setPending] = useState<number | null>(null);
@@ -125,12 +125,12 @@ function TimeFilter({ time, itemDays, onChange }: {
   return (
     <Popover open={open} onOpenChange={next => { setOpen(next); setPending(null); }}>
       <PopoverTrigger className={FILTER_BTN}>
-        <FilterButtonBody icon={<CalendarDays className="size-3" />} label="时间" badges={[timeRangeLabel(time, now)]} />
+        <FilterButtonBody icon={<CalendarDays className="size-3" />} label={t('filter.time')} badges={[timeRangeLabel(time, now)]} />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto bg-background p-1">
         <Calendar
           mode="range"
-          locale={zhCN}
+          locale={dayPickerLocale()}
           weekStartsOn={1}
           selected={shown ? { from: new Date(shown.from), to: new Date(shown.to) } : undefined}
           onSelect={() => {}}
@@ -139,10 +139,7 @@ function TimeFilter({ time, itemDays, onChange }: {
           endMonth={new Date(today)}
           disabled={{ after: new Date(today) }}
           modifiers={{ hasItems: (date: Date) => itemDays.has(startOfDay(date.getTime())) }}
-          formatters={{
-            formatCaption: (month: Date) => `${month.getFullYear()}年${month.getMonth() + 1}月`,
-            formatWeekdayName: (weekday: Date) => WEEKDAYS[weekday.getDay()],
-          }}
+          formatters={{ formatCaption, formatWeekdayName }}
           components={{ DayButton: DotDayButton }}
           className="[--cell-size:--spacing(8)]"
           classNames={{ weekday: 'flex-1 text-[11px] font-normal text-muted-foreground select-none' }}
@@ -150,18 +147,18 @@ function TimeFilter({ time, itemDays, onChange }: {
         <div className="-mx-1 -mb-1 flex flex-wrap gap-1.5 border-t border-border p-2">
           {PRESETS.map(option => (
             <button
-              key={option.preset}
+              key={option}
               type="button"
-              aria-pressed={preset === option.preset}
-              onClick={() => { setPending(null); onChange(option.preset); setOpen(false); }}
+              aria-pressed={preset === option}
+              onClick={() => { setPending(null); onChange(option); setOpen(false); }}
               className={cn(
-                'h-6 rounded-md border px-2.5 text-[11px] transition-colors',
-                preset === option.preset
+                'h-6 rounded-md border px-2.5 text-[11px] whitespace-nowrap transition-colors',
+                preset === option
                   ? 'border-primary bg-primary/6 text-primary'
                   : 'border-border bg-background hover:bg-muted',
               )}
             >
-              {option.label}
+              {t(`time.presets.${option}`)}
             </button>
           ))}
         </div>
@@ -171,21 +168,22 @@ function TimeFilter({ time, itemDays, onChange }: {
 }
 
 function StatusFilterMenu({ status, onChange }: { status: StatusFilter; onChange: (status: StatusFilter) => void }) {
+  const { t } = useTranslation('feeds');
   const [open, setOpen] = useState(false);
-  const label = STATUS_OPTIONS.find(option => option.value === status)!.label;
+  const label = t(`filter.status.${status}`);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger className={FILTER_BTN}>
-        <FilterButtonBody icon={<CircleDot className="size-3" />} label="状态" badges={status === 'all' ? [] : [label]} />
+        <FilterButtonBody icon={<CircleDot className="size-3" />} label={t('filter.statusLabel')} badges={status === 'all' ? [] : [label]} />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto min-w-[160px] bg-background p-1">
         {STATUS_OPTIONS.map(option => (
-          <label key={option.value} className={OPTION}>
+          <label key={option} className={OPTION}>
             <Checkbox
-              checked={status === option.value}
-              onCheckedChange={() => { onChange(option.value); setOpen(false); }}
+              checked={status === option}
+              onCheckedChange={() => { onChange(option); setOpen(false); }}
             />
-            {option.label}
+            {t(`filter.status.${option}`)}
           </label>
         ))}
       </PopoverContent>
@@ -198,12 +196,13 @@ function TopicFilterMenu({ options, selected, onChange }: {
   selected: (string | null)[];
   onChange: (folderIds: (string | null)[]) => void;
 }) {
-  const nameOf = (id: string | null) => options.find(option => option.id === id)?.name ?? UNFILED_FOLDER_NAME;
-  const badges = selected.length > 2 ? ['多个分类'] : selected.map(nameOf);
+  const { t } = useTranslation('feeds');
+  const nameOf = (id: string | null) => options.find(option => option.id === id)?.name ?? unfiledFolderName();
+  const badges = selected.length > 2 ? [t('filter.multipleFolders')] : selected.map(nameOf);
   return (
     <Popover>
       <PopoverTrigger className={FILTER_BTN}>
-        <FilterButtonBody icon={<Folder className="size-3" />} label="分类" badges={badges} />
+        <FilterButtonBody icon={<Folder className="size-3" />} label={t('filter.folder')} badges={badges} />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto min-w-[200px] bg-background p-1">
         {options.map(option => {
@@ -221,7 +220,7 @@ function TopicFilterMenu({ options, selected, onChange }: {
         {selected.length > 0 && (
           <>
             <div className="-mx-1 my-1 h-px bg-border" />
-            <button type="button" onClick={() => onChange([])} className={cn(OPTION, 'justify-center')}>清除筛选</button>
+            <button type="button" onClick={() => onChange([])} className={cn(OPTION, 'justify-center')}>{t('filter.clearFilter')}</button>
           </>
         )}
       </PopoverContent>
@@ -236,11 +235,12 @@ function FeedSourceFilterMenu({ groups, grouped, selected, onChange }: {
   selected: string[];
   onChange: (feedIds: string[]) => void;
 }) {
+  const { t } = useTranslation('feeds');
   const feeds = groups.flatMap(group => group.feeds);
   return (
     <Popover>
       <PopoverTrigger className={FILTER_BTN}>
-        <FilterButtonBody icon={<Rss className="size-3" />} label="订阅源" badges={feedFilterBadges(selected, feeds)} />
+        <FilterButtonBody icon={<Rss className="size-3" />} label={t('filter.feed')} badges={feedFilterBadges(selected, feeds)} />
       </PopoverTrigger>
       <PopoverContent align="start" className="max-h-[360px] w-60 overflow-y-auto bg-background p-1">
         {groups.map(group => (
@@ -264,7 +264,7 @@ function FeedSourceFilterMenu({ groups, grouped, selected, onChange }: {
         {selected.length > 0 && (
           <>
             <div className="-mx-1 my-1 h-px bg-border" />
-            <button type="button" onClick={() => onChange([])} className={cn(OPTION, 'justify-center')}>清除筛选</button>
+            <button type="button" onClick={() => onChange([])} className={cn(OPTION, 'justify-center')}>{t('filter.clearFilter')}</button>
           </>
         )}
       </PopoverContent>
@@ -278,6 +278,7 @@ export function FilterSearchBox({ value, placeholder, onChange }: {
   placeholder: string;
   onChange: (value: string) => void;
 }) {
+  const { t } = useTranslation('feeds');
   return (
     <label className="flex h-7 w-60 max-w-full items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-muted-foreground shadow-xs focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/15">
       <Search aria-hidden="true" className="size-3 shrink-0" />
@@ -285,7 +286,7 @@ export function FilterSearchBox({ value, placeholder, onChange }: {
         value={value}
         onChange={event => onChange(event.target.value)}
         placeholder={placeholder}
-        aria-label="搜索"
+        aria-label={t('filter.search')}
         className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
       />
     </label>
@@ -294,9 +295,10 @@ export function FilterSearchBox({ value, placeholder, onChange }: {
 
 /** 「重置 ×」：与默认筛选不同时才由调用方放出来 */
 export function ResetFiltersButton({ onClick }: { onClick: () => void }) {
+  const { t } = useTranslation('feeds');
   return (
     <Button variant="ghost" onClick={onClick} className="h-7 gap-1.5 px-2.5 text-xs">
-      重置<X className="size-3" />
+      {t('filter.reset')}<X className="size-3" />
     </Button>
   );
 }
@@ -336,21 +338,22 @@ export function FeedFilterBar({
 
 /** 管理订阅的状态筛选：正常 / 已暂停 / 拉取失败单选，再点选中的那个就取消 */
 function HealthFilterMenu({ health, onChange }: { health: FeedHealth | null; onChange: (health: FeedHealth | null) => void }) {
+  const { t } = useTranslation('feeds');
   const [open, setOpen] = useState(false);
-  const label = HEALTH_OPTIONS.find(option => option.value === health)?.label;
+  const label = health ? t(`filter.health.${health}`) : undefined;
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger className={FILTER_BTN}>
-        <FilterButtonBody icon={<CircleDot className="size-3" />} label="状态" badges={label ? [label] : []} />
+        <FilterButtonBody icon={<CircleDot className="size-3" />} label={t('filter.statusLabel')} badges={label ? [label] : []} />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto min-w-[160px] bg-background p-1">
         {HEALTH_OPTIONS.map(option => (
-          <label key={option.value} className={OPTION}>
+          <label key={option} className={OPTION}>
             <Checkbox
-              checked={health === option.value}
-              onCheckedChange={() => { onChange(health === option.value ? null : option.value); setOpen(false); }}
+              checked={health === option}
+              onCheckedChange={() => { onChange(health === option ? null : option); setOpen(false); }}
             />
-            {option.label}
+            {t(`filter.health.${option}`)}
           </label>
         ))}
       </PopoverContent>
@@ -370,14 +373,15 @@ export function ManageFilterBar({ filters, showTopics, folders, hasUnfiled, onCh
   /** 工具条右侧的动作 */
   actions?: ReactNode;
 }) {
+  const { t } = useTranslation('feeds');
   const topicOptions = useMemo(() => [
     ...folders.map(folder => ({ id: folder.id as string | null, name: folder.name })),
-    ...(hasUnfiled ? [{ id: null, name: UNFILED_FOLDER_NAME }] : []),
+    ...(hasUnfiled ? [{ id: null, name: unfiledFolderName() }] : []),
   ], [folders, hasUnfiled]);
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <FilterSearchBox value={filters.q} placeholder="搜索订阅源" onChange={q => onChange({ q })} />
+      <FilterSearchBox value={filters.q} placeholder={t('filter.searchFeeds')} onChange={q => onChange({ q })} />
       {showTopics && (
         <TopicFilterMenu options={topicOptions} selected={filters.folderIds} onChange={folderIds => onChange({ folderIds })} />
       )}
@@ -391,9 +395,10 @@ export function ManageFilterBar({ filters, showTopics, folders, hasUnfiled, onCh
 
 /** 工具条右侧的「添加订阅源」 */
 export function AddSourceButton({ onClick }: { onClick: () => void }) {
+  const { t } = useTranslation('feeds');
   return (
     <Button variant="outline" onClick={onClick} className="h-7 gap-1.5 px-3 text-xs">
-      <Plus className="size-3" />添加订阅源
+      <Plus className="size-3" />{t('filter.addFeed')}
     </Button>
   );
 }

@@ -38,7 +38,7 @@ export async function checkForUpdateResult(): Promise<UpdateCheckResult> {
   } catch (error) {
     void logError({
       kind: 'error',
-      message: `[updater] 检查更新失败：${error instanceof Error ? error.message : String(error)}`,
+      message: `[updater] Update check failed: ${error instanceof Error ? error.message : String(error)}`,
       stack: error instanceof Error ? error.stack : undefined,
     });
     return { status: 'error', error };

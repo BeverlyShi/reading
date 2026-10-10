@@ -6,6 +6,7 @@
  */
 
 import { Trash2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog';
@@ -24,6 +25,7 @@ export function ConfirmDeleteDialog({
   onOpenChange: (v: boolean) => void;
   onConfirm: () => void;
 }) {
+  const { t } = useTranslation('app');
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent showCloseButton={false} className="gap-0 rounded-2xl p-6 sm:max-w-[400px]">
@@ -39,7 +41,7 @@ export function ConfirmDeleteDialog({
 
         <div className="mt-6 flex justify-center gap-3">
           <Button variant="outline" size="lg" className="min-w-[96px] rounded-xl" onClick={() => onOpenChange(false)}>
-            取消
+            {t('common.cancel')}
           </Button>
           <Button
             variant="destructive"
@@ -47,7 +49,7 @@ export function ConfirmDeleteDialog({
             className="min-w-[96px] rounded-xl bg-destructive text-white hover:bg-destructive/90"
             onClick={onConfirm}
           >
-            删除
+            {t('common.delete')}
           </Button>
         </div>
       </DialogContent>

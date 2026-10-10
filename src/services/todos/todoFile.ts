@@ -22,9 +22,11 @@ import type { WikiPage } from '@/services/wiki/wikiIndex';
 import { WIKI_LINK_INNER } from '@reading/core/wikiMarkup';
 
 /** 待办文件在 wiki 根下的 rel */
+// i18n-exception: 落盘的文件名，新用户按语言起名放到批 3
 export const TODO_FILE_REL = '待办.md';
 
 /** 随主题自动完成的标记 */
+// i18n-exception: 待办文件里的标记，解析规则
 export const VIA_TOPIC_TAG = '#随主题';
 
 export interface TodoItem {
@@ -57,6 +59,7 @@ export interface TodoDoc {
 
 const FENCE = /^[ \t]*(`{3,}|~{3,})/;
 const TASK = /^([-*+])[ \t]+\[([ xX])\](?:[ \t]+(.*?))?[ \t]*$/;
+// i18n-exception: 待办解析规则
 const TAIL_VIA = /(?:^|[ \t]+)#随主题$/;
 const TAIL_DATE = /(?:^|[ \t]+)✅\uFE0F?[ \t]*(\d{4}-\d{2}-\d{2})$/;
 const TAIL_LINK = new RegExp(String.raw`(?:^|[ \t]+)\[\[(${WIKI_LINK_INNER})\]\]$`);

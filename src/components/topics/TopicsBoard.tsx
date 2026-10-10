@@ -36,8 +36,10 @@ import {
   groupCheckState, isGroupFolded, selectionCapture, type TopicEntry, type TopicGroupControls, type TopicItemHandlers,
 } from './topicsLayout';
 import './topicHome.css';
+import { useTranslation } from 'react-i18next';
 
 /** 看板的列顺序：按研究进度 待研究 → 研究中 → 阶段完成 */
+// i18n-exception: 状态值，显示名走 STATUS_LABEL
 export const BOARD_STATUS_ORDER: QuestionStatus[] = ['未解答', '部分回答', '已回答'];
 
 /** 放置高亮：内描边 2px 品牌色 + 品牌色浅底 */
@@ -50,6 +52,7 @@ export function TopicsBoard({ entries, searching, pinned, handlers, groups }: {
   handlers: TopicItemHandlers;
   groups: TopicGroupControls;
 }) {
+  const { t } = useTranslation('topics');
   const [draggingRel, setDraggingRel] = useState<string | null>(null);
   const [overStatus, setOverStatus] = useState<QuestionStatus | null>(null);
 
@@ -60,9 +63,11 @@ export function TopicsBoard({ entries, searching, pinned, handlers, groups }: {
       ? entries.filter(({ page }) => handlers.selected.has(page.rel)).map(({ page }) => page)
       : [dragging];
   const draggingRels = new Set(dragSet.map(page => page.rel));
+  // i18n-exception: 缺省状态是落盘的 frontmatter 值
   const canDropOn = (status: QuestionStatus) => dragSet.some(page => (page.status ?? '未解答') !== status);
 
   // Shift 区间的顺序：展开的列从左到右、列内从上到下
+  // i18n-exception: 缺省状态是落盘的 frontmatter 值
   const listOf = (status: QuestionStatus) => entries.filter(({ page }) => (page.status ?? '未解答') === status);
   const order = BOARD_STATUS_ORDER
     .flatMap(status => (isGroupFolded(groups.collapsed, status, searching) ? [] : listOf(status)))
@@ -88,6 +93,7 @@ export function TopicsBoard({ entries, searching, pinned, handlers, groups }: {
     },
     onDrop: (event: DragEvent<HTMLElement>) => {
       event.preventDefault();
+      // i18n-exception: 缺省状态是落盘的 frontmatter 值
       const pages = dragSet.filter(page => (page.status ?? '未解答') !== status);
       const fromSelection = !!dragging && handlers.selected.has(dragging.rel);
       endDrag();
@@ -98,7 +104,7 @@ export function TopicsBoard({ entries, searching, pinned, handlers, groups }: {
   });
 
   return (
-    <div role="group" aria-label="主题看板" className="flex min-h-0 flex-1 items-stretch gap-3.5 pt-1">
+    <div role="group" aria-label={t('board.label')} className="flex min-h-0 flex-1 items-stretch gap-3.5 pt-1">
       {BOARD_STATUS_ORDER.map(status => {
         const label = STATUS_LABEL[status];
         const folded = isGroupFolded(groups.collapsed, status, searching);
@@ -112,8 +118,8 @@ export function TopicsBoard({ entries, searching, pinned, handlers, groups }: {
               data-board-column={status}
               data-topic-section={status}
               aria-expanded={false}
-              aria-label={`展开「${label}」`}
-              title={`展开「${label}」`}
+              aria-label={t('board.expand', { label })}
+              title={t('board.expand', { label })}
               onClick={() => groups.onToggleGroup(status)}
               {...dropTarget(status)}
               className={cn(
@@ -157,7 +163,7 @@ export function TopicsBoard({ entries, searching, pinned, handlers, groups }: {
               {rels.length > 0 && (
                 <TopicCheckbox
                   checked={checked}
-                  label="选择本组"
+                  label={t('selectGroup')}
                   shown={handlers.selecting}
                   revealClassName="group-hover/band:opacity-100"
                   onToggle={() => handlers.onSelectMany(rels, checked !== true)}
@@ -166,8 +172,8 @@ export function TopicsBoard({ entries, searching, pinned, handlers, groups }: {
               )}
               <button
                 type="button"
-                aria-label={`在「${label}」新建`}
-                title={`在「${label}」新建`}
+                aria-label={t('createIn', { label })}
+                title={t('createIn', { label })}
                 onClick={() => groups.onCreate(status)}
                 className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity outline-hidden group-hover/band:opacity-100 hover:bg-black/5 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
               >
@@ -178,7 +184,7 @@ export function TopicsBoard({ entries, searching, pinned, handlers, groups }: {
             <div className={cn('-mx-2 -mt-1.5 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 pt-2.5', handlers.selecting ? 'pb-14' : 'pb-0.5')}>
               {list.length === 0 ? (
                 <div className="flex h-[72px] shrink-0 items-center justify-center rounded-[10px] border-[1.5px] border-dashed border-border text-xs text-muted-foreground">
-                  拖到这里
+                  {t('board.dropHere')}
                 </div>
               ) : list.map(({ page, materials }) => (
                 <BoardCard
@@ -186,6 +192,7 @@ export function TopicsBoard({ entries, searching, pinned, handlers, groups }: {
                   rel={page.rel}
                   title={page.title}
                   editing={handlers.editingRel === page.rel}
+                  // i18n-exception: 缺省状态是落盘的 frontmatter 值
                   status={page.status ?? '未解答'}
                   mtimeMs={page.mtimeMs}
                   materials={materials}
@@ -249,6 +256,7 @@ function BoardCard({
   onCommitRename: (title: string) => Promise<string | null>;
   onCancelRename: () => void;
 }) {
+  const { t } = useTranslation('topics');
   const formats = distinctFormats(materials);
   const edited = formatRelativeEdited(mtimeMs);
   // 按下时还在改名：这次点击只是让输入框失焦收尾，不算打开
@@ -299,7 +307,7 @@ function BoardCard({
     >
       <TopicCheckbox
         checked={selected}
-        label={`选择：${title}`}
+        label={t('selectItem', { title })}
         shape="round"
         shown={selecting}
         revealClassName="group-hover/card:opacity-100"
@@ -308,7 +316,7 @@ function BoardCard({
       />
       <div className="flex items-start gap-1.5 pr-6 text-[13px] leading-normal font-semibold">
         {pinned && (
-          <span role="img" aria-label="已固定到侧栏" title="已固定到侧栏" className="mt-[5px] inline-flex shrink-0 text-muted-foreground">
+          <span role="img" aria-label={t('pinned')} title={t('pinned')} className="mt-[5px] inline-flex shrink-0 text-muted-foreground">
             <Pin className="size-2.5" />
           </span>
         )}
@@ -333,8 +341,8 @@ function BoardCard({
       )}
       <DropdownMenu>
         <DropdownMenuTrigger
-          aria-label={`主题操作：${title}`}
-          title="更多"
+          aria-label={t('actionsFor', { title })}
+          title={t('more')}
           data-select-ignore=""
           onClick={event => event.stopPropagation()}
           className="absolute top-2 right-2 flex size-7 items-center justify-center rounded-md text-muted-foreground opacity-0 outline-hidden group-hover/card:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:opacity-100"

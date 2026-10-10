@@ -12,6 +12,7 @@ import { parsePage, setQuestionBookIds } from '@/services/wiki/frontmatter';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { LEGACY_SOURCE_DIR, type WikiIndex, type WikiPage, type WikiPageType } from '@/services/wiki/wikiIndex';
 import { createFile, readFile, seedWiki, writeFile } from '@/services/wiki/wikiService';
+import i18n from '@/i18n';
 import { ILLEGAL_TITLE_CHARS } from './createTopic';
 
 export type KnowledgeKind = 'concept' | 'entity';
@@ -22,15 +23,18 @@ export type KnowledgeKind = 'concept' | 'entity';
  */
 export type PageAttribution = 'user' | 'none';
 
-export const KNOWLEDGE_LABEL: Record<KnowledgeKind, string> = { concept: '概念', entity: '实体' };
+/** 显示名跟随界面语言：取值时才翻译（getter），切语言后不会停在旧语言 */
+export const KNOWLEDGE_LABEL: Record<KnowledgeKind, string> = {
+  get concept() { return i18n.t('topics:pageKind.concept'); },
+  get entity() { return i18n.t('topics:pageKind.entity'); },
+};
 
 const KNOWLEDGE_DIR: Record<KnowledgeKind, string> = { concept: 'concepts', entity: 'entities' };
 
-const OWNER_LABEL: Record<WikiPageType, string> = {
-  question: '主题', excerpt: '摘录', concept: '概念', entity: '实体', output: '主题总结',
-};
+const ownerLabel = (type: WikiPageType | 'page'): string => i18n.t(`topics:pageKind.${type}`);
 
 /** 资料标题清洗完是空的：按资料起名的页面（摘录页）落这个名字 */
+// i18n-exception: 落盘的默认文件名，新用户按语言起名放到批 3
 export const UNTITLED_BOOK_PAGE = '未命名资料';
 
 /** 名字最长多少字（按字符计，不按 UTF-16 码元） */
@@ -122,45 +126,45 @@ export function checkKnowledgeName({ index, kind, name, bookId, extraTitles }: {
   const trimmed = name.trim();
   const low = trimmed.toLowerCase();
   if (!trimmed) {
-    return { state: 'empty', name: trimmed, message: `名字就是这一页的身份，全库唯一。库里已有同名${label}时，会直接挂过来。` };
+    return { state: 'empty', name: trimmed, message: i18n.t('topics:knowledgeName.empty', { label }) };
   }
   if (ILLEGAL_TITLE_CHARS.test(trimmed) || trimmed.startsWith('.')) {
-    return { state: 'invalid', name: trimmed, message: '名字里不能有 / \\ : * ? " < > |，也不能以 . 开头' };
+    return { state: 'invalid', name: trimmed, message: i18n.t('topics:knowledgeName.illegal') };
   }
   if (Array.from(trimmed).length > NAME_MAX) {
-    return { state: 'invalid', name: trimmed, message: `名字最多 ${NAME_MAX} 个字` };
+    return { state: 'invalid', name: trimmed, message: i18n.t('topics:knowledgeName.tooLong', { max: NAME_MAX }) };
   }
   if (low === RESERVED_NAME) {
-    return { state: 'invalid', name: trimmed, message: '这个名字留给规范文件了，换一个吧' };
+    return { state: 'invalid', name: trimmed, message: i18n.t('topics:knowledgeName.reserved') };
   }
 
   const hit = index.byType[kind].find(page => page.title.toLowerCase() === low);
   if (hit) {
     if (attachedRels(index, bookId).has(hit.rel)) {
-      return { state: 'attached', name: trimmed, hit, message: `「${hit.title}」已经挂在这份资料下了。` };
+      return { state: 'attached', name: trimmed, hit, message: i18n.t('topics:knowledgeName.attached', { title: hit.title }) };
     }
     return {
       state: 'exists', name: trimmed, hit,
-      message: `库里已有${label}「${hit.title}」。挂过来就行，不会多出一份。`,
+      message: i18n.t('topics:knowledgeName.exists', { label, title: hit.title }),
     };
   }
 
   let owner: KnowledgeNameCheck['owner'];
   for (const type of ['question', 'excerpt', 'concept', 'entity', 'output'] as const) {
     const page = index.byType[type].find(item => item.title.toLowerCase() === low);
-    if (page) { owner = { label: OWNER_LABEL[type], title: page.title }; break; }
+    if (page) { owner = { label: ownerLabel(type), title: page.title }; break; }
   }
   if (!owner && extraTitles) {
     const title = [...extraTitles].find(item => fold(item) === low);
-    if (title !== undefined) owner = { label: '页面', title: title.trim() };
+    if (title !== undefined) owner = { label: ownerLabel('page'), title: title.trim() };
   }
   if (owner) {
     return {
       state: 'taken', name: trimmed, owner,
-      message: `「${owner.title}」已经是一个${owner.label}的名字。页面名字全库不能重复，换一个吧。`,
+      message: i18n.t('topics:knowledgeName.taken', { label: owner.label, title: owner.title }),
     };
   }
-  return { state: 'new', name: trimmed, message: `会新建${label}「${trimmed}」，建好直接打开编辑。` };
+  return { state: 'new', name: trimmed, message: i18n.t('topics:knowledgeName.new', { label, name: trimmed }) };
 }
 
 /** 相近的同类页：名字互相包含（不分大小写），排除完全同名，最多 4 条；attached = 已挂在这份资料下 */
@@ -266,7 +270,7 @@ export function createLegacySourcePage(root: string, { bookId, bookTitle, takenT
   attribution?: PageAttribution;
 }): Promise<string> {
   return createBookPage(root, LEGACY_SOURCE_DIR, {
-    bookTitle, takenTitles, attribution, content: excerptPageContent(bookId), failMessage: '新建页面失败，请重试',
+    bookTitle, takenTitles, attribution, content: excerptPageContent(bookId), failMessage: i18n.t('topics:errors.createPageFailed'),
   });
 }
 
@@ -277,7 +281,7 @@ export function createExcerptPage(root: string, { bookId, bookTitle, takenTitles
   takenTitles: Iterable<string>;
 }): Promise<string> {
   return createBookPage(root, 'excerpts', {
-    bookTitle, takenTitles, content: excerptPageContent(bookId), failMessage: '新建摘录页失败，请重试',
+    bookTitle, takenTitles, content: excerptPageContent(bookId), failMessage: i18n.t('topics:errors.createExcerptFailed'),
   });
 }
 

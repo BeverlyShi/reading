@@ -332,15 +332,15 @@ export function isTextHeadingLine(line: string): boolean {
   if (text.length > 40) return false;
 
   // ② 中文章节序号：第X章/节/回/部/篇/讲
-  if (/^第[一二三四五六七八九十百千0-9]+[章节回部篇讲]/.test(text)) return true;
+  if (/^第[一二三四五六七八九十百千0-9]+[章节回部篇讲]/.test(text)) return true; // i18n-exception: 识别中文标题的匹配规则
   // ③ 编号标题：1. / 1.2 / 一、 / （三） / Chapter 12 等
   // code review #9：原正则用 [.、\s] 收尾，"数字+任意空白"即命中，把 "1 准备材料"
   // "12 月的销售额上涨了不少" "5 分钟后取出" 这类数字开头的普通陈述句误判为标题。
   // 收紧为"点/顿号紧跟数字"（不含空格分隔）；"1.2 方法"这类多级编号仍可匹配——
   // 正则回溯会在 "1.2" 内部找到 "1." 这个合法前缀（即便后面跟空格），无需额外分支。
   if (/^\d+(\.\d+)*[.、]/.test(text)) return true;
-  if (/^[一二三四五六七八九十]+、/.test(text)) return true;
-  if (/^[（(][一二三四五六七八九十0-9]+[）)]/.test(text)) return true;
+  if (/^[一二三四五六七八九十]+、/.test(text)) return true; // i18n-exception: 识别中文标题的匹配规则
+  if (/^[（(][一二三四五六七八九十0-9]+[）)]/.test(text)) return true; // i18n-exception: 识别中文标题的匹配规则
   if (/^(chapter|part|section)\s+\d+/i.test(text)) return true;
   // ④ 全大写英文短行（含英文单词大写标题，如 CHAPTER TWELVE）
   if (/^[A-Z][A-Z0-9\s'’&:,-]{2,}$/.test(text)) return true;

@@ -3,6 +3,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useSta
 import * as pdfjsLib from 'pdfjs-dist';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { AlertTriangle } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { PdfPage } from './PdfPage';
 import { findPdfPage } from './findPdfPage';
 import { parsePosition, formatPagePosition } from '@/types/reader';
@@ -25,6 +26,7 @@ interface PdfReaderProps {
 
 export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
   ({ book, onProgress, onSelect }, ref) => {
+    const { t } = useTranslation('reader');
     const scrollRef        = useRef<HTMLDivElement>(null);
     const [pdfDoc, setPdfDoc]         = useState<PDFDocumentProxy | null>(null);
     const [numPages, setNumPages]     = useState(0);
@@ -51,7 +53,7 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
             const bytes = await readFile(book.filePath);
             buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
           } else {
-            throw new Error('仅支持 Tauri 环境');
+            throw new Error(t('pdf.tauriOnly'));
           }
 
           const task = pdfjsLib.getDocument({ data: buffer });
@@ -173,7 +175,7 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
     if (loading) {
       return (
         <div className="flex h-full items-center justify-center text-[13px] text-muted-foreground">
-          正在加载 PDF…
+          {t('pdf.loading')}
         </div>
       );
     }
@@ -181,7 +183,7 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
     if (error) {
       return (
         <div className="flex h-full items-center justify-center text-[13px] text-destructive">
-          加载失败：{error}
+          {t('loadFailed', { error })}
         </div>
       );
     }
@@ -191,7 +193,7 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
         {isScanned && (
           <div className="mb-2 flex items-center gap-2 rounded-md bg-warning/10 border border-warning/30 px-3 py-2 text-[11px] text-warning">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-            此 PDF 为扫描版，暂不支持划词翻译
+            {t('pdf.scanned')}
           </div>
         )}
 

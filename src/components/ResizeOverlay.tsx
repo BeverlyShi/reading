@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 
 interface ResizeOverlayStyle {
   backdrop: string;
@@ -14,6 +15,7 @@ interface ResizeOverlayProps {
 
 /** Resize blur overlay (Apple Books style, BEV-19). */
 export function ResizeOverlay({ isResizing, style: s }: ResizeOverlayProps) {
+  const { t } = useTranslation('app');
   return (
     <div
       aria-hidden="true"
@@ -45,7 +47,7 @@ export function ResizeOverlay({ isResizing, style: s }: ResizeOverlayProps) {
           whiteSpace: 'nowrap',
         }}
       >
-        正在重新排版…
+        {t('resize.relayout')}
       </span>
     </div>
   );

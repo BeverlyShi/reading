@@ -43,6 +43,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
+import { useTranslation } from 'react-i18next';
 import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
 import { pageTypeOf, type WikiIndex, type WikiPage } from '@/services/wiki/wikiIndex';
 import { useBookStore } from '@/stores/bookStore';
@@ -122,6 +123,7 @@ function BookTabCard({ bookId, active, onFocusIn, onRead, focused, onToggleFocus
   locate?: string;
   onLocated?: () => void;
 }) {
+  const { t } = useTranslation('page');
   const book = useBookStore(s => s.books.find(item => item.id === bookId));
   if (book && canReadInTab(book.format)) {
     return (
@@ -139,10 +141,10 @@ function BookTabCard({ bookId, active, onFocusIn, onRead, focused, onToggleFocus
     );
   }
   return (
-    <DocCardFrame label="原文" dataPeek={bookTabRel(bookId)} onFocusIn={onFocusIn}>
+    <DocCardFrame label={t('shell.source')} dataPeek={bookTabRel(bookId)} onFocusIn={onFocusIn}>
       {book
         ? <BookOriginalBody book={book} onRead={onRead} />
-        : <div className="text-xs text-muted-foreground">这份资料已不在全部资料中</div>}
+        : <div className="text-xs text-muted-foreground">{t('shell.sourceGone')}</div>}
     </DocCardFrame>
   );
 }
@@ -152,6 +154,7 @@ function BookTabCard({ bookId, active, onFocusIn, onRead, focused, onToggleFocus
  * 不挡鼠标；栏底居中浮「引用到〈总结〉| 完成」。没有顶部提示条。
  */
 function CiteSelectingChrome({ title, onFinish }: { title: string; onFinish: () => void }) {
+  const { t } = useTranslation('page');
   return (
     <>
       <div aria-hidden="true" data-cite-glow="" className="cite-glow pointer-events-none absolute inset-0 z-20" />
@@ -160,10 +163,10 @@ function CiteSelectingChrome({ title, onFinish }: { title: string; onFinish: () 
         className="absolute bottom-3 left-1/2 z-30 flex h-8 max-w-[calc(100%-32px)] -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full border border-border bg-background px-3 shadow-md"
       >
         <span className="min-w-0 truncate text-xs text-muted-foreground" title={title}>
-          引用到 <span className="font-semibold text-foreground">〈{truncateTitle(title, 12)}〉</span>
+          {t('shell.citeTo')} <span className="font-semibold text-foreground">{t('shell.citeTarget', { title: truncateTitle(title, 12) })}</span>
         </span>
         <span aria-hidden="true" className="h-3 w-px shrink-0 bg-border" />
-        <button type="button" onClick={onFinish} className="shrink-0 text-xs font-semibold text-primary hover:underline">完成</button>
+        <button type="button" onClick={onFinish} className="shrink-0 text-xs font-semibold text-primary hover:underline">{t('shell.done')}</button>
       </div>
     </>
   );
@@ -211,6 +214,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   openBookRequest?: OpenBookRequest;
   onOpenBookHandled?: () => void;
 }) {
+  const { t } = useTranslation('page');
   // 恢复存下来的标签时拿它筛：删掉/改名的页面不该被恢复出来；原文标签的哨兵 rel 照认
   const pageExists = useCallback((rel: string) => bookIdOfTabRel(rel) !== null || index.byRel.has(rel), [index]);
   const tabs = usePageTabs(page.rel, { storageKey: topicTabsStorageKey(page.rel), pageExists });
@@ -307,7 +311,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     }
     if (citeOpened.current?.id === citeSession.id) return;
     if (!tabsEnabled) {
-      toast('窗口太窄没有右栏，放宽窗口再引用');
+      toast(t('shell.tooNarrowToCite'));
       finishCite();
       return;
     }
@@ -404,7 +408,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
       await beforeOpenMap?.();
       if (request === mapRequest.current) setExpanded(true);
     } catch {
-      toast.error('正文保存失败，请重试后打开地图');
+      toast.error(t('shell.saveFailedBeforeMap'));
     }
   };
   const openMapPage = (rel: string) => {
@@ -498,7 +502,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     toggleOutline,
     mapGraph: map.graph,
     focus: focusPane && focusRel ? {
-      title: books.find(item => item.id === bookIdOfTabRel(focusRel))?.title ?? '原文',
+      title: books.find(item => item.id === bookIdOfTabRel(focusRel))?.title ?? t('shell.source'),
       onExit: exitFocus,
     } : null,
   };
@@ -635,7 +639,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                 drag.target.side === 'left' ? (left ? 'left-2' : 'left-6') : (left ? 'right-2' : 'right-6'),
               )}
             >
-              <span className="text-[11px] text-primary [writing-mode:vertical-rl]">分屏打开</span>
+              <span className="text-[11px] text-primary [writing-mode:vertical-rl]">{t('shell.splitOpen')}</span>
               <span
                 className={cn(
                   'absolute inset-y-0 w-[3px] rounded-full bg-primary',

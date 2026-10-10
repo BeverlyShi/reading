@@ -23,6 +23,8 @@ import type { Book } from '@/types/book';
 import { cn } from '@/lib/utils';
 import { STATUS_LABEL, TYPE_META } from '@/components/wiki/wikiVisuals';
 import { FormatIcon, formatTileClass } from '@/components/topics/topicVisuals';
+import { useTranslation } from 'react-i18next';
+import i18n from '@/i18n';
 
 /** 首页显示几条 */
 export const RECENT_SHOWN = 8;
@@ -67,7 +69,7 @@ export function resolveRecent(
       items.push({
         entry,
         title: book.title,
-        subtitle: ['资料', FORMAT_NAME[book.format] ?? book.format, unclassified && '未归类'].filter(Boolean).join(' · '),
+        subtitle: [i18n.t('workbench:recent.source'), FORMAT_NAME[book.format] ?? book.format, unclassified && i18n.t('workbench:recent.unclassified')].filter(Boolean).join(' · '),
         tile: formatTileClass(book.format),
         icon: <FormatIcon format={book.format} className="size-3" />,
       });
@@ -78,10 +80,10 @@ export function resolveRecent(
     const Icon = PAGE_ICON[page.type];
     const { tile } = TYPE_META[page.type];
     let subtitle: string;
-    if (page.type === 'question') subtitle = `主题 · ${STATUS_LABEL[page.status]}`;
+    if (page.type === 'question') subtitle = i18n.t('workbench:recent.topicSubtitle', { status: STATUS_LABEL[page.status] });
     else if (page.type === 'output') {
       const topic = outputTopicRels(page, index).map(rel => index.byRel.get(rel)?.title).find(Boolean);
-      subtitle = topic ? `主题总结 · ${topic}` : '主题总结';
+      subtitle = topic ? i18n.t('workbench:recent.outputSubtitle', { topic }) : i18n.t('workbench:recent.output');
     } else subtitle = TYPE_META[page.type].label;
     items.push({ entry, title: page.title, subtitle, tile, icon: <Icon className="size-3" /> });
   }
@@ -92,6 +94,7 @@ export function RecentSection({ onOpen }: {
   /** 点一行回到原处（wiki 页与输出文档都给 rel，资料给 bookId） */
   onOpen: (entry: RecentEntry) => void;
 }) {
+  const { t } = useTranslation('workbench');
   const root = useWikiStore(s => s.root);
   const index = useWikiIndexStore(s => s.index);
   const indexedRoot = useWikiIndexStore(s => s.indexedRoot);
@@ -110,11 +113,11 @@ export function RecentSection({ onOpen }: {
   return (
     <section aria-labelledby="workbench-recent-heading" className="flex min-w-0 flex-[2_1_300px] flex-col gap-2.5">
       <div className="flex h-6 items-center">
-        <h2 id="workbench-recent-heading" className="text-sm font-semibold">最近</h2>
+        <h2 id="workbench-recent-heading" className="text-sm font-semibold">{t('recent.title')}</h2>
       </div>
       {items && (items.length === 0 ? (
         <div className="rounded-2xl bg-muted px-4 py-[18px] text-[11px] leading-relaxed text-muted-foreground">
-          打开过的主题、总结和资料会按顺序出现在这里，点一下回到原处。
+          {t('recent.empty')}
         </div>
       ) : (
         <div className="rounded-2xl border border-border/70 bg-muted p-1.5">

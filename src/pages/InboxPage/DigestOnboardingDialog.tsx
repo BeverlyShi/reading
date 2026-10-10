@@ -7,9 +7,10 @@
  */
 
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Check, Copy } from 'lucide-react';
 import { toast } from 'sonner';
-import recipe from '../../../docs/recipes/订阅信息速递.md?raw';
+import recipe from '../../../docs/recipes/订阅信息速递.md?raw'; // i18n-exception: 文件路径；任务说明是给 LLM 的提示词
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
@@ -30,6 +31,7 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
 }
 
 export function DigestOnboardingDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const { t } = useTranslation('digest');
   const [copied, setCopied] = useState(false);
 
   const copy = async () => {
@@ -38,7 +40,7 @@ export function DigestOnboardingDialog({ open, onOpenChange }: { open: boolean; 
       setCopied(true);
       setTimeout(() => setCopied(false), 1600);
     } catch {
-      toast.error('复制失败，请重试');
+      toast.error(t('onboarding.copyFailed'));
     }
   };
 
@@ -46,29 +48,29 @@ export function DigestOnboardingDialog({ open, onOpenChange }: { open: boolean; 
     <Dialog open={open} onOpenChange={onOpenChange}>
       {open && (
         <DialogContent showCloseButton={false} className={cn(DIALOG, 'w-[480px] max-w-[calc(100%-2rem)]')}>
-          <DialogTitle className={TITLE}>开启信息速递</DialogTitle>
+          <DialogTitle className={TITLE}>{t('onboarding.title')}</DialogTitle>
           <DialogDescription className={SUB}>
-            每天由 Claude 读一遍订阅里的更新，对照你的研究主题写成一篇速递，放在这里。
+            {t('onboarding.description')}
           </DialogDescription>
           <ol className="flex flex-col gap-4 px-5 pt-1 pb-4">
-            <Step n={1} title="连上 Claude">
-              在 Claude 桌面版装好 Reading 扩展（.mcpb 安装包，步骤见《MCP 桥安装指南》）。已经装好就跳过。
+            <Step n={1} title={t('onboarding.step1Title')}>
+              {t('onboarding.step1Body')}
             </Step>
-            <Step n={2} title="复制任务说明">
+            <Step n={2} title={t('onboarding.step2Title')}>
               <Button variant="outline" className="mt-1 h-7 gap-1.5 px-2.5 text-xs text-foreground" onClick={() => void copy()}>
                 {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-                {copied ? '已复制' : '复制任务说明'}
+                {copied ? t('onboarding.copied') : t('onboarding.step2Title')}
               </Button>
             </Step>
-            <Step n={3} title="新建定时任务">
-              在 Claude 桌面版新建一个每天执行的定时任务，把任务说明粘进去，时间建议 08:00。
+            <Step n={3} title={t('onboarding.step3Title')}>
+              {t('onboarding.step3Body')}
             </Step>
           </ol>
           <p className="px-5 pb-3 text-[11px] leading-[1.6] text-muted-foreground/80">
-            定时任务运行时电脑要开着、Claude 要在运行；Reading 开着时数据最新，没开时速递只覆盖到上次拉取。
+            {t('onboarding.footnote')}
           </p>
           <div className={FOOT}>
-            <Button className={BTN} onClick={() => onOpenChange(false)}>知道了</Button>
+            <Button className={BTN} onClick={() => onOpenChange(false)}>{t('onboarding.gotIt')}</Button>
           </div>
         </DialogContent>
       )}

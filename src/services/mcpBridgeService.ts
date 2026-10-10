@@ -81,6 +81,7 @@ export interface McpToolDeps extends CoreMcpToolDeps {
 /** wiki 根：主题与页面都落在它下面，没设根就写不了（也读不了） */
 async function wikiRoot(): Promise<string> {
   const root = (await import('../stores/wikiStore')).useWikiStore.getState().root;
+  // i18n-exception: 返回给 Claude 的 MCP 结果
   if (!root) throw new McpToolError('还没有设置知识库目录，请用户先在 app 里选一个 wiki 根目录。');
   return root;
 }
@@ -131,6 +132,7 @@ async function listDigestEntries(root: string): Promise<McpDigestEntry[]> {
 
 /** 速递落盘：目录不在先建（不在骨架里），写完告诉正开着它的编辑器与订阅页 */
 export async function writeDigestFile(root: string, date: string, text: string): Promise<void> {
+  // i18n-exception: 返回给 Claude 的 MCP 结果
   if (!isDigestDate(date)) throw new McpToolError(`速递日期「${date}」不是 YYYY-MM-DD。`);
   const wiki = await import('./wiki/wikiService');
   await wiki.ensureDir(root, DIGEST_DIR);
@@ -393,6 +395,7 @@ export const productionMcpToolDeps: McpToolDeps = {
   },
   setOutputParent: async (rel, parents) => {
     // 单一归属：一篇主题总结只能属于一个主题（core 那边已拦过，这里兜底）
+    // i18n-exception: 返回给 Claude 的 MCP 结果
     if (parents.length !== 1) throw new Error('一篇文档只能属于一个主题');
     const root = await wikiRoot();
     const wiki = await import('./wiki/wikiService');
@@ -512,6 +515,7 @@ export async function executeMcpTool(
     case 'edit_page': return editPage(args, deps);
     case 'get_relation_map': return getRelationMap(args, deps);
     default:
+      // i18n-exception: 返回给 Claude 的 MCP 结果
       throw new McpToolError(`未知工具「${tool}」，可用工具：${MCP_TOOLS.join(' / ')}。`);
   }
 }
@@ -545,7 +549,7 @@ export async function handleMcpToolCall(
 ): Promise<void> {
   const call = normalizeCall(raw);
   if (!call) {
-    console.warn('[mcp] 调用 payload 不合法（缺 id 或 tool），已忽略:', raw);
+    console.warn('[mcp] Invalid call payload (missing id or tool); ignored:', raw);
     return;
   }
   let reply: McpToolReply;
@@ -553,13 +557,13 @@ export async function handleMcpToolCall(
     reply = { id: call.id, ok: true, result: await executeMcpTool(call.tool, call.args, deps) };
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
-    console.warn(`[mcp] 工具「${call.tool}」执行失败:`, e);
+    console.warn(`[mcp] Tool "${call.tool}" failed:`, e);
     reply = { id: call.id, ok: false, error: message };
   }
   try {
     await deps.reportResult(reply);
   } catch (e) {
-    console.error('[mcp] 回执回传失败:', e);
+    console.error('[mcp] Failed to send reply:', e);
   }
 }
 
@@ -574,6 +578,6 @@ export function initMcpBridgeListener(): void {
     void handleMcpToolCall(event.payload);
   }).catch(err => {
     listenerStarted = false;
-    console.warn('[mcp] 监听注册失败:', err);
+    console.warn('[mcp] Failed to register listener:', err);
   });
 }

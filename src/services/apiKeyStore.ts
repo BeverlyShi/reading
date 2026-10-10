@@ -44,7 +44,7 @@ export async function getKeychainKey(provider: string, legacySettingsKey?: strin
     }
   } catch (e) {
     keychainWritable = false;
-    console.warn(`[apiKey] Keychain 读取失败（${provider}）:`, e);
+    console.warn(`[apiKey] Keychain read failed (${provider}):`, e);
   }
 
   if (!legacySettingsKey) return '';
@@ -76,7 +76,7 @@ export async function saveKeychainKey(
     if (import.meta.env.DEV && legacySettingsKey) {
       // dev 兜底：未签名开发包偶发无 Keychain entitlement，落库保住开发流程；
       // 生产构建不走这里——直接抛给设置界面报「保存失败」
-      console.warn(`[apiKey] Keychain 写入失败（${provider}），dev 构建落库兜底:`, e);
+      console.warn(`[apiKey] Keychain write failed (${provider}); dev build falls back to the database:`, e);
       const db = await getDb();
       if (key) {
         await db.execute(

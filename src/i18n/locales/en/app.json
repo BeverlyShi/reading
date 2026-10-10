@@ -1,0 +1,91 @@
+{
+  "unsavedLeaveConfirm": "You have unsaved changes. Leave anyway?",
+  "transcriptNotReady": "You can read this once transcription finishes.",
+  "common": {
+    "ok": "OK",
+    "cancel": "Cancel",
+    "delete": "Delete"
+  },
+  "errorBoundary": {
+    "title": "Something went wrong",
+    "description": "The app ran into an unexpected problem. Try reloading.",
+    "reload": "Reload"
+  },
+  "topBar": {
+    "topics": "Topics",
+    "workspace": "Workspace",
+    "unsorted": "Unsorted",
+    "allSources": "All sources",
+    "reading": "Reading",
+    "exitFocus": "Exit focus mode",
+    "exitFocusTitle": "Exit focus mode (Esc)",
+    "escExit": "Esc to exit"
+  },
+  "breadcrumb": {
+    "back": "Back"
+  },
+  "fullscreen": {
+    "backToReading": "Back to reading"
+  },
+  "onboarding": {
+    "title": "Add two API keys first",
+    "description": "ReadingWiki has no accounts. AI features use your own API keys, and you pay the providers directly.",
+    "required": "Required",
+    "optional": "Optional",
+    "later": "Later",
+    "goToSettings": "Go to Settings",
+    "providers": {
+      "deepseek": { "label": "DeepSeek", "desc": "Chat, translation, wiki extraction" },
+      "siliconflow": { "label": "SiliconFlow", "desc": "Vector search and reranking" },
+      "dashscope": { "label": "Alibaba Cloud Model Studio", "desc": "Audio/video transcription" },
+      "tavily": { "label": "Tavily", "desc": "Web search and page content extraction" },
+      "bocha": { "label": "Bocha", "desc": "Web search, better for Chinese results" }
+    }
+  },
+  "resize": {
+    "height": "Drag to resize height · Double-click to reset",
+    "both": "Drag to resize · Double-click to reset",
+    "width": "Drag to resize width · Double-click to reset",
+    "relayout": "Reflowing…"
+  },
+  "update": {
+    "title": "New version available {{version}}",
+    "defaultBody": "Download and install, then restart to use the new version.",
+    "downloadingProgress": "Downloading {{downloaded}} / {{total}} MB",
+    "downloadingBytes": "Downloading {{downloaded}} MB",
+    "installed": "New version installed. Restart to apply.",
+    "failed": "Update failed: {{message}}",
+    "unknownError": "Unknown error",
+    "relaunch": "Restart to finish update",
+    "later": "Later",
+    "downloading": "Downloading",
+    "retry": "Retry",
+    "installNow": "Update now",
+    "toast": "ReadingWiki {{version}} is available",
+    "view": "View"
+  },
+  "branchSwitcher": {
+    "switchedRust": "Switched to {{branch}}. Rust changed, so the window will rebuild and restart (this takes a while).",
+    "switchedHmr": "Switched to {{branch}}. The UI will hot-reload.",
+    "clickToSwitch": "Click to switch preview branch",
+    "devBranch": "Dev branch (dev builds only)"
+  },
+  "providers": {
+    "siliconflow": "SiliconFlow"
+  },
+  "ai": {
+    "requestTimeout": "AI request timed out (no response for {{seconds}} s). Try again.",
+    "streamIdle": "AI response stopped (no data for {{seconds}} s). Try again.",
+    "noApiKey": "No {{provider}} API key set. Add one in Settings.",
+    "jsonParseFailed": "Couldn't parse JSON"
+  },
+  "indexing": {
+    "noTextPdf": "This PDF has no extractable text, so it can't be indexed for semantic search.",
+    "noTextArticle": "This article has no extractable text, so it can't be indexed for semantic search.",
+    "largeBook": "This is a large book (about {{chars}} characters). Semantic indexing may take a while, but you can keep reading in the meantime."
+  },
+  "canvas": {
+    "invalidAnchor": "Couldn't write to the canvas: each node, cluster, or edge must belong to exactly one book or project (invalid anchor).",
+    "invalidAnchorDetail": "Couldn't write to the canvas: invalid anchor for {{what}} (must belong to exactly one book or project; bookId={{bookId}}, projectId={{projectId}})."
+  }
+}

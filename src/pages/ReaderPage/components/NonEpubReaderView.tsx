@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { Sheet, SheetContent } from '@/components/ui/sheet';
 import { SettingsContent } from '@/components/SettingsContent';
 import { PlainTextReader } from '@/components/PlainTextReader';
@@ -12,6 +13,7 @@ import type { ReaderViewProps } from '../viewTypes';
  * 不随正文滚走；文章的设置面板受控渲染在这儿，入口是文档头的「阅读设置」。PDF / 纯文本没有设置、没有目录。
  */
 export function NonEpubReaderView({ vm }: ReaderViewProps) {
+  const { t } = useTranslation('reader');
   const { book, embedded } = vm;
 
   /* 文章的字体 / 字号设置：受控，由文档头的「阅读设置」打开 */
@@ -74,7 +76,7 @@ export function NonEpubReaderView({ vm }: ReaderViewProps) {
               {book.format === 'pdf' && vm.nonEpubCurPage > 0 && (
                 <p className="text-[11px] truncate max-w-[16rem] leading-none text-foreground/70">
 
-                  第 {vm.nonEpubCurPage} 页
+                  {t('pdf.pageN', { page: vm.nonEpubCurPage })}
                 </p>
               )}
               <p className="text-[11px] tabular-nums leading-none mt-0.5 text-foreground/60">

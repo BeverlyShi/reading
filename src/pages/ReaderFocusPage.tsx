@@ -11,6 +11,7 @@
 
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
 import { TranscriptReaderPage } from '@/pages/TranscriptReaderPage';
 import { EmbeddedBookReader } from '@/components/wiki/EmbeddedBookReader';
 import { AssignTopicsDialog } from '@/components/topics/AssignTopicsDialog';
@@ -39,6 +40,7 @@ export function ReaderFocusPage({ bookId, from, locate, onLocated, onBack, onOpe
   /** 资料删掉之后（回资料列表） */
   onDeleted: () => void;
 }) {
+  const { t } = useTranslation('reader');
   const book = useBookStore(s => s.books.find(b => b.id === bookId));
   const topBarSlot = useAppTopBarStore(s => s.actionsSlot);
   const focused = useAppTopBarStore(s => s.readerFocus);
@@ -69,7 +71,7 @@ export function ReaderFocusPage({ bookId, from, locate, onLocated, onBack, onOpe
   return (
     <div className="flex h-full min-w-0 flex-col bg-background">
       {menu}
-      {wide && !focused && <SingleTabStrip title={book?.title ?? '原文'} onClose={onBack} />}
+      {wide && !focused && <SingleTabStrip title={book?.title ?? t('focus.sourceFallback')} onClose={onBack} />}
       <div className="min-h-0 flex-1">
       {transcript ? (
         <TranscriptReaderPage key={bookId} bookId={bookId} />

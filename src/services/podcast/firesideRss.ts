@@ -100,7 +100,7 @@ export const firesideRssAdapter: PodcastAdapter = {
     const audioUrl = enclosure?.getAttribute('url') ?? '';
     if (!audioUrl) throw new Error('RSS_ENCLOSURE_NOT_FOUND');
 
-    const title = childText(item, 'title') ?? '未命名单集';
+    const title = childText(item, 'title') ?? '未命名单集'; // i18n-exception: 缺省标题写进资料库
     const podcastName = childText(doc.querySelector('channel') ?? doc, 'title') ?? 'Podcast';
     const durationMs = parseDurationToMs(childText(item, 'itunes:duration'));
 

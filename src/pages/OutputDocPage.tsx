@@ -19,6 +19,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft } from 'lucide-react';
 import { toast } from 'sonner';
+import { useTranslation } from 'react-i18next';
+import i18n from '@/i18n';
 import { useWikiStore } from '@/stores/wikiStore';
 import { outputTitle, readOutputDoc, renameOutputDoc, validateOutputTitle } from '@/services/output/outputService';
 import { OutputEditor } from '@/components/output/OutputEditor';
@@ -34,12 +36,12 @@ import { cn } from '@/lib/utils';
 import { isMac } from '@/lib/platform';
 
 /** 顶栏那行状态：只报，不请用户动手 */
-const SAVE_LABEL: Record<WikiSaveState, string> = {
-  saved: '已保存',
-  pending: '未保存',
-  saving: '保存中',
-  error: '保存失败',
-};
+const SAVE_LABEL = {
+  saved: 'common.saved',
+  pending: 'common.unsaved',
+  saving: 'common.saving',
+  error: 'common.saveFailed',
+} as const satisfies Record<WikiSaveState, string>;
 
 export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, onBrowse }: {
   rel: string;
@@ -53,6 +55,7 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
   /** 地图无引用空态里的「浏览知识库」：切到问题 tab */
   onBrowse: () => void;
 }) {
+  const { t } = useTranslation('editor');
   const root = useWikiStore(s => s.root);
   const setDirty = useWikiStore(s => s.setDirty);
   const refreshTree = useWikiStore(s => s.refreshTree);
@@ -82,7 +85,7 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
       onCite: target => {
         if (!editorRef.current) return;
         editorRef.current.insertWikiLink(target.title);
-        toast('已插入正文', { duration: 1500 });
+        toast(i18n.t('editor:outputDoc.inserted'), { duration: 1500 });
       },
       onBrowse,
     };
@@ -116,7 +119,7 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
 
   useEffect(() => {
     let alive = true;
-    if (!root) { setLoading(false); setError('尚未选择 Wiki 目录'); return; }
+    if (!root) { setLoading(false); setError(i18n.t('editor:common.noWikiRoot')); return; }
     setLoading(true);
     setError(null);
     readOutputDoc(root, rel)
@@ -129,7 +132,7 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
       })
       .catch((e: unknown) => {
         if (!alive) return;
-        setError(e instanceof Error ? e.message : '读取失败');
+        setError(e instanceof Error ? e.message : i18n.t('editor:common.readFailed'));
       })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
@@ -156,7 +159,7 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
       refreshSoon();
       onRenamed(nextRel);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : '改名失败，可能已有同名主题总结');
+      toast.error(e instanceof Error ? e.message : i18n.t('editor:outputDoc.renameFailed'));
       setTitle(current);
     } finally {
       setRenaming(false);
@@ -165,7 +168,7 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
 
   const titleInput = useRef<HTMLInputElement>(null);
   const prepareMap = async () => {
-    if (!await flush()) throw new Error('保存失败');
+    if (!await flush()) throw new Error(t('common.saveFailed'));
   };
 
   return (
@@ -179,7 +182,7 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
       >
         <button
           onClick={onBack}
-          title="返回"
+          title={t('outputDoc.back')}
           className="w-7 h-7 shrink-0 flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
         >
           <ChevronLeft className="size-3.5" />
@@ -194,23 +197,23 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
             if (e.key === 'Enter') titleInput.current?.blur();
             if (e.key === 'Escape') { setTitle(outputTitle(rel)); titleInput.current?.blur(); }
           }}
-          title="总结标题就是文件名，改了会重命名磁盘文件"
+          title={t('outputDoc.titleHint')}
           className="flex-1 min-w-0 h-7 px-1.5 rounded-md bg-transparent text-[13px] font-semibold outline-none hover:bg-muted focus:bg-muted transition-colors"
         />
         <span
-          title="自动保存：停笔即落盘，稍后记入 git"
+          title={t('outputDoc.autoSaveHint')}
           className={cn(
             'shrink-0 text-[11px] tabular-nums transition-colors',
             saveState === 'error' ? 'text-danger' : 'text-muted-foreground/70',
           )}
         >
-          {SAVE_LABEL[saveState]}
+          {t(SAVE_LABEL[saveState])}
         </span>
       </div>
 
       <div className="flex-1 min-h-0 overflow-hidden">
         {loading ? (
-          <div className="h-full flex items-center justify-center text-[13px] text-muted-foreground">读取中…</div>
+          <div className="h-full flex items-center justify-center text-[13px] text-muted-foreground">{t('common.loading')}</div>
         ) : error ? (
           <div className="h-full flex items-center justify-center text-[13px] text-muted-foreground">{error}</div>
         ) : page ? (

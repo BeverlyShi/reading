@@ -6,6 +6,8 @@
  * 全部失败抛错，由调用方决定降级/提示。
  */
 
+import i18n from '@/i18n';
+
 /** 宽松解析 LLM 返回的 JSON 对象；彻底失败抛 Error。 */
 export function parseJsonLoose<T>(text: string): T {
   let s = text.trim();
@@ -30,6 +32,6 @@ export function parseJsonLoose<T>(text: string): T {
     if (match) parsed = tryParse(match[0].replace(/,(\s*[}\]])/g, '$1'));
   }
 
-  if (!parsed) throw new Error('JSON 解析失败');
+  if (!parsed) throw new Error(i18n.t('app:ai.jsonParseFailed'));
   return parsed;
 }

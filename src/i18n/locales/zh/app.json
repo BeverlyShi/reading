@@ -1,0 +1,91 @@
+{
+  "unsavedLeaveConfirm": "有未保存的修改，确定离开吗？",
+  "transcriptNotReady": "转写完成后即可阅读",
+  "common": {
+    "ok": "确定",
+    "cancel": "取消",
+    "delete": "删除"
+  },
+  "errorBoundary": {
+    "title": "应用出错了",
+    "description": "遇到了未预期的问题，请尝试重新加载",
+    "reload": "重新加载"
+  },
+  "topBar": {
+    "topics": "主题",
+    "workspace": "工作台",
+    "unsorted": "未归类",
+    "allSources": "全部资料",
+    "reading": "阅读",
+    "exitFocus": "退出整屏阅读",
+    "exitFocusTitle": "退出整屏阅读（Esc）",
+    "escExit": "Esc 退出"
+  },
+  "breadcrumb": {
+    "back": "返回"
+  },
+  "fullscreen": {
+    "backToReading": "返回阅读"
+  },
+  "onboarding": {
+    "title": "先填两把 key",
+    "description": "问集不带账号，AI 功能用你自己的 API key，费用直接付给服务商。",
+    "required": "必填",
+    "optional": "可选",
+    "later": "稍后",
+    "goToSettings": "去设置",
+    "providers": {
+      "deepseek": { "label": "DeepSeek", "desc": "对话、翻译、wiki 提炼" },
+      "siliconflow": { "label": "硅基流动", "desc": "向量检索与精排" },
+      "dashscope": { "label": "阿里云百炼", "desc": "音频/视频转写" },
+      "tavily": { "label": "Tavily", "desc": "网页搜索与网页正文提取" },
+      "bocha": { "label": "博查", "desc": "网页搜索，中文结果更好" }
+    }
+  },
+  "resize": {
+    "height": "拖动调整高度 · 双击复位",
+    "both": "拖动调整大小 · 双击复位",
+    "width": "拖动调整宽度 · 双击复位",
+    "relayout": "正在重新排版…"
+  },
+  "update": {
+    "title": "发现新版本 {{version}}",
+    "defaultBody": "下载并安装后重启，即可用上新版本。",
+    "downloadingProgress": "正在下载 {{downloaded}} / {{total}} MB",
+    "downloadingBytes": "正在下载 {{downloaded}} MB",
+    "installed": "新版本已安装，重启后生效。",
+    "failed": "更新失败：{{message}}",
+    "unknownError": "未知错误",
+    "relaunch": "重启完成更新",
+    "later": "稍后",
+    "downloading": "下载中",
+    "retry": "重试",
+    "installNow": "立即更新",
+    "toast": "问集有新版本 {{version}}",
+    "view": "查看"
+  },
+  "branchSwitcher": {
+    "switchedRust": "已切到 {{branch}}，Rust 有变动，窗口将自动重编译重启（需等待）",
+    "switchedHmr": "已切到 {{branch}}，界面即将热更新",
+    "clickToSwitch": "点击切换预览分支",
+    "devBranch": "开发分支（仅 dev 显示）"
+  },
+  "providers": {
+    "siliconflow": "硅基流动"
+  },
+  "ai": {
+    "requestTimeout": "AI 请求超时（{{seconds}} 秒无响应），请重试",
+    "streamIdle": "AI 响应中断（{{seconds}} 秒未收到数据），请重试",
+    "noApiKey": "未配置 {{provider}} API Key，请在设置中填写。",
+    "jsonParseFailed": "JSON 解析失败"
+  },
+  "indexing": {
+    "noTextPdf": "PDF无可解析正文，无法建立语义索引",
+    "noTextArticle": "文章无可解析正文，无法建立语义索引",
+    "largeBook": "这是一本大型书籍（约 {{tenThousands}} 万字），语义索引预计需要较长时间，处理过程中不影响正常阅读。"
+  },
+  "canvas": {
+    "invalidAnchor": "画布写入失败：节点 / 簇 / 边必须恰好属于一本书或一个项目（锚点非法）",
+    "invalidAnchorDetail": "画布写入失败：{{what}} 锚点非法（须恰好属于一本书或一个项目；bookId={{bookId}}, projectId={{projectId}}）"
+  }
+}

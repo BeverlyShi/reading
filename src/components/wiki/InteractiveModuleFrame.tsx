@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import i18n from '@/i18n';
 import { isModuleState, isModuleTexts, type ModuleState, type ModuleTexts, type ModuleFormat } from '@/services/wiki/interactiveModule';
 import { createModuleRuntime, MODULE_CHANNEL } from './interactiveModuleRuntime';
 
@@ -15,6 +17,7 @@ export function InteractiveModuleFrame({ html, format = 'html', code = '', title
   onTextsChange?: (texts: ModuleTexts) => void;
   onStateChange?: (state: ModuleState) => void;
 }) {
+  const { t } = useTranslation('editor');
   const frame = useRef<HTMLIFrameElement>(null);
   const current = useRef({ state, onStateChange, texts, textEditing, onTextsChange });
   current.current = { state, onStateChange, texts, textEditing, onTextsChange };
@@ -42,7 +45,7 @@ export function InteractiveModuleFrame({ html, format = 'html', code = '', title
     setHeight(180);
     const timeout = window.setTimeout(() => {
       setLoading(false);
-      setError('模块未能启动，请检查代码或重新加载');
+      setError(i18n.t('editor:module.startTimeout'));
     }, 8000);
     const receive = (event: MessageEvent) => {
       const message = event.data;
@@ -77,7 +80,7 @@ export function InteractiveModuleFrame({ html, format = 'html', code = '', title
       window.clearTimeout(timeout);
       ready.current = false;
       setLoading(false);
-      setError(cause instanceof Error ? cause.message : '模块加载失败');
+      setError(cause instanceof Error ? cause.message : i18n.t('editor:module.loadFailed'));
     };
     const start = (compiled?: { code: string; css: string }) => {
       if (!active) return;
@@ -122,10 +125,10 @@ export function InteractiveModuleFrame({ html, format = 'html', code = '', title
 
   return (
     <div className="relative">
-      {loading && <div className="px-3 py-2 text-[11px] text-muted-foreground" role="status">正在加载模块…</div>}
+      {loading && <div className="px-3 py-2 text-[11px] text-muted-foreground" role="status">{t('module.loading')}</div>}
       {error && <div className="flex items-start gap-2 px-3 py-2 text-[11px] text-destructive" role="alert">
         <span className="min-w-0 flex-1 break-words">{error}</span>
-        <button type="button" className="shrink-0 underline" onClick={() => setRevision(value => value + 1)}>重新加载</button>
+        <button type="button" className="shrink-0 underline" onClick={() => setRevision(value => value + 1)}>{t('module.reload')}</button>
       </div>}
       <iframe ref={frame} title={title} sandbox="allow-scripts" referrerPolicy="no-referrer"
         className="block w-full border-0 bg-white" style={{ height }} />

@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils';
 import { STATUS_DOT } from '@/components/wiki/wikiVisuals';
 
 /** 首页的分组顺序：研究中 → 待研究 → 阶段完成 */
+// i18n-exception: 主题状态是落盘的 frontmatter 值，显示名走 STATUS_LABEL
 export const HOME_STATUS_ORDER: QuestionStatus[] = ['部分回答', '未解答', '已回答'];
 
 export function StatusDot({ status, className }: { status: QuestionStatus; className?: string }) {
@@ -18,15 +19,21 @@ export function StatusDot({ status, className }: { status: QuestionStatus; class
 
 /** 状态的前景色（与 STATUS_DOT 同一组语义色），给 StatusRing 的 currentColor 用 */
 const STATUS_TEXT: Record<QuestionStatus, string> = {
+  // i18n-exception: 状态值做键
   '未解答': 'text-warning',
+  // i18n-exception: 状态值做键
   '部分回答': 'text-type-epub',
+  // i18n-exception: 状态值做键
   '已回答': 'text-success',
 };
 
 /** 状态组的浅色底（文件夹布局的分组条） */
 export const STATUS_TINT: Record<QuestionStatus, string> = {
+  // i18n-exception: 状态值做键
   '未解答': 'bg-warning/10',
+  // i18n-exception: 状态值做键
   '部分回答': 'bg-type-epub/10',
+  // i18n-exception: 状态值做键
   '已回答': 'bg-success/10',
 };
 
@@ -41,6 +48,7 @@ export function StatusRing({ status, className }: { status: QuestionStatus; clas
       data-status-ring={status}
       className={cn('size-3.5 shrink-0', STATUS_TEXT[status], className)}
     >
+      {/* i18n-exception: 状态值比较 */}
       {status === '已回答' ? (
         <>
           <circle cx="7" cy="7" r="7" fill="currentColor" />
@@ -51,6 +59,7 @@ export function StatusRing({ status, className }: { status: QuestionStatus; clas
         <>
           {/* design-token-exception: 自绘状态圈的描边，不是 lucide 图标 */}
           <circle cx="7" cy="7" r="6.2" fill="none" stroke="currentColor" strokeWidth="1.6" />
+          {/* i18n-exception: 状态值比较 */}
           {status === '部分回答' && <path d="M7 4a3 3 0 0 1 0 6z" fill="currentColor" />}
         </>
       )}

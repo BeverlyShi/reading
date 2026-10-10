@@ -54,6 +54,7 @@ export async function migrateLegacyGroups(
     const title = legacyGroupTitle(group.name);
     if (!title || existing.has(title)) { skipped++; continue; }
     existing.add(title);
+    // i18n-exception: 主题状态是落盘的 frontmatter 值
     createdRels.push(await createTopicFile(root, title, '未解答', group.bookIds, { seed: false }));
   }
   return { createdRels, skipped };

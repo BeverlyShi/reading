@@ -1,6 +1,12 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup } from '@testing-library/react';
 import { afterEach, vi } from 'vitest';
+import i18n from '@/i18n';
+
+// ── 界面语言固定中文 ────────────────────────────────────────────────────────────
+// jsdom 的 navigator.language 是 en-US，开发 / 测试环境又放开了跟随系统（i18nAvailable），不强制的话
+// 现有大量中文断言全挂。要测英文的用例自己 changeLanguage('en')，收尾这里再切回来。
+void i18n.changeLanguage('zh');
 
 // ── 用例收尾：不让定时器活过用例 ──────────────────────────────────────────────
 // @tiptap/extension-bubble-menu（3.30.5，最新 3.31.3 同样）的 BubbleMenuView.destroy() 只解绑
@@ -31,6 +37,7 @@ globalThis.setTimeout = Object.assign(
 
 afterEach(async () => {
   cleanup();
+  if (i18n.language !== 'zh') await i18n.changeLanguage('zh');
   if (pendingTimers.size === 0) return;
   // @tiptap/react 的 useEditor 为兼容 StrictMode，把 editor.destroy() 放在 1ms 的定时器里；
   // 先让它跑完（编辑器真的销毁了），再清剩下的残留。同时长的 Node 定时器按登记顺序触发，

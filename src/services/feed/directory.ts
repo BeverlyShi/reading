@@ -9,6 +9,7 @@
  * 可能拉不到、未验证两种是活性上的已知风险，只展示不隐藏，`pnpm feeds:verify` 也只把它们当警告。
  */
 import raw from '@/data/feedDirectory.json';
+import { currentUiLanguage, type UiLanguage } from '@/i18n';
 
 /** 目录里的一个源；比 feeds 表少得多——真正的标题、图标等首次拉取后由 feed 自报。 */
 export interface DirectoryFeed {
@@ -18,6 +19,8 @@ export interface DirectoryFeed {
   lang: 'en' | 'zh';
   /** 一句话说明（发现页的「介绍」列），搜索也吃这一段。 */
   desc: string;
+  /** 英文界面用的一句话说明；只有英文源才有。 */
+  descEn?: string;
   tags?: DirectoryFeedTag[];
 }
 
@@ -34,8 +37,12 @@ export type HideableFeedTag = 'paywall' | 'frequent' | 'wechat';
 export interface DirectoryCategory {
   id: string;
   title: string;
+  /** 英文界面用的分类名；只有含英文源的分类才有。 */
+  titleEn?: string;
   /** 一句话说明，显示在分类标题下面。 */
   desc?: string;
+  /** 英文界面用的分类说明；只有含英文源的分类才有。 */
+  descEn?: string;
   feeds: DirectoryFeed[];
 }
 
@@ -46,6 +53,34 @@ export interface FeedDirectory {
   categories: DirectoryCategory[];
 }
 
+/** 全量目录（不分界面语言）；MCP 等需要全部源的地方用它，发现页用 loadLocalizedFeedDirectory。 */
 export function loadFeedDirectory(): FeedDirectory {
   return raw as FeedDirectory;
+}
+
+/**
+ * 按界面语言裁剪目录：中文原样返回；英文只留英文源，分类名、说明换成英文字段（缺了退回中文），
+ * 源一个不剩的分类整个去掉。
+ */
+export function localizeFeedDirectory(dir: FeedDirectory, lang: UiLanguage): FeedDirectory {
+  if (lang === 'zh') return dir;
+  const categories: DirectoryCategory[] = [];
+  for (const category of dir.categories) {
+    const feeds = category.feeds
+      .filter(feed => feed.lang === 'en')
+      .map(feed => ({ ...feed, desc: feed.descEn ?? feed.desc }));
+    if (!feeds.length) continue;
+    categories.push({
+      ...category,
+      title: category.titleEn ?? category.title,
+      ...(category.desc !== undefined ? { desc: category.descEn ?? category.desc } : {}),
+      feeds,
+    });
+  }
+  return { ...dir, categories };
+}
+
+/** 发现页用：按当前界面语言裁剪过的目录。 */
+export function loadLocalizedFeedDirectory(): FeedDirectory {
+  return localizeFeedDirectory(loadFeedDirectory(), currentUiLanguage());
 }

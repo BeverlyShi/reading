@@ -1,4 +1,5 @@
 import { getDb } from '@/services/db';
+import i18n from '@/i18n';
 import type { GraphPositions } from './relationMapTypes';
 
 /** 布局算法换代就升一位：老坐标整体作废、从头铺一次（v2 力导打包 → v3 行列流式 → v4 三类摆放：贴靠 / 跨主题 / 未归类网格） */
@@ -9,12 +10,12 @@ let writes: Promise<void> = Promise.resolve();
 export function parseKnowledgeLayouts(value: string | null): LayoutStore {
   if (value === null) return {};
   const parsed: unknown = JSON.parse(value);
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('地图位置数据格式错误');
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(i18n.t('map:storage.invalidLayout'));
   for (const positions of Object.values(parsed)) {
-    if (!positions || typeof positions !== 'object' || Array.isArray(positions)) throw new Error('地图位置数据格式错误');
+    if (!positions || typeof positions !== 'object' || Array.isArray(positions)) throw new Error(i18n.t('map:storage.invalidLayout'));
     for (const point of Object.values(positions)) {
       if (!point || typeof point !== 'object' || !('x' in point) || !('y' in point) || !Number.isFinite(point.x) || !Number.isFinite(point.y)) {
-        throw new Error('地图位置数据格式错误');
+        throw new Error(i18n.t('map:storage.invalidLayout'));
       }
     }
   }
@@ -66,10 +67,10 @@ type GroupStore = Record<string, KnowledgeGroups>;
 export function parseKnowledgeGroups(value: string | null): GroupStore {
   if (value === null) return {};
   const parsed: unknown = JSON.parse(value);
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('地图归属数据格式错误');
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(i18n.t('map:storage.invalidGroups'));
   for (const groups of Object.values(parsed)) {
-    if (!groups || typeof groups !== 'object' || Array.isArray(groups)) throw new Error('地图归属数据格式错误');
-    for (const group of Object.values(groups)) if (typeof group !== 'string') throw new Error('地图归属数据格式错误');
+    if (!groups || typeof groups !== 'object' || Array.isArray(groups)) throw new Error(i18n.t('map:storage.invalidGroups'));
+    for (const group of Object.values(groups)) if (typeof group !== 'string') throw new Error(i18n.t('map:storage.invalidGroups'));
   }
   return parsed as GroupStore;
 }

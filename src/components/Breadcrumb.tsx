@@ -11,6 +11,7 @@
  */
 
 import { Fragment } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ChevronLeft } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -28,13 +29,14 @@ export function Breadcrumb({ items, onBack, suffix, className }: {
   suffix?: React.ReactNode;
   className?: string;
 }) {
+  const { t } = useTranslation('app');
   const last = items.length - 1;
   return (
     <div className={cn('flex items-center gap-1.5 min-w-0', className)}>
       {onBack && (
         <button
           onClick={onBack}
-          title="返回"
+          title={t('breadcrumb.back')}
           className="flex items-center justify-center shrink-0 h-7 w-7 -ml-1.5 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
         >
           <ChevronLeft className="size-3.5" />

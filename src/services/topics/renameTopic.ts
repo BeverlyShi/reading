@@ -25,8 +25,9 @@ import type { LegacyAwarePageType, WikiIndex } from '@/services/wiki/wikiIndex';
 import { createFile, deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
 import { TODO_FILE_REL } from '@/services/todos/todoFile';
 import { useTodoStore } from '@/stores/todoStore';
-import { isValidTopicTitle, TITLE_RULE_MESSAGE } from './createTopic';
+import { isValidTopicTitle, titleRuleMessage } from './createTopic';
 import { rewriteTopicIntro, TOPIC_INTRO_REL } from './topicIntro';
+import i18n from '@/i18n';
 
 const FENCE = /^[ \t]*(`{3,}|~{3,})/;
 
@@ -352,11 +353,11 @@ function moveTopicTabs(oldRel: string, newRel: string) {
  */
 export async function renameTopic(root: string, index: WikiIndex, oldRel: string, newTitle: string): Promise<string> {
   const title = newTitle.trim();
-  if (!isValidTopicTitle(title)) throw new Error(TITLE_RULE_MESSAGE);
+  if (!isValidTopicTitle(title)) throw new Error(titleRuleMessage());
   const newRel = `${oldRel.slice(0, oldRel.lastIndexOf('/') + 1)}${title}.md`;
   if (newRel === oldRel) return oldRel;
   if (index.byRel.has(newRel) || index.byType.question.some(page => page.rel !== oldRel && page.title === title)) {
-    throw new Error(`已有同名主题「${title}」`);
+    throw new Error(i18n.t('topics:errors.topicNameTaken', { title }));
   }
 
   const content = await readFile(root, oldRel);
@@ -375,7 +376,7 @@ export async function renameTopic(root: string, index: WikiIndex, oldRel: string
       await writeFile(root, rel, next);
       await markUserEdit(root, rel, next).catch(() => { /* 归属记不上不影响改写 */ });
     } catch (e) {
-      console.warn('[renameTopic] 改写链接失败，已跳过：', rel, e);
+      console.warn('[renameTopic] failed to rewrite links, skipped:', rel, e);
     }
   }
 
@@ -384,13 +385,13 @@ export async function renameTopic(root: string, index: WikiIndex, oldRel: string
   try {
     await useTodoStore.getState().rewriteText(root, text => rewriteTopicLinksInText(text, names, 'question', oldRel, newRel));
   } catch (e) {
-    console.warn('[renameTopic] 改写待办链接失败，已跳过：', TODO_FILE_REL, e);
+    console.warn('[renameTopic] failed to rewrite to-do links, skipped:', TODO_FILE_REL, e);
   }
   // 主题介绍同样在根目录、不进索引：它那一行写的是 [[主题名]]，跟着改过去
   try {
     await rewriteTopicIntro(root, text => rewriteTopicLinksInText(text, names, 'question', oldRel, newRel));
   } catch (e) {
-    console.warn('[renameTopic] 改写主题介绍链接失败，已跳过：', TOPIC_INTRO_REL, e);
+    console.warn('[renameTopic] failed to rewrite topic intro links, skipped:', TOPIC_INTRO_REL, e);
   }
 
   moveTopicTabs(oldRel, newRel);

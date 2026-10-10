@@ -12,6 +12,7 @@ import { useEffect } from 'react';
 import { toast } from 'sonner';
 import { checkForUpdate } from '@/services/updater';
 import { useUpdateStore } from '@/stores/updateStore';
+import i18n from '@/i18n';
 
 const CHECK_DELAY_MS = 8000;
 
@@ -22,9 +23,9 @@ export function useUpdateCheck() {
         const found = await checkForUpdate();
         if (!found || useUpdateStore.getState().postponed) return;
         useUpdateStore.getState().showUpdate(found);
-        toast(`问集有新版本 ${found.version}`, {
+        toast(i18n.t('app:update.toast', { version: found.version }), {
           duration: 10000,
-          action: { label: '查看', onClick: () => useUpdateStore.getState().setDialogOpen(true) },
+          action: { label: i18n.t('app:update.view'), onClick: () => useUpdateStore.getState().setDialogOpen(true) },
         });
       })();
     }, CHECK_DELAY_MS);

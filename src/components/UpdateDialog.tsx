@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { Update } from '@tauri-apps/plugin-updater';
 import {
   Dialog,
@@ -32,6 +33,7 @@ function formatMB(bytes: number): string {
  * 下载中不许关窗（安装包写到一半退出没意义），装完只留「重启完成更新」。
  */
 export function UpdateDialog({ open, onOpenChange, update, onPostpone }: UpdateDialogProps) {
+  const { t } = useTranslation('app');
   const [phase, setPhase] = useState<Phase>('idle');
   const [downloaded, setDownloaded] = useState(0);
   const [total, setTotal] = useState(0);
@@ -84,11 +86,11 @@ export function UpdateDialog({ open, onOpenChange, update, onPostpone }: UpdateD
     >
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>发现新版本 {update?.version ?? ''}</DialogTitle>
+          <DialogTitle>{t('update.title', { version: update?.version ?? '' })}</DialogTitle>
           <DialogDescription>
             {update?.body?.trim()
               ? update.body
-              : '下载并安装后重启，即可用上新版本。'}
+              : t('update.defaultBody')}
           </DialogDescription>
         </DialogHeader>
 
@@ -97,23 +99,23 @@ export function UpdateDialog({ open, onOpenChange, update, onPostpone }: UpdateD
             <Progress value={percent} />
             <p className="text-[11px] text-muted-foreground tabular-nums">
               {total > 0
-                ? `正在下载 ${formatMB(downloaded)} / ${formatMB(total)} MB`
-                : `正在下载 ${formatMB(downloaded)} MB`}
+                ? t('update.downloadingProgress', { downloaded: formatMB(downloaded), total: formatMB(total) })
+                : t('update.downloadingBytes', { downloaded: formatMB(downloaded) })}
             </p>
           </div>
         )}
 
         {phase === 'installed' && (
-          <p className="text-[11px] text-muted-foreground">新版本已安装，重启后生效。</p>
+          <p className="text-[11px] text-muted-foreground">{t('update.installed')}</p>
         )}
 
         {phase === 'error' && (
-          <p className="text-[11px] text-destructive">更新失败：{errorMessage || '未知错误'}</p>
+          <p className="text-[11px] text-destructive">{t('update.failed', { message: errorMessage || t('update.unknownError') })}</p>
         )}
 
         <DialogFooter>
           {phase === 'installed' ? (
-            <Button onClick={() => void handleRelaunch()}>重启完成更新</Button>
+            <Button onClick={() => void handleRelaunch()}>{t('update.relaunch')}</Button>
           ) : (
             <>
               <Button
@@ -124,10 +126,10 @@ export function UpdateDialog({ open, onOpenChange, update, onPostpone }: UpdateD
                   onOpenChange(false);
                 }}
               >
-                稍后
+                {t('update.later')}
               </Button>
               <Button disabled={phase === 'downloading' || !update} onClick={() => void handleInstall()}>
-                {phase === 'downloading' ? '下载中' : phase === 'error' ? '重试' : '立即更新'}
+                {phase === 'downloading' ? t('update.downloading') : phase === 'error' ? t('update.retry') : t('update.installNow')}
               </Button>
             </>
           )}
