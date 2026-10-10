@@ -5,6 +5,7 @@ import type { KnowledgeMapProps, OutputMapContext } from '../KnowledgeMap';
 
 import { WikiPageShell, type OpenBookRequest } from '@/components/wiki/WikiPageShell';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
+import { useCiteStore } from '@/stores/citeStore';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import { buildWikiIndex, type WikiIndex, type WikiIndexPorts, type WikiPage } from '@/services/wiki/wikiIndex';
 import type { WikiEntry } from '@/services/wiki/wikiService';
@@ -968,6 +969,42 @@ describe('WikiPageShell · 主题工作区', () => {
     await waitFor(() => expect(useAppTopBarStore.getState().readerFocus).toBe(true));
     unmount();
     expect(useAppTopBarStore.getState().readerFocus).toBe(false);
+  });
+
+  it('引用选取态：来源在右边分出的一栏打开、亮光环与「引用到〈x〉| 完成」；完成后这次分出的栏收掉', async () => {
+    await renderWorkspace();
+    fireEvent.click(screen.getByRole('button', { name: '开概念' }));
+    act(() => useCiteStore.getState().start({ targetRel: CONCEPT, targetTitle: '某个概念', sourceRel: 'book:b1', insert: () => true }));
+    await waitFor(() => expect(screen.getAllByRole('tablist', { name: '页面标签' })).toHaveLength(2));
+    const right = screen.getAllByRole('tablist', { name: '页面标签' })[1];
+    expect(within(right).getByRole('tab', { selected: true })).toHaveTextContent(BOOK_TITLE);
+    expect(document.querySelectorAll('[data-cite-glow]')).toHaveLength(1);
+    expect(screen.getByText(/引用到/).closest('[role=status]')).toHaveTextContent('引用到 〈某个概念〉');
+
+    fireEvent.click(screen.getByRole('button', { name: '完成' }));
+    expect(useCiteStore.getState().session).toBeNull();
+    await waitFor(() => expect(screen.getAllByRole('tablist', { name: '页面标签' })).toHaveLength(1));
+    expect(document.querySelector('[data-cite-glow]')).toBeNull();
+    expect(pageTabTexts()).toEqual(['某个概念']);
+  });
+
+  it('引用前就分着屏：来源开在另一栏，完成后两栏都留着；来源标签被关掉会话跟着结束', async () => {
+    await renderWorkspace();
+    fireEvent.click(screen.getByRole('button', { name: '开原文' }));
+    fireEvent.contextMenu(pageTabs().getByRole('tab', { name: BOOK_TITLE }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '在右侧分屏打开' }));
+    fireEvent.mouseDown(screen.getByRole('heading', { name: '笔记正文' }));
+    fireEvent.click(screen.getByRole('button', { name: '开概念' }));
+    act(() => useCiteStore.getState().start({ targetRel: CONCEPT, targetTitle: '某个概念', sourceRel: 'book:b1', insert: () => true }));
+    await waitFor(() => expect(document.querySelector('[data-cite-glow]')).not.toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: '完成' }));
+    await waitFor(() => expect(document.querySelector('[data-cite-glow]')).toBeNull());
+    expect(screen.getAllByRole('tablist', { name: '页面标签' })).toHaveLength(2);
+
+    act(() => useCiteStore.getState().start({ targetRel: CONCEPT, targetTitle: '某个概念', sourceRel: 'book:b1', insert: () => true }));
+    await waitFor(() => expect(document.querySelector('[data-cite-glow]')).not.toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: '关原文标签' }));
+    await waitFor(() => expect(useCiteStore.getState().session).toBeNull());
   });
 
   it('原文标签保活：显示中的必挂，另按最近激活保活，总数超过两个就卸掉最早的，切回来重新挂上', async () => {

@@ -1,8 +1,9 @@
 /**
  * SelectionActionBar
  *
- * 用户选中文本后弹出的毛玻璃操作条，提供「翻译」「摘录」「复制」三个入口
- * （「复制」只在给了 onCopy 时出现：收件箱条目这类没有真 bookId 的场景不该有它）。
+ * 用户选中文本后弹出的毛玻璃操作条，提供「引用」「翻译」「摘录」「复制」入口
+ * （「引用」只在给了 onCite 时出现，恒排第一：把选中的原文作为引用块落进总结；
+ * 「复制」只在给了 onCopy 时出现：收件箱条目这类没有真 bookId 的场景不该有这两样）。
  * 遵循两步触发设计：操作条本身不发起任何 AI 请求，由用户主动点击触发。
  *
  * 定位逻辑复用 calcPosition()，与 TranslationBubble 共享同一套坐标系。
@@ -11,12 +12,11 @@
  * 不能在 keyframe 中硬编码 translateY(-100%)，否则 showBelow=true 时位置错误。
  */
 
-import { Copy, Languages, Quote, Loader2 } from 'lucide-react';
+import { Copy, Languages, Quote, Loader2, TextQuote } from 'lucide-react';
 import { ABOVE_GAP, BELOW_GAP, TOP_MARGIN } from '@/lib/bubblePosition';
 
-const ACTION_BAR_W = 128;
-/** 多一个「复制」就多一格加一条分隔线：3 × 56 + 2 */
-const ACTION_BAR_W_3 = 170;
+/** 一格的宽度；格与格之间一条 1px 分隔线 */
+const ACTION_BTN_W = 56;
 const ACTION_BAR_H = 36;
 /** 提示胶囊的估算宽度，只用来决定它挂在操作条左边还是右边（挤到容器外就换边）。 */
 const HINT_W = 168;
@@ -32,6 +32,8 @@ interface SelectionActionBarProps {
   onSave: () => void;
   /** 复制原文（剪贴板带上出处，见 lib/readerCopy）；不给就不渲染这一格 */
   onCopy?: () => void;
+  /** 引用（见 SelectionOverlay）；不给就不渲染这一格。给了恒排第一 */
+  onCite?: () => void;
   /** 操作条旁边的一句灰字提示（收件箱用它说明「摘录后自动收录到未归类」）；不给就不显示。 */
   hint?: string;
 }
@@ -43,9 +45,13 @@ export function SelectionActionBar({
   onTranslate,
   onSave,
   onCopy,
+  onCite,
   hint,
 }: SelectionActionBarProps) {
-  const barWidth = onCopy ? ACTION_BAR_W_3 : ACTION_BAR_W;
+  const count = 2 + (onCopy ? 1 : 0) + (onCite ? 1 : 0);
+  // 只有翻译 / 摘录两格时沿用原来的 128 宽（收件箱条目），多格按 56 一格排
+  const barWidth = count === 2 ? 128 : count * ACTION_BTN_W + (count - 1);
+  const btnWidth = (barWidth - (count - 1)) / count;
   // 操作条只有 36px 高，不复用 calcPosition（其 showBelow 阈值按大型气泡设计，会过早切换到下方）。
   // 只要上方有 ACTION_BAR_H + ABOVE_GAP + TOP_MARGIN = 56px 的空间，就优先显示在选区上方。
   const spaceAbove = y - ABOVE_GAP - TOP_MARGIN;
@@ -87,7 +93,7 @@ export function SelectionActionBar({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 2,
-    width: onCopy ? (ACTION_BAR_W_3 - 2) / 3 : (ACTION_BAR_W - 1) / 2,
+    width: btnWidth,
     height: '100%',
     border: 'none',
     background: 'transparent',
@@ -154,6 +160,28 @@ export function SelectionActionBar({
           e.preventDefault();
         }}
       >
+        {/* 引用按钮：选取态里直接插进正在写的总结，否则展开「引用到…」菜单 */}
+        {onCite && (
+          <>
+            <button
+              style={btnStyle(isTranslating)}
+              onClick={onCite}
+              onMouseEnter={e => {
+                if (!isTranslating)
+                  (e.currentTarget as HTMLElement).style.background = 'rgba(0,0,0,0.05)';
+              }}
+              onMouseLeave={e => {
+                (e.currentTarget as HTMLElement).style.background = 'transparent';
+              }}
+              title="引用"
+            >
+              <TextQuote size={14} />
+              <span style={{ ...labelStyle, fontWeight: 600 }}>引用</span>
+            </button>
+            <div style={dividerStyle} />
+          </>
+        )}
+
         {/* 翻译按钮 */}
         <button
           style={btnStyle(false)}

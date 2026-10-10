@@ -151,8 +151,8 @@ describe('EditorBubbleMenu', () => {
     expect(editor.state.doc.textContent).toBe('[[hello world');
   });
 
-  it('输出文档多一项「补出处」，wiki 正文仍是三项', () => {
-    expect(bubbleItems('wiki').map(i => i.id)).toEqual(['bold', 'italic', 'wikiLink']);
-    expect(bubbleItems('output').map(i => i.id)).toEqual(['bold', 'italic', 'wikiLink', 'citeParagraph']);
+  it('「引用」恒排第一、两种编辑器一样；「补出处」已退役', () => {
+    expect(bubbleItems('wiki').map(i => i.id)).toEqual(['cite', 'bold', 'italic', 'wikiLink']);
+    expect(bubbleItems('output').map(i => i.id)).toEqual(['cite', 'bold', 'italic', 'wikiLink']);
   });
 });

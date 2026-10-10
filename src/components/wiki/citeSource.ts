@@ -1,27 +1,22 @@
 /**
- * citeSource — 「引用段落」落地前的那一步：把出处指到的块 id 拿到手（段落引用 · 场景 2e）
+ * citeSource — 引用 / 复制带出处时，把出处指到的块 id 送进源页面（段落引用 · 场景 2e）
  *
- * 用户挑中的那一段可能从来没打过块 id，得现打一个并让它进到源页面的磁盘文件里，
- * 否则出处指不到具体段落。这里最要命的不是打 id，是**别把用户正在编辑的内容冲掉**：
- * 源页面此刻可能正开在右侧预览栏里编辑（PeekColumn 里也是一只 WikiEditor），
+ * 选中的那一段可能从来没打过块 id：复制或「引用」那一刻在编辑器里现打一个（见 WikiEditor 的
+ * stampSelectionBlocks），可编辑的编辑器由自己的自动保存落盘；只读编辑器没有自动保存，得另找路。
+ * 这里最要命的不是打 id，是**别把用户正在编辑的内容冲掉**：同一页可能正开在另一栏里编辑，
  * 直接写盘的话，那只编辑器随后的一次自动保存会把它自己那份不带 id 的正文写回去，
- * 刚打的 id 静默消失，正文里的出处立刻变成「来源已删除」。
+ * 刚打的 id 静默消失，出处立刻变成「来源已删除」。
  *
- * 所以分两条路：
- * ① 源页面开着（在下面这张注册表里）→ 走那只编辑器的 transaction 打 id，
- *    id 从此在它的文档里，由它自己的自动保存落盘，两边不会互相盖；
+ * 所以 persistBlockIdsFromReadOnly 分两条路：
+ * ① 这一页还开着别的编辑器（在下面这张注册表里）→ 把同一个 id 打进那几只，由它们的自动保存落盘；
  * ② 没开着 → 现读一次磁盘、补上 ` ^id`、写回去（顺手 markUserEdit，免得自己的写入被
  *    审查引擎当成外部 agent 改的）。
- * 开着但那一段在编辑器里找不到（用户刚改过那句话）就干脆不写，让上层提示重试——
- * 宁可这一次引不成，也不赌一次覆盖。
- *
- * 只读页面上直接复制（persistBlockIdsFromReadOnly）走的是同两条路：只读编辑器没有自动保存，
- * 复制那一刻打进它文档里的 id 同样得有人送进磁盘。
+ * 开着但那一段在编辑器里找不到（用户刚改过那句话）就干脆不写——宁可出处变灰，也不赌一次覆盖。
+ * 注册表另有两个用处：「引用到…」往开着的总结里追加（citeTo），引用块底部那行判断 id 是否还在。
  */
 
-import type { Editor, JSONContent } from '@tiptap/react';
-import { listCitableBlocks, nativeBlockText, newBlockId, withBlockIdAt, type CitableBlock } from '@/services/wiki/blockIds';
-import { excerptBlock, type RefPayload } from '@/services/wiki/refClipboard';
+import type { Editor } from '@tiptap/react';
+import { listCitableBlocks, nativeBlockText, withBlockIdAt, type CitableBlock } from '@/services/wiki/blockIds';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { readFile, writeFile } from '@/services/wiki/wikiService';
 
@@ -77,39 +72,6 @@ function stampInEditor(editor: Editor, block: CitableBlock, blockId: string): st
   // 属性改动不动块的大小，别处的光标与选区都还在原处
   editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, blockId }));
   return blockId;
-}
-
-export type BlockIdResult =
-  | { ok: true; blockId: string; /** 这次真往磁盘写了（上层据此排一次索引增量） */ wrote: boolean }
-  /** 源页面正开着编辑且内容对不上：这次不写，让用户重试 */
-  | { ok: false };
-
-/** 拿到这一段的块 id：已经有就直接用，没有就现打一个并想办法让它进磁盘 */
-export async function ensureSourceBlockId(
-  root: string,
-  rel: string,
-  block: CitableBlock,
-): Promise<BlockIdResult> {
-  if (block.blockId) return { ok: true, blockId: block.blockId, wrote: false };
-  const blockId = newBlockId();
-
-  const editors = openEditorsFor(rel);
-  if (editors.length > 0) {
-    // 同一页开了好几栏就每一栏都打上：只有一栏认得的话，别栏的自动保存照样会把 id 冲掉
-    const stamped = editors.map(editor => stampInEditor(editor, block, blockId));
-    const hit = stamped.find(id => id !== null) ?? null;
-    if (!hit || stamped.some(id => id === null)) return { ok: false };
-    return { ok: true, blockId: hit, wrote: false };
-  }
-
-  // 现读一次而不是用搜索器手上那份：从列出段落到点确认之间，文件可能已经被外部改过
-  const text = await readFile(root, rel);
-  const next = withBlockIdAt(text, block.index, blockId);
-  if (next === text) return { ok: false };
-  await writeFile(root, rel, next, { commit: false });
-  // 指纹推到刚写下去的这一版，否则自己的写入会被对账当成外部 agent 改的（见 pageAttribution）
-  await markUserEdit(root, rel, next).catch(() => {});
-  return { ok: true, blockId, wrote: true };
 }
 
 /** 只读编辑器复制时现打的一个块 id：它还只在那只编辑器的文档里，得设法进磁盘 */
@@ -172,31 +134,3 @@ export async function persistBlockIdsFromReadOnly(
   return true;
 }
 
-/** 搜索器挑中的那一段：两个入口拿它各落各的形态 */
-export interface CiteTarget {
-  rel: string;
-  /** 页面标题（= 文件名）：出处角标 `[[标题#^块id]]` 里用的就是它 */
-  title: string;
-  blockId: string;
-  text: string;
-}
-
-function payloadOf(target: CiteTarget): RefPayload {
-  return {
-    v: 1,
-    rel: target.rel,
-    title: target.title,
-    blocks: [{ blockId: target.blockId, text: target.text }],
-  };
-}
-
-/** 引用块（形态一）：摘录内容就是挑中那一段，出处只在围栏属性里 */
-export function excerptFromTarget(target: CiteTarget): JSONContent {
-  const paragraphs = target.text
-    .split('\n')
-    .map(line => line.trim())
-    .filter(Boolean)
-    .map(text => ({ type: 'paragraph', content: [{ type: 'text', text }] }));
-  const nodes = paragraphs.length > 0 ? paragraphs : [{ type: 'paragraph' }];
-  return excerptBlock(nodes, payloadOf(target));
-}

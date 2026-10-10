@@ -29,6 +29,10 @@
  * 从工作区外面打开一本书（资料列表、书角标、首页最近……）由 App 落到书所在的主题，带一份 openBookRequest：
  * 开 / 切到那个原文标签（带位置就交给阅读器跳）并直接进专注态。
  *
+ * 引用选取态（citeStore 的会话，斜杠「引用」挑好来源后开）：来源开在另一栏（单栏就在右边分一栏），
+ * 那一栏内缘亮呼吸光环、栏底居中浮「引用到〈总结〉| 完成」。「完成」结束会话，右栏是这次会话分出来的
+ * 就一并关掉、引用前就开着的保留；来源标签被关掉也结束会话。窄屏没有右栏，会话当场作废。
+ *
  * 右栏元信息跟着「聚焦栏当前标签」走；地图始终以主页面为 home，小窗与大窗共享同一探索状态。
  *
  * 窄屏（<1024px）不启用标签页：退回今天的上下堆叠版面，节点点击照旧整页跳转。
@@ -43,6 +47,7 @@ import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
 import { pageTypeOf, type WikiIndex, type WikiPage } from '@/services/wiki/wikiIndex';
 import { useBookStore } from '@/stores/bookStore';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
+import { useCiteStore } from '@/stores/citeStore';
 import { cn } from '@/lib/utils';
 import { topicOutputs } from '@/services/topics/topicStats';
 import { TopicMapDrawer } from './TopicMapDrawer';
@@ -136,6 +141,28 @@ function BookTabCard({ bookId, active, onFocusIn, onRead, focused, onToggleFocus
         ? <BookOriginalBody book={book} onRead={onRead} />
         : <div className="text-xs text-muted-foreground">这份资料已不在全部资料中</div>}
     </DocCardFrame>
+  );
+}
+
+/**
+ * 引用选取态的外观（照原型 Glow 做法 A + CiteFlow 的胶囊）：来源那一栏内缘一圈呼吸的品牌蓝内阴影，
+ * 不挡鼠标；栏底居中浮「引用到〈总结〉| 完成」。没有顶部提示条。
+ */
+function CiteSelectingChrome({ title, onFinish }: { title: string; onFinish: () => void }) {
+  return (
+    <>
+      <div aria-hidden="true" data-cite-glow="" className="cite-glow pointer-events-none absolute inset-0 z-20" />
+      <div
+        role="status"
+        className="absolute bottom-4 left-1/2 z-30 flex h-9 -translate-x-1/2 items-center gap-2.5 whitespace-nowrap rounded-full border border-border bg-background px-3.5 shadow-lg"
+      >
+        <span className="text-xs text-muted-foreground">
+          引用到 <span className="font-semibold text-foreground">〈{title}〉</span>
+        </span>
+        <span aria-hidden="true" className="h-3.5 w-px bg-border" />
+        <button type="button" onClick={onFinish} className="h-6 px-0.5 text-xs font-semibold text-primary hover:underline">完成</button>
+      </div>
+    </>
   );
 }
 
@@ -247,6 +274,44 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     setFocusRel(rel);
     onOpenBookHandledRef.current?.();
   }, [openBookRequest, tabsEnabled, tabsRestored, openTab]);
+
+  // 引用选取态：会话一开就把来源开在另一栏；结束时把这次分出来的栏收掉
+  const citeSession = useCiteStore(s => s.session);
+  const finishCite = useCiteStore(s => s.finish);
+  const citeOpened = useRef<{ id: number; openedPane: boolean } | null>(null);
+  useEffect(() => {
+    if (!citeSession) {
+      const opened = citeOpened.current;
+      citeOpened.current = null;
+      if (!opened?.openedPane) return;
+      const current = stateRef.current;
+      const extra = current.panes.length > 1 ? current.panes.find(pane => !pane.tabs.some(tab => tab.main)) : undefined;
+      if (extra) dispatch({ type: 'closePane', pane: extra.id });
+      return;
+    }
+    if (citeOpened.current?.id === citeSession.id) return;
+    if (!tabsEnabled) {
+      toast('窗口太窄没有右栏，放宽窗口再引用');
+      finishCite();
+      return;
+    }
+    const current = stateRef.current;
+    const from = current.panes.find(pane => pane.tabs.some(tab => tab.rel === citeSession.targetRel))?.id ?? current.focusedPane;
+    citeOpened.current = { id: citeSession.id, openedPane: current.panes.length === 1 };
+    setFocusRel(null);
+    dispatch({ type: 'openBeside', rel: citeSession.sourceRel, from });
+  }, [citeSession, tabsEnabled, dispatch, finishCite]);
+  // 来源标签被关掉了：会话跟着结束（光环与胶囊没了着落）。会话刚开那一拍来源还没开出来，
+  // 得先见它开着过一次才算数
+  const citeSourceOpen = !!citeSession && state.panes.some(pane => pane.tabs.some(tab => tab.rel === citeSession.sourceRel));
+  const citeSourceSeen = useRef<number | null>(null);
+  useEffect(() => {
+    if (!citeSession) return;
+    if (citeSourceOpen) citeSourceSeen.current = citeSession.id;
+    else if (citeSourceSeen.current === citeSession.id) finishCite();
+  }, [citeSession, citeSourceOpen, finishCite]);
+  // 离开这一页（换主题、整页跳走）：会话作废
+  useEffect(() => () => { if (useCiteStore.getState().session) useCiteStore.getState().finish(); }, []);
 
   // 主题标签那一栏：分屏后它可能站到右边，栏 id 不带方位，只能现问
   const mainPaneId = mainPane(state).id;
@@ -613,6 +678,9 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
               />}
               <div className="flex-1 min-h-0 flex">
               <div className="relative flex-1 min-w-0 min-h-0">
+                {citeSession && pane.tabs.find(tab => tab.id === pane.activeId)?.rel === citeSession.sourceRel && (
+                  <CiteSelectingChrome title={citeSession.targetTitle} onFinish={finishCite} />
+                )}
                 {pane.tabs.map(tab => {
                   const bookId = bookIdOfTabRel(tab.rel);
                   const focusIn = () => dispatch({ type: 'focusPane', pane: pane.id });

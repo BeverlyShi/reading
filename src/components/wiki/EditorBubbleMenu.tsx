@@ -2,18 +2,20 @@
  * EditorBubbleMenu — 选中文本时浮出的行内工具条（wiki 编辑器 · 输出 tab 共用）
  *
  * 与 `/` 菜单（slashMenu）互补：那个管「另起一个块」，这个管「改已经选中的这一段」。
- * 加粗、斜体、链接三项两种编辑器都给；「补出处」只给输出文档——给选中的字补一个出处角标，
- * 选中的字本身一个都不改。菜单项是一张表，按 kind 过滤（同 slashMenu 的口径）。
+ * 「引用」恒排第一（给了 onCite 才出）：把选中的这一段作为引用块落进总结——选取态里直接插进
+ * 正在写的那篇，否则 WikiEditor 展开「引用到…」菜单；加粗、斜体、链接三项两种编辑器都给。
+ * 菜单项是一张表，按 kind 过滤（同 slashMenu 的口径）。只读页没有这只菜单，「引用」在 ReadOnlySelectionBar。
  *
  * 浮层的定位交给 Tiptap 的 BubbleMenu（@tiptap/react/menus），这里只画样子：选区空、
  * 编辑器只读时不挂；`[[` 补全/`/` 菜单正开着（suppressed）时只隐藏，免得两个弹层叠一起。
  */
 
+import { Fragment } from 'react';
 import { useEditorState, type Editor } from '@tiptap/react';
 import { BubbleMenu, type BubbleMenuProps } from '@tiptap/react/menus';
 import { NodeSelection } from '@tiptap/pm/state';
 import { CellSelection } from '@tiptap/pm/tables';
-import { Bold, Italic, Link2, Quote, Trash2, type LucideIcon } from 'lucide-react';
+import { Bold, Italic, Link2, TextQuote, Trash2, type LucideIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import type { SlashKind } from './slashMenu';
 
@@ -38,7 +40,7 @@ const showForText: ShouldShow = props => {
 
 /** 菜单项要用到的、编辑器之外的东西（与 slashMenu 的 SlashContext 同一个意思） */
 export interface BubbleContext {
-  requestCite: () => void;
+  cite: () => void;
 }
 
 export interface BubbleItem {
@@ -53,6 +55,13 @@ export interface BubbleItem {
 }
 
 const BUBBLE_ITEMS: BubbleItem[] = [
+  {
+    id: 'cite',
+    label: '引用',
+    icon: TextQuote,
+    // 引用块怎么造、落到哪都在 WikiEditor（要用到页面 rel 与选取态），这里只把请求转出去
+    run: (_editor, ctx) => ctx.cite(),
+  },
   {
     id: 'bold',
     label: '加粗',
@@ -83,14 +92,6 @@ const BUBBLE_ITEMS: BubbleItem[] = [
       editor.chain().focus().insertContent(`[[${query}`).run();
     },
   },
-  {
-    id: 'citeParagraph',
-    label: '补出处',
-    icon: Quote,
-    // 选中的字一个都不改，只在句尾添一个角标（落地在 WikiEditor，这里只把搜索器请出来）
-    kinds: ['output'],
-    run: (_editor, ctx) => ctx.requestCite(),
-  },
 ];
 
 /** 这种编辑器里出哪几项（导出供测试钉住口径） */
@@ -98,26 +99,25 @@ export function bubbleItems(kind: SlashKind): BubbleItem[] {
   return BUBBLE_ITEMS.filter(item => !item.kinds || item.kinds.includes(kind));
 }
 
-export function EditorBubbleMenu({ editor, kind, suppressed = false, onCiteParagraph = () => {} }: {
+export function EditorBubbleMenu({ editor, kind, suppressed = false, onCite }: {
   /** 编辑器还没挂好就给 null，这里自己兜住 */
   editor: Editor | null;
   /** 编辑的是 wiki 正文还是输出文档：决定出哪几项 */
   kind: SlashKind;
   /** `[[` 补全或 `/` 菜单正开着：让位，两个弹层不叠在一起 */
   suppressed?: boolean;
-  /** 「补出处」被点：弹层在 WikiEditor 那边，这里只把请求转出去 */
-  onCiteParagraph?: () => void;
+  /** 「引用」被点；不给（待审查页，块 id 写不进去）就不出这一项 */
+  onCite?: () => void;
 }) {
   // 激活态要跟着每次事务重算，不然点完加粗按钮的高亮不亮
+  const items = bubbleItems(kind).filter(item => item.id !== 'cite' || onCite);
   const active = useEditorState({
     editor,
     selector: ({ editor: instance }) =>
-      instance ? bubbleItems(kind).map(item => item.isActive?.(instance) ?? false) : [],
+      instance ? items.map(item => item.isActive?.(instance) ?? false) : [],
   });
 
   if (!editor || !editor.isEditable) return null;
-
-  const items = bubbleItems(kind);
 
   return (
     <BubbleMenu
@@ -132,23 +132,26 @@ export function EditorBubbleMenu({ editor, kind, suppressed = false, onCiteParag
         const on = active?.[i] ?? false;
 
         return (
+          <Fragment key={item.id}>
           <button
-            key={item.id}
             type="button"
             title={item.label}
             aria-label={item.label}
             aria-pressed={item.isActive ? on : undefined}
             // mousedown 会把编辑器的选区抢走，拦住才不会点一下就丢了要格式化的那段
             onMouseDown={e => e.preventDefault()}
-            onClick={() => item.run(editor, { requestCite: onCiteParagraph })}
+            onClick={() => item.run(editor, { cite: () => onCite?.() })}
             className={`flex h-6 items-center gap-1 rounded-md px-2 text-xs transition-colors ${
               on ? 'bg-muted text-foreground' : 'text-foreground hover:bg-muted'
-            }`}
+            } ${item.id === 'cite' ? 'font-semibold' : ''}`}
           >
             <Icon className="size-3" />
 
             {item.label}
           </button>
+          {/* 「引用」与格式那几项分开：一个是把这段带走，一个是改这段的样子 */}
+          {item.id === 'cite' && i < items.length - 1 && <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border" />}
+          </Fragment>
         );
       })}
     </BubbleMenu>

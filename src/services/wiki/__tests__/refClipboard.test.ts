@@ -205,13 +205,13 @@ describe('引用块的出处属性', () => {
   it('拼出来再拆回去还是同一处', () => {
     const raw = excerptAttrsRaw('concepts/提取练习.md', 'k3f9a2');
     expect(raw).toBe('{src=concepts/提取练习.md block=k3f9a2}');
-    expect(parseExcerptSource(raw)).toEqual({ rel: 'concepts/提取练习.md', blockId: 'k3f9a2' });
+    expect(parseExcerptSource(raw)).toEqual({ kind: 'page', rel: 'concepts/提取练习.md', blockId: 'k3f9a2' });
   });
 
   it('rel 里有空格就加引号，拆回来仍是原值', () => {
     const raw = excerptAttrsRaw('concepts/提 取.md', 'k3f9a2');
     expect(raw).toBe('{src="concepts/提 取.md" block=k3f9a2}');
-    expect(parseExcerptSource(raw)).toEqual({ rel: 'concepts/提 取.md', blockId: 'k3f9a2' });
+    expect(parseExcerptSource(raw)).toEqual({ kind: 'page', rel: 'concepts/提 取.md', blockId: 'k3f9a2' });
   });
 
   it('没有出处的普通摘录块不算引用块', () => {

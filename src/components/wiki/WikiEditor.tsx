@@ -33,17 +33,19 @@ import {
   REF_CLIPBOARD_ATTR,
   appendBookCitations,
   appendCitations,
-  citationNode,
   isBookRefPayload,
   readRefClipboard,
   encodeRefPayload,
+  excerptBlock,
   pageTitleFromRel,
   type RefBlock,
 } from '@/services/wiki/refClipboard';
+import { citeIntoSession, flashElement } from '@/services/wiki/citeTo';
+import { useCiteStore } from '@/stores/citeStore';
 import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
 import { bookIdFromTarget } from '@/services/wiki/bookReference';
-import type { WikiPage, WikiPageType } from '@/services/wiki/wikiIndex';
-import { wikiEditorExtensions } from './wikiEditorExtensions';
+import type { WikiPageType } from '@/services/wiki/wikiIndex';
+import { forgetPageMarkdown, wikiEditorExtensions } from './wikiEditorExtensions';
 import { createWikiLinkSuggestion } from './wikiLinkSuggestion';
 import { inferTopicRel, type ReferenceLibrary } from './wikiLinkCandidates';
 import { createSlashMenu, type SlashKind } from './slashMenu';
@@ -51,8 +53,11 @@ import { listTypeInputRules } from './listTypeInputRules';
 import { EditorBubbleMenu, MediaBubbleMenu } from './EditorBubbleMenu';
 import { TableControls } from './TableControls';
 import { TableKeys } from './tableActions';
-import { CiteParagraphPicker, type CiteMode } from './CiteParagraphPicker';
-import { excerptFromTarget, persistBlockIdsFromReadOnly, registerWikiEditor, type CiteTarget, type ReadOnlyStamp } from './citeSource';
+import { CiteSourceDialog } from './CiteSourceDialog';
+import { CiteMenu } from './CiteMenu';
+import { ReadOnlySelectionBar } from './ReadOnlySelectionBar';
+import { persistBlockIdsFromReadOnly, registerWikiEditor, type ReadOnlyStamp } from './citeSource';
+import type { CiteSourceItem } from './wikiLinkCandidates';
 import type { OpenBook, OpenPeek } from './peekContext';
 import { WikiEditorProvider } from './wikiEditorContext';
 
@@ -111,27 +116,14 @@ function blockRawText(node: PMNode): string {
 }
 
 /**
- * 复制：给选中的段落/标题补上块 id（改动随自动保存落进源页面，这是设计上接受的副作用），
- * 再把「这几段各自的块 id」作为私有数据一起放上剪贴板。html/纯文本与 ProseMirror 默认的一致。
- *
+ * 给选区覆盖到的段落/标题补上块 id（改动随自动保存落进源页面，这是设计上接受的副作用），返回这些块的位置。
  * 只读打开的页面（素材栏点开的、右侧预览栏、审查态之外的只读渲染）同样要能被引用：只读只拦
  * 用户输入、不拦程序事务，照样 dispatch 打 id，再另走一条路把 id 送进磁盘（citeSource）。
- * 唯一不带出处的是待审查页（citable=false）：那里的正文块 id 写不进去，走浏览器默认复制。
+ * 复制带出处与选区工具栏的「引用」共用它。
  */
-function handleRefCopy(
-  view: EditorView,
-  event: ClipboardEvent,
-  rel: string,
-  root: string | null,
-  citable: boolean,
-): boolean {
-  if (!citable) return false;
-  const data = event.clipboardData;
-  const { from, to, empty } = view.state.selection;
-  if (!data || empty) return false;
+function stampSelectionBlocks(view: EditorView, rel: string, root: string | null): number[] {
+  const { from, to } = view.state.selection;
   const positions = citableBlockPositions(view.state, from, to);
-  if (positions.length === 0) return false;
-
   const tr = view.state.tr;
   const stamps: ReadOnlyStamp[] = [];
   for (const pos of positions) {
@@ -143,12 +135,33 @@ function handleRefCopy(
   }
   // 属性改动不动块的大小，位置与选区都还在原处
   if (stamps.length > 0) view.dispatch(tr);
-  // 只读编辑器没有自动保存，新打的 id 得另找一条路进磁盘；剪贴板不等它（失败也只是角标变灰）
+  // 只读编辑器没有自动保存，新打的 id 得另找一条路进磁盘；调用方不等它（失败也只是出处变灰）
   if (!view.editable && stamps.length > 0) {
     const failed = () => toast('出处未能写回来源页');
     if (root) void persistBlockIdsFromReadOnly(root, rel, stamps).then(ok => { if (!ok) failed(); }).catch(failed);
     else failed();
   }
+  return positions;
+}
+
+/**
+ * 复制：给选中的段落/标题补上块 id，再把「这几段各自的块 id」作为私有数据一起放上剪贴板。
+ * html/纯文本与 ProseMirror 默认的一致。
+ * 唯一不带出处的是待审查页（citable=false）：那里的正文块 id 写不进去，走浏览器默认复制。
+ */
+function handleRefCopy(
+  view: EditorView,
+  event: ClipboardEvent,
+  rel: string,
+  root: string | null,
+  citable: boolean,
+): boolean {
+  if (!citable) return false;
+  const data = event.clipboardData;
+  const { empty } = view.state.selection;
+  if (!data || empty) return false;
+  const positions = stampSelectionBlocks(view, rel, root);
+  if (positions.length === 0) return false;
 
   const slice = view.state.selection.content();
   const blocks: RefBlock[] = [];
@@ -173,6 +186,21 @@ function handleRefCopy(
 }
 
 /**
+ * 选区工具栏的「引用」：选中的那一段（原样，含格式）裹成引用块，出处 = 这一页 + 选区起点所在段的块 id
+ * （没有就现打一个，同复制）。选区里没有能挂出处的段落（只选了表格、代码块）就返回 null。
+ */
+export function selectionCiteNode(view: EditorView, rel: string, root: string | null): JSONContent | null {
+  if (view.state.selection.empty) return null;
+  const positions = stampSelectionBlocks(view, rel, root);
+  // 引用块底部「出自…」按盘上正文算第几段，有缓存：刚打的 id 得让它重读
+  forgetPageMarkdown(rel);
+  const first = positions.map(pos => view.state.doc.nodeAt(pos)).find(node => typeof node?.attrs.blockId === 'string' && node.attrs.blockId);
+  if (!first) return null;
+  const nodes = view.state.selection.content().content.toJSON() as JSONContent[];
+  return excerptBlock(nodes, { v: 1, rel, title: pageTitleFromRel(rel), blocks: [{ blockId: first.attrs.blockId as string, text: first.textContent }] });
+}
+
+/**
  * 引用块落下之后把光标放到块**外面**：默认落点在块里，而引用块又常常是文末最后一个节点，
  * 光标留在里面就出不来，接着往下写只能改摘录。块后面没有能落光标的段落就补一个空的。
  */
@@ -189,13 +217,16 @@ function placeCursorAfterBlock(tr: Transaction): void {
 
 /**
  * 引用块整块插入：两端都不许敞开（敞开会把块里第一段并进当前段落），插完光标落到块之后。
- * 粘贴与「引用段落」两条路都走这里（导出供测试钉住落点）。
+ * 粘贴与选取态的「引用」两条路都走这里（导出供测试钉住落点）。返回插进去的那一块的起点（落不下返回 null）。
  */
-export function insertExcerpt(view: EditorView, node: JSONContent): void {
+export function insertExcerpt(view: EditorView, node: JSONContent): number | null {
   const content = Fragment.fromJSON(view.state.schema, [node]);
   const tr = view.state.tr.replaceSelection(new Slice(content, 0, 0));
+  const $end = tr.selection.$from;
+  const start = $end.depth > 0 ? $end.before(1) : null;
   placeCursorAfterBlock(tr);
   view.dispatch(tr.scrollIntoView());
+  return start;
 }
 
 /**
@@ -295,8 +326,6 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
 
   // 补全的候选页现取：编辑器挂载一次用到底，而索引会随后台重建刷新，
   // 定死在扩展里就会补全到过期的页面名
-  const pagesRef = useRef<WikiPage[]>([]);
-  pagesRef.current = useMemo(() => [...new Map([...names.values()].flat().map(page => [page.rel, page])).values()], [names]);
   const libraryRef = useRef(library);
   libraryRef.current = library;
   const topicGetterRef = useRef(getTopicRel);
@@ -332,22 +361,18 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
   rootRef.current = root;
   const citableRef = useRef(citable);
   citableRef.current = citable;
-  // 「引用段落」的搜索器：斜杠菜单与气泡菜单共用这一只，选完段落按 mode 各落各的形态。
-  // 菜单项发得出请求全靠 instanceRef：它在编辑器建好之前就存在，菜单挂载时的闭包也拿得到最新实例
+  // 斜杠「引用」的来源搜索弹窗；菜单项发得出请求全靠 instanceRef：它在编辑器建好之前就存在，
+  // 菜单挂载时的闭包也拿得到最新实例
   const instanceRef = useRef<Editor | null>(null);
-  const [cite, setCite] = useState<{ mode: CiteMode; to: number } | null>(null);
-  const requestCite = (mode: CiteMode) => {
-    const instance = instanceRef.current;
-    if (!instance) return;
-    // 选区末尾先记下来：弹层一开焦点就不在正文里了，角标要补在原来那一句的末尾
-    setCite({ mode, to: instance.state.selection.to });
-  };
+  const [picking, setPicking] = useState(false);
+  /** 选区工具栏「引用」在没有选取态时展开的「引用到…」菜单：要落的那块 + 菜单的位置（相对正文那一栏） */
+  const [citeMenu, setCiteMenu] = useState<{ node: JSONContent; top: number; left: number } | null>(null);
 
   const [slashMenu] = useState(() => createSlashMenu({
     getKind: () => kindRef.current,
     isNativeDocument: () => nativeDocumentRef.current,
     onActiveChange: notifySuggesting,
-    onCiteParagraph: () => requestCite('block'),
+    onCite: () => setPicking(true),
   }));
 
   const editor = useEditor({
@@ -396,19 +421,63 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
     if (!readOnly && !library) preloadBookStore();
   }, [readOnly, library]);
 
-  /** 搜索器挑完了：引用块整块落下，角标只添在选区末尾（选中的字一个都不改） */
-  const insertCite = (target: CiteTarget) => {
+  /**
+   * 来源挑好了：开一次引用会话（选取态）。来源在主题工作区的另一栏打开、亮光环，
+   * 之后在那边划选点「引用」，引用块就插在这里的光标处（光标随每次插入挪到块后）。
+   */
+  const sessionRef = useRef<number | null>(null);
+  const startCiteSession = (item: CiteSourceItem) => {
+    setPicking(false);
     const instance = instanceRef.current;
-    const request = cite;
-    setCite(null);
-    if (!instance || !request) return;
-    if (request.mode === 'inline') {
-      instance.chain().focus().insertContentAt(request.to, citationNode(target.title, target.blockId)).run();
+    if (!instance) return;
+    const targetTitle = resolveName(names, rel, fromType)?.title ?? pageTitleFromRel(rel);
+    useCiteStore.getState().start({
+      targetRel: rel,
+      targetTitle,
+      sourceRel: item.rel,
+      insert: node => {
+        const current = instanceRef.current;
+        if (!current || current.isDestroyed) return false;
+        const start = insertExcerpt(current.view, node);
+        if (start !== null) flashElement(current.view.nodeDOM(start) as Element | null);
+        return true;
+      },
+    });
+    sessionRef.current = useCiteStore.getState().session?.id ?? null;
+  };
+  // 发起会话的这只编辑器卸载了（标签关掉、换页）：会话跟着结束，别留一个插不进去的光环
+  useEffect(() => () => {
+    const { session, finish } = useCiteStore.getState();
+    if (session && session.id === sessionRef.current) finish();
+  }, []);
+
+  /** 选区工具栏的「引用」：选取态里直接插进正在写的那篇；否则在选区下方展开「引用到…」菜单 */
+  const citeFromSelection = () => {
+    const instance = instanceRef.current;
+    if (!instance || !citableRef.current) return;
+    const node = selectionCiteNode(instance.view, relRef.current, rootRef.current);
+    if (!node) {
+      toast('选中的内容里没有能引用的段落');
       return;
     }
-    insertExcerpt(instance.view, excerptFromTarget(target));
-    instance.commands.focus();
+    if (citeIntoSession(node, relRef.current)) {
+      // 选取态里插完就把选区收起：工具条跟着消失，接着划下一段
+      instance.commands.setTextSelection(instance.state.selection.to);
+      window.getSelection()?.removeAllRanges();
+      return;
+    }
+    const column = columnEl?.getBoundingClientRect();
+    const coords = instance.view.coordsAtPos(instance.state.selection.to);
+    if (!column) return;
+    setCiteMenu({ node, top: coords.bottom - column.top + 8, left: Math.max(0, Math.min(coords.left - column.left - 140, column.width - 280)) });
   };
+  // 选区一变菜单就收起：它说的是刚才那一段
+  useEffect(() => {
+    if (!editor || !citeMenu) return;
+    const close = () => setCiteMenu(null);
+    editor.on('selectionUpdate', close);
+    return () => { editor.off('selectionUpdate', close); };
+  }, [editor, citeMenu]);
 
   // 插的是不带出处的普通链接：出处只由粘贴与「引用段落」产生（见 handleRefPaste / insertCite）
   useImperativeHandle(editorRef, () => ({
@@ -470,19 +539,33 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
           <EditorBubbleMenu
             editor={editor}
             kind={kind}
-            suppressed={suggesting || cite !== null}
-            onCiteParagraph={() => requestCite('inline')}
+            suppressed={suggesting || picking || citeMenu !== null}
+            onCite={citable ? citeFromSelection : undefined}
           />
           <MediaBubbleMenu editor={editor} />
           <EditorContent editor={editor} />
           {!readOnly && <TableControls editor={editor} container={columnEl} />}
-          {cite && (
-            <CiteParagraphPicker
-              pages={pagesRef.current}
+          {readOnly && citable && (
+            <ReadOnlySelectionBar editor={editor} container={columnEl} hidden={citeMenu !== null} onCite={citeFromSelection} />
+          )}
+          {citeMenu && (
+            <CiteMenu
+              node={citeMenu.node}
+              topicRel={topicGetterRef.current?.() ?? inferTopicRel(getLibrary().index, rel)}
+              excludeRel={rel}
+              onDone={() => setCiteMenu(null)}
+              className="absolute z-30"
+              style={{ top: citeMenu.top, left: citeMenu.left }}
+            />
+          )}
+          {picking && (
+            <CiteSourceDialog
+              index={getLibrary().index}
+              books={getLibrary().books}
               currentRel={rel}
-              mode={cite.mode}
-              onCancel={() => setCite(null)}
-              onPick={insertCite}
+              topicRel={topicGetterRef.current?.() ?? inferTopicRel(getLibrary().index, rel)}
+              onCancel={() => { setPicking(false); instanceRef.current?.commands.focus(); }}
+              onPick={startCiteSession}
             />
           )}
         </WikiEditorProvider>
