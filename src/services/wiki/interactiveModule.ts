@@ -1,5 +1,6 @@
 /** 原生主题交互模块的存储契约；运行代码不进入 Markdown 索引。 */
 import { Node } from '@tiptap/react';
+import i18n from '@/i18n';
 
 export const MODULE_HTML_LIMIT = 512 * 1024;
 export const MODULE_STATE_LIMIT = 64 * 1024;
@@ -38,15 +39,15 @@ export function isModuleTexts(value: unknown): value is ModuleTexts {
 }
 
 export function validateModuleAttrs(attrs: Record<string, unknown>): void {
-  if ((attrs.version ?? 1) !== 1) throw new Error('交互模块版本不受支持');
-  if (attrs.format !== undefined && (typeof attrs.format !== 'string' || !['html', 'react'].includes(attrs.format))) throw new Error('模块代码格式不受支持');
-  if (attrs.code !== undefined && (typeof attrs.code !== 'string' || new TextEncoder().encode(attrs.code).byteLength > MODULE_HTML_LIMIT)) throw new Error('模块代码最多 512 KB');
-  if (attrs.html !== undefined && (typeof attrs.html !== 'string' || new TextEncoder().encode(attrs.html).byteLength > MODULE_HTML_LIMIT)) throw new Error('交互模块 HTML 超出限制');
-  if (attrs.title !== undefined && (typeof attrs.title !== 'string' || attrs.title.length > 120)) throw new Error('交互模块标题不合法');
-  if (attrs.state !== undefined && !isModuleState(attrs.state)) throw new Error('交互模块状态必须是有效的 JSON 对象（最多 64 KB）');
-  if (attrs.texts !== undefined && !isModuleTexts(attrs.texts)) throw new Error('模块文字必须是文本字典（最多 64 KB）');
-  if (attrs.layout !== undefined && !['block', 'left', 'right'].includes(String(attrs.layout))) throw new Error('交互模块排版不受支持');
-  if (attrs.width !== undefined && (typeof attrs.width !== 'number' || !Number.isFinite(attrs.width) || attrs.width < 25 || attrs.width > 100)) throw new Error('交互模块宽度必须为 25–100');
+  if ((attrs.version ?? 1) !== 1) throw new Error(i18n.t('editor:module.invalid.version'));
+  if (attrs.format !== undefined && (typeof attrs.format !== 'string' || !['html', 'react'].includes(attrs.format))) throw new Error(i18n.t('editor:module.invalid.format'));
+  if (attrs.code !== undefined && (typeof attrs.code !== 'string' || new TextEncoder().encode(attrs.code).byteLength > MODULE_HTML_LIMIT)) throw new Error(i18n.t('editor:module.codeTooLarge'));
+  if (attrs.html !== undefined && (typeof attrs.html !== 'string' || new TextEncoder().encode(attrs.html).byteLength > MODULE_HTML_LIMIT)) throw new Error(i18n.t('editor:module.invalid.html'));
+  if (attrs.title !== undefined && (typeof attrs.title !== 'string' || attrs.title.length > 120)) throw new Error(i18n.t('editor:module.invalid.title'));
+  if (attrs.state !== undefined && !isModuleState(attrs.state)) throw new Error(i18n.t('editor:module.invalid.state'));
+  if (attrs.texts !== undefined && !isModuleTexts(attrs.texts)) throw new Error(i18n.t('editor:module.invalid.texts'));
+  if (attrs.layout !== undefined && !['block', 'left', 'right'].includes(String(attrs.layout))) throw new Error(i18n.t('editor:module.invalid.layout'));
+  if (attrs.width !== undefined && (typeof attrs.width !== 'number' || !Number.isFinite(attrs.width) || attrs.width < 25 || attrs.width > 100)) throw new Error(i18n.t('editor:module.invalid.width'));
 }
 
 export const InteractiveModule = Node.create({
@@ -58,6 +59,7 @@ export const InteractiveModule = Node.create({
   addAttributes() {
     return {
       version: { default: 1, rendered: false },
+      // i18n-exception: 模块标题默认值会写进文档属性（落盘数据）
       title: { default: '自定义模块', rendered: false },
       html: { default: '', rendered: false },
       format: { default: 'html', rendered: false },
@@ -82,20 +84,30 @@ export const InteractiveModule = Node.create({
     return ['div', { 'data-interactive-module': JSON.stringify(node.attrs) }, String(node.attrs.title)];
   },
   renderMarkdown(node) {
+    // i18n-exception: 序列化进 markdown 索引文本的固定前缀（落盘数据）
     return `交互模块：${String(node.attrs?.title ?? '交互模块').replace(/[\r\n\[\]<>]/g, ' ')}`;
   },
 });
+
+// 示例模块代码：填入后写进用户文档，属用户内容
+const COUNTER_MODULE_BODY = [
+  // i18n-exception: 示例模块代码（用户内容）
+  '<h3>计数器示例</h3>',
+  // i18n-exception: 示例模块代码（用户内容）
+  '<p>点击后自动保存，重新打开仍保留。</p>',
+  // i18n-exception: 示例模块代码（用户内容）
+  '<button id="minus" aria-label="减一">−</button>',
+  '<output id="count"></output>',
+  // i18n-exception: 示例模块代码（用户内容）
+  '<button id="plus" aria-label="加一">+</button>',
+].join('\n');
 
 export const COUNTER_MODULE_HTML = `<style>
   body { font: 15px system-ui; padding: 20px; color: #171717; }
   button { border: 1px solid #ddd; border-radius: 8px; padding: 8px 16px; background: white; cursor: pointer; }
   output { display: inline-block; min-width: 40px; text-align: center; font-size: 24px; }
 </style>
-<h3>计数器示例</h3>
-<p>点击后自动保存，重新打开仍保留。</p>
-<button id="minus" aria-label="减一">−</button>
-<output id="count"></output>
-<button id="plus" aria-label="加一">+</button>
+${COUNTER_MODULE_BODY}
 <script>
   const api = window.readingModule;
   const render = () => { document.querySelector('#count').textContent = api.getState().count ?? 0; };

@@ -10,19 +10,20 @@ import type { RelationKind } from '@/services/wiki/localGraph';
 import type { RelationMapNodeType } from '@/services/wiki/relationMapTypes';
 import type { PageReviewState } from '@/services/wiki/reviewEngine';
 import type { WikiPageType } from '@/services/wiki/wikiIndex';
+import i18n from '@/i18n';
 
 /** 三态色点：待研究=待处理暖金，研究中=中性灰蓝，阶段完成=成功绿 */
 export const STATUS_DOT: Record<QuestionStatus, string> = {
-  '未解答': 'bg-warning',
-  '部分回答': 'bg-type-epub',
-  '已回答': 'bg-success',
+  '未解答': 'bg-warning', // i18n-exception: 页头 status 的落盘值
+  '部分回答': 'bg-type-epub', // i18n-exception: 页头 status 的落盘值
+  '已回答': 'bg-success', // i18n-exception: 页头 status 的落盘值
 };
 
-/** 磁盘页头沿用旧状态值，界面按学习主题语义展示。 */
+/** 磁盘页头沿用旧状态值，界面按学习主题语义展示。取值时按当前界面语言翻（getter），调用方照旧 STATUS_LABEL[status] */
 export const STATUS_LABEL: Record<QuestionStatus, string> = {
-  '未解答': '待研究',
-  '部分回答': '研究中',
-  '已回答': '阶段完成',
+  get '未解答'() { return i18n.t('page:status.open'); }, // i18n-exception: 页头 status 的落盘值
+  get '部分回答'() { return i18n.t('page:status.partial'); }, // i18n-exception: 页头 status 的落盘值
+  get '已回答'() { return i18n.t('page:status.answered'); }, // i18n-exception: 页头 status 的落盘值
 };
 
 /** 审查三态色点（批 4b）：从未审查=中性灰，有未审查改动=待处理暖金，已审查=成功绿 */
@@ -34,9 +35,9 @@ export const REVIEW_DOT: Record<PageReviewState, string> = {
 
 /** 三态文案，色点的 title 与右栏那行共用 */
 export const REVIEW_LABEL: Record<PageReviewState, string> = {
-  never: '从未审查',
-  dirty: '有未审查改动',
-  clean: '已审查',
+  get never() { return i18n.t('page:review.never'); },
+  get dirty() { return i18n.t('page:review.dirty'); },
+  get clean() { return i18n.t('page:review.clean'); },
 };
 
 /**
@@ -45,12 +46,12 @@ export const REVIEW_LABEL: Record<PageReviewState, string> = {
  * 与四类知识页一眼分得开（形状差异比第五种颜色可靠，色板也不必再扩）。
  * `tile` 是同一颜色的图标色块（12% 淡底 + 主色图标，品牌色按淡底 10%），工作台「最近」等处用；类名写全，Tailwind 才扫得到。
  */
-export const TYPE_META: Record<WikiPageType, { label: string; dot: string; tile: string; square?: boolean }> = {
-  question: { label: '学习主题', dot: 'bg-warning', tile: 'bg-warning/12 text-warning' },
-  excerpt: { label: '摘录', dot: 'bg-type-epub', tile: 'bg-type-epub/12 text-type-epub' },
-  concept: { label: '概念', dot: 'bg-type-article', tile: 'bg-type-article/12 text-type-article' },
-  entity: { label: '实体', dot: 'bg-type-video', tile: 'bg-type-video/12 text-type-video' },
-  output: { label: '主题总结', dot: 'bg-primary', tile: 'bg-primary/10 text-primary', square: true },
+export const TYPE_META: Record<WikiPageType, { readonly label: string; dot: string; tile: string; square?: boolean }> = {
+  question: { get label() { return i18n.t('page:types.question'); }, dot: 'bg-warning', tile: 'bg-warning/12 text-warning' },
+  excerpt: { get label() { return i18n.t('page:types.excerpt'); }, dot: 'bg-type-epub', tile: 'bg-type-epub/12 text-type-epub' },
+  concept: { get label() { return i18n.t('page:types.concept'); }, dot: 'bg-type-article', tile: 'bg-type-article/12 text-type-article' },
+  entity: { get label() { return i18n.t('page:types.entity'); }, dot: 'bg-type-video', tile: 'bg-type-video/12 text-type-video' },
+  output: { get label() { return i18n.t('page:types.output'); }, dot: 'bg-primary', tile: 'bg-primary/10 text-primary', square: true },
 };
 
 /** 类型色点的完整类名：四类知识页是圆点，输出页是方块。各屏的色点都从这里取 */
@@ -70,14 +71,20 @@ export const EDGE_STYLE: Record<RelationKind, { stroke: string; width: number; d
 
 export type MapCategoryKey = 'book' | 'summary' | 'concept' | 'entity' | 'excerpt' | 'question';
 
-/** 知识库地图里用户看到的六类：主题总结叫「总结」，其余一一对应。顺序即筛选 chip 的顺序 */
-export const MAP_CATEGORIES: { key: MapCategoryKey; label: string; types: RelationMapNodeType[] }[] = [
-  { key: 'book', label: '原文', types: ['book'] },
-  { key: 'summary', label: '总结', types: ['output'] },
-  { key: 'concept', label: '概念', types: ['concept'] },
-  { key: 'entity', label: '实体', types: ['entity'] },
-  { key: 'excerpt', label: '摘录', types: ['excerpt'] },
-  { key: 'question', label: '主题', types: ['question'] },
+const mapCategory = (key: MapCategoryKey, types: RelationMapNodeType[]) => ({
+  key,
+  get label() { return i18n.t(`map:categories.${key}`); },
+  types,
+});
+
+/** 知识库地图里用户看到的六类：主题总结叫「总结」，其余一一对应。顺序即筛选 chip 的顺序；label 按当前界面语言取 */
+export const MAP_CATEGORIES: { key: MapCategoryKey; readonly label: string; types: RelationMapNodeType[] }[] = [
+  mapCategory('book', ['book']),
+  mapCategory('summary', ['output']),
+  mapCategory('concept', ['concept']),
+  mapCategory('entity', ['entity']),
+  mapCategory('excerpt', ['excerpt']),
+  mapCategory('question', ['question']),
 ];
 
 export function mapCategoryOf(type: RelationMapNodeType): (typeof MAP_CATEGORIES)[number] {

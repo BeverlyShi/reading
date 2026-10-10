@@ -9,6 +9,7 @@
 import { buildNameIndex, resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
+import i18n, { currentUiLanguage } from '@/i18n';
 
 /** 该主题的资料书 id：页头 book_ids，去重，只留书库里还在的书 */
 export function topicMaterialBookIds(page: WikiPage, books: Array<{ id: string }>): string[] {
@@ -78,9 +79,9 @@ function startOfDay(ms: number): number {
 export function formatRelativeEdited(ms: number | null | undefined, now: number = Date.now()): string | null {
   if (!ms || !Number.isFinite(ms) || ms <= 0) return null;
   const days = Math.round((startOfDay(now) - startOfDay(ms)) / DAY_MS);
-  if (days <= 0) return '今天';
-  if (days < 7) return `${days} 天前`;
-  if (days < 35) return `${Math.floor(days / 7)} 周前`;
-  const d = new Date(ms);
-  return `${d.getMonth() + 1}月${d.getDate()}日`;
+  if (days <= 0) return i18n.t('topics:edited.today');
+  if (days < 7) return i18n.t('topics:edited.daysAgo', { count: days });
+  if (days < 35) return i18n.t('topics:edited.weeksAgo', { count: Math.floor(days / 7) });
+  const locale = currentUiLanguage() === 'en' ? 'en' : 'zh-CN';
+  return new Intl.DateTimeFormat(locale, { month: locale === 'en' ? 'short' : 'long', day: 'numeric' }).format(new Date(ms));
 }

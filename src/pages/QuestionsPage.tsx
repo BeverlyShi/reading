@@ -35,7 +35,7 @@ import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { setQuestionStatus, type QuestionStatus } from '@/services/wiki/frontmatter';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
 import { createFile, deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
-import { createTopicFile, isValidTopicTitle, TITLE_RULE_MESSAGE } from '@/services/topics/createTopic';
+import { createTopicFile, isValidTopicTitle, titleRuleMessage } from '@/services/topics/createTopic';
 import { dropTopicIntros, restoreTopicIntros } from '@/services/topics/topicIntro';
 import { renameTopic } from '@/services/topics/renameTopic';
 import {
@@ -64,6 +64,8 @@ import { compareTopics } from '@/services/topics/topicsDisplayPrefs';
 import { LegacyGroupsBanner } from '@/components/topics/LegacyGroupsBanner';
 import { DeleteTopicDialog, MigrateGroupsDialog, NewTopicDialog } from '@/components/topics/TopicDialogs';
 import { flashElement, truncateTitle } from '@/components/topics/topicVisuals';
+import { useTranslation } from 'react-i18next';
+import i18n from '@/i18n';
 
 type MaterialsFilter = 'unclassified' | 'all';
 
@@ -80,6 +82,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
   /** 面包屑「工作台」：回工作台首页 */
   onOpenWorkbenchHome: () => void;
 }) {
+  const { t } = useTranslation('topics');
   const { root } = useWikiTree();
   const refreshTree = useWikiStore(s => s.refreshTree);
   const { index, refresh: refreshIndex } = useWikiIndex();
@@ -189,7 +192,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
   const createTopic = useCallback(async (title: string, intro: string, status: QuestionStatus): Promise<boolean> => {
     if (!root) return false;
     if (!isValidTopicTitle(title)) {
-      toast.error(TITLE_RULE_MESSAGE);
+      toast.error(titleRuleMessage());
       return false;
     }
     try {
@@ -197,9 +200,9 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
       await refreshAll();
       setCreating(null);
       expandGroup(status);
-      toast('已新建主题', {
+      toast(i18n.t('topics:home.created'), {
         action: {
-          label: '撤销',
+          label: i18n.t('topics:undo'),
           onClick: () => {
             void (async () => {
               try {
@@ -208,7 +211,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
                 useTopicPinsStore.getState().removeRel(root, rel);
                 await refreshAll();
               } catch (e) {
-                toast.error(e instanceof Error ? e.message : '撤销失败，请手动删除');
+                toast.error(e instanceof Error ? e.message : i18n.t('topics:assign.undoCreateFailed'));
               }
             })();
           },
@@ -217,7 +220,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
       flashCard(rel);
       return true;
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : '新建主题失败，请重试');
+      toast.error(e instanceof Error ? e.message : i18n.t('topics:errors.createTopicFailed'));
       return false;
     }
   }, [root, refreshAll, flashCard, expandGroup]);
@@ -226,6 +229,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
   // 批量：跳过已是该状态的，逐个读原文 → 写回，最后刷一次索引；部分失败时成功的保留、另报错。撤销 = 把所有原文写回
   const handleSetStatusMany = useCallback(async (pages: WikiPage[], status: QuestionStatus) => {
     if (!root) return;
+    // i18n-exception: 缺省状态是落盘的 frontmatter 值
     const todo = pages.filter(page => (page.status ?? '未解答') !== status);
     if (!todo.length) return;
     const done: Array<{ rel: string; text: string }> = [];
@@ -246,11 +250,11 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
       expandGroup(status);
       const restore = done;
       const message = todo.length === 1
-        ? `「${truncateTitle(todo[0].title, 14)}」改为${STATUS_LABEL[status]}`
-        : `已把所选主题改为${STATUS_LABEL[status]}`;
+        ? i18n.t('topics:home.statusChangedOne', { title: truncateTitle(todo[0].title, 14), status: STATUS_LABEL[status] })
+        : i18n.t('topics:home.statusChangedMany', { status: STATUS_LABEL[status] });
       toast(message, {
         action: {
-          label: '撤销',
+          label: i18n.t('topics:undo'),
           onClick: () => {
             void (async () => {
               try {
@@ -260,7 +264,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
                 }
                 await refreshIndex();
               } catch (e) {
-                toast.error(e instanceof Error ? e.message : '撤销失败');
+                toast.error(e instanceof Error ? e.message : i18n.t('topics:undoFailed'));
               }
             })();
           },
@@ -269,7 +273,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
       if (todo.length === 1) flashCard(todo[0].rel);
     }
     if (failure) {
-      const fallback = done.length ? '部分主题没改成，请重试' : '改状态失败，请重试';
+      const fallback = done.length ? i18n.t('topics:home.statusPartialFailed') : i18n.t('topics:home.statusFailed');
       toast.error(failure instanceof Error && !done.length ? failure.message : fallback);
     }
   }, [root, refreshIndex, flashCard, expandGroup]);
@@ -330,7 +334,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
         removed.add(page.rel);
       }
       const intros = await dropTopicIntros(root, pages.map(page => page.title)).catch(e => {
-        console.warn('[QuestionsPage] 主题介绍里的行没删掉，已跳过：', e);
+        console.warn('[QuestionsPage] failed to remove topic intro lines, skipped:', e);
         return [];
       });
       await refreshAll();
@@ -338,11 +342,11 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
       clearSelection();
       const restore = backups;
       const message = pages.length === 1
-        ? `已删除主题「${truncateTitle(pages[0].title, 14)}」，资料都还在`
-        : `已删除 ${pages.length} 个主题，资料都还在`;
+        ? i18n.t('topics:home.deletedOne', { title: truncateTitle(pages[0].title, 14) })
+        : i18n.t('topics:home.deletedMany', { count: pages.length });
       toast(message, restore ? {
         action: {
-          label: '撤销',
+          label: i18n.t('topics:undo'),
           onClick: () => {
             void (async () => {
               try {
@@ -358,14 +362,14 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
                 }
                 await refreshAll();
               } catch (e) {
-                toast.error(e instanceof Error ? e.message : '恢复失败');
+                toast.error(e instanceof Error ? e.message : i18n.t('topics:home.restoreFailed'));
               }
             })();
           },
         },
       } : undefined);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : '删除主题失败，请重试');
+      toast.error(e instanceof Error ? e.message : i18n.t('topics:home.deleteFailed'));
       await refreshAll().catch(() => {});
       // 已删掉的不再留在弹窗与选择里，重试只针对剩下的
       if (removed.size) {
@@ -379,9 +383,9 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
 
   // ── 重命名（原地）──
   const validateRename = useCallback((page: WikiPage, title: string): string | null => {
-    if (!title) return '标题不能为空';
-    if (!isValidTopicTitle(title)) return TITLE_RULE_MESSAGE;
-    if (index.byType.question.some(other => other.rel !== page.rel && other.title === title)) return `已有同名主题「${title}」`;
+    if (!title) return i18n.t('topics:errors.titleEmpty');
+    if (!isValidTopicTitle(title)) return titleRuleMessage();
+    if (index.byType.question.some(other => other.rel !== page.rel && other.title === title)) return i18n.t('topics:errors.topicNameTaken', { title });
     return null;
   }, [index]);
 
@@ -399,14 +403,14 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
       flashCard(next);
       return null;
     } catch (e) {
-      return e instanceof Error ? e.message : '重命名失败，请重试';
+      return e instanceof Error ? e.message : i18n.t('topics:inlineTitle.renameFailed');
     }
   }, [root, index, validateRename, refreshAll, flashCard]);
 
   // ── 旧分组迁移 ──
   const dismissBanner = useCallback(() => {
     setMark('dismissed');
-    toast('横幅已收起', { action: { label: '撤销', onClick: () => setMark(null) } });
+    toast(i18n.t('topics:home.bannerDismissed'), { action: { label: i18n.t('topics:undo'), onClick: () => setMark(null) } });
   }, [setMark]);
 
   const confirmMigrate = useCallback(async (groupIds: string[]) => {
@@ -421,9 +425,11 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
       const createdTitles = new Set(createdRels.map(titleOf));
       const moved = new Set(picked.filter(group => createdTitles.has(legacyGroupTitle(group.name))).flatMap(group => group.bookIds));
       const after = before.filter(book => !moved.has(book.id)).length;
-      toast(`已新建 ${createdRels.length} 个待研究主题，未归类从 ${before.length} 份降到 ${after} 份${skipped ? `，${skipped} 个重名已跳过` : ''}`, {
+      const migratedMessage = i18n.t('topics:home.migrated', { count: createdRels.length, before: before.length, after })
+        + (skipped ? i18n.t('topics:home.migratedSkipped', { count: skipped }) : '');
+      toast(migratedMessage, {
         action: {
-          label: '撤销',
+          label: i18n.t('topics:undo'),
           onClick: () => {
             void (async () => {
               try {
@@ -434,15 +440,16 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
                 setMark(null);
                 await refreshAll();
               } catch (e) {
-                toast.error(e instanceof Error ? e.message : '撤销失败');
+                toast.error(e instanceof Error ? e.message : i18n.t('topics:undoFailed'));
               }
             })();
           },
         },
       });
+      // i18n-exception: 状态值做 DOM 标记
       flashElement(() => scrollRef.current?.querySelector('[data-topic-section="未解答"]'));
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : '转换失败，请重试');
+      toast.error(e instanceof Error ? e.message : i18n.t('topics:home.migrateFailed'));
       await refreshAll().catch(() => {});
     }
   }, [root, groups, unclassified, index, books, setMark, refreshAll]);
@@ -512,10 +519,10 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
       <div data-tauri-drag-region="deep" className="h-1.5 shrink-0" />
       <div ref={scrollRef} className={cn('min-h-0 flex-1 overflow-auto px-6', boardOn ? 'flex flex-col pb-6' : 'pb-[110px]')}>
         {/* 顶上留白只放在滚动容器外的拖拽带里：滚动容器自己带 padding-top 时吸顶的分组条 / 表头会停在留白下沿，卡片从缝里透出来 */}
-        <section aria-label="主题" className={cn(boardOn && 'flex flex-1 flex-col')}>
+        <section aria-label={t('home.title')} className={cn(boardOn && 'flex flex-1 flex-col')}>
           <div data-tauri-drag-region="deep" className={ZONE_HEAD}>
-            <nav aria-label="主题首页导航" className="flex min-w-0">
-              <Breadcrumb items={[{ label: '工作台', onClick: onOpenWorkbenchHome }, { label: '主题' }]} />
+            <nav aria-label={t('home.navLabel')} className="flex min-w-0">
+              <Breadcrumb items={[{ label: t('home.workspace'), onClick: onOpenWorkbenchHome }, { label: t('home.title') }]} />
             </nav>
             <span className="flex-1" />
             {!mapOn && (
@@ -524,8 +531,8 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
                 <input
                   value={query}
                   onChange={event => { setQuery(event.target.value); setEditingRel(null); clearSelection(); }}
-                  placeholder="搜索主题"
-                  aria-label="搜索主题"
+                  placeholder={t('assign.search')}
+                  aria-label={t('assign.search')}
                   className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
                 />
               </label>
@@ -539,13 +546,14 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
               onReset={display.reset}
             />
             <TopicsMapToggle on={mapOn} onToggle={() => { setMapOn(on => !on); setEditingRel(null); clearSelection(); }} />
+            {/* i18n-exception: 状态是落盘的 frontmatter 值 */}
             <Button disabled={!root} onClick={() => setCreating('未解答')} className="h-7 gap-1.5 px-3 text-xs">
-              <Plus className="size-3" />新建主题
+              <Plus className="size-3" />{t('newTopic')}
             </Button>
           </div>
 
           {!root ? (
-            <WikiRootPrompt hint="选择知识库目录后，这里会列出你的学习主题。" />
+            <WikiRootPrompt hint={t('home.rootHint')} />
           ) : mapOn ? (
             <div data-testid="topics-map" className="h-[calc(100vh-180px)] min-h-[540px] overflow-hidden rounded-xl border border-border bg-background p-3">
               <div ref={setMapContainer} className="h-full" />
@@ -611,6 +619,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
 
       <NewTopicDialog
         open={creating !== null}
+        // i18n-exception: 状态是落盘的 frontmatter 值
         initialStatus={creating ?? '未解答'}
         onOpenChange={open => { if (!open) setCreating(null); }}
         onCreate={createTopic}

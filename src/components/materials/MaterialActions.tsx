@@ -10,6 +10,8 @@ import { cn } from '@/lib/utils';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { useTranslation } from 'react-i18next';
+import i18n from '@/i18n';
 
 /** .btn.sm.ghost */
 export const BTN_SM_GHOST = 'h-7 rounded-md px-2.5 text-xs text-foreground/70 hover:bg-muted hover:text-foreground';
@@ -34,11 +36,11 @@ async function copyBookId(id: string) {
       document.execCommand('copy');
       ta.remove();
     } catch {
-      toast.error('复制失败，请手动记录书籍 ID');
+      toast.error(i18n.t('materials:actions.copyIdFailed'));
       return;
     }
   }
-  toast.success('已复制书籍 ID');
+  toast.success(i18n.t('materials:actions.copiedId'));
 }
 
 export function MaterialMenu({ bookId, title, onOpenSettings, onAssign, onDelete, className }: {
@@ -50,11 +52,12 @@ export function MaterialMenu({ bookId, title, onOpenSettings, onAssign, onDelete
   onDelete: () => void;
   className?: string;
 }) {
+  const { t } = useTranslation('materials');
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        aria-label={`更多操作：${title}`}
-        title="更多"
+        aria-label={t('actions.moreFor', { title })}
+        title={t('actions.more')}
         className={cn(
           'flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
           className,
@@ -66,21 +69,21 @@ export function MaterialMenu({ bookId, title, onOpenSettings, onAssign, onDelete
         {onOpenSettings && (
           <DropdownMenuItem className={MENU_ITEM} onClick={onOpenSettings}>
             <Settings2 className="size-3" />
-            <span className="flex-1">阅读设置</span>
+            <span className="flex-1">{t('actions.readingSettings')}</span>
           </DropdownMenuItem>
         )}
         <DropdownMenuItem className={MENU_ITEM} onClick={onAssign}>
           <FolderPlus className="size-3" />
-          <span className="flex-1">放进主题…</span>
+          <span className="flex-1">{t('actions.assignTopic')}</span>
         </DropdownMenuItem>
         <DropdownMenuItem className={MENU_ITEM} onClick={() => void copyBookId(bookId)}>
           <Copy className="size-3" />
-          <span className="flex-1">复制 ID</span>
+          <span className="flex-1">{t('actions.copyId')}</span>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" className={MENU_ITEM} onClick={onDelete}>
           <Trash2 className="size-3" />
-          <span className="flex-1">删除资料</span>
+          <span className="flex-1">{t('actions.delete')}</span>
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

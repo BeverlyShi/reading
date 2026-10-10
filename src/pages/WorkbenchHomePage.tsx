@@ -22,6 +22,7 @@ import { RecentSection } from '@/components/workbench/RecentSection';
 import { TodoSection } from '@/components/workbench/TodoSection';
 import { TopicIntroDialog } from '@/components/workbench/TopicIntroDialog';
 import { Button } from '@/components/ui/button';
+import { useTranslation } from 'react-i18next';
 
 export function WorkbenchHomePage({ onOpenPage, onOpenBook, onOpenTopic }: {
   /** 打开一页 wiki（输出文档也给 rel，App 按 rel 分发） */
@@ -31,6 +32,7 @@ export function WorkbenchHomePage({ onOpenPage, onOpenBook, onOpenTopic }: {
   /** 待办上的主题标签：进主题页，返回回到这一屏 */
   onOpenTopic: (rel: string) => void;
 }) {
+  const { t } = useTranslation('workbench');
   const { root } = useWikiTree();
   /** 页头右侧「主题介绍」：编辑 wiki 根的 主题介绍.md */
   const [introOpen, setIntroOpen] = useState(false);
@@ -49,10 +51,10 @@ export function WorkbenchHomePage({ onOpenPage, onOpenBook, onOpenTopic }: {
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="mx-auto w-full max-w-[1040px] px-8 pb-10">
           <div data-tauri-drag-region="deep" className="flex min-h-9 items-center justify-between">
-            <Breadcrumb items={[{ label: '工作台' }, { label: '概览' }]} />
+            <Breadcrumb items={[{ label: t('home.workspace') }, { label: t('home.overview') }]} />
             {root && (
               <Button variant="ghost" className="h-7 gap-1.5 px-2 text-xs text-foreground/70" onClick={() => setIntroOpen(true)}>
-                <BookText className="size-3" />主题介绍
+                <BookText className="size-3" />{t('topicIntro.title')}
               </Button>
             )}
           </div>

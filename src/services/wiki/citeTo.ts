@@ -11,6 +11,7 @@
 
 import type { JSONContent } from '@tiptap/react';
 import { toast } from 'sonner';
+import i18n from '@/i18n';
 import { createTopicOutput } from '@/services/topics/createOutput';
 import { docToMarkdown } from '@/services/wiki/markdownRoundtrip';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
@@ -38,11 +39,11 @@ export function citeIntoSession(node: JSONContent, sourceRel?: string): boolean 
   const { session, finish } = useCiteStore.getState();
   if (!session) return false;
   if (sourceRel && sourceRel === session.targetRel) {
-    toast('不能引用正在写的这一篇');
+    toast(i18n.t('editor:cite.selfReference'));
     return true;
   }
   if (!session.insert(node)) {
-    toast.error('没插进去：那篇总结已经关掉了');
+    toast.error(i18n.t('editor:cite.targetClosed'));
     finish();
   }
   return true;
@@ -65,7 +66,7 @@ export async function appendCiteToPage(rel: string, node: JSONContent): Promise<
     return;
   }
   const root = useWikiStore.getState().root;
-  if (!root) throw new Error('请先在知识库里设置目录');
+  if (!root) throw new Error(i18n.t('editor:cite.noWikiRoot'));
   const current = await readFile(root, rel);
   // 追加前确保以空行结束：不然引用块会粘到上一段上
   const content = `${current.replace(/\s*$/, '')}\n\n${nodeMarkdown(node)}\n`;
@@ -78,10 +79,10 @@ export async function appendCiteToPage(rel: string, node: JSONContent): Promise<
 /** 在这个主题下新建一篇总结、以这块引用开头；返回新总结的 rel */
 export async function createSummaryWithCite(topicRel: string, node: JSONContent): Promise<string> {
   const root = useWikiStore.getState().root;
-  if (!root) throw new Error('请先在知识库里设置目录');
+  if (!root) throw new Error(i18n.t('editor:cite.noWikiRoot'));
   const index = useWikiIndexStore.getState().index;
   const topic = index.byRel.get(topicRel);
-  if (!topic) throw new Error('找不到这个主题');
+  if (!topic) throw new Error(i18n.t('editor:cite.topicNotFound'));
   const taken = [...index.byRel.keys(), ...(useWikiStore.getState().tree ?? []).map(entry => entry.relPath)];
   const rel = await createTopicOutput(root, topic.title, taken, { body: `${nodeMarkdown(node)}\n` });
   await useWikiStore.getState().refreshTree();

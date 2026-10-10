@@ -9,6 +9,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { splitFrontmatter } from '@/services/wiki/frontmatter';
 import { formatMonthDayFromMs, type WikiNameIndex } from '@/services/wiki/pageView';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
@@ -41,6 +42,7 @@ export function PeekColumn({ rel, page, names, className, readOnly = false, onFo
   /** 定位完回调一次：锚点用完就清，这一页之后重建（存盘重载、审查完）才不会又滚一遍 */
   onLocated?: () => void;
 }) {
+  const { t } = useTranslation('page');
   const doc = useWikiDocument(rel);
   const { content, draft, setDraft, loading, error, editorKey, editable, review, saveState } = doc;
   const body = useMemo(() => splitFrontmatter(content).body, [content]);
@@ -61,7 +63,7 @@ export function PeekColumn({ rel, page, names, className, readOnly = false, onFo
       bodyClassName="px-6 pt-4 pb-6"
     >
       {!page ? (
-        <div className="text-[11px] text-muted-foreground">库中没有这个页面</div>
+        <div className="text-[11px] text-muted-foreground">{t('peek.missing')}</div>
       ) : (
         <>
           <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
@@ -69,17 +71,17 @@ export function PeekColumn({ rel, page, names, className, readOnly = false, onFo
             <span className={typeDotClass(page.type)} />
             <span className="min-w-0 truncate">
               {type?.label} ·{' '}
-              <span className={cn(saveState === 'error' && 'text-danger')} title="自动保存：停笔即落盘，稍后记入 git">
+              <span className={cn(saveState === 'error' && 'text-danger')} title={t('autosaveTitle')}>
                 {SAVE_LABEL[saveState]}
               </span>
-              {updated ? ` · ${updated}更新` : ''}
+              {updated ? ` · ${t('updatedAt', { date: updated })}` : ''}
             </span>
           </div>
           <div className="mt-3">
             {loading ? (
-              <div className="text-[11px] text-muted-foreground">加载中…</div>
+              <div className="text-[11px] text-muted-foreground">{t('loading')}</div>
             ) : error ? (
-              <div className="text-[11px] text-danger">读取失败</div>
+              <div className="text-[11px] text-danger">{t('readFailed')}</div>
             ) : (
               <>
                 {doc.externalChange && (

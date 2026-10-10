@@ -1,4 +1,5 @@
 import { useId, type PointerEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { RelationMapNode, RelationMapNodeType } from '@/services/wiki/relationMapTypes';
 import { mapCategoryOf, type MapCategoryKey } from './wikiVisuals';
 import { GRAPH_MINOR_NODE_SIZE, GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH } from '@/services/wiki/graphNodeMetrics';
@@ -77,6 +78,7 @@ export function MapCategorySwatch({ category, on }: { category: MapCategoryKey; 
 
 /** 图例只讲三档，不再逐一列六种形状 */
 export function MapLegend({ className = '' }: { className?: string }) {
+  const { t } = useTranslation('map');
   const item = (label: string, shapes: RelationMapNodeType[]) => (
     <span key={label} className="flex items-center gap-1">
       <svg aria-hidden="true" className="h-2.5 shrink-0" style={{ width: shapes.length * 12 }} viewBox={`-9 -17 ${shapes.length * 18} 18`}>
@@ -86,10 +88,10 @@ export function MapLegend({ className = '' }: { className?: string }) {
     </span>
   );
   return (
-    <div aria-label="图例" className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground ${className}`}>
-      {item('原文', ['book'])}
-      {item('总结 · 摘录', ['output', 'excerpt'])}
-      {item('概念 · 实体', ['concept', 'entity'])}
+    <div aria-label={t('legend.label')} className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground ${className}`}>
+      {item(t('legend.book'), ['book'])}
+      {item(t('legend.summaryExcerpt'), ['output', 'excerpt'])}
+      {item(t('legend.conceptEntity'), ['concept', 'entity'])}
     </div>
   );
 }
@@ -163,6 +165,7 @@ export function GraphNodeGlyph({ node, x, y, focused, previewed, cited, labelVis
   onPointerEnter?: () => void;
   onPointerLeave?: () => void;
 }) {
+  const { t } = useTranslation('map');
   const clipId = useId();
   const label = mapCategoryOf(node.type).label;
   const radius = RADIUS[node.type];
@@ -188,7 +191,7 @@ export function GraphNodeGlyph({ node, x, y, focused, previewed, cited, labelVis
       transform={`translate(${x} ${y})`}
       role={interactive ? 'button' : undefined}
       tabIndex={interactive ? 0 : undefined}
-      aria-label={`${label}：${node.title}${node.available ? '' : '，原书不可用'}`}
+      aria-label={t(node.available ? 'node.label' : 'node.labelUnavailable', { type: label, title: node.title })}
       opacity={dimmed ? 0.25 : node.available ? 1 : 0.55}
       className={interactive ? 'cursor-pointer outline-none focus-visible:[&>rect[data-focus]]:stroke-primary' : undefined}
       onClick={onClick}
@@ -204,7 +207,7 @@ export function GraphNodeGlyph({ node, x, y, focused, previewed, cited, labelVis
         }
       }}
     >
-      <title>{`${label}：${node.title}${node.summary ? `\n${node.summary}` : ''}${node.available ? '' : '\n原书已不可用'}`}</title>
+      <title>{`${t('node.label', { type: label, title: node.title })}${node.summary ? `\n${node.summary}` : ''}${node.available ? '' : `\n${t('node.bookGone')}`}`}</title>
       <rect data-focus x={hit.x} y={hit.y} width={hit.width} height={hit.height} rx={5} fill="transparent" stroke="transparent" />
       {/* design-token-exception: 预览圈的 SVG 描边，不是 lucide 图标 */}
       {previewed && !focused && <circle data-preview-ring cx={0} cy={-8} r={radius + 4} fill="none" stroke={INK[400]} strokeWidth={1} />}

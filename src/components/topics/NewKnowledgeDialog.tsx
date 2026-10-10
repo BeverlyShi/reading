@@ -19,6 +19,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { BTN_SM_QUIET } from '@/components/materials/MaterialActions';
 import { BTN, DIALOG, FOOT, GHOST, SUB, TITLE } from './TopicDialogs';
 import { truncateTitle } from './topicVisuals';
+import { Trans, useTranslation } from 'react-i18next';
 
 export interface NewKnowledgeTarget {
   kind: KnowledgeKind;
@@ -27,7 +28,7 @@ export interface NewKnowledgeTarget {
 }
 
 const KIND_ICON = { concept: Lightbulb, entity: User } as const;
-const EXAMPLE: Record<KnowledgeKind, string> = { concept: '上下文工程', entity: 'Anthropic' };
+const EXAMPLE_KEY = { concept: 'newKnowledge.exampleConcept', entity: 'newKnowledge.exampleEntity' } as const;
 
 export function NewKnowledgeDialog({ target, index, extraTitles, busy = false, onCancel, onCreate, onAttach, onOpen }: {
   /** 在哪份资料下建哪一类；null = 不开 */
@@ -74,14 +75,15 @@ function NewKnowledgeBody({ target, index, extraTitles, busy, onCancel, onCreate
   onAttach: (rel: string) => void;
   onOpen: (rel: string) => void;
 }) {
+  const { t } = useTranslation('topics');
   const { kind, bookId, bookTitle } = target;
   const label = KNOWLEDGE_LABEL[kind];
   const Icon = KIND_ICON[kind];
   const [name, setName] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    const t = setTimeout(() => inputRef.current?.focus(), 0);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => inputRef.current?.focus(), 0);
+    return () => clearTimeout(timer);
   }, []);
 
   const usage = useMemo(() => buildKnowledgeUsage(index), [index]);
@@ -94,14 +96,14 @@ function NewKnowledgeBody({ target, index, extraTitles, busy, onCancel, onCreate
 
   const primary = (() => {
     const { state, hit } = check;
-    if (state === 'new') return { label: '新建', run: () => onCreate(check.name) };
-    if (state === 'exists' && hit) return { label: '挂到这份资料下', run: () => onAttach(hit.rel) };
-    if (state === 'attached' && hit) return { label: '打开', run: () => onOpen(hit.rel) };
+    if (state === 'new') return { label: t('newKnowledge.create'), run: () => onCreate(check.name) };
+    if (state === 'exists' && hit) return { label: t('newKnowledge.attachHere'), run: () => onAttach(hit.rel) };
+    if (state === 'attached' && hit) return { label: t('open'), run: () => onOpen(hit.rel) };
     return null;
   })();
   const submit = () => { if (primary && !busy) primary.run(); };
 
-  const inUse = (page: WikiPage) => ((usage.get(page.rel)?.length ?? 0) > 0 ? '已在用' : null);
+  const inUse = (page: WikiPage) => ((usage.get(page.rel)?.length ?? 0) > 0 ? t('newKnowledge.inUse') : null);
   const row = (page: WikiPage, tail: ReactNode) => (
     <div key={page.rel} role="group" aria-label={page.title} className="flex min-h-9 items-center gap-2.5 rounded-md px-2 py-1.5 text-xs">
       <Icon aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
@@ -115,11 +117,11 @@ function NewKnowledgeBody({ target, index, extraTitles, busy, onCancel, onCreate
 
   return (
     <DialogContent showCloseButton={false} className={cn(DIALOG, 'flex max-h-[80vh] w-[460px] max-w-[calc(100%-2rem)] flex-col')}>
-      <DialogTitle className={TITLE}>新建{label}</DialogTitle>
+      <DialogTitle className={TITLE}>{t('newKnowledge.title', { label })}</DialogTitle>
       <DialogDescription className={SUB}>
-        挂到「{truncateTitle(bookTitle, 30)}」下。
-        {topicCount > 1 && <>这份资料在 <b>{topicCount} 个主题</b>里，新{label}会同时出现在这些主题。</>}
-        {topicCount === 0 && '这份资料还没放进主题。'}
+        {t('newKnowledge.attachTo', { title: truncateTitle(bookTitle, 30) })}
+        {topicCount > 1 && <Trans t={t} i18nKey="newKnowledge.inTopics" count={topicCount} values={{ label }} components={{ b: <b /> }} />}
+        {topicCount === 0 && t('newKnowledge.noTopic')}
       </DialogDescription>
       <div className="px-5 pb-3">
         <label className="flex h-9 w-full items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-muted-foreground">
@@ -127,8 +129,8 @@ function NewKnowledgeBody({ target, index, extraTitles, busy, onCancel, onCreate
           <input
             ref={inputRef}
             value={name}
-            placeholder={`${label}名，比如：${EXAMPLE[kind]}`}
-            aria-label={`${label}名`}
+            placeholder={t('newKnowledge.placeholder', { label, example: t(EXAMPLE_KEY[kind]) })}
+            aria-label={t('newKnowledge.nameLabel', { label })}
             onChange={event => setName(event.target.value)}
             onKeyDown={event => {
               if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); }
@@ -150,22 +152,22 @@ function NewKnowledgeBody({ target, index, extraTitles, busy, onCancel, onCreate
       </div>
       {hasList && (
         <div className="max-h-[220px] min-h-0 overflow-auto px-3 pb-2">
-          {check.hit && <>{caption('库里已有')}{row(check.hit, null)}</>}
+          {check.hit && <>{caption(t('newKnowledge.existing'))}{row(check.hit, null)}</>}
           {similar.length > 0 && (
             <>
-              {caption(`相近的${label}`)}
+              {caption(t('newKnowledge.similar', { label }))}
               {similar.map(({ page, attached }) => row(page, attached ? (
-                <span className="shrink-0 text-[11px] text-muted-foreground">已挂在这里</span>
+                <span className="shrink-0 text-[11px] text-muted-foreground">{t('newKnowledge.attachedHere')}</span>
               ) : (
-                <Button variant="ghost" className={BTN_SM_QUIET} disabled={busy} onClick={() => onAttach(page.rel)}>挂过来</Button>
+                <Button variant="ghost" className={BTN_SM_QUIET} disabled={busy} onClick={() => onAttach(page.rel)}>{t('newKnowledge.attach')}</Button>
               )))}
             </>
           )}
         </div>
       )}
       <div className={FOOT}>
-        <Button variant="ghost" className={GHOST} onClick={onCancel}>取消</Button>
-        <Button className={BTN} disabled={!primary || busy} onClick={submit}>{primary?.label ?? '新建'}</Button>
+        <Button variant="ghost" className={GHOST} onClick={onCancel}>{t('cancel')}</Button>
+        <Button className={BTN} disabled={!primary || busy} onClick={submit}>{primary?.label ?? t('newKnowledge.create')}</Button>
       </div>
     </DialogContent>
   );

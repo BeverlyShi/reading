@@ -5,6 +5,7 @@ import type { WikiIndex } from '@/services/wiki/wikiIndex';
 import { useBookStore } from '@/stores/bookStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
+import i18n from '@/i18n';
 
 /** 原书批量读取与索引完整性：读不到不能被当成用户删除了内容。 */
 export function useRelationMap(index: WikiIndex) {
@@ -25,7 +26,7 @@ export function useRelationMap(index: WikiIndex) {
     getBookDigests(ids).then(values => {
       if (alive) setBooks({ key, values, error: null });
     }).catch(() => {
-      if (alive) setBooks({ key, values: [], error: '原书信息读取失败，请重新打开地图重试' });
+      if (alive) setBooks({ key, values: [], error: i18n.t('map:relationMap.booksFailed') });
     });
     return () => { alive = false; };
   }, [key, ids, library]);
@@ -36,7 +37,7 @@ export function useRelationMap(index: WikiIndex) {
     // 书名读完了才把书库里已删掉的原文从图上拿掉（读的过程中所有书都像「不可用」）
     : buildRelationMap(index, books.key === key ? books.values : [], { dropMissingBooks: books.key === key && !books.error }),
   [index, books, key, root, indexedRoot]);
-  const error = indexError || (index.readFailures.length > 0 ? '部分知识页读取失败，地图暂不完整，已保留原位置' : null)
+  const error = indexError || (index.readFailures.length > 0 ? i18n.t('map:relationMap.partialRead') : null)
     || (books.key === key ? books.error : null);
   return {
     graph,

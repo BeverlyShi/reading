@@ -6,6 +6,7 @@
  * 根目录记在既有 settings 表（key: wiki_root），与其他偏好同一条通道。
  */
 
+import i18n from '@/i18n';
 import { getDb } from '@/services/db';
 import { isTauri } from '@/services/env';
 
@@ -88,7 +89,7 @@ export async function seedWiki(root: string): Promise<void> {
 
 /** 弹目录选择器 → 记住根 → 幂等播种骨架。用户取消返回 null。 */
 export async function pickWikiRoot(): Promise<string | null> {
-  if (!isTauri()) throw new Error('wiki 仅桌面版支持');
+  if (!isTauri()) throw new Error(i18n.t('editor:wikiService.desktopOnly'));
   const { open } = await import('@tauri-apps/plugin-dialog');
   const picked = await open({ directory: true, multiple: false });
   if (!picked) return null;
@@ -108,7 +109,7 @@ export async function listTree(root: string): Promise<WikiEntry[]> {
 }
 
 export async function readFile(root: string, rel: string): Promise<string> {
-  if (!validateWikiRel(rel)) throw new Error('wiki 路径非法');
+  if (!validateWikiRel(rel)) throw new Error(i18n.t('editor:wikiService.invalidPath'));
   const { invoke } = await import('@tauri-apps/api/core');
   return await invoke<string>('wiki_read_file', { root, rel });
 }
@@ -125,7 +126,7 @@ export async function writeFile(
   content: string,
   opts?: { commit?: boolean },
 ): Promise<void> {
-  if (!validateWikiRel(rel)) throw new Error('wiki 路径非法');
+  if (!validateWikiRel(rel)) throw new Error(i18n.t('editor:wikiService.invalidPath'));
   const { invoke } = await import('@tauri-apps/api/core');
   await invoke('wiki_write_file', { root, rel, content, commit: opts?.commit ?? true });
 }
@@ -158,14 +159,14 @@ export async function ensureDir(root: string, dir: string): Promise<void> {
 }
 
 export async function createFile(root: string, rel: string, content: string): Promise<void> {
-  if (!validateWikiRel(rel)) throw new Error('wiki 路径非法');
+  if (!validateWikiRel(rel)) throw new Error(i18n.t('editor:wikiService.invalidPath'));
   const { invoke } = await import('@tauri-apps/api/core');
   await invoke('wiki_create_file', { root, rel, content });
 }
 
 /** 删除页面并提交一次 git（Rust 侧 git 失败静默降级） */
 export async function deleteFile(root: string, rel: string): Promise<void> {
-  if (!validateWikiRel(rel)) throw new Error('wiki 路径非法');
+  if (!validateWikiRel(rel)) throw new Error(i18n.t('editor:wikiService.invalidPath'));
   const { invoke } = await import('@tauri-apps/api/core');
   await invoke('wiki_delete_file', { root, rel });
 }

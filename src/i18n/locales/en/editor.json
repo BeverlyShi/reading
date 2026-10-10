@@ -1,1 +1,325 @@
-{}
+{
+  "common": {
+    "close": "Close",
+    "undo": "Undo",
+    "delete": "Delete",
+    "loading": "Loading…",
+    "saved": "Saved",
+    "unsaved": "Unsaved",
+    "saving": "Saving",
+    "saveFailed": "Save failed",
+    "noWikiRoot": "No wiki folder selected",
+    "readFailed": "Couldn't read the file",
+    "topicReadFailed": "Couldn't read the topic"
+  },
+  "bookCitation": {
+    "unavailable": "Book is unavailable",
+    "source": "Source",
+    "titleWithPosition": "{{name}} · Go to source",
+    "sourceExcerptPosition": "Source · Excerpt location",
+    "book": "Book",
+    "clickToPosition": "Click to go to the excerpt in the source",
+    "clickToOpen": "Click to open the source"
+  },
+  "cite": {
+    "view": "View",
+    "failed": "Couldn't add the reference. Try again.",
+    "addedTo": "Added to “{{title}}”",
+    "newSummaryTitle": "New summary",
+    "createdAndCited": "Created “{{title}}” with the reference",
+    "menuLabel": "Reference in",
+    "toTopicSummary": "Reference in a summary of this topic",
+    "toSummary": "Reference in a summary",
+    "recent": "Recent",
+    "noSummaries": "No summaries yet",
+    "newSummaryAndCite": "New summary with this reference",
+    "selfReference": "You can't reference the doc you're writing",
+    "targetClosed": "Couldn't insert: that summary was closed",
+    "noWikiRoot": "Set a folder for your wiki first",
+    "topicNotFound": "Topic not found"
+  },
+  "citeDialog": {
+    "title": "Reference",
+    "searchPlaceholder": "Search sources, summaries, concepts, entities",
+    "noMatch": "No matching pages",
+    "hint": "Pick one to open it on the right, then select text to reference it"
+  },
+  "avatars": {
+    "both": "Edited by you and AI",
+    "user": "Edited by you",
+    "ai": "Edited by AI"
+  },
+  "bubble": {
+    "cite": "Reference",
+    "bold": "Bold",
+    "italic": "Italic",
+    "link": "Link"
+  },
+  "media": {
+    "deleted": {
+      "image": "Image deleted",
+      "math": "Equation deleted"
+    },
+    "deleteTitle": "Delete (⌘Z to undo)"
+  },
+  "feedCitation": {
+    "deleted": "This item was deleted",
+    "unknownFeed": "Unknown feed"
+  },
+  "module": {
+    "startTimeout": "The module didn't start. Check the code or reload.",
+    "loadFailed": "Couldn't load the module",
+    "loading": "Loading module…",
+    "reload": "Reload",
+    "invalidCode": "Invalid module code",
+    "drag": "Drag module",
+    "titleLabel": "Module title",
+    "finishTextEditing": "Done editing text",
+    "editText": "Edit text",
+    "editCode": "Edit code",
+    "delete": "Delete module",
+    "layout": "Module layout",
+    "layoutBlock": "Full line",
+    "layoutLeft": "Float left",
+    "layoutRight": "Float right",
+    "width": "Width",
+    "widthLabel": "Module width",
+    "textEditingHint": "Click text inside the dashed outlines to edit it. Changes save automatically, and the module becomes interactive again when you're done.",
+    "codeFormat": "Code format",
+    "pasteHint": "Paste code, then click Show",
+    "code": "Module code",
+    "reactPlaceholder": "import { Button } from \"@/components/ui/button\"\n\nexport function Pattern() {\n  return <Button>Click me</Button>\n}",
+    "htmlPlaceholder": "Paste HTML with its styles and scripts…",
+    "fillExample": "Use example",
+    "preparing": "Preparing…",
+    "show": "Show",
+    "empty": "No module code yet",
+    "codeTooLarge": "Module code can't exceed 512 KB",
+    "virtualFile": "custom-module.tsx",
+    "htmlTooLarge": "Module HTML can't exceed 512 KB",
+    "externalScripts": "External scripts and module imports aren't supported. Use self-contained HTML and plain JavaScript.",
+    "inlineHandlers": "Inline event handlers aren't supported. Use addEventListener instead.",
+    "invalid": {
+      "version": "Unsupported interactive module version",
+      "format": "Unsupported module code format",
+      "html": "Interactive module HTML is too large",
+      "title": "Invalid interactive module title",
+      "state": "Interactive module state must be a valid JSON object (up to 64 KB)",
+      "texts": "Module text must be a dictionary of strings (up to 64 KB)",
+      "layout": "Unsupported interactive module layout",
+      "width": "Interactive module width must be between 25 and 100"
+    }
+  },
+  "outputCitations": {
+    "label": "Referenced by topic summaries"
+  },
+  "selectionBar": {
+    "label": "Selection tools",
+    "cite": "Reference",
+    "copy": "Copy"
+  },
+  "review": {
+    "kind": {
+      "rewritten": "Rewritten",
+      "added": "Added",
+      "removed": "Removed"
+    },
+    "frontmatterUpdated": "Page metadata updated",
+    "collapse": "Collapse",
+    "expand": "Expand",
+    "before": "Before",
+    "after": "After",
+    "formatUpdated": "Formatting or attributes updated",
+    "accept": "✓ Keep",
+    "revert": "✗ Revert",
+    "neverReviewed": "This page has never been reviewed",
+    "markSeen": "Mark as reviewed",
+    "dirty": "Unreviewed changes · Review them before editing",
+    "acceptAllTitle": "Mark everything as reviewed without changing the file",
+    "acceptAll": "Keep all",
+    "collapseNotes": "Hide notes",
+    "expandNotes": "Show notes",
+    "banner": "Some pages have unreviewed changes",
+    "citeBlocked": "This page has unreviewed changes. Review them before referencing it with a citation.",
+    "keepFailed": "Couldn't keep the change. Try again.",
+    "revertFailed": "Couldn't revert the change. Try again.",
+    "markFailed": "Couldn't mark as reviewed. Try again."
+  },
+  "table": {
+    "addRowBefore": "Add row above",
+    "addRowAfter": "Add row below",
+    "addColumnBefore": "Add column left",
+    "addColumnAfter": "Add column right",
+    "clearCells": "Clear contents",
+    "deleteRow": "Delete row",
+    "deleteColumn": "Delete column",
+    "deleteTable": "Delete table",
+    "toolbar": "Table toolbar",
+    "selectTable": "Select table",
+    "selectTableTitle": "Select the whole table, then press ⌫ to delete it",
+    "selectColumn": "Select column {{n}}",
+    "selectColumnTitle": "Select this column. Hold ⇧ and click another column to select several.",
+    "selectFirstRow": "Select first row",
+    "selectRow": "Select row {{n}}",
+    "selectRowTitle": "Select this row. Hold ⇧ and click another row to select several.",
+    "appendRow": "Add row",
+    "tableDeleted": "Table deleted",
+    "rowDeleted": "Row deleted",
+    "columnDeleted": "Column deleted"
+  },
+  "editor": {
+    "modulePasteBlocked": "Interactive modules only work in topics. Paste into a topic's body instead.",
+    "citationWriteBackFailed": "Couldn't save the citation back to the source page",
+    "pastedWithBookCitation": "Pasted with a source citation",
+    "pastedWithCitation": "Pasted with a citation",
+    "placeholder": "Write something…",
+    "nothingToCite": "The selection has no paragraphs that can be referenced"
+  },
+  "image": {
+    "unavailable": "Image can't be displayed",
+    "unavailableNamed": "Image can't be displayed: {{alt}}",
+    "loading": "Loading image…"
+  },
+  "link": {
+    "sourcePageMissing": "Source page doesn't exist",
+    "feedSource": "Feed item",
+    "readBook": "Read the book",
+    "pageMissing": "This page doesn't exist yet",
+    "sourceBlockDeleted": "Source paragraph was deleted",
+    "readSource": "Read “{{title}}”",
+    "openSource": "Open source",
+    "removeCitation": "Remove citation"
+  },
+  "readingView": {
+    "relatedConcepts": "Related concepts",
+    "clickToRename": "Click to rename",
+    "edited": "Edited {{time}}",
+    "updated": "Updated {{date}}",
+    "created": "Created {{date}}",
+    "mergedFrom": "Merged from: ",
+    "conflicts": "Unresolved conflicts with other pages",
+    "saveFailedRetry": "Save failed. Try again, then click Done.",
+    "savedShared_one": "Saved. {{count}} topic now shows the new version.",
+    "savedShared_other": "Saved. All {{count}} topics now show the new version."
+  },
+  "slash": {
+    "items": {
+      "paragraph": {
+        "title": "Text",
+        "description": "Plain paragraph"
+      },
+      "heading2": {
+        "title": "Heading 2",
+        "description": "Second-level heading"
+      },
+      "heading3": {
+        "title": "Heading 3",
+        "description": "Third-level heading"
+      },
+      "horizontalRule": {
+        "title": "Divider",
+        "description": "A horizontal line between sections"
+      },
+      "bulletList": {
+        "title": "Bulleted list",
+        "description": "A list with bullets"
+      },
+      "orderedList": {
+        "title": "Numbered list",
+        "description": "A list with numbers"
+      },
+      "taskList": {
+        "title": "To-do list",
+        "description": "A checklist you can tick off"
+      },
+      "codeBlock": {
+        "title": "Code block",
+        "description": "Code in a monospace font"
+      },
+      "table": {
+        "title": "Table",
+        "description": "Three rows and three columns, with a header"
+      },
+      "image": {
+        "title": "Image",
+        "description": "Insert by path or URL"
+      },
+      "mathBlock": {
+        "title": "Equation block",
+        "description": "A LaTeX equation on its own line"
+      },
+      "interactiveModule": {
+        "title": "Custom module",
+        "description": "Embed interactive content made by AI"
+      },
+      "cite": {
+        "title": "Reference",
+        "description": "Quote a passage from a source, summary, or concept, with a citation"
+      },
+      "wikiLink": {
+        "title": "Link to page",
+        "description": "Insert `[[`, then pick a page"
+      },
+      "blockquote": {
+        "title": "Quote",
+        "description": "Format a passage as a quote"
+      }
+    },
+    "groups": {
+      "text": "Text",
+      "list": "Lists",
+      "block": "Blocks",
+      "relation": "Links"
+    },
+    "label": "Insert content",
+    "filterHint": "Type to filter",
+    "empty": "No matches. Try a different keyword.",
+    "select": "Select",
+    "insert": "Insert",
+    "imagePrompt": "Image path or URL, press Enter to insert"
+  },
+  "math": {
+    "doubleClickToEdit": "Double-click to edit the equation"
+  },
+  "excerpt": {
+    "bookGone": "This source is no longer in your library",
+    "from": "From ",
+    "quotedTitle": "“{{title}}”",
+    "paragraph": " · Paragraph {{n}}"
+  },
+  "wikiLink": {
+    "kind": {
+      "book": "Source",
+      "summary": "Summary",
+      "concept": "Concept",
+      "entity": "Entity",
+      "topic": "Topic",
+      "excerpt": "Excerpt"
+    },
+    "detailIn": "{{kind}} · {{where}}",
+    "excerptOf": "Excerpt · “{{title}}”",
+    "thisTopicNamed": "This topic · {{title}}",
+    "recent": "Recent",
+    "thisTopic": "This topic",
+    "wholeLibrary": "Whole wiki",
+    "format": {
+      "article": "Web article",
+      "pdf": "PDF",
+      "epub": "EPUB"
+    },
+    "menuLabel": "Insert reference",
+    "noMatch": "No matches",
+    "hint": "↑↓ Select   ↵ Insert   Esc Close"
+  },
+  "outputDoc": {
+    "inserted": "Inserted into the body",
+    "renameFailed": "Couldn't rename. A topic summary with this name may already exist.",
+    "back": "Back",
+    "titleHint": "The summary title is its file name. Changing it renames the file on disk.",
+    "autoSaveHint": "Autosave: saved to disk when you pause typing, committed to git later"
+  },
+  "wikiService": {
+    "desktopOnly": "The wiki is only available in the desktop app",
+    "invalidPath": "Invalid wiki path"
+  }
+}

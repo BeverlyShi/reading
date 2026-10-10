@@ -30,6 +30,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { JSONContent } from '@tiptap/react';
+import i18n from '@/i18n';
 import { setQuestionBookIds, setQuestionStatus, splitFrontmatter, type QuestionStatus } from '@/services/wiki/frontmatter';
 import { parseNativeTopic, serializeNativeTopic } from '@/services/wiki/nativeTopic';
 import { migrateTopicMarkdown, validateTopicDoc } from '@/services/wiki/topicDocument';
@@ -54,12 +55,12 @@ export function splitEditable(text: string): { head: string; body: string; tail:
   return { head, body: body.slice(0, body.length - tail.length), tail };
 }
 
-/** 那行保存状态：只报，不请用户动手 */
+/** 那行保存状态：只报，不请用户动手（取值时才翻，切语言跟着换） */
 export const SAVE_LABEL: Record<WikiSaveState, string> = {
-  saved: '已保存',
-  pending: '未保存',
-  saving: '保存中',
-  error: '保存失败',
+  get saved() { return i18n.t('editor:common.saved'); },
+  get pending() { return i18n.t('editor:common.unsaved'); },
+  get saving() { return i18n.t('editor:common.saving'); },
+  get error() { return i18n.t('editor:common.saveFailed'); },
 };
 
 export interface WikiDocument {
@@ -233,7 +234,7 @@ export function useWikiDocument(rel: string): WikiDocument {
   // 换文件（rel 变）= 整页重读。上一页欠着的落盘由 useWikiAutoSave 的 flush 负责
   useEffect(() => {
     let alive = true;
-    if (!root) { setLoading(false); setError('尚未选择 Wiki 目录'); return; }
+    if (!root) { setLoading(false); setError(i18n.t('editor:common.noWikiRoot')); return; }
     setLoading(true);
     setError(null);
     readFile(root, rel)
@@ -244,7 +245,7 @@ export function useWikiDocument(rel: string): WikiDocument {
       })
       .catch((e: unknown) => {
         if (!alive) return;
-        setError(e instanceof Error ? e.message : '读取失败');
+        setError(e instanceof Error ? e.message : i18n.t('editor:common.readFailed'));
       })
       .finally(() => { if (alive) setLoading(false); });
     setPendingBookIds(null);
@@ -269,7 +270,7 @@ export function useWikiDocument(rel: string): WikiDocument {
           setError(null);
         })
         .catch((e: unknown) => {
-          if (alive && isTopic) setError(e instanceof Error ? e.message : '主题读取失败');
+          if (alive && isTopic) setError(e instanceof Error ? e.message : i18n.t('editor:common.topicReadFailed'));
         });
     };
     window.addEventListener('focus', onFocus);

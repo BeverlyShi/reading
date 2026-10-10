@@ -16,6 +16,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
 import { HOME_STATUS_ORDER, StatusDot, truncateTitle } from './topicVisuals';
+import { Trans, useTranslation } from 'react-i18next';
 
 export const DIALOG = 'gap-0 overflow-hidden rounded-xl p-0 sm:max-w-none';
 export const TITLE = 'px-5 pt-[18px] pb-1.5 text-sm font-semibold';
@@ -93,6 +94,7 @@ function NewTopicBody({ initialStatus, initialTitle, onCancel, onCreate }: {
   onCancel: () => void;
   onCreate: (title: string, intro: string, status: QuestionStatus) => Promise<boolean>;
 }) {
+  const { t } = useTranslation('topics');
   const [name, setName] = useState(initialTitle);
   const [intro, setIntro] = useState('');
   const [status, setStatus] = useState(initialStatus);
@@ -113,25 +115,25 @@ function NewTopicBody({ initialStatus, initialTitle, onCancel, onCreate }: {
 
   return (
     <DialogContent showCloseButton={false} aria-describedby={undefined} className={cn(DIALOG, 'w-[420px] max-w-[calc(100%-2rem)]')}>
-      <DialogTitle className={cn(TITLE, 'pb-3')}>新建主题</DialogTitle>
+      <DialogTitle className={cn(TITLE, 'pb-3')}>{t('newTopic')}</DialogTitle>
       <div className="flex flex-col gap-2 px-5 pb-3.5">
         <TitleInput
           value={name}
-          label="主题名称"
-          placeholder="主题名称：一个你想弄清楚的问题"
+          label={t('newTopicDialog.nameLabel')}
+          placeholder={t('newTopicDialog.namePlaceholder')}
           onChange={setName}
           onSubmit={() => { if (title && !introText) introRef.current?.focus(); else void submit(); }}
         />
         <TitleInput
           value={intro}
-          label="主题简介"
-          placeholder="主题简介：研究什么问题、关注什么、不关注什么"
+          label={t('newTopicDialog.introLabel')}
+          placeholder={t('newTopicDialog.introPlaceholder')}
           autoFocus={false}
           inputRef={introRef}
           onChange={setIntro}
           onSubmit={() => void submit()}
         />
-        <div className="mt-0.5 flex gap-1.5" role="radiogroup" aria-label="状态">
+        <div className="mt-0.5 flex gap-1.5" role="radiogroup" aria-label={t('menu.status')}>
           {HOME_STATUS_ORDER.map(s => (
             <button
               key={s}
@@ -151,8 +153,8 @@ function NewTopicBody({ initialStatus, initialTitle, onCancel, onCreate }: {
         </div>
       </div>
       <div className={FOOT}>
-        <Button variant="ghost" className={GHOST} onClick={onCancel}>取消</Button>
-        <Button className={BTN} disabled={!ready || busy} onClick={() => void submit()}>创建</Button>
+        <Button variant="ghost" className={GHOST} onClick={onCancel}>{t('cancel')}</Button>
+        <Button className={BTN} disabled={!ready || busy} onClick={() => void submit()}>{t('newTopicDialog.create')}</Button>
       </div>
     </DialogContent>
   );
@@ -179,6 +181,7 @@ function RenameBody({ initial, onCancel, onRename }: {
   onCancel: () => void;
   onRename: (title: string) => Promise<string | null>;
 }) {
+  const { t } = useTranslation('topics');
   const [name, setName] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -194,15 +197,15 @@ function RenameBody({ initial, onCancel, onRename }: {
   };
   return (
     <DialogContent showCloseButton={false} className={cn(DIALOG, 'w-[420px] max-w-[calc(100%-2rem)]')}>
-      <DialogTitle className={TITLE}>重命名主题</DialogTitle>
-      <DialogDescription className={SUB}>链到这个主题的页面会一起改过来。</DialogDescription>
+      <DialogTitle className={TITLE}>{t('renameDialog.title')}</DialogTitle>
+      <DialogDescription className={SUB}>{t('renameDialog.description')}</DialogDescription>
       <div className="px-5 pb-3.5">
         <TitleInput value={name} onChange={value => { setName(value); setError(null); }} onSubmit={() => void submit()} />
         {error && <p role="alert" className="mt-2 text-[11px] text-destructive">{error}</p>}
       </div>
       <div className={FOOT}>
-        <Button variant="ghost" className={GHOST} onClick={onCancel}>取消</Button>
-        <Button className={BTN} disabled={!title || busy} onClick={() => void submit()}>重命名</Button>
+        <Button variant="ghost" className={GHOST} onClick={onCancel}>{t('cancel')}</Button>
+        <Button className={BTN} disabled={!title || busy} onClick={() => void submit()}>{t('menu.rename')}</Button>
       </div>
     </DialogContent>
   );
@@ -223,17 +226,21 @@ export function DeleteTopicDialog({ target, busy, onOpenChange, onConfirm }: {
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void;
 }) {
+  const { t } = useTranslation('topics');
   const many = !!target && target.titles.length > 1;
   let body: ReactNode = null;
   if (target) {
     body = (
       <>
-        {target.outputs > 0 && <><b>{target.outputs} 篇主题总结</b>{'会一起删除。'}</>}
-        {'里面的 '}
-        <b>{target.materials} 份资料不会删</b>
-        {many ? '，只是不再属于这些主题' : '，只是不再属于这个主题'}
-        {target.exclusive > 0 && `，其中 ${target.exclusive} 份会回到未归类`}
-        {'。'}
+        {target.outputs > 0 && <Trans t={t} i18nKey="deleteDialog.outputs" count={target.outputs} components={{ b: <b /> }} />}
+        <Trans
+          t={t}
+          i18nKey={many ? 'deleteDialog.materialsMany' : 'deleteDialog.materialsOne'}
+          count={target.materials}
+          components={{ b: <b /> }}
+        />
+        {target.exclusive > 0 && t('deleteDialog.exclusive', { count: target.exclusive })}
+        {t('deleteDialog.end')}
       </>
     );
   }
@@ -243,26 +250,28 @@ export function DeleteTopicDialog({ target, busy, onOpenChange, onConfirm }: {
     <AlertDialog open={target !== null} onOpenChange={open => { if (!busy) onOpenChange(open); }}>
       <AlertDialogContent className={cn(DIALOG, 'w-[440px] max-w-[calc(100%-2rem)] data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-[440px]')}>
         <AlertDialogTitle className={TITLE}>
-          {many ? `删除 ${target!.titles.length} 个主题？` : `删除主题「${target ? truncateTitle(target.titles[0] ?? '', 18) : ''}」？`}
+          {many
+            ? t('deleteDialog.titleMany', { count: target!.titles.length })
+            : t('deleteDialog.titleOne', { title: target ? truncateTitle(target.titles[0] ?? '', 18) : '' })}
         </AlertDialogTitle>
         {many && (
-          <ul aria-label="要删除的主题" className="mx-5 mb-2.5 flex flex-col gap-1 rounded-lg bg-muted px-3 py-2 text-xs">
+          <ul aria-label={t('deleteDialog.listLabel')} className="mx-5 mb-2.5 flex flex-col gap-1 rounded-lg bg-muted px-3 py-2 text-xs">
             {listed.map((title, i) => (
               <li key={`${i}-${title}`} className="truncate">{truncateTitle(title, 28)}</li>
             ))}
-            {rest > 0 && <li className="text-muted-foreground">以及另外 {rest} 个</li>}
+            {rest > 0 && <li className="text-muted-foreground">{t('deleteDialog.rest', { count: rest })}</li>}
           </ul>
         )}
         <AlertDialogDescription className={SUB}>{body}</AlertDialogDescription>
         <div className={FOOT}>
-          <AlertDialogCancel variant="ghost" className={GHOST} disabled={busy}>取消</AlertDialogCancel>
+          <AlertDialogCancel variant="ghost" className={GHOST} disabled={busy}>{t('cancel')}</AlertDialogCancel>
           <Button
             variant="outline"
             disabled={busy}
             onClick={onConfirm}
             className={DANGER}
           >
-            {busy ? '删除中…' : '删除主题'}
+            {busy ? t('deleting') : t('menu.delete')}
           </Button>
         </div>
       </AlertDialogContent>
@@ -278,23 +287,24 @@ export function DeleteOutputDialog({ target, busy, onOpenChange, onConfirm }: {
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void;
 }) {
+  const { t } = useTranslation('topics');
   return (
     <AlertDialog open={target !== null} onOpenChange={open => { if (!busy) onOpenChange(open); }}>
       <AlertDialogContent className={cn(DIALOG, 'w-[440px] max-w-[calc(100%-2rem)] data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-[440px]')}>
-        <AlertDialogTitle className={TITLE}>删除总结「{target ? truncateTitle(target.title, 18) : ''}」？</AlertDialogTitle>
+        <AlertDialogTitle className={TITLE}>{t('deleteOutput.title', { title: target ? truncateTitle(target.title, 18) : '' })}</AlertDialogTitle>
         <AlertDialogDescription className={SUB}>
-          {'删除后无法在应用里恢复。'}
-          {target && target.backlinks > 0 && `有 ${target.backlinks} 个页面链接到它，删除后这些链接会失效。`}
+          {t('deleteOutput.irreversible')}
+          {target && target.backlinks > 0 && t('deleteOutput.backlinks', { count: target.backlinks })}
         </AlertDialogDescription>
         <div className={FOOT}>
-          <AlertDialogCancel variant="ghost" className={GHOST} disabled={busy}>取消</AlertDialogCancel>
+          <AlertDialogCancel variant="ghost" className={GHOST} disabled={busy}>{t('cancel')}</AlertDialogCancel>
           <Button
             variant="outline"
             disabled={busy}
             onClick={onConfirm}
             className={DANGER}
           >
-            {busy ? '删除中…' : '删除'}
+            {busy ? t('deleting') : t('delete')}
           </Button>
         </div>
       </AlertDialogContent>
@@ -322,6 +332,7 @@ function MigrateBody({ groups, onCancel, onConfirm }: {
   onCancel: () => void;
   onConfirm: (groupIds: string[]) => Promise<void>;
 }) {
+  const { t } = useTranslation('topics');
   const [picked, setPicked] = useState(() => groups.filter(g => g.bookIds.length > 0).map(g => g.id));
   const [busy, setBusy] = useState(false);
   const toggle = (id: string) => setPicked(list => (list.includes(id) ? list.filter(x => x !== id) : [...list, id]));
@@ -336,9 +347,9 @@ function MigrateBody({ groups, onCancel, onConfirm }: {
   };
   return (
     <DialogContent showCloseButton={false} className={cn(DIALOG, 'flex max-h-[80vh] w-[480px] max-w-[calc(100%-2rem)] flex-col')}>
-      <DialogTitle className={TITLE}>把旧分组转成主题</DialogTitle>
+      <DialogTitle className={TITLE}>{t('migrateGroups.title')}</DialogTitle>
       <DialogDescription className={SUB}>
-        勾选的分组会变成「待研究」主题，里面的资料自动放进去，资料本身不移动、不复制。已经在别的主题里的资料，会同时出现在两个主题。
+        {t('migrateGroups.description')}
       </DialogDescription>
       <div className="min-h-0 overflow-auto px-3 pt-1 pb-2">
         {groups.map(group => {
@@ -359,14 +370,14 @@ function MigrateBody({ groups, onCancel, onConfirm }: {
                 {on && <Check className="size-2.5" />}
               </span>
               <span className="min-w-0 flex-1 truncate">{group.name}</span>
-              {!group.bookIds.length && <span className="text-[11px] text-muted-foreground">空分组</span>}
+              {!group.bookIds.length && <span className="text-[11px] text-muted-foreground">{t('migrateGroups.empty')}</span>}
             </button>
           );
         })}
       </div>
       <div className={FOOT}>
-        <Button variant="ghost" className={GHOST} onClick={onCancel}>取消</Button>
-        <Button className={BTN} disabled={!picked.length || busy} onClick={() => void submit()}>转成待研究主题</Button>
+        <Button variant="ghost" className={GHOST} onClick={onCancel}>{t('cancel')}</Button>
+        <Button className={BTN} disabled={!picked.length || busy} onClick={() => void submit()}>{t('migrateGroups.confirm')}</Button>
       </div>
     </DialogContent>
   );

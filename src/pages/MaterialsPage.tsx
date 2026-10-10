@@ -34,13 +34,15 @@ import { AssignTopicsDialog, CheckBox, NewTopicWithBooksDialog } from '@/compone
 import { FormatTile, StatusDot } from '@/components/topics/topicVisuals';
 import { DeleteMaterialDialog } from '@/components/materials/DeleteMaterialDialog';
 import { BTN_SM_GHOST, BTN_SM_QUIET, MaterialMenu } from '@/components/materials/MaterialActions';
+import { useTranslation } from 'react-i18next';
+import i18n from '@/i18n';
 
 export type MaterialsFilter = 'unclassified' | 'all';
 
-const SORT_OPTIONS: Array<{ value: MaterialsSort; label: string }> = [
-  { value: 'newest', label: '新 → 旧' },
-  { value: 'oldest', label: '旧 → 新' },
-];
+const SORT_OPTIONS = [
+  { value: 'newest', labelKey: 'page.sortNewest' },
+  { value: 'oldest', labelKey: 'page.sortOldest' },
+] as const satisfies ReadonlyArray<{ value: MaterialsSort; labelKey: string }>;
 
 const TOPIC_CHIP_DOT = 'var(--muted-foreground)';
 
@@ -55,7 +57,7 @@ function toggleValue<T>(values: T[], value: T): T[] {
 
 /** 「来源 host · 格式名」；取不到来源就只写格式 */
 export function materialSubtitle(book: Book): string {
-  return [sourceHost(book.sourceUrl), FORMAT_NAME[book.format] ?? '资料'].filter(Boolean).join(' · ');
+  return [sourceHost(book.sourceUrl), FORMAT_NAME[book.format] ?? i18n.t('materials:source')].filter(Boolean).join(' · ');
 }
 
 function topicPagesOf(bookId: string, bookTopics: Map<string, string[]>, index: WikiIndex): WikiPage[] {
@@ -78,6 +80,7 @@ export function MaterialsPage({
   onOpenPage: (rel: string) => void;
   onImport: () => void;
 }) {
+  const { t } = useTranslation('materials');
   const books = useBookStore(s => s.books);
   const booksLoaded = useBookStore(s => s.loaded);
   const root = useWikiStore(s => s.root);
@@ -153,11 +156,11 @@ export function MaterialsPage({
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-background">
       <div data-tauri-drag-region="deep" className="flex min-h-[54px] shrink-0 items-center gap-2 px-6 pt-1.5 pb-3">
-        <nav aria-label="资料导航" className="flex min-w-0">
-          <Breadcrumb items={[{ label: '工作台', onClick: onOpenWorkbenchHome }, { label: '资料' }]} />
+        <nav aria-label={t('page.navLabel')} className="flex min-w-0">
+          <Breadcrumb items={[{ label: t('page.workspace'), onClick: onOpenWorkbenchHome }, { label: t('page.title') }]} />
         </nav>
-        <div role="tablist" aria-label="资料范围" className="ml-1.5 inline-flex h-7 gap-0.5 rounded-lg border border-black/[0.035] bg-muted p-[3px]">
-          {([['unclassified', '未归类'], ['all', '全部']] as const).map(([key, label]) => (
+        <div role="tablist" aria-label={t('page.scopeLabel')} className="ml-1.5 inline-flex h-7 gap-0.5 rounded-lg border border-black/[0.035] bg-muted p-[3px]">
+          {([['unclassified', t('page.unclassified')], ['all', t('page.all')]] as const).map(([key, label]) => (
             <button
               key={key}
               type="button"
@@ -179,17 +182,17 @@ export function MaterialsPage({
           <input
             value={query}
             onChange={event => setQuery(event.target.value)}
-            placeholder="搜索标题或来源"
-            aria-label="搜索标题或来源"
+            placeholder={t('page.searchPlaceholder')}
+            aria-label={t('page.searchPlaceholder')}
             className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
           />
         </label>
         {isAll && (
           <>
             <LibraryFilterMenu
-              label="格式"
+              label={t('page.formatFilter')}
               icon={<ListFilter className="size-3" />}
-              heading="按内容格式"
+              heading={t('page.formatFilterHeading')}
               width="w-[212px]"
               options={formatOptions}
               selected={formats}
@@ -197,9 +200,9 @@ export function MaterialsPage({
               onClear={() => setFormats([])}
             />
             <LibraryFilterMenu
-              label="主题"
+              label={t('page.topicFilter')}
               icon={<Hash className="size-3" />}
-              heading="被收进哪个主题"
+              heading={t('page.topicFilterHeading')}
               width="w-[232px]"
               options={topicOptions}
               selected={topics}
@@ -210,23 +213,23 @@ export function MaterialsPage({
         )}
         <DropdownMenu>
           <DropdownMenuTrigger
-            aria-label="排序"
+            aria-label={t('page.sort')}
             className="inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs text-foreground/70 outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           >
-            加入时间<ChevronDown aria-hidden="true" className="size-2.5" />
+            {t('page.sortByAdded')}<ChevronDown aria-hidden="true" className="size-2.5" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-auto min-w-[140px]">
             <DropdownMenuRadioGroup value={sortBy} onValueChange={value => setSortBy(value as MaterialsSort)}>
               {SORT_OPTIONS.map(option => (
                 <DropdownMenuRadioItem key={option.value} value={option.value} closeOnClick className="min-h-8 px-2 py-1.5 pr-8 text-xs">
-                  {option.label}
+                  {t(option.labelKey)}
                 </DropdownMenuRadioItem>
               ))}
             </DropdownMenuRadioGroup>
           </DropdownMenuContent>
         </DropdownMenu>
         <Button variant="outline" onClick={onImport} className="h-7 gap-1.5 px-3 text-xs">
-          <Download className="size-3" />导入资料
+          <Download className="size-3" />{t('page.import')}
         </Button>
       </div>
 
@@ -239,15 +242,15 @@ export function MaterialsPage({
 
       <p className="px-6 pb-3 text-[11px] text-muted-foreground">
         {isAll
-          ? '所有资料都在这里。在主题里「移出」不会删资料；真正删除只能在这里做。'
-          : '新导入、订阅收录的资料先放在这里。想归类时勾选后放进主题；只想读、不想整理也没关系。'}
+          ? t('page.allHint')
+          : t('page.unclassifiedHint')}
       </p>
 
       <div className="min-h-0 flex-1 overflow-auto pb-[110px]">
-        <div role="list" aria-label={isAll ? '全部资料' : '未归类资料'} className="mx-6 border-t border-border">
+        <div role="list" aria-label={isAll ? t('page.allListLabel') : t('page.unclassifiedListLabel')} className="mx-6 border-t border-border">
           {ready && (rows.length === 0 ? (
             <div className="py-14 text-center text-xs text-muted-foreground">
-              {!isAll && !query.trim() ? '未归类已清空，资料都有主题了' : '没有匹配的资料'}
+              {!isAll && !query.trim() ? t('page.unclassifiedEmpty') : t('page.noMatch')}
             </div>
           ) : rows.map(book => {
             const on = selected.includes(book.id);
@@ -267,7 +270,7 @@ export function MaterialsPage({
                   type="button"
                   role="checkbox"
                   aria-checked={on}
-                  aria-label={`选择：${book.title}`}
+                  aria-label={t('page.selectItem', { title: book.title })}
                   onClick={() => toggleSelect(book.id)}
                   className="flex shrink-0 cursor-pointer items-center"
                 >
@@ -282,7 +285,7 @@ export function MaterialsPage({
                     className="group/title flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 text-left text-[13px] font-semibold"
                   >
                     {book.firstOpenedAt == null && (
-                      <span role="img" aria-label="未读" title="未读" className="size-1.5 shrink-0 rounded-full bg-primary" />
+                      <span role="img" aria-label={t('page.unread')} title={t('page.unread')} className="size-1.5 shrink-0 rounded-full bg-primary" />
                     )}
                     <span className="truncate group-hover/title:text-primary">{book.title}</span>
                   </button>
@@ -298,9 +301,9 @@ export function MaterialsPage({
                             <span className="truncate">{page.title}</span>
                           </button>
                         ))}
-                        {where.length > 2 && <span className={CHIP} title={where.slice(2).map(page => page.title).join('、')}>…</span>}
+                        {where.length > 2 && <span className={CHIP} title={where.slice(2).map(page => page.title).join(t('listSeparator'))}>…</span>}
                       </>
-                    ) : <span className={CHIP}>未归类</span>}
+                    ) : <span className={CHIP}>{t('page.unclassified')}</span>}
                   </div>
                 )}
                 <div className="w-[60px] shrink-0 text-right text-[11px] text-muted-foreground tabular-nums">
@@ -312,8 +315,8 @@ export function MaterialsPage({
                     on && 'opacity-100',
                   )}
                 >
-                  <Button variant="ghost" className={BTN_SM_GHOST} onClick={() => onOpenBook(book.id, filter)}>阅读</Button>
-                  <Button variant="ghost" className={BTN_SM_QUIET} onClick={() => setAssigning([book.id])}>放进主题</Button>
+                  <Button variant="ghost" className={BTN_SM_GHOST} onClick={() => onOpenBook(book.id, filter)}>{t('page.read')}</Button>
+                  <Button variant="ghost" className={BTN_SM_QUIET} onClick={() => setAssigning([book.id])}>{t('page.assign')}</Button>
                   <MaterialMenu
                     bookId={book.id}
                     title={book.title}
@@ -330,15 +333,15 @@ export function MaterialsPage({
       {selected.length > 0 && (
         <div
           role="toolbar"
-          aria-label="批量操作"
+          aria-label={t('page.bulkActions')}
           className="absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-border bg-background py-2 pr-2 pl-2 text-xs whitespace-nowrap shadow-[0_12px_32px_rgba(0,0,0,.14)] animate-in fade-in-0 slide-in-from-bottom-2 duration-300 motion-reduce:animate-none"
         >
-          <Button className="h-6 rounded-md px-2.5 text-[11px]" onClick={() => setAssigning(selected)}>放进主题…</Button>
-          <Button variant="outline" className="h-6 rounded-md px-2.5 text-[11px]" onClick={() => setCreatingWith(selected)}>新建主题并放入</Button>
+          <Button className="h-6 rounded-md px-2.5 text-[11px]" onClick={() => setAssigning(selected)}>{t('actions.assignTopic')}</Button>
+          <Button variant="outline" className="h-6 rounded-md px-2.5 text-[11px]" onClick={() => setCreatingWith(selected)}>{t('page.createTopicWith')}</Button>
           <button
             type="button"
-            aria-label="取消选择"
-            title="取消选择"
+            aria-label={t('page.clearSelection')}
+            title={t('page.clearSelection')}
             onClick={() => setPicked([])}
             className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
           >

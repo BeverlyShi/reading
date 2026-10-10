@@ -9,15 +9,17 @@
  */
 
 import { BookOpen } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import i18n from '@/i18n';
 import { cn } from '@/lib/utils';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useCitationPopover } from './useCitationPopover';
 
 /** 角标的提示语：有位置才说得出「跳到原文位置」；知道是哪本书就先报书名 */
 export function bookCitationTitle(position?: string | null, available = true, bookTitle?: string | null): string {
-  if (!available) return '原书当前不可用';
-  const name = bookTitle?.trim() || '原文';
-  return position ? `${name} · 跳到原文位置` : name;
+  if (!available) return i18n.t('editor:bookCitation.unavailable');
+  const name = bookTitle?.trim() || i18n.t('editor:bookCitation.source');
+  return position ? i18n.t('editor:bookCitation.titleWithPosition', { name }) : name;
 }
 
 export function BookCitationMark({ position, bookTitle, onOpen, onMouseDown, className }: {
@@ -29,6 +31,7 @@ export function BookCitationMark({ position, bookTitle, onOpen, onMouseDown, cla
   onMouseDown?: (event: React.MouseEvent) => void;
   className?: string;
 }) {
+  const { t } = useTranslation('editor');
   const label = bookCitationTitle(position, !!onOpen, bookTitle);
   const { open, setOpen, close, triggerRef } = useCitationPopover();
   const go = onOpen ? (event: React.MouseEvent) => { event.preventDefault(); close(); onOpen(); } : undefined;
@@ -68,10 +71,10 @@ export function BookCitationMark({ position, bookTitle, onOpen, onMouseDown, cla
         onClick={go}
         onMouseDown={(event: React.MouseEvent) => event.preventDefault()}
       >
-        <div className="text-[11px] text-muted-foreground">{position ? '原文 · 摘录位置' : '原文'}</div>
-        <div className="mt-1 text-xs font-semibold leading-[1.45] text-foreground line-clamp-2">{bookTitle?.trim() || '原书'}</div>
+        <div className="text-[11px] text-muted-foreground">{position ? t('bookCitation.sourceExcerptPosition') : t('bookCitation.source')}</div>
+        <div className="mt-1 text-xs font-semibold leading-[1.45] text-foreground line-clamp-2">{bookTitle?.trim() || t('bookCitation.book')}</div>
         <div className="mt-1 text-[11px] text-muted-foreground">
-          {!onOpen ? '原书当前不可用' : position ? '点击跳到原文位置' : '点击打开原文'}
+          {!onOpen ? t('bookCitation.unavailable') : position ? t('bookCitation.clickToPosition') : t('bookCitation.clickToOpen')}
         </div>
       </PopoverContent>
     </Popover>

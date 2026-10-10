@@ -22,6 +22,7 @@ import {
 } from '@/services/todos/todoFile';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import { createFile, deleteFile, listTree, readFile, writeFile } from '@/services/wiki/wikiService';
+import i18n from '@/i18n';
 
 export type TodoStatus = 'unavailable' | 'loading' | 'ready' | 'error';
 
@@ -118,7 +119,7 @@ function messageOf(e: unknown): string {
 /** 当前根下的一次读改写：重读 → 在最新盘面上改 → 有变化才写。没变化（含 id 找不到）返回 null */
 function mutate(apply: (doc: TodoDoc) => TodoDoc | null | Promise<TodoDoc | null>): Promise<TodoSnapshot | null> {
   const root = useTodoStore.getState().root;
-  if (!root) return Promise.reject(new Error('尚未选择 Wiki 目录'));
+  if (!root) return Promise.reject(new Error(i18n.t('workbench:todo.noWikiRoot')));
   return enqueue(async () => {
     const before = await readDisk(root);
     const doc = sync(root, before);
@@ -163,7 +164,7 @@ export const useTodoStore = create<TodoStore>((set, get) => ({
     try {
       sync(root, await readDisk(root));
     } catch (e) {
-      if (get().root === root) set({ status: 'error', error: `待办读取失败：${messageOf(e)}` });
+      if (get().root === root) set({ status: 'error', error: i18n.t('workbench:todo.loadFailed', { message: messageOf(e) }) });
     }
   }),
 

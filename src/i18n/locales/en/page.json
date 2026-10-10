@@ -1,1 +1,183 @@
-{}
+{
+  "status": {
+    "open": "To research",
+    "partial": "In progress",
+    "answered": "Done for now"
+  },
+  "review": {
+    "never": "Never reviewed",
+    "dirty": "Unreviewed changes",
+    "clean": "Reviewed"
+  },
+  "types": {
+    "question": "Topic",
+    "excerpt": "Excerpt",
+    "concept": "Concept",
+    "entity": "Entity",
+    "output": "Summary"
+  },
+  "docTitle": {
+    "excerpt": "Excerpt · {{title}}",
+    "concept": "Concept · {{title}}",
+    "entity": "Entity · {{title}}"
+  },
+  "docCard": {
+    "readFullScreen": "Read full screen",
+    "readFullScreenHint": "Click \"Read full screen\" to open the source",
+    "saveFailedRetryDone": "Couldn't save. Try again, then click Done.",
+    "savedShared_one": "Saved. {{count}} topic now shows the new version.",
+    "savedShared_other": "Saved. All {{count}} topics now show the new version.",
+    "saved": "Saved",
+    "summaryTitle": "Summary title",
+    "viewSource": "View source",
+    "fromTopic": "From topic: {{title}}"
+  },
+  "externalWrite": {
+    "label": "External changes",
+    "message": "Claude just edited this page. The version on disk differs from your unsaved changes.",
+    "loadDiskTitle": "Discard the version on screen and load the one Claude edited on disk",
+    "loadDisk": "Load disk version (discard my changes)",
+    "keepMineTitle": "Keep writing your version. The next autosave will overwrite the one Claude edited on disk",
+    "keepMine": "Keep my changes"
+  },
+  "shared": {
+    "label": "Shared page",
+    "editingMany": "Editing a shared page. Changes sync to these topics:",
+    "editingOne": "Editing · Only this topic uses it:",
+    "editingNone": "Editing · No topic uses this page yet",
+    "viewMany": "Shared page · Used by:",
+    "viewOne": "Only this topic uses it:",
+    "viewNone": "No topic uses it yet",
+    "done": "Done",
+    "edit": "Edit"
+  },
+  "backlinks": {
+    "title": "Appears in these sources"
+  },
+  "peek": {
+    "missing": "This page isn't in the wiki"
+  },
+  "autosaveTitle": "Autosave: saved to disk when you stop typing, committed to git later",
+  "updatedAt": "Updated {{date}}",
+  "loading": "Loading…",
+  "readFailed": "Couldn't read the page",
+  "relatedConcepts": "Related concepts",
+  "tabs": {
+    "label": "Page tabs",
+    "closeNamed": "Close {{title}}",
+    "close": "Close",
+    "back": "Back",
+    "forward": "Forward",
+    "closePane": "Close this pane",
+    "addSummary": "New or open summary",
+    "newSummary": "New summary",
+    "topicSummaries": "Summaries in this topic",
+    "copied": "Copied",
+    "copyFailed": "Couldn't copy",
+    "closeOthers": "Close others",
+    "closeRight": "Close tabs to the right",
+    "unpin": "Unpin tab",
+    "pin": "Pin tab",
+    "moveToOtherPane": "Move to other pane",
+    "openSplit": "Open in split view",
+    "openHere": "Open in this page",
+    "copyLink": "Copy page link"
+  },
+  "outline": {
+    "label": "Doc outline",
+    "title": "Outline",
+    "empty": "Headings you add to the body will appear here.",
+    "collapse": "Collapse outline",
+    "expand": "Expand outline"
+  },
+  "shell": {
+    "source": "Source",
+    "sourceGone": "This source is no longer in your sources",
+    "citeTo": "Cite to",
+    "citeTarget": "\"{{title}}\"",
+    "done": "Done",
+    "tooNarrowToCite": "The window is too narrow for a side pane. Widen it to cite.",
+    "saveFailedBeforeMap": "Couldn't save the body. Try again, then open the map.",
+    "splitOpen": "Open in split view"
+  },
+  "wikiRoot": {
+    "chooseFailed": "Couldn't select the folder. Try again.",
+    "title": "No wiki folder selected yet",
+    "choose": "Choose wiki folder"
+  },
+  "topicDoc": {
+    "unsupportedFormat": "This topic file format isn't supported. The original file wasn't changed.",
+    "unsupportedNode": "The topic contains an unsupported content type: {{type}}",
+    "unsupportedAttr": "The topic contains an unsupported attribute: {{key}}",
+    "unsupportedMark": "The topic contains an unsupported format: {{type}}",
+    "unsupportedMarkAttr": "The topic contains an unsupported format attribute: {{key}}"
+  },
+  "materials": {
+    "invalidFolders": "Topic source folders are in an unsupported format",
+    "targetMissing": "The target folder doesn't exist",
+    "cyclicMove": "Can't move a folder into itself or its subfolder",
+    "sourceFolderMissing": "The source's folder doesn't exist",
+    "nameRequired": "Enter a folder name",
+    "duplicateName": "A folder with this name already exists here"
+  },
+  "undo": "Undo",
+  "pins": {
+    "pinned": "Pinned \"{{title}}\" to the sidebar",
+    "unpinned": "Unpinned from the sidebar. The topic itself is unchanged."
+  },
+  "topic": {
+    "noSummaries": "This topic has no summaries yet",
+    "booksLoadFailed": "Couldn't load sources. Reopen the topic to try again.",
+    "noteMigrated": "Research notes converted to the topic summary \"{{title}}\", now in your Workspace",
+    "noteMigrateFailed": "Couldn't convert research notes to a topic summary. Reopen the topic to try again.",
+    "saveFailedBeforeRead": "Couldn't save the body. Try again, then open the source.",
+    "statusChanged": "\"{{title}}\" changed to {{status}}",
+    "booksAdded_one": "Added {{count}} source",
+    "booksAdded_other": "Added {{count}} sources",
+    "booksAddedMoved_one": "Added {{count}} source and removed it from its previous topic",
+    "booksAddedMoved_other": "Added {{count}} sources and removed them from their previous topics",
+    "moveOutFailed": "Couldn't remove from the previous topic. Try again.",
+    "undoFailed": "Couldn't undo",
+    "undoFailedRetry": "Couldn't undo. Try again.",
+    "undoFailedManual": "Couldn't undo. Delete it manually.",
+    "quoteKnowledge": "\"{{title}}\"",
+    "quoteTitle": "\"{{title}}\"",
+    "sourceFallback": "Source",
+    "bookRemoved": "Removed {{item}} from {{topic}}. It's now in Unsorted.",
+    "moveIntoTargetFailed": "Couldn't add to the target topic. Try again.",
+    "movedToNewTopic": "Created topic \"{{topic}}\" and moved {{item}} there",
+    "movedTo": "Moved {{item}} to {{topic}}",
+    "bookAddedTo": "Added {{item}} to {{topic}}",
+    "createTopicFailed": "Couldn't create the topic. Try again.",
+    "moveFailed": "Couldn't move. Try again.",
+    "deleted": "Deleted {{name}}",
+    "deletedWithRefs_one": "Deleted {{name}}. {{count}} reference is now broken.",
+    "deletedWithRefs_other": "Deleted {{name}}. {{count}} references are now broken.",
+    "deleteFailed": "Couldn't delete. Try again.",
+    "summaryCreated": "Summary created",
+    "createSummaryFailed": "Couldn't create the summary. Try again.",
+    "summaryDeleted": "Deleted \"{{title}}\"",
+    "deleteSummaryFailed": "Couldn't delete the summary. Try again.",
+    "pageNameTaken": "A page named \"{{title}}\" already exists. Name not changed.",
+    "saveFailed": "Couldn't save the body. Try again.",
+    "renameFailed": "Couldn't rename: {{error}}",
+    "tryAgain": "Try again.",
+    "knowledgeCreated": "Created {{kind}} \"{{title}}\" under this source",
+    "knowledgeCreateFailed": "Couldn't create {{kind}}. Try again.",
+    "knowledgeAttached": "Attached {{kind}} \"{{title}}\" to this source",
+    "knowledgeAttachFailed": "Couldn't attach to this source. Try again.",
+    "topicNameTaken": "A topic named \"{{title}}\" already exists",
+    "saveFailedBeforeRename": "Couldn't save the body. Try again, then rename.",
+    "renamed": "Renamed to \"{{title}}\"",
+    "renameTopicFailed": "Couldn't rename. Try again.",
+    "saveFailedBeforeDelete": "Couldn't save the body. Try again, then delete.",
+    "topicDeleted": "Deleted topic \"{{title}}\". Its sources are still here.",
+    "restoreFailed": "Couldn't restore",
+    "deleteTopicFailed": "Couldn't delete the topic. Try again.",
+    "back": "Back",
+    "backToWysiwyg": "Back to rich text",
+    "editSource": "Edit source",
+    "reading": "Loading…",
+    "saveFailedBeforeTopics": "Couldn't save the body. Try again, then go to Topics."
+  }
+}

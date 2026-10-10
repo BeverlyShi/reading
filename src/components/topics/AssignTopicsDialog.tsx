@@ -16,7 +16,7 @@ import { cn } from '@/lib/utils';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import { deleteFile } from '@/services/wiki/wikiService';
-import { createTopicFile, isValidTopicTitle, TITLE_RULE_MESSAGE } from '@/services/topics/createTopic';
+import { createTopicFile, isValidTopicTitle, titleRuleMessage } from '@/services/topics/createTopic';
 import { moveBooksToTopic, revertBooksTopics } from '@/services/topics/setBooksTopics';
 import { dropTopicIntros } from '@/services/topics/topicIntro';
 import { useBookStore } from '@/stores/bookStore';
@@ -28,6 +28,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
 import { DIALOG, FOOT, GHOST, BTN, NewTopicDialog, SUB, TITLE } from './TopicDialogs';
 import { HOME_STATUS_ORDER, StatusDot, truncateTitle } from './topicVisuals';
+import { useTranslation } from 'react-i18next';
 
 export function AssignTopicsDialog({ bookIds, onOpenChange, onDone }: {
   /** 要放进主题的资料；null = 不开 */
@@ -71,6 +72,7 @@ function AssignBody({ bookIds, onCancel, onNewTopic, onFinish }: {
   onNewTopic: (title: string) => void;
   onFinish: (addedRels: string[]) => void;
 }) {
+  const { t } = useTranslation('topics');
   const root = useWikiStore(s => s.root);
   const index = useWikiIndexStore(s => s.index);
   const books = useBookStore(s => s.books);
@@ -102,23 +104,24 @@ function AssignBody({ bookIds, onCancel, onNewTopic, onFinish }: {
     try {
       const changes = await moveBooksToTopic(root, bookIds, target);
       if (changes.length === 0) {
-        toast('没有变化');
+        toast(t('assign.noChange'));
         onFinish([]);
         return;
       }
       const moved = changes.some(change => change.rel !== target && change.removed.length > 0);
+      const targetTitle = target ? truncateTitle(index.byRel.get(target)?.title ?? target, 12) : '';
       const message = target
-        ? `已放进「${truncateTitle(index.byRel.get(target)?.title ?? target, 12)}」${moved ? '，并从原主题移出' : ''}`
-        : '已移出主题，资料回到了「未归类」';
+        ? t(moved ? 'assign.movedFrom' : 'assign.added', { topic: targetTitle })
+        : t('assign.removed');
       toast(message, {
         action: {
-          label: '撤销',
-          onClick: () => { void revertBooksTopics(root, changes).catch(e => toast.error(e instanceof Error ? e.message : '撤销失败')); },
+          label: t('undo'),
+          onClick: () => { void revertBooksTopics(root, changes).catch(e => toast.error(e instanceof Error ? e.message : t('undoFailed'))); },
         },
       });
       onFinish(target && changes.some(change => change.rel === target) ? [target] : []);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : '放进主题失败，请重试');
+      toast.error(e instanceof Error ? e.message : t('assign.failed'));
       setBusy(false);
     }
   };
@@ -144,10 +147,11 @@ function AssignBody({ bookIds, onCancel, onNewTopic, onFinish }: {
 
   return (
     <DialogContent showCloseButton={false} className={cn(DIALOG, 'flex max-h-[80vh] w-[460px] max-w-[calc(100%-2rem)] flex-col')}>
-      <DialogTitle className={TITLE}>放进主题</DialogTitle>
+      <DialogTitle className={TITLE}>{t('assign.title')}</DialogTitle>
       <DialogDescription className={SUB}>
-        {one ? `「${truncateTitle(one.title, 32)}」` : '选中的资料'}
-        只能放进一个主题，放进新主题会从原主题移出。
+        {one
+          ? t('assign.descriptionOne', { title: truncateTitle(one.title, 32) })
+          : t('assign.descriptionMany')}
       </DialogDescription>
       <div className="px-5 pb-2">
         <label className="flex h-8 w-full items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-muted-foreground">
@@ -156,16 +160,16 @@ function AssignBody({ bookIds, onCancel, onNewTopic, onFinish }: {
             autoFocus
             value={query}
             onChange={event => setQuery(event.target.value)}
-            placeholder="搜索主题"
-            aria-label="搜索主题"
+            placeholder={t('assign.search')}
+            aria-label={t('assign.search')}
             className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
           />
         </label>
       </div>
-      <div role="radiogroup" aria-label="放进哪个主题" className="max-h-[320px] min-h-0 overflow-auto px-3 pt-1 pb-2">
-        {!q && option(NO_TOPIC, '不放进任何主题（未归类）')}
+      <div role="radiogroup" aria-label={t('assign.pickLabel')} className="max-h-[320px] min-h-0 overflow-auto px-3 pt-1 pb-2">
+        {!q && option(NO_TOPIC, t('assign.noTopic'))}
         {groups.length === 0 ? (
-          <div className="py-5 text-center text-xs text-muted-foreground">没有匹配的主题</div>
+          <div className="py-5 text-center text-xs text-muted-foreground">{t('assign.noMatch')}</div>
         ) : groups.map(({ status, pages }) => (
           <div key={status} role="group" aria-label={STATUS_LABEL[status]}>
             <div className="px-2 pt-1.5 pb-0.5 text-[11px] text-muted-foreground">{STATUS_LABEL[status]}</div>
@@ -175,11 +179,11 @@ function AssignBody({ bookIds, onCancel, onNewTopic, onFinish }: {
       </div>
       <div className={FOOT}>
         <Button variant="ghost" className={cn(GHOST, 'gap-1.5')} onClick={() => onNewTopic(query.trim())}>
-          <Plus className="size-3" />新建主题
+          <Plus className="size-3" />{t('newTopic')}
         </Button>
         <span className="flex-1" />
-        <Button variant="ghost" className={GHOST} onClick={onCancel}>取消</Button>
-        <Button className={BTN} disabled={busy || picked === undefined} onClick={() => void submit()}>确定</Button>
+        <Button variant="ghost" className={GHOST} onClick={onCancel}>{t('cancel')}</Button>
+        <Button className={BTN} disabled={busy || picked === undefined} onClick={() => void submit()}>{t('confirm')}</Button>
       </div>
     </DialogContent>
   );
@@ -215,6 +219,7 @@ export function CheckBox({ on }: { on: boolean }) {
   );
 }
 
+// i18n-exception: 默认状态是落盘的 frontmatter 值
 export function NewTopicWithBooksDialog({ bookIds, initialTitle = '', initialStatus = '部分回答', onOpenChange, onCreated }: {
   /** 新主题要放进去的资料；null = 不开 */
   bookIds: string[] | null;
@@ -223,13 +228,14 @@ export function NewTopicWithBooksDialog({ bookIds, initialTitle = '', initialSta
   onOpenChange: (open: boolean) => void;
   onCreated?: (rel: string) => void;
 }) {
+  const { t } = useTranslation('topics');
   const root = useWikiStore(s => s.root);
   const refreshTree = useWikiStore(s => s.refreshTree);
 
   const create = async (title: string, intro: string, status: QuestionStatus): Promise<boolean> => {
     if (!root || !bookIds) return false;
     if (!isValidTopicTitle(title)) {
-      toast.error(TITLE_RULE_MESSAGE);
+      toast.error(titleRuleMessage());
       return false;
     }
     const refreshAll = async () => {
@@ -242,9 +248,9 @@ export function NewTopicWithBooksDialog({ bookIds, initialTitle = '', initialSta
       const moved = await moveBooksToTopic(root, bookIds, rel);
       await refreshAll();
       onOpenChange(false);
-      toast(`已新建主题并放入 ${bookIds.length} 份资料`, {
+      toast(t('assign.createdWith', { count: bookIds.length }), {
         action: {
-          label: '撤销',
+          label: t('undo'),
           onClick: () => {
             void (async () => {
               try {
@@ -254,7 +260,7 @@ export function NewTopicWithBooksDialog({ bookIds, initialTitle = '', initialSta
                 useTopicPinsStore.getState().removeRel(root, rel);
                 await refreshAll();
               } catch (e) {
-                toast.error(e instanceof Error ? e.message : '撤销失败，请手动删除');
+                toast.error(e instanceof Error ? e.message : t('assign.undoCreateFailed'));
               }
             })();
           },
@@ -263,7 +269,7 @@ export function NewTopicWithBooksDialog({ bookIds, initialTitle = '', initialSta
       onCreated?.(rel);
       return true;
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : '新建主题失败，请重试');
+      toast.error(e instanceof Error ? e.message : t('errors.createTopicFailed'));
       return false;
     }
   };

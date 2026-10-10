@@ -1,1 +1,235 @@
-{}
+{
+  "pageKind": {
+    "question": "Topic",
+    "excerpt": "Excerpt",
+    "concept": "Concept",
+    "entity": "Entity",
+    "output": "Topic summary",
+    "page": "Page"
+  },
+  "knowledgeName": {
+    "empty": "The name is this page's identity and must be unique across the wiki. If a {{label}} with this name already exists, it will be linked instead.",
+    "illegal": "Names can't contain / \\ : * ? \" < > | or start with .",
+    "tooLong": "Names can be up to {{max}} characters",
+    "reserved": "This name is reserved for the wiki guide file. Choose another.",
+    "attached": "“{{title}}” is already linked to this source.",
+    "exists": "{{label}} “{{title}}” already exists. It will be linked here, not duplicated.",
+    "taken": "“{{title}}” is already the name of a {{label}}. Page names must be unique across the wiki. Choose another.",
+    "new": "A new {{label}} “{{name}}” will be created and opened for editing."
+  },
+  "errors": {
+    "createPageFailed": "Couldn't create the page. Try again.",
+    "createExcerptFailed": "Couldn't create the excerpt page. Try again.",
+    "createOutputFailed": "Couldn't create the summary. Try again.",
+    "titleRule": "Titles can't contain / \\ : * ? \" < > | or start with .",
+    "noFreeFileName": "Couldn't find a free file name for “{{title}}”",
+    "caseOnly": "Changing only letter case isn't supported yet",
+    "pageNameTaken": "A page named “{{title}}” already exists",
+    "topicNameTaken": "A topic named “{{title}}” already exists",
+    "oneTopicPerSource": "A source can belong to only one topic",
+    "titleEmpty": "Title can't be empty",
+    "titleIllegalChars": "Titles can't contain / \\ : * ? \" < > |",
+    "titleLeadingDot": "Titles can't start with .",
+    "createTopicFailed": "Couldn't create the topic. Try again."
+  },
+  "edited": {
+    "today": "Today",
+    "daysAgo_one": "{{count}} day ago",
+    "daysAgo_other": "{{count}} days ago",
+    "weeksAgo_one": "{{count}} week ago",
+    "weeksAgo_other": "{{count}} weeks ago"
+  },
+  "cancel": "Cancel",
+  "confirm": "OK",
+  "undo": "Undo",
+  "undoFailed": "Couldn't undo",
+  "unclassified": "Unsorted",
+  "listSeparator": ", ",
+  "addMaterials": {
+    "inOtherTopic": "In another topic",
+    "title": "Add sources to “{{topic}}”",
+    "description": "Pick from your existing sources. Sources in another topic will be moved here.",
+    "search": "Search sources",
+    "empty": "No sources to add",
+    "importNew": "Import new source",
+    "add": "Add"
+  },
+  "newTopic": "New topic",
+  "assign": {
+    "noChange": "No changes",
+    "added": "Added to “{{topic}}”",
+    "movedFrom": "Moved to “{{topic}}” from its previous topic",
+    "removed": "Removed from topic. Moved back to Unsorted.",
+    "failed": "Couldn't add to topic. Try again.",
+    "title": "Add to topic",
+    "descriptionOne": "“{{title}}” can be in only one topic. Adding it to a new topic removes it from the previous one.",
+    "descriptionMany": "Each selected source can be in only one topic. Adding them to a new topic removes them from their previous one.",
+    "search": "Search topics",
+    "pickLabel": "Choose a topic",
+    "noTopic": "No topic (Unsorted)",
+    "noMatch": "No matching topics",
+    "createdWith_one": "Created topic with {{count}} source",
+    "createdWith_other": "Created topic with {{count}} sources",
+    "undoCreateFailed": "Couldn't undo. Delete it manually."
+  },
+  "open": "Open",
+  "inlineTitle": {
+    "rename": "Rename: {{title}}",
+    "renameFailed": "Couldn't rename. Try again.",
+    "nameLabel": "Topic name",
+    "renaming": "Renaming",
+    "openNamed": "Open: {{title}}"
+  },
+  "legacyBanner": {
+    "label": "Old groups",
+    "body": "<b>Your library still has groups from before the merge</b> — your earlier organizing work. You can turn them into “To research” topics, with their sources included.",
+    "pick": "Choose groups to convert",
+    "later": "Not now"
+  },
+  "newKnowledge": {
+    "exampleConcept": "Context engineering",
+    "exampleEntity": "Anthropic",
+    "create": "Create",
+    "attachHere": "Link to this source",
+    "inUse": "In use",
+    "title": "New {{label}}",
+    "attachTo": "Links to “{{title}}”. ",
+    "inTopics_one": "This source is in <b>{{count}} topic</b>, and the new {{label}} will appear there too.",
+    "inTopics_other": "This source is in <b>{{count}} topics</b>, and the new {{label}} will appear in all of them.",
+    "noTopic": "This source isn't in a topic yet.",
+    "placeholder": "{{label}} name, e.g. {{example}}",
+    "nameLabel": "{{label}} name",
+    "existing": "Already in wiki",
+    "similar": "Similar {{label}}",
+    "attachedHere": "Linked here",
+    "attach": "Link"
+  },
+  "menu": {
+    "unpin": "Unpin from sidebar",
+    "pin": "Pin to sidebar",
+    "status": "Status",
+    "rename": "Rename",
+    "delete": "Delete topic"
+  },
+  "delete": "Delete",
+  "deleting": "Deleting…",
+  "newTopicDialog": {
+    "nameLabel": "Topic name",
+    "namePlaceholder": "Topic name: a question you want to figure out",
+    "introLabel": "Topic intro",
+    "introPlaceholder": "Topic intro: what you're researching, what to focus on, what to skip",
+    "create": "Create"
+  },
+  "renameDialog": {
+    "title": "Rename topic",
+    "description": "Pages that link to this topic will be updated too."
+  },
+  "deleteDialog": {
+    "outputs_one": "<b>{{count}} topic summary</b> will also be deleted. ",
+    "outputs_other": "<b>{{count}} topic summaries</b> will also be deleted. ",
+    "materialsOne_one": "Its <b>{{count}} source won't be deleted</b>; it just won't belong to this topic anymore",
+    "materialsOne_other": "Its <b>{{count}} sources won't be deleted</b>; they just won't belong to this topic anymore",
+    "materialsMany_one": "Their <b>{{count}} source won't be deleted</b>; it just won't belong to these topics anymore",
+    "materialsMany_other": "Their <b>{{count}} sources won't be deleted</b>; they just won't belong to these topics anymore",
+    "exclusive_one": ", and {{count}} will go back to Unsorted",
+    "exclusive_other": ", and {{count}} will go back to Unsorted",
+    "end": ".",
+    "titleMany_one": "Delete {{count}} topic?",
+    "titleMany_other": "Delete {{count}} topics?",
+    "titleOne": "Delete topic “{{title}}”?",
+    "listLabel": "Topics to delete",
+    "rest_one": "and {{count}} more",
+    "rest_other": "and {{count}} more"
+  },
+  "deleteOutput": {
+    "title": "Delete summary “{{title}}”?",
+    "irreversible": "This can't be undone in the app.",
+    "backlinks_one": " {{count}} page links to it, and that link will break.",
+    "backlinks_other": " {{count}} pages link to it, and those links will break."
+  },
+  "migrateGroups": {
+    "title": "Convert old groups to topics",
+    "description": "Selected groups become “To research” topics with their sources added. Sources aren't moved or copied. Sources already in another topic will appear in both.",
+    "empty": "Empty group",
+    "confirm": "Convert to “To research” topics"
+  },
+  "selectItem": "Select: {{title}}",
+  "actionsFor": "Topic actions: {{title}}",
+  "more": "More",
+  "pinned": "Pinned to sidebar",
+  "untitledSource": "Untitled source",
+  "selectGroup": "Select group",
+  "createIn": "New in “{{label}}”",
+  "header": {
+    "navLabel": "Topic navigation",
+    "topics": "Topics",
+    "statusFor": "Research status: {{status}}",
+    "status": "Research status",
+    "exitFocus": "Exit full-screen reading",
+    "exitFocusEsc": "Exit full-screen reading (Esc)",
+    "escToExit": "Esc to exit",
+    "map": "Map",
+    "deleteOutput": "Delete this summary"
+  },
+  "board": {
+    "label": "Topic board",
+    "expand": "Expand “{{label}}”",
+    "dropHere": "Drop here"
+  },
+  "display": {
+    "layout": {
+      "folder": "Folders",
+      "list": "List",
+      "board": "Board"
+    },
+    "boardNote": "Board columns are always by status",
+    "listNote": "List isn't grouped",
+    "triggerLabel": "Display: {{layout}}",
+    "trigger": "Display",
+    "options": "Display options",
+    "layoutLabel": "Layout",
+    "group": "Grouping",
+    "groupByStatus": "By status",
+    "noGroup": "None",
+    "sort": "Sort",
+    "sortRecent": "Last edited",
+    "sortName": "Name",
+    "reset": "Reset to default"
+  },
+  "emptyGroup": "None yet",
+  "allTopics": "All topics",
+  "selectionBar": {
+    "label": "Selected topic actions",
+    "clear": "Clear selection",
+    "setStatus": "Set status"
+  },
+  "table": {
+    "noFilterMatch": "No topics match the filter",
+    "showAll": "Show all",
+    "label": "Topic list",
+    "selectAll": "Select all",
+    "statusFor": "Status: {{title}}"
+  },
+  "home": {
+    "created": "Topic created",
+    "statusChangedOne": "“{{title}}” set to {{status}}",
+    "statusChangedMany": "Selected topics set to {{status}}",
+    "statusPartialFailed": "Some topics weren't updated. Try again.",
+    "statusFailed": "Couldn't change the status. Try again.",
+    "deletedOne": "Deleted topic “{{title}}”. Its sources are still in your library.",
+    "deletedMany_one": "Deleted {{count}} topic. Its sources are still in your library.",
+    "deletedMany_other": "Deleted {{count}} topics. Their sources are still in your library.",
+    "restoreFailed": "Couldn't restore",
+    "deleteFailed": "Couldn't delete the topic. Try again.",
+    "bannerDismissed": "Banner dismissed",
+    "migrated_one": "Created {{count}} “To research” topic. Unsorted sources went from {{before}} to {{after}}",
+    "migrated_other": "Created {{count}} “To research” topics. Unsorted sources went from {{before}} to {{after}}",
+    "migratedSkipped_one": "; {{count}} duplicate name skipped",
+    "migratedSkipped_other": "; {{count}} duplicate names skipped",
+    "migrateFailed": "Couldn't convert. Try again.",
+    "title": "Topics",
+    "navLabel": "Topics navigation",
+    "workspace": "Workspace",
+    "rootHint": "Choose a wiki folder to see your topics here."
+  }
+}

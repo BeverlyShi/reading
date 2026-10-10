@@ -17,6 +17,7 @@ import { createTopicOutput } from './createOutput';
 import { deleteResearchNote } from './researchNote';
 
 /** 迁出来的文档起名用它 */
+// i18n-exception: 落盘的文档名，新用户按语言起名放到批 3
 export const RESEARCH_NOTE_TITLE = '研究笔记';
 
 /** 主题正文算不算空：只有空段落（没有文字，也没有图片 / 公式 / 引用之类的节点）就是空 */

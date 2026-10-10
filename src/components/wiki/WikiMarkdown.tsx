@@ -9,6 +9,7 @@
  */
 
 import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -45,6 +46,7 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
   onOpenPage: (rel: string) => void;
   onOpenBook?: OpenBook;
 }) {
+  const { t } = useTranslation('editor');
   const text = useMemo(() => preprocessWikiLinks(body, names, fromType), [body, names, fromType]);
 
   return (
@@ -79,7 +81,7 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
               const to = target.kind === 'page' ? target.rel : null;
               return (
                 <sup
-                  title={to ?? '来源页面不存在'}
+                  title={to ?? t('link.sourcePageMissing')}
                   onClick={to ? () => onOpenPage(to) : undefined}
                   className={cn(
                     'mx-px text-[10px] align-super',
@@ -94,7 +96,7 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
               // 订阅条目角标：点了在订阅 › 动态 的标签栏里开原文（阅读态不出浮层，与页面出处角标一致）
               return (
                 <sup
-                  title="订阅原文"
+                  title={t('link.feedSource')}
                   onClick={() => openFeedItemTab(target.itemId)}
                   className="mx-px cursor-pointer rounded-sm bg-primary/10 px-1 text-[10px] align-super text-primary"
                 >
@@ -110,10 +112,10 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
               if (!children || (Array.isArray(children) && children.length === 0)) {
                 return <BookCitationMark position={target.position} onOpen={open} />;
               }
-              return open ? <a href={href} title="阅读原书"
+              return open ? <a href={href} title={t('link.readBook')}
                 onClick={event => { event.preventDefault(); open(); }}
                 className="text-primary no-underline hover:underline cursor-pointer">{children}</a>
-                : <span title="原书当前不可用" className="text-muted-foreground/70">{children}</span>;
+                : <span title={t('bookCitation.unavailable')} className="text-muted-foreground/70">{children}</span>;
             }
             if (target.kind === 'page') {
               return (
@@ -129,7 +131,7 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
             }
             if (target.kind === 'dangling') {
               return (
-                <span title="这个页面还不存在" className="text-muted-foreground/70 cursor-default">
+                <span title={t('link.pageMissing')} className="text-muted-foreground/70 cursor-default">
                   {children}
                 </span>
               );

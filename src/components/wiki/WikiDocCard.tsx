@@ -22,6 +22,7 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type Ref } from 'react';
 import { BookOpen, Pin } from 'lucide-react';
 import { toast } from 'sonner';
+import { useTranslation } from 'react-i18next';
 import { splitFrontmatter } from '@/services/wiki/frontmatter';
 import { formatMonthDayFromMs, type WikiNameIndex } from '@/services/wiki/pageView';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
@@ -106,6 +107,7 @@ export function WikiDocCard({
   const doc = useWikiDocument(rel);
   const { content, draft, setDraft, loading, error, editorKey, editable, review, saveState, flush } = doc;
   useImperativeHandle(navigationRef, () => ({ flush }), [flush]);
+  const { t } = useTranslation('page');
   const books = useBookStore(s => s.books);
   const body = useMemo(() => splitFrontmatter(content).body, [content]);
   const [titleBusy, setTitleBusy] = useState(false);
@@ -186,11 +188,11 @@ export function WikiDocCard({
       return;
     }
     if (!await flush()) {
-      toast.error('保存失败，请重试后再点完成');
+      toast.error(t('docCard.saveFailedRetryDone'));
       return;
     }
     setEditing(false);
-    toast(users.length > 1 ? `已保存，${users.length} 个主题里看到的都是新版本` : '已保存');
+    toast(users.length > 1 ? t('docCard.savedShared', { count: users.length }) : t('docCard.saved'));
   };
 
   const writable = editable && (shared ? editing : !readOnly);
@@ -251,14 +253,14 @@ export function WikiDocCard({
   return (
     <DocCardFrame dataPeek={rel} onFocusIn={onFocusIn} scrollRef={scrollRef} outline={outlineFrame}>
       {!page ? (
-        <div className="text-xs text-muted-foreground">库中没有这个页面</div>
+        <div className="text-xs text-muted-foreground">{t('peek.missing')}</div>
       ) : (
         <>
           {page.type === 'output' && onRenameOutput ? (
             <h1 className={DOC_H1}>
               <Input
                 ref={titleRef}
-                aria-label="总结标题"
+                aria-label={t('docCard.summaryTitle')}
                 value={titleDraft ?? page.title}
                 placeholder={UNTITLED_OUTPUT}
                 disabled={titleBusy}
@@ -276,20 +278,20 @@ export function WikiDocCard({
           <div className={DOC_META}>
             {page.type === 'excerpt' && page.bookId && onOpenOriginal && (
               <button type="button" onClick={() => onOpenOriginal(page.bookId!)} className={CHIP_LINK}>
-                <BookOpen aria-hidden="true" className="size-2.5" /><span>看原文</span>
+                <BookOpen aria-hidden="true" className="size-2.5" /><span>{t('docCard.viewSource')}</span>
               </button>
             )}
             {page.type === 'output' && fromTopic && outputTopicRels(page, index).includes(fromTopic.rel) && (
               <button type="button" title={fromTopic.title} onClick={fromTopic.onOpen} className={CHIP_LINK}>
                 <Pin aria-hidden="true" className="size-2.5" />
-                <span className="truncate">来自主题：{truncateTitle(fromTopic.title, 16)}</span>
+                <span className="truncate">{t('docCard.fromTopic', { title: truncateTitle(fromTopic.title, 16) })}</span>
               </button>
             )}
             {page.type === 'output' ? (
               <span data-output-meta className="text-[11px] text-muted-foreground/80 tabular-nums">
-                主题总结{updated ? ` · ${updated}更新` : ''}{' · '}
+                {t('types.output')}{updated ? ` · ${t('updatedAt', { date: updated })}` : ''}{' · '}
                 <span
-                  title="自动保存：停笔即落盘，稍后记入 git"
+                  title={t('autosaveTitle')}
                   className={cn(saveState === 'error' && 'font-semibold text-danger')}
                 >
                   {SAVE_LABEL[saveState]}
@@ -297,10 +299,10 @@ export function WikiDocCard({
               </span>
             ) : (
               <span
-                title="自动保存：停笔即落盘，稍后记入 git"
+                title={t('autosaveTitle')}
                 className={cn('text-[11px] text-muted-foreground tabular-nums', saveState === 'error' && 'text-danger')}
               >
-                {SAVE_LABEL[saveState]}{updated ? ` · ${updated}更新` : ''}
+                {SAVE_LABEL[saveState]}{updated ? ` · ${t('updatedAt', { date: updated })}` : ''}
               </span>
             )}
           </div>
@@ -314,9 +316,9 @@ export function WikiDocCard({
             />
           )}
           {loading ? (
-            <div className="text-xs text-muted-foreground">加载中…</div>
+            <div className="text-xs text-muted-foreground">{t('loading')}</div>
           ) : error ? (
-            <div className="text-xs text-danger">读取失败</div>
+            <div className="text-xs text-danger">{t('readFailed')}</div>
           ) : (
             <>
               {doc.externalChange && (

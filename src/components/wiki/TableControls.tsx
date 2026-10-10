@@ -28,6 +28,8 @@ import {
   Trash2,
   type LucideIcon,
 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import i18n from '@/i18n';
 import { cn } from '@/lib/utils';
 import {
   addColumn,
@@ -132,17 +134,17 @@ interface ToolItem {
 /** 工具条按选法给项（原型口径）：选行出行的操作，选列出列的操作，一片格子多一个「清空内容」 */
 function toolGroups(mode: TableMode, top: number): ToolItem[][] {
   const rowAdd: ToolItem[] = [
-    { id: 'addRowBefore', label: '上方加行', icon: ArrowUpToLine, run: e => addRow(e, false), disabled: top === 0 },
-    { id: 'addRowAfter', label: '下方加行', icon: ArrowDownToLine, run: e => addRow(e, true) },
+    { id: 'addRowBefore', label: i18n.t('editor:table.addRowBefore'), icon: ArrowUpToLine, run: e => addRow(e, false), disabled: top === 0 },
+    { id: 'addRowAfter', label: i18n.t('editor:table.addRowAfter'), icon: ArrowDownToLine, run: e => addRow(e, true) },
   ];
   const colAdd: ToolItem[] = [
-    { id: 'addColumnBefore', label: '左侧加列', icon: ArrowLeftToLine, run: e => addColumn(e, false) },
-    { id: 'addColumnAfter', label: '右侧加列', icon: ArrowRightToLine, run: e => addColumn(e, true) },
+    { id: 'addColumnBefore', label: i18n.t('editor:table.addColumnBefore'), icon: ArrowLeftToLine, run: e => addColumn(e, false) },
+    { id: 'addColumnAfter', label: i18n.t('editor:table.addColumnAfter'), icon: ArrowRightToLine, run: e => addColumn(e, true) },
   ];
-  const clear: ToolItem = { id: 'clearCells', label: '清空内容', icon: Eraser, run: clearCells };
-  const delRow: ToolItem = { id: 'deleteRow', label: '删除行', icon: Minus, run: deleteRows, danger: mode === 'rows' };
-  const delCol: ToolItem = { id: 'deleteColumn', label: '删除列', icon: Minus, run: deleteColumns, danger: mode === 'cols' };
-  const delTable: ToolItem = { id: 'deleteTable', label: '删除表格', icon: Trash2, run: deleteTable, danger: true };
+  const clear: ToolItem = { id: 'clearCells', label: i18n.t('editor:table.clearCells'), icon: Eraser, run: clearCells };
+  const delRow: ToolItem = { id: 'deleteRow', label: i18n.t('editor:table.deleteRow'), icon: Minus, run: deleteRows, danger: mode === 'rows' };
+  const delCol: ToolItem = { id: 'deleteColumn', label: i18n.t('editor:table.deleteColumn'), icon: Minus, run: deleteColumns, danger: mode === 'cols' };
+  const delTable: ToolItem = { id: 'deleteTable', label: i18n.t('editor:table.deleteTable'), icon: Trash2, run: deleteTable, danger: true };
 
   if (mode === 'rows') return [rowAdd, [clear], [delRow], [delTable]];
   if (mode === 'cols') return [colAdd, [clear], [delCol], [delTable]];
@@ -156,6 +158,7 @@ export function TableControls({ editor, container }: {
   /** 定位容器：浮层按它的左上角摆，要求它是 position: relative 且随正文一起滚 */
   container: HTMLElement | null;
 }) {
+  const { t } = useTranslation('editor');
   // 选区落在哪张表、哪种选法
   const active = useEditorState({
     editor,
@@ -254,7 +257,7 @@ export function TableControls({ editor, container }: {
       {showBar && (
         <div
           role="toolbar"
-          aria-label="表格工具条"
+          aria-label={t('table.toolbar')}
           className="absolute z-20 flex max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-border bg-background p-1 shadow-lg"
           style={{ left: layout.left, top: layout.top - COL_GRIP_GAP - 6, transform: 'translateY(-100%)' }}
         >
@@ -290,8 +293,8 @@ export function TableControls({ editor, container }: {
       {/* 整表抓手：左上角 */}
       <button
         type="button"
-        aria-label="选中整张表格"
-        title="选中整张表格，再按 ⌫ 删除"
+        aria-label={t('table.selectTable')}
+        title={t('table.selectTableTitle')}
         onMouseDown={keep}
         onClick={() => selectTable(editor, layout.pos)}
         className={cn(gripClass, 'z-10 size-4', on?.mode === 'table' && gripOn)}
@@ -307,8 +310,8 @@ export function TableControls({ editor, container }: {
           <button
             key={`c${i}`}
             type="button"
-            aria-label={`选中第 ${i + 1} 列`}
-            title="选中这一列；按住 ⇧ 再点另一列，选中多列"
+            aria-label={t('table.selectColumn', { n: i + 1 })}
+            title={t('table.selectColumnTitle')}
             onMouseDown={keep}
             onClick={event => selectCols(editor, layout.pos, i, event.shiftKey)}
             className={cn(gripClass, 'z-10 h-4 w-8', selected && gripOn)}
@@ -326,8 +329,8 @@ export function TableControls({ editor, container }: {
           <button
             key={`r${i}`}
             type="button"
-            aria-label={i === 0 ? '选中第一行' : `选中第 ${i + 1} 行`}
-            title="选中这一行；按住 ⇧ 再点另一行，选中多行"
+            aria-label={i === 0 ? t('table.selectFirstRow') : t('table.selectRow', { n: i + 1 })}
+            title={t('table.selectRowTitle')}
             onMouseDown={keep}
             onClick={event => selectRows(editor, layout.pos, i, event.shiftKey)}
             className={cn(gripClass, 'z-10 h-7 w-4', selected && gripOn)}
@@ -347,7 +350,7 @@ export function TableControls({ editor, container }: {
         style={{ left: layout.left, top: layout.top + layout.height + 4, width: layout.width }}
       >
         <Plus className="size-3" />
-        新增一行
+        {t('table.appendRow')}
       </button>
     </div>
   );

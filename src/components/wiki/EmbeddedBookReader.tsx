@@ -11,6 +11,7 @@
  */
 
 import { useEffect, useMemo, useRef, type RefObject } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ReaderPage } from '@/pages/ReaderPage';
 import type { Book } from '@/types/book';
 import type { ReaderEmbedded } from '@/types/reader';
@@ -107,6 +108,7 @@ export function EmbeddedBookReader({ bookId, active, onFocusIn, focused, onToggl
   /** 跳完（或确定跳不了）：调用方把待跳转位置清掉 */
   onLocated?: () => void;
 }) {
+  const { t } = useTranslation('editor');
   const rootRef = useRef<HTMLElement>(null);
   const onToggleFocusRef = useRef(onToggleFocus);
   onToggleFocusRef.current = onToggleFocus;
@@ -125,7 +127,7 @@ export function EmbeddedBookReader({ bookId, active, onFocusIn, focused, onToggl
   return (
     <article
       ref={rootRef}
-      aria-label="原文"
+      aria-label={t('bookCitation.source')}
       data-peek={bookTabRel(bookId)}
       data-embedded-reader=""
       onMouseDownCapture={onFocusIn}

@@ -17,6 +17,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { CheckBox } from './AssignTopicsDialog';
 import { BTN, DIALOG, FOOT, GHOST, SUB, TITLE } from './TopicDialogs';
 import { FormatTile, truncateTitle } from './topicVisuals';
+import { useTranslation } from 'react-i18next';
 
 export function AddMaterialsDialog({ open, topicTitle, topicRel, existingBookIds, index, onOpenChange, onImport, onConfirm }: {
   open: boolean;
@@ -56,6 +57,7 @@ function PickBody({ topicTitle, topicRel, existingBookIds, index, onCancel, onIm
   onImport: () => void;
   onConfirm: (bookIds: string[]) => void;
 }) {
+  const { t } = useTranslation('topics');
   const books = useBookStore(s => s.books);
   const bookTopics = useMemo(() => buildBookTopicIndex(index), [index]);
   const [picked, setPicked] = useState<string[]>([]);
@@ -86,15 +88,15 @@ function PickBody({ topicTitle, topicRel, existingBookIds, index, onCancel, onIm
         <CheckBox on={on} />
         <FormatTile format={book.format} />
         <span className="min-w-0 flex-1 truncate" title={book.title}>{book.title}</span>
-        {count > 0 && <span className="shrink-0 text-[11px] text-muted-foreground">已在其他主题</span>}
+        {count > 0 && <span className="shrink-0 text-[11px] text-muted-foreground">{t('addMaterials.inOtherTopic')}</span>}
       </button>
     );
   };
 
   return (
     <DialogContent showCloseButton={false} className={cn(DIALOG, 'flex max-h-[80vh] w-[540px] max-w-[calc(100%-2rem)] flex-col')}>
-      <DialogTitle className={TITLE}>添加资料到「{truncateTitle(topicTitle, 16)}」</DialogTitle>
-      <DialogDescription className={SUB}>从已有资料里挑；已在其他主题的会从原主题移过来。</DialogDescription>
+      <DialogTitle className={TITLE}>{t('addMaterials.title', { topic: truncateTitle(topicTitle, 16) })}</DialogTitle>
+      <DialogDescription className={SUB}>{t('addMaterials.description')}</DialogDescription>
       <div className="px-5 pb-2">
         <label className="flex h-8 w-full items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-muted-foreground">
           <Search aria-hidden="true" className="size-3" />
@@ -102,35 +104,35 @@ function PickBody({ topicTitle, topicRel, existingBookIds, index, onCancel, onIm
             autoFocus
             value={query}
             onChange={event => setQuery(event.target.value)}
-            placeholder="搜索资料"
-            aria-label="搜索资料"
+            placeholder={t('addMaterials.search')}
+            aria-label={t('addMaterials.search')}
             className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
           />
         </label>
       </div>
       <div className="max-h-[340px] min-h-0 overflow-auto px-3 pt-1 pb-2">
         {unclassified.length > 0 && (
-          <div role="group" aria-label="未归类">
-            <div className="px-2 pt-1.5 pb-0.5 text-[11px] text-muted-foreground">未归类</div>
+          <div role="group" aria-label={t('unclassified')}>
+            <div className="px-2 pt-1.5 pb-0.5 text-[11px] text-muted-foreground">{t('unclassified')}</div>
             {unclassified.map(row)}
           </div>
         )}
         {elsewhere.length > 0 && (
-          <div role="group" aria-label="已在其他主题">
-            <div className="px-2 pt-1.5 pb-0.5 text-[11px] text-muted-foreground">已在其他主题</div>
+          <div role="group" aria-label={t('addMaterials.inOtherTopic')}>
+            <div className="px-2 pt-1.5 pb-0.5 text-[11px] text-muted-foreground">{t('addMaterials.inOtherTopic')}</div>
             {elsewhere.map(row)}
           </div>
         )}
-        {candidates.length === 0 && <div className="py-5 text-center text-xs text-muted-foreground">没有可添加的资料</div>}
+        {candidates.length === 0 && <div className="py-5 text-center text-xs text-muted-foreground">{t('addMaterials.empty')}</div>}
       </div>
       <div className={FOOT}>
         <Button variant="ghost" className={cn(GHOST, 'gap-1.5')} onClick={onImport}>
-          <Download className="size-3" />导入新资料
+          <Download className="size-3" />{t('addMaterials.importNew')}
         </Button>
         <span className="flex-1" />
-        <Button variant="ghost" className={GHOST} onClick={onCancel}>取消</Button>
+        <Button variant="ghost" className={GHOST} onClick={onCancel}>{t('cancel')}</Button>
         <Button className={BTN} disabled={picked.length === 0} onClick={() => onConfirm(picked)}>
-          添加
+          {t('addMaterials.add')}
         </Button>
       </div>
     </DialogContent>

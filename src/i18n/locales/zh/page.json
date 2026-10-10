@@ -1,1 +1,179 @@
-{}
+{
+  "status": {
+    "open": "待研究",
+    "partial": "研究中",
+    "answered": "阶段完成"
+  },
+  "review": {
+    "never": "从未审查",
+    "dirty": "有未审查改动",
+    "clean": "已审查"
+  },
+  "types": {
+    "question": "学习主题",
+    "excerpt": "摘录",
+    "concept": "概念",
+    "entity": "实体",
+    "output": "主题总结"
+  },
+  "docTitle": {
+    "excerpt": "摘录 · {{title}}",
+    "concept": "概念 · {{title}}",
+    "entity": "实体 · {{title}}"
+  },
+  "docCard": {
+    "readFullScreen": "整屏阅读",
+    "readFullScreenHint": "点「整屏阅读」打开原文",
+    "saveFailedRetryDone": "保存失败，请重试后再点完成",
+    "savedShared_other": "已保存，{{count}} 个主题里看到的都是新版本",
+    "saved": "已保存",
+    "summaryTitle": "总结标题",
+    "viewSource": "看原文",
+    "fromTopic": "来自主题：{{title}}"
+  },
+  "externalWrite": {
+    "label": "外部改动",
+    "message": "这一页刚被 Claude 改过，磁盘上的版本和你未保存的改动不一致。",
+    "loadDiskTitle": "放弃屏幕上这一版，换成磁盘上 Claude 改过的那一版",
+    "loadDisk": "载入磁盘版本（丢弃我的改动）",
+    "keepMineTitle": "继续写你的这一版；下一次自动保存会覆盖磁盘上 Claude 改过的那一版",
+    "keepMine": "保留我的改动"
+  },
+  "shared": {
+    "label": "共享页",
+    "editingMany": "正在编辑共享页，改动会同步到这些主题：",
+    "editingOne": "正在编辑 · 目前只有这个主题在用：",
+    "editingNone": "正在编辑 · 还没有主题在用这页",
+    "viewMany": "共享页 · 在用的主题：",
+    "viewOne": "目前只有这个主题在用：",
+    "viewNone": "还没有主题在用",
+    "done": "完成",
+    "edit": "编辑"
+  },
+  "backlinks": {
+    "title": "出现在这些资料里"
+  },
+  "peek": {
+    "missing": "库中没有这个页面"
+  },
+  "autosaveTitle": "自动保存：停笔即落盘，稍后记入 git",
+  "updatedAt": "{{date}}更新",
+  "loading": "加载中…",
+  "readFailed": "读取失败",
+  "relatedConcepts": "相关概念",
+  "tabs": {
+    "label": "页面标签",
+    "closeNamed": "关闭 {{title}}",
+    "close": "关闭",
+    "back": "后退",
+    "forward": "前进",
+    "closePane": "关闭此栏",
+    "addSummary": "新建或打开总结",
+    "newSummary": "新建总结",
+    "topicSummaries": "本主题的总结",
+    "copied": "已复制",
+    "copyFailed": "复制失败",
+    "closeOthers": "关闭其他",
+    "closeRight": "关闭右侧标签",
+    "unpin": "取消钉住",
+    "pin": "钉住",
+    "moveToOtherPane": "移到另一栏",
+    "openSplit": "在右侧分屏打开",
+    "openHere": "在本页打开",
+    "copyLink": "复制页面链接"
+  },
+  "outline": {
+    "label": "文档目录",
+    "title": "目录",
+    "empty": "添加正文标题后会显示在这里。",
+    "collapse": "收起目录",
+    "expand": "展开目录"
+  },
+  "shell": {
+    "source": "原文",
+    "sourceGone": "这份资料已不在全部资料中",
+    "citeTo": "引用到",
+    "citeTarget": "〈{{title}}〉",
+    "done": "完成",
+    "tooNarrowToCite": "窗口太窄没有右栏，放宽窗口再引用",
+    "saveFailedBeforeMap": "正文保存失败，请重试后打开地图",
+    "splitOpen": "分屏打开"
+  },
+  "wikiRoot": {
+    "chooseFailed": "选择目录失败，请重试",
+    "title": "还没有选择 wiki 目录",
+    "choose": "选择 wiki 目录"
+  },
+  "topicDoc": {
+    "unsupportedFormat": "主题文档格式不受支持，未修改原文件",
+    "unsupportedNode": "主题包含暂不支持的内容类型：{{type}}",
+    "unsupportedAttr": "主题包含暂不支持的属性：{{key}}",
+    "unsupportedMark": "主题包含暂不支持的格式：{{type}}",
+    "unsupportedMarkAttr": "主题包含暂不支持的格式属性：{{key}}"
+  },
+  "materials": {
+    "invalidFolders": "主题资料文件夹格式不受支持",
+    "targetMissing": "目标文件夹不存在",
+    "cyclicMove": "不能将文件夹移入自身或子文件夹",
+    "sourceFolderMissing": "资料所在文件夹不存在",
+    "nameRequired": "请输入文件夹名称",
+    "duplicateName": "此位置已有同名文件夹"
+  },
+  "undo": "撤销",
+  "pins": {
+    "pinned": "已把「{{title}}」固定到侧栏",
+    "unpinned": "已从侧栏取消固定，主题本身不受影响"
+  },
+  "topic": {
+    "noSummaries": "这个主题还没有总结",
+    "booksLoadFailed": "资料读取失败，请重新打开主题重试",
+    "noteMigrated": "已把研究笔记转成主题总结「{{title}}」，在工作台里",
+    "noteMigrateFailed": "研究笔记转成主题总结失败，请重新打开主题重试",
+    "saveFailedBeforeRead": "正文保存失败，请重试后阅读原文",
+    "statusChanged": "「{{title}}」改为{{status}}",
+    "booksAdded_other": "已添加 {{count}} 份资料",
+    "booksAddedMoved_other": "已添加 {{count}} 份资料，并从原主题移出",
+    "moveOutFailed": "从原主题移出失败，请重试",
+    "undoFailed": "撤销失败",
+    "undoFailedRetry": "撤销失败，请重试",
+    "undoFailedManual": "撤销失败，请手动删除",
+    "quoteKnowledge": "「{{title}}」",
+    "quoteTitle": "《{{title}}》",
+    "sourceFallback": "资料",
+    "bookRemoved": "已从{{topic}}移出{{item}}，落到未归类",
+    "moveIntoTargetFailed": "放进目标主题失败，请重试",
+    "movedToNewTopic": "已新建主题「{{topic}}」，并把{{item}}移过去",
+    "movedTo": "已把{{item}}移到 {{topic}}",
+    "bookAddedTo": "已把{{item}}加入{{topic}}",
+    "createTopicFailed": "新建主题失败，请重试",
+    "moveFailed": "移动失败，请重试",
+    "deleted": "已删除{{name}}",
+    "deletedWithRefs_other": "已删除{{name}}，{{count}} 处引用已断开",
+    "deleteFailed": "删除失败，请重试",
+    "summaryCreated": "已新建总结",
+    "createSummaryFailed": "新建总结失败，请重试",
+    "summaryDeleted": "已删除「{{title}}」",
+    "deleteSummaryFailed": "删除总结失败，请重试",
+    "pageNameTaken": "已有同名页面「{{title}}」，没有改名",
+    "saveFailed": "正文保存失败，请重试",
+    "renameFailed": "改名失败：{{error}}",
+    "tryAgain": "请重试",
+    "knowledgeCreated": "已新建{{kind}}「{{title}}」，挂在这份资料下",
+    "knowledgeCreateFailed": "新建{{kind}}失败，请重试",
+    "knowledgeAttached": "已把{{kind}}「{{title}}」挂到这份资料下",
+    "knowledgeAttachFailed": "挂到这份资料下失败，请重试",
+    "topicNameTaken": "已有同名主题「{{title}}」",
+    "saveFailedBeforeRename": "正文保存失败，请重试后再改名",
+    "renamed": "已重命名为「{{title}}」",
+    "renameTopicFailed": "重命名失败，请重试",
+    "saveFailedBeforeDelete": "正文保存失败，请重试后再删除",
+    "topicDeleted": "已删除主题「{{title}}」，资料都还在",
+    "restoreFailed": "恢复失败",
+    "deleteTopicFailed": "删除主题失败，请重试",
+    "back": "返回",
+    "backToWysiwyg": "回到所见即所得",
+    "editSource": "改源码",
+    "reading": "读取中…",
+    "saveFailedBeforeTopics": "正文保存失败，请重试后返回主题首页"
+  }
+}

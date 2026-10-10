@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { create } from 'zustand';
+import i18n from '@/i18n';
 import { reconcile, type WikiAttribution } from '@/services/wiki/pageAttribution';
 import {
   collectReviewStates,
@@ -215,7 +216,7 @@ export const useWikiIndexStore = create<WikiIndexStore>(set => ({
       },
     }).catch(() => null);
     if (seq !== buildSeq || root !== useWikiStore.getState().root) return;
-    if (!index) { set({ loading: false, error: '知识库读取失败，已保留上次内容与地图位置' }); return; }
+    if (!index) { set({ loading: false, error: i18n.t('map:index.readFailed') }); return; }
     set({ index, indexedRoot: root, warnings: index.warnings, loading: false, error: null });
     built = true; // 有底了，之后的单页保存可以走增量
 

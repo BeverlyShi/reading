@@ -13,6 +13,7 @@
  */
 import { create } from 'zustand';
 import { toast } from 'sonner';
+import i18n from '@/i18n';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 
 export const TOPIC_PINS_KEY = 'wenji.topicPins';
@@ -151,7 +152,7 @@ export const useTopicPinsStore = create<TopicPinsStore>((set, get) => {
     seedIfAbsent: (root, questionPages) => {
       if (root in get().pins) return;
       const seeds = questionPages
-        .filter(page => page.status === '部分回答')
+        .filter(page => page.status === '部分回答') // i18n-exception: 页头 status 的落盘值
         .sort((a, b) => (b.mtimeMs ?? -Infinity) - (a.mtimeMs ?? -Infinity))
         .slice(0, SEED_LIMIT)
         .map(page => page.rel);
@@ -184,8 +185,8 @@ export function pinTopic(root: string, rel: string, title: string, toIndex?: num
   if (!already) store.pin(root, rel);
   if (toIndex !== undefined) store.move(root, rel, toIndex);
   if (already) return;
-  toast(`已把「${shortTitle(title)}」固定到侧栏`, {
-    action: { label: '撤销', onClick: () => useTopicPinsStore.getState().setRels(root, before) },
+  toast(i18n.t('page:pins.pinned', { title: shortTitle(title) }), {
+    action: { label: i18n.t('page:undo'), onClick: () => useTopicPinsStore.getState().setRels(root, before) },
   });
 }
 
@@ -195,7 +196,7 @@ export function unpinTopic(root: string, rel: string) {
   const before = store.pins[root] ?? [];
   if (!before.includes(rel)) return;
   store.unpin(root, rel);
-  toast('已从侧栏取消固定，主题本身不受影响', {
-    action: { label: '撤销', onClick: () => useTopicPinsStore.getState().setRels(root, before) },
+  toast(i18n.t('page:pins.unpinned'), {
+    action: { label: i18n.t('page:undo'), onClick: () => useTopicPinsStore.getState().setRels(root, before) },
   });
 }

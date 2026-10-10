@@ -18,6 +18,7 @@ import type { WikiPage } from '@/services/wiki/wikiIndex';
 import { useTodoStore } from '@/stores/todoStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
+import i18n from '@/i18n';
 
 async function completeFor(root: string, page: WikiPage) {
   const store = useTodoStore.getState();
@@ -25,18 +26,18 @@ async function completeFor(root: string, page: WikiPage) {
   try {
     const snapshot = await store.completeByTopic(page.rel);
     if (!snapshot) return;
-    toast(`主题「${truncateTitle(page.title, 14)}」已阶段完成，对应待办已自动打勾`, {
+    toast(i18n.t('workbench:todo.autoCompleted', { title: truncateTitle(page.title, 14) }), {
       action: {
-        label: '撤销',
+        label: i18n.t('workbench:todo.undo'),
         onClick: () => {
           void useTodoStore.getState().restore(snapshot)
-            .then(ok => { if (!ok) toast.error('待办已有新的改动，没能撤销'); })
-            .catch(e => toast.error(e instanceof Error ? e.message : '撤销失败'));
+            .then(ok => { if (!ok) toast.error(i18n.t('workbench:todo.undoConflict')); })
+            .catch(e => toast.error(e instanceof Error ? e.message : i18n.t('workbench:todo.undoFailed')));
         },
       },
     });
   } catch (e) {
-    console.warn('[todos] 随主题自动打勾失败：', page.rel, e);
+    console.warn('[todos] failed to auto-complete to-dos for topic:', page.rel, e);
   }
 }
 

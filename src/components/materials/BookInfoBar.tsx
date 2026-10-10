@@ -12,11 +12,12 @@ import { FORMAT_NAME, sourceHost } from '@/services/library/materialsFilter';
 import { formatMonthDayFromMs } from '@/services/wiki/pageView';
 import type { Book } from '@/types/book';
 import { FormatTile } from '@/components/topics/topicVisuals';
+import i18n from '@/i18n';
 
 /** 「来源域名 · 格式 · N月N日加入」，缺的那段直接略去 */
 export function bookInfoSubtitle(book: Pick<Book, 'sourceUrl' | 'format' | 'createdAt'>): string {
   const added = formatMonthDayFromMs(book.createdAt);
-  return [sourceHost(book.sourceUrl), FORMAT_NAME[book.format] ?? '资料', added && `${added}加入`]
+  return [sourceHost(book.sourceUrl), FORMAT_NAME[book.format] ?? i18n.t('materials:source'), added && i18n.t('materials:bookInfo.added', { date: added })]
     .filter(Boolean)
     .join(' · ');
 }

@@ -25,10 +25,12 @@ export interface TopicsDisplayPrefs {
 const LAYOUTS: readonly TopicsLayout[] = ['folder', 'list', 'board'];
 const GROUPS: readonly TopicsGroup[] = ['status', 'none'];
 const SORTS: readonly TopicsSort[] = ['recent', 'name'];
+// i18n-exception: 主题状态是落盘的 frontmatter 值，这里只做偏好的键
 const STATUSES: readonly QuestionStatus[] = ['未解答', '部分回答', '已回答'];
 
 /** 默认：文件夹、按状态分组、最近编辑在前、阶段完成收起 */
 export function defaultTopicsDisplay(): TopicsDisplayPrefs {
+  // i18n-exception: 状态值做键
   return { layout: 'folder', group: 'status', sort: 'recent', collapsed: { 已回答: true } };
 }
 

@@ -10,6 +10,7 @@
 
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowRight, BookOpen, ChevronLeft, ChevronRight, Download, Lightbulb, LogOut, Maximize2, MoreHorizontal, Plus, Trash2, User, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import type { RelationMap } from '@/services/wiki/relationMapTypes';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
@@ -58,6 +59,7 @@ export function TopicMapDrawer({ open, onClose, onExpand, graph, children }: {
   graph: ReactNode;
   children?: ReactNode;
 }) {
+  const { t } = useTranslation('map');
   const popupRef = useRef<HTMLDivElement>(null);
   return (
     // 非模态：没有遮罩、不锁页面、不困焦点，用户要边看地图边写。点外面不关（点正文是常态）；
@@ -85,11 +87,11 @@ export function TopicMapDrawer({ open, onClose, onExpand, graph, children }: {
         className="inset-y-3 right-3 w-[360px] max-w-[calc(100%-24px)] overflow-hidden rounded-xl border shadow-xl sm:max-w-none"
       >
         <DrawerHeader data-tauri-drag-region="deep" className="flex h-11 flex-row items-center gap-1 p-0 pr-2 pl-4 md:gap-1">
-          <DrawerTitle className="flex-1 text-[13px]">地图</DrawerTitle>
-          <button type="button" aria-label="在全库地图中查看" title="在全库地图中查看" onClick={onExpand} className={ICON_BTN}>
+          <DrawerTitle className="flex-1 text-[13px]">{t('drawer.title')}</DrawerTitle>
+          <button type="button" aria-label={t('drawer.expand')} title={t('drawer.expand')} onClick={onExpand} className={ICON_BTN}>
             <Maximize2 className="size-3" />
           </button>
-          <button type="button" aria-label="关闭地图" title="关闭地图" onClick={onClose} className={ICON_BTN}>
+          <button type="button" aria-label={t('drawer.close')} title={t('drawer.close')} onClick={onClose} className={ICON_BTN}>
             <X className="size-3.5" />
           </button>
         </DrawerHeader>
@@ -115,6 +117,7 @@ function MoveTopicPanel({ topics, onBack, onPick, onCreate }: {
   onPick: (rel: string) => void;
   onCreate?: (title: string) => void;
 }) {
+  const { t } = useTranslation('map');
   const [query, setQuery] = useState('');
   const title = query.trim();
   const q = title.toLowerCase();
@@ -123,7 +126,7 @@ function MoveTopicPanel({ topics, onBack, onPick, onCreate }: {
   return (
     <>
       <div className="flex h-7 items-center gap-1 px-0.5">
-        <button type="button" aria-label="返回" title="返回" onClick={onBack} className={cn(TREE_ACTION, 'size-5')}>
+        <button type="button" aria-label={t('drawer.back')} title={t('drawer.back')} onClick={onBack} className={cn(TREE_ACTION, 'size-5')}>
           <ChevronLeft className="size-3" />
         </button>
         <input
@@ -141,8 +144,8 @@ function MoveTopicPanel({ topics, onBack, onPick, onCreate }: {
             // 打字别被菜单的首字母跳转吃掉；上下键、Esc 照常交给菜单
             if (!['ArrowDown', 'ArrowUp', 'Escape', 'Tab'].includes(e.key)) e.stopPropagation();
           }}
-          placeholder={onCreate ? '移到哪个主题，或输入新主题名…' : '移到哪个主题…'}
-          aria-label="搜索主题"
+          placeholder={onCreate ? t('drawer.movePlaceholderCreate') : t('drawer.movePlaceholder')}
+          aria-label={t('drawer.searchTopics')}
           className="h-6 min-w-0 flex-1 bg-transparent px-1 text-xs outline-none placeholder:text-muted-foreground/70"
         />
       </div>
@@ -155,10 +158,10 @@ function MoveTopicPanel({ topics, onBack, onPick, onCreate }: {
         ))}
         {canCreate && (
           <DropdownMenuItem className={MENU_ITEM} onClick={() => onCreate?.(title)}>
-            <Plus className="size-3" /><span className="min-w-0 flex-1 truncate">新建主题「{title}」</span>
+            <Plus className="size-3" /><span className="min-w-0 flex-1 truncate">{t('drawer.createTopic', { title })}</span>
           </DropdownMenuItem>
         )}
-        {shown.length === 0 && !canCreate && <p className="px-2 py-1.5 text-xs text-muted-foreground">没有匹配的主题</p>}
+        {shown.length === 0 && !canCreate && <p className="px-2 py-1.5 text-xs text-muted-foreground">{t('drawer.noTopics')}</p>}
       </div>
     </>
   );
@@ -175,13 +178,14 @@ function RowMenu({ title, label, topics, onMove, onCreateMove, children }: {
   onCreateMove?: (topicTitle: string) => void;
   children: (openMove: () => void) => ReactNode;
 }) {
+  const { t } = useTranslation('map');
   const [open, setOpen] = useState(false);
   const [moving, setMoving] = useState(false);
   // 输入框里回车不经过菜单项，要自己关菜单
   const done = <T,>(run?: (value: T) => void) => run && ((value: T) => { setOpen(false); setMoving(false); run(value); });
   return (
     <DropdownMenu open={open} onOpenChange={next => { setOpen(next); if (!next) setMoving(false); }}>
-      <DropdownMenuTrigger aria-label={label ?? `操作：${title}`} title="更多" className={ROW_TRIGGER}>
+      <DropdownMenuTrigger aria-label={label ?? t('drawer.actionsFor', { title })} title={t('drawer.more')} className={ROW_TRIGGER}>
         <MoreHorizontal className="size-3" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-auto min-w-[200px]">
@@ -195,18 +199,20 @@ function RowMenu({ title, label, topics, onMove, onCreateMove, children }: {
 
 /** 「移到其他主题…」那一项：点了不关菜单，原地换成选主题 */
 function MoveToItem({ disabled, onOpen }: { disabled?: boolean; onOpen: () => void }) {
+  const { t } = useTranslation('map');
   return (
     <DropdownMenuItem className={MENU_ITEM} closeOnClick={false} disabled={disabled} onClick={onOpen}>
-      <ArrowRight className="size-3" /><span className="flex-1">移到其他主题…</span>
+      <ArrowRight className="size-3" /><span className="flex-1">{t('drawer.moveToOther')}</span>
       <ChevronRight className="size-3 text-muted-foreground" />
     </DropdownMenuItem>
   );
 }
 
 function DeleteItem({ disabled, onDelete }: { disabled?: boolean; onDelete: () => void }) {
+  const { t } = useTranslation('map');
   return (
     <DropdownMenuItem className={MENU_ITEM} variant="destructive" disabled={disabled} onClick={onDelete}>
-      <Trash2 className="size-3" /><span className="flex-1">删除</span>
+      <Trash2 className="size-3" /><span className="flex-1">{t('drawer.delete')}</span>
     </DropdownMenuItem>
   );
 }
@@ -234,6 +240,7 @@ function MaterialRow({ bookId, book, title, label, onOpen, actions }: {
   onOpen: () => void;
   actions: MaterialActions;
 }) {
+  const { t } = useTranslation('map');
   const canNewKnowledge = !!book && !!actions.onNewKnowledge;
   const hover = useRowHover(`book:${bookId}`);
   const canMove = actions.inTopic && !!actions.onMoveBook && (actions.topics.length > 0 || !!actions.onCreateMoveBook);
@@ -241,7 +248,7 @@ function MaterialRow({ bookId, book, title, label, onOpen, actions }: {
     <div className="group/row relative" data-material={bookId}>
       <button
         type="button"
-        aria-label={`资料：${title}`}
+        aria-label={t('drawer.source', { title })}
         title={title}
         disabled={!book}
         onClick={onOpen}
@@ -251,25 +258,25 @@ function MaterialRow({ bookId, book, title, label, onOpen, actions }: {
         <span className="min-w-0 flex-1 truncate">{title}</span>
         <span className={cn(DETAIL, LABEL_SWAP)}>{label}</span>
       </button>
-      <RowMenu title={title} label={`资料操作：${title}`} topics={actions.topics}
+      <RowMenu title={title} label={t('drawer.sourceActions', { title })} topics={actions.topics}
         onMove={canMove ? topicRel => actions.onMoveBook?.(bookId, topicRel) : undefined}
         onCreateMove={canMove && actions.onCreateMoveBook ? topicTitle => actions.onCreateMoveBook?.(bookId, topicTitle) : undefined}>
         {openMove => (
           <>
             <DropdownMenuItem className={MENU_ITEM} disabled={!book} onClick={onOpen}>
-              <BookOpen className="size-3" /><span className="flex-1">打开原文</span>
+              <BookOpen className="size-3" /><span className="flex-1">{t('drawer.openSource')}</span>
             </DropdownMenuItem>
             <DropdownMenuItem className={MENU_ITEM} disabled={!book || !actions.onOpenMaterialFullScreen} onClick={() => actions.onOpenMaterialFullScreen?.(bookId)}>
-              <Maximize2 className="size-3" /><span className="flex-1">整屏阅读</span>
+              <Maximize2 className="size-3" /><span className="flex-1">{t('drawer.readFullScreen')}</span>
             </DropdownMenuItem>
             {canNewKnowledge && (
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem className={MENU_ITEM} onClick={() => actions.onNewKnowledge?.('concept', bookId)}>
-                  <Lightbulb className="size-3" /><span className="flex-1">新建概念…</span>
+                  <Lightbulb className="size-3" /><span className="flex-1">{t('drawer.newConcept')}</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem className={MENU_ITEM} onClick={() => actions.onNewKnowledge?.('entity', bookId)}>
-                  <User className="size-3" /><span className="flex-1">新建实体…</span>
+                  <User className="size-3" /><span className="flex-1">{t('drawer.newEntity')}</span>
                 </DropdownMenuItem>
               </>
             )}
@@ -277,13 +284,13 @@ function MaterialRow({ bookId, book, title, label, onOpen, actions }: {
             {actions.inTopic ? (
               <>
                 <DropdownMenuItem className={MENU_ITEM} disabled={actions.disabled || !actions.onRemoveBook} onClick={() => actions.onRemoveBook?.(bookId)}>
-                  <LogOut className="size-3" /><span className="flex-1">移出本主题</span>
+                  <LogOut className="size-3" /><span className="flex-1">{t('drawer.removeFromTopic')}</span>
                 </DropdownMenuItem>
                 {canMove && <MoveToItem disabled={actions.disabled} onOpen={openMove} />}
               </>
             ) : (
               <DropdownMenuItem className={MENU_ITEM} disabled={actions.disabled || !book || !actions.onAddBook} onClick={() => actions.onAddBook?.(bookId)}>
-                <Plus className="size-3" /><span className="flex-1">加入本主题</span>
+                <Plus className="size-3" /><span className="flex-1">{t('drawer.addToTopic')}</span>
               </DropdownMenuItem>
             )}
             {actions.onDeleteBook && book && (
@@ -350,18 +357,19 @@ function RegionSwatch({ cited }: { cited?: boolean }) {
 
 /** 框外一块区域：组名可点（打开那个主题），下面只列被链接到的条目 */
 function LinkedGroup({ group, onOpenTopic, renderRow }: { group: TopicListGroup; onOpenTopic: (rel: string) => void; renderRow: (row: TopicListRow) => ReactNode }) {
+  const { t } = useTranslation('map');
   const hover = useRowHover(group.topicId ?? '');
   const head = (
     <>
       <RegionSwatch cited={group.cited} />
       <span className="min-w-0 truncate text-xs font-semibold text-foreground/80">{group.title}</span>
-      {group.cited && <span className="shrink-0 text-xs text-muted-foreground">被引用</span>}
+      {group.cited && <span className="shrink-0 text-xs text-muted-foreground">{t('drawer.cited')}</span>}
     </>
   );
   return (
     <section aria-label={group.title}>
       {group.rel
-        ? <button type="button" title={`打开主题：${group.title}`} data-region={group.topicId} onClick={() => onOpenTopic(group.rel!)} {...hover} className="flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left outline-hidden hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">{head}</button>
+        ? <button type="button" title={t('drawer.openTopic', { title: group.title })} data-region={group.topicId} onClick={() => onOpenTopic(group.rel!)} {...hover} className="flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left outline-hidden hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">{head}</button>
         : <h3 className="flex h-7 min-w-0 items-center gap-2 px-2">{head}</h3>}
       {group.rows.map(renderRow)}
     </section>
@@ -409,6 +417,7 @@ export function TopicMapList({
   onCreateTopicMove?: (topicTitle: string, item: { bookId: string } | { rel: string }) => void;
   onNewKnowledge?: (kind: KnowledgeKind, bookId: string) => void;
 }) {
+  const { t } = useTranslation('map');
   const books = useBookStore(s => s.books);
   const booksById = useMemo(() => new Map(books.map(book => [book.id, book])), [books]);
   // 原文标签不算焦点页：书不会引用别的
@@ -447,7 +456,7 @@ export function TopicMapList({
   const linkedRow = (group: TopicListGroup) => (row: TopicListRow) => group.topicId === null && row.type === 'book' && row.bookId
     ? <MaterialRow key={row.id} bookId={row.bookId} book={booksById.get(row.bookId)} title={row.title} label={row.label} onOpen={() => open(row)} actions={unfiledActions} />
     : <ListRow key={row.id} row={row} onOpen={() => open(row)} />;
-  const caption = `本主题 · ${topic.title}`;
+  const caption = t('drawer.thisTopicCaption', { title: topic.title });
 
   return (
     <div className="mt-5 space-y-3.5">
@@ -455,12 +464,12 @@ export function TopicMapList({
         <div {...topicHover} className="flex h-7 min-w-0 items-center gap-2 pr-1 pl-2">
           <RegionSwatch />
           <h3 className="min-w-0 truncate text-xs font-semibold text-foreground/80">{topic.title}</h3>
-          <span className="shrink-0 text-xs text-muted-foreground">本主题</span>
+          <span className="shrink-0 text-xs text-muted-foreground">{t('drawer.thisTopic')}</span>
           <span className="flex-1" />
-          <button type="button" aria-label="添加资料" title="添加资料" disabled={disabled || !onAddExisting} onClick={onAddExisting} className={GROUP_ACTION}>
+          <button type="button" aria-label={t('drawer.addSources')} title={t('drawer.addSources')} disabled={disabled || !onAddExisting} onClick={onAddExisting} className={GROUP_ACTION}>
             <Plus aria-hidden="true" className="size-3" />
           </button>
-          <button type="button" aria-label="导入" title="导入" disabled={disabled || !onImport} onClick={onImport} className={GROUP_ACTION}>
+          <button type="button" aria-label={t('drawer.import')} title={t('drawer.import')} disabled={disabled || !onImport} onClick={onImport} className={GROUP_ACTION}>
             <Download aria-hidden="true" className="size-3" />
           </button>
         </div>

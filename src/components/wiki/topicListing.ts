@@ -17,7 +17,9 @@ import type { Book } from '@/types/book';
 import type { RelationMap, RelationMapNode, RelationMapNodeType } from '@/services/wiki/relationMapTypes';
 import { satelliteBookOf } from '@/services/wiki/satellites';
 import { topicMembers } from '@/services/wiki/topicRegions';
+import i18n from '@/i18n';
 import { bookRecent } from './wikiLinkCandidates';
+import { mapCategoryOf } from './wikiVisuals';
 
 export type TopicListRow = {
   /** 图里的节点 id（`page:<rel>` / `book:<id>`） */
@@ -55,11 +57,8 @@ export type TopicListing = {
   linked: TopicListGroup[];
 };
 
-export const OTHER_GROUP_TITLE = '其他';
-
-const TYPE_LABEL: Partial<Record<RelationMapNodeType, string>> = {
-  book: '原文', excerpt: '摘录', output: '总结', concept: '概念', entity: '实体', question: '主题',
-};
+/** 行里的类型小字与地图筛选的六类同名（主题总结叫「总结」） */
+const typeLabel = (type: RelationMapNodeType) => mapCategoryOf(type).label;
 
 /** 组 1 原文之后的顺序（摘录挂在原文下面，不单列） */
 const MEMBER_ORDER: RelationMapNodeType[] = ['output', 'concept', 'entity'];
@@ -97,9 +96,9 @@ export function topicListing({ graph, topicId, focusId, books }: {
     ...(node.bookId ? { bookId: node.bookId } : {}),
   });
   const memberRow = (node: RelationMapNode): TopicListRow => {
-    const type = TYPE_LABEL[node.type] ?? '';
-    if (node.id === focusId) return { ...row(node, '本页'), current: true };
-    return row(node, cited.has(node.id) ? `本篇引用 · ${type}` : type);
+    const type = typeLabel(node.type);
+    if (node.id === focusId) return { ...row(node, i18n.t('map:listing.currentPage')), current: true };
+    return row(node, cited.has(node.id) ? i18n.t('map:listing.citedHere', { type }) : type);
   };
 
   const memberNodes = [...members].map(id => nodes.get(id)).filter((node): node is RelationMapNode => !!node);
@@ -134,7 +133,7 @@ export function topicListing({ graph, topicId, focusId, books }: {
     let group = groups.get(id);
     if (!group) {
       const page = id ? nodes.get(id)?.page : undefined;
-      group = { topicId: id, title: id ? regionTitles.get(id)! : OTHER_GROUP_TITLE, ...(page ? { rel: page.rel } : {}), cited: false, rows: [] };
+      group = { topicId: id, title: id ? regionTitles.get(id)! : i18n.t('map:listing.otherGroup'), ...(page ? { rel: page.rel } : {}), cited: false, rows: [] };
       groups.set(id, group);
     }
     return group;
@@ -145,7 +144,7 @@ export function topicListing({ graph, topicId, focusId, books }: {
       continue;
     }
     const home = [...regions.entries()].filter(([id, set]) => id !== topicId && set.has(node.id)).map(([id]) => id).sort(byTitle)[0] ?? null;
-    groupOf(home).rows.push(row(node, TYPE_LABEL[node.type] ?? ''));
+    groupOf(home).rows.push(row(node, typeLabel(node.type)));
   }
   const linked = [...groups.values()].sort((a, b) => {
     if (!a.topicId || !b.topicId) return a.topicId ? -1 : b.topicId ? 1 : 0;

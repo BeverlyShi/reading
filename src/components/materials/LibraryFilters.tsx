@@ -12,6 +12,7 @@ import { Badge } from '@/components/ui/badge';
 import { Command, CommandItem, CommandList } from '@/components/ui/command';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
+import { useTranslation } from 'react-i18next';
 
 export interface LibraryFilterOption {
   value: string;
@@ -36,6 +37,7 @@ export function LibraryFilterMenu({
   onToggle: (value: string) => void;
   onClear: () => void;
 }) {
+  const { t } = useTranslation('materials');
   const active = selected.length > 0;
 
   return (
@@ -87,7 +89,7 @@ export function LibraryFilterMenu({
                 onClick={onClear}
                 className="flex w-full justify-center rounded-sm p-1.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
               >
-                清除{label}筛选
+                {t('filters.clearGroup', { label })}
               </button>
             </>
           )}
@@ -110,6 +112,7 @@ export function LibraryFilterChips({ chips, onClearAll }: {
   chips: LibraryFilterChip[];
   onClearAll: () => void;
 }) {
+  const { t } = useTranslation('materials');
   // 没筛就整行不渲染：工具栏和书网格之间不留一条空带子
   if (chips.length === 0) return null;
 
@@ -125,7 +128,7 @@ export function LibraryFilterChips({ chips, onClearAll }: {
           {chip.label}
           <button
             onClick={chip.onRemove}
-            aria-label="移除筛选"
+            aria-label={t('filters.remove')}
             className="flex size-4 items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/10 hover:text-foreground transition-colors"
           >
             <X className="size-2.5" />
@@ -136,7 +139,7 @@ export function LibraryFilterChips({ chips, onClearAll }: {
         onClick={onClearAll}
         className="flex h-6 items-center rounded-md px-1.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
       >
-        清除全部
+        {t('filters.clearAll')}
       </button>
     </div>
   );

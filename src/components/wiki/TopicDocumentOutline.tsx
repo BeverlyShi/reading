@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ChevronsRight, List } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Scrollspy } from '@/components/reui/scrollspy';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { cn } from '@/lib/utils';
@@ -50,6 +51,7 @@ export function TopicDocumentOutline({ body, scrollRef, action }: {
   /** 标题行右侧的动作（收起按钮） */
   action?: ReactNode;
 }) {
+  const { t } = useTranslation('page');
   const id = useId();
   const navRef = useRef<HTMLElement | null>(null);
   const headings = useOutlineHeadings(body);
@@ -66,12 +68,12 @@ export function TopicDocumentOutline({ body, scrollRef, action }: {
   }, []);
   const minLevel = Math.min(...headings.map(heading => heading.level));
   return (
-    <nav ref={navRef} aria-label="文档目录">
+    <nav ref={navRef} aria-label={t('outline.label')}>
       <div className="mb-2 flex h-6 items-center gap-1 pl-[11px]">
-        <h2 className="flex-1 text-xs font-semibold text-muted-foreground">目录</h2>
+        <h2 className="flex-1 text-xs font-semibold text-muted-foreground">{t('outline.title')}</h2>
         {action}
       </div>
-      {headings.length === 0 ? <p className="pl-[11px] text-[11px] leading-relaxed text-muted-foreground">添加正文标题后会显示在这里。</p> : (
+      {headings.length === 0 ? <p className="pl-[11px] text-[11px] leading-relaxed text-muted-foreground">{t('outline.empty')}</p> : (
         <ScrollArea className="max-h-[calc(100dvh-220px)] [&_[data-slot=scroll-area-viewport]]:max-h-[calc(100dvh-220px)]">
           {/* 照原型：每项左边一道 1px 细线连成一条，读到的那一节细线与文字加深、文字加粗。
               App.css 里有条不分层的 `* { border-color }` 会压过所有边框色工具类，加深那一下得用 ! 才盖得住 */}
@@ -100,6 +102,7 @@ export function CollapsibleOutline({ body, scrollRef, open, onToggle }: {
   open: boolean;
   onToggle: () => void;
 }) {
+  const { t } = useTranslation('page');
   const headings = useOutlineHeadings(body);
   const active = useActiveHeading(open ? [] : headings, scrollRef);
   if (open) {
@@ -108,7 +111,7 @@ export function CollapsibleOutline({ body, scrollRef, open, onToggle }: {
         body={body}
         scrollRef={scrollRef}
         action={(
-          <button type="button" aria-label="收起目录" title="收起目录" onClick={onToggle} className={FOLD_BTN}>
+          <button type="button" aria-label={t('outline.collapse')} title={t('outline.collapse')} onClick={onToggle} className={FOLD_BTN}>
             <ChevronsRight className="size-3" />
           </button>
         )}
@@ -119,8 +122,8 @@ export function CollapsibleOutline({ body, scrollRef, open, onToggle }: {
   return (
     <button
       type="button"
-      aria-label="展开目录"
-      title="展开目录"
+      aria-label={t('outline.expand')}
+      title={t('outline.expand')}
       onClick={onToggle}
       className="flex w-7 flex-col items-end gap-2 rounded-md px-1.5 py-2 outline-hidden hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
     >

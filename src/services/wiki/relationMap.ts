@@ -1,3 +1,4 @@
+import i18n from '@/i18n';
 import { buildNameIndex, resolveName } from './pageView';
 import type { RelationKind } from './localGraph';
 import type { RelationMap, RelationMapEdge, RelationMapNode, RelationMapRelation } from './relationMapTypes';
@@ -42,8 +43,10 @@ export function buildRelationMap(
       if (!book && opts?.dropMissingBooks) continue;
       const bookId = `book:${rawBookId}`;
       nodes.set(bookId, {
-        id: bookId, type: 'book', title: book?.title || `原书已不可用（${rawBookId}）`,
-        summary: book ? '' : '这本书已不在书库中，仍保留来源关系。',
+        id: bookId, type: 'book',
+        // i18n-exception: 节点标题与说明同时经 mcpBridgeService 返回给 Claude，保持与 packages/core 同一中文口径
+        title: book?.title || `原书已不可用（${rawBookId}）`,
+        summary: book ? '' : '这本书已不在书库中，仍保留来源关系。', // i18n-exception: 同上，MCP 共用
         bookId: rawBookId, available: !!book, outputCitations: 0,
       });
     }
@@ -103,15 +106,15 @@ export function describeMapEdge(edge: RelationMapEdge, graph: RelationMap): stri
   const titles = new Map(graph.nodes.map(node => [node.id, node.title]));
   const types = new Map(graph.nodes.map(node => [node.id, node.type]));
   return edge.relations.map(relation => {
-    const source = `「${titles.get(relation.source) ?? relation.source}」`;
-    const target = `「${titles.get(relation.target) ?? relation.target}」`;
+    const source = titles.get(relation.source) ?? relation.source;
+    const target = titles.get(relation.target) ?? relation.target;
     switch (relation.kind) {
-      case 'parent': return `${source}是${target}的父级`;
-      case 'related': return `${source}将${target}标记为相关`;
-      case 'depends': return `${source}依赖${target}`;
-      case 'conflict': return `${source}将${target}标记为冲突`;
-      case 'link': return `${source}在正文中链接${target}`;
-      case 'book': return types.get(relation.source) === 'question' ? `${source}主题收录了${target}` : `${source}的原文书籍是${target}`;
+      case 'parent': return i18n.t('map:edges.parent', { source, target });
+      case 'related': return i18n.t('map:edges.related', { source, target });
+      case 'depends': return i18n.t('map:edges.depends', { source, target });
+      case 'conflict': return i18n.t('map:edges.conflict', { source, target });
+      case 'link': return i18n.t('map:edges.link', { source, target });
+      case 'book': return types.get(relation.source) === 'question' ? i18n.t('map:edges.topicIncludes', { source, target }) : i18n.t('map:edges.sourceBook', { source, target });
     }
-  }).join('；');
+  }).join(i18n.t('map:edges.separator'));
 }

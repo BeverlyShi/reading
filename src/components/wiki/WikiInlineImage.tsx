@@ -8,6 +8,7 @@
  */
 
 import { useEffect, useMemo, useState, type ImgHTMLAttributes } from 'react';
+import { useTranslation } from 'react-i18next';
 import { classifyImageSrc } from '@/services/wiki/pageView';
 import { readImage } from '@/services/wiki/wikiService';
 import { useWikiStore } from '@/stores/wikiStore';
@@ -18,6 +19,7 @@ export function WikiInlineImage({ src, alt, pageRel, ...rest }: {
   /** 当前页面的 rel：相对路径按它所在目录解析 */
   pageRel?: string;
 } & ImgHTMLAttributes<HTMLImageElement>) {
+  const { t } = useTranslation('editor');
   const root = useWikiStore(s => s.root);
   const target = useMemo(() => classifyImageSrc(src, pageRel ?? ''), [src, pageRel]);
   const [dataUrl, setDataUrl] = useState<string | null>(null);
@@ -41,14 +43,14 @@ export function WikiInlineImage({ src, alt, pageRel, ...rest }: {
   if (target.kind === 'invalid' || failed) {
     return (
       <span className="inline-flex items-center rounded-lg border border-dashed border-border px-2.5 py-1 text-[11px] text-muted-foreground">
-        图片无法显示{alt ? `：${alt}` : ''}
+        {alt ? t('image.unavailableNamed', { alt }) : t('image.unavailable')}
       </span>
     );
   }
   if (!dataUrl) {
     return (
       <span className="inline-flex items-center rounded-lg border border-dashed border-border/70 px-2.5 py-1 text-[11px] text-muted-foreground/70">
-        图片加载中…
+        {t('image.loading')}
       </span>
     );
   }

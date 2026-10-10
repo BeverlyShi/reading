@@ -1,4 +1,5 @@
 import type { Book } from '@/types/book';
+import i18n from '@/i18n';
 import { outputTopicRels, topicMaterialBookIds, topicOutputs } from '@/services/topics/topicStats';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
@@ -18,10 +19,8 @@ export type ReferenceItem = ReferenceTarget & {
 };
 export type ReferenceGroup = { label: string; items: ReferenceItem[] };
 
-/** 打字后的分组顺序与标题 */
-const KIND_ORDER: Array<[ReferenceKind, string]> = [
-  ['book', '原文'], ['summary', '总结'], ['concept', '概念'], ['entity', '实体'], ['topic', '主题'],
-];
+/** 打字后的分组顺序；标题取 editor 文案 wikiLink.kind.<kind> */
+const KIND_ORDER: ReferenceKind[] = ['book', 'summary', 'concept', 'entity', 'topic'];
 const SCOPE_LIMIT = 6;
 const RECENT_LIMIT = 4;
 const GROUP_LIMIT = 5;
@@ -67,7 +66,7 @@ export function referenceDetailContext(index: WikiIndex, books: Array<{ id: stri
 /** 原文的「类型 · 挂在哪」：挂在收下它的第一个主题 */
 export function bookReferenceDetail(bookId: string, { index, bookTopics }: ReferenceDetailContext): string {
   const topic = (bookTopics.get(bookId) ?? []).map(rel => index.byRel.get(rel)?.title).find(Boolean);
-  return topic ? `原文 · ${topic}` : '原文';
+  return topic ? i18n.t('editor:wikiLink.detailIn', { kind: i18n.t('editor:wikiLink.kind.book'), where: topic }) : i18n.t('editor:wikiLink.kind.book');
 }
 
 /** 页面的「类型 · 挂在哪」：主题总结挂主题，摘录挂原文书名，其余只有类型 */
@@ -75,15 +74,15 @@ export function pageReferenceDetail(page: WikiPage, { index, bookById }: Referen
   switch (page.type) {
     case 'output': {
       const topic = outputTopicRels(page, index).map(rel => index.byRel.get(rel)?.title).find(Boolean);
-      return topic ? `总结 · ${topic}` : '总结';
+      return topic ? i18n.t('editor:wikiLink.detailIn', { kind: i18n.t('editor:wikiLink.kind.summary'), where: topic }) : i18n.t('editor:wikiLink.kind.summary');
     }
     case 'excerpt': {
       const bookTitle = page.bookId ? bookById.get(page.bookId)?.title : undefined;
-      return bookTitle ? `摘录 · 《${bookTitle}》` : '摘录';
+      return bookTitle ? i18n.t('editor:wikiLink.excerptOf', { title: bookTitle }) : i18n.t('editor:wikiLink.kind.excerpt');
     }
-    case 'concept': return '概念';
-    case 'entity': return '实体';
-    case 'question': return '主题';
+    case 'concept': return i18n.t('editor:wikiLink.kind.concept');
+    case 'entity': return i18n.t('editor:wikiLink.kind.entity');
+    case 'question': return i18n.t('editor:wikiLink.kind.topic');
     default: return '';
   }
 }
@@ -155,14 +154,14 @@ export function referenceGroups({ index, books, currentRel, topicRel, query }: {
     const topic = topicRel ? index.byRel.get(topicRel) : undefined;
     const scope = topic?.type === 'question' ? topicScopeKeys(index, books, topic) : new Set<string>();
     if (topic?.type === 'question') {
-      push(`本主题 · ${topic.title}`, candidates.filter(item => scope.has(item.target)).sort(byRecent).slice(0, SCOPE_LIMIT));
+      push(i18n.t('editor:wikiLink.thisTopicNamed', { title: topic.title }), candidates.filter(item => scope.has(item.target)).sort(byRecent).slice(0, SCOPE_LIMIT));
     }
-    push('最近', candidates.filter(item => !scope.has(item.target)).sort(byRecent).slice(0, RECENT_LIMIT));
+    push(i18n.t('editor:wikiLink.recent'), candidates.filter(item => !scope.has(item.target)).sort(byRecent).slice(0, RECENT_LIMIT));
     return groups;
   }
   const matched = candidates.filter(item => item.title.toLowerCase().includes(q));
-  for (const [kind, label] of KIND_ORDER) {
-    push(label, matched.filter(item => item.kind === kind)
+  for (const kind of KIND_ORDER) {
+    push(i18n.t(`editor:wikiLink.kind.${kind}`), matched.filter(item => item.kind === kind)
       .sort((a, b) => Number(!a.title.toLowerCase().startsWith(q)) - Number(!b.title.toLowerCase().startsWith(q)) || byRecent(a, b))
       .slice(0, GROUP_LIMIT));
   }
@@ -191,9 +190,8 @@ export type CiteSourceGroup = { label: string; items: CiteSourceItem[] };
 
 const CITE_GROUP_LIMIT = 8;
 const CITE_PAGE_KIND: Partial<Record<WikiPage['type'], CiteSourceKind>> = { output: 'summary', concept: 'concept', entity: 'entity' };
-const CITE_KIND_LABEL: Record<Exclude<CiteSourceKind, 'book'>, string> = { summary: '总结', concept: '概念', entity: '实体' };
 const CITE_BOOK_FORMATS = new Set(['article', 'pdf', 'epub']);
-const CITE_FORMAT_LABEL: Record<string, string> = { article: '网页文章', pdf: 'PDF', epub: 'EPUB' };
+const CITE_FORMAT_LABEL: Record<string, 'article' | 'pdf' | 'epub'> = { article: 'article', pdf: 'pdf', epub: 'epub' };
 
 /**
  * 斜杠「引用」弹窗的候选：全库都能引，分「本主题」与「全库」两组（本主题在前，范围同 `[[` 补全的本主题）；
@@ -209,12 +207,12 @@ export function citeSourceGroups({ index, books, currentRel, topicRel, query }: 
   const items: CiteSourceItem[] = [];
   for (const book of new Map(books.map(item => [item.id, item])).values()) {
     if (!CITE_BOOK_FORMATS.has(book.format)) continue;
-    items.push({ rel: `book:${book.id}`, title: book.title, kind: 'book', detail: `原文 · ${CITE_FORMAT_LABEL[book.format]}`, recent: bookRecent(book) });
+    items.push({ rel: `book:${book.id}`, title: book.title, kind: 'book', detail: i18n.t('editor:wikiLink.detailIn', { kind: i18n.t('editor:wikiLink.kind.book'), where: i18n.t(`editor:wikiLink.format.${CITE_FORMAT_LABEL[book.format]}`) }), recent: bookRecent(book) });
   }
   for (const page of index.byRel.values()) {
     const kind = CITE_PAGE_KIND[page.type];
     if (!kind || page.rel === currentRel) continue;
-    items.push({ rel: page.rel, title: page.title, kind, detail: CITE_KIND_LABEL[kind as Exclude<CiteSourceKind, 'book'>], recent: page.mtimeMs ?? 0 });
+    items.push({ rel: page.rel, title: page.title, kind, detail: i18n.t(`editor:wikiLink.kind.${kind}`), recent: page.mtimeMs ?? 0 });
   }
   const unique = [...new Map(items.map(item => [item.rel, item])).values()];
   const q = query.trim().toLowerCase();
@@ -227,7 +225,7 @@ export function citeSourceGroups({ index, books, currentRel, topicRel, query }: 
   const groups: CiteSourceGroup[] = [];
   const inTopic = matched.filter(item => scope.has(item.rel)).sort(order).slice(0, CITE_GROUP_LIMIT);
   const rest = matched.filter(item => !scope.has(item.rel)).sort(order).slice(0, CITE_GROUP_LIMIT);
-  if (inTopic.length) groups.push({ label: '本主题', items: inTopic });
-  if (rest.length) groups.push({ label: '全库', items: rest });
+  if (inTopic.length) groups.push({ label: i18n.t('editor:wikiLink.thisTopic'), items: inTopic });
+  if (rest.length) groups.push({ label: i18n.t('editor:wikiLink.wholeLibrary'), items: rest });
   return groups;
 }

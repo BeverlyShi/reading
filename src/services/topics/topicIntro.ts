@@ -16,11 +16,15 @@
 import { createFile, listTree, readFile, writeFile } from '@/services/wiki/wikiService';
 
 /** 主题介绍在 wiki 根下的 rel */
+// i18n-exception: 落盘的文件名
 export const TOPIC_INTRO_REL = '主题介绍.md';
 
 /** 文件不存在时补的开头 */
+// i18n-exception: 写进用户文件的模板正文（下面两行同）
 export const TOPIC_INTRO_HEADER = '# 主题介绍\n\n'
+  // i18n-exception: 模板正文
   + '每个研究主题一行：研究什么问题、关注什么、不关注什么。新建主题时会自动补一行，之后由你来改；'
+  // i18n-exception: 模板正文
   + '订阅速递靠它判断新内容和哪个主题有关。\n';
 
 const FENCE = /^[ \t]*(`{3,}|~{3,})/;

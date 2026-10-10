@@ -11,8 +11,10 @@
 import { docToMarkdown } from './markdownRoundtrip';
 import { parseNativeTopic, serializeNativeTopic } from './nativeTopic';
 
+// i18n-exception: frontmatter status 的落盘值，显示名在界面层映射
 export type QuestionStatus = '未解答' | '部分回答' | '已回答';
 
+// i18n-exception: frontmatter status 的落盘值，显示名在界面层映射
 export const QUESTION_STATUSES: QuestionStatus[] = ['未解答', '部分回答', '已回答'];
 
 /** relations 下的五种关系（键名照磁盘上的 snake_case，这里转成驼峰） */
@@ -63,6 +65,7 @@ export function emptyRelations(): WikiRelations {
 }
 
 export function emptyMeta(): WikiMeta {
+  // i18n-exception: frontmatter status 的落盘值，显示名在界面层映射
   return { status: '未解答', createdAt: null, mergedFrom: [], relations: emptyRelations(), bookId: null, bookIds: [] };
 }
 
@@ -143,6 +146,7 @@ export function splitFrontmatter(text: string): { block: string[] | null; body: 
   const lines = splitLines(clean);
   if (lines[0]?.content.trim() !== '---') return { block: null, body: clean, warnings: [] };
   const end = lines.findIndex((line, i) => i > 0 && FENCE.test(line.content.trim()));
+  // i18n-exception: 索引诊断信息（warnings），不显示在界面上
   if (end === -1) return { block: null, body: clean, warnings: ['frontmatter 围栏未闭合，整篇按正文处理'] };
   return {
     block: lines.slice(1, end).map(line => line.content),
@@ -161,6 +165,7 @@ export function parseYamlSubset(lines: string[]): { data: Record<string, YamlVal
     if (line.trim() === '' || /^[ \t]*#/.test(line)) { i++; continue; }
     const km = indentOf(line) === 0 ? TOP_KEY.exec(line) : null;
     if (!km) {
+      // i18n-exception: 索引诊断信息（warnings），不显示在界面上
       warnings.push(`frontmatter 无法解析的行「${line.trim()}」，已跳过`);
       i++;
       continue;
@@ -189,6 +194,7 @@ function asList(value: YamlValue | undefined, field: string, warnings: string[])
   if (value === undefined) return [];
   if (Array.isArray(value)) return value;
   if (typeof value === 'string') return value.trim() === '' ? [] : [value.trim()];
+  // i18n-exception: 索引诊断信息（warnings），不显示在界面上
   warnings.push(`${field} 不是列表，已忽略`);
   return [];
 }
@@ -199,6 +205,7 @@ function asStrictList(value: YamlValue | undefined, field: string, warnings: str
   if (Array.isArray(value) && value.every(item => typeof item === 'string')) {
     return value.map(item => item.trim()).filter(Boolean);
   }
+  // i18n-exception: 索引诊断信息（warnings），不显示在界面上
   warnings.push(`${field} 不是字符串数组，已忽略`);
   return [];
 }
@@ -206,6 +213,7 @@ function asStrictList(value: YamlValue | undefined, field: string, warnings: str
 function asScalar(value: YamlValue | undefined, field: string, warnings: string[]): string | null {
   if (value === undefined) return null;
   if (typeof value === 'string') return value.trim() === '' ? null : value.trim();
+  // i18n-exception: 索引诊断信息（warnings），不显示在界面上
   warnings.push(`${field} 不是标量，已忽略`);
   return null;
 }
@@ -219,8 +227,10 @@ export function toWikiMeta(data: Record<string, YamlValue>): { meta: WikiMeta; w
   if (typeof rawStatus === 'string' && rawStatus.trim() !== '') {
     const s = rawStatus.trim() as QuestionStatus;
     if (QUESTION_STATUSES.includes(s)) meta.status = s;
+    // i18n-exception: 索引诊断信息（warnings），不显示在界面上
     else warnings.push(`status 非法值「${rawStatus.trim()}」，按未解答处理`);
   } else if (rawStatus !== undefined && !(typeof rawStatus === 'string')) {
+    // i18n-exception: 索引诊断信息（warnings），不显示在界面上
     warnings.push('status 不是标量，按未解答处理');
   }
 
@@ -236,6 +246,7 @@ export function toWikiMeta(data: Record<string, YamlValue>): { meta: WikiMeta; w
         meta.relations[field] = asList(rel[diskKey], `relations.${diskKey}`, warnings);
       }
     } else if (!(typeof rel === 'string' && rel.trim() === '')) {
+      // i18n-exception: 索引诊断信息（warnings），不显示在界面上
       warnings.push('relations 不是嵌套结构，已忽略');
     }
   }
@@ -459,6 +470,7 @@ export function serializeWikiMeta(meta: WikiMeta, opts?: {
   const has = (field: WikiMetaField) => {
     if (opts?.fields) return opts.fields.includes(field);
     switch (field) {
+      // i18n-exception: frontmatter status 的落盘值，显示名在界面层映射
       case 'status': return meta.status !== '未解答';
       case 'created_at': return meta.createdAt !== null;
       case 'book_id': return meta.bookId !== null;

@@ -12,9 +12,12 @@ import type { PageAttribution } from './createKnowledge';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { OUTPUT_DIR } from '@/services/wiki/wikiIndex';
 import { createFile } from '@/services/wiki/wikiService';
+import i18n from '@/i18n';
 
+// i18n-exception: 落盘的默认文件名（也用来认出自动起的名字），新用户按语言起名放到批 3
 export const UNTITLED_OUTPUT = '未命名总结';
 /** 改叫「总结」之前新建的文档用的起名前缀：盘上还有这样起名的存量文件 */
+// i18n-exception: 盘上存量文件的起名前缀，只用来识别
 export const LEGACY_UNTITLED_OUTPUT = '未命名文档';
 
 /** 标题是不是新建时自动起的名字（新旧两种前缀，可带重名序号） */
@@ -68,5 +71,5 @@ export async function createTopicOutput(
     }
     return rel;
   }
-  throw lastError instanceof Error ? lastError : new Error('新建总结失败，请重试');
+  throw lastError instanceof Error ? lastError : new Error(i18n.t('topics:errors.createOutputFailed'));
 }

@@ -23,8 +23,8 @@ import type { QuestionStatus } from '@/services/wiki/frontmatter';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
 import { deleteFile } from '@/services/wiki/wikiService';
-import { resolveTodoTopic, type TodoItem } from '@/services/todos/todoFile';
-import { createTopicFile, isValidTopicTitle, TITLE_RULE_MESSAGE } from '@/services/topics/createTopic';
+import { resolveTodoTopic, TODO_FILE_REL, type TodoItem } from '@/services/todos/todoFile';
+import { createTopicFile, isValidTopicTitle, titleRuleMessage } from '@/services/topics/createTopic';
 import { dropTopicIntros } from '@/services/topics/topicIntro';
 import { useTodoStore, type TodoSnapshot } from '@/stores/todoStore';
 import { useTopicPinsStore } from '@/stores/topicPinsStore';
@@ -38,6 +38,8 @@ import { MENU_ITEM } from '@/components/topics/TopicActionsMenu';
 import { NewTopicDialog } from '@/components/topics/TopicDialogs';
 import { truncateTitle } from '@/components/topics/topicVisuals';
 import { LinkTopicDialog } from './LinkTopicDialog';
+import { useTranslation } from 'react-i18next';
+import i18n, { currentUiLanguage } from '@/i18n';
 
 /** 「已完成」折叠的开合（单机偏好，丢了无害） */
 export const TODO_DONE_OPEN_KEY = 'wenji.todoDoneOpen';
@@ -60,13 +62,17 @@ function writeDoneOpen(open: boolean) {
 
 /** 「开始研究」的主题名：去掉开头的「研究」二字及其后空白，去完为空用原文 */
 export function topicTitleFromTodo(text: string): string {
+  // i18n-exception: 匹配用户写的待办文字
   return text.replace(/^研究\s*/, '').trim() || text.trim();
 }
 
-/** YYYY-MM-DD → M月D日（不经 Date，免得时区把日子挪一天） */
+/** YYYY-MM-DD → 月日（zh「10月2日」/ en「Oct 2」）。按本地日历日构造，不经 UTC 解析，免得时区把日子挪一天 */
 export function formatDoneDate(date: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
-  return m ? `${Number(m[2])}月${Number(m[3])}日` : date;
+  if (!m) return date;
+  const locale = currentUiLanguage() === 'en' ? 'en' : 'zh-CN';
+  return new Intl.DateTimeFormat(locale, { month: locale === 'en' ? 'short' : 'long', day: 'numeric' })
+    .format(new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
 }
 
 function messageOf(e: unknown, fallback: string): string {
@@ -78,12 +84,12 @@ function undoTodo(snapshot: TodoSnapshot, after?: () => Promise<void>) {
   void (async () => {
     try {
       if (!await useTodoStore.getState().restore(snapshot)) {
-        toast.error('已有新改动，无法撤销');
+        toast.error(i18n.t('workbench:todo.undoStale'));
         return;
       }
       await after?.();
     } catch (e) {
-      toast.error(messageOf(e, '撤销失败'));
+      toast.error(messageOf(e, i18n.t('workbench:todo.undoFailed')));
     }
   })();
 }
@@ -101,11 +107,12 @@ const HOVER_ONLY = 'opacity-0 group-hover/todo:opacity-100 group-focus-within/to
 const ICON_BTN = 'flex size-7 items-center justify-center rounded-lg text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-muted data-[popup-open]:text-foreground';
 
 function TopicChip({ page, onOpen }: { page: WikiPage; onOpen: () => void }) {
+  const { t } = useTranslation('workbench');
   const status = page.status as QuestionStatus;
   return (
     <button
       type="button"
-      title={`进入主题「${page.title}」`}
+      title={t('todo.openTopic', { title: page.title })}
       onClick={onOpen}
       className="inline-flex h-6 max-w-[260px] min-w-0 flex-[0_1_auto] items-center gap-1.5 rounded-full bg-muted px-2.5 text-[11px] text-muted-foreground outline-hidden hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring"
     >
@@ -129,6 +136,7 @@ function OpenRow({ item, topic, onToggle, onStart, onLink, onUnlink, onRemove, o
   onRemove: () => void;
   onOpenTopic: (rel: string) => void;
 }) {
+  const { t } = useTranslation('workbench');
   const [menuOpen, setMenuOpen] = useState(false);
   const linked = item.link !== null;
 
@@ -136,7 +144,7 @@ function OpenRow({ item, topic, onToggle, onStart, onLink, onUnlink, onRemove, o
     <li className="group/todo flex min-h-11 items-center gap-2.5 border-b border-border/50 px-3.5 py-1.5 hover:bg-black/[0.025]">
       <button
         type="button"
-        aria-label={`标记完成：${item.text}`}
+        aria-label={t('todo.markDone', { text: item.text })}
         onClick={onToggle}
         className="size-4 shrink-0 rounded-[5px] border-[1.5px] border-foreground/25 bg-background outline-hidden hover:border-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
       />
@@ -144,7 +152,7 @@ function OpenRow({ item, topic, onToggle, onStart, onLink, onUnlink, onRemove, o
 
       {topic && <TopicChip page={topic} onOpen={() => onOpenTopic(topic.rel)} />}
       {linked && !topic && (
-        <span className="inline-flex h-6 shrink-0 items-center rounded-full bg-muted px-2.5 text-[11px] text-muted-foreground">主题已删除</span>
+        <span className="inline-flex h-6 shrink-0 items-center rounded-full bg-muted px-2.5 text-[11px] text-muted-foreground">{t('todo.topicDeleted')}</span>
       )}
 
       <div className={cn(ROW_ACTIONS, !menuOpen && HOVER_ONLY)}>
@@ -155,13 +163,13 @@ function OpenRow({ item, topic, onToggle, onStart, onLink, onUnlink, onRemove, o
             className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-primary/10 px-2.5 text-xs text-primary outline-hidden hover:bg-primary/15 focus-visible:ring-2 focus-visible:ring-ring"
           >
             <FolderPlus aria-hidden="true" className="size-3" />
-            开始研究
+            {t('todo.startResearch')}
           </button>
         )}
         <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
           <DropdownMenuTrigger
-            aria-label={`更多操作：${item.text}`}
-            title="更多"
+            aria-label={t('todo.moreFor', { text: item.text })}
+            title={t('todo.more')}
             className={ICON_BTN}
           >
             <MoreHorizontal className="size-3.5" />
@@ -170,24 +178,24 @@ function OpenRow({ item, topic, onToggle, onStart, onLink, onUnlink, onRemove, o
             {linked ? (
               <DropdownMenuItem className={MENU_ITEM} onClick={onUnlink}>
                 <Unlink className="size-3" />
-                <span className="flex-1">解除关联</span>
+                <span className="flex-1">{t('todo.unlink')}</span>
               </DropdownMenuItem>
             ) : (
               <>
                 <DropdownMenuItem className={MENU_ITEM} onClick={onStart}>
                   <FolderPlus className="size-3" />
-                  <span className="flex-1">开始研究（新建主题）</span>
+                  <span className="flex-1">{t('todo.startResearchNew')}</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem className={MENU_ITEM} onClick={onLink}>
                   <Link2 className="size-3" />
-                  <span className="flex-1">关联到已有主题…</span>
+                  <span className="flex-1">{t('todo.linkExisting')}</span>
                 </DropdownMenuItem>
               </>
             )}
             <DropdownMenuSeparator />
             <DropdownMenuItem variant="destructive" className={MENU_ITEM} onClick={onRemove}>
               <Trash2 className="size-3" />
-              <span className="flex-1">删除</span>
+              <span className="flex-1">{t('todo.delete')}</span>
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -197,12 +205,13 @@ function OpenRow({ item, topic, onToggle, onStart, onLink, onUnlink, onRemove, o
 }
 
 function DoneRow({ item, onToggle }: { item: TodoItem; onToggle: () => void }) {
-  const how = item.viaTopic ? '随主题完成' : '手动完成';
+  const { t } = useTranslation('workbench');
+  const how = item.viaTopic ? t('todo.doneViaTopic') : t('todo.doneManually');
   return (
     <li className="flex min-h-10 items-center gap-2.5 rounded-lg py-1">
       <button
         type="button"
-        aria-label={`取消完成：${item.text}`}
+        aria-label={t('todo.markUndone', { text: item.text })}
         onClick={onToggle}
         className="flex size-4 shrink-0 items-center justify-center rounded-[5px] bg-muted-foreground/70 text-background outline-hidden hover:bg-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
       >
@@ -210,13 +219,14 @@ function DoneRow({ item, onToggle }: { item: TodoItem; onToggle: () => void }) {
       </button>
       <span title={item.text} className="min-w-0 flex-[1_1_auto] truncate text-xs text-muted-foreground line-through">{item.text}</span>
       <span className="shrink-0 text-[11px] text-muted-foreground">
-        {item.doneDate ? `${how} · ${formatDoneDate(item.doneDate)}` : how}
+        {item.doneDate ? t('todo.doneWithDate', { how, date: formatDoneDate(item.doneDate) }) : how}
       </span>
     </li>
   );
 }
 
 function AddRow({ empty, onAdd }: { empty: boolean; onAdd: (text: string) => void }) {
+  const { t } = useTranslation('workbench');
   const [draft, setDraft] = useState('');
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     // 输入法组字时的回车是选词，不是提交（Safari 组字结束那一下 keyCode 还是 229）
@@ -230,14 +240,14 @@ function AddRow({ empty, onAdd }: { empty: boolean; onAdd: (text: string) => voi
     <label className="flex h-11 cursor-text items-center gap-2.5 border-b border-border/70 px-3.5 text-muted-foreground focus-within:bg-sidebar">
       <Plus aria-hidden="true" className="size-3.5 shrink-0" />
       <input
-        aria-label="新待办"
+        aria-label={t('todo.newLabel')}
         value={draft}
         onChange={event => setDraft(event.target.value)}
         onKeyDown={onKeyDown}
-        placeholder={empty ? '比如：研究 AI 生物医药' : '写下要做的事，回车添加'}
+        placeholder={empty ? t('todo.placeholderEmpty') : t('todo.placeholder')}
         className="h-10 min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/70"
       />
-      {draft.trim() && <span aria-hidden="true" className="shrink-0 text-[11px] text-muted-foreground/70">回车</span>}
+      {draft.trim() && <span aria-hidden="true" className="shrink-0 text-[11px] text-muted-foreground/70">{t('todo.enter')}</span>}
     </label>
   );
 }
@@ -248,6 +258,7 @@ export function TodoSection({ onOpenTopic }: {
   /** 点主题标签进主题页（压栈，返回回工作台首页） */
   onOpenTopic: (rel: string) => void;
 }) {
+  const { t } = useTranslation('workbench');
   const status = useTodoStore(s => s.status);
   const items = useTodoStore(s => s.items);
   const error = useTodoStore(s => s.error);
@@ -274,23 +285,23 @@ export function TodoSection({ onOpenTopic }: {
     void job().catch(e => toast.error(messageOf(e, fallback)));
   };
 
-  const add = (text: string) => run(() => useTodoStore.getState().add(text), '添加待办失败，请重试');
-  const toggle = (id: string) => run(() => useTodoStore.getState().toggle(id), '保存失败，请重试');
+  const add = (text: string) => run(() => useTodoStore.getState().add(text), t('todo.addFailed'));
+  const toggle = (id: string) => run(() => useTodoStore.getState().toggle(id), t('todo.saveFailed'));
 
   const remove = (item: TodoItem) => run(async () => {
     const snapshot = await useTodoStore.getState().remove(item.id);
-    if (snapshot) toast(`已删除待办「${truncateTitle(item.text, 14)}」`, { action: { label: '撤销', onClick: () => undoTodo(snapshot) } });
-  }, '删除待办失败，请重试');
+    if (snapshot) toast(t('todo.deleted', { text: truncateTitle(item.text, 14) }), { action: { label: t('todo.undo'), onClick: () => undoTodo(snapshot) } });
+  }, t('todo.deleteFailed'));
 
   const unlink = (id: string) => run(async () => {
     const snapshot = await useTodoStore.getState().unlink(id);
-    if (snapshot) toast('已解除关联', { action: { label: '撤销', onClick: () => undoTodo(snapshot) } });
-  }, '解除关联失败，请重试');
+    if (snapshot) toast(t('todo.unlinked'), { action: { label: t('todo.undo'), onClick: () => undoTodo(snapshot) } });
+  }, t('todo.unlinkFailed'));
 
   const linkExisting = (id: string, page: WikiPage, message: string) => run(async () => {
     const snapshot = await useTodoStore.getState().linkTopic(id, page.rel);
-    if (snapshot) toast(message, { action: { label: '撤销', onClick: () => undoTodo(snapshot) } });
-  }, '关联主题失败，请重试');
+    if (snapshot) toast(message, { action: { label: t('todo.undo'), onClick: () => undoTodo(snapshot) } });
+  }, t('todo.linkFailed'));
 
   /** 新建主题并关联；成功返回 true（新建弹窗据此关窗） */
   const createAndLink = async (id: string, title: string, intro: string, topicStatus: QuestionStatus): Promise<boolean> => {
@@ -300,19 +311,19 @@ export function TodoSection({ onOpenTopic }: {
       rel = await createTopicFile(root, title, topicStatus, [], { intro });
       await refreshWiki();
     } catch (e) {
-      toast.error(messageOf(e, '新建主题失败，请重试'));
+      toast.error(messageOf(e, t('todo.createTopicFailed')));
       return false;
     }
     try {
       const snapshot = await useTodoStore.getState().linkTopic(id, rel);
       const name = truncateTitle(title, 14);
       if (!snapshot) {
-        toast(`已新建主题「${name}」，但这条待办已被改动，没能关联`);
+        toast(t('todo.createdNotLinked', { name }));
         return true;
       }
-      toast(`已新建主题「${name}」并关联到这条待办`, {
+      toast(t('todo.createdAndLinked', { name }), {
         action: {
-          label: '撤销',
+          label: t('todo.undo'),
           onClick: () => undoTodo(snapshot, async () => {
             await deleteFile(root, rel);
             await dropTopicIntros(root, [title]).catch(() => { /* 简介行删不掉不影响撤销 */ });
@@ -322,7 +333,7 @@ export function TodoSection({ onOpenTopic }: {
         },
       });
     } catch (e) {
-      toast.error(messageOf(e, '关联主题失败，请重试'));
+      toast.error(messageOf(e, t('todo.linkFailed')));
     }
     return true;
   };
@@ -332,7 +343,7 @@ export function TodoSection({ onOpenTopic }: {
     const lower = title.toLowerCase();
     const existing = index.byType.question.find(page => page.title.toLowerCase() === lower);
     if (existing) {
-      linkExisting(item.id, existing, `已关联到现有主题「${truncateTitle(existing.title, 14)}」`);
+      linkExisting(item.id, existing, t('todo.linkedExisting', { title: truncateTitle(existing.title, 14) }));
       return;
     }
     // 新建主题都要写简介：带着待办文字打开新建弹窗，名字不合法的也在弹窗里改
@@ -349,29 +360,29 @@ export function TodoSection({ onOpenTopic }: {
   if (status === 'unavailable') {
     body = (
       <div className="flex flex-col items-start gap-2.5 px-4 pt-5 pb-[22px]">
-        <p className="text-xs leading-relaxed">先选择 wiki 目录</p>
-        <p className="text-[11px] leading-relaxed text-muted-foreground">待办存在 wiki 目录里的「待办.md」，选好目录就能添加。</p>
+        <p className="text-xs leading-relaxed">{t('todo.chooseRootFirst')}</p>
+        <p className="text-[11px] leading-relaxed text-muted-foreground">{t('todo.chooseRootHint', { file: TODO_FILE_REL })}</p>
         <button
           type="button"
-          onClick={() => { void chooseRoot().catch(e => toast.error(messageOf(e, '选择目录失败，请重试'))); }}
+          onClick={() => { void chooseRoot().catch(e => toast.error(messageOf(e, t('todo.chooseRootFailed')))); }}
           className="mt-0.5 inline-flex h-7 items-center gap-1.5 rounded-lg bg-primary/10 px-2.5 text-xs text-primary hover:bg-primary/15"
         >
           <FolderPlus aria-hidden="true" className="size-3" />
-          选择 wiki 目录
+          {t('todo.chooseRoot')}
         </button>
       </div>
     );
   } else if (status === 'error') {
     body = (
       <div role="alert" className="flex flex-col items-start gap-2.5 px-4 pt-5 pb-[22px]">
-        <p className="text-xs leading-relaxed">{error ?? '待办读取失败'}</p>
-        <p className="text-[11px] leading-relaxed text-muted-foreground">为免盖掉文件里的内容，读不出来时不能编辑。</p>
+        <p className="text-xs leading-relaxed">{error ?? t('todo.loadFailedShort')}</p>
+        <p className="text-[11px] leading-relaxed text-muted-foreground">{t('todo.loadFailedHint')}</p>
         <button
           type="button"
           onClick={() => void useTodoStore.getState().reload()}
           className="mt-0.5 inline-flex h-7 items-center rounded-md px-2.5 text-[11px] text-foreground/70 hover:bg-muted hover:text-foreground"
         >
-          重试
+          {t('todo.retry')}
         </button>
       </div>
     );
@@ -382,14 +393,14 @@ export function TodoSection({ onOpenTopic }: {
         <AddRow empty={empty} onAdd={add} />
         {empty && (
           <div className="flex flex-col gap-1.5 px-4 pt-5 pb-[22px]">
-            <p className="text-xs leading-relaxed">写下接下来想做的事，回车添加。</p>
+            <p className="text-xs leading-relaxed">{t('todo.emptyTitle')}</p>
             <p className="text-[11px] leading-relaxed text-muted-foreground">
-              想研究的事点「开始研究」，会建成一个主题；主题阶段完成时，这条待办自动打勾。
+              {t('todo.emptyHint')}
             </p>
           </div>
         )}
         {open.length > 0 && (
-          <ul aria-label="未完成">
+          <ul aria-label={t('todo.open')}>
             {open.map(item => (
               <OpenRow
                 key={item.id}
@@ -414,10 +425,10 @@ export function TodoSection({ onOpenTopic }: {
               className="inline-flex h-8 items-center gap-1.5 rounded-md text-[11px] text-muted-foreground outline-hidden hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               {doneOpen ? <ChevronDown aria-hidden="true" className="size-3" /> : <ChevronRight aria-hidden="true" className="size-3" />}
-              已完成
+              {t('todo.done')}
             </button>
             {doneOpen && (
-              <ul aria-label="已完成" className="flex flex-col">
+              <ul aria-label={t('todo.done')} className="flex flex-col">
                 {done.map(item => <DoneRow key={item.id} item={item} onToggle={() => toggle(item.id)} />)}
               </ul>
             )}
@@ -430,7 +441,7 @@ export function TodoSection({ onOpenTopic }: {
   return (
     <section aria-labelledby="workbench-todo-heading" className="flex min-w-0 flex-[3_1_460px] flex-col gap-2.5">
       <div className="flex h-6 items-center gap-2">
-        <h2 id="workbench-todo-heading" className="text-sm font-semibold">待办</h2>
+        <h2 id="workbench-todo-heading" className="text-sm font-semibold">{t('todo.title')}</h2>
       </div>
       <div className="overflow-hidden rounded-[14px] border border-border bg-card shadow-[0_1px_2px_rgba(0,0,0,.04)]">
         {body}
@@ -443,18 +454,19 @@ export function TodoSection({ onOpenTopic }: {
         onPick={page => {
           const id = linking;
           setLinking(null);
-          if (id) linkExisting(id, page, `已关联到主题「${truncateTitle(page.title, 14)}」`);
+          if (id) linkExisting(id, page, t('todo.linked', { title: truncateTitle(page.title, 14) }));
         }}
       />
       <NewTopicDialog
         open={creating !== null}
+        // i18n-exception: 状态是落盘的 frontmatter 值
         initialStatus="未解答"
         initialTitle={creating?.title ?? ''}
         onOpenChange={next => { if (!next) setCreating(null); }}
         onCreate={async (title, intro, topicStatus) => {
           if (!creating) return false;
           if (!isValidTopicTitle(title)) {
-            toast.error(TITLE_RULE_MESSAGE);
+            toast.error(titleRuleMessage());
             return false;
           }
           const ok = await createAndLink(creating.id, title, intro, topicStatus);

@@ -12,6 +12,7 @@
 
 import { useState } from 'react';
 import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import type { ReviewChange, ReviewChangeKind } from '@/services/wiki/reviewDiff';
 import type { PageReviewState } from '@/services/wiki/reviewEngine';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
@@ -19,10 +20,10 @@ import { docToMarkdown } from '@/services/wiki/markdownRoundtrip';
 import { REVIEW_DOT, REVIEW_LABEL, typeDotClass } from './wikiVisuals';
 
 /** 三种条目的左边框色：改写暖金 / 新增绿 / 删除红 */
-const KIND_META: Record<ReviewChangeKind, { label: string; border: string }> = {
-  rewritten: { label: '这段被改写了', border: 'border-l-warning' },
-  added: { label: '新增', border: 'border-l-success' },
-  removed: { label: '删除', border: 'border-l-danger' },
+const KIND_BORDER: Record<ReviewChangeKind, string> = {
+  rewritten: 'border-l-warning',
+  added: 'border-l-success',
+  removed: 'border-l-danger',
 };
 
 /** 改动原文原样展示：等宽小字号，不再当 markdown 渲染一遍（要看的是字面差异） */
@@ -48,8 +49,8 @@ export function ReviewAnnotation({ change, busy, onAccept, onRevert }: {
   onRevert: () => void;
 }) {
   // 页头的改动多半是一整块 yaml，默认折起来不顶掉正文；正文条目一律展开
+  const { t } = useTranslation('editor');
   const [open, setOpen] = useState(!change.isFrontmatter);
-  const meta = KIND_META[change.kind];
   const readable = (text: string | undefined) => text === undefined || !change.isTiptap
     ? text
     : docToMarkdown({ type: 'doc', content: [JSON.parse(text)] });
@@ -57,10 +58,10 @@ export function ReviewAnnotation({ change, busy, onAccept, onRevert }: {
   const newText = readable(change.newText);
 
   return (
-    <div className={`not-prose my-3 rounded-r-lg border-l-2 ${meta.border} bg-muted/40 px-3.5 py-2.5`}>
+    <div className={`not-prose my-3 rounded-r-lg border-l-2 ${KIND_BORDER[change.kind]} bg-muted/40 px-3.5 py-2.5`}>
       <div className="flex items-center gap-2">
         <span className="text-[11px] font-semibold text-foreground">
-          {change.isFrontmatter ? '页面元信息已更新' : meta.label}
+          {change.isFrontmatter ? t('review.frontmatterUpdated') : t(`review.kind.${change.kind}`)}
         </span>
         {change.isFrontmatter && (
           <button
@@ -68,15 +69,15 @@ export function ReviewAnnotation({ change, busy, onAccept, onRevert }: {
             className="inline-flex items-center gap-0.5 text-[11px] text-muted-foreground hover:text-foreground transition-colors"
           >
             {open ? <ChevronDown className="size-2.5" /> : <ChevronRight className="size-2.5" />}
-            {open ? '收起' : '展开'}
+            {open ? t('review.collapse') : t('review.expand')}
           </button>
         )}
       </div>
       {open && (
         <div className="mt-2 space-y-2">
-          {oldText !== undefined && <ChangeText label="原来" text={oldText} struck />}
-          {newText !== undefined && <ChangeText label="现在" text={newText} />}
-          {change.isTiptap && oldText === newText && <div className="text-[11px] text-muted-foreground">格式或属性已更新</div>}
+          {oldText !== undefined && <ChangeText label={t('review.before')} text={oldText} struck />}
+          {newText !== undefined && <ChangeText label={t('review.after')} text={newText} />}
+          {change.isTiptap && oldText === newText && <div className="text-[11px] text-muted-foreground">{t('review.formatUpdated')}</div>}
         </div>
       )}
       <div className="mt-2.5 flex items-center gap-2">
@@ -85,14 +86,14 @@ export function ReviewAnnotation({ change, busy, onAccept, onRevert }: {
           disabled={busy}
           className="h-6 px-2.5 rounded-md bg-success text-white text-xs hover:bg-success/90 disabled:opacity-50 transition-colors"
         >
-          ✓ 保留
+          {t('review.accept')}
         </button>
         <button
           onClick={onRevert}
           disabled={busy}
           className="h-6 px-2.5 rounded-md border border-border text-xs text-foreground/80 hover:bg-muted disabled:opacity-50 transition-colors"
         >
-          ✗ 撤销
+          {t('review.revert')}
         </button>
       </div>
     </div>
@@ -101,16 +102,17 @@ export function ReviewAnnotation({ change, busy, onAccept, onRevert }: {
 
 /** 从未审查页顶部那条：唯一的整页动作 */
 export function ReviewNeverBar({ busy, onMarkSeen }: { busy: boolean; onMarkSeen: () => void }) {
+  const { t } = useTranslation('editor');
   return (
     <div className="mb-4 flex items-center gap-2 rounded-xl border border-border bg-muted/40 px-3.5 py-2">
       <span className={`size-1.5 shrink-0 rounded-full ${REVIEW_DOT.never}`} />
-      <span className="flex-1 text-xs text-foreground">此页从未审查</span>
+      <span className="flex-1 text-xs text-foreground">{t('review.neverReviewed')}</span>
       <button
         onClick={onMarkSeen}
         disabled={busy}
         className="h-6 px-2.5 shrink-0 rounded-md bg-primary text-primary-foreground text-xs hover:bg-primary/90 disabled:opacity-50 transition-colors"
       >
-        我看过了
+        {t('review.markSeen')}
       </button>
     </div>
   );
@@ -128,24 +130,25 @@ export function ReviewDirtyBar({ open, onToggle, busy, onAcceptAll }: {
   busy: boolean;
   onAcceptAll: () => void;
 }) {
+  const { t } = useTranslation('editor');
   return (
     <div className="mb-4 flex items-center gap-2 rounded-xl border border-warning/30 bg-warning/10 px-3.5 py-2">
       <span className={`size-1.5 shrink-0 rounded-full ${REVIEW_DOT.dirty}`} />
-      <span className="flex-1 text-xs text-foreground">有未审查改动 · 审查完才能编辑</span>
+      <span className="flex-1 text-xs text-foreground">{t('review.dirty')}</span>
       <button
         onClick={onAcceptAll}
         disabled={busy}
-        title="全部当作已审查，磁盘内容一个字不动"
+        title={t('review.acceptAllTitle')}
         className="h-6 px-2 shrink-0 inline-flex items-center rounded-md text-xs text-foreground/80 hover:bg-muted hover:text-foreground disabled:opacity-50 transition-colors"
       >
-        全部保留
+        {t('review.acceptAll')}
       </button>
       <button
         onClick={onToggle}
         className="h-6 px-2 shrink-0 inline-flex items-center gap-0.5 rounded-md text-xs text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
       >
         {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
-        {open ? '收起批注' : '展开批注'}
+        {open ? t('review.collapseNotes') : t('review.expandNotes')}
       </button>
     </div>
   );
@@ -166,6 +169,7 @@ export function ReviewBanner({ pages, onOpenPage }: {
   pages: WikiPage[];
   onOpenPage: (rel: string) => void;
 }) {
+  const { t } = useTranslation('editor');
   const [open, setOpen] = useState(false);
   if (pages.length === 0) return null;
 
@@ -176,7 +180,7 @@ export function ReviewBanner({ pages, onOpenPage }: {
         className="w-full flex items-center gap-2 text-xs text-foreground"
       >
         <AlertTriangle className="size-3 shrink-0 text-warning" />
-        <span className="flex-1 text-left">有页面存在未审查改动</span>
+        <span className="flex-1 text-left">{t('review.banner')}</span>
         {open ? <ChevronDown className="size-3 text-muted-foreground" /> : <ChevronRight className="size-3 text-muted-foreground" />}
       </button>
       {open && (
