@@ -58,7 +58,7 @@ const files: Record<string, string> = {
   'concepts/独享概念.md': '正文',
   'concepts/无人概念.md': '正文',
   'entities/某个人.md': '正文',
-  '输出/稿子.md': '[[研究甲]]\n\n',
+  '输出/稿子.md': '---\nrelations:\n  parent:\n    - 研究甲\n---\n\n[[研究甲]]\n\n',
   '输出/页头稿.md': '---\nrelations:\n  parent:\n    - 研究乙\n---\n\n',
 };
 

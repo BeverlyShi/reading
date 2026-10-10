@@ -32,10 +32,10 @@ function timeoutFor(tool: string): number {
   return tool === 'manage_topics' ? IMPORT_TIMEOUT_MS : CALL_TIMEOUT_MS;
 }
 
-/** app 没开时说的那句话：读三件照常可用这件事要点明，否则模型会以为整套工具都废了 */
+/** app 没开时说的那句话：读三件与写速递照常可用这件事要点明，否则模型会以为整套工具都废了 */
 const READONLY_STILL_WORKS =
-  '（读的三件 check_feeds / browse_topics / get_relation_map 不受影响，app 关着也能用；'
-  + 'check_feeds 这时只读库、不拉新。）';
+  '（读的三件 check_feeds / browse_topics / get_relation_map 与写信息速递的 write_feed_digest '
+  + '不受影响，app 关着也能用；check_feeds 这时只读库、不拉新。）';
 
 const NOT_RUNNING: Record<string, string> = {
   manage_feeds:

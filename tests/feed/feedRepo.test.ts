@@ -120,6 +120,14 @@ describe('buildSearchItemsQuery（MCP 的 check_feeds 第 2 档）', () => {
     expect(sql).toContain("lower(title) LIKE ? ESCAPE '\\'");
     expect(params).toEqual(['%100\\% harness%', '%100\\% harness%']);
   });
+
+  it('feedIds 按一组源筛（check_feeds 按分类）；空组写成恒假，一条都不要', () => {
+    expect(buildSearchItemsQuery({ feedIds: ['f1', 'f2'] })).toEqual({
+      sql: 'SELECT * FROM feed_items WHERE feed_id IN (?, ?) ORDER BY COALESCE(published_at, fetched_at) DESC',
+      params: ['f1', 'f2'],
+    });
+    expect(buildSearchItemsQuery({ feedIds: [] }).sql).toContain('WHERE 0');
+  });
 });
 
 describe('buildUpdateFeedSql', () => {

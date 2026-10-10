@@ -74,8 +74,8 @@ describe('topicListing · 框外按区域分组', () => {
         [`page:${OTHER_OUT}`, '总结'],
         [`page:${OTHER_EXCERPT}`, '摘录'],
       ]],
+      // b9 已不在书库：不再列
       ['其他', null, false, [
-        ['book:b9', '原文'],
         [`page:${RATE}`, '概念'],
       ]],
     ]);

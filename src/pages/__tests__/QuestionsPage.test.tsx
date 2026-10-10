@@ -97,6 +97,9 @@ const pickInPanel = (panel: HTMLElement, group: string, option: string) =>
 const table = () => screen.getByRole('table', { name: '主题列表' });
 const rowsIn = (scope: HTMLElement) => [...scope.querySelectorAll<HTMLElement>('[data-topic-card]')].map(el => el.dataset.topicCard);
 const renameInput = () => screen.getByRole('textbox', { name: '主题名称' });
+/** 页头归属到 topic、正文也引用它的总结 */
+const draft = (topic: string) => `---\nrelations:\n  parent:\n    - ${topic}\n---\n\n[[${topic}]]`;
+
 const openMenu = async (title: string) => {
   fireEvent.click(screen.getByRole('button', { name: `主题操作：${title}` }));
   return await screen.findByRole('menu');
@@ -111,9 +114,10 @@ beforeEach(async () => {
   state.files = new Map(Object.entries({
     'questions/研究一.md': { text: head('部分回答', ['b1', 'b2']), mtimeMs: 3 },
     'questions/研究二.md': { text: head('部分回答'), mtimeMs: 5 },
-    'questions/待办.md': { text: head('未解答', ['b2', 'b3']), mtimeMs: 4 },
+    'questions/待办.md': { text: head('未解答', ['b3']), mtimeMs: 4 },
     'questions/完成.md': { text: head('已回答'), mtimeMs: 2 },
-    '输出/稿一.md': { text: '[[研究一]]', mtimeMs: 1 },
+    // 稿一页头归属研究一；稿二只在正文里引用两个主题，不属于任何主题（引用不算归属）
+    '输出/稿一.md': { text: draft('研究一'), mtimeMs: 1 },
     '输出/稿二.md': { text: '[[研究一]] [[待办]]', mtimeMs: 1 },
   }));
   const tree = async () => [...state.files.entries()].map(([relPath, f]) => ({ relPath, name: relPath.split('/').pop()!, isDir: false, mtimeMs: f.mtimeMs }));
@@ -232,14 +236,14 @@ describe('卡片菜单', () => {
     await waitFor(() => expect(state.files.get('questions/研究一.md')!.text).toContain('status: 部分回答'));
   });
 
-  it('删除弹窗按只链到本主题的文档与只属于本主题的资料计数；确认后连文档一起删、摘掉固定、可撤销', async () => {
+  it('删除弹窗按归属本主题的文档与资料计数；确认后连文档一起删、摘掉固定、可撤销', async () => {
     useTopicPinsStore.setState({ pins: { '/test-wiki': ['questions/研究一.md'] } });
     renderPage();
     const menu = await openMenu('研究一');
     fireEvent.click(within(menu).getByRole('menuitem', { name: '删除主题' }));
     const dialog = await screen.findByRole('alertdialog');
     expect(within(dialog).getByText('删除主题「研究一」？')).toBeInTheDocument();
-    expect(dialog).toHaveTextContent('1 篇主题总结会一起删除。里面的 2 份资料不会删，只是不再属于这个主题，其中 1 份会回到未归类。');
+    expect(dialog).toHaveTextContent('1 篇主题总结会一起删除。里面的 2 份资料不会删，只是不再属于这个主题，其中 2 份会回到未归类。');
 
     fireEvent.click(within(dialog).getByRole('button', { name: '删除主题' }));
     await waitFor(() => expect(state.wiki.deleteFile).toHaveBeenCalledTimes(2));
@@ -313,13 +317,16 @@ describe('新建主题', () => {
     renderPage();
     fireEvent.click(screen.getByRole('button', { name: '新建主题' }));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText('用一个你想弄清楚的问题来命名。')).toBeInTheDocument();
+    expect(dialog).not.toHaveTextContent('用一个你想弄清楚的问题来命名。');
     expect(within(dialog).getByRole('radio', { name: '待研究' })).toHaveAttribute('aria-checked', 'true');
     expect(within(dialog).getByRole('button', { name: '创建' })).toBeDisabled();
 
-    fireEvent.change(within(dialog).getByPlaceholderText('比如：harness 层是智能的一部分还是临时脚手架'), { target: { value: '系统思维' } });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '主题名称' }), { target: { value: '系统思维' } });
+    expect(within(dialog).getByRole('button', { name: '创建' })).toBeDisabled();
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '主题简介' }), { target: { value: '怎么用系统的眼光看问题' } });
     fireEvent.click(within(dialog).getByRole('button', { name: '创建' }));
     await waitFor(() => expect(state.wiki.createFile).toHaveBeenCalledWith('/test-wiki', 'questions/系统思维.md', expect.any(String)));
+    await waitFor(() => expect(state.wiki.createFile).toHaveBeenCalledWith('/test-wiki', '主题介绍.md', expect.stringContaining('- [[系统思维]]：怎么用系统的眼光看问题\n')));
     const document = JSON.parse(state.files.get('questions/系统思维.md')!.text);
     expect(document).toMatchObject({ format: 'reading-topic', version: 1, head: expect.stringContaining('status: 未解答\n') });
     expect(state.markUserEdit).toHaveBeenCalled();
@@ -338,18 +345,20 @@ describe('新建主题', () => {
     fireEvent.click(within(section('研究中')).getByRole('button', { name: '在「研究中」新建' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('radio', { name: '研究中' })).toHaveAttribute('aria-checked', 'true');
-    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: '系统思维' } });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '主题名称' }), { target: { value: '系统思维' } });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '主题简介' }), { target: { value: '简介' } });
     fireEvent.click(within(dialog).getByRole('button', { name: '创建' }));
     await waitFor(() => expect(state.toast.error).toHaveBeenCalledWith('文件已存在'));
     expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(within(dialog).getByRole('textbox')).toHaveValue('系统思维');
+    expect(within(dialog).getByRole('textbox', { name: '主题名称' })).toHaveValue('系统思维');
+    expect(within(dialog).getByRole('textbox', { name: '主题简介' })).toHaveValue('简介');
     const content = (state.wiki.createFile.mock.calls[0] as unknown as [string, string, string])[2];
     expect(JSON.parse(content).head).toContain('status: 部分回答\n');
   });
 });
 
 describe('原生主题（回归）', () => {
-  it('页头块列表 book_ids 与正文 wikiLink book: 目标都算资料：卡片纸张露出 2 份资料', async () => {
+  it('只有页头块列表 book_ids 算资料，正文 wikiLink book: 只是引用：卡片纸张露出 1 份资料', async () => {
     state.files.set('questions/研究一.md', { text: head('部分回答'), mtimeMs: 3 });
     state.files.set('questions/待办.md', { text: head('未解答', ['b3']), mtimeMs: 4 });
     const rebuild = async () => {
@@ -365,7 +374,7 @@ describe('原生主题（回归）', () => {
     });
     await rebuild();
     renderPage();
-    expect(card('questions/原生主题.md').querySelectorAll('.topic-folder__paper--typed')).toHaveLength(2);
+    expect(card('questions/原生主题.md').querySelectorAll('.topic-folder__paper--typed')).toHaveLength(1);
   });
 });
 
@@ -571,7 +580,7 @@ describe('列表布局', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() => expect(state.files.has('questions/改过的.md')).toBe(true));
     expect(state.files.has('questions/研究一.md')).toBe(false);
-    expect(state.files.get('输出/稿一.md')!.text).toBe('[[改过的]]');
+    expect(state.files.get('输出/稿一.md')!.text).toBe(draft('改过的'));
     await waitFor(() => expect(screen.queryByRole('textbox', { name: '主题名称' })).toBeNull());
     expect(handlers.onOpenPage).not.toHaveBeenCalled();
   });
@@ -953,7 +962,7 @@ describe('多选', () => {
 
       const [, options] = state.toast.mock.calls[0] as unknown as [string, { action: { onClick: () => void } }];
       options.action.onClick();
-      await waitFor(() => expect(state.files.get('questions/待办.md')!.text).toBe(head('未解答', ['b2', 'b3'])));
+      await waitFor(() => expect(state.files.get('questions/待办.md')!.text).toBe(head('未解答', ['b3'])));
       expect(state.files.get('questions/研究二.md')!.text).toBe(head('部分回答'));
     });
 
@@ -967,7 +976,7 @@ describe('多选', () => {
       expect(state.wiki.writeFile).toHaveBeenCalledTimes(1);
     });
 
-    it('批量删除：弹窗「删除 N 个主题？」列出标题、汇总计数（资料按整批删完后算，共同引用的文档不删不计）；确认后删文件、清空选择，撤销恢复文件与固定位置', async () => {
+    it('批量删除：弹窗「删除 N 个主题？」列出标题、汇总计数（只引用、不归属的文档不删不计）；确认后删文件、清空选择，撤销恢复文件与固定位置', async () => {
       useTopicPinsStore.setState({ pins: { '/test-wiki': ['questions/研究二.md', 'questions/研究一.md', 'questions/待办.md'] } });
       renderPage();
       fireEvent.click(checkbox('选择：研究一'));
@@ -976,7 +985,7 @@ describe('多选', () => {
       const dialog = await screen.findByRole('alertdialog');
       expect(within(dialog).getByText('删除 2 个主题？')).toBeInTheDocument();
       expect(within(within(dialog).getByRole('list', { name: '要删除的主题' })).getAllByRole('listitem').map(li => li.textContent)).toEqual(['研究一', '待办']);
-      // b2 同属研究一与待办，两个都删后也回到未归类；稿二同链两者，不删不计
+      // 稿二只在正文里引用两者、不属于任何主题，不删不计
       expect(dialog).toHaveTextContent('1 篇主题总结会一起删除。里面的 3 份资料不会删，只是不再属于这些主题，其中 3 份会回到未归类。');
 
       fireEvent.click(within(dialog).getByRole('button', { name: '删除主题' }));
@@ -992,18 +1001,17 @@ describe('多选', () => {
       options.action.onClick();
       await waitFor(() => expect(useTopicPinsStore.getState().pins['/test-wiki']).toEqual(['questions/研究二.md', 'questions/研究一.md', 'questions/待办.md']));
       expect(state.files.get('questions/研究一.md')!.text).toBe(head('部分回答', ['b1', 'b2']));
-      expect(state.files.get('questions/待办.md')!.text).toBe(head('未解答', ['b2', 'b3']));
-      expect(state.files.get('输出/稿一.md')!.text).toBe('[[研究一]]');
+      expect(state.files.get('questions/待办.md')!.text).toBe(head('未解答', ['b3']));
+      expect(state.files.get('输出/稿一.md')!.text).toBe(draft('研究一'));
     });
 
-    it('批量删除计数：仍属于其他未删主题的资料不算回到未归类；弹窗取消后选择与操作条保留', async () => {
+    it('批量删除计数：这批主题的资料全部回到未归类；弹窗取消后选择与操作条保留', async () => {
       renderPage();
       fireEvent.click(checkbox('选择：研究一'));
       fireEvent.click(checkbox('选择：研究二'));
       fireEvent.click(within(bar()!).getByRole('button', { name: '删除' }));
       const dialog = await screen.findByRole('alertdialog');
-      // b2 还在待办里，只有 b1 回到未归类
-      expect(dialog).toHaveTextContent('里面的 2 份资料不会删，只是不再属于这些主题，其中 1 份会回到未归类。');
+      expect(dialog).toHaveTextContent('里面的 2 份资料不会删，只是不再属于这些主题，其中 2 份会回到未归类。');
       fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
       await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
       expect(state.wiki.deleteFile).not.toHaveBeenCalled();

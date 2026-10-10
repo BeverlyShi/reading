@@ -107,8 +107,9 @@ signal 监听器在返回 Response 时就移除了，此后的 SSE 读取不感�
   （端口 17872–17876 + `X-Import-Token`，同浏览器插件）。app 没开时的话术点明「读三件照常可用」。
   等待窗口 `manage_topics` 320 秒（它接了导入，要抓取解析转写），其余 130 秒。
 
-**主题的真源是 wiki 主题文件**（`questions/` 下的 question 页），归属 = 页头 `book_ids` 并上正文
-`[[book:…]]` 引用，所以一份资料可以同时属于多个主题。`topics` 表 + `books.topic_id` 只是主题书架
+**主题的真源是 wiki 主题文件**（`questions/` 下的 question 页），归属 = 页头 `book_ids`（单一归属：
+一份资料只属于一个主题，正文 `[[book:…]]` 只是引用、不算归属；主题总结同理只看页头 `relations.parent`，
+见 `data-model.md`「单一归属」）。`topics` 表 + `books.topic_id` 只是主题书架
 合并前的旧分组：写入时按**名字**对齐顺手同步一份，读的时候一律不看表——只有 app 没开的降级路径才
 拿它兜底列主题，并在 `data_note` 里说清「可能与 app 里的主题不一致」。
 

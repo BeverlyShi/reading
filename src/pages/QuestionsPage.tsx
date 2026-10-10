@@ -36,6 +36,7 @@ import { setQuestionStatus, type QuestionStatus } from '@/services/wiki/frontmat
 import type { WikiPage } from '@/services/wiki/wikiIndex';
 import { createFile, deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
 import { createTopicFile, isValidTopicTitle, TITLE_RULE_MESSAGE } from '@/services/topics/createTopic';
+import { dropTopicIntros, restoreTopicIntros } from '@/services/topics/topicIntro';
 import { renameTopic } from '@/services/topics/renameTopic';
 import {
   exclusiveBookIdsForTopics, exclusiveTopicOutputs, topicMaterialBookIds,
@@ -185,14 +186,14 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
   }, [refreshTree, refreshIndex]);
 
   // ── 新建 ──
-  const createTopic = useCallback(async (title: string, status: QuestionStatus): Promise<boolean> => {
+  const createTopic = useCallback(async (title: string, intro: string, status: QuestionStatus): Promise<boolean> => {
     if (!root) return false;
     if (!isValidTopicTitle(title)) {
       toast.error(TITLE_RULE_MESSAGE);
       return false;
     }
     try {
-      const rel = await createTopicFile(root, title, status);
+      const rel = await createTopicFile(root, title, status, [], { intro });
       await refreshAll();
       setCreating(null);
       expandGroup(status);
@@ -203,6 +204,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
             void (async () => {
               try {
                 await deleteFile(root, rel);
+                await dropTopicIntros(root, [title]).catch(() => { /* 简介行删不掉不影响撤销 */ });
                 useTopicPinsStore.getState().removeRel(root, rel);
                 await refreshAll();
               } catch (e) {
@@ -277,11 +279,10 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
     [handleSetStatusMany],
   );
 
-  // ── 删除：主题文件 + 只链到它的文档（可一次删多个）。删之前把原文读下来，读全了才给撤销 ──
+  // ── 删除：主题文件 + 归属它的文档（可一次删多个）。删之前把原文读下来，读全了才给撤销 ──
   const deleteTarget = useMemo(() => {
     if (!deleting.length) return null;
-    // 资料按整批删完后算（只被这批主题共同引用的也会回到未归类）；文档却只计、只删各主题各自独占的——
-    // 被这批主题共同引用的文档不删也不计，是有意的产品决定：删多了比留着更难挽回
+    // 单一归属：这批主题的资料全部回到未归类，文档只删页头归属它们的（正文里只是引用的不删不计）
     const outputs = new Set<string>();
     const materials = new Set<string>();
     for (const page of deleting) {
@@ -328,6 +329,10 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
         useTopicPinsStore.getState().removeRel(root, page.rel);
         removed.add(page.rel);
       }
+      const intros = await dropTopicIntros(root, pages.map(page => page.title)).catch(e => {
+        console.warn('[QuestionsPage] 主题介绍里的行没删掉，已跳过：', e);
+        return [];
+      });
       await refreshAll();
       setDeleting([]);
       clearSelection();
@@ -345,6 +350,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
                   await createFile(root, rel, text);
                   await markUserEdit(root, rel, text).catch(() => { /* 归属记不上不影响恢复 */ });
                 }
+                await restoreTopicIntros(root, intros).catch(() => { /* 简介插不回不影响恢复主题 */ });
                 const store = useTopicPinsStore.getState();
                 for (const { rel, at } of pinSpots) {
                   store.pin(root, rel);

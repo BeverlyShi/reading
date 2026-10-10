@@ -47,6 +47,7 @@ import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
 import { pageTypeOf, type WikiIndex, type WikiPage } from '@/services/wiki/wikiIndex';
 import { useBookStore } from '@/stores/bookStore';
 import { useWikiStore } from '@/stores/wikiStore';
+import { useTopicTabRequestStore } from '@/stores/topicTabRequestStore';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { truncateTitle } from '@/components/topics/topicVisuals';
 import { useCiteStore } from '@/stores/citeStore';
@@ -236,6 +237,13 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     const latest = topicOutputs(index, page.rel)[0];
     if (latest) openTab(latest.rel);
   }, [hideMain, tabsEnabled, tabsRestored, page.rel, index, openTab]);
+  // 别处要「进这个主题并开那一篇」（速递里的「说法不同」）：标签恢复完再开，免得被恢复盖掉
+  const tabRequest = useTopicTabRequestStore(s => s.request);
+  useEffect(() => {
+    if (!tabRequest || tabRequest.topicRel !== page.rel || !tabsEnabled || !tabsRestored) return;
+    useTopicTabRequestStore.getState().clear();
+    if (index.byRel.has(tabRequest.rel)) openTab(tabRequest.rel);
+  }, [tabRequest, page.rel, tabsEnabled, tabsRestored, index, openTab]);
   const books = useBookStore(s => s.books);
   const documentScrollRef = useRef<HTMLDivElement | null>(null);
   // 地图上标「已开着」的节点：主题页本身不算，它永远在
@@ -650,7 +658,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
               className={cn(
                 // relative：引用选取态的光环罩住整栏（标签条到栏底），胶囊贴栏底
                 'relative flex-1 min-w-0 flex flex-col overflow-hidden',
-                hiddenByFocus && 'invisible absolute inset-0',
+                // 再叠 opacity 0：EPUB 渲染器会给自己的 iframe 写内联 visibility: visible，能反盖祖先的 invisible
+                hiddenByFocus && 'invisible absolute inset-0 opacity-0 pointer-events-none',
                 left
                   // 主题工作区两栏之间只有一条分隔线，不跟聚焦变色：只有右栏有这条线，左栏聚焦时无处可亮
                   ? cn('bg-background', paneIndex > 0 && !focusing && 'border-l border-border')
@@ -695,12 +704,14 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                   const isActive = tab.id === pane.activeId;
                   const keptOriginal = !isActive && !!bookId && mountedOriginals.has(tab.id);
                   return (
-                    // 保活中的隐藏原文标签不能 display:none：阅读器容器会量到 0，EPUB 按 0 宽重排、存错位置
+                    // 保活中的隐藏原文标签不能 display:none：阅读器容器会量到 0，EPUB 按 0 宽重排、存错位置。
+                    // 光 visibility:hidden 藏不住：epubjs 给自己的 iframe 写内联 visibility: visible，会从这里漏出来
+                    // 盖在当前标签上；opacity 是整组合成，后代反盖不了
                     <div
                       key={tab.id}
                       hidden={keptOriginal ? undefined : !isActive}
                       className={keptOriginal ? 'absolute inset-0' : 'h-full'}
-                      style={keptOriginal ? { visibility: 'hidden' } : undefined}
+                      style={keptOriginal ? { visibility: 'hidden', opacity: 0, pointerEvents: 'none' } : undefined}
                       inert={keptOriginal || undefined}
                       aria-hidden={keptOriginal || undefined}
                     >

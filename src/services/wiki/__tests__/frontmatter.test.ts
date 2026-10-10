@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  emptyMeta, metaFields, parsePage, serializeWikiMeta, setOutputParent, setQuestionBookIds,
+  emptyMeta, metaFields, parsePage, serializeWikiMeta, setOutputParent, setOutputTopic, setQuestionBookIds,
   setQuestionStatus, splitFrontmatter, type WikiMeta,
 } from '../frontmatter';
 import { excerptPageContent, knowledgePageContent } from '@/services/topics/createKnowledge';
@@ -210,6 +210,13 @@ describe('setQuestionBookIds — 定点回写', () => {
 });
 
 describe('setOutputParent — 定点改主题页的归属', () => {
+  it('setOutputTopic 写成单元素数组，替换掉原来的（含存量多值）', () => {
+    const src = '---\nrelations:\n  parent:\n    - 甲\n    - 乙\n---\n正文';
+    const next = setOutputTopic(src, '丙');
+    expect(next).toBe('---\nrelations:\n  parent:\n    - 丙\n---\n正文');
+    expect(parsePage(next).meta.relations.parent).toEqual(['丙']);
+  });
+
   it('替换已有 parent 块，relations 的其余字段与正文逐字节保留', () => {
     const next = setOutputParent(FULL, ['新主题']);
     expect(next).toBe(FULL.replace('    - 大问题.md', '    - 新主题'));

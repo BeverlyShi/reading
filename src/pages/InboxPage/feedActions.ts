@@ -68,14 +68,14 @@ export async function createTopicAndMove(feedIds: string[], name: string) {
     folderId = folder.id;
     folderName = folder.name;
   } catch (e) {
-    toast.error(e instanceof Error ? `新建主题失败：${e.message}` : '新建主题失败，请重试');
+    toast.error(e instanceof Error ? `新建分类失败：${e.message}` : '新建分类失败，请重试');
     return;
   }
   if (!(await useInboxStore.getState().setFeedsFolder(feedIds, folderId))) {
     await useInboxStore.getState().deleteFolder(folderId).catch(() => {});
     return;
   }
-  toast(`已新建主题「${folderName}」，并把订阅源移了进去`, {
+  toast(`已新建分类「${folderName}」，并把订阅源移了进去`, {
     action: {
       label: UNDO,
       onClick: () => void (async () => {
@@ -201,7 +201,7 @@ export async function createTopicAndFollow(entries: DirectoryFeed[], name: strin
     folderId = folder.id;
     folderName = folder.name;
   } catch (e) {
-    toast.error(e instanceof Error ? `新建主题失败：${e.message}` : '新建主题失败，请重试');
+    toast.error(e instanceof Error ? `新建分类失败：${e.message}` : '新建分类失败，请重试');
     return;
   }
   const added = await follow(entries, folderId);

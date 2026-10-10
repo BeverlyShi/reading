@@ -38,7 +38,7 @@ const LISTED_STATUSES: FeedItemStatus[] = ['unseen', 'seen', 'saved', 'archived'
 /** 一次最多读这么多条（新 → 旧）：兜住畸形源灌爆列表，也给日历往前翻留够余量。 */
 const ITEM_LIMIT = 3000;
 /** 新建主题没给名字（或只给了空白）时的默认名。 */
-const DEFAULT_FOLDER_NAME = '未命名主题';
+const DEFAULT_FOLDER_NAME = '未命名分类';
 /** 取消订阅的撤销窗口：过了这么久才真删。toast 的 duration 用同一个值，撤销按钮消失时正好落库。 */
 export const UNSUBSCRIBE_UNDO_MS = 6000;
 
@@ -72,8 +72,8 @@ function revivePendingUnsubscribe(url: string): string | null {
 // 正在抓全文的条目 → 那次抓取。StrictMode 双调 effect、或用户快速来回翻篇时，同一条只抓一次。
 const contentFetches = new Map<string, Promise<void>>();
 
-/** 订阅页的两个视图：动态（一行一条消息的阅读列表）/ 管理订阅（订阅源表格）。 */
-export type FeedView = 'stream' | 'manage';
+/** 订阅页三个视图：动态（信息速递 + 原文标签）/ 条目（逐条列表）/ 管理订阅 */
+export type FeedView = 'digest' | 'stream' | 'manage';
 
 /** 一次收录的来龙去脉：撤销收录要知道资料是不是这次新建的、条目原先是什么状态。 */
 export interface SaveOrigin {
@@ -209,7 +209,7 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
   folders: [],
   items: [],
   scope: { kind: 'all' },
-  feedView: 'stream',
+  feedView: 'digest',
   filters: defaultFilters(),
   manageFilters: defaultManageFilters(),
   manageSort: DEFAULT_SORT,

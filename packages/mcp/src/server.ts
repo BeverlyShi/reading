@@ -9,7 +9,9 @@
  * 工具面 V2（2026-09-21）：对外六件，按 app 的 tab 切，批 5 之后六件全部接线。读三件里
  * check_feeds（批 1）与 browse_topics（批 2）在本进程里执行，get_relation_map 只在 app 侧跑
  * （页面关系存在 wiki 文件里）；写三件照常转发给 app。
- * 读工具**先试 app**：开着就转发过去（那侧能拉新、能现抓全文），没开才在本进程里直读库。
+ * 信息速递（2026-10-10）加了第 7 件 write_feed_digest：它写数据，但只写 wiki 根下不进索引的
+ * digests/，所以和读三件走同一条路——**先试 app**：开着就转发过去（那侧能拉新、能现抓全文、
+ * 写完速递订阅页立刻刷新），没开才在本进程里执行。选路在 dispatch.ts。
  *
  * 两条纪律照抄薄桥：
  *  1. **stdout 只属于 MCP 协议**，任何日志一律走 stderr，否则会把协议流搅坏；
@@ -23,19 +25,10 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 
 import { openAppDb } from '@reading/core/db/node';
 import { createNodeToolDeps } from '@reading/core/node';
-import {
-  TOOLS,
-  MCP_TOOLS,
-  READONLY_MCP_TOOLS,
-  RELATION_MAP_APP_REQUIRED,
-  browseTopics,
-  checkFeeds,
-  McpToolError,
-  pendingToolError,
-  type McpToolDeps,
-} from '@reading/core/tools';
+import { TOOLS } from '@reading/core/tools';
 
 import { AppBridgeError, callApp, isAppRunning } from './appBridge.js';
+import { execute } from './dispatch.js';
 
 const log = (message: string) => process.stderr.write(`${message}\n`);
 
@@ -49,42 +42,10 @@ const server = new Server(
 
 server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
 
-/**
- * 读三件在本进程里查库（app 关着也能用）——**除了 get_relation_map**：页面之间的关系只存在
- * wiki 文件里，本地这一侧根本读不到，半张图比没有更误导，所以整件直接让用户去开 app。
- *
- * 本地这一档是**降级版**：依赖里没有 app 独有的那几件能力（拉新、现抓全文、读 wiki 页面），
- * 工具自己会在返回里注明——browse_topics 只按 books / topics 两张表回答，读页面那一档直接拒绝。
- */
-async function readLocally(
-  tool: string,
-  args: Record<string, unknown>,
-  toolDeps: McpToolDeps,
-): Promise<unknown> {
-  switch (tool) {
-    case 'check_feeds': return checkFeeds(args, toolDeps);
-    case 'browse_topics': return browseTopics(args, toolDeps);
-    case 'get_relation_map': throw new McpToolError(RELATION_MAP_APP_REQUIRED);
-    // 只读清单里新添的工具还没写本地这一档时会落到这里，照旧说一句人话
-    default: throw pendingToolError(tool);
-  }
-}
-
-async function execute(tool: string, args: Record<string, unknown>): Promise<unknown> {
-  if ((READONLY_MCP_TOOLS as readonly string[]).includes(tool)) {
-    // app 开着就交给它：同一份工具实现，但那侧的依赖带着拉新与抓全文，答案更全
-    if (await isAppRunning()) return callApp(tool, args);
-    return readLocally(tool, args, deps);
-  }
-  // 写三件：转发给在跑的 app，没开就如实说（见 appBridge.ts）
-  if (MCP_TOOLS.includes(tool)) return callApp(tool, args);
-  throw new Error(`未知工具「${tool}」，可用工具：${MCP_TOOLS.join(' / ')}。`);
-}
-
 server.setRequestHandler(CallToolRequestSchema, async request => {
   const { name, arguments: args } = request.params;
   try {
-    const result = await execute(name, (args ?? {}) as Record<string, unknown>);
+    const result = await execute(name, (args ?? {}) as Record<string, unknown>, { deps, isAppRunning, callApp });
     return { content: [{ type: 'text', text: JSON.stringify(result) }] };
   } catch (e) {
     const message = e instanceof AppBridgeError || e instanceof Error

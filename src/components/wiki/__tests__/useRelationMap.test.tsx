@@ -71,7 +71,7 @@ describe('useRelationMap · 数据完整性与异步书名', () => {
     expect(result.current.canPrune).toBe(true);
   });
 
-  it('批量去重书 ID，一书多来源关系保留，成功确认缺失的书为灰态', async () => {
+  it('批量去重书 ID，一书多来源关系保留，读完确认书库里没有的书不画', async () => {
     const index = await sources(['b', 'a', 'b', 'missing']);
     const request = deferred<BookDigest[]>();
     vi.mocked(getBookDigests).mockReturnValue(request.promise);
@@ -81,9 +81,10 @@ describe('useRelationMap · 数据完整性与异步书名', () => {
     expect(result.current.loading).toBe(true);
     expect(result.current.canPrune).toBe(false);
     await act(async () => request.resolve([digest('a', '甲'), digest('b', '乙')]));
-    expect(result.current.graph.nodes.filter(node => node.type === 'book')).toHaveLength(3);
+    expect(result.current.graph.nodes.filter(node => node.type === 'book')).toHaveLength(2);
     expect(result.current.graph.edges.filter(edge => edge.relations.some(relation => relation.target === 'book:b'))).toHaveLength(2);
-    expect(result.current.graph.nodes.find(node => node.id === 'book:missing')?.available).toBe(false);
+    expect(result.current.graph.nodes.find(node => node.id === 'book:missing')).toBeUndefined();
+    expect(result.current.graph.edges.some(edge => edge.relations.some(relation => relation.target === 'book:missing'))).toBe(false);
     expect(result.current.loading).toBe(false);
     expect(result.current.canPrune).toBe(true);
   });

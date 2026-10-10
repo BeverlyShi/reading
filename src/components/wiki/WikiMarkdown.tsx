@@ -29,6 +29,7 @@ import type { OpenBook } from './peekContext';
 import { BLOCK_CLASS, gridClass } from './wikiBlockStyles';
 import { WikiInlineImage } from './WikiInlineImage';
 import { BookCitationMark } from './BookCitationMark';
+import { openFeedItemTab } from '@/stores/feedTabRequestStore';
 import type { WikiPageType } from '@/services/wiki/wikiIndex';
 // 顶层 katex 是 0.18（内部类名全带 katex- 前缀），rehype-katex 7 自带的是 0.16，两者 markup
 // 与样式对不上。别名固定指向 rehype-katex 实际解析到的那一份 CSS，见 vite/vitest config。
@@ -84,6 +85,18 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
                     'mx-px text-[10px] align-super',
                     to ? 'text-primary cursor-pointer hover:underline' : 'text-muted-foreground/60',
                   )}
+                >
+                  {children}
+                </sup>
+              );
+            }
+            if (target.kind === 'feed') {
+              // 订阅条目角标：点了在订阅 › 动态 的标签栏里开原文（阅读态不出浮层，与页面出处角标一致）
+              return (
+                <sup
+                  title="订阅原文"
+                  onClick={() => openFeedItemTab(target.itemId)}
+                  className="mx-px cursor-pointer rounded-sm bg-primary/10 px-1 text-[10px] align-super text-primary"
                 >
                   {children}
                 </sup>

@@ -146,7 +146,7 @@ describe('标记已看', () => {
 describe('主题增删改', () => {
   it('createFolder 没给名字或只有空白用默认名，追加到末尾', async () => {
     const created = await useInboxStore.getState().createFolder('   ');
-    expect(repo.insertFolder).toHaveBeenCalledWith('未命名主题');
+    expect(repo.insertFolder).toHaveBeenCalledWith('未命名分类');
     expect(useInboxStore.getState().folders.map(f => f.id)).toEqual(['d1', created.id]);
 
     await useInboxStore.getState().createFolder(' 设计 ');

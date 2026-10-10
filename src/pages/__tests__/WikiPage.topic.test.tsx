@@ -136,10 +136,7 @@ vi.mock('@/services/topics/migrateTopicNote', () => ({ migrateTopicNote: state.m
 vi.mock('sonner', () => ({ toast: state.toast }));
 vi.mock('@/stores/wikiStore', () => ({ useWikiStore: wikiStore }));
 vi.mock('@/stores/wikiIndexStore', () => ({ useWikiIndex: () => ({ index: state.index, refresh: state.refreshIndex }) }));
-vi.mock('@/services/wiki/pageView', async importOriginal => ({
-  ...await importOriginal<typeof import('@/services/wiki/pageView')>(),
-  buildNameIndex: () => new Map(),
-}));
+vi.mock('@/components/materials/DeleteMaterialDialog', () => ({ DeleteMaterialDialog: () => null }));
 vi.mock('@/components/wiki/useWikiDocument', () => ({
   SAVE_LABEL: { saved: '已保存', pending: '未保存', saving: '保存中', error: '保存失败' },
   useWikiDocument: () => state.doc,
@@ -553,7 +550,7 @@ describe('WikiPage · 主题工作区资料', () => {
     const match = state.workspace.closeTabs.mock.lastCall?.[0] as (rel: string) => boolean;
     expect(match('book:existing')).toBe(true);
     expect(match('book:other')).toBe(false);
-    expect(state.toast).toHaveBeenLastCalledWith('已移出本主题，资料回到了「未归类」', expect.anything());
+    expect(state.toast).toHaveBeenLastCalledWith(expect.stringContaining('落到未归类'), expect.anything());
 
     undoOf(state.toast.mock.lastCall)();
     expect(state.doc.setBookIds).toHaveBeenLastCalledWith(['existing']);
@@ -567,7 +564,7 @@ describe('WikiPage · 主题工作区资料', () => {
     try {
       render(<WikiPageView {...props()} />);
       fireEvent.click(screen.getByRole('button', { name: '移出资料' }));
-      expect(state.toast).toHaveBeenLastCalledWith('已移出本主题，资料还在其他主题和「全部资料」里', expect.anything());
+      expect(state.toast).toHaveBeenLastCalledWith(expect.stringContaining('落到未归类'), expect.anything());
     } finally {
       state.index.byRel.delete(other.rel);
       state.index.byType.question.pop();
@@ -630,7 +627,10 @@ describe('WikiPage · 删除文档', () => {
   }
 
   // 删总结的入口在页头「⋯ → 删除这篇总结」：焦点停在这篇总结上它才出现
-  const outputPage: WikiPage = { ...state.page, rel: OUTPUT, type: 'output', title: '稿一', bookIds: [], linkNames: ['主题', '稿一'] };
+  const outputPage: WikiPage = {
+    ...state.page, rel: OUTPUT, type: 'output', title: '稿一', bookIds: [], linkNames: ['主题', '稿一'],
+    relations: { ...state.page.relations, parent: ['主题'] },
+  };
   let unseed: () => void = () => {};
   beforeEach(() => {
     const clear = seedPages([outputPage]);

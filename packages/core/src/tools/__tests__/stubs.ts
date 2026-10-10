@@ -91,6 +91,15 @@ export function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
     countFeedItems: async () => ({ total: 0, saved: 0 }),
     setFeedItemStatus: async () => {},
     updateFeedItemContent: async () => {},
+    listFeedFolders: async () => [],
+    listFeedItemsFetchedBetween: async () => [],
+    latestFeedItemFetchedAt: async () => null,
+    listDigests: async () => [],
+    readDigest: async () => null,
+    writeDigest: async () => {},
+    readTopicIntro: async () => null,
+    listResearchTopics: async () => [],
+    listTopicSummaries: async () => [],
     ...patch,
   };
 }

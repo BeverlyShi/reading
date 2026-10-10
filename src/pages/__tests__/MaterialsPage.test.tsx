@@ -51,7 +51,7 @@ vi.mock('@/stores/wikiIndexStore', () => ({
   useWikiIndex: () => ({ index: state.index }),
   useWikiIndexStore: Object.assign(
     (select: (s: unknown) => unknown) => select({ index: state.index, indexedRoot: state.root }),
-    { getState: () => ({ refresh: state.refresh }) },
+    { getState: () => ({ refresh: state.refresh, index: state.index }) },
   ),
 }));
 vi.mock('@/services/wiki/wikiService', () => state.wiki);
@@ -88,7 +88,8 @@ beforeEach(async () => {
   state.files = new Map(Object.entries({
     'questions/研究一.md': head('部分回答', ['b', 'c']),
     'questions/研究二.md': head('未解答', ['c']),
-    'questions/研究三.md': `${head('已回答')}[[book:c]]`,
+    // 丙同时在三个主题的页头里：单一归属下不会再写出这种数据，留着验证界面对存量脏数据的容错（chip 折叠、删除时全摘）
+    'questions/研究三.md': `${head('已回答', ['c'])}[[book:c]]`,
   }));
   await rebuild();
   state.wiki.readFile.mockImplementation(async (_root: string, rel: string) => {
@@ -227,9 +228,9 @@ describe('选中与浮条', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: '选择：丁播客' }));
     fireEvent.click(screen.getByRole('checkbox', { name: '选择：甲文章' }));
     fireEvent.click(screen.getByRole('button', { name: '放进主题…' }));
-    expect(await screen.findByRole('dialog', { name: '放进主题' })).toHaveTextContent('选中的资料可以同时放进多个主题，资料本身始终只有一份。');
+    expect(await screen.findByRole('dialog', { name: '放进主题' })).toHaveTextContent('选中的资料只能放进一个主题，放进新主题会从原主题移出。');
 
-    fireEvent.click(screen.getByRole('checkbox', { name: '研究二' }));
+    fireEvent.click(screen.getByRole('radio', { name: '研究二' }));
     fireEvent.click(screen.getByRole('button', { name: '确定' }));
     await waitFor(() => expect(bookIdsOf('questions/研究二.md')).toEqual(['c', 'd', 'a']));
     await waitFor(() => expect(screen.queryByRole('toolbar', { name: '批量操作' })).not.toBeInTheDocument());
@@ -241,10 +242,10 @@ describe('选中与浮条', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: '选择：甲文章' }));
     fireEvent.click(screen.getByRole('button', { name: '新建主题并放入' }));
     const dialog = await screen.findByRole('dialog', { name: '新建主题' });
-    expect(dialog).toHaveTextContent('创建后会放入选中的资料。');
     expect(within(dialog).getByRole('radio', { name: '研究中' })).toHaveAttribute('aria-checked', 'true');
 
-    fireEvent.change(within(dialog).getByPlaceholderText(/比如/), { target: { value: '新主题' } });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '主题名称' }), { target: { value: '新主题' } });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '主题简介' }), { target: { value: '新主题的简介' } });
     fireEvent.click(within(dialog).getByRole('button', { name: '创建' }));
     await waitFor(() => expect(state.files.has('questions/新主题.md')).toBe(true));
     expect(bookIdsOf('questions/新主题.md')).toEqual(['d', 'a']);
@@ -280,6 +281,6 @@ describe('删除资料', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
 
     fireEvent.click(within(row('a')).getByRole('button', { name: '放进主题' }));
-    expect(await screen.findByRole('dialog', { name: '放进主题' })).toHaveTextContent('「甲文章」可以同时放进多个主题');
+    expect(await screen.findByRole('dialog', { name: '放进主题' })).toHaveTextContent('「甲文章」只能放进一个主题');
   });
 });

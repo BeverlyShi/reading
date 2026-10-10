@@ -38,7 +38,9 @@ const topic = page('questions/当前主题.md', 'question', '当前主题', { bo
 const other = page('questions/另一个主题.md', 'question', '另一个主题', { bookIds: ['b3'], mtimeMs: 9 });
 const concept = page('concepts/锚定效应.md', 'concept', '锚定效应', { mtimeMs: 5 });
 const entity = page('entities/卡尼曼.md', 'entity', '卡尼曼', { mtimeMs: 6 });
-const output = page('输出/当前总结.md', 'output', '当前总结', { outLinks: [topic.rel, concept.rel], mtimeMs: 40 });
+const output = page('输出/当前总结.md', 'output', '当前总结', {
+  relations: { ...emptyRelations(), parent: ['当前主题'] }, outLinks: [topic.rel, concept.rel], mtimeMs: 40,
+});
 const excerpt = page('excerpts/锚定摘录.md', 'excerpt', '锚定摘录', { bookId: 'b1', mtimeMs: 100 });
 const index = makeIndex([topic, other, concept, entity, output, excerpt]);
 const books = [book, looseBook, otherBook];

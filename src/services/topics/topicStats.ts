@@ -1,28 +1,19 @@
 /**
  * topicStats — 主题首页要的派生数：主题的资料、文档、未归类，以及卡片上的相对时间。
  *
- * 纯函数吃全库索引与书库，不碰盘。归属口径与侧栏、资料列表的主题筛选同一份（见 buildBookTopicIndex）：
- * 主题的资料 = 页头 book_ids 并上正文 `[[book:]]` 引用；文档 = 页头 relations.parent 或正文链接指到这一页的输出文档。
+ * 纯函数吃全库索引与书库，不碰盘。单一归属口径（与侧栏、资料列表的主题筛选同一份，见 buildBookTopicIndex）：
+ * 主题的资料 = 页头 book_ids；文档 = 页头 relations.parent 解析到这个主题的输出文档。
+ * 原文与文档都只属于一个主题，正文里的 `[[…]]` / `[[book:…]]` 只是引用，不算归属。
  */
 
-import { referencedBookIds } from '@/services/wiki/bookReference';
 import { buildNameIndex, resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 
-/** 该主题的资料书 id：显式关联在前、正文引用在后，去重，只留书库里还在的书 */
+/** 该主题的资料书 id：页头 book_ids，去重，只留书库里还在的书 */
 export function topicMaterialBookIds(page: WikiPage, books: Array<{ id: string }>): string[] {
   const existing = new Set(books.map(book => book.id));
-  return [...new Set([...(page.bookIds ?? []), ...referencedBookIds(page.linkNames)])]
-    .filter(id => existing.has(id));
-}
-
-/** 链到该主题的输出文档，最近编辑的在前 */
-export function topicOutputs(index: WikiIndex, topicRel: string): WikiPage[] {
-  return (index.backlinks.get(topicRel) ?? [])
-    .map(rel => index.byRel.get(rel))
-    .filter((page): page is WikiPage => page?.type === 'output')
-    .sort((a, b) => (b.mtimeMs ?? -Infinity) - (a.mtimeMs ?? -Infinity));
+  return [...new Set(page.bookIds ?? [])].filter(id => existing.has(id));
 }
 
 /** 名字表按索引缓存：判断归属常常是一页一问（列表、卡片），别为每篇文档重建一次全库名字表 */
@@ -36,42 +27,35 @@ function namesOf(index: WikiIndex): WikiNameIndex {
   return names;
 }
 
-/**
- * 这篇文档挂在哪些主题下：页头 relations.parent 解析到的主题，并上正文 `[[链接]]` 链到的主题，去重。
- * 两种写法并存——新建的文档只写页头，存量文档只有正文链接，用户手写的两样都算。
- */
+/** 这篇文档挂在哪个主题下：页头 relations.parent 解析到的主题（正常至多一个），去重 */
 export function outputTopicRels(page: WikiPage, index: WikiIndex): string[] {
   const names = namesOf(index);
-  const fromRelations = page.relations.parent
+  return [...new Set(page.relations.parent
     .map(name => resolveName(names, name, page.type)?.rel)
-    .filter((rel): rel is string => !!rel);
-  return [...new Set([...fromRelations, ...page.outLinks])]
+    .filter((rel): rel is string => !!rel))]
     .filter(rel => index.byRel.get(rel)?.type === 'question');
 }
 
-/** 只挂在这一个主题下的文档（还挂着别的主题的不算）：删除主题时连带删的就是这些 */
+/** 页头归属到该主题的输出文档，最近编辑的在前 */
+export function topicOutputs(index: WikiIndex, topicRel: string): WikiPage[] {
+  return index.byType.output
+    .filter(page => outputTopicRels(page, index).includes(topicRel))
+    .sort((a, b) => (b.mtimeMs ?? -Infinity) - (a.mtimeMs ?? -Infinity));
+}
+
+/** 删除主题时连带删的文档：单一归属下就是这个主题的全部文档 */
 export function exclusiveTopicOutputs(index: WikiIndex, topicRel: string): WikiPage[] {
-  return topicOutputs(index, topicRel).filter(page => {
-    const topics = outputTopicRels(page, index);
-    return topics.length === 1 && topics[0] === topicRel;
-  });
+  return topicOutputs(index, topicRel);
 }
 
-/** 该主题的资料里只属于它一个主题的书：主题删掉后会回到未归类 */
-export function exclusiveTopicBookIds(page: WikiPage, index: WikiIndex, books: Array<{ id: string }>): string[] {
-  const bookTopics = buildBookTopicIndex(index);
-  return topicMaterialBookIds(page, books).filter(id => (bookTopics.get(id)?.length ?? 0) <= 1);
+/** 主题删掉后会回到未归类的书：单一归属下就是这个主题的全部资料 */
+export function exclusiveTopicBookIds(page: WikiPage, _index: WikiIndex, books: Array<{ id: string }>): string[] {
+  return topicMaterialBookIds(page, books);
 }
 
-/**
- * 一批主题一起删掉后会回到未归类的书：这批主题的资料并集里，不再属于任何未被删除主题的那些。
- * 口径同 exclusiveTopicBookIds，只是「其他主题」排除整批——只被这批主题共同引用的书也算；单个主题时结果与它一致。
- */
-export function exclusiveBookIdsForTopics(pages: WikiPage[], index: WikiIndex, books: Array<{ id: string }>): string[] {
-  const bookTopics = buildBookTopicIndex(index);
-  const removing = new Set(pages.map(page => page.rel));
-  const materials = new Set(pages.flatMap(page => topicMaterialBookIds(page, books)));
-  return [...materials].filter(id => (bookTopics.get(id) ?? []).every(rel => removing.has(rel)));
+/** 一批主题一起删掉后会回到未归类的书：这批主题的资料并集（单一归属下不会还挂在别的主题） */
+export function exclusiveBookIdsForTopics(pages: WikiPage[], _index: WikiIndex, books: Array<{ id: string }>): string[] {
+  return [...new Set(pages.flatMap(page => topicMaterialBookIds(page, books)))];
 }
 
 /** 不属于任何主题的资料 */

@@ -9,6 +9,7 @@
  */
 
 import { bookIdFromTarget, bookPositionFromTarget } from './bookReference';
+import { feedItemIdFromTarget } from '@/services/digest/feedReference';
 import { wikiLinkRegExp } from '@reading/core/wikiMarkup';
 import { listBlockTexts, stripBlockIdLine } from './blockIds';
 import { normalizeLinkRel, normalizeLinkTarget } from './links';
@@ -161,6 +162,7 @@ export function formatMonthDayFromMs(ms: number | null | undefined): string | nu
 export function preprocessWikiLinks(body: string, names: WikiNameIndex, fromType?: WikiPageType): string {
   let fence: string | null = null;
   let citations = 0;
+  let feedCitations = 0;
   const listBlocks = listBlockTexts(body);
   return body.split(/\r?\n/).map(rawLine => {
     const m = /^[ \t]*(`{3,}|~{3,})/.exec(rawLine);
@@ -181,6 +183,12 @@ export function preprocessWikiLinks(body: string, names: WikiNameIndex, fromType
         const hit = resolveName(names, raw, fromType);
         const suffix = anchor ? '#^' + anchor[1] : '';
         const bookTarget = head.trim();
+        // 订阅条目角标（信息速递）：单独按顺序编号，与页面出处角标各数各的
+        const feedItemId = pipe === -1 ? feedItemIdFromTarget(bookTarget) : null;
+        if (feedItemId) {
+          feedCitations += 1;
+          return `[${feedCitations}](${WIKI_LINK_SCHEME}${encodeURIComponent(bookTarget)})`;
+        }
         const bookId = bookIdFromTarget(bookTarget);
         const href = bookId ? WIKI_LINK_SCHEME + encodeURIComponent(bookTarget) : hit
           ? WIKI_LINK_SCHEME + encodeURIComponent(hit.rel) + suffix
@@ -198,6 +206,8 @@ export function preprocessWikiLinks(body: string, names: WikiNameIndex, fromType
 export type WikiHref =
   /** position 有值 = 摘录页段尾角标上挂的原文位置 */
   | { kind: 'book'; bookId: string; position?: string; blockId?: undefined }
+  /** 订阅条目角标 `[[feed:<id>]]`（信息速递） */
+  | { kind: 'feed'; itemId: string; blockId?: undefined }
   /** blockId 有值 = 出处角标，指向那一页的某一段 */
   | { kind: 'page'; rel: string; blockId?: string }
   | { kind: 'dangling'; blockId?: string }
@@ -221,6 +231,8 @@ export function classifyHref(href: string | undefined, names: WikiNameIndex, fro
   if (raw.startsWith(WIKI_LINK_SCHEME)) {
     const { value, blockId } = splitBlockRef(raw.slice(WIKI_LINK_SCHEME.length));
     const target = decode(value);
+    const feedItemId = feedItemIdFromTarget(target);
+    if (feedItemId) return { kind: 'feed', itemId: feedItemId };
     const bookId = bookIdFromTarget(target);
     if (bookId) {
       const position = bookPositionFromTarget(target);

@@ -17,6 +17,7 @@ import type { Feed, FeedFolder, FeedItem } from '@/services/feed/types';
 import type { WikiIndex } from '@/services/wiki/wikiIndex';
 import { defaultFilters, defaultManageFilters } from '@/services/feed/feedTable';
 import { useInboxStore } from '@/stores/inboxStore';
+import { useFeedTabRequestStore } from '@/stores/feedTabRequestStore';
 import { InboxPage } from '../index';
 import { PAGE_SIZE, resetStreamListMemory } from '../FeedStreamList';
 
@@ -55,7 +56,7 @@ vi.mock('@/stores/inboxStore', async () => {
   type Store = {
     feeds: Feed[]; folders: FeedFolder[]; items: FeedItem[]; loading: boolean;
     scope: { kind: 'all' } | { kind: 'folder'; folderId: string | null };
-    feedView: 'stream' | 'manage';
+    feedView: 'digest' | 'stream' | 'manage';
     filters: Filters; manageFilters: ManageFilters; manageSort: { key: 'time' | 'name'; dir: 'asc' | 'desc' };
     setScope: (scope: Store['scope']) => void; setFilters: (patch: Partial<Filters>) => void;
     resetFilters: () => void; setManageFilters: (patch: Partial<ManageFilters>) => void;
@@ -65,7 +66,7 @@ vi.mock('@/stores/inboxStore', async () => {
     feeds: [], folders: [], items: [], loading: false,
     scope: { kind: 'all' }, feedView: 'stream', filters: defaults(),
     manageFilters: manageDefaults(), manageSort: { key: 'time', dir: 'desc' },
-    setFeedView: (feedView: 'stream' | 'manage', patch?: Partial<Filters>) =>
+    setFeedView: (feedView: 'digest' | 'stream' | 'manage', patch?: Partial<Filters>) =>
       set(patch ? { feedView, filters: { ...get().filters, ...patch } } : { feedView }),
     setScope: scope => set({
       scope,
@@ -138,7 +139,7 @@ const makeIndex = (pages: ReturnType<typeof topic>[]) =>
   ({ byType: { question: pages }, byRel: new Map(pages.map(p => [p.rel, p])) }) as unknown as WikiIndex;
 
 const handlers = {
-  onOpenItem: vi.fn(), onOpenManager: vi.fn(), onOpenInbox: vi.fn(), onOpenBook: vi.fn(), onOpenSavedBook: vi.fn(),
+  onOpenItem: vi.fn(), onOpenManager: vi.fn(), onOpenInbox: vi.fn(), onOpenBook: vi.fn(), onOpenSavedBook: vi.fn(), onOpenPage: vi.fn(),
 };
 const renderPage = () => render(<InboxPage view="list" {...handlers} />);
 /** 动态列表里的一条 */
@@ -194,7 +195,7 @@ describe('管理订阅 · 表格', () => {
     fireEvent.click(screen.getByRole('button', { name: '刷新' }));
     expect(state.refreshNow).toHaveBeenCalled();
     expect(screen.getAllByRole('columnheader').map(h => h.textContent)).toEqual(
-      ['', '订阅源', '所在主题', '最近更新', '状态', ''],
+      ['', '订阅源', '所在分类', '最近更新', '状态', ''],
     );
     expect(sourceIds()).toEqual(['a', 'b', 'c']);
     expect(document.body.textContent).not.toMatch(/\d+\s*(个|条|项)/);
@@ -210,8 +211,8 @@ describe('管理订阅 · 表格', () => {
     expect(a.getByRole('button', { name: '少数派' })).toHaveAttribute('title', '在动态里只看这个源');
     expect(a.getByRole('img', { name: '少数派有未看内容' })).toHaveClass('bg-primary');
     expect(within(sourceRow('b')).queryByRole('img', { name: /有未看内容/ })).not.toBeInTheDocument();
-    expect(a.getByRole('button', { name: '所在主题：博客，点击切换' })).toBeInTheDocument();
-    expect(within(sourceRow('b')).getByRole('button', { name: '所在主题：未分类，点击切换' })).toBeInTheDocument();
+    expect(a.getByRole('button', { name: '所在分类：博客，点击切换' })).toBeInTheDocument();
+    expect(within(sourceRow('b')).getByRole('button', { name: '所在分类：未分类，点击切换' })).toBeInTheDocument();
     // ignored 的那条（10:00）不算
     expect(a.getByText('5 小时前')).toHaveAttribute('title', '最近一条发布于 9月13日');
     expect(a.getByText('5 小时前')).not.toHaveAttribute('data-stale');
@@ -237,8 +238,8 @@ describe('管理订阅 · 表格', () => {
     renderPage();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('博客');
     expect(sourceIds()).toEqual(['a']);
-    expect(screen.getByRole('columnheader', { name: '所在主题' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^主题/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: '所在分类' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^分类/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '订阅' }));
     expect(store().scope).toEqual({ kind: 'all' });
   });
@@ -293,7 +294,7 @@ describe('管理订阅 · 工具条', () => {
   it('只有搜索 / 主题（概览）/ 状态 / 重置 + 添加订阅源；没有时间与订阅源筛选', () => {
     renderPage();
     expect(screen.getByRole('textbox', { name: '搜索' })).toHaveAttribute('placeholder', '搜索订阅源');
-    expect(screen.getByRole('button', { name: /^主题/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^分类/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^状态/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^时间/ })).not.toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: /^订阅源/ }).every(b => b.closest('[role="table"]'))).toBe(true);
@@ -315,11 +316,11 @@ describe('管理订阅 · 工具条', () => {
 
   it('主题多选（概览）：勾「未分类」只看没归进主题的源，徽标显示', async () => {
     renderPage();
-    fireEvent.click(screen.getByRole('button', { name: /^主题/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^分类/ }));
     fireEvent.click(await screen.findByRole('checkbox', { name: '未分类' }));
     expect(store().manageFilters.folderIds).toEqual([null]);
     expect(sourceIds()).toEqual(['b', 'c']);
-    expect(screen.getByRole('button', { name: /^主题/ })).toHaveTextContent('未分类');
+    expect(screen.getByRole('button', { name: /^分类/ })).toHaveTextContent('未分类');
   });
 
   it('状态：正常 / 已暂停 / 拉取失败单选，再点同一个取消', async () => {
@@ -446,7 +447,7 @@ describe('订阅页 · 其他', () => {
 describe('动态 · 页头与视图切换', () => {
   beforeEach(() => { useInboxStore.setState({ feedView: 'stream' }); });
 
-  it('面包屑 + 仅图标的刷新 +「动态 | 管理订阅」；动态 800px 宽、管理订阅 1120px；工具条没有主题筛选和添加订阅源；不报任何计数', () => {
+  it('面包屑 + 仅图标的刷新 +「动态 | 条目 | 管理订阅」；条目 800px 宽、管理订阅 1120px；工具条没有分类筛选和添加订阅源；不报任何计数', () => {
     renderPage();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('概览');
     const refresh = screen.getByRole('button', { name: '刷新' });
@@ -456,18 +457,19 @@ describe('动态 · 页头与视图切换', () => {
     expect(state.refreshNow).toHaveBeenCalled();
 
     const tabs = within(screen.getByRole('tablist', { name: '订阅视图' })).getAllByRole('tab');
-    expect(tabs.map(tab => tab.textContent)).toEqual(['动态', '管理订阅']);
-    expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
-    expect(tabs[1]).toHaveAttribute('aria-selected', 'false');
+    expect(tabs.map(tab => tab.textContent)).toEqual(['动态', '条目', '管理订阅']);
+    expect(tabs[0]).toHaveAttribute('aria-selected', 'false');
+    expect(tabs[1]).toHaveAttribute('aria-selected', 'true');
+    expect(tabs[2]).toHaveAttribute('aria-selected', 'false');
     expect(document.querySelector('.max-w-\\[800px\\]')).toContainElement(screen.getByRole('tablist'));
 
     expect(screen.getByRole('textbox', { name: '搜索' })).toHaveAttribute('placeholder', '搜索标题、摘要或订阅源…');
-    expect(screen.queryByRole('button', { name: /^主题/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^分类/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '添加订阅源' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '当前全部已看' })).toBeEnabled();
     expect(document.body.textContent).not.toMatch(/\d+\s*(个|条|项)/);
 
-    fireEvent.click(tabs[1]);
+    fireEvent.click(tabs[2]);
     expect(store().feedView).toBe('manage');
     expect(screen.getByRole('tab', { name: '管理订阅' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('table', { name: '订阅源' })).toBeInTheDocument();
@@ -480,7 +482,7 @@ describe('动态 · 页头与视图切换', () => {
     expect(screen.getByRole('toolbar', { name: '批量操作' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: '管理订阅' }));
     expect(screen.queryByRole('toolbar', { name: '批量操作' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('tab', { name: '动态' }));
+    fireEvent.click(screen.getByRole('tab', { name: '条目' }));
     expect(within(row('today')).getByRole('checkbox', { name: '选择标题today' })).toHaveAttribute('aria-checked', 'false');
   });
 
@@ -536,8 +538,10 @@ describe('动态 · 列表', () => {
     expect(summary).toHaveClass('line-clamp-2', 'text-muted-foreground');
     expect(summary).not.toHaveClass('text-muted-foreground/70');
     expect(row('today2').querySelector('p')).toBeNull();
+    // 条目视图点一行 = 回到「动态」开这篇的原文标签
     fireEvent.click(title('today'));
-    expect(handlers.onOpenItem).toHaveBeenCalledWith('today');
+    expect(useFeedTabRequestStore.getState().request).toMatchObject({ itemId: 'today', background: false });
+    expect(store().feedView).toBe('digest');
   });
 
   it('meta 行：源名 · 主题（只在概览）· 时间（今天 / 昨天 HH:mm / M月D日）；点源名 = 订阅源筛选只留它', () => {
@@ -1037,18 +1041,18 @@ describe('管理订阅 · 勾选与浮条', () => {
     fireEvent.click(rowBox('a'));
     fireEvent.click(rowBox('b'));
     fireEvent.click(within(bar()!).getByRole('button', { name: '移动到…' }));
-    fireEvent.click(screen.getByRole('button', { name: '给主题改名：博客' }));
-    const rename = screen.getByRole('textbox', { name: '主题新名称' });
+    fireEvent.click(screen.getByRole('button', { name: '给分类改名：博客' }));
+    const rename = screen.getByRole('textbox', { name: '分类新名称' });
     fireEvent.change(rename, { target: { value: '未分类' } });
     fireEvent.keyDown(rename, { key: 'Enter' });
-    expect(screen.getByRole('alert')).toHaveTextContent('已有同名主题');
+    expect(screen.getByRole('alert')).toHaveTextContent('已有同名分类');
     expect(state.actions.renameFolder).not.toHaveBeenCalled();
     fireEvent.change(rename, { target: { value: '博客精选' } });
     fireEvent.keyDown(rename, { key: 'Enter' });
     await waitFor(() => expect(state.actions.renameFolder).toHaveBeenCalledWith('f1', '博客精选'));
     expect(state.actions.setFeedsFolder).not.toHaveBeenCalled();
 
-    const input = screen.getByRole('textbox', { name: '搜索或新建主题' });
+    const input = screen.getByRole('textbox', { name: '搜索或新建分类' });
     fireEvent.change(input, { target: { value: '读书' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() => expect(state.actions.setFeedsFolder).toHaveBeenCalledWith(['a', 'b'], 'new-读书'));
@@ -1111,7 +1115,7 @@ describe('管理订阅 · 行 ⋯ 与所在主题', () => {
     renderPage();
     await openMenu('少数派', 'a');
     fireEvent.click(screen.getByRole('menuitem', { name: '移动到…' }));
-    const input = await screen.findByRole('textbox', { name: '搜索或新建主题' });
+    const input = await screen.findByRole('textbox', { name: '搜索或新建分类' });
     expect(screen.getByRole('option', { name: '博客' })).toHaveAttribute('data-checked', 'true');
     fireEvent.change(input, { target: { value: '未分类' } });
     fireEvent.keyDown(input, { key: 'Enter' });
@@ -1143,9 +1147,9 @@ describe('管理订阅 · 行 ⋯ 与所在主题', () => {
 
   it('所在主题 chip：点开选择器，选中即移动；铅笔给主题改名（全局，不移动）', async () => {
     renderPage();
-    fireEvent.click(within(sourceRow('b')).getByRole('button', { name: '所在主题：未分类，点击切换' }));
-    fireEvent.click(await screen.findByRole('button', { name: '给主题改名：博客' }));
-    const rename = screen.getByRole('textbox', { name: '主题新名称' });
+    fireEvent.click(within(sourceRow('b')).getByRole('button', { name: '所在分类：未分类，点击切换' }));
+    fireEvent.click(await screen.findByRole('button', { name: '给分类改名：博客' }));
+    const rename = screen.getByRole('textbox', { name: '分类新名称' });
     fireEvent.change(rename, { target: { value: ' 博客精选 ' } });
     fireEvent.blur(rename);
     await waitFor(() => expect(state.actions.renameFolder).toHaveBeenCalledWith('f1', '博客精选'));
@@ -1156,14 +1160,14 @@ describe('管理订阅 · 行 ⋯ 与所在主题', () => {
 
   it('所在主题 chip：输入不同名的名字，新建主题并移入', async () => {
     renderPage();
-    fireEvent.click(within(sourceRow('b')).getByRole('button', { name: '所在主题：未分类，点击切换' }));
-    const input = await screen.findByRole('textbox', { name: '搜索或新建主题' });
+    fireEvent.click(within(sourceRow('b')).getByRole('button', { name: '所在分类：未分类，点击切换' }));
+    const input = await screen.findByRole('textbox', { name: '搜索或新建分类' });
     expect(input).toHaveFocus();
     fireEvent.change(input, { target: { value: '科技' } });
-    fireEvent.click(screen.getByRole('option', { name: '新建主题「科技」' }));
+    fireEvent.click(screen.getByRole('option', { name: '新建分类「科技」' }));
     await waitFor(() => expect(state.actions.setFeedsFolder).toHaveBeenCalledWith(['b'], 'new-科技'));
     expect(state.actions.createFolder).toHaveBeenCalledWith('科技');
-    expect(state.toast).toHaveBeenCalledWith('已新建主题「科技」，并把订阅源移了进去', expect.anything());
+    expect(state.toast).toHaveBeenCalledWith('已新建分类「科技」，并把订阅源移了进去', expect.anything());
   });
 });
 
@@ -1302,7 +1306,8 @@ describe('动态 · 分批渲染与返回顶部', { timeout: 15000 }, () => {
     rerender(<InboxPage view="list" {...handlers} />);
     expect(itemIds()).toHaveLength(100);
     expect(scroller().scrollTop).toBe(0);
-  });
+    // 250 行来回重渲染四次，机器忙时会擦着默认 5 秒的线，放宽
+  }, 15_000);
 
   it('不支持 IntersectionObserver 时不分批，直接全画', () => {
     vi.unstubAllGlobals();
@@ -1351,7 +1356,7 @@ describe('动态 · 分批渲染与返回顶部', { timeout: 15000 }, () => {
     el.scrollTop = 1200;
     fireEvent.scroll(el);
     expect(backToTop()).toBeInTheDocument();
-    fireEvent.click(document.querySelectorAll<HTMLElement>('[role="tab"]')[1]);
+    fireEvent.click(document.querySelectorAll<HTMLElement>('[role="tab"]')[2]);
     expect(store().feedView).toBe('manage');
     expect(backToTop()).not.toBeInTheDocument();
   });

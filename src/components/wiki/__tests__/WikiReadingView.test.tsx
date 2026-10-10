@@ -250,7 +250,7 @@ describe('WikiReadingView', () => {
     state.index = await buildWikiIndex(memoryPorts({
       ...FILES,
       [rel]: text,
-      [outputRel]: '---\n---\n\n写给 [[有文档的主题]] 的稿子。\n',
+      [outputRel]: '---\nrelations:\n  parent:\n    - 有文档的主题\n---\n\n写给 [[有文档的主题]] 的稿子。\n',
     }));
     const onOpenPage = vi.fn();
     render(

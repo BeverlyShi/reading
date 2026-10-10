@@ -52,8 +52,8 @@
 
 - **书架退役**：`LibraryPage`、书卡 / 磨砂文件夹（`BookCard`、`components/library/*`、`ui/book.tsx`）、资料库档位
   `librarySectionStore` 全部删除。资料（内部仍是 `books`）在「全部资料」里看全量，在「未归类」里看不属于任何主题的那部分。
-- **归属口径**：一份资料属于哪些主题 = 主题页头 `book_ids` 并上正文 `[[book:…]]` 引用（`buildBookTopicIndex`），
-  可同时属于多个主题；未归类 = 在这张索引里没有条目的书。未读 = `firstOpenedAt == null`。
+- **归属口径**：一份资料属于哪个主题 = 主题页头 `book_ids`（`buildBookTopicIndex`），
+  单一归属（正文 `[[book:…]]` 只是引用，见 `data-model.md`「单一归属」）；未归类 = 在这张索引里没有条目的书。未读 = `firstOpenedAt == null`。
 - **导入默认落未归类**：文件 / 链接导入、浏览器扩展、插件、MCP `import_article` 都只落库，不写任何主题，也不催促整理。
   从主题工作区资料栏「导入资料」进来的例外：导入成功的书写进该主题 `book_ids` 并归到发起的文件夹（App 持有导入事件队列）。
 - **资料列表页**：见上表 `MaterialsPage`。「全部」视图多一列「所在主题」chip（最多 2 个 + `+N`，没有写「未归类」）；

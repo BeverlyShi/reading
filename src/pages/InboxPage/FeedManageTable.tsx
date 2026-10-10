@@ -65,7 +65,7 @@ function TopicCell({ feed, folderId, folders }: { feed: Feed; folderId: string |
       onCreate={topic => void createTopicAndMove([feed.id], topic)}
       onRename={renameTopic}
       trigger={(
-        <button type="button" title={name} aria-label={`所在主题：${name}，点击切换`} className={CHIP_BTN}>
+        <button type="button" title={name} aria-label={`所在分类：${name}，点击切换`} className={CHIP_BTN}>
           <span className="min-w-0 truncate">{name}</span>
           <ChevronDown aria-hidden="true" className="size-2.5 shrink-0" />
         </button>
@@ -189,7 +189,7 @@ export function FeedManageTable({
               订阅源<SortIcon active={sort.key === 'name'} dir={sort.dir} />
             </button>
           </div>
-          <div role="columnheader" className={CELL}>所在主题</div>
+          <div role="columnheader" className={CELL}>所在分类</div>
           <div role="columnheader" aria-sort={ariaSort('time')} className={CELL}>
             <button type="button" onClick={() => sortBy('time')} className={SORT_BTN}>
               最近更新<SortIcon active={sort.key === 'time'} dir={sort.dir} />

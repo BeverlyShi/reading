@@ -1,6 +1,6 @@
 /**
  * 阅读器的一行文档头：「作者 · 格式 · 所在主题」+ 主题 chip（最多两枚，当前主题排第一、实底，其余收进「…」）；
- * 不属于当前主题时给「放进「主题」」，写入走 setBooksTopics（这里桩掉，桩里把索引刷成写入后的样子）；
+ * 不属于当前主题时给「放进「主题」」，写入走 moveBooksToTopic（这里桩掉，桩里把索引刷成写入后的样子）；
  * 右侧目录 / 阅读设置 / 专注三枚图标。放进主题弹窗桩成只记 bookIds 的壳。
  */
 
@@ -12,12 +12,12 @@ import { useWikiStore } from '@/stores/wikiStore';
 
 const mocks = vi.hoisted(() => ({
   toast: Object.assign(vi.fn(), { error: vi.fn() }),
-  setBooksTopics: vi.fn(),
+  moveBooksToTopic: vi.fn(),
   revertBooksTopics: vi.fn(async () => {}),
 }));
 vi.mock('sonner', () => ({ toast: mocks.toast }));
 vi.mock('@/services/topics/setBooksTopics', () => ({
-  setBooksTopics: mocks.setBooksTopics,
+  moveBooksToTopic: mocks.moveBooksToTopic,
   revertBooksTopics: mocks.revertBooksTopics,
 }));
 // DocCard 连着书库 store（→ 解析器 → pdfjs，jsdom 里加载不了），桩掉
@@ -100,7 +100,7 @@ describe('ReaderDocHead', () => {
   it('不属于当前主题：给「放进「主题」」，点了写入并 toast 可撤销，按钮消失、当前主题 chip 排到第一', async () => {
     useWikiIndexStore.setState({ index: await topicIndex([], ['b1']) });
     const changes = [{ rel: CURRENT, added: ['b1'], removed: [], placements: {} }];
-    mocks.setBooksTopics.mockImplementation(async () => {
+    mocks.moveBooksToTopic.mockImplementation(async () => {
       useWikiIndexStore.setState({ index: await topicIndex(['b1'], ['b1']) });
       return changes;
     });
@@ -108,7 +108,7 @@ describe('ReaderDocHead', () => {
     expect(chips()).toEqual(['别的主题']);
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '放进「当前主题」' })); });
-    expect(mocks.setBooksTopics).toHaveBeenCalledWith('/wiki', ['b1'], [CURRENT], []);
+    expect(mocks.moveBooksToTopic).toHaveBeenCalledWith('/wiki', ['b1'], CURRENT);
     expect(mocks.toast).toHaveBeenCalledWith('已放进「当前主题」', expect.objectContaining({ action: expect.objectContaining({ label: '撤销' }) }));
     expect(screen.queryByRole('button', { name: /放进/ })).toBeNull();
     expect(chips()).toEqual(['当前主题', '别的主题']);

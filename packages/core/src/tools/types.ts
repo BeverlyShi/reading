@@ -109,6 +109,19 @@ export interface McpFeed {
   lastFetchedAt?: number | null;
   lastError?: string | null;
   failCount?: number;
+  /** 所属分类（feeds.folder_id → feed_folders.id）；null / 缺席 = 未分类 */
+  folderId?: string | null;
+}
+
+/**
+ * 一个订阅分类（feed_folders 表一行）。界面上叫「分类」，表名沿用文件夹时代的 feed_folders。
+ * 名字不唯一（同名由用户自己分辨），工具按名字认分类时同名的几个当成一个。
+ */
+export interface McpFeedFolder {
+  id: string;
+  name: string;
+  /** 侧栏顺序（feed_folders.sort_order），升序 */
+  position: number;
 }
 
 /** 一条订阅条目（feed_items 表的子集） */
@@ -133,6 +146,8 @@ export interface McpFeedItem {
  */
 export interface McpFeedItemQuery {
   feedId?: string;
+  /** 只看这几个源（check_feeds 按分类筛）；空数组 = 一条都不要 */
+  feedIds?: string[];
   /** 不传 = 不限状态（含已归档） */
   statuses?: McpFeedItemStatus[];
   /** 时间窗，毫秒时间戳，两端都含 */
@@ -153,6 +168,35 @@ export interface McpFeedUpdateCount {
    * 与 check_feeds(period=today) 的清单同一口径，概览说「今天 N 条」按 today 查出来就是 N 条
    */
   today: number;
+}
+
+/**
+ * 一份信息速递的页头（wiki 根下 `digests/YYYY-MM-DD.md` 的 frontmatter，契约见 digest.ts）。
+ * 时间在文件里是 ISO 字符串，这里解析成毫秒；读不出来的记 null。
+ */
+export interface McpDigestMeta {
+  /** 这份速递属于哪一天（本机时区的自然日，YYYY-MM-DD） */
+  date: string;
+  windowStart: number | null;
+  /** 这份速递的「数据截至」：下一份的窗口从这里接 */
+  windowEnd: number | null;
+  generatedAt: number | null;
+  /** 'claude-scheduled' | 'manual' | 将来的 'builtin'（core 不枚举） */
+  generator: string | null;
+  /** 用户在 app 里改过这一天的速递：MCP 不再覆盖 */
+  editedByUser: boolean;
+}
+
+/** 一份速递：日期 + 只读出来的页头（正文要时再 readDigest 单取） */
+export interface McpDigestEntry {
+  date: string;
+  meta: McpDigestMeta;
+}
+
+/** 一篇主题总结（`输出/` 下的文档）与它挂在哪几个研究主题下（页头 relations.parent，已去掉 [[ ]]） */
+export interface McpTopicSummary {
+  title: string;
+  topics: string[];
 }
 
 /** 内置精选目录里的一个源（manage_feeds 的 directory 档） */
@@ -196,15 +240,14 @@ export interface McpWikiPage {
   /** 主题 / 概念 / 实体页头直接关联的原书 id（一张概念页可来自多份原文） */
   bookIds?: string[];
   /**
-   * 只对 question 有意义：这个主题名下的资料 = 页头 book_ids 并上正文 `[[book:…]]` 引用，
-   * 只留书库里还在的书。**由 app 侧算好传进来**（topicStats.topicMaterialBookIds）：
-   * 正文不在索引行里，core 不自己解析正文。主题的资料归属一律读它，不读 books.topic_id。
+   * 只对 question 有意义：这个主题名下的资料 = 页头 book_ids（单一归属，正文 `[[book:…]]` 只是引用、不算），
+   * 只留书库里还在的书。**由 app 侧算好传进来**（topicStats.topicMaterialBookIds）。
+   * 主题的资料归属一律读它，不读 books.topic_id。
    */
   materialBookIds?: string[];
   /**
-   * 只对 output 有意义：这篇主题页挂在哪几个主题下（可以多个），已解析成主题名。
-   * 同样由 app 侧算好（topicStats.outputTopicRels）：页头 relations.parent 并上正文链到的主题，
-   * 两种写法并存——新建的只写页头，存量的只有正文链接。
+   * 只对 output 有意义：这篇主题总结属于哪个主题（单一归属，正常恰好一个），已解析成主题名。
+   * 同样由 app 侧算好（topicStats.outputTopicRels）：只看页头 relations.parent，正文链接不算归属。
    */
   topicNames?: string[];
   relations: McpWikiRelations;
@@ -346,6 +389,31 @@ export interface McpToolDeps {
   setFeedItemStatus: (itemId: string, status: McpFeedItemStatus) => Promise<void>;
   /** 补写正文：现抓回来的全文落库，下次读直接命中 */
   updateFeedItemContent: (itemId: string, contentHtml: string) => Promise<void>;
+  /** 全部分类（feed_folders），按侧栏顺序；源归哪个分类看 McpFeed.folderId */
+  listFeedFolders: () => Promise<McpFeedFolder[]>;
+  /** 按到达时间取条目（速递窗口）：start < fetched_at ≤ end，不限状态（已删除的由工具筛） */
+  listFeedItemsFetchedBetween: (start: number, end: number) => Promise<McpFeedItem[]>;
+  /** 未删除（status ≠ ignored）条目里最晚的到达时间，即速递的「数据截至」；一条都没有返回 null */
+  latestFeedItemFetchedAt: () => Promise<number | null>;
+
+  // ── 信息速递（check_feeds 素材档 / write_feed_digest）──────────────────────
+  //
+  // 速递与主题介绍是 wiki 根下的普通文件（不进索引），两个宿主都能读写：app 走 wikiService，
+  // 无头侧直接读写文件系统（wiki 根读 settings 表的 wiki_root）。所以这几件**不带 `?`**——
+  // app 关着时定时任务照样能写速递（开发方案 §2.4 的分发）。没选过 wiki 目录时直接抛错说清楚。
+
+  /** 全部速递的日期与页头（只读页头，正文要时 readDigest 单取） */
+  listDigests: () => Promise<McpDigestEntry[]>;
+  /** 一天的速递全文（含页头）；没有返回 null */
+  readDigest: (date: string) => Promise<string | null>;
+  /** 整份写入一天的速递（含页头），目录不在就建；app 侧写完广播 `reading:digest-written` */
+  writeDigest: (date: string, text: string) => Promise<void>;
+  /** wiki 根的「主题介绍.md」全文；没有返回 null */
+  readTopicIntro: () => Promise<string | null>;
+  /** 研究主题名（questions/ 下的主题文件） */
+  listResearchTopics: () => Promise<string[]>;
+  /** 主题总结（`输出/` 下的文档）与它挂在哪几个研究主题下（页头 relations.parent） */
+  listTopicSummaries: () => Promise<McpTopicSummary[]>;
 
   /** 让调度器把到期的源拉一遍（限时）。字段缺席 = app 没开，这一次只读库 */
   refreshDueFeeds?: (timeoutMs: number) => Promise<void>;
@@ -386,8 +454,8 @@ export interface McpToolDeps {
   // 不按「app 没开」降级。字段形状刻意窄：core 只给名字、状态字面值与 rel，
   // 主题文件怎么落盘、索引怎么刷新全在 app 内的既有服务里，这里不复述一遍。
 
-  /** 新建主题：登记一行 topics 表 + 落 questions/ 下的主题文件。status 是页头值 */
-  createTopic?: (name: string, status: string) => Promise<McpTopicRef>;
+  /** 新建主题：登记一行 topics 表 + 落 questions/ 下的主题文件 + 「主题介绍.md」补一行简介。status 是页头值 */
+  createTopic?: (name: string, status: string, intro: string) => Promise<McpTopicRef>;
   /** 改名：表与文件都改，并级联改反链与归属；返回新 rel 与改了几处反链 */
   renameTopic?: (
     topic: McpTopicRef,
@@ -398,8 +466,9 @@ export interface McpToolDeps {
   /** 删主题：删主题文件与只属于它的主题页（原文不删，回未归类）；返回删了几篇主题页 */
   deleteTopic?: (topic: McpTopicRef) => Promise<{ removedPages: number }>;
   /**
-   * 把一批资料放进 / 移出主题：归属同时落 books.topic_id 与主题文件的 book_ids。
-   * addRel 为 null = 挪去未归类；removeRels 是要从中摘掉这几份资料的主题文件。
+   * 把一批资料挪进 / 移出主题（单一归属：放进 addRel 时 app 会把它们从其他所有主题摘掉）：
+   * 归属同时落 books.topic_id 与主题文件的 book_ids。addRel 为 null = 挪去未归类；
+   * removeRels 是要从中摘掉这几份资料的主题文件。
    */
   moveBooksToTopic?: (input: {
     bookIds: string[];
@@ -407,7 +476,7 @@ export interface McpToolDeps {
     addRel: string | null;
     removeRels: string[];
   }) => Promise<void>;
-  /** 改一张主题页的归属：只动页头 relations.parent，再刷新单页索引 */
+  /** 改一篇主题总结的归属：只动页头 relations.parent，再刷新单页索引。单一归属，parents 恰好一个 */
   setOutputParent?: (rel: string, parents: string[]) => Promise<void>;
   /** 把一条订阅条目收录成一份资料（落未归类）；已收录过的还旧账，created=false */
   saveFeedItemAsBook?: (itemId: string) => Promise<{ bookId: string; created: boolean }>;

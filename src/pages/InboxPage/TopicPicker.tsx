@@ -92,11 +92,11 @@ function RenameTopicInput({ folders, option, onRename, onDone }: {
           if (event.key === 'Enter') { event.preventDefault(); commit(); }
           if (event.key === 'Escape') { event.preventDefault(); finished.current = true; onDone(); }
         }}
-        aria-label="主题新名称"
+        aria-label="分类新名称"
         aria-invalid={taken || undefined}
         className="h-[30px] w-full rounded-md border border-primary bg-background px-2 text-xs text-foreground ring-3 ring-primary/15 outline-none"
       />
-      {taken && <p role="alert" className="px-1 pt-1 pb-0.5 text-[11px] text-destructive">已有同名主题</p>}
+      {taken && <p role="alert" className="px-1 pt-1 pb-0.5 text-[11px] text-destructive">已有同名分类</p>}
     </div>
   );
 }
@@ -133,7 +133,7 @@ function TopicPickerBody({ folders, current, hint, onPick, onCreate, onRename, o
 
   return (
     <Command
-      label="移动到主题"
+      label="移动到分类"
       shouldFilter={false}
       value={value}
       onValueChange={setActive}
@@ -148,13 +148,13 @@ function TopicPickerBody({ folders, current, hint, onPick, onCreate, onRename, o
           event.preventDefault();
           if (value) choose(value);
         }}
-        placeholder="搜索或新建主题…"
-        aria-label="搜索或新建主题"
+        placeholder="搜索或新建分类…"
+        aria-label="搜索或新建分类"
         className="h-7 w-full bg-transparent px-2 text-xs text-foreground outline-none placeholder:text-muted-foreground"
       />
       {hint && <p className="px-2 pb-1 text-[11px] text-muted-foreground">{hint}</p>}
       <div className="-mx-1 my-1 h-px bg-border" />
-      <CommandList aria-label="主题" className="max-h-[min(280px,50vh)]">
+      <CommandList aria-label="分类" className="max-h-[min(280px,50vh)]">
         {list.map(option => {
           const renamable = !!onRename && option.folderId !== null;
           if (renamable && editing === option.folderId) {
@@ -182,7 +182,7 @@ function TopicPickerBody({ folders, current, hint, onPick, onCreate, onRename, o
                 <button
                   type="button"
                   title="改名"
-                  aria-label={`给主题改名：${option.name}`}
+                  aria-label={`给分类改名：${option.name}`}
                   onClick={() => setEditing(option.folderId)}
                   className="absolute top-[3px] right-1 flex size-[26px] items-center justify-center rounded-md text-muted-foreground opacity-0 outline-hidden transition-opacity group-hover/topic:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:opacity-100"
                 >
@@ -199,7 +199,7 @@ function TopicPickerBody({ folders, current, hint, onPick, onCreate, onRename, o
             className="h-7 gap-2 rounded-md px-2 py-0 text-xs text-primary data-[selected=true]:text-primary [&>svg:last-child]:hidden"
           >
             <Plus className="size-3 text-primary" />
-            <span className="min-w-0 flex-1 truncate">新建主题「{q}」</span>
+            <span className="min-w-0 flex-1 truncate">新建分类「{q}」</span>
           </CommandItem>
         )}
       </CommandList>
@@ -241,7 +241,7 @@ export function TopicPicker({
           anchor={anchor}
         >
           <PopoverPrimitive.Popup
-            aria-label="移动到主题"
+            aria-label="移动到分类"
             className="w-[220px] rounded-[10px] border border-border bg-popover p-1 text-popover-foreground shadow-[0_10px_30px_rgba(0,0,0,.12)] outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 motion-reduce:animate-none"
           >
             <TopicPickerBody

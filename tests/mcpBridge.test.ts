@@ -13,7 +13,8 @@
  *     「主题收录资料」；重名按三件共用的规则（不同类型带类型与短 ID、可用 kind 限定；同类型列所属
  *     与关联、带路径，路径能原样传回）
  *   - 已下架 / 已退役的工具（browse_library、import_article、大纲与画布那几件）落到「未知
- *     工具」，文案里列出现在的六件
+ *     工具」，文案里列出现在的七件
+ *   - 信息速递（2026-10-10）：write_feed_digest 经 app 的 writeDigest 落盘、check_feeds 第 4 档不改状态
  *   - 错误回传：工具抛错、未知工具都回 ok:false + 说明，不把异常抛给监听器
  *   - payload 不合法（缺 id / tool）时不回执、不炸
  *
@@ -35,9 +36,9 @@ import type { NormalizedSearchResult } from '../src/services/search/types';
 import type { ChatImportOutcome } from '../src/services/chatImportService';
 import type { Feed, FeedItem } from '../src/services/feed/types';
 
-/** 对外六件，顺序同 core 的 defs.ts */
-const SIX_TOOLS = [
-  'check_feeds', 'manage_feeds',
+/** 对外七件，顺序同 core 的 defs.ts */
+const ALL_TOOLS = [
+  'check_feeds', 'manage_feeds', 'write_feed_digest',
   'browse_topics', 'manage_topics', 'edit_page',
   'get_relation_map',
 ];
@@ -146,6 +147,15 @@ function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
     countFeedItems: vi.fn().mockResolvedValue({ total: 12, saved: 2 }),
     setFeedItemStatus: vi.fn().mockResolvedValue(undefined),
     updateFeedItemContent: vi.fn().mockResolvedValue(undefined),
+    listFeedFolders: vi.fn().mockResolvedValue([]),
+    listFeedItemsFetchedBetween: vi.fn().mockResolvedValue([]),
+    latestFeedItemFetchedAt: vi.fn().mockResolvedValue(null),
+    listDigests: vi.fn().mockResolvedValue([]),
+    readDigest: vi.fn().mockResolvedValue(null),
+    writeDigest: vi.fn().mockResolvedValue(undefined),
+    readTopicIntro: vi.fn().mockResolvedValue(null),
+    listResearchTopics: vi.fn().mockResolvedValue([]),
+    listTopicSummaries: vi.fn().mockResolvedValue([]),
     refreshDueFeeds: vi.fn().mockResolvedValue(undefined),
     fetchFullContent: vi.fn().mockResolvedValue(null),
     discoverFeed: vi.fn().mockResolvedValue({ feedUrl: 'https://latent.space/feed' }),
@@ -281,12 +291,11 @@ const acceptanceMap = {
     ],
     edges: [
       {
-        // app 的图把主题页头 book_ids 记成 book、正文 [[book:]] 记成 link，两条都是收录
+        // app 的图把主题页头 book_ids 记成 book，那就是收录（正文 [[book:]] 记成 link，只是引用，不算收录）
         source: SCALING,
         target: TOPIC,
         relations: [
           { source: TOPIC, target: SCALING, kind: 'book' },
-          { source: TOPIC, target: SCALING, kind: 'link' },
         ],
         conflict: false,
       },
@@ -411,15 +420,15 @@ describe('check_feeds · 概览「今天」与 period=today 同口径', () => {
     });
 
     const overview = await executeMcpTool('check_feeds', {}, d) as {
-      feeds: Array<{ feed: string; today_new: number }>;
+      categories: Array<{ category: string; feeds: Array<{ feed: string; today_new: number }> }>;
     };
     const listed = await executeMcpTool(
       'check_feeds', { feed: 'Latent Space', period: 'today' }, d,
     ) as { count: number };
 
     expect(d.countFeedUpdates).toHaveBeenCalledWith(todayStart, todayEnd);
-    expect(overview.feeds[0].today_new).toBe(2);
-    expect(listed.count).toBe(overview.feeds[0].today_new);
+    expect(overview.categories[0].feeds[0].today_new).toBe(2);
+    expect(listed.count).toBe(overview.categories[0].feeds[0].today_new);
   });
 });
 
@@ -446,9 +455,9 @@ describe('已下架 / 已退役的工具都落到「未知工具」', () => {
     },
   );
 
-  it('「未知工具」的文案把现在的六件都列出来，模型才知道该改调哪个', async () => {
+  it('「未知工具」的文案把现在的七件都列出来，模型才知道该改调哪个', async () => {
     const failure = await executeMcpTool('delete_everything', {}, deps()).catch(e => e as Error);
-    for (const tool of SIX_TOOLS) expect(failure.message).toContain(tool);
+    for (const tool of ALL_TOOLS) expect(failure.message).toContain(tool);
   });
 });
 
@@ -592,11 +601,12 @@ describe('订阅两件走 executeMcpTool（批 1）', () => {
   it('check_feeds 不传参 → 更新概览，先让 app 拉一遍到期的源', async () => {
     const d = deps();
     const result = await executeMcpTool('check_feeds', {}, d) as {
-      feeds: Array<Record<string, unknown>>; total_unseen: number;
+      categories: Array<{ category: string; feeds: Array<Record<string, unknown>> }>; total_unseen: number;
     };
 
     expect(d.refreshDueFeeds).toHaveBeenCalledWith(10000);
-    expect(result.feeds[0]).toMatchObject({ feed: 'Latent Space', unseen: 2, today_new: 1 });
+    expect(result.categories[0].category).toBe('未分类');
+    expect(result.categories[0].feeds[0]).toMatchObject({ feed: 'Latent Space', unseen: 2, today_new: 1 });
     expect(result.total_unseen).toBe(2);
   });
 
@@ -630,6 +640,35 @@ describe('订阅两件走 executeMcpTool（批 1）', () => {
     expect(d.countFeedItems).toHaveBeenCalledWith('f1');
     expect(d.unfollowFeed).toHaveBeenCalledWith('f1');
     expect(result).toMatchObject({ removed_items: 12, kept_books: 2 });
+  });
+});
+
+describe('信息速递走 executeMcpTool', () => {
+  it('write_feed_digest → 校验通过后经 app 的 writeDigest 落盘（页头由工具拼）', async () => {
+    const latest = Date.now() - 60_000;
+    const item = feedItem({ id: 'abcd1234-full', fetchedAt: latest, publishedAt: latest });
+    const d = deps({
+      listFeedFolders: vi.fn().mockResolvedValue([{ id: 'd1', name: 'AI科技', position: 0 }]),
+      latestFeedItemFetchedAt: vi.fn().mockResolvedValue(latest),
+      listFeedItemsFetchedBetween: vi.fn().mockResolvedValue([item]),
+      findFeedItemsByIdPrefix: vi.fn().mockResolvedValue([item]),
+    });
+    const result = await executeMcpTool('write_feed_digest', {
+      markdown: '今天就一条[[feed:abcd1234]]。\n\n## AI科技\n还是这一条[[feed:abcd1234]]。',
+    }, d) as { overwritten: boolean };
+
+    expect(result.overwritten).toBe(false);
+    const [, text] = (d.writeDigest as ReturnType<typeof vi.fn>).mock.calls[0] as [string, string];
+    expect(text).toMatch(/^---\nkind: digest\n/);
+    expect(text).toContain('[[feed:abcd1234-full]]');
+  });
+
+  it('check_feeds(digest: true) → 素材档，不改任何条目状态', async () => {
+    const d = deps();
+    const result = await executeMcpTool('check_feeds', { digest: true }, d) as { groups: unknown[]; rules: string[] };
+    expect(result.groups).toEqual([]);
+    expect(result.rules.length).toBeGreaterThan(0);
+    expect(d.setFeedItemStatus).not.toHaveBeenCalled();
   });
 });
 

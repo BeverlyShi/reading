@@ -47,7 +47,7 @@ describe('添加资料弹窗', () => {
   it('标题与说明照原型；候选先未归类后已在其他主题，本主题已有的不列', () => {
     renderDialog();
     const dialog = screen.getByRole('dialog', { name: '添加资料到「当前主题」' });
-    expect(dialog).toHaveTextContent('从已有资料里挑；已经在别的主题里的也能加，资料始终只有一份。');
+    expect(dialog).toHaveTextContent('从已有资料里挑；已在其他主题的会从原主题移过来。');
     expect(within(dialog).getByPlaceholderText('搜索资料')).toBeInTheDocument();
 
     const groups = within(dialog).getAllByRole('group');

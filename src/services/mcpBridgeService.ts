@@ -25,6 +25,10 @@
  * 整件退役，它的导入链路由 manage_topics(move) 在 core 里接手；search_library /
  * read_source_context 同样只下架不删，等 RAG 恢复。
  *
+ * 信息速递（2026-10-10）：第 7 件 write_feed_digest 与 check_feeds 的分类 / 速递素材档接上了
+ * 分类、按到达时间取条目与速递文件那几件依赖。速递是 wiki 根下不进索引的 digests/YYYY-MM-DD.md，
+ * 经 wikiService 落盘后广播 `reading:digest-written`（detail.date），订阅页据此重读。
+ *
  * 两条纪律不变：
  *  1. **取数一律复用既有链路**（find_books 的 matchBooks、search_book 的 searchBooks），
  *     不为 MCP 另写一套查询——两套查询迟早漂移；
@@ -34,6 +38,7 @@
  * 只读工具不改书库；写工具复用 app 内既有的链路，本文件只做分发与依赖接线。
  */
 
+import { DIGEST_WRITTEN_EVENT } from './digest/digestFile';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import {
@@ -46,6 +51,12 @@ import {
   getRelationMap,
   manageFeeds,
   manageTopics,
+  writeFeedDigest,
+  DIGEST_DIR,
+  digestRel,
+  isDigestDate,
+  parseDigestFile,
+  type McpDigestEntry,
   type McpToolDeps as CoreMcpToolDeps,
   type McpToolReply,
 } from '@reading/core/tools';
@@ -87,6 +98,59 @@ async function refreshWiki(): Promise<void> {
 async function noteWikiWrite(root: string, rel: string): Promise<void> {
   await (await import('../stores/wikiIndexStore')).refreshWikiPageNow(root, rel);
   (await import('../stores/wikiStore')).useWikiStore.getState().noteExternalWrite(rel);
+}
+
+// ── 信息速递 ───────────────────────────────────────────────────────────────
+
+/** 一天的速递全文；文件不在返回 null（读失败但文件在树上的照常抛，同 topicIntro.readTopicIntro） */
+async function readDigestText(root: string, date: string): Promise<string | null> {
+  const wiki = await import('./wiki/wikiService');
+  const rel = digestRel(date);
+  try {
+    return await wiki.readFile(root, rel);
+  } catch (e) {
+    const tree = await wiki.listTree(root).catch(() => null);
+    if (!tree || tree.some(entry => entry.relPath === rel)) throw e;
+    return null;
+  }
+}
+
+/** 全部速递的日期与页头：列树挑出 digests/YYYY-MM-DD.md，逐份读页头 */
+async function listDigestEntries(root: string): Promise<McpDigestEntry[]> {
+  const wiki = await import('./wiki/wikiService');
+  const dates = (await wiki.listTree(root))
+    .map(entry => new RegExp(`^${DIGEST_DIR}/(\\d{4}-\\d{2}-\\d{2})\\.md$`).exec(entry.relPath)?.[1])
+    .filter((date): date is string => !!date && isDigestDate(date))
+    .sort();
+  const entries: McpDigestEntry[] = [];
+  for (const date of dates) {
+    entries.push({ date, meta: parseDigestFile(await wiki.readFile(root, digestRel(date)), date).meta });
+  }
+  return entries;
+}
+
+/** 速递落盘：目录不在先建（不在骨架里），写完告诉正开着它的编辑器与订阅页 */
+export async function writeDigestFile(root: string, date: string, text: string): Promise<void> {
+  if (!isDigestDate(date)) throw new McpToolError(`速递日期「${date}」不是 YYYY-MM-DD。`);
+  const wiki = await import('./wiki/wikiService');
+  await wiki.ensureDir(root, DIGEST_DIR);
+  await wiki.writeFile(root, digestRel(date), text);
+  (await import('../stores/wikiStore')).useWikiStore.getState().noteExternalWrite(digestRel(date));
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(DIGEST_WRITTEN_EVENT, { detail: { date } }));
+  }
+}
+
+/** 页头 relations.parent 的一项 → 主题名（去 [[ ]] 与别名） */
+const parentName = (raw: string) => raw.trim().replace(/^\[\[(.*)\]\]$/, '$1').split('|')[0].trim();
+
+/** wiki 索引（空着先重建一次，同 listWikiPages 的理由） */
+async function wikiIndexNow() {
+  const { useWikiIndexStore } = await import('../stores/wikiIndexStore');
+  if (useWikiIndexStore.getState().index.byRel.size === 0) {
+    await useWikiIndexStore.getState().refresh();
+  }
+  return useWikiIndexStore.getState().index;
 }
 
 /** 页面 rel → 标题（文件名去扩展名） */
@@ -156,6 +220,23 @@ export const productionMcpToolDeps: McpToolDeps = {
   },
   updateFeedItemContent: async (itemId, contentHtml) =>
     (await import('./feed/feedRepo')).updateItemContent(itemId, contentHtml),
+  listFeedFolders: async () => (await (await import('./feed/feedRepo')).listFolders())
+    .map(folder => ({ id: folder.id, name: folder.name, position: folder.sortOrder })),
+  listFeedItemsFetchedBetween: async (start, end) =>
+    (await import('./feed/feedRepo')).listItemsFetchedBetween(start, end),
+  latestFeedItemFetchedAt: async () => (await import('./feed/feedRepo')).latestFetchedAt(),
+
+  // 信息速递：速递与主题介绍是 wiki 根下不进索引的普通文件，读写走 wikiService；
+  // 研究主题与主题总结取自 wiki 索引（主题 = question 页，主题总结 = output 页）
+  listDigests: async () => listDigestEntries(await wikiRoot()),
+  readDigest: async date => readDigestText(await wikiRoot(), date),
+  writeDigest: async (date, text) => writeDigestFile(await wikiRoot(), date, text),
+  readTopicIntro: async () => (await import('./topics/topicIntro')).readTopicIntro(await wikiRoot()),
+  listResearchTopics: async () => (await wikiIndexNow()).byType.question.map(page => page.title),
+  listTopicSummaries: async () => (await wikiIndexNow()).byType.output.map(page => ({
+    title: page.title,
+    topics: page.relations.parent.map(parentName).filter(Boolean),
+  })),
   // 限时拉新：拉不完就按库里现有的答，别把模型晾在那里等一个慢源
   refreshDueFeeds: async timeoutMs => {
     const { useInboxStore } = await import('../stores/inboxStore');
@@ -190,8 +271,8 @@ export const productionMcpToolDeps: McpToolDeps = {
 
   // wiki：页面索引已经在内存里（窗口获焦时全量重建），工具只取它的子集；
   // 索引还空着（app 刚起来、还没建过）就先触发一次重建，别让模型拿到一个「知识库是空的」。
-  // 主题的资料归属与主题页的归属是**正文也算数**的派生数（topicStats 那套口径，与侧栏、
-  // 资料列表同一份），core 拿不到正文，所以在这里算好再交出去。
+  // 主题的资料归属与主题总结的归属是单一归属的派生数（topicStats 那套口径，只看页头，与侧栏、
+  // 资料列表同一份），在这里算好再交出去，core 不必自己再解析一遍。
   listWikiPages: async () => {
     const { useWikiIndexStore } = await import('../stores/wikiIndexStore');
     if (useWikiIndexStore.getState().index.byRel.size === 0) {
@@ -252,11 +333,11 @@ export const productionMcpToolDeps: McpToolDeps = {
   // 主题写入：一律复用 app 内「新建 / 改名 / 改状态 / 删除 / 放进主题」的那几条既有链路，
   // 不为 MCP 另写一套落盘。**绝不调 markUserEdit**（AI 写的靠 reconcile 对账认），
   // 定点改一行的那两件写完直接刷单页索引，不进自动保存那条防抖窗口。
-  createTopic: async (name, status) => {
+  createTopic: async (name, status, intro) => {
     const root = await wikiRoot();
     const books = await import('./bookService');
     const rel = await (await import('./topics/createTopic'))
-      .createTopicFile(root, name, status as QuestionStatus);
+      .createTopicFile(root, name, status as QuestionStatus, [], { intro });
     // 表那一侧只为 books.topic_id 的归属服务：已经有同名行就复用，没有才登记一行
     const existing = (await books.getAllTopics()).find(topic => topic.name === name);
     const row = existing ?? await books.createTopic(name).catch(() => null);
@@ -303,19 +384,21 @@ export const productionMcpToolDeps: McpToolDeps = {
     for (const bookId of bookIds) {
       await (await import('./bookService')).moveBookToTopic(bookId, topicId);
     }
-    if (addRel || removeRels.length > 0) {
-      await (await import('./topics/setBooksTopics'))
-        .setBooksTopics(await wikiRoot(), bookIds, addRel ? [addRel] : [], removeRels);
-    }
+    // 单一归属：放进主题一律是「移动」（从原主题摘掉再放进），只有移出时才按给定的主题摘
+    const topics = await import('./topics/setBooksTopics');
+    if (addRel) await topics.moveBooksToTopic(await wikiRoot(), bookIds, addRel);
+    else if (removeRels.length > 0) await topics.setBooksTopics(await wikiRoot(), bookIds, [], removeRels);
     // 书库那一侧的内存态重读一次，否则资料列表里的归属还停在改之前
     await (await import('../stores/bookStore')).useBookStore.getState().loadBooks();
   },
   setOutputParent: async (rel, parents) => {
+    // 单一归属：一篇主题总结只能属于一个主题（core 那边已拦过，这里兜底）
+    if (parents.length !== 1) throw new Error('一篇文档只能属于一个主题');
     const root = await wikiRoot();
     const wiki = await import('./wiki/wikiService');
-    const { setOutputParent } = await import('./wiki/frontmatter');
+    const { setOutputTopic } = await import('./wiki/frontmatter');
     const text = await wiki.readFile(root, rel);
-    await wiki.writeFile(root, rel, setOutputParent(text, parents));
+    await wiki.writeFile(root, rel, setOutputTopic(text, parents[0]));
     await noteWikiWrite(root, rel);
   },
   saveFeedItemAsBook: async itemId => {
@@ -419,10 +502,11 @@ export async function executeMcpTool(
   args: Record<string, unknown>,
   deps: McpToolDeps = productionMcpToolDeps,
 ): Promise<unknown> {
-  // 对外六件，批 5 起全部接上真实现
+  // 对外七件：工具面 V2 的六件（批 5 起全部接上真实现）+ 信息速递的 write_feed_digest
   switch (tool) {
     case 'check_feeds': return checkFeeds(args, deps);
     case 'manage_feeds': return manageFeeds(args, deps);
+    case 'write_feed_digest': return writeFeedDigest(args, deps);
     case 'browse_topics': return browseTopics(args, deps);
     case 'manage_topics': return manageTopics(args, deps);
     case 'edit_page': return editPage(args, deps);

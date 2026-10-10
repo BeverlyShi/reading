@@ -122,6 +122,8 @@ export function topicListing({ graph, topicId, focusId, books }: {
     .map(r => r.target))]
     .map(id => nodes.get(id))
     .filter((node): node is RelationMapNode => !!node && LINKED_RANK[node.type] !== undefined)
+    // 书库里已经删掉的原文不再列：正文里那处引用只是断了（删除时的撤销提示已交代），不该还像一份资料挂在这
+    .filter(node => !(node.type === 'book' && node.available === false))
     .sort((a, b) => LINKED_RANK[a.type]! - LINKED_RANK[b.type]! || byRecent(a, b));
 
   // 按落在哪块区域分组：主题本身被链接 = 组名标「被引用」；落在多块区域交叠处的，归名字排前的那块

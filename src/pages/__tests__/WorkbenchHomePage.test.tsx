@@ -62,7 +62,7 @@ beforeEach(async () => {
     'questions/研究一.md': head('部分回答', ['b1']),
     'questions/研究二.md': head('部分回答'),
     'questions/待研究.md': head('未解答'),
-    '输出/稿一.md': '[[研究一]]',
+    '输出/稿一.md': '---\nrelations:\n  parent:\n    - 研究一\n---\n\n[[研究一]]',
     '输出/散稿.md': '没有挂主题',
     'concepts/上下文工程.md': '---\n---\n\n概念',
     'excerpts/某篇摘录.md': '---\n---\n\n总结',
