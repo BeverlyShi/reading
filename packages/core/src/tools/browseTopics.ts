@@ -6,8 +6,8 @@
  * 忽略了谁——模型偶尔会把上一轮的参数原样带上，静默忽略它只会让它以为答的是另一个问题。
  *
  * 取数分两侧：**主题的真源是 wiki 里的主题文件**（questions/ 下的 question 页），一个主题名下的
- * 资料 = 主题页头 book_ids 并上正文 `[[book:…]]` 引用（app 侧算好的 materialBookIds），
- * 因此一份资料可以同时属于多个主题；原文来自 books 表（两个宿主都读得到）。
+ * 资料 = 主题页头 book_ids（app 侧算好的 materialBookIds）。单一归属：一份资料只属于一个主题，
+ * 正文里的 `[[book:…]]` 只是引用、不算归属；原文来自 books 表（两个宿主都读得到）。
  * wiki 页面来自 McpToolDeps 里带 `?` 的 listWikiPages / readWikiPage，那是 **app 独有的能力**
  * （wiki 业务代码全在前端）。字段缺席 = app 没开，四档各自降级并在返回里注明，不当故障报：
  * 降级时主题只能按合并前的旧分组表（topics + books.topic_id）列，用户后来新建的主题不在里面，
@@ -255,7 +255,7 @@ function booksOfQuestion(question: McpWikiPage, books: readonly McpBook[]): McpB
   return books.filter(book => ids.has(book.id));
 }
 
-/** 一份资料属于哪些主题：**可以多个**；一个都不属于就是未归类 */
+/** 一份资料属于哪个主题：单一归属，正常至多一个（数组只为容错存量脏数据）；一个都不属于就是未归类 */
 function bookTopics(book: McpBook, world: TopicWorld): string[] {
   if (world.pages) {
     const names = world.questions
@@ -563,7 +563,7 @@ function kindArg(raw: string): string {
   return text;
 }
 
-/** 出参里「这份资料在哪个主题下」那一格：属于多个主题就都列出来 */
+/** 出参里「这份资料在哪个主题下」那一格（容错：万一有存量多归属就都列出来） */
 const bookTopicsText = (book: McpBook, world: TopicWorld) => bookTopics(book, world).join('、');
 
 /**

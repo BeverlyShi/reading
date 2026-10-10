@@ -138,10 +138,6 @@ vi.mock('@/services/topics/migrateTopicNote', () => ({ migrateTopicNote: state.m
 vi.mock('sonner', () => ({ toast: state.toast }));
 vi.mock('@/stores/wikiStore', () => ({ useWikiStore: wikiStore }));
 vi.mock('@/stores/wikiIndexStore', () => ({ useWikiIndex: () => ({ index: state.index, refresh: state.refreshIndex }) }));
-vi.mock('@/services/wiki/pageView', async importOriginal => ({
-  ...await importOriginal<typeof import('@/services/wiki/pageView')>(),
-  buildNameIndex: () => new Map(),
-}));
 vi.mock('@/components/wiki/useWikiDocument', () => ({
   SAVE_LABEL: { saved: '已保存', pending: '未保存', saving: '保存中', error: '保存失败' },
   useWikiDocument: () => state.doc,
@@ -636,7 +632,10 @@ describe('WikiPage · 删除文档', () => {
   }
 
   // 删总结的入口在页头「⋯ → 删除这篇总结」：焦点停在这篇总结上它才出现
-  const outputPage: WikiPage = { ...state.page, rel: OUTPUT, type: 'output', title: '稿一', bookIds: [], linkNames: ['主题', '稿一'] };
+  const outputPage: WikiPage = {
+    ...state.page, rel: OUTPUT, type: 'output', title: '稿一', bookIds: [], linkNames: ['主题', '稿一'],
+    relations: { ...state.page.relations, parent: ['主题'] },
+  };
   let unseed: () => void = () => {};
   beforeEach(() => {
     const clear = seedPages([outputPage]);

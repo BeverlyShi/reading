@@ -30,16 +30,38 @@
 
 `nativeTopic.ts` 定义原生 envelope，`topicDocument.ts` 提供旧内容迁移与 schema 校验，`frontmatter.ts` 生成只读 Markdown 投影。索引摘要和链接使用投影，编辑保存和逐段审阅直接操作 JSON；磁盘读取、编辑归属和审阅快照均使用原始文件字符串。`frontmatter.ts` 解析为 `WikiMeta.bookIds`，`wikiIndex.ts` 传播为 `WikiPage.bookIds`；反向写页头只有一个出口 `serializeWikiMeta`（与 `toWikiMeta` 互为往返，serialize 出来的文本解析回去逐字段相等；`metaFields` 给出这份页头本来有哪些字段，定点改写按原样写回，不凭空补字段），MCP 写页头也走它，不让模型手写 YAML。来源页既有的单值 `book_id` 及旧主题正文链接继续生效。一书多来源按完整索引派生，不将 `bookIdToSource` 的首项视作全部来源。关系图由主题的 `bookIds` 增加到原书的关联边。
 
+### 单一归属（2026-10-10）
+
+**原文（书 / 资料）和总结（`输出/` 下 `type=output` 的文档）都只属于一个主题。** 别的主题想用它，只能在正文里引用
+（`[[…]]` / `[[book:…]]`），**引用不算归属**——引用关系只用于地图连线、反链、`[[` 菜单的「本篇引用」。
+
+- **唯一真源**：原文 = 主题页头 `book_ids`；总结 = 文档页头 `relations.parent`（数组字段保留，但只允许 0 或 1 个值，
+  App 写入一律经 `frontmatter.setOutputTopic` 写成单元素数组）。
+- **总结一定有主题**：不允许「移出到无处」，只能换主题或删除。**原文可以不属于任何主题** = 「未归类」。
+- **概念 / 实体不参与**：它们的归属 / 用量口径（`collectBookKnowledge`、`buildKnowledgeUsage`、地图上「只被一个主题用才进该区域」）不变。
+- **读侧**：`buildBookTopicIndex`、`topicMaterialBookIds`、`outputTopicRels` / `topicOutputs` 都只看页头；
+  `exclusiveTopicOutputs` / `exclusiveTopicBookIds` / `exclusiveBookIdsForTopics` 在单一归属下即「这个主题的全部」，函数名保留。
+  地图区域（`topicRegions.nodeTopics`）同口径：被别的主题引用的原文 / 总结落在它自己所属主题的区域，未归类原文不进任何区域。
+- **写入口都已收口**：
+  - 原文：`services/topics/setBooksTopics.ts` 的 `moveBooksToTopic(root, bookIds, targetRel | null)` 是「放进主题」的唯一写法
+    （从所有含这些书的主题摘掉再放进目标，`null` = 移回未归类，可由 `revertBooksTopics` 撤销）；放进主题弹窗（单选）、
+    阅读器页头「放进「主题」」、新建主题并放入、主题工作区「添加资料」、MCP `manage_topics move` 都走移动语义。
+    `setBooksTopics` 只剩移出与撤销在用，`addRels` 超过一个直接拒。
+  - 总结：MCP `edit_page set_meta` 的 `relations.parent` 只收一个（多个 / 空数组都报错），`manage_topics move` 只认一个目标主题、
+    总结不能挪到「未归类」；App 内新建文档只写一个主题。
+- 2026-10-10 核查过真实数据：没有 parent ≥2 的页面、没有同时在多个主题 `book_ids` 里的书、也没有只靠正文链接挂在主题下的文档，
+  所以没做数据迁移。
+
 ### 主题书架合并后的口径（2026-09-13）
 
-- **主题与资料多对多**：一份资料属于哪些主题 = 各主题页头 `book_ids` 并上正文 `[[book:<id>]]` 引用（`services/wiki/topicBookIndex.ts`
-  的 `buildBookTopicIndex`），侧栏计数、资料列表「所在主题」、主题工作区资料栏、订阅「已收录到 X」都用这一份。
+- **主题与资料**：一份资料属于哪个主题 = 主题页头 `book_ids`（`services/wiki/topicBookIndex.ts` 的 `buildBookTopicIndex`，
+  单一归属见上节），侧栏计数、资料列表「所在主题」、主题工作区资料栏、订阅「已收录到 X」都用这一份。
   **未归类** = 在这张索引里没有条目的书（包括刚导入、订阅收录、插件 / MCP 导入的全部新资料）；未读 = `books.first_opened_at IS NULL`。
-  放进 / 移出只改 `book_ids`（移出顺手清 `materials.placements` 对应项），正文引用不动，所以还被正文引用的书移出后仍算在主题里。
-- **文档归属**（用户可见文案 2026-09-15 起叫「文档」，目录名 `输出/` 与类型 id `output` 不变）：文档是 `输出/` 下的 Markdown，属于哪个主题看它的**页头 `relations.parent`** 并上**正文里链到那个主题页的 `[[…]]`**
-  （`topicStats.ts` 的 `outputTopicRels`；`topicOutputs` = 主题入链里 `type === 'output'` 的页，入链本就由正文链接 + `relations` 一起反推），
-  不另存别的归属字段。新建文档只写页头 `relations.parent: - 主题标题`，正文留空；存量文档只有正文链接，照样算数。
-  删除主题时一并删除**只**挂在这一个主题下的文档（`exclusiveTopicOutputs`）。
+  放进 / 移出只改 `book_ids`（移出顺手清 `materials.placements` 对应项），正文引用不动——引用不算归属。
+- **文档归属**（用户可见文案 2026-09-15 起叫「文档」，目录名 `输出/` 与类型 id `output` 不变）：文档是 `输出/` 下的 Markdown，属于哪个主题只看它的**页头 `relations.parent`**
+  （`topicStats.ts` 的 `outputTopicRels`；`topicOutputs` = 页头归属到该主题的 output 页），正文里链到主题页的 `[[…]]` 只是引用。
+  不另存别的归属字段。新建文档只写页头 `relations.parent: - 主题标题`，正文留空。
+  删除主题时一并删除它的文档（`exclusiveTopicOutputs`）。
   在工作台删除单篇文档 = 删掉这个文件（`wiki_delete_file`，自带一次 git 提交），**不级联**：链到它的页面原样留着，链接变悬空。
   文档的标题就是文件名，改名（`renameOutput`）= 以同内容建 `输出/{新名}.md` → 按 `backlinks` 逐页改写指向旧文档的链接
   （口径同主题改名，某页失败跳过不回滚）→ 删旧文件；每步照 Rust 命令各自提交 git。只差大小写的改名不支持：`wiki_create_file`

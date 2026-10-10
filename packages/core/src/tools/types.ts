@@ -196,15 +196,14 @@ export interface McpWikiPage {
   /** 主题 / 概念 / 实体页头直接关联的原书 id（一张概念页可来自多份原文） */
   bookIds?: string[];
   /**
-   * 只对 question 有意义：这个主题名下的资料 = 页头 book_ids 并上正文 `[[book:…]]` 引用，
-   * 只留书库里还在的书。**由 app 侧算好传进来**（topicStats.topicMaterialBookIds）：
-   * 正文不在索引行里，core 不自己解析正文。主题的资料归属一律读它，不读 books.topic_id。
+   * 只对 question 有意义：这个主题名下的资料 = 页头 book_ids（单一归属，正文 `[[book:…]]` 只是引用、不算），
+   * 只留书库里还在的书。**由 app 侧算好传进来**（topicStats.topicMaterialBookIds）。
+   * 主题的资料归属一律读它，不读 books.topic_id。
    */
   materialBookIds?: string[];
   /**
-   * 只对 output 有意义：这篇主题页挂在哪几个主题下（可以多个），已解析成主题名。
-   * 同样由 app 侧算好（topicStats.outputTopicRels）：页头 relations.parent 并上正文链到的主题，
-   * 两种写法并存——新建的只写页头，存量的只有正文链接。
+   * 只对 output 有意义：这篇主题总结属于哪个主题（单一归属，正常恰好一个），已解析成主题名。
+   * 同样由 app 侧算好（topicStats.outputTopicRels）：只看页头 relations.parent，正文链接不算归属。
    */
   topicNames?: string[];
   relations: McpWikiRelations;
@@ -398,8 +397,9 @@ export interface McpToolDeps {
   /** 删主题：删主题文件与只属于它的主题页（原文不删，回未归类）；返回删了几篇主题页 */
   deleteTopic?: (topic: McpTopicRef) => Promise<{ removedPages: number }>;
   /**
-   * 把一批资料放进 / 移出主题：归属同时落 books.topic_id 与主题文件的 book_ids。
-   * addRel 为 null = 挪去未归类；removeRels 是要从中摘掉这几份资料的主题文件。
+   * 把一批资料挪进 / 移出主题（单一归属：放进 addRel 时 app 会把它们从其他所有主题摘掉）：
+   * 归属同时落 books.topic_id 与主题文件的 book_ids。addRel 为 null = 挪去未归类；
+   * removeRels 是要从中摘掉这几份资料的主题文件。
    */
   moveBooksToTopic?: (input: {
     bookIds: string[];
@@ -407,7 +407,7 @@ export interface McpToolDeps {
     addRel: string | null;
     removeRels: string[];
   }) => Promise<void>;
-  /** 改一张主题页的归属：只动页头 relations.parent，再刷新单页索引 */
+  /** 改一篇主题总结的归属：只动页头 relations.parent，再刷新单页索引。单一归属，parents 恰好一个 */
   setOutputParent?: (rel: string, parents: string[]) => Promise<void>;
   /** 把一条订阅条目收录成一份资料（落未归类）；已收录过的还旧账，created=false */
   saveFeedItemAsBook?: (itemId: string) => Promise<{ bookId: string; created: boolean }>;

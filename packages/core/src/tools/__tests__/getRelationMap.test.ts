@@ -14,7 +14,7 @@
 
 import { describe, it, expect } from 'vitest';
 
-import { getRelationMap } from '../getRelationMap.js';
+import { getRelationMap, withMaterialEdges } from '../getRelationMap.js';
 import { McpToolError } from '../types.js';
 import type {
   McpRelationKind,
@@ -428,5 +428,16 @@ describe('app 没开', () => {
   it('限范围要读 wiki 页面，读不到同样如实说', async () => {
     const half = deps({ getRelationMap: async () => graph });
     await expect(getRelationMap({ topic: 'Harness' }, half)).rejects.toThrow(/需要 Reading app 在运行/);
+  });
+});
+
+describe('withMaterialEdges · 单一归属', () => {
+  it('只有主题页头 book_ids（book 边）算收录；主题正文的 [[book:]] 只是引用，照旧是正文链接', () => {
+    const map: McpRelationMap = {
+      nodes: [node({ id: HARNESS, type: 'question' }), node({ id: BOOK_TOOLS }), node({ id: BOOK_AGENTS })],
+      edges: [edge([[HARNESS, BOOK_TOOLS, 'book']]), edge([[HARNESS, BOOK_AGENTS, 'link']])],
+    };
+    const kinds = withMaterialEdges(map).edges.flatMap(item => item.relations.map(relation => relation.kind));
+    expect(kinds.sort()).toEqual(['link', 'material']);
   });
 });

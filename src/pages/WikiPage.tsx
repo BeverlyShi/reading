@@ -28,7 +28,6 @@ import { toast } from 'sonner';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import { pageTypeOf } from '@/services/wiki/wikiIndex';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
-import { referencedBookIds } from '@/services/wiki/bookReference';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import { moveTopicMaterials } from '@/services/wiki/topicMaterials';
 import { deleteFile } from '@/services/wiki/wikiService';
@@ -42,6 +41,7 @@ import { migrateTopicNote } from '@/services/topics/migrateTopicNote';
 import { deleteTopicFiles, restoreTopicFiles } from '@/services/topics/deleteTopic';
 import { CASE_ONLY_MESSAGE, planOutputRename, renameOutput } from '@/services/topics/renameOutput';
 import { renameTopic } from '@/services/topics/renameTopic';
+import { revertBooksTopics, setBooksTopics, type TopicBooksChange } from '@/services/topics/setBooksTopics';
 import { exclusiveTopicBookIds, exclusiveTopicOutputs, topicMaterialBookIds } from '@/services/topics/topicStats';
 import { useBookStore } from '@/stores/bookStore';
 import { pinTopic, unpinTopic, useTopicPinsStore } from '@/stores/topicPinsStore';
@@ -189,12 +189,19 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     if (page?.type !== 'question' || loading || !!error || !editable || !root || importEvent?.root !== root || !importEvent || importEvent.rel !== rel || consumedImportIds.current.has(importEvent.id)) return;
     consumedImportIds.current.add(importEvent.id);
     changeTopicBooks([...topicBookIds, ...importEvent.ids]);
+    // 单一归属：导入撞上书库里已有、且已在别的主题里的书，从原主题摘掉
+    const bookTopics = buildBookTopicIndex(index);
+    const otherRels = [...new Set(importEvent.ids.flatMap(id => (bookTopics.get(id) ?? []).filter(topicRel => topicRel !== rel)))];
+    if (otherRels.length > 0) {
+      void setBooksTopics(root, importEvent.ids, [], otherRels)
+        .catch(e => toast.error(e instanceof Error ? e.message : '从原主题移出失败，请重试'));
+    }
     if (importEvent.folderId) {
       const destination = materials.folders.some(folder => folder.id === importEvent.folderId) ? importEvent.folderId : null;
       setMaterials(moveTopicMaterials(materials, importEvent.ids.map(id => `book:${id}`), destination));
     }
     onImportConsumed?.(importEvent.id);
-  }, [changeTopicBooks, editable, error, importEvent, loading, materials, onImportConsumed, page?.type, rel, root, setMaterials, topicBookIds]);
+  }, [changeTopicBooks, editable, error, importEvent, index, loading, materials, onImportConsumed, page?.type, rel, root, setMaterials, topicBookIds]);
 
   // 存量主题打开就迁：正文（研究笔记）转成工作台里的一篇文档，主题只留页头与资料。
   // 有待审查改动（editable=false）时不迁——那一刻先审查，不该在只读态改盘。
@@ -293,12 +300,24 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     setAdding(false);
     if (added.length === 0) return;
     changeTopicBooks([...before, ...added]);
-    toast(`已添加 ${added.length} 份资料`, {
+    // 单一归属：已在其他主题的资料从原主题摘掉（本主题这边走打开中文档的写入链路）
+    const bookTopics = buildBookTopicIndex(displayIndex);
+    const otherRels = [...new Set(added.flatMap(id => (bookTopics.get(id) ?? []).filter(topicRel => topicRel !== rel)))];
+    const moving: Promise<TopicBooksChange[]> = root && otherRels.length > 0
+      ? setBooksTopics(root, added, [], otherRels).catch(e => {
+        toast.error(e instanceof Error ? e.message : '从原主题移出失败，请重试');
+        return [];
+      })
+      : Promise.resolve([]);
+    toast(`已添加 ${added.length} 份资料${otherRels.length > 0 ? '，并从原主题移出' : ''}`, {
       action: {
         label: '撤销',
         onClick: () => {
           const current = latest.current;
           current.changeTopicBooks(current.topicBookIds.filter(id => !added.includes(id)));
+          void moving
+            .then(changes => (root && changes.length > 0 ? revertBooksTopics(root, changes) : undefined))
+            .catch(e => toast.error(e instanceof Error ? e.message : '撤销失败'));
         },
       },
     });
@@ -320,8 +339,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     const sourceRels = displayIndex.bookIdToSources.get(bookId) ?? [];
     workspace.closeTabs(tabRel => tabRel === key || sourceRels.includes(tabRel));
     const elsewhere = (buildBookTopicIndex(displayIndex).get(bookId) ?? []).some(topicRel => topicRel !== rel);
-    const referenced = referencedBookIds(displayPage.linkNames).includes(bookId);
-    toast(elsewhere || referenced ? '已移出本主题，资料还在其他主题和「全部资料」里' : '已移出本主题，资料回到了「未归类」', {
+    toast(elsewhere ? '已移出本主题，资料还在其他主题和「全部资料」里' : '已移出本主题，资料回到了「未归类」', {
       action: {
         label: '撤销',
         onClick: () => {
@@ -783,7 +801,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
             open={adding}
             topicTitle={displayPage.title}
             topicRel={rel}
-            existingBookIds={[...new Set([...topicBookIds, ...referencedBookIds(displayPage.linkNames)])]}
+            existingBookIds={topicBookIds}
             index={displayIndex}
             onOpenChange={setAdding}
             onImport={() => { setAdding(false); onImport?.(null); }}

@@ -281,12 +281,11 @@ const acceptanceMap = {
     ],
     edges: [
       {
-        // app 的图把主题页头 book_ids 记成 book、正文 [[book:]] 记成 link，两条都是收录
+        // app 的图把主题页头 book_ids 记成 book，那就是收录（正文 [[book:]] 记成 link，只是引用，不算收录）
         source: SCALING,
         target: TOPIC,
         relations: [
           { source: TOPIC, target: SCALING, kind: 'book' },
-          { source: TOPIC, target: SCALING, kind: 'link' },
         ],
         conflict: false,
       },

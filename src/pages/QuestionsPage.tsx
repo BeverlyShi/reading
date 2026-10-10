@@ -277,11 +277,10 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
     [handleSetStatusMany],
   );
 
-  // ── 删除：主题文件 + 只链到它的文档（可一次删多个）。删之前把原文读下来，读全了才给撤销 ──
+  // ── 删除：主题文件 + 归属它的文档（可一次删多个）。删之前把原文读下来，读全了才给撤销 ──
   const deleteTarget = useMemo(() => {
     if (!deleting.length) return null;
-    // 资料按整批删完后算（只被这批主题共同引用的也会回到未归类）；文档却只计、只删各主题各自独占的——
-    // 被这批主题共同引用的文档不删也不计，是有意的产品决定：删多了比留着更难挽回
+    // 单一归属：这批主题的资料全部回到未归类，文档只删页头归属它们的（正文里只是引用的不删不计）
     const outputs = new Set<string>();
     const materials = new Set<string>();
     for (const page of deleting) {

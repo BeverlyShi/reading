@@ -31,14 +31,15 @@ describe('materialsFilter', () => {
     expect(pick(['epub'], ['questions/读书.md'])).toEqual(['a']);
   });
 
-  it('归属口径：一本书可在多个主题里，正文引用的书也算', () => {
+  it('归属口径：只看主题页头 book_ids，正文引用的书不算', () => {
     const index = { byType: { question: [
       question('questions/如何读书.md', ['a']),
-      question('questions/写作.md', ['a'], ['book:b', '概念页']),
+      question('questions/写作.md', ['c'], ['book:b', '概念页']),
     ] } } as unknown as WikiIndex;
     const map = buildBookTopicIndex(index);
-    expect(map.get('a')).toEqual(['questions/如何读书.md', 'questions/写作.md']);
-    expect(map.get('b')).toEqual(['questions/写作.md']);
+    expect(map.get('a')).toEqual(['questions/如何读书.md']);
+    expect(map.get('c')).toEqual(['questions/写作.md']);
+    expect(map.has('b')).toBe(false);
   });
 
   it('搜索匹配标题或来源域名，不分大小写；来源取不到时只看标题', () => {

@@ -3,8 +3,8 @@
  *
  * 书名不再写：标签条上已经有，专注态里在面包屑上。
  * 左：淡色小字「作者 · 格式 · 所在主题」+ 主题 chip（状态色点 + 名字，点了打开那个主题）。最多显示两枚，
- * 当前主题包含这本书时排第一、实底；其余收进「…」，点开是放进主题弹窗（勾选即增删）。不写「N 个主题」计数。
- * 书不在当前主题里时末尾给「放进「主题」」，写入走放进主题弹窗同一个 setBooksTopics，toast 可撤销；
+ * 当前主题包含这本书时排第一、实底；其余收进「…」，点开是放进主题弹窗（单选换主题）。不写「N 个主题」计数。
+ * 书不在当前主题里时末尾给「放进「主题」」，写入走放进主题弹窗同一个 moveBooksToTopic（单一归属：会从原主题移出），toast 可撤销；
  * 不在任何主题、也没有当前主题（未归类的阅读壳）时给「放进主题」，开同一个弹窗。
  * 右：三枚纯图标——目录（只有 EPUB 有）、阅读设置（EPUB / 文章）、专注（⤢，专注态里是按下态，再点退出）。
  * 所在主题与资料列表同一口径（buildBookTopicIndex）。
@@ -18,7 +18,7 @@ import { FORMAT_NAME } from '@/services/library/materialsFilter';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
-import { revertBooksTopics, setBooksTopics } from '@/services/topics/setBooksTopics';
+import { moveBooksToTopic, revertBooksTopics } from '@/services/topics/setBooksTopics';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { Button } from '@/components/ui/button';
@@ -68,8 +68,9 @@ export function ReaderDocHead({ book, embedded, toc, onOpenSettings, className }
     if (!root || !current || busy) return;
     setBusy(true);
     try {
-      const changes = await setBooksTopics(root, [book.id], [current.rel], []);
-      toast(`已放进「${truncateTitle(current.title, 12)}」`, {
+      const changes = await moveBooksToTopic(root, [book.id], current.rel);
+      const moved = changes.some(change => change.rel !== current.rel && change.removed.length > 0);
+      toast(`已放进「${truncateTitle(current.title, 12)}」${moved ? '，并从原主题移出' : ''}`, {
         action: {
           label: '撤销',
           onClick: () => { void revertBooksTopics(root, changes).catch(e => toast.error(e instanceof Error ? e.message : '撤销失败')); },

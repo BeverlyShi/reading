@@ -3,6 +3,9 @@
  *
  * 五个动作显式传 action：create（新建，可顺手收一批东西进去）、rename（改名，级联改反链）、
  * set_status（三态）、delete（删主题，原文回未归类不删）、move（把东西收进主题，**唯一的收录入口**）。
+ *
+ * **单一归属**：原文与主题总结都只属于一个主题，move 一律是「挪」（从原主题摘掉再放进），一次只认一个
+ * 目标主题；原文可以挪回未归类，主题总结一定有主题、不能挪到未归类。正文里的引用不算归属。
  * 页面正文归 edit_page，看主题归 browse_topics。
  *
  * 这一件**只在 app 侧跑**（无头侧由 appBridge 整件转发）：主题文件、索引、导入链路全在前端，
@@ -106,13 +109,13 @@ function resolveTopic(name: string, world: TopicWorld): FiledTopic {
 /** 写入那几件依赖认的主题身份：文件 + 表里同名行（表里没有就只改文件） */
 const fileOf = (ref: FiledTopic): McpTopicRef => ({ topicId: ref.topicId, rel: ref.rel });
 
-/** 一个主题名下的资料：主题文件的归属口径（页头 book_ids 并上正文引用，app 侧算好的） */
+/** 一个主题名下的资料：主题文件的归属口径（页头 book_ids，app 侧算好的） */
 function topicBookIds(ref: TopicRef, world: TopicWorld): Set<string> {
   const page = ref.rel ? world.pages.find(item => item.rel === ref.rel) : undefined;
   return new Set(page?.materialBookIds ?? []);
 }
 
-/** 这个主题里只属于它一个主题的资料：删掉主题后回到未归类的就是这些（还挂着别的主题的不动） */
+/** 删掉主题后回到未归类的资料：单一归属下就是它名下的全部（按「只属于它」算，存量脏数据也不误报） */
 function exclusiveBookIds(ref: FiledTopic, world: TopicWorld): string[] {
   const questions = world.pages.filter(page => page.type === 'question');
   return [...topicBookIds(ref, world)].filter(id =>
@@ -202,7 +205,7 @@ async function remove(args: Record<string, unknown>, deps: McpToolDeps): Promise
   const run = requireApp(deps.deleteTopic, 'delete');
   const world = await loadWorld(deps, 'delete');
   const ref = resolveTopic(name, world);
-  // 回未归类的只有「只属于这一个主题」的那些：还挂在别的主题下的资料一份都不掉队
+  // 回未归类的就是它名下的资料（单一归属）
   const books = exclusiveBookIds(ref, world).length;
 
   const result = await run(fileOf(ref));
@@ -265,8 +268,8 @@ function findBookByShortId(ref: string, books: readonly McpBook[]): McpBook | nu
 
 /**
  * 归属落盘：**主写主题文件的 book_ids**，books.topic_id 只是顺手同步一份（旧分组表，没人读）。
- * move 的语义是「挪」，所以还要把它从原来那几个主题的页头里摘掉；正文里的 `[[book:…]]` 引用
- * 摘不掉（那是用户写下的内容），那种归属会留着——资料本来就允许同时属于多个主题。
+ * move 的语义是「挪」（单一归属），所以还要把它从原来的主题页头里摘掉；正文里的 `[[book:…]]`
+ * 只是引用、不算归属，不动。
  */
 async function attachBook(
   bookId: string,
@@ -416,14 +419,20 @@ async function moveOutputPage(
     throw new McpToolError(unmatchedMessage('主题总结', input, match, page => page.title));
   }
   const page = match.hit;
+  if (!target.rel) {
+    throw new McpToolError(
+      `「${page.title}」是主题总结，一定属于某个主题，不能挪到${UNCATEGORIZED}：`
+      + '要换主题就把 topic 传成目标主题名；不要这篇了用 edit_page 的 delete 删掉。',
+    );
+  }
   const setParent = requireApp(deps.setOutputParent, 'move');
-  await setParent(page.rel, target.rel ? [target.name] : []);
+  await setParent(page.rel, [target.name]);
   return {
     input,
     status: '已存在',
     title: page.title,
-    topic: target.rel ? target.name : UNCATEGORIZED,
-    reason: target.rel ? '主题总结，只改了归属' : '主题总结，已摘掉归属（主题总结不属于任何主题）',
+    topic: target.name,
+    reason: '主题总结，只改了归属（从原主题挪了过来）',
   };
 }
 
@@ -488,6 +497,22 @@ async function moveItems(
   };
 }
 
+/** move 的目标主题：单一归属，只认一个；模型偶尔把它写成数组，单元素照收，多个直接拒 */
+function singleTopicArg(args: Record<string, unknown>): string {
+  const raw = args.topic;
+  if (Array.isArray(raw)) {
+    const names = [...new Set(asStringArray(raw))];
+    if (names.length > 1) {
+      throw new McpToolError(
+        `topic 只能给一个主题，收到了 ${names.length} 个（${names.join('、')}）：原文和主题总结都只属于一个主题，`
+        + '要放进哪个就只传那一个主题名。本次没有动任何东西。',
+      );
+    }
+    if (names.length === 1) return names[0];
+  }
+  return requiredArg(args, 'topic', 'topic');
+}
+
 async function move(args: Record<string, unknown>, deps: McpToolDeps): Promise<unknown> {
   const items = asStringArray(args.items);
   if (items.length === 0) {
@@ -496,7 +521,7 @@ async function move(args: Record<string, unknown>, deps: McpToolDeps): Promise<u
       + '原文短 ID 或主题总结标题。用户没指明收哪几篇时，先用 check_feeds 或 browse_topics 列候选给他确认。',
     );
   }
-  const name = requiredArg(args, 'topic', 'topic');
+  const name = singleTopicArg(args);
   const world = await loadWorld(deps, 'move');
 
   // 未归类不是主题，是「没有主题」：挪出主题就传它
