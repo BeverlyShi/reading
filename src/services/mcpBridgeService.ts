@@ -46,6 +46,11 @@ import {
   getRelationMap,
   manageFeeds,
   manageTopics,
+  DIGEST_DIR,
+  digestRel,
+  isDigestDate,
+  parseDigestFile,
+  type McpDigestEntry,
   type McpToolDeps as CoreMcpToolDeps,
   type McpToolReply,
 } from '@reading/core/tools';
@@ -87,6 +92,62 @@ async function refreshWiki(): Promise<void> {
 async function noteWikiWrite(root: string, rel: string): Promise<void> {
   await (await import('../stores/wikiIndexStore')).refreshWikiPageNow(root, rel);
   (await import('../stores/wikiStore')).useWikiStore.getState().noteExternalWrite(rel);
+}
+
+// ── 信息速递 ───────────────────────────────────────────────────────────────
+
+/** 速递写完广播的事件：订阅页的速递标签据此重读（detail.date = 写的是哪天） */
+export const DIGEST_WRITTEN_EVENT = 'reading:digest-written';
+
+/** 一天的速递全文；文件不在返回 null（读失败但文件在树上的照常抛，同 topicIntro.readTopicIntro） */
+async function readDigestText(root: string, date: string): Promise<string | null> {
+  const wiki = await import('./wiki/wikiService');
+  const rel = digestRel(date);
+  try {
+    return await wiki.readFile(root, rel);
+  } catch (e) {
+    const tree = await wiki.listTree(root).catch(() => null);
+    if (!tree || tree.some(entry => entry.relPath === rel)) throw e;
+    return null;
+  }
+}
+
+/** 全部速递的日期与页头：列树挑出 digests/YYYY-MM-DD.md，逐份读页头 */
+async function listDigestEntries(root: string): Promise<McpDigestEntry[]> {
+  const wiki = await import('./wiki/wikiService');
+  const dates = (await wiki.listTree(root))
+    .map(entry => new RegExp(`^${DIGEST_DIR}/(\\d{4}-\\d{2}-\\d{2})\\.md$`).exec(entry.relPath)?.[1])
+    .filter((date): date is string => !!date && isDigestDate(date))
+    .sort();
+  const entries: McpDigestEntry[] = [];
+  for (const date of dates) {
+    entries.push({ date, meta: parseDigestFile(await wiki.readFile(root, digestRel(date)), date).meta });
+  }
+  return entries;
+}
+
+/** 速递落盘：目录不在先建（不在骨架里），写完告诉正开着它的编辑器与订阅页 */
+export async function writeDigestFile(root: string, date: string, text: string): Promise<void> {
+  if (!isDigestDate(date)) throw new McpToolError(`速递日期「${date}」不是 YYYY-MM-DD。`);
+  const wiki = await import('./wiki/wikiService');
+  await wiki.ensureDir(root, DIGEST_DIR);
+  await wiki.writeFile(root, digestRel(date), text);
+  (await import('../stores/wikiStore')).useWikiStore.getState().noteExternalWrite(digestRel(date));
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(DIGEST_WRITTEN_EVENT, { detail: { date } }));
+  }
+}
+
+/** 页头 relations.parent 的一项 → 主题名（去 [[ ]] 与别名） */
+const parentName = (raw: string) => raw.trim().replace(/^\[\[(.*)\]\]$/, '$1').split('|')[0].trim();
+
+/** wiki 索引（空着先重建一次，同 listWikiPages 的理由） */
+async function wikiIndexNow() {
+  const { useWikiIndexStore } = await import('../stores/wikiIndexStore');
+  if (useWikiIndexStore.getState().index.byRel.size === 0) {
+    await useWikiIndexStore.getState().refresh();
+  }
+  return useWikiIndexStore.getState().index;
 }
 
 /** 页面 rel → 标题（文件名去扩展名） */
@@ -156,6 +217,23 @@ export const productionMcpToolDeps: McpToolDeps = {
   },
   updateFeedItemContent: async (itemId, contentHtml) =>
     (await import('./feed/feedRepo')).updateItemContent(itemId, contentHtml),
+  listFeedFolders: async () => (await (await import('./feed/feedRepo')).listFolders())
+    .map(folder => ({ id: folder.id, name: folder.name, position: folder.sortOrder })),
+  listFeedItemsFetchedBetween: async (start, end) =>
+    (await import('./feed/feedRepo')).listItemsFetchedBetween(start, end),
+  latestFeedItemFetchedAt: async () => (await import('./feed/feedRepo')).latestFetchedAt(),
+
+  // 信息速递：速递与主题介绍是 wiki 根下不进索引的普通文件，读写走 wikiService；
+  // 研究主题与主题总结取自 wiki 索引（主题 = question 页，主题总结 = output 页）
+  listDigests: async () => listDigestEntries(await wikiRoot()),
+  readDigest: async date => readDigestText(await wikiRoot(), date),
+  writeDigest: async (date, text) => writeDigestFile(await wikiRoot(), date, text),
+  readTopicIntro: async () => (await import('./topics/topicIntro')).readTopicIntro(await wikiRoot()),
+  listResearchTopics: async () => (await wikiIndexNow()).byType.question.map(page => page.title),
+  listTopicSummaries: async () => (await wikiIndexNow()).byType.output.map(page => ({
+    title: page.title,
+    topics: page.relations.parent.map(parentName).filter(Boolean),
+  })),
   // 限时拉新：拉不完就按库里现有的答，别把模型晾在那里等一个慢源
   refreshDueFeeds: async timeoutMs => {
     const { useInboxStore } = await import('../stores/inboxStore');

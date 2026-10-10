@@ -19,6 +19,12 @@ export { hitToSearchResult, type SearchHitLike, type McpSearchResultWithBook } f
 export { browseLibrary } from './browseLibrary.js';
 export { browseTopics, bookShortId, parseTerms, matchText, wikiBody, stripBlockIds } from './browseTopics.js';
 export { checkFeeds, parsePeriod, feedItemShortId, type PeriodRange } from './checkFeeds.js';
+export {
+  DIGEST_DIR, digestRel, isDigestDate, localDate, parseDigestFile, serializeDigest,
+  previousDigest, resolveDigestWindow, windowItems, digestOutline, parentTopicsOf,
+  DIGEST_WRITING_RULES, type DigestWindow,
+} from './digest.js';
+export { checkDigest, feedRefsOf, digestVisibleLength, type DigestCheckContext } from './digestRules.js';
 export { manageFeeds } from './manageFeeds.js';
 export { manageTopics } from './manageTopics.js';
 export {

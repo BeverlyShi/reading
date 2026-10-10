@@ -11,21 +11,29 @@
  * 用不上的字段多扫两张表。
  */
 
+import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+
 import { createNodeHttp, resolveApiKey } from './http.js';
 import { createNodeRetrievalPortsWithProbe } from './retrievalPorts.js';
 import { createNodeSearchBooks } from './searchBooks.js';
 import type { SqlExecutor } from '../db/types.js';
-import type {
-  McpBook,
-  McpBookIndexStatus,
-  McpChunk,
-  McpFeed,
-  McpFeedItem,
-  McpFeedItemQuery,
-  McpFeedItemStatus,
-  McpFeedUpdateCount,
-  McpToolDeps,
-  McpTopic,
+import { DIGEST_DIR, digestRel, isDigestDate, parentTopicsOf, parseDigestFile } from '../tools/digest.js';
+import {
+  McpToolError,
+  type McpBook,
+  type McpBookIndexStatus,
+  type McpChunk,
+  type McpDigestEntry,
+  type McpFeed,
+  type McpFeedFolder,
+  type McpFeedItem,
+  type McpFeedItemQuery,
+  type McpFeedItemStatus,
+  type McpFeedUpdateCount,
+  type McpToolDeps,
+  type McpTopic,
+  type McpTopicSummary,
 } from '../tools/types.js';
 
 interface BookRow {
@@ -183,10 +191,11 @@ interface FeedRow {
   last_fetched_at: number | null;
   last_error: string | null;
   fail_count: number;
+  folder_id: string | null;
 }
 
 const FEED_COLUMNS =
-  'id, title, url, site_url, interval_min, enabled, last_fetched_at, last_error, fail_count';
+  'id, title, url, site_url, interval_min, enabled, last_fetched_at, last_error, fail_count, folder_id';
 
 function toMcpFeed(row: FeedRow): McpFeed {
   return {
@@ -199,6 +208,7 @@ function toMcpFeed(row: FeedRow): McpFeed {
     lastFetchedAt: row.last_fetched_at,
     lastError: row.last_error,
     failCount: row.fail_count,
+    folderId: row.folder_id,
   };
 }
 
@@ -241,6 +251,14 @@ export async function listFeedsFromDb(db: SqlExecutor): Promise<McpFeed[]> {
   return rows.map(toMcpFeed);
 }
 
+/** 全部分类（feed_folders），按侧栏顺序（同 feedRepo.listFolders） */
+export async function listFeedFoldersFromDb(db: SqlExecutor): Promise<McpFeedFolder[]> {
+  const rows = await db.select<Array<{ id: string; name: string; sort_order: number }>>(
+    'SELECT id, name, sort_order FROM feed_folders ORDER BY sort_order, created_at',
+  );
+  return rows.map(row => ({ id: row.id, name: row.name, position: row.sort_order }));
+}
+
 /** LIKE 的通配符来自模型给的关键词，先转义再拼，否则一个 % 就把过滤条件整个废掉。 */
 function likeParam(keyword: string): string {
   return `%${keyword.toLowerCase().replace(/[\\%_]/g, ch => `\\${ch}`)}%`;
@@ -256,6 +274,11 @@ export async function listFeedItemsFromDb(
   if (query.feedId) {
     where.push('feed_id = ?');
     params.push(query.feedId);
+  }
+  if (query.feedIds) {
+    // 空数组 = 这个分类下一个源都没有：IN () 不合法，写成恒假
+    where.push(query.feedIds.length ? `feed_id IN (${query.feedIds.map(() => '?').join(', ')})` : '0');
+    params.push(...query.feedIds);
   }
   if (query.statuses?.length) {
     where.push(`status IN (${query.statuses.map(() => '?').join(', ')})`);
@@ -315,6 +338,27 @@ export async function findFeedItemsByIdPrefixFromDb(
   return rows.map(toMcpFeedItem);
 }
 
+/** 按到达时间取条目（速递窗口）：start < fetched_at ≤ end，不限状态，到达时间升序 */
+export async function listFeedItemsFetchedBetweenFromDb(
+  db: SqlExecutor,
+  start: number,
+  end: number,
+): Promise<McpFeedItem[]> {
+  const rows = await db.select<FeedItemRow[]>(
+    `SELECT ${FEED_ITEM_COLUMNS} FROM feed_items WHERE fetched_at > ? AND fetched_at <= ? ORDER BY fetched_at`,
+    [start, end],
+  );
+  return rows.map(toMcpFeedItem);
+}
+
+/** 未删除条目里最晚的到达时间（速递的「数据截至」）；一条都没有返回 null */
+export async function latestFeedItemFetchedAtFromDb(db: SqlExecutor): Promise<number | null> {
+  const rows = await db.select<Array<{ latest: number | null }>>(
+    "SELECT MAX(fetched_at) AS latest FROM feed_items WHERE status != 'ignored'",
+  );
+  return rows[0]?.latest ?? null;
+}
+
 export async function countFeedItemsFromDb(
   db: SqlExecutor,
   feedId: string,
@@ -328,6 +372,106 @@ export async function countFeedItemsFromDb(
   return { total: rows[0]?.total ?? 0, saved: rows[0]?.saved ?? 0 };
 }
 
+// ── wiki 文件（信息速递）────────────────────────────────────────────────────
+//
+// 速递与主题介绍都是 wiki 根下的普通文件，不进索引，无头侧直接读写文件系统（开发方案 §0、§2.2）。
+// wiki 根与 app 同一行设置：settings 表 key = 'wiki_root'（见 src/services/wiki/wikiService.getWikiRoot）。
+// 写盘不提交 git：app 下次写 wiki 时 `git add -A` 会一并收进去。
+
+const WIKI_ROOT_KEY = 'wiki_root';
+const TOPIC_INTRO_REL = '主题介绍.md';
+const TOPICS_DIR = 'questions';
+const OUTPUT_DIR = '输出';
+
+/** 读不到 wiki 根时说的那句话：速递要落在 wiki 目录里，没选过就无处可写 */
+export const NO_WIKI_ROOT =
+  '还没在 Reading 里选过 wiki 目录，速递没有地方存。请让用户先打开 Reading、在知识库里选一个 wiki 目录，再重试。';
+
+export async function readWikiRootFromDb(db: SqlExecutor): Promise<string | null> {
+  const rows = await db.select<Array<{ value: string | null }>>(
+    'SELECT value FROM settings WHERE key = ?',
+    [WIKI_ROOT_KEY],
+  );
+  return rows[0]?.value || null;
+}
+
+const isMissing = (e: unknown) => (e as NodeJS.ErrnoException)?.code === 'ENOENT';
+
+/** 读一个文件，不存在返回 null（其余错误照常抛） */
+async function readOptional(file: string): Promise<string | null> {
+  try {
+    return await readFile(file, 'utf8');
+  } catch (e) {
+    if (isMissing(e)) return null;
+    throw e;
+  }
+}
+
+/** 列一个目录下的文件名，目录不存在返回空；隐藏文件不算 */
+async function listNames(dir: string): Promise<string[]> {
+  try {
+    return (await readdir(dir)).filter(name => !name.startsWith('.'));
+  } catch (e) {
+    if (isMissing(e)) return [];
+    throw e;
+  }
+}
+
+function digestFile(root: string, date: string): string {
+  // 日期进路径之前再挡一次形状，绝不让 `../` 这类东西拼进文件名
+  if (!isDigestDate(date)) throw new McpToolError(`速递日期「${date}」不是 YYYY-MM-DD。`);
+  return path.join(root, digestRel(date));
+}
+
+export async function listDigestsFromDir(root: string): Promise<McpDigestEntry[]> {
+  const dates = (await listNames(path.join(root, DIGEST_DIR)))
+    .map(name => /^(\d{4}-\d{2}-\d{2})\.md$/.exec(name)?.[1])
+    .filter((date): date is string => !!date && isDigestDate(date))
+    .sort();
+  const entries: McpDigestEntry[] = [];
+  for (const date of dates) {
+    const text = await readOptional(digestFile(root, date));
+    if (text !== null) entries.push({ date, meta: parseDigestFile(text, date).meta });
+  }
+  return entries;
+}
+
+export async function readDigestFromDir(root: string, date: string): Promise<string | null> {
+  return readOptional(digestFile(root, date));
+}
+
+/** 先写隐藏的临时文件再改名：app 恰好在读时看到的要么是旧稿、要么是新稿，不会是半截 */
+export async function writeDigestToDir(root: string, date: string, text: string): Promise<void> {
+  const file = digestFile(root, date);
+  await mkdir(path.dirname(file), { recursive: true });
+  const temp = path.join(path.dirname(file), `.${date}.md.tmp`);
+  await writeFile(temp, text, 'utf8');
+  await rename(temp, file);
+}
+
+export async function readTopicIntroFromDir(root: string): Promise<string | null> {
+  return readOptional(path.join(root, TOPIC_INTRO_REL));
+}
+
+/** 研究主题名：questions/ 下的 `*.md` 与 `*.tiptap.json`（原生主题文件）去后缀去重 */
+export async function listResearchTopicsFromDir(root: string): Promise<string[]> {
+  const names = (await listNames(path.join(root, TOPICS_DIR)))
+    .map(name => /^(.+?)(\.tiptap\.json|\.md)$/i.exec(name)?.[1])
+    .filter((name): name is string => !!name);
+  return [...new Set(names)];
+}
+
+/** 主题总结：`输出/*.md`，挂在哪些研究主题下读页头 relations.parent */
+export async function listTopicSummariesFromDir(root: string): Promise<McpTopicSummary[]> {
+  const files = (await listNames(path.join(root, OUTPUT_DIR))).filter(name => /\.md$/i.test(name));
+  const summaries: McpTopicSummary[] = [];
+  for (const name of files) {
+    const text = await readOptional(path.join(root, OUTPUT_DIR, name));
+    if (text !== null) summaries.push({ title: name.replace(/\.md$/i, ''), topics: parentTopicsOf(text) });
+  }
+  return summaries;
+}
+
 /** 无头侧的一整套工具依赖：只读工具全部本地执行，不需要 app 在跑。 */
 export function createNodeToolDeps(db: SqlExecutor): McpToolDeps {
   const http = createNodeHttp(db);
@@ -337,6 +481,13 @@ export function createNodeToolDeps(db: SqlExecutor): McpToolDeps {
     async () => Boolean(await resolveApiKey(db)),
     takeEmbedFailure,
   );
+
+  // 每次现读：用户可能在 app 里刚换过 wiki 目录，无头进程是常驻的
+  const wikiRoot = async () => {
+    const root = await readWikiRootFromDb(db);
+    if (!root) throw new McpToolError(NO_WIKI_ROOT);
+    return root;
+  };
 
   return {
     listBooks: () => listBooksFromDb(db),
@@ -358,5 +509,14 @@ export function createNodeToolDeps(db: SqlExecutor): McpToolDeps {
     updateFeedItemContent: async (itemId, contentHtml) => {
       await db.execute('UPDATE feed_items SET content_html = ? WHERE id = ?', [contentHtml, itemId]);
     },
+    listFeedFolders: () => listFeedFoldersFromDb(db),
+    listFeedItemsFetchedBetween: (start, end) => listFeedItemsFetchedBetweenFromDb(db, start, end),
+    latestFeedItemFetchedAt: () => latestFeedItemFetchedAtFromDb(db),
+    listDigests: async () => listDigestsFromDir(await wikiRoot()),
+    readDigest: async date => readDigestFromDir(await wikiRoot(), date),
+    writeDigest: async (date, text) => writeDigestToDir(await wikiRoot(), date, text),
+    readTopicIntro: async () => readTopicIntroFromDir(await wikiRoot()),
+    listResearchTopics: async () => listResearchTopicsFromDir(await wikiRoot()),
+    listTopicSummaries: async () => listTopicSummariesFromDir(await wikiRoot()),
   };
 }

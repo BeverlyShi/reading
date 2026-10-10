@@ -146,6 +146,8 @@ export interface McpFeedItem {
  */
 export interface McpFeedItemQuery {
   feedId?: string;
+  /** 只看这几个源（check_feeds 按分类筛）；空数组 = 一条都不要 */
+  feedIds?: string[];
   /** 不传 = 不限状态（含已归档） */
   statuses?: McpFeedItemStatus[];
   /** 时间窗，毫秒时间戳，两端都含 */
@@ -388,6 +390,31 @@ export interface McpToolDeps {
   setFeedItemStatus: (itemId: string, status: McpFeedItemStatus) => Promise<void>;
   /** 补写正文：现抓回来的全文落库，下次读直接命中 */
   updateFeedItemContent: (itemId: string, contentHtml: string) => Promise<void>;
+  /** 全部分类（feed_folders），按侧栏顺序；源归哪个分类看 McpFeed.folderId */
+  listFeedFolders: () => Promise<McpFeedFolder[]>;
+  /** 按到达时间取条目（速递窗口）：start < fetched_at ≤ end，不限状态（已删除的由工具筛） */
+  listFeedItemsFetchedBetween: (start: number, end: number) => Promise<McpFeedItem[]>;
+  /** 未删除（status ≠ ignored）条目里最晚的到达时间，即速递的「数据截至」；一条都没有返回 null */
+  latestFeedItemFetchedAt: () => Promise<number | null>;
+
+  // ── 信息速递（check_feeds 素材档 / write_feed_digest）──────────────────────
+  //
+  // 速递与主题介绍是 wiki 根下的普通文件（不进索引），两个宿主都能读写：app 走 wikiService，
+  // 无头侧直接读写文件系统（wiki 根读 settings 表的 wiki_root）。所以这几件**不带 `?`**——
+  // app 关着时定时任务照样能写速递（开发方案 §2.4 的分发）。没选过 wiki 目录时直接抛错说清楚。
+
+  /** 全部速递的日期与页头（只读页头，正文要时 readDigest 单取） */
+  listDigests: () => Promise<McpDigestEntry[]>;
+  /** 一天的速递全文（含页头）；没有返回 null */
+  readDigest: (date: string) => Promise<string | null>;
+  /** 整份写入一天的速递（含页头），目录不在就建；app 侧写完广播 `reading:digest-written` */
+  writeDigest: (date: string, text: string) => Promise<void>;
+  /** wiki 根的「主题介绍.md」全文；没有返回 null */
+  readTopicIntro: () => Promise<string | null>;
+  /** 研究主题名（questions/ 下的主题文件） */
+  listResearchTopics: () => Promise<string[]>;
+  /** 主题总结（`输出/` 下的文档）与它挂在哪几个研究主题下（页头 relations.parent） */
+  listTopicSummaries: () => Promise<McpTopicSummary[]>;
 
   /** 让调度器把到期的源拉一遍（限时）。字段缺席 = app 没开，这一次只读库 */
   refreshDueFeeds?: (timeoutMs: number) => Promise<void>;
