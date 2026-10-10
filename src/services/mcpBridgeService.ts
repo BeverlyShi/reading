@@ -25,6 +25,10 @@
  * 整件退役，它的导入链路由 manage_topics(move) 在 core 里接手；search_library /
  * read_source_context 同样只下架不删，等 RAG 恢复。
  *
+ * 信息速递（2026-10-10）：第 7 件 write_feed_digest 与 check_feeds 的分类 / 速递素材档接上了
+ * 分类、按到达时间取条目与速递文件那几件依赖。速递是 wiki 根下不进索引的 digests/YYYY-MM-DD.md，
+ * 经 wikiService 落盘后广播 `reading:digest-written`（detail.date），订阅页据此重读。
+ *
  * 两条纪律不变：
  *  1. **取数一律复用既有链路**（find_books 的 matchBooks、search_book 的 searchBooks），
  *     不为 MCP 另写一套查询——两套查询迟早漂移；
@@ -46,6 +50,7 @@ import {
   getRelationMap,
   manageFeeds,
   manageTopics,
+  writeFeedDigest,
   DIGEST_DIR,
   digestRel,
   isDigestDate,
@@ -497,10 +502,11 @@ export async function executeMcpTool(
   args: Record<string, unknown>,
   deps: McpToolDeps = productionMcpToolDeps,
 ): Promise<unknown> {
-  // 对外六件，批 5 起全部接上真实现
+  // 对外七件：工具面 V2 的六件（批 5 起全部接上真实现）+ 信息速递的 write_feed_digest
   switch (tool) {
     case 'check_feeds': return checkFeeds(args, deps);
     case 'manage_feeds': return manageFeeds(args, deps);
+    case 'write_feed_digest': return writeFeedDigest(args, deps);
     case 'browse_topics': return browseTopics(args, deps);
     case 'manage_topics': return manageTopics(args, deps);
     case 'edit_page': return editPage(args, deps);

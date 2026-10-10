@@ -18,10 +18,13 @@ export * from './indexState.js';
 export { hitToSearchResult, type SearchHitLike, type McpSearchResultWithBook } from './hitToSearchResult.js';
 export { browseLibrary } from './browseLibrary.js';
 export { browseTopics, bookShortId, parseTerms, matchText, wikiBody, stripBlockIds } from './browseTopics.js';
-export { checkFeeds, parsePeriod, feedItemShortId, type PeriodRange } from './checkFeeds.js';
+export {
+  checkFeeds, parsePeriod, feedItemShortId, feedCategories, UNCATEGORIZED, type PeriodRange, type FeedCategory,
+} from './checkFeeds.js';
+export { writeFeedDigest } from './writeFeedDigest.js';
 export {
   DIGEST_DIR, digestRel, isDigestDate, localDate, parseDigestFile, serializeDigest,
-  previousDigest, resolveDigestWindow, windowItems, digestOutline, parentTopicsOf,
+  previousDigest, resolveDigestWindow, windowItems, loadDigestWindow, digestOutline, parentTopicsOf,
   DIGEST_WRITING_RULES, type DigestWindow,
 } from './digest.js';
 export { checkDigest, feedRefsOf, digestVisibleLength, type DigestCheckContext } from './digestRules.js';

@@ -24,7 +24,7 @@
  */
 
 import { firstSentence } from './pickNamed.js';
-import type { McpDigestEntry, McpDigestMeta, McpFeedItem } from './types.js';
+import type { McpDigestEntry, McpDigestMeta, McpFeedItem, McpToolDeps } from './types.js';
 
 /** 速递所在的目录（wiki 根下） */
 export const DIGEST_DIR = 'digests';
@@ -192,6 +192,24 @@ export function windowItems(items: readonly McpFeedItem[], window: DigestWindow)
     && item.fetchedAt <= window.end
     && item.status !== 'ignored'
     && !isBackfill(item, window));
+}
+
+/**
+ * 取一次窗口与入选条目（素材档与写入各取一次：写入时可能又到了新条目，以写入时为准）。
+ * 条目按到达时间升序。
+ */
+export async function loadDigestWindow(
+  date: string,
+  digests: readonly McpDigestEntry[],
+  deps: McpToolDeps,
+  now: number,
+): Promise<{ prev: McpDigestEntry | null; window: DigestWindow; items: McpFeedItem[] }> {
+  const prev = previousDigest(date, digests);
+  const window = resolveDigestWindow(prev, await deps.latestFeedItemFetchedAt(), now);
+  const items = window.end > window.start
+    ? windowItems(await deps.listFeedItemsFetchedBetween(window.start, window.end), window)
+    : [];
+  return { prev, window, items };
 }
 
 // ── 上一份的提要（素材档给模型对照，免得连着两天说同一件事）────────────────
