@@ -30,6 +30,7 @@ import {
   Quote,
   Sigma,
   Table as TableIcon,
+  TextQuote,
   type LucideIcon,
 } from 'lucide-react';
 import { requestMathBlockEdit } from './wikiEditorExtensions';
@@ -110,11 +111,12 @@ const SLASH_ITEMS: SlashItem[] = [
   },
   {
     id: 'blockquote',
-    title: '引用',
-    description: '引用一段话',
+    // 只是排版成引述格式，不带出处；「引用」这个名字留给带出处的那一项（见下方「关联」组），两个同名会点错
+    title: '引述',
+    description: '把一段排成引述格式',
     group: '文字',
     icon: Quote,
-    keywords: ['引用', 'quote', 'yy'],
+    keywords: ['引述', 'quote', 'blockquote', 'ys'],
     run: (editor, range) => chain(editor, range).toggleBlockquote().run(),
   },
   {
@@ -214,9 +216,9 @@ const SLASH_ITEMS: SlashItem[] = [
   {
     id: 'cite',
     title: '引用',
-    description: '从原文、总结、概念里引一段',
+    description: '从原文、总结、概念里引一段，带出处',
     group: '关联',
-    icon: Quote,
+    icon: TextQuote,
     keywords: ['引用', '引用段落', '出处', '摘录', 'cite', 'quote', 'yy', 'cc'],
     // 粘贴接管本来就只在输出页，这个入口跟着一样
     kinds: ['output'],

@@ -400,3 +400,12 @@ describe('只读页复制：新打的块 id 落盘', () => {
     expect(openEditorsFor(REL)).toEqual([]);
   });
 });
+
+describe('斜杠菜单不重名', () => {
+  it('排版用的那一项叫「引述」，打「引用」只搜到带出处的「引用」', () => {
+    const titles = filterSlashItems('', 'output').map(i => i.title);
+    expect(titles.filter(title => title === '引用')).toHaveLength(1);
+    expect(titles).toContain('引述');
+    expect(filterSlashItems('引用', 'output').map(i => i.id)).toEqual(['cite']);
+  });
+});
