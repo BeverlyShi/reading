@@ -104,7 +104,8 @@
     "partialRead": "Some wiki pages couldn't be read, so the map is incomplete. Existing positions are kept."
   },
   "storage": {
-    "invalidLayout": "Map position data is malformed"
+    "invalidLayout": "Map position data is malformed",
+    "invalidGroups": "Map grouping data is malformed"
   },
   "edges": {
     "parent": "\"{{source}}\" is the parent of \"{{target}}\"",

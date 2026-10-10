@@ -105,6 +105,69 @@ export function orphanNodes(graph: RelationMap): Set<string> {
 }
 
 /**
+ * 地图上每个节点摆在哪：member = 主题区域成员；near = 没有主题、但只和一个主题有引用关系，贴在那个主题框外侧；
+ * between = 和多个主题有关，停在框与框之间；unclassified = 和任何主题都没有引用关系，收进「未归类」框
+ */
+export type Placement = { kind: 'member'; topic: string } | { kind: 'near'; topic: string } | { kind: 'between' } | { kind: 'unclassified' };
+
+/**
+ * 覆盖全部非主题、非卫星节点（卫星跟着原文走）。没有成员身份的节点按它直接触到的主题分：
+ * 边的另一端是主题 → 该主题，是成员 → 该成员的主题（卫星连出去的线算原文的）；一个 → near，多个 → between。
+ * 一个主题都没直接触到的，在「无成员身份」节点之间按边求连通块，按整块触到的主题并集再分一次——
+ * 「文档 → 无主题原文 → 主题」这种链条整串贴在主题旁边；整块都不碰主题的才算未归类
+ */
+export function mapPlacement(graph: RelationMap): Map<string, Placement> {
+  const types = new Map(graph.nodes.map(node => [node.id, node.type]));
+  const satellites = satelliteBookOf(graph);
+  const topics = nodeTopics(graph);
+  const assigned = regionAssignment(graph);
+  const owner = (id: string) => satellites.get(id) ?? id;
+  const loose = graph.nodes
+    .filter(node => node.type !== 'question' && !satellites.has(node.id) && !assigned.has(node.id))
+    .map(node => node.id);
+  const looseSet = new Set(loose);
+
+  // 无成员身份的节点 nodeTopics 要么为空、要么 ≥2（跨主题的原文 / 概念），先记进它触到的主题
+  const touched = new Map<string, Set<string>>(loose.map(id => [id, new Set(topics.get(id))]));
+  const links = new Map<string, string[]>(loose.map(id => [id, []]));
+  for (const edge of graph.edges) {
+    const a = owner(edge.source), b = owner(edge.target);
+    if (a === b) continue;
+    for (const [self, other] of [[a, b], [b, a]]) {
+      const set = touched.get(self);
+      if (!set) continue;
+      const topic = types.get(other) === 'question' ? other : assigned.get(other);
+      if (topic) set.add(topic);
+      else if (looseSet.has(other)) links.get(self)!.push(other);
+    }
+  }
+
+  const result = new Map<string, Placement>();
+  const byTopics = (set: Set<string>): Placement => set.size === 0 ? { kind: 'unclassified' }
+    : set.size === 1 ? { kind: 'near', topic: [...set][0] } : { kind: 'between' };
+  for (const node of graph.nodes) {
+    if (node.type === 'question' || satellites.has(node.id)) continue;
+    const topic = assigned.get(node.id);
+    if (topic) result.set(node.id, { kind: 'member', topic });
+  }
+  const seen = new Set<string>();
+  for (const start of loose) {
+    if (seen.has(start)) continue;
+    const block: string[] = [];
+    const queue = [start];
+    seen.add(start);
+    while (queue.length) {
+      const id = queue.shift()!;
+      block.push(id);
+      for (const next of links.get(id)!) if (!seen.has(next)) { seen.add(next); queue.push(next); }
+    }
+    const union = new Set(block.flatMap(id => [...touched.get(id)!]));
+    for (const id of block) result.set(id, byTopics(touched.get(id)!.size ? touched.get(id)! : union));
+  }
+  return result;
+}
+
+/**
  * 一块区域矩形对应的「主题落点」：主题自己的坐标存这个点，`topicRegionRect([], 落点)` 画出来的最小框正好就是这块矩形的位置
  * （框顶多留标题带，所以落点在矩形中心偏下 REGION_TITLE_BAND / 2，不是矩形中心——存中心的话每倒一手框就往上偏 10）
  */

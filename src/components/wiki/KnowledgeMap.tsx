@@ -7,7 +7,7 @@ import type { GraphPoint, GraphPositions, RelationMap, RelationMapEdge, Relation
 import type { WikiPage } from '@/services/wiki/wikiIndex';
 import { readFile } from '@/services/wiki/wikiService';
 import { findBlockText } from '@/services/wiki/blockIds';
-import { nearestPointOnRect, orphanNodes, orphanZoneRect, regionAssignment, topicMembers, topicRegionRect, type RegionRect } from '@/services/wiki/topicRegions';
+import { mapPlacement, nearestPointOnRect, orphanZoneRect, regionAssignment, topicMembers, topicRegionRect, type RegionRect } from '@/services/wiki/topicRegions';
 import { labelVisibleAt, satelliteBookOf, satellitePositions } from '@/services/wiki/satellites';
 import { fitLabel, GraphNodeGlyph, GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH, INK, MapCategorySwatch, MapLegend, nodeTier } from './GraphNodeGlyph';
 import { MAP_CATEGORIES, mapCategoryOf } from './wikiVisuals';
@@ -24,6 +24,8 @@ const CARD_WIDTH = 236;
 const COMPACT_MIN_SCALE = 0.75;
 /** 不在强调范围里的节点、区域与线画成背景的不透明度 */
 const BACKGROUND_OPACITY = 0.28;
+/** 「未归类」框当成一块区域选中 / 拖动时用的 id（不是图里的节点） */
+const UNCLASSIFIED_ZONE = '__unclassified__';
 /** 悬停 / 选中时不相邻的节点与线淡到多少 */
 const DIM_OPACITY = 0.25;
 /** 跨区域的引用线默认几乎不见，点亮时才到 1 */
@@ -228,8 +230,10 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const members = useMemo(() => topicMembers(graph), [graph]);
   /** 画进哪个区域：只与一个主题有关才有归属；与多个有关的停在区域之间，由引用线连到各区域 */
   const assigned = useMemo(() => regionAssignment(graph), [graph]);
-  /** 谁都不挨着的孤立节点：收进「未归类」软区，名字始终显示 */
-  const orphans = useMemo(() => orphanNodes(graph), [graph]);
+  /** 地图上的摆放：主题成员 / 贴在某个主题框旁 / 跨主题 / 未归类 */
+  const placements = useMemo(() => mapPlacement(graph), [graph]);
+  /** 和任何主题都不沾的：收进「未归类」框，名字始终显示 */
+  const orphans = useMemo(() => new Set([...placements].filter(([, p]) => p.kind === 'unclassified').map(([id]) => id)), [placements]);
   const visible = useMemo(() => {
     const all = visibleKnowledgeNodes(graph, types);
     const result = scope ? new Set([...all].filter(id => scope.has(id))) : all;
@@ -245,7 +249,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     const points = graph.nodes.filter(n => assigned.get(n.id) === node.id && visible.has(n.id) && !satelliteBooks.has(n.id)).map(n => positions[n.id]).filter(Boolean);
     return [{ node, rect: topicRegionRect(points, anchor) }];
   }), [graph, assigned, visible, positions, satelliteBooks]);
-  const regionOf = (topicId: string) => regions.find(region => region.node.id === topicId)?.rect;
+  const regionOf = (topicId: string) => topicId === UNCLASSIFIED_ZONE ? orphanZone ?? undefined : regions.find(region => region.node.id === topicId)?.rect;
   /** 未归类软区：可见孤立节点的外接框 */
   const orphanZone = useMemo(() => orphanZoneRect([...orphans].filter(id => visible.has(id)).map(id => positions[id]).filter(Boolean)), [orphans, visible, positions]);
   /**
@@ -277,14 +281,18 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const focused = focusId && visible.has(focusId) ? nodes.get(focusId) : undefined;
   /** 选中的主题：只有完整地图有这个状态，局部小图的区域不可选 */
   const selectedTopic = !compact && focused?.type === 'question' ? focused.id : null;
-  selectedTopicRef.current = selectedTopic;
-  /** 选中主题时的强调范围：主题 + 画在它里面的成员；外面传的 emphasis 优先 */
+  /** 选中的是「未归类」框：和选中主题一样，其他淡成背景、标题行变面包屑 */
+  const zoneSelected = !compact && focusId === UNCLASSIFIED_ZONE && !!orphanZone;
+  selectedTopicRef.current = selectedTopic ?? (zoneSelected ? UNCLASSIFIED_ZONE : null);
+  /** 选中主题时的强调范围：主题 + 画在它里面的成员 + 贴在它框旁的；选中未归类 = 框里的；外面传的 emphasis 优先 */
   const focusSet = useMemo(() => {
+    if (zoneSelected) return new Set(orphans);
     if (!selectedTopic) return null;
     const result = new Set([selectedTopic]);
     for (const [id, topicId] of assigned) if (topicId === selectedTopic) result.add(id);
+    for (const [id, p] of placements) if (p.kind === 'near' && p.topic === selectedTopic) result.add(id);
     return result;
-  }, [selectedTopic, assigned]);
+  }, [selectedTopic, assigned, placements, zoneSelected, orphans]);
   const activeEmphasis = emphasis ?? focusSet ?? undefined;
   const citablePage = focusContext.current.root === root && focusContext.current.centerId === centerId && focused?.id !== centerId && focused?.type !== 'book' ? focused?.page : undefined;
   const cited = !!citablePage && !!output?.citedRels.has(citablePage.rel);
@@ -416,7 +424,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     if (centerId) { viewRelations(centerId); return; }
     clearFilters();
     setFocusId(null);
-    if (selectedTopic) { exitFocus(); return; }
+    if (selectedTopic || zoneSelected) { exitFocus(); return; }
     setFitRequested(true);
   };
 
@@ -601,9 +609,14 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     };
   }, [embedded, container]);
 
-  /** 整块主题框一起走的坐标：框里画着的成员（不含卫星，它们跟原文派生）加主题自己的落点 */
+  /** 整块主题框一起走的坐标：框里画着的成员、贴在框旁的（不含卫星，它们跟原文派生）加主题自己的落点；未归类框 = 框里的节点 */
   const regionMembers = (topicId: string): GraphPositions => Object.fromEntries(
-    graph.nodes.filter(n => (n.id === topicId || assigned.get(n.id) === topicId) && !satelliteBooks.has(n.id) && positions[n.id]).map(n => [n.id, positions[n.id]]),
+    graph.nodes.filter(n => {
+      if (satelliteBooks.has(n.id) || !positions[n.id]) return false;
+      if (topicId === UNCLASSIFIED_ZONE) return orphans.has(n.id);
+      const p = placements.get(n.id);
+      return n.id === topicId || assigned.get(n.id) === topicId || (p?.kind === 'near' && p.topic === topicId);
+    }).map(n => [n.id, positions[n.id]]),
   );
   /** 按下：nodeId = 拖单个节点，regionId = 拖整块主题框（成员一起平移），都不传 = 平移画布 */
   const pointerDown = (event: ReactPointerEvent, nodeId?: string, regionId?: string) => {
@@ -750,7 +763,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     ...[...regions]
       .sort((a, b) => (Math.abs(a.rect.y - b.rect.y) < 1 ? 0 : a.rect.y - b.rect.y) || a.rect.x - b.rect.x)
       .map(({ node }) => ({ key: node.id, node, title: node.title, ids: graph.nodes.filter(n => assigned.get(n.id) === node.id).map(n => n.id) })),
-    ...(orphanZone ? [{ key: 'orphans', title: t('knowledgeMap.unsorted'), ids: [...orphans] }] : []),
+    ...(orphanZone ? [{ key: UNCLASSIFIED_ZONE, title: t('knowledgeMap.unsorted'), ids: [...orphans] }] : []),
   ];
   /** 远看网格：屏幕坐标、水平垂直居中；太高先等比缩，缩到下限仍装不下就靠 view.y 上下平移 */
   const farGrid = (() => {
@@ -787,11 +800,12 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const regionStroke = (id: string, outlined: boolean) => outlined ? INK[900] : hoverTopic === id ? INK[400] : REGION_STROKE;
   const focusedTopicNode = selectedTopic ? nodes.get(selectedTopic) : undefined;
   /** 选中主题时的面包屑：前一级回到整库 */
-  const breadcrumb = focusedTopicNode && !compact ? (
+  const breadcrumbTitle = focusedTopicNode?.title ?? (zoneSelected ? t('knowledgeMap.unsorted') : null);
+  const breadcrumb = breadcrumbTitle && !compact ? (
     <nav aria-label={t('knowledgeMap.breadcrumbLabel')} data-map-breadcrumb className="flex min-w-0 items-center gap-1 text-[13px]">
       <button type="button" className="shrink-0 rounded px-1 text-muted-foreground hover:bg-muted hover:text-foreground" onClick={exitFocus}>{t('knowledgeMap.title')}</button>
       <span aria-hidden="true" className="text-muted-foreground">›</span>
-      <span className="min-w-0 truncate font-semibold">{focusedTopicNode.title}</span>
+      <span className="min-w-0 truncate font-semibold">{breadcrumbTitle}</span>
     </nav>
   ) : null;
   const cancelFarClick = () => { if (farClickTimer.current) { clearTimeout(farClickTimer.current); farClickTimer.current = null; } };
@@ -799,20 +813,22 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const topicCard = ({ key, node, title, ids }: (typeof farCards)[number]) => {
     const cell = farGrid.cells.get(key)!;
     const topicId = node?.id;
-    const selected = !!topicId && selectedTopic === topicId;
-    const background = topicId ? inBackground(topicId) : !!activeEmphasis;
-    const stroke = !node ? INK[300] : selected ? INK[900] : hoverTopic === topicId ? INK[400] : REGION_STROKE;
+    /** 选中 / 取景用的 id：未归类卡片也能单击选中并取景，只是没有页面可双击打开 */
+    const zoneId = topicId ?? UNCLASSIFIED_ZONE;
+    const selected = node ? selectedTopic === topicId : zoneSelected;
+    const background = topicId ? inBackground(topicId) : !!activeEmphasis && !zoneSelected;
+    const stroke = selected ? INK[900] : hoverTopic === zoneId ? INK[400] : !node ? INK[300] : REGION_STROKE;
     return (
-      <g key={key} data-topic-card={topicId ?? 'orphans'} data-orphan-card={!node || undefined} data-focused={selected || undefined} data-background={background || undefined} transform={`translate(${cell.x} ${cell.y})`} opacity={background ? BACKGROUND_OPACITY : undefined} className={node ? 'cursor-pointer' : undefined}
-        onPointerDown={node ? e => pointerDown(e) : undefined}
-        onPointerEnter={node ? () => setHoverTopic(node.id) : undefined} onPointerLeave={node ? () => setHoverTopic(null) : undefined}
-        onClick={node ? e => {
+      <g key={key} data-topic-card={topicId ?? 'orphans'} data-orphan-card={!node || undefined} data-focused={selected || undefined} data-background={background || undefined} transform={`translate(${cell.x} ${cell.y})`} opacity={background ? BACKGROUND_OPACITY : undefined} className="cursor-pointer"
+        onPointerDown={e => pointerDown(e)}
+        onPointerEnter={() => setHoverTopic(zoneId)} onPointerLeave={() => setHoverTopic(null)}
+        onClick={e => {
           e.stopPropagation();
           if (performance.now() < suppressClickUntil.current) return;
-          selectTopic(node.id);
+          selectTopic(zoneId);
           cancelFarClick();
-          farClickTimer.current = setTimeout(() => { farClickTimer.current = null; frameTopic(node.id); }, FAR_CLICK_DELAY);
-        } : undefined}
+          farClickTimer.current = setTimeout(() => { farClickTimer.current = null; frameTopic(zoneId); }, FAR_CLICK_DELAY);
+        }}
         onDoubleClick={node ? e => { e.stopPropagation(); cancelFarClick(); open(node); } : undefined}>
         {/* design-token-exception: 主题卡片的自绘灰阶底与描边 */}
         <rect width={CARD_W} height={CARD_H} rx={10} fill={REGION_FILL} stroke={stroke} strokeWidth={1} vectorEffect="non-scaling-stroke" strokeDasharray={node ? undefined : '4 3'} />
@@ -922,9 +938,14 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
                         onClick={compact ? undefined : e => { e.stopPropagation(); if (performance.now() >= suppressClickUntil.current) selectTopic(node.id); }}
                         onDoubleClick={compact ? undefined : e => { e.stopPropagation(); open(node); }} />;
                     })}
-                    {orphanZone && <g data-orphan-zone pointerEvents="none">
-                      {/* design-token-exception: 未归类软区的虚线描边 */}
-                      <rect x={orphanZone.x} y={orphanZone.y} width={orphanZone.width} height={orphanZone.height} rx={orphanZone.rx} fill="none" stroke={INK[300]} strokeWidth={1} strokeDasharray="4 3" />
+                    {/* 未归类框和主题框一样：单击选中（其他淡成背景）、按住拖整块；没有页面，双击不打开 */}
+                    {orphanZone && <g data-orphan-zone data-focused={zoneSelected || undefined} opacity={activeEmphasis && !zoneSelected ? BACKGROUND_OPACITY : undefined}
+                      className={compact ? undefined : 'cursor-grab'} pointerEvents={compact ? 'none' : undefined}
+                      onPointerDown={e => pointerDown(e, undefined, UNCLASSIFIED_ZONE)}
+                      onPointerEnter={() => setHoverTopic(UNCLASSIFIED_ZONE)} onPointerLeave={() => setHoverTopic(null)}
+                      onClick={e => { e.stopPropagation(); if (performance.now() >= suppressClickUntil.current) selectTopic(UNCLASSIFIED_ZONE); }}>
+                      {/* design-token-exception: 未归类软区的虚线描边；透明底只为接住点击 */}
+                      <rect x={orphanZone.x} y={orphanZone.y} width={orphanZone.width} height={orphanZone.height} rx={orphanZone.rx} fill="transparent" stroke={zoneSelected ? INK[900] : hoverTopic === UNCLASSIFIED_ZONE ? INK[400] : INK[300]} strokeWidth={1} strokeDasharray="4 3" />
                       <text x={orphanZone.x + 16} y={orphanZone.y + 20} fontSize={12 * (labelScale ?? 1)} fontWeight={600} fill={INK[500]}>{t('knowledgeMap.unsorted')}</text>
                     </g>}
                     <g mask={`url(#${maskId})`}>

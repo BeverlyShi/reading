@@ -104,7 +104,8 @@
     "partialRead": "部分知识页读取失败，地图暂不完整，已保留原位置"
   },
   "storage": {
-    "invalidLayout": "地图位置数据格式错误"
+    "invalidLayout": "地图位置数据格式错误",
+    "invalidGroups": "地图归属数据格式错误"
   },
   "edges": {
     "parent": "「{{source}}」是「{{target}}」的父级",
