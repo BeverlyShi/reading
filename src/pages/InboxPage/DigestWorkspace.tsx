@@ -112,7 +112,8 @@ export function DigestWorkspace({ root, onOpenPage, onOpenItemPage, onOpenBook, 
   // 消费「开这条原文」的请求（出处角标、条目视图点一行）
   const request = useFeedTabRequestStore(s => s.request);
   useEffect(() => {
-    if (!request || !tabs.restored) return;
+    // 宽屏要等存下的标签恢复完再开，不然会被恢复盖掉；窄屏没有标签，直接走整页
+    if (!request || (enabled && !tabs.restored)) return;
     useFeedTabRequestStore.getState().clear(request.seq);
     if (enabled) openItem(request.itemId, request.background);
     else onOpenItemPage(request.itemId);
