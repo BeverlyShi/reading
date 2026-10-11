@@ -17,8 +17,8 @@
 
 import { asString, boolArg, clip, isoTime } from './args.js';
 import {
+  DIGEST_WORDING,
   DIGEST_WRITING_RULES,
-  EMPTY_DIGEST_TEXT,
   digestOutline,
   loadDigestWindow,
   localDate,
@@ -26,6 +26,7 @@ import {
 } from './digest.js';
 import { formatArg } from './format.js';
 import { matchByName, unmatchedMessage } from './fuzzy.js';
+import { pick } from './lang.js';
 import { toPlainText } from './plainText.js';
 import { paginateText, truncateList } from './truncate.js';
 import {
@@ -495,7 +496,8 @@ async function digestMaterial(
   const ignored = NON_DIGEST_ARGS.filter(name => args[name] !== undefined && args[name] !== '');
   const staleNote = await pullDueFeeds(deps);
   const date = localDate(now);
-  const [digests, feeds, folders, intro] = await Promise.all([
+  const [lang, digests, feeds, folders, intro] = await Promise.all([
+    deps.uiLanguage(),
     deps.listDigests(),
     deps.listFeeds(),
     deps.listFeedFolders(),
@@ -520,7 +522,7 @@ async function digestMaterial(
           .map(item => ({
             item: feedItemShortId(item.id),
             title: item.title,
-            feed: feedName.get(item.feedId) ?? '未知来源',
+            feed: feedName.get(item.feedId) ?? pick(lang, { zh: '未知来源', en: 'Unknown feed' }),
             ...(isoTime(item.publishedAt ?? undefined) ? { published_at: isoTime(item.publishedAt ?? undefined) } : {}),
             excerpt: excerptOf(item),
           })),
@@ -532,16 +534,36 @@ async function digestMaterial(
   const outline = previousText !== null && prev ? digestOutline(parseDigestFile(previousText, prev.date).body) : null;
 
   const notes: string[] = [];
-  if (today?.meta.editedByUser) notes.push('用户已编辑过今天的速递，不要再写，告诉用户今天的速递他已经改过了。');
-  if (items.length === 0) {
-    notes.push(`这次窗口里没有新的条目：只写一句「${EMPTY_DIGEST_TEXT}」交给 write_feed_digest。`);
-  } else if (kept.length < items.length) {
-    notes.push(`窗口里有 ${items.length} 条，按到达时间只给了最新的 ${DIGEST_ITEM_CAP} 条。`);
+  const say = (zh: string, en: string) => notes.push(pick(lang, { zh, en }));
+  const empty = DIGEST_WORDING[lang].emptyText;
+  if (today?.meta.editedByUser) {
+    say(
+      '用户已编辑过今天的速递，不要再写，告诉用户今天的速递他已经改过了。',
+      'The user has already edited today\'s briefing. Do not write it again; tell the user they have already edited today\'s briefing. ',
+    );
   }
-  if (ignored.length > 0) notes.push(`digest 档不看其它参数，这次忽略了：${ignored.join('、')}。`);
-  notes.push(
+  if (items.length === 0) {
+    say(
+      `这次窗口里没有新的条目：只写一句「${empty}」交给 write_feed_digest。`,
+      `There are no new items in this window: pass just the sentence "${empty}" to write_feed_digest. `,
+    );
+  } else if (kept.length < items.length) {
+    say(
+      `窗口里有 ${items.length} 条，按到达时间只给了最新的 ${DIGEST_ITEM_CAP} 条。`,
+      `The window has ${items.length} items; only the latest ${DIGEST_ITEM_CAP} by arrival time are included. `,
+    );
+  }
+  if (ignored.length > 0) {
+    say(
+      `digest 档不看其它参数，这次忽略了：${ignored.join('、')}。`,
+      `digest mode ignores other parameters; ignored this time: ${ignored.join(', ')}. `,
+    );
+  }
+  say(
     '照 rules 写好正文交给 write_feed_digest（不传 date 就是今天）。这一档不改任何条目的状态；'
     + '要细看某一篇，用 check_feeds 的 item 并传 mark_seen: false。',
+    'Write the body following rules and pass it to write_feed_digest (omit date for today). This mode does not change '
+    + 'any item\'s status; to read one item in full, call check_feeds with item and mark_seen: false.',
   );
 
   return {
@@ -549,15 +571,21 @@ async function digestMaterial(
     window: { start: new Date(window.start).toISOString(), end: new Date(window.end).toISOString() },
     item_count: kept.length,
     groups,
-    topic_intro: intro?.trim() || '还没有主题介绍文档（wiki 根的「主题介绍.md」），关联研究主题时只能凭主题名判断。',
+    topic_intro: intro?.trim() || pick(lang, {
+      zh: '还没有主题介绍文档（wiki 根的「主题介绍.md」），关联研究主题时只能凭主题名判断。',
+      en: 'There is no topic intro file yet (「主题介绍.md」 at the wiki root), so judge related research topics by their names alone.',
+    }),
     previous: outline && prev
       ? { date: prev.date, summary: outline.summary, sections: outline.sections }
-      : '这是第一份速递，没有上一份可对照。',
+      : pick(lang, {
+        zh: '这是第一份速递，没有上一份可对照。',
+        en: 'This is the first briefing; there is no previous one to compare with.',
+      }),
     today_exists: {
       exists: Boolean(today),
       edited_by_user: Boolean(today?.meta.editedByUser),
     },
-    rules: DIGEST_WRITING_RULES,
+    rules: DIGEST_WRITING_RULES[lang],
     ...(staleNote ? { data_note: staleNote } : {}),
     note: notes.join(''),
   };

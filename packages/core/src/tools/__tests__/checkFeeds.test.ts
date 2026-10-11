@@ -500,6 +500,23 @@ describe('check_feeds · 第 4 档（digest）', () => {
     const result = await checkFeeds({ digest: true, feed: 'Latent', item: 'aaaa' }, material()) as Material;
     expect(result.note).toMatch(/忽略了：feed、item/);
   });
+
+  it('英文界面：rules、note 与兜底文字都是英文，空窗口句是英文那句', async () => {
+    const result = await checkFeeds({ digest: true }, material({
+      uiLanguage: async () => 'en',
+      listDigests: async () => [],
+      readTopicIntro: async () => null,
+      latestFeedItemFetchedAt: async () => latest - 20 * HOUR,
+    })) as Material;
+    expect(result.rules).toHaveLength(10);
+    expect(result.rules.join('\n')).not.toMatch(/[\u4e00-\u9fff]/);
+    expect(result.rules.join('\n')).toMatch(/"Worth a look" and "Everything else"/);
+    expect(result.rules.join('\n')).toMatch(/\(covered by several feeds\), \(related to \[\[research topic\]\]\), \(not in your wiki yet\)/);
+    expect(result.note).toMatch(/pass just the sentence "No new updates today" to write_feed_digest/);
+    expect(result.note).not.toMatch(/[\u4e00-\u9fff]/);
+    expect(result.previous).toMatch(/first briefing/);
+    expect(result.topic_intro).toMatch(/no topic intro file yet/);
+  });
 });
 
 describe('parsePeriod', () => {

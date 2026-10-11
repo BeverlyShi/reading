@@ -122,4 +122,19 @@ describe('write_feed_digest', () => {
     expect(parseDigestFile(text, '2026-10-10').body).toBe('今天没有新的动态。\n');
     await expect(writeFeedDigest({ markdown: BODY }, d, NOW)).rejects.toThrow(/只能写一句/);
   });
+
+  it('英文界面：英文速递照写，报错是英文', async () => {
+    const d = writing({ uiLanguage: async () => 'en' });
+    const english = [
+      'Model launch leads today[[feed:aaaa1111]].',
+      '',
+      '## Worth a look',
+      '- A fresh follow-up[[feed:bbbb2222]] (not in your wiki yet)',
+    ].join('\n');
+    await writeFeedDigest({ markdown: english }, d, NOW);
+    const text = (d.writeDigest as ReturnType<typeof vi.fn>).mock.calls[0][1] as string;
+    expect(parseDigestFile(text, '2026-10-10').body).toContain('## Worth a look');
+    await expect(writeFeedDigest({ markdown: english.replace(' (not in your wiki yet)', '') }, d, NOW))
+      .rejects.toThrow(/is missing a reason/);
+  });
 });

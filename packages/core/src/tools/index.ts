@@ -5,6 +5,7 @@
  * 依赖（McpToolDeps）与几行胶水，工具语义只在这里写一遍。
  */
 export * from './types.js';
+export * from './lang.js';
 export * from './defs.js';
 export * from './args.js';
 export * from './pending.js';
@@ -25,7 +26,7 @@ export { writeFeedDigest } from './writeFeedDigest.js';
 export {
   DIGEST_DIR, digestRel, isDigestDate, localDate, parseDigestFile, serializeDigest,
   previousDigest, resolveDigestWindow, windowItems, loadDigestWindow, digestOutline, parentTopicsOf,
-  DIGEST_WRITING_RULES, type DigestWindow,
+  DIGEST_WRITING_RULES, DIGEST_WORDING, type DigestWindow, type DigestWording,
 } from './digest.js';
 export { checkDigest, feedRefsOf, digestVisibleLength, type DigestCheckContext } from './digestRules.js';
 export { manageFeeds } from './manageFeeds.js';

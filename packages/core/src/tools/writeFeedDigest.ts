@@ -51,7 +51,8 @@ export async function writeFeedDigest(
 
   const { window, items } = await loadDigestWindow(date, digests, deps, now);
   const refs = feedRefsOf(markdown);
-  const [folders, topics, summaries, matches] = await Promise.all([
+  const [lang, folders, topics, summaries, matches] = await Promise.all([
+    deps.uiLanguage(),
     deps.listFeedFolders(),
     deps.listResearchTopics(),
     deps.listTopicSummaries(),
@@ -66,6 +67,7 @@ export async function writeFeedDigest(
     feedMatches,
     window,
     windowItemIds: new Set(items.map(item => item.id)),
+    lang,
   });
 
   await deps.writeDigest(date, serializeDigest({

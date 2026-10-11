@@ -19,6 +19,7 @@ function localDeps(): McpToolDeps & { written: Array<[string, string]> } {
   const written: Array<[string, string]> = [];
   return {
     written,
+    uiLanguage: async () => 'zh',
     listBooks: async () => [],
     listTopics: async () => [],
     listIndexStatus: async () => [],

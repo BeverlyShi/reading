@@ -219,3 +219,60 @@ describe('checkDigest · 规则 8、9：长度与空窗口', () => {
     expect(message).toMatch(/有 2 处要改：\n1\. .*一级标题[\s\S]*\n2\. .*找不到条目/);
   });
 });
+
+const GOOD_EN = [
+  'Rates lead today: the Fed minutes lean hawkish[[feed:aaaa1111]], which differs from "美债长期利率判断".',
+  '',
+  '## ai科技',
+  'A new Claude model is out[[feed:bbbb2222]], relevant to [[ai 安全|safety]].',
+  '',
+  '## Worth a Look',
+  '- Chip export controls[[feed:cccc3333]] (related to [[美债]])',
+  '- New model evals[[feed:bbbb2222]] (covered by several feeds).',
+  '',
+  '## Everything else',
+  'A few minor updates.',
+].join('\n');
+
+describe('checkDigest · 英文速递', () => {
+  it('英文固定节、理由、冲突写法都认，规范化后固定节摆成原文、冲突补成链接', () => {
+    expect(check(GOOD_EN)).toBe([
+      'Rates lead today: the Fed minutes lean hawkish[[feed:aaaa1111-0000-full]], which differs from "[[美债长期利率判断]]".',
+      '',
+      '## AI科技',
+      'A new Claude model is out[[feed:bbbb2222-0000-full]], relevant to [[AI 安全|safety]].',
+      '',
+      '## Worth a look',
+      '- Chip export controls[[feed:cccc3333-0000-full]] (related to [[美债]])',
+      '- New model evals[[feed:bbbb2222-0000-full]] (covered by several feeds).',
+      '',
+      '## Everything else',
+      'A few minor updates.',
+    ].join('\n'));
+  });
+
+  it('中文界面下英文速递也过得了，英文界面下中文速递也过得了', () => {
+    expect(() => check(GOOD_EN, { lang: 'zh' })).not.toThrow();
+    expect(() => check(GOOD, { lang: 'en' })).not.toThrow();
+  });
+
+  it('英文界面报错是英文：缺理由、其余写成列表、冲突指不到总结', () => {
+    const en = { lang: 'en' as const };
+    expect(problemOf(GOOD_EN.replace(' (covered by several feeds)', ''), en))
+      .toMatch(/"Worth a Look" item 2 \(line 8 .*\) is missing a reason\. .*\(not in your wiki yet\)/);
+    expect(problemOf(GOOD_EN.replace('A few minor updates.', '- one\n- two'), en))
+      .toMatch(/"Everything else" must be a single paragraph/);
+    expect(problemOf(GOOD_EN.replace('美债长期利率判断', '游离的总结'), en))
+      .toMatch(/"游离的总结" is not a topic summary under any research topic/);
+    expect(problemOf(GOOD_EN.replace('A few minor updates.', '- one\n- two'), en))
+      .toMatch(/^The briefing was not written; 1 problem\(s\) to fix:/);
+  });
+
+  it('空窗口认英文那句（不分大小写），英文界面报错给英文那句', () => {
+    const empty = { windowItemIds: new Set<string>() };
+    expect(check('No new updates today.', empty)).toBe('No new updates today.');
+    expect(check('no new updates today', empty)).toBe('no new updates today');
+    expect(problemOf('## AI\nNothing', { ...empty, lang: 'en' }))
+      .toMatch(/must be just the sentence "No new updates today"/);
+  });
+});

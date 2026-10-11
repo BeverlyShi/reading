@@ -76,7 +76,7 @@ signal 监听器在返回 Response 时就移除了，此后的 SSE 读取不感�
 | 翻译/定位 | `translationService.ts`（翻译 + Key 兼容封装，**仍存活**）、`citationLocator.ts`（引用→句级 CFI，BEV-155；逐字校验门 BEV-304：验真 + 信任分档） |
 | 工具 | `httpClient.ts`、`aiHttp.ts`（AI 请求重试/超时，BEV-298）、`apiKeyStore.ts`（Key 统一存取，BEV-298）、`jsonParse.ts`（LLM JSON 容错）、`env.ts`（isTauri）、`readingStatsService.ts`、`lightweightAiService.ts` |
 
-## MCP 对外工具（工具面 V2，共 6 件）
+## MCP 对外工具（工具面 V2，共 7 件）
 
 **按 app 的 tab 切，不按数据表切**：一件工具吃掉一条完整工作流，多档/多动作靠参数区分。
 
