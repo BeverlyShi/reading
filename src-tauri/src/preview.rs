@@ -43,11 +43,11 @@ fn run_git(args: &[&str], cwd: &Path) -> Result<String, String> {
         .args(args)
         .current_dir(cwd)
         .output()
-        .map_err(|e| format!("git 调用失败: {e}"))?;
+        .map_err(|e| tr!("git 调用失败: {e}", "Failed to run git: {e}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(if stderr.is_empty() {
-            format!("git {} 失败", args.join(" "))
+            tr!("git {} 失败", "git {} failed", args.join(" "))
         } else {
             stderr
         });
@@ -57,7 +57,7 @@ fn run_git(args: &[&str], cwd: &Path) -> Result<String, String> {
 
 /// 运行时解析当前进程所在的 git 工作树根目录。
 fn worktree_toplevel() -> Result<PathBuf, String> {
-    let cwd = std::env::current_dir().map_err(|e| format!("读取当前目录失败: {e}"))?;
+    let cwd = std::env::current_dir().map_err(|e| tr!("读取当前目录失败: {e}", "Failed to read current directory: {e}"))?;
     let toplevel = run_git(&["rev-parse", "--show-toplevel"], &cwd)?;
     Ok(PathBuf::from(toplevel))
 }
@@ -124,17 +124,18 @@ pub fn preview_git_state() -> Result<PreviewGitState, String> {
 pub fn preview_switch(branch: String) -> Result<SwitchResult, String> {
     let toplevel = worktree_toplevel()?;
     if !is_preview_env(&toplevel) {
-        return Err("当前不是预览 worktree，禁止切换".to_string());
+        return Err(tr!("当前不是预览 worktree，禁止切换", "Not in the preview worktree; switching is not allowed"));
     }
     if !is_valid_branch_name(&branch) {
-        return Err(format!("非法分支名: {branch}"));
+        return Err(tr!("非法分支名: {branch}", "Invalid branch name: {branch}"));
     }
 
     let status = run_git(&["status", "--porcelain"], &toplevel)?;
     if !status.is_empty() {
         let preview = status.lines().take(5).collect::<Vec<_>>().join("\n");
-        return Err(format!(
-            "_preview 有未提交改动，请先去终端处理后再切换：\n{preview}"
+        return Err(tr!(
+            "_preview 有未提交改动，请先去终端处理后再切换：\n{preview}",
+            "_preview has uncommitted changes. Resolve them in a terminal before switching:\n{preview}"
         ));
     }
 
@@ -143,10 +144,10 @@ pub fn preview_switch(branch: String) -> Result<SwitchResult, String> {
         .args(["show-ref", "--verify", "-q", &ref_name])
         .current_dir(&toplevel)
         .status()
-        .map_err(|e| format!("git 调用失败: {e}"))?
+        .map_err(|e| tr!("git 调用失败: {e}", "Failed to run git: {e}"))?
         .success();
     if !exists {
-        return Err(format!("分支不存在: {branch}"));
+        return Err(tr!("分支不存在: {branch}", "Branch not found: {branch}"));
     }
 
     let old_sha = run_git(&["rev-parse", "HEAD"], &toplevel)?;
@@ -158,11 +159,11 @@ pub fn preview_switch(branch: String) -> Result<SwitchResult, String> {
         .args(["diff", "--quiet", &old_sha, &new_sha_full, "--", "src-tauri/"])
         .current_dir(&toplevel)
         .status()
-        .map_err(|e| format!("git diff 调用失败: {e}"))?;
+        .map_err(|e| tr!("git diff 调用失败: {e}", "Failed to run git diff: {e}"))?;
     let rust_changed = match diff_status.code() {
         Some(0) => false,
         Some(1) => true,
-        _ => return Err("检测 src-tauri/ 是否变更失败".to_string()),
+        _ => return Err(tr!("检测 src-tauri/ 是否变更失败", "Failed to check whether src-tauri/ changed")),
     };
 
     Ok(SwitchResult { rust_changed, new_sha })

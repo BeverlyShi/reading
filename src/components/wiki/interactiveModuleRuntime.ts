@@ -1,5 +1,5 @@
 import { MODULE_HTML_LIMIT, type ModuleState, type ModuleTexts } from '@/services/wiki/interactiveModule';
-import i18n from '@/i18n';
+import i18n, { currentUiLanguage } from '@/i18n';
 import bridgeUrl from './interactiveModuleBridge.js?url&no-inline';
 
 export const MODULE_CHANNEL = 'reading-module-v1';
@@ -55,6 +55,7 @@ export function createModuleRuntime(html: string, token: string, initialState: M
     boot.dataset.token = token;
     boot.dataset.state = JSON.stringify(initialState);
     boot.dataset.texts = JSON.stringify(texts);
+    boot.dataset.lang = currentUiLanguage();
     doc.head.prepend(charset, policy, style, boot);
     if (reactModule) {
       const library = doc.createElement('script');

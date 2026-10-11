@@ -425,8 +425,9 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
       const createdTitles = new Set(createdRels.map(titleOf));
       const moved = new Set(picked.filter(group => createdTitles.has(legacyGroupTitle(group.name))).flatMap(group => group.bookIds));
       const after = before.filter(book => !moved.has(book.id)).length;
-      const migratedMessage = i18n.t('topics:home.migrated', { count: createdRels.length, before: before.length, after })
-        + (skipped ? i18n.t('topics:home.migratedSkipped', { count: skipped }) : '');
+      const migratedMessage = skipped
+        ? i18n.t('topics:home.migratedWithSkipped', { count: createdRels.length, before: before.length, after, skipped })
+        : i18n.t('topics:home.migrated', { count: createdRels.length, before: before.length, after });
       toast(migratedMessage, {
         action: {
           label: i18n.t('topics:undo'),

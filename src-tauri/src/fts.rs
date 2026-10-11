@@ -29,7 +29,7 @@ fn jieba() -> &'static Jieba {
 /// 保守策略：认不出的形态（英文注释、无该前缀的其他旧数据）一律原样返回，不强行处理，
 /// 避免把本应保留的内容误剥掉。
 pub fn strip_book_title_prefix(text: &str) -> &str {
-    const PREFIX: &str = "本段出自《";
+    const PREFIX: &str = "本段出自《"; // i18n-exception: 匹配前端写进数据库的中文上下文前缀，是数据
     if let Some(rest) = text.strip_prefix(PREFIX) {
         if let Some(idx) = rest.find('》') {
             return &rest[idx + '》'.len_utf8()..];

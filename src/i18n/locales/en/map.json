@@ -100,6 +100,8 @@
     "computeFailed": "Couldn't calculate the map layout. Try again."
   },
   "relationMap": {
+    "missingBookTitle": "Book no longer available ({{id}})",
+    "missingBookSummary": "This book is no longer in your library. Its source links are kept.",
     "booksFailed": "Couldn't read book details. Reopen the map to try again.",
     "partialRead": "Some wiki pages couldn't be read, so the map is incomplete. Existing positions are kept."
   },

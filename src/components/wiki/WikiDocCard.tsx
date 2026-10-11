@@ -28,7 +28,7 @@ import { formatMonthDayFromMs, type WikiNameIndex } from '@/services/wiki/pageVi
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { booksUsingKnowledge, topicsUsingKnowledge } from '@/services/topics/knowledgeUsage';
 import { outputTopicRels } from '@/services/topics/topicStats';
-import { UNTITLED_OUTPUT } from '@/services/topics/createOutput';
+import { untitledOutputName } from '@/services/topics/createOutput';
 import { useBookStore } from '@/stores/bookStore';
 import { cn } from '@/lib/utils';
 import { flashElement, truncateTitle } from '@/components/topics/topicVisuals';
@@ -262,7 +262,7 @@ export function WikiDocCard({
                 ref={titleRef}
                 aria-label={t('docCard.summaryTitle')}
                 value={titleDraft ?? page.title}
-                placeholder={UNTITLED_OUTPUT}
+                placeholder={untitledOutputName()}
                 disabled={titleBusy}
                 readOnly={!titleWritable}
                 spellCheck={false}

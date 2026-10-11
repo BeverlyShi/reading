@@ -2,6 +2,7 @@
   "loadFailed": "Failed to load: {{error}}",
   "youtube": {
     "openOnYouTube": "open it on YouTube",
+    "openOnYouTubeStandalone": "Open on YouTube",
     "sectionLabel": "YouTube video",
     "embedBlocked": "The uploader doesn't allow this video to play on other sites",
     "loadFailed": "The player failed to load. You can still read the text.",

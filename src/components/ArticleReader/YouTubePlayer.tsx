@@ -39,7 +39,8 @@ export function YouTubePlayer({ videoId }: { videoId: string }) {
     return () => { cancelled = true; };
   }, [videoId]);
 
-  const openOnYouTube = (
+  /** 句中用小写（en：…you can open it on YouTube.），单独成行用首字母大写的 Open on YouTube */
+  const openOnYouTubeLink = (label: string) => (
     <a
       href={watchUrl}
       target="_blank"
@@ -51,7 +52,7 @@ export function YouTubePlayer({ videoId }: { videoId: string }) {
           void openUrl(watchUrl).catch(() => setError(true));
         }
       }}
-    >{t('youtube.openOnYouTube')}</a>
+    >{label}</a>
   );
 
   return (
@@ -59,7 +60,7 @@ export function YouTubePlayer({ videoId }: { videoId: string }) {
       {blocked ? (
         <div role="status" className="rounded-lg bg-muted p-4 text-[13px] text-muted-foreground">
           <p>{t('youtube.embedBlocked')}</p>
-          <p className="mt-2">{openOnYouTube}</p>
+          <p className="mt-2">{openOnYouTubeLink(t('youtube.openOnYouTubeStandalone'))}</p>
         </div>
       ) : error ? (
         <p role="status" className="rounded-lg bg-muted p-4 text-[13px] text-muted-foreground">
@@ -81,7 +82,7 @@ export function YouTubePlayer({ videoId }: { videoId: string }) {
       )}
       {!blocked && (
         <p className="mt-2 text-[11px] text-muted-foreground">
-          {t('youtube.networkHintBefore')}<span className="ml-1">{openOnYouTube}</span>{t('youtube.networkHintAfter')}
+          {t('youtube.networkHintBefore')}<span className="ml-1">{openOnYouTubeLink(t('youtube.openOnYouTube'))}</span>{t('youtube.networkHintAfter')}
         </p>
       )}
     </section>

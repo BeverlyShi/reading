@@ -1,11 +1,29 @@
 import { useEffect, useMemo, useState } from 'react';
 import { getBookDigests } from '@/services/bookService';
 import { buildRelationMap, relationMapBookIds } from '@/services/wiki/relationMap';
+import type { RelationMap } from '@/services/wiki/relationMapTypes';
 import type { WikiIndex } from '@/services/wiki/wikiIndex';
 import { useBookStore } from '@/stores/bookStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import i18n from '@/i18n';
+
+/**
+ * 书库里已没有的书：relationMap 给的标题与说明是存储 / MCP 共用的中文口径，界面上换成当前语言的显示名。
+ */
+export function localizeMissingBooks(graph: RelationMap): RelationMap {
+  if (!graph.nodes.some(node => node.type === 'book' && !node.available)) return graph;
+  return {
+    ...graph,
+    nodes: graph.nodes.map(node => node.type === 'book' && !node.available
+      ? {
+          ...node,
+          title: i18n.t('map:relationMap.missingBookTitle', { id: node.bookId ?? '' }),
+          summary: i18n.t('map:relationMap.missingBookSummary'),
+        }
+      : node),
+  };
+}
 
 /** 原书批量读取与索引完整性：读不到不能被当成用户删除了内容。 */
 export function useRelationMap(index: WikiIndex) {
@@ -35,7 +53,7 @@ export function useRelationMap(index: WikiIndex) {
   const graph = useMemo(() => root && indexedRoot !== root
     ? { nodes: [], edges: [] }
     // 书名读完了才把书库里已删掉的原文从图上拿掉（读的过程中所有书都像「不可用」）
-    : buildRelationMap(index, books.key === key ? books.values : [], { dropMissingBooks: books.key === key && !books.error }),
+    : localizeMissingBooks(buildRelationMap(index, books.key === key ? books.values : [], { dropMissingBooks: books.key === key && !books.error })),
   [index, books, key, root, indexedRoot]);
   const error = indexError || (index.readFailures.length > 0 ? i18n.t('map:relationMap.partialRead') : null)
     || (books.key === key ? books.error : null);

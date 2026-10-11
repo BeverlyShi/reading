@@ -433,7 +433,7 @@ export const productionMcpToolDeps: McpToolDeps = {
       const book = (await (await import('./bookService')).getAllBooks()).find(item => item.id === bookId);
       rel = await knowledge.createLegacySourcePage(root, {
         bookId: bookId ?? '',
-        bookTitle: book?.title ?? knowledge.UNTITLED_BOOK_PAGE,
+        bookTitle: book?.title ?? knowledge.untitledBookPageName(),
         takenTitles: taken.titles,
         attribution: 'none',
       });

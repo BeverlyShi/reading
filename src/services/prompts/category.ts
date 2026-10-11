@@ -3,7 +3,12 @@
  */
 
 // BEV-189：四条硬规则——先识别后比对、语义近必复用原始名、无关才新建、无法识别返回 null
-export function buildPrompt(existingTopics: string[], seedText: string): { system: string; user: string } {
+// lang：界面语言。主题名与摘要会显示给用户，英文界面下要求新建主题名与摘要用英文。
+export function buildPrompt(
+  existingTopics: string[],
+  seedText: string,
+  lang: 'zh' | 'en' = 'zh',
+): { system: string; user: string } {
   const topicLine = existingTopics.length > 0
     ? `现有主题列表：${JSON.stringify(existingTopics)}`
     : '现有主题列表：（空）';
@@ -30,8 +35,17 @@ export function buildPrompt(existingTopics: string[], seedText: string): { syste
       '',
       `待分类书籍：\n${seedText}`,
       '',
+      ...(lang === 'en'
+        ? [
+            '输出语言：用户界面是英文。coreTopic、新建的 topic（isNew = true）与 summary 一律用英文书写；复用现有主题时 topic 仍一字不差照抄原名，不要翻译。',
+            'Output language: English. Write coreTopic, any newly created topic name, and summary in English; when reusing an existing topic, copy its original name exactly without translating.',
+            '',
+          ]
+        : []),
       '严格按 JSON 输出：',
-      '{"coreTopic": "你独立识别的主题", "topic": "最终主题名", "summary": "1-2句中文摘要", "isNew": true|false}',
+      lang === 'en'
+        ? '{"coreTopic": "你独立识别的主题（英文）", "topic": "最终主题名", "summary": "1-2 sentence English summary", "isNew": true|false}'
+        : '{"coreTopic": "你独立识别的主题", "topic": "最终主题名", "summary": "1-2句中文摘要", "isNew": true|false}',
       '（无法识别时：{"coreTopic": null, "topic": null, "summary": "说明原因", "isNew": false}）',
     ].join('\n'),
   };

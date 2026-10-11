@@ -17,8 +17,9 @@ fn player_html(id: &str) -> Option<String> {
     if !valid_video_id(id) {
         return None;
     }
+    let frame_title = if crate::ui_lang::is_en() { "YouTube video" } else { "YouTube 视频" };
     Some(format!(
-        r#"<!doctype html><html><head><meta charset="utf-8"><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="viewport" content="width=device-width,initial-scale=1"><title>YouTube</title><style>html,body,iframe{{margin:0;width:100%;height:100%;border:0;overflow:hidden;background:#000}}</style></head><body><iframe title="YouTube 视频" src="https://www.youtube.com/embed/{id}" referrerpolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></body></html>"#
+        r#"<!doctype html><html><head><meta charset="utf-8"><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="viewport" content="width=device-width,initial-scale=1"><title>YouTube</title><style>html,body,iframe{{margin:0;width:100%;height:100%;border:0;overflow:hidden;background:#000}}</style></head><body><iframe title="{frame_title}" src="https://www.youtube.com/embed/{id}" referrerpolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></body></html>"#
     ))
 }
 
@@ -53,7 +54,7 @@ fn embeddable_from_status(status: u16) -> Option<bool> {
 #[tauri::command]
 pub async fn check_youtube_embeddable(video_id: String) -> Result<bool, String> {
     if !valid_video_id(&video_id) {
-        return Err(format!("不合法的视频 id: {video_id}"));
+        return Err(tr!("不合法的视频 id: {video_id}", "Invalid video ID: {video_id}"));
     }
     let url = format!(
         "https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v={video_id}&format=json"
@@ -61,14 +62,14 @@ pub async fn check_youtube_embeddable(video_id: String) -> Result<bool, String> 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(EMBED_CHECK_TIMEOUT_SECS))
         .build()
-        .map_err(|e| format!("建请求失败: {e}"))?;
+        .map_err(|e| tr!("建请求失败: {e}", "Failed to build request: {e}"))?;
     let response = client
         .get(&url)
         .send()
         .await
-        .map_err(|e| format!("探测嵌入权限失败: {e}"))?;
+        .map_err(|e| tr!("探测嵌入权限失败: {e}", "Failed to check embed permission: {e}"))?;
     let status = response.status().as_u16();
-    embeddable_from_status(status).ok_or_else(|| format!("探测嵌入权限返回 {status}"))
+    embeddable_from_status(status).ok_or_else(|| tr!("探测嵌入权限返回 {status}", "Embed permission check returned {status}"))
 }
 
 #[cfg(test)]
