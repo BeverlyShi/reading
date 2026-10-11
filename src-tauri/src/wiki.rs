@@ -39,11 +39,12 @@ pub struct WikiImageData {
 
 /// 骨架里的固定页与五个分类目录（播种幂等：已存在的一概不覆盖）。
 /// 索引与总览由应用即时计算，不再落成文件；分析写进问题页，不再有 analyses/。
-/// CLAUDE.md 是这个 wiki 的规范层，写给未来操作该目录的 agent 看。
+/// CLAUDE.md 是这个 wiki 的规范层，写给未来操作该目录的 agent 看；英文界面播种时写英文版。
 const SEED_FILES: &[(&str, &str)] = &[("CLAUDE.md", SEED_CLAUDE)];
+const SEED_FILES_EN: &[(&str, &str)] = &[("CLAUDE.md", SEED_CLAUDE_EN)];
 const SEED_DIRS: &[&str] = &["questions", "sources", "excerpts", "concepts", "entities"];
 
-// i18n-exception: 写进用户 wiki 的规范文件正文（给 agent 读的数据），中英版本批 4 处理
+// i18n-exception: 写进用户 wiki 的规范文件正文（给 agent 读的数据）；英文界面写 SEED_CLAUDE_EN
 const SEED_CLAUDE: &str = r##"# Wiki 维护规范（schema 层）
 
 本目录是「问题导向知识库」。你（agent）是主要写入者，人负责审查。规范随实践演进——发现不合用时，与用户确认后直接修订本文件。
@@ -161,6 +162,128 @@ relations:
 - 直接写文件即可，应用会感知变化并让用户审查。
 - 不改 raw；引用原文标注出处，不整段复制。
 - 宁可留下未解答问题，不编造回答。
+"##;
+
+/// 英文界面下新建 wiki 时写入的规范文件：SEED_CLAUDE 的逐条对应译本。
+/// 文件 / 目录名、frontmatter 字段名与 status 取值、容器块与链接语法、MCP 工具名与参数名保持原样。
+const SEED_CLAUDE_EN: &str = r##"# Wiki Maintenance Guide (schema layer)
+
+This folder is a question-oriented knowledge base. You (the agent) are the main writer; the human reviews. This guide evolves with practice — when something doesn't work, confirm with the user and then edit this file directly.
+
+## Three layers
+
+- **raw material**: the app's library (sqlite). Read-only and immutable. Every conclusion must be traceable back to the original for checking.
+- **wiki knowledge**: the Markdown pages and native TipTap topic documents in this folder. Both the user and the agent can edit them.
+- **schema**: this file.
+
+The learning loop: unanswered question → decide what to read → read → file it into the wiki → update the question's status → new unanswered questions. **The list of unanswered questions is one of this wiki's outputs** — better to leave a question open than to force an answer.
+
+## Folder conventions (the folder determines the page type; there is no type field)
+
+- `questions/` question pages: the body holds only the "current answer" — the conclusion compiled from multiple sources, rewritten again and again as new material arrives. All question pages sit flat in this folder; hierarchy goes only into the frontmatter `relations`, never into subfolders.
+- `sources/` source pages: a summary of one piece of material (book / article / podcast) — which questions it answers, its key content, where it contradicts existing pages, and the questions it raises but doesn't answer. Written once and then final; not rewritten as new material arrives.
+- `excerpts/` excerpt pages: one page per source. Passages the user highlighted in the reader are appended in chronological order (when there is a translation, it follows as a separate paragraph starting with `译：`). Each original-text paragraph looks like `<original text> [[book:<id>?pos=…]] ^<block id>`: the alias-free book link at the end of the paragraph is the citation that jumps back to the position in the original (transcripts without a position use `[[book:<id>]]`); the block id sits at the end of the line and can be referenced from other pages. The page header is the same as a source page; `book_id` is required. `译：` is a fixed data prefix the app writes and parses (it means "Translation:") — keep it exactly as is, never translate or change it. When filing material you may read these pages as raw excerpts, but don't reorder or delete entries on the user's behalf.
+- `concepts/` concept pages: what each source says about the concept and where they disagree (not a single definition).
+- `entities/` entity pages: what your material says about the entity (not an encyclopedia entry).
+- `CLAUDE.md` this file.
+
+There is no `analyses/`, `index.md`, `overview.md`, or `log.md` — analysis goes into the body of question pages; the index, overview, and timeline are computed by the app on the fly.
+
+**The file name is the page's identity**: links and relations only recognize the file name (no folder, no extension), so file names must be unique across the whole wiki — no duplicates even across folders. A file name should be understandable on its own (a question page uses the question itself as its file name).
+
+## Frontmatter rules (the app's parser reads these exactly — follow them)
+
+All pages:
+
+```yaml
+---
+status: 未解答            # question pages only, required: 未解答 / 部分回答 / 已回答 (fixed values, see below)
+created_at: 2026-08-30    # creation date
+merged_from: []           # only after a merge: file names of the pages that were absorbed
+relations:
+  parent: []
+  children: []
+  related: []
+  depends_on: []
+  conflicts_with: []
+---
+```
+
+- **status values are fixed machine values parsed by the app — copy them character for character, in Chinese**: `未解答` = unanswered, `部分回答` = partially answered, `已回答` = answered. Never write English values like `answered`; anything else is silently treated as `未解答`.
+- **How to judge status**: no current answer yet = `未解答`; there is an answer, but known aspects of the question aren't covered or there is an unresolved contradiction = `部分回答`; the answer covers the question itself = `已回答`. Re-judge status every time you rewrite the body; don't let it lag behind the content.
+- **relations values = the target page's file name** (no folder, no `.md`), resolved the same way as `[[links]]`. Full paths or extensions are tolerated by the parser, but don't rely on that.
+- **conflicts_with drives the conflict banner**: the app automatically shows an "unresolved conflicts with other pages" banner at the top of the body, and its data comes entirely from this field (declared by either side, it applies both ways). When sources disagree, add the other page to conflicts_with and describe the disagreement faithfully in the body without settling it yourself; don't hand-craft a banner in the body. Once the conflict is resolved, remember to remove that relation.
+- The parser silently falls back to defaults for any field it can't understand (e.g. an invalid status becomes `未解答`) and never reports an error — so nobody will tell you when you get it wrong. Follow the template.
+
+Source pages have one additional required field: `book_id: <id of the corresponding book in the app's library>` — it is the only link between a book and its source page; without it, both "view summary" and "go to source" break in the app. This id is the app library's internal id (not the title). Look it up with the MCP tool `browse_topics` (pass `topic` to see a topic's details; with `format: detailed` every source comes with a short ID), or get it from the ⋯ menu on the book card in the app's library via "Copy ID".
+
+Concept and entity pages have one optional field: `book_ids` (a block list, one `  - <book id>` per line, again the book ids from the app's library) — it means the page is attached to those sources, and the app lists it under those sources and the topics they belong to. It is written automatically when the user creates or attaches a concept / entity under a source in the app; keep it when filing and don't delete it. When creating a new concept / entity page you may also fill it in based on the material.
+
+Don't write raised_by / closed_by / type or similar fields.
+
+## Writing question pages
+
+- The native topic file is `questions/<title>.tiptap.json`, structured as `{"format":"reading-topic","version":1,"head":"full YAML header (including the --- fences and whitespace)","doc":{"type":"doc","content":[]}}`. `doc` stores TipTap nodes, attributes, and marks; when updating, preserve any structure you didn't change.
+- A `.md` file with the same name is only a backup from migrating old documents; when the native JSON exists the app reads and writes only the JSON — **don't edit the backup**. Page links still use the original `.md` path or the title without extension. Old topics that don't have JSON yet can still be read from Markdown.
+- To create a new topic, create the JSON above directly: metadata goes into `head`, and the body goes into `doc` using nodes supported by the app's schema. There is currently no MCP tool for native documents; the app picks up external file changes when it regains focus.
+- The body holds only the "current answer": the conclusion compiled from multiple sources. **Don't write list sections like "Supporting sources" or "Related pages"** — tracing is handled by the graph (the app draws it automatically from relations and body links), and list sections only drift out of sync with it.
+- **Parent pages hold only conclusions; the reasoning goes into child pages.** The body must keep `[[links]]` to the child pages (this is the only way readers can jump to the reasoning); the parent/child relationship also goes into relations' parent / children.
+- Relations other than parent/child (related / depends_on / conflicts_with) go only into the frontmatter, not listed in the body.
+- When questions are merged: the absorbing page records the absorbed page's file name in merged_from. This history can't be reconstructed — never lose it.
+
+## Formatting (supported in the app's reading view; write it directly in the body)
+
+- Title: the page name (file name without extension) is the title and is shown in the page header; **don't write a level-1 heading `# `** in the body — start at level 2 `##`.
+- Math: inline `$E=mc^2$`, block `$$ ... $$`.
+- Four kinds of container blocks, wrapped in `:::`, nestable (the outer one gets one more colon):
+
+```
+::::grid{cols=2}      # columns: cols defaults to 2, max 4; collapses to one column on narrow screens
+:::card               # card: border with rounded corners
+**Key point** [[Some Book]]
+:::
+:::note               # note block: light background + left border
+Something to double-check
+:::
+::::
+
+:::excerpt            # excerpt: quotation style, for verbatim quotes
+"A passage from the original"
+:::
+```
+
+- Image files must live inside this wiki folder (`assets/` under the root is recommended): reference them in the body with `![caption](/assets/xxx.png)` (root-relative) or a page-relative path. png/jpg/gif/webp/svg are supported, up to 10MB each. Absolute paths outside the wiki folder aren't supported and won't display.
+
+## Links (the graph's data contract)
+
+Pages always link to each other with `[[file name]]` (no folder, no extension; `[[file name|display text]]` also works). The graph is drawn entirely from body links and relations — if you don't leave links, the graph is empty, and missing edges leave no trace, so nobody will notice. That's why the four rules below are **hard rules**, not suggestions:
+
+1. **Question page → sources**: key claims in the current answer must link to the source pages that support them.
+2. **Question page → concepts/entities**: when the body mentions the name of an existing concept or entity page, use a `[[link]]`, not plain text.
+3. **Concept/entity page → sources**: every "what source X says" statement must carry a `[[link]]` to that source page.
+4. **Source page → original**: `book_id` in the frontmatter is required (see the frontmatter section) — it is the only data source for the "source → original" edge in the graph.
+
+Together, these four rules keep the chain "original → source summary → question → concept" fully visible in every page's local graph. Each time you finish writing or editing a page, check that all the links it should have are there.
+
+## Filing workflow
+
+1. Read the material (get the original from the app's library, all through one tool, `browse_topics`: with no arguments it lists all topics; pass `topic` to see the sources and pages in that topic; pass `book` to read that source's original text — for long texts, page through with `offset` / `max_chars` until you've read it all; pass `query` to search the whole library by keyword).
+2. Write/update the `sources/` source page (including book_id).
+3. Update the "current answer" of the matching question pages and re-judge status; when sources disagree, record the other page in conflicts_with and describe the disagreement in the body without settling it yourself.
+4. Update the concept/entity pages involved.
+5. When a new unanswered question comes up, create a new question page (`status: 未解答`).
+
+## Review-friendly (the human reviews your changes one by one)
+
+- For every rewrite of a question / concept / entity page, the app diffs the changes **block by block** (native topics by top-level TipTap node), and the user chooses "Keep / Revert" for each. So: only touch the paragraphs you're changing — **don't reorder or rewrite unchanged paragraphs along the way**. That creates a screen full of meaningless annotations that bury the real changes.
+- Source pages aren't reviewed: written once and final; don't go back and edit them afterward (if a factual error needs fixing, tell the user first).
+- **Don't rewrite a change the user reverted in the same way** — a revert is a rejection; next time you meet the same material, write it differently or ask first.
+
+## Ground rules
+
+- Just write the files directly; the app detects the changes and lets the user review them.
+- Don't modify raw material; cite the original with its source, and don't copy whole passages.
+- Better to leave a question unanswered than to make up an answer.
 "##;
 
 /// 列树深度上限：wiki 只有「根 + 分类目录 + 少量子层」的形状，兜住误选到家目录时的失控递归。
@@ -339,10 +462,12 @@ fn git_commit(root: &Path, message: &str) {
 // ── 命令 ──────────────────────────────────────────────────────────────────
 
 /// 幂等播种骨架：缺什么补什么，已存在的文件一个字节都不动。末尾提交一次。
+/// `lang` 只决定缺失时补写哪一版规范文件："en" 写英文版，其余或缺省写中文版。
 #[tauri::command]
-pub fn wiki_seed(root: String) -> Result<(), String> {
+pub fn wiki_seed(root: String, lang: Option<String>) -> Result<(), String> {
     let root_c = canonical_root(&root)?;
-    for (name, body) in SEED_FILES {
+    let files = if lang.as_deref() == Some("en") { SEED_FILES_EN } else { SEED_FILES };
+    for (name, body) in files {
         let path = root_c.join(name);
         if !path.exists() {
             fs::write(&path, body).map_err(|e| tr!("写入 {name} 失败: {e}", "Failed to write {name}: {e}"))?;
@@ -768,5 +893,39 @@ mod tests {
         assert!(wiki_read_image(r.clone(), "assets/dir.png".into()).is_err());
         assert!(wiki_read_image(r, "assets/missing.png".into()).is_err());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn seed_picks_claude_md_by_lang_and_never_overwrites() {
+        let (en_root, en) = topic_root();
+        wiki_seed(en.clone(), Some("en".into())).unwrap();
+        assert_eq!(fs::read_to_string(en_root.join("CLAUDE.md")).unwrap(), SEED_CLAUDE_EN);
+        assert!(en_root.join("sources/.gitkeep").exists());
+        // 已存在的规范文件换语言补播也不覆盖
+        wiki_seed(en.clone(), None).unwrap();
+        assert_eq!(fs::read_to_string(en_root.join("CLAUDE.md")).unwrap(), SEED_CLAUDE_EN);
+        let _ = fs::remove_dir_all(&en_root);
+
+        let (zh_root, zh) = topic_root();
+        wiki_seed(zh.clone(), None).unwrap();
+        assert_eq!(fs::read_to_string(zh_root.join("CLAUDE.md")).unwrap(), SEED_CLAUDE);
+        wiki_seed(zh.clone(), Some("en".into())).unwrap();
+        assert_eq!(fs::read_to_string(zh_root.join("CLAUDE.md")).unwrap(), SEED_CLAUDE);
+        let _ = fs::remove_dir_all(&zh_root);
+
+        let (other_root, other) = topic_root();
+        wiki_seed(other, Some("fr".into())).unwrap();
+        assert_eq!(fs::read_to_string(other_root.join("CLAUDE.md")).unwrap(), SEED_CLAUDE);
+        let _ = fs::remove_dir_all(&other_root);
+    }
+
+    #[test]
+    fn english_seed_keeps_machine_values_verbatim() {
+        for value in ["未解答", "部分回答", "已回答", "reading-topic", "译：", "book_id", "conflicts_with", "browse_topics"] {
+            assert!(SEED_CLAUDE_EN.contains(value), "SEED_CLAUDE_EN lost {value}");
+        }
+        for dir in SEED_DIRS {
+            assert!(SEED_CLAUDE_EN.contains(&format!("`{dir}/`")), "SEED_CLAUDE_EN lost {dir}/");
+        }
     }
 }

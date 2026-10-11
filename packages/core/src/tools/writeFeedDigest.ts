@@ -16,16 +16,20 @@ import { asString } from './args.js';
 import { feedItemShortId } from './checkFeeds.js';
 import { isDigestDate, loadDigestWindow, localDate, serializeDigest } from './digest.js';
 import { checkDigest, feedRefsOf } from './digestRules.js';
-import { McpToolError, type McpFeedItem, type McpToolDeps } from './types.js';
+import { pick } from './lang.js';
+import { McpToolError, type McpFeedItem, type McpToolDeps, type McpUiLanguage } from './types.js';
 
 /** MCP 写入的速递都记成定时任务生成（将来内置 agent 记 builtin） */
 const GENERATOR = 'claude-scheduled';
 
-function dateArg(raw: unknown, now: number): string {
+function dateArg(raw: unknown, now: number, lang: McpUiLanguage): string {
   const text = asString(raw).trim();
   if (!text) return localDate(now);
   if (!isDigestDate(text)) {
-    throw new McpToolError(`date「${text}」认不出来：写成 YYYY-MM-DD（如 ${localDate(now)}），不传就是今天。`);
+    throw new McpToolError(pick(lang, {
+      zh: `date「${text}」认不出来：写成 YYYY-MM-DD（如 ${localDate(now)}），不传就是今天。`,
+      en: `Unrecognized date "${text}": write it as YYYY-MM-DD (e.g. ${localDate(now)}); omit it for today.`,
+    }));
   }
   return text;
 }
@@ -35,18 +39,24 @@ export async function writeFeedDigest(
   deps: McpToolDeps,
   now: number = Date.now(),
 ): Promise<unknown> {
+  const lang = await deps.uiLanguage();
   const markdown = asString(args.markdown);
   if (!markdown.trim()) {
-    throw new McpToolError('缺少 markdown 参数：把速递正文（不含标题与页头）整篇传进来。');
+    throw new McpToolError(pick(lang, {
+      zh: '缺少 markdown 参数：把速递正文（不含标题与页头）整篇传进来。',
+      en: 'Missing the markdown parameter: pass the whole briefing body (without the title or frontmatter).',
+    }));
   }
-  const date = dateArg(args.date, now);
+  const date = dateArg(args.date, now, lang);
 
   const digests = await deps.listDigests();
   const existing = digests.find(entry => entry.date === date);
   if (existing?.meta.editedByUser) {
-    throw new McpToolError(
-      `用户已编辑过 ${date} 的速递，不覆盖。不要再写，如实告诉用户这一天的速递他已经改过了。`,
-    );
+    throw new McpToolError(pick(lang, {
+      zh: `用户已编辑过 ${date} 的速递，不覆盖。不要再写，如实告诉用户这一天的速递他已经改过了。`,
+      en: `The user has edited the briefing for ${date}, so it will not be overwritten. Do not write it again; `
+        + 'tell the user plainly that they have already edited that day\'s briefing.',
+    }));
   }
 
   const { window, items } = await loadDigestWindow(date, digests, deps, now);
@@ -66,6 +76,7 @@ export async function writeFeedDigest(
     feedMatches,
     window,
     windowItemIds: new Set(items.map(item => item.id)),
+    lang,
   });
 
   await deps.writeDigest(date, serializeDigest({
@@ -84,6 +95,9 @@ export async function writeFeedDigest(
     overwritten: Boolean(existing),
     cited_items: cited.map(feedItemShortId),
     window_items: items.length,
-    note: `${existing ? '已覆盖这一天原来的速递。' : '已写入。'}打开 Reading 的 订阅 › 动态 就能看到。`,
+    note: pick(lang, {
+      zh: `${existing ? '已覆盖这一天原来的速递。' : '已写入。'}打开 Reading 的 订阅 › 动态 就能看到。`,
+      en: `${existing ? 'Replaced the existing briefing for that day.' : 'Written.'} Open Feeds › Updates in Reading to see it.`,
+    }),
   };
 }

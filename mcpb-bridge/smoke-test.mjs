@@ -4,13 +4,15 @@
  * 跑法：node mcpb-bridge/smoke-test.mjs
  *
  * 只验薄桥自己那点事：请求形状（URL / 方法 / token 头 / body）、ok:false 转错误、
- * 端口探测与重探。工具执行本身由 app 侧的测试覆盖，这里不碰。
+ * 端口探测与重探、按 app 界面语言选工具说明与报错语言。工具执行本身由 app 侧的测试覆盖，这里不碰。
  */
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { BridgeError, PORT_CANDIDATES, TOOLS, callTimeoutMs, createBridge } from './bridge.js';
+import {
+  BridgeError, PORT_CANDIDATES, TOOLS, TOOLS_EN, callTimeoutMs, createBridge, toolsFor,
+} from './bridge.js';
 
 const jsonResponse = (status, body) => ({
   ok: status >= 200 && status < 300,
@@ -28,10 +30,11 @@ function fakeFetch(handler) {
   return { impl, calls };
 }
 
-test('工具清单与 app 侧的六件一致', () => {
+test('工具清单与 app 侧的七件一致', () => {
   assert.deepEqual(TOOLS.map(t => t.name), [
     'check_feeds',
     'manage_feeds',
+    'write_feed_digest',
     'browse_topics',
     'manage_topics',
     'edit_page',
@@ -45,6 +48,76 @@ test('工具清单与 app 侧的六件一致', () => {
   assert.deepEqual(required.manage_feeds, ['action']);
   assert.deepEqual(required.manage_topics, ['action']);
   assert.deepEqual(required.edit_page, ['action']);
+  assert.deepEqual(required.write_feed_digest, ['markdown']);
+});
+
+test('英文版工具清单同名同序，按语言选版本', () => {
+  assert.deepEqual(TOOLS_EN.map(t => t.name), TOOLS.map(t => t.name));
+  assert.equal(toolsFor('en'), TOOLS_EN);
+  assert.equal(toolsFor('zh'), TOOLS);
+  assert.equal(toolsFor(undefined), TOOLS);
+});
+
+test('列工具前带 token 问 /mcp/lang：en 给英文版，报错也随之换英文', async () => {
+  const { impl, calls } = fakeFetch(async url => {
+    if (url.endsWith('/ping')) return jsonResponse(200, { ok: true });
+    if (url.endsWith('/mcp/lang')) return jsonResponse(200, { ok: true, ui_language: 'en' });
+    return jsonResponse(401, { ok: false, error: 'BAD_TOKEN' });
+  });
+
+  const bridge = createBridge({ token: 'tk', fetchImpl: impl });
+  assert.equal(bridge.lang, 'zh');
+  assert.equal(await bridge.uiLanguage(), 'en');
+  const langCall = calls.find(c => c.url.endsWith('/mcp/lang'));
+  assert.equal(langCall.init.headers['X-Import-Token'], 'tk');
+  assert.equal(bridge.lang, 'en');
+  await assert.rejects(
+    () => bridge.call('browse_topics', {}),
+    e => e instanceof BridgeError && e.message.startsWith('Wrong token'),
+  );
+});
+
+test('问不到语言（app 没开 / 旧版 app 404 / token 不对）一律按中文', async () => {
+  const closed = createBridge({
+    token: 'tk',
+    fetchImpl: async () => {
+      throw new TypeError('fetch failed');
+    },
+  });
+  assert.equal(await closed.uiLanguage(), 'zh');
+  await assert.rejects(
+    () => closed.call('browse_topics', {}),
+    e => e instanceof BridgeError && e.message.includes('连不上 Reading'),
+  );
+
+  for (const status of [404, 401]) {
+    const old = createBridge({
+      token: 'tk',
+      fetchImpl: async url => (url.endsWith('/ping')
+        ? jsonResponse(200, { ok: true })
+        : jsonResponse(status, { ok: false, error: 'NOT_FOUND' })),
+    });
+    assert.equal(await old.uiLanguage(), 'zh');
+  }
+});
+
+test('app 关掉后：工具说明回到中文，但「连不上」仍用最近一次问到的语言', async () => {
+  let alive = true;
+  const bridge = createBridge({
+    token: 'tk',
+    fetchImpl: async url => {
+      if (!alive) throw new TypeError('fetch failed');
+      if (url.endsWith('/mcp/lang')) return jsonResponse(200, { ok: true, ui_language: 'en' });
+      return jsonResponse(200, { ok: true });
+    },
+  });
+  assert.equal(await bridge.uiLanguage(), 'en');
+  alive = false;
+  assert.equal(await bridge.uiLanguage(), 'zh');
+  await assert.rejects(
+    () => bridge.call('browse_topics', {}),
+    e => e instanceof BridgeError && e.message.startsWith("Can't reach Reading"),
+  );
 });
 
 test('写入工具在描述里点明会写数据，否则模型会当成只读工具随手调', () => {

@@ -122,4 +122,38 @@ describe('write_feed_digest', () => {
     expect(parseDigestFile(text, '2026-10-10').body).toBe('今天没有新的动态。\n');
     await expect(writeFeedDigest({ markdown: BODY }, d, NOW)).rejects.toThrow(/只能写一句/);
   });
+
+  it('英文界面：英文速递照写，报错是英文', async () => {
+    const d = writing({ uiLanguage: async () => 'en' });
+    const english = [
+      'Model launch leads today[[feed:aaaa1111]].',
+      '',
+      '## Worth a look',
+      '- A fresh follow-up[[feed:bbbb2222]] (not in your wiki yet)',
+    ].join('\n');
+    await writeFeedDigest({ markdown: english }, d, NOW);
+    const text = (d.writeDigest as ReturnType<typeof vi.fn>).mock.calls[0][1] as string;
+    expect(parseDigestFile(text, '2026-10-10').body).toContain('## Worth a look');
+    await expect(writeFeedDigest({ markdown: english.replace(' (not in your wiki yet)', '') }, d, NOW))
+      .rejects.toThrow(/is missing a reason/);
+  });
+
+  it('英文界面：返回提示、缺参数、日期、用户改过都说英文', async () => {
+    const en = (patch = {}) => writing({ uiLanguage: async () => 'en', ...patch });
+    const result = await writeFeedDigest({ markdown: BODY }, en(), NOW) as { note: string };
+    expect(result.note).toBe('Written. Open Feeds › Updates in Reading to see it.');
+    await expect(writeFeedDigest({}, en(), NOW)).rejects.toThrow(/^Missing the markdown parameter/);
+    await expect(writeFeedDigest({ markdown: BODY, date: '10/10' }, en(), NOW)).rejects.toThrow(/^Unrecognized date "10\/10"/);
+    const edited = { ...prev, date: '2026-10-10', meta: { ...prev.meta, date: '2026-10-10', editedByUser: true } };
+    await expect(writeFeedDigest({ markdown: BODY }, en({ listDigests: async () => [prev, edited] }), NOW))
+      .rejects.toThrow(/^The user has edited the briefing for 2026-10-10/);
+  });
+
+  it('「未分类」节（中英两种写法）能写进去：没分组的源不再被拒', async () => {
+    const withUncategorized = (heading: string) => `${BODY}\n\n## ${heading}\n还有一条[[feed:aaaa1111]]。`;
+    const d = writing();
+    await expect(writeFeedDigest({ markdown: withUncategorized('未分类') }, d, NOW)).resolves.toBeTruthy();
+    await expect(writeFeedDigest({ markdown: withUncategorized('Uncategorized') }, writing({ uiLanguage: async () => 'en' }), NOW))
+      .resolves.toBeTruthy();
+  });
 });

@@ -13,11 +13,12 @@
 import {
   LOCAL_MCP_TOOLS,
   MCP_TOOLS,
-  RELATION_MAP_APP_REQUIRED,
+  RELATION_MAP_APP_REQUIRED_TEXT,
   browseTopics,
   checkFeeds,
   McpToolError,
   pendingToolError,
+  pick,
   writeFeedDigest,
   type McpToolDeps,
 } from '@reading/core/tools';
@@ -45,7 +46,7 @@ export async function runLocally(
     case 'check_feeds': return checkFeeds(args, deps);
     case 'browse_topics': return browseTopics(args, deps);
     case 'write_feed_digest': return writeFeedDigest(args, deps);
-    case 'get_relation_map': throw new McpToolError(RELATION_MAP_APP_REQUIRED);
+    case 'get_relation_map': throw new McpToolError(pick(await deps.uiLanguage(), RELATION_MAP_APP_REQUIRED_TEXT));
     // 可本地执行的清单里新添的工具还没写本地这一档时会落到这里，照旧说一句人话
     default: throw pendingToolError(tool);
   }

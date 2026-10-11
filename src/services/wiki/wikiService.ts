@@ -6,7 +6,7 @@
  * 根目录记在既有 settings 表（key: wiki_root），与其他偏好同一条通道。
  */
 
-import i18n from '@/i18n';
+import i18n, { currentUiLanguage } from '@/i18n';
 import { getDb } from '@/services/db';
 import { isTauri } from '@/services/env';
 
@@ -80,11 +80,12 @@ export async function setWikiRoot(path: string): Promise<void> {
 /**
  * 幂等播种骨架：缺的目录与固定页补上，已存在的一概不动。
  * 选目录时播一次，新建页面前也补播一次——老 wiki 根缺 questions/ 时能自愈。
+ * 缺失的规范文件按当前界面语言补写（英文界面写英文版）。
  */
 export async function seedWiki(root: string): Promise<void> {
   if (!isTauri()) return;
   const { invoke } = await import('@tauri-apps/api/core');
-  await invoke('wiki_seed', { root });
+  await invoke('wiki_seed', { root, lang: currentUiLanguage() });
 }
 
 /** 弹目录选择器 → 记住根 → 幂等播种骨架。用户取消返回 null。 */

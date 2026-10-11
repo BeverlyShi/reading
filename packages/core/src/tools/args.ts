@@ -5,7 +5,8 @@
  * 归一在这一层做完，工具函数只面对干净的值。
  */
 
-import { McpToolError } from './types.js';
+import { McpToolError, type McpUiLanguage } from './types.js';
+import { pick } from './lang.js';
 
 /** 单条正文上限：书内 chunk 最长千余字，2000 足够容下整段，又拦得住整本书被拖回去 */
 export const TEXT_MAX_CHARS = 2000;
@@ -43,9 +44,9 @@ export function boolArg(value: unknown): boolean {
 }
 
 /** 必填字符串参数：两种写法都收（薄桥用 snake_case，模型偶尔会抄成 camelCase） */
-export function requiredArg(args: Record<string, unknown>, snake: string, camel: string): string {
+export function requiredArg(args: Record<string, unknown>, snake: string, camel: string, lang: McpUiLanguage = 'zh'): string {
   const value = asString(args[snake]).trim() || asString(args[camel]).trim();
-  if (!value) throw new McpToolError(`缺少 ${snake} 参数`);
+  if (!value) throw new McpToolError(pick(lang, { zh: `缺少 ${snake} 参数`, en: `Missing the ${snake} argument` }));
   return value;
 }
 

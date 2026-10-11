@@ -38,6 +38,7 @@
  * 只读工具不改书库；写工具复用 app 内既有的链路，本文件只做分发与依赖接线。
  */
 
+import { currentUiLanguage } from '@/i18n';
 import { DIGEST_WRITTEN_EVENT } from './digest/digestFile';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -188,6 +189,7 @@ async function fillNewPage(root: string, rel: string, body: string, bookIds?: st
  * 静态引进来会让本模块（以及 App 启动时的监听注册）在加载阶段就把那两条重链拖起来。
  */
 export const productionMcpToolDeps: McpToolDeps = {
+  uiLanguage: async () => currentUiLanguage(),
   listBooks: async () => (await import('./bookService')).getAllBooks(),
   listTopics: async () => (await import('./bookService')).getAllTopics(),
   listIndexStatus: async () => (await import('./bookAnalysisService')).listBookIndexStatus(),

@@ -19,8 +19,9 @@
 import { asString } from './args.js';
 import { PAGE_TYPE_LABEL, bookShortId, canonicalKind, pageBookIds, wikiBody } from './browseTopics.js';
 import { formatArg } from './format.js';
-import { matchByName, unmatchedMessage } from './fuzzy.js';
-import { pickNamed, type CandidateFacts } from './pickNamed.js';
+import { matchByName } from './fuzzy.js';
+import { pick, type Bilingual } from './lang.js';
+import { bookOwnerText, pickNamed, topicOwnerText, unmatchedText, type CandidateFacts } from './pickNamed.js';
 import { toPlainText } from './plainText.js';
 import { truncateList } from './truncate.js';
 import {
@@ -30,6 +31,8 @@ import {
   type McpRelationMapNode,
   type McpRelationMapRelation,
   type McpToolDeps,
+  type McpUiLanguage,
+  type McpWikiPageType,
 } from './types.js';
 
 /** 邻域最多两跳：一跳是直接相关，两跳是相关的相关，三跳在小库里就等于整库 */
@@ -41,20 +44,37 @@ const NEIGHBOR_LIMIT = 50;
 const HUB_LIMIT = 10;
 const CONFLICT_LIMIT = 20;
 
-/** app 没开时整件工具说的那句话（server.ts 的本地降级档也用它，两处不各写一遍） */
-export const RELATION_MAP_APP_REQUIRED =
-  '关系地图需要 Reading app 在运行（页面之间的关系存在 wiki 文件里，读它要走 app 内的 wiki 服务）。'
-  + '请用户打开 Reading 后重试；资料库那一侧的信息用 browse_topics 照常查得到。';
+/** app 没开时整件工具说的那句话，中英两份（server.ts 的本地降级档也用它，两处不各写一遍） */
+export const RELATION_MAP_APP_REQUIRED_TEXT: Bilingual = {
+  zh: '关系地图需要 Reading app 在运行（页面之间的关系存在 wiki 文件里，读它要走 app 内的 wiki 服务）。'
+    + '请用户打开 Reading 后重试；资料库那一侧的信息用 browse_topics 照常查得到。',
+  en: 'The relation map needs the Reading app to be running (relations between pages live in wiki files and are read through the app\'s wiki service). '
+    + 'Ask the user to open Reading and try again; library information is still available through browse_topics.',
+};
+
+/** 中文那一句（老调用方直接拿字符串用） */
+export const RELATION_MAP_APP_REQUIRED = RELATION_MAP_APP_REQUIRED_TEXT.zh;
 
 /** 七种边 → 对外说法（前六种同 app 里图例那套词） */
-const KIND_LABEL: Record<McpRelationKind, string> = {
-  parent: '父子',
-  related: '相关',
-  depends: '依赖',
-  conflict: '冲突',
-  link: '正文链接',
-  book: '页面挂原文',
-  material: '主题收录资料',
+const KIND_LABEL: Record<McpUiLanguage, Record<McpRelationKind, string>> = {
+  zh: {
+    parent: '父子',
+    related: '相关',
+    depends: '依赖',
+    conflict: '冲突',
+    link: '正文链接',
+    book: '页面挂原文',
+    material: '主题收录资料',
+  },
+  en: {
+    parent: 'Parent / child',
+    related: 'Related',
+    depends: 'Depends on',
+    conflict: 'Conflict',
+    link: 'Body link',
+    book: 'Page attached to source',
+    material: 'Source filed in topic',
+  },
 };
 
 /** 出参里边分组的固定顺序：结构性的排前面，正文链接与归属沉底 */
@@ -66,8 +86,27 @@ const KIND_ORDER: McpRelationKind[] = [
 
 const PAGE_PREFIX = 'page:';
 
+/** 节点类型的英文说法（术语表）；中文走 browse_topics 那张表 */
+const NODE_TYPE_EN: Record<McpWikiPageType | 'book', string> = {
+  book: 'Source',
+  question: 'Topic',
+  source: 'Summary',
+  excerpt: 'Excerpt',
+  concept: 'Concept',
+  entity: 'Entity',
+  output: 'Topic summary',
+};
+
+/** 节点的中文类型说法：kind 的判定一律按它（英文只是显示） */
 const nodeTypeLabel = (node: McpRelationMapNode) =>
   node.type === 'book' ? '原文' : PAGE_TYPE_LABEL[node.type];
+
+const nodeTypeText = (node: McpRelationMapNode, lang: McpUiLanguage) =>
+  lang === 'en' ? NODE_TYPE_EN[node.type] : nodeTypeLabel(node);
+
+/** 截断：尾行按语言说，hint 也给中英两份 */
+const truncated = <T>(items: readonly T[], limit: number, hint: Bilingual, lang: McpUiLanguage) =>
+  truncateList(items, limit, pick(lang, hint), lang);
 
 /** 页面节点的 rel（详细档给 path，模型拿它接着调 browse_topics 读正文） */
 const pageRel = (node: McpRelationMapNode) =>
@@ -77,15 +116,18 @@ const pageRel = (node: McpRelationMapNode) =>
  * 一个节点的清单视图。原文一律带短 ID（PRD：节点列表带类型和短 ID）；
  * 详细档再加页面路径与「原文已不在书库」那句——精简档不带这些说明。
  */
-function nodeView(node: McpRelationMapNode, detailed: boolean): Record<string, unknown> {
+function nodeView(node: McpRelationMapNode, detailed: boolean, lang: McpUiLanguage): Record<string, unknown> {
   const rel = pageRel(node);
   return {
     title: node.title,
-    type: nodeTypeLabel(node),
+    type: nodeTypeText(node, lang),
     ...(node.bookId ? { book_id: bookShortId(node.bookId) } : {}),
     ...(detailed && rel ? { path: rel } : {}),
     ...(detailed && !node.available
-      ? { available: false, note: '这份原文已不在书库里，关系仍保留' }
+      ? { available: false, note: pick(lang, {
+        zh: '这份原文已不在书库里，关系仍保留',
+        en: 'This source is no longer in the library; its relations are kept',
+      }) }
       : {}),
   };
 }
@@ -98,7 +140,21 @@ function nodeView(node: McpRelationMapNode, detailed: boolean): Record<string, u
 export function describeRelation(
   relation: McpRelationMapRelation,
   titles: Map<string, string>,
+  lang: McpUiLanguage = 'zh',
 ): string {
+  if (lang === 'en') {
+    const from = `"${titles.get(relation.source) ?? relation.source}"`;
+    const to = `"${titles.get(relation.target) ?? relation.target}"`;
+    switch (relation.kind) {
+      case 'parent': return `${from} is the parent of ${to}`;
+      case 'related': return `${from} marks ${to} as related`;
+      case 'depends': return `${from} depends on ${to}`;
+      case 'conflict': return `${from} marks ${to} as conflicting`;
+      case 'link': return `${from} links to ${to} in its body`;
+      case 'book': return `${from} is based on the source ${to}`;
+      case 'material': return `Topic ${from} includes ${to}`;
+    }
+  }
   const source = `「${titles.get(relation.source) ?? relation.source}」`;
   const target = `「${titles.get(relation.target) ?? relation.target}」`;
   switch (relation.kind) {
@@ -165,8 +221,8 @@ export function withMaterialEdges(graph: McpRelationMap): McpRelationMap {
 
 // ── 取数与限范围 ────────────────────────────────────────────────────────────
 
-async function loadGraph(deps: McpToolDeps): Promise<McpRelationMap> {
-  if (!deps.getRelationMap) throw new McpToolError(RELATION_MAP_APP_REQUIRED);
+async function loadGraph(deps: McpToolDeps, lang: McpUiLanguage): Promise<McpRelationMap> {
+  if (!deps.getRelationMap) throw new McpToolError(pick(lang, RELATION_MAP_APP_REQUIRED_TEXT));
   return withMaterialEdges(await deps.getRelationMap());
 }
 
@@ -180,12 +236,15 @@ async function scopeToTopic(
   graph: McpRelationMap,
   name: string,
   deps: McpToolDeps,
+  lang: McpUiLanguage,
 ): Promise<{ graph: McpRelationMap; topic: string }> {
-  if (!deps.listWikiPages) throw new McpToolError(RELATION_MAP_APP_REQUIRED);
+  if (!deps.listWikiPages) throw new McpToolError(pick(lang, RELATION_MAP_APP_REQUIRED_TEXT));
   const pages = await deps.listWikiPages();
   const questions = pages.filter(page => page.type === 'question');
   const match = matchByName(name, questions, page => page.title);
-  if (!match.hit) throw new McpToolError(unmatchedMessage('主题', name, match, page => page.title));
+  if (!match.hit) {
+    throw new McpToolError(unmatchedText(lang, pick(lang, { zh: '主题', en: 'topic' }), name, match, page => page.title));
+  }
 
   const question = match.hit;
   const bookIds = new Set(question.materialBookIds ?? []);
@@ -214,61 +273,68 @@ function tally(entries: readonly string[], key: string): Array<Record<string, un
     .map(([name, count]) => ({ [key]: name, count }));
 }
 
-function overview(graph: McpRelationMap, topic: string, detailed: boolean): unknown {
+function overview(graph: McpRelationMap, topic: string, detailed: boolean, lang: McpUiLanguage): unknown {
   const titles = titleIndex(graph);
   const degree = degrees(graph);
 
   const relations = graph.edges.flatMap(edge => edge.relations);
   const byKind = KIND_ORDER
-    .map(kind => ({ kind: KIND_LABEL[kind], count: relations.filter(item => item.kind === kind).length }))
+    .map(kind => ({ kind: KIND_LABEL[lang][kind], count: relations.filter(item => item.kind === kind).length }))
     .filter(row => row.count > 0);
 
   const hubs = [...graph.nodes]
     .filter(node => (degree.get(node.id) ?? 0) > 0)
     .sort((a, b) => (degree.get(b.id) ?? 0) - (degree.get(a.id) ?? 0))
     .slice(0, HUB_LIMIT);
-  const conflicts = truncateList(
+  const conflicts = truncated(
     graph.edges.filter(edge => edge.conflict),
     CONFLICT_LIMIT,
-    '先看这些，要全部就加 topic 分主题看',
+    { zh: '先看这些，要全部就加 topic 分主题看', en: 'start with these; to see all of them, add topic and look one topic at a time' },
+    lang,
   );
 
   return {
-    ...(topic ? { topic } : { scope: '整库' }),
+    ...(topic ? { topic } : { scope: pick(lang, { zh: '整库', en: 'whole wiki' }) }),
     nodes: {
       total: graph.nodes.length,
-      by_type: tally(graph.nodes.map(nodeTypeLabel), 'type'),
+      by_type: tally(graph.nodes.map(node => nodeTypeText(node, lang)), 'type'),
     },
     edges: {
       total: graph.edges.length,
       by_kind: byKind,
     },
-    hubs: hubs.map(node => ({ ...nodeView(node, detailed), edges: degree.get(node.id) ?? 0 })),
+    hubs: hubs.map(node => ({ ...nodeView(node, detailed, lang), edges: degree.get(node.id) ?? 0 })),
     conflicts: {
       count: conflicts.total,
       edges: conflicts.items.flatMap(edge => edge.relations
         .filter(relation => relation.kind === 'conflict')
-        .map(relation => describeRelation(relation, titles))),
+        .map(relation => describeRelation(relation, titles, lang))),
       ...(conflicts.note ? { truncated: conflicts.note } : {}),
     },
-    note: '这一档不返回全量边表。要看某个东西周围有什么，把它的标题传给 center；'
-      + '只想看一个主题里的关系就传 topic。改关系用 edit_page 的 set_meta，本工具只看不改。',
+    note: pick(lang, {
+      zh: '这一档不返回全量边表。要看某个东西周围有什么，把它的标题传给 center；'
+        + '只想看一个主题里的关系就传 topic。改关系用 edit_page 的 set_meta，本工具只看不改。',
+      en: 'This mode does not return the full edge list. To see what surrounds something, pass its title as center; '
+        + 'to see only the relations inside one topic, pass topic. Relations are changed with edit_page set_meta; this tool only reads.',
+    }),
   };
 }
 
 // ── 第 2 档：邻域子图 ───────────────────────────────────────────────────────
 
 /** hops 归一：默认 1，超过上限**拒绝**而不是夹回去——夹回去模型不知道自己要少了 */
-export function hopsArg(raw: unknown): number {
+export function hopsArg(raw: unknown, lang: McpUiLanguage = 'zh'): number {
   const text = typeof raw === 'number' ? raw : asString(raw).trim();
   const value = text === '' ? Number.NaN : Number(text);
   if (!Number.isFinite(value)) return DEFAULT_HOPS;
   const hops = Math.floor(value);
   if (hops > MAX_HOPS) {
-    throw new McpToolError(
-      `hops 最多 ${MAX_HOPS}（一跳是直接相关，两跳是相关的相关）：再往外在小库里等于整库、`
-      + `在大库里会撑爆上下文。改传 hops=${MAX_HOPS}，或者加 topic 把范围限定在一个主题里。`,
-    );
+    throw new McpToolError(pick(lang, {
+      zh: `hops 最多 ${MAX_HOPS}（一跳是直接相关，两跳是相关的相关）：再往外在小库里等于整库、`
+        + `在大库里会撑爆上下文。改传 hops=${MAX_HOPS}，或者加 topic 把范围限定在一个主题里。`,
+      en: `hops is at most ${MAX_HOPS} (one hop = directly related, two hops = related to something related): beyond that a small wiki becomes the whole wiki `
+        + `and a large one overflows the context. Pass hops=${MAX_HOPS}, or add topic to limit the scope to one topic.`,
+    }));
   }
   return Math.max(1, hops);
 }
@@ -276,10 +342,32 @@ export function hopsArg(raw: unknown): number {
 /** kind 入参：同 browse_topics 那套中文类型，限定 center 是哪一类 */
 const CENTER_KINDS = ['主题', '原文', '总结页', '概念', '实体', '摘录', '主题总结'];
 
-export function centerKindArg(raw: unknown): string {
-  const text = canonicalKind(asString(raw).trim());
+/**
+ * kind 入参的英文写法（小写比较）→ 中文类型：英文界面下节点的 type 是英文，模型会照抄回来。
+ * 「source」按术语表指原文（与 edit_page 里磁盘类型 id 的 source = 总结页不同，这里节点没有磁盘类型 id 一说）。
+ */
+const CENTER_KIND_ALIASES: Record<string, string> = {
+  topic: '主题',
+  source: '原文',
+  book: '原文',
+  summary: '总结页',
+  concept: '概念',
+  entity: '实体',
+  excerpt: '摘录',
+  'topic summary': '主题总结',
+};
+
+const CENTER_KINDS_EN = ['Topic', 'Source', 'Summary', 'Concept', 'Entity', 'Excerpt', 'Topic summary'];
+
+/** kind 入参 → 中文类型（判定用）；空串 = 没传 */
+export function centerKindArg(raw: unknown, lang: McpUiLanguage = 'zh'): string {
+  const input = asString(raw).trim();
+  const text = CENTER_KIND_ALIASES[input.toLowerCase()] ?? canonicalKind(input);
   if (text && !CENTER_KINDS.includes(text)) {
-    throw new McpToolError(`kind「${text}」认不出来。可选：${CENTER_KINDS.join(' / ')}。`);
+    throw new McpToolError(pick(lang, {
+      zh: `kind「${text}」认不出来。可选：${CENTER_KINDS.join(' / ')}。`,
+      en: `Unrecognized kind "${text}". Options: ${CENTER_KINDS_EN.join(' / ')}.`,
+    }));
   }
   return text;
 }
@@ -296,6 +384,7 @@ async function centerFacts(
   node: McpRelationMapNode,
   graph: McpRelationMap,
   deps: McpToolDeps,
+  lang: McpUiLanguage,
 ): Promise<CandidateFacts> {
   const nodes = new Map(graph.nodes.map(item => [item.id, item]));
   const neighbors = (kinds: ReadonlySet<McpRelationKind>, type?: (other: McpRelationMapNode) => boolean) => {
@@ -315,10 +404,10 @@ async function centerFacts(
     const book = node.bookId ? (await deps.listBooks()).find(item => item.id === node.bookId) : undefined;
     const text = node.bookId ? toPlainText(await deps.getBookRawText(node.bookId).catch(() => '')) : '';
     return {
-      ...(topics.length ? { owner: `属于 ${topics.join('、')} 主题` } : {}),
+      ...(topics.length ? { owner: topicOwnerText(topics, lang) } : {}),
       related: neighbors(new Set(['book']), other => !isBook(other)),
       updatedAt: book?.createdAt,
-      timeVerb: '导入',
+      timeVerb: pick(lang, { zh: '导入', en: 'imported' }),
       body: text,
     };
   }
@@ -327,10 +416,9 @@ async function centerFacts(
   const page = (await deps.listWikiPages?.())?.find(item => item.rel === rel);
   let owner: string | undefined;
   if (node.type === 'output') {
-    owner = page?.topicNames?.length ? `属于 ${page.topicNames.join('、')} 主题` : '不属于任何主题';
+    owner = topicOwnerText(page?.topicNames ?? [], lang);
   } else if (node.type !== 'question') {
-    const books = neighbors(new Set(['book']), isBook);
-    owner = books.length ? `挂在${books.map(title => `《${title}》`).join('')}上` : '没挂原文';
+    owner = bookOwnerText(neighbors(new Set(['book']), isBook), lang);
   }
   const raw = deps.readWikiPage ? await deps.readWikiPage(rel).catch(() => undefined) : undefined;
   return {
@@ -350,29 +438,36 @@ async function pickCenter(
   kind: string,
   graph: McpRelationMap,
   deps: McpToolDeps,
+  lang: McpUiLanguage,
 ): Promise<McpRelationMapNode> {
   const needle = ref.trim().replace(/^b_/i, '').toLowerCase();
   if (/^[a-z0-9-]{4,}$/i.test(needle)) {
     const byId = graph.nodes.filter(node => node.bookId?.toLowerCase().startsWith(needle));
     if (byId.length === 1) return byId[0];
     if (byId.length > 1) {
-      throw new McpToolError(
-        `短 ID「${ref}」匹配到多份资料：`
-        + `${byId.map(node => `${bookShortId(node.bookId!)}（${node.title}）`).join('、')}。`
-        + '照清单里的完整短 ID 再传一次。',
-      );
+      throw new McpToolError(pick(lang, {
+        zh: `短 ID「${ref}」匹配到多份资料：`
+          + `${byId.map(node => `${bookShortId(node.bookId!)}（${node.title}）`).join('、')}。`
+          + '照清单里的完整短 ID 再传一次。',
+        en: `Short ID "${ref}" matches several sources: `
+          + `${byId.map(node => `${bookShortId(node.bookId!)} (${node.title})`).join(', ')}. `
+          + 'Pass the full short ID from the list again.',
+      }));
     }
   }
+  // kind 是中文类型（判定用），报错里的说法按语言换成显示名
+  const kindText = lang === 'en' && kind ? CENTER_KINDS_EN[CENTER_KINDS.indexOf(kind)] ?? kind : kind;
   return pickNamed(ref, graph.nodes, {
-    noun: '页面或资料',
+    noun: pick(lang, { zh: '页面或资料', en: 'page or source' }),
     param: 'center',
-    kind: kind ? { value: kind, matches: node => nodeTypeLabel(node) === kind } : undefined,
+    lang,
+    kind: kind ? { value: kindText, matches: node => nodeTypeLabel(node) === kind } : undefined,
     title: node => node.title,
-    typeLabel: nodeTypeLabel,
+    typeLabel: node => nodeTypeText(node, lang),
     handle: node => (node.bookId ? bookShortId(node.bookId) : pageRel(node) ?? node.id),
-    handleName: node => (node.bookId ? '短 ID' : '路径'),
+    handleName: node => (node.bookId ? pick(lang, { zh: '短 ID', en: 'short ID' }) : pick(lang, { zh: '路径', en: 'path' })),
     tag: node => (node.bookId ? bookShortId(node.bookId) : undefined),
-    facts: node => centerFacts(node, graph, deps),
+    facts: node => centerFacts(node, graph, deps, lang),
   });
 }
 
@@ -404,8 +499,9 @@ async function neighborhood(
   topic: string,
   detailed: boolean,
   deps: McpToolDeps,
+  lang: McpUiLanguage,
 ): Promise<unknown> {
-  const center = await pickCenter(ref, kind, graph, deps);
+  const center = await pickCenter(ref, kind, graph, deps, lang);
   const reached = walk(graph, center.id, hops);
   const degree = degrees(graph);
 
@@ -413,10 +509,11 @@ async function neighborhood(
   const ranked = graph.nodes
     .filter(node => reached.has(node.id) && node.id !== center.id)
     .sort((a, b) => (degree.get(b.id) ?? 0) - (degree.get(a.id) ?? 0));
-  const kept = truncateList(
+  const kept = truncated(
     [center, ...ranked],
     NEIGHBOR_LIMIT,
-    '减 hops 或加 topic 缩小范围',
+    { zh: '减 hops 或加 topic 缩小范围', en: 'lower hops or add topic to narrow the scope' },
+    lang,
   );
   const keepIds = new Set(kept.items.map(node => node.id));
   const sub = subgraph(graph, keepIds);
@@ -426,24 +523,28 @@ async function neighborhood(
     .map(kind => {
       const lines = sub.edges.flatMap(edge => edge.relations
         .filter(relation => relation.kind === kind)
-        .map(relation => describeRelation(relation, titles)));
-      return { kind: KIND_LABEL[kind], count: lines.length, relations: lines };
+        .map(relation => describeRelation(relation, titles, lang)));
+      return { kind: KIND_LABEL[lang][kind], count: lines.length, relations: lines };
     })
     .filter(group => group.count > 0);
 
   return {
-    center: nodeView(center, detailed),
+    center: nodeView(center, detailed, lang),
     hops,
     ...(topic ? { topic } : {}),
     node_count: kept.total,
     nodes: kept.items.map(node => ({
-      ...nodeView(node, detailed),
+      ...nodeView(node, detailed, lang),
       hops: reached.get(node.id) ?? 0,
     })),
     edges,
     ...(kept.note ? { truncated: kept.note } : {}),
-    note: '这是子图本身，工具不做归纳——要「梳理关联」就照这些关系自己整理成文。'
-      + '页面正文用 browse_topics 的 page 读，改关系用 edit_page 的 set_meta。',
+    note: pick(lang, {
+      zh: '这是子图本身，工具不做归纳——要「梳理关联」就照这些关系自己整理成文。'
+        + '页面正文用 browse_topics 的 page 读，改关系用 edit_page 的 set_meta。',
+      en: 'This is the raw subgraph; the tool does not summarize it. To map out the connections, write them up yourself from these relations. '
+        + 'Read page bodies with browse_topics page; change relations with edit_page set_meta.',
+    }),
   };
 }
 
@@ -457,16 +558,17 @@ export async function getRelationMap(
   args: Record<string, unknown>,
   deps: McpToolDeps,
 ): Promise<unknown> {
+  const lang = await deps.uiLanguage();
   const center = asString(args.center).trim();
   const topicName = asString(args.topic).trim();
-  const hops = hopsArg(args.hops);
-  const kind = centerKindArg(args.kind);
+  const hops = hopsArg(args.hops, lang);
+  const kind = centerKindArg(args.kind, lang);
   const detailed = formatArg(args) === 'detailed';
 
-  const full = await loadGraph(deps);
-  const scoped = topicName ? await scopeToTopic(full, topicName, deps) : { graph: full, topic: '' };
+  const full = await loadGraph(deps, lang);
+  const scoped = topicName ? await scopeToTopic(full, topicName, deps, lang) : { graph: full, topic: '' };
 
   return center
-    ? neighborhood(scoped.graph, center, kind, hops, scoped.topic, detailed, deps)
-    : overview(scoped.graph, scoped.topic, detailed);
+    ? neighborhood(scoped.graph, center, kind, hops, scoped.topic, detailed, deps, lang)
+    : overview(scoped.graph, scoped.topic, detailed, lang);
 }

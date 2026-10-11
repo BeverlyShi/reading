@@ -129,6 +129,7 @@ let reported: McpToolReply[] = [];
 
 function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
   return {
+    uiLanguage: vi.fn().mockResolvedValue('zh'),
     listBooks: vi.fn().mockResolvedValue([book()]),
     listTopics: vi.fn().mockResolvedValue([{ id: 't1', name: '余华', source: 'ai' }]),
     listIndexStatus: vi.fn().mockResolvedValue([

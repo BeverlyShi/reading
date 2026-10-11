@@ -216,7 +216,7 @@ CSS 变量定义在 `src/App.css`（`:root` 浅色 / `.dark` 深色），经 `@t
   `tr!("中文格式串", "English format", 参数…)`：按 `ui_lang::is_en()` 二选一再 `format!`，两条格式串用同一组参数
   （支持 `{e}` 内联捕获与位置参数，不支持 `name = expr`）。`#[macro_use] mod ui_lang;` 在 lib.rs 最前，各模块直接用。
   - 不翻（保留中文并在行尾写 `// i18n-exception: 原因`）：写进文件 / 数据库 / git 历史的字符串（wiki 的 git 提交信息、
-    `SEED_CLAUDE` 规范文件正文——中英版本另议）、返回给 MCP 客户端的结果（`mcp_endpoint.rs`）、给 LLM 的提示词、
+    `SEED_CLAUDE` 规范文件正文——英文界面下新建的 wiki 写英文版 `SEED_CLAUDE_EN`，由 `wiki_seed` 的 `lang` 参数选择，只在缺失时补写，已有的不动）、返回给 MCP 客户端的结果（`mcp_endpoint.rs`）、给 LLM 的提示词、
     匹配中文内容的规则（如 `fts.rs` 的「本段出自《」前缀、知乎抓取脚本里的风控文案正则）。
   - 日志（`println!` / `eprintln!`）、只进日志不上屏的错误直接写英文，不走 `tr!`。
   - 前端不按 Rust 报错的文字分支；以后真要分支，用稳定的英文前缀码（如 `transcribe.rs` 的 `[AUTH]`），别匹配译文。
