@@ -204,6 +204,8 @@ fn serve(server: Server, app: AppHandle, token: String) {
             // MCP 工具调用要阻塞等前端回执（最长 120 秒），不能在这条单线程循环里等——
             // handle_call 立刻把请求交给独立线程，本循环继续接下一条（插件导入不受影响）
             (Method::Post, "/mcp/call") => crate::mcp_endpoint::handle_call(request, &app, &token),
+            // 薄桥列工具前问一句界面语言（选中英文版工具说明），只读、立刻应答
+            (Method::Get, "/mcp/lang") => crate::mcp_endpoint::handle_lang(request, &token),
             _ => respond(request, 404, r#"{"ok":false,"error":"NOT_FOUND"}"#),
         }
     }

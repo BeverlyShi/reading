@@ -9,7 +9,13 @@
 
 import { describe, it, expect } from 'vitest';
 
-import { checkDigest, digestVisibleLength, feedRefsOf, type DigestCheckContext } from '../digestRules.js';
+import {
+  checkDigest,
+  digestVisibleLength,
+  digestVisibleWords,
+  feedRefsOf,
+  type DigestCheckContext,
+} from '../digestRules.js';
 import { McpToolError, type McpFeedItem } from '../types.js';
 import { feedItem } from './stubs.js';
 
@@ -274,5 +280,47 @@ describe('checkDigest · 英文速递', () => {
     expect(check('no new updates today', empty)).toBe('no new updates today');
     expect(problemOf('## AI\nNothing', { ...empty, lang: 'en' }))
       .toMatch(/must be just the sentence "No new updates today"/);
+  });
+});
+
+describe('checkDigest · 英文按单词数限长', () => {
+  const en = { lang: 'en' as const };
+  /** 把「其余」那段补到全文正好 total 个可见单词 */
+  const padTo = (total: number) => {
+    const base = digestVisibleWords(GOOD_EN);
+    return GOOD_EN.replace('A few minor updates.', `A few minor updates.${' word'.repeat(total - base)}`);
+  };
+
+  it('可见单词数不算角标与标记，按空白切分', () => {
+    expect(digestVisibleWords('## Worth a look\n- one two[[feed:abc]] [[美债|alias]] **bold**')).toBe(3 + 2 + 1 + 1);
+  });
+
+  it('英文界面 300 词以内通过', () => {
+    expect(() => check(padTo(300), en)).not.toThrow();
+  });
+
+  it('英文界面超过 300 词报错，说的是 words', () => {
+    expect(problemOf(padTo(301), en))
+      .toMatch(/The visible text is 301 words, over the 300-word limit .*cut at least 1 word\./);
+  });
+
+  it('中文界面仍按 500 字量，300 多个英文词超字数照报中文', () => {
+    expect(problemOf(padTo(301))).toMatch(/可见字数 \d+，超过 500/);
+  });
+});
+
+describe('checkDigest · 未分类节', () => {
+  const withSection = (heading: string) =>
+    GOOD.replace('## 值得留意', `## ${heading}\n- 没分组的源也有一条[[feed:ffff0000-1111]]\n\n## 值得留意`);
+
+  it('「未分类」与 Uncategorized（不分大小写）都认作分类节', () => {
+    expect(() => check(withSection('未分类'))).not.toThrow();
+    expect(() => check(withSection('Uncategorized'), { lang: 'en' })).not.toThrow();
+    expect(() => check(withSection('uncategorized'))).not.toThrow();
+  });
+
+  it('规范化：中文原样，英文摆成 Uncategorized', () => {
+    expect(check(withSection('未分类'))).toContain('\n## 未分类\n');
+    expect(check(withSection('UNCATEGORIZED'))).toContain('\n## Uncategorized\n');
   });
 });

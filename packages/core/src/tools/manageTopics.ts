@@ -20,7 +20,9 @@
 
 import { asString, asStringArray, boolArg, requiredArg } from './args.js';
 import { bookShortId, pageBookIds, topicStatusLabel, topicStatusValue } from './browseTopics.js';
-import { matchByName, unmatchedMessage } from './fuzzy.js';
+import { matchByName } from './fuzzy.js';
+import { pick } from './lang.js';
+import { unmatchedText } from './pickNamed.js';
 import {
   McpToolError,
   type McpBook,
@@ -28,32 +30,63 @@ import {
   type McpToolDeps,
   type McpTopic,
   type McpTopicRef,
+  type McpUiLanguage,
   type McpWikiPage,
   type McpWikiPageType,
 } from './types.js';
 
 const ACTIONS = ['create', 'rename', 'set_status', 'delete', 'move'];
 
-/** 未归类是字面值，不是主题：挪出主题就传它（同 browse_topics 第 2 档的口径） */
+/** 未归类是字面值，不是主题：挪出主题就传它（同 browse_topics 第 2 档的口径）。这是入参的取值，不随语言变 */
 const UNCATEGORIZED = '未归类';
 
-/** 新主题的默认状态（页头值，对外说「待研究」） */
+/** topic 入参里也认作未归类的英文写法（英文界面下回执里显示的是 Unsorted，模型会照抄回来），比较时小写 */
+const UNCATEGORIZED_ALIASES = ['unsorted', 'uncategorized'];
+
+const isUncategorized = (name: string) =>
+  name.trim() === UNCATEGORIZED || UNCATEGORIZED_ALIASES.includes(name.trim().toLowerCase());
+
+/** 未归类对外的显示名（中文就是那个字面值） */
+const uncategorizedLabel = (lang: McpUiLanguage) => pick(lang, { zh: UNCATEGORIZED, en: 'Unsorted' });
+
+/** 新主题的默认状态（页头值，对外说「待研究」）：写进文件的数据，不随语言变 */
 const DEFAULT_STATUS = '未解答';
+
+/** 主题状态的英文显示名（术语表）：键是对外的中文状态名（topicStatusLabel 的输出）。英文名也收作 status 入参（topicStatusValue 认） */
+const STATUS_EN: Record<string, string> = {
+  '待研究': 'To research',
+  '研究中': 'In progress',
+  '阶段完成': 'Done for now',
+};
+
+/** status 入参 → 页头值（未解答 / 部分回答 / 已回答，写进文件的数据）；空串 = 没传。中英状态名与页头值都收 */
+const statusArg = (raw: string, lang: McpUiLanguage) => topicStatusValue(raw, lang);
+
+/** 页头值 → 对外的状态名（英文界面给英文名，它也能原样传回 status） */
+function statusLabel(value: string, lang: McpUiLanguage): string {
+  const label = topicStatusLabel(value);
+  return lang === 'en' ? STATUS_EN[label] ?? label : label;
+}
 
 /** 主题名就是文件名，非法字符照 app 的 services/topics/createTopic.ts 拒 */
 const ILLEGAL_TITLE_CHARS = /[/\\:*?"<>|]/;
-const TITLE_RULE_MESSAGE = '主题名不能包含 / \\ : * ? " < > | ，也不能以 . 开头';
+const TITLE_RULE_MESSAGE = {
+  zh: '主题名不能包含 / \\ : * ? " < > | ，也不能以 . 开头',
+  en: 'a topic name cannot contain / \\ : * ? " < > | or start with .',
+};
 
 /** 挂在原文上的四类页面：挪原文时它们跟着走，不动任何文件 */
 const SOURCE_PAGE_TYPES: McpWikiPageType[] = ['source', 'concept', 'entity', 'excerpt'];
 
 /** app 独有的能力缺席 = 无头侧误接了这件工具（写工具本该整件转发给 app） */
-function requireApp<T>(capability: T | undefined, action: string): T {
+function requireApp<T>(capability: T | undefined, action: string, lang: McpUiLanguage): T {
   if (!capability) {
-    throw new McpToolError(
-      `manage_topics 的 ${action} 要由 Reading app 执行（主题文件、索引与导入链路都在 app 内）。`
-      + '请让用户打开 Reading app 后重试。',
-    );
+    throw new McpToolError(pick(lang, {
+      zh: `manage_topics 的 ${action} 要由 Reading app 执行（主题文件、索引与导入链路都在 app 内）。`
+        + '请让用户打开 Reading app 后重试。',
+      en: `manage_topics ${action} has to run in the Reading app (topic files, the index and the import pipeline all live in the app). `
+        + 'Ask the user to open the Reading app and try again.',
+    }));
   }
   return capability;
 }
@@ -79,6 +112,8 @@ interface TopicWorld {
   topics: McpTopic[];
   pages: McpWikiPage[];
   refs: FiledTopic[];
+  /** 回给模型的话用哪种语言（入口取一次，跟着 world 往下传） */
+  lang: McpUiLanguage;
 }
 
 /** 主题清单 = 全部 question 页；表里有行、盘上没文件的旧分组不是主题，不进候选 */
@@ -93,16 +128,18 @@ function topicRefs(topics: readonly McpTopic[], pages: readonly McpWikiPage[]): 
     }));
 }
 
-async function loadWorld(deps: McpToolDeps, action: string): Promise<TopicWorld> {
-  const listPages = requireApp(deps.listWikiPages, action);
+async function loadWorld(deps: McpToolDeps, action: string, lang: McpUiLanguage): Promise<TopicWorld> {
+  const listPages = requireApp(deps.listWikiPages, action, lang);
   const [books, topics, pages] = await Promise.all([deps.listBooks(), deps.listTopics(), listPages()]);
-  return { books, topics, pages, refs: topicRefs(topics, pages) };
+  return { books, topics, pages, refs: topicRefs(topics, pages), lang };
 }
+
+const topicNoun = (lang: McpUiLanguage) => pick(lang, { zh: '主题', en: 'topic' });
 
 /** topic 入参 → 那个主题，模糊匹配，不命中给候选不乱选 */
 function resolveTopic(name: string, world: TopicWorld): FiledTopic {
   const match = matchByName(name, world.refs, ref => ref.name);
-  if (!match.hit) throw new McpToolError(unmatchedMessage('主题', name, match, ref => ref.name));
+  if (!match.hit) throw new McpToolError(unmatchedText(world.lang, topicNoun(world.lang), name, match, ref => ref.name));
   return match.hit;
 }
 
@@ -125,11 +162,17 @@ function exclusiveBookIds(ref: FiledTopic, world: TopicWorld): string[] {
 /** 新主题名的硬校验：非法字符、与已有主题重名 */
 function checkNewName(name: string, world: TopicWorld, exclude?: TopicRef): void {
   if (!name || ILLEGAL_TITLE_CHARS.test(name) || name.startsWith('.')) {
-    throw new McpToolError(`主题名「${name}」不合法：${TITLE_RULE_MESSAGE}。换一个名字再试。`);
+    throw new McpToolError(pick(world.lang, {
+      zh: `主题名「${name}」不合法：${TITLE_RULE_MESSAGE.zh}。换一个名字再试。`,
+      en: `Invalid topic name "${name}": ${TITLE_RULE_MESSAGE.en}. Try another name.`,
+    }));
   }
   const taken = world.refs.some(ref => ref !== exclude && ref.name.toLowerCase() === name.toLowerCase());
   if (taken) {
-    throw new McpToolError(`已有主题叫「${name}」，换一个名字，或者直接把东西 move 进已有的那个。`);
+    throw new McpToolError(pick(world.lang, {
+      zh: `已有主题叫「${name}」，换一个名字，或者直接把东西 move 进已有的那个。`,
+      en: `A topic named "${name}" already exists. Pick another name, or move the items into the existing one.`,
+    }));
   }
 }
 
@@ -137,27 +180,29 @@ function checkNewName(name: string, world: TopicWorld, exclude?: TopicRef): void
  * 新主题的简介（必传，与 app 新建弹窗同一口径）：写进 wiki 根「主题介绍.md」的一行，
  * 所以压成一行——换行与连续空白并成一个空格。
  */
-function introArg(args: Record<string, unknown>, action: string): string {
+function introArg(args: Record<string, unknown>, action: string, lang: McpUiLanguage): string {
   const intro = asString(args.intro).replace(/\s+/g, ' ').trim();
   if (!intro) {
-    throw new McpToolError(
-      `${action} 新建主题要传 intro：一到三句话写这个主题研究什么问题、关注什么、不关注什么，`
-      + '会记进「主题介绍」文档，以后对照订阅新内容时用。本次没有动任何东西。',
-    );
+    throw new McpToolError(pick(lang, {
+      zh: `${action} 新建主题要传 intro：一到三句话写这个主题研究什么问题、关注什么、不关注什么，`
+        + '会记进「主题介绍」文档，以后对照订阅新内容时用。本次没有动任何东西。',
+      en: `Creating a topic with ${action} requires intro: one to three sentences on what question this topic explores, what it covers and what it does not. `
+        + 'It is recorded in the topic intro file (主题介绍.md) and used later to match new feed items. Nothing was changed.',
+    }));
   }
   return intro;
 }
 
 // ── create ──────────────────────────────────────────────────────────────────
 
-async function create(args: Record<string, unknown>, deps: McpToolDeps): Promise<unknown> {
-  const name = requiredArg(args, 'name', 'name');
-  const add = requireApp(deps.createTopic, 'create');
-  const intro = introArg(args, 'create');
-  const world = await loadWorld(deps, 'create');
+async function create(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
+  const name = requiredArg(args, 'name', 'name', lang);
+  const add = requireApp(deps.createTopic, 'create', lang);
+  const intro = introArg(args, 'create', lang);
+  const world = await loadWorld(deps, 'create', lang);
   checkNewName(name, world);
 
-  const status = topicStatusValue(asString(args.status)) || DEFAULT_STATUS;
+  const status = statusArg(asString(args.status), lang) || DEFAULT_STATUS;
   const created = await add(name, status, intro);
   const target: TopicRef = { name, topicId: created.topicId, rel: created.rel, page: null };
 
@@ -167,21 +212,27 @@ async function create(args: Record<string, unknown>, deps: McpToolDeps): Promise
   return {
     action: 'create',
     topic: name,
-    status: topicStatusLabel(status),
+    status: statusLabel(status, lang),
     ...(moved ?? {}),
     note: moved
-      ? `已新建主题「${name}」并处理了 ${items.length} 条收录。`
-      : `已新建主题「${name}」。要往里放东西用 move，要在里面写页面用 edit_page。`,
+      ? pick(lang, {
+        zh: `已新建主题「${name}」并处理了 ${items.length} 条收录。`,
+        en: `Created topic "${name}" and processed ${items.length} item(s) to add to it.`,
+      })
+      : pick(lang, {
+        zh: `已新建主题「${name}」。要往里放东西用 move，要在里面写页面用 edit_page。`,
+        en: `Created topic "${name}". To add items use move; to write pages in it use edit_page.`,
+      }),
   };
 }
 
 // ── rename ──────────────────────────────────────────────────────────────────
 
-async function rename(args: Record<string, unknown>, deps: McpToolDeps): Promise<unknown> {
-  const name = requiredArg(args, 'topic', 'topic');
-  const newName = requiredArg(args, 'new_name', 'newName');
-  const run = requireApp(deps.renameTopic, 'rename');
-  const world = await loadWorld(deps, 'rename');
+async function rename(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
+  const name = requiredArg(args, 'topic', 'topic', lang);
+  const newName = requiredArg(args, 'new_name', 'newName', lang);
+  const run = requireApp(deps.renameTopic, 'rename', lang);
+  const world = await loadWorld(deps, 'rename', lang);
   const ref = resolveTopic(name, world);
   checkNewName(newName, world, ref);
 
@@ -191,35 +242,42 @@ async function rename(args: Record<string, unknown>, deps: McpToolDeps): Promise
     topic: newName,
     renamed_from: ref.name,
     backlinks_updated: result.backlinks,
-    note: `已把「${ref.name}」改成「${newName}」，`
-      + `顺带改掉了 ${result.backlinks} 处指向它的链接与归属，一次提交，级联改动不进审查。`,
+    note: pick(lang, {
+      zh: `已把「${ref.name}」改成「${newName}」，`
+        + `顺带改掉了 ${result.backlinks} 处指向它的链接与归属，一次提交，级联改动不进审查。`,
+      en: `Renamed "${ref.name}" to "${newName}" and updated ${result.backlinks} link(s) and topic assignment(s) pointing to it, `
+        + 'all in one commit; the cascaded changes do not go into review.',
+    }),
   };
 }
 
 // ── set_status ──────────────────────────────────────────────────────────────
 
-async function setStatus(args: Record<string, unknown>, deps: McpToolDeps): Promise<unknown> {
-  const name = requiredArg(args, 'topic', 'topic');
-  const status = topicStatusValue(requiredArg(args, 'status', 'status'));
-  const run = requireApp(deps.setTopicStatus, 'set_status');
-  const world = await loadWorld(deps, 'set_status');
+async function setStatus(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
+  const name = requiredArg(args, 'topic', 'topic', lang);
+  const status = statusArg(requiredArg(args, 'status', 'status', lang), lang);
+  const run = requireApp(deps.setTopicStatus, 'set_status', lang);
+  const world = await loadWorld(deps, 'set_status', lang);
   const ref = resolveTopic(name, world);
 
   await run(ref.rel, status);
   return {
     action: 'set_status',
     topic: ref.name,
-    status: topicStatusLabel(status),
-    note: `「${ref.name}」已改为${topicStatusLabel(status)}，app 主题首页的分组会跟着变。`,
+    status: statusLabel(status, lang),
+    note: pick(lang, {
+      zh: `「${ref.name}」已改为${topicStatusLabel(status)}，app 主题首页的分组会跟着变。`,
+      en: `"${ref.name}" is now ${statusLabel(status, lang)}; the grouping on the app's topic home page follows.`,
+    }),
   };
 }
 
 // ── delete ──────────────────────────────────────────────────────────────────
 
-async function remove(args: Record<string, unknown>, deps: McpToolDeps): Promise<unknown> {
-  const name = requiredArg(args, 'topic', 'topic');
-  const run = requireApp(deps.deleteTopic, 'delete');
-  const world = await loadWorld(deps, 'delete');
+async function remove(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
+  const name = requiredArg(args, 'topic', 'topic', lang);
+  const run = requireApp(deps.deleteTopic, 'delete', lang);
+  const world = await loadWorld(deps, 'delete', lang);
   const ref = resolveTopic(name, world);
   // 回未归类的就是它名下的资料（单一归属）
   const books = exclusiveBookIds(ref, world).length;
@@ -230,15 +288,27 @@ async function remove(args: Record<string, unknown>, deps: McpToolDeps): Promise
     topic: ref.name,
     removed_topic_pages: result.removedPages,
     books_to_uncategorized: books,
-    note: `已删除主题「${ref.name}」：连带删掉只属于它的 ${result.removedPages} 篇主题总结；`
-      + `里面的 ${books} 份原文没有删，回到了未归类。挂在原文上的总结页 / 概念页 / 实体页 / 摘录也都还在。`,
+    note: pick(lang, {
+      zh: `已删除主题「${ref.name}」：连带删掉只属于它的 ${result.removedPages} 篇主题总结；`
+        + `里面的 ${books} 份原文没有删，回到了未归类。挂在原文上的总结页 / 概念页 / 实体页 / 摘录也都还在。`,
+      en: `Deleted topic "${ref.name}", along with the ${result.removedPages} topic summary(ies) that belonged only to it. `
+        + `Its ${books} source(s) were not deleted; they are back in Unsorted. Summaries, concepts, entities and excerpts attached to those sources are all still there.`,
+    }),
   };
 }
 
 // ── move ────────────────────────────────────────────────────────────────────
 
-/** 一条输入的结局，沿用导入那五种状态 */
+/** 一条输入的结局，沿用导入那五种状态（内部一律用中文值判定，出参时按语言换显示名，见 MOVE_STATUS_EN） */
 type MoveStatus = '已导入' | '已存在' | '转写中' | '后台处理中' | '失败';
+
+const MOVE_STATUS_EN: Record<MoveStatus, string> = {
+  '已导入': 'imported',
+  '已存在': 'already in library',
+  '转写中': 'transcribing',
+  '后台处理中': 'processing in background',
+  '失败': 'failed',
+};
 
 interface MoveRow {
   input: string;
@@ -266,20 +336,23 @@ function bookPageCount(bookId: string, pages: readonly McpWikiPage[]): number {
 }
 
 /** b_ 开头的原文短 ID → 那份资料；多份命中让模型照清单重传 */
-function findBookByShortId(ref: string, books: readonly McpBook[]): McpBook | null {
+function findBookByShortId(ref: string, books: readonly McpBook[], lang: McpUiLanguage): McpBook | null {
   if (!/^b_/i.test(ref)) return null;
   const needle = ref.slice(2).toLowerCase();
   const matched = books.filter(book => book.id.toLowerCase().startsWith(needle));
   if (matched.length === 1) return matched[0];
   if (matched.length === 0) {
-    throw new McpToolError(
-      `没有短 ID 为「${ref}」的资料。用 browse_topics 重新列一次，照清单里的 book_id 再传。`,
-    );
+    throw new McpToolError(pick(lang, {
+      zh: `没有短 ID 为「${ref}」的资料。用 browse_topics 重新列一次，照清单里的 book_id 再传。`,
+      en: `No source with short ID "${ref}". List again with browse_topics and pass the book_id from that list.`,
+    }));
   }
-  throw new McpToolError(
-    `短 ID「${ref}」匹配到多份资料：${matched.map(book => `${bookShortId(book.id)}（${book.title}）`).join('、')}。`
-    + '照清单里的完整短 ID 再传一次。',
-  );
+  throw new McpToolError(pick(lang, {
+    zh: `短 ID「${ref}」匹配到多份资料：${matched.map(book => `${bookShortId(book.id)}（${book.title}）`).join('、')}。`
+      + '照清单里的完整短 ID 再传一次。',
+    en: `Short ID "${ref}" matches several sources: ${matched.map(book => `${bookShortId(book.id)} (${book.title})`).join(', ')}. `
+      + 'Pass the full short ID from the list again.',
+  }));
 }
 
 /**
@@ -293,7 +366,7 @@ async function attachBook(
   world: TopicWorld,
   deps: McpToolDeps,
 ): Promise<void> {
-  const move = requireApp(deps.moveBooksToTopic, 'move');
+  const move = requireApp(deps.moveBooksToTopic, 'move', world.lang);
   const removeRels = world.pages
     .filter(page => page.type === 'question'
       && page.rel !== target.rel
@@ -319,7 +392,9 @@ async function moveExistingBook(
     title: book.title,
     book_id: bookShortId(book.id),
     topic: target.name,
-    ...(pages > 0 ? { pages: `连同 ${pages} 张原文页面` } : {}),
+    ...(pages > 0
+      ? { pages: pick(world.lang, { zh: `连同 ${pages} 张原文页面`, en: `with ${pages} page(s) attached to the source` }) }
+      : {}),
   };
 }
 
@@ -331,14 +406,18 @@ async function importOne(
   world: TopicWorld,
   deps: McpToolDeps,
 ): Promise<MoveRow> {
-  const run = requireApp(deps.importToBookshelf, 'move');
+  const lang = world.lang;
+  const run = requireApp(deps.importToBookshelf, 'move', lang);
 
   // 链接先查重（同插件导入的口径）：已经导过的认旧账，只改归属，不再解析一遍
   if (source.kind === 'url') {
     const existing = await deps.findBookBySourceUrl(source.value);
     if (existing) {
       const row = await moveExistingBook(existing, input, '已存在', target, world, deps);
-      return { ...row, reason: '这个链接已经在库里了，本次只改了归属' };
+      return { ...row, reason: pick(lang, {
+        zh: '这个链接已经在库里了，本次只改了归属',
+        en: 'This link is already in the library; only its topic was changed',
+      }) };
     }
   }
 
@@ -347,7 +426,10 @@ async function importOne(
     return {
       input,
       status: '失败',
-      reason: '导入没有返回结果，这一条是否入库未知；用 browse_topics 查证后再向用户交代',
+      reason: pick(lang, {
+        zh: '导入没有返回结果，这一条是否入库未知；用 browse_topics 查证后再向用户交代',
+        en: 'The import returned no result, so it is unknown whether this item made it into the library; check with browse_topics before reporting to the user',
+      }),
     };
   }
   const head = { input, title: outcome.title, ...(outcome.bookId ? { book_id: bookShortId(outcome.bookId) } : {}) };
@@ -356,14 +438,23 @@ async function importOne(
     case 'imported':
     case 'duplicate': {
       if (!outcome.bookId) {
-        return { ...head, status: '失败', reason: '导入回来没有资料 id，改不了归属；用 browse_topics 查证' };
+        return { ...head, status: '失败', reason: pick(lang, {
+          zh: '导入回来没有资料 id，改不了归属；用 browse_topics 查证',
+          en: 'The import came back without a source id, so its topic could not be set; check with browse_topics',
+        }) };
       }
       await attachBook(outcome.bookId, target, world, deps);
       return {
         ...head,
         status: outcome.status === 'imported' ? '已导入' : '已存在',
         topic: target.name,
-        ...(outcome.importedAgo ? { reason: `${outcome.importedAgo}，本次只改了归属` } : {}),
+        // importedAgo 是导入链路给的现成短语，原样带出
+        ...(outcome.importedAgo
+          ? { reason: pick(lang, {
+            zh: `${outcome.importedAgo}，本次只改了归属`,
+            en: `${outcome.importedAgo}; only its topic was changed`,
+          }) }
+          : {}),
       };
     }
     case 'transcribing': {
@@ -372,21 +463,29 @@ async function importOne(
         ...head,
         status: '转写中',
         ...(outcome.bookId ? { topic: target.name } : {}),
-        reason: '已入库、正在转写，转写完成前读不到正文；过一会儿用 browse_topics 看结果，别原地等',
+        reason: pick(lang, {
+          zh: '已入库、正在转写，转写完成前读不到正文；过一会儿用 browse_topics 看结果，别原地等',
+          en: 'Added to the library and being transcribed; the text is not readable until that finishes. Check with browse_topics in a while instead of waiting',
+        }),
       };
     }
     case 'background':
       return {
         ...head,
         status: '后台处理中',
-        reason: '内容较大，没能在等待窗口内导完，已转后台继续；导完还落在未归类，'
-          + '过一会儿用 browse_topics 查到它再 move 一次',
+        reason: pick(lang, {
+          zh: '内容较大，没能在等待窗口内导完，已转后台继续；导完还落在未归类，'
+            + '过一会儿用 browse_topics 查到它再 move 一次',
+          en: 'Too large to finish within the wait window; the import continues in the background and will land in Unsorted. '
+            + 'In a while, find it with browse_topics and move it again',
+        }),
       };
     default:
       return {
         ...head,
         status: '失败',
-        reason: outcome.reason ?? '未知原因',
+        // reason 是导入链路给的原话，原样带出
+        reason: outcome.reason ?? pick(lang, { zh: '未知原因', en: 'unknown reason' }),
       };
   }
 }
@@ -402,13 +501,15 @@ async function saveFeedItem(
   const matched = await deps.findFeedItemsByIdPrefix(input.toLowerCase());
   if (matched.length === 0) return null;
   if (matched.length > 1) {
-    throw new McpToolError(
-      `短 ID「${input}」匹配到多条订阅条目：${matched.map(item => item.title).join('、')}。`
-      + '照 check_feeds 清单里的完整短 ID 再传一次。',
-    );
+    throw new McpToolError(pick(world.lang, {
+      zh: `短 ID「${input}」匹配到多条订阅条目：${matched.map(item => item.title).join('、')}。`
+        + '照 check_feeds 清单里的完整短 ID 再传一次。',
+      en: `Short ID "${input}" matches several feed items: ${matched.map(item => item.title).join(', ')}. `
+        + 'Pass the full short ID from the check_feeds list again.',
+    }));
   }
   const item = matched[0];
-  const save = requireApp(deps.saveFeedItemAsBook, 'move');
+  const save = requireApp(deps.saveFeedItemAsBook, 'move', world.lang);
   const saved = await save(item.id);
   await attachBook(saved.bookId, target, world, deps);
   return {
@@ -417,7 +518,10 @@ async function saveFeedItem(
     title: item.title,
     book_id: bookShortId(saved.bookId),
     topic: target.name,
-    ...(saved.created ? {} : { reason: '这一条早先已经收录过，本次只改了归属' }),
+    ...(saved.created ? {} : { reason: pick(world.lang, {
+      zh: '这一条早先已经收录过，本次只改了归属',
+      en: 'This item was saved earlier; only its topic was changed',
+    }) }),
   };
 }
 
@@ -430,25 +534,33 @@ async function moveOutputPage(
 ): Promise<MoveRow | null> {
   const outputs = world.pages.filter(page => page.type === 'output');
   const match = matchByName(input, outputs, page => page.title);
+  const lang = world.lang;
   if (!match.hit) {
     if (match.candidates.length === 0) return null;
-    throw new McpToolError(unmatchedMessage('主题总结', input, match, page => page.title));
+    throw new McpToolError(
+      unmatchedText(lang, pick(lang, { zh: '主题总结', en: 'topic summary' }), input, match, page => page.title),
+    );
   }
   const page = match.hit;
   if (!target.rel) {
-    throw new McpToolError(
-      `「${page.title}」是主题总结，一定属于某个主题，不能挪到${UNCATEGORIZED}：`
-      + '要换主题就把 topic 传成目标主题名；不要这篇了用 edit_page 的 delete 删掉。',
-    );
+    throw new McpToolError(pick(lang, {
+      zh: `「${page.title}」是主题总结，一定属于某个主题，不能挪到${UNCATEGORIZED}：`
+        + '要换主题就把 topic 传成目标主题名；不要这篇了用 edit_page 的 delete 删掉。',
+      en: `"${page.title}" is a topic summary; it always belongs to a topic and cannot be moved to Unsorted: `
+        + 'to switch topics pass the target topic name as topic; to get rid of it use edit_page delete.',
+    }));
   }
-  const setParent = requireApp(deps.setOutputParent, 'move');
+  const setParent = requireApp(deps.setOutputParent, 'move', lang);
   await setParent(page.rel, [target.name]);
   return {
     input,
     status: '已存在',
     title: page.title,
     topic: target.name,
-    reason: '主题总结，只改了归属（从原主题挪了过来）',
+    reason: pick(lang, {
+      zh: '主题总结，只改了归属（从原主题挪了过来）',
+      en: 'Topic summary; only its topic was changed (moved over from its previous topic)',
+    }),
   };
 }
 
@@ -463,14 +575,18 @@ async function runItem(
   deps: McpToolDeps,
 ): Promise<MoveRow> {
   const input = raw.trim();
+  const lang = world.lang;
   try {
     if (isRssHub(input)) {
-      throw new McpToolError('rsshub:// 是订阅源的路由，不是一篇内容；要关注这个源用 manage_feeds 的 follow');
+      throw new McpToolError(pick(lang, {
+        zh: 'rsshub:// 是订阅源的路由，不是一篇内容；要关注这个源用 manage_feeds 的 follow',
+        en: 'rsshub:// is a feed route, not a piece of content; to follow this feed use manage_feeds follow',
+      }));
     }
     if (isLink(input)) return await importOne({ kind: 'url', value: input }, input, target, world, deps);
     if (isFilePath(input)) return await importOne({ kind: 'file', value: input }, input, target, world, deps);
 
-    const book = findBookByShortId(input, world.books);
+    const book = findBookByShortId(input, world.books, lang);
     if (book) return await moveExistingBook(book, input, '已存在', target, world, deps);
 
     const item = await saveFeedItem(input, target, world, deps);
@@ -479,10 +595,12 @@ async function runItem(
     const page = await moveOutputPage(input, target, world, deps);
     if (page) return page;
 
-    throw new McpToolError(
-      `不认识的输入：「${input}」。可以是订阅条目短 ID（抄自 check_feeds）、链接、`
-      + '本机文件路径、原文短 ID（b_ 开头）或主题总结标题',
-    );
+    throw new McpToolError(pick(lang, {
+      zh: `不认识的输入：「${input}」。可以是订阅条目短 ID（抄自 check_feeds）、链接、`
+        + '本机文件路径、原文短 ID（b_ 开头）或主题总结标题',
+      en: `Unrecognized input "${input}". It can be a feed item short ID (copied from check_feeds), a link, `
+        + 'a local file path, a source short ID (starting with b_) or a topic summary title',
+    }));
   } catch (e) {
     return { input, status: '失败', reason: e instanceof Error ? e.message : String(e) };
   }
@@ -505,49 +623,61 @@ async function moveItems(
   );
   for (const row of results) if (row.book_id && row.status !== '失败') ids.add(row.book_id);
 
+  const lang = world.lang;
   return {
-    results,
+    results: lang === 'en' ? results.map(row => ({ ...row, status: MOVE_STATUS_EN[row.status] })) : results,
     ...(target.rel ? { topic_books: ids.size } : {}),
-    summary: `${results.length} 条里成功 ${results.length - failed} 条、失败 ${failed} 条`
-      + (target.rel ? `；「${target.name}」现在有 ${ids.size} 份原文。` : `；这些已挪到${UNCATEGORIZED}。`),
+    summary: lang === 'en'
+      ? `${results.length - failed} of ${results.length} succeeded, ${failed} failed`
+        + (target.rel ? `; "${target.name}" now has ${ids.size} source(s).` : '; these are now in Unsorted.')
+      : `${results.length} 条里成功 ${results.length - failed} 条、失败 ${failed} 条`
+        + (target.rel ? `；「${target.name}」现在有 ${ids.size} 份原文。` : `；这些已挪到${UNCATEGORIZED}。`),
   };
 }
 
 /** move 的目标主题：单一归属，只认一个；模型偶尔把它写成数组，单元素照收，多个直接拒 */
-function singleTopicArg(args: Record<string, unknown>): string {
+function singleTopicArg(args: Record<string, unknown>, lang: McpUiLanguage): string {
   const raw = args.topic;
   if (Array.isArray(raw)) {
     const names = [...new Set(asStringArray(raw))];
     if (names.length > 1) {
-      throw new McpToolError(
-        `topic 只能给一个主题，收到了 ${names.length} 个（${names.join('、')}）：原文和主题总结都只属于一个主题，`
-        + '要放进哪个就只传那一个主题名。本次没有动任何东西。',
-      );
+      throw new McpToolError(pick(lang, {
+        zh: `topic 只能给一个主题，收到了 ${names.length} 个（${names.join('、')}）：原文和主题总结都只属于一个主题，`
+          + '要放进哪个就只传那一个主题名。本次没有动任何东西。',
+        en: `topic takes exactly one topic, got ${names.length} (${names.join(', ')}): sources and topic summaries belong to a single topic, `
+          + 'so pass only the name of the one to put them in. Nothing was changed.',
+      }));
     }
     if (names.length === 1) return names[0];
   }
-  return requiredArg(args, 'topic', 'topic');
+  return requiredArg(args, 'topic', 'topic', lang);
 }
 
-async function move(args: Record<string, unknown>, deps: McpToolDeps): Promise<unknown> {
+async function move(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
   const items = asStringArray(args.items);
   if (items.length === 0) {
-    throw new McpToolError(
-      '缺少 items 参数：要收进主题的东西至少给一条，可以是订阅条目短 ID、链接、本机文件路径、'
-      + '原文短 ID 或主题总结标题。用户没指明收哪几篇时，先用 check_feeds 或 browse_topics 列候选给他确认。',
-    );
+    throw new McpToolError(pick(lang, {
+      zh: '缺少 items 参数：要收进主题的东西至少给一条，可以是订阅条目短 ID、链接、本机文件路径、'
+        + '原文短 ID 或主题总结标题。用户没指明收哪几篇时，先用 check_feeds 或 browse_topics 列候选给他确认。',
+      en: 'Missing items parameter: give at least one thing to put in the topic — a feed item short ID, a link, a local file path, '
+        + 'a source short ID or a topic summary title. If the user has not said which ones, list candidates with check_feeds or browse_topics and confirm with them first.',
+    }));
   }
-  const name = singleTopicArg(args);
-  const world = await loadWorld(deps, 'move');
+  const name = singleTopicArg(args, lang);
+  const world = await loadWorld(deps, 'move', lang);
 
-  // 未归类不是主题，是「没有主题」：挪出主题就传它
-  if (name.trim() === UNCATEGORIZED) {
-    const target: TopicRef = { name: UNCATEGORIZED, topicId: null, rel: null, page: null };
+  // 未归类不是主题，是「没有主题」：挪出主题就传它（英文写法 Unsorted 也认）
+  if (isUncategorized(name)) {
+    const label = uncategorizedLabel(lang);
+    const target: TopicRef = { name: label, topicId: null, rel: null, page: null };
     return {
       action: 'move',
-      topic: UNCATEGORIZED,
+      topic: label,
       ...(await moveItems(items, target, world, deps)),
-      note: '这些已经挪出主题，落在未归类。要再归类就把 topic 传成主题名。',
+      note: pick(lang, {
+        zh: '这些已经挪出主题，落在未归类。要再归类就把 topic 传成主题名。',
+        en: 'These are now out of any topic, in Unsorted. To file them again, pass a topic name as topic.',
+      }),
     };
   }
 
@@ -557,15 +687,17 @@ async function move(args: Record<string, unknown>, deps: McpToolDeps): Promise<u
   if (!target) {
     // 目标主题不存在时**不自动建**：防手误建出一堆近似主题（PRD 决策 8）
     if (!boolArg(args.new_topic ?? args.newTopic)) {
-      throw new McpToolError(
-        `${unmatchedMessage('主题', name, match, ref => ref.name)}。`
-        + '先问用户是不是其中之一；确认要新建这个主题，再带 new_topic=true 与 intro（新主题的简介）重调一次，本次没有动任何东西。',
-      );
+      throw new McpToolError(pick(lang, {
+        zh: `${unmatchedText(lang, topicNoun(lang), name, match, ref => ref.name)}。`
+          + '先问用户是不是其中之一；确认要新建这个主题，再带 new_topic=true 与 intro（新主题的简介）重调一次，本次没有动任何东西。',
+        en: `${unmatchedText(lang, topicNoun(lang), name, match, ref => ref.name)}. `
+          + 'Ask the user whether they mean one of these; if they confirm a new topic, call again with new_topic=true and intro (a short description of the new topic). Nothing was changed.',
+      }));
     }
     checkNewName(name.trim(), world);
-    const intro = introArg(args, 'move');
-    const add = requireApp(deps.createTopic, 'move');
-    const status = topicStatusValue(asString(args.status)) || DEFAULT_STATUS;
+    const intro = introArg(args, 'move', lang);
+    const add = requireApp(deps.createTopic, 'move', lang);
+    const status = statusArg(asString(args.status), lang) || DEFAULT_STATUS;
     const fresh = await add(name.trim(), status, intro);
     target = { name: name.trim(), topicId: fresh.topicId, rel: fresh.rel, page: null };
     created = true;
@@ -576,8 +708,12 @@ async function move(args: Record<string, unknown>, deps: McpToolDeps): Promise<u
     topic: target.name,
     ...(created ? { created_topic: true } : {}),
     ...(await moveItems(items, target, world, deps)),
-    note: '挂在原文上的总结页 / 概念页 / 实体页 / 摘录跟着原文走，没有动任何文件。'
-      + '要看这个主题现在长什么样，用 browse_topics 传 topic。',
+    note: pick(lang, {
+      zh: '挂在原文上的总结页 / 概念页 / 实体页 / 摘录跟着原文走，没有动任何文件。'
+        + '要看这个主题现在长什么样，用 browse_topics 传 topic。',
+      en: 'Summaries, concepts, entities and excerpts attached to a source move with it; no files were touched. '
+        + 'To see what the topic looks like now, call browse_topics with topic.',
+    }),
   };
 }
 
@@ -588,17 +724,24 @@ export async function manageTopics(
   deps: McpToolDeps,
 ): Promise<unknown> {
   const action = asString(args.action).trim().toLowerCase();
+  const lang = await deps.uiLanguage();
   switch (action) {
-    case 'create': return create(args, deps);
-    case 'rename': return rename(args, deps);
-    case 'set_status': return setStatus(args, deps);
-    case 'delete': return remove(args, deps);
-    case 'move': return move(args, deps);
+    case 'create': return create(args, deps, lang);
+    case 'rename': return rename(args, deps, lang);
+    case 'set_status': return setStatus(args, deps, lang);
+    case 'delete': return remove(args, deps, lang);
+    case 'move': return move(args, deps, lang);
     default:
       throw new McpToolError(
         action
-          ? `action「${action}」认不出来，可用的是：${ACTIONS.join(' / ')}。`
-          : `缺少 action 参数，可用的是：${ACTIONS.join(' / ')}。`,
+          ? pick(lang, {
+            zh: `action「${action}」认不出来，可用的是：${ACTIONS.join(' / ')}。`,
+            en: `Unrecognized action "${action}". Available: ${ACTIONS.join(' / ')}.`,
+          })
+          : pick(lang, {
+            zh: `缺少 action 参数，可用的是：${ACTIONS.join(' / ')}。`,
+            en: `Missing action parameter. Available: ${ACTIONS.join(' / ')}.`,
+          }),
       );
   }
 }

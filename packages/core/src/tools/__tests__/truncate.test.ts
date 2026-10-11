@@ -19,6 +19,12 @@ describe('truncateList', () => {
     expect(result.total).toBe(33);
     expect(result.note).toBe('返回前 30 条，还有 3 条，加 feed 或 period 缩小范围');
   });
+
+  it('英文界面下尾行说英文', () => {
+    const items = Array.from({ length: 33 }, (_, i) => i);
+    const result = truncateList(items, 30, 'add feed or period to narrow it down', 'en');
+    expect(result.note).toBe('Showing the first 30, 3 more; add feed or period to narrow it down');
+  });
 });
 
 describe('paginateText', () => {
@@ -37,6 +43,11 @@ describe('paginateText', () => {
     expect(page.has_more).toBe(true);
     expect(page.next_offset).toBe(5);
     expect(page.note).toBe('还没读完，把 next_offset=5 填进 offset 接着读');
+  });
+
+  it('英文界面下翻页提示说英文', () => {
+    const page = paginateText('1234567890ABC', { max_chars: 5 }, defaults, 'en');
+    expect(page.note).toBe('Not finished yet; pass next_offset=5 as offset to keep reading');
   });
 
   it('照着 next_offset 接着读，读到底 has_more 转 false', () => {

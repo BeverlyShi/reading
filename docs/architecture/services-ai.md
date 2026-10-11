@@ -131,6 +131,15 @@ app 的 `listWikiPages` 不再交出 `sources/` 下的页。core 侧的口径之
 只做转发，它那份 `tool-defs.generated.js` 由 `pnpm gen:mcp-defs` 从 defs.ts 派生，
 `tests/mcpToolDefs.test.ts` 钉死两边一致。用户侧安装说明见 `docs/mcp桥安装指南.md`。
 
+**工具说明中英两版**：defs.ts 里 `TOOLS`（中文，原样保留、评测结论继续有效）与 `TOOLS_EN`（英文）
+同样七件、同名、同 inputSchema，只差 description 文字；`toolDefs(lang)` 按语言取一版。**改说明必须
+两版同步改**，`tests/mcpToolDefs.test.ts` 守结构一致（去掉 description 后深度相等、英文说明除白名单
+里的中文数据值外不夹中文）。主题状态、kind 取值、「未归类」「未分类」「主题介绍」这类中文数据值在英文版里
+原样出现并配英文解释，提醒 Claude 照原值传。宿主在 Claude 列工具时按 app 界面语言选版本：无头侧
+`listTools`（packages/mcp）每次现读 settings 的 `ui_language`；`.mcpb` 薄桥先带 token 调
+`GET /mcp/lang`（`mcp_endpoint::handle_lang`，回 `ui_language: "zh" | "en"`），问不到（app 没开 /
+旧版 app）按中文，薄桥自己的报错用最近一次问到的语言。说明只在列工具时取，切语言后要开新对话才换。
+
 **已下架的工具**（代码留着，不删）：`browse_library` 由 `browse_topics` 取代；`import_article` 整件
 退役，导入链路由 `manage_topics(move)` 在 core 里接手；`search_library` / `read_source_context`
 建在索引产物上，RAG 写侧已断，等 RAG 恢复后加回 `defs.ts` 与两侧分发各一行即可重新上架。

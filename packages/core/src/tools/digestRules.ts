@@ -9,14 +9,17 @@
  * 通过后规范化：角标短 ID 补成完整 id、「与《X》说法不同」里的 X 补成 `[[X]]` 链接、研究主题
  * 链接与分类节标题的大小写按主题名、分类名摆正。
  *
+ * 长度按界面语言量：中文数可见字数（≤ 500），英文数可见单词数（≤ 300）。没归进分类的源成一组
+ * 「未分类」（英文界面下素材里叫 Uncategorized），这一节两种写法都认。
+ *
  * 固定文字（两个固定节、理由、冲突写法、空窗口句）中英两套**都认**：界面语言切过之后，旧语言的
  * 速递照样过得了；报错按 ctx.lang 给。规范化时固定节标题摆成认出来的那一套的原文。
  *
  * 纯函数：条目、分类、主题、主题总结由调用方取好放进 DigestCheckContext。
  */
 
-import { feedItemShortId } from './checkFeeds.js';
-import { DIGEST_MAX_CHARS, DIGEST_WORDING, WATCH_MAX, type DigestWindow } from './digest.js';
+import { UNCATEGORIZED, UNCATEGORIZED_EN, feedItemShortId, isUncategorized } from './checkFeeds.js';
+import { DIGEST_MAX_CHARS, DIGEST_MAX_WORDS, DIGEST_WORDING, WATCH_MAX, type DigestWindow } from './digest.js';
 import { matchByName } from './fuzzy.js';
 import { pick } from './lang.js';
 import { McpToolError, type McpFeedItem, type McpTopicSummary, type McpUiLanguage } from './types.js';
@@ -65,9 +68,9 @@ export function feedRefsOf(markdown: string): string[] {
   return found;
 }
 
-/** 去掉角标与标记后的可见字数：链接算显示文字，空白不算 */
-export function digestVisibleLength(markdown: string): number {
-  const text = markdown
+/** 去掉角标与标记后的可见文字：链接换成显示文字，空白原样留着 */
+function visibleText(markdown: string): string {
+  return markdown
     .replace(FEED_REF, '')
     .replace(/\[\[book:[^\]]*\]\]/gi, '')
     .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2')
@@ -75,9 +78,17 @@ export function digestVisibleLength(markdown: string): number {
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/^[ \t]*#{1,6}[ \t]+/gm, '')
     .replace(new RegExp(LIST_MARKER.source, 'gm'), '')
-    .replace(/[*_`~>]/g, '')
-    .replace(/\s+/g, '');
-  return [...text].length;
+    .replace(/[*_`~>]/g, '');
+}
+
+/** 去掉角标与标记后的可见字数：链接算显示文字，空白不算 */
+export function digestVisibleLength(markdown: string): number {
+  return [...visibleText(markdown).replace(/\s+/g, '')].length;
+}
+
+/** 去掉角标与标记后的可见单词数（英文界面的限长口径）：按空白切分计数 */
+export function digestVisibleWords(markdown: string): number {
+  return visibleText(markdown).split(/\s+/).filter(Boolean).length;
 }
 
 // ── 固定节 ──────────────────────────────────────────────────────────────────
@@ -211,6 +222,7 @@ function checkHeadings(sections: Section[], ctx: DigestCheckContext, problems: s
     }
     seen.add(key);
     if (isWatch(section.heading) || isRest(section.heading)) continue;
+    if (isUncategorized(section.heading)) continue;
     if (ctx.categories.some(name => norm(name) === key)) continue;
     const match = matchByName(section.heading, ctx.categories, name => name);
     const near = match.hit ? [match.hit] : match.candidates;
@@ -472,12 +484,17 @@ export function checkDigest(markdown: string, ctx: DigestCheckContext): string {
   const feedIds = checkFeedRefs(text, ctx, problems, lang);
   checkTopicLinks(text, ctx, problems, lang);
   const summaries = checkConflicts(text, ctx, problems, lang);
-  const length = digestVisibleLength(text);
-  if (length > DIGEST_MAX_CHARS) {
-    problems.push(pick(lang, {
-      zh: `可见字数 ${length}，超过 ${DIGEST_MAX_CHARS}（角标和标记不算），删短 ${length - DIGEST_MAX_CHARS} 字以上。`,
-      en: `Visible length is ${length} characters, over the ${DIGEST_MAX_CHARS} limit (citations and markup don't count); cut at least ${length - DIGEST_MAX_CHARS} characters.`,
-    }));
+  if (lang === 'en') {
+    const words = digestVisibleWords(text);
+    if (words > DIGEST_MAX_WORDS) {
+      problems.push(`The visible text is ${words} words, over the ${DIGEST_MAX_WORDS}-word limit `
+        + `(citations and markup don't count); cut at least ${words - DIGEST_MAX_WORDS} ${words - DIGEST_MAX_WORDS === 1 ? 'word' : 'words'}.`);
+    }
+  } else {
+    const length = digestVisibleLength(text);
+    if (length > DIGEST_MAX_CHARS) {
+      problems.push(`可见字数 ${length}，超过 ${DIGEST_MAX_CHARS}（角标和标记不算），删短 ${length - DIGEST_MAX_CHARS} 字以上。`);
+    }
   }
   if (problems.length > 0) fail(problems, lang);
 
@@ -499,6 +516,7 @@ export function checkDigest(markdown: string, ctx: DigestCheckContext): string {
   }
   return body.replace(/^##[ \t]+(.+?)[ \t#]*$/gm, (whole, heading: string) => {
     const name = ctx.categories.find(category => norm(category) === norm(heading))
+      ?? (isUncategorized(heading) ? (heading.trim() === UNCATEGORIZED ? UNCATEGORIZED : UNCATEGORIZED_EN) : undefined)
       ?? fixedHeading(heading, 'watchHeading')
       ?? fixedHeading(heading, 'restHeading');
     return name ? `## ${name}` : whole;

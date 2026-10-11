@@ -441,3 +441,54 @@ describe('withMaterialEdges · 单一归属', () => {
     expect(kinds.sort()).toEqual(['link', 'material']);
   });
 });
+
+describe('英文界面', () => {
+  const english = (patch: Partial<McpToolDeps> = {}) => mapDeps({ uiLanguage: async () => 'en', ...patch });
+
+  it('概览的类型、边种类、冲突人话与 note 都是英文', async () => {
+    const result = await overview({}, english());
+    expect(result.scope).toBe('whole wiki');
+    expect(result.nodes.by_type).toContainEqual({ type: 'Concept', count: 5 });
+    expect(result.nodes.by_type).toContainEqual({ type: 'Source', count: 4 });
+    expect(result.edges.by_kind.map(row => row.kind)).toEqual([
+      'Parent / child', 'Related', 'Depends on', 'Conflict', 'Body link', 'Page attached to source', 'Source filed in topic',
+    ]);
+    expect(result.conflicts.edges).toEqual(['"工具描述即提示词" marks "Anthropic" as conflicting']);
+    expect(result.note).toMatch(/^This mode does not return the full edge list/);
+  });
+
+  it('kind 认英文写法（Source = 原文），候选与邻域说法是英文', async () => {
+    const twins: McpRelationMap = {
+      nodes: [
+        node({ id: 'book:bk634eb7aa', title: 'The Busy Brain Cure' }),
+        node({ id: 'page:sources/The Busy Brain Cure.md', type: 'source', title: 'The Busy Brain Cure' }),
+      ],
+      edges: [edge([['page:sources/The Busy Brain Cure.md', 'book:bk634eb7aa', 'book']])],
+    };
+    const twinDeps = english({ getRelationMap: async () => twins });
+    const failure = await getRelationMap({ center: 'The Busy Brain Cure' }, twinDeps)
+      .catch(error => error as Error) as Error;
+    expect(failure.message).toContain('The Busy Brain Cure (Source b_bk634e)');
+    expect(failure.message).toContain('The Busy Brain Cure (Summary)');
+
+    const book = await around({ center: 'The Busy Brain Cure', kind: 'Source' }, twinDeps);
+    expect(book.center).toMatchObject({ type: 'Source', book_id: 'b_bk634e' });
+    const page = await around({ center: 'The Busy Brain Cure', kind: 'summary' }, twinDeps);
+    expect(page.center).toMatchObject({ type: 'Summary' });
+    expect(page.edges[0]).toEqual({
+      kind: 'Page attached to source',
+      count: 1,
+      relations: ['"The Busy Brain Cure" is based on the source "The Busy Brain Cure"'],
+    });
+    expect(page.note).toMatch(/^This is the raw subgraph/);
+  });
+
+  it('报错是英文：hops 超限、kind 不认、主题不命中、app 没开', async () => {
+    await expect(getRelationMap({ center: 'Harness', hops: 3 }, english())).rejects.toThrow(/^hops is at most 2/);
+    await expect(getRelationMap({ center: 'Harness', kind: 'Note' }, english()))
+      .rejects.toThrow('Unrecognized kind "Note". Options: Topic / Source / Summary / Concept / Entity / Excerpt / Topic summary.');
+    await expect(getRelationMap({ topic: 'Quantum' }, english())).rejects.toThrow(/^No topic named "Quantum"/);
+    await expect(getRelationMap({}, deps({ uiLanguage: async () => 'en' })))
+      .rejects.toThrow(/^The relation map needs the Reading app to be running/);
+  });
+});

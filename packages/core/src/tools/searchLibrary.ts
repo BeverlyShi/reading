@@ -10,8 +10,16 @@
 
 import { bookRef, parseRef } from '../refs.js';
 import { asString, asStringArray, clip, countArg, requiredArg } from './args.js';
-import { INDEX_STATE_LABEL, indexStateMap } from './indexState.js';
+import { INDEX_STATE_LABEL, indexStateMap, type McpIndexState } from './indexState.js';
+import { pick, type Bilingual } from './lang.js';
 import { McpToolError, type McpToolDeps } from './types.js';
+
+/** 三态的英文说法（中文照 INDEX_STATE_LABEL） */
+const INDEX_STATE_LABEL_EN: Record<McpIndexState, string> = {
+  searchable: 'searchable',
+  indexing: 'is still being indexed',
+  failed: 'failed to index',
+};
 
 /** 检索段落的默认 / 最大条数 */
 const SEARCH_DEFAULT = 10;
@@ -27,7 +35,9 @@ export async function searchLibrary(
   args: Record<string, unknown>,
   deps: McpToolDeps,
 ): Promise<unknown> {
-  const query = requiredArg(args, 'query', 'query');
+  const lang = await deps.uiLanguage();
+  const say = (text: Bilingual) => pick(lang, text);
+  const query = requiredArg(args, 'query', 'query', lang);
   const limit = countArg(args.limit, SEARCH_DEFAULT, SEARCH_MAX);
   const books = await deps.listBooks();
   const titles = new Map(books.map(book => [book.id, book.title]));
@@ -39,32 +49,45 @@ export async function searchLibrary(
   if (topicId) {
     for (const book of books) if (book.topicId === topicId) scope.add(book.id);
     if (scope.size === 0) {
-      throw new McpToolError(
-        `主题「${topicId}」下没有书，或这个 topic_id 不对，未执行检索。先用 browse_library 确认主题。`,
-      );
+      throw new McpToolError(say({
+        zh: `主题「${topicId}」下没有书，或这个 topic_id 不对，未执行检索。先用 browse_library 确认主题。`,
+        en: `Topic "${topicId}" has no books, or this topic_id is wrong; no search was run. Check the topic with browse_library first.`,
+      }));
     }
   }
   for (const id of requested) if (titles.has(id)) scope.add(id);
   if (requested.length > 0 && scope.size === 0) {
-    throw new McpToolError('book_ids 里没有一个是书库里的书，未执行检索。先用 browse_library 拿到正确的 id。');
+    throw new McpToolError(say({
+      zh: 'book_ids 里没有一个是书库里的书，未执行检索。先用 browse_library 拿到正确的 id。',
+      en: 'None of the book_ids are books in the library; no search was run. Get the correct ids with browse_library first.',
+    }));
   }
   const inScope = scope.size > 0 ? [...scope] : [...titles.keys()];
-  if (inScope.length === 0) throw new McpToolError('书库里还没有书，无法检索。');
+  if (inScope.length === 0) {
+    throw new McpToolError(say({ zh: '书库里还没有书，无法检索。', en: 'The library has no books yet, so there is nothing to search.' }));
+  }
 
   // 索引没建好的书搜不出任何内容。静默跳过等于让模型拿一个残缺的结果当全部，必须说出来。
   const states = indexStateMap(await deps.listIndexStatus());
   const notReady = inScope.filter(id => (states.get(id) ?? 'indexing') !== 'searchable');
   const warning = notReady.length > 0
-    ? `注意：${notReady
-      .map(id => `《${titles.get(id) ?? id}》${INDEX_STATE_LABEL[states.get(id) ?? 'indexing']}`)
-      .join('、')}，本次结果不含它们的内容。`
+    ? say({
+      zh: `注意：${notReady
+        .map(id => `《${titles.get(id) ?? id}》${INDEX_STATE_LABEL[states.get(id) ?? 'indexing']}`)
+        .join('、')}，本次结果不含它们的内容。`,
+      en: `Note: ${notReady
+        .map(id => `"${titles.get(id) ?? id}" ${INDEX_STATE_LABEL_EN[states.get(id) ?? 'indexing']}`)
+        .join('; ')}. These results do not include their content.`,
+    })
     : '';
   const bookIds = inScope.filter(id => !notReady.includes(id));
   if (bookIds.length === 0) {
     // 一本就绪的书都没有：给空 passages 会被读成「书里没有」，所以本次不检索，直接把话说清楚
-    throw new McpToolError(
-      `${warning}本次没有执行检索——这不代表书里没有相关内容，等索引建好再搜，或如实告诉用户。`,
-    );
+    throw new McpToolError(say({
+      zh: `${warning}本次没有执行检索——这不代表书里没有相关内容，等索引建好再搜，或如实告诉用户。`,
+      en: `${warning} No search was run this time. That does not mean the books lack relevant content; `
+        + 'search again once indexing is done, or tell the user plainly.',
+    }));
   }
 
   searchOrdinal += 1;

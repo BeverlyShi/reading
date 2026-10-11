@@ -10,6 +10,9 @@
  * app 重启后换端口是常态，用户不该为此重装扩展。
  *
  * 鉴权：与浏览器插件导入完全同一个 token，同一个请求头 X-Import-Token。
+ *
+ * 语言：列工具时 GET /mcp/lang 问一句 app 的界面语言，选中文或英文版工具说明；问不到（app 没开、
+ * 旧版 app 没有这条路由）按中文。薄桥自己的报错用最近一次问到的语言，从没问到过按中文。
  */
 
 /** 端口候选表，顺序与 src-tauri/src/extension_server.rs 的 PORT_CANDIDATES 一致 */
@@ -34,8 +37,27 @@ export function callTimeoutMs(tool) {
   return CALL_TIMEOUT_MS;
 }
 
-const NOT_RUNNING = `连不上 Reading（已试 127.0.0.1:${PORT_CANDIDATES[0]}-${PORT_CANDIDATES[PORT_CANDIDATES.length - 1]}）`
-  + '——请确认 Reading app 正在运行；app 刚启动时通道也要几秒才起来。';
+const PORT_RANGE = `127.0.0.1:${PORT_CANDIDATES[0]}-${PORT_CANDIDATES[PORT_CANDIDATES.length - 1]}`;
+
+/** 薄桥自己的报错（给 Claude 看），按语言二选一 */
+export const MESSAGES = {
+  zh: {
+    notRunning: `连不上 Reading（已试 ${PORT_RANGE}）——请确认 Reading app 正在运行；app 刚启动时通道也要几秒才起来。`,
+    timeout: (tool, seconds) => `工具「${tool}」等待 Reading 应答超时（超过 ${seconds} 秒）。`,
+    badToken: 'token 不对。请在 Reading 的「设置 → API 设置」里重新复制插件 token，粘进本扩展的配置里。',
+    badReply: status => `Reading 返回了无法解析的应答（HTTP ${status}）。`,
+    httpError: status => `Reading 返回 HTTP ${status}`,
+    callFailed: message => `调用 Reading 失败：${message}`,
+  },
+  en: {
+    notRunning: `Can't reach Reading (tried ${PORT_RANGE}) — make sure the Reading app is running; right after the app starts, the channel takes a few seconds to come up.`,
+    timeout: (tool, seconds) => `Tool "${tool}" timed out waiting for Reading to reply (over ${seconds} seconds).`,
+    badToken: 'Wrong token. Copy the token again from Reading\'s "Settings → API settings" and paste it into this extension\'s configuration.',
+    badReply: status => `Reading returned a reply that couldn't be parsed (HTTP ${status}).`,
+    httpError: status => `Reading returned HTTP ${status}`,
+    callFailed: message => `Failed to call Reading: ${message}`,
+  },
+};
 
 /** 能给用户/模型看的失败：app 没开、token 不对、工具自己报错。区别于底层网络异常（那种要重探端口） */
 export class BridgeError extends Error {
@@ -46,12 +68,19 @@ export class BridgeError extends Error {
 }
 
 /**
- * app 侧的工具清单：六件，读三件 + 会真实写入用户数据的三件。
+ * app 侧的工具清单：七件，读三件 + 会真实写入用户数据的四件；中英两版，列工具时按界面语言选。
  * 唯一来源是 core 的 tools/defs.ts，本目录这份由 `pnpm gen:mcp-defs` 生成（薄桥是独立打包的
  * 纯 JS 包，`mcpb pack` 只收自己目录下的文件，没法 import TS 源码），由
  * tests/mcpToolDefs.test.ts 钉死两边一致；随批 6 的 .mcpb 改造一并删除。
  */
-export { TOOLS } from './tool-defs.generated.js';
+import { TOOLS, TOOLS_EN } from './tool-defs.generated.js';
+
+export { TOOLS, TOOLS_EN };
+
+/** 按界面语言取工具清单：'en' 给英文版，其余一律中文版 */
+export function toolsFor(lang) {
+  return lang === 'en' ? TOOLS_EN : TOOLS;
+}
 
 /**
  * 建一座桥。port 给定时跳过探测（用户在扩展配置里写死了端口），否则按候选表探活。
@@ -60,6 +89,9 @@ export { TOOLS } from './tool-defs.generated.js';
 export function createBridge({ token, port, fetchImpl = globalThis.fetch, log = () => {} } = {}) {
   const fixedPort = Number.isFinite(port) && port > 0 ? Math.floor(port) : null;
   let cachedPort = fixedPort;
+  /** 最近一次问到的界面语言，薄桥自己的报错用它 */
+  let lang = 'zh';
+  const msg = () => MESSAGES[lang];
 
   async function ping(candidate) {
     try {
@@ -103,23 +135,37 @@ export function createBridge({ token, port, fetchImpl = globalThis.fetch, log = 
     } catch (e) {
       // 超时不重探端口：重试等于再等一整轮，而 app 那边多半还在算
       if (e?.name === 'TimeoutError' || e?.name === 'AbortError') {
-        throw new BridgeError(`工具「${tool}」等待 Reading 应答超时（超过 ${timeout / 1000} 秒）。`);
+        throw new BridgeError(msg().timeout(tool, timeout / 1000));
       }
       throw e;
     }
 
     if (res.status === 401) {
-      throw new BridgeError('token 不对。请在 Reading 的「设置 → API 设置」里重新复制插件 token，'
-        + '粘进本扩展的配置里。');
+      throw new BridgeError(msg().badToken);
     }
     let body;
     try {
       body = await res.json();
     } catch {
-      throw new BridgeError(`Reading 返回了无法解析的应答（HTTP ${res.status}）。`);
+      throw new BridgeError(msg().badReply(res.status));
     }
     if (body?.ok === true) return body.result ?? null;
-    throw new BridgeError(String(body?.error ?? `Reading 返回 HTTP ${res.status}`));
+    throw new BridgeError(String(body?.error ?? msg().httpError(res.status)));
+  }
+
+  /** 向 app 问一次界面语言；app 没开、token 不对、旧版 app 没有这条路由都返回 null */
+  async function fetchLang(candidate) {
+    try {
+      const res = await fetchImpl(`http://127.0.0.1:${candidate}/mcp/lang`, {
+        headers: { 'X-Import-Token': token },
+        signal: AbortSignal.timeout(PING_TIMEOUT_MS),
+      });
+      if (!res.ok) return null;
+      const body = await res.json();
+      return body?.ui_language === 'en' ? 'en' : 'zh';
+    } catch {
+      return null;
+    }
   }
 
   return {
@@ -128,12 +174,37 @@ export function createBridge({ token, port, fetchImpl = globalThis.fetch, log = 
     get port() {
       return cachedPort;
     },
+    /** 最近一次问到的界面语言（从没问到过是 'zh'） */
+    get lang() {
+      return lang;
+    },
+    /** 按最近一次问到的语言取薄桥自己的报错文案 */
+    messages() {
+      return msg();
+    },
+    /**
+     * 列工具前问 app 当前的界面语言。问不到一律按中文（工具说明给中文版），但不覆盖最近一次问到的
+     * 语言——app 刚关掉时，薄桥报「连不上」仍用用户的语言。
+     */
+    async uiLanguage() {
+      const candidate = cachedPort ?? (await discover());
+      if (candidate === null) return 'zh';
+      let fetched = await fetchLang(candidate);
+      // 缓存的端口问不到：app 可能重启换了端口，重探一次再问
+      if (fetched === null && fixedPort === null) {
+        const retry = await discover();
+        if (retry !== null && retry !== candidate) fetched = await fetchLang(retry);
+      }
+      if (fetched === null) return 'zh';
+      lang = fetched;
+      return fetched;
+    },
     /**
      * 转发一次工具调用。连接类故障重探端口后再试一次——app 重启换端口时用户无感。
      */
     async call(tool, args) {
       const candidate = cachedPort ?? (await discover());
-      if (candidate === null) throw new BridgeError(NOT_RUNNING);
+      if (candidate === null) throw new BridgeError(msg().notRunning);
       try {
         return await post(candidate, tool, args);
       } catch (e) {
@@ -141,7 +212,7 @@ export function createBridge({ token, port, fetchImpl = globalThis.fetch, log = 
         log(`[bridge] 端口 ${candidate} 连接失败（${e?.message ?? e}），重新探测`);
         cachedPort = null;
         const retry = await discover();
-        if (retry === null) throw new BridgeError(NOT_RUNNING);
+        if (retry === null) throw new BridgeError(msg().notRunning);
         return post(retry, tool, args);
       }
     },

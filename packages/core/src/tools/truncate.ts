@@ -7,6 +7,8 @@
  */
 
 import { countArg, spanArg } from './args.js';
+import { pick } from './lang.js';
+import type { McpUiLanguage } from './types.js';
 
 export interface Truncated<T> {
   items: T[];
@@ -14,14 +16,25 @@ export interface Truncated<T> {
   note?: string;
 }
 
-/** 按条数截断。hint 由调用方给，要写成「下一步怎么做」，例如「加 feed 或 period 缩小范围」 */
-export function truncateList<T>(items: readonly T[], limit: number, hint: string): Truncated<T> {
+/**
+ * 按条数截断。hint 由调用方给，要写成「下一步怎么做」，例如「加 feed 或 period 缩小范围」（英文小写开头，如 "add feed or period to narrow it down"）；
+ * lang 是尾行用哪种语言（hint 由调用方按同一语言给），不传按中文。
+ */
+export function truncateList<T>(
+  items: readonly T[],
+  limit: number,
+  hint: string,
+  lang: McpUiLanguage = 'zh',
+): Truncated<T> {
   const total = items.length;
   if (total <= limit) return { items: [...items], total };
   return {
     items: items.slice(0, limit),
     total,
-    note: `返回前 ${limit} 条，还有 ${total - limit} 条，${hint}`,
+    note: pick(lang, {
+      zh: `返回前 ${limit} 条，还有 ${total - limit} 条，${hint}`,
+      en: `Showing the first ${limit}, ${total - limit} more; ${hint}`,
+    }),
   };
 }
 
@@ -37,12 +50,13 @@ export interface TextPage {
 
 /**
  * 长正文分页。offset / max_chars 从模型给的原始入参里归一（数字、数字字符串、越界都收），
- * 没读完就把下一段的起点摆出来并明说怎么接着读。
+ * 没读完就把下一段的起点摆出来并明说怎么接着读（lang 同 truncateList）。
  */
 export function paginateText(
   full: string,
   args: { offset?: unknown; max_chars?: unknown },
   defaults: { maxChars: number; cap: number },
+  lang: McpUiLanguage = 'zh',
 ): TextPage {
   const maxChars = countArg(args.max_chars, defaults.maxChars, defaults.cap);
   const offset = Math.min(spanArg(args.offset, 0, full.length), full.length);
@@ -58,7 +72,10 @@ export function paginateText(
     ...(hasMore
       ? {
         next_offset: end,
-        note: `还没读完，把 next_offset=${end} 填进 offset 接着读`,
+        note: pick(lang, {
+          zh: `还没读完，把 next_offset=${end} 填进 offset 接着读`,
+          en: `Not finished yet; pass next_offset=${end} as offset to keep reading`,
+        }),
       }
       : {}),
   };

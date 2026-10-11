@@ -15,8 +15,9 @@
  * 另外两件从页面索引行与正文里取。只在真重名时才去取，平常一次盘都不多读。
  */
 
-import { matchByName, noMatchMessage, type FuzzyMatch } from './fuzzy.js';
-import { McpToolError, type McpBook, type McpWikiPage } from './types.js';
+import { matchByName, noMatchMessage, unmatchedMessage, type FuzzyMatch } from './fuzzy.js';
+import { pick } from './lang.js';
+import { McpToolError, type McpBook, type McpUiLanguage, type McpWikiPage } from './types.js';
 import { WIKI_LINK_INNER, wikiLinkRegExp, wikiLinkText } from '../wikiMarkup.js';
 
 /** 同名同类型时一行候选最多列几张关联页面，多了写「等 N 个」 */
@@ -32,7 +33,7 @@ export interface CandidateFacts {
   related: string[];
   /** 最后修改时间（毫秒）；原文用导入时间，配 timeVerb */
   updatedAt?: number | null;
-  /** 时间后面跟的那个动词，缺省「修改」 */
+  /** 时间后面跟的那个动词，缺省「修改」（英文缺省 modified） */
   timeVerb?: string;
   /** 正文（已去页头）；undefined = 拿不到，'' = 空白页 */
   body?: string;
@@ -56,6 +57,8 @@ export interface PickSpec<T> {
   facts: (item: T) => Promise<CandidateFacts>;
   /** 类型限定（kind 参数）：已校验过的取值与判定 */
   kind?: { value: string; matches: (item: T) => boolean };
+  /** 话用哪种语言说，缺省中文；noun / typeLabel / handleName 等由调用方按同一语言给 */
+  lang?: McpUiLanguage;
 }
 
 const norm = (text: string) => text.trim().toLowerCase();
@@ -87,8 +90,9 @@ export function firstSentence(body: string): string {
   return [...sentence].length > SENTENCE_MAX ? `${[...sentence].slice(0, SENTENCE_MAX).join('')}…` : sentence;
 }
 
-/** 量词：原文论份、主题论个、主题总结论篇，其余页面论张（「概念」说成「概念页」） */
-function countPhrase(count: number, label: string): string {
+/** 量词：原文论份、主题论个、主题总结论篇，其余页面论张（「概念」说成「概念页」）；英文不分量词 */
+function countPhrase(count: number, label: string, lang: McpUiLanguage): string {
+  if (lang === 'en') return `${count} items of type "${label}"`;
   if (label === '原文') return `${count} 份原文`;
   if (label === '主题') return `${count} 个主题`;
   if (label === '主题总结') return `${count} 篇主题总结`;
@@ -99,19 +103,29 @@ const CIRCLED = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
 const ordinal = (i: number) => CIRCLED[i] ?? `${i + 1}.`;
 
 /** 同名同类型的一行：标题 · 所属 · 关联（或修改时间 + 正文第一句）· 回传标识 */
-function candidateLine<T>(item: T, facts: CandidateFacts, spec: PickSpec<T>, i: number): string {
+function candidateLine<T>(item: T, facts: CandidateFacts, spec: PickSpec<T>, i: number, lang: McpUiLanguage): string {
   const parts: string[] = [spec.title(item)];
   if (facts.owner) parts.push(facts.owner);
   if (facts.related.length > 0) {
-    const shown = facts.related.slice(0, RELATED_MAX).map(title => `《${title}》`).join('');
-    const more = facts.related.length > RELATED_MAX ? ` 等 ${facts.related.length} 个` : '';
-    parts.push(`关联了${shown}${more}`);
+    if (lang === 'en') {
+      const shown = facts.related.slice(0, RELATED_MAX).map(title => `"${title}"`).join(', ');
+      const more = facts.related.length > RELATED_MAX ? ` (${facts.related.length} in total)` : '';
+      parts.push(`linked to ${shown}${more}`);
+    } else {
+      const shown = facts.related.slice(0, RELATED_MAX).map(title => `《${title}》`).join('');
+      const more = facts.related.length > RELATED_MAX ? ` 等 ${facts.related.length} 个` : '';
+      parts.push(`关联了${shown}${more}`);
+    }
   } else {
-    parts.push('没有关联页面');
-    if (facts.updatedAt) parts.push(`${localMinute(facts.updatedAt)} ${facts.timeVerb ?? '修改'}`);
+    parts.push(pick(lang, { zh: '没有关联页面', en: 'no linked pages' }));
+    if (facts.updatedAt) {
+      parts.push(`${localMinute(facts.updatedAt)} ${facts.timeVerb ?? pick(lang, { zh: '修改', en: 'modified' })}`);
+    }
     if (facts.body !== undefined) {
       const sentence = firstSentence(facts.body);
-      parts.push(sentence ? `「${sentence}」` : '空白页');
+      parts.push(sentence
+        ? pick(lang, { zh: `「${sentence}」`, en: `"${sentence}"` })
+        : pick(lang, { zh: '空白页', en: 'empty page' }));
     }
   }
   parts.push(`${spec.handleName(item)} ${spec.handle(item)}`);
@@ -127,8 +141,35 @@ function isAmbiguous<T>(query: string, match: FuzzyMatch<T>, title: (item: T) =>
   });
 }
 
+/**
+ * fuzzy.noMatchMessage 的双语版：中文原样走 fuzzy 那句，英文在这里说。
+ * （fuzzy.ts 是各工具共用的，本批不动它；以后它有了语言参数就改回直接用它）
+ */
+export function noMatchText(lang: McpUiLanguage, kind: string, query: string, candidateNames: string[]): string {
+  if (lang === 'zh') return noMatchMessage(kind, query, candidateNames);
+  if (candidateNames.length === 0) return `No ${kind} named "${query}", and nothing with a similar name in the library`;
+  return `No ${kind} named "${query}". Similar names: ${candidateNames.join(', ')}`;
+}
+
+/** fuzzy.unmatchedMessage 的双语版（判定口径同它）：匹配到多个要用户挑，只是长得像就是没有 */
+export function unmatchedText<T>(
+  lang: McpUiLanguage,
+  kind: string,
+  query: string,
+  match: FuzzyMatch<T>,
+  nameOf: (item: T) => string,
+  labelOf: (item: T) => string = nameOf,
+): string {
+  if (lang === 'zh') return unmatchedMessage(kind, query, match, nameOf, labelOf);
+  const names = match.candidates.map(labelOf);
+  return isAmbiguous(query, match, nameOf)
+    ? `"${query}" matches several ${kind} entries: ${names.join(', ')}. Ask the user which one they mean`
+    : noMatchText(lang, kind, query, names);
+}
+
 /** 定位一个东西；不唯一就抛出按上面四条规则写好的那句话 */
 export async function pickNamed<T>(ref: string, items: readonly T[], spec: PickSpec<T>): Promise<T> {
+  const lang = spec.lang ?? 'zh';
   const text = ref.trim();
   const byHandle = items.filter(item => spec.handle(item) === text);
   if (byHandle.length === 1) return byHandle[0];
@@ -139,11 +180,12 @@ export async function pickNamed<T>(ref: string, items: readonly T[], spec: PickS
 
   const label = (item: T) => {
     const tag = spec.tag?.(item);
-    return `${spec.title(item)}（${spec.typeLabel(item)}${tag ? ` ${tag}` : ''}）`;
+    const inner = `${spec.typeLabel(item)}${tag ? ` ${tag}` : ''}`;
+    return pick(lang, { zh: `${spec.title(item)}（${inner}）`, en: `${spec.title(item)} (${inner})` });
   };
   const noun = spec.kind ? spec.kind.value : spec.noun;
   if (!isAmbiguous(text, match, spec.title)) {
-    throw new McpToolError(noMatchMessage(noun, ref, [...new Set(match.candidates.map(label))]));
+    throw new McpToolError(noMatchText(lang, noun, ref, [...new Set(match.candidates.map(label))]));
   }
 
   const types = new Set(match.candidates.map(spec.typeLabel));
@@ -151,23 +193,31 @@ export async function pickNamed<T>(ref: string, items: readonly T[], spec: PickS
     const counts = new Map<string, number>();
     for (const item of match.candidates) counts.set(label(item), (counts.get(label(item)) ?? 0) + 1);
     const names = [...counts.entries()].map(([name, count]) => (count > 1 ? `${name}×${count}` : name));
-    throw new McpToolError(
-      `「${ref}」匹配到多个${noun}：${names.join('、')}，请让用户指明是哪一个。`
-      + '确定是哪一类之后，把 kind 传成括号里的类型再调一次就能定位。',
-    );
+    throw new McpToolError(pick(lang, {
+      zh: `「${ref}」匹配到多个${noun}：${names.join('、')}，请让用户指明是哪一个。`
+        + '确定是哪一类之后，把 kind 传成括号里的类型再调一次就能定位。',
+      en: `"${ref}" matches several ${noun} entries: ${names.join(', ')}. Ask the user which one they mean. `
+        + 'Once the type is clear, call again with kind set to the type shown in parentheses to pin it down.',
+    }));
   }
 
   const lines: string[] = [];
   for (const [i, item] of match.candidates.entries()) {
-    lines.push(candidateLine(item, await spec.facts(item), spec, i));
+    lines.push(candidateLine(item, await spec.facts(item), spec, i, lang));
   }
   const first = match.candidates[0];
-  throw new McpToolError(
-    `「${ref}」匹配到 ${countPhrase(match.candidates.length, spec.typeLabel(first))}，请让用户选：\n`
-    + `${lines.join('\n')}\n`
-    + `请让用户按所属和关联选一个，再把选中项的${spec.handleName(first)}原样填回 ${spec.param}；`
-    + `${spec.handleName(first)}只用于回传，不必念给用户`,
-  );
+  const count = countPhrase(match.candidates.length, spec.typeLabel(first), lang);
+  const handleName = spec.handleName(first);
+  throw new McpToolError(pick(lang, {
+    zh: `「${ref}」匹配到 ${count}，请让用户选：\n`
+      + `${lines.join('\n')}\n`
+      + `请让用户按所属和关联选一个，再把选中项的${handleName}原样填回 ${spec.param}；`
+      + `${handleName}只用于回传，不必念给用户`,
+    en: `"${ref}" matches ${count}. Ask the user to choose:\n`
+      + `${lines.join('\n')}\n`
+      + `Let the user pick one by what it belongs to and what it links to, then pass the chosen item's ${handleName} `
+      + `back in ${spec.param} exactly as shown. The ${handleName} is only for passing back; no need to read it to the user`,
+  }));
 }
 
 // ── wiki 页面那一侧的事实（browse_topics 与 edit_page 共用）────────────────
@@ -208,6 +258,18 @@ export function wikiLinks(body: string): string[] {
   return found;
 }
 
+/** 主题总结的所属：属于哪个主题（get_relation_map 的候选事实也用这句） */
+export function topicOwnerText(topics: readonly string[], lang: McpUiLanguage): string {
+  if (lang === 'en') return topics.length ? `in topic ${topics.join(', ')}` : 'not in any topic';
+  return topics.length ? `属于 ${topics.join('、')} 主题` : '不属于任何主题';
+}
+
+/** 挂在原文上的页面的所属：挂在哪几份原文上 */
+export function bookOwnerText(titles: readonly string[], lang: McpUiLanguage): string {
+  if (lang === 'en') return titles.length ? `attached to ${titles.map(title => `"${title}"`).join(', ')}` : 'not attached to any source';
+  return titles.length ? `挂在${titles.map(title => `《${title}》`).join('')}上` : '没挂原文';
+}
+
 const relationNames = (page: McpWikiPage) => [
   ...page.relations.parent,
   ...page.relations.children,
@@ -225,16 +287,17 @@ export async function wikiPageFacts(
   pages: readonly McpWikiPage[],
   books: readonly McpBook[],
   readBody?: (page: McpWikiPage) => Promise<string>,
+  lang: McpUiLanguage = 'zh',
 ): Promise<CandidateFacts> {
   let owner: string | undefined;
   if (page.type === 'output') {
-    owner = page.topicNames?.length ? `属于 ${page.topicNames.join('、')} 主题` : '不属于任何主题';
+    owner = topicOwnerText(page.topicNames ?? [], lang);
   } else if (page.type !== 'question') {
     const ids = [...new Set([...(page.bookId ? [page.bookId] : []), ...(page.bookIds ?? [])])];
     const titles = ids
       .map(id => books.find(book => book.id === id)?.title)
       .filter((title): title is string => Boolean(title));
-    owner = titles.length ? `挂在${titles.map(title => `《${title}》`).join('')}上` : '没挂原文';
+    owner = bookOwnerText(titles, lang);
   }
 
   const body = readBody ? await readBody(page).catch(() => undefined) : undefined;

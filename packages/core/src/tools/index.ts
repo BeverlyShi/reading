@@ -35,7 +35,7 @@ export {
   editPage, splitPage, wikiLinks, blockIdsOf, hasFrontmatterBlock, countOccurrences,
 } from './editPage.js';
 export {
-  getRelationMap, describeRelation, hopsArg, RELATION_MAP_APP_REQUIRED,
+  getRelationMap, describeRelation, hopsArg, RELATION_MAP_APP_REQUIRED, RELATION_MAP_APP_REQUIRED_TEXT,
 } from './getRelationMap.js';
 export { searchLibrary } from './searchLibrary.js';
 export { readSourceContext } from './readSourceContext.js';

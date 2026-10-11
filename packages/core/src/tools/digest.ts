@@ -117,8 +117,10 @@ export function serializeDigest(
 
 // ── 写作规则（write_feed_digest 校验它们，check_feeds 素材档把摘要交给模型照着写）──
 
-/** 可见字数上限（角标与标记不算） */
+/** 可见字数上限（中文界面；角标与标记不算） */
 export const DIGEST_MAX_CHARS = 500;
+/** 可见单词数上限（英文界面；角标与标记不算，按空白切分计数） */
+export const DIGEST_MAX_WORDS = 300;
 /** 值得留意最多几条 */
 export const WATCH_MAX = 3;
 
@@ -169,7 +171,7 @@ function writingRules(lang: McpUiLanguage): readonly string[] {
       'Write the user\'s research topics as [[topic name]] (spelled exactly as in topic_intro); no other double-bracket links.',
       `When something contradicts one of the user's topic summaries, write ${conflict('Summary title')}; the summary must `
         + 'actually exist (check with browse_topics), and if you are not sure, leave it out.',
-      `Keep the visible text within ${DIGEST_MAX_CHARS} characters (citations and Markdown markup don't count).`,
+      `Keep the visible text within ${DIGEST_MAX_WORDS} words (citations and Markdown markup don't count).`,
       `If the window has no items, write only the sentence "${emptyText}".`,
       'If the user has edited today\'s briefing, do not write it again.',
     ];
