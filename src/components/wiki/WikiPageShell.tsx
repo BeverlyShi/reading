@@ -22,7 +22,7 @@
  * 挂载上限与焦点口径见 originalTabs），转写稿与已删资料仍是原文卡片。主题没有正文（`page.noResearchNote`）
  * 主标签照旧在，目录不出（没有正文可提取）。总结标签与研究笔记右边并排可收起的目录，开合全工作区共用、记在本机。
  * 头部与抽屉拿到一份 TopicWorkspace（开关标签、地图开关、目录开关），新建总结这类动作由调用方做完再回调。
- * 进主题时除主标签外一个标签都没有（恢复完之后看），自动打开最近更新的那篇总结，每个主题只做一次。
+ * 进主题不自动开任何标签：没有恢复出来的标签就停在主题首页（2026-10-12 用户要求，原先会自动开最近一篇总结）。
  *
  * 专注态（整屏阅读）：原文标签文档头的 ⤢ 让这一个标签独占工作区——标签条藏起、另一栏藏起（不卸载、不关，
  * 退出后原样回来）、全局侧栏折成窄条（appTopBarStore.readerFocus，App 管）、头部面包屑接「/ 书名 ⤢ Esc 退出」。
@@ -236,17 +236,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   }, [lastRelMoves, tabsOn, dispatch]);
   // 主题工作区（给了 left）不画主标签：标签条只放用户开的文档与原文，概览卡在没开标签时自己占着内容区
   const hideMain = !!left;
-  // 进主题那一刻（标签恢复完之后）除主标签外什么都没开，就打开最近更新的那篇总结。
-  // 每个主题只做一次：之后用户自己把标签关光了，停在概览上，不再自动开
-  const autoOpenedTopic = useRef<string | null>(null);
   const { enabled: tabsEnabled, restored: tabsRestored, openPeek: openTab } = tabs;
-  useEffect(() => {
-    if (!hideMain || !tabsEnabled || !tabsRestored || autoOpenedTopic.current === page.rel) return;
-    autoOpenedTopic.current = page.rel;
-    if (stateRef.current.panes.some(pane => pane.tabs.some(tab => !tab.main))) return;
-    const latest = topicOutputs(index, page.rel)[0];
-    if (latest) openTab(latest.rel);
-  }, [hideMain, tabsEnabled, tabsRestored, page.rel, index, openTab]);
   // 别处要「进这个主题并开那一篇」（速递里的「说法不同」）：标签恢复完再开，免得被恢复盖掉
   const tabRequest = useTopicTabRequestStore(s => s.request);
   useEffect(() => {

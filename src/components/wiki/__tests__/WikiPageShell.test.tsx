@@ -1103,7 +1103,7 @@ describe('WikiPageShell · 主题工作区', () => {
   });
 });
 
-describe('WikiPageShell · 进主题默认开最近一篇总结', () => {
+describe('WikiPageShell · 进主题停在首页与「+」菜单', () => {
   const original = window.matchMedia;
   beforeEach(() => {
     window.matchMedia = vi.fn().mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() });
@@ -1149,7 +1149,8 @@ describe('WikiPageShell · 进主题默认开最近一篇总结', () => {
   it('标签末尾「+」：第一项新建总结，下面列本主题的总结（带日期、开着的打勾），点了开 / 切过去不重复开', async () => {
     const onNewOutput = vi.fn();
     await renderTopic(true, onNewOutput);
-    await waitFor(() => expect(pageTabTexts()).toEqual(['新稿']));
+    await act(async () => {});
+    expect(pageTabTexts()).toEqual([]);
     const plus = screen.getByRole('button', { name: '新建或打开总结' });
     // 「+」在标签条上、在标签列表后面
     const strip = screen.getByRole('tablist', { name: '页面标签' });
@@ -1157,8 +1158,15 @@ describe('WikiPageShell · 进主题默认开最近一篇总结', () => {
     expect(strip.compareDocumentPosition(plus) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(plus.querySelector('svg')).toHaveClass('size-3');
 
+    // 先从「+」开一篇
     fireEvent.click(plus);
     let menu = await screen.findByRole('menu');
+    fireEvent.click(within(menu).getByRole('menuitem', { name: /新稿/ }));
+    expect(pageTabTexts()).toEqual(['新稿']);
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+
+    fireEvent.click(plus);
+    menu = await screen.findByRole('menu');
     expect(menu).toHaveTextContent('本主题的总结');
     const items = within(menu).getAllByRole('menuitem');
     expect(items.map(item => item.textContent?.replace(/\d+月\d+日$/, ''))).toEqual(['新建总结', '新稿', '旧稿']);
@@ -1192,22 +1200,14 @@ describe('WikiPageShell · 进主题默认开最近一篇总结', () => {
     expect(menu).not.toHaveTextContent('本主题的总结');
   });
 
-  it('有总结、除主标签外没开标签：进主题就打开最近更新的那篇并切过去', async () => {
+  it('有总结、除主标签外没开标签：进主题不自动开总结，停在首页', async () => {
     await renderTopic(true);
-    await waitFor(() => expect(pageTabTexts()).toEqual(['新稿']));
-    expect(within(screen.getByRole('tablist', { name: '页面标签' })).getByRole('tab', { selected: true })).toHaveTextContent('新稿');
-  });
-
-  it('一篇总结都没有：不开标签，停在概览', async () => {
-    await renderTopic(false);
     await act(async () => {});
     expect(pageTabTexts()).toEqual([]);
   });
 
-  it('用户自己把标签关光后不再自动打开', async () => {
-    await renderTopic(true);
-    await waitFor(() => expect(pageTabTexts()).toEqual(['新稿']));
-    closeTab('新稿');
+  it('一篇总结都没有：不开标签，停在概览', async () => {
+    await renderTopic(false);
     await act(async () => {});
     expect(pageTabTexts()).toEqual([]);
   });
