@@ -4,6 +4,7 @@
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { Editor } from '@tiptap/react';
+import { GapCursor } from '@tiptap/pm/gapcursor';
 import { markdownToDoc, wikiMarkdownExtensions } from '@/services/wiki/markdownRoundtrip';
 import { placeCaretFromGutter } from '@/components/wiki/gutterClick';
 
@@ -35,14 +36,23 @@ function click(target: Element, clientX: number, clientY: number) {
 afterEach(() => { document.body.innerHTML = ''; vi.restoreAllMocks(); });
 
 describe('placeCaretFromGutter', () => {
-  it('点正文左边的外层空白：按这一行最左边换位置，光标落进去', () => {
+  it('点整块（代码块）左边的外层空白：光标停到这块前面', () => {
     const { outer, editor, posAtCoords } = setup();
     const event = click(outer, 120, 130);
     expect(placeCaretFromGutter(editor, event)).toBe(true);
     expect(posAtCoords).toHaveBeenCalledWith({ left: 201, top: 130 });
     expect(event.defaultPrevented).toBe(true);
-    expect(editor.state.selection.$from.parent.type.name).toBe('codeBlock');
-    expect(editor.state.selection.$from.parentOffset).toBe(0);
+    expect(editor.state.selection).toBeInstanceOf(GapCursor);
+    expect(editor.state.selection.head).toBe(0);
+  });
+
+  it('点文字行左边：光标落到行首', () => {
+    const { outer, editor, posAtCoords } = setup();
+    const start = editor.state.doc.child(0).nodeSize;
+    posAtCoords.mockReturnValue({ pos: start + 1, inside: start });
+    expect(placeCaretFromGutter(editor, click(outer, 120, 300))).toBe(true);
+    expect(editor.state.selection.$head.parent.textContent).toBe('正文');
+    expect(editor.state.selection.$head.parentOffset).toBe(0);
   });
 
   it('点右边空白按行尾那一侧换位置', () => {

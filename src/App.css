@@ -337,6 +337,21 @@
     margin: 1rem 0;
   }
 }
+/* 块前光标（见 blockCaret）：GapCursor 自带的是块顶上一条 20px 横线，改成和文字光标一样的竖线，
+   画在块左侧一点（代码块是深底，压在边上看不见）。它是绝对定位、不占位，但会顶掉
+   prose「第一块不留上边距」的位置，所以紧跟它的那一块补回 0 上边距，免得光标一出来正文就往下跳。 */
+.ProseMirror .ProseMirror-gapcursor::after {
+  top: 0;
+  left: -7px;
+  width: 0;
+  height: 1.5em;
+  border-top: none;
+  border-left: 1.5px solid currentColor;
+}
+.ProseMirror > .ProseMirror-gapcursor:first-child + * {
+  margin-top: 0;
+}
+
 .ProseMirror p.is-editor-empty:first-child::before {
   content: attr(data-placeholder);
   float: left;

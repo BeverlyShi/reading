@@ -55,7 +55,7 @@ import { listTypeInputRules } from './listTypeInputRules';
 import { EditorBubbleMenu, MediaBubbleMenu } from './EditorBubbleMenu';
 import { TableControls } from './TableControls';
 import { TableKeys } from './tableActions';
-import { CodeBlockAboveKeys } from './codeBlockAboveKeys';
+import { BlockCaret } from './blockCaret';
 import { placeCaretFromGutter } from './gutterClick';
 import { CiteSourceDialog } from './CiteSourceDialog';
 import { CiteMenu } from './CiteMenu';
@@ -398,7 +398,7 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
       slashMenu,
       listTypeInputRules,
       TableKeys,
-      CodeBlockAboveKeys,
+      BlockCaret,
       Placeholder.configure({ placeholder: i18n.t('editor:editor.placeholder') }),
     ],
     content: initialDoc,

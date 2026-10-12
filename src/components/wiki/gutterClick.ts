@@ -2,15 +2,26 @@
  * gutterClick — 点正文两侧的空白，光标落到这一行
  *
  * 正文栏最宽 720px 居中，两侧空白属于外层卡片 / 滚动容器，不在编辑器里，点上去光标哪儿也不去。
- * 常见编辑器的口径是：点左边落行首、点右边落行尾。顶上是代码块时，点它左边光标就落在
- * 代码块开头，再按 ⏎ 整块下挪（见 codeBlockAboveKeys）。
+ * 常见编辑器的口径是：点左边落行首、点右边落行尾。点在代码块、表格这类整块左边时，
+ * 光标停到这块前面，再按 ⏎ 整块下挪（见 blockCaret）。
  *
  * 只接管「点在装着这只编辑器的外层空白上、高度又落在正文范围内」的情况；
  * 点到页头、侧栏、浮层、滚动条，或正文上下方的空白都不管。
  */
 
 import type { Editor } from '@tiptap/react';
-import { Selection } from '@tiptap/pm/state';
+import { Selection, type EditorState } from '@tiptap/pm/state';
+import { blockCaretAt, isBoxBlock } from './blockCaret';
+
+/** 点中的位置落在哪个整块里（最里层那块），返回它的起点 */
+function boxBlockAt(state: EditorState, hit: { pos: number; inside: number }): number | null {
+  if (hit.inside >= 0 && isBoxBlock(state.doc.nodeAt(hit.inside))) return hit.inside;
+  const $pos = state.doc.resolve(hit.pos);
+  for (let depth = $pos.depth; depth > 0; depth--) {
+    if (isBoxBlock($pos.node(depth))) return $pos.before(depth);
+  }
+  return null;
+}
 
 /** 接管了返回 true，否则交回默认行为 */
 export function placeCaretFromGutter(editor: Editor, event: MouseEvent): boolean {
@@ -29,7 +40,9 @@ export function placeCaretFromGutter(editor: Editor, event: MouseEvent): boolean
 
   event.preventDefault();
   const { state } = view;
-  view.dispatch(state.tr.setSelection(Selection.near(state.doc.resolve(hit.pos))).scrollIntoView());
+  const box = event.clientX < rect.left ? boxBlockAt(state, hit) : null;
+  const selection = box !== null ? blockCaretAt(state, box) : Selection.near(state.doc.resolve(hit.pos));
+  view.dispatch(state.tr.setSelection(selection).scrollIntoView());
   view.focus();
   return true;
 }
