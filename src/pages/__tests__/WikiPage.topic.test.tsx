@@ -843,7 +843,7 @@ describe('WikiPage · 存量主题的正文迁移', () => {
       ['discardWikiWrites', 'migrateTopicNote', 'adoptSavedContent', 'resumeWikiWrites', 'refreshTree', 'refreshIndex'],
     ));
     expect(state.doc.adoptSavedContent).toHaveBeenCalledWith(noNoteText());
-    expect(state.toast).toHaveBeenCalledWith('已把研究笔记转成主题总结「研究笔记」，在工作台里');
+    expect(state.toast).toHaveBeenCalledWith('已把研究笔记转成总结「研究笔记」，在工作台里');
   });
 
   it('正文本来就是空的：只打标记，不报转成了文档', async () => {

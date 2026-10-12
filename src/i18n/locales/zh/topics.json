@@ -4,7 +4,7 @@
     "excerpt": "摘录",
     "concept": "概念",
     "entity": "实体",
-    "output": "主题总结",
+    "output": "总结",
     "page": "页面"
   },
   "knowledgeName": {
@@ -121,7 +121,7 @@
     "description": "链到这个主题的页面会一起改过来。"
   },
   "deleteDialog": {
-    "outputs_other": "<b>{{count}} 篇主题总结</b>会一起删除。",
+    "outputs_other": "<b>{{count}} 篇总结</b>会一起删除。",
     "materialsOne_other": "里面的 <b>{{count}} 份资料不会删</b>，只是不再属于这个主题。",
     "materialsOneExclusive_other": "里面的 <b>{{count}} 份资料不会删</b>，只是不再属于这个主题，其中 {{exclusive}} 份会回到未归类。",
     "materialsMany_other": "里面的 <b>{{count}} 份资料不会删</b>，只是不再属于这些主题。",
