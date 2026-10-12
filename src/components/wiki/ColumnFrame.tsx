@@ -30,7 +30,7 @@ export function ColumnFrame({ onFocusIn, bodyClassName, bodyRef, dataPeek, class
       onFocusCapture={onFocusIn}
       className={cn('h-full flex flex-col', className)}
     >
-      <div ref={bodyRef} className={cn('flex-1 min-h-0 overflow-y-auto scrollbar-thin', bodyClassName)}>{children}</div>
+      <div ref={bodyRef} className={cn('flex-1 min-h-0 overflow-y-auto', bodyClassName)}>{children}</div>
     </section>
   );
 }

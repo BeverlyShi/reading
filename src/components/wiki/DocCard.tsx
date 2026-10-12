@@ -19,7 +19,7 @@ import { BookInfoBar } from '@/components/materials/BookInfoBar';
 import { FormatIcon, truncateTitle } from '@/components/topics/topicVisuals';
 
 /** .doc-wrap：滚动容器 */
-export const DOC_WRAP = 'h-full min-h-0 overflow-y-auto scrollbar-thin bg-background px-7 pt-6 pb-[110px]';
+export const DOC_WRAP = 'h-full min-h-0 overflow-y-auto bg-background px-7 pt-6 pb-[110px]';
 /** .doc */
 export const DOC = 'mx-auto w-full max-w-[760px]';
 /** .doc-card：只留版心内边距，不带外框 */
