@@ -92,7 +92,9 @@
     "thisTopicCaption": "This topic · {{title}}",
     "thisTopic": "This topic",
     "addSources": "Add sources",
-    "import": "Import"
+    "import": "Import",
+    "newSummary": "New summary",
+    "emptyTopic": "Nothing here yet"
   },
   "layout": {
     "readFailed": "Couldn't read map positions. Try again. Existing positions won't be overwritten.",

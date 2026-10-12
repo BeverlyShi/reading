@@ -744,7 +744,7 @@ describe('WikiPageShell · 主题工作区', () => {
     expect(screen.queryByRole('dialog', { name: '地图' })).not.toBeInTheDocument();
   });
 
-  it('研究笔记已删：标签条空着，概览卡照旧在，目录开着也不出目录、也没有收起条（没有正文可提取）', async () => {
+  it('研究笔记已删：标签条空着，首页铺地图 + 列表（不走 body），目录开着也不出目录、也没有收起条', async () => {
     const index = await buildWikiIndex(memoryPorts(FILES));
     render(
       <WikiPageShell
@@ -756,7 +756,7 @@ describe('WikiPageShell · 主题工作区', () => {
         onOpenPage={vi.fn()}
         onOpenBook={vi.fn()}
         head={workspace => <button aria-expanded={workspace.outlineOpen} onClick={workspace.toggleOutline}>目录</button>}
-        left={() => null}
+        left={(_open, focusedRel, workspace) => <p>{`首页列表 ${String(focusedRel)} ${String(workspace.mapInline)}`}</p>}
         body={() => <p>还没有研究笔记</p>}
       />,
     );
@@ -764,7 +764,10 @@ describe('WikiPageShell · 主题工作区', () => {
     expect(screen.queryByRole('navigation', { name: '文档目录' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '展开目录' })).not.toBeInTheDocument();
     expect(pageTabTexts()).toEqual([]);
-    expect(screen.getByText('还没有研究笔记')).toBeInTheDocument();
+    expect(screen.queryByText('还没有研究笔记')).not.toBeInTheDocument();
+    // 首页的列表没有焦点页，工作区标着地图正铺在首页上（抽屉不出、页头藏「地图」）
+    expect(screen.getByText('首页列表 null true')).toBeInTheDocument();
+    expect(document.querySelector('[data-topic-home]')).not.toBeNull();
   });
 
   it('目录开合记在本机：收起后重开主题还是收起的', async () => {

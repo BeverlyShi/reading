@@ -67,7 +67,7 @@ const state = vi.hoisted(() => {
     }),
     workspace: {
       openPeek: vi.fn(), openNote: vi.fn(), closeTabs: vi.fn(), closeRel: vi.fn(), renameRel: vi.fn(),
-      activeRel: null, mapOpen: false, toggleMap: vi.fn(), outlineOpen: false, toggleOutline: vi.fn(),
+      activeRel: null, mapOpen: false, toggleMap: vi.fn(), mapInline: false, outlineOpen: false, toggleOutline: vi.fn(),
       mapGraph: { nodes: [], edges: [] },
     } as unknown as TopicWorkspace & Record<'openPeek' | 'openNote' | 'closeTabs' | 'closeRel' | 'renameRel' | 'toggleMap' | 'toggleOutline', ReturnType<typeof vi.fn>>,
   };
@@ -148,7 +148,6 @@ vi.mock('@/components/wiki/WikiReadingView', () => ({
     head?: (workspace: TopicWorkspace) => React.ReactNode;
     left?: (openPage: OpenPeek, focusedRel: string | null, workspace: TopicWorkspace) => React.ReactNode;
     editor?: React.ReactNode;
-    noteEmpty?: React.ReactNode;
     index?: WikiIndex;
     rel: string;
     onOpenBook: (bookId: string) => void;
@@ -158,7 +157,6 @@ vi.mock('@/components/wiki/WikiReadingView', () => ({
       <div>
         {props.head?.(state.workspace)}
         {props.left?.(state.onOpenPage, state.focusedRel, state.workspace)}
-        {props.index?.byRel.get(props.rel)?.noResearchNote && props.noteEmpty}
         {props.editor}
         <button onClick={() => props.onOpenBook('book-1')}>打开原文</button>
       </div>
@@ -170,10 +168,12 @@ vi.mock('@/components/wiki/TopicMapDrawer', () => ({
     onRemoveBook?: (bookId: string) => void;
     onNewKnowledge?: (kind: 'concept' | 'entity', bookId: string) => void;
     onAddExisting?: () => void;
+    onNewSummary?: () => void;
   }) => {
     state.materialsProps(props);
     return (
       <>
+        <button onClick={() => props.onNewSummary?.()}>新建总结</button>
         <button onClick={() => props.onRemoveBook?.('existing')}>移出资料</button>
         <button onClick={() => props.onNewKnowledge?.('concept', 'existing')}>新建概念</button>
         <button onClick={() => props.onAddExisting?.()}>添加资料</button>
@@ -235,6 +235,7 @@ beforeEach(() => {
   state.unlinkKnowledgeFromBook.mockClear();
   state.dialogProps.mockReset();
   for (const fn of ['openPeek', 'openNote', 'closeTabs', 'closeRel', 'renameRel', 'toggleMap', 'toggleOutline'] as const) state.workspace[fn].mockReset();
+  state.workspace.mapInline = false;
   localStorage.clear();
   useTopicPinsStore.setState({ pins: {}, topicsOpen: false });
 });
@@ -854,12 +855,11 @@ describe('WikiPage · 存量主题的正文迁移', () => {
     expect(state.toast).not.toHaveBeenCalled();
   });
 
-  it('已经迁过的主题：不碰盘，主区直接是空状态、头部没有目录、不挂编辑器', () => {
+  it('已经迁过的主题：不碰盘、头部没有目录、不挂编辑器', () => {
     render(<WikiPageView {...props()} />);
     expect(state.migrateTopicNote).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: '目录' })).not.toBeInTheDocument();
     expect(state.editorProps).not.toHaveBeenCalled();
-    expect(screen.getByText('这个主题还没有总结')).toBeInTheDocument();
   });
 
   it('有待审查改动（只读）时不迁，正文照老样子渲染', async () => {
@@ -883,12 +883,19 @@ describe('WikiPage · 存量主题的正文迁移', () => {
 });
 
 describe('WikiPage · 主题概览', () => {
-  it('空状态的「新建文档」走新建文档那条链路', async () => {
+  it('首页列表组名行的「新建总结」走新建文档那条链路', async () => {
     render(<WikiPageView {...props()} />);
     const buttons = screen.getAllByRole('button', { name: '新建总结' });
     await act(async () => { fireEvent.click(buttons[buttons.length - 1]); });
     expect(state.createTopicOutput).toHaveBeenCalledWith(state.root, state.page.title, expect.anything());
     expect(state.workspace.openPeek).toHaveBeenCalledWith('输出/未命名文档.md', { focusTitle: true });
+  });
+
+  it('首页铺着地图（mapInline）：页头不出「地图」按钮，列表按首页版式出', () => {
+    state.workspace.mapInline = true;
+    render(<WikiPageView {...props()} />);
+    expect(screen.queryByRole('button', { name: '地图' })).not.toBeInTheDocument();
+    expect(state.materialsProps.mock.lastCall?.[0]).toMatchObject({ home: true, onNewSummary: expect.any(Function) });
   });
 
   it('标题点着改名：可写时给 onRenameTopic，点了弹重命名框；只读时不给', async () => {

@@ -24,6 +24,8 @@ export interface TopicWorkspace {
   /** 地图抽屉开着 */
   mapOpen: boolean;
   toggleMap: () => void;
+  /** 主题首页（没开标签时）正铺着地图与列表：抽屉不出，页头「地图」按钮藏起来 */
+  mapInline: boolean;
   /** 总结与研究笔记右边的目录展开着（收起是一列小横线）；全工作区共用、记在本机 */
   outlineOpen: boolean;
   toggleOutline: () => void;

@@ -23,7 +23,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, useImperativeHandle, type ComponentProps, type Ref } from 'react';
-import { ChevronLeft, Code2, Eye, FileText, Plus } from 'lucide-react';
+import { ChevronLeft, Code2, Eye } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { buildNameIndex } from '@/services/wiki/pageView';
@@ -66,7 +66,6 @@ import { NewKnowledgeDialog, type NewKnowledgeTarget } from '@/components/topics
 import { DeleteOutputDialog, DeleteTopicDialog, RenameTopicDialog } from '@/components/topics/TopicDialogs';
 import { TopicWorkspaceHeader } from '@/components/topics/TopicWorkspaceHeader';
 import { truncateTitle } from '@/components/topics/topicVisuals';
-import { Button } from '@/components/ui/button';
 
 /**
  * 编辑器外面这一薄层只为拿到「开预览栏」：节点在 WikiPage 里构造，却渲染在 WikiPageShell 的
@@ -79,30 +78,6 @@ function EditorSlot({ onOpenPage, ...rest }: ComponentProps<typeof WikiEditor>) 
 }
 
 const NO_ENTRIES: never[] = [];
-
-/** 主题概览正文位置的空状态：主题是容器，文档都在工作台里 */
-function NoteEmptyState({ disabled, onCreate }: { disabled: boolean; onCreate: () => void }) {
-  const { t } = useTranslation('page');
-  return (
-    <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border px-6 py-12 text-center">
-      <FileText aria-hidden="true" className="size-6 text-muted-foreground/60" />
-      <p className="text-xs text-muted-foreground">{t('topic.noSummaries')}</p>
-      <Button size="sm" disabled={disabled} onClick={onCreate}>
-        <Plus />{t('tabs.newSummary')}
-      </Button>
-    </div>
-  );
-}
-
-/** 概览卡文档列表底部的「新建文档」：空状态里那个按钮的列表态形态，动作同一件 */
-function NoteCreateButton({ disabled, onCreate }: { disabled: boolean; onCreate: () => void }) {
-  const { t } = useTranslation('page');
-  return (
-    <Button variant="ghost" size="sm" disabled={disabled} onClick={onCreate} className="w-full justify-start text-muted-foreground hover:text-primary">
-      <Plus />{t('tabs.newSummary')}
-    </Button>
-  );
-}
 
 /** rel → 文件名（去目录与 .md） */
 const fileTitleOf = (rel: string) => (rel.split('/').pop() ?? rel).replace(/\.md$/, '');
@@ -804,11 +779,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
 
   const isTopic = displayPage?.type === 'question';
   const organizable = editable && !loading && !error;
-  /** 概览卡上的「新建文档」（空状态里与文档列表底部是同一件事） */
-  const createOutputFromNote = () => {
-    const workspace = workspaceRef.current;
-    if (workspace) void createOutput(workspace);
-  };
   /** 还没迁过的存量主题：可写时会先迁走正文，所以实际只剩「有待审查改动的只读态」还会看到老正文 */
   const legacyNote = !displayPage?.noResearchNote;
 
@@ -879,8 +849,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
             editor={editable && legacyNote ? editor : undefined}
             onRenameOutput={isTopic && root ? renameOutputTitle : undefined}
             onNewOutput={isTopic ? workspace => void createOutput(workspace) : undefined}
-            noteEmpty={isTopic ? <NoteEmptyState disabled={!organizable} onCreate={createOutputFromNote} /> : undefined}
-            noteFooter={isTopic ? <NoteCreateButton disabled={!organizable} onCreate={createOutputFromNote} /> : undefined}
             openBookRequest={isTopic ? openBookRequest : undefined}
             onOpenBookHandled={onOpenBookHandled}
             onRenameTopic={isTopic && organizable ? () => setRenaming(true) : undefined}
@@ -900,7 +868,8 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                   onSetStatus={changeStatus}
                   mapOpen={workspace.mapOpen}
                   focus={workspace.focus}
-                  onToggleMap={workspace.toggleMap}
+                  // 主题首页上地图已经铺着，不再出「地图」按钮
+                  onToggleMap={workspace.mapInline ? undefined : workspace.toggleMap}
                   onTogglePin={togglePin}
                   onRename={() => setRenaming(true)}
                   onDelete={() => setDeleting(true)}
@@ -929,6 +898,8 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                   onDeletePage={root ? pageRel => void deletePage(pageRel, workspace) : undefined}
                   onCreateTopicMove={root && organizable ? (topicTitle, item) => void createTopicMove(topicTitle, item, workspace) : undefined}
                   onNewKnowledge={root ? openNewKnowledge : undefined}
+                  home={workspace.mapInline}
+                  onNewSummary={() => void createOutput(workspace)}
                 />
               );
             } : undefined}

@@ -157,9 +157,11 @@ export interface KnowledgeMapProps {
   bare?: boolean;
   /** 强调范围：传了就照画整张图，范围外的节点、主题区域与线淡成背景（仍可点、可悬停） */
   emphasis?: Set<string>;
+  /** 抽屉版小图的高度（默认 300）；铺在主题首页时更高 */
+  height?: number;
 }
 
-export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loading = false, error, embedded = false, container, onExpand, homeRequest, output, onClose, onOpenPage, onOpenBook, scope, bare = false, emphasis }: KnowledgeMapProps) {
+export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loading = false, error, embedded = false, container, onExpand, homeRequest, output, onClose, onOpenPage, onOpenBook, scope, bare = false, emphasis, height }: KnowledgeMapProps) {
   const { t } = useTranslation('map');
   const outputEmpty = !!output && output.citedRels.size === 0;
   /** 挂在某一页边上的局部小图；整库嵌入（无中心）虽然也不开浮层，但按完整地图的版式排 */
@@ -848,7 +850,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   if (!portalTarget) return null;
   return createPortal(
     <div ref={embedded ? undefined : setOverlayEl} data-knowledge-map={embedded ? 'embedded' : 'true'} data-map-mode={mode} className={compact ? 'w-full' : embedded ? 'h-full w-full' : 'fixed inset-0 z-[70] flex items-center justify-center bg-black/35 p-4'} onClick={embedded ? undefined : onClose}>
-      <div ref={dialogRef} role={embedded ? 'region' : 'dialog'} aria-modal={embedded ? undefined : true} aria-label={t('knowledgeMap.title')} className={drawer ? 'flex h-[300px] w-full flex-col overflow-hidden rounded-[10px] border border-[#ebebeb] bg-[#fafafa]' : compact ? `flex ${output ? 'h-[520px]' : 'h-[460px]'} w-full flex-col bg-background` : embedded ? 'flex h-full w-full flex-col bg-background' : 'flex h-[min(720px,82vh)] w-[min(1200px,92%)] flex-col rounded-xl bg-background p-5 shadow-2xl'} onClick={e => e.stopPropagation()}>
+      <div ref={dialogRef} role={embedded ? 'region' : 'dialog'} aria-modal={embedded ? undefined : true} aria-label={t('knowledgeMap.title')} style={drawer && height ? { height } : undefined} className={drawer ? 'flex h-[300px] w-full flex-col overflow-hidden rounded-[10px] border border-[#ebebeb] bg-[#fafafa]' : compact ? `flex ${output ? 'h-[520px]' : 'h-[460px]'} w-full flex-col bg-background` : embedded ? 'flex h-full w-full flex-col bg-background' : 'flex h-[min(720px,82vh)] w-[min(1200px,92%)] flex-col rounded-xl bg-background p-5 shadow-2xl'} onClick={e => e.stopPropagation()}>
         {(embedded && !centerId) || (compact && bare) ? null : (
           <header className="flex items-center gap-4">
             <div className="min-w-0 flex-1">{breadcrumb ?? <h2 className={embedded ? 'text-[11px] font-semibold' : 'text-base font-semibold'}>{embedded ? t('knowledgeMap.localGraph') : t('knowledgeMap.title')}</h2>}</div>

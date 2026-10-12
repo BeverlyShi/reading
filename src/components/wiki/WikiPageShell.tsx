@@ -15,7 +15,9 @@
  * 页头「地图」开关打开的地图抽屉（TopicMapDrawer，shadcn Drawer 从右侧滑出、盖在正文上，非模态）：
  * 上半是以焦点标签为中心的一层局部关系图，下半是 left 渲染的引用列表。标签区与正文都不套卡片，正文直接铺白；
  * 标签只显示名字（书名 / 页面标题），不带类型前缀与类型点；标签末尾「+」新建或打开本主题的总结；
- * 主标签（主题概览）在这里不画出来（TabStrip 的 hideMain），一个标签都没开时内容区就是概览卡；
+ * 主标签（主题概览）在这里不画出来（TabStrip 的 hideMain），一个标签都没开时内容区就是主题首页：
+ * 标题下面直接铺地图抽屉的内容（地图 + left 列表，见 TopicHome）。首页显示着的时候地图就在首页上，
+ * 抽屉不出、页头「地图」按钮藏起来（workspace.mapInline）——地图只有一个实例，同一时刻只挂一处；
  * 其余标签是 WikiDocCard；`book:<id>` 标签里 article / pdf / epub 直接读（嵌入阅读器，
  * 挂载上限与焦点口径见 originalTabs），转写稿与已删资料仍是原文卡片。主题没有正文（`page.noResearchNote`）
  * 主标签照旧在，目录不出（没有正文可提取）。总结标签与研究笔记右边并排可收起的目录，开合全工作区共用、记在本机。
@@ -54,7 +56,8 @@ import { truncateTitle } from '@/components/topics/topicVisuals';
 import { useCiteStore } from '@/stores/citeStore';
 import { cn } from '@/lib/utils';
 import { topicOutputs } from '@/services/topics/topicStats';
-import { TopicMapDrawer } from './TopicMapDrawer';
+import { topicMembers } from '@/services/wiki/topicRegions';
+import { TopicHome, TopicMapDrawer } from './TopicMapDrawer';
 import { TopicDocumentLayout } from './TopicDocumentLayout';
 import { ColumnFrame } from './ColumnFrame';
 import { BookOriginalBody, bookIdOfTabRel, bookTabRel, DocCardFrame } from './DocCard';
@@ -73,6 +76,9 @@ import { canReadInTab, EmbeddedBookReader } from './EmbeddedBookReader';
 import { isFocusedTab, pickMountedOriginalTabs, touchRecentOriginals, visibleOriginalTabIds } from './originalTabs';
 import { useRelationMap } from './useRelationMap';
 import { WikiDocCard, type RenameOutput } from './WikiDocCard';
+
+/** 主题首页上的地图比抽屉里高一些（抽屉 300） */
+const HOME_MAP_HEIGHT = 340;
 
 /** 主题工作区的目录开合：所有总结标签共用一份，记在本机，重开 app 还是上次的样子 */
 const OUTLINE_OPEN_KEY = 'wiki.topicOutlineOpen';
@@ -443,14 +449,21 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
    * 地图中心：主题工作区跟着焦点标签走（总结等 wiki 页 / 原文标签的书 / 停在概览就是主题自己），
    * 图里还没有这个节点（比如刚建、索引没跟上）就退回主题；其余页面恒是本页
    */
+  // 主题首页正显示着（窄屏没有标签，恒是首页；宽屏是主栏停在主标签上）。存量主题还有研究笔记正文的，首页仍是正文、地图照旧走抽屉
+  const homeInline = !!left && !!page.noResearchNote;
+  const homePane = mainPane(state);
+  const homeVisible = homeInline && (!tabs.enabled || !!homePane.tabs.find(tab => tab.id === homePane.activeId)?.main);
+  const homeHasMembers = useMemo(() => !!topicMembers(map.graph).get(`page:${page.rel}`)?.size, [map.graph, page.rel]);
+  const homeEmpty = homeVisible && !!map.root && !homeHasMembers;
   const focusCenter = !left || !focusedRel ? null : bookIdOfTabRel(focusedRel) ? `book:${bookIdOfTabRel(focusedRel)}` : `page:${focusedRel}`;
   const centerId = focusCenter && map.graph.nodes.some(node => node.id === focusCenter) ? focusCenter : `page:${page.rel}`;
   // 抽屉里画整张图，中心与它的一层邻居之外淡成背景；放大成全屏就是整库、不再强调
   const drawerScope = useMemo(() => (left ? knowledgeNeighborhood(map.graph, centerId) : undefined), [left, map.graph, centerId]);
   const shownScope = left ? undefined : mapScope;
   const shownEmphasis = left && !expanded ? drawerScope : undefined;
-  // 主题工作区的地图只在抽屉开着（或全屏中）时挂载
-  const mapMounted = !left || mapOpen || expanded;
+  // 主题工作区的地图只在首页铺着、抽屉开着（或全屏中）时挂载；首页显示着时抽屉让位
+  const drawerShown = !!left && mapOpen && !homeVisible;
+  const mapMounted = !left || drawerShown || expanded || (homeVisible && !homeEmpty);
   const mapLayer = map.root && mapMounted ? (
     <KnowledgeMap
       key={`${map.root}:${page.rel}:${left ? centerId : ''}`}
@@ -458,6 +471,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
       root={map.root}
       centerId={centerId}
       bare={!!left}
+      height={homeVisible ? HOME_MAP_HEIGHT : undefined}
       openRels={openRels}
       embedded={!expanded}
       container={mapContainer}
@@ -498,6 +512,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     activeRel: focusedRel,
     mapOpen,
     toggleMap: () => setMapOpen(value => !value),
+    mapInline: homeVisible,
     outlineOpen,
     toggleOutline,
     mapGraph: map.graph,
@@ -508,7 +523,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   };
 
   // vaul 的抽屉是 portal 到 body 的浮层，放在哪一层渲染都一样；关着时不挂（里面的地图随之卸载）
-  const drawer = left && mapOpen ? (
+  const drawer = left && drawerShown ? (
     <TopicMapDrawer
       open
       onClose={() => setMapOpen(false)}
@@ -517,6 +532,17 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     >
       {left(openFromRail, focusedRel, workspace)}
     </TopicMapDrawer>
+  ) : null;
+  // 主题首页：标题下面就是抽屉的内容（地图 + 列表），主题里还没东西时地图换成一块空区域
+  const homeBody = left && homeVisible ? (
+    <TopicHome
+      title={title}
+      empty={homeEmpty}
+      graph={<RelationGraph onContainer={setMapContainer} />}
+      onExpand={() => void openMap()}
+    >
+      {left(openFromRail, null, workspace)}
+    </TopicHome>
   ) : null;
 
   // 窄屏：不开标签页，正文整页滚动；地图抽屉照样盖在右侧。
@@ -532,7 +558,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
               <div className="flex flex-col">
                 <div className={cn('min-w-0', head ? 'px-4 pt-5 pb-[110px] sm:px-7' : 'px-4 pb-4 sm:px-6 sm:pb-6')}>
                   <TopicDocumentLayout header={header} scrollRef={documentScrollRef} outline={head ? mainOutline : undefined}>
-                    {body(onOpenPage)}
+                    {homeInline ? homeBody : body(onOpenPage)}
                   </TopicDocumentLayout>
                 </div>
               </div>
@@ -608,7 +634,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     >
       {left ? (
         <TopicDocumentLayout header={header} scrollRef={documentScrollRef} outline={mainOutline}>
-          {body(openInNewTab)}
+          {homeInline ? homeBody : body(openInNewTab)}
         </TopicDocumentLayout>
       ) : (
         // 栏头没了，页头（含 h1）就回到正文上方，与窄屏走同一块
