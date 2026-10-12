@@ -13,6 +13,7 @@
 import {
   Extension,
   Node,
+  getSchema,
   mergeAttributes,
   textblockTypeInputRule,
   type AnyExtension,
@@ -914,6 +915,30 @@ export const wikiMarkdownExtensions = [
 ];
 
 let manager: MarkdownManager | null = null;
+let schema: ReturnType<typeof getSchema> | null = null;
+
+/**
+ * 单独一行的图片，解析器会把它直接挂在正文（或引用块、列表项）下面，不包段落。
+ * 这样的文档不合 schema：正文这一层的任何增删（回车分段、往上插空行）都会被拒或直接报错。
+ * 这里把块容器里成串的行内节点包回一个段落；序列化出来仍是原来那一行，文件不变。
+ */
+function wrapStrayInline(node: JSONContent): JSONContent {
+  if (!node.content?.length) return node;
+  schema ??= getSchema(wikiMarkdownExtensions);
+  const type = node.type ? schema.nodes[node.type] : undefined;
+  const content = node.content.map(wrapStrayInline);
+  if (!type || type.isTextblock || !type.contentMatch.matchType(schema.nodes.paragraph)) return { ...node, content };
+  const isInline = (child: JSONContent) => child.type === 'text' || Boolean(child.type && schema!.nodes[child.type]?.isInline);
+  if (!content.some(isInline)) return { ...node, content };
+  const wrapped: JSONContent[] = [];
+  let run: JSONContent[] | null = null;
+  for (const child of content) {
+    if (!isInline(child)) { run = null; wrapped.push(child); continue; }
+    if (!run) { run = []; wrapped.push({ type: 'paragraph', content: run }); }
+    run.push(child);
+  }
+  return { ...node, content: wrapped };
+}
 
 function getManager(): MarkdownManager {
   if (!manager) manager = new MarkdownManager({ extensions: wikiMarkdownExtensions });
@@ -922,7 +947,7 @@ function getManager(): MarkdownManager {
 
 /** markdown → 编辑器文档（正文，不含 frontmatter） */
 export function markdownToDoc(markdown: string): JSONContent {
-  const doc = unnestBlockIds(getManager().parse(markdown), true);
+  const doc = wrapStrayInline(unnestBlockIds(getManager().parse(markdown), true));
   // 只认顶层段落：列表项、引用块、表格里的 `&nbsp;` 仍按原样节点保留
   doc.content = doc.content?.map(node => (isEmptyParagraphMarker(node) ? { ...node, content: [] } : node));
   // 空 markdown 会解析成没有子节点的 doc；补一个段落才能显示占位提示并承接光标。
