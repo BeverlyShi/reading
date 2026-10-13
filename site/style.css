@@ -78,7 +78,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
   letter-spacing: 0.02em;
 }
 .brand:hover { color: var(--ink); }
-.brand img { width: 26px; height: 26px; border-radius: 6px; }
+.brand img { width: 26px; height: 26px; }
 
 .nav-links {
   display: flex;
@@ -373,7 +373,7 @@ section { scroll-margin-top: 72px; }
   padding: 128px 0;
   text-align: center;
 }
-.final img { width: 64px; height: 64px; margin: 0 auto 28px; border-radius: 14px; }
+.final img { width: 64px; height: 64px; margin: 0 auto 28px; }
 .final h2 { font-family: var(--serif); font-size: 38px; line-height: 1.35; }
 .final p { margin: 12px 0 0; color: var(--ink-2); font-size: 17px; }
 .final .download-row { justify-content: center; margin-top: 36px; }
@@ -392,7 +392,7 @@ section { scroll-margin-top: 72px; }
   font-size: 13px;
 }
 .site-footer .brand { font-size: 13px; color: var(--ink-2); }
-.site-footer .brand img { width: 20px; height: 20px; border-radius: 5px; }
+.site-footer .brand img { width: 20px; height: 20px; }
 .footer-links { display: flex; gap: 24px; }
 .footer-links a { color: var(--ink-3); }
 .footer-links a:hover { color: var(--ink); }
