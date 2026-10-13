@@ -7,10 +7,10 @@
   --paper: #FBFAF7;
   --paper-2: #F4F2EC;
   --line: #E6E2D8;
-  --navy: #14213D;
+  --dark: #171717;
   --gold: #F2B84B;
-  --accent: #3457D5;
-  --accent-hover: #2743B5;
+  --accent: #171717;
+  --accent-hover: #000000;
   --radius: 14px;
   --content: 1120px;
   --serif: "Noto Serif SC", "Songti SC", "STSong", serif;
@@ -33,6 +33,10 @@ body {
 
 a { color: var(--accent); text-decoration: none; }
 a:hover { color: var(--accent-hover); }
+
+/* 链接与正文同为近黑，正文里的链接靠下划线认出来 */
+.guide-section a:not(.btn), .faq a { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line); }
+.guide-section a:not(.btn):hover, .faq a:hover { text-decoration-color: currentColor; }
 
 img { max-width: 100%; display: block; }
 
@@ -93,11 +97,11 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .nav-cta {
   padding: 7px 14px;
   border-radius: 8px;
-  background: var(--navy);
+  background: var(--dark);
   color: #fff !important;
   font-weight: 500;
 }
-.nav-cta:hover { background: #22325A; }
+.nav-cta:hover { background: #333333; }
 
 /* ---------- 按钮 ---------- */
 
@@ -123,11 +127,11 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .btn:hover { transform: translateY(-1px); }
 
 .btn-primary {
-  background: var(--navy);
+  background: var(--dark);
   color: #fff;
-  box-shadow: 0 1px 2px rgba(20, 33, 61, 0.2), 0 6px 16px -6px rgba(20, 33, 61, 0.45);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2), 0 6px 16px -6px rgba(0, 0, 0, 0.45);
 }
-.btn-primary:hover { background: #22325A; color: #fff; }
+.btn-primary:hover { background: #333333; color: #fff; }
 
 .btn-secondary {
   background: #fff;
@@ -353,11 +357,11 @@ section { scroll-margin-top: 72px; }
 .local {
   margin-top: 128px;
   padding: 96px 0;
-  background: var(--navy);
-  color: #E9ECF4;
+  background: var(--dark);
+  color: #EDEDED;
 }
 .local .section-head h2 { color: #fff; }
-.local .section-head p { color: #AEB6CB; }
+.local .section-head p { color: #A3A3A3; }
 .local .kicker { color: var(--gold); }
 
 .cards {
@@ -374,7 +378,7 @@ section { scroll-margin-top: 72px; }
   border: 1px solid rgba(255, 255, 255, 0.1);
 }
 .card h3 { color: #fff; font-size: 17px; font-weight: 500; }
-.card p { margin: 10px 0 0; color: #AEB6CB; font-size: 14px; }
+.card p { margin: 10px 0 0; color: #A3A3A3; font-size: 14px; }
 .card .icon { margin-bottom: 18px; color: var(--gold); }
 
 .providers {
@@ -383,7 +387,7 @@ section { scroll-margin-top: 72px; }
   justify-content: center;
   gap: 10px;
   margin-top: 40px;
-  color: #AEB6CB;
+  color: #A3A3A3;
   font-size: 13px;
 }
 .providers span {

@@ -94,8 +94,8 @@ git push origin v1.0.0
 | 对象路径 | 是什么 |
 |---|---|
 | `releases/<版本>/<原文件名>` | 留档，按版本号分目录，永不覆盖（版本号取 `tauri.conf.json`） |
-| `latest/Wenji-macOS.dmg` | 最新 macOS 包，固定地址，每次发版覆盖 |
-| `latest/Wenji-Windows-Setup.exe` | 最新 Windows 安装包，同上 |
+| `latest/ReadingWiki-macOS.dmg` | 最新 macOS 包，固定地址，每次发版覆盖 |
+| `latest/ReadingWiki-Windows-Setup.exe` | 最新 Windows 安装包，同上 |
 | `latest/version.json` | `{"version":"0.9.0","tag":"v0.9.0"}`，给官网/更新检查读 |
 | `latest/latest.json` | 自动更新清单，已装的 app 读的就是它（格式见第三节） |
 
@@ -145,10 +145,10 @@ bucket 还要接一个公开访问的域名（R2 → 设置 → 自定义域名�
   "notes": "问集 0.9.1",
   "pub_date": "2026-09-12T10:00:00Z",
   "platforms": {
-    "darwin-aarch64": { "signature": "…", "url": "https://dl.readingwiki.com/releases/0.9.1/Wenji.app.tar.gz" },
+    "darwin-aarch64": { "signature": "…", "url": "https://dl.readingwiki.com/releases/0.9.1/ReadingWiki.app.tar.gz" },
     "darwin-x86_64":  { "signature": "…", "url": "…（同一个 universal 包）" },
     "darwin-universal": { "signature": "…", "url": "…" },
-    "windows-x86_64": { "signature": "…", "url": "https://dl.readingwiki.com/releases/0.9.1/Wenji_0.9.1_x64-setup.exe" }
+    "windows-x86_64": { "signature": "…", "url": "https://dl.readingwiki.com/releases/0.9.1/ReadingWiki_0.9.1_x64-setup.exe" }
   }
 }
 ```

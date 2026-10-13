@@ -60,7 +60,7 @@ jobs:
             rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
             tauri_args: --target universal-apple-darwin --bundles app,dmg
             bundle_glob: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
-            latest_name: Wenji-macOS.dmg
+            latest_name: ReadingWiki-macOS.dmg
             bundle_dir: src-tauri/target/universal-apple-darwin/release/bundle
             # 更新走 .app.tar.gz（原地换掉 .app），连同它的 .sig 一起留档
             updater_glob: src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz*
@@ -68,7 +68,7 @@ jobs:
             rust_targets: "" # 空 = 用 runner 默认的 msvc 目标
             tauri_args: --bundles nsis
             bundle_glob: src-tauri/target/release/bundle/nsis/*-setup.exe
-            latest_name: Wenji-Windows-Setup.exe
+            latest_name: ReadingWiki-Windows-Setup.exe
             bundle_dir: src-tauri/target/release/bundle
             # Windows 的更新包就是安装包本身（上面已传），这里只补签名
             updater_glob: src-tauri/target/release/bundle/nsis/*-setup.exe.sig

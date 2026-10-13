@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Wenji",
+  "productName": "ReadingWiki",
   "version": "0.9.1",
   "identifier": "com.tauri-app.reading-sby",
   "build": {
@@ -64,7 +64,7 @@
     "targets": "all",
     "createUpdaterArtifacts": true,
     "category": "Productivity",
-    "copyright": "© 2026 Wenji",
+    "copyright": "© 2026 ReadingWiki",
     "macOS": {
       "minimumSystemVersion": "12.0"
     },
