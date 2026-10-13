@@ -650,3 +650,40 @@ describe('browse_topics · 自定义模块折成占位', () => {
     expect(snippets).not.toContain('padding');
   });
 });
+
+describe('browse_topics · module 参数', () => {
+  const head = '{"version":1,"title":"计数器","format":"react","layout":"right","width":40,"state":{"count":2},"texts":{"t":"改过"}}';
+  const code = `export default function C() {\n${'  // line\n'.repeat(50)}  return <b>x</b>\n}`;
+  const body = `---\n---\n\n开头。\n\n\`\`\`reading-module ${head}\n${code}\n\`\`\`\n\n结尾。`;
+  const withModule = (patch: Record<string, unknown> = {}) => appDeps({
+    readWikiPage: async (rel: string) => (rel === 'entities/Anthropic.md' ? body : '---\n---\n\n空页。'),
+    ...patch,
+  });
+
+  it('module="guide" 返回写作规范，随界面语言；别的档位参数注明忽略', async () => {
+    const zh = await browseTopics({ module: 'guide', page: 'Anthropic' }, withModule()) as { guide: string; ignored?: string };
+    expect(zh.guide).toContain('自定义模块写作规范');
+    expect(zh.guide).toContain('@/components/ui/editable-text');
+    expect(zh.ignored).toContain('page');
+    const en = await browseTopics({ module: 'guide' }, withModule({ uiLanguage: async () => 'en' })) as { guide: string };
+    expect(en.guide).toContain('Writing custom modules');
+  });
+
+  it('page + module 读出完整源码与属性，源码沿用分页', async () => {
+    const result = await browseTopics({ page: 'Anthropic', module: 'm1' }, withModule()) as Record<string, unknown>;
+    expect(result).toMatchObject({
+      module: 'm1', title: '计数器', format: 'react', layout: 'right', width: 40,
+      state: { count: 2 }, texts: { t: '改过' }, code, has_more: false,
+    });
+    expect(result.note).toContain('edit_module');
+    const part = await browseTopics({ page: 'Anthropic', module: '1', offset: 10, max_chars: 20 }, withModule()) as Record<string, unknown>;
+    expect(part.code).toBe(code.slice(10, 30));
+    expect(part.next_offset).toBe(30);
+  });
+
+  it('id 不存在列出本页模块；module 不配 page 报错', async () => {
+    await expect(browseTopics({ page: 'Anthropic', module: 'm3' }, withModule()))
+      .rejects.toThrow(/没有模块「m3」[\s\S]*m1「计数器」/);
+    await expect(browseTopics({ module: 'm1' }, withModule())).rejects.toThrow(/要同时传 page/);
+  });
+});

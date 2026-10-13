@@ -98,3 +98,20 @@ export function expandModules(text: string, modules: ReadonlyMap<string, FoldedM
     return reindent(module.raw, indent).slice(indent.length);
   });
 }
+
+/** module 入参 → 占位 id（m1、M1、1 都认）；认不出返回空串 */
+export function moduleId(raw: string): string {
+  const m = /^m?(\d+)$/i.exec(raw.trim());
+  return m ? `m${Number(m[1])}` : '';
+}
+
+/** 本页现有模块的清单：「m1「时间线」、m2「计数器」」 */
+export function moduleListText(modules: ReadonlyMap<string, { title: string }>, lang: McpUiLanguage): string {
+  if (modules.size === 0) return pick(lang, { zh: '这一页没有自定义模块。', en: 'This page has no custom modules.' });
+  const items = [...modules].map(([id, module]) =>
+    (module.title ? pick(lang, { zh: `${id}「${module.title}」`, en: `${id} "${module.title}"` }) : id));
+  return pick(lang, {
+    zh: `这一页的模块：${items.join('、')}。`,
+    en: `Modules on this page: ${items.join(', ')}.`,
+  });
+}

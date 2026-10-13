@@ -252,7 +252,7 @@ export const TOOLS: McpToolDef[] = [
 - **第 1 档 · 不传参** = 主题总览：主题按状态分组（研究中 / 待研究 / 阶段完成），每个主题带资料数、页面数、最近更新时间；另给未归类几份、全库资料总数。**只想看某个状态的主题传 \`status\`**（待研究 / 研究中 / 阶段完成），不传就按状态分组全给。
 - **第 2 档 · 传 \`topic\`** = 主题详情，输出分**两层**：「以主题为中心」列这个主题下的主题总结（主题本身是个容器，**没有正文**）；「以原文为中心」逐份列资料，每份下面挂它的总结页 / 概念页 / 实体页 / 摘录，没有就写「尚无页面」。传 \`topic: "未归类"\` 列还没归类的资料。**原文和主题总结都只属于一个主题**；别的主题正文里引用到它不算归属，不会在那个主题下列出。
 - **第 3 档 · 传 \`query\`** = 关键词搜索，可加 \`topic\` 限主题、\`kind\` 限类型。每个命中给标题、所在位置、短 ID、命中次数和最多三段带上下文的片段；**原文的片段带字符偏移**，接着读正文时把它填进 \`offset\` 直接跳到那一段，不用从头读。
-- **第 4 档 · 传 \`book\` 或 \`page\`** = 读正文。\`book\` 读一份资料（标题、所属主题、格式、总字数、正文片段；超长按 \`max_chars\` 截断，尾行给下一段 \`offset\`）；\`page\` 读一张页面（页头 + 正文原样）。正文里的自定义模块（交互组件，源码很长）读出来是一行占位 \`[reading-module m1: 标题 (react, code omitted)]\`，代码不给；搜索也不搜模块源码。
+- **第 4 档 · 传 \`book\` 或 \`page\`** = 读正文。\`book\` 读一份资料（标题、所属主题、格式、总字数、正文片段；超长按 \`max_chars\` 截断，尾行给下一段 \`offset\`）；\`page\` 读一张页面（页头 + 正文原样）。正文里的自定义模块（交互组件，源码很长）读出来是一行占位 \`[reading-module m1: 标题 (react, code omitted)]\`，代码不给；搜索也不搜模块源码。**模块另有两种读法**：\`page\` + \`module: "m1"\` 读这个模块的标题、格式、排版、宽度、完整源码（超长同样按 \`offset\` 分页）、state 与 texts；\`module: "guide"\`（不用传别的）读模块写作规范，写新模块或改模块前先读它。
 
 主题名、页面标题、资料标题一律**模糊匹配**；不命中时返回里会列出最接近的候选，照着问用户，不要自己挑一个接着做。**重名怎么办**（与 get_relation_map、edit_page 同一套规则）：只命中一个就直接用；同名但类型不同时会报错列出「标题（类型）」，把 \`kind\` 传成括号里的类型再调一次；同名且同类型时会逐个列出所属与关联的页面（没有关联的列修改时间和正文第一句），每行末尾带一个路径（原文是短 ID）——让用户按所属和关联选，再把选中项的路径原样填回，**路径只用于回传，不必念给用户**。\`page\` 也直接认页面路径。同时传了互斥参数（比如 \`topic\` 和 \`book\`）时按更具体的那一档执行，返回里会注明忽略了谁。
 
@@ -302,6 +302,11 @@ export const TOOLS: McpToolDef[] = [
           description:
             '第 4 档：读这张页面的页头与正文，按标题模糊匹配，也认页面路径（重名候选行末给的那个，原样填回）；'
             + '同名不同类型时配合 kind 限定。改页面前先用它读一遍。指到主题文件会被拒绝',
+        },
+        module: {
+          type: 'string',
+          description:
+            '可选。"guide" = 读自定义模块写作规范（不用传别的参数）；"m1" 这类占位 id 配合 page = 读这个模块的完整源码与属性',
         },
         offset: {
           type: 'number',
@@ -394,11 +399,11 @@ export const TOOLS: McpToolDef[] = [
   },
   {
     name: 'edit_page',
-    description: `写页面的正文与页头：新建 / 精确替换 / 追加 / 整页重写 / 改页头 / 删除。**会真实写入用户的数据**，每次调用都会落盘并提交。主题这个容器归 \`manage_topics\`，读页面归 \`browse_topics\`。
+    description: `写页面的正文与页头：新建 / 精确替换 / 追加 / 整页重写 / 改页头 / 删除 / 改一个模块。**会真实写入用户的数据**，每次调用都会落盘并提交。主题这个容器归 \`manage_topics\`，读页面归 \`browse_topics\`。
 
 能写四种页面：**主题总结**（挂在某个主题下）、**总结页**（一份原文一张）、**概念页** / **实体页**（挂在一份或多份原文上）。**摘录页只读**——它是阅读器生成的，每段带块 id 和位置角标，改坏了跨页引用就断；用户要改摘录，如实拒绝并解释。**主题文件没有正文**，主题的状态和改名走 \`manage_topics\`。
 
-**六个动作**，\`action\` 必传：
+**七个动作**，\`action\` 必传：
 
 - **\`edit\`** = 精确替换，**默认就用它**：传 \`page\`、\`old_text\`（要被换掉的原文片段，必须在这一页里唯一命中）、\`new_text\`。改一句只花一句的 token，改错也只错一处。
 - **\`create\`** = 建页：\`kind\` 选 主题总结 / 总结页 / 概念页 / 实体页，\`body\` 是正文。主题总结再传 \`topic\` + \`title\`；总结页传 \`book\`（标题自动用原文的标题）；概念页 / 实体页传 \`title\` + \`books\`（可以挂多份原文）。
@@ -406,6 +411,7 @@ export const TOOLS: McpToolDef[] = [
 - **\`replace\`** = 整页重写正文。**只在「这页的内容被新素材整体推翻」时用**；不许拿它顺手重排、重写没有变化的段落，那会在 app 里制造满屏无意义的审查批注。调用之前先告诉用户这会整页覆盖。
 - **\`set_meta\`** = 只改页头不碰正文：关系数组、挂哪几份原文（\`books\`）、主题总结归属哪个主题（\`topic\`）。**主题总结只能属于一个主题**：\`topic\` 或 \`relations.parent\` 只给一个主题名，给多个或清空都会被拒绝。
 - **\`delete\`** = 删掉这一张页。**先跟用户确认再调。** 只删这一张、不级联，别的页里指向它的链接会变悬空，返回里会列出受影响的页面。
+- **\`edit_module\`** = 只改一个自定义模块：传 \`page\`、\`module\`（占位里的 id，如 \`m1\`），以及要改的 \`code\` / \`format\` / \`title\` / \`layout\` / \`width\`；页面其余部分不动，用户改过的文字与状态默认保留（\`reset_texts\` / \`reset_state\` 清空）。
 
 **硬规矩**（违反会被拒绝写盘，返回里说清下一步）
 
@@ -413,12 +419,8 @@ export const TOOLS: McpToolDef[] = [
 - **页头不许手写**：\`body\` 里出现 \`---\` 页头直接拒绝。状态、归属、关联资料、关系一律走参数，由本地序列化。
 - **段尾的块 id \`^xxxx\` 原样保留**：跨页引用和出处角标全靠它。\`edit\` 只替换文字部分，工具会校验替换前后的块 id 集合，少了就拒绝并指出少了哪一个。
 - \`[[标题]]\` 链接必须指向已经存在的页，否则拒绝并给最接近的候选；页面标题全库唯一。
-- **模块占位行原样保留**：读出来的 \`[reading-module m1: …]\` 一行代表一个自定义模块，改别的文字时把它原样留着（\`old_text\` / \`new_text\` 里可以带它），模块就一个字节不变；**删掉占位行 = 删掉该模块**，只用 \`edit\` 删。\`replace\` 丢了占位会被拒绝；\`append\` / \`create\` 里不能写占位（占位只指向本页现有的模块）。新建模块就写一个完整的代码块，信息串是单行 JSON，格式不对会被拒绝，例如：
-  \`\`\`\`
-  \`\`\`reading-module {"version":1,"title":"计数器","format":"react","layout":"block","width":100}
-  export default function Counter() { … }
-  \`\`\`
-  \`\`\`\`
+- **模块占位行原样保留**：读出来的 \`[reading-module m1: …]\` 一行代表一个自定义模块，改别的文字时把它原样留着（\`old_text\` / \`new_text\` 里可以带它），模块就一个字节不变；**删掉占位行 = 删掉该模块**，只用 \`edit\` 删。\`replace\` 丢了占位会被拒绝；\`append\` / \`create\` 里不能写占位。
+- **写新模块或改模块前先 \`browse_topics(module="guide")\` 读规范**；读已有模块的代码用 \`browse_topics(page, module="m1")\`；只改一个模块用 \`edit_module\`。新模块写成完整的 \`reading-module\` 代码块；写入前会自动编译检查，不过会带行列拒绝。
 - 总结页 / 概念页已经存在时 \`create\` 会被拒绝：改用 \`edit\` 或 \`append\` 补充；要给这张概念页多挂一份原文用 \`set_meta\`。不做隐式合并。
 
 **重名怎么办**（与 browse_topics、get_relation_map 同一套规则）：只命中一个就直接用；同名但类型不同时会报错列出「标题（类型）」，把 \`kind\` 传成括号里的类型再调一次；同名且同类型时会逐个列出所属与关联的页面（没有关联的列修改时间和正文第一句），每行末尾带一个路径（原文是短 ID）——让用户按所属和关联选，再把选中项的路径原样填回，**路径只用于回传，不必念给用户**。\`page\`、\`topic\`、\`relations\` 里的页面名都认页面路径；\`kind\` 在 \`create\` 以外的动作里就是这个类型限定。
@@ -433,14 +435,14 @@ export const TOOLS: McpToolDef[] = [
       properties: {
         action: {
           type: 'string',
-          enum: ['create', 'edit', 'append', 'replace', 'set_meta', 'delete'],
+          enum: ['create', 'edit', 'append', 'replace', 'set_meta', 'delete', 'edit_module'],
           description:
-            '要做哪件事，必传：建页 / 精确替换（默认选择）/ 追加 / 整页重写 / 改页头 / 删页',
+            '要做哪件事，必传：建页 / 精确替换（默认选择）/ 追加 / 整页重写 / 改页头 / 删页 / 改一个模块',
         },
         page: {
           type: 'string',
           description:
-            'edit / append / replace / set_meta / delete 用，必传：页面标题，模糊匹配，不命中会返回候选；'
+            'edit / append / replace / set_meta / delete / edit_module 用，必传：页面标题，模糊匹配，不命中会返回候选；'
             + '也认页面路径（重名候选行末给的那个，原样填回）',
         },
         kind: {
@@ -452,7 +454,7 @@ export const TOOLS: McpToolDef[] = [
         },
         title: {
           type: 'string',
-          description: 'create 主题总结 / 概念页 / 实体页时必传：页面标题，全库唯一；总结页不用传，自动用原文标题',
+          description: 'create 主题总结 / 概念页 / 实体页时必传：页面标题，全库唯一；总结页不用传，自动用原文标题。edit_module 时是模块的新标题',
         },
         topic: {
           type: 'string',
@@ -481,6 +483,36 @@ export const TOOLS: McpToolDef[] = [
         new_text: {
           type: 'string',
           description: 'edit 用，必传：替换成的新文本；原片段里的块 id ^xxxx 要一并带过来',
+        },
+        module: {
+          type: 'string',
+          description: 'edit_module 用，必传：要改的模块，填占位里的 id（如 m1）',
+        },
+        code: {
+          type: 'string',
+          description: 'edit_module 用，可选：模块的新源码（当前格式的，react 是 JSX/TSX，html 是 HTML），整段替换',
+        },
+        format: {
+          type: 'string',
+          enum: ['react', 'html'],
+          description: 'edit_module 用，可选：改模块格式',
+        },
+        layout: {
+          type: 'string',
+          enum: ['block', 'left', 'right'],
+          description: 'edit_module 用，可选：独占一行 / 靠左 / 靠右（文字环绕）',
+        },
+        width: {
+          type: 'number',
+          description: 'edit_module 用，可选：宽度百分比，25–100',
+        },
+        reset_state: {
+          type: 'boolean',
+          description: 'edit_module 用，可选，默认 false：清空模块保存的交互状态',
+        },
+        reset_texts: {
+          type: 'boolean',
+          description: 'edit_module 用，可选，默认 false：清空用户在页面上改过的文字',
         },
         relations: {
           type: 'object',
@@ -747,7 +779,7 @@ A "category" is a folder the user puts feeds into (shown as Folders in the app, 
 - **Mode 1 · no parameters** = Topic overview: Topics grouped by status (results show the English names In progress / To research / Done for now), each with its number of Sources and pages and last update time; plus how many items are unsorted and the total number of Sources in the library. **To see only Topics in one status, pass \`status\`** ("待研究" / "研究中" / "阶段完成"); omit it to get all, grouped by status.
 - **Mode 2 · pass \`topic\`** = Topic details, in **two layers**: the "Topic-centered" layer lists the Topic summaries under this Topic (a Topic itself is a container and **has no body**); the "Source-centered" layer lists each Source with its summary page / concept pages / entity pages / excerpts hanging under it, or "no pages yet". Pass \`topic: "未归类"\` (Unsorted — a literal value) to list Sources not yet in any Topic. **A Source and a Topic summary each belong to exactly one Topic**; being cited in another Topic's body does not count as belonging and won't be listed under that Topic.
 - **Mode 3 · pass \`query\`** = keyword search, optionally with \`topic\` to limit to a Topic and \`kind\` to limit by kind. Each hit has its title, location, short ID, number of matches and up to three snippets with context; **snippets from Sources carry a character offset** — when reading on, put it into \`offset\` to jump straight to that passage instead of reading from the start.
-- **Mode 4 · pass \`book\` or \`page\`** = read text. \`book\` reads a Source (title, Topic, format, total characters, a text segment; long text is cut at \`max_chars\` and the last line gives the next \`offset\`); \`page\` reads a page (frontmatter + body as-is). Custom modules in the body (interactive components with long source code) come back as a one-line placeholder \`[reading-module m1: title (react, code omitted)]\` without their code; search does not look inside module code either.
+- **Mode 4 · pass \`book\` or \`page\`** = read text. \`book\` reads a Source (title, Topic, format, total characters, a text segment; long text is cut at \`max_chars\` and the last line gives the next \`offset\`); \`page\` reads a page (frontmatter + body as-is). Custom modules in the body (interactive components with long source code) come back as a one-line placeholder \`[reading-module m1: title (react, code omitted)]\` without their code; search does not look inside module code either. **Two more ways to read modules**: \`page\` + \`module: "m1"\` returns that module's title, format, layout, width, full source (paged by \`offset\` when long), state and texts; \`module: "guide"\` (nothing else needed) returns the module writing guide — read it before writing or changing a module.
 
 Topic names, page titles and Source titles are all **fuzzy-matched**; when nothing matches the result lists the closest candidates — ask the user; don't pick one yourself and carry on. **Duplicate names** (same rules as get_relation_map and edit_page): if only one thing matches, use it; if the same name exists with different kinds, the error lists "title (kind)" — call again with \`kind\` set to the kind in parentheses; if the same name exists with the same kind, each one is listed with the pages it belongs to and is related to (unrelated ones show their modified time and first sentence), and each line ends with a path (a short ID for Sources) — let the user choose by what it belongs to and is related to, then pass the chosen path back unchanged; **the path is only for passing back, no need to read it out to the user**. \`page\` also accepts a page path directly. If you pass mutually exclusive parameters (e.g. \`topic\` and \`book\`), the more specific mode runs and the result notes which parameter was ignored.
 
@@ -798,6 +830,11 @@ Topic names, page titles and Source titles are all **fuzzy-matched**; when nothi
           description:
             'Mode 4: read this page\'s frontmatter and body, fuzzy-matched by title; also accepts a page path (the one at the end of a duplicate-name candidate line, passed back unchanged); '
             + 'combine with kind when the same name exists with different kinds. Read a page with this before changing it. Pointing at a Topic file is rejected',
+        },
+        module: {
+          type: 'string',
+          description:
+            'Optional. "guide" = read the custom module writing guide (no other parameters needed); a placeholder id like "m1" together with page = read that module\'s full source and attributes',
         },
         offset: {
           type: 'number',
@@ -892,13 +929,13 @@ Topic names, page titles and Source titles are all **fuzzy-matched**; when nothi
   },
   {
     name: 'edit_page',
-    description: `Write page bodies and frontmatter: create / exact replace / append / rewrite the whole page / change frontmatter / delete. **This really writes the user's data**; every call is saved to disk and committed. The Topic container belongs to \`manage_topics\`; reading pages belongs to \`browse_topics\`.
+    description: `Write page bodies and frontmatter: create / exact replace / append / rewrite the whole page / change frontmatter / delete / change one module. **This really writes the user's data**; every call is saved to disk and committed. The Topic container belongs to \`manage_topics\`; reading pages belongs to \`browse_topics\`.
 
 **Page kinds are fixed Chinese values**: pass \`kind\` exactly as written, never translated — \`"主题总结"\` (Topic summary), \`"总结页"\` (source summary page), \`"概念页"\` (concept page), \`"实体页"\` (entity page).
 
 Four kinds of page can be written: **Topic summaries** (under a Topic), **source summary pages** (one per Source), **concept pages** / **entity pages** (attached to one or more Sources). **Excerpt pages are read-only** — they are generated by the reader, every paragraph has a block id and a position citation, and breaking them breaks cross-page quotes; if the user wants to change excerpts, decline plainly and explain why. **Topic files have no body**; a Topic's status and renaming go through \`manage_topics\`.
 
-**Six actions**; \`action\` is required:
+**Seven actions**; \`action\` is required:
 
 - **\`edit\`** = exact replacement, **use this by default**: pass \`page\`, \`old_text\` (the snippet of original text to replace; it must match exactly once in this page) and \`new_text\`. Changing a sentence costs only a sentence of tokens, and a mistake breaks only one spot.
 - **\`create\`** = create a page: \`kind\` is "主题总结" / "总结页" / "概念页" / "实体页", \`body\` is the body. A Topic summary also takes \`topic\` + \`title\`; a source summary page takes \`book\` (the title is the Source's title automatically); concept / entity pages take \`title\` + \`books\` (can be attached to several Sources).
@@ -906,6 +943,7 @@ Four kinds of page can be written: **Topic summaries** (under a Topic), **source
 - **\`replace\`** = rewrite the whole body. **Only when the page's content has been overturned as a whole by new material**; never use it to reorder or rewrite unchanged paragraphs in passing — that floods the app with meaningless review annotations. Before calling, tell the user this will overwrite the whole page.
 - **\`set_meta\`** = change only the frontmatter, not the body: relation arrays, which Sources it is attached to (\`books\`), which Topic a Topic summary belongs to (\`topic\`). **A Topic summary can belong to only one Topic**: \`topic\` or \`relations.parent\` takes exactly one Topic name; several or none are rejected.
 - **\`delete\`** = delete this page. **Confirm with the user before calling.** Only this page is deleted, nothing cascades; links to it from other pages become dangling, and the result lists the affected pages.
+- **\`edit_module\`** = change one custom module only: pass \`page\`, \`module\` (the placeholder id, e.g. \`m1\`) and whichever of \`code\` / \`format\` / \`title\` / \`layout\` / \`width\` changes; the rest of the page is untouched, and the user's edited text and state are kept by default (\`reset_texts\` / \`reset_state\` clear them).
 
 **Hard rules** (breaking them means nothing is written; the result says what to do next)
 
@@ -913,12 +951,8 @@ Four kinds of page can be written: **Topic summaries** (under a Topic), **source
 - **Never write frontmatter by hand**: a \`---\` frontmatter block in \`body\` is rejected outright. Status, membership, attached Sources and relations all go through parameters and are serialized locally.
 - **Keep the block ids \`^xxxx\` at paragraph ends exactly as they are**: cross-page quotes and source citations depend on them. \`edit\` replaces only the text part; the tool checks that the set of block ids is the same before and after, and rejects the change naming any missing one.
 - A \`[[title]]\` link must point to a page that already exists, otherwise it is rejected with the closest candidates; page titles are unique across the whole library.
-- **Keep module placeholder lines exactly as they are**: each \`[reading-module m1: …]\` line you read stands for one custom module; leave it unchanged when editing other text (it may appear in \`old_text\` / \`new_text\`) and the module stays byte-for-byte intact. **Deleting a placeholder line deletes that module** — do that only with \`edit\`. A \`replace\` that drops a placeholder is rejected; \`append\` / \`create\` cannot contain placeholders (they only point to this page's existing modules). To add a new module, write a complete code block whose info string is single-line JSON; a malformed one is rejected. Example:
-  \`\`\`\`
-  \`\`\`reading-module {"version":1,"title":"Counter","format":"react","layout":"block","width":100}
-  export default function Counter() { … }
-  \`\`\`
-  \`\`\`\`
+- **Keep module placeholder lines exactly as they are**: each \`[reading-module m1: …]\` line you read stands for one custom module; leave it unchanged when editing other text (it may appear in \`old_text\` / \`new_text\`) and the module stays byte-for-byte intact. **Deleting a placeholder line deletes that module** — do that only with \`edit\`. A \`replace\` that drops a placeholder is rejected; \`append\` / \`create\` cannot contain placeholders.
+- **Before writing or changing a module, read the guide with \`browse_topics(module="guide")\`**; read an existing module's code with \`browse_topics(page, module="m1")\`; to change only one module use \`edit_module\`. Write a new module as a complete \`reading-module\` code block; every write is compile-checked first and rejected with line and column if it fails.
 - When a source summary page / concept page already exists, \`create\` is rejected: use \`edit\` or \`append\` to add to it; to attach another Source to a concept page use \`set_meta\`. Nothing is merged implicitly.
 
 **Duplicate names** (same rules as browse_topics and get_relation_map): if only one thing matches, use it; if the same name exists with different kinds, the error lists "title (kind)" — call again with \`kind\` set to the kind in parentheses; if the same name exists with the same kind, each one is listed with the pages it belongs to and is related to (unrelated ones show their modified time and first sentence), and each line ends with a path (a short ID for Sources) — let the user choose by what it belongs to and is related to, then pass the chosen path back unchanged; **the path is only for passing back, no need to read it out to the user**. Page names in \`page\`, \`topic\` and \`relations\` all accept page paths; in actions other than \`create\`, \`kind\` is this kind filter.
@@ -933,14 +967,14 @@ Four kinds of page can be written: **Topic summaries** (under a Topic), **source
       properties: {
         action: {
           type: 'string',
-          enum: ['create', 'edit', 'append', 'replace', 'set_meta', 'delete'],
+          enum: ['create', 'edit', 'append', 'replace', 'set_meta', 'delete', 'edit_module'],
           description:
-            'What to do, required: create page / exact replace (the default choice) / append / rewrite whole page / change frontmatter / delete page',
+            'What to do, required: create page / exact replace (the default choice) / append / rewrite whole page / change frontmatter / delete page / change one module',
         },
         page: {
           type: 'string',
           description:
-            'For edit / append / replace / set_meta / delete, required: page title, fuzzy-matched; returns candidates when nothing matches; '
+            'For edit / append / replace / set_meta / delete / edit_module, required: page title, fuzzy-matched; returns candidates when nothing matches; '
             + 'also accepts a page path (the one at the end of a duplicate-name candidate line, passed back unchanged)',
         },
         kind: {
@@ -952,7 +986,7 @@ Four kinds of page can be written: **Topic summaries** (under a Topic), **source
         },
         title: {
           type: 'string',
-          description: 'Required when creating a Topic summary / concept page / entity page: page title, unique across the library; not needed for a source summary page, which uses the Source\'s title',
+          description: 'Required when creating a Topic summary / concept page / entity page: page title, unique across the library; not needed for a source summary page, which uses the Source\'s title. For edit_module: the module\'s new title',
         },
         topic: {
           type: 'string',
@@ -981,6 +1015,36 @@ Four kinds of page can be written: **Topic summaries** (under a Topic), **source
         new_text: {
           type: 'string',
           description: 'For edit, required: the new text to replace it with; carry over any block ids ^xxxx from the original snippet',
+        },
+        module: {
+          type: 'string',
+          description: 'For edit_module, required: the module to change, the id from its placeholder (e.g. m1)',
+        },
+        code: {
+          type: 'string',
+          description: 'For edit_module, optional: the module\'s new source in its current format (JSX/TSX for react, HTML for html), replacing it whole',
+        },
+        format: {
+          type: 'string',
+          enum: ['react', 'html'],
+          description: 'For edit_module, optional: change the module format',
+        },
+        layout: {
+          type: 'string',
+          enum: ['block', 'left', 'right'],
+          description: 'For edit_module, optional: own line / float left / float right (text wraps around)',
+        },
+        width: {
+          type: 'number',
+          description: 'For edit_module, optional: width percentage, 25–100',
+        },
+        reset_state: {
+          type: 'boolean',
+          description: 'For edit_module, optional, default false: clear the module\'s saved interaction state',
+        },
+        reset_texts: {
+          type: 'boolean',
+          description: 'For edit_module, optional, default false: clear the text the user edited on the page',
         },
         relations: {
           type: 'object',

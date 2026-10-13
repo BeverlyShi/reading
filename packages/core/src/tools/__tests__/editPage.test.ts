@@ -736,3 +736,69 @@ describe('自定义模块：读折叠、写还原', () => {
     expect(writeWikiPage).not.toHaveBeenCalled();
   });
 });
+
+describe('自定义模块：写入前编译检查与 edit_module', () => {
+  const ATTRS = '{"version":1,"title":"计数器","format":"react","layout":"block","width":100,"state":{"count":3},"texts":{"label":"次数"}}';
+  const MODULE = `\`\`\`reading-module ${ATTRS}\nexport default function C() { return <b>x</b> }\n\`\`\``;
+  const LISTED = MODULE.split('\n').map(line => `  ${line}`).join('\n');
+  const PAGE = `---\ncreated_at: 2026-09-01\n---\n\n开头一段。\n\n${MODULE}\n\n- 一项\n${LISTED}\n\n结尾一段。\n`;
+  const withModules = () => {
+    const w = writing();
+    w.disk['entities/Anthropic.md'] = PAGE;
+    return w;
+  };
+  const NEW_CODE = 'import { Button } from "@/components/ui/button"\nexport function Pattern() { return <Button>y</Button> }';
+
+  it('新写的模块编译不过 → 拒绝，报行列与问题并指向规范；页面里原有的模块不查', async () => {
+    const { deps: d, writeWikiPage } = withModules();
+    const bad = '```reading-module {"version":1,"title":"坏的","format":"react","layout":"block","width":100}\nimport axios from "axios"\nexport default () => null\n```';
+    await expect(editPage({ action: 'append', page: 'Anthropic', body: bad }, d))
+      .rejects.toThrow(/模块「坏的」没通过编译检查[\s\S]*第 1 行第 19 列：不能 import「axios」[\s\S]*module="guide"/);
+    await expect(editPage({ action: 'edit', page: 'Anthropic', old_text: '结尾一段。', new_text: bad.replace('import axios from "axios"\n', '') + '\n' }, d))
+      .resolves.toBeTruthy();
+    const html = '```reading-module {"version":1,"title":"H","format":"html","layout":"block","width":100}\n<button onclick="x()">x</button>\n```';
+    await expect(editPage({ action: 'append', page: 'Anthropic', body: html }, d)).rejects.toThrow(/内联事件属性/);
+    expect(writeWikiPage).toHaveBeenCalledTimes(1);
+  });
+
+  it('edit_module 换代码：只重写这一个围栏（列表里保留缩进），state / texts 保留，回执提醒 reset', async () => {
+    const { deps: d, writeWikiPage } = withModules();
+    const result = await editPage({ action: 'edit_module', page: 'Anthropic', module: 'm2', code: NEW_CODE }, d) as Receipt;
+    const expected = MODULE.replace('export default function C() { return <b>x</b> }', NEW_CODE)
+      .split('\n').map(line => `  ${line}`).join('\n');
+    expect(writeWikiPage.mock.calls[0][1]).toBe(PAGE.replace(LISTED, expected));
+    expect(expected).toContain('"state":{"count":3},"texts":{"label":"次数"}');
+    expect(result.action).toBe('edit_module');
+    expect(result.note).toMatch(/模块 m2「计数器」（源码）[\s\S]*reset_texts \/ reset_state/);
+  });
+
+  it('edit_module 改属性与清空：标题、排版、宽度、reset_state / reset_texts', async () => {
+    const { deps: d, writeWikiPage } = withModules();
+    await editPage({
+      action: 'edit_module', page: 'Anthropic', module: 'M1', title: '新标题', layout: 'left', width: '60',
+      reset_state: true, reset_texts: true,
+    }, d);
+    const content = writeWikiPage.mock.calls[0][1];
+    expect(content).toContain('```reading-module {"version":1,"title":"新标题","format":"react","layout":"left","width":60}\nexport default function C()');
+    expect(content).toContain(LISTED);
+  });
+
+  it('edit_module 新代码编译不过 → 拒绝不落盘', async () => {
+    const { deps: d, writeWikiPage } = withModules();
+    await expect(editPage({ action: 'edit_module', page: 'Anthropic', module: 'm1', code: 'export default function A() { return <div> }' }, d))
+      .rejects.toThrow(/没通过编译检查[\s\S]*语法错误/);
+    await expect(editPage({ action: 'edit_module', page: 'Anthropic', module: 'm1', format: 'html' }, d))
+      .resolves.toBeTruthy();
+    expect(writeWikiPage).toHaveBeenCalledTimes(1);
+  });
+
+  it('edit_module 的拒绝：模块不存在列出现有模块、一项都没改、取值越界', async () => {
+    const { deps: d, writeWikiPage } = withModules();
+    await expect(editPage({ action: 'edit_module', page: 'Anthropic', module: 'm9', code: NEW_CODE }, d))
+      .rejects.toThrow(/没有模块「m9」[\s\S]*m1「计数器」、m2「计数器」/);
+    await expect(editPage({ action: 'edit_module', page: 'Anthropic', module: 'm1' }, d)).rejects.toThrow(/至少要改一样/);
+    await expect(editPage({ action: 'edit_module', page: 'Anthropic', module: 'm1', width: 10 }, d)).rejects.toThrow(/25–100/);
+    await expect(editPage({ action: 'edit_module', page: 'Anthropic', module: 'm1', layout: 'center' }, d)).rejects.toThrow(/block \/ left \/ right/);
+    expect(writeWikiPage).not.toHaveBeenCalled();
+  });
+});

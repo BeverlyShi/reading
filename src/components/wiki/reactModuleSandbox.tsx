@@ -98,6 +98,9 @@ const modules: Record<string, unknown> = {
   '@/components/ui/editable-text': { EditableText },
 };
 
+/** 模块表里的 import 路径：必须与 core 的 MODULE_ALLOWED_IMPORTS 一致（测试钉死） */
+export const SANDBOX_MODULE_NAMES: readonly string[] = Object.keys(modules);
+
 export function requireModule(name: string): unknown {
   if (!Object.prototype.hasOwnProperty.call(modules, name)) throw new Error(sandboxTexts().missingModule(name));
   return modules[name];

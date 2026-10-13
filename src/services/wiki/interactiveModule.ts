@@ -4,10 +4,11 @@
  */
 import { Node, type MarkdownToken } from '@tiptap/react';
 import { matchModuleFence, parseModuleFence, serializeModuleFence } from '@reading/core/wikiModuleFence';
+import { MODULE_SOURCE_LIMIT, MODULE_STATE_LIMIT, MODULE_TEXTS_LIMIT } from '@reading/core/wikiModuleSpec';
 import i18n from '@/i18n';
 
-export const MODULE_HTML_LIMIT = 512 * 1024;
-export const MODULE_STATE_LIMIT = 64 * 1024;
+export const MODULE_HTML_LIMIT = MODULE_SOURCE_LIMIT;
+export { MODULE_STATE_LIMIT };
 export type ModuleState = Record<string, unknown>;
 export type ModuleTexts = Record<string, string>;
 export type ModuleFormat = 'html' | 'react';
@@ -24,7 +25,7 @@ export interface InteractiveModuleAttrs {
 }
 
 /** 消息与磁盘都只接受有限大小的 JSON 对象，不接受循环结构或非 JSON 值。 */
-export function isModuleState(value: unknown): value is ModuleState {
+export function isModuleState(value: unknown, limit = MODULE_STATE_LIMIT): value is ModuleState {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   try {
     const json = JSON.stringify(value, (_key, item: unknown) => {
@@ -34,12 +35,12 @@ export function isModuleState(value: unknown): value is ModuleState {
         && Object.getPrototypeOf(item) !== Object.prototype && Object.getPrototypeOf(item) !== null) throw new Error('object');
       return item;
     });
-    return new TextEncoder().encode(json).byteLength <= MODULE_STATE_LIMIT;
+    return new TextEncoder().encode(json).byteLength <= limit;
   } catch { return false; }
 }
 
 export function isModuleTexts(value: unknown): value is ModuleTexts {
-  return isModuleState(value) && Object.values(value).every(text => typeof text === 'string');
+  return isModuleState(value, MODULE_TEXTS_LIMIT) && Object.values(value).every(text => typeof text === 'string');
 }
 
 export function validateModuleAttrs(attrs: Record<string, unknown>): void {
