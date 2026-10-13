@@ -2,7 +2,7 @@
 name = "wenji"
 default-run = "wenji"
 version = "0.9.1"
-description = "问集：把读过的东西，收成一个个问题"
+description = "深读：从问题出发，回到问题"
 authors = ["Wenji"]
 edition = "2021"
 

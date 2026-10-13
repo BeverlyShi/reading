@@ -83,14 +83,14 @@ describe('updater-manifest', () => {
   it('merge 把两个平台片段合成一份清单', () => {
     const manifest = mergeManifest({
       version: '0.9.1',
-      notes: '问集 0.9.1',
+      notes: '深读 0.9.1',
       fragments: [
         { 'darwin-universal': { signature: 'A', url: 'a' } },
         { 'windows-x86_64': { signature: 'B', url: 'b' } },
       ],
     });
     expect(manifest.version).toBe('0.9.1');
-    expect(manifest.notes).toBe('问集 0.9.1');
+    expect(manifest.notes).toBe('深读 0.9.1');
     expect(manifest.pub_date).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
     expect(Object.keys(manifest.platforms).sort()).toEqual(['darwin-universal', 'windows-x86_64']);
   });
@@ -104,7 +104,7 @@ describe('updater-manifest', () => {
       '--bundle-dir', fakeBundle('macos'), '--base-url', BASE_URL, '--out', macFragment]);
     execFileSync('node', [SCRIPT, 'fragment', '--platform', 'windows', '--version', '0.9.1',
       '--bundle-dir', fakeBundle('windows'), '--base-url', BASE_URL, '--out', winFragment]);
-    execFileSync('node', [SCRIPT, 'merge', '--version', '0.9.1', '--notes', '问集 0.9.1',
+    execFileSync('node', [SCRIPT, 'merge', '--version', '0.9.1', '--notes', '深读 0.9.1',
       '--out', out, macFragment, winFragment]);
 
     const manifest = JSON.parse(fs.readFileSync(out, 'utf8'));

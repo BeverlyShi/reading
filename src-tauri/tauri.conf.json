@@ -19,7 +19,7 @@
   "app": {
     "windows": [
       {
-        "title": "问集",
+        "title": "深读",
         "width": 1280,
         "height": 900,
         "dragDropEnabled": false,
