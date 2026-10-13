@@ -619,3 +619,34 @@ describe('browse_topics · page 重名（三件工具共用的规则）', () => 
     await expect(browseTopics({ page: 'Anthropic', kind: '原文' }, twinDeps())).rejects.toThrow(/book/);
   });
 });
+
+describe('browse_topics · 自定义模块折成占位', () => {
+  const module = (title: string, code: string) =>
+    `\`\`\`reading-module {"version":1,"title":"${title}","format":"react","layout":"block","width":100}\n${code}\n\`\`\``;
+  const big = `export default function Timeline() {\n  const [step, setStep] = useState(0);\n${'  // padding\n'.repeat(2000)}}`;
+  const listed = module('列表里的', 'export default () => <i>useState</i>;').split('\n').map(line => `  ${line}`).join('\n');
+  const body = `---\n---\n\nAnthropic 是一家 AI 公司。\n\n${module('时间线', big)}\n\n- 一项\n${listed}\n- 二项\n\n结尾一段。`;
+  const withModules = () => appDeps({
+    readWikiPage: async (rel: string) => (rel === 'entities/Anthropic.md' ? body : bodies[rel] ?? '---\n---\n\n空页。'),
+  });
+
+  it('读页面：模块换成一行占位，列表里的保留缩进，分页按折叠后的文本算', async () => {
+    const result = await browseTopics({ page: 'Anthropic' }, withModules()) as { text: string; total_chars: number };
+    expect(result.text).toBe(
+      'Anthropic 是一家 AI 公司。\n\n[reading-module m1: 时间线 (react, code omitted)]\n\n'
+      + '- 一项\n  [reading-module m2: 列表里的 (react, code omitted)]\n- 二项\n\n结尾一段。',
+    );
+    expect(result.total_chars).toBe(result.text.length);
+
+    const page2 = await browseTopics({ page: 'Anthropic', offset: 22, max_chars: 20 }, withModules()) as { text: string };
+    expect(page2.text).toBe(result.text.slice(22, 42));
+  });
+
+  it('搜索不命中模块源码，片段里也不吐代码', async () => {
+    const miss = await browseTopics({ query: 'useState', kind: '实体' }, withModules()) as Search;
+    expect(miss.count).toBe(0);
+    const hit = await browseTopics({ query: '结尾一段' }, withModules()) as Search;
+    const snippets = hitsOf(hit, '实体')[0].snippets.map(item => item.text).join('\n');
+    expect(snippets).not.toContain('padding');
+  });
+});

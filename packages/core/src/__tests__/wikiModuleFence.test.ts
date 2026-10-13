@@ -6,6 +6,7 @@ import { describe, it, expect } from 'vitest';
 
 import {
   MODULE_FENCE_LANG,
+  countModuleFenceOpens,
   findModuleFences,
   matchModuleFence,
   parseModuleFence,
@@ -152,5 +153,43 @@ describe('findModuleFences', () => {
     const b = serializeModuleFence({ ...BASE, code: '2' });
     expect(findModuleFences(`${a}\n\n${b}`).map(f => f.raw)).toEqual([a, b]);
     expect(findModuleFences(`${a}\n${b}`).map(f => f.raw)).toEqual([a, b]);
+  });
+
+  it('列表项里带缩进的模块也找到，范围含缩进；引用块里的不找', () => {
+    const block = serializeModuleFence({ ...BASE, code: 'line1\n\n  ```x```\nline3' });
+    const indented = block.split('\n').map(line => (line ? `  ${line}` : line)).join('\n');
+    const quoted = block.split('\n').map(line => `> ${line}`).join('\n');
+    const md = `- 项\n${indented}\n- 乙\n\n${quoted}\n`;
+    const found = findModuleFences(md);
+    expect(found.map(f => f.raw)).toEqual([indented]);
+    expect(md.slice(found[0].start, found[0].end)).toBe(indented);
+    expect(md[found[0].start - 1]).toBe('\n');
+  });
+
+  it('缩进模块的闭围栏可以比开围栏缩进少，不能更多', () => {
+    expect(findModuleFences('    ```reading-module {}\n    x\n  ```').map(f => f.raw))
+      .toEqual(['    ```reading-module {}\n    x\n  ```']);
+    expect(findModuleFences('  ```reading-module {}\n  x\n    ```')).toEqual([]);
+  });
+
+  it('列表里缩进的普通代码块里举例的不算', () => {
+    expect(findModuleFences('- 项\n\n      ```md\n      ```reading-module {}\n      x\n      ```')).toEqual([]);
+  });
+});
+
+describe('countModuleFenceOpens', () => {
+  it('行首、列表、引用块里的模块都数，没闭合的也数', () => {
+    const block = serializeModuleFence({ ...BASE, code: '```js\n1\n```' });
+    const quoted = block.split('\n').map(line => `> ${line}`).join('\n');
+    const indented = block.split('\n').map(line => `  ${line}`).join('\n');
+    expect(countModuleFenceOpens(`${block}\n\n- 项\n${indented}\n\n${quoted}\n\n\`\`\`reading-module {}\nx`)).toBe(4);
+  });
+
+  it('普通代码块与模块块体里出现的开围栏不数', () => {
+    const inner = serializeModuleFence({ ...BASE, code: '```reading-module {}\nx\n```' });
+    const outer = serializeModuleFence({ ...BASE, code: inner });
+    expect(countModuleFenceOpens(outer)).toBe(1);
+    expect(countModuleFenceOpens('````md\n```reading-module {}\nx\n```\n````\n~~~\n```reading-module\n~~~')).toBe(0);
+    expect(countModuleFenceOpens('```reading-modules {}\nx\n```')).toBe(0);
   });
 });

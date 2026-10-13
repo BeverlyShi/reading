@@ -20,6 +20,7 @@ import { asString } from './args.js';
 import { PAGE_TYPE_LABEL, bookShortId, canonicalKind, pageBookIds, wikiBody } from './browseTopics.js';
 import { formatArg } from './format.js';
 import { matchByName } from './fuzzy.js';
+import { collapseModules } from './moduleFold.js';
 import { pick, type Bilingual } from './lang.js';
 import { bookOwnerText, pickNamed, topicOwnerText, unmatchedText, type CandidateFacts } from './pickNamed.js';
 import { toPlainText } from './plainText.js';
@@ -425,7 +426,7 @@ async function centerFacts(
     owner,
     related: neighbors(PAGE_KINDS, other => !isBook(other)),
     updatedAt: page?.updatedAt,
-    body: raw === undefined ? undefined : wikiBody(raw),
+    body: raw === undefined ? undefined : collapseModules(wikiBody(raw)).text,
   };
 }
 

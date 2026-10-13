@@ -67,6 +67,8 @@
     "unknownFeed": "Unknown feed"
   },
   "module": {
+    "placeholder": "Custom module",
+    "placeholderWithTitle": "Custom module: {{title}}",
     "startTimeout": "The module didn't start. Check the code or reload.",
     "loadFailed": "Couldn't load the module",
     "loading": "Loading module…",

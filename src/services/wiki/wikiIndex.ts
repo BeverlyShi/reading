@@ -26,6 +26,8 @@ import { bookIdFromTarget, collectReferenceBooks } from './bookReference';
 import { feedItemIdFromTarget } from '@/services/digest/feedReference';
 import { parseNativeTopic } from './nativeTopic';
 import { wikiLinkRegExp } from '@reading/core/wikiMarkup';
+import { findModuleFences, parseIndentedModuleFence } from '@reading/core/wikiModuleFence';
+import i18n from '@/i18n';
 
 export type WikiPageType = 'question' | 'excerpt' | 'concept' | 'entity' | 'output';
 
@@ -199,12 +201,27 @@ const SUMMARY_MAX = 80;
 /** 不像正文的行：空行、标题、列表项、围栏、图片、分隔线——摘要从第一行正文取 */
 const SUMMARY_SKIP = /^(?:#{1,6}[ \t]|[-*+][ \t]|\d+[.)][ \t]|:{3}|```|---|!\[)/;
 
+/** 模块代码块整段换成一行「自定义模块：标题」：源码动辄几百 KB，不能拿去做摘要或匹配 */
+export function labelModules(body: string): string {
+  let out = '';
+  let from = 0;
+  for (const fence of findModuleFences(body)) {
+    const title = parseIndentedModuleFence(fence.raw)?.attrs.title;
+    const label = typeof title === 'string' && title.trim()
+      ? i18n.t('editor:module.placeholderWithTitle', { title: title.trim() })
+      : i18n.t('editor:module.placeholder');
+    out += body.slice(from, fence.start) + /^ */.exec(fence.raw)![0] + label;
+    from = fence.end;
+  }
+  return out + body.slice(from);
+}
+
 /**
  * 正文首段的一行摘要：跳过不像正文的行，把链接语法换成看得懂的字。
  * 只给列表里那一行灰字用，不求精确——渲染不了的语法宁可丢掉也不显示原始标记。
  */
 function summaryFromBody(body: string): string {
-  for (const raw of body.split(/\r?\n/)) {
+  for (const raw of labelModules(body).split(/\r?\n/)) {
     const line = stripBlockId(raw.trim()).trim();
     if (!line || SUMMARY_SKIP.test(line)) continue;
     // 空段落占位（`&nbsp;` 或字面不换行空格）不是正文

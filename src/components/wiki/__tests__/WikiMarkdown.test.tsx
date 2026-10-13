@@ -127,4 +127,26 @@ describe('WikiMarkdown 富渲染', () => {
     screen.getByText('某本书').click();
     expect(onOpenBook).toHaveBeenCalledExactlyOnceWith('b1');
   });
+
+  // ── 自定义模块 ──────────────────────────────────────────────────────────
+  it('reading-module 代码块不露源码，画成「自定义模块：标题」小卡；取不到标题只写「自定义模块」', () => {
+    const { container } = render1([
+      '```reading-module {"version":1,"title":"时间线","format":"react","layout":"block","width":100}',
+      'export default function SecretSource() {}',
+      '```',
+      '',
+      '```reading-module {"a":',
+      'x',
+      '```',
+    ].join('\n'));
+    expect(container.textContent).not.toContain('SecretSource');
+    expect(container.querySelector('pre')).toBeNull();
+    expect(screen.getByText('自定义模块：时间线')).toBeTruthy();
+    expect(screen.getByText('自定义模块')).toBeTruthy();
+  });
+
+  it('普通代码块照旧显示源码', () => {
+    const { container } = render1('```js\nconst a = 1;\n```');
+    expect(container.querySelector('pre')?.textContent).toContain('const a = 1;');
+  });
 });

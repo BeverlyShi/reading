@@ -252,7 +252,7 @@ export const TOOLS: McpToolDef[] = [
 - **第 1 档 · 不传参** = 主题总览：主题按状态分组（研究中 / 待研究 / 阶段完成），每个主题带资料数、页面数、最近更新时间；另给未归类几份、全库资料总数。**只想看某个状态的主题传 \`status\`**（待研究 / 研究中 / 阶段完成），不传就按状态分组全给。
 - **第 2 档 · 传 \`topic\`** = 主题详情，输出分**两层**：「以主题为中心」列这个主题下的主题总结（主题本身是个容器，**没有正文**）；「以原文为中心」逐份列资料，每份下面挂它的总结页 / 概念页 / 实体页 / 摘录，没有就写「尚无页面」。传 \`topic: "未归类"\` 列还没归类的资料。**原文和主题总结都只属于一个主题**；别的主题正文里引用到它不算归属，不会在那个主题下列出。
 - **第 3 档 · 传 \`query\`** = 关键词搜索，可加 \`topic\` 限主题、\`kind\` 限类型。每个命中给标题、所在位置、短 ID、命中次数和最多三段带上下文的片段；**原文的片段带字符偏移**，接着读正文时把它填进 \`offset\` 直接跳到那一段，不用从头读。
-- **第 4 档 · 传 \`book\` 或 \`page\`** = 读正文。\`book\` 读一份资料（标题、所属主题、格式、总字数、正文片段；超长按 \`max_chars\` 截断，尾行给下一段 \`offset\`）；\`page\` 读一张页面（页头 + 正文原样）。
+- **第 4 档 · 传 \`book\` 或 \`page\`** = 读正文。\`book\` 读一份资料（标题、所属主题、格式、总字数、正文片段；超长按 \`max_chars\` 截断，尾行给下一段 \`offset\`）；\`page\` 读一张页面（页头 + 正文原样）。正文里的自定义模块（交互组件，源码很长）读出来是一行占位 \`[reading-module m1: 标题 (react, code omitted)]\`，代码不给；搜索也不搜模块源码。
 
 主题名、页面标题、资料标题一律**模糊匹配**；不命中时返回里会列出最接近的候选，照着问用户，不要自己挑一个接着做。**重名怎么办**（与 get_relation_map、edit_page 同一套规则）：只命中一个就直接用；同名但类型不同时会报错列出「标题（类型）」，把 \`kind\` 传成括号里的类型再调一次；同名且同类型时会逐个列出所属与关联的页面（没有关联的列修改时间和正文第一句），每行末尾带一个路径（原文是短 ID）——让用户按所属和关联选，再把选中项的路径原样填回，**路径只用于回传，不必念给用户**。\`page\` 也直接认页面路径。同时传了互斥参数（比如 \`topic\` 和 \`book\`）时按更具体的那一档执行，返回里会注明忽略了谁。
 
@@ -413,6 +413,12 @@ export const TOOLS: McpToolDef[] = [
 - **页头不许手写**：\`body\` 里出现 \`---\` 页头直接拒绝。状态、归属、关联资料、关系一律走参数，由本地序列化。
 - **段尾的块 id \`^xxxx\` 原样保留**：跨页引用和出处角标全靠它。\`edit\` 只替换文字部分，工具会校验替换前后的块 id 集合，少了就拒绝并指出少了哪一个。
 - \`[[标题]]\` 链接必须指向已经存在的页，否则拒绝并给最接近的候选；页面标题全库唯一。
+- **模块占位行原样保留**：读出来的 \`[reading-module m1: …]\` 一行代表一个自定义模块，改别的文字时把它原样留着（\`old_text\` / \`new_text\` 里可以带它），模块就一个字节不变；**删掉占位行 = 删掉该模块**，只用 \`edit\` 删。\`replace\` 丢了占位会被拒绝；\`append\` / \`create\` 里不能写占位（占位只指向本页现有的模块）。新建模块就写一个完整的代码块，信息串是单行 JSON，格式不对会被拒绝，例如：
+  \`\`\`\`
+  \`\`\`reading-module {"version":1,"title":"计数器","format":"react","layout":"block","width":100}
+  export default function Counter() { … }
+  \`\`\`
+  \`\`\`\`
 - 总结页 / 概念页已经存在时 \`create\` 会被拒绝：改用 \`edit\` 或 \`append\` 补充；要给这张概念页多挂一份原文用 \`set_meta\`。不做隐式合并。
 
 **重名怎么办**（与 browse_topics、get_relation_map 同一套规则）：只命中一个就直接用；同名但类型不同时会报错列出「标题（类型）」，把 \`kind\` 传成括号里的类型再调一次；同名且同类型时会逐个列出所属与关联的页面（没有关联的列修改时间和正文第一句），每行末尾带一个路径（原文是短 ID）——让用户按所属和关联选，再把选中项的路径原样填回，**路径只用于回传，不必念给用户**。\`page\`、\`topic\`、\`relations\` 里的页面名都认页面路径；\`kind\` 在 \`create\` 以外的动作里就是这个类型限定。
@@ -741,7 +747,7 @@ A "category" is a folder the user puts feeds into (shown as Folders in the app, 
 - **Mode 1 · no parameters** = Topic overview: Topics grouped by status (results show the English names In progress / To research / Done for now), each with its number of Sources and pages and last update time; plus how many items are unsorted and the total number of Sources in the library. **To see only Topics in one status, pass \`status\`** ("待研究" / "研究中" / "阶段完成"); omit it to get all, grouped by status.
 - **Mode 2 · pass \`topic\`** = Topic details, in **two layers**: the "Topic-centered" layer lists the Topic summaries under this Topic (a Topic itself is a container and **has no body**); the "Source-centered" layer lists each Source with its summary page / concept pages / entity pages / excerpts hanging under it, or "no pages yet". Pass \`topic: "未归类"\` (Unsorted — a literal value) to list Sources not yet in any Topic. **A Source and a Topic summary each belong to exactly one Topic**; being cited in another Topic's body does not count as belonging and won't be listed under that Topic.
 - **Mode 3 · pass \`query\`** = keyword search, optionally with \`topic\` to limit to a Topic and \`kind\` to limit by kind. Each hit has its title, location, short ID, number of matches and up to three snippets with context; **snippets from Sources carry a character offset** — when reading on, put it into \`offset\` to jump straight to that passage instead of reading from the start.
-- **Mode 4 · pass \`book\` or \`page\`** = read text. \`book\` reads a Source (title, Topic, format, total characters, a text segment; long text is cut at \`max_chars\` and the last line gives the next \`offset\`); \`page\` reads a page (frontmatter + body as-is).
+- **Mode 4 · pass \`book\` or \`page\`** = read text. \`book\` reads a Source (title, Topic, format, total characters, a text segment; long text is cut at \`max_chars\` and the last line gives the next \`offset\`); \`page\` reads a page (frontmatter + body as-is). Custom modules in the body (interactive components with long source code) come back as a one-line placeholder \`[reading-module m1: title (react, code omitted)]\` without their code; search does not look inside module code either.
 
 Topic names, page titles and Source titles are all **fuzzy-matched**; when nothing matches the result lists the closest candidates — ask the user; don't pick one yourself and carry on. **Duplicate names** (same rules as get_relation_map and edit_page): if only one thing matches, use it; if the same name exists with different kinds, the error lists "title (kind)" — call again with \`kind\` set to the kind in parentheses; if the same name exists with the same kind, each one is listed with the pages it belongs to and is related to (unrelated ones show their modified time and first sentence), and each line ends with a path (a short ID for Sources) — let the user choose by what it belongs to and is related to, then pass the chosen path back unchanged; **the path is only for passing back, no need to read it out to the user**. \`page\` also accepts a page path directly. If you pass mutually exclusive parameters (e.g. \`topic\` and \`book\`), the more specific mode runs and the result notes which parameter was ignored.
 
@@ -907,6 +913,12 @@ Four kinds of page can be written: **Topic summaries** (under a Topic), **source
 - **Never write frontmatter by hand**: a \`---\` frontmatter block in \`body\` is rejected outright. Status, membership, attached Sources and relations all go through parameters and are serialized locally.
 - **Keep the block ids \`^xxxx\` at paragraph ends exactly as they are**: cross-page quotes and source citations depend on them. \`edit\` replaces only the text part; the tool checks that the set of block ids is the same before and after, and rejects the change naming any missing one.
 - A \`[[title]]\` link must point to a page that already exists, otherwise it is rejected with the closest candidates; page titles are unique across the whole library.
+- **Keep module placeholder lines exactly as they are**: each \`[reading-module m1: …]\` line you read stands for one custom module; leave it unchanged when editing other text (it may appear in \`old_text\` / \`new_text\`) and the module stays byte-for-byte intact. **Deleting a placeholder line deletes that module** — do that only with \`edit\`. A \`replace\` that drops a placeholder is rejected; \`append\` / \`create\` cannot contain placeholders (they only point to this page's existing modules). To add a new module, write a complete code block whose info string is single-line JSON; a malformed one is rejected. Example:
+  \`\`\`\`
+  \`\`\`reading-module {"version":1,"title":"Counter","format":"react","layout":"block","width":100}
+  export default function Counter() { … }
+  \`\`\`
+  \`\`\`\`
 - When a source summary page / concept page already exists, \`create\` is rejected: use \`edit\` or \`append\` to add to it; to attach another Source to a concept page use \`set_meta\`. Nothing is merged implicitly.
 
 **Duplicate names** (same rules as browse_topics and get_relation_map): if only one thing matches, use it; if the same name exists with different kinds, the error lists "title (kind)" — call again with \`kind\` set to the kind in parentheses; if the same name exists with the same kind, each one is listed with the pages it belongs to and is related to (unrelated ones show their modified time and first sentence), and each line ends with a path (a short ID for Sources) — let the user choose by what it belongs to and is related to, then pass the chosen path back unchanged; **the path is only for passing back, no need to read it out to the user**. Page names in \`page\`, \`topic\` and \`relations\` all accept page paths; in actions other than \`create\`, \`kind\` is this kind filter.

@@ -628,7 +628,7 @@ describe('自定义模块（reading-module 围栏）', () => {
     keepsBytes(`前文\n\n${md}\n\n后文`);
   });
 
-  it('粗测：400KB 源码的模块整篇序列化耗时', () => {
+  it('400KB 源码的模块：整篇序列化再读回，源码不变', () => {
     const code = Array.from({ length: 8000 }, (_, i) => `  const value${i} = compute(${i}, "padding-text-for-size");`).join('\n');
     expect(code.length).toBeGreaterThan(400 * 1024);
     const doc = { type: 'doc', content: [
@@ -636,12 +636,6 @@ describe('自定义模块（reading-module 围栏）', () => {
       { type: 'interactiveModule', attrs: { ...ATTRS, code } },
       { type: 'paragraph', content: [{ type: 'text', text: '后文' }] },
     ] };
-    docToMarkdown(doc);
-    const runs = 10;
-    const started = performance.now();
-    for (let i = 0; i < runs; i += 1) docToMarkdown(doc);
-    const each = (performance.now() - started) / runs;
-    console.info(`docToMarkdown 400KB 模块：${each.toFixed(2)}ms/次`);
     expect(modulesOf(markdownToDoc(docToMarkdown(doc)))[0].attrs?.code).toBe(code);
   });
 });

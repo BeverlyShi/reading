@@ -11,6 +11,8 @@
  * **校验全在这里**（纯函数、可单测），拒绝就不落盘：正文里不许有 `---` 页头块、`[[链接]]` 必须
  * 指向存在的页、行尾块 id 一个都不能少、精确替换必须唯一命中、标题全库唯一。app 那侧只负责落盘
  * （复用既有的建页与写盘链路），两边的分工同 manage_topics。
+ * 自定义模块读出来是一行占位（见 moduleFold）：edit / replace 在折叠后的正文上改，写盘前按占位还原原段，
+ * 删掉占位 = 删掉模块（只有 edit 能删，replace 丢了占位就拒绝）；新写的模块代码块要结构完好才落盘。
  * 一级标题归页面名（页头显示的就是它）：正文开头写了 `# ` 不拒绝，落盘前自动修正——同名删掉、
  * 不同降成二级——并在回执的 note 里说一句（见 fixLeadingTitle）。
  *
@@ -19,10 +21,12 @@
  */
 
 import { normalizeLeadingTitle } from '../wikiMarkup.js';
+import { countModuleFenceOpens, findModuleFences, parseIndentedModuleFence } from '../wikiModuleFence.js';
 import { asString, asStringArray, requiredArg } from './args.js';
 import { bookShortId } from './browseTopics.js';
 import { matchByName } from './fuzzy.js';
 import { pick } from './lang.js';
+import { collapseModules, expandModules, placeholderIds, type FoldedModule } from './moduleFold.js';
 import { pickNamed, stripCode, unmatchedText, wikiLinks, wikiPageFacts, type PickSpec } from './pickNamed.js';
 import {
   McpToolError,
@@ -251,6 +255,73 @@ function checkBlockIds(before: string, after: string, lang: McpUiLanguage): void
   }));
 }
 
+/** 新建模块的格式提示：报错时附上，照着改就能过 */
+const MODULE_FORMAT_HINT = {
+  zh: '模块代码块的写法：开围栏一行是 ```reading-module + 一个空格 + 单行 JSON 对象（version / title / format / layout / width，'
+    + '里面不能有反引号），下面是源码原样，最后一行是不短于开围栏的反引号。例如：\n'
+    + '```reading-module {"version":1,"title":"计数器","format":"react","layout":"block","width":100}\n'
+    + 'export default function Counter() { … }\n```',
+  en: 'A module code block: the opening line is ```reading-module + one space + a single-line JSON object (version / title / format / layout / width, '
+    + 'no backticks inside), then the source code as-is, and a closing line of at least as many backticks as the opening fence. For example:\n'
+    + '```reading-module {"version":1,"title":"Counter","format":"react","layout":"block","width":100}\n'
+    + 'export default function Counter() { … }\n```',
+};
+
+/**
+ * 这次新写进去的模块代码块必须结构完好：JSON 解析得了、闭围栏对得上。坏块写进去 app 里只能原样保管，
+ * 用户看到的是一坨代码，所以直接拒。只查模型写的那段文字，页面里已有的模块（含占位还原的）不查。
+ */
+function checkNewModules(text: string, lang: McpUiLanguage): void {
+  const fences = findModuleFences(text);
+  const bad = fences.find(fence => !parseIndentedModuleFence(fence.raw));
+  // 开围栏比认得出的整块多：没闭合，或写在了引用块里（引用块里的模块读写都不折叠，别往那儿新写）
+  const opens = countModuleFenceOpens(text);
+  if (!bad && opens <= fences.length) return;
+  throw new McpToolError(pick(lang, {
+    zh: (bad
+      ? `新写的模块代码块格式不对：「${bad.raw.split('\n')[0].trim().slice(0, 120)}」。`
+      : '新写的模块代码块没有闭合，或者写在了引用块里（模块只能放在正文或列表项里）。')
+      + MODULE_FORMAT_HINT.zh,
+    en: (bad
+      ? `A new module code block is malformed: "${bad.raw.split('\n')[0].trim().slice(0, 120)}". `
+      : 'A new module code block is not closed, or is inside a quote (modules can only sit in the body or in list items). ')
+      + MODULE_FORMAT_HINT.en,
+  }));
+}
+
+/** append / create 里不许有占位：占位只指向这一页现有的模块 */
+function rejectPlaceholders(text: string, action: string, lang: McpUiLanguage): void {
+  const ids = placeholderIds(text);
+  if (ids.length === 0) return;
+  throw new McpToolError(pick(lang, {
+    zh: `${action} 的正文里不能有模块占位（${ids.join('、')}）：占位只代表这一页已有的模块，只能在 edit / replace 里原样保留。`
+      + '要新建模块就写完整的 reading-module 代码块。',
+    en: `The body of ${action} cannot contain module placeholders (${ids.join(', ')}): a placeholder stands only for a module already on this page and can only be kept as-is in edit / replace. `
+      + 'To add a new module, write a complete reading-module code block.',
+  }));
+}
+
+/** 模块的说法：「标题」，没标题用 id */
+function moduleLabel(id: string, module: FoldedModule, lang: McpUiLanguage): string {
+  if (!module.title) return id;
+  return pick(lang, { zh: `「${module.title}」`, en: `"${module.title}"` });
+}
+
+/**
+ * 兜底：写完后模块开围栏不能比原来少（除了这次用 edit 明确删掉的）。引用块里的模块不折叠，
+ * 整段重写或替换时可能被连带丢掉，这里数一遍拦住。
+ */
+function checkModulesKept(before: string, after: string, removed: number, lang: McpUiLanguage): void {
+  const lost = countModuleFenceOpens(before) - removed - countModuleFenceOpens(after);
+  if (lost <= 0) return;
+  throw new McpToolError(pick(lang, {
+    zh: `改完之后少了 ${lost} 个自定义模块（多半在引用块里，读出来是原样代码）。模块不能这样被连带删掉：`
+      + '把那段模块代码原样留着再试；确实要删，先跟用户确认，再用 edit 精确删掉那一段。',
+    en: `The change drops ${lost} custom module(s) (most likely inside a quote, where they are read as raw code). Modules cannot be removed as a side effect: `
+      + 'keep that module code as it is and try again; if it really should go, confirm with the user and then remove exactly that block with edit.',
+  }));
+}
+
 /**
  * 名字相近的同类页（同 app 里 similarKnowledge 的口径：互相包含、不分大小写、去掉完全同名）。
  * 不用 matchByName：它唯一命中时不给候选，而「工具描述」与「工具描述即提示词」正是那种情况。
@@ -401,7 +472,7 @@ function pageSpec(
     handleName: () => pick(lang, { zh: '路径', en: 'path' }),
     facts: page => wikiPageFacts(
       page, world.pages, world.books,
-      read ? async target => splitPage(await read(target.rel)).body : undefined,
+      read ? async target => collapseModules(splitPage(await read(target.rel)).body).text : undefined,
       lang,
     ),
   };
@@ -560,7 +631,7 @@ async function receipt(
   const read = requireApp(deps.readWikiPage, action, lang);
   const raw = await read(page.rel).catch(() => '');
   const { head, body } = splitPage(raw);
-  const warnings = [...(extra.warnings ?? []), ...bodyWarnings(page.type, body, world, page.title, lang)];
+  const warnings = [...(extra.warnings ?? []), ...bodyWarnings(page.type, collapseModules(body).text, world, page.title, lang)];
   return {
     action,
     page: page.title,
@@ -581,6 +652,8 @@ async function create(args: Record<string, unknown>, deps: McpToolDeps, lang: Mc
   const type = writableKind(requiredArg(args, 'kind', 'kind', lang), lang);
   const original = requiredArg(args, 'body', 'body', lang);
   checkNoFrontmatter(original, lang);
+  rejectPlaceholders(original, 'create', lang);
+  checkNewModules(original, lang);
 
   const warnings: string[] = [];
   let input: Parameters<typeof add>[0];
@@ -679,10 +752,12 @@ async function edit(args: Record<string, unknown>, deps: McpToolDeps, lang: McpU
   const world = await loadWorld(deps, 'edit', lang);
   const page = await resolvePage(args, world, deps, lang);
   const { head, body } = await loadPage(page, deps, 'edit', lang);
+  // 在折叠后的正文上找与换：模型读到的就是这一版，old_text / new_text 里可以带模块占位
+  const folded = collapseModules(body);
 
   const oldText = requiredArg(args, 'old_text', 'oldText', lang);
   const newText = asString(args.new_text ?? args.newText);
-  const count = countOccurrences(body, oldText);
+  const count = countOccurrences(folded.text, oldText);
   if (count !== 1) {
     throw new McpToolError(
       count === 0
@@ -701,19 +776,29 @@ async function edit(args: Record<string, unknown>, deps: McpToolDeps, lang: McpU
     );
   }
 
-  const at = body.indexOf(oldText);
-  const fixed = fixLeadingTitle(body.slice(0, at) + newText + body.slice(at + oldText.length), page.title, lang);
+  checkNewModules(newText, lang);
+  const at = folded.text.indexOf(oldText);
+  const replaced = folded.text.slice(0, at) + newText + folded.text.slice(at + oldText.length);
+  // 占位不见了 = 这次删掉了那个模块
+  const kept = new Set(placeholderIds(replaced));
+  const removed = [...folded.modules].filter(([id]) => !kept.has(id));
+  const fixed = fixLeadingTitle(expandModules(replaced, folded.modules, lang), page.title, lang);
   const next = fixed.body;
   checkNoFrontmatter(next, lang);
   checkLinks(next, world.pages, lang, page.title);
   checkBlockIds(body, next, lang);
+  checkModulesKept(body, next, removed.length, lang);
 
   await write(page.rel, head + next);
+  const removedNote = removed.length === 0 ? '' : pick(lang, {
+    zh: `删掉了 ${removed.length} 个自定义模块：${removed.map(([id, module]) => moduleLabel(id, module, lang)).join('、')}。`,
+    en: `Deleted ${removed.length} custom module(s): ${removed.map(([id, module]) => moduleLabel(id, module, lang)).join(', ')}. `,
+  });
   return receipt('edit', { rel: page.rel, title: page.title, type: page.type as WritableType }, deps, world, lang, {
     note: pick(lang, {
       zh: `已替换「${page.title}」里的那一段，已提交。改别处再调一次 edit，别整页重写。`,
       en: `Replaced that passage in "${page.title}" and committed it. To change something else, call edit again; do not rewrite the whole page. `,
-    }) + fixed.note,
+    }) + removedNote + fixed.note,
   });
 }
 
@@ -723,11 +808,14 @@ async function append(args: Record<string, unknown>, deps: McpToolDeps, lang: Mc
   const page = await resolvePage(args, world, deps, lang);
   const body = requiredArg(args, 'body', 'body', lang);
   checkNoFrontmatter(body, lang);
+  rejectPlaceholders(body, 'append', lang);
+  checkNewModules(body, lang);
   checkLinks(body, world.pages, lang, page.title);
 
   const current = await loadPage(page, deps, 'append', lang);
   const kept = current.body.replace(/\s+$/, '');
   const fixed = fixLeadingTitle(kept === '' ? `\n${body.trim()}\n` : `${kept}\n\n${body.trim()}\n`, page.title, lang);
+  checkModulesKept(current.body, fixed.body, 0, lang);
 
   await write(page.rel, current.head + fixed.body);
   return receipt('append', { rel: page.rel, title: page.title, type: page.type as WritableType }, deps, world, lang, {
@@ -744,13 +832,28 @@ async function replace(args: Record<string, unknown>, deps: McpToolDeps, lang: M
   const page = await resolvePage(args, world, deps, lang);
   const body = requiredArg(args, 'body', 'body', lang);
   checkNoFrontmatter(body, lang);
-  checkLinks(body, world.pages, lang, page.title);
+  checkNewModules(body, lang);
 
   const current = await loadPage(page, deps, 'replace', lang);
-  const fixed = fixLeadingTitle(`\n${body.trim()}\n`, page.title, lang);
+  // 新正文里的占位指向现有正文的模块；整页重写不许顺手丢模块，删模块只走 edit
+  const folded = collapseModules(current.body);
+  const kept = new Set(placeholderIds(body));
+  const lost = [...folded.modules].filter(([id]) => !kept.has(id));
+  if (lost.length > 0) {
+    throw new McpToolError(pick(lang, {
+      zh: `新正文里少了 ${lost.length} 个自定义模块的占位：${lost.map(([id, module]) => `${moduleLabel(id, module, lang)}（${id}）`).join('、')}。`
+        + '要保留就把占位行原样放回；要删除请用 edit 去掉那一行占位。',
+      en: `The new body is missing the placeholder(s) of ${lost.length} custom module(s): ${lost.map(([id, module]) => `${moduleLabel(id, module, lang)} (${id})`).join(', ')}. `
+        + 'To keep a module, put its placeholder line back unchanged; to delete it, remove that placeholder line with edit.',
+    }));
+  }
+  const expanded = expandModules(body, folded.modules, lang);
+  checkLinks(expanded, world.pages, lang, page.title);
+  const fixed = fixLeadingTitle(`\n${expanded.trim()}\n`, page.title, lang);
   const next = fixed.body;
   // 整页重写也不许丢块 id：别的页面正拿它们引用这一页的段落
   checkBlockIds(current.body, next, lang);
+  checkModulesKept(current.body, next, 0, lang);
 
   await write(page.rel, current.head + next);
   return receipt('replace', { rel: page.rel, title: page.title, type: page.type as WritableType }, deps, world, lang, {

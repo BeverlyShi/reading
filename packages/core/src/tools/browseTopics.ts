@@ -19,6 +19,7 @@
 import { asString, isoTime } from './args.js';
 import { formatArg } from './format.js';
 import { matchByName } from './fuzzy.js';
+import { collapseModules } from './moduleFold.js';
 import { pick, type Bilingual } from './lang.js';
 import { pickNamed, unmatchedText, wikiPageFacts } from './pickNamed.js';
 import { toPlainText } from './plainText.js';
@@ -199,12 +200,12 @@ export function stripBlockIds(body: string): string {
   return body.replace(BLOCK_ID_TAIL, '');
 }
 
-/** 正文首段的一句摘要（详细档每张页加一句），已去掉标题行与 wiki 链接语法 */
+/** 正文首段的一句摘要（详细档每张页加一句），已去掉标题行与 wiki 链接语法；模块占位不算一段 */
 function firstParagraph(body: string): string {
-  const para = stripBlockIds(body)
+  const para = stripBlockIds(collapseModules(body).text)
     .split(/\n{2,}/)
     .map(block => block.trim())
-    .find(block => block && !block.startsWith('#')) ?? '';
+    .find(block => block && !block.startsWith('#') && !/^\[reading-module m\d+/.test(block)) ?? '';
   const text = para.replace(new RegExp(String.raw`\[\[(${wikiLinkText('|')})(\|${WIKI_LINK_INNER})?\]\]`, 'g'), '$1').replace(/\s+/g, ' ').trim();
   return text.length > SUMMARY_MAX ? `${text.slice(0, SUMMARY_MAX)}…` : text;
 }
@@ -748,14 +749,14 @@ async function search(
     }
   }
 
-  // wiki 页面：去页头、去块 id 之后再匹配，否则会命中页头里的字段名与一串 ^xxxx
+  // wiki 页面：去页头、去块 id、模块折成占位之后再匹配，否则会命中页头里的字段名、一串 ^xxxx 与组件源码
   const wantedTypes = kind
     ? (KIND_TYPES[kind] ? [KIND_TYPES[kind]] : [])
     : [...SOURCE_PAGE_TYPES, 'output' as McpWikiPageType];
   if (pages && deps.readWikiPage && wantedTypes.length > 0) {
     const inScope = scope ? pagesOfTopic(scope, pages) : pages;
     for (const page of inScope.filter(item => wantedTypes.includes(item.type))) {
-      const body = stripBlockIds(wikiBody(await deps.readWikiPage(page.rel).catch(() => '')));
+      const body = stripBlockIds(collapseModules(wikiBody(await deps.readWikiPage(page.rel).catch(() => ''))).text);
       const matched = matchText(`${page.title}\n${body}`, terms);
       if (!matched) continue;
       const owners = pageBookIds(page)
@@ -880,7 +881,7 @@ function pickPage(
     handleName: () => pick(lang, { zh: '路径', en: 'path' }),
     facts: page => wikiPageFacts(
       page, pages, world.books,
-      read ? async target => wikiBody(await read(target.rel)) : undefined,
+      read ? async target => collapseModules(wikiBody(await read(target.rel))).text : undefined,
       lang,
     ),
   });
@@ -967,7 +968,8 @@ async function readPage(
 
   const detailed = formatArg(args) === 'detailed';
   const raw = await deps.readWikiPage(page.rel);
-  const body = wikiBody(raw);
+  // 模块源码动辄几百 KB，折成一行占位再分页（offset 也按折叠后的文本算）
+  const body = collapseModules(wikiBody(raw)).text;
   const owners = pageBookIds(page)
     .map(id => world.books.find(book => book.id === id))
     .filter((book): book is McpBook => Boolean(book));

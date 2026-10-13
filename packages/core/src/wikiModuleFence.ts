@@ -120,12 +120,40 @@ export function matchModuleFence(src: string): string | null {
   return null;
 }
 
-/** 普通围栏代码块的开围栏（CommonMark：至多三格缩进；反引号围栏的信息串里不许有反引号） */
-const CODE_OPEN_RE = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/;
+/** 普通围栏代码块的开围栏（反引号围栏的信息串里不许有反引号）。列表项里的代码块缩进可以超过三格，这里不限缩进 */
+const CODE_OPEN_RE = /^ *(`{3,}(?=[^`]*$)|~{3,})/;
+
+/** 带缩进的模块开围栏行：列表项里的模块整段带着列表缩进 */
+const INDENTED_OPEN_RE = new RegExp(String.raw`^( *)(\`{3,})${MODULE_FENCE_LANG}(?:[ \t]+[^\`\n]*)?$`);
 
 /**
- * 整篇 Markdown 里所有模块块的位置（end 是闭围栏行末，不含换行）。
- * 只认行首的开围栏，跳过普通 ``` / ~~~ 代码块内部——代码块里举例的 reading-module 不算。
+ * src 以（可带空格缩进的）模块开围栏行开头时，返回到闭围栏行末为止的整段原文。
+ * 闭围栏：缩进不超过开围栏、反引号不短于开围栏的一行。块体中间不检查（与 matchModuleFence 一致）。
+ */
+function matchIndentedModuleFence(src: string): string | null {
+  const firstEnd = src.indexOf('\n');
+  if (firstEnd === -1) return null;
+  const open = INDENTED_OPEN_RE.exec(src.slice(0, firstEnd));
+  if (!open) return null;
+  const indent = open[1].length;
+  const fenceLength = open[2].length;
+  let lineStart = firstEnd + 1;
+  while (lineStart <= src.length) {
+    const nl = src.indexOf('\n', lineStart);
+    const lineEnd = nl === -1 ? src.length : nl;
+    const line = src.slice(lineStart, lineEnd);
+    const lead = /^ */.exec(line)![0].length;
+    if (lead <= indent && isCloseFence(line.slice(lead), fenceLength)) return src.slice(0, lineEnd);
+    if (nl === -1) break;
+    lineStart = nl + 1;
+  }
+  return null;
+}
+
+/**
+ * 整篇 Markdown 里所有模块块的位置（start 是开围栏行首、含缩进；end 是闭围栏行末，不含换行）。
+ * 认行首与列表项里带空格缩进的开围栏，不认引用块（`> ` 前缀）里的；跳过普通 ``` / ~~~ 代码块内部——
+ * 代码块里举例的 reading-module 不算。
  */
 export function findModuleFences(markdown: string): Array<{ start: number; end: number; raw: string }> {
   const out: Array<{ start: number; end: number; raw: string }> = [];
@@ -138,10 +166,10 @@ export function findModuleFences(markdown: string): Array<{ start: number; end: 
     const line = markdown.slice(lineStart, lineEnd);
     let next = nl === -1 ? markdown.length : nl + 1;
     if (code) {
-      const close = /^ {0,3}(`+|~+)[ \t]*$/.exec(line);
+      const close = /^ *(`+|~+)[ \t]*$/.exec(line);
       if (close && close[1][0] === code.char && close[1].length >= code.length) code = null;
     } else {
-      const raw = line.startsWith('```') ? matchModuleFence(markdown.slice(lineStart)) : null;
+      const raw = line.trimStart().startsWith('```') ? matchIndentedModuleFence(markdown.slice(lineStart)) : null;
       if (raw) {
         out.push({ start: lineStart, end: lineStart + raw.length, raw });
         next = lineStart + raw.length + 1;
@@ -154,4 +182,45 @@ export function findModuleFences(markdown: string): Array<{ start: number; end: 
     lineStart = next;
   }
   return out;
+}
+
+/**
+ * findModuleFences 找到的整段（可带列表缩进）→ 属性：每行去掉开围栏行那么多的前导空格再解析，
+ * 结构或 JSON 不对返回 null。
+ */
+export function parseIndentedModuleFence(raw: string): { attrs: ModuleFenceAttrs } | null {
+  const indent = /^ */.exec(raw)![0].length;
+  if (indent === 0) return parseModuleFence(raw);
+  return parseModuleFence(raw.split('\n').map(line => line.slice(Math.min(indent, /^ */.exec(line)![0].length))).join('\n'));
+}
+
+/** 任意前缀（空格、制表符、引用块的 `>`）后的模块开围栏 */
+const COUNT_OPEN_RE = new RegExp(String.raw`^[ \t>]*(\`{3,})${MODULE_FENCE_LANG}(\s|$)`);
+/** 任意前缀后的普通围栏代码块开围栏 / 闭围栏 */
+const PREFIXED_CODE_OPEN_RE = /^[ \t>]*(`{3,}(?=[^`]*$)|~{3,})/;
+const PREFIXED_CODE_CLOSE_RE = /^[ \t>]*(`+|~+)[ \t]*$/;
+
+/**
+ * 数整篇里的模块开围栏（含引用块里的、没闭合的），跳过普通代码块与模块块体内部。
+ * 比 findModuleFences 宽：给写入前的防误删兜底用，宁多数不少数。
+ */
+export function countModuleFenceOpens(markdown: string): number {
+  let count = 0;
+  let code: { char: string; length: number } | null = null;
+  for (const line of markdown.split('\n')) {
+    if (code) {
+      const close = PREFIXED_CODE_CLOSE_RE.exec(line);
+      if (close && close[1][0] === code.char && close[1].length >= code.length) code = null;
+      continue;
+    }
+    const module = COUNT_OPEN_RE.exec(line);
+    if (module) {
+      count += 1;
+      code = { char: '`', length: module[1].length };
+      continue;
+    }
+    const open = PREFIXED_CODE_OPEN_RE.exec(line);
+    if (open) code = { char: open[1][0], length: open[1].length };
+  }
+  return count;
 }
