@@ -64,8 +64,8 @@
     "source": "Source",
     "unclassified": "Unsorted",
     "topicSubtitle": "Topic · {{status}}",
-    "outputSubtitle": "Topic summary · {{topic}}",
-    "output": "Topic summary",
+    "outputSubtitle": "Summary · {{topic}}",
+    "output": "Summary",
     "title": "Recent",
     "empty": "Topics, summaries, and sources you open will show up here. Click one to go back to it."
   },

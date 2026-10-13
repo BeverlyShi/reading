@@ -128,8 +128,8 @@
   "topic": {
     "noSummaries": "This topic has no summaries yet",
     "booksLoadFailed": "Couldn't load sources. Reopen the topic to try again.",
-    "noteMigrated": "Research notes converted to the topic summary \"{{title}}\", now in your Workspace",
-    "noteMigrateFailed": "Couldn't convert research notes to a topic summary. Reopen the topic to try again.",
+    "noteMigrated": "Research notes converted to the summary \"{{title}}\", now in your Workspace",
+    "noteMigrateFailed": "Couldn't convert research notes to a summary. Reopen the topic to try again.",
     "saveFailedBeforeRead": "Couldn't save the body. Try again, then open the source.",
     "statusChanged": "\"{{title}}\" changed to {{status}}",
     "booksAdded_one": "Added {{count}} source",

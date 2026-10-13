@@ -111,7 +111,7 @@
     }
   },
   "outputCitations": {
-    "label": "Referenced by topic summaries"
+    "label": "Referenced by summaries"
   },
   "selectionBar": {
     "label": "Selection tools",
@@ -313,7 +313,7 @@
   },
   "outputDoc": {
     "inserted": "Inserted into the body",
-    "renameFailed": "Couldn't rename. A topic summary with this name may already exist.",
+    "renameFailed": "Couldn't rename. A summary with this name may already exist.",
     "back": "Back",
     "titleHint": "The summary title is its file name. Changing it renames the file on disk.",
     "autoSaveHint": "Autosave: saved to disk when you pause typing, committed to git later"

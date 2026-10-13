@@ -111,7 +111,7 @@
     }
   },
   "outputCitations": {
-    "label": "被主题总结引用"
+    "label": "被总结引用"
   },
   "selectionBar": {
     "label": "选区工具",
@@ -312,7 +312,7 @@
   },
   "outputDoc": {
     "inserted": "已插入正文",
-    "renameFailed": "改名失败，可能已有同名主题总结",
+    "renameFailed": "改名失败，可能已有同名总结",
     "back": "返回",
     "titleHint": "总结标题就是文件名，改了会重命名磁盘文件",
     "autoSaveHint": "自动保存：停笔即落盘，稍后记入 git"

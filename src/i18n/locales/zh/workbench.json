@@ -64,8 +64,8 @@
     "source": "资料",
     "unclassified": "未归类",
     "topicSubtitle": "主题 · {{status}}",
-    "outputSubtitle": "主题总结 · {{topic}}",
-    "output": "主题总结",
+    "outputSubtitle": "总结 · {{topic}}",
+    "output": "总结",
     "title": "最近",
     "empty": "打开过的主题、总结和资料会按顺序出现在这里，点一下回到原处。"
   },

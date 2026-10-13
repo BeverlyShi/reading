@@ -153,25 +153,27 @@
   --agent-panel-shadow: 0 18px 50px rgba(30,41,80,.18);
 }
 
-/* 细滚动条：卡片里的内容区用它。系统默认那根 15px 灰条压在卡片圆角边上太重，
-   页面一多就成了界面的主色调；这里收成 6px、无轨道、悬停才加深。 */
-.scrollbar-thin {
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--border) 90%, transparent) transparent;
+/* 细滚动条：全局统一。系统默认那根 15px 灰条太粗，压在页面右缘成了界面的主色调；
+   这里收成无轨道的细圆条——滚动条占 10px，滑块左右各留 2px 透明边，看得见的只有 6px，
+   离窗口边缘也有一点空隙；悬停加深。
+   不写 scrollbar-width/scrollbar-color：新版 WebKit/Chromium 一旦设了标准属性，
+   ::-webkit-scrollbar 的宽度和圆角就全部失效。 */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
 }
-.scrollbar-thin::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-.scrollbar-thin::-webkit-scrollbar-track {
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
   background: transparent;
 }
-.scrollbar-thin::-webkit-scrollbar-thumb {
+::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--border) 90%, transparent);
+  background-clip: padding-box;
+  background-color: color-mix(in srgb, var(--muted-foreground) 35%, transparent);
 }
-.scrollbar-thin:hover::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--muted-foreground) 45%, transparent);
+::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--muted-foreground) 55%, transparent);
 }
 
 /* translateX is % of the element's own width, not the container.
@@ -335,6 +337,21 @@
     margin: 1rem 0;
   }
 }
+/* 块前光标（见 blockCaret）：GapCursor 自带的是块顶上一条 20px 横线，改成和文字光标一样的竖线，
+   画在块左侧一点（代码块是深底，压在边上看不见）。它是绝对定位、不占位，但会顶掉
+   prose「第一块不留上边距」的位置，所以紧跟它的那一块补回 0 上边距，免得光标一出来正文就往下跳。 */
+.ProseMirror .ProseMirror-gapcursor::after {
+  top: 0;
+  left: -7px;
+  width: 0;
+  height: 1.5em;
+  border-top: none;
+  border-left: 1.5px solid currentColor;
+}
+.ProseMirror > .ProseMirror-gapcursor:first-child + * {
+  margin-top: 0;
+}
+
 .ProseMirror p.is-editor-empty:first-child::before {
   content: attr(data-placeholder);
   float: left;
