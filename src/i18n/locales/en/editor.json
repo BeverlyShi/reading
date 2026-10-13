@@ -85,7 +85,7 @@
     "layoutLeft": "Float left",
     "layoutRight": "Float right",
     "widthLabel": "Module width",
-    "textEditingHint": "Click text inside the dashed outlines to edit it. Changes save automatically, and the module becomes interactive again when you're done.",
+    "textEditingHint": "Click text inside the dashed outlines to edit it. Changes save automatically. Press Enter or Esc when you're done, Shift+Enter for a new line.",
     "codeFormat": "Code format",
     "pasteHint": "Paste code, then click Show",
     "code": "Module code",

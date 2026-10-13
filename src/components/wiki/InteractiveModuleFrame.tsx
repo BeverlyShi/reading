@@ -6,7 +6,7 @@ import { createModuleRuntime, MODULE_CHANNEL } from './interactiveModuleRuntime'
 
 const EMPTY_TEXTS: ModuleTexts = {};
 
-export function InteractiveModuleFrame({ html, format = 'html', code = '', title, state, onStateChange, texts = EMPTY_TEXTS, textEditing = false, onTextsChange }: {
+export function InteractiveModuleFrame({ html, format = 'html', code = '', title, state, onStateChange, texts = EMPTY_TEXTS, textEditing = false, onTextsChange, onFinishTextEditing }: {
   html: string;
   format?: ModuleFormat;
   code?: string;
@@ -15,12 +15,14 @@ export function InteractiveModuleFrame({ html, format = 'html', code = '', title
   texts?: ModuleTexts;
   textEditing?: boolean;
   onTextsChange?: (texts: ModuleTexts) => void;
+  /** 文字模式里按回车 / Esc：模块请求结束改文字 */
+  onFinishTextEditing?: () => void;
   onStateChange?: (state: ModuleState) => void;
 }) {
   const { t } = useTranslation('editor');
   const frame = useRef<HTMLIFrameElement>(null);
-  const current = useRef({ state, onStateChange, texts, textEditing, onTextsChange });
-  current.current = { state, onStateChange, texts, textEditing, onTextsChange };
+  const current = useRef({ state, onStateChange, texts, textEditing, onTextsChange, onFinishTextEditing });
+  current.current = { state, onStateChange, texts, textEditing, onTextsChange, onFinishTextEditing };
   const session = useRef('');
   const ready = useRef(false);
   const textEchoes = useRef<ModuleTexts[]>([]);
@@ -64,6 +66,8 @@ export function InteractiveModuleFrame({ html, format = 'html', code = '', title
           textEchoes.current.push(message.value);
           current.current.onTextsChange(message.value);
         }
+      } else if (message.type === 'finishTextEditing') {
+        if (current.current.textEditing) current.current.onFinishTextEditing?.();
       } else if (message.type === 'state' && isModuleState(message.value)) {
         if (JSON.stringify(message.value) !== JSON.stringify(current.current.state)) current.current.onStateChange?.(message.value);
       } else if (message.type === 'height' && typeof message.value === 'number' && Number.isFinite(message.value)) {

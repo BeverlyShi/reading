@@ -108,4 +108,22 @@ describe('模块消息与生命周期', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('语法错误');
     view.unmount();
   });
+  it('文字模式里模块请求结束（回车 / Esc）时才通知宿主退出', () => {
+    const onFinishTextEditing = vi.fn();
+    const props = { html: '', title: '完成模块', state: {}, texts: {}, textEditing: true, onTextsChange: vi.fn(), onFinishTextEditing };
+    const view = render(<InteractiveModuleFrame {...props} />);
+    const iframe = screen.getByTitle('完成模块') as HTMLIFrameElement;
+    const token = vi.mocked(createModuleRuntime).mock.calls[0][1];
+    const send = (source: MessageEventSource | null) => act(() => {
+      window.dispatchEvent(new MessageEvent('message', { source, data: { channel: MODULE_CHANNEL, token, type: 'finishTextEditing', value: true } }));
+    });
+    send(window);
+    expect(onFinishTextEditing).not.toHaveBeenCalled();
+    send(iframe.contentWindow);
+    expect(onFinishTextEditing).toHaveBeenCalledOnce();
+    view.rerender(<InteractiveModuleFrame {...props} textEditing={false} />);
+    send(iframe.contentWindow);
+    expect(onFinishTextEditing).toHaveBeenCalledOnce();
+    view.unmount();
+  });
 });

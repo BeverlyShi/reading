@@ -85,7 +85,7 @@
     "layoutLeft": "靠左环绕",
     "layoutRight": "靠右环绕",
     "widthLabel": "模块宽度",
-    "textEditingHint": "点击虚线内的文字即可修改，自动保存；完成后恢复模块交互。",
+    "textEditingHint": "点击虚线内的文字即可修改，自动保存；回车或 Esc 完成，Shift+回车换行。",
     "codeFormat": "代码格式",
     "pasteHint": "粘贴代码，点击显示",
     "code": "模块代码",

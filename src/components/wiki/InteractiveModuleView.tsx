@@ -126,6 +126,7 @@ export function InteractiveModuleView({ node, editor, selected, updateAttributes
       {source
         ? <div className="overflow-hidden rounded-xl"><InteractiveModuleFrame html={attrs.html} code={attrs.code} format={attrs.format} title={attrs.title} state={attrs.state}
           texts={attrs.texts} textEditing={editable && textEditing} onTextsChange={editable ? texts => updateAttributes({ texts }) : undefined}
+          onFinishTextEditing={() => setTextEditing(false)}
           onStateChange={editable ? state => updateAttributes({ state }) : undefined} /></div>
         : <div className="rounded-xl border border-dashed border-border px-4 py-8 text-[13px] text-muted-foreground">{t('module.empty')}</div>}
     </NodeViewWrapper>
