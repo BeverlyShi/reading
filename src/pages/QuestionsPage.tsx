@@ -64,10 +64,10 @@ import { compareTopics } from '@/services/topics/topicsDisplayPrefs';
 import { LegacyGroupsBanner } from '@/components/topics/LegacyGroupsBanner';
 import { DeleteTopicDialog, MigrateGroupsDialog, NewTopicDialog } from '@/components/topics/TopicDialogs';
 import { flashElement, truncateTitle } from '@/components/topics/topicVisuals';
+import type { ReaderFrom } from '@/types/navigation';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
 
-type MaterialsFilter = 'unclassified' | 'all';
 
 function titleOf(rel: string): string {
   return (rel.split('/').pop() ?? '').replace(/\.md$/i, '');
@@ -78,7 +78,7 @@ const ZONE_HEAD = 'mb-3.5 flex min-h-9 items-center gap-2';
 export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
   onOpenPage: (rel: string) => void;
   /** 进整屏阅读（地图里点书）；from 给面包屑用 */
-  onOpenBook: (bookId: string, from: MaterialsFilter) => void;
+  onOpenBook: (bookId: string, from: ReaderFrom) => void;
   /** 面包屑「工作台」：回工作台首页 */
   onOpenWorkbenchHome: () => void;
 }) {
@@ -567,7 +567,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
                   container={mapContainer}
                   onClose={() => {}}
                   onOpenPage={onOpenPage}
-                  onOpenBook={id => onOpenBook(id, 'all')}
+                  onOpenBook={id => onOpenBook(id, 'materials')}
                 />
               )}
             </div>

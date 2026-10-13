@@ -9,7 +9,7 @@
  */
 
 import { useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, BookOpen, ChevronLeft, ChevronRight, Download, FilePlus, Lightbulb, LogOut, Maximize2, MoreHorizontal, Plus, Trash2, User, X } from 'lucide-react';
+import { ArrowRight, BookOpen, ChevronRight, Download, FilePlus, Lightbulb, LogOut, Maximize2, MoreHorizontal, Plus, Trash2, User, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import type { RelationMap } from '@/services/wiki/relationMapTypes';
@@ -22,6 +22,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { MENU_ITEM } from '@/components/topics/TopicActionsMenu';
+import { TopicPickerPanel, type TopicOption } from '@/components/topics/TopicPickerPanel';
 import { TREE_ACTION } from '@/components/topics/workspaceTree';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from '@/components/ui/drawer';
 import { bookIdOfTabRel, bookTabRel } from './DocCard';
@@ -106,7 +107,6 @@ export function TopicMapDrawer({ open, onClose, onExpand, graph, children }: {
   );
 }
 
-/** 「移到其他主题…」的候选主题 */
 /**
  * 主题首页（一个标签都没开）：抽屉的内容平铺在标题下面——地图卡片（右上角放大到全库地图）+ 列表（children）。
  * 主题里还没有东西时地图换成一块空的主题区域，写「还没有内容」，动作留在列表的组名行。
@@ -143,68 +143,6 @@ export function TopicHome({ title, empty, graph, onExpand, children }: {
   );
 }
 
-export type TopicOption = { rel: string; title: string };
-
-/**
- * 「移到其他主题…」：菜单原地换成可搜索的主题列表，‹ 返回动作列表。
- * 输入的名字没有同名主题时，列表末尾多一项「新建主题「…」」；输入框里回车：恰好一个匹配就选它，否则新建。
- */
-function MoveTopicPanel({ topics, onBack, onPick, onCreate }: {
-  topics: TopicOption[];
-  onBack: () => void;
-  onPick: (rel: string) => void;
-  onCreate?: (title: string) => void;
-}) {
-  const { t } = useTranslation('map');
-  const [query, setQuery] = useState('');
-  const title = query.trim();
-  const q = title.toLowerCase();
-  const shown = q ? topics.filter(topic => topic.title.toLowerCase().includes(q)) : topics;
-  const canCreate = !!onCreate && !!title && !topics.some(topic => topic.title.toLowerCase() === q);
-  return (
-    <>
-      <div className="flex h-7 items-center gap-1 px-0.5">
-        <button type="button" aria-label={t('drawer.back')} title={t('drawer.back')} onClick={onBack} className={cn(TREE_ACTION, 'size-5')}>
-          <ChevronLeft className="size-3" />
-        </button>
-        <input
-          autoFocus
-          value={query}
-          onChange={e => setQuery(e.target.value)}
-          onKeyDown={e => {
-            if (e.key === 'Enter' && !e.nativeEvent.isComposing && title) {
-              e.preventDefault();
-              e.stopPropagation();
-              if (shown.length === 1) onPick(shown[0].rel);
-              else if (canCreate) onCreate?.(title);
-              return;
-            }
-            // 打字别被菜单的首字母跳转吃掉；上下键、Esc 照常交给菜单
-            if (!['ArrowDown', 'ArrowUp', 'Escape', 'Tab'].includes(e.key)) e.stopPropagation();
-          }}
-          placeholder={onCreate ? t('drawer.movePlaceholderCreate') : t('drawer.movePlaceholder')}
-          aria-label={t('drawer.searchTopics')}
-          className="h-6 min-w-0 flex-1 bg-transparent px-1 text-xs outline-none placeholder:text-muted-foreground/70"
-        />
-      </div>
-      <DropdownMenuSeparator />
-      <div className="max-h-[240px] overflow-y-auto">
-        {shown.map(topic => (
-          <DropdownMenuItem key={topic.rel} className={MENU_ITEM} onClick={() => onPick(topic.rel)}>
-            <RegionSwatch /><span className="min-w-0 flex-1 truncate">{topic.title}</span>
-          </DropdownMenuItem>
-        ))}
-        {canCreate && (
-          <DropdownMenuItem className={MENU_ITEM} onClick={() => onCreate?.(title)}>
-            <Plus className="size-3" /><span className="min-w-0 flex-1 truncate">{t('drawer.createTopic', { title })}</span>
-          </DropdownMenuItem>
-        )}
-        {shown.length === 0 && !canCreate && <p className="px-2 py-1.5 text-xs text-muted-foreground">{t('drawer.noTopics')}</p>}
-      </div>
-    </>
-  );
-}
-
 /** 行尾「⋯」菜单：菜单只写动作，后果写在执行后的撤销提示里。children 拿到「切到选主题」的开关 */
 function RowMenu({ title, label, topics, onMove, onCreateMove, children }: {
   title: string;
@@ -228,7 +166,7 @@ function RowMenu({ title, label, topics, onMove, onCreateMove, children }: {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-auto min-w-[200px]">
         {moving && onMove
-          ? <MoveTopicPanel topics={topics} onBack={() => setMoving(false)} onPick={done(onMove)!} onCreate={done(onCreateMove)} />
+          ? <TopicPickerPanel topics={topics} onBack={() => setMoving(false)} onPick={done(onMove)!} onCreate={done(onCreateMove)} />
           : children(() => setMoving(true))}
       </DropdownMenuContent>
     </DropdownMenu>

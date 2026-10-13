@@ -34,7 +34,7 @@
 | Store | 管什么 | 主要消费者 |
 |---|---|---|
 | `bookStore.ts` | **全局中枢**：书籍库存、导入、AI 分类动效、转写全流程（BEV-189/216；applyClassifyResult 合并多 set 调用 + patch 前实时判钉住、动效 timer 模块级管理；runTranscription 带 15 分钟无进度看门狗，BEV-298；转写成功/失败均**单次 set 原子清理** transcribingIds+transcribeProgress，无中间态；transcribeProgress 细粒度订阅于 ContentCard 内部） | 所有页面 |
-| `appTopBarStore.ts` | App 级常驻顶栏与页面之间的细通道：右侧动作区挂载点（页面 createPortal 投按钮进来）+ `readerFocus`（主题页 / 原文阅读壳 / 订阅速递专注态时 App 折侧栏；阅读壳的专注与否就存在这里） | AppTopBar、ReaderFocusPage、WikiPageShell、DigestWorkspace |
+| `appTopBarStore.ts` | App 级常驻顶栏与页面之间的细通道：右侧动作区挂载点（页面 createPortal 投按钮进来）+ `readerFocus`（原文阅读壳的专注与否；顶栏据此画面包屑，不折侧栏） | AppTopBar、ReaderFocusPage |
 | `wikiStore.ts` | wiki 区域的根目录与扁平文件树（层级由 relPath 表达）+ 当前页 dirty 标记 | App、QuestionsPage、wiki/输出各页与其 hooks |
 | `wikiIndexStore.ts` | 全库索引的内存态（不落库）：全量重建 + 单页增量、编辑者归属对账与审查三态；`indexedRoot` / `error` 区分当前根的可靠索引与读盘失败 | AppSidebar、QuestionsPage、MaterialsPage、CollectControls、WikiReadingView、usePageReview、useRelationMap |
 | `translationStore.ts` | **单源化改造**：allTranslations 唯一数据源（去双数组同步）；bookTranslations 改为使用侧派生。只留阅读器一口加载：`loadBookTranslations(bookId)`（按书查询后**合并**进单源，不做全表 IO；全表口 `loadAllTranslations` 随词库页删除后已一并摘除） | ReaderPage、TranscriptReaderPage |
@@ -271,8 +271,8 @@
     当前标签、非原文标签、超出上限不挂阅读器的原文标签仍用 `hidden`。
   - **专注态 = 整屏阅读**（2026-10-10，批①）：文档头的 ⤢ 让这个原文标签独占工作区——外壳记 `focusRel`（原文标签的 rel），它必须是所在栏的
     当前标签才算数（关掉了、地图里开了别的页就自动退出）。专注时：标签条不渲染；另一栏不卸载，`invisible absolute inset-0` + `inert` +
-    `aria-hidden` 叠在底下（理由同下「隐藏方式」，EPUB 不能按 0 宽重排）；`appTopBarStore.readerFocus` 置真，App 把全局侧栏折成窄条、
-    退出恢复进来前那一档；`TopicWorkspace.focus = { title, onExit }`，头部面包屑接「/ 书名 ⤢ Esc 退出」、主题名变可点（也是退出）。
+    `aria-hidden` 叠在底下（理由同下「隐藏方式」，EPUB 不能按 0 宽重排）；全局侧栏不跟着折（任何页面都不自动折，只听用户）；
+    `TopicWorkspace.focus = { title, onExit }`，头部面包屑接「/ 书名 ⤢ Esc 退出」、主题名变可点（也是退出）。
     阅读器不重挂，退出就是外壳换回来。进专注时顺手 `focusPane` 那一栏。
   - **进度与重挂**：从别处进主题页（App 只渲染导航栈顶）时 `WikiPage` 重挂、从 localStorage 恢复标签后阅读器才挂上，读的是上一个实例卸载时
     刚存的进度。为此 `bookStore.saveProgress` 先改内存再落库；`WikiPage` 挂载就调 `loadBooks` 整份重读书单，SQL 插件底下是连接池，
@@ -304,7 +304,7 @@
   （管理订阅的所在主题 chip、浮条「移动到…」）每行悬停出铅笔行内改名（`feedActions.renameTopic` → `renameFolder`，全局生效；
   「未分类」不能改，与已有主题重名不保存并提示）。发现页与行 ⋯「移动到…」不传，没有铅笔。
 - **正文** `FeedItemReaderPane`（整页与速递标签共用，长相同资料阅读器，见 reader.md）：速递标签里文档头多 ⤢，`DigestWorkspace` 记 `focusRel`
-  做专注态（藏标签条与另一栏、`readerFocus` 折侧栏、`onFocusChange` 让订阅页头接「/ 标题 ⤢ Esc 退出」，专注时 Esc 退出）。上一篇 / 下一篇的范围 = 动态列表的可见顺序（`readingRange`：同 `streamItems` 但不按状态筛）。
+  做专注态（藏标签条与另一栏、`onFocusChange` 让订阅页头接「/ 标题 ⤢ Esc 退出」，专注时 Esc 退出）。上一篇 / 下一篇的范围 = 动态列表的可见顺序（`readingRange`：同 `streamItems` 但不按状态筛）。
   面包屑点来源名 = `inboxStore.focusFeed`（筛选换成只看它，当前范围装不下就换到它所在的主题）后 reset 回订阅 tab。
 
 动态的筛选（`filters`：时间预设符号或本地日起止、状态 全部 / 未看 / 已看、搜索词、订阅源多选 `feedIds`）存在 store 里不落盘，

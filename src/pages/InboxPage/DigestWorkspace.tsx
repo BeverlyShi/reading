@@ -11,7 +11,7 @@
  * 不放「+」：速递不能手动新建。窄屏（<1024）不启用标签，只显示速递，点角标走整页的条目阅读。
  *
  * 专注态（整屏阅读，与主题页同一套）：原文标签文档头的 ⤢ 让这一个标签独占——标签条与另一栏藏起（不卸载）、
- * 全局侧栏折成窄条（appTopBarStore.readerFocus）、页头面包屑接「/ 标题 ⤢ Esc 退出」（onFocusChange 交给页面画）。
+ * 页头面包屑接「/ 标题 ⤢ Esc 退出」（onFocusChange 交给页面画）。
  * ⤢ 再点、面包屑的 ⤢、Esc 都退出；那个标签不再是所在栏的当前标签就自动退出。
  */
 
@@ -28,7 +28,6 @@ import { outputTopicRels } from '@/services/topics/topicStats';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import { useFeedTabRequestStore } from '@/stores/feedTabRequestStore';
 import { useInboxStore } from '@/stores/inboxStore';
-import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { useTopicTabRequestStore } from '@/stores/topicTabRequestStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { DigestDateNav } from './DigestDateNav';
@@ -154,9 +153,6 @@ export function DigestWorkspace({ root, onOpenPage, onOpenItemPage, onOpenBook, 
   useEffect(() => {
     if (focusRel && !focusing) setFocusRel(null);
   }, [focusRel, focusing]);
-  const setReaderFocus = useAppTopBarStore(s => s.setReaderFocus);
-  useEffect(() => { setReaderFocus(focusing); }, [focusing, setReaderFocus]);
-  useEffect(() => () => setReaderFocus(false), [setReaderFocus]);
   const exitFocus = useCallback(() => setFocusRel(null), []);
   const focusItemId = focusing && focusRel ? itemIdOfTabRel(focusRel) : null;
   const focusTitle = focusItemId ? items.find(entry => entry.id === focusItemId)?.title ?? t('workspace.source') : null;

@@ -94,7 +94,9 @@
     "addSources": "添加资料",
     "import": "导入",
     "newSummary": "新建总结",
-    "emptyTopic": "还没有内容"
+    "emptyTopic": "还没有内容",
+    "currentTopic": "当前主题",
+    "detachToUnsorted": "移出主题，回到未归类"
   },
   "layout": {
     "readFailed": "地图位置读取失败，请重试；原位置不会被覆盖。",

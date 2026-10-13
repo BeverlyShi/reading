@@ -28,7 +28,6 @@ import { ImportModal } from '@/components/ImportModal';
 import { UpdateDialog } from '@/components/UpdateDialog';
 import { AppSidebar, SIDEBAR_WIDTH, SIDEBAR_WIDTH_ICON, type TabKey } from '@/components/AppSidebar';
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
-import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { useUpdateStore } from '@/stores/updateStore';
 import { AppTopBar } from '@/components/AppTopBar';
 import { BranchSwitcher } from '@/components/dev/BranchSwitcher';
@@ -49,8 +48,8 @@ import { syncUiLanguageFromDb } from '@/i18n';
 type AppView =
   // tab 主视图
   | { page: 'tab'; tab: TabKey }
-  // 资料列表：未归类 / 全部资料（见 MaterialsPage）
-  | { page: 'materials'; filter: 'unclassified' | 'all' }
+  // 资料列表：一张表，未归类是主题筛选里的一项（见 MaterialsPage）
+  | { page: 'materials' }
   // 原文阅读壳：主题工作区接不住的原文（未归类 / 转写稿 / 窄屏）在这儿读，长相同主题页（见 ReaderFocusPage）。
   // 归了主题的原文不进这一屏，落到主题页里开它的标签（wiki 那一项的 openBook）。
   // from = 从哪个资料列表、或哪个主题页进来（面包屑第二段与返回都用它），缺省按这本书归没归主题兜底。
@@ -108,13 +107,9 @@ function App() {
   };
   const view = nav.current;
   const wikiRoot = useWikiStore(s => s.root);
-  // 专注态（整屏阅读）：侧栏跟着折起
-  const readerFocus = useAppTopBarStore(s => s.readerFocus);
   const [apiSettingsOpen, setApiSettingsOpen] = useState(false);
-  // 侧栏开合：受控放在这儿，进阅读器要自动折起来（见下面的 effect）
+  // 侧栏开合只听用户的（折叠钮 / ⌘B），任何页面都不自动折起；偏好落 localStorage
   const [sidebarOpen, setSidebarOpen] = useState(readSidebarOpen);
-  /** 进阅读器前侧栏是开是合；不在阅读器里时为 null */
-  const beforeReader = useRef<boolean | null>(null);
   // 导入面板：页面操作与空白态「导入内容」共用同一个实例
   const [importOpen, setImportOpen] = useState(false);
   /** 当前导入是否由某个主题发起；关联只回写这一页 */
@@ -367,8 +362,6 @@ function App() {
     setImportOpen(true);
   }, []);
 
-  // 手动开合（点折叠钮或 ⌘B）才落偏好；自动折起来的那一下不算数。
-  // 阅读中手动改过就以这次为准，离开阅读器不再把它拨回去。
   const changeSidebarOpen = useCallback((open: boolean) => {
     setSidebarOpen(open);
     try {
@@ -376,22 +369,7 @@ function App() {
     } catch {
       // 写不进去（隐私模式、配额满）就只记这一程，不影响这次开合
     }
-    if (beforeReader.current !== null) beforeReader.current = open;
   }, []);
-
-  // 主题页、未归类阅读壳、订阅速递进专注态（整屏阅读），把侧栏折成窄栏（正文让出宽度），退出时恢复进来前那一档。
-  const inReader = readerFocus;
-  useEffect(() => {
-    if (inReader) {
-      if (beforeReader.current === null) {
-        beforeReader.current = sidebarOpen;
-        setSidebarOpen(false);
-      }
-    } else if (beforeReader.current !== null) {
-      setSidebarOpen(beforeReader.current);
-      beforeReader.current = null;
-    }
-  }, [inReader, sidebarOpen]);
 
   return (
     <>
@@ -405,12 +383,12 @@ function App() {
           <AppSidebar
             activeTab={activeTab}
             topicsHomeActive={view.page === 'tab' && view.tab === 'questions'}
-            // 原文阅读壳：从主题页进来亮那个主题，否则亮「资料」（未归类原文的家）
-            unclassifiedActive={(view.page === 'materials' && view.filter === 'unclassified') || (view.page === 'reader' && !topicOf(view.from))}
+            // 原文阅读壳：从主题页进来亮那个主题，否则亮「资料」
+            materialsActive={view.page === 'materials' || (view.page === 'reader' && !topicOf(view.from))}
             currentRel={view.page === 'wiki' ? view.rel : view.page === 'reader' ? topicOf(view.from) : null}
             onOpenWorkbenchHome={() => void resetToTab('home')}
             onOpenTopicsHome={() => void resetToTab('questions')}
-            onOpenUnclassified={() => void jumpFromHome('home', { page: 'materials', filter: 'unclassified' })}
+            onOpenMaterials={() => void jumpFromHome('home', { page: 'materials' })}
             onOpenTopic={rel => void jumpFromHome('questions', { page: 'wiki', rel })}
             feedsView={feedsView}
             readingFeedId={readingFeedId}
@@ -429,7 +407,7 @@ function App() {
                 onBack={backFromReader}
                 onOpenWorkbenchHome={() => void resetToTab('home')}
                 onOpenTopicsHome={() => void resetToTab('questions')}
-                onOpenMaterials={filter => void jumpFromHome('home', { page: 'materials', filter })}
+                onOpenMaterials={() => void jumpFromHome('home', { page: 'materials' })}
                 onOpenTopic={rel => void jumpFromHome('questions', { page: 'wiki', rel })}
               />
             )}
@@ -448,14 +426,11 @@ function App() {
                   onOpenWorkbenchHome={() => void resetToTab('home')}
                 />
               )}
-              {/* 资料列表：分段切换是原屏换参（replace），搜索与选择跟着留下 */}
+              {/* 资料列表：搜索、筛选、排序存在 materialsViewStore，进阅读器再返回时还在 */}
               {view.page === 'materials' && (
                 <MaterialsPage
-                  filter={view.filter}
-                  onChangeFilter={filter => nav.replace({ page: 'materials', filter })}
                   onOpenWorkbenchHome={() => void resetToTab('home')}
-                  onOpenBook={(bookId, from) => void openBookFromSidebar(bookId, from)}
-                  onOpenPage={rel => void openWikiPage(rel)}
+                  onOpenBook={bookId => void openBookFromSidebar(bookId, 'materials')}
                   onImport={openImport}
                 />
               )}
@@ -483,7 +458,7 @@ function App() {
                   locate={view.locate}
                   onLocated={clearReaderLocate}
                   onOpenTopic={rel => void jumpFromHome('questions', { page: 'wiki', rel })}
-                  onDeleted={() => void jumpFromHome('home', { page: 'materials', filter: 'all' })}
+                  onDeleted={() => void jumpFromHome('home', { page: 'materials' })}
                   onBack={backFromReader}
                 />
               )}

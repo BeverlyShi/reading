@@ -25,7 +25,7 @@
  * 进主题不自动开任何标签：没有恢复出来的标签就停在主题首页（2026-10-12 用户要求，原先会自动开最近一篇总结）。
  *
  * 专注态（整屏阅读）：原文标签文档头的 ⤢ 让这一个标签独占工作区——标签条藏起、另一栏藏起（不卸载、不关，
- * 退出后原样回来）、全局侧栏折成窄条（appTopBarStore.readerFocus，App 管）、头部面包屑接「/ 书名 ⤢ Esc 退出」。
+ * 退出后原样回来）、头部面包屑接「/ 书名 ⤢ Esc 退出」。
  * 阅读器不重挂，只是外壳换了：⤢ 再点、面包屑的 ⤢、Esc（阅读器的 Esc 链用完自己的东西之后）都退出。
  * 那个标签不再是它所在栏的当前标签（关掉了、地图里开了别的页）就自动退出。
  * 从工作区外面打开一本书（资料列表、书角标、首页最近……）由 App 落到书所在的主题，带一份 openBookRequest：
@@ -51,7 +51,6 @@ import { pageTypeOf, type WikiIndex, type WikiPage } from '@/services/wiki/wikiI
 import { useBookStore } from '@/stores/bookStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useTopicTabRequestStore } from '@/stores/topicTabRequestStore';
-import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { truncateTitle } from '@/components/topics/topicVisuals';
 import { useCiteStore } from '@/stores/citeStore';
 import { cn } from '@/lib/utils';
@@ -268,10 +267,6 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   useEffect(() => {
     if (focusRel && !focusing) setFocusRel(null);
   }, [focusRel, focusing]);
-  // 全局侧栏跟着折起（App 读这个标记），离开这一页一并复位
-  const setReaderFocus = useAppTopBarStore(s => s.setReaderFocus);
-  useEffect(() => { setReaderFocus(focusing); }, [focusing, setReaderFocus]);
-  useEffect(() => () => setReaderFocus(false), [setReaderFocus]);
   const exitFocus = useCallback(() => setFocusRel(null), []);
   /** 文档头的 ⤢：进专注时顺手让这一栏获得焦点（Esc 与键盘翻页都认聚焦栏） */
   const toggleFocus = (paneId: PaneId, rel: string) => {

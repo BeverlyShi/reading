@@ -14,8 +14,7 @@
   "topBar": {
     "topics": "Topics",
     "workspace": "Workspace",
-    "unsorted": "Unsorted",
-    "allSources": "All sources",
+    "sources": "Sources",
     "reading": "Reading",
     "exitFocus": "Exit focus mode",
     "exitFocusTitle": "Exit focus mode (Esc)",

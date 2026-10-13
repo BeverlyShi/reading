@@ -7,18 +7,15 @@
  * 左边面包屑由导航状态（scene + bookId + from）直接算；右边动作区是一块空槽，
  * 由当前页面 portal 进来（原文阅读壳注入「···」，见 appTopBarStore）。
  *
- * 原文阅读壳（未归类 / 转写稿 / 窄屏，见 ReaderFocusPage）的形状与主题页一致：普通态「主题 / 未归类」（书名在标签上；
- * 窄屏没有标签，书名接在面包屑末尾），专注态「主题 / 未归类 / 书名 ⤢ Esc 退出」，⤢ 是按下态，点了退出专注。
- * 第二段跟着导航状态里的 from 走：从某个主题页进来就写那个主题的名字
- * （点它回那一页）；从资料列表进来写那一档，「全部资料」那档第一段是「工作台」；
- * 没记（从别处横跳进来的）就按这本书归没归主题兜底。
+ * 原文阅读壳（未归类 / 转写稿 / 窄屏，见 ReaderFocusPage）的形状与主题页一致：普通态「工作台 / 资料」（书名在标签上；
+ * 窄屏没有标签，书名接在面包屑末尾），专注态「工作台 / 资料 / 书名 ⤢ Esc 退出」，⤢ 是按下态，点了退出专注。
+ * 第二段跟着导航状态里的 from 走：从某个主题页进来就是「主题 / 主题名」（点它回那一页），其余一律「工作台 / 资料」。
  */
 
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Maximize2 } from 'lucide-react';
 import { Breadcrumb, type BreadcrumbItem } from '@/components/Breadcrumb';
-import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { useIsWide } from '@/components/wiki/usePageTabs';
 import { useBookStore } from '@/stores/bookStore';
@@ -26,7 +23,6 @@ import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { cn } from '@/lib/utils';
 import { truncateTitle } from '@/components/topics/topicVisuals';
 import { topicOf, type ReaderFrom } from '@/types/navigation';
-import type { MaterialsFilter } from '@/pages/MaterialsPage';
 
 export function AppTopBar({
   scene,
@@ -42,7 +38,7 @@ export function AppTopBar({
   scene: 'library' | 'reader';
   /** scene = reader 时的当前这本书 */
   bookId?: string;
-  /** 从哪进来的（资料列表的那一档 / 某个主题页）：面包屑第二段跟着它走，缺省按这本书归没归主题判断 */
+  /** 从哪进来的（资料列表 / 某个主题页）：面包屑第二段跟着它走，缺省是资料 */
   from?: ReaderFrom;
   /** 返回钮：阅读弹栈回来时那一屏；只在窄屏出（宽屏有书名标签，它的 ✕ 就是返回） */
   onBack?: () => void;
@@ -50,8 +46,8 @@ export function AppTopBar({
   onOpenWorkbenchHome: () => void;
   /** 面包屑「主题」（从主题页进来时的第一段）：回主题首页 */
   onOpenTopicsHome: () => void;
-  /** 面包屑「全部资料 / 未归类」：跳到那一层 */
-  onOpenMaterials: (filter: MaterialsFilter) => void;
+  /** 面包屑「资料」：回资料列表 */
+  onOpenMaterials: () => void;
   /** 面包屑第二段是主题时：回那个主题页 */
   onOpenTopic?: (rel: string) => void;
 }) {
@@ -64,35 +60,25 @@ export function AppTopBar({
   const wide = useIsWide();
   // 书名：专注态或窄屏（没有标签）才接在面包屑末尾
   const showTitle = focused || !wide;
-  const hasTopics = useMemo(
-    () => (bookId ? (buildBookTopicIndex(index).get(bookId)?.length ?? 0) > 0 : false),
-    [index, bookId],
-  );
 
   const items = useMemo<BreadcrumbItem[]>(() => {
     if (scene === 'reader') {
       const topic = topicOf(from);
-      const filter: MaterialsFilter = typeof from === 'string' ? from : (hasTopics ? 'all' : 'unclassified');
       // 主题页进来的：第二段是那个主题的名字（索引里没有这一页就退回文件名）
       const middle: BreadcrumbItem = topic
         ? {
           label: truncateTitle(index.byRel.get(topic)?.title ?? (topic.split('/').pop() ?? '').replace(/\.md$/i, ''), 16),
           onClick: onOpenTopic ? () => onOpenTopic(topic) : undefined,
         }
-        : {
-          label: filter === 'unclassified' ? t('topBar.unsorted') : t('topBar.allSources'),
-          onClick: () => onOpenMaterials(filter),
-        };
-      // 未归类是「主题」下的一个壳：第一段同主题页写「主题」；全部资料那一档归工作台
-      const underTopics = topic || filter === 'unclassified';
+        : { label: t('topBar.sources'), onClick: onOpenMaterials };
       const head: BreadcrumbItem[] = [
-        underTopics ? { label: t('topBar.topics'), onClick: onOpenTopicsHome } : { label: t('topBar.workspace'), onClick: onOpenWorkbenchHome },
+        topic ? { label: t('topBar.topics'), onClick: onOpenTopicsHome } : { label: t('topBar.workspace'), onClick: onOpenWorkbenchHome },
         middle,
       ];
       return showTitle ? [...head, { label: book?.title ?? t('topBar.reading') }] : head;
     }
-    return [{ label: t('topBar.allSources') }];
-  }, [t, scene, book?.title, from, hasTopics, index, showTitle, onOpenWorkbenchHome, onOpenTopicsHome, onOpenMaterials, onOpenTopic]);
+    return [{ label: t('topBar.sources') }];
+  }, [t, scene, book?.title, from, index, showTitle, onOpenWorkbenchHome, onOpenTopicsHome, onOpenMaterials, onOpenTopic]);
 
   const slotRef = useCallback((el: HTMLDivElement | null) => { setActionsSlot(el); }, [setActionsSlot]);
 

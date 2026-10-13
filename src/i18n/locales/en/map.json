@@ -94,7 +94,9 @@
     "addSources": "Add sources",
     "import": "Import",
     "newSummary": "New summary",
-    "emptyTopic": "Nothing here yet"
+    "emptyTopic": "Nothing here yet",
+    "currentTopic": "Current topic",
+    "detachToUnsorted": "Remove from topic (back to Unsorted)"
   },
   "layout": {
     "readFailed": "Couldn't read map positions. Try again. Existing positions won't be overwritten.",

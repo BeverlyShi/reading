@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Book } from '@/types/book';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
-import { filterBooks, matchesMaterialQuery, sortBooksByCreatedAt, sourceHost } from '../materialsFilter';
+import { filterBooks, matchesMaterialQuery, sortBooksByCreatedAt, sourceHost, UNCLASSIFIED } from '../materialsFilter';
 
 function book(id: string, format: Book['format'], createdAt: number, extra: Partial<Book> = {}): Book {
   return { id, filePath: `/${id}`, title: id.toUpperCase(), author: '', language: 'zh', format, createdAt, ...extra };
@@ -29,6 +29,16 @@ describe('materialsFilter', () => {
     expect(pick([], ['questions/读书.md', 'questions/写作.md'])).toEqual(['a', 'b']);
     expect(pick(['epub'], ['questions/写作.md'])).toEqual([]);
     expect(pick(['epub'], ['questions/读书.md'])).toEqual(['a']);
+  });
+
+  it('筛选：「未归类」是主题组里的一项，和真主题之间是或', () => {
+    const rows = [book('a', 'epub', 100), book('b', 'article', 200), book('c', 'epub', 300)];
+    const map = new Map([['a', ['questions/读书.md']]]);
+    const pick = (formats: string[], topics: string[]) => filterBooks(rows, { formats, topics }, map).map(row => row.id);
+
+    expect(pick([], [UNCLASSIFIED])).toEqual(['b', 'c']);
+    expect(pick([], [UNCLASSIFIED, 'questions/读书.md'])).toEqual(['a', 'b', 'c']);
+    expect(pick(['epub'], [UNCLASSIFIED])).toEqual(['c']);
   });
 
   it('归属口径：只看主题页头 book_ids，正文引用的书不算', () => {

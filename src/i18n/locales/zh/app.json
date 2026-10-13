@@ -14,8 +14,7 @@
   "topBar": {
     "topics": "主题",
     "workspace": "工作台",
-    "unsorted": "未归类",
-    "allSources": "全部资料",
+    "sources": "资料",
     "reading": "阅读",
     "exitFocus": "退出整屏阅读",
     "exitFocusTitle": "退出整屏阅读（Esc）",
