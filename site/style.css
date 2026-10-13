@@ -326,6 +326,7 @@ section { scroll-margin-top: 72px; }
   font-size: 15px;
 }
 .points li { display: flex; gap: 10px; color: var(--ink); }
+.points strong { font-weight: 600; }
 .points li::before {
   content: "";
   flex: none;
