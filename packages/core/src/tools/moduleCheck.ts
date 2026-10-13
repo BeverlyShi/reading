@@ -7,9 +7,11 @@
  *
  * 路径与导出靠 sucrase 的词法结果判（getFormattedTokens 是公开 API，表格第一列是每个 token 的行列），
  * 不用正则扫源码：字符串、注释、JSX 文本里的 `import(` 不能误报。
+ *
+ * sucrase 按需动态加载：app 启动时就会引入工具层（mcpBridgeService），静态引用会把它打进入口包。
  */
 
-import { getFormattedTokens, transform, type Options } from 'sucrase';
+import type { Options } from 'sucrase';
 
 import {
   MODULE_ALLOWED_IMPORTS,
@@ -57,6 +59,8 @@ interface Tok {
   column: number;
 }
 
+type Sucrase = typeof import('sucrase');
+
 /** 每行行首的字符偏移 */
 function lineStarts(code: string): number[] {
   const starts = [0];
@@ -68,7 +72,7 @@ function lineStarts(code: string): number[] {
  * sucrase 的词法结果 → token 列表。表格每行以「行:列-行:列 标签」开头；原文列可能带换行（模板串、
  * JSX 文本），断出来的残行不以行列开头、或位置倒退，一律跳过。token 原文按行列从源码里切。
  */
-function tokenize(code: string): Tok[] {
+function tokenize(code: string, getFormattedTokens: Sucrase['getFormattedTokens']): Tok[] {
   const starts = lineStarts(code);
   const offset = (line: number, column: number) => (starts[line - 1] ?? code.length) + column - 1;
   const tokens: Tok[] = [];
@@ -227,7 +231,8 @@ function importIssue(ref: ImportRef): ModuleCheckKind | null {
   return MODULE_ALLOWED_IMPORTS.includes(path) ? null : 'import-not-allowed';
 }
 
-function checkReact(source: string): ModuleCheckIssue[] {
+async function checkReact(source: string): Promise<ModuleCheckIssue[]> {
+  const { transform, getFormattedTokens } = await import('sucrase');
   try {
     transform(source, SUCRASE_OPTIONS);
   } catch (error) {
@@ -237,7 +242,7 @@ function checkReact(source: string): ModuleCheckIssue[] {
       .replace(/\s*\(\d+:\d+\)$/, '');
     return [{ kind: 'syntax', line: loc?.line, column: loc?.column, detail: message }];
   }
-  const { imports, exports } = scanTokens(tokenize(source));
+  const { imports, exports } = scanTokens(tokenize(source, getFormattedTokens));
   const issues: ModuleCheckIssue[] = [];
   for (const ref of imports) {
     const kind = importIssue(ref);
@@ -254,7 +259,7 @@ function checkReact(source: string): ModuleCheckIssue[] {
  * 源码检查：format 是 react 按 JSX/TSX 查，其余按 HTML 查。返回全部问题（HTML 只报第一处），
  * 没问题返回空数组。
  */
-export function checkModuleSource(format: string, source: string): ModuleCheckIssue[] {
+export async function checkModuleSource(format: string, source: string): Promise<ModuleCheckIssue[]> {
   const bytes = moduleByteLength(source);
   if (bytes > MODULE_SOURCE_LIMIT) return [{ kind: 'too-large', detail: String(bytes) }];
   if (format === 'react') return checkReact(source);

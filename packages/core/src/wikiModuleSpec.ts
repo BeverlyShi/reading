@@ -53,6 +53,15 @@ export const MODULE_STATE_LIMIT = 64 * 1024;
 /** texts 序列化后最多多少字节 */
 export const MODULE_TEXTS_LIMIT = 64 * 1024;
 
+/** 模块属性的全部键：多出来的键节点存不下（app 会把整块当原样代码保管） */
+export const MODULE_ATTR_KEYS: readonly string[] = ['version', 'title', 'html', 'format', 'code', 'state', 'texts', 'layout', 'width'];
+export const MODULE_FORMATS: readonly string[] = ['html', 'react'];
+export const MODULE_LAYOUTS: readonly string[] = ['block', 'left', 'right'];
+/** 模块标题最多几个字 */
+export const MODULE_TITLE_MAX = 120;
+export const MODULE_WIDTH_MIN = 25;
+export const MODULE_WIDTH_MAX = 100;
+
 /** 源码的 UTF-8 字节数 */
 export function moduleByteLength(text: string): number {
   return new TextEncoder().encode(text).byteLength;
@@ -151,4 +160,50 @@ export function checkModuleHtml(html: string): ModuleHtmlIssue | null {
     }
   }
   return null;
+}
+
+/** 只接受有限大小的纯 JSON 对象：不收循环结构、非有限数字、undefined / 函数、类实例 */
+export function isModuleJsonObject(value: unknown, limit = MODULE_STATE_LIMIT): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  try {
+    const json = JSON.stringify(value, (_key, item: unknown) => {
+      if (typeof item === 'number' && !Number.isFinite(item)) throw new Error('number');
+      if (['undefined', 'function', 'symbol', 'bigint'].includes(typeof item)) throw new Error('json');
+      if (item && typeof item === 'object' && !Array.isArray(item)
+        && Object.getPrototypeOf(item) !== Object.prototype && Object.getPrototypeOf(item) !== null) throw new Error('object');
+      return item;
+    });
+    return moduleByteLength(json) <= limit;
+  } catch { return false; }
+}
+
+/** texts：值全是字符串的 JSON 对象，不超上限 */
+export function isModuleTextsObject(value: unknown): value is Record<string, string> {
+  return isModuleJsonObject(value, MODULE_TEXTS_LIMIT) && Object.values(value).every(text => typeof text === 'string');
+}
+
+export type ModuleAttrField = 'version' | 'format' | 'code' | 'html' | 'title' | 'state' | 'texts' | 'layout' | 'width';
+
+/**
+ * 模块属性的取值校验：返回第一个不合法的字段，全部合法返回 null。缺省的字段不查（节点有默认值）。
+ * app 的 validateModuleAttrs 与 MCP 写入共用这一套。
+ */
+export function moduleAttrIssue(attrs: Record<string, unknown>): ModuleAttrField | null {
+  const tooLarge = (text: unknown) => typeof text !== 'string' || moduleByteLength(text) > MODULE_SOURCE_LIMIT;
+  if ((attrs.version ?? 1) !== 1) return 'version';
+  if (attrs.format !== undefined && (typeof attrs.format !== 'string' || !MODULE_FORMATS.includes(attrs.format))) return 'format';
+  if (attrs.code !== undefined && tooLarge(attrs.code)) return 'code';
+  if (attrs.html !== undefined && tooLarge(attrs.html)) return 'html';
+  if (attrs.title !== undefined && (typeof attrs.title !== 'string' || attrs.title.length > MODULE_TITLE_MAX)) return 'title';
+  if (attrs.state !== undefined && !isModuleJsonObject(attrs.state)) return 'state';
+  if (attrs.texts !== undefined && !isModuleTextsObject(attrs.texts)) return 'texts';
+  if (attrs.layout !== undefined && !MODULE_LAYOUTS.includes(String(attrs.layout))) return 'layout';
+  if (attrs.width !== undefined && (typeof attrs.width !== 'number' || !Number.isFinite(attrs.width)
+    || attrs.width < MODULE_WIDTH_MIN || attrs.width > MODULE_WIDTH_MAX)) return 'width';
+  return null;
+}
+
+/** 属性里 MODULE_ATTR_KEYS 以外的键 */
+export function unknownModuleAttrKeys(attrs: Record<string, unknown>): string[] {
+  return Object.keys(attrs).filter(key => !MODULE_ATTR_KEYS.includes(key));
 }

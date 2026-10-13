@@ -23,6 +23,18 @@
 
 import { normalizeLeadingTitle } from '../wikiMarkup.js';
 import { countModuleFenceOpens, findModuleFences, parseIndentedModuleFence, serializeModuleFence } from '../wikiModuleFence.js';
+import {
+  MODULE_ATTR_KEYS,
+  MODULE_SOURCE_LIMIT,
+  MODULE_STATE_LIMIT,
+  MODULE_TEXTS_LIMIT,
+  MODULE_TITLE_MAX,
+  MODULE_WIDTH_MAX,
+  MODULE_WIDTH_MIN,
+  moduleAttrIssue,
+  unknownModuleAttrKeys,
+  type ModuleAttrField,
+} from '../wikiModuleSpec.js';
 import { asString, asStringArray, requiredArg } from './args.js';
 import { bookShortId } from './browseTopics.js';
 import { matchByName } from './fuzzy.js';
@@ -273,18 +285,51 @@ function moduleTitleLabel(title: unknown, lang: McpUiLanguage): string {
 }
 
 /** 一个模块的当前源码过编译检查，不过就拒绝写入 */
-function checkModuleCode(format: unknown, source: unknown, label: string, lang: McpUiLanguage): void {
+async function checkModuleCode(format: unknown, source: unknown, label: string, lang: McpUiLanguage): Promise<void> {
   const fmt = format === 'react' ? 'react' : 'html';
-  const issues = checkModuleSource(fmt, typeof source === 'string' ? source : '');
+  const issues = await checkModuleSource(fmt, typeof source === 'string' ? source : '');
   if (issues.length > 0) throw new McpToolError(formatModuleIssues(label, issues, lang));
+}
+
+/** 属性不合法时说清是哪个字段、该怎么填 */
+const ATTR_RULES: Record<ModuleAttrField, { zh: string; en: string }> = {
+  version: { zh: 'version 只能是 1', en: 'version must be 1' },
+  format: { zh: 'format 只能是 react 或 html', en: 'format must be react or html' },
+  code: { zh: `源码（code）要是字符串，最多 ${MODULE_SOURCE_LIMIT / 1024}KB`, en: `the source (code) must be a string of at most ${MODULE_SOURCE_LIMIT / 1024}KB` },
+  html: { zh: `HTML 源码要是字符串，最多 ${MODULE_SOURCE_LIMIT / 1024}KB`, en: `the HTML source must be a string of at most ${MODULE_SOURCE_LIMIT / 1024}KB` },
+  title: { zh: `title 要是文字，最多 ${MODULE_TITLE_MAX} 个字`, en: `title must be text of at most ${MODULE_TITLE_MAX} characters` },
+  state: { zh: `state 要是 JSON 对象（不能有函数、undefined、非有限数字），序列化后最多 ${MODULE_STATE_LIMIT / 1024}KB；通常不用写`, en: `state must be a JSON object (no functions, undefined or non-finite numbers) of at most ${MODULE_STATE_LIMIT / 1024}KB; usually leave it out` },
+  texts: { zh: `texts 要是值全为字符串的 JSON 对象，最多 ${MODULE_TEXTS_LIMIT / 1024}KB；通常不用写`, en: `texts must be a JSON object of strings, at most ${MODULE_TEXTS_LIMIT / 1024}KB; usually leave it out` },
+  layout: { zh: 'layout 只能是 block / left / right', en: 'layout must be block / left / right' },
+  width: { zh: `width 是宽度百分比，要是 ${MODULE_WIDTH_MIN}–${MODULE_WIDTH_MAX} 之间的数字`, en: `width is a percentage and must be a number from ${MODULE_WIDTH_MIN} to ${MODULE_WIDTH_MAX}` },
+};
+
+/** 模块属性的取值校验（规则在 wikiModuleSpec，与 app 同一套）：多出的键、不合法的字段都拒绝 */
+function checkModuleAttrs(attrs: Record<string, unknown>, label: string, lang: McpUiLanguage): void {
+  const unknown = unknownModuleAttrKeys(attrs);
+  if (unknown.length > 0) {
+    throw new McpToolError(pick(lang, {
+      zh: `模块${label}的信息串里有认不得的字段：${unknown.join('、')}。只能用 ${MODULE_ATTR_KEYS.join(' / ')}，`
+        + '当前格式的源码写在代码块里、不进 JSON。',
+      en: `The info string of module${label ? ` ${label}` : ''} has unknown fields: ${unknown.join(', ')}. Only ${MODULE_ATTR_KEYS.join(' / ')} are allowed, `
+        + 'and the source for the current format goes in the code block, not the JSON.',
+    }));
+  }
+  const field = moduleAttrIssue(attrs);
+  if (!field) return;
+  throw new McpToolError(pick(lang, {
+    zh: `模块${label}的 ${field} 不合法：${ATTR_RULES[field].zh}。没有写入。`,
+    en: `Module${label ? ` ${label}` : ''} has an invalid ${field}: ${ATTR_RULES[field].en}. Nothing was written.`,
+  }));
 }
 
 /**
  * 这次新写进去的模块代码块必须结构完好：JSON 解析得了、闭围栏对得上。坏块写进去 app 里只能原样保管，
- * 用户看到的是一坨代码，所以直接拒。结构对了再过编译检查（语法、import 白名单、导出组件）。
+ * 用户看到的是一坨代码，所以直接拒。结构对了再查属性取值（同 app 的 validateModuleAttrs）、
+ * 过编译检查（语法、import 白名单、导出组件）。
  * 只查模型写的那段文字，页面里已有的模块（含占位还原的）不查。
  */
-function checkNewModules(text: string, lang: McpUiLanguage): void {
+async function checkNewModules(text: string, lang: McpUiLanguage): Promise<void> {
   const fences = findModuleFences(text);
   const parsed = fences.map(fence => ({ fence, attrs: parseIndentedModuleFence(fence.raw)?.attrs }));
   const bad = parsed.find(item => !item.attrs)?.fence;
@@ -303,8 +348,10 @@ function checkNewModules(text: string, lang: McpUiLanguage): void {
     }));
   }
   for (const { attrs } of parsed) {
+    const label = moduleTitleLabel(attrs!.title, lang);
+    checkModuleAttrs(attrs!, label, lang);
     const format = attrs!.format === 'react' ? 'react' : 'html';
-    checkModuleCode(format, format === 'react' ? attrs!.code : attrs!.html, moduleTitleLabel(attrs!.title, lang), lang);
+    await checkModuleCode(format, format === 'react' ? attrs!.code : attrs!.html, label, lang);
   }
 }
 
@@ -672,7 +719,7 @@ async function create(args: Record<string, unknown>, deps: McpToolDeps, lang: Mc
   const original = requiredArg(args, 'body', 'body', lang);
   checkNoFrontmatter(original, lang);
   rejectPlaceholders(original, 'create', lang);
-  checkNewModules(original, lang);
+  await checkNewModules(original, lang);
 
   const warnings: string[] = [];
   let input: Parameters<typeof add>[0];
@@ -795,7 +842,7 @@ async function edit(args: Record<string, unknown>, deps: McpToolDeps, lang: McpU
     );
   }
 
-  checkNewModules(newText, lang);
+  await checkNewModules(newText, lang);
   const at = folded.text.indexOf(oldText);
   const replaced = folded.text.slice(0, at) + newText + folded.text.slice(at + oldText.length);
   // 占位不见了 = 这次删掉了那个模块
@@ -828,7 +875,7 @@ async function append(args: Record<string, unknown>, deps: McpToolDeps, lang: Mc
   const body = requiredArg(args, 'body', 'body', lang);
   checkNoFrontmatter(body, lang);
   rejectPlaceholders(body, 'append', lang);
-  checkNewModules(body, lang);
+  await checkNewModules(body, lang);
   checkLinks(body, world.pages, lang, page.title);
 
   const current = await loadPage(page, deps, 'append', lang);
@@ -851,7 +898,7 @@ async function replace(args: Record<string, unknown>, deps: McpToolDeps, lang: M
   const page = await resolvePage(args, world, deps, lang);
   const body = requiredArg(args, 'body', 'body', lang);
   checkNoFrontmatter(body, lang);
-  checkNewModules(body, lang);
+  await checkNewModules(body, lang);
 
   const current = await loadPage(page, deps, 'replace', lang);
   // 新正文里的占位指向现有正文的模块；整页重写不许顺手丢模块，删模块只走 edit
@@ -992,17 +1039,12 @@ async function remove(args: Record<string, unknown>, deps: McpToolDeps, lang: Mc
 
 // ── edit_module ─────────────────────────────────────────────────────────────
 
-const MODULE_LAYOUTS = ['block', 'left', 'right'];
-const MODULE_FORMATS = ['react', 'html'];
-/** 模块标题最多几个字（同 app 的 validateModuleAttrs） */
-const MODULE_TITLE_MAX = 120;
-
 /** 布尔入参：true / "true" 都认 */
 const flag = (value: unknown) => value === true || value === 'true';
 
 /**
  * 只改一个模块：按 id 找到那一段围栏，合并属性后重新序列化，列表里的保留原缩进，页面其余字节不变。
- * state / texts 默认保留；code 或 format 变了要过编译检查。
+ * state / texts 默认保留；合并后的属性要合法，code 或 module_format 变了要过编译检查。
  */
 async function editModule(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
   const write = requireApp(deps.writeWikiPage, 'edit_module', lang);
@@ -1035,7 +1077,7 @@ async function editModule(args: Record<string, unknown>, deps: McpToolDeps, lang
   }
 
   const code = args.code;
-  const format = asString(args.format).trim().toLowerCase();
+  const format = asString(args.module_format ?? args.moduleFormat).trim().toLowerCase();
   const title = args.title;
   const layout = asString(args.layout).trim().toLowerCase();
   const width = args.width;
@@ -1043,61 +1085,33 @@ async function editModule(args: Record<string, unknown>, deps: McpToolDeps, lang
   const resetTexts = flag(args.reset_texts ?? args.resetTexts);
   if (code === undefined && !format && title === undefined && !layout && width === undefined && !resetState && !resetTexts) {
     throw new McpToolError(pick(lang, {
-      zh: 'edit_module 至少要改一样：code（新源码）、format、title、layout、width、reset_state、reset_texts。',
-      en: 'edit_module needs at least one change: code (new source), format, title, layout, width, reset_state or reset_texts.',
+      zh: 'edit_module 至少要改一样：code（新源码）、module_format、title、layout、width、reset_state、reset_texts。',
+      en: 'edit_module needs at least one change: code (new source), module_format, title, layout, width, reset_state or reset_texts.',
     }));
   }
 
-  const next = { ...attrs };
+  // 先合并，取值统一交给 checkModuleAttrs（与 app 同一套规则），报错说清是哪个字段
+  const next: Record<string, unknown> = { ...attrs };
   const changed: string[] = [];
   if (format) {
-    if (!MODULE_FORMATS.includes(format)) {
-      throw new McpToolError(pick(lang, {
-        zh: `format「${format}」不对，只能是 react 或 html。`,
-        en: `Invalid format "${format}": it must be react or html.`,
-      }));
-    }
     if (format !== attrs.format) changed.push(pick(lang, { zh: `格式改成 ${format}`, en: `format set to ${format}` }));
     next.format = format;
   }
   if (code !== undefined) {
-    if (typeof code !== 'string') {
-      throw new McpToolError(pick(lang, { zh: 'code 要传字符串（模块源码）。', en: 'code must be a string (the module source).' }));
-    }
     next[next.format === 'react' ? 'code' : 'html'] = code;
     changed.push(pick(lang, { zh: '源码', en: 'code' }));
   }
   if (title !== undefined) {
-    const text = typeof title === 'string' ? title.trim() : '';
-    if (!text || text.length > MODULE_TITLE_MAX) {
-      throw new McpToolError(pick(lang, {
-        zh: `模块标题要是 1–${MODULE_TITLE_MAX} 个字的文字。`,
-        en: `A module title must be text of 1–${MODULE_TITLE_MAX} characters.`,
-      }));
-    }
-    next.title = text;
-    changed.push(pick(lang, { zh: `标题改成「${text}」`, en: `title set to "${text}"` }));
+    next.title = typeof title === 'string' ? title.trim() : title;
+    changed.push(pick(lang, { zh: `标题改成「${String(next.title)}」`, en: `title set to "${String(next.title)}"` }));
   }
   if (layout) {
-    if (!MODULE_LAYOUTS.includes(layout)) {
-      throw new McpToolError(pick(lang, {
-        zh: `layout「${layout}」不对，只能是 block / left / right。`,
-        en: `Invalid layout "${layout}": it must be block / left / right.`,
-      }));
-    }
     next.layout = layout;
     changed.push(pick(lang, { zh: `排版改成 ${layout}`, en: `layout set to ${layout}` }));
   }
   if (width !== undefined) {
-    const value = typeof width === 'string' && width.trim() ? Number(width) : width;
-    if (typeof value !== 'number' || !Number.isFinite(value) || value < 25 || value > 100) {
-      throw new McpToolError(pick(lang, {
-        zh: 'width 是宽度百分比，要在 25–100 之间。',
-        en: 'width is a percentage and must be between 25 and 100.',
-      }));
-    }
-    next.width = value;
-    changed.push(pick(lang, { zh: `宽度改成 ${value}%`, en: `width set to ${value}%` }));
+    next.width = typeof width === 'string' && width.trim() ? Number(width) : width;
+    changed.push(pick(lang, { zh: `宽度改成 ${String(next.width)}%`, en: `width set to ${String(next.width)}%` }));
   }
   if (resetState) {
     next.state = {};
@@ -1110,8 +1124,9 @@ async function editModule(args: Record<string, unknown>, deps: McpToolDeps, lang
 
   if (changed.length === 0) changed.push(pick(lang, { zh: '属性没有变化', en: 'no attribute changed' }));
   const label = moduleTitleLabel(next.title, lang);
+  checkModuleAttrs(next, label, lang);
   if (code !== undefined || format) {
-    checkModuleCode(next.format, next.format === 'react' ? next.code : next.html, label, lang);
+    await checkModuleCode(next.format, next.format === 'react' ? next.code : next.html, label, lang);
   }
 
   const indent = /^ */.exec(fence.raw)![0];

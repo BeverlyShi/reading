@@ -4,7 +4,15 @@
  */
 import { Node, type MarkdownToken } from '@tiptap/react';
 import { matchModuleFence, parseModuleFence, serializeModuleFence } from '@reading/core/wikiModuleFence';
-import { MODULE_SOURCE_LIMIT, MODULE_STATE_LIMIT, MODULE_TEXTS_LIMIT } from '@reading/core/wikiModuleSpec';
+import {
+  MODULE_SOURCE_LIMIT,
+  MODULE_STATE_LIMIT,
+  isModuleJsonObject,
+  isModuleTextsObject,
+  moduleAttrIssue,
+  unknownModuleAttrKeys,
+  type ModuleAttrField,
+} from '@reading/core/wikiModuleSpec';
 import i18n from '@/i18n';
 
 export const MODULE_HTML_LIMIT = MODULE_SOURCE_LIMIT;
@@ -24,35 +32,31 @@ export interface InteractiveModuleAttrs {
   width: number;
 }
 
-/** 消息与磁盘都只接受有限大小的 JSON 对象，不接受循环结构或非 JSON 值。 */
+/** 消息与磁盘都只接受有限大小的 JSON 对象，不接受循环结构或非 JSON 值（规则在 core）。 */
 export function isModuleState(value: unknown, limit = MODULE_STATE_LIMIT): value is ModuleState {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  try {
-    const json = JSON.stringify(value, (_key, item: unknown) => {
-      if (typeof item === 'number' && !Number.isFinite(item)) throw new Error('number');
-      if (['undefined', 'function', 'symbol', 'bigint'].includes(typeof item)) throw new Error('json');
-      if (item && typeof item === 'object' && !Array.isArray(item)
-        && Object.getPrototypeOf(item) !== Object.prototype && Object.getPrototypeOf(item) !== null) throw new Error('object');
-      return item;
-    });
-    return new TextEncoder().encode(json).byteLength <= limit;
-  } catch { return false; }
+  return isModuleJsonObject(value, limit);
 }
 
 export function isModuleTexts(value: unknown): value is ModuleTexts {
-  return isModuleState(value, MODULE_TEXTS_LIMIT) && Object.values(value).every(text => typeof text === 'string');
+  return isModuleTextsObject(value);
 }
 
+/** 取值规则在 core（MCP 写入前也跑同一套），这里只把出问题的字段翻成界面文案 */
+const ATTR_ISSUE_TEXT = {
+  version: 'editor:module.invalid.version',
+  format: 'editor:module.invalid.format',
+  code: 'editor:module.codeTooLarge',
+  html: 'editor:module.invalid.html',
+  title: 'editor:module.invalid.title',
+  state: 'editor:module.invalid.state',
+  texts: 'editor:module.invalid.texts',
+  layout: 'editor:module.invalid.layout',
+  width: 'editor:module.invalid.width',
+} as const satisfies Record<ModuleAttrField, string>;
+
 export function validateModuleAttrs(attrs: Record<string, unknown>): void {
-  if ((attrs.version ?? 1) !== 1) throw new Error(i18n.t('editor:module.invalid.version'));
-  if (attrs.format !== undefined && (typeof attrs.format !== 'string' || !['html', 'react'].includes(attrs.format))) throw new Error(i18n.t('editor:module.invalid.format'));
-  if (attrs.code !== undefined && (typeof attrs.code !== 'string' || new TextEncoder().encode(attrs.code).byteLength > MODULE_HTML_LIMIT)) throw new Error(i18n.t('editor:module.codeTooLarge'));
-  if (attrs.html !== undefined && (typeof attrs.html !== 'string' || new TextEncoder().encode(attrs.html).byteLength > MODULE_HTML_LIMIT)) throw new Error(i18n.t('editor:module.invalid.html'));
-  if (attrs.title !== undefined && (typeof attrs.title !== 'string' || attrs.title.length > 120)) throw new Error(i18n.t('editor:module.invalid.title'));
-  if (attrs.state !== undefined && !isModuleState(attrs.state)) throw new Error(i18n.t('editor:module.invalid.state'));
-  if (attrs.texts !== undefined && !isModuleTexts(attrs.texts)) throw new Error(i18n.t('editor:module.invalid.texts'));
-  if (attrs.layout !== undefined && !['block', 'left', 'right'].includes(String(attrs.layout))) throw new Error(i18n.t('editor:module.invalid.layout'));
-  if (attrs.width !== undefined && (typeof attrs.width !== 'number' || !Number.isFinite(attrs.width) || attrs.width < 25 || attrs.width > 100)) throw new Error(i18n.t('editor:module.invalid.width'));
+  const field = moduleAttrIssue(attrs);
+  if (field) throw new Error(i18n.t(ATTR_ISSUE_TEXT[field]));
 }
 
 export const InteractiveModule = Node.create({
@@ -115,12 +119,10 @@ export const InteractiveModule = Node.create({
   renderMarkdown: node => serializeModuleFence(node.attrs ?? {}),
 });
 
-const MODULE_ATTR_KEYS = new Set(['version', 'title', 'html', 'format', 'code', 'state', 'texts', 'layout', 'width']);
-
 /** 围栏块 → 合法的节点属性；结构、JSON 或属性不合法都返回 null。多出的未知键也算不合法（节点存不下，会悄悄丢掉） */
 function parseModuleAttrs(block: string): Record<string, unknown> | null {
   const parsed = parseModuleFence(block);
-  if (!parsed || Object.keys(parsed.attrs).some(key => !MODULE_ATTR_KEYS.has(key))) return null;
+  if (!parsed || unknownModuleAttrKeys(parsed.attrs).length > 0) return null;
   try {
     validateModuleAttrs(parsed.attrs);
   } catch {

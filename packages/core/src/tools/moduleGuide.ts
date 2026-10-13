@@ -146,7 +146,7 @@ ${fence(GUIDE_CHECKLIST_EXAMPLE)}
 
 ## Reading and changing modules
 - browse_topics(page) shows each module as a placeholder line \`[reading-module m1: …]\`; browse_topics(page, module="m1") returns its full code, state and texts.
-- To change one module use edit_page(action="edit_module", page, module="m1", code / format / title / layout / width). state and texts are kept; if you changed EditableText ids or the state shape, pass reset_texts / reset_state.`;
+- To change one module use edit_page(action="edit_module", page, module="m1", code / module_format / title / layout / width). state and texts are kept; if you changed EditableText ids or the state shape, pass reset_texts / reset_state.`;
   }
   return `# 自定义模块写作规范
 
@@ -188,5 +188,5 @@ ${fence(GUIDE_CHECKLIST_EXAMPLE)}
 
 ## 读和改已有模块
 - browse_topics(page) 里每个模块是一行占位 \`[reading-module m1: …]\`；browse_topics(page, module="m1") 返回它的完整源码、state、texts。
-- 只改一个模块用 edit_page(action="edit_module", page, module="m1", code / format / title / layout / width)。state 和 texts 默认保留；改了 EditableText 的 id 或状态结构，传 reset_texts / reset_state。`;
+- 只改一个模块用 edit_page(action="edit_module", page, module="m1", code / module_format / title / layout / width)。state 和 texts 默认保留；改了 EditableText 的 id 或状态结构，传 reset_texts / reset_state。`;
 }

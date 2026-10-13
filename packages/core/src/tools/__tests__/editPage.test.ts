@@ -761,6 +761,33 @@ describe('自定义模块：写入前编译检查与 edit_module', () => {
     expect(writeWikiPage).toHaveBeenCalledTimes(1);
   });
 
+  it('新写的模块属性不合法 → 拒绝并说清是哪个字段（多出的键、width、layout、title、version、state、texts）', async () => {
+    const { deps: d, writeWikiPage } = withModules();
+    const fence = (json: string) => `\`\`\`reading-module ${json}\nexport default () => null\n\`\`\``;
+    const cases: Array<[string, RegExp]> = [
+      ['{"version":1,"title":"x","format":"react","layout":"block","width":10}', /width 不合法[\s\S]*25–100/],
+      ['{"version":1,"title":"x","format":"react","layout":"center","width":100}', /layout 不合法/],
+      [`{"version":1,"title":"${'长'.repeat(121)}","format":"react"}`, /title 不合法[\s\S]*120/],
+      ['{"version":2,"title":"x","format":"react"}', /version 不合法/],
+      ['{"version":1,"title":"x","format":"react","state":[1]}', /state 不合法/],
+      ['{"version":1,"title":"x","format":"react","texts":{"a":1}}', /texts 不合法/],
+      ['{"version":1,"title":"x","format":"react","color":"red"}', /认不得的字段：color/],
+    ];
+    for (const [json, error] of cases) {
+      await expect(editPage({ action: 'append', page: 'Anthropic', body: fence(json) }, d)).rejects.toThrow(error);
+    }
+    expect(writeWikiPage).not.toHaveBeenCalled();
+  });
+
+  it('edit_module 合并后的属性也查：标题过长拒绝', async () => {
+    const { deps: d, writeWikiPage } = withModules();
+    await expect(editPage({ action: 'edit_module', page: 'Anthropic', module: 'm1', title: 'x'.repeat(121) }, d))
+      .rejects.toThrow(/title 不合法/);
+    await expect(editPage({ action: 'edit_module', page: 'Anthropic', module: 'm1', module_format: 'vue' }, d))
+      .rejects.toThrow(/format 不合法/);
+    expect(writeWikiPage).not.toHaveBeenCalled();
+  });
+
   it('edit_module 换代码：只重写这一个围栏（列表里保留缩进），state / texts 保留，回执提醒 reset', async () => {
     const { deps: d, writeWikiPage } = withModules();
     const result = await editPage({ action: 'edit_module', page: 'Anthropic', module: 'm2', code: NEW_CODE }, d) as Receipt;
@@ -787,7 +814,7 @@ describe('自定义模块：写入前编译检查与 edit_module', () => {
     const { deps: d, writeWikiPage } = withModules();
     await expect(editPage({ action: 'edit_module', page: 'Anthropic', module: 'm1', code: 'export default function A() { return <div> }' }, d))
       .rejects.toThrow(/没通过编译检查[\s\S]*语法错误/);
-    await expect(editPage({ action: 'edit_module', page: 'Anthropic', module: 'm1', format: 'html' }, d))
+    await expect(editPage({ action: 'edit_module', page: 'Anthropic', module: 'm1', module_format: 'html' }, d))
       .resolves.toBeTruthy();
     expect(writeWikiPage).toHaveBeenCalledTimes(1);
   });

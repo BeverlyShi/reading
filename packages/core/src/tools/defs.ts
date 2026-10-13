@@ -411,7 +411,7 @@ export const TOOLS: McpToolDef[] = [
 - **\`replace\`** = 整页重写正文。**只在「这页的内容被新素材整体推翻」时用**；不许拿它顺手重排、重写没有变化的段落，那会在 app 里制造满屏无意义的审查批注。调用之前先告诉用户这会整页覆盖。
 - **\`set_meta\`** = 只改页头不碰正文：关系数组、挂哪几份原文（\`books\`）、主题总结归属哪个主题（\`topic\`）。**主题总结只能属于一个主题**：\`topic\` 或 \`relations.parent\` 只给一个主题名，给多个或清空都会被拒绝。
 - **\`delete\`** = 删掉这一张页。**先跟用户确认再调。** 只删这一张、不级联，别的页里指向它的链接会变悬空，返回里会列出受影响的页面。
-- **\`edit_module\`** = 只改一个自定义模块：传 \`page\`、\`module\`（占位里的 id，如 \`m1\`），以及要改的 \`code\` / \`format\` / \`title\` / \`layout\` / \`width\`；页面其余部分不动，用户改过的文字与状态默认保留（\`reset_texts\` / \`reset_state\` 清空）。
+- **\`edit_module\`** = 只改一个自定义模块：传 \`page\`、\`module\`（占位里的 id，如 \`m1\`），以及要改的 \`code\` / \`module_format\` / \`title\` / \`layout\` / \`width\`；页面其余部分不动，用户改过的文字与状态默认保留（\`reset_texts\` / \`reset_state\` 清空）。
 
 **硬规矩**（违反会被拒绝写盘，返回里说清下一步）
 
@@ -492,7 +492,7 @@ export const TOOLS: McpToolDef[] = [
           type: 'string',
           description: 'edit_module 用，可选：模块的新源码（当前格式的，react 是 JSX/TSX，html 是 HTML），整段替换',
         },
-        format: {
+        module_format: {
           type: 'string',
           enum: ['react', 'html'],
           description: 'edit_module 用，可选：改模块格式',
@@ -943,7 +943,7 @@ Four kinds of page can be written: **Topic summaries** (under a Topic), **source
 - **\`replace\`** = rewrite the whole body. **Only when the page's content has been overturned as a whole by new material**; never use it to reorder or rewrite unchanged paragraphs in passing — that floods the app with meaningless review annotations. Before calling, tell the user this will overwrite the whole page.
 - **\`set_meta\`** = change only the frontmatter, not the body: relation arrays, which Sources it is attached to (\`books\`), which Topic a Topic summary belongs to (\`topic\`). **A Topic summary can belong to only one Topic**: \`topic\` or \`relations.parent\` takes exactly one Topic name; several or none are rejected.
 - **\`delete\`** = delete this page. **Confirm with the user before calling.** Only this page is deleted, nothing cascades; links to it from other pages become dangling, and the result lists the affected pages.
-- **\`edit_module\`** = change one custom module only: pass \`page\`, \`module\` (the placeholder id, e.g. \`m1\`) and whichever of \`code\` / \`format\` / \`title\` / \`layout\` / \`width\` changes; the rest of the page is untouched, and the user's edited text and state are kept by default (\`reset_texts\` / \`reset_state\` clear them).
+- **\`edit_module\`** = change one custom module only: pass \`page\`, \`module\` (the placeholder id, e.g. \`m1\`) and whichever of \`code\` / \`module_format\` / \`title\` / \`layout\` / \`width\` changes; the rest of the page is untouched, and the user's edited text and state are kept by default (\`reset_texts\` / \`reset_state\` clear them).
 
 **Hard rules** (breaking them means nothing is written; the result says what to do next)
 
@@ -1024,7 +1024,7 @@ Four kinds of page can be written: **Topic summaries** (under a Topic), **source
           type: 'string',
           description: 'For edit_module, optional: the module\'s new source in its current format (JSX/TSX for react, HTML for html), replacing it whole',
         },
-        format: {
+        module_format: {
           type: 'string',
           enum: ['react', 'html'],
           description: 'For edit_module, optional: change the module format',

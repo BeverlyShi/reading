@@ -13,7 +13,7 @@ describe('模块运行时与 core 规范对齐', () => {
     expect([...SANDBOX_MODULE_NAMES].sort()).toEqual([...MODULE_ALLOWED_IMPORTS].sort());
   });
 
-  it('ReUI Timeline 原例过编译检查', () => {
-    expect(checkModuleSource('react', TIMELINE_MODULE_CODE)).toEqual([]);
+  it('ReUI Timeline 原例过编译检查', async () => {
+    expect(await checkModuleSource('react', TIMELINE_MODULE_CODE)).toEqual([]);
   });
 });

@@ -80,10 +80,8 @@ describe('MCP 工具定义', () => {
     }
     for (const item of TOOLS) {
       const format = item.inputSchema.properties.format;
-      // edit_page 的 format 是 edit_module 的模块格式（与围栏 JSON 的 format 字段同名），不是详略档
-      if (format && item.name !== 'edit_page') expect(format.enum).toEqual(['concise', 'detailed']);
+      if (format) expect(format.enum).toEqual(['concise', 'detailed']);
     }
-    expect(tool('edit_page').inputSchema.properties.format.enum).toEqual(['react', 'html']);
   });
 
   it('browse_topics 的 status 只筛第 1 档的三种状态，description 里也写明了', () => {
