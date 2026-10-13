@@ -88,14 +88,16 @@ export function InteractiveModuleView({ node, editor, selected, updateAttributes
     );
   }
 
-  // 平时只有模块本身；悬停、选中或正在改文字时右上角浮出工具条（盖在模块上，不挤动正文）
+  // 平时只有模块本身；悬停、选中或正在改文字时上沿外浮出工具条（不挤动正文）
   const pinned = selected || textEditing;
   return (
     <NodeViewWrapper contentEditable={false}
       className={`group not-prose relative rounded-xl ${pinned ? 'ring-2 ring-primary/20' : editable ? 'hover:ring-1 hover:ring-border' : ''}`}>
       {editable && (
+        // 浮在模块上沿之外；用下内边距而不是外边距留缝，鼠标从模块移上去途中不会断开悬停
+        <div className={`absolute bottom-full z-10 pb-1.5 transition-opacity ${attrs.layout === 'right' ? 'right-0' : 'left-0'} ${pinned ? 'opacity-100' : 'pointer-events-none opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100'}`}>
         <div role="toolbar" aria-label={t('module.toolbar')}
-          className={`absolute right-2 top-2 z-10 flex items-center gap-0.5 rounded-lg border border-border bg-background p-1 shadow-lg transition-opacity ${pinned ? 'opacity-100' : 'pointer-events-none opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100'}`}>
+          className="flex items-center gap-0.5 whitespace-nowrap rounded-lg border border-border bg-background p-1 shadow-lg">
           <span data-drag-handle className="flex cursor-grab items-center px-0.5 text-muted-foreground" title={t('module.drag')}><GripVertical className="size-3.5" /></span>
           <span className="mx-0.5 h-4 w-px bg-border" />
           {LAYOUTS.map(({ value, icon: Icon, label }) => (
@@ -118,6 +120,7 @@ export function InteractiveModuleView({ node, editor, selected, updateAttributes
           <Button variant="ghost" size="icon-xs" aria-label={t('module.editCode')} title={t('module.editCode')} className="text-muted-foreground"
             onClick={() => { setTextEditing(false); setEditing(true); setError(''); }}><Code2 /></Button>
           <Button variant="ghost" size="icon-xs" aria-label={t('module.delete')} title={t('module.delete')} className="text-muted-foreground" onClick={deleteNode}><Trash2 /></Button>
+        </div>
         </div>
       )}
       {source
