@@ -40,6 +40,13 @@
     items.forEach(function (el) { io.observe(el); });
   }
 
+  // 语言切换：点了就记住选择，之后不再按浏览器语言自动分流
+  document.querySelectorAll('[data-lang]').forEach(function (a) {
+    a.addEventListener('click', function () {
+      try { localStorage.setItem('rw.lang', a.getAttribute('data-lang')); } catch (e) {}
+    });
+  });
+
   // 滚动联动目录（指南页 .toc、首页功能区 .feature-nav）：读到哪一节就高亮哪一项
   function scrollspy(selector) {
     var links = document.querySelectorAll(selector);

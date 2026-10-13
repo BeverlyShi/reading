@@ -3,8 +3,21 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script>
+    // 按浏览器语言分流：非中文浏览器且没手动选过语言 → 去英文版（选过就以选择为准）
+    (function () {
+      var pref = null;
+      try { pref = localStorage.getItem('rw.lang'); } catch (e) {}
+      var lang = (navigator.languages && navigator.languages[0]) || navigator.language || '';
+      var want = pref || (/^zh\b/i.test(lang) ? 'zh' : 'en');
+      if (want === 'en') location.replace('en/' + location.pathname.split('/').pop() + location.search + location.hash);
+    })();
+  </script>
   <title>使用指南 · 深读</title>
   <meta name="description" content="深读从下载到用顺手：安装、填 API key、装浏览器插件、接进 Claude 桌面版。">
+  <link rel="alternate" hreflang="zh" href="https://readingwiki.com/guide.html">
+  <link rel="alternate" hreflang="en" href="https://readingwiki.com/en/guide.html">
+  <link rel="alternate" hreflang="x-default" href="https://readingwiki.com/en/guide.html">
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="深读">
   <meta property="og:title" content="深读使用指南">
@@ -29,6 +42,7 @@
       <nav class="nav-links" aria-label="主导航">
         <a href="./#features">功能</a>
         <a href="guide.html" aria-current="page">使用指南</a>
+        <span class="lang-switch"><a href="guide.html" data-lang="zh" aria-current="true">中</a><a href="en/guide.html" data-lang="en" hreflang="en" lang="en">EN</a></span>
         <a class="nav-cta" href="./#download">下载</a>
       </nav>
     </div>
@@ -65,7 +79,7 @@
 
         <h3>macOS</h3>
         <ol class="steps">
-          <li>打开下载的 <code>.dmg</code>，把「深读」拖进「应用程序」文件夹。</li>
+          <li>打开下载的 <code>.dmg</code>，把 ReadingWiki（深读）拖进「应用程序」文件夹。</li>
           <li>第一次打开时，如果提示「无法验证开发者」或「已损坏」：打开 <span class="ui">系统设置 → 隐私与安全性</span>，在页面底部点 <span class="ui">仍要打开</span>。</li>
           <li>还是打不开的话，在「终端」里执行 <code>xattr -cr /Applications/ReadingWiki.app</code>，再打开一次。</li>
         </ol>

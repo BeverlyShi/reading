@@ -3,8 +3,21 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script>
+    // 按浏览器语言分流：非中文浏览器且没手动选过语言 → 去英文版（选过就以选择为准）
+    (function () {
+      var pref = null;
+      try { pref = localStorage.getItem('rw.lang'); } catch (e) {}
+      var lang = (navigator.languages && navigator.languages[0]) || navigator.language || '';
+      var want = pref || (/^zh\b/i.test(lang) ? 'zh' : 'en');
+      if (want === 'en') location.replace('en/' + location.pathname.split('/').pop() + location.search + location.hash);
+    })();
+  </script>
   <title>深读 · 从问题出发，回到问题。</title>
   <meta name="description" content="从问题出发，回到问题。深读是一个以问题为中心的学习桌面应用：带着问题去读，用读到的内容回答问题、引出新问题，阅读、内化、输出走完一个完整的学习循环。免费下载，无需注册。">
+  <link rel="alternate" hreflang="zh" href="https://readingwiki.com/">
+  <link rel="alternate" hreflang="en" href="https://readingwiki.com/en/">
+  <link rel="alternate" hreflang="x-default" href="https://readingwiki.com/en/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="深读">
   <meta property="og:title" content="深读">
@@ -33,6 +46,7 @@
       <nav class="nav-links" aria-label="主导航">
         <a href="#features">功能</a>
         <a href="guide.html">使用指南</a>
+        <span class="lang-switch"><a href="./" data-lang="zh" aria-current="true">中</a><a href="en/" data-lang="en" hreflang="en" lang="en">EN</a></span>
         <a class="nav-cta" href="#download">下载</a>
       </nav>
     </div>

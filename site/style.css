@@ -94,6 +94,21 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .nav-links a:hover,
 .nav-links a[aria-current="page"] { color: var(--ink); }
 
+/* 语言切换：中 / EN，当前语言加深 */
+.lang-switch {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  font-size: 12px;
+}
+.lang-switch a {
+  padding: 3px 8px;
+  border-radius: 6px;
+  color: var(--ink-3);
+}
+.lang-switch a[aria-current] { background: var(--paper-2); color: var(--ink); }
+
 .nav-cta {
   padding: 7px 14px;
   border-radius: 8px;
@@ -585,7 +600,7 @@ code {
 }
 
 @media (max-width: 640px) {
-  .nav-links a:not(.nav-cta) { display: none; }
+  .nav-links > a:not(.nav-cta) { display: none; }
   .hero { padding-top: 40px; }
   .hero h1 { font-size: 28px; }
   .hero-tagline { font-size: 17px; }
