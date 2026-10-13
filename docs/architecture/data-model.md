@@ -89,7 +89,7 @@
 
 该关联不使用 SQLite 的旧 `topics` 分组，也不新增或修改数据库迁移。组件/导航接线见 [状态与导航](state-navigation.md) 和 [实施方案](../实施-主题学习工作台-20260908.md)。
 
-主题支持 `interactiveModule` 原子块：`version: 1`、`title`、`format: html/react`（旧节点默认 html）、自包含 `html` 或 JSX/TSX `code`、JSON 对象 `state`、独立文字字典 `texts`（最多 64 KB，旧节点默认空对象）、`layout: block/left/right`、百分比 `width: 25–100`。属性随原生文档保存，未新增数据库表；schema 和属性值在 `topicDocument.ts` 校验。Markdown 投影只包含模块标题，源码与交互状态不进入正文索引。接入规范见 [主题交互容器](../实施-主题交互容器-20260908.md)。
+主题支持 `interactiveModule` 原子块：`version: 1`、`title`、`format: html/react`（旧节点默认 html）、自包含 `html` 或 JSX/TSX `code`、JSON 对象 `state`、独立文字字典 `texts`（最多 64 KB，旧节点默认空对象）、`layout: block/left/right`、百分比 `width: 25–100`。属性随原生文档保存，未新增数据库表；schema 和属性值在 `topicDocument.ts` 校验。Markdown 文档（总结、研究笔记、概念、实体等）里模块存成 `reading-module` 围栏块：信息串是除当前源码外的属性 JSON（键顺序固定，反引号写成 `\u0060`），块体是当前格式源码原样，无损往返；格式实现在 `packages/core/src/wikiModuleFence.ts`，坏块在编辑器里原样保管。接入规范见 [主题交互容器](../实施-主题交互容器-20260908.md)。
 
 ### 待办文件（2026-10-06，工作台首页）
 

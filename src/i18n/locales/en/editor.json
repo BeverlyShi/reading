@@ -168,7 +168,6 @@
     "columnDeleted": "Column deleted"
   },
   "editor": {
-    "modulePasteBlocked": "Interactive modules only work in topics. Paste into a topic's body instead.",
     "citationWriteBackFailed": "Couldn't save the citation back to the source page",
     "pastedWithBookCitation": "Pasted with a source citation",
     "pastedWithCitation": "Pasted with a citation",

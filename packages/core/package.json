@@ -20,6 +20,7 @@
     "./paths": "./src/paths.ts",
     "./refs": "./src/refs.ts",
     "./wikiMarkup": "./src/wikiMarkup.ts",
+    "./wikiModuleFence": "./src/wikiModuleFence.ts",
     "./tools": "./src/tools/index.ts",
     "./tools/*": "./src/tools/*.ts",
     "./node": "./src/node/index.ts"

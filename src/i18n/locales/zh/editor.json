@@ -168,7 +168,6 @@
     "columnDeleted": "已删除列"
   },
   "editor": {
-    "modulePasteBlocked": "交互模块仅支持学习主题，请粘贴到主题正文",
     "citationWriteBackFailed": "出处未能写回来源页",
     "pastedWithBookCitation": "已带原文出处",
     "pastedWithCitation": "已带出处",

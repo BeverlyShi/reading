@@ -1,5 +1,9 @@
-/** 原生主题交互模块的存储契约；运行代码不进入 Markdown 索引。 */
-import { Node } from '@tiptap/react';
+/**
+ * 交互模块的存储契约。原生主题 JSON 里是节点属性；Markdown 页面里是 `reading-module` 围栏块
+ * （写法见 @reading/core/wikiModuleFence），两边都无损。
+ */
+import { Node, type MarkdownToken } from '@tiptap/react';
+import { matchModuleFence, parseModuleFence, serializeModuleFence } from '@reading/core/wikiModuleFence';
 import i18n from '@/i18n';
 
 export const MODULE_HTML_LIMIT = 512 * 1024;
@@ -83,11 +87,47 @@ export const InteractiveModule = Node.create({
   renderHTML({ node }) {
     return ['div', { 'data-interactive-module': JSON.stringify(node.attrs) }, String(node.attrs.title)];
   },
-  renderMarkdown(node) {
-    // i18n-exception: 序列化进 markdown 索引文本的固定前缀（落盘数据）
-    return `交互模块：${String(node.attrs?.title ?? '交互模块').replace(/[\r\n\[\]<>]/g, ' ')}`;
+  markdownTokenizer: {
+    name: 'interactiveModule',
+    level: 'block',
+    start: (src: string) => {
+      const m = /^`{3,}reading-module/m.exec(src);
+      return m ? m.index : -1;
+    },
+    // 坏块（JSON 坏了、属性不合法）也整段认领：交给普通代码块会丢信息串，见 parseMarkdown
+    tokenize: (src: string) => {
+      const text = matchModuleFence(src);
+      if (!text) return;
+      // raw 要连上块尾的换行，marked 靠它推进游标（同 MathBlock）
+      const tail = /^[ \t]*\n?/.exec(src.slice(text.length))?.[0] ?? '';
+      return { type: 'interactiveModule', raw: text + tail, text };
+    },
   },
+  parseMarkdown: (token: MarkdownToken) => {
+    const text = token.text ?? '';
+    const attrs = parseModuleAttrs(text);
+    // 认不出的块原样保管，保存时逐字吐回
+    return attrs
+      ? { type: 'interactiveModule', attrs }
+      : { type: 'wikiRawBlock', content: [{ type: 'text', text }] };
+  },
+  renderMarkdown: node => serializeModuleFence(node.attrs ?? {}),
 });
+
+const MODULE_ATTR_KEYS = new Set(['version', 'title', 'html', 'format', 'code', 'state', 'texts', 'layout', 'width']);
+
+/** 围栏块 → 合法的节点属性；结构、JSON 或属性不合法都返回 null。多出的未知键也算不合法（节点存不下，会悄悄丢掉） */
+function parseModuleAttrs(block: string): Record<string, unknown> | null {
+  const parsed = parseModuleFence(block);
+  if (!parsed || Object.keys(parsed.attrs).some(key => !MODULE_ATTR_KEYS.has(key))) return null;
+  try {
+    validateModuleAttrs(parsed.attrs);
+  } catch {
+    return null;
+  }
+  // 序列化时省掉的空值补回来，解析结果与编辑器里的节点属性同形
+  return { html: '', code: '', state: {}, texts: {}, ...parsed.attrs };
+}
 
 // 示例模块代码：填入后写进用户文档，属用户内容
 const COUNTER_MODULE_BODY = [

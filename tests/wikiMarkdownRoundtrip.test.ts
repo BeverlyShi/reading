@@ -15,6 +15,7 @@ import {
   roundtripMarkdown,
   wikiMarkdownExtensions,
 } from '@/services/wiki/markdownRoundtrip';
+import { serializeModuleFence } from '@reading/core/wikiModuleFence';
 
 /** 原文进、原文出 */
 function keepsBytes(src: string) {
@@ -540,5 +541,107 @@ describe('名字里带方括号的 wiki 链接', () => {
     keepsBytes(src);
     const link = markdownToDoc(src).content?.[0]?.content?.find(node => node.type === 'wikiLink');
     expect(link?.attrs).toMatchObject({ raw, target: `sources/${title}.md`, alias: title });
+  });
+});
+
+// ── 自定义模块 ────────────────────────────────────────────────────────────
+// 模块在 Markdown 里是 `reading-module` 围栏块（写法见 @reading/core/wikiModuleFence）：
+// 信息串是属性 JSON，块体是当前格式的源码原样。总结、研究笔记这些 Markdown 页面因此能存模块。
+
+describe('自定义模块（reading-module 围栏）', () => {
+  const ATTRS = {
+    version: 1,
+    title: '时间线',
+    html: '<p>切换前的 ```html``` 版本</p>',
+    format: 'react',
+    code: 'export function Pattern() {\n\tconst md = `\n```js\n1\n```\n`;\n  \n\n  return <b>{md}</b>;\n}\n',
+    state: { step: 2, notes: ['`a`', null], nested: { done: true } },
+    texts: { hint: '按 ` 键继续', empty: '' },
+    layout: 'left',
+    width: 60,
+  };
+  const fence = (patch: Record<string, unknown> = {}) => serializeModuleFence({ ...ATTRS, ...patch });
+  const modulesOf = (doc: JSONContent): JSONContent[] => {
+    const out: JSONContent[] = [];
+    const walk = (node: JSONContent) => {
+      if (node.type === 'interactiveModule') out.push(node);
+      (node.content ?? []).forEach(walk);
+    };
+    walk(doc);
+    return out;
+  };
+
+  it('reading-module 围栏解析成 interactiveModule 节点，不是代码块', () => {
+    // 源码里带别的扩展会认的行（公式、容器块），整块仍归模块
+    const md = fence({ code: '$$\nx\n$$\n:::card\n内容\n:::' });
+    expect(nodeTypes(markdownToDoc(md))).toEqual(['doc', 'interactiveModule']);
+    expect(nodeTypes(markdownToDoc('```js\nconst a = 1;\n```'))).toContain('codeBlock');
+  });
+
+  it('Markdown → 文档 → Markdown 字节不变：前后有段落、两个模块相邻', () => {
+    keepsBytes(`前一段\n\n${fence()}\n\n后一段`);
+    keepsBytes(`${fence()}\n\n${fence({ format: 'html', title: '第二个' })}`);
+    keepsBytes(fence({ code: '', html: '' }));
+    keepsBytes(`## 标题\n\n${fence({ state: {}, texts: {} })}\n\n- 列表`);
+  });
+
+  it('文档 → Markdown → 文档：源码、状态、文字、布局、宽度、两份源码都在', () => {
+    const doc = { type: 'doc', content: [
+      { type: 'paragraph', content: [{ type: 'text', text: '前文' }] },
+      { type: 'interactiveModule', attrs: ATTRS },
+      { type: 'interactiveModule', attrs: { ...ATTRS, format: 'html', code: '' } },
+    ] };
+    const back = modulesOf(markdownToDoc(docToMarkdown(doc)));
+    expect(back.map(node => node.attrs)).toEqual([ATTRS, { ...ATTRS, format: 'html', code: '' }]);
+  });
+
+  it('装进编辑器再取出来：属性与原文都不变', () => {
+    const md = `前文\n\n${fence()}`;
+    const editor = new Editor({ extensions: wikiMarkdownExtensions, content: markdownToDoc(md) });
+    try {
+      expect(modulesOf(editor.getJSON())[0].attrs).toEqual(ATTRS);
+      expect(docToMarkdown(editor.getJSON())).toBe(md);
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it('列表项与引用块里的模块也能往返', () => {
+    // 嵌套时制表符开头的行与只含空白的行会被列表/引用块的缩进处理吃掉，这里用不含它们的源码
+    const code = 'export function Pattern() {\n\n  return <b>```x```</b>;\n}';
+    const block = fence({ code });
+    const inList = `- 项\n${block.split('\n').map(line => (line ? `  ${line}` : line)).join('\n')}\n- 乙`;
+    keepsBytes(inList);
+    expect(modulesOf(markdownToDoc(inList))[0].attrs).toEqual({ ...ATTRS, code });
+    const inQuote = `> 引\n>\n${block.split('\n').map(line => (line ? `> ${line}` : '>')).join('\n')}`;
+    keepsBytes(inQuote);
+    expect(modulesOf(markdownToDoc(inQuote))[0].attrs).toEqual({ ...ATTRS, code });
+  });
+
+  it.each([
+    ['JSON 坏了', '```reading-module {"version":1,\nexport default 1;\n```'],
+    ['属性不合法', '```reading-module {"version":1,"title":"t","format":"react","layout":"left","width":500}\nexport default 1;\n```'],
+    ['版本不认识', '```reading-module {"version":2,"format":"react"}\nx\n```'],
+    ['有未知键', '```reading-module {"version":1,"format":"react","extra":1}\nx\n```'],
+  ])('坏块（%s）原样保管，不变成代码块', (_name, md) => {
+    expect(nodeTypes(markdownToDoc(md))).toEqual(['doc', 'wikiRawBlock', 'text']);
+    keepsBytes(`前文\n\n${md}\n\n后文`);
+  });
+
+  it('粗测：400KB 源码的模块整篇序列化耗时', () => {
+    const code = Array.from({ length: 8000 }, (_, i) => `  const value${i} = compute(${i}, "padding-text-for-size");`).join('\n');
+    expect(code.length).toBeGreaterThan(400 * 1024);
+    const doc = { type: 'doc', content: [
+      { type: 'paragraph', content: [{ type: 'text', text: '前文' }] },
+      { type: 'interactiveModule', attrs: { ...ATTRS, code } },
+      { type: 'paragraph', content: [{ type: 'text', text: '后文' }] },
+    ] };
+    docToMarkdown(doc);
+    const runs = 10;
+    const started = performance.now();
+    for (let i = 0; i < runs; i += 1) docToMarkdown(doc);
+    const each = (performance.now() - started) / runs;
+    console.info(`docToMarkdown 400KB 模块：${each.toFixed(2)}ms/次`);
+    expect(modulesOf(markdownToDoc(docToMarkdown(doc)))[0].attrs?.code).toBe(code);
   });
 });
