@@ -40,22 +40,25 @@
     items.forEach(function (el) { io.observe(el); });
   }
 
-  // 指南目录：当前读到哪一节就高亮哪一项
-  var tocLinks = document.querySelectorAll('.toc a');
-  if (tocLinks.length && 'IntersectionObserver' in window) {
+  // 滚动联动目录（指南页 .toc、首页功能区 .feature-nav）：读到哪一节就高亮哪一项
+  function scrollspy(selector) {
+    var links = document.querySelectorAll(selector);
+    if (!links.length || !('IntersectionObserver' in window)) return;
     var byId = {};
-    tocLinks.forEach(function (a) { byId[a.getAttribute('href').slice(1)] = a; });
+    links.forEach(function (a) { byId[a.getAttribute('href').slice(1)] = a; });
     var spy = new IntersectionObserver(function (entries) {
       entries.forEach(function (entry) {
         if (!entry.isIntersecting) return;
-        tocLinks.forEach(function (a) { a.classList.remove('active'); });
+        links.forEach(function (a) { a.classList.remove('active'); });
         var link = byId[entry.target.id];
         if (link) link.classList.add('active');
       });
-    }, { rootMargin: '-20% 0px -70% 0px' });
+    }, { rootMargin: '-35% 0px -60% 0px' });
     Object.keys(byId).forEach(function (id) {
       var el = document.getElementById(id);
       if (el) spy.observe(el);
     });
   }
+  scrollspy('.toc a');
+  scrollspy('.feature-nav a');
 })();

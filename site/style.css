@@ -255,21 +255,50 @@ section { scroll-margin-top: 72px; }
   font-size: 17px;
 }
 
-/* ---------- 功能：左文右图交替 ---------- */
+/* ---------- 功能：左侧吸顶目录 + 右侧分节（滚动联动高亮） ---------- */
 
-.features { display: grid; gap: 112px; margin-top: 80px; }
-
-.feature {
+.features-layout {
   display: grid;
-  grid-template-columns: 5fr 7fr;
-  gap: 64px;
-  align-items: center;
+  grid-template-columns: 180px minmax(0, 1fr);
+  gap: 72px;
+  margin-top: 80px;
 }
-.feature.flip { grid-template-columns: 7fr 5fr; }
-.feature.flip .feature-copy { order: 2; }
 
+.feature-nav {
+  position: sticky;
+  top: 112px;
+  align-self: start;
+}
+.feature-nav ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-left: 1px solid var(--line);
+}
+.feature-nav a {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-left: -1px;
+  padding: 10px 0 10px 18px;
+  border-left: 2px solid transparent;
+  color: var(--ink-3);
+  font-size: 15px;
+  transition: color 0.2s, border-color 0.2s;
+}
+.feature-nav a:hover { color: var(--ink); }
+.feature-nav a.active { color: var(--ink); border-left-color: var(--gold); font-weight: 500; }
+.feature-nav .n { font-family: var(--serif); font-size: 14px; }
+
+.features { display: grid; gap: 120px; }
+
+.feature { scroll-margin-top: 112px; }
+.feature-copy { max-width: 640px; }
+.feature .window { margin-top: 36px; }
+
+/* 桌面上目录已经标了序号，段内小标只在窄屏（目录隐藏时）显示 */
 .feature-index {
-  display: inline-block;
+  display: none;
   margin-bottom: 16px;
   color: var(--ink-3);
   font-family: var(--serif);
@@ -542,9 +571,9 @@ code {
 /* ---------- 窄屏 ---------- */
 
 @media (max-width: 960px) {
-  .feature,
-  .feature.flip { grid-template-columns: 1fr; gap: 32px; }
-  .feature.flip .feature-copy { order: 0; }
+  .features-layout { grid-template-columns: 1fr; gap: 0; margin-top: 56px; }
+  .feature-nav { display: none; }
+  .feature-index { display: inline-block; }
   .cards { grid-template-columns: 1fr; }
   .guide { grid-template-columns: 1fr; gap: 0; }
   .toc { display: none; }
@@ -562,7 +591,7 @@ code {
   .section-head h2,
   .final h2 { font-size: 28px; }
   .feature h3 { font-size: 24px; }
-  .features { gap: 80px; margin-top: 56px; }
+  .features { gap: 80px; }
   .local { margin-top: 96px; padding: 72px 0; }
   .final { padding: 96px 0; }
   .download-row .btn { width: 100%; justify-content: center; }
