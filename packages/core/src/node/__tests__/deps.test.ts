@@ -24,6 +24,7 @@ import {
   listFeedItemsFromDb,
   listIndexStatusFromDb,
   listTopicsFromDb,
+  readUiLanguageFromDb,
 } from '../deps.js';
 import {
   makeMigratedDb,
@@ -248,6 +249,19 @@ describe('订阅分类与按到达时间取条目（信息速递）', () => {
     const db = await seeded();
     expect((await listFeedItemsFromDb(db, { feedIds: ['f1'] })).map(item => item.id).sort()).toEqual(['i1', 'i3']);
     expect(await listFeedItemsFromDb(db, { feedIds: [] })).toEqual([]);
+    db.close();
+  });
+});
+
+describe('界面语言', () => {
+  it('读 settings 表的 ui_language，每次现读；没记录或值不认识按中文', async () => {
+    const db = await makeMigratedDb();
+    const deps = createNodeToolDeps(db);
+    expect(await deps.uiLanguage()).toBe('zh');
+    await db.execute("INSERT INTO settings (key, value) VALUES ('ui_language', 'en')");
+    expect(await deps.uiLanguage()).toBe('en');
+    await db.execute("UPDATE settings SET value = 'fr' WHERE key = 'ui_language'");
+    expect(await readUiLanguageFromDb(db)).toBe('zh');
     db.close();
   });
 });

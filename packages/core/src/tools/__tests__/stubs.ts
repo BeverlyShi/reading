@@ -76,6 +76,7 @@ export function wikiPage(patch: Partial<McpWikiPage> & { rel: string }): McpWiki
  */
 export function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
   return {
+    uiLanguage: async () => 'zh',
     listBooks: async () => [],
     listTopics: async () => [],
     listIndexStatus: async () => [],

@@ -8,6 +8,8 @@
 
 import type { ReactNode, Ref } from 'react';
 import { ExternalLink, Pencil, Users } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import i18n from '@/i18n';
 import { cn } from '@/lib/utils';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
 import type { Book } from '@/types/book';
@@ -60,10 +62,10 @@ export function docTitle(page: WikiPage, books: Book[], max?: number): string {
   const cut = (text: string) => (max ? truncateTitle(text, max) : text);
   if (page.type === 'excerpt') {
     const book = page.bookId ? books.find(item => item.id === page.bookId) : undefined;
-    return `摘录 · ${cut(book?.title ?? page.title)}`;
+    return i18n.t('page:docTitle.excerpt', { title: cut(book?.title ?? page.title) });
   }
-  if (page.type === 'concept') return `概念 · ${page.title}`;
-  if (page.type === 'entity') return `实体 · ${page.title}`;
+  if (page.type === 'concept') return i18n.t('page:docTitle.concept', { title: page.title });
+  if (page.type === 'entity') return i18n.t('page:docTitle.entity', { title: page.title });
   return page.title;
 }
 
@@ -97,6 +99,7 @@ export function DocCardFrame({ label, scrollRef, dataPeek, onFocusIn, outline, c
 
 /** 原文卡片的内容：资料信息条（.orig-bar）+「整屏阅读」+ 摘要 */
 export function BookOriginalBody({ book, onRead }: { book: Book; onRead: () => void }) {
+  const { t } = useTranslation('page');
   return (
     <>
       <BookInfoBar
@@ -104,13 +107,13 @@ export function BookOriginalBody({ book, onRead }: { book: Book; onRead: () => v
         className="mb-[22px]"
         action={(
           <Button className="h-7 gap-1.5 rounded-md px-2.5 text-xs" onClick={onRead}>
-            整屏阅读<ExternalLink className="size-3" />
+            {t('docCard.readFullScreen')}<ExternalLink className="size-3" />
           </Button>
         )}
       />
       {book.aiSummary?.trim()
         ? <p className="text-[13px] leading-[1.75] whitespace-pre-line text-foreground/85">{book.aiSummary}</p>
-        : <p className="text-[13px] leading-[1.75] text-muted-foreground">点「整屏阅读」打开原文</p>}
+        : <p className="text-[13px] leading-[1.75] text-muted-foreground">{t('docCard.readFullScreenHint')}</p>}
     </>
   );
 }
@@ -124,31 +127,32 @@ export function ExternalWriteBar({ onLoadDisk, onKeepMine }: {
   onLoadDisk: () => void;
   onKeepMine: () => void;
 }) {
+  const { t } = useTranslation('page');
   return (
     <div
       role="group"
-      aria-label="外部改动"
+      aria-label={t('externalWrite.label')}
       className="mb-4 flex items-center gap-2 rounded-xl border border-warning/30 bg-warning/10 px-3.5 py-2"
     >
       <span className="size-1.5 shrink-0 rounded-full bg-warning" />
       <span className="flex-1 text-xs text-foreground">
-        这一页刚被 Claude 改过，磁盘上的版本和你未保存的改动不一致。
+        {t('externalWrite.message')}
       </span>
       <button
         type="button"
         onClick={onLoadDisk}
-        title="放弃屏幕上这一版，换成磁盘上 Claude 改过的那一版"
+        title={t('externalWrite.loadDiskTitle')}
         className="h-6 shrink-0 rounded-md px-2 text-xs text-foreground/80 transition-colors hover:bg-muted hover:text-foreground"
       >
-        载入磁盘版本（丢弃我的改动）
+        {t('externalWrite.loadDisk')}
       </button>
       <button
         type="button"
         onClick={onKeepMine}
-        title="继续写你的这一版；下一次自动保存会覆盖磁盘上 Claude 改过的那一版"
+        title={t('externalWrite.keepMineTitle')}
         className="h-6 shrink-0 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
       >
-        保留我的改动
+        {t('externalWrite.keepMine')}
       </button>
     </div>
   );
@@ -165,6 +169,7 @@ export function SharedKnowledgeBanner({ users, editing, bannerRef, onToggle, onO
   onToggle: () => void;
   onOpenTopic: (rel: string) => void;
 }) {
+  const { t } = useTranslation('page');
   const count = users.length;
   const chips = users.map(topic => (
     <button
@@ -181,7 +186,7 @@ export function SharedKnowledgeBanner({ users, editing, bannerRef, onToggle, onO
     <div
       ref={bannerRef}
       role="group"
-      aria-label="共享页"
+      aria-label={t('shared.label')}
       data-editing={editing || undefined}
       className={cn(
         'mb-[18px] flex items-center gap-2.5 rounded-lg border px-3 py-2.5 text-[11px] leading-[1.55]',
@@ -196,26 +201,26 @@ export function SharedKnowledgeBanner({ users, editing, bannerRef, onToggle, onO
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
         {editing ? (
           count > 1 ? (
-            <span>正在编辑共享页，改动会同步到这些主题：</span>
+            <span>{t('shared.editingMany')}</span>
           ) : count === 1 ? (
-            <span>正在编辑 · 目前只有这个主题在用：</span>
+            <span>{t('shared.editingOne')}</span>
           ) : (
-            <span>正在编辑 · 还没有主题在用这页</span>
+            <span>{t('shared.editingNone')}</span>
           )
         ) : count > 1 ? (
-          <span>共享页 · 在用的主题：</span>
+          <span>{t('shared.viewMany')}</span>
         ) : count === 1 ? (
-          <span>目前只有这个主题在用：</span>
+          <span>{t('shared.viewOne')}</span>
         ) : (
-          <span>还没有主题在用</span>
+          <span>{t('shared.viewNone')}</span>
         )}
         {chips}
       </div>
       {editing ? (
-        <Button className="h-7 shrink-0 rounded-md px-2.5 text-xs" onClick={onToggle}>完成</Button>
+        <Button className="h-7 shrink-0 rounded-md px-2.5 text-xs" onClick={onToggle}>{t('shared.done')}</Button>
       ) : (
         <Button variant="outline" className="h-7 shrink-0 gap-1.5 rounded-md px-2.5 text-xs" onClick={onToggle}>
-          <Pencil className="size-3" />编辑
+          <Pencil className="size-3" />{t('shared.edit')}
         </Button>
       )}
     </div>
@@ -228,10 +233,11 @@ export function KnowledgeBacklinks({ bookIds, onOpen }: { bookIds: string[]; onO
   const items = bookIds
     .map(id => books.find(book => book.id === id))
     .filter((book): book is Book => book !== undefined);
+  const { t } = useTranslation('page');
   if (items.length === 0) return null;
   return (
-    <div role="group" aria-label="出现在这些资料里" className="mt-[26px] border-t border-border pt-3.5">
-      <div className="mb-2 text-[11px] text-muted-foreground">出现在这些资料里</div>
+    <div role="group" aria-label={t('backlinks.title')} className="mt-[26px] border-t border-border pt-3.5">
+      <div className="mb-2 text-[11px] text-muted-foreground">{t('backlinks.title')}</div>
       <div className="flex flex-wrap gap-1.5">
         {items.map(book => (
           <button key={book.id} type="button" title={book.title} onClick={() => onOpen(book.id)} className={CHIP_LINK}>

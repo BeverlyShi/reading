@@ -1,4 +1,5 @@
 import { Plus, BookPlus } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
 interface ImportCardProps {
   onClick: () => void;
@@ -6,6 +7,7 @@ interface ImportCardProps {
 }
 
 export function ImportCard({ onClick, isEmpty = false }: ImportCardProps) {
+  const { t } = useTranslation('import');
   return (
     <div className="flex flex-col gap-2 cursor-pointer" onClick={onClick}>
       <div className="aspect-[2/3] rounded-lg border-2 border-dashed border-border hover:border-primary/40 hover:bg-muted/50 transition-colors flex flex-col items-center justify-center gap-2 text-muted-foreground">
@@ -13,7 +15,7 @@ export function ImportCard({ onClick, isEmpty = false }: ImportCardProps) {
           <>
             <BookPlus className="h-8 w-8 opacity-50" />
             <span className="text-[11px] text-center px-2 leading-snug opacity-70">
-              点击导入你的第一本书
+              {t('card.importFirstBook')}
             </span>
           </>
         ) : (

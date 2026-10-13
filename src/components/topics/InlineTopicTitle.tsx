@@ -14,6 +14,7 @@
 import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
 import { ArrowUpRight, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useTranslation } from 'react-i18next';
 
 const stop = (event: SyntheticEvent) => event.stopPropagation();
 
@@ -38,6 +39,7 @@ export function InlineTopicTitle({
   /** 标题前的小件（状态圈、图钉），显示态与编辑态都放在标题 / 输入框前面 */
   children?: ReactNode;
 }) {
+  const { t } = useTranslation('topics');
   if (editing) {
     return (
       <TitleEditor
@@ -56,7 +58,7 @@ export function InlineTopicTitle({
     <button
       type="button"
       title={title}
-      aria-label={`重命名：${title}`}
+      aria-label={t('inlineTitle.rename', { title })}
       onClick={event => {
         event.stopPropagation();
         onStartEdit();
@@ -81,6 +83,7 @@ function TitleEditor({ title, validate, onCommit, onCancel, inputClassName, clas
   className?: string;
   children?: ReactNode;
 }) {
+  const { t } = useTranslation('topics');
   const inputRef = useRef<HTMLInputElement>(null);
   const busyRef = useRef(false);
   const [draft, setDraft] = useState(title);
@@ -106,7 +109,7 @@ function TitleEditor({ title, validate, onCommit, onCancel, inputClassName, clas
     try {
       failed = await onCommit(next);
     } catch (e) {
-      failed = e instanceof Error ? e.message : '重命名失败，请重试';
+      failed = e instanceof Error ? e.message : t('inlineTitle.renameFailed');
     }
     // 成功时父组件已把 editing 置回 false、本组件随之卸载，不再动 state
     if (failed === null) return;
@@ -129,7 +132,7 @@ function TitleEditor({ title, validate, onCommit, onCancel, inputClassName, clas
           ref={inputRef}
           value={draft}
           disabled={busy}
-          aria-label="主题名称"
+          aria-label={t('inlineTitle.nameLabel')}
           aria-invalid={!!error}
           onChange={event => {
             setDraft(event.target.value);
@@ -161,7 +164,7 @@ function TitleEditor({ title, validate, onCommit, onCancel, inputClassName, clas
         />
         {busy && (
           <Loader2
-            aria-label="正在重命名"
+            aria-label={t('inlineTitle.renaming')}
             className="absolute top-1/2 right-0 size-3 -translate-y-1/2 animate-spin text-muted-foreground"
           />
         )}
@@ -185,10 +188,11 @@ export function OpenTopicButton({ title, onOpen, className }: {
   /** 一般传 `group-hover/row:opacity-100` 之类的显隐类 */
   className?: string;
 }) {
+  const { t } = useTranslation('topics');
   return (
     <button
       type="button"
-      aria-label={`打开：${title}`}
+      aria-label={t('inlineTitle.openNamed', { title })}
       onClick={event => {
         event.stopPropagation();
         onOpen();
@@ -198,7 +202,7 @@ export function OpenTopicButton({ title, onOpen, className }: {
         className,
       )}
     >
-      打开
+      {t('open')}
       <ArrowUpRight aria-hidden="true" className="size-2.5" />
     </button>
   );

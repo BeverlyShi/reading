@@ -161,6 +161,7 @@ export async function embedBatch(texts: string[], apiKey: string): Promise<numbe
     const items = data?.data;
     if (!Array.isArray(items) || items.length !== texts.length) {
       throw new Error(
+        // i18n-exception: 开发者日志 / 报错，现有测试断言了这段中文
         `[embedding] 返回向量数量不匹配：期望 ${texts.length}，实际 ${items?.length ?? 0}`,
       );
     }
@@ -264,7 +265,7 @@ export async function embedChapterChunks(
       });
     } catch (e) {
       fail += slice.length;
-      console.warn(`[embedding] 批次失败（${slice.length} chunk）:`, e);
+      console.warn(`[embedding] Batch failed (${slice.length} chunks):`, e);
     }
   }
 
@@ -272,7 +273,7 @@ export async function embedChapterChunks(
     try {
       await invoke('write_chunk_embeddings_batch', { embeddings: payloads });
     } catch (e) {
-      console.warn('[embedding] 落库失败:', e);
+      console.warn('[embedding] Failed to write to database:', e);
       return { ok: 0, fail: fail + payloads.length };
     }
   }
@@ -324,7 +325,7 @@ export function createEmbeddingMounter(
           })
           .catch((e) => {
             counters.fail += chunks.length;
-            console.warn('[embedding] 章节向量化异常:', e);
+            console.warn('[embedding] Chapter embedding error:', e);
           }),
       );
     },

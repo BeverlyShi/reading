@@ -2,6 +2,7 @@
 import { createRoot, type Root } from 'react-dom/client';
 import type { ReactNode } from 'react';
 import { Extension } from '@tiptap/react';
+import { useTranslation } from 'react-i18next';
 import Suggestion, { exitSuggestion } from '@tiptap/suggestion';
 import { Menu as MenuPrimitive } from '@base-ui/react/menu';
 import { DropdownMenu, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
@@ -36,15 +37,16 @@ export function ReferenceSuggestionList({ items, query, active, onActive, onPick
   onActive: (index: number) => void;
   onPick: (reference: ReferenceTarget) => void;
 }) {
+  const { t } = useTranslation('editor');
   return (
     <DropdownMenu open modal={false} highlightItemOnHover={false}>
       <MenuPrimitive.Portal>
       <MenuPrimitive.Positioner anchor={anchor} align="start" sideOffset={4} className="z-50">
       {/* 列表由 TipTap 管理方向键与焦点，避免菜单打开时抢走正文的输入焦点。 */}
-      <div role="menu" aria-label="插入引用" data-reference-suggestion="" onMouseDown={event => event.preventDefault()}
+      <div role="menu" aria-label={t('wikiLink.menuLabel')} data-reference-suggestion="" onMouseDown={event => event.preventDefault()}
         className="flex w-[360px] max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-lg">
         <div className="max-h-[min(360px,60vh)] overflow-y-auto p-1">
-          {!items.length && <p className="px-2 py-2 text-[11px] text-muted-foreground">没有匹配的内容</p>}
+          {!items.length && <p className="px-2 py-2 text-[11px] text-muted-foreground">{t('wikiLink.noMatch')}</p>}
           {items.map((item, i) => {
             const groupStart = i === 0 || items[i - 1].group !== item.group;
             return <div key={`${item.group}:${item.target}`}>
@@ -61,7 +63,7 @@ export function ReferenceSuggestionList({ items, query, active, onActive, onPick
             </div>;
           })}
         </div>
-        <div className="border-t border-border px-3 py-1.5 text-[11px] text-muted-foreground">↑↓ 选择　↵ 插入　Esc 关闭</div>
+        <div className="border-t border-border px-3 py-1.5 text-[11px] text-muted-foreground">{t('wikiLink.hint')}</div>
       </div>
       </MenuPrimitive.Positioner>
       </MenuPrimitive.Portal>

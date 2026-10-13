@@ -126,16 +126,16 @@ pub async fn download_article_image(
     file_name: String,
 ) -> Result<String, String> {
     if !is_http_url(&url) {
-        return Err(format!("不支持的图片地址: {url}"));
+        return Err(tr!("不支持的图片地址: {url}", "Unsupported image URL: {url}"));
     }
 
     let dir = app
         .path()
         .app_data_dir()
-        .map_err(|e| format!("取数据目录失败: {e}"))?
+        .map_err(|e| tr!("取数据目录失败: {e}", "Failed to get data directory: {e}"))?
         .join(ROOT_DIR)
         .join(sanitize_component(&dest_dir));
-    std::fs::create_dir_all(&dir).map_err(|e| format!("建图片目录失败: {e}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| tr!("建图片目录失败: {e}", "Failed to create image directory: {e}"))?;
 
     let safe_name = sanitize_component(&file_name);
     let stem = file_stem(&safe_name).to_string();
@@ -147,7 +147,7 @@ pub async fn download_article_image(
         .user_agent(USER_AGENT)
         .timeout(std::time::Duration::from_secs(DOWNLOAD_TIMEOUT_SECS))
         .build()
-        .map_err(|e| format!("构造 HTTP 客户端失败: {e}"))?;
+        .map_err(|e| tr!("构造 HTTP 客户端失败: {e}", "Failed to build HTTP client: {e}"))?;
 
     let mut request = client.get(&url);
     // 防盗链图床按 Referer 放行，referer 为空时不带该头（等价于直接访问）
@@ -157,9 +157,9 @@ pub async fn download_article_image(
     let resp = request
         .send()
         .await
-        .map_err(|e| format!("下载图片失败: {e}"))?;
+        .map_err(|e| tr!("下载图片失败: {e}", "Failed to download image: {e}"))?;
     if !resp.status().is_success() {
-        return Err(format!("下载图片失败：HTTP {}", resp.status().as_u16()));
+        return Err(tr!("下载图片失败：HTTP {}", "Failed to download image: HTTP {}", resp.status().as_u16()));
     }
 
     let content_type = resp
@@ -171,16 +171,16 @@ pub async fn download_article_image(
     let bytes = resp
         .bytes()
         .await
-        .map_err(|e| format!("读取图片流失败: {e}"))?;
+        .map_err(|e| tr!("读取图片流失败: {e}", "Failed to read image stream: {e}"))?;
     if bytes.is_empty() {
-        return Err("图片内容为空".to_string());
+        return Err(tr!("图片内容为空", "Image is empty"));
     }
     if bytes.len() > MAX_IMAGE_BYTES {
-        return Err(format!("图片过大: {} 字节", bytes.len()));
+        return Err(tr!("图片过大: {} 字节", "Image too large: {} bytes", bytes.len()));
     }
 
     let out = dir.join(format!("{stem}.{}", pick_extension(&safe_name, &content_type)));
-    std::fs::write(&out, &bytes).map_err(|e| format!("写入图片失败: {e}"))?;
+    std::fs::write(&out, &bytes).map_err(|e| tr!("写入图片失败: {e}", "Failed to write image: {e}"))?;
     Ok(out.to_string_lossy().to_string())
 }
 

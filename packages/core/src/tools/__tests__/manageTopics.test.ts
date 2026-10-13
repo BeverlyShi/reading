@@ -448,3 +448,69 @@ describe('manage_topics · move', () => {
       .rejects.toThrow(/check_feeds 或 browse_topics/);
   });
 });
+
+describe('manage_topics · 英文界面', () => {
+  const english = (patch: Partial<McpToolDeps> = {}) => writing({ uiLanguage: async () => 'en', ...patch });
+
+  it('状态的英文写法也认，页头照旧落中文值；回执的状态与 note 是英文', async () => {
+    const setTopicStatus = vi.fn(async () => {});
+    const result = await manageTopics(
+      { action: 'set_status', topic: 'Harness', status: 'done for now' },
+      english({ setTopicStatus }),
+    ) as { status: string; note: string };
+    expect(setTopicStatus).toHaveBeenCalledWith('questions/Harness.md', '已回答');
+    expect(result.status).toBe('Done for now');
+    expect(result.note).toBe('"Harness" is now Done for now; the grouping on the app\'s topic home page follows.');
+
+    const createTopic = vi.fn(async (name: string) => ({ topicId: 't9', rel: `questions/${name}.md` }));
+    const created = await manageTopics(
+      { action: 'create', name: 'Evals', intro: 'How to evaluate models.', status: 'In progress' },
+      english({ createTopic }),
+    ) as { status: string; note: string };
+    expect(createTopic).toHaveBeenCalledWith('Evals', '部分回答', 'How to evaluate models.');
+    expect(created.status).toBe('In progress');
+    expect(created.note).toMatch(/^Created topic "Evals"\. To add items use move/);
+  });
+
+  it('中文界面下也认英文状态名（入参别名不看界面语言）', async () => {
+    const setTopicStatus = vi.fn(async () => {});
+    await manageTopics({ action: 'set_status', topic: 'Harness', status: 'To research' }, writing({ setTopicStatus }));
+    expect(setTopicStatus).toHaveBeenCalledWith('questions/Harness.md', '未解答');
+  });
+
+  it('报错是英文：未知状态列英文写法、主题不存在给候选、缺 intro', async () => {
+    await expect(manageTopics({ action: 'set_status', topic: 'Harness', status: 'finished' }, english()))
+      .rejects.toThrow(/^Unrecognized status "finished"/);
+    await expect(manageTopics({ action: 'rename', topic: 'Quantum', new_name: 'X' }, english()))
+      .rejects.toThrow(/^No topic named "Quantum"/);
+    await expect(manageTopics({ action: 'create', name: 'Evals' }, english()))
+      .rejects.toThrow(/requires intro[\s\S]*Nothing was changed/);
+    await expect(manageTopics({ action: 'move', topic: '不存在的主题', items: ['b_b9c11b'] }, english()))
+      .rejects.toThrow(/new_topic=true and intro/);
+  });
+
+  it('「Unsorted」认作未归类；结果状态、原因与 summary 都是英文', async () => {
+    const moveBooksToTopic = vi.fn(async () => {});
+    const result = await manageTopics(
+      { action: 'move', topic: 'Unsorted', items: ['b_b3f2a1', 'agent - verification'] },
+      english({ moveBooksToTopic }),
+    ) as MoveResult & { note: string };
+    expect(moveBooksToTopic).toHaveBeenCalledWith(expect.objectContaining({ bookIds: ['b3f2a1cafe'], addRel: null }));
+    expect(result.topic).toBe('Unsorted');
+    expect(result.results[0]).toMatchObject({ status: 'already in library', topic: 'Unsorted' });
+    expect(result.results[1]).toMatchObject({ status: 'failed' });
+    expect(result.results[1].reason).toMatch(/cannot be moved to Unsorted/);
+    expect(result.summary).toBe('1 of 2 succeeded, 1 failed; these are now in Unsorted.');
+    expect(result.note).toMatch(/in Unsorted/);
+  });
+
+  it('挪进主题：summary 报这个主题现在有几份原文', async () => {
+    const result = await manageTopics(
+      { action: 'move', topic: 'Harness', items: ['b_b9c11b'] },
+      english(),
+    ) as MoveResult & { note: string };
+    expect(result.results[0]).toMatchObject({ status: 'already in library', topic: 'Harness' });
+    expect(result.summary).toBe('1 of 1 succeeded, 0 failed; "Harness" now has 2 source(s).');
+    expect(result.note).toMatch(/^Summaries, concepts, entities and excerpts attached to a source move with it/);
+  });
+});

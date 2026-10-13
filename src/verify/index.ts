@@ -15,8 +15,8 @@ function readState(): Record<string, string> {
   const unit = document.querySelector('[data-state-unit]');
   const result: Record<string, string> = {
     'has-content':    document.body.innerText.trim().length > 0 ? 'true' : 'false',
-    'has-bookshelf':  document.body.innerText.includes('我的书架') ? 'true' : 'false',
-    'has-import-btn': document.body.innerText.includes('导入书籍') ? 'true' : 'false',
+    'has-bookshelf':  document.body.innerText.includes('我的书架') ? 'true' : 'false', // i18n-exception: 匹配界面上的中文文字
+    'has-import-btn': document.body.innerText.includes('导入书籍') ? 'true' : 'false', // i18n-exception: 匹配界面上的中文文字
     'js-errors':      String((window as any).__autotest_errors?.length ?? 0),
     'url':            location.pathname,
   };
@@ -33,7 +33,7 @@ function readState(): Record<string, string> {
 const driver = {
   click: (sel: string) => {
     const el = document.querySelector<HTMLElement>(sel);
-    if (!el) throw new Error(`click: 找不到 "${sel}"`);
+    if (!el) throw new Error(`click: not found "${sel}"`);
     el.click();
   },
   wait: (ms: number) => new Promise<void>(r => setTimeout(r, ms)),
@@ -43,14 +43,14 @@ const driver = {
 const scenarios = [
   {
     id: 'bookshelf-loads',
-    description: '书架页面正常加载，标题与导入按钮可见',
+    description: 'Bookshelf loads with title and import button visible',
     probe: false,
     navigate: '/',
     act: null as null | (() => Promise<void>),
   },
   {
     id: 'no-js-errors',
-    description: '🔍 初始加载无 JS 报错',
+    description: '🔍 No JS errors on initial load',
     probe: true,
     navigate: '/',
     act: null as null | (() => Promise<void>),
@@ -61,31 +61,31 @@ const scenarios = [
 const invariants = [
   {
     id: 'has-content',
-    description: '页面有实际内容，不是空白',
+    description: 'Page has content, not blank',
     onlyScenarios: null as string[] | null,
     check: (s: Record<string, string>) =>
-      s['has-content'] === 'true' || '页面内容为空',
+      s['has-content'] === 'true' || 'Page content is empty',
   },
   {
     id: 'bookshelf-visible',
-    description: '书架标题"我的书架"可见',
+    description: 'Bookshelf title is visible',
     onlyScenarios: ['bookshelf-loads'],
     check: (s: Record<string, string>) =>
-      s['has-bookshelf'] === 'true' || '未找到"我的书架"标题',
+      s['has-bookshelf'] === 'true' || 'Bookshelf title not found',
   },
   {
     id: 'import-btn-visible',
-    description: '"导入书籍"按钮可见',
+    description: 'Import button is visible',
     onlyScenarios: ['bookshelf-loads'],
     check: (s: Record<string, string>) =>
-      s['has-import-btn'] === 'true' || '未找到"导入书籍"按钮',
+      s['has-import-btn'] === 'true' || 'Import button not found',
   },
   {
     id: 'no-js-errors',
-    description: '无 JavaScript 未处理报错',
+    description: 'No unhandled JavaScript errors',
     onlyScenarios: ['no-js-errors'],
     check: (s: Record<string, string>) =>
-      s['js-errors'] === '0' || `发现 ${s['js-errors']} 个 JS 报错`,
+      s['js-errors'] === '0' || `Found ${s['js-errors']} JS errors`,
   },
 ];
 
@@ -96,7 +96,7 @@ const invariants = [
     scenarios.map(s => ({ id: s.id, description: s.description, probe: s.probe })),
   async run(scenarioId: string) {
     const s = scenarios.find(x => x.id === scenarioId);
-    if (!s) return { verdict: 'BLOCKED', reason: '场景不存在' };
+    if (!s) return { verdict: 'BLOCKED', reason: 'Scenario not found' };
     await driver.wait(200);
     if (s.act) { await s.act(); await driver.wait(100); }
     const state = readState();
@@ -119,4 +119,4 @@ const invariants = [
     return out;
   },
 };
-console.log('[AutoTest] window.__verify 就绪 v1.0，场景数:', scenarios.length);
+console.log('[AutoTest] window.__verify ready v1.0, scenarios:', scenarios.length);

@@ -63,7 +63,7 @@ export const deepseekAdapter: ProviderAdapter = {
       const isForced = opts.toolChoice === 'required'
         || (typeof opts.toolChoice === 'object' && opts.toolChoice.type === 'function');
       if (isForced) {
-        throw new Error('DeepSeek 不支持 thinking + 强制 tool_choice 同时使用，请关闭 thinking');
+        throw new Error('DeepSeek 不支持 thinking + 强制 tool_choice 同时使用，请关闭 thinking'); // i18n-exception: 开发者日志 / 报错，现有测试断言了这段中文
       }
     }
 

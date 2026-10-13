@@ -85,13 +85,13 @@ fn fingerprint(media_path: &str) -> String {
 fn validate_media_path(path: &str) -> Result<PathBuf, String> {
     // 规范化路径（消除 ../ 与符号链接）
     let canonical = std::fs::canonicalize(path)
-        .map_err(|e| format!("无法规范化路径 '{}': {}", path, e))?;
+        .map_err(|e| tr!("无法规范化路径 '{}': {}", "Failed to resolve path '{}': {}", path, e))?;
 
     // 验证是常规文件
     let metadata = std::fs::metadata(&canonical)
-        .map_err(|e| format!("无法读取文件元信息: {}", e))?;
+        .map_err(|e| tr!("无法读取文件元信息: {}", "Failed to read file metadata: {}", e))?;
     if !metadata.is_file() {
-        return Err(format!("路径不是常规文件: {:?}", canonical));
+        return Err(tr!("路径不是常规文件: {:?}", "Path is not a regular file: {:?}", canonical));
     }
 
     // 验证扩展名在白名单内
@@ -105,7 +105,7 @@ fn validate_media_path(path: &str) -> Result<PathBuf, String> {
 
     let is_allowed = allowed_exts.iter().any(|&allowed| allowed == ext);
     if !is_allowed {
-        return Err(format!("不支持的媒体格式: .{}", ext));
+        return Err(tr!("不支持的媒体格式: .{}", "Unsupported media format: .{}", ext));
     }
 
     Ok(canonical)
@@ -115,10 +115,10 @@ fn work_dir(app: &AppHandle, fp: &str) -> Result<PathBuf, String> {
     let base = app
         .path()
         .app_cache_dir()
-        .map_err(|e| format!("取缓存目录失败: {e}"))?
+        .map_err(|e| tr!("取缓存目录失败: {e}", "Failed to get cache directory: {e}"))?
         .join("transcribe")
         .join(fp);
-    std::fs::create_dir_all(&base).map_err(|e| format!("建工作目录失败: {e}"))?;
+    std::fs::create_dir_all(&base).map_err(|e| tr!("建工作目录失败: {e}", "Failed to create work directory: {e}"))?;
     Ok(base)
 }
 
@@ -126,7 +126,7 @@ fn work_dir(app: &AppHandle, fp: &str) -> Result<PathBuf, String> {
 /// 返回 (m4a 可播放音频, wav 16k单声道, 时长秒)。命中缓存则跳过 afconvert。
 fn extract_audio(media_path: &str, dir: &Path) -> Result<(PathBuf, PathBuf, f64), String> {
     if !Path::new(media_path).exists() {
-        return Err(format!("找不到媒体文件: {media_path}"));
+        return Err(tr!("找不到媒体文件: {media_path}", "Media file not found: {media_path}"));
     }
     let wav = dir.join("audio_16k_mono.wav");
     let m4a = dir.join("audio.m4a");
@@ -153,20 +153,20 @@ fn run_afconvert(fmt_args: &[&str], input: &str, output: &Path) -> Result<(), St
     let res = Command::new("/usr/bin/afconvert")
         .args(&args)
         .output()
-        .map_err(|e| format!("调用 afconvert 失败: {e}"))?;
+        .map_err(|e| tr!("调用 afconvert 失败: {e}", "Failed to run afconvert: {e}"))?;
     if !res.status.success() {
         let err = String::from_utf8_lossy(&res.stderr);
-        return Err(format!("afconvert 抽音频失败（该文件可能无音轨）: {}", err.trim()));
+        return Err(tr!("afconvert 抽音频失败（该文件可能无音轨）: {}", "afconvert failed to extract audio (the file may have no audio track): {}", err.trim()));
     }
     Ok(())
 }
 
 fn read_wav_pcm(wav: &Path) -> Result<Vec<i16>, String> {
-    let mut reader = hound::WavReader::open(wav).map_err(|e| format!("读 wav 失败: {e}"))?;
+    let mut reader = hound::WavReader::open(wav).map_err(|e| tr!("读 wav 失败: {e}", "Failed to read WAV: {e}"))?;
     reader
         .samples::<i16>()
         .collect::<Result<Vec<i16>, _>>()
-        .map_err(|e| format!("解码 wav PCM 失败: {e}"))
+        .map_err(|e| tr!("解码 wav PCM 失败: {e}", "Failed to decode WAV PCM: {e}"))
 }
 
 // ── 落库：一笔事务幂等写 transcript_segments（移植 write_chapter_phase1 纪律）──
@@ -253,7 +253,7 @@ pub fn allow_media_file(app: AppHandle, path: String) -> Result<(), String> {
     let validated_path = validate_media_path(&path)?;
     app.asset_protocol_scope()
         .allow_file(&validated_path)
-        .map_err(|e| format!("授权媒体文件失败: {e}"))
+        .map_err(|e| tr!("授权媒体文件失败: {e}", "Failed to grant access to media file: {e}"))
 }
 
 // ── 命令：串起整条管线 ────────────────────────────────────────────────────────
@@ -266,7 +266,7 @@ pub async fn transcribe_media(
 ) -> Result<Vec<Segment>, String> {
     let TranscribeInput { book_id, media_path, key } = input;
     if key.trim().is_empty() {
-        return Err("未配置阿里云百炼 API Key，请在设置中填写".to_string());
+        return Err(tr!("未配置阿里云百炼 API Key，请在设置中填写", "Alibaba Cloud Bailian API key isn't set. Add it in Settings."));
     }
 
     // 路径校验：规范化 + 验证白名单
@@ -277,9 +277,9 @@ pub async fn transcribe_media(
     // ⑥ 同一文件「在飞」去重：已在转写则直接拦下；否则占位 + RAII guard 兜底释放（任意退出路径）
     let inflight_set = inflight.0.clone();
     {
-        let mut set = inflight_set.lock().map_err(|_| "转写在飞锁异常".to_string())?;
+        let mut set = inflight_set.lock().map_err(|_| tr!("转写在飞锁异常", "Transcription lock is poisoned"))?;
         if !set.insert(fp.clone()) {
-            return Err("该文件正在转写中，请等当前任务完成后再试".to_string());
+            return Err(tr!("该文件正在转写中，请等当前任务完成后再试", "This file is already being transcribed. Try again when the current task finishes."));
         }
     }
     struct InFlightGuard {
@@ -305,7 +305,7 @@ pub async fn transcribe_media(
     let (m4a, wav, _dur) =
         tokio::task::spawn_blocking(move || extract_audio(&media_path_c, &dir_c))
             .await
-            .map_err(|e| format!("抽音频任务异常: {e}"))??;
+            .map_err(|e| tr!("抽音频任务异常: {e}", "Audio extraction task failed: {e}"))??;
 
     // 音频文件清理 guard：转写成功则 forget()，失败则自动清理 wav/m4a（保留 transcript.json 缓存）
     struct AudioCleanupGuard {
@@ -326,7 +326,7 @@ pub async fn transcribe_media(
     let client = reqwest::Client::builder()
         .user_agent("wenji/0.1")
         .build()
-        .map_err(|e| format!("构造 HTTP 客户端失败: {e}"))?;
+        .map_err(|e| tr!("构造 HTTP 客户端失败: {e}", "Failed to build HTTP client: {e}"))?;
 
     // ② 未命中转写缓存才上传音频换 oss:// 链接（命中则空 url，内核内部秒返回，免上传/免 ASR）
     let audio_url = if load_cache(&cache_file).is_some() {
@@ -419,16 +419,16 @@ async fn download_audio(
         .get(url)
         .send()
         .await
-        .map_err(|e| format!("下载音频失败: {e}"))?;
+        .map_err(|e| tr!("下载音频失败: {e}", "Failed to download audio: {e}"))?;
     if !resp.status().is_success() {
-        return Err(format!("下载音频失败：HTTP {}", resp.status().as_u16()));
+        return Err(tr!("下载音频失败：HTTP {}", "Failed to download audio: HTTP {}", resp.status().as_u16()));
     }
     let final_url = resp.url().to_string();
     let bytes = resp
         .bytes()
         .await
-        .map_err(|e| format!("读取音频流失败: {e}"))?;
-    std::fs::write(&out, &bytes).map_err(|e| format!("写入音频失败: {e}"))?;
+        .map_err(|e| tr!("读取音频流失败: {e}", "Failed to read audio stream: {e}"))?;
+    std::fs::write(&out, &bytes).map_err(|e| tr!("写入音频失败: {e}", "Failed to write audio: {e}"))?;
     Ok((out, final_url))
 }
 
@@ -444,7 +444,7 @@ async fn upload_to_dashscope(
     let filename = file_path
         .file_name()
         .and_then(|n| n.to_str())
-        .ok_or("上传文件名非法")?
+        .ok_or_else(|| tr!("上传文件名非法", "Invalid upload file name"))?
         .to_string();
 
     // ① 取上传凭证
@@ -454,22 +454,23 @@ async fn upload_to_dashscope(
         .header("Authorization", format!("Bearer {key}"))
         .send()
         .await
-        .map_err(|e| format!("取上传凭证失败: {e}"))?;
+        .map_err(|e| tr!("取上传凭证失败: {e}", "Failed to get upload credentials: {e}"))?;
     let status = policy_resp.status().as_u16();
     let v: serde_json::Value = policy_resp
         .json()
         .await
-        .map_err(|e| format!("上传凭证返回非法 JSON: {e}"))?;
+        .map_err(|e| tr!("上传凭证返回非法 JSON: {e}", "Upload credentials returned invalid JSON: {e}"))?;
     if status == 401 || status == 403 {
-        return Err(format!(
-            "{AUTH_FAIL_TAG} 百炼 API Key 无效或未授权（HTTP {status}）。请在「API 设置」核对填的是百炼/DashScope 的 Key 且已开通服务。"
+        return Err(tr!(
+            "{AUTH_FAIL_TAG} 百炼 API Key 无效或未授权（HTTP {status}）。请在「API 设置」核对填的是百炼/DashScope 的 Key 且已开通服务。",
+            "{AUTH_FAIL_TAG} Bailian API key is invalid or unauthorized (HTTP {status}). In API settings, check that it's a Bailian/DashScope key with the service enabled."
         ));
     }
     let d = &v["data"];
     let get = |k: &str| -> Result<String, String> {
         d[k].as_str()
             .map(|s| s.to_string())
-            .ok_or_else(|| format!("上传凭证缺少字段 {k}：{}", v["message"].as_str().unwrap_or("")))
+            .ok_or_else(|| tr!("上传凭证缺少字段 {k}：{}", "Upload credentials missing field {k}: {}", v["message"].as_str().unwrap_or("")))
     };
     let policy = get("policy")?;
     let signature = get("signature")?;
@@ -481,11 +482,11 @@ async fn upload_to_dashscope(
 
     // ② multipart 上传到 OSS（字段顺序除 file 必须最后外不限）
     let object_key = format!("{upload_dir}/{filename}");
-    let bytes = std::fs::read(file_path).map_err(|e| format!("读上传文件失败: {e}"))?;
+    let bytes = std::fs::read(file_path).map_err(|e| tr!("读上传文件失败: {e}", "Failed to read upload file: {e}"))?;
     let part = reqwest::multipart::Part::bytes(bytes)
         .file_name(filename)
         .mime_str("application/octet-stream")
-        .map_err(|e| format!("构造上传分片失败: {e}"))?;
+        .map_err(|e| tr!("构造上传分片失败: {e}", "Failed to build upload part: {e}"))?;
     let form = reqwest::multipart::Form::new()
         .text("OSSAccessKeyId", oss_access_key_id)
         .text("policy", policy)
@@ -500,11 +501,11 @@ async fn upload_to_dashscope(
         .multipart(form)
         .send()
         .await
-        .map_err(|e| format!("上传音频到临时存储失败: {e}"))?;
+        .map_err(|e| tr!("上传音频到临时存储失败: {e}", "Failed to upload audio to temporary storage: {e}"))?;
     if !up.status().is_success() {
         let code = up.status().as_u16();
         let body = up.text().await.unwrap_or_default();
-        return Err(format!("上传音频失败：HTTP {code} {}", body.trim()));
+        return Err(tr!("上传音频失败：HTTP {code} {}", "Failed to upload audio: HTTP {code} {}", body.trim()));
     }
 
     // ③ 拼 oss:// 链接
@@ -537,21 +538,22 @@ async fn submit_task(client: &reqwest::Client, key: &str, audio_url: &str) -> Re
         .json(&body)
         .send()
         .await
-        .map_err(|e| format!("提交转写任务失败: {e}"))?;
+        .map_err(|e| tr!("提交转写任务失败: {e}", "Failed to submit transcription task: {e}"))?;
     let status = resp.status().as_u16();
     let v: serde_json::Value = resp
         .json()
         .await
-        .map_err(|e| format!("提交转写任务返回非法 JSON: {e}"))?;
+        .map_err(|e| tr!("提交转写任务返回非法 JSON: {e}", "Transcription task submission returned invalid JSON: {e}"))?;
     if status == 401 || status == 403 {
-        return Err(format!(
-            "{AUTH_FAIL_TAG} 百炼 API Key 无效或未授权（HTTP {status}）。请在「API 设置」核对填的是百炼/DashScope 的 Key 且已开通服务。"
+        return Err(tr!(
+            "{AUTH_FAIL_TAG} 百炼 API Key 无效或未授权（HTTP {status}）。请在「API 设置」核对填的是百炼/DashScope 的 Key 且已开通服务。",
+            "{AUTH_FAIL_TAG} Bailian API key is invalid or unauthorized (HTTP {status}). In API settings, check that it's a Bailian/DashScope key with the service enabled."
         ));
     }
     v["output"]["task_id"]
         .as_str()
         .map(|s| s.to_string())
-        .ok_or_else(|| format!("提交转写任务失败：{}", v["message"].as_str().unwrap_or("无 task_id")))
+        .ok_or_else(|| tr!("提交转写任务失败：{}", "Failed to submit transcription task: {}", v["message"].as_str().unwrap_or(if crate::ui_lang::is_en() { "no task_id" } else { "无 task_id" })))
 }
 
 /// 轮询任务直到 SUCCEEDED / FAILED（或超时）。返回成功时的完整响应 JSON。
@@ -568,16 +570,17 @@ async fn poll_task(
             .header("Authorization", format!("Bearer {key}"))
             .send()
             .await
-            .map_err(|e| format!("查询转写任务失败: {e}"))?;
+            .map_err(|e| tr!("查询转写任务失败: {e}", "Failed to query transcription task: {e}"))?;
         let v: serde_json::Value = resp
             .json()
             .await
-            .map_err(|e| format!("查询转写任务返回非法 JSON: {e}"))?;
+            .map_err(|e| tr!("查询转写任务返回非法 JSON: {e}", "Transcription task query returned invalid JSON: {e}"))?;
         match v["output"]["task_status"].as_str() {
             Some("SUCCEEDED") => return Ok(v),
             Some("FAILED") => {
-                return Err(format!(
+                return Err(tr!(
                     "转写任务失败: {}",
+                    "Transcription task failed: {}",
                     v["output"]["message"].as_str().unwrap_or("FAILED")
                 ))
             }
@@ -590,7 +593,7 @@ async fn poll_task(
             }
         }
     }
-    Err("转写超时：任务长时间未完成，请稍后重试".to_string())
+    Err(tr!("转写超时：任务长时间未完成，请稍后重试", "Transcription timed out: the task took too long. Try again later."))
 }
 
 /// 拉取并解析转写结果 JSON（transcription_url 指向的文件）→ 逐句 Segment（含 speaker_id）。
@@ -599,11 +602,11 @@ async fn fetch_transcription(client: &reqwest::Client, url: &str) -> Result<Vec<
         .get(url)
         .send()
         .await
-        .map_err(|e| format!("下载转写结果失败: {e}"))?;
+        .map_err(|e| tr!("下载转写结果失败: {e}", "Failed to download transcription result: {e}"))?;
     let v: serde_json::Value = resp
         .json()
         .await
-        .map_err(|e| format!("转写结果非法 JSON: {e}"))?;
+        .map_err(|e| tr!("转写结果非法 JSON: {e}", "Transcription result is invalid JSON: {e}"))?;
     let mut out: Vec<Segment> = Vec::new();
     if let Some(transcripts) = v["transcripts"].as_array() {
         for t in transcripts {
@@ -657,10 +660,10 @@ async fn run_async_transcription(
         .as_array()
         .and_then(|a| a.first())
         .and_then(|r| r["transcription_url"].as_str())
-        .ok_or("转写结果缺少 transcription_url（该单集可能无法识别）")?;
+        .ok_or_else(|| tr!("转写结果缺少 transcription_url（该单集可能无法识别）", "Transcription result is missing transcription_url (this episode may not be recognizable)"))?;
     let segments = fetch_transcription(client, trans_url).await?;
     if segments.is_empty() {
-        return Err("转写返回 0 句，请确认音频里有语音内容".to_string());
+        return Err(tr!("转写返回 0 句，请确认音频里有语音内容", "Transcription returned no sentences. Check that the audio contains speech."));
     }
 
     // ④ 缓存 + 写库（失败前不写库 → 不残留半成品）
@@ -680,7 +683,7 @@ pub async fn transcribe_remote(
 ) -> Result<RemoteTranscribeOutput, String> {
     let RemoteTranscribeInput { book_id, audio_url, key } = input;
     if key.trim().is_empty() {
-        return Err("未配置阿里云百炼 API Key，请在设置中填写".to_string());
+        return Err(tr!("未配置阿里云百炼 API Key，请在设置中填写", "Alibaba Cloud Bailian API key isn't set. Add it in Settings."));
     }
 
     // 指纹基于音频 URL（远端无本地文件元数据可取）
@@ -694,9 +697,9 @@ pub async fn transcribe_remote(
     // 「在飞」去重 + RAII guard 兜底释放（同 transcribe_media）
     let inflight_set = inflight.0.clone();
     {
-        let mut set = inflight_set.lock().map_err(|_| "转写在飞锁异常".to_string())?;
+        let mut set = inflight_set.lock().map_err(|_| tr!("转写在飞锁异常", "Transcription lock is poisoned"))?;
         if !set.insert(fp.clone()) {
-            return Err("该播客正在转写中，请等当前任务完成后再试".to_string());
+            return Err(tr!("该播客正在转写中，请等当前任务完成后再试", "This podcast is already being transcribed. Try again when the current task finishes."));
         }
     }
     struct InFlightGuard {
@@ -718,7 +721,7 @@ pub async fn transcribe_remote(
     let client = reqwest::Client::builder()
         .user_agent("wenji/0.1")
         .build()
-        .map_err(|e| format!("构造 HTTP 客户端失败: {e}"))?;
+        .map_err(|e| tr!("构造 HTTP 客户端失败: {e}", "Failed to build HTTP client: {e}"))?;
 
     // ① 下载音频（命中已下载文件跳过）→ 本地路径 + 重定向后的最终直链
     let _ = app.emit("transcribe-progress", json!({ "phase": "download", "bookId": book_id }));

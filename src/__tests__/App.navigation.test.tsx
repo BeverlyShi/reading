@@ -226,7 +226,7 @@ beforeEach(() => {
   state.enterReading.mockReset();
   state.loadBooks.mockClear();
   state.readerMounts.clear();
-  useAppTopBarStore.setState({ actionsSlot: null });
+  useAppTopBarStore.setState({ readerFocus: false, actionsSlot: null });
   useTopicPinsStore.setState({ pins: { '/wiki': [TOPIC] }, topicsOpen: true, pinnedOpen: true });
 });
 
@@ -323,8 +323,9 @@ describe('左侧主导航', () => {
     expect(state.markOpened).toHaveBeenCalledWith('book-1');
     expect(within(readerTopBar()).getByRole('button', { name: '工作台' })).toBeInTheDocument();
     expect(within(readerTopBar()).getByRole('button', { name: '资料' })).toBeInTheDocument();
-    // 侧栏不跟着阅读器自动折起
+    // 打开是普通态：侧栏不折，「资料」照旧亮着
     expect(sidebarState()).toBe('expanded');
+    expect(materials()).toHaveAttribute('aria-current', 'page');
     fireEvent.click(within(readerTopBar()).getByRole('button', { name: '返回' }));
     expect(await screen.findByText('资料列表')).toBeInTheDocument();
   });
@@ -370,7 +371,7 @@ describe('左侧主导航', () => {
     expect(state.markOpened).toHaveBeenCalledWith('book-1');
   });
 
-  it('阅读壳面包屑「工作台 / 资料 / 标题 ⤢ Esc 退出」，⤢ 是返回；点「资料」跳到资料列表', async () => {
+  it('阅读壳面包屑「工作台 / 资料」，专注态才接「标题 ⤢ Esc 退出」（⤢ 退出专注）；点「资料」跳到资料列表', async () => {
     await renderAtTopicsHome();
     fireEvent.click(screen.getByText('打开学习主题'));
     fireEvent.click(screen.getByText('阅读原文'));
@@ -379,21 +380,27 @@ describe('左侧主导航', () => {
     const crumbs = readerTopBar();
     expect(within(crumbs).getByRole('button', { name: '工作台' })).toBeInTheDocument();
     expect(within(crumbs).queryByRole('button', { name: '主题' })).not.toBeInTheDocument();
+    // 普通态没有 ⤢；进专注态（文档头的 ⤢ 写 readerFocus）才出，点它退出专注、留在这一屏
+    expect(within(crumbs).queryByRole('button', { name: '退出整屏阅读' })).not.toBeInTheDocument();
+    act(() => useAppTopBarStore.getState().setReaderFocus(true));
     expect(within(crumbs).getByRole('button', { name: '退出整屏阅读' })).toHaveAttribute('aria-pressed', 'true');
     expect(within(crumbs).getByText('Esc 退出')).toBeInTheDocument();
+    fireEvent.click(within(crumbs).getByRole('button', { name: '退出整屏阅读' }));
+    expect(useAppTopBarStore.getState().readerFocus).toBe(false);
+    expect(screen.getByText('整屏阅读 book-1')).toBeInTheDocument();
     fireEvent.click(within(crumbs).getByRole('button', { name: '资料' }));
     expect(await screen.findByText('资料列表')).toBeInTheDocument();
-    await waitFor(() => expect(materials()).toHaveAttribute('aria-current', 'page'));
+    expect(materials()).toHaveAttribute('aria-current', 'page');
     fireEvent.click(screen.getByText('打开资料'));
     expect(await screen.findByText('整屏阅读 book-1')).toBeInTheDocument();
   });
 
-  it('阅读壳的 ⤢ 返回原主题，恢复后设置和导入仍可用', async () => {
+  it('阅读壳返回原主题，恢复后设置和导入仍可用', async () => {
     await renderAtTopicsHome();
     fireEvent.click(screen.getByText('打开学习主题'));
     fireEvent.click(screen.getByText('阅读原文'));
     await screen.findByText('整屏阅读 book-1');
-    fireEvent.click(within(readerTopBar()).getByRole('button', { name: '退出整屏阅读' }));
+    fireEvent.click(within(readerTopBar()).getByRole('button', { name: '返回' }));
     expect(await screen.findByText(/学习主题详情/)).toBeInTheDocument();
     fireEvent.click(await waitFor(materials));
     fireEvent.click(await screen.findByRole('button', { name: '导入' }));
@@ -402,7 +409,7 @@ describe('左侧主导航', () => {
     expect(screen.getByText('API 密钥')).toBeInTheDocument();
   });
 
-  it('进阅读器侧栏不自动折起；只有用户手动折，折了之后换页也保持', async () => {
+  it('进阅读壳、进专注态侧栏都不自动折起；只有用户手动折，折了之后换页也保持', async () => {
     render(<App />);
     expect(sidebarState()).toBe('expanded');
     fireEvent.click(topicsHome());
@@ -410,6 +417,9 @@ describe('左侧主导航', () => {
     fireEvent.click(screen.getByText('阅读原文'));
     await screen.findByText('整屏阅读 book-1');
     expect(sidebarState()).toBe('expanded');
+    act(() => useAppTopBarStore.getState().setReaderFocus(true));
+    expect(sidebarState()).toBe('expanded');
+    act(() => useAppTopBarStore.getState().setReaderFocus(false));
     fireEvent.click(screen.getByRole('button', { name: '折叠侧栏' }));
     expect(sidebarState()).toBe('collapsed');
     fireEvent.click(screen.getByRole('button', { name: '返回' }));

@@ -29,10 +29,10 @@ async function deleteChunkEmbeddings(bookId: string): Promise<void> {
 
 async function rechunkOne(book: Book): Promise<void> {
   if (book.format === 'transcript') {
-    console.log(`[rechunk] 《${book.title}》为 transcript 格式，走转写流程索引，跳过`);
+    console.log(`[rechunk] "${book.title}" is a transcript; indexed via the transcription flow, skipping`);
     return;
   }
-  console.log(`[rechunk] 开始重建《${book.title}》(${book.id})`);
+  console.log(`[rechunk] Rebuilding "${book.title}" (${book.id})`);
   await deleteChunkEmbeddings(book.id);
   await runPhase1(book);
   // runPhase1 在有 DeepSeek key 时**不做**向量化（裸嵌入已跳过，只留 pending 状态），
@@ -41,14 +41,14 @@ async function rechunkOne(book: Book): Promise<void> {
   // 且 needsCtxRebuild 因 embeddingModel 为 null 判不出来，不会自愈。
   // 这里 await 而非 void：让「重建完成」的日志名副其实，也让 rechunkAllBooks 逐本串行。
   await settleIndexing(book.id);
-  console.log(`[rechunk] 《${book.title}》重建完成`);
+  console.log(`[rechunk] Rebuilt "${book.title}"`);
 }
 
 export async function rechunkBook(bookId: string): Promise<void> {
   const books = await getAllBooks();
   const book = books.find((b) => b.id === bookId);
   if (!book) {
-    console.error(`[rechunk] 找不到 bookId=${bookId}`);
+    console.error(`[rechunk] Book not found: bookId=${bookId}`);
     return;
   }
   await rechunkOne(book);
@@ -56,23 +56,23 @@ export async function rechunkBook(bookId: string): Promise<void> {
 
 export async function rechunkAllBooks(): Promise<void> {
   const books = await getAllBooks();
-  console.log(`[rechunk] 共 ${books.length} 本书，开始逐本重建`);
+  console.log(`[rechunk] ${books.length} books; rebuilding one by one`);
   let done = 0;
   for (const book of books) {
     try {
       await rechunkOne(book);
     } catch (e) {
-      console.error(`[rechunk] 《${book.title}》重建失败:`, e);
+      console.error(`[rechunk] Failed to rebuild "${book.title}":`, e);
     } finally {
       done++;
-      console.log(`[rechunk] 进度 ${done}/${books.length}`);
+      console.log(`[rechunk] Progress ${done}/${books.length}`);
     }
   }
-  console.log('[rechunk] 全部书籍重建完成');
+  console.log('[rechunk] All books rebuilt');
 }
 
 if (import.meta.env.DEV) {
   (window as unknown as Record<string, unknown>).__rechunkBook = rechunkBook;
   (window as unknown as Record<string, unknown>).__rechunkAllBooks = rechunkAllBooks;
-  console.log('[rechunk] DEV 工具就绪：__rechunkBook(bookId) / __rechunkAllBooks()');
+  console.log('[rechunk] DEV tools ready: __rechunkBook(bookId) / __rechunkAllBooks()');
 }

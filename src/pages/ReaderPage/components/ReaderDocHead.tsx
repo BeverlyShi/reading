@@ -8,11 +8,15 @@
  * 不在任何主题、也没有当前主题（未归类的阅读壳）时给「放进主题」，开同一个弹窗。
  * 右：三枚纯图标——目录（只有 EPUB 有）、阅读设置（EPUB / 文章）、专注（⤢，专注态里是按下态，再点退出）。
  * 所在主题与资料列表同一口径（buildBookTopicIndex）。
+ *
+ * 外壳（DocHeadBar）与右侧图标（DocHeadSettingsButton / DocHeadFocusButton）单独导出：订阅正文（FeedItemReaderPane）
+ * 用同一只外壳，左边换成「源名 · 时间 · 时长 + 收录」，保证资料、主题、订阅三处的文档头长得一样。
  */
 
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { List, Maximize2, MoreHorizontal, Plus, SlidersHorizontal } from 'lucide-react';
 import { toast } from 'sonner';
+import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { FORMAT_NAME } from '@/services/library/materialsFilter';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
@@ -36,6 +40,51 @@ const ICON_BTN = 'size-7 text-muted-foreground hover:text-foreground';
 /** 当前主题的 chip：实底 */
 const CHIP_CURRENT = 'bg-foreground text-background hover:bg-foreground/90 hover:text-background';
 
+/** 文档头外壳：一行、钉在阅读区顶上；左边元信息与归属动作，右边纯图标工具条 */
+export function DocHeadBar({ left, tools, className }: { left: ReactNode; tools: ReactNode; className?: string }) {
+  const { t } = useTranslation('reader');
+  return (
+    <header
+      data-reader-doc-head=""
+      className={cn('flex min-h-11 shrink-0 items-center justify-between gap-3 border-b border-border bg-background px-6 py-1.5', className)}
+    >
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-muted-foreground">{left}</div>
+      <div role="toolbar" aria-label={t('docHead.toolbar')} className="flex shrink-0 items-center gap-0.5">{tools}</div>
+    </header>
+  );
+}
+
+/** 右侧纯图标：阅读设置 */
+export function DocHeadSettingsButton({ onClick }: { onClick: () => void }) {
+  const { t } = useTranslation('reader');
+  return (
+    <Button variant="ghost" size="icon" aria-label={t('docHead.settings')} title={t('docHead.settings')} className={ICON_BTN} onClick={onClick}>
+      <SlidersHorizontal className="size-3" />
+    </Button>
+  );
+}
+
+/** 右侧纯图标：专注（整屏阅读），专注态里是按下态 */
+export function DocHeadFocusButton({ focused, onToggle }: { focused?: boolean; onToggle: () => void }) {
+  const { t } = useTranslation('reader');
+  return (
+    <Button
+      variant="ghost"
+      size="icon"
+      aria-label={focused ? t('docHead.exitFocus') : t('docHead.focus')}
+      title={focused ? t('docHead.exitFocusWithKey') : t('docHead.focus')}
+      aria-pressed={!!focused}
+      className={cn(ICON_BTN, focused && 'bg-muted text-foreground')}
+      onClick={onToggle}
+    >
+      <Maximize2 className="size-3" />
+    </Button>
+  );
+}
+
+/** 右侧纯图标按钮的样式（别处加图标时对齐用） */
+export const DOC_HEAD_ICON_BTN = ICON_BTN;
+
 export function ReaderDocHead({ book, embedded, toc, onOpenSettings, className }: {
   book: Pick<Book, 'id' | 'title' | 'author' | 'format'>;
   embedded: ReaderEmbedded;
@@ -45,6 +94,7 @@ export function ReaderDocHead({ book, embedded, toc, onOpenSettings, className }
   onOpenSettings?: () => void;
   className?: string;
 }) {
+  const { t } = useTranslation('reader');
   const root = useWikiStore(s => s.root);
   const index = useWikiIndexStore(s => s.index);
   const [busy, setBusy] = useState(false);
@@ -62,7 +112,7 @@ export function ReaderDocHead({ book, embedded, toc, onOpenSettings, className }
   const hasMore = ordered.length > shown.length;
 
   const author = book.author?.trim();
-  const meta = [author, FORMAT_NAME[book.format] ?? '资料'].filter(Boolean).join(' · ');
+  const meta = [author, FORMAT_NAME[book.format] ?? t('docHead.sourceFallback')].filter(Boolean).join(' · ');
 
   const putIntoCurrent = async () => {
     if (!root || !current || busy) return;
@@ -70,29 +120,29 @@ export function ReaderDocHead({ book, embedded, toc, onOpenSettings, className }
     try {
       const changes = await moveBooksToTopic(root, [book.id], current.rel);
       const moved = changes.some(change => change.rel !== current.rel && change.removed.length > 0);
-      toast(`已放进「${truncateTitle(current.title, 12)}」${moved ? '，并从原主题移出' : ''}`, {
+      toast(t(moved ? 'docHead.putIntoDoneMoved' : 'docHead.putIntoDone', { title: truncateTitle(current.title, 12) }), {
         action: {
-          label: '撤销',
-          onClick: () => { void revertBooksTopics(root, changes).catch(e => toast.error(e instanceof Error ? e.message : '撤销失败')); },
+          label: t('docHead.undo'),
+          onClick: () => { void revertBooksTopics(root, changes).catch(e => toast.error(e instanceof Error ? e.message : t('docHead.undoFailed'))); },
         },
       });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : '放进主题失败，请重试');
+      toast.error(e instanceof Error ? e.message : t('docHead.putIntoFailed'));
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <header
-      data-reader-doc-head=""
-      className={cn('flex min-h-11 shrink-0 items-center justify-between gap-3 border-b border-border bg-background px-6 py-1.5', className)}
-    >
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+    <>
+    <DocHeadBar
+      className={className}
+      left={(
+      <>
         <span>{meta}</span>
-        {(ordered.length > 0 || !current) && <span>· 所在主题</span>}
+        {(ordered.length > 0 || !current) && <span>{`· ${t('docHead.inTopics')}`}</span>}
         {ordered.length > 0 && (
-          <span role="group" aria-label="所在主题" className="flex flex-wrap items-center gap-1.5">
+          <span role="group" aria-label={t('docHead.inTopics')} className="flex flex-wrap items-center gap-1.5">
             {shown.map(page => {
               const isCurrent = page.rel === topicRel;
               const content = (
@@ -119,8 +169,8 @@ export function ReaderDocHead({ book, embedded, toc, onOpenSettings, className }
             {hasMore && (
               <button
                 type="button"
-                aria-label="全部所在主题"
-                title="全部所在主题"
+                aria-label={t('docHead.allTopics')}
+                title={t('docHead.allTopics')}
                 disabled={!root}
                 onClick={() => setAssigning(true)}
                 className={cn(CHIP_LINK, 'w-[22px] justify-center px-0')}
@@ -130,7 +180,7 @@ export function ReaderDocHead({ book, embedded, toc, onOpenSettings, className }
             )}
           </span>
         )}
-        {ordered.length === 0 && !current && <span className={CHIP}>未归类</span>}
+        {ordered.length === 0 && !current && <span className={CHIP}>{t('docHead.unsorted')}</span>}
         {current && !inCurrent ? (
           <Button
             variant="outline"
@@ -138,7 +188,7 @@ export function ReaderDocHead({ book, embedded, toc, onOpenSettings, className }
             disabled={!root || busy}
             onClick={() => void putIntoCurrent()}
           >
-            <Plus className="size-3" />放进「{truncateTitle(current.title, 12)}」
+            <Plus className="size-3" />{t('docHead.putInto', { title: truncateTitle(current.title, 12) })}
           </Button>
         ) : !current && (
           <Button
@@ -147,17 +197,19 @@ export function ReaderDocHead({ book, embedded, toc, onOpenSettings, className }
             disabled={!root}
             onClick={() => setAssigning(true)}
           >
-            <Plus className="size-3" />放进主题
+            <Plus className="size-3" />{t('docHead.putIntoTopic')}
           </Button>
         )}
-      </div>
-      <div role="toolbar" aria-label="阅读工具" className="flex shrink-0 items-center gap-0.5">
+      </>
+      )}
+      tools={(
+      <>
         {toc && (
           <Button
             variant="ghost"
             size="icon"
-            aria-label="目录"
-            title="目录"
+            aria-label={t('toc.title')}
+            title={t('toc.title')}
             aria-pressed={toc.open}
             data-toc-trigger
             className={cn(ICON_BTN, toc.open && 'bg-muted text-foreground')}
@@ -166,24 +218,12 @@ export function ReaderDocHead({ book, embedded, toc, onOpenSettings, className }
             <List className="size-3" />
           </Button>
         )}
-        {onOpenSettings && (
-          <Button variant="ghost" size="icon" aria-label="阅读设置" title="阅读设置" className={ICON_BTN} onClick={onOpenSettings}>
-            <SlidersHorizontal className="size-3" />
-          </Button>
-        )}
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label={focused ? '退出整屏阅读' : '整屏阅读'}
-          title={focused ? '退出整屏阅读（Esc）' : '整屏阅读'}
-          aria-pressed={!!focused}
-          className={cn(ICON_BTN, focused && 'bg-muted text-foreground')}
-          onClick={onToggleFocus}
-        >
-          <Maximize2 className="size-3" />
-        </Button>
-      </div>
-      <AssignTopicsDialog bookIds={assigning ? [book.id] : null} onOpenChange={setAssigning} />
-    </header>
+        {onOpenSettings && <DocHeadSettingsButton onClick={onOpenSettings} />}
+        <DocHeadFocusButton focused={focused} onToggle={onToggleFocus} />
+      </>
+      )}
+    />
+    <AssignTopicsDialog bookIds={assigning ? [book.id] : null} onOpenChange={setAssigning} />
+    </>
   );
 }

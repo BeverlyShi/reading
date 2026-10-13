@@ -1,7 +1,8 @@
 import { isTauri } from './env';
+import i18n, { currentUiLanguage } from '@/i18n';
 import { getDb } from './db';
 import { chatComplete } from './llm/llmClient';
-import { TRANSLATE_SYSTEM_PROMPT, buildTranslateUserPrompt } from './prompts/translation';
+import { buildTranslateSystemPrompt, buildTranslateUserPrompt } from './prompts/translation';
 import { getKeychainKey, saveKeychainKey } from './apiKeyStore';
 import type { Translation, TranslationResult } from '@/types/translation';
 
@@ -33,9 +34,10 @@ export async function translate(
   contextSentence: string,
   apiKey: string,
 ): Promise<TranslationResult> {
+  const target = currentUiLanguage();
   const chatResult = await chatComplete('translate', [
-    { role: 'system', content: TRANSLATE_SYSTEM_PROMPT },
-    { role: 'user',   content: buildTranslateUserPrompt(selectedText, contextSentence) },
+    { role: 'system', content: buildTranslateSystemPrompt(target) },
+    { role: 'user',   content: buildTranslateUserPrompt(selectedText, contextSentence, target) },
   ], { responseFormat: 'json', maxTokens: calcMaxTokens(selectedText), temperature: 0.3, apiKey });
 
   const content = chatResult.content;
@@ -50,7 +52,7 @@ export async function translate(
   } catch {
     // 完整 JSON 解析失败 → 多半是被截断的残缺 JSON，尝试抢救前半部分
     const salvaged = salvagePartialTranslation(content);
-    if (!salvaged) throw new Error('翻译解析失败，请重试');
+    if (!salvaged) throw new Error(i18n.t('reader:translation.parseFailed'));
     return salvaged;
   }
 

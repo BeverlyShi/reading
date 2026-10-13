@@ -21,6 +21,7 @@ import {
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
 import { BTN_SM_GHOST } from '@/components/materials/MaterialActions';
 import { MENU_ITEM, TopicStatusRadioGroup } from './TopicActionsMenu';
+import { useTranslation } from 'react-i18next';
 
 /** .icon-btn */
 const ICON_BTN = 'flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring';
@@ -34,15 +35,18 @@ function StatusPillDot({ status }: { status: QuestionStatus }) {
       data-status-dot={status}
       className={cn(
         'size-2 shrink-0',
+        // i18n-exception: 状态值比较
         status === '已回答' ? 'text-success' : status === '部分回答' ? 'text-warning' : 'text-muted-foreground/70',
       )}
     >
+      {/* i18n-exception: 状态值比较 */}
       {status === '已回答' ? (
         <circle cx="4" cy="4" r="4" fill="currentColor" />
       ) : (
         <>
           {/* design-token-exception: 自绘状态点的描边，不是 lucide 图标 */}
           <circle cx="4" cy="4" r="3.4" fill="none" stroke="currentColor" strokeWidth="1.2" />
+          {/* i18n-exception: 状态值比较 */}
           {status === '部分回答' && <path d="M4 1.6a2.4 2.4 0 0 1 0 4.8z" fill="currentColor" />}
         </>
       )}
@@ -78,12 +82,13 @@ export function TopicWorkspaceHeader({
   /** 删除焦点所在的这篇总结（走调用方的确认流程） */
   onDeleteOutput?: (output: { rel: string; title: string }) => void;
 }) {
+  const { t } = useTranslation('topics');
   const current = activeRel ? topicOutputs(index, topicRel).find(output => output.rel === activeRel) : undefined;
 
   return (
     <div data-tauri-drag-region="deep" className="flex h-12 shrink-0 items-center gap-2 border-b border-border pr-4 pl-[18px]">
       <div className="flex min-w-0 flex-1 items-center gap-2.5">
-        <Breadcrumb aria-label="主题导航" className="min-w-0">
+        <Breadcrumb aria-label={t('header.navLabel')} className="min-w-0">
           <BreadcrumbList className="flex-nowrap gap-1.5 text-sm">
             <BreadcrumbItem className="shrink-0">
               <button
@@ -91,7 +96,7 @@ export function TopicWorkspaceHeader({
                 onClick={onOpenTopicsRoot}
                 className="h-7 -mx-1.5 rounded-md px-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
-                主题
+                {t('header.topics')}
               </button>
             </BreadcrumbItem>
             <BreadcrumbSeparator className="shrink-0 text-muted-foreground/50">/</BreadcrumbSeparator>
@@ -116,7 +121,7 @@ export function TopicWorkspaceHeader({
 
         <DropdownMenu>
           <DropdownMenuTrigger
-            aria-label={`研究状态：${STATUS_LABEL[status]}`}
+            aria-label={t('header.statusFor', { status: STATUS_LABEL[status] })}
             disabled={!editable}
             className="inline-flex h-[22px] shrink-0 items-center gap-1.5 rounded-full border border-border px-2 text-[11px] text-foreground/70 outline-hidden hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
           >
@@ -124,7 +129,7 @@ export function TopicWorkspaceHeader({
             {STATUS_LABEL[status]}
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-auto min-w-[196px]">
-            <TopicStatusRadioGroup status={status} label="研究状态" onSetStatus={onSetStatus} />
+            <TopicStatusRadioGroup status={status} label={t('header.status')} onSetStatus={onSetStatus} />
           </DropdownMenuContent>
         </DropdownMenu>
 
@@ -134,15 +139,15 @@ export function TopicWorkspaceHeader({
             <span title={focus.title} aria-current="page" className="min-w-0 truncate text-sm font-semibold text-foreground">{focus.title}</span>
             <button
               type="button"
-              aria-label="退出整屏阅读"
+              aria-label={t('header.exitFocus')}
               aria-pressed="true"
-              title="退出整屏阅读（Esc）"
+              title={t('header.exitFocusEsc')}
               onClick={focus.onExit}
               className={cn(ICON_BTN, 'bg-muted text-foreground')}
             >
               <Maximize2 className="size-3" />
             </button>
-            <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground/70">Esc 退出</span>
+            <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground/70">{t('header.escToExit')}</span>
           </>
         )}
       </div>
@@ -154,33 +159,33 @@ export function TopicWorkspaceHeader({
           onClick={onToggleMap}
           className={cn(BTN_SM_GHOST, 'gap-1.5', mapOpen && 'bg-primary/10 text-primary hover:bg-primary/10 hover:text-primary')}
         >
-          <MapIcon aria-hidden="true" className="size-3" />地图
+          <MapIcon aria-hidden="true" className="size-3" />{t('header.map')}
         </Button>
       )}
 
       <DropdownMenu>
-        <DropdownMenuTrigger aria-label={`主题操作：${title}`} title="更多" className={ICON_BTN}>
+        <DropdownMenuTrigger aria-label={t('actionsFor', { title })} title={t('more')} className={ICON_BTN}>
           <MoreHorizontal className="size-3" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-auto min-w-[196px]">
           <DropdownMenuItem className={MENU_ITEM} onClick={onTogglePin}>
             {pinned ? <PinOff className="size-3" /> : <Pin className="size-3" />}
-            <span className="flex-1">{pinned ? '从侧栏取消固定' : '固定到侧栏'}</span>
+            <span className="flex-1">{pinned ? t('menu.unpin') : t('menu.pin')}</span>
           </DropdownMenuItem>
           <DropdownMenuItem className={MENU_ITEM} onClick={onRename}>
             <Pencil className="size-3" />
-            <span className="flex-1">重命名主题</span>
+            <span className="flex-1">{t('renameDialog.title')}</span>
           </DropdownMenuItem>
           {current && onDeleteOutput && (
             <DropdownMenuItem className={MENU_ITEM} onClick={() => onDeleteOutput({ rel: current.rel, title: current.title })}>
               <Trash2 className="size-3" />
-              <span className="flex-1">删除这篇总结</span>
+              <span className="flex-1">{t('header.deleteOutput')}</span>
             </DropdownMenuItem>
           )}
           <DropdownMenuSeparator />
           <DropdownMenuItem variant="destructive" className={MENU_ITEM} onClick={onDelete}>
             <Trash2 className="size-3" />
-            <span className="flex-1">删除主题</span>
+            <span className="flex-1">{t('menu.delete')}</span>
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

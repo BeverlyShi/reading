@@ -134,7 +134,7 @@ function buildChapterSystemMessage(
 ): string {
   let text = chapterFullText;
   if (text.length > CHAPTER_TEXT_MAX_CHARS) {
-    text = `${text.slice(0, CHAPTER_TEXT_MAX_CHARS)}（章节过长已截断）`;
+    text = `${text.slice(0, CHAPTER_TEXT_MAX_CHARS)}（章节过长已截断）`; // i18n-exception: 给 LLM 的提示词
   }
 
   if (language === 'en') {
@@ -146,11 +146,15 @@ function buildChapterSystemMessage(
     return `Below is the full text of the chapter "${titleForDisplay}" from "${bookTitle}":\n\n${text}\n\n${task}\n\n${opening}\nRespond in English. Output only the description text, with no prefix or suffix.`;
   }
 
-  const titleForDisplay = chapterTitle || '未命名章节';
+  const titleForDisplay = chapterTitle || '未命名章节'; // i18n-exception: 给 LLM 的提示词
+  // i18n-exception: 给 LLM 的提示词
   const task = `你的任务：为用户给出的片段写一段约 50 字的检索上下文。它会被拼在片段前面进入检索索引，所以要写成读者提问时会用到的词：（1）用一个短句说明本书这一章讲的是什么；（2）说明这个片段具体主张或涉及什么，并把其中每一处代词或含糊指代（如"这个模式""该协议"）还原成明确的名称；（3）保留片段自身的关键术语、人名与数字。不要描述相邻片段，不要提片段在本章中的位置，不要使用固定的开场句式。只输出这段上下文。`;
   const opening = chapterTitle
+    // i18n-exception: 给 LLM 的提示词
     ? `章节标题必须原样照抄，不得改写成「第五章」「第5章」「Chapter 5」等任何其他形式，不得翻译、缩写或省略。其后接位置与内容说明。`
+    // i18n-exception: 给 LLM 的提示词
     : `本章没有标题，用自己的话说明本章讲的是什么，不要引用或编造章节名。`;
+  // i18n-exception: 给 LLM 的提示词
   return `以下是《${bookTitle}》章节「${titleForDisplay}」的全文：\n\n${text}\n\n${task}\n\n${opening}只输出说明文字，不要任何前后缀。`;
 }
 
@@ -242,7 +246,7 @@ async function annotateOneChapter(
     const chapterFullText = allChunkRows.map((r) => r.text).join('\n\n');
     systemMessage = buildChapterSystemMessage(bookTitle, chapterTitle, chapterFullText, bookLanguage);
   } catch (e) {
-    console.warn(`[annotate] 章 ${chapterChunkId} 准备阶段读库失败，本轮跳过（下次重试）:`, e);
+    console.warn(`[annotate] Chapter ${chapterChunkId}: DB read failed during prep; skipping this round (will retry):`, e);
     return ZERO_RESULT;
   }
 
@@ -263,7 +267,7 @@ async function annotateOneChapter(
         abortedBooks.add(bookId);
         return ZERO_RESULT; // 无 key：本章已收集的 items 作废，不写库
       }
-      console.warn(`[annotate] chunk ${chunk.id} 注释失败:`, e);
+      console.warn(`[annotate] Chunk ${chunk.id} annotation failed:`, e);
       chapterFail++;
     }
   }
@@ -278,7 +282,7 @@ async function annotateOneChapter(
   try {
     await invoke('update_chunk_contexts_batch', { items });
   } catch (e) {
-    console.warn(`[annotate] 章 ${chapterChunkId} 批量写库失败:`, e);
+    console.warn(`[annotate] Chapter ${chapterChunkId}: batch DB write failed:`, e);
     return { ok: 0, fail: items.length + chapterFail, embedOk: 0, embedFail: 0 };
   }
 
@@ -296,10 +300,10 @@ async function annotateOneChapter(
       embedOk = embedCounters.ok;
       embedFail = embedCounters.fail;
       if (embedCounters.fail > 0) {
-        console.warn(`[annotate] 章 ${chapterChunkId} 重嵌入部分失败：成功 ${embedCounters.ok} / 失败 ${embedCounters.fail} 个 chunk`);
+        console.warn(`[annotate] 章 ${chapterChunkId} 重嵌入部分失败：成功 ${embedCounters.ok} / 失败 ${embedCounters.fail} 个 chunk`); // i18n-exception: 开发者日志 / 报错，现有测试断言了这段中文
       }
     } catch (e) {
-      console.warn(`[annotate] 章 ${chapterChunkId} 重嵌入异常（后续可由 backfill 补齐）:`, e);
+      console.warn(`[annotate] Chapter ${chapterChunkId}: re-embedding error (backfill can fill it later):`, e);
     }
   }
 
@@ -341,7 +345,7 @@ export async function annotateBookChunks(bookId: string): Promise<{ ok: number; 
       `SELECT title, language FROM books WHERE id = $1`,
       [bookId],
     );
-    const bookTitle = bookRows[0]?.title ?? '未命名书籍';
+    const bookTitle = bookRows[0]?.title ?? '未命名书籍'; // i18n-exception: 给 LLM 的提示词
     // C3：books.language 只区分中/英（BEV-380 正文回填口径，见 utils/languageDetect）。
     // NULL/未知一律按中文处理——沿用改动前的默认行为，避免存量库里尚未跑过语言检测的
     // 书突然被当成英文书套用英文模板。
@@ -357,7 +361,7 @@ export async function annotateBookChunks(bookId: string): Promise<{ ok: number; 
 
     const embedKey = await getSiliconflowKey();
     if (!embedKey) {
-      console.info(`[annotate] book=${bookId} 无 siliconflow key，本次仅写注释不重嵌入`);
+      console.info(`[annotate] book=${bookId} 无 siliconflow key，本次仅写注释不重嵌入`); // i18n-exception: 开发者日志 / 报错，现有测试断言了这段中文
     }
 
     // 章间并发（全局池），章内仍逐 chunk 串行（annotateOneChapter 内部保证）。
@@ -378,13 +382,13 @@ export async function annotateBookChunks(bookId: string): Promise<{ ok: number; 
     const results: ChapterResult[] = settled.map((s, i) => {
       if (s.status === 'fulfilled') return s.value;
       const [chapterChunkId, chunks] = entries[i];
-      console.warn(`[annotate] 章 ${chapterChunkId} 任务异常（整章计 fail）:`, s.reason);
+      console.warn(`[annotate] Chapter ${chapterChunkId}: task error (whole chapter counted as failed):`, s.reason);
       return { ok: 0, fail: chunks.length, embedOk: 0, embedFail: 0 };
     });
 
     if (abortedBooks.has(bookId)) {
       abortedBooks.delete(bookId);
-      console.info(`[annotate] book=${bookId} 未配置 DeepSeek key，已跳过上下文注释`);
+      console.info(`[annotate] book=${bookId}: no DeepSeek key; skipped context annotation`);
       return null;
     }
 
@@ -400,22 +404,22 @@ export async function annotateBookChunks(bookId: string): Promise<{ ok: number; 
     }
 
     if (totalFail > 0) {
-      console.warn(`[annotate] book=${bookId} 注释完成：成功 ${totalOk} / 失败 ${totalFail} 个 chunk`);
+      console.warn(`[annotate] book=${bookId}: annotation done: ${totalOk} ok / ${totalFail} failed chunks`);
     } else {
-      console.info(`[annotate] book=${bookId} 注释完成：成功 ${totalOk} 个 chunk`);
+      console.info(`[annotate] book=${bookId}: annotation done: ${totalOk} chunks ok`);
     }
     if (embedFail > 0) {
-      console.warn(`[annotate] book=${bookId} 重嵌入完成：成功 ${embedOk} / 失败 ${embedFail} 个 chunk`);
+      console.warn(`[annotate] book=${bookId} 重嵌入完成：成功 ${embedOk} / 失败 ${embedFail} 个 chunk`); // i18n-exception: 开发者日志 / 报错，现有测试断言了这段中文
     } else if (embedOk > 0) {
-      console.info(`[annotate] book=${bookId} 重嵌入完成：成功 ${embedOk} 个 chunk`);
+      console.info(`[annotate] book=${bookId}: re-embedding done: ${embedOk} chunks ok`);
     }
     return { ok: totalOk, fail: totalFail };
   } catch (e) {
     if (e instanceof NoApiKeyError) {
-      console.info(`[annotate] book=${bookId} 未配置 DeepSeek key，已跳过上下文注释`);
+      console.info(`[annotate] book=${bookId}: no DeepSeek key; skipped context annotation`);
       return null;
     }
-    console.warn(`[annotate] book=${bookId} 异常，本轮跳过:`, e);
+    console.warn(`[annotate] book=${bookId}: error; skipping this round:`, e);
     return null;
   } finally {
     annotatingBooks.delete(bookId);

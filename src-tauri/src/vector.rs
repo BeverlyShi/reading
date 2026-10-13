@@ -19,14 +19,14 @@ pub fn f32_to_blob(vec: &[f32]) -> Vec<u8> {
 pub fn blob_to_f32(blob: &[u8], expected_dim: usize) -> Result<Vec<f32>, String> {
     if blob.len() % 4 != 0 {
         return Err(format!(
-            "embedding BLOB 长度 {} 不是 4 的整数倍",
+            "embedding BLOB length {} is not a multiple of 4",
             blob.len()
         ));
     }
     let n = blob.len() / 4;
     if n != expected_dim {
         return Err(format!(
-            "embedding 维度不符：BLOB 含 {n} 维，期望 {expected_dim} 维"
+            "embedding dimension mismatch: BLOB has {n} dims, expected {expected_dim}"
         ));
     }
     let vec = blob
@@ -39,8 +39,9 @@ pub fn blob_to_f32(blob: &[u8], expected_dim: usize) -> Result<Vec<f32>, String>
 /// 校验向量实际长度与声明维度一致，不符返回 `Err`（拒绝脏向量入库）。
 pub fn check_dim(actual_len: usize, declared_dim: i64) -> Result<(), String> {
     if actual_len as i64 != declared_dim {
-        return Err(format!(
-            "向量维度不符：实际 {actual_len} 维，声明 dim={declared_dim}"
+        return Err(tr!(
+            "向量维度不符：实际 {actual_len} 维，声明 dim={declared_dim}",
+            "Vector dimension mismatch: got {actual_len}, declared dim={declared_dim}"
         ));
     }
     Ok(())

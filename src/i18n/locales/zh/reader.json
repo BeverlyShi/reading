@@ -1,0 +1,103 @@
+{
+  "loadFailed": "加载失败：{{error}}",
+  "youtube": {
+    "openOnYouTube": "在 YouTube 打开",
+    "openOnYouTubeStandalone": "在 YouTube 打开",
+    "sectionLabel": "YouTube 视频",
+    "embedBlocked": "这个视频的上传者不允许在其他网站播放",
+    "loadFailed": "播放器加载失败，文字仍可阅读。",
+    "playerTitle": "YouTube 视频播放器",
+    "loading": "正在加载播放器…",
+    "networkHintBefore": "需要联网。若视频无法播放，可",
+    "networkHintAfter": "。"
+  },
+  "article": {
+    "empty": "暂无内容",
+    "loading": "正在加载文章…"
+  },
+  "pdf": {
+    "tauriOnly": "仅支持 Tauri 环境",
+    "loading": "正在加载 PDF…",
+    "scanned": "此 PDF 为扫描版，暂不支持划词翻译",
+    "pageN": "第 {{page}} 页"
+  },
+  "plainText": {
+    "loading": "正在加载正文…",
+    "empty": "暂无可显示正文",
+    "emptyHint": "如果这是刚导入的 PDF，后台解析可能还在写入正文；扫描版 PDF 会在脑图面板显示解析错误。"
+  },
+  "toc": {
+    "title": "目录",
+    "empty": "暂无目录"
+  },
+  "translation": {
+    "truncated": "内容较长，仅翻译了前面部分；如需完整译文，请缩短选择后重试",
+    "noApiKeyTopRight": "请先在右上角设置中填写 DeepSeek API Key",
+    "noApiKey": "请先在设置中填写 DeepSeek API Key",
+    "parseFailed": "翻译解析失败，请重试"
+  },
+  "excerpt": {
+    "saved": "已加入摘录",
+    "save": "存为摘录",
+    "noWikiRoot": "请先在知识库里设置目录，才能保存摘录",
+    "failed": "摘录失败，请重试"
+  },
+  "actionBar": {
+    "cite": "引用",
+    "translate": "翻译",
+    "excerpt": "摘录",
+    "copy": "复制"
+  },
+  "migration": {
+    "done": "已把内容总结转成总结，挂在原文所在的主题下",
+    "failed": "有内容总结没能转成总结，原文件已保留，下次打开会再试"
+  },
+  "copy": {
+    "copiedWithSource": "已复制，粘贴时自动带出处",
+    "copiedWithoutSource": "已复制（未带出处）",
+    "failed": "复制失败，请重试"
+  },
+  "docHead": {
+    "toolbar": "阅读工具",
+    "settings": "阅读设置",
+    "focus": "整屏阅读",
+    "exitFocus": "退出整屏阅读",
+    "exitFocusWithKey": "退出整屏阅读（Esc）",
+    "sourceFallback": "资料",
+    "putIntoDone": "已放进「{{title}}」",
+    "putIntoDoneMoved": "已放进「{{title}}」，并从原主题移出",
+    "undo": "撤销",
+    "undoFailed": "撤销失败",
+    "putIntoFailed": "放进主题失败，请重试",
+    "inTopics": "所在主题",
+    "allTopics": "全部所在主题",
+    "unsorted": "未归类",
+    "putInto": "放进「{{title}}」",
+    "putIntoTopic": "放进主题"
+  },
+  "page": {
+    "bookMissing": "书籍不存在",
+    "cannotOpen": "无法打开此书",
+    "browserPreviewHint": "浏览器预览模式下，请在导入后立即打开"
+  },
+  "settings": {
+    "saveKeyFailed": "保存失败：无法写入 Keychain"
+  },
+  "locate": {
+    "notFound": "没找到对应的原文位置"
+  },
+  "epub": {
+    "prevPage": "上一页",
+    "nextPage": "下一页"
+  },
+  "focus": {
+    "sourceFallback": "原文"
+  },
+  "transcript": {
+    "speaker": "说话人 {{n}}",
+    "mediaMissing": "源文件不可用（可能已被移动或删除）——文本仍可阅读，但无法播放。",
+    "loading": "加载中…",
+    "notReady": "转写尚未完成，完成后即可在此阅读。",
+    "seekHere": "跳到这一刻"
+  }
+}

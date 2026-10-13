@@ -7,16 +7,17 @@
  * 左边面包屑由导航状态（scene + bookId + from）直接算；右边动作区是一块空槽，
  * 由当前页面 portal 进来（原文阅读壳注入「···」，见 appTopBarStore）。
  *
- * 原文阅读壳（未归类 / 转写稿 / 窄屏，见 ReaderFocusPage）的形状与主题页专注态一致：「主题 / 未归类 / 书名 ⤢ Esc 退出」，
- * ⤢ 是按下态，点它与返回钮同一个动作。第二段跟着导航状态里的 from 走：从某个主题页进来就写那个主题的名字
- * （点它回那一页）；从资料列表进来写那一档，「全部资料」那档第一段是「工作台」；
- * 没记（从别处横跳进来的）就按这本书归没归主题兜底。
+ * 原文阅读壳（未归类 / 转写稿 / 窄屏，见 ReaderFocusPage）的形状与主题页一致：普通态「工作台 / 资料」（书名在标签上；
+ * 窄屏没有标签，书名接在面包屑末尾），专注态「工作台 / 资料 / 书名 ⤢ Esc 退出」，⤢ 是按下态，点了退出专注。
+ * 第二段跟着导航状态里的 from 走：从某个主题页进来就是「主题 / 主题名」（点它回那一页），其余一律「工作台 / 资料」。
  */
 
 import { useCallback, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Maximize2 } from 'lucide-react';
 import { Breadcrumb, type BreadcrumbItem } from '@/components/Breadcrumb';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
+import { useIsWide } from '@/components/wiki/usePageTabs';
 import { useBookStore } from '@/stores/bookStore';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { cn } from '@/lib/utils';
@@ -39,7 +40,7 @@ export function AppTopBar({
   bookId?: string;
   /** 从哪进来的（资料列表 / 某个主题页）：面包屑第二段跟着它走，缺省是资料 */
   from?: ReaderFrom;
-  /** 返回钮：阅读弹栈回来时那一屏；资料列表由调用方决定是否提供 */
+  /** 返回钮：阅读弹栈回来时那一屏；只在窄屏出（宽屏有书名标签，它的 ✕ 就是返回） */
   onBack?: () => void;
   /** 面包屑「工作台」：回工作台首页 */
   onOpenWorkbenchHome: () => void;
@@ -50,9 +51,15 @@ export function AppTopBar({
   /** 面包屑第二段是主题时：回那个主题页 */
   onOpenTopic?: (rel: string) => void;
 }) {
+  const { t } = useTranslation('app');
   const book = useBookStore(s => (bookId ? s.books.find(b => b.id === bookId) : undefined));
   const { index } = useWikiIndex();
   const setActionsSlot = useAppTopBarStore(s => s.setActionsSlot);
+  const focused = useAppTopBarStore(s => s.readerFocus);
+  const setReaderFocus = useAppTopBarStore(s => s.setReaderFocus);
+  const wide = useIsWide();
+  // 书名：专注态或窄屏（没有标签）才接在面包屑末尾
+  const showTitle = focused || !wide;
 
   const items = useMemo<BreadcrumbItem[]>(() => {
     if (scene === 'reader') {
@@ -63,15 +70,15 @@ export function AppTopBar({
           label: truncateTitle(index.byRel.get(topic)?.title ?? (topic.split('/').pop() ?? '').replace(/\.md$/i, ''), 16),
           onClick: onOpenTopic ? () => onOpenTopic(topic) : undefined,
         }
-        : { label: '资料', onClick: onOpenMaterials };
-      return [
-        topic ? { label: '主题', onClick: onOpenTopicsHome } : { label: '工作台', onClick: onOpenWorkbenchHome },
+        : { label: t('topBar.sources'), onClick: onOpenMaterials };
+      const head: BreadcrumbItem[] = [
+        topic ? { label: t('topBar.topics'), onClick: onOpenTopicsHome } : { label: t('topBar.workspace'), onClick: onOpenWorkbenchHome },
         middle,
-        { label: book?.title ?? '阅读' },
       ];
+      return showTitle ? [...head, { label: book?.title ?? t('topBar.reading') }] : head;
     }
-    return [{ label: '资料' }];
-  }, [scene, book?.title, from, index, onOpenWorkbenchHome, onOpenTopicsHome, onOpenMaterials, onOpenTopic]);
+    return [{ label: t('topBar.sources') }];
+  }, [t, scene, book?.title, from, index, showTitle, onOpenWorkbenchHome, onOpenTopicsHome, onOpenMaterials, onOpenTopic]);
 
   const slotRef = useCallback((el: HTMLDivElement | null) => { setActionsSlot(el); }, [setActionsSlot]);
 
@@ -85,20 +92,20 @@ export function AppTopBar({
     >
       <Breadcrumb
         items={items}
-        onBack={onBack}
-        suffix={scene === 'reader' && onBack ? (
+        onBack={wide ? undefined : onBack}
+        suffix={scene === 'reader' && focused ? (
           <>
             <button
               type="button"
-              aria-label="退出整屏阅读"
+              aria-label={t('topBar.exitFocus')}
               aria-pressed="true"
-              title="退出整屏阅读（Esc）"
-              onClick={onBack}
+              title={t('topBar.exitFocusTitle')}
+              onClick={() => setReaderFocus(false)}
               className="ml-1 flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-foreground transition-colors hover:bg-foreground/10"
             >
               <Maximize2 className="size-3" />
             </button>
-            <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground/70">Esc 退出</span>
+            <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground/70">{t('topBar.escExit')}</span>
           </>
         ) : undefined}
         className="flex-1"

@@ -47,14 +47,12 @@ function readingOrder(input: KnowledgeLayoutInput, result: GraphPositions): stri
   return rowsOf([...rects].map(([id, r]) => ({ id, x: r.x, y: r.y }))).flat().map(r => r.id);
 }
 
-/** 自由节点（无主题、非孤立、有邻居）与「未归类」里的节点（孤立 + 没有邻居的自由节点） */
+/** 自由节点（无主题、非未归类，贴靠主题或有邻居）与「未归类」里的节点（未归类 + 不贴靠也没有邻居的自由节点） */
 function split(input: KnowledgeLayoutInput) {
   const linked = new Set(input.edges.filter(e => e.source !== e.target).flatMap(e => [e.source, e.target]));
   const loose = input.nodes.filter(n => !n.cluster);
-  return {
-    free: loose.filter(n => !n.orphan && linked.has(n.id)),
-    unsorted: loose.filter(n => n.orphan || !linked.has(n.id)),
-  };
+  const unsorted = (n: Node) => !!n.unclassified || (!n.near && !linked.has(n.id));
+  return { free: loose.filter(n => !unsorted(n)), unsorted: loose.filter(unsorted) };
 }
 
 /** 节点格子整个落在某条行间沟槽里：最上方、最下方，或相邻两行之间 */
@@ -71,7 +69,7 @@ function sample(): KnowledgeLayoutInput {
     ...['b1', 'b2', 'b3', 'b4'].map(id => node(id, { cluster: 'B' })),
     ...['c1', 'c2', 'c3', 'c4', 'c5'].map(id => node(id, { cluster: 'C', width: 28, height: 28 })),
     node('free1'), node('free2', { width: 28, height: 28 }),
-    ...['o1', 'o2', 'o3'].map(id => node(id, { orphan: true })),
+    ...['o1', 'o2', 'o3'].map(id => node(id, { unclassified: true })),
   ];
   const edges = [
     { source: 'a1', target: 'a2' }, { source: 'a2', target: 'a3' },
@@ -164,7 +162,7 @@ describe('整库地图两级布局', () => {
 
   it('自由节点落在行间沟槽里、不压任何区域；同一条沟槽里的不重叠', () => {
     const input = sixClusters();
-    input.nodes.push(node('x1'), node('x2'), node('x3', { width: 28, height: 28 }), node('y1'), node('o1', { orphan: true }));
+    input.nodes.push(node('x1'), node('x2'), node('x3', { width: 28, height: 28 }), node('y1'), node('o1', { unclassified: true }));
     input.edges.push(
       { source: 'x1', target: 'a1' }, { source: 'x1', target: 'f1' },
       { source: 'x2', target: 'a1' }, { source: 'x2', target: 'f1' },
@@ -201,7 +199,7 @@ describe('整库地图两级布局', () => {
 
   it('「未归类」是流里最后一张卡：不压区域，孤立节点与没有邻居的自由节点都在里面', () => {
     const input = sixClusters();
-    input.nodes.push(...['o1', 'o2', 'o3', 'o4', 'o5', 'o6', 'o7'].map(id => node(id, { orphan: true })), node('lonely'));
+    input.nodes.push(...['o1', 'o2', 'o3', 'o4', 'o5', 'o6', 'o7'].map(id => node(id, { unclassified: true })), node('lonely'));
     const result = calculateKnowledgeLayout(input);
     const rects = [...rectsOf(input, result).values()];
     const { unsorted } = split(input);
@@ -218,6 +216,50 @@ describe('整库地图两级布局', () => {
       const p = result[n.id];
       expect(p.x > zone.x && p.x < zone.x + zone.width && p.y > zone.y && p.y < zone.y + zone.height).toBe(true);
     }
+  });
+
+  it('贴靠节点落在它主题框紧挨的上 / 下沟槽、横向对着框；主题框挪走后跟过去', () => {
+    const input = sixClusters();
+    input.nodes.push(node('nd1', { near: 'D' }), node('nd2', { near: 'D' }), node('ne1', { near: 'E' }));
+    input.edges.push({ source: 'nd1', target: 'd1' }, { source: 'nd2', target: 'nd1' }, { source: 'ne1', target: 'a1' });
+    const check = (layout: KnowledgeLayoutInput, result: GraphPositions) => {
+      const rects = rectsOf(layout, result);
+      const cards = [...rects.values()];
+      const rows = rowsOf(cards).map(row => ({ top: row[0].y, bottom: Math.max(...row.map(r => r.y + r.height)), ids: row }));
+      for (const id of ['nd1', 'nd2', 'ne1']) {
+        const n = layout.nodes.find(x => x.id === id)!;
+        const rect = rects.get(n.near!)!;
+        const row = rows.findIndex(r => r.ids.includes(rect));
+        const box = boxOf(n, result[id]);
+        const above = box.y + box.height <= rows[row].top && (row === 0 || box.y >= rows[row - 1].bottom);
+        const below = box.y >= rows[row].bottom && (row === rows.length - 1 || box.y + box.height <= rows[row + 1].top);
+        expect(above || below, `${id} 不在 ${n.near} 紧挨的沟槽里`).toBe(true);
+        expect(result[id].x).toBeGreaterThanOrEqual(rect.x - n.width);
+        expect(result[id].x).toBeLessThanOrEqual(rect.x + rect.width + n.width);
+        for (const card of cards) expect(rectsIntersect(box, card), `${id} 压住了区域`).toBe(false);
+      }
+    };
+    const result = calculateKnowledgeLayout(input);
+    check(input, result);
+
+    // 老坐标还在原处，但主题被换到流的最前面（簇的顺序变了）：贴靠节点跟着主题框走
+    const moved: GraphPositions = { ...result };
+    for (const id of ['D', 'E']) delete moved[id];
+    for (const n of input.nodes) if (n.cluster === 'D' || n.cluster === 'E') delete moved[n.id];
+    const again = calculateKnowledgeLayout({ ...input, positions: moved });
+    expect(again.D).not.toEqual(result.D);
+    expect(again.nd1).not.toEqual(result.nd1);
+    check(input, again);
+  });
+
+  it('未归类网格里同一连通块的节点挨在一起', () => {
+    const input = sixClusters();
+    input.nodes.push(...['u1', 'u2', 'u3', 'u4', 'u5'].map(id => node(id, { unclassified: true })));
+    // u1—u4 一块、u2 单独、u3—u5 一块：网格顺序应是 u1 u4 u2 u3 u5
+    input.edges.push({ source: 'u4', target: 'u1' }, { source: 'u5', target: 'u3' });
+    const result = calculateKnowledgeLayout(input);
+    const order = ['u1', 'u2', 'u3', 'u4', 'u5'].sort((a, b) => result[a].y - result[b].y || result[a].x - result[b].x);
+    expect(order).toEqual(['u1', 'u4', 'u2', 'u3', 'u5']);
   });
 
   it('空主题也有最小尺寸的区域，且与其他区域不相交', () => {
@@ -269,10 +311,10 @@ describe('整库地图两级布局', () => {
       const small = rand() < 0.4;
       return node(`p:${i}`, {
         ...(small ? { width: 28, height: 28 } : {}),
-        ...(roll < 0.75 ? { cluster: `t:${Math.floor(rand() * 20)}` } : roll < 0.9 ? {} : { orphan: true }),
+        ...(roll < 0.7 ? { cluster: `t:${Math.floor(rand() * 20)}` } : roll < 0.8 ? { near: `t:${Math.floor(rand() * 20)}` } : roll < 0.9 ? {} : { unclassified: true }),
       });
     });
-    const linkable = [...nodes.filter(n => !n.orphan).map(n => n.id), ...clusters.map(c => c.id)];
+    const linkable = [...nodes.filter(n => !n.unclassified).map(n => n.id), ...clusters.map(c => c.id)];
     const edges = Array.from({ length: 900 }, () => ({
       source: linkable[Math.floor(rand() * linkable.length)], target: linkable[Math.floor(rand() * linkable.length)],
     }));
@@ -294,7 +336,7 @@ describe('整库地图两级布局', () => {
   it('没有节点返回空；悬空边不影响布局', () => {
     expect(calculateKnowledgeLayout({ nodes: [], clusters: [], edges: [], positions: {} })).toEqual({});
     const base: KnowledgeLayoutInput = {
-      nodes: [node('a1', { cluster: 'A' }), node('a2', { cluster: 'A' }), node('f'), node('o', { orphan: true })],
+      nodes: [node('a1', { cluster: 'A' }), node('a2', { cluster: 'A' }), node('f'), node('o', { unclassified: true })],
       clusters: [{ id: 'A' }],
       edges: [{ source: 'a1', target: 'a2' }, { source: 'f', target: 'a1' }],
       positions: {},

@@ -16,6 +16,7 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
 import { DIALOG } from '@/components/topics/TopicDialogs';
 import { HOME_STATUS_ORDER, StatusDot } from '@/components/topics/topicVisuals';
+import { useTranslation } from 'react-i18next';
 
 /** 标题里命中的那段加粗 */
 function Highlight({ text, query }: { text: string; query: string }) {
@@ -34,6 +35,7 @@ function LinkTopicBody({ index, onPick }: {
   index: WikiIndex;
   onPick: (page: WikiPage) => void;
 }) {
+  const { t } = useTranslation('workbench');
   const [query, setQuery] = useState('');
   const [active, setActive] = useState('');
   const q = query.trim().toLowerCase();
@@ -48,7 +50,7 @@ function LinkTopicBody({ index, onPick }: {
 
   return (
     <Command
-      label="关联到已有主题"
+      label={t('linkTopic.title')}
       shouldFilter={false}
       value={value}
       onValueChange={setActive}
@@ -60,14 +62,14 @@ function LinkTopicBody({ index, onPick }: {
           autoFocus
           value={query}
           onChange={event => setQuery(event.target.value)}
-          placeholder="搜索主题"
-          aria-label="搜索主题"
+          placeholder={t('linkTopic.search')}
+          aria-label={t('linkTopic.search')}
           className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
         />
       </label>
-      <CommandList aria-label="主题" className="max-h-[min(320px,50vh)] p-1">
+      <CommandList aria-label={t('linkTopic.listLabel')} className="max-h-[min(320px,50vh)] p-1">
         <CommandEmpty className="py-5 text-[11px] text-muted-foreground">
-          {index.byType.question.length === 0 ? '还没有主题，可以用「开始研究」新建一个' : '没有匹配的主题'}
+          {index.byType.question.length === 0 ? t('linkTopic.noTopics') : t('linkTopic.noMatch')}
         </CommandEmpty>
         {groups.map(({ status, pages }) => (
           <CommandGroup key={status} heading={STATUS_LABEL[status]} className="p-0 **:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:pt-1.5 **:[[cmdk-group-heading]]:pb-0.5 **:[[cmdk-group-heading]]:text-[11px] **:[[cmdk-group-heading]]:font-normal">
@@ -82,16 +84,16 @@ function LinkTopicBody({ index, onPick }: {
                 <span className="min-w-0 flex-1 truncate" title={page.title}>
                   <Highlight text={page.title} query={q} />
                 </span>
-                <span className="hidden shrink-0 text-[11px] text-muted-foreground group-data-[selected=true]/command-item:inline">↵ 关联</span>
+                <span className="hidden shrink-0 text-[11px] text-muted-foreground group-data-[selected=true]/command-item:inline">{t('linkTopic.enterLink')}</span>
               </CommandItem>
             ))}
           </CommandGroup>
         ))}
       </CommandList>
       <div className="flex gap-3 border-t border-border px-3 py-2 text-[11px] text-muted-foreground">
-        <span>↑↓ 选择</span>
-        <span>↵ 关联</span>
-        <span>esc 关闭</span>
+        <span>{t('linkTopic.hintSelect')}</span>
+        <span>{t('linkTopic.enterLink')}</span>
+        <span>{t('linkTopic.hintClose')}</span>
       </div>
     </Command>
   );
@@ -104,11 +106,12 @@ export function LinkTopicDialog({ open, index, onOpenChange, onPick }: {
   /** 选中一个主题（弹层由调用方关） */
   onPick: (page: WikiPage) => void;
 }) {
+  const { t } = useTranslation('workbench');
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       {open && (
         <DialogContent showCloseButton={false} className={cn(DIALOG, 'flex w-[440px] max-w-[calc(100%-2rem)] flex-col')}>
-          <DialogTitle className="sr-only">关联到已有主题</DialogTitle>
+          <DialogTitle className="sr-only">{t('linkTopic.title')}</DialogTitle>
           <LinkTopicBody index={index} onPick={onPick} />
         </DialogContent>
       )}

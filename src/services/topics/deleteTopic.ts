@@ -32,7 +32,7 @@ export async function deleteTopicFiles(
   for (const rel of rels) await deleteFile(root, rel);
   const title = (topicRel.split('/').pop() ?? '').replace(/\.md$/i, '');
   const intros = await dropTopicIntros(root, [title]).catch(e => {
-    console.warn('[deleteTopic] 主题介绍里的那一行没删掉，已跳过：', title, e);
+    console.warn('[deleteTopic] failed to remove topic intro line, skipped:', title, e);
     return [];
   });
   return { backups, intros };

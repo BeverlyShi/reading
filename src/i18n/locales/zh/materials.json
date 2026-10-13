@@ -1,0 +1,91 @@
+{
+  "format": {
+    "article": "网页文章",
+    "transcript": "音视频"
+  },
+  "formatOption": {
+    "epub": "EPUB 电子书",
+    "article": "网页文章",
+    "transcript": "音视频转写"
+  },
+  "source": "资料",
+  "cancel": "取消",
+  "listSeparator": "、",
+  "bookInfo": {
+    "added": "{{date}}加入"
+  },
+  "deleteDialog": {
+    "deleted": "资料已删除",
+    "failed": "删除失败，请重试",
+    "title": "删除这份资料？",
+    "bookTitle": "「{{title}}」",
+    "removeHint": "只想让它离开主题，到那个主题里点「移出」就行。",
+    "notInTopics": "不在任何主题里。",
+    "deleting": "删除中…",
+    "confirm": "删除资料",
+    "bulkTitle": "删除选中的资料？",
+    "bulkBody": "选中的资料会从各自所在的主题里一起消失，删除后无法恢复。",
+    "bulkHint": "只想让它们离开主题，用「放进主题…」里的「移出主题」就行。",
+    "inTopic": "还在主题<b>「{{title}}」</b>里，删除后会从这个主题里一起消失。",
+    "irreversible": "删除后无法恢复。"
+  },
+  "filters": {
+    "active": "{{label}}：{{names}}",
+    "multiSelect": "多选",
+    "multiSelectOf": "多选：{{label}}",
+    "noMatch": "没有匹配的项"
+  },
+  "actions": {
+    "copyIdFailed": "复制失败，请手动记录书籍 ID",
+    "copiedId": "已复制书籍 ID",
+    "moreFor": "更多操作：{{title}}",
+    "more": "更多",
+    "readingSettings": "阅读设置",
+    "assignTopic": "放进主题…",
+    "copyId": "复制 ID",
+    "delete": "删除资料"
+  },
+  "page": {
+    "navLabel": "资料导航",
+    "workspace": "工作台",
+    "title": "资料",
+    "unclassified": "未归类",
+    "searchPlaceholder": "搜索标题或来源",
+    "formatFilter": "格式",
+    "topicFilter": "主题",
+    "sortByAdded": "加入时间",
+    "import": "导入资料",
+    "noMatch": "没有匹配的资料",
+    "selectItem": "选择：{{title}}",
+    "unread": "未读",
+    "read": "阅读",
+    "assign": "放进主题",
+    "bulkActions": "批量操作",
+    "clearSelection": "取消选择",
+    "unclassifiedOptionHint": "还没放进主题",
+    "filtersLabel": "筛选",
+    "findTopic": "找主题",
+    "clearFilters": "清除筛选",
+    "selectAll": "全选",
+    "colTitle": "标题",
+    "colTopic": "所在主题",
+    "sortNewestToggle": "新 → 旧，点击切换",
+    "sortOldestToggle": "旧 → 新，点击切换",
+    "allAssigned": "资料都放进主题了",
+    "emptyLibrary": "还没有资料，点右上角「导入资料」",
+    "topicCell": "所在主题：{{title}}，点击更换",
+    "pickerPlaceholder": "搜索主题，或输入新主题回车",
+    "delete": "删除"
+  },
+  "move": {
+    "moved": "已放进「{{title}}」",
+    "movedFrom": "已放进「{{title}}」，并从原主题移出",
+    "detached": "已移出主题，资料回到了「未归类」",
+    "failed": "放进主题失败，请重试",
+    "created": "已新建主题「{{title}}」并放入",
+    "createFailed": "新建主题失败，请重试",
+    "undo": "撤销",
+    "undoFailed": "撤销失败",
+    "undoFailedManual": "撤销失败，请手动删除"
+  }
+}

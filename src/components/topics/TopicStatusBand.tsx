@@ -12,6 +12,7 @@ import type { QuestionStatus } from '@/services/wiki/frontmatter';
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
 import { TopicCheckbox } from './TopicCheckbox';
 import { STATUS_TINT, StatusRing } from './topicVisuals';
+import { useTranslation } from 'react-i18next';
 
 export function TopicStatusBand({ status, open, onToggle, onCreate, selection }: {
   status: QuestionStatus;
@@ -21,6 +22,7 @@ export function TopicStatusBand({ status, open, onToggle, onCreate, selection }:
   /** 组勾选框；不传就不画（组收起或为空时） */
   selection?: { checked: boolean | 'mixed'; shown: boolean; onToggle: () => void };
 }) {
+  const { t } = useTranslation('topics');
   const label = STATUS_LABEL[status];
   return (
     <div className="sticky top-0 z-10 bg-background pt-2.5 pb-1">
@@ -38,7 +40,7 @@ export function TopicStatusBand({ status, open, onToggle, onCreate, selection }:
         {selection && (
           <TopicCheckbox
             checked={selection.checked}
-            label="选择本组"
+            label={t('selectGroup')}
             shown={selection.shown}
             revealClassName="group-hover/band:opacity-100"
             onToggle={selection.onToggle}
@@ -47,8 +49,8 @@ export function TopicStatusBand({ status, open, onToggle, onCreate, selection }:
         )}
         <button
           type="button"
-          aria-label={`在「${label}」新建`}
-          title={`在「${label}」新建`}
+          aria-label={t('createIn', { label })}
+          title={t('createIn', { label })}
           onClick={onCreate}
           className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity outline-hidden group-hover/band:opacity-100 hover:bg-black/5 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
         >

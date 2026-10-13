@@ -31,11 +31,11 @@ export function initExtensionImportListener(): void {
   listenerStarted = true;
   void listen<unknown>('extension-import', event => {
     void handleExtensionImport(event.payload).catch(err =>
-      console.error('[extensionImport] 入库失败:', err),
+      console.error('[extensionImport] failed to save:', err),
     );
   }).catch(err => {
     listenerStarted = false;
-    console.warn('[extensionImport] 监听注册失败:', err);
+    console.warn('[extensionImport] failed to register listener:', err);
   });
 }
 
@@ -58,7 +58,7 @@ function normalizePayload(raw: unknown): ExtensionPayload | null {
 export async function handleExtensionImport(raw: unknown): Promise<ExtensionImportOutcome> {
   const payload = normalizePayload(raw);
   if (!payload) {
-    console.warn('[extensionImport] payload 不合法（缺 url，或普通页面缺 html），已忽略:', raw);
+    console.warn('[extensionImport] invalid payload (missing url, or missing html for a regular page), ignored:', raw);
     return 'ignored';
   }
 
@@ -70,10 +70,10 @@ export async function handleExtensionImport(raw: unknown): Promise<ExtensionImpo
       { type: 'extension', path: payload.url, extensionPayload: payload },
     ]);
     if (result?.error) {
-      console.error('[extensionImport] 导入失败:', result.error, result.errorMessage);
+      console.error('[extensionImport] import failed:', result.error, result.errorMessage);
       return 'ignored';
     }
-    console.log(`[extensionImport] 已新建《${result?.book?.title ?? payload.title}》`);
+    console.log(`[extensionImport] created "${result?.book?.title ?? payload.title}"`);
     // 图片本地化 fire-and-forget：失败不影响导入，打开阅读器时还会补跑
     if (result?.book?.id) void localizeArticleImages(result.book.id, payload.url);
     return 'created';
@@ -85,6 +85,6 @@ export async function handleExtensionImport(raw: unknown): Promise<ExtensionImpo
   await updateArticleContent(existing.id, title, html);
   useBookStore.getState().patchBook(existing.id, { title });
   void localizeArticleImages(existing.id, payload.url);
-  console.log(`[extensionImport] 已更新《${title}》（同 URL 重存）`);
+  console.log(`[extensionImport] updated "${title}" (re-saved same URL)`);
   return 'updated';
 }

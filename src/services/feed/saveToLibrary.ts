@@ -8,6 +8,7 @@
  * 幂等是硬要求：阅读页的「收录」和「一划即收」可能先后打到同一条上，已经 saved 的
  * 直接把旧 bookId 还回去，不重复导入。
  */
+import i18n from '@/i18n';
 import * as feedRepo from './feedRepo';
 import type { ParseSource } from '../parsers/base';
 import type { Feed, FeedItem } from './types';
@@ -56,7 +57,7 @@ function buildSource(item: FeedItem, feed: Feed): ParseSource {
       },
     };
   }
-  if (!item.link) throw new Error('这条没有正文也没有原文链接，收录不了');
+  if (!item.link) throw new Error(i18n.t('feeds:errors.noContentNoLink'));
   return { type: 'path', path: item.link };
 }
 

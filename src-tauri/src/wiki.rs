@@ -39,10 +39,12 @@ pub struct WikiImageData {
 
 /// 骨架里的固定页与五个分类目录（播种幂等：已存在的一概不覆盖）。
 /// 索引与总览由应用即时计算，不再落成文件；分析写进问题页，不再有 analyses/。
-/// CLAUDE.md 是这个 wiki 的规范层，写给未来操作该目录的 agent 看。
+/// CLAUDE.md 是这个 wiki 的规范层，写给未来操作该目录的 agent 看；英文界面播种时写英文版。
 const SEED_FILES: &[(&str, &str)] = &[("CLAUDE.md", SEED_CLAUDE)];
+const SEED_FILES_EN: &[(&str, &str)] = &[("CLAUDE.md", SEED_CLAUDE_EN)];
 const SEED_DIRS: &[&str] = &["questions", "sources", "excerpts", "concepts", "entities"];
 
+// i18n-exception: 写进用户 wiki 的规范文件正文（给 agent 读的数据）；英文界面写 SEED_CLAUDE_EN
 const SEED_CLAUDE: &str = r##"# Wiki 维护规范（schema 层）
 
 本目录是「问题导向知识库」。你（agent）是主要写入者，人负责审查。规范随实践演进——发现不合用时，与用户确认后直接修订本文件。
@@ -162,6 +164,128 @@ relations:
 - 宁可留下未解答问题，不编造回答。
 "##;
 
+/// 英文界面下新建 wiki 时写入的规范文件：SEED_CLAUDE 的逐条对应译本。
+/// 文件 / 目录名、frontmatter 字段名与 status 取值、容器块与链接语法、MCP 工具名与参数名保持原样。
+const SEED_CLAUDE_EN: &str = r##"# Wiki Maintenance Guide (schema layer)
+
+This folder is a question-oriented knowledge base. You (the agent) are the main writer; the human reviews. This guide evolves with practice — when something doesn't work, confirm with the user and then edit this file directly.
+
+## Three layers
+
+- **raw material**: the app's library (sqlite). Read-only and immutable. Every conclusion must be traceable back to the original for checking.
+- **wiki knowledge**: the Markdown pages and native TipTap topic documents in this folder. Both the user and the agent can edit them.
+- **schema**: this file.
+
+The learning loop: unanswered question → decide what to read → read → file it into the wiki → update the question's status → new unanswered questions. **The list of unanswered questions is one of this wiki's outputs** — better to leave a question open than to force an answer.
+
+## Folder conventions (the folder determines the page type; there is no type field)
+
+- `questions/` question pages: the body holds only the "current answer" — the conclusion compiled from multiple sources, rewritten again and again as new material arrives. All question pages sit flat in this folder; hierarchy goes only into the frontmatter `relations`, never into subfolders.
+- `sources/` source pages: a summary of one piece of material (book / article / podcast) — which questions it answers, its key content, where it contradicts existing pages, and the questions it raises but doesn't answer. Written once and then final; not rewritten as new material arrives.
+- `excerpts/` excerpt pages: one page per source. Passages the user highlighted in the reader are appended in chronological order (when there is a translation, it follows as a separate paragraph starting with `译：`). Each original-text paragraph looks like `<original text> [[book:<id>?pos=…]] ^<block id>`: the alias-free book link at the end of the paragraph is the citation that jumps back to the position in the original (transcripts without a position use `[[book:<id>]]`); the block id sits at the end of the line and can be referenced from other pages. The page header is the same as a source page; `book_id` is required. `译：` is a fixed data prefix the app writes and parses (it means "Translation:") — keep it exactly as is, never translate or change it. When filing material you may read these pages as raw excerpts, but don't reorder or delete entries on the user's behalf.
+- `concepts/` concept pages: what each source says about the concept and where they disagree (not a single definition).
+- `entities/` entity pages: what your material says about the entity (not an encyclopedia entry).
+- `CLAUDE.md` this file.
+
+There is no `analyses/`, `index.md`, `overview.md`, or `log.md` — analysis goes into the body of question pages; the index, overview, and timeline are computed by the app on the fly.
+
+**The file name is the page's identity**: links and relations only recognize the file name (no folder, no extension), so file names must be unique across the whole wiki — no duplicates even across folders. A file name should be understandable on its own (a question page uses the question itself as its file name).
+
+## Frontmatter rules (the app's parser reads these exactly — follow them)
+
+All pages:
+
+```yaml
+---
+status: 未解答            # question pages only, required: 未解答 / 部分回答 / 已回答 (fixed values, see below)
+created_at: 2026-08-30    # creation date
+merged_from: []           # only after a merge: file names of the pages that were absorbed
+relations:
+  parent: []
+  children: []
+  related: []
+  depends_on: []
+  conflicts_with: []
+---
+```
+
+- **status values are fixed machine values parsed by the app — copy them character for character, in Chinese**: `未解答` = unanswered, `部分回答` = partially answered, `已回答` = answered. Never write English values like `answered`; anything else is silently treated as `未解答`.
+- **How to judge status**: no current answer yet = `未解答`; there is an answer, but known aspects of the question aren't covered or there is an unresolved contradiction = `部分回答`; the answer covers the question itself = `已回答`. Re-judge status every time you rewrite the body; don't let it lag behind the content.
+- **relations values = the target page's file name** (no folder, no `.md`), resolved the same way as `[[links]]`. Full paths or extensions are tolerated by the parser, but don't rely on that.
+- **conflicts_with drives the conflict banner**: the app automatically shows an "unresolved conflicts with other pages" banner at the top of the body, and its data comes entirely from this field (declared by either side, it applies both ways). When sources disagree, add the other page to conflicts_with and describe the disagreement faithfully in the body without settling it yourself; don't hand-craft a banner in the body. Once the conflict is resolved, remember to remove that relation.
+- The parser silently falls back to defaults for any field it can't understand (e.g. an invalid status becomes `未解答`) and never reports an error — so nobody will tell you when you get it wrong. Follow the template.
+
+Source pages have one additional required field: `book_id: <id of the corresponding book in the app's library>` — it is the only link between a book and its source page; without it, both "view summary" and "go to source" break in the app. This id is the app library's internal id (not the title). Look it up with the MCP tool `browse_topics` (pass `topic` to see a topic's details; with `format: detailed` every source comes with a short ID), or get it from the ⋯ menu on the book card in the app's library via "Copy ID".
+
+Concept and entity pages have one optional field: `book_ids` (a block list, one `  - <book id>` per line, again the book ids from the app's library) — it means the page is attached to those sources, and the app lists it under those sources and the topics they belong to. It is written automatically when the user creates or attaches a concept / entity under a source in the app; keep it when filing and don't delete it. When creating a new concept / entity page you may also fill it in based on the material.
+
+Don't write raised_by / closed_by / type or similar fields.
+
+## Writing question pages
+
+- The native topic file is `questions/<title>.tiptap.json`, structured as `{"format":"reading-topic","version":1,"head":"full YAML header (including the --- fences and whitespace)","doc":{"type":"doc","content":[]}}`. `doc` stores TipTap nodes, attributes, and marks; when updating, preserve any structure you didn't change.
+- A `.md` file with the same name is only a backup from migrating old documents; when the native JSON exists the app reads and writes only the JSON — **don't edit the backup**. Page links still use the original `.md` path or the title without extension. Old topics that don't have JSON yet can still be read from Markdown.
+- To create a new topic, create the JSON above directly: metadata goes into `head`, and the body goes into `doc` using nodes supported by the app's schema. There is currently no MCP tool for native documents; the app picks up external file changes when it regains focus.
+- The body holds only the "current answer": the conclusion compiled from multiple sources. **Don't write list sections like "Supporting sources" or "Related pages"** — tracing is handled by the graph (the app draws it automatically from relations and body links), and list sections only drift out of sync with it.
+- **Parent pages hold only conclusions; the reasoning goes into child pages.** The body must keep `[[links]]` to the child pages (this is the only way readers can jump to the reasoning); the parent/child relationship also goes into relations' parent / children.
+- Relations other than parent/child (related / depends_on / conflicts_with) go only into the frontmatter, not listed in the body.
+- When questions are merged: the absorbing page records the absorbed page's file name in merged_from. This history can't be reconstructed — never lose it.
+
+## Formatting (supported in the app's reading view; write it directly in the body)
+
+- Title: the page name (file name without extension) is the title and is shown in the page header; **don't write a level-1 heading `# `** in the body — start at level 2 `##`.
+- Math: inline `$E=mc^2$`, block `$$ ... $$`.
+- Four kinds of container blocks, wrapped in `:::`, nestable (the outer one gets one more colon):
+
+```
+::::grid{cols=2}      # columns: cols defaults to 2, max 4; collapses to one column on narrow screens
+:::card               # card: border with rounded corners
+**Key point** [[Some Book]]
+:::
+:::note               # note block: light background + left border
+Something to double-check
+:::
+::::
+
+:::excerpt            # excerpt: quotation style, for verbatim quotes
+"A passage from the original"
+:::
+```
+
+- Image files must live inside this wiki folder (`assets/` under the root is recommended): reference them in the body with `![caption](/assets/xxx.png)` (root-relative) or a page-relative path. png/jpg/gif/webp/svg are supported, up to 10MB each. Absolute paths outside the wiki folder aren't supported and won't display.
+
+## Links (the graph's data contract)
+
+Pages always link to each other with `[[file name]]` (no folder, no extension; `[[file name|display text]]` also works). The graph is drawn entirely from body links and relations — if you don't leave links, the graph is empty, and missing edges leave no trace, so nobody will notice. That's why the four rules below are **hard rules**, not suggestions:
+
+1. **Question page → sources**: key claims in the current answer must link to the source pages that support them.
+2. **Question page → concepts/entities**: when the body mentions the name of an existing concept or entity page, use a `[[link]]`, not plain text.
+3. **Concept/entity page → sources**: every "what source X says" statement must carry a `[[link]]` to that source page.
+4. **Source page → original**: `book_id` in the frontmatter is required (see the frontmatter section) — it is the only data source for the "source → original" edge in the graph.
+
+Together, these four rules keep the chain "original → source summary → question → concept" fully visible in every page's local graph. Each time you finish writing or editing a page, check that all the links it should have are there.
+
+## Filing workflow
+
+1. Read the material (get the original from the app's library, all through one tool, `browse_topics`: with no arguments it lists all topics; pass `topic` to see the sources and pages in that topic; pass `book` to read that source's original text — for long texts, page through with `offset` / `max_chars` until you've read it all; pass `query` to search the whole library by keyword).
+2. Write/update the `sources/` source page (including book_id).
+3. Update the "current answer" of the matching question pages and re-judge status; when sources disagree, record the other page in conflicts_with and describe the disagreement in the body without settling it yourself.
+4. Update the concept/entity pages involved.
+5. When a new unanswered question comes up, create a new question page (`status: 未解答`).
+
+## Review-friendly (the human reviews your changes one by one)
+
+- For every rewrite of a question / concept / entity page, the app diffs the changes **block by block** (native topics by top-level TipTap node), and the user chooses "Keep / Revert" for each. So: only touch the paragraphs you're changing — **don't reorder or rewrite unchanged paragraphs along the way**. That creates a screen full of meaningless annotations that bury the real changes.
+- Source pages aren't reviewed: written once and final; don't go back and edit them afterward (if a factual error needs fixing, tell the user first).
+- **Don't rewrite a change the user reverted in the same way** — a revert is a rejection; next time you meet the same material, write it differently or ask first.
+
+## Ground rules
+
+- Just write the files directly; the app detects the changes and lets the user review them.
+- Don't modify raw material; cite the original with its source, and don't copy whole passages.
+- Better to leave a question unanswered than to make up an answer.
+"##;
+
 /// 列树深度上限：wiki 只有「根 + 分类目录 + 少量子层」的形状，兜住误选到家目录时的失控递归。
 const MAX_DEPTH: usize = 8;
 
@@ -174,16 +298,16 @@ const IMAGE_MAX_BYTES: u64 = 10 * 1024 * 1024;
 /// 前端 validateWikiRel 与此保持同一份口径。
 fn check_rel_shape(rel: &str) -> Result<(), String> {
     if rel.trim().is_empty() {
-        return Err("wiki 路径为空".into());
+        return Err(tr!("wiki 路径为空", "Wiki path is empty"));
     }
     let p = Path::new(rel);
     if p.is_absolute() || rel.starts_with('/') || rel.starts_with('\\') {
-        return Err("wiki 路径不能是绝对路径".into());
+        return Err(tr!("wiki 路径不能是绝对路径", "Wiki path can't be absolute"));
     }
     for comp in p.components() {
         match comp {
             Component::Normal(s) if !s.is_empty() => {}
-            _ => return Err("wiki 路径非法".into()),
+            _ => return Err(tr!("wiki 路径非法", "Invalid wiki path")),
         }
     }
     Ok(())
@@ -192,9 +316,9 @@ fn check_rel_shape(rel: &str) -> Result<(), String> {
 /// 根目录规范化：必须已存在（用户经 dialog 选的目录），软链一并解开。
 fn canonical_root(root: &str) -> Result<PathBuf, String> {
     if root.trim().is_empty() {
-        return Err("wiki 根目录未配置".into());
+        return Err(tr!("wiki 根目录未配置", "Wiki root folder isn't set"));
     }
-    fs::canonicalize(root).map_err(|e| format!("读取 wiki 根目录失败: {e}"))
+    fs::canonicalize(root).map_err(|e| tr!("读取 wiki 根目录失败: {e}", "Failed to read wiki root folder: {e}"))
 }
 
 /// rel → 绝对路径，并保证落点确实在 root 之下（父目录 canonical 后比对，挡住软链外逃）。
@@ -202,24 +326,24 @@ fn canonical_root(root: &str) -> Result<PathBuf, String> {
 fn safe_join(root: &str, rel: &str, require_md: bool) -> Result<PathBuf, String> {
     check_rel_shape(rel)?;
     if require_md && !rel.to_ascii_lowercase().ends_with(".md") {
-        return Err("wiki 只支持 .md 文件".into());
+        return Err(tr!("wiki 只支持 .md 文件", "Wiki only supports .md files"));
     }
     let root_c = canonical_root(root)?;
     let target = root_c.join(rel);
-    let parent = target.parent().ok_or_else(|| "wiki 路径非法".to_string())?;
-    let parent_c = fs::canonicalize(parent).map_err(|e| format!("目录不存在: {e}"))?;
+    let parent = target.parent().ok_or_else(|| tr!("wiki 路径非法", "Invalid wiki path"))?;
+    let parent_c = fs::canonicalize(parent).map_err(|e| tr!("目录不存在: {e}", "Folder not found: {e}"))?;
     if !parent_c.starts_with(&root_c) {
-        return Err("wiki 路径越界".into());
+        return Err(tr!("wiki 路径越界", "Wiki path is outside the wiki folder"));
     }
     let name = target
         .file_name()
-        .ok_or_else(|| "wiki 路径非法".to_string())?;
+        .ok_or_else(|| tr!("wiki 路径非法", "Invalid wiki path"))?;
     let resolved = parent_c.join(name);
     // 目标自身是软链时，解开后同样必须在根之下
     if resolved.exists() {
-        let self_c = fs::canonicalize(&resolved).map_err(|e| format!("读取失败: {e}"))?;
+        let self_c = fs::canonicalize(&resolved).map_err(|e| tr!("读取失败: {e}", "Failed to read: {e}"))?;
         if !self_c.starts_with(&root_c) {
-            return Err("wiki 路径越界".into());
+            return Err(tr!("wiki 路径越界", "Wiki path is outside the wiki folder"));
         }
     }
     Ok(resolved)
@@ -242,20 +366,20 @@ fn file_present(path: &Path) -> Result<bool, String> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(format!("读取文档状态失败: {e}")),
+        Err(e) => Err(tr!("读取文档状态失败: {e}", "Failed to read document status: {e}")),
     }
 }
 
 fn validate_topic_document(content: &str) -> Result<(), String> {
     let value: serde_json::Value = serde_json::from_str(content)
-        .map_err(|e| format!("主题原生文档 JSON 损坏: {e}"))?;
+        .map_err(|e| tr!("主题原生文档 JSON 损坏: {e}", "Topic document JSON is corrupted: {e}"))?;
     if value["format"] != "reading-topic"
         || value["version"].as_u64() != Some(1)
         || !value["head"].is_string()
         || value["doc"]["type"] != "doc"
         || !value["doc"]["content"].is_array()
     {
-        return Err("主题原生文档格式无效".into());
+        return Err(tr!("主题原生文档格式无效", "Invalid topic document format"));
     }
     Ok(())
 }
@@ -274,7 +398,7 @@ fn write_topic_document(path: &Path, content: &str) -> Result<(), String> {
         std::process::id(), NEXT_WRITE.fetch_add(1, Ordering::Relaxed),
     ));
     let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&temp)
-        .map_err(|e| format!("创建主题临时文件失败: {e}"))?;
+        .map_err(|e| tr!("创建主题临时文件失败: {e}", "Failed to create temporary topic file: {e}"))?;
     let result = (|| {
         file.write_all(content.as_bytes())?;
         file.sync_all()?;
@@ -283,7 +407,7 @@ fn write_topic_document(path: &Path, content: &str) -> Result<(), String> {
     if result.is_err() {
         let _ = fs::remove_file(&temp);
     }
-    result.map_err(|e| format!("保存主题原生文档失败: {e}"))
+    result.map_err(|e| tr!("保存主题原生文档失败: {e}", "Failed to save topic document: {e}"))
 }
 
 // ── git（尽力而为，失败只打日志）────────────────────────────────────────────
@@ -293,11 +417,11 @@ fn run_git(root: &Path, args: &[&str]) -> Result<String, String> {
         .args(args)
         .current_dir(root)
         .output()
-        .map_err(|e| format!("git 调用失败: {e}"))?;
+        .map_err(|e| tr!("git 调用失败: {e}", "Failed to run git: {e}"))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
         return Err(if stderr.is_empty() {
-            format!("git {} 失败", args.join(" "))
+            tr!("git {} 失败", "git {} failed", args.join(" "))
         } else {
             stderr
         });
@@ -311,12 +435,12 @@ fn run_git(root: &Path, args: &[&str]) -> Result<String, String> {
 fn git_commit(root: &Path, message: &str) {
     if !root.join(".git").exists() {
         if let Err(e) = run_git(root, &["init"]) {
-            eprintln!("[wiki] git init 跳过: {e}");
+            eprintln!("[wiki] git init skipped: {e}");
             return;
         }
     }
     if let Err(e) = run_git(root, &["add", "-A"]) {
-        eprintln!("[wiki] git add 跳过: {e}");
+        eprintln!("[wiki] git add skipped: {e}");
         return;
     }
     if let Err(e) = run_git(
@@ -331,32 +455,34 @@ fn git_commit(root: &Path, message: &str) {
             message,
         ],
     ) {
-        eprintln!("[wiki] git commit 跳过: {e}");
+        eprintln!("[wiki] git commit skipped: {e}");
     }
 }
 
 // ── 命令 ──────────────────────────────────────────────────────────────────
 
 /// 幂等播种骨架：缺什么补什么，已存在的文件一个字节都不动。末尾提交一次。
+/// `lang` 只决定缺失时补写哪一版规范文件："en" 写英文版，其余或缺省写中文版。
 #[tauri::command]
-pub fn wiki_seed(root: String) -> Result<(), String> {
+pub fn wiki_seed(root: String, lang: Option<String>) -> Result<(), String> {
     let root_c = canonical_root(&root)?;
-    for (name, body) in SEED_FILES {
+    let files = if lang.as_deref() == Some("en") { SEED_FILES_EN } else { SEED_FILES };
+    for (name, body) in files {
         let path = root_c.join(name);
         if !path.exists() {
-            fs::write(&path, body).map_err(|e| format!("写入 {name} 失败: {e}"))?;
+            fs::write(&path, body).map_err(|e| tr!("写入 {name} 失败: {e}", "Failed to write {name}: {e}"))?;
         }
     }
     for dir in SEED_DIRS {
         let path = root_c.join(dir);
-        fs::create_dir_all(&path).map_err(|e| format!("创建 {dir} 失败: {e}"))?;
+        fs::create_dir_all(&path).map_err(|e| tr!("创建 {dir} 失败: {e}", "Failed to create {dir}: {e}"))?;
         // 空目录进不了 git，各放一枚 .gitkeep（列树时跳过）
         let keep = path.join(".gitkeep");
         if !keep.exists() {
-            fs::write(&keep, "").map_err(|e| format!("创建 {dir}/.gitkeep 失败: {e}"))?;
+            fs::write(&keep, "").map_err(|e| tr!("创建 {dir}/.gitkeep 失败: {e}", "Failed to create {dir}/.gitkeep: {e}"))?;
         }
     }
-    git_commit(&root_c, "wiki: 初始化知识库骨架");
+    git_commit(&root_c, "wiki: 初始化知识库骨架"); // i18n-exception: git 提交信息写进用户 wiki 的历史，是数据不是界面
     Ok(())
 }
 
@@ -419,12 +545,12 @@ pub fn wiki_read_file(root: String, rel: String) -> Result<String, String> {
     let path = safe_join(&root, &rel, true)?;
     if let Some(native) = topic_native_path(&root, &rel)? {
         if file_present(&native)? {
-            let content = fs::read_to_string(native).map_err(|e| format!("读取 {rel} 失败: {e}"))?;
+            let content = fs::read_to_string(native).map_err(|e| tr!("读取 {rel} 失败: {e}", "Failed to read {rel}: {e}"))?;
             validate_topic_document(&content)?;
             return Ok(content);
         }
     }
-    fs::read_to_string(&path).map_err(|e| format!("读取 {rel} 失败: {e}"))
+    fs::read_to_string(&path).map_err(|e| tr!("读取 {rel} 失败: {e}", "Failed to read {rel}: {e}"))
 }
 
 /// 写入，默认顺手提交一次。git 失败不影响写入结果（见 git_commit）。
@@ -442,20 +568,20 @@ pub fn wiki_write_file(
     let path = safe_join(&root, &rel, true)?;
     let native = topic_native_path(&root, &rel)?;
     if is_topic_document(&content) {
-        let native = native.ok_or("原生文档仅支持学习主题")?;
+        let native = native.ok_or_else(|| tr!("原生文档仅支持学习主题", "Native documents are only supported for topics"))?;
         validate_topic_document(&content)?;
         write_topic_document(&native, &content)?;
     } else {
         if let Some(native) = native {
             if file_present(&native)? {
-                return Err("主题已使用原生文档，不能写入 Markdown".into());
+                return Err(tr!("主题已使用原生文档，不能写入 Markdown", "This topic uses a native document; Markdown can't be written to it"));
             }
         }
-        fs::write(&path, content).map_err(|e| format!("写入 {rel} 失败: {e}"))?;
+        fs::write(&path, content).map_err(|e| tr!("写入 {rel} 失败: {e}", "Failed to write {rel}: {e}"))?;
     }
     if commit.unwrap_or(true) {
         let root_c = canonical_root(&root)?;
-        git_commit(&root_c, &format!("wiki: 更新 {rel}"));
+        git_commit(&root_c, &format!("wiki: 更新 {rel}")); // i18n-exception: git 提交信息写进用户 wiki 的历史，是数据不是界面
     }
     Ok(())
 }
@@ -466,8 +592,8 @@ pub fn wiki_write_file(
 pub fn wiki_commit(root: String, rel: Option<String>) -> Result<(), String> {
     let root_c = canonical_root(&root)?;
     let message = match rel.as_deref() {
-        Some(r) if !r.is_empty() => format!("wiki: 更新 {r}"),
-        _ => "wiki: 更新".to_string(),
+        Some(r) if !r.is_empty() => format!("wiki: 更新 {r}"), // i18n-exception: git 提交信息写进用户 wiki 的历史，是数据不是界面
+        _ => "wiki: 更新".to_string(), // i18n-exception: 同上，git 提交信息
     };
     git_commit(&root_c, &message);
     Ok(())
@@ -480,10 +606,10 @@ pub fn wiki_commit(root: String, rel: Option<String>) -> Result<(), String> {
 pub fn wiki_ensure_dir(root: String, dir: String) -> Result<(), String> {
     check_rel_shape(&dir)?;
     if dir.contains('/') || dir.contains('\\') {
-        return Err("只支持根下的一级目录".into());
+        return Err(tr!("只支持根下的一级目录", "Only top-level folders under the root are supported"));
     }
     let root_c = canonical_root(&root)?;
-    fs::create_dir_all(root_c.join(&dir)).map_err(|e| format!("创建 {dir} 失败: {e}"))
+    fs::create_dir_all(root_c.join(&dir)).map_err(|e| tr!("创建 {dir} 失败: {e}", "Failed to create {dir}: {e}"))
 }
 
 /// 新建页面：父目录须已存在（safe_join 保证），重名直接报错，不覆盖既有内容。
@@ -492,17 +618,17 @@ pub fn wiki_create_file(root: String, rel: String, content: String) -> Result<()
     let path = safe_join(&root, &rel, true)?;
     let native = topic_native_path(&root, &rel)?;
     if file_present(&path)? || native.as_ref().map(|p| file_present(p)).transpose()?.unwrap_or(false) {
-        return Err(format!("{rel} 已存在"));
+        return Err(tr!("{rel} 已存在", "{rel} already exists"));
     }
     if is_topic_document(&content) {
-        let native = native.ok_or("原生文档仅支持学习主题")?;
+        let native = native.ok_or_else(|| tr!("原生文档仅支持学习主题", "Native documents are only supported for topics"))?;
         validate_topic_document(&content)?;
         write_topic_document(&native, &content)?;
     } else {
-        fs::write(&path, content).map_err(|e| format!("新建 {rel} 失败: {e}"))?;
+        fs::write(&path, content).map_err(|e| tr!("新建 {rel} 失败: {e}", "Failed to create {rel}: {e}"))?;
     }
     let root_c = canonical_root(&root)?;
-    git_commit(&root_c, &format!("wiki: 新建 {rel}"));
+    git_commit(&root_c, &format!("wiki: 新建 {rel}")); // i18n-exception: git 提交信息写进用户 wiki 的历史，是数据不是界面
     Ok(())
 }
 
@@ -514,16 +640,16 @@ pub fn wiki_delete_file(root: String, rel: String) -> Result<(), String> {
     let has_legacy = file_present(&path)?;
     let has_native = native.as_ref().map(|p| file_present(p)).transpose()?.unwrap_or(false);
     if !has_legacy && !has_native {
-        return Err(format!("{rel} 不存在"));
+        return Err(tr!("{rel} 不存在", "{rel} doesn't exist"));
     }
     if has_legacy {
-        fs::remove_file(&path).map_err(|e| format!("删除 {rel} 失败: {e}"))?;
+        fs::remove_file(&path).map_err(|e| tr!("删除 {rel} 失败: {e}", "Failed to delete {rel}: {e}"))?;
     }
     if has_native {
-        fs::remove_file(native.unwrap()).map_err(|e| format!("删除 {rel} 失败: {e}"))?;
+        fs::remove_file(native.unwrap()).map_err(|e| tr!("删除 {rel} 失败: {e}", "Failed to delete {rel}: {e}"))?;
     }
     let root_c = canonical_root(&root)?;
-    git_commit(&root_c, &format!("wiki: 删除 {rel}"));
+    git_commit(&root_c, &format!("wiki: 删除 {rel}")); // i18n-exception: git 提交信息写进用户 wiki 的历史，是数据不是界面
     Ok(())
 }
 
@@ -532,16 +658,16 @@ pub fn wiki_delete_file(root: String, rel: String) -> Result<(), String> {
 /// 路径守卫与 .md 那几个命令同一条（safe_join），只是放行非 .md、另按扩展名白名单收口。
 #[tauri::command]
 pub fn wiki_read_image(root: String, rel: String) -> Result<WikiImageData, String> {
-    let mime = image_mime(&rel).ok_or_else(|| format!("不支持的图片格式: {rel}"))?;
+    let mime = image_mime(&rel).ok_or_else(|| tr!("不支持的图片格式: {rel}", "Unsupported image format: {rel}"))?;
     let path = safe_join(&root, &rel, false)?;
-    let meta = fs::metadata(&path).map_err(|e| format!("读取 {rel} 失败: {e}"))?;
+    let meta = fs::metadata(&path).map_err(|e| tr!("读取 {rel} 失败: {e}", "Failed to read {rel}: {e}"))?;
     if !meta.is_file() {
-        return Err(format!("{rel} 不是文件"));
+        return Err(tr!("{rel} 不是文件", "{rel} is not a file"));
     }
     if meta.len() > IMAGE_MAX_BYTES {
-        return Err(format!("图片超过 10MB: {rel}"));
+        return Err(tr!("图片超过 10MB: {rel}", "Image exceeds 10 MB: {rel}"));
     }
-    let bytes = fs::read(&path).map_err(|e| format!("读取 {rel} 失败: {e}"))?;
+    let bytes = fs::read(&path).map_err(|e| tr!("读取 {rel} 失败: {e}", "Failed to read {rel}: {e}"))?;
     Ok(WikiImageData {
         mime: mime.to_string(),
         data: BASE64.encode(bytes),
@@ -767,5 +893,39 @@ mod tests {
         assert!(wiki_read_image(r.clone(), "assets/dir.png".into()).is_err());
         assert!(wiki_read_image(r, "assets/missing.png".into()).is_err());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn seed_picks_claude_md_by_lang_and_never_overwrites() {
+        let (en_root, en) = topic_root();
+        wiki_seed(en.clone(), Some("en".into())).unwrap();
+        assert_eq!(fs::read_to_string(en_root.join("CLAUDE.md")).unwrap(), SEED_CLAUDE_EN);
+        assert!(en_root.join("sources/.gitkeep").exists());
+        // 已存在的规范文件换语言补播也不覆盖
+        wiki_seed(en.clone(), None).unwrap();
+        assert_eq!(fs::read_to_string(en_root.join("CLAUDE.md")).unwrap(), SEED_CLAUDE_EN);
+        let _ = fs::remove_dir_all(&en_root);
+
+        let (zh_root, zh) = topic_root();
+        wiki_seed(zh.clone(), None).unwrap();
+        assert_eq!(fs::read_to_string(zh_root.join("CLAUDE.md")).unwrap(), SEED_CLAUDE);
+        wiki_seed(zh.clone(), Some("en".into())).unwrap();
+        assert_eq!(fs::read_to_string(zh_root.join("CLAUDE.md")).unwrap(), SEED_CLAUDE);
+        let _ = fs::remove_dir_all(&zh_root);
+
+        let (other_root, other) = topic_root();
+        wiki_seed(other, Some("fr".into())).unwrap();
+        assert_eq!(fs::read_to_string(other_root.join("CLAUDE.md")).unwrap(), SEED_CLAUDE);
+        let _ = fs::remove_dir_all(&other_root);
+    }
+
+    #[test]
+    fn english_seed_keeps_machine_values_verbatim() {
+        for value in ["未解答", "部分回答", "已回答", "reading-topic", "译：", "book_id", "conflicts_with", "browse_topics"] {
+            assert!(SEED_CLAUDE_EN.contains(value), "SEED_CLAUDE_EN lost {value}");
+        }
+        for dir in SEED_DIRS {
+            assert!(SEED_CLAUDE_EN.contains(&format!("`{dir}/`")), "SEED_CLAUDE_EN lost {dir}/");
+        }
     }
 }

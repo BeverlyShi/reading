@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { FileText } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { getContentRawText } from '@/services/contentRawService';
 import type { Book } from '@/types/book';
 
@@ -8,6 +9,7 @@ interface PlainTextReaderProps {
 }
 
 export function PlainTextReader({ book }: PlainTextReaderProps) {
+  const { t } = useTranslation('reader');
   const [text, setText] = useState('');
   const [loading, setLoading] = useState(true);
 
@@ -57,7 +59,7 @@ export function PlainTextReader({ book }: PlainTextReaderProps) {
 
         {loading ? (
           <div className="flex min-h-[260px] items-center justify-center text-[13px] text-muted-foreground">
-            正在加载正文…
+            {t('plainText.loading')}
           </div>
         ) : paragraphs.length > 0 ? (
           <div
@@ -73,10 +75,10 @@ export function PlainTextReader({ book }: PlainTextReaderProps) {
           </div>
         ) : (
           <div className="flex min-h-[260px] flex-col items-center justify-center gap-2 text-center">
-            <p className="text-[13px] text-foreground">暂无可显示正文</p>
+            <p className="text-[13px] text-foreground">{t('plainText.empty')}</p>
 
             <p className="max-w-sm text-[11px] leading-5 text-muted-foreground">
-              如果这是刚导入的 PDF，后台解析可能还在写入正文；扫描版 PDF 会在脑图面板显示解析错误。
+              {t('plainText.emptyHint')}
             </p>
           </div>
         )}

@@ -6,6 +6,7 @@
  * 全是已订阅 →「订阅到…」置灰，全是未订阅 →「取消订阅」置灰。做完一个动作就清掉选择。
  */
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Plus, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { DiscoverRow } from '@/services/feed/discoverTable';
@@ -22,6 +23,7 @@ export function DiscoverBulkBar({ rows, folders, onClear }: {
   folders: FeedFolder[];
   onClear: () => void;
 }) {
+  const { t } = useTranslation('feeds');
   const [picking, setPicking] = useState(false);
   if (!rows.length) return null;
 
@@ -34,7 +36,7 @@ export function DiscoverBulkBar({ rows, folders, onClear }: {
       <TopicPicker
         folders={folders}
         current={undefined}
-        hint={mixed ? '订阅到哪个分类（已订阅的会跳过）' : '订阅到哪个分类'}
+        hint={mixed ? t('discover.pickFolderSkip') : t('discover.pickFolder')}
         open={picking}
         onOpenChange={setPicking}
         onPick={folderId => { onClear(); void followToTopic(toFollow, folderId); }}
@@ -42,7 +44,7 @@ export function DiscoverBulkBar({ rows, folders, onClear }: {
         side="top"
         trigger={(
           <button type="button" disabled={!toFollow.length} className={cn(BAR_BTN, DISABLED)}>
-            <Plus />订阅到…
+            <Plus />{t('discover.subscribeTo')}
           </button>
         )}
       />
@@ -52,7 +54,7 @@ export function DiscoverBulkBar({ rows, folders, onClear }: {
         className={cn(BAR_BTN, DISABLED, 'text-destructive hover:bg-destructive/8')}
         onClick={() => { onClear(); unsubscribeFeeds(toUnsubscribe); }}
       >
-        <Trash2 />取消订阅
+        <Trash2 />{t('discover.unsubscribe')}
       </button>
     </BarShell>
   );

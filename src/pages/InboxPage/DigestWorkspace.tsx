@@ -9,9 +9,14 @@
  *     FeedItemReaderPane（打开即已看）；可关、可拖到内容区左右缘分屏。分屏后在速递那一栏再点角标，
  *     在另一栏原地换篇（另一栏当前是原文就换掉它，否则在那一栏新开）。
  * 不放「+」：速递不能手动新建。窄屏（<1024）不启用标签，只显示速递，点角标走整页的条目阅读。
+ *
+ * 专注态（整屏阅读，与主题页同一套）：原文标签文档头的 ⤢ 让这一个标签独占——标签条与另一栏藏起（不卸载）、
+ * 页头面包屑接「/ 标题 ⤢ Esc 退出」（onFocusChange 交给页面画）。
+ * ⤢ 再点、面包屑的 ⤢、Esc 都退出；那个标签不再是所在栏的当前标签就自动退出。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { domIndexToTabIndex, mainPane, type PageTab, type PaneId } from '@/components/wiki/pageTabs';
 import { TabStrip } from '@/components/wiki/TabStrip';
@@ -42,7 +47,13 @@ function itemIdOfTabRel(rel: string): string | null {
 
 const tabExists = (rel: string) => rel === DIGEST_TAB_REL || rel.startsWith(FEED_TAB_PREFIX);
 
-export function DigestWorkspace({ root, onOpenPage, onOpenItemPage, onOpenBook, onOpenSavedBook, onStart, onShowItems }: {
+/** 专注态交给页头画的那一份：正在整屏读的标题与退出动作 */
+export interface DigestFocus {
+  title: string;
+  onExit: () => void;
+}
+
+export function DigestWorkspace({ root, onOpenPage, onOpenItemPage, onOpenBook, onOpenSavedBook, onStart, onShowItems, onFocusChange }: {
   root: string;
   /** 正文里的 wiki 链接：App 级跳转（主题页 / 总结页） */
   onOpenPage: (rel: string) => void;
@@ -52,7 +63,10 @@ export function DigestWorkspace({ root, onOpenPage, onOpenItemPage, onOpenBook, 
   onOpenSavedBook: (bookId: string) => void;
   onStart: () => void;
   onShowItems: (date: string) => void;
+  /** 进 / 出专注态：页头据此接「/ 标题 ⤢ Esc 退出」 */
+  onFocusChange?: (focus: DigestFocus | null) => void;
 }) {
+  const { t } = useTranslation('digest');
   const tabs = usePageTabs(DIGEST_TAB_REL, { storageKey: INBOX_TABS_KEY, pageExists: tabExists });
   const { state, dispatch, enabled } = tabs;
   const stateRef = useRef(state);
@@ -130,12 +144,31 @@ export function DigestWorkspace({ root, onOpenPage, onOpenItemPage, onOpenBook, 
   }, [dispatch]);
   const { drag, startDrag } = useTabDrag(onTabDrop);
 
+  // 专注态：记原文标签的 rel，它得是所在栏的当前标签才算数
+  const [focusRel, setFocusRel] = useState<string | null>(null);
+  const focusPane = focusRel && enabled
+    ? state.panes.find(pane => pane.tabs.find(tab => tab.id === pane.activeId)?.rel === focusRel)
+    : undefined;
+  const focusing = !!focusPane;
+  useEffect(() => {
+    if (focusRel && !focusing) setFocusRel(null);
+  }, [focusRel, focusing]);
+  const exitFocus = useCallback(() => setFocusRel(null), []);
+  const focusItemId = focusing && focusRel ? itemIdOfTabRel(focusRel) : null;
+  const focusTitle = focusItemId ? items.find(entry => entry.id === focusItemId)?.title ?? t('workspace.source') : null;
+  const onFocusChangeRef = useRef(onFocusChange);
+  onFocusChangeRef.current = onFocusChange;
+  useEffect(() => {
+    onFocusChangeRef.current?.(focusTitle != null ? { title: focusTitle, onExit: exitFocus } : null);
+  }, [focusTitle, exitFocus]);
+  useEffect(() => () => onFocusChangeRef.current?.(null), []);
+
   const labelOf = useCallback((tab: PageTab) => {
     const itemId = itemIdOfTabRel(tab.rel);
     if (!itemId) return null;
     const item = items.find(entry => entry.id === itemId);
-    return { title: item?.title ?? '原文', tooltip: item?.title };
-  }, [items]);
+    return { title: item?.title ?? t('workspace.source'), tooltip: item?.title };
+  }, [items, t]);
 
   const digest = (paneId: PaneId) => (
     <DigestDocument
@@ -167,19 +200,24 @@ export function DigestWorkspace({ root, onOpenPage, onOpenItemPage, onOpenBook, 
             drag.target.side === 'left' ? 'left-2' : 'right-2',
           )}
         >
-          <span className="text-[11px] text-primary [writing-mode:vertical-rl]">分屏打开</span>
+          <span className="text-[11px] text-primary [writing-mode:vertical-rl]">{t('workspace.splitOpen')}</span>
         </div>
       )}
       {state.panes.map((pane, paneIndex) => (
         <div
           key={pane.id}
-          className={cn('flex min-w-0 flex-1 flex-col overflow-hidden bg-background', paneIndex > 0 && 'border-l border-border')}
+          // 专注态里另一栏藏起来（不卸载：速递编辑器的光标与撤销栈留着）
+          className={cn(
+            'flex min-w-0 flex-1 flex-col overflow-hidden bg-background',
+            paneIndex > 0 && !focusing && 'border-l border-border',
+            focusing && pane.id !== focusPane?.id && 'hidden',
+          )}
           onMouseDownCapture={() => dispatch({ type: 'focusPane', pane: pane.id })}
         >
-          <TabStrip
+          {!focusing && <TabStrip
             pane={pane}
             index={index}
-            mainTitle={`${date} 信息速递`}
+            mainTitle={t('dateNav.title', { date })}
             mainSlot={(
               <DigestDateNav
                 date={date}
@@ -203,7 +241,7 @@ export function DigestWorkspace({ root, onOpenPage, onOpenItemPage, onOpenBook, 
             onOpenPage={() => {}}
             onDragStart={(event, tab, paneId) => startDrag(event, tab.id, paneId, tab.pinned)}
             onClosePane={split ? () => dispatch({ type: 'closePane', pane: pane.id }) : undefined}
-          />
+          />}
           <div className="relative min-h-0 flex-1">
             {pane.tabs.map(tab => {
               const itemId = itemIdOfTabRel(tab.rel);
@@ -213,20 +251,24 @@ export function DigestWorkspace({ root, onOpenPage, onOpenItemPage, onOpenBook, 
                 // 阅读器挂载即标已看、还要排版，后台标签没必要一直挂着
                 <div key={tab.id} hidden={!active} className="h-full">
                   {tab.main ? digest(pane.id) : itemId && active ? (
-                    <div className="flex h-full min-h-0 flex-col px-6 pt-3 pb-5">
-                      <div className="mx-auto flex min-h-0 w-full max-w-[820px] flex-1 flex-col">
-                        <FeedItemReaderPane
-                          itemId={itemId}
-                          prevId={null}
-                          nextId={null}
-                          embedded
-                          onOpenItem={id => openItem(id, false)}
-                          onOpenInbox={() => dispatch({ type: 'close', tabId: tab.id })}
-                          onOpenBook={onOpenBook}
-                          onOpenSavedBook={onOpenSavedBook}
-                        />
-                      </div>
-                    </div>
+                    <FeedItemReaderPane
+                      itemId={itemId}
+                      prevId={null}
+                      nextId={null}
+                      embedded
+                      focus={{
+                        focused: focusing && focusPane?.id === pane.id,
+                        onToggle: () => {
+                          if (focusing) { setFocusRel(null); return; }
+                          dispatch({ type: 'focusPane', pane: pane.id });
+                          setFocusRel(tab.rel);
+                        },
+                      }}
+                      onOpenItem={id => openItem(id, false)}
+                      onOpenInbox={() => dispatch({ type: 'close', tabId: tab.id })}
+                      onOpenBook={onOpenBook}
+                      onOpenSavedBook={onOpenSavedBook}
+                    />
                   ) : null}
                 </div>
               );

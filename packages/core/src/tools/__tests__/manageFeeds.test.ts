@@ -189,3 +189,28 @@ describe('manage_feeds · action 本身', () => {
       .rejects.toThrow(/由 Reading app 执行[\s\S]*打开 Reading app 后重试/);
   });
 });
+
+describe('manage_feeds · 英文界面', () => {
+  const en = (patch = {}) => managing({ uiLanguage: async () => 'en', ...patch });
+
+  it('提示、类型与报错都是英文', async () => {
+    const empty = await manageFeeds({ action: 'directory', query: '没有这种源' }, en()) as { note: string };
+    expect(empty.note).toMatch(/^No matching feeds in the directory/);
+
+    const list = await manageFeeds({ action: 'list' }, en()) as { feeds: Array<Record<string, unknown>>; note: string };
+    expect(list.feeds[1].type).toBe('RSSHub route');
+    expect(list.note).toMatch(/use check_feeds/);
+
+    const unfollowed = await manageFeeds({ action: 'unfollow', feed: 'latent' }, en({
+      unfollowFeed: vi.fn(),
+      countFeedItems: async () => ({ total: 42, saved: 3 }),
+    })) as { note: string };
+    expect(unfollowed.note).toBe('Unfollowed "Latent Space" and deleted its 42 items; the 3 sources already saved into topics were kept untouched.');
+
+    await expect(manageFeeds({ action: 'unfollow', feed: 'Latent Spice 周刊' }, en({ unfollowFeed: vi.fn() })))
+      .rejects.toThrow(/No feed named "Latent Spice 周刊"\. Similar names: Latent Space/);
+    await expect(manageFeeds({}, en())).rejects.toThrow(/^Missing the action parameter\. Available: directory \/ list/);
+    await expect(manageFeeds({ action: 'directory' }, deps({ uiLanguage: async () => 'en' })))
+      .rejects.toThrow(/has to run in the Reading app/);
+  });
+});

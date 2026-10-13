@@ -10,6 +10,7 @@ import { useState, type ReactNode } from 'react';
 import { Check, ChevronDown, Search } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
+import { useTranslation } from 'react-i18next';
 
 export interface LibraryFilterOption {
   value: string;
@@ -35,6 +36,7 @@ export function LibraryFilterMenu({
   searchPlaceholder?: string;
   onChange: (values: string[]) => void;
 }) {
+  const { t } = useTranslation('materials');
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
@@ -51,7 +53,7 @@ export function LibraryFilterMenu({
         )}
       >
         {icon}
-        <span className="min-w-0 truncate">{active ? `${label}：${names.join('、')}` : label}</span>
+        <span className="min-w-0 truncate">{active ? t('filters.active', { label, names: names.join(t('listSeparator')) }) : label}</span>
         <ChevronDown className="size-2 shrink-0 opacity-60" />
       </PopoverTrigger>
       <PopoverContent align="start" sideOffset={6} className={cn('p-1', width)}>
@@ -78,8 +80,8 @@ export function LibraryFilterMenu({
                     type="button"
                     role="checkbox"
                     aria-checked={checked}
-                    aria-label={`多选：${option.label}`}
-                    title="多选"
+                    aria-label={t('filters.multiSelectOf', { label: option.label })}
+                    title={t('filters.multiSelect')}
                     onClick={() => onChange(checked ? selected.filter(v => v !== option.value) : [...selected, option.value])}
                     className="flex size-6 shrink-0 items-center justify-center rounded-[5px] hover:bg-foreground/8"
                   >
@@ -107,7 +109,7 @@ export function LibraryFilterMenu({
               </div>
             );
           })}
-          {shown.length === 0 && <p className="px-2 py-1.5 text-xs text-muted-foreground">没有匹配的项</p>}
+          {shown.length === 0 && <p className="px-2 py-1.5 text-xs text-muted-foreground">{t('filters.noMatch')}</p>}
         </div>
       </PopoverContent>
     </Popover>

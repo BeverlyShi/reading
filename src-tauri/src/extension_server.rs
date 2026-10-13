@@ -65,7 +65,7 @@ fn is_valid_token(token: &str) -> bool {
 
 fn generate_token() -> Result<String, String> {
     let mut buf = [0u8; 32];
-    getrandom::getrandom(&mut buf).map_err(|e| format!("取随机数失败: {e}"))?;
+    getrandom::getrandom(&mut buf).map_err(|e| format!("failed to get random bytes: {e}"))?;
     Ok(to_hex(&buf))
 }
 
@@ -103,12 +103,12 @@ fn is_youtube_url(url: &str) -> bool {
 /// 解析并校验 body：普通导入的 url / html 缺失或为空一律拒；YouTube 无描述时允许空 html。
 fn parse_payload(body: &str) -> Result<ImportPayload, String> {
     let payload: ImportPayload =
-        serde_json::from_str(body).map_err(|e| format!("JSON 不合法: {e}"))?;
+        serde_json::from_str(body).map_err(|e| format!("invalid JSON: {e}"))?;
     if payload.url.trim().is_empty() {
-        return Err("缺少 url".into());
+        return Err("missing url".into());
     }
     if payload.html.trim().is_empty() && !is_youtube_url(&payload.url) {
-        return Err("缺少 html".into());
+        return Err("missing html".into());
     }
     Ok(payload)
 }
@@ -118,7 +118,7 @@ pub fn bind_server(candidates: &[u16]) -> Option<(Server, u16)> {
     for &port in candidates {
         match Server::http(("127.0.0.1", port)) {
             Ok(server) => return Some((server, port)),
-            Err(e) => eprintln!("[extension] 端口 {port} 绑定失败（{e}），试下一个"),
+            Err(e) => eprintln!("[extension] failed to bind port {port} ({e}), trying next"),
         }
     }
     None
@@ -157,7 +157,7 @@ fn json_response(status: u16, body: &str) -> Response<std::io::Cursor<Vec<u8>>> 
 
 pub(crate) fn respond(request: Request, status: u16, body: &str) {
     if let Err(e) = request.respond(json_response(status, body)) {
-        eprintln!("[extension] 响应写回失败: {e}");
+        eprintln!("[extension] failed to write response: {e}");
     }
 }
 
@@ -168,14 +168,14 @@ pub fn start(app: &AppHandle) {
     let token = match load_or_create_token(app) {
         Ok(t) => t,
         Err(e) => {
-            eprintln!("[extension] token 准备失败，插件导入通道未启动: {e}");
+            eprintln!("[extension] token setup failed, extension import channel not started: {e}");
             return;
         }
     };
     let (server, port) = match bind_server(&PORT_CANDIDATES) {
         Some(x) => x,
         None => {
-            eprintln!("[extension] 候选端口 {PORT_CANDIDATES:?} 全部不可用，插件导入通道未启动");
+            eprintln!("[extension] all candidate ports {PORT_CANDIDATES:?} unavailable, extension import channel not started");
             return;
         }
     };
@@ -183,7 +183,7 @@ pub fn start(app: &AppHandle) {
         token: token.clone(),
         port,
     });
-    println!("[extension] 插件导入通道已监听 127.0.0.1:{port}");
+    println!("[extension] extension import channel listening on 127.0.0.1:{port}");
 
     let app = app.clone();
     std::thread::spawn(move || serve(server, app, token));
@@ -204,6 +204,8 @@ fn serve(server: Server, app: AppHandle, token: String) {
             // MCP 工具调用要阻塞等前端回执（最长 120 秒），不能在这条单线程循环里等——
             // handle_call 立刻把请求交给独立线程，本循环继续接下一条（插件导入不受影响）
             (Method::Post, "/mcp/call") => crate::mcp_endpoint::handle_call(request, &app, &token),
+            // 薄桥列工具前问一句界面语言（选中英文版工具说明），只读、立刻应答
+            (Method::Get, "/mcp/lang") => crate::mcp_endpoint::handle_lang(request, &token),
             _ => respond(request, 404, r#"{"ok":false,"error":"NOT_FOUND"}"#),
         }
     }
@@ -247,7 +249,7 @@ fn handle_import(mut request: Request, app: &AppHandle, token: &str) {
         .read_to_string(&mut body)
     {
         respond(request, 400, r#"{"ok":false,"error":"BAD_BODY"}"#);
-        eprintln!("[extension] 读取 body 失败: {e}");
+        eprintln!("[extension] failed to read body: {e}");
         return;
     }
     if body.len() > MAX_BODY_BYTES {
@@ -258,14 +260,14 @@ fn handle_import(mut request: Request, app: &AppHandle, token: &str) {
     match parse_payload(&body) {
         Ok(payload) => {
             if let Err(e) = app.emit("extension-import", payload) {
-                eprintln!("[extension] 事件派发失败: {e}");
+                eprintln!("[extension] failed to emit event: {e}");
                 respond(request, 500, r#"{"ok":false,"error":"EMIT_FAILED"}"#);
                 return;
             }
             respond(request, 200, r#"{"ok":true}"#);
         }
         Err(e) => {
-            eprintln!("[extension] payload 无效: {e}");
+            eprintln!("[extension] invalid payload: {e}");
             respond(request, 400, r#"{"ok":false,"error":"BAD_PAYLOAD"}"#);
         }
     }
@@ -277,8 +279,8 @@ fn load_or_create_token(app: &AppHandle) -> Result<String, String> {
     let dir = app
         .path()
         .app_data_dir()
-        .map_err(|e| format!("取数据目录失败: {e}"))?;
-    std::fs::create_dir_all(&dir).map_err(|e| format!("建数据目录失败: {e}"))?;
+        .map_err(|e| format!("failed to get data directory: {e}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("failed to create data directory: {e}"))?;
     let file = dir.join(TOKEN_FILE);
 
     if let Ok(existing) = std::fs::read_to_string(&file) {
@@ -289,7 +291,7 @@ fn load_or_create_token(app: &AppHandle) -> Result<String, String> {
     }
 
     let token = generate_token()?;
-    std::fs::write(&file, &token).map_err(|e| format!("写 token 文件失败: {e}"))?;
+    std::fs::write(&file, &token).map_err(|e| format!("failed to write token file: {e}"))?;
     Ok(token)
 }
 
@@ -298,7 +300,7 @@ fn load_or_create_token(app: &AppHandle) -> Result<String, String> {
 pub fn get_extension_import_token() -> Result<String, String> {
     let endpoint = ENDPOINT
         .get()
-        .ok_or_else(|| "插件导入通道未启动".to_string())?;
+        .ok_or_else(|| tr!("插件导入通道未启动", "Extension import channel isn't running"))?;
     serde_json::to_string(endpoint).map_err(|e| e.to_string())
 }
 
@@ -306,9 +308,9 @@ pub fn get_extension_import_token() -> Result<String, String> {
 #[tauri::command]
 pub fn get_youtube_player_url(video_id: String) -> Result<String, String> {
     if !crate::youtube_player::valid_video_id(&video_id) {
-        return Err("无效的 YouTube 视频 ID".to_string());
+        return Err(tr!("无效的 YouTube 视频 ID", "Invalid YouTube video ID"));
     }
-    let endpoint = ENDPOINT.get().ok_or("本地播放服务未启动")?;
+    let endpoint = ENDPOINT.get().ok_or_else(|| tr!("本地播放服务未启动", "Local playback service isn't running"))?;
     Ok(format!("http://127.0.0.1:{}/youtube/{video_id}", endpoint.port))
 }
 

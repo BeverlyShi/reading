@@ -1,19 +1,20 @@
 import { MODULE_HTML_LIMIT, type ModuleState, type ModuleTexts } from '@/services/wiki/interactiveModule';
+import i18n, { currentUiLanguage } from '@/i18n';
 import bridgeUrl from './interactiveModuleBridge.js?url&no-inline';
 
 export const MODULE_CHANNEL = 'reading-module-v1';
 
 function parseModule(html: string): Document {
-  if (new TextEncoder().encode(html).byteLength > MODULE_HTML_LIMIT) throw new Error('模块 HTML 最多 512 KB');
+  if (new TextEncoder().encode(html).byteLength > MODULE_HTML_LIMIT) throw new Error(i18n.t('editor:module.htmlTooLarge'));
   const doc = new DOMParser().parseFromString(html, 'text/html');
   for (const script of doc.querySelectorAll('script')) {
     if (script.hasAttribute('src') || (script.type && !['text/javascript', 'application/javascript', 'application/json'].includes(script.type))) {
-      throw new Error('请使用自包含 HTML 和普通 JavaScript；外部脚本与模块导入暂不支持');
+      throw new Error(i18n.t('editor:module.externalScripts'));
     }
   }
   for (const element of doc.querySelectorAll('*')) {
     for (const attr of element.attributes) {
-      if (/^on/i.test(attr.name) || /^\s*javascript:/i.test(attr.value)) throw new Error('请使用 addEventListener 绑定交互事件');
+      if (/^on/i.test(attr.name) || /^\s*javascript:/i.test(attr.value)) throw new Error(i18n.t('editor:module.inlineHandlers'));
     }
   }
   return doc;
@@ -54,6 +55,7 @@ export function createModuleRuntime(html: string, token: string, initialState: M
     boot.dataset.token = token;
     boot.dataset.state = JSON.stringify(initialState);
     boot.dataset.texts = JSON.stringify(texts);
+    boot.dataset.lang = currentUiLanguage();
     doc.head.prepend(charset, policy, style, boot);
     if (reactModule) {
       const library = doc.createElement('script');

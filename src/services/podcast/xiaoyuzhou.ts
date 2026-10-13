@@ -77,8 +77,8 @@ export const xiaoyuzhouAdapter: PodcastAdapter = {
       '';
     if (!audioUrl) throw new Error('XIAOYUZHOU_AUDIO_NOT_FOUND');
 
-    const title = ep?.title ?? metaContent(html, 'og:title') ?? '未命名单集';
-    const podcastName = ep?.podcast?.title ?? ep?.podcast?.author ?? '小宇宙';
+    const title = ep?.title ?? metaContent(html, 'og:title') ?? '未命名单集'; // i18n-exception: 缺省标题写进资料库
+    const podcastName = ep?.podcast?.title ?? ep?.podcast?.author ?? '小宇宙'; // i18n-exception: 平台名（品牌），写进资料库
     const durationMs = ep?.duration != null ? ep.duration * 1000 : undefined;
     const coverUrl = imageUrlOf(ep) ?? metaContent(html, 'og:image');
     const coverData = await fetchImageAsBase64(coverUrl);

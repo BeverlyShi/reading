@@ -11,6 +11,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import { Waypoints } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { relatedConceptPages, type WikiNameIndex } from '@/services/wiki/pageView';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { cn } from '@/lib/utils';
@@ -38,6 +39,7 @@ export function RailPanel({ tier, page, isMain, index, names, aside, onOpenPage,
   /** Opening a page from the map keeps the small graph visible as the rail shrinks. */
   revealGraph?: number;
 }) {
+  const { t } = useTranslation('map');
   const [open, setOpen] = useState(false);
   useEffect(() => { if (revealGraph > 0) setOpen(true); }, [revealGraph]);
   const toggleOpen = () => {
@@ -74,7 +76,7 @@ export function RailPanel({ tier, page, isMain, index, names, aside, onOpenPage,
     );
   }
 
-  const label = '局部关系图';
+  const label = t('knowledgeMap.localGraph');
 
   return (
     <aside
@@ -117,6 +119,7 @@ export function PageBrief({ page, index, names, onOpenPage }: {
   names: WikiNameIndex;
   onOpenPage: (rel: string) => void;
 }) {
+  const { t } = useTranslation('page');
   const concepts = relatedConceptPages(page, index, names);
 
   return (
@@ -129,7 +132,7 @@ export function PageBrief({ page, index, names, onOpenPage }: {
       )}
       {concepts.length > 0 && (
         <div>
-          <div className="text-[11px] text-muted-foreground mb-2">相关概念</div>
+          <div className="text-[11px] text-muted-foreground mb-2">{t('relatedConcepts')}</div>
           <div className="flex flex-wrap gap-1.5">
             {concepts.map(c => (
               <button

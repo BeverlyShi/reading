@@ -19,6 +19,7 @@ import { createNodeRetrievalPortsWithProbe } from './retrievalPorts.js';
 import { createNodeSearchBooks } from './searchBooks.js';
 import type { SqlExecutor } from '../db/types.js';
 import { DIGEST_DIR, digestRel, isDigestDate, parentTopicsOf, parseDigestFile } from '../tools/digest.js';
+import { normalizeUiLanguage } from '../tools/lang.js';
 import {
   McpToolError,
   type McpBook,
@@ -34,6 +35,7 @@ import {
   type McpToolDeps,
   type McpTopic,
   type McpTopicSummary,
+  type McpUiLanguage,
 } from '../tools/types.js';
 
 interface BookRow {
@@ -395,6 +397,17 @@ export async function readWikiRootFromDb(db: SqlExecutor): Promise<string | null
   return rows[0]?.value || null;
 }
 
+const UI_LANGUAGE_KEY = 'ui_language';
+
+/** app 的界面语言（同 src/services/bookService.getUiLanguage 读的那一行）；没记录、值不认识按中文 */
+export async function readUiLanguageFromDb(db: SqlExecutor): Promise<McpUiLanguage> {
+  const rows = await db.select<Array<{ value: string | null }>>(
+    'SELECT value FROM settings WHERE key = ?',
+    [UI_LANGUAGE_KEY],
+  );
+  return normalizeUiLanguage(rows[0]?.value);
+}
+
 const isMissing = (e: unknown) => (e as NodeJS.ErrnoException)?.code === 'ENOENT';
 
 /** 读一个文件，不存在返回 null（其余错误照常抛） */
@@ -490,6 +503,8 @@ export function createNodeToolDeps(db: SqlExecutor): McpToolDeps {
   };
 
   return {
+    // 每次现读：用户在 app 里切了语言，常驻的无头进程下一次调用就跟上
+    uiLanguage: () => readUiLanguageFromDb(db),
     listBooks: () => listBooksFromDb(db),
     listTopics: () => listTopicsFromDb(db),
     listIndexStatus: () => listIndexStatusFromDb(db),

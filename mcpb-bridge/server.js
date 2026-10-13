@@ -17,7 +17,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 
-import { BridgeError, TOOLS, createBridge } from './bridge.js';
+import { BridgeError, createBridge, toolsFor } from './bridge.js';
 
 const log = message => process.stderr.write(`${message}\n`);
 
@@ -40,7 +40,8 @@ const server = new Server(
   { capabilities: { tools: {} } },
 );
 
-server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
+// 工具说明按 app 的界面语言给中文或英文版；问不到（app 没开 / 旧版 app）按中文
+server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: toolsFor(await bridge.uiLanguage()) }));
 
 server.setRequestHandler(CallToolRequestSchema, async request => {
   const { name, arguments: args } = request.params;
@@ -49,7 +50,7 @@ server.setRequestHandler(CallToolRequestSchema, async request => {
     return { content: [{ type: 'text', text: JSON.stringify(result) }] };
   } catch (e) {
     // 一律走 isError 而不是抛出：模型能看到这句话并自己决定改参数重试还是告诉用户
-    const message = e instanceof BridgeError ? e.message : `调用 Reading 失败：${e?.message ?? e}`;
+    const message = e instanceof BridgeError ? e.message : bridge.messages().callFailed(e?.message ?? e);
     log(`[bridge] 工具「${name}」失败：${message}`);
     return { content: [{ type: 'text', text: message }], isError: true };
   }

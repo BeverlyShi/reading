@@ -21,12 +21,14 @@
 import { normalizeLeadingTitle } from '../wikiMarkup.js';
 import { asString, asStringArray, requiredArg } from './args.js';
 import { bookShortId } from './browseTopics.js';
-import { matchByName, unmatchedMessage } from './fuzzy.js';
-import { pickNamed, stripCode, wikiLinks, wikiPageFacts, type PickSpec } from './pickNamed.js';
+import { matchByName } from './fuzzy.js';
+import { pick } from './lang.js';
+import { pickNamed, stripCode, unmatchedText, wikiLinks, wikiPageFacts, type PickSpec } from './pickNamed.js';
 import {
   McpToolError,
   type McpBook,
   type McpToolDeps,
+  type McpUiLanguage,
   type McpWikiPage,
   type McpWikiPageType,
   type McpWikiRelations,
@@ -39,7 +41,10 @@ const ACTIONS = ['create', 'edit', 'append', 'replace', 'set_meta', 'delete'];
 /** 能写的四种页面类型 */
 type WritableType = 'output' | 'source' | 'concept' | 'entity';
 
-/** kind 入参 → 页面类型：对外说法与磁盘上的类型 id 都收（模型两种都可能抄） */
+/**
+ * kind 入参 → 页面类型：对外说法与磁盘上的类型 id 都收（模型两种都可能抄）；
+ * 英文说法也收（英文界面下回执里的 kind 是英文，模型会照抄回来），英文键一律小写。
+ */
 const KIND_TYPES: Record<string, WritableType> = {
   '主题总结': 'output',
   // 改名前的老说法照认
@@ -52,24 +57,44 @@ const KIND_TYPES: Record<string, WritableType> = {
   source: 'source',
   concept: 'concept',
   entity: 'entity',
+  'topic summary': 'output',
+  doc: 'output',
+  summary: 'source',
+  'summary page': 'source',
+  'concept page': 'concept',
+  'entity page': 'entity',
 };
 
 /** 页面类型 → 对外说法（同 browse_topics 那张表，全工具按它说话） */
-const PAGE_LABEL: Record<McpWikiPageType, string> = {
-  question: '主题',
-  source: '总结页',
-  excerpt: '摘录',
-  concept: '概念页',
-  entity: '实体页',
-  output: '主题总结',
+const PAGE_LABEL: Record<McpUiLanguage, Record<McpWikiPageType, string>> = {
+  zh: {
+    question: '主题',
+    source: '总结页',
+    excerpt: '摘录',
+    concept: '概念页',
+    entity: '实体页',
+    output: '主题总结',
+  },
+  en: {
+    question: 'Topic',
+    source: 'Summary',
+    excerpt: 'Excerpt',
+    concept: 'Concept',
+    entity: 'Entity',
+    output: 'Topic summary',
+  },
 };
 
 /** 能写的四种，报错里列出来给模型挑 */
-const WRITABLE_LABELS = ['主题总结', '总结页', '概念页', '实体页'];
+const writableLabels = (lang: McpUiLanguage) =>
+  (['output', 'source', 'concept', 'entity'] as const).map(type => PAGE_LABEL[lang][type]);
 
 /** 标题就是文件名，非法字符照 app 的 createKnowledge / createTopic 拒 */
 const ILLEGAL_TITLE_CHARS = /[/\\:*?"<>|]/;
-const TITLE_RULE_MESSAGE = '标题不能包含 / \\ : * ? " < > | ，也不能以 . 开头';
+const TITLE_RULE_MESSAGE = {
+  zh: '标题不能包含 / \\ : * ? " < > | ，也不能以 . 开头',
+  en: 'a title cannot contain / \\ : * ? " < > | or start with .',
+};
 /** 名字最长多少字（同 createKnowledge.NAME_MAX） */
 const TITLE_MAX = 80;
 /** 留给 wiki 根规范文件的名字 */
@@ -85,12 +110,14 @@ const FRONTMATTER = /^---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/;
 const WARNING_MAX = 5;
 
 /** app 独有的能力缺席 = 无头侧误接了这件工具（写工具本该整件转发给 app） */
-function requireApp<T>(capability: T | undefined, action: string): T {
+function requireApp<T>(capability: T | undefined, action: string, lang: McpUiLanguage): T {
   if (!capability) {
-    throw new McpToolError(
-      `edit_page 的 ${action} 要由 Reading app 执行（wiki 页面在磁盘上，落盘、索引与 git 提交都在 app 内）。`
-      + '请让用户打开 Reading app 后重试。',
-    );
+    throw new McpToolError(pick(lang, {
+      zh: `edit_page 的 ${action} 要由 Reading app 执行（wiki 页面在磁盘上，落盘、索引与 git 提交都在 app 内）。`
+        + '请让用户打开 Reading app 后重试。',
+      en: `edit_page ${action} has to run in the Reading app (wiki pages live on disk; writing, indexing and git commits all happen in the app). `
+        + 'Ask the user to open the Reading app and try again.',
+    }));
   }
   return capability;
 }
@@ -102,8 +129,8 @@ interface PageWorld {
   pages: McpWikiPage[];
 }
 
-async function loadWorld(deps: McpToolDeps, action: string): Promise<PageWorld> {
-  const listPages = requireApp(deps.listWikiPages, action);
+async function loadWorld(deps: McpToolDeps, action: string, lang: McpUiLanguage): Promise<PageWorld> {
+  const listPages = requireApp(deps.listWikiPages, action, lang);
   const [books, pages] = await Promise.all([deps.listBooks(), listPages()]);
   return { books, pages };
 }
@@ -149,13 +176,23 @@ export function countOccurrences(haystack: string, needle: string): number {
  * 正文开头的一级标题按页面名修正（同 app 打开页面时的口径，见 wikiMarkup.normalizeLeadingTitle），
  * 动了就给回执补一句说明，没动 note 是空串。
  */
-export function fixLeadingTitle(body: string, title: string): { body: string; note: string } {
+export function fixLeadingTitle(
+  body: string,
+  title: string,
+  lang: McpUiLanguage = 'zh',
+): { body: string; note: string } {
   const { body: next, change } = normalizeLeadingTitle(body, title);
   if (change === 'removed') {
-    return { body: next, note: '正文开头的一级标题已去掉（与页面名重复）：标题由页面名决定，正文从二级标题开始。' };
+    return { body: next, note: pick(lang, {
+      zh: '正文开头的一级标题已去掉（与页面名重复）：标题由页面名决定，正文从二级标题开始。',
+      en: 'Removed the level-1 heading at the top of the body (it repeated the page name): the page name is the title, so the body starts at level-2 headings. ',
+    }) };
   }
   if (change === 'demoted') {
-    return { body: next, note: '正文开头的一级标题已降成二级标题：标题由页面名决定，正文从二级标题开始。' };
+    return { body: next, note: pick(lang, {
+      zh: '正文开头的一级标题已降成二级标题：标题由页面名决定，正文从二级标题开始。',
+      en: 'Demoted the level-1 heading at the top of the body to level 2: the page name is the title, so the body starts at level-2 headings. ',
+    }) };
   }
   return { body, note: '' };
 }
@@ -163,16 +200,18 @@ export function fixLeadingTitle(body: string, title: string): { body: string; no
 // ── 硬校验 ──────────────────────────────────────────────────────────────────
 
 /** 正文里不许出现页头块：页头字段一律走参数，由本地序列化 */
-function checkNoFrontmatter(body: string): void {
+function checkNoFrontmatter(body: string, lang: McpUiLanguage): void {
   if (!hasFrontmatterBlock(body)) return;
-  throw new McpToolError(
-    '正文里不能写 `---` 页头块：页头字段（归属主题、关联资料、关系数组）一律走参数，由本地序列化。'
-    + '把那几行删掉，正文从第一段开始写；要改页头用 action="set_meta"。',
-  );
+  throw new McpToolError(pick(lang, {
+    zh: '正文里不能写 `---` 页头块：页头字段（归属主题、关联资料、关系数组）一律走参数，由本地序列化。'
+      + '把那几行删掉，正文从第一段开始写；要改页头用 action="set_meta"。',
+    en: 'The body cannot contain a `---` frontmatter block: frontmatter fields (topic, linked sources, relation arrays) go through parameters and are written locally. '
+      + 'Delete those lines and start the body at the first paragraph; to change frontmatter use action="set_meta".',
+  }));
 }
 
 /** `[[链接]]` 必须指向存在的页，不存在就拒绝并给最接近的候选 */
-function checkLinks(body: string, pages: readonly McpWikiPage[], selfTitle?: string): void {
+function checkLinks(body: string, pages: readonly McpWikiPage[], lang: McpUiLanguage, selfTitle?: string): void {
   const titles = new Set(pages.map(page => page.title.toLowerCase()));
   if (selfTitle) titles.add(selfTitle.toLowerCase());
   for (const target of wikiLinks(body)) {
@@ -180,6 +219,15 @@ function checkLinks(body: string, pages: readonly McpWikiPage[], selfTitle?: str
     const match = matchByName(target, pages, page => page.title);
     // 唯一命中在这里也只是候选：链接写错一个字就落到它，不能替用户改链接
     const candidates = match.hit ? [match.hit, ...match.candidates] : match.candidates;
+    if (lang === 'en') {
+      const hint = candidates.length > 0
+        ? `similar titles: ${candidates.map(page => page.title).join(', ')}`
+        : 'and nothing with a similar name in the library';
+      throw new McpToolError(
+        `The body links to a page that does not exist, "${target}"; ${hint}. `
+        + 'Change the link to an existing page title, or create that page first and then add the link; if unsure, search with browse_topics.',
+      );
+    }
     const hint = candidates.length > 0
       ? `相近的有：${candidates.map(page => page.title).join('、')}`
       : '库里也没有相近的名字';
@@ -191,14 +239,16 @@ function checkLinks(body: string, pages: readonly McpWikiPage[], selfTitle?: str
 }
 
 /** 行尾块 id 一个都不能少：跨页引用与出处角标全靠它 */
-function checkBlockIds(before: string, after: string): void {
+function checkBlockIds(before: string, after: string, lang: McpUiLanguage): void {
   const kept = new Set(blockIdsOf(after));
   const lost = blockIdsOf(before).filter(id => !kept.has(id));
   if (lost.length === 0) return;
-  throw new McpToolError(
-    `改完之后少了 ${lost.length} 个行尾块 id：${lost.map(id => `^${id}`).join('、')}。`
-    + '这些 id 是别的页面引用这一段的凭据，删掉跨页引用就断了。把它们原样接在对应段落的末尾再试一次。',
-  );
+  throw new McpToolError(pick(lang, {
+    zh: `改完之后少了 ${lost.length} 个行尾块 id：${lost.map(id => `^${id}`).join('、')}。`
+      + '这些 id 是别的页面引用这一段的凭据，删掉跨页引用就断了。把它们原样接在对应段落的末尾再试一次。',
+    en: `The edit drops ${lost.length} end-of-line block id(s): ${lost.map(id => `^${id}`).join(', ')}. `
+      + 'Other pages cite these paragraphs through those ids; removing them breaks the references. Put them back unchanged at the end of the matching paragraphs and try again.',
+  }));
 }
 
 /**
@@ -219,22 +269,33 @@ function similarTitles(title: string, type: WritableType, pages: readonly McpWik
 }
 
 /** 新标题的硬校验：非法字符、保留名、长度、全库唯一（跨类型也查） */
-function checkNewTitle(title: string, world: PageWorld): void {
+function checkNewTitle(title: string, world: PageWorld, lang: McpUiLanguage): void {
   if (!title || ILLEGAL_TITLE_CHARS.test(title) || title.startsWith('.')) {
-    throw new McpToolError(`标题「${title}」不合法：${TITLE_RULE_MESSAGE}。换一个再试。`);
+    throw new McpToolError(pick(lang, {
+      zh: `标题「${title}」不合法：${TITLE_RULE_MESSAGE.zh}。换一个再试。`,
+      en: `Invalid title "${title}": ${TITLE_RULE_MESSAGE.en}. Pick another one.`,
+    }));
   }
   if ([...title].length > TITLE_MAX) {
-    throw new McpToolError(`标题最多 ${TITLE_MAX} 个字，「${title}」太长了，换一个短的。`);
+    throw new McpToolError(pick(lang, {
+      zh: `标题最多 ${TITLE_MAX} 个字，「${title}」太长了，换一个短的。`,
+      en: `Titles are at most ${TITLE_MAX} characters; "${title}" is too long. Use a shorter one.`,
+    }));
   }
   if (title.toLowerCase() === RESERVED_TITLE) {
-    throw new McpToolError('「CLAUDE」这个名字留给 wiki 根的规范文件了，换一个。');
+    throw new McpToolError(pick(lang, {
+      zh: '「CLAUDE」这个名字留给 wiki 根的规范文件了，换一个。',
+      en: 'The name "CLAUDE" is reserved for the rules file at the wiki root. Pick another one.',
+    }));
   }
   const taken = world.pages.find(page => page.title.toLowerCase() === title.toLowerCase());
   if (taken) {
-    throw new McpToolError(
-      `已经有一张叫「${taken.title}」的${PAGE_LABEL[taken.type]}了，页面标题全库唯一。`
-      + '换个名字，或者用 action="edit" 往已有的那一页里补充。',
-    );
+    throw new McpToolError(pick(lang, {
+      zh: `已经有一张叫「${taken.title}」的${PAGE_LABEL.zh[taken.type]}了，页面标题全库唯一。`
+        + '换个名字，或者用 action="edit" 往已有的那一页里补充。',
+      en: `There is already a ${PAGE_LABEL.en[taken.type]} page named "${taken.title}"; page titles are unique across the wiki. `
+        + 'Use another name, or add to the existing page with action="edit".',
+    }));
   }
 }
 
@@ -244,7 +305,13 @@ function checkNewTitle(title: string, world: PageWorld): void {
  * 写完回给模型的自查提示：提到了已有的概念 / 实体页却没加 `[[ ]]`、
  * 总结页没链到任何概念 / 实体页。都不阻断，照着补一次 edit 就行。
  */
-function bodyWarnings(type: WritableType, body: string, world: PageWorld, selfTitle: string): string[] {
+function bodyWarnings(
+  type: WritableType,
+  body: string,
+  world: PageWorld,
+  selfTitle: string,
+  lang: McpUiLanguage,
+): string[] {
   const warnings: string[] = [];
   const text = stripCode(body);
   const linked = new Set(wikiLinks(body).map(name => name.toLowerCase()));
@@ -257,17 +324,21 @@ function bodyWarnings(type: WritableType, body: string, world: PageWorld, selfTi
     .filter(page => text.includes(page.title) && !linked.has(page.title.toLowerCase()))
     .slice(0, WARNING_MAX);
   if (missed.length > 0) {
-    warnings.push(
-      `正文提到了已有的页面却没加链接：${missed.map(page => page.title).join('、')}。`
-      + '想把它们连起来就再调一次 edit，把那几处写成 [[标题]]。',
-    );
+    warnings.push(pick(lang, {
+      zh: `正文提到了已有的页面却没加链接：${missed.map(page => page.title).join('、')}。`
+        + '想把它们连起来就再调一次 edit，把那几处写成 [[标题]]。',
+      en: `The body mentions existing pages without linking them: ${missed.map(page => page.title).join(', ')}. `
+        + 'To connect them, call edit again and write those mentions as [[Title]].',
+    }));
   }
 
   if (type === 'source' && !knowledge.some(page => linked.has(page.title.toLowerCase()))) {
-    warnings.push(
-      '这张总结页没有链到任何概念页 / 实体页。这份原文里值得单独成页的概念、人物、产品，'
-      + '可以建成概念页 / 实体页再从这里 [[链接]] 过去。',
-    );
+    warnings.push(pick(lang, {
+      zh: '这张总结页没有链到任何概念页 / 实体页。这份原文里值得单独成页的概念、人物、产品，'
+        + '可以建成概念页 / 实体页再从这里 [[链接]] 过去。',
+      en: 'This summary does not link to any concept or entity page. Concepts, people or products in this source '
+        + 'that deserve their own page can be created as concept / entity pages and [[linked]] from here.',
+    }));
   }
   return warnings;
 }
@@ -275,25 +346,35 @@ function bodyWarnings(type: WritableType, body: string, world: PageWorld, selfTi
 // ── 解析入参 ────────────────────────────────────────────────────────────────
 
 /** kind 入参 → 能写的四种之一；摘录与主题各有各的拒绝话术 */
-function writableKind(raw: string): WritableType {
+/** 摘录只读的那句话（create 的 kind 与改已有页面两处共用后半句） */
+const EXCERPT_READONLY = {
+  zh: '每段带块 id 与位置角标，工具改了跨页引用就断。如实告诉用户摘录只能在 app 的阅读器里改。',
+  en: 'every paragraph carries a block id and a position citation, so editing it with a tool breaks cross-page references. '
+    + 'Tell the user plainly that excerpts can only be edited in the app\'s reader.',
+};
+
+function writableKind(raw: string, lang: McpUiLanguage): WritableType {
   const text = raw.trim();
   const type = KIND_TYPES[text] ?? KIND_TYPES[text.toLowerCase()];
   if (type) return type;
   if (/摘录|excerpt/i.test(text)) {
-    throw new McpToolError(
-      '摘录页只读：它是用户在阅读器里摘的，每段带块 id 与位置角标，工具改了跨页引用就断。'
-      + '如实告诉用户摘录只能在 app 的阅读器里改。',
-    );
+    throw new McpToolError(pick(lang, {
+      zh: `摘录页只读：它是用户在阅读器里摘的，${EXCERPT_READONLY.zh}`,
+      en: `Excerpts are read-only: the user made them in the reader; ${EXCERPT_READONLY.en}`,
+    }));
   }
   if (/主题|question|topic/i.test(text)) {
-    throw new McpToolError(
-      '主题没有正文（它只是个容器），建主题用 manage_topics 的 create。'
-      + '要在某个主题下写一篇页面，kind 传「主题总结」并带上 topic。',
-    );
+    throw new McpToolError(pick(lang, {
+      zh: '主题没有正文（它只是个容器），建主题用 manage_topics 的 create。'
+        + '要在某个主题下写一篇页面，kind 传「主题总结」并带上 topic。',
+      en: 'A topic has no body (it is only a container); create topics with manage_topics create. '
+        + 'To write a page under a topic, pass kind="Topic summary" together with topic.',
+    }));
   }
-  throw new McpToolError(
-    `kind「${raw}」认不出来，可写的是：${WRITABLE_LABELS.join(' / ')}。`,
-  );
+  throw new McpToolError(pick(lang, {
+    zh: `kind「${raw}」认不出来，可写的是：${writableLabels('zh').join(' / ')}。`,
+    en: `Unrecognized kind "${raw}". Writable kinds: ${writableLabels('en').join(' / ')}.`,
+  }));
 }
 
 /**
@@ -304,7 +385,8 @@ function pageSpec(
   world: PageWorld,
   deps: McpToolDeps,
   param: string,
-  noun = '页面',
+  lang: McpUiLanguage,
+  noun = pick(lang, { zh: '页面', en: 'page' }),
   kind?: PickSpec<McpWikiPage>['kind'],
 ): PickSpec<McpWikiPage> {
   const read = deps.readWikiPage;
@@ -312,13 +394,15 @@ function pageSpec(
     noun,
     param,
     kind,
+    lang,
     title: page => page.title,
-    typeLabel: page => PAGE_LABEL[page.type],
+    typeLabel: page => PAGE_LABEL[lang][page.type],
     handle: page => page.rel,
-    handleName: () => '路径',
+    handleName: () => pick(lang, { zh: '路径', en: 'path' }),
     facts: page => wikiPageFacts(
       page, world.pages, world.books,
       read ? async target => splitPage(await read(target.rel)).body : undefined,
+      lang,
     ),
   };
 }
@@ -327,16 +411,17 @@ function pageSpec(
  * 非 create 动作里的 kind：在同名页面里限定目标类型（create 时它是新页类型，见 writableKind）。
  * 只认能写的四种——摘录与主题本来就改不了，限定到它们没有意义。
  */
-function targetKind(raw: string): PickSpec<McpWikiPage>['kind'] {
+function targetKind(raw: string, lang: McpUiLanguage): PickSpec<McpWikiPage>['kind'] {
   const text = raw.trim();
   if (!text) return undefined;
   const type = KIND_TYPES[text] ?? KIND_TYPES[text.toLowerCase()];
   if (!type) {
-    throw new McpToolError(
-      `kind「${raw}」认不出来。改已有页面时 kind 用来在同名页面里限定类型，可选：${WRITABLE_LABELS.join(' / ')}。`,
-    );
+    throw new McpToolError(pick(lang, {
+      zh: `kind「${raw}」认不出来。改已有页面时 kind 用来在同名页面里限定类型，可选：${writableLabels('zh').join(' / ')}。`,
+      en: `Unrecognized kind "${raw}". When editing an existing page, kind narrows same-named pages by type; options: ${writableLabels('en').join(' / ')}.`,
+    }));
   }
-  return { value: PAGE_LABEL[type], matches: page => page.type === type };
+  return { value: PAGE_LABEL[lang][type], matches: page => page.type === type };
 }
 
 /** page 入参 → 那一页；不命中给候选不乱选，摘录与主题各自拒绝 */
@@ -344,58 +429,71 @@ async function resolvePage(
   args: Record<string, unknown>,
   world: PageWorld,
   deps: McpToolDeps,
+  lang: McpUiLanguage,
 ): Promise<McpWikiPage> {
-  const name = requiredArg(args, 'page', 'page');
+  const name = requiredArg(args, 'page', 'page', lang);
   const page = await pickNamed(
-    name, world.pages, pageSpec(world, deps, 'page', '页面', targetKind(asString(args.kind))),
+    name, world.pages, pageSpec(world, deps, 'page', lang, undefined, targetKind(asString(args.kind), lang)),
   );
   if (page.type === 'question') {
-    throw new McpToolError(
-      `「${page.title}」是一个主题，主题文件没有正文（它只是个容器）：状态和改名走 manage_topics。`
-      + `要在这个主题下写一篇，用 action="create"、kind="主题总结"、topic="${page.title}"。`,
-    );
+    throw new McpToolError(pick(lang, {
+      zh: `「${page.title}」是一个主题，主题文件没有正文（它只是个容器）：状态和改名走 manage_topics。`
+        + `要在这个主题下写一篇，用 action="create"、kind="主题总结"、topic="${page.title}"。`,
+      en: `"${page.title}" is a topic; topic files have no body (a topic is only a container): status and renaming go through manage_topics. `
+        + `To write a page under this topic, use action="create", kind="Topic summary", topic="${page.title}".`,
+    }));
   }
   if (page.type === 'excerpt') {
-    throw new McpToolError(
-      `「${page.title}」是摘录页，只读：它是用户在阅读器里摘的，每段带块 id 与位置角标，`
-      + '工具改了跨页引用就断。如实告诉用户摘录只能在 app 的阅读器里改。',
-    );
+    throw new McpToolError(pick(lang, {
+      zh: `「${page.title}」是摘录页，只读：它是用户在阅读器里摘的，${EXCERPT_READONLY.zh}`,
+      en: `"${page.title}" is an excerpt and read-only: the user made it in the reader; ${EXCERPT_READONLY.en}`,
+    }));
   }
   return page;
 }
 
 /** book 入参 → 那份资料：`b_` 开头按短 ID 前缀，其余按标题模糊匹配（同 manage_topics 的口径） */
-function resolveBook(ref: string, books: readonly McpBook[]): McpBook {
+function resolveBook(ref: string, books: readonly McpBook[], lang: McpUiLanguage): McpBook {
   if (/^b_/i.test(ref)) {
     const needle = ref.slice(2).toLowerCase();
     const matched = books.filter(book => book.id.toLowerCase().startsWith(needle));
     if (matched.length === 1) return matched[0];
     if (matched.length > 1) {
-      throw new McpToolError(
-        `短 ID「${ref}」匹配到多份资料：${matched.map(book => `${bookShortId(book.id)}（${book.title}）`).join('、')}。`
-        + '照清单里的完整短 ID 再传一次。',
-      );
+      throw new McpToolError(pick(lang, {
+        zh: `短 ID「${ref}」匹配到多份资料：${matched.map(book => `${bookShortId(book.id)}（${book.title}）`).join('、')}。`
+          + '照清单里的完整短 ID 再传一次。',
+        en: `Short ID "${ref}" matches several sources: ${matched.map(book => `${bookShortId(book.id)} (${book.title})`).join(', ')}. `
+          + 'Pass the full short ID from the list again.',
+      }));
     }
-    throw new McpToolError(
-      `没有短 ID 为「${ref}」的资料。用 browse_topics 重新列一次，照清单里的 book_id 再传。`,
-    );
+    throw new McpToolError(pick(lang, {
+      zh: `没有短 ID 为「${ref}」的资料。用 browse_topics 重新列一次，照清单里的 book_id 再传。`,
+      en: `No source with short ID "${ref}". List again with browse_topics and pass the book_id from that list.`,
+    }));
   }
   const match = matchByName(ref, books, book => book.title);
   if (match.hit) return match.hit;
-  throw new McpToolError(unmatchedMessage('资料', ref, match, book => book.title));
+  throw new McpToolError(unmatchedText(lang, pick(lang, { zh: '资料', en: 'source' }), ref, match, book => book.title));
 }
 
 /** topic 入参 → 那个主题（主题就是 question 页），同样认路径 */
-function resolveTopic(name: string, world: PageWorld, deps: McpToolDeps): Promise<McpWikiPage> {
+function resolveTopic(name: string, world: PageWorld, deps: McpToolDeps, lang: McpUiLanguage): Promise<McpWikiPage> {
   const topics = world.pages.filter(page => page.type === 'question');
-  return pickNamed(name, topics, pageSpec(world, deps, 'topic', '主题'));
+  return pickNamed(name, topics, pageSpec(world, deps, 'topic', lang, pick(lang, { zh: '主题', en: 'topic' })));
 }
 
 /** 主题总结的 relations.parent 传了多个：单一归属，直接拒 */
-const SINGLE_TOPIC_MESSAGE = '一篇文档只能属于一个主题，请只给一个';
+const SINGLE_TOPIC_MESSAGE = {
+  zh: '一篇文档只能属于一个主题，请只给一个',
+  en: 'A topic summary belongs to exactly one topic; pass only one',
+};
 /** 主题总结的 relations.parent 传了空数组：文档一定有主题，不能清空 */
-const NO_TOPIC_MESSAGE = '一篇文档一定属于某个主题，不能清空归属：要换主题就只给新主题一个名字，'
-  + '或用 manage_topics 的 move 把它挪到别的主题；不要这篇了就用 action="delete" 删掉。';
+const NO_TOPIC_MESSAGE = {
+  zh: '一篇文档一定属于某个主题，不能清空归属：要换主题就只给新主题一个名字，'
+    + '或用 manage_topics 的 move 把它挪到别的主题；不要这篇了就用 action="delete" 删掉。',
+  en: 'A topic summary always belongs to a topic, so its topic cannot be cleared: to switch topics pass just the new topic name, '
+    + 'or move it with manage_topics move; to get rid of it use action="delete".',
+};
 
 /**
  * relations 入参 → 传了哪几组；名字必须都指向存在的页（不存在给候选，重名按 pickNamed 的规则说清楚）。
@@ -405,6 +503,7 @@ async function resolveRelations(
   raw: unknown,
   world: PageWorld,
   deps: McpToolDeps,
+  lang: McpUiLanguage,
   singleParent = false,
 ): Promise<Partial<McpWikiRelations>> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
@@ -422,19 +521,21 @@ async function resolveRelations(
     if (key === undefined) continue;
     if (singleParent && field === 'parent') {
       const names = [...new Set(asStringArray(source[key]))];
-      if (names.length > 1) throw new McpToolError(SINGLE_TOPIC_MESSAGE);
-      if (names.length === 0) throw new McpToolError(NO_TOPIC_MESSAGE);
+      if (names.length > 1) throw new McpToolError(pick(lang, SINGLE_TOPIC_MESSAGE));
+      if (names.length === 0) throw new McpToolError(pick(lang, NO_TOPIC_MESSAGE));
     }
     const titles: string[] = [];
     for (const name of asStringArray(source[key])) {
       try {
-        titles.push((await pickNamed(name, world.pages, pageSpec(world, deps, `relations.${key}`))).title);
+        titles.push((await pickNamed(name, world.pages, pageSpec(world, deps, `relations.${key}`, lang))).title);
       } catch (error) {
         if (!(error instanceof McpToolError)) throw error;
-        throw new McpToolError(
-          `relations 里的「${name}」没能定位到已有的唯一一页：${error.message}。`
-          + '关系数组里写的是页面标题（重名时填候选给的路径），先用 browse_topics 查准再传。',
-        );
+        throw new McpToolError(pick(lang, {
+          zh: `relations 里的「${name}」没能定位到已有的唯一一页：${error.message}。`
+            + '关系数组里写的是页面标题（重名时填候选给的路径），先用 browse_topics 查准再传。',
+          en: `"${name}" in relations does not resolve to exactly one existing page: ${error.message}. `
+            + 'Relation arrays take page titles (for same-named pages, the path given in the candidates); check with browse_topics first.',
+        }));
       }
     }
     out[field] = titles;
@@ -453,16 +554,17 @@ async function receipt(
   page: { rel: string; title: string; type: WritableType },
   deps: McpToolDeps,
   world: PageWorld,
+  lang: McpUiLanguage,
   extra: { warnings?: string[]; note: string },
 ): Promise<unknown> {
-  const read = requireApp(deps.readWikiPage, action);
+  const read = requireApp(deps.readWikiPage, action, lang);
   const raw = await read(page.rel).catch(() => '');
   const { head, body } = splitPage(raw);
-  const warnings = [...(extra.warnings ?? []), ...bodyWarnings(page.type, body, world, page.title)];
+  const warnings = [...(extra.warnings ?? []), ...bodyWarnings(page.type, body, world, page.title, lang)];
   return {
     action,
     page: page.title,
-    kind: PAGE_LABEL[page.type],
+    kind: PAGE_LABEL[lang][page.type],
     path: page.rel,
     frontmatter: head,
     committed: true,
@@ -473,12 +575,12 @@ async function receipt(
 
 // ── create ──────────────────────────────────────────────────────────────────
 
-async function create(args: Record<string, unknown>, deps: McpToolDeps): Promise<unknown> {
-  const add = requireApp(deps.createWikiPage, 'create');
-  const world = await loadWorld(deps, 'create');
-  const type = writableKind(requiredArg(args, 'kind', 'kind'));
-  const original = requiredArg(args, 'body', 'body');
-  checkNoFrontmatter(original);
+async function create(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
+  const add = requireApp(deps.createWikiPage, 'create', lang);
+  const world = await loadWorld(deps, 'create', lang);
+  const type = writableKind(requiredArg(args, 'kind', 'kind', lang), lang);
+  const original = requiredArg(args, 'body', 'body', lang);
+  checkNoFrontmatter(original, lang);
 
   const warnings: string[] = [];
   let input: Parameters<typeof add>[0];
@@ -487,235 +589,282 @@ async function create(args: Record<string, unknown>, deps: McpToolDeps): Promise
   let body: string;
 
   if (type === 'source') {
-    const book = resolveBook(requiredArg(args, 'book', 'book'), world.books);
+    const book = resolveBook(requiredArg(args, 'book', 'book', lang), world.books, lang);
     const existing = world.pages.find(page => page.type === 'source' && page.bookId === book.id);
     if (existing) {
-      throw new McpToolError(
-        `「${book.title}」已经有总结页「${existing.title}」了（一份原文一张）：`
-        + `用 action="edit" 精确替换其中一段，或 action="append" 往后补充。不做隐式合并。`,
-      );
+      throw new McpToolError(pick(lang, {
+        zh: `「${book.title}」已经有总结页「${existing.title}」了（一份原文一张）：`
+          + `用 action="edit" 精确替换其中一段，或 action="append" 往后补充。不做隐式合并。`,
+        en: `"${book.title}" already has a summary, "${existing.title}" (one per source): `
+          + 'use action="edit" to replace a passage exactly, or action="append" to add to the end. No implicit merging.',
+      }));
     }
-    checkLinks(original, world.pages);
+    checkLinks(original, world.pages, lang);
     expectedTitle = book.title;
     body = fixLeadingTitle(original, expectedTitle).body;
     input = { kind: 'source', bookId: book.id, body };
   } else if (type === 'output') {
-    const title = requiredArg(args, 'title', 'title');
-    const topic = await resolveTopic(requiredArg(args, 'topic', 'topic'), world, deps);
-    checkNewTitle(title, world);
-    checkLinks(original, world.pages, title);
+    const title = requiredArg(args, 'title', 'title', lang);
+    const topic = await resolveTopic(requiredArg(args, 'topic', 'topic', lang), world, deps, lang);
+    checkNewTitle(title, world, lang);
+    checkLinks(original, world.pages, lang, title);
     expectedTitle = title;
     body = fixLeadingTitle(original, expectedTitle).body;
     input = { kind: 'output', title, topic: topic.title, body };
   } else {
-    const title = requiredArg(args, 'title', 'title');
+    const title = requiredArg(args, 'title', 'title', lang);
     const refs = asStringArray(args.books ?? args.book);
     if (refs.length === 0) {
-      throw new McpToolError(
-        `${PAGE_LABEL[type]}要挂在原文上：books 至少给一份资料（标题或 b_ 开头的短 ID）。`
-        + '用 browse_topics 查一下这个说法出自哪份原文再传。',
-      );
+      throw new McpToolError(pick(lang, {
+        zh: `${PAGE_LABEL.zh[type]}要挂在原文上：books 至少给一份资料（标题或 b_ 开头的短 ID）。`
+          + '用 browse_topics 查一下这个说法出自哪份原文再传。',
+        en: `A ${PAGE_LABEL.en[type]} page must be attached to a source: pass at least one in books (a title or a short ID starting with b_). `
+          + 'Use browse_topics to find which source this comes from, then pass it.',
+      }));
     }
     const existing = world.pages.find(page => page.type === type && page.title.toLowerCase() === title.toLowerCase());
     if (existing) {
-      throw new McpToolError(
-        `已经有${PAGE_LABEL[type]}「${existing.title}」了：用 action="edit" 或 "append" 往里补充；`
-        + '要给它多挂一份原文用 action="set_meta" 传 books。不做隐式合并。',
-      );
+      throw new McpToolError(pick(lang, {
+        zh: `已经有${PAGE_LABEL.zh[type]}「${existing.title}」了：用 action="edit" 或 "append" 往里补充；`
+          + '要给它多挂一份原文用 action="set_meta" 传 books。不做隐式合并。',
+        en: `There is already a ${PAGE_LABEL.en[type]} page "${existing.title}": add to it with action="edit" or "append"; `
+          + 'to attach another source to it, use action="set_meta" with books. No implicit merging.',
+      }));
     }
-    checkNewTitle(title, world);
-    checkLinks(original, world.pages, title);
+    checkNewTitle(title, world, lang);
+    checkLinks(original, world.pages, lang, title);
     expectedTitle = title;
     body = fixLeadingTitle(original, expectedTitle).body;
     // 近似标题不阻断，只提醒：真是同一个概念就该并成一页，不是就照写
     const similar = similarTitles(title, type, world.pages);
     if (similar.length > 0) {
-      warnings.push(
-        `库里已有名字相近的${PAGE_LABEL[type]}：${similar.join('、')}。`
-        + '如果说的是同一件事，先跟用户确认要不要并到已有那一页去，别留两张。',
-      );
+      warnings.push(pick(lang, {
+        zh: `库里已有名字相近的${PAGE_LABEL.zh[type]}：${similar.join('、')}。`
+          + '如果说的是同一件事，先跟用户确认要不要并到已有那一页去，别留两张。',
+        en: `The wiki already has ${PAGE_LABEL.en[type]} pages with similar names: ${similar.join(', ')}. `
+          + 'If they are about the same thing, check with the user whether to merge into the existing page instead of keeping two.',
+      }));
     }
-    input = { kind: type, title, bookIds: refs.map(ref => resolveBook(ref, world.books).id), body };
+    input = { kind: type, title, bookIds: refs.map(ref => resolveBook(ref, world.books, lang).id), body };
   }
 
   const created = await add(input);
-  const fixed = fixLeadingTitle(original, created.title);
+  const fixed = fixLeadingTitle(original, created.title, lang);
   if (created.title !== expectedTitle && fixed.body !== body) {
     // 落盘的名字与预期不同（撞名带了后缀、非法字符被清掉）：以最终的名字为准重写一次正文，页头原样
-    const { head } = splitPage(await requireApp(deps.readWikiPage, 'create')(created.rel));
-    await requireApp(deps.writeWikiPage, 'create')(created.rel, `${head}\n${fixed.body.trim()}\n`);
+    const { head } = splitPage(await requireApp(deps.readWikiPage, 'create', lang)(created.rel));
+    await requireApp(deps.writeWikiPage, 'create', lang)(created.rel, `${head}\n${fixed.body.trim()}\n`);
   }
-  return receipt('create', { ...created, type }, deps, world, {
+  return receipt('create', { ...created, type }, deps, world, lang, {
     warnings,
-    note: `已新建${PAGE_LABEL[type]}「${created.title}」并写进正文，已提交。`
-      + '页头是本地生成的，别在正文里重写一遍；后续补充用 edit 或 append。'
-      + fixed.note,
+    note: pick(lang, {
+      zh: `已新建${PAGE_LABEL.zh[type]}「${created.title}」并写进正文，已提交。`
+        + '页头是本地生成的，别在正文里重写一遍；后续补充用 edit 或 append。',
+      en: `Created ${PAGE_LABEL.en[type]} page "${created.title}" with the body and committed it. `
+        + 'The frontmatter is generated locally; do not rewrite it in the body. Use edit or append for later additions. ',
+    }) + fixed.note,
   });
 }
 
 // ── edit / append / replace ─────────────────────────────────────────────────
 
 /** 读一页的现状：页头、正文原样（不 trim，写回要拼得回去） */
-async function loadPage(page: McpWikiPage, deps: McpToolDeps, action: string) {
-  const read = requireApp(deps.readWikiPage, action);
+async function loadPage(page: McpWikiPage, deps: McpToolDeps, action: string, lang: McpUiLanguage) {
+  const read = requireApp(deps.readWikiPage, action, lang);
   return splitPage(await read(page.rel));
 }
 
-async function edit(args: Record<string, unknown>, deps: McpToolDeps): Promise<unknown> {
-  const write = requireApp(deps.writeWikiPage, 'edit');
-  const world = await loadWorld(deps, 'edit');
-  const page = await resolvePage(args, world, deps);
-  const { head, body } = await loadPage(page, deps, 'edit');
+async function edit(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
+  const write = requireApp(deps.writeWikiPage, 'edit', lang);
+  const world = await loadWorld(deps, 'edit', lang);
+  const page = await resolvePage(args, world, deps, lang);
+  const { head, body } = await loadPage(page, deps, 'edit', lang);
 
-  const oldText = requiredArg(args, 'old_text', 'oldText');
+  const oldText = requiredArg(args, 'old_text', 'oldText', lang);
   const newText = asString(args.new_text ?? args.newText);
   const count = countOccurrences(body, oldText);
   if (count !== 1) {
     throw new McpToolError(
       count === 0
-        ? `old_text 在「${page.title}」里一次都没命中。多半是凭印象写的：先用 browse_topics(page="${page.title}") `
-          + '把这一页读一遍，原样抄一段正文（含标点与换行）再试。'
-        : `old_text 在「${page.title}」里命中了 ${count} 次，精确替换要求唯一命中。`
-          + `先用 browse_topics(page="${page.title}") 读全文，把前后文一起抄进 old_text 让它唯一。`,
+        ? pick(lang, {
+          zh: `old_text 在「${page.title}」里一次都没命中。多半是凭印象写的：先用 browse_topics(page="${page.title}") `
+            + '把这一页读一遍，原样抄一段正文（含标点与换行）再试。',
+          en: `old_text was not found in "${page.title}". It was probably written from memory: read the page first with browse_topics(page="${page.title}"), `
+            + 'then copy a passage verbatim (including punctuation and line breaks) and try again.',
+        })
+        : pick(lang, {
+          zh: `old_text 在「${page.title}」里命中了 ${count} 次，精确替换要求唯一命中。`
+            + `先用 browse_topics(page="${page.title}") 读全文，把前后文一起抄进 old_text 让它唯一。`,
+          en: `old_text matches ${count} times in "${page.title}"; an exact replacement needs exactly one match. `
+            + `Read the full page with browse_topics(page="${page.title}") and include surrounding text in old_text to make it unique.`,
+        }),
     );
   }
 
   const at = body.indexOf(oldText);
-  const fixed = fixLeadingTitle(body.slice(0, at) + newText + body.slice(at + oldText.length), page.title);
+  const fixed = fixLeadingTitle(body.slice(0, at) + newText + body.slice(at + oldText.length), page.title, lang);
   const next = fixed.body;
-  checkNoFrontmatter(next);
-  checkLinks(next, world.pages, page.title);
-  checkBlockIds(body, next);
+  checkNoFrontmatter(next, lang);
+  checkLinks(next, world.pages, lang, page.title);
+  checkBlockIds(body, next, lang);
 
   await write(page.rel, head + next);
-  return receipt('edit', { rel: page.rel, title: page.title, type: page.type as WritableType }, deps, world, {
-    note: `已替换「${page.title}」里的那一段，已提交。改别处再调一次 edit，别整页重写。${fixed.note}`,
+  return receipt('edit', { rel: page.rel, title: page.title, type: page.type as WritableType }, deps, world, lang, {
+    note: pick(lang, {
+      zh: `已替换「${page.title}」里的那一段，已提交。改别处再调一次 edit，别整页重写。`,
+      en: `Replaced that passage in "${page.title}" and committed it. To change something else, call edit again; do not rewrite the whole page. `,
+    }) + fixed.note,
   });
 }
 
-async function append(args: Record<string, unknown>, deps: McpToolDeps): Promise<unknown> {
-  const write = requireApp(deps.writeWikiPage, 'append');
-  const world = await loadWorld(deps, 'append');
-  const page = await resolvePage(args, world, deps);
-  const body = requiredArg(args, 'body', 'body');
-  checkNoFrontmatter(body);
-  checkLinks(body, world.pages, page.title);
+async function append(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
+  const write = requireApp(deps.writeWikiPage, 'append', lang);
+  const world = await loadWorld(deps, 'append', lang);
+  const page = await resolvePage(args, world, deps, lang);
+  const body = requiredArg(args, 'body', 'body', lang);
+  checkNoFrontmatter(body, lang);
+  checkLinks(body, world.pages, lang, page.title);
 
-  const current = await loadPage(page, deps, 'append');
+  const current = await loadPage(page, deps, 'append', lang);
   const kept = current.body.replace(/\s+$/, '');
-  const fixed = fixLeadingTitle(kept === '' ? `\n${body.trim()}\n` : `${kept}\n\n${body.trim()}\n`, page.title);
+  const fixed = fixLeadingTitle(kept === '' ? `\n${body.trim()}\n` : `${kept}\n\n${body.trim()}\n`, page.title, lang);
 
   await write(page.rel, current.head + fixed.body);
-  return receipt('append', { rel: page.rel, title: page.title, type: page.type as WritableType }, deps, world, {
-    note: `已在「${page.title}」末尾追加一段，已提交。`
-      + (fixed.note || '原有正文一个字没动。'),
+  return receipt('append', { rel: page.rel, title: page.title, type: page.type as WritableType }, deps, world, lang, {
+    note: pick(lang, {
+      zh: `已在「${page.title}」末尾追加一段，已提交。`,
+      en: `Appended a passage to the end of "${page.title}" and committed it. `,
+    }) + (fixed.note || pick(lang, { zh: '原有正文一个字没动。', en: 'The existing body was left untouched.' })),
   });
 }
 
-async function replace(args: Record<string, unknown>, deps: McpToolDeps): Promise<unknown> {
-  const write = requireApp(deps.writeWikiPage, 'replace');
-  const world = await loadWorld(deps, 'replace');
-  const page = await resolvePage(args, world, deps);
-  const body = requiredArg(args, 'body', 'body');
-  checkNoFrontmatter(body);
-  checkLinks(body, world.pages, page.title);
+async function replace(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
+  const write = requireApp(deps.writeWikiPage, 'replace', lang);
+  const world = await loadWorld(deps, 'replace', lang);
+  const page = await resolvePage(args, world, deps, lang);
+  const body = requiredArg(args, 'body', 'body', lang);
+  checkNoFrontmatter(body, lang);
+  checkLinks(body, world.pages, lang, page.title);
 
-  const current = await loadPage(page, deps, 'replace');
-  const fixed = fixLeadingTitle(`\n${body.trim()}\n`, page.title);
+  const current = await loadPage(page, deps, 'replace', lang);
+  const fixed = fixLeadingTitle(`\n${body.trim()}\n`, page.title, lang);
   const next = fixed.body;
   // 整页重写也不许丢块 id：别的页面正拿它们引用这一页的段落
-  checkBlockIds(current.body, next);
+  checkBlockIds(current.body, next, lang);
 
   await write(page.rel, current.head + next);
-  return receipt('replace', { rel: page.rel, title: page.title, type: page.type as WritableType }, deps, world, {
-    note: `已整页重写「${page.title}」，已提交。这一版覆盖了之前的全部正文，`
-      + '如果用户没要求整体重写，下次改一句就用 edit。'
-      + fixed.note,
+  return receipt('replace', { rel: page.rel, title: page.title, type: page.type as WritableType }, deps, world, lang, {
+    note: pick(lang, {
+      zh: `已整页重写「${page.title}」，已提交。这一版覆盖了之前的全部正文，`
+        + '如果用户没要求整体重写，下次改一句就用 edit。',
+      en: `Rewrote the whole of "${page.title}" and committed it. This version replaced the entire previous body; `
+        + 'unless the user asked for a full rewrite, use edit to change a sentence next time. ',
+    }) + fixed.note,
   });
 }
 
 // ── set_meta ────────────────────────────────────────────────────────────────
 
-async function setMeta(args: Record<string, unknown>, deps: McpToolDeps): Promise<unknown> {
-  const world = await loadWorld(deps, 'set_meta');
-  const page = await resolvePage(args, world, deps);
+async function setMeta(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
+  const world = await loadWorld(deps, 'set_meta', lang);
+  const page = await resolvePage(args, world, deps, lang);
   const type = page.type as WritableType;
   const topic = asString(args.topic).trim();
   // 传了 topic 时 relations.parent 不生效（下面以 topic 为准），不必再按单一归属拦一遍
-  const relations = await resolveRelations(args.relations, world, deps, type === 'output' && !topic);
+  const relations = await resolveRelations(args.relations, world, deps, lang, type === 'output' && !topic);
   const bookRefs = asStringArray(args.books);
 
   if (Object.keys(relations).length === 0 && bookRefs.length === 0 && !topic) {
-    throw new McpToolError(
-      'set_meta 至少要改一样：relations（关系数组）、books（挂在哪几份原文上）、'
-      + 'topic（主题总结归属哪个主题）。只改正文用 edit / append / replace。',
-    );
+    throw new McpToolError(pick(lang, {
+      zh: 'set_meta 至少要改一样：relations（关系数组）、books（挂在哪几份原文上）、'
+        + 'topic（主题总结归属哪个主题）。只改正文用 edit / append / replace。',
+      en: 'set_meta needs at least one change: relations (relation arrays), books (which sources it is attached to), '
+        + 'or topic (which topic a topic summary belongs to). To change only the body use edit / append / replace.',
+    }));
   }
 
   const changed: string[] = [];
 
   // 主题总结的归属就是页头的 relations.parent（单一归属，恰好一个），走定点改写那一条（只动 parent 那几行）
   const parents = topic
-    ? [(await resolveTopic(topic, world, deps)).title]
+    ? [(await resolveTopic(topic, world, deps, lang)).title]
     : (type === 'output' ? relations.parent : undefined);
   if (parents) {
     if (type !== 'output') {
-      throw new McpToolError(
-        `${PAGE_LABEL[type]}挂在原文上，归属跟着原文走：要把那份原文挪进别的主题，用 manage_topics 的 move。`,
-      );
+      throw new McpToolError(pick(lang, {
+        zh: `${PAGE_LABEL.zh[type]}挂在原文上，归属跟着原文走：要把那份原文挪进别的主题，用 manage_topics 的 move。`,
+        en: `A ${PAGE_LABEL.en[type]} page is attached to a source and follows that source's topic: to put the source in another topic, use manage_topics move.`,
+      }));
     }
-    await requireApp(deps.setOutputParent, 'set_meta')(page.rel, parents);
-    changed.push(`归属主题改成「${parents[0]}」`);
+    await requireApp(deps.setOutputParent, 'set_meta', lang)(page.rel, parents);
+    changed.push(pick(lang, { zh: `归属主题改成「${parents[0]}」`, en: `topic set to "${parents[0]}"` }));
   }
 
   if (bookRefs.length > 0) {
     if (type !== 'concept' && type !== 'entity') {
       throw new McpToolError(
         type === 'source'
-          ? '总结页挂在哪份原文上是建页时定的，不能改：一份原文一张总结页。'
-          : '主题总结不挂原文（它挂在主题下）：要改它归属哪个主题，传 topic。',
+          ? pick(lang, {
+            zh: '总结页挂在哪份原文上是建页时定的，不能改：一份原文一张总结页。',
+            en: 'A summary\'s source is fixed when it is created and cannot change: one summary per source.',
+          })
+          : pick(lang, {
+            zh: '主题总结不挂原文（它挂在主题下）：要改它归属哪个主题，传 topic。',
+            en: 'A topic summary is not attached to sources (it sits under a topic): to change its topic, pass topic.',
+          }),
       );
     }
-    const bookIds = bookRefs.map(ref => resolveBook(ref, world.books).id);
-    await requireApp(deps.writeWikiMeta, 'set_meta')(page.rel, { bookIds });
-    changed.push(`挂在 ${bookIds.length} 份原文上`);
+    const bookIds = bookRefs.map(ref => resolveBook(ref, world.books, lang).id);
+    await requireApp(deps.writeWikiMeta, 'set_meta', lang)(page.rel, { bookIds });
+    changed.push(pick(lang, { zh: `挂在 ${bookIds.length} 份原文上`, en: `attached to ${bookIds.length} source(s)` }));
   }
 
   // parent 已经由上面那条路写过了，剩下的四组走整段页头改写
   const rest: Partial<McpWikiRelations> = { ...relations };
   if (type === 'output') delete rest.parent;
   if (Object.keys(rest).length > 0) {
-    await requireApp(deps.writeWikiMeta, 'set_meta')(page.rel, { relations: rest });
-    changed.push(`改了 ${Object.keys(rest).length} 组关系`);
+    await requireApp(deps.writeWikiMeta, 'set_meta', lang)(page.rel, { relations: rest });
+    const groups = Object.keys(rest).length;
+    changed.push(pick(lang, { zh: `改了 ${groups} 组关系`, en: `${groups} relation group(s) changed` }));
   }
 
-  return receipt('set_meta', { rel: page.rel, title: page.title, type }, deps, world, {
-    note: `「${page.title}」的页头已更新（${changed.join('、')}），正文一个字没动，已提交。`,
+  return receipt('set_meta', { rel: page.rel, title: page.title, type }, deps, world, lang, {
+    note: pick(lang, {
+      zh: `「${page.title}」的页头已更新（${changed.join('、')}），正文一个字没动，已提交。`,
+      en: `Updated the frontmatter of "${page.title}" (${changed.join('; ')}); the body was left untouched. Committed.`,
+    }),
   });
 }
 
 // ── delete ──────────────────────────────────────────────────────────────────
 
-async function remove(args: Record<string, unknown>, deps: McpToolDeps): Promise<unknown> {
-  const run = requireApp(deps.deleteWikiPage, 'delete');
-  const world = await loadWorld(deps, 'delete');
-  const page = await resolvePage(args, world, deps);
+async function remove(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
+  const run = requireApp(deps.deleteWikiPage, 'delete', lang);
+  const world = await loadWorld(deps, 'delete', lang);
+  const page = await resolvePage(args, world, deps, lang);
   const type = page.type as WritableType;
 
   const { affected } = await run(page.rel);
   return {
     action: 'delete',
     page: page.title,
-    kind: PAGE_LABEL[type],
+    kind: PAGE_LABEL[lang][type],
     path: page.rel,
     committed: true,
     affected_pages: affected,
-    note: `已删除${PAGE_LABEL[type]}「${page.title}」。只删了这一张，没有级联；`
-      + (affected.length > 0
-        ? `${affected.length} 张页面里指向它的链接变成了悬空：${affected.join('、')}。`
-          + '要清理就逐张 edit 把那些 [[链接]] 改掉。'
-        : '没有别的页面链到它。')
-      + '删错了可以让用户在 app 的 git 历史里找回。',
+    note: lang === 'en'
+      ? `Deleted ${PAGE_LABEL.en[type]} page "${page.title}". Only this page was deleted, nothing cascaded; `
+        + (affected.length > 0
+          ? `links to it in ${affected.length} page(s) are now dangling: ${affected.join(', ')}. `
+            + 'To clean up, edit each of them and change those [[links]]. '
+          : 'no other page links to it. ')
+        + 'If this was a mistake, the user can recover it from the app\'s git history.'
+      : `已删除${PAGE_LABEL.zh[type]}「${page.title}」。只删了这一张，没有级联；`
+        + (affected.length > 0
+          ? `${affected.length} 张页面里指向它的链接变成了悬空：${affected.join('、')}。`
+            + '要清理就逐张 edit 把那些 [[链接]] 改掉。'
+          : '没有别的页面链到它。')
+        + '删错了可以让用户在 app 的 git 历史里找回。',
   };
 }
 
@@ -726,18 +875,25 @@ export async function editPage(
   deps: McpToolDeps,
 ): Promise<unknown> {
   const action = asString(args.action).trim().toLowerCase();
+  const lang = await deps.uiLanguage();
   switch (action) {
-    case 'create': return create(args, deps);
-    case 'edit': return edit(args, deps);
-    case 'append': return append(args, deps);
-    case 'replace': return replace(args, deps);
-    case 'set_meta': return setMeta(args, deps);
-    case 'delete': return remove(args, deps);
+    case 'create': return create(args, deps, lang);
+    case 'edit': return edit(args, deps, lang);
+    case 'append': return append(args, deps, lang);
+    case 'replace': return replace(args, deps, lang);
+    case 'set_meta': return setMeta(args, deps, lang);
+    case 'delete': return remove(args, deps, lang);
     default:
       throw new McpToolError(
         action
-          ? `action「${action}」认不出来，可用的是：${ACTIONS.join(' / ')}。`
-          : `缺少 action 参数，可用的是：${ACTIONS.join(' / ')}。改一句正文就用 edit。`,
+          ? pick(lang, {
+            zh: `action「${action}」认不出来，可用的是：${ACTIONS.join(' / ')}。`,
+            en: `Unrecognized action "${action}". Available: ${ACTIONS.join(' / ')}.`,
+          })
+          : pick(lang, {
+            zh: `缺少 action 参数，可用的是：${ACTIONS.join(' / ')}。改一句正文就用 edit。`,
+            en: `Missing action parameter. Available: ${ACTIONS.join(' / ')}. To change a sentence in the body, use edit.`,
+          }),
       );
   }
 }

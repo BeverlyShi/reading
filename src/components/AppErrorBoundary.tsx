@@ -1,5 +1,6 @@
 import React, { ReactNode } from 'react';
 import { logError } from '../services/errorLogSink';
+import i18n from '@/i18n';
 
 interface Props {
   children: ReactNode;
@@ -51,9 +52,9 @@ export class AppErrorBoundary extends React.Component<Props, State> {
           <div className="flex max-w-md flex-col items-center gap-3 rounded-lg bg-card p-4 shadow-sm">
             {/* 标题 */}
             <div className="text-center">
-              <h1 className="text-sm font-semibold text-foreground">应用出错了</h1>
+              <h1 className="text-sm font-semibold text-foreground">{i18n.t('app:errorBoundary.title')}</h1>
               <p className="mt-2 text-xs text-muted-foreground">
-                遇到了未预期的问题，请尝试重新加载
+                {i18n.t('app:errorBoundary.description')}
               </p>
             </div>
 
@@ -76,7 +77,7 @@ export class AppErrorBoundary extends React.Component<Props, State> {
               onClick={this.handleReload}
               className="mt-2 rounded-md bg-brand px-4 py-2 text-xs text-white transition-opacity hover:opacity-90 active:opacity-75"
             >
-              重新加载
+              {i18n.t('app:errorBoundary.reload')}
             </button>
           </div>
         </div>

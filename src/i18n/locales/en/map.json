@@ -1,0 +1,129 @@
+{
+  "categories": {
+    "book": "Source",
+    "summary": "Summary",
+    "concept": "Concept",
+    "entity": "Entity",
+    "excerpt": "Excerpt",
+    "question": "Topic"
+  },
+  "listing": {
+    "currentPage": "This page",
+    "citedHere": "Cited here · {{type}}",
+    "otherGroup": "Other"
+  },
+  "legend": {
+    "label": "Legend",
+    "book": "Source",
+    "summaryExcerpt": "Summary · Excerpt",
+    "conceptEntity": "Concept · Entity"
+  },
+  "node": {
+    "label": "{{type}}: {{title}}",
+    "labelUnavailable": "{{type}}: {{title}}, original book unavailable",
+    "bookGone": "Original book no longer available"
+  },
+  "knowledgeMap": {
+    "backToPage": "Back to this page",
+    "showAll": "Show all",
+    "thisDoc": "This doc",
+    "unsorted": "Unsorted",
+    "breadcrumbLabel": "Map location",
+    "title": "Knowledge map",
+    "localGraph": "Local graph",
+    "expand": "Enlarge knowledge map",
+    "close": "Close knowledge map",
+    "searchLabel": "Search pages or sources",
+    "searchPlaceholder": "Search pages or sources…",
+    "noMatches": "No matching pages or sources",
+    "typeFilter": "Type:",
+    "all": "All",
+    "some": "Some",
+    "showAllTypes": "Show all",
+    "topicFilter": "Topic:",
+    "retry": "Retry",
+    "outputEmpty": "Once you cite your first wiki page, its relationship graph with this doc appears here.",
+    "outputEmptyHint": "Link a page, or paste a source excerpt with its citation into the body.",
+    "browseWiki": "Browse wiki",
+    "canvasLabel": "Knowledge map canvas",
+    "topicLabel": "Topic: {{title}}",
+    "loading": "Loading wiki…",
+    "computing": "Calculating map positions…",
+    "emptyWiki": "No pages in the wiki yet",
+    "emptyFilter": "No results for the current type filter",
+    "clearFilters": "Clear filters",
+    "zoomOut": "Zoom out",
+    "zoomIn": "Zoom in",
+    "locate": "Go to: {{title}}",
+    "nodeDetails": "Node details",
+    "cited": "Cited in this doc",
+    "notCited": "Not cited in this doc",
+    "citedQuote": "Cited source excerpt",
+    "bookUnavailable": "Original book unavailable and no longer in your sources",
+    "open": "Open",
+    "viewRelations": "View relations",
+    "cite": "Cite in body"
+  },
+  "close": "Close",
+  "drawer": {
+    "title": "Map",
+    "expand": "View in full knowledge map",
+    "close": "Close map",
+    "back": "Back",
+    "movePlaceholderCreate": "Move to which topic, or type a new topic name…",
+    "movePlaceholder": "Move to which topic…",
+    "searchTopics": "Search topics",
+    "createTopic": "New topic \"{{title}}\"",
+    "noTopics": "No matching topics",
+    "actionsFor": "Actions: {{title}}",
+    "more": "More",
+    "moveToOther": "Move to another topic…",
+    "delete": "Delete",
+    "source": "Source: {{title}}",
+    "sourceActions": "Source actions: {{title}}",
+    "openSource": "Open source",
+    "readFullScreen": "Read in focus mode",
+    "newConcept": "New concept…",
+    "newEntity": "New entity…",
+    "removeFromTopic": "Remove from this topic",
+    "addToTopic": "Add to this topic",
+    "cited": "Referenced",
+    "openTopic": "Open topic: {{title}}",
+    "thisTopicCaption": "This topic · {{title}}",
+    "thisTopic": "This topic",
+    "addSources": "Add sources",
+    "import": "Import",
+    "newSummary": "New summary",
+    "emptyTopic": "Nothing here yet",
+    "currentTopic": "Current topic",
+    "detachToUnsorted": "Remove from topic (back to Unsorted)"
+  },
+  "layout": {
+    "readFailed": "Couldn't read map positions. Try again. Existing positions won't be overwritten.",
+    "saveFailed": "Positions weren't saved. Try again.",
+    "computeFailed": "Couldn't calculate the map layout. Try again."
+  },
+  "relationMap": {
+    "missingBookTitle": "Book no longer available ({{id}})",
+    "missingBookSummary": "This book is no longer in your library. Its source links are kept.",
+    "booksFailed": "Couldn't read book details. Reopen the map to try again.",
+    "partialRead": "Some wiki pages couldn't be read, so the map is incomplete. Existing positions are kept."
+  },
+  "storage": {
+    "invalidLayout": "Map position data is malformed",
+    "invalidGroups": "Map grouping data is malformed"
+  },
+  "edges": {
+    "parent": "\"{{source}}\" is the parent of \"{{target}}\"",
+    "related": "\"{{source}}\" marks \"{{target}}\" as related",
+    "depends": "\"{{source}}\" depends on \"{{target}}\"",
+    "conflict": "\"{{source}}\" marks \"{{target}}\" as conflicting",
+    "link": "\"{{source}}\" links to \"{{target}}\" in its body",
+    "topicIncludes": "Topic \"{{source}}\" includes \"{{target}}\"",
+    "sourceBook": "The source book of \"{{source}}\" is \"{{target}}\"",
+    "separator": "; "
+  },
+  "index": {
+    "readFailed": "Couldn't read the wiki. Your last content and map positions are kept."
+  }
+}

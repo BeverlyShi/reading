@@ -21,6 +21,8 @@ if (typeof ReadableStream !== 'undefined' && !(Symbol.asyncIterator in ReadableS
   });
 }
 
+// 界面语言尽早同步初始化：首帧就是最终语言，不闪
+import "@/i18n";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { TooltipProvider } from "@/components/ui/tooltip";

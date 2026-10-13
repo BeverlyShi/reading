@@ -1,0 +1,272 @@
+{
+  "unfiled": "未分类",
+  "time": {
+    "presets": {
+      "today": "今天",
+      "yesterday": "昨天",
+      "last7": "最近 7 天",
+      "all": "全部时间"
+    }
+  },
+  "filter": {
+    "multipleFeeds": "多个订阅源",
+    "time": "时间",
+    "statusLabel": "状态",
+    "status": {
+      "all": "全部",
+      "unseen": "未看",
+      "seen": "已看"
+    },
+    "health": {
+      "ok": "正常",
+      "paused": "已暂停",
+      "failing": "拉取失败"
+    },
+    "multipleFolders": "多个分类",
+    "folder": "分类",
+    "feed": "订阅源",
+    "search": "搜索",
+    "searchFeeds": "搜索订阅源",
+    "reset": "重置",
+    "clearFilter": "清除筛选",
+    "addFeed": "添加订阅源"
+  },
+  "errors": {
+    "noContentNoLink": "这条没有正文也没有原文链接，收录不了",
+    "writeFailedWithReason": "没改成：{{reason}}",
+    "writeFailed": "没改成，请重试",
+    "itemGone": "这条内容已不在收件箱里",
+    "itemFeedDeleted": "这条内容的订阅源已被删除",
+    "feedGone": "这个订阅源已经不在了",
+    "fetchFailed": "没拉下来",
+    "noPublicFeed": "这个网站没有公开订阅源（RSS/Atom）。可以直接粘贴 feed 地址、rsshub:// 路由或第三方镜像地址",
+    "rssHubFailed": "这个 RSSHub 路由拉不动：{{reason}}"
+  },
+  "addSource": {
+    "saved": "已保存",
+    "rssHubInstance": "RSSHub 实例",
+    "save": "保存",
+    "rssHubHint": "rsshub:// 开头的订阅会通过这个实例拉取。公共实例限流较严，部分路由需要自建实例。",
+    "subscribed": "已订阅《{{title}}》",
+    "subscribeFailed": "订阅失败，请重试",
+    "opmlEmpty": "这份 OPML 里没有订阅源",
+    "imported_other": "已导入 {{count}} 个订阅源",
+    "allSubscribed": "这些订阅源都已经订过了",
+    "importFailedWithReason": "导入失败：{{reason}}",
+    "importFailed": "导入失败",
+    "title": "添加来源",
+    "description": "贴一个网站首页或 feed 地址就行，会自动找到订阅地址。",
+    "pasteLabel": "粘贴地址",
+    "pastePlaceholder": "粘贴网址、feed 地址或 rsshub:// 路由",
+    "pasteAria": "添加订阅源",
+    "adding": "添加中…",
+    "add": "添加",
+    "importOpml": "导入 OPML",
+    "chooseOpml": "选择 OPML 文件",
+    "opmlHint": "从别的阅读器搬家用它，已经订过的会自动跳过。",
+    "advanced": "高级选项"
+  },
+  "undo": "撤销",
+  "collect": {
+    "unsorted": "未归类",
+    "topicQuoted": "「{{title}}」",
+    "multipleTopics": "{{first}} 等多个主题",
+    "savedTagPrefix": "已收录到",
+    "openSource": "打开资料",
+    "collecting": "收录中…",
+    "collect": "收录",
+    "collectToMenu": "收录到…",
+    "collectToUnsorted": "收录到未归类",
+    "default": "默认",
+    "collectToTopic": "收录到主题…",
+    "undoBlocked": "它已经放进主题了，撤销不了；不想要可以到「全部资料」里删除",
+    "undoFailed": "撤销失败，请重试",
+    "partialFailed_other": "有 {{count}} 条没收录成功，请重试",
+    "failed": "收录失败，请重试",
+    "savedToLibrary": "已收录到资料库",
+    "savedToUnsorted": "已收录到「未归类」",
+    "savedTo": "已收录到{{label}}"
+  },
+  "selectAll": "全选",
+  "selectItem": "选择{{title}}",
+  "discover": {
+    "pickFolderSkip": "订阅到哪个分类（已订阅的会跳过）",
+    "pickFolder": "订阅到哪个分类",
+    "subscribeTo": "订阅到…",
+    "unsubscribe": "取消订阅",
+    "subscribe": "订阅",
+    "subscribeAria": "订阅：{{title}}",
+    "unsubscribeAria": "取消订阅：{{title}}",
+    "subscribedPrefix": "已订阅 ·",
+    "tableLabel": "精选订阅源",
+    "columns": {
+      "source": "信源",
+      "category": "分类",
+      "description": "介绍",
+      "subscribe": "订阅"
+    },
+    "tags": {
+      "paywall": {
+        "label": "付费墙",
+        "hint": "全文需要订阅该媒体"
+      },
+      "frequent": {
+        "label": "高频",
+        "hint": "每周超过 50 篇，会占满收件箱"
+      },
+      "wechat": {
+        "label": "公众号",
+        "hint": "经第三方服务转成 RSS，服务停了会失效"
+      },
+      "guarded": {
+        "label": "可能拉不到",
+        "hint": "站点开着人机验证，部分网络下拉取会失败"
+      },
+      "unverified": {
+        "label": "未验证",
+        "hint": "收录时没能连上，现状未确认"
+      }
+    },
+    "filter": {
+      "multipleCategories": "多个分类",
+      "status": {
+        "subscribed": "已订阅",
+        "unsubscribed": "未订阅"
+      },
+      "langLabel": "语言",
+      "lang": {
+        "zh": "中文",
+        "en": "英文"
+      },
+      "hideLabel": "隐藏"
+    },
+    "exported": "已导出订阅清单",
+    "exportFailedWithReason": "导出失败：{{reason}}",
+    "exportFailed": "导出失败",
+    "noMatch": "没有匹配的源，换个词试试。",
+    "resetFilters": "重置筛选",
+    "export": "导出订阅清单",
+    "searchPlaceholder": "搜索名称或介绍"
+  },
+  "bulk": {
+    "label": "批量操作",
+    "clear": "取消选择",
+    "moveTo": "移动到…",
+    "resume": "恢复更新",
+    "pause": "暂停更新",
+    "markSeen": "标记已看",
+    "delete": "删除"
+  },
+  "nav": {
+    "feeds": "订阅",
+    "discover": "发现",
+    "updates": "动态",
+    "overview": "概览"
+  },
+  "reader": {
+    "publishedAt": "{{year}} 年 {{month}} 月 {{day}} 日 {{time}}",
+    "needApiKey": "请先在右上角设置中填写 DeepSeek API Key",
+    "goneEmbedded": "这条已删除，或已不在订阅列表里。",
+    "gone": "这条内容已不在收件箱里。",
+    "closeTab": "关闭标签",
+    "backToFeeds": "返回收件箱",
+    "unknownSource": "未知来源",
+    "minutes": "{{count}} 分钟",
+    "prev": "上一篇",
+    "next": "下一篇",
+    "excerptHint": "摘录后自动收录到未归类",
+    "fetchingContent": "正在获取全文…",
+    "titleOnly": "这个源只给了标题，正文要到原文去看。",
+    "openInBrowser": "在浏览器打开原文"
+  },
+  "manage": {
+    "folderChipAria": "所在分类：{{name}}，点击切换",
+    "retrying": "正在重试…",
+    "retryOk": "重试成功",
+    "retryFailed": "重试失败",
+    "failingHint": "连续几次没拉下来",
+    "retry": "重试拉取",
+    "retryAria": "重试拉取：{{title}}",
+    "retryOkToast": "《{{title}}》重试成功，已拉到最新消息",
+    "retryFailedToast": "《{{title}}》重试失败：{{reason}}",
+    "columns": {
+      "folder": "所在分类",
+      "updated": "最近更新",
+      "actions": "操作"
+    },
+    "onlyThisFeed": "在动态里只看这个源",
+    "hasUnseen": "{{title}}有未看内容",
+    "latestAt": "最近一条发布于 {{date}}",
+    "noItems": "还没有消息"
+  },
+  "rowMenu": {
+    "intervals": {
+      "m15": "15 分钟",
+      "h1": "1 小时",
+      "h6": "6 小时",
+      "d1": "1 天"
+    },
+    "nameAria": "订阅源名称：{{title}}",
+    "more": "更多操作",
+    "moreAria": "更多操作：{{title}}",
+    "interval": "拉取频率",
+    "rename": "重命名"
+  },
+  "stream": {
+    "onlyThisFeed": "只看这个源",
+    "saved": "已收录",
+    "markUnseen": "标记未看"
+  },
+  "picker": {
+    "newName": "分类新名称",
+    "nameTaken": "已有同名分类",
+    "label": "移动到分类",
+    "searchPlaceholder": "搜索或新建分类…",
+    "searchAria": "搜索或新建分类",
+    "rename": "改名",
+    "renameAria": "给分类改名：{{name}}",
+    "create": "新建分类「{{name}}」"
+  },
+  "actions": {
+    "moved": "已移动到「{{name}}」",
+    "createFolderFailedWithReason": "新建分类失败：{{reason}}",
+    "createFolderFailed": "新建分类失败，请重试",
+    "createdAndMoved": "已新建分类「{{name}}」，并把订阅源移了进去",
+    "renameFailedWithReason": "改名失败：{{reason}}",
+    "renameFailed": "改名失败，请重试",
+    "resumed": "已恢复更新",
+    "paused": "已暂停更新，暂停期间不再拉取新消息",
+    "markedSeen": "已标记为已看",
+    "deleted_other": "已删除 {{count}} 条，不会再出现在订阅里",
+    "unsubscribedOne": "已取消订阅《{{title}}》",
+    "unsubscribedMany_other": "已取消订阅 {{count}} 个订阅源",
+    "followedMany_other": "已订阅 {{count}} 个源，放在「{{name}}」",
+    "followedOne": "已订阅《{{title}}》，放在「{{name}}」",
+    "followFailedWithReason": "订阅失败：{{reason}}",
+    "followFailed": "订阅失败"
+  },
+  "views": {
+    "label": "订阅视图",
+    "digest": "动态",
+    "stream": "条目",
+    "manage": "管理订阅"
+  },
+  "page": {
+    "backToTop": "返回顶部",
+    "exitFocus": "退出整屏阅读",
+    "exitFocusTitle": "退出整屏阅读（Esc）",
+    "escToExit": "Esc 退出",
+    "schedule": "定时生成",
+    "refresh": "刷新",
+    "needWikiRoot": "信息速递存在 wiki 目录里，先在工作台选好目录。",
+    "noItems": "这里还没有消息",
+    "noMatchingItems": "没有符合条件的消息",
+    "noFeeds": "这里还没有订阅源",
+    "noMatchingFeeds": "没有符合条件的订阅源",
+    "noFeedsYet": "还没有订阅源。",
+    "discoverMore": "发现更多源",
+    "searchItems": "搜索标题、摘要或订阅源…",
+    "markAllSeen": "当前全部已看"
+  },
+  "exportFileName": "闻记订阅源.opml"
+}

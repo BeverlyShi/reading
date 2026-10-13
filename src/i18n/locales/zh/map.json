@@ -1,0 +1,129 @@
+{
+  "categories": {
+    "book": "原文",
+    "summary": "总结",
+    "concept": "概念",
+    "entity": "实体",
+    "excerpt": "摘录",
+    "question": "主题"
+  },
+  "listing": {
+    "currentPage": "本页",
+    "citedHere": "本篇引用 · {{type}}",
+    "otherGroup": "其他"
+  },
+  "legend": {
+    "label": "图例",
+    "book": "原文",
+    "summaryExcerpt": "总结 · 摘录",
+    "conceptEntity": "概念 · 实体"
+  },
+  "node": {
+    "label": "{{type}}：{{title}}",
+    "labelUnavailable": "{{type}}：{{title}}，原书不可用",
+    "bookGone": "原书已不可用"
+  },
+  "knowledgeMap": {
+    "backToPage": "回到本页",
+    "showAll": "显示全部",
+    "thisDoc": "本篇",
+    "unsorted": "未归类",
+    "breadcrumbLabel": "地图位置",
+    "title": "知识库地图",
+    "localGraph": "局部关系图",
+    "expand": "放大知识库地图",
+    "close": "关闭知识库地图",
+    "searchLabel": "搜索页面或原文",
+    "searchPlaceholder": "搜索页面或原文…",
+    "noMatches": "没有匹配的页面或原文",
+    "typeFilter": "类型:",
+    "all": "全部",
+    "some": "部分",
+    "showAllTypes": "全部显示",
+    "topicFilter": "主题:",
+    "retry": "重试",
+    "outputEmpty": "引用第一个知识页后，这里会显示它与本篇的关系图。",
+    "outputEmptyHint": "可以链接页面，或把带出处的原文片段粘贴进正文。",
+    "browseWiki": "浏览知识库",
+    "canvasLabel": "知识库关系地图画布",
+    "topicLabel": "主题：{{title}}",
+    "loading": "正在读取知识库…",
+    "computing": "正在计算地图位置…",
+    "emptyWiki": "知识库中还没有页面",
+    "emptyFilter": "当前类型筛选下没有结果",
+    "clearFilters": "清除筛选",
+    "zoomOut": "缩小",
+    "zoomIn": "放大",
+    "locate": "定位到：{{title}}",
+    "nodeDetails": "节点详情",
+    "cited": "本篇已引用",
+    "notCited": "本篇未引用",
+    "citedQuote": "已引用原文片段",
+    "bookUnavailable": "原书不可用，已不在全部资料中",
+    "open": "打开",
+    "viewRelations": "查看关系",
+    "cite": "引用进正文"
+  },
+  "close": "关闭",
+  "drawer": {
+    "title": "地图",
+    "expand": "在全库地图中查看",
+    "close": "关闭地图",
+    "back": "返回",
+    "movePlaceholderCreate": "移到哪个主题，或输入新主题名…",
+    "movePlaceholder": "移到哪个主题…",
+    "searchTopics": "搜索主题",
+    "createTopic": "新建主题「{{title}}」",
+    "noTopics": "没有匹配的主题",
+    "actionsFor": "操作：{{title}}",
+    "more": "更多",
+    "moveToOther": "移到其他主题…",
+    "delete": "删除",
+    "source": "资料：{{title}}",
+    "sourceActions": "资料操作：{{title}}",
+    "openSource": "打开原文",
+    "readFullScreen": "整屏阅读",
+    "newConcept": "新建概念…",
+    "newEntity": "新建实体…",
+    "removeFromTopic": "移出本主题",
+    "addToTopic": "加入本主题",
+    "cited": "被引用",
+    "openTopic": "打开主题：{{title}}",
+    "thisTopicCaption": "本主题 · {{title}}",
+    "thisTopic": "本主题",
+    "addSources": "添加资料",
+    "import": "导入",
+    "newSummary": "新建总结",
+    "emptyTopic": "还没有内容",
+    "currentTopic": "当前主题",
+    "detachToUnsorted": "移出主题，回到未归类"
+  },
+  "layout": {
+    "readFailed": "地图位置读取失败，请重试；原位置不会被覆盖。",
+    "saveFailed": "位置未保存，请重试。",
+    "computeFailed": "地图布局计算失败，请重试。"
+  },
+  "relationMap": {
+    "missingBookTitle": "原书已不可用（{{id}}）",
+    "missingBookSummary": "这本书已不在书库中，仍保留来源关系。",
+    "booksFailed": "原书信息读取失败，请重新打开地图重试",
+    "partialRead": "部分知识页读取失败，地图暂不完整，已保留原位置"
+  },
+  "storage": {
+    "invalidLayout": "地图位置数据格式错误",
+    "invalidGroups": "地图归属数据格式错误"
+  },
+  "edges": {
+    "parent": "「{{source}}」是「{{target}}」的父级",
+    "related": "「{{source}}」将「{{target}}」标记为相关",
+    "depends": "「{{source}}」依赖「{{target}}」",
+    "conflict": "「{{source}}」将「{{target}}」标记为冲突",
+    "link": "「{{source}}」在正文中链接「{{target}}」",
+    "topicIncludes": "「{{source}}」主题收录了「{{target}}」",
+    "sourceBook": "「{{source}}」的原文书籍是「{{target}}」",
+    "separator": "；"
+  },
+  "index": {
+    "readFailed": "知识库读取失败，已保留上次内容与地图位置"
+  }
+}

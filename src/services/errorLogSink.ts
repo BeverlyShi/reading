@@ -80,7 +80,7 @@ async function ensureSessionFile(): Promise<string> {
       await mkdir(logDir, { baseDir: BaseDirectory.AppData, recursive: true });
     } catch (e) {
       // 目录可能已存在，忽略错误
-      console.warn(`[errorLogSink] mkdir 失败（可能已存在）:`, e);
+      console.warn(`[errorLogSink] mkdir failed (may already exist):`, e);
     }
 
     // 写入用相对路径（配 baseDir: AppData）；展示用真实绝对路径
@@ -89,7 +89,7 @@ async function ensureSessionFile(): Promise<string> {
 
     // 打印真实绝对路径到控制台（方便用户找文件）
     if (!isInSinkOperation && originalConsoleError) {
-      originalConsoleError(`[errorLogSink] 错误日志已启用，日志落盘至：\n  ${absPath}\n`);
+      originalConsoleError(`[errorLogSink] Error log enabled, writing to:\n  ${absPath}\n`);
     }
 
     // 挂到 window，方便用户复制
@@ -100,7 +100,7 @@ async function ensureSessionFile(): Promise<string> {
     return currentSessionFile;
   } catch (e) {
     if (!isInSinkOperation && originalConsoleError) {
-      originalConsoleError('[errorLogSink] 初始化失败，sink 禁用:', e);
+      originalConsoleError('[errorLogSink] Init failed; sink disabled:', e);
     }
     // 失败后禁用 sink
     if (typeof window !== 'undefined') {
@@ -230,7 +230,7 @@ export function installGlobalErrorHandlers(): void {
             const target = (event.target as HTMLElement & { src?: string; href?: string });
             void logError({
               kind: 'resource',
-              message: '资源加载失败',
+              message: 'Resource failed to load',
               target: target?.src || target?.href || undefined,
             });
           }

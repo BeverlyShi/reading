@@ -24,12 +24,18 @@ import { normalizeHref } from '@/utils/hrefUtils';
 import { chapterRef, parseRef } from '@reading/core/refs';
 import type { NormalizedSearchResult } from './types';
 import { bookResultRef } from './resultRef';
+import {
+  bootstrapGuidanceText, chapterHeaderLine as formatChapterHeaderLine, DEGRADED_GUIDANCE_SUFFIX,
+  exactChapterContextText, sectionContextText, SKELETON_GUIDANCE, tocBlock,
+} from '../prompts/coverageBooks';
 
+// i18n-exception: 识别目录里中文标题的匹配规则
 const INTRO_PATTERN = /^(?:(?:introduction|intro|preface|foreword)\b|序(?:言)?|前言|引言|导言)/i;
+// i18n-exception: 识别目录里中文标题的匹配规则
 const PRIMARY_INTRO_PATTERN = /^(?:(?:introduction|intro)\b|引言|导言)/i;
-const NON_CONTENT_PATTERN =
+const NON_CONTENT_PATTERN = // i18n-exception: 识别目录里中文标题的匹配规则
   /^(?:(?:cover|title page|contents|table of contents|praise|appendix|bibliography|references|acknowledg(?:e)?ments?|copyright|index)\b|封面|扉页|目录|版权|致谢|索引|参考文献)/i;
-const NUMBERED_CHAPTER_PATTERN =
+const NUMBERED_CHAPTER_PATTERN = // i18n-exception: 识别目录里中文标题的匹配规则
   /^\s*(?:(?:chapter\s+)?\d+(?:\s*[:.\-–—]|\s|$)|第\s*[零一二两三四五六七八九十百\d]+\s*章)/i;
 export const COVERAGE_MAX_CHARS = 12_000;
 
@@ -108,7 +114,7 @@ export function hrefMatches(left: string, right: string): boolean {
 
 function tocText(structure: BookStructure): string {
   const lines = flattenToc(structure.toc).map(item => `- ${item.label} (${item.href})`);
-  return lines.length > 0 ? `目录：\n${lines.join('\n')}` : '目录：未提供';
+  return tocBlock(lines);
 }
 
 function selectedChapters(structure: BookStructure): BookStructure['chapters'] {
@@ -135,10 +141,7 @@ function bootstrapGuidance(structure: BookStructure, chapters: BookStructure['ch
     const item = flattenToc(structure.toc).find(entry => hrefMatches(entry.href, chapter.href));
     return item ? INTRO_PATTERN.test(item.label.trim()) : false;
   });
-  const provided = selectedIsIntro ? 'Introduction（或前言/序言）正文' : '首个正文章节样本';
-  return `已提供目录和${provided}。概述请聚焦核心问题、主要结构与核心框架；`
-    + '材料足够时直接 submit_answer，只针对明确缺口继续检索，'
-    + '不要默认补充作者履历或逐章、逐周细节。';
+  return bootstrapGuidanceText(selectedIsIntro);
 }
 
 /** 正文章节：沿用 NON_CONTENT_PATTERN 过滤掉封面/目录/版权/致谢/索引/参考文献等非正文条目。 */
@@ -179,20 +182,13 @@ export function skeletonInformative(chapters: Array<{ title: string | null }>): 
  * 明确提示"骨架只含结构信息，不得仅凭标题作答"，逼模型为实质内容主动发起语义检索。
  */
 function skeletonGuidance(): string {
-  return '已按目录顺序提供全书骨架：完整目录 + 每个正文章节的标题，不含正文内容。'
-    + '作答请按书的大板块（part/section/阶段性主题）分组归纳，不要逐章各写一句；'
-    + '每个板块写 2-4 句概括，合并引用该板块内代表性章节条目，一句可并列多个 [[cite:src_N]]；'
-    + '引用哪章的条目就只支撑该章相关的陈述，勿张冠李戴；'
-    + '骨架仅覆盖全书结构，不得仅凭章节标题作答——板块实质内容须先补充定向语义检索取得正文'
-    + '证据，至多 1-2 轮并发检索（预算仅 4 次），然后必须 submit_answer，不得反复串行试探；'
-    + '结尾允许少量综合句，但须明确标注为"综合概括"；'
-    + '引用章节时使用章节标题原文中的编号/名称，不要自行为章节重新编号。';
+  return SKELETON_GUIDANCE;
 }
 
 /** 目录信息量不达标时，在现状引言/首章样本指引之后追加降级说明。 */
 function degradedGuidance(structure: BookStructure, chapters: BookStructure['chapters']): string {
   return `${bootstrapGuidance(structure, chapters)}`
-    + '目录标题信息量低，已提供样本章；请以定向语义检索补齐主要板块后再作答。';
+    + DEGRADED_GUIDANCE_SUFFIX;
 }
 
 /**
@@ -222,7 +218,7 @@ function chapterSkeletonEntry(
   // book 分支取值来源）与晋升后随 Evidence.sourceFacts 一并送到终端审查器的材料里都看不到
   // 章节标题，容易被判 citation_mismatch。加一行章节头不影响逐字验真：verifyQuote 是子串
   // 判定，原有落在首段正文里的引文依旧是新 text 的子串。
-  const chapterHeaderLine = `【章节：${title}】`;
+  const chapterHeaderLine = formatChapterHeaderLine(title);
   const evidenceText = excerptSource ? `${chapterHeaderLine}\n${excerptSource}` : chapterHeaderLine;
   return {
     resultRef: bookResultRef(structure.bookId, firstParagraph?.id ?? `${chapter.id}-skeleton`),
@@ -386,9 +382,7 @@ async function searchCoverageSection(
   ));
 
   const memberLines = members.map(({ chapter }) => `- ${chapter.title?.trim() || chapter.href}`).join('\n');
-  const contextText = `${tocText(structure)}\n\n本部分包含以下章节：\n${memberLines}\n\n`
-    + '注意：以上章节列表为目录解析得出的真实范围；若用户问题中提及的章节范围与此不符，'
-    + '以此结构为准，并在回答中指出差异。';
+  const contextText = sectionContextText(tocText(structure), memberLines);
 
   return { results, contextText };
 }
@@ -429,7 +423,7 @@ export async function searchCoverageBooks(
         complete ? 'chapter_fully_read' : 'structural_sample',
         chapterRef(structure.bookId, chapter.href),
       )),
-      contextText: `${tocText(structure)}\n\n精确章节：${input.targetRef}`,
+      contextText: exactChapterContextText(tocText(structure), input.targetRef),
     };
   }
 

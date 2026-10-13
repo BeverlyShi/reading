@@ -78,7 +78,7 @@ export function exportOpml(feeds: ExportFeed[], folders: Array<Pick<FeedFolder, 
   // 一条源都没有时 feedsmith 拒绝生成（它认为空文档不是合法 OPML），但「一个源都还没加就点导出」
   // 是用户按得到的按钮，不该抛错——手写一份空壳，与它的输出同形。
   if (!feeds.length) {
-    return '<?xml version="1.0" encoding="utf-8"?>\n<opml version="2.0">\n  <head>\n    <title>闻记订阅源</title>\n  </head>\n  <body/>\n</opml>\n';
+    return '<?xml version="1.0" encoding="utf-8"?>\n<opml version="2.0">\n  <head>\n    <title>闻记订阅源</title>\n  </head>\n  <body/>\n</opml>\n'; // i18n-exception: 导出 OPML 文件里的标题，写进文件的数据
   }
 
   const folderIds = new Set(folders.map(folder => folder.id));
@@ -91,7 +91,7 @@ export function exportOpml(feeds: ExportFeed[], folders: Array<Pick<FeedFolder, 
   const loose = feeds.filter(feed => !feed.folderId || !folderIds.has(feed.folderId));
 
   return generateOpml({
-    head: { title: '闻记订阅源', dateCreated: new Date() },
+    head: { title: '闻记订阅源', dateCreated: new Date() }, // i18n-exception: 导出 OPML 文件里的标题，写进文件的数据
     body: {
       outlines: [...grouped, ...loose.map(toOutline)],
     },

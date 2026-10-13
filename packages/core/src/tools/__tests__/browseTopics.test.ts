@@ -515,6 +515,61 @@ describe('browse_topics · 定档与互斥', () => {
   });
 });
 
+describe('browse_topics · 英文界面', () => {
+  const en = (patch: Record<string, unknown> = {}) => appDeps({ uiLanguage: async () => 'en', ...patch });
+  const offlineEn = deps({
+    uiLanguage: async () => 'en',
+    listBooks: async () => books,
+    listTopics: async () => topics,
+    getBookRawText: async id => rawText[id] ?? '',
+  });
+
+  it('总览与详情：提示、原文一行概览、类型、也见于说英文；status 显示英文说法（与 manage_topics 一致，入参中英都认）', async () => {
+    const overview = await browseTopics({ status: 'in progress' }, en()) as { groups: Group[]; note: string };
+    expect(overview.groups.map(group => group.status)).toEqual(['In progress']);
+    expect(overview.note).toMatch(/^To see what is in a topic/);
+
+    const detail = await browseTopics({ topic: 'Harness' }, en()) as Detail & { topic_pages: { note: string } };
+    expect(detail.status).toBe('In progress');
+    expect(detail.sources[0]).toMatchObject({ type: 'Web page', pages: 'Summary ✓ · Concepts 2 · Entities 1 · Excerpts 1' });
+    expect(detail.sources[2]).toMatchObject({ type: 'Audio/video', status: 'Transcribing' });
+    expect(JSON.stringify(detail.sources[0])).toContain('Also in \\"Building effective agents\\"');
+    expect(detail.topic_pages.note).toMatch(/^A topic has no body of its own/);
+  });
+
+  it('未归类：入参认 Unsorted，出参也叫 Unsorted', async () => {
+    const result = await browseTopics({ topic: 'unsorted' }, en()) as { topic: string; note: string };
+    expect(result.topic).toBe('Unsorted');
+    expect(result.note).toMatch(/not sorted into a topic yet/);
+    const read = await browseTopics({ book: '没人管的那篇' }, en()) as { topic: string };
+    expect(read.topic).toBe('Unsorted');
+  });
+
+  it('kind 认英文说法；零命中、query 太短、kind 写错、主题不命中都说英文', async () => {
+    const concept = await browseTopics({ query: '提示词', kind: 'Concept' }, en()) as { kind: string; groups: Array<{ kind: string }> };
+    expect(concept.kind).toBe('概念');
+    const none = await browseTopics({ query: '量子纠缠' }, en()) as { note: string };
+    expect(none.note).toMatch(/^Nothing found for "量子纠缠"/);
+    await expect(browseTopics({ query: 'a' }, en())).rejects.toThrow(/is too short/);
+    await expect(browseTopics({ query: 'agent', kind: 'video' }, en())).rejects.toThrow(/^Unrecognized kind "video"/);
+    await expect(browseTopics({ topic: 'Quantum' }, en())).rejects.toThrow(/^No topic named "Quantum"/);
+  });
+
+  it('app 没开：data_note 与读页面的报错是英文', async () => {
+    const overview = await browseTopics({}, offlineEn) as { data_note: string; groups: Group[] };
+    expect(overview.data_note).toMatch(/^The Reading app is not running.*old grouping table.*unavailable this time\.$/);
+    expect(overview.groups[0].status).toBe('Status unavailable');
+    await expect(browseTopics({ page: '工具即提示词' }, offlineEn)).rejects.toThrow(/^The Reading app is not running/);
+  });
+
+  it('读页面：提示与互斥忽略说英文，主题文件被拒说英文', async () => {
+    const page = await browseTopics({ page: '工具即提示词', topic: 'Harness' }, en()) as { note: string; ignored: string };
+    expect(page.note).toMatch(/^Concise mode strips the block ids/);
+    expect(page.ignored).toMatch(/^Only one mode runs per call: this call used page and ignored topic\./);
+    await expect(browseTopics({ page: 'questions/投资.md' }, en())).rejects.toThrow(/is a topic, and topics have no body/);
+  });
+});
+
 describe('browse_topics · page 重名（三件工具共用的规则）', () => {
   const twinPages = [
     ...pages,

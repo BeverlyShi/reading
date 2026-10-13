@@ -29,6 +29,7 @@
 import type { ReactNode } from 'react';
 import { Check, ChevronLeft, ChevronRight, Plus, X } from 'lucide-react';
 import { toast } from 'sonner';
+import { useTranslation } from 'react-i18next';
 import { pageTitleFromRel } from '@/services/wiki/refClipboard';
 import { formatMonthDayFromMs } from '@/services/wiki/pageView';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
@@ -100,6 +101,7 @@ export function TabStrip({
   /** 给了就在标签末尾出「+」菜单 */
   addMenu?: TabAddMenu;
 }) {
+  const { t } = useTranslation('page');
   const active = pane.tabs.find(tab => tab.id === pane.activeId);
   const from = drag && drag.paneId === pane.id ? pane.tabs.findIndex(tab => tab.id === drag.tabId) : -1;
   // 落点：拖到本栏标签条上才有，且要按钉住区夹一次——让位得停在松手后真正落的那一格
@@ -122,10 +124,10 @@ export function TabStrip({
     <div data-tab-strip={pane.id} data-tauri-drag-region="deep" className="h-9 shrink-0 flex items-end gap-0.5 pl-3 pr-1.5 bg-muted">
       {onBack && onForward && (
         <div className="self-center shrink-0 flex items-center gap-0.5 mr-1">
-          <NavButton label="后退" disabled={!active || active.cursor === 0} onClick={onBack}>
+          <NavButton label={t('tabs.back')} disabled={!active || active.cursor === 0} onClick={onBack}>
             <ChevronLeft className="size-3" />
           </NavButton>
-          <NavButton label="前进" disabled={!active || active.cursor >= active.history.length - 1} onClick={onForward}>
+          <NavButton label={t('tabs.forward')} disabled={!active || active.cursor >= active.history.length - 1} onClick={onForward}>
             <ChevronRight className="size-3" />
           </NavButton>
           <span aria-hidden className="shrink-0 w-px h-[18px] ml-1 bg-border" />
@@ -133,7 +135,7 @@ export function TabStrip({
       )}
       <div
         role="tablist"
-        aria-label="页面标签"
+        aria-label={t('tabs.label')}
         className="min-w-0 shrink flex items-end gap-0.5 overflow-hidden"
       >
         {pane.tabs.map((tab, i) => {
@@ -170,7 +172,7 @@ export function TabStrip({
       {addMenu && <AddMenu menu={addMenu} />}
       <span aria-hidden className="flex-1" />
       {onClosePane && (
-        <NavButton label="关闭此栏" onClick={onClosePane}>
+        <NavButton label={t('tabs.closePane')} onClick={onClosePane}>
           <X className="size-3" />
         </NavButton>
       )}
@@ -180,11 +182,12 @@ export function TabStrip({
 
 /** 标签末尾的「+」：第一项新建总结，下面列本主题的全部总结 */
 function AddMenu({ menu }: { menu: TabAddMenu }) {
+  const { t } = useTranslation('page');
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        aria-label="新建或打开总结"
-        title="新建或打开总结"
+        aria-label={t('tabs.addSummary')}
+        title={t('tabs.addSummary')}
         className="mb-[3px] ml-0.5 flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-expanded:text-foreground"
       >
         <Plus aria-hidden="true" className="size-3" />
@@ -192,13 +195,13 @@ function AddMenu({ menu }: { menu: TabAddMenu }) {
       <DropdownMenuContent align="start" className="w-auto min-w-[240px] max-w-[360px]">
         <DropdownMenuItem className={MENU_ITEM} onClick={menu.onNew}>
           <Plus aria-hidden="true" className="size-3" />
-          <span className="flex-1">新建总结</span>
+          <span className="flex-1">{t('tabs.newSummary')}</span>
         </DropdownMenuItem>
         {menu.outputs.length > 0 && (
           <>
             <DropdownMenuSeparator />
             <DropdownMenuGroup>
-              <DropdownMenuLabel className="px-2 pt-1.5 pb-0.5 text-[11px] font-normal">本主题的总结</DropdownMenuLabel>
+              <DropdownMenuLabel className="px-2 pt-1.5 pb-0.5 text-[11px] font-normal">{t('tabs.topicSummaries')}</DropdownMenuLabel>
               {menu.outputs.map(output => {
                 const updated = formatMonthDayFromMs(output.mtimeMs);
                 const open = menu.openRels.has(output.rel);
@@ -253,6 +256,7 @@ function Tab({
   onOpenPage: () => void;
   onDragStart: (e: React.PointerEvent) => void;
 }) {
+  const { t } = useTranslation('page');
   const page = index.byRel.get(tab.rel);
   const label = labelOf?.(tab) ?? null;
   const title = label?.title ?? (tab.main ? mainTitle : page?.title ?? tab.rel);
@@ -261,9 +265,9 @@ function Tab({
   async function copyLink() {
     try {
       await navigator.clipboard.writeText(`[[${page?.title ?? pageTitleFromRel(tab.rel)}]]`);
-      toast.success('已复制');
+      toast.success(t('tabs.copied'));
     } catch {
-      toast.error('复制失败');
+      toast.error(t('tabs.copyFailed'));
     }
   }
 
@@ -302,8 +306,8 @@ function Tab({
         {tab.main && mainSlot ? mainSlot : <span className={cn('flex-1 min-w-0 truncate', active && 'font-semibold')}>{title}</span>}
         {!tab.main && !tab.pinned && (
           <button
-            aria-label={`关闭 ${title}`}
-            title="关闭"
+            aria-label={t('tabs.closeNamed', { title })}
+            title={t('tabs.close')}
             onMouseDown={e => e.stopPropagation()}
             onPointerDown={e => e.stopPropagation()}
             onClick={e => { e.stopPropagation(); onClose(); }}
@@ -319,17 +323,17 @@ function Tab({
         )}
       </ContextMenuTrigger>
       <ContextMenuContent>
-        <ContextMenuItem disabled={!!tab.main} onClick={onClose}>关闭</ContextMenuItem>
-        <ContextMenuItem disabled={pane.tabs.length < 2} onClick={onCloseOthers}>关闭其他</ContextMenuItem>
-        <ContextMenuItem disabled={!hasRight} onClick={onCloseRight}>关闭右侧标签</ContextMenuItem>
+        <ContextMenuItem disabled={!!tab.main} onClick={onClose}>{t('tabs.close')}</ContextMenuItem>
+        <ContextMenuItem disabled={pane.tabs.length < 2} onClick={onCloseOthers}>{t('tabs.closeOthers')}</ContextMenuItem>
+        <ContextMenuItem disabled={!hasRight} onClick={onCloseRight}>{t('tabs.closeRight')}</ContextMenuItem>
         <ContextMenuSeparator />
-        <ContextMenuItem disabled={!!tab.main} onClick={onTogglePin}>{tab.pinned ? '取消钉住' : '钉住'}</ContextMenuItem>
-        <ContextMenuItem disabled={!!tab.main} onClick={onSplit}>{split ? '移到另一栏' : '在右侧分屏打开'}</ContextMenuItem>
+        <ContextMenuItem disabled={!!tab.main} onClick={onTogglePin}>{tab.pinned ? t('tabs.unpin') : t('tabs.pin')}</ContextMenuItem>
+        <ContextMenuItem disabled={!!tab.main} onClick={onSplit}>{split ? t('tabs.moveToOtherPane') : t('tabs.openSplit')}</ContextMenuItem>
         {pageActions && (
           <>
             <ContextMenuSeparator />
-            <ContextMenuItem disabled={!!tab.main} onClick={onOpenPage}>在本页打开</ContextMenuItem>
-            <ContextMenuItem onClick={() => void copyLink()}>复制页面链接</ContextMenuItem>
+            <ContextMenuItem disabled={!!tab.main} onClick={onOpenPage}>{t('tabs.openHere')}</ContextMenuItem>
+            <ContextMenuItem onClick={() => void copyLink()}>{t('tabs.copyLink')}</ContextMenuItem>
           </>
         )}
       </ContextMenuContent>

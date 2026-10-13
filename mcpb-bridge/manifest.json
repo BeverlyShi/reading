@@ -1,15 +1,15 @@
 {
   "manifest_version": "0.3",
   "name": "reading-sby-mcp",
-  "display_name": "Reading 书库",
+  "display_name": "ReadingWiki",
   "version": "0.3.0",
-  "description": "让 Claude 用上本机 Reading app 的订阅、主题知识库与关系地图：查更新、逛主题、读正文，也能关注订阅源、把内容收进主题、写主题总结",
-  "long_description": "这是一座薄桥：Claude 的工具调用经由它转发给本机运行的 Reading app（127.0.0.1，只走回环地址），由 app 执行后把结果原样带回。共六件工具，按 app 的标签页切分。只读三件：check_feeds 看订阅里有什么更新、读某一篇；browse_topics 逛主题、搜关键词、读资料与页面正文；get_relation_map 看整库或某个内容周围的关系网。会写入你的数据三件：manage_feeds 关注 / 取消关注订阅源；manage_topics 新建改名删主题、把链接与条目收进主题；edit_page 新建与改写页面正文。删除类动作 Claude 会先跟你确认。使用前请保持 Reading app 处于运行状态，并在扩展配置里填入 app「设置 → API 设置」里的插件 token。",
+  "description": "Lets Claude use your local ReadingWiki app's feeds, topic wiki and knowledge map: check updates, browse topics and read full text, and also follow feeds, write the daily briefing, add content to topics and write topic summaries",
+  "long_description": "This is a thin bridge: Claude's tool calls are forwarded to the ReadingWiki app running on this computer (127.0.0.1, loopback only), which runs them and sends the results back unchanged. Seven tools in total, split along the app's tabs. Three are read-only: check_feeds shows what's new in your feeds, reads a single item, or gathers the material for the daily briefing; browse_topics browses topics, searches keywords and reads the full text of sources and pages; get_relation_map shows the relationship map of the whole wiki or around one item. Four write to your data: manage_feeds follows / unfollows feeds; write_feed_digest writes the daily briefing; manage_topics creates, renames and deletes topics and adds links and items to topics; edit_page creates and edits page content. Claude asks you to confirm before anything is deleted. Keep the ReadingWiki app running while you use it, and paste the plugin token from the app's \"Settings → API settings\" into the extension config.",
   "author": {
     "name": "lime"
   },
   "license": "MIT",
-  "keywords": ["reading", "书库", "笔记", "检索"],
+  "keywords": ["reading", "readingwiki", "wiki", "notes", "feeds", "search"],
   "server": {
     "type": "node",
     "entry_point": "server.js",
@@ -23,12 +23,13 @@
     }
   },
   "tools": [
-    { "name": "check_feeds", "description": "订阅里有什么更新：哪些源有未看、某段时间的条目清单、读单篇全文" },
-    { "name": "manage_feeds", "description": "管订阅源：看内置目录、看已关注、关注、取消关注（会写入数据）" },
-    { "name": "browse_topics", "description": "逛主题：总览、主题详情、关键词搜索、读资料或页面的正文" },
-    { "name": "manage_topics", "description": "管主题：新建、改名、改状态、删除，以及把链接与条目收进主题（会写入数据）" },
-    { "name": "edit_page", "description": "写页面：新建、精确替换、追加、整页重写、改页头、删除（会写入数据）" },
-    { "name": "get_relation_map", "description": "看关系网：整库概览，或以某一页 / 某份资料为中心取邻域" }
+    { "name": "check_feeds", "description": "What's new in your feeds: which feeds have unseen items, item lists for a time range, a single item's full text, and the daily briefing material" },
+    { "name": "manage_feeds", "description": "Manage feeds: browse the built-in directory, list followed feeds, follow, unfollow (writes data)" },
+    { "name": "write_feed_digest", "description": "Write today's briefing into ReadingWiki, viewed under Feeds › Updates (writes data)" },
+    { "name": "browse_topics", "description": "Browse topics: overview, topic details, keyword search, read the full text of a source or page" },
+    { "name": "manage_topics", "description": "Manage topics: create, rename, change status, delete, and add links and items to topics (writes data)" },
+    { "name": "edit_page", "description": "Write pages: create, exact replace, append, rewrite the whole page, edit frontmatter, delete (writes data)" },
+    { "name": "get_relation_map", "description": "See the relationship map: an overview of the whole wiki, or the neighborhood around one page / source" }
   ],
   "compatibility": {
     "platforms": ["darwin", "win32"],
@@ -39,15 +40,15 @@
   "user_config": {
     "token": {
       "type": "string",
-      "title": "Reading 插件 token",
-      "description": "在 Reading app 的「设置 → API 设置」里复制插件 token 粘贴到这里（与浏览器插件用的是同一个）",
+      "title": "ReadingWiki plugin token",
+      "description": "Copy the plugin token from \"Settings → API settings\" in the ReadingWiki app and paste it here (the same one the browser extension uses)",
       "sensitive": true,
       "required": true
     },
     "port": {
       "type": "number",
-      "title": "端口（可选）",
-      "description": "留空即自动探测 17872-17876。只有你确知 app 监听在别的端口时才填",
+      "title": "Port (optional)",
+      "description": "Leave empty to auto-detect 17872-17876. Only fill this in if you know the app listens on a different port",
       "required": false,
       "min": 1,
       "max": 65535

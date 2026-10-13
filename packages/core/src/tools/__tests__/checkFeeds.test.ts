@@ -168,6 +168,26 @@ describe('check_feeds · 第 2 档（feed / period / query）', () => {
     expect(listFeedItems.mock.calls[1][0]).toMatchObject({ feedIds: [] });
   });
 
+  it('英文界面：category 认 Uncategorized，出参的分类、状态、period、提示都是英文', async () => {
+    const listFeedItems = vi.fn().mockResolvedValue(items);
+    const en = (patch = {}) => listing({ uiLanguage: async () => 'en', listFeedItems, ...patch });
+    const result = await checkFeeds({ category: 'uncategorized', period: 'week' }, en()) as {
+      filter: Record<string, unknown>; items: Array<Record<string, unknown>>; note: string; data_note: string;
+    };
+    expect(listFeedItems.mock.calls[0][0]).toMatchObject({ feedIds: ['f3'] });
+    expect(result.filter).toMatchObject({ category: 'Uncategorized', period: 'Last 7 days' });
+    expect(result.items[0]).toMatchObject({ category: 'AI科技', status: 'Unseen' });
+    expect(result.items[1].status).toBe('Saved · Harness');
+    expect(result.note).toMatch(/^Listing does not change status/);
+    expect(result.data_note).toMatch(/not running/);
+
+    await expect(checkFeeds({ category: 'AI 科技' }, en()))
+      .rejects.toThrow(/No category named "AI 科技"\. Similar names: AI科技\. Existing categories: 投资, AI科技, 空分类, Uncategorized\./);
+    await expect(checkFeeds({ period: 'last week' }, en())).rejects.toThrow(/^Unrecognized period "last week"/);
+    await expect(checkFeeds({ feed: 'Latent', status: 'nope' }, en()))
+      .rejects.toThrow(/^Unrecognized status "nope"\. Accepted values: unseen \(default\)/);
+  });
+
   it('category 不命中 → 给相近的分类名与现有分类', async () => {
     await expect(checkFeeds({ category: 'AI 科技' }, listing()))
       .rejects.toThrow(/没有叫「AI 科技」的分类，相近的有：AI科技[\s\S]*现有分类：投资、AI科技、空分类、未分类/);
@@ -285,6 +305,20 @@ describe('check_feeds · 第 3 档（item）', () => {
     expect(result.text).toBe('第一段\n\n第二段');
     expect(setFeedItemStatus).toHaveBeenCalledWith('cccc3333-3', 'seen');
     expect(result.status_note).toContain('已标为已看');
+  });
+
+  it('英文界面：状态、标已看、只有摘要的说明、翻页与找不到条目的报错都是英文', async () => {
+    const en = (patch = {}) => reading({ uiLanguage: async () => 'en', setFeedItemStatus: vi.fn(), ...patch });
+    const read = await checkFeeds({ item: 'cccc3333', max_chars: 3 }, en()) as Record<string, string>;
+    expect(read).toMatchObject({ status: 'Unseen', status_note: 'This item has been marked as seen.' });
+    expect(read.note).toMatch(/^Not finished yet; pass next_offset=3/);
+
+    const bare = { ...article, contentHtml: undefined };
+    const summaryOnly = await checkFeeds({ item: 'cccc3333' }, en({ findFeedItemsByIdPrefix: async () => [bare] })) as Record<string, string>;
+    expect(summaryOnly.content_note).toMatch(/^The app is not running, so the full text was not fetched/);
+
+    await expect(checkFeeds({ item: 'zzzz' }, en({ findFeedItemsByIdPrefix: async () => [] })))
+      .rejects.toThrow(/^No item has the short ID "zzzz"/);
   });
 
   it('mark_seen: false 只读不改状态（写速递时细看一篇）', async () => {
@@ -499,6 +533,32 @@ describe('check_feeds · 第 4 档（digest）', () => {
   it('与其它参数互斥：传了的注明忽略', async () => {
     const result = await checkFeeds({ digest: true, feed: 'Latent', item: 'aaaa' }, material()) as Material;
     expect(result.note).toMatch(/忽略了：feed、item/);
+  });
+
+  it('英文界面：rules、note 与兜底文字都是英文，空窗口句是英文那句', async () => {
+    const result = await checkFeeds({ digest: true }, material({
+      uiLanguage: async () => 'en',
+      listDigests: async () => [],
+      readTopicIntro: async () => null,
+      latestFeedItemFetchedAt: async () => latest - 20 * HOUR,
+    })) as Material;
+    expect(result.rules).toHaveLength(10);
+    expect(result.rules.join('\n')).not.toMatch(/[\u4e00-\u9fff]/);
+    expect(result.rules.join('\n')).toMatch(/"Worth a look" and "Everything else"/);
+    expect(result.rules.join('\n')).toMatch(/\(covered by several feeds\), \(related to \[\[research topic\]\]\), \(not in your wiki yet\)/);
+    expect(result.note).toMatch(/pass just the sentence "No new updates today" to write_feed_digest/);
+    expect(result.note).not.toMatch(/[\u4e00-\u9fff]/);
+    expect(result.previous).toMatch(/first briefing/);
+    expect(result.topic_intro).toMatch(/no topic intro file yet/);
+  });
+
+  it('英文界面：未分类组叫 Uncategorized，rules 按 words 限长', async () => {
+    const result = await checkFeeds({ digest: true }, material({ uiLanguage: async () => 'en' })) as Material & {
+      data_note: string;
+    };
+    expect(result.groups.map(group => group.category)).toEqual(['投资', 'AI科技', 'Uncategorized']);
+    expect(result.rules.join('\n')).toMatch(/within 300 words/);
+    expect(result.data_note).toMatch(/^The Reading app is not running/);
   });
 });
 

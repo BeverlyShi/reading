@@ -66,7 +66,7 @@ let slot: HTMLDivElement;
 beforeEach(() => {
   slot = document.createElement('div');
   document.body.appendChild(slot);
-  useAppTopBarStore.setState({ actionsSlot: slot });
+  useAppTopBarStore.setState({ readerFocus: false, actionsSlot: slot });
 });
 
 describe('useReaderChrome 沉浸开关', () => {

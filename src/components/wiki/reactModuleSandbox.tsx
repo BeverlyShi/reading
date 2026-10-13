@@ -29,7 +29,7 @@ import * as CVA from 'class-variance-authority';
 import * as Clsx from 'clsx';
 import * as TailwindMerge from 'tailwind-merge';
 import { editableTimeline } from './editableModuleTimeline';
-import { EditableText } from './ModuleEditableText';
+import { EditableText, sandboxTexts } from './ModuleEditableText';
 import * as Utils from '@/lib/utils';
 import type { ModuleState } from '@/services/wiki/interactiveModule';
 
@@ -99,14 +99,14 @@ const modules: Record<string, unknown> = {
 };
 
 export function requireModule(name: string): unknown {
-  if (!Object.prototype.hasOwnProperty.call(modules, name)) throw new Error(`暂未提供依赖：${name}。请使用已支持的组件，或把组件实现放在同一段代码中。`);
+  if (!Object.prototype.hasOwnProperty.call(modules, name)) throw new Error(sandboxTexts().missingModule(name));
   return modules[name];
 }
 
 export function renderModule(exports: Record<string, unknown>) {
   const named = Object.keys(exports).filter(name => /^[A-Z]/.test(name) && typeof exports[name] === 'function');
   const Component = exports.default ?? exports.Pattern ?? (named.length === 1 ? exports[named[0]] : undefined);
-  if (!Component) throw new Error('请使用 export default 或 export function Pattern() 导出要显示的组件');
+  if (!Component) throw new Error(sandboxTexts().noExport);
   const report = (error: unknown) => window.dispatchEvent(new ErrorEvent('error', { message: error instanceof Error ? error.message : String(error) }));
   const root = ReactDOMClient.createRoot(document.getElementById('reading-module-root')!, { onUncaughtError: report });
   root.render(React.isValidElement(Component) ? Component : React.createElement(Component as React.ComponentType));

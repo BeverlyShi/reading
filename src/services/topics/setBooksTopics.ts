@@ -18,6 +18,7 @@ import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { readFile, writeFile } from '@/services/wiki/wikiService';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
+import i18n from '@/i18n';
 
 /** 一个主题这次实际发生的变化 */
 export interface TopicBooksChange {
@@ -107,7 +108,7 @@ export async function setBooksTopics(
   const ids = [...new Set(bookIds)];
   const removeSet = new Set(removeRels);
   const adding = [...new Set(addRels)].filter(rel => !removeSet.has(rel));
-  if (adding.length > 1) throw new Error('一份资料只能属于一个主题');
+  if (adding.length > 1) throw new Error(i18n.t('topics:errors.oneTopicPerSource'));
   return applyPlan(root, [
     ...adding.map(rel => ({ rel, add: ids, remove: [] as string[] })),
     ...[...removeSet].map(rel => ({ rel, add: [] as string[], remove: ids })),

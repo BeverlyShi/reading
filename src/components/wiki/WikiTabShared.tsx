@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
+import { useTranslation } from 'react-i18next';
 import { FolderPlus } from 'lucide-react';
 import { useWikiStore } from '@/stores/wikiStore';
 import type { WikiEntry } from '@/services/wiki/wikiService';
@@ -55,25 +56,26 @@ export function pageTitle(entry: WikiEntry): string {
 
 /** 未设 wiki 根时的引导卡片：选定目录后 store 自动重列树，本页跟着出内容 */
 export function WikiRootPrompt({ hint }: { hint: string }) {
+  const { t } = useTranslation('page');
   const chooseRoot = useWikiStore(s => s.chooseRoot);
   const pick = useCallback(async () => {
     try {
       await chooseRoot();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : '选择目录失败，请重试');
+      toast.error(e instanceof Error ? e.message : t('wikiRoot.chooseFailed'));
     }
-  }, [chooseRoot]);
+  }, [chooseRoot, t]);
 
   return (
     <div className="max-w-[420px] rounded-2xl border border-dashed border-border p-6 flex flex-col items-start gap-3">
-      <div className="text-[13px] font-semibold">还没有选择 wiki 目录</div>
+      <div className="text-[13px] font-semibold">{t('wikiRoot.title')}</div>
       <p className="text-xs leading-relaxed text-muted-foreground">{hint}</p>
       <button
         onClick={() => void pick()}
         className="inline-flex items-center gap-1.5 h-7 px-3 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition-colors"
       >
         <FolderPlus className="size-3" />
-        选择 wiki 目录
+        {t('wikiRoot.choose')}
       </button>
     </div>
   );

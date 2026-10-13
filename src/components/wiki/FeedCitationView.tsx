@@ -9,6 +9,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { NodeViewWrapper, type NodeViewProps } from '@tiptap/react';
+import { useTranslation } from 'react-i18next';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 import { feedItemIdFromTarget, lookupFeedItem } from '@/services/digest/feedReference';
@@ -53,6 +54,7 @@ function useFeedCitationSeq(props: NodeViewProps): number {
 type Lookup = { kind: 'loading' } | { kind: 'item'; item: FeedItem } | { kind: 'gone' };
 
 export function FeedCitationView(props: NodeViewProps) {
+  const { t } = useTranslation('editor');
   const { node, selected } = props;
   const itemId = feedItemIdFromTarget(String(node.attrs.target ?? ''))!;
   const seq = useFeedCitationSeq(props);
@@ -130,13 +132,13 @@ export function FeedCitationView(props: NodeViewProps) {
           onMouseDown={(e: React.MouseEvent) => e.preventDefault()}
         >
           {gone ? (
-            <div className="text-[11px] text-muted-foreground">这条已删除</div>
+            <div className="text-[11px] text-muted-foreground">{t('feedCitation.deleted')}</div>
           ) : !item ? (
-            <div className="text-[11px] text-muted-foreground">读取中…</div>
+            <div className="text-[11px] text-muted-foreground">{t('common.loading')}</div>
           ) : (
             <>
               <div className="flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
-                <span className="min-w-0 truncate">{feed?.title ?? '未知来源'}</span>
+                <span className="min-w-0 truncate">{feed?.title ?? t('feedCitation.unknownFeed')}</span>
                 {when && <span className="shrink-0">· {when}</span>}
               </div>
               <div className="mt-1 text-xs font-semibold leading-[1.45] text-foreground line-clamp-2">{item.title}</div>

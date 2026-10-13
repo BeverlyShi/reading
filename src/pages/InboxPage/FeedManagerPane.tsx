@@ -12,6 +12,7 @@
  * 加源的三条入口收进「添加来源」弹窗（见 AddSourceDialog），这里只留导出 OPML。
  */
 import { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ChevronDown, CircleDot, EyeOff, Languages, LayoutGrid } from 'lucide-react';
 import { toast } from 'sonner';
 import { Breadcrumb } from '@/components/Breadcrumb';
@@ -24,7 +25,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { useInboxStore } from '@/stores/inboxStore';
 import { exportOpml } from '@/services/feed/opml';
-import { loadFeedDirectory, type DirectoryCategory, type HideableFeedTag } from '@/services/feed/directory';
+import { loadLocalizedFeedDirectory, type DirectoryCategory, type HideableFeedTag } from '@/services/feed/directory';
 import {
   buildDiscoverRows, defaultDiscoverFilters, isDefaultDiscoverFilters, type DiscoverFilters, type DiscoverStatus,
 } from '@/services/feed/discoverTable';
@@ -36,23 +37,14 @@ import { DiscoverTable } from './DiscoverTable';
 import { FILTER_BTN, FilterButtonBody, FilterSearchBox, OPTION, ResetFiltersButton } from './FeedFilterBar';
 import { useRowSelection } from './useRowSelection';
 
-const STATUS_OPTIONS: Array<{ value: Exclude<DiscoverStatus, 'all'>; label: string }> = [
-  { value: 'subscribed', label: '已订阅' },
-  { value: 'unsubscribed', label: '未订阅' },
-];
+/** 各筛选的取值；显示名渲染时按 feeds:discover.filter.* 取 */
+const STATUS_OPTIONS: Array<Exclude<DiscoverStatus, 'all'>> = ['subscribed', 'unsubscribed'];
 
 type DiscoverLang = DiscoverFilters['lang'];
 
-const LANG_OPTIONS: Array<{ value: Exclude<DiscoverLang, 'all'>; label: string }> = [
-  { value: 'zh', label: '中文' },
-  { value: 'en', label: '英文' },
-];
+const LANG_OPTIONS: Array<Exclude<DiscoverLang, 'all'>> = ['zh', 'en'];
 
-const HIDE_OPTIONS: Array<{ value: HideableFeedTag; label: string }> = [
-  { value: 'paywall', label: '付费墙' },
-  { value: 'frequent', label: '高频' },
-  { value: 'wechat', label: '公众号' },
-];
+const HIDE_OPTIONS: HideableFeedTag[] = ['paywall', 'frequent', 'wechat'];
 
 /** 分类多选：徽标 1–2 个报名字，多于 2 个报「多个分类」（同订阅源筛选） */
 function CategoryFilterMenu({ categories, selected, onChange }: {
@@ -60,13 +52,14 @@ function CategoryFilterMenu({ categories, selected, onChange }: {
   selected: string[];
   onChange: (categoryIds: string[]) => void;
 }) {
+  const { t } = useTranslation('feeds');
   const badges = selected.length > 2
-    ? ['多个分类']
+    ? [t('discover.filter.multipleCategories')]
     : categories.filter(category => selected.includes(category.id)).map(category => category.title);
   return (
     <Popover>
       <PopoverTrigger className={FILTER_BTN}>
-        <FilterButtonBody icon={<LayoutGrid className="size-3" />} label="分类" badges={badges} />
+        <FilterButtonBody icon={<LayoutGrid className="size-3" />} label={t('discover.columns.category')} badges={badges} />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto min-w-[200px] bg-background p-1">
         {categories.map(category => {
@@ -84,7 +77,7 @@ function CategoryFilterMenu({ categories, selected, onChange }: {
         {selected.length > 0 && (
           <>
             <div className="-mx-1 my-1 h-px bg-border" />
-            <button type="button" onClick={() => onChange([])} className={cn(OPTION, 'justify-center')}>清除筛选</button>
+            <button type="button" onClick={() => onChange([])} className={cn(OPTION, 'justify-center')}>{t('filter.clearFilter')}</button>
           </>
         )}
       </PopoverContent>
@@ -94,21 +87,22 @@ function CategoryFilterMenu({ categories, selected, onChange }: {
 
 /** 状态：已订阅 / 未订阅二选一，再点选中的那个就取消（回到全部） */
 function StatusFilterMenu({ status, onChange }: { status: DiscoverStatus; onChange: (status: DiscoverStatus) => void }) {
+  const { t } = useTranslation('feeds');
   const [open, setOpen] = useState(false);
-  const label = STATUS_OPTIONS.find(option => option.value === status)?.label;
+  const label = status === 'all' ? undefined : t(`discover.filter.status.${status}`);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger className={FILTER_BTN}>
-        <FilterButtonBody icon={<CircleDot className="size-3" />} label="状态" badges={label ? [label] : []} />
+        <FilterButtonBody icon={<CircleDot className="size-3" />} label={t('filter.statusLabel')} badges={label ? [label] : []} />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto min-w-[160px] bg-background p-1">
         {STATUS_OPTIONS.map(option => (
-          <label key={option.value} className={OPTION}>
+          <label key={option} className={OPTION}>
             <Checkbox
-              checked={status === option.value}
-              onCheckedChange={() => { onChange(status === option.value ? 'all' : option.value); setOpen(false); }}
+              checked={status === option}
+              onCheckedChange={() => { onChange(status === option ? 'all' : option); setOpen(false); }}
             />
-            {option.label}
+            {t(`discover.filter.status.${option}`)}
           </label>
         ))}
       </PopoverContent>
@@ -118,21 +112,22 @@ function StatusFilterMenu({ status, onChange }: { status: DiscoverStatus; onChan
 
 /** 语言：中文 / 英文二选一，再点选中的那个就取消（回到全部） */
 function LangFilterMenu({ lang, onChange }: { lang: DiscoverLang; onChange: (lang: DiscoverLang) => void }) {
+  const { t } = useTranslation('feeds');
   const [open, setOpen] = useState(false);
-  const label = LANG_OPTIONS.find(option => option.value === lang)?.label;
+  const label = lang === 'all' ? undefined : t(`discover.filter.lang.${lang}`);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger className={FILTER_BTN}>
-        <FilterButtonBody icon={<Languages className="size-3" />} label="语言" badges={label ? [label] : []} />
+        <FilterButtonBody icon={<Languages className="size-3" />} label={t('discover.filter.langLabel')} badges={label ? [label] : []} />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto min-w-[160px] bg-background p-1">
         {LANG_OPTIONS.map(option => (
-          <label key={option.value} className={OPTION}>
+          <label key={option} className={OPTION}>
             <Checkbox
-              checked={lang === option.value}
-              onCheckedChange={() => { onChange(lang === option.value ? 'all' : option.value); setOpen(false); }}
+              checked={lang === option}
+              onCheckedChange={() => { onChange(lang === option ? 'all' : option); setOpen(false); }}
             />
-            {option.label}
+            {t(`discover.filter.lang.${option}`)}
           </label>
         ))}
       </PopoverContent>
@@ -142,29 +137,30 @@ function LangFilterMenu({ lang, onChange }: { lang: DiscoverLang; onChange: (lan
 
 /** 隐藏：勾上的标记，带其中任一的源整条不显示；多选，弹层不自动关 */
 function HideFilterMenu({ hide, onChange }: { hide: HideableFeedTag[]; onChange: (hide: HideableFeedTag[]) => void }) {
-  const badges = HIDE_OPTIONS.filter(option => hide.includes(option.value)).map(option => option.label);
+  const { t } = useTranslation('feeds');
+  const badges = HIDE_OPTIONS.filter(option => hide.includes(option)).map(option => t(`discover.tags.${option}.label`));
   return (
     <Popover>
       <PopoverTrigger className={FILTER_BTN}>
-        <FilterButtonBody icon={<EyeOff className="size-3" />} label="隐藏" badges={badges} />
+        <FilterButtonBody icon={<EyeOff className="size-3" />} label={t('discover.filter.hideLabel')} badges={badges} />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto min-w-[160px] bg-background p-1">
         {HIDE_OPTIONS.map(option => {
-          const on = hide.includes(option.value);
+          const on = hide.includes(option);
           return (
-            <label key={option.value} className={OPTION}>
+            <label key={option} className={OPTION}>
               <Checkbox
                 checked={on}
-                onCheckedChange={() => onChange(on ? hide.filter(tag => tag !== option.value) : [...hide, option.value])}
+                onCheckedChange={() => onChange(on ? hide.filter(tag => tag !== option) : [...hide, option])}
               />
-              {option.label}
+              {t(`discover.tags.${option}.label`)}
             </label>
           );
         })}
         {hide.length > 0 && (
           <>
             <div className="-mx-1 my-1 h-px bg-border" />
-            <button type="button" onClick={() => onChange([])} className={cn(OPTION, 'justify-center')}>清除筛选</button>
+            <button type="button" onClick={() => onChange([])} className={cn(OPTION, 'justify-center')}>{t('filter.clearFilter')}</button>
           </>
         )}
       </PopoverContent>
@@ -176,10 +172,11 @@ export function FeedManagerPane({ onOpenInbox }: {
   /** 回订阅列表（面包屑第一段）。 */
   onOpenInbox: () => void;
 }) {
+  const { t } = useTranslation('feeds');
   const feeds = useInboxStore(s => s.feeds);
   const folders = useInboxStore(s => s.folders);
 
-  const directory = useMemo(() => loadFeedDirectory(), []);
+  const directory = useMemo(() => loadLocalizedFeedDirectory(), []);
   const [filters, setFilters] = useState<DiscoverFilters>(defaultDiscoverFilters);
   const [addOpen, setAddOpen] = useState(false);
   const { selected, clear: clearSelection, toggleIn, toggleAllIn } = useRowSelection();
@@ -201,21 +198,22 @@ export function FeedManagerPane({ onOpenInbox }: {
     if (!isTauri()) return;
     try {
       const { save } = await import('@tauri-apps/plugin-dialog');
-      const target = await save({ defaultPath: '闻记订阅源.opml', filters: [{ name: 'OPML', extensions: ['opml'] }] });
+      // i18n-exception: 导出文件的默认文件名（与 OPML 里的标题一致）
+      const target = await save({ defaultPath: t('exportFileName'), filters: [{ name: 'OPML', extensions: ['opml'] }] });
       if (!target) return;
       const { writeTextFile } = await import('@tauri-apps/plugin-fs');
       await writeTextFile(target, exportOpml(feeds, useInboxStore.getState().folders));
-      toast.success('已导出订阅清单');
+      toast.success(t('discover.exported'));
     } catch (error) {
-      toast.error(error instanceof Error ? `导出失败：${error.message}` : '导出失败');
+      toast.error(error instanceof Error ? t('discover.exportFailedWithReason', { reason: error.message }) : t('discover.exportFailed'));
     }
   };
 
   const empty = (
     <div className="flex flex-col items-center gap-2.5 border-t border-border/60 px-4 py-14 text-xs text-muted-foreground">
-      <span>没有匹配的源，换个词试试。</span>
+      <span>{t('discover.noMatch')}</span>
       <Button variant="outline" className="h-7 px-3 text-xs text-foreground" onClick={resetFilters}>
-        重置筛选
+        {t('discover.resetFilters')}
       </Button>
     </div>
   );
@@ -225,21 +223,21 @@ export function FeedManagerPane({ onOpenInbox }: {
       <div data-tauri-drag-region="deep" className="flex min-h-9 shrink-0 items-center gap-3">
         <Breadcrumb
           className="flex-1"
-          items={[{ label: '订阅', onClick: onOpenInbox }, { label: '发现' }]}
+          items={[{ label: t('nav.feeds'), onClick: onOpenInbox }, { label: t('nav.discover') }]}
         />
-        <Button size="sm" onClick={() => setAddOpen(true)}>添加来源</Button>
+        <Button size="sm" onClick={() => setAddOpen(true)}>{t('addSource.title')}</Button>
         <DropdownMenu>
           <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
             OPML<ChevronDown className="text-muted-foreground" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem onClick={() => void exportToFile()}>导出订阅清单</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => void exportToFile()}>{t('discover.export')}</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
 
       <div className="mt-3 mb-3 flex shrink-0 flex-wrap items-center gap-2">
-        <FilterSearchBox value={filters.q} placeholder="搜索名称或介绍" onChange={q => patchFilters({ q })} />
+        <FilterSearchBox value={filters.q} placeholder={t('discover.searchPlaceholder')} onChange={q => patchFilters({ q })} />
         <CategoryFilterMenu
           categories={directory.categories}
           selected={filters.categoryIds}

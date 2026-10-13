@@ -23,15 +23,16 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, useImperativeHandle, type ComponentProps, type Ref } from 'react';
-import { ChevronLeft, Code2, Eye, FileText, Plus } from 'lucide-react';
+import { ChevronLeft, Code2, Eye } from 'lucide-react';
 import { toast } from 'sonner';
+import { useTranslation } from 'react-i18next';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import { pageTypeOf } from '@/services/wiki/wikiIndex';
 import { setOutputTopic, type QuestionStatus } from '@/services/wiki/frontmatter';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import { moveTopicMaterials } from '@/services/wiki/topicMaterials';
 import { deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
-import { createTopicFile, isValidTopicTitle, TITLE_RULE_MESSAGE } from '@/services/topics/createTopic';
+import { createTopicFile, isValidTopicTitle, titleRuleMessage } from '@/services/topics/createTopic';
 import {
   createKnowledgePage, KNOWLEDGE_LABEL, linkKnowledgeToBook, treeFileTitles, unlinkKnowledgeFromBook,
   type KnowledgeKind,
@@ -39,7 +40,7 @@ import {
 import { createTopicOutput } from '@/services/topics/createOutput';
 import { migrateTopicNote } from '@/services/topics/migrateTopicNote';
 import { deleteTopicFiles, restoreTopicFiles } from '@/services/topics/deleteTopic';
-import { CASE_ONLY_MESSAGE, planOutputRename, renameOutput } from '@/services/topics/renameOutput';
+import { caseOnlyMessage, planOutputRename, renameOutput } from '@/services/topics/renameOutput';
 import { renameTopic } from '@/services/topics/renameTopic';
 import { revertBooksTopics, setBooksTopics, type TopicBooksChange } from '@/services/topics/setBooksTopics';
 import { exclusiveTopicBookIds, exclusiveTopicOutputs, topicMaterialBookIds } from '@/services/topics/topicStats';
@@ -65,7 +66,6 @@ import { NewKnowledgeDialog, type NewKnowledgeTarget } from '@/components/topics
 import { DeleteOutputDialog, DeleteTopicDialog, RenameTopicDialog } from '@/components/topics/TopicDialogs';
 import { TopicWorkspaceHeader } from '@/components/topics/TopicWorkspaceHeader';
 import { truncateTitle } from '@/components/topics/topicVisuals';
-import { Button } from '@/components/ui/button';
 
 /**
  * 编辑器外面这一薄层只为拿到「开预览栏」：节点在 WikiPage 里构造，却渲染在 WikiPageShell 的
@@ -78,28 +78,6 @@ function EditorSlot({ onOpenPage, ...rest }: ComponentProps<typeof WikiEditor>) 
 }
 
 const NO_ENTRIES: never[] = [];
-
-/** 主题概览正文位置的空状态：主题是容器，文档都在工作台里 */
-function NoteEmptyState({ disabled, onCreate }: { disabled: boolean; onCreate: () => void }) {
-  return (
-    <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border px-6 py-12 text-center">
-      <FileText aria-hidden="true" className="size-6 text-muted-foreground/60" />
-      <p className="text-xs text-muted-foreground">这个主题还没有总结</p>
-      <Button size="sm" disabled={disabled} onClick={onCreate}>
-        <Plus />新建总结
-      </Button>
-    </div>
-  );
-}
-
-/** 概览卡文档列表底部的「新建文档」：空状态里那个按钮的列表态形态，动作同一件 */
-function NoteCreateButton({ disabled, onCreate }: { disabled: boolean; onCreate: () => void }) {
-  return (
-    <Button variant="ghost" size="sm" disabled={disabled} onClick={onCreate} className="w-full justify-start text-muted-foreground hover:text-primary">
-      <Plus />新建总结
-    </Button>
-  );
-}
 
 /** rel → 文件名（去目录与 .md） */
 const fileTitleOf = (rel: string) => (rel.split('/').pop() ?? rel).replace(/\.md$/, '');
@@ -129,6 +107,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   openBookRequest?: OpenBookRequest;
   onOpenBookHandled?: () => void;
 }) {
+  const { t } = useTranslation('page');
   const setDirty = useWikiStore(s => s.setDirty);
   const root = useWikiStore(s => s.root);
   const refreshTree = useWikiStore(s => s.refreshTree);
@@ -145,7 +124,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   const loadBooks = useBookStore(state => state.loadBooks);
   const pins = useTopicPinsStore(state => state.pins);
   // 应用默认从主题页启动，引用资料不能依赖用户先访问一次资料列表。
-  useEffect(() => { void loadBooks().catch(() => toast.error('资料读取失败，请重新打开主题重试')); }, [loadBooks]);
+  useEffect(() => { void loadBooks().catch(() => toast.error(t('topic.booksLoadFailed'))); }, [loadBooks, t]);
   const displayIndex = useTopicDraftIndex(index, rel,
     page?.type === 'question' && !loading && !error && editable ? doc.fullText : null);
   const displayPage = displayIndex.byRel.get(rel);
@@ -196,14 +175,14 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     const otherRels = [...new Set(importEvent.ids.flatMap(id => (bookTopics.get(id) ?? []).filter(topicRel => topicRel !== rel)))];
     if (otherRels.length > 0) {
       void setBooksTopics(root, importEvent.ids, [], otherRels)
-        .catch(e => toast.error(e instanceof Error ? e.message : '从原主题移出失败，请重试'));
+        .catch(e => toast.error(e instanceof Error ? e.message : t('topic.moveOutFailed')));
     }
     if (importEvent.folderId) {
       const destination = materials.folders.some(folder => folder.id === importEvent.folderId) ? importEvent.folderId : null;
       setMaterials(moveTopicMaterials(materials, importEvent.ids.map(id => `book:${id}`), destination));
     }
     onImportConsumed?.(importEvent.id);
-  }, [changeTopicBooks, editable, error, importEvent, index, loading, materials, onImportConsumed, page?.type, rel, root, setMaterials, topicBookIds]);
+  }, [changeTopicBooks, editable, error, importEvent, index, loading, materials, onImportConsumed, page?.type, rel, root, setMaterials, t, topicBookIds]);
 
   // 存量主题打开就迁：正文（研究笔记）转成工作台里的一篇文档，主题只留页头与资料。
   // 有待审查改动（editable=false）时不迁——那一刻先审查，不该在只读态改盘。
@@ -229,12 +208,12 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
         if (!migration) return;
         await refreshTree?.();
         await refreshIndex?.();
-        if (migration.outputRel) toast(`已把研究笔记转成主题总结「${truncateTitle(fileTitleOf(migration.outputRel), 16)}」，在工作台里`);
+        if (migration.outputRel) toast(t('topic.noteMigrated', { title: truncateTitle(fileTitleOf(migration.outputRel), 16) }));
       } catch (e) {
-        toast.error(e instanceof Error && e.message ? e.message : '研究笔记转成主题总结失败，请重新打开主题重试');
+        toast.error(e instanceof Error && e.message ? e.message : t('topic.noteMigrateFailed'));
       }
     })();
-  }, [displayPage, editable, error, index, loading, page?.type, refreshIndex, refreshTree, rel, root]);
+  }, [displayPage, editable, error, index, loading, page?.type, refreshIndex, refreshTree, rel, root, t]);
 
   // 只有真的存失败了才算「有未保存的修改」——那时才该拦导航。
   // 正常情况改动最多在盘外待 800ms，外壳不必为此弹确认。
@@ -269,7 +248,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   // 主题页还要把自己当作阅读屏的来处报上去：面包屑第二段写这个主题、返回也落回这一页。
   const openReferencedBook: OpenBook = (bookId, opts) => afterFlush(
     () => onOpenBook(bookId, pageTypeOf(rel) === 'question' ? { ...opts, from: { topic: rel } } : opts),
-    '正文保存失败，请重试后阅读原文',
+    t('topic.saveFailedBeforeRead'),
   );
 
   // ── 主题工作区动作 ──
@@ -281,11 +260,11 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
 
   const changeStatus = (status: QuestionStatus) => {
     if (!displayPage) return;
-    const previous = (displayPage.status ?? '未解答') as QuestionStatus;
+    const previous = (displayPage.status ?? '未解答') as QuestionStatus; // i18n-exception: 页头 status 的落盘值
     if (status === previous) return;
     doc.setStatus(status);
-    toast(`「${truncateTitle(displayPage.title, 14)}」改为${STATUS_LABEL[status]}`, {
-      action: { label: '撤销', onClick: () => latest.current.doc.setStatus(previous) },
+    toast(t('topic.statusChanged', { title: truncateTitle(displayPage.title, 14), status: STATUS_LABEL[status] }), {
+      action: { label: t('undo'), onClick: () => latest.current.doc.setStatus(previous) },
     });
   };
 
@@ -307,19 +286,19 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     const otherRels = [...new Set(added.flatMap(id => (bookTopics.get(id) ?? []).filter(topicRel => topicRel !== rel)))];
     const moving: Promise<TopicBooksChange[]> = root && otherRels.length > 0
       ? setBooksTopics(root, added, [], otherRels).catch(e => {
-        toast.error(e instanceof Error ? e.message : '从原主题移出失败，请重试');
+        toast.error(e instanceof Error ? e.message : t('topic.moveOutFailed'));
         return [];
       })
       : Promise.resolve([]);
-    toast(message ?? `已添加 ${added.length} 份资料${otherRels.length > 0 ? '，并从原主题移出' : ''}`, {
+    toast(message ?? (otherRels.length > 0 ? t('topic.booksAddedMoved', { count: added.length }) : t('topic.booksAdded', { count: added.length })), {
       action: {
-        label: '撤销',
+        label: t('undo'),
         onClick: () => {
           const current = latest.current;
           current.changeTopicBooks(current.topicBookIds.filter(id => !added.includes(id)));
           void moving
             .then(changes => (root && changes.length > 0 ? revertBooksTopics(root, changes) : undefined))
-            .catch(e => toast.error(e instanceof Error ? e.message : '撤销失败'));
+            .catch(e => toast.error(e instanceof Error ? e.message : t('topic.undoFailed')));
         },
       },
     });
@@ -327,8 +306,15 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
 
   /** 「《标题》」：撤销提示里点名用；概念 / 实体用「」 */
   const quoted = (title: string, kind: 'book' | 'page' | 'knowledge' = 'page') =>
-    kind === 'knowledge' ? `「${truncateTitle(title, 16)}」` : `《${truncateTitle(title.replace(/^《|》$/g, ''), 16)}》`;
-  const bookTitle = (bookId: string) => books.find(book => book.id === bookId)?.title ?? '资料';
+    kind === 'knowledge'
+      ? t('topic.quoteKnowledge', { title: truncateTitle(title, 16) })
+      // i18n-exception: 去掉标题自带的书名号（匹配用户内容）
+      : t('topic.quoteTitle', { title: truncateTitle(title.replace(/^《|》$/g, ''), 16) });
+  /** 移到别的主题后的提示：新建了目标主题就点名新主题，否则点名目标 */
+  const movedMessage = (item: string, targetTitle: string, created?: string) => (created
+    ? t('topic.movedToNewTopic', { topic: truncateTitle(created, 12), item })
+    : t('topic.movedTo', { item, topic: truncateTitle(targetTitle, 12) }));
+  const bookTitle = (bookId: string) => books.find(book => book.id === bookId)?.title ?? t('topic.sourceFallback');
 
   /**
    * 把一份资料从本主题摘掉（走打开中文档的写入链路，连同资料文件夹位置），关掉它相关的标签。
@@ -361,8 +347,8 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   const removeBook = (bookId: string, workspace: TopicWorkspace) => {
     if (!displayPage) return;
     const restore = detachBook(bookId, workspace);
-    toast(`已从${truncateTitle(displayPage.title, 12)}移出${quoted(bookTitle(bookId), 'book')}，落到未归类`, {
-      action: { label: '撤销', onClick: restore },
+    toast(t('topic.bookRemoved', { topic: truncateTitle(displayPage.title, 12), item: quoted(bookTitle(bookId), 'book') }), {
+      action: { label: t('undo'), onClick: restore },
     });
   };
 
@@ -372,18 +358,18 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     if (!root || !displayPage || !targetTitle) return;
     const restore = detachBook(bookId, workspace);
     const moving: Promise<TopicBooksChange[]> = setBooksTopics(root, [bookId], [targetRel], []).catch(e => {
-      toast.error(e instanceof Error && e.message ? e.message : '放进目标主题失败，请重试');
+      toast.error(e instanceof Error && e.message ? e.message : t('topic.moveIntoTargetFailed'));
       return [];
     });
-    toast(`${created ? `已新建主题「${truncateTitle(created, 12)}」，并把` : '已把'}${quoted(bookTitle(bookId), 'book')}移${created ? '过去' : `到 ${truncateTitle(targetTitle, 12)}`}`, {
+    toast(movedMessage(quoted(bookTitle(bookId), 'book'), targetTitle, created), {
       action: {
-        label: '撤销',
+        label: t('undo'),
         onClick: () => {
           restore();
           void moving
             .then(changes => (changes.length > 0 ? revertBooksTopics(root, changes) : undefined))
             .then(() => (created ? dropCreatedTopic(targetRel) : undefined))
-            .catch(e => toast.error(e instanceof Error && e.message ? e.message : '撤销失败'));
+            .catch(e => toast.error(e instanceof Error && e.message ? e.message : t('topic.undoFailed')));
         },
       },
     });
@@ -392,7 +378,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   /** 「其他」组里未归类的原文加入本主题 */
   const addListedBook = (bookId: string) => {
     if (!displayPage) return;
-    addBooks([bookId], `已把${quoted(bookTitle(bookId), 'book')}加入${truncateTitle(displayPage.title, 12)}`);
+    addBooks([bookId], t('topic.bookAddedTo', { item: quoted(bookTitle(bookId), 'book'), topic: truncateTitle(displayPage.title, 12) }));
   };
 
   /** 撤销「新建主题并移过去」时把那个新主题删掉（连同侧栏固定） */
@@ -408,18 +394,18 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     if (!root) return;
     const title = topicTitle.trim();
     if (!isValidTopicTitle(title)) {
-      toast.error(TITLE_RULE_MESSAGE);
+      toast.error(titleRuleMessage());
       return;
     }
     const existing = displayIndex.byType.question.find(page => page.title === title);
     let targetRel = existing?.rel;
     try {
       if (!targetRel) {
-        targetRel = await createTopicFile(root, title, '未解答');
+        targetRel = await createTopicFile(root, title, '未解答'); // i18n-exception: 页头 status 的落盘值
         await refreshAll();
       }
     } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : '新建主题失败，请重试');
+      toast.error(e instanceof Error && e.message ? e.message : t('topic.createTopicFailed'));
       return;
     }
     const created = existing ? undefined : title;
@@ -449,23 +435,23 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       await writeFile(root, pageRel, setOutputTopic(before, targetTitle));
       resumeWikiWrites(root, pageRel);
       await refreshAll();
-      toast(`${created ? `已新建主题「${truncateTitle(created, 12)}」，并把` : '已把'}${quoted(title)}移${created ? '过去' : `到 ${truncateTitle(targetTitle, 12)}`}`, {
+      toast(movedMessage(quoted(title), targetTitle, created), {
         action: {
-          label: '撤销',
+          label: t('undo'),
           onClick: () => void (async () => {
             try {
               await writeFile(root, pageRel, before);
               if (created) await dropCreatedTopic(targetRel);
               await refreshAll();
             } catch (e) {
-              toast.error(e instanceof Error && e.message ? e.message : '撤销失败，请重试');
+              toast.error(e instanceof Error && e.message ? e.message : t('topic.undoFailedRetry'));
             }
           })(),
         },
       });
     } catch (e) {
       resumeWikiWrites(root, pageRel);
-      toast.error(e instanceof Error && e.message ? e.message : '移动失败，请重试');
+      toast.error(e instanceof Error && e.message ? e.message : t('topic.moveFailed'));
     }
   };
 
@@ -481,23 +467,23 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       await deleteFile(root, pageRel);
       dismissCreatedOutputToast(pageRel);
       await refreshAll();
-      toast(`已删除${name}${refs > 0 ? `，${refs} 处引用已断开` : ''}`, {
+      toast(refs > 0 ? t('topic.deletedWithRefs', { name, count: refs }) : t('topic.deleted', { name }), {
         action: {
-          label: '撤销',
+          label: t('undo'),
           onClick: () => void (async () => {
             try {
               await writeFile(root, pageRel, before);
               resumeWikiWrites(root, pageRel);
               await refreshAll();
             } catch (e) {
-              toast.error(e instanceof Error && e.message ? e.message : '撤销失败，请重试');
+              toast.error(e instanceof Error && e.message ? e.message : t('topic.undoFailedRetry'));
             }
           })(),
         },
       });
     } catch (e) {
       resumeWikiWrites(root, pageRel);
-      toast.error(e instanceof Error && e.message ? e.message : '删除失败，请重试');
+      toast.error(e instanceof Error && e.message ? e.message : t('topic.deleteFailed'));
       if (mounted.current) await refreshAll().catch(() => {});
     }
   };
@@ -523,11 +509,11 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       await refreshAll();
       if (!mounted.current) return;
       workspace.openPeek(outputRel, { focusTitle: true });
-      const toastId: string | number = toast('已新建总结', {
+      const toastId: string | number = toast(t('topic.summaryCreated'), {
         onDismiss: () => forgetCreatedOutputToast(outputRel, toastId),
         onAutoClose: () => forgetCreatedOutputToast(outputRel, toastId),
         action: {
-          label: '撤销',
+          label: t('undo'),
           onClick: () => {
             forgetCreatedOutputToast(outputRel, toastId);
             workspace.closeTabs(tabRel => tabRel === outputRel);
@@ -538,7 +524,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                 await deleteFile(root, outputRel);
                 await refreshAll();
               } catch (e) {
-                toast.error(e instanceof Error ? e.message : '撤销失败，请手动删除');
+                toast.error(e instanceof Error ? e.message : t('topic.undoFailedManual'));
               }
             })();
           },
@@ -546,7 +532,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       });
       createdOutputToasts.current.set(outputRel, toastId);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : '新建总结失败，请重试');
+      toast.error(e instanceof Error ? e.message : t('topic.createSummaryFailed'));
     }
   };
 
@@ -566,9 +552,9 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       workspaceRef.current?.closeRel(target.rel);
       dismissCreatedOutputToast(target.rel);
       await refreshAll();
-      toast.success(`已删除「${truncateTitle(target.title, 16)}」`);
+      toast.success(t('topic.summaryDeleted', { title: truncateTitle(target.title, 16) }));
     } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : '删除总结失败，请重试');
+      toast.error(e instanceof Error && e.message ? e.message : t('topic.deleteSummaryFailed'));
       if (mounted.current) await refreshAll().catch(() => {});
     } finally {
       if (mounted.current) {
@@ -587,7 +573,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     const plan = planOutputRename({ index, tree: useWikiStore.getState().tree ?? [], rel: outputRel, input });
     if (plan.kind === 'same') return outputRel;
     if (plan.kind === 'case') {
-      toast.info(CASE_ONLY_MESSAGE);
+      toast.info(caseOnlyMessage());
       return null;
     }
     if (plan.kind === 'invalid') {
@@ -595,11 +581,11 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       return null;
     }
     if (plan.kind === 'taken') {
-      toast.error(`已有同名页面「${plan.title}」，没有改名`);
+      toast.error(t('topic.pageNameTaken', { title: plan.title }));
       return null;
     }
     try {
-      if (!await flushCard()) throw new Error('正文保存失败，请重试');
+      if (!await flushCard()) throw new Error(t('topic.saveFailed'));
       await discardWikiWrites(root, outputRel);
       const next = await renameOutput(root, index, outputRel, plan.title);
       workspaceRef.current?.renameRel(outputRel, next);
@@ -607,7 +593,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       dismissCreatedOutputToast(outputRel);
       return next;
     } catch (e) {
-      toast.error(`改名失败：${e instanceof Error && e.message ? e.message : '请重试'}`);
+      toast.error(t('topic.renameFailed', { error: e instanceof Error && e.message ? e.message : t('topic.tryAgain') }));
       return null;
     }
   };
@@ -626,7 +612,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
         await deleteFile(wikiRoot, pageRel);
         await refreshAll();
       } catch {
-        toast.error('撤销失败，请手动删除');
+        toast.error(t('topic.undoFailedManual'));
       }
     })();
   };
@@ -649,11 +635,11 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       setKnowledgeTarget(null);
       const workspace = workspaceRef.current;
       workspace?.openPeek(pageRel, { editing: true });
-      toast(`已新建${label}「${truncateTitle(name, 12)}」，挂在这份资料下`, {
-        action: { label: '撤销', onClick: () => undoCreatedPage(root, pageRel, workspace) },
+      toast(t('topic.knowledgeCreated', { kind: label.toLowerCase(), title: truncateTitle(name, 12) }), {
+        action: { label: t('undo'), onClick: () => undoCreatedPage(root, pageRel, workspace) },
       });
     } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : `新建${label}失败，请重试`);
+      toast.error(e instanceof Error && e.message ? e.message : t('topic.knowledgeCreateFailed', { kind: label.toLowerCase() }));
     } finally {
       if (mounted.current) setKnowledgeBusy(false);
     }
@@ -672,16 +658,16 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       setKnowledgeTarget(null);
       workspaceRef.current?.openPeek(pageRel);
       if (wrote) {
-        toast(`已把${label}「${truncateTitle(title, 12)}」挂到这份资料下`, {
+        toast(t('topic.knowledgeAttached', { kind: label.toLowerCase(), title: truncateTitle(title, 12) }), {
           action: {
-            label: '撤销',
+            label: t('undo'),
             onClick: () => {
               void (async () => {
                 try {
                   await unlinkKnowledgeFromBook(root, pageRel, target.bookId);
                   await refreshAll();
                 } catch (e) {
-                  toast.error(e instanceof Error && e.message ? e.message : '撤销失败，请重试');
+                  toast.error(e instanceof Error && e.message ? e.message : t('topic.undoFailedRetry'));
                 }
               })();
             },
@@ -689,7 +675,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
         });
       }
     } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : `挂到这份资料下失败，请重试`);
+      toast.error(e instanceof Error && e.message ? e.message : t('topic.knowledgeAttachFailed'));
     } finally {
       if (mounted.current) setKnowledgeBusy(false);
     }
@@ -703,20 +689,20 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   const handleRename = async (title: string): Promise<string | null> => {
     if (!root || !displayPage) return null;
     if (title === displayPage.title) { setRenaming(false); return null; }
-    if (!isValidTopicTitle(title)) return TITLE_RULE_MESSAGE;
-    if (index.byType.question.some(item => item.rel !== rel && item.title === title)) return `已有同名主题「${title}」`;
-    if (!await flush()) return '正文保存失败，请重试后再改名';
+    if (!isValidTopicTitle(title)) return titleRuleMessage();
+    if (index.byType.question.some(item => item.rel !== rel && item.title === title)) return t('topic.topicNameTaken', { title });
+    if (!await flush()) return t('topic.saveFailedBeforeRename');
     try {
       const next = await renameTopic(root, index, rel, title);
       useTopicPinsStore.getState().renameRel(root, rel, next);
       await refreshAll();
       if (!mounted.current) return null;
       setRenaming(false);
-      toast.success(`已重命名为「${truncateTitle(title, 14)}」`);
+      toast.success(t('topic.renamed', { title: truncateTitle(title, 14) }));
       onRenamed?.(next);
       return null;
     } catch (e) {
-      return e instanceof Error ? e.message : '重命名失败，请重试';
+      return e instanceof Error ? e.message : t('topic.renameTopicFailed');
     }
   };
 
@@ -733,7 +719,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     setDeleteBusy(true);
     try {
       if (!await flush()) {
-        toast.error('正文保存失败，请重试后再删除');
+        toast.error(t('topic.saveFailedBeforeDelete'));
         return;
       }
       const pinsBefore = useTopicPinsStore.getState().pins[root] ?? [];
@@ -741,9 +727,9 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       const { backups, intros } = await deleteTopicFiles(root, index, rel);
       useTopicPinsStore.getState().removeRel(root, rel);
       await refreshAll();
-      toast(`已删除主题「${truncateTitle(title, 14)}」，资料都还在`, backups ? {
+      toast(t('topic.topicDeleted', { title: truncateTitle(title, 14) }), backups ? {
         action: {
-          label: '撤销',
+          label: t('undo'),
           onClick: () => {
             void (async () => {
               try {
@@ -756,7 +742,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                 await useWikiStore.getState().refreshTree();
                 await refreshIndex?.();
               } catch (e) {
-                toast.error(e instanceof Error ? e.message : '恢复失败');
+                toast.error(e instanceof Error ? e.message : t('topic.restoreFailed'));
               }
             })();
           },
@@ -766,7 +752,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       setDeleting(false);
       onOpenTopicsRoot?.();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : '删除主题失败，请重试');
+      toast.error(e instanceof Error ? e.message : t('topic.deleteTopicFailed'));
       await refreshAll().catch(() => {});
     } finally {
       if (mounted.current) setDeleteBusy(false);
@@ -793,11 +779,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
 
   const isTopic = displayPage?.type === 'question';
   const organizable = editable && !loading && !error;
-  /** 概览卡上的「新建文档」（空状态里与文档列表底部是同一件事） */
-  const createOutputFromNote = () => {
-    const workspace = workspaceRef.current;
-    if (workspace) void createOutput(workspace);
-  };
   /** 还没迁过的存量主题：可写时会先迁走正文，所以实际只剩「有待审查改动的只读态」还会看到老正文 */
   const legacyNote = !displayPage?.noResearchNote;
 
@@ -812,7 +793,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       >
         <button
           onClick={onBack}
-          title="返回"
+          title={t('topic.back')}
           className="w-7 h-7 shrink-0 flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
         >
           <ChevronLeft className="size-3.5" />
@@ -821,7 +802,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
         {/* 源码是逃生口：所见即所得渲染不了或改不动的地方，切过去直接改正文原文 */}
         <button
           onClick={toggleSource}
-          title={source ? '回到所见即所得' : '改源码'}
+          title={source ? t('topic.backToWysiwyg') : t('topic.editSource')}
           className={cn(
             'w-7 h-7 shrink-0 flex items-center justify-center rounded-md transition-colors',
             source
@@ -832,7 +813,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
           {source ? <Eye className="size-3" /> : <Code2 className="size-3" />}
         </button>
         <span
-          title="自动保存：停笔即落盘，稍后记入 git"
+          title={t('autosaveTitle')}
           className={cn(
             'shrink-0 text-[11px] tabular-nums transition-colors',
             saveState === 'error' ? 'text-danger' : 'text-muted-foreground/70',
@@ -844,7 +825,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
 
       <div className="flex-1 min-h-0 overflow-hidden">
         {loading ? (
-          <div className="h-full flex items-center justify-center text-[13px] text-muted-foreground">读取中…</div>
+          <div className="h-full flex items-center justify-center text-[13px] text-muted-foreground">{t('topic.reading')}</div>
         ) : error ? (
           <div className="h-full flex items-center justify-center text-[13px] text-muted-foreground">{error}</div>
         ) : source ? (
@@ -868,8 +849,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
             editor={editable && legacyNote ? editor : undefined}
             onRenameOutput={isTopic && root ? renameOutputTitle : undefined}
             onNewOutput={isTopic ? workspace => void createOutput(workspace) : undefined}
-            noteEmpty={isTopic ? <NoteEmptyState disabled={!organizable} onCreate={createOutputFromNote} /> : undefined}
-            noteFooter={isTopic ? <NoteCreateButton disabled={!organizable} onCreate={createOutputFromNote} /> : undefined}
             openBookRequest={isTopic ? openBookRequest : undefined}
             onOpenBookHandled={onOpenBookHandled}
             onRenameTopic={isTopic && organizable ? () => setRenaming(true) : undefined}
@@ -881,14 +860,16 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                   topicRel={rel}
                   index={displayIndex}
                   activeRel={workspace.activeRel}
+                  // i18n-exception: 页头 status 的落盘值
                   status={(displayPage.status ?? '未解答') as QuestionStatus}
                   pinned={pinned}
                   editable={organizable}
-                  onOpenTopicsRoot={() => afterFlush(() => onOpenTopicsRoot?.(), '正文保存失败，请重试后返回主题首页')}
+                  onOpenTopicsRoot={() => afterFlush(() => onOpenTopicsRoot?.(), t('topic.saveFailedBeforeTopics'))}
                   onSetStatus={changeStatus}
                   mapOpen={workspace.mapOpen}
                   focus={workspace.focus}
-                  onToggleMap={workspace.toggleMap}
+                  // 主题首页上地图已经铺着，不再出「地图」按钮
+                  onToggleMap={workspace.mapInline ? undefined : workspace.toggleMap}
                   onTogglePin={togglePin}
                   onRename={() => setRenaming(true)}
                   onDelete={() => setDeleting(true)}
@@ -917,6 +898,8 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                   onDeletePage={root ? pageRel => void deletePage(pageRel, workspace) : undefined}
                   onCreateTopicMove={root && organizable ? (topicTitle, item) => void createTopicMove(topicTitle, item, workspace) : undefined}
                   onNewKnowledge={root ? openNewKnowledge : undefined}
+                  home={workspace.mapInline}
+                  onNewSummary={() => void createOutput(workspace)}
                 />
               );
             } : undefined}

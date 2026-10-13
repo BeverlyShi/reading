@@ -25,10 +25,10 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 
 import { openAppDb } from '@reading/core/db/node';
 import { createNodeToolDeps } from '@reading/core/node';
-import { TOOLS } from '@reading/core/tools';
 
 import { AppBridgeError, callApp, isAppRunning } from './appBridge.js';
 import { execute } from './dispatch.js';
+import { listTools } from './listTools.js';
 
 const log = (message: string) => process.stderr.write(`${message}\n`);
 
@@ -40,7 +40,8 @@ const server = new Server(
   { capabilities: { tools: {} } },
 );
 
-server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
+// 工具说明按界面语言给中文或英文版，每次列工具时现读语言
+server.setRequestHandler(ListToolsRequestSchema, () => listTools(deps));
 
 server.setRequestHandler(CallToolRequestSchema, async request => {
   const { name, arguments: args } = request.params;

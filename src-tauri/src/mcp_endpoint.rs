@@ -79,9 +79,10 @@ fn call_timeout(tool: &str) -> Duration {
     }
 }
 
-/// 解析请求体：tool 必须是非空字符串，args 缺省即空对象。
+/// 解析请求体：tool 必须是非空字符串，args 缺省即空对象。报错是给 Claude 看的，跟界面语言走。
 fn parse_call(body: &str) -> Result<(String, Value), String> {
-    let parsed: Value = serde_json::from_str(body).map_err(|e| format!("JSON 不合法: {e}"))?;
+    let parsed: Value =
+        serde_json::from_str(body).map_err(|e| tr!("JSON 不合法: {e}", "Invalid JSON: {e}"))?;
     let tool = parsed
         .get("tool")
         .and_then(Value::as_str)
@@ -89,14 +90,14 @@ fn parse_call(body: &str) -> Result<(String, Value), String> {
         .trim()
         .to_string();
     if tool.is_empty() {
-        return Err("缺少 tool".into());
+        return Err(tr!("缺少 tool", "Missing tool"));
     }
     let args = match parsed.get("args") {
         None | Some(Value::Null) => json!({}),
         Some(value) => value.clone(),
     };
     if !args.is_object() {
-        return Err("args 必须是 JSON 对象".into());
+        return Err(tr!("args 必须是 JSON 对象", "args must be a JSON object"));
     }
     Ok((tool, args))
 }
@@ -108,7 +109,7 @@ fn reply_body(reply: &ToolReply) -> String {
     } else {
         json!({
             "ok": false,
-            "error": reply.error.clone().unwrap_or_else(|| "工具执行失败".into()),
+            "error": reply.error.clone().unwrap_or_else(|| tr!("工具执行失败", "Tool execution failed")),
         })
     };
     value.to_string()
@@ -116,6 +117,12 @@ fn reply_body(reply: &ToolReply) -> String {
 
 fn error_body(message: &str) -> String {
     json!({ "ok": false, "error": message }).to_string()
+}
+
+/// 当前界面语言的应答：.mcpb 薄桥列工具时据此选中文或英文版工具说明（"zh" / "en"）
+fn lang_body() -> String {
+    let lang = if crate::ui_lang::is_en() { "en" } else { "zh" };
+    json!({ "ok": true, "ui_language": lang }).to_string()
 }
 
 // ── 请求处理 ───────────────────────────────────────────────────────────────
@@ -126,6 +133,16 @@ struct ToolCallEvent {
     id: u64,
     tool: String,
     args: Value,
+}
+
+/// `GET /mcp/lang`：只读，回当前界面语言。与 /mcp/call 同一个 token；不碰前端、立刻应答，
+/// 留在 accept 循环里处理即可。问不到（app 没开 / 旧版 app 404）时薄桥按中文。
+pub fn handle_lang(request: Request, token: &str) {
+    if provided_token(&request) != token {
+        respond(request, 401, r#"{"ok":false,"error":"BAD_TOKEN"}"#);
+        return;
+    }
+    respond(request, 200, &lang_body());
 }
 
 /// serve() 的路由入口：不在 accept 循环里做任何事，直接把请求交给一条独立线程。
@@ -152,7 +169,7 @@ fn run_call(mut request: Request, app: &AppHandle, token: &str) {
         .take(MAX_BODY_BYTES as u64 + 1)
         .read_to_string(&mut body)
     {
-        eprintln!("[mcp] 读取 body 失败: {e}");
+        eprintln!("[mcp] failed to read body: {e}");
         respond(request, 400, r#"{"ok":false,"error":"BAD_BODY"}"#);
         return;
     }
@@ -164,7 +181,7 @@ fn run_call(mut request: Request, app: &AppHandle, token: &str) {
     let (tool, args) = match parse_call(&body) {
         Ok(x) => x,
         Err(e) => {
-            eprintln!("[mcp] 请求无效: {e}");
+            eprintln!("[mcp] invalid request: {e}");
             respond(request, 400, &error_body(&e));
             return;
         }
@@ -180,7 +197,7 @@ fn run_call(mut request: Request, app: &AppHandle, token: &str) {
         },
     ) {
         take_pending(id);
-        eprintln!("[mcp] 事件派发失败: {e}");
+        eprintln!("[mcp] failed to emit event: {e}");
         respond(request, 500, r#"{"ok":false,"error":"EMIT_FAILED"}"#);
         return;
     }
@@ -190,7 +207,7 @@ fn run_call(mut request: Request, app: &AppHandle, token: &str) {
         Err(_) => {
             // 迟到的回执没有去处，先摘掉登记再应答——不摘就会一直占着 map
             take_pending(id);
-            eprintln!("[mcp] 工具「{tool}」等待前端回执超时（id={id}）");
+            eprintln!("[mcp] tool \"{tool}\" timed out waiting for frontend reply (id={id})");
             respond(request, 200, &error_body("timeout"));
         }
     }
@@ -201,7 +218,7 @@ fn run_call(mut request: Request, app: &AppHandle, token: &str) {
 #[tauri::command]
 pub fn mcp_tool_result(id: u64, ok: bool, result: Option<Value>, error: Option<String>) {
     if !resolve_pending(id, ToolReply { ok, result, error }) {
-        eprintln!("[mcp] 回执无人接收（请求已超时或已应答）: id={id}");
+        eprintln!("[mcp] reply has no receiver (request timed out or already answered): id={id}");
     }
 }
 
@@ -268,6 +285,37 @@ mod tests {
         assert_eq!(call_timeout("edit_page"), CALL_TIMEOUT);
         assert_eq!(call_timeout("未知工具"), CALL_TIMEOUT);
         assert_eq!(call_timeout("manage_topics"), Duration::from_secs(300));
+    }
+
+    #[test]
+    fn errors_follow_ui_language() {
+        use crate::ui_lang::tests::OVERRIDE;
+
+        OVERRIDE.with(|o| o.set(Some(true)));
+        assert_eq!(parse_call(r#"{"args":{}}"#).unwrap_err(), "Missing tool");
+        assert_eq!(parse_call(r#"{"tool":"x","args":[1]}"#).unwrap_err(), "args must be a JSON object");
+        assert!(parse_call("not json").unwrap_err().starts_with("Invalid JSON: "));
+        let failed = ToolReply { ok: false, result: None, error: None };
+        assert_eq!(reply_body(&failed), r#"{"error":"Tool execution failed","ok":false}"#);
+
+        OVERRIDE.with(|o| o.set(Some(false)));
+        assert_eq!(parse_call(r#"{"args":{}}"#).unwrap_err(), "缺少 tool");
+        assert_eq!(parse_call(r#"{"tool":"x","args":[1]}"#).unwrap_err(), "args 必须是 JSON 对象");
+        assert!(parse_call("not json").unwrap_err().starts_with("JSON 不合法: "));
+        assert_eq!(reply_body(&failed), r#"{"error":"工具执行失败","ok":false}"#);
+
+        OVERRIDE.with(|o| o.set(None));
+    }
+
+    #[test]
+    fn lang_body_reports_ui_language() {
+        use crate::ui_lang::tests::OVERRIDE;
+
+        OVERRIDE.with(|o| o.set(Some(true)));
+        assert_eq!(lang_body(), r#"{"ok":true,"ui_language":"en"}"#);
+        OVERRIDE.with(|o| o.set(Some(false)));
+        assert_eq!(lang_body(), r#"{"ok":true,"ui_language":"zh"}"#);
+        OVERRIDE.with(|o| o.set(None));
     }
 
     #[test]

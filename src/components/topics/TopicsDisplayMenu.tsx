@@ -10,12 +10,14 @@ import { ChevronDown, Columns3, LayoutGrid, Share2, Table2, type LucideIcon } fr
 import { cn } from '@/lib/utils';
 import type { TopicsDisplayPrefs, TopicsGroup, TopicsLayout, TopicsSort } from '@/services/topics/topicsDisplayPrefs';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { useTranslation } from 'react-i18next';
 
-export const TOPICS_LAYOUT_OPTIONS: Array<{ key: TopicsLayout; label: string; Icon: LucideIcon }> = [
-  { key: 'folder', label: '文件夹', Icon: LayoutGrid },
-  { key: 'list', label: '列表', Icon: Table2 },
-  { key: 'board', label: '看板', Icon: Columns3 },
-];
+/** labelKey 是 topics namespace 下的键，渲染时再翻 */
+export const TOPICS_LAYOUT_OPTIONS = [
+  { key: 'folder', labelKey: 'display.layout.folder', Icon: LayoutGrid },
+  { key: 'list', labelKey: 'display.layout.list', Icon: Table2 },
+  { key: 'board', labelKey: 'display.layout.board', Icon: Columns3 },
+] as const satisfies ReadonlyArray<{ key: TopicsLayout; labelKey: string; Icon: LucideIcon }>;
 
 /** 页头细边框按钮（「显示」「地图」同款） */
 const HEADER_BTN = 'inline-flex h-7 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs text-foreground/80 outline-hidden hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring';
@@ -60,20 +62,21 @@ export function TopicsDisplayMenu({ prefs, mapOn, onPickLayout, onSetGroup, onSe
   onSetSort: (sort: TopicsSort) => void;
   onReset: () => void;
 }) {
+  const { t } = useTranslation('topics');
   const current = TOPICS_LAYOUT_OPTIONS.find(option => option.key === prefs.layout) ?? TOPICS_LAYOUT_OPTIONS[0];
   const CurrentIcon = current.Icon;
   // 只有文件夹布局按偏好分组：看板固定按状态分列，列表不分组
-  const groupNote = prefs.layout === 'board' ? '看板按状态分列' : prefs.layout === 'list' ? '列表不分组' : null;
+  const groupNote = prefs.layout === 'board' ? t('display.boardNote') : prefs.layout === 'list' ? t('display.listNote') : null;
   return (
     <Popover>
-      <PopoverTrigger aria-label={`显示：${current.label}`} className={cn(HEADER_BTN, 'aria-expanded:bg-muted')}>
+      <PopoverTrigger aria-label={t('display.triggerLabel', { layout: t(current.labelKey) })} className={cn(HEADER_BTN, 'aria-expanded:bg-muted')}>
         <CurrentIcon aria-hidden="true" className="size-3" />
-        显示
+        {t('display.trigger')}
         <ChevronDown aria-hidden="true" className="size-2.5 text-muted-foreground" />
       </PopoverTrigger>
-      <PopoverContent aria-label="显示选项" className="flex w-[300px] flex-col gap-2.5 bg-background px-3.5 py-3">
-        <div role="group" aria-label="布局" className="grid grid-cols-3 gap-2">
-          {TOPICS_LAYOUT_OPTIONS.map(({ key, label, Icon }) => {
+      <PopoverContent aria-label={t('display.options')} className="flex w-[300px] flex-col gap-2.5 bg-background px-3.5 py-3">
+        <div role="group" aria-label={t('display.layoutLabel')} className="grid grid-cols-3 gap-2">
+          {TOPICS_LAYOUT_OPTIONS.map(({ key, labelKey, Icon }) => {
             const on = !mapOn && prefs.layout === key;
             return (
               <button
@@ -87,7 +90,7 @@ export function TopicsDisplayMenu({ prefs, mapOn, onPickLayout, onSetGroup, onSe
                 )}
               >
                 <Icon aria-hidden="true" className="size-3.5" />
-                {label}
+                {t(labelKey)}
               </button>
             );
           })}
@@ -95,19 +98,24 @@ export function TopicsDisplayMenu({ prefs, mapOn, onPickLayout, onSetGroup, onSe
         <div className="-mx-3.5 h-px bg-border/70" />
         <div>
           <Segmented<TopicsGroup>
-            label="分组"
+            label={t('display.group')}
             value={prefs.group}
-            options={[['status', '按状态'], ['none', '不分组']]}
+            options={[['status', t('display.groupByStatus')], ['none', t('display.noGroup')]]}
             onChange={onSetGroup}
             disabled={groupNote !== null}
           />
           {groupNote && <p className="text-[11px] text-muted-foreground">{groupNote}</p>}
         </div>
-        <Segmented<TopicsSort> label="排序" value={prefs.sort} options={[['recent', '最近编辑'], ['name', '名称']]} onChange={onSetSort} />
+        <Segmented<TopicsSort>
+          label={t('display.sort')}
+          value={prefs.sort}
+          options={[['recent', t('display.sortRecent')], ['name', t('display.sortName')]]}
+          onChange={onSetSort}
+        />
         <div className="-mx-3.5 h-px bg-border/70" />
         <div className="flex justify-end">
           <button type="button" onClick={onReset} className="rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
-            恢复默认
+            {t('display.reset')}
           </button>
         </div>
       </PopoverContent>
@@ -116,10 +124,11 @@ export function TopicsDisplayMenu({ prefs, mapOn, onPickLayout, onSetGroup, onSe
 }
 
 export function TopicsMapToggle({ on, onToggle }: { on: boolean; onToggle: () => void }) {
+  const { t } = useTranslation('topics');
   return (
     <button type="button" aria-pressed={on} onClick={onToggle} className={cn(HEADER_BTN, on && 'bg-muted text-foreground')}>
       <Share2 aria-hidden="true" className="size-3" />
-      地图
+      {t('header.map')}
     </button>
   );
 }

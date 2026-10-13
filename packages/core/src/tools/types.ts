@@ -353,7 +353,15 @@ export interface McpFollowResult {
  * 读页面——wiki 业务代码全在前端）：
  * 无头侧接不上，工具逻辑遇到字段缺席就按「app 未运行」降级，不当故障报。
  */
+/** 界面语言：只有这两种，与 app 的 src/i18n 同一取值 */
+export type McpUiLanguage = 'zh' | 'en';
+
 export interface McpToolDeps {
+  /**
+   * app 的界面语言（settings 表 `ui_language`）：工具写进文件的固定文字、交给模型的规则按它取。
+   * 每次调用现取——用户在 app 里切了语言，下一次调用立即生效；读不到 / 值不认识按中文。
+   */
+  uiLanguage: () => Promise<McpUiLanguage>;
   listBooks: () => Promise<McpBook[]>;
   /** 全部旧分组（books.topic_id 的取值域）。主题真源是 wiki 里的主题文件，见 McpTopic 的说明 */
   listTopics: () => Promise<McpTopic[]>;

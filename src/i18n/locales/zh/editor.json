@@ -1,0 +1,324 @@
+{
+  "common": {
+    "close": "关闭",
+    "undo": "撤销",
+    "delete": "删除",
+    "loading": "读取中…",
+    "saved": "已保存",
+    "unsaved": "未保存",
+    "saving": "保存中",
+    "saveFailed": "保存失败",
+    "noWikiRoot": "尚未选择 Wiki 目录",
+    "readFailed": "读取失败",
+    "topicReadFailed": "主题读取失败"
+  },
+  "bookCitation": {
+    "unavailable": "原书当前不可用",
+    "source": "原文",
+    "titleWithPosition": "{{name}} · 跳到原文位置",
+    "sourceExcerptPosition": "原文 · 摘录位置",
+    "book": "原书",
+    "clickToPosition": "点击跳到原文位置",
+    "clickToOpen": "点击打开原文"
+  },
+  "cite": {
+    "view": "查看",
+    "failed": "引用失败，请重试",
+    "addedTo": "已加到〈{{title}}〉",
+    "newSummaryTitle": "新总结",
+    "createdAndCited": "已新建〈{{title}}〉并引用",
+    "menuLabel": "引用到",
+    "toTopicSummary": "引用到本主题的总结",
+    "toSummary": "引用到总结",
+    "recent": "最近",
+    "noSummaries": "还没有总结",
+    "newSummaryAndCite": "新建总结并引用",
+    "selfReference": "不能引用正在写的这一篇",
+    "targetClosed": "没插进去：那篇总结已经关掉了",
+    "noWikiRoot": "请先在知识库里设置目录",
+    "topicNotFound": "找不到这个主题"
+  },
+  "citeDialog": {
+    "title": "引用",
+    "searchPlaceholder": "搜原文、总结、概念、实体",
+    "noMatch": "没有匹配的页面",
+    "hint": "选中后在右侧打开，划选文字即可引用"
+  },
+  "avatars": {
+    "both": "你与 AI 都编辑过",
+    "user": "你编辑过",
+    "ai": "AI 编辑"
+  },
+  "bubble": {
+    "cite": "引用",
+    "bold": "加粗",
+    "italic": "斜体",
+    "link": "链接"
+  },
+  "media": {
+    "deleted": {
+      "image": "已删除图片",
+      "math": "已删除公式"
+    },
+    "deleteTitle": "删除（⌘Z 可撤销）"
+  },
+  "feedCitation": {
+    "deleted": "这条已删除",
+    "unknownFeed": "未知来源"
+  },
+  "module": {
+    "startTimeout": "模块未能启动，请检查代码或重新加载",
+    "loadFailed": "模块加载失败",
+    "loading": "正在加载模块…",
+    "reload": "重新加载",
+    "invalidCode": "模块代码不合法",
+    "drag": "拖动模块",
+    "titleLabel": "模块标题",
+    "finishTextEditing": "完成文字编辑",
+    "editText": "编辑文字",
+    "editCode": "编辑代码",
+    "delete": "删除模块",
+    "layout": "模块排版",
+    "layoutBlock": "独占一行",
+    "layoutLeft": "靠左环绕",
+    "layoutRight": "靠右环绕",
+    "width": "宽度",
+    "widthLabel": "模块宽度",
+    "textEditingHint": "点击虚线内的文字即可修改，自动保存；完成后恢复模块交互。",
+    "codeFormat": "代码格式",
+    "pasteHint": "粘贴代码，点击显示",
+    "code": "模块代码",
+    "reactPlaceholder": "import { Button } from \"@/components/ui/button\"\n\nexport function Pattern() {\n  return <Button>点击我</Button>\n}",
+    "htmlPlaceholder": "粘贴包含样式和脚本的 HTML…",
+    "fillExample": "填入示例",
+    "preparing": "正在准备…",
+    "show": "显示",
+    "empty": "尚未添加模块代码",
+    "codeTooLarge": "模块代码最多 512 KB",
+    "virtualFile": "自定义模块.tsx",
+    "htmlTooLarge": "模块 HTML 最多 512 KB",
+    "externalScripts": "请使用自包含 HTML 和普通 JavaScript；外部脚本与模块导入暂不支持",
+    "inlineHandlers": "请使用 addEventListener 绑定交互事件",
+    "invalid": {
+      "version": "交互模块版本不受支持",
+      "format": "模块代码格式不受支持",
+      "html": "交互模块 HTML 超出限制",
+      "title": "交互模块标题不合法",
+      "state": "交互模块状态必须是有效的 JSON 对象（最多 64 KB）",
+      "texts": "模块文字必须是文本字典（最多 64 KB）",
+      "layout": "交互模块排版不受支持",
+      "width": "交互模块宽度必须为 25–100"
+    }
+  },
+  "outputCitations": {
+    "label": "被主题总结引用"
+  },
+  "selectionBar": {
+    "label": "选区工具",
+    "cite": "引用",
+    "copy": "复制"
+  },
+  "review": {
+    "kind": {
+      "rewritten": "这段被改写了",
+      "added": "新增",
+      "removed": "删除"
+    },
+    "frontmatterUpdated": "页面元信息已更新",
+    "collapse": "收起",
+    "expand": "展开",
+    "before": "原来",
+    "after": "现在",
+    "formatUpdated": "格式或属性已更新",
+    "accept": "✓ 保留",
+    "revert": "✗ 撤销",
+    "neverReviewed": "此页从未审查",
+    "markSeen": "我看过了",
+    "dirty": "有未审查改动 · 审查完才能编辑",
+    "acceptAllTitle": "全部当作已审查，磁盘内容一个字不动",
+    "acceptAll": "全部保留",
+    "collapseNotes": "收起批注",
+    "expandNotes": "展开批注",
+    "banner": "有页面存在未审查改动",
+    "citeBlocked": "这页有未审查改动，审查完才能带出处引用",
+    "keepFailed": "保留失败，请重试",
+    "revertFailed": "撤销失败，请重试",
+    "markFailed": "标记失败，请重试"
+  },
+  "table": {
+    "addRowBefore": "上方加行",
+    "addRowAfter": "下方加行",
+    "addColumnBefore": "左侧加列",
+    "addColumnAfter": "右侧加列",
+    "clearCells": "清空内容",
+    "deleteRow": "删除行",
+    "deleteColumn": "删除列",
+    "deleteTable": "删除表格",
+    "toolbar": "表格工具条",
+    "selectTable": "选中整张表格",
+    "selectTableTitle": "选中整张表格，再按 ⌫ 删除",
+    "selectColumn": "选中第 {{n}} 列",
+    "selectColumnTitle": "选中这一列；按住 ⇧ 再点另一列，选中多列",
+    "selectFirstRow": "选中第一行",
+    "selectRow": "选中第 {{n}} 行",
+    "selectRowTitle": "选中这一行；按住 ⇧ 再点另一行，选中多行",
+    "appendRow": "新增一行",
+    "tableDeleted": "已删除表格",
+    "rowDeleted": "已删除行",
+    "columnDeleted": "已删除列"
+  },
+  "editor": {
+    "modulePasteBlocked": "交互模块仅支持学习主题，请粘贴到主题正文",
+    "citationWriteBackFailed": "出处未能写回来源页",
+    "pastedWithBookCitation": "已带原文出处",
+    "pastedWithCitation": "已带出处",
+    "placeholder": "写点什么…",
+    "nothingToCite": "选中的内容里没有能引用的段落"
+  },
+  "image": {
+    "unavailable": "图片无法显示",
+    "unavailableNamed": "图片无法显示：{{alt}}",
+    "loading": "图片加载中…"
+  },
+  "link": {
+    "sourcePageMissing": "来源页面不存在",
+    "feedSource": "订阅原文",
+    "readBook": "阅读原书",
+    "pageMissing": "这个页面还不存在",
+    "sourceBlockDeleted": "来源段落已删除",
+    "readSource": "阅读《{{title}}》原文",
+    "openSource": "打开来源",
+    "removeCitation": "去掉出处"
+  },
+  "readingView": {
+    "relatedConcepts": "相关概念",
+    "clickToRename": "点击重命名",
+    "edited": "{{time}}编辑",
+    "updated": "{{date}}更新",
+    "created": "{{date}}创建",
+    "mergedFrom": "合并自：",
+    "conflicts": "与其他页面存在未裁决冲突",
+    "saveFailedRetry": "保存失败，请重试后再点完成",
+    "savedShared_other": "已保存，{{count}} 个主题里看到的都是新版本"
+  },
+  "slash": {
+    "items": {
+      "paragraph": {
+        "title": "正文",
+        "description": "普通段落"
+      },
+      "heading2": {
+        "title": "标题 2",
+        "description": "二级标题"
+      },
+      "heading3": {
+        "title": "标题 3",
+        "description": "三级标题"
+      },
+      "horizontalRule": {
+        "title": "分割线",
+        "description": "一条横线分隔上下文"
+      },
+      "bulletList": {
+        "title": "无序列表",
+        "description": "带圆点的列表"
+      },
+      "orderedList": {
+        "title": "有序列表",
+        "description": "带编号的列表"
+      },
+      "taskList": {
+        "title": "待办列表",
+        "description": "可勾选的清单"
+      },
+      "codeBlock": {
+        "title": "代码块",
+        "description": "等宽字体的代码"
+      },
+      "table": {
+        "title": "表格",
+        "description": "三行三列，带表头"
+      },
+      "image": {
+        "title": "图片",
+        "description": "按路径或网址插入"
+      },
+      "mathBlock": {
+        "title": "公式块",
+        "description": "独占一行的 LaTeX 公式"
+      },
+      "interactiveModule": {
+        "title": "自定义模块",
+        "description": "嵌入 AI 生成的交互内容"
+      },
+      "cite": {
+        "title": "引用",
+        "description": "从原文、总结、概念里引一段，带出处"
+      },
+      "wikiLink": {
+        "title": "链接到页面",
+        "description": "插入 `[[`，接着选页面"
+      },
+      "blockquote": {
+        "title": "引述",
+        "description": "把一段排成引述格式"
+      }
+    },
+    "groups": {
+      "text": "文字",
+      "list": "列表",
+      "block": "内容块",
+      "relation": "关联"
+    },
+    "label": "插入内容",
+    "filterHint": "输入关键词筛选内容",
+    "empty": "没有匹配的内容，试试其他关键词",
+    "select": "选择",
+    "insert": "插入",
+    "imagePrompt": "图片路径或网址，回车插入"
+  },
+  "math": {
+    "doubleClickToEdit": "双击改公式"
+  },
+  "excerpt": {
+    "bookGone": "原文已不在资料库中",
+    "from": "出自",
+    "quotedTitle": "《{{title}}》",
+    "paragraph": " · 第 {{n}} 段"
+  },
+  "wikiLink": {
+    "kind": {
+      "book": "原文",
+      "summary": "总结",
+      "concept": "概念",
+      "entity": "实体",
+      "topic": "主题",
+      "excerpt": "摘录"
+    },
+    "detailIn": "{{kind}} · {{where}}",
+    "excerptOf": "摘录 · 《{{title}}》",
+    "thisTopicNamed": "本主题 · {{title}}",
+    "recent": "最近",
+    "thisTopic": "本主题",
+    "wholeLibrary": "全库",
+    "format": {
+      "article": "网页文章",
+      "pdf": "PDF",
+      "epub": "EPUB"
+    },
+    "menuLabel": "插入引用",
+    "noMatch": "没有匹配的内容",
+    "hint": "↑↓ 选择　↵ 插入　Esc 关闭"
+  },
+  "outputDoc": {
+    "inserted": "已插入正文",
+    "renameFailed": "改名失败，可能已有同名主题总结",
+    "back": "返回",
+    "titleHint": "总结标题就是文件名，改了会重命名磁盘文件",
+    "autoSaveHint": "自动保存：停笔即落盘，稍后记入 git"
+  },
+  "wikiService": {
+    "desktopOnly": "wiki 仅桌面版支持",
+    "invalidPath": "wiki 路径非法"
+  }
+}

@@ -23,10 +23,11 @@
  * （进入 / 退出多选那一下所有行跟着变一次，接受）。
  */
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Eye, EyeOff, Trash2 } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
 import { cn } from '@/lib/utils';
-import { feedFolderOf, formatUpdatedAt, UNFILED_FOLDER_NAME } from '@/services/feed/feedTable';
+import { feedFolderOf, formatUpdatedAt, unfiledFolderName } from '@/services/feed/feedTable';
 import { itemTime } from '@/services/feed/itemTime';
 import type { Feed, FeedFolder, FeedItem } from '@/services/feed/types';
 import { useInboxStore } from '@/stores/inboxStore';
@@ -84,6 +85,7 @@ export function FeedStreamList({
   /** 没有消息时显示的空态 */
   empty: ReactNode;
 }) {
+  const { t } = useTranslation('feeds');
   const setItemsStatus = useInboxStore(s => s.setItemsStatus);
   const { busyId, collect, collectTo, dialog } = useCollectItem();
   const savedLabel = useSavedTopicLabel();
@@ -160,14 +162,14 @@ export function FeedStreamList({
 
   const topicName = (feed: Feed | undefined) => {
     const folderId = feed ? feedFolderOf(feed, folders) : null;
-    return folderId === null ? UNFILED_FOLDER_NAME : folders.find(folder => folder.id === folderId)?.name ?? UNFILED_FOLDER_NAME;
+    return folderId === null ? unfiledFolderName() : folders.find(folder => folder.id === folderId)?.name ?? unfiledFolderName();
   };
 
   if (!items.length) return <>{empty}{dialog}</>;
 
   return (
     <>
-      <ul aria-label="动态" className="flex flex-col">
+      <ul aria-label={t('nav.updates')} className="flex flex-col">
         {shown.map(item => {
           const feed = feedById.get(item.feedId);
           return (
@@ -226,6 +228,7 @@ const StreamRow = memo(function StreamRow({
   onMenuOpenChange: (itemId: string, open: boolean) => void;
   onSetStatus: (ids: string[], status: 'seen' | 'unseen') => Promise<unknown>;
 }) {
+  const { t } = useTranslation('feeds');
   const unseen = item.status === 'unseen';
   const saved = item.status === 'saved';
   const keep = busy || menuOpen;
@@ -243,12 +246,12 @@ const StreamRow = memo(function StreamRow({
       <div data-row-gutter="" className="relative h-5 w-[22px] shrink-0">
         {unseen && (
           <span className={cn('absolute inset-0 flex items-center justify-center', showBox ? 'opacity-0' : HIDE_ON_REVEAL)}>
-            <span role="img" aria-label="未看" title="未看" className="size-1.5 rounded-full bg-primary" />
+            <span role="img" aria-label={t('filter.status.unseen')} title={t('filter.status.unseen')} className="size-1.5 rounded-full bg-primary" />
           </span>
         )}
         <div className={cn('absolute inset-0 flex items-center justify-center', !showBox && REVEAL)}>
           <Checkbox
-            aria-label={`选择${item.title}`}
+            aria-label={t('selectItem', { title: item.title })}
             checked={isSelected}
             onClick={event => onToggleRow(item.id, event.shiftKey)}
           />
@@ -274,12 +277,12 @@ const StreamRow = memo(function StreamRow({
         <div className="mt-2 flex items-center gap-1.5 overflow-hidden text-[11px] whitespace-nowrap text-muted-foreground">
           <button
             type="button"
-            title="只看这个源"
+            title={t('stream.onlyThisFeed')}
             onClick={() => onFocusFeed(item.feedId)}
             className="inline-flex min-w-0 items-center gap-1.5 rounded-sm text-foreground/70 underline-offset-2 outline-hidden hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
           >
             <FeedAvatar feed={feed} className="size-4 rounded-sm text-[10px]" />
-            <span className="min-w-0 truncate">{feed?.title ?? '未知来源'}</span>
+            <span className="min-w-0 truncate">{feed?.title ?? t('reader.unknownSource')}</span>
           </button>
           {topic !== null && <><Sep /><span>{topic}</span></>}
           <Sep />
@@ -291,13 +294,13 @@ const StreamRow = memo(function StreamRow({
               {item.savedBookId ? (
                 <button
                   type="button"
-                  title="打开资料"
+                  title={t('collect.openSource')}
                   onClick={() => onOpenBook(item.savedBookId!)}
                   className="rounded-sm text-primary underline-offset-2 outline-hidden hover:underline focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  已收录到{label === UNFILED_LABEL ? '「未归类」' : label}
+                  {label === t('collect.unsorted') ? t('collect.savedToUnsorted') : t('collect.savedTo', { label })}
                 </button>
-              ) : <span className="text-primary">已收录</span>}
+              ) : <span className="text-primary">{t('stream.saved')}</span>}
             </>
           )}
         </div>
@@ -324,8 +327,8 @@ const StreamRow = memo(function StreamRow({
         {!saved && (
           <button
             type="button"
-            aria-label={unseen ? '标记已看' : '标记未看'}
-            title={unseen ? '标记已看' : '标记未看'}
+            aria-label={unseen ? t('bulk.markSeen') : t('stream.markUnseen')}
+            title={unseen ? t('bulk.markSeen') : t('stream.markUnseen')}
             onClick={() => void onSetStatus([item.id], unseen ? 'seen' : 'unseen')}
             className={ICON_BTN}
           >
@@ -334,8 +337,8 @@ const StreamRow = memo(function StreamRow({
         )}
         <button
           type="button"
-          aria-label="删除"
-          title="删除"
+          aria-label={t('bulk.delete')}
+          title={t('bulk.delete')}
           onClick={() => void deleteItems([item.id])}
           className={cn(ICON_BTN, 'hover:bg-destructive/8 hover:text-destructive')}
         >
@@ -346,8 +349,7 @@ const StreamRow = memo(function StreamRow({
   );
 });
 
-/** savedTopicLabel 没有主题时的说法 */
-const UNFILED_LABEL = '未归类';
+
 
 function Sep() {
   return <span aria-hidden="true" className="text-border">·</span>;

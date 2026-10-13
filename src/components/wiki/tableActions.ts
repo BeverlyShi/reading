@@ -16,6 +16,7 @@ import { NodeSelection, TextSelection, type EditorState } from '@tiptap/pm/state
 import type { Node as PMNode } from '@tiptap/pm/model';
 import { CellSelection, TableMap, deleteCellSelection, findTable, isInTable, selectedRect } from '@tiptap/pm/tables';
 import { toast } from 'sonner';
+import i18n from '@/i18n';
 
 /** 当前选区落在哪张表上、是哪种选法 */
 export type TableMode = 'cursor' | 'rows' | 'cols' | 'cells' | 'table';
@@ -167,7 +168,7 @@ export function appendRow(editor: Editor, tablePos: number) {
 /** 删除都弹这一条：撤销就是编辑器自己的 undo，与 ⌘Z 同一条历史 */
 function undoToast(editor: Editor, message: string) {
   toast(message, {
-    action: { label: '撤销', onClick: () => { if (!editor.isDestroyed) editor.chain().focus().undo().run(); } },
+    action: { label: i18n.t('editor:common.undo'), onClick: () => { if (!editor.isDestroyed) editor.chain().focus().undo().run(); } },
   });
 }
 
@@ -178,7 +179,7 @@ export function deleteTable(editor: Editor) {
   const ok = editor.state.selection instanceof NodeSelection
     ? editor.chain().focus().deleteSelection().run()
     : editor.chain().focus().deleteTable().run();
-  if (ok) undoToast(editor, '已删除表格');
+  if (ok) undoToast(editor, i18n.t('editor:table.tableDeleted'));
   return ok;
 }
 
@@ -191,7 +192,7 @@ export function deleteRows(editor: Editor) {
   const ok = editor.chain().focus().deleteRow().run();
   if (!ok) return false;
   putCursor(editor, target.pos, target.top, target.left);
-  undoToast(editor, '已删除行');
+  undoToast(editor, i18n.t('editor:table.rowDeleted'));
   return true;
 }
 
@@ -203,7 +204,7 @@ export function deleteColumns(editor: Editor) {
   const ok = editor.chain().focus().deleteColumn().run();
   if (!ok) return false;
   putCursor(editor, target.pos, target.top, target.left);
-  undoToast(editor, '已删除列');
+  undoToast(editor, i18n.t('editor:table.columnDeleted'));
   return true;
 }
 

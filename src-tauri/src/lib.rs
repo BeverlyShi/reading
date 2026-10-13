@@ -4,6 +4,8 @@ use sqlx::{Acquire, Row};
 use tauri::State;
 use tauri_plugin_sql::{DbInstances, DbPool};
 
+#[macro_use]
+mod ui_lang;
 mod article_images;
 mod extension_server;
 mod youtube_player;
@@ -124,7 +126,7 @@ async fn chunk_fts_table_exists(
         .await
         .map_err(|e| e.to_string())?;
     if row.is_none() {
-        eprintln!("[fts] chunk_fts 表不存在，跳过本次 FTS 写入（等待迁移完成）");
+        eprintln!("[fts] chunk_fts table missing, skipping this FTS write (waiting for migration)");
     }
     Ok(row.is_some())
 }
@@ -370,7 +372,7 @@ fn bind_json_value<'q>(
                 query.bind(n.as_f64().unwrap_or_default())
             }
         }
-        _ => return Err("参数只支持 null / 数字 / 字符串，数组与对象请先序列化成字符串".into()),
+        _ => return Err(tr!("参数只支持 null / 数字 / 字符串，数组与对象请先序列化成字符串", "Parameters must be null, a number, or a string. Serialize arrays and objects to strings first.")),
     })
 }
 
@@ -389,20 +391,21 @@ async fn execute_batch_in_pool(
     for (i, st) in statements.iter().enumerate() {
         let mut query = sqlx::query(&st.sql);
         for param in &st.params {
-            query = bind_json_value(query, param).map_err(|msg| format!("第 {} 条语句：{msg}", i + 1))?;
+            query = bind_json_value(query, param).map_err(|msg| tr!("第 {} 条语句：{msg}", "Statement {}: {msg}", i + 1))?;
         }
         let result = query
             .execute(&mut *tx)
             .await
-            .map_err(|e| format!("第 {} 条语句失败：{e}", i + 1))?;
+            .map_err(|e| tr!("第 {} 条语句失败：{e}", "Statement {} failed: {e}", i + 1))?;
         if let Some(expected) = st.expected_rows {
             let actual = result.rows_affected();
             if actual != expected {
                 tx.rollback()
                     .await
-                    .map_err(|e| format!("第 {} 条语句 CAS 未命中且回滚失败：{e}", i + 1))?;
-                return Err(format!(
+                    .map_err(|e| tr!("第 {} 条语句 CAS 未命中且回滚失败：{e}", "Statement {} CAS check failed and rollback failed: {e}", i + 1))?;
+                return Err(tr!(
                     "第 {} 条语句 CAS 未命中：预期影响 {} 行，实际影响 {} 行",
+                    "Statement {} CAS check failed: expected {} rows affected, got {}",
                     i + 1, expected, actual
                 ));
             }
@@ -551,7 +554,7 @@ async fn search_similar_in_scope(
     chapter_chunk_ids: Option<&[String]>,
 ) -> Result<SearchResult, String> {
     if query_embedding.is_empty() {
-        return Err("query_embedding 为空".to_string());
+        return Err(tr!("query_embedding 为空", "query_embedding is empty"));
     }
     if top_k <= 0 {
         return Ok(SearchResult { results: Vec::new(), skipped: 0 });
@@ -586,7 +589,7 @@ async fn search_similar_in_scope(
 
         if query_embedding.len() as i64 != dim {
             eprintln!(
-                "[search] 跳过 chunk={chunk_id}: query 维度 {} 与存储 dim {dim} 不符",
+                "[search] skipping chunk={chunk_id}: query dim {} does not match stored dim {dim}",
                 query_embedding.len()
             );
             skipped += 1;
@@ -598,7 +601,7 @@ async fn search_similar_in_scope(
                 scored.push(ChunkScore { chunk_id, score });
             }
             Err(e) => {
-                eprintln!("[search] 跳过损坏向量 chunk={chunk_id}: {e}");
+                eprintln!("[search] skipping corrupt vector chunk={chunk_id}: {e}");
                 skipped += 1;
             }
         }
@@ -700,7 +703,7 @@ async fn search_chunks_fts(
     let rows = match query.build().fetch_all(pool).await {
         Ok(rows) => rows,
         Err(e) => {
-            eprintln!("[fts] search_chunks_fts 降级为空（表未就绪或 MATCH 语法异常）: {e}");
+            eprintln!("[fts] search_chunks_fts degraded to empty (table not ready or bad MATCH syntax): {e}");
             return Ok(FtsSearchResult { results: Vec::new() });
         }
     };
@@ -1261,7 +1264,7 @@ const ZHIHU_FETCH_SCRIPT: &str = r#"
   function wallHint() {
     if (document.getElementById('zh-zse-ck') || document.querySelector('meta#zh-zse-ck')) return 'zse-ck-challenge';
     var bt = document.body ? document.body.innerText.slice(0, 200) : '';
-    if (/系统监测|安全验证|unhuman|异常流量/.test(bt)) return 'risk-wall';
+    if (/系统监测|安全验证|unhuman|异常流量/.test(bt)) return 'risk-wall'; // i18n-exception: 匹配知乎页面上的中文风控文案
     if (document.querySelector('.signFlowModal, .Login-content')) return 'login-wall';
     return null;
   }
@@ -1304,7 +1307,7 @@ fn zhihu_fetch_run(app: tauri::AppHandle, answer_url: String, visible: bool) -> 
     if let Some(w) = app.get_webview_window("zhihu-fetch") {
         let _ = w.close();
     }
-    let url: tauri::Url = answer_url.parse().map_err(|e| format!("URL 无效: {e}"))?;
+    let url: tauri::Url = answer_url.parse().map_err(|e| tr!("URL 无效: {e}", "Invalid URL: {e}"))?;
     let window = tauri::WebviewWindowBuilder::new(
         &app,
         "zhihu-fetch",
@@ -1320,7 +1323,7 @@ fn zhihu_fetch_run(app: tauri::AppHandle, answer_url: String, visible: bool) -> 
     )
     .initialization_script(ZHIHU_FETCH_SCRIPT)
     .build()
-    .map_err(|e| format!("创建窗口失败: {e}"))?;
+    .map_err(|e| tr!("创建窗口失败: {e}", "Failed to create window: {e}"))?;
 
     // 通道2兜底：轮询原生窗口标题（精简状态，不含正文），变化即转发给主窗口。
     // 最长 ~100 秒后自动关窗，避免前端异常时遗留隐藏窗口。
@@ -1467,6 +1470,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_api_key,
             set_api_key,
+            ui_lang::set_ui_language,
             write_chapter_phase1,
             write_chunk_embeddings_batch,
             db_execute_batch,

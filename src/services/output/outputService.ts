@@ -9,6 +9,7 @@ import {
   deleteFile,
   readFile,
 } from '@/services/wiki/wikiService';
+import i18n from '@/i18n';
 
 /** 输出文档所在目录（相对 wiki 根）；定义在 wikiIndex（页面类型也认它），这里原样转出 */
 export { OUTPUT_DIR };
@@ -37,9 +38,9 @@ export function isOutputRel(rel: string): boolean {
 /** 标题合法性：非空、不含非法字符、不以 . 开头。合法返回 null，否则返回给用户看的原因 */
 export function validateOutputTitle(title: string): string | null {
   const t = title.trim();
-  if (!t) return '标题不能为空';
-  if (ILLEGAL_TITLE_CHARS.test(t)) return '标题不能包含 / \\ : * ? " < > |';
-  if (t.startsWith('.')) return '标题不能以 . 开头';
+  if (!t) return i18n.t('topics:errors.titleEmpty');
+  if (ILLEGAL_TITLE_CHARS.test(t)) return i18n.t('topics:errors.titleIllegalChars');
+  if (t.startsWith('.')) return i18n.t('topics:errors.titleLeadingDot');
   return null;
 }
 

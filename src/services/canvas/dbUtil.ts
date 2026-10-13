@@ -2,6 +2,7 @@
  * canvas/dbUtil.ts — 落库基础设施：连接类型 / 忙重试 / 锚点断言 / 镜头列白名单。
  */
 import { getDb } from '../db';
+import i18n from '@/i18n';
 
 /**
  * scope → SQL 锚点列名的**运行时**白名单（闭合映射表，非纯类型注解——类型会被擦除，
@@ -29,7 +30,7 @@ export async function execWithRetry(
       }
       // 多态锚点 CHECK 违例 → 转友好错误，不把裸 SQLite 报文抛到 UI（承接 A-1 spike 约束3 / G3）
       if (/CHECK constraint/i.test(msg)) {
-        throw new Error('画布写入失败：节点 / 簇 / 边必须恰好属于一本书或一个项目（锚点非法）');
+        throw new Error(i18n.t('app:canvas.invalidAnchor'));
       }
       throw e;
     }
@@ -43,6 +44,6 @@ export async function execWithRetry(
 export function assertExactlyOneAnchor(bookId: string | null, projectId: string | null, what: string): void {
   const n = (bookId != null ? 1 : 0) + (projectId != null ? 1 : 0);
   if (n !== 1) {
-    throw new Error(`画布写入失败：${what} 锚点非法（须恰好属于一本书或一个项目；bookId=${bookId}, projectId=${projectId}）`);
+    throw new Error(i18n.t('app:canvas.invalidAnchorDetail', { what, bookId: String(bookId), projectId: String(projectId) }));
   }
 }

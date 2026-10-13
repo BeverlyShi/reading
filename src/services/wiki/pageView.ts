@@ -8,6 +8,7 @@
  * questions → excerpts → concepts → entities → 输出 取第一个。
  */
 
+import { currentUiLanguage } from '@/i18n';
 import { bookIdFromTarget, bookPositionFromTarget } from './bookReference';
 import { feedItemIdFromTarget } from '@/services/digest/feedReference';
 import { wikiLinkRegExp } from '@reading/core/wikiMarkup';
@@ -128,6 +129,12 @@ export function mergedFromEntries(page: WikiPage, names: WikiNameIndex): Array<{
 
 // ── 展示零件 ──────────────────────────────────────────────────────────────
 
+/** 月日跟随界面语言：zh「8月30日」/ en「Aug 30」 */
+function monthDayText(d: Date): string {
+  const locale = currentUiLanguage() === 'en' ? 'en' : 'zh-CN';
+  return new Intl.DateTimeFormat(locale, { month: locale === 'en' ? 'short' : 'long', day: 'numeric' }).format(d);
+}
+
 /** `2026-08-30` → `8月30日`；解析不出日期返回 null（那就整条不显示） */
 export function formatMonthDay(value: string | null): string | null {
   if (!value) return null;
@@ -136,7 +143,10 @@ export function formatMonthDay(value: string | null): string | null {
   const month = Number(m[1]);
   const day = Number(m[2]);
   if (!month || month > 12 || !day || day > 31) return null;
-  return `${month}月${day}日`;
+  // 闰年里取日期：2 月 29 日也认；日子超出当月（4 月 31 日）不报
+  const d = new Date(2000, month - 1, day);
+  if (d.getMonth() !== month - 1) return null;
+  return monthDayText(d);
 }
 
 /** 毫秒时间戳 → `8月30日`；空值或非法时间返回 null（那就退回创建日） */
@@ -144,7 +154,7 @@ export function formatMonthDayFromMs(ms: number | null | undefined): string | nu
   if (!ms || !Number.isFinite(ms) || ms <= 0) return null;
   const d = new Date(ms);
   if (Number.isNaN(d.getTime())) return null;
-  return `${d.getMonth() + 1}月${d.getDate()}日`;
+  return monthDayText(d);
 }
 
 // ── 正文链接 ──────────────────────────────────────────────────────────────

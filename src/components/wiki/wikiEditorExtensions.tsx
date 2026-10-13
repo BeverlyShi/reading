@@ -11,6 +11,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import katex from 'katex';
+import { useTranslation } from 'react-i18next';
 import {
   NodeViewContent,
   NodeViewWrapper,
@@ -74,6 +75,7 @@ function consumeMathBlockEdit(): boolean {
 }
 
 function MathView({ node, updateAttributes, selected, display, editor }: NodeViewProps & { display: boolean }) {
+  const { t } = useTranslation('editor');
   const raw = String(node.attrs.raw ?? '');
   const latex = stripMathDelimiters(raw, display);
   const [editing, setEditing] = useState(() => editor.isEditable && display && consumeMathBlockEdit());
@@ -132,7 +134,7 @@ function MathView({ node, updateAttributes, selected, display, editor }: NodeVie
       <span
         contentEditable={false}
         onDoubleClick={openEditor}
-        title="双击改公式"
+        title={t('math.doubleClickToEdit')}
         className="cursor-pointer"
         {...(html
           ? { dangerouslySetInnerHTML: html }
@@ -180,6 +182,7 @@ function hasBlockId(doc: { descendants: (fn: (node: { attrs: Record<string, unkn
  * 书已不在资料库里就整行灰掉不可点，同出处角标的失效口径。
  */
 function ExcerptBookSourceLine({ bookId, position }: { bookId: string; position: string | null }) {
+  const { t } = useTranslation('editor');
   const { onOpenBook, books } = useWikiEditorContext();
   const book = books?.find(item => item.id === bookId);
   // 编辑器没拿到书库（books 没给）时不算失效，只是叫不出书名
@@ -187,7 +190,7 @@ function ExcerptBookSourceLine({ bookId, position }: { bookId: string; position:
   return (
     <div
       contentEditable={false}
-      title={gone ? '原文已不在资料库中' : book?.title}
+      title={gone ? t('excerpt.bookGone') : book?.title}
       className={cn(
         'mt-2 flex items-center gap-1.5 font-sans not-italic text-[11px]',
         gone ? 'text-muted-foreground/60' : 'text-muted-foreground',
@@ -195,7 +198,7 @@ function ExcerptBookSourceLine({ bookId, position }: { bookId: string; position:
     >
       <span className="size-1.5 shrink-0 rounded-full bg-foreground/70" />
       <span className="min-w-0 truncate">
-        出自
+        {t('excerpt.from')}
         {!gone && onOpenBook ? (
           <span
             // 编辑器里点内容默认是挪光标，这里拦下来改成回原文
@@ -203,10 +206,10 @@ function ExcerptBookSourceLine({ bookId, position }: { bookId: string; position:
             onClick={() => onOpenBook(bookId, position ? { position } : undefined)}
             className="text-primary cursor-pointer hover:underline"
           >
-            《{book?.title ?? '原文'}》
+            {t('excerpt.quotedTitle', { title: book?.title ?? t('bookCitation.source') })}
           </span>
         ) : (
-          <span>《{book?.title ?? '原文'}》</span>
+          <span>{t('excerpt.quotedTitle', { title: book?.title ?? t('bookCitation.source') })}</span>
         )}
       </span>
     </div>
@@ -220,6 +223,7 @@ function ExcerptBookSourceLine({ bookId, position }: { bookId: string; position:
  * 源段落被删了只灰掉、不吞正文。
  */
 function ExcerptSourceLine({ rel, blockId }: { rel: string; blockId: string }) {
+  const { t } = useTranslation('editor');
   const { names, onOpenPage } = useWikiEditorContext();
   const root = useWikiStore(s => s.root);
   const page = useMemo(() => resolveRel(names, rel), [names, rel]);
@@ -247,7 +251,7 @@ function ExcerptSourceLine({ rel, blockId }: { rel: string; blockId: string }) {
   return (
     <div
       contentEditable={false}
-      title={!page ? '来源页面不存在' : gone ? '来源段落已删除' : page.rel}
+      title={!page ? t('link.sourcePageMissing') : gone ? t('link.sourceBlockDeleted') : page.rel}
       className={cn(
         'mt-2 flex items-center gap-1.5 font-sans not-italic text-[11px]',
         stale ? 'text-muted-foreground/60' : 'text-muted-foreground',
@@ -255,7 +259,7 @@ function ExcerptSourceLine({ rel, blockId }: { rel: string; blockId: string }) {
     >
       {page && <span className={typeDotClass(page.type)} />}
       <span className="min-w-0 truncate">
-        出自
+        {t('excerpt.from')}
         {page ? (
           <span
             // 编辑器里点内容默认是挪光标，这里拦下来改成开栏定位
@@ -263,12 +267,12 @@ function ExcerptSourceLine({ rel, blockId }: { rel: string; blockId: string }) {
             onClick={() => onOpenPage(page.rel, { blockId })}
             className="text-primary cursor-pointer hover:underline"
           >
-            《{page.title}》
+            {t('excerpt.quotedTitle', { title: page.title })}
           </span>
         ) : (
-          <span>《{pageTitleFromRel(rel)}》</span>
+          <span>{t('excerpt.quotedTitle', { title: pageTitleFromRel(rel) })}</span>
         )}
-        {seq !== null && ` · 第 ${seq} 段`}
+        {seq !== null && t('excerpt.paragraph', { n: seq })}
       </span>
     </div>
   );
@@ -311,6 +315,7 @@ function BookCitationView({ node, selected }: NodeViewProps) {
 }
 
 function PlainLinkView({ node, selected }: NodeViewProps) {
+  const { t } = useTranslation('editor');
   const { names, fromType, onOpenPage, onOpenBook, books } = useWikiEditorContext();
   const target = String(node.attrs.target ?? '');
   const bookId = bookIdFromTarget(target);
@@ -324,7 +329,7 @@ function PlainLinkView({ node, selected }: NodeViewProps) {
   return (
     <NodeViewWrapper as="span" className={`inline ${selected ? SELECTED_RING : ''}`}>
       {bookId && onOpenBook && (!books || book) ? (
-        <span contentEditable={false} title={`阅读《${book?.title ?? label}》原文`}
+        <span contentEditable={false} title={t('link.readSource', { title: book?.title ?? label })}
           onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}
           onClick={e => { e.preventDefault(); if (position) onOpenBook(bookId, { position }); else onOpenBook(bookId); }}
           className="text-primary cursor-pointer hover:underline">{label}</span>
@@ -340,7 +345,7 @@ function PlainLinkView({ node, selected }: NodeViewProps) {
           {label}
         </span>
       ) : (
-        <span contentEditable={false} title={bookId ? '原书当前不可用' : '这个页面还不存在'} className="text-muted-foreground/70">
+        <span contentEditable={false} title={bookId ? t('bookCitation.unavailable') : t('link.pageMissing')} className="text-muted-foreground/70">
           {label}
         </span>
       )}
@@ -418,6 +423,7 @@ function useCitationSeq(props: NodeViewProps): number {
  * 源页面不在索引里、或那一段已被删掉，角标画成灰的——出处失效要看得见，但不吞正文。
  */
 function CitationView(props: NodeViewProps) {
+  const { t } = useTranslation('editor');
   const { node, selected, deleteNode } = props;
   const { names, fromType, onOpenPage } = useWikiEditorContext();
   const root = useWikiStore(s => s.root);
@@ -454,7 +460,7 @@ function CitationView(props: NodeViewProps) {
           delay={300}
           render={<sup />}
           contentEditable={false}
-          title={page ? page.rel : '来源页面不存在'}
+          title={page ? page.rel : t('link.sourcePageMissing')}
           // 编辑器里点原子节点默认是选中它，这里拦下来只留浮层
           onMouseDown={(e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); }}
           className={cn(
@@ -471,9 +477,9 @@ function CitationView(props: NodeViewProps) {
             <span className="min-w-0 truncate">{page ? page.title : target}</span>
           </div>
           <div className="mt-1.5 border-l-2 border-border pl-3.5 text-[11px] leading-relaxed text-muted-foreground line-clamp-3 whitespace-pre-wrap">
-            {!page ? '来源页面不存在'
-              : source.kind === 'loading' ? '读取中…'
-              : source.kind === 'gone' ? '来源段落已删除'
+            {!page ? t('link.sourcePageMissing')
+              : source.kind === 'loading' ? t('common.loading')
+              : source.kind === 'gone' ? t('link.sourceBlockDeleted')
               : source.text}
           </div>
           <div className="mt-2 flex items-center gap-1.5">
@@ -483,7 +489,7 @@ function CitationView(props: NodeViewProps) {
                 onClick={() => { setOpen(false); onOpenPage(page.rel, { blockId }); }}
                 className="h-6 px-2 rounded-md text-xs text-primary hover:bg-muted transition-colors"
               >
-                打开来源
+                {t('link.openSource')}
               </button>
             )}
             {props.editor.isEditable && <button
@@ -491,7 +497,7 @@ function CitationView(props: NodeViewProps) {
               onClick={() => { setOpen(false); deleteNode(); }}
               className="h-6 px-2 rounded-md text-xs text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
             >
-              去掉出处
+              {t('link.removeCitation')}
             </button>}
           </div>
         </PopoverContent>

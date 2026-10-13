@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import type { TocItem } from '@/types/book';
@@ -34,6 +35,7 @@ interface TocPanelProps {
 }
 
 export function TocPanel({ toc, activeHref, onSelect, onClose, contained = false }: TocPanelProps) {
+  const { t } = useTranslation('reader');
   const panelRef = useRef<HTMLDivElement>(null);
 
   // 自动滚动到当前章节
@@ -81,7 +83,7 @@ export function TocPanel({ toc, activeHref, onSelect, onClose, contained = false
       )}
     >
       <div className="h-11 flex items-center justify-between pl-4 pr-2 shrink-0 border-b border-white/10">
-        <span className="text-sm font-semibold">目录</span>
+        <span className="text-sm font-semibold">{t('toc.title')}</span>
         <Button variant="ghost" size="icon" className="size-7" onClick={onClose}>
           <X className="size-3" />
         </Button>
@@ -92,7 +94,7 @@ export function TocPanel({ toc, activeHref, onSelect, onClose, contained = false
       <div className={cn('overflow-y-auto overscroll-contain py-2', contained ? 'min-h-0' : 'max-h-[calc(100vh-102px)]')}>
         {toc.length > 0
           ? <TocItems items={toc} depth={0} activeHref={activeHref} onSelect={onSelect} onClose={onClose} />
-          : <p className="px-4 py-3 text-[11px] text-muted-foreground">暂无目录</p>
+          : <p className="px-4 py-3 text-[11px] text-muted-foreground">{t('toc.empty')}</p>
         }
       </div>
     </div>

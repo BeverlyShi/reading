@@ -1,0 +1,91 @@
+{
+  "format": {
+    "article": "Web article",
+    "transcript": "Audio/Video"
+  },
+  "formatOption": {
+    "epub": "EPUB ebook",
+    "article": "Web article",
+    "transcript": "Audio/Video transcript"
+  },
+  "source": "Source",
+  "cancel": "Cancel",
+  "listSeparator": ", ",
+  "bookInfo": {
+    "added": "Added {{date}}"
+  },
+  "deleteDialog": {
+    "deleted": "Source deleted",
+    "failed": "Couldn't delete. Try again.",
+    "title": "Delete this source?",
+    "bookTitle": "“{{title}}” ",
+    "removeHint": "To take it out of the topic, open that topic and click “Remove”.",
+    "notInTopics": "It isn't in any topic. ",
+    "deleting": "Deleting…",
+    "confirm": "Delete source",
+    "bulkTitle": "Delete selected sources?",
+    "bulkBody": "The selected sources will also be removed from their topics. This can't be undone.",
+    "bulkHint": "To just take them out of topics, use “Remove from topic” under “Add to topic…”.",
+    "inTopic": "It's still in the topic <b>“{{title}}”</b>. Deleting it removes it from this topic too. ",
+    "irreversible": "This can't be undone."
+  },
+  "filters": {
+    "active": "{{label}}: {{names}}",
+    "multiSelect": "Select multiple",
+    "multiSelectOf": "Select multiple: {{label}}",
+    "noMatch": "No matches"
+  },
+  "actions": {
+    "copyIdFailed": "Couldn't copy. Note down the book ID manually.",
+    "copiedId": "Book ID copied",
+    "moreFor": "More actions: {{title}}",
+    "more": "More",
+    "readingSettings": "Reading settings",
+    "assignTopic": "Add to topic…",
+    "copyId": "Copy ID",
+    "delete": "Delete source"
+  },
+  "page": {
+    "navLabel": "Sources navigation",
+    "workspace": "Workspace",
+    "title": "Sources",
+    "unclassified": "Unsorted",
+    "searchPlaceholder": "Search titles or sources",
+    "formatFilter": "Format",
+    "topicFilter": "Topic",
+    "sortByAdded": "Date added",
+    "import": "Import",
+    "noMatch": "No matching sources",
+    "selectItem": "Select: {{title}}",
+    "unread": "Unread",
+    "read": "Read",
+    "assign": "Add to topic",
+    "bulkActions": "Bulk actions",
+    "clearSelection": "Clear selection",
+    "unclassifiedOptionHint": "Not in a topic yet",
+    "filtersLabel": "Filters",
+    "findTopic": "Find a topic",
+    "clearFilters": "Clear filters",
+    "selectAll": "Select all",
+    "colTitle": "Title",
+    "colTopic": "Topic",
+    "sortNewestToggle": "Newest first, click to switch",
+    "sortOldestToggle": "Oldest first, click to switch",
+    "allAssigned": "Every source is in a topic",
+    "emptyLibrary": "No sources yet. Click “Import” at the top right.",
+    "topicCell": "Topic: {{title}}, click to change",
+    "pickerPlaceholder": "Search topics, or type a new name and press Enter",
+    "delete": "Delete"
+  },
+  "move": {
+    "moved": "Added to “{{title}}”",
+    "movedFrom": "Added to “{{title}}” and removed from its previous topic",
+    "detached": "Removed from topic. The source is back in Unsorted.",
+    "failed": "Couldn't add to topic. Try again.",
+    "created": "Created topic “{{title}}” and added the sources",
+    "createFailed": "Couldn't create the topic. Try again.",
+    "undo": "Undo",
+    "undoFailed": "Couldn't undo",
+    "undoFailedManual": "Couldn't undo. Delete it manually."
+  }
+}

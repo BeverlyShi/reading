@@ -1,19 +1,24 @@
 /**
  * ReaderFocusPage — 不在主题工作区里的原文阅读壳（整屏阅读页退役后剩下的那一屏）。
  *
- * 整屏阅读 = 主题页的专注态（见 WikiPageShell）：书归了主题，从哪打开都落到那个主题里读。
- * 这一屏只接主题工作区接不住的：未归类的原文（面包屑「主题 / 未归类 / 书名」，「未归类」主题壳）、
- * 转写稿（标签里读不了）、窄屏（没有标签页）。长相与专注态一致——侧栏折起、只有正文，文档头的 ⤢ 是按下态，
- * 再点、面包屑的 ⤢、Esc 都是返回来时那一屏。顶栏右侧留一个「···」（放进主题 / 复制 ID / 删除资料）。
+ * 书归了主题，从哪打开都落到那个主题里读（见 WikiPageShell）。这一屏只接主题工作区接不住的：
+ * 未归类的原文（面包屑「主题 / 未归类」，「未归类」主题壳）、转写稿（标签里读不了）、窄屏（没有标签页）。
+ * 长相与主题页一致：打开是普通态——侧栏照旧、宽屏有一个书名标签（✕ = 返回来时那一屏）、文档头一行；
+ * 文档头的 ⤢ 进专注态（藏标签、书名进面包屑；侧栏不动），再点 ⤢、面包屑的 ⤢、Esc 退出专注。
+ * 专注与否记在 appTopBarStore.readerFocus（顶栏据此画面包屑），离开这一屏复位。
+ * 顶栏右侧留一个「···」（放进主题 / 复制 ID / 删除资料）。
  */
 
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
 import { TranscriptReaderPage } from '@/pages/TranscriptReaderPage';
 import { EmbeddedBookReader } from '@/components/wiki/EmbeddedBookReader';
 import { AssignTopicsDialog } from '@/components/topics/AssignTopicsDialog';
 import { DeleteMaterialDialog } from '@/components/materials/DeleteMaterialDialog';
 import { MaterialMenu } from '@/components/materials/MaterialActions';
+import { SingleTabStrip } from '@/components/wiki/SingleTabStrip';
+import { useIsWide } from '@/components/wiki/usePageTabs';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { useBookStore } from '@/stores/bookStore';
 import { topicOf, type ReaderFrom } from '@/types/navigation';
@@ -28,15 +33,24 @@ export function ReaderFocusPage({ bookId, from, locate, onLocated, onBack, onOpe
   locate?: string;
   /** 跳完（或确定跳不了）回调，外壳据此把这一屏的 locate 抹掉 */
   onLocated?: () => void;
-  /** 退出（⤢ / Esc / 顶栏返回）：回来时那一屏 */
+  /** 离开（关掉书名标签）：回来时那一屏 */
   onBack: () => void;
   /** 文档头的所在主题 chip */
   onOpenTopic: (rel: string) => void;
   /** 资料删掉之后（回资料列表） */
   onDeleted: () => void;
 }) {
+  const { t } = useTranslation('reader');
   const book = useBookStore(s => s.books.find(b => b.id === bookId));
   const topBarSlot = useAppTopBarStore(s => s.actionsSlot);
+  const focused = useAppTopBarStore(s => s.readerFocus);
+  const setReaderFocus = useAppTopBarStore(s => s.setReaderFocus);
+  const wide = useIsWide();
+  // 打开是普通态；离开这一屏把专注复位（侧栏跟着回来）
+  useEffect(() => {
+    setReaderFocus(false);
+    return () => setReaderFocus(false);
+  }, [setReaderFocus]);
   const [assigning, setAssigning] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const topicRel = topicOf(from) ?? undefined;
@@ -55,8 +69,10 @@ export function ReaderFocusPage({ bookId, from, locate, onLocated, onBack, onOpe
   );
 
   return (
-    <div className="h-full min-w-0 bg-background">
+    <div className="flex h-full min-w-0 flex-col bg-background">
       {menu}
+      {wide && !focused && <SingleTabStrip title={book?.title ?? t('focus.sourceFallback')} onClose={onBack} />}
+      <div className="min-h-0 flex-1">
       {transcript ? (
         <TranscriptReaderPage key={bookId} bookId={bookId} />
       ) : (
@@ -65,14 +81,15 @@ export function ReaderFocusPage({ bookId, from, locate, onLocated, onBack, onOpe
           bookId={bookId}
           active
           onFocusIn={NOOP}
-          focused
-          onToggleFocus={onBack}
+          focused={focused}
+          onToggleFocus={() => setReaderFocus(!focused)}
           topicRel={topicRel}
           onOpenTopic={onOpenTopic}
           locate={locate}
           onLocated={onLocated}
         />
       )}
+      </div>
       {book && (
         <>
           <AssignTopicsDialog bookIds={assigning ? [book.id] : null} onOpenChange={setAssigning} />

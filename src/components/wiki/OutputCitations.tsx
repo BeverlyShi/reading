@@ -8,6 +8,7 @@
 
 import { useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 
 /** 引用这一页的输出页：入链里筛出 type=output 就是全部答案 */
@@ -27,6 +28,7 @@ export function OutputCitations({ page, index, onOpenPage }: {
   index: WikiIndex;
   onOpenPage: (rel: string) => void;
 }) {
+  const { t } = useTranslation('editor');
   const [open, setOpen] = useState(false);
   const outputs = outputCitations(page, index);
 
@@ -38,7 +40,7 @@ export function OutputCitations({ page, index, onOpenPage }: {
         onClick={() => setOpen(v => !v)}
         className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground transition-colors"
       >
-        <span>被主题总结引用</span>
+        <span>{t('outputCitations.label')}</span>
         {open ? <ChevronDown className="size-2.5" /> : <ChevronRight className="size-2.5" />}
       </button>
       {open && (

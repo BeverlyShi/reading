@@ -7,12 +7,13 @@
 
 import { toast } from 'sonner';
 import { deleteFile } from '@/services/wiki/wikiService';
-import { createTopicFile, isValidTopicTitle, TITLE_RULE_MESSAGE } from '@/services/topics/createTopic';
+import { createTopicFile, isValidTopicTitle, titleRuleMessage } from '@/services/topics/createTopic';
 import { moveBooksToTopic, revertBooksTopics } from '@/services/topics/setBooksTopics';
 import { useTopicPinsStore } from '@/stores/topicPinsStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { truncateTitle } from '@/components/topics/topicVisuals';
+import i18n from '@/i18n';
 
 const errorText = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
 
@@ -29,17 +30,17 @@ export async function moveMaterials(root: string, bookIds: string[], targetRel: 
     if (changes.length === 0) return true;
     const moved = changes.some(change => change.rel !== targetRel && change.removed.length > 0);
     const message = targetRel
-      ? `已放进「${truncateTitle(index.byRel.get(targetRel)?.title ?? targetRel, 12)}」${moved ? '，并从原主题移出' : ''}`
-      : '已移出主题，资料回到了「未归类」';
+      ? i18n.t(moved ? 'materials:move.movedFrom' : 'materials:move.moved', { title: truncateTitle(index.byRel.get(targetRel)?.title ?? targetRel, 12) })
+      : i18n.t('materials:move.detached');
     toast(message, {
       action: {
-        label: '撤销',
-        onClick: () => { void revertBooksTopics(root, changes).catch(e => toast.error(errorText(e, '撤销失败'))); },
+        label: i18n.t('materials:move.undo'),
+        onClick: () => { void revertBooksTopics(root, changes).catch(e => toast.error(errorText(e, i18n.t('materials:move.undoFailed')))); },
       },
     });
     return true;
   } catch (e) {
-    toast.error(errorText(e, '放进主题失败，请重试'));
+    toast.error(errorText(e, i18n.t('materials:move.failed')));
     return false;
   }
 }
@@ -48,19 +49,20 @@ export async function moveMaterials(root: string, bookIds: string[], targetRel: 
 export async function createTopicWithMaterials(root: string, topicTitle: string, bookIds: string[]): Promise<boolean> {
   const title = topicTitle.trim();
   if (!isValidTopicTitle(title)) {
-    toast.error(TITLE_RULE_MESSAGE);
+    toast.error(titleRuleMessage());
     return false;
   }
   const existing = useWikiIndexStore.getState().index.byType.question.find(page => page.title === title);
   if (existing) return moveMaterials(root, bookIds, existing.rel);
   try {
+    // i18n-exception: 页头 status 的落盘值
     const rel = await createTopicFile(root, title, '未解答', bookIds);
     // 单一归属：资料从原来的主题摘掉（新主题里已经写好，不再动它）
     const moved = await moveBooksToTopic(root, bookIds, rel);
     await refreshAll();
-    toast(`已新建主题「${truncateTitle(title, 12)}」并放入`, {
+    toast(i18n.t('materials:move.created', { title: truncateTitle(title, 12) }), {
       action: {
-        label: '撤销',
+        label: i18n.t('materials:move.undo'),
         onClick: () => {
           void (async () => {
             try {
@@ -69,7 +71,7 @@ export async function createTopicWithMaterials(root: string, topicTitle: string,
               useTopicPinsStore.getState().removeRel(root, rel);
               await refreshAll();
             } catch (e) {
-              toast.error(errorText(e, '撤销失败，请手动删除'));
+              toast.error(errorText(e, i18n.t('materials:move.undoFailedManual')));
             }
           })();
         },
@@ -77,7 +79,7 @@ export async function createTopicWithMaterials(root: string, topicTitle: string,
     });
     return true;
   } catch (e) {
-    toast.error(errorText(e, '新建主题失败，请重试'));
+    toast.error(errorText(e, i18n.t('materials:move.createFailed')));
     return false;
   }
 }

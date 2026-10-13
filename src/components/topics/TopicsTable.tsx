@@ -27,10 +27,12 @@ import { TopicCheckbox } from './TopicCheckbox';
 import { MENU_ITEM, TopicMenuContent, TopicStatusRadioGroup } from './TopicActionsMenu';
 import { HOME_STATUS_ORDER, StatusRing } from './topicVisuals';
 import { groupCheckState, selectionCapture, type TopicEntry, type TopicItemHandlers } from './topicsLayout';
+import { useTranslation } from 'react-i18next';
 
 const COLS = 'grid grid-cols-[44px_minmax(0,1fr)_180px_150px]';
 const TH = 'flex h-[42px] items-center gap-1.5 px-4 text-left outline-hidden hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset';
 
+// i18n-exception: 状态值做键
 const ALL_SHOWN: Record<QuestionStatus, boolean> = { '未解答': true, '部分回答': true, '已回答': true };
 
 export function TopicsTable({ entries, searching, sort, onSort, pinned, handlers }: {
@@ -41,8 +43,10 @@ export function TopicsTable({ entries, searching, sort, onSort, pinned, handlers
   pinned: Set<string>;
   handlers: TopicItemHandlers;
 }) {
+  const { t } = useTranslation('topics');
   const [shown, setShown] = useState<Record<QuestionStatus, boolean>>(ALL_SHOWN);
   const filtered = HOME_STATUS_ORDER.some(status => !shown[status]);
+  // i18n-exception: 缺省状态是落盘的 frontmatter 值
   const visible = entries.filter(({ page }) => shown[page.status ?? '未解答']);
   const clearFilter = () => setShown(ALL_SHOWN);
 
@@ -62,24 +66,24 @@ export function TopicsTable({ entries, searching, sort, onSort, pinned, handlers
   if (filtered && visible.length === 0) {
     body = (
       <div role="row" className="flex h-24 items-center justify-center gap-2.5 text-xs text-muted-foreground">
-        <span role="cell">没有符合筛选的主题</span>
-        <button type="button" onClick={clearFilter} className="text-primary hover:underline">全部显示</button>
+        <span role="cell">{t('table.noFilterMatch')}</span>
+        <button type="button" onClick={clearFilter} className="text-primary hover:underline">{t('table.showAll')}</button>
       </div>
     );
   } else if (visible.length === 0) {
-    body = muted(searching ? '没有匹配的主题' : '暂无');
+    body = muted(searching ? t('assign.noMatch') : t('emptyGroup'));
   } else {
     body = visible.map(renderRow);
   }
 
   return (
-    <div role="table" aria-label="主题列表" className="mt-1 rounded-xl border border-border bg-background">
+    <div role="table" aria-label={t('table.label')} className="mt-1 rounded-xl border border-border bg-background">
       <div role="row" className={cn(COLS, 'group/head sticky top-0 z-10 rounded-t-xl border-b border-border bg-muted text-[11px] text-muted-foreground')}>
         <div role="columnheader" className="flex items-center justify-center">
           {order.length > 0 && (
             <TopicCheckbox
               checked={allChecked}
-              label="全选"
+              label={t('table.selectAll')}
               shown={handlers.selecting}
               revealClassName="group-hover/head:opacity-100"
               onToggle={() => handlers.onSelectMany(order, allChecked !== true)}
@@ -89,14 +93,14 @@ export function TopicsTable({ entries, searching, sort, onSort, pinned, handlers
         </div>
         <div role="columnheader" aria-sort={sort === 'name' ? 'ascending' : 'none'}>
           <button type="button" onClick={() => onSort('name')} className={cn(TH, 'pl-1', sort === 'name' && 'text-foreground')}>
-            主题名称
+            <span className="truncate">{t('newTopicDialog.nameLabel')}</span>
             {sort === 'name' && <ArrowDown aria-hidden="true" className="size-2.5" />}
           </button>
         </div>
         <div role="columnheader">
           <DropdownMenu>
             <DropdownMenuTrigger className={cn(TH, filtered && 'text-primary hover:text-primary')}>
-              状态
+              <span className="truncate">{t('menu.status')}</span>
               <ListFilter aria-hidden="true" className="size-2.5" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-auto min-w-[184px]">
@@ -112,13 +116,13 @@ export function TopicsTable({ entries, searching, sort, onSort, pinned, handlers
                 </DropdownMenuCheckboxItem>
               ))}
               <DropdownMenuSeparator />
-              <DropdownMenuItem className={cn(MENU_ITEM, 'text-muted-foreground')} onClick={clearFilter}>全部显示</DropdownMenuItem>
+              <DropdownMenuItem className={cn(MENU_ITEM, 'text-muted-foreground')} onClick={clearFilter}>{t('table.showAll')}</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
         <div role="columnheader" aria-sort={sort === 'recent' ? 'descending' : 'none'}>
           <button type="button" onClick={() => onSort('recent')} className={cn(TH, sort === 'recent' && 'text-foreground')}>
-            最近编辑
+            <span className="truncate">{t('display.sortRecent')}</span>
             {sort === 'recent' && <ArrowDown aria-hidden="true" className="size-2.5" />}
           </button>
         </div>
@@ -135,6 +139,8 @@ function TopicRow({ page, pinned, handlers, order }: {
   /** 当前可见行的顺序，Shift 区间用 */
   order: string[];
 }) {
+  const { t } = useTranslation('topics');
+  // i18n-exception: 缺省状态是落盘的 frontmatter 值
   const status = page.status ?? '未解答';
   const editing = handlers.editingRel === page.rel;
   const selected = handlers.selected.has(page.rel);
@@ -167,7 +173,7 @@ function TopicRow({ page, pinned, handlers, order }: {
       <div role="cell" className="flex h-12 items-center justify-center">
         <TopicCheckbox
           checked={selected}
-          label={`选择：${page.title}`}
+          label={t('selectItem', { title: page.title })}
           shown={handlers.selecting}
           revealClassName="group-hover/row:opacity-100"
           onToggle={event => select(event.shiftKey)}
@@ -176,7 +182,7 @@ function TopicRow({ page, pinned, handlers, order }: {
       </div>
       <div role="cell" className="flex h-12 min-w-0 items-center gap-2 pr-4 pl-1 text-xs">
         {pinned && (
-          <span role="img" aria-label="已固定到侧栏" title="已固定到侧栏" className="inline-flex shrink-0 text-muted-foreground">
+          <span role="img" aria-label={t('pinned')} title={t('pinned')} className="inline-flex shrink-0 text-muted-foreground">
             <Pin className="size-2.5" />
           </span>
         )}
@@ -200,14 +206,14 @@ function TopicRow({ page, pinned, handlers, order }: {
       <div role="cell" className="px-2.5">
         {handlers.selecting ? (
           // 选择模式：点状态格是切换选中（由行上的捕获拦截处理），不挂下拉，免得按下就弹出菜单
-          <button type="button" aria-label={`状态：${page.title}`} className={statusLook}>
+          <button type="button" aria-label={t('table.statusFor', { title: page.title })} className={statusLook}>
             <StatusRing status={status} />
             {STATUS_LABEL[status]}
           </button>
         ) : (
           <DropdownMenu>
             <DropdownMenuTrigger
-              aria-label={`状态：${page.title}`}
+              aria-label={t('table.statusFor', { title: page.title })}
               onClick={event => event.stopPropagation()}
               className={statusLook}
             >
@@ -215,7 +221,7 @@ function TopicRow({ page, pinned, handlers, order }: {
               {STATUS_LABEL[status]}
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-auto min-w-[184px]">
-              <TopicStatusRadioGroup status={status} label="状态" onSetStatus={next => handlers.onSetStatus(page, next)} />
+              <TopicStatusRadioGroup status={status} label={t('menu.status')} onSetStatus={next => handlers.onSetStatus(page, next)} />
             </DropdownMenuContent>
           </DropdownMenu>
         )}
@@ -225,8 +231,8 @@ function TopicRow({ page, pinned, handlers, order }: {
       </div>
       <DropdownMenu>
         <DropdownMenuTrigger
-          aria-label={`主题操作：${page.title}`}
-          title="更多"
+          aria-label={t('actionsFor', { title: page.title })}
+          title={t('more')}
           data-select-ignore=""
           onClick={event => event.stopPropagation()}
           className="absolute top-1/2 right-2 flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground opacity-0 outline-hidden group-hover/row:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:opacity-100"

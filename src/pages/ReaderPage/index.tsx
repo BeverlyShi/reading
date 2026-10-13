@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import type { CanvasScope } from '@/services/canvasService';
 import type { ReaderEmbedded } from '@/types/reader';
 import { useReaderPage } from './useReaderPage';
@@ -24,13 +25,14 @@ export function ReaderPage(props: {
   /** 跳完（或确定跳不了）回调，调用方据此清掉待跳转位置 */
   onLocated?: () => void;
 }) {
+  const { t } = useTranslation('reader');
   const vm = useReaderPage(props);
 
   // ── Edge cases ────────────────────────────────────────────────────────────
   if (vm.bookMissing) {
     return (
       <div className="flex h-full items-center justify-center bg-background">
-        <span className="text-muted-foreground text-[13px]">书籍不存在</span>
+        <span className="text-muted-foreground text-[13px]">{t('page.bookMissing')}</span>
       </div>
     );
   }
@@ -43,8 +45,8 @@ export function ReaderPage(props: {
     return (
       <div className="flex h-full items-center justify-center bg-background">
         <div className="text-center space-y-2">
-          <p className="text-[13px] text-muted-foreground">无法打开此书</p>
-          <p className="text-[11px] text-muted-foreground/60">浏览器预览模式下，请在导入后立即打开</p>
+          <p className="text-[13px] text-muted-foreground">{t('page.cannotOpen')}</p>
+          <p className="text-[11px] text-muted-foreground/60">{t('page.browserPreviewHint')}</p>
         </div>
       </div>
     );

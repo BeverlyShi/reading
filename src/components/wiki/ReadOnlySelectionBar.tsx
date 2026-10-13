@@ -9,6 +9,7 @@
 import { useEffect, useState } from 'react';
 import type { Editor } from '@tiptap/react';
 import { Copy, TextQuote } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 const BTN = 'flex h-6 items-center gap-1 rounded-md px-2 text-xs text-foreground transition-colors hover:bg-muted';
 
@@ -20,6 +21,7 @@ export function ReadOnlySelectionBar({ editor, container, hidden = false, onCite
   hidden?: boolean;
   onCite: () => void;
 }) {
+  const { t } = useTranslation('editor');
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
 
   useEffect(() => {
@@ -55,14 +57,14 @@ export function ReadOnlySelectionBar({ editor, container, hidden = false, onCite
   return (
     <div
       role="toolbar"
-      aria-label="选区工具"
+      aria-label={t('selectionBar.label')}
       // 点工具条不能把选区抢走
       onMouseDown={e => e.preventDefault()}
       style={{ top: pos.top, left: pos.left }}
       className="absolute z-30 flex -translate-x-1/2 -translate-y-full items-center gap-0.5 rounded-lg border border-border bg-background p-1 shadow-lg"
     >
       <button type="button" className={`${BTN} font-semibold`} onClick={onCite}>
-        <TextQuote className="size-3" />引用
+        <TextQuote className="size-3" />{t('selectionBar.cite')}
       </button>
       <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border" />
       <button
@@ -71,7 +73,7 @@ export function ReadOnlySelectionBar({ editor, container, hidden = false, onCite
         // 走编辑器自己的复制（带出处，见 WikiEditor 的 handleRefCopy）
         onClick={() => { document.execCommand('copy'); setPos(null); }}
       >
-        <Copy className="size-3" />复制
+        <Copy className="size-3" />{t('selectionBar.copy')}
       </button>
     </div>
   );

@@ -3,6 +3,7 @@ import { isTauri } from './env';
 import { getApiKey } from './translationService';
 import { chatComplete } from './llm/llmClient';
 import { buildPrompt } from './prompts/category';
+import { currentUiLanguage } from '@/i18n';
 
 export function stripHtml(html: string): string {
   // 用 DOMParser 代替 innerHTML：避免 img src 等发起网络请求的副作用
@@ -100,11 +101,11 @@ async function runLightweightAi(
 
   const apiKey = await getApiKey().catch(() => '');
   if (!apiKey) {
-    console.warn('[lightweightAi] 跳过：未配置 API Key（book:', bookId, ')');
+    console.warn('[lightweightAi] Skipped: no API key (book:', bookId, ')');
     return;
   }
 
-  console.log(`[lightweightAi] ▶ 开始分析 book=${bookId}，种子文本 ${seedText.length} 字`);
+  console.log(`[lightweightAi] ▶ Analyzing book=${bookId}, seed text ${seedText.length} chars`);
 
   try {
     const db = await getDb();
@@ -114,7 +115,7 @@ async function runLightweightAi(
       [bookId],
     );
     if (statusRows[0]?.lightweight_ai_done === 1) {
-      console.log('[lightweightAi] 已分析过，跳过（幂等）book:', bookId);
+      console.log('[lightweightAi] Already analyzed; skipping (idempotent) book:', bookId);
       return;
     }
 
@@ -122,16 +123,16 @@ async function runLightweightAi(
       'SELECT name FROM topics ORDER BY name',
     );
     const topicNames = topicRows.map(r => r.name);
-    console.log(`[lightweightAi] 现有主题（${topicNames.length} 个）:`, topicNames.join('、') || '（空）');
+    console.log(`[lightweightAi] Existing topics (${topicNames.length}):`, topicNames.join(', ') || '(none)');
 
-    console.log('[lightweightAi] → 调用 DeepSeek API…');
+    console.log('[lightweightAi] → Calling DeepSeek API…');
     const t0 = Date.now();
-    const raw = await callDeepSeek(buildPrompt(topicNames, seedText), apiKey);
-    console.log(`[lightweightAi] ✓ API 调用成功（耗时 ${Date.now() - t0}ms）`);
+    const raw = await callDeepSeek(buildPrompt(topicNames, seedText, currentUiLanguage()), apiKey);
+    console.log(`[lightweightAi] ✓ API call succeeded (${Date.now() - t0}ms)`);
 
     const parsed = parseAiResponse(raw);
     if (!parsed) {
-      console.error('[lightweightAi] ✗ JSON 解析失败，原始响应:', raw.slice(0, 300));
+      console.error('[lightweightAi] ✗ JSON parse failed, raw response:', raw.slice(0, 300));
       return;
     }
 
@@ -142,19 +143,19 @@ async function runLightweightAi(
     );
     const bookTitle = titleRows[0]?.title ?? bookId;
     const decision = parsed.topic === null
-      ? '无法识别 → 归入未归类'
+      ? 'Unrecognized → left unsorted'
       : parsed.isNew
-        ? `新建主题「${parsed.topic}」`
-        : `复用已有主题「${parsed.topic}」`;
+        ? `New topic "${parsed.topic}"`
+        : `Reused existing topic "${parsed.topic}"`;
     console.log(
       [
-        '┌──────── [lightweightAi] AI 主题分析结果（BEV-189 验收）────────',
-        `│ 书名    : ${bookTitle}`,
-        `│ 种子预览: ${seedText.slice(0, 120).replace(/\n/g, ' ⏎ ')}${seedText.length > 120 ? '…' : ''}（共 ${seedText.length} 字）`,
-        `│ 现有主题: ${topicNames.join('、') || '（空）'}`,
-        `│ 独立识别: ${parsed.coreTopic ?? '（未输出）'}`,
-        `│ AI 判定 : ${decision}`,
-        `│ 摘要    : ${parsed.summary}`,
+        '┌──────── [lightweightAi] AI topic analysis (BEV-189 acceptance) ────────',
+        `│ Title     : ${bookTitle}`,
+        `│ Seed      : ${seedText.slice(0, 120).replace(/\n/g, ' ⏎ ')}${seedText.length > 120 ? '…' : ''} (${seedText.length} chars)`,
+        `│ Existing  : ${topicNames.join(', ') || '(none)'}`,
+        `│ Core topic: ${parsed.coreTopic ?? '(not returned)'}`,
+        `│ Decision  : ${decision}`,
+        `│ Summary   : ${parsed.summary}`,
         '└─────────────────────────────────────────────────────────',
       ].join('\n'),
     );
@@ -173,7 +174,7 @@ async function runLightweightAi(
       : parsed.topic !== null
         ? await upsertTopic(db, parsed.topic, topicNames)
         : null;
-    console.log(`[lightweightAi] 主题写入完成，topic_id=${topicId}${pinned ? '（已钉住，保留手动归类）' : ''}`);
+    console.log(`[lightweightAi] Topic written, topic_id=${topicId}${pinned ? ' (pinned; manual topic kept)' : ''}`);
 
     const now = Date.now();
     if (pinned) {
@@ -193,7 +194,7 @@ async function runLightweightAi(
        ON CONFLICT(book_id) DO UPDATE SET lightweight_ai_done = 1, updated_at = excluded.updated_at`,
       [bookId, now, now],
     );
-    console.log('[lightweightAi] ✓ 写库完成，book:', bookId);
+    console.log('[lightweightAi] ✓ Saved to database, book:', bookId);
 
     // BEV-189 揭晓动效数据：主题名 + 是否新建（与 upsertTopic 的判断口径一致——名称大小写不敏感未命中即新建）
     const topicIsNew = !pinned && parsed.topic !== null
@@ -208,7 +209,7 @@ async function runLightweightAi(
       topicIsNew,
     });
   } catch (err) {
-    console.error('[lightweightAi] ✗ Pipeline 异常 book:', bookId, err);
+    console.error('[lightweightAi] ✗ Pipeline error, book:', bookId, err);
   }
 }
 

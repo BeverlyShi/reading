@@ -26,6 +26,7 @@ import { TopicMenuContent } from './TopicActionsMenu';
 import { StatusRing } from './topicVisuals';
 import { selectionCapture } from './topicsLayout';
 import './topicHome.css';
+import { useTranslation } from 'react-i18next';
 
 export function TopicFolderCard({
   page, materials, pinned, showStatus = false, editing = false, selected = false, selecting = false, onSelect,
@@ -55,7 +56,9 @@ export function TopicFolderCard({
   onCommitRename: (title: string) => Promise<string | null>;
   onCancelRename: () => void;
 }) {
+  const { t } = useTranslation('topics');
   const [dragging, setDragging] = useState(false);
+  // i18n-exception: 缺省状态是落盘的 frontmatter 值
   const status = page.status ?? '未解答';
   const capture = onSelect ? selectionCapture({ selecting, editing, onSelect }) : null;
 
@@ -88,7 +91,7 @@ export function TopicFolderCard({
       {onSelect && (
         <TopicCheckbox
           checked={selected}
-          label={`选择：${page.title}`}
+          label={t('selectItem', { title: page.title })}
           shape="round"
           shown={selecting}
           revealClassName="group-hover/folder:opacity-100"
@@ -99,8 +102,8 @@ export function TopicFolderCard({
 
       <DropdownMenu>
         <DropdownMenuTrigger
-          aria-label={`主题操作：${page.title}`}
-          title="更多"
+          aria-label={t('actionsFor', { title: page.title })}
+          title={t('more')}
           data-select-ignore=""
           className="topic-card__menu absolute top-[18px] right-1.5 z-[2] flex size-7 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
@@ -130,7 +133,7 @@ export function TopicFolderCard({
       >
         {showStatus && <StatusRing status={status} className="mr-1.5 inline-block shrink-0 align-[-2px]" />}
         {pinned && (
-          <span role="img" aria-label="已固定到侧栏" title="已固定到侧栏" className="mr-1 inline-flex shrink-0 align-[-1px] text-muted-foreground">
+          <span role="img" aria-label={t('pinned')} title={t('pinned')} className="mr-1 inline-flex shrink-0 align-[-1px] text-muted-foreground">
             <Pin className="size-2.5" />
           </span>
         )}

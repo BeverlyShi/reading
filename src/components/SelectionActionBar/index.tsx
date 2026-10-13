@@ -13,6 +13,7 @@
  */
 
 import { Copy, Languages, Quote, Loader2, TextQuote } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { ABOVE_GAP, BELOW_GAP, TOP_MARGIN } from '@/lib/bubblePosition';
 
 /** 一格的宽度；格与格之间一条 1px 分隔线 */
@@ -48,6 +49,7 @@ export function SelectionActionBar({
   onCite,
   hint,
 }: SelectionActionBarProps) {
+  const { t } = useTranslation('reader');
   const count = 2 + (onCopy ? 1 : 0) + (onCite ? 1 : 0);
   // 只有翻译 / 摘录两格时沿用原来的 128 宽（收件箱条目），多格按 56 一格排
   const barWidth = count === 2 ? 128 : count * ACTION_BTN_W + (count - 1);
@@ -110,6 +112,7 @@ export function SelectionActionBar({
     fontWeight: 400,
     lineHeight: 1,
     letterSpacing: 0.2,
+    whiteSpace: 'nowrap',
   };
 
   // 提示挂在操作条右侧，右边放不下就换到左侧；上下与操作条同高居中对齐。
@@ -173,10 +176,10 @@ export function SelectionActionBar({
               onMouseLeave={e => {
                 (e.currentTarget as HTMLElement).style.background = 'transparent';
               }}
-              title="引用"
+              title={t('actionBar.cite')}
             >
               <TextQuote size={14} />
-              <span style={{ ...labelStyle, fontWeight: 600 }}>引用</span>
+              <span style={{ ...labelStyle, fontWeight: 600 }}>{t('actionBar.cite')}</span>
             </button>
             <div style={dividerStyle} />
           </>
@@ -193,14 +196,14 @@ export function SelectionActionBar({
           onMouseLeave={e => {
             (e.currentTarget as HTMLElement).style.background = 'transparent';
           }}
-          title="翻译"
+          title={t('actionBar.translate')}
         >
           {isTranslating ? (
             <Loader2 size={14} style={{ animation: 'spin 1s linear infinite' }} />
           ) : (
             <Languages size={14} />
           )}
-          <span style={labelStyle}>翻译</span>
+          <span style={labelStyle}>{t('actionBar.translate')}</span>
         </button>
 
         {/* 分隔线 */}
@@ -217,10 +220,10 @@ export function SelectionActionBar({
           onMouseLeave={e => {
             (e.currentTarget as HTMLElement).style.background = 'transparent';
           }}
-          title="摘录"
+          title={t('actionBar.excerpt')}
         >
           <Quote size={14} />
-          <span style={labelStyle}>摘录</span>
+          <span style={labelStyle}>{t('actionBar.excerpt')}</span>
         </button>
 
         {/* 复制按钮：EPUB 在桌面 app 里 Cmd+C 走不通（沙箱 iframe 不派事件），靠它兜底 */}
@@ -237,10 +240,10 @@ export function SelectionActionBar({
               onMouseLeave={e => {
                 (e.currentTarget as HTMLElement).style.background = 'transparent';
               }}
-              title="复制"
+              title={t('actionBar.copy')}
             >
               <Copy size={14} />
-              <span style={labelStyle}>复制</span>
+              <span style={labelStyle}>{t('actionBar.copy')}</span>
             </button>
           </>
         )}

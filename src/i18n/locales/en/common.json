@@ -1,0 +1,16 @@
+{
+  "app": {
+    "name": "ReadingWiki"
+  },
+  "save": "Save",
+  "saving": "Saving",
+  "cancel": "Cancel",
+  "copy": "Copy",
+  "required": "Required",
+  "optional": "Optional",
+  "saveFailedSeeConsole": "Couldn't save. See the console for details.",
+  "language": {
+    "zh": "中文",
+    "en": "English"
+  }
+}

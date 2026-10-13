@@ -560,3 +560,89 @@ describe('page 重名（三件工具共用的规则）', () => {
       .rejects.toThrow(/kind「摘录」认不出来/);
   });
 });
+
+describe('英文界面：回给模型的话跟随界面语言', () => {
+  const CJK = /[一-鿿]/;
+  const english = (patch: Partial<McpToolDeps> = {}) => writing({ uiLanguage: async () => 'en', ...patch });
+
+  it('create 的 kind 认英文说法；回执的 kind、note 与 warnings 都是英文', async () => {
+    const { deps: d, createWikiPage } = english();
+    const result = await editPage({
+      action: 'create', kind: 'Concept', title: '工具描述', books: ['b_b3f2a1'], body: '# 工具描述\n\n提到 Anthropic。',
+    }, d) as Receipt;
+    expect(createWikiPage).toHaveBeenCalledWith(expect.objectContaining({ kind: 'concept', title: '工具描述' }));
+    expect(result.kind).toBe('Concept');
+    expect(result.note).toMatch(/^Created Concept page "工具描述" with the body and committed it\./);
+    expect(result.note).toMatch(/Removed the level-1 heading/);
+    expect(result.warnings?.join('\n')).toMatch(/similar names: 工具描述即提示词/);
+    expect(result.warnings?.join('\n')).toMatch(/mentions existing pages without linking them: Anthropic/);
+    // 中文只剩页面标题这些数据
+    expect(result.note.replace(/工具描述/g, '')).not.toMatch(CJK);
+
+    const summary = await editPage({
+      action: 'create', kind: 'topic summary', title: 'Notes', topic: 'Harness', body: 'Body.',
+    }, d) as Receipt;
+    expect(summary.kind).toBe('Topic summary');
+  });
+
+  it('报错是英文：action、kind、old_text 零命中、摘录只读、app 不在', async () => {
+    const { deps: d } = english();
+    await expect(editPage({}, d)).rejects.toThrow(/^Missing action parameter\. Available: create \/ edit/);
+    await expect(editPage({ action: 'create', kind: 'Note', body: 'x' }, d))
+      .rejects.toThrow('Unrecognized kind "Note". Writable kinds: Topic summary / Summary / Concept / Entity.');
+    await expect(editPage({ action: 'edit', page: 'Anthropic', old_text: '没有这句' }, d))
+      .rejects.toThrow(/old_text was not found in "Anthropic"[\s\S]*browse_topics\(page="Anthropic"\)/);
+    await expect(editPage({ action: 'edit', page: 'Writing effective tools 摘录', old_text: 'x' }, d))
+      .rejects.toThrow(/is an excerpt and read-only/);
+    await expect(editPage({ action: 'edit', page: 'X' }, deps({ uiLanguage: async () => 'en' })))
+      .rejects.toThrow(/has to run in the Reading app/);
+  });
+
+  it('重名候选是英文，路径照旧能原样传回', async () => {
+    const twin = [...pages, wikiPage({ rel: 'concepts/评测记录.md', type: 'concept', bookIds: ['b3f2a1cafe'] })];
+    const { deps: d } = english({ listWikiPages: async () => twin });
+    const failure = await editPage({ action: 'append', page: '评测记录', body: 'x' }, d)
+      .catch(error => error as Error) as Error;
+    expect(failure.message).toContain('评测记录 (Topic summary)');
+    expect(failure.message).toContain('评测记录 (Concept)');
+    expect(failure.message).toMatch(/call again with kind set to the type shown in parentheses/);
+
+    const result = await editPage({ action: 'append', page: '评测记录', kind: 'Concept', body: 'More.' }, d) as Receipt;
+    expect(result.path).toBe('concepts/评测记录.md');
+    expect(result.note).toMatch(/^Appended a passage to the end of "评测记录"/);
+  });
+
+  it('delete 的 note 是英文，列出会悬空的页面', async () => {
+    const { deps: d } = english();
+    const result = await editPage({ action: 'delete', page: 'Anthropic' }, d) as Receipt;
+    expect(result.kind).toBe('Entity');
+    expect(result.note).toMatch(/^Deleted Entity page "Anthropic"\. Only this page was deleted/);
+    expect(result.note).toMatch(/links to it in 2 page\(s\) are now dangling: Writing effective tools, 评测记录/);
+  });
+});
+
+describe('英文界面 · 同名同类型的候选行（pickNamed）', () => {
+  it('所属、关联、修改时间与第一句都是英文，路径照旧原样传回', async () => {
+    const EDITED = new Date(2026, 8, 21, 17, 12).getTime();
+    const twin = [
+      ...pages,
+      wikiPage({ rel: 'concepts/Agent 循环 草稿.md', type: 'concept', bookIds: ['b3f2a1cafe'] }),
+      wikiPage({ rel: 'concepts/Agent 循环 2.md', type: 'concept', updatedAt: EDITED }),
+    ];
+    const texts: Record<string, string> = {
+      'concepts/Agent 循环 草稿.md': '---\n---\n\n见 [[Anthropic]] 的说法。\n',
+      'concepts/Agent 循环 2.md': '---\n---\n\nOne line. Second line.\n',
+    };
+    const { deps: d } = writing({
+      uiLanguage: async () => 'en',
+      listWikiPages: async () => twin,
+      readWikiPage: async rel => texts[rel] ?? TEXTS[rel] ?? '',
+    });
+    const failure = await editPage({ action: 'append', page: 'Agent 循环', body: 'x' }, d)
+      .catch(error => error as Error) as Error;
+    expect(failure.message).toContain('"Agent 循环" matches 2 items of type "Concept". Ask the user to choose:');
+    expect(failure.message).toContain('① Agent 循环 2 · not attached to any source · no linked pages · 2026-09-21 17:12 modified · "One line." · path concepts/Agent 循环 2.md');
+    expect(failure.message).toContain('② Agent 循环 草稿 · attached to "Writing effective tools" · linked to "Anthropic" · path concepts/Agent 循环 草稿.md');
+    expect(failure.message).toMatch(/pass the chosen item's path back in page exactly as shown/);
+  });
+});

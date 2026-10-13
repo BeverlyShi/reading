@@ -8,15 +8,20 @@
  *
  * 另一半职责是把「description 是提示词」这件事变成门禁：写工具必须点明会写数据、删除动作
  * 必须要求先跟用户确认——这些话一旦被顺手删掉，模型就会当成只读工具随手调。
+ *
+ * 工具说明有中英两版（TOOLS / TOOLS_EN）：中文版的断言照旧，英文版守住「与中文版只差 description」
+ * ——工具集、参数结构、枚举值、必填项一处都不能漂移；英文说明里除了原样保留的中文数据值不许夹中文。
  */
 
 import { describe, it, expect } from 'vitest';
 
 import {
-  TOOLS, MCP_TOOLS, LOCAL_MCP_TOOLS, PENDING_TOOLS, pendingToolError,
+  TOOLS, TOOLS_EN, toolDefs, MCP_TOOLS, LOCAL_MCP_TOOLS, PENDING_TOOLS, pendingToolError,
+  type McpJsonSchema, type McpToolDef,
 } from '@reading/core/tools';
 // @ts-expect-error mcpb-bridge 是纯 JS 包，没有类型声明（批 6 会随薄桥一起删）
-import { TOOLS as BRIDGE_TOOLS } from '../mcpb-bridge/bridge.js';
+import { TOOLS as BRIDGE_TOOLS, TOOLS_EN as BRIDGE_TOOLS_EN, toolsFor } from '../mcpb-bridge/bridge.js';
+import { listTools } from '../packages/mcp/src/listTools';
 
 /** 会真实写入用户数据的四件（write_feed_digest 只写 digests/，但同样是写） */
 const WRITE_TOOLS = ['manage_feeds', 'manage_topics', 'edit_page', 'write_feed_digest'];
@@ -30,6 +35,10 @@ const tool = (name: string) => TOOLS.find(item => item.name === name)!;
 describe('MCP 工具定义', () => {
   it('薄桥的 TOOLS 与 core 的 defs 逐字一致', () => {
     expect(BRIDGE_TOOLS).toEqual(TOOLS);
+  });
+
+  it('薄桥的英文版 TOOLS_EN 也与 core 逐字一致', () => {
+    expect(BRIDGE_TOOLS_EN).toEqual(TOOLS_EN);
   });
 
   it('对外七件工具，按 app 的 tab 排：订阅三件、主题三件、地图一件', () => {
@@ -128,5 +137,115 @@ describe('MCP 工具定义', () => {
     expect(def.inputSchema.required).toEqual(['markdown']);
     expect(def.description).toMatch(/\[\[feed:短ID\]\]/);
     expect(def.description).toMatch(/用户编辑过就停/);
+  });
+});
+
+/** 去掉所有 description 字段（递归），只剩结构：type / properties / items / required / enum … */
+function stripDescriptions(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripDescriptions);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value)
+      .filter(([key]) => key !== 'description')
+      .map(([key, inner]) => [key, stripDescriptions(inner)]));
+  }
+  return value;
+}
+
+/** 一件工具里所有的说明文字：工具本身 + 每一层参数的 description */
+function allDescriptions(def: McpToolDef): string[] {
+  const out = [def.description];
+  const walk = (schema: McpJsonSchema) => {
+    if (typeof schema.description === 'string') out.push(schema.description);
+    for (const inner of Object.values(schema.properties ?? {})) walk(inner);
+    if (schema.items) walk(schema.items);
+  };
+  walk(def.inputSchema);
+  return out;
+}
+
+/**
+ * 英文说明里允许原样出现的中文数据值：主题状态、kind 取值、特殊主题 / 分类名、系统文档名——
+ * 照原值传才认，写成英文会被当成不命中或静默落到默认值。长的排前面，免得被短的先剔掉一截。
+ */
+const KEPT_CJK_VALUES = [
+  '主题介绍', '主题总结', '阶段完成', '待研究', '研究中', '未归类', '未分类',
+  '总结页', '概念页', '实体页', '主题', '原文', '概念', '实体', '摘录',
+];
+const CJK = /[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/;
+
+describe('MCP 工具定义 · 中英两版', () => {
+  const en = (name: string) => TOOLS_EN.find(item => item.name === name)!;
+
+  it('英文版与中文版同样七件、同名同序', () => {
+    expect(TOOLS_EN.map(item => item.name)).toEqual(TOOLS.map(item => item.name));
+  });
+
+  it('每件工具的 inputSchema 去掉 description 后两版深度相等（参数、枚举值、必填项一处不漂）', () => {
+    for (const zh of TOOLS) {
+      expect(stripDescriptions(en(zh.name).inputSchema), zh.name).toEqual(stripDescriptions(zh.inputSchema));
+    }
+  });
+
+  it('两版的每个 description 都在、都不同：英文版没有漏翻的参数说明', () => {
+    for (const zh of TOOLS) {
+      const zhTexts = allDescriptions(zh);
+      const enTexts = allDescriptions(en(zh.name));
+      expect(enTexts.length, zh.name).toBe(zhTexts.length);
+      enTexts.forEach((text, i) => {
+        expect(text.length, `${zh.name} #${i}`).toBeGreaterThan(0);
+        expect(text, `${zh.name} #${i}`).not.toBe(zhTexts[i]);
+      });
+    }
+  });
+
+  it('英文说明里除了原样保留的中文数据值，不夹中文', () => {
+    for (const def of TOOLS_EN) {
+      for (const text of allDescriptions(def)) {
+        const rest = KEPT_CJK_VALUES.reduce((acc, value) => acc.split(value).join(''), text);
+        const hit = rest.match(CJK);
+        expect(hit, `${def.name}: …${hit ? rest.slice(Math.max(0, hit.index! - 20), hit.index! + 20) : ''}…`)
+          .toBeNull();
+      }
+    }
+  });
+
+  it('中文枚举值在英文说明里配了英文解释并提醒照原值传', () => {
+    for (const name of ['browse_topics', 'manage_topics']) {
+      expect(en(name).description).toMatch(/"待研究"\S* \(To research\)/);
+      expect(en(name).description).toMatch(/exactly as written/);
+    }
+    expect(en('edit_page').description).toMatch(/"概念页"\S* \(concept page\)/);
+    expect(en('get_relation_map').description).toMatch(/"摘录"\S* \(excerpts\)/);
+  });
+
+  it('英文版也守住硬规则：写工具点明写数据、删除先确认、不自动新建主题', () => {
+    for (const name of WRITE_TOOLS) expect(en(name).description).toMatch(/really writes/);
+    for (const name of DELETE_TOOLS) expect(en(name).description).toMatch(/[Cc]onfirm with the user/);
+    expect(en('manage_topics').description).toMatch(/not created automatically/);
+    expect(en('get_relation_map').description).toMatch(/needs the Reading app running/);
+  });
+
+  it('英文版速递说明：300 词上限、英文固定节标题、角标写法', () => {
+    const text = en('write_feed_digest').description;
+    expect(text).toMatch(/300 visible words/);
+    expect(text).toMatch(/"Worth a look"/);
+    expect(text).toMatch(/"Everything else"/);
+    expect(text).toMatch(/\[\[feed:shortID\]\]/);
+    expect(text).toMatch(/Stop if the user has edited it/);
+  });
+
+  it('按语言取版本：en 给英文版，其余给中文版；薄桥同一口径', () => {
+    expect(toolDefs('en')).toBe(TOOLS_EN);
+    expect(toolDefs('zh')).toBe(TOOLS);
+    expect(toolsFor('en')).toBe(BRIDGE_TOOLS_EN);
+    expect(toolsFor('zh')).toBe(BRIDGE_TOOLS);
+  });
+
+  it('reading-mcp 的 ListTools 跟界面语言走，每次现读', async () => {
+    let lang: 'zh' | 'en' = 'en';
+    const deps = { uiLanguage: async () => lang };
+    expect((await listTools(deps)).tools).toBe(TOOLS_EN);
+    lang = 'zh';
+    expect((await listTools(deps)).tools).toBe(TOOLS);
   });
 });

@@ -181,6 +181,47 @@ CSS 变量定义在 `src/App.css`（`:root` 浅色 / `.dark` 深色），经 `@t
 - ✅ 字号/圆角/字重存量漂移全量收敛（映射见 §2.1 / §3；2026-10-07 字号再收为 5 档、字重 2 档、图标 4 档，见 §2，wiki 与阅读器已在批 2 收敛，文件级允许名单只剩交互模块示例代码；例外保留：`rounded-[min(...)]` 动态表达式、`rounded-[inherit]`。原「画布岛屿领地 `rounded-[24px]`」的例外已随老画布退役消失，2026-08-23；画布现在的圆角是写作卡片 14px / 组件方块 10px / 模板区域 20px / 槽位框 14px，写在 `ConversationCanvas/canvas.css` 里）
 - ⏸ 深色模式逐屏走查（暂缓；但新变量的深色值必须同步写入 `.dark`，防止现状退化）
 
+## 8. 界面语言（i18n）
+
+界面文案中英双语（i18next + react-i18next），需求见 `docs/需求-中英双语界面-PRD-20261010.md`。
+
+- **文案放哪**：`src/i18n/locales/<zh|en>/<namespace>.json`，一个功能区一个文件（`common` 放通用词与 `app.name`，
+  另有 `sidebar` / `settings` / `time`……）。新 namespace 要在 `src/i18n/resources.ts` 两种语言各登记一次。
+  资源静态打包、同步初始化，没有懒加载。
+- **怎么写**：组件里 `const { t } = useTranslation('sidebar')`（跨 namespace 写 `t('common:save')`）；非组件代码
+  `import i18n from '@/i18n'` 后 `i18n.t(...)`。带变量的句子用插值 `{{name}}`，不拼接字符串（中英语序不同）；
+  数量用 i18next 复数（英文 `_one` / `_other`，中文只写 `_other`）；日期走 `Intl.DateTimeFormat`，参考
+  `src/services/feed/formatTime.ts`。键以中文资源为类型源（`src/i18n/i18next.d.ts`），写错键 tsc 直接报错。
+- **英文措辞**：核心产品词按 `docs/i18n-术语表.md`；导航项、页面标题 Title Case，按钮与菜单 Sentence case。
+- **切换**：侧栏「设置」上方的语言按钮调 `setUiLanguage`；App 按语言给界面整棵套 `key`，切换即重挂（App 自身的
+  导航栈与全局监听不动）。所以组件不必为语言变化单独订阅，`useMemo` 里算的文案、非 hook 的格式化函数也会换新。
+- **默认语言与持久化**：启动语言同步决定——本机缓存（localStorage `ui_language`）→ 本机存储里已有别的键（老安装）按中文
+  → 系统语言（`zh*` 中文，其余英文）；之后读 settings 表 `ui_language`（`getUiLanguage` / `saveUiLanguage`）。
+  表里还没有时（第一次碰到语言设置）就地定下并写入：老安装（`hasExistingLibrary`：库里已有书或主题）定中文——语言功能
+  上线前他们一直用中文，系统是英文也不该升级后突然变英文；新安装定为系统语言。之后只随用户手动切换改变。
+- **发布开关**：`src/i18n/index.ts` 的 `I18N_RELEASED`。为 false 时只有开发版（`import.meta.env.DEV`）能切，发布版固定
+  中文、不出切换按钮；批 3 全部翻完后已改为 true（正式开放）。
+- **守门测试**：
+  - `tests/i18nHardcoded.test.ts`（扫描口径在 `tests/i18nScan.ts`）：src 下去掉注释后仍有中文即失败，报 文件:行:内容。
+    跳过 `__tests__`、`src/i18n/locales`、`src/data`、`src/services/prompts`（给 LLM 的提示词不是界面）。
+    确属合理的中文（匹配中文标点的正则、分词停用词等）在命中行或上一行写 `i18n-exception: 原因`。
+  - 待迁移名单 `tests/i18n-pending.json` 只减不增：名单外的文件不许有写死中文；名单里的文件翻完必须删掉（否则失败）；
+    文件删了 / 改名了名单跟着改。重新生成整份名单的命令写在 `tests/i18nScan.ts` 文件头。
+  - `tests/i18nLocales.test.ts`：中英每个 namespace 的键集合一致（复数后缀归一后比较），英文里不许有中文（语言名「中文」除外）。
+- **测试环境**：`src/test-setup.ts` 把语言固定成中文（jsdom 的 `navigator.language` 是 en-US）；要测英文的用例自己
+  `changeLanguage('en')`，收尾自动切回。
+- **Rust 侧文案**：`src-tauri/src/ui_lang.rs` 存一个全局开关（默认中文）。前端 `src/i18n/index.ts` 在每次
+  `languageChanged`（启动定下语言、手动切换、读 settings 表后切换）时 `invoke('set_ui_language', { lang })`，
+  非 Tauri 环境跳过、失败只 `console.warn`。Rust 里返回给前端显示的报错 / 提示一律写
+  `tr!("中文格式串", "English format", 参数…)`：按 `ui_lang::is_en()` 二选一再 `format!`，两条格式串用同一组参数
+  （支持 `{e}` 内联捕获与位置参数，不支持 `name = expr`）。`#[macro_use] mod ui_lang;` 在 lib.rs 最前，各模块直接用。
+  - 不翻（保留中文并在行尾写 `// i18n-exception: 原因`）：写进文件 / 数据库 / git 历史的字符串（wiki 的 git 提交信息、
+    `SEED_CLAUDE` 规范文件正文——英文界面下新建的 wiki 写英文版 `SEED_CLAUDE_EN`，由 `wiki_seed` 的 `lang` 参数选择，只在缺失时补写，已有的不动）、返回给 MCP 客户端的结果（`mcp_endpoint.rs`）、给 LLM 的提示词、
+    匹配中文内容的规则（如 `fts.rs` 的「本段出自《」前缀、知乎抓取脚本里的风控文案正则）。
+  - 日志（`println!` / `eprintln!`）、只进日志不上屏的错误直接写英文，不走 `tr!`。
+  - 前端不按 Rust 报错的文字分支；以后真要分支，用稳定的英文前缀码（如 `transcribe.rs` 的 `[AUTH]`），别匹配译文。
+  - Rust 单测里断言中文报错照常成立（全局默认中文）；要测英文用 `ui_lang` 测试模块里的线程内开关，别改全局。
+
 ## 主题详情页（2026-09-08）
 
 > 历史口径：左栏宽度、资料文件夹结构与文档卡片尺寸已被下文「主题工作区」取代，冲突处以下文为准。

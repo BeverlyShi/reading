@@ -1,0 +1,41 @@
+{
+  "title": "设置",
+  "font": "字体",
+  "fontSize": "字号",
+  "translationKey": "翻译 · DeepSeek Key",
+  "semanticSearchKey": "语义检索 · 硅基流动 Key",
+  "siliconflowPlaceholder": "sk-...（硅基流动）",
+  "saveSiliconflowKey": "保存硅基流动 API Key",
+  "apiKeySaved": "API Key 已保存",
+  "siliconflowKeySaved": "硅基流动 API Key 已保存",
+  "keychainSaveFailed": "保存失败：无法写入 Keychain",
+  "apiSettings": {
+    "title": "API 设置",
+    "description": "问集不带 AI 账号，AI 功能用你自己的 API key。key 只存在本机系统钥匙串里。",
+    "getKey": "去获取",
+    "deepseekDesc": "对话、翻译、wiki 提炼",
+    "siliconflowLabel": "硅基流动 API Key",
+    "siliconflowDesc": "向量检索与精排",
+    "dashscopeLabel": "阿里云百炼 API Key",
+    "dashscopeDesc": "音频/视频转写",
+    "dashscopePlaceholder": "sk-...（Paraformer 语音转写用）",
+    "tavilyDesc": "网页搜索与网页正文提取",
+    "bochaLabel": "博查 API Key",
+    "bochaDesc": "网页搜索，中文结果更好"
+  },
+  "about": {
+    "version": "当前版本 {{version}}",
+    "checkForUpdates": "检查更新",
+    "checking": "检查中",
+    "upToDate": "已是最新版本",
+    "checkFailed": "检查失败，稍后再试"
+  },
+  "extension": {
+    "heading": "浏览器插件 · 连接信息",
+    "tokenCopied": "Token 已复制",
+    "copyFailed": "复制失败，请手动选取",
+    "help": "这个 token 供浏览器插件与 Claude 桌面版的 MCP 扩展连接本应用使用：插件见 extension/README.md，MCP 扩展见 docs/mcp桥安装指南.md，把上面的 token 填进对应的配置即可。",
+    "unavailable": "连接信息不可用：{{error}}",
+    "loading": "读取中……"
+  }
+}

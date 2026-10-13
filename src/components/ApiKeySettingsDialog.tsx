@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import { useTranslation } from 'react-i18next';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import {
   Dialog,
@@ -45,13 +46,14 @@ function KeyField({
   value: string;
   onChange: (v: string) => void;
 }) {
+  const { t } = useTranslation(['settings', 'common']);
   return (
     <div className="space-y-1.5">
       <div className="flex items-baseline justify-between gap-2">
         <label className="text-[11px] text-foreground" htmlFor={id}>
           {label}
           <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">
-            {required ? '必填' : '可选'}
+            {required ? t('common:required') : t('common:optional')}
           </span>
         </label>
         <button
@@ -59,7 +61,7 @@ function KeyField({
           onClick={() => { void openUrl(applyUrl); }}
           className="text-[11px] text-brand hover:underline shrink-0"
         >
-          去获取
+          {t('apiSettings.getKey')}
         </button>
       </div>
       <p className="text-[11px] text-muted-foreground">{desc}</p>
@@ -79,6 +81,7 @@ function KeyField({
  * 查到新版不在这儿开窗，而是交给 useUpdateStore——UpdateDialog 全 app 只挂在 App.tsx 那一份。
  */
 function AboutSection() {
+  const { t } = useTranslation('settings');
   const showUpdate = useUpdateStore(s => s.showUpdate);
   // 非 Tauri 环境（浏览器预览）拿不到版本号，显示「—」
   const [version, setVersion] = useState<string | null>(null);
@@ -100,21 +103,21 @@ function AboutSection() {
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] text-foreground">当前版本 {version ?? '—'}</span>
+        <span className="text-[11px] text-foreground">{t('about.version', { version: version ?? '—' })}</span>
         <Button
           variant="outline"
           size="sm"
           disabled={checkState === 'checking'}
           onClick={() => { void handleCheck(); }}
         >
-          检查更新
+          {t('about.checkForUpdates')}
         </Button>
       </div>
       {checkState !== 'idle' && (
         <p className="text-[11px] text-muted-foreground">
-          {checkState === 'checking' && '检查中'}
-          {checkState === 'latest' && '已是最新版本'}
-          {checkState === 'error' && '检查失败，稍后再试'}
+          {checkState === 'checking' && t('about.checking')}
+          {checkState === 'latest' && t('about.upToDate')}
+          {checkState === 'error' && t('about.checkFailed')}
         </p>
       )}
     </div>
@@ -122,6 +125,7 @@ function AboutSection() {
 }
 
 export function ApiKeySettingsDialog({ open, onOpenChange }: ApiKeySettingsDialogProps) {
+  const { t } = useTranslation(['settings', 'common']);
   const setApiKey = useTranslationStore(s => s.setApiKey);
   const [deepseekDraft, setDeepseekDraft] = useState('');
   const [siliconflowDraft, setSiliconflowDraft] = useState('');
@@ -164,11 +168,11 @@ export function ApiKeySettingsDialog({ open, onOpenChange }: ApiKeySettingsDialo
         saveKeychainKey('tavily', tavilyDraft.trim(), 'tavily_api_key'),
         saveKeychainKey('bocha', bochaDraft.trim(), 'bocha_api_key'),
       ]);
-      toast.success('API Key 已保存');
+      toast.success(t('apiKeySaved'));
       onOpenChange(false);
     } catch (err) {
-      console.error('[ApiKeySettingsDialog] 保存失败:', err);
-      toast.error('保存失败，请查看控制台');
+      console.error('[ApiKeySettingsDialog] save failed:', err);
+      toast.error(t('common:saveFailedSeeConsole'));
     } finally {
       setSaving(false);
     }
@@ -178,9 +182,9 @@ export function ApiKeySettingsDialog({ open, onOpenChange }: ApiKeySettingsDialo
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>API 设置</DialogTitle>
+          <DialogTitle>{t('apiSettings.title')}</DialogTitle>
           <DialogDescription>
-            问集不带 AI 账号，AI 功能用你自己的 API key。key 只存在本机系统钥匙串里。
+            {t('apiSettings.description')}
           </DialogDescription>
         </DialogHeader>
 
@@ -188,7 +192,7 @@ export function ApiKeySettingsDialog({ open, onOpenChange }: ApiKeySettingsDialo
           <KeyField
             id="deepseek-api-key"
             label="DeepSeek API Key"
-            desc="对话、翻译、wiki 提炼"
+            desc={t('apiSettings.deepseekDesc')}
             required
             applyUrl="https://platform.deepseek.com/api_keys"
             placeholder="sk-..."
@@ -198,8 +202,8 @@ export function ApiKeySettingsDialog({ open, onOpenChange }: ApiKeySettingsDialo
 
           <KeyField
             id="siliconflow-api-key"
-            label="硅基流动 API Key"
-            desc="向量检索与精排"
+            label={t('apiSettings.siliconflowLabel')}
+            desc={t('apiSettings.siliconflowDesc')}
             required
             applyUrl="https://cloud.siliconflow.cn/account/ak"
             placeholder="sk-..."
@@ -209,11 +213,11 @@ export function ApiKeySettingsDialog({ open, onOpenChange }: ApiKeySettingsDialo
 
           <KeyField
             id="dashscope-api-key"
-            label="阿里云百炼 API Key"
-            desc="音频/视频转写"
+            label={t('apiSettings.dashscopeLabel')}
+            desc={t('apiSettings.dashscopeDesc')}
             required={false}
             applyUrl="https://bailian.console.aliyun.com/"
-            placeholder="sk-...（Paraformer 语音转写用）"
+            placeholder={t('apiSettings.dashscopePlaceholder')}
             value={dashscopeDraft}
             onChange={setDashscopeDraft}
           />
@@ -221,7 +225,7 @@ export function ApiKeySettingsDialog({ open, onOpenChange }: ApiKeySettingsDialo
           <KeyField
             id="tavily-api-key"
             label="Tavily API Key"
-            desc="网页搜索与网页正文提取"
+            desc={t('apiSettings.tavilyDesc')}
             required={false}
             applyUrl="https://app.tavily.com/"
             placeholder="tvly-..."
@@ -231,8 +235,8 @@ export function ApiKeySettingsDialog({ open, onOpenChange }: ApiKeySettingsDialo
 
           <KeyField
             id="bocha-api-key"
-            label="博查 API Key"
-            desc="网页搜索，中文结果更好"
+            label={t('apiSettings.bochaLabel')}
+            desc={t('apiSettings.bochaDesc')}
             required={false}
             applyUrl="https://open.bochaai.com/"
             placeholder="bocha-..."
@@ -253,10 +257,10 @@ export function ApiKeySettingsDialog({ open, onOpenChange }: ApiKeySettingsDialo
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
-            取消
+            {t('common:cancel')}
           </Button>
           <Button onClick={handleSave} disabled={saving}>
-            {saving ? '保存中' : '保存'}
+            {saving ? t('common:saving') : t('common:save')}
           </Button>
         </DialogFooter>
       </DialogContent>

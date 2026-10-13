@@ -1,4 +1,5 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { CoverLoading } from '@/components/CoverLoading';
 import { ResizeOverlay } from '@/components/ResizeOverlay';
@@ -7,6 +8,7 @@ import type { ReaderViewProps } from '../viewTypes';
 
 /** EPUB 阅读区：容器 / 感应条 / 翻页钮 / 遮罩 / 封面 / 选区弹层 / 信息条。 */
 export function EpubReaderArea({ vm }: ReaderViewProps) {
+  const { t } = useTranslation('reader');
   const { book, themeBg, glass, glassIconStyle, glassBarStyle, location, ready, immersive } = vm;
 
   return (
@@ -40,7 +42,7 @@ export function EpubReaderArea({ vm }: ReaderViewProps) {
       {/* Error */}
       {vm.error && vm.coverPhase === 'done' && (
         <div className="absolute inset-0 flex items-center justify-center z-10">
-          <span className="text-[13px] text-destructive">加载失败：{vm.error}</span>
+          <span className="text-[13px] text-destructive">{t('loadFailed', { error: vm.error })}</span>
         </div>
       )}
 
@@ -107,7 +109,7 @@ export function EpubReaderArea({ vm }: ReaderViewProps) {
           disabled={!ready || !!location?.atStart}
           onMouseEnter={vm.showLeftBtn}
           onMouseLeave={vm.hideLeftBtn}
-          aria-label="上一页"
+          aria-label={t('epub.prevPage')}
         >
           <ChevronLeft className="size-3.5" />
         </button>
@@ -133,7 +135,7 @@ export function EpubReaderArea({ vm }: ReaderViewProps) {
           disabled={!ready || !!location?.atEnd}
           onMouseEnter={vm.showRightBtn}
           onMouseLeave={vm.hideRightBtn}
-          aria-label="下一页"
+          aria-label={t('epub.nextPage')}
         >
           <ChevronRight className="size-3.5" />
 

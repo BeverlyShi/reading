@@ -76,4 +76,18 @@ describe('search_library', () => {
     await expect(searchLibrary({ query: 'q', book_ids: ['zzz'] }, searchable()))
       .rejects.toThrow(/browse_library/);
   });
+
+  it('英文界面：警告与报错是英文', async () => {
+    const en = (patch = {}) => searchable({ uiLanguage: async () => 'en', ...patch });
+    const result = await searchLibrary({ query: 'pain' }, en({
+      searchBooks: vi.fn().mockResolvedValue([hit()]),
+      listIndexStatus: async () => [status('b1', 'done'), status('b2', 'pending'), status('b3', 'error')],
+    })) as { warning: string };
+    expect(result.warning).toBe(
+      'Note: "许三观卖血记" is still being indexed; "别的书" failed to index. These results do not include their content.',
+    );
+    await expect(searchLibrary({ query: 'q' }, en({ listIndexStatus: async () => [] })))
+      .rejects.toThrow(/No search was run this time/);
+    await expect(searchLibrary({ query: 'q', topic_id: 'nope' }, en())).rejects.toThrow(/^Topic "nope" has no books/);
+  });
 });

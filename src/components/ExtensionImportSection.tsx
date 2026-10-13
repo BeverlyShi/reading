@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
+import { useTranslation } from 'react-i18next';
 import { isTauri } from '@/services/env';
 
 interface ExtensionEndpoint {
@@ -14,6 +15,7 @@ interface ExtensionEndpoint {
  * 通道没起来（端口全被占）时命令报错，展示提示而不是空白。
  */
 export function ExtensionImportSection() {
+  const { t } = useTranslation(['settings', 'common']);
   const [endpoint, setEndpoint] = useState<ExtensionEndpoint | null>(null);
   const [error, setError] = useState('');
 
@@ -32,7 +34,7 @@ export function ExtensionImportSection() {
 
   return (
     <div>
-      <p className="text-[10px] uppercase tracking-widest text-muted-foreground mb-2">浏览器插件 · 连接信息</p>
+      <p className="text-[10px] uppercase tracking-widest text-muted-foreground mb-2">{t('extension.heading')}</p>
       {endpoint ? (
         <>
           <div className="flex gap-1.5 items-center">
@@ -44,23 +46,23 @@ export function ExtensionImportSection() {
               onClick={async () => {
                 try {
                   await navigator.clipboard.writeText(endpoint.token);
-                  toast.success('Token 已复制');
+                  toast.success(t('extension.tokenCopied'));
                 } catch {
-                  toast.error('复制失败，请手动选取');
+                  toast.error(t('extension.copyFailed'));
                 }
               }}
               className="h-7 px-2 rounded-md text-[11px] shrink-0 bg-primary text-primary-foreground"
             >
-              复制
+              {t('common:copy')}
             </button>
           </div>
           <p className="text-[11px] text-muted-foreground mt-1.5 leading-relaxed">
-            这个 token 供浏览器插件与 Claude 桌面版的 MCP 扩展连接本应用使用：插件见 extension/README.md，MCP 扩展见 docs/mcp桥安装指南.md，把上面的 token 填进对应的配置即可。
+            {t('extension.help')}
           </p>
         </>
       ) : (
         <p className="text-[11px] text-muted-foreground leading-relaxed">
-          {error ? `连接信息不可用：${error}` : '读取中……'}
+          {error ? t('extension.unavailable', { error }) : t('extension.loading')}
         </p>
       )}
     </div>

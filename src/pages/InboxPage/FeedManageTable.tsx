@@ -18,11 +18,12 @@
  * 行怎么筛、怎么排都在 feed/feedTable 的 manageRows 里，这里只管画。ROW / CELL / CHIP 也给发现页的目录表用。
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronsUpDown, Loader2, RotateCw } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
 import { cn } from '@/lib/utils';
-import { UNFILED_FOLDER_NAME, type FeedSort, type ManageRow } from '@/services/feed/feedTable';
+import { unfiledFolderName, type FeedSort, type ManageRow } from '@/services/feed/feedTable';
 import { formatAgo, formatMonthDay, STALE_AFTER_MS } from '@/services/feed/formatTime';
 import type { Feed, FeedFolder } from '@/services/feed/types';
 import { useInboxStore } from '@/stores/inboxStore';
@@ -53,8 +54,9 @@ function SortIcon({ active, dir }: { active: boolean; dir: FeedSort['dir'] }) {
 
 /** 所在主题一格：chip 点开 TopicPicker，选了就移动（带撤销）；铅笔给主题改名（全局） */
 function TopicCell({ feed, folderId, folders }: { feed: Feed; folderId: string | null; folders: FeedFolder[] }) {
+  const { t } = useTranslation('feeds');
   const [open, setOpen] = useState(false);
-  const name = folderId === null ? UNFILED_FOLDER_NAME : folders.find(f => f.id === folderId)?.name ?? UNFILED_FOLDER_NAME;
+  const name = folderId === null ? unfiledFolderName() : folders.find(f => f.id === folderId)?.name ?? unfiledFolderName();
   return (
     <TopicPicker
       folders={folders}
@@ -65,7 +67,7 @@ function TopicCell({ feed, folderId, folders }: { feed: Feed; folderId: string |
       onCreate={topic => void createTopicAndMove([feed.id], topic)}
       onRename={renameTopic}
       trigger={(
-        <button type="button" title={name} aria-label={`所在分类：${name}，点击切换`} className={CHIP_BTN}>
+        <button type="button" title={name} aria-label={t('manage.folderChipAria', { name })} className={CHIP_BTN}>
           <span className="min-w-0 truncate">{name}</span>
           <ChevronDown aria-hidden="true" className="size-2.5 shrink-0" />
         </button>
@@ -76,6 +78,7 @@ function TopicCell({ feed, folderId, folders }: { feed: Feed; folderId: string |
 
 /** 状态一格：彩点 + 灰字；拉取失败后面跟重试图标 */
 function StatusCell({ row, retry, onRetry }: { row: ManageRow; retry: RetryState | undefined; onRetry: () => void }) {
+  const { t } = useTranslation('feeds');
   const { feed, health } = row;
   const label = (dot: string, text: string, title?: string) => (
     <span title={title} className="inline-flex min-w-0 items-center gap-1.5 text-[11px] whitespace-nowrap text-muted-foreground">
@@ -84,23 +87,23 @@ function StatusCell({ row, retry, onRetry }: { row: ManageRow; retry: RetryState
     </span>
   );
 
-  if (health === 'paused') return label('bg-muted-foreground/50', '已暂停');
+  if (health === 'paused') return label('bg-muted-foreground/50', t('filter.health.paused'));
   if (retry === 'busy') {
     return (
       <span className="inline-flex items-center gap-1.5 text-[11px] whitespace-nowrap text-muted-foreground">
-        <Loader2 aria-hidden="true" className="size-2.5 shrink-0 animate-spin" />正在重试…
+        <Loader2 aria-hidden="true" className="size-2.5 shrink-0 animate-spin" />{t('manage.retrying')}
       </span>
     );
   }
-  if (retry === 'ok') return label('bg-success', '重试成功');
-  if (health !== 'failing') return label('bg-success', '正常');
+  if (retry === 'ok') return label('bg-success', t('manage.retryOk'));
+  if (health !== 'failing') return label('bg-success', t('filter.health.ok'));
   return (
     <>
-      {label('bg-destructive', retry === 'fail' ? '重试失败' : '拉取失败', feed.lastError || '连续几次没拉下来')}
+      {label('bg-destructive', retry === 'fail' ? t('manage.retryFailed') : t('filter.health.failing'), feed.lastError || t('manage.failingHint'))}
       <button
         type="button"
-        title="重试拉取"
-        aria-label={`重试拉取：${feed.title}`}
+        title={t('manage.retry')}
+        aria-label={t('manage.retryAria', { title: feed.title })}
         onClick={onRetry}
         className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
       >
@@ -130,6 +133,7 @@ export function FeedManageTable({
   /** 没有行时表头下面显示的空态 */
   empty: ReactNode;
 }) {
+  const { t } = useTranslation('feeds');
   const retryFeed = useInboxStore(s => s.retryFeed);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [retry, setRetry] = useState<Record<string, RetryState>>({});
@@ -155,12 +159,12 @@ export function FeedManageTable({
     const result = await retryFeed(feed.id);
     if (result.ok) {
       setRetryOf(feed.id, 'ok');
-      toast(`《${feed.title}》重试成功，已拉到最新消息`);
+      toast(t('manage.retryOkToast', { title: feed.title }));
       const timer = setTimeout(() => { timers.current.delete(timer); setRetryOf(feed.id, null); }, RETRY_OK_MS);
       timers.current.add(timer);
     } else {
       setRetryOf(feed.id, 'fail');
-      toast.error(`《${feed.title}》重试失败：${result.error ?? '没拉下来'}`);
+      toast.error(t('manage.retryFailedToast', { title: feed.title, reason: result.error ?? t('errors.fetchFailed') }));
     }
   };
 
@@ -173,11 +177,11 @@ export function FeedManageTable({
 
   return (
     <div className="overflow-x-auto rounded-xl border border-border">
-      <div role="table" aria-label="订阅源" className="min-w-[860px]">
+      <div role="table" aria-label={t('filter.feed')} className="min-w-[860px]">
         <div role="row" className={cn('grid min-h-9 items-center rounded-t-xl bg-muted/50 text-[11px] text-muted-foreground', COLS)}>
           <div role="columnheader" className="flex items-center justify-center">
             <Checkbox
-              aria-label="全选"
+              aria-label={t('selectAll')}
               checked={allSelected}
               indeterminate={someSelected}
               disabled={!rows.length}
@@ -186,17 +190,17 @@ export function FeedManageTable({
           </div>
           <div role="columnheader" aria-sort={ariaSort('name')} className={CELL}>
             <button type="button" onClick={() => sortBy('name')} className={SORT_BTN}>
-              订阅源<SortIcon active={sort.key === 'name'} dir={sort.dir} />
+              <span className="truncate">{t('filter.feed')}</span><SortIcon active={sort.key === 'name'} dir={sort.dir} />
             </button>
           </div>
-          <div role="columnheader" className={CELL}>所在分类</div>
+          <div role="columnheader" className={CELL}><span className="truncate">{t('manage.columns.folder')}</span></div>
           <div role="columnheader" aria-sort={ariaSort('time')} className={CELL}>
             <button type="button" onClick={() => sortBy('time')} className={SORT_BTN}>
-              最近更新<SortIcon active={sort.key === 'time'} dir={sort.dir} />
+              <span className="truncate">{t('manage.columns.updated')}</span><SortIcon active={sort.key === 'time'} dir={sort.dir} />
             </button>
           </div>
-          <div role="columnheader" className={CELL}>状态</div>
-          <div role="columnheader" aria-label="操作" />
+          <div role="columnheader" className={CELL}><span className="truncate">{t('filter.statusLabel')}</span></div>
+          <div role="columnheader" aria-label={t('manage.columns.actions')} />
         </div>
 
         {rows.length === 0 ? empty : rows.map(row => {
@@ -213,7 +217,7 @@ export function FeedManageTable({
             >
               <div role="cell" className="flex items-center justify-center">
                 <Checkbox
-                  aria-label={`选择${feed.title}`}
+                  aria-label={t('selectItem', { title: feed.title })}
                   checked={isSelected}
                   onClick={event => onToggleRow(feed.id, event.shiftKey)}
                 />
@@ -225,7 +229,7 @@ export function FeedManageTable({
                 ) : (
                   <button
                     type="button"
-                    title="在动态里只看这个源"
+                    title={t('manage.onlyThisFeed')}
                     onClick={() => onFocusFeed(feed.id)}
                     className="min-w-0 truncate rounded-sm text-left underline-offset-2 outline-hidden hover:underline focus-visible:ring-2 focus-visible:ring-ring"
                   >
@@ -233,7 +237,7 @@ export function FeedManageTable({
                   </button>
                 )}
                 {row.hasUnseen && (
-                  <span role="img" aria-label={`${feed.title}有未看内容`} className="size-1.5 shrink-0 rounded-full bg-primary" />
+                  <span role="img" aria-label={t('manage.hasUnseen', { title: feed.title })} className="size-1.5 shrink-0 rounded-full bg-primary" />
                 )}
               </div>
               <div role="cell" className={CELL}>
@@ -242,10 +246,10 @@ export function FeedManageTable({
               <div role="cell" className={CELL}>
                 <span
                   data-stale={stale || undefined}
-                  title={latestAt === null ? undefined : `最近一条发布于 ${formatMonthDay(latestAt, now)}`}
+                  title={latestAt === null ? undefined : t('manage.latestAt', { date: formatMonthDay(latestAt, now) })}
                   className={cn('text-[11px] whitespace-nowrap tabular-nums', stale ? 'text-muted-foreground/60' : 'text-foreground/70')}
                 >
-                  {latestAt === null ? '还没有消息' : formatAgo(latestAt, now)}
+                  {latestAt === null ? t('manage.noItems') : formatAgo(latestAt, now)}
                 </span>
               </div>
               <div role="cell" className={cn(CELL, 'gap-1')}>

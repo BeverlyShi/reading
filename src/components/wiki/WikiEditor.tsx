@@ -24,6 +24,7 @@ import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model';
 import { TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import { toast } from 'sonner';
+import i18n from '@/i18n';
 import { isListBlock, newBlockId } from '@/services/wiki/blockIds';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
@@ -82,7 +83,7 @@ function rejectModuleInMarkdown(slice: Slice, nativeDocument: boolean): boolean 
   slice.content.descendants(node => {
     if (node.type.name === 'interactiveModule') containsModule = true;
   });
-  if (containsModule) toast.error('交互模块仅支持学习主题，请粘贴到主题正文');
+  if (containsModule) toast.error(i18n.t('editor:editor.modulePasteBlocked'));
   return containsModule;
 }
 
@@ -138,7 +139,7 @@ function stampSelectionBlocks(view: EditorView, rel: string, root: string | null
   if (stamps.length > 0) view.dispatch(tr);
   // 只读编辑器没有自动保存，新打的 id 得另找一条路进磁盘；调用方不等它（失败也只是出处变灰）
   if (!view.editable && stamps.length > 0) {
-    const failed = () => toast('出处未能写回来源页');
+    const failed = () => toast(i18n.t('editor:editor.citationWriteBackFailed'));
     if (root) void persistBlockIdsFromReadOnly(root, rel, stamps).then(ok => { if (!ok) failed(); }).catch(failed);
     else failed();
   }
@@ -255,7 +256,7 @@ function handleRefPaste(
   view.dispatch(
     view.state.tr.replaceSelection(new Slice(content, slice.openStart, slice.openEnd)).scrollIntoView(),
   );
-  toast(isBookRefPayload(payload) ? '已带原文出处' : '已带出处', { duration: 1500 });
+  toast(isBookRefPayload(payload) ? i18n.t('editor:editor.pastedWithBookCitation') : i18n.t('editor:editor.pastedWithCitation'), { duration: 1500 });
   return true;
 }
 
@@ -395,7 +396,7 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
       slashMenu,
       listTypeInputRules,
       TableKeys,
-      Placeholder.configure({ placeholder: '写点什么…' }),
+      Placeholder.configure({ placeholder: i18n.t('editor:editor.placeholder') }),
     ],
     content: initialDoc,
     editable: !readOnly,
@@ -470,7 +471,7 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
     if (!instance || !citableRef.current) return;
     const node = selectionCiteNode(instance.view, relRef.current, rootRef.current);
     if (!node) {
-      toast('选中的内容里没有能引用的段落');
+      toast(i18n.t('editor:editor.nothingToCite'));
       return;
     }
     if (citeIntoSession(node, relRef.current)) {

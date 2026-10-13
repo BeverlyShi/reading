@@ -18,8 +18,12 @@ import { createFile, deleteFile, readFile, writeFile } from '@/services/wiki/wik
 import { cleanPageTitle, isReservedPageName, treeFileTitles } from './createKnowledge';
 import { isUntitledOutputTitle, nextOutputRel } from './createOutput';
 import { rewriteTopicLinksInText } from './renameTopic';
+import i18n from '@/i18n';
 
-export const CASE_ONLY_MESSAGE = '暂不支持只改大小写';
+/** 只改大小写时给界面的提示，跟随界面语言 */
+export function caseOnlyMessage(): string {
+  return i18n.t('topics:errors.caseOnly');
+}
 
 export type OutputRenamePlan =
   /** 清洗后与当前标题相同（或清空后仍取回当前名字）：什么都不做 */
@@ -59,7 +63,7 @@ export function planOutputRename({ index, tree, rel, input }: {
   }
   const low = title.toLowerCase();
   if (low === current.toLowerCase()) return { kind: 'case' };
-  if (isReservedPageName(title)) return { kind: 'invalid', message: '这个名字留给规范文件了，换一个吧' };
+  if (isReservedPageName(title)) return { kind: 'invalid', message: i18n.t('topics:knowledgeName.reserved') };
 
   for (const page of index.byRel.values()) {
     if (page.rel !== rel && page.title.toLowerCase() === low) return { kind: 'taken', title: page.title };
@@ -78,8 +82,8 @@ export function planOutputRename({ index, tree, rel, input }: {
 export async function renameOutput(root: string, index: WikiIndex, oldRel: string, newTitle: string): Promise<string> {
   const newRel = `${dirOf(oldRel)}${newTitle}.md`;
   if (newRel === oldRel) return oldRel;
-  if (newRel.toLowerCase() === oldRel.toLowerCase()) throw new Error(CASE_ONLY_MESSAGE);
-  if (index.byRel.has(newRel)) throw new Error(`已有同名页面「${newTitle}」`);
+  if (newRel.toLowerCase() === oldRel.toLowerCase()) throw new Error(caseOnlyMessage());
+  if (index.byRel.has(newRel)) throw new Error(i18n.t('topics:errors.pageNameTaken', { title: newTitle }));
 
   const content = await readFile(root, oldRel);
   await createFile(root, newRel, content);
@@ -96,7 +100,7 @@ export async function renameOutput(root: string, index: WikiIndex, oldRel: strin
       await writeFile(root, rel, next);
       await markUserEdit(root, rel, next).catch(() => { /* 归属记不上不影响改写 */ });
     } catch (e) {
-      console.warn('[renameOutput] 改写链接失败，已跳过：', rel, e);
+      console.warn('[renameOutput] failed to rewrite links, skipped:', rel, e);
     }
   }
 

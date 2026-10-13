@@ -1,0 +1,102 @@
+{
+  "card": {
+    "importFirstBook": "点击导入你的第一本书"
+  },
+  "modal": {
+    "title": "添加内容",
+    "tabs": {
+      "file": "选择文件",
+      "url": "粘贴链接"
+    },
+    "scannedPdf": "该 PDF 为扫描版（无文字层），无法提取文本，但已导入",
+    "linkTopicFailed": "已导入到「未归类」，但关联当前主题失败，请稍后重试",
+    "listSeparator": "、",
+    "unsupportedFormat": "暂不支持该格式（{{exts}}），目前支持 epub/pdf/txt 与 mp4/mov/m4a/mp3/wav",
+    "importedFiles_other": "已导入 {{count}} 个文件",
+    "duplicateFiles_other": "{{count}} 个文件已在「全部资料」中",
+    "failedFiles_other": "{{count}} 个文件解析失败",
+    "importFailed": "导入失败，请重试",
+    "invalidUrl": "请输入完整的网页地址（以 http:// 或 https:// 开头）",
+    "podcastImported": "播客已导入，正在转写…",
+    "articleImported": "文章已导入",
+    "duplicateUrl": "该链接已在「全部资料」中",
+    "parseUrlFailed": "无法解析该网页，请确认地址是否正确",
+    "networkFailed": "导入失败，请检查网络或 URL 是否有效",
+    "clickToChoose": "点击选择文件",
+    "importing": "导入中…",
+    "urlHint": "粘贴文章链接提取正文，或播客单集链接（小宇宙 / RSS）转写为文字",
+    "fetching": "正在抓取…",
+    "importArticle": "导入文章"
+  },
+  "errors": {
+    "unsupportedPodcastSource": "暂不支持该播客来源（如 Apple / Spotify），目前支持小宇宙和标准 RSS / Fireside",
+    "privateEpisode": "该单集为付费 / 会员内容，无法获取音频",
+    "rssEpisodeNotFound": "未在该播客 RSS 中找到这一期，请确认是单集链接",
+    "podcastAudioNotFound": "未能从该链接解析出播客音频，请确认地址是否正确",
+    "zhihuLoginRequired": "该知乎回答需要登录才能查看，暂时无法导入",
+    "zhihuRiskWall": "知乎触发了安全验证，请稍后再试",
+    "zhihuChallengeFailed": "知乎安全验证未通过，请稍后重试",
+    "zhihuTimeout": "抓取知乎回答超时，请检查网络后重试",
+    "zhihuFailed": "知乎回答抓取失败，请稍后重试",
+    "loginRequired": "该网页需要登录才能访问，无法导入",
+    "httpFailed": "网页访问失败（{{status}}），请检查地址是否正确",
+    "readabilityFailed": "无法提取正文，该页面可能需要 JavaScript 渲染或登录",
+    "unsupportedFormat": "暂不支持这种格式"
+  },
+  "chat": {
+    "importedToday": "今天导入",
+    "importedYesterday": "昨天导入",
+    "importedDaysAgo_other": "{{count}} 天前导入",
+    "done": {
+      "imported": "《{{title}}》已导入，落在未整理",
+      "transcribing": "《{{title}}》已导入，正在转写中",
+      "duplicate": "《{{title}}》已经在书架里了",
+      "failed": "《{{title}}》导入失败：{{reason}}",
+      "default": "《{{title}}》导入完成"
+    },
+    "unknownReason": "未知原因",
+    "desktopOnly": "导入书架只能在桌面 App 里进行",
+    "noResult": "导入没有返回结果",
+    "parseFailed": "解析失败，没能取到正文",
+    "importError": "导入过程出错",
+    "emptySource": "没有给出链接或文件路径",
+    "badUrl": "不是完整的网页地址（要以 http:// 或 https:// 开头）",
+    "unsupportedFormat": "暂不支持这种格式，目前支持 epub/pdf/txt 与 mp4/mov/m4a/mp3/wav"
+  },
+  "parser": {
+    "tweetFetchFailed": "无法获取推文数据",
+    "tweetFailed": "获取推文失败",
+    "urlUnreachable": "无法访问 {{url}}",
+    "readabilityFailed": "无法提取文章正文，该页面可能需要登录或 JavaScript 渲染",
+    "pdfNoText": "PDF 无可提取文本，可能是扫描版，无法生成脑图"
+  },
+  "topic": {
+    "nameEmpty": "主题名不能为空",
+    "nameExists": "主题「{{name}}」已存在"
+  },
+  "filePicker": {
+    "supported": "支持的内容",
+    "ebooks": "电子书",
+    "media": "视频/音频"
+  },
+  "transcribe": {
+    "noDashscopeKey": "未配置阿里云百炼 API Key，请在设置中填写",
+    "noSourceUrl": "该播客缺少来源链接，无法转写",
+    "stalled": "转写长时间无进度，已中止等待，请重试",
+    "phase": {
+      "preparing": "准备中…",
+      "extract": "抽取音频中…",
+      "upload": "上传音频中…",
+      "download": "下载音频中…",
+      "chunked_other": "准备转写 {{count}} 段",
+      "submit": "提交转写任务…",
+      "asr": "转写中 {{done}}/{{total}} 段",
+      "polling": "云端识别中…",
+      "sentences_other": "转写中…已 {{count}} 句",
+      "cacheHit": "命中缓存…",
+      "writing": "写入中…",
+      "done": "转写完成",
+      "processing": "处理中…"
+    }
+  }
+}

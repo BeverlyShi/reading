@@ -6,6 +6,7 @@
  */
 
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Check, ChevronLeft, Plus } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
@@ -29,6 +30,7 @@ export function TopicPickerPanel({ topics, currentRel, placeholder, onBack, onPi
   /** 给了就在末尾出「移出主题，回到未归类」 */
   onDetach?: () => void;
 }) {
+  const { t } = useTranslation('map');
   const [query, setQuery] = useState('');
   const title = query.trim();
   const q = title.toLowerCase();
@@ -38,7 +40,7 @@ export function TopicPickerPanel({ topics, currentRel, placeholder, onBack, onPi
     <>
       <div className="flex h-7 items-center gap-1 px-0.5">
         {onBack && (
-          <button type="button" aria-label="返回" title="返回" onClick={onBack} className={cn(TREE_ACTION, 'size-5')}>
+          <button type="button" aria-label={t('drawer.back')} title={t('drawer.back')} onClick={onBack} className={cn(TREE_ACTION, 'size-5')}>
             <ChevronLeft className="size-3" />
           </button>
         )}
@@ -57,8 +59,8 @@ export function TopicPickerPanel({ topics, currentRel, placeholder, onBack, onPi
             // 打字别被菜单的首字母跳转吃掉；上下键、Esc 照常交给菜单
             if (!['ArrowDown', 'ArrowUp', 'Escape', 'Tab'].includes(e.key)) e.stopPropagation();
           }}
-          placeholder={placeholder ?? (onCreate ? '移到哪个主题，或输入新主题名…' : '移到哪个主题…')}
-          aria-label="搜索主题"
+          placeholder={placeholder ?? (onCreate ? t('drawer.movePlaceholderCreate') : t('drawer.movePlaceholder'))}
+          aria-label={t('drawer.searchTopics')}
           className="h-6 min-w-0 flex-1 bg-transparent px-1 text-xs outline-none placeholder:text-muted-foreground/70"
         />
       </div>
@@ -70,22 +72,22 @@ export function TopicPickerPanel({ topics, currentRel, placeholder, onBack, onPi
               ? <StatusDot status={topic.status} />
               : <span aria-hidden="true" className="h-[9px] w-3 shrink-0 rounded-[3px] bg-foreground/[0.08]" />}
             <span className="min-w-0 flex-1 truncate">{topic.title}</span>
-            {topic.rel === currentRel && <Check aria-label="当前主题" className="size-3 text-primary" />}
+            {topic.rel === currentRel && <Check aria-label={t('drawer.currentTopic')} className="size-3 text-primary" />}
           </DropdownMenuItem>
         ))}
         {canCreate && (
           <DropdownMenuItem className={MENU_ITEM} onClick={() => onCreate?.(title)}>
-            <Plus className="size-3" /><span className="min-w-0 flex-1 truncate">新建主题「{title}」</span>
+            <Plus className="size-3" /><span className="min-w-0 flex-1 truncate">{t('drawer.createTopic', { title })}</span>
           </DropdownMenuItem>
         )}
-        {shown.length === 0 && !canCreate && <p className="px-2 py-1.5 text-xs text-muted-foreground">没有匹配的主题</p>}
+        {shown.length === 0 && !canCreate && <p className="px-2 py-1.5 text-xs text-muted-foreground">{t('drawer.noTopics')}</p>}
       </div>
       {onDetach && !title && (
         <>
           <DropdownMenuSeparator />
           <DropdownMenuItem className={cn(MENU_ITEM, 'text-muted-foreground')} onClick={onDetach}>
             <span aria-hidden="true" className="size-[9px] shrink-0 rounded-full border-[1.5px] border-dashed border-muted-foreground/60" />
-            <span className="flex-1">移出主题，回到未归类</span>
+            <span className="flex-1">{t('drawer.detachToUnsorted')}</span>
           </DropdownMenuItem>
         </>
       )}
