@@ -92,7 +92,7 @@ export function InteractiveModuleView({ node, editor, selected, updateAttributes
   const pinned = selected || textEditing;
   return (
     <NodeViewWrapper contentEditable={false}
-      className={`group not-prose relative rounded-xl ${pinned ? 'ring-2 ring-primary/20' : editable ? 'hover:ring-1 hover:ring-border' : ''}`}>
+      className={`group not-prose relative rounded-sm outline-offset-4 ${pinned ? 'outline-2 outline-primary/30' : editable ? 'hover:outline-1 hover:outline-border' : ''}`}>
       {editable && (
         // 浮在模块上沿之外；用下内边距而不是外边距留缝，鼠标从模块移上去途中不会断开悬停
         <div className={`absolute bottom-full z-10 pb-1.5 transition-opacity ${attrs.layout === 'right' ? 'right-0' : 'left-0'} ${pinned ? 'opacity-100' : 'pointer-events-none opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100'}`}>
