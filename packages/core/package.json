@@ -31,7 +31,8 @@
   },
   "dependencies": {
     "@napi-rs/keyring": "^1.2.0",
-    "@node-rs/jieba": "^2.0.2"
+    "@node-rs/jieba": "^2.0.2",
+    "sucrase": "^3.35.1"
   },
   "devDependencies": {
     "@types/node": "^25.7.0",
