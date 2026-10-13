@@ -184,23 +184,9 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 /* ---------- 首屏 ---------- */
 
 .hero {
-  padding: 96px 0 0;
+  padding: 72px 0 0;
   text-align: center;
 }
-
-.eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 28px;
-  padding: 5px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: #fff;
-  color: var(--ink-2);
-  font-size: 13px;
-}
-.eyebrow .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--gold); }
 
 .hero h1 {
   font-family: var(--serif);
@@ -566,7 +552,7 @@ code {
 
 @media (max-width: 640px) {
   .nav-links a:not(.nav-cta) { display: none; }
-  .hero { padding-top: 56px; }
+  .hero { padding-top: 40px; }
   .hero h1 { font-size: 38px; }
   .hero-tagline { font-size: 17px; }
   .br-wide { display: none; }
