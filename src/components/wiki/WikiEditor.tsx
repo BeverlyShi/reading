@@ -55,6 +55,8 @@ import { listTypeInputRules } from './listTypeInputRules';
 import { EditorBubbleMenu, MediaBubbleMenu } from './EditorBubbleMenu';
 import { TableControls } from './TableControls';
 import { TableKeys } from './tableActions';
+import { BlockCaret } from './blockCaret';
+import { placeCaretFromGutter } from './gutterClick';
 import { CiteSourceDialog } from './CiteSourceDialog';
 import { CiteMenu } from './CiteMenu';
 import { ReadOnlySelectionBar } from './ReadOnlySelectionBar';
@@ -396,6 +398,7 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
       slashMenu,
       listTypeInputRules,
       TableKeys,
+      BlockCaret,
       Placeholder.configure({ placeholder: i18n.t('editor:editor.placeholder') }),
     ],
     content: initialDoc,
@@ -525,6 +528,14 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
     }, 0);
     return () => window.clearTimeout(timer);
   }, [editor, focusEnd, readOnly]);
+
+  // 点正文两侧的空白（外层卡片的边距）也能把光标放进这一行
+  useEffect(() => {
+    if (!editor || readOnly) return;
+    const onMouseDown = (event: MouseEvent) => { if (!editor.isDestroyed) placeCaretFromGutter(editor, event); };
+    window.document.addEventListener('mousedown', onMouseDown);
+    return () => window.document.removeEventListener('mousedown', onMouseDown);
+  }, [editor, readOnly]);
 
   // 定位过来的那一刻编辑器可能刚挂载、NodeView 还没画完，找不到就再试几次
   const locateKey = locate ? `${locate.blockId}:${locate.seq}` : '';

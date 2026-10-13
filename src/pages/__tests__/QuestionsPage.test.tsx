@@ -243,7 +243,7 @@ describe('卡片菜单', () => {
     fireEvent.click(within(menu).getByRole('menuitem', { name: '删除主题' }));
     const dialog = await screen.findByRole('alertdialog');
     expect(within(dialog).getByText('删除主题「研究一」？')).toBeInTheDocument();
-    expect(dialog).toHaveTextContent('1 篇主题总结会一起删除。里面的 2 份资料不会删，只是不再属于这个主题，其中 2 份会回到未归类。');
+    expect(dialog).toHaveTextContent('1 篇总结会一起删除。里面的 2 份资料不会删，只是不再属于这个主题，其中 2 份会回到未归类。');
 
     fireEvent.click(within(dialog).getByRole('button', { name: '删除主题' }));
     await waitFor(() => expect(state.wiki.deleteFile).toHaveBeenCalledTimes(2));
@@ -986,7 +986,7 @@ describe('多选', () => {
       expect(within(dialog).getByText('删除 2 个主题？')).toBeInTheDocument();
       expect(within(within(dialog).getByRole('list', { name: '要删除的主题' })).getAllByRole('listitem').map(li => li.textContent)).toEqual(['研究一', '待办']);
       // 稿二只在正文里引用两者、不属于任何主题，不删不计
-      expect(dialog).toHaveTextContent('1 篇主题总结会一起删除。里面的 3 份资料不会删，只是不再属于这些主题，其中 3 份会回到未归类。');
+      expect(dialog).toHaveTextContent('1 篇总结会一起删除。里面的 3 份资料不会删，只是不再属于这些主题，其中 3 份会回到未归类。');
 
       fireEvent.click(within(dialog).getByRole('button', { name: '删除主题' }));
       await waitFor(() => expect(state.wiki.deleteFile).toHaveBeenCalledTimes(3));

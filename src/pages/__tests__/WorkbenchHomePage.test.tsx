@@ -142,11 +142,11 @@ describe('最近', () => {
     const rows = recent().getAllByRole('button').map(el => el.textContent);
     expect(rows).toEqual([
       '研究一主题 · 研究中',
-      '稿一主题总结 · 研究一',
+      '稿一总结 · 研究一',
       '没归类的 PDF资料 · PDF · 未归类',
       '归了主题的文章资料 · 网页文章',
       '上下文工程概念',
-      '散稿主题总结',
+      '散稿总结',
       '某篇摘录摘录',
       '待研究主题 · 待研究',
     ]);

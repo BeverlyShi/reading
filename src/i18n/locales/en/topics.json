@@ -4,7 +4,7 @@
     "excerpt": "Excerpt",
     "concept": "Concept",
     "entity": "Entity",
-    "output": "Topic summary",
+    "output": "Summary",
     "page": "Page"
   },
   "knowledgeName": {
@@ -126,7 +126,7 @@
   },
   "deleteDialog": {
     "outputs_one": "<b>{{count}} topic summary</b> will also be deleted. ",
-    "outputs_other": "<b>{{count}} topic summaries</b> will also be deleted. ",
+    "outputs_other": "<b>{{count}} summaries</b> will also be deleted. ",
     "materialsOne_one": "Its <b>{{count}} source won't be deleted</b>; it just won't belong to this topic anymore.",
     "materialsOne_other": "Its <b>{{count}} sources won't be deleted</b>; they just won't belong to this topic anymore.",
     "materialsOneExclusive_one": "Its <b>{{count}} source won't be deleted</b>; it just won't belong to this topic anymore, and it will go back to Unsorted.",
