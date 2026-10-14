@@ -130,6 +130,8 @@ app 的 `listWikiPages` 不再交出 `sources/` 下的页。core 侧的口径之
 同一处（description 就是发给模型的提示词）。`.mcpb` 薄桥（`mcpb-bridge/`）是独立打包的纯 JS 包、
 只做转发，它那份 `tool-defs.generated.js` 由 `pnpm gen:mcp-defs` 从 defs.ts 派生，
 `tests/mcpToolDefs.test.ts` 钉死两边一致。用户侧安装说明见 `docs/mcp桥安装指南.md`。
+Claude 的主接入路径已改为云端中转（远程连接器 `mcp.readingwiki.com`，app 侧 `relay_client.rs`），
+`.mcpb` 薄桥是过渡路径，见 `mcp-relay.md`。
 
 **工具说明中英两版**：defs.ts 里 `TOOLS`（中文，原样保留、评测结论继续有效）与 `TOOLS_EN`（英文）
 同样七件、同名、同 inputSchema，只差 description 文字；`toolDefs(lang)` 按语言取一版。**改说明必须
