@@ -5,7 +5,8 @@
  *   按中文 → 系统语言。之后 App 读一次 settings 表（syncUiLanguageFromDb），与当前不同再切。
  * - 第一次启动就把语言定下来写进 settings 表：老安装（库里已有书或主题）定中文——语言功能上线前他们一直用中文，
  *   系统是英文也不该升级后突然变英文；新安装定为系统语言。之后只随用户手动切换改变。
- * - Rust 侧的用户可见文案跟随界面语言：每次 languageChanged 都 invoke `set_ui_language` 同步过去。
+ * - Rust 侧的用户可见文案跟随界面语言：每次 languageChanged 都 invoke `set_ui_language` 同步过去；
+ *   同时 invoke `relay_set_lang`，云端中转的 hello 跟着换（离线提示与工具说明的语言随之变）。
  * - 发布开关：I18N_RELEASED 为 false 时只有开发版能切，发布版固定中文、不读系统语言、侧栏不出切换按钮。
  */
 import i18n from 'i18next';
@@ -72,8 +73,9 @@ function syncDocumentLang(lng: string) {
  */
 function syncRustLang(lng: string) {
   if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return;
+  const lang = lng === 'en' ? 'en' : 'zh';
   void import('@tauri-apps/api/core')
-    .then(({ invoke }) => invoke('set_ui_language', { lang: lng === 'en' ? 'en' : 'zh' }))
+    .then(({ invoke }) => Promise.all([invoke('set_ui_language', { lang }), invoke('relay_set_lang', { lang })]))
     .catch(e => console.warn('[i18n] failed to sync ui_language to Rust:', e));
 }
 

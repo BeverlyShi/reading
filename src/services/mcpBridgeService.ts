@@ -29,6 +29,9 @@
  * 分类、按到达时间取条目与速递文件那几件依赖。速递是 wiki 根下不进索引的 digests/YYYY-MM-DD.md，
  * 经 wikiService 落盘后广播 `reading:digest-written`（detail.date），订阅页据此重读。
  *
+ * 云端中转（2026-10-14）：Rust 的 relay_client 把中转转来的 tools/list、tools/call 也 emit 成同一个
+ * `mcp-tool-call` 事件（多带 method 字段），tools/list 在这里按界面语言从 core 的 toolDefs 产出。
+ *
  * 两条纪律不变：
  *  1. **取数一律复用既有链路**（find_books 的 matchBooks、search_book 的 searchBooks），
  *     不为 MCP 另写一套查询——两套查询迟早漂移；
@@ -57,7 +60,9 @@ import {
   digestRel,
   isDigestDate,
   parseDigestFile,
+  toolDefs,
   type McpDigestEntry,
+  type McpToolDef,
   type McpToolDeps as CoreMcpToolDeps,
   type McpToolReply,
 } from '@reading/core/tools';
@@ -522,28 +527,43 @@ export async function executeMcpTool(
   }
 }
 
+/**
+ * tools/list 的应答：按当前界面语言给中文或英文版工具说明。与 packages/mcp 的 listTools 同一口径
+ * （都取 core 的 toolDefs），云端中转列工具时走这里。
+ */
+export async function listMcpTools(
+  deps: Pick<McpToolDeps, 'uiLanguage'> = productionMcpToolDeps,
+): Promise<{ tools: McpToolDef[] }> {
+  return { tools: toolDefs(await deps.uiLanguage()) };
+}
+
 interface McpToolCall {
   id: number;
+  /** MCP 方法：本地端口只发 tools/call；云端中转还会发 tools/list（不带 tool） */
+  method: 'tools/call' | 'tools/list';
   tool: string;
   args: Record<string, unknown>;
 }
 
-/** 事件 payload 形状校验：id / tool 缺一不可，args 不是对象按空对象处理 */
+/** 事件 payload 形状校验：id 必须有；tools/call 还必须有 tool，args 不是对象按空对象处理 */
 function normalizeCall(raw: unknown): McpToolCall | null {
   if (!raw || typeof raw !== 'object') return null;
   const payload = raw as Record<string, unknown>;
   const id = typeof payload.id === 'number' ? payload.id : Number.NaN;
+  if (!Number.isFinite(id)) return null;
+  if (payload.method === 'tools/list') return { id, method: 'tools/list', tool: '', args: {} };
   const tool = asString(payload.tool).trim();
-  if (!Number.isFinite(id) || !tool) return null;
+  if (!tool) return null;
   const args = payload.args && typeof payload.args === 'object' && !Array.isArray(payload.args)
     ? payload.args as Record<string, unknown>
     : {};
-  return { id, tool, args };
+  return { id, method: 'tools/call', tool, args };
 }
 
 /**
- * 执行一次工具调用并把结局回传 Rust。任何异常都翻成 ok:false 的回执——
- * 不回执那一侧只能干等到 120 秒超时，用户看到的是「Claude 卡住了」。
+ * 执行一次工具调用（或列一次工具）并把结局回传 Rust。任何异常都翻成 ok:false 的回执——
+ * 不回执那一侧只能干等到超时，用户看到的是「Claude 卡住了」。
+ * 本地端口（.mcpb 薄桥）与云端中转来的调用走同一条路，Rust 那边各自把回执包成自己的应答。
  */
 export async function handleMcpToolCall(
   raw: unknown,
@@ -556,10 +576,13 @@ export async function handleMcpToolCall(
   }
   let reply: McpToolReply;
   try {
-    reply = { id: call.id, ok: true, result: await executeMcpTool(call.tool, call.args, deps) };
+    const result = call.method === 'tools/list'
+      ? await listMcpTools(deps)
+      : await executeMcpTool(call.tool, call.args, deps);
+    reply = { id: call.id, ok: true, result };
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
-    console.warn(`[mcp] Tool "${call.tool}" failed:`, e);
+    console.warn(`[mcp] ${call.method === 'tools/list' ? 'tools/list' : `Tool "${call.tool}"`} failed:`, e);
     reply = { id: call.id, ok: false, error: message };
   }
   try {
