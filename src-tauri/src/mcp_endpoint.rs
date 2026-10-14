@@ -4,6 +4,8 @@
 //! `POST /mcp/call`，本模块负责把它变成一次前端执行并把结果原样带回去：
 //!   收请求 → 登记 (id → 回执通道) → emit `mcp-tool-call` → 阻塞等前端回执 → 写回 HTTP。
 //!
+//! 云端中转（relay_client）转来的调用走同一套「登记 → emit → 等回执」：dispatch_to_frontend 两边共用。
+//!
 //! 鉴权、体积上限、响应头全部复用 extension_server 那一套（同一个 token、同一组 CORS 头），
 //! 这里只加「等回执」这一件新事。
 //!
@@ -127,12 +129,55 @@ fn lang_body() -> String {
 
 // ── 请求处理 ───────────────────────────────────────────────────────────────
 
-/// emit 给前端的一次工具调用
+/// emit 给前端的一次调用。method 是 MCP 方法名：本地端口只有 "tools/call"，
+/// 云端中转（relay_client）还会带 "tools/list"（此时 tool 为空串、args 为空对象）。
 #[derive(Serialize, Clone)]
 struct ToolCallEvent {
     id: u64,
+    method: String,
     tool: String,
     args: Value,
+}
+
+/// 交给前端执行没拿到回执的两种情形
+#[derive(Debug)]
+pub(crate) enum DispatchError {
+    /// 事件没发出去（窗口不在等）
+    Emit(String),
+    /// 前端在时限内没回执
+    Timeout,
+}
+
+/// 登记 pending → emit `mcp-tool-call` → 阻塞等前端回执。本地端口（run_call）与云端中转
+/// （relay_client）共用这一套；阻塞调用，异步侧要放进 spawn_blocking。
+pub(crate) fn dispatch_to_frontend(
+    app: &AppHandle,
+    method: &str,
+    tool: &str,
+    args: Value,
+    timeout: Duration,
+) -> Result<ToolReply, DispatchError> {
+    let (id, rx) = register_pending();
+    if let Err(e) = app.emit(
+        "mcp-tool-call",
+        ToolCallEvent {
+            id,
+            method: method.to_string(),
+            tool: tool.to_string(),
+            args,
+        },
+    ) {
+        take_pending(id);
+        return Err(DispatchError::Emit(e.to_string()));
+    }
+    match rx.recv_timeout(timeout) {
+        Ok(reply) => Ok(reply),
+        Err(_) => {
+            // 迟到的回执没有去处，先摘掉登记再返回——不摘就会一直占着 map
+            take_pending(id);
+            Err(DispatchError::Timeout)
+        }
+    }
 }
 
 /// `GET /mcp/lang`：只读，回当前界面语言。与 /mcp/call 同一个 token；不碰前端、立刻应答，
@@ -187,27 +232,14 @@ fn run_call(mut request: Request, app: &AppHandle, token: &str) {
         }
     };
 
-    let (id, rx) = register_pending();
-    if let Err(e) = app.emit(
-        "mcp-tool-call",
-        ToolCallEvent {
-            id,
-            tool: tool.clone(),
-            args,
-        },
-    ) {
-        take_pending(id);
-        eprintln!("[mcp] failed to emit event: {e}");
-        respond(request, 500, r#"{"ok":false,"error":"EMIT_FAILED"}"#);
-        return;
-    }
-
-    match rx.recv_timeout(call_timeout(&tool)) {
+    match dispatch_to_frontend(app, "tools/call", &tool, args, call_timeout(&tool)) {
         Ok(reply) => respond(request, 200, &reply_body(&reply)),
-        Err(_) => {
-            // 迟到的回执没有去处，先摘掉登记再应答——不摘就会一直占着 map
-            take_pending(id);
-            eprintln!("[mcp] tool \"{tool}\" timed out waiting for frontend reply (id={id})");
+        Err(DispatchError::Emit(e)) => {
+            eprintln!("[mcp] failed to emit event: {e}");
+            respond(request, 500, r#"{"ok":false,"error":"EMIT_FAILED"}"#);
+        }
+        Err(DispatchError::Timeout) => {
+            eprintln!("[mcp] tool \"{tool}\" timed out waiting for frontend reply");
             respond(request, 200, &error_body("timeout"));
         }
     }
