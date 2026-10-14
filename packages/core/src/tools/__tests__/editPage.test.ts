@@ -646,3 +646,200 @@ describe('英文界面 · 同名同类型的候选行（pickNamed）', () => {
     expect(failure.message).toMatch(/pass the chosen item's path back in page exactly as shown/);
   });
 });
+
+describe('自定义模块：读折叠、写还原', () => {
+  const MODULE_HEAD = '```reading-module {"version":1,"title":"时间线","format":"react","layout":"block","width":100}';
+  const MODULE = `${MODULE_HEAD}\nexport default function T() {\n\n  return <b>工具</b>;\n}\n\`\`\``;
+  const LISTED = MODULE.split('\n').map(line => (line ? `  ${line}` : line)).join('\n');
+  const PAGE = `---\ncreated_at: 2026-09-01\n---\n\n开头一段。\n\n${MODULE}\n\n- 一项\n${LISTED}\n\n结尾一段。\n`;
+  const P1 = '[reading-module m1: 时间线 (react, code omitted)]';
+  const P2 = '  [reading-module m2: 时间线 (react, code omitted)]';
+  const withModules = (extra = '') => {
+    const w = writing();
+    w.disk['entities/Anthropic.md'] = PAGE + extra;
+    return w;
+  };
+
+  it('edit 改模块旁的文字：模块逐字节不变（含列表里的）', async () => {
+    const { deps: d, writeWikiPage } = withModules();
+    await editPage({ action: 'edit', page: 'Anthropic', old_text: '开头一段。', new_text: '改过的开头。' }, d);
+    expect(writeWikiPage.mock.calls[0][1]).toBe(PAGE.replace('开头一段。', '改过的开头。'));
+  });
+
+  it('old_text 可以带占位；模块源码里的字不参与匹配', async () => {
+    const { deps: d, writeWikiPage } = withModules();
+    await editPage({
+      action: 'edit', page: 'Anthropic', old_text: `开头一段。\n\n${P1}`, new_text: `新开头。\n\n${P1}`,
+    }, d);
+    expect(writeWikiPage.mock.calls[0][1]).toContain(`新开头。\n\n${MODULE}\n`);
+    // 「工具」只在模块源码里出现
+    await expect(editPage({ action: 'edit', page: 'Anthropic', old_text: '工具', new_text: 'x' }, d))
+      .rejects.toThrow(/一次都没命中/);
+  });
+
+  it('edit 删掉占位行 = 删掉该模块，note 里说删了哪个', async () => {
+    const { deps: d, writeWikiPage } = withModules();
+    const result = await editPage({ action: 'edit', page: 'Anthropic', old_text: `${P1}\n\n`, new_text: '' }, d) as Receipt;
+    const content = writeWikiPage.mock.calls[0][1];
+    expect(content).not.toContain(`\n${MODULE_HEAD}`);
+    expect(content).toContain(LISTED);
+    expect(result.note).toContain('删掉了 1 个自定义模块：「时间线」');
+  });
+
+  it('replace 原样保留占位：写盘还原成原段', async () => {
+    const { deps: d, writeWikiPage } = withModules();
+    await editPage({ action: 'replace', page: 'Anthropic', body: `重写。\n\n${P1}\n\n- 新项\n${P2}` }, d);
+    expect(writeWikiPage.mock.calls[0][1]).toBe(`---\ncreated_at: 2026-09-01\n---\n\n重写。\n\n${MODULE}\n\n- 新项\n${LISTED}\n`);
+  });
+
+  it('replace 丢了占位 → 拒绝，列出模块标题', async () => {
+    const { deps: d, writeWikiPage } = withModules();
+    await expect(editPage({ action: 'replace', page: 'Anthropic', body: `重写。\n\n${P1}` }, d))
+      .rejects.toThrow(/少了 1 个自定义模块的占位：「时间线」（m2）[\s\S]*用 edit 去掉那一行占位/);
+    expect(writeWikiPage).not.toHaveBeenCalled();
+  });
+
+  it('同一个占位出现两次、指向不存在的模块 → 拒绝', async () => {
+    const { deps: d, writeWikiPage } = withModules();
+    await expect(editPage({ action: 'edit', page: 'Anthropic', old_text: '结尾一段。', new_text: P1 }, d))
+      .rejects.toThrow(/m1（时间线）在正文里出现了不止一次/);
+    await expect(editPage({ action: 'edit', page: 'Anthropic', old_text: '结尾一段。', new_text: '[reading-module m9: x]' }, d))
+      .rejects.toThrow(/不存在的模块 m9/);
+    expect(writeWikiPage).not.toHaveBeenCalled();
+  });
+
+  it('append / create 里带占位 → 拒绝', async () => {
+    const { deps: d, writeWikiPage, createWikiPage } = withModules();
+    await expect(editPage({ action: 'append', page: 'Anthropic', body: P1 }, d)).rejects.toThrow(/不能有模块占位/);
+    await expect(editPage({ action: 'create', kind: '概念页', title: '新概念', books: ['b_b3f2a1'], body: P1 }, d))
+      .rejects.toThrow(/不能有模块占位/);
+    expect(writeWikiPage).not.toHaveBeenCalled();
+    expect(createWikiPage).not.toHaveBeenCalled();
+  });
+
+  it('新写的完整模块块照写；坏块（JSON 坏、没闭合）拒绝并给格式提示', async () => {
+    const { deps: d, disk } = withModules();
+    await editPage({ action: 'append', page: 'Anthropic', body: MODULE.replace('时间线', '计数器') }, d);
+    expect(disk['entities/Anthropic.md']).toContain('"title":"计数器"');
+
+    const bad = '```reading-module {"version":1,\nx\n```';
+    await expect(editPage({ action: 'append', page: 'Anthropic', body: bad }, d)).rejects.toThrow(/格式不对[\s\S]*单行 JSON/);
+    await expect(editPage({ action: 'edit', page: 'Anthropic', old_text: '结尾一段。', new_text: `${MODULE_HEAD}\nx` }, d))
+      .rejects.toThrow(/没有闭合/);
+  });
+
+  it('兜底：整页重写丢了引用块里的模块（读出来是原样代码）→ 拒绝', async () => {
+    const quoted = MODULE.split('\n').map(line => `> ${line}`).join('\n');
+    const { deps: d, writeWikiPage } = withModules(`\n${quoted}\n`);
+    await expect(editPage({ action: 'replace', page: 'Anthropic', body: `重写。\n\n${P1}\n\n${P2}` }, d))
+      .rejects.toThrow(/少了 1 个自定义模块（多半在引用块里/);
+    expect(writeWikiPage).not.toHaveBeenCalled();
+  });
+});
+
+describe('自定义模块：写入前编译检查与 edit_module', () => {
+  const ATTRS = '{"version":1,"title":"计数器","format":"react","layout":"block","width":100,"state":{"count":3},"texts":{"label":"次数"}}';
+  const MODULE = `\`\`\`reading-module ${ATTRS}\nexport default function C() { return <b>x</b> }\n\`\`\``;
+  const LISTED = MODULE.split('\n').map(line => `  ${line}`).join('\n');
+  const PAGE = `---\ncreated_at: 2026-09-01\n---\n\n开头一段。\n\n${MODULE}\n\n- 一项\n${LISTED}\n\n结尾一段。\n`;
+  const withModules = () => {
+    const w = writing();
+    w.disk['entities/Anthropic.md'] = PAGE;
+    return w;
+  };
+  const NEW_CODE = 'import { Button } from "@/components/ui/button"\nexport function Pattern() { return <Button>y</Button> }';
+
+  it('新写的模块编译不过 → 拒绝，报行列与问题并指向规范；页面里原有的模块不查', async () => {
+    const { deps: d, writeWikiPage } = withModules();
+    const bad = '```reading-module {"version":1,"title":"坏的","format":"react","layout":"block","width":100}\nimport axios from "axios"\nexport default () => null\n```';
+    await expect(editPage({ action: 'append', page: 'Anthropic', body: bad }, d))
+      .rejects.toThrow(/模块「坏的」没通过编译检查[\s\S]*第 1 行第 19 列：不能 import「axios」[\s\S]*module="guide"/);
+    await expect(editPage({ action: 'edit', page: 'Anthropic', old_text: '结尾一段。', new_text: bad.replace('import axios from "axios"\n', '') + '\n' }, d))
+      .resolves.toBeTruthy();
+    const html = '```reading-module {"version":1,"title":"H","format":"html","layout":"block","width":100}\n<button onclick="x()">x</button>\n```';
+    await expect(editPage({ action: 'append', page: 'Anthropic', body: html }, d)).rejects.toThrow(/内联事件属性/);
+    expect(writeWikiPage).toHaveBeenCalledTimes(1);
+  });
+
+  it('新写的模块属性不合法 → 拒绝并说清是哪个字段（多出的键、width、layout、title、version、state、texts）', async () => {
+    const { deps: d, writeWikiPage } = withModules();
+    const fence = (json: string) => `\`\`\`reading-module ${json}\nexport default () => null\n\`\`\``;
+    const cases: Array<[string, RegExp]> = [
+      ['{"version":1,"title":"x","format":"react","layout":"block","width":10}', /width 不合法[\s\S]*25–100/],
+      ['{"version":1,"title":"x","format":"react","layout":"center","width":100}', /layout 不合法/],
+      [`{"version":1,"title":"${'长'.repeat(121)}","format":"react"}`, /title 不合法[\s\S]*120/],
+      ['{"version":2,"title":"x","format":"react"}', /version 不合法/],
+      ['{"version":1,"title":"x","format":"react","state":[1]}', /state 不合法/],
+      ['{"version":1,"title":"x","format":"react","texts":{"a":1}}', /texts 不合法/],
+      ['{"version":1,"title":"x","format":"react","color":"red"}', /认不得的字段：color/],
+    ];
+    for (const [json, error] of cases) {
+      await expect(editPage({ action: 'append', page: 'Anthropic', body: fence(json) }, d)).rejects.toThrow(error);
+    }
+    expect(writeWikiPage).not.toHaveBeenCalled();
+  });
+
+  it('React 模块没用 EditableText：照写不拦，回执 warnings 提醒用 edit_module 包上；用了就不提醒', async () => {
+    const { deps: d, writeWikiPage } = withModules();
+    const plain = '```reading-module {"version":1,"title":"时间轴","format":"react","layout":"block","width":100}\nexport default () => <p>写死的字</p>\n```';
+    const appended = await editPage({ action: 'append', page: 'Anthropic', body: plain }, d) as Receipt;
+    expect(writeWikiPage).toHaveBeenCalledTimes(1);
+    expect(appended.warnings?.join('\n')).toMatch(/模块「时间轴」没有用 EditableText[\s\S]*edit_module/);
+    const editable = '```reading-module {"version":1,"title":"可改","format":"react","layout":"block","width":100}\n'
+      + 'import { EditableText } from "@/components/ui/editable-text"\nexport default () => <p><EditableText id="a">字</EditableText></p>\n```';
+    const ok = await editPage({ action: 'append', page: 'Anthropic', body: editable }, d) as Receipt;
+    expect(ok.warnings?.join('\n') ?? '').not.toMatch(/EditableText/);
+    const changed = await editPage({ action: 'edit_module', page: 'Anthropic', module: 'm1', code: NEW_CODE }, d) as Receipt;
+    expect(changed.warnings?.join('\n')).toMatch(/没有用 EditableText/);
+  });
+
+  it('edit_module 合并后的属性也查：标题过长拒绝', async () => {
+    const { deps: d, writeWikiPage } = withModules();
+    await expect(editPage({ action: 'edit_module', page: 'Anthropic', module: 'm1', title: 'x'.repeat(121) }, d))
+      .rejects.toThrow(/title 不合法/);
+    await expect(editPage({ action: 'edit_module', page: 'Anthropic', module: 'm1', module_format: 'vue' }, d))
+      .rejects.toThrow(/format 不合法/);
+    expect(writeWikiPage).not.toHaveBeenCalled();
+  });
+
+  it('edit_module 换代码：只重写这一个围栏（列表里保留缩进），state / texts 保留，回执提醒 reset', async () => {
+    const { deps: d, writeWikiPage } = withModules();
+    const result = await editPage({ action: 'edit_module', page: 'Anthropic', module: 'm2', code: NEW_CODE }, d) as Receipt;
+    const expected = MODULE.replace('export default function C() { return <b>x</b> }', NEW_CODE)
+      .split('\n').map(line => `  ${line}`).join('\n');
+    expect(writeWikiPage.mock.calls[0][1]).toBe(PAGE.replace(LISTED, expected));
+    expect(expected).toContain('"state":{"count":3},"texts":{"label":"次数"}');
+    expect(result.action).toBe('edit_module');
+    expect(result.note).toMatch(/模块 m2「计数器」（源码）[\s\S]*reset_texts \/ reset_state/);
+  });
+
+  it('edit_module 改属性与清空：标题、排版、宽度、reset_state / reset_texts', async () => {
+    const { deps: d, writeWikiPage } = withModules();
+    await editPage({
+      action: 'edit_module', page: 'Anthropic', module: 'M1', title: '新标题', layout: 'left', width: '60',
+      reset_state: true, reset_texts: true,
+    }, d);
+    const content = writeWikiPage.mock.calls[0][1];
+    expect(content).toContain('```reading-module {"version":1,"title":"新标题","format":"react","layout":"left","width":60}\nexport default function C()');
+    expect(content).toContain(LISTED);
+  });
+
+  it('edit_module 新代码编译不过 → 拒绝不落盘', async () => {
+    const { deps: d, writeWikiPage } = withModules();
+    await expect(editPage({ action: 'edit_module', page: 'Anthropic', module: 'm1', code: 'export default function A() { return <div> }' }, d))
+      .rejects.toThrow(/没通过编译检查[\s\S]*语法错误/);
+    await expect(editPage({ action: 'edit_module', page: 'Anthropic', module: 'm1', module_format: 'html' }, d))
+      .resolves.toBeTruthy();
+    expect(writeWikiPage).toHaveBeenCalledTimes(1);
+  });
+
+  it('edit_module 的拒绝：模块不存在列出现有模块、一项都没改、取值越界', async () => {
+    const { deps: d, writeWikiPage } = withModules();
+    await expect(editPage({ action: 'edit_module', page: 'Anthropic', module: 'm9', code: NEW_CODE }, d))
+      .rejects.toThrow(/没有模块「m9」[\s\S]*m1「计数器」、m2「计数器」/);
+    await expect(editPage({ action: 'edit_module', page: 'Anthropic', module: 'm1' }, d)).rejects.toThrow(/至少要改一样/);
+    await expect(editPage({ action: 'edit_module', page: 'Anthropic', module: 'm1', width: 10 }, d)).rejects.toThrow(/25–100/);
+    await expect(editPage({ action: 'edit_module', page: 'Anthropic', module: 'm1', layout: 'center' }, d)).rejects.toThrow(/block \/ left \/ right/);
+    expect(writeWikiPage).not.toHaveBeenCalled();
+  });
+});

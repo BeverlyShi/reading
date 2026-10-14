@@ -1,9 +1,22 @@
-/** 原生主题交互模块的存储契约；运行代码不进入 Markdown 索引。 */
-import { Node } from '@tiptap/react';
+/**
+ * 交互模块的存储契约。原生主题 JSON 里是节点属性；Markdown 页面里是 `reading-module` 围栏块
+ * （写法见 @reading/core/wikiModuleFence），两边都无损。
+ */
+import { Node, type MarkdownToken } from '@tiptap/react';
+import { matchModuleFence, parseModuleFence, serializeModuleFence } from '@reading/core/wikiModuleFence';
+import {
+  MODULE_SOURCE_LIMIT,
+  MODULE_STATE_LIMIT,
+  isModuleJsonObject,
+  isModuleTextsObject,
+  moduleAttrIssue,
+  unknownModuleAttrKeys,
+  type ModuleAttrField,
+} from '@reading/core/wikiModuleSpec';
 import i18n from '@/i18n';
 
-export const MODULE_HTML_LIMIT = 512 * 1024;
-export const MODULE_STATE_LIMIT = 64 * 1024;
+export const MODULE_HTML_LIMIT = MODULE_SOURCE_LIMIT;
+export { MODULE_STATE_LIMIT };
 export type ModuleState = Record<string, unknown>;
 export type ModuleTexts = Record<string, string>;
 export type ModuleFormat = 'html' | 'react';
@@ -19,35 +32,31 @@ export interface InteractiveModuleAttrs {
   width: number;
 }
 
-/** 消息与磁盘都只接受有限大小的 JSON 对象，不接受循环结构或非 JSON 值。 */
-export function isModuleState(value: unknown): value is ModuleState {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  try {
-    const json = JSON.stringify(value, (_key, item: unknown) => {
-      if (typeof item === 'number' && !Number.isFinite(item)) throw new Error('number');
-      if (['undefined', 'function', 'symbol', 'bigint'].includes(typeof item)) throw new Error('json');
-      if (item && typeof item === 'object' && !Array.isArray(item)
-        && Object.getPrototypeOf(item) !== Object.prototype && Object.getPrototypeOf(item) !== null) throw new Error('object');
-      return item;
-    });
-    return new TextEncoder().encode(json).byteLength <= MODULE_STATE_LIMIT;
-  } catch { return false; }
+/** 消息与磁盘都只接受有限大小的 JSON 对象，不接受循环结构或非 JSON 值（规则在 core）。 */
+export function isModuleState(value: unknown, limit = MODULE_STATE_LIMIT): value is ModuleState {
+  return isModuleJsonObject(value, limit);
 }
 
 export function isModuleTexts(value: unknown): value is ModuleTexts {
-  return isModuleState(value) && Object.values(value).every(text => typeof text === 'string');
+  return isModuleTextsObject(value);
 }
 
+/** 取值规则在 core（MCP 写入前也跑同一套），这里只把出问题的字段翻成界面文案 */
+const ATTR_ISSUE_TEXT = {
+  version: 'editor:module.invalid.version',
+  format: 'editor:module.invalid.format',
+  code: 'editor:module.codeTooLarge',
+  html: 'editor:module.invalid.html',
+  title: 'editor:module.invalid.title',
+  state: 'editor:module.invalid.state',
+  texts: 'editor:module.invalid.texts',
+  layout: 'editor:module.invalid.layout',
+  width: 'editor:module.invalid.width',
+} as const satisfies Record<ModuleAttrField, string>;
+
 export function validateModuleAttrs(attrs: Record<string, unknown>): void {
-  if ((attrs.version ?? 1) !== 1) throw new Error(i18n.t('editor:module.invalid.version'));
-  if (attrs.format !== undefined && (typeof attrs.format !== 'string' || !['html', 'react'].includes(attrs.format))) throw new Error(i18n.t('editor:module.invalid.format'));
-  if (attrs.code !== undefined && (typeof attrs.code !== 'string' || new TextEncoder().encode(attrs.code).byteLength > MODULE_HTML_LIMIT)) throw new Error(i18n.t('editor:module.codeTooLarge'));
-  if (attrs.html !== undefined && (typeof attrs.html !== 'string' || new TextEncoder().encode(attrs.html).byteLength > MODULE_HTML_LIMIT)) throw new Error(i18n.t('editor:module.invalid.html'));
-  if (attrs.title !== undefined && (typeof attrs.title !== 'string' || attrs.title.length > 120)) throw new Error(i18n.t('editor:module.invalid.title'));
-  if (attrs.state !== undefined && !isModuleState(attrs.state)) throw new Error(i18n.t('editor:module.invalid.state'));
-  if (attrs.texts !== undefined && !isModuleTexts(attrs.texts)) throw new Error(i18n.t('editor:module.invalid.texts'));
-  if (attrs.layout !== undefined && !['block', 'left', 'right'].includes(String(attrs.layout))) throw new Error(i18n.t('editor:module.invalid.layout'));
-  if (attrs.width !== undefined && (typeof attrs.width !== 'number' || !Number.isFinite(attrs.width) || attrs.width < 25 || attrs.width > 100)) throw new Error(i18n.t('editor:module.invalid.width'));
+  const field = moduleAttrIssue(attrs);
+  if (field) throw new Error(i18n.t(ATTR_ISSUE_TEXT[field]));
 }
 
 export const InteractiveModule = Node.create({
@@ -83,11 +92,45 @@ export const InteractiveModule = Node.create({
   renderHTML({ node }) {
     return ['div', { 'data-interactive-module': JSON.stringify(node.attrs) }, String(node.attrs.title)];
   },
-  renderMarkdown(node) {
-    // i18n-exception: 序列化进 markdown 索引文本的固定前缀（落盘数据）
-    return `交互模块：${String(node.attrs?.title ?? '交互模块').replace(/[\r\n\[\]<>]/g, ' ')}`;
+  markdownTokenizer: {
+    name: 'interactiveModule',
+    level: 'block',
+    start: (src: string) => {
+      const m = /^`{3,}reading-module/m.exec(src);
+      return m ? m.index : -1;
+    },
+    // 坏块（JSON 坏了、属性不合法）也整段认领：交给普通代码块会丢信息串，见 parseMarkdown
+    tokenize: (src: string) => {
+      const text = matchModuleFence(src);
+      if (!text) return;
+      // raw 要连上块尾的换行，marked 靠它推进游标（同 MathBlock）
+      const tail = /^[ \t]*\n?/.exec(src.slice(text.length))?.[0] ?? '';
+      return { type: 'interactiveModule', raw: text + tail, text };
+    },
   },
+  parseMarkdown: (token: MarkdownToken) => {
+    const text = token.text ?? '';
+    const attrs = parseModuleAttrs(text);
+    // 认不出的块原样保管，保存时逐字吐回
+    return attrs
+      ? { type: 'interactiveModule', attrs }
+      : { type: 'wikiRawBlock', content: [{ type: 'text', text }] };
+  },
+  renderMarkdown: node => serializeModuleFence(node.attrs ?? {}),
 });
+
+/** 围栏块 → 合法的节点属性；结构、JSON 或属性不合法都返回 null。多出的未知键也算不合法（节点存不下，会悄悄丢掉） */
+function parseModuleAttrs(block: string): Record<string, unknown> | null {
+  const parsed = parseModuleFence(block);
+  if (!parsed || unknownModuleAttrKeys(parsed.attrs).length > 0) return null;
+  try {
+    validateModuleAttrs(parsed.attrs);
+  } catch {
+    return null;
+  }
+  // 序列化时省掉的空值补回来，解析结果与编辑器里的节点属性同形
+  return { html: '', code: '', state: {}, texts: {}, ...parsed.attrs };
+}
 
 // 示例模块代码：填入后写进用户文档，属用户内容
 const COUNTER_MODULE_BODY = [

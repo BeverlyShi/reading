@@ -1,23 +1,21 @@
-import { MODULE_HTML_LIMIT, type ModuleState, type ModuleTexts } from '@/services/wiki/interactiveModule';
+import { checkModuleHtml, type ModuleHtmlIssueKind } from '@reading/core/wikiModuleSpec';
+import type { ModuleState, ModuleTexts } from '@/services/wiki/interactiveModule';
 import i18n, { currentUiLanguage } from '@/i18n';
 import bridgeUrl from './interactiveModuleBridge.js?url&no-inline';
 
 export const MODULE_CHANNEL = 'reading-module-v1';
 
+/** 检查规则在 core（MCP 写入前也跑同一套），这里只把问题种类翻成界面文案 */
+const HTML_ISSUE_TEXT = {
+  'too-large': 'editor:module.htmlTooLarge',
+  'external-script': 'editor:module.externalScripts',
+  'inline-handler': 'editor:module.inlineHandlers',
+} as const satisfies Record<ModuleHtmlIssueKind, string>;
+
 function parseModule(html: string): Document {
-  if (new TextEncoder().encode(html).byteLength > MODULE_HTML_LIMIT) throw new Error(i18n.t('editor:module.htmlTooLarge'));
-  const doc = new DOMParser().parseFromString(html, 'text/html');
-  for (const script of doc.querySelectorAll('script')) {
-    if (script.hasAttribute('src') || (script.type && !['text/javascript', 'application/javascript', 'application/json'].includes(script.type))) {
-      throw new Error(i18n.t('editor:module.externalScripts'));
-    }
-  }
-  for (const element of doc.querySelectorAll('*')) {
-    for (const attr of element.attributes) {
-      if (/^on/i.test(attr.name) || /^\s*javascript:/i.test(attr.value)) throw new Error(i18n.t('editor:module.inlineHandlers'));
-    }
-  }
-  return doc;
+  const issue = checkModuleHtml(html);
+  if (issue) throw new Error(i18n.t(HTML_ISSUE_TEXT[issue.kind]));
+  return new DOMParser().parseFromString(html, 'text/html');
 }
 
 export function validateModuleHtml(html: string): void { parseModule(html); }

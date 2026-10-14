@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { parsePage } from '@/services/wiki/frontmatter';
 import { parseNativeTopic, serializeNativeTopic } from '@/services/wiki/nativeTopic';
 import { migrateTopicMarkdown } from '@/services/wiki/topicDocument';
+import { markdownToDoc } from '@/services/wiki/markdownRoundtrip';
 import { withoutResearchNote } from '../researchNote';
 import { isEmptyTopicDoc, migrateTopicNote } from '../migrateTopicNote';
 
@@ -80,6 +81,26 @@ describe('迁移存量主题', () => {
     expect(result?.topic).toBe(saved(REL));
     // 只靠正文引用挂进来的资料并进页头，转走正文也不会丢
     expect(parsePage(saved(REL)).meta.bookIds).toEqual(['b1', 'b2']);
+  });
+
+  it('正文里的交互模块迁成文档后，源码与状态都还在', async () => {
+    const attrs = {
+      version: 1, title: '计数器', format: 'react', code: 'export function Pattern() {\n  return <b>`1`</b>;\n}',
+      html: '<button>旧版</button>', state: { count: 3 }, texts: { label: '加一' }, layout: 'right', width: 45,
+    };
+    fs.files.set(REL, serializeNativeTopic({
+      ...migrateTopicMarkdown(HEAD),
+      doc: { type: 'doc', content: [
+        { type: 'paragraph', content: [{ type: 'text', text: '前文' }] },
+        { type: 'interactiveModule', attrs },
+      ] },
+    }));
+
+    await migrateTopicNote(ROOT, REL, TITLE, []);
+
+    const doc = markdownToDoc(parsePage(saved('输出/研究笔记.md')).body);
+    expect(doc.content?.map(node => node.type)).toEqual(['paragraph', 'interactiveModule']);
+    expect(doc.content?.[1].attrs).toEqual(attrs);
   });
 
   it('「研究笔记」被占用时依次往后取名', async () => {

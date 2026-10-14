@@ -23,8 +23,9 @@ export async function compileReactModule(source: string): Promise<{ code: string
   });
   // 每次使用独立 builder，避免编辑许多模块后候选样式无限累积。
   const styles = await compile(`${themeCss}\n${preflightCss}\n${tokens}\n${variables}\n@tailwind utilities;`);
+  // 上下不留内边距：模块没有外框，内容紧接上下文正文；左右 16px 保留给组件阴影、圆点这类贴边元素
   const css = styles.build([...baseCandidates, ...source.match(/[^\s"'`]+/g) ?? []])
-    + '\nbody{padding:16px;background:var(--background);color:var(--foreground);font-family:ui-sans-serif,system-ui,sans-serif}';
+    + '\nbody{padding:0 16px;background:var(--background);color:var(--foreground);font-family:ui-sans-serif,system-ui,sans-serif}';
   return {
     code: `(() => { try { const module = { exports: {} };\n(function(module, exports, require) {\n${code}\n})(module, module.exports, window.ReadingReactRuntime.requireModule);\nwindow.ReadingReactRuntime.renderModule(module.exports); } catch (error) { window.dispatchEvent(new ErrorEvent('error', { message: error instanceof Error ? error.message : String(error) })); } })();`,
     css,

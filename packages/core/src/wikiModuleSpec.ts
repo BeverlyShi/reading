@@ -1,0 +1,209 @@
+/**
+ * wikiModuleSpec.ts — 自定义模块（interactiveModule）运行时规范的单一事实源，app 与 MCP 工具共用。
+ *
+ * - MODULE_ALLOWED_IMPORTS：React 模块在 iframe 里能 import 的路径（app 的 reactModuleSandbox 模块表
+ *   必须与它一致，有测试钉死）。
+ * - 大小上限：单种源码、state、texts。
+ * - HTML 格式的检查规则（checkModuleHtml）：纯字符串扫描，返回问题种类，文案由调用方各自翻。
+ *
+ * 这里不得引 sucrase、i18n 或 app 代码：app 的打包与 MCP 无头侧都会 import 它。
+ */
+
+/** React 模块运行时允许 import 的路径，顺序即给模型看的顺序 */
+export const MODULE_ALLOWED_IMPORTS: readonly string[] = [
+  'react',
+  'react-dom',
+  'react-dom/client',
+  'react/jsx-runtime',
+  'lucide-react',
+  'sonner',
+  'class-variance-authority',
+  'clsx',
+  'tailwind-merge',
+  '@/lib/utils',
+  '@/lib/module-state',
+  '@/components/ui/editable-text',
+  '@/components/reui/timeline',
+  '@/components/ui/button',
+  '@/components/ui/card',
+  '@/components/ui/badge',
+  '@/components/ui/input',
+  '@/components/ui/dialog',
+  '@/components/ui/alert-dialog',
+  '@/components/ui/select',
+  '@/components/ui/popover',
+  '@/components/ui/tooltip',
+  '@/components/ui/progress',
+  '@/components/ui/scroll-area',
+  '@/components/ui/separator',
+  '@/components/ui/collapsible',
+  '@/components/ui/dropdown-menu',
+  '@/components/ui/context-menu',
+  '@/components/ui/sheet',
+  '@/components/ui/breadcrumb',
+  '@/components/ui/attachment',
+  '@/components/ui/command',
+  '@/components/ui/sonner',
+];
+
+/** 单种源码（react 的 code、html 的 html）最多多少字节 */
+export const MODULE_SOURCE_LIMIT = 512 * 1024;
+/** state 序列化后最多多少字节 */
+export const MODULE_STATE_LIMIT = 64 * 1024;
+/** texts 序列化后最多多少字节 */
+export const MODULE_TEXTS_LIMIT = 64 * 1024;
+
+/** 模块属性的全部键：多出来的键节点存不下（app 会把整块当原样代码保管） */
+export const MODULE_ATTR_KEYS: readonly string[] = ['version', 'title', 'html', 'format', 'code', 'state', 'texts', 'layout', 'width'];
+export const MODULE_FORMATS: readonly string[] = ['html', 'react'];
+export const MODULE_LAYOUTS: readonly string[] = ['block', 'left', 'right'];
+/** 模块标题最多几个字 */
+export const MODULE_TITLE_MAX = 120;
+export const MODULE_WIDTH_MIN = 25;
+export const MODULE_WIDTH_MAX = 100;
+
+/** 源码的 UTF-8 字节数 */
+export function moduleByteLength(text: string): number {
+  return new TextEncoder().encode(text).byteLength;
+}
+
+export type ModuleHtmlIssueKind = 'too-large' | 'external-script' | 'inline-handler';
+
+export interface ModuleHtmlIssue {
+  kind: ModuleHtmlIssueKind;
+  /** 问题所在的字符偏移（too-large 为 0） */
+  offset: number;
+  /** 出问题的标签或属性原文片段（截短），too-large 为字节数 */
+  detail: string;
+}
+
+/** 经典脚本能接受的 type（空 type 也算） */
+const SCRIPT_TYPES = ['text/javascript', 'application/javascript', 'application/json'];
+
+/** 内容按纯文本解析、里面不认标签的元素 */
+const RAW_TEXT_TAGS = new Set(['script', 'style', 'textarea', 'title', 'xmp', 'iframe', 'noembed', 'noframes']);
+
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", colon: ':', tab: '\t', newline: '\n', nbsp: ' ',
+};
+
+/** 属性值里的字符引用解码（浏览器解析时会解，`&#106;avascript:` 也要认得出） */
+function decodeEntities(value: string): string {
+  return value.replace(/&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|([a-zA-Z]+));?/g, (match, dec?: string, hex?: string, name?: string) => {
+    if (dec) return String.fromCodePoint(Math.min(Number(dec), 0x10ffff));
+    if (hex) return String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10ffff));
+    return NAMED_ENTITIES[name!.toLowerCase()] ?? match;
+  });
+}
+
+/** 标签内的一个属性：名字 + 可选的 = 值（双引号 / 单引号 / 不带引号） */
+const ATTR_RE = /[\s/]*([^\s/>"'=][^\s/>=]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/y;
+
+/**
+ * HTML 模块的检查：不收外部脚本与 ES module（`<script src>`、type 不是经典脚本 / JSON），
+ * 不收内联事件属性（on*）与 `javascript:` 值。只报第一处——app 拿它直接报错，MCP 也只需一处就能改。
+ * 按浏览器的解析口径扫：跳过注释、`<script>` / `<style>` 等纯文本元素的内容，属性值先解字符引用。
+ */
+export function checkModuleHtml(html: string): ModuleHtmlIssue | null {
+  const bytes = moduleByteLength(html);
+  if (bytes > MODULE_SOURCE_LIMIT) return { kind: 'too-large', offset: 0, detail: String(bytes) };
+  let at = 0;
+  while (at < html.length) {
+    const lt = html.indexOf('<', at);
+    if (lt === -1) break;
+    if (html.startsWith('<!--', lt)) {
+      const end = html.indexOf('-->', lt + 4);
+      at = end === -1 ? html.length : end + 3;
+      continue;
+    }
+    const tag = /^<([a-zA-Z][^\s/>]*)/.exec(html.slice(lt, lt + 64));
+    if (!tag) {
+      // 闭标签、<!doctype>、<?…> 这类：跳到 > 为止；落单的 < 就是文字
+      if (/^<[/!?]/.test(html.slice(lt, lt + 2))) {
+        const end = html.indexOf('>', lt);
+        at = end === -1 ? html.length : end + 1;
+      } else {
+        at = lt + 1;
+      }
+      continue;
+    }
+    const name = tag[1].toLowerCase();
+    let pos = lt + tag[0].length;
+    const attrs: Array<{ name: string; value: string; at: number }> = [];
+    while (pos < html.length) {
+      ATTR_RE.lastIndex = pos;
+      const attr = ATTR_RE.exec(html);
+      if (!attr || attr[0].length === 0) break;
+      const value = attr[2] ?? attr[3] ?? attr[4] ?? '';
+      const lead = attr[0].length - attr[0].replace(/^[\s/]+/, '').length;
+      attrs.push({ name: attr[1].toLowerCase(), value: decodeEntities(value), at: pos + lead });
+      pos += attr[0].length;
+    }
+    const close = html.indexOf('>', pos);
+    const tagEnd = close === -1 ? html.length : close + 1;
+    const snippet = html.slice(lt, Math.min(tagEnd, lt + 120));
+    if (name === 'script') {
+      const type = attrs.find(item => item.name === 'type')?.value;
+      if (attrs.some(item => item.name === 'src') || (type && !SCRIPT_TYPES.includes(type))) {
+        return { kind: 'external-script', offset: lt, detail: snippet };
+      }
+    }
+    for (const item of attrs) {
+      if (/^on/i.test(item.name) || /^\s*javascript:/i.test(item.value)) {
+        return { kind: 'inline-handler', offset: item.at, detail: snippet };
+      }
+    }
+    at = tagEnd;
+    if (RAW_TEXT_TAGS.has(name)) {
+      const end = new RegExp(`</${name}[\\s/>]`, 'i').exec(html.slice(at));
+      at = end ? at + end.index : html.length;
+    }
+  }
+  return null;
+}
+
+/** 只接受有限大小的纯 JSON 对象：不收循环结构、非有限数字、undefined / 函数、类实例 */
+export function isModuleJsonObject(value: unknown, limit = MODULE_STATE_LIMIT): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  try {
+    const json = JSON.stringify(value, (_key, item: unknown) => {
+      if (typeof item === 'number' && !Number.isFinite(item)) throw new Error('number');
+      if (['undefined', 'function', 'symbol', 'bigint'].includes(typeof item)) throw new Error('json');
+      if (item && typeof item === 'object' && !Array.isArray(item)
+        && Object.getPrototypeOf(item) !== Object.prototype && Object.getPrototypeOf(item) !== null) throw new Error('object');
+      return item;
+    });
+    return moduleByteLength(json) <= limit;
+  } catch { return false; }
+}
+
+/** texts：值全是字符串的 JSON 对象，不超上限 */
+export function isModuleTextsObject(value: unknown): value is Record<string, string> {
+  return isModuleJsonObject(value, MODULE_TEXTS_LIMIT) && Object.values(value).every(text => typeof text === 'string');
+}
+
+export type ModuleAttrField = 'version' | 'format' | 'code' | 'html' | 'title' | 'state' | 'texts' | 'layout' | 'width';
+
+/**
+ * 模块属性的取值校验：返回第一个不合法的字段，全部合法返回 null。缺省的字段不查（节点有默认值）。
+ * app 的 validateModuleAttrs 与 MCP 写入共用这一套。
+ */
+export function moduleAttrIssue(attrs: Record<string, unknown>): ModuleAttrField | null {
+  const tooLarge = (text: unknown) => typeof text !== 'string' || moduleByteLength(text) > MODULE_SOURCE_LIMIT;
+  if ((attrs.version ?? 1) !== 1) return 'version';
+  if (attrs.format !== undefined && (typeof attrs.format !== 'string' || !MODULE_FORMATS.includes(attrs.format))) return 'format';
+  if (attrs.code !== undefined && tooLarge(attrs.code)) return 'code';
+  if (attrs.html !== undefined && tooLarge(attrs.html)) return 'html';
+  if (attrs.title !== undefined && (typeof attrs.title !== 'string' || attrs.title.length > MODULE_TITLE_MAX)) return 'title';
+  if (attrs.state !== undefined && !isModuleJsonObject(attrs.state)) return 'state';
+  if (attrs.texts !== undefined && !isModuleTextsObject(attrs.texts)) return 'texts';
+  if (attrs.layout !== undefined && !MODULE_LAYOUTS.includes(String(attrs.layout))) return 'layout';
+  if (attrs.width !== undefined && (typeof attrs.width !== 'number' || !Number.isFinite(attrs.width)
+    || attrs.width < MODULE_WIDTH_MIN || attrs.width > MODULE_WIDTH_MAX)) return 'width';
+  return null;
+}
+
+/** 属性里 MODULE_ATTR_KEYS 以外的键 */
+export function unknownModuleAttrKeys(attrs: Record<string, unknown>): string[] {
+  return Object.keys(attrs).filter(key => !MODULE_ATTR_KEYS.includes(key));
+}

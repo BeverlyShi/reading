@@ -94,7 +94,7 @@ describe('MCP 工具定义', () => {
     for (const [name, actions] of [
       ['manage_feeds', ['directory', 'list', 'follow', 'unfollow']],
       ['manage_topics', ['create', 'rename', 'set_status', 'delete', 'move']],
-      ['edit_page', ['create', 'edit', 'append', 'replace', 'set_meta', 'delete']],
+      ['edit_page', ['create', 'edit', 'append', 'replace', 'set_meta', 'delete', 'edit_module']],
     ] as const) {
       expect(tool(name).inputSchema.required).toEqual(['action']);
       expect(tool(name).inputSchema.properties.action.enum).toEqual([...actions]);

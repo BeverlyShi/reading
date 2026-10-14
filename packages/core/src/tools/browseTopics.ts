@@ -19,11 +19,14 @@
 import { asString, isoTime } from './args.js';
 import { formatArg } from './format.js';
 import { matchByName } from './fuzzy.js';
+import { collapseModules, moduleId, moduleListText } from './moduleFold.js';
+import { moduleGuide } from './moduleGuide.js';
 import { pick, type Bilingual } from './lang.js';
 import { pickNamed, unmatchedText, wikiPageFacts } from './pickNamed.js';
 import { toPlainText } from './plainText.js';
 import { paginateText, truncateList } from './truncate.js';
 import { WIKI_LINK_INNER, wikiLinkText } from '../wikiMarkup.js';
+import { parseIndentedModuleFence } from '../wikiModuleFence.js';
 import {
   McpToolError,
   type McpBook,
@@ -199,12 +202,12 @@ export function stripBlockIds(body: string): string {
   return body.replace(BLOCK_ID_TAIL, '');
 }
 
-/** 正文首段的一句摘要（详细档每张页加一句），已去掉标题行与 wiki 链接语法 */
+/** 正文首段的一句摘要（详细档每张页加一句），已去掉标题行与 wiki 链接语法；模块占位不算一段 */
 function firstParagraph(body: string): string {
-  const para = stripBlockIds(body)
+  const para = stripBlockIds(collapseModules(body).text)
     .split(/\n{2,}/)
     .map(block => block.trim())
-    .find(block => block && !block.startsWith('#')) ?? '';
+    .find(block => block && !block.startsWith('#') && !/^\[reading-module m\d+/.test(block)) ?? '';
   const text = para.replace(new RegExp(String.raw`\[\[(${wikiLinkText('|')})(\|${WIKI_LINK_INNER})?\]\]`, 'g'), '$1').replace(/\s+/g, ' ').trim();
   return text.length > SUMMARY_MAX ? `${text.slice(0, SUMMARY_MAX)}…` : text;
 }
@@ -748,14 +751,14 @@ async function search(
     }
   }
 
-  // wiki 页面：去页头、去块 id 之后再匹配，否则会命中页头里的字段名与一串 ^xxxx
+  // wiki 页面：去页头、去块 id、模块折成占位之后再匹配，否则会命中页头里的字段名、一串 ^xxxx 与组件源码
   const wantedTypes = kind
     ? (KIND_TYPES[kind] ? [KIND_TYPES[kind]] : [])
     : [...SOURCE_PAGE_TYPES, 'output' as McpWikiPageType];
   if (pages && deps.readWikiPage && wantedTypes.length > 0) {
     const inScope = scope ? pagesOfTopic(scope, pages) : pages;
     for (const page of inScope.filter(item => wantedTypes.includes(item.type))) {
-      const body = stripBlockIds(wikiBody(await deps.readWikiPage(page.rel).catch(() => '')));
+      const body = stripBlockIds(collapseModules(wikiBody(await deps.readWikiPage(page.rel).catch(() => ''))).text);
       const matched = matchText(`${page.title}\n${body}`, terms);
       if (!matched) continue;
       const owners = pageBookIds(page)
@@ -880,7 +883,7 @@ function pickPage(
     handleName: () => pick(lang, { zh: '路径', en: 'path' }),
     facts: page => wikiPageFacts(
       page, pages, world.books,
-      read ? async target => wikiBody(await read(target.rel)) : undefined,
+      read ? async target => collapseModules(wikiBody(await read(target.rel))).text : undefined,
       lang,
     ),
   });
@@ -939,12 +942,13 @@ async function readBook(
   };
 }
 
-async function readPage(
+/** page 入参 → 能读正文的那一页（app 没开、指到主题文件都拒绝） */
+async function readablePage(
   ref: string,
   args: Record<string, unknown>,
   deps: McpToolDeps,
   lang: McpUiLanguage,
-): Promise<unknown> {
+): Promise<{ page: McpWikiPage; world: TopicWorld; read: (rel: string) => Promise<string> }> {
   if (!deps.listWikiPages || !deps.readWikiPage) {
     throw new McpToolError(pick(lang, {
       zh: 'Reading app 未在运行，读 wiki 页面需要 app 在跑（页面在磁盘上，读取走 app 内的 wiki 服务）。'
@@ -964,10 +968,20 @@ async function readPage(
         + `Use topic="${page.title}" instead to see its details: which sources and pages it holds.`,
     }));
   }
+  return { page, world, read: deps.readWikiPage };
+}
 
+async function readPage(
+  ref: string,
+  args: Record<string, unknown>,
+  deps: McpToolDeps,
+  lang: McpUiLanguage,
+): Promise<unknown> {
+  const { page, world, read } = await readablePage(ref, args, deps, lang);
   const detailed = formatArg(args) === 'detailed';
-  const raw = await deps.readWikiPage(page.rel);
-  const body = wikiBody(raw);
+  const raw = await read(page.rel);
+  // 模块源码动辄几百 KB，折成一行占位再分页（offset 也按折叠后的文本算）
+  const body = collapseModules(wikiBody(raw)).text;
   const owners = pageBookIds(page)
     .map(id => world.books.find(book => book.id === id))
     .filter((book): book is McpBook => Boolean(book));
@@ -1012,6 +1026,63 @@ async function readPage(
   };
 }
 
+/** 读一个模块的完整属性与源码：源码沿用第 4 档的分页 */
+async function readModule(
+  ref: string,
+  rawId: string,
+  args: Record<string, unknown>,
+  deps: McpToolDeps,
+  lang: McpUiLanguage,
+): Promise<unknown> {
+  const { page, read } = await readablePage(ref, args, deps, lang);
+  const { modules } = collapseModules(wikiBody(await read(page.rel)));
+  const id = moduleId(rawId);
+  const module = id ? modules.get(id) : undefined;
+  if (!module) {
+    throw new McpToolError(pick(lang, {
+      zh: `「${page.title}」里没有模块「${rawId}」。`,
+      en: `"${page.title}" has no module "${rawId}". `,
+    }) + moduleListText(modules, lang) + pick(lang, {
+      zh: 'module 填占位里的 id（如 m1）；要看写法规范传 module="guide"。',
+      en: 'Pass the id from the placeholder (e.g. m1) as module; for the writing guide pass module="guide".',
+    }));
+  }
+  const attrs = parseIndentedModuleFence(module.raw)?.attrs;
+  if (!attrs) {
+    throw new McpToolError(pick(lang, {
+      zh: `模块 ${id} 的代码块格式坏了（信息串不是合法的单行 JSON），读不出属性。可以用 edit 删掉它的占位行后重写一个。`,
+      en: `The code block of module ${id} is malformed (its info string is not valid single-line JSON), so its attributes cannot be read. You can delete its placeholder line with edit and write a new one.`,
+    }));
+  }
+  const format = attrs.format === 'react' ? 'react' : 'html';
+  const source = String((format === 'react' ? attrs.code : attrs.html) ?? '');
+  const { text, ...paging } = paginateText(
+    source,
+    { offset: args.offset, max_chars: args.max_chars ?? args.maxChars },
+    { maxChars: RAW_DEFAULT_CHARS, cap: RAW_MAX_CHARS },
+    lang,
+  );
+  return {
+    page: page.title,
+    path: page.rel,
+    module: id,
+    title: attrs.title,
+    format,
+    layout: attrs.layout,
+    width: attrs.width,
+    state: attrs.state ?? {},
+    texts: attrs.texts ?? {},
+    code: text,
+    ...paging,
+    note: [paging.note, pick(lang, {
+      zh: `改这个模块用 edit_page(action="edit_module", page, module="${id}", code=…)，只传要改的字段；`
+        + 'state 和 texts 默认保留。写法拿不准先读 browse_topics(module="guide")。',
+      en: `To change this module use edit_page(action="edit_module", page, module="${id}", code=…), passing only what changes; `
+        + 'state and texts are kept by default. If unsure how to write it, read browse_topics(module="guide") first.',
+    })].filter(Boolean).join(pick(lang, { zh: '。', en: '. ' })),
+  };
+}
+
 // ── 入口 ────────────────────────────────────────────────────────────────────
 
 /** 被更具体的那一档挤掉的参数：静默忽略会让模型以为答的是它问的那一问 */
@@ -1044,8 +1115,28 @@ export async function browseTopics(
   const page = asString(args.page).trim();
   const query = asString(args.query).trim();
   const topic = asString(args.topic).trim();
+  const module = asString(args.module).trim();
   const lang = await deps.uiLanguage();
 
+  // module 最具体：guide 是写法规范（不看别的参数），模块 id 要配 page
+  if (module) {
+    if (module.toLowerCase() === 'guide') {
+      return withNote(
+        Promise.resolve({ module: 'guide', guide: moduleGuide(lang) }),
+        ignoredNote('module="guide"', [['book', book], ['page', page], ['query', query], ['topic', topic]], lang),
+      );
+    }
+    if (!page) {
+      throw new McpToolError(pick(lang, {
+        zh: `读模块要同时传 page（模块所在的页面）和 module="${module}"；只要写法规范就传 module="guide"。`,
+        en: `To read a module pass both page (the page it is on) and module="${module}"; for the writing guide alone pass module="guide".`,
+      }));
+    }
+    return withNote(
+      readModule(page, module, args, deps, lang),
+      ignoredNote('page + module', [['book', book], ['query', query], ['topic', topic]], lang),
+    );
+  }
   if (book) {
     return withNote(
       readBook(book, args, deps, lang),

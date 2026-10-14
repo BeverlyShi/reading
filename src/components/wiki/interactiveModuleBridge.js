@@ -51,6 +51,13 @@
       if (!textEditing) return;
       event.stopImmediatePropagation();
       if (type === 'click') event.preventDefault();
+      // 回车（或 Esc）= 改完了：先失焦让文本框把最后一笔存下，再请宿主退出文字模式；Shift+回车照常换行，输入法选字时的回车不算
+      if (type === 'keydown' && (event.key === 'Escape' || (event.key === 'Enter' && !event.shiftKey))
+        && !event.isComposing && event.keyCode !== 229) {
+        event.preventDefault();
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        send('finishTextEditing', true);
+      }
     }, true);
   }
   window.addEventListener('error', event => send('error', event.message || '模块资源加载失败'));

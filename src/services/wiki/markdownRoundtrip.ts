@@ -31,6 +31,7 @@ import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table
 import { BLOCK_ID_RE, BLOCK_ID_TAIL, isListBlock } from '@/services/wiki/blockIds';
 import { WIKI_BLOCK_NAMES } from '@/services/wiki/remarkWikiBlocks';
 import { WIKI_LINK_INNER } from '@reading/core/wikiMarkup';
+import { findModuleFences } from '@reading/core/wikiModuleFence';
 import { InteractiveModule } from './interactiveModule';
 
 // @tiptap/markdown 序列化文本节点时无条件做两件我们担不起的事：HTML 实体编码（`<` → `&lt;`）
@@ -955,15 +956,26 @@ export function markdownToDoc(markdown: string): JSONContent {
   return doc;
 }
 
+/** 整行都是空白/`>` 的行去掉行尾空白（见 docToMarkdown） */
+function stripBlankLinePadding(markdown: string): string {
+  return markdown.replace(/^([ \t>]*?)[ \t]+$/gm, '$1');
+}
+
 /**
  * 编辑器文档 → markdown。只清两样东西：列表/引用块渲染器给空行补上的缩进与 `> ` 前缀，
  * 以及文末的空行。正文里的行尾双空格是硬换行，必须留着，所以只处理整行都是空白/`>` 的行。
+ * 顶层模块块里是用户源码，只含空白的行也得原样留着，跳过不清。
  */
 export function docToMarkdown(doc: JSONContent): string {
-  return getManager()
-    .serialize(doc)
-    .replace(/^([ \t>]*?)[ \t]+$/gm, '$1')
-    .replace(/\s+$/, '');
+  const markdown = getManager().serialize(doc);
+  let out = '';
+  let from = 0;
+  for (const fence of findModuleFences(markdown)) {
+    out += stripBlankLinePadding(markdown.slice(from, fence.start)) + fence.raw;
+    from = fence.end;
+  }
+  out += stripBlankLinePadding(markdown.slice(from));
+  return out.replace(/\s+$/, '');
 }
 
 /** 往返一趟，供测试与排查用 */

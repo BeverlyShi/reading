@@ -36,6 +36,15 @@ describe('/ 菜单候选', () => {
     expect(filterSlashItems('列表', 'wiki').map(i => i.id)).toEqual(['bulletList', 'orderedList', 'taskList']);
   });
 
+  it('光标在有序列表里不出「自定义模块」（有序列表项里的模块存不回 Markdown），别处照出', () => {
+    expect(filterSlashItems('', 'wiki').map(i => i.id)).toContain('interactiveModule');
+    expect(filterSlashItems('', 'wiki', { inOrderedList: false }).map(i => i.id)).toContain('interactiveModule');
+    const inOrdered = filterSlashItems('', 'wiki', { inOrderedList: true }).map(i => i.id);
+    expect(inOrdered).not.toContain('interactiveModule');
+    expect(inOrdered).toContain('table');
+    expect(filterSlashItems('交互', 'output', { inOrderedList: true })).toEqual([]);
+  });
+
   it('没匹配就是空', () => {
     expect(filterSlashItems('不存在的块', 'wiki')).toEqual([]);
   });
