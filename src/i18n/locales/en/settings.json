@@ -30,6 +30,27 @@
     "upToDate": "You're up to date",
     "checkFailed": "Check failed. Try again later."
   },
+  "connectClaude": {
+    "heading": "Connect Claude",
+    "status": {
+      "connected": "Connected",
+      "connecting": "Connecting",
+      "disconnected": "Not connected"
+    },
+    "codeLabel": "Pairing code",
+    "codeLoading": "Getting a pairing code…",
+    "codeFailed": "Couldn't get a pairing code: {{error}}",
+    "validFor": "Valid for 10 minutes",
+    "expired": "Expired",
+    "regenerate": "Generate new code",
+    "retry": "Retry",
+    "codeCopied": "Pairing code copied",
+    "urlCopied": "URL copied",
+    "copyFailed": "Couldn't copy. Select it manually.",
+    "step1": "1. In Claude, open Settings → Connectors and add a custom connector",
+    "step2": "2. For the URL, enter",
+    "step3": "3. On the page that opens, enter the pairing code above"
+  },
   "extension": {
     "heading": "Browser extension · Connection info",
     "tokenCopied": "Token copied",

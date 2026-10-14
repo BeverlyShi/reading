@@ -30,6 +30,27 @@
     "upToDate": "已是最新版本",
     "checkFailed": "检查失败，稍后再试"
   },
+  "connectClaude": {
+    "heading": "连接 Claude",
+    "status": {
+      "connected": "已连接",
+      "connecting": "连接中",
+      "disconnected": "未连接"
+    },
+    "codeLabel": "配对码",
+    "codeLoading": "正在获取配对码……",
+    "codeFailed": "配对码获取失败：{{error}}",
+    "validFor": "10 分钟内有效",
+    "expired": "已过期",
+    "regenerate": "重新生成",
+    "retry": "重试",
+    "codeCopied": "配对码已复制",
+    "urlCopied": "地址已复制",
+    "copyFailed": "复制失败，请手动选取",
+    "step1": "1. 打开 Claude 的 设置 → 连接器，添加自定义连接器",
+    "step2": "2. 地址填",
+    "step3": "3. 在弹出的页面输入上面的配对码"
+  },
   "extension": {
     "heading": "浏览器插件 · 连接信息",
     "tokenCopied": "Token 已复制",
