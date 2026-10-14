@@ -1,5 +1,7 @@
 import { SELF } from 'cloudflare:test';
+import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
+import { providerOptions, REFRESH_TOKEN_IDLE_TTL_SECONDS } from '../src/index';
 import { BASE, connectDevice, newDevice, rpc, type TestDevice } from './helpers';
 
 const CALLBACK = 'https://claude.ai/api/mcp/auth_callback';
@@ -92,6 +94,11 @@ describe('OAuth + 配对码整链', () => {
     expect((await root.json<any>()).resource).toBe(`${BASE}/mcp`);
   });
 
+  it('refresh 有效期随使用顺延 90 天（一次配对长期有效）', () => {
+    expect(REFRESH_TOKEN_IDLE_TTL_SECONDS).toBe(90 * 24 * 60 * 60);
+    expect(providerOptions(env).refreshTokenIdleTTL).toBe(REFRESH_TOKEN_IDLE_TTL_SECONDS);
+  });
+
   it('没 token 打 /mcp 401', async () => {
     const res = await SELF.fetch(`${BASE}/mcp`, {
       method: 'POST',
@@ -171,6 +178,26 @@ describe('OAuth + 配对码整链', () => {
     // 码用过即废：同一页再提交被拒（码已失效）
     const reused = await submitCode(page, code, ip);
     expect(reused.status).toBe(400);
+
+    // refresh 换新 token，新 token 照样能用
+    const refreshed = await SELF.fetch(`${BASE}/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'refresh_token',
+        refresh_token: tokens.refresh_token,
+        client_id: page.clientId,
+      }).toString(),
+    });
+    expect(refreshed.status).toBe(200);
+    const renewed = await refreshed.json<any>();
+    expect(renewed.refresh_token).toBeTruthy();
+    const ping = await SELF.fetch(`${BASE}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${renewed.access_token}` },
+      body: JSON.stringify(rpc('ping')),
+    });
+    expect((await ping.json<any>()).result).toEqual({});
 
     device.ws.close(1000, 'bye');
   });

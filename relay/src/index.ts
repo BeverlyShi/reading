@@ -1,5 +1,5 @@
 // 深读 MCP 云端中转：Claude（OAuth 连接器）→ /mcp → DeviceRelay DO → 设备 WebSocket → 深读 app。
-import { OAuthProvider } from '@cloudflare/workers-oauth-provider';
+import { OAuthProvider, type OAuthProviderOptions } from '@cloudflare/workers-oauth-provider';
 import { handleAuthorize } from './authorize';
 import { deviceStub, readDeviceCredentials, shortId } from './device';
 import type { AuthProps, Env } from './env';
@@ -68,11 +68,11 @@ const defaultHandler: ExportedHandler<Env> = {
   },
 };
 
-// resource 要用部署地址（env.PUBLIC_URL），所以第一次请求时再建
-let provider: OAuthProvider<Env> | undefined;
+/** 授权只要还在用就一直有效：每次 refresh 把到期时间顺延 90 天（一次配对，长期有效） */
+export const REFRESH_TOKEN_IDLE_TTL_SECONDS = 90 * 24 * 60 * 60;
 
-function getProvider(env: Env): OAuthProvider<Env> {
-  provider ??= new OAuthProvider<Env>({
+export function providerOptions(env: Env): OAuthProviderOptions<Env> {
+  return {
     apiRoute: '/mcp',
     apiHandler: mcpApiHandler,
     defaultHandler,
@@ -80,6 +80,7 @@ function getProvider(env: Env): OAuthProvider<Env> {
     tokenEndpoint: '/token',
     clientRegistrationEndpoint: '/register',
     scopesSupported: ['mcp'],
+    refreshTokenIdleTTL: REFRESH_TOKEN_IDLE_TTL_SECONDS,
     resourceMetadata: {
       resource: `${env.PUBLIC_URL}/mcp`,
       authorization_servers: [env.PUBLIC_URL],
@@ -91,7 +92,14 @@ function getProvider(env: Env): OAuthProvider<Env> {
         return { code: 'invalid_redirect_uri', description: 'redirect_uri is not allowed' };
       }
     },
-  });
+  };
+}
+
+// resource 要用部署地址（env.PUBLIC_URL），所以第一次请求时再建
+let provider: OAuthProvider<Env> | undefined;
+
+function getProvider(env: Env): OAuthProvider<Env> {
+  provider ??= new OAuthProvider<Env>(providerOptions(env));
   return provider;
 }
 
