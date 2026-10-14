@@ -4,6 +4,7 @@
   "account_id": "d177adf2af2d9a914dc4335c7b1c62eb",
   "main": "src/index.ts",
   "compatibility_date": "2026-10-01",
+  "routes": [{ "pattern": "mcp.readingwiki.com", "custom_domain": true }],
   "vars": {
     // 对外地址：OAuth 的 resource / issuer 都以它为准，换域名只改这里
     "PUBLIC_URL": "https://mcp.readingwiki.com"
@@ -15,5 +16,6 @@
     ]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DeviceRelay", "Pairing"] }],
-  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "1fdf6f63fb674962b24eb4da2349718e" }]
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "1fdf6f63fb674962b24eb4da2349718e" }],
+  "observability": { "enabled": true }
 }
