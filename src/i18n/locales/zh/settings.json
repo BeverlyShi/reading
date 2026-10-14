@@ -55,7 +55,7 @@
     "heading": "浏览器插件 · 连接信息",
     "tokenCopied": "Token 已复制",
     "copyFailed": "复制失败，请手动选取",
-    "help": "这个 token 供浏览器插件与 Claude 桌面版的 MCP 扩展连接本应用使用：插件见 extension/README.md，MCP 扩展见 docs/mcp桥安装指南.md，把上面的 token 填进对应的配置即可。",
+    "help": "这个 token 给浏览器插件用（见 extension/README.md），和上面的「连接 Claude」不是一回事——连 Claude 用配对码，不用它。旧的 Claude 桌面版 .mcpb 扩展（过渡中）也填这个 token。",
     "unavailable": "连接信息不可用：{{error}}",
     "loading": "读取中……"
   }

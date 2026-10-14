@@ -55,7 +55,7 @@
     "heading": "Browser extension · Connection info",
     "tokenCopied": "Token copied",
     "copyFailed": "Couldn't copy. Select it manually.",
-    "help": "This token lets the browser extension and the Claude Desktop MCP extension connect to this app. See extension/README.md for the browser extension and the MCP bridge install guide under docs/ for the MCP extension, then paste the token above into the matching config.",
+    "help": "This token is for the browser extension (see extension/README.md). It is separate from \"Connect Claude\" above, which uses the pairing code instead. The legacy Claude Desktop .mcpb extension (being phased out) also takes this token.",
     "unavailable": "Connection info unavailable: {{error}}",
     "loading": "Loading…"
   }
