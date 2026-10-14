@@ -38,3 +38,28 @@ jobs:
 
       - name: 单元测试
         run: pnpm test
+
+  # 云端中转 relay/ 是独立 npm 包（不在 pnpm workspace 里），单独一个 job；只测不部署（部署手动 npm run deploy）
+  relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: relay
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: relay/package-lock.json
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 单元测试
+        run: npm test
+
+      - name: 类型检查
+        run: npx tsc --noEmit
