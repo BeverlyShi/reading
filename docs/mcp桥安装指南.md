@@ -16,7 +16,7 @@
 手机、网页版、桌面版的 Claude 都是同一套步骤，在任意一端连上，其他端也能用。
 
 1. **在深读里拿配对码**：打开深读 →「设置 → API 设置」→「连接 Claude」，那里显示一个 6 位配对码。
-2. **在 Claude 里添加连接器**：Claude 的 Customize → Connectors（自定义 → 连接器）→ 添加自定义连接器，
+2. **在 Claude 里添加连接器**：Claude 的 设置 → 连接器（新版界面在 Customize → Connectors）→ 添加自定义连接器，
    地址填 `https://mcp.readingwiki.com/mcp`。
 3. **输码**：Claude 会弹出一个页面要配对码，把第 1 步看到的码填进去，完成。
 
