@@ -65,6 +65,8 @@ node scripts/fake-device.mjs pair [--url …]                    # 申请配对�
 ```sh
 BASE=https://mcp.readingwiki.com            # 本地用 http://localhost:8787
 TOKEN=$(node scripts/get-token.mjs --base $BASE)   # DCR → 配对码页 → 换 token（配对码由假设备现申请）
+# 拿真 app 那台设备配对（macOS 的 app 数据目录；文件里是 device_id / device_secret）：
+#   node scripts/get-token.mjs --identity-file "$HOME/Library/Application Support/com.tauri-app.reading-sby/relay_device.json"
 
 # Inspector CLI
 npx @modelcontextprotocol/inspector --cli $BASE/mcp --transport http \

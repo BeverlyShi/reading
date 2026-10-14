@@ -1,24 +1,30 @@
 #!/usr/bin/env node
 // 命令行走一遍 OAuth（DCR → 配对码页 → 换 token），打印 access token，供 curl / Inspector 调 /mcp。
-// 配对码用 relay/.fake-device.json 那台假设备现申请，相当于「用户在授权页输入了 app 上的码」。
+// 配对码默认用 relay/.fake-device.json 那台假设备现申请，相当于「用户在授权页输入了 app 上的码」；
+// --identity-file 指向深读 app 数据目录下的 relay_device.json，就是拿真 app 那台设备配对。
 //
-//   node scripts/get-token.mjs [--base https://mcp.readingwiki.com]
+//   node scripts/get-token.mjs [--base https://mcp.readingwiki.com] [--identity-file <path>]
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const IDENTITY_FILE = fileURLToPath(new URL('../.fake-device.json', import.meta.url));
 const REDIRECT_URI = 'http://127.0.0.1:33418/callback';
 
 const argv = process.argv.slice(2);
-const baseIdx = argv.indexOf('--base');
-const BASE = (baseIdx >= 0 ? argv[baseIdx + 1] : 'https://mcp.readingwiki.com').replace(/\/$/, '');
+const argValue = (flag) => {
+  const idx = argv.indexOf(flag);
+  return idx >= 0 ? argv[idx + 1] : undefined;
+};
+const BASE = (argValue('--base') ?? 'https://mcp.readingwiki.com').replace(/\/$/, '');
+const IDENTITY_FILE = argValue('--identity-file') ?? fileURLToPath(new URL('../.fake-device.json', import.meta.url));
 
 if (!existsSync(IDENTITY_FILE)) {
-  console.error('先跑一次 node scripts/fake-device.mjs 生成假设备身份');
+  console.error(`找不到设备身份文件 ${IDENTITY_FILE}（假设备先跑一次 node scripts/fake-device.mjs 生成）`);
   process.exit(1);
 }
-const identity = JSON.parse(readFileSync(IDENTITY_FILE, 'utf8'));
+// 两种身份文件：假设备的 { deviceId, secret }，app 的 { device_id, device_secret }
+const raw = JSON.parse(readFileSync(IDENTITY_FILE, 'utf8'));
+const identity = { deviceId: raw.deviceId ?? raw.device_id, secret: raw.secret ?? raw.device_secret };
 const b64url = (buf) => buf.toString('base64url');
 
 async function must(res, what) {
