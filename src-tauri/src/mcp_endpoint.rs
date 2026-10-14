@@ -26,12 +26,16 @@ use tiny_http::Request;
 
 use crate::extension_server::{provided_token, respond, MAX_BODY_BYTES};
 
-/// 只读工具等前端回执的上限。最慢的是跨书语义检索（向量 + 精排），几十秒是常态；
-/// 超时只是「这一次不等了」，不代表前端那边一定失败。
+// 超时两档，整条链路都得落在 Claude 对一次工具调用的上限（Claude 上限 240s）之内：
+// 执行方（这里）120 / 225 秒；等待方各多 5 秒——.mcpb 薄桥与 packages/mcp 125 / 230 秒，
+// 云端中转（relay/src/mcp.ts）230 秒。超时只是「这一次不等了」，前端那边照样把活干完。
+
+/// 短档：其余工具等前端回执的上限。最慢的是跨书语义检索（向量 + 精排），几十秒是常态。
 const CALL_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// 导入文章：解析 + 抓正文 + AI 归类 + 建索引，一篇长文几分钟是常态。
-const IMPORT_TIMEOUT: Duration = Duration::from_secs(300);
+/// 长档：manage_topics（move 接了导入：抓取 + 解析）。导入链路自己每条只等 8 秒、超出转后台，
+/// 正常远用不满；条目很多时才可能撞上，那时导入在 app 里继续跑完，见 timeout_message。
+const IMPORT_TIMEOUT: Duration = Duration::from_secs(225);
 
 /// 前端执行完一件工具后回传的结局（ok=false 时 error 是给模型看的一句话）
 pub struct ToolReply {
@@ -74,10 +78,24 @@ fn resolve_pending(id: u64, reply: ToolReply) -> bool {
 /// 这件工具最多等多久。按工具名分档而不是全局拉长：导入真的要跑几分钟，而一次卡住的
 /// 只读调用不该跟着占住一条线程十分钟——超时的意义正是「这一次别再等了」。
 /// 走长档的只有 manage_topics：它的 move 动作接了原 import_article 的抓取解析职责。
-fn call_timeout(tool: &str) -> Duration {
+pub(crate) fn call_timeout(tool: &str) -> Duration {
     match tool {
         "manage_topics" => IMPORT_TIMEOUT,
         _ => CALL_TIMEOUT,
+    }
+}
+
+/// 等前端回执超时后给 Claude 的那句话（作 isError 文本）。manage_topics 超时多半是导入条目多，
+/// 前端不会因为这边不等了就停手，所以要说清「还在后台跑」，免得模型以为失败了再导一遍。
+pub(crate) fn timeout_message(tool: &str, timeout: Duration, en: bool) -> String {
+    let secs = timeout.as_secs();
+    match (tool, en) {
+        ("manage_topics", true) => {
+            "Import is still running in the background; check the topic page later.".to_string()
+        }
+        ("manage_topics", false) => "导入仍在后台进行，稍后在主题页查看结果。".to_string(), // i18n-exception: 返回给 MCP 客户端的结果
+        (_, true) => format!("Tool \"{tool}\" timed out waiting for Reading to reply (over {secs} seconds)."),
+        (_, false) => format!("工具「{tool}」等待深读应答超时（超过 {secs} 秒）。"), // i18n-exception: 返回给 MCP 客户端的结果
     }
 }
 
@@ -232,7 +250,8 @@ fn run_call(mut request: Request, app: &AppHandle, token: &str) {
         }
     };
 
-    match dispatch_to_frontend(app, "tools/call", &tool, args, call_timeout(&tool)) {
+    let timeout = call_timeout(&tool);
+    match dispatch_to_frontend(app, "tools/call", &tool, args, timeout) {
         Ok(reply) => respond(request, 200, &reply_body(&reply)),
         Err(DispatchError::Emit(e)) => {
             eprintln!("[mcp] failed to emit event: {e}");
@@ -240,7 +259,7 @@ fn run_call(mut request: Request, app: &AppHandle, token: &str) {
         }
         Err(DispatchError::Timeout) => {
             eprintln!("[mcp] tool \"{tool}\" timed out waiting for frontend reply");
-            respond(request, 200, &error_body("timeout"));
+            respond(request, 200, &error_body(&timeout_message(&tool, timeout, crate::ui_lang::is_en())));
         }
     }
 }
@@ -316,7 +335,22 @@ mod tests {
         assert_eq!(call_timeout("browse_topics"), CALL_TIMEOUT);
         assert_eq!(call_timeout("edit_page"), CALL_TIMEOUT);
         assert_eq!(call_timeout("未知工具"), CALL_TIMEOUT);
-        assert_eq!(call_timeout("manage_topics"), Duration::from_secs(300));
+        assert_eq!(call_timeout("manage_topics"), Duration::from_secs(225));
+    }
+
+    #[test]
+    fn timeouts_stay_under_claude_limit() {
+        // Claude 对一次工具调用的上限是 240 秒，中转还要在 230 秒内把超时说回去
+        assert!(CALL_TIMEOUT.as_secs() < IMPORT_TIMEOUT.as_secs());
+        assert!(IMPORT_TIMEOUT.as_secs() + 5 <= 230);
+    }
+
+    #[test]
+    fn import_timeout_says_still_running() {
+        assert_eq!(timeout_message("manage_topics", IMPORT_TIMEOUT, false), "导入仍在后台进行，稍后在主题页查看结果。");
+        assert!(timeout_message("manage_topics", IMPORT_TIMEOUT, true).starts_with("Import is still running"));
+        assert!(timeout_message("edit_page", CALL_TIMEOUT, true).contains("over 120 seconds"));
+        assert!(timeout_message("edit_page", CALL_TIMEOUT, false).contains("超过 120 秒"));
     }
 
     #[test]

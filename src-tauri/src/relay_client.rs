@@ -28,7 +28,7 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::mcp_endpoint::{dispatch_to_frontend, DispatchError, ToolReply};
+use crate::mcp_endpoint::{call_timeout, dispatch_to_frontend, timeout_message, DispatchError, ToolReply};
 
 const DEFAULT_RELAY_URL: &str = "https://mcp.readingwiki.com";
 const RELAY_URL_ENV: &str = "READING_RELAY_URL";
@@ -45,8 +45,8 @@ const BACKOFF_MAX: Duration = Duration::from_secs(30);
 
 /// tools/list 只是读一份静态清单，20 秒还没回说明前端没在跑
 const LIST_TIMEOUT: Duration = Duration::from_secs(20);
-/// tools/call 的上限：中转那边 230 秒（Claude 240 秒），留 5 秒让超时以工具结果的形式回去
-const CALL_TIMEOUT: Duration = Duration::from_secs(225);
+// tools/call 的上限与本地端口同一套分档（mcp_endpoint::call_timeout，短 120 / 长 225 秒）：
+// Claude 上限 240s，中转等 230 秒，这边至少早 5 秒，超时才能以工具结果的形式回去。
 
 /// 中转用 4001 关掉被同一设备新连接替换的旧连接
 const CLOSE_REPLACED: u16 = 4001;
@@ -251,7 +251,8 @@ fn plan_call(id: &Value, method: &str, params: &Value) -> Planned {
                 Some(v) if v.is_object() => v.clone(),
                 Some(_) => return Planned::Reply(rpc_error(id.clone(), -32602, "arguments must be an object")),
             };
-            Planned::Dispatch { method: "tools/call", tool, args, timeout: CALL_TIMEOUT }
+            let timeout = call_timeout(&tool);
+            Planned::Dispatch { method: "tools/call", tool, args, timeout }
         }
         _ => Planned::Reply(rpc_error(id.clone(), -32601, "Method not found")),
     }
@@ -262,7 +263,6 @@ fn plan_call(id: &Value, method: &str, params: &Value) -> Planned {
 /// - tools/call：成功把结果 JSON 串成一段文字（同 .mcpb 薄桥与 packages/mcp 的口径），工具报错与超时
 ///   回 isError 的文字，只有事件发不出去这种基础设施故障才回 JSON-RPC 错误。
 fn outcome_frame(id: Value, method: &str, tool: &str, outcome: Result<ToolReply, DispatchError>, en: bool) -> OutFrame {
-    let timeout_secs = if method == "tools/list" { LIST_TIMEOUT } else { CALL_TIMEOUT }.as_secs();
     match (method, outcome) {
         (_, Err(DispatchError::Emit(e))) => rpc_error(id, -32603, format!("Failed to reach the app window: {e}")),
         ("tools/list", Ok(reply)) if reply.ok => {
@@ -272,7 +272,7 @@ fn outcome_frame(id: Value, method: &str, tool: &str, outcome: Result<ToolReply,
             rpc_error(id, -32603, reply.error.unwrap_or_else(|| "tools/list failed".to_string()))
         }
         ("tools/list", Err(DispatchError::Timeout)) => {
-            rpc_error(id, -32603, format!("tools/list timed out after {timeout_secs}s"))
+            rpc_error(id, -32603, format!("tools/list timed out after {}s", LIST_TIMEOUT.as_secs()))
         }
         (_, Ok(reply)) if reply.ok => {
             let text = reply.result.unwrap_or(Value::Null).to_string();
@@ -283,12 +283,7 @@ fn outcome_frame(id: Value, method: &str, tool: &str, outcome: Result<ToolReply,
             OutFrame::Result { id, result: text_result(reply.error.unwrap_or_else(|| fallback.to_string()), true) }
         }
         (_, Err(DispatchError::Timeout)) => {
-            let text = if en {
-                format!("Tool \"{tool}\" timed out waiting for Reading to reply (over {timeout_secs} seconds).")
-            } else {
-                format!("工具「{tool}」等待深读应答超时（超过 {timeout_secs} 秒）。") // i18n-exception: 返回给 MCP 客户端的结果
-            };
-            OutFrame::Result { id, result: text_result(text, true) }
+            OutFrame::Result { id, result: text_result(timeout_message(tool, call_timeout(tool), en), true) }
         }
     }
 }
@@ -542,7 +537,7 @@ async fn connect_once(app: &AppHandle, url: &str, secret: &str, backoff: &mut Ba
     }
 }
 
-/// 一次中转调用挪进独立任务：等前端回执是阻塞的（最长 225 秒），不能卡住读循环与心跳
+/// 一次中转调用挪进独立任务：等前端回执是阻塞的（最长 225 秒，见 mcp_endpoint::call_timeout），不能卡住读循环与心跳
 fn spawn_call(app: AppHandle, tx: UnboundedSender<Outbound>, id: Value, method: String, params: Value) {
     tauri::async_runtime::spawn(async move {
         let started = Instant::now();
@@ -777,8 +772,12 @@ mod tests {
         ));
         match plan_call(&id, "tools/call", &json!({ "name": "browse_topics" })) {
             Planned::Dispatch { method, tool, args, timeout } => {
-                assert_eq!((method, tool.as_str(), args, timeout), ("tools/call", "browse_topics", json!({}), CALL_TIMEOUT));
+                assert_eq!((method, tool.as_str(), args, timeout), ("tools/call", "browse_topics", json!({}), Duration::from_secs(120)));
             }
+            Planned::Reply(_) => panic!("应交给前端"),
+        }
+        match plan_call(&id, "tools/call", &json!({ "name": "manage_topics" })) {
+            Planned::Dispatch { timeout, .. } => assert_eq!(timeout, Duration::from_secs(225)),
             Planned::Reply(_) => panic!("应交给前端"),
         }
         assert!(matches!(
@@ -829,7 +828,14 @@ mod tests {
         match outcome_frame(json!(4), "tools/call", "manage_topics", Err(DispatchError::Timeout), true) {
             OutFrame::Result { result, .. } => {
                 assert_eq!(result["isError"], json!(true));
-                assert!(result["content"][0]["text"].as_str().unwrap().contains("225 seconds"));
+                assert!(result["content"][0]["text"].as_str().unwrap().starts_with("Import is still running"));
+            }
+            other => panic!("应是工具结果：{other:?}"),
+        }
+        match outcome_frame(json!(4), "tools/call", "edit_page", Err(DispatchError::Timeout), true) {
+            OutFrame::Result { result, .. } => {
+                assert_eq!(result["isError"], json!(true));
+                assert!(result["content"][0]["text"].as_str().unwrap().contains("120 seconds"));
             }
             other => panic!("应是工具结果：{other:?}"),
         }

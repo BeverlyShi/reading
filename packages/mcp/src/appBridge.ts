@@ -17,12 +17,13 @@ const PORT_CANDIDATES = [17872, 17873, 17874, 17875, 17876];
 /** 探活超时：回环地址上的一次 GET，1.5 秒还不回就当这个端口没人 */
 const PING_TIMEOUT_MS = 1500;
 /**
- * 导入的等待窗口。比 Rust 侧 mcp_endpoint 的 call_timeout（300 秒）多留 20 秒——
+ * 导入的等待窗口。比 Rust 侧 mcp_endpoint 的 call_timeout 长档（225 秒）多留 5 秒——
  * 超时要以 app 的 ok:false 形式回来，而不是这一侧先掐断：前者能说清「哪件工具超时了」。
+ * 两档都得在 Claude 上限 240s 之内。
  */
-const IMPORT_TIMEOUT_MS = 320_000;
-/** 其余转发工具的等待窗口：同理比 Rust 侧的 CALL_TIMEOUT（120 秒）多留 20 秒 */
-const CALL_TIMEOUT_MS = 140_000;
+const IMPORT_TIMEOUT_MS = 230_000;
+/** 其余转发工具的等待窗口：同理比 Rust 侧的短档（120 秒）多留 5 秒 */
+const CALL_TIMEOUT_MS = 125_000;
 
 /**
  * 只有 manage_topics 走长档：它接了原 import_article 的导入职责（move 一条链接要抓取、
@@ -142,8 +143,11 @@ export async function callApp(tool: string, args: Record<string, unknown>): Prom
   } catch (e) {
     const name = (e as { name?: string })?.name;
     if (name === 'TimeoutError' || name === 'AbortError') {
+      // manage_topics 超时时导入仍在 app 里跑，要说清，免得模型重导一遍
       throw new AppBridgeError(
-        `工具「${tool}」等待 Reading 应答超时（超过 ${timeout / 1000} 秒）。`,
+        tool === 'manage_topics'
+          ? '导入仍在后台进行，稍后在主题页查看结果。'
+          : `工具「${tool}」等待 Reading 应答超时（超过 ${timeout / 1000} 秒）。`,
       );
     }
     throw new AppBridgeError(appNotRunning(tool));

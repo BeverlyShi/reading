@@ -7,6 +7,8 @@ const DEFAULT_HEADER_VERSION = '2025-03-26';
 const FALLBACK_NEGOTIATED_VERSION = '2025-06-18';
 
 export const TOOLS_LIST_TIMEOUT_MS = 20_000;
+// Claude 上限 240s：中转等 230 秒，app 侧（src-tauri/src/mcp_endpoint.rs）短 120 / 长 225 秒先超时、
+// 以工具结果的形式回来；这里的 230 只兜 app 卡死或断线的情形。
 export const TOOLS_CALL_TIMEOUT_MS = 230_000;
 
 export type Lang = 'zh' | 'en';
