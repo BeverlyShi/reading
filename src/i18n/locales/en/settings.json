@@ -30,11 +30,32 @@
     "upToDate": "You're up to date",
     "checkFailed": "Check failed. Try again later."
   },
+  "connectClaude": {
+    "heading": "Connect Claude",
+    "status": {
+      "connected": "Connected",
+      "connecting": "Connecting",
+      "disconnected": "Not connected"
+    },
+    "codeLabel": "Pairing code",
+    "codeLoading": "Getting a pairing code…",
+    "codeFailed": "Couldn't get a pairing code: {{error}}",
+    "validFor": "Valid for 10 minutes",
+    "expired": "Expired",
+    "regenerate": "Generate new code",
+    "retry": "Retry",
+    "codeCopied": "Pairing code copied",
+    "urlCopied": "URL copied",
+    "copyFailed": "Couldn't copy. Select it manually.",
+    "step1": "1. In Claude, open Settings → Connectors and add a custom connector",
+    "step2": "2. For the URL, enter",
+    "step3": "3. On the page that opens, enter the pairing code above"
+  },
   "extension": {
     "heading": "Browser extension · Connection info",
     "tokenCopied": "Token copied",
     "copyFailed": "Couldn't copy. Select it manually.",
-    "help": "This token lets the browser extension and the Claude Desktop MCP extension connect to this app. See extension/README.md for the browser extension and the MCP bridge install guide under docs/ for the MCP extension, then paste the token above into the matching config.",
+    "help": "This token is for the browser extension (see extension/README.md). It is separate from \"Connect Claude\" above, which uses the pairing code instead. The legacy Claude Desktop .mcpb extension (being phased out) also takes this token.",
     "unavailable": "Connection info unavailable: {{error}}",
     "loading": "Loading…"
   }

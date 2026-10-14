@@ -38,7 +38,11 @@ tauri-plugin-http = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 sqlx = { version = "0.8.6", features = ["sqlite", "runtime-tokio"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "io-util"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "io-util", "net"] }
+# MCP 云端中转（批 1）：app 主动连 wss://mcp.readingwiki.com/device。走 rustls + webpki 根证书，
+# 不引 OpenSSL / native-tls（Windows 也能编）。
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 hound = "3.5.1"
 sha1 = "0.11.0"
 # 播客远端转写（BEV-250）：下载音频（跟随 302）+ paraformer-v2 录音文件识别异步 API（提交/轮询）。

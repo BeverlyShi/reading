@@ -126,15 +126,15 @@ test('写入工具在描述里点明会写数据，否则模型会当成只读�
   }
 });
 
-test('调用超时按工具分档，各档比 Rust 侧多 20 秒', () => {
+test('调用超时按工具分档，各档比 Rust 侧多 5 秒，都在 Claude 的 240 秒之内', () => {
   // 只有 manage_topics 走长档：它的 move 动作接了原 import_article 的抓取解析职责
-  assert.equal(callTimeoutMs('manage_topics'), 320_000);
-  assert.equal(callTimeoutMs('edit_page'), 130_000);
-  assert.equal(callTimeoutMs('browse_topics'), 130_000);
-  assert.equal(callTimeoutMs('未知工具'), 130_000);
+  assert.equal(callTimeoutMs('manage_topics'), 230_000);
+  assert.equal(callTimeoutMs('edit_page'), 125_000);
+  assert.equal(callTimeoutMs('browse_topics'), 125_000);
+  assert.equal(callTimeoutMs('未知工具'), 125_000);
 });
 
-test('超时错误里报的是这件工具那一档的秒数', async () => {
+test('超时：manage_topics 说导入仍在后台，其余报这件工具那一档的秒数', async () => {
   const timeout = () => Object.assign(new Error('timeout'), { name: 'TimeoutError' });
   const { impl } = fakeFetch(async url => {
     if (url.endsWith('/ping')) return jsonResponse(200, { ok: true });
@@ -144,11 +144,11 @@ test('超时错误里报的是这件工具那一档的秒数', async () => {
   const bridge = createBridge({ token: 'tk', fetchImpl: impl });
   await assert.rejects(
     () => bridge.call('manage_topics', { action: 'move', items: ['https://example.com'] }),
-    e => e instanceof BridgeError && e.message.includes('超过 320 秒'),
+    e => e instanceof BridgeError && e.message.includes('导入仍在后台进行'),
   );
   await assert.rejects(
     () => bridge.call('browse_topics', {}),
-    e => e instanceof BridgeError && e.message.includes('超过 130 秒'),
+    e => e instanceof BridgeError && e.message.includes('超过 125 秒'),
   );
 });
 
