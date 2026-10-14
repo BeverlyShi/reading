@@ -110,7 +110,8 @@ export function InteractiveModuleView({ node, editor, selected, updateAttributes
             {widthOptions.map(width => <option key={width} value={width}>{width}%</option>)}
           </select>
           <span className="mx-0.5 h-4 w-px bg-border" />
-          {attrs.format === 'react' && source && (
+          {/* 代码里没用 EditableText 就没有可改的字，不给这个按钮 */}
+          {attrs.format === 'react' && /\bEditableText\b/.test(source) && (
             <Button variant="ghost" size="icon-xs" aria-pressed={textEditing}
               aria-label={textEditing ? t('module.finishTextEditing') : t('module.editText')}
               title={textEditing ? t('module.finishTextEditing') : t('module.textEditingHint')}

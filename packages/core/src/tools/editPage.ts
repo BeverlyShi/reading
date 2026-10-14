@@ -22,7 +22,7 @@
  */
 
 import { normalizeLeadingTitle } from '../wikiMarkup.js';
-import { countModuleFenceOpens, findModuleFences, parseIndentedModuleFence, serializeModuleFence } from '../wikiModuleFence.js';
+import { countModuleFenceOpens, findModuleFences, parseIndentedModuleFence, serializeModuleFence, type ModuleFenceAttrs } from '../wikiModuleFence.js';
 import {
   MODULE_ATTR_KEYS,
   MODULE_SOURCE_LIMIT,
@@ -329,7 +329,21 @@ function checkModuleAttrs(attrs: Record<string, unknown>, label: string, lang: M
  * 过编译检查（语法、import 白名单、导出组件）。
  * 只查模型写的那段文字，页面里已有的模块（含占位还原的）不查。
  */
-async function checkNewModules(text: string, lang: McpUiLanguage): Promise<void> {
+/** React 模块没用 EditableText：页面上「改文字」改不了任何字。不阻断，回执里提醒模型补上 */
+function editableTextWarning(attrs: ModuleFenceAttrs, label: string, lang: McpUiLanguage): string | null {
+  if (attrs.format !== 'react' || /\bEditableText\b/.test(String(attrs.code ?? ''))) return null;
+  return pick(lang, {
+    zh: `模块${label}没有用 EditableText，用户在页面上点「改文字」改不了任何字。除非用户明确说不需要，`
+      + '请用 edit_module 把给读者看的文字（标题、正文、日期、标签、展开后的说明等）都包上 EditableText，'
+      + '写法见 browse_topics(module="guide")。',
+    en: `Module${label ? ` ${label}` : ''} doesn't use EditableText, so the user can't edit any of its text on the page. Unless the user explicitly doesn't want that, `
+      + 'use edit_module to wrap the reader-facing text (titles, body, dates, labels, expandable details, etc.) in EditableText; '
+      + 'see browse_topics(module="guide").',
+  });
+}
+
+/** 新写的模块逐个校验（不过就抛错拒写）；返回不阻断的提醒 */
+async function checkNewModules(text: string, lang: McpUiLanguage): Promise<string[]> {
   const fences = findModuleFences(text);
   const parsed = fences.map(fence => ({ fence, attrs: parseIndentedModuleFence(fence.raw)?.attrs }));
   const bad = parsed.find(item => !item.attrs)?.fence;
@@ -353,6 +367,7 @@ async function checkNewModules(text: string, lang: McpUiLanguage): Promise<void>
     const format = attrs!.format === 'react' ? 'react' : 'html';
     await checkModuleCode(format, format === 'react' ? attrs!.code : attrs!.html, label, lang);
   }
+  return parsed.flatMap(({ attrs }) => editableTextWarning(attrs!, moduleTitleLabel(attrs!.title, lang), lang) ?? []);
 }
 
 /** append / create 里不许有占位：占位只指向这一页现有的模块 */
@@ -719,9 +734,9 @@ async function create(args: Record<string, unknown>, deps: McpToolDeps, lang: Mc
   const original = requiredArg(args, 'body', 'body', lang);
   checkNoFrontmatter(original, lang);
   rejectPlaceholders(original, 'create', lang);
-  await checkNewModules(original, lang);
+  const moduleWarnings = await checkNewModules(original, lang);
 
-  const warnings: string[] = [];
+  const warnings: string[] = [...moduleWarnings];
   let input: Parameters<typeof add>[0];
   // 开头一级标题先按预期的页面名修正；app 落盘时撞名会带后缀，下面拿最终的名字再对一次
   let expectedTitle: string;
@@ -842,7 +857,7 @@ async function edit(args: Record<string, unknown>, deps: McpToolDeps, lang: McpU
     );
   }
 
-  await checkNewModules(newText, lang);
+  const moduleWarnings = await checkNewModules(newText, lang);
   const at = folded.text.indexOf(oldText);
   const replaced = folded.text.slice(0, at) + newText + folded.text.slice(at + oldText.length);
   // 占位不见了 = 这次删掉了那个模块
@@ -861,6 +876,7 @@ async function edit(args: Record<string, unknown>, deps: McpToolDeps, lang: McpU
     en: `Deleted ${removed.length} custom module(s): ${removed.map(([id, module]) => moduleLabel(id, module, lang)).join(', ')}. `,
   });
   return receipt('edit', { rel: page.rel, title: page.title, type: page.type as WritableType }, deps, world, lang, {
+    warnings: moduleWarnings,
     note: pick(lang, {
       zh: `已替换「${page.title}」里的那一段，已提交。改别处再调一次 edit，别整页重写。`,
       en: `Replaced that passage in "${page.title}" and committed it. To change something else, call edit again; do not rewrite the whole page. `,
@@ -875,7 +891,7 @@ async function append(args: Record<string, unknown>, deps: McpToolDeps, lang: Mc
   const body = requiredArg(args, 'body', 'body', lang);
   checkNoFrontmatter(body, lang);
   rejectPlaceholders(body, 'append', lang);
-  await checkNewModules(body, lang);
+  const moduleWarnings = await checkNewModules(body, lang);
   checkLinks(body, world.pages, lang, page.title);
 
   const current = await loadPage(page, deps, 'append', lang);
@@ -885,6 +901,7 @@ async function append(args: Record<string, unknown>, deps: McpToolDeps, lang: Mc
 
   await write(page.rel, current.head + fixed.body);
   return receipt('append', { rel: page.rel, title: page.title, type: page.type as WritableType }, deps, world, lang, {
+    warnings: moduleWarnings,
     note: pick(lang, {
       zh: `已在「${page.title}」末尾追加一段，已提交。`,
       en: `Appended a passage to the end of "${page.title}" and committed it. `,
@@ -898,7 +915,7 @@ async function replace(args: Record<string, unknown>, deps: McpToolDeps, lang: M
   const page = await resolvePage(args, world, deps, lang);
   const body = requiredArg(args, 'body', 'body', lang);
   checkNoFrontmatter(body, lang);
-  await checkNewModules(body, lang);
+  const moduleWarnings = await checkNewModules(body, lang);
 
   const current = await loadPage(page, deps, 'replace', lang);
   // 新正文里的占位指向现有正文的模块；整页重写不许顺手丢模块，删模块只走 edit
@@ -923,6 +940,7 @@ async function replace(args: Record<string, unknown>, deps: McpToolDeps, lang: M
 
   await write(page.rel, current.head + next);
   return receipt('replace', { rel: page.rel, title: page.title, type: page.type as WritableType }, deps, world, lang, {
+    warnings: moduleWarnings,
     note: pick(lang, {
       zh: `已整页重写「${page.title}」，已提交。这一版覆盖了之前的全部正文，`
         + '如果用户没要求整体重写，下次改一句就用 edit。',
@@ -1141,7 +1159,9 @@ async function editModule(args: Record<string, unknown>, deps: McpToolDeps, lang
         + 'the old values may no longer fit — consider calling again with reset_texts / reset_state. ',
     })
     : '';
+  const moduleWarning = editableTextWarning(next, label, lang);
   return receipt('edit_module', { rel: page.rel, title: page.title, type: page.type as WritableType }, deps, world, lang, {
+    ...(moduleWarning ? { warnings: [moduleWarning] } : {}),
     note: pick(lang, {
       zh: `已改「${page.title}」里的模块 ${id}${label}（${changed.join('、')}），页面其余部分一个字没动，已提交。`,
       en: `Changed module ${id}${label ? ` ${label}` : ''} in "${page.title}" (${changed.join('; ')}); the rest of the page was left untouched. Committed. `,

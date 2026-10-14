@@ -129,7 +129,7 @@ ${importList('en')}
 - The UI components are this app's shadcn / Base UI versions; Radix-specific examples from the web may not work. If a component is missing, write it yourself.
 
 ## Editable text and saved state
-- \`EditableText\` (\`@/components/ui/editable-text\`): \`<EditableText id="intro-title">Default text</EditableText>\`. Wrap every piece of text the user should be able to edit on the page. id must be stable and unique within the module (use data ids like \`\${item.id}-title\`, never array index or random values); children is the default plain text.
+- \`EditableText\` (\`@/components/ui/editable-text\`): \`<EditableText id="intro-title">Default text</EditableText>\`. **By default wrap all reader-facing text in it** — titles, body text, dates, labels and expandable details; for data arrays wrap at render time (\`<EditableText id={\`\${item.id}-title\`}>{item.title}</EditableText>\`). Only UI-control text such as buttons and legends may stay unwrapped. Unwrapped text can't be edited on the page, and the write receipt will flag it. id must be stable and unique within the module (use data ids like \`\${item.id}-title\`, never array index or random values); children is the default plain text.
 - \`useModuleState\` (\`@/lib/module-state\`): \`const [state, setState] = useModuleState({ done: [] })\`. One state object per module, JSON only, ≤64KB. Use it only for interaction state that should survive reopening; plain useState is fine for temporary UI.
 
 ## Styling and sandbox
@@ -171,7 +171,7 @@ ${importList('zh')}
 - UI 组件是本 app 的 shadcn / Base UI 版本，网上基于 Radix 的写法不保证能用；缺的组件自己在代码里实现。
 
 ## 可编辑文字与持久状态
-- \`EditableText\`（\`@/components/ui/editable-text\`）：\`<EditableText id="intro-title">默认文字</EditableText>\`。让用户能在页面上直接改的文字都用它包。id 在模块内必须稳定唯一（列表用数据 id，如 \`\${item.id}-title\`，不要用下标或随机值）；children 是默认纯文本。
+- \`EditableText\`（\`@/components/ui/editable-text\`）：\`<EditableText id="intro-title">默认文字</EditableText>\`。**模块里给读者看的文字默认全部用它包**——标题、正文、日期、标签、点开后的说明都算，数据数组里的文字在渲染处包（\`<EditableText id={\`\${item.id}-title\`}>{item.title}</EditableText>\`）；只有按钮、图例这类界面控件的文字可以不包。不包的文字用户在页面上改不了，写入回执会提醒。id 在模块内必须稳定唯一（列表用数据 id，如 \`\${item.id}-title\`，不要用下标或随机值）；children 是默认纯文本。
 - \`useModuleState\`（\`@/lib/module-state\`）：\`const [state, setState] = useModuleState({ done: [] })\`。一个模块一个状态对象，只能放 JSON，≤64KB。只有需要重开后保留的交互状态才用它；临时 UI 状态用普通 useState。
 
 ## 样式与沙箱

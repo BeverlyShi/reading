@@ -779,6 +779,20 @@ describe('自定义模块：写入前编译检查与 edit_module', () => {
     expect(writeWikiPage).not.toHaveBeenCalled();
   });
 
+  it('React 模块没用 EditableText：照写不拦，回执 warnings 提醒用 edit_module 包上；用了就不提醒', async () => {
+    const { deps: d, writeWikiPage } = withModules();
+    const plain = '```reading-module {"version":1,"title":"时间轴","format":"react","layout":"block","width":100}\nexport default () => <p>写死的字</p>\n```';
+    const appended = await editPage({ action: 'append', page: 'Anthropic', body: plain }, d) as Receipt;
+    expect(writeWikiPage).toHaveBeenCalledTimes(1);
+    expect(appended.warnings?.join('\n')).toMatch(/模块「时间轴」没有用 EditableText[\s\S]*edit_module/);
+    const editable = '```reading-module {"version":1,"title":"可改","format":"react","layout":"block","width":100}\n'
+      + 'import { EditableText } from "@/components/ui/editable-text"\nexport default () => <p><EditableText id="a">字</EditableText></p>\n```';
+    const ok = await editPage({ action: 'append', page: 'Anthropic', body: editable }, d) as Receipt;
+    expect(ok.warnings?.join('\n') ?? '').not.toMatch(/EditableText/);
+    const changed = await editPage({ action: 'edit_module', page: 'Anthropic', module: 'm1', code: NEW_CODE }, d) as Receipt;
+    expect(changed.warnings?.join('\n')).toMatch(/没有用 EditableText/);
+  });
+
   it('edit_module 合并后的属性也查：标题过长拒绝', async () => {
     const { deps: d, writeWikiPage } = withModules();
     await expect(editPage({ action: 'edit_module', page: 'Anthropic', module: 'm1', title: 'x'.repeat(121) }, d))
