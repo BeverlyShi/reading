@@ -33,6 +33,7 @@ import { AppTopBar } from '@/components/AppTopBar';
 import { BranchSwitcher } from '@/components/dev/BranchSwitcher';
 import { initExtensionImportListener } from '@/services/extensionImportService';
 import { initMcpBridgeListener } from '@/services/mcpBridgeService';
+import { publishAppView } from '@/services/appContextService';
 import { isOutputRel } from '@/services/output/outputService';
 import { recordRecent } from '@/services/recent/recentStore';
 import { enterReading } from '@/services/library/enterReading';
@@ -123,6 +124,8 @@ function App() {
   // MCP 工具调用：同上，全局只挂一次监听（模块级防重，见 mcpBridgeService），
   // 收到调用即执行对应工具并把结果回传 Rust，由它写回薄桥的 HTTP 应答。
   useEffect(() => { initMcpBridgeListener(); }, []);
+  // MCP 的 get_app_context 要知道用户停在哪一屏：栈顶一变就发布出去（见 appContextService）
+  useEffect(() => { publishAppView(view); }, [view]);
 
   // 订阅：应用级起一次拉取调度（store 里有单例守卫，StrictMode 重跑不会多起一个定时器）。
   // 红点要在任何 tab 上都能亮，所以不能等用户切到订阅再拉。

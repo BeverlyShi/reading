@@ -1,5 +1,5 @@
 /**
- * kernel.ts — 评测台的 agent 内核：Pi 的循环 + 六件工具的胶水 + trace 收集。
+ * kernel.ts — 评测台的 agent 内核：Pi 的循环 + 七件工具的胶水 + trace 收集。
  *
  * 用 Pi（pi-agent-core）代替 Claude 调同一套分发（dispatch.ts）：工具说明、参数 schema、
  * 返回文字都和 server.ts 给 Claude 的一字不差，评测出的行为才能代表线上。
@@ -18,6 +18,12 @@ import { createTraceCollector, type AgentEventLike, type TraceCollector } from '
 
 /** dry 模式下拦下的写工具 */
 export const WRITE_TOOLS: readonly string[] = ['manage_feeds', 'manage_topics', 'edit_page'];
+
+/**
+ * 评测里永远当 app 没开的工具：get_app_context 读的是用户此刻在 app 里点到哪，本机 app 开着时
+ * 结果会随跑批那一刻的界面变，同一道题就不可复现了，所以一律走无头答案（app_running: false）。
+ */
+export const NO_APP_TOOLS: readonly string[] = ['get_app_context'];
 
 export function dryRunText(args: unknown): string {
   return `评测台：写入已拦截，未真实执行。收到的参数：${JSON.stringify(args)}`;
@@ -60,7 +66,8 @@ function toAgentTool(def: McpToolDefOut, ports: DispatchPorts, writeMode: 'dry' 
       }
       let result: unknown;
       try {
-        result = await execute(def.name, args, ports);
+        const toolPorts = NO_APP_TOOLS.includes(def.name) ? { ...ports, isAppRunning: async () => false } : ports;
+        result = await execute(def.name, args, toolPorts);
       } catch (e) {
         // 抛给 Pi，它以 isError 回给模型；非 Error 的异常补成 Error，口径同 server.ts
         throw e instanceof Error ? e : new Error(`调用失败：${String(e)}`);

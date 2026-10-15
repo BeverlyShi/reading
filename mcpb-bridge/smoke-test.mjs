@@ -30,7 +30,7 @@ function fakeFetch(handler) {
   return { impl, calls };
 }
 
-test('工具清单与 app 侧的六件一致', () => {
+test('工具清单与 app 侧的七件一致', () => {
   assert.deepEqual(TOOLS.map(t => t.name), [
     'check_feeds',
     'manage_feeds',
@@ -38,10 +38,13 @@ test('工具清单与 app 侧的六件一致', () => {
     'manage_topics',
     'edit_page',
     'get_relation_map',
+    'get_app_context',
   ]);
-  // 必填参数不能漏：六件统一 action 必传，缺了会直接报错
+  // 必填参数不能漏：六件统一 action 必传，缺了会直接报错；get_app_context 无参
   const required = Object.fromEntries(TOOLS.map(t => [t.name, t.inputSchema.required ?? []]));
-  for (const name of Object.keys(required)) assert.deepEqual(required[name], ['action']);
+  for (const name of Object.keys(required)) {
+    assert.deepEqual(required[name], name === 'get_app_context' ? [] : ['action']);
+  }
 });
 
 test('英文版工具清单同名同序，按语言选版本', () => {

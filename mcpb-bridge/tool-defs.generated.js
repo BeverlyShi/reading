@@ -510,6 +510,21 @@ export const TOOLS = [
       "idempotentHint": true,
       "openWorldHint": false
     }
+  },
+  {
+    "name": "get_app_context",
+    "description": "返回用户此刻在 app 里看着什么：在哪个页面（`view`）、哪个主题（`topic`）、哪篇原文（`book`，带短 ID）、哪一页（`page`，带类型和路径）、哪条订阅（`feed_item`，带短 ID）、选中了什么文字（`selection`，最多 2000 字）、开着哪些标签（`open_tabs`）、界面语言（`ui_language`）、采集时间（`captured_at`）。**没有参数**，也没有 action，直接调。\n\n拿不准的字段会省略，不会乱填。返回里的短 ID、路径可以原样填回 browse_topics（`read_book` / `read_page`）或 check_feeds（`read`）去读全文。app 没开时只回 `app_running: false`、采集时间和一句提示。\n\n**什么时候调**：用户说「这个」「当前」「这篇」「这里」「我选的」「我正在看的」这类指代、又没说清是哪一篇时，**先调它，再决定去读哪里**——不要猜，不要拿最近读过的一篇凑数。拿到 `book` / `page` / `feed_item` 再用 browse_topics / check_feeds 读正文；有 `selection` 就以选中的文字为准。\n\n**不要每轮都调**：只在指代不清时调一次；同一段对话里用户没说换了地方，就沿用上次的结果。\n\n**app 没开**（`app_running: false`）：没有现场可看，直接问用户指的是哪一篇 / 哪个主题，不要自己去搜一篇顶上。\n\n**提一句时间**：用户可能在手机或网页上和你聊，app 里的现场可能是几小时前留下的。用了它的结果，回答里带一句「按 app 里当前打开的 X」；`captured_at` 离现在很久时也点明，让用户有机会纠正。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    },
+    "annotations": {
+      "title": "看 app 现场",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
   }
 ];
 
@@ -1016,6 +1031,21 @@ export const TOOLS_EN = [
     },
     "annotations": {
       "title": "Relation map",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_app_context",
+    "description": "Returns what the user is looking at in the app right now: which screen (`view`), which Topic (`topic`), which Source (`book`, with its short ID), which page (`page`, with kind and path), which feed item (`feed_item`, with its short ID), what text is selected (`selection`, up to 2000 characters), which tabs are open (`open_tabs`), the interface language (`ui_language`) and when this was captured (`captured_at`). **No parameters** and no action — just call it.\n\nFields the app can't be sure about are left out rather than guessed. Short IDs and paths in the result can be passed back unchanged to browse_topics (`read_book` / `read_page`) or check_feeds (`read`) to read the full text. When the app is not open you only get `app_running: false`, the capture time and a one-line note.\n\n**When to call it**: when the user says \"this\", \"the current one\", \"this article\", \"here\", \"what I selected\" or \"what I'm reading\" without saying which one, **call this first, then decide what to read** — don't guess, and don't fill in with whatever you read last. Once you have `book` / `page` / `feed_item`, read the text with browse_topics / check_feeds; if there is a `selection`, go by the selected text.\n\n**Don't call it every turn**: call it once when the reference is unclear; within the same conversation, reuse the last result unless the user says they've moved on.\n\n**App not open** (`app_running: false`): there is no current context — ask the user which Source / Topic they mean; don't search for one yourself to fill the gap.\n\n**Mention the time**: the user may be chatting from a phone or the web, and the app's state may be hours old. When you use the result, say something like \"going by X, which is open in the app\"; if `captured_at` is long ago, point that out too so the user can correct you.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    },
+    "annotations": {
+      "title": "App context",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,

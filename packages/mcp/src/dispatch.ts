@@ -5,7 +5,7 @@
  * 本地依赖都由调用方注入，这里只管选路。
  *
  * 选路两条：
- *  1. LOCAL_MCP_TOOLS（读三件）与 edit_page 的速递 create（kind=速递）**先试 app**：开着就转发过去
+ *  1. LOCAL_MCP_TOOLS（读三件与 get_app_context）与 edit_page 的速递 create（kind=速递）**先试 app**：开着就转发过去
  *     （那侧能拉新、能现抓全文、写完速递订阅页立刻刷新），没开才在本进程里执行；
  *  2. 其余写工具（manage_feeds / manage_topics / edit_page 的其余调用）一律转发，app 没开由 callApp 说清楚。
  */
@@ -18,6 +18,7 @@ import {
   browseTopics,
   checkFeeds,
   editPage,
+  headlessAppContext,
   isDigestKind,
   McpToolError,
   pendingToolError,
@@ -54,6 +55,8 @@ export async function runLocally(
       if (isDigestCreate(tool, args)) return editPage(args, deps);
       throw new AppBridgeError(appNotRunning('edit_page'));
     case 'get_relation_map': throw new McpToolError(pick(await deps.uiLanguage(), RELATION_MAP_APP_REQUIRED_TEXT));
+    // 现场只在 app 里：没开就如实回「没有现场」，让模型去问用户
+    case 'get_app_context': return headlessAppContext(await deps.uiLanguage());
     // 可本地执行的清单里新添的工具还没写本地这一档时会落到这里，照旧说一句人话
     default: throw pendingToolError(tool);
   }

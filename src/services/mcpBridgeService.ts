@@ -32,6 +32,9 @@
  * 云端中转（2026-10-14）：Rust 的 relay_client 把中转转来的 tools/list、tools/call 也 emit 成同一个
  * `mcp-tool-call` 事件（多带 method 字段），tools/list 在这里按界面语言从 core 的 toolDefs 产出。
  *
+ * 现场（工具面 V3 批 2c，2026-10-15）：第七件 get_app_context 回答「用户此刻在 app 里看着什么」，
+ * 读的是界面状态而不是数据，组装在 appContextService（App / WikiPageShell 把导航与标签发布过去）。
+ *
  * 两条纪律不变：
  *  1. **取数一律复用既有链路**（find_books 的 matchBooks、search_book 的 searchBooks），
  *     不为 MCP 另写一套查询——两套查询迟早漂移；
@@ -43,6 +46,7 @@
 
 import { currentUiLanguage } from '@/i18n';
 import { DIGEST_WRITTEN_EVENT } from './digest/digestFile';
+import { captureAppContext } from './appContextService';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import {
@@ -511,7 +515,8 @@ export async function executeMcpTool(
   args: Record<string, unknown>,
   deps: McpToolDeps = productionMcpToolDeps,
 ): Promise<unknown> {
-  // 对外六件（批 5 起全部接上真实现）；写速递是 edit_page 的 create、kind=速递，同一份 deps 交给 core
+  // 对外七件（批 5 起全部接上真实现）；写速递是 edit_page 的 create、kind=速递，同一份 deps 交给 core。
+  // get_app_context 不走 deps：现场是界面状态，由 appContextService 现取（工具面 V3 批 2c）
   switch (tool) {
     case 'check_feeds': return checkFeeds(args, deps);
     case 'manage_feeds': return manageFeeds(args, deps);
@@ -519,6 +524,7 @@ export async function executeMcpTool(
     case 'manage_topics': return manageTopics(args, deps);
     case 'edit_page': return editPage(args, deps);
     case 'get_relation_map': return getRelationMap(args, deps);
+    case 'get_app_context': return captureAppContext();
     default:
       // i18n-exception: 返回给 Claude 的 MCP 结果
       throw new McpToolError(`未知工具「${tool}」，可用工具：${MCP_TOOLS.join(' / ')}。`);

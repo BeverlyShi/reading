@@ -38,11 +38,12 @@ import type { NormalizedSearchResult } from '../src/services/search/types';
 import type { ChatImportOutcome } from '../src/services/chatImportService';
 import type { Feed, FeedItem } from '../src/services/feed/types';
 
-/** 对外六件，顺序同 core 的 defs.ts */
+/** 对外七件，顺序同 core 的 defs.ts */
 const ALL_TOOLS = [
   'check_feeds', 'manage_feeds',
   'browse_topics', 'manage_topics', 'edit_page',
   'get_relation_map',
+  'get_app_context',
 ];
 
 function book(patch: Partial<Book> = {}): Book {
@@ -458,7 +459,7 @@ describe('已下架 / 已退役的工具都落到「未知工具」', () => {
     },
   );
 
-  it('「未知工具」的文案把现在的六件都列出来，模型才知道该改调哪个', async () => {
+  it('「未知工具」的文案把现在的七件都列出来，模型才知道该改调哪个', async () => {
     const failure = await executeMcpTool('delete_everything', {}, deps()).catch(e => e as Error);
     for (const tool of ALL_TOOLS) expect(failure.message).toContain(tool);
   });

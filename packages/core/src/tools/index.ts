@@ -37,5 +37,9 @@ export {
 export {
   getRelationMap, describeRelation, hopsArg, RELATION_MAP_APP_REQUIRED, RELATION_MAP_APP_REQUIRED_TEXT,
 } from './getRelationMap.js';
+export {
+  clipSelection, headlessAppContext, appContextPageKind, SELECTION_MAX, BOOK_KIND_LABEL, APP_NOT_RUNNING_NOTE,
+  type AppContext, type AppContextView,
+} from './appContext.js';
 export { searchLibrary } from './searchLibrary.js';
 export { readSourceContext } from './readSourceContext.js';

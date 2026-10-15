@@ -52,16 +52,17 @@ describe('MCP 工具定义', () => {
     expect(BRIDGE_TOOLS_EN).toEqual(EN);
   });
 
-  it('对外六件工具，按 app 的 tab 排：订阅两件、主题三件、地图一件（速递并进 edit_page）', () => {
+  it('对外七件工具，按 app 的 tab 排：订阅两件、主题三件、地图一件（速递并进 edit_page），最后是看现场的 get_app_context', () => {
     expect(MCP_TOOLS).toEqual([
       'check_feeds', 'manage_feeds',
       'browse_topics', 'manage_topics', 'edit_page',
       'get_relation_map',
+      'get_app_context',
     ]);
   });
 
-  it('可本地执行（先探 app、没开在无头侧跑）：读三件；写工具整件只能转发（edit_page 的速递档在 dispatch 里按入参放行）', () => {
-    expect(LOCAL_MCP_TOOLS).toEqual(['check_feeds', 'browse_topics', 'get_relation_map']);
+  it('可本地执行（先探 app、没开在无头侧跑）：读三件与 get_app_context；写工具整件只能转发（edit_page 的速递档在 dispatch 里按入参放行）', () => {
+    expect(LOCAL_MCP_TOOLS).toEqual(['check_feeds', 'browse_topics', 'get_relation_map', 'get_app_context']);
     for (const name of ['manage_feeds', 'manage_topics', 'edit_page']) {
       expect(LOCAL_MCP_TOOLS as readonly string[]).not.toContain(name);
     }
@@ -164,7 +165,21 @@ describe('MCP 工具定义', () => {
     expect(flags('manage_topics')).toEqual({ readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true });
     expect(flags('edit_page')).toEqual({ readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false });
     expect(flags('get_relation_map')).toEqual({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+    expect(flags('get_app_context')).toEqual({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
     expect(tool('check_feeds').annotations?.title).toBe('看订阅');
+    expect(tool('get_app_context').annotations?.title).toBe('看 app 现场');
+  });
+
+  it('get_app_context 无参、无 action：说明写明何时调（指代不清先调）、app 没开要问、提一句采集时间', () => {
+    const def = tool('get_app_context');
+    expect(def.inputSchema).toEqual({ type: 'object', properties: {} });
+    expect(def.description).toMatch(/没有参数/);
+    expect(def.description).toMatch(/「这个」/);
+    expect(def.description).toMatch(/先调它/);
+    expect(def.description).toMatch(/不要每轮都调/);
+    expect(def.description).toMatch(/app_running: false/);
+    expect(def.description).toMatch(/captured_at/);
+    expect(def.description).toMatch(/按 app 里当前打开的/);
   });
 });
 
@@ -343,11 +358,26 @@ describe('MCP 工具定义 · 说明两层（summary / rules）', () => {
     }
   });
 
-  it('回归：拆两层只切分、不改一个字——mcp 拼法与批 2a 的 description 逐字相同', () => {
+  it('回归：拆两层只切分、不改一个字——快照里有的六件，mcp 拼法与批 2a 的 description 逐字相同', () => {
     for (const lang of LANGS) {
       const snapshot = descriptions2a[lang] as Record<string, string>;
-      expect(toolDefs(lang).map(def => def.name)).toEqual(Object.keys(snapshot));
-      for (const def of toolDefs(lang)) expect(def.description, `${lang} ${def.name}`).toBe(snapshot[def.name]);
+      const names = toolDefs(lang).map(def => def.name);
+      expect(names.filter(name => name in snapshot)).toEqual(Object.keys(snapshot));
+      for (const def of toolDefs(lang).filter(item => item.name in snapshot)) {
+        expect(def.description, `${lang} ${def.name}`).toBe(snapshot[def.name]);
+      }
+    }
+  });
+
+  it('快照之后新加的只有 get_app_context（批 2c）：只查结构——两层都在、拼法照旧', () => {
+    for (const lang of LANGS) {
+      const snapshot = descriptions2a[lang] as Record<string, string>;
+      const added = toolDefSources(lang).filter(def => !(def.name in snapshot));
+      expect(added.map(def => def.name)).toEqual(['get_app_context']);
+      const [src] = added;
+      expect(src.summary.length).toBeGreaterThan(0);
+      expect(src.rules.length).toBeGreaterThan(0);
+      expect(toolDefs(lang).find(def => def.name === src.name)!.description).toBe(`${src.summary}\n\n${src.rules}`);
     }
   });
 });

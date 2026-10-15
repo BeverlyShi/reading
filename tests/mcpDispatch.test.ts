@@ -3,7 +3,7 @@
  *
  * 覆盖：edit_page 的速递 create（kind=速递）与读三件同一条路——app 开着转发给 app，app 不在时在本进程里
  * 执行（速递直接写进 wiki 目录）；edit_page 别的调用本地不执行；get_relation_map 本地没有降级版；
- * 其余写工具只转发；未知工具列出全部六件。
+ * 其余写工具只转发；get_app_context 没开回「没有现场」、开着转发；未知工具列出全部七件。
  */
 
 import { describe, it, expect, vi } from 'vitest';
@@ -97,8 +97,25 @@ describe('reading-mcp 分发', () => {
     expect(p.isAppRunning).not.toHaveBeenCalled();
   });
 
-  it('未知工具列出全部六件', async () => {
+  it('get_app_context：app 没开 → 本进程回 app_running: false 与一句「要问清楚」，不转发', async () => {
+    const p = ports(false);
+    const result = await execute('get_app_context', {}, p) as Record<string, unknown>;
+    expect(p.callApp).not.toHaveBeenCalled();
+    expect(result.app_running).toBe(false);
+    expect(Number.isNaN(Date.parse(result.captured_at as string))).toBe(false);
+    expect(result.note).toMatch(/app 没开/);
+    expect(Object.keys(result).sort()).toEqual(['app_running', 'captured_at', 'note']);
+  });
+
+  it('get_app_context：app 开着 → 转发给 app（现场在界面里）', async () => {
+    const p = ports(true);
+    expect(await execute('get_app_context', {}, p)).toEqual({ forwarded: true });
+    expect(p.callApp).toHaveBeenCalledWith('get_app_context', {});
+  });
+
+  it('未知工具列出全部七件', async () => {
     await expect(execute('nope', {}, ports(false))).rejects.toThrow(/check_feeds \/ manage_feeds \/ browse_topics/);
+    await expect(execute('nope', {}, ports(false))).rejects.toThrow(/get_app_context/);
     await expect(execute('nope', {}, ports(false))).rejects.not.toThrow(/write_feed_digest/);
   });
 });
