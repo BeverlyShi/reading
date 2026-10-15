@@ -35,6 +35,8 @@ interface StateRow {
   last_seen_hash: string;
   edited_by_user: number;
   edited_by_ai: number;
+  /** 只是 null 与否有用：对账给存量用户页补快照（见 reconcile） */
+  review_snapshot: string | null;
 }
 
 /** 产品侧 ports：非桌面环境下读空写空，归属整块静默缺席 */
@@ -65,7 +67,7 @@ function editorsOf(row: { edited_by_user: number; edited_by_ai: number }): PageE
 
 async function loadRows(root: string, ports: PageAttributionPorts): Promise<StateRow[]> {
   return await ports.select<StateRow[]>(
-    'SELECT rel, last_seen_hash, edited_by_user, edited_by_ai FROM wiki_page_state WHERE root = ?',
+    'SELECT rel, last_seen_hash, edited_by_user, edited_by_ai, review_snapshot FROM wiki_page_state WHERE root = ?',
     [root],
   );
 }
@@ -99,7 +101,8 @@ export async function markUserEdit(
  * 扫描对账：拿这一轮从磁盘读到的全部页面与库里的指纹比一遍。
  *   · 库里没有这一页 → 磁盘上凭空出现的，视为 AI 写的（应用自己建的页在建的那一刻就落了行）。
  *   · 指纹变了 → 不是应用写的那一版，AI 改过。
- *   · 指纹没变 → 什么都不做。
+ *   · 指纹没变 → 什么都不做；唯一例外：用户写过而还没有审查快照的存量页（快照随用户保存写入
+ *     是 2026-10-15 之后的事），此刻盘上就是用户上次保存的那一版，补记成快照，之后的外部改动才有得比。
  * 消失的页面记录保留。返回对账后的全量归属（含本轮没出现的历史页面）。
  */
 export async function reconcile(
@@ -128,7 +131,16 @@ export async function reconcile(
       attribution.set(rel, { user: false, ai: true });
       continue;
     }
-    if (row.last_seen_hash === hash) continue;
+    if (row.last_seen_hash === hash) {
+      if (row.edited_by_user === 1 && row.review_snapshot === null) {
+        statements.push({
+          sql: `UPDATE wiki_page_state SET review_snapshot = ?, reviewed_at = ?, updated_at = ?
+                WHERE root = ? AND rel = ?`,
+          params: [pages[i].content, now, now, root, rel],
+        });
+      }
+      continue;
+    }
     statements.push({
       sql: `UPDATE wiki_page_state SET last_seen_hash = ?, edited_by_ai = 1, updated_at = ?
             WHERE root = ? AND rel = ?`,

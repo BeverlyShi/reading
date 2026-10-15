@@ -83,6 +83,37 @@ describe('reconcile', () => {
     expect(attribution.get('questions/a.md')).toEqual({ user: false, ai: true });
   });
 
+  it('存量用户页没有快照：内容没变时对账把当前全文补记成快照', async () => {
+    await markUserEdit(ROOT, 'questions/a.md', '用户写的', ports);
+    await exec.execute('UPDATE wiki_page_state SET review_snapshot = NULL, reviewed_at = NULL');
+    await reconcile(ROOT, [{ rel: 'questions/a.md', content: '用户写的' }], ports);
+    const [row] = await exec.select<Array<{ review_snapshot: string | null; edited_by_ai: number }>>(
+      'SELECT review_snapshot, edited_by_ai FROM wiki_page_state WHERE rel = ?', ['questions/a.md'],
+    );
+    expect(row.review_snapshot).toBe('用户写的');
+    expect(row.edited_by_ai).toBe(0);
+  });
+
+  it('存量用户页没有快照但内容已经变了：不补快照（不知道用户那一版是什么），只打 AI 标', async () => {
+    await markUserEdit(ROOT, 'questions/a.md', '用户写的', ports);
+    await exec.execute('UPDATE wiki_page_state SET review_snapshot = NULL, reviewed_at = NULL');
+    await reconcile(ROOT, [{ rel: 'questions/a.md', content: 'AI 改过的' }], ports);
+    const [row] = await exec.select<Array<{ review_snapshot: string | null; edited_by_ai: number }>>(
+      'SELECT review_snapshot, edited_by_ai FROM wiki_page_state WHERE rel = ?', ['questions/a.md'],
+    );
+    expect(row.review_snapshot).toBeNull();
+    expect(row.edited_by_ai).toBe(1);
+  });
+
+  it('AI 写的页没有快照：对账不补（没有用户内容就不审）', async () => {
+    await reconcile(ROOT, [{ rel: 'questions/ai.md', content: 'AI 写的' }], ports);
+    await reconcile(ROOT, [{ rel: 'questions/ai.md', content: 'AI 写的' }], ports);
+    const [row] = await exec.select<Array<{ review_snapshot: string | null }>>(
+      'SELECT review_snapshot FROM wiki_page_state WHERE rel = ?', ['questions/ai.md'],
+    );
+    expect(row.review_snapshot).toBeNull();
+  });
+
   it('用户刚保存过：紧接着的对账不把自己的保存误判成 AI', async () => {
     await markUserEdit(ROOT, 'questions/a.md', '用户写的');
     // 上一行走默认 ports（非 Tauri 环境下是空实现），这里换成真库再来一次
