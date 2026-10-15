@@ -1,8 +1,8 @@
 /**
  * tools/getRelationMap.ts — get_relation_map 的工具语义层：地图 tab 的唯一读入口。
  *
- * 两档一件，靠传不传 center 区分：不传 = 整库概览（数一数、找枢纽、列冲突），
- * 传了 = 以它为中心的 N 跳邻域子图。**只看不改**——改关系是 edit_page 的 set_meta。
+ * 两档一件，action 必传：overview = 整库概览（数一数、找枢纽、列冲突），
+ * neighborhood（center）= 以它为中心的 N 跳邻域子图。**只看不改**——改关系是 edit_page 的 set_meta。
  *
  * 建图不在这里：节点（页面 + 原文）与边（父子 / 相关 / 依赖 / 冲突 / 正文链接 / 页面挂原文）
  * 由前端的 relationMap.ts 算好，经 deps.getRelationMap 交过来一张窄图。前端那张图把主题收录
@@ -16,7 +16,9 @@
  * 纯函数，取数一律走 deps。
  */
 
-import { asString } from './args.js';
+import {
+  asString, ignoredArgsText, readActionArg, unusedArgs, withIgnored, type ReadAction,
+} from './args.js';
 import { PAGE_TYPE_LABEL, bookShortId, canonicalKind, pageBookIds, wikiBody } from './browseTopics.js';
 import { formatArg } from './format.js';
 import { matchByName } from './fuzzy.js';
@@ -313,9 +315,9 @@ function overview(graph: McpRelationMap, topic: string, detailed: boolean, lang:
       ...(conflicts.note ? { truncated: conflicts.note } : {}),
     },
     note: pick(lang, {
-      zh: '这一档不返回全量边表。要看某个东西周围有什么，把它的标题传给 center；'
+      zh: '这一档不返回全量边表。要看某个东西周围有什么，用 action=neighborhood 把它的标题传给 center；'
         + '只想看一个主题里的关系就传 topic。改关系用 edit_page 的 set_meta，本工具只看不改。',
-      en: 'This mode does not return the full edge list. To see what surrounds something, pass its title as center; '
+      en: 'This mode does not return the full edge list. To see what surrounds something, use action=neighborhood and pass its title as center; '
         + 'to see only the relations inside one topic, pass topic. Relations are changed with edit_page set_meta; this tool only reads.',
     }),
   };
@@ -542,34 +544,60 @@ async function neighborhood(
     ...(kept.note ? { truncated: kept.note } : {}),
     note: pick(lang, {
       zh: '这是子图本身，工具不做归纳——要「梳理关联」就照这些关系自己整理成文。'
-        + '页面正文用 browse_topics 的 page 读，改关系用 edit_page 的 set_meta。',
+        + '页面正文用 browse_topics 的 read_page 读，改关系用 edit_page 的 set_meta。',
       en: 'This is the raw subgraph; the tool does not summarize it. To map out the connections, write them up yourself from these relations. '
-        + 'Read page bodies with browse_topics page; change relations with edit_page set_meta.',
+        + 'Read page bodies with browse_topics read_page; change relations with edit_page set_meta.',
     }),
   };
 }
 
 // ── 入口 ────────────────────────────────────────────────────────────────────
 
+/** 两个 action 与各自要传什么（缺了 / 写错时整张列给模型） */
+const ACTIONS: readonly ReadAction[] = [
+  { action: 'overview', usage: { zh: '整库概览，topic 可选', en: 'whole-wiki overview; topic optional' } },
+  {
+    action: 'neighborhood',
+    usage: { zh: '邻域子图，必传 center，kind / hops / topic 可选', en: 'neighborhood subgraph; center required, kind / hops / topic optional' },
+  },
+];
+
+/** 每个 action 认哪些参数，其余传了就忽略并注明 */
+const ACTION_ARGS: Record<string, readonly string[]> = {
+  overview: ['topic'],
+  neighborhood: ['center', 'kind', 'hops', 'topic'],
+};
+
 /**
- * 地图 tab 的两档：不传 center = 整库概览，传了 = 邻域子图。两档都能加 topic 限范围。
- * hops 一律先校验：超上限就直说，哪怕这一次走的是概览档——静默忽略它模型下一次还会这么传。
+ * 地图 tab 的两档：overview = 整库概览，neighborhood = 邻域子图，action 必传、不猜。两档都能加 topic 限范围。
+ * 概览用不上 center / kind / hops，传了就忽略并注明；邻域里 hops 超上限直说，不悄悄夹回去。
  */
 export async function getRelationMap(
   args: Record<string, unknown>,
   deps: McpToolDeps,
 ): Promise<unknown> {
   const lang = await deps.uiLanguage();
+  const action = readActionArg('get_relation_map', args, ACTIONS, lang);
+  const note = ignoredArgsText(action, unusedArgs(args, ACTION_ARGS[action]), lang);
   const center = asString(args.center).trim();
   const topicName = asString(args.topic).trim();
-  const hops = hopsArg(args.hops, lang);
-  const kind = centerKindArg(args.kind, lang);
   const detailed = formatArg(args) === 'detailed';
+
+  if (action === 'neighborhood') {
+    if (!center) {
+      throw new McpToolError(pick(lang, {
+        zh: 'action=neighborhood 要传 center：页面标题、资料标题、页面路径或资料短 ID。看整库用 action=overview。',
+        en: 'action=neighborhood needs center: a page title, source title, page path or source short ID. For the whole wiki use action=overview.',
+      }));
+    }
+    const hops = hopsArg(args.hops, lang);
+    const kind = centerKindArg(args.kind, lang);
+    const full = await loadGraph(deps, lang);
+    const scoped = topicName ? await scopeToTopic(full, topicName, deps, lang) : { graph: full, topic: '' };
+    return withIgnored(neighborhood(scoped.graph, center, kind, hops, scoped.topic, detailed, deps, lang), note);
+  }
 
   const full = await loadGraph(deps, lang);
   const scoped = topicName ? await scopeToTopic(full, topicName, deps, lang) : { graph: full, topic: '' };
-
-  return center
-    ? neighborhood(scoped.graph, center, kind, hops, scoped.topic, detailed, deps, lang)
-    : overview(scoped.graph, scoped.topic, detailed, lang);
+  return withIgnored(Promise.resolve(overview(scoped.graph, scoped.topic, detailed, lang)), note);
 }

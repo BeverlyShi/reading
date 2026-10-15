@@ -1,5 +1,5 @@
 /**
- * tools/moduleGuide.ts — 自定义模块的写作规范，browse_topics(module="guide") 原样返回。
+ * tools/moduleGuide.ts — 自定义模块的写作规范，browse_topics(action="module_guide") 原样返回。
  *
  * 工具说明里只留一句「先读规范」，细节都在这里按需取：写法、能 import 什么、EditableText 与
  * useModuleState、样式与隔离的边界、两个能直接跑的范例。允许 import 的清单由 MODULE_ALLOWED_IMPORTS
@@ -145,7 +145,7 @@ ${fence(GUIDE_TIMELINE_EXAMPLE)}
 ${fence(GUIDE_CHECKLIST_EXAMPLE)}
 
 ## Reading and changing modules
-- browse_topics(page) shows each module as a placeholder line \`[reading-module m1: …]\`; browse_topics(page, module="m1") returns its full code, state and texts.
+- browse_topics(action="read_page", page) shows each module as a placeholder line \`[reading-module m1: …]\`; browse_topics(action="read_page", page, module="m1") returns its full code, state and texts.
 - To change one module use edit_page(action="edit_module", page, module="m1", code / module_format / title / layout / width). state and texts are kept; if you changed EditableText ids or the state shape, pass reset_texts / reset_state.`;
   }
   return `# 自定义模块写作规范
@@ -187,6 +187,6 @@ ${fence(GUIDE_TIMELINE_EXAMPLE)}
 ${fence(GUIDE_CHECKLIST_EXAMPLE)}
 
 ## 读和改已有模块
-- browse_topics(page) 里每个模块是一行占位 \`[reading-module m1: …]\`；browse_topics(page, module="m1") 返回它的完整源码、state、texts。
+- browse_topics(action="read_page", page) 里每个模块是一行占位 \`[reading-module m1: …]\`；browse_topics(action="read_page", page, module="m1") 返回它的完整源码、state、texts。
 - 只改一个模块用 edit_page(action="edit_module", page, module="m1", code / module_format / title / layout / width)。state 和 texts 默认保留；改了 EditableText 的 id 或状态结构，传 reset_texts / reset_state。`;
 }

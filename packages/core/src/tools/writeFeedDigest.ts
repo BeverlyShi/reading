@@ -1,9 +1,10 @@
 /**
- * tools/writeFeedDigest.ts — write_feed_digest 的工具语义层：把一份信息速递写进 wiki 的 digests/。
+ * tools/writeFeedDigest.ts — 速递的写入层：把一份信息速递写进 wiki 的 digests/。
  *
- * 一件工具吃掉「写速递」这一步：模型照 check_feeds(digest: true) 给的素材与规则写好正文传进来，
- * 这里重新算一遍窗口（期间可能又到了新条目，角标以写入时的窗口为准），过 digestRules 的全部校验，
- * 通过后规范化、拼页头、落盘。不通过就抛 McpToolError、一个字都不写。
+ * 工具面 V3 起不再单独暴露成工具，入口是 edit_page(action=create, kind=速递)（editPage.ts 把
+ * body / date 原样交过来）。吃掉「写速递」这一步：模型照 check_feeds(action=digest_material)
+ * 给的素材与规则写好正文传进来，这里重新算一遍窗口（期间可能又到了新条目，角标以写入时的窗口为准），
+ * 过 digestRules 的全部校验，通过后规范化、拼页头、落盘。不通过就抛 McpToolError、一个字都不写。
  *
  * 两个宿主同一份实现，分发与其它写工具不同（开发方案 §2.4）：app 开着转发给 app（落盘后订阅页立刻
  * 刷新），app 没开由无头进程直接写文件——速递不进 wiki 索引、是独立分区，无头写不会让索引过期，
@@ -14,25 +15,13 @@
 
 import { asString } from './args.js';
 import { feedItemShortId } from './checkFeeds.js';
-import { isDigestDate, loadDigestWindow, localDate, serializeDigest } from './digest.js';
+import { digestDateArg, loadDigestWindow, serializeDigest } from './digest.js';
 import { checkDigest, feedRefsOf } from './digestRules.js';
 import { pick } from './lang.js';
-import { McpToolError, type McpFeedItem, type McpToolDeps, type McpUiLanguage } from './types.js';
+import { McpToolError, type McpFeedItem, type McpToolDeps } from './types.js';
 
 /** MCP 写入的速递都记成定时任务生成（将来内置 agent 记 builtin） */
 const GENERATOR = 'claude-scheduled';
-
-function dateArg(raw: unknown, now: number, lang: McpUiLanguage): string {
-  const text = asString(raw).trim();
-  if (!text) return localDate(now);
-  if (!isDigestDate(text)) {
-    throw new McpToolError(pick(lang, {
-      zh: `date「${text}」认不出来：写成 YYYY-MM-DD（如 ${localDate(now)}），不传就是今天。`,
-      en: `Unrecognized date "${text}": write it as YYYY-MM-DD (e.g. ${localDate(now)}); omit it for today.`,
-    }));
-  }
-  return text;
-}
 
 export async function writeFeedDigest(
   args: Record<string, unknown>,
@@ -43,11 +32,11 @@ export async function writeFeedDigest(
   const markdown = asString(args.markdown);
   if (!markdown.trim()) {
     throw new McpToolError(pick(lang, {
-      zh: '缺少 markdown 参数：把速递正文（不含标题与页头）整篇传进来。',
-      en: 'Missing the markdown parameter: pass the whole briefing body (without the title or frontmatter).',
+      zh: '缺少 body 参数：把速递正文（不含标题与页头）整篇传进来。',
+      en: 'Missing the body parameter: pass the whole briefing body (without the title or frontmatter).',
     }));
   }
-  const date = dateArg(args.date, now, lang);
+  const date = digestDateArg(args.date, now, lang);
 
   const digests = await deps.listDigests();
   const existing = digests.find(entry => entry.date === date);

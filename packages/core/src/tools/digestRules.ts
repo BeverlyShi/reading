@@ -331,8 +331,8 @@ function checkFeedRefs(
     const items = ctx.feedMatches.get(ref) ?? [];
     if (items.length === 0) {
       problems.push(pick(lang, {
-        zh: `第 ${line} 行的角标 [[feed:${ref}]] 找不到条目：短 ID 照抄 check_feeds(digest: true) 给的 item。`,
-        en: `The citation [[feed:${ref}]] on line ${line} matches no item: copy the short ID from item in check_feeds(digest: true).`,
+        zh: `第 ${line} 行的角标 [[feed:${ref}]] 找不到条目：短 ID 照抄 check_feeds(action="digest_material") 给的 item。`,
+        en: `The citation [[feed:${ref}]] on line ${line} matches no item: copy the short ID from item in check_feeds(action="digest_material").`,
       }));
     } else if (items.length > 1) {
       problems.push(pick(lang, {
@@ -349,9 +349,9 @@ function checkFeedRefs(
     } else if (!ctx.windowItemIds.has(items[0].id)) {
       problems.push(pick(lang, {
         zh: `第 ${line} 行的角标 [[feed:${ref}]]（${items[0].title}）不在这次速递的窗口里：`
-          + '只能引用 check_feeds(digest: true) 列出的条目。',
+          + '只能引用 check_feeds(action="digest_material") 列出的条目。',
         en: `The citation [[feed:${ref}]] (${items[0].title}) on line ${line} is outside this briefing's window: `
-          + 'cite only items listed by check_feeds(digest: true).',
+          + 'cite only items listed by check_feeds(action="digest_material").',
       }));
     } else {
       resolved.set(ref, items[0].id);

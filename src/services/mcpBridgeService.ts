@@ -25,8 +25,8 @@
  * 整件退役，它的导入链路由 manage_topics(move) 在 core 里接手；search_library /
  * read_source_context 同样只下架不删，等 RAG 恢复。
  *
- * 信息速递（2026-10-10）：第 7 件 write_feed_digest 与 check_feeds 的分类 / 速递素材档接上了
- * 分类、按到达时间取条目与速递文件那几件依赖。速递是 wiki 根下不进索引的 digests/YYYY-MM-DD.md，
+ * 信息速递（2026-10-10）：写速递（工具面 V3 起是 edit_page 的 create、kind=速递，原先单独一件工具）
+ * 与 check_feeds 的分类 / 速递素材档接上了分类、按到达时间取条目与速递文件那几件依赖。速递是 wiki 根下不进索引的 digests/YYYY-MM-DD.md，
  * 经 wikiService 落盘后广播 `reading:digest-written`（detail.date），订阅页据此重读。
  *
  * 云端中转（2026-10-14）：Rust 的 relay_client 把中转转来的 tools/list、tools/call 也 emit 成同一个
@@ -55,7 +55,6 @@ import {
   getRelationMap,
   manageFeeds,
   manageTopics,
-  writeFeedDigest,
   DIGEST_DIR,
   digestRel,
   isDigestDate,
@@ -512,11 +511,10 @@ export async function executeMcpTool(
   args: Record<string, unknown>,
   deps: McpToolDeps = productionMcpToolDeps,
 ): Promise<unknown> {
-  // 对外七件：工具面 V2 的六件（批 5 起全部接上真实现）+ 信息速递的 write_feed_digest
+  // 对外六件（批 5 起全部接上真实现）；写速递是 edit_page 的 create、kind=速递，同一份 deps 交给 core
   switch (tool) {
     case 'check_feeds': return checkFeeds(args, deps);
     case 'manage_feeds': return manageFeeds(args, deps);
-    case 'write_feed_digest': return writeFeedDigest(args, deps);
     case 'browse_topics': return browseTopics(args, deps);
     case 'manage_topics': return manageTopics(args, deps);
     case 'edit_page': return editPage(args, deps);

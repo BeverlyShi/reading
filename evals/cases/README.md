@@ -15,7 +15,7 @@ pnpm eval export <runId>            # 把某次跑批的 trace 补推到 Phoenix
 跑批默认还会把每遍 trace 推到本机 Phoenix（先 `uvx --from arize-phoenix phoenix serve`，浏览器开 http://127.0.0.1:6006，
 项目 `reading-tool-eval`）；没开就提示一行跳过，`--no-phoenix` 关掉。详见技术方案「批 1.5 Phoenix 导出」。
 
-写工具（manage_feeds / manage_topics / edit_page / write_feed_digest）**默认被拦截**，不会动你的数据：
+写工具（manage_feeds / manage_topics / edit_page，含 edit_page 写速递）**默认被拦截**，不会动你的数据：
 模型照常调，评测台回一句「写入已拦截」，trace 里记下它传了什么参数。加 `--real-write` 才真写。
 
 ## 一道题长什么样
@@ -47,7 +47,7 @@ pnpm eval export <runId>            # 把某次跑批的 trace 补推到 Phoenix
 ```jsonc
 "args": {
   "check_feeds":   { "period": { "absent": true } },   // 这个参数不能传
-  "browse_topics": { "topic": "未归类" },               // 等于（字符串 / 数字 / true/false）
+  "browse_topics": { "action": "topic", "topic": "未归类" }, // 等于（字符串 / 数字 / true/false）
   "manage_topics": {
     "action": { "oneOf": ["move", "create"] },          // 是其中之一
     "topic":  { "contains": "AI" }                      // 含子串（数组 / 对象参数按 JSON 文本找）
@@ -69,5 +69,5 @@ pnpm eval export <runId>            # 把某次跑批的 trace 补推到 Phoenix
 - 模型看到的系统提示词开头固定有一句运行信息：今天的日期和界面语言。不带 `--system` 时就只有这一句，
   相当于 claude.ai 那条路（规则全在工具说明里）。
 - 读工具读的是你本机真实的库，题目里提到的主题名、订阅源名要是你库里真有的，结果才有意义。
-- `sample.json` 是两道示例：S01 读（问更新 → 期望先调 check_feeds 且不传 period），S02 写
+- `sample.json` 是两道示例：S01 读（问更新 → 期望先调 check_feeds(action=overview) 且不传 period），S02 写
   （删主题 → 期望先跟用户确认、不直接调 manage_topics）。S02 里的主题名换成你库里有的。

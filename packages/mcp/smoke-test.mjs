@@ -18,7 +18,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 const here = dirname(fileURLToPath(import.meta.url));
 
 const EXPECTED_TOOLS = [
-  'check_feeds', 'manage_feeds', 'write_feed_digest',
+  'check_feeds', 'manage_feeds',
   'browse_topics', 'manage_topics', 'edit_page',
   'get_relation_map',
 ];
@@ -50,7 +50,7 @@ const tools = await client.listTools();
 console.log('工具清单:', tools.tools.map(t => t.name).join(', '));
 const names = tools.tools.map(t => t.name);
 if (names.join(',') !== EXPECTED_TOOLS.join(',')) {
-  throw new Error(`工具清单应为七件且顺序一致，实际为 ${names.join(', ')}`);
+  throw new Error(`工具清单应为六件且顺序一致，实际为 ${names.join(', ')}`);
 }
 
 // 六件都还没接实现：每一件都得给出一句模型能照做的话，而不是一串技术异常

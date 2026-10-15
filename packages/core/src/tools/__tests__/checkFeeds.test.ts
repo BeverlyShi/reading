@@ -46,6 +46,33 @@ describe('feedCategories', () => {
   });
 });
 
+describe('check_feeds · action 必传与无关参数', () => {
+  it('缺 action 或写错：报错并列出全部 action 与各自要传什么，不猜', async () => {
+    await expect(checkFeeds({ feed: 'Latent' }, deps()))
+      .rejects.toThrow(/check_feeds 缺少 action 参数（必传）[\s\S]*overview[\s\S]*list（条目清单，category \/ feed \/ period \/ query \/ status 至少传一个[\s\S]*read[\s\S]*digest_material/);
+    await expect(checkFeeds({ digest: true }, deps())).rejects.toThrow(/缺少 action 参数/);
+    await expect(checkFeeds({ action: 'mode2' }, deps())).rejects.toThrow(/action「mode2」认不出来/);
+    await expect(checkFeeds({}, deps({ uiLanguage: async () => 'en' })))
+      .rejects.toThrow(/^check_feeds is missing the action parameter \(required\); options: overview/);
+  });
+
+  it('list 没给筛选条件、read 没给 item：说清要传什么', async () => {
+    await expect(checkFeeds({ action: 'list' }, deps()))
+      .rejects.toThrow(/action=list 至少要传 category \/ feed \/ period \/ query \/ status/);
+    // 只传 status 也算筛选条件：「有哪些已收录的」这种问法要能列出来
+    const saved = await checkFeeds({ action: 'list', status: 'saved' }, deps()) as { filter: { status: string } };
+    expect(saved.filter.status).toBe('saved');
+    await expect(checkFeeds({ action: 'read' }, deps())).rejects.toThrow(/action=read 要传 item/);
+  });
+
+  it('overview 用不上的参数照常忽略，返回里注明', async () => {
+    const result = await checkFeeds({ action: 'overview', feed: 'Latent', mark_seen: false }, deps({
+      listFeeds: async () => [],
+    })) as { ignored: string };
+    expect(result.ignored).toBe('action=overview 用不上这些参数，这次忽略了：feed、mark_seen。');
+  });
+});
+
 describe('check_feeds · 第 1 档（不传参）', () => {
   const counts = [
     { feedId: 'f1', unseen: 0, today: 0 },
@@ -60,7 +87,7 @@ describe('check_feeds · 第 1 档（不传参）', () => {
   };
 
   it('按分类分组（侧栏顺序、未分类最后、空分类不出），分类里有未看的排前面，给未看总数与源总数', async () => {
-    const result = await checkFeeds({}, deps({
+    const result = await checkFeeds({ action: 'overview' }, deps({
       listFeeds: async () => feeds,
       listFeedFolders: async () => folders,
       countFeedUpdates: async () => counts,
@@ -77,7 +104,7 @@ describe('check_feeds · 第 1 档（不传参）', () => {
   });
 
   it('拉取失败的源带失败标记，数据截至时间取最近一次拉取', async () => {
-    const result = await checkFeeds({}, deps({
+    const result = await checkFeeds({ action: 'overview' }, deps({
       listFeeds: async () => feeds,
       listFeedFolders: async () => folders,
       countFeedUpdates: async () => counts,
@@ -88,19 +115,19 @@ describe('check_feeds · 第 1 档（不传参）', () => {
   });
 
   it('一个分类都没有时全部算未分类', async () => {
-    const result = await checkFeeds({}, deps({ listFeeds: async () => feeds })) as Overview;
+    const result = await checkFeeds({ action: 'overview' }, deps({ listFeeds: async () => feeds })) as Overview;
     expect(result.categories.map(group => group.category)).toEqual(['未分类']);
   });
 
   it('app 没开（依赖里没有拉新这件事）→ 注明数据截至上次拉取', async () => {
-    const result = await checkFeeds({}, deps({ listFeeds: async () => feeds })) as { data_note: string };
+    const result = await checkFeeds({ action: 'overview' }, deps({ listFeeds: async () => feeds })) as { data_note: string };
     expect(result.data_note).toContain('未在运行');
     expect(result.data_note).toContain('数据截至上次拉取');
   });
 
   it('app 在跑 → 先让调度器拉一遍（限时 10 秒），不再说「截至上次拉取」', async () => {
     const refreshDueFeeds = vi.fn().mockResolvedValue(undefined);
-    const result = await checkFeeds({}, deps({
+    const result = await checkFeeds({ action: 'overview' }, deps({
       listFeeds: async () => feeds,
       refreshDueFeeds,
     })) as Record<string, unknown>;
@@ -110,7 +137,7 @@ describe('check_feeds · 第 1 档（不传参）', () => {
   });
 
   it('拉新失败不算故障：照常返回库里的，只补一句数据截至上次拉取', async () => {
-    const result = await checkFeeds({}, deps({
+    const result = await checkFeeds({ action: 'overview' }, deps({
       listFeeds: async () => feeds,
       refreshDueFeeds: async () => { throw new Error('超时'); },
     })) as { data_note: string; total_feeds: number };
@@ -138,7 +165,7 @@ describe('check_feeds · 第 2 档（feed / period / query）', () => {
   });
 
   it('列出短 ID、标题、来源、状态；已收录的带上收到哪个主题', async () => {
-    const result = await checkFeeds({ feed: 'Latent Space' }, listing()) as {
+    const result = await checkFeeds({ action: 'list', feed: 'Latent Space' }, listing()) as {
       items: Array<Record<string, unknown>>; count: number;
     };
 
@@ -152,7 +179,7 @@ describe('check_feeds · 第 2 档（feed / period / query）', () => {
 
   it('category 按分类名模糊匹配，筛这个分类下的全部源，可与 period 叠加', async () => {
     const listFeedItems = vi.fn().mockResolvedValue([]);
-    const result = await checkFeeds({ category: 'ai', period: 'today' }, listing({ listFeedItems })) as {
+    const result = await checkFeeds({ action: 'list', category: 'ai', period: 'today' }, listing({ listFeedItems })) as {
       filter: Record<string, unknown>;
     };
     expect(listFeedItems.mock.calls[0][0]).toMatchObject({ feedIds: ['f1', 'f2'], since: expect.any(Number) });
@@ -162,16 +189,16 @@ describe('check_feeds · 第 2 档（feed / period / query）', () => {
 
   it('category 传「未分类」→ 没归分类的源；分类下一个源都没有 → 空组', async () => {
     const listFeedItems = vi.fn().mockResolvedValue([]);
-    await checkFeeds({ category: '未分类' }, listing({ listFeedItems }));
+    await checkFeeds({ action: 'list', category: '未分类' }, listing({ listFeedItems }));
     expect(listFeedItems.mock.calls[0][0]).toMatchObject({ feedIds: ['f3'] });
-    await checkFeeds({ category: '空分类' }, listing({ listFeedItems }));
+    await checkFeeds({ action: 'list', category: '空分类' }, listing({ listFeedItems }));
     expect(listFeedItems.mock.calls[1][0]).toMatchObject({ feedIds: [] });
   });
 
   it('英文界面：category 认 Uncategorized，出参的分类、状态、period、提示都是英文', async () => {
     const listFeedItems = vi.fn().mockResolvedValue(items);
     const en = (patch = {}) => listing({ uiLanguage: async () => 'en', listFeedItems, ...patch });
-    const result = await checkFeeds({ category: 'uncategorized', period: 'week' }, en()) as {
+    const result = await checkFeeds({ action: 'list', category: 'uncategorized', period: 'week' }, en()) as {
       filter: Record<string, unknown>; items: Array<Record<string, unknown>>; note: string; data_note: string;
     };
     expect(listFeedItems.mock.calls[0][0]).toMatchObject({ feedIds: ['f3'] });
@@ -181,28 +208,28 @@ describe('check_feeds · 第 2 档（feed / period / query）', () => {
     expect(result.note).toMatch(/^Listing does not change status/);
     expect(result.data_note).toMatch(/not running/);
 
-    await expect(checkFeeds({ category: 'AI 科技' }, en()))
+    await expect(checkFeeds({ action: 'list', category: 'AI 科技' }, en()))
       .rejects.toThrow(/No category named "AI 科技"\. Similar names: AI科技\. Existing categories: 投资, AI科技, 空分类, Uncategorized\./);
-    await expect(checkFeeds({ period: 'last week' }, en())).rejects.toThrow(/^Unrecognized period "last week"/);
-    await expect(checkFeeds({ feed: 'Latent', status: 'nope' }, en()))
+    await expect(checkFeeds({ action: 'list', period: 'last week' }, en())).rejects.toThrow(/^Unrecognized period "last week"/);
+    await expect(checkFeeds({ action: 'list', feed: 'Latent', status: 'nope' }, en()))
       .rejects.toThrow(/^Unrecognized status "nope"\. Accepted values: unseen \(default\)/);
   });
 
   it('category 不命中 → 给相近的分类名与现有分类', async () => {
-    await expect(checkFeeds({ category: 'AI 科技' }, listing()))
+    await expect(checkFeeds({ action: 'list', category: 'AI 科技' }, listing()))
       .rejects.toThrow(/没有叫「AI 科技」的分类，相近的有：AI科技[\s\S]*现有分类：投资、AI科技、空分类、未分类/);
   });
 
   it('category 与 feed 叠加：源不在这个分类里就说它在哪', async () => {
-    await expect(checkFeeds({ category: '投资', feed: 'Latent' }, listing()))
+    await expect(checkFeeds({ action: 'list', category: '投资', feed: 'Latent' }, listing()))
       .rejects.toThrow(/「Latent Space」不在分类「投资」里，它在「AI科技」/);
     const listFeedItems = vi.fn().mockResolvedValue([]);
-    await checkFeeds({ category: 'AI科技', feed: 'Latent' }, listing({ listFeedItems }));
+    await checkFeeds({ action: 'list', category: 'AI科技', feed: 'Latent' }, listing({ listFeedItems }));
     expect(listFeedItems.mock.calls[0][0]).toMatchObject({ feedId: 'f1' });
   });
 
   it('detailed 才给原文链接', async () => {
-    const result = await checkFeeds({ feed: 'Latent Space', format: 'detailed' }, listing()) as {
+    const result = await checkFeeds({ action: 'list', feed: 'Latent Space', format: 'detailed' }, listing()) as {
       items: Array<Record<string, unknown>>;
     };
     expect(result.items[1].link).toBe('https://x.com/a');
@@ -210,25 +237,25 @@ describe('check_feeds · 第 2 档（feed / period / query）', () => {
 
   it('feed 模糊匹配命中一个就按它筛', async () => {
     const listFeedItems = vi.fn().mockResolvedValue([]);
-    await checkFeeds({ feed: 'latent' }, listing({ listFeedItems }));
+    await checkFeeds({ action: 'list', feed: 'latent' }, listing({ listFeedItems }));
     expect(listFeedItems.mock.calls[0][0]).toMatchObject({ feedId: 'f1', statuses: ['unseen'] });
   });
 
   it('feed 命中多个 → 列候选让用户挑，不自己选一个', async () => {
     const listFeedItems = vi.fn();
-    await expect(checkFeeds({ feed: 'anthropic' }, listing({ listFeedItems })))
+    await expect(checkFeeds({ action: 'list', feed: 'anthropic' }, listing({ listFeedItems })))
       .rejects.toThrow(/匹配到多个来源：Anthropic 新闻、Anthropic 工程博客/);
     expect(listFeedItems).not.toHaveBeenCalled();
   });
 
   it('feed 一个都不像 → 给相近的来源名', async () => {
-    await expect(checkFeeds({ feed: 'Latent Spice 周刊' }, listing()))
+    await expect(checkFeeds({ action: 'list', feed: 'Latent Spice 周刊' }, listing()))
       .rejects.toThrow(/没有叫「Latent Spice 周刊」的来源，相近的有：Latent Space/);
   });
 
   it('传了 period 没传 status → 自动放宽成 all（按时间查是奔着回看去的）', async () => {
     const listFeedItems = vi.fn().mockResolvedValue([]);
-    const result = await checkFeeds({ period: 'today' }, listing({ listFeedItems })) as {
+    const result = await checkFeeds({ action: 'list', period: 'today' }, listing({ listFeedItems })) as {
       filter: Record<string, unknown>;
     };
 
@@ -239,25 +266,25 @@ describe('check_feeds · 第 2 档（feed / period / query）', () => {
 
   it('只传 query 时 status 仍是默认的 unseen', async () => {
     const listFeedItems = vi.fn().mockResolvedValue([]);
-    await checkFeeds({ query: 'harness' }, listing({ listFeedItems }));
+    await checkFeeds({ action: 'list', query: 'harness' }, listing({ listFeedItems }));
     expect(listFeedItems.mock.calls[0][0]).toMatchObject({ query: 'harness', statuses: ['unseen'] });
   });
 
   it('status 写错 → 列出接受的写法', async () => {
-    await expect(checkFeeds({ query: 'a', status: 'new' }, listing()))
+    await expect(checkFeeds({ action: 'list', query: 'a', status: 'new' }, listing()))
       .rejects.toThrow(/unseen（默认）、seen、saved、all/);
   });
 
   it('period 写错 → 列出接受的写法，不去查库', async () => {
     const listFeedItems = vi.fn();
-    await expect(checkFeeds({ period: '上周' }, listing({ listFeedItems })))
+    await expect(checkFeeds({ action: 'list', period: '上周' }, listing({ listFeedItems })))
       .rejects.toThrow(/接受的写法/);
     expect(listFeedItems).not.toHaveBeenCalled();
   });
 
   it('超过 30 条截断，尾行说还有多少条、怎么缩小范围', async () => {
     const many = Array.from({ length: 42 }, (_, i) => feedItem({ id: `i${i}`.padEnd(8, '0'), feedId: 'f1' }));
-    const result = await checkFeeds({ query: 'x' }, listing({ listFeedItems: async () => many })) as {
+    const result = await checkFeeds({ action: 'list', query: 'x' }, listing({ listFeedItems: async () => many })) as {
       items: unknown[]; count: number; truncated: string;
     };
 
@@ -269,13 +296,13 @@ describe('check_feeds · 第 2 档（feed / period / query）', () => {
 
   it('列清单一个字都不改：不标已看', async () => {
     const setFeedItemStatus = vi.fn();
-    await checkFeeds({ feed: 'Latent Space' }, listing({ setFeedItemStatus }));
+    await checkFeeds({ action: 'list', feed: 'Latent Space' }, listing({ setFeedItemStatus }));
     expect(setFeedItemStatus).not.toHaveBeenCalled();
   });
 
   it('没有已收录的条目时不去碰书与主题那两张表', async () => {
     const listBooks = vi.fn();
-    await checkFeeds({ query: 'x' }, listing({
+    await checkFeeds({ action: 'list', query: 'x' }, listing({
       listFeedItems: async () => [items[0]],
       listBooks,
     }));
@@ -297,7 +324,7 @@ describe('check_feeds · 第 3 档（item）', () => {
 
   it('库里有全文就用它（HTML 剥成纯文本），并标已看', async () => {
     const setFeedItemStatus = vi.fn();
-    const result = await checkFeeds({ item: 'cccc3333' }, reading({ setFeedItemStatus })) as {
+    const result = await checkFeeds({ action: 'read', item: 'cccc3333' }, reading({ setFeedItemStatus })) as {
       title: string; feed: string; link: string; text: string; status_note: string;
     };
 
@@ -309,21 +336,21 @@ describe('check_feeds · 第 3 档（item）', () => {
 
   it('英文界面：状态、标已看、只有摘要的说明、翻页与找不到条目的报错都是英文', async () => {
     const en = (patch = {}) => reading({ uiLanguage: async () => 'en', setFeedItemStatus: vi.fn(), ...patch });
-    const read = await checkFeeds({ item: 'cccc3333', max_chars: 3 }, en()) as Record<string, string>;
+    const read = await checkFeeds({ action: 'read', item: 'cccc3333', max_chars: 3 }, en()) as Record<string, string>;
     expect(read).toMatchObject({ status: 'Unseen', status_note: 'This item has been marked as seen.' });
     expect(read.note).toMatch(/^Not finished yet; pass next_offset=3/);
 
     const bare = { ...article, contentHtml: undefined };
-    const summaryOnly = await checkFeeds({ item: 'cccc3333' }, en({ findFeedItemsByIdPrefix: async () => [bare] })) as Record<string, string>;
+    const summaryOnly = await checkFeeds({ action: 'read', item: 'cccc3333' }, en({ findFeedItemsByIdPrefix: async () => [bare] })) as Record<string, string>;
     expect(summaryOnly.content_note).toMatch(/^The app is not running, so the full text was not fetched/);
 
-    await expect(checkFeeds({ item: 'zzzz' }, en({ findFeedItemsByIdPrefix: async () => [] })))
+    await expect(checkFeeds({ action: 'read', item: 'zzzz' }, en({ findFeedItemsByIdPrefix: async () => [] })))
       .rejects.toThrow(/^No item has the short ID "zzzz"/);
   });
 
   it('mark_seen: false 只读不改状态（写速递时细看一篇）', async () => {
     const setFeedItemStatus = vi.fn();
-    const result = await checkFeeds({ item: 'cccc3333', mark_seen: false }, reading({ setFeedItemStatus })) as {
+    const result = await checkFeeds({ action: 'read', item: 'cccc3333', mark_seen: false }, reading({ setFeedItemStatus })) as {
       text: string; status_note?: string;
     };
     expect(result.text).toBe('第一段\n\n第二段');
@@ -333,7 +360,7 @@ describe('check_feeds · 第 3 档（item）', () => {
 
   it('已经看过的不重复写状态', async () => {
     const setFeedItemStatus = vi.fn();
-    await checkFeeds({ item: 'cccc3333' }, reading({
+    await checkFeeds({ action: 'read', item: 'cccc3333' }, reading({
       findFeedItemsByIdPrefix: async () => [{ ...article, status: 'seen' as const }],
       setFeedItemStatus,
     }));
@@ -343,7 +370,7 @@ describe('check_feeds · 第 3 档（item）', () => {
   it('库里没有全文 → 让 app 现抓一次并回写，下次直接命中', async () => {
     const fetchFullContent = vi.fn().mockResolvedValue('<p>抓回来的正文</p>');
     const updateFeedItemContent = vi.fn();
-    const result = await checkFeeds({ item: 'cccc3333' }, reading({
+    const result = await checkFeeds({ action: 'read', item: 'cccc3333' }, reading({
       findFeedItemsByIdPrefix: async () => [{ ...article, contentHtml: null }],
       fetchFullContent,
       updateFeedItemContent,
@@ -356,7 +383,7 @@ describe('check_feeds · 第 3 档（item）', () => {
   });
 
   it('app 没开 → 给摘要并注明「全文未抓取」，别当全文总结', async () => {
-    const result = await checkFeeds({ item: 'cccc3333' }, reading({
+    const result = await checkFeeds({ action: 'read', item: 'cccc3333' }, reading({
       findFeedItemsByIdPrefix: async () => [{ ...article, contentHtml: null }],
     })) as { text: string; content_note: string };
 
@@ -365,7 +392,7 @@ describe('check_feeds · 第 3 档（item）', () => {
   });
 
   it('抓了也没抓下来 → 摘要 + 说明是摘要', async () => {
-    const result = await checkFeeds({ item: 'cccc3333' }, reading({
+    const result = await checkFeeds({ action: 'read', item: 'cccc3333' }, reading({
       findFeedItemsByIdPrefix: async () => [{ ...article, contentHtml: null }],
       fetchFullContent: async () => null,
     })) as { text: string; content_note: string };
@@ -376,7 +403,7 @@ describe('check_feeds · 第 3 档（item）', () => {
 
   it('正文超长按 max_chars 截断，尾行给下一段 offset', async () => {
     const long = `<p>${'字'.repeat(500)}</p>`;
-    const result = await checkFeeds({ item: 'cccc3333', max_chars: 100 }, reading({
+    const result = await checkFeeds({ action: 'read', item: 'cccc3333', max_chars: 100 }, reading({
       findFeedItemsByIdPrefix: async () => [{ ...article, contentHtml: long }],
     })) as { returned_chars: number; has_more: boolean; next_offset: number; note: string };
 
@@ -387,13 +414,13 @@ describe('check_feeds · 第 3 档（item）', () => {
   });
 
   it('短 ID 不存在 → 提示用 status=all 重新列', async () => {
-    await expect(checkFeeds({ item: 'dead0000' }, reading({ findFeedItemsByIdPrefix: async () => [] })))
+    await expect(checkFeeds({ action: 'read', item: 'dead0000' }, reading({ findFeedItemsByIdPrefix: async () => [] })))
       .rejects.toThrow(/已经归档或不存在[\s\S]*status=all/);
   });
 
   it('短 ID 前缀匹配到多条 → 给候选，不挑一条读', async () => {
     const setFeedItemStatus = vi.fn();
-    await expect(checkFeeds({ item: 'cccc' }, reading({
+    await expect(checkFeeds({ action: 'read', item: 'cccc' }, reading({
       findFeedItemsByIdPrefix: async () => [article, feedItem({ id: 'cccc9999-9', title: '另一篇' })],
       setFeedItemStatus,
     }))).rejects.toThrow(/匹配到多条/);
@@ -402,7 +429,7 @@ describe('check_feeds · 第 3 档（item）', () => {
 
   it('读一篇这一档不拉新：不该为读旧文章去敲人家的站', async () => {
     const refreshDueFeeds = vi.fn();
-    await checkFeeds({ item: 'cccc3333' }, reading({ refreshDueFeeds }));
+    await checkFeeds({ action: 'read', item: 'cccc3333' }, reading({ refreshDueFeeds }));
     expect(refreshDueFeeds).not.toHaveBeenCalled();
   });
 });
@@ -459,7 +486,7 @@ describe('check_feeds · 第 4 档（digest）', () => {
 
   it('窗口内条目按分类分组（侧栏顺序、未分类最后、空组不出），排除已删除与历史补抓', async () => {
     const listFeedItemsFetchedBetween = vi.fn().mockResolvedValue(windowed);
-    const result = await checkFeeds({ digest: true }, material({ listFeedItemsFetchedBetween })) as Material;
+    const result = await checkFeeds({ action: 'digest_material' }, material({ listFeedItemsFetchedBetween })) as Material;
 
     expect(listFeedItemsFetchedBetween).toHaveBeenCalledWith(latest - 10 * HOUR, latest);
     expect(result.date).toBe(today);
@@ -479,33 +506,33 @@ describe('check_feeds · 第 4 档（digest）', () => {
   });
 
   it('附主题介绍、上一份的提要（去角标）、今天是否已有、写作规则', async () => {
-    const result = await checkFeeds({ digest: true }, material()) as Material;
+    const result = await checkFeeds({ action: 'digest_material' }, material()) as Material;
     expect(result.topic_intro).toContain('[[美债]]');
     expect(result.previous).toEqual({
       date: '2000-01-01', summary: '昨天的总结。', sections: [{ heading: 'AI科技', first: '头一句。' }],
     });
     expect(result.today_exists).toEqual({ exists: false, edited_by_user: false });
     expect(result.rules.join('')).toMatch(/\[\[feed:短ID\]\]/);
-    expect(result.note).toMatch(/write_feed_digest/);
+    expect(result.note).toMatch(/edit_page\(action=create, kind=速递, body=…\)/);
   });
 
   it('不改任何条目的状态，app 在跑时先拉新', async () => {
     const setFeedItemStatus = vi.fn();
     const refreshDueFeeds = vi.fn().mockResolvedValue(undefined);
-    await checkFeeds({ digest: true }, material({ setFeedItemStatus, refreshDueFeeds }));
+    await checkFeeds({ action: 'digest_material' }, material({ setFeedItemStatus, refreshDueFeeds }));
     expect(setFeedItemStatus).not.toHaveBeenCalled();
     expect(refreshDueFeeds).toHaveBeenCalledWith(10_000);
   });
 
   it('今天的速递用户编辑过 → note 里直说不要再写', async () => {
     const edited: McpDigestEntry = { date: today, meta: { ...yesterday.meta, date: today, editedByUser: true } };
-    const result = await checkFeeds({ digest: true }, material({ listDigests: async () => [yesterday, edited] })) as Material;
+    const result = await checkFeeds({ action: 'digest_material' }, material({ listDigests: async () => [yesterday, edited] })) as Material;
     expect(result.today_exists).toEqual({ exists: true, edited_by_user: true });
     expect(result.note).toMatch(/用户已编辑过今天的速递，不要再写/);
   });
 
   it('空窗口 → groups 为空，note 说只写一句', async () => {
-    const result = await checkFeeds({ digest: true }, material({
+    const result = await checkFeeds({ action: 'digest_material' }, material({
       latestFeedItemFetchedAt: async () => latest - 20 * HOUR,
     })) as Material;
     expect(result.groups).toEqual([]);
@@ -513,7 +540,7 @@ describe('check_feeds · 第 4 档（digest）', () => {
   });
 
   it('首份没有上一份，也没有主题介绍时说清楚', async () => {
-    const result = await checkFeeds({ digest: true }, material({
+    const result = await checkFeeds({ action: 'digest_material' }, material({
       listDigests: async () => [],
       readTopicIntro: async () => null,
     })) as Material;
@@ -524,19 +551,19 @@ describe('check_feeds · 第 4 档（digest）', () => {
   it('超过 80 条按到达时间取最新的 80 条并注明', async () => {
     const many = Array.from({ length: 90 }, (_, i) =>
       feedItem({ id: `m${String(i).padStart(7, '0')}`, feedId: 'f2', fetchedAt: latest - (90 - i) * 1000 }));
-    const result = await checkFeeds({ digest: true }, material({ listFeedItemsFetchedBetween: async () => many })) as Material;
+    const result = await checkFeeds({ action: 'digest_material' }, material({ listFeedItemsFetchedBetween: async () => many })) as Material;
     expect(result.item_count).toBe(80);
     expect(result.groups[0].items.some(item => item.item === 'm0000000')).toBe(false);
     expect(result.note).toMatch(/窗口里有 90 条，按到达时间只给了最新的 80 条/);
   });
 
   it('与其它参数互斥：传了的注明忽略', async () => {
-    const result = await checkFeeds({ digest: true, feed: 'Latent', item: 'aaaa' }, material()) as Material;
+    const result = await checkFeeds({ action: 'digest_material', feed: 'Latent', item: 'aaaa' }, material()) as Material;
     expect(result.note).toMatch(/忽略了：feed、item/);
   });
 
   it('英文界面：rules、note 与兜底文字都是英文，空窗口句是英文那句', async () => {
-    const result = await checkFeeds({ digest: true }, material({
+    const result = await checkFeeds({ action: 'digest_material' }, material({
       uiLanguage: async () => 'en',
       listDigests: async () => [],
       readTopicIntro: async () => null,
@@ -546,14 +573,15 @@ describe('check_feeds · 第 4 档（digest）', () => {
     expect(result.rules.join('\n')).not.toMatch(/[\u4e00-\u9fff]/);
     expect(result.rules.join('\n')).toMatch(/"Worth a look" and "Everything else"/);
     expect(result.rules.join('\n')).toMatch(/\(covered by several feeds\), \(related to \[\[research topic\]\]\), \(not in your wiki yet\)/);
-    expect(result.note).toMatch(/pass just the sentence "No new updates today" to write_feed_digest/);
-    expect(result.note).not.toMatch(/[\u4e00-\u9fff]/);
+    expect(result.note).toMatch(/write just the sentence "No new updates today" with edit_page\(action=create, kind="速递"/);
+    // kind 是中文固定值，照原样写给模型；除此之外不夹中文
+    expect(result.note.replaceAll('速递', '')).not.toMatch(/[\u4e00-\u9fff]/);
     expect(result.previous).toMatch(/first briefing/);
     expect(result.topic_intro).toMatch(/no topic intro file yet/);
   });
 
   it('英文界面：未分类组叫 Uncategorized，rules 按 words 限长', async () => {
-    const result = await checkFeeds({ digest: true }, material({ uiLanguage: async () => 'en' })) as Material & {
+    const result = await checkFeeds({ action: 'digest_material' }, material({ uiLanguage: async () => 'en' })) as Material & {
       data_note: string;
     };
     expect(result.groups.map(group => group.category)).toEqual(['投资', 'AI科技', 'Uncategorized']);

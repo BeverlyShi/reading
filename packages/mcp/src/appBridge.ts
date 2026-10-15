@@ -35,7 +35,7 @@ function timeoutFor(tool: string): number {
 
 /** app 没开时说的那句话：读三件与写速递照常可用这件事要点明，否则模型会以为整套工具都废了 */
 const READONLY_STILL_WORKS =
-  '（读的三件 check_feeds / browse_topics / get_relation_map 与写信息速递的 write_feed_digest '
+  '（读的三件 check_feeds / browse_topics / get_relation_map 与写信息速递的 edit_page（action=create、kind=速递）'
   + '不受影响，app 关着也能用；check_feeds 这时只读库、不拉新。）';
 
 const NOT_RUNNING: Record<string, string> = {

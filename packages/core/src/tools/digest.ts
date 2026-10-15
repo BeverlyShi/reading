@@ -1,5 +1,5 @@
 /**
- * tools/digest.ts — 信息速递的文件契约与窗口（check_feeds 素材档与 write_feed_digest 共用）。
+ * tools/digest.ts — 信息速递的文件契约与窗口（check_feeds 素材档与 edit_page 的速递 create 共用）。
  *
  * 速递是 wiki 根下 `digests/YYYY-MM-DD.md` 的一份纯 Markdown，一天一份，页头固定七个字段：
  *
@@ -23,9 +23,10 @@
  * 全是纯函数，取数在调用方。
  */
 
+import { asString } from './args.js';
 import { firstSentence } from './pickNamed.js';
-import type { Bilingual } from './lang.js';
-import type { McpDigestEntry, McpDigestMeta, McpFeedItem, McpToolDeps, McpUiLanguage } from './types.js';
+import { pick, type Bilingual } from './lang.js';
+import { McpToolError, type McpDigestEntry, type McpDigestMeta, type McpFeedItem, type McpToolDeps, type McpUiLanguage } from './types.js';
 
 /** 速递所在的目录（wiki 根下） */
 export const DIGEST_DIR = 'digests';
@@ -55,6 +56,19 @@ export function localDate(ms: number = Date.now()): string {
   const date = new Date(ms);
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** date 入参 → 速递日期：不传就是本机今天，写坏了说清该怎么写 */
+export function digestDateArg(raw: unknown, now: number, lang: McpUiLanguage): string {
+  const text = asString(raw).trim();
+  if (!text) return localDate(now);
+  if (!isDigestDate(text)) {
+    throw new McpToolError(pick(lang, {
+      zh: `date「${text}」认不出来：写成 YYYY-MM-DD（如 ${localDate(now)}），不传就是今天。`,
+      en: `Unrecognized date "${text}": write it as YYYY-MM-DD (e.g. ${localDate(now)}); omit it for today.`,
+    }));
+  }
+  return text;
 }
 
 // ── 页头 ────────────────────────────────────────────────────────────────────
@@ -115,7 +129,7 @@ export function serializeDigest(
   ].join('\n');
 }
 
-// ── 写作规则（write_feed_digest 校验它们，check_feeds 素材档把摘要交给模型照着写）──
+// ── 写作规则（writeFeedDigest 校验它们，check_feeds 素材档把摘要交给模型照着写）──
 
 /** 可见字数上限（中文界面；角标与标记不算） */
 export const DIGEST_MAX_CHARS = 500;

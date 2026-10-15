@@ -5,7 +5,7 @@
  * generated_at / generator / edited_by_user）。正文不含 H1，标题由界面给（「10月9日 信息速递」）。
  * `digests/` 不在 wiki 索引的目录表里，地图、搜索、[[ 菜单、MCP 主题总览天然看不到它。
  *
- * 写速递的是 MCP 的 write_feed_digest；app 只在用户改了正文时写回，并把 edited_by_user 置 true，
+ * 写速递的是 MCP 的 edit_page（action=create、kind=速递）；app 只在用户改了正文时写回，并把 edited_by_user 置 true，
  * 之后 agent 重跑就不再覆盖这一天。页头的其余字段原样保留。
  */
 

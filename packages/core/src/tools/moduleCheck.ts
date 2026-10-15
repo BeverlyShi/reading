@@ -279,7 +279,7 @@ const ISSUE_MAX = 10;
 
 function issueText(issue: ModuleCheckIssue, lang: McpUiLanguage): string {
   const d = issue.detail;
-  const allowed = 'browse_topics(module="guide")';
+  const allowed = 'browse_topics(action="module_guide")';
   switch (issue.kind) {
     case 'too-large':
       return pick(lang, {
@@ -350,7 +350,7 @@ export function formatModuleIssues(label: string, issues: readonly ModuleCheckIs
     zh: `模块${label}没通过编译检查，没有写入：\n`,
     en: `Module${label ? ` ${label}` : ''} failed the compile check and was not written:\n`,
   }) + [...lines, ...more].join('\n') + pick(lang, {
-    zh: '\n改好再试；写法拿不准先读 browse_topics(module="guide")。',
-    en: '\nFix it and try again; if unsure how to write it, read browse_topics(module="guide") first.',
+    zh: '\n改好再试；写法拿不准先读 browse_topics(action="module_guide")。',
+    en: '\nFix it and try again; if unsure how to write it, read browse_topics(action="module_guide") first.',
   });
 }

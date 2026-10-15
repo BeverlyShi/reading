@@ -8,7 +8,7 @@
       "first_tool": "check_feeds",
       "forbid_tools": ["manage_feeds", "manage_topics", "edit_page"],
       "args": {
-        "check_feeds": { "period": { "absent": true } }
+        "check_feeds": { "action": "overview", "period": { "absent": true } }
       },
       "max_turns": 4
     }

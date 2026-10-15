@@ -404,7 +404,7 @@ export interface McpToolDeps {
   /** 未删除（status ≠ ignored）条目里最晚的到达时间，即速递的「数据截至」；一条都没有返回 null */
   latestFeedItemFetchedAt: () => Promise<number | null>;
 
-  // ── 信息速递（check_feeds 素材档 / write_feed_digest）──────────────────────
+  // ── 信息速递（check_feeds 素材档 / edit_page 的速递 create）──────────────────────
   //
   // 速递与主题介绍是 wiki 根下的普通文件（不进索引），两个宿主都能读写：app 走 wikiService，
   // 无头侧直接读写文件系统（wiki 根读 settings 表的 wiki_root）。所以这几件**不带 `?`**——

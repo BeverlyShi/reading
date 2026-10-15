@@ -710,9 +710,9 @@ async function move(args: Record<string, unknown>, deps: McpToolDeps, lang: McpU
     ...(await moveItems(items, target, world, deps)),
     note: pick(lang, {
       zh: '挂在原文上的总结页 / 概念页 / 实体页 / 摘录跟着原文走，没有动任何文件。'
-        + '要看这个主题现在长什么样，用 browse_topics 传 topic。',
+        + '要看这个主题现在长什么样，用 browse_topics（action=topic）传 topic。',
       en: 'Summaries, concepts, entities and excerpts attached to a source move with it; no files were touched. '
-        + 'To see what the topic looks like now, call browse_topics with topic.',
+        + 'To see what the topic looks like now, call browse_topics with action=topic and topic.',
     }),
   };
 }

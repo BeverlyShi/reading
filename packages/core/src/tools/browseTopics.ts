@@ -1,9 +1,9 @@
 /**
  * tools/browseTopics.ts — browse_topics 的工具语义层：主题 tab 的唯一读入口。
  *
- * 四档一件，靠传哪个参数区分：不传参 = 主题总览、传 topic = 主题详情、传 query = 关键词搜索、
- * 传 book / page = 读正文。参数之间不重叠，同时传了就按**更具体的那一档**执行并在返回里说清
- * 忽略了谁——模型偶尔会把上一轮的参数原样带上，静默忽略它只会让它以为答的是另一个问题。
+ * action 必传、六选一：overview = 主题总览、topic = 主题详情、search = 关键词搜索、
+ * read_book / read_page = 读正文、module_guide = 模块写作规范。这个 action 用不上的参数传了就忽略，
+ * 并在返回里说清忽略了谁——模型偶尔会把上一轮的参数原样带上，静默忽略它只会让它以为答的是另一个问题。
  *
  * 取数分两侧：**主题的真源是 wiki 里的主题文件**（questions/ 下的 question 页），一个主题名下的
  * 资料 = 主题页头 book_ids（app 侧算好的 materialBookIds）。单一归属：一份资料只属于一个主题，
@@ -16,7 +16,9 @@
  * 纯函数，取数一律走 deps。
  */
 
-import { asString, isoTime } from './args.js';
+import {
+  asString, ignoredArgsText, isoTime, readActionArg, unusedArgs, withIgnored, type ReadAction,
+} from './args.js';
 import { formatArg } from './format.js';
 import { matchByName } from './fuzzy.js';
 import { collapseModules, moduleId, moduleListText } from './moduleFold.js';
@@ -470,9 +472,9 @@ async function overview(args: Record<string, unknown>, deps: McpToolDeps, lang: 
         }),
       }),
     note: pick(lang, {
-      zh: '要看某个主题里有什么，把主题名传给 topic；不知道东西在哪就传 query 搜。'
+      zh: '要看某个主题里有什么，用 action=topic 把主题名传给 topic；不知道东西在哪就用 action=search 传 query 搜。'
         + '只想看某一组主题就传 status（待研究 / 研究中 / 阶段完成）。',
-      en: 'To see what is in a topic, pass its name to topic; if you don\'t know where something is, search with query. '
+      en: 'To see what is in a topic, use action=topic and pass its name to topic; if you don\'t know where something is, search with action=search and query. '
         + 'To see only one group of topics, pass status (待研究 / 研究中 / 阶段完成, i.e. to research / in progress / done for now).',
     }),
   };
@@ -639,9 +641,9 @@ async function topicDetail(
     ...(pages ? {} : { data_note: appOffNote(lang) }),
     note: pick(lang, {
       zh: '总结页 / 概念页 / 实体页 / 摘录都挂在某一份原文上，主题总结挂在主题上。'
-        + '要读某份原文把它的 book_id 传给 book，要读某张页面把标题传给 page。',
+        + '要读某份原文用 action=read_book 把它的 book_id 传给 book，要读某张页面用 action=read_page 把标题传给 page。',
       en: 'Summary, concept and entity pages and excerpts are attached to a source; topic summaries are attached to a topic. '
-        + 'To read a source, pass its book_id to book; to read a page, pass its title to page.',
+        + 'To read a source, use action=read_book with its book_id as book; to read a page, use action=read_page with its title as page.',
     }),
   };
 }
@@ -819,10 +821,10 @@ async function search(
     ...(page.note ? { truncated: page.note } : {}),
     ...(missingWiki ? { data_note: appOffNote(lang, SEARCHED_ONLY) } : {}),
     note: pick(lang, {
-      zh: '原文的片段带 offset，接着读那一段就把它填进 offset 传给 book，不用从头读。'
-        + '页面用 page 读全文。',
-      en: 'Source snippets carry an offset: to read on from that spot, pass it as offset along with book instead of reading from the start. '
-        + 'Read pages in full with page.',
+      zh: '原文的片段带 offset，接着读那一段就用 action=read_book 把它填进 offset 和 book 一起传，不用从头读。'
+        + '页面用 action=read_page 读全文。',
+      en: 'Source snippets carry an offset: to read on from that spot, use action=read_book and pass it as offset along with book instead of reading from the start. '
+        + 'Read pages in full with action=read_page.',
     }),
   };
 }
@@ -866,8 +868,8 @@ function pickPage(
 ): Promise<McpWikiPage> {
   if (kind === '原文') {
     throw new McpToolError(pick(lang, {
-      zh: 'kind=原文 指的是资料本身，读资料正文用 book（标题或短 ID），page 只读 wiki 页面。',
-      en: 'kind=原文 means the source itself: read a source\'s text with book (title or short ID); page only reads wiki pages.',
+      zh: 'kind=原文 指的是资料本身，读资料正文用 action=read_book 传 book（标题或短 ID），read_page 只读 wiki 页面。',
+      en: 'kind=原文 means the source itself: read a source\'s text with action=read_book and book (title or short ID); read_page only reads wiki pages.',
     }));
   }
   const pages = world.pages ?? [];
@@ -963,9 +965,9 @@ async function readablePage(
   if (page.type === 'question') {
     throw new McpToolError(pick(lang, {
       zh: `「${page.title}」是一个主题，主题没有正文（它只是个容器）。`
-        + `改用 topic="${page.title}" 看它的详情：里面有哪些资料、哪些页面。`,
+        + `改用 action="topic"、topic="${page.title}" 看它的详情：里面有哪些资料、哪些页面。`,
       en: `"${page.title}" is a topic, and topics have no body (a topic is only a container). `
-        + `Use topic="${page.title}" instead to see its details: which sources and pages it holds.`,
+        + `Use action="topic", topic="${page.title}" instead to see its details: which sources and pages it holds.`,
     }));
   }
   return { page, world, read: deps.readWikiPage };
@@ -1043,8 +1045,8 @@ async function readModule(
       zh: `「${page.title}」里没有模块「${rawId}」。`,
       en: `"${page.title}" has no module "${rawId}". `,
     }) + moduleListText(modules, lang) + pick(lang, {
-      zh: 'module 填占位里的 id（如 m1）；要看写法规范传 module="guide"。',
-      en: 'Pass the id from the placeholder (e.g. m1) as module; for the writing guide pass module="guide".',
+      zh: 'module 填占位里的 id（如 m1）；要看写法规范用 action="module_guide"。',
+      en: 'Pass the id from the placeholder (e.g. m1) as module; for the writing guide use action="module_guide".',
     }));
   }
   const attrs = parseIndentedModuleFence(module.raw)?.attrs;
@@ -1076,81 +1078,90 @@ async function readModule(
     ...paging,
     note: [paging.note, pick(lang, {
       zh: `改这个模块用 edit_page(action="edit_module", page, module="${id}", code=…)，只传要改的字段；`
-        + 'state 和 texts 默认保留。写法拿不准先读 browse_topics(module="guide")。',
+        + 'state 和 texts 默认保留。写法拿不准先读 browse_topics(action="module_guide")。',
       en: `To change this module use edit_page(action="edit_module", page, module="${id}", code=…), passing only what changes; `
-        + 'state and texts are kept by default. If unsure how to write it, read browse_topics(module="guide") first.',
+        + 'state and texts are kept by default. If unsure how to write it, read browse_topics(action="module_guide") first.',
     })].filter(Boolean).join(pick(lang, { zh: '。', en: '. ' })),
   };
 }
 
 // ── 入口 ────────────────────────────────────────────────────────────────────
 
-/** 被更具体的那一档挤掉的参数：静默忽略会让模型以为答的是它问的那一问 */
-function ignoredNote(kept: string, dropped: Array<[string, string]>, lang: McpUiLanguage): string | undefined {
-  const names = dropped.filter(([, value]) => value).map(([name]) => name);
-  if (names.length === 0) return undefined;
-  return pick(lang, {
-    zh: `一次只走一档：本次按 ${kept} 执行，已忽略 ${names.join(' / ')}。`
-      + '要看那一档的结果，单独再调一次。',
-    en: `Only one mode runs per call: this call used ${kept} and ignored ${names.join(' / ')}. `
-      + 'To get that mode\'s result, call again separately.',
-  });
-}
+/** 六个 action 与各自要传什么（缺了 / 写错时整张列给模型） */
+const ACTIONS: readonly ReadAction[] = [
+  { action: 'overview', usage: { zh: '主题总览，status 可选', en: 'topic overview; status optional' } },
+  { action: 'topic', usage: { zh: '主题详情，必传 topic', en: 'topic details; topic required' } },
+  { action: 'search', usage: { zh: '关键词搜索，必传 query，topic / kind 可选', en: 'keyword search; query required, topic / kind optional' } },
+  { action: 'read_book', usage: { zh: '读一份资料，必传 book，offset 可选', en: 'read a source; book required, offset optional' } },
+  {
+    action: 'read_page',
+    usage: {
+      zh: '读一张页面，必传 page，kind / module 可选（传 module 读这个模块的源码）',
+      en: 'read a page; page required, kind / module optional (module reads that module\'s source)',
+    },
+  },
+  { action: 'module_guide', usage: { zh: '模块写作规范，不用别的参数', en: 'module writing guide, no other parameters' } },
+];
 
-const withNote = async (result: Promise<unknown>, note?: string): Promise<unknown> => {
-  const value = await result;
-  if (!note || !value || typeof value !== 'object') return value;
-  return { ...(value as Record<string, unknown>), ignored: note };
+/** 每个 action 认哪些参数，其余传了就忽略并注明（camelCase 是模型偶尔抄错的写法，照收） */
+const ACTION_ARGS: Record<string, readonly string[]> = {
+  overview: ['status'],
+  topic: ['topic'],
+  search: ['query', 'topic', 'kind'],
+  read_book: ['book', 'offset', 'max_chars', 'maxChars'],
+  read_page: ['page', 'kind', 'module', 'offset', 'max_chars', 'maxChars'],
+  module_guide: [],
 };
 
+/** 每个 action 的必传参数缺了怎么说 */
+function missingArg(action: string, name: string, lang: McpUiLanguage): McpToolError {
+  return new McpToolError(pick(lang, {
+    zh: `action=${action} 要传 ${name}。`,
+    en: `action=${action} needs ${name}.`,
+  }));
+}
+
 /**
- * 主题 tab 的四档：总览 → 主题详情 → 搜索 → 读正文。
- * 定档顺序按「更具体」排：book / page（读一个东西）> query（搜）> topic（逛一个主题）> 不传参。
+ * 主题 tab 的六个 action：总览 → 主题详情 → 搜索 → 读资料 / 读页面（含读模块源码）→ 模块写作规范。
+ * action 必传、不猜；用不上的参数传了就忽略并注明。
  */
 export async function browseTopics(
   args: Record<string, unknown>,
   deps: McpToolDeps,
 ): Promise<unknown> {
-  const book = asString(args.book).trim();
-  const page = asString(args.page).trim();
-  const query = asString(args.query).trim();
-  const topic = asString(args.topic).trim();
-  const module = asString(args.module).trim();
   const lang = await deps.uiLanguage();
+  const action = readActionArg('browse_topics', args, ACTIONS, lang);
+  const note = ignoredArgsText(action, unusedArgs(args, ACTION_ARGS[action]), lang);
+  const need = (name: string) => {
+    const value = asString(args[name]).trim();
+    if (!value) throw missingArg(action, name, lang);
+    return value;
+  };
 
-  // module 最具体：guide 是写法规范（不看别的参数），模块 id 要配 page
-  if (module) {
-    if (module.toLowerCase() === 'guide') {
-      return withNote(
-        Promise.resolve({ module: 'guide', guide: moduleGuide(lang) }),
-        ignoredNote('module="guide"', [['book', book], ['page', page], ['query', query], ['topic', topic]], lang),
-      );
+  switch (action) {
+    case 'module_guide':
+      return withIgnored(Promise.resolve({ module: 'guide', guide: moduleGuide(lang) }), note);
+    case 'read_page': {
+      const page = need('page');
+      const module = asString(args.module).trim();
+      if (!module) return withIgnored(readPage(page, args, deps, lang), note);
+      if (module.toLowerCase() === 'guide') {
+        throw new McpToolError(pick(lang, {
+          zh: '模块写作规范是单独的 action：传 action="module_guide"（不用别的参数）。'
+            + 'read_page 的 module 只填占位里的模块 id（如 m1）。',
+          en: 'The module writing guide is its own action: pass action="module_guide" (no other parameters). '
+            + 'In read_page, module only takes a placeholder id such as m1.',
+        }));
+      }
+      return withIgnored(readModule(page, module, args, deps, lang), note);
     }
-    if (!page) {
-      throw new McpToolError(pick(lang, {
-        zh: `读模块要同时传 page（模块所在的页面）和 module="${module}"；只要写法规范就传 module="guide"。`,
-        en: `To read a module pass both page (the page it is on) and module="${module}"; for the writing guide alone pass module="guide".`,
-      }));
-    }
-    return withNote(
-      readModule(page, module, args, deps, lang),
-      ignoredNote('page + module', [['book', book], ['query', query], ['topic', topic]], lang),
-    );
+    case 'read_book':
+      return withIgnored(readBook(need('book'), args, deps, lang), note);
+    case 'search':
+      return withIgnored(search(need('query'), args, deps, lang), note);
+    case 'topic':
+      return withIgnored(topicDetail(need('topic'), args, deps, lang), note);
+    default:
+      return withIgnored(overview(args, deps, lang), note);
   }
-  if (book) {
-    return withNote(
-      readBook(book, args, deps, lang),
-      ignoredNote('book', [['page', page], ['query', query], ['topic', topic]], lang),
-    );
-  }
-  if (page) {
-    return withNote(
-      readPage(page, args, deps, lang),
-      ignoredNote('page', [['query', query], ['topic', topic]], lang),
-    );
-  }
-  // 搜索档里 topic / kind 是限定条件，不算被挤掉的参数
-  if (query) return search(query, args, deps, lang);
-  if (topic) return topicDetail(topic, args, deps, lang);
-  return overview(args, deps, lang);
 }

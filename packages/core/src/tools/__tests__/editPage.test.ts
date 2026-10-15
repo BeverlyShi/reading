@@ -589,9 +589,9 @@ describe('英文界面：回给模型的话跟随界面语言', () => {
     const { deps: d } = english();
     await expect(editPage({}, d)).rejects.toThrow(/^Missing action parameter\. Available: create \/ edit/);
     await expect(editPage({ action: 'create', kind: 'Note', body: 'x' }, d))
-      .rejects.toThrow('Unrecognized kind "Note". Writable kinds: Topic summary / Summary / Concept / Entity.');
+      .rejects.toThrow('Unrecognized kind "Note". Writable kinds: Topic summary / Summary / Concept / Entity / "速递" (briefing).');
     await expect(editPage({ action: 'edit', page: 'Anthropic', old_text: '没有这句' }, d))
-      .rejects.toThrow(/old_text was not found in "Anthropic"[\s\S]*browse_topics\(page="Anthropic"\)/);
+      .rejects.toThrow(/old_text was not found in "Anthropic"[\s\S]*browse_topics\(action="read_page", page="Anthropic"\)/);
     await expect(editPage({ action: 'edit', page: 'Writing effective tools 摘录', old_text: 'x' }, d))
       .rejects.toThrow(/is an excerpt and read-only/);
     await expect(editPage({ action: 'edit', page: 'X' }, deps({ uiLanguage: async () => 'en' })))
@@ -753,7 +753,7 @@ describe('自定义模块：写入前编译检查与 edit_module', () => {
     const { deps: d, writeWikiPage } = withModules();
     const bad = '```reading-module {"version":1,"title":"坏的","format":"react","layout":"block","width":100}\nimport axios from "axios"\nexport default () => null\n```';
     await expect(editPage({ action: 'append', page: 'Anthropic', body: bad }, d))
-      .rejects.toThrow(/模块「坏的」没通过编译检查[\s\S]*第 1 行第 19 列：不能 import「axios」[\s\S]*module="guide"/);
+      .rejects.toThrow(/模块「坏的」没通过编译检查[\s\S]*第 1 行第 19 列：不能 import「axios」[\s\S]*action="module_guide"/);
     await expect(editPage({ action: 'edit', page: 'Anthropic', old_text: '结尾一段。', new_text: bad.replace('import axios from "axios"\n', '') + '\n' }, d))
       .resolves.toBeTruthy();
     const html = '```reading-module {"version":1,"title":"H","format":"html","layout":"block","width":100}\n<button onclick="x()">x</button>\n```';
@@ -841,5 +841,47 @@ describe('自定义模块：写入前编译检查与 edit_module', () => {
     await expect(editPage({ action: 'edit_module', page: 'Anthropic', module: 'm1', width: 10 }, d)).rejects.toThrow(/25–100/);
     await expect(editPage({ action: 'edit_module', page: 'Anthropic', module: 'm1', layout: 'center' }, d)).rejects.toThrow(/block \/ left \/ right/);
     expect(writeWikiPage).not.toHaveBeenCalled();
+  });
+});
+
+describe('速递：kind=速递 只支持整篇 create（原 write_feed_digest 并入）', () => {
+  const HOUR = 60 * 60 * 1000;
+  const digestDeps = () => {
+    const latest = Date.now() - HOUR;
+    return deps({
+      listFeedFolders: async () => [],
+      listDigests: async () => [{
+        date: '2000-01-01',
+        meta: {
+          date: '2000-01-01', windowStart: null, windowEnd: latest + HOUR, generatedAt: null,
+          generator: 'claude-scheduled', editedByUser: false,
+        },
+      }],
+      latestFeedItemFetchedAt: async () => latest,
+      listFeedItemsFetchedBetween: async () => [],
+      writeDigest: vi.fn().mockResolvedValue(undefined),
+    });
+  };
+
+  it('create 交给速递写入层：body 当正文、date 当日期，不碰 wiki 页面那套依赖', async () => {
+    const d = digestDeps();
+    const result = await editPage({ action: 'create', kind: '速递', body: '今天没有新的动态。', date: '2026-10-11' }, d) as {
+      date: string; overwritten: boolean;
+    };
+    expect(result).toMatchObject({ date: '2026-10-11', overwritten: false });
+    expect(d.writeDigest).toHaveBeenCalledWith('2026-10-11', expect.stringContaining('今天没有新的动态。'));
+    await expect(editPage({ action: 'create', kind: '速递' }, d)).rejects.toThrow(/缺少 body 参数/);
+  });
+
+  it('对速递调别的动作、或 page 指着 digests/：拒绝并说整篇再 create', async () => {
+    const { deps: d, writeWikiPage } = writing();
+    await expect(editPage({ action: 'append', kind: '速递', page: 'x', body: 'y' }, d))
+      .rejects.toThrow(/速递整篇生成、整篇校验，改好后再 create 一次/);
+    await expect(editPage({ action: 'edit', page: 'digests/2026-10-11.md', old_text: 'a', new_text: 'b' }, d))
+      .rejects.toThrow(/速递整篇生成/);
+    expect(writeWikiPage).not.toHaveBeenCalled();
+    const en = writing({ uiLanguage: async () => 'en' }).deps;
+    await expect(editPage({ action: 'delete', page: 'digests/2026-10-11.md' }, en))
+      .rejects.toThrow(/^A briefing is generated and checked as a whole/);
   });
 });

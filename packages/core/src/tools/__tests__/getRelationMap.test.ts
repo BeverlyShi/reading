@@ -155,9 +155,24 @@ interface Neighborhood {
 }
 
 const overview = async (args: Record<string, unknown> = {}, toolDeps = mapDeps()) =>
-  await getRelationMap(args, toolDeps) as Overview;
+  await getRelationMap({ action: 'overview', ...args }, toolDeps) as Overview;
 const around = async (args: Record<string, unknown>, toolDeps = mapDeps()) =>
-  await getRelationMap(args, toolDeps) as Neighborhood;
+  await getRelationMap({ action: 'neighborhood', ...args }, toolDeps) as Neighborhood;
+
+describe('action 必传与无关参数', () => {
+  it('缺 action 或写错：报错并列出两个 action 与各自要传什么，不猜', async () => {
+    await expect(getRelationMap({ center: 'Harness' }, mapDeps()))
+      .rejects.toThrow(/get_relation_map 缺少 action 参数（必传）[\s\S]*overview（整库概览，topic 可选）[\s\S]*neighborhood（邻域子图，必传 center/);
+    await expect(getRelationMap({ action: 'map' }, mapDeps())).rejects.toThrow(/action「map」认不出来/);
+    await expect(getRelationMap({ action: 'neighborhood' }, mapDeps())).rejects.toThrow(/action=neighborhood 要传 center/);
+  });
+
+  it('overview 用不上 center / hops：照常给概览，返回里注明忽略了谁（hops 超限也不再拒）', async () => {
+    const result = await overview({ center: 'Harness', hops: 3 }) as Overview & { ignored: string };
+    expect(result.scope).toBe('整库');
+    expect(result.ignored).toBe('action=overview 用不上这些参数，这次忽略了：center、hops。');
+  });
+});
 
 describe('第 1 档 · 整库概览', () => {
   it('不传参给节点数按类型、边数按种类，不返回全量边表', async () => {
@@ -257,19 +272,19 @@ describe('第 2 档 · 邻域子图', () => {
   });
 
   it('hops 超过 2 直接拒绝并说明上限，不悄悄夹回去', async () => {
-    await expect(getRelationMap({ center: 'Harness', hops: 3 }, mapDeps()))
+    await expect(getRelationMap({ action: 'neighborhood', center: 'Harness', hops: 3 }, mapDeps()))
       .rejects.toThrow(/hops 最多 2/);
-    await expect(getRelationMap({ center: 'Harness', hops: 3 }, mapDeps()))
+    await expect(getRelationMap({ action: 'neighborhood', center: 'Harness', hops: 3 }, mapDeps()))
       .rejects.toThrow(McpToolError);
   });
 
   it('center 不命中：没有这个东西就给相近的候选', async () => {
-    await expect(getRelationMap({ center: '增强型 LLN' }, mapDeps()))
+    await expect(getRelationMap({ action: 'neighborhood', center: '增强型 LLN' }, mapDeps()))
       .rejects.toThrow(/没有叫「增强型 LLN」的页面或资料，相近的有：增强型 LLM/);
   });
 
   it('center 匹配到多个：把选择权交回用户，不替他挑一个', async () => {
-    await expect(getRelationMap({ center: '工具' }, mapDeps()))
+    await expect(getRelationMap({ action: 'neighborhood', center: '工具' }, mapDeps()))
       .rejects.toThrow(/匹配到多个页面或资料/);
   });
 
@@ -282,7 +297,7 @@ describe('第 2 档 · 邻域子图', () => {
       edges: [edge([['page:sources/The Busy Brain Cure.md', 'book:bk634eb7aa', 'book']])],
     };
     const twinDeps = mapDeps({ getRelationMap: async () => twins });
-    const failure = await getRelationMap({ center: 'The Busy Brain Cure' }, twinDeps)
+    const failure = await getRelationMap({ action: 'neighborhood', center: 'The Busy Brain Cure' }, twinDeps)
       .catch(error => error as Error) as Error;
     expect(failure.message).toContain('The Busy Brain Cure（原文 b_bk634e）');
     expect(failure.message).toContain('The Busy Brain Cure（总结页）');
@@ -318,7 +333,7 @@ describe('第 2 档 · 邻域子图', () => {
       ],
       readWikiPage: async () => '---\ntype: output\n---\n',
     });
-    const failure = await getRelationMap({ center: '未命名' }, twinDeps)
+    const failure = await getRelationMap({ action: 'neighborhood', center: '未命名' }, twinDeps)
       .catch(error => error as Error) as Error;
     expect(failure).toBeInstanceOf(McpToolError);
     expect(failure.message).toContain('「未命名」匹配到 2 篇主题总结，请让用户选');
@@ -341,7 +356,7 @@ describe('第 2 档 · 邻域子图', () => {
       ],
       edges: [],
     };
-    const failure = await getRelationMap({ center: '草稿' }, mapDeps({
+    const failure = await getRelationMap({ action: 'neighborhood', center: '草稿' }, mapDeps({
       getRelationMap: async () => twins,
       listWikiPages: async () => [
         wikiPage({ rel: 'concepts/草稿甲.md', updatedAt: edited }),
@@ -358,7 +373,7 @@ describe('第 2 档 · 邻域子图', () => {
   });
 
   it('kind 不在枚举里直接拒绝', async () => {
-    await expect(getRelationMap({ center: 'Harness', kind: '书' }, mapDeps()))
+    await expect(getRelationMap({ action: 'neighborhood', center: 'Harness', kind: '书' }, mapDeps()))
       .rejects.toThrow(/kind「书」认不出来/);
   });
 
@@ -390,12 +405,12 @@ describe('topic 限范围', () => {
   it('邻域也吃 topic：范围外的邻居不会被带出来', async () => {
     const outside = await around({ center: '价值投资' });
     expect(outside.nodes.map(item => item.title)).toContain('价值投资实战');
-    await expect(getRelationMap({ center: '价值投资', topic: 'Harness' }, mapDeps()))
+    await expect(getRelationMap({ action: 'neighborhood', center: '价值投资', topic: 'Harness' }, mapDeps()))
       .rejects.toThrow(/没有叫「价值投资」的页面或资料/);
   });
 
   it('主题名不命中给候选，不乱选一个', async () => {
-    await expect(getRelationMap({ topic: 'Harnes5' }, mapDeps()))
+    await expect(getRelationMap({ action: 'overview', topic: 'Harnes5' }, mapDeps()))
       .rejects.toThrow(/没有叫「Harnes5」的主题，相近的有：Harness/);
   });
 });
@@ -421,13 +436,13 @@ describe('两档格式', () => {
 
 describe('app 没开', () => {
   it('整件拒绝并让用户打开 app，不给半张图', async () => {
-    await expect(getRelationMap({}, deps())).rejects.toThrow(/需要 Reading app 在运行/);
-    await expect(getRelationMap({}, deps())).rejects.toThrow(McpToolError);
+    await expect(getRelationMap({ action: 'overview' }, deps())).rejects.toThrow(/需要 Reading app 在运行/);
+    await expect(getRelationMap({ action: 'overview' }, deps())).rejects.toThrow(McpToolError);
   });
 
   it('限范围要读 wiki 页面，读不到同样如实说', async () => {
     const half = deps({ getRelationMap: async () => graph });
-    await expect(getRelationMap({ topic: 'Harness' }, half)).rejects.toThrow(/需要 Reading app 在运行/);
+    await expect(getRelationMap({ action: 'overview', topic: 'Harness' }, half)).rejects.toThrow(/需要 Reading app 在运行/);
   });
 });
 
@@ -466,7 +481,7 @@ describe('英文界面', () => {
       edges: [edge([['page:sources/The Busy Brain Cure.md', 'book:bk634eb7aa', 'book']])],
     };
     const twinDeps = english({ getRelationMap: async () => twins });
-    const failure = await getRelationMap({ center: 'The Busy Brain Cure' }, twinDeps)
+    const failure = await getRelationMap({ action: 'neighborhood', center: 'The Busy Brain Cure' }, twinDeps)
       .catch(error => error as Error) as Error;
     expect(failure.message).toContain('The Busy Brain Cure (Source b_bk634e)');
     expect(failure.message).toContain('The Busy Brain Cure (Summary)');
@@ -484,11 +499,11 @@ describe('英文界面', () => {
   });
 
   it('报错是英文：hops 超限、kind 不认、主题不命中、app 没开', async () => {
-    await expect(getRelationMap({ center: 'Harness', hops: 3 }, english())).rejects.toThrow(/^hops is at most 2/);
-    await expect(getRelationMap({ center: 'Harness', kind: 'Note' }, english()))
+    await expect(getRelationMap({ action: 'neighborhood', center: 'Harness', hops: 3 }, english())).rejects.toThrow(/^hops is at most 2/);
+    await expect(getRelationMap({ action: 'neighborhood', center: 'Harness', kind: 'Note' }, english()))
       .rejects.toThrow('Unrecognized kind "Note". Options: Topic / Source / Summary / Concept / Entity / Excerpt / Topic summary.');
-    await expect(getRelationMap({ topic: 'Quantum' }, english())).rejects.toThrow(/^No topic named "Quantum"/);
-    await expect(getRelationMap({}, deps({ uiLanguage: async () => 'en' })))
+    await expect(getRelationMap({ action: 'overview', topic: 'Quantum' }, english())).rejects.toThrow(/^No topic named "Quantum"/);
+    await expect(getRelationMap({ action: 'overview' }, deps({ uiLanguage: async () => 'en' })))
       .rejects.toThrow(/^The relation map needs the Reading app to be running/);
   });
 });

@@ -76,9 +76,11 @@ signal 监听器在返回 Response 时就移除了，此后的 SSE 读取不感�
 | 翻译/定位 | `translationService.ts`（翻译 + Key 兼容封装，**仍存活**）、`citationLocator.ts`（引用→句级 CFI，BEV-155；逐字校验门 BEV-304：验真 + 信任分档） |
 | 工具 | `httpClient.ts`、`aiHttp.ts`（AI 请求重试/超时，BEV-298）、`apiKeyStore.ts`（Key 统一存取，BEV-298）、`jsonParse.ts`（LLM JSON 容错）、`env.ts`（isTauri）、`readingStatsService.ts`、`lightweightAiService.ts` |
 
-## MCP 对外工具（工具面 V2，共 7 件）
+## MCP 对外工具（工具面 V3，共 6 件）
 
-**按 app 的 tab 切，不按数据表切**：一件工具吃掉一条完整工作流，多档/多动作靠参数区分。
+**按 app 的 tab 切，不按数据表切**：一件工具吃掉一条完整工作流，多档/多动作靠必传的 `action` 区分
+（工具面 V3 起读工具也一样）。信息速递原先单独一件 `write_feed_digest`，V3 并进 `edit_page` 的
+`create`（`kind=速递`），这一档和读三件同路：app 开着转发、没开在无头侧直写 `digests/`。
 
 | 工具 | 读/写 | 一句话定位 |
 |---|---|---|
@@ -134,7 +136,7 @@ Claude 的主接入路径已改为云端中转（远程连接器 `mcp.readingwik
 `.mcpb` 薄桥是过渡路径，见 `mcp-relay.md`。
 
 **工具说明中英两版**：defs.ts 里 `TOOLS`（中文，原样保留、评测结论继续有效）与 `TOOLS_EN`（英文）
-同样七件、同名、同 inputSchema，只差 description 文字；`toolDefs(lang)` 按语言取一版。**改说明必须
+同样六件、同名、同 inputSchema，只差 description 文字（与 annotations.title）；`toolDefs(lang)` 按语言取一版。**改说明必须
 两版同步改**，`tests/mcpToolDefs.test.ts` 守结构一致（去掉 description 后深度相等、英文说明除白名单
 里的中文数据值外不夹中文）。主题状态、kind 取值、「未归类」「未分类」「主题介绍」这类中文数据值在英文版里
 原样出现并配英文解释，提醒 Claude 照原值传。宿主在 Claude 列工具时按 app 界面语言选版本：无头侧

@@ -111,8 +111,8 @@ describe('write_feed_digest', () => {
     await expect(writeFeedDigest({ markdown: BODY, date: '10/11' }, d, NOW)).rejects.toThrow(/写成 YYYY-MM-DD/);
   });
 
-  it('markdown 没传 → 说要传什么', async () => {
-    await expect(writeFeedDigest({}, writing(), NOW)).rejects.toThrow(/缺少 markdown 参数/);
+  it('正文没传 → 说要传什么（入口是 edit_page，对模型说 body）', async () => {
+    await expect(writeFeedDigest({}, writing(), NOW)).rejects.toThrow(/缺少 body 参数/);
   });
 
   it('空窗口只写一句', async () => {
@@ -142,7 +142,7 @@ describe('write_feed_digest', () => {
     const en = (patch = {}) => writing({ uiLanguage: async () => 'en', ...patch });
     const result = await writeFeedDigest({ markdown: BODY }, en(), NOW) as { note: string };
     expect(result.note).toBe('Written. Open Feeds › Updates in Reading to see it.');
-    await expect(writeFeedDigest({}, en(), NOW)).rejects.toThrow(/^Missing the markdown parameter/);
+    await expect(writeFeedDigest({}, en(), NOW)).rejects.toThrow(/^Missing the body parameter/);
     await expect(writeFeedDigest({ markdown: BODY, date: '10/10' }, en(), NOW)).rejects.toThrow(/^Unrecognized date "10\/10"/);
     const edited = { ...prev, date: '2026-10-10', meta: { ...prev.meta, date: '2026-10-10', editedByUser: true } };
     await expect(writeFeedDigest({ markdown: BODY }, en({ listDigests: async () => [prev, edited] }), NOW))

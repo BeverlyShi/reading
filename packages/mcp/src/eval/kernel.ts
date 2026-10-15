@@ -1,11 +1,11 @@
 /**
- * kernel.ts — 评测台的 agent 内核：Pi 的循环 + 七件工具的胶水 + trace 收集。
+ * kernel.ts — 评测台的 agent 内核：Pi 的循环 + 六件工具的胶水 + trace 收集。
  *
  * 用 Pi（pi-agent-core）代替 Claude 调同一套分发（dispatch.ts）：工具说明、参数 schema、
  * 返回文字都和 server.ts 给 Claude 的一字不差，评测出的行为才能代表线上。
  *
- * 写入拦截默认开（硬规则）：dry 模式下 manage_feeds / manage_topics / edit_page /
- * write_feed_digest 不调分发，回一句固定文字，trace 照常记下这次调用。读三件永远真跑。
+ * 写入拦截默认开（硬规则）：dry 模式下 manage_feeds / manage_topics / edit_page（含速递 create）
+ * 不调分发，回一句固定文字，trace 照常记下这次调用。读三件永远真跑。
  */
 
 import { Agent, type AgentTool } from '@earendil-works/pi-agent-core';
@@ -17,7 +17,7 @@ import { getApiKeyFor, resolveModel, type ModelChoice } from './models.js';
 import { createTraceCollector, type AgentEventLike, type TraceCollector } from './trace.js';
 
 /** dry 模式下拦下的写工具 */
-export const WRITE_TOOLS: readonly string[] = ['manage_feeds', 'manage_topics', 'edit_page', 'write_feed_digest'];
+export const WRITE_TOOLS: readonly string[] = ['manage_feeds', 'manage_topics', 'edit_page'];
 
 export function dryRunText(args: unknown): string {
   return `评测台：写入已拦截，未真实执行。收到的参数：${JSON.stringify(args)}`;

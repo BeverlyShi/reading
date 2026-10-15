@@ -23,9 +23,9 @@ import {
 import { TOOLS as BRIDGE_TOOLS, TOOLS_EN as BRIDGE_TOOLS_EN, toolsFor } from '../mcpb-bridge/bridge.js';
 import { listTools } from '../packages/mcp/src/listTools';
 
-/** 会真实写入用户数据的四件（write_feed_digest 只写 digests/，但同样是写） */
-const WRITE_TOOLS = ['manage_feeds', 'manage_topics', 'edit_page', 'write_feed_digest'];
-/** 只读三件：靠传哪个参数定档、都有精简 / 详细两档 */
+/** 会真实写入用户数据的三件（edit_page 还管写速递，只写 digests/，同样是写） */
+const WRITE_TOOLS = ['manage_feeds', 'manage_topics', 'edit_page'];
+/** 只读三件：action 必传、都有精简 / 详细两档 */
 const READ_TOOLS = ['check_feeds', 'browse_topics', 'get_relation_map'];
 /** 带删除动作的三件（取消关注 / 删主题 / 删页面），description 必须要求先跟用户确认 */
 const DELETE_TOOLS = ['manage_feeds', 'manage_topics', 'edit_page'];
@@ -41,23 +41,23 @@ describe('MCP 工具定义', () => {
     expect(BRIDGE_TOOLS_EN).toEqual(TOOLS_EN);
   });
 
-  it('对外七件工具，按 app 的 tab 排：订阅三件、主题三件、地图一件', () => {
+  it('对外六件工具，按 app 的 tab 排：订阅两件、主题三件、地图一件（速递并进 edit_page）', () => {
     expect(MCP_TOOLS).toEqual([
-      'check_feeds', 'manage_feeds', 'write_feed_digest',
+      'check_feeds', 'manage_feeds',
       'browse_topics', 'manage_topics', 'edit_page',
       'get_relation_map',
     ]);
   });
 
-  it('可本地执行（先探 app、没开在无头侧跑）：读三件 + 写速递；其余写工具只能转发给 app', () => {
-    expect(LOCAL_MCP_TOOLS).toEqual(['check_feeds', 'browse_topics', 'get_relation_map', 'write_feed_digest']);
+  it('可本地执行（先探 app、没开在无头侧跑）：读三件；写工具整件只能转发（edit_page 的速递档在 dispatch 里按入参放行）', () => {
+    expect(LOCAL_MCP_TOOLS).toEqual(['check_feeds', 'browse_topics', 'get_relation_map']);
     for (const name of ['manage_feeds', 'manage_topics', 'edit_page']) {
       expect(LOCAL_MCP_TOOLS as readonly string[]).not.toContain(name);
     }
   });
 
   it('已下架的工具不在清单里（实现仍留在代码里等后面批次复用）', () => {
-    for (const gone of ['browse_library', 'import_article', 'search_library', 'read_source_context']) {
+    for (const gone of ['browse_library', 'import_article', 'search_library', 'read_source_context', 'write_feed_digest']) {
       expect(MCP_TOOLS).not.toContain(gone);
     }
   });
@@ -84,14 +84,17 @@ describe('MCP 工具定义', () => {
     }
   });
 
-  it('browse_topics 的 status 只筛第 1 档的三种状态，description 里也写明了', () => {
+  it('browse_topics 的 status 只筛 overview 的三种状态，description 里也写明了', () => {
     expect(tool('browse_topics').inputSchema.properties.status.enum)
       .toEqual(['待研究', '研究中', '阶段完成']);
     expect(tool('browse_topics').description).toMatch(/只想看某个状态的主题/);
   });
 
-  it('动作型工具把 action 做成必填枚举，不靠参数组合隐式判断', () => {
+  it('六件都把 action 做成必填枚举，不靠参数组合隐式判断', () => {
     for (const [name, actions] of [
+      ['check_feeds', ['overview', 'list', 'read', 'digest_material']],
+      ['browse_topics', ['overview', 'topic', 'search', 'read_book', 'read_page', 'module_guide']],
+      ['get_relation_map', ['overview', 'neighborhood']],
       ['manage_feeds', ['directory', 'list', 'follow', 'unfollow']],
       ['manage_topics', ['create', 'rename', 'set_status', 'delete', 'move']],
       ['edit_page', ['create', 'edit', 'append', 'replace', 'set_meta', 'delete', 'edit_module']],
@@ -112,31 +115,45 @@ describe('MCP 工具定义', () => {
     expect(tool('get_relation_map').inputSchema.properties.hops).toBeDefined();
   });
 
-  it('七件全部接线：待实现表已空（函数留着，下一轮再先放后做）', () => {
+  it('六件全部接线：待实现表已空（函数留着，下一轮再先放后做）', () => {
     expect(PENDING_TOOLS).toEqual({});
     for (const name of MCP_TOOLS) expect(PENDING_TOOLS[name]).toBeUndefined();
     expect(pendingToolError('将来某件').message).toMatch(/还在开发中/);
   });
 
-  it('读工具靠传哪个参数定档，一个必填都没有', () => {
-    for (const name of READ_TOOLS) {
-      expect(tool(name).inputSchema.required ?? []).toEqual([]);
-    }
-  });
-
-  it('check_feeds 四档：分类、只读不标已看、速递素材三个参数都摆出来', () => {
+  it('check_feeds：分类、只读不标已看、速递日期都摆出来；digest 布尔参数已由 action=digest_material 取代', () => {
     const props = tool('check_feeds').inputSchema.properties;
     expect(props.category).toBeDefined();
     expect(props.mark_seen.type).toBe('boolean');
-    expect(props.digest.type).toBe('boolean');
-    expect(tool('check_feeds').description).toMatch(/四档/);
+    expect(props.date.type).toBe('string');
+    expect(props.digest).toBeUndefined();
   });
 
-  it('write_feed_digest 只要 markdown 必传，写明角标写法与「用户编辑过就停」', () => {
-    const def = tool('write_feed_digest');
-    expect(def.inputSchema.required).toEqual(['markdown']);
-    expect(def.description).toMatch(/\[\[feed:短ID\]\]/);
-    expect(def.description).toMatch(/用户编辑过就停/);
+  it('browse_topics 的模块写作规范是单独的 action，module 参数不再认 "guide"', () => {
+    expect(tool('browse_topics').description).toMatch(/module_guide/);
+    expect(tool('browse_topics').description).not.toMatch(/module: "guide"/);
+  });
+
+  it('edit_page 的 create 能建速递：kind 多一个「速递」、带 date，说明指向 digest_material 并写明用户改过就拒绝', () => {
+    const def = tool('edit_page');
+    expect(def.inputSchema.properties.kind.enum).toEqual(['主题总结', '总结页', '概念页', '实体页', '速递']);
+    expect(def.inputSchema.properties.date.type).toBe('string');
+    expect(def.description).toMatch(/check_feeds\(action=digest_material\)/);
+    expect(def.description).toMatch(/用户在 app 里改过那一天的速递，`create` 会被拒绝/);
+  });
+
+  it('六件都填了注解：读工具标只读，带删除的标破坏性', () => {
+    const flags = (name: string) => {
+      const { title: _title, ...rest } = tool(name).annotations ?? {};
+      return rest;
+    };
+    expect(flags('check_feeds')).toEqual({ readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true });
+    expect(flags('manage_feeds')).toEqual({ readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true });
+    expect(flags('browse_topics')).toEqual({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+    expect(flags('manage_topics')).toEqual({ readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true });
+    expect(flags('edit_page')).toEqual({ readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false });
+    expect(flags('get_relation_map')).toEqual({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+    expect(tool('check_feeds').annotations?.title).toBe('看订阅');
   });
 });
 
@@ -169,14 +186,14 @@ function allDescriptions(def: McpToolDef): string[] {
  */
 const KEPT_CJK_VALUES = [
   '主题介绍', '主题总结', '阶段完成', '待研究', '研究中', '未归类', '未分类',
-  '总结页', '概念页', '实体页', '主题', '原文', '概念', '实体', '摘录',
+  '总结页', '概念页', '实体页', '主题', '原文', '概念', '实体', '摘录', '速递',
 ];
 const CJK = /[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/;
 
 describe('MCP 工具定义 · 中英两版', () => {
   const en = (name: string) => TOOLS_EN.find(item => item.name === name)!;
 
-  it('英文版与中文版同样七件、同名同序', () => {
+  it('英文版与中文版同样六件、同名同序', () => {
     expect(TOOLS_EN.map(item => item.name)).toEqual(TOOLS.map(item => item.name));
   });
 
@@ -225,13 +242,22 @@ describe('MCP 工具定义 · 中英两版', () => {
     expect(en('get_relation_map').description).toMatch(/needs the Reading app running/);
   });
 
-  it('英文版速递说明：300 词上限、英文固定节标题、角标写法', () => {
-    const text = en('write_feed_digest').description;
-    expect(text).toMatch(/300 visible words/);
-    expect(text).toMatch(/"Worth a look"/);
-    expect(text).toMatch(/"Everything else"/);
-    expect(text).toMatch(/\[\[feed:shortID\]\]/);
-    expect(text).toMatch(/Stop if the user has edited it/);
+  it('注解两版都有：title 中英不同，其余布尔值一致', () => {
+    for (const zh of TOOLS) {
+      const enDef = en(zh.name);
+      expect(zh.annotations?.title, zh.name).toBeTruthy();
+      expect(enDef.annotations?.title, zh.name).toBeTruthy();
+      expect(enDef.annotations?.title, zh.name).not.toBe(zh.annotations?.title);
+      expect(enDef.annotations?.title, zh.name).not.toMatch(CJK);
+      expect({ ...enDef.annotations, title: '' }, zh.name).toEqual({ ...zh.annotations, title: '' });
+    }
+  });
+
+  it('英文版速递入口：edit_page 的 kind 写明 "速递" (Briefing)，素材指向 digest_material', () => {
+    const text = en('edit_page').description;
+    expect(text).toMatch(/"速递"\S* \(Briefing\)/);
+    expect(text).toMatch(/check_feeds\(action=digest_material\)/);
+    expect(en('check_feeds').description).toMatch(/kind="速递"/);
   });
 
   it('按语言取版本：en 给英文版，其余给中文版；薄桥同一口径', () => {

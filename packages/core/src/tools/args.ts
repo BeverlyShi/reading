@@ -59,3 +59,67 @@ export function isoTime(ms: number | undefined): string | undefined {
   if (!ms || !Number.isFinite(ms)) return undefined;
   return new Date(ms).toISOString();
 }
+
+// ── 读工具的 action（工具面 V3：七件统一显式选档）────────────────────────────
+
+/** 读工具的一个 action：名字 + 一句「怎么调」（缺了或写错时整张列给模型，一次改对） */
+export interface ReadAction {
+  action: string;
+  usage: { zh: string; en: string };
+}
+
+/** 整张 action 表的一行一行写法：`overview（…）/ list（…）` */
+function actionTable(actions: readonly ReadAction[], lang: McpUiLanguage): string {
+  return actions
+    .map(item => (lang === 'en' ? `${item.action} (${item.usage.en})` : `${item.action}（${item.usage.zh}）`))
+    .join(lang === 'en' ? '; ' : '；');
+}
+
+/**
+ * action 入参 → 表里的一项。缺失或不在表里一律报错并列出全部 action 与各自要传什么——
+ * 不猜：中转缓存着旧的工具清单，老对话会调出不带 action 的请求，报错要让它照着一次改对。
+ */
+export function readActionArg(
+  tool: string,
+  args: Record<string, unknown>,
+  actions: readonly ReadAction[],
+  lang: McpUiLanguage,
+): string {
+  const raw = asString(args.action).trim();
+  const action = raw.toLowerCase();
+  if (actions.some(item => item.action === action)) return action;
+  const table = actionTable(actions, lang);
+  throw new McpToolError(raw
+    ? pick(lang, {
+      zh: `${tool} 的 action「${raw}」认不出来。action 必传，可选：${table}。`,
+      en: `Unrecognized ${tool} action "${raw}". action is required; options: ${table}.`,
+    })
+    : pick(lang, {
+      zh: `${tool} 缺少 action 参数（必传），可选：${table}。`,
+      en: `${tool} is missing the action parameter (required); options: ${table}.`,
+    }));
+}
+
+/** 这次 action 用不上、却传了值的参数名（action 与 format 不算：前者是选档，后者各档通用） */
+export function unusedArgs(args: Record<string, unknown>, used: readonly string[]): string[] {
+  const keep = new Set(['action', 'format', ...used]);
+  return Object.entries(args)
+    .filter(([name, value]) => !keep.has(name) && value !== undefined && value !== null && value !== '')
+    .map(([name]) => name);
+}
+
+/** 「这次忽略了：xxx」——静默忽略会让模型以为答的是它问的那一问 */
+export function ignoredArgsText(action: string, names: readonly string[], lang: McpUiLanguage): string | undefined {
+  if (names.length === 0) return undefined;
+  return pick(lang, {
+    zh: `action=${action} 用不上这些参数，这次忽略了：${names.join('、')}。`,
+    en: `action=${action} does not use these parameters; ignored this time: ${names.join(', ')}.`,
+  });
+}
+
+/** 把「忽略了谁」作为 ignored 字段挂到返回对象上；没有可说的就原样返回 */
+export async function withIgnored(result: Promise<unknown>, note?: string): Promise<unknown> {
+  const value = await result;
+  if (!note || !value || typeof value !== 'object') return value;
+  return { ...(value as Record<string, unknown>), ignored: note };
+}

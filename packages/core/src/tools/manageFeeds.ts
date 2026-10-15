@@ -208,10 +208,10 @@ async function follow(args: Record<string, unknown>, deps: McpToolDeps, lang: Mc
     note: pick(lang, {
       zh: `已关注「${result.title}」，首次拉到 ${result.itemCount} 条历史文章。`
         + '**首次拉到的按已看处理、不算更新**——别接着说「订阅成功但没有更新」，'
-        + '想看这些内容就用 check_feeds 传 feed 列清单。',
+        + '想看这些内容就用 check_feeds（action=list）传 feed 列清单。',
       en: `Now following "${result.title}"; the first fetch pulled ${result.itemCount} past articles. `
         + '**Items from the first fetch are treated as seen and do not count as updates**, so don\'t follow up with '
-        + '"subscribed, but there are no updates". To see them, call check_feeds with feed to list them.',
+        + '"subscribed, but there are no updates". To see them, call check_feeds with action=list and feed to list them.',
     }),
   };
 }

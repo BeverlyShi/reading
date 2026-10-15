@@ -1,9 +1,9 @@
 /**
  * tools/checkFeeds.ts — check_feeds 的工具语义层：订阅里的**内容**。
  *
- * 四档一件，靠传哪个参数区分：不传参 = 按分类的更新概览、传 category/feed/period/query = 条目清单、
- * 传 item = 读这一篇、传 digest = 信息速递的素材（窗口内全部条目按分类分组，交给 write_feed_digest
- * 去写）。源本身的增删与内置目录归 manage_feeds，资料库的原文归 browse_topics。
+ * 四档一件，action 必传：overview = 按分类的更新概览、list（category/feed/period/query）= 条目清单、
+ * read（item）= 读这一篇、digest_material = 信息速递的素材（窗口内全部条目按分类分组，交给
+ * edit_page(action=create, kind=速递) 去写）。源本身的增删与内置目录归 manage_feeds，资料库的原文归 browse_topics。
  *
  * 「分类」是订阅侧的源分组（feed_folders），和研究主题是两回事；没归进分类的源一律算「未分类」，
  * 排在最后。分类名不唯一，同名的几个当成一个。
@@ -15,13 +15,15 @@
  * 纯函数，取数一律走 deps。
  */
 
-import { asString, boolArg, clip, isoTime } from './args.js';
+import {
+  asString, boolArg, clip, ignoredArgsText, isoTime, readActionArg, unusedArgs, withIgnored, type ReadAction,
+} from './args.js';
 import {
   DIGEST_WORDING,
   DIGEST_WRITING_RULES,
+  digestDateArg,
   digestOutline,
   loadDigestWindow,
-  localDate,
   parseDigestFile,
 } from './digest.js';
 import { formatArg } from './format.js';
@@ -373,9 +375,9 @@ async function overview(deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown
     ...(isoTime(lastFetched) ? { data_as_of: isoTime(lastFetched) } : {}),
     ...(staleNote ? { data_note: staleNote } : {}),
     note: pick(lang, {
-      zh: '要看某个分类更新了什么传 category，某个源传 feed，某段时间传 period。'
+      zh: '要看某个分类更新了什么用 action=list 传 category，某个源传 feed，某段时间传 period。'
         + '站点、拉取间隔、是否暂停这些管理信息在 manage_feeds。',
-      en: 'To see what a category has, pass category; for one feed, pass feed; for a time span, pass period. '
+      en: 'To see what a category has, use action=list with category; for one feed, pass feed; for a time span, pass period. '
         + 'Management details such as site, fetch interval and paused state are in manage_feeds.',
     }),
   };
@@ -450,9 +452,9 @@ async function listItems(
     ...(page.note ? { truncated: page.note } : {}),
     ...(staleNote ? { data_note: staleNote } : {}),
     note: pick(lang, {
-      zh: '列清单不改状态。要读某一篇的全文，把它的 item 短 ID 传回 check_feeds；'
+      zh: '列清单不改状态。要读某一篇的全文，把它的 item 短 ID 传回 check_feeds（action=read）；'
         + '要把它收进主题，把短 ID 交给 manage_topics 的 move。',
-      en: 'Listing does not change status. To read one in full, pass its item short ID back to check_feeds; '
+      en: 'Listing does not change status. To read one in full, pass its item short ID back to check_feeds (action=read); '
         + 'to save it into a topic, give the short ID to manage_topics move.',
     }),
   };
@@ -558,8 +560,6 @@ async function readItem(
 
 // ── 第 4 档：信息速递的素材 ─────────────────────────────────────────────────
 
-/** 第 4 档与其它参数互斥：传了的照实说一句忽略了 */
-const NON_DIGEST_ARGS = ['category', 'feed', 'period', 'query', 'status', 'item', 'offset', 'max_chars', 'mark_seen'];
 
 /** 一条条目的摘录：正文（没有就摘要）去 HTML，最多 1500 字 */
 function excerptOf(item: McpFeedItem): string {
@@ -572,13 +572,13 @@ function excerptOf(item: McpFeedItem): string {
  */
 async function digestMaterial(
   args: Record<string, unknown>,
+  ignored: readonly string[],
   deps: McpToolDeps,
   lang: McpUiLanguage,
   now: number = Date.now(),
 ): Promise<unknown> {
-  const ignored = NON_DIGEST_ARGS.filter(name => args[name] !== undefined && args[name] !== '');
+  const date = digestDateArg(args.date, now, lang);
   const staleNote = await pullDueFeeds(deps, lang);
-  const date = localDate(now);
   const [digests, feeds, folders, intro] = await Promise.all([
     deps.listDigests(),
     deps.listFeeds(),
@@ -626,8 +626,8 @@ async function digestMaterial(
   }
   if (items.length === 0) {
     say(
-      `这次窗口里没有新的条目：只写一句「${empty}」交给 write_feed_digest。`,
-      `There are no new items in this window: pass just the sentence "${empty}" to write_feed_digest. `,
+      `这次窗口里没有新的条目：只写一句「${empty}」，用 edit_page(action=create, kind=速递, body=…) 写入。`,
+      `There are no new items in this window: write just the sentence "${empty}" with edit_page(action=create, kind="速递", body=…). `,
     );
   } else if (kept.length < items.length) {
     say(
@@ -637,15 +637,16 @@ async function digestMaterial(
   }
   if (ignored.length > 0) {
     say(
-      `digest 档不看其它参数，这次忽略了：${ignored.join('、')}。`,
-      `digest mode ignores other parameters; ignored this time: ${ignored.join(', ')}. `,
+      `digest_material 不看其它参数，这次忽略了：${ignored.join('、')}。`,
+      `digest_material ignores other parameters; ignored this time: ${ignored.join(', ')}. `,
     );
   }
   say(
-    '照 rules 写好正文交给 write_feed_digest（不传 date 就是今天）。这一档不改任何条目的状态；'
-    + '要细看某一篇，用 check_feeds 的 item 并传 mark_seen: false。',
-    'Write the body following rules and pass it to write_feed_digest (omit date for today). This mode does not change '
-    + 'any item\'s status; to read one item in full, call check_feeds with item and mark_seen: false.',
+    '照 rules 写好正文，用 edit_page(action=create, kind=速递, body=…) 写入（不传 date 就是今天）。这一档不改任何条目的状态；'
+    + '要细看某一篇，用 check_feeds 的 action=read 传 item 并传 mark_seen: false。',
+    'Write the body following rules and save it with edit_page(action=create, kind="速递", body=…) (omit date for today). '
+    + 'This mode does not change any item\'s status; to read one item in full, call check_feeds with action=read, item '
+    + 'and mark_seen: false.',
   );
 
   return {
@@ -675,31 +676,79 @@ async function digestMaterial(
 
 // ── 入口 ────────────────────────────────────────────────────────────────────
 
+/** 四个 action 与各自要传什么（缺了 / 写错时整张列给模型） */
+const ACTIONS: readonly ReadAction[] = [
+  { action: 'overview', usage: { zh: '更新概览，不用别的参数', en: 'update overview, no other parameters' } },
+  {
+    action: 'list',
+    usage: {
+      zh: '条目清单，category / feed / period / query / status 至少传一个',
+      en: 'item list; pass at least one of category / feed / period / query / status',
+    },
+  },
+  {
+    action: 'read',
+    usage: {
+      zh: '读一篇，必传 item，offset / max_chars / mark_seen 可选',
+      en: 'read one item; item required, offset / max_chars / mark_seen optional',
+    },
+  },
+  {
+    action: 'digest_material',
+    usage: { zh: '信息速递的素材，date 可选', en: 'material for the briefing; date optional' },
+  },
+];
+
+/** 每个 action 认哪些参数，其余传了就忽略并注明（camelCase 是模型偶尔抄错的写法，照收） */
+const ACTION_ARGS: Record<string, readonly string[]> = {
+  overview: [],
+  list: ['category', 'feed', 'period', 'query', 'status'],
+  read: ['item', 'offset', 'max_chars', 'maxChars', 'mark_seen', 'markSeen'],
+  digest_material: ['date'],
+};
+
 /**
- * 订阅内容的四档：更新概览 → 条目清单 → 读一篇，外加速递素材。传了 digest 就是第 4 档（与其它参数
- * 互斥，其它的忽略并注明）；传了 item 是第 3 档（读一篇是更具体的意图）；其余参数任传其一走第 2 档，
- * 什么都不传是第 1 档。
+ * 订阅内容的四档：更新概览 → 条目清单 → 读一篇，外加速递素材，action 必传、不猜。
+ * 这个 action 用不上的参数传了就忽略，并在返回里注明忽略了谁。
  */
 export async function checkFeeds(
   args: Record<string, unknown>,
   deps: McpToolDeps,
 ): Promise<unknown> {
   const lang = await deps.uiLanguage();
-  if (boolArg(args.digest)) return digestMaterial(args, deps, lang);
+  const action = readActionArg('check_feeds', args, ACTIONS, lang);
+  const ignored = unusedArgs(args, ACTION_ARGS[action]);
+  if (action === 'digest_material') return digestMaterial(args, ignored, deps, lang);
+  const note = ignoredArgsText(action, ignored, lang);
 
-  const item = asString(args.item).trim();
-  if (item) return readItem(item, args, deps, lang);
+  if (action === 'read') {
+    const item = asString(args.item).trim();
+    if (!item) {
+      throw new McpToolError(pick(lang, {
+        zh: 'action=read 要传 item：条目短 ID，原样抄自 list 或 digest_material 的清单。',
+        en: 'action=read needs item: the item short ID, copied exactly from the list or digest_material results.',
+      }));
+    }
+    return withIgnored(readItem(item, args, deps, lang), note);
+  }
 
-  const input = {
-    category: asString(args.category).trim(),
-    feed: asString(args.feed).trim(),
-    period: asString(args.period).trim(),
-    query: asString(args.query).trim(),
-  };
-  if (input.category || input.feed || input.period || input.query) return listItems(args, deps, input, lang);
+  if (action === 'list') {
+    const input = {
+      category: asString(args.category).trim(),
+      feed: asString(args.feed).trim(),
+      period: asString(args.period).trim(),
+      query: asString(args.query).trim(),
+    };
+    if (!input.category && !input.feed && !input.period && !input.query && !asString(args.status).trim()) {
+      throw new McpToolError(pick(lang, {
+        zh: 'action=list 至少要传 category / feed / period / query / status 其中一个。'
+          + '只想看各分类、各源有多少未看，用 action=overview。',
+        en: 'action=list needs at least one of category / feed / period / query / status. '
+          + 'To see how many unseen items each category and feed has, use action=overview.',
+      }));
+    }
+    return withIgnored(listItems(args, deps, input, lang), note);
+  }
 
-  // 只传了 status 也算第 2 档：「有哪些已收录的」问的是条目，不是概览
-  if (asString(args.status).trim()) return listItems(args, deps, input, lang);
-
-  return overview(deps, lang);
+  return withIgnored(overview(deps, lang), note);
 }

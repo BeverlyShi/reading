@@ -24,7 +24,7 @@ export {
 } from './checkFeeds.js';
 export { writeFeedDigest } from './writeFeedDigest.js';
 export {
-  DIGEST_DIR, digestRel, isDigestDate, localDate, parseDigestFile, serializeDigest,
+  DIGEST_DIR, digestRel, isDigestDate, digestDateArg, localDate, parseDigestFile, serializeDigest,
   previousDigest, resolveDigestWindow, windowItems, loadDigestWindow, digestOutline, parentTopicsOf,
   DIGEST_WRITING_RULES, DIGEST_WORDING, type DigestWindow, type DigestWording,
 } from './digest.js';
@@ -32,7 +32,7 @@ export { checkDigest, feedRefsOf, digestVisibleLength, type DigestCheckContext }
 export { manageFeeds } from './manageFeeds.js';
 export { manageTopics } from './manageTopics.js';
 export {
-  editPage, splitPage, wikiLinks, blockIdsOf, hasFrontmatterBlock, countOccurrences,
+  editPage, isDigestKind, splitPage, wikiLinks, blockIdsOf, hasFrontmatterBlock, countOccurrences,
 } from './editPage.js';
 export {
   getRelationMap, describeRelation, hopsArg, RELATION_MAP_APP_REQUIRED, RELATION_MAP_APP_REQUIRED_TEXT,

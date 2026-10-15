@@ -7,6 +7,9 @@
  *
  * 能写四种：主题总结 / 总结页 / 概念页 / 实体页。**摘录只读**（阅读器生成、每段带块 id 与位置角标，
  * 改坏了跨页引用就断），**主题文件没有正文**（状态与改名走 manage_topics）。
+ * 第五种是**速递**（工具面 V3 起由原 write_feed_digest 并入）：只支持 create，整篇交给 writeFeedDigest
+ * 校验落盘（digests/ 是不进索引的独立分区）；对速递调别的动作一律拒绝。速递这一档两个宿主都能跑
+ * （无头侧直写文件，见 packages/mcp 的 dispatch），其余动作只在 app 侧跑。
  *
  * **校验全在这里**（纯函数、可单测），拒绝就不落盘：正文里不许有 `---` 页头块、`[[链接]]` 必须
  * 指向存在的页、行尾块 id 一个都不能少、精确替换必须唯一命中、标题全库唯一。app 那侧只负责落盘
@@ -42,6 +45,7 @@ import { pick } from './lang.js';
 import { checkModuleSource, formatModuleIssues } from './moduleCheck.js';
 import { collapseModules, expandModules, moduleId, moduleListText, placeholderIds, type FoldedModule } from './moduleFold.js';
 import { pickNamed, stripCode, unmatchedText, wikiLinks, wikiPageFacts, type PickSpec } from './pickNamed.js';
+import { writeFeedDigest } from './writeFeedDigest.js';
 import {
   McpToolError,
   type McpBook,
@@ -272,10 +276,10 @@ function checkBlockIds(before: string, after: string, lang: McpUiLanguage): void
 /** 新建模块的格式提示：报错时附上，照着改就能过 */
 const MODULE_FORMAT_HINT = {
   zh: '模块代码块的写法：开围栏一行是 ```reading-module + 一个空格 + 单行 JSON 对象（version / title / format / layout / width，'
-    + '里面不能有反引号），下面是源码原样，最后一行是不短于开围栏的反引号。完整写法与范例见 browse_topics(module="guide")。',
+    + '里面不能有反引号），下面是源码原样，最后一行是不短于开围栏的反引号。完整写法与范例见 browse_topics(action="module_guide")。',
   en: 'A module code block: the opening line is ```reading-module + one space + a single-line JSON object (version / title / format / layout / width, '
     + 'no backticks inside), then the source code as-is, and a closing line of at least as many backticks as the opening fence. '
-    + 'See browse_topics(module="guide") for the full rules and examples.',
+    + 'See browse_topics(action="module_guide") for the full rules and examples.',
 };
 
 /** 模块在报错里的叫法：「标题」，没标题就不带 */
@@ -335,10 +339,10 @@ function editableTextWarning(attrs: ModuleFenceAttrs, label: string, lang: McpUi
   return pick(lang, {
     zh: `模块${label}没有用 EditableText，用户在页面上点「改文字」改不了任何字。除非用户明确说不需要，`
       + '请用 edit_module 把给读者看的文字（标题、正文、日期、标签、展开后的说明等）都包上 EditableText，'
-      + '写法见 browse_topics(module="guide")。',
+      + '写法见 browse_topics(action="module_guide")。',
     en: `Module${label ? ` ${label}` : ''} doesn't use EditableText, so the user can't edit any of its text on the page. Unless the user explicitly doesn't want that, `
       + 'use edit_module to wrap the reader-facing text (titles, body, dates, labels, expandable details, etc.) in EditableText; '
-      + 'see browse_topics(module="guide").',
+      + 'see browse_topics(action="module_guide").',
   });
 }
 
@@ -524,8 +528,23 @@ function writableKind(raw: string, lang: McpUiLanguage): WritableType {
     }));
   }
   throw new McpToolError(pick(lang, {
-    zh: `kind「${raw}」认不出来，可写的是：${writableLabels('zh').join(' / ')}。`,
-    en: `Unrecognized kind "${raw}". Writable kinds: ${writableLabels('en').join(' / ')}.`,
+    zh: `kind「${raw}」认不出来，可写的是：${writableLabels('zh').join(' / ')} / 速递。`,
+    en: `Unrecognized kind "${raw}". Writable kinds: ${writableLabels('en').join(' / ')} / "速递" (briefing).`,
+  }));
+}
+
+/** kind 是不是速递：对外传中文值「速递」，英文说法与旧工具名里的 digest 也认 */
+export function isDigestKind(raw: unknown): boolean {
+  return /速递|digest|briefing/i.test(asString(raw));
+}
+
+/** 速递只支持整篇 create：别的动作、或者 page 指着 digests/ 下的文件，一律这句 */
+function digestCreateOnly(lang: McpUiLanguage): McpToolError {
+  return new McpToolError(pick(lang, {
+    zh: '速递整篇生成、整篇校验，改好后再 create 一次（action="create"、kind="速递"、body 传整篇）；'
+      + '用户改过的那天不覆盖。',
+    en: 'A briefing is generated and checked as a whole: fix it and create it again (action="create", kind="速递", '
+      + 'body = the whole briefing); a day the user has edited is never overwritten.',
   }));
 }
 
@@ -843,16 +862,16 @@ async function edit(args: Record<string, unknown>, deps: McpToolDeps, lang: McpU
     throw new McpToolError(
       count === 0
         ? pick(lang, {
-          zh: `old_text 在「${page.title}」里一次都没命中。多半是凭印象写的：先用 browse_topics(page="${page.title}") `
+          zh: `old_text 在「${page.title}」里一次都没命中。多半是凭印象写的：先用 browse_topics(action="read_page", page="${page.title}") `
             + '把这一页读一遍，原样抄一段正文（含标点与换行）再试。',
-          en: `old_text was not found in "${page.title}". It was probably written from memory: read the page first with browse_topics(page="${page.title}"), `
+          en: `old_text was not found in "${page.title}". It was probably written from memory: read the page first with browse_topics(action="read_page", page="${page.title}"), `
             + 'then copy a passage verbatim (including punctuation and line breaks) and try again.',
         })
         : pick(lang, {
           zh: `old_text 在「${page.title}」里命中了 ${count} 次，精确替换要求唯一命中。`
-            + `先用 browse_topics(page="${page.title}") 读全文，把前后文一起抄进 old_text 让它唯一。`,
+            + `先用 browse_topics(action="read_page", page="${page.title}") 读全文，把前后文一起抄进 old_text 让它唯一。`,
           en: `old_text matches ${count} times in "${page.title}"; an exact replacement needs exactly one match. `
-            + `Read the full page with browse_topics(page="${page.title}") and include surrounding text in old_text to make it unique.`,
+            + `Read the full page with browse_topics(action="read_page", page="${page.title}") and include surrounding text in old_text to make it unique.`,
         }),
     );
   }
@@ -1082,8 +1101,8 @@ async function editModule(args: Record<string, unknown>, deps: McpToolDeps, lang
       zh: `「${page.title}」里没有模块「${rawId}」。`,
       en: `"${page.title}" has no module "${rawId}". `,
     }) + moduleListText(folded, lang) + pick(lang, {
-      zh: 'module 填占位里的 id（如 m1），先用 browse_topics(page) 读一遍这一页。',
-      en: 'Pass the id from the placeholder (e.g. m1) as module; read the page with browse_topics(page) first.',
+      zh: 'module 填占位里的 id（如 m1），先用 browse_topics(action="read_page", page) 读一遍这一页。',
+      en: 'Pass the id from the placeholder (e.g. m1) as module; read the page with browse_topics(action="read_page", page) first.',
     }));
   }
   const attrs = parseIndentedModuleFence(fence.raw)?.attrs;
@@ -1177,6 +1196,13 @@ export async function editPage(
 ): Promise<unknown> {
   const action = asString(args.action).trim().toLowerCase();
   const lang = await deps.uiLanguage();
+  if (ACTIONS.includes(action)) {
+    if (isDigestKind(args.kind)) {
+      if (action !== 'create') throw digestCreateOnly(lang);
+      return writeFeedDigest({ markdown: args.body, date: args.date }, deps);
+    }
+    if (action !== 'create' && /^[./]*digests\//i.test(asString(args.page).trim())) throw digestCreateOnly(lang);
+  }
   switch (action) {
     case 'create': return create(args, deps, lang);
     case 'edit': return edit(args, deps, lang);
