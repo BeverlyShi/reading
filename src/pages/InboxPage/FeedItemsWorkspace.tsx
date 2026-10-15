@@ -4,11 +4,12 @@
  * 复用主题页的标签状态机（usePageTabs / TabStrip / useTabDrag），持久化键固定 `pageTabs:feedItems`，
  * 全部条目与各分类共用这一组标签（分类只是订阅源筛选）。标签两种，靠 rel 区分：
  *   · 宿主标签 rel = `items`：标签条里不画出来（hideMain），内容是条目列表（调用方的 list）——没开标签、
- *     或标签全关掉时就落在它上面，这时连标签条都不画，列表直接接在页头下面。列表只在它是当前标签时挂着，回来时条数与滚动位置由 FeedStreamList 自己恢复。
+ *     或标签全关掉时就落在它上面。停在列表上时整个工作区退回列表原样（2026-10-15 用户要求）：不画页头和标签条，
+ *     面包屑与刷新由列表自己画在 800px 那一栏里；开着的标签都留着，点进一条才出页头 + 标签条。列表只在它是当前标签时挂着，回来时条数与滚动位置由 FeedStreamList 自己恢复。
  *   · 原文标签 rel = `feed:<条目 id>`：列表里点一条就开一个（已开就切过去），标题是条目标题，内容是嵌入式的
  *     FeedItemReaderPane（打开即已看）；可关、可拖到内容区左右缘分屏。分屏后在列表那一栏点一条，落到另一栏
  *     （另一栏当前是原文就原地换篇）。
- * 页头（这里画）：面包屑「订阅 / 列表名」，在读原文时列表名可点、点了回列表（标签都留着）；右侧 ‹ › 在当前原文标签里
+ * 读原文时的页头（这里画，整宽）：面包屑「订阅 / 列表名」，列表名可点、点了回列表（标签都留着）；右侧 ‹ › 在当前原文标签里
  * 原地换成列表里的上一条 / 下一条（不另开标签，顺序与筛选同列表，见 feedTable.readingRange），再接调用方给的动作。
  * 侧栏点「全部条目」或分类（showFeedList）也回列表。条目被删掉（置 ignored 或随源取消订阅没了）的标签自动关掉。
  * 窄屏（<1024）不启用标签：只有列表，点一条走整页的条目阅读。
@@ -67,9 +68,9 @@ export function FeedItemsWorkspace({
   listLabel: string;
   /** 列表里条目的先后（不看状态筛选）：‹ › 按它找上一条 / 下一条 */
   order: string[];
-  /** 页头右侧接在 ‹ › 后面的动作（刷新） */
+  /** 读原文时页头右侧接在 ‹ › 后面的动作（刷新） */
   actions?: ReactNode;
-  /** 条目列表；点一条调 openItem */
+  /** 条目列表（自带面包屑那一行）；点一条调 openItem */
   list: (openItem: (itemId: string) => void) => ReactNode;
   /** 窄屏没有标签：整页读这一条 */
   onOpenItemPage: (itemId: string) => void;
@@ -150,8 +151,6 @@ export function FeedItemsWorkspace({
     ? state.panes.find(pane => pane.tabs.find(tab => tab.id === pane.activeId)?.rel === focusRel)
     : undefined;
   const focusing = !!focusPane;
-  // 一个标签都没开（只有藏起来的宿主标签）就不画标签条：空着的灰条只占地方
-  const hasTabs = state.panes.some(pane => pane.tabs.some(tab => !tab.main));
   useEffect(() => {
     if (focusRel && !focusing) setFocusRel(null);
   }, [focusRel, focusing]);
@@ -172,16 +171,25 @@ export function FeedItemsWorkspace({
   /** ‹ › 与 j / k：在这个原文标签里原地换篇（那一条已在别的标签开着就切过去） */
   const stepTo = (tabId: string, itemId: string) => dispatch({ type: 'navigate', tabId, rel: feedTabRel(itemId) });
 
+  // 列表态（没在读原文，或窄屏）：不画页头与标签条，列表原样铺开、面包屑在列表那一栏里（同改版前）；开着的标签留着，再点那一条就回去
+  if (!reading) {
+    return (
+      <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
+        {list(openItem)}
+      </div>
+    );
+  }
+
   const header = (
     <>
       <div data-tauri-drag-region="deep" className="h-1.5 shrink-0" />
       <div data-tauri-drag-region="deep" className="flex min-h-9 shrink-0 items-center gap-2 px-6 pb-2">
         <Breadcrumb
           className="flex-1"
-          items={focusing && reading
+          items={focusing
             ? [{ label: t('nav.feeds'), onClick: exitFocus }, { label: listLabel, onClick: () => { exitFocus(); showList(); } }, { label: titleOf(reading.itemId) }]
             : [{ label: t('nav.feeds') }, { label: listLabel }]}
-          onCurrentClick={!focusing && reading ? showList : undefined}
+          onCurrentClick={focusing ? undefined : showList}
           suffix={focusing ? (
             <>
               <button
@@ -198,31 +206,21 @@ export function FeedItemsWorkspace({
             </>
           ) : undefined}
         />
-        {reading && (
-          <div className="flex shrink-0 items-center gap-1">
-            <Button variant="outline" size="icon-sm" title={t('reader.prev')} aria-label={t('reader.prev')}
-              disabled={!prevId} onClick={() => { if (prevId) stepTo(reading.tab.id, prevId); }}>
-              <ChevronLeft />
-            </Button>
-            <Button variant="outline" size="icon-sm" title={t('reader.next')} aria-label={t('reader.next')}
-              disabled={!nextId} onClick={() => { if (nextId) stepTo(reading.tab.id, nextId); }}>
-              <ChevronRight />
-            </Button>
-          </div>
-        )}
+        <div className="flex shrink-0 items-center gap-1">
+          <Button variant="outline" size="icon-sm" title={t('reader.prev')} aria-label={t('reader.prev')}
+            disabled={!prevId} onClick={() => { if (prevId) stepTo(reading.tab.id, prevId); }}>
+            <ChevronLeft />
+          </Button>
+          <Button variant="outline" size="icon-sm" title={t('reader.next')} aria-label={t('reader.next')}
+            disabled={!nextId} onClick={() => { if (nextId) stepTo(reading.tab.id, nextId); }}>
+            <ChevronRight />
+          </Button>
+        </div>
         {actions}
       </div>
     </>
   );
 
-  if (!enabled) {
-    return (
-      <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
-        {header}
-        {list(openItem)}
-      </div>
-    );
-  }
 
   return (
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
@@ -251,7 +249,7 @@ export function FeedItemsWorkspace({
             )}
             onMouseDownCapture={() => dispatch({ type: 'focusPane', pane: pane.id })}
           >
-            {!focusing && hasTabs && <TabStrip
+            {!focusing && <TabStrip
               pane={pane}
               index={index}
               mainTitle={listLabel}

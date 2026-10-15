@@ -60,12 +60,12 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe('FeedItemsWorkspace', () => {
-  it('没开标签是列表、标签条不画；点一条开原文标签（标题是条目标题），同一条只开一个；点面包屑的列表名回列表，标签留着', () => {
+  it('停在列表上就是列表原样（没有页头与标签条）；点一条开原文标签、才出标签条，同一条只开一个；点面包屑列表名回列表，标签留着', () => {
     setWide(true);
     renderWorkspace();
     expect(screen.queryByRole('tablist', { name: '页面标签' })).toBeNull();
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
     expect(screen.getByTestId('list')).toBeInTheDocument();
-    expect(within(screen.getByRole('heading', { level: 1 })).queryByRole('button')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: '开 a' }));
     expect(tabs()).toHaveLength(1);
@@ -74,13 +74,20 @@ describe('FeedItemsWorkspace', () => {
     expect(screen.getByTestId('item')).toHaveTextContent('原文 a');
     expect(screen.queryByTestId('list')).toBeNull();
 
-    // 面包屑只到列表这一层，标题不进面包屑；列表名可点
-    const crumb = within(screen.getByRole('heading', { level: 1 })).getByRole('button', { name: 'AI科技' });
-    fireEvent.click(crumb);
+    // 面包屑只到列表这一层，标题不进面包屑；列表名可点，回列表后标签条又藏起来
+    fireEvent.click(within(screen.getByRole('heading', { level: 1 })).getByRole('button', { name: 'AI科技' }));
     expect(screen.getByTestId('list')).toBeInTheDocument();
-    expect(tabs()).toHaveLength(1);
+    expect(screen.queryByRole('tablist', { name: '页面标签' })).toBeNull();
 
+    // 标签还在：再点 a 只是切回去，点 b 开第二个
     fireEvent.click(screen.getByRole('button', { name: '开 a' }));
+    expect(tabs()).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'AI科技' }));
+    fireEvent.click(screen.getByRole('button', { name: '开 b' }));
+    expect(tabs()).toHaveLength(2);
+
+    // 关掉一个落到另一个原文；全关掉回列表
+    fireEvent.click(screen.getByRole('button', { name: '删掉' }));
     expect(tabs()).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: '删掉' }));
     expect(screen.queryByRole('tablist', { name: '页面标签' })).toBeNull();
