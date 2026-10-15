@@ -37,7 +37,8 @@
  *
  * 右栏元信息跟着「聚焦栏当前标签」走；地图始终以主页面为 home，小窗与大窗共享同一探索状态。
  *
- * 窄屏（<1024px）不启用标签页：退回今天的上下堆叠版面，节点点击照旧整页跳转。
+ * 窄屏（<1024px）不启用标签页：退回今天的上下堆叠版面，节点点击照旧整页跳转。主题工作区例外，
+ * 不分宽窄都开标签（usePageTabs 的 anyWidth）——窄屏点文档整页跳会落到旧版输出编辑页。
  *
  * 输出页也走这只外壳（header 给 null——标题与保存状态在它自己的顶栏里），
  * 正文位置换成输出编辑器；右栏使用同一地图，输出页额外提供引用上下文。
@@ -222,7 +223,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   const { t } = useTranslation('page');
   // 恢复存下来的标签时拿它筛：删掉/改名的页面不该被恢复出来；原文标签的哨兵 rel 照认
   const pageExists = useCallback((rel: string) => bookIdOfTabRel(rel) !== null || index.byRel.has(rel), [index]);
-  const tabs = usePageTabs(page.rel, { storageKey: topicTabsStorageKey(page.rel), pageExists });
+  const tabs = usePageTabs(page.rel, { storageKey: topicTabsStorageKey(page.rel), pageExists, anyWidth: !!left });
   const { state, dispatch } = tabs;
   const stateRef = useRef(state);
   stateRef.current = state;
