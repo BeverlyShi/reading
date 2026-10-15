@@ -447,17 +447,18 @@ describe('订阅页 · 其他', () => {
     expect(store().scope).toEqual({ kind: 'folder', folderId: 'x' });
   });
 
-  it('发现页容器与订阅表格页同宽（1120px），外层给浮条定位', () => {
+  it('发现页整宽贴左（不限宽不居中，左边距 24），外层给浮条定位', () => {
     render(<InboxPage view="manager" {...handlers} />);
-    expect(screen.getByText('发现').parentElement).toHaveClass('max-w-[1120px]');
-    expect(screen.getByText('发现').parentElement!.parentElement).toHaveClass('relative');
+    expect(screen.getByText('发现').parentElement).not.toHaveClass('mx-auto');
+    expect(screen.getByText('发现').parentElement!.className).not.toMatch(/max-w-/);
+    expect(screen.getByText('发现').parentElement!.parentElement).toHaveClass('relative', 'px-6');
   });
 });
 
 describe('条目 · 页头与视图', () => {
   beforeEach(() => { useInboxStore.setState({ feedView: 'stream' }); });
 
-  it('面包屑「订阅 / 全部条目」+ 仅图标的刷新，页头没有视图切换；条目 800px 宽、管理源 1120px；工具条没有分类筛选和添加订阅源；不报任何计数', () => {
+  it('面包屑「订阅 / 全部条目」+ 仅图标的刷新，页头没有视图切换；条目贴左最宽 776、管理源整宽贴左；工具条没有分类筛选和添加订阅源；不报任何计数', () => {
     renderPage();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('全部条目');
     const refresh = screen.getByRole('button', { name: '刷新' });
@@ -467,7 +468,10 @@ describe('条目 · 页头与视图', () => {
     expect(state.refreshNow).toHaveBeenCalled();
 
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
-    expect(document.querySelector('.max-w-\\[800px\\]')).toContainElement(refresh);
+    const streamBox = document.querySelector('.max-w-\\[776px\\]');
+    expect(streamBox).toContainElement(refresh);
+    expect(streamBox).toHaveClass('px-6');
+    expect(streamBox).not.toHaveClass('mx-auto');
 
     expect(screen.getByRole('textbox', { name: '搜索' })).toHaveAttribute('placeholder', '搜索标题、摘要或订阅源…');
     expect(screen.queryByRole('button', { name: /^分类/ })).not.toBeInTheDocument();
@@ -478,7 +482,10 @@ describe('条目 · 页头与视图', () => {
     setStore({ feedView: 'manage' });
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('管理源');
     expect(screen.getByRole('table', { name: '订阅源' })).toBeInTheDocument();
-    expect(document.querySelector('.max-w-\\[1120px\\]')).toContainElement(screen.getByRole('button', { name: '刷新' }));
+    const manageBox = screen.getByRole('button', { name: '刷新' }).closest('.px-6');
+    expect(manageBox).toContainElement(screen.getByRole('table', { name: '订阅源' }));
+    expect(manageBox).not.toHaveClass('mx-auto');
+    expect(manageBox!.className).not.toMatch(/max-w-/);
   });
 
   it('换视图清掉勾选', () => {
