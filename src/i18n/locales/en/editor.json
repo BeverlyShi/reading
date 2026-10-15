@@ -182,9 +182,10 @@
     "readBook": "Read the book",
     "pageMissing": "This page doesn't exist yet",
     "sourceBlockDeleted": "Source paragraph was deleted",
-    "readSource": "Read “{{title}}”",
     "openSource": "Open source",
-    "removeCitation": "Remove citation"
+    "removeCitation": "Remove citation",
+    "hintPage": "{{type}} · {{title}}",
+    "hintSource": "Source · {{title}}"
   },
   "readingView": {
     "relatedConcepts": "Related concepts",

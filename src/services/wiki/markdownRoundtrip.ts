@@ -892,8 +892,13 @@ export const wikiMarkdownExtensions = [
     trailingNode: false,
     // 缩进宽度由 WikiListItem 自己按标记宽度算，这里只管代码块等其余场合
     listItem: false,
-    // wiki 里链接靠 `[[]]` 与普通 markdown 链接，不需要自动识别裸 URL
-    link: { openOnClick: false, autolink: false },
+    // wiki 里链接靠 `[[]]` 与普通 markdown 链接，不需要自动识别裸 URL。
+    // 点击与悬停由 ExternalLinkHint 在正文栏上代理（系统浏览器打开 + 显示网址）；颜色与站内链接同一个链接蓝
+    link: {
+      openOnClick: false,
+      autolink: false,
+      HTMLAttributes: { target: '_blank', rel: 'noopener noreferrer nofollow', class: 'text-link no-underline hover:underline cursor-pointer' },
+    },
   }),
   WikiListItem,
   TaskList,

@@ -315,7 +315,11 @@ describe('WikiReadingView', () => {
     // 只读正文也由编辑器出（复制才带得出出处），链接是 NodeView 画的可点 span，不再是 <a>
     const { onOpenPage, container } = open('questions/利率如何影响估值.md');
     const body = within(container.querySelector('.tiptap') as HTMLElement);
-    fireEvent.click(await body.findByTitle('concepts/折现率.md'));
+    // 链接是链接蓝；悬停提示是「类型 · 页名」的小黑条，不再挂写文件路径的原生 title
+    const link = await body.findByText('折现率');
+    expect(link).toHaveClass('text-link');
+    expect(link).not.toHaveAttribute('title');
+    fireEvent.click(link);
     // 链接点击顺带传 ⌘/Ctrl 状态（后台开标签），普通点击是 background:false
     expect(onOpenPage).toHaveBeenCalledWith('concepts/折现率.md', { background: false });
     expect(body.getByText('压根没有的页').title).toBe('这个页面还不存在');

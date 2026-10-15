@@ -182,9 +182,10 @@
     "readBook": "阅读原书",
     "pageMissing": "这个页面还不存在",
     "sourceBlockDeleted": "来源段落已删除",
-    "readSource": "阅读《{{title}}》原文",
     "openSource": "打开来源",
-    "removeCitation": "去掉出处"
+    "removeCitation": "去掉出处",
+    "hintPage": "{{type}} · {{title}}",
+    "hintSource": "原文 · {{title}}"
   },
   "readingView": {
     "relatedConcepts": "相关概念",

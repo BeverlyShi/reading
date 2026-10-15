@@ -15,6 +15,7 @@
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-link: var(--link);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
@@ -61,6 +62,8 @@
   /* 2026-10-13 按钮与强调色全部改回近黑（与 sidebar-primary 同值），app 里不再有钴蓝 */
   --primary: oklch(0.205 0 0);
   --primary-foreground: oklch(0.985 0 0);
+  /* 2026-10-15 正文里能点走的东西（页面链接、书链接、网址、出处角标）单独一个蓝，与近黑正文分开；按钮与强调仍是近黑 primary */
+  --link: #3457D5;
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
   --muted: oklch(0.97 0 0);

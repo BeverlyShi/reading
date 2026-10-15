@@ -113,7 +113,7 @@ export function FeedCitationView(props: NodeViewProps) {
             'mx-px align-super text-[10px] tabular-nums rounded-sm px-1',
             gone
               ? 'cursor-default bg-muted text-muted-foreground/60'
-              : 'cursor-pointer bg-primary/10 text-primary hover:outline-2 hover:outline hover:outline-primary/25 hover:outline-offset-1',
+              : 'cursor-pointer bg-link/10 text-link hover:outline-2 hover:outline hover:outline-link/25 hover:outline-offset-1',
           )}
         >
           {seq}
