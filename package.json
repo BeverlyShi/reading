@@ -15,6 +15,7 @@
     "prepare": "git config core.hooksPath .githooks || true",
     "gen:mcp-defs": "node --import tsx/esm scripts/gen-mcp-defs.mjs",
     "feeds:verify": "node scripts/verify-feed-directory.mjs",
+    "eval": "node packages/mcp/bin/reading-eval.js",
     "tsc": "tsc --noEmit && pnpm --filter @reading/core exec tsc --noEmit && pnpm --filter @reading/mcp exec tsc --noEmit"
   },
   "dependencies": {

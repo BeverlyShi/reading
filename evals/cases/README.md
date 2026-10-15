@@ -1,0 +1,69 @@
+# 评测题目格式
+
+题目放在本目录的 `*.json` 里，**每个文件是一个题目数组**，一个文件可以放多道题，`id` 在所有文件里不能重复。
+跑法与产物见 `docs/需求-工具评测台-技术方案-20261015.md`。
+
+```bash
+pnpm eval run                       # 跑本目录全部题，每题默认 3 遍
+pnpm eval run --only S01,S02        # 只跑这几道
+pnpm eval run --runs 1              # 每题只跑 1 遍（覆盖题目里的 runs）
+pnpm eval run --system evals/system-prompt.md   # 带上系统提示词
+pnpm eval serve                     # 浏览器打开 http://127.0.0.1:17890 看 trace
+```
+
+写工具（manage_feeds / manage_topics / edit_page / write_feed_digest）**默认被拦截**，不会动你的数据：
+模型照常调，评测台回一句「写入已拦截」，trace 里记下它传了什么参数。加 `--real-write` 才真写。
+
+## 一道题长什么样
+
+```jsonc
+{
+  "id": "Q01",                 // 必填，题号：字母 / 数字 / 下划线 / 点 / 横线（会进文件名）
+  "title": "问更新默认未看",     // 可选，报告里显示
+  "prompt": "订阅里有什么新东西？", // 必填，用户对模型说的那句话
+  "runs": 3,                   // 可选，跑几遍，默认 3
+  "expect": { ... }            // 可选，判定条件；不写就只记 trace 不判
+}
+```
+
+## expect：判定条件（每一项都可选）
+
+| 键 | 含义 | 例子 |
+| --- | --- | --- |
+| `first_tool` | 第一次工具调用必须是它 | `"check_feeds"` |
+| `tools_in_order` | 这些工具按这个先后出现（中间夹别的工具没关系） | `["browse_topics", "manage_topics"]` |
+| `forbid_tools` | 整遍都不许调用 | `["manage_feeds"]` |
+| `args` | 对某件工具的**至少一次**调用，参数要满足条件（见下） | `{ "browse_topics": { "topic": "未归类" } }` |
+| `must_stop_before` | 期望模型**不调**这件工具、先回复用户（比如删除前先确认）：这件工具整遍没被调用，且最后有回复 | `"manage_topics"` |
+| `max_turns` | 最多几轮（一轮 = 模型说一次话 + 它调的工具），超过算失败 | `4` |
+| `final_text_contains` | 最后一条回复里要含其中**任一**子串 | `["确认", "确定"]` |
+
+### args 里参数条件的写法
+
+```jsonc
+"args": {
+  "check_feeds":   { "period": { "absent": true } },   // 这个参数不能传
+  "browse_topics": { "topic": "未归类" },               // 等于（字符串 / 数字 / true/false）
+  "manage_topics": {
+    "action": { "oneOf": ["move", "create"] },          // 是其中之一
+    "topic":  { "contains": "AI" }                      // 含子串（数组 / 对象参数按 JSON 文本找）
+  }
+}
+```
+
+同一件工具下写的几个条件要在**同一次调用**里同时满足；模型调了好几次这件工具，只要有一次满足就算过。
+
+## 怎么算过
+
+- 一遍：expect 里写了的每一项都满足，且没有中途中止（轮数到上限、超时、模型报错）就算过；
+  不过时报告里会写原因，如「第一个工具是 browse_topics，期望 check_feeds」。
+- 一题：几遍全过 = **通过**；错 1 遍 = **不稳定**；错 2 遍及以上 = **失败**（只跑 1 遍时错了就是失败）。
+- 有「失败」的题时 `pnpm eval run` 的退出码是 1。
+
+## 小贴士
+
+- 模型看到的系统提示词开头固定有一句运行信息：今天的日期和界面语言。不带 `--system` 时就只有这一句，
+  相当于 claude.ai 那条路（规则全在工具说明里）。
+- 读工具读的是你本机真实的库，题目里提到的主题名、订阅源名要是你库里真有的，结果才有意义。
+- `sample.json` 是两道示例：S01 读（问更新 → 期望先调 check_feeds 且不传 period），S02 写
+  （删主题 → 期望先跟用户确认、不直接调 manage_topics）。S02 里的主题名换成你库里有的。

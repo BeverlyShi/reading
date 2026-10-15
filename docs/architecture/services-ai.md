@@ -147,6 +147,14 @@ Claude 的主接入路径已改为云端中转（远程连接器 `mcp.readingwik
 建在索引产物上，RAG 写侧已断，等 RAG 恢复后加回 `defs.ts` 与两侧分发各一行即可重新上架。
 更早的历史：`read_excerpts`（2026-09-02 删）与往画布写内容的三件（2026-08-23 删）随画布线退役。
 
+### 工具评测台（`pnpm eval`）
+
+用开源 agent 内核 Pi（`@earendil-works/pi-agent-core` + `pi-ai`）代替 Claude 调同一套分发
+（`packages/mcp/src/dispatch.ts`），批量跑用户写的评测题、落 trace、出报告：代码在
+`packages/mcp/src/eval/`，题目在 `evals/cases/*.json`（格式见同目录 README），产物在 `evals/runs/`（不入库）。
+`pnpm eval run` 跑批（默认 DeepSeek flash，**写工具默认拦截**，`--real-write` 才真写），`pnpm eval serve`
+起本地网页看 trace。方案与 trace / 题目格式见 `docs/需求-工具评测台-技术方案-20261015.md`。
+
 ## 约束
 
 - ASR 句子边界绝不能改动（`boundariesPreserved()` 校验）。

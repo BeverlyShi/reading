@@ -1,0 +1,157 @@
+/**
+ * run.ts — 跑批编排：每题每遍全新会话、串行跑，落 trace / summary.json / report.md。
+ *
+ * 读工具真读用户本机库（开库与建依赖照 server.ts），写工具默认拦截（见 kernel.ts）。
+ */
+
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+import { openAppDb } from '@reading/core/db/node';
+import { createNodeToolDeps } from '@reading/core/node';
+
+import { callApp, isAppRunning } from '../appBridge.js';
+import type { DispatchPorts } from '../dispatch.js';
+import type { EvalCase } from './cases.js';
+import { caseVerdict, judge } from './judge.js';
+import { buildSystemPrompt, createReadingAgent } from './kernel.js';
+import { assertApiKey, resolveModel, type ModelChoice } from './models.js';
+import { writeRunFiles, type RunSummary, type SummaryCase } from './report.js';
+import { buildTrace, toolSeq, type EvalTrace } from './trace.js';
+
+/** 整遍超时 */
+export const ATTEMPT_TIMEOUT_MS = 180_000;
+
+export interface RunOptions {
+  cases: EvalCase[];
+  model: ModelChoice;
+  /** 覆盖每题的 runs */
+  runs?: number;
+  lang: 'zh' | 'en';
+  /** --system 文件的绝对路径 */
+  systemFile?: string;
+  writeMode: 'dry' | 'real';
+  maxTurns: number;
+  /** evals/runs 目录 */
+  runsDir: string;
+}
+
+const log = (message: string) => process.stderr.write(`${message}\n`);
+
+function runIdNow(d = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+}
+
+async function runAttempt(
+  c: EvalCase,
+  attempt: number,
+  runId: string,
+  systemPrompt: string,
+  ports: DispatchPorts,
+  opts: RunOptions,
+): Promise<EvalTrace> {
+  const { agent, trace, model, tools } = createReadingAgent({
+    model: opts.model,
+    systemPrompt,
+    lang: opts.lang,
+    ports,
+    writeMode: opts.writeMode,
+    maxTurns: opts.maxTurns,
+  });
+  const startedAt = Date.now();
+  const timer = setTimeout(() => {
+    trace.markAborted('timeout', `超过 ${ATTEMPT_TIMEOUT_MS / 1000} 秒`);
+    agent.abort();
+  }, ATTEMPT_TIMEOUT_MS);
+  try {
+    await agent.prompt(c.prompt);
+    await agent.waitForIdle();
+  } catch (e) {
+    trace.markAborted('error', e instanceof Error ? e.message : String(e));
+  } finally {
+    clearTimeout(timer);
+  }
+  // 模型调用失败时 Pi 不一定抛，错误留在 state.errorMessage
+  if (agent.state.errorMessage && !trace.aborted) trace.markAborted('error', agent.state.errorMessage);
+
+  const built = buildTrace({
+    runId,
+    caseId: c.id,
+    attempt,
+    model,
+    lang: opts.lang,
+    writeMode: opts.writeMode,
+    systemPrompt,
+    tools,
+    prompt: c.prompt,
+    startedAt,
+    endedAt: Date.now(),
+    events: trace.events,
+    messages: [...agent.state.messages],
+  });
+  const verdict = judge(built, c.expect);
+  built.verdict = trace.aborted ? { ...verdict, aborted: trace.aborted } : verdict;
+  return built;
+}
+
+/** 跑一批，返回 summary（有 fail 时调用方退出码 1） */
+export async function runEval(opts: RunOptions): Promise<{ summary: RunSummary; report: string; dir: string }> {
+  const { provider, id } = resolveModel(opts.model);
+  await assertApiKey(provider);
+
+  if (!(await isAppRunning())) {
+    log('⚠ Reading app 没开：读工具走本地降级档（check_feeds 不拉新、get_relation_map 用不了），写工具会报「app 没开」。继续跑。');
+  }
+  if (opts.writeMode === 'real') {
+    log('');
+    log('!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!');
+    log('!! --real-write：写工具会真实执行，改动你本机的主题 / 订阅 / 页面 !!');
+    log('!! 3 秒后开始，Ctrl+C 取消                                       !!');
+    log('!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!');
+    await new Promise(r => setTimeout(r, 3000));
+  }
+
+  const db = await openAppDb();
+  const deps = createNodeToolDeps(db);
+  const ports: DispatchPorts = { deps, isAppRunning, callApp };
+
+  const extra = opts.systemFile ? await readFile(opts.systemFile, 'utf8') : undefined;
+  const systemPrompt = buildSystemPrompt(opts.lang, extra);
+
+  const runId = runIdNow();
+  const dir = join(opts.runsDir, runId);
+  await mkdir(dir, { recursive: true });
+  log(`跑批 ${runId}：${opts.cases.length} 题，模型 ${provider}/${id}，写入${opts.writeMode === 'dry' ? '拦截' : '真实执行'}`);
+
+  const summary: RunSummary = {
+    runId,
+    startedAt: Date.now(),
+    model: opts.model.reasoning ? { provider, id, reasoning: opts.model.reasoning } : { provider, id },
+    system: opts.systemFile ?? null,
+    lang: opts.lang,
+    writeMode: opts.writeMode,
+    cases: [],
+  };
+
+  for (const c of opts.cases) {
+    const runs = opts.runs ?? c.runs;
+    const entry: SummaryCase = { caseId: c.id, title: c.title, attempts: [], verdict: 'pass' };
+    for (let n = 1; n <= runs; n += 1) {
+      const trace = await runAttempt(c, n, runId, systemPrompt, ports, opts);
+      await writeFile(join(dir, `${c.id}-${n}.json`), `${JSON.stringify(trace, null, 2)}\n`);
+      const seq = toolSeq(trace.events);
+      entry.attempts.push({ n, pass: trace.verdict.pass, reasons: trace.verdict.reasons, toolSeq: seq });
+      const mark = trace.verdict.pass ? '✓' : '✗';
+      log(`${c.id} #${n} ${mark} ${trace.usage.turns} 轮 ${seq}${trace.verdict.pass ? '' : `　— ${trace.verdict.reasons.join('；')}`}`);
+    }
+    entry.verdict = caseVerdict(entry.attempts.map(a => a.pass));
+    summary.cases.push(entry);
+    // 每题跑完就刷新一次，跑一半中断也能在查看器里看到
+    await writeRunFiles(dir, summary);
+  }
+
+  summary.endedAt = Date.now();
+  const report = await writeRunFiles(dir, summary);
+  return { summary, report, dir };
+}

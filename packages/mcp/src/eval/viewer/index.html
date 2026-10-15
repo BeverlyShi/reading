@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>工具评测台</title>
+<style>
+  :root {
+    --fg: #1f2328; --muted: #6b7280; --line: #e5e7eb; --bg: #fff; --soft: #f6f7f9;
+    --sel: #eef2ff; --ok: #15803d; --bad: #c62828; --warn: #b45309; --tool: #1d4ed8;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; color: var(--fg); background: var(--bg); }
+  #app { display: grid; grid-template-columns: 240px 360px 1fr; height: 100vh; }
+  /* 窗口不够宽（侧栏预览、半屏）时三栏改成上下叠，否则时间线那栏宽度为 0 */
+  @media (max-width: 960px) { #app { grid-template-columns: 1fr; height: auto; } .col { max-height: none; border-right: 0; border-bottom: 1px solid var(--line); } }
+  .col { overflow: auto; border-right: 1px solid var(--line); }
+  .col h2 { position: sticky; top: 0; margin: 0; padding: 10px 12px; font-size: 13px; font-weight: 600; background: var(--soft); border-bottom: 1px solid var(--line); z-index: 1; }
+  .run { padding: 8px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .run:hover { background: var(--soft); }
+  .run.sel { background: var(--sel); }
+  .run .id { font-weight: 600; }
+  .muted { color: var(--muted); font-size: 12px; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+  th { font-weight: 600; font-size: 12px; color: var(--muted); }
+  .cellbtn { display: inline-block; min-width: 26px; padding: 1px 6px; margin: 1px; border: 1px solid var(--line); border-radius: 4px; cursor: pointer; text-align: center; background: #fff; }
+  .cellbtn.ok { color: var(--ok); }
+  .cellbtn.bad { color: var(--bad); }
+  .cellbtn.sel { outline: 2px solid var(--tool); }
+  .v-pass { color: var(--ok); } .v-unstable { color: var(--warn); } .v-fail { color: var(--bad); }
+  #detail { padding: 0 16px 40px; }
+  .head { padding: 12px 0; border-bottom: 1px solid var(--line); margin-bottom: 12px; }
+  .head .title { font-size: 15px; font-weight: 600; }
+  .reasons { margin: 6px 0 0; padding-left: 18px; }
+  .reasons li.bad { color: var(--bad); }
+  .stats span { margin-right: 14px; }
+  .ev { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
+  .ev .lbl { font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+  .ev.user { background: var(--soft); }
+  .ev.call .lbl b { color: var(--tool); }
+  .ev.err { border-color: var(--bad); }
+  .ev.err .lbl { color: var(--bad); }
+  .ev.abort { border-color: var(--bad); color: var(--bad); }
+  .ev.turn { border: none; padding: 0; margin: 10px 0; text-align: center; color: var(--muted); font-size: 11px; }
+  .text { white-space: pre-wrap; word-break: break-word; }
+  pre { margin: 0; padding: 8px; background: var(--soft); border-radius: 4px; overflow: auto; max-height: 480px; white-space: pre-wrap; word-break: break-word; font: 12px/1.45 ui-monospace, Menlo, monospace; }
+  .k { color: #7c3aed; } .s { color: #047857; } .n { color: #b45309; } .b { color: #1d4ed8; }
+  details > summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+  .empty { padding: 20px 12px; color: var(--muted); }
+  .cmp { margin: 8px 12px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="col"><h2>跑批</h2><div id="runs"></div></div>
+  <div class="col"><h2 id="gridTitle">题目 × 遍</h2><div id="grid"><div class="empty">选一次跑批</div></div></div>
+  <div class="col" style="border-right:none"><div id="detail"><div class="empty">点一格看这一遍的时间线</div></div></div>
+</div>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const VERDICT = { pass: '通过', unstable: '不稳定', fail: '失败' };
+const fmtTime = ms => new Date(ms).toLocaleString('zh-CN', { hour12: false });
+const state = { runs: [], run: null, caseId: null, attempt: null };
+
+/** JSON 高亮：键 / 字符串 / 数字 / 布尔 */
+function highlight(value) {
+  const json = esc(JSON.stringify(value, null, 2));
+  return json.replace(/(&quot;(?:\\.|[^&]|&(?!quot;))*?&quot;)(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/gi, (m, str, colon, kw) => {
+    if (str) return colon ? `<span class="k">${str}</span>${colon}` : `<span class="s">${str}</span>`;
+    if (kw) return `<span class="b">${m}</span>`;
+    return `<span class="n">${m}</span>`;
+  });
+}
+
+/** 工具返回多半是 JSON 文本：能解析就高亮，不能就原样 */
+function resultBody(text) {
+  try { return `<pre>${highlight(JSON.parse(text))}</pre>`; } catch { return `<pre>${esc(text)}</pre>`; }
+}
+
+async function loadRuns() {
+  state.runs = await (await fetch('/api/runs')).json();
+  $('#runs').innerHTML = state.runs.length ? state.runs.map(r => `
+    <div class="run" data-id="${esc(r.runId)}">
+      <div class="id">${esc(r.runId)}</div>
+      <div class="muted">${esc(r.model.provider)}/${esc(r.model.id)}${r.model.reasoning ? ' · 思考 ' + esc(r.model.reasoning) : ''}</div>
+      <div class="muted">${r.passed}/${r.cases} 题通过 · ${r.writeMode === 'real' ? '真实写入' : '写入拦截'}${r.system ? ' · 带系统提示词' : ''}</div>
+    </div>`).join('') : '<div class="empty">evals/runs/ 下还没有跑批，先 pnpm eval run</div>';
+  document.querySelectorAll('.run').forEach(el => el.onclick = () => selectRun(el.dataset.id));
+  const fromHash = decodeURIComponent(location.hash.slice(1)).split('/');
+  if (fromHash[0] && state.runs.some(r => r.runId === fromHash[0])) selectRun(fromHash[0], fromHash[1], Number(fromHash[2]) || null);
+  else if (state.runs[0]) selectRun(state.runs[0].runId);
+}
+
+async function selectRun(runId, caseId = null, attempt = null) {
+  document.querySelectorAll('.run').forEach(el => el.classList.toggle('sel', el.dataset.id === runId));
+  state.run = await (await fetch('/api/runs/' + encodeURIComponent(runId))).json();
+  state.caseId = caseId; state.attempt = attempt;
+  renderGrid();
+  if (caseId && attempt) selectAttempt(caseId, attempt);
+  else $('#detail').innerHTML = '<div class="empty">点一格看这一遍的时间线</div>';
+}
+
+function renderGrid() {
+  const s = state.run.summary;
+  $('#gridTitle').textContent = `题目 × 遍 · ${s.runId}`;
+  const count = v => s.cases.filter(c => c.verdict === v).length;
+  $('#grid').innerHTML = `
+    <div class="cmp muted">开始 ${esc(fmtTime(s.startedAt))} · 通过 ${count('pass')} / 不稳定 ${count('unstable')} / 失败 ${count('fail')}</div>
+    <table><tr><th>题</th><th>各遍</th><th>判定</th></tr>
+    ${s.cases.map(c => `<tr>
+      <td><b>${esc(c.caseId)}</b><div class="muted">${esc(c.title)}</div></td>
+      <td>${c.attempts.map(a => `<span class="cellbtn ${a.pass ? 'ok' : 'bad'}" data-c="${esc(c.caseId)}" data-n="${a.n}" title="${esc(a.toolSeq)}">${a.pass ? '✓' : '✗'}</span>`).join('')}</td>
+      <td class="v-${c.verdict}">${VERDICT[c.verdict] ?? c.verdict}</td>
+    </tr>`).join('')}</table>`;
+  document.querySelectorAll('.cellbtn').forEach(el => el.onclick = () => selectAttempt(el.dataset.c, Number(el.dataset.n)));
+}
+
+function selectAttempt(caseId, n) {
+  state.caseId = caseId; state.attempt = n;
+  location.hash = encodeURIComponent(`${state.run.summary.runId}/${caseId}/${n}`);
+  document.querySelectorAll('.cellbtn').forEach(el => el.classList.toggle('sel', el.dataset.c === caseId && Number(el.dataset.n) === n));
+  const t = state.run.traces.find(x => x.caseId === caseId && x.attempt === n);
+  $('#detail').innerHTML = t ? renderTrace(t) : '<div class="empty">这一遍的 trace 文件不在</div>';
+}
+
+function renderTrace(t) {
+  const v = t.verdict;
+  const secs = ((t.endedAt - t.startedAt) / 1000).toFixed(1);
+  const parts = [];
+  parts.push(`<div class="head">
+    <div class="title">${esc(t.caseId)} #${t.attempt} <span class="${v.pass ? 'v-pass' : 'v-fail'}">${v.pass ? '✓ 通过' : '✗ 未通过'}</span></div>
+    ${v.reasons.length ? `<ul class="reasons">${v.reasons.map(r => `<li class="bad">${esc(r)}</li>`).join('')}</ul>` : ''}
+    <div class="stats muted"><span>${t.usage.turns} 轮</span><span>${t.usage.toolCalls} 次工具</span><span>token 入 ${t.usage.input} / 出 ${t.usage.output}</span><span>${secs} 秒</span>
+      <span>${esc(t.model.provider)}/${esc(t.model.id)}</span><span>${t.writeMode === 'real' ? '真实写入' : '写入拦截'}</span></div>
+    <details><summary>系统提示词（${t.systemPrompt.length} 字）与工具说明字数</summary>
+      <pre>${esc(t.systemPrompt)}</pre>
+      <div class="muted">${t.tools.map(x => `${esc(x.name)} ${x.descriptionChars}`).join(' · ')}</div>
+    </details>
+  </div>`);
+  parts.push(`<div class="ev user"><div class="lbl">用户</div><div class="text">${esc(t.prompt)}</div></div>`);
+  const tool = {};
+  for (const e of t.events) {
+    if (e.type === 'tool_call') tool[e.toolCallId] = e.tool;
+    switch (e.type) {
+      case 'assistant_thinking':
+        parts.push(`<div class="ev"><details><summary>思考（${e.text.length} 字）</summary><div class="text">${esc(e.text)}</div></details></div>`);
+        break;
+      case 'assistant_text':
+        parts.push(`<div class="ev"><div class="lbl">模型</div><div class="text">${esc(e.text)}</div></div>`);
+        break;
+      case 'tool_call':
+        parts.push(`<div class="ev call"><div class="lbl">调用 <b>${esc(e.tool)}</b></div><pre>${highlight(e.args)}</pre></div>`);
+        break;
+      case 'tool_result':
+        parts.push(`<div class="ev ${e.isError ? 'err' : ''}"><details ${e.isError ? 'open' : ''}><summary class="lbl">${esc(e.tool)} 返回${e.isError ? '（出错）' : ''} · ${e.ms} ms · ${e.text.length} 字</summary>${resultBody(e.text)}</details></div>`);
+        break;
+      case 'turn_end':
+        parts.push(`<div class="ev turn">— 第 ${e.turn} 轮结束 —</div>`);
+        break;
+      case 'aborted':
+        parts.push(`<div class="ev abort">中止：${esc(e.reason)}${e.detail ? ' · ' + esc(e.detail) : ''}</div>`);
+        break;
+    }
+  }
+  return parts.join('');
+}
+
+loadRuns().catch(e => { $('#runs').innerHTML = `<div class="empty">加载失败：${esc(e.message)}</div>`; });
+</script>
+</body>
+</html>
