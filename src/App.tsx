@@ -13,7 +13,7 @@ import { useUpdateCheck } from './hooks/useUpdateCheck';
 import { useTodoAutoComplete } from './hooks/useTodoAutoComplete';
 import { useSourcePageMigration } from './hooks/useSourcePageMigration';
 import { useBookStore } from './stores/bookStore';
-import { useInboxStore } from './stores/inboxStore';
+import { useInboxStore, type FeedView } from './stores/inboxStore';
 import { useFeedTabRequestStore } from './stores/feedTabRequestStore';
 import type { FeedScope } from './services/feed/feedTable';
 import { useWikiStore } from './stores/wikiStore';
@@ -298,15 +298,16 @@ function App() {
     nav.push(target);
   }, [nav, view, confirmLeave]);
 
-  // 侧栏「订阅」子树：父项 = 全部订阅源、主题（含「未分类」）= 该主题的订阅源，都是回到订阅表格那一层（reset）；
-  // 「发现更多源」= 先回订阅表格再压发现页，返回回表格（同「资料」的先回首页再压栈）。
+  // 侧栏「订阅」子树：「每日速递 / 全部条目 / 管理源」= 全部范围的三个视图，分类（含「未分类」）= 该分类的条目，
+  // 都是回到订阅列表那一层（reset）。「发现更多源」在管理源页工具条里：先回列表再压发现页，返回回列表。
   // 离开详情页前照一级项的规矩守门（未保存的 wiki、阅读器里的知识页标签）。
-  const openFeedsFromSidebar = useCallback(async (scope: FeedScope) => {
+  const openFeedsFromSidebar = useCallback(async (scope: FeedScope, feedView?: FeedView) => {
     if (!await confirmLeave()) return;
     const inbox = useInboxStore.getState();
     inbox.setScope(scope);
-    // 速递只属于概览：点某个分类（含未分类）直接看它的条目
-    if (scope.kind === 'folder' && inbox.feedView === 'digest') inbox.setFeedView('stream');
+    // 分类只有条目视图
+    const next = scope.kind === 'folder' ? 'stream' : feedView;
+    if (next && inbox.feedView !== next) inbox.setFeedView(next);
     openInboxRoot();
   }, [confirmLeave, openInboxRoot]);
 
@@ -323,13 +324,6 @@ function App() {
       else useFeedTabRequestStore.getState().clear(feedTabRequest.seq);
     })();
   }, [feedTabRequest, view, nav, confirmLeave]);
-
-  const openFeedDiscover = useCallback(async () => {
-    if (view.page === 'feedManager') return;
-    if (!await confirmLeave()) return;
-    nav.reset({ page: 'tab', tab: 'feeds' });
-    nav.push({ page: 'feedManager' });
-  }, [nav, view.page, confirmLeave]);
 
   // 侧栏订阅子树的高亮：停在哪一档、读正文时那一条属于哪个源
   const feedItems = useInboxStore(s => s.items);
@@ -393,8 +387,8 @@ function App() {
             feedsView={feedsView}
             readingFeedId={readingFeedId}
             onOpenFeeds={() => void openFeedsFromSidebar({ kind: 'all' })}
+            onOpenFeedView={feedView => void openFeedsFromSidebar({ kind: 'all' }, feedView)}
             onOpenFeedFolder={folderId => void openFeedsFromSidebar({ kind: 'folder', folderId })}
-            onOpenFeedDiscover={() => void openFeedDiscover()}
             onOpenSettings={() => setApiSettingsOpen(true)}
           />
           <SidebarInset className="min-w-0 min-h-0 overflow-hidden">

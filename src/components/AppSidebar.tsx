@@ -15,17 +15,21 @@
  * 固定主题可以拖着换顺序；首页的主题卡按 TOPIC_DRAG_TYPE 拖进「工作台」这一块（父项或子列表）即固定。
  *
  * 「订阅」与「工作台」同构（见 FeedsMenuItem），订阅页自己不再有左栏筛选器：
- * - 点父项 = 收起展开（同箭头，feedSidebarStore 记住；窄栏时进概览），悬停出「新建主题」；
- * - 子列表 = 「概览」（全部订阅源的表格）→ 订阅主题（代码里是 feed_folders，只有一层、没有展开箭头）→ 虚拟主题「未分类」（有没归进主题的源才出现，
- *   固定在最后，不能改名删除）→ 「发现更多源」。单个订阅源不在侧栏里列，在表格里点。
- * - 红点：主题里任一源有未看就亮；子列表看不见时父项按「今天新到」亮。
- * - 高亮：表格跟着范围（主题 / 全部 = 概览），读正文时亮那一条的源所在的主题，发现页亮「发现更多源」；
- *   子列表看不见时一律亮父项。
+ * - 点父项 = 收起展开（同箭头，feedSidebarStore 记住；窄栏时进每日速递当前视图）；
+ * - 子列表 = 「每日速递」「全部条目」「管理源」三项，就是订阅页的三个视图（页头不再有视图切换）。
+ *   「全部条目」下再挂一层分类（代码里是 feed_folders）→ 虚拟分类「未分类」（有没归进分类的源才出现，固定在最后，
+ *   不能改名删除）；分类只有条目视图。分类一层与「主题」下的已固定主题同一写法：不带图标、左边一条引导线，
+ *   「全部条目」右边的箭头只管收起展开（feedSidebarStore.itemsOpen 记住），悬停出「+」新建分类。
+ *   「发现更多源」挪进管理源页工具条。单个订阅源不在侧栏里列，在表格里点。
+ * - 红点：分类里任一源有未看就亮；分类列表收起时「全部条目」按同一口径亮；整个子列表看不见时父项按「今天新到」亮。
+ *   「管理源」不亮红点（红点只表示有未看）。
+ * - 高亮：范围是分类时亮那个分类（分类列表收起时亮「全部条目」），全部范围按视图亮三项之一；读正文时亮那一条的源
+ *   所在的分类（从速递标签里读的亮「每日速递」），发现页亮「管理源」；子列表看不见时一律亮父项。
  * - 本文件的拖拽（主题固定）是 HTML5 拖放，靠 tauri.conf.json 的 `dragDropEnabled: false`：开着时
  *   macOS 上 wry 接管 WKWebView 的全部拖放回调，页面里的 dragover/drop 一个都收不到（能拿起、放不下）。
  *   发起拖动的元素也不能是 <button>（WebKit 拖不起来）。
- * - 右键：「订阅」行只有新建主题；主题有重命名 / 全部标记已看 / 删除主题（只拆主题，源回未分类）；
- *   「未分类」没有右键。新建的主题直接进入行内改名。
+ * - 右键：「订阅」行只有新建分类；分类有重命名 / 全部标记已看 / 删除分类（只拆分类，源回未分类）；
+ *   「未分类」没有右键。新建的分类直接进入行内改名。
  *
  * 顶上先空出一条 34px 的拖拽带给 macOS overlay 标题栏的红绿灯：灯在 x≈12–66，
  * 所以折叠态的窄栏也得比 shadcn 默认的 3rem 宽（见 App.tsx 里覆盖的 --sidebar-width-icon）。
@@ -36,7 +40,8 @@
  */
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import {
-  BookOpen, ChevronLeft, ChevronRight, Folder, FolderPlus, Globe, Hash, LayoutDashboard, LayoutGrid, Library, Plus, Rss, Settings, X,
+  AlignLeft, BookOpen, ChevronLeft, ChevronRight, FolderPlus, Globe, Hash, LayoutDashboard, LayoutGrid, Library, Newspaper, Plus, Rss,
+  Settings, SlidersHorizontal, X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
@@ -55,7 +60,7 @@ import { TOPIC_DRAG_TYPE } from '@/lib/dragTypes';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useBookStore } from '@/stores/bookStore';
-import { unseenFeedIds, useInboxStore } from '@/stores/inboxStore';
+import { unseenFeedIds, useInboxStore, type FeedView } from '@/stores/inboxStore';
 import { useFeedSidebarStore } from '@/stores/feedSidebarStore';
 import { feedFolderOf } from '@/services/feed/feedTable';
 import { pinTopic, selectPinnedRels, unpinTopic, useTopicPinsStore } from '@/stores/topicPinsStore';
@@ -92,7 +97,7 @@ export function AppSidebar({
   activeTab, topicsHomeActive = false, materialsActive = false, currentRel = null,
   feedsView = null, readingFeedId = null,
   onOpenWorkbenchHome, onOpenTopicsHome, onOpenMaterials, onOpenTopic,
-  onOpenFeeds, onOpenFeedFolder, onOpenFeedDiscover, onOpenSettings,
+  onOpenFeeds, onOpenFeedView, onOpenFeedFolder, onOpenSettings,
 }: {
   /** 当前属于哪个一级项（阅读器按栈里最近的 tab 算） */
   activeTab: TabKey;
@@ -112,12 +117,12 @@ export function AppSidebar({
   feedsView?: FeedsView | null;
   /** 读条目正文时，这一条所属的源 */
   readingFeedId?: string | null;
-  /** 「订阅 › 概览」（窄栏时点父项图标）：全部订阅源 */
+  /** 窄栏时点「订阅」图标：全部范围、视图不变 */
   onOpenFeeds: () => void;
+  /** 「每日速递 / 全部条目 / 管理源」：全部范围的某个视图 */
+  onOpenFeedView: (view: FeedView) => void;
   /** 点主题：该主题的订阅源；null = 虚拟主题「未分类」 */
   onOpenFeedFolder: (folderId: string | null) => void;
-  /** 「发现更多源」 */
-  onOpenFeedDiscover: () => void;
   onOpenSettings: () => void;
 }) {
   const { t } = useTranslation(['sidebar', 'common']);
@@ -396,8 +401,8 @@ export function AppSidebar({
               view={feedsView}
               readingFeedId={readingFeedId}
               onOpenFeeds={onOpenFeeds}
+              onOpenView={onOpenFeedView}
               onOpenFolder={onOpenFeedFolder}
-              onOpenDiscover={onOpenFeedDiscover}
             />
           </SidebarMenu>
         </SidebarGroup>
@@ -429,12 +434,11 @@ export function AppSidebar({
   );
 }
 
-/** 订阅子树里该亮哪一行；folder 的 id 为 null 是「未分类」；整体 null = 不在订阅体系 */
+/** 订阅子树里该亮哪一行：view = 三个视图项之一（stream =「全部条目」）；folder 的 id 为 null 是「未分类」；整体 null = 不在订阅体系 */
 type FeedsLit =
   | { kind: 'parent' }
-  | { kind: 'overview' }
+  | { kind: 'view'; view: FeedView }
   | { kind: 'folder'; id: string | null }
-  | { kind: 'discover' }
   | null;
 
 /**
@@ -469,7 +473,7 @@ function FolderNameInput({ name, onDone }: { name: string; onDone: (next: string
 
 /** 「订阅」一级项与它下面的主题子树（规则见文件头） */
 function FeedsMenuItem({
-  collapsed, active, view, readingFeedId, onOpenFeeds, onOpenFolder, onOpenDiscover,
+  collapsed, active, view, readingFeedId, onOpenFeeds, onOpenView, onOpenFolder,
 }: {
   collapsed: boolean;
   /** 一级导航停在订阅上 */
@@ -477,8 +481,8 @@ function FeedsMenuItem({
   view: FeedsView | null;
   readingFeedId: string | null;
   onOpenFeeds: () => void;
+  onOpenView: (view: FeedView) => void;
   onOpenFolder: (folderId: string | null) => void;
-  onOpenDiscover: () => void;
 }) {
   const { t } = useTranslation('sidebar');
   const hasNewItems = useInboxStore(s => s.unseenTodayCount > 0);
@@ -486,13 +490,16 @@ function FeedsMenuItem({
   const folders = useInboxStore(s => s.folders);
   const items = useInboxStore(s => s.items);
   const scope = useInboxStore(s => s.scope);
+  const feedView = useInboxStore(s => s.feedView);
   const createFolder = useInboxStore(s => s.createFolder);
   const renameFolder = useInboxStore(s => s.renameFolder);
   const deleteFolder = useInboxStore(s => s.deleteFolder);
   const markFolderSeen = useInboxStore(s => s.markFolderSeen);
   const feedsOpen = useFeedSidebarStore(s => s.feedsOpen);
   const setFeedsOpen = useFeedSidebarStore(s => s.setFeedsOpen);
-  /** 正在行内改名的主题 */
+  const itemsOpen = useFeedSidebarStore(s => s.itemsOpen);
+  const setItemsOpen = useFeedSidebarStore(s => s.setItemsOpen);
+  /** 正在行内改名的分类 */
   const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
 
   /** 源 id → 所在主题（null = 未分类） */
@@ -513,32 +520,33 @@ function FeedsMenuItem({
   const subsShown = !collapsed && feedsOpen;
 
   // ── 高亮 ──
-  /** 指向一个侧栏里看得见的主题；看不见（已删 / 未分类此刻没有源）就亮「概览」 */
+  const allItems: FeedsLit = { kind: 'view', view: 'stream' };
+  /** 指向一个侧栏里看得见的分类；看不见（分类列表收起 / 已删 / 未分类此刻没有源）就亮「全部条目」 */
   const litForFolder = (folderId: string | null): FeedsLit =>
-    (folderId === null ? hasUnfiled : folders.some(folder => folder.id === folderId))
+    itemsOpen && (folderId === null ? hasUnfiled : folders.some(folder => folder.id === folderId))
       ? { kind: 'folder', id: folderId }
-      : { kind: 'overview' };
+      : allItems;
   const litForFeed = (feedId: string | null): FeedsLit =>
-    (feedId && folderOfFeed.has(feedId) ? litForFolder(folderOfFeed.get(feedId)!) : { kind: 'overview' });
+    (feedId && folderOfFeed.has(feedId) ? litForFolder(folderOfFeed.get(feedId)!) : allItems);
   let lit: FeedsLit = null;
   if (active) {
     if (!subsShown) lit = { kind: 'parent' };
-    else if (view === 'manager') lit = { kind: 'discover' };
-    else if (view === 'item') lit = litForFeed(readingFeedId);
-    else if (view === 'list' && scope.kind === 'folder') lit = litForFolder(scope.folderId);
-    else lit = { kind: 'overview' };
+    else if (view === 'manager') lit = { kind: 'view', view: 'manage' };
+    else if (view === 'item') lit = feedView === 'digest' ? { kind: 'view', view: 'digest' } : litForFeed(readingFeedId);
+    else if (scope.kind === 'folder') lit = litForFolder(scope.folderId);
+    else lit = { kind: 'view', view: feedView };
   }
   const parentOn = lit?.kind === 'parent';
-  const overviewOn = lit?.kind === 'overview';
+  const viewOn = (v: FeedView) => lit?.kind === 'view' && lit.view === v;
   const folderOn = (id: string | null) => lit?.kind === 'folder' && lit.id === id;
-  const discoverOn = lit?.kind === 'discover';
 
   // ── 新建 / 改名 / 删除 ──
-  /** 新建主题并直接进入改名 */
+  /** 新建分类并直接进入改名 */
   const startNewFolder = async () => {
     try {
       const folder = await createFolder();
       setFeedsOpen(true);
+      setItemsOpen(true);
       setEditingFolderId(folder.id);
     } catch (e) {
       toast.error(t('newFolderFailed', { error: e instanceof Error ? e.message : String(e) }));
@@ -560,7 +568,25 @@ function FeedsMenuItem({
     }
   };
 
-  /** 主题一行（含虚拟的「未分类」：folderId = null） */
+  /** 三个视图项一行；dot = 分类列表收起时「全部条目」代亮红点 */
+  const viewButton = (v: FeedView, Icon: typeof Rss, label: string, dot = false, extra?: string) => {
+    const on = viewOn(v);
+    return (
+      <button
+        type="button"
+        aria-current={on ? 'page' : undefined}
+        aria-controls="app-page-panel"
+        onClick={() => onOpenView(v)}
+        className={cn(SUB_ITEM, extra, on && SUB_ITEM_ON)}
+      >
+        <Icon aria-hidden="true" className="size-3 shrink-0" />
+        <span className="min-w-0 flex-1 truncate">{label}</span>
+        {dot && <span role="img" aria-label={t('itemsHaveUnseen')} className={RED_DOT} />}
+      </button>
+    );
+  };
+
+  /** 分类一行（含虚拟的「未分类」：folderId = null）：与已固定主题同一写法，不带图标 */
   const folderButton = (folderId: string | null, name: string) => {
     const on = folderOn(folderId);
     const dot = unseenFolders.has(folderId);
@@ -573,7 +599,6 @@ function FeedsMenuItem({
         onClick={() => onOpenFolder(folderId)}
         className={cn(SUB_ITEM, on && SUB_ITEM_ON)}
       >
-        <Folder aria-hidden="true" className="size-3 shrink-0" />
         <span className="min-w-0 flex-1 truncate">{name}</span>
         {dot && <span role="img" aria-label={t('folderHasUnseen', { name })} className={RED_DOT} />}
       </button>
@@ -607,17 +632,8 @@ function FeedsMenuItem({
             <>
               <button
                 type="button"
-                aria-label={t('newFolder')}
-                title={t('newFolder')}
-                onClick={event => { event.stopPropagation(); void startNewFolder(); }}
-                className="absolute top-[5px] right-[30px] hidden size-[18px] items-center justify-center rounded-sm text-muted-foreground outline-hidden group-focus-within/feeds:flex group-hover/feeds:flex hover:bg-foreground/8 hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
-              >
-                <FolderPlus className="size-3" />
-              </button>
-              <button
-                type="button"
                 aria-expanded={feedsOpen}
-                aria-label={feedsOpen ? t('collapseFolders') : t('expandFolders')}
+                aria-label={feedsOpen ? t('collapseFeeds') : t('expandFeeds')}
                 onClick={event => { event.stopPropagation(); setFeedsOpen(!feedsOpen); }}
                 className={cn(CHEVRON_BTN, 'top-[5px]')}
               >
@@ -641,59 +657,67 @@ function FeedsMenuItem({
           data-testid="feed-sub-list"
           className="mt-0.5 mb-1.5 ml-[17px] flex flex-col gap-px border-l border-sidebar-border py-px pl-[9px]"
         >
-          <button
-            type="button"
-            aria-current={overviewOn ? 'page' : undefined}
-            aria-controls="app-page-panel"
-            onClick={onOpenFeeds}
-            className={cn(SUB_ITEM, overviewOn && SUB_ITEM_ON)}
-          >
-            <LayoutGrid aria-hidden="true" className="size-3 shrink-0" />
-            <span className="min-w-0 flex-1 truncate">{t('overview')}</span>
-          </button>
+          {viewButton('digest', Newspaper, t('dailyDigest'))}
 
-          {folders.map(folder => (
-            <div key={folder.id} data-feed-folder={folder.id}>
-              {editingFolderId === folder.id ? (
-                <FolderNameInput
-                  name={folder.name}
-                  onDone={next => finishRename(folder.id, folder.name, next)}
-                />
-              ) : (
-                <ContextMenu>
-                  <ContextMenuTrigger className="relative">
-                    {folderButton(folder.id, folder.name)}
-                  </ContextMenuTrigger>
-                  <ContextMenuContent finalFocus={false}>
-                    <ContextMenuItem onClick={() => setEditingFolderId(folder.id)}>{t('rename')}</ContextMenuItem>
-                    <ContextMenuItem disabled={!unseenFolders.has(folder.id)} onClick={() => void markFolderSeen(folder.id)}>
-                      {t('markAllSeen')}
-                    </ContextMenuItem>
-                    <ContextMenuSeparator />
-                    <ContextMenuItem variant="destructive" onClick={() => void removeFolder(folder.id, folder.name)}>
-                      {t('deleteFolder')}
-                    </ContextMenuItem>
-                    <div className="px-1.5 pb-1 text-[11px] text-muted-foreground">
-                      {t('deleteFolderHint')}
-                    </div>
-                  </ContextMenuContent>
-                </ContextMenu>
-              )}
+          <div className="group/items relative">
+            {viewButton('stream', AlignLeft, t('allItems'), !itemsOpen && unseenFolders.size > 0, 'pr-12')}
+            <button
+              type="button"
+              aria-label={t('newFolder')}
+              title={t('newFolder')}
+              onClick={() => void startNewFolder()}
+              className="absolute top-[3px] right-[26px] hidden size-[18px] items-center justify-center rounded-sm text-muted-foreground outline-hidden group-focus-within/items:flex group-hover/items:flex hover:bg-foreground/8 hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+            >
+              <Plus className="size-3" />
+            </button>
+            <button
+              type="button"
+              aria-expanded={itemsOpen}
+              aria-label={itemsOpen ? t('collapseFolders') : t('expandFolders')}
+              onClick={() => setItemsOpen(!itemsOpen)}
+              className={cn(CHEVRON_BTN, 'top-[3px]')}
+            >
+              <ChevronRight className={cn('size-3 transition-transform duration-150', itemsOpen && 'rotate-90')} />
+            </button>
+          </div>
+
+          {itemsOpen && (
+            <div data-testid="feed-folder-list" className="ml-[15px] flex flex-col gap-px border-l border-sidebar-border pl-[9px]">
+              {folders.map(folder => (
+                <div key={folder.id} data-feed-folder={folder.id}>
+                  {editingFolderId === folder.id ? (
+                    <FolderNameInput
+                      name={folder.name}
+                      onDone={next => finishRename(folder.id, folder.name, next)}
+                    />
+                  ) : (
+                    <ContextMenu>
+                      <ContextMenuTrigger className="relative">
+                        {folderButton(folder.id, folder.name)}
+                      </ContextMenuTrigger>
+                      <ContextMenuContent finalFocus={false}>
+                        <ContextMenuItem onClick={() => setEditingFolderId(folder.id)}>{t('rename')}</ContextMenuItem>
+                        <ContextMenuItem disabled={!unseenFolders.has(folder.id)} onClick={() => void markFolderSeen(folder.id)}>
+                          {t('markAllSeen')}
+                        </ContextMenuItem>
+                        <ContextMenuSeparator />
+                        <ContextMenuItem variant="destructive" onClick={() => void removeFolder(folder.id, folder.name)}>
+                          {t('deleteFolder')}
+                        </ContextMenuItem>
+                        <div className="px-1.5 pb-1 text-[11px] text-muted-foreground">
+                          {t('deleteFolderHint')}
+                        </div>
+                      </ContextMenuContent>
+                    </ContextMenu>
+                  )}
+                </div>
+              ))}
+
+              {hasUnfiled && <div data-feed-folder="unfiled">{folderButton(null, t('uncategorized'))}</div>}
             </div>
-          ))}
+          )}
 
-          {hasUnfiled && <div data-feed-folder="unfiled">{folderButton(null, t('uncategorized'))}</div>}
-
-          <button
-            type="button"
-            aria-current={discoverOn ? 'page' : undefined}
-            aria-controls="app-page-panel"
-            onClick={onOpenDiscover}
-            className={cn(SUB_ITEM, 'text-muted-foreground', discoverOn && SUB_ITEM_ON)}
-          >
-            <Plus aria-hidden="true" className="size-3 shrink-0" />
-            <span className="min-w-0 flex-1 truncate">{t('discoverMore')}</span>
-          </button>
+          {viewButton('manage', SlidersHorizontal, t('manageSources'))}
         </div>
       )}
     </SidebarMenuItem>

@@ -22,6 +22,12 @@
   "feeds": "Feeds",
   "newItems": "New items",
   "feedsHaveNewItems": "New items in Feeds",
+  "collapseFeeds": "Collapse Feeds",
+  "expandFeeds": "Expand Feeds",
+  "dailyDigest": "Daily digest",
+  "allItems": "All items",
+  "manageSources": "Manage feeds",
+  "itemsHaveUnseen": "Unseen items",
   "newFolder": "New folder",
   "newFolderFailed": "Couldn't create folder: {{error}}",
   "collapseFolders": "Collapse feed folders",
@@ -35,6 +41,5 @@
   "folderDeleted": "Deleted folder \"{{name}}\". Its feeds moved to Uncategorized.",
   "deleteFolderFailed": "Couldn't delete folder: {{error}}",
   "uncategorized": "Uncategorized",
-  "discoverMore": "Discover more feeds",
   "language": "Language"
 }

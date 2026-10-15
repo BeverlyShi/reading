@@ -1,15 +1,16 @@
 /**
  * InboxPage — 「订阅」一级页（PRD §3.2；订阅页动态与管理订阅方案 2026-10-07 批 2–3）。
  *
- * 范围（全部 / 主题）由全局侧栏的「订阅」子树和本页面包屑切换，视图（动态 / 管理订阅）由页头右侧的分段切换，
- * 都存在 inboxStore 里，本页只按它出内容；范围对两个视图都生效。页头：面包屑「订阅 / 概览」或「订阅 / 主题名」
- * （共用 Breadcrumb）+ 仅图标的刷新 +「动态 | 管理订阅」，随内容同宽（动态 800px、管理订阅 1120px）。
+ * 范围（全部 / 分类）与视图（每日速递 / 全部条目 / 管理源）都由全局侧栏的「订阅」子树切换（页头不再有视图切换），
+ * 都存在 inboxStore 里，本页只按它出内容。分类只有条目视图：范围是分类时不管 feedView 存的是什么都出条目。
+ * 页头：面包屑「订阅 / 每日速递|全部条目|管理源」或「订阅 / 全部条目 / 分类名」（共用 Breadcrumb）+ 仅图标的刷新，
+ * 随内容同宽（条目 800px、管理源 1120px）。
  * - 动态：工具条（搜索 / 时间 / 状态 / 订阅源 / 重置 + 右侧「当前全部已看」）+ 阅读列表（FeedStreamList，
  *   一行一条、新 → 旧，feedTable.streamItems，滚到底自动分批追加），消息浮条。不要主题筛选——侧栏管范围。
  *   时间默认「全部」，空态只说一句「这里还没有消息」；筛过才给「重置筛选」。
  *   「当前全部已看」与 Shift 连选按筛选结果的全量算，不管列表眼下画了多少条。
  *   滚过一屏后底部居中出「返回顶部」胶囊（多选浮条出来时上移让开）。从正文返回时列表回到原来的条数与滚动位置。
- * - 管理订阅（批 3）：工具条（搜索源名 /（概览）主题 / 状态 / 重置 + 右侧「添加订阅源」）+ 订阅源表格（FeedManageTable，
+ * - 管理源（批 3）：工具条（搜索源名 / 分类 / 状态 / 重置 + 右侧「发现更多源」「添加订阅源」）+ 订阅源表格（FeedManageTable，
  *   范围内全部源、不看时间与消息状态，feedTable.manageRows），订阅源浮条（移动到… / 暂停·恢复 / 取消订阅）。
  *   点源名 = 回动态、只看这个源、时间放到「全部」。筛选与排序是 store 里单独的 manageFilters / manageSort。
  *
@@ -22,7 +23,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlarmClock, AlignLeft, CheckCheck, Maximize2, Newspaper, Plus, RefreshCw, Rss } from 'lucide-react';
+import { AlarmClock, CheckCheck, Compass, Maximize2, Plus, RefreshCw } from 'lucide-react';
 import { Breadcrumb } from '@/components/Breadcrumb';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -32,7 +33,7 @@ import {
   feedFilterOptions, feedFolderOf, feedsInScope, isDefaultFilters, isDefaultManageFilters, itemDays, manageRows,
   readingRange, scopedFilters, streamItems, unfiledFolderName, type FeedFilters,
 } from '@/services/feed/feedTable';
-import { useInboxStore, type FeedView } from '@/stores/inboxStore';
+import { useInboxStore } from '@/stores/inboxStore';
 import { openFeedItemTab } from '@/stores/feedTabRequestStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { dateStart } from '@/services/digest/digestFile';
@@ -50,41 +51,6 @@ import { useRowSelection } from './useRowSelection';
 
 /** 工具条右侧的 ghost 按钮（「当前全部已看」）：无边框，悬停出浅底 */
 const TOOL_BTN = 'h-7 gap-1.5 rounded-md px-2.5 text-xs font-normal';
-
-/** 页头「动态 | 条目 | 管理订阅」分段切换（灰底胶囊，选中白底）；动态 = 信息速递，条目 = 逐条列表 */
-const VIEW_TABS: Array<{ view: FeedView; icon: typeof Rss }> = [
-  { view: 'digest', icon: Newspaper },
-  { view: 'stream', icon: AlignLeft },
-  { view: 'manage', icon: Rss },
-];
-
-function ViewTabs({ value, onChange }: { value: FeedView; onChange: (view: FeedView) => void }) {
-  const { t } = useTranslation('feeds');
-  return (
-    <div role="tablist" aria-label={t('views.label')} className="inline-flex shrink-0 gap-0.5 rounded-[9px] bg-muted p-[3px]">
-      {VIEW_TABS.map(({ view, icon: Icon }) => {
-        const on = view === value;
-        return (
-          <button
-            key={view}
-            type="button"
-            role="tab"
-            aria-selected={on}
-            onClick={() => onChange(view)}
-            className={cn(
-              'inline-flex h-6 items-center gap-1.5 rounded-[7px] px-3.5 text-xs outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring',
-              on
-                ? 'bg-background text-foreground shadow-[0_1px_2px_rgba(0,0,0,.08),0_0_0_1px_rgba(0,0,0,.03)]'
-                : 'text-muted-foreground hover:text-foreground',
-            )}
-          >
-            <Icon className="size-3" /><span className="whitespace-nowrap">{t(`views.${view}`)}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
 
 /**
  * 动态列表的「返回顶部」：滚动容器滚过一屏（scrollTop > clientHeight）才出现，回到第一屏内就藏起来。
@@ -178,19 +144,14 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
   /** 勾选的消息（动态）或订阅源（管理订阅）；换范围、换视图、改筛选就清掉 */
   const { selected, clear: clearSelection, toggleIn, toggleAllIn } = useRowSelection();
 
-  // 速递只属于概览：在某个分类（含未分类）里时「动态」退成条目（侧栏点分类本来就切到条目，这里兜底）
+  // 分类只有条目：范围是分类（含未分类）时速递、管理源都退成条目（侧栏点分类本来就切到条目，这里兜底）
   const digestView = feedView === 'digest' && scope.kind === 'all';
-  const stream = feedView === 'stream' || (feedView === 'digest' && !digestView);
+  const stream = !digestView && (feedView === 'stream' || scope.kind === 'folder');
   /** 条目视图点一行 = 回到「动态」开这篇的原文标签；速递只属于概览，在分类里先回概览 */
   const openItemTab = (id: string) => {
     if (scope.kind !== 'all') setScope({ kind: 'all' });
     setFeedView('digest');
     openFeedItemTab(id);
-  };
-  /** 页头切视图：在分类里点「动态」，侧栏回到概览 */
-  const changeView = (next: FeedView) => {
-    if (next === 'digest' && scope.kind !== 'all') setScope({ kind: 'all' });
-    setFeedView(next);
   };
   /** 速递末尾「在条目里看这一天」：切到条目并带这一天的时间筛选 */
   const showItemsOfDay = (date: string) => {
@@ -257,7 +218,8 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
 
   if (view === 'list') {
     const isAll = scope.kind === 'all';
-    const goAll = () => setScope({ kind: 'all' });
+    /** 分类面包屑上的「全部条目」 */
+    const goAll = () => { setScope({ kind: 'all' }); setFeedView('stream'); };
 
     // 动态 = 标签栏 + 信息速递：整宽铺开（与主题工作区同一种版面），页头只留一行
     if (digestView) {
@@ -268,8 +230,8 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
             <Breadcrumb
               className="flex-1"
               items={digestFocus
-                ? [{ label: t('nav.feeds'), onClick: digestFocus.onExit }, { label: t('nav.overview'), onClick: digestFocus.onExit }, { label: digestFocus.title }]
-                : [{ label: t('nav.feeds') }, { label: t('nav.overview') }]}
+                ? [{ label: t('nav.feeds'), onClick: digestFocus.onExit }, { label: t('views.digest'), onClick: digestFocus.onExit }, { label: digestFocus.title }]
+                : [{ label: t('nav.feeds') }, { label: t('views.digest') }]}
               suffix={digestFocus ? (
                 <>
                   <button
@@ -305,7 +267,6 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
             >
               <RefreshCw className={cn('size-3', loading && 'animate-spin')} />
             </Button>
-            <ViewTabs value="digest" onChange={changeView} />
           </div>
           {wikiRoot ? (
             <DigestWorkspace
@@ -365,10 +326,9 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
             <div data-tauri-drag-region="deep" className="flex min-h-9 flex-wrap items-center gap-2">
               <Breadcrumb
                 className="flex-1"
-                items={[
-                  { label: t('nav.feeds'), onClick: isAll ? undefined : goAll },
-                  { label: isAll ? t('nav.overview') : folderName(scope.folderId) },
-                ]}
+                items={isAll
+                  ? [{ label: t('nav.feeds') }, { label: t(stream ? 'views.stream' : 'views.manage') }]
+                  : [{ label: t('nav.feeds') }, { label: t('views.stream'), onClick: goAll }, { label: folderName(scope.folderId) }]}
               />
               <Button
                 variant="ghost"
@@ -381,7 +341,6 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
               >
                 <RefreshCw className={cn('size-3', loading && 'animate-spin')} />
               </Button>
-              <ViewTabs value={digestView ? 'digest' : stream ? 'stream' : 'manage'} onChange={changeView} />
             </div>
 
             {loading && !feeds.length ? <LoadingTable /> : !feeds.length ? (
@@ -436,7 +395,14 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
                   hasUnfiled={hasUnfiled}
                   onChange={setManageFilters}
                   onReset={resetManageFilters}
-                  actions={<AddSourceButton onClick={() => setAddOpen(true)} />}
+                  actions={(
+                    <>
+                      <Button variant="outline" onClick={onOpenManager} className="h-7 gap-1.5 px-3 text-xs">
+                        <Compass className="size-3" />{t('page.discoverMore')}
+                      </Button>
+                      <AddSourceButton onClick={() => setAddOpen(true)} />
+                    </>
+                  )}
                 />
                 <FeedManageTable
                   rows={rows}

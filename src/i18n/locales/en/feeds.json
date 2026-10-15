@@ -162,8 +162,7 @@
   "nav": {
     "feeds": "Feeds",
     "discover": "Discover",
-    "updates": "Updates",
-    "overview": "Overview"
+    "updates": "Updates"
   },
   "reader": {
     "publishedAt": "{{date}} {{time}}",
@@ -251,9 +250,8 @@
     "followFailed": "Couldn't subscribe"
   },
   "views": {
-    "label": "Feed views",
-    "digest": "Updates",
-    "stream": "Items",
+    "digest": "Daily digest",
+    "stream": "All items",
     "manage": "Manage feeds"
   },
   "page": {

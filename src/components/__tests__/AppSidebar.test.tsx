@@ -15,6 +15,7 @@ import type { Feed, FeedFolder, FeedItem } from '@/services/feed/types';
 import { SidebarProvider } from '@/components/ui/sidebar';
 import { TOPIC_DRAG_TYPE } from '@/lib/dragTypes';
 import type { FeedScope } from '@/services/feed/feedTable';
+import type { FeedView } from '@/stores/inboxStore';
 import { useTopicPinsStore } from '@/stores/topicPinsStore';
 import { useFeedSidebarStore } from '@/stores/feedSidebarStore';
 import { AppSidebar, type FeedsView, type TabKey } from '../AppSidebar';
@@ -32,6 +33,7 @@ const state = vi.hoisted(() => ({
   folders: [] as FeedFolder[],
   feedItems: [] as FeedItem[],
   scope: { kind: 'all' } as FeedScope,
+  feedView: 'digest' as FeedView,
   inbox: {
     createFolder: vi.fn(),
     renameFolder: vi.fn(async (_id: string, _name: string) => {}),
@@ -56,7 +58,7 @@ vi.mock('@/stores/inboxStore', () => {
   const snapshot = () => ({
     unseenTodayCount: state.unseenTodayCount,
     feeds: state.feeds, folders: state.folders, items: state.feedItems,
-    scope: state.scope,
+    scope: state.scope, feedView: state.feedView,
     ...state.inbox,
   });
   return {
@@ -101,8 +103,8 @@ const handlers = {
   openMaterials: vi.fn(),
   openTopic: vi.fn(),
   openFeeds: vi.fn(),
+  openFeedView: vi.fn(),
   openFeedFolder: vi.fn(),
-  openFeedDiscover: vi.fn(),
   openSettings: vi.fn(),
 };
 
@@ -127,8 +129,8 @@ function renderSidebar({
         onOpenMaterials={handlers.openMaterials}
         onOpenTopic={handlers.openTopic}
         onOpenFeeds={handlers.openFeeds}
+        onOpenFeedView={handlers.openFeedView}
         onOpenFeedFolder={handlers.openFeedFolder}
-        onOpenFeedDiscover={handlers.openFeedDiscover}
         onOpenSettings={handlers.openSettings}
       />
     </SidebarProvider>,
@@ -165,7 +167,8 @@ beforeEach(() => {
   state.folders = [];
   state.feedItems = [];
   state.scope = { kind: 'all' };
-  useFeedSidebarStore.setState({ feedsOpen: true });
+  state.feedView = 'digest';
+  useFeedSidebarStore.setState({ feedsOpen: true, itemsOpen: true });
   state.root = state.indexedRoot = '/wiki';
   state.loading = false;
   state.error = null;
@@ -436,9 +439,9 @@ describe('高亮', () => {
     expect(subList()).toBeInTheDocument();
   });
 
-  it('订阅那边亮「订阅 › 概览」，主题一侧都不亮', () => {
+  it('订阅那边亮「订阅 › 每日速递」，主题一侧都不亮', () => {
     renderSidebar({ activeTab: 'feeds' });
-    expect(within(screen.getByTestId('feed-sub-list')).getByRole('button', { name: '概览' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('button', { name: '每日速递' })).toHaveAttribute('aria-current', 'page');
     expect(topicsButton()).not.toHaveAttribute('aria-current');
     expect(topicsOverview()).not.toHaveAttribute('aria-current');
   });
@@ -483,7 +486,7 @@ describe('折叠态', () => {
 });
 
 describe('点击', () => {
-  it('概览回工作台首页、资料进列表、订阅概览切 tab、设置开弹窗', () => {
+  it('概览回工作台首页、资料进列表、每日速递切 tab、设置开弹窗', () => {
     renderSidebar();
 
     fireEvent.click(topicsOverview());
@@ -491,8 +494,8 @@ describe('点击', () => {
     expect(handlers.openTopicsHome).not.toHaveBeenCalled();
     fireEvent.click(materialsButton());
     expect(handlers.openMaterials).toHaveBeenCalledOnce();
-    fireEvent.click(within(screen.getByTestId('feed-sub-list')).getByRole('button', { name: '概览' }));
-    expect(handlers.openFeeds).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: '每日速递' }));
+    expect(handlers.openFeedView).toHaveBeenCalledWith('digest');
     fireEvent.click(screen.getByRole('button', { name: '设置' }));
     expect(handlers.openSettings).toHaveBeenCalledOnce();
     expect(screen.queryByRole('button', { name: /资料库|书架/ })).not.toBeInTheDocument();
@@ -534,8 +537,7 @@ describe('点击', () => {
 describe('订阅子树', () => {
   const feedsButton = () => screen.getByRole('button', { name: /^订阅/ });
   const feedSubList = () => screen.getByTestId('feed-sub-list');
-  /** 「订阅 › 概览」 */
-  const feedsOverview = () => within(feedSubList()).getByRole('button', { name: '概览' });
+  const viewItem = (name: '每日速递' | '全部条目' | '管理源') => within(feedSubList()).getByRole('button', { name: new RegExp(`^${name}`) });
   const folderButton = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
 
   beforeEach(() => {
@@ -548,13 +550,28 @@ describe('订阅子树', () => {
     ];
   });
 
-  it('先「概览」，再列主题，然后是「未分类」，最后是「发现更多源」；不列单个源、主题没有展开箭头', () => {
+  it('每日速递 → 全部条目（下挂分类，再是「未分类」）→ 管理源；不列单个源、不再有概览与发现更多源', () => {
     renderSidebar();
     const labels = within(feedSubList()).getAllByRole('button')
       .map(button => button.getAttribute('aria-label') ?? button.textContent);
-    expect(labels).toEqual(['概览', '科技', '空的', '未分类', '发现更多源']);
+    expect(labels).toEqual(['每日速递', '全部条目', '新建分类', '收起订阅分类', '科技', '空的', '未分类', '管理源']);
+    expect(within(screen.getByTestId('feed-folder-list')).getAllByRole('button').map(b => b.textContent))
+      .toEqual(['科技', '空的', '未分类']);
     expect(screen.queryByText('少数派')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /收起「/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('发现更多源')).not.toBeInTheDocument();
+  });
+
+  it('「全部条目」的箭头只收起分类列表：分类有未看时红点合到「全部条目」上，记下来，不跳页', () => {
+    state.feedItems = [feedItem('x', 'a')];
+    renderSidebar();
+    expect(within(viewItem('全部条目')).queryByRole('img', { name: '有未看条目' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '收起订阅分类' }));
+    expect(screen.queryByTestId('feed-folder-list')).not.toBeInTheDocument();
+    expect(within(viewItem('全部条目')).getByRole('img', { name: '有未看条目' })).toBeInTheDocument();
+    expect(localStorage.getItem('wenji.sidebar.feedItemsOpen')).toBe('false');
+    expect(handlers.openFeedView).not.toHaveBeenCalled();
+    expect(handlers.openFeedFolder).not.toHaveBeenCalled();
   });
 
   it('没有没归进主题的源时不出「未分类」（指向已删主题的源算未分类）', () => {
@@ -568,16 +585,18 @@ describe('订阅子树', () => {
     expect(within(feedSubList()).getByText('未分类')).toBeInTheDocument();
   });
 
-  it('点概览 = 全部、点主题 = 该主题（「未分类」传 null）、点发现', () => {
+  it('三个视图项各开对应视图、点分类 = 该分类（「未分类」传 null）', () => {
     renderSidebar();
-    fireEvent.click(feedsOverview());
-    expect(handlers.openFeeds).toHaveBeenCalledOnce();
+    fireEvent.click(viewItem('每日速递'));
+    expect(handlers.openFeedView).toHaveBeenLastCalledWith('digest');
+    fireEvent.click(viewItem('全部条目'));
+    expect(handlers.openFeedView).toHaveBeenLastCalledWith('stream');
+    fireEvent.click(viewItem('管理源'));
+    expect(handlers.openFeedView).toHaveBeenLastCalledWith('manage');
     fireEvent.click(folderButton('科技'));
     expect(handlers.openFeedFolder).toHaveBeenCalledWith('f1');
     fireEvent.click(folderButton('未分类'));
     expect(handlers.openFeedFolder).toHaveBeenLastCalledWith(null);
-    fireEvent.click(screen.getByRole('button', { name: '发现更多源' }));
-    expect(handlers.openFeedDiscover).toHaveBeenCalledOnce();
   });
 
   it('箭头收起子树：子树不渲染、父项亮红点，记下来，不跳页', () => {
@@ -585,7 +604,7 @@ describe('订阅子树', () => {
     renderSidebar();
     expect(within(feedsButton()).queryByRole('img', { name: '有新条目' })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '收起订阅分类' }));
+    fireEvent.click(screen.getByRole('button', { name: '收起订阅' }));
     expect(screen.queryByTestId('feed-sub-list')).not.toBeInTheDocument();
     expect(within(feedsButton()).getByRole('img', { name: '有新条目' })).toBeInTheDocument();
     expect(localStorage.getItem('wenji.sidebar.feedsOpen')).toBe('false');
@@ -600,8 +619,8 @@ describe('订阅子树', () => {
     expect(screen.getByRole('img', { name: '未分类有未看内容' })).toBeInTheDocument();
   });
 
-  it('新建主题按钮：建好后展开子树并进入改名，回车提交', async () => {
-    useFeedSidebarStore.setState({ feedsOpen: false });
+  it('「全部条目」上的新建分类：建好后展开分类列表并进入改名，回车提交', async () => {
+    useFeedSidebarStore.setState({ itemsOpen: false });
     state.inbox.createFolder.mockImplementation(async () => {
       const created = folder('new', '未命名主题', 2);
       state.folders = [...state.folders, created];
@@ -612,7 +631,7 @@ describe('订阅子树', () => {
     const input = await screen.findByRole('textbox', { name: '分类名称' });
     expect(state.inbox.createFolder).toHaveBeenCalledOnce();
     expect(input).toHaveValue('未命名主题');
-    expect(feedSubList()).toContainElement(input);
+    expect(screen.getByTestId('feed-folder-list')).toContainElement(input);
 
     fireEvent.change(input, { target: { value: '读书' } });
     fireEvent.keyDown(input, { key: 'Enter' });
@@ -676,7 +695,7 @@ describe('订阅子树', () => {
   describe('高亮', () => {
     const lit = () => [...document.querySelectorAll('[aria-current="page"]')].map(el => el.textContent);
 
-    it('表格：主题范围亮主题、未分类亮「未分类」、全部亮「概览」', () => {
+    it('列表：分类范围亮分类（分类列表收起时亮「全部条目」），全部范围按视图亮三项之一', () => {
       state.scope = { kind: 'folder', folderId: 'f1' };
       const first = renderSidebar({ activeTab: 'feeds', feedsView: 'list' });
       expect(lit()).toEqual(['科技']);
@@ -687,25 +706,41 @@ describe('订阅子树', () => {
       expect(lit()).toEqual(['未分类']);
       second.unmount();
 
+      state.scope = { kind: 'folder', folderId: 'f1' };
+      useFeedSidebarStore.setState({ itemsOpen: false });
+      const third = renderSidebar({ activeTab: 'feeds', feedsView: 'list' });
+      expect(lit()).toEqual(['全部条目']);
+      third.unmount();
+      useFeedSidebarStore.setState({ itemsOpen: true });
+
       state.scope = { kind: 'all' };
-      renderSidebar({ activeTab: 'feeds', feedsView: 'list' });
-      expect(lit()).toEqual(['概览']);
-      expect(feedsOverview()).toHaveAttribute('aria-current', 'page');
-      expect(feedsButton()).not.toHaveAttribute('aria-current');
+      for (const [feedView, name] of [['digest', '每日速递'], ['stream', '全部条目'], ['manage', '管理源']] as const) {
+        state.feedView = feedView;
+        const r = renderSidebar({ activeTab: 'feeds', feedsView: 'list' });
+        expect(lit()).toEqual([name]);
+        expect(feedsButton()).not.toHaveAttribute('aria-current');
+        r.unmount();
+      }
     });
 
-    it('读正文：亮那一条的源所在的主题；源已不在了亮「概览」', () => {
+    it('读正文：亮那一条的源所在的分类；源已不在了亮「全部条目」；从速递里读的亮「每日速递」', () => {
+      state.feedView = 'stream';
       const second = renderSidebar({ activeTab: 'feeds', feedsView: 'item', readingFeedId: 'd' });
       expect(lit()).toEqual(['未分类']);
       second.unmount();
 
-      renderSidebar({ activeTab: 'feeds', feedsView: 'item', readingFeedId: 'gone' });
-      expect(feedsOverview()).toHaveAttribute('aria-current', 'page');
+      const third = renderSidebar({ activeTab: 'feeds', feedsView: 'item', readingFeedId: 'gone' });
+      expect(viewItem('全部条目')).toHaveAttribute('aria-current', 'page');
+      third.unmount();
+
+      state.feedView = 'digest';
+      renderSidebar({ activeTab: 'feeds', feedsView: 'item', readingFeedId: 'd' });
+      expect(lit()).toEqual(['每日速递']);
     });
 
-    it('发现页亮「发现更多源」；子树收起时一律亮父项', () => {
+    it('发现页亮「管理源」；子树收起时一律亮父项', () => {
       renderSidebar({ activeTab: 'feeds', feedsView: 'manager' });
-      expect(screen.getByRole('button', { name: '发现更多源' })).toHaveAttribute('aria-current', 'page');
+      expect(viewItem('管理源')).toHaveAttribute('aria-current', 'page');
       expect(feedsButton()).not.toHaveAttribute('aria-current');
 
       act(() => useFeedSidebarStore.getState().setFeedsOpen(false));
