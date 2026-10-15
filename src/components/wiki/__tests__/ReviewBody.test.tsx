@@ -26,12 +26,12 @@ describe('原生主题审阅正文', () => {
       onAccept: vi.fn(), onRevert: vi.fn(), onOpenPage: vi.fn(),
     };
     const current = native('第一次改写');
-    const { container, rerender } = render(<ReviewBody {...props} content={current} changes={listChanges({ reviewSnapshot: snapshot }, current)} />);
+    const { container, rerender } = render(<ReviewBody {...props} content={current} changes={listChanges({ reviewSnapshot: snapshot, editedByUser: true }, current)} />);
     expect(screen.getByRole('heading', { level: 2, name: '第一次改写' })).toBeTruthy();
     expect(container.querySelector('.tiptap')?.getAttribute('contenteditable')).toBe('false');
     expect(container.textContent).not.toContain('"type"');
     const updated = native('再次改写');
-    rerender(<ReviewBody {...props} content={updated} changes={listChanges({ reviewSnapshot: snapshot }, updated)} />);
+    rerender(<ReviewBody {...props} content={updated} changes={listChanges({ reviewSnapshot: snapshot, editedByUser: true }, updated)} />);
     expect(screen.getByRole('heading', { level: 2, name: '再次改写' })).toBeTruthy();
     expect(screen.queryByRole('heading', { name: '第一次改写' })).toBeNull();
   });

@@ -1,5 +1,5 @@
 /**
- * WorkbenchHomePage.test.tsx — 工作台首页：标题行报待办数与研究中主题数、审查提示条、「最近」
+ * WorkbenchHomePage.test.tsx — 工作台首页：标题行报待办数与研究中主题数、「最近」
  * （记录现取标题与副标题、跳过已删除、最多 8 条、空态、点击回原处、索引没就绪时不出内容）。
  *
  * 索引用真的 buildWikiIndex 喂内存文件（文档归属、资料未归类都走真实计算），最近记录用真的 localStorage。
@@ -74,35 +74,19 @@ beforeEach(async () => {
   state.books = [book('b1', 'article', '归了主题的文章'), book('b2', 'pdf', '没归类的 PDF')];
 });
 
-describe('标题行与审查提示条', () => {
-  it('页头是面包屑「工作台 / 概览」，不报数；没有未审查改动时不出提示条', () => {
+describe('标题行', () => {
+  it('页头是面包屑「工作台 / 概览」，不报数', () => {
     useTodoStore.setState({ root: '/wiki', status: 'ready', items: [todo('甲'), todo('乙'), todo('丙', true)] });
     renderPage();
     expect(screen.getByRole('heading', { level: 1, name: '概览' })).toBeInTheDocument();
     expect(screen.getByText('工作台')).not.toHaveAttribute('role', 'button');
     expect(screen.queryByText(/个主题在研究中|件待办/)).toBeNull();
-    expect(screen.queryByText(/未审查改动/)).toBeNull();
   });
 
-  it('有未审查改动的页面时出提示条，展开后点页面打开', () => {
-    state.reviewStates = new Map<string, PageReviewState>([
-      ['concepts/上下文工程.md', 'dirty'],
-      ['questions/研究一.md', 'clean'],
-      ['concepts/已删掉.md', 'dirty'],
-    ]);
-    renderPage();
-    const toggle = screen.getByRole('button', { name: '有页面存在未审查改动' });
-    expect(toggle).not.toHaveTextContent(/\d/);
-    fireEvent.click(toggle);
-    fireEvent.click(screen.getByRole('button', { name: '上下文工程' }));
-    expect(handlers.onOpenPage).toHaveBeenCalledWith('concepts/上下文工程.md');
-  });
-
-  it('没选 wiki 目录时不出提示条', () => {
-    state.root = null;
+  it('有待审查的页也不出提示条（待审查只在标签与清单行上出小点）', () => {
     state.reviewStates = new Map<string, PageReviewState>([['concepts/上下文工程.md', 'dirty']]);
     renderPage();
-    expect(screen.queryByText(/未审查改动/)).toBeNull();
+    expect(screen.queryByText(/待确认|未审查/)).toBeNull();
   });
 });
 

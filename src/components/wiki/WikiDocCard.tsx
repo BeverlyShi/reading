@@ -105,7 +105,7 @@ export function WikiDocCard({
   outline?: { open: boolean; onToggle: () => void };
 }) {
   const doc = useWikiDocument(rel);
-  const { content, draft, setDraft, loading, error, editorKey, editable, review, saveState, flush } = doc;
+  const { content, draft, setDraft, loading, error, editorKey, review, saveState, flush } = doc;
   useImperativeHandle(navigationRef, () => ({ flush }), [flush]);
   const { t } = useTranslation('page');
   const books = useBookStore(s => s.books);
@@ -195,7 +195,7 @@ export function WikiDocCard({
     toast(users.length > 1 ? t('docCard.savedShared', { count: users.length }) : t('docCard.saved'));
   };
 
-  const writable = editable && (shared ? editing : !readOnly);
+  const writable = shared ? editing : !readOnly;
   /** 标题框与正文同一口径，另加读取中 / 读取失败 */
   const titleWritable = writable && !loading && !error;
 
@@ -332,7 +332,7 @@ export function WikiDocCard({
                   open={annotationsOpen}
                   onToggle={() => setAnnotationsOpen(v => !v)}
                   busy={review.busy}
-                  onAcceptAll={review.markSeen}
+                  onAcceptAll={review.acceptAll}
                 />
               )}
               <div

@@ -3,8 +3,10 @@
  *
  * wiki 文件在磁盘上，主要写入者是外部 agent（Claude Code），应用只是观察者——磁盘不会告诉
  * 我们「这次改动是谁写的」。所以应用自存一份每页内容指纹（wiki_page_state，v98）：
- *   · 应用内保存/新建 → markUserEdit：打「用户」标，同步指纹（自己的写不能再被认成 AI）。
+ *   · 应用内保存/新建 → markUserEdit：打「用户」标，同步指纹（自己的写不能再被认成 AI），
+ *     审查快照也推到这一版——快照就是「用户上次确认过的全文」，用户自己写的不进审查。
  *   · 扫描对账 → reconcile：指纹变了而又不是应用刚存的那份，就是外部 agent 写的，打「AI」标。
+ *     对账不碰快照，外部改动才留得下与快照的差异供审查（见 reviewEngine）。
  * 两个标位只加不减；从磁盘消失的页面留着行不删（批 4 的审查历史还要用）。
  *
  * DB 访问走注入的 ports，逻辑本身是纯的，测试直接喂内存表（参照 wikiIndex 的 ports 风格）。
@@ -33,6 +35,8 @@ interface StateRow {
   last_seen_hash: string;
   edited_by_user: number;
   edited_by_ai: number;
+  /** 只是 null 与否有用：对账给存量用户页补快照（见 reconcile） */
+  review_snapshot: string | null;
 }
 
 /** 产品侧 ports：非桌面环境下读空写空，归属整块静默缺席 */
@@ -63,14 +67,14 @@ function editorsOf(row: { edited_by_user: number; edited_by_ai: number }): PageE
 
 async function loadRows(root: string, ports: PageAttributionPorts): Promise<StateRow[]> {
   return await ports.select<StateRow[]>(
-    'SELECT rel, last_seen_hash, edited_by_user, edited_by_ai FROM wiki_page_state WHERE root = ?',
+    'SELECT rel, last_seen_hash, edited_by_user, edited_by_ai, review_snapshot FROM wiki_page_state WHERE root = ?',
     [root],
   );
 }
 
 /**
  * 应用内保存/新建一页：打「用户」标并把指纹推到刚写下去的内容——紧接着的 reconcile 看到
- * 指纹没变，就不会把用户自己的保存误判成 AI 写的。已有的「AI」标不动。
+ * 指纹没变，就不会把用户自己的保存误判成 AI 写的。审查快照同步推到这一版。已有的「AI」标不动。
  */
 export async function markUserEdit(
   root: string,
@@ -79,14 +83,17 @@ export async function markUserEdit(
   ports: PageAttributionPorts = createPageAttributionPorts(),
 ): Promise<void> {
   const hash = await hashContent(content);
+  const now = Date.now();
   await ports.executeBatch([{
-    sql: `INSERT INTO wiki_page_state (root, rel, last_seen_hash, edited_by_user, edited_by_ai, updated_at)
-          VALUES (?, ?, ?, 1, 0, ?)
+    sql: `INSERT INTO wiki_page_state (root, rel, last_seen_hash, edited_by_user, edited_by_ai, review_snapshot, reviewed_at, updated_at)
+          VALUES (?, ?, ?, 1, 0, ?, ?, ?)
           ON CONFLICT(root, rel) DO UPDATE SET
             last_seen_hash = excluded.last_seen_hash,
             edited_by_user = 1,
+            review_snapshot = excluded.review_snapshot,
+            reviewed_at = excluded.reviewed_at,
             updated_at = excluded.updated_at`,
-    params: [root, rel, hash, Date.now()],
+    params: [root, rel, hash, content, now, now],
   }]);
 }
 
@@ -94,7 +101,8 @@ export async function markUserEdit(
  * 扫描对账：拿这一轮从磁盘读到的全部页面与库里的指纹比一遍。
  *   · 库里没有这一页 → 磁盘上凭空出现的，视为 AI 写的（应用自己建的页在建的那一刻就落了行）。
  *   · 指纹变了 → 不是应用写的那一版，AI 改过。
- *   · 指纹没变 → 什么都不做。
+ *   · 指纹没变 → 什么都不做；唯一例外：用户写过而还没有审查快照的存量页（快照随用户保存写入
+ *     是 2026-10-15 之后的事），此刻盘上就是用户上次保存的那一版，补记成快照，之后的外部改动才有得比。
  * 消失的页面记录保留。返回对账后的全量归属（含本轮没出现的历史页面）。
  */
 export async function reconcile(
@@ -123,7 +131,16 @@ export async function reconcile(
       attribution.set(rel, { user: false, ai: true });
       continue;
     }
-    if (row.last_seen_hash === hash) continue;
+    if (row.last_seen_hash === hash) {
+      if (row.edited_by_user === 1 && row.review_snapshot === null) {
+        statements.push({
+          sql: `UPDATE wiki_page_state SET review_snapshot = ?, reviewed_at = ?, updated_at = ?
+                WHERE root = ? AND rel = ?`,
+          params: [pages[i].content, now, now, root, rel],
+        });
+      }
+      continue;
+    }
     statements.push({
       sql: `UPDATE wiki_page_state SET last_seen_hash = ?, edited_by_ai = 1, updated_at = ?
             WHERE root = ? AND rel = ?`,
@@ -158,6 +175,8 @@ async function loadRow(root: string, rel: string, ports: PageAttributionPorts): 
  * 页面换了路径（内容总结迁成总结）：旧 rel 的那一行整行搬到新 rel 下——编辑者标位与审查快照原样带走，旧行删掉。
  * 应用顺手改过内容（from → to）：旧行指纹正是 from 的，就推到 to 的，免得对账把这次搬家认成 AI 写的；
  * 旧行指纹已经不是 from 的（上次对账之后外部又改过），指纹原样带走，下一轮对账照旧认出那次外部改动。
+ * 审查快照同理：快照正是 from（用户审过/写过的就是迁移前那一版）就换成 to，迁移顺手加的出处行不会被当成一条待审查的「新增」；
+ * 快照不是 from（本来就有待审查改动）原样带走，那些改动照旧待审查。
  * 旧 rel 没有行（从没对过账）就什么都不写，新页由对账按「凭空出现」处理。新 rel 上已有的行（对账抢先插的）被盖掉。
  */
 export async function moveRelState(
@@ -171,6 +190,7 @@ export async function moveRelState(
   const row = await loadRow(root, from, ports);
   if (!row) return;
   const hash = row.last_seen_hash === await hashContent(content.from) ? await hashContent(content.to) : row.last_seen_hash;
+  const snapshot = row.review_snapshot === content.from ? content.to : row.review_snapshot;
   await ports.executeBatch([
     {
       sql: `INSERT INTO wiki_page_state (root, rel, last_seen_hash, edited_by_user, edited_by_ai, review_snapshot, reviewed_at, updated_at)
@@ -182,7 +202,7 @@ export async function moveRelState(
               review_snapshot = excluded.review_snapshot,
               reviewed_at = excluded.reviewed_at,
               updated_at = excluded.updated_at`,
-      params: [root, to, hash, row.edited_by_user, row.edited_by_ai, row.review_snapshot, row.reviewed_at, Date.now()],
+      params: [root, to, hash, row.edited_by_user, row.edited_by_ai, snapshot, row.reviewed_at, Date.now()],
     },
     { sql: 'DELETE FROM wiki_page_state WHERE root = ? AND rel = ?', params: [root, from] },
   ]);

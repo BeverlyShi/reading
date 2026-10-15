@@ -1,18 +1,18 @@
 /**
  * usePageReview — 一页的审查态与三个动作（问题导向知识库 · 批 4b）
  *
- * 方向别搞反（口径见 reviewEngine 文件头）：
+ * 只审「用户写过的页被外部改了正文」（口径见 reviewEngine 文件头）。方向别搞反：
  *   · ✓ 保留 → acceptChange 得新快照 → saveSnapshot 落库，**磁盘文件一个字都不动**；
  *   · ✗ 撤销 → revertChange 得新全文 → writeFile 写盘 → markUserEdit 推指纹（否则下一轮
- *     对账会把用户的回滚当成 AI 改的）→ 把新全文交回给页面。
- * 每处理一条重算 diff 刷新批注；快照与当前内容收敛到一致时顺手把快照对齐到当前全文，
- * 三态自动翻绿——没有整页确认按钮。
+ *     对账会把用户的回滚当成 AI 改的）→ 把新全文交回给页面；
+ *   · 全部保留 → 快照直接对齐到当前全文。
+ * 每处理一条重算 diff 刷新批注；快照与当前内容收敛到一致时顺手把快照对齐到当前全文，状态自动翻绿。
  *
- * 审查只针对**应用外面**改的内容（Claude Code / MCP 那条路）。用户自己在编辑器里写的
- * 不进审查流——落盘后由 noteUserSave 把快照一并推到新内容，否则纯内容比对会把用户
- * 自己敲的字列成待审查条目（审查引擎不看是谁改的，见 reviewEngine）。
+ * 用户自己在编辑器里写的不进审查流——落盘后由 noteUserSave 把快照一并推到新内容，否则纯内容
+ * 比对会把用户自己敲的字列成待审查条目（审查引擎不看是谁改的，见 reviewEngine）。待审查时不锁页，
+ * 用户接着写并保存就等于全部保留。
  *
- * 不参与审查的页面（摘录、主题总结、索引之外的页）整块静默：state 恒为 null，什么都不出。
+ * 不参与审查的页面（摘录、索引之外的页、用户没写过的页）整块静默：state 恒为 null，什么都不出。
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -44,14 +44,15 @@ export interface PageReview {
   busy: boolean;
   accept: (changeId: string) => void;
   revert: (changeId: string) => void;
-  markSeen: () => void;
+  /** 全部保留：快照对齐到当前全文 */
+  acceptAll: () => void;
   /** 用户自己存了盘：把快照一并推到这一版，自己的改动不进审查流 */
   noteUserSave: (content: string) => void;
 }
 
 /** 处理到只差块间空白时直接把快照对齐到当前全文：逐字节一致，reviewedAt 也跟着推到现在 */
 function settleSnapshot(snapshot: string, current: string): string {
-  return pageReviewState({ reviewSnapshot: snapshot }, current) === 'clean' ? current : snapshot;
+  return pageReviewState({ reviewSnapshot: snapshot, editedByUser: true }, current) === 'clean' ? current : snapshot;
 }
 
 export function usePageReview(
@@ -63,7 +64,7 @@ export function usePageReview(
   const root = useWikiStore(s => s.root);
   const setReviewState = useWikiIndexStore(s => s.setReviewState);
   const reviewable = type !== undefined && isReviewable(type);
-  // undefined = 还没读到审查行（区别于 null = 库里没有这一页 = 从未审查）
+  // undefined = 还没读到审查行（区别于 null = 库里没有这一页 = 不审）
   const [row, setRow] = useState<ReviewRow | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
 
@@ -77,19 +78,21 @@ export function usePageReview(
     return () => { alive = false; };
   }, [root, rel, reviewable]);
 
+  // 没读到行、库里没这一页、用户没写过、类型不审 → 整块静默
+  const active = reviewable && !!row?.editedByUser;
   const state = useMemo(
-    () => (row === undefined ? null : pageReviewState(row, content)),
-    [row, content],
+    () => (active && row ? pageReviewState(row, content) : null),
+    [active, row, content],
   );
   const changes = useMemo(
-    () => (row === undefined ? [] : listChanges(row, content)),
-    [row, content],
+    () => (active && row ? listChanges(row, content) : []),
+    [active, row, content],
   );
 
-  /** 一次动作之后：记下新快照，并把这一页的三态推给全库徽标 */
+  /** 一次动作之后：记下新快照，并把这一页的审查态推给全库徽标 */
   const applySnapshot = useCallback((snapshot: string, current: string) => {
-    setRow({ rel, reviewSnapshot: snapshot, reviewedAt: Date.now() });
-    setReviewState(rel, pageReviewState({ reviewSnapshot: snapshot }, current));
+    setRow({ rel, reviewSnapshot: snapshot, reviewedAt: Date.now(), editedByUser: true });
+    setReviewState(rel, pageReviewState({ reviewSnapshot: snapshot, editedByUser: true }, current));
   }, [rel, setReviewState]);
 
   const accept = useCallback((changeId: string) => {
@@ -132,23 +135,18 @@ export function usePageReview(
   }, [root, rel, content, row, busy, applySnapshot, onContentChange]);
 
   /**
-   * 用户自己存盘之后调：把快照推到刚写下去的这一版。
-   *
-   * 只在这一页**已经审查过**（有快照）时才推——从未审查的页面保持 never，
-   * 不能因为用户改了个错别字就把整页当成已审查。
-   * 有待审查改动时正文是只读的，所以这里不会把 AI 的改动顺手吞掉。
+   * 用户自己存盘之后调：把快照推到刚写下去的这一版，这一页从此算「用户写过」。
+   * 待审查时用户接着写并保存，就等于全部保留。
    */
   const noteUserSave = useCallback((next: string) => {
     if (!root) return;
-    const snapshot = row?.reviewSnapshot;
-    if (snapshot === null || snapshot === undefined) return;
     // 先同步推本地行：content 与 row 在同一次渲染里一起变，
-    // 否则中间会闪一帧 dirty，正文被切成只读批注视图、编辑器连同光标一起没了
+    // 否则中间会闪一帧 dirty，正文被切成批注视图、编辑器连同光标一起没了
     applySnapshot(next, next);
     void saveSnapshot(root, rel, next).catch(() => { /* 落库失败下次保存再推 */ });
-  }, [root, rel, row, applySnapshot]);
+  }, [root, rel, applySnapshot]);
 
-  const markSeen = useCallback(() => {
+  const acceptAll = useCallback(() => {
     if (!root || busy) return;
     setBusy(true);
     void (async () => {
@@ -163,5 +161,5 @@ export function usePageReview(
     })();
   }, [root, rel, content, busy, applySnapshot]);
 
-  return { state, changes, busy, accept, revert, markSeen, noteUserSave };
+  return { state, changes, busy, accept, revert, acceptAll, noteUserSave };
 }

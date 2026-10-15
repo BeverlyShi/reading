@@ -26,18 +26,10 @@ export const STATUS_LABEL: Record<QuestionStatus, string> = {
   get '已回答'() { return i18n.t('page:status.answered'); }, // i18n-exception: 页头 status 的落盘值
 };
 
-/** 审查三态色点（批 4b）：从未审查=中性灰，有未审查改动=待处理暖金，已审查=成功绿 */
+/** 审查两态色点（批 4b）：有未审查改动=待处理暖金，已审查=成功绿 */
 export const REVIEW_DOT: Record<PageReviewState, string> = {
-  never: 'bg-muted-foreground/40',
   dirty: 'bg-warning',
   clean: 'bg-success',
-};
-
-/** 三态文案，色点的 title 与右栏那行共用 */
-export const REVIEW_LABEL: Record<PageReviewState, string> = {
-  get never() { return i18n.t('page:review.never'); },
-  get dirty() { return i18n.t('page:review.dirty'); },
-  get clean() { return i18n.t('page:review.clean'); },
 };
 
 /**

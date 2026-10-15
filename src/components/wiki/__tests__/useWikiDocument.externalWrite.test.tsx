@@ -10,19 +10,20 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { readFile, writeFile, commitWiki, markUserEdit } = vi.hoisted(() => ({
+const { readFile, writeFile, commitWiki, markUserEdit, review } = vi.hoisted(() => ({
   readFile: vi.fn(), writeFile: vi.fn(), commitWiki: vi.fn(), markUserEdit: vi.fn(),
+  review: { state: null as 'clean' | 'dirty' | null, noteUserSave: vi.fn() },
 }));
 vi.mock('@/services/wiki/wikiService', () => ({ readFile, writeFile, commitWiki }));
 vi.mock('@/services/wiki/pageAttribution', () => ({ markUserEdit }));
 vi.mock('@/stores/wikiIndexStore', () => ({
   useWikiIndex: () => ({ index: { byRel: new Map() }, updatePageSoon: () => {}, applyDraft: () => {} }),
 }));
-// 审查另有自己的测试，这里只要它别真去读库
+// 审查另有自己的测试，这里只要它别真去读库；state 可调，验「待审查不锁页」
 vi.mock('@/components/wiki/usePageReview', () => ({
   usePageReview: () => ({
-    state: null, changes: [], busy: false,
-    accept: () => {}, revert: () => {}, markSeen: () => {}, noteUserSave: () => {},
+    state: review.state, changes: [], busy: false,
+    accept: () => {}, revert: () => {}, acceptAll: () => {}, noteUserSave: review.noteUserSave,
   }),
 }));
 vi.mock('@/stores/wikiStore', async () => {
@@ -65,6 +66,8 @@ describe('撞写防护', () => {
     writeFile.mockReset().mockResolvedValue(undefined);
     commitWiki.mockReset().mockResolvedValue(undefined);
     markUserEdit.mockReset().mockResolvedValue(undefined);
+    review.state = null;
+    review.noteUserSave.mockReset();
     useWikiStore.setState({ root: '/wiki', lastExternalWrite: null });
   });
   afterEach(() => { vi.useRealTimers(); });
@@ -122,5 +125,31 @@ describe('撞写防护', () => {
 
     await act(async () => { vi.advanceTimersByTime(800); });
     expect(writeFile).toHaveBeenCalledWith('/wiki', REL, `${HEAD}我正在写的一段。\n`, { commit: false });
+  });
+});
+
+describe('待审查不锁页', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    readFile.mockReset().mockResolvedValue(DISK);
+    writeFile.mockReset().mockResolvedValue(undefined);
+    commitWiki.mockReset().mockResolvedValue(undefined);
+    markUserEdit.mockReset().mockResolvedValue(undefined);
+    review.state = 'dirty';
+    review.noteUserSave.mockReset();
+    useWikiStore.setState({ root: '/wiki', lastExternalWrite: null });
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('有待审查改动时照常可写：自动保存落盘，保存即全部保留（快照推到新全文）', async () => {
+    const { result } = await openPage();
+    expect('editable' in result.current).toBe(false);
+
+    await act(async () => { result.current.setDraft('我接着写的一段。'); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+
+    const saved = `${HEAD}我接着写的一段。\n`;
+    expect(writeFile).toHaveBeenCalledWith('/wiki', REL, saved, { commit: false });
+    expect(review.noteUserSave).toHaveBeenCalledWith(saved);
   });
 });

@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { updateWikiIndexPage, type WikiIndex } from '@/services/wiki/wikiIndex';
+import type { PageReviewState } from '@/services/wiki/reviewEngine';
+import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { TopicMapDrawer, TopicMapList } from '../TopicMapDrawer';
-import { FILES, NOTE, OTHER_TOPIC, RATE, SGOV, TOPIC, fixtureBooks, fixtureGraph, fixtureIndex } from './topicListingFixture';
+import { DURATION, FILES, NOTE, OTHER_TOPIC, RATE, SGOV, TOPIC, fixtureBooks, fixtureGraph, fixtureIndex } from './topicListingFixture';
 
 const store = vi.hoisted(() => ({ books: [] as unknown[] }));
 vi.mock('@/stores/bookStore', () => ({
@@ -11,6 +13,7 @@ vi.mock('@/stores/bookStore', () => ({
 
 beforeEach(() => {
   store.books = fixtureBooks();
+  useWikiIndexStore.setState({ reviewStates: new Map() });
 });
 
 const makeHandlers = () => ({
@@ -52,6 +55,16 @@ describe('TopicMapDrawer', () => {
 });
 
 describe('TopicMapList', () => {
+  it('待审查小点：store 里该页 dirty 的行出小点，clean 的不出', async () => {
+    const index = await fixtureIndex();
+    useWikiIndexStore.setState({ reviewStates: new Map<string, PageReviewState>([[NOTE, 'dirty'], [DURATION, 'clean']]) });
+    renderList(index, null);
+    const dots = within(members()).getAllByLabelText('有 AI 改动待确认');
+    expect(dots).toHaveLength(1);
+    expect(dots[0].closest('button')?.textContent).toContain('入门笔记');
+    expect(within(members()).getByRole('button', { name: /久期/ }).querySelector('[aria-label="有 AI 改动待确认"]')).toBeNull();
+  });
+
   it('固定列当前主题：组 1 是区域里的全部内容，原文下缩进摘录；组末添加 / 导入', async () => {
     const index = await fixtureIndex();
     const { handlers } = renderList(index, null);

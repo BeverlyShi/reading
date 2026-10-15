@@ -6,9 +6,9 @@
  * 四类页面的页头元信息都带一行「被 N 篇输出引用」——写出去的东西要能反向找回来（见 OutputCitations）。
  * 四类页面一律先剥 frontmatter 再渲染——页头是给 agent 看的，不该出现在正文里。
  *
- * 参与审查的三类页（问题/概念/实体）多两件事：顶部一条 bar（从未审查 / 有未审查改动）与
- * 元信息区的三态行；有未审查改动时正文不再整体一个 WikiMarkdown，改成逐块渲染、在每条改动
- * 的锚点插一枚批注块（见 ReviewBody / usePageReview）。不走审查的页与索引外的页不出任何审查元素。
+ * 参与审查的页（问题/概念/实体/总结）多一件事：用户写过的页被外部改了正文时，顶部出一条
+ * 「有 AI 改动待确认」的 bar，正文改成逐块渲染、在每条改动的锚点插一枚批注块（见 ReviewBody /
+ * usePageReview）；收起批注就回到常驻编辑器，页面不因审查只读。不走审查的页与索引外的页不出任何审查元素。
  *
  * 版面本身（栏区 + 常驻右栏）由 WikiPageShell 出：两类版面只负责给它页头、正文、右栏附加内容，
  * 关系图与预览栏的多栏并置在外壳里，两类页面因此同一套行为。
@@ -49,15 +49,15 @@ import { DOC_H1, DOC_META, KnowledgeBacklinks, SharedKnowledgeBanner } from './D
 import type { TopicWorkspace } from './topicWorkspace';
 import type { PageReview } from './usePageReview';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
-import { useWikiIndex } from '@/stores/wikiIndexStore';
+import { useWikiIndex, useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { EditorAvatars, editorsLabel } from './EditorAvatars';
 import { OutputCitations } from './OutputCitations';
 import { ReviewBody } from './ReviewBody';
 import { WikiEditor } from './WikiEditor';
-import { ReviewDirtyBar, ReviewNeverBar, ReviewStateLine } from './ReviewAnnotation';
+import { ReviewDirtyBar } from './ReviewAnnotation';
 import type { RenameOutput } from './WikiDocCard';
 import { WikiPageShell, type OpenBookRequest } from './WikiPageShell';
-import { STATUS_LABEL, TYPE_META, typeDotClass } from './wikiVisuals';
+import { REVIEW_DOT, STATUS_LABEL, TYPE_META, typeDotClass } from './wikiVisuals';
 
 export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush, review, editor, head, left, onRenameOutput, onNewOutput, onRenameTopic, noteEmpty, noteFooter, openBookRequest, onOpenBookHandled, index: displayIndex }: {
   rel: string;
@@ -120,21 +120,16 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
       onOpenPage={openLink}
     />
   );
-  const reviewBar = review.state === 'never'
-    ? <ReviewNeverBar busy={review.busy} onMarkSeen={review.markSeen} />
-    : review.state === 'dirty'
-      ? (
-        <ReviewDirtyBar
-          open={annotationsOpen}
-          onToggle={() => setAnnotationsOpen(v => !v)}
-          busy={review.busy}
-          // 全部保留 = 快照对齐到当前全文：磁盘一个字不动，批注清空，正文随即恢复可写
-          onAcceptAll={review.markSeen}
-        />
-      )
-      : null;
-  const reviewLine = review.state
-    ? <ReviewStateLine state={review.state} />
+  const reviewBar = review.state === 'dirty'
+    ? (
+      <ReviewDirtyBar
+        open={annotationsOpen}
+        onToggle={() => setAnnotationsOpen(v => !v)}
+        busy={review.busy}
+        // 全部保留 = 快照对齐到当前全文：磁盘一个字不动，批注清空
+        onAcceptAll={review.acceptAll}
+      />
+    )
     : null;
 
   if (page?.type === 'question') {
@@ -146,7 +141,6 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
         names={names}
         editors={attribution?.get(rel)}
         reviewBar={reviewBar}
-        reviewLine={reviewLine}
         onOpenPage={onOpenPage}
         onOpenBook={onOpenBook}
         head={head}
@@ -169,7 +163,6 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
         index={index}
         names={names}
         reviewBar={reviewBar}
-        reviewLine={reviewLine}
         onOpenPage={onOpenPage}
         onOpenBook={onOpenBook}
         onFlush={onFlush}
@@ -188,7 +181,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
 
 // ── 问题页：左正文 + 右元信息 ──────────────────────────────────────────────
 
-function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLine, onOpenPage, onOpenBook, head, left, onRenameOutput, onNewOutput, onRenameTopic, noteEmpty, noteFooter, openBookRequest, onOpenBookHandled }: {
+function QuestionLayout({ page, body, index, names, editors, reviewBar, onOpenPage, onOpenBook, head, left, onRenameOutput, onNewOutput, onRenameTopic, noteEmpty, noteFooter, openBookRequest, onOpenBookHandled }: {
   page: WikiPage;
   /** 正文按外壳给的链接处理器渲染（宽屏开预览栏，窄屏整页跳转） */
   body: (onOpenPage: (rel: string) => void) => ReactNode;
@@ -196,9 +189,8 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
   names: WikiNameIndex;
   /** 这一页被谁编辑过；没有记录就不出那一行 */
   editors?: PageEditors;
-  /** 审查态的顶部条与三态行；不参与审查的页面传 null */
+  /** 审查态的顶部条；没有待审查改动的页面传 null */
   reviewBar: ReactNode;
-  reviewLine: ReactNode;
   onOpenPage: (rel: string) => void;
   onOpenBook: OpenBook;
   head?: (workspace: TopicWorkspace) => ReactNode;
@@ -248,8 +240,6 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
         <>
           {/* 这一页被自己写的哪几篇文章用过：四类页面一视同仁，写出去的东西要能反向找回来 */}
           <OutputCitations page={page} index={index} onOpenPage={onOpenPage} />
-          {/* 审查三态行：审查行没读到之前不出那一行 */}
-          {reviewLine}
           {editorsText && (
             <div className="flex items-center gap-2">
               <EditorAvatars editors={editors} />
@@ -339,7 +329,8 @@ function TopicDocList({ outputs, onOpen, footer }: {
   onOpen: (rel: string) => void;
   footer?: ReactNode;
 }) {
-  const { t } = useTranslation('editor');
+  const { t } = useTranslation(['editor', 'page']);
+  const reviewStates = useWikiIndexStore(s => s.reviewStates);
   return (
     <div className="max-w-[720px] overflow-hidden rounded-lg border border-border">
       {outputs.map((output, i) => {
@@ -357,6 +348,9 @@ function TopicDocList({ outputs, onOpen, footer }: {
           >
             <span className={typeDotClass(output.type)} />
             <span className="min-w-0 flex-1 truncate">{output.title}</span>
+            {reviewStates.get(output.rel) === 'dirty' && (
+              <span aria-label={t('page:review.pending')} title={t('page:review.pending')} className={cn('size-1.5 shrink-0 rounded-full', REVIEW_DOT.dirty)} />
+            )}
             {edited && <span className="shrink-0 text-[11px] text-muted-foreground">{t('readingView.edited', { time: edited })}</span>}
           </button>
         );
@@ -445,15 +439,14 @@ function ConflictBanner({ pages, onOpenPage }: {
 
 // ── 来源 / 概念 / 实体：共用双栏版面（正文 + 右栏关系图，与问题页同形态）────────
 
-function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpenPage, onOpenBook, onFlush }: {
+function MaterialLayout({ page, body, index, names, reviewBar, onOpenPage, onOpenBook, onFlush }: {
   page: WikiPage;
   /** 同 QuestionLayout：链接怎么开由外壳决定；withEditor=false 时正文只读 */
   body: (onOpenPage: (rel: string) => void, withEditor?: boolean) => ReactNode;
   index: WikiIndex;
   names: WikiNameIndex;
-  /** 审查态的顶部条与三态行；不走审查的页（摘录）传 null，整块不出 */
+  /** 审查态的顶部条；没有待审查改动的页（含摘录）传 null，整块不出 */
   reviewBar: ReactNode;
-  reviewLine: ReactNode;
   onOpenPage: (rel: string) => void;
   onOpenBook: OpenBook;
   onFlush?: () => Promise<boolean>;
@@ -495,7 +488,6 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
     <>
       {/* 这一页被自己写的哪几篇文章用过：四类页面一视同仁，写出去的东西要能反向找回来 */}
       <OutputCitations page={page} index={index} onOpenPage={onOpenPage} />
-      {reviewLine && <div className="mt-2">{reviewLine}</div>}
     </>
   );
 

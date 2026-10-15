@@ -1,6 +1,6 @@
 # 数据库结构与 Rust 命令
 
-> 最后核实：2026-09-13（主题书架合并：主题与资料多对多与未归类口径、文档归属、固定主题与旧分组标记的 localStorage 结构、主题资料文件夹界面限两层；SQLite 迁移未变）· 更早核实 2026-09-08（wikiLink 原书 target 与书籍引用上下文；主题多层资料文件夹与子树移动；主题自定义模块支持 React/HTML 与文字编辑；学习主题 TipTap 原生文件与 book_ids 契约；SQLite 迁移未变）· 画布老表
+> 最后核实：2026-10-15（审查规则重定：只审用户写过的页被外部改了正文、待审查不锁页，`moveRelState` 快照随迁移推进，见「按 rel 存的状态改键」下「审查规则」）· 更早核实 2026-09-13（主题书架合并：主题与资料多对多与未归类口径、文档归属、固定主题与旧分组标记的 localStorage 结构、主题资料文件夹界面限两层；SQLite 迁移未变）· 更早核实 2026-09-08（wikiLink 原书 target 与书籍引用上下文；主题多层资料文件夹与子树移动；主题自定义模块支持 React/HTML 与文字编辑；学习主题 TipTap 原生文件与 book_ids 契约；SQLite 迁移未变）· 画布老表
 > （岛/簇/节点/边/大纲/产出物那一族）前端代码已一行不读不写，表与迁移历史原样保留、只剩 Rust 级联
 > 清理会顺手清行；**写作卡片画布（`canvas_cards` v83 / `canvas_components` v84 / `canvas_templates`
 > v85 / `canvas_regions` v86 / `canvas_card_media` v88）也已于 2026-08-30 随产品转向退役**，其中只有
@@ -138,9 +138,15 @@
   `待办.md` 同样改一遍。只写标题的 `[[X]]` 标题没变就不动（照样解析到新页）。
   改写不算用户编辑：`noteAppRewrite` 只把 `wiki_page_state` 指纹推到改写后（指纹仍是改写前那版时）、审查快照用同一改写过一遍。
 - **按 rel 存的状态改键**（运行时 UPDATE，**无 schema 迁移，下一个迁移仍是 v108**）：`wiki_page_state` 整行搬到新 rel
-  （`moveRelState`：标位与审查快照原样，指纹同上）；localStorage 全部 `pageTabs:*` 标签布局里的旧 rel（以旧页为宿主的那套整份挪到
+  （`moveRelState`：标位原样，指纹同上；审查快照同理——快照正是迁移前全文就换成迁移后全文，迁移顺手加的 `[[book:B]]`
+  出处行不成一条待审查的「新增」，快照不是迁移前全文（本来就有待审查改动）原样带走）；localStorage 全部 `pageTabs:*` 标签布局里的旧 rel（以旧页为宿主的那套整份挪到
   新键）、`wenji.recent:<root>`（改成 `outputDoc` 那一类）、`wenji.topicPins`（真固定过才动）。知识地图坐标不用动：内容总结是卫星，
   不进布局、不存坐标。开着的标签与导航栈经 `wikiStore.lastRelMoves` 换 rel（见 [状态与导航](state-navigation.md)）。
+- **审查规则**（2026-10-15 重定，`services/wiki/reviewEngine.ts`）：`wiki_page_state.review_snapshot` 是审查基线。
+  只审「用户写过的页（`edited_by_user`）被应用外部（Claude 经 MCP 等）改了正文」；只改页头（归属、状态、关系、`book_ids`）
+  不算；AI 新建、用户从没写过的页不审。可审类型是 question / concept / entity / output。`markUserEdit` 每次应用内写盘都把
+  快照推到这一版全文，所以用户自己的改动永远不进审查。审查态只有 `clean | dirty`；待审查不锁页，用户在待审查时接着写并
+  保存 = 全部保留（快照随这次保存推到新全文）。
 - **顺序与幂等**：建新文件 → 改反链与待办 → 状态改键 → 最后删旧文件；任何一步失败只抛错、留着旧文件。重跑时候选路径上已有文件且
   **正文**（去页头）与这次要落的一致，就认定是上一轮建好的、接着往下做——页头不比（主题归属或用户改过页头都不该再生出「X 2」）；
   链接改写只改仍解析到旧页的，状态搬家旧行没了就不做。失败的页 toast.error，本次会话不再重试，下次打开 app 再迁。

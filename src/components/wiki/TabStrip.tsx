@@ -33,6 +33,7 @@ import { pageTitleFromRel } from '@/services/wiki/refClipboard';
 import { formatMonthDayFromMs } from '@/services/wiki/pageView';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { cn } from '@/lib/utils';
+import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger,
 } from '@/components/ui/context-menu';
@@ -42,6 +43,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { MENU_ITEM } from '@/components/topics/TopicActionsMenu';
 import { domIndexToTabIndex, insertIndex, type Pane, type PageTab } from './pageTabs';
+import { REVIEW_DOT } from './wikiVisuals';
 import type { TabDragState } from './useTabDrag';
 
 /** 调用方自定的标签文案：主题工作区里原文标签显示书名（rel 是 `book:<id>` 哨兵，索引里查不到） */
@@ -256,6 +258,7 @@ function Tab({
   const label = labelOf?.(tab) ?? null;
   const title = label?.title ?? (tab.main ? mainTitle : page?.title ?? tab.rel);
   const hasRight = pane.tabs.slice(position + 1).some(item => !item.pinned);
+  const pending = useWikiIndexStore(s => s.reviewStates.get(tab.rel) === 'dirty');
 
   async function copyLink() {
     try {
@@ -299,6 +302,9 @@ function Tab({
         )}
       >
         <span className={cn('flex-1 min-w-0 truncate', active && 'font-semibold')}>{title}</span>
+        {!tab.main && pending && (
+          <span aria-label={t('review.pending')} title={t('review.pending')} className={cn('size-1.5 shrink-0 rounded-full', REVIEW_DOT.dirty)} />
+        )}
         {!tab.main && !tab.pinned && (
           <button
             aria-label={t('tabs.closeNamed', { title })}

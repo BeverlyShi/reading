@@ -9,9 +9,9 @@
  * 换页面/失焦/卸载前 flush。调用方只报状态，不请用户点。
  *
  * 审查在这一层持有（不在版面层）：保存要把审查快照一并推进，两者必须在同一次渲染里一起变——
- * 否则中间会闪一帧「有未审查改动」，正文被切成只读批注视图，编辑器连同光标一起没了。
+ * 否则中间会闪一帧「有未审查改动」，正文被切成批注视图，编辑器连同光标一起没了。
  * 审查只针对应用外面改的内容，用户自己写的从不进审查流（见 usePageReview）。
- * 反过来，真有待审查的改动时正文只读（editable=false）：先审查再写，免得两边的改动混在一起。
+ * 待审查不锁页：正文照常可写，用户接着写并保存就等于全部保留（快照推到新全文）。
  *
  * 主题正文保存为 TipTap JSON，页头保留在 envelope.head；其他页的 frontmatter 与文末空白
  * 仍逐字节拼回 Markdown。文件可能被外部 agent 改写，所以窗口重新聚焦时重读一次，
@@ -88,8 +88,6 @@ export interface WikiDocument {
   editorKey: number;
   /** 从源码模式切回来这种时刻手动重建一次编辑器 */
   rebuildEditor: () => void;
-  /** 有待审查改动时为 false：先审查再写 */
-  editable: boolean;
   /**
    * 磁盘上这一页刚被外部改过（Claude 的 edit_page），而手上还有没保存的改动：
    * 两版不一致，自动保存暂停着，等用户选一边。没冲突时为 null（那种情况直接重载）。
@@ -171,8 +169,6 @@ export function useWikiDocument(rel: string): WikiDocument {
   }, [isTopic]);
 
   const review = usePageReview(rel, content, pageType, applyExternalContent);
-  // 有待审查改动 = 先审查再写：正文只读，处理完（或点「全部保留」）自动恢复
-  const editable = review.state !== 'dirty';
 
   const adoptSavedContent = useCallback((next: string) => {
     applyExternalContent(next);
@@ -203,7 +199,7 @@ export function useWikiDocument(rel: string): WikiDocument {
     rel,
     text: composed,
     baseline: content,
-    enabled: loadedIdentity === identity && !loading && !error && editable,
+    enabled: loadedIdentity === identity && !loading && !error,
     // 补全菜单开着、或撞上外部写盘等用户选边时先别落盘（内容仍记着，flush 不会丢）
     paused: suggesting || externalChange !== null,
     guard: guardTopicWrite,
@@ -217,7 +213,8 @@ export function useWikiDocument(rel: string): WikiDocument {
       // 自动迁移可能先于审阅行读完；格式转换不能顺手接受尚未审阅的外部正文。
       const migrationOnly = isTopic && !parseNativeTopic(content)
         && serializeNativeTopic(migrateTopicMarkdown(content)) === text;
-      if (!migrationOnly && review.state !== 'dirty') review.noteUserSave(text);
+      // 待审查时用户接着写并保存 = 全部保留
+      if (!migrationOnly) review.noteUserSave(text);
       // 正文里新写的 `[[链接]]` 得让全库索引看见，关系图才跟得上；攒一下只重读这一页，不为每次落盘扫全库
       updatePageSoon(rel);
     }, [review, updatePageSoon, rel, isTopic, content]),
@@ -318,10 +315,10 @@ export function useWikiDocument(rel: string): WikiDocument {
 
   const rebuildEditor = useCallback(() => { setEditorKey(k => k + 1); }, []);
   const setMaterials = useCallback((next: TopicMaterials) => {
-    if (!isTopic || loading || error || loadedIdentity !== identity || !editable) return;
+    if (!isTopic || loading || error || loadedIdentity !== identity) return;
     validateTopicMaterials(next);
     setMaterialsOverride(next);
-  }, [isTopic, loading, error, loadedIdentity, identity, editable]);
+  }, [isTopic, loading, error, loadedIdentity, identity]);
   const setBookIds = useCallback((bookIds: string[]) => {
     const ids = [...new Set(bookIds.map(id => id.trim()).filter(Boolean))];
     if (loading || error) {
@@ -360,7 +357,6 @@ export function useWikiDocument(rel: string): WikiDocument {
     error,
     editorKey,
     rebuildEditor,
-    editable,
     externalChange,
     loadExternalVersion,
     keepLocalVersion,

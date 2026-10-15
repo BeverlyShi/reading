@@ -118,7 +118,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
 
   const doc = useWikiDocument(rel);
   useImperativeHandle(navigationRef, () => ({ flush: doc.flush }), [doc.flush]);
-  const { content, draft, setDraft, setBookIds, materials, setMaterials, flush, loading, error, editorKey, editable, review, saveState } = doc;
+  const { content, draft, setDraft, setBookIds, materials, setMaterials, flush, loading, error, editorKey, review, saveState } = doc;
   const page = index.byRel.get(rel);
   const books = useBookStore(state => state.books);
   const loadBooks = useBookStore(state => state.loadBooks);
@@ -126,7 +126,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   // 应用默认从主题页启动，引用资料不能依赖用户先访问一次资料列表。
   useEffect(() => { void loadBooks().catch(() => toast.error(t('topic.booksLoadFailed'))); }, [loadBooks, t]);
   const displayIndex = useTopicDraftIndex(index, rel,
-    page?.type === 'question' && !loading && !error && editable ? doc.fullText : null);
+    page?.type === 'question' && !loading && !error ? doc.fullText : null);
   const displayPage = displayIndex.byRel.get(rel);
   const topicBookIds = useMemo(() => displayPage?.bookIds ?? [], [displayPage?.bookIds]);
   const [source, setSource] = useState(false);
@@ -167,7 +167,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   latest.current = { doc, topicBookIds, materials, changeTopicBooks };
 
   useEffect(() => {
-    if (page?.type !== 'question' || loading || !!error || !editable || !root || importEvent?.root !== root || !importEvent || importEvent.rel !== rel || consumedImportIds.current.has(importEvent.id)) return;
+    if (page?.type !== 'question' || loading || !!error || !root || importEvent?.root !== root || !importEvent || importEvent.rel !== rel || consumedImportIds.current.has(importEvent.id)) return;
     consumedImportIds.current.add(importEvent.id);
     changeTopicBooks([...topicBookIds, ...importEvent.ids]);
     // 单一归属：导入撞上书库里已有、且已在别的主题里的书，从原主题摘掉
@@ -182,12 +182,11 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       setMaterials(moveTopicMaterials(materials, importEvent.ids.map(id => `book:${id}`), destination));
     }
     onImportConsumed?.(importEvent.id);
-  }, [changeTopicBooks, editable, error, importEvent, index, loading, materials, onImportConsumed, page?.type, rel, root, setMaterials, t, topicBookIds]);
+  }, [changeTopicBooks, error, importEvent, index, loading, materials, onImportConsumed, page?.type, rel, root, setMaterials, t, topicBookIds]);
 
   // 存量主题打开就迁：正文（研究笔记）转成工作台里的一篇文档，主题只留页头与资料。
-  // 有待审查改动（editable=false）时不迁——那一刻先审查，不该在只读态改盘。
   useEffect(() => {
-    if (!root || page?.type !== 'question' || loading || !!error || !editable) return;
+    if (!root || page?.type !== 'question' || loading || !!error) return;
     if (!displayPage || displayPage.noResearchNote) return;
     const key = `${root}\0${rel}`;
     if (migratedTopics.current.has(key)) return;
@@ -213,7 +212,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
         toast.error(e instanceof Error && e.message ? e.message : t('topic.noteMigrateFailed'));
       }
     })();
-  }, [displayPage, editable, error, index, loading, page?.type, refreshIndex, refreshTree, rel, root, t]);
+  }, [displayPage, error, index, loading, page?.type, refreshIndex, refreshTree, rel, root, t]);
 
   // 只有真的存失败了才算「有未保存的修改」——那时才该拦导航。
   // 正常情况改动最多在盘外待 800ms，外壳不必为此弹确认。
@@ -778,8 +777,8 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   );
 
   const isTopic = displayPage?.type === 'question';
-  const organizable = editable && !loading && !error;
-  /** 还没迁过的存量主题：可写时会先迁走正文，所以实际只剩「有待审查改动的只读态」还会看到老正文 */
+  const organizable = !loading && !error;
+  /** 还没迁过的存量主题：打开就会先迁走正文，只有还没迁完或迁失败时才看到老正文 */
   const legacyNote = !displayPage?.noResearchNote;
 
   return (
@@ -832,8 +831,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
           <textarea
             value={draft}
             onChange={e => setDraft(e.target.value)}
-            // 源码模式是逃生口，但一样守「先审查再写」
-            readOnly={!editable}
             spellCheck={false}
             className="w-full h-full resize-none bg-background px-6 py-5 font-mono text-xs leading-relaxed text-foreground outline-none"
           />
@@ -846,7 +843,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
             onOpenBook={openReferencedBook}
             onFlush={flush}
             review={review}
-            editor={editable && legacyNote ? editor : undefined}
+            editor={legacyNote ? editor : undefined}
             onRenameOutput={isTopic && root ? renameOutputTitle : undefined}
             onNewOutput={isTopic ? workspace => void createOutput(workspace) : undefined}
             openBookRequest={isTopic ? openBookRequest : undefined}

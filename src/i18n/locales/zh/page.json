@@ -5,9 +5,7 @@
     "answered": "阶段完成"
   },
   "review": {
-    "never": "从未审查",
-    "dirty": "有未审查改动",
-    "clean": "已审查"
+    "pending": "有 AI 改动待确认"
   },
   "types": {
     "question": "学习主题",
