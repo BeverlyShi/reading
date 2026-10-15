@@ -4,7 +4,7 @@
  * 范围（全部 / 分类）与视图（每日速递 / 全部条目 / 管理源）都由全局侧栏的「订阅」子树切换（页头不再有视图切换），
  * 都存在 inboxStore 里，本页只按它出内容。分类只有条目视图：范围是分类时不管 feedView 存的是什么都出条目。
  * 页头：面包屑「订阅 / 每日速递|全部条目|分类名|管理源」（共用 Breadcrumb）+ 仅图标的刷新。
- * 全部条目（含分类）是列表 + 标签工作区（FeedItemsWorkspace）：停在列表上时就是原来的列表页（贴左、左边距 24、最宽 776 不居中，
+ * 全部条目（含分类）是列表 + 标签工作区（FeedItemsWorkspace）：停在列表上时就是原来的列表页（整宽铺开、左边距 24，
  * 没有标签条）；点一条开成原文标签，这时才出整宽页头 + 标签条（与主题页同一种版面），页头 ‹ › 在当前标签里换篇。
  * 管理源（与发现页）整宽铺开、贴左，左边距 24 与资料/主题页一致。
  * - 动态：工具条（搜索 / 时间 / 状态 / 订阅源 / 重置 + 右侧「当前全部已看」）+ 阅读列表（FeedStreamList，
@@ -358,7 +358,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
               <div ref={setScrollRoot} className="min-h-0 flex-1 overflow-y-auto">
                 {/* 顶部留白单独成一条拖拽区：整宽可拖窗口 */}
                 <div data-tauri-drag-region="deep" className="h-1.5" />
-                <div className="flex w-full max-w-[776px] flex-col gap-3.5 px-6 pb-10">
+                <div className="flex w-full flex-col gap-3.5 px-6 pb-10">
                   <div data-tauri-drag-region="deep" className="flex min-h-9 flex-wrap items-center gap-2">
                     <Breadcrumb className="flex-1" items={[{ label: t('nav.feeds') }, { label: listLabel }]} />
                     {refreshButton}

@@ -2,7 +2,7 @@
  * WorkbenchHomePage — 工作台首页（照原型 .design/workbench-home 的 Main 画板）。
  *
  * 页头面包屑「工作台 / 概览」（侧栏「工作台 › 概览」进这一屏），右侧「主题介绍」打开 wiki 根 主题介绍.md 的编辑框；
- * 下面左「待办」右「最近」两栏，窄了上下堆叠（flex-wrap，左 3 : 右 2）。内容区贴左（左边距 24 与资料/主题/订阅页一致），最宽 1024 不居中。
+ * 下面左「待办」右「最近」两栏，窄了上下堆叠（flex-wrap，左 3 : 右 2）。内容区整宽铺开（左边距 24 与资料/主题/订阅页一致）。
  * 主题文件夹 / 地图在主题首页（QuestionsPage）。
  *
  * 启动默认停在这一屏，所以 wiki 根要在这里读（useWikiTree：挂载时 loadRoot，聚焦时重列树），
@@ -44,7 +44,7 @@ export function WorkbenchHomePage({ onOpenPage, onOpenBook, onOpenTopic }: {
     <div className="relative flex h-full min-h-0 flex-col bg-background">
       <div data-tauri-drag-region="deep" className="h-1.5 shrink-0" />
       <div className="min-h-0 flex-1 overflow-auto">
-        <div className="w-full max-w-[1024px] px-6 pb-10">
+        <div className="w-full px-6 pb-10">
           <div data-tauri-drag-region="deep" className="flex min-h-9 items-center justify-between">
             <Breadcrumb items={[{ label: t('home.workspace') }, { label: t('home.overview') }]} />
             {root && (

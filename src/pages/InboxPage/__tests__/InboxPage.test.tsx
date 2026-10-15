@@ -458,7 +458,7 @@ describe('订阅页 · 其他', () => {
 describe('条目 · 页头与视图', () => {
   beforeEach(() => { useInboxStore.setState({ feedView: 'stream' }); });
 
-  it('面包屑「订阅 / 全部条目」+ 仅图标的刷新，页头没有视图切换；条目贴左最宽 776、管理源整宽贴左；工具条没有分类筛选和添加订阅源；不报任何计数', () => {
+  it('面包屑「订阅 / 全部条目」+ 仅图标的刷新，页头没有视图切换；条目与管理源都整宽贴左；工具条没有分类筛选和添加订阅源；不报任何计数', () => {
     renderPage();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('全部条目');
     const refresh = screen.getByRole('button', { name: '刷新' });
@@ -468,10 +468,10 @@ describe('条目 · 页头与视图', () => {
     expect(state.refreshNow).toHaveBeenCalled();
 
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
-    const streamBox = document.querySelector('.max-w-\\[776px\\]');
-    expect(streamBox).toContainElement(refresh);
-    expect(streamBox).toHaveClass('px-6');
+    const streamBox = refresh.closest('.px-6');
+    expect(streamBox).toContainElement(screen.getByRole('button', { name: '当前全部已看' }));
     expect(streamBox).not.toHaveClass('mx-auto');
+    expect(streamBox!.className).not.toMatch(/max-w-/);
 
     expect(screen.getByRole('textbox', { name: '搜索' })).toHaveAttribute('placeholder', '搜索标题、摘要或订阅源…');
     expect(screen.queryByRole('button', { name: /^分类/ })).not.toBeInTheDocument();
