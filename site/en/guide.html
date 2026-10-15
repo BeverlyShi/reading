@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script>
+    // 按浏览器语言分流：中文浏览器且没手动选过语言 → 回中文版（选过就以选择为准）
+    (function () {
+      var pref = null;
+      try { pref = localStorage.getItem('rw.lang'); } catch (e) {}
+      var lang = (navigator.languages && navigator.languages[0]) || navigator.language || '';
+      var want = pref || (/^zh\b/i.test(lang) ? 'zh' : 'en');
+      if (want === 'zh') location.replace('../' + location.pathname.split('/').pop() + location.search + location.hash);
+    })();
+  </script>
+  <title>Guide · ReadingWiki</title>
+  <meta name="description" content="Getting started with ReadingWiki: install the app, add your API keys, set up the browser extension and connect Claude Desktop.">
+  <link rel="alternate" hreflang="zh" href="https://readingwiki.com/guide.html">
+  <link rel="alternate" hreflang="en" href="https://readingwiki.com/en/guide.html">
+  <link rel="alternate" hreflang="x-default" href="https://readingwiki.com/en/guide.html">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="ReadingWiki">
+  <meta property="og:title" content="ReadingWiki Guide">
+  <meta property="og:description" content="Install the app, add your API keys, set up the browser extension and connect Claude Desktop.">
+  <meta property="og:url" content="https://readingwiki.com/en/guide.html">
+  <link rel="icon" type="image/png" href="../favicon.png">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600&display=swap">
+  <link rel="stylesheet" href="../style.css">
+  <script src="../site.js" defer></script>
+</head>
+<body>
+
+  <header class="site-nav">
+    <div class="wrap">
+      <a class="brand" href="./">
+        <img src="../wenji-icon.png" alt="" width="26" height="26">
+        <span>ReadingWiki</span>
+      </a>
+      <nav class="nav-links" aria-label="Main">
+        <a href="./#features">Features</a>
+        <a href="guide.html" aria-current="page">Guide</a>
+        <span class="lang-switch"><a href="../guide.html" data-lang="zh" hreflang="zh" lang="zh">中</a><a href="guide.html" data-lang="en" aria-current="true">EN</a></span>
+        <a class="nav-cta" href="./#download">Download</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap guide">
+
+    <aside class="toc" aria-label="On this page">
+      <p>CONTENTS</p>
+      <ol>
+        <li><a href="#install">Install</a></li>
+        <li><a href="#keys">Add API keys</a></li>
+        <li><a href="#clipper">Browser extension</a></li>
+        <li><a href="#claude">Connect Claude</a></li>
+        <li><a href="#faq">FAQ</a></li>
+      </ol>
+    </aside>
+
+    <article class="guide-body">
+
+      <header class="guide-head">
+        <h1>Guide</h1>
+        <p>From download to daily use in four steps. The first two are all you need to start reading and writing; the last two are optional, but they make collecting and finding things much faster.</p>
+      </header>
+
+      <!-- 一 -->
+      <section id="install" class="guide-section">
+        <h2><span class="num">01</span>Install</h2>
+        <p>ReadingWiki is a desktop app with no account to create. Download the installer for your system and open the app.</p>
+        <div class="download-row">
+          <a class="btn btn-primary btn-small" data-os="mac" href="https://dl.readingwiki.com/latest/Wenji-macOS.dmg">Download for macOS</a>
+          <a class="btn btn-secondary btn-small" data-os="windows" href="https://dl.readingwiki.com/latest/Wenji-Windows-Setup.exe">Download for Windows</a>
+        </div>
+
+        <h3>macOS</h3>
+        <ol class="steps">
+          <li>Open the downloaded <code>.dmg</code> and drag ReadingWiki into your Applications folder.</li>
+          <li>If the first launch says the developer can't be verified or the app is damaged, open <span class="ui">System Settings → Privacy &amp; Security</span> and click <span class="ui">Open Anyway</span> near the bottom.</li>
+          <li>If it still won't open, run <code>xattr -cr /Applications/ReadingWiki.app</code> in Terminal and try again.</li>
+        </ol>
+
+        <h3>Windows</h3>
+        <ol class="steps">
+          <li>Double-click the downloaded <code>.exe</code> to install.</li>
+          <li>If you see "Windows protected your PC", click <span class="ui">More info</span> → <span class="ui">Run anyway</span>.</li>
+          <li>The installer adds Microsoft's WebView2 runtime if you don't already have it.</li>
+        </ol>
+
+        <p class="note"><strong>Why these warnings?</strong> This is a beta, and the installers aren't notarized by Apple or signed for Windows yet, so your system asks once more. The app never uploads your content. Future versions will tell you when an update is available.</p>
+      </section>
+
+      <!-- 二 -->
+      <section id="keys" class="guide-section">
+        <h2><span class="num">02</span>Add API keys</h2>
+        <p>ReadingWiki doesn't include an AI account. AI features use your own API keys, and you pay the model provider directly. You'll be prompted on first launch, and you can change them any time in <span class="ui">Settings → API settings</span>. Keys are stored only in your system keychain.</p>
+
+        <ol class="steps">
+          <li><strong>DeepSeek</strong> (required): chat, translation and wiki extraction.</li>
+          <li><strong>SiliconFlow</strong> (required): vector search and reranking, so finding things is more accurate.</li>
+          <li><strong>Alibaba Cloud Model Studio</strong> (optional): transcription for podcasts, videos and other audio.</li>
+          <li><strong>Tavily / Bocha</strong> (optional): web search; Bocha gives better results in Chinese.</li>
+        </ol>
+
+        <p>Each one has a <span class="ui">Get key</span> link. Create a key in the provider's console, then paste it back and save.</p>
+
+        <figure class="window">
+          <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+          <div class="window-body">
+            <!-- TODO: 截图（英文界面）：Settings → API settings -->
+            <span class="placeholder">Screenshot: Settings → API settings</span>
+          </div>
+        </figure>
+      </section>
+
+      <!-- 三 -->
+      <section id="clipper" class="guide-section">
+        <h2><span class="num">03</span>Browser extension: save any page in one click</h2>
+        <p>Found a good article? Click the ReadingWiki icon in your toolbar and the article is saved to the app. Works in Chrome, Edge, Arc and other Chromium-based browsers. The extension only talks to ReadingWiki on your own computer and never contacts any outside service.</p>
+
+        <!-- 插件打包上传 R2 下一版做，上线后换回下载链接 latest/ReadingWiki-Clipper.zip -->
+        <div class="download-row">
+          <span class="btn btn-secondary btn-small is-disabled" aria-disabled="true">Extension download coming soon</span>
+        </div>
+
+        <h3>Install</h3>
+        <ol class="steps">
+          <li>Unzip the download and keep the folder somewhere it won't get deleted, such as Documents. The extension loads from that folder, so removing it breaks the extension.</li>
+          <li>Open <code>chrome://extensions</code> (or <code>edge://extensions</code> in Edge) and turn on <span class="ui">Developer mode</span> in the top-right corner.</li>
+          <li>Click <span class="ui">Load unpacked</span> and choose the folder you just unzipped.</li>
+          <li>Click the puzzle icon in the toolbar and pin the ReadingWiki extension.</li>
+        </ol>
+
+        <h3>Connect it to ReadingWiki</h3>
+        <ol class="steps">
+          <li>In ReadingWiki, go to <span class="ui">Settings → API settings</span>, find "Browser extension · Connection info" and click <span class="ui">Copy</span>.</li>
+          <li>In your browser, right-click the extension icon → <span class="ui">Options</span>, paste the token and save.</li>
+          <li>Click <span class="ui">Test connection</span>. Once it says you're connected, you're done.</li>
+        </ol>
+
+        <p>From then on, click the extension icon on any article. A green ✓ on the icon means it's saved. Saving the same URL again updates the existing item instead of creating a duplicate.</p>
+
+        <figure class="window">
+          <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+          <div class="window-body">
+            <!-- TODO: 截图：浏览器里点插件收藏 -->
+            <span class="placeholder">Screenshot: saving an article with the extension</span>
+          </div>
+        </figure>
+
+        <p class="note"><strong>Why Developer mode?</strong> The extension isn't in the Chrome Web Store yet, so for now it's installed this way. Once it's listed, this step becomes a one-click install.</p>
+      </section>
+
+      <!-- 四 -->
+      <section id="claude" class="guide-section">
+        <h2><span class="num">04</span>Connect Claude</h2>
+        <p>Once connected, Claude can work with everything you've collected in ReadingWiki: browse your topics, search your sources and read the originals. It can also save links, write summaries and put together your daily feed briefing. Claude's requests go through the ReadingWiki relay to the app running on your computer; the relay only passes them along and never stores your content. It works in Claude on the web, desktop and mobile, and connecting once makes it available everywhere.</p>
+
+        <h3>Connect in three steps</h3>
+        <ol class="steps">
+          <li>In ReadingWiki, go to <span class="ui">Settings → API settings</span> and find "Connect Claude". You'll see a 6-digit pairing code there.</li>
+          <li>In Claude, open <span class="ui">Settings → Connectors</span> and add a custom connector with the URL <code>https://mcp.readingwiki.com/mcp</code>.</li>
+          <li>Claude opens a page asking for the pairing code. Enter the code from step 1 and you're done.</li>
+        </ol>
+
+        <p>You only pair once. Codes are valid for 10 minutes; if one expires, click <span class="ui">Generate new code</span> in ReadingWiki. When the status dot there says "Connected", everything is working.</p>
+
+        <h3>Using Claude Code?</h3>
+        <p>Run this in your terminal. The first time it's used, your browser opens the pairing page; enter the code from ReadingWiki.</p>
+        <p><code>claude mcp add --transport http reading https://mcp.readingwiki.com/mcp</code></p>
+
+        <h3>Try it</h3>
+        <p>Keep ReadingWiki open, start a new chat in Claude and ask:</p>
+        <ul class="example-prompts">
+          <li>What topics are in my library?</li>
+          <li>What do my sources say about attention mechanisms?</li>
+          <li>Save this link to my "Product design" topic: https://…</li>
+          <li>Anything worth reading in my feeds today?</li>
+        </ul>
+
+        <figure class="window">
+          <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+          <div class="window-body">
+            <!-- TODO: 截图：Claude 对话里调用 ReadingWiki -->
+            <span class="placeholder">Screenshot: browsing your topics from Claude</span>
+          </div>
+        </figure>
+
+        <p class="note"><strong>Will it mess with my data?</strong> Looking things up never changes anything. For anything that writes, like saving sources, editing pages or following feeds, Claude asks for your permission each time, and it confirms again in the chat before deleting anything.</p>
+      </section>
+
+      <!-- 常见问题 -->
+      <section id="faq" class="guide-section">
+        <h2><span class="num">?</span>FAQ</h2>
+        <div class="faq">
+          <details>
+            <summary>The extension can't reach ReadingWiki, or Claude says it isn't running</summary>
+            <p>ReadingWiki isn't open, or it's still starting up. Open it, wait a few seconds and try again. Both the browser extension and Claude need the app to be running.</p>
+          </details>
+          <details>
+            <summary>The extension says the token is wrong</summary>
+            <p>Copy the token again from the browser extension block in <span class="ui">Settings → API settings</span> and paste it into the extension options. Make sure no extra spaces sneak in.</p>
+          </details>
+          <details>
+            <summary>The extension says it couldn't find the article text</summary>
+            <p>The page may not be an article, or it hasn't finished loading. Wait for it to load and try again; if that still fails, copy the link and import it inside ReadingWiki.</p>
+          </details>
+          <details>
+            <summary>macOS says the app is damaged and can't be opened</summary>
+            <p>That's a common warning for apps that aren't notarized yet; nothing is actually broken. Follow step 1: click "Open Anyway" in Privacy &amp; Security, or run <code>xattr -cr /Applications/ReadingWiki.app</code> in Terminal.</p>
+          </details>
+          <details>
+            <summary>Where is my data, and how do I back it up?</summary>
+            <p>Everything is on your own computer, with no cloud copy. Your wiki is plain Markdown files, so copying the folder is a full backup.</p>
+          </details>
+        </div>
+      </section>
+
+    </article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <a class="brand" href="./">
+        <img src="../wenji-icon.png" alt="" width="20" height="20">
+        <span>ReadingWiki · v0.9.1 beta</span>
+      </a>
+      <nav class="footer-links" aria-label="Footer">
+        <a href="guide.html">Guide</a>
+        <a href="./#download">Download</a>
+        <!-- TODO: 联系方式待补 -->
+      </nav>
+    </div>
+  </footer>
+
+</body>
+</html>

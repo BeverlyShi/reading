@@ -48,7 +48,7 @@ describe('ApiKeySettingsDialog', () => {
   it('顶部说明讲清 BYOK 与 key 的存放位置', async () => {
     render(<ApiKeySettingsDialog open onOpenChange={vi.fn()} />);
     expect(
-      await screen.findByText(/问集不带 AI 账号，AI 功能用你自己的 API key/),
+      await screen.findByText(/深读不带 AI 账号，AI 功能用你自己的 API key/),
     ).toBeInTheDocument();
   });
 });

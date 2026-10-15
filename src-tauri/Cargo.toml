@@ -1,9 +1,9 @@
 [package]
 name = "wenji"
 default-run = "wenji"
-version = "0.9.1"
-description = "问集：把读过的东西，收成一个个问题"
-authors = ["Wenji"]
+version = "0.9.2"
+description = "深读：从问题出发，回到问题"
+authors = ["ReadingWiki"]
 edition = "2021"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

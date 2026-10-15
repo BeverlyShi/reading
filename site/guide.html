@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script>
+    // 按浏览器语言分流：非中文浏览器且没手动选过语言 → 去英文版（选过就以选择为准）
+    (function () {
+      var pref = null;
+      try { pref = localStorage.getItem('rw.lang'); } catch (e) {}
+      var lang = (navigator.languages && navigator.languages[0]) || navigator.language || '';
+      var want = pref || (/^zh\b/i.test(lang) ? 'zh' : 'en');
+      if (want === 'en') location.replace('en/' + location.pathname.split('/').pop() + location.search + location.hash);
+    })();
+  </script>
+  <title>使用指南 · 深读</title>
+  <meta name="description" content="深读从下载到用顺手：安装、填 API key、装浏览器插件、接进 Claude 桌面版。">
+  <link rel="alternate" hreflang="zh" href="https://readingwiki.com/guide.html">
+  <link rel="alternate" hreflang="en" href="https://readingwiki.com/en/guide.html">
+  <link rel="alternate" hreflang="x-default" href="https://readingwiki.com/en/guide.html">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="深读">
+  <meta property="og:title" content="深读使用指南">
+  <meta property="og:description" content="安装、填 API key、装浏览器插件、接进 Claude 桌面版。">
+  <meta property="og:url" content="https://readingwiki.com/guide.html">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@600&family=Noto+Sans+SC:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="style.css">
+  <script src="site.js" defer></script>
+</head>
+<body>
+
+  <header class="site-nav">
+    <div class="wrap">
+      <a class="brand" href="./">
+        <img src="wenji-icon.png" alt="" width="26" height="26">
+        <span>深读</span>
+      </a>
+      <nav class="nav-links" aria-label="主导航">
+        <a href="./#features">功能</a>
+        <a href="guide.html" aria-current="page">使用指南</a>
+        <span class="lang-switch"><a href="guide.html" data-lang="zh" aria-current="true">中</a><a href="en/guide.html" data-lang="en" hreflang="en" lang="en">EN</a></span>
+        <a class="nav-cta" href="./#download">下载</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap guide">
+
+    <aside class="toc" aria-label="本页目录">
+      <p>目录</p>
+      <ol>
+        <li><a href="#install">下载与安装</a></li>
+        <li><a href="#keys">填 API key</a></li>
+        <li><a href="#clipper">浏览器插件</a></li>
+        <li><a href="#claude">接进 Claude</a></li>
+        <li><a href="#faq">常见问题</a></li>
+      </ol>
+    </aside>
+
+    <article class="guide-body">
+
+      <header class="guide-head">
+        <h1>使用指南</h1>
+        <p>从下载到用顺手，四步。前两步装好就能开始读和写；后两步可选，装上之后收资料、找资料会快很多。</p>
+      </header>
+
+      <!-- 一 -->
+      <section id="install" class="guide-section">
+        <h2><span class="num">01</span>下载与安装</h2>
+        <p>深读是桌面应用，不用注册账号。下载对应系统的安装包，装好直接打开。</p>
+        <div class="download-row">
+          <a class="btn btn-primary btn-small" data-os="mac" href="https://dl.readingwiki.com/latest/Wenji-macOS.dmg">下载 macOS 版</a>
+          <a class="btn btn-secondary btn-small" data-os="windows" href="https://dl.readingwiki.com/latest/Wenji-Windows-Setup.exe">下载 Windows 版</a>
+        </div>
+
+        <h3>macOS</h3>
+        <ol class="steps">
+          <li>打开下载的 <code>.dmg</code>，把 ReadingWiki（深读）拖进「应用程序」文件夹。</li>
+          <li>第一次打开时，如果提示「无法验证开发者」或「已损坏」：打开 <span class="ui">系统设置 → 隐私与安全性</span>，在页面底部点 <span class="ui">仍要打开</span>。</li>
+          <li>还是打不开的话，在「终端」里执行 <code>xattr -cr /Applications/ReadingWiki.app</code>，再打开一次。</li>
+        </ol>
+
+        <h3>Windows</h3>
+        <ol class="steps">
+          <li>双击下载的 <code>.exe</code> 安装。</li>
+          <li>如果出现「Windows 已保护你的电脑」：点 <span class="ui">更多信息</span> → <span class="ui">仍要运行</span>。</li>
+          <li>安装时会自动装上微软的 WebView2 运行库，已经装过的会跳过。</li>
+        </ol>
+
+        <p class="note"><strong>为什么会有这些提示？</strong>现在是测试版，安装包还没做苹果公证和微软签名，系统会多问一句。应用本身不联网上传你的任何内容。之后的新版本，app 会自己提示你更新。</p>
+      </section>
+
+      <!-- 二 -->
+      <section id="keys" class="guide-section">
+        <h2><span class="num">02</span>填 API key</h2>
+        <p>深读不带 AI 账号，AI 功能用你自己的 API key，费用直接付给模型服务商。第一次打开时会引导你填；之后随时可以在 <span class="ui">设置 → API 设置</span> 里改。key 只存在本机的系统钥匙串里。</p>
+
+        <ol class="steps">
+          <li><strong>DeepSeek</strong>（必填）：对话、翻译、wiki 提炼都靠它。</li>
+          <li><strong>硅基流动</strong>（必填）：检索与精排，让「找资料」更准。</li>
+          <li><strong>阿里云百炼</strong>（可选）：播客、视频这类音频内容的转写。</li>
+          <li><strong>Tavily / 博查</strong>（可选）：网页搜索；博查的中文结果更好。</li>
+        </ol>
+
+        <p>每一项旁边都有 <span class="ui">去获取</span> 链接，点过去在服务商后台新建一个 key，复制回来粘贴保存就行。</p>
+
+        <figure class="window">
+          <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+          <div class="window-body">
+            <!-- TODO: 截图：设置 → API 设置 -->
+            <span class="placeholder">截图：设置 → API 设置</span>
+          </div>
+        </figure>
+      </section>
+
+      <!-- 三 -->
+      <section id="clipper" class="guide-section">
+        <h2><span class="num">03</span>浏览器插件：一键收藏网页</h2>
+        <p>在浏览器里看到好文章，点一下工具栏上的深读图标，正文就存进深读。支持 Chrome、Edge、Arc 等 Chromium 内核的浏览器。插件只和你本机的深读通信，不连任何外部服务。</p>
+
+        <!-- 插件打包上传 R2 下一版做，上线后换回下载链接 latest/ReadingWiki-Clipper.zip -->
+        <div class="download-row">
+          <span class="btn btn-secondary btn-small is-disabled" aria-disabled="true">插件下载即将提供</span>
+        </div>
+
+        <h3>安装</h3>
+        <ol class="steps">
+          <li>把下载的 <code>.zip</code> 解压，放在一个不会被误删的地方（比如「文稿」里）。插件就从这个文件夹加载，删了插件就失效。</li>
+          <li>在浏览器地址栏打开 <code>chrome://extensions</code>（Edge 是 <code>edge://extensions</code>），打开右上角的 <span class="ui">开发者模式</span>。</li>
+          <li>点 <span class="ui">加载已解压的扩展程序</span>，选中刚才解压出来的文件夹。</li>
+          <li>点浏览器右上角的拼图图标，把深读插件钉到工具栏上。</li>
+        </ol>
+
+        <h3>连上深读</h3>
+        <ol class="steps">
+          <li>打开深读，进 <span class="ui">设置 → API 设置</span>，找到「浏览器插件 · 连接信息」，点 <span class="ui">复制</span>。</li>
+          <li>在浏览器里右键插件图标 → <span class="ui">选项</span>，粘贴进去，点保存。</li>
+          <li>点 <span class="ui">测试连接</span>，显示「连上了」就好了。</li>
+        </ol>
+
+        <p>之后在任意文章页点插件图标，图标上出现绿色的 ✓ 就是已经存进深读了。同一个网址再存一次会更新原来那条，不会重复。</p>
+
+        <figure class="window">
+          <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+          <div class="window-body">
+            <!-- TODO: 截图：浏览器里点插件收藏 -->
+            <span class="placeholder">截图：在浏览器里点插件收藏一篇文章</span>
+          </div>
+        </figure>
+
+        <p class="note"><strong>为什么要开开发者模式？</strong>插件还没上架 Chrome 应用商店，暂时用这种方式安装。上架之后这里会换成一键安装。</p>
+      </section>
+
+      <!-- 四 -->
+      <section id="claude" class="guide-section">
+        <h2><span class="num">04</span>接进 Claude</h2>
+        <p>连上之后，Claude 就能读你在深读里收的东西：翻主题、搜资料、读原文，也能帮你收链接、写总结、每天整理订阅速递。Claude 的请求经深读的中转服务转给你电脑上正在运行的深读，中转只负责转发，不存储你的内容。网页版、桌面版、手机上的 Claude 都能用，在任意一端连上，其他端也能用。</p>
+
+        <h3>三步连上</h3>
+        <ol class="steps">
+          <li>打开深读，进 <span class="ui">设置 → API 设置</span>，找到「连接 Claude」，那里有一个 6 位配对码。</li>
+          <li>在 Claude 里打开 <span class="ui">设置 → 连接器</span>，添加自定义连接器，地址填 <code>https://mcp.readingwiki.com/mcp</code>。</li>
+          <li>Claude 会弹出一个页面要配对码，把第 1 步的码填进去，完成。</li>
+        </ol>
+
+        <p>一次配对，长期有效。配对码 10 分钟内有效，过期了在深读里点 <span class="ui">重新生成</span> 就行。深读那边的状态点显示「已连接」，说明一切正常。</p>
+
+        <h3>用 Claude Code？</h3>
+        <p>在终端里执行下面这行，第一次用到时浏览器会弹出配对页，填深读里的配对码即可：</p>
+        <p><code>claude mcp add --transport http reading https://mcp.readingwiki.com/mcp</code></p>
+
+        <h3>试一试</h3>
+        <p>保持深读开着，在 Claude 里新开一段对话，问问看：</p>
+        <ul class="example-prompts">
+          <li>我的库里有哪些主题？</li>
+          <li>我读过的关于注意力机制的资料，都怎么说？</li>
+          <li>把这个链接收进「产品设计」主题：https://…</li>
+          <li>看看我的订阅今天有什么值得读的</li>
+        </ul>
+
+        <figure class="window">
+          <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+          <div class="window-body">
+            <!-- TODO: 截图：Claude 对话里调用深读 -->
+            <span class="placeholder">截图：在 Claude 里查自己的主题</span>
+          </div>
+        </figure>
+
+        <p class="note"><strong>会不会乱改我的数据？</strong>查东西不会动你的数据。收资料、改页面、关注订阅这类会写入的操作，Claude 每次都会先请你允许；删除前还会在对话里再确认一次。</p>
+      </section>
+
+      <!-- 常见问题 -->
+      <section id="faq" class="guide-section">
+        <h2><span class="num">？</span>常见问题</h2>
+        <div class="faq">
+          <details>
+            <summary>插件提示「连不上深读」，或 Claude 说「深读没有运行」</summary>
+            <p>深读没开，或者刚开还没准备好。打开深读等几秒，再试一次。浏览器插件和 Claude 都要深读开着才能用。</p>
+          </details>
+          <details>
+            <summary>插件提示连接码（token）不对</summary>
+            <p>回深读的 <span class="ui">设置 → API 设置</span>，在「浏览器插件」那一块重新复制一次连接码，粘贴进插件选项里。复制时别多带空格。</p>
+          </details>
+          <details>
+            <summary>插件点了之后提示「没抽出正文」</summary>
+            <p>可能不是文章页，或者页面还没加载完。等页面加载完再点；实在不行，把链接复制到深读里直接导入。</p>
+          </details>
+          <details>
+            <summary>macOS 提示「已损坏，无法打开」</summary>
+            <p>这是没有公证的应用常见的提示，不是真的坏了。按第一步里的方法，在「隐私与安全性」点「仍要打开」，或者在终端执行 <code>xattr -cr /Applications/ReadingWiki.app</code>。</p>
+          </details>
+          <details>
+            <summary>我的数据存在哪里？怎么备份？</summary>
+            <p>全部在你自己的电脑上，没有云端副本。wiki 是普通的 Markdown 文件，直接复制文件夹就是备份。</p>
+          </details>
+        </div>
+      </section>
+
+    </article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <a class="brand" href="./">
+        <img src="wenji-icon.png" alt="" width="20" height="20">
+        <span>深读 · v0.9.1 测试版</span>
+      </a>
+      <nav class="footer-links" aria-label="页脚">
+        <a href="guide.html">使用指南</a>
+        <a href="./#download">下载</a>
+        <!-- TODO: 联系方式待补 -->
+      </nav>
+    </div>
+  </footer>
+
+</body>
+</html>

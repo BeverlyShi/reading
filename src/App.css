@@ -58,8 +58,8 @@
   --card-foreground: oklch(0.145 0 0);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.145 0 0);
-  /* 设计规范 v1.1 §0-2：品牌色统一收官——primary 由近黑切换为品牌钴蓝 */
-  --primary: #3457D5;
+  /* 2026-10-13 按钮与强调色全部改回近黑（与 sidebar-primary 同值），app 里不再有钴蓝 */
+  --primary: oklch(0.205 0 0);
   --primary-foreground: oklch(0.985 0 0);
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
@@ -70,7 +70,7 @@
   --destructive: #D53457;
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
-  --ring: #3457D5;
+  --ring: oklch(0.708 0 0);
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
   --chart-3: oklch(0.398 0.07 227.392);
@@ -87,14 +87,14 @@
   /* BEV-132 追问/锚点边 + 锚点 chip 专用靛蓝；浅色用较深以保证白底对比 */
   --anchor: oklch(0.55 0.2 277);
 
-  /* 设计规范 v1.1：品牌色（钴蓝，与 --canvas-accent 同源；浅色） */
-  --brand: #3457D5;
+  /* 品牌色：近黑，与 --primary、--canvas-accent 同源 */
+  --brand: oklch(0.205 0 0);
 
   /* 设计规范 v1.1：功能色（浅色） */
   --success: #0E9F6E;
   --warning: #C88A0A;
   --danger: #D53457;
-  --progress: #3457D5;
+  --progress: oklch(0.205 0 0);
 
   /* 设计规范 v1.1：内容类型色（浅色） */
   --type-epub: #6879A6;
@@ -112,10 +112,10 @@
   --canvas-sum: #697489;
   --canvas-edge: #a5b1c7;
   --canvas-handle: #cdd5e6;
-  --canvas-accent: #3457d5;
-  --canvas-accent-title: #2743b5;
-  --canvas-accent-tint: #eef1fd;
-  --canvas-accent-soft: #f5f7fe;
+  --canvas-accent: oklch(0.205 0 0);
+  --canvas-accent-title: oklch(0.145 0 0);
+  --canvas-accent-tint: oklch(0.97 0 0);
+  --canvas-accent-soft: oklch(0.985 0 0);
   --canvas-body: #374152;
   --canvas-chip-bg: #eef1f6;
   --canvas-chip-tx: #69748a;

@@ -28,7 +28,7 @@
   },
   "onboarding": {
     "title": "先填两把 key",
-    "description": "问集不带账号，AI 功能用你自己的 API key，费用直接付给服务商。",
+    "description": "深读不带账号，AI 功能用你自己的 API key，费用直接付给服务商。",
     "required": "必填",
     "optional": "可选",
     "later": "稍后",
@@ -60,7 +60,7 @@
     "downloading": "下载中",
     "retry": "重试",
     "installNow": "立即更新",
-    "toast": "问集有新版本 {{version}}",
+    "toast": "深读有新版本 {{version}}",
     "view": "查看"
   },
   "branchSwitcher": {

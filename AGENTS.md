@@ -91,7 +91,7 @@ This file provides guidance to AI coding agents (Claude Code, Codex, …) when w
 
 ## Project Overview
 
-A macOS depth-reading application (深度阅读器) combining language acquisition and knowledge internalization. Developed and built on macOS.
+A macOS depth-reading application (深读) combining language acquisition and knowledge internalization. Developed and built on macOS.
 
 **Current status:** Active development, well past MVP. Reading, translation, AI chat and the research canvas (knowledge graph) all ship. Agent V2 is the sole production chat path and runs each user question through one tool-using agent loop (no Probe / Direct / Decision pre-chain). SQLite schema is at migration **v72**; migrations live in `src/services/db/schema/*` and are assembled by `src/services/db/migrations.ts` (`src/services/db.ts` only re-exports `MIGRATIONS` and runs `migrate()`). Pick the next migration number from the tail of the last `schema/` file — `migrate()` only applies versions greater than the stored one, so a number below the current head silently never runs.
 

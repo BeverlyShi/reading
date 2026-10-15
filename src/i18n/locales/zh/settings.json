@@ -11,7 +11,7 @@
   "keychainSaveFailed": "保存失败：无法写入 Keychain",
   "apiSettings": {
     "title": "API 设置",
-    "description": "问集不带 AI 账号，AI 功能用你自己的 API key。key 只存在本机系统钥匙串里。",
+    "description": "深读不带 AI 账号，AI 功能用你自己的 API key。key 只存在本机系统钥匙串里。",
     "getKey": "去获取",
     "deepseekDesc": "对话、翻译、wiki 提炼",
     "siliconflowLabel": "硅基流动 API Key",

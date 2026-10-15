@@ -3,530 +3,240 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>问集 · 把读过的东西，收成一个个问题。</title>
-  <meta name="description" content="把读过的东西，收成一个个问题。">
+  <script>
+    // 按浏览器语言分流：非中文浏览器且没手动选过语言 → 去英文版（选过就以选择为准）
+    (function () {
+      var pref = null;
+      try { pref = localStorage.getItem('rw.lang'); } catch (e) {}
+      var lang = (navigator.languages && navigator.languages[0]) || navigator.language || '';
+      var want = pref || (/^zh\b/i.test(lang) ? 'zh' : 'en');
+      if (want === 'en') location.replace('en/' + location.pathname.split('/').pop() + location.search + location.hash);
+    })();
+  </script>
+  <title>深读 · 从问题出发，回到问题。</title>
+  <meta name="description" content="从问题出发，回到问题。深读是一个以问题为中心的学习桌面应用：带着问题去读，用读到的内容回答问题、引出新问题，阅读、内化、输出走完一个完整的学习循环。免费下载，无需注册。">
+  <link rel="alternate" hreflang="zh" href="https://readingwiki.com/">
+  <link rel="alternate" hreflang="en" href="https://readingwiki.com/en/">
+  <link rel="alternate" hreflang="x-default" href="https://readingwiki.com/en/">
   <meta property="og:type" content="website">
-  <meta property="og:site_name" content="问集">
-  <meta property="og:title" content="问集">
-  <meta property="og:description" content="把读过的东西，收成一个个问题。">
+  <meta property="og:site_name" content="深读">
+  <meta property="og:title" content="深读">
+  <meta property="og:description" content="从问题出发，回到问题。带着问题去读，在深读里走完阅读、内化、输出的学习循环。">
   <meta property="og:locale" content="zh_CN">
   <meta property="og:url" content="https://readingwiki.com/">
   <!-- TODO: og.png 待补（1200×630），补完把这行的注释去掉即可 -->
-  <!-- <meta property="og:image" content="/og.png"> -->
+  <!-- <meta property="og:image" content="https://readingwiki.com/og.png"> -->
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="问集">
-  <meta name="twitter:description" content="把读过的东西，收成一个个问题。">
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@500;600&family=Noto+Sans+SC:wght@400;500&display=swap">
-  <style>
-    *, *::before, *::after { box-sizing: border-box; }
-
-    body {
-      margin: 0;
-      font-family: "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif;
-      color: #1B1F2A;
-      background: #FBFAF7;
-      -webkit-font-smoothing: antialiased;
-      overflow-x: hidden;
-    }
-
-    a { color: #3457D5; text-decoration: none; }
-    a:hover { color: #2743B5; }
-
-    img { max-width: 100%; }
-
-    .serif { font-family: "Noto Serif SC", "Songti SC", "STSong", serif; }
-
-    .shell { width: 100%; max-width: 1440px; margin: 0 auto; }
-
-    .pad { padding-left: 120px; padding-right: 120px; }
-
-    /* 待补链接：虚线下划线标出占位 */
-    .todo-link { border-bottom: 1px dashed currentColor; padding-bottom: 1px; }
-
-    /* 待补截图：虚线占位块 */
-    .shot {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      text-align: center;
-      padding: 16px;
-      border-radius: 14px;
-      background: #F4F3EE;
-      border: 1px dashed #D9D6CC;
-      color: #7A7F8E;
-      font-size: 13px;
-      line-height: 1.6;
-    }
-
-    .shot-hero {
-      flex-direction: column;
-      height: 440px;
-      border-radius: 16px;
-      background: #EEF1FD;
-      border: 1px dashed #B7C2EE;
-      color: #3457D5;
-      font-size: 14px;
-    }
-
-    .shot-step { height: 220px; }
-
-    .shot-claude { height: 360px; border-radius: 16px; }
-
-    /* 导航 */
-    .site-nav {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 24px;
-      padding-top: 24px;
-      padding-bottom: 24px;
-    }
-
-    .brand { display: flex; align-items: center; gap: 10px; }
-    .brand img { width: 28px; height: 28px; }
-    .brand span { font-size: 15px; font-weight: 500; letter-spacing: 0.02em; }
-
-    .nav-links {
-      display: flex;
-      align-items: center;
-      gap: 32px;
-      font-size: 14px;
-      color: #5B6070;
-    }
-    .nav-links a { color: #5B6070; }
-    .nav-links a:hover { color: #1B1F2A; }
-
-    /* 首屏 */
-    .hero {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 64px;
-      align-items: center;
-      padding-top: 96px;
-      padding-bottom: 112px;
-    }
-
-    .hero-copy { display: flex; flex-direction: column; gap: 28px; }
-
-    .eyebrow {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 12px;
-      color: #5B6070;
-      letter-spacing: 0.08em;
-    }
-    .eyebrow .dot {
-      display: inline-block;
-      width: 6px;
-      height: 6px;
-      border-radius: 999px;
-      background: #F2B84B;
-      flex: none;
-    }
-
-    .hero h1 {
-      margin: 0;
-      font-size: 60px;
-      line-height: 1.2;
-      font-weight: 600;
-      letter-spacing: -0.01em;
-      color: #14213D;
-      text-wrap: pretty;
-    }
-
-    .hero-lead {
-      margin: 0;
-      font-size: 18px;
-      line-height: 1.7;
-      color: #4A4F5E;
-      max-width: 520px;
-      text-wrap: pretty;
-    }
-
-    .hero-cta {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 14px;
-      margin-top: 8px;
-    }
-
-    .download-row { display: flex; align-items: stretch; gap: 12px; flex-wrap: wrap; }
-
-    .btn-download {
-      display: inline-flex;
-      align-items: center;
-      gap: 10px;
-      padding: 14px 24px;
-      border-radius: 10px;
-      background: #3457D5;
-      color: #FFFFFF;
-      font-size: 15px;
-      font-weight: 500;
-    }
-    .btn-download:hover { background: #2743B5; color: #FFFFFF; }
-    .btn-download svg { flex: none; }
-
-    /* 第二个平台按钮：同一形状，退成描边，不跟主按钮抢 */
-    .btn-download.btn-alt {
-      background: #FFFFFF;
-      color: #1B1F2A;
-      border: 1px solid #DFDCD3;
-    }
-    .btn-download.btn-alt:hover { background: #F4F3EE; color: #1B1F2A; }
-
-    .btn-text { display: flex; flex-direction: column; gap: 3px; }
-    .btn-sub { font-size: 12px; font-weight: 400; line-height: 1.4; opacity: 0.78; }
-
-    .cta-note { font-size: 13px; color: #7A7F8E; }
-
-    /* 安装提示：未签名的包会被两家系统拦，先把话说在前面 */
-    .install-tips { font-size: 13px; color: #7A7F8E; max-width: 560px; }
-    .install-tips summary { cursor: pointer; color: #5B6070; }
-    .install-tips summary:hover { color: #1B1F2A; }
-    .install-tips dl { margin: 12px 0 0 0; display: flex; flex-direction: column; gap: 12px; }
-    .install-tips dt { font-weight: 500; color: #1B1F2A; }
-    .install-tips dd { margin: 4px 0 0 0; line-height: 1.7; }
-    .install-tips code {
-      padding: 2px 6px;
-      border-radius: 6px;
-      background: #F4F3EE;
-      border: 1px solid #ECEAE3;
-      font-size: 12px;
-      color: #1B1F2A;
-    }
-
-    /* 三步闭环 */
-    .how-band {
-      background: #FFFFFF;
-      border-top: 1px solid #ECEAE3;
-      border-bottom: 1px solid #ECEAE3;
-    }
-
-    .how {
-      display: flex;
-      flex-direction: column;
-      gap: 48px;
-      padding-top: 96px;
-      padding-bottom: 96px;
-    }
-
-    .section-head { display: flex; flex-direction: column; gap: 12px; max-width: 640px; }
-    .section-head h2 {
-      margin: 0;
-      font-size: 36px;
-      line-height: 1.3;
-      font-weight: 600;
-      color: #14213D;
-    }
-    .section-head p { margin: 0; font-size: 16px; line-height: 1.7; color: #4A4F5E; }
-
-    .steps {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 32px;
-    }
-
-    .step { display: flex; flex-direction: column; gap: 16px; }
-    .step-title { display: flex; align-items: baseline; gap: 10px; }
-    .step-index { font-size: 14px; color: #3457D5; font-weight: 600; }
-    .step h3 { margin: 0; font-size: 20px; font-weight: 500; color: #14213D; }
-    .step p { margin: 0; font-size: 15px; line-height: 1.7; color: #4A4F5E; }
-
-    /* 接进 Claude */
-    .claude {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 64px;
-      align-items: center;
-      padding-top: 96px;
-      padding-bottom: 96px;
-    }
-
-    .claude-copy { display: flex; flex-direction: column; gap: 20px; }
-    .claude-copy h2 {
-      margin: 0;
-      font-size: 36px;
-      line-height: 1.3;
-      font-weight: 600;
-      color: #14213D;
-    }
-    .claude-copy > p {
-      margin: 0;
-      font-size: 16px;
-      line-height: 1.7;
-      color: #4A4F5E;
-      text-wrap: pretty;
-    }
-
-    .claude-steps {
-      list-style: none;
-      margin: 4px 0 0 0;
-      padding: 0;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    .claude-steps li {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      font-size: 15px;
-      color: #1B1F2A;
-    }
-    .claude-steps .num {
-      display: inline-flex;
-      width: 24px;
-      height: 24px;
-      flex: none;
-      align-items: center;
-      justify-content: center;
-      border-radius: 999px;
-      background: #EEF1FD;
-      color: #3457D5;
-      font-size: 12px;
-      font-weight: 500;
-    }
-
-    /* 自带 key */
-    .key-band { background: #14213D; color: #FFFFFF; }
-
-    .key {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 20px;
-      padding-top: 88px;
-      padding-bottom: 88px;
-      text-align: center;
-    }
-    .key h2 {
-      margin: 0;
-      font-size: 32px;
-      line-height: 1.3;
-      font-weight: 600;
-      color: #FFFFFF;
-    }
-    .key p {
-      margin: 0;
-      font-size: 16px;
-      line-height: 1.7;
-      color: #C7CDDD;
-      max-width: 620px;
-      text-wrap: pretty;
-    }
-    .key-tags {
-      display: flex;
-      justify-content: center;
-      flex-wrap: wrap;
-      gap: 12px;
-      margin-top: 8px;
-      font-size: 13px;
-      color: #C7CDDD;
-    }
-    .key-tags span {
-      padding: 6px 12px;
-      border-radius: 999px;
-      border: 1px solid #3A4766;
-    }
-
-    /* 页脚 */
-    .site-footer {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 16px;
-      padding-top: 32px;
-      padding-bottom: 32px;
-      font-size: 13px;
-      color: #7A7F8E;
-    }
-    .site-footer .brand img { width: 20px; height: 20px; }
-    .footer-links { display: flex; flex-wrap: wrap; gap: 24px; }
-    .footer-links a { color: #7A7F8E; }
-    .footer-links a:hover { color: #1B1F2A; }
-
-    /* ≤1024：两栏改单栏 */
-    @media (max-width: 1024px) {
-      .pad { padding-left: 48px; padding-right: 48px; }
-
-      .hero,
-      .claude {
-        grid-template-columns: minmax(0, 1fr);
-        gap: 40px;
-      }
-
-      .hero { padding-top: 64px; padding-bottom: 72px; }
-      .hero h1 { font-size: 48px; }
-      .hero-lead { max-width: none; }
-
-      .how, .claude { padding-top: 72px; padding-bottom: 72px; }
-      .steps { gap: 24px; }
-      .shot-hero { height: 360px; }
-      .shot-claude { height: 300px; }
-    }
-
-    /* ≤768：三步改单列 */
-    @media (max-width: 768px) {
-      .pad { padding-left: 24px; padding-right: 24px; }
-
-      .site-nav { flex-direction: column; align-items: flex-start; gap: 16px; }
-      .nav-links { gap: 20px; flex-wrap: wrap; }
-
-      .hero { padding-top: 48px; padding-bottom: 56px; gap: 32px; }
-      .hero h1 { font-size: 40px; }
-      .hero-lead { font-size: 17px; }
-      .download-row { flex-direction: column; }
-
-      .how, .claude { padding-top: 56px; padding-bottom: 56px; gap: 32px; }
-      .section-head h2, .claude-copy h2 { font-size: 28px; }
-      .steps { grid-template-columns: minmax(0, 1fr); gap: 32px; }
-
-      .key { padding-top: 64px; padding-bottom: 64px; }
-      .key h2 { font-size: 26px; }
-      .key-tags { flex-direction: column; align-items: center; }
-
-      .site-footer { flex-direction: column; align-items: flex-start; gap: 16px; }
-      .shot-hero { height: 260px; }
-      .shot-claude { height: 240px; }
-      .shot-step { height: 200px; }
-    }
-  </style>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@600&family=Noto+Sans+SC:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="style.css">
+  <script src="site.js" defer></script>
 </head>
 <body>
 
-  <header class="shell pad site-nav">
-    <div class="brand">
-      <img src="wenji-icon.png" alt="问集" width="28" height="28">
-      <span>问集</span>
+  <header class="site-nav">
+    <div class="wrap">
+      <a class="brand" href="./">
+        <img src="wenji-icon.png" alt="" width="26" height="26">
+        <span>深读</span>
+      </a>
+      <nav class="nav-links" aria-label="主导航">
+        <a href="#features">功能</a>
+        <a href="guide.html">使用指南</a>
+        <span class="lang-switch"><a href="./" data-lang="zh" aria-current="true">中</a><a href="en/" data-lang="en" hreflang="en" lang="en">EN</a></span>
+        <a class="nav-cta" href="#download">下载</a>
+      </nav>
     </div>
-    <nav class="nav-links" aria-label="主导航">
-      <a href="#how">它怎么工作</a>
-      <a href="#claude">接进 Claude</a>
-      <a href="#key">自带 key</a>
-    </nav>
   </header>
 
   <main>
 
-    <section class="shell pad hero" aria-labelledby="hero-title">
-      <div class="hero-copy">
-        <p class="eyebrow"><span class="dot" aria-hidden="true"></span><span>macOS / Windows 桌面应用 · 0.9 测试版</span></p>
-        <h1 id="hero-title" class="serif">把读过的东西，<br>收成一个个问题。</h1>
-        <p class="hero-lead">文章、书、播客读完就忘？问集从每一篇素材里提炼出一个核心问题，长成一部只属于你的 wiki。写作时随手引用，出处自动跟着。</p>
-        <div class="hero-cta">
-          <div class="download-row">
-            <a class="btn-download" href="https://dl.readingwiki.com/latest/Wenji-macOS.dmg">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"></path><path d="m7 10 5 5 5-5"></path><path d="M4 19h16"></path></svg>
-              <span class="btn-text">
-                <span>下载 macOS 版</span>
-                <span class="btn-sub">通用版，Apple 芯片与 Intel 都可用 · .dmg</span>
-              </span>
-            </a>
-            <a class="btn-download btn-alt" href="https://dl.readingwiki.com/latest/Wenji-Windows-Setup.exe">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"></path><path d="m7 10 5 5 5-5"></path><path d="M4 19h16"></path></svg>
-              <span class="btn-text">
-                <span>下载 Windows 版</span>
-                <span class="btn-sub">Windows 10/11 64 位 · .exe</span>
-              </span>
-            </a>
+    <!-- 首屏 -->
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="wrap">
+        <h1 id="hero-title">从问题出发，回到问题。</h1>
+        <p class="hero-tagline" lang="en">Read with a question.</p>
+        <p class="hero-lead">聪明的阅读，是带着问题去读：<br class="br-wide">用读到的内容回答读之前提出的问题，再从中引出新的问题。<br class="br-wide">阅读、内化、输出，在深读里走完一个完整的学习循环。</p>
+
+        <!-- 下载地址固定指向 latest/，发版流水线会覆盖成最新包 -->
+        <div class="download-row">
+          <a class="btn btn-primary" data-os="mac" href="https://dl.readingwiki.com/latest/Wenji-macOS.dmg">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 19h16"/></svg>
+            下载 macOS 版
+          </a>
+          <a class="btn btn-secondary" data-os="windows" href="https://dl.readingwiki.com/latest/Wenji-Windows-Setup.exe">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 19h16"/></svg>
+            下载 Windows 版
+          </a>
+        </div>
+        <!-- 每次发版手动更新这行版本号（与 src-tauri/tauri.conf.json 的 version 对齐） -->
+        <p class="hero-note">版本 0.9.1 测试版 · macOS 通用版 / Windows 10、11 · <a href="guide.html#install">第一次安装看这里</a></p>
+
+        <figure class="window hero-shot reveal">
+          <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+          <div class="window-body">
+            <!-- TODO: 首屏截图：主题首页（地图 + 清单） -->
+            <span class="placeholder">截图：主题首页，地图与清单</span>
           </div>
-          <!-- 每次发版手动更新这行版本号（与 src-tauri/tauri.conf.json 的 version 对齐） -->
-          <span class="cta-note">当前版本 0.9.1 · 测试版</span>
-          <details class="install-tips">
-            <summary>安装提示</summary>
-            <dl>
-              <dt>macOS</dt>
-              <dd>这个版本还没有经过 Apple 公证。首次打开若提示「无法验证开发者」或「已损坏」，打开「系统设置 → 隐私与安全性」，在页面底部点「仍要打开」；或在终端执行 <code>xattr -cr /Applications/Wenji.app</code> 后再打开。</dd>
-              <dt>Windows</dt>
-              <dd>首次运行若出现 SmartScreen 的「Windows 已保护你的电脑」，点「更多信息」→「仍要运行」。安装时会自动下载微软的 WebView2 运行库（已安装的会跳过）。</dd>
-            </dl>
-          </details>
-        </div>
-      </div>
-      <!-- TODO: 首屏截图待补，改名换图标后再截 -->
-      <div class="shot shot-hero"><span>[首屏截图：wiki 页面，改名换图标后再截]</span></div>
-    </section>
-
-    <section id="how" class="how-band" aria-labelledby="how-title">
-      <div class="shell pad how">
-        <div class="section-head">
-          <h2 id="how-title" class="serif">读进来，想清楚，写出去。</h2>
-          <p>一个闭环，三步。每一步都留下痕迹，下一步直接接着用。</p>
-        </div>
-        <div class="steps">
-          <article class="step">
-            <!-- TODO: 截图待补 -->
-            <div class="shot shot-step">[截图：导入书架]</div>
-            <div class="step-title">
-              <span class="step-index serif">一</span>
-              <h3>输入</h3>
-            </div>
-            <p>粘一个链接，拖一本书，或者丢一段播客。网页文章、EPUB、PDF、音频都能进来，排版干净，正文和图片一起留下。</p>
-          </article>
-          <article class="step">
-            <!-- TODO: 截图待补 -->
-            <div class="shot shot-step">[截图：wiki 页面与关系图]</div>
-            <div class="step-title">
-              <span class="step-index serif">二</span>
-              <h3>内化</h3>
-            </div>
-            <p>一篇素材只提炼一个核心问题，写成一页 wiki。页与页之间自动连线，你读过的东西第一次有了地图。</p>
-          </article>
-          <article class="step">
-            <!-- TODO: 截图待补 -->
-            <div class="shot shot-step">[截图：输出页与线索面板]</div>
-            <div class="step-title">
-              <span class="step-index serif">三</span>
-              <h3>输出</h3>
-            </div>
-            <p>在输出页写文章，每一段都能引用 wiki 和原文。出处跟着段落走，线索面板告诉你这篇文章从哪几本书长出来。</p>
-          </article>
-        </div>
+        </figure>
       </div>
     </section>
 
-    <section id="claude" class="shell pad claude" aria-labelledby="claude-title">
-      <!-- TODO: 截图待补 -->
-      <div class="shot shot-claude">[截图：设置页的两个安装按钮]</div>
-      <div class="claude-copy">
-        <h2 id="claude-title" class="serif">在 Claude 里，直接搜你读过的书。</h2>
-        <p>问集自带一个 MCP 服务。打开设置，点一下「安装到 Claude Code」或「安装到 Claude 桌面版」，Claude 就能翻你的书架、读你的摘录、往问集里存文章。不用装 Node，不用改配置文件，问集更新时它跟着更新。</p>
-        <ol class="claude-steps">
-          <li><span class="num" aria-hidden="true">1</span><span>下载并打开问集</span></li>
-          <li><span class="num" aria-hidden="true">2</span><span>设置 → 接入 Claude → 点一下</span></li>
-          <li><span class="num" aria-hidden="true">3</span><span>回到 Claude，问它「我读过哪些关于……的书」</span></li>
-        </ol>
+    <!-- 功能 -->
+    <section id="features" class="section" aria-labelledby="features-title">
+      <div class="wrap">
+        <div class="section-head center reveal">
+          <h2 id="features-title">输入、内化、输出，完成知识闭环。</h2>
+          <p>以问题为中心展开研究：寻找、整理资料，深入理解问题，形成知识地图，最后输出总结文档。</p>
+        </div>
+
+        <div class="features-layout">
+          <nav class="feature-nav" aria-label="功能目录">
+            <ol>
+              <li><a href="#f-collect"><span class="n">一</span>输入</a></li>
+              <li><a href="#f-think"><span class="n">二</span>内化</a></li>
+              <li><a href="#f-write"><span class="n">三</span>输出</a></li>
+            </ol>
+          </nav>
+
+        <div class="features">
+
+          <article id="f-collect" class="feature reveal">
+            <div class="feature-copy">
+              <span class="feature-index">一 · 输入</span>
+              <h3>散落的资料，用问题聚到一起。</h3>
+              <p>一个问题的答案，往往散在不同的书、文章、录音和视频里。在深读里，它们被收进同一个问题下面：本地文件直接拖进来，网上读到的文章点一下插件就收好。</p>
+              <ul class="points">
+                <li><span><strong>本地文件直接拖进来</strong>：PDF、EPUB、TXT，以及 MP4、MOV、MP3 等音视频，音视频会自动转成文字稿</span></li>
+                <li><span><strong>浏览器插件一键收藏</strong>：读到好文章点一下，正文、图片、公式一起干净留下</span></li>
+                <li><span><strong>订阅优质信息源</strong>：内置几百个精选信息源，也能导入你自己想关注的，不必再花时间刷手机</span></li>
+              </ul>
+            </div>
+            <figure class="window">
+              <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+              <div class="window-body">
+                <!-- TODO: 截图：一个主题下聚着 PDF、网页文章、播客等多类资料 -->
+                <span class="placeholder">截图：一个问题下聚着书、文章、播客</span>
+              </div>
+            </figure>
+          </article>
+
+          <article id="f-think" class="feature reveal">
+            <div class="feature-copy">
+              <span class="feature-index">二 · 内化</span>
+              <h3>深入研究问题，建立知识关联。</h3>
+              <p>资料聚齐之后，和 AI 一起把问题研究透：每天的新信息有 AI 替你先读一遍，读过的内容都连进知识地图，写下的每一页都不白写。</p>
+              <ul class="points">
+                <li><span><strong>每日信息速递</strong>：订阅优质信息源，接入 Claude 后，AI 每天自动为你写好当天的信息总结</span></li>
+                <li><span><strong>边读边研究</strong>：借助 AI 边读边研究，产出的总结自动关联到知识地图，每一次总结都不浪费</span></li>
+                <li><span><strong>多功能编辑</strong>：表格、公式、代码块都能写，还能让 AI 生成可交互的页面模块，把难懂的概念做成能动手试的演示</span></li>
+              </ul>
+            </div>
+            <figure class="window">
+              <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+              <div class="window-body">
+                <!-- TODO: 截图：知识地图 -->
+                <span class="placeholder">截图：知识地图</span>
+              </div>
+            </figure>
+          </article>
+
+          <article id="f-write" class="feature reveal">
+            <div class="feature-copy">
+              <span class="feature-index">三 · 输出</span>
+              <h3>回到问题，写下你的答案。</h3>
+              <p>研究到最后，回到最初的问题，把理解写成一篇自己的文档。写作时随手引用读过的资料和总结，每一句话都有出处可查。</p>
+              <ul class="points">
+                <li><span><strong>引用自带出处</strong>：输入 <code>[[</code> 就能引用资料和总结；从原文或其他页面复制一段过来，出处角标也一起跟来</span></li>
+                <li><span><strong>一键回到原文</strong>：点一下角标，直接跳回原文里的那一句，核对时不用再翻找</span></li>
+                <li><span><strong>让 AI 帮你起草</strong>：接入 Claude 后，它能根据你收集的资料写出初稿，你来修改定稿</span></li>
+              </ul>
+            </div>
+            <figure class="window">
+              <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+              <div class="window-body">
+                <!-- TODO: 截图：以问题为标题的文档，正文带出处角标与悬浮预览 -->
+                <span class="placeholder">截图：以问题为标题的文档与出处角标</span>
+              </div>
+            </figure>
+          </article>
+
+
+        </div>
+        </div>
       </div>
     </section>
 
-    <section id="key" class="key-band" aria-labelledby="key-title">
-      <div class="shell pad key">
-        <h2 id="key-title" class="serif">没有账号，没有云端。</h2>
-        <p>问集不注册、不登录。你的书、笔记和 wiki 全部存在自己电脑上。AI 功能用你自己的 API key，填在设置里，费用直接付给模型服务商，我们碰不到你的内容。</p>
-        <div class="key-tags">
-          <span>DeepSeek · 对话与翻译</span>
+    <!-- 本地优先 -->
+    <section class="local" aria-labelledby="local-title">
+      <div class="wrap">
+        <div class="section-head center reveal">
+          <p class="kicker">你的东西，留在你手里</p>
+          <h2 id="local-title">没有账号，没有云端。</h2>
+          <p>下载就能用。书、笔记和 wiki 全部存在你自己的电脑上。</p>
+        </div>
+        <div class="cards reveal">
+          <div class="card">
+            <svg class="icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/><path d="M3 3l18 18"/></svg>
+            <h3>不注册，不登录</h3>
+            <p>没有账号体系，也没有订阅费。打开就是你的书房。</p>
+          </div>
+          <div class="card">
+            <svg class="icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8"/><path d="M12 16v4"/></svg>
+            <h3>数据存在本机</h3>
+            <p>wiki 就是普通的 Markdown 文件，随时能打开、备份、带走。</p>
+          </div>
+          <div class="card">
+            <svg class="icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.2-8.2"/><path d="m16 7 2 2"/><path d="m18 5 2 2"/></svg>
+            <h3>自带 API key</h3>
+            <p>AI 功能用你自己的 key，费用直接付给模型服务商。key 只存在系统钥匙串里。</p>
+          </div>
+        </div>
+        <div class="providers reveal">
+          <span>DeepSeek · 对话与提炼</span>
           <span>硅基流动 · 检索</span>
           <span>阿里云百炼 · 转写（可选）</span>
+          <span>Tavily / 博查 · 网页搜索（可选）</span>
         </div>
+      </div>
+    </section>
+
+    <!-- 收尾下载 -->
+    <section id="download" class="final" aria-labelledby="download-title">
+      <div class="wrap reveal">
+        <img src="wenji-icon.png" alt="" width="64" height="64">
+        <h2 id="download-title">现在开始收你的问题。</h2>
+        <p>免费下载，几分钟装好。</p>
+        <div class="download-row">
+          <a class="btn btn-primary" data-os="mac" href="https://dl.readingwiki.com/latest/Wenji-macOS.dmg">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 19h16"/></svg>
+            下载 macOS 版
+          </a>
+          <a class="btn btn-secondary" data-os="windows" href="https://dl.readingwiki.com/latest/Wenji-Windows-Setup.exe">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 19h16"/></svg>
+            下载 Windows 版
+          </a>
+        </div>
+        <p class="hero-note"><a href="guide.html">装好之后：填 key、装浏览器插件、接 Claude</a></p>
       </div>
     </section>
 
   </main>
 
-  <footer class="shell pad site-footer">
-    <div class="brand">
-      <img src="wenji-icon.png" alt="" width="20" height="20">
-      <span>问集 · v0.9.1 测试版</span>
-    </div>
-    <div class="footer-links">
-      <!-- TODO: 联系方式待补 -->
-      <a class="todo-link" href="#">联系作者</a>
+  <footer class="site-footer">
+    <div class="wrap">
+      <a class="brand" href="./">
+        <img src="wenji-icon.png" alt="" width="20" height="20">
+        <span>深读 · v0.9.1 测试版</span>
+      </a>
+      <nav class="footer-links" aria-label="页脚">
+        <a href="guide.html">使用指南</a>
+        <a href="#download">下载</a>
+        <!-- TODO: 联系方式待补 -->
+      </nav>
     </div>
   </footer>
 
