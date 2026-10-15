@@ -51,7 +51,7 @@ export function BookCitationMark({ position, bookTitle, onOpen, onMouseDown, cla
         className={cn(
           'mx-px align-super rounded-sm px-1',
           onOpen
-            ? 'bg-primary/10 text-primary cursor-pointer hover:outline-2 hover:outline hover:outline-primary/25 hover:outline-offset-1'
+            ? 'bg-link/10 text-link cursor-pointer hover:outline-2 hover:outline hover:outline-link/25 hover:outline-offset-1'
             : 'bg-muted text-muted-foreground/60',
           className,
         )}

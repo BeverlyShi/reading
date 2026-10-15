@@ -110,7 +110,7 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
                   onClick={to ? () => onOpenPage(to) : undefined}
                   className={cn(
                     'mx-px text-[10px] align-super',
-                    to ? 'text-primary cursor-pointer hover:underline' : 'text-muted-foreground/60',
+                    to ? 'text-link cursor-pointer hover:underline' : 'text-muted-foreground/60',
                   )}
                 >
                   {children}
@@ -123,7 +123,7 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
                 <sup
                   title={t('link.feedSource')}
                   onClick={() => openFeedItemTab(target.itemId)}
-                  className="mx-px cursor-pointer rounded-sm bg-primary/10 px-1 text-[10px] align-super text-primary"
+                  className="mx-px cursor-pointer rounded-sm bg-link/10 px-1 text-[10px] align-super text-link"
                 >
                   {children}
                 </sup>
@@ -139,7 +139,7 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
               }
               return open ? <a href={href} title={t('link.readBook')}
                 onClick={event => { event.preventDefault(); open(); }}
-                className="text-primary no-underline hover:underline cursor-pointer">{children}</a>
+                className="text-link no-underline hover:underline cursor-pointer">{children}</a>
                 : <span title={t('bookCitation.unavailable')} className="text-muted-foreground/70">{children}</span>;
             }
             if (target.kind === 'page') {
@@ -148,7 +148,7 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
                   href={href}
                   title={target.rel}
                   onClick={e => { e.preventDefault(); onOpenPage(target.rel); }}
-                  className="text-primary no-underline hover:underline cursor-pointer"
+                  className="text-link no-underline hover:underline cursor-pointer"
                 >
                   {children}
                 </a>
@@ -161,7 +161,7 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
                 </span>
               );
             }
-            return <a href={href} {...rest}>{children}</a>;
+            return <a href={href} {...rest} className="text-link no-underline hover:underline">{children}</a>;
           },
           div: ({ node: _node, children, ...props }) => {
             const attrs = props as Record<string, string | undefined>;

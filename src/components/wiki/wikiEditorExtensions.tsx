@@ -36,7 +36,8 @@ import { bookIdFromTarget, bookPositionFromTarget } from '@/services/wiki/bookRe
 import { BookCitationMark } from './BookCitationMark';
 import { FeedCitationView } from './FeedCitationView';
 import { feedItemIdFromTarget } from '@/services/digest/feedReference';
-import { typeDotClass } from './wikiVisuals';
+import { TYPE_META, typeDotClass } from './wikiVisuals';
+import { LinkHint } from './LinkHint';
 // 顶层 katex 0.18 自己那份 CSS：类名都带 katex- 前缀，与阅读态引的 rehype-katex 0.16
 // 那份（类名不带前缀）选择器不重叠，两份同时加载互不干扰。
 import 'katex/dist/katex.min.css';
@@ -204,7 +205,7 @@ function ExcerptBookSourceLine({ bookId, position }: { bookId: string; position:
             // 编辑器里点内容默认是挪光标，这里拦下来改成回原文
             onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}
             onClick={() => onOpenBook(bookId, position ? { position } : undefined)}
-            className="text-primary cursor-pointer hover:underline"
+            className="text-link cursor-pointer hover:underline"
           >
             {t('excerpt.quotedTitle', { title: book?.title ?? t('bookCitation.source') })}
           </span>
@@ -265,7 +266,7 @@ function ExcerptSourceLine({ rel, blockId }: { rel: string; blockId: string }) {
             // 编辑器里点内容默认是挪光标，这里拦下来改成开栏定位
             onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}
             onClick={() => onOpenPage(page.rel, { blockId })}
-            className="text-primary cursor-pointer hover:underline"
+            className="text-link cursor-pointer hover:underline"
           >
             {t('excerpt.quotedTitle', { title: page.title })}
           </span>
@@ -329,21 +330,25 @@ function PlainLinkView({ node, selected }: NodeViewProps) {
   return (
     <NodeViewWrapper as="span" className={`inline ${selected ? SELECTED_RING : ''}`}>
       {bookId && onOpenBook && (!books || book) ? (
-        <span contentEditable={false} title={t('link.readSource', { title: book?.title ?? label })}
-          onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}
-          onClick={e => { e.preventDefault(); if (position) onOpenBook(bookId, { position }); else onOpenBook(bookId); }}
-          className="text-primary cursor-pointer hover:underline">{label}</span>
+        <LinkHint hint={t('link.hintSource', { title: book?.title ?? label })}>
+          <span contentEditable={false}
+            onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}
+            onClick={e => { e.preventDefault(); if (position) onOpenBook(bookId, { position }); else onOpenBook(bookId); }}
+            className="text-link cursor-pointer hover:underline">{label}</span>
+        </LinkHint>
       ) : page ? (
-        <span
-          contentEditable={false}
-          title={page.rel}
-          // 编辑器里点原子节点默认是选中它，这里拦下来改成跳转；⌘/Ctrl 点开后台标签，不换当前这一页
-          onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}
-          onClick={e => { e.preventDefault(); onOpenPage(page.rel, { background: e.metaKey || e.ctrlKey }); }}
-          className="text-primary cursor-pointer hover:underline"
-        >
-          {label}
-        </span>
+        // 悬停写「类型 · 页名」（不再是文件路径）
+        <LinkHint hint={t('link.hintPage', { type: TYPE_META[page.type]?.label ?? '', title: page.title })}>
+          <span
+            contentEditable={false}
+            // 编辑器里点原子节点默认是选中它，这里拦下来改成跳转；⌘/Ctrl 点开后台标签，不换当前这一页
+            onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}
+            onClick={e => { e.preventDefault(); onOpenPage(page.rel, { background: e.metaKey || e.ctrlKey }); }}
+            className="text-link cursor-pointer hover:underline"
+          >
+            {label}
+          </span>
+        </LinkHint>
       ) : (
         <span contentEditable={false} title={bookId ? t('bookCitation.unavailable') : t('link.pageMissing')} className="text-muted-foreground/70">
           {label}
@@ -460,13 +465,14 @@ function CitationView(props: NodeViewProps) {
           delay={300}
           render={<sup />}
           contentEditable={false}
-          title={page ? page.rel : t('link.sourcePageMissing')}
+          // 浮层里已写来源页名，这里不再挂原生 title（那会叠一个写文件路径的系统提示）
+          title={page ? undefined : t('link.sourcePageMissing')}
           // 编辑器里点原子节点默认是选中它，这里拦下来只留浮层
           onMouseDown={(e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); }}
           className={cn(
             'mx-px align-super text-[10px] cursor-pointer tabular-nums rounded-sm px-1',
-            'hover:outline-2 hover:outline hover:outline-primary/25 hover:outline-offset-1',
-            stale ? 'bg-muted text-muted-foreground/60' : 'bg-primary/10 text-primary',
+            'hover:outline-2 hover:outline hover:outline-link/25 hover:outline-offset-1',
+            stale ? 'bg-muted text-muted-foreground/60' : 'bg-link/10 text-link',
           )}
         >
           {seq}

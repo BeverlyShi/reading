@@ -58,6 +58,7 @@ import { TableKeys } from './tableActions';
 import { BlockCaret } from './blockCaret';
 import { placeCaretFromGutter } from './gutterClick';
 import { CiteSourceDialog } from './CiteSourceDialog';
+import { ExternalLinkHint } from './ExternalLinkHint';
 import { CiteMenu } from './CiteMenu';
 import { ReadOnlySelectionBar } from './ReadOnlySelectionBar';
 import { persistBlockIdsFromReadOnly, registerWikiEditor, type ReadOnlyStamp } from './citeSource';
@@ -551,6 +552,7 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
           />
           <MediaBubbleMenu editor={editor} />
           <EditorContent editor={editor} />
+          <ExternalLinkHint container={columnEl} />
           {!readOnly && <TableControls editor={editor} container={columnEl} />}
           {readOnly && citable && (
             <ReadOnlySelectionBar editor={editor} container={columnEl} hidden={citeMenu !== null} onCite={citeFromSelection} />
