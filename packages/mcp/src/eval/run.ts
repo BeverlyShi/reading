@@ -16,6 +16,7 @@ import type { EvalCase } from './cases.js';
 import { caseVerdict, judge } from './judge.js';
 import { buildSystemPrompt, createReadingAgent } from './kernel.js';
 import { assertApiKey, resolveModel, type ModelChoice } from './models.js';
+import { exportTraceToPhoenix, type PhoenixOptions } from './phoenix.js';
 import { writeRunFiles, type RunSummary, type SummaryCase } from './report.js';
 import { buildTrace, toolSeq, type EvalTrace } from './trace.js';
 
@@ -34,6 +35,8 @@ export interface RunOptions {
   maxTurns: number;
   /** evals/runs 目录 */
   runsDir: string;
+  /** 每遍落盘后推到 Phoenix；不给 = 不推 */
+  phoenix?: PhoenixOptions;
 }
 
 const log = (message: string) => process.stderr.write(`${message}\n`);
@@ -134,12 +137,15 @@ export async function runEval(opts: RunOptions): Promise<{ summary: RunSummary; 
     cases: [],
   };
 
+  // 推失败一次（多半是 Phoenix 没开）就不再推，免得每遍刷一行警告
+  let phoenix = opts.phoenix;
   for (const c of opts.cases) {
     const runs = opts.runs ?? c.runs;
     const entry: SummaryCase = { caseId: c.id, title: c.title, attempts: [], verdict: 'pass' };
     for (let n = 1; n <= runs; n += 1) {
       const trace = await runAttempt(c, n, runId, systemPrompt, ports, opts);
       await writeFile(join(dir, `${c.id}-${n}.json`), `${JSON.stringify(trace, null, 2)}\n`);
+      if (phoenix && !(await exportTraceToPhoenix(trace, phoenix))) phoenix = undefined;
       const seq = toolSeq(trace.events);
       entry.attempts.push({ n, pass: trace.verdict.pass, reasons: trace.verdict.reasons, toolSeq: seq });
       const mark = trace.verdict.pass ? '✓' : '✗';

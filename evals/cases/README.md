@@ -9,7 +9,11 @@ pnpm eval run --only S01,S02        # 只跑这几道
 pnpm eval run --runs 1              # 每题只跑 1 遍（覆盖题目里的 runs）
 pnpm eval run --system evals/system-prompt.md   # 带上系统提示词
 pnpm eval serve                     # 浏览器打开 http://127.0.0.1:17890 看 trace
+pnpm eval export <runId>            # 把某次跑批的 trace 补推到 Phoenix
 ```
+
+跑批默认还会把每遍 trace 推到本机 Phoenix（先 `uvx --from arize-phoenix phoenix serve`，浏览器开 http://127.0.0.1:6006，
+项目 `reading-tool-eval`）；没开就提示一行跳过，`--no-phoenix` 关掉。详见技术方案「批 1.5 Phoenix 导出」。
 
 写工具（manage_feeds / manage_topics / edit_page / write_feed_digest）**默认被拦截**，不会动你的数据：
 模型照常调，评测台回一句「写入已拦截」，trace 里记下它传了什么参数。加 `--real-write` 才真写。
