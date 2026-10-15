@@ -4,8 +4,7 @@
  * 磁盘上的文件已经是新版本，应用手里只有上次审查的快照，两者的差异逐条贴在正文旁边：
  *   · ✓ 保留 = 认可这条改动，快照向当前内容靠拢，磁盘文件不动；
  *   · ✗ 撤销 = 拒绝这条改动，那一段回滚成快照里的版本并写盘。
- * 条目处理完页面自然转「已审查」，所以这里没有任何整页「标记已审查」按钮——唯一的整页动作
- * 是从未审查页那条 bar 上的「我看过了」（没有快照就没有可逐条的东西）。
+ * 条目处理完页面自然转「已审查」；唯一的整页动作是待审查那条 bar 上的「全部保留」。
  *
  * 这一组件只管画，数据与动作在 usePageReview。
  */
@@ -14,10 +13,9 @@ import { useState } from 'react';
 import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { ReviewChange, ReviewChangeKind } from '@/services/wiki/reviewDiff';
-import type { PageReviewState } from '@/services/wiki/reviewEngine';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
 import { docToMarkdown } from '@/services/wiki/markdownRoundtrip';
-import { REVIEW_DOT, REVIEW_LABEL, typeDotClass } from './wikiVisuals';
+import { REVIEW_DOT, typeDotClass } from './wikiVisuals';
 
 /** 三种条目的左边框色：改写暖金 / 新增绿 / 删除红 */
 const KIND_BORDER: Record<ReviewChangeKind, string> = {
@@ -100,29 +98,10 @@ export function ReviewAnnotation({ change, busy, onAccept, onRevert }: {
   );
 }
 
-/** 从未审查页顶部那条：唯一的整页动作 */
-export function ReviewNeverBar({ busy, onMarkSeen }: { busy: boolean; onMarkSeen: () => void }) {
-  const { t } = useTranslation('editor');
-  return (
-    <div className="mb-4 flex items-center gap-2 rounded-xl border border-border bg-muted/40 px-3.5 py-2">
-      <span className={`size-1.5 shrink-0 rounded-full ${REVIEW_DOT.never}`} />
-      <span className="flex-1 text-xs text-foreground">{t('review.neverReviewed')}</span>
-      <button
-        onClick={onMarkSeen}
-        disabled={busy}
-        className="h-6 px-2.5 shrink-0 rounded-md bg-primary text-primary-foreground text-xs hover:bg-primary/90 disabled:opacity-50 transition-colors"
-      >
-        {t('review.markSeen')}
-      </button>
-    </div>
-  );
-}
-
 /**
  * 有未审查改动的页面顶部那条：提示 + 全部保留 + 收起/展开批注（打开页面默认展开）。
  *
- * 有待审查改动时正文是只读的（先审查再写），所以这里给一个「全部保留」一键清空——
- * 只想改个错别字的时候不必逐条点。
+ * 「全部保留」一键清空，不必逐条点；收起批注后正文就是常驻编辑器，照常可写。
  */
 export function ReviewDirtyBar({ open, onToggle, busy, onAcceptAll }: {
   open: boolean;
@@ -150,16 +129,6 @@ export function ReviewDirtyBar({ open, onToggle, busy, onAcceptAll }: {
         {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
         {open ? t('review.collapseNotes') : t('review.expandNotes')}
       </button>
-    </div>
-  );
-}
-
-/** 页面元信息区里的三态行：色点 + 文案（不报条数） */
-export function ReviewStateLine({ state }: { state: PageReviewState }) {
-  return (
-    <div className="flex items-center gap-2">
-      <span title={REVIEW_LABEL[state]} className={`size-1.5 rounded-full ${REVIEW_DOT[state]}`} />
-      <span className="text-[11px] text-muted-foreground">{REVIEW_LABEL[state]}</span>
     </div>
   );
 }

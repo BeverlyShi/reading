@@ -291,7 +291,8 @@ describe('按 rel 存的状态改键', () => {
     const migrated = fs.files.get('输出/X.md')!;
     expect(await rows()).toEqual([
       { rel: 'concepts/甲.md', last_seen_hash: await hashContent('[[输出/X]] 一句'), edited_by_user: 0, edited_by_ai: 1, review_snapshot: '[[输出/X]] 一句' },
-      { rel: '输出/X.md', last_seen_hash: await hashContent(migrated), edited_by_user: 1, edited_by_ai: 0, review_snapshot: null },
+      // 用户保存时快照随之落下（markUserEdit），搬家原样带走
+      { rel: '输出/X.md', last_seen_hash: await hashContent(migrated), edited_by_user: 1, edited_by_ai: 0, review_snapshot: source },
     ]);
   });
 
@@ -302,7 +303,7 @@ describe('按 rel 存的状态改键', () => {
     await run();
 
     expect(await rows()).toEqual([
-      { rel: '输出/X.md', last_seen_hash: await hashContent(summary('b1', '用户那一版')), edited_by_user: 1, edited_by_ai: 0, review_snapshot: null },
+      { rel: '输出/X.md', last_seen_hash: await hashContent(summary('b1', '用户那一版')), edited_by_user: 1, edited_by_ai: 0, review_snapshot: summary('b1', '用户那一版') },
     ]);
   });
 

@@ -3,8 +3,10 @@
  *
  * wiki 文件在磁盘上，主要写入者是外部 agent（Claude Code），应用只是观察者——磁盘不会告诉
  * 我们「这次改动是谁写的」。所以应用自存一份每页内容指纹（wiki_page_state，v98）：
- *   · 应用内保存/新建 → markUserEdit：打「用户」标，同步指纹（自己的写不能再被认成 AI）。
+ *   · 应用内保存/新建 → markUserEdit：打「用户」标，同步指纹（自己的写不能再被认成 AI），
+ *     审查快照也推到这一版——快照就是「用户上次确认过的全文」，用户自己写的不进审查。
  *   · 扫描对账 → reconcile：指纹变了而又不是应用刚存的那份，就是外部 agent 写的，打「AI」标。
+ *     对账不碰快照，外部改动才留得下与快照的差异供审查（见 reviewEngine）。
  * 两个标位只加不减；从磁盘消失的页面留着行不删（批 4 的审查历史还要用）。
  *
  * DB 访问走注入的 ports，逻辑本身是纯的，测试直接喂内存表（参照 wikiIndex 的 ports 风格）。
@@ -70,7 +72,7 @@ async function loadRows(root: string, ports: PageAttributionPorts): Promise<Stat
 
 /**
  * 应用内保存/新建一页：打「用户」标并把指纹推到刚写下去的内容——紧接着的 reconcile 看到
- * 指纹没变，就不会把用户自己的保存误判成 AI 写的。已有的「AI」标不动。
+ * 指纹没变，就不会把用户自己的保存误判成 AI 写的。审查快照同步推到这一版。已有的「AI」标不动。
  */
 export async function markUserEdit(
   root: string,
@@ -79,14 +81,17 @@ export async function markUserEdit(
   ports: PageAttributionPorts = createPageAttributionPorts(),
 ): Promise<void> {
   const hash = await hashContent(content);
+  const now = Date.now();
   await ports.executeBatch([{
-    sql: `INSERT INTO wiki_page_state (root, rel, last_seen_hash, edited_by_user, edited_by_ai, updated_at)
-          VALUES (?, ?, ?, 1, 0, ?)
+    sql: `INSERT INTO wiki_page_state (root, rel, last_seen_hash, edited_by_user, edited_by_ai, review_snapshot, reviewed_at, updated_at)
+          VALUES (?, ?, ?, 1, 0, ?, ?, ?)
           ON CONFLICT(root, rel) DO UPDATE SET
             last_seen_hash = excluded.last_seen_hash,
             edited_by_user = 1,
+            review_snapshot = excluded.review_snapshot,
+            reviewed_at = excluded.reviewed_at,
             updated_at = excluded.updated_at`,
-    params: [root, rel, hash, Date.now()],
+    params: [root, rel, hash, content, now, now],
   }]);
 }
 

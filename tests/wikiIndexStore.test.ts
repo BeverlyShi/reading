@@ -29,7 +29,7 @@ vi.mock('@/services/wiki/reviewEngine', () => ({
   collectReviewStates: () => new Map(),
   loadReviewRows: async () => [],
   getReviewRow: async () => null,
-  pageReviewState: () => 'never',
+  pageReviewState: () => 'clean',
 }));
 vi.mock('@/services/wiki/wikiService', () => ({}));
 

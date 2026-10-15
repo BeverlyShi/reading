@@ -1,5 +1,5 @@
 /**
- * reviewEngine.test.ts — 逐条保留/撤销与三态（问题导向知识库 · 批 4a）
+ * reviewEngine.test.ts — 逐条保留/撤销与审查态（问题导向知识库 · 批 4a）
  *
  * 方向是这批最容易搞反的地方，所以每种条目的两个方向都单独钉一条；再加一条收敛性质测试：
  * 随机造改动集，逐条以随机顺序、随机方向处理完，快照与当前内容必须逐字节相等。
@@ -9,6 +9,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, type BatchStatement } from '@/services/db';
 import { diffContent } from '../reviewDiff';
+import { markUserEdit } from '../pageAttribution';
 import {
   acceptChange,
   collectReviewStates,
@@ -150,14 +151,14 @@ describe('行尾块 id 不算未审查改动（复制带出处会往源段落写
 
   it('只多了一个行尾块 id → clean，一条条目都不出', () => {
     const current = '# 标题\n\n一段话。 ^k3f9a2\n\n二段话。\n';
-    expect(pageReviewState({ reviewSnapshot: SNAP }, current)).toBe('clean');
-    expect(listChanges({ reviewSnapshot: SNAP }, current)).toEqual([]);
+    expect(pageReviewState({ reviewSnapshot: SNAP, editedByUser: true }, current)).toBe('clean');
+    expect(listChanges({ reviewSnapshot: SNAP, editedByUser: true }, current)).toEqual([]);
   });
 
   it('同一段既写了块 id 又改了字 → 还是 dirty，条目列得出来', () => {
     const current = '# 标题\n\n一段话改了。 ^k3f9a2\n\n二段话。\n';
-    expect(pageReviewState({ reviewSnapshot: SNAP }, current)).toBe('dirty');
-    const changes = listChanges({ reviewSnapshot: SNAP }, current);
+    expect(pageReviewState({ reviewSnapshot: SNAP, editedByUser: true }, current)).toBe('dirty');
+    const changes = listChanges({ reviewSnapshot: SNAP, editedByUser: true }, current);
     expect(changes).toHaveLength(1);
     expect(changes[0].kind).toBe('rewritten');
     expect(changes[0].newText).toBe('一段话改了。');
@@ -166,25 +167,25 @@ describe('行尾块 id 不算未审查改动（复制带出处会往源段落写
   it('列表段落的块 id 同样不算正文改动', () => {
     const snapshot = '- 写法是 ^abc123\n';
     const current = '- 写法是 ^def456\n';
-    expect(pageReviewState({ reviewSnapshot: snapshot }, current)).toBe('clean');
-    expect(listChanges({ reviewSnapshot: snapshot }, current)).toHaveLength(0);
+    expect(pageReviewState({ reviewSnapshot: snapshot, editedByUser: true }, current)).toBe('clean');
+    expect(listChanges({ reviewSnapshot: snapshot, editedByUser: true }, current)).toHaveLength(0);
   });
 
   it('保留：产出的新快照里块 id 还在（丢了正文的出处角标就全废）', () => {
     const current = '# 标题\n\n一段话。 ^k3f9a2\n\n二段话改了。\n';
-    const change = listChanges({ reviewSnapshot: SNAP }, current)[0];
+    const change = listChanges({ reviewSnapshot: SNAP, editedByUser: true }, current)[0];
     const next = acceptChange(SNAP, current, change.id);
     expect(next).toContain('^k3f9a2');
-    expect(pageReviewState({ reviewSnapshot: next }, current)).toBe('clean');
+    expect(pageReviewState({ reviewSnapshot: next, editedByUser: true }, current)).toBe('clean');
   });
 
   it('撤销别处的改动，不许顺手把这一段的块 id 冲掉', () => {
     const current = '# 标题\n\n一段话。 ^k3f9a2\n\n二段话改了。\n';
-    const change = listChanges({ reviewSnapshot: SNAP }, current)[0];
+    const change = listChanges({ reviewSnapshot: SNAP, editedByUser: true }, current)[0];
     const next = revertChange(current, SNAP, change.id);
     expect(next).toContain('^k3f9a2');
     expect(next).toContain('二段话。');
-    expect(pageReviewState({ reviewSnapshot: SNAP }, next)).toBe('clean');
+    expect(pageReviewState({ reviewSnapshot: SNAP, editedByUser: true }, next)).toBe('clean');
   });
 });
 
@@ -277,59 +278,90 @@ describe('收敛性质：任意顺序、任意方向处理完都收敛', () => {
   });
 });
 
-// ── 三态与汇总 ────────────────────────────────────────────────────────────
+// ── 审查态与汇总 ──────────────────────────────────────────────────────────
 
-describe('pageReviewState 三态', () => {
-  it('没有快照 → never', () => {
-    expect(pageReviewState(null, '正文')).toBe('never');
-    expect(pageReviewState({ reviewSnapshot: null }, '正文')).toBe('never');
+/** 用户写过的页的审查行 */
+const userRow = (reviewSnapshot: string | null) => ({ reviewSnapshot, editedByUser: true });
+
+describe('pageReviewState 两态', () => {
+  it('没有行 / 快照为 null → clean，不出条目', () => {
+    expect(pageReviewState(null, '正文')).toBe('clean');
+    expect(pageReviewState(userRow(null), '正文')).toBe('clean');
+    expect(listChanges(null, '正文')).toEqual([]);
+    expect(listChanges(userRow(null), '正文')).toEqual([]);
+  });
+
+  it('用户没写过这一页 → clean，外部怎么改都不出条目', () => {
+    const row = { reviewSnapshot: '一\n', editedByUser: false };
+    expect(pageReviewState(row, '一改了\n')).toBe('clean');
+    expect(listChanges(row, '一改了\n')).toEqual([]);
   });
 
   it('快照与当前一致 → clean', () => {
-    expect(pageReviewState({ reviewSnapshot: '正文\n' }, '正文\n')).toBe('clean');
+    expect(pageReviewState(userRow('正文\n'), '正文\n')).toBe('clean');
   });
 
   it('只差空行数量也算 clean（没有可点的条目就不该卡在未审查）', () => {
-    expect(pageReviewState({ reviewSnapshot: '一\n\n二\n' }, '一\n\n\n二')).toBe('clean');
+    expect(pageReviewState(userRow('一\n\n二\n'), '一\n\n\n二')).toBe('clean');
   });
 
-  it('内容变了 → dirty', () => {
-    expect(pageReviewState({ reviewSnapshot: '一\n' }, '一改了\n')).toBe('dirty');
+  it('正文变了 → dirty，条目列得出来', () => {
+    expect(pageReviewState(userRow('一\n'), '一改了\n')).toBe('dirty');
+    expect(listChanges(userRow('一\n'), '一改了\n')).toHaveLength(1);
   });
 
-  it('never 的页面不出条目', () => {
-    expect(listChanges(null, '正文')).toEqual([]);
-    expect(listChanges({ reviewSnapshot: '一\n' }, '一改了\n')).toHaveLength(1);
+  it('只改页头 → clean，一条条目都不出', () => {
+    const snapshot = '---\nstatus: 未解答\nbook_ids: [a]\n---\n\n正文\n';
+    const current = '---\nstatus: 已回答\nbook_ids: [a, b]\n---\n\n正文\n';
+    expect(pageReviewState(userRow(snapshot), current)).toBe('clean');
+    expect(listChanges(userRow(snapshot), current)).toEqual([]);
+  });
+
+  it('正文一处改写 + 页头也改 → 只列正文那一条', () => {
+    const snapshot = '---\nstatus: 未解答\n---\n\n一\n\n二\n';
+    const current = '---\nstatus: 已回答\n---\n\n一\n\n二改了\n';
+    expect(pageReviewState(userRow(snapshot), current)).toBe('dirty');
+    const changes = listChanges(userRow(snapshot), current);
+    expect(changes).toHaveLength(1);
+    expect(changes[0].isFrontmatter).toBe(false);
+    expect(changes[0].kind).toBe('rewritten');
+    expect(changes[0].newText).toBe('二改了');
   });
 });
 
 describe('审查范围与汇总', () => {
-  it('只有 question / concept / entity 参与审查', () => {
+  it('question / concept / entity / output 参与审查，摘录不审', () => {
     expect(isReviewable('question')).toBe(true);
     expect(isReviewable('concept')).toBe(true);
     expect(isReviewable('entity')).toBe(true);
+    expect(isReviewable('output')).toBe(true);
     expect(isReviewable('excerpt')).toBe(false);
-    expect(isReviewable('output')).toBe(false);
   });
 
-  it('countDirtyPages 只数可审查类型里有未审查改动的页', () => {
+  it('countDirtyPages 只数可审查类型、用户写过、正文有改动的页', () => {
+    const row = (rel: string, reviewSnapshot: string, editedByUser = true): [string, ReviewRow] =>
+      [rel, { rel, reviewSnapshot, reviewedAt: 1, editedByUser }];
     const rows = new Map<string, ReviewRow>([
-      ['questions/a.md', { rel: 'questions/a.md', reviewSnapshot: '旧', reviewedAt: 1 }],
-      ['concepts/b.md', { rel: 'concepts/b.md', reviewSnapshot: '同', reviewedAt: 1 }],
-      ['excerpts/s.md', { rel: 'excerpts/s.md', reviewSnapshot: '旧', reviewedAt: 1 }],
+      row('questions/a.md', '旧'),
+      row('concepts/b.md', '同'),
+      row('excerpts/s.md', '旧'),
+      row('outputs/o.md', '旧'),
+      row('concepts/ai.md', '旧', false),
     ]);
     const pages = [
       { rel: 'questions/a.md', type: 'question' as const, content: '新' },
       { rel: 'concepts/b.md', type: 'concept' as const, content: '同' },
-      { rel: 'entities/c.md', type: 'entity' as const, content: '从没审过' },
+      { rel: 'entities/c.md', type: 'entity' as const, content: '库里没有这一行' },
       { rel: 'excerpts/s.md', type: 'excerpt' as const, content: '新' },
+      { rel: 'outputs/o.md', type: 'output' as const, content: '新' },
+      { rel: 'concepts/ai.md', type: 'concept' as const, content: '新' },
     ];
 
-    expect(countDirtyPages(pages, rows)).toBe(1);
+    expect(countDirtyPages(pages, rows)).toBe(2);
     expect([...collectReviewStates(pages, rows)]).toEqual([
       ['questions/a.md', 'dirty'],
       ['concepts/b.md', 'clean'],
-      ['entities/c.md', 'never'],
+      ['outputs/o.md', 'dirty'],
     ]);
   });
 });
@@ -369,18 +401,37 @@ describe('审查快照的读写', () => {
     await migrate(exec as unknown as Parameters<typeof migrate>[0]);
   });
 
-  it('没审查过的页面读不到行', async () => {
+  it('库里没有的页面读不到行', async () => {
     expect(await getReviewRow(ROOT, 'questions/a.md', ports)).toBeNull();
   });
 
-  it('markReviewed 把当前全文存成第一份快照，页面随即变 clean', async () => {
-    await markReviewed(ROOT, 'questions/a.md', '正文\n', ports);
+  it('读出 edited_by_user：用户写过的页外部改了正文才 dirty', async () => {
+    await markUserEdit(ROOT, 'questions/a.md', '正文\n', ports);
     const row = await getReviewRow(ROOT, 'questions/a.md', ports);
 
+    expect(row?.editedByUser).toBe(true);
     expect(row?.reviewSnapshot).toBe('正文\n');
-    expect(row?.reviewedAt).toBeGreaterThan(0);
     expect(pageReviewState(row, '正文\n')).toBe('clean');
     expect(pageReviewState(row, '正文改了\n')).toBe('dirty');
+    expect((await loadReviewRows(ROOT, ports)).get('questions/a.md')?.editedByUser).toBe(true);
+  });
+
+  it('markReviewed（全部保留）：快照对齐到当前全文，页面随即变 clean', async () => {
+    await markUserEdit(ROOT, 'questions/a.md', '正文\n', ports);
+    expect(pageReviewState(await getReviewRow(ROOT, 'questions/a.md', ports), '正文改了\n')).toBe('dirty');
+
+    await markReviewed(ROOT, 'questions/a.md', '正文改了\n', ports);
+    const row = await getReviewRow(ROOT, 'questions/a.md', ports);
+    expect(row?.reviewSnapshot).toBe('正文改了\n');
+    expect(row?.reviewedAt).toBeGreaterThan(0);
+    expect(pageReviewState(row, '正文改了\n')).toBe('clean');
+  });
+
+  it('AI 新建、用户没写过的页：有快照也不审', async () => {
+    await markReviewed(ROOT, 'questions/a.md', '正文\n', ports);
+    const row = await getReviewRow(ROOT, 'questions/a.md', ports);
+    expect(row?.editedByUser).toBe(false);
+    expect(pageReviewState(row, '正文改了\n')).toBe('clean');
   });
 
   it('已有行只更新快照，指纹与编辑者标位不动', async () => {
@@ -413,7 +464,7 @@ describe('审查快照的读写', () => {
 
   it('一整轮：agent 改写 → 保留一条 + 撤销一条 → 落库后页面 clean', async () => {
     const first = '一\n\n二\n\n三\n';
-    await markReviewed(ROOT, 'questions/a.md', first, ports);
+    await markUserEdit(ROOT, 'questions/a.md', first, ports);
 
     let current = '一改了\n\n二\n\n三改了\n';
     let snapshot = (await getReviewRow(ROOT, 'questions/a.md', ports))!.reviewSnapshot!;
@@ -424,6 +475,7 @@ describe('审查快照的读写', () => {
 
     expect(current).toBe('一改了\n\n二\n\n三\n');
     const row = await getReviewRow(ROOT, 'questions/a.md', ports);
+    expect(row?.editedByUser).toBe(true);
     expect(pageReviewState(row, current)).toBe('clean');
   });
 });

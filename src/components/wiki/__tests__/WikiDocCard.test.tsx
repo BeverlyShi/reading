@@ -25,8 +25,7 @@ const state = vi.hoisted(() => ({
     loading: false,
     error: null as string | null,
     editorKey: 0,
-    editable: true,
-    review: { state: 'clean', changes: [], busy: false, accept: vi.fn(), revert: vi.fn(), markSeen: vi.fn() },
+    review: { state: 'clean' as 'clean' | 'dirty', changes: [], busy: false, accept: vi.fn(), revert: vi.fn(), acceptAll: vi.fn() },
     saveState: 'saved',
     flush: vi.fn(async () => true),
   },
@@ -65,7 +64,7 @@ const files: Record<string, string> = {
 let index: WikiIndex;
 beforeEach(async () => {
   vi.clearAllMocks();
-  state.doc.editable = true;
+  state.doc.review = { ...state.doc.review, state: 'clean' };
   state.doc.flush = vi.fn(async () => true);
   state.books = [{ id: 'b1', filePath: '/b1', title: '第一本书', author: '', language: 'zh', format: 'epub', createdAt: 1 }];
   index = await buildWikiIndex({
@@ -159,11 +158,11 @@ describe('共享横幅', () => {
     expect(state.doc.flush).toHaveBeenCalledTimes(2);
   });
 
-  it('审查锁定时点了编辑也不开放编辑器', () => {
-    state.doc.editable = false;
+  it('有待审查改动也不锁页：点了编辑照常开放编辑器', () => {
+    state.doc.review = { ...state.doc.review, state: 'dirty' };
     renderCard('concepts/共享概念.md');
     fireEvent.click(within(banner()).getByRole('button', { name: '编辑' }));
-    expect(editor()).toHaveAttribute('data-readonly', 'true');
+    expect(editor()).toHaveAttribute('data-readonly', 'false');
   });
 
   it('页尾「出现在这些资料里」列出资料 chip，点了交给调用方', () => {
@@ -447,7 +446,7 @@ describe('文档标题 · 改名途中与只读', () => {
     expect(screen.getByText('库中没有这个页面')).toBeInTheDocument();
   });
 
-  it('只读标签、加载中、审查锁定：标题框只读，改了、回车、失焦都不调改名', () => {
+  it('只读标签、加载中：标题框只读，改了、回车、失焦都不调改名', () => {
     const onRenameOutput = vi.fn(async () => OUTPUT);
     const attempt = () => {
       expect(titleBox()).toHaveAttribute('readonly');
@@ -469,17 +468,17 @@ describe('文档标题 · 改名途中与只读', () => {
     } finally {
       state.doc.loading = false;
     }
-
-    state.doc.editable = false;
-    const review = state.doc.review;
-    state.doc.review = { ...review, state: 'dirty' };
-    try {
-      renderCard(OUTPUT, { onRenameOutput });
-      attempt();
-    } finally {
-      state.doc.review = review;
-    }
     expect(onRenameOutput).not.toHaveBeenCalled();
+  });
+
+  it('有待审查改动时标题照常能改', () => {
+    state.doc.review = { ...state.doc.review, state: 'dirty' };
+    const onRenameOutput = vi.fn(async () => OUTPUT);
+    renderCard(OUTPUT, { onRenameOutput });
+    expect(titleBox()).not.toHaveAttribute('readonly');
+    fireEvent.change(titleBox(), { target: { value: '新稿' } });
+    fireEvent.keyDown(titleBox(), { key: 'Enter' });
+    expect(onRenameOutput).toHaveBeenCalledOnce();
   });
 
   it('可写时照常能改', () => {

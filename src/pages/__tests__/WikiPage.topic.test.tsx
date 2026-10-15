@@ -35,7 +35,7 @@ const state = vi.hoisted(() => {
       document: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '原生正文' }] }] },
       setDocument: vi.fn(),
       materials: { folders: [], placements: {} } as TopicMaterials, setMaterials: vi.fn(),
-      editorKey: 0, editable: true, review: {} as { state?: string }, saveState: 'saved', unsaved: false,
+      editorKey: 0, review: {} as { state?: string }, saveState: 'saved', unsaved: false,
       adoptSavedContent: vi.fn((text: string) => { state.calls.push('adoptSavedContent'); state.doc.fullText = text; }),
       setDraft: vi.fn(), setBookIds: vi.fn(), setStatus: vi.fn(), rebuildEditor: vi.fn(), setSuggesting: vi.fn(),
       flush: vi.fn(async () => true), pageType: 'question',
@@ -199,7 +199,6 @@ beforeEach(() => {
   state.root = '/wiki';
   state.doc.loading = false;
   state.doc.error = null;
-  state.doc.editable = true;
   state.doc.setDocument.mockReset();
   state.doc.materials = { folders: [], placements: {} };
   state.doc.setMaterials.mockReset();
@@ -261,13 +260,10 @@ describe('WikiPage · 主题导入与导航竞态', () => {
     expect(state.doc.setMaterials).toHaveBeenCalledTimes(1);
   });
 
-  it('导入目标已删除时回根，审查锁定时暂不消费', () => {
-    state.doc.editable = false;
+  it('导入目标已删除时回根；有待审查改动也照常消费', () => {
+    state.doc.review = { state: 'dirty' };
     const event = { ...importEvent(), folderId: 'deleted' };
-    const view = render(<WikiPageView {...props({ importEvent: event })} />);
-    expect(state.onImportConsumed).not.toHaveBeenCalled();
-    state.doc.editable = true;
-    view.rerender(<WikiPageView {...props({ importEvent: event })} />);
+    render(<WikiPageView {...props({ importEvent: event })} />);
     expect(state.doc.setMaterials).toHaveBeenCalledWith({ folders: [], placements: { 'book:new-book': null } });
     expect(state.onImportConsumed).toHaveBeenCalledOnce();
   });
@@ -311,10 +307,12 @@ describe('WikiPage · 主题导入与导航竞态', () => {
     expect(screen.queryByRole('button', { name: '目录' })).not.toBeInTheDocument();
   });
 
-  it('审阅锁定时不开放原生编辑器', () => {
-    state.doc.editable = false;
+  it('有待审查改动也不锁页：存量主题照常挂原生编辑器', () => {
+    state.doc.review = { state: 'dirty' };
+    state.doc.fullText = withNoteText();
+    state.migrateTopicNote.mockReturnValueOnce(new Promise(() => {}));
     render(<WikiPageView {...props()} />);
-    expect(state.editorProps).not.toHaveBeenCalled();
+    expect(state.editorProps.mock.lastCall?.[0].onDocumentChange).toBe(state.doc.setDocument);
   });
 
   it('主题详情连同读取阶段都不渲染独立顶栏', () => {
@@ -862,13 +860,12 @@ describe('WikiPage · 存量主题的正文迁移', () => {
     expect(state.editorProps).not.toHaveBeenCalled();
   });
 
-  it('有待审查改动（只读）时不迁，正文照老样子渲染', async () => {
+  it('有待审查改动也照常迁', async () => {
     legacy();
-    state.doc.editable = false;
+    state.doc.review = { state: 'dirty' };
     render(<WikiPageView {...props()} />);
-    await act(async () => {});
-    expect(state.migrateTopicNote).not.toHaveBeenCalled();
-    expect(state.discardWikiWrites).not.toHaveBeenCalled();
+    await waitFor(() => expect(state.migrateTopicNote).toHaveBeenCalledOnce());
+    expect(state.discardWikiWrites).toHaveBeenCalled();
   });
 
   it('迁失败：toast.error 带原因，恢复保存，同一次会话不再重试', async () => {
@@ -898,16 +895,16 @@ describe('WikiPage · 主题概览', () => {
     expect(state.materialsProps.mock.lastCall?.[0]).toMatchObject({ home: true, onNewSummary: expect.any(Function) });
   });
 
-  it('标题点着改名：可写时给 onRenameTopic，点了弹重命名框；只读时不给', async () => {
+  it('标题点着改名：给 onRenameTopic，点了弹重命名框；有待审查改动也照给', async () => {
     render(<WikiPageView {...props()} />);
     const rename = state.readingProps.mock.lastCall?.[0].onRenameTopic;
     expect(rename).toBeTypeOf('function');
     await act(async () => { rename(); });
     expect(await screen.findByRole('dialog')).toHaveTextContent('重命名主题');
 
-    state.doc.editable = false;
+    state.doc.review = { state: 'dirty' };
     render(<WikiPageView {...props()} />);
-    expect(state.readingProps.mock.lastCall?.[0].onRenameTopic).toBeUndefined();
+    expect(state.readingProps.mock.lastCall?.[0].onRenameTopic).toBeTypeOf('function');
   });
 });
 

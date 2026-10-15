@@ -31,7 +31,7 @@ vi.mock('@/components/wiki/usePageReview', () => ({
     busy: false,
     accept: () => {},
     revert: () => {},
-    markSeen: () => {},
+    acceptAll: () => {},
     noteUserSave: () => {},
   }),
 }));

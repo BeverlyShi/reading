@@ -131,4 +131,36 @@ describe('markUserEdit', () => {
     expect(rows[0].edited_by_ai).toBe(1);
     expect(rows[0].last_seen_hash).toBe(await hashContent('用户又改的'));
   });
+
+  it('新建行与更新行都把审查快照推到这一版全文', async () => {
+    const { ports, exec } = makePorts();
+    await migrate(exec as unknown as Parameters<typeof migrate>[0]);
+    const snapshotRows = () => exec.select<Array<{ rel: string; review_snapshot: string | null; reviewed_at: number | null }>>(
+      'SELECT rel, review_snapshot, reviewed_at FROM wiki_page_state ORDER BY rel',
+    );
+
+    // 新建行
+    await markUserEdit('/wiki', 'questions/new.md', '新建的', ports);
+    // 更新行：对账先插了一行（没有快照），用户再保存
+    await reconcile('/wiki', [{ rel: 'questions/old.md', content: 'AI 写的' }], ports);
+    expect((await snapshotRows())[1].review_snapshot).toBeNull();
+    await markUserEdit('/wiki', 'questions/old.md', '用户改的', ports);
+
+    const [created, updated] = await snapshotRows();
+    expect(created.review_snapshot).toBe('新建的');
+    expect(created.reviewed_at).toEqual(expect.any(Number));
+    expect(updated.review_snapshot).toBe('用户改的');
+    expect(updated.reviewed_at).toEqual(expect.any(Number));
+  });
+
+  it('外部改动对账不碰快照：快照停在用户上次保存的那一版', async () => {
+    const { ports, exec } = makePorts();
+    await migrate(exec as unknown as Parameters<typeof migrate>[0]);
+
+    await markUserEdit('/wiki', 'questions/a.md', '用户写的', ports);
+    await reconcile('/wiki', [{ rel: 'questions/a.md', content: 'AI 改的' }], ports);
+
+    const [row] = await exec.select<Array<{ review_snapshot: string | null }>>('SELECT review_snapshot FROM wiki_page_state');
+    expect(row.review_snapshot).toBe('用户写的');
+  });
 });

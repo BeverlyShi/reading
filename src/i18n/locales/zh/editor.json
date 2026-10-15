@@ -133,8 +133,6 @@
     "formatUpdated": "格式或属性已更新",
     "accept": "✓ 保留",
     "revert": "✗ 撤销",
-    "neverReviewed": "此页从未审查",
-    "markSeen": "我看过了",
     "dirty": "有未审查改动 · 审查完才能编辑",
     "acceptAllTitle": "全部当作已审查，磁盘内容一个字不动",
     "acceptAll": "全部保留",

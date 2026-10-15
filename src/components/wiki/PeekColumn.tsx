@@ -44,7 +44,7 @@ export function PeekColumn({ rel, page, names, className, readOnly = false, onFo
 }) {
   const { t } = useTranslation('page');
   const doc = useWikiDocument(rel);
-  const { content, draft, setDraft, loading, error, editorKey, editable, review, saveState } = doc;
+  const { content, draft, setDraft, loading, error, editorKey, review, saveState } = doc;
   const body = useMemo(() => splitFrontmatter(content).body, [content]);
   // 与主题页同款：打开有未审查改动的页面时批注默认展开；换页重新展开
   const [annotationsOpen, setAnnotationsOpen] = useState(true);
@@ -95,15 +95,15 @@ export function PeekColumn({ rel, page, names, className, readOnly = false, onFo
                     open={annotationsOpen}
                     onToggle={() => setAnnotationsOpen(v => !v)}
                     busy={review.busy}
-                    // 全部保留 = 快照对齐到当前全文：磁盘一个字不动，批注清空，正文随即恢复可写
-                    onAcceptAll={review.markSeen}
+                    // 全部保留 = 快照对齐到当前全文：磁盘一个字不动，批注清空
+                    onAcceptAll={review.acceptAll}
                   />
                 )}
                 <ReviewBody
                   onOpenBook={onOpenBook}
                   content={content}
                   body={body}
-                  editor={editable && !readOnly ? (
+                  editor={!readOnly ? (
                     <WikiEditor
                       onOpenBook={onOpenBook}
                       key={`${rel}:${editorKey}`}

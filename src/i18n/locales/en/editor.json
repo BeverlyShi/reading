@@ -133,8 +133,6 @@
     "formatUpdated": "Formatting or attributes updated",
     "accept": "✓ Keep",
     "revert": "✗ Revert",
-    "neverReviewed": "This page has never been reviewed",
-    "markSeen": "Mark as reviewed",
     "dirty": "Unreviewed changes · Review them before editing",
     "acceptAllTitle": "Mark everything as reviewed without changing the file",
     "acceptAll": "Keep all",
