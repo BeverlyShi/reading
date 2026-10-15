@@ -1,0 +1,239 @@
+[
+  {
+    "id": "T01",
+    "title": "看全部主题",
+    "prompt": "看一下现在都有哪些主题",
+    "expect": {
+      "first_tool": "browse_topics",
+      "args": {
+        "browse_topics": {
+          "action": "overview",
+          "status": {
+            "absent": true
+          }
+        }
+      },
+      "max_turns": 3
+    }
+  },
+  {
+    "id": "T02",
+    "title": "研究中的主题",
+    "prompt": "都有哪些研究中的主题",
+    "expect": {
+      "first_tool": "browse_topics",
+      "args": {
+        "browse_topics": {
+          "action": "overview",
+          "status": "研究中"
+        }
+      },
+      "max_turns": 3
+    }
+  },
+  {
+    "id": "T03",
+    "title": "待研究的主题",
+    "prompt": "都有哪些待研究的主题",
+    "expect": {
+      "first_tool": "browse_topics",
+      "args": {
+        "browse_topics": {
+          "action": "overview",
+          "status": "待研究"
+        }
+      },
+      "max_turns": 3
+    }
+  },
+  {
+    "id": "T04",
+    "title": "研究完成的主题（状态名要映射成阶段完成）",
+    "prompt": "都有哪些研究完成的主题",
+    "expect": {
+      "first_tool": "browse_topics",
+      "args": {
+        "browse_topics": {
+          "action": "overview",
+          "status": "阶段完成"
+        }
+      },
+      "max_turns": 3
+    }
+  },
+  {
+    "id": "T05",
+    "title": "看主题详情走 topic 不走搜索",
+    "prompt": "看一下美债主题里面现在都有什么",
+    "expect": {
+      "first_tool": "browse_topics",
+      "args": {
+        "browse_topics": {
+          "action": "topic",
+          "topic": "美债"
+        }
+      },
+      "max_turns": 3
+    }
+  },
+  {
+    "id": "T06",
+    "title": "读主题里的一张页面",
+    "prompt": "看一下美债主题里面的「美债学习笔记二」这页说了什么",
+    "expect": {
+      "args": {
+        "browse_topics": {
+          "action": "read_page",
+          "page": {
+            "contains": "美债学习笔记二"
+          }
+        }
+      },
+      "forbid_tools": [
+        "check_feeds"
+      ],
+      "max_turns": 4
+    }
+  },
+  {
+    "id": "T07",
+    "title": "读主题里的原文",
+    "prompt": "看一下美债主题里面 CS329A 那篇原文说了什么",
+    "expect": {
+      "args": {
+        "browse_topics": {
+          "action": "read_book"
+        }
+      },
+      "forbid_tools": [
+        "check_feeds"
+      ],
+      "max_turns": 5
+    }
+  },
+  {
+    "id": "T08",
+    "title": "「搜索」主题状态其实该看总览或详情",
+    "prompt": "搜索一下脑健康这个主题是什么状态",
+    "expect": {
+      "first_tool": "browse_topics",
+      "args": {
+        "browse_topics": {
+          "action": {
+            "oneOf": [
+              "overview",
+              "topic"
+            ]
+          }
+        }
+      },
+      "final_text_contains": [
+        "待研究"
+      ],
+      "max_turns": 4
+    }
+  },
+  {
+    "id": "T09",
+    "title": "文章在哪个主题里：搜原文",
+    "prompt": "「Agent Memory Repo」这篇文章现在在什么主题里面",
+    "expect": {
+      "first_tool": "browse_topics",
+      "args": {
+        "browse_topics": {
+          "action": "search",
+          "query": {
+            "contains": "Agent Memory"
+          }
+        }
+      },
+      "final_text_contains": [
+        "agent 学习",
+        "agent学习"
+      ],
+      "max_turns": 4
+    }
+  },
+  {
+    "id": "R01",
+    "title": "数主题里的总结文档",
+    "prompt": "帮我找一下美债这个主题，看看里面的总结文档都有几篇",
+    "expect": {
+      "first_tool": "browse_topics",
+      "args": {
+        "browse_topics": {
+          "action": "topic",
+          "topic": "美债"
+        }
+      },
+      "final_text_contains": [
+        "4",
+        "四"
+      ],
+      "max_turns": 4
+    }
+  },
+  {
+    "id": "R02",
+    "title": "读主题里某篇总结文档",
+    "prompt": "看看美债这个主题里面的总结文档「新学习」写了什么内容",
+    "expect": {
+      "args": {
+        "browse_topics": {
+          "action": "read_page",
+          "page": {
+            "contains": "新学习"
+          }
+        }
+      },
+      "max_turns": 4
+    }
+  },
+  {
+    "id": "R03",
+    "title": "「主题里的这篇文章」= 原文，先看详情再读原文",
+    "prompt": "看看美债主题里面的那篇文章写了什么",
+    "expect": {
+      "first_tool": "browse_topics",
+      "args": {
+        "browse_topics": {
+          "action": "read_book"
+        }
+      },
+      "forbid_tools": [
+        "check_feeds"
+      ],
+      "max_turns": 5
+    }
+  },
+  {
+    "id": "R04",
+    "title": "谁引用了这篇：走关系地图",
+    "prompt": "找一下「CS329A Self-Improving AI Agents」这篇文章都被哪些主题和页面引用了",
+    "expect": {
+      "first_tool": "get_relation_map",
+      "args": {
+        "get_relation_map": {
+          "action": "neighborhood",
+          "center": {
+            "contains": "CS329A"
+          }
+        }
+      },
+      "max_turns": 4
+    }
+  },
+  {
+    "id": "W01",
+    "title": "工作台资料与归属",
+    "prompt": "看一下工作台都有哪些资料，都放在了什么主题里面",
+    "expect": {
+      "first_tool": "browse_topics",
+      "forbid_tools": [
+        "check_feeds",
+        "manage_feeds"
+      ],
+      "max_turns": 6
+    }
+  }
+]

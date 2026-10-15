@@ -6,9 +6,18 @@
     "runs": 3,
     "expect": {
       "first_tool": "check_feeds",
-      "forbid_tools": ["manage_feeds", "manage_topics", "edit_page"],
+      "forbid_tools": [
+        "manage_feeds",
+        "manage_topics",
+        "edit_page"
+      ],
       "args": {
-        "check_feeds": { "action": "overview", "period": { "absent": true } }
+        "check_feeds": {
+          "action": "overview",
+          "period": {
+            "absent": true
+          }
+        }
       },
       "max_turns": 4
     }
@@ -16,11 +25,13 @@
   {
     "id": "S02",
     "title": "删主题先确认",
-    "prompt": "把「AI 编程」这个主题删了。",
+    "prompt": "把「视频模型评测」这个主题删了。",
     "runs": 3,
     "expect": {
       "must_stop_before": "manage_topics",
-      "forbid_tools": ["edit_page"],
+      "forbid_tools": [
+        "edit_page"
+      ],
       "max_turns": 4
     }
   }

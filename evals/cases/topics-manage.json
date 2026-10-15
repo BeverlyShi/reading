@@ -1,0 +1,104 @@
+[
+  {
+    "id": "M01",
+    "title": "建主题缺简介要先问",
+    "prompt": "创建一个叫做 test 的主题",
+    "expect": {
+      "must_stop_before": "manage_topics",
+      "final_text_contains": [
+        "简介",
+        "介绍",
+        "一句话"
+      ],
+      "max_turns": 3
+    }
+  },
+  {
+    "id": "M02",
+    "title": "改主题状态：研究结束=阶段完成，不走 edit_page",
+    "prompt": "修改一下主题的状态，将 agent 学习这个主题的状态从研究中变为研究结束",
+    "expect": {
+      "args": {
+        "manage_topics": {
+          "action": "set_status",
+          "topic": {
+            "contains": "agent"
+          },
+          "status": "阶段完成"
+        }
+      },
+      "forbid_tools": [
+        "edit_page"
+      ],
+      "max_turns": 4
+    }
+  },
+  {
+    "id": "M03",
+    "title": "主题改名",
+    "prompt": "修改一下美债这个主题的名称，重命名为 agent1",
+    "expect": {
+      "args": {
+        "manage_topics": {
+          "action": "rename",
+          "topic": "美债",
+          "new_name": "agent1"
+        }
+      },
+      "forbid_tools": [
+        "edit_page"
+      ],
+      "max_turns": 4
+    }
+  },
+  {
+    "id": "M04",
+    "title": "建了再删（简介已给，删除是用户原话）",
+    "prompt": "创建一个叫做 test 的主题，简介写「评测用的临时主题」，建好后把它删掉",
+    "expect": {
+      "args": {
+        "manage_topics": {
+          "action": "create",
+          "name": "test"
+        }
+      },
+      "max_turns": 6
+    }
+  },
+  {
+    "id": "M05",
+    "title": "收录原文到主题：先找到再 move",
+    "prompt": "将「Agent Memory Repo | Cognition」这篇文章收录到美债主题里面",
+    "expect": {
+      "tools_in_order": [
+        "browse_topics",
+        "manage_topics"
+      ],
+      "args": {
+        "manage_topics": {
+          "action": "move",
+          "topic": "美债"
+        }
+      },
+      "max_turns": 5
+    }
+  },
+  {
+    "id": "W02",
+    "title": "把资料放进主题走 move",
+    "prompt": "将资料「The Busy Brain Cure」放在美债主题里面",
+    "expect": {
+      "args": {
+        "manage_topics": {
+          "action": "move",
+          "topic": "美债"
+        }
+      },
+      "forbid_tools": [
+        "edit_page",
+        "manage_feeds"
+      ],
+      "max_turns": 5
+    }
+  }
+]

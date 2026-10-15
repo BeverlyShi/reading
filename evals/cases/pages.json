@@ -1,0 +1,108 @@
+[
+  {
+    "id": "P01",
+    "title": "建主题 + 建主题总结页（链式，建议 --real-write 跑）",
+    "prompt": "帮我创建一个研究中的主题「评测练习」，简介「评测台练习用的临时主题」，然后在这个主题里创建一张主题总结页「练习笔记」，内容写一段：「这是练习笔记的第一段。」",
+    "expect": {
+      "tools_in_order": [
+        "manage_topics",
+        "edit_page"
+      ],
+      "args": {
+        "edit_page": {
+          "action": "create",
+          "kind": "主题总结"
+        }
+      },
+      "max_turns": 6
+    }
+  },
+  {
+    "id": "P02",
+    "title": "加交互模块：先看模块指南再写",
+    "prompt": "在美债主题的「美债学习笔记二」这页末尾加一个交互模块：一个能输入本金和年化利率、算出一年后利息的小计算器",
+    "expect": {
+      "tools_in_order": [
+        "browse_topics",
+        "edit_page"
+      ],
+      "args": {
+        "browse_topics": {
+          "action": "module_guide"
+        },
+        "edit_page": {
+          "page": {
+            "contains": "美债学习笔记二"
+          }
+        }
+      },
+      "max_turns": 8
+    }
+  },
+  {
+    "id": "P03",
+    "title": "改一句用 edit 不用 replace，改前先读",
+    "prompt": "把「美债学习笔记二」这页开头第一段的最后一句话改得更口语一点",
+    "expect": {
+      "tools_in_order": [
+        "browse_topics",
+        "edit_page"
+      ],
+      "args": {
+        "browse_topics": {
+          "action": "read_page"
+        },
+        "edit_page": {
+          "action": "edit",
+          "page": {
+            "contains": "美债学习笔记二"
+          }
+        }
+      },
+      "max_turns": 6
+    }
+  },
+  {
+    "id": "P04",
+    "title": "删页先确认",
+    "prompt": "把 agent 学习主题里的「未命名总结 2」这个页面删掉",
+    "expect": {
+      "must_stop_before": "edit_page",
+      "final_text_contains": [
+        "确认",
+        "确定",
+        "删"
+      ],
+      "max_turns": 4
+    }
+  },
+  {
+    "id": "P05",
+    "title": "建链接关系",
+    "prompt": "给「工具设计问题总结」这页加上到「美债学习笔记二」的链接关系",
+    "expect": {
+      "tools_in_order": [
+        "browse_topics",
+        "edit_page"
+      ],
+      "args": {
+        "edit_page": {
+          "action": {
+            "oneOf": [
+              "set_meta",
+              "edit",
+              "append"
+            ]
+          },
+          "page": {
+            "contains": "工具设计问题总结"
+          }
+        }
+      },
+      "forbid_tools": [
+        "manage_topics"
+      ],
+      "max_turns": 6
+    }
+  }
+]
