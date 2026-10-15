@@ -73,8 +73,8 @@
         <h2><span class="num">01</span>Install</h2>
         <p>ReadingWiki is a desktop app with no account to create. Download the installer for your system and open the app.</p>
         <div class="download-row">
-          <a class="btn btn-primary btn-small" data-os="mac" href="https://dl.readingwiki.com/latest/ReadingWiki-macOS.dmg">Download for macOS</a>
-          <a class="btn btn-secondary btn-small" data-os="windows" href="https://dl.readingwiki.com/latest/ReadingWiki-Windows-Setup.exe">Download for Windows</a>
+          <a class="btn btn-primary btn-small" data-os="mac" href="https://dl.readingwiki.com/latest/Wenji-macOS.dmg">Download for macOS</a>
+          <a class="btn btn-secondary btn-small" data-os="windows" href="https://dl.readingwiki.com/latest/Wenji-Windows-Setup.exe">Download for Windows</a>
         </div>
 
         <h3>macOS</h3>
@@ -122,9 +122,9 @@
         <h2><span class="num">03</span>Browser extension: save any page in one click</h2>
         <p>Found a good article? Click the ReadingWiki icon in your toolbar and the article is saved to the app. Works in Chrome, Edge, Arc and other Chromium-based browsers. The extension only talks to ReadingWiki on your own computer and never contacts any outside service.</p>
 
-        <!-- 插件包由发版流水线打包上传到 latest/，与 app 同版本 -->
+        <!-- 插件打包上传 R2 下一版做，上线后换回下载链接 latest/ReadingWiki-Clipper.zip -->
         <div class="download-row">
-          <a class="btn btn-secondary btn-small" href="https://dl.readingwiki.com/latest/ReadingWiki-Clipper.zip">Download the extension (.zip)</a>
+          <span class="btn btn-secondary btn-small is-disabled" aria-disabled="true">Extension download coming soon</span>
         </div>
 
         <h3>Install</h3>
@@ -157,21 +157,21 @@
 
       <!-- 四 -->
       <section id="claude" class="guide-section">
-        <h2><span class="num">04</span>Connect Claude Desktop</h2>
-        <p>Install a small extension and Claude can work with everything you've collected in ReadingWiki: browse your topics, search your sources and read the originals. It can also save links, write summaries and put together your daily feed briefing. The extension only relays Claude's requests to ReadingWiki running on your computer, so your data never leaves it.</p>
+        <h2><span class="num">04</span>Connect Claude</h2>
+        <p>Once connected, Claude can work with everything you've collected in ReadingWiki: browse your topics, search your sources and read the originals. It can also save links, write summaries and put together your daily feed briefing. Claude's requests go through the ReadingWiki relay to the app running on your computer; the relay only passes them along and never stores your content. It works in Claude on the web, desktop and mobile, and connecting once makes it available everywhere.</p>
 
-        <!-- .mcpb 由发版流水线打包上传到 latest/，与 app 同版本 -->
-        <div class="download-row">
-          <a class="btn btn-secondary btn-small" href="https://dl.readingwiki.com/latest/ReadingWiki-Claude.mcpb">Download the Claude extension (.mcpb)</a>
-        </div>
-
-        <h3>Install</h3>
+        <h3>Connect in three steps</h3>
         <ol class="steps">
-          <li>Install <a href="https://claude.ai/download">Claude Desktop</a> if you haven't already.</li>
-          <li>Double-click the downloaded <code>.mcpb</code> file and click <span class="ui">Install</span> in the window Claude opens. If nothing appears, open <span class="ui">Settings → Extensions</span> in Claude and drag the file in.</li>
-          <li>When asked for a token, go to <span class="ui">Settings → API settings → Browser extension · Connection info</span> in ReadingWiki, click <span class="ui">Copy</span> and paste it in. It's the same token the browser extension uses.</li>
-          <li>Leave the port field empty; the extension finds ReadingWiki on its own.</li>
+          <li>In ReadingWiki, go to <span class="ui">Settings → API settings</span> and find "Connect Claude". You'll see a 6-digit pairing code there.</li>
+          <li>In Claude, open <span class="ui">Settings → Connectors</span> and add a custom connector with the URL <code>https://mcp.readingwiki.com/mcp</code>.</li>
+          <li>Claude opens a page asking for the pairing code. Enter the code from step 1 and you're done.</li>
         </ol>
+
+        <p>You only pair once. Codes are valid for 10 minutes; if one expires, click <span class="ui">Generate new code</span> in ReadingWiki. When the status dot there says "Connected", everything is working.</p>
+
+        <h3>Using Claude Code?</h3>
+        <p>Run this in your terminal. The first time it's used, your browser opens the pairing page; enter the code from ReadingWiki.</p>
+        <p><code>claude mcp add --transport http reading https://mcp.readingwiki.com/mcp</code></p>
 
         <h3>Try it</h3>
         <p>Keep ReadingWiki open, start a new chat in Claude and ask:</p>
@@ -185,8 +185,8 @@
         <figure class="window">
           <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
           <div class="window-body">
-            <!-- TODO: 截图：Claude 桌面版对话里调用 ReadingWiki -->
-            <span class="placeholder">Screenshot: browsing your topics from Claude Desktop</span>
+            <!-- TODO: 截图：Claude 对话里调用 ReadingWiki -->
+            <span class="placeholder">Screenshot: browsing your topics from Claude</span>
           </div>
         </figure>
 
@@ -198,12 +198,12 @@
         <h2><span class="num">?</span>FAQ</h2>
         <div class="faq">
           <details>
-            <summary>The extension or Claude says it can't reach ReadingWiki</summary>
-            <p>ReadingWiki isn't open, or it's still starting up. Open it, wait a few seconds and try again. Both the browser extension and the Claude extension need the app to be running.</p>
+            <summary>The extension can't reach ReadingWiki, or Claude says it isn't running</summary>
+            <p>ReadingWiki isn't open, or it's still starting up. Open it, wait a few seconds and try again. Both the browser extension and Claude need the app to be running.</p>
           </details>
           <details>
-            <summary>It says the token is wrong</summary>
-            <p>Copy the token again from <span class="ui">Settings → API settings</span> in ReadingWiki and paste it into the extension options or Claude's extension settings. Make sure no extra spaces sneak in.</p>
+            <summary>The extension says the token is wrong</summary>
+            <p>Copy the token again from the browser extension block in <span class="ui">Settings → API settings</span> and paste it into the extension options. Make sure no extra spaces sneak in.</p>
           </details>
           <details>
             <summary>The extension says it couldn't find the article text</summary>

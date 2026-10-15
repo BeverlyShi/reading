@@ -155,6 +155,9 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 }
 .btn-secondary:hover { color: var(--ink); border-color: #CFCABD; }
 
+.btn.is-disabled { color: var(--ink-3); background: var(--paper-2); border-color: var(--line); cursor: default; }
+.btn.is-disabled:hover { transform: none; }
+
 .btn-small { height: 38px; padding: 0 14px; font-size: 14px; border-radius: 8px; }
 
 /* ---------- 截图窗口框 ---------- */

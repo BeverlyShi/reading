@@ -73,8 +73,8 @@
         <h2><span class="num">01</span>下载与安装</h2>
         <p>深读是桌面应用，不用注册账号。下载对应系统的安装包，装好直接打开。</p>
         <div class="download-row">
-          <a class="btn btn-primary btn-small" data-os="mac" href="https://dl.readingwiki.com/latest/ReadingWiki-macOS.dmg">下载 macOS 版</a>
-          <a class="btn btn-secondary btn-small" data-os="windows" href="https://dl.readingwiki.com/latest/ReadingWiki-Windows-Setup.exe">下载 Windows 版</a>
+          <a class="btn btn-primary btn-small" data-os="mac" href="https://dl.readingwiki.com/latest/Wenji-macOS.dmg">下载 macOS 版</a>
+          <a class="btn btn-secondary btn-small" data-os="windows" href="https://dl.readingwiki.com/latest/Wenji-Windows-Setup.exe">下载 Windows 版</a>
         </div>
 
         <h3>macOS</h3>
@@ -122,9 +122,9 @@
         <h2><span class="num">03</span>浏览器插件：一键收藏网页</h2>
         <p>在浏览器里看到好文章，点一下工具栏上的深读图标，正文就存进深读。支持 Chrome、Edge、Arc 等 Chromium 内核的浏览器。插件只和你本机的深读通信，不连任何外部服务。</p>
 
-        <!-- 插件包由发版流水线打包上传到 latest/，与 app 同版本 -->
+        <!-- 插件打包上传 R2 下一版做，上线后换回下载链接 latest/ReadingWiki-Clipper.zip -->
         <div class="download-row">
-          <a class="btn btn-secondary btn-small" href="https://dl.readingwiki.com/latest/ReadingWiki-Clipper.zip">下载插件（.zip）</a>
+          <span class="btn btn-secondary btn-small is-disabled" aria-disabled="true">插件下载即将提供</span>
         </div>
 
         <h3>安装</h3>
@@ -157,21 +157,21 @@
 
       <!-- 四 -->
       <section id="claude" class="guide-section">
-        <h2><span class="num">04</span>接进 Claude 桌面版</h2>
-        <p>装一个小扩展，Claude 就能读你在深读里收的东西：翻主题、搜资料、读原文，也能帮你收链接、写总结、每天整理订阅速递。扩展只做转发，把 Claude 的请求交给你本机正在运行的深读，数据不出你的电脑。</p>
+        <h2><span class="num">04</span>接进 Claude</h2>
+        <p>连上之后，Claude 就能读你在深读里收的东西：翻主题、搜资料、读原文，也能帮你收链接、写总结、每天整理订阅速递。Claude 的请求经深读的中转服务转给你电脑上正在运行的深读，中转只负责转发，不存储你的内容。网页版、桌面版、手机上的 Claude 都能用，在任意一端连上，其他端也能用。</p>
 
-        <!-- .mcpb 由发版流水线打包上传到 latest/，与 app 同版本 -->
-        <div class="download-row">
-          <a class="btn btn-secondary btn-small" href="https://dl.readingwiki.com/latest/ReadingWiki-Claude.mcpb">下载 Claude 扩展（.mcpb）</a>
-        </div>
-
-        <h3>安装</h3>
+        <h3>三步连上</h3>
         <ol class="steps">
-          <li>先装好 <a href="https://claude.ai/download">Claude 桌面版</a>。</li>
-          <li>双击下载的 <code>.mcpb</code> 文件，Claude 会弹出安装窗口，点 <span class="ui">安装</span>。没弹出的话，打开 Claude 的 <span class="ui">设置 → 扩展</span>，把文件拖进去。</li>
-          <li>安装时要填一个连接码：在深读的 <span class="ui">设置 → API 设置 → 浏览器插件 · 连接信息</span> 里点 <span class="ui">复制</span>，粘贴进去。和浏览器插件用的是同一个。</li>
-          <li>下面的「端口」留空就行，扩展会自己找到深读。</li>
+          <li>打开深读，进 <span class="ui">设置 → API 设置</span>，找到「连接 Claude」，那里有一个 6 位配对码。</li>
+          <li>在 Claude 里打开 <span class="ui">设置 → 连接器</span>，添加自定义连接器，地址填 <code>https://mcp.readingwiki.com/mcp</code>。</li>
+          <li>Claude 会弹出一个页面要配对码，把第 1 步的码填进去，完成。</li>
         </ol>
+
+        <p>一次配对，长期有效。配对码 10 分钟内有效，过期了在深读里点 <span class="ui">重新生成</span> 就行。深读那边的状态点显示「已连接」，说明一切正常。</p>
+
+        <h3>用 Claude Code？</h3>
+        <p>在终端里执行下面这行，第一次用到时浏览器会弹出配对页，填深读里的配对码即可：</p>
+        <p><code>claude mcp add --transport http reading https://mcp.readingwiki.com/mcp</code></p>
 
         <h3>试一试</h3>
         <p>保持深读开着，在 Claude 里新开一段对话，问问看：</p>
@@ -185,8 +185,8 @@
         <figure class="window">
           <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
           <div class="window-body">
-            <!-- TODO: 截图：Claude 桌面版对话里调用深读 -->
-            <span class="placeholder">截图：在 Claude 桌面版里查自己的主题</span>
+            <!-- TODO: 截图：Claude 对话里调用深读 -->
+            <span class="placeholder">截图：在 Claude 里查自己的主题</span>
           </div>
         </figure>
 
@@ -198,12 +198,12 @@
         <h2><span class="num">？</span>常见问题</h2>
         <div class="faq">
           <details>
-            <summary>插件或 Claude 提示「连不上深读」</summary>
-            <p>深读没开，或者刚开还没准备好。打开深读等几秒，再试一次。插件和 Claude 扩展都要深读开着才能用。</p>
+            <summary>插件提示「连不上深读」，或 Claude 说「深读没有运行」</summary>
+            <p>深读没开，或者刚开还没准备好。打开深读等几秒，再试一次。浏览器插件和 Claude 都要深读开着才能用。</p>
           </details>
           <details>
-            <summary>提示连接码（token）不对</summary>
-            <p>回深读的 <span class="ui">设置 → API 设置</span> 重新复制一次连接码，粘贴进插件选项或 Claude 的扩展设置里。复制时别多带空格。</p>
+            <summary>插件提示连接码（token）不对</summary>
+            <p>回深读的 <span class="ui">设置 → API 设置</span>，在「浏览器插件」那一块重新复制一次连接码，粘贴进插件选项里。复制时别多带空格。</p>
           </details>
           <details>
             <summary>插件点了之后提示「没抽出正文」</summary>
