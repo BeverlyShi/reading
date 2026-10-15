@@ -4,7 +4,7 @@
  * 复用主题页的标签状态机（usePageTabs / TabStrip / useTabDrag），持久化键固定 `pageTabs:feedItems`，
  * 全部条目与各分类共用这一组标签（分类只是订阅源筛选）。标签两种，靠 rel 区分：
  *   · 宿主标签 rel = `items`：标签条里不画出来（hideMain），内容是条目列表（调用方的 list）——没开标签、
- *     或标签全关掉时就落在它上面。列表只在它是当前标签时挂着，回来时条数与滚动位置由 FeedStreamList 自己恢复。
+ *     或标签全关掉时就落在它上面，这时连标签条都不画，列表直接接在页头下面。列表只在它是当前标签时挂着，回来时条数与滚动位置由 FeedStreamList 自己恢复。
  *   · 原文标签 rel = `feed:<条目 id>`：列表里点一条就开一个（已开就切过去），标题是条目标题，内容是嵌入式的
  *     FeedItemReaderPane（打开即已看）；可关、可拖到内容区左右缘分屏。分屏后在列表那一栏点一条，落到另一栏
  *     （另一栏当前是原文就原地换篇）。
@@ -150,6 +150,8 @@ export function FeedItemsWorkspace({
     ? state.panes.find(pane => pane.tabs.find(tab => tab.id === pane.activeId)?.rel === focusRel)
     : undefined;
   const focusing = !!focusPane;
+  // 一个标签都没开（只有藏起来的宿主标签）就不画标签条：空着的灰条只占地方
+  const hasTabs = state.panes.some(pane => pane.tabs.some(tab => !tab.main));
   useEffect(() => {
     if (focusRel && !focusing) setFocusRel(null);
   }, [focusRel, focusing]);
@@ -249,7 +251,7 @@ export function FeedItemsWorkspace({
             )}
             onMouseDownCapture={() => dispatch({ type: 'focusPane', pane: pane.id })}
           >
-            {!focusing && <TabStrip
+            {!focusing && hasTabs && <TabStrip
               pane={pane}
               index={index}
               mainTitle={listLabel}

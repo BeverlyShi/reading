@@ -29,8 +29,11 @@ const item = (id: string, title: string, status: FeedItem['status'] = 'unseen'):
 });
 
 const order = ['a', 'b', 'c'];
-const strip = () => screen.getByRole('tablist', { name: '页面标签' });
-const tabs = () => within(strip()).queryAllByRole('tab');
+/** 没开标签时标签条整条不画 */
+const tabs = () => {
+  const strip = screen.queryByRole('tablist', { name: '页面标签' });
+  return strip ? within(strip).queryAllByRole('tab') : [];
+};
 
 function renderWorkspace(onOpenItemPage = vi.fn()) {
   render(
@@ -57,10 +60,10 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe('FeedItemsWorkspace', () => {
-  it('没开标签是列表；点一条开原文标签（标题是条目标题），同一条只开一个；点面包屑的列表名回列表，标签留着', () => {
+  it('没开标签是列表、标签条不画；点一条开原文标签（标题是条目标题），同一条只开一个；点面包屑的列表名回列表，标签留着', () => {
     setWide(true);
     renderWorkspace();
-    expect(tabs()).toHaveLength(0);
+    expect(screen.queryByRole('tablist', { name: '页面标签' })).toBeNull();
     expect(screen.getByTestId('list')).toBeInTheDocument();
     expect(within(screen.getByRole('heading', { level: 1 })).queryByRole('button')).toBeNull();
 
@@ -80,7 +83,7 @@ describe('FeedItemsWorkspace', () => {
     fireEvent.click(screen.getByRole('button', { name: '开 a' }));
     expect(tabs()).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: '删掉' }));
-    expect(tabs()).toHaveLength(0);
+    expect(screen.queryByRole('tablist', { name: '页面标签' })).toBeNull();
     expect(screen.getByTestId('list')).toBeInTheDocument();
   });
 

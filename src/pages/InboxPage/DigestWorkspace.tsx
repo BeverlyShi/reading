@@ -4,7 +4,7 @@
  * 复用主题页的标签状态机（usePageTabs / TabStrip / useTabDrag），持久化键固定 `pageTabs:inbox`。
  * 标签三种，靠 rel 区分，状态机不用改：
  *   · 宿主标签 rel = `digest`：标签条里不画出来（hideMain，同主题页），内容是速递目录（DigestArchive）——
- *     其余标签都关掉时就落在它上面；一期速递都没有时显示开启引导。
+ *     其余标签都关掉时就落在它上面（这时连标签条都不画）；一期速递都没有时显示开启引导。
  *   · 日期标签 rel = `digest:<YYYY-MM-DD>`：那一天的速递（DigestDocument），标题「10月15日 速递」，可关；
  *     由页头日历（DigestCalendar，状态经 onCalendarChange 报给页头）或速递目录打开，同一天只开一个。
  *     今天这一期生成后每天自动开一次（停在速递目录上就切过去，否则在后台开），用户关掉不再强开。
@@ -198,6 +198,8 @@ export function DigestWorkspace({
     ? state.panes.find(pane => pane.tabs.find(tab => tab.id === pane.activeId)?.rel === focusRel)
     : undefined;
   const focusing = !!focusPane;
+  // 一个标签都没开（只有藏起来的宿主标签）就不画标签条：空着的灰条只占地方
+  const hasTabs = state.panes.some(pane => pane.tabs.some(tab => !tab.main));
   useEffect(() => {
     if (focusRel && !focusing) setFocusRel(null);
   }, [focusRel, focusing]);
@@ -285,7 +287,7 @@ export function DigestWorkspace({
           )}
           onMouseDownCapture={() => dispatch({ type: 'focusPane', pane: pane.id })}
         >
-          {!focusing && <TabStrip
+          {!focusing && hasTabs && <TabStrip
             pane={pane}
             index={index}
             mainTitle={t('archive.title')}

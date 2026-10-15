@@ -46,8 +46,11 @@ const handlers = () => ({
 const today = localDate();
 const yesterday = shiftDate(today, -1);
 const twoDaysAgo = shiftDate(today, -2);
-const strip = () => screen.getByRole('tablist', { name: '页面标签' });
-const tabs = () => within(strip()).queryAllByRole('tab');
+/** 没开标签时标签条整条不画 */
+const tabs = () => {
+  const strip = screen.queryByRole('tablist', { name: '页面标签' });
+  return strip ? within(strip).queryAllByRole('tab') : [];
+};
 /** onCalendarChange 最近一次报上来的 */
 const lastCalendar = (fn: ReturnType<typeof vi.fn>) => fn.mock.calls[fn.mock.calls.length - 1][0] as DigestCalendarState;
 
