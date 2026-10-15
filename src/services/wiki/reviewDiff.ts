@@ -29,7 +29,7 @@ export interface ReviewChange {
   anchorIndex: number;
   /** 在快照块序列里的位置；added 是它该插进去的位置 */
   snapshotIndex: number;
-  /** 页头的改动——4b 显示成「页面元信息已更新」，不当正文段 */
+  /** 页头的改动——不审（reviewEngine.listChanges 过滤掉），只在引擎内部区分 */
   isFrontmatter: boolean;
   /** 原生文档节点：批注转换为可读内容展示，写回仍用原始节点。 */
   isTiptap?: boolean;

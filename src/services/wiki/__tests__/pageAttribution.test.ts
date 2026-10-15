@@ -7,7 +7,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, type BatchStatement } from '@/services/db';
-import { hashContent, markUserEdit, reconcile, type PageAttributionPorts } from '../pageAttribution';
+import { hashContent, markUserEdit, moveRelState, reconcile, type PageAttributionPorts } from '../pageAttribution';
 
 const ROOT = '/wiki';
 
@@ -162,5 +162,28 @@ describe('markUserEdit', () => {
 
     const [row] = await exec.select<Array<{ review_snapshot: string | null }>>('SELECT review_snapshot FROM wiki_page_state');
     expect(row.review_snapshot).toBe('用户写的');
+  });
+});
+
+describe('moveRelState', () => {
+  it('审查快照正是迁移前那一版就换成迁移后的全文；已有待审查改动的快照原样带走', async () => {
+    const { ports, exec } = makePorts();
+    await migrate(exec as unknown as Parameters<typeof migrate>[0]);
+
+    // 用户写过、没有待审查改动：迁移顺手加的出处行不该变成一条「新增」
+    await markUserEdit('/wiki', 'sources/a.md', '用户写的', ports);
+    await moveRelState('/wiki', 'sources/a.md', '输出/a.md', { from: '用户写的', to: '[[book:b1]]\n\n用户写的' }, ports);
+    // 外部改过、还没审：快照停在用户那一版，改动照旧待审查
+    await markUserEdit('/wiki', 'sources/b.md', '用户那一版', ports);
+    await reconcile('/wiki', [{ rel: 'sources/b.md', content: 'AI 改的' }], ports);
+    await moveRelState('/wiki', 'sources/b.md', '输出/b.md', { from: 'AI 改的', to: '[[book:b1]]\n\nAI 改的' }, ports);
+
+    const rows = await exec.select<Array<{ rel: string; review_snapshot: string | null }>>(
+      'SELECT rel, review_snapshot FROM wiki_page_state ORDER BY rel',
+    );
+    expect(rows).toEqual([
+      { rel: '输出/a.md', review_snapshot: '[[book:b1]]\n\n用户写的' },
+      { rel: '输出/b.md', review_snapshot: '用户那一版' },
+    ]);
   });
 });

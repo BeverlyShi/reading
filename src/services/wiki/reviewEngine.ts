@@ -236,15 +236,6 @@ export function collectReviewStates(
   return states;
 }
 
-/** 顶部入口的「N 个页面有未审查改动」 */
-export function countDirtyPages(pages: ReviewPageInput[], rows: Map<string, ReviewRow>): number {
-  let count = 0;
-  for (const state of collectReviewStates(pages, rows).values()) {
-    if (state === 'dirty') count++;
-  }
-  return count;
-}
-
 // ── DB 层 ────────────────────────────────────────────────────────────────
 
 interface RawReviewRow {

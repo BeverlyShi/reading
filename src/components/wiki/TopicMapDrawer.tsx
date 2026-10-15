@@ -17,6 +17,7 @@ import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import type { KnowledgeKind } from '@/services/topics/createKnowledge';
 import { useBookStore } from '@/stores/bookStore';
 import { useMapHoverStore } from '@/stores/mapHoverStore';
+import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import type { Book } from '@/types/book';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -28,6 +29,7 @@ import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from '@/components/u
 import { bookIdOfTabRel, bookTabRel } from './DocCard';
 import type { OpenPeek } from './peekContext';
 import { topicListing, type TopicListGroup, type TopicListRow } from './topicListing';
+import { REVIEW_DOT } from './wikiVisuals';
 
 const ICON_BTN = 'flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring';
 /** 列表行：左边空出组名前色块那一格，标题与组名对齐 */
@@ -293,7 +295,9 @@ type PageActions = {
 
 /** 普通行：标题截断，右边浅灰小字；当前这篇浅底、右边写「本页」。带 actions 的行悬停出「⋯」 */
 function ListRow({ row, indent, onOpen, actions }: { row: TopicListRow; indent?: boolean; onOpen: () => void; actions?: PageActions }) {
+  const { t } = useTranslation('page');
   const hover = useRowHover(row.id);
+  const pending = useWikiIndexStore(s => !!row.rel && s.reviewStates.get(row.rel) === 'dirty');
   const canMove = !!actions?.onMove && (actions.topics.length > 0 || !!actions.onCreateMove);
   const button = (
     <button
@@ -306,6 +310,7 @@ function ListRow({ row, indent, onOpen, actions }: { row: TopicListRow; indent?:
       className={cn(ROW, 'text-foreground hover:bg-muted', row.current && 'bg-muted', indent && 'pl-11')}
     >
       <span className="min-w-0 flex-1 truncate">{row.title}</span>
+      {pending && <span aria-label={t('review.pending')} title={t('review.pending')} className={cn('size-1.5 shrink-0 rounded-full', REVIEW_DOT.dirty)} />}
       <span className={cn(DETAIL, row.current && 'text-foreground/75', actions && LABEL_SWAP)}>{row.label}</span>
     </button>
   );

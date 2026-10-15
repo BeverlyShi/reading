@@ -31,8 +31,8 @@ vi.mock('@/stores/wikiIndexStore', () => ({
     reviewStates: new Map(),
     refresh: vi.fn(),
   }),
-  useWikiIndexStore: (selector: (s: { setReviewState: unknown }) => unknown) =>
-    selector({ setReviewState: state.setReviewState }),
+  useWikiIndexStore: (selector: (s: { setReviewState: unknown; reviewStates: Map<string, unknown> }) => unknown) =>
+    selector({ setReviewState: state.setReviewState, reviewStates: new Map() }),
 }));
 
 // 阅读/审查用例不启动地图的布局 worker 与 DOM 测量；地图交互由专属用例覆盖。
@@ -387,7 +387,7 @@ describe('WikiReadingView', () => {
       expect(screen.getAllByText('无。').length).toBeGreaterThan(0); // 批注里的「现在」+ 正文那一块
       expect(screen.getByText('✓ 保留')).toBeTruthy();
       expect(screen.getByText('✗ 撤销')).toBeTruthy();
-      expect(screen.getByText('有未审查改动 · 审查完才能编辑')).toBeTruthy();
+      expect(screen.getByText('有 AI 改动待确认')).toBeTruthy();
       expect(screen.queryByText(/还剩|\d+ 条/)).toBeNull();
     });
 
@@ -413,7 +413,7 @@ describe('WikiReadingView', () => {
       fireEvent.click(await screen.findByText('✓ 保留'));
       await waitFor(() => expect(screen.queryByText('✓ 保留')).toBeNull());
       expect(screen.queryByText('这段被改写了')).toBeNull();
-      expect(screen.queryByText(/未审查改动/)).toBeNull();
+      expect(screen.queryByText(/AI 改动待确认/)).toBeNull();
       expect(screen.queryByText(/标记已审查/)).toBeNull();
     });
 
@@ -421,15 +421,14 @@ describe('WikiReadingView', () => {
       await openWithRow({ rel: REL, reviewSnapshot: '---\nstatus: 部分回答\n---\n\n无。\n', reviewedAt: 1, editedByUser: true });
       await waitFor(() => expect(review.getReviewRow).toHaveBeenCalled());
       expect(await screen.findAllByText('无。')).toBeTruthy();
-      expect(screen.queryByText('页面元信息已更新')).toBeNull();
-      expect(screen.queryByText(/未审查改动/)).toBeNull();
+      expect(screen.queryByText(/AI 改动待确认/)).toBeNull();
       expect(screen.queryByText('✓ 保留')).toBeNull();
     });
 
     it('用户没写过的页（AI 新建）：外部改了正文也不审', async () => {
       await openWithRow({ rel: REL, reviewSnapshot: SNAPSHOT, reviewedAt: 1, editedByUser: false });
       await waitFor(() => expect(review.getReviewRow).toHaveBeenCalled());
-      expect(screen.queryByText(/未审查改动/)).toBeNull();
+      expect(screen.queryByText(/AI 改动待确认/)).toBeNull();
       expect(screen.queryByText('✓ 保留')).toBeNull();
     });
 
@@ -437,14 +436,14 @@ describe('WikiReadingView', () => {
       await openWithRow(null);
       await waitFor(() => expect(review.getReviewRow).toHaveBeenCalled());
       expect(screen.queryByText(/从未审查/)).toBeNull();
-      expect(screen.queryByText(/未审查改动/)).toBeNull();
+      expect(screen.queryByText(/AI 改动待确认/)).toBeNull();
     });
 
     it('全部保留：快照对齐到当前全文，提示条与批注一起消失', async () => {
       await openWithRow({ rel: REL, reviewSnapshot: SNAPSHOT, reviewedAt: 1, editedByUser: true });
       fireEvent.click(await screen.findByText('全部保留'));
       await waitFor(() => expect(review.markReviewed).toHaveBeenCalledWith('/wiki', REL, CURRENT));
-      await waitFor(() => expect(screen.queryByText(/未审查改动/)).toBeNull());
+      await waitFor(() => expect(screen.queryByText(/AI 改动待确认/)).toBeNull());
       expect(screen.queryByText('✓ 保留')).toBeNull();
       expect(review.writeFile).not.toHaveBeenCalled();
     });
@@ -462,7 +461,7 @@ describe('WikiReadingView', () => {
       // 快照被推到刚存的这一版
       await waitFor(() => expect(review.saveSnapshot).toHaveBeenCalledWith('/wiki', REL, saved));
       // 自己写的字不该被列成待审查条目
-      expect(screen.queryByText(/未审查改动/)).toBeNull();
+      expect(screen.queryByText(/AI 改动待确认/)).toBeNull();
       expect(screen.queryByText('✓ 保留')).toBeNull();
     });
 
@@ -472,11 +471,11 @@ describe('WikiReadingView', () => {
       const saved = CURRENT.replace('无。', '无。用户接着写的');
       render(<UserSaveHarness rel={REL} initial={CURRENT} saved={saved} />);
 
-      expect(await screen.findByText('有未审查改动 · 审查完才能编辑')).toBeTruthy();
+      expect(await screen.findByText('有 AI 改动待确认')).toBeTruthy();
       fireEvent.click(screen.getByText('模拟存盘'));
 
       await waitFor(() => expect(review.saveSnapshot).toHaveBeenCalledWith('/wiki', REL, saved));
-      await waitFor(() => expect(screen.queryByText(/未审查改动/)).toBeNull());
+      await waitFor(() => expect(screen.queryByText(/AI 改动待确认/)).toBeNull());
       expect(screen.queryByText('✓ 保留')).toBeNull();
     });
 
@@ -490,14 +489,14 @@ describe('WikiReadingView', () => {
       fireEvent.click(screen.getByText('模拟存盘'));
 
       await waitFor(() => expect(review.saveSnapshot).toHaveBeenCalledWith('/wiki', REL, saved));
-      expect(screen.queryByText(/未审查改动/)).toBeNull();
+      expect(screen.queryByText(/AI 改动待确认/)).toBeNull();
     });
 
     it('摘录页不进审查：一个审查元素都不出，连审查行都不读', async () => {
       const rel = 'excerpts/某本书.md';
       await openWithRow({ rel, reviewSnapshot: '---\nbook_id: bk-1\n---\n\n旧的来源正文。\n' }, rel, FILES[rel]);
       expect(await screen.findByText('摘录')).toBeTruthy();
-      expect(screen.queryByText(/未审查改动/)).toBeNull();
+      expect(screen.queryByText(/AI 改动待确认/)).toBeNull();
       expect(screen.queryByText('已审查')).toBeNull();
       expect(screen.queryByText('✓ 保留')).toBeNull();
       expect(review.getReviewRow).not.toHaveBeenCalled();
@@ -506,7 +505,7 @@ describe('WikiReadingView', () => {
     it('概念页用户写过、外部改了正文：同样出提示条与批注', async () => {
       const rel = 'concepts/折现率.md';
       await openWithRow({ rel, reviewSnapshot: '---\ncreated_at: 2026-06-06\n---\n\n旧的概念正文。\n', reviewedAt: 1, editedByUser: true }, rel, FILES[rel]);
-      expect(await screen.findByText('有未审查改动 · 审查完才能编辑')).toBeTruthy();
+      expect(await screen.findByText('有 AI 改动待确认')).toBeTruthy();
       expect(screen.getByText('✓ 保留')).toBeTruthy();
     });
   });

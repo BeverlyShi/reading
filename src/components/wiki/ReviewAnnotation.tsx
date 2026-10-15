@@ -10,12 +10,11 @@
  */
 
 import { useState } from 'react';
-import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { ReviewChange, ReviewChangeKind } from '@/services/wiki/reviewDiff';
-import type { WikiPage } from '@/services/wiki/wikiIndex';
 import { docToMarkdown } from '@/services/wiki/markdownRoundtrip';
-import { REVIEW_DOT, typeDotClass } from './wikiVisuals';
+import { REVIEW_DOT } from './wikiVisuals';
 
 /** 三种条目的左边框色：改写暖金 / 新增绿 / 删除红 */
 const KIND_BORDER: Record<ReviewChangeKind, string> = {
@@ -59,7 +58,7 @@ export function ReviewAnnotation({ change, busy, onAccept, onRevert }: {
     <div className={`not-prose my-3 rounded-r-lg border-l-2 ${KIND_BORDER[change.kind]} bg-muted/40 px-3.5 py-2.5`}>
       <div className="flex items-center gap-2">
         <span className="text-[11px] font-semibold text-foreground">
-          {change.isFrontmatter ? t('review.frontmatterUpdated') : t(`review.kind.${change.kind}`)}
+          {t(`review.kind.${change.kind}`)}
         </span>
         {change.isFrontmatter && (
           <button
@@ -129,44 +128,6 @@ export function ReviewDirtyBar({ open, onToggle, busy, onAcceptAll }: {
         {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
         {open ? t('review.collapseNotes') : t('review.expandNotes')}
       </button>
-    </div>
-  );
-}
-
-/** 问题 tab 顶部的横幅：全库有未审查改动的页面（三类都算），没有就整条不占位 */
-export function ReviewBanner({ pages, onOpenPage }: {
-  pages: WikiPage[];
-  onOpenPage: (rel: string) => void;
-}) {
-  const { t } = useTranslation('editor');
-  const [open, setOpen] = useState(false);
-  if (pages.length === 0) return null;
-
-  return (
-    <div className="mb-3 rounded-xl border border-warning/30 bg-warning/10 px-3.5 py-2.5">
-      <button
-        onClick={() => setOpen(v => !v)}
-        className="w-full flex items-center gap-2 text-xs text-foreground"
-      >
-        <AlertTriangle className="size-3 shrink-0 text-warning" />
-        <span className="flex-1 text-left">{t('review.banner')}</span>
-        {open ? <ChevronDown className="size-3 text-muted-foreground" /> : <ChevronRight className="size-3 text-muted-foreground" />}
-      </button>
-      {open && (
-        <div className="mt-2 flex flex-col items-start gap-1 pl-[22px]">
-          {pages.map(p => (
-            <button
-              key={p.rel}
-              onClick={() => onOpenPage(p.rel)}
-              title={p.rel}
-              className="flex items-center gap-2 text-[11px] text-primary hover:underline"
-            >
-              <span className={typeDotClass(p.type)} />
-              {p.title}
-            </button>
-          ))}
-        </div>
-      )}
     </div>
   );
 }

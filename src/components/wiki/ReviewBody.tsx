@@ -22,7 +22,7 @@ import { WikiEditor } from './WikiEditor';
  * 正文：没有待审查条目时就是常驻编辑器（批 3 之前是一整块 WikiMarkdown）；有条目时按
  * reviewBlocks 的切法逐块渲染——审查期间正文只读，
  * 在每条改动的 anchorIndex 前插一枚批注块。页头那一块不渲染（frontmatter 永远不进正文），
- * 但它的改动作为「页面元信息已更新」贴在最顶上。
+ * 页头改动也不出条目（只改页头不算待审查）。
  * 预览栏（PeekColumn）也用它出正文，两处正文因此同一套行为。
  */
 export function ReviewBody({ content, body, editor, names, fromType, rel, changes, busy, onAccept, onRevert, onOpenPage, onOpenBook }: {
@@ -62,9 +62,7 @@ export function ReviewBody({ content, body, editor, names, fromType, rel, change
   }
 
   const byAnchor = new Map<number, ReviewChange[]>();
-  const frontmatterChanges: ReviewChange[] = [];
   for (const change of changes) {
-    if (change.isFrontmatter) { frontmatterChanges.push(change); continue; }
     const at = Math.min(Math.max(change.anchorIndex, 0), blocks.length);
     byAnchor.set(at, [...(byAnchor.get(at) ?? []), change]);
   }
@@ -81,7 +79,6 @@ export function ReviewBody({ content, body, editor, names, fromType, rel, change
 
   return (
     <div onCopy={warnNoRef}>
-      {frontmatterChanges.map(annotation)}
       {blocks.map((block, i) => (
         <Fragment key={i}>
           {(byAnchor.get(i) ?? []).map(annotation)}

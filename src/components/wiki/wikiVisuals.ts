@@ -32,12 +32,6 @@ export const REVIEW_DOT: Record<PageReviewState, string> = {
   clean: 'bg-success',
 };
 
-/** 两态文案，色点的 title 用 */
-export const REVIEW_LABEL: Record<PageReviewState, string> = {
-  get dirty() { return i18n.t('page:review.dirty'); },
-  get clean() { return i18n.t('page:review.clean'); },
-};
-
 /**
  * 非学习主题页的类型标识（学习主题页的身份由三态承担，不再另出类型点）。
  * 输出页是自己写出来的东西，不是收进来的素材：色点走品牌色、形状换成方块，

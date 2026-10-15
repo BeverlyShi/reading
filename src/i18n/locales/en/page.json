@@ -5,9 +5,7 @@
     "answered": "Done for now"
   },
   "review": {
-    "never": "Never reviewed",
-    "dirty": "Unreviewed changes",
-    "clean": "Reviewed"
+    "pending": "AI changes to confirm"
   },
   "types": {
     "question": "Topic",

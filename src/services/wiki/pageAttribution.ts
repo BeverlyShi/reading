@@ -163,6 +163,8 @@ async function loadRow(root: string, rel: string, ports: PageAttributionPorts): 
  * 页面换了路径（内容总结迁成总结）：旧 rel 的那一行整行搬到新 rel 下——编辑者标位与审查快照原样带走，旧行删掉。
  * 应用顺手改过内容（from → to）：旧行指纹正是 from 的，就推到 to 的，免得对账把这次搬家认成 AI 写的；
  * 旧行指纹已经不是 from 的（上次对账之后外部又改过），指纹原样带走，下一轮对账照旧认出那次外部改动。
+ * 审查快照同理：快照正是 from（用户审过/写过的就是迁移前那一版）就换成 to，迁移顺手加的出处行不会被当成一条待审查的「新增」；
+ * 快照不是 from（本来就有待审查改动）原样带走，那些改动照旧待审查。
  * 旧 rel 没有行（从没对过账）就什么都不写，新页由对账按「凭空出现」处理。新 rel 上已有的行（对账抢先插的）被盖掉。
  */
 export async function moveRelState(
@@ -176,6 +178,7 @@ export async function moveRelState(
   const row = await loadRow(root, from, ports);
   if (!row) return;
   const hash = row.last_seen_hash === await hashContent(content.from) ? await hashContent(content.to) : row.last_seen_hash;
+  const snapshot = row.review_snapshot === content.from ? content.to : row.review_snapshot;
   await ports.executeBatch([
     {
       sql: `INSERT INTO wiki_page_state (root, rel, last_seen_hash, edited_by_user, edited_by_ai, review_snapshot, reviewed_at, updated_at)
@@ -187,7 +190,7 @@ export async function moveRelState(
               review_snapshot = excluded.review_snapshot,
               reviewed_at = excluded.reviewed_at,
               updated_at = excluded.updated_at`,
-      params: [root, to, hash, row.edited_by_user, row.edited_by_ai, row.review_snapshot, row.reviewed_at, Date.now()],
+      params: [root, to, hash, row.edited_by_user, row.edited_by_ai, snapshot, row.reviewed_at, Date.now()],
     },
     { sql: 'DELETE FROM wiki_page_state WHERE root = ? AND rel = ?', params: [root, from] },
   ]);

@@ -291,12 +291,12 @@ describe('按 rel 存的状态改键', () => {
     const migrated = fs.files.get('输出/X.md')!;
     expect(await rows()).toEqual([
       { rel: 'concepts/甲.md', last_seen_hash: await hashContent('[[输出/X]] 一句'), edited_by_user: 0, edited_by_ai: 1, review_snapshot: '[[输出/X]] 一句' },
-      // 用户保存时快照随之落下（markUserEdit），搬家原样带走
-      { rel: '输出/X.md', last_seen_hash: await hashContent(migrated), edited_by_user: 1, edited_by_ai: 0, review_snapshot: source },
+      // 用户保存时快照随之落下（markUserEdit），搬家跟着推到迁移后的全文，加的出处行不成待审查
+      { rel: '输出/X.md', last_seen_hash: await hashContent(migrated), edited_by_user: 1, edited_by_ai: 0, review_snapshot: migrated },
     ]);
   });
 
-  it('上次对账之后外部又改过的：指纹原样带走，下一轮对账照旧认出那次外部改动', async () => {
+  it('上次对账之后外部又改过的：指纹与审查快照原样带走，下一轮对账照旧认出那次外部改动', async () => {
     fs.files.set('sources/X.md', summary('b1', 'AI 新写的'));
     await markUserEdit(ROOT, 'sources/X.md', summary('b1', '用户那一版'), ports);
 

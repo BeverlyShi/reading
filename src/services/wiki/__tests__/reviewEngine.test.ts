@@ -13,7 +13,6 @@ import { markUserEdit } from '../pageAttribution';
 import {
   acceptChange,
   collectReviewStates,
-  countDirtyPages,
   getReviewRow,
   isReviewable,
   listChanges,
@@ -338,7 +337,7 @@ describe('审查范围与汇总', () => {
     expect(isReviewable('excerpt')).toBe(false);
   });
 
-  it('countDirtyPages 只数可审查类型、用户写过、正文有改动的页', () => {
+  it('collectReviewStates 只收可审查类型、用户写过的页，正文有改动的为 dirty', () => {
     const row = (rel: string, reviewSnapshot: string, editedByUser = true): [string, ReviewRow] =>
       [rel, { rel, reviewSnapshot, reviewedAt: 1, editedByUser }];
     const rows = new Map<string, ReviewRow>([
@@ -357,7 +356,6 @@ describe('审查范围与汇总', () => {
       { rel: 'concepts/ai.md', type: 'concept' as const, content: '新' },
     ];
 
-    expect(countDirtyPages(pages, rows)).toBe(2);
     expect([...collectReviewStates(pages, rows)]).toEqual([
       ['questions/a.md', 'dirty'],
       ['concepts/b.md', 'clean'],
