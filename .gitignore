@@ -8,6 +8,8 @@ pnpm-debug.log*
 lerna-debug.log*
 
 node_modules
+# vite 预构建缓存，每份检出各一份（见 vite.config.ts 的 cacheDir）
+.vite-cache
 dist
 dist-ssr
 *.local
