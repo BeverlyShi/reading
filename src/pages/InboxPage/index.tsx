@@ -38,6 +38,7 @@ import { openFeedItemTab } from '@/stores/feedTabRequestStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { dateStart } from '@/services/digest/digestFile';
 import { DigestWorkspace, type DigestFocus } from './DigestWorkspace';
+import { DigestCalendar, type DigestCalendarState } from './DigestCalendar';
 import { DigestOnboardingDialog } from './DigestOnboardingDialog';
 import { FeedManagerPane } from './FeedManagerPane';
 import { FeedItemReaderPane } from './FeedItemReaderPane';
@@ -135,6 +136,8 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   // 速递标签的专注态：页头面包屑接「/ 标题 ⤢ Esc 退出」（DigestWorkspace 报上来）
   const [digestFocus, setDigestFocus] = useState<DigestFocus | null>(null);
+  // 速递工作区报上来的日历状态：页头的日历图标按它画（往期速递）
+  const [digestCalendar, setDigestCalendar] = useState<DigestCalendarState | null>(null);
   const wikiRoot = useWikiStore(s => s.root);
   /**
    * 列表页的滚动容器：动态列表分批加载的观察根、「返回顶部」盯的也是它。
@@ -248,6 +251,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
                 </>
               ) : undefined}
             />
+            {digestCalendar && <DigestCalendar {...digestCalendar} />}
             {/* 速递生成方式的常驻入口：生成过之后空状态的「开启」就不在了，引导（复制任务说明）还要能找到 */}
             <Button
               variant="ghost"
@@ -278,6 +282,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
               onStart={() => setOnboardingOpen(true)}
               onShowItems={showItemsOfDay}
               onFocusChange={setDigestFocus}
+              onCalendarChange={setDigestCalendar}
             />
           ) : (
             <p className="border-t border-border/60 px-6 py-14 text-center text-xs text-muted-foreground">

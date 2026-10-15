@@ -304,6 +304,12 @@
 - **主题选择器** `TopicPicker`：搜索（回车：同名选它，否则第一项，都没有则新建）、「新建主题「xxx」」；传了 `onRename` 的
   （管理订阅的所在主题 chip、浮条「移动到…」）每行悬停出铅笔行内改名（`feedActions.renameTopic` → `renameFolder`，全局生效；
   「未分类」不能改，与已有主题重名不保存并提示）。发现页与行 ⋯「移动到…」不传，没有铅笔。
+- **每日速递**（`DigestWorkspace`，宽屏是标签工作区，键 `pageTabs:inbox`）：宿主标签 `digest` 藏起来（TabStrip `hideMain`）当**速递目录**
+  （`DigestArchive`：最新一期一张卡 + 往期按本周 / 上周 / 更早一行一期，预览取 `digestLead`；一期都没有时是开启引导），标签全关掉就落回它；
+  每一天一个日期标签 `digest:<YYYY-MM-DD>`（标题「10月15日 速递」，可关，同一天只开一个），没有「今日速递」这个名字。
+  入口是页头的日历图标（`DigestCalendar`：小月历 + 最近几期；状态由工作区经 `onCalendarChange` 报给页头）与目录页；
+  今天这一期生成后一天自动开一次（`localStorage['inbox.digestAutoOpened']` 记日期，停在目录上就切过去，否则后台开）。
+  窄屏不开标签，只显示一期（默认今天，日历原地换天）。
 - **正文** `FeedItemReaderPane`（整页与速递标签共用，长相同资料阅读器，见 reader.md）：速递标签里文档头多 ⤢，`DigestWorkspace` 记 `focusRel`
   做专注态（藏标签条与另一栏、`onFocusChange` 让订阅页头接「/ 标题 ⤢ Esc 退出」，专注时 Esc 退出）。上一篇 / 下一篇的范围 = 动态列表的可见顺序（`readingRange`：同 `streamItems` 但不按状态筛）。
   面包屑点来源名 = `inboxStore.focusFeed`（筛选换成只看它，当前范围装不下就换到它所在的主题）后 reset 回订阅 tab。

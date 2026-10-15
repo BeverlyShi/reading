@@ -1,10 +1,27 @@
 {
   "dateNav": {
-    "prevDay": "Previous day",
-    "nextDay": "Next day",
-    "pickDate": "Pick a date",
-    "title": "{{date}} Briefing",
-    "grayHint": "No briefing was generated on grayed-out days"
+    "title": "{{date}} Briefing"
+  },
+  "tab": "{{date}} Briefing",
+  "calendar": {
+    "open": "Past briefings",
+    "pick": "Pick a date",
+    "hint": "Grayed-out days have no briefing; a dot means that day is already open in a tab.",
+    "recent": "Recent",
+    "today": "Today",
+    "opened": "Open"
+  },
+  "archive": {
+    "title": "Daily briefing",
+    "intro": "Every morning Claude reads your feeds and writes one issue. Click an issue to open it in a tab.",
+    "today": "Today",
+    "generatedAt": "Generated {{time}}",
+    "open": "Open this issue",
+    "thisWeek": "This week",
+    "lastWeek": "Last week",
+    "earlier": "Earlier",
+    "showEarlier": "Show earlier briefings",
+    "opened": "Open"
   },
   "document": {
     "loading": "Loading…",

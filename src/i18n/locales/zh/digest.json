@@ -1,10 +1,27 @@
 {
   "dateNav": {
-    "prevDay": "前一天",
-    "nextDay": "后一天",
-    "pickDate": "选择日期",
-    "title": "{{date}} 信息速递",
-    "grayHint": "灰色的日子没有生成速递"
+    "title": "{{date}} 信息速递"
+  },
+  "tab": "{{date}} 速递",
+  "calendar": {
+    "open": "往期速递",
+    "pick": "选择日期",
+    "hint": "灰色的日子没有生成速递；带小点的日子已经开着标签。",
+    "recent": "最近几期",
+    "today": "今天",
+    "opened": "已打开"
+  },
+  "archive": {
+    "title": "每日速递",
+    "intro": "Claude 每天早上读完你的订阅写成一期。点一期，打开成标签。",
+    "today": "今天",
+    "generatedAt": "{{time}} 生成",
+    "open": "打开这一期",
+    "thisWeek": "本周",
+    "lastWeek": "上周",
+    "earlier": "更早",
+    "showEarlier": "显示更早的速递",
+    "opened": "已打开"
   },
   "document": {
     "loading": "加载中…",
