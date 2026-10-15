@@ -21,8 +21,10 @@ export interface BreadcrumbItem {
   onClick?: () => void;
 }
 
-export function Breadcrumb({ items, onBack, suffix, className }: {
+export function Breadcrumb({ items, onBack, onCurrentClick, suffix, className }: {
   items: BreadcrumbItem[];
+  /** 当前项（最后一项）也可点：订阅条目在读原文时点列表名回列表。不给就照旧不可点 */
+  onCurrentClick?: () => void;
   /** 给一枚返回钮：书库页回一级、阅读器弹导航栈 */
   onBack?: () => void;
   /** 当前项后面的附注（书库页的「N 项」） */
@@ -46,7 +48,16 @@ export function Breadcrumb({ items, onBack, suffix, className }: {
         <Fragment key={i}>
           {i > 0 && <span className="shrink-0 text-sm text-muted-foreground/50">/</span>}
           {i === last ? (
-            <h1 className="text-sm font-semibold min-w-0 truncate">{item.label}</h1>
+            <h1 className="text-sm font-semibold min-w-0 truncate">
+              {onCurrentClick ? (
+                <button
+                  onClick={onCurrentClick}
+                  className="max-w-full truncate h-7 px-1.5 -mx-1.5 rounded-md hover:bg-muted transition-colors"
+                >
+                  {item.label}
+                </button>
+              ) : item.label}
+            </h1>
           ) : item.onClick ? (
             <button
               onClick={item.onClick}

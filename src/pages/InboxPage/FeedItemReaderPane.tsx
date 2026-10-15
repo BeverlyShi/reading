@@ -18,7 +18,7 @@
  *
  * 长相与资料阅读器一致（阅读页统一）：不套卡片、整栏铺白，正文上方是同一只文档头（DocHeadBar）——
  * 左「源名 · 发布时间 · N 分钟」+ 收录（实心主色分裂按钮，订阅里这是每篇都要做的决定）/ 已收录到 X；
- * 右纯图标：删除、阅读设置、⤢ 专注（只在速递标签里有）。标题只在标签（或整页的面包屑）上，正文里不再写一遍。
+ * 右纯图标：删除、阅读设置、⤢ 专注（只在标签里有）。标题只在标签（或整页的面包屑）上，正文里不再写一遍。
  * 字体字号读资料阅读器同一份 settingsStore.reader，「阅读设置」改的也是它。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
@@ -93,8 +93,8 @@ export function FeedItemReaderPane({
   /** 整页时面包屑第二格：从哪一层点开的（「全部条目」或分类名），点了回那一层 */
   listLabel?: string;
   /**
-   * 嵌在「动态」视图的原文标签里（信息速递 · 批 2）：不出面包屑与上一篇 / 下一篇（标签就是位置），
-   * 顶上一行只剩源名与收录 / 删除；删掉之后 onOpenInbox 由调用方关掉这个标签。
+   * 嵌在原文标签里（每日速递、全部条目的标签工作区）：不出面包屑与上一篇 / 下一篇按钮（标签就是位置，
+   * 条目工作区的 ‹ › 在页头），顶上一行只剩文档头；j / k 照旧按 prevId / nextId 换篇。删掉之后 onOpenInbox 由调用方关掉这个标签。
    */
   embedded?: boolean;
   /** 专注态（速递标签里才给）：文档头出 ⤢，专注时 Esc 退出 */
@@ -174,7 +174,7 @@ export function FeedItemReaderPane({
       focus.onToggle();
       return;
     }
-    if (embedded || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (shortcutsBlocked) {
       const inOverlay = (e.target as HTMLElement | null)?.closest('[role="menu"], [role="dialog"]');
       if (!inOverlay && e.key === ' ') e.preventDefault();
@@ -187,7 +187,7 @@ export function FeedItemReaderPane({
     if (!to) return;
     e.preventDefault();
     onOpenItem(to);
-  }, [embedded, focus, bubbleShown, shortcutsBlocked, nextId, prevId, onOpenItem]);
+  }, [focus, bubbleShown, shortcutsBlocked, nextId, prevId, onOpenItem]);
 
   const book = useMemo(
     () => (item ? toTempBook(item.id, item.title, item.link) : null),

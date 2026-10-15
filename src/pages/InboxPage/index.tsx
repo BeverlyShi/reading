@@ -3,8 +3,9 @@
  *
  * 范围（全部 / 分类）与视图（每日速递 / 全部条目 / 管理源）都由全局侧栏的「订阅」子树切换（页头不再有视图切换），
  * 都存在 inboxStore 里，本页只按它出内容。分类只有条目视图：范围是分类时不管 feedView 存的是什么都出条目。
- * 页头：面包屑「订阅 / 每日速递|全部条目|管理源」或「订阅 / 全部条目 / 分类名」（共用 Breadcrumb）+ 仅图标的刷新，
- * 随内容同宽（条目 800px、管理源 1120px）。
+ * 页头：面包屑「订阅 / 每日速递|全部条目|分类名|管理源」（共用 Breadcrumb）+ 仅图标的刷新。
+ * 全部条目（含分类）是列表 + 标签工作区（FeedItemsWorkspace，与主题页同一种版面）：页头整宽，列表 800px 居中，
+ * 点一条开成原文标签，页头 ‹ › 在当前标签里换篇；管理源页头随内容同宽（1120px）。
  * - 动态：工具条（搜索 / 时间 / 状态 / 订阅源 / 重置 + 右侧「当前全部已看」）+ 阅读列表（FeedStreamList，
  *   一行一条、新 → 旧，feedTable.streamItems，滚到底自动分批追加），消息浮条。不要主题筛选——侧栏管范围。
  *   时间默认「全部」，空态只说一句「这里还没有消息」；筛过才给「重置筛选」。
@@ -16,8 +17,8 @@
  *
  * 动态筛选里不在当前范围的源由 feedTable.scopedFilters 在算的时候剔掉（不写回 store）。勾选只在本页内存里，换范围、换视图、改筛选就清掉。
  *
- * 「发现」（`view='manager'`，从精选目录加源）与条目正文（`view='item'`）也在这一屏里，
- * 容器（宽度、面包屑行高）由这里统一给。正文页的上一篇 / 下一篇与动态列表同一顺序与筛选（feedTable.readingRange）。
+ * 「发现」（`view='manager'`，从精选目录加源）与条目正文整页（`view='item'`，窄屏没有标签时走它）也在这一屏里，
+ * 容器（宽度、面包屑行高）由这里统一给。上一篇 / 下一篇与动态列表同一顺序与筛选（feedTable.readingRange）。
  *
  * 拉取由 inboxStore 的调度器在应用级驱动，本页只订阅结果，不自己发起轮询。
  */
@@ -41,6 +42,7 @@ import { DigestCalendar, type DigestCalendarState } from './DigestCalendar';
 import { DigestOnboardingDialog } from './DigestOnboardingDialog';
 import { FeedManagerPane } from './FeedManagerPane';
 import { FeedItemReaderPane } from './FeedItemReaderPane';
+import { FeedItemsWorkspace } from './FeedItemsWorkspace';
 import { AddSourceButton, FeedFilterBar, ManageFilterBar } from './FeedFilterBar';
 import { FeedManageTable } from './FeedManageTable';
 import { FeedStreamList } from './FeedStreamList';
@@ -205,6 +207,11 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
     () => (view === 'list' && stream ? streamItems(feeds, items, scope, filters, folders) : []),
     [view, stream, feeds, items, scope, filters, folders],
   );
+  /** 条目标签页头 ‹ › 的先后：与列表同序同筛选、不看状态（见 feedTable.readingRange） */
+  const readingOrder = useMemo(
+    () => (view === 'list' && stream ? readingRange(feeds, items, scope, storedFilters, folders).map(item => item.id) : []),
+    [view, stream, feeds, items, scope, storedFilters, folders],
+  );
   /** 动态列表的身份：范围或筛选一变，列表退回第一批、滚回顶部，记着的位置作废 */
   const listKey = useMemo(() => JSON.stringify([scope, filters]), [scope, filters]);
   const rows = useMemo(
@@ -321,28 +328,100 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
      */
     const visibleUnseen = streamList.filter(item => item.status === 'unseen').map(item => item.id);
 
+    const refreshButton = (
+      <Button
+        variant="ghost"
+        size="icon"
+        className="size-7 text-muted-foreground"
+        title={t('page.refresh')}
+        aria-label={t('page.refresh')}
+        disabled={loading}
+        onClick={() => void refreshNow()}
+      >
+        <RefreshCw className={cn('size-3', loading && 'animate-spin')} />
+      </Button>
+    );
+
+    // 全部条目（含侧栏点分类）：列表 + 标签工作区，点一条开成原文标签（与主题页同一种版面），页头由工作区画
+    if (stream) {
+      return (
+        <FeedItemsWorkspace
+          listLabel={listLabel}
+          order={readingOrder}
+          actions={refreshButton}
+          onOpenItemPage={onOpenItem}
+          onOpenBook={onOpenBook}
+          onOpenSavedBook={onOpenSavedBook}
+          list={openItem => (
+            <>
+              <div ref={setScrollRoot} className="min-h-0 flex-1 overflow-y-auto">
+                <div className="mx-auto flex w-full max-w-[800px] flex-col gap-3.5 px-9 pt-4 pb-10">
+                  {loading && !feeds.length ? <LoadingTable /> : !feeds.length ? (
+                    <div className="flex flex-col items-start gap-3 py-6">
+                      <p className="text-[13px] text-muted-foreground">{t('page.noFeedsYet')}</p>
+                      <Button variant="outline" size="sm" onClick={onOpenManager}>
+                        <Plus className="text-muted-foreground" />{t('page.discoverMore')}
+                      </Button>
+                    </div>
+                  ) : (
+                    <>
+                      <FeedFilterBar
+                        filters={filters}
+                        groupedFeeds={isAll}
+                        feedGroups={feedGroups}
+                        itemDays={days}
+                        searchPlaceholder={t('page.searchItems')}
+                        onChange={setFilters}
+                        onReset={resetFilters}
+                        actions={(
+                          <Button
+                            variant="ghost"
+                            className={TOOL_BTN}
+                            disabled={!visibleUnseen.length}
+                            onClick={() => void markItemsSeen(visibleUnseen)}
+                          >
+                            <CheckCheck className="size-3" />{t('page.markAllSeen')}
+                          </Button>
+                        )}
+                      />
+                      <FeedStreamList
+                        items={streamList}
+                        feeds={feeds}
+                        folders={folders}
+                        showTopic={isAll}
+                        selected={selected}
+                        scrollRoot={scrollRoot}
+                        listKey={listKey}
+                        onToggleRow={toggleIn(itemOrder)}
+                        onFocusFeed={feedId => setFilters({ feedIds: [feedId] })}
+                        onOpenItem={openItem}
+                        onOpenBook={onOpenBook}
+                        empty={streamEmpty}
+                      />
+                    </>
+                  )}
+                </div>
+              </div>
+              <FeedItemBulkBar itemIds={selectedItems} onClear={clearSelection} />
+              {feeds.length > 0 && <BackToTopButton scrollRoot={scrollRoot} lifted={selectedItems.length > 0} />}
+            </>
+          )}
+        />
+      );
+    }
+
     return (
       <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
         <div ref={setScrollRoot} className="min-h-0 flex-1 overflow-y-auto">
           {/* 顶部留白单独成一条拖拽区：整宽可拖窗口 */}
           <div data-tauri-drag-region="deep" className="h-1.5" />
-          <div className={cn('mx-auto flex w-full flex-col gap-3.5 px-9 pb-10', stream ? 'max-w-[800px]' : 'max-w-[1120px]')}>
+          <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-3.5 px-9 pb-10">
             <div data-tauri-drag-region="deep" className="flex min-h-9 flex-wrap items-center gap-2">
               <Breadcrumb
                 className="flex-1"
                 items={[{ label: t('nav.feeds') }, { label: listLabel }]}
               />
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-7 text-muted-foreground"
-                title={t('page.refresh')}
-                aria-label={t('page.refresh')}
-                disabled={loading}
-                onClick={() => void refreshNow()}
-              >
-                <RefreshCw className={cn('size-3', loading && 'animate-spin')} />
-              </Button>
+              {refreshButton}
             </div>
 
             {loading && !feeds.length ? <LoadingTable /> : !feeds.length ? (
@@ -352,42 +431,6 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
                   <Plus className="text-muted-foreground" />{t('page.discoverMore')}
                 </Button>
               </div>
-            ) : stream ? (
-              <>
-                <FeedFilterBar
-                  filters={filters}
-                  groupedFeeds={isAll}
-                  feedGroups={feedGroups}
-                  itemDays={days}
-                  searchPlaceholder={t('page.searchItems')}
-                  onChange={setFilters}
-                  onReset={resetFilters}
-                  actions={(
-                    <Button
-                      variant="ghost"
-                      className={TOOL_BTN}
-                      disabled={!visibleUnseen.length}
-                      onClick={() => void markItemsSeen(visibleUnseen)}
-                    >
-                      <CheckCheck className="size-3" />{t('page.markAllSeen')}
-                    </Button>
-                  )}
-                />
-                <FeedStreamList
-                  items={streamList}
-                  feeds={feeds}
-                  folders={folders}
-                  showTopic={isAll}
-                  selected={selected}
-                  scrollRoot={scrollRoot}
-                  listKey={listKey}
-                  onToggleRow={toggleIn(itemOrder)}
-                  onFocusFeed={feedId => setFilters({ feedIds: [feedId] })}
-                  onOpenItem={onOpenItem}
-                  onOpenBook={onOpenBook}
-                  empty={streamEmpty}
-                />
-              </>
             ) : (
               <>
                 <ManageFilterBar
@@ -428,9 +471,8 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
           onClear={clearSelection}
           onUnsubscribe={targets => { clearSelection(); unsubscribeFeeds(targets); }}
         />
-        <FeedItemBulkBar itemIds={selectedItems} onClear={clearSelection} />
-        {stream && feeds.length > 0 && <BackToTopButton scrollRoot={scrollRoot} lifted={selectedItems.length > 0} />}
-        <AddSourceDialog open={addOpen} onOpenChange={setAddOpen} folderId={isAll ? null : scope.folderId} />
+        {/* 管理源只在「全部」范围（分类只有条目）：新加的源不落分类 */}
+        <AddSourceDialog open={addOpen} onOpenChange={setAddOpen} folderId={null} />
       </div>
     );
   }

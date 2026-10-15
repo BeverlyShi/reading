@@ -14,7 +14,7 @@ import { useTodoAutoComplete } from './hooks/useTodoAutoComplete';
 import { useSourcePageMigration } from './hooks/useSourcePageMigration';
 import { useBookStore } from './stores/bookStore';
 import { useInboxStore, type FeedView } from './stores/inboxStore';
-import { useFeedTabRequestStore } from './stores/feedTabRequestStore';
+import { showFeedList, useFeedTabRequestStore } from './stores/feedTabRequestStore';
 import { feedsInScope, type FeedScope } from './services/feed/feedTable';
 import { useWikiStore } from './stores/wikiStore';
 import { useWikiIndexStore } from './stores/wikiIndexStore';
@@ -315,6 +315,8 @@ function App() {
       const next = scope.kind === 'folder' ? 'stream' : feedView;
       if (next && inbox.feedView !== next) inbox.setFeedView(next);
     }
+    // 条目工作区开着原文标签时也切回列表（标签留着）
+    showFeedList();
     openInboxRoot();
   }, [confirmLeave, openInboxRoot]);
 
