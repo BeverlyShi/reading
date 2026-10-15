@@ -34,6 +34,7 @@ const state = vi.hoisted(() => ({
   feedItems: [] as FeedItem[],
   scope: { kind: 'all' } as FeedScope,
   feedView: 'digest' as FeedView,
+  filterFeedIds: [] as string[],
   inbox: {
     createFolder: vi.fn(),
     renameFolder: vi.fn(async (_id: string, _name: string) => {}),
@@ -58,7 +59,7 @@ vi.mock('@/stores/inboxStore', () => {
   const snapshot = () => ({
     unseenTodayCount: state.unseenTodayCount,
     feeds: state.feeds, folders: state.folders, items: state.feedItems,
-    scope: state.scope, feedView: state.feedView,
+    scope: state.scope, feedView: state.feedView, filters: { feedIds: state.filterFeedIds },
     ...state.inbox,
   });
   return {
@@ -110,10 +111,10 @@ const handlers = {
 
 function renderSidebar({
   activeTab = 'questions', open = true, topicsHomeActive = false, materialsActive = false, currentRel = null,
-  feedsView = null, readingFeedId = null,
+  feedsView = null,
 }: {
   activeTab?: TabKey; open?: boolean; topicsHomeActive?: boolean; materialsActive?: boolean; currentRel?: string | null;
-  feedsView?: FeedsView | null; readingFeedId?: string | null;
+  feedsView?: FeedsView | null;
 } = {}) {
   return render(
     <SidebarProvider open={open} onOpenChange={vi.fn()}>
@@ -123,7 +124,6 @@ function renderSidebar({
         materialsActive={materialsActive}
         currentRel={currentRel}
         feedsView={feedsView}
-        readingFeedId={readingFeedId}
         onOpenWorkbenchHome={handlers.openWorkbenchHome}
         onOpenTopicsHome={handlers.openTopicsHome}
         onOpenMaterials={handlers.openMaterials}
@@ -168,6 +168,7 @@ beforeEach(() => {
   state.feedItems = [];
   state.scope = { kind: 'all' };
   state.feedView = 'digest';
+  state.filterFeedIds = [];
   useFeedSidebarStore.setState({ feedsOpen: true, itemsOpen: true });
   state.root = state.indexedRoot = '/wiki';
   state.loading = false;
@@ -723,18 +724,37 @@ describe('订阅子树', () => {
       }
     });
 
-    it('读正文：亮那一条的源所在的分类；源已不在了亮「全部条目」；从速递里读的亮「每日速递」', () => {
+    it('全部条目的订阅源筛选正好是一个分类（不多不少）时亮那个分类，否则亮「全部条目」', () => {
       state.feedView = 'stream';
-      const second = renderSidebar({ activeTab: 'feeds', feedsView: 'item', readingFeedId: 'd' });
+      state.filterFeedIds = ['a'];
+      const first = renderSidebar({ activeTab: 'feeds', feedsView: 'list' });
+      expect(lit()).toEqual(['科技']);
+      first.unmount();
+
+      state.filterFeedIds = ['d', 'b'];
+      const second = renderSidebar({ activeTab: 'feeds', feedsView: 'list' });
       expect(lit()).toEqual(['未分类']);
       second.unmount();
 
-      const third = renderSidebar({ activeTab: 'feeds', feedsView: 'item', readingFeedId: 'gone' });
+      state.filterFeedIds = ['a', 'b'];
+      renderSidebar({ activeTab: 'feeds', feedsView: 'list' });
+      expect(lit()).toEqual(['全部条目']);
+    });
+
+    it('读正文：留在点开它的那一项上（分类 / 全部条目 / 每日速递）', () => {
+      state.feedView = 'stream';
+      state.filterFeedIds = ['a'];
+      const first = renderSidebar({ activeTab: 'feeds', feedsView: 'item' });
+      expect(lit()).toEqual(['科技']);
+      first.unmount();
+
+      state.filterFeedIds = [];
+      const second = renderSidebar({ activeTab: 'feeds', feedsView: 'item' });
       expect(viewItem('全部条目')).toHaveAttribute('aria-current', 'page');
-      third.unmount();
+      second.unmount();
 
       state.feedView = 'digest';
-      renderSidebar({ activeTab: 'feeds', feedsView: 'item', readingFeedId: 'd' });
+      renderSidebar({ activeTab: 'feeds', feedsView: 'item' });
       expect(lit()).toEqual(['每日速递']);
     });
 

@@ -23,8 +23,8 @@
  *   「发现更多源」挪进管理源页工具条。单个订阅源不在侧栏里列，在表格里点。
  * - 红点：分类里任一源有未看就亮；分类列表收起时「全部条目」按同一口径亮；整个子列表看不见时父项按「今天新到」亮。
  *   「管理源」不亮红点（红点只表示有未看）。
- * - 高亮：范围是分类时亮那个分类（分类列表收起时亮「全部条目」），全部范围按视图亮三项之一；读正文时亮那一条的源
- *   所在的分类（从速递标签里读的亮「每日速递」），发现页亮「管理源」；子列表看不见时一律亮父项。
+ * - 高亮：范围是分类、或全部条目的订阅源筛选正好是一个分类时亮那个分类（分类列表收起时亮「全部条目」），
+ *   全部范围按视图亮三项之一；读正文时留在点开它的那一项上；发现页亮「管理源」；子列表看不见时一律亮父项。
  * - 本文件的拖拽（主题固定）是 HTML5 拖放，靠 tauri.conf.json 的 `dragDropEnabled: false`：开着时
  *   macOS 上 wry 接管 WKWebView 的全部拖放回调，页面里的 dragover/drop 一个都收不到（能拿起、放不下）。
  *   发起拖动的元素也不能是 <button>（WebKit 拖不起来）。
@@ -62,7 +62,7 @@ import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useBookStore } from '@/stores/bookStore';
 import { unseenFeedIds, useInboxStore, type FeedView } from '@/stores/inboxStore';
 import { useFeedSidebarStore } from '@/stores/feedSidebarStore';
-import { feedFolderOf } from '@/services/feed/feedTable';
+import { feedFolderOf, filterFolder } from '@/services/feed/feedTable';
 import { pinTopic, selectPinnedRels, unpinTopic, useTopicPinsStore } from '@/stores/topicPinsStore';
 
 /** home = 工作台首页，questions = 主题首页（二者同属「工作台」一级项），feeds = 订阅 */
@@ -95,7 +95,7 @@ export type FeedsView = 'list' | 'manager' | 'item';
 
 export function AppSidebar({
   activeTab, topicsHomeActive = false, materialsActive = false, currentRel = null,
-  feedsView = null, readingFeedId = null,
+  feedsView = null,
   onOpenWorkbenchHome, onOpenTopicsHome, onOpenMaterials, onOpenTopic,
   onOpenFeeds, onOpenFeedView, onOpenFeedFolder, onOpenSettings,
 }: {
@@ -115,8 +115,6 @@ export function AppSidebar({
   onOpenTopic: (rel: string) => void;
   /** 停在订阅体系的哪一档（列表 / 发现 / 条目正文）；不在订阅里为 null */
   feedsView?: FeedsView | null;
-  /** 读条目正文时，这一条所属的源 */
-  readingFeedId?: string | null;
   /** 窄栏时点「订阅」图标：全部范围、视图不变 */
   onOpenFeeds: () => void;
   /** 「每日速递 / 全部条目 / 管理源」：全部范围的某个视图 */
@@ -399,7 +397,6 @@ export function AppSidebar({
               collapsed={collapsed}
               active={activeTab === 'feeds'}
               view={feedsView}
-              readingFeedId={readingFeedId}
               onOpenFeeds={onOpenFeeds}
               onOpenView={onOpenFeedView}
               onOpenFolder={onOpenFeedFolder}
@@ -473,13 +470,12 @@ function FolderNameInput({ name, onDone }: { name: string; onDone: (next: string
 
 /** 「订阅」一级项与它下面的主题子树（规则见文件头） */
 function FeedsMenuItem({
-  collapsed, active, view, readingFeedId, onOpenFeeds, onOpenView, onOpenFolder,
+  collapsed, active, view, onOpenFeeds, onOpenView, onOpenFolder,
 }: {
   collapsed: boolean;
   /** 一级导航停在订阅上 */
   active: boolean;
   view: FeedsView | null;
-  readingFeedId: string | null;
   onOpenFeeds: () => void;
   onOpenView: (view: FeedView) => void;
   onOpenFolder: (folderId: string | null) => void;
@@ -491,6 +487,7 @@ function FeedsMenuItem({
   const items = useInboxStore(s => s.items);
   const scope = useInboxStore(s => s.scope);
   const feedView = useInboxStore(s => s.feedView);
+  const filterFeedIds = useInboxStore(s => s.filters.feedIds);
   const createFolder = useInboxStore(s => s.createFolder);
   const renameFolder = useInboxStore(s => s.renameFolder);
   const deleteFolder = useInboxStore(s => s.deleteFolder);
@@ -526,15 +523,19 @@ function FeedsMenuItem({
     itemsOpen && (folderId === null ? hasUnfiled : folders.some(folder => folder.id === folderId))
       ? { kind: 'folder', id: folderId }
       : allItems;
-  const litForFeed = (feedId: string | null): FeedsLit =>
-    (feedId && folderOfFeed.has(feedId) ? litForFolder(folderOfFeed.get(feedId)!) : allItems);
+  /** 列表停在哪：分类范围亮分类；全部条目的订阅源筛选正好是一个分类时也亮那个分类（侧栏点分类就是这么开的） */
+  const litForList = (): FeedsLit => {
+    if (scope.kind === 'folder') return litForFolder(scope.folderId);
+    if (feedView !== 'stream') return { kind: 'view', view: feedView };
+    const folderId = filterFolder(filterFeedIds, feeds, folders);
+    return folderId === undefined ? allItems : litForFolder(folderId);
+  };
   let lit: FeedsLit = null;
   if (active) {
     if (!subsShown) lit = { kind: 'parent' };
     else if (view === 'manager') lit = { kind: 'view', view: 'manage' };
-    else if (view === 'item') lit = feedView === 'digest' ? { kind: 'view', view: 'digest' } : litForFeed(readingFeedId);
-    else if (scope.kind === 'folder') lit = litForFolder(scope.folderId);
-    else lit = { kind: 'view', view: feedView };
+    // 读正文时留在点开它的那一项上（全部条目 / 分类 / 每日速递）
+    else lit = litForList();
   }
   const parentOn = lit?.kind === 'parent';
   const viewOn = (v: FeedView) => lit?.kind === 'view' && lit.view === v;

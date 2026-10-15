@@ -29,6 +29,8 @@
     "searchFeeds": "搜索订阅源",
     "reset": "重置",
     "clearFilter": "清除筛选",
+    "expandFolder": "展开「{{name}}」",
+    "collapseFolder": "收起「{{name}}」",
     "addFeed": "添加订阅源"
   },
   "errors": {

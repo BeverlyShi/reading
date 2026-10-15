@@ -29,6 +29,8 @@
     "searchFeeds": "Search feeds",
     "reset": "Reset",
     "clearFilter": "Clear filter",
+    "expandFolder": "Expand {{name}}",
+    "collapseFolder": "Collapse {{name}}",
     "addFeed": "Add feed"
   },
   "errors": {

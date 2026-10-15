@@ -235,15 +235,22 @@ describe('管理订阅 · 表格', () => {
     expect(screen.queryByRole('button', { name: '重置' })).not.toBeInTheDocument();
   });
 
-  it('分类只有条目：feedView 存着管理源也出条目列表；面包屑「订阅 / 全部条目 / 分类名」，点「全部条目」回全部条目', () => {
+  it('分类范围只有条目：feedView 存着管理源也出条目列表；面包屑「订阅 / 分类名」', () => {
     setStore({ scope: { kind: 'folder', folderId: 'f1' } });
     renderPage();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('博客');
     expect(screen.queryByRole('table', { name: '订阅源' })).not.toBeInTheDocument();
     expect(itemIds()).toEqual(['today', 'today2']);
-    fireEvent.click(screen.getByRole('button', { name: '全部条目' }));
-    expect(store().scope).toEqual({ kind: 'all' });
-    expect(store().feedView).toBe('stream');
+  });
+
+  it('全部条目的订阅源筛选正好是一个分类时面包屑叫分类名（侧栏点分类就是这么开的），否则叫「全部条目」', () => {
+    setStore({ feedView: 'stream', filters: msgFilters(['a'], { time: 'all' }) });
+    renderPage();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('博客');
+    setStore({ filters: msgFilters(['c', 'b'], { time: 'all' }) });
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('未分类');
+    setStore({ filters: msgFilters(['a', 'b'], { time: 'all' }) });
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('全部条目');
   });
 
   it('点源名 = 回动态、订阅源筛选只留它、时间放到「全部」，范围与面包屑不变', () => {
@@ -253,7 +260,8 @@ describe('管理订阅 · 表格', () => {
     expect(store().feedView).toBe('stream');
     expect(store().filters).toMatchObject({ feedIds: ['a'], time: 'all' });
     expect(store().scope).toEqual({ kind: 'all' });
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('全部条目');
+    // 「少数派」是「博客」里唯一的源：筛选正好是这个分类，面包屑叫分类名
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('博客');
   });
 
   it('排序：默认最近更新降序；点表头升序（没有消息的垫底）；点「订阅源」按名字，再点换方向', () => {
@@ -535,10 +543,11 @@ describe('动态 · 列表', () => {
     expect(summary).toHaveClass('line-clamp-2', 'text-muted-foreground');
     expect(summary).not.toHaveClass('text-muted-foreground/70');
     expect(row('today2').querySelector('p')).toBeNull();
-    // 条目视图点一行 = 回到「动态」开这篇的原文标签
+    // 点一行 = 整页读这一条，留在条目这条线上（不跳去每日速递）
     fireEvent.click(title('today'));
-    expect(useFeedTabRequestStore.getState().request).toMatchObject({ itemId: 'today', background: false });
-    expect(store().feedView).toBe('digest');
+    expect(handlers.onOpenItem).toHaveBeenCalledWith('today');
+    expect(useFeedTabRequestStore.getState().request).toBeNull();
+    expect(store().feedView).toBe('stream');
   });
 
   it('meta 行：源名 · 主题（只在概览）· 时间（今天 / 昨天 HH:mm / M月D日）；点源名 = 订阅源筛选只留它', () => {
@@ -776,13 +785,29 @@ describe('动态 · 订阅源筛选', () => {
   const sourceBox = (name: string) => screen.findByRole('checkbox', { name });
   const groupNames = () => screen.queryAllByRole('group').map(g => g.getAttribute('aria-label'));
 
-  it('概览：按主题分组列出全部源（未分类最后）', async () => {
+  it('全部条目：分类 → 源两级（未分类最后），分类收着；勾分类 = 全选它的源，选了一部分是半选；展开看源', async () => {
     renderPage();
     openSourceFilter();
-    await sourceBox('少数派');
+    await sourceBox('博客');
     expect(groupNames()).toEqual(['博客', '未分类']);
+    expect(screen.queryByRole('checkbox', { name: '少数派' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '展开「未分类」' }));
     expect(within(screen.getByRole('group', { name: '未分类' })).getAllByRole('checkbox').map(el => el.closest('label')!.textContent))
-      .toEqual(['阮阮一峰', '停停掉的']);
+      .toEqual(['未分类', '阮阮一峰', '停停掉的']);
+    fireEvent.click(await sourceBox('阮一峰'));
+    expect(store().filters.feedIds).toEqual(['b']);
+    expect(await sourceBox('未分类')).toHaveAttribute('data-indeterminate');
+
+    fireEvent.click(await sourceBox('未分类'));
+    expect(store().filters.feedIds).toEqual(['b', 'c']);
+    expect(sourceFilter()).toHaveTextContent('订阅源未分类');
+    fireEvent.click(await sourceBox('未分类'));
+    expect(store().filters.feedIds).toEqual([]);
+
+    fireEvent.click(await sourceBox('博客'));
+    expect(store().filters.feedIds).toEqual(['a']);
+    expect(itemIds()).toEqual(['today', 'today2']);
   });
 
   it('主题页只列本主题的源、不分组', async () => {
@@ -791,20 +816,26 @@ describe('动态 · 订阅源筛选', () => {
     openSourceFilter();
     await sourceBox('少数派');
     expect(screen.queryByRole('checkbox', { name: '阮一峰' })).not.toBeInTheDocument();
-    expect(screen.getByRole('group')).not.toHaveAttribute('aria-label');
-    expect(screen.queryByText('博客', { selector: 'div' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('group')).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: '博客' })).not.toBeInTheDocument();
   });
 
-  it('多选：徽标 1–2 个报源名，多于 2 个报「多个订阅源」；「清除筛选」清空', async () => {
+  it('多选：整个分类选中报分类名，其余报源名；合起来多于 2 个报「多个订阅源」；「清除筛选」清空', async () => {
+    setStore({ folders: [...store().folders, { id: 'f2', name: '周刊', sortOrder: 1, createdAt: 0 }],
+      feeds: [...store().feeds, feed('d', '科技周刊', { folderId: 'f2' })] });
     renderPage();
     openSourceFilter();
-    fireEvent.click(await sourceBox('少数派'));
-    expect(store().filters.feedIds).toEqual(['a']);
+    fireEvent.click(await sourceBox('博客'));
+    fireEvent.click(screen.getByRole('button', { name: '展开「未分类」' }));
     fireEvent.click(await sourceBox('阮一峰'));
     expect(store().filters.feedIds).toEqual(['a', 'b']);
-    expect(sourceFilter()).toHaveTextContent('订阅源少数派阮一峰');
+    expect(sourceFilter()).toHaveTextContent('订阅源博客阮一峰');
+    fireEvent.click(await sourceBox('周刊'));
+    expect(sourceFilter()).toHaveTextContent('订阅源多个订阅源');
     fireEvent.click(await sourceBox('停掉的'));
     expect(sourceFilter()).toHaveTextContent('订阅源多个订阅源');
+    fireEvent.click(await sourceBox('周刊'));
+    expect(sourceFilter()).toHaveTextContent('订阅源博客未分类');
     fireEvent.click(await sourceBox('阮一峰'));
     expect(store().filters.feedIds).toEqual(['a', 'c']);
 
@@ -837,7 +868,7 @@ describe('动态 · 订阅源筛选', () => {
     setStore({ scope: { kind: 'folder', folderId: 'f1' }, filters: msgFilters(['b', 'a'], { time: 'all' }) });
     renderPage();
     expect(itemIds()).toEqual(['today', 'today2']);
-    expect(sourceFilter()).toHaveTextContent('订阅源少数派');
+    expect(sourceFilter()).toHaveTextContent('订阅源博客');
   });
 });
 

@@ -86,8 +86,12 @@ export function estimateReadingMinutes(html: string): number {
   return Math.max(1, Math.ceil(cjk / 400 + words / 200));
 }
 
-export function FeedItemReaderPane({ itemId, prevId, nextId, embedded = false, focus, onOpenItem, onOpenInbox, onOpenBook, onOpenSavedBook }: {
+export function FeedItemReaderPane({
+  itemId, listLabel, prevId, nextId, embedded = false, focus, onOpenItem, onOpenInbox, onOpenBook, onOpenSavedBook,
+}: {
   itemId: string;
+  /** 整页时面包屑第二格：从哪一层点开的（「全部条目」或分类名），点了回那一层 */
+  listLabel?: string;
   /**
    * 嵌在「动态」视图的原文标签里（信息速递 · 批 2）：不出面包屑与上一篇 / 下一篇（标签就是位置），
    * 顶上一行只剩源名与收录 / 删除；删掉之后 onOpenInbox 由调用方关掉这个标签。
@@ -312,8 +316,8 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, embedded = false, f
           <Breadcrumb
             className="min-w-0 flex-1"
             items={[
-              { label: t('nav.feeds'), onClick: () => onOpenInbox() },
-              { label: feed?.title ?? t('reader.unknownSource'), onClick: () => onOpenInbox(item.feedId) },
+              { label: t('nav.feeds') },
+              { label: listLabel ?? t('views.stream'), onClick: () => onOpenInbox() },
               { label: item.title },
             ]}
           />

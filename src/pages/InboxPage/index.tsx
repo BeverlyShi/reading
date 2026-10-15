@@ -31,10 +31,9 @@ import { cn } from '@/lib/utils';
 import { getAdjacentItemIds } from '@/services/feed/adjacentItems';
 import {
   feedFilterOptions, feedFolderOf, feedsInScope, isDefaultFilters, isDefaultManageFilters, itemDays, manageRows,
-  readingRange, scopedFilters, streamItems, unfiledFolderName, type FeedFilters,
+  filterFolder, readingRange, scopedFilters, streamItems, unfiledFolderName, type FeedFilters,
 } from '@/services/feed/feedTable';
 import { useInboxStore } from '@/stores/inboxStore';
-import { openFeedItemTab } from '@/stores/feedTabRequestStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { dateStart } from '@/services/digest/digestFile';
 import { DigestWorkspace, type DigestFocus } from './DigestWorkspace';
@@ -150,12 +149,6 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
   // 分类只有条目：范围是分类（含未分类）时速递、管理源都退成条目（侧栏点分类本来就切到条目，这里兜底）
   const digestView = feedView === 'digest' && scope.kind === 'all';
   const stream = !digestView && (feedView === 'stream' || scope.kind === 'folder');
-  /** 条目视图点一行 = 回到「动态」开这篇的原文标签；速递只属于概览，在分类里先回概览 */
-  const openItemTab = (id: string) => {
-    if (scope.kind !== 'all') setScope({ kind: 'all' });
-    setFeedView('digest');
-    openFeedItemTab(id);
-  };
   /** 速递末尾「在条目里看这一天」：切到条目并带这一天的时间筛选 */
   const showItemsOfDay = (date: string) => {
     const day = dateStart(date);
@@ -175,6 +168,14 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
 
   const folderName = (id: string | null) =>
     (id === null ? unfiledFolderName() : folders.find(folder => folder.id === id)?.name ?? unfiledFolderName());
+  /**
+   * 列表这一层叫什么（面包屑第二格，正文页也用它）：分类范围、或全部条目的订阅源筛选正好是一个分类时叫分类名
+   * （侧栏点分类就是这么开的），否则按视图叫「每日速递 / 全部条目 / 管理源」。
+   */
+  const listFolder = scope.kind === 'folder' ? scope.folderId
+    : feedView === 'stream' ? filterFolder(storedFilters.feedIds, feeds, folders) : undefined;
+  const listLabel = listFolder !== undefined ? folderName(listFolder)
+    : t(digestView ? 'views.digest' : stream ? 'views.stream' : 'views.manage');
 
   // 范围指向的主题被删了就退回「全部」，免得标题和表格对着一个不存在的范围。
   // 列表还没加载出来（空数组）时不算「没了」，别在开机那一下把记着的选择清掉。
@@ -221,8 +222,6 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
 
   if (view === 'list') {
     const isAll = scope.kind === 'all';
-    /** 分类面包屑上的「全部条目」 */
-    const goAll = () => { setScope({ kind: 'all' }); setFeedView('stream'); };
 
     // 动态 = 标签栏 + 信息速递：整宽铺开（与主题工作区同一种版面），页头只留一行
     if (digestView) {
@@ -331,9 +330,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
             <div data-tauri-drag-region="deep" className="flex min-h-9 flex-wrap items-center gap-2">
               <Breadcrumb
                 className="flex-1"
-                items={isAll
-                  ? [{ label: t('nav.feeds') }, { label: t(stream ? 'views.stream' : 'views.manage') }]
-                  : [{ label: t('nav.feeds') }, { label: t('views.stream'), onClick: goAll }, { label: folderName(scope.folderId) }]}
+                items={[{ label: t('nav.feeds') }, { label: listLabel }]}
               />
               <Button
                 variant="ghost"
@@ -386,7 +383,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
                   listKey={listKey}
                   onToggleRow={toggleIn(itemOrder)}
                   onFocusFeed={feedId => setFilters({ feedIds: [feedId] })}
-                  onOpenItem={openItemTab}
+                  onOpenItem={onOpenItem}
                   onOpenBook={onOpenBook}
                   empty={streamEmpty}
                 />
@@ -445,6 +442,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
         <FeedItemReaderPane
           key={itemId}
           itemId={itemId!}
+          listLabel={listLabel}
           prevId={prevId}
           nextId={nextId}
           onOpenItem={onOpenItem}

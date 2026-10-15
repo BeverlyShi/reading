@@ -71,7 +71,7 @@ vi.mock('@/stores/inboxStore', () => {
     feeds: [{ id: 'feed-1', title: '某个源', enabled: true, folderId: 'folder-1', failCount: 0 }],
     folders: [{ id: 'folder-1', name: '某个文件夹', sortOrder: 0, createdAt: 0 }],
     items: [{ id: 'item-1', feedId: 'feed-1', status: 'seen' }],
-    scope: { kind: 'all' }, feedView: 'stream',
+    scope: { kind: 'all' }, feedView: 'stream', filters: { feedIds: [] as string[] },
     createFolder: vi.fn(), renameFolder: vi.fn(), deleteFolder: vi.fn(), markFolderSeen: vi.fn(),
   };
   return {
@@ -452,9 +452,9 @@ describe('订阅 tab', () => {
     fireEvent.click(screen.getByText('打开条目'));
     expect(screen.getByText(/条目正文 item-1/)).toBeInTheDocument();
     expect(screen.getByText('订阅页')).toBeInTheDocument();
-    // 读正文时侧栏亮的是这一条所属的主题，父项让位
-    expect(feedsAll()).not.toHaveAttribute('aria-current');
-    expect(item('某个文件夹')).toHaveAttribute('aria-current', 'page');
+    // 读正文时侧栏留在点开它的那一项（全部条目）上
+    expect(feedsAll()).toHaveAttribute('aria-current', 'page');
+    expect(item('某个文件夹')).not.toHaveAttribute('aria-current');
     fireEvent.click(screen.getByText('回订阅档'));
     expect(await screen.findByText('订阅列表')).toBeInTheDocument();
   });
@@ -473,7 +473,7 @@ describe('订阅 tab', () => {
 describe('侧栏订阅子树', () => {
   const inbox = () => useInboxStore.getState() as unknown as { setScope: ReturnType<typeof vi.fn>; focusFeed: ReturnType<typeof vi.fn> };
 
-  it('全部条目看全部、分类按它筛（只看条目），都回订阅列表；读正文时亮所属的分类', async () => {
+  it('全部条目看全部、分类 = 全部条目 + 订阅源筛到这个分类，都回订阅列表；读正文时留在全部条目上', async () => {
     render(<App />);
     inbox().setScope.mockClear();
     fireEvent.click(feedsAll());
@@ -482,11 +482,13 @@ describe('侧栏订阅子树', () => {
 
     fireEvent.click(screen.getByText('打开条目'));
     expect(screen.getByText(/条目正文 item-1/)).toBeInTheDocument();
-    expect(item('某个文件夹')).toHaveAttribute('aria-current', 'page');
+    expect(feedsAll()).toHaveAttribute('aria-current', 'page');
 
+    const store = useInboxStore.getState() as unknown as { setFeedView: ReturnType<typeof vi.fn> };
     fireEvent.click(item('某个文件夹'));
     expect(await screen.findByText('订阅列表')).toBeInTheDocument();
-    await waitFor(() => expect(inbox().setScope).toHaveBeenLastCalledWith({ kind: 'folder', folderId: 'folder-1' }));
+    await waitFor(() => expect(store.setFeedView).toHaveBeenLastCalledWith('stream', { feedIds: ['feed-1'] }));
+    expect(inbox().setScope).toHaveBeenLastCalledWith({ kind: 'all' });
   });
 
   it('每日速递 / 管理源 = 全部范围的对应视图', async () => {

@@ -15,7 +15,7 @@ import { useSourcePageMigration } from './hooks/useSourcePageMigration';
 import { useBookStore } from './stores/bookStore';
 import { useInboxStore, type FeedView } from './stores/inboxStore';
 import { useFeedTabRequestStore } from './stores/feedTabRequestStore';
-import type { FeedScope } from './services/feed/feedTable';
+import { feedsInScope, type FeedScope } from './services/feed/feedTable';
 import { useWikiStore } from './stores/wikiStore';
 import { useWikiIndexStore } from './stores/wikiIndexStore';
 import { buildBookTopicIndex } from './services/wiki/topicBookIndex';
@@ -304,10 +304,17 @@ function App() {
   const openFeedsFromSidebar = useCallback(async (scope: FeedScope, feedView?: FeedView) => {
     if (!await confirmLeave()) return;
     const inbox = useInboxStore.getState();
-    inbox.setScope(scope);
-    // 分类只有条目视图
-    const next = scope.kind === 'folder' ? 'stream' : feedView;
-    if (next && inbox.feedView !== next) inbox.setFeedView(next);
+    // 点分类 = 全部条目 + 订阅源筛选筛到这个分类的源（筛选里还能再勾别的）；空分类筛不出来，退回分类范围
+    const folderFeedIds = scope.kind === 'folder' ? feedsInScope(inbox.feeds, inbox.folders, scope).map(feed => feed.id) : [];
+    if (folderFeedIds.length > 0) {
+      inbox.setScope({ kind: 'all' });
+      inbox.setFeedView('stream', { feedIds: folderFeedIds });
+    } else {
+      inbox.setScope(scope);
+      // 分类只有条目视图
+      const next = scope.kind === 'folder' ? 'stream' : feedView;
+      if (next && inbox.feedView !== next) inbox.setFeedView(next);
+    }
     openInboxRoot();
   }, [confirmLeave, openInboxRoot]);
 
@@ -325,14 +332,10 @@ function App() {
     })();
   }, [feedTabRequest, view, nav, confirmLeave]);
 
-  // 侧栏订阅子树的高亮：停在哪一档、读正文时那一条属于哪个源
-  const feedItems = useInboxStore(s => s.items);
+  // 侧栏订阅子树的高亮：停在哪一档（读正文时留在点开它的那一项上，侧栏自己按范围与筛选算）
   const feedsView = view.page === 'feedManager' ? 'manager'
     : view.page === 'feedItem' ? 'item'
     : view.page === 'tab' && view.tab === 'feeds' ? 'list'
-    : null;
-  const readingFeedId = view.page === 'feedItem'
-    ? feedItems.find(item => item.id === view.itemId)?.feedId ?? null
     : null;
 
   // 阅读壳顶栏那枚返回钮、文档头的 ⤢、Esc 共用这一个动作。
@@ -385,7 +388,6 @@ function App() {
             onOpenMaterials={() => void jumpFromHome('home', { page: 'materials' })}
             onOpenTopic={rel => void jumpFromHome('questions', { page: 'wiki', rel })}
             feedsView={feedsView}
-            readingFeedId={readingFeedId}
             onOpenFeeds={() => void openFeedsFromSidebar({ kind: 'all' })}
             onOpenFeedView={feedView => void openFeedsFromSidebar({ kind: 'all' }, feedView)}
             onOpenFeedFolder={folderId => void openFeedsFromSidebar({ kind: 'folder', folderId })}

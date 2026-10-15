@@ -11,7 +11,7 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import {
   activeFeedIds, addDays, defaultFilters, defaultManageFilters, feedFilterBadges, feedFilterOptions, feedFolderOf,
-  feedHealth, feedsInScope, filterItems, focusFeedState, formatUpdatedAt, isDefaultFilters, isDefaultManageFilters, itemDays,
+  feedHealth, feedsInScope, filterFolder, filterItems, focusFeedState, formatUpdatedAt, isDefaultFilters, isDefaultManageFilters, itemDays,
   manageRows, matchPreset, presetRange, readingRange, resolveTime, scopedFilters, streamItems, timeRangeLabel, toggleRowSelection,
   type FeedFilters,
 } from '../../src/services/feed/feedTable';
@@ -358,11 +358,27 @@ describe('订阅源筛选', () => {
     expect(feedFilterOptions(feeds, folders, { kind: 'folder', folderId: null }).map(g => ids(g.feeds))).toEqual([['b', 'e']]);
   });
 
-  it('feedFilterBadges：1–2 个报源名，多于 2 个报「多个订阅源」', () => {
-    expect(feedFilterBadges([], feeds)).toEqual([]);
-    expect(feedFilterBadges(['a'], feeds)).toEqual(['甲']);
-    expect(feedFilterBadges(['c', 'a'], feeds)).toEqual(['丙', '甲']);
-    expect(feedFilterBadges(['a', 'b', 'c'], feeds)).toEqual(['多个订阅源']);
+  it('feedFilterBadges：整个分类选中报分类名，其余报源名；合起来多于 2 个报「多个订阅源」', () => {
+    const groups = feedFilterOptions(feeds, folders, { kind: 'all' });
+    expect(feedFilterBadges([], groups)).toEqual([]);
+    expect(feedFilterBadges(['a'], groups)).toEqual(['甲']);
+    expect(feedFilterBadges(['a', 'b'], groups)).toEqual(['甲', '乙']);
+    expect(feedFilterBadges(['d', 'a'], groups)).toEqual(['AI 前沿']);
+    expect(feedFilterBadges(['a', 'd', 'b'], groups)).toEqual(['AI 前沿', '乙']);
+    expect(feedFilterBadges(['a', 'b', 'e'], groups)).toEqual(['未分类', '甲']);
+    expect(feedFilterBadges(['a', 'b', 'c'], groups)).toEqual(['多个订阅源']);
+    expect(feedFilterBadges(['a', 'd', 'c', 'b', 'e'], groups)).toEqual(['多个订阅源']);
+  });
+
+  it('filterFolder：筛选正好是一个分类的全部源（不多不少、顺序不论）才给分类，未分类给 null', () => {
+    expect(filterFolder(['a', 'd'], feeds, folders)).toBe('ai');
+    expect(filterFolder(['d', 'a'], feeds, folders)).toBe('ai');
+    expect(filterFolder(['c'], feeds, folders)).toBe('dev');
+    expect(filterFolder(['e', 'b'], feeds, folders)).toBeNull();
+    expect(filterFolder(['a'], feeds, folders)).toBeUndefined();
+    expect(filterFolder(['a', 'd', 'c'], feeds, folders)).toBeUndefined();
+    expect(filterFolder([], feeds, folders)).toBeUndefined();
+    expect(filterFolder(['gone'], feeds, folders)).toBeUndefined();
   });
 
   it('focusFeedState：替换成只有它；范围装得下就不换范围、保留搜索', () => {
