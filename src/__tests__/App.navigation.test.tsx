@@ -67,11 +67,11 @@ vi.mock('@/stores/bookStore', () => {
 // 订阅的调度器与红点都在应用级起，导航测试只关心「切过去能落到那一屏」。
 vi.mock('@/stores/inboxStore', () => {
   const store = {
-    unseenTodayCount: 0, init: vi.fn(async () => {}), setScope: vi.fn(), focusFeed: vi.fn(),
+    unseenTodayCount: 0, init: vi.fn(async () => {}), setScope: vi.fn(), focusFeed: vi.fn(), setFeedView: vi.fn(),
     feeds: [{ id: 'feed-1', title: '某个源', enabled: true, folderId: 'folder-1', failCount: 0 }],
     folders: [{ id: 'folder-1', name: '某个文件夹', sortOrder: 0, createdAt: 0 }],
     items: [{ id: 'item-1', feedId: 'feed-1', status: 'seen' }],
-    scope: { kind: 'all' },
+    scope: { kind: 'all' }, feedView: 'stream', filters: { feedIds: [] as string[] },
     createFolder: vi.fn(), renameFolder: vi.fn(), deleteFolder: vi.fn(), markFolderSeen: vi.fn(),
   };
   return {
@@ -188,9 +188,10 @@ function item(name: string | RegExp) {
 }
 /** 分组名：展开态只开合，窄栏时直接进概览 */
 const topics = () => item('工作台');
-/** 「工作台 › 概览」/「订阅 › 概览」：两个同名，按子列表分开找 */
+/** 「工作台 › 概览」 */
 const topicsOverview = () => within(screen.getByTestId('topic-sub-list')).getByRole('button', { name: '概览' });
-const feedsOverview = () => within(screen.getByTestId('feed-sub-list')).getByRole('button', { name: '概览' });
+/** 「订阅 › 全部条目」（假 store 的 feedView 固定是 stream，点了就亮它） */
+const feedsAll = () => within(screen.getByTestId('feed-sub-list')).getByRole('button', { name: /^全部条目/ });
 const topicsHome = () => item('主题');
 const materials = () => item(/^资料/);
 const feeds = () => item(/^订阅/);
@@ -244,7 +245,8 @@ describe('左侧主导航', () => {
     expect(topicsOverview()).toHaveAttribute('aria-controls', 'app-page-panel');
     expect(topicsOverview()).toHaveAttribute('aria-current', 'page');
     expect(topics()).not.toHaveAttribute('aria-current');
-    expect([topics(), topicsOverview(), materials(), topicsHome(), pinned(), feeds(), feedsOverview(), item('设置')]).toHaveLength(8);
+    expect([topics(), topicsOverview(), materials(), topicsHome(), pinned(), feeds(), item('每日速递'), feedsAll(), item('管理源'), item('设置')]).toHaveLength(10);
+    expect(screen.queryByRole('button', { name: '发现更多源' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /资料库|书架|收件箱/ })).not.toBeInTheDocument();
   });
 
@@ -288,14 +290,14 @@ describe('左侧主导航', () => {
     fireEvent.click(screen.getByText('打开学习主题'));
     if (page === 'output') fireEvent.click(await screen.findByText('打开旧输出链接'));
     state.dirty = true;
-    fireEvent.click(feedsOverview());
+    fireEvent.click(feedsAll());
     await waitFor(() => expect(state.confirm).toHaveBeenCalledOnce());
     expect(screen.getByText(page === 'wiki' ? /学习主题详情/ : '输出编辑器')).toBeInTheDocument();
     expect(topicsOverview()).toHaveAttribute('aria-current', 'page');
     state.confirm.mockResolvedValue(true);
-    fireEvent.click(feedsOverview());
+    fireEvent.click(feedsAll());
     expect(await screen.findByText('订阅列表')).toBeInTheDocument();
-    expect(feedsOverview()).toHaveAttribute('aria-current', 'page');
+    expect(feedsAll()).toHaveAttribute('aria-current', 'page');
   });
 
   it('子项跳转同样要确认未保存修改', async () => {
@@ -344,7 +346,7 @@ describe('左侧主导航', () => {
 
   it('固定主题：跳到那一页并亮那一行，返回回到首页而不是来时那一页', async () => {
     render(<App />);
-    fireEvent.click(feedsOverview());
+    fireEvent.click(feedsAll());
     fireEvent.click(await screen.findByText('打开条目'));
     fireEvent.click(pinned());
     expect(await screen.findByText(`学习主题详情 ${TOPIC}`)).toBeInTheDocument();
@@ -444,25 +446,25 @@ describe('左侧主导航', () => {
 describe('订阅 tab', () => {
   it('条目压栈打开，订阅页还在，面包屑回订阅那一层', async () => {
     render(<App />);
-    fireEvent.click(feedsOverview());
+    fireEvent.click(feedsAll());
     expect(await screen.findByText('订阅列表')).toBeInTheDocument();
-    expect(feedsOverview()).toHaveAttribute('aria-current', 'page');
+    expect(feedsAll()).toHaveAttribute('aria-current', 'page');
     fireEvent.click(screen.getByText('打开条目'));
     expect(screen.getByText(/条目正文 item-1/)).toBeInTheDocument();
     expect(screen.getByText('订阅页')).toBeInTheDocument();
-    // 读正文时侧栏亮的是这一条所属的主题，父项让位
-    expect(feedsOverview()).not.toHaveAttribute('aria-current');
-    expect(item('某个文件夹')).toHaveAttribute('aria-current', 'page');
+    // 读正文时侧栏留在点开它的那一项（全部条目）上
+    expect(feedsAll()).toHaveAttribute('aria-current', 'page');
+    expect(item('某个文件夹')).not.toHaveAttribute('aria-current');
     fireEvent.click(screen.getByText('回订阅档'));
     expect(await screen.findByText('订阅列表')).toBeInTheDocument();
   });
 
   it('发现页停在订阅那一屏，面包屑回列表视图', async () => {
     render(<App />);
-    fireEvent.click(feedsOverview());
+    fireEvent.click(feedsAll());
     fireEvent.click(await screen.findByText('去发现'));
     expect(screen.getByText('发现页')).toBeInTheDocument();
-    expect(item('发现更多源')).toHaveAttribute('aria-current', 'page');
+    expect(item('管理源')).toHaveAttribute('aria-current', 'page');
     fireEvent.click(screen.getByText('回订阅列表'));
     expect(await screen.findByText('订阅列表')).toBeInTheDocument();
   });
@@ -471,25 +473,38 @@ describe('订阅 tab', () => {
 describe('侧栏订阅子树', () => {
   const inbox = () => useInboxStore.getState() as unknown as { setScope: ReturnType<typeof vi.fn>; focusFeed: ReturnType<typeof vi.fn> };
 
-  it('概览看全部、主题按它筛，都回订阅表格；读正文时亮所属的主题', async () => {
+  it('全部条目看全部、分类 = 全部条目 + 订阅源筛到这个分类，都回订阅列表；读正文时留在全部条目上', async () => {
     render(<App />);
     inbox().setScope.mockClear();
-    fireEvent.click(feedsOverview());
+    fireEvent.click(feedsAll());
     expect(await screen.findByText('订阅列表')).toBeInTheDocument();
     expect(inbox().setScope).toHaveBeenCalledWith({ kind: 'all' });
 
     fireEvent.click(screen.getByText('打开条目'));
     expect(screen.getByText(/条目正文 item-1/)).toBeInTheDocument();
-    expect(item('某个文件夹')).toHaveAttribute('aria-current', 'page');
+    expect(feedsAll()).toHaveAttribute('aria-current', 'page');
 
+    const store = useInboxStore.getState() as unknown as { setFeedView: ReturnType<typeof vi.fn> };
     fireEvent.click(item('某个文件夹'));
     expect(await screen.findByText('订阅列表')).toBeInTheDocument();
-    await waitFor(() => expect(inbox().setScope).toHaveBeenLastCalledWith({ kind: 'folder', folderId: 'folder-1' }));
+    await waitFor(() => expect(store.setFeedView).toHaveBeenLastCalledWith('stream', { feedIds: ['feed-1'] }));
+    expect(inbox().setScope).toHaveBeenLastCalledWith({ kind: 'all' });
+  });
+
+  it('每日速递 / 管理源 = 全部范围的对应视图', async () => {
+    render(<App />);
+    const store = useInboxStore.getState() as unknown as { setScope: ReturnType<typeof vi.fn>; setFeedView: ReturnType<typeof vi.fn> };
+    fireEvent.click(item('每日速递'));
+    expect(await screen.findByText('订阅列表')).toBeInTheDocument();
+    expect(store.setScope).toHaveBeenLastCalledWith({ kind: 'all' });
+    expect(store.setFeedView).toHaveBeenLastCalledWith('digest');
+    fireEvent.click(item('管理源'));
+    await waitFor(() => expect(store.setFeedView).toHaveBeenLastCalledWith('manage'));
   });
 
   it('正文面包屑：点来源名把订阅源筛选换成只看它，点「订阅」回全部，单纯返回不动范围', async () => {
     render(<App />);
-    fireEvent.click(feedsOverview());
+    fireEvent.click(feedsAll());
     await screen.findByText('订阅列表');
     inbox().setScope.mockClear();
 
@@ -509,21 +524,15 @@ describe('侧栏订阅子树', () => {
     expect(inbox().focusFeed).not.toHaveBeenCalled();
   });
 
-  it('「发现更多源」先回订阅列表再压发现页，返回回列表；从别处点也一样', async () => {
+  it('发现页从订阅页压栈打开（管理源工具条的「发现更多源」），侧栏亮「管理源」，返回回列表', async () => {
     render(<App />);
-    fireEvent.click(feedsOverview());
+    fireEvent.click(item('管理源'));
     await screen.findByText('订阅列表');
-    fireEvent.click(item('发现更多源'));
+    fireEvent.click(screen.getByText('去发现'));
     expect(await screen.findByText('发现页')).toBeInTheDocument();
-    expect(item('发现更多源')).toHaveAttribute('aria-current', 'page');
+    expect(item('管理源')).toHaveAttribute('aria-current', 'page');
     fireEvent.click(screen.getByText('回订阅档'));
     expect(await screen.findByText('订阅列表')).toBeInTheDocument();
-
-    fireEvent.click(topicsHome());
-    fireEvent.click(await screen.findByText('打开学习主题'));
-    await screen.findByText(/学习主题详情/);
-    fireEvent.click(item('发现更多源'));
-    expect(await screen.findByText('发现页')).toBeInTheDocument();
   });
 });
 

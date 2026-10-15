@@ -29,6 +29,8 @@
     "searchFeeds": "搜索订阅源",
     "reset": "重置",
     "clearFilter": "清除筛选",
+    "expandFolder": "展开「{{name}}」",
+    "collapseFolder": "收起「{{name}}」",
     "addFeed": "添加订阅源"
   },
   "errors": {
@@ -160,8 +162,7 @@
   "nav": {
     "feeds": "订阅",
     "discover": "发现",
-    "updates": "动态",
-    "overview": "概览"
+    "updates": "动态"
   },
   "reader": {
     "publishedAt": "{{year}} 年 {{month}} 月 {{day}} 日 {{time}}",
@@ -246,10 +247,9 @@
     "followFailed": "订阅失败"
   },
   "views": {
-    "label": "订阅视图",
-    "digest": "动态",
-    "stream": "条目",
-    "manage": "管理订阅"
+    "digest": "每日速递",
+    "stream": "全部条目",
+    "manage": "管理源"
   },
   "page": {
     "backToTop": "返回顶部",

@@ -34,19 +34,25 @@ const feed = (id: string, url: string): Feed => ({
   lastModified: null, lastFetchedAt: null, lastError: null, failCount: 0, folderId: null, createdAt: 0,
 });
 const FEEDS = new Map([['u2', feed('a', 'u2')], ['u4', feed('b', 'u4')]]);
+/** 状态放到「全部」的筛选：多数用例看的是别的维度，不想被默认的「未订阅」挡掉已订阅的行 */
+const ALL: DiscoverFilters = { ...defaultDiscoverFilters(), status: 'all' };
 const rows = (patch: Partial<DiscoverFilters> = {}) =>
-  buildDiscoverRows(CATEGORIES, FEEDS, { ...defaultDiscoverFilters(), ...patch }).map(row => row.entry.url);
+  buildDiscoverRows(CATEGORIES, FEEDS, { ...ALL, ...patch }).map(row => row.entry.url);
 
 describe('buildDiscoverRows', () => {
-  it('默认：全部源按目录顺序（分类顺序 → 分类内顺序），带分类与已订阅的源', () => {
-    const all = buildDiscoverRows(CATEGORIES, FEEDS, defaultDiscoverFilters());
+  it('默认只看未订阅的，按目录顺序', () => {
+    expect(buildDiscoverRows(CATEGORIES, FEEDS, defaultDiscoverFilters()).map(row => row.entry.url)).toEqual(['u1', 'u3', 'u5']);
+  });
+
+  it('状态全部：全部源按目录顺序（分类顺序 → 分类内顺序），带分类与已订阅的源', () => {
+    const all = buildDiscoverRows(CATEGORIES, FEEDS, ALL);
     expect(all.map(row => row.entry.url)).toEqual(['u1', 'u2', 'u3', 'u4', 'u5']);
     expect(all[2]).toMatchObject({ categoryId: 'design', categoryTitle: '设计', feed: undefined });
     expect(all[1].feed?.id).toBe('a');
   });
 
   it('分类说明随行带出，没有说明为 undefined', () => {
-    const all = buildDiscoverRows(CATEGORIES, FEEDS, defaultDiscoverFilters());
+    const all = buildDiscoverRows(CATEGORIES, FEEDS, ALL);
     expect(all[0].categoryDesc).toBe('前沿模型与研究');
     expect(all[2].categoryDesc).toBeUndefined();
   });
@@ -92,12 +98,13 @@ describe('buildDiscoverRows', () => {
 });
 
 describe('isDefaultDiscoverFilters', () => {
-  it('搜索空白、无分类、状态全部、语言全部、不隐藏才算默认', () => {
+  it('搜索空白、无分类、状态未订阅、语言全部、不隐藏才算默认（状态放到全部也算改过）', () => {
     expect(isDefaultDiscoverFilters(defaultDiscoverFilters())).toBe(true);
     expect(isDefaultDiscoverFilters({ ...defaultDiscoverFilters(), q: '  ' })).toBe(true);
     expect(isDefaultDiscoverFilters({ ...defaultDiscoverFilters(), q: 'x' })).toBe(false);
     expect(isDefaultDiscoverFilters({ ...defaultDiscoverFilters(), categoryIds: ['ai'] })).toBe(false);
     expect(isDefaultDiscoverFilters({ ...defaultDiscoverFilters(), status: 'subscribed' })).toBe(false);
+    expect(isDefaultDiscoverFilters({ ...defaultDiscoverFilters(), status: 'all' })).toBe(false);
     expect(isDefaultDiscoverFilters({ ...defaultDiscoverFilters(), lang: 'zh' })).toBe(false);
     expect(isDefaultDiscoverFilters({ ...defaultDiscoverFilters(), hide: ['wechat'] })).toBe(false);
   });

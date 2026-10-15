@@ -31,13 +31,14 @@ export interface DiscoverRow {
   feed?: Feed;
 }
 
+/** 默认只看还没订阅的：从管理源点「发现更多源」进来是来找新源的，已订阅的在管理源表格里 */
 export function defaultDiscoverFilters(): DiscoverFilters {
-  return { q: '', categoryIds: [], status: 'all', lang: 'all', hide: [] };
+  return { q: '', categoryIds: [], status: 'unsubscribed', lang: 'all', hide: [] };
 }
 
-/** 「重置 ×」只在与默认筛选不同时出现；搜索只有空白也算默认。 */
+/** 「重置 ×」只在与默认筛选不同时出现（状态默认是「未订阅」，取消掉看全部也算改过）；搜索只有空白也算默认。 */
 export function isDefaultDiscoverFilters(filters: DiscoverFilters): boolean {
-  return !filters.q.trim() && !filters.categoryIds.length && filters.status === 'all'
+  return !filters.q.trim() && !filters.categoryIds.length && filters.status === 'unsubscribed'
     && filters.lang === 'all' && !filters.hide.length;
 }
 

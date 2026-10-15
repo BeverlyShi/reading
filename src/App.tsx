@@ -13,9 +13,9 @@ import { useUpdateCheck } from './hooks/useUpdateCheck';
 import { useTodoAutoComplete } from './hooks/useTodoAutoComplete';
 import { useSourcePageMigration } from './hooks/useSourcePageMigration';
 import { useBookStore } from './stores/bookStore';
-import { useInboxStore } from './stores/inboxStore';
-import { useFeedTabRequestStore } from './stores/feedTabRequestStore';
-import type { FeedScope } from './services/feed/feedTable';
+import { useInboxStore, type FeedView } from './stores/inboxStore';
+import { showFeedList, useFeedTabRequestStore } from './stores/feedTabRequestStore';
+import { feedsInScope, type FeedScope } from './services/feed/feedTable';
 import { useWikiStore } from './stores/wikiStore';
 import { useWikiIndexStore } from './stores/wikiIndexStore';
 import { buildBookTopicIndex } from './services/wiki/topicBookIndex';
@@ -298,15 +298,25 @@ function App() {
     nav.push(target);
   }, [nav, view, confirmLeave]);
 
-  // 侧栏「订阅」子树：父项 = 全部订阅源、主题（含「未分类」）= 该主题的订阅源，都是回到订阅表格那一层（reset）；
-  // 「发现更多源」= 先回订阅表格再压发现页，返回回表格（同「资料」的先回首页再压栈）。
+  // 侧栏「订阅」子树：「每日速递 / 全部条目 / 管理源」= 全部范围的三个视图，分类（含「未分类」）= 该分类的条目，
+  // 都是回到订阅列表那一层（reset）。「发现更多源」在管理源页工具条里：先回列表再压发现页，返回回列表。
   // 离开详情页前照一级项的规矩守门（未保存的 wiki、阅读器里的知识页标签）。
-  const openFeedsFromSidebar = useCallback(async (scope: FeedScope) => {
+  const openFeedsFromSidebar = useCallback(async (scope: FeedScope, feedView?: FeedView) => {
     if (!await confirmLeave()) return;
     const inbox = useInboxStore.getState();
-    inbox.setScope(scope);
-    // 速递只属于概览：点某个分类（含未分类）直接看它的条目
-    if (scope.kind === 'folder' && inbox.feedView === 'digest') inbox.setFeedView('stream');
+    // 点分类 = 全部条目 + 订阅源筛选筛到这个分类的源（筛选里还能再勾别的）；空分类筛不出来，退回分类范围
+    const folderFeedIds = scope.kind === 'folder' ? feedsInScope(inbox.feeds, inbox.folders, scope).map(feed => feed.id) : [];
+    if (folderFeedIds.length > 0) {
+      inbox.setScope({ kind: 'all' });
+      inbox.setFeedView('stream', { feedIds: folderFeedIds });
+    } else {
+      inbox.setScope(scope);
+      // 分类只有条目视图
+      const next = scope.kind === 'folder' ? 'stream' : feedView;
+      if (next && inbox.feedView !== next) inbox.setFeedView(next);
+    }
+    // 条目工作区开着原文标签时也切回列表（标签留着）
+    showFeedList();
     openInboxRoot();
   }, [confirmLeave, openInboxRoot]);
 
@@ -324,21 +334,10 @@ function App() {
     })();
   }, [feedTabRequest, view, nav, confirmLeave]);
 
-  const openFeedDiscover = useCallback(async () => {
-    if (view.page === 'feedManager') return;
-    if (!await confirmLeave()) return;
-    nav.reset({ page: 'tab', tab: 'feeds' });
-    nav.push({ page: 'feedManager' });
-  }, [nav, view.page, confirmLeave]);
-
-  // 侧栏订阅子树的高亮：停在哪一档、读正文时那一条属于哪个源
-  const feedItems = useInboxStore(s => s.items);
+  // 侧栏订阅子树的高亮：停在哪一档（读正文时留在点开它的那一项上，侧栏自己按范围与筛选算）
   const feedsView = view.page === 'feedManager' ? 'manager'
     : view.page === 'feedItem' ? 'item'
     : view.page === 'tab' && view.tab === 'feeds' ? 'list'
-    : null;
-  const readingFeedId = view.page === 'feedItem'
-    ? feedItems.find(item => item.id === view.itemId)?.feedId ?? null
     : null;
 
   // 阅读壳顶栏那枚返回钮、文档头的 ⤢、Esc 共用这一个动作。
@@ -391,10 +390,9 @@ function App() {
             onOpenMaterials={() => void jumpFromHome('home', { page: 'materials' })}
             onOpenTopic={rel => void jumpFromHome('questions', { page: 'wiki', rel })}
             feedsView={feedsView}
-            readingFeedId={readingFeedId}
             onOpenFeeds={() => void openFeedsFromSidebar({ kind: 'all' })}
+            onOpenFeedView={feedView => void openFeedsFromSidebar({ kind: 'all' }, feedView)}
             onOpenFeedFolder={folderId => void openFeedsFromSidebar({ kind: 'folder', folderId })}
-            onOpenFeedDiscover={() => void openFeedDiscover()}
             onOpenSettings={() => setApiSettingsOpen(true)}
           />
           <SidebarInset className="min-w-0 min-h-0 overflow-hidden">
