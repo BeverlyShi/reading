@@ -5,17 +5,18 @@ import { parseNativeTopic, serializeNativeTopic } from '../nativeTopic';
 import { validateTopicDoc } from '../topicDocument';
 import { isModuleState, MODULE_STATE_LIMIT } from '../interactiveModule';
 import { filterSlashItems } from '@/components/wiki/slashMenu';
+import { serializeModuleFence } from '@reading/core/wikiModuleFence';
 
 const attrs = { version: 1, title: '交互计数器', html: '<button>按钮</button><script>window.privateCode = 1;</script>', state: { count: 3 }, layout: 'right', width: 45 };
 
 describe('主题交互模块契约', () => {
-  it('JSON 保存重开保留源码、状态和布局；索引投影不包含脚本或状态', () => {
+  it('JSON 保存重开保留源码、状态和布局；Markdown 写成 reading-module 围栏', () => {
     const doc = { type: 'doc', content: [{ type: 'interactiveModule', attrs }] };
     validateTopicDoc(doc);
     const text = serializeNativeTopic({ format: 'reading-topic', version: 1, head: '', doc });
     const saved = parseNativeTopic(text)!;
     expect(saved.doc).toEqual(doc);
-    expect(docToMarkdown(doc)).toBe('交互模块：交互计数器');
+    expect(docToMarkdown(doc)).toBe(serializeModuleFence(attrs));
     const editor = new Editor({ extensions: wikiMarkdownExtensions, content: saved.doc });
     expect(editor.getJSON().content?.[0].attrs).toEqual({ ...attrs, format: 'html', code: '', texts: {} });
     editor.destroy();
@@ -52,9 +53,8 @@ describe('主题交互模块契约', () => {
     }
   });
 
-  it('只有原生主题的斜杠菜单提供交互模块', () => {
-    expect(filterSlashItems('交互', 'wiki', true).map(item => item.id)).toEqual(['interactiveModule']);
-    expect(filterSlashItems('交互', 'wiki')).toEqual([]);
-    expect(filterSlashItems('交互', 'output')).toEqual([]);
+  it('Markdown 页面的斜杠菜单同样提供交互模块', () => {
+    expect(filterSlashItems('交互', 'wiki').map(item => item.id)).toEqual(['interactiveModule']);
+    expect(filterSlashItems('交互', 'output').map(item => item.id)).toEqual(['interactiveModule']);
   });
 });

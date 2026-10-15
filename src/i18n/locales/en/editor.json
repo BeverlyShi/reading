@@ -67,6 +67,8 @@
     "unknownFeed": "Unknown feed"
   },
   "module": {
+    "placeholder": "Custom module",
+    "placeholderWithTitle": "Custom module: {{title}}",
     "startTimeout": "The module didn't start. Check the code or reload.",
     "loadFailed": "Couldn't load the module",
     "loading": "Loading module…",
@@ -78,13 +80,12 @@
     "editText": "Edit text",
     "editCode": "Edit code",
     "delete": "Delete module",
-    "layout": "Module layout",
+    "toolbar": "Module toolbar",
     "layoutBlock": "Full line",
     "layoutLeft": "Float left",
     "layoutRight": "Float right",
-    "width": "Width",
     "widthLabel": "Module width",
-    "textEditingHint": "Click text inside the dashed outlines to edit it. Changes save automatically, and the module becomes interactive again when you're done.",
+    "textEditingHint": "Click text inside the dashed outlines to edit it. Changes save automatically. Press Enter or Esc when you're done, Shift+Enter for a new line.",
     "codeFormat": "Code format",
     "pasteHint": "Paste code, then click Show",
     "code": "Module code",
@@ -168,7 +169,6 @@
     "columnDeleted": "Column deleted"
   },
   "editor": {
-    "modulePasteBlocked": "Interactive modules only work in topics. Paste into a topic's body instead.",
     "citationWriteBackFailed": "Couldn't save the citation back to the source page",
     "pastedWithBookCitation": "Pasted with a source citation",
     "pastedWithCitation": "Pasted with a citation",

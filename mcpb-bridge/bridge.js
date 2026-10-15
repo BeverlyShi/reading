@@ -22,11 +22,11 @@ export const PORT_CANDIDATES = [17872, 17873, 17874, 17875, 17876];
 const PING_TIMEOUT_MS = 1500;
 /**
  * 调用超时按工具分档，每档都比 Rust 侧（src-tauri/src/mcp_endpoint.rs 的 call_timeout：
- * 120 / 300 秒）多留 20 秒——超时要以 app 的 ok:false 形式回来，而不是薄桥先掐断：
- * 前者能告诉用户「哪件工具超时了」，后者只剩一个断掉的连接。
+ * 120 / 225 秒）多留 5 秒——超时要以 app 的 ok:false 形式回来，而不是薄桥先掐断：
+ * 前者能告诉用户「哪件工具超时了」，后者只剩一个断掉的连接。两档都得在 Claude 上限 240s 之内。
  */
-const CALL_TIMEOUT_MS = 130_000;
-const IMPORT_TIMEOUT_MS = 320_000;
+const CALL_TIMEOUT_MS = 125_000;
+const IMPORT_TIMEOUT_MS = 230_000;
 
 /**
  * 某件工具该等多久。名字对不上的工具走默认档，交由 app 去报「未知工具」。
@@ -44,6 +44,7 @@ export const MESSAGES = {
   zh: {
     notRunning: `连不上 Reading（已试 ${PORT_RANGE}）——请确认 Reading app 正在运行；app 刚启动时通道也要几秒才起来。`,
     timeout: (tool, seconds) => `工具「${tool}」等待 Reading 应答超时（超过 ${seconds} 秒）。`,
+    importBackground: '导入仍在后台进行，稍后在主题页查看结果。',
     badToken: 'token 不对。请在 Reading 的「设置 → API 设置」里重新复制插件 token，粘进本扩展的配置里。',
     badReply: status => `Reading 返回了无法解析的应答（HTTP ${status}）。`,
     httpError: status => `Reading 返回 HTTP ${status}`,
@@ -52,6 +53,7 @@ export const MESSAGES = {
   en: {
     notRunning: `Can't reach Reading (tried ${PORT_RANGE}) — make sure the Reading app is running; right after the app starts, the channel takes a few seconds to come up.`,
     timeout: (tool, seconds) => `Tool "${tool}" timed out waiting for Reading to reply (over ${seconds} seconds).`,
+    importBackground: 'Import is still running in the background; check the topic page later.',
     badToken: 'Wrong token. Copy the token again from Reading\'s "Settings → API settings" and paste it into this extension\'s configuration.',
     badReply: status => `Reading returned a reply that couldn't be parsed (HTTP ${status}).`,
     httpError: status => `Reading returned HTTP ${status}`,
@@ -134,8 +136,11 @@ export function createBridge({ token, port, fetchImpl = globalThis.fetch, log = 
       });
     } catch (e) {
       // 超时不重探端口：重试等于再等一整轮，而 app 那边多半还在算
+      // manage_topics 超时时导入仍在 app 里跑（薄桥不等了不会让它停），要说清，免得模型重导一遍
       if (e?.name === 'TimeoutError' || e?.name === 'AbortError') {
-        throw new BridgeError(msg().timeout(tool, timeout / 1000));
+        throw new BridgeError(
+          tool === 'manage_topics' ? msg().importBackground : msg().timeout(tool, timeout / 1000),
+        );
       }
       throw e;
     }

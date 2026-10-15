@@ -10,6 +10,7 @@
 
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Blocks } from 'lucide-react';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -32,9 +33,33 @@ import { WikiInlineImage } from './WikiInlineImage';
 import { BookCitationMark } from './BookCitationMark';
 import { openFeedItemTab } from '@/stores/feedTabRequestStore';
 import type { WikiPageType } from '@/services/wiki/wikiIndex';
+import { MODULE_FENCE_LANG } from '@reading/core/wikiModuleFence';
 // 顶层 katex 是 0.18（内部类名全带 katex- 前缀），rehype-katex 7 自带的是 0.16，两者 markup
 // 与样式对不上。别名固定指向 rehype-katex 实际解析到的那一份 CSS，见 vite/vitest config。
 import 'katex-rehype.css';
+
+/** 代码块信息串（react-markdown 放在 code 元素的 data.meta 上）→ 模块标题；取不到给空串 */
+function moduleTitleOf(meta: unknown): string {
+  if (typeof meta !== 'string') return '';
+  try {
+    const parsed: unknown = JSON.parse(meta);
+    const title = parsed && typeof parsed === 'object' ? (parsed as { title?: unknown }).title : undefined;
+    return typeof title === 'string' ? title.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+/** 只读视图里的自定义模块：不跑代码、不露源码，只画一张小卡说明这里有个模块 */
+function ModuleCard({ title }: { title: string }) {
+  const { t } = useTranslation('editor');
+  return (
+    <div className="not-prose my-3 flex items-center gap-2 rounded-lg border border-border/70 bg-foreground/[0.04] px-3 py-2.5 text-xs text-muted-foreground">
+      <Blocks className="size-3 shrink-0" />
+      <span className="truncate">{title ? t('module.placeholderWithTitle', { title }) : t('module.placeholder')}</span>
+    </div>
+  );
+}
 
 export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBook }: {
   /** 已剥掉 frontmatter 的正文 */
@@ -155,11 +180,18 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
           code: ({ children }) => (
             <code className="bg-muted rounded px-1 py-0.5 text-[11px] font-mono">{children}</code>
           ),
-          pre: ({ children }) => (
-            <pre className="not-prose my-3 overflow-x-auto rounded-lg border border-border/70 bg-foreground/[0.04] px-3 py-2.5 text-xs leading-relaxed text-foreground/85 font-mono [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-inherit">
-              {children}
-            </pre>
-          ),
+          pre: ({ node, children }) => {
+            const code = node?.children[0];
+            const lang = code?.type === 'element' ? code.properties.className : undefined;
+            if (Array.isArray(lang) && lang.includes(`language-${MODULE_FENCE_LANG}`)) {
+              return <ModuleCard title={moduleTitleOf((code as { data?: { meta?: unknown } }).data?.meta)} />;
+            }
+            return (
+              <pre className="not-prose my-3 overflow-x-auto rounded-lg border border-border/70 bg-foreground/[0.04] px-3 py-2.5 text-xs leading-relaxed text-foreground/85 font-mono [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-inherit">
+                {children}
+              </pre>
+            );
+          },
           table: ({ children }) => (
             <div className="not-prose my-3 overflow-hidden rounded-lg border border-border/70">
               <div className="overflow-x-auto">

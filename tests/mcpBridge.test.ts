@@ -31,6 +31,7 @@ import {
   type McpToolDeps,
   type McpToolReply,
 } from '../src/services/mcpBridgeService';
+import { listTools } from '../packages/mcp/src/listTools';
 import type { Book } from '../src/types/book';
 import type { NormalizedSearchResult } from '../src/services/search/types';
 import type { ChatImportOutcome } from '../src/services/chatImportService';
@@ -698,5 +699,24 @@ describe('handleMcpToolCall · 回执', () => {
     await handleMcpToolCall({ id: 1 }, d);
     await handleMcpToolCall(null, d);
     expect(reported).toHaveLength(0);
+  });
+});
+
+describe('handleMcpToolCall · tools/list（云端中转）', () => {
+  it('按界面语言回工具清单，与 packages/mcp 的 listTools 一致', async () => {
+    for (const lang of ['zh', 'en'] as const) {
+      reported = [];
+      const d = deps({ uiLanguage: vi.fn().mockResolvedValue(lang) });
+      await handleMcpToolCall({ id: 9, method: 'tools/list', tool: '', args: {} }, d);
+      expect(reported[0]).toMatchObject({ id: 9, ok: true });
+      expect(reported[0].result).toEqual(await listTools(d));
+      expect((reported[0].result as { tools: { name: string }[] }).tools.map(tool => tool.name)).toEqual(ALL_TOOLS);
+    }
+  });
+
+  it('不带 method 的老形状照旧按 tools/call 走', async () => {
+    await handleMcpToolCall({ id: 10, tool: 'check_feeds', args: {} }, deps());
+    expect(reported[0]).toMatchObject({ id: 10, ok: true });
+    expect(reported[0].result).toMatchObject({ total_feeds: 1 });
   });
 });

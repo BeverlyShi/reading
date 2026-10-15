@@ -78,17 +78,6 @@ function preloadBookStore(): void {
 /** 定位到某一段时的高亮：只加在 DOM 上，1.5 秒后自己撤掉，不进文档 */
 const LOCATE_HIGHLIGHT = ['bg-warning/20', 'rounded', 'transition-colors'];
 
-/** Markdown 页面无法保留模块状态，跨页面粘贴/拖入时明确阻止有损保存。 */
-function rejectModuleInMarkdown(slice: Slice, nativeDocument: boolean): boolean {
-  if (nativeDocument) return false;
-  let containsModule = false;
-  slice.content.descendants(node => {
-    if (node.type.name === 'interactiveModule') containsModule = true;
-  });
-  if (containsModule) toast.error(i18n.t('editor:editor.modulePasteBlocked'));
-  return containsModule;
-}
-
 /** 能打块 id 的块：顶层或列表中的段落与标题 */
 function isBlockIdType(name: string): boolean {
   return name === 'paragraph' || name === 'heading';
@@ -367,8 +356,6 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
   // 同样现取：kind 变了不该把编辑器连同文档一起重建
   const kindRef = useRef(kind);
   kindRef.current = kind;
-  const nativeDocumentRef = useRef(!!document);
-  nativeDocumentRef.current = !!document;
   const relRef = useRef(rel);
   relRef.current = rel;
   // 只读页复制时要把新打的块 id 写回源文件，得知道 wiki 根目录在哪
@@ -386,7 +373,6 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
 
   const [slashMenu] = useState(() => createSlashMenu({
     getKind: () => kindRef.current,
-    isNativeDocument: () => nativeDocumentRef.current,
     onActiveChange: notifySuggesting,
     onCite: () => setPicking(true),
   }));
@@ -411,11 +397,7 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
       handleDOMEvents: {
         copy: (view, event) => handleRefCopy(view, event, relRef.current, rootRef.current, citableRef.current),
       },
-      handlePaste: (view, event, slice) => {
-        if (rejectModuleInMarkdown(slice, nativeDocumentRef.current)) return true;
-        return handleRefPaste(view, event, slice, relRef.current);
-      },
-      handleDrop: (_view, _event, slice) => rejectModuleInMarkdown(slice, nativeDocumentRef.current),
+      handlePaste: (view, event, slice) => handleRefPaste(view, event, slice, relRef.current),
     },
     onUpdate: ({ editor: instance }) => {
       if (readOnly) return;

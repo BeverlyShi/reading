@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  buildWikiIndex, isLegacySourceRel, linkSignature, pageLinkSignature, pageTypeOf, updateWikiIndexPage, withLegacySourcePages,
+  buildWikiIndex, isLegacySourceRel, labelModules, linkSignature, pageLinkSignature, pageTypeOf, updateWikiIndexPage, withLegacySourcePages,
   type WikiIndex, type WikiIndexPorts,
 } from '../wikiIndex';
 import { serializeNativeTopic } from '../nativeTopic';
@@ -442,6 +442,14 @@ describe('buildWikiIndex · 一行摘要', () => {
       'concepts/概念.md': page('', ['&nbsp;', '', '&nbsp; ^ab12cd', '', '\u00a0', '', '空段落后面的正文。'].join('\n')),
     }));
     expect(summaryOf(index)).toBe('空段落后面的正文。');
+  });
+
+  it('模块代码块换成「自定义模块：标题」，源码不进摘要', async () => {
+    const module = '```reading-module {"version":1,"title":"时间线","format":"react","layout":"block","width":100}\nexport default function T() {}\n```';
+    const index = await buildWikiIndex(memoryPorts({ 'concepts/概念.md': page('', `${module}\n\n后面的正文。`) }));
+    expect(summaryOf(index)).toBe('自定义模块：时间线');
+    const untitled = '```reading-module {"version":1,"format":"html"}\n<p>x</p>\n```';
+    expect(labelModules(`- 项\n${untitled.split('\n').map(line => `  ${line}`).join('\n')}`)).toBe('- 项\n  自定义模块');
   });
 
   it('没有正文就是空串，改一页后摘要跟着变', async () => {

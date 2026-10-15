@@ -30,11 +30,32 @@
     "upToDate": "已是最新版本",
     "checkFailed": "检查失败，稍后再试"
   },
+  "connectClaude": {
+    "heading": "连接 Claude",
+    "status": {
+      "connected": "已连接",
+      "connecting": "连接中",
+      "disconnected": "未连接"
+    },
+    "codeLabel": "配对码",
+    "codeLoading": "正在获取配对码……",
+    "codeFailed": "配对码获取失败：{{error}}",
+    "validFor": "10 分钟内有效",
+    "expired": "已过期",
+    "regenerate": "重新生成",
+    "retry": "重试",
+    "codeCopied": "配对码已复制",
+    "urlCopied": "地址已复制",
+    "copyFailed": "复制失败，请手动选取",
+    "step1": "1. 打开 Claude 的 设置 → 连接器，添加自定义连接器",
+    "step2": "2. 地址填",
+    "step3": "3. 在弹出的页面输入上面的配对码"
+  },
   "extension": {
     "heading": "浏览器插件 · 连接信息",
     "tokenCopied": "Token 已复制",
     "copyFailed": "复制失败，请手动选取",
-    "help": "这个 token 供浏览器插件与 Claude 桌面版的 MCP 扩展连接本应用使用：插件见 extension/README.md，MCP 扩展见 docs/mcp桥安装指南.md，把上面的 token 填进对应的配置即可。",
+    "help": "这个 token 给浏览器插件用（见 extension/README.md），和上面的「连接 Claude」不是一回事——连 Claude 用配对码，不用它。旧的 Claude 桌面版 .mcpb 扩展（过渡中）也填这个 token。",
     "unavailable": "连接信息不可用：{{error}}",
     "loading": "读取中……"
   }

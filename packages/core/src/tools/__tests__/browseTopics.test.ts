@@ -619,3 +619,71 @@ describe('browse_topics · page 重名（三件工具共用的规则）', () => 
     await expect(browseTopics({ page: 'Anthropic', kind: '原文' }, twinDeps())).rejects.toThrow(/book/);
   });
 });
+
+describe('browse_topics · 自定义模块折成占位', () => {
+  const module = (title: string, code: string) =>
+    `\`\`\`reading-module {"version":1,"title":"${title}","format":"react","layout":"block","width":100}\n${code}\n\`\`\``;
+  const big = `export default function Timeline() {\n  const [step, setStep] = useState(0);\n${'  // padding\n'.repeat(2000)}}`;
+  const listed = module('列表里的', 'export default () => <i>useState</i>;').split('\n').map(line => `  ${line}`).join('\n');
+  const body = `---\n---\n\nAnthropic 是一家 AI 公司。\n\n${module('时间线', big)}\n\n- 一项\n${listed}\n- 二项\n\n结尾一段。`;
+  const withModules = () => appDeps({
+    readWikiPage: async (rel: string) => (rel === 'entities/Anthropic.md' ? body : bodies[rel] ?? '---\n---\n\n空页。'),
+  });
+
+  it('读页面：模块换成一行占位，列表里的保留缩进，分页按折叠后的文本算', async () => {
+    const result = await browseTopics({ page: 'Anthropic' }, withModules()) as { text: string; total_chars: number };
+    expect(result.text).toBe(
+      'Anthropic 是一家 AI 公司。\n\n[reading-module m1: 时间线 (react, code omitted)]\n\n'
+      + '- 一项\n  [reading-module m2: 列表里的 (react, code omitted)]\n- 二项\n\n结尾一段。',
+    );
+    expect(result.total_chars).toBe(result.text.length);
+
+    const page2 = await browseTopics({ page: 'Anthropic', offset: 22, max_chars: 20 }, withModules()) as { text: string };
+    expect(page2.text).toBe(result.text.slice(22, 42));
+  });
+
+  it('搜索不命中模块源码，片段里也不吐代码', async () => {
+    const miss = await browseTopics({ query: 'useState', kind: '实体' }, withModules()) as Search;
+    expect(miss.count).toBe(0);
+    const hit = await browseTopics({ query: '结尾一段' }, withModules()) as Search;
+    const snippets = hitsOf(hit, '实体')[0].snippets.map(item => item.text).join('\n');
+    expect(snippets).not.toContain('padding');
+  });
+});
+
+describe('browse_topics · module 参数', () => {
+  const head = '{"version":1,"title":"计数器","format":"react","layout":"right","width":40,"state":{"count":2},"texts":{"t":"改过"}}';
+  const code = `export default function C() {\n${'  // line\n'.repeat(50)}  return <b>x</b>\n}`;
+  const body = `---\n---\n\n开头。\n\n\`\`\`reading-module ${head}\n${code}\n\`\`\`\n\n结尾。`;
+  const withModule = (patch: Record<string, unknown> = {}) => appDeps({
+    readWikiPage: async (rel: string) => (rel === 'entities/Anthropic.md' ? body : '---\n---\n\n空页。'),
+    ...patch,
+  });
+
+  it('module="guide" 返回写作规范，随界面语言；别的档位参数注明忽略', async () => {
+    const zh = await browseTopics({ module: 'guide', page: 'Anthropic' }, withModule()) as { guide: string; ignored?: string };
+    expect(zh.guide).toContain('自定义模块写作规范');
+    expect(zh.guide).toContain('@/components/ui/editable-text');
+    expect(zh.ignored).toContain('page');
+    const en = await browseTopics({ module: 'guide' }, withModule({ uiLanguage: async () => 'en' })) as { guide: string };
+    expect(en.guide).toContain('Writing custom modules');
+  });
+
+  it('page + module 读出完整源码与属性，源码沿用分页', async () => {
+    const result = await browseTopics({ page: 'Anthropic', module: 'm1' }, withModule()) as Record<string, unknown>;
+    expect(result).toMatchObject({
+      module: 'm1', title: '计数器', format: 'react', layout: 'right', width: 40,
+      state: { count: 2 }, texts: { t: '改过' }, code, has_more: false,
+    });
+    expect(result.note).toContain('edit_module');
+    const part = await browseTopics({ page: 'Anthropic', module: '1', offset: 10, max_chars: 20 }, withModule()) as Record<string, unknown>;
+    expect(part.code).toBe(code.slice(10, 30));
+    expect(part.next_offset).toBe(30);
+  });
+
+  it('id 不存在列出本页模块；module 不配 page 报错', async () => {
+    await expect(browseTopics({ page: 'Anthropic', module: 'm3' }, withModule()))
+      .rejects.toThrow(/没有模块「m3」[\s\S]*m1「计数器」/);
+    await expect(browseTopics({ module: 'm1' }, withModule())).rejects.toThrow(/要同时传 page/);
+  });
+});

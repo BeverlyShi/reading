@@ -67,6 +67,8 @@
     "unknownFeed": "未知来源"
   },
   "module": {
+    "placeholder": "自定义模块",
+    "placeholderWithTitle": "自定义模块：{{title}}",
     "startTimeout": "模块未能启动，请检查代码或重新加载",
     "loadFailed": "模块加载失败",
     "loading": "正在加载模块…",
@@ -78,13 +80,12 @@
     "editText": "编辑文字",
     "editCode": "编辑代码",
     "delete": "删除模块",
-    "layout": "模块排版",
+    "toolbar": "模块工具条",
     "layoutBlock": "独占一行",
     "layoutLeft": "靠左环绕",
     "layoutRight": "靠右环绕",
-    "width": "宽度",
     "widthLabel": "模块宽度",
-    "textEditingHint": "点击虚线内的文字即可修改，自动保存；完成后恢复模块交互。",
+    "textEditingHint": "点击虚线内的文字即可修改，自动保存；回车或 Esc 完成，Shift+回车换行。",
     "codeFormat": "代码格式",
     "pasteHint": "粘贴代码，点击显示",
     "code": "模块代码",
@@ -168,7 +169,6 @@
     "columnDeleted": "已删除列"
   },
   "editor": {
-    "modulePasteBlocked": "交互模块仅支持学习主题，请粘贴到主题正文",
     "citationWriteBackFailed": "出处未能写回来源页",
     "pastedWithBookCitation": "已带原文出处",
     "pastedWithCitation": "已带出处",

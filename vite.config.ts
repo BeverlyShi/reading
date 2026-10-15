@@ -36,6 +36,11 @@ function currentGitBranch(): string {
 // https://vite.dev/config/
 export default defineConfig(async () => ({
   plugins: [react(), tailwindcss(), reactModulePlugin()],
+  // 自定义模块的编译器（reactModuleCompiler）是点「显示」时才懒加载的，它的依赖启动时扫不到；
+  // 第一次用才被发现会触发重新预构建，正在进行的那次 import 拿到 504，报「Importing a module script failed」
+  optimizeDeps: {
+    include: ["sucrase", "tailwindcss"],
+  },
   define: {
     "import.meta.env.VITE_GIT_BRANCH": JSON.stringify(currentGitBranch()),
   },

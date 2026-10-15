@@ -12,6 +12,7 @@ mod youtube_player;
 pub mod fts;
 mod mcp_endpoint;
 mod preview;
+mod relay_client;
 mod transcribe;
 mod vector;
 mod wiki;
@@ -1465,6 +1466,8 @@ pub fn run() {
             }
             // 浏览器插件导入通道（批次 1）：起不来只打日志，不拦 app 启动
             extension_server::start(app.handle());
+            // MCP 云端中转（批 1）：主动连 mcp.readingwiki.com，断了自己退避重连；起不来同样只打日志
+            relay_client::start(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1487,6 +1490,9 @@ pub fn run() {
             extension_server::get_youtube_player_url,
             youtube_player::check_youtube_embeddable,
             mcp_endpoint::mcp_tool_result,
+            relay_client::relay_status,
+            relay_client::relay_request_pairing_code,
+            relay_client::relay_set_lang,
             article_images::download_article_image,
             transcribe::transcribe_media,
             transcribe::transcribe_remote,
@@ -1504,8 +1510,14 @@ pub fn run() {
             wiki::wiki_delete_file,
             wiki::wiki_read_image
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app, event| {
+            // 退出前给中转发一个正常 close，免得它要等心跳超时才知道设备下线
+            if let tauri::RunEvent::Exit = event {
+                relay_client::shutdown();
+            }
+        });
 }
 
 /// chunk_embeddings 存储层集成测试：真实 SQLite（内存）走完整 BLOB 往返 +

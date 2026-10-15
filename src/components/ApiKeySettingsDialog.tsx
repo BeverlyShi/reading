@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { ConnectClaudeSection } from '@/components/ConnectClaudeSection';
 import { ExtensionImportSection } from '@/components/ExtensionImportSection';
 import { getApiKey } from '@/services/translationService';
 import { getSiliconflowKey, saveSiliconflowKey } from '@/services/embeddingService';
@@ -243,6 +244,11 @@ export function ApiKeySettingsDialog({ open, onOpenChange }: ApiKeySettingsDialo
             value={bochaDraft}
             onChange={setBochaDraft}
           />
+
+          {/* 连接 Claude（云端中转）：状态 + 配对码，同样不参与本弹窗的保存/取消 */}
+          <div className="pt-4 border-t">
+            <ConnectClaudeSection />
+          </div>
 
           {/* 浏览器插件导入：只读展示 + 复制，不参与本弹窗的保存/取消 */}
           <div className="pt-4 border-t">

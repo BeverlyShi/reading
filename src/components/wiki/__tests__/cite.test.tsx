@@ -159,7 +159,6 @@ describe('入口 · 菜单里的那一项', () => {
   it('斜杠菜单：总结与 wiki 页（概念 / 实体 / 研究笔记）都给「引用」，中英文与拼音都搜得到', () => {
     expect(filterSlashItems('', 'output').map(i => i.id)).toContain('cite');
     expect(filterSlashItems('', 'wiki').map(i => i.id)).toContain('cite');
-    expect(filterSlashItems('', 'wiki', true).map(i => i.id)).toContain('cite');
     for (const typed of ['引用', 'cite', 'yy']) {
       expect(filterSlashItems(typed, 'output').map(i => i.id)).toContain('cite');
     }
