@@ -9,16 +9,24 @@
  * 另一半职责是把「description 是提示词」这件事变成门禁：写工具必须点明会写数据、删除动作
  * 必须要求先跟用户确认——这些话一旦被顺手删掉，模型就会当成只读工具随手调。
  *
- * 工具说明有中英两版（TOOLS / TOOLS_EN）：中文版的断言照旧，英文版守住「与中文版只差 description」
+ * 工具说明有中英两版（TOOLS / TOOLS_EN）：中文版的断言照旧，英文版守住「与中文版只差说明文字」
  * ——工具集、参数结构、枚举值、必填项一处都不能漂移；英文说明里除了原样保留的中文数据值不许夹中文。
+ *
+ * 说明分两层（工具面 V3 批 2b）：源定义是 summary（参数层）+ rules（规则层），发给宿主时由
+ * `toolDefs(lang, { layout })` 拼成 description。内容断言都对默认 'mcp' 拼法（= 线上 Claude 看到的）做；
+ * 另有一条回归把 'mcp' 拼法钉在批 2a 的原文上：拆两层只切分、不改一个字。
+ * fixture `tests/fixtures/mcp-tool-descriptions-2a.json` 的生成办法：取
+ * `git show 20eae627:packages/core/src/tools/defs.ts` 存成临时文件，用 tsx 导入它的 TOOLS / TOOLS_EN，
+ * 写成 `{ zh: { 工具名: description }, en: { … } }`（JSON.stringify 两格缩进）。
  */
 
 import { describe, it, expect } from 'vitest';
 
 import {
-  TOOLS, TOOLS_EN, toolDefs, MCP_TOOLS, LOCAL_MCP_TOOLS, PENDING_TOOLS, pendingToolError,
-  type McpJsonSchema, type McpToolDef,
+  TOOLS, TOOLS_EN, toolDefs, toolDefSources, toolRulesPrompt, MCP_TOOLS, LOCAL_MCP_TOOLS, PENDING_TOOLS,
+  pendingToolError, type McpJsonSchema, type McpToolDefOut,
 } from '@reading/core/tools';
+import descriptions2a from './fixtures/mcp-tool-descriptions-2a.json';
 // @ts-expect-error mcpb-bridge 是纯 JS 包，没有类型声明（批 6 会随薄桥一起删）
 import { TOOLS as BRIDGE_TOOLS, TOOLS_EN as BRIDGE_TOOLS_EN, toolsFor } from '../mcpb-bridge/bridge.js';
 import { listTools } from '../packages/mcp/src/listTools';
@@ -30,15 +38,18 @@ const READ_TOOLS = ['check_feeds', 'browse_topics', 'get_relation_map'];
 /** 带删除动作的三件（取消关注 / 删主题 / 删页面），description 必须要求先跟用户确认 */
 const DELETE_TOOLS = ['manage_feeds', 'manage_topics', 'edit_page'];
 
-const tool = (name: string) => TOOLS.find(item => item.name === name)!;
+/** 默认 'mcp' 拼法的中文版：线上 Claude 看到的样子 */
+const ZH = toolDefs('zh');
+const EN = toolDefs('en');
+const tool = (name: string) => ZH.find(item => item.name === name)!;
 
 describe('MCP 工具定义', () => {
-  it('薄桥的 TOOLS 与 core 的 defs 逐字一致', () => {
-    expect(BRIDGE_TOOLS).toEqual(TOOLS);
+  it('薄桥的 TOOLS 与 core 的 toolDefs(\'zh\')（mcp 拼法）逐字一致', () => {
+    expect(BRIDGE_TOOLS).toEqual(ZH);
   });
 
-  it('薄桥的英文版 TOOLS_EN 也与 core 逐字一致', () => {
-    expect(BRIDGE_TOOLS_EN).toEqual(TOOLS_EN);
+  it('薄桥的英文版 TOOLS_EN 也与 core 的 toolDefs(\'en\') 逐字一致', () => {
+    expect(BRIDGE_TOOLS_EN).toEqual(EN);
   });
 
   it('对外六件工具，按 app 的 tab 排：订阅两件、主题三件、地图一件（速递并进 edit_page）', () => {
@@ -63,7 +74,7 @@ describe('MCP 工具定义', () => {
   });
 
   it('每件的 description 都是一整篇提示词，不是一句话说明', () => {
-    for (const item of TOOLS) expect(item.description.length).toBeGreaterThan(200);
+    for (const item of ZH) expect(item.description.length).toBeGreaterThan(200);
   });
 
   it('写入工具点明会写数据，否则模型会当成只读工具随手调', () => {
@@ -78,7 +89,7 @@ describe('MCP 工具定义', () => {
     for (const name of READ_TOOLS) {
       expect(tool(name).inputSchema.properties.format).toBeDefined();
     }
-    for (const item of TOOLS) {
+    for (const item of ZH) {
       const format = item.inputSchema.properties.format;
       if (format) expect(format.enum).toEqual(['concise', 'detailed']);
     }
@@ -169,7 +180,7 @@ function stripDescriptions(value: unknown): unknown {
 }
 
 /** 一件工具里所有的说明文字：工具本身 + 每一层参数的 description */
-function allDescriptions(def: McpToolDef): string[] {
+function allDescriptions(def: McpToolDefOut): string[] {
   const out = [def.description];
   const walk = (schema: McpJsonSchema) => {
     if (typeof schema.description === 'string') out.push(schema.description);
@@ -191,20 +202,20 @@ const KEPT_CJK_VALUES = [
 const CJK = /[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/;
 
 describe('MCP 工具定义 · 中英两版', () => {
-  const en = (name: string) => TOOLS_EN.find(item => item.name === name)!;
+  const en = (name: string) => EN.find(item => item.name === name)!;
 
   it('英文版与中文版同样六件、同名同序', () => {
-    expect(TOOLS_EN.map(item => item.name)).toEqual(TOOLS.map(item => item.name));
+    expect(EN.map(item => item.name)).toEqual(ZH.map(item => item.name));
   });
 
   it('每件工具的 inputSchema 去掉 description 后两版深度相等（参数、枚举值、必填项一处不漂）', () => {
-    for (const zh of TOOLS) {
+    for (const zh of ZH) {
       expect(stripDescriptions(en(zh.name).inputSchema), zh.name).toEqual(stripDescriptions(zh.inputSchema));
     }
   });
 
   it('两版的每个 description 都在、都不同：英文版没有漏翻的参数说明', () => {
-    for (const zh of TOOLS) {
+    for (const zh of ZH) {
       const zhTexts = allDescriptions(zh);
       const enTexts = allDescriptions(en(zh.name));
       expect(enTexts.length, zh.name).toBe(zhTexts.length);
@@ -216,7 +227,7 @@ describe('MCP 工具定义 · 中英两版', () => {
   });
 
   it('英文说明里除了原样保留的中文数据值，不夹中文', () => {
-    for (const def of TOOLS_EN) {
+    for (const def of EN) {
       for (const text of allDescriptions(def)) {
         const rest = KEPT_CJK_VALUES.reduce((acc, value) => acc.split(value).join(''), text);
         const hit = rest.match(CJK);
@@ -243,7 +254,7 @@ describe('MCP 工具定义 · 中英两版', () => {
   });
 
   it('注解两版都有：title 中英不同，其余布尔值一致', () => {
-    for (const zh of TOOLS) {
+    for (const zh of ZH) {
       const enDef = en(zh.name);
       expect(zh.annotations?.title, zh.name).toBeTruthy();
       expect(enDef.annotations?.title, zh.name).toBeTruthy();
@@ -261,8 +272,11 @@ describe('MCP 工具定义 · 中英两版', () => {
   });
 
   it('按语言取版本：en 给英文版，其余给中文版；薄桥同一口径', () => {
-    expect(toolDefs('en')).toBe(TOOLS_EN);
-    expect(toolDefs('zh')).toBe(TOOLS);
+    expect(toolDefSources('en')).toBe(TOOLS_EN);
+    expect(toolDefSources('zh')).toBe(TOOLS);
+    expect(toolDefs('en')).toBe(EN);
+    expect(toolDefs('zh', { layout: 'mcp' })).toBe(ZH);
+    expect(toolDefs('en').map(def => def.name)).toEqual(TOOLS_EN.map(def => def.name));
     expect(toolsFor('en')).toBe(BRIDGE_TOOLS_EN);
     expect(toolsFor('zh')).toBe(BRIDGE_TOOLS);
   });
@@ -270,8 +284,70 @@ describe('MCP 工具定义 · 中英两版', () => {
   it('reading-mcp 的 ListTools 跟界面语言走，每次现读', async () => {
     let lang: 'zh' | 'en' = 'en';
     const deps = { uiLanguage: async () => lang };
-    expect((await listTools(deps)).tools).toBe(TOOLS_EN);
+    expect((await listTools(deps)).tools).toBe(EN);
     lang = 'zh';
-    expect((await listTools(deps)).tools).toBe(TOOLS);
+    expect((await listTools(deps)).tools).toBe(ZH);
+  });
+});
+
+describe('MCP 工具定义 · 说明两层（summary / rules）', () => {
+  const LANGS = ['zh', 'en'] as const;
+
+  it('两版源定义结构一致：六件同名同序、summary / rules 都非空、注解布尔值一致', () => {
+    expect(TOOLS_EN.map(def => def.name)).toEqual(TOOLS.map(def => def.name));
+    TOOLS.forEach((zh, i) => {
+      const enDef = TOOLS_EN[i];
+      for (const def of [zh, enDef]) {
+        expect(def.summary.trim().length, def.name).toBeGreaterThan(0);
+        expect(def.rules.trim().length, def.name).toBeGreaterThan(0);
+        // 按段切：两段首尾都不带空白，拼接处恰好一个空行
+        expect(def.summary, def.name).not.toMatch(/^\s|\s$/);
+        expect(def.rules, def.name).not.toMatch(/^\s|\s$/);
+      }
+      expect(enDef.summary, zh.name).not.toBe(zh.summary);
+      expect(enDef.rules, zh.name).not.toBe(zh.rules);
+      expect({ ...enDef.annotations, title: '' }, zh.name).toEqual({ ...zh.annotations, title: '' });
+    });
+  });
+
+  it('\'mcp\' 拼法（默认）= summary + 两个换行 + rules，字段只有 name / description / inputSchema / annotations', () => {
+    for (const lang of LANGS) {
+      const out = toolDefs(lang);
+      toolDefSources(lang).forEach((src, i) => {
+        expect(out[i].description, src.name).toBe(`${src.summary}\n\n${src.rules}`);
+        expect(Object.keys(out[i]), src.name).toEqual(['name', 'description', 'inputSchema', 'annotations']);
+        expect(out[i].inputSchema).toBe(src.inputSchema);
+      });
+    }
+  });
+
+  it('\'split\' 拼法 = 只有 summary', () => {
+    for (const lang of LANGS) {
+      const out = toolDefs(lang, { layout: 'split' });
+      toolDefSources(lang).forEach((src, i) => {
+        expect(out[i].name).toBe(src.name);
+        expect(out[i].description, src.name).toBe(src.summary);
+      });
+    }
+  });
+
+  it('toolRulesPrompt：六件按工具顺序各有一行「## 工具名」小标题，规则层原样在内', () => {
+    for (const lang of LANGS) {
+      const prompt = toolRulesPrompt(lang);
+      let last = -1;
+      for (const src of toolDefSources(lang)) {
+        const at = prompt.indexOf(`## ${src.name}\n\n${src.rules}`);
+        expect(at, `${lang} ${src.name}`).toBeGreaterThan(last);
+        last = at;
+      }
+    }
+  });
+
+  it('回归：拆两层只切分、不改一个字——mcp 拼法与批 2a 的 description 逐字相同', () => {
+    for (const lang of LANGS) {
+      const snapshot = descriptions2a[lang] as Record<string, string>;
+      expect(toolDefs(lang).map(def => def.name)).toEqual(Object.keys(snapshot));
+      for (const def of toolDefs(lang)) expect(def.description, `${lang} ${def.name}`).toBe(snapshot[def.name]);
+    }
   });
 });

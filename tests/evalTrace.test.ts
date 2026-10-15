@@ -3,10 +3,14 @@
  *
  * 覆盖：事件 → EvalEvent 的映射（文字 / 思考 / 工具调用与返回 / 轮次 / 模型报错）、工具返回截断、
  * usage 累加、最后一条回复、工具序列的一行写法。纯函数，不碰模型、不碰库。
+ * 另带 kernel.ts 的系统提示词拼装（--layout 两种拼法）。
  */
 
 import { describe, it, expect } from 'vitest';
 
+import { toolRulesPrompt } from '@reading/core/tools';
+
+import { buildSystemPrompt, runInfoPrompt } from '../packages/mcp/src/eval/kernel';
 import {
   TOOL_RESULT_MAX_CHARS,
   buildTrace,
@@ -119,7 +123,7 @@ describe('sumUsage / buildTrace', () => {
     ];
     const trace = buildTrace({
       runId: 'r', caseId: 'Q01', attempt: 1, model: { provider: 'deepseek', id: 'deepseek-flash' },
-      lang: 'zh', writeMode: 'dry', systemPrompt: '', tools: [], prompt: 'p',
+      lang: 'zh', writeMode: 'dry', layout: 'mcp', systemPrompt: '', tools: [], prompt: 'p',
       startedAt: 0, endedAt: 1, events, messages,
     });
     expect(trace.usage).toEqual({ input: 250, output: 50, turns: 2, toolCalls: 1 });
@@ -154,5 +158,21 @@ describe('toolSeq / formatToolCall', () => {
       { t: 2, type: 'tool_call', toolCallId: 'b', tool: 'manage_topics', args: { action: 'move', items: [1, 2] } },
     ])).toBe('browse_topics(topic=未归类) → manage_topics(move, items=2)');
     expect(toolSeq([])).toBe('（无工具调用）');
+  });
+});
+
+describe('buildSystemPrompt', () => {
+  it('mcp 拼法（默认）：运行信息 + 空行 + --system 内容，没给 --system 就只有运行信息', () => {
+    const info = runInfoPrompt('zh');
+    expect(buildSystemPrompt('zh')).toBe(info);
+    expect(buildSystemPrompt('zh', '  多问一句  ')).toBe(`${info}\n\n多问一句`);
+    expect(buildSystemPrompt('zh', '多问一句', 'mcp')).toBe(`${info}\n\n多问一句`);
+  });
+
+  it('split 拼法：运行信息 + 空行 + 六件工具的规则层 + 空行 + --system 内容', () => {
+    const info = runInfoPrompt('en');
+    expect(buildSystemPrompt('en', 'extra', 'split')).toBe(`${info}\n\n${toolRulesPrompt('en')}\n\nextra`);
+    expect(buildSystemPrompt('en', undefined, 'split')).toBe(`${info}\n\n${toolRulesPrompt('en')}`);
+    expect(buildSystemPrompt('en', undefined, 'split')).toContain('## edit_page');
   });
 });

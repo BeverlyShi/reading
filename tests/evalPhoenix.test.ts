@@ -18,6 +18,7 @@ function makeTrace(events: EvalEvent[], over: Partial<EvalTrace> = {}): EvalTrac
     model: { provider: 'deepseek', id: 'deepseek-chat' },
     lang: 'zh',
     writeMode: 'dry',
+    layout: 'mcp',
     systemPrompt: '',
     tools: [],
     prompt: '订阅里有什么新东西？',
@@ -72,8 +73,10 @@ describe('buildSpanTree', () => {
     expect(root.attributes['llm.token_count.prompt']).toBe(120);
     expect(root.attributes['llm.token_count.completion']).toBe(30);
     expect(JSON.parse(String(root.attributes.metadata))).toMatchObject({
-      runId: 'R1', caseId: 'S01', attempt: 2, writeMode: 'dry', pass: true, reasons: [],
+      runId: 'R1', caseId: 'S01', attempt: 2, writeMode: 'dry', layout: 'mcp', pass: true, reasons: [],
     });
+    expect(root.attributes['eval.layout']).toBe('mcp');
+    expect(buildSpanTree(makeTrace(twoTurns, { layout: 'split' })).attributes['eval.layout']).toBe('split');
     expect(root.error).toBeUndefined();
 
     const [llm, tool] = root.children[0].children;

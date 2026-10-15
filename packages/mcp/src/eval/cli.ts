@@ -3,7 +3,7 @@
  *
  *   pnpm eval run [--cases evals/cases/*.json] [--only Q01,Q03] [--model deepseek-flash|claude]
  *                 [--model-id <id>] [--reasoning low|medium] [--runs 3] [--lang zh|en]
- *                 [--system evals/system-prompt.md] [--real-write] [--max-turns 12]
+ *                 [--system evals/system-prompt.md] [--layout mcp|split] [--real-write] [--max-turns 12]
  *                 [--phoenix http://127.0.0.1:6006] [--no-phoenix] [--phoenix-project reading-tool-eval]
  *   pnpm eval serve [--port 17890]
  *   pnpm eval export <runId> [--phoenix <url>] [--phoenix-project <名>]
@@ -33,7 +33,7 @@ const USER_CWD = process.env.READING_EVAL_CWD ?? REPO_ROOT;
 const USAGE = `用法：
   pnpm eval run [--cases <文件或 glob>…] [--only Q01,Q03] [--model deepseek-flash|claude]
                 [--model-id <id>] [--reasoning low|medium] [--runs 3] [--lang zh|en]
-                [--system evals/system-prompt.md] [--real-write] [--max-turns 12]
+                [--system evals/system-prompt.md] [--layout mcp|split] [--real-write] [--max-turns 12]
                 [--phoenix http://127.0.0.1:6006] [--no-phoenix] [--phoenix-project reading-tool-eval]
   pnpm eval serve [--port 17890]
   pnpm eval export <runId> [--phoenix <url>] [--phoenix-project <名>]`;
@@ -62,6 +62,7 @@ async function cmdRun(argv: string[]): Promise<number> {
       runs: { type: 'string' },
       lang: { type: 'string', default: 'zh' },
       system: { type: 'string' },
+      layout: { type: 'string', default: 'mcp' },
       'real-write': { type: 'boolean', default: false },
       'max-turns': { type: 'string', default: '12' },
       phoenix: { type: 'string', default: DEFAULT_PHOENIX_URL },
@@ -76,6 +77,7 @@ async function cmdRun(argv: string[]): Promise<number> {
     fail(`--reasoning 只能是 low 或 medium，收到「${values.reasoning}」`);
   }
   if (values.lang !== 'zh' && values.lang !== 'en') fail(`--lang 只能是 zh 或 en，收到「${values.lang}」`);
+  if (values.layout !== 'mcp' && values.layout !== 'split') fail(`--layout 只能是 mcp 或 split，收到「${values.layout}」`);
 
   const patterns = values.cases?.length ? values.cases : [resolve(EVALS_DIR, 'cases/*.json')];
   const files = await expandCasePaths(patterns, USER_CWD);
@@ -100,6 +102,7 @@ async function cmdRun(argv: string[]): Promise<number> {
     lang: values.lang,
     systemFile: values.system ? resolve(USER_CWD, values.system) : undefined,
     writeMode: values['real-write'] ? 'real' : 'dry',
+    layout: values.layout,
     maxTurns: positiveInt(values['max-turns'], 'max-turns') ?? 12,
     runsDir: RUNS_DIR,
     phoenix: values['no-phoenix'] ? undefined : { url: values.phoenix, project: values['phoenix-project'] },

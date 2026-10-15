@@ -9,7 +9,7 @@
  */
 
 import { Agent, type AgentTool } from '@earendil-works/pi-agent-core';
-import { toolDefs, type McpToolDef } from '@reading/core/tools';
+import { toolDefs, toolDefSources, toolRulesPrompt, type McpToolDefOut, type ToolDefLayout } from '@reading/core/tools';
 import { Type } from 'typebox';
 
 import { execute, type DispatchPorts } from '../dispatch.js';
@@ -30,6 +30,8 @@ export interface ReadingAgentOptions {
   ports: DispatchPorts;
   writeMode: 'dry' | 'real';
   maxTurns: number;
+  /** 工具说明怎么拼：'mcp'（默认，同 claude.ai 那条路）= summary + rules；'split' = 只发 summary，rules 进系统提示词 */
+  layout?: ToolDefLayout;
 }
 
 export interface ReadingAgent {
@@ -37,11 +39,14 @@ export interface ReadingAgent {
   trace: TraceCollector;
   /** 实际用的模型 */
   model: { provider: string; id: string; reasoning?: string };
-  /** 交给模型的工具清单（name + 说明字数，进 trace） */
-  tools: Array<{ name: string; descriptionChars: number }>;
+  /**
+   * 交给模型的工具清单（进 trace）：descriptionChars 是实际发出的说明字数，rulesChars 是这件的规则层字数
+   * （mcp 拼法下含在说明里，split 拼法下在系统提示词里）
+   */
+  tools: Array<{ name: string; descriptionChars: number; rulesChars: number }>;
 }
 
-function toAgentTool(def: McpToolDef, ports: DispatchPorts, writeMode: 'dry' | 'real'): AgentTool {
+function toAgentTool(def: McpToolDefOut, ports: DispatchPorts, writeMode: 'dry' | 'real'): AgentTool {
   return {
     name: def.name,
     label: def.name,
@@ -73,15 +78,21 @@ export function runInfoPrompt(lang: 'zh' | 'en', now = new Date()): string {
   return `今天是 ${date}（本机时区 ${zone}）。界面语言：${lang === 'en' ? '英文' : '中文'}。`;
 }
 
-/** 系统提示词 = 运行信息 + 可选的 --system 文件内容 */
-export function buildSystemPrompt(lang: 'zh' | 'en', extra?: string): string {
-  const info = runInfoPrompt(lang);
-  return extra?.trim() ? `${info}\n\n${extra.trim()}` : info;
+/**
+ * 系统提示词 = 运行信息 + 可选的 --system 文件内容；split 拼法时运行信息之后再插六件工具的规则层
+ * （toolRulesPrompt），工具说明里就只剩参数层
+ */
+export function buildSystemPrompt(lang: 'zh' | 'en', extra?: string, layout: ToolDefLayout = 'mcp'): string {
+  const parts = [runInfoPrompt(lang)];
+  if (layout === 'split') parts.push(toolRulesPrompt(lang));
+  if (extra?.trim()) parts.push(extra.trim());
+  return parts.join('\n\n');
 }
 
 export function createReadingAgent(opts: ReadingAgentOptions): ReadingAgent {
   const { models, model, provider, id } = resolveModel(opts.model);
-  const defs = toolDefs(opts.lang);
+  const defs = toolDefs(opts.lang, { layout: opts.layout ?? 'mcp' });
+  const rulesChars = new Map(toolDefSources(opts.lang).map(def => [def.name, def.rules.length]));
   const tools = defs.map(def => toAgentTool(def, opts.ports, opts.writeMode));
 
   const agent = new Agent({
@@ -111,6 +122,10 @@ export function createReadingAgent(opts: ReadingAgentOptions): ReadingAgent {
     agent,
     trace,
     model: opts.model.reasoning ? { provider, id, reasoning: opts.model.reasoning } : { provider, id },
-    tools: defs.map(def => ({ name: def.name, descriptionChars: def.description.length })),
+    tools: defs.map(def => ({
+      name: def.name,
+      descriptionChars: def.description.length,
+      rulesChars: rulesChars.get(def.name) ?? 0,
+    })),
   };
 }

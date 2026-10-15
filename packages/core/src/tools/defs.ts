@@ -1,18 +1,20 @@
 /**
- * tools/defs.ts — 工具清单的唯一来源（name / description / inputSchema）。
+ * tools/defs.ts — 工具清单的唯一来源（name / summary / rules / inputSchema）。
  *
  * 这份定义**框架无关**：MCP server（packages/mcp）、.mcpb 薄桥、将来的 DSH 插件各自用几行
  * 胶水把它导出成自家的工具清单，谁都不该另写一份。
  *
- * **一件工具的三样东西都在这里**：name / description / inputSchema 写在同一处，不再从别处
- * 取字符串拼装。description 是发给模型的提示词（什么时候用、参数怎么传、返回长什么样、和别的
- * 工具怎么衔接），六件的那几篇都长，用模板字符串整段写在 description 字段上。
+ * **一件工具的东西都在这里**：name / summary / rules / inputSchema 写在同一处，不再从别处
+ * 取字符串拼装。说明分两层（工具面 V3）：summary 是参数层（这件工具是什么、每个 action 怎么调、
+ * 返回长什么样），rules 是规则层（什么时候停下问用户、先读后改、不做什么、和别的工具怎么衔接）。
+ * 发给宿主时由 `toolDefs(lang, { layout })` 拼成 description：默认 'mcp' 拼法 = summary + 空行 + rules；
+ * 'split' 拼法只发 summary，rules 由 `toolRulesPrompt(lang)` 汇总进系统提示词（评测台用）。
  *
  * 原址是 mcpb-bridge/bridge.js 的 TOOLS；薄桥是独立打包的纯 JS 包（批 6 随 .mcpb 改造一并
  * 删除），它的副本由 `pnpm gen:mcp-defs` 从本文件派生，由 tests/mcpToolDefs.test.ts 钉死两边一致。
  *
  * 工具说明有中英两版（TOOLS / TOOLS_EN），宿主列工具时按界面语言用 `toolDefs(lang)` 取一版；
- * 两版只差 description 文字（与 annotations.title），改说明必须两版同步改。
+ * 两版只差 summary / rules 文字（与 annotations.title），改说明必须两版同步改，切分也要对称。
  */
 
 import type { McpUiLanguage } from './types.js';
@@ -49,12 +51,27 @@ export interface McpToolAnnotations {
   openWorldHint?: boolean;
 }
 
+/** 工具的源定义：说明分参数层 summary 与规则层 rules 两段，两段原样拼起来就是 MCP 路线的 description */
 export interface McpToolDef {
+  name: string;
+  /** 参数层：一句话定位 + 每个 action 一行怎么调 + 返回长什么样 */
+  summary: string;
+  /** 规则层：什么时候停下问用户、先读后改、不做什么、和别的工具怎么衔接 */
+  rules: string;
+  inputSchema: McpToolSchema;
+  annotations?: McpToolAnnotations;
+}
+
+/** 发给宿主 / 模型的工具形态（MCP tools/list 的一项） */
+export interface McpToolDefOut {
   name: string;
   description: string;
   inputSchema: McpToolSchema;
   annotations?: McpToolAnnotations;
 }
+
+/** 说明怎么拼：'mcp' = summary + 空行 + rules（MCP 路线）；'split' = 只发 summary，rules 进系统提示词 */
+export type ToolDefLayout = 'mcp' | 'split';
 
 /**
  * 对外六件工具（工具面 V2，2026-09-21 封版六件；2026-10-10 信息速递加过第 7 件 write_feed_digest，
@@ -82,7 +99,7 @@ export interface McpToolDef {
 export const TOOLS: McpToolDef[] = [
   {
     name: 'check_feeds',
-    description: `看用户订阅里的**内容**：哪些分类、哪些源有未看，某个分类 / 源 / 某段时间更新了什么，读某一篇的全文，以及写信息速递要用的素材。**\`action\` 必传，四选一**，不靠参数组合隐式判断。
+    summary: `看用户订阅里的**内容**：哪些分类、哪些源有未看，某个分类 / 源 / 某段时间更新了什么，读某一篇的全文，以及写信息速递要用的素材。**\`action\` 必传，四选一**，不靠参数组合隐式判断。
 
 **什么时候用**
 
@@ -100,9 +117,8 @@ export const TOOLS: McpToolDef[] = [
 - **\`read\`** · 必传 \`item\` = 读这一篇：标题、来源、发布时间、链接、正文。正文优先用库里的全文，没有就让 app 现抓一次；抓不到会给摘要并注明。正文超长按 \`max_chars\` 截断，尾行给下一段 \`offset\`，把它原样填回 \`offset\` 接着读。默认读完标已看；传 \`mark_seen: false\` 只读不改状态。
 - **\`digest_material\`**（\`date\` 可选，默认今天）= 信息速递的素材：这次速递覆盖的到达时间窗口、窗口内全部条目按分类分组（每条短 ID、标题、来源、发布时间、≤1500 字摘录）、用户的「主题介绍」全文、上一份速递的今日总结与各节第一句（别连着两天说同一件事）、今天的速递是否已存在 / 是否被用户编辑过、写作规则 \`rules\`。**这一档不改任何条目的状态。** 最多 80 条，超出按到达时间取最新的并注明。
 
-某个 action 用不上的参数传了会被忽略，返回里注明忽略了哪些。
-
-**默认行为**
+某个 action 用不上的参数传了会被忽略，返回里注明忽略了哪些。`,
+    rules: `**默认行为**
 
 - 用户问「有什么更新」默认就是**未看**，不要自作主张加时间窗；用户问「今天」才传 \`period=today\`。
 - \`status\` 默认 \`unseen\`；传了 \`period\` 没传 \`status\` 时会自动放宽成 \`all\`——按时间回看本来就该看到已读的。
@@ -187,16 +203,15 @@ export const TOOLS: McpToolDef[] = [
   },
   {
     name: 'manage_feeds',
-    description: `管用户订阅的**源**：看内置精选目录、看已关注的源、关注一个源、取消关注。订阅里有什么更新、某一篇讲了什么去 \`check_feeds\`。
+    summary: `管用户订阅的**源**：看内置精选目录、看已关注的源、关注一个源、取消关注。订阅里有什么更新、某一篇讲了什么去 \`check_feeds\`。
 
 **四个动作**，\`action\` 必传，不靠参数组合隐式判断：
 
 - **\`directory\`** = 看内置精选目录（128 个源）。不传 \`query\` 按分类分组全列，每个源给名字和一句简介，已关注的打标记；传 \`query\` 在目录里筛。用户问「有什么源可以关注」「有没有讲投资的源」走这一档。
 - **\`list\`** = 看**已关注**的源：名字、站点、来源类型、拉取间隔、是否暂停、上次拉取时间、失败原因。\`origin\` 可筛 \`builtin\`（来自内置目录）或 \`custom\`（用户自己贴链接加的），不传给全部。用户问「我自己导入的源有哪些」走这里，不要去 \`check_feeds\`。
 - **\`follow\`** = 关注一个源，**会真实写入数据**。\`target\` 可以是目录里的源名、站点首页链接、RSS 直链，或 \`rsshub://\` 路由，工具自己分辨。给站点链接时会走发现流程（直链 → 网页里声明的地址 → 常见路径）；**发现多个候选时会把候选列出来，要问用户选哪一个，不要自作主张**。已经关注过的会直接告诉你「已关注，叫 X」，不会重复添加。成功后返回里会说明**首次拉到的历史文章按已看处理、不算更新**——别紧接着说「订阅成功但没有更新」。
-- **\`unfollow\`** = 取消关注，\`feed\` 按来源名模糊匹配，**会真实写入数据**。沿用 app 的口径：删源连带删掉它的条目，但**已经收录进主题的资料不动**。**删之前必须先跟用户确认**，得到确认再调；返回里会说删了几条条目、保留了几份已收录的资料。
-
-**报错时怎么办**
+- **\`unfollow\`** = 取消关注，\`feed\` 按来源名模糊匹配，**会真实写入数据**。沿用 app 的口径：删源连带删掉它的条目，但**已经收录进主题的资料不动**。**删之前必须先跟用户确认**，得到确认再调；返回里会说删了几条条目、保留了几份已收录的资料。`,
+    rules: `**报错时怎么办**
 
 - 链接打得开但找不到订阅地址：说明这个站点没有公开 RSS，可以建议用户试 \`rsshub://\` 路由。
 - 源名或目录名不命中：返回里列了相近的名字，照着问用户，不要乱选一个。
@@ -241,7 +256,7 @@ export const TOOLS: McpToolDef[] = [
   },
   {
     name: 'browse_topics',
-    description: `逛用户的知识库：主题、主题里的资料与页面、关键词搜索、读正文。这是主题这一侧的**唯一读入口**，**\`action\` 必传，六选一**，不靠参数组合隐式判断。
+    summary: `逛用户的知识库：主题、主题里的资料与页面、关键词搜索、读正文。这是主题这一侧的**唯一读入口**，**\`action\` 必传，六选一**，不靠参数组合隐式判断。
 
 **六个 action 怎么调**
 
@@ -250,9 +265,8 @@ export const TOOLS: McpToolDef[] = [
 - **\`search\`** · 必传 \`query\` = 关键词搜索，可加 \`topic\` 限主题、\`kind\` 限类型。每个命中给标题、所在位置、短 ID、命中次数和最多三段带上下文的片段；**原文的片段带字符偏移**，接着读正文时把它填进 \`offset\` 直接跳到那一段，不用从头读。
 - **\`read_book\`** · 必传 \`book\` = 读一份资料的正文（标题、所属主题、格式、总字数、正文片段；超长按 \`max_chars\` 截断，尾行给下一段 \`offset\`）。
 - **\`read_page\`** · 必传 \`page\` = 读一张页面（页头 + 正文原样）。正文里的自定义模块（交互组件，源码很长）读出来是一行占位 \`[reading-module m1: 标题 (react, code omitted)]\`，代码不给；搜索也不搜模块源码。再传 \`module: "m1"\` 读这个模块的标题、格式、排版、宽度、完整源码（超长同样按 \`offset\` 分页）、state 与 texts。
-- **\`module_guide\`**（不用传别的）= 读模块写作规范，写新模块或改模块前先读它。
-
-主题名、页面标题、资料标题一律**模糊匹配**；不命中时返回里会列出最接近的候选，照着问用户，不要自己挑一个接着做。**重名怎么办**（与 get_relation_map、edit_page 同一套规则）：只命中一个就直接用；同名但类型不同时会报错列出「标题（类型）」，把 \`kind\` 传成括号里的类型再调一次；同名且同类型时会逐个列出所属与关联的页面（没有关联的列修改时间和正文第一句），每行末尾带一个路径（原文是短 ID）——让用户按所属和关联选，再把选中项的路径原样填回，**路径只用于回传，不必念给用户**。\`page\` 也直接认页面路径。某个 action 用不上的参数传了会被忽略，返回里会注明忽略了谁。
+- **\`module_guide\`**（不用传别的）= 读模块写作规范，写新模块或改模块前先读它。`,
+    rules: `主题名、页面标题、资料标题一律**模糊匹配**；不命中时返回里会列出最接近的候选，照着问用户，不要自己挑一个接着做。**重名怎么办**（与 get_relation_map、edit_page 同一套规则）：只命中一个就直接用；同名但类型不同时会报错列出「标题（类型）」，把 \`kind\` 传成括号里的类型再调一次；同名且同类型时会逐个列出所属与关联的页面（没有关联的列修改时间和正文第一句），每行末尾带一个路径（原文是短 ID）——让用户按所属和关联选，再把选中项的路径原样填回，**路径只用于回传，不必念给用户**。\`page\` 也直接认页面路径。某个 action 用不上的参数传了会被忽略，返回里会注明忽略了谁。
 
 **\`search\` 的规矩**：字面子串匹配，中英文同一套，**不做语义检索**。空格分隔的多个词要**都**命中，引号括起来按整句匹配。想不到准确的词时换几个同义词多搜几次，比一次搜个大词管用。\`kind\` 可选 主题 / 原文 / 总结页 / 概念 / 实体 / 摘录 / 主题总结：\`主题\` 搜的是主题名与摘要（主题没有正文），回答「有没有讲投资的主题」这类问题；其余搜正文。不传 \`kind\` 就全搜，按类型分组返回。默认 20 个命中，超出时尾行会说怎么缩小范围；零命中时换个说法再搜一次，别直接回「没有」。\`query\` 少于 2 个字符会被拒绝。
 
@@ -338,7 +352,7 @@ export const TOOLS: McpToolDef[] = [
   },
   {
     name: 'manage_topics',
-    description: `管**主题**这个容器：新建 / 改名 / 改状态 / 删除 / 把东西收进主题。**会真实写入用户的数据。** 页面正文的写作归 \`edit_page\`，看主题归 \`browse_topics\`。
+    summary: `管**主题**这个容器：新建 / 改名 / 改状态 / 删除 / 把东西收进主题。**会真实写入用户的数据。** 页面正文的写作归 \`edit_page\`，看主题归 \`browse_topics\`。
 
 **五个动作**，\`action\` 必传：
 
@@ -346,9 +360,8 @@ export const TOOLS: McpToolDef[] = [
 - **\`rename\`** = 改名，传 \`topic\` + \`new_name\`。主题名就是它的身份，改名会级联改掉别的页面里指向它的链接与归属，一次提交；返回里会说改了几处。重名会被拒绝。
 - **\`set_status\`** = 改状态，\`status\` 三选一：待研究 / 研究中 / 阶段完成。
 - **\`delete\`** = 删主题。**先跟用户确认再调。** 沿用 app 的口径：删掉主题本身和它的主题总结，**里面的原文不删**——全部退回未归类；要把这一点告诉用户，别让他以为资料一起没了。返回里给影响面：删了几篇主题总结、几份原文回了未归类。
-- **\`move\`** = 把东西放进某个主题，这是**唯一的收录入口**：订阅条目、网页链接、本机文件、已经在库的原文、主题总结，全都用它，没有别的导入工具。**原文和主题总结都只能属于一个主题**：move 是「挪」，放进新主题会自动从原主题移出；别的主题想用它，在正文里引用即可，引用不算归属。
-
-**\`move\` 细则**
+- **\`move\`** = 把东西放进某个主题，这是**唯一的收录入口**：订阅条目、网页链接、本机文件、已经在库的原文、主题总结，全都用它，没有别的导入工具。**原文和主题总结都只能属于一个主题**：move 是「挪」，放进新主题会自动从原主题移出；别的主题想用它，在正文里引用即可，引用不算归属。`,
+    rules: `**\`move\` 细则**
 
 - \`items\` 是一个数组，可以混着传：订阅条目短 ID（抄自 \`check_feeds\`）、链接、本机文件路径、原文短 ID、主题总结标题，工具按形状分辨。
 - \`topic\` 只传**一个**目标主题名（传多个会被拒绝），或字面值「未归类」（把原文挪出主题就传它；主题总结一定属于某个主题，不能挪到未归类，不要了用 \`edit_page\` 的 \`delete\`）。**目标主题不存在时不会自动新建**：返回里会给相近的候选，先问用户；确认要新建再带 \`new_topic: true\` 和 \`intro\`（新主题的简介）重调一次。别为了省一次往返直接建，那会建出一堆近似主题。
@@ -417,7 +430,7 @@ export const TOOLS: McpToolDef[] = [
   },
   {
     name: 'edit_page',
-    description: `写页面的正文与页头：新建 / 精确替换 / 追加 / 整页重写 / 改页头 / 删除 / 改一个模块。**会真实写入用户的数据**，每次调用都会落盘并提交。主题这个容器归 \`manage_topics\`，读页面归 \`browse_topics\`。
+    summary: `写页面的正文与页头：新建 / 精确替换 / 追加 / 整页重写 / 改页头 / 删除 / 改一个模块。**会真实写入用户的数据**，每次调用都会落盘并提交。主题这个容器归 \`manage_topics\`，读页面归 \`browse_topics\`。
 
 能写五种页面：**主题总结**（挂在某个主题下）、**总结页**（一份原文一张）、**概念页** / **实体页**（挂在一份或多份原文上），以及**速递**（订阅的每日信息速递，只能整篇 \`create\`）。**摘录页只读**——它是阅读器生成的，每段带块 id 和位置角标，改坏了跨页引用就断；用户要改摘录，如实拒绝并解释。**主题文件没有正文**，主题的状态和改名走 \`manage_topics\`。
 
@@ -429,9 +442,8 @@ export const TOOLS: McpToolDef[] = [
 - **\`replace\`** = 整页重写正文。**只在「这页的内容被新素材整体推翻」时用**；不许拿它顺手重排、重写没有变化的段落，那会在 app 里制造满屏无意义的审查批注。调用之前先告诉用户这会整页覆盖。
 - **\`set_meta\`** = 只改页头不碰正文：关系数组、挂哪几份原文（\`books\`）、主题总结归属哪个主题（\`topic\`）。**主题总结只能属于一个主题**：\`topic\` 或 \`relations.parent\` 只给一个主题名，给多个或清空都会被拒绝。
 - **\`delete\`** = 删掉这一张页。**先跟用户确认再调。** 只删这一张、不级联，别的页里指向它的链接会变悬空，返回里会列出受影响的页面。
-- **\`edit_module\`** = 只改一个自定义模块：传 \`page\`、\`module\`（占位里的 id，如 \`m1\`），以及要改的 \`code\` / \`module_format\` / \`title\` / \`layout\` / \`width\`；页面其余部分不动，用户改过的文字与状态默认保留（\`reset_texts\` / \`reset_state\` 清空）。
-
-**硬规矩**（违反会被拒绝写盘，返回里说清下一步）
+- **\`edit_module\`** = 只改一个自定义模块：传 \`page\`、\`module\`（占位里的 id，如 \`m1\`），以及要改的 \`code\` / \`module_format\` / \`title\` / \`layout\` / \`width\`；页面其余部分不动，用户改过的文字与状态默认保留（\`reset_texts\` / \`reset_state\` 清空）。`,
+    rules: `**硬规矩**（违反会被拒绝写盘，返回里说清下一步）
 
 - **改之前先用 \`browse_topics(action="read_page", page=…)\` 读一遍**：\`edit\` 要原文片段，凭印象写 \`old_text\` 必然不命中。未命中或命中多次时返回会给命中次数，读完全文再试。
 - **页头不许手写**：\`body\` 里出现 \`---\` 页头直接拒绝。状态、归属、关联资料、关系一律走参数，由本地序列化。
@@ -561,7 +573,7 @@ export const TOOLS: McpToolDef[] = [
   },
   {
     name: 'get_relation_map',
-    description: `看用户知识库里的**关系网**：整库概览，或者以某一页 / 某份资料为中心取 N 跳邻域。只看不改——**改关系去 \`edit_page\` 的 \`set_meta\`**。
+    summary: `看用户知识库里的**关系网**：整库概览，或者以某一页 / 某份资料为中心取 N 跳邻域。只看不改——**改关系去 \`edit_page\` 的 \`set_meta\`**。
 
 节点是页面和原文；边有七种：父子、相关、依赖、冲突、正文里的 \`[[链接]]\`、页面挂在原文上、主题收录资料。边的方向：父子从父指向子；页面挂原文从页面（总结页 / 概念 / 实体 / 摘录）指向原文；主题收录资料从主题指向原文；正文链接从引用方指向被引用方。
 
@@ -570,9 +582,8 @@ export const TOOLS: McpToolDef[] = [
 - **\`overview\`**（\`topic\` 可选）= 概览：节点数按类型分、边数按种类分、**枢纽前十**（边最多的节点）、**冲突边清单**。不返回全量边表。加 \`topic\` 可以把范围限到一个主题（该主题的原文、挂在这些原文上的页面、该主题的主题总结，以及它们之间的边）。用户问「我的知识库大概是什么结构」「有没有互相冲突的说法」都走这一档。
 - **\`neighborhood\`** · 必传 \`center\` = 邻域子图：\`center\` 是页面标题、资料标题、页面路径或资料短 ID（\`b_xxxxxx\`，browse_topics 给的那个），模糊匹配，不命中会给候选；可加 \`kind\` 限定类型。\`hops\` 默认 1、**最多 2**——一跳是直接相关，两跳是相关的相关，再往外在小库里就等于整库、在大库里会撑爆上下文；传超过 2 会被拒绝。返回节点列表（带类型和短 ID）与按种类分组的边，每条边用一句人话写出来。
 
-某个 action 用不上的参数传了会被忽略，返回里注明忽略了哪些。
-
-用户说「围绕 X 梳理一下相关内容」就是 \`action=neighborhood\` + \`center=X\` + \`hops=2\`，**拿到子图之后由你自己整理成文，工具不做归纳**。
+某个 action 用不上的参数传了会被忽略，返回里注明忽略了哪些。`,
+    rules: `用户说「围绕 X 梳理一下相关内容」就是 \`action=neighborhood\` + \`center=X\` + \`hops=2\`，**拿到子图之后由你自己整理成文，工具不做归纳**。
 
 **重名怎么办**（与 browse_topics、edit_page 同一套规则）：只命中一个就直接用；同名但类型不同时会报错列出「标题（类型）」，把 \`kind\` 传成括号里的类型再调一次；同名且同类型时会逐个列出所属与关联的页面（没有关联的列修改时间和正文第一句），每行末尾带一个路径（原文是短 ID）——让用户按所属和关联选，再把选中项的路径原样填回，**路径只用于回传，不必念给用户**。
 
@@ -626,7 +637,7 @@ export const TOOLS: McpToolDef[] = [
 
 /**
  * 英文版工具清单（界面语言为英文时发给模型）：与 TOOLS 同样六件、同名、同 inputSchema 结构
- * （type / required / enum 值 / 默认值完全一致），只有 description 与 annotations.title 是英文。
+ * （type / required / enum 值 / 默认值完全一致），只有 summary / rules 与 annotations.title 是英文。
  *
  * 枚举值、参数名、工具名和中文数据值（主题状态、「未归类」「未分类」、「主题介绍」、kind 的取值等）
  * 原样保留，并配一句英文解释提醒照原值传——写成英文会被当成不命中或静默落到默认值。
@@ -635,7 +646,7 @@ export const TOOLS: McpToolDef[] = [
 export const TOOLS_EN: McpToolDef[] = [
   {
     name: 'check_feeds',
-    description: `Look at the **content** of the user's subscriptions: which categories and feeds have unseen items, what a category / feed / time range has published, the full text of a single item, and the material for writing the Briefing. **\`action\` is required — one of four**; nothing is inferred from combinations of parameters.
+    summary: `Look at the **content** of the user's subscriptions: which categories and feeds have unseen items, what a category / feed / time range has published, the full text of a single item, and the material for writing the Briefing. **\`action\` is required — one of four**; nothing is inferred from combinations of parameters.
 
 **When to use**
 
@@ -653,9 +664,8 @@ A "category" is a folder the user puts feeds into (shown as Folders in the app, 
 - **\`read\`** · \`item\` required = read this item: title, feed, publish time, link, full text. The full text in the library is preferred; if there is none the app fetches it once on the spot; if that fails you get the summary with a note. Long text is cut at \`max_chars\` and the last line gives the next \`offset\` — pass it back unchanged as \`offset\` to keep reading. By default reading marks the item as seen; pass \`mark_seen: false\` to read without changing its status.
 - **\`digest_material\`** (\`date\` optional, default today) = material for the Briefing: the arrival-time window this Briefing covers, every item in the window grouped by category (short ID, title, feed, publish time, an excerpt of up to 1500 characters each), the full text of the user's "主题介绍" (Topic intros) document, the previous Briefing's summary and the first sentence of each of its sections (don't say the same thing two days in a row), whether today's Briefing already exists / has been edited by the user, and the writing rules \`rules\`. **This mode does not change the status of any item.** At most 80 items; beyond that the latest by arrival time are kept, with a note.
 
-Parameters an action doesn't use are ignored, and the result notes which ones.
-
-**Defaults**
+Parameters an action doesn't use are ignored, and the result notes which ones.`,
+    rules: `**Defaults**
 
 - When the user asks "anything new?", that means **unseen** — don't add a time window on your own; pass \`period=today\` only when the user says "today".
 - \`status\` defaults to \`unseen\`; if you pass \`period\` without \`status\` it widens to \`all\` automatically — looking back by time should include items already read.
@@ -740,16 +750,15 @@ Parameters an action doesn't use are ignored, and the result notes which ones.
   },
   {
     name: 'manage_feeds',
-    description: `Manage the **feeds** the user subscribes to: browse the built-in curated directory, see followed feeds, follow a feed, unfollow. For what's new in the subscriptions or what an item says, use \`check_feeds\`.
+    summary: `Manage the **feeds** the user subscribes to: browse the built-in curated directory, see followed feeds, follow a feed, unfollow. For what's new in the subscriptions or what an item says, use \`check_feeds\`.
 
 **Four actions**; \`action\` is required — nothing is inferred from combinations of parameters:
 
 - **\`directory\`** = browse the built-in curated directory (128 feeds). Without \`query\`, the whole directory grouped by category, each feed with its name and a one-line blurb, followed feeds marked; with \`query\`, filter the directory. Use this when the user asks "what feeds can I follow?" or "is there a feed about investing?".
 - **\`list\`** = see the feeds already **followed**: name, site, feed type, fetch interval, paused or not, last fetch time, failure reason. \`origin\` filters to \`builtin\` (from the built-in directory) or \`custom\` (added by the user from a link); omit it for all. Use this when the user asks "which feeds did I add myself?" — not \`check_feeds\`.
 - **\`follow\`** = follow a feed; **this really writes data**. \`target\` may be a feed name from the directory, a site's homepage link, a direct RSS link, or an \`rsshub://\` route — the tool works out which. A site link goes through discovery (direct link → address declared in the page → common paths); **when several candidates are found they are listed — ask the user which one; don't decide on your own**. If the feed is already followed you are told "already followed, named X" and nothing is added twice. On success the result explains that **historical articles from the first fetch are treated as seen and don't count as updates** — so don't follow up with "subscribed, but there are no updates".
-- **\`unfollow\`** = unfollow; \`feed\` is fuzzy-matched by feed name; **this really writes data**. Same rule as in the app: deleting a feed also deletes its items, but **material already saved into Topics is kept**. **You must confirm with the user before deleting**, and call only after they confirm; the result says how many items were deleted and how many saved Sources were kept.
-
-**When there is an error**
+- **\`unfollow\`** = unfollow; \`feed\` is fuzzy-matched by feed name; **this really writes data**. Same rule as in the app: deleting a feed also deletes its items, but **material already saved into Topics is kept**. **You must confirm with the user before deleting**, and call only after they confirm; the result says how many items were deleted and how many saved Sources were kept.`,
+    rules: `**When there is an error**
 
 - The link opens but no feed address is found: the site has no public RSS; you can suggest the user try an \`rsshub://\` route.
 - A feed or directory name doesn't match: the result lists similar names — ask the user; don't pick one at random.
@@ -794,7 +803,7 @@ Parameters an action doesn't use are ignored, and the result notes which ones.
   },
   {
     name: 'browse_topics',
-    description: `Browse the user's Wiki: Topics, the Sources and pages inside them, keyword search, and reading text. This is the **only read entry point** on the Topic side. **\`action\` is required — one of six**; nothing is inferred from combinations of parameters.
+    summary: `Browse the user's Wiki: Topics, the Sources and pages inside them, keyword search, and reading text. This is the **only read entry point** on the Topic side. **\`action\` is required — one of six**; nothing is inferred from combinations of parameters.
 
 **Topic statuses and kinds are fixed Chinese values**: when passing them as parameters, use the Chinese value exactly as written (results may show the English names; the English names are also accepted). Statuses: \`"待研究"\` (To research), \`"研究中"\` (In progress), \`"阶段完成"\` (Done for now). Kinds: \`"主题"\` (Topic), \`"原文"\` (Source), \`"总结页"\` (source summary page), \`"概念"\` (concept), \`"实体"\` (entity), \`"摘录"\` (excerpts), \`"主题总结"\` (Topic summary).
 
@@ -805,9 +814,8 @@ Parameters an action doesn't use are ignored, and the result notes which ones.
 - **\`search\`** · \`query\` required = keyword search, optionally with \`topic\` to limit to a Topic and \`kind\` to limit by kind. Each hit has its title, location, short ID, number of matches and up to three snippets with context; **snippets from Sources carry a character offset** — when reading on, put it into \`offset\` to jump straight to that passage instead of reading from the start.
 - **\`read_book\`** · \`book\` required = read a Source's text (title, Topic, format, total characters, a text segment; long text is cut at \`max_chars\` and the last line gives the next \`offset\`).
 - **\`read_page\`** · \`page\` required = read a page (frontmatter + body as-is). Custom modules in the body (interactive components with long source code) come back as a one-line placeholder \`[reading-module m1: title (react, code omitted)]\` without their code; search does not look inside module code either. Also pass \`module: "m1"\` to get that module's title, format, layout, width, full source (paged by \`offset\` when long), state and texts.
-- **\`module_guide\`** (nothing else needed) = the module writing guide — read it before writing or changing a module.
-
-Topic names, page titles and Source titles are all **fuzzy-matched**; when nothing matches the result lists the closest candidates — ask the user; don't pick one yourself and carry on. **Duplicate names** (same rules as get_relation_map and edit_page): if only one thing matches, use it; if the same name exists with different kinds, the error lists "title (kind)" — call again with \`kind\` set to the kind in parentheses; if the same name exists with the same kind, each one is listed with the pages it belongs to and is related to (unrelated ones show their modified time and first sentence), and each line ends with a path (a short ID for Sources) — let the user choose by what it belongs to and is related to, then pass the chosen path back unchanged; **the path is only for passing back, no need to read it out to the user**. \`page\` also accepts a page path directly. Parameters an action doesn't use are ignored, and the result notes which ones.
+- **\`module_guide\`** (nothing else needed) = the module writing guide — read it before writing or changing a module.`,
+    rules: `Topic names, page titles and Source titles are all **fuzzy-matched**; when nothing matches the result lists the closest candidates — ask the user; don't pick one yourself and carry on. **Duplicate names** (same rules as get_relation_map and edit_page): if only one thing matches, use it; if the same name exists with different kinds, the error lists "title (kind)" — call again with \`kind\` set to the kind in parentheses; if the same name exists with the same kind, each one is listed with the pages it belongs to and is related to (unrelated ones show their modified time and first sentence), and each line ends with a path (a short ID for Sources) — let the user choose by what it belongs to and is related to, then pass the chosen path back unchanged; **the path is only for passing back, no need to read it out to the user**. \`page\` also accepts a page path directly. Parameters an action doesn't use are ignored, and the result notes which ones.
 
 **\`search\` rules**: literal substring matching, the same for Chinese and English, **no semantic search**. Several space-separated words must **all** match; wrap a phrase in quotes to match it as a whole. If you can't think of the exact word, try a few synonyms in separate searches — that works better than one broad word. \`kind\` may be "主题" / "原文" / "总结页" / "概念" / "实体" / "摘录" / "主题总结": \`"主题"\` searches Topic names and summaries (Topics have no body), for questions like "is there a Topic about investing?"; the others search body text. Omit \`kind\` to search everything, grouped by kind. 20 hits by default; when there are more, the last line says how to narrow down. On zero hits, rephrase and search again before answering "nothing". A \`query\` shorter than 2 characters is rejected.
 
@@ -894,7 +902,7 @@ Topic names, page titles and Source titles are all **fuzzy-matched**; when nothi
   },
   {
     name: 'manage_topics',
-    description: `Manage the **Topic** container: create / rename / change status / delete / put things into a Topic. **This really writes the user's data.** Writing page bodies belongs to \`edit_page\`; viewing Topics belongs to \`browse_topics\`.
+    summary: `Manage the **Topic** container: create / rename / change status / delete / put things into a Topic. **This really writes the user's data.** Writing page bodies belongs to \`edit_page\`; viewing Topics belongs to \`browse_topics\`.
 
 **Topic statuses are fixed Chinese values**: pass them exactly as written, never translated — \`"待研究"\` (To research), \`"研究中"\` (In progress), \`"阶段完成"\` (Done for now).
 
@@ -904,9 +912,8 @@ Topic names, page titles and Source titles are all **fuzzy-matched**; when nothi
 - **\`rename\`** = rename; pass \`topic\` + \`new_name\`. A Topic's name is its identity: renaming also updates links and memberships pointing to it in other pages, in one commit; the result says how many places changed. A duplicate name is rejected.
 - **\`set_status\`** = change status; \`status\` is one of: "待研究" / "研究中" / "阶段完成".
 - **\`delete\`** = delete a Topic. **Confirm with the user before calling.** Same rule as in the app: the Topic itself and its Topic summaries are deleted, **the Sources in it are not** — they all go back to Unsorted; tell the user this so they don't think the material is gone too. The result reports the impact: how many Topic summaries were deleted and how many Sources went back to Unsorted.
-- **\`move\`** = put things into a Topic. This is the **only way to save anything**: subscription items, web links, local files, Sources already in the library, Topic summaries — all go through it; there is no other import tool. **A Source and a Topic summary can each belong to only one Topic**: move really moves — putting it into a new Topic takes it out of the old one automatically; if another Topic wants to use it, cite it in the body — citing doesn't count as belonging.
-
-**\`move\` details**
+- **\`move\`** = put things into a Topic. This is the **only way to save anything**: subscription items, web links, local files, Sources already in the library, Topic summaries — all go through it; there is no other import tool. **A Source and a Topic summary can each belong to only one Topic**: move really moves — putting it into a new Topic takes it out of the old one automatically; if another Topic wants to use it, cite it in the body — citing doesn't count as belonging.`,
+    rules: `**\`move\` details**
 
 - \`items\` is an array and may mix: subscription item short IDs (copied from \`check_feeds\`), links, local file paths, Source short IDs, Topic summary titles; the tool tells them apart by their shape.
 - \`topic\` takes **one** target Topic name only (several are rejected), or the literal value \`"未归类"\` (Unsorted — pass it exactly as written to take Sources out of their Topic; a Topic summary always belongs to some Topic and can't be moved to Unsorted — if it's no longer wanted, use \`delete\` in \`edit_page\`). **A target Topic that doesn't exist is not created automatically**: the result gives similar candidates — ask the user first; once they confirm they want a new one, call again with \`new_topic: true\` and \`intro\` (the new Topic's description). Don't create it directly to save a round trip — that produces piles of near-duplicate Topics.
@@ -975,7 +982,7 @@ Topic names, page titles and Source titles are all **fuzzy-matched**; when nothi
   },
   {
     name: 'edit_page',
-    description: `Write page bodies and frontmatter: create / exact replace / append / rewrite the whole page / change frontmatter / delete / change one module. **This really writes the user's data**; every call is saved to disk and committed. The Topic container belongs to \`manage_topics\`; reading pages belongs to \`browse_topics\`.
+    summary: `Write page bodies and frontmatter: create / exact replace / append / rewrite the whole page / change frontmatter / delete / change one module. **This really writes the user's data**; every call is saved to disk and committed. The Topic container belongs to \`manage_topics\`; reading pages belongs to \`browse_topics\`.
 
 **Page kinds are fixed Chinese values**: pass \`kind\` exactly as written, never translated — \`"主题总结"\` (Topic summary), \`"总结页"\` (source summary page), \`"概念页"\` (concept page), \`"实体页"\` (entity page), \`"速递"\` (Briefing).
 
@@ -989,9 +996,8 @@ Five kinds of page can be written: **Topic summaries** (under a Topic), **source
 - **\`replace\`** = rewrite the whole body. **Only when the page's content has been overturned as a whole by new material**; never use it to reorder or rewrite unchanged paragraphs in passing — that floods the app with meaningless review annotations. Before calling, tell the user this will overwrite the whole page.
 - **\`set_meta\`** = change only the frontmatter, not the body: relation arrays, which Sources it is attached to (\`books\`), which Topic a Topic summary belongs to (\`topic\`). **A Topic summary can belong to only one Topic**: \`topic\` or \`relations.parent\` takes exactly one Topic name; several or none are rejected.
 - **\`delete\`** = delete this page. **Confirm with the user before calling.** Only this page is deleted, nothing cascades; links to it from other pages become dangling, and the result lists the affected pages.
-- **\`edit_module\`** = change one custom module only: pass \`page\`, \`module\` (the placeholder id, e.g. \`m1\`) and whichever of \`code\` / \`module_format\` / \`title\` / \`layout\` / \`width\` changes; the rest of the page is untouched, and the user's edited text and state are kept by default (\`reset_texts\` / \`reset_state\` clear them).
-
-**Hard rules** (breaking them means nothing is written; the result says what to do next)
+- **\`edit_module\`** = change one custom module only: pass \`page\`, \`module\` (the placeholder id, e.g. \`m1\`) and whichever of \`code\` / \`module_format\` / \`title\` / \`layout\` / \`width\` changes; the rest of the page is untouched, and the user's edited text and state are kept by default (\`reset_texts\` / \`reset_state\` clear them).`,
+    rules: `**Hard rules** (breaking them means nothing is written; the result says what to do next)
 
 - **Read the page with \`browse_topics(action="read_page", page=…)\` before changing it**: \`edit\` needs a snippet of the original text, and an \`old_text\` written from memory will never match. When it doesn't match or matches several times, the result gives the match count — read the full text and try again.
 - **Never write frontmatter by hand**: a \`---\` frontmatter block in \`body\` is rejected outright. Status, membership, attached Sources and relations all go through parameters and are serialized locally.
@@ -1121,7 +1127,7 @@ Five kinds of page can be written: **Topic summaries** (under a Topic), **source
   },
   {
     name: 'get_relation_map',
-    description: `Look at the **web of relations** in the user's Wiki: an overview of the whole library, or the N-hop neighborhood around one page / Source. Read-only — **to change relations, use \`set_meta\` in \`edit_page\`**.
+    summary: `Look at the **web of relations** in the user's Wiki: an overview of the whole library, or the N-hop neighborhood around one page / Source. Read-only — **to change relations, use \`set_meta\` in \`edit_page\`**.
 
 Nodes are pages and Sources; there are seven kinds of edge: parent-child, related, depends on, conflicts with, \`[[links]]\` in body text, page attached to a Source, and Topic contains Source. Edge directions: parent-child points from parent to child; page-attached-to-Source points from the page (source summary / concept / entity / excerpts) to the Source; Topic-contains-Source points from the Topic to the Source; body links point from the citing page to the cited one.
 
@@ -1132,9 +1138,8 @@ Nodes are pages and Sources; there are seven kinds of edge: parent-child, relate
 - **\`overview\`** (\`topic\` optional) = overview: node counts by kind, edge counts by type, the **top ten hubs** (nodes with the most edges), and the **list of conflict edges**. The full edge table is not returned. Add \`topic\` to limit the scope to one Topic (that Topic's Sources, the pages attached to them, that Topic's Topic summaries, and the edges among them). Use this when the user asks "what does my Wiki look like overall?" or "are there conflicting claims?".
 - **\`neighborhood\`** · \`center\` required = neighborhood subgraph: \`center\` is a page title, Source title, page path or Source short ID (\`b_xxxxxx\`, the one browse_topics gives), fuzzy-matched; candidates are returned when nothing matches; \`kind\` may limit the kind. \`hops\` defaults to 1, **at most 2** — one hop is directly related, two hops is related-to-related; further out it equals the whole library in a small one and floods the context in a large one; more than 2 is rejected. Returns the node list (with kind and short ID) and the edges grouped by type, each edge written as a plain sentence.
 
-Parameters an action doesn't use are ignored, and the result notes which ones.
-
-When the user says "pull together everything related to X", that means \`action=neighborhood\` + \`center=X\` + \`hops=2\`; **once you have the subgraph, organize it into prose yourself — the tool does not summarize**.
+Parameters an action doesn't use are ignored, and the result notes which ones.`,
+    rules: `When the user says "pull together everything related to X", that means \`action=neighborhood\` + \`center=X\` + \`hops=2\`; **once you have the subgraph, organize it into prose yourself — the tool does not summarize**.
 
 **Duplicate names** (same rules as browse_topics and edit_page): if only one thing matches, use it; if the same name exists with different kinds, the error lists "title (kind)" — call again with \`kind\` set to the kind in parentheses; if the same name exists with the same kind, each one is listed with the pages it belongs to and is related to (unrelated ones show their modified time and first sentence), and each line ends with a path (a short ID for Sources) — let the user choose by what it belongs to and is related to, then pass the chosen path back unchanged; **the path is only for passing back, no need to read it out to the user**.
 
@@ -1186,9 +1191,37 @@ When the neighborhood has more than 50 nodes, only the 50 with the most edges ar
   },
 ];
 
-/** 按界面语言取工具清单：英文给 TOOLS_EN，其余一律中文版 TOOLS */
-export function toolDefs(lang: McpUiLanguage): McpToolDef[] {
+/** 按界面语言取源定义（两层形态）：英文给 TOOLS_EN，其余一律中文版 TOOLS */
+export function toolDefSources(lang: McpUiLanguage): McpToolDef[] {
   return lang === 'en' ? TOOLS_EN : TOOLS;
+}
+
+const builtDefs = new Map<string, McpToolDefOut[]>();
+
+/**
+ * 按界面语言取发给宿主的工具清单。layout 默认 'mcp'：description = summary + 空行 + rules；
+ * 'split'：description = summary（rules 用 toolRulesPrompt 放进系统提示词）。
+ * 同一语言同一拼法每次返回同一个数组。
+ */
+export function toolDefs(lang: McpUiLanguage, opts: { layout?: ToolDefLayout } = {}): McpToolDefOut[] {
+  const layout = opts.layout ?? 'mcp';
+  const key = `${lang === 'en' ? 'en' : 'zh'}:${layout}`;
+  let defs = builtDefs.get(key);
+  if (!defs) {
+    defs = toolDefSources(lang).map(({ name, summary, rules, inputSchema, annotations }) => ({
+      name,
+      description: layout === 'mcp' ? `${summary}\n\n${rules}` : summary,
+      inputSchema,
+      ...(annotations ? { annotations } : {}),
+    }));
+    builtDefs.set(key, defs);
+  }
+  return defs;
+}
+
+/** 六件的规则层按工具顺序拼成一段，每件前面一行「## 工具名」，给 split 拼法的系统提示词用 */
+export function toolRulesPrompt(lang: McpUiLanguage): string {
+  return toolDefSources(lang).map(tool => `## ${tool.name}\n\n${tool.rules}`).join('\n\n');
 }
 
 /** 工具名清单（分发时的白名单与错误文案用） */

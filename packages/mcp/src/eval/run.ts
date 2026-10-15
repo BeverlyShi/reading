@@ -9,6 +9,7 @@ import { join } from 'node:path';
 
 import { openAppDb } from '@reading/core/db/node';
 import { createNodeToolDeps } from '@reading/core/node';
+import type { ToolDefLayout } from '@reading/core/tools';
 
 import { callApp, isAppRunning } from '../appBridge.js';
 import type { DispatchPorts } from '../dispatch.js';
@@ -33,6 +34,8 @@ export interface RunOptions {
   systemFile?: string;
   writeMode: 'dry' | 'real';
   maxTurns: number;
+  /** 工具说明拼法，默认 'mcp' */
+  layout?: ToolDefLayout;
   /** evals/runs 目录 */
   runsDir: string;
   /** 每遍落盘后推到 Phoenix；不给 = 不推 */
@@ -61,6 +64,7 @@ async function runAttempt(
     ports,
     writeMode: opts.writeMode,
     maxTurns: opts.maxTurns,
+    layout: opts.layout ?? 'mcp',
   });
   const startedAt = Date.now();
   const timer = setTimeout(() => {
@@ -85,6 +89,7 @@ async function runAttempt(
     model,
     lang: opts.lang,
     writeMode: opts.writeMode,
+    layout: opts.layout ?? 'mcp',
     systemPrompt,
     tools,
     prompt: c.prompt,
@@ -120,12 +125,13 @@ export async function runEval(opts: RunOptions): Promise<{ summary: RunSummary; 
   const ports: DispatchPorts = { deps, isAppRunning, callApp };
 
   const extra = opts.systemFile ? await readFile(opts.systemFile, 'utf8') : undefined;
-  const systemPrompt = buildSystemPrompt(opts.lang, extra);
+  const layout = opts.layout ?? 'mcp';
+  const systemPrompt = buildSystemPrompt(opts.lang, extra, layout);
 
   const runId = runIdNow();
   const dir = join(opts.runsDir, runId);
   await mkdir(dir, { recursive: true });
-  log(`跑批 ${runId}：${opts.cases.length} 题，模型 ${provider}/${id}，写入${opts.writeMode === 'dry' ? '拦截' : '真实执行'}`);
+  log(`跑批 ${runId}：${opts.cases.length} 题，模型 ${provider}/${id}，写入${opts.writeMode === 'dry' ? '拦截' : '真实执行'}，说明拼法 ${layout}`);
 
   const summary: RunSummary = {
     runId,
@@ -134,6 +140,7 @@ export async function runEval(opts: RunOptions): Promise<{ summary: RunSummary; 
     system: opts.systemFile ?? null,
     lang: opts.lang,
     writeMode: opts.writeMode,
+    layout,
     cases: [],
   };
 

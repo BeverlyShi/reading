@@ -61,7 +61,7 @@ import {
   parseDigestFile,
   toolDefs,
   type McpDigestEntry,
-  type McpToolDef,
+  type McpToolDefOut,
   type McpToolDeps as CoreMcpToolDeps,
   type McpToolReply,
 } from '@reading/core/tools';
@@ -531,7 +531,7 @@ export async function executeMcpTool(
  */
 export async function listMcpTools(
   deps: Pick<McpToolDeps, 'uiLanguage'> = productionMcpToolDeps,
-): Promise<{ tools: McpToolDef[] }> {
+): Promise<{ tools: McpToolDefOut[] }> {
   return { tools: toolDefs(await deps.uiLanguage()) };
 }
 

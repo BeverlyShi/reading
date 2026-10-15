@@ -6,6 +6,8 @@
  * pi-agent-core 的类型，单测可以手搓事件。
  */
 
+import type { ToolDefLayout } from '@reading/core/tools';
+
 /** 工具返回文字落进 trace 的上限，超出截掉并在尾部注明 */
 export const TOOL_RESULT_MAX_CHARS = 20_000;
 
@@ -39,8 +41,11 @@ export interface EvalTrace {
   model: { provider: string; id: string; reasoning?: string };
   lang: 'zh' | 'en';
   writeMode: 'dry' | 'real';
+  /** 工具说明拼法（--layout）；批 2b 之前的 trace 没有这个字段，等同 'mcp' */
+  layout: ToolDefLayout;
   systemPrompt: string;
-  tools: Array<{ name: string; descriptionChars: number }>;
+  /** rulesChars：批 2b 之前的 trace 没有 */
+  tools: Array<{ name: string; descriptionChars: number; rulesChars?: number }>;
   /** 题目给用户说的话 */
   prompt: string;
   startedAt: number;

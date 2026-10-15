@@ -8,6 +8,8 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import type { ToolDefLayout } from '@reading/core/tools';
+
 import type { CaseVerdict } from './judge.js';
 
 export interface SummaryAttempt {
@@ -33,6 +35,8 @@ export interface RunSummary {
   system: string | null;
   lang: 'zh' | 'en';
   writeMode: 'dry' | 'real';
+  /** 工具说明拼法（--layout）；批 2b 之前的 summary 没有这个字段，等同 'mcp' */
+  layout: ToolDefLayout;
   cases: SummaryCase[];
 }
 
@@ -47,8 +51,9 @@ export function renderReport(summary: RunSummary): string {
   lines.push(`# 评测报告 ${summary.runId}`);
   lines.push('');
   lines.push(`- 模型：${model}`);
-  lines.push(`- 系统提示词：${summary.system ?? '无（只有运行信息）'}`);
+  lines.push(`- 系统提示词文件：${summary.system ?? '无'}（开头固定一句运行信息${summary.layout === 'split' ? '，split 拼法下规则层也在这里' : ''}）`);
   lines.push(`- 语言：${summary.lang}　写入：${summary.writeMode === 'dry' ? '拦截（dry）' : '真实写入'}`);
+  lines.push(`- 工具说明拼法：${summary.layout === 'split' ? 'split（规则层进系统提示词）' : 'mcp（说明 = 参数层 + 规则层）'}`);
   lines.push('');
   lines.push('| 题号 | 标题 | 各遍 | 判定 | 工具序列 |');
   lines.push('| --- | --- | --- | --- | --- |');
