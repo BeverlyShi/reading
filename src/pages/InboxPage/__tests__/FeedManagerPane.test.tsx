@@ -1,6 +1,6 @@
 /**
  * FeedManagerPane.test.tsx — 发现页表格（发现页表格化方案 §3）：目录一行一个源（信源 / 分类 / 介绍 / 订阅）、
- * 没有分类标签行与「全部订阅」、页头「添加来源」「OPML」、工具条的搜索 / 分类 / 状态 / 语言 / 隐藏筛选与「重置 ×」、
+ * 没有分类标签行与「全部订阅」、页头「添加来源」「OPML」、工具条的搜索 / 分类 / 状态（默认「未订阅」）/ 语言 / 隐藏筛选与「重置 ×」、
  * 信源列的标记小标签与分类说明悬停、
  * 行内「+ 订阅」弹主题选择器选完即订、已订阅行「✓ 已订阅 · 主题名」+「取消订阅」、多选浮条（混选时各管各的、置灰规则）。
  *
@@ -78,13 +78,24 @@ const tick = (title: string, shift = false) =>
   fireEvent.click(screen.getByRole('checkbox', { name: `选择${title}` }), { shiftKey: shift });
 const openFilter = (label: RegExp) => fireEvent.click(screen.getByRole('button', { name: label }));
 
-beforeEach(() => {
-  vi.clearAllMocks();
-  state.folders = [{ id: 'f1', name: '博客', sortOrder: 0, createdAt: 0 }];
+/** 订阅了其中两个源（少数派未分类、阮一峰在「博客」）：看已订阅行的用例用它，再 showAll 把默认的「未订阅」状态筛选取消 */
+const subscribeTwo = () => {
   state.feeds = [
     feed('a', '少数派', 'https://sspai.com/feed'),
     feed('b', '阮一峰', 'https://ruanyifeng.com/atom.xml', { folderId: 'f1' }),
   ];
+};
+/** 状态筛选默认是「未订阅」：再点一下取消，看全部 */
+const showAll = () => {
+  openFilter(/^状态/);
+  fireEvent.click(screen.getByRole('checkbox', { name: '未订阅' }));
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  state.folders = [{ id: 'f1', name: '博客', sortOrder: 0, createdAt: 0 }];
+  // 默认一个都没订：状态筛选默认「未订阅」也能看到目录里的全部源
+  state.feeds = [];
 });
 
 describe('表格', () => {
@@ -116,7 +127,9 @@ describe('表格', () => {
   });
 
   it('已订阅行：「✓ 已订阅 · 主题名」，没归主题的报「未分类」；未订阅行只有「+ 订阅」', () => {
+    subscribeTwo();
     renderPane();
+    showAll();
     expect(rowOf('阮一峰')).toHaveTextContent('已订阅 ·博客');
     expect(rowOf('少数派')).toHaveTextContent('已订阅 ·未分类');
     expect(within(rowOf('The Verge')).getByRole('button', { name: '订阅：The Verge' })).toBeInTheDocument();
@@ -146,14 +159,21 @@ describe('工具条筛选', () => {
     expect(screen.getByRole('button', { name: /^分类/ })).toHaveTextContent('分类设计');
   });
 
-  it('状态：已订阅 / 未订阅，再点同一个取消', () => {
+  it('状态：默认「未订阅」（不出「重置」）；再点同一个取消看全部，「重置」回到未订阅；可换「已订阅」', () => {
+    subscribeTwo();
     renderPane();
-    openFilter(/^状态/);
-    fireEvent.click(screen.getByRole('checkbox', { name: '未订阅' }));
+    expect(screen.getByRole('button', { name: /^状态/ })).toHaveTextContent('状态未订阅');
     expect(rowTitles()).toEqual(['The Verge', 'Sidebar']);
-    openFilter(/^状态/);
-    fireEvent.click(screen.getByRole('checkbox', { name: '未订阅' }));
+    expect(screen.queryByRole('button', { name: '重置' })).not.toBeInTheDocument();
+
+    showAll();
     expect(rowTitles()).toHaveLength(4);
+    fireEvent.click(screen.getByRole('button', { name: '重置' }));
+    expect(rowTitles()).toEqual(['The Verge', 'Sidebar']);
+
+    openFilter(/^状态/);
+    fireEvent.click(screen.getByRole('checkbox', { name: '已订阅' }));
+    expect(rowTitles()).toEqual(['少数派', '阮一峰']);
   });
 
   it('语言：中文 / 英文，选完关弹层、徽标报语言名，再点同一个取消', async () => {
@@ -221,7 +241,9 @@ describe('行内订阅 / 取消订阅', () => {
   });
 
   it('已订阅行「取消订阅」：不弹确认，直接交给 unsubscribeFeeds', () => {
+    subscribeTwo();
     renderPane();
+    showAll();
     fireEvent.click(screen.getByRole('button', { name: '取消订阅：少数派' }));
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
     expect(actions.unsubscribeFeeds).toHaveBeenCalledWith([state.feeds[0]]);
@@ -244,7 +266,9 @@ describe('多选浮条', () => {
   });
 
   it('混选：「订阅到…」只订未订阅的（提示已订阅的会跳过），「取消订阅」只取消已订阅的；做完清空选择', async () => {
+    subscribeTwo();
     renderPane();
+    showAll();
     tick('少数派');
     tick('The Verge');
     tick('Sidebar');
@@ -263,7 +287,9 @@ describe('多选浮条', () => {
   });
 
   it('全是已订阅 →「订阅到…」置灰；全是未订阅 →「取消订阅」置灰', () => {
+    subscribeTwo();
     renderPane();
+    showAll();
     tick('少数派');
     tick('阮一峰');
     expect(within(bar()!).getByRole('button', { name: '订阅到…' })).toBeDisabled();
