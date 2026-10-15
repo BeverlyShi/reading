@@ -1,8 +1,8 @@
 /**
- * FeedManagerPane — 「发现」页，订阅档右栏的另一种内容；入口是全局侧栏订阅子树末尾的「发现更多源」。
+ * FeedManagerPane — 「发现」页，订阅档右栏的另一种内容；入口是「管理源」页工具条上的「发现更多源」，面包屑「订阅 / 管理源 / 发现」。
  *
  * 只管「找源、加源」（发现页表格化方案 §3）：内置精选目录摊成一张表（DiscoverTable），一行一个源、按目录顺序，
- * 上面一条工具条：搜索（名称 / 介绍 / 分类名）· 分类（多选）· 状态（已订阅 / 未订阅，单选可取消）
+ * 上面一条工具条：搜索（名称 / 介绍 / 分类名）· 分类（多选）· 状态（已订阅 / 未订阅，单选可取消；默认「未订阅」，取消掉看全部）
  * · 语言（中文 / 英文，单选可取消）· 隐藏（付费墙 / 高频 / 公众号，多选）·「重置 ×」。
  * 筛选只在本页内存里（不进 inboxStore、不落盘），行怎么筛见 feed/discoverTable。
  * 表里每行订阅 / 取消订阅；勾选后底部浮条（DiscoverBulkBar）批量「订阅到…」/「取消订阅」。改筛选就清掉勾选。
@@ -218,12 +218,20 @@ export function FeedManagerPane({ onOpenInbox }: {
     </div>
   );
 
+  /** 面包屑「管理源」：回到全部范围的管理源视图 */
+  const backToManage = () => {
+    const inbox = useInboxStore.getState();
+    inbox.setScope({ kind: 'all' });
+    inbox.setFeedView('manage');
+    onOpenInbox();
+  };
+
   return (
     <>
       <div data-tauri-drag-region="deep" className="flex min-h-9 shrink-0 items-center gap-3">
         <Breadcrumb
           className="flex-1"
-          items={[{ label: t('nav.feeds'), onClick: onOpenInbox }, { label: t('nav.discover') }]}
+          items={[{ label: t('nav.feeds') }, { label: t('views.manage'), onClick: backToManage }, { label: t('nav.discover') }]}
         />
         <Button size="sm" onClick={() => setAddOpen(true)}>{t('addSource.title')}</Button>
         <DropdownMenu>

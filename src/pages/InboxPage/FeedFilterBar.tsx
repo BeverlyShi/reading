@@ -19,7 +19,7 @@
  */
 import { useMemo, useState, type ComponentProps, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CalendarDays, CircleDot, Folder, Plus, Rss, Search, X } from 'lucide-react';
+import { CalendarDays, ChevronRight, CircleDot, Folder, Plus, Rss, Search, X } from 'lucide-react';
 import { enUS, zhCN } from 'react-day-picker/locale';
 import { Button } from '@/components/ui/button';
 import { Calendar, CalendarDayButton } from '@/components/ui/calendar';
@@ -33,7 +33,7 @@ import {
   type FeedFilters, type FeedHealth, type FeedOptionGroup, type ManageFilters, type StatusFilter, type TimePreset,
 } from '@/services/feed/feedTable';
 import { FeedAvatar } from './FeedAvatar';
-import type { FeedFolder } from '@/services/feed/types';
+import type { Feed, FeedFolder } from '@/services/feed/types';
 
 /** 虚线筛选按钮（.fbtn） */
 export const FILTER_BTN = 'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-dashed border-border bg-background px-2.5 text-xs outline-hidden transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-muted';
@@ -228,39 +228,30 @@ function TopicFilterMenu({ options, selected, onChange }: {
   );
 }
 
+/**
+ * 订阅源筛选：全部页是「分类 → 分类下的源」两级，分类与源前面都是勾选框——勾分类 = 这个分类的源全选 / 全不选，
+ * 选了一部分时分类的框是半选；分类右边的箭头展开它的源，开弹层时选了一部分的分类自动展开。分类页只有一组，平铺不分级。
+ * 选中仍记成源 id 的列表（filters.feedIds），徽标里整组选中的报分类名（feedFilterBadges）。
+ */
 function FeedSourceFilterMenu({ groups, grouped, selected, onChange }: {
   groups: FeedOptionGroup[];
-  /** 全部页按主题分组报组名；主题页只有一组，不报 */
+  /** 全部页按分类分两级；分类页只有一组，平铺 */
   grouped: boolean;
   selected: string[];
   onChange: (feedIds: string[]) => void;
 }) {
   const { t } = useTranslation('feeds');
-  const feeds = groups.flatMap(group => group.feeds);
   return (
     <Popover>
       <PopoverTrigger className={FILTER_BTN}>
-        <FilterButtonBody icon={<Rss className="size-3" />} label={t('filter.feed')} badges={feedFilterBadges(selected, feeds)} />
+        <FilterButtonBody icon={<Rss className="size-3" />} label={t('filter.feed')} badges={feedFilterBadges(selected, groups)} />
       </PopoverTrigger>
-      <PopoverContent align="start" className="max-h-[360px] w-60 overflow-y-auto bg-background p-1">
-        {groups.map(group => (
-          <div key={group.folderId ?? 'unfiled'} role="group" aria-label={grouped ? group.name : undefined}>
-            {grouped && <div className="px-2 pt-1.5 pb-1 text-[11px] text-muted-foreground">{group.name}</div>}
-            {group.feeds.map(feed => {
-              const on = selected.includes(feed.id);
-              return (
-                <label key={feed.id} className={OPTION}>
-                  <Checkbox
-                    checked={on}
-                    onCheckedChange={() => onChange(on ? selected.filter(id => id !== feed.id) : [...selected, feed.id])}
-                  />
-                  <FeedAvatar feed={feed} className="size-[18px] rounded-sm text-[10px]" />
-                  <span className="min-w-0 flex-1 truncate">{feed.title}</span>
-                </label>
-              );
-            })}
-          </div>
-        ))}
+      <PopoverContent align="start" className="max-h-[360px] w-64 overflow-y-auto bg-background p-1">
+        {grouped
+          ? <FeedSourceTree groups={groups} selected={selected} onChange={onChange} />
+          : groups.flatMap(group => group.feeds).map(feed => (
+            <FeedOption key={feed.id} feed={feed} selected={selected} onChange={onChange} />
+          ))}
         {selected.length > 0 && (
           <>
             <div className="-mx-1 my-1 h-px bg-border" />
@@ -270,6 +261,79 @@ function FeedSourceFilterMenu({ groups, grouped, selected, onChange }: {
       </PopoverContent>
     </Popover>
   );
+}
+
+function FeedOption({ feed, selected, onChange }: { feed: Feed; selected: string[]; onChange: (feedIds: string[]) => void }) {
+  const on = selected.includes(feed.id);
+  return (
+    <label className={OPTION}>
+      <Checkbox
+        checked={on}
+        onCheckedChange={() => onChange(on ? selected.filter(id => id !== feed.id) : [...selected, feed.id])}
+      />
+      <FeedAvatar feed={feed} className="size-[18px] rounded-sm text-[10px]" />
+      <span className="min-w-0 flex-1 truncate">{feed.title}</span>
+    </label>
+  );
+}
+
+/** 两级的那一块：弹层每次打开都重新挂，展开状态从「选了一部分的分类」起步 */
+function FeedSourceTree({ groups, selected, onChange }: {
+  groups: FeedOptionGroup[];
+  selected: string[];
+  onChange: (feedIds: string[]) => void;
+}) {
+  const { t } = useTranslation('feeds');
+  const keyOf = (group: FeedOptionGroup) => group.folderId ?? 'unfiled';
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(groups
+    .filter(group => {
+      const count = group.feeds.filter(feed => selected.includes(feed.id)).length;
+      return count > 0 && count < group.feeds.length;
+    })
+    .map(keyOf)));
+  const toggleExpanded = (key: string) => setExpanded(prev => {
+    const next = new Set(prev);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    return next;
+  });
+
+  return groups.map(group => {
+    const key = keyOf(group);
+    const ids = group.feeds.map(feed => feed.id);
+    const count = ids.filter(id => selected.includes(id)).length;
+    const all = count === ids.length;
+    const open = expanded.has(key);
+    return (
+      <div key={key} role="group" aria-label={group.name}>
+        <div className="flex items-center">
+          <label className={cn(OPTION, 'min-w-0 flex-1')}>
+            <Checkbox
+              checked={all}
+              indeterminate={count > 0 && !all}
+              onCheckedChange={() => onChange(all
+                ? selected.filter(id => !ids.includes(id))
+                : [...selected, ...ids.filter(id => !selected.includes(id))])}
+            />
+            <span className="min-w-0 flex-1 truncate">{group.name}</span>
+          </label>
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-label={t(open ? 'filter.collapseFolder' : 'filter.expandFolder', { name: group.name })}
+            onClick={() => toggleExpanded(key)}
+            className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <ChevronRight className={cn('size-3 transition-transform duration-150', open && 'rotate-90')} />
+          </button>
+        </div>
+        {open && (
+          <div className="pl-5">
+            {group.feeds.map(feed => <FeedOption key={feed.id} feed={feed} selected={selected} onChange={onChange} />)}
+          </div>
+        )}
+      </div>
+    );
+  });
 }
 
 /** 工具条最左的搜索框（带放大镜） */

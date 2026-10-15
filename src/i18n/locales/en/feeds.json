@@ -29,6 +29,8 @@
     "searchFeeds": "Search feeds",
     "reset": "Reset",
     "clearFilter": "Clear filter",
+    "expandFolder": "Expand {{name}}",
+    "collapseFolder": "Collapse {{name}}",
     "addFeed": "Add feed"
   },
   "errors": {
@@ -162,8 +164,7 @@
   "nav": {
     "feeds": "Feeds",
     "discover": "Discover",
-    "updates": "Updates",
-    "overview": "Overview"
+    "updates": "Updates"
   },
   "reader": {
     "publishedAt": "{{date}} {{time}}",
@@ -251,9 +252,8 @@
     "followFailed": "Couldn't subscribe"
   },
   "views": {
-    "label": "Feed views",
-    "digest": "Updates",
-    "stream": "Items",
+    "digest": "Daily digest",
+    "stream": "All items",
     "manage": "Manage feeds"
   },
   "page": {

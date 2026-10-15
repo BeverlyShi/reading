@@ -235,10 +235,41 @@ export function feedFilterOptions(
     .filter(group => group.feeds.length > 0);
 }
 
-/** 订阅源筛选按钮上的徽标：1–2 个报源名，多于 2 个报「多个订阅源」；找不到名字的源不报。 */
-export function feedFilterBadges(feedIds: string[], feeds: Feed[]): string[] {
-  if (feedIds.length > 2) return [i18n.t('feeds:filter.multipleFeeds')];
-  return feedIds.flatMap(id => feeds.find(feed => feed.id === id)?.title ?? []);
+/**
+ * 订阅源筛选按钮上的徽标：一个分类的源全选中就报分类名，其余单选的源报源名；合起来 1–2 个照报，
+ * 多于 2 个报「多个订阅源」；找不到名字的源不报。
+ */
+export function feedFilterBadges(feedIds: string[], groups: FeedOptionGroup[]): string[] {
+  const chosen = new Set(feedIds);
+  const covered = new Set<string>();
+  const names: string[] = [];
+  for (const group of groups) {
+    if (group.feeds.length > 0 && group.feeds.every(feed => chosen.has(feed.id))) {
+      names.push(group.name);
+      for (const feed of group.feeds) covered.add(feed.id);
+    }
+  }
+  const feeds = groups.flatMap(group => group.feeds);
+  for (const id of feedIds) {
+    if (covered.has(id)) continue;
+    const title = feeds.find(feed => feed.id === id)?.title;
+    if (title) names.push(title);
+  }
+  return names.length > 2 ? [i18n.t('feeds:filter.multipleFeeds')] : names;
+}
+
+/**
+ * 订阅源筛选正好是某一个分类的全部源（不多不少）时给出这个分类（null = 未分类），否则 undefined。
+ * 侧栏点分类 = 全部条目 + 订阅源筛到这个分类，侧栏据此亮那个分类。空分类没有源，筛不出来，永远 undefined。
+ */
+export function filterFolder(feedIds: string[], feeds: Feed[], folders: FeedFolder[]): string | null | undefined {
+  if (feedIds.length === 0) return undefined;
+  const chosen = new Set(feedIds);
+  const first = feeds.find(feed => chosen.has(feed.id));
+  if (!first) return undefined;
+  const folderId = feedFolderOf(first, folders);
+  const members = feeds.filter(feed => feedFolderOf(feed, folders) === folderId);
+  return members.length === chosen.size && members.every(feed => chosen.has(feed.id)) ? folderId : undefined;
 }
 
 /**

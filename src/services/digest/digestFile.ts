@@ -67,6 +67,30 @@ export function monthDayLabel(date: string): string {
   return new Intl.DateTimeFormat(locale, { month: locale === 'en' ? 'short' : 'long', day: 'numeric' }).format(new Date(y, m - 1, d));
 }
 
+/** 界面上的星期：zh「周四」/ en「Thu」 */
+export function weekdayLabel(date: string): string {
+  const [y, m, d] = date.split('-').map(Number);
+  const locale = currentUiLanguage() === 'en' ? 'en' : 'zh-CN';
+  return new Intl.DateTimeFormat(locale, { weekday: 'short' }).format(new Date(y, m - 1, d));
+}
+
+/**
+ * 速递的开头一段（规则里的「今日总结段」：第一个标题之前的那段话）去掉角标与标记后的纯文字，
+ * 给速递目录做预览。没有这段（老格式直接从分类节开始）就取第一段正文。
+ */
+export function digestLead(body: string): string {
+  const blocks = body.split(/\n\s*\n/).map(block => block.trim()).filter(Boolean);
+  const lead = blocks.find(block => !/^(#{1,6}\s|[-*+]\s|\d+[.)]\s|>|---)/.test(block)) ?? '';
+  return lead
+    .replace(/\[\[(?:feed|book):[^\]]*\]\]/gi, '')
+    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2')
+    .replace(/\[\[([^\]]+)\]\]/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/[*_`~]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function scalar(head: string[], key: string): string | null {
   const re = new RegExp(`^${key}:\\s*(.*?)\\s*$`);
   for (const line of head) {
