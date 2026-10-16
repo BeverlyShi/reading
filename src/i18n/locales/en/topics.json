@@ -8,11 +8,11 @@
     "page": "Page"
   },
   "knowledgeName": {
-    "empty": "The name is this page's identity and must be unique across the wiki. If an existing {{label}} has this name, it will be linked instead.",
+    "empty": "The name is this page's identity and must be unique across the wiki.",
     "illegal": "Names can't contain / \\ : * ? \" < > | or start with .",
     "tooLong": "Names can be up to {{max}} characters",
     "reserved": "This name is reserved for the wiki guide file. Choose another.",
-    "exists": "{{label}} “{{title}}” already exists. It will be linked here, not duplicated.",
+    "exists": "{{label}} “{{title}}” already exists.",
     "taken": "“{{title}}” is already used by an existing {{label}}. Page names must be unique across the wiki. Choose another.",
     "new": "A new {{label}} “{{name}}” will be created and opened for editing."
   },
@@ -84,23 +84,6 @@
     "body": "<b>Your library still has groups from before the merge</b> — your earlier organizing work. You can turn them into “To research” topics, with their sources included.",
     "pick": "Choose groups to convert",
     "later": "Not now"
-  },
-  "newKnowledge": {
-    "exampleConcept": "Context engineering",
-    "exampleEntity": "Anthropic",
-    "create": "Create",
-    "attachHere": "Link to this source",
-    "inUse": "In use",
-    "title": "New {{label}}",
-    "attachTo": "Links to “{{title}}”. ",
-    "inTopics_one": "This source is in <b>{{count}} topic</b>, and the new {{label}} will appear there too.",
-    "inTopics_other": "This source is in <b>{{count}} topics</b>, and the new {{label}} will appear in all of them.",
-    "noTopic": "This source isn't in a topic yet.",
-    "placeholder": "{{label}} name, e.g. {{example}}",
-    "nameLabel": "{{label}} name",
-    "existing": "Already in wiki",
-    "similar": "Similar pages",
-    "attach": "Link"
   },
   "menu": {
     "unpin": "Unpin from sidebar",

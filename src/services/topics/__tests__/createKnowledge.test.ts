@@ -23,7 +23,7 @@ vi.mock('@/services/wiki/pageAttribution', () => ({ markUserEdit: state.markUser
 const { buildWikiIndex } = await import('@/services/wiki/wikiIndex');
 const {
   bookPageFileName, checkKnowledgeName, createExcerptPage, createKnowledgePage, createLegacySourcePage, excerptPageContent,
-  bookReferencesLine, knowledgePageContent, similarKnowledge,
+  bookReferencesLine, knowledgePageContent,
 } = await import('../createKnowledge');
 
 const RELATIONS = 'relations:\n  parent: []\n  children: []\n  related: []\n  depends_on: []\n  conflicts_with: []\n';
@@ -87,7 +87,7 @@ describe('checkKnowledgeName', () => {
   );
 
   it('空 / 不合法三种', async () => {
-    expect(await check('   ')).toMatchObject({ state: 'empty', message: '名字就是这一页的身份，全库唯一。库里已有同名概念时，会直接挂过来。' });
+    expect(await check('   ')).toMatchObject({ state: 'empty', message: '名字就是这一页的身份，全库唯一。' });
     expect(await check('a/b')).toMatchObject({ state: 'invalid', message: '名字里不能有 / \\ : * ? " < > |，也不能以 . 开头' });
     expect(await check('.hidden')).toMatchObject({ state: 'invalid' });
     expect(await check('字'.repeat(81))).toMatchObject({ state: 'invalid', message: '名字最多 80 个字' });
@@ -96,7 +96,7 @@ describe('checkKnowledgeName', () => {
 
   it('同类同名一律是「已存在」：「已挂在这份资料下」已退役', async () => {
     const exists = await check(' harness ');
-    expect(exists).toMatchObject({ state: 'exists', name: 'harness', message: '库里已有概念「Harness」。挂过来就行，不会多出一份。' });
+    expect(exists).toMatchObject({ state: 'exists', name: 'harness', message: '库里已有概念「Harness」。' });
     expect(exists.hit?.rel).toBe('concepts/Harness.md');
     const used = await check('上下文工程');
     expect(used).toMatchObject({ state: 'exists' });
@@ -107,7 +107,7 @@ describe('checkKnowledgeName', () => {
   it('「已存在」的提示不报主题数，被多个主题在用也一样', async () => {
     const index = await indexOf(library);
     const message = checkKnowledgeName({ index, kind: 'concept', name: '上下文工程' }).message;
-    expect(message).toBe('库里已有概念「上下文工程」。挂过来就行，不会多出一份。');
+    expect(message).toBe('库里已有概念「上下文工程」。');
     expect(message).not.toMatch(/\d/);
   });
 
@@ -125,20 +125,6 @@ describe('checkKnowledgeName', () => {
 
   it('可新建', async () => {
     expect(await check(' 提示词 ', 'entity')).toMatchObject({ state: 'new', name: '提示词', message: '会新建实体「提示词」，建好直接打开编辑。' });
-  });
-});
-
-describe('similarKnowledge', () => {
-  it('同类、名字互相包含、排除完全同名、最多 4 条', async () => {
-    const index = await indexOf(library);
-    expect(similarKnowledge({ index, kind: 'concept', name: '上下文工程' }).map(page => page.title)).toEqual(['工程']);
-    expect(similarKnowledge({ index, kind: 'concept', name: 'HARNESS' }).map(page => page.title)).toEqual(['Harness 层']);
-    expect(similarKnowledge({ index, kind: 'entity', name: 'harness' })).toEqual([]);
-    expect(similarKnowledge({ index, kind: 'concept', name: '  ' })).toEqual([]);
-
-    const many = await indexOf(Object.fromEntries(['x', 'x1', 'x2', 'x3', 'x4', 'x5'].map(name => [`concepts/${name}.md`, '正文'])));
-    expect(similarKnowledge({ index: many, kind: 'concept', name: 'X' }).map(page => page.title))
-      .toEqual(['x1', 'x2', 'x3', 'x4']);
   });
 });
 

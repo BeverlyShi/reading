@@ -34,7 +34,7 @@ import { moveTopicMaterials } from '@/services/wiki/topicMaterials';
 import { deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
 import { createTopicFile, isValidTopicTitle, titleRuleMessage } from '@/services/topics/createTopic';
 import {
-  createKnowledgePage, KNOWLEDGE_LABEL, treeFileTitles, type KnowledgeKind,
+  createKnowledgePage, KNOWLEDGE_LABEL, type KnowledgeKind,
 } from '@/services/topics/createKnowledge';
 import { createTopicOutput } from '@/services/topics/createOutput';
 import { migrateTopicNote } from '@/services/topics/migrateTopicNote';
@@ -61,7 +61,6 @@ import { TopicMapList } from '@/components/wiki/TopicMapDrawer';
 import { useTopicDraftIndex } from '@/components/wiki/useTopicDraftIndex';
 import { AddMaterialsDialog } from '@/components/topics/AddMaterialsDialog';
 import { DeleteMaterialDialog } from '@/components/materials/DeleteMaterialDialog';
-import { NewKnowledgeDialog, type NewKnowledgeTarget } from '@/components/topics/NewKnowledgeDialog';
 import { DeleteOutputDialog, DeleteTopicDialog, RenameTopicDialog } from '@/components/topics/TopicDialogs';
 import { TopicWorkspaceHeader } from '@/components/topics/TopicWorkspaceHeader';
 import { truncateTitle } from '@/components/topics/topicVisuals';
@@ -75,8 +74,6 @@ function EditorSlot({ onOpenPage, ...rest }: ComponentProps<typeof WikiEditor>) 
   const openLink = useOpenPeekOrNavigate(onOpenPage);
   return <WikiEditor {...rest} onOpenPage={openLink} />;
 }
-
-const NO_ENTRIES: never[] = [];
 
 /** rel → 文件名（去目录与 .md） */
 const fileTitleOf = (rel: string) => (rel.split('/').pop() ?? rel).replace(/\.md$/, '');
@@ -110,7 +107,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   const setDirty = useWikiStore(s => s.setDirty);
   const root = useWikiStore(s => s.root);
   const refreshTree = useWikiStore(s => s.refreshTree);
-  const tree = useWikiStore(s => s.tree) ?? NO_ENTRIES;
   // 编辑器的 NodeView 要靠它认 `[[链接]]`：与阅读态同一份索引，两态判断口径一致
   const { index, refresh: refreshIndex } = useWikiIndex();
   const names = useMemo(() => buildNameIndex(index), [index]);
@@ -133,7 +129,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
-  const [knowledgeTarget, setKnowledgeTarget] = useState<NewKnowledgeTarget | null>(null);
   const [knowledgeBusy, setKnowledgeBusy] = useState(false);
   const [deletingOutput, setDeletingOutput] = useState<{ rel: string; title: string } | null>(null);
   /** 地图列表里要删的原文（删原文不可撤销，走确认框）；确认后本主题这边走文档链路摘掉 */
@@ -599,7 +594,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   // ── 在资料下自建概念 / 实体 ──
 
   /** 起名查重的补充：文件树里有、索引里没有的文件名 */
-  const extraTitles = useMemo(() => treeFileTitles(tree, index.byRel), [tree, index]);
 
   /** 新建的撤销，同新建文档：关标签 → 作废欠着的保存 → 删文件 → 刷新 */
   const undoCreatedPage = (wikiRoot: string, pageRel: string, workspace: TopicWorkspace | null) => {
@@ -615,26 +609,16 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     })();
   };
 
-  const openNewKnowledge = (kind: KnowledgeKind, bookId: string) => {
-    const book = books.find(item => item.id === bookId);
-    if (!book) return;
-    setKnowledgeTarget({ kind, bookId, bookTitle: book.title });
-  };
-
-  const createKnowledge = async (name: string) => {
-    const target = knowledgeTarget;
-    if (!root || !target || knowledgeBusy) return;
-    const label = KNOWLEDGE_LABEL[target.kind];
+  /** 标签条「+」/ 首页「新建 ▾」里起好名字的概念 / 实体：建在本主题下，开标签进编辑 */
+  const createKnowledge = async (workspace: TopicWorkspace, kind: KnowledgeKind, name: string) => {
+    if (!root || !displayPage || knowledgeBusy) return;
+    const label = KNOWLEDGE_LABEL[kind];
     setKnowledgeBusy(true);
     try {
-      const pageRel = await createKnowledgePage(root, {
-        kind: target.kind, name, topicTitle: displayPage?.title ?? '', bookIds: [target.bookId],
-      });
+      const pageRel = await createKnowledgePage(root, { kind, name, topicTitle: displayPage.title });
       await refreshAll();
       if (!mounted.current) return;
-      setKnowledgeTarget(null);
-      const workspace = workspaceRef.current;
-      workspace?.openPeek(pageRel, { editing: true });
+      workspace.openPeek(pageRel, { editing: true });
       toast(t('topic.knowledgeCreated', { kind: label.toLowerCase(), title: truncateTitle(name, 12) }), {
         action: { label: t('undo'), onClick: () => undoCreatedPage(root, pageRel, workspace) },
       });
@@ -643,11 +627,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     } finally {
       if (mounted.current) setKnowledgeBusy(false);
     }
-  };
-
-  const openKnowledge = (pageRel: string) => {
-    setKnowledgeTarget(null);
-    workspaceRef.current?.openPeek(pageRel);
   };
 
   const handleRename = async (title: string): Promise<string | null> => {
@@ -811,6 +790,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
             editor={legacyNote ? editor : undefined}
             onRenameOutput={isTopic && root ? renameOutputTitle : undefined}
             onNewOutput={isTopic ? workspace => void createOutput(workspace) : undefined}
+            onNewKnowledge={isTopic && root ? (workspace, kind, name) => void createKnowledge(workspace, kind, name) : undefined}
             openBookRequest={isTopic ? openBookRequest : undefined}
             onOpenBookHandled={onOpenBookHandled}
             onRenameTopic={isTopic && organizable ? () => setRenaming(true) : undefined}
@@ -859,9 +839,12 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                   onMovePage={root ? (pageRel, topicRel) => void movePage(pageRel, topicRel, workspace) : undefined}
                   onDeletePage={root ? pageRel => void deletePage(pageRel, workspace) : undefined}
                   onCreateTopicMove={root && organizable ? (topicTitle, item) => void createTopicMove(topicTitle, item, workspace) : undefined}
-                  onNewKnowledge={root ? openNewKnowledge : undefined}
                   home={workspace.mapInline}
-                  onNewSummary={() => void createOutput(workspace)}
+                  newPage={{
+                    onNewSummary: () => void createOutput(workspace),
+                    onNewKnowledge: (kind, name) => void createKnowledge(workspace, kind, name),
+                    onOpenExisting: pageRel => workspace.openPeek(pageRel),
+                  }}
                 />
               );
             } : undefined}
@@ -895,16 +878,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
             title={renaming ? displayPage.title : null}
             onOpenChange={open => { if (!open) setRenaming(false); }}
             onRename={handleRename}
-          />
-          <NewKnowledgeDialog
-            target={knowledgeTarget}
-            index={displayIndex}
-            extraTitles={extraTitles}
-            busy={knowledgeBusy}
-            onCancel={() => setKnowledgeTarget(null)}
-            onCreate={name => void createKnowledge(name)}
-            onAttach={openKnowledge}
-            onOpen={openKnowledge}
           />
           <DeleteTopicDialog
             target={deleteTarget}

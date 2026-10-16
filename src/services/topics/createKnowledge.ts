@@ -166,20 +166,6 @@ export function checkKnowledgeName({ index, kind, name, extraTitles }: {
   return { state: 'new', name: trimmed, message: i18n.t('topics:knowledgeName.new', { label: label.toLowerCase(), name: trimmed }) };
 }
 
-/** 相近的同类页：名字互相包含（不分大小写），排除完全同名，最多 4 条 */
-export function similarKnowledge({ index, kind, name }: {
-  index: WikiIndex;
-  kind: KnowledgeKind;
-  name: string;
-}): WikiPage[] {
-  const low = fold(name);
-  if (!low) return [];
-  return index.byType[kind].filter(page => {
-    const title = page.title.toLowerCase();
-    return title !== low && (title.includes(low) || low.includes(title));
-  }).slice(0, 4);
-}
-
 // ── 页头模板 ─────────────────────────────────────────────────────────────────
 
 /** 摘录页的初始正文：created_at + book_id + 五项空 relations，正文空，条目由 appendExcerpt 往后追加。frontmatter 口径见 wiki 根的 CLAUDE.md */

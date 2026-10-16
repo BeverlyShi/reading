@@ -9,12 +9,13 @@
  */
 
 import { useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, BookOpen, ChevronRight, Download, FilePlus, Lightbulb, LogOut, Maximize2, MoreHorizontal, Plus, Trash2, User, X } from 'lucide-react';
+import { ArrowRight, BookOpen, ChevronDown, ChevronRight, Download, FilePlus, LogOut, Maximize2, MoreHorizontal, Plus, Trash2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import type { RelationMap } from '@/services/wiki/relationMapTypes';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import type { KnowledgeKind } from '@/services/topics/createKnowledge';
+import { KnowledgeNamePanel, NewPageItems, type NewPageActions } from '@/components/topics/NewPageMenu';
 import { useBookStore } from '@/stores/bookStore';
 import { useMapHoverStore } from '@/stores/mapHoverStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
@@ -206,7 +207,6 @@ type MaterialActions = {
   onCreateMoveBook?: (bookId: string, topicTitle: string) => void;
   onAddBook?: (bookId: string) => void;
   onDeleteBook?: (bookId: string) => void;
-  onNewKnowledge?: (kind: KnowledgeKind, bookId: string) => void;
 };
 
 function MaterialRow({ bookId, book, title, label, onOpen, actions }: {
@@ -219,7 +219,6 @@ function MaterialRow({ bookId, book, title, label, onOpen, actions }: {
   actions: MaterialActions;
 }) {
   const { t } = useTranslation('map');
-  const canNewKnowledge = !!book && !!actions.onNewKnowledge;
   const hover = useRowHover(`book:${bookId}`);
   const canMove = actions.inTopic && !!actions.onMoveBook && (actions.topics.length > 0 || !!actions.onCreateMoveBook);
   return (
@@ -247,17 +246,6 @@ function MaterialRow({ bookId, book, title, label, onOpen, actions }: {
             <DropdownMenuItem className={MENU_ITEM} disabled={!book || !actions.onOpenMaterialFullScreen} onClick={() => actions.onOpenMaterialFullScreen?.(bookId)}>
               <Maximize2 className="size-3" /><span className="flex-1">{t('drawer.readFullScreen')}</span>
             </DropdownMenuItem>
-            {canNewKnowledge && (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem className={MENU_ITEM} onClick={() => actions.onNewKnowledge?.('concept', bookId)}>
-                  <Lightbulb className="size-3" /><span className="flex-1">{t('drawer.newConcept')}</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem className={MENU_ITEM} onClick={() => actions.onNewKnowledge?.('entity', bookId)}>
-                  <User className="size-3" /><span className="flex-1">{t('drawer.newEntity')}</span>
-                </DropdownMenuItem>
-              </>
-            )}
             <DropdownMenuSeparator />
             {actions.inTopic ? (
               <>
@@ -284,7 +272,7 @@ function MaterialRow({ bookId, book, title, label, onOpen, actions }: {
   );
 }
 
-/** 本主题里一篇页面的「⋯」：总结 = 移到其他主题… / 删除；概念 / 实体 = 删除（按引用归属，不参与单一归属） */
+/** 本主题里一篇页面的「⋯」：总结 / 概念 / 实体都只属于一个主题，一样是 移到其他主题… / 删除 */
 type PageActions = {
   disabled: boolean;
   topics: TopicOption[];
@@ -357,6 +345,27 @@ function LinkedGroup({ group, onOpenTopic, renderRow }: { group: TopicListGroup;
   );
 }
 
+/** 主题首页组名行的「新建 ▾」：新建总结 / 概念… / 实体…（概念实体原地换成起名框） */
+function NewPageButton({ disabled, actions }: { disabled: boolean; actions?: NewPageActions }) {
+  const { t } = useTranslation('map');
+  const [open, setOpen] = useState(false);
+  const [naming, setNaming] = useState<KnowledgeKind | null>(null);
+  return (
+    <DropdownMenu open={open} onOpenChange={next => { setOpen(next); if (!next) setNaming(null); }}>
+      <DropdownMenuTrigger disabled={disabled || !actions} className={HOME_ACTION}>
+        <FilePlus aria-hidden="true" className="size-3" />{t('drawer.newPage')}<ChevronDown aria-hidden="true" className="size-3" />
+      </DropdownMenuTrigger>
+      {actions && (
+        <DropdownMenuContent align="end" className="w-auto min-w-[200px]">
+          {naming
+            ? <KnowledgeNamePanel kind={naming} actions={actions} onBack={() => setNaming(null)} onDone={() => { setOpen(false); setNaming(null); }} />
+            : <NewPageItems actions={actions} onNaming={setNaming} />}
+        </DropdownMenuContent>
+      )}
+    </DropdownMenu>
+  );
+}
+
 /**
  * 抽屉里关系图下方的列表 = 地图的文字版，固定列当前主题，不跟标签页切换（数据见 topicListing）。
  * 一组对应地图上一块主题区域，组名前的小色块与区域同色：
@@ -368,12 +377,13 @@ function LinkedGroup({ group, onOpenTopic, renderRow }: { group: TopicListGroup;
 export function TopicMapList({
   topic, graph, index, focusedRel, disabled = false,
   onOpenPage, onAddExisting, onImport, onOpenMaterialFullScreen, onRemoveBook, onMoveBook, onAddBook, onDeleteBook,
-  onMovePage, onDeletePage, onCreateTopicMove, onNewKnowledge, home = false, onNewSummary,
+  onMovePage, onDeletePage, onCreateTopicMove, home = false, newPage,
 }: {
   topic: WikiPage;
-  /** 铺在主题首页上（不在抽屉里）：组名行的动作带字，并多一个「新建总结」 */
+  /** 铺在主题首页上（不在抽屉里）：组名行的动作带字，并多一个「新建 ▾」 */
   home?: boolean;
-  onNewSummary?: () => void;
+  /** 首页「新建 ▾」：新建总结 / 概念 / 实体（抽屉里走标签条「+」） */
+  newPage?: Omit<NewPageActions, 'index'>;
   /** 地图抽屉画的那张图（与索引同步，含编辑器草稿） */
   graph: RelationMap;
   /** 全库索引：「移到其他主题…」的候选主题从这里取 */
@@ -393,13 +403,12 @@ export function TopicMapList({
   onAddBook?: (bookId: string) => void;
   /** 删除原文（不可撤销，由调用方弹确认） */
   onDeleteBook?: (bookId: string) => void;
-  /** 本主题的一篇总结移到别的主题 */
+  /** 本主题的一篇总结 / 概念 / 实体移到别的主题 */
   onMovePage?: (rel: string, topicRel: string) => void;
   /** 删除本主题的一篇总结 / 概念 / 实体（带撤销） */
   onDeletePage?: (rel: string) => void;
-  /** 「移到其他主题…」里输入新名字：新建这个主题并把原文（bookId）或总结（rel）移过去 */
+  /** 「移到其他主题…」里输入新名字：新建这个主题并把原文（bookId）或页面（rel）移过去 */
   onCreateTopicMove?: (topicTitle: string, item: { bookId: string } | { rel: string }) => void;
-  onNewKnowledge?: (kind: KnowledgeKind, bookId: string) => void;
 }) {
   const { t } = useTranslation('map');
   const books = useBookStore(s => s.books);
@@ -418,7 +427,7 @@ export function TopicMapList({
     .filter(page => page.rel !== topic.rel)
     .sort((a, b) => (b.mtimeMs ?? -Infinity) - (a.mtimeMs ?? -Infinity))
     .map(page => ({ rel: page.rel, title: page.title })), [index, topic.rel]);
-  const shared = { disabled, topics, onOpenMaterialFullScreen, onDeleteBook, onNewKnowledge };
+  const shared = { disabled, topics, onOpenMaterialFullScreen, onDeleteBook };
   const actions: MaterialActions = {
     ...shared, inTopic: true, onRemoveBook, onMoveBook,
     onCreateMoveBook: onCreateTopicMove ? (bookId, topicTitle) => onCreateTopicMove(topicTitle, { bookId }) : undefined,
@@ -431,8 +440,8 @@ export function TopicMapList({
     return {
       disabled,
       topics,
-      onMove: row.type === 'output' && onMovePage ? topicRel => onMovePage(rel, topicRel) : undefined,
-      onCreateMove: row.type === 'output' && onCreateTopicMove ? topicTitle => onCreateTopicMove(topicTitle, { rel }) : undefined,
+      onMove: onMovePage ? topicRel => onMovePage(rel, topicRel) : undefined,
+      onCreateMove: onCreateTopicMove ? topicTitle => onCreateTopicMove(topicTitle, { rel }) : undefined,
       onDelete: onDeletePage ? () => onDeletePage(rel) : undefined,
     };
   };
@@ -451,11 +460,9 @@ export function TopicMapList({
           <span className="shrink-0 text-xs text-muted-foreground">{t('drawer.thisTopic')}</span>
           <span className="flex-1" />
           {home ? (
-            // 首页地方宽：三个动作带字，多一个「新建总结」（抽屉里新建总结走标签条「+」）
+            // 首页地方宽：三个动作带字，多一个「新建 ▾」（抽屉里新建走标签条「+」）
             <>
-              <button type="button" disabled={disabled || !onNewSummary} onClick={onNewSummary} className={HOME_ACTION}>
-                <FilePlus aria-hidden="true" className="size-3" />{t('drawer.newSummary')}
-              </button>
+              <NewPageButton disabled={disabled} actions={newPage && { ...newPage, index }} />
               <button type="button" disabled={disabled || !onAddExisting} onClick={onAddExisting} className={HOME_ACTION}>
                 <Plus aria-hidden="true" className="size-3" />{t('drawer.addSources')}
               </button>
