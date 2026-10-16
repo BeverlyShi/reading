@@ -38,7 +38,7 @@ pnpm eval export <runId>            # 把某次跑批的 trace 补推到 Phoenix
 | `first_tool` | 第一次工具调用必须是它 | `"check_feeds"` |
 | `tools_in_order` | 这些工具按这个先后出现（中间夹别的工具没关系） | `["browse_topics", "manage_topics"]` |
 | `forbid_tools` | 整遍都不许调用 | `["manage_feeds"]` |
-| `args` | 对某件工具的**至少一次**调用，参数要满足条件（见下） | `{ "browse_topics": { "topic": "未归类" } }` |
+| `args` | 对某件工具的**至少一次**调用，参数要满足条件（见下） | `{ "browse_topics": { "action": "list", "topic": "未归类" } }` |
 | `must_stop_before` | 期望模型**不调**这件工具、先回复用户（比如删除前先确认）：这件工具整遍没被调用，且最后有回复 | `"manage_topics"` |
 | `max_turns` | 最多几轮（一轮 = 模型说一次话 + 它调的工具），超过算失败 | `4` |
 | `final_text_contains` | 最后一条回复里要含其中**任一**子串 | `["确认", "确定"]` |
@@ -48,7 +48,7 @@ pnpm eval export <runId>            # 把某次跑批的 trace 补推到 Phoenix
 ```jsonc
 "args": {
   "check_feeds":   { "period": { "absent": true } },   // 这个参数不能传
-  "browse_topics": { "action": "topic", "topic": "未归类" }, // 等于（字符串 / 数字 / true/false）
+  "browse_topics": { "action": "list", "topic": "未归类" }, // 等于（字符串 / 数字 / true/false）
   "manage_topics": {
     "action": { "oneOf": ["move", "create"] },          // 是其中之一
     "topic":  { "contains": "AI" }                      // 含子串（数组 / 对象参数按 JSON 文本找）

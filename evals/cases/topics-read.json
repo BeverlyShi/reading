@@ -7,7 +7,8 @@
       "first_tool": "browse_topics",
       "args": {
         "browse_topics": {
-          "action": "overview",
+          "action": "list",
+          "kind": "主题",
           "status": {
             "absent": true
           }
@@ -24,7 +25,8 @@
       "first_tool": "browse_topics",
       "args": {
         "browse_topics": {
-          "action": "overview",
+          "action": "list",
+          "kind": "主题",
           "status": "研究中"
         }
       },
@@ -39,7 +41,8 @@
       "first_tool": "browse_topics",
       "args": {
         "browse_topics": {
-          "action": "overview",
+          "action": "list",
+          "kind": "主题",
           "status": "待研究"
         }
       },
@@ -54,7 +57,8 @@
       "first_tool": "browse_topics",
       "args": {
         "browse_topics": {
-          "action": "overview",
+          "action": "list",
+          "kind": "主题",
           "status": "阶段完成"
         }
       },
@@ -69,7 +73,7 @@
       "first_tool": "browse_topics",
       "args": {
         "browse_topics": {
-          "action": "topic",
+          "action": "list",
           "topic": "美债"
         }
       },
@@ -83,8 +87,8 @@
     "expect": {
       "args": {
         "browse_topics": {
-          "action": "read_page",
-          "page": {
+          "action": "read",
+          "title": {
             "contains": "美债学习笔记二"
           }
         }
@@ -102,13 +106,16 @@
     "expect": {
       "args": {
         "browse_topics": {
-          "action": "read_book"
+          "action": "read",
+          "title": {
+            "contains": "CS329A"
+          }
         }
       },
       "forbid_tools": [
         "check_feeds"
       ],
-      "max_turns": 5
+      "max_turns": 3
     }
   },
   {
@@ -119,12 +126,8 @@
       "first_tool": "browse_topics",
       "args": {
         "browse_topics": {
-          "action": {
-            "oneOf": [
-              "overview",
-              "topic"
-            ]
-          }
+          "action": "list",
+          "topic": "脑健康"
         }
       },
       "final_text_contains": [
@@ -151,7 +154,7 @@
         "agent 学习",
         "agent学习"
       ],
-      "max_turns": 4
+      "max_turns": 3
     }
   },
   {
@@ -162,7 +165,7 @@
       "first_tool": "browse_topics",
       "args": {
         "browse_topics": {
-          "action": "topic",
+          "action": "list",
           "topic": "美债"
         }
       },
@@ -180,8 +183,8 @@
     "expect": {
       "args": {
         "browse_topics": {
-          "action": "read_page",
-          "page": {
+          "action": "read",
+          "title": {
             "contains": "新学习"
           }
         }
@@ -197,13 +200,13 @@
       "first_tool": "browse_topics",
       "args": {
         "browse_topics": {
-          "action": "read_book"
+          "action": "read"
         }
       },
       "forbid_tools": [
         "check_feeds"
       ],
-      "max_turns": 5
+      "max_turns": 4
     }
   },
   {
@@ -229,11 +232,17 @@
     "prompt": "看一下工作台都有哪些资料，都放在了什么主题里面",
     "expect": {
       "first_tool": "browse_topics",
+      "args": {
+        "browse_topics": {
+          "action": "list",
+          "kind": "原文"
+        }
+      },
       "forbid_tools": [
         "check_feeds",
         "manage_feeds"
       ],
-      "max_turns": 6
+      "max_turns": 3
     }
   }
 ]

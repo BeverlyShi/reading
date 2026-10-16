@@ -5,7 +5,7 @@
  * replace（整页重写）、set_meta（只改页头）、delete（删这一张）、edit_module（只改一个自定义模块）。
  * 主题这个容器归 manage_topics，读页面归 browse_topics。
  *
- * 能写四种：主题总结 / 总结页 / 概念页 / 实体页。**摘录只读**（阅读器生成、每段带块 id 与位置角标，
+ * 能写三种：总结 / 概念页 / 实体页（内容总结退役后「总结页」并入总结，遗留的 sources/ 页照样能改）。**摘录只读**（阅读器生成、每段带块 id 与位置角标，
  * 改坏了跨页引用就断），**主题文件没有正文**（状态与改名走 manage_topics）。
  * 第五种是**速递**（工具面 V3 起由原 write_feed_digest 并入）：只支持 create，整篇交给 writeFeedDigest
  * 校验落盘（digests/ 是不进索引的独立分区）；对速递调别的动作一律拒绝。速递这一档两个宿主都能跑
@@ -39,7 +39,7 @@ import {
   type ModuleAttrField,
 } from '../wikiModuleSpec.js';
 import { asString, asStringArray, requiredArg } from './args.js';
-import { bookShortId } from './browseTopics.js';
+import { bookLinkIds, bookShortId } from './browseTopics.js';
 import { matchByName } from './fuzzy.js';
 import { pick } from './lang.js';
 import { checkModuleSource, formatModuleIssues } from './moduleCheck.js';
@@ -68,10 +68,12 @@ type WritableType = 'output' | 'source' | 'concept' | 'entity';
  * 英文说法也收（英文界面下回执里的 kind 是英文，模型会照抄回来），英文键一律小写。
  */
 const KIND_TYPES: Record<string, WritableType> = {
-  '主题总结': 'output',
+  '总结': 'output',
   // 改名前的老说法照认
+  '主题总结': 'output',
   '主题页': 'output',
   '文档': 'output',
+  // 内容总结（sources/）已退役：create 时并入总结（见 create），改已有页时与总结同一类
   '总结页': 'source',
   '概念页': 'concept',
   '实体页': 'entity',
@@ -79,23 +81,27 @@ const KIND_TYPES: Record<string, WritableType> = {
   source: 'source',
   concept: 'concept',
   entity: 'entity',
+  summary: 'output',
   'topic summary': 'output',
   doc: 'output',
-  summary: 'source',
   'summary page': 'source',
+  'source summary page': 'source',
   'concept page': 'concept',
   'entity page': 'entity',
 };
+
+/** 总结的两种磁盘类型：output 与遗留的 source，对外都叫「总结」 */
+const isSummaryType = (type: McpWikiPageType) => type === 'output' || type === 'source';
 
 /** 页面类型 → 对外说法（同 browse_topics 那张表，全工具按它说话） */
 const PAGE_LABEL: Record<McpUiLanguage, Record<McpWikiPageType, string>> = {
   zh: {
     question: '主题',
-    source: '总结页',
+    source: '总结',
     excerpt: '摘录',
     concept: '概念页',
     entity: '实体页',
-    output: '主题总结',
+    output: '总结',
   },
   en: {
     question: 'Topic',
@@ -103,13 +109,13 @@ const PAGE_LABEL: Record<McpUiLanguage, Record<McpWikiPageType, string>> = {
     excerpt: 'Excerpt',
     concept: 'Concept',
     entity: 'Entity',
-    output: 'Topic summary',
+    output: 'Summary',
   },
 };
 
-/** 能写的四种，报错里列出来给模型挑 */
+/** 能建的三种，报错里列出来给模型挑 */
 const writableLabels = (lang: McpUiLanguage) =>
-  (['output', 'source', 'concept', 'entity'] as const).map(type => PAGE_LABEL[lang][type]);
+  (['output', 'concept', 'entity'] as const).map(type => PAGE_LABEL[lang][type]);
 
 /** 标题就是文件名，非法字符照 app 的 createKnowledge / createTopic 拒 */
 const ILLEGAL_TITLE_CHARS = /[/\\:*?"<>|]/;
@@ -459,7 +465,7 @@ function checkNewTitle(title: string, world: PageWorld, lang: McpUiLanguage): vo
 
 /**
  * 写完回给模型的自查提示：提到了已有的概念 / 实体页却没加 `[[ ]]`、
- * 总结页没链到任何概念 / 实体页。都不阻断，照着补一次 edit 就行。
+ * 总结没链到任何概念 / 实体页。都不阻断，照着补一次 edit 就行。
  */
 function bodyWarnings(
   type: WritableType,
@@ -490,7 +496,7 @@ function bodyWarnings(
 
   if (type === 'source' && !knowledge.some(page => linked.has(page.title.toLowerCase()))) {
     warnings.push(pick(lang, {
-      zh: '这张总结页没有链到任何概念页 / 实体页。这份原文里值得单独成页的概念、人物、产品，'
+      zh: '这篇总结没有链到任何概念页 / 实体页。这份原文里值得单独成页的概念、人物、产品，'
         + '可以建成概念页 / 实体页再从这里 [[链接]] 过去。',
       en: 'This summary does not link to any concept or entity page. Concepts, people or products in this source '
         + 'that deserve their own page can be created as concept / entity pages and [[linked]] from here.',
@@ -522,9 +528,9 @@ function writableKind(raw: string, lang: McpUiLanguage): WritableType {
   if (/主题|question|topic/i.test(text)) {
     throw new McpToolError(pick(lang, {
       zh: '主题没有正文（它只是个容器），建主题用 manage_topics 的 create。'
-        + '要在某个主题下写一篇页面，kind 传「主题总结」并带上 topic。',
+        + '要在某个主题下写一篇页面，kind 传「总结」并带上 topic 与 title。',
       en: 'A topic has no body (it is only a container); create topics with manage_topics create. '
-        + 'To write a page under a topic, pass kind="Topic summary" together with topic.',
+        + 'To write a page under a topic, pass kind="总结" together with topic and title.',
     }));
   }
   throw new McpToolError(pick(lang, {
@@ -592,7 +598,10 @@ function targetKind(raw: string, lang: McpUiLanguage): PickSpec<McpWikiPage>['ki
       en: `Unrecognized kind "${raw}". When editing an existing page, kind narrows same-named pages by type; options: ${writableLabels('en').join(' / ')}.`,
     }));
   }
-  return { value: PAGE_LABEL[lang][type], matches: page => page.type === type };
+  return {
+    value: PAGE_LABEL[lang][type],
+    matches: page => page.type === type || (isSummaryType(type) && isSummaryType(page.type)),
+  };
 }
 
 /** page 入参 → 那一页；不命中给候选不乱选，摘录与主题各自拒绝 */
@@ -609,9 +618,9 @@ async function resolvePage(
   if (page.type === 'question') {
     throw new McpToolError(pick(lang, {
       zh: `「${page.title}」是一个主题，主题文件没有正文（它只是个容器）：状态和改名走 manage_topics。`
-        + `要在这个主题下写一篇，用 action="create"、kind="主题总结"、topic="${page.title}"。`,
+        + `要在这个主题下写一篇，用 action="create"、kind="总结"、topic="${page.title}"。`,
       en: `"${page.title}" is a topic; topic files have no body (a topic is only a container): status and renaming go through manage_topics. `
-        + `To write a page under this topic, use action="create", kind="Topic summary", topic="${page.title}".`,
+        + `To write a page under this topic, use action="create", kind="总结", topic="${page.title}".`,
     }));
   }
   if (page.type === 'excerpt') {
@@ -656,13 +665,13 @@ function resolveTopic(name: string, world: PageWorld, deps: McpToolDeps, lang: M
 /** 主题总结的 relations.parent 传了多个：单一归属，直接拒 */
 const SINGLE_TOPIC_MESSAGE = {
   zh: '一篇文档只能属于一个主题，请只给一个',
-  en: 'A topic summary belongs to exactly one topic; pass only one',
+  en: 'A summary belongs to exactly one topic; pass only one',
 };
 /** 主题总结的 relations.parent 传了空数组：文档一定有主题，不能清空 */
 const NO_TOPIC_MESSAGE = {
   zh: '一篇文档一定属于某个主题，不能清空归属：要换主题就只给新主题一个名字，'
     + '或用 manage_topics 的 move 把它挪到别的主题；不要这篇了就用 action="delete" 删掉。',
-  en: 'A topic summary always belongs to a topic, so its topic cannot be cleared: to switch topics pass just the new topic name, '
+  en: 'A summary always belongs to a topic, so its topic cannot be cleared: to switch topics pass just the new topic name, '
     + 'or move it with manage_topics move; to get rid of it use action="delete".',
 };
 
@@ -744,6 +753,17 @@ async function receipt(
   };
 }
 
+/**
+ * 总结正文开头补一行原文链接 `[[book:<id>]]`：正文里已经链到的不重复补（同 app 迁移 migrateSourcePages 的口径）。
+ */
+function withBookLinks(body: string, bookIds: readonly string[]): string {
+  const present = new Set(bookLinkIds(body));
+  const missing = [...new Set(bookIds)].filter(id => !present.has(id));
+  if (missing.length === 0) return body;
+  const rest = body.trim();
+  return `${missing.map(id => `[[book:${id}]]`).join(' ')}\n${rest ? `\n${rest}` : ''}`;
+}
+
 // ── create ──────────────────────────────────────────────────────────────────
 
 async function create(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
@@ -761,28 +781,42 @@ async function create(args: Record<string, unknown>, deps: McpToolDeps, lang: Mc
   let expectedTitle: string;
   let body: string;
 
-  if (type === 'source') {
-    const book = resolveBook(requiredArg(args, 'book', 'book', lang), world.books, lang);
-    const existing = world.pages.find(page => page.type === 'source' && page.bookId === book.id);
-    if (existing) {
-      throw new McpToolError(pick(lang, {
-        zh: `「${book.title}」已经有总结页「${existing.title}」了（一份原文一张）：`
-          + `用 action="edit" 精确替换其中一段，或 action="append" 往后补充。不做隐式合并。`,
-        en: `"${book.title}" already has a summary, "${existing.title}" (one per source): `
-          + 'use action="edit" to replace a passage exactly, or action="append" to add to the end. No implicit merging.',
-      }));
+  // 总结挂在主题下，和原文的关系靠正文开头的 [[book:…]] 链接（同 app 迁移的口径）
+  let bookLinks: string[] = [];
+  let mergedNote = '';
+  if (type === 'output' || type === 'source') {
+    let title: string;
+    let topicName: string;
+    if (type === 'source') {
+      // 内容总结已退役：老调法「总结页 + book」落成一篇总结——主题取这份原文所在的主题，标题默认用原文标题
+      const book = resolveBook(requiredArg(args, 'book', 'book', lang), world.books, lang);
+      const owner = asString(args.topic).trim()
+        || world.pages.find(page => page.type === 'question' && (page.materialBookIds ?? []).includes(book.id))?.title;
+      if (!owner) {
+        throw new McpToolError(pick(lang, {
+          zh: `「${book.title}」还没归类，总结要挂在某个主题下：传 topic，或先用 manage_topics 的 move 把这份原文收进主题。`
+            + '（总结页已并入总结。）',
+          en: `"${book.title}" is not in any topic yet, and a summary must sit under a topic: pass topic, `
+            + 'or first move this source into a topic with manage_topics move. (Summary pages have been merged into summaries.)',
+        }));
+      }
+      title = asString(args.title).trim() || book.title;
+      topicName = owner;
+      bookLinks = [book.id];
+      mergedNote = pick(lang, {
+        zh: '总结页已并入总结：这次按总结建在原文所在的主题下，正文开头链着这份原文。',
+        en: 'Summary pages have been merged into summaries: this was created as a summary under the source\'s topic, linking the source at the top of the body. ',
+      });
+    } else {
+      title = requiredArg(args, 'title', 'title', lang);
+      topicName = requiredArg(args, 'topic', 'topic', lang);
+      bookLinks = asStringArray(args.books ?? args.book).map(ref => resolveBook(ref, world.books, lang).id);
     }
-    checkLinks(original, world.pages, lang);
-    expectedTitle = book.title;
-    body = fixLeadingTitle(original, expectedTitle).body;
-    input = { kind: 'source', bookId: book.id, body };
-  } else if (type === 'output') {
-    const title = requiredArg(args, 'title', 'title', lang);
-    const topic = await resolveTopic(requiredArg(args, 'topic', 'topic', lang), world, deps, lang);
+    const topic = await resolveTopic(topicName, world, deps, lang);
     checkNewTitle(title, world, lang);
     checkLinks(original, world.pages, lang, title);
     expectedTitle = title;
-    body = fixLeadingTitle(original, expectedTitle).body;
+    body = withBookLinks(fixLeadingTitle(original, expectedTitle).body, bookLinks);
     input = { kind: 'output', title, topic: topic.title, body };
   } else {
     const title = requiredArg(args, 'title', 'title', lang);
@@ -823,17 +857,18 @@ async function create(args: Record<string, unknown>, deps: McpToolDeps, lang: Mc
 
   const created = await add(input);
   const fixed = fixLeadingTitle(original, created.title, lang);
-  if (created.title !== expectedTitle && fixed.body !== body) {
+  if (created.title !== expectedTitle && withBookLinks(fixed.body, bookLinks) !== body) {
     // 落盘的名字与预期不同（撞名带了后缀、非法字符被清掉）：以最终的名字为准重写一次正文，页头原样
     const { head } = splitPage(await requireApp(deps.readWikiPage, 'create', lang)(created.rel));
-    await requireApp(deps.writeWikiPage, 'create', lang)(created.rel, `${head}\n${fixed.body.trim()}\n`);
+    await requireApp(deps.writeWikiPage, 'create', lang)(created.rel, `${head}\n${withBookLinks(fixed.body, bookLinks).trim()}\n`);
   }
-  return receipt('create', { ...created, type }, deps, world, lang, {
+  const createdType: WritableType = type === 'source' ? 'output' : type;
+  return receipt('create', { ...created, type: createdType }, deps, world, lang, {
     warnings,
     note: pick(lang, {
-      zh: `已新建${PAGE_LABEL.zh[type]}「${created.title}」并写进正文，已提交。`
+      zh: `${mergedNote}已新建${PAGE_LABEL.zh[createdType]}「${created.title}」并写进正文，已提交。`
         + '页头是本地生成的，别在正文里重写一遍；后续补充用 edit 或 append。',
-      en: `Created ${PAGE_LABEL.en[type]} page "${created.title}" with the body and committed it. `
+      en: `${mergedNote}Created ${PAGE_LABEL.en[createdType]} page "${created.title}" with the body and committed it. `
         + 'The frontmatter is generated locally; do not rewrite it in the body. Use edit or append for later additions. ',
     }) + fixed.note,
   });
@@ -862,16 +897,16 @@ async function edit(args: Record<string, unknown>, deps: McpToolDeps, lang: McpU
     throw new McpToolError(
       count === 0
         ? pick(lang, {
-          zh: `old_text 在「${page.title}」里一次都没命中。多半是凭印象写的：先用 browse_topics(action="read_page", page="${page.title}") `
+          zh: `old_text 在「${page.title}」里一次都没命中。多半是凭印象写的：先用 browse_topics(action="read", title="${page.title}") `
             + '把这一页读一遍，原样抄一段正文（含标点与换行）再试。',
-          en: `old_text was not found in "${page.title}". It was probably written from memory: read the page first with browse_topics(action="read_page", page="${page.title}"), `
+          en: `old_text was not found in "${page.title}". It was probably written from memory: read the page first with browse_topics(action="read", title="${page.title}"), `
             + 'then copy a passage verbatim (including punctuation and line breaks) and try again.',
         })
         : pick(lang, {
           zh: `old_text 在「${page.title}」里命中了 ${count} 次，精确替换要求唯一命中。`
-            + `先用 browse_topics(action="read_page", page="${page.title}") 读全文，把前后文一起抄进 old_text 让它唯一。`,
+            + `先用 browse_topics(action="read", title="${page.title}") 读全文，把前后文一起抄进 old_text 让它唯一。`,
           en: `old_text matches ${count} times in "${page.title}"; an exact replacement needs exactly one match. `
-            + `Read the full page with browse_topics(action="read_page", page="${page.title}") and include surrounding text in old_text to make it unique.`,
+            + `Read the full page with browse_topics(action="read", title="${page.title}") and include surrounding text in old_text to make it unique.`,
         }),
     );
   }
@@ -983,9 +1018,9 @@ async function setMeta(args: Record<string, unknown>, deps: McpToolDeps, lang: M
   if (Object.keys(relations).length === 0 && bookRefs.length === 0 && !topic) {
     throw new McpToolError(pick(lang, {
       zh: 'set_meta 至少要改一样：relations（关系数组）、books（挂在哪几份原文上）、'
-        + 'topic（主题总结归属哪个主题）。只改正文用 edit / append / replace。',
+        + 'topic（总结归属哪个主题）。只改正文用 edit / append / replace。',
       en: 'set_meta needs at least one change: relations (relation arrays), books (which sources it is attached to), '
-        + 'or topic (which topic a topic summary belongs to). To change only the body use edit / append / replace.',
+        + 'or topic (which topic a summary belongs to). To change only the body use edit / append / replace.',
     }));
   }
 
@@ -1011,12 +1046,12 @@ async function setMeta(args: Record<string, unknown>, deps: McpToolDeps, lang: M
       throw new McpToolError(
         type === 'source'
           ? pick(lang, {
-            zh: '总结页挂在哪份原文上是建页时定的，不能改：一份原文一张总结页。',
-            en: 'A summary\'s source is fixed when it is created and cannot change: one summary per source.',
+            zh: '这篇总结是遗留的内容总结，挂在哪份原文上是建页时定的，不能改。',
+            en: 'This summary is a legacy source summary; its source is fixed when it is created and cannot change.',
           })
           : pick(lang, {
-            zh: '主题总结不挂原文（它挂在主题下）：要改它归属哪个主题，传 topic。',
-            en: 'A topic summary is not attached to sources (it sits under a topic): to change its topic, pass topic.',
+            zh: '总结不挂原文（它挂在主题下）：要改它归属哪个主题，传 topic。',
+            en: 'A summary is not attached to sources (it sits under a topic): to change its topic, pass topic.',
           }),
       );
     }
@@ -1101,8 +1136,8 @@ async function editModule(args: Record<string, unknown>, deps: McpToolDeps, lang
       zh: `「${page.title}」里没有模块「${rawId}」。`,
       en: `"${page.title}" has no module "${rawId}". `,
     }) + moduleListText(folded, lang) + pick(lang, {
-      zh: 'module 填占位里的 id（如 m1），先用 browse_topics(action="read_page", page) 读一遍这一页。',
-      en: 'Pass the id from the placeholder (e.g. m1) as module; read the page with browse_topics(action="read_page", page) first.',
+      zh: 'module 填占位里的 id（如 m1），先用 browse_topics(action="read", title) 读一遍这一页。',
+      en: 'Pass the id from the placeholder (e.g. m1) as module; read the page with browse_topics(action="read", title) first.',
     }));
   }
   const attrs = parseIndentedModuleFence(fence.raw)?.attrs;

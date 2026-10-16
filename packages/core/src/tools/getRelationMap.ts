@@ -97,7 +97,7 @@ const NODE_TYPE_EN: Record<McpWikiPageType | 'book', string> = {
   excerpt: 'Excerpt',
   concept: 'Concept',
   entity: 'Entity',
-  output: 'Topic summary',
+  output: 'Summary',
 };
 
 /** 节点的中文类型说法：kind 的判定一律按它（英文只是显示） */
@@ -343,24 +343,27 @@ export function hopsArg(raw: unknown, lang: McpUiLanguage = 'zh'): number {
 }
 
 /** kind 入参：同 browse_topics 那套中文类型，限定 center 是哪一类 */
-const CENTER_KINDS = ['主题', '原文', '总结页', '概念', '实体', '摘录', '主题总结'];
+const CENTER_KINDS = ['主题', '原文', '总结', '概念', '实体', '摘录'];
 
 /**
  * kind 入参的英文写法（小写比较）→ 中文类型：英文界面下节点的 type 是英文，模型会照抄回来。
- * 「source」按术语表指原文（与 edit_page 里磁盘类型 id 的 source = 总结页不同，这里节点没有磁盘类型 id 一说）。
+ * 「source」按术语表指原文（与 edit_page 里磁盘类型 id 的 source 不同，这里节点没有磁盘类型 id 一说）。
+ * 老叫法「主题总结」「总结页」（及英文 topic summary / summary page）都并成「总结」。
  */
 const CENTER_KIND_ALIASES: Record<string, string> = {
   topic: '主题',
   source: '原文',
   book: '原文',
-  summary: '总结页',
+  summary: '总结',
+  'summary page': '总结',
+  'source summary page': '总结',
+  'topic summary': '总结',
   concept: '概念',
   entity: '实体',
   excerpt: '摘录',
-  'topic summary': '主题总结',
 };
 
-const CENTER_KINDS_EN = ['Topic', 'Source', 'Summary', 'Concept', 'Entity', 'Excerpt', 'Topic summary'];
+const CENTER_KINDS_EN = ['Topic', 'Source', 'Summary', 'Concept', 'Entity', 'Excerpt'];
 
 /** kind 入参 → 中文类型（判定用）；空串 = 没传 */
 export function centerKindArg(raw: unknown, lang: McpUiLanguage = 'zh'): string {
@@ -544,9 +547,9 @@ async function neighborhood(
     ...(kept.note ? { truncated: kept.note } : {}),
     note: pick(lang, {
       zh: '这是子图本身，工具不做归纳——要「梳理关联」就照这些关系自己整理成文。'
-        + '页面正文用 browse_topics 的 read_page 读，改关系用 edit_page 的 set_meta。',
+        + '页面正文用 browse_topics 的 read 读，改关系用 edit_page 的 set_meta。',
       en: 'This is the raw subgraph; the tool does not summarize it. To map out the connections, write them up yourself from these relations. '
-        + 'Read page bodies with browse_topics read_page; change relations with edit_page set_meta.',
+        + 'Read page bodies with browse_topics read; change relations with edit_page set_meta.',
     }),
   };
 }

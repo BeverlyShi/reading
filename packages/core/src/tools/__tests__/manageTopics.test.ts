@@ -511,6 +511,6 @@ describe('manage_topics · 英文界面', () => {
     ) as MoveResult & { note: string };
     expect(result.results[0]).toMatchObject({ status: 'already in library', topic: 'Harness' });
     expect(result.summary).toBe('1 of 1 succeeded, 0 failed; "Harness" now has 2 source(s).');
-    expect(result.note).toMatch(/^Summaries, concepts, entities and excerpts attached to a source move with it/);
+    expect(result.note).toMatch(/^Concepts, entities and excerpts attached to a source move with it/);
   });
 });

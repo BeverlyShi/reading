@@ -50,7 +50,7 @@
       ],
       "args": {
         "browse_topics": {
-          "action": "read_page"
+          "action": "read"
         },
         "edit_page": {
           "action": "edit",

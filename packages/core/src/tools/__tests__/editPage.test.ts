@@ -2,8 +2,9 @@
  * edit_page：页面正文与页头的六个动作（建页 / 精确替换 / 追加 / 整页重写 / 改页头 / 删页）。
  *
  * 覆盖：六动作各走一次；每条硬校验各一例（正文写页头、悬空链接给候选、块 id 丢失指出是哪一个、
- * old_text 零命中与多命中、总结页与概念页已存在、标题全库唯一、摘录只读、主题文件没有正文）；
- * 三种 warning（提到已有页却没加链接、总结页没链到概念实体、新建概念页有近似标题）；
+ * old_text 零命中与多命中、概念页已存在、标题全库唯一、摘录只读、主题文件没有正文）；
+ * 总结的 create（books 补原文链接行；老调法「总结页 + book」并入总结）；
+ * 三种 warning（提到已有页却没加链接、遗留总结页没链到概念实体、新建概念页有近似标题）；
  * set_meta 的三条路（概念页挂原文、主题页改归属走定点改写、关系数组里的名字必须存在）；
  * 重名定位（同名不同类型靠 kind 限定、同名同类型列所属与关联并认路径、无关联列修改时间与第一句）；
  * delete 报出哪几页的链接会悬空。写入一律走桩，断言的是**发给 app 的落盘参数与回给模型的话**。
@@ -21,7 +22,8 @@ const books = [
 ];
 
 const pages = [
-  wikiPage({ rel: 'questions/Harness.md', type: 'question', status: '未解答' }),
+  // 「另一篇原文」收在 Harness 下（老调法「总结页 + book」按它找主题）
+  wikiPage({ rel: 'questions/Harness.md', type: 'question', status: '未解答', materialBookIds: ['b9c11beef0'] }),
   wikiPage({ rel: 'sources/Writing effective tools.md', type: 'source', bookId: 'b3f2a1cafe' }),
   wikiPage({ rel: 'concepts/工具描述即提示词.md', type: 'concept', bookIds: ['b3f2a1cafe'] }),
   wikiPage({ rel: 'entities/Anthropic.md', type: 'entity', bookIds: ['b3f2a1cafe'] }),
@@ -101,26 +103,45 @@ describe('入口', () => {
 });
 
 describe('create', () => {
-  it('总结页：book 传短 ID，标题自动用原文标题，落盘参数只带 bookId 与正文', async () => {
+  it('老调法「总结页 + book」并入总结：主题取原文所在主题、标题默认原文标题、正文开头补原文链接', async () => {
     const { deps: d, createWikiPage } = writing();
     const result = await editPage({
       action: 'create', kind: '总结页', book: 'b_b9c11b', body: '这篇讲怎么给 agent 写工具。',
     }, d) as Receipt;
 
     expect(createWikiPage).toHaveBeenCalledWith({
-      kind: 'source', bookId: 'b9c11beef0', body: '这篇讲怎么给 agent 写工具。',
+      kind: 'output', title: '另一篇原文', topic: 'Harness', body: '[[book:b9c11beef0]]\n\n这篇讲怎么给 agent 写工具。',
     });
-    expect(result).toMatchObject({ action: 'create', kind: '总结页', committed: true });
+    expect(createWikiPage).not.toHaveBeenCalledWith(expect.objectContaining({ kind: 'source' }));
+    expect(result).toMatchObject({ action: 'create', kind: '总结', committed: true });
     expect(result.frontmatter).toContain('created_at');
+    expect(result.note).toContain('总结页已并入总结');
     expect(result.note).toContain('已提交');
   });
 
-  it('总结页已经有了 → 拒绝并指路 edit / append，不做隐式合并', async () => {
+  it('老调法「总结页 + book」：原文还没归类、也没传 topic → 拒绝，说清怎么办', async () => {
     const { deps: d, createWikiPage } = writing();
     await expect(editPage({
       action: 'create', kind: '总结页', book: 'Writing effective tools', body: '再写一份',
-    }, d)).rejects.toThrow(/已经有总结页「Writing effective tools」了[\s\S]*edit[\s\S]*append/);
+    }, d)).rejects.toThrow(/「Writing effective tools」还没归类[\s\S]*topic[\s\S]*manage_topics/);
     expect(createWikiPage).not.toHaveBeenCalled();
+  });
+
+  it('总结：必传 title + topic；books 里正文开头没链到的原文补一行链接，已链到的不重复补', async () => {
+    const { deps: d, createWikiPage } = writing();
+    const result = await editPage({
+      action: 'create', kind: '总结', title: '设计原则', topic: 'harness',
+      books: ['b_b3f2a1', '另一篇原文'], body: '先读 [[book:b9c11beef0]] 再写。',
+    }, d) as Receipt;
+    expect(createWikiPage).toHaveBeenCalledWith({
+      kind: 'output', title: '设计原则', topic: 'Harness', body: '[[book:b3f2a1cafe]]\n\n先读 [[book:b9c11beef0]] 再写。',
+    });
+    expect(result.kind).toBe('总结');
+
+    await expect(editPage({ action: 'create', kind: '总结', title: '缺主题', body: '正文' }, writing().deps))
+      .rejects.toThrow(/缺少 topic 参数/);
+    await expect(editPage({ action: 'create', kind: '总结', topic: 'Harness', body: '正文' }, writing().deps))
+      .rejects.toThrow(/缺少 title 参数/);
   });
 
   it('概念页已经有了 → 拒绝，并说多挂一份原文该用 set_meta', async () => {
@@ -130,7 +151,7 @@ describe('create', () => {
     }, d)).rejects.toThrow(/已经有概念页[\s\S]*set_meta/);
   });
 
-  it('主题总结：topic 模糊匹配到那个主题，标题与归属一起交给 app', async () => {
+  it('主题总结（老说法）：topic 模糊匹配到那个主题，标题与归属一起交给 app', async () => {
     const { deps: d, createWikiPage } = writing();
     const result = await editPage({
       action: 'create', kind: '主题总结', title: '设计原则', topic: 'harness', body: '# 设计原则\n\n先读再写。',
@@ -140,15 +161,15 @@ describe('create', () => {
     expect(createWikiPage).toHaveBeenCalledWith({
       kind: 'output', title: '设计原则', topic: 'Harness', body: '先读再写。',
     });
-    expect(result.kind).toBe('主题总结');
+    expect(result.kind).toBe('总结');
   });
 
-  it('kind 的老说法「主题页」「文档」照认成主题总结', async () => {
-    for (const kind of ['主题页', '文档']) {
+  it('kind 的老说法「主题总结」「主题页」「文档」照认成总结', async () => {
+    for (const kind of ['主题总结', '主题页', '文档']) {
       const { deps: d, createWikiPage } = writing();
       const result = await editPage({ action: 'create', kind, title: '设计原则', topic: 'harness', body: '正文' }, d) as Receipt;
       expect(createWikiPage).toHaveBeenCalledWith(expect.objectContaining({ kind: 'output' }));
-      expect(result.kind).toBe('主题总结');
+      expect(result.kind).toBe('总结');
     }
   });
 
@@ -330,14 +351,20 @@ describe('开头的一级标题：标题由页面名决定，正文从二级标�
     expect(result.note).toContain('已降成二级标题');
   });
 
-  it('create 落盘的名字与预期不同时，以最终的名字为准再修一次', async () => {
-    // 桩把总结页一律落成「Writing effective tools」，而这份原文的标题是「另一篇原文」
-    const { deps: d, createWikiPage, disk } = writing();
+  it('create 落盘的名字与预期不同时，以最终的名字为准再修一次（原文链接行照旧保留）', async () => {
+    // 桩模拟撞名：要建「设计原则」，app 落成了「设计原则 2」
+    let disk: Record<string, string> = {};
+    const renamed = vi.fn(async (input: { body: string }) => {
+      disk['输出/设计原则 2.md'] = `---\ncreated_at: 2026-09-02\n---\n\n${input.body}\n`;
+      return { rel: '输出/设计原则 2.md', title: '设计原则 2' };
+    });
+    const w = writing({ createWikiPage: renamed });
+    disk = w.disk;
     const result = await editPage({
-      action: 'create', kind: '总结页', book: 'b_b9c11b', body: '# Writing effective tools\n\n正文。',
-    }, d) as Receipt;
-    expect(createWikiPage).toHaveBeenCalledWith(expect.objectContaining({ body: '## Writing effective tools\n\n正文。' }));
-    expect(disk['sources/Writing effective tools.md']).toBe('---\ncreated_at: 2026-09-02\n---\n\n正文。\n');
+      action: 'create', kind: '总结', title: '设计原则', topic: 'Harness', books: ['b_b3f2a1'], body: '# 设计原则 2\n\n正文。',
+    }, w.deps) as Receipt;
+    expect(renamed).toHaveBeenCalledWith(expect.objectContaining({ body: '[[book:b3f2a1cafe]]\n\n## 设计原则 2\n\n正文。' }));
+    expect(disk['输出/设计原则 2.md']).toBe('---\ncreated_at: 2026-09-02\n---\n\n[[book:b3f2a1cafe]]\n\n正文。\n');
     expect(result.note).toContain('已去掉');
   });
 
@@ -428,10 +455,10 @@ describe('set_meta', () => {
     }, d)).rejects.toThrow(/relations 里的「查无此页」没能定位到已有的唯一一页/);
   });
 
-  it('总结页不能改挂哪份原文；一样都没传也拒', async () => {
+  it('遗留的总结页不能改挂哪份原文；一样都没传也拒', async () => {
     const { deps: d } = writing();
     await expect(editPage({ action: 'set_meta', page: 'Writing effective tools', books: ['另一篇原文'] }, d))
-      .rejects.toThrow(/一份原文一张总结页/);
+      .rejects.toThrow(/遗留的内容总结[\s\S]*不能改/);
     await expect(editPage({ action: 'set_meta', page: 'Anthropic' }, d))
       .rejects.toThrow(/至少要改一样/);
   });
@@ -525,7 +552,7 @@ describe('page 重名（三件工具共用的规则）', () => {
   it('同名不同类型 → 列「标题（类型）」；传 kind 限定后写到那一张', async () => {
     const { deps: d, writeWikiPage } = twinWriting();
     await expect(editPage({ action: 'append', page: '评测记录', body: '补一段。' }, d))
-      .rejects.toThrow(/评测记录（主题总结）[\s\S]*评测记录（概念页）[\s\S]*kind/);
+      .rejects.toThrow(/评测记录（总结）[\s\S]*评测记录（概念页）[\s\S]*kind/);
     expect(writeWikiPage).not.toHaveBeenCalled();
 
     const result = await editPage({ action: 'append', page: '评测记录', kind: '概念页', body: '补一段。' }, d) as Receipt;
@@ -582,16 +609,16 @@ describe('英文界面：回给模型的话跟随界面语言', () => {
     const summary = await editPage({
       action: 'create', kind: 'topic summary', title: 'Notes', topic: 'Harness', body: 'Body.',
     }, d) as Receipt;
-    expect(summary.kind).toBe('Topic summary');
+    expect(summary.kind).toBe('Summary');
   });
 
   it('报错是英文：action、kind、old_text 零命中、摘录只读、app 不在', async () => {
     const { deps: d } = english();
     await expect(editPage({}, d)).rejects.toThrow(/^Missing action parameter\. Available: create \/ edit/);
     await expect(editPage({ action: 'create', kind: 'Note', body: 'x' }, d))
-      .rejects.toThrow('Unrecognized kind "Note". Writable kinds: Topic summary / Summary / Concept / Entity / "速递" (briefing).');
+      .rejects.toThrow('Unrecognized kind "Note". Writable kinds: Summary / Concept / Entity / "速递" (briefing).');
     await expect(editPage({ action: 'edit', page: 'Anthropic', old_text: '没有这句' }, d))
-      .rejects.toThrow(/old_text was not found in "Anthropic"[\s\S]*browse_topics\(action="read_page", page="Anthropic"\)/);
+      .rejects.toThrow(/old_text was not found in "Anthropic"[\s\S]*browse_topics\(action="read", title="Anthropic"\)/);
     await expect(editPage({ action: 'edit', page: 'Writing effective tools 摘录', old_text: 'x' }, d))
       .rejects.toThrow(/is an excerpt and read-only/);
     await expect(editPage({ action: 'edit', page: 'X' }, deps({ uiLanguage: async () => 'en' })))
@@ -603,7 +630,7 @@ describe('英文界面：回给模型的话跟随界面语言', () => {
     const { deps: d } = english({ listWikiPages: async () => twin });
     const failure = await editPage({ action: 'append', page: '评测记录', body: 'x' }, d)
       .catch(error => error as Error) as Error;
-    expect(failure.message).toContain('评测记录 (Topic summary)');
+    expect(failure.message).toContain('评测记录 (Summary)');
     expect(failure.message).toContain('评测记录 (Concept)');
     expect(failure.message).toMatch(/call again with kind set to the type shown in parentheses/);
 

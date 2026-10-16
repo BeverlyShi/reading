@@ -86,7 +86,7 @@ signal 监听器在返回 Response 时就移除了，此后的 SSE 读取不感�
 |---|---|---|
 | `check_feeds` | 只读 | 订阅里的**内容**，三档：不传参 = 更新概览、传 `feed`/`period`/`query` = 条目清单、传 `item` = 读这一篇 |
 | `manage_feeds` | **写** | 订阅的**源**，四动作：`directory`（内置精选目录）/ `list` / `follow` / `unfollow` |
-| `browse_topics` | 只读 | 主题 tab 的唯一读入口，四档：不传参 = 总览（可传 `status` 筛）、`topic` = 主题详情、`query` = 关键词搜索、`book`/`page` = 读正文 |
+| `browse_topics` | 只读 | 主题这一侧的唯一读入口，`action` 四选一：`list`（`kind` 与 `topic` 至少一个：`kind=主题` 列主题可传 `status` 筛，只传 `topic` 看一个主题的全貌，`kind=原文 / 总结 / 概念 / 实体 / 摘录` 列清单）、`search` = 关键词搜索、`read` = 读一篇（原文与页面同一入口，`title` 必传）、`module_guide` = 模块写作规范；kind 六个固定值 主题 / 原文 / 总结 / 概念 / 实体 / 摘录 |
 | `manage_topics` | **写** | 主题这个**容器**，五动作：`create` / `rename`（级联改反链）/ `set_status` / `delete`（资料退回未归类）/ `move`（**唯一的收录入口**，接手原 `import_article`） |
 | `edit_page` | **写** | 页面的正文与页头，六动作：`create` / `edit`（精确替换，默认选择）/ `append` / `replace` / `set_meta` / `delete` |
 | `get_relation_map` | 只读 | 地图 tab 的唯一读入口，两档：不传 `center` = 整库概览（计数 / 枢纽前十 / 冲突边）、传了 = 最多两跳的邻域子图 |
@@ -118,12 +118,13 @@ signal 监听器在返回 Response 时就移除了，此后的 SSE 读取不感�
 
 **`edit_page` 的校验全在 core**（纯函数、可单测），拒绝就不落盘：正文里不许有 `---` 页头块、
 `[[链接]]` 必须指向存在的页（悬空给候选）、行尾块 id 一个都不能少、精确替换必须唯一命中、标题全库
-唯一、建已有的页拒绝；能写四种（主题页 / 总结页 / 概念页 / 实体页），**摘录只读**（阅读器生成、带块
+唯一、建已有的页拒绝；能建三种（总结 / 概念页 / 实体页），**摘录只读**（阅读器生成、带块
 id 与位置角标），**主题文件没有正文**。页头不让模型手写 YAML，一律结构化传参后由
 `serializeWikiMeta` 序列化。app 侧只负责落盘（复用既有建页与写盘链路，`attribution` 参数让 MCP
-写入跳过 `markUserEdit`）。core 的「总结页」（`kind: 'source'`）仍是内容总结的旧口径：app 侧经 `createLegacySourcePage`
-落到 `sources/`，文件树一刷新就被 `useSourcePageMigration` 迁成 `输出/` 下的总结（内容总结已退役，见 data-model「内容总结迁成总结」）；
-app 的 `listWikiPages` 不再交出 `sources/` 下的页。core 侧的口径之后统一改。
+写入跳过 `markUserEdit`）。内容总结已退役（见 data-model「内容总结迁成总结」），工具面 V3 批 3b 起 core 也不再建
+`sources/` 页：老调法 `kind="总结页"` + `book` 落成一篇总结（主题取该原文所在主题、标题默认原文标题），
+总结与原文的关系靠正文开头的 `[[book:<id>]]` 链接（`books` 里没链到的自动补一行，口径同 app 迁移）；
+app 的 `listWikiPages` 不再交出 `sources/` 下的页。
 
 **撞写防护**：页面落盘后除了刷单页索引，还调 `wikiStore.noteExternalWrite(rel)` 做进程内广播；
 正开着这一页的编辑器（`useWikiDocument`）没有未保存改动就自动重载磁盘版本，脏了就挂提示条并暂停

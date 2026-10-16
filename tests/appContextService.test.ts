@@ -107,7 +107,7 @@ describe('buildAppContext · wiki 页', () => {
     for (const page of ['wiki', 'outputDoc'] as const) {
       const result = buildAppContext(input({ page, rel: 'outputs/一篇总结.md' }));
       expect(result.view).toBe('document');
-      expect(result.page).toEqual({ title: '一篇总结', kind: '主题总结', path: 'outputs/一篇总结.md' });
+      expect(result.page).toEqual({ title: '一篇总结', kind: '总结', path: 'outputs/一篇总结.md' });
       expect(result).not.toHaveProperty('topic');
     }
   });

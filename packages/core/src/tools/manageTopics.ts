@@ -4,8 +4,8 @@
  * 五个动作显式传 action：create（新建，可顺手收一批东西进去）、rename（改名，级联改反链）、
  * set_status（三态）、delete（删主题，原文回未归类不删）、move（把东西收进主题，**唯一的收录入口**）。
  *
- * **单一归属**：原文与主题总结都只属于一个主题，move 一律是「挪」（从原主题摘掉再放进），一次只认一个
- * 目标主题；原文可以挪回未归类，主题总结一定有主题、不能挪到未归类。正文里的引用不算归属。
+ * **单一归属**：原文与总结都只属于一个主题，move 一律是「挪」（从原主题摘掉再放进），一次只认一个
+ * 目标主题；原文可以挪回未归类，总结一定有主题、不能挪到未归类。正文里的引用不算归属。
  * 页面正文归 edit_page，看主题归 browse_topics。
  *
  * 这一件**只在 app 侧跑**（无头侧由 appBridge 整件转发）：主题文件、索引、导入链路全在前端，
@@ -289,10 +289,10 @@ async function remove(args: Record<string, unknown>, deps: McpToolDeps, lang: Mc
     removed_topic_pages: result.removedPages,
     books_to_uncategorized: books,
     note: pick(lang, {
-      zh: `已删除主题「${ref.name}」：连带删掉只属于它的 ${result.removedPages} 篇主题总结；`
-        + `里面的 ${books} 份原文没有删，回到了未归类。挂在原文上的总结页 / 概念页 / 实体页 / 摘录也都还在。`,
-      en: `Deleted topic "${ref.name}", along with the ${result.removedPages} topic summary(ies) that belonged only to it. `
-        + `Its ${books} source(s) were not deleted; they are back in Unsorted. Summaries, concepts, entities and excerpts attached to those sources are all still there.`,
+      zh: `已删除主题「${ref.name}」：连带删掉只属于它的 ${result.removedPages} 篇总结；`
+        + `里面的 ${books} 份原文没有删，回到了未归类。挂在原文上的概念页 / 实体页 / 摘录也都还在。`,
+      en: `Deleted topic "${ref.name}", along with the ${result.removedPages} summary(ies) that belonged only to it. `
+        + `Its ${books} source(s) were not deleted; they are back in Unsorted. Concepts, entities and excerpts attached to those sources are all still there.`,
     }),
   };
 }
@@ -538,15 +538,15 @@ async function moveOutputPage(
   if (!match.hit) {
     if (match.candidates.length === 0) return null;
     throw new McpToolError(
-      unmatchedText(lang, pick(lang, { zh: '主题总结', en: 'topic summary' }), input, match, page => page.title),
+      unmatchedText(lang, pick(lang, { zh: '总结', en: 'summary' }), input, match, page => page.title),
     );
   }
   const page = match.hit;
   if (!target.rel) {
     throw new McpToolError(pick(lang, {
-      zh: `「${page.title}」是主题总结，一定属于某个主题，不能挪到${UNCATEGORIZED}：`
+      zh: `「${page.title}」是总结，一定属于某个主题，不能挪到${UNCATEGORIZED}：`
         + '要换主题就把 topic 传成目标主题名；不要这篇了用 edit_page 的 delete 删掉。',
-      en: `"${page.title}" is a topic summary; it always belongs to a topic and cannot be moved to Unsorted: `
+      en: `"${page.title}" is a summary; it always belongs to a topic and cannot be moved to Unsorted: `
         + 'to switch topics pass the target topic name as topic; to get rid of it use edit_page delete.',
     }));
   }
@@ -558,8 +558,8 @@ async function moveOutputPage(
     title: page.title,
     topic: target.name,
     reason: pick(lang, {
-      zh: '主题总结，只改了归属（从原主题挪了过来）',
-      en: 'Topic summary; only its topic was changed (moved over from its previous topic)',
+      zh: '总结，只改了归属（从原主题挪了过来）',
+      en: 'Summary; only its topic was changed (moved over from its previous topic)',
     }),
   };
 }
@@ -597,9 +597,9 @@ async function runItem(
 
     throw new McpToolError(pick(lang, {
       zh: `不认识的输入：「${input}」。可以是订阅条目短 ID（抄自 check_feeds）、链接、`
-        + '本机文件路径、原文短 ID（b_ 开头）或主题总结标题',
+        + '本机文件路径、原文短 ID（b_ 开头）或总结标题',
       en: `Unrecognized input "${input}". It can be a feed item short ID (copied from check_feeds), a link, `
-        + 'a local file path, a source short ID (starting with b_) or a topic summary title',
+        + 'a local file path, a source short ID (starting with b_) or a summary title',
     }));
   } catch (e) {
     return { input, status: '失败', reason: e instanceof Error ? e.message : String(e) };
@@ -642,9 +642,9 @@ function singleTopicArg(args: Record<string, unknown>, lang: McpUiLanguage): str
     const names = [...new Set(asStringArray(raw))];
     if (names.length > 1) {
       throw new McpToolError(pick(lang, {
-        zh: `topic 只能给一个主题，收到了 ${names.length} 个（${names.join('、')}）：原文和主题总结都只属于一个主题，`
+        zh: `topic 只能给一个主题，收到了 ${names.length} 个（${names.join('、')}）：原文和总结都只属于一个主题，`
           + '要放进哪个就只传那一个主题名。本次没有动任何东西。',
-        en: `topic takes exactly one topic, got ${names.length} (${names.join(', ')}): sources and topic summaries belong to a single topic, `
+        en: `topic takes exactly one topic, got ${names.length} (${names.join(', ')}): sources and summaries belong to a single topic, `
           + 'so pass only the name of the one to put them in. Nothing was changed.',
       }));
     }
@@ -658,9 +658,9 @@ async function move(args: Record<string, unknown>, deps: McpToolDeps, lang: McpU
   if (items.length === 0) {
     throw new McpToolError(pick(lang, {
       zh: '缺少 items 参数：要收进主题的东西至少给一条，可以是订阅条目短 ID、链接、本机文件路径、'
-        + '原文短 ID 或主题总结标题。用户没指明收哪几篇时，先用 check_feeds 或 browse_topics 列候选给他确认。',
+        + '原文短 ID 或总结标题。用户没指明收哪几篇时，先用 check_feeds 或 browse_topics 列候选给他确认。',
       en: 'Missing items parameter: give at least one thing to put in the topic — a feed item short ID, a link, a local file path, '
-        + 'a source short ID or a topic summary title. If the user has not said which ones, list candidates with check_feeds or browse_topics and confirm with them first.',
+        + 'a source short ID or a summary title. If the user has not said which ones, list candidates with check_feeds or browse_topics and confirm with them first.',
     }));
   }
   const name = singleTopicArg(args, lang);
@@ -709,10 +709,10 @@ async function move(args: Record<string, unknown>, deps: McpToolDeps, lang: McpU
     ...(created ? { created_topic: true } : {}),
     ...(await moveItems(items, target, world, deps)),
     note: pick(lang, {
-      zh: '挂在原文上的总结页 / 概念页 / 实体页 / 摘录跟着原文走，没有动任何文件。'
-        + '要看这个主题现在长什么样，用 browse_topics（action=topic）传 topic。',
-      en: 'Summaries, concepts, entities and excerpts attached to a source move with it; no files were touched. '
-        + 'To see what the topic looks like now, call browse_topics with action=topic and topic.',
+      zh: '挂在原文上的概念页 / 实体页 / 摘录跟着原文走，没有动任何文件。'
+        + '要看这个主题现在长什么样，用 browse_topics（action=list）只传 topic。',
+      en: 'Concepts, entities and excerpts attached to a source move with it; no files were touched. '
+        + 'To see what the topic looks like now, call browse_topics with action=list and only topic.',
     }),
   };
 }

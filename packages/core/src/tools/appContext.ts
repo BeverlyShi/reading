@@ -36,9 +36,9 @@ export interface AppContext {
   view?: AppContextView;
   /** 当前主题名 */
   topic?: string;
-  /** 当前页面（wiki 页 / 文档）：kind 用 browse_topics 的那套类型说法，path 可原样填回 read_page */
+  /** 当前页面（wiki 页 / 文档）：kind 用 browse_topics 的那套类型说法，path 可原样填回 browse_topics 的 read（title） */
   page?: { title: string; kind: string; path: string };
-  /** 当前原文：short_id 可原样填回 browse_topics 的 read_book */
+  /** 当前原文：short_id 可原样填回 browse_topics 的 read（title） */
   book?: { title: string; short_id: string };
   /** 当前订阅条目：short_id 可原样填回 check_feeds 的 read */
   feed_item?: { title: string; short_id: string };
@@ -49,7 +49,7 @@ export interface AppContext {
   note?: string;
 }
 
-/** 选中文字的上限：再长就是整篇了，整篇该用 read_book / read_page 去读 */
+/** 选中文字的上限：再长就是整篇了，整篇该用 browse_topics 的 read 去读 */
 export const SELECTION_MAX = 2000;
 
 /**

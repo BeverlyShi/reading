@@ -233,7 +233,7 @@ function argSummary(value: unknown): string {
 }
 
 /**
- * 一次工具调用的一行写法，形如 `manage_topics(move, items=2)`、`browse_topics(topic=未归类)`：
+ * 一次工具调用的一行写法，形如 `manage_topics(move, items=2)`、`browse_topics(list, topic=未归类)`：
  * action 只写值放最前，其余 key=值。
  */
 export function formatToolCall(tool: string, args: unknown): string {
@@ -249,7 +249,7 @@ export function formatToolCall(tool: string, args: unknown): string {
   return `${tool}(${parts.join(', ')})`;
 }
 
-/** 一遍的工具序列一行：`browse_topics(topic=未归类) → manage_topics(move, items=2)` */
+/** 一遍的工具序列一行：`browse_topics(list, topic=未归类) → manage_topics(move, items=2)` */
 export function toolSeq(events: readonly EvalEvent[]): string {
   const calls = toolCalls(events);
   return calls.length ? calls.map(c => formatToolCall(c.tool, c.args)).join(' → ') : '（无工具调用）';

@@ -148,10 +148,20 @@ describe('MCP 工具定义', () => {
 
   it('edit_page 的 create 能建速递：kind 多一个「速递」、带 date，说明指向 digest_material 并写明用户改过就拒绝', () => {
     const def = tool('edit_page');
-    expect(def.inputSchema.properties.kind.enum).toEqual(['主题总结', '总结页', '概念页', '实体页', '速递']);
+    expect(def.inputSchema.properties.kind.enum).toEqual(['总结', '概念页', '实体页', '速递']);
     expect(def.inputSchema.properties.date.type).toBe('string');
     expect(def.description).toMatch(/check_feeds\(action=digest_material\)/);
     expect(def.description).toMatch(/用户在 app 里改过那一天的速递，`create` 会被拒绝/);
+  });
+
+  it('kind 词汇统一：browse_topics / get_relation_map 六个固定值，「主题总结」「总结页」不再出现在任何说明里', () => {
+    const KINDS = ['主题', '原文', '总结', '概念', '实体', '摘录'];
+    expect(tool('browse_topics').inputSchema.properties.kind.enum).toEqual(KINDS);
+    expect(tool('get_relation_map').inputSchema.properties.kind.enum).toEqual(KINDS);
+    for (const lang of ['zh', 'en'] as const) {
+      const text = JSON.stringify(toolDefs(lang));
+      expect(text, lang).not.toMatch(/主题总结|总结页|read_page|read_book|action=topic|action=overview/);
+    }
   });
 
   it('六件都填了注解：读工具标只读，带删除的标破坏性', () => {
@@ -211,8 +221,8 @@ function allDescriptions(def: McpToolDefOut): string[] {
  * 照原值传才认，写成英文会被当成不命中或静默落到默认值。长的排前面，免得被短的先剔掉一截。
  */
 const KEPT_CJK_VALUES = [
-  '主题介绍', '主题总结', '阶段完成', '待研究', '研究中', '未归类', '未分类',
-  '总结页', '概念页', '实体页', '主题', '原文', '总结', '概念', '实体', '摘录', '速递',
+  '主题介绍', '阶段完成', '待研究', '研究中', '未归类', '未分类',
+  '概念页', '实体页', '主题', '原文', '总结', '概念', '实体', '摘录', '速递',
 ];
 const CJK = /[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/;
 
@@ -358,8 +368,9 @@ describe('MCP 工具定义 · 说明两层（summary / rules）', () => {
     }
   });
 
-  // 批 3 起按评测结果重写措辞的工具不再比快照（browse_topics 2026-10-16 重设计为 list / search / read / module_guide）
-  const REWRITTEN_SINCE_2A = new Set(['browse_topics']);
+  // 批 3 起按评测结果重写措辞的工具不再比快照（browse_topics 2026-10-16 重设计为 list / search / read / module_guide；
+  // 批 3b 把 kind 词汇统一成「总结」、调法换成新动作名，manage_topics / edit_page / get_relation_map 随之改词）
+  const REWRITTEN_SINCE_2A = new Set(['browse_topics', 'manage_topics', 'edit_page', 'get_relation_map']);
 
   it('回归：拆两层只切分、不改一个字——快照里有的六件，mcp 拼法与批 2a 的 description 逐字相同（批 3 重写过的除外）', () => {
     for (const lang of LANGS) {

@@ -164,7 +164,7 @@ describe('checkDigest · 规则 5、6：研究主题与冲突', () => {
   });
 
   it('冲突指到没挂研究主题的总结 → 拒绝并给候选', () => {
-    expect(problemOf(GOOD.replace('美债长期利率判断', '游离的总结'))).toMatch(/《游离的总结》不是哪个研究主题下的主题总结/);
+    expect(problemOf(GOOD.replace('美债长期利率判断', '游离的总结'))).toMatch(/《游离的总结》不是哪个研究主题下的总结/);
     expect(problemOf(GOOD.replace('美债长期利率判断', '美债利率')))
       .toMatch(/相近的有：《美债长期利率判断》/);
   });
@@ -269,7 +269,7 @@ describe('checkDigest · 英文速递', () => {
     expect(problemOf(GOOD_EN.replace('A few minor updates.', '- one\n- two'), en))
       .toMatch(/"Everything else" must be a single paragraph/);
     expect(problemOf(GOOD_EN.replace('美债长期利率判断', '游离的总结'), en))
-      .toMatch(/"游离的总结" is not a topic summary under any research topic/);
+      .toMatch(/"游离的总结" is not a summary under any research topic/);
     expect(problemOf(GOOD_EN.replace('A few minor updates.', '- one\n- two'), en))
       .toMatch(/^The briefing was not written; 1 problem\(s\) to fix:/);
   });

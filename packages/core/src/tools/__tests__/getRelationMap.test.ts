@@ -300,11 +300,11 @@ describe('第 2 档 · 邻域子图', () => {
     const failure = await getRelationMap({ action: 'neighborhood', center: 'The Busy Brain Cure' }, twinDeps)
       .catch(error => error as Error) as Error;
     expect(failure.message).toContain('The Busy Brain Cure（原文 b_bk634e）');
-    expect(failure.message).toContain('The Busy Brain Cure（总结页）');
+    expect(failure.message).toContain('The Busy Brain Cure（总结）');
     expect(failure.message).toMatch(/kind/);
 
     const page = await around({ center: 'The Busy Brain Cure', kind: '总结页' }, twinDeps);
-    expect(page.center).toMatchObject({ title: 'The Busy Brain Cure', type: '总结页' });
+    expect(page.center).toMatchObject({ title: 'The Busy Brain Cure', type: '总结' });
     const book = await around({ center: 'The Busy Brain Cure', kind: '原文' }, twinDeps);
     expect(book.center).toMatchObject({ title: 'The Busy Brain Cure', type: '原文', book_id: 'b_bk634e' });
   });
@@ -336,7 +336,7 @@ describe('第 2 档 · 邻域子图', () => {
     const failure = await getRelationMap({ action: 'neighborhood', center: '未命名' }, twinDeps)
       .catch(error => error as Error) as Error;
     expect(failure).toBeInstanceOf(McpToolError);
-    expect(failure.message).toContain('「未命名」匹配到 2 篇主题总结，请让用户选');
+    expect(failure.message).toContain('「未命名」匹配到 2 篇总结，请让用户选');
     expect(failure.message).toContain(
       '① 未命名文档 · 属于 Harness 主题 · 关联了《工具描述即提示词》《增强型 LLM》《Anthropic》 等 4 个 · 路径 outputs/未命名文档.md',
     );
@@ -344,7 +344,7 @@ describe('第 2 档 · 邻域子图', () => {
     expect(failure.message).toMatch(/原样填回 center；路径只用于回传，不必念给用户/);
 
     const picked = await around({ center: 'outputs/未命名 2.md' }, twinDeps);
-    expect(picked.center).toMatchObject({ title: '未命名 2', type: '主题总结' });
+    expect(picked.center).toMatchObject({ title: '未命名 2', type: '总结' });
   });
 
   it('同名同类型且没有关联：列最后修改时间与正文第一句', async () => {
@@ -501,7 +501,7 @@ describe('英文界面', () => {
   it('报错是英文：hops 超限、kind 不认、主题不命中、app 没开', async () => {
     await expect(getRelationMap({ action: 'neighborhood', center: 'Harness', hops: 3 }, english())).rejects.toThrow(/^hops is at most 2/);
     await expect(getRelationMap({ action: 'neighborhood', center: 'Harness', kind: 'Note' }, english()))
-      .rejects.toThrow('Unrecognized kind "Note". Options: Topic / Source / Summary / Concept / Entity / Excerpt / Topic summary.');
+      .rejects.toThrow('Unrecognized kind "Note". Options: Topic / Source / Summary / Concept / Entity / Excerpt.');
     await expect(getRelationMap({ action: 'overview', topic: 'Quantum' }, english())).rejects.toThrow(/^No topic named "Quantum"/);
     await expect(getRelationMap({ action: 'overview' }, deps({ uiLanguage: async () => 'en' })))
       .rejects.toThrow(/^The relation map needs the Reading app to be running/);

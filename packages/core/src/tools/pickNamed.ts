@@ -90,12 +90,12 @@ export function firstSentence(body: string): string {
   return [...sentence].length > SENTENCE_MAX ? `${[...sentence].slice(0, SENTENCE_MAX).join('')}…` : sentence;
 }
 
-/** 量词：原文论份、主题论个、主题总结论篇，其余页面论张（「概念」说成「概念页」）；英文不分量词 */
+/** 量词：原文论份、主题论个、总结论篇，其余页面论张（「概念」说成「概念页」）；英文不分量词 */
 function countPhrase(count: number, label: string, lang: McpUiLanguage): string {
   if (lang === 'en') return `${count} items of type "${label}"`;
   if (label === '原文') return `${count} 份原文`;
   if (label === '主题') return `${count} 个主题`;
-  if (label === '主题总结') return `${count} 篇主题总结`;
+  if (label === '总结') return `${count} 篇总结`;
   return `${count} 张${label.endsWith('页') ? label : `${label}页`}`;
 }
 
@@ -258,7 +258,7 @@ export function wikiLinks(body: string): string[] {
   return found;
 }
 
-/** 主题总结的所属：属于哪个主题（get_relation_map 的候选事实也用这句） */
+/** 总结的所属：属于哪个主题（get_relation_map 的候选事实也用这句） */
 export function topicOwnerText(topics: readonly string[], lang: McpUiLanguage): string {
   if (lang === 'en') return topics.length ? `in topic ${topics.join(', ')}` : 'not in any topic';
   return topics.length ? `属于 ${topics.join('、')} 主题` : '不属于任何主题';

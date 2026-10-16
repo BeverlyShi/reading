@@ -148,7 +148,7 @@ export interface DigestWording {
   emptyText: string;
   /** 值得留意的三种理由（写给模型看的原样） */
   watchReasons: readonly string[];
-  /** 和主题总结说法相反时的写法，title 原样嵌进去（规范化时 title 换成 `[[总结名]]`） */
+  /** 和总结说法相反时的写法，title 原样嵌进去（规范化时 title 换成 `[[总结名]]`） */
   conflict: (title: string) => string;
 }
 
@@ -183,7 +183,7 @@ function writingRules(lang: McpUiLanguage): readonly string[] {
       `"${restHeading}" is a single paragraph with no list that mentions the remaining items in passing; citations are optional.`,
       `"${watchHeading}" has at most ${WATCH_MAX} items; end each with exactly one reason in parentheses: ${watchReasons.join(', ')}.`,
       'Write the user\'s research topics as [[topic name]] (spelled exactly as in topic_intro); no other double-bracket links.',
-      `When something contradicts one of the user's topic summaries, write ${conflict('Summary title')}; the summary must `
+      `When something contradicts one of the user's summaries, write ${conflict('Summary title')}; the summary must `
         + 'actually exist (check with browse_topics), and if you are not sure, leave it out.',
       `Keep the visible text within ${DIGEST_MAX_WORDS} words (citations and Markdown markup don't count).`,
       `If the window has no items, write only the sentence "${emptyText}".`,
@@ -199,7 +199,7 @@ function writingRules(lang: McpUiLanguage): readonly string[] {
     `「${restHeading}」节只写一段话、不用列表，把没展开的条目一句带过，角标可有可无。`,
     `「${watchHeading}」最多 ${WATCH_MAX} 条，每条在句末用全角括号写且只写一个理由：${watchReasons.join('、')}。`,
     '提到用户的研究主题写成 [[主题名]]（主题名照 topic_intro 里的写）；别的双方括号链接一律不要。',
-    `和某篇主题总结说法相反时写「${conflict('总结名')}」，总结名要真有其篇（可用 browse_topics 查），不确定就别写。`,
+    `和某篇总结说法相反时写「${conflict('总结名')}」，总结名要真有其篇（可用 browse_topics 查），不确定就别写。`,
     `全文可见字数不超过 ${DIGEST_MAX_CHARS}（角标与 Markdown 记号不算）。`,
     `窗口里没有条目时只写一句「${emptyText}」。`,
     '用户编辑过当天的速递就不要再写。',

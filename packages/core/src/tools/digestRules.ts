@@ -421,9 +421,9 @@ function checkConflicts(markdown: string, ctx: DigestCheckContext, problems: str
     const phrase = DIGEST_WORDING[conflict.lang].conflict(title);
     const line = lineAt(markdown, conflict.from);
     problems.push(pick(lang, {
-      zh: `第 ${line} 行「${phrase}」：《${title}》不是哪个研究主题下的主题总结`
+      zh: `第 ${line} 行「${phrase}」：《${title}》不是哪个研究主题下的总结`
         + `${nearTitles.length ? `，相近的有：${nearTitles.map(name => `《${name}》`).join('、')}` : ''}。指不到具体一篇就别写这句。`,
-      en: `Line ${line} "${phrase}": "${title}" is not a topic summary under any research topic`
+      en: `Line ${line} "${phrase}": "${title}" is not a summary under any research topic`
         + `${nearTitles.length ? `; close matches: ${nearTitles.map(name => `"${name}"`).join(', ')}` : ''}. `
         + 'If you cannot point to a specific summary, leave this sentence out.',
     }));

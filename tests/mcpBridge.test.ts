@@ -4,7 +4,7 @@
  * 覆盖：
  *   - 订阅两件已接上（批 1）：check_feeds 三档与 manage_feeds 四动作都从这条分发路径走得通，
  *     app 侧独有的那几件能力（拉新、抓全文、关注、取关）由桩顶上
- *   - browse_topics 已接上（批 2）：四档走得通，wiki 页面那两件 app 独有的依赖接到了索引与读盘
+ *   - browse_topics 已接上（批 2）：四个 action 走得通，wiki 页面那两件 app 独有的依赖接到了索引与读盘
  *   - manage_topics 已接上（批 3）：五动作从这条分发路径走得通，主题写入那几件 app 独有的依赖
  *     （建主题、改状态、归属、导入）由桩顶上；语义细节在 core 的 manageTopics.test.ts
  *   - get_relation_map 已接上（批 5）：两档从这条分发路径走得通，关系图由 app 侧的
@@ -194,8 +194,8 @@ const wikiDeps = {
 };
 
 describe('browse_topics · 批 2 已接上分发', () => {
-  it('不传参 → 主题总览，按状态分组并给未归类与全库资料数', async () => {
-    const result = await executeMcpTool('browse_topics', { action: 'overview' }, deps(wikiDeps)) as {
+  it('list(kind=主题) → 主题清单，按状态分组并给未归类与全库资料数', async () => {
+    const result = await executeMcpTool('browse_topics', { action: 'list', kind: '主题' }, deps(wikiDeps)) as {
       groups: Array<{ status: string; topics: Array<Record<string, unknown>> }>;
       total_books: number;
     };
@@ -203,21 +203,21 @@ describe('browse_topics · 批 2 已接上分发', () => {
     expect(result.total_books).toBe(1);
   });
 
-  it('传 page → 走 app 独有的 wiki 依赖读页面，精简档去掉段尾块 id', async () => {
+  it('read 页面 → 走 app 独有的 wiki 依赖读页面，精简档去掉段尾块 id', async () => {
     const result = await executeMcpTool(
       'browse_topics',
-      { action: 'read_page', page: '工具描述即提示词' },
+      { action: 'read', title: '工具描述即提示词' },
       deps(wikiDeps),
-    ) as { type: string; text: string };
+    ) as { kind: string; text: string };
 
     expect(wikiDeps.listWikiPages).toHaveBeenCalled();
     expect(wikiDeps.readWikiPage).toHaveBeenCalledWith('concepts/工具描述即提示词.md');
-    expect(result.type).toBe('概念');
+    expect(result.kind).toBe('概念');
     expect(result.text).toBe('工具描述即提示词。');
   });
 
   it('app 内也走同一份实现：没有 wiki 依赖时读页面直说要 app 在跑', async () => {
-    await expect(executeMcpTool('browse_topics', { action: 'read_page', page: '随便哪页' }, deps()))
+    await expect(executeMcpTool('browse_topics', { action: 'read', title: '随便哪页' }, deps()))
       .rejects.toThrow(/未在运行/);
   });
 });
@@ -338,7 +338,7 @@ describe('get_relation_map · 验收修复', () => {
       'get_relation_map', { action: 'neighborhood', center: 'The Busy Brain Cure' }, deps(acceptanceMap),
     ).catch(error => error as Error) as Error;
     expect(failure.message).toContain('The Busy Brain Cure（原文 b_b9c0ff）');
-    expect(failure.message).toContain('The Busy Brain Cure（总结页）');
+    expect(failure.message).toContain('The Busy Brain Cure（总结）');
 
     const picked = await executeMcpTool(
       'get_relation_map', { action: 'neighborhood', center: 'b_b9c0ff' }, deps(acceptanceMap),
@@ -348,7 +348,8 @@ describe('get_relation_map · 验收修复', () => {
     const summary = await executeMcpTool(
       'get_relation_map', { action: 'neighborhood', center: 'The Busy Brain Cure', kind: '总结页' }, deps(acceptanceMap),
     ) as { center: { title: string; type: string } };
-    expect(summary.center).toMatchObject({ title: 'The Busy Brain Cure', type: '总结页' });
+    // 老说法「总结页」照认，节点类型统一说「总结」
+    expect(summary.center).toMatchObject({ title: 'The Busy Brain Cure', type: '总结' });
   });
 });
 
@@ -367,36 +368,38 @@ describe('browse_topics · 重名候选', () => {
     ]),
   };
 
-  it('page 同名不同类型先列类型；kind 限定到总结页后逐个列所属，路径原样传回就能定位', async () => {
+  it('title 同名不同类型先列类型；kind 限定到总结后逐个列所属，路径原样传回就能定位', async () => {
     const failure = await executeMcpTool(
-      'browse_topics', { action: 'read_page', page: 'The Busy Brain Cure' }, deps(twinPages),
+      'browse_topics', { action: 'read', title: 'The Busy Brain Cure' }, deps(twinPages),
     ).catch(error => error as Error) as Error;
-    expect(failure.message).toContain('The Busy Brain Cure（总结页）×2');
+    expect(failure.message).toContain('The Busy Brain Cure（总结）×2');
     expect(failure.message).toContain('The Busy Brain Cure 2（概念）');
 
     const twins = await executeMcpTool(
-      'browse_topics', { action: 'read_page', page: 'The Busy Brain Cure', kind: '总结页' }, deps(twinPages),
+      'browse_topics', { action: 'read', title: 'The Busy Brain Cure', kind: '总结页' }, deps(twinPages),
     ).catch(error => error as Error) as Error;
-    expect(twins.message).toContain('匹配到 2 张总结页');
+    expect(twins.message).toContain('匹配到 2 篇总结');
     expect(twins.message).toContain('① The Busy Brain Cure · 挂在《活着》上 · 没有关联页面 · 「第二张总结页。」 · 路径 sources/a.md');
     expect(twins.message).toContain('② The Busy Brain Cure · 挂在《许三观卖血记》上 · 没有关联页面 · 「第二张总结页。」 · 路径 sources/b.md');
 
     const read = await executeMcpTool(
-      'browse_topics', { action: 'read_page', page: 'sources/b.md' }, deps(twinPages),
+      'browse_topics', { action: 'read', title: 'sources/b.md' }, deps(twinPages),
     ) as { title: string; path: string; text: string };
     expect(twinPages.readWikiPage).toHaveBeenCalledWith('sources/b.md');
     expect(read).toMatchObject({ path: 'sources/b.md', text: '第二张总结页。' });
   });
 
-  it('book 候选带短 ID', async () => {
-    const failure = await executeMcpTool('browse_topics', { action: 'read_book', book: '同名书' }, deps({
+  it('原文同名候选带短 ID', async () => {
+    const failure = await executeMcpTool('browse_topics', { action: 'read', title: '同名书' }, deps({
       listBooks: vi.fn().mockResolvedValue([
         book({ id: 'b634eb7aaa', title: '同名书' }),
         book({ id: 'b9c0ffee11', title: '同名书' }),
       ]),
     })).catch(error => error as Error) as Error;
-    expect(failure.message).toContain('同名书（b_b634eb）');
-    expect(failure.message).toContain('同名书（b_b9c0ff）');
+    expect(failure.message).toContain('匹配到 2 份原文');
+    expect(failure.message).toContain('短 ID b_b634eb');
+    expect(failure.message).toContain('短 ID b_b9c0ff');
+    expect(failure.message).not.toContain('未在运行');
   });
 });
 
