@@ -334,6 +334,46 @@ describe('edit / append / replace', () => {
   });
 });
 
+describe('正文里引原文：短 ID 写盘前换成完整 ID', () => {
+  it('create：[[book:短ID]] 与引用块 src=book:短ID 都换成完整 ID，别名与位置参数原样留着', async () => {
+    const { deps: d, createWikiPage } = writing();
+    await editPage({
+      action: 'create', kind: '概念页', title: '上下文工程', topic: 'Harness',
+      body: '见 [[book:b_b3f2a1]] 与 [[book:B_B9C11B|另一篇]]，原话 [[book:b_b3f2a1?pos=abc]]。\n\n:::excerpt{src=book:b_b9c11b pos=x}\n引的一段\n:::',
+    }, d);
+    const body = createWikiPage.mock.calls[0][0].body;
+    expect(body).toContain('[[book:b3f2a1cafe]]');
+    expect(body).toContain('[[book:b9c11beef0|另一篇]]');
+    expect(body).toContain('[[book:b3f2a1cafe?pos=abc]]');
+    expect(body).toContain(':::excerpt{src=book:b9c11beef0 pos=x}');
+    expect(body).not.toMatch(/book:b_/i);
+  });
+
+  it('已是完整 ID 的原样留着；对不上任何原文的短 ID / 乱写的 ID 直接拒，什么都不落盘', async () => {
+    const { deps: d, createWikiPage, writeWikiPage } = writing();
+    await editPage({ action: 'append', page: 'Anthropic', body: '另见 [[book:b9c11beef0]]。' }, d);
+    expect(writeWikiPage.mock.calls[0][1]).toContain('[[book:b9c11beef0]]');
+
+    await expect(editPage({
+      action: 'create', kind: '概念页', title: '上下文工程', topic: 'Harness', body: '见 [[book:b_ffffff]]。',
+    }, d)).rejects.toThrow(/没有短 ID 为「b_ffffff」的资料/);
+    await expect(editPage({ action: 'append', page: 'Anthropic', body: '见 [[book:Writing effective tools]]。' }, d))
+      .rejects.toThrow(/不是任何一份资料的 ID[\s\S]*b_xxxxxx/);
+    expect(createWikiPage).not.toHaveBeenCalled();
+    expect(writeWikiPage).toHaveBeenCalledTimes(1);
+  });
+
+  it('edit / replace 同样展开；页面里本来就有的旧引用（书已删）原样抄回不拦', async () => {
+    const { deps: d, disk, writeWikiPage } = writing();
+    disk['entities/Anthropic.md'] = '---\nrelations:\n  parent:\n    - Harness\n---\n\n做 Claude 的公司。[[book:gone-book-id]]\n';
+    await editPage({ action: 'edit', page: 'Anthropic', old_text: '做 Claude 的公司。', new_text: '做 Claude 的公司，见 [[book:b_b3f2a1]]。' }, d);
+    expect(writeWikiPage.mock.calls[0][1]).toContain('见 [[book:b3f2a1cafe]]。[[book:gone-book-id]]');
+
+    await editPage({ action: 'replace', page: 'Anthropic', body: '重写，仍引 [[book:gone-book-id]] 和 [[book:b_b9c11b]]。' }, d);
+    expect(writeWikiPage.mock.calls[1][1]).toContain('重写，仍引 [[book:gone-book-id]] 和 [[book:b9c11beef0]]。');
+  });
+});
+
 describe('开头的一级标题：标题由页面名决定，正文从二级标题开始', () => {
   it('create 时与页面名相同 → 去掉，note 里说明', async () => {
     const { deps: d, createWikiPage } = writing();
@@ -396,7 +436,7 @@ describe('set_meta', () => {
     const { deps: d, writeWikiMeta, writeWikiPage, setOutputParent } = writing();
     await expect(editPage({
       action: 'set_meta', page: '工具描述即提示词', books: ['b_b3f2a1', '另一篇原文'], topic: '工具设计',
-    }, d)).rejects.toThrow(/概念页不挂原文[\s\S]*\[\[book:<id>\]\]/);
+    }, d)).rejects.toThrow(/概念页不挂原文[\s\S]*\[\[book:b_xxxxxx\]\]/);
     expect(writeWikiMeta).not.toHaveBeenCalled();
     expect(writeWikiPage).not.toHaveBeenCalled();
     expect(setOutputParent).not.toHaveBeenCalled();

@@ -628,6 +628,28 @@ function resolveBook(ref: string, books: readonly McpBook[], lang: McpUiLanguage
   throw new McpToolError(unmatchedText(lang, pick(lang, { zh: '资料', en: 'source' }), ref, match, book => book.title));
 }
 
+/** 正文里引原文的两种写法：书链接 `[[book:<id>…]]` 与引用块出处 `src=book:<id>`；id 截到 `?` `|` `#` `]` `}` 或空白为止 */
+const BOOK_REF = /(\[\[\s*book:|\bsrc=book:)([^\s?|#\]}]+)/gi;
+
+/**
+ * 正文里的原文引用 → 完整书籍 ID。模型手上只有短 ID（`b_xxxxxx`，browse_topics 给的），app 只认完整 ID：
+ * 写盘前把短 ID 展开（规则同 book 入参，多份命中 / 没命中照样报错、什么都不落盘）；已是完整 ID 的原样留着；
+ * 既不是短 ID 也不是哪份资料的完整 ID 的直接拒——落下去就是一条连不上书的死链接；
+ * 只有页面现有正文里本来就有的（书后来删了，模型原样抄回）放过，不因改别处被拦。
+ */
+function expandBookRefs(text: string, books: readonly McpBook[], lang: McpUiLanguage, current = ''): string {
+  const ids = new Set(books.map(book => book.id));
+  for (const match of current.matchAll(BOOK_REF)) ids.add(match[2]);
+  return text.replace(BOOK_REF, (whole, prefix: string, ref: string) => {
+    if (ids.has(ref)) return whole;
+    if (/^b_/i.test(ref)) return prefix + resolveBook(ref, books, lang).id;
+    throw new McpToolError(pick(lang, {
+      zh: `正文里引的原文「book:${ref}」不是任何一份资料的 ID。写成 browse_topics 给的短 ID，例如 \`[[book:b_xxxxxx]]\`。`,
+      en: `The body cites "book:${ref}", which is not the ID of any source. Use the short ID browse_topics gives, e.g. \`[[book:b_xxxxxx]]\`.`,
+    }));
+  });
+}
+
 /** topic 入参 → 那个主题（主题就是 question 页），同样认路径 */
 function resolveTopic(name: string, world: PageWorld, deps: McpToolDeps, lang: McpUiLanguage): Promise<McpWikiPage> {
   const topics = world.pages.filter(page => page.type === 'question');
@@ -734,7 +756,7 @@ async function create(args: Record<string, unknown>, deps: McpToolDeps, lang: Mc
   const add = requireApp(deps.createWikiPage, 'create', lang);
   const world = await loadWorld(deps, 'create', lang);
   const type = writableKind(requiredArg(args, 'kind', 'kind', lang), lang);
-  const original = requiredArg(args, 'body', 'body', lang);
+  const original = expandBookRefs(requiredArg(args, 'body', 'body', lang), world.books, lang);
   checkNoFrontmatter(original, lang);
   rejectPlaceholders(original, 'create', lang);
   const moduleWarnings = await checkNewModules(original, lang);
@@ -832,7 +854,7 @@ async function edit(args: Record<string, unknown>, deps: McpToolDeps, lang: McpU
   const folded = collapseModules(body);
 
   const oldText = requiredArg(args, 'old_text', 'oldText', lang);
-  const newText = asString(args.new_text ?? args.newText);
+  const newText = expandBookRefs(asString(args.new_text ?? args.newText), world.books, lang, body);
   const count = countOccurrences(folded.text, oldText);
   if (count !== 1) {
     throw new McpToolError(
@@ -883,7 +905,7 @@ async function append(args: Record<string, unknown>, deps: McpToolDeps, lang: Mc
   const write = requireApp(deps.writeWikiPage, 'append', lang);
   const world = await loadWorld(deps, 'append', lang);
   const page = await resolvePage(args, world, deps, lang);
-  const body = requiredArg(args, 'body', 'body', lang);
+  const body = expandBookRefs(requiredArg(args, 'body', 'body', lang), world.books, lang);
   checkNoFrontmatter(body, lang);
   rejectPlaceholders(body, 'append', lang);
   const moduleWarnings = await checkNewModules(body, lang);
@@ -908,11 +930,11 @@ async function replace(args: Record<string, unknown>, deps: McpToolDeps, lang: M
   const write = requireApp(deps.writeWikiPage, 'replace', lang);
   const world = await loadWorld(deps, 'replace', lang);
   const page = await resolvePage(args, world, deps, lang);
-  const body = requiredArg(args, 'body', 'body', lang);
+  const current = await loadPage(page, deps, 'replace', lang);
+  const body = expandBookRefs(requiredArg(args, 'body', 'body', lang), world.books, lang, current.body);
   checkNoFrontmatter(body, lang);
   const moduleWarnings = await checkNewModules(body, lang);
 
-  const current = await loadPage(page, deps, 'replace', lang);
   // 新正文里的占位指向现有正文的模块；整页重写不许顺手丢模块，删模块只走 edit
   const folded = collapseModules(current.body);
   const kept = new Set(placeholderIds(body));
@@ -966,9 +988,9 @@ async function setMeta(args: Record<string, unknown>, deps: McpToolDeps, lang: M
         })
         : pick(lang, {
           zh: `${PAGE_LABEL.zh[type]}不挂原文（它属于一个主题），页头没有 books：要和某份原文关联，`
-            + '就在正文里用 [[book:<id>]] 引用它（edit / append 写进去）；要改它属于哪个主题，传 topic。',
+            + '就在正文里用 [[book:b_xxxxxx]]（原文短 ID）引用它（edit / append 写进去）；要改它属于哪个主题，传 topic。',
           en: `A ${PAGE_LABEL.en[type]} page is not attached to sources (it belongs to a topic) and has no books in its frontmatter: `
-            + 'to connect it to a source, cite the source in the body with [[book:<id>]] (via edit / append); to change its topic, pass topic.',
+            + 'to connect it to a source, cite the source in the body with [[book:b_xxxxxx]] (its short ID) (via edit / append); to change its topic, pass topic.',
         }),
     );
   }

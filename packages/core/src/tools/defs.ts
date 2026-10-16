@@ -419,6 +419,7 @@ export const TOOLS: McpToolDef[] = [
 - **页头不许手写**：\`body\` 里出现 \`---\` 页头直接拒绝。状态、归属、关联资料、关系一律走参数，由本地序列化。
 - **段尾的块 id \`^xxxx\` 原样保留**：跨页引用和出处角标全靠它。\`edit\` 只替换文字部分，工具会校验替换前后的块 id 集合，少了就拒绝并指出少了哪一个。
 - \`[[标题]]\` 链接必须指向已经存在的页，否则拒绝并给最接近的候选；页面标题全库唯一。
+- 引用原文写 \`[[book:b_xxxxxx]]\`，ID 照抄 browse_topics 给的原文短 ID，写盘前工具会换成完整 ID；短 ID 对不上任何原文就拒绝。
 - **模块占位行原样保留**：读出来的 \`[reading-module m1: …]\` 一行代表一个自定义模块，改别的文字时把它原样留着（\`old_text\` / \`new_text\` 里可以带它），模块就一个字节不变；**删掉占位行 = 删掉该模块**，只用 \`edit\` 删。\`replace\` 丢了占位会被拒绝；\`append\` / \`create\` 里不能写占位。
 - **写新模块或改模块前先 \`browse_topics(module="guide")\` 读规范**；读已有模块的代码用 \`browse_topics(page, module="m1")\`；只改一个模块用 \`edit_module\`。新模块写成完整的 \`reading-module\` 代码块；写入前会自动编译检查，不过会带行列拒绝。
 - 总结页 / 概念页已经存在时 \`create\` 会被拒绝：改用 \`edit\` 或 \`append\` 补充。不做隐式合并。
@@ -951,6 +952,7 @@ Four kinds of page can be written: **Topic summaries** / **concept pages** / **e
 - **Never write frontmatter by hand**: a \`---\` frontmatter block in \`body\` is rejected outright. Status, membership, attached Sources and relations all go through parameters and are serialized locally.
 - **Keep the block ids \`^xxxx\` at paragraph ends exactly as they are**: cross-page quotes and source citations depend on them. \`edit\` replaces only the text part; the tool checks that the set of block ids is the same before and after, and rejects the change naming any missing one.
 - A \`[[title]]\` link must point to a page that already exists, otherwise it is rejected with the closest candidates; page titles are unique across the whole library.
+- Cite a Source as \`[[book:b_xxxxxx]]\`, copying the Source short ID browse_topics gives; the tool expands it to the full ID before writing, and rejects a short ID that matches no Source.
 - **Keep module placeholder lines exactly as they are**: each \`[reading-module m1: …]\` line you read stands for one custom module; leave it unchanged when editing other text (it may appear in \`old_text\` / \`new_text\`) and the module stays byte-for-byte intact. **Deleting a placeholder line deletes that module** — do that only with \`edit\`. A \`replace\` that drops a placeholder is rejected; \`append\` / \`create\` cannot contain placeholders.
 - **Before writing or changing a module, read the guide with \`browse_topics(module="guide")\`**; read an existing module's code with \`browse_topics(page, module="m1")\`; to change only one module use \`edit_module\`. Write a new module as a complete \`reading-module\` code block; every write is compile-checked first and rejected with line and column if it fails.
 - When a source summary page / concept page already exists, \`create\` is rejected: use \`edit\` or \`append\` to add to it. Nothing is merged implicitly.
