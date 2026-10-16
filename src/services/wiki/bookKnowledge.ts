@@ -8,8 +8,8 @@ import type { WikiIndex, WikiPage } from './wikiIndex';
  *   · 总结：正文里引到这本书的总结（`输出/`）——书链接 `[[book:<id>…]]` 或原文出处的引用块 `:::excerpt{src=book:<id> …}`，
  *     两样都在索引的 linkNames 里（extractLinks 连引用块出处一起收）；
  *   · 摘录：页头 `book_id` 是这本书的摘录页；
- *   · 概念 / 实体：与上面那些总结直接相连的（正文链接、页头关系、反链），并上页头 book_ids 写了这本书的。
- *     不沿知识页继续扩散；书没有总结时，页头 book_ids 照样生效。
+ *   · 概念 / 实体：自己正文引用了这本书的（同总结，书链接或引用块），并上与上面那些总结直接相连的
+ *     （正文链接、页头关系、反链）。不沿知识页继续扩散；页头 book_ids 已退役，不看。
  */
 export function collectBookKnowledge(index: WikiIndex, bookId: string) {
   const names = buildNameIndex(index);
@@ -29,7 +29,7 @@ export function collectBookKnowledge(index: WikiIndex, bookId: string) {
     }
   }
   for (const page of index.byRel.values()) {
-    if ((page.type === 'concept' || page.type === 'entity') && page.bookIds?.includes(bookId) && !knowledge.has(page.rel)) {
+    if ((page.type === 'concept' || page.type === 'entity') && !knowledge.has(page.rel) && referencedBookIds(page.linkNames).includes(bookId)) {
       knowledge.set(page.rel, page);
     }
   }

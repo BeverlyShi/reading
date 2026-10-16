@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { buildWikiIndex, type WikiIndex } from '@/services/wiki/wikiIndex';
 import {
-  exclusiveBookIdsForTopics, exclusiveTopicBookIds, exclusiveTopicOutputs, formatRelativeEdited, outputTopicRels, topicMaterialBookIds,
-  topicOutputs, unclassifiedBooks,
+  exclusiveBookIdsForTopics, exclusiveTopicBookIds, exclusiveTopicOutputs, formatRelativeEdited, outputTopicRels, pageTopicRels,
+  topicKnowledge, topicMaterialBookIds, topicOutputs, unclassifiedBooks,
 } from '../topicStats';
 import { outputFileContent } from '../createOutput';
+import { knowledgePageContent } from '../createKnowledge';
 
 async function indexOf(files: Record<string, { text: string; mtimeMs?: number }>): Promise<WikiIndex> {
   return buildWikiIndex({
@@ -68,6 +69,37 @@ describe('topicOutputs / exclusiveTopicOutputs', () => {
     expect(outputTopicRels(index.byRel.get('输出/指概念.md')!, index)).toEqual([]);
     expect(outputTopicRels(index.byRel.get('输出/指悬空.md')!, index)).toEqual([]);
     expect(topicOutputs(index, 'questions/甲.md')).toEqual([]);
+  });
+});
+
+describe('topicKnowledge / pageTopicRels（概念 / 实体同总结口径）', () => {
+  it('只取页头 parent 归属到主题的概念与实体，两类混排按 mtime 倒序；正文链接、正文书引用、残留 book_ids 都不算', async () => {
+    const index = await indexOf({
+      'questions/甲.md': { text: head(['b1']) },
+      'questions/乙.md': { text: `${head()}[[乙的概念]]` },
+      'concepts/旧概念.md': { text: knowledgePageContent('甲'), mtimeMs: 1 },
+      'entities/新实体.md': { text: knowledgePageContent('甲', ['b1']), mtimeMs: 9 },
+      'concepts/乙的概念.md': { text: `${knowledgePageContent('乙')}[[甲]]`, mtimeMs: 5 },
+      'concepts/没主题.md': { text: '---\nbook_ids: [b1]\n---\n\n[[book:b1]] [[甲]]', mtimeMs: 7 },
+      '输出/稿.md': { text: outputFileContent('甲'), mtimeMs: 3 },
+    });
+    expect(topicKnowledge(index, 'questions/甲.md').map(p => p.rel)).toEqual(['entities/新实体.md', 'concepts/旧概念.md']);
+    expect(topicKnowledge(index, 'questions/乙.md').map(p => p.rel)).toEqual(['concepts/乙的概念.md']);
+    expect(pageTopicRels(index.byRel.get('concepts/没主题.md')!, index)).toEqual([]);
+    expect(pageTopicRels(index.byRel.get('entities/新实体.md')!, index)).toEqual(['questions/甲.md']);
+    expect(outputTopicRels).toBe(pageTopicRels);
+  });
+
+  it('删除主题时连带删的页 = 它的全部总结 + 概念 + 实体（总结在前）', async () => {
+    const index = await indexOf({
+      'questions/甲.md': { text: head() },
+      'questions/乙.md': { text: head() },
+      '输出/稿.md': { text: outputFileContent('甲'), mtimeMs: 3 },
+      'concepts/概念.md': { text: knowledgePageContent('甲'), mtimeMs: 9 },
+      'entities/别的.md': { text: knowledgePageContent('乙'), mtimeMs: 9 },
+      'concepts/引甲.md': { text: `${knowledgePageContent('')}[[甲]]`, mtimeMs: 9 },
+    });
+    expect(exclusiveTopicOutputs(index, 'questions/甲.md').map(p => p.rel)).toEqual(['输出/稿.md', 'concepts/概念.md']);
   });
 });
 

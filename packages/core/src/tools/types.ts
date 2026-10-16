@@ -237,7 +237,10 @@ export interface McpWikiPage {
   status?: string;
   /** 总结页 / 摘录挂在哪份原文上 */
   bookId?: string | null;
-  /** 主题 / 概念 / 实体页头直接关联的原书 id（一张概念页可来自多份原文） */
+  /**
+   * 主题：页头 book_ids；概念 / 实体：正文里引用到的原书 id（`[[book:…]]` / 引用块，页头 book_ids 已退役），
+   * 引用不算归属——概念 / 实体属于哪个主题看 topicNames
+   */
   bookIds?: string[];
   /**
    * 只对 question 有意义：这个主题名下的资料 = 页头 book_ids（单一归属，正文 `[[book:…]]` 只是引用、不算），
@@ -246,7 +249,7 @@ export interface McpWikiPage {
    */
   materialBookIds?: string[];
   /**
-   * 只对 output 有意义：这篇主题总结属于哪个主题（单一归属，正常恰好一个），已解析成主题名。
+   * 只对 output / concept / entity 有意义：这篇属于哪个主题（单一归属，正常恰好一个），已解析成主题名。
    * 同样由 app 侧算好（topicStats.outputTopicRels）：只看页头 relations.parent，正文链接不算归属。
    */
   topicNames?: string[];
@@ -484,7 +487,7 @@ export interface McpToolDeps {
     addRel: string | null;
     removeRels: string[];
   }) => Promise<void>;
-  /** 改一篇主题总结的归属：只动页头 relations.parent，再刷新单页索引。单一归属，parents 恰好一个 */
+  /** 改一篇主题总结 / 概念 / 实体的归属：只动页头 relations.parent，再刷新单页索引。单一归属，parents 恰好一个 */
   setOutputParent?: (rel: string, parents: string[]) => Promise<void>;
   /** 把一条订阅条目收录成一份资料（落未归类）；已收录过的还旧账，created=false */
   saveFeedItemAsBook?: (itemId: string) => Promise<{ bookId: string; created: boolean }>;
@@ -506,11 +509,11 @@ export interface McpToolDeps {
     kind: 'output' | 'source' | 'concept' | 'entity';
     /** 主题页 / 概念页 / 实体页的标题；总结页不传 */
     title?: string;
-    /** 主题页挂在哪个主题下（主题名） */
+    /** 主题总结 / 概念页 / 实体页属于哪个主题（主题名） */
     topic?: string;
     /** 总结页挂的那份原文 */
     bookId?: string;
-    /** 概念页 / 实体页挂的那几份原文 */
+    /** 概念页 / 实体页要引用的原文：写成正文开头的书引用行，不进页头 */
     bookIds?: string[];
     body: string;
   }) => Promise<{ rel: string; title: string }>;
@@ -519,6 +522,7 @@ export interface McpToolDeps {
   /** 只改页头不碰正文：传了哪一项改哪一项，页头里本来没有的字段不凭空补出来 */
   writeWikiMeta?: (rel: string, patch: {
     relations?: Partial<McpWikiRelations>;
+    /** 页头 book_ids；概念 / 实体的已退役，app 侧对它们不写 */
     bookIds?: string[];
   }) => Promise<void>;
   /** 删一页（只删这一张不级联）；返回正文里链到它、因此会变悬空的页面标题 */

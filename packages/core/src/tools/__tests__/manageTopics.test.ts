@@ -3,7 +3,7 @@
  *
  * 覆盖：create 一次调用带 items、非法名与重名拒绝、rename 报出改了几处反链、set_status 把
  * 界面文案映射回页头值、delete 的影响面（删几篇主题页、几份原文回未归类）、move 的五种输入
- * 形状（原文短 ID / 链接查重 / 本机文件 / 订阅条目 / 主题页标题）、挪原文带走几张原文页面、
+ * 形状（原文短 ID / 链接查重 / 本机文件 / 订阅条目 / 主题总结与概念实体标题）、挪原文只带走总结页与摘录、
  * 目标主题不存在不自动建（要 new_topic）、显式未归类挪出主题、部分失败不影响其余条目。
  * 主题的真源是 questions/ 下的主题文件：表里没有行的（用户自建）照样能改，表里有行、
  * 盘上没文件的旧分组不进候选；归属与影响面都按主题文件的 materialBookIds 算。
@@ -45,7 +45,8 @@ const pages = [
   wikiPage({ rel: 'questions/自建主题.md', type: 'question', status: '未解答' }),
   wikiPage({ rel: '输出/agent - verification.md', type: 'output', relations: relations(['Agent 评测']) }),
   wikiPage({ rel: 'sources/Writing effective tools.md', type: 'source', bookId: 'b3f2a1cafe' }),
-  wikiPage({ rel: 'concepts/工具描述即提示词.md', type: 'concept', bookIds: ['b3f2a1cafe'] }),
+  // 概念属于主题（页头 parent），正文引用了这份原文：挪原文时它不跟着走
+  wikiPage({ rel: 'concepts/工具描述即提示词.md', type: 'concept', bookIds: ['b3f2a1cafe'], relations: relations(['Harness']) }),
 ];
 
 /** 写工具的依赖：app 独有的那几件全部在场（缺了就是接线出错，另有一条用例盯） */
@@ -227,13 +228,15 @@ describe('manage_topics · delete', () => {
 });
 
 describe('manage_topics · move', () => {
-  it('原文短 ID → 只改归属，并说清连同几张原文页面', async () => {
+  it('原文短 ID → 只改归属，并说清连同几张原文页面（引用它的概念不算、不跟着走）', async () => {
+    const setOutputParent = vi.fn(async () => {});
     const moveBooksToTopic = vi.fn(async () => {});
     const result = await manageTopics(
       { action: 'move', topic: 'Agent 评测', items: ['b_b3f2a1'] },
-      writing({ moveBooksToTopic }),
+      writing({ moveBooksToTopic, setOutputParent }),
     ) as MoveResult;
 
+    expect(setOutputParent).not.toHaveBeenCalled();
     expect(moveBooksToTopic).toHaveBeenCalledWith({
       bookIds: ['b3f2a1cafe'],
       topicId: 't2',
@@ -244,7 +247,7 @@ describe('manage_topics · move', () => {
       status: '已存在',
       title: 'Writing effective tools',
       book_id: 'b_b3f2a1',
-      pages: '连同 2 张原文页面',
+      pages: '连同 1 张原文页面',
     });
     // 原本正文里引用的那份也算这个主题的资料，挪进来这份是第二份
     expect(result.topic_books).toBe(2);
@@ -348,6 +351,31 @@ describe('manage_topics · move', () => {
     expect(setOutputParent).toHaveBeenCalledWith('输出/agent - verification.md', ['Harness']);
     expect(moveBooksToTopic).not.toHaveBeenCalled();
     expect(result.results[0]).toMatchObject({ status: '已存在', title: 'agent - verification', topic: 'Harness' });
+  });
+
+  it('概念页 / 实体页标题 → 和主题总结一样只改页头归属', async () => {
+    const setOutputParent = vi.fn(async () => {});
+    const moveBooksToTopic = vi.fn(async () => {});
+    const result = await manageTopics(
+      { action: 'move', topic: 'Agent 评测', items: ['工具描述即提示词'] },
+      writing({ setOutputParent, moveBooksToTopic }),
+    ) as MoveResult;
+
+    expect(setOutputParent).toHaveBeenCalledWith('concepts/工具描述即提示词.md', ['Agent 评测']);
+    expect(moveBooksToTopic).not.toHaveBeenCalled();
+    expect(result.results[0]).toMatchObject({ status: '已存在', title: '工具描述即提示词', topic: 'Agent 评测' });
+    expect(result.results[0].reason).toContain('概念页，只改了归属');
+  });
+
+  it('概念页挪到未归类：一定有主题，单条报失败、不写盘', async () => {
+    const setOutputParent = vi.fn(async () => {});
+    const result = await manageTopics(
+      { action: 'move', topic: '未归类', items: ['工具描述即提示词'] },
+      writing({ setOutputParent }),
+    ) as MoveResult;
+    expect(setOutputParent).not.toHaveBeenCalled();
+    expect(result.results[0]).toMatchObject({ status: '失败' });
+    expect(result.results[0].reason).toContain('是概念页，一定属于某个主题，不能挪到未归类');
   });
 
   it('显式「未归类」把原文挪出主题；主题总结一定有主题，挪到未归类单条报失败、不写盘', async () => {

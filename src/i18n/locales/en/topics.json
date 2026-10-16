@@ -8,12 +8,11 @@
     "page": "Page"
   },
   "knowledgeName": {
-    "empty": "The name is this page's identity and must be unique across the wiki. If an existing {{label}} has this name, it will be linked instead.",
+    "empty": "The name is this page's identity and must be unique across the wiki.",
     "illegal": "Names can't contain / \\ : * ? \" < > | or start with .",
     "tooLong": "Names can be up to {{max}} characters",
     "reserved": "This name is reserved for the wiki guide file. Choose another.",
-    "attached": "“{{title}}” is already linked to this source.",
-    "exists": "{{label}} “{{title}}” already exists. It will be linked here, not duplicated.",
+    "exists": "{{label}} “{{title}}” already exists.",
     "taken": "“{{title}}” is already used by an existing {{label}}. Page names must be unique across the wiki. Choose another.",
     "new": "A new {{label}} “{{name}}” will be created and opened for editing."
   },
@@ -86,24 +85,6 @@
     "pick": "Choose groups to convert",
     "later": "Not now"
   },
-  "newKnowledge": {
-    "exampleConcept": "Context engineering",
-    "exampleEntity": "Anthropic",
-    "create": "Create",
-    "attachHere": "Link to this source",
-    "inUse": "In use",
-    "title": "New {{label}}",
-    "attachTo": "Links to “{{title}}”. ",
-    "inTopics_one": "This source is in <b>{{count}} topic</b>, and the new {{label}} will appear there too.",
-    "inTopics_other": "This source is in <b>{{count}} topics</b>, and the new {{label}} will appear in all of them.",
-    "noTopic": "This source isn't in a topic yet.",
-    "placeholder": "{{label}} name, e.g. {{example}}",
-    "nameLabel": "{{label}} name",
-    "existing": "Already in wiki",
-    "similar": "Similar pages",
-    "attachedHere": "Linked here",
-    "attach": "Link"
-  },
   "menu": {
     "unpin": "Unpin from sidebar",
     "pin": "Pin to sidebar",
@@ -125,8 +106,8 @@
     "description": "Pages that link to this topic will be updated too."
   },
   "deleteDialog": {
-    "outputs_one": "<b>{{count}} topic summary</b> will also be deleted. ",
-    "outputs_other": "<b>{{count}} summaries</b> will also be deleted. ",
+    "outputs_one": "<b>{{count}} summary, concept or entity page</b> filed under it will also be deleted. ",
+    "outputs_other": "<b>{{count}} summary, concept and entity pages</b> filed under it will also be deleted. ",
     "materialsOne_one": "Its <b>{{count}} source won't be deleted</b>; it just won't belong to this topic anymore.",
     "materialsOne_other": "Its <b>{{count}} sources won't be deleted</b>; they just won't belong to this topic anymore.",
     "materialsOneExclusive_one": "Its <b>{{count}} source won't be deleted</b>; it just won't belong to this topic anymore, and it will go back to Unsorted.",
@@ -232,5 +213,9 @@
     "navLabel": "Topics navigation",
     "workspace": "Workspace",
     "rootHint": "Choose a wiki folder to see your topics here."
+  },
+  "knowledgeMigration": {
+    "done": "Concepts and entities are now filed under topics",
+    "failed": "Some concepts or entities couldn't be filed under a topic. They'll be retried next time."
   }
 }

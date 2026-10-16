@@ -10,8 +10,8 @@
  * **标签条绝不横向滚**：标签一律 `flex:0 1 auto` + `min-w-0`，位置不够就一起压、标题 truncate，
  * 压到极限也还剩 ✕（它不参与收缩）。滚动条一出现就说明这条已经不是标签条了。
  *
- * 主题工作区给 `addMenu`：标签末尾一个「+」，点开是「新建总结」+ 本主题的全部总结（已开着标签的打勾，
- * 点了只切过去）。
+ * 主题工作区给 `addMenu`：标签末尾一个「+」，点开是「新建总结 / 新建概念… / 新建实体…」（NewPageMenu，
+ * 概念实体原地换成起名框）+ 本主题的总结、概念、实体分组列出（已开着标签的打勾，点了只切过去）。
  *
  * 拖动排序（手势在 useTabDrag）：被拖的那个跟着指针平移并提到最上层，其余按落点用 transform
  * 滑开让位（150ms），松手才真正派 reorder / moveToPane —— 拖动中不动状态，React 只在收尾时重排，
@@ -26,9 +26,11 @@
  * 「关掉最后一个标签落回 main」全靠它；藏掉之后 DOM 少一格，拖拽落点按 domIndexToTabIndex 补回来。
  */
 
+import { useState } from 'react';
 import { Check, ChevronLeft, ChevronRight, Plus, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
+import type { KnowledgeKind } from '@/services/topics/createKnowledge';
 import { pageTitleFromRel } from '@/services/wiki/refClipboard';
 import { formatMonthDayFromMs } from '@/services/wiki/pageView';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
@@ -42,6 +44,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { MENU_ITEM } from '@/components/topics/TopicActionsMenu';
+import { KnowledgeNamePanel, NewPageItems, type NewPageActions } from '@/components/topics/NewPageMenu';
 import { domIndexToTabIndex, insertIndex, type Pane, type PageTab } from './pageTabs';
 import { REVIEW_DOT } from './wikiVisuals';
 import type { TabDragState } from './useTabDrag';
@@ -53,15 +56,16 @@ export interface TabLabel {
   tooltip?: string;
 }
 
-/** 标签末尾「+」菜单：新建总结 + 本主题的全部总结（主题工作区才给） */
-export interface TabAddMenu {
-  /** 本主题的总结，最近更新的在前 */
+/** 标签末尾「+」菜单：新建总结 / 概念 / 实体 + 本主题的这三类页面（主题工作区才给） */
+export interface TabAddMenu extends Omit<NewPageActions, 'index'> {
+  /** 本主题的总结、概念、实体，各自最近更新的在前 */
   outputs: WikiPage[];
+  concepts: WikiPage[];
+  entities: WikiPage[];
   /** 已经开着标签的 rel：菜单里打勾 */
   openRels: Set<string>;
-  /** 开 / 切到这篇总结（已开的只切过去） */
+  /** 开 / 切到这一页（已开的只切过去） */
   onOpen: (rel: string) => void;
-  onNew: () => void;
 }
 
 export function TabStrip({
@@ -167,7 +171,7 @@ export function TabStrip({
           );
         })}
       </div>
-      {addMenu && <AddMenu menu={addMenu} />}
+      {addMenu && <AddMenu menu={addMenu} index={index} />}
       <span aria-hidden className="flex-1" />
       {onClosePane && (
         <NavButton label={t('tabs.closePane')} onClick={onClosePane}>
@@ -178,11 +182,19 @@ export function TabStrip({
   );
 }
 
-/** 标签末尾的「+」：第一项新建总结，下面列本主题的全部总结 */
-function AddMenu({ menu }: { menu: TabAddMenu }) {
+/** 标签末尾的「+」：上面三项新建，下面按 总结 / 概念 / 实体 分组列本主题的页面（空组不出） */
+function AddMenu({ menu, index }: { menu: TabAddMenu; index: WikiIndex }) {
   const { t } = useTranslation('page');
+  const [open, setOpen] = useState(false);
+  const [naming, setNaming] = useState<KnowledgeKind | null>(null);
+  const actions: NewPageActions = { ...menu, index };
+  const groups = [
+    { key: 'output', label: t('tabs.groupSummaries'), pages: menu.outputs },
+    { key: 'concept', label: t('tabs.groupConcepts'), pages: menu.concepts },
+    { key: 'entity', label: t('tabs.groupEntities'), pages: menu.entities },
+  ].filter(group => group.pages.length > 0);
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open} onOpenChange={next => { setOpen(next); if (!next) setNaming(null); }}>
       <DropdownMenuTrigger
         aria-label={t('tabs.addSummary')}
         title={t('tabs.addSummary')}
@@ -191,34 +203,35 @@ function AddMenu({ menu }: { menu: TabAddMenu }) {
         <Plus aria-hidden="true" className="size-3" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-auto min-w-[240px] max-w-[360px]">
-        <DropdownMenuItem className={MENU_ITEM} onClick={menu.onNew}>
-          <Plus aria-hidden="true" className="size-3" />
-          <span className="flex-1">{t('tabs.newSummary')}</span>
-        </DropdownMenuItem>
-        {menu.outputs.length > 0 && (
+        {naming ? (
+          <KnowledgeNamePanel kind={naming} actions={actions} onBack={() => setNaming(null)} onDone={() => { setOpen(false); setNaming(null); }} />
+        ) : (
           <>
-            <DropdownMenuSeparator />
-            <DropdownMenuGroup>
-              <DropdownMenuLabel className="px-2 pt-1.5 pb-0.5 text-[11px] font-normal">{t('tabs.topicSummaries')}</DropdownMenuLabel>
-              {menu.outputs.map(output => {
-                const updated = formatMonthDayFromMs(output.mtimeMs);
-                const open = menu.openRels.has(output.rel);
-                return (
-                  <DropdownMenuItem
-                    key={output.rel}
-                    data-open={open ? '' : undefined}
-                    className={MENU_ITEM}
-                    onClick={() => menu.onOpen(output.rel)}
-                  >
-                    <span className="flex size-3 shrink-0 items-center justify-center">
-                      {open && <Check aria-hidden="true" className="size-3" />}
-                    </span>
-                    <span title={output.title} className="min-w-0 flex-1 truncate">{output.title}</span>
-                    {updated && <span className="shrink-0 text-[11px] text-muted-foreground/70">{updated}</span>}
-                  </DropdownMenuItem>
-                );
-              })}
-            </DropdownMenuGroup>
+            <NewPageItems actions={actions} onNaming={setNaming} />
+            {groups.map(group => (
+              <DropdownMenuGroup key={group.key}>
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel className="px-2 pt-1.5 pb-0.5 text-[11px] font-normal">{group.label}</DropdownMenuLabel>
+                {group.pages.map(page => {
+                  const updated = formatMonthDayFromMs(page.mtimeMs);
+                  const isOpen = menu.openRels.has(page.rel);
+                  return (
+                    <DropdownMenuItem
+                      key={page.rel}
+                      data-open={isOpen ? '' : undefined}
+                      className={MENU_ITEM}
+                      onClick={() => menu.onOpen(page.rel)}
+                    >
+                      <span className="flex size-3 shrink-0 items-center justify-center">
+                        {isOpen && <Check aria-hidden="true" className="size-3" />}
+                      </span>
+                      <span title={page.title} className="min-w-0 flex-1 truncate">{page.title}</span>
+                      {updated && <span className="shrink-0 text-[11px] text-muted-foreground/70">{updated}</span>}
+                    </DropdownMenuItem>
+                  );
+                })}
+              </DropdownMenuGroup>
+            ))}
           </>
         )}
       </DropdownMenuContent>

@@ -94,6 +94,10 @@
     "addSources": "添加资料",
     "import": "导入",
     "newSummary": "新建总结",
+    "newPage": "新建",
+    "knowledgeNamePlaceholder": "{{label}}名称",
+    "knowledgeEnterCreate": "回车新建{{label}}，属于本主题",
+    "knowledgeEnterOpen": "已有{{label}}「{{title}}」，回车打开",
     "emptyTopic": "还没有内容",
     "currentTopic": "当前主题",
     "detachToUnsorted": "移出主题，回到未归类"

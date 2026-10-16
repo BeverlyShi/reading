@@ -7,7 +7,7 @@
  *     焦点页自己标「本页」。
  *   · 其余各组 = 框里的内容与主题页自己用 `[[ ]]` 链接出去、落在框外的一切，按它落在地图上哪块主题区域分组：
  *     一组对应一块区域，组名就是区域名（「挂在哪」由组名交代，行里只写类型）；主题本身被链接的标「被引用」；
- *     不在任何区域里的（没归属的原文、被多个主题用到的概念实体等）收进最后的「其他」。
+ *     不在任何区域里的（没归属的原文 / 概念 / 实体等）收进最后的「其他」。
  *     反向链接与 parent / related / depends / conflict 声明关系不算。
  *
  * 纯函数只吃关系图，与抽屉上半的地图同源：索引一变（含编辑器草稿并进索引）两边同时跟上。
@@ -81,7 +81,7 @@ export function topicListing({ graph, topicId, focusId, books }: {
   const regions = topicMembers(graph);
   const members = regions.get(topicId) ?? new Set<string>();
 
-  // 焦点页引用的：它连出去的 [[链接]]（含 [[book:…]]）与页头 book_ids 归属
+  // 焦点页引用的：它连出去的 [[链接]]（含 [[book:…]]）与页头的书归属（摘录的 book_id）
   const cited = new Set(focusId && focusId !== topicId
     ? relations.filter(r => r.source === focusId && (r.kind === 'link' || r.kind === 'book')).map(r => r.target)
     : []);

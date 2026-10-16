@@ -108,13 +108,13 @@ const pages = [
   }),
   wikiPage({ rel: 'questions/投资.md', type: 'question', materialBookIds: ['bk0005eeee'] }),
   wikiPage({ rel: 'sources/工具即提示词.md', type: 'source', bookId: 'bk0001aaaa' }),
-  wikiPage({ rel: 'concepts/工具描述即提示词.md', bookIds: ['bk0001aaaa'] }),
-  wikiPage({ rel: 'concepts/增强型 LLM.md', bookIds: ['bk0002bbbb'] }),
-  wikiPage({ rel: 'entities/Anthropic.md', type: 'entity', bookIds: ['bk0001aaaa'] }),
+  wikiPage({ rel: 'concepts/工具描述即提示词.md', bookIds: ['bk0001aaaa'], topicNames: ['Harness'] }),
+  wikiPage({ rel: 'concepts/增强型 LLM.md', bookIds: ['bk0002bbbb'], topicNames: ['Harness'] }),
+  wikiPage({ rel: 'entities/Anthropic.md', type: 'entity', bookIds: ['bk0001aaaa'], topicNames: ['Harness'] }),
   wikiPage({ rel: 'outputs/评测方法笔记.md', type: 'output', topicNames: ['Harness'] }),
   wikiPage({ rel: 'concepts/孤岛.md' }),
   wikiPage({ rel: 'concepts/挂了原文的孤岛.md', bookIds: ['bk0009zzzz'] }),
-  wikiPage({ rel: 'concepts/价值投资.md', bookIds: ['bk0005eeee'] }),
+  wikiPage({ rel: 'concepts/价值投资.md', bookIds: ['bk0005eeee'], topicNames: ['投资'] }),
 ];
 
 const mapDeps = (patch: Partial<McpToolDeps> = {}) => deps({
@@ -352,9 +352,9 @@ describe('第 2 档 · 邻域子图', () => {
         : ''),
     })).catch(error => error as Error) as Error;
     expect(failure.message).toContain(
-      '① 草稿甲 · 没挂原文 · 没有关联页面 · 2026-09-21 17:12 修改 · 「先看 Harness 怎么拆任务。」 · 路径 concepts/草稿甲.md',
+      '① 草稿甲 · 不属于任何主题 · 没有关联页面 · 2026-09-21 17:12 修改 · 「先看 Harness 怎么拆任务。」 · 路径 concepts/草稿甲.md',
     );
-    expect(failure.message).toContain('② 草稿乙 · 没挂原文 · 没有关联页面 · 空白页 · 路径 concepts/草稿乙.md');
+    expect(failure.message).toContain('② 草稿乙 · 不属于任何主题 · 没有关联页面 · 空白页 · 路径 concepts/草稿乙.md');
   });
 
   it('kind 不在枚举里直接拒绝', async () => {

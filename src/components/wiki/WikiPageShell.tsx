@@ -55,7 +55,8 @@ import { useTopicTabRequestStore } from '@/stores/topicTabRequestStore';
 import { truncateTitle } from '@/components/topics/topicVisuals';
 import { useCiteStore } from '@/stores/citeStore';
 import { cn } from '@/lib/utils';
-import { topicOutputs } from '@/services/topics/topicStats';
+import { topicKnowledge, topicOutputs } from '@/services/topics/topicStats';
+import type { KnowledgeKind } from '@/services/topics/createKnowledge';
 import { topicMembers } from '@/services/wiki/topicRegions';
 import { TopicHome, TopicMapDrawer } from './TopicMapDrawer';
 import { TopicDocumentLayout } from './TopicDocumentLayout';
@@ -67,7 +68,7 @@ import { RailPanel } from './RailPanel';
 import { RelationGraph } from './RelationGraph';
 import { domIndexToTabIndex, findTab, focusedTab, mainPane, type PageTab, type PaneId } from './pageTabs';
 import { topicTabsStorageKey } from './pageTabsStorage';
-import { TabStrip, type TabLabel } from './TabStrip';
+import { TabStrip, type TabAddMenu, type TabLabel } from './TabStrip';
 import type { TopicWorkspace } from './topicWorkspace';
 import { usePageTabs } from './usePageTabs';
 import { useTabDrag, type TabDropTarget } from './useTabDrag';
@@ -185,7 +186,7 @@ export interface OpenBookRequest {
   seq: number;
 }
 
-export function WikiPageShell({ page, title, header, body, aside, head, left, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap, onRenameOutput, onNewOutput, openBookRequest, onOpenBookHandled }: {
+export function WikiPageShell({ page, title, header, body, aside, head, left, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap, onRenameOutput, onNewOutput, onNewKnowledge, openBookRequest, onOpenBookHandled }: {
   page: WikiPage;
   /** 页面标题：进主题标签那一格（栏头撤了之后，标题只在标签上） */
   title: string;
@@ -216,6 +217,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   onRenameOutput?: RenameOutput;
   /** 主题工作区：标签条「+」菜单里的「新建总结」（建文件在调用方，做完回头用 workspace 开标签） */
   onNewOutput?: (workspace: TopicWorkspace) => void;
+  /** 标签条「+」里新建概念 / 实体（属于本主题） */
+  onNewKnowledge?: (workspace: TopicWorkspace, kind: KnowledgeKind, name: string) => void;
   /** 主题工作区：从外面打开一本书（见 OpenBookRequest）；处理完调 onOpenBookHandled 让 App 抹掉 */
   openBookRequest?: OpenBookRequest;
   onOpenBookHandled?: () => void;
@@ -595,12 +598,23 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     const target = index.byRel.get(tab.rel);
     return target ? { title: target.title, tooltip: target.title } : null;
   };
-  // 标签末尾「+」：本主题的总结，开着标签的打勾，点了开 / 切过去
-  const addMenu = left ? {
+  // 标签末尾「+」：新建总结 / 概念 / 实体 + 本主题的这三类页面，开着标签的打勾，点了开 / 切过去
+  const knowledge = left ? topicKnowledge(index, page.rel) : [];
+  const addMenu: TabAddMenu | undefined = left ? {
     outputs: topicOutputs(index, page.rel),
+    concepts: knowledge.filter(item => item.type === 'concept'),
+    entities: knowledge.filter(item => item.type === 'entity'),
     openRels,
     onOpen: (rel: string) => openFromRail(rel),
-    onNew: () => onNewOutput?.(workspace),
+    onNewSummary: () => onNewOutput?.(workspace),
+    onNewKnowledge: (kind, name) => onNewKnowledge?.(workspace, kind, name),
+    // 名字已是同类页：开它，它照旧属于原来的主题
+    onOpenExisting: rel => {
+      openFromRail(rel);
+      const existing = index.byRel.get(rel);
+      const owner = existing?.relations.parent[0];
+      if (existing && owner && owner !== title) toast(t('tabs.openedExisting', { title: existing.title, topic: owner }));
+    },
   } : undefined;
 
   const split = state.panes.length > 1;
