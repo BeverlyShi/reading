@@ -95,7 +95,7 @@ relations:
 
 来源页额外必填一项：`book_id: <应用书库中对应书籍的 id>`——它是书与来源页互跳的唯一接缝，缺了应用里「看摘要」与「回原文」都断。这个 id 是应用书库的内部 id（不是书名），用 MCP 工具 `browse_topics` 查询（传 `topic` 看主题详情，`format: detailed` 时每份资料都带短 ID），或在应用书库的书卡 ⋯ 菜单里点「复制书籍 ID」获取。
 
-概念页、实体页可选一项：`book_ids`（块列表，每行 `  - <书籍 id>`，同样是应用书库里的书籍 id）——表示这一页挂在这些资料下，应用据此把它列进对应资料和资料所在的主题。用户在应用里从某份资料下新建或挂上概念 / 实体时会自动写入；收录时保留、不要删；新建概念 / 实体页时也可以按素材写上。
+概念页、实体页和主题总结一样只属于一个主题：页头 `relations.parent` 写恰好一个主题名（不要写多个，也不要留空）。它们和原文之间只有引用：要连着哪份资料，就在正文里写 `[[book:<书籍 id>]]`（同样是应用书库里的书籍 id），或用引用块引它的原话。页头**不写 `book_ids`**——那是旧写法，应用会把它改成正文开头的一行书引用。
 
 不要写 raised_by / closed_by / type 等字段。
 
@@ -217,7 +217,7 @@ relations:
 
 Source pages have one additional required field: `book_id: <id of the corresponding book in the app's library>` — it is the only link between a book and its source page; without it, both "view summary" and "go to source" break in the app. This id is the app library's internal id (not the title). Look it up with the MCP tool `browse_topics` (pass `topic` to see a topic's details; with `format: detailed` every source comes with a short ID), or get it from the ⋯ menu on the book card in the app's library via "Copy ID".
 
-Concept and entity pages have one optional field: `book_ids` (a block list, one `  - <book id>` per line, again the book ids from the app's library) — it means the page is attached to those sources, and the app lists it under those sources and the topics they belong to. It is written automatically when the user creates or attaches a concept / entity under a source in the app; keep it when filing and don't delete it. When creating a new concept / entity page you may also fill it in based on the material.
+Concept and entity pages, like topic summaries, belong to exactly one topic: `relations.parent` holds exactly one topic name (never several, never empty). They connect to sources only by citation: to tie one to a source, write `[[book:<book id>]]` in the body (again the book id from the app's library), or quote it in a citation block. **Don't write `book_ids` in their frontmatter** — that is the old form, and the app rewrites it into a book-citation line at the top of the body.
 
 Don't write raised_by / closed_by / type or similar fields.
 

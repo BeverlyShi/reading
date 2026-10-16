@@ -54,10 +54,11 @@ const pages = [
   // 用户在 app 里新建的主题只落文件、不写旧分组表，照样是主题
   wikiPage({ rel: 'questions/自建主题.md', type: 'question', status: '未解答' }),
   wikiPage({ rel: 'sources/工具即提示词.md', type: 'source', bookId: 'bk0001aaaa' }),
-  wikiPage({ rel: 'concepts/工具描述即提示词.md', type: 'concept', bookIds: ['bk0001aaaa'] }),
-  // 一张概念页来自两份原文：两边都要列，并标「也见于」
-  wikiPage({ rel: 'concepts/增强型 LLM.md', type: 'concept', bookIds: ['bk0002bbbb', 'bk0001aaaa'] }),
-  wikiPage({ rel: 'entities/Anthropic.md', type: 'entity', bookIds: ['bk0001aaaa'] }),
+  // 概念 / 实体属于主题（topicNames 由 app 侧按页头 parent 算好）；bookIds 是正文里引用到的书
+  wikiPage({ rel: 'concepts/工具描述即提示词.md', type: 'concept', bookIds: ['bk0001aaaa'], topicNames: ['Harness'] }),
+  // 一张概念页引用了两份原文：两边都要列，并标「也见于」
+  wikiPage({ rel: 'concepts/增强型 LLM.md', type: 'concept', bookIds: ['bk0002bbbb', 'bk0001aaaa'], topicNames: ['Harness'] }),
+  wikiPage({ rel: 'entities/Anthropic.md', type: 'entity', bookIds: ['bk0001aaaa'], topicNames: ['Harness'] }),
   wikiPage({ rel: 'excerpts/摘录一.md', type: 'excerpt', bookId: 'bk0001aaaa' }),
   wikiPage({
     rel: '输出/harness 设计原则草稿.md',

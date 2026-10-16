@@ -568,14 +568,23 @@ describe('edit_page · 批 4 已接上分发', () => {
     expect(result).toMatchObject({ kind: '概念页', committed: true, path: 'concepts/工具描述即提示词.md' });
   });
 
-  it('create → 建页参数按 kind 组装好交给 app', async () => {
-    const d = pageWriting();
+  it('create → 建页参数按 kind 组装好交给 app（概念页带上所属主题，books 只是正文引用）', async () => {
+    const d = pageWriting({
+      listWikiPages: vi.fn().mockResolvedValue([
+        {
+          rel: 'questions/余华.md',
+          type: 'question' as const,
+          title: '余华',
+          relations: { parent: [], children: [], related: [], dependsOn: [], conflictsWith: [] },
+        },
+      ]),
+    });
     const result = await executeMcpTool('edit_page', {
-      action: 'create', kind: '概念页', title: '上下文工程', books: ['b_b1'], body: '正文一段。',
+      action: 'create', kind: '概念页', title: '上下文工程', topic: '余华', books: ['b_b1'], body: '正文一段。',
     }, d) as { page: string };
 
     expect(d.createWikiPage).toHaveBeenCalledWith({
-      kind: 'concept', title: '上下文工程', bookIds: ['b1'], body: '正文一段。',
+      kind: 'concept', title: '上下文工程', topic: '余华', bookIds: ['b1'], body: '正文一段。',
     });
     expect(result.page).toBe('上下文工程');
   });

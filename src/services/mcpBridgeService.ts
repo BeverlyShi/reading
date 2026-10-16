@@ -289,25 +289,30 @@ export const productionMcpToolDeps: McpToolDeps = {
     }
     const index = useWikiIndexStore.getState().index;
     const books = await (await import('./bookService')).getAllBooks();
-    const { outputTopicRels, topicMaterialBookIds } = await import('./topics/topicStats');
-    return [...index.byRel.values()].map(page => ({
-      rel: page.rel,
-      type: page.type,
-      title: page.title,
-      status: page.status,
-      bookId: page.bookId,
-      bookIds: page.bookIds,
-      ...(page.type === 'question' ? { materialBookIds: topicMaterialBookIds(page, books) } : {}),
-      ...(page.type === 'output'
-        ? {
-          topicNames: outputTopicRels(page, index)
-            .map(rel => index.byRel.get(rel)?.title)
-            .filter((title): title is string => !!title),
-        }
-        : {}),
-      relations: page.relations,
-      updatedAt: page.mtimeMs,
-    }));
+    const { pageTopicRels, topicMaterialBookIds } = await import('./topics/topicStats');
+    const { referencedBookIds } = await import('./wiki/bookReference');
+    return [...index.byRel.values()].map(page => {
+      // 概念 / 实体属于主题（页头 parent），页头 book_ids 已退役：交出去的书是正文里引用到的那几本
+      const knowledge = page.type === 'concept' || page.type === 'entity';
+      return {
+        rel: page.rel,
+        type: page.type,
+        title: page.title,
+        status: page.status,
+        bookId: page.bookId,
+        bookIds: knowledge ? referencedBookIds(page.linkNames) : page.bookIds,
+        ...(page.type === 'question' ? { materialBookIds: topicMaterialBookIds(page, books) } : {}),
+        ...(page.type === 'output' || knowledge
+          ? {
+            topicNames: pageTopicRels(page, index)
+              .map(rel => index.byRel.get(rel)?.title)
+              .filter((title): title is string => !!title),
+          }
+          : {}),
+        relations: page.relations,
+        updatedAt: page.mtimeMs,
+      };
+    });
   },
   readWikiPage: async rel => (await import('./wiki/wikiService')).readFile(await wikiRoot(), rel),
 
@@ -401,7 +406,7 @@ export const productionMcpToolDeps: McpToolDeps = {
     await (await import('../stores/bookStore')).useBookStore.getState().loadBooks();
   },
   setOutputParent: async (rel, parents) => {
-    // 单一归属：一篇主题总结只能属于一个主题（core 那边已拦过，这里兜底）
+    // 单一归属：主题总结 / 概念 / 实体只能属于一个主题（core 那边已拦过，这里兜底）
     // i18n-exception: 返回给 Claude 的 MCP 结果
     if (parents.length !== 1) throw new Error('一篇文档只能属于一个主题');
     const root = await wikiRoot();
@@ -445,7 +450,7 @@ export const productionMcpToolDeps: McpToolDeps = {
         attribution: 'none',
       });
     } else {
-      // 批3：桥还按旧口径只给书、不给主题；有 topic 就挂上，没有写成 parent: []，书写成正文开头的书引用行
+      // 概念 / 实体挂在 topic 这个主题下；书只写成正文开头的书引用行
       rel = await knowledge.createKnowledgePage(root, {
         kind, name: title ?? '', topicTitle: topic ?? '', bookIds, attribution: 'none',
       });
@@ -471,14 +476,17 @@ export const productionMcpToolDeps: McpToolDeps = {
     const present = metaFields(text);
     const relations = { ...meta.relations, ...patch.relations };
     const fields = new Set(present.fields);
-    if (patch.bookIds) fields.add('book_ids');
+    // 概念 / 实体页头的 book_ids 已退役，不往上写（core 也不再给它们传 bookIds）
+    const knowledge = /^(concepts|entities)\//.test(rel);
+    const bookIds = knowledge ? undefined : patch.bookIds;
+    if (bookIds) fields.add('book_ids');
     if (patch.relations) fields.add('relations');
     const relationKeys = new Set([
       ...present.relationKeys,
       ...Object.keys(patch.relations ?? {}) as Array<keyof typeof relations>,
     ]);
     const head = serializeWikiMeta(
-      { ...meta, relations, bookIds: patch.bookIds ?? meta.bookIds },
+      { ...meta, relations, bookIds: bookIds ?? meta.bookIds },
       { fields: [...fields], relationKeys: [...relationKeys] },
     );
     await wiki.writeFile(root, rel, head + body);

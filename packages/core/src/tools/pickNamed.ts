@@ -264,6 +264,11 @@ export function topicOwnerText(topics: readonly string[], lang: McpUiLanguage): 
   return topics.length ? `属于 ${topics.join('、')} 主题` : '不属于任何主题';
 }
 
+/** 只属于一个主题、所属看 topicNames 的三类页面（主题总结 / 概念 / 实体）；总结页与摘录挂在原文上 */
+export function ownedByTopic(page: Pick<McpWikiPage, 'type'>): boolean {
+  return page.type === 'output' || page.type === 'concept' || page.type === 'entity';
+}
+
 /** 挂在原文上的页面的所属：挂在哪几份原文上 */
 export function bookOwnerText(titles: readonly string[], lang: McpUiLanguage): string {
   if (lang === 'en') return titles.length ? `attached to ${titles.map(title => `"${title}"`).join(', ')}` : 'not attached to any source';
@@ -290,7 +295,7 @@ export async function wikiPageFacts(
   lang: McpUiLanguage = 'zh',
 ): Promise<CandidateFacts> {
   let owner: string | undefined;
-  if (page.type === 'output') {
+  if (ownedByTopic(page)) {
     owner = topicOwnerText(page.topicNames ?? [], lang);
   } else if (page.type !== 'question') {
     const ids = [...new Set([...(page.bookId ? [page.bookId] : []), ...(page.bookIds ?? [])])];

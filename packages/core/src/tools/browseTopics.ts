@@ -22,7 +22,7 @@ import { matchByName } from './fuzzy.js';
 import { collapseModules, moduleId, moduleListText } from './moduleFold.js';
 import { moduleGuide } from './moduleGuide.js';
 import { pick, type Bilingual } from './lang.js';
-import { pickNamed, unmatchedText, wikiPageFacts } from './pickNamed.js';
+import { ownedByTopic, pickNamed, unmatchedText, wikiPageFacts } from './pickNamed.js';
 import { toPlainText } from './plainText.js';
 import { paginateText, truncateList } from './truncate.js';
 import { WIKI_LINK_INNER, wikiLinkText } from '../wikiMarkup.js';
@@ -184,7 +184,7 @@ export function topicStatusValue(raw: string, lang: McpUiLanguage = 'zh'): strin
   }));
 }
 
-/** 一张页面挂在哪几份原文上：来源页 / 摘录写 book_id，概念页 / 实体页写 book_ids */
+/** 一张页面关联的原文：总结页 / 摘录挂在它的 book_id 上；概念页 / 实体页是正文里引用到的书（只是引用，不算归属） */
 export function pageBookIds(page: McpWikiPage): string[] {
   return [...new Set([...(page.bookId ? [page.bookId] : []), ...(page.bookIds ?? [])])];
 }
@@ -405,12 +405,12 @@ function resolveTopic(name: string, world: TopicWorld, lang: McpUiLanguage): Top
   return scopeOfLegacy(match.hit, world);
 }
 
-/** 一个主题下的 wiki 页面：挂在它名下资料上的四类原文页面 + 归属于它的主题页 */
+/** 一个主题下的 wiki 页面：挂在它名下资料上的总结页 / 摘录 + 归属于它的主题总结 / 概念 / 实体 */
 function pagesOfTopic(scope: TopicScope, pages: readonly McpWikiPage[]): McpWikiPage[] {
   const bookIds = new Set(scope.books.map(book => book.id));
   return pages.filter(page => {
     if (page.type === 'question') return false;
-    if (page.type === 'output') return (page.topicNames ?? []).includes(scope.name);
+    if (ownedByTopic(page)) return (page.topicNames ?? []).includes(scope.name);
     return pageBookIds(page).some(id => bookIds.has(id));
   });
 }
@@ -517,7 +517,7 @@ async function pageViews(
 }
 
 /**
- * 「以原文为中心」的一份原文：它自己 + 挂在它上面的四类页面。
+ * 「以原文为中心」的一份原文：它自己 + 挂在它上面的总结页 / 摘录 + 正文引用了它的概念页 / 实体页。
  * 「总结页 ✗」「尚无页面」必须明写——那是「研究一篇」流程判断该干什么的依据。
  */
 async function sourceView(
@@ -547,7 +547,7 @@ async function sourceView(
     return { ...head, pages: pick(lang, { zh: '尚无页面', en: 'No pages yet' }) };
   }
 
-  /** 这张页面还来自哪几份原文（PRD：标「也见于《B》」） */
+  /** 这张页面还关联哪几份原文（PRD：标「也见于《B》」） */
   const alsoFrom = (page: McpWikiPage) => {
     const others = pageBookIds(page)
       .filter(id => id !== book.id)
@@ -609,9 +609,12 @@ async function topicDetail(
     };
   }
 
-  const outputs = pages?.filter(
-    page => page.type === 'output' && (page.topicNames ?? []).includes(scope.name),
+  const ownedOf = (type: McpWikiPageType) => pages?.filter(
+    page => page.type === type && (page.topicNames ?? []).includes(scope.name),
   ) ?? [];
+  const outputs = ownedOf('output');
+  const concepts = ownedOf('concept');
+  const entities = ownedOf('entity');
   const updated = Math.max(
     scope.question?.updatedAt ?? 0,
     ...(pages ? pagesOfTopic(scope, pages).map(page => page.updatedAt ?? 0) : []),
@@ -627,20 +630,23 @@ async function topicDetail(
       ? {
         topic_pages: {
           note: pick(lang, {
-            zh: '主题自己没有正文，只有挂在它下面的主题总结',
-            en: 'A topic has no body of its own, only the topic summaries under it',
+            zh: '主题自己没有正文，只有属于它的主题总结 / 概念页 / 实体页',
+            en: 'A topic has no body of its own, only the topic summaries, concept and entity pages that belong to it',
           }),
           count: outputs.length,
           pages: await pageViews(outputs, deps, detailed),
+          ...(concepts.length ? { concepts: await pageViews(concepts, deps, detailed) } : {}),
+          ...(entities.length ? { entities: await pageViews(entities, deps, detailed) } : {}),
         },
       }
       : {}),
     sources,
     ...(pages ? {} : { data_note: appOffNote(lang) }),
     note: pick(lang, {
-      zh: '总结页 / 概念页 / 实体页 / 摘录都挂在某一份原文上，主题总结挂在主题上。'
+      zh: '总结页 / 摘录挂在某一份原文上；主题总结 / 概念页 / 实体页属于主题，原文下列的概念页 / 实体页只是正文引用了这份原文。'
         + '要读某份原文把它的 book_id 传给 book，要读某张页面把标题传给 page。',
-      en: 'Summary, concept and entity pages and excerpts are attached to a source; topic summaries are attached to a topic. '
+      en: 'Summary pages and excerpts are attached to a source; topic summaries, concept and entity pages belong to a topic, '
+        + 'and the concept / entity pages listed under a source merely cite it in their body. '
         + 'To read a source, pass its book_id to book; to read a page, pass its title to page.',
     }),
   };
@@ -651,7 +657,7 @@ async function topicDetail(
 interface Hit {
   kind: string;
   title: string;
-  /** 所在位置：原文给所属主题，挂在原文上的页面给《原文名》，主题页给主题名 */
+  /** 所在位置：原文给所属主题，总结页 / 摘录给《原文名》，主题总结 / 概念 / 实体给主题名 */
   location: string;
   id?: string;
   hits: number;
@@ -767,7 +773,7 @@ async function search(
       hits.push({
         kind: PAGE_TYPE_LABEL[page.type],
         title: page.title,
-        location: page.type === 'output'
+        location: ownedByTopic(page)
           ? ((page.topicNames ?? []).join(listSep(lang)) || pick(lang, { zh: '未归属主题', en: 'Not in any topic' }))
           : (owners.length
             ? owners.map(title => pick(lang, { zh: `《${title}》`, en: `"${title}"` })).join(listSep(lang))
@@ -985,8 +991,8 @@ async function readPage(
   const owners = pageBookIds(page)
     .map(id => world.books.find(book => book.id === id))
     .filter((book): book is McpBook => Boolean(book));
-  // 主题页的归属写在它自己身上，挂在原文上的那四类页面跟着原文的归属走（可能不止一个主题）
-  const topicNames = page.type === 'output'
+  // 主题总结 / 概念 / 实体的归属写在它自己身上，总结页 / 摘录跟着原文的归属走
+  const topicNames = ownedByTopic(page)
     ? (page.topicNames ?? [])
     : [...new Set(owners.flatMap(book => bookTopics(book, world)))];
 

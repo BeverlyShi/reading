@@ -250,7 +250,7 @@ export const TOOLS: McpToolDef[] = [
 **四档怎么调**
 
 - **第 1 档 · 不传参** = 主题总览：主题按状态分组（研究中 / 待研究 / 阶段完成），每个主题带资料数、页面数、最近更新时间；另给未归类几份、全库资料总数。**只想看某个状态的主题传 \`status\`**（待研究 / 研究中 / 阶段完成），不传就按状态分组全给。
-- **第 2 档 · 传 \`topic\`** = 主题详情，输出分**两层**：「以主题为中心」列这个主题下的主题总结（主题本身是个容器，**没有正文**）；「以原文为中心」逐份列资料，每份下面挂它的总结页 / 概念页 / 实体页 / 摘录，没有就写「尚无页面」。传 \`topic: "未归类"\` 列还没归类的资料。**原文和主题总结都只属于一个主题**；别的主题正文里引用到它不算归属，不会在那个主题下列出。
+- **第 2 档 · 传 \`topic\`** = 主题详情，输出分**两层**：「以主题为中心」列属于这个主题的主题总结 / 概念页 / 实体页（主题本身是个容器，**没有正文**）；「以原文为中心」逐份列资料，每份下面挂它的总结页 / 摘录，以及正文引用了它的概念页 / 实体页，没有就写「尚无页面」。传 \`topic: "未归类"\` 列还没归类的资料。**原文、主题总结、概念、实体都只属于一个主题**；概念 / 实体和原文之间只有引用；别的主题正文里引用到它不算归属，不会在那个主题下列出。
 - **第 3 档 · 传 \`query\`** = 关键词搜索，可加 \`topic\` 限主题、\`kind\` 限类型。每个命中给标题、所在位置、短 ID、命中次数和最多三段带上下文的片段；**原文的片段带字符偏移**，接着读正文时把它填进 \`offset\` 直接跳到那一段，不用从头读。
 - **第 4 档 · 传 \`book\` 或 \`page\`** = 读正文。\`book\` 读一份资料（标题、所属主题、格式、总字数、正文片段；超长按 \`max_chars\` 截断，尾行给下一段 \`offset\`）；\`page\` 读一张页面（页头 + 正文原样）。正文里的自定义模块（交互组件，源码很长）读出来是一行占位 \`[reading-module m1: 标题 (react, code omitted)]\`，代码不给；搜索也不搜模块源码。**模块另有两种读法**：\`page\` + \`module: "m1"\` 读这个模块的标题、格式、排版、宽度、完整源码（超长同样按 \`offset\` 分页）、state 与 texts；\`module: "guide"\`（不用传别的）读模块写作规范，写新模块或改模块前先读它。
 
@@ -334,16 +334,16 @@ export const TOOLS: McpToolDef[] = [
 - **\`create\`** = 新建主题。\`name\` 和 \`intro\` 必传，\`intro\` 是一到三句简介（研究什么问题、关注什么、不关注什么），会记进 wiki 根的「主题介绍」文档，用户没说就先问或按对话拟一句给用户确认；\`status\` 可选（默认「待研究」）；可以同时传 \`items\` 一次调用把一批东西收进去，不用建完再挪。
 - **\`rename\`** = 改名，传 \`topic\` + \`new_name\`。主题名就是它的身份，改名会级联改掉别的页面里指向它的链接与归属，一次提交；返回里会说改了几处。重名会被拒绝。
 - **\`set_status\`** = 改状态，\`status\` 三选一：待研究 / 研究中 / 阶段完成。
-- **\`delete\`** = 删主题。**先跟用户确认再调。** 沿用 app 的口径：删掉主题本身和它的主题总结，**里面的原文不删**——全部退回未归类；要把这一点告诉用户，别让他以为资料一起没了。返回里给影响面：删了几篇主题总结、几份原文回了未归类。
-- **\`move\`** = 把东西放进某个主题，这是**唯一的收录入口**：订阅条目、网页链接、本机文件、已经在库的原文、主题总结，全都用它，没有别的导入工具。**原文和主题总结都只能属于一个主题**：move 是「挪」，放进新主题会自动从原主题移出；别的主题想用它，在正文里引用即可，引用不算归属。
+- **\`delete\`** = 删主题。**先跟用户确认再调。** 沿用 app 的口径：删掉主题本身和属于它的主题总结 / 概念页 / 实体页，**里面的原文不删**——全部退回未归类；要把这一点告诉用户，别让他以为资料一起没了。返回里给影响面：删了几篇页面、几份原文回了未归类。
+- **\`move\`** = 把东西放进某个主题，这是**唯一的收录入口**：订阅条目、网页链接、本机文件、已经在库的原文、主题总结 / 概念页 / 实体页，全都用它，没有别的导入工具。**原文、主题总结、概念、实体都只能属于一个主题**：move 是「挪」，放进新主题会自动从原主题移出；别的主题想用它，在正文里引用即可，引用不算归属。
 
 **\`move\` 细则**
 
-- \`items\` 是一个数组，可以混着传：订阅条目短 ID（抄自 \`check_feeds\`）、链接、本机文件路径、原文短 ID、主题总结标题，工具按形状分辨。
-- \`topic\` 只传**一个**目标主题名（传多个会被拒绝），或字面值「未归类」（把原文挪出主题就传它；主题总结一定属于某个主题，不能挪到未归类，不要了用 \`edit_page\` 的 \`delete\`）。**目标主题不存在时不会自动新建**：返回里会给相近的候选，先问用户；确认要新建再带 \`new_topic: true\` 和 \`intro\`（新主题的简介）重调一次。别为了省一次往返直接建，那会建出一堆近似主题。
+- \`items\` 是一个数组，可以混着传：订阅条目短 ID（抄自 \`check_feeds\`）、链接、本机文件路径、原文短 ID、主题总结 / 概念页 / 实体页标题，工具按形状分辨。
+- \`topic\` 只传**一个**目标主题名（传多个会被拒绝），或字面值「未归类」（把原文挪出主题就传它；主题总结 / 概念 / 实体一定属于某个主题，不能挪到未归类，不要了用 \`edit_page\` 的 \`delete\`）。**目标主题不存在时不会自动新建**：返回里会给相近的候选，先问用户；确认要新建再带 \`new_topic: true\` 和 \`intro\`（新主题的简介）重调一次。别为了省一次往返直接建，那会建出一堆近似主题。
 - 逐条执行，允许部分失败、不整批回滚。返回每条一行：输入、结果、标题、短 ID、现在在哪个主题。结果有五种：已导入 / 已存在（只改了归属）/ 转写中 / 后台处理中 / 失败（附原因）。末尾给一行「这个主题现在有几份原文」。
 - 链接已经导过的不会重复导，会认出旧的那份只改归属并说明。视频、播客返回「转写中」时告诉用户稍后用 \`browse_topics\` 看结果，不要原地等。
-- 挪一份原文会自动带走挂在它上面的总结页 / 概念页 / 实体页 / 摘录（那些本来就挂在原文上，不动任何文件），返回里写「连同 N 张原文页面」。挪主题总结只改它的归属（从原主题换到目标主题）。
+- 挪一份原文会自动带走挂在它上面的总结页 / 摘录（不动任何文件），返回里写「连同 N 张原文页面」；引用它的概念页 / 实体页不跟着走。挪主题总结 / 概念页 / 实体页只改它的归属（从原主题换到目标主题）。
 - 用户说「收进某主题」但没指明哪几篇时，先用 \`check_feeds\` 或 \`browse_topics\` 把候选列出来给用户确认，不要替他挑。
 - 某一条输入认不出形状、或本机文件不存在 / 格式不支持时，那一条标失败并说明可以传什么，其余的照常执行。
 
@@ -401,15 +401,15 @@ export const TOOLS: McpToolDef[] = [
     name: 'edit_page',
     description: `写页面的正文与页头：新建 / 精确替换 / 追加 / 整页重写 / 改页头 / 删除 / 改一个模块。**会真实写入用户的数据**，每次调用都会落盘并提交。主题这个容器归 \`manage_topics\`，读页面归 \`browse_topics\`。
 
-能写四种页面：**主题总结**（挂在某个主题下）、**总结页**（一份原文一张）、**概念页** / **实体页**（挂在一份或多份原文上）。**摘录页只读**——它是阅读器生成的，每段带块 id 和位置角标，改坏了跨页引用就断；用户要改摘录，如实拒绝并解释。**主题文件没有正文**，主题的状态和改名走 \`manage_topics\`。
+能写四种页面：**主题总结** / **概念页** / **实体页**（都只属于一个主题，和原文之间只有正文引用）、**总结页**（一份原文一张）。**摘录页只读**——它是阅读器生成的，每段带块 id 和位置角标，改坏了跨页引用就断；用户要改摘录，如实拒绝并解释。**主题文件没有正文**，主题的状态和改名走 \`manage_topics\`。
 
 **七个动作**，\`action\` 必传：
 
 - **\`edit\`** = 精确替换，**默认就用它**：传 \`page\`、\`old_text\`（要被换掉的原文片段，必须在这一页里唯一命中）、\`new_text\`。改一句只花一句的 token，改错也只错一处。
-- **\`create\`** = 建页：\`kind\` 选 主题总结 / 总结页 / 概念页 / 实体页，\`body\` 是正文。主题总结再传 \`topic\` + \`title\`；总结页传 \`book\`（标题自动用原文的标题）；概念页 / 实体页传 \`title\` + \`books\`（可以挂多份原文）。
+- **\`create\`** = 建页：\`kind\` 选 主题总结 / 总结页 / 概念页 / 实体页，\`body\` 是正文。主题总结 / 概念页 / 实体页再传 \`topic\`（一个主题）+ \`title\`；概念页 / 实体页可选传 \`books\`，会在正文开头写一行对这些原文的引用；总结页传 \`book\`（标题自动用原文的标题）。
 - **\`append\`** = 在页尾追加一段 \`body\`。
 - **\`replace\`** = 整页重写正文。**只在「这页的内容被新素材整体推翻」时用**；不许拿它顺手重排、重写没有变化的段落，那会在 app 里制造满屏无意义的审查批注。调用之前先告诉用户这会整页覆盖。
-- **\`set_meta\`** = 只改页头不碰正文：关系数组、挂哪几份原文（\`books\`）、主题总结归属哪个主题（\`topic\`）。**主题总结只能属于一个主题**：\`topic\` 或 \`relations.parent\` 只给一个主题名，给多个或清空都会被拒绝。
+- **\`set_meta\`** = 只改页头不碰正文：关系数组、主题总结 / 概念页 / 实体页属于哪个主题（\`topic\`）。**这三类都只能属于一个主题**：\`topic\` 或 \`relations.parent\` 只给一个主题名，给多个或清空都会被拒绝。概念页 / 实体页不挂原文，要关联原文就在正文里引用。
 - **\`delete\`** = 删掉这一张页。**先跟用户确认再调。** 只删这一张、不级联，别的页里指向它的链接会变悬空，返回里会列出受影响的页面。
 - **\`edit_module\`** = 只改一个自定义模块：传 \`page\`、\`module\`（占位里的 id，如 \`m1\`），以及要改的 \`code\` / \`module_format\` / \`title\` / \`layout\` / \`width\`；页面其余部分不动，用户改过的文字与状态默认保留（\`reset_texts\` / \`reset_state\` 清空）。
 
@@ -421,7 +421,7 @@ export const TOOLS: McpToolDef[] = [
 - \`[[标题]]\` 链接必须指向已经存在的页，否则拒绝并给最接近的候选；页面标题全库唯一。
 - **模块占位行原样保留**：读出来的 \`[reading-module m1: …]\` 一行代表一个自定义模块，改别的文字时把它原样留着（\`old_text\` / \`new_text\` 里可以带它），模块就一个字节不变；**删掉占位行 = 删掉该模块**，只用 \`edit\` 删。\`replace\` 丢了占位会被拒绝；\`append\` / \`create\` 里不能写占位。
 - **写新模块或改模块前先 \`browse_topics(module="guide")\` 读规范**；读已有模块的代码用 \`browse_topics(page, module="m1")\`；只改一个模块用 \`edit_module\`。新模块写成完整的 \`reading-module\` 代码块；写入前会自动编译检查，不过会带行列拒绝。
-- 总结页 / 概念页已经存在时 \`create\` 会被拒绝：改用 \`edit\` 或 \`append\` 补充；要给这张概念页多挂一份原文用 \`set_meta\`。不做隐式合并。
+- 总结页 / 概念页已经存在时 \`create\` 会被拒绝：改用 \`edit\` 或 \`append\` 补充。不做隐式合并。
 
 **重名怎么办**（与 browse_topics、get_relation_map 同一套规则）：只命中一个就直接用；同名但类型不同时会报错列出「标题（类型）」，把 \`kind\` 传成括号里的类型再调一次；同名且同类型时会逐个列出所属与关联的页面（没有关联的列修改时间和正文第一句），每行末尾带一个路径（原文是短 ID）——让用户按所属和关联选，再把选中项的路径原样填回，**路径只用于回传，不必念给用户**。\`page\`、\`topic\`、\`relations\` 里的页面名都认页面路径；\`kind\` 在 \`create\` 以外的动作里就是这个类型限定。
 
@@ -458,7 +458,7 @@ export const TOOLS: McpToolDef[] = [
         },
         topic: {
           type: 'string',
-          description: 'create 主题总结时必传，set_meta 改主题总结归属时可传：一个主题名（主题总结只属于一个主题），模糊匹配',
+          description: 'create 主题总结 / 概念页 / 实体页时必传，set_meta 改它们的归属时可传：一个主题名（这三类都只属于一个主题），模糊匹配',
         },
         book: {
           type: 'string',
@@ -468,7 +468,7 @@ export const TOOLS: McpToolDef[] = [
           type: 'array',
           items: { type: 'string' },
           description:
-            'create 概念页 / 实体页时必传，set_meta 时用来改挂载：这张页挂在哪几份原文上',
+            'create 概念页 / 实体页时可选：要引用的原文，写成正文开头的一行引用（不算归属）',
         },
         body: {
           type: 'string',
@@ -519,7 +519,7 @@ export const TOOLS: McpToolDef[] = [
           description:
             'set_meta 用：页头的关系数组，传了哪一组就整组替换、没传的不动。值都是页面标题，重名时填候选给的路径',
           properties: {
-            parent: { type: 'array', items: { type: 'string' }, description: '上级页面；主题总结的 parent 就是它属于的主题，只能给一个' },
+            parent: { type: 'array', items: { type: 'string' }, description: '上级页面；主题总结 / 概念页 / 实体页的 parent 就是它属于的主题，只能给一个' },
             children: { type: 'array', items: { type: 'string' }, description: '下级页面' },
             related: { type: 'array', items: { type: 'string' }, description: '相关页面' },
             depends_on: { type: 'array', items: { type: 'string' }, description: '依赖的页面' },
@@ -534,11 +534,11 @@ export const TOOLS: McpToolDef[] = [
     name: 'get_relation_map',
     description: `看用户知识库里的**关系网**：整库概览，或者以某一页 / 某份资料为中心取 N 跳邻域。只看不改——**改关系去 \`edit_page\` 的 \`set_meta\`**。
 
-节点是页面和原文；边有七种：父子、相关、依赖、冲突、正文里的 \`[[链接]]\`、页面挂在原文上、主题收录资料。边的方向：父子从父指向子；页面挂原文从页面（总结页 / 概念 / 实体 / 摘录）指向原文；主题收录资料从主题指向原文；正文链接从引用方指向被引用方。
+节点是页面和原文；边有七种：父子、相关、依赖、冲突、正文里的 \`[[链接]]\`、页面挂在原文上、主题收录资料。边的方向：父子从父指向子；页面挂原文从摘录指向原文；主题收录资料从主题指向原文；正文链接从引用方指向被引用方。
 
 **两档怎么调**
 
-- **第 1 档 · 不传 \`center\`** = 概览：节点数按类型分、边数按种类分、**枢纽前十**（边最多的节点）、**冲突边清单**。不返回全量边表。加 \`topic\` 可以把范围限到一个主题（该主题的原文、挂在这些原文上的页面、该主题的主题总结，以及它们之间的边）。用户问「我的知识库大概是什么结构」「有没有互相冲突的说法」都走这一档。
+- **第 1 档 · 不传 \`center\`** = 概览：节点数按类型分、边数按种类分、**枢纽前十**（边最多的节点）、**冲突边清单**。不返回全量边表。加 \`topic\` 可以把范围限到一个主题（该主题的原文、挂在这些原文上的总结页 / 摘录、属于该主题的主题总结 / 概念 / 实体，以及它们之间的边）。用户问「我的知识库大概是什么结构」「有没有互相冲突的说法」都走这一档。
 - **第 2 档 · 传 \`center\`** = 邻域子图：\`center\` 是页面标题、资料标题、页面路径或资料短 ID（\`b_xxxxxx\`，browse_topics 给的那个），模糊匹配，不命中会给候选；可加 \`kind\` 限定类型。\`hops\` 默认 1、**最多 2**——一跳是直接相关，两跳是相关的相关，再往外在小库里就等于整库、在大库里会撑爆上下文；传超过 2 会被拒绝。返回节点列表（带类型和短 ID）与按种类分组的边，每条边用一句人话写出来。
 
 用户说「围绕 X 梳理一下相关内容」就是 \`center=X\` + \`hops=2\`，**拿到子图之后由你自己整理成文，工具不做归纳**。
@@ -777,7 +777,7 @@ A "category" is a folder the user puts feeds into (shown as Folders in the app, 
 **The four modes**
 
 - **Mode 1 · no parameters** = Topic overview: Topics grouped by status (results show the English names In progress / To research / Done for now), each with its number of Sources and pages and last update time; plus how many items are unsorted and the total number of Sources in the library. **To see only Topics in one status, pass \`status\`** ("待研究" / "研究中" / "阶段完成"); omit it to get all, grouped by status.
-- **Mode 2 · pass \`topic\`** = Topic details, in **two layers**: the "Topic-centered" layer lists the Topic summaries under this Topic (a Topic itself is a container and **has no body**); the "Source-centered" layer lists each Source with its summary page / concept pages / entity pages / excerpts hanging under it, or "no pages yet". Pass \`topic: "未归类"\` (Unsorted — a literal value) to list Sources not yet in any Topic. **A Source and a Topic summary each belong to exactly one Topic**; being cited in another Topic's body does not count as belonging and won't be listed under that Topic.
+- **Mode 2 · pass \`topic\`** = Topic details, in **two layers**: the "Topic-centered" layer lists the Topic summaries, concept pages and entity pages that belong to this Topic (a Topic itself is a container and **has no body**); the "Source-centered" layer lists each Source with its summary page / excerpts hanging under it plus the concept / entity pages whose body cites it, or "no pages yet". Pass \`topic: "未归类"\` (Unsorted — a literal value) to list Sources not yet in any Topic. **Sources, Topic summaries, concepts and entities each belong to exactly one Topic**; concepts / entities are connected to Sources only by citations; being cited in another Topic's body does not count as belonging and won't be listed under that Topic.
 - **Mode 3 · pass \`query\`** = keyword search, optionally with \`topic\` to limit to a Topic and \`kind\` to limit by kind. Each hit has its title, location, short ID, number of matches and up to three snippets with context; **snippets from Sources carry a character offset** — when reading on, put it into \`offset\` to jump straight to that passage instead of reading from the start.
 - **Mode 4 · pass \`book\` or \`page\`** = read text. \`book\` reads a Source (title, Topic, format, total characters, a text segment; long text is cut at \`max_chars\` and the last line gives the next \`offset\`); \`page\` reads a page (frontmatter + body as-is). Custom modules in the body (interactive components with long source code) come back as a one-line placeholder \`[reading-module m1: title (react, code omitted)]\` without their code; search does not look inside module code either. **Two more ways to read modules**: \`page\` + \`module: "m1"\` returns that module's title, format, layout, width, full source (paged by \`offset\` when long), state and texts; \`module: "guide"\` (nothing else needed) returns the module writing guide — read it before writing or changing a module.
 
@@ -864,16 +864,16 @@ Topic names, page titles and Source titles are all **fuzzy-matched**; when nothi
 - **\`create\`** = create a Topic. \`name\` and \`intro\` are required; \`intro\` is a one-to-three-sentence description (what question it studies, what it focuses on, what it leaves out) and is recorded in the "主题介绍" (Topic intros) document at the wiki root — if the user didn't give one, ask first or draft a sentence from the conversation for the user to confirm; \`status\` is optional (default "待研究"); you can also pass \`items\` to put a batch of things in with the same call instead of moving them after creating.
 - **\`rename\`** = rename; pass \`topic\` + \`new_name\`. A Topic's name is its identity: renaming also updates links and memberships pointing to it in other pages, in one commit; the result says how many places changed. A duplicate name is rejected.
 - **\`set_status\`** = change status; \`status\` is one of: "待研究" / "研究中" / "阶段完成".
-- **\`delete\`** = delete a Topic. **Confirm with the user before calling.** Same rule as in the app: the Topic itself and its Topic summaries are deleted, **the Sources in it are not** — they all go back to Unsorted; tell the user this so they don't think the material is gone too. The result reports the impact: how many Topic summaries were deleted and how many Sources went back to Unsorted.
-- **\`move\`** = put things into a Topic. This is the **only way to save anything**: subscription items, web links, local files, Sources already in the library, Topic summaries — all go through it; there is no other import tool. **A Source and a Topic summary can each belong to only one Topic**: move really moves — putting it into a new Topic takes it out of the old one automatically; if another Topic wants to use it, cite it in the body — citing doesn't count as belonging.
+- **\`delete\`** = delete a Topic. **Confirm with the user before calling.** Same rule as in the app: the Topic itself and the Topic summaries, concept and entity pages belonging to it are deleted, **the Sources in it are not** — they all go back to Unsorted; tell the user this so they don't think the material is gone too. The result reports the impact: how many pages were deleted and how many Sources went back to Unsorted.
+- **\`move\`** = put things into a Topic. This is the **only way to save anything**: subscription items, web links, local files, Sources already in the library, Topic summaries / concept pages / entity pages — all go through it; there is no other import tool. **Sources, Topic summaries, concepts and entities can each belong to only one Topic**: move really moves — putting it into a new Topic takes it out of the old one automatically; if another Topic wants to use it, cite it in the body — citing doesn't count as belonging.
 
 **\`move\` details**
 
-- \`items\` is an array and may mix: subscription item short IDs (copied from \`check_feeds\`), links, local file paths, Source short IDs, Topic summary titles; the tool tells them apart by their shape.
-- \`topic\` takes **one** target Topic name only (several are rejected), or the literal value \`"未归类"\` (Unsorted — pass it exactly as written to take Sources out of their Topic; a Topic summary always belongs to some Topic and can't be moved to Unsorted — if it's no longer wanted, use \`delete\` in \`edit_page\`). **A target Topic that doesn't exist is not created automatically**: the result gives similar candidates — ask the user first; once they confirm they want a new one, call again with \`new_topic: true\` and \`intro\` (the new Topic's description). Don't create it directly to save a round trip — that produces piles of near-duplicate Topics.
+- \`items\` is an array and may mix: subscription item short IDs (copied from \`check_feeds\`), links, local file paths, Source short IDs, Topic summary / concept / entity page titles; the tool tells them apart by their shape.
+- \`topic\` takes **one** target Topic name only (several are rejected), or the literal value \`"未归类"\` (Unsorted — pass it exactly as written to take Sources out of their Topic; a Topic summary / concept / entity always belongs to some Topic and can't be moved to Unsorted — if it's no longer wanted, use \`delete\` in \`edit_page\`). **A target Topic that doesn't exist is not created automatically**: the result gives similar candidates — ask the user first; once they confirm they want a new one, call again with \`new_topic: true\` and \`intro\` (the new Topic's description). Don't create it directly to save a round trip — that produces piles of near-duplicate Topics.
 - Items are processed one by one; partial failure is allowed and nothing is rolled back. The result has one line per item: input, outcome, title, short ID, which Topic it is in now. There are five outcomes: imported / already existed (only its Topic changed) / transcribing / processing in the background / failed (with the reason). The last line gives how many Sources this Topic now has.
 - A link that was imported before is not imported again: the existing copy is recognized, only its Topic changes, and the result says so. When a video or podcast comes back as transcribing, tell the user to check the result later with \`browse_topics\`; don't wait in place.
-- Moving a Source automatically takes along the summary page / concept pages / entity pages / excerpts attached to it (they were already attached to the Source; no files are touched), and the result says "along with N Source pages". Moving a Topic summary only changes which Topic it belongs to (from the old Topic to the target).
+- Moving a Source automatically takes along the summary page / excerpts attached to it (no files are touched), and the result says "along with N Source pages"; concept / entity pages citing it stay where they are. Moving a Topic summary / concept page / entity page only changes which Topic it belongs to (from the old Topic to the target).
 - When the user says "save into some Topic" without saying which items, first list candidates with \`check_feeds\` or \`browse_topics\` for the user to confirm; don't choose for them.
 - If an input's shape isn't recognized, or a local file doesn't exist / has an unsupported format, that item is marked failed with an explanation of what can be passed; the rest go ahead as normal.
 
@@ -933,15 +933,15 @@ Topic names, page titles and Source titles are all **fuzzy-matched**; when nothi
 
 **Page kinds are fixed Chinese values**: pass \`kind\` exactly as written, never translated — \`"主题总结"\` (Topic summary), \`"总结页"\` (source summary page), \`"概念页"\` (concept page), \`"实体页"\` (entity page).
 
-Four kinds of page can be written: **Topic summaries** (under a Topic), **source summary pages** (one per Source), **concept pages** / **entity pages** (attached to one or more Sources). **Excerpt pages are read-only** — they are generated by the reader, every paragraph has a block id and a position citation, and breaking them breaks cross-page quotes; if the user wants to change excerpts, decline plainly and explain why. **Topic files have no body**; a Topic's status and renaming go through \`manage_topics\`.
+Four kinds of page can be written: **Topic summaries** / **concept pages** / **entity pages** (each belongs to exactly one Topic and is connected to Sources only by citations in its body), **source summary pages** (one per Source). **Excerpt pages are read-only** — they are generated by the reader, every paragraph has a block id and a position citation, and breaking them breaks cross-page quotes; if the user wants to change excerpts, decline plainly and explain why. **Topic files have no body**; a Topic's status and renaming go through \`manage_topics\`.
 
 **Seven actions**; \`action\` is required:
 
 - **\`edit\`** = exact replacement, **use this by default**: pass \`page\`, \`old_text\` (the snippet of original text to replace; it must match exactly once in this page) and \`new_text\`. Changing a sentence costs only a sentence of tokens, and a mistake breaks only one spot.
-- **\`create\`** = create a page: \`kind\` is "主题总结" / "总结页" / "概念页" / "实体页", \`body\` is the body. A Topic summary also takes \`topic\` + \`title\`; a source summary page takes \`book\` (the title is the Source's title automatically); concept / entity pages take \`title\` + \`books\` (can be attached to several Sources).
+- **\`create\`** = create a page: \`kind\` is "主题总结" / "总结页" / "概念页" / "实体页", \`body\` is the body. A Topic summary / concept page / entity page also takes \`topic\` (one Topic) + \`title\`; concept / entity pages may also take \`books\`, written as a line citing those Sources at the top of the body; a source summary page takes \`book\` (the title is the Source's title automatically).
 - **\`append\`** = append a \`body\` paragraph at the end of the page.
 - **\`replace\`** = rewrite the whole body. **Only when the page's content has been overturned as a whole by new material**; never use it to reorder or rewrite unchanged paragraphs in passing — that floods the app with meaningless review annotations. Before calling, tell the user this will overwrite the whole page.
-- **\`set_meta\`** = change only the frontmatter, not the body: relation arrays, which Sources it is attached to (\`books\`), which Topic a Topic summary belongs to (\`topic\`). **A Topic summary can belong to only one Topic**: \`topic\` or \`relations.parent\` takes exactly one Topic name; several or none are rejected.
+- **\`set_meta\`** = change only the frontmatter, not the body: relation arrays, which Topic a Topic summary / concept page / entity page belongs to (\`topic\`). **Each of these belongs to only one Topic**: \`topic\` or \`relations.parent\` takes exactly one Topic name; several or none are rejected. Concept / entity pages are not attached to Sources — to connect one to a Source, cite it in the body.
 - **\`delete\`** = delete this page. **Confirm with the user before calling.** Only this page is deleted, nothing cascades; links to it from other pages become dangling, and the result lists the affected pages.
 - **\`edit_module\`** = change one custom module only: pass \`page\`, \`module\` (the placeholder id, e.g. \`m1\`) and whichever of \`code\` / \`module_format\` / \`title\` / \`layout\` / \`width\` changes; the rest of the page is untouched, and the user's edited text and state are kept by default (\`reset_texts\` / \`reset_state\` clear them).
 
@@ -953,7 +953,7 @@ Four kinds of page can be written: **Topic summaries** (under a Topic), **source
 - A \`[[title]]\` link must point to a page that already exists, otherwise it is rejected with the closest candidates; page titles are unique across the whole library.
 - **Keep module placeholder lines exactly as they are**: each \`[reading-module m1: …]\` line you read stands for one custom module; leave it unchanged when editing other text (it may appear in \`old_text\` / \`new_text\`) and the module stays byte-for-byte intact. **Deleting a placeholder line deletes that module** — do that only with \`edit\`. A \`replace\` that drops a placeholder is rejected; \`append\` / \`create\` cannot contain placeholders.
 - **Before writing or changing a module, read the guide with \`browse_topics(module="guide")\`**; read an existing module's code with \`browse_topics(page, module="m1")\`; to change only one module use \`edit_module\`. Write a new module as a complete \`reading-module\` code block; every write is compile-checked first and rejected with line and column if it fails.
-- When a source summary page / concept page already exists, \`create\` is rejected: use \`edit\` or \`append\` to add to it; to attach another Source to a concept page use \`set_meta\`. Nothing is merged implicitly.
+- When a source summary page / concept page already exists, \`create\` is rejected: use \`edit\` or \`append\` to add to it. Nothing is merged implicitly.
 
 **Duplicate names** (same rules as browse_topics and get_relation_map): if only one thing matches, use it; if the same name exists with different kinds, the error lists "title (kind)" — call again with \`kind\` set to the kind in parentheses; if the same name exists with the same kind, each one is listed with the pages it belongs to and is related to (unrelated ones show their modified time and first sentence), and each line ends with a path (a short ID for Sources) — let the user choose by what it belongs to and is related to, then pass the chosen path back unchanged; **the path is only for passing back, no need to read it out to the user**. Page names in \`page\`, \`topic\` and \`relations\` all accept page paths; in actions other than \`create\`, \`kind\` is this kind filter.
 
@@ -990,7 +990,7 @@ Four kinds of page can be written: **Topic summaries** (under a Topic), **source
         },
         topic: {
           type: 'string',
-          description: 'Required when creating a Topic summary; optional for set_meta to change which Topic a Topic summary belongs to: one Topic name (a Topic summary belongs to only one Topic), fuzzy-matched',
+          description: 'Required when creating a Topic summary / concept page / entity page; optional for set_meta to change which Topic one of them belongs to: one Topic name (each belongs to only one Topic), fuzzy-matched',
         },
         book: {
           type: 'string',
@@ -1000,7 +1000,7 @@ Four kinds of page can be written: **Topic summaries** (under a Topic), **source
           type: 'array',
           items: { type: 'string' },
           description:
-            'Required when creating a concept / entity page; for set_meta, changes the attachments: which Sources this page is attached to',
+            'Optional when creating a concept / entity page: Sources to cite, written as one citation line at the top of the body (citing is not belonging)',
         },
         body: {
           type: 'string',
@@ -1051,7 +1051,7 @@ Four kinds of page can be written: **Topic summaries** (under a Topic), **source
           description:
             'For set_meta: the frontmatter relation arrays; each group you pass replaces that whole group, groups you omit are left alone. Values are page titles; for duplicate names use the path from the candidates',
           properties: {
-            parent: { type: 'array', items: { type: 'string' }, description: 'Parent pages; a Topic summary\'s parent is the Topic it belongs to, and only one is allowed' },
+            parent: { type: 'array', items: { type: 'string' }, description: 'Parent pages; for a Topic summary / concept page / entity page the parent is the Topic it belongs to, and only one is allowed' },
             children: { type: 'array', items: { type: 'string' }, description: 'Child pages' },
             related: { type: 'array', items: { type: 'string' }, description: 'Related pages' },
             depends_on: { type: 'array', items: { type: 'string' }, description: 'Pages this one depends on' },
@@ -1066,13 +1066,13 @@ Four kinds of page can be written: **Topic summaries** (under a Topic), **source
     name: 'get_relation_map',
     description: `Look at the **web of relations** in the user's Wiki: an overview of the whole library, or the N-hop neighborhood around one page / Source. Read-only — **to change relations, use \`set_meta\` in \`edit_page\`**.
 
-Nodes are pages and Sources; there are seven kinds of edge: parent-child, related, depends on, conflicts with, \`[[links]]\` in body text, page attached to a Source, and Topic contains Source. Edge directions: parent-child points from parent to child; page-attached-to-Source points from the page (source summary / concept / entity / excerpts) to the Source; Topic-contains-Source points from the Topic to the Source; body links point from the citing page to the cited one.
+Nodes are pages and Sources; there are seven kinds of edge: parent-child, related, depends on, conflicts with, \`[[links]]\` in body text, page attached to a Source, and Topic contains Source. Edge directions: parent-child points from parent to child; page-attached-to-Source points from the excerpts page to the Source; Topic-contains-Source points from the Topic to the Source; body links point from the citing page to the cited one.
 
 **Kinds are fixed Chinese values**: pass \`kind\` exactly as written — \`"主题"\` (Topic), \`"原文"\` (Source), \`"总结页"\` (source summary page), \`"概念"\` (concept), \`"实体"\` (entity), \`"摘录"\` (excerpts), \`"主题总结"\` (Topic summary).
 
 **The two modes**
 
-- **Mode 1 · no \`center\`** = overview: node counts by kind, edge counts by type, the **top ten hubs** (nodes with the most edges), and the **list of conflict edges**. The full edge table is not returned. Add \`topic\` to limit the scope to one Topic (that Topic's Sources, the pages attached to them, that Topic's Topic summaries, and the edges among them). Use this when the user asks "what does my Wiki look like overall?" or "are there conflicting claims?".
+- **Mode 1 · no \`center\`** = overview: node counts by kind, edge counts by type, the **top ten hubs** (nodes with the most edges), and the **list of conflict edges**. The full edge table is not returned. Add \`topic\` to limit the scope to one Topic (that Topic's Sources, the summary pages / excerpts attached to them, the Topic summaries / concepts / entities belonging to that Topic, and the edges among them). Use this when the user asks "what does my Wiki look like overall?" or "are there conflicting claims?".
 - **Mode 2 · pass \`center\`** = neighborhood subgraph: \`center\` is a page title, Source title, page path or Source short ID (\`b_xxxxxx\`, the one browse_topics gives), fuzzy-matched; candidates are returned when nothing matches; \`kind\` may limit the kind. \`hops\` defaults to 1, **at most 2** — one hop is directly related, two hops is related-to-related; further out it equals the whole library in a small one and floods the context in a large one; more than 2 is rejected. Returns the node list (with kind and short ID) and the edges grouped by type, each edge written as a plain sentence.
 
 When the user says "pull together everything related to X", that means \`center=X\` + \`hops=2\`; **once you have the subgraph, organize it into prose yourself — the tool does not summarize**.
