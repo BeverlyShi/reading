@@ -257,82 +257,83 @@ export const TOOLS: McpToolDef[] = [
   },
   {
     name: 'browse_topics',
-    summary: `逛用户的知识库：主题、主题里的资料与页面、关键词搜索、读正文。这是主题这一侧的**唯一读入口**，**\`action\` 必传，六选一**，不靠参数组合隐式判断。
+    summary: `看用户的知识库：主题、资料（原文）、页面。主题这一侧的**唯一读入口**。**\`action\` 必传，四选一**：列（\`list\`）、找（\`search\`）、读（\`read\`）、模块规范（\`module_guide\`）。
 
-**六个 action 怎么调**
+知识库里只有两种东西：**资料**（原文：网页 / EPUB / PDF / 视频等，一份只属于一个主题）和**页面**（主题 / 总结 / 概念 / 实体 / 摘录）。\`kind\` 的取值就是这六个：主题 / 原文 / 总结 / 概念 / 实体 / 摘录。
 
-- **\`overview\`**（\`status\` 可选）= 主题总览：主题按状态分组（研究中 / 待研究 / 阶段完成），每个主题带资料数、页面数、最近更新时间；另给未归类几份、全库资料总数。**只想看某个状态的主题传 \`status\`**（待研究 / 研究中 / 阶段完成），不传就按状态分组全给。
-- **\`topic\`** · 必传 \`topic\` = 主题详情，输出分**两层**：「以主题为中心」列这个主题下的主题总结（主题本身是个容器，**没有正文**）；「以原文为中心」逐份列资料，每份下面挂它的总结页 / 概念页 / 实体页 / 摘录，没有就写「尚无页面」。传 \`topic: "未归类"\` 列还没归类的资料。**原文和主题总结都只属于一个主题**；别的主题正文里引用到它不算归属，不会在那个主题下列出。
-- **\`search\`** · 必传 \`query\` = 关键词搜索，可加 \`topic\` 限主题、\`kind\` 限类型。每个命中给标题、所在位置、短 ID、命中次数和最多三段带上下文的片段；**原文的片段带字符偏移**，接着读正文时把它填进 \`offset\` 直接跳到那一段，不用从头读。
-- **\`read_book\`** · 必传 \`book\` = 读一份资料的正文（标题、所属主题、格式、总字数、正文片段；超长按 \`max_chars\` 截断，尾行给下一段 \`offset\`）。
-- **\`read_page\`** · 必传 \`page\` = 读一张页面（页头 + 正文原样）。正文里的自定义模块（交互组件，源码很长）读出来是一行占位 \`[reading-module m1: 标题 (react, code omitted)]\`，代码不给；搜索也不搜模块源码。再传 \`module: "m1"\` 读这个模块的标题、格式、排版、宽度、完整源码（超长同样按 \`offset\` 分页）、state 与 texts。
-- **\`module_guide\`**（不用传别的）= 读模块写作规范，写新模块或改模块前先读它。`,
-    rules: `主题名、页面标题、资料标题一律**模糊匹配**；不命中时返回里会列出最接近的候选，照着问用户，不要自己挑一个接着做。**重名怎么办**（与 get_relation_map、edit_page 同一套规则）：只命中一个就直接用；同名但类型不同时会报错列出「标题（类型）」，把 \`kind\` 传成括号里的类型再调一次；同名且同类型时会逐个列出所属与关联的页面（没有关联的列修改时间和正文第一句），每行末尾带一个路径（原文是短 ID）——让用户按所属和关联选，再把选中项的路径原样填回，**路径只用于回传，不必念给用户**。\`page\` 也直接认页面路径。某个 action 用不上的参数传了会被忽略，返回里会注明忽略了谁。
+**四个 action 怎么调**
 
-**\`search\` 的规矩**：字面子串匹配，中英文同一套，**不做语义检索**。空格分隔的多个词要**都**命中，引号括起来按整句匹配。想不到准确的词时换几个同义词多搜几次，比一次搜个大词管用。\`kind\` 可选 主题 / 原文 / 总结页 / 概念 / 实体 / 摘录 / 主题总结：\`主题\` 搜的是主题名与摘要（主题没有正文），回答「有没有讲投资的主题」这类问题；其余搜正文。不传 \`kind\` 就全搜，按类型分组返回。默认 20 个命中，超出时尾行会说怎么缩小范围；零命中时换个说法再搜一次，别直接回「没有」。\`query\` 少于 2 个字符会被拒绝。
+- **\`list\`** · \`kind\` 与 \`topic\` **至少传一个** = 按类型列清单。
+  - \`list(kind=主题)\`：有哪些主题，按状态分组（研究中 / 待研究 / 阶段完成），每个带状态、简介、资料数、页面数、最近更新；只看某个状态加 \`status\`。
+  - \`list(topic=X)\`：**X 主题里有什么**——开头是 X 自己的状态、简介、更新时间，下面按类型分组列出它的资料（每份带挂在它上面的摘录 / 概念 / 实体）和总结（每篇带引用了哪些原文）。\`topic="未归类"\` 列还没归类的资料。
+  - \`list(kind=原文)\`：全库资料各在哪个主题；加 \`topic\` 只看一个主题。\`kind=总结 / 概念 / 实体 / 摘录\` 同理。
+  - 每行都带 \`kind\`、标题、所在主题、更新时间；原文多带类型与短 ID。
+- **\`search\`** · 必传 \`query\` = 关键词找东西，可加 \`topic\` 限主题、\`kind\` 限类型。每个命中带 \`kind\`、标题、**所在主题**、短 ID 或路径、命中次数、最多三段带上下文的片段；原文的片段带字符偏移，接着读时填进 \`offset\` 直接跳到那一段。
+- **\`read\`** · 必传 \`title\` = 读一篇的内容，**原文和页面同一个入口**：先在 \`topic\` 范围内（不传就全库）按标题找，原文与各类页面一起找；只命中一个就直接读，返回里 \`kind\` 说明读到的是哪类。原文返回标题、所属主题、格式、总字数、正文片段（超长按 \`max_chars\` 截断，尾行给下一段 \`offset\`）；页面返回页头 + 正文原样，末尾附「谁引用了它」（数量与前几条）。正文里的自定义模块读出来是一行占位 \`[reading-module m1: 标题 (react, code omitted)]\`，再传 \`module: "m1"\` 读这个模块的完整源码与属性。
+- **\`module_guide\`**（不用传别的）= 读自定义模块的写作规范，写新模块或改模块前先读它。`,
+    rules: `**该用哪个 action**
 
-**该用哪个 action**
+- 用户点名了主题（「看看 X 主题」「X 是什么状态」）→ \`list(topic=X)\`，**不要 search**：search 不回答状态与归属。
+- 问「有哪些主题 / 资料 / 总结」→ \`list(kind=…)\`。
+- 知道名字或关键词、不知道它在哪（「这篇在什么主题里」「哪篇讲过 X」）→ \`search\`，命中行里就有所在主题，不用再进主题。
+- 要看内容（「那篇讲了什么」）→ \`read\`，知道主题就带上 \`topic\`，一次到位，不用先 list 拿 ID。用户说「原文」就传 \`kind=原文\`。
+- 引用关系、「围绕 X 梳理」、谁和谁相连 → \`get_relation_map\`；订阅里的更新 → \`check_feeds\`。
+- **改页面之前先 \`read\` 一遍**：\`edit_page\` 的精确替换要拿原文片段。\`format: "detailed"\` 会把每段行尾的块 id \`^xxxx\` 一并返回，写带出处角标的引用段落要用它。
+- 写概念页 / 实体页之前先 \`search\` + \`kind=概念\` / \`kind=实体\` 查一次重。
+- 主题没有正文：\`read\` 指到主题会被拒绝，改用 \`list(topic=X)\`。状态是「转写中」的资料读不到正文，如实告诉用户稍后再试，不要编内容。
 
-- 用户已经指定了主题 → \`action=topic\` 看详情，不要去搜。
-- 不知道东西在哪 → \`action=search\` 搜。
-- 订阅里的更新不在这里，去 \`check_feeds\`。
-- **改页面之前先用 \`read_page\` 读一遍**：\`edit_page\` 的精确替换要拿原文片段。\`format: "detailed"\` 会把每段行尾的块 id \`^xxxx\` 一并返回，写带出处角标的引用段落要用它。
-- 写概念页 / 实体页之前先用 \`search\` + \`kind=概念\` / \`kind=实体\` 查一次重。
-- \`page\` 指到主题文件会被拒绝：主题没有正文，改用 \`action=topic\` 看详情。
-- 状态是「转写中」的资料读不到正文，如实告诉用户稍后再试，不要编内容。`,
+**匹配与重名**（与 get_relation_map、edit_page 同一套规则）：主题名、标题一律模糊匹配；不命中时返回里列出最接近的候选，照着问用户，不要自己挑一个接着做。只命中一个就直接用；同名但类型不同时报错列出「标题（类型）」，把 \`kind\` 传成括号里的类型再调一次；同名且同类型时逐个列出所属与关联（没有关联的列修改时间和正文第一句），每行末尾带一个路径（原文是短 ID）——让用户选，再把路径原样填回 \`title\`，**路径只用于回传，不必念给用户**。某个 action 用不上的参数传了会被忽略，返回里注明忽略了谁。
+
+**\`search\` 的规矩**：字面子串匹配，中英文同一套，**不做语义检索**。空格分隔的多个词要**都**命中，引号括起来按整句匹配。想不到准确的词时换几个同义词多搜几次，比一次搜个大词管用。\`kind=主题\` 搜的是主题名与简介（主题没有正文）；其余搜正文。不传 \`kind\` 就全搜，按类型分组返回。默认 20 个命中，超出时尾行会说怎么缩小范围；零命中时换个说法再搜一次，别直接回「没有」。\`query\` 少于 2 个字符会被拒绝。`,
     inputSchema: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
-          enum: ['overview', 'topic', 'search', 'read_book', 'read_page', 'module_guide'],
-          description: '要做哪件事，必传：主题总览 / 主题详情 / 关键词搜索 / 读资料 / 读页面 / 读模块写作规范',
+          enum: ['list', 'search', 'read', 'module_guide'],
+          description: '要做哪件事，必传：list 按类型列清单 / search 关键词找 / read 读一篇 / module_guide 读模块写作规范',
+        },
+        kind: {
+          type: 'string',
+          enum: ['主题', '原文', '总结', '概念', '实体', '摘录'],
+          description:
+            'list：列哪一类（与 topic 至少传一个）；search：只在这一类里找，不传全搜；'
+            + 'read：同名时限定读哪一类（重名报错里括号中的类型原样填这里）',
         },
         topic: {
           type: 'string',
           description:
-            'topic / search：看这个主题的详情，按主题名模糊匹配，特殊值 "未归类" 列还没归类的资料；'
-            + 'search 时用来把搜索限定在这个主题里',
+            'list：看这个主题里有什么（按主题名模糊匹配，"未归类" = 还没归类的资料），或配合 kind 只列这个主题里的某一类；'
+            + 'search / read：把范围限定在这个主题里',
         },
         status: {
           type: 'string',
           enum: ['待研究', '研究中', '阶段完成'],
-          description: 'overview：只回这一组状态的主题，可选；不传按状态分组返回全部',
+          description: 'list(kind=主题)：只列这一组状态的主题，可选',
         },
         query: {
           type: 'string',
           description:
             'search 用，必传：关键词，字面子串匹配。空格分隔多词表示都要命中，引号括起按整句匹配；至少 2 个字符',
         },
-        kind: {
-          type: 'string',
-          enum: ['主题', '原文', '总结页', '概念', '实体', '摘录', '主题总结'],
-          description:
-            'search / read_page：类型限定，可选。search 时把搜索限定在这一类东西上，不传就全搜并按类型分组返回；'
-            + 'read_page 时：同名页面里只认这一类（重名报错里括号中的类型原样填这里）',
-        },
-        book: {
-          type: 'string',
-          description: 'read_book 用，必传：读这份资料的正文，按标题模糊匹配或传短 ID',
-        },
-        page: {
+        title: {
           type: 'string',
           description:
-            'read_page 用，必传：读这张页面的页头与正文，按标题模糊匹配，也认页面路径（重名候选行末给的那个，原样填回）；'
-            + '同名不同类型时配合 kind 限定。改页面前先用它读一遍。指到主题文件会被拒绝',
+            'read 用，必传：要读的那篇的标题（原文或页面，模糊匹配），也认原文短 ID 和页面路径（重名候选行末给的那个，原样填回）；'
+            + '同名不同类型时配合 kind',
         },
         module: {
           type: 'string',
           description:
-            'read_page：可选，填 "m1" 这类占位 id = 读这个模块的完整源码与属性（模块写作规范改用 action=module_guide）',
+            'read：可选，填 "m1" 这类占位 id = 读这个模块的完整源码与属性（模块写作规范用 action=module_guide）',
         },
         offset: {
           type: 'number',
-          description: 'read_book / read_page：字符偏移，可选，默认 0；接着读就填上一次返回的 next_offset',
+          description: 'read：字符偏移，可选，默认 0；接着读就填上一次返回的 next_offset',
         },
         max_chars: {
           type: 'number',
-          description: 'read_book / read_page：单次返回的正文字符数上限，可选',
+          description: 'read：单次返回的正文字符数上限，可选',
         },
         format: {
           type: 'string',
@@ -828,85 +829,84 @@ Parameters an action doesn't use are ignored, and the result notes which ones.`,
   },
   {
     name: 'browse_topics',
-    summary: `Browse the user's Wiki: Topics, the Sources and pages inside them, keyword search, and reading text. This is the **only read entry point** on the Topic side. **\`action\` is required — one of six**; nothing is inferred from combinations of parameters.
+    summary: `Browse the user's Wiki: Topics, Sources (original materials) and pages. The **only read entry point** on the Topic side. **\`action\` is required — one of four**: list (\`list\`), find (\`search\`), read (\`read\`), module guide (\`module_guide\`).
 
-**Topic statuses and kinds are fixed Chinese values**: when passing them as parameters, use the Chinese value exactly as written (results may show the English names; the English names are also accepted). Statuses: \`"待研究"\` (To research), \`"研究中"\` (In progress), \`"阶段完成"\` (Done for now). Kinds: \`"主题"\` (Topic), \`"原文"\` (Source), \`"总结页"\` (source summary page), \`"概念"\` (concept), \`"实体"\` (entity), \`"摘录"\` (excerpts), \`"主题总结"\` (Topic summary).
+The Wiki holds two kinds of things: **Sources** (originals: web pages / EPUB / PDF / video etc.; each belongs to exactly one Topic) and **pages** (Topic / summary / concept / entity / excerpts). \`kind\` takes exactly these six **fixed Chinese values**: \`"主题"\` (Topic) / \`"原文"\` (Source) / \`"总结"\` (summary) / \`"概念"\` (concept) / \`"实体"\` (entity) / \`"摘录"\` (excerpts). Statuses are also fixed Chinese values: \`"待研究"\` (To research) / \`"研究中"\` (In progress) / \`"阶段完成"\` (Done for now). Pass them exactly as written; results may show the English names, and the English names are also accepted.
 
-**The six actions**
+**The four actions**
 
-- **\`overview\`** (\`status\` optional) = Topic overview: Topics grouped by status (results show the English names In progress / To research / Done for now), each with its number of Sources and pages and last update time; plus how many items are unsorted and the total number of Sources in the library. **To see only Topics in one status, pass \`status\`** ("待研究" / "研究中" / "阶段完成"); omit it to get all, grouped by status.
-- **\`topic\`** · \`topic\` required = Topic details, in **two layers**: the "Topic-centered" layer lists the Topic summaries under this Topic (a Topic itself is a container and **has no body**); the "Source-centered" layer lists each Source with its summary page / concept pages / entity pages / excerpts hanging under it, or "no pages yet". Pass \`topic: "未归类"\` (Unsorted — a literal value) to list Sources not yet in any Topic. **A Source and a Topic summary each belong to exactly one Topic**; being cited in another Topic's body does not count as belonging and won't be listed under that Topic.
-- **\`search\`** · \`query\` required = keyword search, optionally with \`topic\` to limit to a Topic and \`kind\` to limit by kind. Each hit has its title, location, short ID, number of matches and up to three snippets with context; **snippets from Sources carry a character offset** — when reading on, put it into \`offset\` to jump straight to that passage instead of reading from the start.
-- **\`read_book\`** · \`book\` required = read a Source's text (title, Topic, format, total characters, a text segment; long text is cut at \`max_chars\` and the last line gives the next \`offset\`).
-- **\`read_page\`** · \`page\` required = read a page (frontmatter + body as-is). Custom modules in the body (interactive components with long source code) come back as a one-line placeholder \`[reading-module m1: title (react, code omitted)]\` without their code; search does not look inside module code either. Also pass \`module: "m1"\` to get that module's title, format, layout, width, full source (paged by \`offset\` when long), state and texts.
-- **\`module_guide\`** (nothing else needed) = the module writing guide — read it before writing or changing a module.`,
-    rules: `Topic names, page titles and Source titles are all **fuzzy-matched**; when nothing matches the result lists the closest candidates — ask the user; don't pick one yourself and carry on. **Duplicate names** (same rules as get_relation_map and edit_page): if only one thing matches, use it; if the same name exists with different kinds, the error lists "title (kind)" — call again with \`kind\` set to the kind in parentheses; if the same name exists with the same kind, each one is listed with the pages it belongs to and is related to (unrelated ones show their modified time and first sentence), and each line ends with a path (a short ID for Sources) — let the user choose by what it belongs to and is related to, then pass the chosen path back unchanged; **the path is only for passing back, no need to read it out to the user**. \`page\` also accepts a page path directly. Parameters an action doesn't use are ignored, and the result notes which ones.
+- **\`list\`** · **at least one of \`kind\` / \`topic\`** = list things by kind.
+  - \`list(kind="主题")\`: which Topics exist, grouped by status (In progress / To research / Done for now), each with status, intro, number of Sources and pages, last update; add \`status\` to see one status only.
+  - \`list(topic=X)\`: **what is inside Topic X** — it starts with X's own status, intro and last update, then lists its contents grouped by kind: Sources (each with the excerpts / concepts / entities attached to it) and summaries (each with the Sources it cites). \`topic: "未归类"\` (Unsorted — a literal value) lists Sources not yet in any Topic.
+  - \`list(kind="原文")\`: every Source in the library and which Topic it is in; add \`topic\` for one Topic only. \`kind="总结" / "概念" / "实体" / "摘录"\` work the same way.
+  - Every row has \`kind\`, title, Topic, last update; Sources also show their type and short ID.
+- **\`search\`** · \`query\` required = find things by keyword, optionally with \`topic\` to limit to a Topic and \`kind\` to limit by kind. Each hit has \`kind\`, title, **its Topic**, short ID or path, number of matches and up to three snippets with context; snippets from Sources carry a character offset — when reading on, put it into \`offset\` to jump straight to that passage.
+- **\`read\`** · \`title\` required = read one thing, **Sources and pages through the same entry**: it looks up the title within \`topic\` (the whole library when omitted), Sources and all page kinds together; a single match is read directly, and \`kind\` in the result says what it was. A Source returns title, Topic, format, total characters and a text segment (long text is cut at \`max_chars\`; the last line gives the next \`offset\`). A page returns frontmatter + body as-is, followed by "who references it" (count and the first few). Custom modules in the body come back as a one-line placeholder \`[reading-module m1: title (react, code omitted)]\`; pass \`module: "m1"\` to get that module's full source and attributes.
+- **\`module_guide\`** (nothing else needed) = the custom-module writing guide — read it before writing or changing a module.`,
+    rules: `**Which action to use**
 
-**\`search\` rules**: literal substring matching, the same for Chinese and English, **no semantic search**. Several space-separated words must **all** match; wrap a phrase in quotes to match it as a whole. If you can't think of the exact word, try a few synonyms in separate searches — that works better than one broad word. \`kind\` may be "主题" / "原文" / "总结页" / "概念" / "实体" / "摘录" / "主题总结": \`"主题"\` searches Topic names and summaries (Topics have no body), for questions like "is there a Topic about investing?"; the others search body text. Omit \`kind\` to search everything, grouped by kind. 20 hits by default; when there are more, the last line says how to narrow down. On zero hits, rephrase and search again before answering "nothing". A \`query\` shorter than 2 characters is rejected.
-
-**Which action to use**
-
-- The user already named a Topic → \`action=topic\` for details; don't search.
-- You don't know where something is → \`action=search\`.
-- Subscription updates are not here — use \`check_feeds\`.
-- **Read a page with \`read_page\` before changing it**: exact replacement in \`edit_page\` needs a snippet of the original text. \`format: "detailed"\` also returns the block id \`^xxxx\` at the end of each paragraph, needed for quote paragraphs with source citations.
+- The user named a Topic ("show me Topic X", "what status is X") → \`list(topic=X)\`, **not search**: search does not answer status or membership.
+- "Which Topics / Sources / summaries are there" → \`list(kind=…)\`.
+- You know a name or keyword but not where it is ("which Topic is this article in", "which page mentions X") → \`search\`; the hit already shows its Topic, no need to open the Topic afterwards.
+- You want the content ("what does that one say") → \`read\`, with \`topic\` when you know it — one call, no need to list first to get an ID. If the user says "the original", pass \`kind="原文"\`.
+- References, "map out everything around X", what connects to what → \`get_relation_map\`; subscription updates → \`check_feeds\`.
+- **\`read\` a page before changing it**: exact replacement in \`edit_page\` needs a snippet of the original text. \`format: "detailed"\` also returns the block id \`^xxxx\` at the end of each paragraph, needed for quote paragraphs with source citations.
 - Before writing a concept / entity page, check for duplicates with \`search\` + \`kind="概念"\` / \`kind="实体"\`.
-- \`page\` pointing at a Topic file is rejected: Topics have no body — use \`action=topic\` for details instead.
-- A Source that is still being transcribed has no readable text yet; tell the user plainly to try again later — don't make up content.`,
+- Topics have no body: \`read\` pointing at a Topic is rejected — use \`list(topic=X)\`. A Source that is still being transcribed has no readable text yet; tell the user plainly to try again later — don't make up content.
+
+**Matching and duplicate names** (same rules as get_relation_map and edit_page): Topic names and titles are fuzzy-matched; when nothing matches the result lists the closest candidates — ask the user, don't pick one yourself and carry on. If only one thing matches, use it; if the same name exists with different kinds, the error lists "title (kind)" — call again with \`kind\` set to the kind in parentheses; if the same name exists with the same kind, each one is listed with what it belongs to and is related to (unrelated ones show their modified time and first sentence), and each line ends with a path (a short ID for Sources) — let the user choose, then pass the path back unchanged in \`title\`; **the path is only for passing back, no need to read it out to the user**. Parameters an action doesn't use are ignored, and the result notes which ones.
+
+**\`search\` rules**: literal substring matching, the same for Chinese and English, **no semantic search**. Several space-separated words must **all** match; wrap a phrase in quotes to match it as a whole. If you can't think of the exact word, try a few synonyms in separate searches — that works better than one broad word. \`kind="主题"\` searches Topic names and intros (Topics have no body); the others search body text. Omit \`kind\` to search everything, grouped by kind. 20 hits by default; when there are more, the last line says how to narrow down. On zero hits, rephrase and search again before answering "nothing". A \`query\` shorter than 2 characters is rejected.`,
     inputSchema: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
-          enum: ['overview', 'topic', 'search', 'read_book', 'read_page', 'module_guide'],
-          description: 'What to do, required: Topic overview / Topic details / keyword search / read a Source / read a page / read the module writing guide',
+          enum: ['list', 'search', 'read', 'module_guide'],
+          description: 'What to do, required: list = list by kind / search = find by keyword / read = read one thing / module_guide = read the module writing guide',
+        },
+        kind: {
+          type: 'string',
+          enum: ['主题', '原文', '总结', '概念', '实体', '摘录'],
+          description:
+            'Pass the Chinese value exactly: "主题" (Topic) / "原文" (Source) / "总结" (summary) / "概念" (concept) / "实体" (entity) / "摘录" (excerpts). '
+            + 'list: which kind to list (at least one of kind / topic); search: limit to this kind, omit to search everything; '
+            + 'read: among things with the same name, only this kind (copy the kind in parentheses from the duplicate-name error)',
         },
         topic: {
           type: 'string',
           description:
-            'topic / search: details of this Topic, fuzzy-matched by Topic name; the special literal value "未归类" (Unsorted) lists Sources not yet in any Topic; '
-            + 'in search, it limits the search to this Topic',
+            'list: what is inside this Topic (fuzzy-matched by Topic name; the literal value "未归类" = Sources not yet in any Topic), or with kind, only that kind inside this Topic; '
+            + 'search / read: limit the scope to this Topic',
         },
         status: {
           type: 'string',
           enum: ['待研究', '研究中', '阶段完成'],
-          description: 'overview: only Topics in this status, optional; omit to get all grouped by status. Pass the Chinese value exactly: "待研究" (To research) / "研究中" (In progress) / "阶段完成" (Done for now)',
+          description: 'list(kind="主题"): only Topics in this status, optional. Pass the Chinese value exactly: "待研究" (To research) / "研究中" (In progress) / "阶段完成" (Done for now)',
         },
         query: {
           type: 'string',
           description:
             'For search, required: keywords, literal substring match. Space-separated words must all match; wrap in quotes to match a whole phrase; at least 2 characters',
         },
-        kind: {
-          type: 'string',
-          enum: ['主题', '原文', '总结页', '概念', '实体', '摘录', '主题总结'],
-          description:
-            'search / read_page: kind filter, optional; pass the Chinese value exactly: "主题" (Topic) / "原文" (Source) / "总结页" (source summary page) / "概念" (concept) / "实体" (entity) / "摘录" (excerpts) / "主题总结" (Topic summary). '
-            + 'In search: limit the search to this kind; omit to search everything, grouped by kind. '
-            + 'In read_page: among pages with the same name, only this kind (copy the kind in parentheses from the duplicate-name error)',
-        },
-        book: {
-          type: 'string',
-          description: 'For read_book, required: read the text of this Source, fuzzy-matched by title or by short ID',
-        },
-        page: {
+        title: {
           type: 'string',
           description:
-            'For read_page, required: read this page\'s frontmatter and body, fuzzy-matched by title; also accepts a page path (the one at the end of a duplicate-name candidate line, passed back unchanged); '
-            + 'combine with kind when the same name exists with different kinds. Read a page with this before changing it. Pointing at a Topic file is rejected',
+            'For read, required: the title of the thing to read (a Source or a page, fuzzy-matched); also accepts a Source short ID or a page path (the one at the end of a duplicate-name candidate line, passed back unchanged); '
+            + 'combine with kind when the same name exists with different kinds',
         },
         module: {
           type: 'string',
           description:
-            'read_page, optional: a placeholder id like "m1" = read that module\'s full source and attributes (for the module writing guide use action=module_guide)',
+            'read, optional: a placeholder id like "m1" = read that module\'s full source and attributes (for the module writing guide use action=module_guide)',
         },
         offset: {
           type: 'number',
-          description: 'read_book / read_page: character offset, optional, default 0; to keep reading pass the next_offset from the previous result',
+          description: 'read: character offset, optional, default 0; to keep reading pass the next_offset from the previous result',
         },
         max_chars: {
           type: 'number',
-          description: 'read_book / read_page: maximum number of text characters returned per call, optional',
+          description: 'read: maximum number of text characters returned per call, optional',
         },
         format: {
           type: 'string',

@@ -96,16 +96,16 @@ describe('MCP 工具定义', () => {
     }
   });
 
-  it('browse_topics 的 status 只筛 overview 的三种状态，description 里也写明了', () => {
+  it('browse_topics 的 status 只筛 list(kind=主题) 的三种状态，description 里也写明了', () => {
     expect(tool('browse_topics').inputSchema.properties.status.enum)
       .toEqual(['待研究', '研究中', '阶段完成']);
-    expect(tool('browse_topics').description).toMatch(/只想看某个状态的主题/);
+    expect(tool('browse_topics').description).toMatch(/只看某个状态加/);
   });
 
   it('六件都把 action 做成必填枚举，不靠参数组合隐式判断', () => {
     for (const [name, actions] of [
       ['check_feeds', ['overview', 'list', 'read', 'digest_material']],
-      ['browse_topics', ['overview', 'topic', 'search', 'read_book', 'read_page', 'module_guide']],
+      ['browse_topics', ['list', 'search', 'read', 'module_guide']],
       ['get_relation_map', ['overview', 'neighborhood']],
       ['manage_feeds', ['directory', 'list', 'follow', 'unfollow']],
       ['manage_topics', ['create', 'rename', 'set_status', 'delete', 'move']],
@@ -212,7 +212,7 @@ function allDescriptions(def: McpToolDefOut): string[] {
  */
 const KEPT_CJK_VALUES = [
   '主题介绍', '主题总结', '阶段完成', '待研究', '研究中', '未归类', '未分类',
-  '总结页', '概念页', '实体页', '主题', '原文', '概念', '实体', '摘录', '速递',
+  '总结页', '概念页', '实体页', '主题', '原文', '总结', '概念', '实体', '摘录', '速递',
 ];
 const CJK = /[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/;
 
@@ -358,12 +358,15 @@ describe('MCP 工具定义 · 说明两层（summary / rules）', () => {
     }
   });
 
-  it('回归：拆两层只切分、不改一个字——快照里有的六件，mcp 拼法与批 2a 的 description 逐字相同', () => {
+  // 批 3 起按评测结果重写措辞的工具不再比快照（browse_topics 2026-10-16 重设计为 list / search / read / module_guide）
+  const REWRITTEN_SINCE_2A = new Set(['browse_topics']);
+
+  it('回归：拆两层只切分、不改一个字——快照里有的六件，mcp 拼法与批 2a 的 description 逐字相同（批 3 重写过的除外）', () => {
     for (const lang of LANGS) {
       const snapshot = descriptions2a[lang] as Record<string, string>;
       const names = toolDefs(lang).map(def => def.name);
       expect(names.filter(name => name in snapshot)).toEqual(Object.keys(snapshot));
-      for (const def of toolDefs(lang).filter(item => item.name in snapshot)) {
+      for (const def of toolDefs(lang).filter(item => item.name in snapshot && !REWRITTEN_SINCE_2A.has(item.name))) {
         expect(def.description, `${lang} ${def.name}`).toBe(snapshot[def.name]);
       }
     }
