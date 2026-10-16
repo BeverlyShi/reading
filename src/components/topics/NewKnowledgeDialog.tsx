@@ -30,7 +30,7 @@ export interface NewKnowledgeTarget {
 const KIND_ICON = { concept: Lightbulb, entity: User } as const;
 const EXAMPLE_KEY = { concept: 'newKnowledge.exampleConcept', entity: 'newKnowledge.exampleEntity' } as const;
 
-export function NewKnowledgeDialog({ target, index, extraTitles, busy = false, onCancel, onCreate, onAttach, onOpen }: {
+export function NewKnowledgeDialog({ target, index, extraTitles, busy = false, onCancel, onCreate, onAttach }: {
   /** 在哪份资料下建哪一类；null = 不开 */
   target: NewKnowledgeTarget | null;
   index: WikiIndex;
@@ -41,10 +41,10 @@ export function NewKnowledgeDialog({ target, index, extraTitles, busy = false, o
   onCancel: () => void;
   /** 可新建：名字已 trim */
   onCreate: (name: string) => void;
-  /** 库里已有、还没挂在这份资料下：主按钮或相近列表的「挂过来」 */
+  /** 库里已有：主按钮或相近列表的「挂过来」 */
   onAttach: (rel: string) => void;
-  /** 已经挂在这份资料下：主按钮「打开」 */
-  onOpen: (rel: string) => void;
+  /** 「已挂在这份资料下」退役后不再触发，保留给调用方过渡 */
+  onOpen?: (rel: string) => void;
 }) {
   return (
     <Dialog open={target !== null} onOpenChange={open => { if (!open) onCancel(); }}>
@@ -58,14 +58,13 @@ export function NewKnowledgeDialog({ target, index, extraTitles, busy = false, o
           onCancel={onCancel}
           onCreate={onCreate}
           onAttach={onAttach}
-          onOpen={onOpen}
         />
       )}
     </Dialog>
   );
 }
 
-function NewKnowledgeBody({ target, index, extraTitles, busy, onCancel, onCreate, onAttach, onOpen }: {
+function NewKnowledgeBody({ target, index, extraTitles, busy, onCancel, onCreate, onAttach }: {
   target: NewKnowledgeTarget;
   index: WikiIndex;
   extraTitles?: Iterable<string>;
@@ -73,7 +72,6 @@ function NewKnowledgeBody({ target, index, extraTitles, busy, onCancel, onCreate
   onCancel: () => void;
   onCreate: (name: string) => void;
   onAttach: (rel: string) => void;
-  onOpen: (rel: string) => void;
 }) {
   const { t } = useTranslation('topics');
   const { kind, bookId, bookTitle } = target;
@@ -89,16 +87,15 @@ function NewKnowledgeBody({ target, index, extraTitles, busy, onCancel, onCreate
   const usage = useMemo(() => buildKnowledgeUsage(index), [index]);
   const topicCount = useMemo(() => buildBookTopicIndex(index).get(bookId)?.length ?? 0, [index, bookId]);
   const check = useMemo(
-    () => checkKnowledgeName({ index, kind, name, bookId, extraTitles }),
-    [index, kind, name, bookId, extraTitles],
+    () => checkKnowledgeName({ index, kind, name, extraTitles }),
+    [index, kind, name, extraTitles],
   );
-  const similar = useMemo(() => similarKnowledge({ index, kind, name, bookId }), [index, kind, name, bookId]);
+  const similar = useMemo(() => similarKnowledge({ index, kind, name }), [index, kind, name]);
 
   const primary = (() => {
     const { state, hit } = check;
     if (state === 'new') return { label: t('newKnowledge.create'), run: () => onCreate(check.name) };
     if (state === 'exists' && hit) return { label: t('newKnowledge.attachHere'), run: () => onAttach(hit.rel) };
-    if (state === 'attached' && hit) return { label: t('open'), run: () => onOpen(hit.rel) };
     return null;
   })();
   const submit = () => { if (primary && !busy) primary.run(); };
@@ -156,9 +153,7 @@ function NewKnowledgeBody({ target, index, extraTitles, busy, onCancel, onCreate
           {similar.length > 0 && (
             <>
               {caption(t('newKnowledge.similar', { label }))}
-              {similar.map(({ page, attached }) => row(page, attached ? (
-                <span className="shrink-0 text-[11px] text-muted-foreground">{t('newKnowledge.attachedHere')}</span>
-              ) : (
+              {similar.map(page => row(page, (
                 <Button variant="ghost" className={BTN_SM_QUIET} disabled={busy} onClick={() => onAttach(page.rel)}>{t('newKnowledge.attach')}</Button>
               )))}
             </>

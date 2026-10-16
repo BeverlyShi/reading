@@ -1,6 +1,6 @@
 # 数据库结构与 Rust 命令
 
-> 最后核实：2026-10-15（审查规则重定：只审用户写过的页被外部改了正文、待审查不锁页，`moveRelState` 快照随迁移推进，见「按 rel 存的状态改键」下「审查规则」）· 更早核实 2026-09-13（主题书架合并：主题与资料多对多与未归类口径、文档归属、固定主题与旧分组标记的 localStorage 结构、主题资料文件夹界面限两层；SQLite 迁移未变）· 更早核实 2026-09-08（wikiLink 原书 target 与书籍引用上下文；主题多层资料文件夹与子树移动；主题自定义模块支持 React/HTML 与文字编辑；学习主题 TipTap 原生文件与 book_ids 契约；SQLite 迁移未变）· 画布老表
+> 最后核实：2026-10-16（概念 / 实体改成属于主题、页头 `book_ids` 退役与运行时迁移，见「单一归属」与「概念 / 实体归到主题下」；SQLite 迁移未变，下一个仍是 v108）· 更早核实 2026-10-15（审查规则重定：只审用户写过的页被外部改了正文、待审查不锁页，`moveRelState` 快照随迁移推进，见「按 rel 存的状态改键」下「审查规则」）· 更早核实 2026-09-13（主题书架合并：主题与资料多对多与未归类口径、文档归属、固定主题与旧分组标记的 localStorage 结构、主题资料文件夹界面限两层；SQLite 迁移未变）· 更早核实 2026-09-08（wikiLink 原书 target 与书籍引用上下文；主题多层资料文件夹与子树移动；主题自定义模块支持 React/HTML 与文字编辑；学习主题 TipTap 原生文件与 book_ids 契约；SQLite 迁移未变）· 画布老表
 > （岛/簇/节点/边/大纲/产出物那一族）前端代码已一行不读不写，表与迁移历史原样保留、只剩 Rust 级联
 > 清理会顺手清行；**写作卡片画布（`canvas_cards` v83 / `canvas_components` v84 / `canvas_templates`
 > v85 / `canvas_regions` v86 / `canvas_card_media` v88）也已于 2026-08-30 随产品转向退役**，其中只有
@@ -30,18 +30,29 @@
 
 `nativeTopic.ts` 定义原生 envelope，`topicDocument.ts` 提供旧内容迁移与 schema 校验，`frontmatter.ts` 生成只读 Markdown 投影。索引摘要和链接使用投影，编辑保存和逐段审阅直接操作 JSON；磁盘读取、编辑归属和审阅快照均使用原始文件字符串。`frontmatter.ts` 解析为 `WikiMeta.bookIds`，`wikiIndex.ts` 传播为 `WikiPage.bookIds`；反向写页头只有一个出口 `serializeWikiMeta`（与 `toWikiMeta` 互为往返，serialize 出来的文本解析回去逐字段相等；`metaFields` 给出这份页头本来有哪些字段，定点改写按原样写回，不凭空补字段），MCP 写页头也走它，不让模型手写 YAML。摘录页的单值 `book_id` 及旧主题正文链接继续生效。关系图由主题的 `bookIds` 增加到原书的关联边。
 
-### 单一归属（2026-10-10）
+### 单一归属（2026-10-10；2026-10-16 概念 / 实体并入）
 
-**原文（书 / 资料）和总结（`输出/` 下 `type=output` 的文档）都只属于一个主题。** 别的主题想用它，只能在正文里引用
-（`[[…]]` / `[[book:…]]`），**引用不算归属**——引用关系只用于地图连线、反链、`[[` 菜单的「本篇引用」。
+**原文（书 / 资料）与摘录是导入的材料；总结（`输出/` 下 `type=output` 的文档）、概念、实体是用户写的东西。
+原文、总结、概念、实体都只属于一个主题。** 别的主题想用它，只能在正文里引用
+（`[[…]]` / `[[book:…]]` / 引用块），**引用不算归属**——引用关系只用于地图连线、反链、`[[` 菜单的「本篇引用」、共享横幅。
 
-- **唯一真源**：原文 = 主题页头 `book_ids`；总结 = 文档页头 `relations.parent`（数组字段保留，但只允许 0 或 1 个值，
-  App 写入一律经 `frontmatter.setOutputTopic` 写成单元素数组）。
+- **唯一真源**：原文 = 主题页头 `book_ids`；总结 / 概念 / 实体 = 页头 `relations.parent`（数组字段保留，但只允许 0 或 1 个主题，
+  App 写入一律经 `frontmatter.setOutputTopic` / `setOutputParent` 写成单元素数组；parent 里指向非主题页的值另算，不是归属）。
 - **总结一定有主题**：不允许「移出到无处」，只能换主题或删除。**原文可以不属于任何主题** = 「未归类」。
-- **概念 / 实体不参与**：它们的归属 / 用量口径（`collectBookKnowledge`、`buildKnowledgeUsage`、地图上「只被一个主题用才进该区域」）不变。
-- **读侧**：`buildBookTopicIndex`、`topicMaterialBookIds`、`outputTopicRels` / `topicOutputs` 都只看页头；
-  `exclusiveTopicOutputs` / `exclusiveTopicBookIds` / `exclusiveBookIdsForTopics` 在单一归属下即「这个主题的全部」，函数名保留。
-  地图区域（`topicRegions.nodeTopics`）同口径：被别的主题引用的原文 / 总结落在它自己所属主题的区域，未归类原文不进任何区域。
+  App 里新建的概念 / 实体一定写一个主题；只有迁移推不出主题的老页是 `parent: []`，地图上落进已有的「未归类」区。
+- **概念 / 实体与原文之间只有引用**：正文里的 `[[book:<id>]]` 或引用块 `:::excerpt{src=book:<id> …}`。概念 / 实体页头的
+  `book_ids` **退役**（读侧一律不认，残留的由下面的迁移改成正文书引用行）；摘录页的单值 `book_id`、主题页的 `book_ids` 不变。
+  **书引用行**：新建（`createKnowledgePage({ bookIds })`）与迁移写在正文开头的一行，每本书一个 `[[book:<id>]]`、同一行空格隔开
+  （`createKnowledge.bookReferencesLine`，如 `[[book:A]] [[book:B]]`），与总结开头那行 `[[book:B]]` 同一副写法，地图上是 link 边。
+- 名字仍然全库唯一（trim 后不分大小写），规则不变。
+- **读侧**：`buildBookTopicIndex`、`topicMaterialBookIds`、`pageTopicRels`（旧名 `outputTopicRels` 保留为别名）/ `topicOutputs` /
+  `topicKnowledge`（本主题的概念 + 实体，最近编辑在前）都只看页头；`exclusiveTopicOutputs` = 这个主题的全部总结 + 概念 + 实体
+  （删除主题连带删除、确认框计数），`exclusiveTopicBookIds` / `exclusiveBookIdsForTopics` 在单一归属下即「这个主题的全部」，函数名保留。
+  地图区域（`topicRegions.nodeTopics`）同口径：总结 / 概念 / 实体只按「主题 → 它」的 parent 边归属，被别的主题引用的落在它自己所属主题的区域，
+  未归类原文与没主题的概念 / 实体不进任何区域（`mapPlacement` 按引用贴近或进「未归类」）。
+  `collectBookKnowledge` 的概念 / 实体组 = 自己正文引用了这本书 ∪ 与引到这本书的总结直接相连；`buildKnowledgeUsage`（共享横幅）=
+  所属主题 ∪ 正文链到它的主题页 ∪ 正文链到它的、有主题的总结 / 概念 / 实体所在的主题，不再经书推算；`booksUsingKnowledge` 遍历总结引到的书
+  并上这一页自己正文引用的书。
 - **写入口都已收口**：
   - 原文：`services/topics/setBooksTopics.ts` 的 `moveBooksToTopic(root, bookIds, targetRel | null)` 是「放进主题」的唯一写法
     （从所有含这些书的主题摘掉再放进目标，`null` = 移回未归类，可由 `revertBooksTopics` 撤销）；放进主题弹窗（单选）、
@@ -50,7 +61,22 @@
   - 总结：MCP `edit_page set_meta` 的 `relations.parent` 只收一个（多个 / 空数组都报错），`manage_topics move` 只认一个目标主题、
     总结不能挪到「未归类」；App 内新建文档只写一个主题。
 - 2026-10-10 核查过真实数据：没有 parent ≥2 的页面、没有同时在多个主题 `book_ids` 里的书、也没有只靠正文链接挂在主题下的文档，
-  所以没做数据迁移。
+  所以总结与原文没做数据迁移；概念 / 实体 2026-10-16 并入时有存量，迁移见下节。
+
+### 概念 / 实体归到主题下（2026-10-16，运行时迁移）
+
+App 级 `hooks/useKnowledgeTopicMigration.ts`（挂法同 `useSourcePageMigration`）在 wiki 根与索引就绪、且没有待迁的内容总结时，
+对 `services/topics/migrateKnowledgeTopics.ts` 认出的待迁页逐页读盘改写（**无 schema 迁移，下一个 DB 迁移仍是 v108**）：
+
+- **a. `book_ids` → 书引用行**：页头 `book_ids` 里正文（含引用块）还没引到的书写成正文开头的书引用行，删掉 `book_ids` 行。
+  不受下面的标记限制，每次开 app / 文件树刷新都扫，兜底 MCP 还按旧口径写 `book_ids` 的页。
+- **b. 已有主题**：parent 里只留第一个主题、排最前，指向非主题的值保留在后。
+- **c. 推主题**（每个 wiki 根只做一次，记在 localStorage `wenji.knowledgeTopicMigrated:<root>`，读写包 try/catch）：没有主题的页按旧口径
+  给每个主题打分——主题页正文链接它 +1、属于该主题的每篇总结正文链接它 +1、它（改写前）`book_ids` 里属于该主题的书（`buildBookTopicIndex`）各 +1；
+  取最高分，平分按主题标题 zh 排序取第一；都是 0 就留 `parent: []`。这一轮有页失败（或被跳过）就先不记标记，下次再推。
+- 改写不算用户编辑：`noteAppRewrite` 把指纹推到改写后（指纹仍是改写前那版时），审查快照用同一组参数改写一遍，加的书引用行不成待审查。
+  幂等（改完再跑什么都不变）；单页失败 toast.error、本次会话不再重试；主题归属变了（b / c）toast「已把概念和实体归到主题下」，
+  只做了 a 的不提示（MCP 写页时的后台整理）。
 
 ### 主题书架合并后的口径（2026-09-13）
 
@@ -61,7 +87,7 @@
 - **文档归属**（用户可见文案 2026-09-15 起叫「文档」，目录名 `输出/` 与类型 id `output` 不变）：文档是 `输出/` 下的 Markdown，属于哪个主题只看它的**页头 `relations.parent`**
   （`topicStats.ts` 的 `outputTopicRels`；`topicOutputs` = 页头归属到该主题的 output 页），正文里链到主题页的 `[[…]]` 只是引用。
   不另存别的归属字段。新建文档只写页头 `relations.parent: - 主题标题`，正文留空。
-  删除主题时一并删除它的文档（`exclusiveTopicOutputs`）。
+  删除主题时一并删除它的文档以及属于它的概念 / 实体（`exclusiveTopicOutputs`，2026-10-16 起含概念 / 实体）。
   在工作台删除单篇文档 = 删掉这个文件（`wiki_delete_file`，自带一次 git 提交），**不级联**：链到它的页面原样留着，链接变悬空。
   文档的标题就是文件名，改名（`renameOutput`）= 以同内容建 `输出/{新名}.md` → 按 `backlinks` 逐页改写指向旧文档的链接
   （口径同主题改名，某页失败跳过不回滚）→ 删旧文件；每步照 Rust 命令各自提交 git。只差大小写的改名不支持：`wiki_create_file`
@@ -71,18 +97,20 @@
   （markdown 围栏行与原生 excerpt 容器节点）也在里面一并换成新 rel，引原书的 `src=book:…` 不动（2026-10-10 批 ②B 修：此前改名后引用块会断）。
 - **知识页归属（批 7，批 ②B 改口径）**：`services/wiki/bookKnowledge.ts` 的 `collectBookKnowledge` 出四组——
   总结 = 正文里引到这本书的总结（`输出/`，书链接 `[[book:<id>…]]` 或原文引用块 `:::excerpt{src=book:<id> …}`，都在索引 `linkNames` 里）；
-  摘录 = 页头 `book_id` 是这本书的摘录页；概念 / 实体 = 与上面那些总结直接相连（正文链接、relations、反链）∪ 页头 `book_ids` 写了这本书
-  （书没有总结引它时后者照样成立）。界面不直接列这四组，用在「已挂在这份资料下」判断、共享人数、主题用量（`buildKnowledgeUsage`）
-  与页尾「出现在这些资料里」（`booksUsingKnowledge`，遍历总结引到的书并上页面自己的 `bookIds`）。
-  `buildBookTopicIndex` 只看主题页、**不受影响**：概念页写了 `book_ids` 不会让资料离开「未归类」。
-  关系图：概念 / 实体页的 `bookIds` 与主题一样生成到原书的 `book` 边（`relationMap.ts`）。
+  摘录 = 页头 `book_id` 是这本书的摘录页；概念 / 实体 = 与上面那些总结直接相连（正文链接、relations、反链）∪ 自己正文引用了这本书
+  （书没有总结引它时后者照样成立；2026-10-16 起页头 `book_ids` 不再算）。界面不直接列这四组，用在页尾「出现在这些资料里」
+  （`booksUsingKnowledge`，遍历总结引到的书并上这一页自己正文引用的书）；「已挂在这份资料下」判断与挂上 / 摘下已退役。
+  `buildBookTopicIndex` 只看主题页、**不受影响**：概念页残留的 `book_ids` 不会让资料离开「未归类」。
+  关系图：概念 / 实体与书只有正文引用生成的 `link` 边，`book` 边只来自主题 `book_ids` 与摘录 `book_id`（`relationMap.ownedBookIds`）。
   用户自建页面走 `services/topics/createKnowledge.ts`：摘录页 `excerpts/<资料标题清洗>.md`（页头 `book_id`），
-  概念 / 实体 `concepts/`、`entities/` 下 `<名字>.md`（页头 `book_ids` 块列表）；名字 trim 后不分大小写全库唯一；挂上 / 摘下只定点改写 `book_ids`。
+  概念 / 实体 `concepts/`、`entities/` 下 `<名字>.md`（页头 `relations.parent` 写所属主题，要连的书写成正文开头的书引用行，见「单一归属」）；
+  名字 trim 后不分大小写全库唯一。
 - **localStorage（单机偏好，丢了只回到默认）**：
   - `wenji.topicPins` = `{ [wikiRoot]: rel[] }`：侧栏固定主题，数组顺序即显示顺序；某根没有 key 时才做一次种子（最近编辑的研究中主题最多 3 个），
     用户全部取消后是空数组、不再种；`wenji.sidebar.topicsOpen` 记子列表开合；
   - `wenji.legacyGroups` = `{ [wikiRoot]: 'migrated' | 'dismissed' }`：旧分组横幅的「已迁移 / 以后再说」，撤销迁移时删掉该根的标记；
-  - `pageTabs:<主题rel>`：主题工作区标签布局（改名时搬到新 rel 下）。
+  - `pageTabs:<主题rel>`：主题工作区标签布局（改名时搬到新 rel 下）；
+  - `wenji.knowledgeTopicMigrated:<wikiRoot>`：这个根已经给老概念 / 实体推过主题（见「概念 / 实体归到主题下」），值是记下时的时间戳。
 - **旧 SQLite `topics` 表保留**：`topics` 表与 `books.topic_id` 不删不改、不写新数据。应用内只在旧分组迁移时只读一次；
   **MCP 仍在使用**这套旧分组（`browse_library` 等读路径），口径统一留到 MCP-first 阶段。Rust `move_book_to_topic` /
   `delete_topic_with_degrade` 命令原样保留。

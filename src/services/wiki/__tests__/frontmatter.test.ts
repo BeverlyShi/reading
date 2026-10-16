@@ -308,7 +308,7 @@ describe('serializeWikiMeta — 页头整份序列化（MCP 写页头走它）',
     const templates = [
       questionTemplate('未解答'),
       excerptPageContent('bk-1', new Date(2026, 8, 21)),
-      knowledgePageContent('bk-1', new Date(2026, 8, 21)),
+      knowledgePageContent('Harness 主题', [], new Date(2026, 8, 21)),
       outputFileContent('Harness'),
     ];
     for (const template of templates) {

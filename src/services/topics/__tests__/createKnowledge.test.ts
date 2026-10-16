@@ -23,7 +23,7 @@ vi.mock('@/services/wiki/pageAttribution', () => ({ markUserEdit: state.markUser
 const { buildWikiIndex } = await import('@/services/wiki/wikiIndex');
 const {
   bookPageFileName, checkKnowledgeName, createExcerptPage, createKnowledgePage, createLegacySourcePage, excerptPageContent,
-  knowledgePageContent, linkKnowledgeToBook, similarKnowledge, unlinkKnowledgeFromBook,
+  bookReferencesLine, knowledgePageContent, similarKnowledge,
 } = await import('../createKnowledge');
 
 const RELATIONS = 'relations:\n  parent: []\n  children: []\n  related: []\n  depends_on: []\n  conflicts_with: []\n';
@@ -83,7 +83,7 @@ describe('bookPageFileName', () => {
 
 describe('checkKnowledgeName', () => {
   const check = async (name: string, kind: 'concept' | 'entity' = 'concept', extraTitles?: string[]) => (
-    checkKnowledgeName({ index: await indexOf(library), kind, name, bookId: 'b1', extraTitles })
+    checkKnowledgeName({ index: await indexOf(library), kind, name, extraTitles })
   );
 
   it('空 / 不合法三种', async () => {
@@ -94,19 +94,19 @@ describe('checkKnowledgeName', () => {
     expect(await check(' Claude ')).toMatchObject({ state: 'invalid', message: '这个名字留给规范文件了，换一个吧' });
   });
 
-  it('同类同名：没挂是「已存在」（不报主题数）；经引到这本书的总结链接挂上的算「已挂」', async () => {
+  it('同类同名一律是「已存在」：「已挂在这份资料下」已退役', async () => {
     const exists = await check(' harness ');
     expect(exists).toMatchObject({ state: 'exists', name: 'harness', message: '库里已有概念「Harness」。挂过来就行，不会多出一份。' });
     expect(exists.hit?.rel).toBe('concepts/Harness.md');
-    expect(await check('上下文工程')).toMatchObject({ state: 'attached', message: '「上下文工程」已经挂在这份资料下了。' });
-    expect(await check('工程')).toMatchObject({ state: 'attached' });
     const used = await check('上下文工程');
+    expect(used).toMatchObject({ state: 'exists' });
     expect(used.hit?.rel).toBe('concepts/上下文工程.md');
+    expect(await check('工程')).toMatchObject({ state: 'exists' });
   });
 
   it('「已存在」的提示不报主题数，被多个主题在用也一样', async () => {
     const index = await indexOf(library);
-    const message = checkKnowledgeName({ index, kind: 'concept', name: '上下文工程', bookId: 'b2' }).message;
+    const message = checkKnowledgeName({ index, kind: 'concept', name: '上下文工程' }).message;
     expect(message).toBe('库里已有概念「上下文工程」。挂过来就行，不会多出一份。');
     expect(message).not.toMatch(/\d/);
   });
@@ -129,17 +129,15 @@ describe('checkKnowledgeName', () => {
 });
 
 describe('similarKnowledge', () => {
-  it('同类、名字互相包含、排除完全同名、最多 4 条，带是否已挂', async () => {
+  it('同类、名字互相包含、排除完全同名、最多 4 条', async () => {
     const index = await indexOf(library);
-    const list = similarKnowledge({ index, kind: 'concept', name: '上下文工程', bookId: 'b1' });
-    expect(list.map(item => [item.page.title, item.attached])).toEqual([['工程', true]]);
-    expect(similarKnowledge({ index, kind: 'concept', name: 'HARNESS', bookId: 'b2' }).map(item => [item.page.title, item.attached]))
-      .toEqual([['Harness 层', false]]);
-    expect(similarKnowledge({ index, kind: 'entity', name: 'harness', bookId: 'b1' })).toEqual([]);
-    expect(similarKnowledge({ index, kind: 'concept', name: '  ', bookId: 'b1' })).toEqual([]);
+    expect(similarKnowledge({ index, kind: 'concept', name: '上下文工程' }).map(page => page.title)).toEqual(['工程']);
+    expect(similarKnowledge({ index, kind: 'concept', name: 'HARNESS' }).map(page => page.title)).toEqual(['Harness 层']);
+    expect(similarKnowledge({ index, kind: 'entity', name: 'harness' })).toEqual([]);
+    expect(similarKnowledge({ index, kind: 'concept', name: '  ' })).toEqual([]);
 
     const many = await indexOf(Object.fromEntries(['x', 'x1', 'x2', 'x3', 'x4', 'x5'].map(name => [`concepts/${name}.md`, '正文'])));
-    expect(similarKnowledge({ index: many, kind: 'concept', name: 'X', bookId: 'b1' }).map(item => item.page.title))
+    expect(similarKnowledge({ index: many, kind: 'concept', name: 'X' }).map(page => page.title))
       .toEqual(['x1', 'x2', 'x3', 'x4']);
   });
 });
@@ -154,11 +152,23 @@ describe('页头模板', () => {
     expect(index.byRel.get('excerpts/新.md')).toMatchObject({ bookId: 'b1', parseWarnings: [] });
   });
 
-  it('概念 / 实体：book_ids 写成块列表', async () => {
-    const content = knowledgePageContent('b1', today);
-    expect(content).toBe(`---\ncreated_at: 2026-09-04\nbook_ids:\n  - b1\n${RELATIONS}---\n\n`);
-    const index = await indexOf({ 'concepts/新.md': content });
-    expect(index.byRel.get('concepts/新.md')).toMatchObject({ bookIds: ['b1'], parseWarnings: [] });
+  it('概念 / 实体：parent 写主题（单元素），不写 book_ids；书写成正文开头的一行书引用', async () => {
+    const content = knowledgePageContent('主题一', [], today);
+    expect(content).toBe(`---\ncreated_at: 2026-09-04\n${RELATIONS.replace('  parent: []\n', '  parent:\n    - 主题一\n')}---\n\n`);
+    const withBooks = knowledgePageContent('主题一', ['b1', 'b2', 'b1'], today);
+    expect(withBooks).toBe(`${content}[[book:b1]] [[book:b2]]\n`);
+    const index = await indexOf({ 'questions/主题一.md': '---\n---\n\n', 'concepts/新.md': withBooks });
+    expect(index.byRel.get('concepts/新.md')).toMatchObject({ bookIds: [], parseWarnings: [], relations: { parent: ['主题一'] } });
+    expect(index.byRel.get('concepts/新.md')!.linkNames).toEqual(['book:b1', 'book:b2']);
+  });
+
+  it('推不出主题（空串）写成 parent: []', () => {
+    expect(knowledgePageContent('  ', [], today)).toBe(`---\ncreated_at: 2026-09-04\n${RELATIONS}---\n\n`);
+  });
+
+  it('书引用行：去重、去空白、同一行空格隔开；没有书是空串', () => {
+    expect(bookReferencesLine(['a', ' b ', 'a', ''])).toBe('[[book:a]] [[book:b]]');
+    expect(bookReferencesLine([])).toBe('');
   });
 });
 
@@ -186,39 +196,14 @@ describe('落盘', () => {
   });
 
   it('新建概念 / 实体：seed → 建 → 记人工编辑；文件已存在透传报错', async () => {
-    const rel = await createKnowledgePage('/wiki', { kind: 'entity', name: ' Anthropic ', bookId: 'b1' });
+    const rel = await createKnowledgePage('/wiki', { kind: 'entity', name: ' Anthropic ', topicTitle: '主题一', bookIds: ['b1'] });
     expect(rel).toBe('entities/Anthropic.md');
     expect(state.calls).toEqual(['seed', 'create:entities/Anthropic.md', 'mark:entities/Anthropic.md']);
-    expect(state.files.get(rel)).toContain('book_ids:\n  - b1\n');
+    expect(state.files.get(rel)).toContain('  parent:\n    - 主题一\n');
+    expect(state.files.get(rel)).not.toContain('book_ids');
+    expect(state.files.get(rel)).toMatch(/---\n\n\[\[book:b1\]\]\n$/);
 
-    await expect(createKnowledgePage('/wiki', { kind: 'entity', name: 'anthropic', bookId: 'b2' })).rejects.toThrow('文件已存在');
+    await expect(createKnowledgePage('/wiki', { kind: 'entity', name: 'anthropic', topicTitle: '主题一' })).rejects.toThrow('文件已存在');
     expect(state.markUserEdit).toHaveBeenCalledTimes(1);
-  });
-
-  it('挂上 / 摘下只动 book_ids，正文与其他页头不动；没变化就不写', async () => {
-    const rel = 'concepts/Harness.md';
-    state.files.set(rel, '---\ncreated_at: 2026-01-01\nbook_ids:\n  - b2\nrelations:\n  related: [X]\n---\n\n正文 [[Y]]\n');
-
-    expect(await linkKnowledgeToBook('/wiki', rel, 'b1')).toBe(true);
-    expect(state.files.get(rel)).toBe('---\ncreated_at: 2026-01-01\nbook_ids:\n  - b2\n  - b1\nrelations:\n  related: [X]\n---\n\n正文 [[Y]]\n');
-    expect(state.calls).toEqual([`write:${rel}`, `mark:${rel}`]);
-
-    state.calls = [];
-    expect(await linkKnowledgeToBook('/wiki', rel, 'b1')).toBe(false);
-    expect(state.calls).toEqual([]);
-
-    expect(await unlinkKnowledgeFromBook('/wiki', rel, 'b1')).toBe(true);
-    expect(state.files.get(rel)).toBe('---\ncreated_at: 2026-01-01\nbook_ids:\n  - b2\nrelations:\n  related: [X]\n---\n\n正文 [[Y]]\n');
-
-    state.calls = [];
-    expect(await unlinkKnowledgeFromBook('/wiki', rel, 'b9')).toBe(false);
-    expect(state.calls).toEqual([]);
-  });
-
-  it('没有页头的页挂上时补一个只含 book_ids 的页头', async () => {
-    const rel = 'concepts/光秃秃.md';
-    state.files.set(rel, '正文\n');
-    expect(await linkKnowledgeToBook('/wiki', rel, 'b1')).toBe(true);
-    expect(state.files.get(rel)).toBe('---\nbook_ids:\n  - b1\n---\n\n正文\n');
   });
 });

@@ -1,5 +1,5 @@
 /**
- * NewKnowledgeDialog.test.tsx — 起名弹窗：六种状态的提示与主按钮、说明行的主题数、相近列表与「挂过来」、
+ * NewKnowledgeDialog.test.tsx — 起名弹窗：五种状态的提示与主按钮、说明行的主题数、相近列表与「挂过来」、
  * 回车提交与组字中不提交、取消。索引用真的 buildWikiIndex。
  */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -14,8 +14,8 @@ const files: Record<string, string> = {
   '输出/来源.md': '[[book:b1]]\n\n[[上下文工程]]',
   'concepts/上下文工程.md': '正文',
   'concepts/工程.md': '正文',
-  'concepts/Harness.md': '---\nbook_ids: [b2]\n---\n\n正文',
-  'concepts/Harness 层.md': '---\nbook_ids: [b1]\n---\n\n正文',
+  'concepts/Harness.md': '---\nrelations:\n  parent: [主题三]\n---\n\n正文',
+  'concepts/Harness 层.md': '---\nrelations:\n  parent: [主题一]\n---\n\n[[book:b1]]\n\n正文',
   'entities/Anthropic.md': '正文',
 };
 
@@ -71,7 +71,7 @@ describe('NewKnowledgeDialog', () => {
     expect(input()).toHaveAttribute('placeholder', '实体名，比如：Anthropic');
   });
 
-  it('六种状态的提示与主按钮', () => {
+  it('五种状态的提示与主按钮（「已挂在这份资料下」已退役，同名一律「已存在」）', () => {
     const { props } = renderDialog(concept());
     expect(hint()).toHaveTextContent('名字就是这一页的身份，全库唯一。库里已有同名概念时，会直接挂过来。');
     expect(primary()).toHaveTextContent('新建');
@@ -94,10 +94,10 @@ describe('NewKnowledgeDialog', () => {
     expect(props.onAttach).toHaveBeenCalledWith('concepts/Harness.md');
 
     type('上下文工程');
-    expect(hint()).toHaveTextContent('「上下文工程」已经挂在这份资料下了。');
-    expect(primary()).toHaveTextContent('打开');
+    expect(hint()).toHaveTextContent('库里已有概念「上下文工程」。挂过来就行，不会多出一份。');
     fireEvent.click(primary());
-    expect(props.onOpen).toHaveBeenCalledWith('concepts/上下文工程.md');
+    expect(props.onAttach).toHaveBeenCalledWith('concepts/上下文工程.md');
+    expect(props.onOpen).not.toHaveBeenCalled();
 
     type('  提示词  ');
     expect(hint()).toHaveTextContent('会新建概念「提示词」，建好直接打开编辑。');
@@ -107,7 +107,7 @@ describe('NewKnowledgeDialog', () => {
     expect(props.onCreate).toHaveBeenCalledWith('提示词');
   });
 
-  it('列表：「库里已有」命中行 + 「相近的概念」，未挂的「挂过来」、已挂的写「已挂在这里」', () => {
+  it('列表：「库里已有」命中行 + 「相近的概念」，相近的都给「挂过来」', () => {
     const { props } = renderDialog(concept());
     type('harness');
     const dialog = screen.getByRole('dialog');
@@ -119,11 +119,7 @@ describe('NewKnowledgeDialog', () => {
     const near = screen.getByRole('group', { name: 'Harness 层' });
     expect(near).toHaveTextContent('已在用');
     expect(near).not.toHaveTextContent(/\d/);
-    expect(near).toHaveTextContent('已挂在这里');
-
-    type('工程');
-    const other = screen.getByRole('group', { name: '上下文工程' });
-    expect(other).toHaveTextContent('已挂在这里');
+    expect(within(near).getByRole('button', { name: '挂过来' })).toBeInTheDocument();
 
     renderDialog(concept('b2', '第二本书'), { onAttach: props.onAttach });
     const inputs = screen.getAllByRole('textbox');

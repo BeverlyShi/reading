@@ -55,8 +55,6 @@ const state = vi.hoisted(() => {
       return `输出/${title}.md`;
     }),
     createKnowledgePage: vi.fn(async (_root: string, { name }: { name: string }) => `concepts/${name}.md`),
-    linkKnowledgeToBook: vi.fn(async () => true),
-    unlinkKnowledgeFromBook: vi.fn(async () => true),
     dialogProps: vi.fn(),
     deleteFile: vi.fn(async () => { state.calls.push('deleteFile'); }),
     discardWikiWrites: vi.fn(async () => { state.calls.push('discardWikiWrites'); }),
@@ -108,8 +106,6 @@ vi.mock('@/services/topics/createKnowledge', async () => ({
   KNOWLEDGE_LABEL: { concept: '概念', entity: '实体' },
   treeFileTitles: () => [],
   createKnowledgePage: state.createKnowledgePage,
-  linkKnowledgeToBook: state.linkKnowledgeToBook,
-  unlinkKnowledgeFromBook: state.unlinkKnowledgeFromBook,
 }));
 vi.mock('@/components/topics/NewKnowledgeDialog', () => ({
   NewKnowledgeDialog: (props: {
@@ -229,9 +225,6 @@ beforeEach(() => {
   state.doc.adoptSavedContent.mockClear();
   state.doc.review = {};
   state.createKnowledgePage.mockClear();
-  state.linkKnowledgeToBook.mockReset();
-  state.linkKnowledgeToBook.mockResolvedValue(true);
-  state.unlinkKnowledgeFromBook.mockClear();
   state.dialogProps.mockReset();
   for (const fn of ['openPeek', 'openNote', 'closeTabs', 'closeRel', 'renameRel', 'toggleMap', 'toggleOutline'] as const) state.workspace[fn].mockReset();
   state.workspace.mapInline = false;
@@ -922,7 +915,9 @@ describe('WikiPage · 在资料下自建页面', () => {
     fireEvent.click(screen.getByRole('button', { name: '新建概念' }));
     expect(dialogTarget()).toEqual({ kind: 'concept', bookId: 'existing', bookTitle: '第一本书' });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '弹窗新建' })); });
-    expect(state.createKnowledgePage).toHaveBeenCalledWith(state.root, { kind: 'concept', name: '上下文工程', bookId: 'existing' });
+    expect(state.createKnowledgePage).toHaveBeenCalledWith(state.root, {
+      kind: 'concept', name: '上下文工程', topicTitle: '主题', bookIds: ['existing'],
+    });
     expect(state.workspace.openPeek).toHaveBeenCalledWith('concepts/上下文工程.md', { editing: true });
     expect(dialogTarget()).toBeNull();
     expect(state.toast).toHaveBeenLastCalledWith('已新建概念「上下文工程」，挂在这份资料下', expect.anything());
@@ -942,22 +937,13 @@ describe('WikiPage · 在资料下自建页面', () => {
     expect(state.workspace.openPeek).not.toHaveBeenCalled();
   });
 
-  it('挂过来：写页头后打开（不进编辑态），toast 撤销摘下；没真写盘就不出 toast', async () => {
+  it('库里已有（挂过来已退役）：关弹窗并打开那一页，不写盘', () => {
     render(<WikiPageView {...props()} />);
     fireEvent.click(screen.getByRole('button', { name: '新建概念' }));
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '弹窗挂过来' })); });
-    expect(state.linkKnowledgeToBook).toHaveBeenCalledWith(state.root, 'concepts/已有概念.md', 'existing');
-    expect(state.workspace.openPeek).toHaveBeenCalledWith('concepts/已有概念.md');
+    fireEvent.click(screen.getByRole('button', { name: '弹窗挂过来' }));
     expect(dialogTarget()).toBeNull();
-    expect(state.toast).toHaveBeenLastCalledWith('已把概念「已有概念」挂到这份资料下', expect.anything());
-    await act(async () => { undoOf(state.toast.mock.lastCall)(); });
-    await waitFor(() => expect(state.unlinkKnowledgeFromBook).toHaveBeenCalledWith(state.root, 'concepts/已有概念.md', 'existing'));
-
-    state.toast.mockReset();
-    state.linkKnowledgeToBook.mockResolvedValueOnce(false);
-    fireEvent.click(screen.getByRole('button', { name: '新建概念' }));
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '弹窗挂过来' })); });
-    expect(state.toast).not.toHaveBeenCalled();
+    expect(state.workspace.openPeek).toHaveBeenCalledWith('concepts/已有概念.md');
+    expect(state.createKnowledgePage).not.toHaveBeenCalled();
   });
 
   it('已挂在这份资料下：关弹窗并打开', () => {

@@ -445,11 +445,12 @@ export const productionMcpToolDeps: McpToolDeps = {
         attribution: 'none',
       });
     } else {
+      // 批3：桥还按旧口径只给书、不给主题；有 topic 就挂上，没有写成 parent: []，书写成正文开头的书引用行
       rel = await knowledge.createKnowledgePage(root, {
-        kind, name: title ?? '', bookId: (bookIds ?? [])[0] ?? '', attribution: 'none',
+        kind, name: title ?? '', topicTitle: topic ?? '', bookIds, attribution: 'none',
       });
     }
-    await fillNewPage(root, rel, body, kind === 'concept' || kind === 'entity' ? bookIds : undefined);
+    await fillNewPage(root, rel, body);
     // 新文件进不了单页增量（索引里还没有它），走一次全量重建，同 app 内新建页面那几个入口
     await refreshWiki();
     return { rel, title: pageTitleOf(rel) };

@@ -12,6 +12,7 @@ import { useNavigationStack } from './hooks/useNavigationStack';
 import { useUpdateCheck } from './hooks/useUpdateCheck';
 import { useTodoAutoComplete } from './hooks/useTodoAutoComplete';
 import { useSourcePageMigration } from './hooks/useSourcePageMigration';
+import { useKnowledgeTopicMigration } from './hooks/useKnowledgeTopicMigration';
 import { useBookStore } from './stores/bookStore';
 import { useInboxStore, type FeedView } from './stores/inboxStore';
 import { showFeedList, useFeedTabRequestStore } from './stores/feedTabRequestStore';
@@ -146,6 +147,8 @@ function App() {
   // 内容总结退役：wiki 根就绪后把 `sources/` 下的内容总结迁成总结，之后再冒出来的也迁（见 useSourcePageMigration）。
   // 迁走的页面：导航栈里停着它的那一屏换到新路径（总结走输出文档那一屏），返回不会落到已删掉的旧页上
   useSourcePageMigration();
+  // 概念 / 实体改成属于主题：页头 book_ids 改成正文书引用行、parent 只留一个主题、老页推一次主题（见 useKnowledgeTopicMigration）
+  useKnowledgeTopicMigration();
   const lastRelMoves = useWikiStore(s => s.lastRelMoves);
   const rewriteStack = stack.rewrite;
   useEffect(() => {

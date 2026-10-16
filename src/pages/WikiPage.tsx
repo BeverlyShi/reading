@@ -34,8 +34,7 @@ import { moveTopicMaterials } from '@/services/wiki/topicMaterials';
 import { deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
 import { createTopicFile, isValidTopicTitle, titleRuleMessage } from '@/services/topics/createTopic';
 import {
-  createKnowledgePage, KNOWLEDGE_LABEL, linkKnowledgeToBook, treeFileTitles, unlinkKnowledgeFromBook,
-  type KnowledgeKind,
+  createKnowledgePage, KNOWLEDGE_LABEL, treeFileTitles, type KnowledgeKind,
 } from '@/services/topics/createKnowledge';
 import { createTopicOutput } from '@/services/topics/createOutput';
 import { migrateTopicNote } from '@/services/topics/migrateTopicNote';
@@ -628,7 +627,9 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     const label = KNOWLEDGE_LABEL[target.kind];
     setKnowledgeBusy(true);
     try {
-      const pageRel = await createKnowledgePage(root, { kind: target.kind, name, bookId: target.bookId });
+      const pageRel = await createKnowledgePage(root, {
+        kind: target.kind, name, topicTitle: displayPage?.title ?? '', bookIds: [target.bookId],
+      });
       await refreshAll();
       if (!mounted.current) return;
       setKnowledgeTarget(null);
@@ -639,42 +640,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       });
     } catch (e) {
       toast.error(e instanceof Error && e.message ? e.message : t('topic.knowledgeCreateFailed', { kind: label.toLowerCase() }));
-    } finally {
-      if (mounted.current) setKnowledgeBusy(false);
-    }
-  };
-
-  const attachKnowledge = async (pageRel: string) => {
-    const target = knowledgeTarget;
-    if (!root || !target || knowledgeBusy) return;
-    const label = KNOWLEDGE_LABEL[target.kind];
-    const title = index.byRel.get(pageRel)?.title ?? fileTitleOf(pageRel);
-    setKnowledgeBusy(true);
-    try {
-      const wrote = await linkKnowledgeToBook(root, pageRel, target.bookId);
-      await refreshAll();
-      if (!mounted.current) return;
-      setKnowledgeTarget(null);
-      workspaceRef.current?.openPeek(pageRel);
-      if (wrote) {
-        toast(t('topic.knowledgeAttached', { kind: label.toLowerCase(), title: truncateTitle(title, 12) }), {
-          action: {
-            label: t('undo'),
-            onClick: () => {
-              void (async () => {
-                try {
-                  await unlinkKnowledgeFromBook(root, pageRel, target.bookId);
-                  await refreshAll();
-                } catch (e) {
-                  toast.error(e instanceof Error && e.message ? e.message : t('topic.undoFailedRetry'));
-                }
-              })();
-            },
-          },
-        });
-      }
-    } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : t('topic.knowledgeAttachFailed'));
     } finally {
       if (mounted.current) setKnowledgeBusy(false);
     }
@@ -938,7 +903,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
             busy={knowledgeBusy}
             onCancel={() => setKnowledgeTarget(null)}
             onCreate={name => void createKnowledge(name)}
-            onAttach={pageRel => void attachKnowledge(pageRel)}
+            onAttach={openKnowledge}
             onOpen={openKnowledge}
           />
           <DeleteTopicDialog

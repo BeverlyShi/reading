@@ -130,8 +130,9 @@ describe('TopicMapList', () => {
     expect(screen.getAllByRole('region')).toHaveLength(1);
     const linkedIndex = updateWikiIndexPage(index, NOTE, '---\nrelations:\n  parent: [美债]\n---\n\n[[book:b1]] [[利率]]\n', 3);
     rerender(linkedIndex);
-    // 只被一个主题的总结链到：利率进了框里
-    expect(rows(members())).toContain('利率本篇引用 · 概念');
+    // 没主题的概念被本主题的总结链到也只是引用：不进框里，落在「其他」
+    expect(rows(members())).not.toContain('利率本篇引用 · 概念');
+    expect(rows(screen.getByRole('region', { name: '其他' }))).toEqual(['利率概念']);
     const outside = updateWikiIndexPage(linkedIndex, NOTE, '---\nrelations:\n  parent: [美债]\n---\n\n[[book:b1]] [[外部书摘]]\n', 4);
     const withOther = updateWikiIndexPage(outside, 'questions/别处.md', '---\nbook_ids: [b5]\n---\n\n正文\n', 1);
     rerender(updateWikiIndexPage(withOther, 'excerpts/外部书摘.md', '---\nbook_id: b5\n---\n\n一段\n', 1));

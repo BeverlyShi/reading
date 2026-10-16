@@ -1,17 +1,19 @@
 /**
  * createKnowledge — 用户在资料下自建概念 / 实体（主题书架合并 · 批 7），以及一份资料的摘录页。
  *
- * 页面都挂在某份资料下建：摘录页页头写 `book_id`，概念 / 实体页头写 `book_ids`（块列表）。
+ * 摘录页挂在某份资料下建，页头写 `book_id`。概念 / 实体是用户写的东西，与总结同口径只属于一个主题：
+ * 页头 `relations.parent` 写这个主题（单元素数组，同 setOutputTopic）；和原文之间只有引用——
+ * 要连着哪几本书就在正文开头写一行书引用（`[[book:A]] [[book:B]]`，见 bookReferencesLine），页头不再写 `book_ids`。
  * 名字就是页面身份：trim 后不分大小写全库唯一（macOS 文件系统不分大小写，`Harness.md` 与 `harness.md` 会撞）。
  * 起名校验、相近列表、页头模板是纯函数；落盘顺序同 createTopicFile：seedWiki → createFile → markUserEdit，
  * 刷新文件树、索引与开标签留给调用方。
  */
 
-import { collectBookKnowledge } from '@/services/wiki/bookKnowledge';
-import { parsePage, setQuestionBookIds } from '@/services/wiki/frontmatter';
+import { bookCitationRaw } from '@/services/wiki/bookReference';
+import { setOutputParent } from '@/services/wiki/frontmatter';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { LEGACY_SOURCE_DIR, type WikiIndex, type WikiPage, type WikiPageType } from '@/services/wiki/wikiIndex';
-import { createFile, readFile, seedWiki, writeFile } from '@/services/wiki/wikiService';
+import { createFile, seedWiki } from '@/services/wiki/wikiService';
 import i18n, { currentUiLanguage, type UiLanguage } from '@/i18n';
 import { ILLEGAL_TITLE_CHARS } from './createTopic';
 
@@ -98,7 +100,7 @@ export function bookPageFileName(bookTitle: string, takenTitles: Iterable<string
   return name;
 }
 
-export type KnowledgeNameState = 'empty' | 'invalid' | 'taken' | 'exists' | 'attached' | 'new';
+export type KnowledgeNameState = 'empty' | 'invalid' | 'taken' | 'exists' | 'new';
 
 export interface KnowledgeNameCheck {
   state: KnowledgeNameState;
@@ -106,27 +108,20 @@ export interface KnowledgeNameCheck {
   name: string;
   /** 起名框下方的提示行 */
   message: string;
-  /** 同类同名的那一页（exists / attached） */
+  /** 同类同名的那一页（exists） */
   hit?: WikiPage;
   /** 占着这个名字的别的页面（taken）；label = 主题 / 摘录 / 概念 / 实体 / 主题总结，文件树里有、索引里没有的写「页面」 */
   owner?: { label: string; title: string };
-}
-
-/** 页面 rel 集合：这份资料下已挂的概念 / 实体（含经引到这本书的总结链接挂上的，见 collectBookKnowledge） */
-function attachedRels(index: WikiIndex, bookId: string): Set<string> {
-  const [, , concepts, entities] = collectBookKnowledge(index, bookId);
-  return new Set([...concepts.pages, ...entities.pages].map(page => page.rel));
 }
 
 /**
  * 起名校验，状态与提示文案见实施方案批 7 的表格。
  * `extraTitles` = 文件树里有、索引里没有的文件名（外部刚建、解析不进索引的）。
  */
-export function checkKnowledgeName({ index, kind, name, bookId, extraTitles }: {
+export function checkKnowledgeName({ index, kind, name, extraTitles }: {
   index: WikiIndex;
   kind: KnowledgeKind;
   name: string;
-  bookId: string;
   extraTitles?: Iterable<string>;
 }): KnowledgeNameCheck {
   const label = KNOWLEDGE_LABEL[kind];
@@ -147,9 +142,6 @@ export function checkKnowledgeName({ index, kind, name, bookId, extraTitles }: {
 
   const hit = index.byType[kind].find(page => page.title.toLowerCase() === low);
   if (hit) {
-    if (attachedRels(index, bookId).has(hit.rel)) {
-      return { state: 'attached', name: trimmed, hit, message: i18n.t('topics:knowledgeName.attached', { title: hit.title }) };
-    }
     return {
       state: 'exists', name: trimmed, hit,
       message: i18n.t('topics:knowledgeName.exists', { label, title: hit.title }),
@@ -174,22 +166,18 @@ export function checkKnowledgeName({ index, kind, name, bookId, extraTitles }: {
   return { state: 'new', name: trimmed, message: i18n.t('topics:knowledgeName.new', { label: label.toLowerCase(), name: trimmed }) };
 }
 
-/** 相近的同类页：名字互相包含（不分大小写），排除完全同名，最多 4 条；attached = 已挂在这份资料下 */
-export function similarKnowledge({ index, kind, name, bookId }: {
+/** 相近的同类页：名字互相包含（不分大小写），排除完全同名，最多 4 条 */
+export function similarKnowledge({ index, kind, name }: {
   index: WikiIndex;
   kind: KnowledgeKind;
   name: string;
-  bookId: string;
-}): Array<{ page: WikiPage; attached: boolean }> {
+}): WikiPage[] {
   const low = fold(name);
   if (!low) return [];
-  const pages = index.byType[kind].filter(page => {
+  return index.byType[kind].filter(page => {
     const title = page.title.toLowerCase();
     return title !== low && (title.includes(low) || low.includes(title));
   }).slice(0, 4);
-  if (pages.length === 0) return [];
-  const attached = attachedRels(index, bookId);
-  return pages.map(page => ({ page, attached: attached.has(page.rel) }));
 }
 
 // ── 页头模板 ─────────────────────────────────────────────────────────────────
@@ -205,16 +193,27 @@ ${RELATIONS_BLOCK}
 `;
 }
 
-/** 概念 / 实体的初始正文：created_at + book_ids（块列表）+ 五项空 relations，正文空 */
-export function knowledgePageContent(bookId: string, today: Date = new Date()): string {
-  return `---
+/**
+ * 概念 / 实体正文开头那一行书引用：每本书一个 `[[book:<id>]]`，同一行、空格隔开，按给定顺序去重；没有书就是空串。
+ * 地图与反查都按正文链接认书（relationMap 的 link 边、referencedBookIds），和总结开头那行 `[[book:B]]` 同一副写法。
+ */
+export function bookReferencesLine(bookIds: Iterable<string>): string {
+  return [...new Set([...bookIds].map(id => id.trim()).filter(Boolean))].map(id => bookCitationRaw(id)).join(' ');
+}
+
+/**
+ * 概念 / 实体的初始正文：created_at + 五项 relations（parent 写这个主题，空串 = `parent: []`），
+ * 给了书就在正文开头写一行书引用，否则正文空
+ */
+export function knowledgePageContent(topicTitle: string, bookIds: string[] = [], today: Date = new Date()): string {
+  const line = bookReferencesLine(bookIds);
+  const head = `---
 created_at: ${formatDay(today)}
-book_ids:
-  - ${bookId}
 ${RELATIONS_BLOCK}
 ---
 
 `;
+  return setOutputParent(head, topicTitle.trim() ? [topicTitle] : []) + (line ? `${line}\n` : '');
 }
 
 /**
@@ -292,43 +291,25 @@ export function createExcerptPage(root: string, { bookId, bookTitle, takenTitles
   });
 }
 
-/** 落一篇概念 / 实体，返回 rel。名字校验由调用方先做（checkKnowledgeName）；文件已存在由 Rust 侧报错 */
-export async function createKnowledgePage(root: string, { kind, name, bookId, attribution }: {
+/**
+ * 落一篇概念 / 实体，返回 rel。名字校验由调用方先做（checkKnowledgeName）；文件已存在由 Rust 侧报错。
+ * topicTitle = 它属于的主题（app 里新建一定给；空串只留给推不出主题的场合，写成 `parent: []`）
+ */
+export async function createKnowledgePage(root: string, { kind, name, topicTitle, attribution, bookIds }: {
   kind: KnowledgeKind;
   name: string;
-  bookId: string;
+  topicTitle: string;
   /** 不传按 'user'：app 里的新建就是用户手建的 */
   attribution?: PageAttribution;
+  /** 要引用的原文：写成正文开头的书引用行（MCP 桥用） */
+  bookIds?: string[];
 }): Promise<string> {
   const rel = knowledgeRelOf(kind, name);
-  const content = knowledgePageContent(bookId);
+  const content = knowledgePageContent(topicTitle, bookIds);
   await seedWiki(root);
   await createFile(root, rel, content);
   if (attribution !== 'none') {
     await markUserEdit(root, rel, content).catch(() => { /* 归属记不上不影响新建 */ });
   }
   return rel;
-}
-
-/** 改一页的 book_ids：只动这个字段；集合没变就不写。返回是否真的写了盘（撤销时据此决定要不要反向操作） */
-async function updateBookIds(root: string, rel: string, change: (ids: string[]) => string[]): Promise<boolean> {
-  const text = await readFile(root, rel);
-  const current = parsePage(text).meta.bookIds;
-  const next = change(current);
-  if (next.length === current.length && next.every((id, i) => id === current[i])) return false;
-  const content = setQuestionBookIds(text, next);
-  if (content === text) return false;
-  await writeFile(root, rel, content);
-  await markUserEdit(root, rel, content).catch(() => { /* 归属记不上不影响改写 */ });
-  return true;
-}
-
-/** 挂过来：在该页页头 book_ids 追加这份资料 */
-export function linkKnowledgeToBook(root: string, rel: string, bookId: string): Promise<boolean> {
-  return updateBookIds(root, rel, ids => (ids.includes(bookId) ? ids : [...ids, bookId]));
-}
-
-/** 摘下：从该页页头 book_ids 去掉这份资料（「挂过来」的撤销） */
-export function unlinkKnowledgeFromBook(root: string, rel: string, bookId: string): Promise<boolean> {
-  return updateBookIds(root, rel, ids => ids.filter(id => id !== bookId));
 }

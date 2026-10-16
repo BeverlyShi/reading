@@ -402,6 +402,9 @@ toast「已取消订阅… · 撤销」；窗口内退出 app 则这次取消不
   （口径见 data-model「内容总结迁成总结」）。动一页前 `discardWikiWrites`，改写完 `resumeWikiWrites` + `noteExternalWrite`
   （打开中的编辑器就地重读；手上有没落盘的改动就挂撞写提示条）；迁完 `wikiStore.noteRelMoves` 广播 `lastRelMoves`：
   `WikiPageShell` 对每条派 `renameRel` 换开着的标签，App 用导航栈的 `rewrite` 把停在旧页的那几屏换成新路径（总结走 `outputDoc`）。
+- App 级 `hooks/useKnowledgeTopicMigration.ts`（App 里挂一次，紧跟上一条）：wiki 根与索引就绪、且没有待迁的 `sources/*.md` 时，
+  把概念 / 实体页头 `book_ids` 改成正文书引用行、parent 只留一个主题、老页推一次主题（口径见 data-model「概念 / 实体归到主题下」）。
+  只改文件内容不搬家：动一页前后同样 `discardWikiWrites` / `resumeWikiWrites` + `noteExternalWrite`，改完刷树与索引，不广播 `lastRelMoves`。
 - 界面 `components/workbench/TodoSection.tsx` + `LinkTopicDialog.tsx`：输入行回车添加（组字回车不算）；主题标签用
   `resolveTodoTopic(link, buildNameIndex(index))` 解析，点击 `jumpFromHome('home', { page: 'wiki', rel })`；
   「开始研究」= 主题名去开头「研究」→ 同名主题（不分大小写）已存在直接关联 → 名字不合法开 `NewTopicDialog` 预填 →

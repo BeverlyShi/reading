@@ -29,13 +29,14 @@ const files: Record<string, string> = {
   'excerpts/书三总结.md': page('book_id: b3'),
   'excerpts/书四总结.md': page('book_id: b4', '[[散稿概念]]'),
   'excerpts/书一摘录.md': page('book_id: b1'),
-  'concepts/独占概念.md': page(),
-  'concepts/共享概念.md': page(),
-  'concepts/出处概念.md': page('book_ids: [b1]'),
-  'concepts/跨书概念.md': page('book_ids: [b1, b2]'),
+  'concepts/独占概念.md': page('relations:\n  parent: [甲主题]'),
+  'concepts/共享概念.md': page('relations:\n  parent: [乙主题]'),
+  'concepts/出处概念.md': page('', '[[book:b1]]'),
+  'concepts/跨书概念.md': page('', '[[book:b1]] [[book:b2]]'),
+  'concepts/旧页头概念.md': page('book_ids: [b1]'),
   'concepts/散稿概念.md': page(),
   'concepts/孤立概念.md': page(),
-  'entities/独占实体.md': page(),
+  'entities/独占实体.md': page('relations:\n  parent: [甲主题]'),
 };
 
 describe('topicMembers / nodeTopics', () => {
@@ -59,20 +60,17 @@ describe('topicMembers / nodeTopics', () => {
     for (const set of members.values()) for (const topic of [A, B]) expect(set.has(topic)).toBe(false);
   });
 
-  it('概念 / 实体只与一个主题有关才算成员，与多个有关的不算但 nodeTopics 全给，谁都没引用的不算', async () => {
+  it('概念 / 实体只按页头 parent 归属：被别的主题的总结引用也只在自己主题；正文引书、残留的 book_ids 都不算归属', async () => {
     const graph = await build(files);
     const members = topicMembers(graph);
     const topics = nodeTopics(graph);
     expect(members.get(A)!.has(id('concepts/独占概念.md'))).toBe(true);
     expect(members.get(A)!.has(id('entities/独占实体.md'))).toBe(true);
+    expect(topics.get(id('concepts/独占概念.md'))).toEqual([A]);
+    expect(topics.get(id('concepts/共享概念.md'))).toEqual([B]);
+    expect(members.get(B)!.has(id('concepts/共享概念.md'))).toBe(true);
     expect(members.get(A)!.has(id('concepts/共享概念.md'))).toBe(false);
-    expect(members.get(B)!.has(id('concepts/共享概念.md'))).toBe(false);
-    expect(topics.get(id('concepts/共享概念.md'))).toEqual(expect.arrayContaining([A, B]));
-    expect(topics.get(id('concepts/共享概念.md'))).toHaveLength(2);
-    expect(members.get(A)!.has(id('concepts/出处概念.md'))).toBe(true);
-    expect(topics.get(id('concepts/跨书概念.md'))).toEqual(expect.arrayContaining([A, B]));
-    expect([...members.values()].some(set => set.has(id('concepts/跨书概念.md')))).toBe(false);
-    for (const rel of ['concepts/散稿概念.md', 'concepts/孤立概念.md']) {
+    for (const rel of ['concepts/出处概念.md', 'concepts/跨书概念.md', 'concepts/旧页头概念.md', 'concepts/散稿概念.md', 'concepts/孤立概念.md']) {
       expect(topics.has(id(rel))).toBe(false);
       expect([...members.values()].some(set => set.has(id(rel)))).toBe(false);
     }
@@ -90,6 +88,7 @@ describe('mapPlacement', () => {
     '输出/成对.md': page('', '[[成对概念]]'),
     'concepts/成对概念.md': page(),
     'excerpts/书五总结.md': page('book_id: b5', '[[独占概念]]'),
+    'concepts/两头概念.md': page('', '[[甲总结]] [[乙总结]]'),
   };
   const placements = async () => mapPlacement(await build(placementFiles, [{ id: 'b5', title: '书五' }]));
 
@@ -101,13 +100,16 @@ describe('mapPlacement', () => {
     expect(placed.get(id('输出/引成员.md'))).toEqual({ kind: 'near', topic: A });
     expect(placed.get(id('输出/链中.md'))).toEqual({ kind: 'near', topic: A });
     expect(placed.get(id('concepts/链尾概念.md'))).toEqual({ kind: 'near', topic: A });
+    // 没主题、正文引了甲主题的原文：贴在甲主题旁
+    expect(placed.get(id('concepts/出处概念.md'))).toEqual({ kind: 'near', topic: A });
+    // 被甲主题的总结引用的乙主题概念：落在乙主题自己的区域
+    expect(placed.get(id('concepts/共享概念.md'))).toEqual({ kind: 'member', topic: B });
   });
 
   it('碰两个主题的与跨主题概念 / 原文是 between', async () => {
     const placed = await placements();
     expect(placed.get(id('输出/两头.md'))).toEqual({ kind: 'between' });
-    expect(placed.get(id('concepts/共享概念.md'))).toEqual({ kind: 'between' });
-    expect(placed.get(id('concepts/跨书概念.md'))).toEqual({ kind: 'between' });
+    expect(placed.get(id('concepts/两头概念.md'))).toEqual({ kind: 'between' });
     expect(placed.get('book:b2')).toEqual({ kind: 'between' });
   });
 
@@ -130,7 +132,7 @@ describe('mapPlacement', () => {
 });
 
 describe('regionAssignment / orphanNodes', () => {
-  it('只与一个主题有关的节点归那个区域（含跟着原文的卫星）；同时收进两个主题的原文与跨主题概念没有归属', async () => {
+  it('只与一个主题有关的节点归那个区域（含跟着原文的卫星）；同时收进两个主题的原文与没主题的概念没有归属', async () => {
     const graph = await build(files);
     const assigned = regionAssignment(graph);
     expect(assigned.get('book:b1')).toBe(A);
@@ -140,7 +142,7 @@ describe('regionAssignment / orphanNodes', () => {
     expect(assigned.get(id('输出/乙总结.md'))).toBe(B);
     expect(assigned.has('book:b2')).toBe(false);
     expect(assigned.has(id('excerpts/书二总结.md'))).toBe(false);
-    expect(assigned.has(id('concepts/共享概念.md'))).toBe(false);
+    expect(assigned.get(id('concepts/共享概念.md'))).toBe(B);
     expect(assigned.has(id('concepts/跨书概念.md'))).toBe(false);
     expect(assigned.has(id('concepts/孤立概念.md'))).toBe(false);
   });

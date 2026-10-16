@@ -64,17 +64,21 @@ describe('buildRelationMap', () => {
     expect(textOf('excerpts/摘录甲.md')).toBe('「摘录甲」的原文书籍是「书一」');
   });
 
-  it('主题、概念、实体页的 book_ids 生成书节点与 book 边，产出页的同名字段不冒充归属', async () => {
+  it('只有主题页的 book_ids 生成 book 边；概念 / 实体的书引用行是 link 边，残留的 book_ids 与产出页的同名字段都不冒充归属', async () => {
     const graph = await build({
       'questions/主题.md': page('book_ids: [book1]'),
-      'concepts/概念.md': page('book_ids:\n  - book2'),
+      'concepts/概念.md': page('relations:\n  parent: [主题]', '[[book:book2]] [[book:book5]]\n\n正文'),
       'entities/实体.md': page('book_ids: [book3]'),
       '输出/输出.md': page('book_ids: [book4]'),
-    }, [{ id: 'book1', title: '主题书' }, { id: 'book2', title: '概念书' }, { id: 'book3', title: '实体书' }, { id: 'book4', title: '输出书' }]);
-    expect(graph.nodes.filter(node => node.type === 'book').map(node => node.bookId)).toEqual(['book1', 'book2', 'book3']);
-    expect(graph.edges.flatMap(edge => edge.relations).filter(relation => relation.kind === 'book')).toEqual(expect.arrayContaining([
-      { source: id('concepts/概念.md'), target: 'book:book2', kind: 'book' },
-      { source: id('entities/实体.md'), target: 'book:book3', kind: 'book' },
+    }, [{ id: 'book1', title: '主题书' }, { id: 'book2', title: '概念书' }, { id: 'book3', title: '实体书' }, { id: 'book4', title: '输出书' }, { id: 'book5', title: '第二本' }]);
+    expect(graph.nodes.filter(node => node.type === 'book').map(node => node.bookId)).toEqual(['book1', 'book2', 'book5']);
+    const relations = graph.edges.flatMap(edge => edge.relations);
+    expect(relations.filter(relation => relation.kind === 'book')).toEqual([
+      { source: id('questions/主题.md'), target: 'book:book1', kind: 'book' },
+    ]);
+    expect(relations.filter(relation => relation.kind === 'link')).toEqual(expect.arrayContaining([
+      { source: id('concepts/概念.md'), target: 'book:book2', kind: 'link' },
+      { source: id('concepts/概念.md'), target: 'book:book5', kind: 'link' },
     ]));
   });
 

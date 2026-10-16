@@ -12,7 +12,6 @@
     "illegal": "名字里不能有 / \\ : * ? \" < > |，也不能以 . 开头",
     "tooLong": "名字最多 {{max}} 个字",
     "reserved": "这个名字留给规范文件了，换一个吧",
-    "attached": "「{{title}}」已经挂在这份资料下了。",
     "exists": "库里已有{{label}}「{{title}}」。挂过来就行，不会多出一份。",
     "taken": "「{{title}}」已经是一个{{label}}的名字。页面名字全库不能重复，换一个吧。",
     "new": "会新建{{label}}「{{name}}」，建好直接打开编辑。"
@@ -97,7 +96,6 @@
     "nameLabel": "{{label}}名",
     "existing": "库里已有",
     "similar": "相近的{{label}}",
-    "attachedHere": "已挂在这里",
     "attach": "挂过来"
   },
   "menu": {
@@ -121,7 +119,7 @@
     "description": "链到这个主题的页面会一起改过来。"
   },
   "deleteDialog": {
-    "outputs_other": "<b>{{count}} 篇总结</b>会一起删除。",
+    "outputs_other": "归属它的 <b>{{count}} 篇总结、概念、实体</b>会一起删除。",
     "materialsOne_other": "里面的 <b>{{count}} 份资料不会删</b>，只是不再属于这个主题。",
     "materialsOneExclusive_other": "里面的 <b>{{count}} 份资料不会删</b>，只是不再属于这个主题，其中 {{exclusive}} 份会回到未归类。",
     "materialsMany_other": "里面的 <b>{{count}} 份资料不会删</b>，只是不再属于这些主题。",
@@ -217,5 +215,9 @@
     "navLabel": "主题首页导航",
     "workspace": "工作台",
     "rootHint": "选择知识库目录后，这里会列出你的学习主题。"
+  },
+  "knowledgeMigration": {
+    "done": "已把概念和实体归到主题下",
+    "failed": "有概念或实体没能归到主题下，下次打开会再试"
   }
 }
