@@ -181,7 +181,7 @@ describe('findChunkFromDb / listChapterChunksFromDb', () => {
 });
 
 describe('countFeedUpdatesFromDb', () => {
-  it('今天的条数与 period=today 的清单同一口径：发布时间优先，上下界都卡', async () => {
+  it('今天的条数与 period=today 的清单同一口径：按拉到本机的时间，上下界都卡', async () => {
     const db = await makeMigratedDb();
     await db.execute("INSERT INTO feeds (id, title, url, created_at) VALUES ('f1', 'Latent Space', 'https://x.test/feed', 0)");
     const today = parsePeriod('today');
@@ -192,18 +192,17 @@ describe('countFeedUpdatesFromDb', () => {
         [id, 'f1', id, id, publishedAt, fetchedAt, status],
       );
     };
-    // 首次拉进来的老文章：今天到达、一个月前发布，不算今天
+    // 今天到达的都算今天（发布时间不管：一个月前发布的老文章今天才拉到，也是今天的更新）
     await item('old', today.since - 30 * day, today.since + 1000);
-    // 今天发布的（看过的也算），与没有发布时间、今天到达的
     await item('fresh', today.since + 2000, today.since + 3000, 'seen');
     await item('undated', null, today.since + 4000);
-    // 发布时间写在明天的：超出今天的上界
-    await item('future', today.until + 1, today.since + 5000);
+    // 昨天到达、今天发布的：不算今天
+    await item('yesterday', today.since + 5000, today.since - 1000);
 
     const [counts] = await countFeedUpdatesFromDb(db, today.since, today.until);
     const listed = await listFeedItemsFromDb(db, { feedId: 'f1', since: today.since, until: today.until });
-    expect(counts).toMatchObject({ feedId: 'f1', unseen: 3, today: 2 });
-    expect(listed.map(row => row.id).sort()).toEqual(['fresh', 'undated']);
+    expect(counts).toMatchObject({ feedId: 'f1', unseen: 3, today: 3 });
+    expect(listed.map(row => row.id).sort()).toEqual(['fresh', 'old', 'undated']);
     expect(counts.today).toBe(listed.length);
     db.close();
   });
@@ -238,9 +237,10 @@ describe('订阅分类与按到达时间取条目（信息速递）', () => {
     db.close();
   });
 
-  it('按到达时间左开右闭取条目（不限状态）；最晚到达不算已删除的', async () => {
+  it('按到达时间取条目，两端都含（不限状态）；最晚到达不算已删除的', async () => {
     const db = await seeded();
-    expect((await listFeedItemsFetchedBetweenFromDb(db, 100, 300)).map(item => item.id)).toEqual(['i2', 'i3']);
+    expect((await listFeedItemsFetchedBetweenFromDb(db, 100, 300)).map(item => item.id)).toEqual(['i1', 'i2', 'i3']);
+    expect((await listFeedItemsFetchedBetweenFromDb(db, 101, 300)).map(item => item.id)).toEqual(['i2', 'i3']);
     expect(await latestFeedItemFetchedAtFromDb(db)).toBe(200);
     db.close();
   });

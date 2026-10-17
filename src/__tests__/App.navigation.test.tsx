@@ -88,6 +88,7 @@ vi.mock('@/services/mcpBridgeService', () => ({ initMcpBridgeListener: vi.fn() }
 // 内容总结迁移有自己的测试（migrateSourcePages），导航测试里的假 wikiStore 没有文件树
 vi.mock('@/hooks/useSourcePageMigration', () => ({ useSourcePageMigration: vi.fn() }));
 vi.mock('@/hooks/useKnowledgeTopicMigration', () => ({ useKnowledgeTopicMigration: vi.fn() }));
+vi.mock('@/hooks/useRelationsMigration', () => ({ useRelationsMigration: vi.fn() }));
 vi.mock('@/services/output/outputService', () => ({
   isOutputRel: (rel: string) => rel.startsWith('输出/'),
 }));

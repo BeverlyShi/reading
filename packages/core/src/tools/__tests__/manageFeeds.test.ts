@@ -1,15 +1,17 @@
 /**
- * manage_feeds：订阅源的四个动作（目录 / 已关注 / 关注 / 取消关注）。
+ * manage_feeds：订阅源的五个动作（list / follow / unfollow / update / mark）。
  *
- * 覆盖：directory 按分类分组并标出已关注、关键词筛与零命中的下一步、list 按 origin 分家、
- * follow 的四种 target（目录名 / 站点链接 / RSS 直链 / rsshub://）与「已关注不重复添加」、
- * 站点没有 RSS 时的 rsshub 提示、unfollow 说清删了几条、保留几份已收录资料。
+ * 覆盖：list 合并内置目录与自己导入的源（已关注的带管理信息，按 followed / query / category 筛）；
+ * follow 的四种 target（目录名 / 站点链接 / RSS 直链 / rsshub://）、多个订阅地址给候选、放进分类（不存在就新建）、
+ * 已关注不重复添加；unfollow 目录源直接删、自己导入的先提醒带 confirm 才删；update 改源设置与分类增改删；
+ * mark 批量标已看 / 删除（只动该动的）；英文界面与 app 没开。
  */
 
 import { describe, it, expect, vi } from 'vitest';
 
 import { manageFeeds } from '../manageFeeds.js';
-import { deps, feed } from './stubs.js';
+import type { McpFeedFolder } from '../types.js';
+import { deps, feed, feedItem } from './stubs.js';
 
 const directory = [
   { category: 'AI', title: 'Latent Space', url: 'https://latent.space/feed', desc: 'AI 工程播客' },
@@ -17,156 +19,219 @@ const directory = [
   { category: '投资', title: 'SemiAnalysis', url: 'https://semianalysis.com/feed', desc: '半导体与投资分析' },
 ];
 
+const folders: McpFeedFolder[] = [
+  { id: 'd1', name: 'AI科技', position: 0 },
+  { id: 'd2', name: '投资', position: 1 },
+];
+
 const feeds = [
-  feed({ id: 'f1', title: 'Latent Space', url: 'https://latent.space/feed', siteUrl: 'https://latent.space' }),
+  feed({ id: 'f1', title: 'Latent Space', url: 'https://latent.space/feed', siteUrl: 'https://latent.space', folderId: 'd1', intervalMin: 60 }),
   feed({ id: 'f2', title: '我自己加的', url: 'rsshub://twitter/user/x', lastError: 'HTTP 503' }),
 ];
 
 const managing = (patch = {}) => deps({
   listFeeds: async () => feeds,
+  listFeedFolders: async () => folders,
   listFeedDirectory: async () => directory,
   ...patch,
 });
 
-describe('manage_feeds · directory', () => {
-  it('不传关键词按分类分组全列，已关注的打标记', async () => {
-    const result = await manageFeeds({ action: 'directory' }, managing()) as {
-      count: number; categories: Array<{ category: string; feeds: Array<Record<string, unknown>> }>;
-    };
-
-    expect(result.count).toBe(3);
-    expect(result.categories.map(group => group.category)).toEqual(['AI', '投资']);
-    expect(result.categories[0].feeds[0]).toMatchObject({ title: 'Latent Space', followed: true });
-    expect(result.categories[0].feeds[1].followed).toBeUndefined();
-  });
-
-  it('传关键词在标题与简介里筛', async () => {
-    const result = await manageFeeds({ action: 'directory', query: '投资' }, managing()) as {
-      count: number; categories: Array<{ category: string }>;
-    };
-    expect(result.count).toBe(1);
-    expect(result.categories[0].category).toBe('投资');
-  });
-
-  it('零命中时给下一步：换个词，或者直接把地址交给 follow', async () => {
-    const result = await manageFeeds({ action: 'directory', query: '没有这种源' }, managing()) as {
-      count: number; note: string;
-    };
-    expect(result.count).toBe(0);
-    expect(result.note).toContain('follow');
-  });
-});
+type Listing = {
+  count: number;
+  groups: Array<{ category: string; feeds: Array<Record<string, unknown>> }>;
+  note: string;
+};
 
 describe('manage_feeds · list', () => {
-  it('列已关注的源，带站点、类型、来源与失败原因', async () => {
-    const result = await manageFeeds({ action: 'list' }, managing()) as {
-      count: number; feeds: Array<Record<string, unknown>>;
-    };
-
-    expect(result.count).toBe(2);
-    expect(result.feeds[0]).toMatchObject({
-      feed: 'Latent Space', site: 'https://latent.space', type: 'RSS', origin: 'builtin',
+  it('一张清单：目录按分类分组、自己导入的单列一组；已关注的打标记并带管理信息', async () => {
+    const result = await manageFeeds({ action: 'list' }, managing()) as Listing;
+    expect(result.count).toBe(4);
+    expect(result.groups.map(group => group.category)).toEqual(['AI', '投资', '自己加的']);
+    expect(result.groups[0].feeds[0]).toMatchObject({
+      title: 'Latent Space', followed: true, category: 'AI科技', site: 'https://latent.space', type: 'RSS', interval_min: 60,
     });
-    expect(result.feeds[1]).toMatchObject({ type: 'RSSHub 路由', origin: 'custom', last_error: 'HTTP 503' });
+    expect(result.groups[0].feeds[1]).not.toHaveProperty('followed');
+    expect(result.groups[2].feeds[0]).toMatchObject({
+      title: '我自己加的', followed: true, self_added: true, type: 'RSSHub 路由', category: '未分类', last_error: 'HTTP 503',
+    });
   });
 
-  it('origin=custom 只给用户自己加的那些', async () => {
-    const result = await manageFeeds({ action: 'list', origin: 'custom' }, managing()) as {
-      count: number; feeds: Array<Record<string, unknown>>;
-    };
-    expect(result.count).toBe(1);
-    expect(result.feeds[0].feed).toBe('我自己加的');
+  it('followed / query / category 筛', async () => {
+    const notFollowed = await manageFeeds({ action: 'list', followed: false }, managing()) as Listing;
+    expect(notFollowed.groups.flatMap(group => group.feeds.map(row => row.title))).toEqual(['Anthropic News', 'SemiAnalysis']);
+    const invest = await manageFeeds({ action: 'list', query: '投资', followed: false }, managing()) as Listing;
+    expect(invest.groups.flatMap(group => group.feeds.map(row => row.title))).toEqual(['SemiAnalysis']);
+    const inFolder = await manageFeeds({ action: 'list', category: 'AI科技' }, managing()) as Listing;
+    expect(inFolder.groups.flatMap(group => group.feeds.map(row => row.title))).toEqual(['Latent Space']);
+    const uncategorized = await manageFeeds({ action: 'list', category: '未分类' }, managing()) as Listing;
+    expect(uncategorized.groups.flatMap(group => group.feeds.map(row => row.title))).toEqual(['我自己加的']);
   });
 
-  it('origin 写错 → 列出接受的写法', async () => {
-    await expect(manageFeeds({ action: 'list', origin: '内置' }, managing()))
-      .rejects.toThrow(/builtin（来自内置目录）、custom/);
+  it('query 几个说法一次传：命中任一个就算，命中多的排前面；返回带上用户已有的分类', async () => {
+    const result = await manageFeeds({ action: 'list', query: 'AI 工程 半导体' }, managing()) as Listing & { your_categories: string[] };
+    expect(result.groups.flatMap(group => group.feeds.map(row => row.title))).toEqual(['Latent Space', 'Anthropic News', 'SemiAnalysis']);
+    expect(result.your_categories).toEqual(['AI科技', '投资']);
+    const quoted = await manageFeeds({ action: 'list', query: '"工程 半导体"' }, managing()) as Listing;
+    expect(quoted.count).toBe(0);
+  });
+
+  it('零命中给下一步；分类不命中给候选', async () => {
+    const empty = await manageFeeds({ action: 'list', query: '没有这种源' }, managing()) as Listing;
+    expect(empty.count).toBe(0);
+    expect(empty.note).toContain('follow');
+    await expect(manageFeeds({ action: 'list', category: 'AI 科技 周报' }, managing())).rejects.toThrow(/AI科技/);
   });
 });
 
 describe('manage_feeds · follow', () => {
   const followed = { feedId: 'f9', title: 'SemiAnalysis', siteUrl: 'https://semianalysis.com', itemCount: 30 };
 
-  it('传目录里的名字就能关注，不必要求用户给地址', async () => {
+  it('传目录里的名字就能关注；首次拉到的说清按已看处理', async () => {
     const followFeed = vi.fn().mockResolvedValue(followed);
     const result = await manageFeeds({ action: 'follow', target: 'semianalysis' }, managing({ followFeed })) as {
       status: string; feed: string; first_fetch_items: number; note: string;
     };
-
-    expect(followFeed).toHaveBeenCalledWith('https://semianalysis.com/feed');
+    expect(followFeed).toHaveBeenCalledWith('https://semianalysis.com/feed', null);
     expect(result).toMatchObject({ status: 'followed', feed: 'SemiAnalysis', first_fetch_items: 30 });
-    // 不说这句，模型会紧接着告诉用户「订阅成功但没有更新」
     expect(result.note).toContain('按已看处理、不算更新');
   });
 
-  it('站点链接走发现流程', async () => {
-    const discoverFeed = vi.fn().mockResolvedValue({ feedUrl: 'https://eng.anthropic.com/rss.xml' });
-    const followFeed = vi.fn().mockResolvedValue({ ...followed, title: 'Anthropic Engineering' });
-    await manageFeeds(
-      { action: 'follow', target: 'https://eng.anthropic.com' },
-      managing({ discoverFeed, followFeed }),
-    );
+  it('带 category：已有的同名分类直接放进去，没有就新建（不模糊匹配到别的分类）', async () => {
+    const followFeed = vi.fn().mockResolvedValue(followed);
+    const createFeedFolder = vi.fn().mockResolvedValue({ id: 'd9', name: '科技', position: 2 });
+    await manageFeeds({ action: 'follow', target: 'semianalysis', category: '投资' }, managing({ followFeed, createFeedFolder }));
+    expect(followFeed).toHaveBeenLastCalledWith('https://semianalysis.com/feed', 'd2');
+    expect(createFeedFolder).not.toHaveBeenCalled();
 
-    expect(discoverFeed).toHaveBeenCalledWith('https://eng.anthropic.com');
-    expect(followFeed).toHaveBeenCalledWith('https://eng.anthropic.com/rss.xml');
+    const result = await manageFeeds({ action: 'follow', target: 'semianalysis', category: '科技', new_category: true }, managing({ followFeed, createFeedFolder })) as {
+      category: string; note: string;
+    };
+    expect(createFeedFolder).toHaveBeenCalledWith('科技');
+    expect(followFeed).toHaveBeenLastCalledWith('https://semianalysis.com/feed', 'd9');
+    expect(result.category).toBe('科技');
+    expect(result.note).toContain('新建的');
   });
 
-  it('rsshub:// 路由直接用，不走发现', async () => {
+  it('站点链接走发现流程；声明了好几个订阅地址就给候选、不关注', async () => {
+    const followFeed = vi.fn().mockResolvedValue({ ...followed, title: 'Anthropic Engineering' });
+    const single = vi.fn().mockResolvedValue({ feedUrl: 'https://eng.anthropic.com/rss.xml' });
+    await manageFeeds({ action: 'follow', target: 'https://eng.anthropic.com' }, managing({ discoverFeed: single, followFeed }));
+    expect(followFeed).toHaveBeenCalledWith('https://eng.anthropic.com/rss.xml', null);
+
+    followFeed.mockClear();
+    const several = vi.fn().mockResolvedValue({
+      feedUrl: 'https://x.test/posts.xml',
+      candidates: [{ url: 'https://x.test/posts.xml', title: '文章' }, { url: 'https://x.test/comments.xml', title: '评论' }],
+    });
+    const result = await manageFeeds({ action: 'follow', target: 'https://x.test' }, managing({ discoverFeed: several, followFeed })) as {
+      status: string; candidates: unknown[]; note: string;
+    };
+    expect(followFeed).not.toHaveBeenCalled();
+    expect(result.status).toBe('choose');
+    expect(result.candidates).toEqual([{ url: 'https://x.test/posts.xml', title: '文章' }, { url: 'https://x.test/comments.xml', title: '评论' }]);
+  });
+
+  it('rsshub:// 路由直接用；已关注过 → 直接说已关注；没有 RSS → 建议 rsshub', async () => {
     const discoverFeed = vi.fn();
     const followFeed = vi.fn().mockResolvedValue({ ...followed, title: '某个路由' });
-    await manageFeeds(
-      { action: 'follow', target: 'rsshub://twitter/user/y' },
-      managing({ discoverFeed, followFeed }),
-    );
-
+    await manageFeeds({ action: 'follow', target: 'rsshub://twitter/user/y' }, managing({ discoverFeed, followFeed }));
     expect(discoverFeed).not.toHaveBeenCalled();
-    expect(followFeed).toHaveBeenCalledWith('rsshub://twitter/user/y');
+    expect(followFeed).toHaveBeenCalledWith('rsshub://twitter/user/y', null);
+
+    const exists = await manageFeeds({ action: 'follow', target: 'latent space' }, managing({ followFeed })) as { status: string; note: string };
+    expect(exists.status).toBe('exists');
+    expect(exists.note).toContain('已关注，叫「Latent Space」');
+
+    await expect(manageFeeds({ action: 'follow', target: 'https://example.com' }, managing({ discoverFeed: async () => null, followFeed })))
+      .rejects.toThrow(/没有公开 RSS[\s\S]*rsshub:\/\//);
   });
 
-  it('已关注过 → 直接说已关注，不重复添加', async () => {
-    const followFeed = vi.fn();
-    const result = await manageFeeds({ action: 'follow', target: 'latent space' }, managing({ followFeed })) as {
-      status: string; note: string;
-    };
-
-    expect(followFeed).not.toHaveBeenCalled();
-    expect(result.status).toBe('exists');
-    expect(result.note).toContain('已关注，叫「Latent Space」');
-  });
-
-  it('站点打得开但没有 RSS → 建议试 rsshub:// 路由', async () => {
-    const followFeed = vi.fn();
-    await expect(manageFeeds(
-      { action: 'follow', target: 'https://example.com' },
-      managing({ discoverFeed: async () => null, followFeed }),
-    )).rejects.toThrow(/没有公开 RSS[\s\S]*rsshub:\/\//);
-    expect(followFeed).not.toHaveBeenCalled();
-  });
-
-  it('目录与已关注里都没有这个名字 → 给相近的，并提示可以直接给地址', async () => {
+  it('名字都不命中 → 给相近的；缺 target → 说要传什么并附示例', async () => {
     await expect(manageFeeds({ action: 'follow', target: 'SemiAnalyst' }, managing({ followFeed: vi.fn() })))
-      .rejects.toThrow(/相近的有：SemiAnalysis[\s\S]*直接把地址传给 target/);
+      .rejects.toThrow(/相近的有：SemiAnalysis[\s\S]*直接把地址放进 targets/);
+    await expect(manageFeeds({ action: 'follow' }, managing({ followFeed: vi.fn() })))
+      .rejects.toThrow('action=follow 要传 targets，例如 {"action":"follow","targets":["https://sspai.com"]}。');
   });
 
-  it('缺 target → 报缺参数，不写库', async () => {
-    const followFeed = vi.fn();
-    await expect(manageFeeds({ action: 'follow' }, managing({ followFeed })))
-      .rejects.toThrow('缺少 target 参数');
+  it('一次关注几个：逐个给结果，已关注 / 失败不拖累其他的，分类只建一次', async () => {
+    const followFeed = vi.fn(async (url: string) => (
+      url.includes('anthropic') ? { feedId: 'f8', title: 'Anthropic News', itemCount: 10 } : followed));
+    const createFeedFolder = vi.fn().mockResolvedValue({ id: 'd9', name: '科技', position: 2 });
+    const result = await manageFeeds({
+      action: 'follow', targets: ['semianalysis', 'Anthropic News', 'Latent Space', 'SemiAnalyst 周刊'], category: '科技', new_category: true,
+    }, managing({ followFeed, createFeedFolder })) as {
+      category: string; category_created: boolean; results: Array<{ target: string; status: string; feed?: string; reason?: string }>;
+      summary: string; note: string;
+    };
+    expect(followFeed).toHaveBeenCalledTimes(2);
+    expect(followFeed).toHaveBeenCalledWith('https://semianalysis.com/feed', 'd9');
+    expect(createFeedFolder).toHaveBeenCalledTimes(1);
+    expect(result.results.map(row => row.status)).toEqual(['followed', 'followed', 'exists', 'failed']);
+    expect(result.results[2].feed).toBe('Latent Space');
+    expect(result.results[3].reason).toMatch(/相近的有：SemiAnalysis/);
+    expect(result).toMatchObject({ category: '科技', category_created: true });
+    expect(result.summary).toBe('4 个里新关注 2 个，放进了分类「科技」（新建的）；已关注过 1 个、要选地址 0 个、失败 1 个。');
+    expect(result.note).toContain('按已看处理、不算更新');
+  });
+
+  it('分类不存在又没带 new_category：一个都不关注，列出已有分类与相近的', async () => {
+    const followFeed = vi.fn().mockResolvedValue(followed);
+    const createFeedFolder = vi.fn();
+    await expect(manageFeeds({ action: 'follow', targets: ['semianalysis'], category: '投资分析' }, managing({ followFeed, createFeedFolder })))
+      .rejects.toThrow(/还没有叫「投资分析」的分类，本次一个都没有关注。相近的有：投资。用户已有的分类：AI科技、投资。[\s\S]*new_category: true/);
     expect(followFeed).not.toHaveBeenCalled();
+    expect(createFeedFolder).not.toHaveBeenCalled();
+    // 「未分类」不算新分类
+    await manageFeeds({ action: 'follow', target: 'semianalysis', category: '未分类' }, managing({ followFeed, createFeedFolder }));
+    expect(followFeed).toHaveBeenLastCalledWith('https://semianalysis.com/feed', null);
+  });
+
+  it('一次关注几个全都没成：不留一个空分类', async () => {
+    const createFeedFolder = vi.fn();
+    const result = await manageFeeds({ action: 'follow', targets: ['Latent Space', '不存在的源 XYZ'], category: '科技', new_category: true },
+      managing({ followFeed: vi.fn(), createFeedFolder })) as { results: Array<{ status: string }> };
+    expect(result.results.map(row => row.status)).toEqual(['exists', 'failed']);
+    expect(createFeedFolder).not.toHaveBeenCalled();
   });
 });
 
 describe('manage_feeds · unfollow', () => {
-  it('删源连带删条目，返回保留了几份已收录资料', async () => {
+  it('目录里的源：直接删，连带删条目，说清保留了几份已收录资料', async () => {
     const unfollowFeed = vi.fn();
     const result = await manageFeeds({ action: 'unfollow', feed: 'latent' }, managing({
       unfollowFeed,
       countFeedItems: async () => ({ total: 42, saved: 3 }),
-    })) as { feed: string; removed_items: number; kept_books: number; note: string };
-
+    })) as { status: string; removed_items: number; kept_books: number; note: string };
     expect(unfollowFeed).toHaveBeenCalledWith('f1');
-    expect(result).toMatchObject({ feed: 'Latent Space', removed_items: 42, kept_books: 3 });
-    expect(result.note).toContain('保留');
+    expect(result).toMatchObject({ status: 'unfollowed', removed_items: 42, kept_books: 3 });
+  });
+
+  it('自己导入的源：第一次只提醒、不删；带 confirm: true 才删', async () => {
+    const unfollowFeed = vi.fn();
+    const counting = { unfollowFeed, countFeedItems: async () => ({ total: 5, saved: 0 }) };
+    const first = await manageFeeds({ action: 'unfollow', feed: '我自己加的' }, managing(counting)) as { status: string; note: string };
+    expect(first.status).toBe('needs_confirm');
+    expect(first.note).toMatch(/内置目录里没有它[\s\S]*重新贴一次链接[\s\S]*confirm: true/);
+    expect(unfollowFeed).not.toHaveBeenCalled();
+
+    const second = await manageFeeds({ action: 'unfollow', feed: '我自己加的', confirm: true }, managing(counting)) as { status: string };
+    expect(second.status).toBe('unfollowed');
+    expect(unfollowFeed).toHaveBeenCalledWith('f2');
+  });
+
+  it('一次取消几个：目录源直接删，自己导入的等确认，不命中的单列失败', async () => {
+    const unfollowFeed = vi.fn();
+    const result = await manageFeeds({ action: 'unfollow', feeds: ['latent', '我自己加的', 'Latent Spice 周刊'] }, managing({
+      unfollowFeed,
+      countFeedItems: async () => ({ total: 42, saved: 3 }),
+    })) as { results: Array<{ feed: string; status: string }>; summary: string; note: string };
+    expect(unfollowFeed).toHaveBeenCalledTimes(1);
+    expect(unfollowFeed).toHaveBeenCalledWith('f1');
+    expect(result.results.map(row => [row.feed, row.status])).toEqual([
+      ['Latent Space', 'unfollowed'], ['我自己加的', 'needs_confirm'], ['Latent Spice 周刊', 'failed'],
+    ]);
+    expect(result.summary).toBe('3 个里取消了 1 个（删掉 42 条条目）；等用户确认 1 个、失败 1 个。');
+    expect(result.note).toMatch(/「我自己加的」是用户自己导入的源[\s\S]*confirm: true/);
   });
 
   it('名字不命中 → 给候选，不删任何东西', async () => {
@@ -177,40 +242,117 @@ describe('manage_feeds · unfollow', () => {
   });
 });
 
+describe('manage_feeds · update', () => {
+  it('改源：暂停、频率、放进分类（「未分类」= 移出）一次改几个源', async () => {
+    const updateFeeds = vi.fn();
+    const result = await manageFeeds({
+      action: 'update', feeds: ['latent', '我自己加的'], paused: true, interval: '1d', category: '未分类',
+    }, managing({ updateFeeds })) as { feeds: string[]; changed: string[] };
+    expect(updateFeeds).toHaveBeenCalledWith(['f1', 'f2'], { paused: true, intervalMin: 1440, folderId: null });
+    expect(result.feeds).toEqual(['Latent Space', '我自己加的']);
+    expect(result.changed).toEqual(['暂停拉取', '拉取频率改成 1d', '移出分类（未分类）']);
+  });
+
+  it('改显示名称只能一个源；频率写错、什么都没改都拒', async () => {
+    const updateFeeds = vi.fn();
+    await manageFeeds({ action: 'update', feeds: ['latent'], title: 'LS' }, managing({ updateFeeds }));
+    expect(updateFeeds).toHaveBeenCalledWith(['f1'], { title: 'LS' });
+    await expect(manageFeeds({ action: 'update', feeds: ['latent', '我自己加的'], title: 'LS' }, managing({ updateFeeds })))
+      .rejects.toThrow(/一次只能改一个源/);
+    await expect(manageFeeds({ action: 'update', feeds: ['latent'], interval: '2h' }, managing({ updateFeeds })))
+      .rejects.toThrow(/15m \/ 1h \/ 6h \/ 1d/);
+    await expect(manageFeeds({ action: 'update', feeds: ['latent'] }, managing({ updateFeeds })))
+      .rejects.toThrow(/paused \/ interval \/ category \/ title 至少传一个/);
+  });
+
+  it('改分类本身：新建、改名（重名拒）、删除（只删分组）', async () => {
+    const createFeedFolder = vi.fn().mockResolvedValue({ id: 'd9', name: '播客', position: 2 });
+    const renameFeedFolder = vi.fn();
+    const deleteFeedFolder = vi.fn();
+    const writes = managing({ createFeedFolder, renameFeedFolder, deleteFeedFolder });
+
+    expect(await manageFeeds({ action: 'update', category: '播客' }, writes)).toMatchObject({ status: 'created', category: '播客' });
+    expect(await manageFeeds({ action: 'update', category: '投资' }, writes)).toMatchObject({ status: 'exists' });
+    expect(await manageFeeds({ action: 'update', category: 'AI科技', new_name: '人工智能' }, writes)).toMatchObject({ status: 'renamed' });
+    expect(renameFeedFolder).toHaveBeenCalledWith('d1', '人工智能');
+    await expect(manageFeeds({ action: 'update', category: 'AI科技', new_name: '投资' }, writes)).rejects.toThrow(/已经有一个叫「投资」的分类/);
+    const removed = await manageFeeds({ action: 'update', category: '投资', delete_category: true }, writes) as { note: string };
+    expect(deleteFeedFolder).toHaveBeenCalledWith('d2');
+    expect(removed.note).toMatch(/只删了分组[\s\S]*仍然关注着/);
+    await expect(manageFeeds({ action: 'update' }, writes)).rejects.toThrow(/action=update 要传 feeds 或 category/);
+  });
+});
+
+describe('manage_feeds · mark', () => {
+  const items = [
+    feedItem({ id: 'aaaa1111-x', feedId: 'f1', status: 'unseen', fetchedAt: 1 }),
+    feedItem({ id: 'bbbb2222-x', feedId: 'f1', status: 'seen', fetchedAt: 2 }),
+    feedItem({ id: 'cccc3333-x', feedId: 'f1', status: 'saved', fetchedAt: 3 }),
+  ];
+
+  it('按源标已看：只动未看的（已看、已收录的不动）', async () => {
+    const setFeedItemsStatus = vi.fn();
+    const listFeedItems = vi.fn().mockResolvedValue(items);
+    const result = await manageFeeds({ action: 'mark', status: 'seen', feed: 'latent' }, managing({ setFeedItemsStatus, listFeedItems })) as { changed: number };
+    expect(listFeedItems).toHaveBeenCalledWith(expect.objectContaining({ feedIds: ['f1'] }));
+    expect(setFeedItemsStatus).toHaveBeenCalledWith(['aaaa1111-x'], 'seen');
+    expect(result.changed).toBe(1);
+  });
+
+  it('按分类删除，可叠加 period；已收录的不删', async () => {
+    const setFeedItemsStatus = vi.fn();
+    const listFeedItems = vi.fn().mockResolvedValue(items);
+    const result = await manageFeeds({ action: 'mark', status: 'deleted', category: 'AI科技', period: 'today' }, managing({ setFeedItemsStatus, listFeedItems })) as {
+      changed: number; note: string;
+    };
+    expect(listFeedItems).toHaveBeenCalledWith(expect.objectContaining({ feedIds: ['f1'], since: expect.any(Number), until: expect.any(Number) }));
+    expect(setFeedItemsStatus).toHaveBeenCalledWith(['aaaa1111-x', 'bbbb2222-x'], 'ignored');
+    expect(result.note).toMatch(/已收录进主题的不受影响/);
+  });
+
+  it('按条目短 ID 改；status 与范围缺了都拒，一条都不改', async () => {
+    const setFeedItemsStatus = vi.fn();
+    const findFeedItemsByIdPrefix = vi.fn(async (prefix: string) => items.filter(item => item.id.startsWith(prefix)));
+    await manageFeeds({ action: 'mark', status: 'seen', items: ['aaaa1111'] }, managing({ setFeedItemsStatus, findFeedItemsByIdPrefix }));
+    expect(setFeedItemsStatus).toHaveBeenCalledWith(['aaaa1111-x'], 'seen');
+    await expect(manageFeeds({ action: 'mark', items: ['aaaa1111'] }, managing({ setFeedItemsStatus }))).rejects.toThrow(/action=mark 要传 status/);
+    await expect(manageFeeds({ action: 'mark', status: 'read', items: ['aaaa1111'] }, managing({ setFeedItemsStatus }))).rejects.toThrow(/seen（标已看）或 deleted/);
+    await expect(manageFeeds({ action: 'mark', status: 'seen' }, managing({ setFeedItemsStatus }))).rejects.toThrow(/items（条目短 ID）、feed（整个源）、category（整个分类）至少传一个/);
+    await expect(manageFeeds({ action: 'mark', status: 'seen', items: ['zzzz'] }, managing({ setFeedItemsStatus, findFeedItemsByIdPrefix })))
+      .rejects.toThrow(/没有短 ID 为「zzzz」的条目/);
+    expect(setFeedItemsStatus).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('manage_feeds · action 本身', () => {
-  it('缺 action / 写错 action → 列出四个可用动作', async () => {
-    await expect(manageFeeds({}, managing())).rejects.toThrow(/缺少 action[\s\S]*directory \/ list \/ follow \/ unfollow/);
-    await expect(manageFeeds({ action: 'delete' }, managing()))
-      .rejects.toThrow(/directory \/ list \/ follow \/ unfollow/);
+  it('缺 action / 写错 action → 列出五个动作与各自要传什么；用不上的参数注明忽略', async () => {
+    await expect(manageFeeds({}, managing())).rejects.toThrow(/manage_feeds 缺少 action 参数（必传）[\s\S]*list[\s\S]*follow[\s\S]*unfollow[\s\S]*update[\s\S]*mark/);
+    await expect(manageFeeds({ action: 'directory' }, managing())).rejects.toThrow(/action「directory」认不出来/);
+    const listed = await manageFeeds({ action: 'list', target: 'x' }, managing()) as { ignored: string };
+    expect(listed.ignored).toBe('action=list 用不上这些参数，这次忽略了：target。');
   });
 
   it('app 没开（依赖里没有目录与关注这些能力）→ 说清要 app 在跑', async () => {
-    await expect(manageFeeds({ action: 'directory' }, deps()))
-      .rejects.toThrow(/由 Reading app 执行[\s\S]*打开 Reading app 后重试/);
+    await expect(manageFeeds({ action: 'list' }, deps())).rejects.toThrow(/由 Reading app 执行[\s\S]*打开 Reading app 后重试/);
   });
 });
 
 describe('manage_feeds · 英文界面', () => {
   const en = (patch = {}) => managing({ uiLanguage: async () => 'en', ...patch });
 
-  it('提示、类型与报错都是英文', async () => {
-    const empty = await manageFeeds({ action: 'directory', query: '没有这种源' }, en()) as { note: string };
-    expect(empty.note).toMatch(/^No matching feeds in the directory/);
+  it('提示、分组名、类型与报错都是英文', async () => {
+    const empty = await manageFeeds({ action: 'list', query: '没有这种源' }, en()) as Listing;
+    expect(empty.note).toMatch(/^No matching feeds/);
+    const list = await manageFeeds({ action: 'list' }, en()) as Listing;
+    expect(list.groups[2]).toMatchObject({ category: 'Self-added' });
+    expect(list.groups[2].feeds[0]).toMatchObject({ type: 'RSSHub route', category: 'Uncategorized' });
 
-    const list = await manageFeeds({ action: 'list' }, en()) as { feeds: Array<Record<string, unknown>>; note: string };
-    expect(list.feeds[1].type).toBe('RSSHub route');
-    expect(list.note).toMatch(/use check_feeds/);
-
-    const unfollowed = await manageFeeds({ action: 'unfollow', feed: 'latent' }, en({
-      unfollowFeed: vi.fn(),
-      countFeedItems: async () => ({ total: 42, saved: 3 }),
-    })) as { note: string };
-    expect(unfollowed.note).toBe('Unfollowed "Latent Space" and deleted its 42 items; the 3 sources already saved into topics were kept untouched.');
+    const reminder = await manageFeeds({ action: 'unfollow', feed: '我自己加的' }, en({ unfollowFeed: vi.fn() })) as { note: string };
+    expect(reminder.note).toMatch(/not in the built-in directory[\s\S]*confirm: true/);
 
     await expect(manageFeeds({ action: 'unfollow', feed: 'Latent Spice 周刊' }, en({ unfollowFeed: vi.fn() })))
       .rejects.toThrow(/No feed named "Latent Spice 周刊"\. Similar names: Latent Space/);
-    await expect(manageFeeds({}, en())).rejects.toThrow(/^Missing the action parameter\. Available: directory \/ list/);
-    await expect(manageFeeds({ action: 'directory' }, deps({ uiLanguage: async () => 'en' })))
-      .rejects.toThrow(/has to run in the Reading app/);
+    await expect(manageFeeds({}, en())).rejects.toThrow(/^manage_feeds is missing the action parameter \(required\); options: list/);
+    await expect(manageFeeds({ action: 'list' }, deps({ uiLanguage: async () => 'en' }))).rejects.toThrow(/has to run in the Reading app/);
   });
 });

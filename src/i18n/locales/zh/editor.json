@@ -135,6 +135,8 @@
     "dirty": "有 AI 改动待确认",
     "acceptAllTitle": "全部保留：清掉批注，文件内容不变",
     "acceptAll": "全部保留",
+    "revertAllTitle": "全部撤销：整篇回到你最后保存的那一版",
+    "revertAll": "全部撤销",
     "collapseNotes": "收起批注",
     "expandNotes": "展开批注",
     "citeBlocked": "批注展开时复制不带出处，收起批注后再复制",
@@ -194,7 +196,6 @@
     "updated": "{{date}}更新",
     "created": "{{date}}创建",
     "mergedFrom": "合并自：",
-    "conflicts": "与其他页面存在未裁决冲突",
     "saveFailedRetry": "保存失败，请重试后再点完成",
     "savedShared_other": "已保存，{{count}} 个主题里看到的都是新版本"
   },

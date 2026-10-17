@@ -9,7 +9,7 @@ import type { WikiIndex, WikiPage } from './wikiIndex';
  *     两样都在索引的 linkNames 里（extractLinks 连引用块出处一起收）；
  *   · 摘录：页头 `book_id` 是这本书的摘录页；
  *   · 概念 / 实体：自己正文引用了这本书的（同总结，书链接或引用块），并上与上面那些总结直接相连的
- *     （正文链接、页头关系、反链）。不沿知识页继续扩散；页头 book_ids 已退役，不看。
+ *     （正文链接、反链）。不沿知识页继续扩散；页头 book_ids 已退役，不看。
  */
 export function collectBookKnowledge(index: WikiIndex, bookId: string) {
   const names = buildNameIndex(index);
@@ -20,7 +20,7 @@ export function collectBookKnowledge(index: WikiIndex, bookId: string) {
   const knowledge = new Map<string, WikiPage>();
   for (const summary of summaries) {
     const targets = [
-      ...summary.outLinks, ...Object.values(summary.relations).flat(),
+      ...summary.outLinks,
       ...(index.backlinks.get(summary.rel) ?? []),
     ];
     for (const target of targets) {

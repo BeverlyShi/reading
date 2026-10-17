@@ -1,7 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { JSONContent } from '@tiptap/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { emptyRelations } from '@/services/wiki/frontmatter';
 import { emptyWikiIndex, type WikiIndex, type WikiPage } from '@/services/wiki/wikiIndex';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
@@ -18,7 +17,7 @@ function makeBook(id: string, title: string, createdAt: number, extra: Partial<B
   return { id, title, author: '', language: 'zh', format: 'epub', filePath: `/${id}.epub`, createdAt, ...extra };
 }
 function page(rel: string, type: WikiPage['type'], title: string, extra: Partial<WikiPage> = {}): WikiPage {
-  return { rel, type, title, status: '未解答', createdAt: null, mtimeMs: 1, mergedFrom: [], relations: emptyRelations(),
+  return { rel, type, title, status: '未解答', createdAt: null, mtimeMs: 1, mergedFrom: [], topic: null,
     bookId: null, summary: '', outLinks: [], danglingLinks: [], linkNames: [], parseWarnings: [], ...extra };
 }
 /** 装一份索引：出入链按 outLinks 反推 */
@@ -39,7 +38,7 @@ const other = page('questions/另一个主题.md', 'question', '另一个主题'
 const concept = page('concepts/锚定效应.md', 'concept', '锚定效应', { mtimeMs: 5 });
 const entity = page('entities/卡尼曼.md', 'entity', '卡尼曼', { mtimeMs: 6 });
 const output = page('输出/当前总结.md', 'output', '当前总结', {
-  relations: { ...emptyRelations(), parent: ['当前主题'] }, outLinks: [topic.rel, concept.rel], mtimeMs: 40,
+  topic: '当前主题', outLinks: [topic.rel, concept.rel], mtimeMs: 40,
 });
 const excerpt = page('excerpts/锚定摘录.md', 'excerpt', '锚定摘录', { bookId: 'b1', mtimeMs: 100 });
 const index = makeIndex([topic, other, concept, entity, output, excerpt]);

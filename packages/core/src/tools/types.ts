@@ -142,7 +142,7 @@ export interface McpFeedItem {
 
 /**
  * 条目流的筛选条件。**筛选由取数侧做完**（无头侧一条 SQL，app 侧在 feedRepo 的结果上筛），
- * 时间窗按「发布时间，没有就用到达时间」比，与库里 COALESCE(published_at, fetched_at) 同一把尺子。
+ * 时间窗按拉到本机的时间（fetched_at）比，与速递的素材窗口同一把尺子；按到达时间倒序。
  */
 export interface McpFeedItemQuery {
   feedId?: string;
@@ -193,7 +193,7 @@ export interface McpDigestEntry {
   meta: McpDigestMeta;
 }
 
-/** 一篇主题总结（`输出/` 下的文档）与它挂在哪几个研究主题下（页头 relations.parent，已去掉 [[ ]]） */
+/** 一篇总结（`输出/` 下的文档）与它属于的研究主题（页头 topic，已去掉 [[ ]]） */
 export interface McpTopicSummary {
   title: string;
   topics: string[];
@@ -210,15 +210,6 @@ export interface McpDirectoryFeed {
 
 /** wiki 页面的六类（同前端 WikiPageType，core 只是把取值抄过来） */
 export type McpWikiPageType = 'question' | 'source' | 'excerpt' | 'concept' | 'entity' | 'output';
-
-/** 页头 relations 下的五种关系（同前端 WikiRelations，键名照驼峰） */
-export interface McpWikiRelations {
-  parent: string[];
-  children: string[];
-  related: string[];
-  dependsOn: string[];
-  conflictsWith: string[];
-}
 
 /**
  * 一张 wiki 页面的索引行（前端 WikiPage 的子集）。**刻意只声明工具读得到的那几个字段**：
@@ -250,10 +241,9 @@ export interface McpWikiPage {
   materialBookIds?: string[];
   /**
    * 只对 output / concept / entity 有意义：这篇属于哪个主题（单一归属，正常恰好一个），已解析成主题名。
-   * 同样由 app 侧算好（topicStats.outputTopicRels）：只看页头 relations.parent，正文链接不算归属。
+   * 同样由 app 侧算好（topicStats.pageTopicRels）：只看页头 topic，正文链接不算归属。
    */
   topicNames?: string[];
-  relations: McpWikiRelations;
   /** 文件修改时间（毫秒），前端取自列树 */
   updatedAt?: number | null;
 }
@@ -285,15 +275,27 @@ export interface McpTopicRef {
 /** 发现出来的订阅地址（app 的 discoverFeed 的子集） */
 export interface McpDiscoveredFeed {
   feedUrl: string;
+  /** 站点声明了不止一个订阅地址时的全部候选（让用户选，manage_feeds follow 不自己挑） */
+  candidates?: Array<{ url: string; title?: string }>;
+}
+
+/** manage_feeds update 改一个源的哪几项（只给要改的） */
+export interface McpFeedPatch {
+  /** true = 暂停拉取 */
+  paused?: boolean;
+  /** 拉取间隔（分钟） */
+  intervalMin?: number;
+  /** 放进哪个分类；null = 移出分类（未分类） */
+  folderId?: string | null;
+  /** 显示名称 */
+  title?: string;
 }
 
 /**
- * 关系地图里一条关系的七种种类：前端 RelationKind 加上「页面挂原文」的 book，再加「主题收录资料」
- * 的 material（主题 → 原文）。material 前端的图里没有——那边把它记成 book / link，
- * 工具取图时改记（getRelationMap 的 withMaterialEdges）。
+ * 关系地图里一条关系的三种种类（同前端）：正文链接 link、主题收录 includes（主题 → 它的原文 /
+ * 总结 / 概念 / 实体）、摘录挂原文 book。页头的五种页面关系已退役（需求四）。
  */
-export type McpRelationKind =
-  | 'parent' | 'related' | 'depends' | 'conflict' | 'link' | 'book' | 'material';
+export type McpRelationKind = 'link' | 'includes' | 'book';
 
 /**
  * 关系地图的一个节点。**id 带着身份**：页面是 `page:<rel>`、原文是 `book:<id>`——
@@ -322,13 +324,11 @@ export interface McpRelationMapEdge {
   source: string;
   target: string;
   relations: McpRelationMapRelation[];
-  /** 这两个节点之间有「标记为冲突」的关系 */
-  conflict: boolean;
 }
 
 /**
  * 整库关系图（前端 RelationMap 的子集）。**刻意只声明工具读得到的那几个字段**：
- * 图怎么建（页头关系、正文链接、归属）全在前端 src/services/wiki/relationMap.ts，
+ * 图怎么建（正文链接、主题收录、摘录挂原文）全在前端 src/services/wiki/relationMap.ts，
  * core 只拿结果算概览与邻域，不认识 WikiIndex。
  */
 export interface McpRelationMap {
@@ -402,12 +402,12 @@ export interface McpToolDeps {
   updateFeedItemContent: (itemId: string, contentHtml: string) => Promise<void>;
   /** 全部分类（feed_folders），按侧栏顺序；源归哪个分类看 McpFeed.folderId */
   listFeedFolders: () => Promise<McpFeedFolder[]>;
-  /** 按到达时间取条目（速递窗口）：start < fetched_at ≤ end，不限状态（已删除的由工具筛） */
+  /** 按到达时间取条目（速递窗口）：start ≤ fetched_at ≤ end，不限状态（已删除的由工具筛） */
   listFeedItemsFetchedBetween: (start: number, end: number) => Promise<McpFeedItem[]>;
   /** 未删除（status ≠ ignored）条目里最晚的到达时间，即速递的「数据截至」；一条都没有返回 null */
   latestFeedItemFetchedAt: () => Promise<number | null>;
 
-  // ── 信息速递（check_feeds 素材档 / write_feed_digest）──────────────────────
+  // ── 信息速递（check_feeds 素材档 / edit_page 的速递 create）──────────────────────
   //
   // 速递与主题介绍是 wiki 根下的普通文件（不进索引），两个宿主都能读写：app 走 wikiService，
   // 无头侧直接读写文件系统（wiki 根读 settings 表的 wiki_root）。所以这几件**不带 `?`**——
@@ -423,7 +423,7 @@ export interface McpToolDeps {
   readTopicIntro: () => Promise<string | null>;
   /** 研究主题名（questions/ 下的主题文件） */
   listResearchTopics: () => Promise<string[]>;
-  /** 主题总结（`输出/` 下的文档）与它挂在哪几个研究主题下（页头 relations.parent） */
+  /** 总结（`输出/` 下的文档）与它属于的研究主题（页头 topic） */
   listTopicSummaries: () => Promise<McpTopicSummary[]>;
 
   /** 让调度器把到期的源拉一遍（限时）。字段缺席 = app 没开，这一次只读库 */
@@ -432,10 +432,18 @@ export interface McpToolDeps {
   fetchFullContent?: (url: string) => Promise<string | null>;
   /** 从一个站点 / RSS 地址发现订阅地址；找不到返回 null */
   discoverFeed?: (target: string) => Promise<McpDiscoveredFeed | null>;
-  /** 关注一个源：登记 → 抓图标 → 首次拉取（历史条目标已看） */
-  followFeed?: (feedUrl: string) => Promise<McpFollowResult>;
+  /** 关注一个源：登记（可直接放进分类）→ 抓图标 → 首次拉取（历史条目标已看） */
+  followFeed?: (feedUrl: string, folderId?: string | null) => Promise<McpFollowResult>;
   /** 取消关注：删源连带删它的条目（已收录进主题的资料不动） */
   unfollowFeed?: (feedId: string) => Promise<void>;
+  /** 改一个或几个源的设置（暂停 / 间隔 / 分类 / 名称），走 inboxStore 让界面跟着变 */
+  updateFeeds?: (feedIds: string[], patch: McpFeedPatch) => Promise<void>;
+  /** 订阅分类的增改删：删分类只删分组，里面的源退回未分类 */
+  createFeedFolder?: (name: string) => Promise<McpFeedFolder>;
+  renameFeedFolder?: (folderId: string, name: string) => Promise<void>;
+  deleteFeedFolder?: (folderId: string) => Promise<void>;
+  /** 批量改条目状态（manage_feeds mark）：seen 标已看 / ignored 删除，走 inboxStore 让蓝点跟着变 */
+  setFeedItemsStatus?: (itemIds: string[], status: 'seen' | 'ignored') => Promise<void>;
   /** 内置精选目录（随 app 走的静态清单，无头侧没有） */
   listFeedDirectory?: () => Promise<McpDirectoryFeed[]>;
 
@@ -450,11 +458,11 @@ export interface McpToolDeps {
   /** 一页的原始 markdown（含页头），rel 抄自 listWikiPages */
   readWikiPage?: (rel: string) => Promise<string>;
 
-  // ── 关系地图（get_relation_map）───────────────────────────────────────────
+  // ── 关系地图（browse_topics map）───────────────────────────────────────────
 
   /**
    * 整库关系图。建图的引擎在前端（src/services/wiki/relationMap.ts，与 app 内的关系地图同一份），
-   * 无头侧读不到页面关系，字段缺席 = app 没开：get_relation_map 整件直接拒绝并让用户打开 app，
+   * 无头侧读不到页面关系，字段缺席 = app 没开：browse_topics map 直接拒绝并让用户打开 app，
    * 不做降级——没有页面就没有关系可言，半张图比没有更误导。
    */
   getRelationMap?: () => Promise<McpRelationMap>;
@@ -487,8 +495,8 @@ export interface McpToolDeps {
     addRel: string | null;
     removeRels: string[];
   }) => Promise<void>;
-  /** 改一篇主题总结 / 概念 / 实体的归属：只动页头 relations.parent，再刷新单页索引。单一归属，parents 恰好一个 */
-  setOutputParent?: (rel: string, parents: string[]) => Promise<void>;
+  /** 改一篇总结 / 概念 / 实体属于哪个主题：只动页头 topic 那一行，再刷新单页索引 */
+  setPageTopic?: (rel: string, topic: string) => Promise<void>;
   /** 把一条订阅条目收录成一份资料（落未归类）；已收录过的还旧账，created=false */
   saveFeedItemAsBook?: (itemId: string) => Promise<{ bookId: string; created: boolean }>;
   /** 导入链接 / 本机文件进资料库（原 import_article 那条链路，逐条给结局不抛错） */
@@ -519,12 +527,6 @@ export interface McpToolDeps {
   }) => Promise<{ rel: string; title: string }>;
   /** 整份写回一页（含页头），默认 git 提交，写完刷新这一页的索引 */
   writeWikiPage?: (rel: string, content: string) => Promise<void>;
-  /** 只改页头不碰正文：传了哪一项改哪一项，页头里本来没有的字段不凭空补出来 */
-  writeWikiMeta?: (rel: string, patch: {
-    relations?: Partial<McpWikiRelations>;
-    /** 页头 book_ids；概念 / 实体的已退役，app 侧对它们不写 */
-    bookIds?: string[];
-  }) => Promise<void>;
   /** 删一页（只删这一张不级联）；返回正文里链到它、因此会变悬空的页面标题 */
   deleteWikiPage?: (rel: string) => Promise<{ affected: string[] }>;
 }

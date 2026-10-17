@@ -81,7 +81,7 @@ export function topicListing({ graph, topicId, focusId, books }: {
   const regions = topicMembers(graph);
   const members = regions.get(topicId) ?? new Set<string>();
 
-  // 焦点页引用的：它连出去的 [[链接]]（含 [[book:…]]）与页头的书归属（摘录的 book_id）
+  // 焦点页引用的：它连出去的 [[链接]]（含 [[book:…]]）与摘录页头的 book_id
   const cited = new Set(focusId && focusId !== topicId
     ? relations.filter(r => r.source === focusId && (r.kind === 'link' || r.kind === 'book')).map(r => r.target)
     : []);

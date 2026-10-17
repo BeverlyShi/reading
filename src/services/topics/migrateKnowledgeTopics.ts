@@ -18,7 +18,8 @@
  */
 
 import { referencedBookIds } from '@/services/wiki/bookReference';
-import { parsePage, setOutputParent } from '@/services/wiki/frontmatter';
+import { legacyRelations, parsePage, setPageTopic } from '@/services/wiki/frontmatter';
+import { withRelatedLine } from './migratePageRelations';
 import { extractLinks } from '@/services/wiki/links';
 import { noteAppRewrite, type PageAttributionPorts } from '@/services/wiki/pageAttribution';
 import { buildNameIndex, resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
@@ -73,12 +74,13 @@ function withBookReferences(text: string, bookIds: string[]): string {
 }
 
 /**
- * 一页改写后的全文：去掉 book_ids 行，bookIds 里正文没引到的写成开头的书引用行；parents 给了就换掉 relations.parent。
+ * 一页改写后的全文：去掉 book_ids 行，bookIds 里正文没引到的写成开头的书引用行；parents 给了就把第一个写成页头 topic，
+ * 其余的（parent 里不是主题的名字）写成正文末尾的「相关」一行。
  * 页头其余字段与正文逐字节保留。审查快照用同一组参数过一遍（参数取自盘上那版，不取自快照）。
  */
 export function migratedKnowledgeContent(text: string, { bookIds, parents }: { bookIds: string[]; parents: string[] | null }): string {
   let next = dropFrontmatterKey(text, 'book_ids');
-  if (parents) next = setOutputParent(next, parents);
+  if (parents?.[0]) next = withRelatedLine(setPageTopic(next, parents[0]), parents.slice(1));
   return withBookReferences(next, bookIds);
 }
 
@@ -110,11 +112,8 @@ function inferTopicTitle(index: WikiIndex, rel: string, bookIds: string[]): stri
 /** 这一页要不要动：按索引里的页头判断（索引可能落后于盘，真正怎么改以读盘那版为准） */
 function needsWork(page: WikiPage, names: WikiNameIndex, infer: boolean): boolean {
   if ((page.bookIds ?? []).length > 0) return true;
-  const { topics } = splitParents(page.relations.parent, page.type, names);
-  if (topics.length === 0) return infer;
-  if (topics.length > 1) return true;
-  // 主题不在最前（前面有非主题值）也要挪
-  return page.relations.parent.map(name => name.trim()).filter(Boolean)[0] !== topics[0];
+  const { topics } = splitParents(page.topic ? [page.topic] : [], page.type, names);
+  return topics.length === 0 && infer;
 }
 
 /** 待迁的概念 / 实体 rel：这个根没推过主题就是全部，否则只有还带 book_ids、或主题不止一个 / 不在最前的 */
@@ -164,7 +163,8 @@ export async function migrateKnowledgeTopics(
     try {
       const before = await readFile(root, page.rel);
       const { meta } = parsePage(before);
-      const current = meta.relations.parent.map(name => name.trim()).filter(Boolean);
+      const current = (legacyRelations(before)?.parent ?? (meta.topic ? [meta.topic] : []))
+        .map(name => name.trim()).filter(Boolean);
       const { topics, others } = splitParents(current, page.type, names);
       let parents: string[] | null = null;
       if (topics.length > 0) {

@@ -25,7 +25,6 @@ export interface RelationMapEdge {
   source: string;
   target: string;
   relations: RelationMapRelation[];
-  conflict: boolean;
 }
 
 export interface RelationMap {

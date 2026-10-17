@@ -17,6 +17,8 @@ const COMMON_PATHS = ['/feed', '/rss.xml', '/atom.xml', '/index.xml', '/feed.xml
 export interface DiscoveredFeed {
   feedUrl: string;
   iconUrl?: string;
+  /** 站点页面上声明了不止一个订阅地址时的全部候选（第一个就是 feedUrl）；只有一个时不给 */
+  candidates?: Array<{ url: string; title?: string }>;
 }
 
 type FetchImpl = typeof appFetch;
@@ -63,12 +65,17 @@ function findIcon(doc: Document, baseUrl: string): string | undefined {
   return resolved ?? undefined;
 }
 
-/** 从站点 HTML 里取第一个 feed 自动发现链接。 */
-function findAlternate(doc: Document, baseUrl: string): string | null {
-  const links = [...doc.querySelectorAll('link[rel~="alternate"][href]')];
-  const hit = links.find(l => /rss|atom|json/i.test(l.getAttribute('type') ?? ''));
-  const href = hit?.getAttribute('href');
-  return href ? absolute(href, baseUrl) : null;
+/** 从站点 HTML 里取全部 feed 自动发现链接（按页面里的顺序、去重）。 */
+function findAlternates(doc: Document, baseUrl: string): Array<{ url: string; title?: string }> {
+  const out: Array<{ url: string; title?: string }> = [];
+  for (const link of doc.querySelectorAll('link[rel~="alternate"][href]')) {
+    if (!/rss|atom|json/i.test(link.getAttribute('type') ?? '')) continue;
+    const url = absolute(link.getAttribute('href') ?? '', baseUrl);
+    if (!url || out.some(item => item.url === url)) continue;
+    const title = link.getAttribute('title')?.trim();
+    out.push({ url, ...(title ? { title } : {}) });
+  }
+  return out;
 }
 
 export async function discoverFeed(
@@ -87,8 +94,10 @@ export async function discoverFeed(
   if (first) {
     const doc = new DOMParser().parseFromString(first.text, 'text/html');
     iconUrl = findIcon(doc, url);
-    const alternate = findAlternate(doc, url);
-    if (alternate) return { feedUrl: alternate, iconUrl };
+    const alternates = findAlternates(doc, url);
+    if (alternates.length) {
+      return { feedUrl: alternates[0].url, iconUrl, ...(alternates.length > 1 ? { candidates: alternates } : {}) };
+    }
   }
 
   // ③ 常见路径挨个探

@@ -34,21 +34,17 @@ test('工具清单与 app 侧的七件一致', () => {
   assert.deepEqual(TOOLS.map(t => t.name), [
     'check_feeds',
     'manage_feeds',
-    'write_feed_digest',
     'browse_topics',
     'manage_topics',
     'edit_page',
     'get_relation_map',
+    'get_app_context',
   ]);
-  // 必填参数不能漏：读工具靠传哪个参数定档，动作型工具缺 action 会直接报错
+  // 必填参数不能漏：六件统一 action 必传，缺了会直接报错；get_app_context 无参
   const required = Object.fromEntries(TOOLS.map(t => [t.name, t.inputSchema.required ?? []]));
-  assert.deepEqual(required.check_feeds, []);
-  assert.deepEqual(required.browse_topics, []);
-  assert.deepEqual(required.get_relation_map, []);
-  assert.deepEqual(required.manage_feeds, ['action']);
-  assert.deepEqual(required.manage_topics, ['action']);
-  assert.deepEqual(required.edit_page, ['action']);
-  assert.deepEqual(required.write_feed_digest, ['markdown']);
+  for (const name of Object.keys(required)) {
+    assert.deepEqual(required[name], name === 'get_app_context' ? [] : ['action']);
+  }
 });
 
 test('英文版工具清单同名同序，按语言选版本', () => {

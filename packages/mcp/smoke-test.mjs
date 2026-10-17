@@ -18,9 +18,9 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 const here = dirname(fileURLToPath(import.meta.url));
 
 const EXPECTED_TOOLS = [
-  'check_feeds', 'manage_feeds', 'write_feed_digest',
+  'check_feeds', 'manage_feeds',
   'browse_topics', 'manage_topics', 'edit_page',
-  'get_relation_map',
+  'get_app_context',
 ];
 
 const client = new Client({ name: 'reading-mcp-smoke', version: '0.1.0' });
@@ -54,9 +54,17 @@ if (names.join(',') !== EXPECTED_TOOLS.join(',')) {
 }
 
 // 六件都还没接实现：每一件都得给出一句模型能照做的话，而不是一串技术异常
-for (const name of EXPECTED_TOOLS) await callForError(name, {});
+for (const name of EXPECTED_TOOLS.filter(name => name !== 'get_app_context')) await callForError(name, {});
 
-// 工具名抄错是常态：报错里得把现在有哪六件列出来
+// get_app_context 无参、不会报错：app 没开回 app_running: false，开着回当前现场
+{
+  const res = await client.callTool({ name: 'get_app_context', arguments: {} });
+  const text = res.content?.[0]?.text ?? '';
+  if (res.isError) throw new Error(`get_app_context 不该报错：${text}`);
+  console.log(`\n── get_app_context\n${text}`);
+}
+
+// 工具名抄错是常态：报错里得把现在有哪七件列出来
 await callForError('browse_library', {});
 
 await client.close();

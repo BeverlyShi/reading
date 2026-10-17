@@ -101,12 +101,14 @@ export function ReviewAnnotation({ change, busy, onAccept, onRevert }: {
  * 有未审查改动的页面顶部那条：提示 + 全部保留 + 收起/展开批注（打开页面默认展开）。
  *
  * 「全部保留」一键清空，不必逐条点；收起批注后正文就是常驻编辑器，照常可写。
+ * 「全部撤销」只在给了 onRevertAll 时出现（目前只有速递页：AI 整篇重写后一键回到用户改过的那一版）。
  */
-export function ReviewDirtyBar({ open, onToggle, busy, onAcceptAll }: {
+export function ReviewDirtyBar({ open, onToggle, busy, onAcceptAll, onRevertAll }: {
   open: boolean;
   onToggle: () => void;
   busy: boolean;
   onAcceptAll: () => void;
+  onRevertAll?: () => void;
 }) {
   const { t } = useTranslation('editor');
   return (
@@ -121,6 +123,16 @@ export function ReviewDirtyBar({ open, onToggle, busy, onAcceptAll }: {
       >
         {t('review.acceptAll')}
       </button>
+      {onRevertAll && (
+        <button
+          onClick={onRevertAll}
+          disabled={busy}
+          title={t('review.revertAllTitle')}
+          className="h-6 px-2 shrink-0 inline-flex items-center rounded-md text-xs text-foreground/80 hover:bg-muted hover:text-foreground disabled:opacity-50 transition-colors"
+        >
+          {t('review.revertAll')}
+        </button>
+      )}
       <button
         onClick={onToggle}
         className="h-6 px-2 shrink-0 inline-flex items-center gap-0.5 rounded-md text-xs text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"

@@ -13,6 +13,7 @@ import { useUpdateCheck } from './hooks/useUpdateCheck';
 import { useTodoAutoComplete } from './hooks/useTodoAutoComplete';
 import { useSourcePageMigration } from './hooks/useSourcePageMigration';
 import { useKnowledgeTopicMigration } from './hooks/useKnowledgeTopicMigration';
+import { useRelationsMigration } from './hooks/useRelationsMigration';
 import { useBookStore } from './stores/bookStore';
 import { useInboxStore, type FeedView } from './stores/inboxStore';
 import { showFeedList, useFeedTabRequestStore } from './stores/feedTabRequestStore';
@@ -34,6 +35,7 @@ import { AppTopBar } from '@/components/AppTopBar';
 import { BranchSwitcher } from '@/components/dev/BranchSwitcher';
 import { initExtensionImportListener } from '@/services/extensionImportService';
 import { initMcpBridgeListener } from '@/services/mcpBridgeService';
+import { publishAppView } from '@/services/appContextService';
 import { isOutputRel } from '@/services/output/outputService';
 import { outputTopicRels } from '@/services/topics/topicStats';
 import { useTopicTabRequestStore } from '@/stores/topicTabRequestStore';
@@ -126,6 +128,8 @@ function App() {
   // MCP 工具调用：同上，全局只挂一次监听（模块级防重，见 mcpBridgeService），
   // 收到调用即执行对应工具并把结果回传 Rust，由它写回薄桥的 HTTP 应答。
   useEffect(() => { initMcpBridgeListener(); }, []);
+  // MCP 的 get_app_context 要知道用户停在哪一屏：栈顶一变就发布出去（见 appContextService）
+  useEffect(() => { publishAppView(view); }, [view]);
 
   // 订阅：应用级起一次拉取调度（store 里有单例守卫，StrictMode 重跑不会多起一个定时器）。
   // 红点要在任何 tab 上都能亮，所以不能等用户切到订阅再拉。
@@ -149,6 +153,8 @@ function App() {
   useSourcePageMigration();
   // 概念 / 实体改成属于主题：页头 book_ids 改成正文书引用行、parent 只留一个主题、老页推一次主题（见 useKnowledgeTopicMigration）
   useKnowledgeTopicMigration();
+  // 页头去掉页面关系：parent 换成 topic、其余非空关系搬进正文末尾一行，整批提交一次（见 useRelationsMigration）
+  useRelationsMigration();
   const lastRelMoves = useWikiStore(s => s.lastRelMoves);
   const rewriteStack = stack.rewrite;
   useEffect(() => {

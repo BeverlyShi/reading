@@ -1,6 +1,5 @@
 import i18n from '@/i18n';
 import { buildNameIndex, resolveName } from './pageView';
-import type { RelationKind } from './localGraph';
 import type { RelationMap, RelationMapEdge, RelationMapNode, RelationMapRelation } from './relationMapTypes';
 import type { WikiIndex, WikiPage } from './wikiIndex';
 import { referencedBookIds } from './bookReference';
@@ -21,7 +20,8 @@ export function relationMapBookIds(index: WikiIndex): string[] {
 }
 
 /**
- * 全库只读图。父子统一按父 → 子存储，其余页面关系保留声明方向；归属按摘录 / 主题 → 书，正文书引用是 link 边。
+ * 全库只读图。三种线：正文链接（link，含正文书引用）、主题收录（includes：主题 → 页头 book_ids 的书，
+ * 以及主题 → 页头 topic 写它的总结 / 概念 / 实体）、摘录挂原文（book：摘录 → 页头 book_id 的书）。
  * `dropMissingBooks`：书库里已经没有的书不画节点（连带它的边）。只有书名确实读完了才能开——
  * 还在读、读失败时 books 是空的，开了会把所有原文都当成删掉。
  */
@@ -61,32 +61,19 @@ export function buildRelationMap(
     const id = JSON.stringify(pair);
     let edge = edges.get(id);
     if (!edge) {
-      edge = { id, source: pair[0], target: pair[1], relations: [], conflict: false };
+      edge = { id, source: pair[0], target: pair[1], relations: [] };
       edges.set(id, edge);
     }
     if (!edge.relations.some(relation => relation.source === source && relation.target === target && relation.kind === kind)) {
       edge.relations.push({ source, target, kind });
     }
-    if (kind === 'conflict') edge.conflict = true;
   };
 
   for (const page of index.byRel.values()) {
     const source = `page:${page.rel}`;
-    const declarations: Array<[string[], RelationKind, boolean]> = [
-      [page.relations.parent, 'parent', true],
-      [page.relations.children, 'parent', false],
-      [page.relations.related, 'related', false],
-      [page.relations.dependsOn, 'depends', false],
-      [page.relations.conflictsWith, 'conflict', false],
-    ];
-    for (const [targets, kind, reverse] of declarations) {
-      for (const name of targets) {
-        const target = resolveName(names, name, page.type);
-        if (target) {
-          const targetId = `page:${target.rel}`;
-          addRelation(reverse ? targetId : source, reverse ? source : targetId, kind);
-        }
-      }
+    if (page.topic && (page.type === 'output' || page.type === 'concept' || page.type === 'entity')) {
+      const topic = resolveName(names, page.topic, page.type);
+      if (topic?.type === 'question') addRelation(`page:${topic.rel}`, source, 'includes');
     }
     for (const rel of new Set(page.outLinks)) {
       const target = `page:${rel}`;
@@ -95,7 +82,9 @@ export function buildRelationMap(
         nodes.get(target)!.outputCitations += 1;
       }
     }
-    for (const bookId of ownedBookIds(page)) addRelation(source, `book:${bookId}`, 'book');
+    for (const bookId of ownedBookIds(page)) {
+      addRelation(source, `book:${bookId}`, page.type === 'question' ? 'includes' : 'book');
+    }
     for (const bookId of referencedBookIds(page.linkNames)) addRelation(source, `book:${bookId}`, 'link');
   }
 
@@ -107,17 +96,13 @@ export function buildRelationMap(
 
 export function describeMapEdge(edge: RelationMapEdge, graph: RelationMap): string {
   const titles = new Map(graph.nodes.map(node => [node.id, node.title]));
-  const types = new Map(graph.nodes.map(node => [node.id, node.type]));
   return edge.relations.map(relation => {
     const source = titles.get(relation.source) ?? relation.source;
     const target = titles.get(relation.target) ?? relation.target;
     switch (relation.kind) {
-      case 'parent': return i18n.t('map:edges.parent', { source, target });
-      case 'related': return i18n.t('map:edges.related', { source, target });
-      case 'depends': return i18n.t('map:edges.depends', { source, target });
-      case 'conflict': return i18n.t('map:edges.conflict', { source, target });
       case 'link': return i18n.t('map:edges.link', { source, target });
-      case 'book': return types.get(relation.source) === 'question' ? i18n.t('map:edges.topicIncludes', { source, target }) : i18n.t('map:edges.sourceBook', { source, target });
+      case 'includes': return i18n.t('map:edges.topicIncludes', { source, target });
+      case 'book': return i18n.t('map:edges.sourceBook', { source, target });
     }
   }).join(i18n.t('map:edges.separator'));
 }

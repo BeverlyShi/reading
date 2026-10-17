@@ -27,11 +27,9 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import type { OpenBook, OpenPeek } from './peekContext';
-import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
 import { splitFrontmatter } from '@/services/wiki/frontmatter';
 import {
   buildNameIndex,
-  conflictPages,
   formatMonthDay,
   formatMonthDayFromMs,
   mergedFromEntries,
@@ -210,8 +208,7 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, onOpenPa
   onOpenBookHandled?: () => void;
 }) {
   const { t } = useTranslation('editor');
-  const conflicts = useMemo(() => conflictPages(page, index, names), [page, index, names]);
-  const concepts = useMemo(() => relatedConceptPages(page, index, names), [page, index, names]);
+  const concepts = useMemo(() => relatedConceptPages(page, index), [page, index]);
   // 概览卡下方列的就是页头元信息数的那几篇：两处同一份口径，不会一边说「2 篇文档」一边说「还没有文档」
   const outputs = useMemo(() => topicOutputs(index, page.rel), [index, page.rel]);
   const editorsText = editors ? editorsLabel(editors) : null;
@@ -239,7 +236,6 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, onOpenPa
       ) : (
         <>
           {reviewBar}
-          {conflicts.length > 0 && <ConflictBanner pages={conflicts} onOpenPage={onOpenPage} />}
           {body(openLink)}
         </>
       ))}
@@ -405,42 +401,6 @@ function PageMeta({ page, names, onOpenPage }: {
         </div>
       )}
     </>
-  );
-}
-
-/** 矛盾提示条：默认只报数，展开才列对象（冲突多的时候不该顶掉正文） */
-function ConflictBanner({ pages, onOpenPage }: {
-  pages: WikiPage[];
-  onOpenPage: (rel: string) => void;
-}) {
-  const { t } = useTranslation('editor');
-  const [open, setOpen] = useState(false);
-
-  return (
-    <div className="mb-4 rounded-xl border border-danger/30 bg-danger/10 px-3.5 py-2.5">
-      <button
-        onClick={() => setOpen(v => !v)}
-        className="w-full flex items-center gap-2 text-xs text-foreground"
-      >
-        <AlertTriangle className="size-3 shrink-0 text-danger" />
-        <span className="flex-1 text-left">{t('readingView.conflicts')}</span>
-        {open ? <ChevronDown className="size-3 text-muted-foreground" /> : <ChevronRight className="size-3 text-muted-foreground" />}
-      </button>
-      {open && (
-        <div className="mt-2 flex flex-col items-start gap-1 pl-[22px]">
-          {pages.map(p => (
-            <button
-              key={p.rel}
-              onClick={() => onOpenPage(p.rel)}
-              title={p.rel}
-              className="text-[11px] text-primary hover:underline"
-            >
-              {p.title}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
   );
 }
 

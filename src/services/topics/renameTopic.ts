@@ -27,6 +27,7 @@ import { TODO_FILE_REL } from '@/services/todos/todoFile';
 import { useTodoStore } from '@/stores/todoStore';
 import { isValidTopicTitle, titleRuleMessage } from './createTopic';
 import { rewriteTopicIntro, TOPIC_INTRO_REL } from './topicIntro';
+import { pagesNamingTopic } from './topicStats';
 import i18n from '@/i18n';
 
 const FENCE = /^[ \t]*(`{3,}|~{3,})/;
@@ -183,10 +184,11 @@ function rewriteYamlInline(raw: string, matches: (inner: string) => boolean, new
 }
 
 /**
- * 页头 relations 各字段里指向目标的值换掉。只动值本身，页头其余内容逐字节保留。
+ * 页头里指向目标的名字换掉：顶格的 `topic:`（总结 / 概念 / 实体属于哪个主题），以及迁移前老页头
+ * relations 各字段里的值（迁移跑完之前改名也不能把它们留成旧名）。只动值本身，页头其余内容逐字节保留。
  * 顶层判定口径照 frontmatter 解析器：顶格的 `relations:` 下面缩进的子键才算。
  */
-export function rewriteFrontmatterRelations(text: string, matches: (inner: string) => boolean, newRel: string): string {
+export function rewriteFrontmatterRefs(text: string, matches: (inner: string) => boolean, newRel: string): string {
   const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '';
   const parts = (bom ? text.slice(1) : text).split(/(\r?\n)/);
   if (parts[0]?.trim() !== '---') return text;
@@ -199,9 +201,10 @@ export function rewriteFrontmatterRelations(text: string, matches: (inner: strin
     const indented = /^[ \t]/.test(line);
     const listItem = /^[ \t]*-([ \t]|$)/.test(line);
     if (!indented && !listItem) {
-      const top = /^([A-Za-z_][A-Za-z0-9_-]*)[ \t]*:/.exec(line);
+      const top = /^([A-Za-z_][A-Za-z0-9_-]*)([ \t]*:)(.*)$/.exec(line);
       inRelations = top?.[1] === 'relations';
       current = null;
+      if (top?.[1] === 'topic' && top[3].trim() !== '') parts[i] = top[1] + top[2] + rewriteYamlScalar(top[3], matches, newRel);
       continue;
     }
     if (!inRelations) continue;
@@ -313,7 +316,7 @@ export function rewriteMarkdownExcerpts(text: string, matches: (target: string) 
 // ── 一页全文 ────────────────────────────────────────────────────────────────
 
 /**
- * 一页的全文改写：页头 relations、正文链接、引用块出处都换到新页；原生主题正文走节点，其余按 markdown 走。
+ * 一页的全文改写：页头 topic（与老页头 relations）、正文链接、引用块出处都换到新页；原生主题正文走节点，其余按 markdown 走。
  * 改名（主题 / 文档）与迁移（内容总结迁成总结）共用这一个入口，引用块不会被哪条路径漏掉。
  * 名字索引与 fromType 在迁移时放宽到含遗留内容总结（见 withLegacySourcePages），其余一律是界面五类。
  */
@@ -328,10 +331,10 @@ export function rewriteTopicLinksInText(
   const native = parseNativeTopic(text);
   if (native) {
     const doc = rewriteNativeExcerpts(rewriteNativeLinks(native.doc, matches, newRel, oldRel), matches, newRel);
-    const head = rewriteFrontmatterRelations(native.head, matches, newRel);
+    const head = rewriteFrontmatterRefs(native.head, matches, newRel);
     return doc === native.doc && head === native.head ? text : serializeNativeTopic({ ...native, head, doc });
   }
-  const linked = rewriteMarkdownLinks(rewriteFrontmatterRelations(text, matches, newRel), matches, newRel, oldRel);
+  const linked = rewriteMarkdownLinks(rewriteFrontmatterRefs(text, matches, newRel), matches, newRel, oldRel);
   return rewriteMarkdownExcerpts(linked, matches, newRel);
 }
 
@@ -366,7 +369,13 @@ export async function renameTopic(root: string, index: WikiIndex, oldRel: string
   await deleteFile(root, oldRel);
 
   const names = buildNameIndex(index);
-  for (const rel of index.backlinks.get(oldRel) ?? []) {
+  // 要改写的页：正文链到它的（反链），加上页头 topic 写着它的（归属不是链接，反链里没有）
+  const oldTitle = index.byRel.get(oldRel)?.title;
+  const targets = new Set([
+    ...(index.backlinks.get(oldRel) ?? []),
+    ...(oldTitle ? pagesNamingTopic(index, oldTitle).map(page => page.rel) : []),
+  ]);
+  for (const rel of targets) {
     const from = index.byRel.get(rel);
     if (!from || rel === oldRel) continue;
     try {

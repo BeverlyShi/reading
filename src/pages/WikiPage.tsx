@@ -28,7 +28,7 @@ import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import { pageTypeOf } from '@/services/wiki/wikiIndex';
-import { setOutputTopic, type QuestionStatus } from '@/services/wiki/frontmatter';
+import { setPageTopic, type QuestionStatus } from '@/services/wiki/frontmatter';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import { moveTopicMaterials } from '@/services/wiki/topicMaterials';
 import { deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
@@ -425,7 +425,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     try {
       await settlePage(pageRel, workspace);
       const before = await readFile(root, pageRel);
-      await writeFile(root, pageRel, setOutputTopic(before, targetTitle));
+      await writeFile(root, pageRel, setPageTopic(before, targetTitle));
       resumeWikiWrites(root, pageRel);
       await refreshAll();
       toast(movedMessage(quoted(title), targetTitle, created), {

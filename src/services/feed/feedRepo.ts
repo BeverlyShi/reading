@@ -5,6 +5,7 @@
  * 行→对象由 toFeed / toFeedItem 收口。SQL 拼装（列白名单、筛选条件）抽成纯函数放在
  * 顶部，既能单测又不必在测试里起一个真库。
  */
+import { parseTerms } from '@reading/core/tools';
 import { executeBatchAtomic, getDb, type BatchStatement } from '../db';
 import { isTauri } from '../env';
 import { decodeEntities } from './decodeEntities';
@@ -161,7 +162,7 @@ export interface SearchItemsOptions {
   /** 时间窗，两端都含，按「发布时间，没有就用到达时间」比（与排序同一把尺子）。 */
   since?: number;
   until?: number;
-  /** 关键词：标题与摘要的子串，大小写不敏感。 */
+  /** 关键词：按空格拆词，每个词都要是标题或摘要的子串（大小写不敏感）；引号括起的整句算一个词。 */
   query?: string;
   limit?: number;
 }
@@ -172,8 +173,8 @@ function likeParam(keyword: string): string {
 }
 
 /**
- * 带时间窗与关键词的条目查询（MCP 的 check_feeds 第 2 档）。与 buildListItemsQuery 的差别
- * 只在筛选条件：那一个是收件箱 UI 的「最近一批」（按到达时间），这一个是按**发布时间**回看，
+ * 带时间窗与关键词的条目查询（MCP 的 check_feeds list）。时间窗按**拉到本机的时间**（fetched_at）算——
+ * 「今天有什么更新」与速递的素材窗口同一个口径（工具面 V3 批 4，原来按发布时间）；按到达时间倒序。
  * 口径与 packages/core/src/node/deps.ts 的 listFeedItemsFromDb 逐条对齐（两个宿主必须同序同筛）。
  */
 export function buildSearchItemsQuery(opts: SearchItemsOptions = {}): { sql: string; params: unknown[] } {
@@ -194,21 +195,22 @@ export function buildSearchItemsQuery(opts: SearchItemsOptions = {}): { sql: str
     params.push(...opts.statuses);
   }
   if (opts.since != null) {
-    where.push('COALESCE(published_at, fetched_at) >= ?');
+    where.push('fetched_at >= ?');
     params.push(opts.since);
   }
   if (opts.until != null) {
-    where.push('COALESCE(published_at, fetched_at) <= ?');
+    where.push('fetched_at <= ?');
     params.push(opts.until);
   }
-  if (opts.query) {
+  // 按词匹配（同 browse_topics search）：空格分开的每个词都要在标题或摘要里出现，引号括起的整句算一个词
+  for (const term of opts.query ? parseTerms(opts.query) : []) {
     where.push("(lower(title) LIKE ? ESCAPE '\\' OR lower(COALESCE(summary, '')) LIKE ? ESCAPE '\\')");
-    params.push(likeParam(opts.query), likeParam(opts.query));
+    params.push(likeParam(term), likeParam(term));
   }
 
   let sql = 'SELECT * FROM feed_items';
   if (where.length) sql += ` WHERE ${where.join(' AND ')}`;
-  sql += ' ORDER BY COALESCE(published_at, fetched_at) DESC';
+  sql += ' ORDER BY fetched_at DESC';
   if (opts.limit != null) {
     sql += ' LIMIT ?';
     params.push(opts.limit);
@@ -458,14 +460,14 @@ export async function searchItems(opts: SearchItemsOptions = {}): Promise<FeedIt
 }
 
 /**
- * 按到达时间取条目（MCP 信息速递的窗口）：start < fetched_at ≤ end，不限状态，到达时间升序。
+ * 按到达时间取条目（MCP 信息速递的窗口）：start ≤ fetched_at ≤ end（两端都含、对齐到整分钟），不限状态，到达时间升序。
  * 与 packages/core/src/node/deps.ts 的 listFeedItemsFetchedBetweenFromDb 同一句 SQL。
  */
 export async function listItemsFetchedBetween(start: number, end: number): Promise<FeedItem[]> {
   if (!isTauri()) return [];
   const db = await getDb();
   const rows = await db.select<FeedItemRow[]>(
-    'SELECT * FROM feed_items WHERE fetched_at > ? AND fetched_at <= ? ORDER BY fetched_at',
+    'SELECT * FROM feed_items WHERE fetched_at >= ? AND fetched_at <= ? ORDER BY fetched_at',
     [start, end],
   );
   return rows.map(toFeedItem);
@@ -494,7 +496,7 @@ export async function findItemsByIdPrefix(prefix: string): Promise<FeedItem[]> {
 
 /**
  * 每个源的未看数与今天的条数（MCP 的更新概览）：一条聚合扫完，不把条目流拉回内存数。
- * 「今天」按发布时间（没有就用到达时间）落在 [todayStart, todayEnd] 里算，与
+ * 「今天」按到达时间落在 [todayStart, todayEnd] 里算，与
  * buildSearchItemsQuery 的 since / until 同一口径——概览的数按 period=today 查出来对得上。
  */
 export async function countUpdatesByFeed(
@@ -506,7 +508,7 @@ export async function countUpdatesByFeed(
   const rows = await db.select<Array<{ feed_id: string; unseen: number; today: number }>>(
     `SELECT feed_id,
             SUM(CASE WHEN status = 'unseen' THEN 1 ELSE 0 END) AS unseen,
-            SUM(CASE WHEN COALESCE(published_at, fetched_at) BETWEEN ? AND ? THEN 1 ELSE 0 END) AS today
+            SUM(CASE WHEN fetched_at BETWEEN ? AND ? THEN 1 ELSE 0 END) AS today
      FROM feed_items GROUP BY feed_id`,
     [todayStart, todayEnd],
   );

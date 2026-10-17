@@ -206,16 +206,18 @@ describe('buildWikiIndex', () => {
     ]);
   });
 
-  it('backlinks 由正文链接与 relations 一起反推', async () => {
+  it('backlinks 只由正文链接反推：老页头 relations、页头 topic 都不算', async () => {
     const index = await buildWikiIndex(memoryPorts({
       'questions/父问题.md': page('relations:\n  children:\n    - 子问题.md'),
       'questions/子问题.md': page('relations:\n  parent:\n    - 父问题.md'),
-      'concepts/书.md': page('', '回答了 [[子问题]]'),
+      'concepts/书.md': page('topic: 父问题', '回答了 [[子问题]]'),
       'concepts/无人链.md': page(''),
     }));
-    expect(index.backlinks.get('questions/子问题.md')).toEqual(['concepts/书.md', 'questions/父问题.md']);
-    expect(index.backlinks.get('questions/父问题.md')).toEqual(['questions/子问题.md']);
+    expect(index.backlinks.get('questions/子问题.md')).toEqual(['concepts/书.md']);
+    expect(index.backlinks.has('questions/父问题.md')).toBe(false);
     expect(index.backlinks.has('concepts/无人链.md')).toBe(false);
+    expect(index.byRel.get('concepts/书.md')).toMatchObject({ topic: '父问题' });
+    expect(index.byRel.get('questions/子问题.md')).toMatchObject({ legacyRelations: true });
   });
 
   it('自引不算入链', async () => {
@@ -324,21 +326,18 @@ describe('updateWikiIndexPage', () => {
     expect(shape(removed.incremental)).toEqual(shape(removed.full));
   });
 
-  it('frontmatter relations 增删：目标入链跟着变', async () => {
+  it('页头 topic 增删：归属跟着变，不进入链', async () => {
     const files = {
       'questions/父问题.md': page(''),
-      'questions/子问题.md': page(''),
+      '输出/子.md': page(''),
     };
-    const added = await bothWays(files, 'questions/子问题.md', page('relations:\n  parent:\n    - 父问题.md'));
-    expect(added.incremental.backlinks.get('questions/父问题.md')).toEqual(['questions/子问题.md']);
+    const added = await bothWays(files, '输出/子.md', page('topic: 父问题'));
+    expect(added.incremental.byRel.get('输出/子.md')?.topic).toBe('父问题');
+    expect(added.incremental.backlinks.has('questions/父问题.md')).toBe(false);
     expect(shape(added.incremental)).toEqual(shape(added.full));
 
-    const removed = await bothWays(
-      { ...files, 'questions/子问题.md': page('relations:\n  parent:\n    - 父问题.md') },
-      'questions/子问题.md',
-      page(''),
-    );
-    expect(removed.incremental.backlinks.has('questions/父问题.md')).toBe(false);
+    const removed = await bothWays({ ...files, '输出/子.md': page('topic: 父问题') }, '输出/子.md', page(''));
+    expect(removed.incremental.byRel.get('输出/子.md')?.topic).toBeNull();
     expect(shape(removed.incremental)).toEqual(shape(removed.full));
   });
 
@@ -461,14 +460,14 @@ describe('buildWikiIndex · 一行摘要', () => {
 });
 
 describe('linkSignature', () => {
-  it('只随链接、页头关系与归属书变；改正文字不变；与索引里那一页同口径', async () => {
-    const text = page('book_ids: [b1]\nrelations:\n  related: [乙]', '正文 [[甲]]');
+  it('只随链接、归属主题与归属书变；改正文字不变；与索引里那一页同口径', async () => {
+    const text = page('book_ids: [b1]\ntopic: 乙', '正文 [[甲]]');
     const index = await buildWikiIndex(memoryPorts({ 'questions/q.md': text }));
     const base = linkSignature('questions/q.md', text);
     expect(pageLinkSignature(index.byRel.get('questions/q.md')!)).toBe(base);
-    expect(linkSignature('questions/q.md', page('book_ids: [b1]\nrelations:\n  related: [乙]', '改了正文 [[甲]] 接着写'))).toBe(base);
-    expect(linkSignature('questions/q.md', page('book_ids: [b1]\nrelations:\n  related: [乙]', '正文 [[甲]] [[丙]]'))).not.toBe(base);
-    expect(linkSignature('questions/q.md', page('book_ids: [b2]\nrelations:\n  related: [乙]', '正文 [[甲]]'))).not.toBe(base);
+    expect(linkSignature('questions/q.md', page('book_ids: [b1]\ntopic: 乙', '改了正文 [[甲]] 接着写'))).toBe(base);
+    expect(linkSignature('questions/q.md', page('book_ids: [b1]\ntopic: 乙', '正文 [[甲]] [[丙]]'))).not.toBe(base);
+    expect(linkSignature('questions/q.md', page('book_ids: [b2]\ntopic: 乙', '正文 [[甲]]'))).not.toBe(base);
     expect(linkSignature('questions/q.md', page('book_ids: [b1]', '正文 [[甲]]'))).not.toBe(base);
   });
 

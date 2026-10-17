@@ -294,20 +294,8 @@ describe('WikiReadingView', () => {
     expect(screen.queryByText(/conflicts_with/)).toBeNull();
   });
 
-  it('有冲突就出矛盾提示条（不报冲突数），展开后能跳到冲突页', () => {
-    const { onOpenPage } = open('questions/利率如何影响估值.md');
-    fireEvent.click(screen.getByText('与其他页面存在未裁决冲突'));
-    fireEvent.click(screen.getByTitle('questions/估值只看盈利.md'));
-    expect(onOpenPage).toHaveBeenCalledWith('questions/估值只看盈利.md');
-  });
-
-  it('入链方向的冲突同样出提示条', () => {
-    open('questions/估值只看盈利.md');
-    expect(screen.getByText('与其他页面存在未裁决冲突')).toBeTruthy();
-  });
-
-  it('没有冲突的页面不出提示条', () => {
-    open('concepts/折现率.md');
+  it('页头 conflicts_with 已退役：哪怕老页头还写着，也不再出矛盾提示条', () => {
+    open('questions/利率如何影响估值.md');
     expect(screen.queryByText(/未裁决冲突/)).toBeNull();
   });
 

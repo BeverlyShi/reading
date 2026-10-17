@@ -1,0 +1,214 @@
+/**
+ * run.ts — 跑批编排：每题每遍全新会话、串行跑，落 trace / summary.json / report.md。
+ *
+ * 读工具真读用户本机库（开库与建依赖照 server.ts），写工具默认拦截（见 kernel.ts）。
+ * runAsk 是手动模式（`pnpm eval ask "…"`）：临时造一道题跑一遍，默认真写，落盘与推 Phoenix 同跑批。
+ */
+
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+import { openAppDb } from '@reading/core/db/node';
+import { createNodeToolDeps } from '@reading/core/node';
+import type { ToolDefLayout } from '@reading/core/tools';
+
+import { callApp, isAppRunning } from '../appBridge.js';
+import type { DispatchPorts } from '../dispatch.js';
+import type { EvalCase } from './cases.js';
+import { caseVerdict, judge } from './judge.js';
+import { buildSystemPrompt, createReadingAgent } from './kernel.js';
+import { assertApiKey, resolveModel, type ModelChoice } from './models.js';
+import { exportTraceToPhoenix, type PhoenixOptions } from './phoenix.js';
+import { writeRunFiles, type RunSummary, type SummaryCase } from './report.js';
+import type { EvalSkill } from './skills.js';
+import { buildTrace, finalText, toolSeq, type EvalTrace } from './trace.js';
+
+/** 整遍超时 */
+export const ATTEMPT_TIMEOUT_MS = 180_000;
+
+export interface RunOptions {
+  cases: EvalCase[];
+  model: ModelChoice;
+  /** 覆盖每题的 runs */
+  runs?: number;
+  lang: 'zh' | 'en';
+  /** --system 文件的绝对路径 */
+  systemFile?: string;
+  writeMode: 'dry' | 'real';
+  maxTurns: number;
+  /** 工具说明拼法，默认 'mcp' */
+  layout?: ToolDefLayout;
+  /** evals/runs 目录 */
+  runsDir: string;
+  /** 每遍落盘后推到 Phoenix；不给 = 不推 */
+  phoenix?: PhoenixOptions;
+  /** 插件里的 skill（--skills / ask 默认带）；不给 = 只有六件工具 */
+  skills?: readonly EvalSkill[];
+}
+
+const log = (message: string) => process.stderr.write(`${message}\n`);
+
+function runIdNow(d = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+}
+
+export async function runAttempt(
+  c: EvalCase,
+  attempt: number,
+  runId: string,
+  systemPrompt: string,
+  ports: DispatchPorts,
+  opts: Omit<RunOptions, 'cases' | 'runs'>,
+): Promise<EvalTrace> {
+  const { agent, trace, model, tools } = createReadingAgent({
+    model: opts.model,
+    systemPrompt,
+    lang: opts.lang,
+    ports,
+    writeMode: opts.writeMode,
+    maxTurns: opts.maxTurns,
+    layout: opts.layout ?? 'mcp',
+    skills: opts.skills,
+  });
+  const startedAt = Date.now();
+  const timer = setTimeout(() => {
+    trace.markAborted('timeout', `超过 ${ATTEMPT_TIMEOUT_MS / 1000} 秒`);
+    agent.abort();
+  }, ATTEMPT_TIMEOUT_MS);
+  try {
+    await agent.prompt(c.prompt);
+    await agent.waitForIdle();
+  } catch (e) {
+    trace.markAborted('error', e instanceof Error ? e.message : String(e));
+  } finally {
+    clearTimeout(timer);
+  }
+  // 模型调用失败时 Pi 不一定抛，错误留在 state.errorMessage
+  if (agent.state.errorMessage && !trace.aborted) trace.markAborted('error', agent.state.errorMessage);
+
+  const built = buildTrace({
+    runId,
+    caseId: c.id,
+    attempt,
+    model,
+    lang: opts.lang,
+    writeMode: opts.writeMode,
+    layout: opts.layout ?? 'mcp',
+    systemPrompt,
+    tools,
+    prompt: c.prompt,
+    startedAt,
+    endedAt: Date.now(),
+    events: trace.events,
+    messages: [...agent.state.messages],
+  });
+  const verdict = judge(built, c.expect);
+  built.verdict = trace.aborted ? { ...verdict, aborted: trace.aborted } : verdict;
+  return built;
+}
+
+/** 跑批与手动模式共用的开场：查 key、提示 app 没开、开库、拼系统提示词、建本次的目录 */
+async function prepare(opts: Omit<RunOptions, 'cases' | 'runs'>) {
+  const { provider, id } = resolveModel(opts.model);
+  await assertApiKey(provider);
+  if (!(await isAppRunning())) {
+    log('⚠ Reading app 没开：读工具走本地降级档（check_feeds 不拉新、browse_topics map 用不了），写工具会报「app 没开」。继续跑。');
+  }
+  const db = await openAppDb();
+  const deps = createNodeToolDeps(db);
+  const ports: DispatchPorts = { deps, isAppRunning, callApp };
+  const extra = opts.systemFile ? await readFile(opts.systemFile, 'utf8') : undefined;
+  const layout = opts.layout ?? 'mcp';
+  const systemPrompt = buildSystemPrompt(opts.lang, extra, layout, opts.skills ?? []);
+  const runId = runIdNow();
+  const dir = join(opts.runsDir, runId);
+  await mkdir(dir, { recursive: true });
+  const summary: RunSummary = {
+    runId,
+    startedAt: Date.now(),
+    model: opts.model.reasoning ? { provider, id, reasoning: opts.model.reasoning } : { provider, id },
+    system: opts.systemFile ?? null,
+    lang: opts.lang,
+    writeMode: opts.writeMode,
+    layout,
+    ...(opts.skills?.length ? { skills: opts.skills.map(skill => skill.name) } : {}),
+    cases: [],
+  };
+  return { provider, id, ports, systemPrompt, layout, runId, dir, summary };
+}
+
+const skillsLabel = (opts: Pick<RunOptions, 'skills'>) => (opts.skills?.length ? `，带 skill（${opts.skills.map(s => s.name).join(' / ')}）` : '');
+
+export interface AskOptions extends Omit<RunOptions, 'cases' | 'runs'> {
+  prompt: string;
+}
+
+/**
+ * 手动模式：问一句、跑一遍。题号固定 manual，trace 落 manual-1.json，summary.json 照写（查看器能列出），
+ * 推 Phoenix；不判题（没有 expect），回模型最后的回答。
+ */
+export async function runAsk(opts: AskOptions): Promise<{ answer: string; trace: EvalTrace; dir: string }> {
+  const { provider, id, ports, systemPrompt, layout, runId, dir, summary } = await prepare(opts);
+  log(opts.writeMode === 'real'
+    ? '手动模式：写工具会真实执行（改动你本机的主题 / 订阅 / 页面 / 速递），只想看调用加 --dry。'
+    : '手动模式（--dry）：写工具只记录、不落盘。');
+  log(`手动 ${runId}：模型 ${provider}/${id}，说明拼法 ${layout}${skillsLabel(opts)}`);
+
+  const c: EvalCase = { id: 'manual', title: opts.prompt.slice(0, 60), prompt: opts.prompt, runs: 1, file: '(pnpm eval ask)' };
+  const trace = await runAttempt(c, 1, runId, systemPrompt, ports, opts);
+  await writeFile(join(dir, 'manual-1.json'), `${JSON.stringify(trace, null, 2)}\n`);
+  if (opts.phoenix && !(await exportTraceToPhoenix(trace, opts.phoenix))) {
+    log('⚠ 没推到 Phoenix（多半是没开），trace 已落盘，开了以后可以 pnpm eval export 补推。');
+  }
+  const seq = toolSeq(trace.events);
+  summary.cases.push({
+    caseId: c.id,
+    title: c.title,
+    attempts: [{ n: 1, pass: !trace.verdict.aborted, reasons: trace.verdict.reasons, toolSeq: seq }],
+    verdict: trace.verdict.aborted ? 'fail' : 'pass',
+  });
+  summary.endedAt = Date.now();
+  await writeRunFiles(dir, summary);
+  log(`${trace.usage.turns} 轮 ${seq}${trace.verdict.aborted ? `　— 中断：${trace.verdict.reasons.join('；')}` : ''}`);
+  return { answer: finalText(trace.events), trace, dir };
+}
+
+/** 跑一批，返回 summary（有 fail 时调用方退出码 1） */
+export async function runEval(opts: RunOptions): Promise<{ summary: RunSummary; report: string; dir: string }> {
+  const { provider, id, ports, systemPrompt, layout, runId, dir, summary } = await prepare(opts);
+  if (opts.writeMode === 'real') {
+    log('');
+    log('!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!');
+    log('!! --real-write：写工具会真实执行，改动你本机的主题 / 订阅 / 页面 !!');
+    log('!! 3 秒后开始，Ctrl+C 取消                                       !!');
+    log('!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!');
+    await new Promise(r => setTimeout(r, 3000));
+  }
+
+  log(`跑批 ${runId}：${opts.cases.length} 题，模型 ${provider}/${id}，写入${opts.writeMode === 'dry' ? '拦截' : '真实执行'}，说明拼法 ${layout}${skillsLabel(opts)}`);
+
+  // 推失败一次（多半是 Phoenix 没开）就不再推，免得每遍刷一行警告
+  let phoenix = opts.phoenix;
+  for (const c of opts.cases) {
+    const runs = opts.runs ?? c.runs;
+    const entry: SummaryCase = { caseId: c.id, title: c.title, attempts: [], verdict: 'pass' };
+    for (let n = 1; n <= runs; n += 1) {
+      const trace = await runAttempt(c, n, runId, systemPrompt, ports, opts);
+      await writeFile(join(dir, `${c.id}-${n}.json`), `${JSON.stringify(trace, null, 2)}\n`);
+      if (phoenix && !(await exportTraceToPhoenix(trace, phoenix))) phoenix = undefined;
+      const seq = toolSeq(trace.events);
+      entry.attempts.push({ n, pass: trace.verdict.pass, reasons: trace.verdict.reasons, toolSeq: seq });
+      const mark = trace.verdict.pass ? '✓' : '✗';
+      log(`${c.id} #${n} ${mark} ${trace.usage.turns} 轮 ${seq}${trace.verdict.pass ? '' : `　— ${trace.verdict.reasons.join('；')}`}`);
+    }
+    entry.verdict = caseVerdict(entry.attempts.map(a => a.pass));
+    summary.cases.push(entry);
+    // 每题跑完就刷新一次，跑一半中断也能在查看器里看到
+    await writeRunFiles(dir, summary);
+  }
+
+  summary.endedAt = Date.now();
+  const report = await writeRunFiles(dir, summary);
+  return { summary, report, dir };
+}

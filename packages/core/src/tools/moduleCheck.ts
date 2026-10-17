@@ -279,7 +279,8 @@ const ISSUE_MAX = 10;
 
 function issueText(issue: ModuleCheckIssue, lang: McpUiLanguage): string {
   const d = issue.detail;
-  const allowed = 'browse_topics(module="guide")';
+  // 规范在「交互模块写作规范」skill 里，没装 skill 的客户端只能靠这里：清单直接列出来
+  const allowed = MODULE_ALLOWED_IMPORTS.join(', ');
   switch (issue.kind) {
     case 'too-large':
       return pick(lang, {
@@ -290,8 +291,8 @@ function issueText(issue: ModuleCheckIssue, lang: McpUiLanguage): string {
       return pick(lang, { zh: `语法错误：${d}`, en: `syntax error: ${d}` });
     case 'import-not-allowed':
       return pick(lang, {
-        zh: `不能 import「${d}」：运行时只提供固定的几个包（清单见 ${allowed}），需要的组件写在同一段代码里`,
-        en: `cannot import "${d}": the runtime only provides a fixed set of packages (see ${allowed}); write what you need in the same code`,
+        zh: `不能 import「${d}」：运行时只提供固定的几个包（${allowed}），需要的组件写在同一段代码里`,
+        en: `cannot import "${d}": the runtime only provides a fixed set of packages (${allowed}); write what you need in the same code`,
       });
     case 'dynamic-import':
       return pick(lang, {
@@ -350,7 +351,7 @@ export function formatModuleIssues(label: string, issues: readonly ModuleCheckIs
     zh: `模块${label}没通过编译检查，没有写入：\n`,
     en: `Module${label ? ` ${label}` : ''} failed the compile check and was not written:\n`,
   }) + [...lines, ...more].join('\n') + pick(lang, {
-    zh: '\n改好再试；写法拿不准先读 browse_topics(module="guide")。',
-    en: '\nFix it and try again; if unsure how to write it, read browse_topics(module="guide") first.',
+    zh: '\n改好再试；写法按「交互模块写作规范」skill 来。',
+    en: '\nFix it and try again; follow the "interactive-modules" skill for how to write it.',
   });
 }

@@ -2,7 +2,7 @@
  * topicStats — 主题首页要的派生数：主题的资料、文档、未归类，以及卡片上的相对时间。
  *
  * 纯函数吃全库索引与书库，不碰盘。单一归属口径（与侧栏、资料列表的主题筛选同一份，见 buildBookTopicIndex）：
- * 主题的资料 = 页头 book_ids；文档（总结）/ 概念 / 实体 = 页头 relations.parent 解析到这个主题的页。
+ * 主题的资料 = 页头 book_ids；文档（总结）/ 概念 / 实体 = 页头 topic 解析到这个主题的页。
  * 原文、总结、概念、实体都只属于一个主题，正文里的 `[[…]]` / `[[book:…]]` 只是引用，不算归属。
  */
 
@@ -29,15 +29,21 @@ function namesOf(index: WikiIndex): WikiNameIndex {
 }
 
 /**
- * 这一页挂在哪个主题下：页头 relations.parent 解析到的主题（正常至多一个），去重。
- * 总结、概念、实体同一口径；别的类型照样按 parent 解析，调用方自己决定认不认
+ * 这一页属于哪个主题：页头 topic 解析到的主题（单一归属，至多一个）。
+ * 总结、概念、实体同一口径；别的类型照样按 topic 解析，调用方自己决定认不认
  */
 export function pageTopicRels(page: WikiPage, index: WikiIndex): string[] {
-  const names = namesOf(index);
-  return [...new Set(page.relations.parent
-    .map(name => resolveName(names, name, page.type)?.rel)
-    .filter((rel): rel is string => !!rel))]
-    .filter(rel => index.byRel.get(rel)?.type === 'question');
+  if (!page.topic) return [];
+  const rel = resolveName(namesOf(index), page.topic, page.type)?.rel;
+  return rel && index.byRel.get(rel)?.type === 'question' ? [rel] : [];
+}
+
+/** 页头 topic 写的是 topicTitle 这个主题的页（不经名字解析，主题改名时找要改写的页用） */
+export function pagesNamingTopic(index: WikiIndex, topicTitle: string): WikiPage[] {
+  // 页头里手写的 `[[主题]]`、`[[主题|别名]]` 也认
+  const plain = (name: string) => name.trim().replace(/^\[\[(.*)\]\]$/, '$1').split('|')[0].trim().toLowerCase();
+  const want = plain(topicTitle);
+  return [...index.byRel.values()].filter(page => page.topic && plain(page.topic) === want);
 }
 
 /** 总结的主题：pageTopicRels 的旧名，总结那几处调用沿用 */

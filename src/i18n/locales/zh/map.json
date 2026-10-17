@@ -118,10 +118,6 @@
     "invalidGroups": "地图归属数据格式错误"
   },
   "edges": {
-    "parent": "「{{source}}」是「{{target}}」的父级",
-    "related": "「{{source}}」将「{{target}}」标记为相关",
-    "depends": "「{{source}}」依赖「{{target}}」",
-    "conflict": "「{{source}}」将「{{target}}」标记为冲突",
     "link": "「{{source}}」在正文中链接「{{target}}」",
     "topicIncludes": "「{{source}}」主题收录了「{{target}}」",
     "sourceBook": "「{{source}}」的原文书籍是「{{target}}」",

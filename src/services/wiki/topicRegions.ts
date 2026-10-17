@@ -15,7 +15,7 @@ export const REGION_GAP = 40;
 
 /**
  * 每个节点所属的主题。单一归属、只看页头（正文引用不算）：
- * 原文看主题页头 book_ids（主题 → 书的 book 边），总结 / 概念 / 实体看 parent（主题 → 它），
+ * 原文看主题页头 book_ids，总结 / 概念 / 实体看它们页头的 topic（两样都是主题 → 它的 includes 线），
  * 被别的主题引用的仍落在它自己所属主题的区域，没有主题的原文 / 概念 / 实体不进任何区域；
  * 摘录跟着它的原文走。
  */
@@ -36,8 +36,9 @@ export function nodeTopics(graph: RelationMap): Map<string, string[]> {
     for (const relation of relations) {
       if (relation.source !== topic.id) continue;
       const target = types.get(relation.target);
-      if (relation.kind === 'book' && target === 'book') books.add(relation.target);
-      if (relation.kind === 'parent' && (target === 'output' || target === 'concept' || target === 'entity')) owned.add(relation.target);
+      if (relation.kind !== 'includes') continue;
+      if (target === 'book') books.add(relation.target);
+      if (target === 'output' || target === 'concept' || target === 'entity') owned.add(relation.target);
     }
     for (const id of [...books, ...owned]) add(id, topic.id);
     // 摘录（页头 book_id → 书的 book 边）跟着它的原文走

@@ -1,4 +1,7 @@
 /** 知识库页面关系的共享类型。 */
 
-/** 父子将 parent/children 合为一种关系，方向保存在地图边中。 */
-export type RelationKind = 'parent' | 'related' | 'depends' | 'conflict' | 'link';
+/**
+ * 页面之间只有两种线（需求四：页头的五种关系已退役）：正文 `[[链接]]`，
+ * 以及主题收录（主题 → 它的原文 / 总结 / 概念 / 实体，方向从主题指出去）。
+ */
+export type RelationKind = 'link' | 'includes';

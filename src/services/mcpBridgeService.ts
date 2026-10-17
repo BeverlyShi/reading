@@ -19,18 +19,23 @@
  * core，本文件只补取数与写入依赖：订阅那几件、wiki 页面索引与单页读取、主题的新建 / 改名 /
  * 改状态 / 删除 / 归属、页面的建 / 写 / 改页头 / 删）、批 5 接上了 get_relation_map（建图的引擎
  * 是 app 内那份 relationMap.ts，core 只拿一张窄图算概览与邻域）。
+ * 工具面 V3 批 4（2026-10-17）：get_relation_map 并进 browse_topics 的 map，七件收成六件；
+ * write_feed_digest 并进 edit_page（kind=速递），manage_feeds 补齐 list / update / mark。
  * 页面写盘之后除了刷单页索引，还要 noteExternalWrite 通知正开着这一页的编辑器（撞写防护，
  * 见 useWikiDocument）：没有未保存改动就自动重载，有就出提示条让用户选一边。
  * browse_library 已从清单下架（由 browse_topics 取代），实现留着给后面批次复用；import_article
  * 整件退役，它的导入链路由 manage_topics(move) 在 core 里接手；search_library /
  * read_source_context 同样只下架不删，等 RAG 恢复。
  *
- * 信息速递（2026-10-10）：第 7 件 write_feed_digest 与 check_feeds 的分类 / 速递素材档接上了
- * 分类、按到达时间取条目与速递文件那几件依赖。速递是 wiki 根下不进索引的 digests/YYYY-MM-DD.md，
+ * 信息速递（2026-10-10）：写速递（工具面 V3 起是 edit_page 的 create、kind=速递，原先单独一件工具）
+ * 与 check_feeds 的分类 / 速递素材档接上了分类、按到达时间取条目与速递文件那几件依赖。速递是 wiki 根下不进索引的 digests/YYYY-MM-DD.md，
  * 经 wikiService 落盘后广播 `reading:digest-written`（detail.date），订阅页据此重读。
  *
  * 云端中转（2026-10-14）：Rust 的 relay_client 把中转转来的 tools/list、tools/call 也 emit 成同一个
  * `mcp-tool-call` 事件（多带 method 字段），tools/list 在这里按界面语言从 core 的 toolDefs 产出。
+ *
+ * 现场（工具面 V3 批 2c，2026-10-15）：第七件 get_app_context 回答「用户此刻在 app 里看着什么」，
+ * 读的是界面状态而不是数据，组装在 appContextService（App / WikiPageShell 把导航与标签发布过去）。
  *
  * 两条纪律不变：
  *  1. **取数一律复用既有链路**（find_books 的 matchBooks、search_book 的 searchBooks），
@@ -43,6 +48,7 @@
 
 import { currentUiLanguage } from '@/i18n';
 import { DIGEST_WRITTEN_EVENT } from './digest/digestFile';
+import { captureAppContext } from './appContextService';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import {
@@ -52,17 +58,15 @@ import {
   browseTopics,
   checkFeeds,
   editPage,
-  getRelationMap,
   manageFeeds,
   manageTopics,
-  writeFeedDigest,
   DIGEST_DIR,
   digestRel,
   isDigestDate,
   parseDigestFile,
   toolDefs,
   type McpDigestEntry,
-  type McpToolDef,
+  type McpToolDefOut,
   type McpToolDeps as CoreMcpToolDeps,
   type McpToolReply,
 } from '@reading/core/tools';
@@ -244,7 +248,7 @@ export const productionMcpToolDeps: McpToolDeps = {
   listResearchTopics: async () => (await wikiIndexNow()).byType.question.map(page => page.title),
   listTopicSummaries: async () => (await wikiIndexNow()).byType.output.map(page => ({
     title: page.title,
-    topics: page.relations.parent.map(parentName).filter(Boolean),
+    topics: page.topic ? [parentName(page.topic)].filter(Boolean) : [],
   })),
   // 限时拉新：拉不完就按库里现有的答，别把模型晾在那里等一个慢源
   refreshDueFeeds: async timeoutMs => {
@@ -256,9 +260,9 @@ export const productionMcpToolDeps: McpToolDeps = {
   },
   fetchFullContent: async url => (await import('./feed/fetchFullContent')).fetchFullContent(url),
   discoverFeed: async target => (await import('./feed/discoverFeed')).discoverFeed(target),
-  followFeed: async feedUrl => {
+  followFeed: async (feedUrl, folderId) => {
     const { useInboxStore } = await import('../stores/inboxStore');
-    const feed = await useInboxStore.getState().addFeed(feedUrl);
+    const feed = await useInboxStore.getState().addFeed(feedUrl, folderId ?? null);
     const { total } = await (await import('./feed/feedRepo')).countItemsByFeed(feed.id);
     return { feedId: feed.id, title: feed.title, siteUrl: feed.siteUrl, itemCount: total };
   },
@@ -266,6 +270,36 @@ export const productionMcpToolDeps: McpToolDeps = {
   unfollowFeed: async feedId => {
     const { useInboxStore } = await import('../stores/inboxStore');
     await useInboxStore.getState().deleteFeed(feedId);
+  },
+  // 改设置、分类、条目状态：一律走 inboxStore（同 app 里的那几个按钮），侧栏、列表与蓝点跟着变
+  updateFeeds: async (feedIds, patch) => {
+    const { useInboxStore } = await import('../stores/inboxStore');
+    const store = useInboxStore.getState();
+    if (patch.paused !== undefined) await store.setFeedsEnabled(feedIds, !patch.paused);
+    if (patch.folderId !== undefined) await store.setFeedsFolder(feedIds, patch.folderId);
+    const fields = {
+      ...(patch.intervalMin !== undefined ? { intervalMin: patch.intervalMin } : {}),
+      ...(patch.title !== undefined ? { title: patch.title } : {}),
+    };
+    if (Object.keys(fields).length) for (const feedId of feedIds) await store.updateFeed(feedId, fields);
+  },
+  createFeedFolder: async name => {
+    const { useInboxStore } = await import('../stores/inboxStore');
+    const folder = await useInboxStore.getState().createFolder(name);
+    return { id: folder.id, name: folder.name, position: folder.sortOrder };
+  },
+  renameFeedFolder: async (folderId, name) => {
+    const { useInboxStore } = await import('../stores/inboxStore');
+    await useInboxStore.getState().renameFolder(folderId, name);
+  },
+  deleteFeedFolder: async folderId => {
+    const { useInboxStore } = await import('../stores/inboxStore');
+    await useInboxStore.getState().deleteFolder(folderId);
+  },
+  setFeedItemsStatus: async (itemIds, status) => {
+    const { useInboxStore } = await import('../stores/inboxStore');
+    await useInboxStore.getState().setItemsStatus(itemIds, status);
+    await useInboxStore.getState().refreshUnseenToday();
   },
   listFeedDirectory: async () => {
     const { loadFeedDirectory } = await import('./feed/directory');
@@ -309,7 +343,6 @@ export const productionMcpToolDeps: McpToolDeps = {
               .filter((title): title is string => !!title),
           }
           : {}),
-        relations: page.relations,
         updatedAt: page.mtimeMs,
       };
     });
@@ -339,7 +372,6 @@ export const productionMcpToolDeps: McpToolDeps = {
         source: edge.source,
         target: edge.target,
         relations: edge.relations,
-        conflict: edge.conflict,
       })),
     };
   },
@@ -405,15 +437,12 @@ export const productionMcpToolDeps: McpToolDeps = {
     // 书库那一侧的内存态重读一次，否则资料列表里的归属还停在改之前
     await (await import('../stores/bookStore')).useBookStore.getState().loadBooks();
   },
-  setOutputParent: async (rel, parents) => {
-    // 单一归属：主题总结 / 概念 / 实体只能属于一个主题（core 那边已拦过，这里兜底）
-    // i18n-exception: 返回给 Claude 的 MCP 结果
-    if (parents.length !== 1) throw new Error('一篇文档只能属于一个主题');
+  setPageTopic: async (rel, topic) => {
     const root = await wikiRoot();
     const wiki = await import('./wiki/wikiService');
-    const { setOutputTopic } = await import('./wiki/frontmatter');
+    const { setPageTopic } = await import('./wiki/frontmatter');
     const text = await wiki.readFile(root, rel);
-    await wiki.writeFile(root, rel, setOutputTopic(text, parents[0]));
+    await wiki.writeFile(root, rel, setPageTopic(text, topic));
     await noteWikiWrite(root, rel);
   },
   saveFeedItemAsBook: async itemId => {
@@ -465,33 +494,6 @@ export const productionMcpToolDeps: McpToolDeps = {
     await (await import('./wiki/wikiService')).writeFile(root, rel, content);
     await noteWikiWrite(root, rel);
   },
-  // 页头改写：读回来的 meta 打上补丁再整段序列化（serializeWikiMeta），正文逐字保留；
-  // 页头里本来没有的字段不凭空补出来（metaFields 给的就是「本来有哪些」）
-  writeWikiMeta: async (rel, patch) => {
-    const root = await wikiRoot();
-    const wiki = await import('./wiki/wikiService');
-    const { metaFields, parsePage, serializeWikiMeta } = await import('./wiki/frontmatter');
-    const text = await wiki.readFile(root, rel);
-    const { meta, body } = parsePage(text);
-    const present = metaFields(text);
-    const relations = { ...meta.relations, ...patch.relations };
-    const fields = new Set(present.fields);
-    // 概念 / 实体页头的 book_ids 已退役，不往上写（core 也不再给它们传 bookIds）
-    const knowledge = /^(concepts|entities)\//.test(rel);
-    const bookIds = knowledge ? undefined : patch.bookIds;
-    if (bookIds) fields.add('book_ids');
-    if (patch.relations) fields.add('relations');
-    const relationKeys = new Set([
-      ...present.relationKeys,
-      ...Object.keys(patch.relations ?? {}) as Array<keyof typeof relations>,
-    ]);
-    const head = serializeWikiMeta(
-      { ...meta, relations, bookIds: bookIds ?? meta.bookIds },
-      { fields: [...fields], relationKeys: [...relationKeys] },
-    );
-    await wiki.writeFile(root, rel, head + body);
-    await noteWikiWrite(root, rel);
-  },
   deleteWikiPage: async rel => {
     const root = await wikiRoot();
     const { useWikiIndexStore } = await import('../stores/wikiIndexStore');
@@ -521,15 +523,15 @@ export async function executeMcpTool(
   args: Record<string, unknown>,
   deps: McpToolDeps = productionMcpToolDeps,
 ): Promise<unknown> {
-  // 对外七件：工具面 V2 的六件（批 5 起全部接上真实现）+ 信息速递的 write_feed_digest
+  // 对外七件（批 5 起全部接上真实现）；写速递是 edit_page 的 create、kind=速递，同一份 deps 交给 core。
+  // get_app_context 不走 deps：现场是界面状态，由 appContextService 现取（工具面 V3 批 2c）
   switch (tool) {
     case 'check_feeds': return checkFeeds(args, deps);
     case 'manage_feeds': return manageFeeds(args, deps);
-    case 'write_feed_digest': return writeFeedDigest(args, deps);
     case 'browse_topics': return browseTopics(args, deps);
     case 'manage_topics': return manageTopics(args, deps);
     case 'edit_page': return editPage(args, deps);
-    case 'get_relation_map': return getRelationMap(args, deps);
+    case 'get_app_context': return captureAppContext();
     default:
       // i18n-exception: 返回给 Claude 的 MCP 结果
       throw new McpToolError(`未知工具「${tool}」，可用工具：${MCP_TOOLS.join(' / ')}。`);
@@ -542,7 +544,7 @@ export async function executeMcpTool(
  */
 export async function listMcpTools(
   deps: Pick<McpToolDeps, 'uiLanguage'> = productionMcpToolDeps,
-): Promise<{ tools: McpToolDef[] }> {
+): Promise<{ tools: McpToolDefOut[] }> {
   return { tools: toolDefs(await deps.uiLanguage()) };
 }
 

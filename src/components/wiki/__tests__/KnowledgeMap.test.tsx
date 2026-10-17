@@ -38,7 +38,7 @@ beforeEach(async () => {
   }), []);
   graph.edges = graph.edges.filter(e => e.relations.some(r => r.kind === 'book'));
   for (const [a, b] of [[concept, entity], ['page:输出/文章.md', concept]]) {
-    graph.edges.push({ id: `${a}-${b}`, source: a, target: b, conflict: false, relations: [{ source: a, target: b, kind: 'link' }] });
+    graph.edges.push({ id: `${a}-${b}`, source: a, target: b, relations: [{ source: a, target: b, kind: 'link' }] });
   }
   layout.positions = Object.fromEntries(graph.nodes.map((n, i) => [n.id, { x: 50 + i * 150, y: 80 }]));
   layout.move.mockClear(); layout.moveMany.mockClear(); layout.save.mockClear();
@@ -61,8 +61,8 @@ function addTopic() {
   const base = graph.nodes.find(n => n.id === concept)!.page!;
   graph.nodes.push({ id: topic, type: 'question', title: '投资', summary: '', page: { ...base, rel: 'questions/投资.md', type: 'question', title: '投资' }, available: true, outputCitations: 0 });
   graph.edges.push(
-    { id: 'q-book', source: topic, target: 'book:gone', conflict: false, relations: [{ source: topic, target: 'book:gone', kind: 'book' }] },
-    { id: 'q-out', source: topic, target: article, conflict: false, relations: [{ source: topic, target: article, kind: 'parent' }] },
+    { id: 'q-book', source: topic, target: 'book:gone', relations: [{ source: topic, target: 'book:gone', kind: 'includes' }] },
+    { id: 'q-out', source: topic, target: article, relations: [{ source: topic, target: article, kind: 'includes' }] },
   );
   layout.positions[topic] = { x: 400, y: 300 };
 }
@@ -298,7 +298,7 @@ describe('KnowledgeMap', () => {
 
   it('详情卡贴着节点：首行写分类与挂在哪，按钮只有打开与查看关系；点空白收起', () => {
     graph.nodes.push({ id: 'page:questions/投资.md', type: 'question', title: '投资', summary: '', available: true, outputCitations: 0 });
-    graph.edges.push({ id: 'q-out', source: 'page:questions/投资.md', target: 'page:输出/文章.md', conflict: false, relations: [{ source: 'page:questions/投资.md', target: 'page:输出/文章.md', kind: 'parent' }] });
+    graph.edges.push({ id: 'q-out', source: 'page:questions/投资.md', target: 'page:输出/文章.md', relations: [{ source: 'page:questions/投资.md', target: 'page:输出/文章.md', kind: 'includes' }] });
     layout.positions['page:questions/投资.md'] = { x: 900, y: 80 };
     mount();
     // 打开时默认聚焦本页，但卡片要用户点了节点才出
@@ -418,7 +418,7 @@ describe('KnowledgeMap', () => {
   });
 
   it('平移缩放、搜索选中其他页后回到入口本页，居中并容纳关联原书，不改坐标', () => {
-    graph.edges.push({ id: 'concept-source', source: concept, target: source, conflict: false, relations: [{ source: concept, target: source, kind: 'link' }] });
+    graph.edges.push({ id: 'concept-source', source: concept, target: source, relations: [{ source: concept, target: source, kind: 'link' }] });
     layout.positions[concept] = { x: 200, y: 80 };
     layout.positions['book:gone'] = { x: 1600, y: 700 };
     const original = structuredClone(layout.positions);
@@ -858,7 +858,7 @@ describe('KnowledgeMap', () => {
   it('范围只含部分成员时区域只包这些成员', () => {
     addTopic();
     // 概念属于主题：页头 parent（主题 → 概念）
-    graph.edges.push({ id: 'q-concept', source: topic, target: concept, conflict: false, relations: [{ source: topic, target: concept, kind: 'parent' }] });
+    graph.edges.push({ id: 'q-concept', source: topic, target: concept, relations: [{ source: topic, target: concept, kind: 'includes' }] });
     layout.positions[article] = { x: 0, y: 0 };
     layout.positions[concept] = { x: 200, y: 100 };
     layout.positions[source] = { x: 1000, y: 800 };
@@ -896,8 +896,8 @@ function addExcerpt() {
   const base = graph.nodes.find(n => n.id === concept)!.page!;
   graph.nodes.push({ id: excerpt, type: 'excerpt', title: '摘', summary: '', page: { ...base, rel: 'excerpts/摘.md', type: 'excerpt', title: '摘' }, available: true, outputCitations: 0 });
   graph.edges.push(
-    { id: 'ex-book', source: excerpt, target: 'book:gone', conflict: false, relations: [{ source: excerpt, target: 'book:gone', kind: 'book' }] },
-    { id: 'ex-out', source: article, target: excerpt, conflict: false, relations: [{ source: article, target: excerpt, kind: 'link' }] },
+    { id: 'ex-book', source: excerpt, target: 'book:gone', relations: [{ source: excerpt, target: 'book:gone', kind: 'book' }] },
+    { id: 'ex-out', source: article, target: excerpt, relations: [{ source: article, target: excerpt, kind: 'link' }] },
   );
 }
 
@@ -1050,7 +1050,7 @@ describe('KnowledgeMap 卫星：摘录贴在原文身上', () => {
   });
 });
 
-const linkEdge = (id: string, from: string, to: string) => ({ id, source: from, target: to, conflict: false, relations: [{ source: from, target: to, kind: 'link' as const }] });
+const linkEdge = (id: string, from: string, to: string) => ({ id, source: from, target: to, relations: [{ source: from, target: to, kind: 'link' as const }] });
 
 describe('引用主题的线', () => {
   it('引用别的主题：从节点画到区域边框上离它最近的点，样式与普通引用线一致', () => {

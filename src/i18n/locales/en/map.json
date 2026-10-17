@@ -118,10 +118,6 @@
     "invalidGroups": "Map grouping data is malformed"
   },
   "edges": {
-    "parent": "\"{{source}}\" is the parent of \"{{target}}\"",
-    "related": "\"{{source}}\" marks \"{{target}}\" as related",
-    "depends": "\"{{source}}\" depends on \"{{target}}\"",
-    "conflict": "\"{{source}}\" marks \"{{target}}\" as conflicting",
     "link": "\"{{source}}\" links to \"{{target}}\" in its body",
     "topicIncludes": "Topic \"{{source}}\" includes \"{{target}}\"",
     "sourceBook": "The source book of \"{{source}}\" is \"{{target}}\"",

@@ -5,7 +5,8 @@
  *   · ✓ 保留 → acceptChange 得新快照 → saveSnapshot 落库，**磁盘文件一个字都不动**；
  *   · ✗ 撤销 → revertChange 得新全文 → writeFile 写盘 → markUserEdit 推指纹（否则下一轮
  *     对账会把用户的回滚当成 AI 改的）→ 把新全文交回给页面；
- *   · 全部保留 → 快照直接对齐到当前全文。
+ *   · 全部保留 → 快照直接对齐到当前全文；
+ *   · 全部撤销（只有速递页给这个按钮）→ 快照整份写回磁盘 → markUserEdit，页面回到用户最后存的那一版。
  * 每处理一条重算 diff 刷新批注；快照与当前内容收敛到一致时顺手把快照对齐到当前全文，状态自动翻绿。
  *
  * 用户自己在编辑器里写的不进审查流——落盘后由 noteUserSave 把快照一并推到新内容，否则纯内容
@@ -13,6 +14,7 @@
  * 用户接着写并保存就等于全部保留。
  *
  * 不参与审查的页面（摘录、索引之外的页、用户没写过的页）整块静默：state 恒为 null，什么都不出。
+ * 速递不在索引里、没有页面类型，由调用方传 `{ always: true }` 显式开启（审查行照样按路径记在 wiki_page_state）。
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -46,6 +48,8 @@ export interface PageReview {
   revert: (changeId: string) => void;
   /** 全部保留：快照对齐到当前全文 */
   acceptAll: () => void;
+  /** 全部撤销：快照整份写回磁盘 */
+  revertAll: () => void;
   /** 用户自己存了盘：把快照一并推到这一版，自己的改动不进审查流 */
   noteUserSave: (content: string) => void;
 }
@@ -60,10 +64,11 @@ export function usePageReview(
   content: string,
   type: WikiPageType | undefined,
   onContentChange?: (next: string) => void,
+  opts?: { always?: boolean },
 ): PageReview {
   const root = useWikiStore(s => s.root);
   const setReviewState = useWikiIndexStore(s => s.setReviewState);
-  const reviewable = type !== undefined && isReviewable(type);
+  const reviewable = !!opts?.always || (type !== undefined && isReviewable(type));
   // undefined = 还没读到审查行（区别于 null = 库里没有这一页 = 不审）
   const [row, setRow] = useState<ReviewRow | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
@@ -161,5 +166,24 @@ export function usePageReview(
     })();
   }, [root, rel, content, busy, applySnapshot]);
 
-  return { state, changes, busy, accept, revert, acceptAll, noteUserSave };
+  const revertAll = useCallback(() => {
+    const snapshot = row?.reviewSnapshot;
+    if (!root || busy || snapshot === null || snapshot === undefined) return;
+    setBusy(true);
+    void (async () => {
+      try {
+        await writeFile(root, rel, snapshot);
+        // 同 revert：指纹推到写回的这一版，免得被当成外部改的
+        await markUserEdit(root, rel, snapshot).catch(() => { /* 归属记不上不影响回滚 */ });
+        applySnapshot(snapshot, snapshot);
+        onContentChange?.(snapshot);
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : i18n.t('editor:review.revertFailed'));
+      } finally {
+        setBusy(false);
+      }
+    })();
+  }, [root, rel, row, busy, applySnapshot, onContentChange]);
+
+  return { state, changes, busy, accept, revert, acceptAll, revertAll, noteUserSave };
 }

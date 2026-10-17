@@ -55,7 +55,7 @@ import { useTopicTabRequestStore } from '@/stores/topicTabRequestStore';
 import { truncateTitle } from '@/components/topics/topicVisuals';
 import { useCiteStore } from '@/stores/citeStore';
 import { cn } from '@/lib/utils';
-import { topicKnowledge, topicOutputs } from '@/services/topics/topicStats';
+import { exclusiveTopicOutputs, topicKnowledge, topicOutputs } from '@/services/topics/topicStats';
 import type { KnowledgeKind } from '@/services/topics/createKnowledge';
 import { topicMembers } from '@/services/wiki/topicRegions';
 import { TopicHome, TopicMapDrawer } from './TopicMapDrawer';
@@ -71,6 +71,7 @@ import { topicTabsStorageKey } from './pageTabsStorage';
 import { TabStrip, type TabAddMenu, type TabLabel } from './TabStrip';
 import type { TopicWorkspace } from './topicWorkspace';
 import { usePageTabs } from './usePageTabs';
+import { publishPageTabs } from '@/services/appContextService';
 import { useTabDrag, type TabDropTarget } from './useTabDrag';
 import { KnowledgeMap, knowledgeNeighborhood, type OutputMapContext } from './KnowledgeMap';
 import { canReadInTab, EmbeddedBookReader } from './EmbeddedBookReader';
@@ -228,6 +229,12 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   const pageExists = useCallback((rel: string) => bookIdOfTabRel(rel) !== null || index.byRel.has(rel), [index]);
   const tabs = usePageTabs(page.rel, { storageKey: topicTabsStorageKey(page.rel), pageExists, anyWidth: !!left });
   const { state, dispatch } = tabs;
+  // MCP 的 get_app_context 要知道开着哪些标签、眼前是哪一个：窄屏没有标签就不发布
+  const publishedTabs = tabs.enabled ? state : null;
+  useEffect(() => {
+    publishPageTabs(page.rel, publishedTabs);
+    return () => publishPageTabs(page.rel, null);
+  }, [page.rel, publishedTabs]);
   const stateRef = useRef(state);
   stateRef.current = state;
   // 应用把页面挪了路径（内容总结迁成总结）：开着的标签与标签历史里的旧 rel 换成新的，免得指着已删掉的旧页
@@ -351,8 +358,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     if (page.type !== 'question') return undefined;
     const scope = new Set<string>([`page:${page.rel}`]);
     const linkedNames = [
-      ...page.outLinks, ...page.relations.parent, ...page.relations.children,
-      ...page.relations.related, ...page.relations.dependsOn, ...page.relations.conflictsWith,
+      ...page.outLinks,
+      ...exclusiveTopicOutputs(index, page.rel).map(owned => owned.rel),
       ...(index.backlinks.get(page.rel) ?? []),
     ];
     for (const name of linkedNames) {
@@ -612,7 +619,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     onOpenExisting: rel => {
       openFromRail(rel);
       const existing = index.byRel.get(rel);
-      const owner = existing?.relations.parent[0];
+      const owner = existing?.topic;
       if (existing && owner && owner !== title) toast(t('tabs.openedExisting', { title: existing.title, topic: owner }));
     },
   } : undefined;

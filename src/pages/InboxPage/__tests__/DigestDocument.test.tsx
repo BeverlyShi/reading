@@ -1,6 +1,7 @@
 /**
  * DigestDocument.test.tsx — 速递文档：几种空状态、标题与 meta 行、只有用户动过手才自动保存并标「已编辑」、
- * MCP 写入事件后重读、「之后又来了新动态」、「在条目里看这一天」。编辑器换成 textarea 桩。
+ * MCP 写入事件后重读、「之后又来了新动态」、「在条目里看这一天」；审查：用户存盘记成用户写过、AI 重写后出批注、
+ * 「全部撤销」写回快照、日期标签要的审查态推给 wikiIndexStore。编辑器换成 textarea 桩，审查行存内存。
  */
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,6 +19,25 @@ vi.mock('@/services/wiki/wikiService', () => ({
 vi.mock('@/stores/bookStore', () => ({
   useBookStore: Object.assign((select: (s: { books: never[] }) => unknown) => select({ books: [] }), { getState: () => ({ books: [] }) }),
 }));
+// 审查行（wiki_page_state）存内存：markUserEdit 记成用户写过并推快照，saveSnapshot 只动快照
+const review = vi.hoisted(() => ({ rows: new Map<string, { snapshot: string; edited: boolean }>() }));
+vi.mock('@/services/wiki/pageAttribution', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/services/wiki/pageAttribution')>()),
+  markUserEdit: vi.fn(async (_root: string, rel: string, content: string) => { review.rows.set(rel, { snapshot: content, edited: true }); }),
+}));
+vi.mock('@/services/wiki/reviewEngine', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/services/wiki/reviewEngine')>()),
+  getReviewRow: async (_root: string, rel: string) => {
+    const row = review.rows.get(rel);
+    return row ? { rel, reviewSnapshot: row.snapshot, reviewedAt: 1, editedByUser: row.edited } : null;
+  },
+  saveSnapshot: async (_root: string, rel: string, snapshot: string) => {
+    review.rows.set(rel, { snapshot, edited: review.rows.get(rel)?.edited ?? false });
+  },
+  markReviewed: async (_root: string, rel: string, content: string) => {
+    review.rows.set(rel, { snapshot: content, edited: true });
+  },
+}));
 vi.mock('@/components/wiki/WikiEditor', () => ({
   WikiEditor: ({ body, onChange }: { body: string; onChange: (md: string) => void }) => (
     <textarea aria-label="正文" defaultValue={body} onChange={e => onChange(e.target.value)} />
@@ -25,6 +45,8 @@ vi.mock('@/components/wiki/WikiEditor', () => ({
 }));
 
 import { useInboxStore } from '@/stores/inboxStore';
+import { useWikiIndexStore } from '@/stores/wikiIndexStore';
+import { useWikiStore } from '@/stores/wikiStore';
 import { DIGEST_WRITTEN_EVENT, localDate } from '@/services/digest/digestFile';
 import { DigestDocument } from '../DigestDocument';
 
@@ -40,7 +62,10 @@ function renderDoc(date: string, dates: string[], extra: Partial<Parameters<type
 
 beforeEach(() => {
   fs.files.clear();
+  review.rows.clear();
   useInboxStore.setState({ items: [] });
+  useWikiStore.setState({ root: '/w' });
+  useWikiIndexStore.setState({ reviewStates: new Map() });
 });
 
 describe('空状态', () => {
@@ -102,5 +127,43 @@ describe('有速递', () => {
     expect(await screen.findByText('之后又来了新动态，下次生成会一并带上')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /在条目里看这一天/ }));
     expect(props.onShowItems).toHaveBeenCalledWith('2026-10-09');
+  });
+});
+
+describe('审查：用户改过的速递被 AI 重写', () => {
+  const REL = 'digests/2026-10-09.md';
+  const mine = `${head(true)}我写的第一段。\n\n## AI科技\n我写的第二段。\n`;
+  const ai = `${head(true)}AI 重写的第一段。\n\n## AI科技\n我写的第二段。\n`;
+
+  it('用户存盘：记成用户写过、快照就是存下去的全文，不出批注', async () => {
+    fs.files.set(REL, `${head()}今天的重点。\n`);
+    renderDoc('2026-10-09', ['2026-10-09']);
+    const editor = await screen.findByRole('textbox', { name: '正文' });
+    fireEvent.keyDown(editor, { key: 'a' });
+    fireEvent.change(editor, { target: { value: '我改过了' } });
+    await waitFor(() => expect(review.rows.get(REL)).toEqual({ snapshot: fs.files.get(REL), edited: true }), { timeout: 2000 });
+    expect(screen.queryByText('有 AI 改动待确认')).not.toBeInTheDocument();
+  });
+
+  it('打开时磁盘与快照不同：提示条 + 批注卡，审查态推给日期标签；「全部撤销」写回快照', async () => {
+    review.rows.set(REL, { snapshot: mine, edited: true });
+    fs.files.set(REL, ai);
+    renderDoc('2026-10-09', ['2026-10-09']);
+    expect(await screen.findByText('有 AI 改动待确认')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: '✗ 撤销' }).length).toBeGreaterThan(0);
+    expect(useWikiIndexStore.getState().reviewStates.get(REL)).toBe('dirty');
+
+    fireEvent.click(screen.getByRole('button', { name: '全部撤销' }));
+    await waitFor(() => expect(fs.files.get(REL)).toBe(mine));
+    await waitFor(() => expect(screen.queryByText('有 AI 改动待确认')).not.toBeInTheDocument());
+    expect(useWikiIndexStore.getState().reviewStates.get(REL)).toBe('clean');
+    expect(await screen.findByRole('textbox', { name: '正文' })).toHaveValue('我写的第一段。\n\n## AI科技\n我写的第二段。\n');
+  });
+
+  it('用户没改过（没有审查行）：AI 重写不出批注', async () => {
+    fs.files.set(REL, ai);
+    renderDoc('2026-10-09', ['2026-10-09']);
+    expect(await screen.findByRole('textbox', { name: '正文' })).toBeInTheDocument();
+    expect(screen.queryByText('有 AI 改动待确认')).not.toBeInTheDocument();
   });
 });

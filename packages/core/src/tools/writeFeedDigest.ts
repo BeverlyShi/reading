@@ -1,38 +1,28 @@
 /**
- * tools/writeFeedDigest.ts — write_feed_digest 的工具语义层：把一份信息速递写进 wiki 的 digests/。
+ * tools/writeFeedDigest.ts — 速递的写入层：把一份信息速递写进 wiki 的 digests/。
  *
- * 一件工具吃掉「写速递」这一步：模型照 check_feeds(digest: true) 给的素材与规则写好正文传进来，
- * 这里重新算一遍窗口（期间可能又到了新条目，角标以写入时的窗口为准），过 digestRules 的全部校验，
- * 通过后规范化、拼页头、落盘。不通过就抛 McpToolError、一个字都不写。
+ * 工具面 V3 起不再单独暴露成工具，入口是 edit_page(action=create, kind=速递)（editPage.ts 把
+ * body / date 原样交过来）。模型照「速递写作规范」skill 拿素材（check_feeds read digest 给窗口、list 按窗口拿条目）
+ * 写好正文传进来，这里重新算一遍窗口（同一个 resolveDigestWindow，期间可能又到了新条目，角标以写入时的窗口为准），
+ * 过 digestRules 的全部校验，通过后规范化、拼页头、落盘。不通过就抛 McpToolError、一个字都不写。
  *
  * 两个宿主同一份实现，分发与其它写工具不同（开发方案 §2.4）：app 开着转发给 app（落盘后订阅页立刻
  * 刷新），app 没开由无头进程直接写文件——速递不进 wiki 索引、是独立分区，无头写不会让索引过期，
  * 而定时任务跑的时候 app 大概率没开。
  *
- * 用户在 app 里改过那一天的速递（页头 edited_by_user: true）就拒绝覆盖，这一条最先判。
+ * 用户在 app 里改过那一天的速递也照样重写（工具面 V3 批 4）：页头的 edited_by_user 原样带过去，
+ * app 按审查规则把这次改写和用户保存的快照比，改动处出批注给用户保留或撤销；回执里提醒模型告诉用户这一点。
  */
 
 import { asString } from './args.js';
 import { feedItemShortId } from './checkFeeds.js';
-import { isDigestDate, loadDigestWindow, localDate, serializeDigest } from './digest.js';
+import { digestDateArg, loadDigestWindow, serializeDigest } from './digest.js';
 import { checkDigest, feedRefsOf } from './digestRules.js';
 import { pick } from './lang.js';
-import { McpToolError, type McpFeedItem, type McpToolDeps, type McpUiLanguage } from './types.js';
+import { McpToolError, type McpFeedItem, type McpToolDeps } from './types.js';
 
 /** MCP 写入的速递都记成定时任务生成（将来内置 agent 记 builtin） */
 const GENERATOR = 'claude-scheduled';
-
-function dateArg(raw: unknown, now: number, lang: McpUiLanguage): string {
-  const text = asString(raw).trim();
-  if (!text) return localDate(now);
-  if (!isDigestDate(text)) {
-    throw new McpToolError(pick(lang, {
-      zh: `date「${text}」认不出来：写成 YYYY-MM-DD（如 ${localDate(now)}），不传就是今天。`,
-      en: `Unrecognized date "${text}": write it as YYYY-MM-DD (e.g. ${localDate(now)}); omit it for today.`,
-    }));
-  }
-  return text;
-}
 
 export async function writeFeedDigest(
   args: Record<string, unknown>,
@@ -43,21 +33,15 @@ export async function writeFeedDigest(
   const markdown = asString(args.markdown);
   if (!markdown.trim()) {
     throw new McpToolError(pick(lang, {
-      zh: '缺少 markdown 参数：把速递正文（不含标题与页头）整篇传进来。',
-      en: 'Missing the markdown parameter: pass the whole briefing body (without the title or frontmatter).',
+      zh: '缺少 body 参数：把速递正文（不含标题与页头）整篇传进来。',
+      en: 'Missing the body parameter: pass the whole briefing body (without the title or frontmatter).',
     }));
   }
-  const date = dateArg(args.date, now, lang);
+  const date = digestDateArg(args.date, now, lang);
 
   const digests = await deps.listDigests();
   const existing = digests.find(entry => entry.date === date);
-  if (existing?.meta.editedByUser) {
-    throw new McpToolError(pick(lang, {
-      zh: `用户已编辑过 ${date} 的速递，不覆盖。不要再写，如实告诉用户这一天的速递他已经改过了。`,
-      en: `The user has edited the briefing for ${date}, so it will not be overwritten. Do not write it again; `
-        + 'tell the user plainly that they have already edited that day\'s briefing.',
-    }));
-  }
+  const editedByUser = Boolean(existing?.meta.editedByUser);
 
   const { window, items } = await loadDigestWindow(date, digests, deps, now);
   const refs = feedRefsOf(markdown);
@@ -85,6 +69,7 @@ export async function writeFeedDigest(
     windowEnd: window.end,
     generatedAt: now,
     generator: GENERATOR,
+    editedByUser,
   }, body));
 
   const cited = [...new Set([...body.matchAll(/\[\[feed:([^\]]+)\]\]/g)].map(match => match[1]))];
@@ -95,9 +80,12 @@ export async function writeFeedDigest(
     overwritten: Boolean(existing),
     cited_items: cited.map(feedItemShortId),
     window_items: items.length,
+    ...(editedByUser ? { edited_by_user: true } : {}),
     note: pick(lang, {
-      zh: `${existing ? '已覆盖这一天原来的速递。' : '已写入。'}打开 Reading 的 订阅 › 动态 就能看到。`,
-      en: `${existing ? 'Replaced the existing briefing for that day.' : 'Written.'} Open Feeds › Updates in Reading to see it.`,
+      zh: `${existing ? '已覆盖这一天原来的速递。' : '已写入。'}打开 Reading 的 订阅 › 动态 就能看到。`
+        + (editedByUser ? '用户改过这一天的速递：告诉用户，他改过的地方会以批注显示，可以逐条保留或撤销。' : ''),
+      en: `${existing ? 'Replaced the existing briefing for that day.' : 'Written.'} Open Feeds › Updates in Reading to see it.`
+        + (editedByUser ? ' The user had edited this day\'s briefing: tell them their changes show up as annotations they can keep or undo one by one.' : ''),
     }),
   };
 }

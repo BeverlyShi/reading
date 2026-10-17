@@ -135,6 +135,8 @@
     "dirty": "AI changes to confirm",
     "acceptAllTitle": "Keep all: clears the notes, the file stays as is",
     "acceptAll": "Keep all",
+    "revertAllTitle": "Undo all: the whole page goes back to the version you last saved",
+    "revertAll": "Undo all",
     "collapseNotes": "Hide notes",
     "expandNotes": "Show notes",
     "citeBlocked": "Copying with the notes open carries no citation. Collapse the notes first.",
@@ -194,7 +196,6 @@
     "updated": "Updated {{date}}",
     "created": "Created {{date}}",
     "mergedFrom": "Merged from: ",
-    "conflicts": "Unresolved conflicts with other pages",
     "saveFailedRetry": "Save failed. Try again, then click Done.",
     "savedShared_one": "Saved. {{count}} topic now shows the new version.",
     "savedShared_other": "Saved. All {{count}} topics now show the new version."

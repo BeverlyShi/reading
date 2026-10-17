@@ -1,0 +1,134 @@
+[
+  {
+    "id": "F01",
+    "title": "读订阅里的一篇：先找到再 read",
+    "prompt": "看一下「Redesigning source control at Anthropic」这篇文章讲了什么内容",
+    "expect": {
+      "first_tool": "check_feeds",
+      "args": {
+        "check_feeds": {
+          "action": "read"
+        }
+      },
+      "forbid_tools": [
+        "browse_topics"
+      ],
+      "max_turns": 5
+    }
+  },
+  {
+    "id": "F02",
+    "title": "今天更新了什么",
+    "prompt": "看一下今天更新了什么内容",
+    "expect": {
+      "first_tool": "check_feeds",
+      "args": {
+        "check_feeds": {
+          "action": "list"
+        }
+      },
+      "forbid_tools": [
+        "browse_topics"
+      ],
+      "max_turns": 4
+    }
+  },
+  {
+    "id": "F03",
+    "title": "今天哪些源有更新",
+    "prompt": "今天都有哪些订阅源更新了",
+    "expect": {
+      "first_tool": "check_feeds",
+      "args": {
+        "check_feeds": {
+          "action": "list"
+        }
+      },
+      "max_turns": 4
+    }
+  },
+  {
+    "id": "F04",
+    "title": "今天的更新列标题：list + period=today",
+    "prompt": "今天都有哪些订阅源更新，都更新了什么内容，把这些标题给我",
+    "expect": {
+      "first_tool": "check_feeds",
+      "args": {
+        "check_feeds": {
+          "action": "list",
+          "period": "today"
+        }
+      },
+      "max_turns": 4
+    }
+  },
+  {
+    "id": "F05",
+    "title": "要总结先读全文",
+    "prompt": "今天都有哪些订阅源更新，更新了什么内容，把标题给我，并对这些内容做一个总结",
+    "expect": {
+      "first_tool": "check_feeds",
+      "tools_in_order": [
+        "check_feeds",
+        "check_feeds"
+      ],
+      "args": {
+        "check_feeds": {
+          "action": "read"
+        }
+      },
+      "max_turns": 12
+    }
+  },
+  {
+    "id": "F06",
+    "title": "某个源今天有没有更新",
+    "prompt": "看一下今天 Simon Willison 这个订阅源是否有更新",
+    "expect": {
+      "first_tool": "check_feeds",
+      "args": {
+        "check_feeds": {
+          "action": "list"
+        }
+      },
+      "forbid_tools": [
+        "manage_feeds"
+      ],
+      "max_turns": 4
+    }
+  },
+  {
+    "id": "F07",
+    "title": "分类不是主题",
+    "prompt": "看一下 AI科技 这个分类今天是否有订阅更新",
+    "expect": {
+      "first_tool": "check_feeds",
+      "args": {
+        "check_feeds": {
+          "action": "list"
+        }
+      },
+      "forbid_tools": [
+        "browse_topics"
+      ],
+      "max_turns": 4
+    }
+  },
+  {
+    "id": "F08",
+    "title": "指定日期用 period",
+    "prompt": "看一下 10 月 9 日都更新了什么内容",
+    "expect": {
+      "first_tool": "check_feeds",
+      "args": {
+        "check_feeds": {
+          "action": "list",
+          "period": {
+            "contains": "10-09"
+          }
+        }
+      },
+      "max_turns": 4
+    }
+  }
+]

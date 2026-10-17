@@ -1,9 +1,11 @@
 /**
  * tools/checkFeeds.ts — check_feeds 的工具语义层：订阅里的**内容**。
  *
- * 四档一件，靠传哪个参数区分：不传参 = 按分类的更新概览、传 category/feed/period/query = 条目清单、
- * 传 item = 读这一篇、传 digest = 信息速递的素材（窗口内全部条目按分类分组，交给 write_feed_digest
- * 去写）。源本身的增删与内置目录归 manage_feeds，资料库的原文归 browse_topics。
+ * 两档一件，action 必传（工具面 V3 批 4）：list = 有什么更新（什么都不传 = 未看概况；category / feed / period /
+ * query / status 筛条目清单，不传 feed 时末尾附拉取失败的源），read = 读一篇（item）或读一份速递（digest，
+ * 一次给齐正文、是否被用户改过、这一天的素材时间范围、上一份要点、往期清单）。
+ * 时间窗一律按条目拉到本机的时间（fetched_at）算，period 认到分钟的区间，和速递的素材窗口同一个口径。
+ * 源本身的增删、标已看与删除归 manage_feeds，资料库的原文归 browse_topics，写速递归 edit_page。
  *
  * 「分类」是订阅侧的源分组（feed_folders），和研究主题是两回事；没归进分类的源一律算「未分类」，
  * 排在最后。分类名不唯一，同名的几个当成一个。
@@ -15,14 +17,19 @@
  * 纯函数，取数一律走 deps。
  */
 
-import { asString, boolArg, clip, isoTime } from './args.js';
+import {
+  asString, boolArg, ignoredArgsText, isoTime, missingArgError, readActionArg, unusedArgs, withIgnored, type ReadAction,
+} from './args.js';
 import {
   DIGEST_WORDING,
-  DIGEST_WRITING_RULES,
+  digestDateArg,
   digestOutline,
+  isBackfill,
   loadDigestWindow,
   localDate,
   parseDigestFile,
+  windowIsEmpty,
+  windowPeriod,
 } from './digest.js';
 import { formatArg } from './format.js';
 import { matchByName } from './fuzzy.js';
@@ -52,15 +59,13 @@ const REFRESH_TIMEOUT_MS = 10_000;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** 第 4 档最多给几条：一天正常 5–30 条，兜住新关注一批源的那一天 */
-const DIGEST_ITEM_CAP = 80;
-/** 第 4 档每条摘录的字数上限：给足摘录，模型就不必逐篇再读全文 */
-const DIGEST_EXCERPT_CHARS = 1500;
+/** 读速递时附的往期清单最多几份 */
+const PAST_DIGEST_LIMIT = 30;
 
 // ── period 解析 ─────────────────────────────────────────────────────────────
 
 export interface PeriodRange {
-  /** 两端都含，按本机时区的自然日边界 */
+  /** 两端都含，按本机时区的自然日边界（到分钟的区间按分钟边界） */
   since: number;
   until: number;
   /** 给模型看的说法，原样回在出参的 filter 里 */
@@ -69,10 +74,10 @@ export interface PeriodRange {
 
 /** period 格式错时列出来的写法（报错要说下一步） */
 const PERIOD_FORMS = {
-  zh: 'today、yesterday、week、7d、30d（N 天写成 Nd），或 2026-09-01..2026-09-20 这样的区间'
-    + '（单写一个 2026-09-01 就是那一天）',
-  en: 'today, yesterday, week, 7d, 30d (N days as Nd), or a range like 2026-09-01..2026-09-20'
-    + ' (a single 2026-09-01 means that day)',
+  zh: 'today、yesterday、week、7d、30d（N 天写成 Nd），2026-09-01..2026-09-20 这样的区间'
+    + '（单写一个 2026-09-01 就是那一天），或到分钟的 2026-10-16 08:30..2026-10-17 08:30',
+  en: 'today, yesterday, week, 7d, 30d (N days as Nd), a range like 2026-09-01..2026-09-20'
+    + ' (a single 2026-09-01 means that day), or a minute range like 2026-10-16 08:30..2026-10-17 08:30',
 };
 
 /** 本机时区当天零点（同前端 itemTime.startOfDay 的口径） */
@@ -95,9 +100,21 @@ function parseDay(text: string): number | null {
   return date.getTime();
 }
 
+/** YYYY-MM-DD HH:mm → 那一分钟的开头（本机时区）；不是这个形状返回 null */
+function parseMinute(text: string): number | null {
+  const matched = /^(\d{4}-\d{2}-\d{2})[ T](\d{1,2}):(\d{2})$/.exec(text.trim());
+  if (!matched) return null;
+  const day = parseDay(matched[1]);
+  const hour = Number(matched[2]);
+  const minute = Number(matched[3]);
+  if (day === null || hour > 23 || minute > 59) return null;
+  return new Date(day).setHours(hour, minute, 0, 0);
+}
+
 /**
- * period → 时间窗。按**发布时间**与本机时区的自然日算：「最近 7 天」是含今天在内的 7 个
+ * period → 时间窗。按条目**拉到本机的时间**（fetched_at）与本机时区的自然日算：「最近 7 天」是含今天在内的 7 个
  * 自然日，不是「此刻往前 168 小时」——用户说「上周发了什么」想的是日历上的那几天。
+ * 到分钟的区间两端都含（结束那一分钟算满），check_feeds 读速递给的素材时间范围就是这个写法。
  */
 export function parsePeriod(raw: string, now: number = Date.now(), lang: McpUiLanguage = 'zh'): PeriodRange {
   const text = raw.trim().toLowerCase();
@@ -125,6 +142,16 @@ export function parsePeriod(raw: string, now: number = Date.now(), lang: McpUiLa
 
   if (text.includes('..')) {
     const [from, to] = text.split('..');
+    const startMinute = parseMinute(from ?? '');
+    const endMinute = parseMinute(to ?? '');
+    if (startMinute !== null && endMinute !== null) {
+      const [low, high] = startMinute <= endMinute ? [startMinute, endMinute] : [endMinute, startMinute];
+      return {
+        since: low,
+        until: high + 60_000 - 1,
+        label: pick(lang, { zh: `${from.trim()} 至 ${to.trim()}`, en: `${from.trim()} to ${to.trim()}` }),
+      };
+    }
     const start = parseDay(from ?? '');
     const end = parseDay(to ?? '');
     if (start !== null && end !== null) {
@@ -260,16 +287,20 @@ function pickCategory(name: string, categories: readonly FeedCategory[], lang: M
 // ── 出参视图 ────────────────────────────────────────────────────────────────
 
 const itemTime = (item: McpFeedItem) => item.publishedAt ?? item.fetchedAt;
+/** 拉到本机的时间：清单里的「到达时间」，与 period 同一把尺子 */
+const arrivedAt = (item: McpFeedItem) => item.fetchedAt;
 
 interface ItemView {
   item: string;
   title: string;
   feed: string;
   category: string;
-  published_at?: string;
+  arrived_at?: string;
   summary?: string;
   status: string;
   link?: string;
+  /** 按时间筛时，发布得比时间范围早两天以上的老文章（新关注源时补拉的）：速递不收 */
+  old?: string;
 }
 
 /**
@@ -283,17 +314,27 @@ function itemView(
   topicOf: (bookId: string) => string | undefined,
   detailed: boolean,
   lang: McpUiLanguage,
+  range?: { since: number; until: number },
 ): ItemView {
+  const old = range && isBackfill(item, { start: range.since, end: range.until })
+    ? new Date(item.publishedAt!).toISOString().slice(0, 10)
+    : null;
   const topic = item.status === 'saved' && item.savedBookId ? topicOf(item.savedBookId) : undefined;
   return {
     item: feedItemShortId(item.id),
     title: item.title,
     feed: feedName(item.feedId),
     category: categoryLabel(categoryOf(item.feedId), lang),
-    ...(isoTime(itemTime(item)) ? { published_at: isoTime(itemTime(item)) } : {}),
+    ...(isoTime(arrivedAt(item)) ? { arrived_at: isoTime(arrivedAt(item)) } : {}),
     ...(item.summary ? { summary: item.summary } : {}),
     status: topic ? `${pick(lang, STATUS_LABEL.saved)} · ${topic}` : pick(lang, STATUS_LABEL[item.status]),
     ...(detailed && item.link ? { link: item.link } : {}),
+    ...(old ? {
+      old: pick(lang, {
+        zh: `发布于 ${old}，新关注源时补拉进来的老文章，速递不收`,
+        en: `published ${old}; an old article pulled in when the feed was newly followed, briefings skip it`,
+      }),
+    } : {}),
   };
 }
 
@@ -373,9 +414,9 @@ async function overview(deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown
     ...(isoTime(lastFetched) ? { data_as_of: isoTime(lastFetched) } : {}),
     ...(staleNote ? { data_note: staleNote } : {}),
     note: pick(lang, {
-      zh: '要看某个分类更新了什么传 category，某个源传 feed，某段时间传 period。'
+      zh: '要看某个分类更新了什么，action=list 传 category，某个源传 feed，某段时间传 period。'
         + '站点、拉取间隔、是否暂停这些管理信息在 manage_feeds。',
-      en: 'To see what a category has, pass category; for one feed, pass feed; for a time span, pass period. '
+      en: 'To see what a category has, use action=list with category; for one feed, pass feed; for a time span, pass period. '
         + 'Management details such as site, fetch interval and paused state are in manage_feeds.',
     }),
   };
@@ -413,7 +454,8 @@ async function listItems(
     }));
   }
   const range = input.period ? parsePeriod(input.period, Date.now(), lang) : null;
-  const status = statusesArg(asString(args.status), Boolean(input.period), lang);
+  // 按时间回看、按关键词回想，都奔着「我记得有一篇」去，没传 status 就放宽到全部
+  const status = statusesArg(asString(args.status), Boolean(input.period || input.query), lang);
 
   const items = await deps.listFeedItems({
     ...(feed ? { feedId: feed.id } : {}),
@@ -429,13 +471,18 @@ async function listItems(
   const topicOf = await topicLookup(items, deps);
   const unknownFeed = pick(lang, { zh: '未知来源', en: 'Unknown feed' });
   const views = items.map(item =>
-    itemView(item, id => feedName.get(id) ?? unknownFeed, categoryOf, topicOf, detailed, lang));
+    itemView(item, id => feedName.get(id) ?? unknownFeed, categoryOf, topicOf, detailed, lang, range ?? undefined));
   const page = truncateList(
     views,
     LIST_LIMIT,
     pick(lang, { zh: '加 feed 或 period 缩小范围', en: 'add feed or period to narrow it down' }),
     lang,
   );
+
+  // 不指定源时把拉取失败的源附在末尾（原 overview 的这一块）；限了分类就只报这个分类里的
+  const failing = feed ? [] : feeds
+    .filter(item => item.lastError && (!category || category.feeds.some(member => member.id === item.id)))
+    .map(item => ({ feed: item.title, reason: item.lastError! }));
 
   return {
     filter: {
@@ -448,11 +495,18 @@ async function listItems(
     count: page.total,
     items: page.items,
     ...(page.note ? { truncated: page.note } : {}),
+    ...(failing.length ? { failing_feeds: failing } : {}),
     ...(staleNote ? { data_note: staleNote } : {}),
-    note: pick(lang, {
-      zh: '列清单不改状态。要读某一篇的全文，把它的 item 短 ID 传回 check_feeds；'
+    note: input.query && page.total === 0 ? pick(lang, {
+      zh: `订阅里没找到「${input.query}」（按词匹配：每个词都要出现在标题或摘要里）。换个说法（同义词、更短的词）再搜一次，`
+        + '或者去掉 category / feed / period 限定放宽范围；已经收进主题的文章用 browse_topics 的 search 找。不要直接回用户「没有」。',
+      en: `Nothing in feeds matched "${input.query}" (every word must appear in the title or summary). Search again with different `
+        + 'wording (synonyms, shorter words), or drop the category / feed / period filter; for articles already saved into a topic, '
+        + 'use browse_topics search. Do not just tell the user there is nothing.',
+    }) : pick(lang, {
+      zh: '列清单不改状态。要读某一篇的全文，把它的 item 短 ID 传回 check_feeds（action=read）；'
         + '要把它收进主题，把短 ID 交给 manage_topics 的 move。',
-      en: 'Listing does not change status. To read one in full, pass its item short ID back to check_feeds; '
+      en: 'Listing does not change status. To read one in full, pass its item short ID back to check_feeds (action=read); '
         + 'to save it into a topic, give the short ID to manage_topics move.',
     }),
   };
@@ -556,118 +610,83 @@ async function readItem(
   };
 }
 
-// ── 第 4 档：信息速递的素材 ─────────────────────────────────────────────────
-
-/** 第 4 档与其它参数互斥：传了的照实说一句忽略了 */
-const NON_DIGEST_ARGS = ['category', 'feed', 'period', 'query', 'status', 'item', 'offset', 'max_chars', 'mark_seen'];
-
-/** 一条条目的摘录：正文（没有就摘要）去 HTML，最多 1500 字 */
-function excerptOf(item: McpFeedItem): string {
-  return clip(toPlainText(item.contentHtml || item.summary || ''), DIGEST_EXCERPT_CHARS);
-}
+// ── read digest：读一份速递 ─────────────────────────────────────────────────
 
 /**
- * 素材档：这次窗口里的全部条目按分类分好组（顺序同第 1 档，「未分类」最后，空组不出），附主题介绍、
- * 上一份速递的提要、今天是否已有速递、写作规则。**不改任何条目的状态。**
+ * 读一天的速递，一次给齐写速递要的东西（「速递写作规范」skill 第 1 步读一次就能开写）：
+ * 这一天的正文（没有就说没有）、写入时间、是否被用户改过；写这一天该用的素材时间范围（与写入检查同一个
+ * resolveDigestWindow，本机时间到分钟，原样填进 list 的 period）；上一份速递的今日总结与各节第一句；往期清单。
+ * **不改任何条目的状态。**
  */
-async function digestMaterial(
-  args: Record<string, unknown>,
+async function readDigestDay(
+  raw: string,
   deps: McpToolDeps,
   lang: McpUiLanguage,
   now: number = Date.now(),
 ): Promise<unknown> {
-  const ignored = NON_DIGEST_ARGS.filter(name => args[name] !== undefined && args[name] !== '');
   const staleNote = await pullDueFeeds(deps, lang);
-  const date = localDate(now);
-  const [digests, feeds, folders, intro] = await Promise.all([
-    deps.listDigests(),
-    deps.listFeeds(),
-    deps.listFeedFolders(),
-    deps.readTopicIntro(),
-  ]);
+  const digests = await deps.listDigests();
+  const latest = [...digests].sort((a, b) => b.date.localeCompare(a.date))[0];
+  const date = raw.toLowerCase() === 'latest' ? latest?.date ?? localDate(now) : digestDateArg(raw, now, lang);
+  const entry = digests.find(item => item.date === date);
+  const text = entry ? await deps.readDigest(date) : null;
+  const current = text !== null ? parseDigestFile(text, date) : null;
+
   const { prev, window, items } = await loadDigestWindow(date, digests, deps, now);
-  const today = digests.find(entry => entry.date === date);
-
-  // 超出上限按到达时间取最新的那些
-  const kept = items.length > DIGEST_ITEM_CAP
-    ? [...items].sort((a, b) => b.fetchedAt - a.fetchedAt).slice(0, DIGEST_ITEM_CAP)
-    : items;
-  const feedName = new Map(feeds.map(feed => [feed.id, feed.title]));
-  const groups = feedCategories(folders, feeds)
-    .map(category => {
-      const members = new Set(category.feeds.map(feed => feed.id));
-      return {
-        category: categoryLabel(category.name, lang),
-        items: kept
-          .filter(item => members.has(item.feedId))
-          .sort((a, b) => itemTime(b) - itemTime(a))
-          .map(item => ({
-            item: feedItemShortId(item.id),
-            title: item.title,
-            feed: feedName.get(item.feedId) ?? pick(lang, { zh: '未知来源', en: 'Unknown feed' }),
-            ...(isoTime(item.publishedAt ?? undefined) ? { published_at: isoTime(item.publishedAt ?? undefined) } : {}),
-            excerpt: excerptOf(item),
-          })),
-      };
-    })
-    .filter(group => group.items.length > 0);
-
   const previousText = prev ? await deps.readDigest(prev.date) : null;
   const outline = previousText !== null && prev ? digestOutline(parseDigestFile(previousText, prev.date).body) : null;
+  const empty = DIGEST_WORDING[lang].emptyText;
 
   const notes: string[] = [];
   const say = (zh: string, en: string) => notes.push(pick(lang, { zh, en }));
-  const empty = DIGEST_WORDING[lang].emptyText;
-  if (today?.meta.editedByUser) {
+  if (!current) {
+    say(`${date} 还没有速递。`, `There is no briefing for ${date} yet. `);
+  } else if (current.meta.editedByUser) {
     say(
-      '用户已编辑过今天的速递，不要再写，告诉用户今天的速递他已经改过了。',
-      'The user has already edited today\'s briefing. Do not write it again; tell the user they have already edited today\'s briefing. ',
+      '用户在 app 里改过这一天的速递。重写照样可以写，app 会把改动标成批注给用户逐条保留或撤销，写完告诉用户这一点。',
+      'The user edited this day\'s briefing in the app. You can still rewrite it; the app marks the changes as annotations '
+        + 'the user can keep or undo one by one — tell the user so after writing. ',
     );
   }
-  if (items.length === 0) {
+  if (windowIsEmpty(window) || items.length === 0) {
     say(
-      `这次窗口里没有新的条目：只写一句「${empty}」交给 write_feed_digest。`,
-      `There are no new items in this window: pass just the sentence "${empty}" to write_feed_digest. `,
+      `这段时间没有新到的条目：写速递时正文只写一句「${empty}」。`,
+      `No new items arrived in this time range: when writing the briefing, the body is just the sentence "${empty}". `,
     );
-  } else if (kept.length < items.length) {
+  } else {
     say(
-      `窗口里有 ${items.length} 条，按到达时间只给了最新的 ${DIGEST_ITEM_CAP} 条。`,
-      `The window has ${items.length} items; only the latest ${DIGEST_ITEM_CAP} by arrival time are included. `,
-    );
-  }
-  if (ignored.length > 0) {
-    say(
-      `digest 档不看其它参数，这次忽略了：${ignored.join('、')}。`,
-      `digest mode ignores other parameters; ignored this time: ${ignored.join(', ')}. `,
+      `写速递的素材：用 list 传 period="${windowPeriod(window)}" 拿（不传 status），细看某一篇用 read 传 item 和 mark_seen: false。`,
+      `Material for the briefing: call list with period="${windowPeriod(window)}" (no status); to read one closely, call read with item and mark_seen: false. `,
     );
   }
-  say(
-    '照 rules 写好正文交给 write_feed_digest（不传 date 就是今天）。这一档不改任何条目的状态；'
-    + '要细看某一篇，用 check_feeds 的 item 并传 mark_seen: false。',
-    'Write the body following rules and pass it to write_feed_digest (omit date for today). This mode does not change '
-    + 'any item\'s status; to read one item in full, call check_feeds with item and mark_seen: false.',
-  );
 
   return {
     date,
-    window: { start: new Date(window.start).toISOString(), end: new Date(window.end).toISOString() },
-    item_count: kept.length,
-    groups,
-    topic_intro: intro?.trim() || pick(lang, {
-      zh: '还没有主题介绍文档（wiki 根的「主题介绍.md」），关联研究主题时只能凭主题名判断。',
-      en: 'There is no topic intro file yet (「主题介绍.md」 at the wiki root), so judge related research topics by their names alone.',
-    }),
+    exists: Boolean(current),
+    ...(current
+      ? {
+        ...(isoTime(current.meta.generatedAt ?? undefined) ? { written_at: isoTime(current.meta.generatedAt ?? undefined) } : {}),
+        edited_by_user: current.meta.editedByUser,
+        body: current.body.trim(),
+      }
+      : {}),
+    material: {
+      period: windowPeriod(window),
+      item_count: items.length,
+    },
     previous: outline && prev
       ? { date: prev.date, summary: outline.summary, sections: outline.sections }
       : pick(lang, {
         zh: '这是第一份速递，没有上一份可对照。',
         en: 'This is the first briefing; there is no previous one to compare with.',
       }),
-    today_exists: {
-      exists: Boolean(today),
-      edited_by_user: Boolean(today?.meta.editedByUser),
-    },
-    rules: DIGEST_WRITING_RULES[lang],
+    past_digests: [...digests]
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .slice(0, PAST_DIGEST_LIMIT)
+      .map(item => ({
+        date: item.date,
+        ...(isoTime(item.meta.generatedAt ?? undefined) ? { written_at: isoTime(item.meta.generatedAt ?? undefined) } : {}),
+      })),
     ...(staleNote ? { data_note: staleNote } : {}),
     note: notes.join(''),
   };
@@ -675,20 +694,55 @@ async function digestMaterial(
 
 // ── 入口 ────────────────────────────────────────────────────────────────────
 
+/** 两个 action 与各自要传什么（缺了 / 写错时整张列给模型） */
+const ACTIONS: readonly ReadAction[] = [
+  {
+    action: 'list',
+    usage: {
+      zh: '有什么更新：什么都不传 = 未看概况，category / feed / period / query / status 可叠加筛条目',
+      en: 'what\'s new: nothing = overview of unseen updates; category / feed / period / query / status filter items',
+    },
+  },
+  {
+    action: 'read',
+    usage: {
+      zh: '读一篇（item）或读一份速递（digest），二选一；offset / max_chars / mark_seen 可选',
+      en: 'read one item (item) or one briefing (digest), exactly one of them; offset / max_chars / mark_seen optional',
+    },
+  },
+];
+
+/** 每个 action 认哪些参数，其余传了就忽略并注明（camelCase 是模型偶尔抄错的写法，照收） */
+const ACTION_ARGS: Record<string, readonly string[]> = {
+  list: ['category', 'feed', 'period', 'query', 'status'],
+  read: ['item', 'digest', 'offset', 'max_chars', 'maxChars', 'mark_seen', 'markSeen'],
+};
+
 /**
- * 订阅内容的四档：更新概览 → 条目清单 → 读一篇，外加速递素材。传了 digest 就是第 4 档（与其它参数
- * 互斥，其它的忽略并注明）；传了 item 是第 3 档（读一篇是更具体的意图）；其余参数任传其一走第 2 档，
- * 什么都不传是第 1 档。
+ * 订阅内容的两档：list 看更新（什么都不传就是未看概况）、read 读一篇或一份速递，action 必传、不猜。
+ * 这个 action 用不上的参数传了就忽略，并在返回里注明忽略了谁。
  */
 export async function checkFeeds(
   args: Record<string, unknown>,
   deps: McpToolDeps,
 ): Promise<unknown> {
   const lang = await deps.uiLanguage();
-  if (boolArg(args.digest)) return digestMaterial(args, deps, lang);
+  const action = readActionArg('check_feeds', args, ACTIONS, lang);
+  const note = ignoredArgsText(action, unusedArgs(args, ACTION_ARGS[action]), lang);
 
-  const item = asString(args.item).trim();
-  if (item) return readItem(item, args, deps, lang);
+  if (action === 'read') {
+    const item = asString(args.item).trim();
+    const digest = asString(args.digest).trim();
+    if (item && digest) {
+      throw new McpToolError(pick(lang, {
+        zh: 'action=read 的 item 和 digest 只能传一个：读一篇传 item，读速递传 digest。',
+        en: 'action=read takes either item or digest, not both: item to read an article, digest to read a briefing.',
+      }));
+    }
+    if (digest) return withIgnored(readDigestDay(digest, deps, lang), note);
+    if (!item) throw missingArgError('read', 'item', '{"action":"read","item":"3f9a1c2e"}', lang);
+    return withIgnored(readItem(item, args, deps, lang), note);
+  }
 
   const input = {
     category: asString(args.category).trim(),
@@ -696,10 +750,9 @@ export async function checkFeeds(
     period: asString(args.period).trim(),
     query: asString(args.query).trim(),
   };
-  if (input.category || input.feed || input.period || input.query) return listItems(args, deps, input, lang);
-
-  // 只传了 status 也算第 2 档：「有哪些已收录的」问的是条目，不是概览
-  if (asString(args.status).trim()) return listItems(args, deps, input, lang);
-
-  return overview(deps, lang);
+  // 什么都不传 = 未看的更新概况（原 overview）
+  if (!input.category && !input.feed && !input.period && !input.query && !asString(args.status).trim()) {
+    return withIgnored(overview(deps, lang), note);
+  }
+  return withIgnored(listItems(args, deps, input, lang), note);
 }

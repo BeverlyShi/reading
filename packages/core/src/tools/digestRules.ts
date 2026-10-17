@@ -1,16 +1,15 @@
 /**
- * tools/digestRules.ts — write_feed_digest 的正文校验与规范化（开发方案 §2.4）。
+ * tools/digestRules.ts — 写速递（edit_page kind=速递）的正文校验与规范化（开发方案 §2.4）。
  *
  * 模型写的速递 Markdown 落盘前要过这一关：结构（今日总结段 + 分类节 + 值得留意 + 其余）、
  * 出处（每段至少一个 `[[feed:短ID]]`，且指向这次窗口里的条目）、研究主题链接、冲突写法、
- * 值得留意的理由、长度、空窗口。**一次把能发现的问题都列出来**，每条说清在哪一段、哪个角标、
+ * 值得留意的理由、空窗口。不限字数（2026-10-17 用户拍板去掉）。**一次把能发现的问题都列出来**，每条说清在哪一段、哪个角标、
  * 候选是什么——定时任务里没人盯着，来回改一轮就多花一轮额度。
  *
  * 通过后规范化：角标短 ID 补成完整 id、「与《X》说法不同」里的 X 补成 `[[X]]` 链接、研究主题
  * 链接与分类节标题的大小写按主题名、分类名摆正。
  *
- * 长度按界面语言量：中文数可见字数（≤ 500），英文数可见单词数（≤ 300）。没归进分类的源成一组
- * 「未分类」（英文界面下素材里叫 Uncategorized），这一节两种写法都认。
+ * 没归进分类的源成一组「未分类」（英文界面下素材里叫 Uncategorized），这一节两种写法都认。
  *
  * 固定文字（两个固定节、理由、冲突写法、空窗口句）中英两套**都认**：界面语言切过之后，旧语言的
  * 速递照样过得了；报错按 ctx.lang 给。规范化时固定节标题摆成认出来的那一套的原文。
@@ -19,7 +18,7 @@
  */
 
 import { UNCATEGORIZED, UNCATEGORIZED_EN, feedItemShortId, isUncategorized } from './checkFeeds.js';
-import { DIGEST_MAX_CHARS, DIGEST_MAX_WORDS, DIGEST_WORDING, WATCH_MAX, type DigestWindow } from './digest.js';
+import { DIGEST_WORDING, WATCH_MAX, isBackfill, type DigestWindow } from './digest.js';
 import { matchByName } from './fuzzy.js';
 import { pick } from './lang.js';
 import { McpToolError, type McpFeedItem, type McpTopicSummary, type McpUiLanguage } from './types.js';
@@ -66,29 +65,6 @@ export function feedRefsOf(markdown: string): string[] {
     if (ref && !found.includes(ref)) found.push(ref);
   }
   return found;
-}
-
-/** 去掉角标与标记后的可见文字：链接换成显示文字，空白原样留着 */
-function visibleText(markdown: string): string {
-  return markdown
-    .replace(FEED_REF, '')
-    .replace(/\[\[book:[^\]]*\]\]/gi, '')
-    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2')
-    .replace(/\[\[([^\]]+)\]\]/g, '$1')
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/^[ \t]*#{1,6}[ \t]+/gm, '')
-    .replace(new RegExp(LIST_MARKER.source, 'gm'), '')
-    .replace(/[*_`~>]/g, '');
-}
-
-/** 去掉角标与标记后的可见字数：链接算显示文字，空白不算 */
-export function digestVisibleLength(markdown: string): number {
-  return [...visibleText(markdown).replace(/\s+/g, '')].length;
-}
-
-/** 去掉角标与标记后的可见单词数（英文界面的限长口径）：按空白切分计数 */
-export function digestVisibleWords(markdown: string): number {
-  return visibleText(markdown).split(/\s+/).filter(Boolean).length;
 }
 
 // ── 固定节 ──────────────────────────────────────────────────────────────────
@@ -331,8 +307,8 @@ function checkFeedRefs(
     const items = ctx.feedMatches.get(ref) ?? [];
     if (items.length === 0) {
       problems.push(pick(lang, {
-        zh: `第 ${line} 行的角标 [[feed:${ref}]] 找不到条目：短 ID 照抄 check_feeds(digest: true) 给的 item。`,
-        en: `The citation [[feed:${ref}]] on line ${line} matches no item: copy the short ID from item in check_feeds(digest: true).`,
+        zh: `第 ${line} 行的角标 [[feed:${ref}]] 找不到条目：短 ID 照抄 check_feeds(action="list") 给的 item。`,
+        en: `The citation [[feed:${ref}]] on line ${line} matches no item: copy the short ID from item in check_feeds(action="list").`,
       }));
     } else if (items.length > 1) {
       problems.push(pick(lang, {
@@ -346,12 +322,23 @@ function checkFeedRefs(
         zh: `第 ${line} 行的角标 [[feed:${ref}]]（${items[0].title}）用户已经删掉了，换一条或删掉这句。`,
         en: `The citation [[feed:${ref}]] (${items[0].title}) on line ${line} was deleted by the user; cite another item or drop the sentence.`,
       }));
+    } else if (!ctx.windowItemIds.has(items[0].id) && items[0].fetchedAt >= ctx.window.start
+      && items[0].fetchedAt <= ctx.window.end && isBackfill(items[0], ctx.window)) {
+      // 拉到的时间在窗口里、但发布得早：新关注一个源时顺带拉回来的旧文章。说清真实原因，别让模型以为时间范围抄错了
+      const published = new Date(items[0].publishedAt!).toISOString().slice(0, 10);
+      problems.push(pick(lang, {
+        zh: `第 ${line} 行的角标 [[feed:${ref}]]（${items[0].title}）发布于 ${published}，是新关注源时补拉进来的老文章，速递不收：`
+          + '换一条或删掉这句。check_feeds 清单里带 old 标记的都是这类。',
+        en: `The citation [[feed:${ref}]] (${items[0].title}) on line ${line} was published on ${published}; it is an old article `
+          + 'pulled in when a feed was newly followed, and briefings skip those: cite another item or drop the sentence. '
+          + 'Items marked old in the check_feeds list are all of this kind.',
+      }));
     } else if (!ctx.windowItemIds.has(items[0].id)) {
       problems.push(pick(lang, {
         zh: `第 ${line} 行的角标 [[feed:${ref}]]（${items[0].title}）不在这次速递的窗口里：`
-          + '只能引用 check_feeds(digest: true) 列出的条目。',
+          + '只能引用 check_feeds(action="read", digest=…) 给出的素材时间范围内拉到的条目。',
         en: `The citation [[feed:${ref}]] (${items[0].title}) on line ${line} is outside this briefing's window: `
-          + 'cite only items listed by check_feeds(digest: true).',
+          + 'cite only items fetched within the material time range given by check_feeds(action="read", digest=…).',
       }));
     } else {
       resolved.set(ref, items[0].id);
@@ -421,9 +408,9 @@ function checkConflicts(markdown: string, ctx: DigestCheckContext, problems: str
     const phrase = DIGEST_WORDING[conflict.lang].conflict(title);
     const line = lineAt(markdown, conflict.from);
     problems.push(pick(lang, {
-      zh: `第 ${line} 行「${phrase}」：《${title}》不是哪个研究主题下的主题总结`
+      zh: `第 ${line} 行「${phrase}」：《${title}》不是哪个研究主题下的总结`
         + `${nearTitles.length ? `，相近的有：${nearTitles.map(name => `《${name}》`).join('、')}` : ''}。指不到具体一篇就别写这句。`,
-      en: `Line ${line} "${phrase}": "${title}" is not a topic summary under any research topic`
+      en: `Line ${line} "${phrase}": "${title}" is not a summary under any research topic`
         + `${nearTitles.length ? `; close matches: ${nearTitles.map(name => `"${name}"`).join(', ')}` : ''}. `
         + 'If you cannot point to a specific summary, leave this sentence out.',
     }));
@@ -484,18 +471,6 @@ export function checkDigest(markdown: string, ctx: DigestCheckContext): string {
   const feedIds = checkFeedRefs(text, ctx, problems, lang);
   checkTopicLinks(text, ctx, problems, lang);
   const summaries = checkConflicts(text, ctx, problems, lang);
-  if (lang === 'en') {
-    const words = digestVisibleWords(text);
-    if (words > DIGEST_MAX_WORDS) {
-      problems.push(`The visible text is ${words} words, over the ${DIGEST_MAX_WORDS}-word limit `
-        + `(citations and markup don't count); cut at least ${words - DIGEST_MAX_WORDS} ${words - DIGEST_MAX_WORDS === 1 ? 'word' : 'words'}.`);
-    }
-  } else {
-    const length = digestVisibleLength(text);
-    if (length > DIGEST_MAX_CHARS) {
-      problems.push(`可见字数 ${length}，超过 ${DIGEST_MAX_CHARS}（角标和标记不算），删短 ${length - DIGEST_MAX_CHARS} 字以上。`);
-    }
-  }
   if (problems.length > 0) fail(problems, lang);
 
   const topicName = new Map(ctx.topics.map(topic => [norm(topic), topic]));

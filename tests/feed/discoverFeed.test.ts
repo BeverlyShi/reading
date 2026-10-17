@@ -69,6 +69,22 @@ describe('discoverFeed', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
+  it('② 首页声明了好几个订阅地址：第一个当 feedUrl，全部候选（带标题、去重）放进 candidates', async () => {
+    const page = '<!doctype html><html><head>'
+      + '<link rel="alternate" type="application/rss+xml" title="全部文章" href="/feed">'
+      + '<link rel="alternate" type="application/atom+xml" title="只看播客" href="https://multi.example.com/podcast.xml">'
+      + '<link rel="alternate" type="application/rss+xml" href="/feed">'
+      + '<link rel="alternate" type="text/html" href="/en">'
+      + '</head><body></body></html>';
+    const fetchImpl = fakeFetch({ 'https://multi.example.com/': ok(page, 'text/html') });
+    const found = await discoverFeed('https://multi.example.com/', fetchImpl);
+    expect(found?.feedUrl).toBe('https://multi.example.com/feed');
+    expect(found?.candidates).toEqual([
+      { url: 'https://multi.example.com/feed', title: '全部文章' },
+      { url: 'https://multi.example.com/podcast.xml', title: '只看播客' },
+    ]);
+  });
+
   it('③ 首页没线索：依次探常见路径，命中即止；favicon 兜底 /favicon.ico', async () => {
     const fetchImpl = fakeFetch({
       'https://bare.example.com/': ok(BARE_HTML, 'text/html'),

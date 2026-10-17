@@ -4,17 +4,18 @@
  * 覆盖：
  *   - 订阅两件已接上（批 1）：check_feeds 三档与 manage_feeds 四动作都从这条分发路径走得通，
  *     app 侧独有的那几件能力（拉新、抓全文、关注、取关）由桩顶上
- *   - browse_topics 已接上（批 2）：四档走得通，wiki 页面那两件 app 独有的依赖接到了索引与读盘
+ *   - browse_topics 已接上（批 2）：四个 action 走得通，wiki 页面那两件 app 独有的依赖接到了索引与读盘
  *   - manage_topics 已接上（批 3）：五动作从这条分发路径走得通，主题写入那几件 app 独有的依赖
  *     （建主题、改状态、归属、导入）由桩顶上；语义细节在 core 的 manageTopics.test.ts
- *   - get_relation_map 已接上（批 5）：两档从这条分发路径走得通，关系图由 app 侧的
- *     relationMap.ts 建好交给 core；至此对外六件全部接线，没有「还在开发中」的了
- *   - V2 验收修的口径：check_feeds 概览的「今天」与 period=today 同口径；主题 → 原文说成
+ *   - 关系图（原 get_relation_map，工具面 V3 批 4 并进 browse_topics 的 map）：从这条分发路径走得通，
+ *     关系图由 app 侧的 relationMap.ts 建好交给 core
+ *   - V2 验收修的口径：check_feeds 概况（list 什么都不传）的「今天」与 period=today 同口径；主题 → 原文说成
  *     「主题收录资料」；重名按三件共用的规则（不同类型带类型与短 ID、可用 kind 限定；同类型列所属
  *     与关联、带路径，路径能原样传回）
  *   - 已下架 / 已退役的工具（browse_library、import_article、大纲与画布那几件）落到「未知
- *     工具」，文案里列出现在的七件
- *   - 信息速递（2026-10-10）：write_feed_digest 经 app 的 writeDigest 落盘、check_feeds 第 4 档不改状态
+ *     工具」，文案里列出现在的六件
+ *   - 信息速递（2026-10-10，工具面 V3 起入口是 edit_page 的 create、kind=速递）：经 app 的 writeDigest 落盘、
+ *     check_feeds 的 read(digest) 不改状态
  *   - 错误回传：工具抛错、未知工具都回 ok:false + 说明，不把异常抛给监听器
  *   - payload 不合法（缺 id / tool）时不回执、不炸
  *
@@ -37,11 +38,11 @@ import type { NormalizedSearchResult } from '../src/services/search/types';
 import type { ChatImportOutcome } from '../src/services/chatImportService';
 import type { Feed, FeedItem } from '../src/services/feed/types';
 
-/** 对外七件，顺序同 core 的 defs.ts */
+/** 对外六件，顺序同 core 的 defs.ts */
 const ALL_TOOLS = [
-  'check_feeds', 'manage_feeds', 'write_feed_digest',
+  'check_feeds', 'manage_feeds',
   'browse_topics', 'manage_topics', 'edit_page',
-  'get_relation_map',
+  'get_app_context',
 ];
 
 function book(patch: Partial<Book> = {}): Book {
@@ -184,7 +185,6 @@ const wikiDeps = {
       type: 'concept' as const,
       title: '工具描述即提示词',
       bookIds: ['b1'],
-      relations: { parent: [], children: [], related: [], dependsOn: [], conflictsWith: [] },
       updatedAt: 1700000000000,
     },
   ]),
@@ -192,8 +192,8 @@ const wikiDeps = {
 };
 
 describe('browse_topics · 批 2 已接上分发', () => {
-  it('不传参 → 主题总览，按状态分组并给未归类与全库资料数', async () => {
-    const result = await executeMcpTool('browse_topics', {}, deps(wikiDeps)) as {
+  it('list(kind=主题) → 主题清单，按状态分组并给未归类与全库资料数', async () => {
+    const result = await executeMcpTool('browse_topics', { action: 'list', kind: '主题' }, deps(wikiDeps)) as {
       groups: Array<{ status: string; topics: Array<Record<string, unknown>> }>;
       total_books: number;
     };
@@ -201,21 +201,21 @@ describe('browse_topics · 批 2 已接上分发', () => {
     expect(result.total_books).toBe(1);
   });
 
-  it('传 page → 走 app 独有的 wiki 依赖读页面，精简档去掉段尾块 id', async () => {
+  it('read 页面 → 走 app 独有的 wiki 依赖读页面，精简档去掉段尾块 id', async () => {
     const result = await executeMcpTool(
       'browse_topics',
-      { page: '工具描述即提示词' },
+      { action: 'read', title: '工具描述即提示词' },
       deps(wikiDeps),
-    ) as { type: string; text: string };
+    ) as { kind: string; text: string };
 
     expect(wikiDeps.listWikiPages).toHaveBeenCalled();
     expect(wikiDeps.readWikiPage).toHaveBeenCalledWith('concepts/工具描述即提示词.md');
-    expect(result.type).toBe('概念');
+    expect(result.kind).toBe('概念');
     expect(result.text).toBe('工具描述即提示词。');
   });
 
   it('app 内也走同一份实现：没有 wiki 依赖时读页面直说要 app 在跑', async () => {
-    await expect(executeMcpTool('browse_topics', { page: '随便哪页' }, deps()))
+    await expect(executeMcpTool('browse_topics', { action: 'read', title: '随便哪页' }, deps()))
       .rejects.toThrow(/未在运行/);
   });
 });
@@ -237,48 +237,38 @@ const mapDeps = {
         source: 'book:b1',
         target: 'page:concepts/工具描述即提示词.md',
         relations: [
-          { source: 'page:concepts/工具描述即提示词.md', target: 'book:b1', kind: 'book' },
+          { source: 'page:concepts/工具描述即提示词.md', target: 'book:b1', kind: 'link' },
         ],
-        conflict: false,
       },
     ],
   }),
 };
 
-describe('get_relation_map · 批 5 已接上分发', () => {
-  it('不传参 → 概览：节点按类型、边按种类，并列枢纽', async () => {
-    const result = await executeMcpTool('get_relation_map', {}, deps(mapDeps)) as {
-      nodes: { total: number };
-      edges: { by_kind: Array<{ kind: string; count: number }> };
-      hubs: Array<{ title: string }>;
-    };
-
-    expect(mapDeps.getRelationMap).toHaveBeenCalled();
-    expect(result.nodes.total).toBe(2);
-    expect(result.edges.by_kind).toEqual([{ kind: '页面挂原文', count: 1 }]);
-    expect(result).not.toHaveProperty('unconnected_pages');
-    expect(result.hubs.map(hub => hub.title)).toContain('工具描述即提示词');
-  });
-
-  it('传 center → 邻域子图，边写成人话', async () => {
+describe('browse_topics map · 关系图走 app 的分发', () => {
+  it('传 title → 邻域子图，边写成人话', async () => {
     const result = await executeMcpTool(
-      'get_relation_map',
-      { center: '工具描述即提示词' },
+      'browse_topics',
+      { action: 'map', title: '工具描述即提示词' },
       deps(mapDeps),
     ) as { center: { title: string }; edges: Array<{ kind: string; relations: string[] }> };
 
+    expect(mapDeps.getRelationMap).toHaveBeenCalled();
     expect(result.center.title).toBe('工具描述即提示词');
-    expect(result.edges[0].relations).toEqual(['「工具描述即提示词」的原文书籍是「活着」']);
+    expect(result.edges[0].relations).toEqual(['「工具描述即提示词」在正文中链接「活着」']);
   });
 
-  it('没有关系图依赖时整件拒绝，让用户先打开 app', async () => {
-    await expect(executeMcpTool('get_relation_map', {}, deps()))
+  it('get_relation_map 已并进 browse_topics，落到未知工具', async () => {
+    await expect(executeMcpTool('get_relation_map', { action: 'neighborhood', center: 'x' }, deps(mapDeps)))
+      .rejects.toThrow(/browse_topics/);
+  });
+
+  it('没有关系图依赖时拒绝，让用户先打开 app', async () => {
+    await expect(executeMcpTool('browse_topics', { action: 'map', title: '工具描述即提示词' }, deps()))
       .rejects.toThrow(/需要 Reading app 在运行/);
   });
 });
 
 /** 验收时的现场：一个只挂原文的总结页、一个收录了资料的主题，外加重名的原文与总结页 */
-const NO_RELATIONS = { parent: [], children: [], related: [], dependsOn: [], conflictsWith: [] };
 const TOPIC = 'page:questions/AI编程代理与自动化开发实践.md';
 const SUMMARY = 'page:sources/The Busy Brain Cure.md';
 const SCALING = 'book:b634eb7aaa';
@@ -293,60 +283,50 @@ const acceptanceMap = {
     ],
     edges: [
       {
-        // app 的图把主题页头 book_ids 记成 book，那就是收录（正文 [[book:]] 记成 link，只是引用，不算收录）
+        // app 的图把主题页头 book_ids 记成 includes（收录）；正文 [[book:]] 记成 link，只是引用，不算收录
         source: SCALING,
         target: TOPIC,
         relations: [
-          { source: TOPIC, target: SCALING, kind: 'book' },
+          { source: TOPIC, target: SCALING, kind: 'includes' },
         ],
-        conflict: false,
       },
       {
         source: BUSY,
         target: SUMMARY,
         relations: [{ source: SUMMARY, target: BUSY, kind: 'book' }],
-        conflict: false,
       },
     ],
   }),
 };
 
-describe('get_relation_map · 验收修复', () => {
-  it('主题 → 原文说成「主题收录资料」，总结页挂原文仍是「页面挂原文」', async () => {
-    const summary = await executeMcpTool('get_relation_map', {}, deps(acceptanceMap)) as {
-      edges: { by_kind: Array<{ kind: string; count: number }> };
-    };
-    expect(summary.edges.by_kind).toEqual([
-      { kind: '页面挂原文', count: 1 },
-      { kind: '主题收录资料', count: 1 },
-    ]);
-
+describe('browse_topics map · 验收修复', () => {
+  it('主题 → 原文说成「主题收录」', async () => {
     const around = await executeMcpTool(
-      'get_relation_map', { center: 'AI编程代理与自动化开发实践' }, deps(acceptanceMap),
+      'browse_topics', { action: 'map', title: 'AI编程代理与自动化开发实践' }, deps(acceptanceMap),
     ) as { edges: Array<{ kind: string; relations: string[] }> };
     expect(around.edges).toEqual([{
-      kind: '主题收录资料',
+      kind: '主题收录',
       count: 1,
       relations: ['「AI编程代理与自动化开发实践」主题收录了「Scaling Laws, Honestly」'],
     }]);
   });
 
-  it('center 同名不同类型：候选带类型，原文带短 ID；短 ID 能原样传回，kind 能限定', async () => {
+  it('title 同名不同类型：候选带类型，原文带短 ID；短 ID 能原样传回，kind 能限定', async () => {
     const failure = await executeMcpTool(
-      'get_relation_map', { center: 'The Busy Brain Cure' }, deps(acceptanceMap),
+      'browse_topics', { action: 'map', title: 'The Busy Brain Cure' }, deps(acceptanceMap),
     ).catch(error => error as Error) as Error;
     expect(failure.message).toContain('The Busy Brain Cure（原文 b_b9c0ff）');
-    expect(failure.message).toContain('The Busy Brain Cure（总结页）');
+    expect(failure.message).toContain('The Busy Brain Cure（总结）');
 
     const picked = await executeMcpTool(
-      'get_relation_map', { center: 'b_b9c0ff' }, deps(acceptanceMap),
+      'browse_topics', { action: 'map', title: 'b_b9c0ff' }, deps(acceptanceMap),
     ) as { center: { title: string; type: string } };
     expect(picked.center).toMatchObject({ title: 'The Busy Brain Cure', type: '原文' });
 
     const summary = await executeMcpTool(
-      'get_relation_map', { center: 'The Busy Brain Cure', kind: '总结页' }, deps(acceptanceMap),
+      'browse_topics', { action: 'map', title: 'The Busy Brain Cure', kind: '总结' }, deps(acceptanceMap),
     ) as { center: { title: string; type: string } };
-    expect(summary.center).toMatchObject({ title: 'The Busy Brain Cure', type: '总结页' });
+    expect(summary.center).toMatchObject({ title: 'The Busy Brain Cure', type: '总结' });
   });
 });
 
@@ -354,9 +334,9 @@ describe('browse_topics · 重名候选', () => {
   /** 两张同名总结页挂在不同原文上，外加一张名字含着它的概念页 */
   const twinPages = {
     listWikiPages: vi.fn().mockResolvedValue([
-      { rel: 'sources/a.md', type: 'source' as const, title: 'The Busy Brain Cure', bookId: 'b1', relations: NO_RELATIONS },
-      { rel: 'sources/b.md', type: 'source' as const, title: 'The Busy Brain Cure', bookId: 'b2', relations: NO_RELATIONS },
-      { rel: 'concepts/c.md', type: 'concept' as const, title: 'The Busy Brain Cure 2', relations: NO_RELATIONS },
+      { rel: 'sources/a.md', type: 'source' as const, title: 'The Busy Brain Cure', bookId: 'b1' },
+      { rel: 'sources/b.md', type: 'source' as const, title: 'The Busy Brain Cure', bookId: 'b2' },
+      { rel: 'concepts/c.md', type: 'concept' as const, title: 'The Busy Brain Cure 2' },
     ]),
     readWikiPage: vi.fn().mockResolvedValue('---\nbook_id: b2\n---\n\n第二张总结页。'),
     listBooks: vi.fn().mockResolvedValue([
@@ -365,36 +345,38 @@ describe('browse_topics · 重名候选', () => {
     ]),
   };
 
-  it('page 同名不同类型先列类型；kind 限定到总结页后逐个列所属，路径原样传回就能定位', async () => {
+  it('title 同名不同类型先列类型；kind 限定到总结后逐个列所属，路径原样传回就能定位', async () => {
     const failure = await executeMcpTool(
-      'browse_topics', { page: 'The Busy Brain Cure' }, deps(twinPages),
+      'browse_topics', { action: 'read', title: 'The Busy Brain Cure' }, deps(twinPages),
     ).catch(error => error as Error) as Error;
-    expect(failure.message).toContain('The Busy Brain Cure（总结页）×2');
+    expect(failure.message).toContain('The Busy Brain Cure（总结）×2');
     expect(failure.message).toContain('The Busy Brain Cure 2（概念）');
 
     const twins = await executeMcpTool(
-      'browse_topics', { page: 'The Busy Brain Cure', kind: '总结页' }, deps(twinPages),
+      'browse_topics', { action: 'read', title: 'The Busy Brain Cure', kind: '总结页' }, deps(twinPages),
     ).catch(error => error as Error) as Error;
-    expect(twins.message).toContain('匹配到 2 张总结页');
+    expect(twins.message).toContain('匹配到 2 篇总结');
     expect(twins.message).toContain('① The Busy Brain Cure · 挂在《活着》上 · 没有关联页面 · 「第二张总结页。」 · 路径 sources/a.md');
     expect(twins.message).toContain('② The Busy Brain Cure · 挂在《许三观卖血记》上 · 没有关联页面 · 「第二张总结页。」 · 路径 sources/b.md');
 
     const read = await executeMcpTool(
-      'browse_topics', { page: 'sources/b.md' }, deps(twinPages),
+      'browse_topics', { action: 'read', title: 'sources/b.md' }, deps(twinPages),
     ) as { title: string; path: string; text: string };
     expect(twinPages.readWikiPage).toHaveBeenCalledWith('sources/b.md');
     expect(read).toMatchObject({ path: 'sources/b.md', text: '第二张总结页。' });
   });
 
-  it('book 候选带短 ID', async () => {
-    const failure = await executeMcpTool('browse_topics', { book: '同名书' }, deps({
+  it('原文同名候选带短 ID', async () => {
+    const failure = await executeMcpTool('browse_topics', { action: 'read', title: '同名书' }, deps({
       listBooks: vi.fn().mockResolvedValue([
         book({ id: 'b634eb7aaa', title: '同名书' }),
         book({ id: 'b9c0ffee11', title: '同名书' }),
       ]),
     })).catch(error => error as Error) as Error;
-    expect(failure.message).toContain('同名书（b_b634eb）');
-    expect(failure.message).toContain('同名书（b_b9c0ff）');
+    expect(failure.message).toContain('匹配到 2 份原文');
+    expect(failure.message).toContain('短 ID b_b634eb');
+    expect(failure.message).toContain('短 ID b_b9c0ff');
+    expect(failure.message).not.toContain('未在运行');
   });
 });
 
@@ -421,11 +403,11 @@ describe('check_feeds · 概览「今天」与 period=today 同口径', () => {
         && (query.until == null || timeOf(item) <= query.until))),
     });
 
-    const overview = await executeMcpTool('check_feeds', {}, d) as {
+    const overview = await executeMcpTool('check_feeds', { action: 'list' }, d) as {
       categories: Array<{ category: string; feeds: Array<{ feed: string; today_new: number }> }>;
     };
     const listed = await executeMcpTool(
-      'check_feeds', { feed: 'Latent Space', period: 'today' }, d,
+      'check_feeds', { action: 'list', feed: 'Latent Space', period: 'today' }, d,
     ) as { count: number };
 
     expect(d.countFeedUpdates).toHaveBeenCalledWith(todayStart, todayEnd);
@@ -475,7 +457,6 @@ function topicWriting(patch: Partial<McpToolDeps> = {}): McpToolDeps {
         bookIds: ['b1'],
         // 主题的资料归属由 app 侧算好（页头 book_ids 并上正文引用），工具只读它
         materialBookIds: ['b1'],
-        relations: { parent: [], children: [], related: [], dependsOn: [], conflictsWith: [] },
       },
     ]),
     createTopic: vi.fn().mockResolvedValue({ topicId: 't9', rel: 'questions/新主题.md' }),
@@ -556,7 +537,7 @@ describe('edit_page · 批 4 已接上分发', () => {
     const d = pageWriting();
     const result = await executeMcpTool('edit_page', {
       action: 'edit',
-      page: '工具描述即提示词',
+      title: '工具描述即提示词',
       old_text: '工具描述即提示词。 ^ab12cd',
       new_text: '工具描述就是提示词。 ^ab12cd',
     }, d) as { kind: string; committed: boolean; path: string };
@@ -565,22 +546,21 @@ describe('edit_page · 批 4 已接上分发', () => {
       'concepts/工具描述即提示词.md',
       '---\nbook_ids:\n  - b1\n---\n\n工具描述就是提示词。 ^ab12cd',
     );
-    expect(result).toMatchObject({ kind: '概念页', committed: true, path: 'concepts/工具描述即提示词.md' });
+    expect(result).toMatchObject({ kind: '概念', committed: true, path: 'concepts/工具描述即提示词.md' });
   });
 
-  it('create → 建页参数按 kind 组装好交给 app（概念页带上所属主题，books 只是正文引用）', async () => {
+  it('create → 建页参数按 kind 组装好交给 app（概念带上所属主题，books 只是正文引用）', async () => {
     const d = pageWriting({
       listWikiPages: vi.fn().mockResolvedValue([
         {
           rel: 'questions/余华.md',
           type: 'question' as const,
           title: '余华',
-          relations: { parent: [], children: [], related: [], dependsOn: [], conflictsWith: [] },
         },
       ]),
     });
     const result = await executeMcpTool('edit_page', {
-      action: 'create', kind: '概念页', title: '上下文工程', topic: '余华', books: ['b_b1'], body: '正文一段。',
+      action: 'create', kind: '概念', title: '上下文工程', topic: '余华', books: ['b_b1'], body: '正文一段。',
     }, d) as { page: string };
 
     expect(d.createWikiPage).toHaveBeenCalledWith({
@@ -592,7 +572,7 @@ describe('edit_page · 批 4 已接上分发', () => {
   it('delete → 回哪几页的链接会悬空', async () => {
     const d = pageWriting();
     const result = await executeMcpTool('edit_page', {
-      action: 'delete', page: '工具描述即提示词',
+      action: 'delete', title: '工具描述即提示词',
     }, d) as { affected_pages: string[] };
 
     expect(d.deleteWikiPage).toHaveBeenCalledWith('concepts/工具描述即提示词.md');
@@ -602,16 +582,16 @@ describe('edit_page · 批 4 已接上分发', () => {
   it('校验不过就一个字都不写：正文里写了页头直接拒', async () => {
     const d = pageWriting();
     await expect(executeMcpTool('edit_page', {
-      action: 'append', page: '工具描述即提示词', body: '---\nbook_id: b1\n---\n\n新的一段',
+      action: 'edit', title: '工具描述即提示词', rewrite: true, new_text: '---\nbook_id: b1\n---\n\n新的一段',
     }, d)).rejects.toThrow(/不能写 `---` 页头块/);
     expect(d.writeWikiPage).not.toHaveBeenCalled();
   });
 });
 
 describe('订阅两件走 executeMcpTool（批 1）', () => {
-  it('check_feeds 不传参 → 更新概览，先让 app 拉一遍到期的源', async () => {
+  it('check_feeds list 不传别的 → 更新概况，先让 app 拉一遍到期的源', async () => {
     const d = deps();
-    const result = await executeMcpTool('check_feeds', {}, d) as {
+    const result = await executeMcpTool('check_feeds', { action: 'list' }, d) as {
       categories: Array<{ category: string; feeds: Array<Record<string, unknown>> }>; total_unseen: number;
     };
 
@@ -623,12 +603,12 @@ describe('订阅两件走 executeMcpTool（批 1）', () => {
 
   it('check_feeds 传 item → 读全文并标已看（列清单那两档不改状态）', async () => {
     const d = deps();
-    const read = await executeMcpTool('check_feeds', { item: 'i1000000' }, d) as { text: string };
+    const read = await executeMcpTool('check_feeds', { action: 'read', item: 'i1000000' }, d) as { text: string };
     expect(read.text).toBe('条目正文');
     expect(d.setFeedItemStatus).toHaveBeenCalledWith('i1000000-0000', 'seen');
 
     const listing = deps();
-    await executeMcpTool('check_feeds', { feed: 'Latent' }, listing);
+    await executeMcpTool('check_feeds', { action: 'list', feed: 'Latent' }, listing);
     expect(listing.setFeedItemStatus).not.toHaveBeenCalled();
   });
 
@@ -638,14 +618,20 @@ describe('订阅两件走 executeMcpTool（批 1）', () => {
       'manage_feeds', { action: 'follow', target: 'SemiAnalysis' }, d,
     ) as { status: string; first_fetch_items: number };
 
-    expect(d.followFeed).toHaveBeenCalledWith('https://semianalysis.com/feed');
+    expect((d.followFeed as ReturnType<typeof vi.fn>).mock.calls[0][0]).toBe('https://semianalysis.com/feed');
     expect(result).toMatchObject({ status: 'followed', first_fetch_items: 30 });
   });
 
-  it('manage_feeds(unfollow) 删源前先数清条目与已收录资料', async () => {
+  it('manage_feeds(unfollow) 自己导入的源第一次只提醒；带 confirm 再调才删，删前数清条目与已收录资料', async () => {
     const d = deps();
-    const result = await executeMcpTool(
+    const first = await executeMcpTool(
       'manage_feeds', { action: 'unfollow', feed: 'Latent Space' }, d,
+    ) as { status: string };
+    expect(first.status).toBe('needs_confirm');
+    expect(d.unfollowFeed).not.toHaveBeenCalled();
+
+    const result = await executeMcpTool(
+      'manage_feeds', { action: 'unfollow', feed: 'Latent Space', confirm: true }, d,
     ) as { removed_items: number; kept_books: number };
 
     expect(d.countFeedItems).toHaveBeenCalledWith('f1');
@@ -655,7 +641,7 @@ describe('订阅两件走 executeMcpTool（批 1）', () => {
 });
 
 describe('信息速递走 executeMcpTool', () => {
-  it('write_feed_digest → 校验通过后经 app 的 writeDigest 落盘（页头由工具拼）', async () => {
+  it('edit_page(create, kind=速递) → 校验通过后经 app 的 writeDigest 落盘（页头由工具拼）', async () => {
     const latest = Date.now() - 60_000;
     const item = feedItem({ id: 'abcd1234-full', fetchedAt: latest, publishedAt: latest });
     const d = deps({
@@ -664,8 +650,10 @@ describe('信息速递走 executeMcpTool', () => {
       listFeedItemsFetchedBetween: vi.fn().mockResolvedValue([item]),
       findFeedItemsByIdPrefix: vi.fn().mockResolvedValue([item]),
     });
-    const result = await executeMcpTool('write_feed_digest', {
-      markdown: '今天就一条[[feed:abcd1234]]。\n\n## AI科技\n还是这一条[[feed:abcd1234]]。',
+    const result = await executeMcpTool('edit_page', {
+      action: 'create',
+      kind: '速递',
+      body: '今天就一条[[feed:abcd1234]]。\n\n## AI科技\n还是这一条[[feed:abcd1234]]。',
     }, d) as { overwritten: boolean };
 
     expect(result.overwritten).toBe(false);
@@ -674,18 +662,20 @@ describe('信息速递走 executeMcpTool', () => {
     expect(text).toContain('[[feed:abcd1234-full]]');
   });
 
-  it('check_feeds(digest: true) → 素材档，不改任何条目状态', async () => {
+  it('check_feeds(read, digest) → 读速递与素材时间范围，不改任何条目状态', async () => {
     const d = deps();
-    const result = await executeMcpTool('check_feeds', { digest: true }, d) as { groups: unknown[]; rules: string[] };
-    expect(result.groups).toEqual([]);
-    expect(result.rules.length).toBeGreaterThan(0);
+    const result = await executeMcpTool('check_feeds', { action: 'read', digest: 'latest' }, d) as {
+      exists: boolean; material: { period: string; item_count: number };
+    };
+    expect(result.exists).toBe(false);
+    expect(result.material.item_count).toBe(0);
     expect(d.setFeedItemStatus).not.toHaveBeenCalled();
   });
 });
 
 describe('handleMcpToolCall · 回执', () => {
   it('工具跑通 → ok:true + 结果', async () => {
-    await handleMcpToolCall({ id: 3, tool: 'check_feeds', args: {} }, deps());
+    await handleMcpToolCall({ id: 3, tool: 'check_feeds', args: { action: 'list' } }, deps());
     expect(reported[0]).toMatchObject({ id: 3, ok: true });
     expect(reported[0].result).toMatchObject({ total_feeds: 1 });
   });
@@ -724,7 +714,7 @@ describe('handleMcpToolCall · tools/list（云端中转）', () => {
   });
 
   it('不带 method 的老形状照旧按 tools/call 走', async () => {
-    await handleMcpToolCall({ id: 10, tool: 'check_feeds', args: {} }, deps());
+    await handleMcpToolCall({ id: 10, tool: 'check_feeds', args: { action: 'list' } }, deps());
     expect(reported[0]).toMatchObject({ id: 10, ok: true });
     expect(reported[0].result).toMatchObject({ total_feeds: 1 });
   });

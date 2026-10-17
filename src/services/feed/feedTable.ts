@@ -13,6 +13,7 @@
  *
  * 纯函数、不碰库也不碰 React，时区跟着运行环境走。
  */
+import { parseTerms } from '@reading/core/tools';
 import i18n, { currentUiLanguage } from '@/i18n';
 import { formatListTime } from './formatTime';
 import { itemTime, sortItemsNewestFirst, startOfDay } from './itemTime';
@@ -151,21 +152,26 @@ export function matchesStatus(item: FeedItem, status: StatusFilter): boolean {
   return status === 'unseen' ? item.status === 'unseen' : item.status !== 'unseen';
 }
 
-const needleOf = (q: string) => q.trim().toLowerCase();
-const hit = (text: string, needle: string) => !needle || text.toLowerCase().includes(needle);
+/** 搜索词 → 要命中的词：按空格拆，引号括起的整句算一个词（与 check_feeds / browse_topics 同一套） */
+const termsOf = (q: string) => parseTerms(q.toLowerCase());
+/** 每个词都要出现在 text 里才算命中；没有词 = 不筛 */
+const hit = (text: string, terms: readonly string[]) => {
+  const haystack = text.toLowerCase();
+  return terms.every(term => haystack.includes(term));
+};
 
 /**
  * 条目按时间 + 状态 + 搜索词（只认标题）筛，ignored 一律拿掉。保持入参顺序。
  * 摘要与源名命中的那一层由 streamItems 自己处理。
  */
 export function filterItems(items: FeedItem[], filters: FeedFilters, now: number = Date.now()): FeedItem[] {
-  const needle = needleOf(filters.q);
+  const terms = termsOf(filters.q);
   const range = resolveTime(filters.time, now);
   return items.filter(item =>
     item.status !== 'ignored'
     && inTimeRange(itemTime(item), range)
     && matchesStatus(item, filters.status)
-    && hit(item.title, needle));
+    && hit(item.title, terms));
 }
 
 /** 源实际落在哪个主题：folderId 指向已删的主题按「未分类」算（与侧栏同一口径）。 */
@@ -294,7 +300,7 @@ export function focusFeedState(
 /**
  * 「动态」的阅读列表（订阅页动态方案批 2）：范围内的源（不认主题多选——侧栏管范围）、再叠订阅源筛选（失效的剔掉，
  * 剔光了就是不筛）里，按时间 + 状态 + 搜索命中的消息，不分组、新 → 旧；ignored 一律拿掉。
- * 搜索命中标题、摘要或源名——源名命中时这个源在时间 + 状态下的消息都算。
+ * 搜索按词匹配：每个词出现在标题、摘要或源名任一处即可——只搜源名时这个源在时间 + 状态下的消息都算。
  */
 export function streamItems(
   feeds: Feed[], items: FeedItem[], scope: FeedScope, filters: FeedFilters, folders: FeedFolder[] = [],
@@ -303,11 +309,11 @@ export function streamItems(
   const own = { ...filters, folderIds: [] };
   const active = activeFeedIds(feeds, folders, scope, own);
   const wanted = new Set(active.length ? active : feedsInScope(feeds, folders, scope).map(feed => feed.id));
-  const needle = needleOf(filters.q);
-  const nameHit = new Set(feeds.filter(feed => wanted.has(feed.id) && hit(feed.title, needle)).map(feed => feed.id));
+  const terms = termsOf(filters.q);
+  const feedTitle = new Map(feeds.map(feed => [feed.id, feed.title]));
   const loose = { ...own, q: '' };
   return sortItemsNewestFirst(filterItems(items.filter(item => wanted.has(item.feedId)), loose, now).filter(item =>
-    nameHit.has(item.feedId) || hit(item.title, needle) || hit(item.summary ?? '', needle)));
+    hit(`${feedTitle.get(item.feedId) ?? ''}\n${item.title}\n${item.summary ?? ''}`, terms)));
 }
 
 /**
@@ -383,9 +389,9 @@ export function manageRows(
     const ts = itemTime(item);
     if (ts > (latest.get(item.feedId) ?? -Infinity)) latest.set(item.feedId, ts);
   }
-  const needle = needleOf(filters.q);
+  const terms = termsOf(filters.q);
   const rows = feedsInScope(feeds, folders, scope, scope.kind === 'all' ? filters.folderIds : [])
-    .filter(feed => hit(feed.title, needle))
+    .filter(feed => hit(feed.title, terms))
     .map((feed): ManageRow => ({
       feed,
       folderId: feedFolderOf(feed, folders),

@@ -4,14 +4,13 @@
  * 覆盖：react 的语法错（带行列）、白名单外 import、动态 import()、远程 / CSS / 相对路径、export-from 与 require
  * 也查、import type 不算、字符串与 JSX 文字里的 import( 不误报、没有可显示的导出 / 大写导出不止一个；
  * html 的外部脚本、ES module、内联事件、javascript: 链接（含字符引用）、脚本内容里的标签不误报；超大小上限；
- * 规范里的两个范例与允许清单。
+ * 报错文案指向 skill（skill 正文与允许清单的对齐在根目录 tests/pluginSkills.test.ts）。
  */
 
 import { describe, expect, it } from 'vitest';
 
-import { MODULE_ALLOWED_IMPORTS, MODULE_SOURCE_LIMIT, checkModuleHtml, moduleAttrIssue, unknownModuleAttrKeys } from '../../wikiModuleSpec.js';
+import { MODULE_SOURCE_LIMIT, checkModuleHtml, moduleAttrIssue, unknownModuleAttrKeys } from '../../wikiModuleSpec.js';
 import { checkModuleSource, formatModuleIssues } from '../moduleCheck.js';
-import { GUIDE_CHECKLIST_EXAMPLE, GUIDE_TIMELINE_EXAMPLE, moduleGuide } from '../moduleGuide.js';
 
 const kinds = async (format: string, source: string) => (await checkModuleSource(format, source)).map(issue => issue.kind);
 
@@ -114,19 +113,7 @@ describe('moduleAttrIssue（app 与 MCP 共用的属性规则）', () => {
 describe('报错文案与写作规范', () => {
   it('报错带行列与问题，并指向规范', async () => {
     const text = formatModuleIssues('「计数器」', await checkModuleSource('react', 'import axios from "axios"\nexport default () => null'), 'zh');
-    expect(text).toMatch(/模块「计数器」没通过编译检查[\s\S]*第 1 行第 19 列：不能 import「axios」[\s\S]*browse_topics\(module="guide"\)/);
+    expect(text).toMatch(/模块「计数器」没通过编译检查[\s\S]*第 1 行第 19 列：不能 import「axios」[\s\S]*@\/components\/ui\/editable-text[\s\S]*交互模块写作规范」skill/);
     expect(formatModuleIssues('', [{ kind: 'no-export', detail: '' }], 'en')).toMatch(/^Module failed the compile check/);
-  });
-
-  it('规范里的两个范例都能过检查；允许清单一项不落', async () => {
-    expect(await checkModuleSource('react', GUIDE_TIMELINE_EXAMPLE)).toEqual([]);
-    expect(await checkModuleSource('react', GUIDE_CHECKLIST_EXAMPLE)).toEqual([]);
-    for (const lang of ['zh', 'en'] as const) {
-      const guide = moduleGuide(lang);
-      for (const path of MODULE_ALLOWED_IMPORTS) expect(guide).toContain(path);
-      expect(guide).toContain('EditableText');
-      expect(guide).toContain('useModuleState');
-      expect(guide.length).toBeLessThan(8000);
-    }
   });
 });

@@ -200,6 +200,9 @@
     "workspace": "工作台",
     "rootHint": "选择知识库目录后，这里会列出你的学习主题。"
   },
+  "relationsMigration": {
+    "failed": "有页面的页头没能整理完，下次打开会再试"
+  },
   "knowledgeMigration": {
     "done": "已把概念和实体归到主题下",
     "failed": "有概念或实体没能归到主题下，下次打开会再试"

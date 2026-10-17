@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "reading": {
+      "type": "http",
+      "url": "https://mcp.readingwiki.com/mcp"
+    }
+  }
+}

@@ -59,8 +59,9 @@ describe('write_feed_digest', () => {
     const [date, text] = (d.writeDigest as ReturnType<typeof vi.fn>).mock.calls[0] as [string, string];
     expect(date).toBe('2026-10-10');
     const { meta, body } = parseDigestFile(text, date);
+    // 窗口对齐到整分钟、两端都含：end 是最晚到达那一分钟的最后一毫秒
     expect(meta).toEqual({
-      date: '2026-10-10', windowStart: LATEST - 20 * HOUR, windowEnd: LATEST, generatedAt: NOW,
+      date: '2026-10-10', windowStart: LATEST - 20 * HOUR, windowEnd: LATEST + 59_999, generatedAt: NOW,
       generator: 'claude-scheduled', editedByUser: false,
     });
     expect(text).toContain('kind: digest\n');
@@ -68,7 +69,7 @@ describe('write_feed_digest', () => {
     expect(result).toMatchObject({
       date: '2026-10-10',
       window_start: new Date(LATEST - 20 * HOUR).toISOString(),
-      window_end: new Date(LATEST).toISOString(),
+      window_end: new Date(LATEST + 59_999).toISOString(),
       overwritten: false,
       cited_items: ['aaaa1111', 'bbbb2222'],
     });
@@ -84,13 +85,14 @@ describe('write_feed_digest', () => {
     expect(result.note).toMatch(/已覆盖/);
   });
 
-  it('用户编辑过这一天 → 拒绝，连条目都不去查、一个字都不写', async () => {
+  it('用户编辑过这一天 → 照样重写，页头保留 edited_by_user，回执提醒告诉用户会出批注', async () => {
     const edited: McpDigestEntry = { date: '2026-10-10', meta: { ...prev.meta, date: '2026-10-10', editedByUser: true } };
-    const latestFeedItemFetchedAt = vi.fn();
-    const d = writing({ listDigests: async () => [prev, edited], latestFeedItemFetchedAt });
-    await expect(writeFeedDigest({ markdown: BODY }, d, NOW)).rejects.toThrow(/用户已编辑过 2026-10-10 的速递，不覆盖/);
-    expect(latestFeedItemFetchedAt).not.toHaveBeenCalled();
-    expect(d.writeDigest).not.toHaveBeenCalled();
+    const d = writing({ listDigests: async () => [prev, edited] });
+    const result = await writeFeedDigest({ markdown: BODY }, d, NOW) as { edited_by_user: boolean; note: string; overwritten: boolean };
+    const text = (d.writeDigest as ReturnType<typeof vi.fn>).mock.calls[0][1] as string;
+    expect(parseDigestFile(text, '2026-10-10').meta.editedByUser).toBe(true);
+    expect(result).toMatchObject({ edited_by_user: true, overwritten: true });
+    expect(result.note).toMatch(/改过的地方会以批注显示，可以逐条保留或撤销/);
   });
 
   it('校验不过 → McpToolError，不落盘', async () => {
@@ -111,8 +113,8 @@ describe('write_feed_digest', () => {
     await expect(writeFeedDigest({ markdown: BODY, date: '10/11' }, d, NOW)).rejects.toThrow(/写成 YYYY-MM-DD/);
   });
 
-  it('markdown 没传 → 说要传什么', async () => {
-    await expect(writeFeedDigest({}, writing(), NOW)).rejects.toThrow(/缺少 markdown 参数/);
+  it('正文没传 → 说要传什么（入口是 edit_page，对模型说 body）', async () => {
+    await expect(writeFeedDigest({}, writing(), NOW)).rejects.toThrow(/缺少 body 参数/);
   });
 
   it('空窗口只写一句', async () => {
@@ -142,11 +144,11 @@ describe('write_feed_digest', () => {
     const en = (patch = {}) => writing({ uiLanguage: async () => 'en', ...patch });
     const result = await writeFeedDigest({ markdown: BODY }, en(), NOW) as { note: string };
     expect(result.note).toBe('Written. Open Feeds › Updates in Reading to see it.');
-    await expect(writeFeedDigest({}, en(), NOW)).rejects.toThrow(/^Missing the markdown parameter/);
+    await expect(writeFeedDigest({}, en(), NOW)).rejects.toThrow(/^Missing the body parameter/);
     await expect(writeFeedDigest({ markdown: BODY, date: '10/10' }, en(), NOW)).rejects.toThrow(/^Unrecognized date "10\/10"/);
     const edited = { ...prev, date: '2026-10-10', meta: { ...prev.meta, date: '2026-10-10', editedByUser: true } };
-    await expect(writeFeedDigest({ markdown: BODY }, en({ listDigests: async () => [prev, edited] }), NOW))
-      .rejects.toThrow(/^The user has edited the briefing for 2026-10-10/);
+    const rewritten = await writeFeedDigest({ markdown: BODY }, en({ listDigests: async () => [prev, edited] }), NOW) as { note: string };
+    expect(rewritten.note).toMatch(/annotations they can keep or undo one by one/);
   });
 
   it('「未分类」节（中英两种写法）能写进去：没分组的源不再被拒', async () => {

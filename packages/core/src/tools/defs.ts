@@ -1,18 +1,20 @@
 /**
- * tools/defs.ts — 工具清单的唯一来源（name / description / inputSchema）。
+ * tools/defs.ts — 工具清单的唯一来源（name / summary / rules / inputSchema）。
  *
  * 这份定义**框架无关**：MCP server（packages/mcp）、.mcpb 薄桥、将来的 DSH 插件各自用几行
  * 胶水把它导出成自家的工具清单，谁都不该另写一份。
  *
- * **一件工具的三样东西都在这里**：name / description / inputSchema 写在同一处，不再从别处
- * 取字符串拼装。description 是发给模型的提示词（什么时候用、参数怎么传、返回长什么样、和别的
- * 工具怎么衔接），六件的那几篇都长，用模板字符串整段写在 description 字段上。
+ * **一件工具的东西都在这里**：name / summary / rules / inputSchema 写在同一处，不再从别处
+ * 取字符串拼装。说明分两层（工具面 V3）：summary 是参数层（这件工具是什么、每个 action 怎么调、
+ * 返回长什么样），rules 是规则层（什么时候停下问用户、先读后改、不做什么、和别的工具怎么衔接）。
+ * 发给宿主时由 `toolDefs(lang, { layout })` 拼成 description：默认 'mcp' 拼法 = summary + 空行 + rules；
+ * 'split' 拼法只发 summary，rules 由 `toolRulesPrompt(lang)` 汇总进系统提示词（评测台用）。
  *
  * 原址是 mcpb-bridge/bridge.js 的 TOOLS；薄桥是独立打包的纯 JS 包（批 6 随 .mcpb 改造一并
  * 删除），它的副本由 `pnpm gen:mcp-defs` 从本文件派生，由 tests/mcpToolDefs.test.ts 钉死两边一致。
  *
  * 工具说明有中英两版（TOOLS / TOOLS_EN），宿主列工具时按界面语言用 `toolDefs(lang)` 取一版；
- * 两版只差 description 文字，改说明必须两版同步改。
+ * 两版只差 summary / rules 文字（与 annotations.title），改说明必须两版同步改，切分也要对称。
  */
 
 import type { McpUiLanguage } from './types.js';
@@ -37,324 +39,463 @@ export interface McpToolSchema extends McpJsonSchema {
   properties: Record<string, McpJsonSchema>;
 }
 
+/**
+ * MCP 工具注解（协议的 ToolAnnotations）：给宿主看的提示，一件工具一组、不能按 action 分。
+ * 不填时协议默认把工具当成会改数据、有破坏性的，读工具也一样，所以六件都填上。
+ */
+export interface McpToolAnnotations {
+  title?: string;
+  readOnlyHint?: boolean;
+  destructiveHint?: boolean;
+  idempotentHint?: boolean;
+  openWorldHint?: boolean;
+}
+
+/** 工具的源定义：说明分参数层 summary 与规则层 rules 两段，两段原样拼起来就是 MCP 路线的 description */
 export interface McpToolDef {
+  name: string;
+  /** 参数层：一句话定位 + 每个 action 一行怎么调 + 返回长什么样 */
+  summary: string;
+  /** 规则层：什么时候停下问用户、先读后改、不做什么、和别的工具怎么衔接 */
+  rules: string;
+  inputSchema: McpToolSchema;
+  annotations?: McpToolAnnotations;
+}
+
+/** 发给宿主 / 模型的工具形态（MCP tools/list 的一项） */
+export interface McpToolDefOut {
   name: string;
   description: string;
   inputSchema: McpToolSchema;
+  annotations?: McpToolAnnotations;
 }
 
+/** 说明怎么拼：'mcp' = summary + 空行 + rules（MCP 路线）；'split' = 只发 summary，rules 进系统提示词 */
+export type ToolDefLayout = 'mcp' | 'split';
+
 /**
- * 对外七件工具（工具面 V2，2026-09-21 封版六件；2026-10-10 信息速递加第 7 件 write_feed_digest），
+ * 对外六件工具（工具面 V3 批 4，2026-10-17：get_relation_map 并进 browse_topics 的 map，七件收成六件），
  * **按 app 的 tab 切，不按数据表切**：
  *
- * - 订阅 tab：check_feeds 管内容（按分类的更新、读单篇、速递素材），manage_feeds 管源（目录 / 已关注 /
- *   关注 / 取关），write_feed_digest 写当天的信息速递
- * - 主题 tab：browse_topics 是唯一读入口（四档），manage_topics 管主题这个容器（含唯一的收录入口 move），
- *   edit_page 写页面正文
- * - 地图：get_relation_map 看关系（只看不改）
+ * - 订阅 tab：check_feeds 看内容（list 更新与概况、read 单篇与速递），manage_feeds 管源（list / follow / unfollow /
+ *   update / mark）
+ * - 主题 tab：browse_topics 是唯一读入口（list / search / read / map），manage_topics 管主题这个容器（含唯一的收录入口 move），
+ *   edit_page 写页面（create / edit / delete，含当天的信息速递）
+ * - 现场：get_app_context 看用户此刻在 app 里看着什么（无参、只读）
  *
- * 读三件（check_feeds / browse_topics / get_relation_map）不写数据：前两件在无头侧本地查库，
- * app 关着也能用；get_relation_map 只在 app 侧跑（页面之间的关系存在 wiki 文件里，无头侧读不到）。
+ * 五件统一显式选档：`action` 必传、固定列表；某个 action 用不上的参数传了就忽略，并在返回里注明。
+ * get_app_context 只有一个动作，不带 action、也没有参数。
+ *
+ * 写作规范不进工具说明：速递写作规范、交互模块写作规范做成 skill（随插件发，见 plugin/skills/），
+ * edit_page 只在新建速递、新建模块那两条各提一次名字；没有 skill 的客户端靠写入检查退回的提示改。
+ *
+ * 读两件（check_feeds / browse_topics）不写数据（check_feeds read 默认标已看除外），在无头侧本地查库，app 关着也能用；
+ * browse_topics 的 map 只在 app 侧跑（页面在 wiki 文件里，无头侧读不到关系图）。
  * 写三件（manage_feeds / manage_topics / edit_page）**会真实写入用户的数据**，一律转发给在跑的 app。
- * write_feed_digest 也写数据，但只写 wiki 根下不进索引的 digests/：app 开着转发给 app，没开在无头侧
- * 直接写文件（定时任务跑的时候 app 大概率没开），见 LOCAL_MCP_TOOLS。
- *
- * browse_library 与 import_article 已下架：前者由 browse_topics 取代，后者并入 manage_topics(move)；
- * 两份实现仍留在代码里供后面批次复用。search_library / read_source_context 同样只下架不删
- * （RAG 写侧已断，索引产物对新书是空的），等 RAG 恢复后重新上架。
+ * 例外是 edit_page 的速递 create：只写 wiki 根下不进索引的 digests/，app 开着转发给 app，没开在无头侧
+ * 直接写文件（定时任务跑的时候 app 大概率没开），选路见 packages/mcp 的 dispatch。
  */
 export const TOOLS: McpToolDef[] = [
   {
     name: 'check_feeds',
-    description: `看用户订阅里的**内容**：哪些分类、哪些源有未看，某个分类 / 源 / 某段时间更新了什么，读某一篇的全文，以及写信息速递要用的素材。**一件工具四档**，靠传哪个参数区分。
+    summary: `本工具主要查看订阅内容，包括按时间、订阅源、分类查看更新，读某一篇文章，以及看信息速递。只看不改（读一篇默认标已看，和 app 里点开一篇一样）。订阅源的关注、取消关注、分类整理，以及文章标已看、删除由 \`manage_feeds\` 负责；已经收进主题的原文由 \`browse_topics\` 负责；写速递由 \`edit_page\` 负责；把文章收进主题由 \`manage_topics\` 的 \`move\` 负责。
 
-**什么时候用**
+1. 订阅里的几个说法：
+   1. 订阅源是用户关注的网站、RSS 或账号，app 定时拉取新文章，拉到的每一篇叫一个条目。
+   2. 分类是用户给订阅源分的组（如「AI科技」「投资」），和研究主题不是一回事；没分组的源算「未分类」。
+   3. 条目状态有三种：未看、已看、已收录（已经收进某个主题，带主题名）。
+   4. 速递是按天汇总订阅更新的页面，一天一份，按日期区分。
+2. \`action\` 必传，只能二选一。
+   1. \`list\` 用来处理「有什么更新、有没有某一篇」的问题。按 \`category\`、\`feed\`、\`period\`、\`query\`、\`status\` 筛，可以叠加；什么都不传等于只看未看：
+      1. 什么都不传，则给未看的更新概况：按分类、再按订阅源分组，每个源给未看几条和这些条目的标题；末尾给时间范围、数据截至时间，以及拉取失败的源和原因。
+      2. 传 \`period\` 则看这段时间的更新，自动放宽到全部状态（按时间回看本来就该看到已看的）。今天、昨天、近一周可以直接填，也可以填到分钟的区间。新关注一个源时会顺带拉回一批旧文章，发布时间比这段时间早两天以上的带 \`old\` 标记，速递不收。
+      3. 传 \`category\` 或 \`feed\` 则只看这个分类或这个源，名字模糊匹配。
+      4. 传 \`query\` 则按关键词找条目，只搜标题和摘要，不搜全文，也自动放宽到全部状态。空格分开的几个词要全部命中，引号括起的整句算一个词。用户问「X 收录了没有、在哪个主题」，就用它找到那一条看状态。
+      5. 每条给条目短 ID、标题、来源、分类、到达时间、一行摘要、状态（已收录的带主题名）。默认 30 条，超出时尾行说还有多少条、怎么缩小范围。
+   2. \`read\` 用来处理「这一篇讲了什么」和看速递的问题，\`item\` 和 \`digest\` 必传其中一个。
+      1. 传 \`item\` 读一篇文章，填 \`list\` 给的条目短 ID。返回标题、来源、发布时间、链接和正文。库里没有全文时让 app 现抓一次；抓不到就给摘要并注明。正文太长会截断，尾行给下一段的 \`offset\`，原样填回接着读。
+      2. 读完默认标已看；写速递时细看某一篇传 \`mark_seen: false\`，不替用户改状态。
+      3. 传 \`digest\` 读一份速递，填日期，或填 \`latest\` 读最近一份。返回正文、写入时间、是否被用户改过，以及写这一天该用的素材时间范围和上一份速递的要点（写速递时用）；末尾附往期速递清单（日期和写入时间），用户问「有哪几天有速递」看这里。那天没有速递时如实说没有，时间范围、上一份要点和清单照样给。
+      4. 回答用户时，默认给文章标题和一段总结；用户要原文再给原文。
+3. 每个动作不返回什么：
+   1. \`list\` 只列清单，不给正文，也不改状态。别为了「看看有什么」把几十条挨个读一遍。
+   2. \`read\` 一次只读一篇。「总结这几篇」「总结今天的更新」要先 \`list\`，再逐篇 \`read\`，读完再答，不要凭一行摘要臆测内容。
+   3. 订阅源的站点、拉取频率、是否暂停这些设置不在这里，去 \`manage_feeds\`。
+4. 调用示例：
+   1. 订阅有什么更新：\`{"action":"list"}\`
+   2. 今天有什么更新：\`{"action":"list","period":"today"}\`
+   3. 某个源近一周有什么更新：\`{"action":"list","feed":"少数派","period":"week"}\`
+   4. 有没有讲 agent 的文章：\`{"action":"list","query":"agent"}\`
+   5. 读一篇：\`{"action":"read","item":"3f9a1c2e"}\`
+   6. 看某天的速递：\`{"action":"read","digest":"2026-10-16"}\``,
+    rules: `**匹配与报错**：\`category\`、\`feed\` 模糊匹配，不命中时返回相近的名字，照着问用户是哪一个，不要自己挑一个接着做。\`item\` 找不到时条目可能已删除，用 \`status=all\` 重列一次。\`period\` 写法不对时返回里列了接受的写法，照着改。某个 action 用不上的参数传了会被忽略，返回里注明忽略了谁；缺了必传参数会被拒绝，并说明要补什么。
 
-1. 用户问「有什么更新」「今天有什么新东西」「某某源最近发了什么」「AI 那个分类有什么」时。
-2. 要总结订阅里的文章时——先列清单，再逐条读全文，读完再答，不要凭一行摘要臆测内容。
-3. 写当天的信息速递时——先用第 4 档拿素材，写好交给 \`write_feed_digest\`。
-4. 订阅相关的查和读全在这一件里。**资料库里已收录的原文用 browse_topics**；源本身的关注 / 取消关注 / 内置目录用 manage_feeds。
-
-「分类」是用户给订阅源分的组（如「AI科技」「投资」），和研究主题不是一回事；没分组的源算「未分类」。
-
-**四档怎么调**
-
-- **第 1 档 · 不传参** = 更新概览：按分类列源（分类按用户排的顺序，末尾「未分类」），每个源给未看几条、今天新增几条、拉取失败的原因；末尾给源总数、未看总数、数据截至时间。站点、拉取间隔、是否暂停这些管理信息不在这里，去 manage_feeds。
-- **第 2 档 · 传 \`category\` / \`feed\` / \`period\` / \`query\` 任一**（可叠加）= 条目清单：按发布时间倒序，每条给条目短 ID、标题、来源、分类、发布时间、一行摘要、状态（已收录的带主题名）；详细模式再加原文链接。默认 30 条，超出时尾行会说还有多少条、怎么缩小范围。
-- **第 3 档 · 传 \`item\`** = 读这一篇：标题、来源、发布时间、链接、正文。正文优先用库里的全文，没有就让 app 现抓一次；抓不到会给摘要并注明。正文超长按 \`max_chars\` 截断，尾行给下一段 \`offset\`，把它原样填回 \`offset\` 接着读。默认读完标已看；传 \`mark_seen: false\` 只读不改状态。
-- **第 4 档 · 传 \`digest: true\`** = 信息速递的素材（与其它参数互斥，传了会注明忽略）：这次速递覆盖的到达时间窗口、窗口内全部条目按分类分组（每条短 ID、标题、来源、发布时间、≤1500 字摘录）、用户的「主题介绍」全文、上一份速递的今日总结与各节第一句（别连着两天说同一件事）、今天的速递是否已存在 / 是否被用户编辑过、写作规则 \`rules\`。**这一档不改任何条目的状态。** 最多 80 条，超出按到达时间取最新的并注明。
-
-**默认行为**
-
-- 用户问「有什么更新」默认就是**未看**，不要自作主张加时间窗；用户问「今天」才传 \`period=today\`。
-- \`status\` 默认 \`unseen\`；传了 \`period\` 没传 \`status\` 时会自动放宽成 \`all\`——按时间回看本来就该看到已读的。
-- **列清单不改状态，读全文才标已看**，与 app 里的未看蓝点是同一个口径。所以别为了「看看有什么」把几十条挨个读一遍。写速递时细看某一篇要传 \`mark_seen: false\`。
-- app 在运行时第 1、2、4 档会先拉一遍到期的源（限时 10 秒）再返回；app 没开就直接读库，返回里会注明「数据截至上次拉取」。
-
-**报错时怎么办**
-
-- \`category\` / \`feed\` 不命中：返回里列了相近的名字，**照着问用户是哪一个，不要自己挑一个接着做**。
-- \`item\` 不存在：条目可能已归档，用 \`status=all\` 重新列一次。
-- \`period\` 格式不对：返回里列了接受的写法，照着改。
-
-**接下来**：要把某几条收进主题，记下第 2 档给的条目短 ID，交给 \`manage_topics\` 的 \`move\` 动作，不用重新读一遍。`,
-    inputSchema: {
-      type: 'object',
-      properties: {
-        category: {
-          type: 'string',
-          description: '第 2 档：只看这个分类下的源，按分类名模糊匹配；没分组的源传「未分类」。不命中会返回候选',
-        },
-        feed: {
-          type: 'string',
-          description: '第 2 档：只看这个来源，按来源名模糊匹配；不命中会返回最接近的候选',
-        },
-        period: {
-          type: 'string',
-          description:
-            '第 2 档：时间窗，按**发布时间**与本机时区的自然日算。'
-            + '可传 today / yesterday / week / 7d 这类预设，或 YYYY-MM-DD..YYYY-MM-DD 区间',
-        },
-        status: {
-          type: 'string',
-          enum: ['unseen', 'seen', 'saved', 'all'],
-          description:
-            '条目状态筛选，默认 unseen（未看）；all 含已归档。'
-            + '传了 period 而没传本参数时自动按 all 处理',
-        },
-        query: {
-          type: 'string',
-          description: '第 2 档：关键词，搜标题与摘要；别把几百条拉回来自己筛',
-        },
-        item: {
-          type: 'string',
-          description: '第 3 档：条目短 ID，原样抄自第 2 / 4 档的清单；传了它就是读这一篇的全文',
-        },
-        mark_seen: {
-          type: 'boolean',
-          description: '第 3 档：读完是否标已看，默认 true；写速递时细看某一篇传 false，不替用户改状态',
-        },
-        offset: {
-          type: 'number',
-          description: '第 3 档的字符偏移，可选，默认 0；接着读就填上一次返回的 next_offset',
-        },
-        max_chars: {
-          type: 'number',
-          description: '第 3 档单次返回的正文字符数上限，可选',
-        },
-        digest: {
-          type: 'boolean',
-          description: '第 4 档：传 true 拿今天信息速递的素材（窗口内条目按分类分组 + 主题介绍 + 上一份提要 + 写作规则），不改任何条目状态',
-        },
-        format: {
-          type: 'string',
-          enum: ['concise', 'detailed'],
-          description: '返回详略，默认 concise；要拿原文链接这类附加字段再传 detailed',
-        },
-      },
-    },
-  },
-  {
-    name: 'manage_feeds',
-    description: `管用户订阅的**源**：看内置精选目录、看已关注的源、关注一个源、取消关注。订阅里有什么更新、某一篇讲了什么去 \`check_feeds\`。
-
-**四个动作**，\`action\` 必传，不靠参数组合隐式判断：
-
-- **\`directory\`** = 看内置精选目录（128 个源）。不传 \`query\` 按分类分组全列，每个源给名字和一句简介，已关注的打标记；传 \`query\` 在目录里筛。用户问「有什么源可以关注」「有没有讲投资的源」走这一档。
-- **\`list\`** = 看**已关注**的源：名字、站点、来源类型、拉取间隔、是否暂停、上次拉取时间、失败原因。\`origin\` 可筛 \`builtin\`（来自内置目录）或 \`custom\`（用户自己贴链接加的），不传给全部。用户问「我自己导入的源有哪些」走这里，不要去 \`check_feeds\`。
-- **\`follow\`** = 关注一个源，**会真实写入数据**。\`target\` 可以是目录里的源名、站点首页链接、RSS 直链，或 \`rsshub://\` 路由，工具自己分辨。给站点链接时会走发现流程（直链 → 网页里声明的地址 → 常见路径）；**发现多个候选时会把候选列出来，要问用户选哪一个，不要自作主张**。已经关注过的会直接告诉你「已关注，叫 X」，不会重复添加。成功后返回里会说明**首次拉到的历史文章按已看处理、不算更新**——别紧接着说「订阅成功但没有更新」。
-- **\`unfollow\`** = 取消关注，\`feed\` 按来源名模糊匹配，**会真实写入数据**。沿用 app 的口径：删源连带删掉它的条目，但**已经收录进主题的资料不动**。**删之前必须先跟用户确认**，得到确认再调；返回里会说删了几条条目、保留了几份已收录的资料。
-
-**报错时怎么办**
-
-- 链接打得开但找不到订阅地址：说明这个站点没有公开 RSS，可以建议用户试 \`rsshub://\` 路由。
-- 源名或目录名不命中：返回里列了相近的名字，照着问用户，不要乱选一个。
-
-**不做**：OPML 批量导入导出、改拉取间隔、暂停某个源——这些低频操作在 app 里点一次就好。`,
+**数据新不新**：app 开着时 \`list\` 会先拉一遍到期的源（最多等 10 秒）再返回；app 没开就直接读库，返回里注明「数据截至上次拉取」。`,
     inputSchema: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
-          enum: ['directory', 'list', 'follow', 'unfollow'],
-          description: '要做哪件事，必传：看内置目录 / 看已关注 / 关注 / 取消关注',
+          enum: ['list', 'read'],
+          description: '要做哪件事，必传：list 有什么更新、有没有某一篇 / read 读一篇或读速递',
         },
-        query: {
+        category: {
           type: 'string',
-          description: 'directory 用：在内置目录里按关键词筛；不传按分类分组全列',
-        },
-        origin: {
-          type: 'string',
-          enum: ['builtin', 'custom'],
-          description: 'list 用：只看来自内置目录的源，或只看用户自己加的源；不传给全部',
-        },
-        target: {
-          type: 'string',
-          description:
-            'follow 用，必传：目录里的源名、站点首页链接、RSS 直链或 rsshub:// 路由，工具自己分辨',
+          description: 'list：只看这个分类下的源，模糊匹配；没分组的源传「未分类」。不命中会返回候选',
         },
         feed: {
           type: 'string',
-          description: 'unfollow 用，必传：要取消关注的来源名，模糊匹配；不命中会返回候选',
+          description: 'list：只看这个订阅源，模糊匹配；不命中会返回候选',
         },
-      },
-      required: ['action'],
-    },
-  },
-  {
-    name: 'write_feed_digest',
-    description: `把今天的**信息速递**写进用户的 Reading（wiki 根下 \`digests/YYYY-MM-DD.md\`），**会真实写入数据**。用户在 app 的「订阅 › 动态」里看。
-
-**什么时候用**：每天的定时任务里，先调 \`check_feeds\`（\`digest: true\`）拿素材、照它给的 \`rules\` 写好，再调这一件写入。不是速递就别用它——写主题页用 \`edit_page\`。
-
-**入参**
-
-- \`markdown\`（必传）：速递正文，**不含一级标题、不含页头**（标题与页头由 app 和工具生成）。
-- \`date\`（可选）：YYYY-MM-DD，默认本机今天。同一天再写一次会覆盖没被用户改过的旧稿。
-
-**正文怎么写**（不符合会被拒绝、一个字都不写，报错会逐条指出第几行、哪一段、哪个角标、候选是什么，照着改完整篇再传）
-
-1. 开头一段**今日总结**，然后按分类分节：二级标题只能是**分类名原文**（素材里 groups 的 category），外加两个固定节「值得留意」「其余」；不用三级标题，同一个分类只写一节。
-2. 今日总结、分类节、值得留意的**每一段 / 每一条列表项都至少带一个出处角标** \`[[feed:短ID]]\`，短 ID 照抄素材里的 item（8 位），只能引用这次素材列出的条目；工具会把它补成完整 id。
-3. 「其余」节只写一段话、不用列表，把没展开的条目一句带过，角标可有可无。
-4. 「值得留意」最多 3 条，每条在句末用全角括号写**且只写一个**理由：\`（多个源都在说）\`、\`（与 [[研究主题]] 相邻）\`、\`（知识库里还没有）\`。
-5. 提到用户的研究主题写成 \`[[主题名]]\`，主题名照素材里的 topic_intro 写；**别的双方括号链接一律不要**。
-6. 和用户某篇主题总结说法相反时写「与《总结名》说法不同」，总结名要真有其篇（拿不准先用 browse_topics 查），工具会把它补成链接；不确定就别写。
-7. 全文可见字数不超过 500（角标与 Markdown 记号不算）。
-8. 素材显示窗口里没有条目时，正文只写一句「今天没有新的动态」。
-
-**用户编辑过就停**：用户在 app 里改过这一天的速递，工具会拒绝覆盖——这时不要再写，如实告诉用户今天的速递他已经改过了。
-
-**返回**：写入的日期、这份速递覆盖的到达时间窗口、是否覆盖了同一天的旧稿；告诉用户「打开 Reading 的 订阅 › 动态 就能看到」。
-
-**Reading app 没开也能写**：会直接写进本地的 wiki 目录，下次打开 app 就显示。用户从没在 Reading 里选过 wiki 目录时会报错，照报错让用户先去选。`,
-    inputSchema: {
-      type: 'object',
-      properties: {
-        markdown: {
-          type: 'string',
-          description: '速递正文：不含一级标题与页头；每段带 [[feed:短ID]] 角标，写法见工具说明',
-        },
-        date: {
-          type: 'string',
-          description: '速递日期 YYYY-MM-DD，可选，默认本机今天',
-        },
-      },
-      required: ['markdown'],
-    },
-  },
-  {
-    name: 'browse_topics',
-    description: `逛用户的知识库：主题、主题里的资料与页面、关键词搜索、读正文。这是主题这一侧的**唯一读入口**，**一件工具四档**，靠传哪个参数区分，参数之间不重叠。
-
-**四档怎么调**
-
-- **第 1 档 · 不传参** = 主题总览：主题按状态分组（研究中 / 待研究 / 阶段完成），每个主题带资料数、页面数、最近更新时间；另给未归类几份、全库资料总数。**只想看某个状态的主题传 \`status\`**（待研究 / 研究中 / 阶段完成），不传就按状态分组全给。
-- **第 2 档 · 传 \`topic\`** = 主题详情，输出分**两层**：「以主题为中心」列属于这个主题的主题总结 / 概念页 / 实体页（主题本身是个容器，**没有正文**）；「以原文为中心」逐份列资料，每份下面挂它的总结页 / 摘录，以及正文引用了它的概念页 / 实体页，没有就写「尚无页面」。传 \`topic: "未归类"\` 列还没归类的资料。**原文、主题总结、概念、实体都只属于一个主题**；概念 / 实体和原文之间只有引用；别的主题正文里引用到它不算归属，不会在那个主题下列出。
-- **第 3 档 · 传 \`query\`** = 关键词搜索，可加 \`topic\` 限主题、\`kind\` 限类型。每个命中给标题、所在位置、短 ID、命中次数和最多三段带上下文的片段；**原文的片段带字符偏移**，接着读正文时把它填进 \`offset\` 直接跳到那一段，不用从头读。
-- **第 4 档 · 传 \`book\` 或 \`page\`** = 读正文。\`book\` 读一份资料（标题、所属主题、格式、总字数、正文片段；超长按 \`max_chars\` 截断，尾行给下一段 \`offset\`）；\`page\` 读一张页面（页头 + 正文原样）。正文里的自定义模块（交互组件，源码很长）读出来是一行占位 \`[reading-module m1: 标题 (react, code omitted)]\`，代码不给；搜索也不搜模块源码。**模块另有两种读法**：\`page\` + \`module: "m1"\` 读这个模块的标题、格式、排版、宽度、完整源码（超长同样按 \`offset\` 分页）、state 与 texts；\`module: "guide"\`（不用传别的）读模块写作规范，写新模块或改模块前先读它。
-
-主题名、页面标题、资料标题一律**模糊匹配**；不命中时返回里会列出最接近的候选，照着问用户，不要自己挑一个接着做。**重名怎么办**（与 get_relation_map、edit_page 同一套规则）：只命中一个就直接用；同名但类型不同时会报错列出「标题（类型）」，把 \`kind\` 传成括号里的类型再调一次；同名且同类型时会逐个列出所属与关联的页面（没有关联的列修改时间和正文第一句），每行末尾带一个路径（原文是短 ID）——让用户按所属和关联选，再把选中项的路径原样填回，**路径只用于回传，不必念给用户**。\`page\` 也直接认页面路径。同时传了互斥参数（比如 \`topic\` 和 \`book\`）时按更具体的那一档执行，返回里会注明忽略了谁。
-
-**搜索档的规矩**：字面子串匹配，中英文同一套，**不做语义检索**。空格分隔的多个词要**都**命中，引号括起来按整句匹配。想不到准确的词时换几个同义词多搜几次，比一次搜个大词管用。\`kind\` 可选 主题 / 原文 / 总结页 / 概念 / 实体 / 摘录 / 主题总结：\`主题\` 搜的是主题名与摘要（主题没有正文），回答「有没有讲投资的主题」这类问题；其余搜正文。不传 \`kind\` 就全搜，按类型分组返回。默认 20 个命中，超出时尾行会说怎么缩小范围；零命中时换个说法再搜一次，别直接回「没有」。\`query\` 少于 2 个字符会被拒绝。
-
-**该走哪一档**
-
-- 用户已经指定了主题 → 传 \`topic\` 看详情，不要去搜。
-- 不知道东西在哪 → 传 \`query\` 搜。
-- 订阅里的更新不在这里，去 \`check_feeds\`。
-- **改页面之前先用 \`page\` 读一遍**：\`edit_page\` 的精确替换要拿原文片段。\`format: "detailed"\` 会把每段行尾的块 id \`^xxxx\` 一并返回，写带出处角标的引用段落要用它。
-- 写概念页 / 实体页之前先用 \`query\` + \`kind=概念\` / \`kind=实体\` 查一次重。
-- \`page\` 指到主题文件会被拒绝：主题没有正文，改用 \`topic\` 看详情。
-- 状态是「转写中」的资料读不到正文，如实告诉用户稍后再试，不要编内容。`,
-    inputSchema: {
-      type: 'object',
-      properties: {
-        topic: {
+        period: {
           type: 'string',
           description:
-            '第 2 档：看这个主题的详情，按主题名模糊匹配，特殊值 "未归类" 列还没归类的资料；'
-            + '与 query 同传时用来把搜索限定在这个主题里',
+            'list：时间范围，按条目拉到本机的时间、本机时区算。'
+            + '可填 today / yesterday / week / 7d，或区间 YYYY-MM-DD..YYYY-MM-DD，要精确到分钟填 YYYY-MM-DD HH:mm..YYYY-MM-DD HH:mm。'
+            + '传了它没传 status 时按全部状态看',
         },
         status: {
           type: 'string',
-          enum: ['待研究', '研究中', '阶段完成'],
-          description: '第 1 档：只回这一组状态的主题，可选；不传按状态分组返回全部',
+          enum: ['unseen', 'seen', 'saved', 'all'],
+          description: 'list：未看 / 已看 / 已收录 / 全部，默认 unseen；传了 period 或 query 而没传本参数时按 all 处理',
         },
         query: {
           type: 'string',
-          description:
-            '第 3 档：关键词，字面子串匹配。空格分隔多词表示都要命中，引号括起按整句匹配；至少 2 个字符',
+          description: 'list：关键词，只搜标题和摘要，空格分开的词都要命中；别把几百条拉回来自己筛',
         },
-        kind: {
+        item: {
           type: 'string',
-          enum: ['主题', '原文', '总结页', '概念', '实体', '摘录', '主题总结'],
-          description:
-            '类型限定，可选。第 3 档：把搜索限定在这一类东西上，不传就全搜并按类型分组返回；'
-            + '第 4 档读 page 时：同名页面里只认这一类（重名报错里括号中的类型原样填这里）',
+          description: 'read：要读的那一篇，填 list 给的条目短 ID，原样抄过来；和 digest 二选一',
         },
-        book: {
+        digest: {
           type: 'string',
-          description: '第 4 档：读这份资料的正文，按标题模糊匹配或传短 ID',
+          description: 'read：要读哪天的速递，填 YYYY-MM-DD，或 latest = 最近一份；和 item 二选一',
         },
-        page: {
-          type: 'string',
-          description:
-            '第 4 档：读这张页面的页头与正文，按标题模糊匹配，也认页面路径（重名候选行末给的那个，原样填回）；'
-            + '同名不同类型时配合 kind 限定。改页面前先用它读一遍。指到主题文件会被拒绝',
-        },
-        module: {
-          type: 'string',
-          description:
-            '可选。"guide" = 读自定义模块写作规范（不用传别的参数）；"m1" 这类占位 id 配合 page = 读这个模块的完整源码与属性',
+        mark_seen: {
+          type: 'boolean',
+          description: 'read：读完是否标已看，默认 true；写速递时细看某一篇传 false，不替用户改状态',
         },
         offset: {
           type: 'number',
-          description: '第 4 档的字符偏移，可选，默认 0；接着读就填上一次返回的 next_offset',
+          description: 'read：从第几个字开始读，可选，默认 0；接着读就填上一次返回的 next_offset',
         },
         max_chars: {
           type: 'number',
-          description: '第 4 档单次返回的正文字符数上限，可选',
+          description: 'read：这次最多返回多少字正文，可选',
         },
         format: {
           type: 'string',
           enum: ['concise', 'detailed'],
-          description:
-            '返回详略，默认 concise；detailed 会给每张页面一句摘要，读页面时还会带上段尾的块 id',
+          description: 'list：返回详略，默认 concise；要拿原文链接再传 detailed',
         },
       },
+      required: ['action'],
+    },
+    annotations: {
+      title: '看订阅',
+      readOnlyHint: false, // read 默认标已看，算写
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+  },
+  {
+    name: 'manage_feeds',
+    summary: `本工具负责订阅源的管理，包括发现和查看订阅源、关注、取消关注、修改订阅源和分类的设置，以及批量修改文章状态。除了 \`list\`，其他动作都会真实写入用户的数据。订阅里有什么更新、某一篇讲了什么由 \`check_feeds\` 负责；把文章收进主题由 \`manage_topics\` 的 \`move\` 负责。
+
+1. 通用做法
+   1. 用户点了名的操作直接做，不用先问「确认吗」，做完把结果告诉用户。
+   2. 源名、分类名直接填用户说的，模糊匹配；没命中会返回候选，到那时再照着候选问用户。
+   3. 订阅的「分类」是用户给订阅源分的组，和研究「主题」不是一回事；没分组的源算「未分类」。
+2. \`action\` 必传，只能五选一。
+   1. \`list\` 用来处理「有哪些源」的问题，只看不改。
+      1. 一张清单：app 内置的精选目录，加上用户自己导入的源。按目录分类分组（自己导入的单列一组），每个源给名字和一句简介，已关注的打标记。
+      2. 已关注的源再给所在分类、站点、拉取频率、是否暂停、上次拉取时间和失败原因；用户自己导入的标「自己加的」。
+      3. 传 \`followed\` 只看已关注（true）或只看没关注（false）；传 \`query\` 按关键词或目录分组筛，搜源名、简介、地址和分组名：几个相关说法空格分开一次传完（命中任一个就算，命中多的排前面），不要一个词一个词地试；传 \`category\` 只看用户某个分类里的源。用户要推荐新源时，默认只给没关注的。
+      4. 返回里的 \`your_categories\` 是用户已有的分类。清单的分组是目录分组，不是用户的分类。
+   2. \`follow\` 用来关注源，必传 \`targets\`，填一个或几个；要关注几个就一次传完，不要一个一个调。
+      1. 每一项可以是目录里的源名、网站链接、RSS 直链或 \`rsshub://\` 路由，工具自己分辨。网站有多个订阅地址时会列出候选，问用户选哪一个。
+      2. \`category\` 是用户自己的分类，这一批都放进去。用户没说放哪就不传（进「未分类」）；要放就从 list 返回的 \`your_categories\` 里挑。填了不存在的分类会被退回、一个都不关注；用户明确要新建这个分类时才带 \`new_category: true\`。不要拿目录分组名当分类。
+      3. 已经关注过的会直接告诉你「已关注，叫 X」，不会重复添加。几个一起关注时逐个给结果，一个失败不影响其他的。
+      4. 首次拉到的历史文章按已看处理、不算更新，别紧接着说「订阅成功但没有更新」。
+   3. \`unfollow\` 用来取消关注，必传 \`feeds\`，填一个或几个；要取消几个就一次传完。
+      1. 目录里的源：用户说取消就直接取消，不用确认。
+      2. 用户自己导入的源：第一次调用不会删，只返回一句提醒（目录里没有它，删了想恢复只能重新贴链接）；同一批里的目录源照常取消。把提醒告诉用户，用户确认后把这几个带 \`confirm: true\` 再调一次才删。
+      3. 连带删掉这个源的全部文章；已经收进主题的资料不动。返回里说删了几条、保留了几份。
+   4. \`update\` 用来改设置：改源就传 \`feeds\`，改分类本身就只传 \`category\`。
+      1. 改源：\`feeds\` 填一个或几个源名，再带要改的项：\`paused\` 暂停或恢复，\`interval\` 拉取频率，\`category\` 放进哪个分类（不存在就新建，填「未分类」就移出分类），\`title\` 改显示名称（只能改一个源）。只改设置，不动已有的文章。
+      2. 改分类：不传 \`feeds\`，\`category\` 填分类名。带 \`new_name\` 是改名；带 \`delete_category: true\` 是删分类，只删分组，里面的源变成未分类，不取消关注；什么都不带就是新建一个空分类。
+   5. \`mark\` 用来改文章状态，必传 \`status\`，再用 \`items\`、\`feed\`、\`category\` 指定改哪些，至少传一个。
+      1. \`status\` 只有两种：\`seen\` 标已看，\`deleted\` 删除。删除的文章不再出现在订阅里，和 app 里的删除一样；已经收进主题的资料不受影响。
+      2. \`items\` 填 \`check_feeds\` 给的条目短 ID；\`feed\`、\`category\` 是整个源、整个分类一起改，可以再叠加 \`period\` 只改这段时间的。
+      3. 不用确认，做完报改了几条。
+3. 调用示例：
+   1. 推荐讲投资的源：\`{"action":"list","query":"投资","followed":false}\`
+   2. 我关注了哪些源：\`{"action":"list","followed":true}\`
+   3. 一次关注几个并放进已有分类：\`{"action":"follow","targets":["少数派","https://sspai.com"],"category":"科技"}\`
+   4. 一次取消几个：\`{"action":"unfollow","feeds":["少数派","阮一峰的网络日志"]}\`
+   5. 暂停一个源：\`{"action":"update","feeds":["少数派"],"paused":true}\`
+   6. 把源挪到别的分类：\`{"action":"update","feeds":["少数派"],"category":"科技"}\`
+   7. 分类改名：\`{"action":"update","category":"AI","new_name":"人工智能"}\`
+   8. 把一个分类的文章都标已看：\`{"action":"mark","status":"seen","category":"AI"}\``,
+    rules: `**报错时怎么办**：链接打得开但找不到订阅地址，说明这个站点没有公开 RSS，可以建议用户试 \`rsshub://\` 路由。源名、分类名不命中时返回里列了相近的名字，照着问用户，不要自己挑一个接着做。某个 action 用不上的参数传了会被忽略，返回里注明忽略了谁；缺了必传参数会被拒绝，并说明要补什么。
+
+**app 没开时**：这件工具的动作都要 app 执行（发现订阅地址、拉取和内置目录都在 app 里），app 没开会如实报错，请用户打开 app 后重试。`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['list', 'follow', 'unfollow', 'update', 'mark'],
+          description: '要做哪件事，必传：list 看源 / follow 关注 / unfollow 取消关注 / update 改源或分类的设置 / mark 改文章状态',
+        },
+        query: {
+          type: 'string',
+          description: 'list：关键词，搜源名、简介、地址和目录分组名；几个说法空格分开一次传，命中任一个就算，命中多的排前面',
+        },
+        followed: {
+          type: 'boolean',
+          description: 'list：true 只看已关注，false 只看没关注；不传给全部',
+        },
+        category: {
+          type: 'string',
+          description:
+            '用户自己的分类名，模糊匹配。list：只看这个分类里的源；follow：关注后放进这个分类；'
+            + 'update：带 feeds 时把这些源放进这个分类（填「未分类」= 移出分类），不带 feeds 时就是要改的那个分类；'
+            + 'mark：整个分类的文章一起改。update 时分类不存在就新建；follow 时不存在会被退回，用户明确要新分类才带 new_category: true',
+        },
+        targets: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'follow 必传：要关注的一个或几个源，每项是目录里的源名、网站链接、RSS 直链或 rsshub:// 路由，工具自己分辨',
+        },
+        target: {
+          type: 'string',
+          description: 'follow：只关注一个时也可以用它代替 targets',
+        },
+        feed: {
+          type: 'string',
+          description: 'mark：整个源的文章一起改；unfollow 只取消一个时也可以用它代替 feeds。源名模糊匹配，不命中会返回候选',
+        },
+        new_category: {
+          type: 'boolean',
+          description: 'follow：category 是新分类时，用户明确要建才传 true；不传时分类不存在会被退回',
+        },
+        confirm: {
+          type: 'boolean',
+          description: 'unfollow：取消用户自己导入的源时，用户看过提醒、确认要删之后才传 true；目录里的源不用传',
+        },
+        feeds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'update：要改设置的一个或几个源；unfollow 必传：要取消关注的一个或几个源。填源名，模糊匹配；update 不传 = 改的是 category 指的那个分类',
+        },
+        paused: {
+          type: 'boolean',
+          description: 'update：true 暂停拉取，false 恢复',
+        },
+        interval: {
+          type: 'string',
+          enum: ['15m', '1h', '6h', '1d'],
+          description: 'update：拉取频率，15 分钟 / 1 小时 / 6 小时 / 1 天',
+        },
+        title: {
+          type: 'string',
+          description: 'update：源的新显示名称，feeds 里只能有一个源',
+        },
+        new_name: {
+          type: 'string',
+          description: 'update：分类的新名字，不传 feeds 时用；已有同名分类会被拒绝',
+        },
+        delete_category: {
+          type: 'boolean',
+          description: 'update：true = 删掉 category 指的分类，里面的源变成未分类，不取消关注',
+        },
+        status: {
+          type: 'string',
+          enum: ['seen', 'deleted'],
+          description: 'mark 用，必传：seen 标已看 / deleted 删除',
+        },
+        items: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'mark：要改的条目短 ID，原样抄自 check_feeds 的清单',
+        },
+        period: {
+          type: 'string',
+          description: 'mark：配合 feed / category，只改这段时间到的文章；写法同 check_feeds 的 period',
+        },
+      },
+      required: ['action'],
+    },
+    annotations: {
+      title: '管理订阅源',
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
+  },
+  {
+    name: 'browse_topics',
+    summary: `本工具主要查看主题相关内容，包括查看主题的相关属性、阅读一个具体原文和页面、查看某个节点的地图关系、在主题里面搜索相关内容。只看不改。创建编辑页面由 \`edit_page\` 负责；管理主题（创建、修改和删除）由 \`manage_topics\` 负责；订阅内容查询由 \`check_feeds\` 负责；用户此刻在app里面的状态，由get_app_context这个工具负责。
+
+1. 主题里面包括资料（也就是原文）和页面。
+   1. 资料（原文）包括网页、EPUB、PDF 和视频等格式，一个资料只属于一个主题，其他主题只能引用。未归进主题的资料处于未归类状态。
+   2. 页面包括总结页、概念页、实体页、摘录页。
+   3. \`kind\` 的取值包括六个，分别是主题、原文、总结、概念、实体和摘录。
+2. \`action\` 必传，只能四选一。
+   1. \`list\` 用来处理「有哪些」的问题。传什么决定列什么：
+      1. 什么都不传，列出所有的主题清单，按研究状态（研究中、待研究、阶段完成）分组，每个主题给出简介、资料数、页面数和最近更新时间。传 \`status\` 则只列这一个状态的主题。
+      2. \`topic=X\`，则给出这个主题的详细介绍，包括研究状态、简介、更新时间，以及包括的资料、总结、概念、实体、摘录。再传 \`kind\` 则只列主题中其中一类内容，要给出具体的题目。
+      3. \`topic="未归类"\`，则列出还没归进主题的资料，需要给出资料名称。
+      4. 只传 \`kind\`，则列出全库的这一类内容，每条带上所在主题。
+   2. \`search\` 用来处理「在哪、有没有」的问题，必传 \`query\`。
+      1. 按关键词搜正文，不只搜标题。传 \`topic\` 则只在这个主题里搜，传 \`kind\` 则在所有主题里面只搜这一类内容。
+      2. 每个命中给出类型、标题、所在主题、短 ID 或路径、命中次数。
+      3. 原文的片段带字符位置，要接着读时，把位置填进 \`read\` 的 \`offset\`，直接跳到那一段。
+   3. \`read\` 用来处理「某个页面具体讲了什么内容」的问题，必传 \`title\`。
+      1. 不管是原文还是其他种类的内容，都按标题找。传 \`topic\` 则只在特定主题里找，不传就找全库。只命中一个就直接读，返回里的 \`kind\` 说明读到的是哪一类，在哪一个主题。
+      2. 读原文，返回标题、所属主题、格式、以及原文总结。如果没有阅读全部文章，要说明阅读了哪一部分的内容。
+      3. 读页面，返回标题和种类，所在主题，末尾附上「谁引用了它」。
+      4. 正文里的自定义模块读出来是一行占位 \`[reading-module m1: 标题 (react, code omitted)]\`，再传 \`module: "m1"\` 则读这个模块的完整源码和属性。
+   4. \`map\` 用来处理「和谁有关」的问题，必传 \`title\`。
+      1. 以 \`title\` 指的那一篇为中心，取它周围的关系图。\`hops\` 默认 1，只看直接相关的；最多 2，再看相关的相关。
+      2. 返回周围的节点（带类型和短 ID）和按种类分组的连线，每条连线写成一句话。
+      3. 节点是原文和页面。连线有三种：主题收录（主题收录了它的原文、总结、概念、实体）、正文里的 \`[[链接]]\`、摘录挂在原文上。
+      4. 连线有方向：主题收录从主题指向它；摘录挂原文从摘录指向原文；正文链接从引用方指向被引用方。问「X 被谁引用」看指向 X 的线，问「X 引用了谁」看从 X 出去的线。
+3. 每个动作不返回什么：
+   1. \`list\` 只列清单，不给正文。
+   2. \`search\` 只给命中的片段，不给全文，也不懂近义词。
+   3. \`read\` 一次只读一篇，读不了主题（主题没有正文）。
+   4. \`map\` 只给节点和连线，不读内容，也不替你归纳。
+4. 调用示例：
+   1. 有哪些主题：\`{"action":"list"}\`
+   2. 某个主题里有哪些总结：\`{"action":"list","topic":"大模型评测","kind":"总结"}\`
+   3. 哪里讲过某个词：\`{"action":"search","query":"注意力机制"}\`
+   4. 某篇讲了什么：\`{"action":"read","title":"Attention Is All You Need","kind":"原文"}\`
+   5. 围绕某个概念梳理相关内容：\`{"action":"map","title":"Transformer","hops":2}\``,
+    rules: `**少列全部主题**：不传 \`topic\` 的 \`list\` 会把所有主题连同简介一起列出来，主题多时很长，只在用户要看「有哪些主题」时用。要确认某个名字是不是主题、或找某一个主题，直接 \`list\` 传 \`topic=名字\`（不命中会返回最接近的候选）；要找内容在哪，用 \`search\`。
+
+**匹配与重名**（与 \`edit_page\` 同一套规则）：主题名、标题一律模糊匹配；不命中时返回最接近的候选，照着问用户，不要自己挑一个接着做。只命中一个就直接用；同名但类型不同时报错列出「标题（类型）」，把 \`kind\` 传成括号里的类型再调一次；同名且同类型时逐个列出所属与关联（没有关联的列修改时间和正文第一句），每行末尾带一个路径（原文是短 ID），让用户选，再把路径原样填回 \`title\`，**路径只用于回传，不必念给用户**。某个 action 用不上的参数传了会被忽略，返回里注明忽略了谁；缺了必传参数会被拒绝，并说明要补什么。`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['list', 'search', 'read', 'map'],
+          description: '要做哪件事，必传：list 有哪些 / search 在哪、有没有 / read 讲了什么 / map 和谁有关',
+        },
+        topic: {
+          type: 'string',
+          description:
+            'list：看这个主题的全貌（模糊匹配，"未归类" = 还没归进主题的资料），配合 kind 只列其中一类；'
+            + 'search / read：把范围限定在这个主题里。map 不用',
+        },
+        kind: {
+          type: 'string',
+          enum: ['主题', '原文', '总结', '概念', '实体', '摘录'],
+          description:
+            'list：不传 topic 时列全库这一类，传了 topic 时只列该主题里的这一类；search：只在这一类里找，不传全搜；'
+            + 'read / map：同名时限定是哪一类（重名报错里括号中的类型原样填这里）',
+        },
+        status: {
+          type: 'string',
+          enum: ['待研究', '研究中', '阶段完成'],
+          description: 'list：只列这一组状态的主题，可选；传了 topic 时忽略',
+        },
+        query: {
+          type: 'string',
+          description:
+            'search 用，必传：关键词，字面子串匹配。空格分隔多词表示都要命中，引号括起按整句匹配；至少 2 个字符',
+        },
+        title: {
+          type: 'string',
+          description:
+            'read / map 用，必传：read 要读的那一篇，map 以哪一篇为中心。填标题（原文或页面），模糊匹配，不命中会返回候选；'
+            + '也认原文短 ID 和页面路径（重名候选行末给的那个，原样填回）。直接填用户说的名字，不用先 search',
+        },
+        hops: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2,
+          description: 'map：取几跳，默认 1（直接相关），最多 2（相关的相关）',
+        },
+        module: {
+          type: 'string',
+          description: 'read：可选，填 "m1" 这类占位 id = 读这个模块的完整源码与属性',
+        },
+        offset: {
+          type: 'number',
+          description: 'read：从第几个字开始读，可选，默认 0；接着读就填上一次返回的 next_offset',
+        },
+        max_chars: {
+          type: 'number',
+          description: 'read：这次最多返回多少字正文，可选',
+        },
+        format: {
+          type: 'string',
+          enum: ['concise', 'detailed'],
+          description: 'read：返回详略，默认 concise；detailed 会带上每段行尾的块 id（写带出处角标的引用要用）',
+        },
+      },
+      required: ['action'],
+    },
+    annotations: {
+      title: '看知识库',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
     },
   },
   {
     name: 'manage_topics',
-    description: `管**主题**这个容器：新建 / 改名 / 改状态 / 删除 / 把东西收进主题。**会真实写入用户的数据。** 页面正文的写作归 \`edit_page\`，看主题归 \`browse_topics\`。
+    summary: `本工具负责主题的管理，包括主题的创建、删除和修改（修改状态、修改名称、主题里的资料和总结的挪动）。会真实写入用户的数据。查看主题由 \`browse_topics\` 负责；创建、编辑和删除页面由 \`edit_page\` 负责；订阅内容查询由 \`check_feeds\` 负责。
 
-**五个动作**，\`action\` 必传：
+1. 通用做法
+   1. 在进行主题的创建、修改、删除时，\`topic\` 直接填用户说的主题名，不用先 \`browse_topics\` 核对。通过用户给的主题名称来模糊匹配，没命中会返回候选，到那时再照着候选问用户。
+   2. 用户点了名的操作直接做，不用先问「确认吗」，做完把结果告诉用户。每次写入都有提交记录，改错了能改回来。
+   3. 只在信息不够时才问：没说是哪个主题、哪几篇，或者名字没命中。
+2. \`action\` 必传，只能五选一。
+   1. \`create\` 用来新建主题，必传 \`name\` 和 \`intro\`。
+      1. \`intro\` 是一到三句简介，说明研究什么问题、关注什么。用户给了就直接建；没给就按主题名拟一句，连同名字一起回给用户确认，确认后再建。
+      2. 传 \`status\` 则设定初始状态，不传默认「待研究」。
+      3. 传 \`items\` 则建好后把这几篇一起放进去，一次调用完成，不用建完再 move。
+      4. 一次建几个主题：传 \`new_topics\`，每项是 \`{name, intro, status?}\`，一次传完，不要一个一个调；这时不收 \`items\`，建好再分别 move。
+   2. \`rename\` 用来修改主题名称，必传 \`topic\` 和 \`new_name\`。
+      1. 直接改。改名会同时改掉别的页面里指向它的链接和归属，返回里说改了几处。
+      2. 新名字已被别的主题占用会被拒绝，如实告诉用户。
+   3. \`set_status\` 用来修改主题状态，必传 \`status\`，再用 \`topic\`（一个）或 \`topics\`（几个，同一个状态一次改完）指定主题。
+      1. \`status\` 只有三档：待研究、研究中、阶段完成。
+      2. 用户的说法按这个对照换成三档之一：研究结束、完成、做完了、归档 → 阶段完成；开始研究、在看、激活 → 研究中；先放着、以后再看 → 待研究。对得上就直接改，对不上才问。
+   4. \`delete\` 用来删除主题，用 \`topic\`（一个）或 \`topics\`（几个，一次删完）指定。
+      1. 用户说删就直接删，不用确认。
+      2. 删掉的是主题本身和只属于它的总结、概念、实体。里面的原文不删，全部退回未归类；挂在原文上的摘录跟着原文走，不动。别的页面指向这个主题的链接会失效。
+      3. 返回里给出影响面：删了几篇总结、几份原文退回未归类，引用消失。一次删几个时逐个给结果，回复用户时逐个说清。
+   5. \`move\` 用来管理主题里的资料、总结、概念、实体页，必传 \`topic\` 和 \`items\`。它也是唯一的收录入口：订阅条目、网页链接、本机文件，都用它放进主题。
+      1. 一份原文、一篇总结只属于一个主题。move 是「挪」：放进新主题，会自动从原主题移出。别的主题想用它，在正文里引用即可，引用不算归属。
+      2. 如果说把原文移出主题但没指定主题，\`topic\` 传「未归类」。总结一定属于某个主题，不能挪到未归类；总结不要了可以用 \`edit_page\` 删除。
+      3. 目标主题不存在时不会自动新建，返回里给相近的候选。用户确认要新建，再带 \`new_topic: true\` 和 \`intro\` 重调一次。
+      4. 如果要添加一个订阅的条目到某个主题，需要先用 \`check_feeds\` 拿到短 ID，再填进 \`items\`。
+3. 调用示例：
+   1. 新建主题并放进两篇：\`{"action":"create","name":"大模型评测","intro":"研究怎么评估大模型的能力和可靠性。","items":["Attention Is All You Need","b_9c1d"]}\`
+   2. 改名：\`{"action":"rename","topic":"大模型评测","new_name":"LLM 评测"}\`
+   3. 几个主题一起改状态：\`{"action":"set_status","topics":["大模型评测","美债"],"status":"阶段完成"}\`
+   4. 一次删几个：\`{"action":"delete","topics":["大模型评测","美债"]}\`
+   5. 一次建几个：\`{"action":"create","new_topics":[{"name":"大模型评测","intro":"研究怎么评估大模型。"},{"name":"美债","intro":"弄清美债收益率由什么决定。"}]}\`
+   6. 把总结挪到别的主题：\`{"action":"move","topic":"LLM 评测","items":["评测方法对比"]}\`
+   7. 把原文移出主题：\`{"action":"move","topic":"未归类","items":["Attention Is All You Need"]}\``,
+    rules: `**move 的结果**：逐条执行，允许部分失败、不整批回滚。返回每条一行：输入、结果、标题、短 ID、现在在哪个主题。结果有五种：已导入 / 已存在（只改了归属）/ 转写中 / 后台处理中 / 失败（附原因）。链接已经导过的不会重复导，会认出旧的那份只改归属。视频、播客返回「转写中」时告诉用户稍后用 \`browse_topics\` 看结果，不要原地等。
 
-- **\`create\`** = 新建主题。\`name\` 和 \`intro\` 必传，\`intro\` 是一到三句简介（研究什么问题、关注什么、不关注什么），会记进 wiki 根的「主题介绍」文档，用户没说就先问或按对话拟一句给用户确认；\`status\` 可选（默认「待研究」）；可以同时传 \`items\` 一次调用把一批东西收进去，不用建完再挪。
-- **\`rename\`** = 改名，传 \`topic\` + \`new_name\`。主题名就是它的身份，改名会级联改掉别的页面里指向它的链接与归属，一次提交；返回里会说改了几处。重名会被拒绝。
-- **\`set_status\`** = 改状态，\`status\` 三选一：待研究 / 研究中 / 阶段完成。
-- **\`delete\`** = 删主题。**先跟用户确认再调。** 沿用 app 的口径：删掉主题本身和属于它的主题总结 / 概念页 / 实体页，**里面的原文不删**——全部退回未归类；要把这一点告诉用户，别让他以为资料一起没了。返回里给影响面：删了几篇页面、几份原文回了未归类。
-- **\`move\`** = 把东西放进某个主题，这是**唯一的收录入口**：订阅条目、网页链接、本机文件、已经在库的原文、主题总结 / 概念页 / 实体页，全都用它，没有别的导入工具。**原文、主题总结、概念、实体都只能属于一个主题**：move 是「挪」，放进新主题会自动从原主题移出；别的主题想用它，在正文里引用即可，引用不算归属。
-
-**\`move\` 细则**
-
-- \`items\` 是一个数组，可以混着传：订阅条目短 ID（抄自 \`check_feeds\`）、链接、本机文件路径、原文短 ID、主题总结 / 概念页 / 实体页标题，工具按形状分辨。
-- \`topic\` 只传**一个**目标主题名（传多个会被拒绝），或字面值「未归类」（把原文挪出主题就传它；主题总结 / 概念 / 实体一定属于某个主题，不能挪到未归类，不要了用 \`edit_page\` 的 \`delete\`）。**目标主题不存在时不会自动新建**：返回里会给相近的候选，先问用户；确认要新建再带 \`new_topic: true\` 和 \`intro\`（新主题的简介）重调一次。别为了省一次往返直接建，那会建出一堆近似主题。
-- 逐条执行，允许部分失败、不整批回滚。返回每条一行：输入、结果、标题、短 ID、现在在哪个主题。结果有五种：已导入 / 已存在（只改了归属）/ 转写中 / 后台处理中 / 失败（附原因）。末尾给一行「这个主题现在有几份原文」。
-- 链接已经导过的不会重复导，会认出旧的那份只改归属并说明。视频、播客返回「转写中」时告诉用户稍后用 \`browse_topics\` 看结果，不要原地等。
-- 挪一份原文会自动带走挂在它上面的总结页 / 摘录（不动任何文件），返回里写「连同 N 张原文页面」；引用它的概念页 / 实体页不跟着走。挪主题总结 / 概念页 / 实体页只改它的归属（从原主题换到目标主题）。
-- 用户说「收进某主题」但没指明哪几篇时，先用 \`check_feeds\` 或 \`browse_topics\` 把候选列出来给用户确认，不要替他挑。
-- 某一条输入认不出形状、或本机文件不存在 / 格式不支持时，那一条标失败并说明可以传什么，其余的照常执行。
-
-**不做**：按状态列主题（\`browse_topics\` 的总览已经按状态分组了）、固定 / 取消固定主题。`,
+**匹配与报错**：某个 action 用不上的参数传了会被忽略，返回里注明忽略了谁；缺了必传参数会被拒绝，并说明要补什么。`,
     inputSchema: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
           enum: ['create', 'rename', 'set_status', 'delete', 'move'],
-          description: '要做哪件事，必传：新建 / 改名 / 改状态 / 删除 / 把东西收进主题',
+          description: '要做哪件事，必传：create 新建 / rename 改名 / set_status 改状态 / delete 删除 / move 管理主题里的资料和总结',
         },
         name: {
           type: 'string',
@@ -363,14 +504,32 @@ export const TOOLS: McpToolDef[] = [
         intro: {
           type: 'string',
           description:
-            'create 必传；move 带 new_topic=true 新建主题时也必传：新主题的一到三句简介'
-            + '（研究什么问题、关注什么、不关注什么），记进「主题介绍」文档',
+            'create 必传；move 带 new_topic=true 新建主题时也必传：一到三句简介，说明研究什么问题、关注什么。'
+            + '用户没给就按主题名拟一句，先给用户确认',
         },
         topic: {
           type: 'string',
           description:
-            'rename / set_status / delete / move 用：目标主题名（只给一个），模糊匹配，不命中会返回候选。'
-            + 'move 时可传字面值「未归类」把原文挪出主题（主题总结不能挪到未归类）',
+            'rename / move 必传，set_status / delete 只改一个时用：目标主题名，只给一个。直接填用户说的名字，模糊匹配，不命中会返回候选。'
+            + 'move 时传「未归类」= 把原文移出主题（总结不能挪到未归类）',
+        },
+        topics: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'set_status / delete 一次改几个、删几个时用：主题名，各自模糊匹配；逐个给结果，一个没命中不影响其他的',
+        },
+        new_topics: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', description: '新主题的名字' },
+              intro: { type: 'string', description: '一到三句简介' },
+              status: { type: 'string', enum: ['待研究', '研究中', '阶段完成'], description: '可选，默认「待研究」' },
+            },
+            required: ['name', 'intro'],
+          },
+          description: 'create 一次建几个时用：每项一个主题，各带名字和简介；这时不收 items',
         },
         new_name: {
           type: 'string',
@@ -379,211 +538,224 @@ export const TOOLS: McpToolDef[] = [
         status: {
           type: 'string',
           enum: ['待研究', '研究中', '阶段完成'],
-          description: 'create / set_status 用：主题状态，create 时不传默认「待研究」',
+          description: 'set_status 必传；create 可选，不传默认「待研究」',
         },
         items: {
           type: 'array',
           items: { type: 'string' },
           description:
-            'create / move 用：要收进主题的东西，可混传订阅条目短 ID、链接、本机文件路径、'
-            + '原文短 ID、主题总结标题',
+            'move 必传；create 可选：要放进主题的东西，可混传原文标题或短 ID、总结 / 概念 / 实体标题、订阅条目短 ID、网页链接、本机文件路径',
         },
         new_topic: {
           type: 'boolean',
-          description:
-            'move 用：目标主题不存在时是否新建，默认 false。只有在跟用户确认过之后才传 true，同时要传 intro',
+          description: 'move 用：目标主题不存在时是否新建，默认 false。用户确认要新建后才传 true，同时要传 intro',
         },
       },
       required: ['action'],
     },
+    annotations: {
+      title: '管理主题',
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
   },
   {
     name: 'edit_page',
-    description: `写页面的正文与页头：新建 / 精确替换 / 追加 / 整页重写 / 改页头 / 删除 / 改一个模块。**会真实写入用户的数据**，每次调用都会落盘并提交。主题这个容器归 \`manage_topics\`，读页面归 \`browse_topics\`。
+    summary: `本工具负责页面的创建和删除，以及页面内容的编辑。会真实写入用户的数据，每次写入都有提交记录。主题的创建、修改、删除，以及页面换主题，由 \`manage_topics\` 负责；查看主题和阅读页面由 \`browse_topics\` 负责。
 
-能写四种页面：**主题总结** / **概念页** / **实体页**（都只属于一个主题，和原文之间只有正文引用）、**总结页**（一份原文一张）。**摘录页只读**——它是阅读器生成的，每段带块 id 和位置角标，改坏了跨页引用就断；用户要改摘录，如实拒绝并解释。**主题文件没有正文**，主题的状态和改名走 \`manage_topics\`。
+1. 能写的页面
+   1. 总结、概念页、实体页：都只属于一个主题，页头只记所属主题，由工具生成。要关联原文，就在正文里写原文链接。
+   2. 速递：订阅的每日信息速递，按日期整篇写。
+   3. 摘录只读：它是在阅读器里划选原文生成的，用户要改摘录，如实拒绝并说明原因。
+   4. 主题没有正文，不能用本工具写。
+2. \`action\` 必传，只能三选一。
+   1. \`create\` 用来新建页面，必传 \`kind\` 和 \`body\`。
+      1. 总结、概念页、实体页必传 \`title\` 和 \`topic\`（一个主题）。用户没给标题就自己起一个，建完把标题告诉用户。传 \`books\` 则在正文开头写一行对这些原文的引用。
+      2. 速递只传 \`body\`，可选 \`date\`（YYYY-MM-DD，不传就是今天）。写之前按「速递写作规范」skill 的步骤来：先用 \`check_feeds\` 的 \`read\`（传 \`digest\`）拿到这次的素材时间范围和上一份速递的要点；再用 \`check_feeds\` 的 \`list\` 按这个时间范围拿素材，要细看的用 \`read\`（传 \`mark_seen: false\`，不替用户改状态）；最后在这里写入。没有这个 skill 时照常写，写入检查会退回哪里不对、怎么改。同一天再建会整篇覆盖。用户在 app 里改过的速递也照样写，app 会和总结页一样，把改动标成批注给用户看，写完告诉用户这一点。
+      3. 同名页已经存在会被拒绝，改用 \`edit\` 补充。
+      4. 写概念页、实体页之前，先用 \`browse_topics\` 的 \`search\` 查一次有没有写过。
+   2. \`edit\` 用来修改已有页面，必传 \`title\`。四种用法，每次只用一种：
+      1. 精确替换（默认）：传 \`old_text\` 和 \`new_text\`，\`old_text\` 必须在这一页里只出现一次。改句子、删段落（\`new_text\` 传空）、在指定位置插入（\`old_text\` 选那一段，\`new_text\` 写成那一段加上新内容）、加或去掉链接、新建模块，都用这种。写新模块或大改模块前，按「交互模块写作规范」skill 来；没有这个 skill 时照常写，写入检查会退回哪里不对、怎么改。改之前先用 \`browse_topics\` 的 \`read\` 读一遍，拿到原文片段。
+      2. 页尾追加：传 \`position: "end"\` 和 \`new_text\`，接在页面最后，不用先读。
+      3. 整页重写：传 \`rewrite: true\` 和 \`new_text\`，整页正文换掉。只在用户要求重写、或内容被新资料整体推翻时用，不要拿它顺手重排没变的段落：app 会把被大改的页面标出来给用户审查。
+      4. 改已有模块：传 \`module\`（占位里的编号，如 \`m1\`）和要改的 \`code\` / \`module_format\` / \`module_title\` / \`layout\` / \`width\`，页面其余文字不动。用户在模块里改过的文字和状态默认保留，传 \`reset_texts\` / \`reset_state\` 则清空。
+   3. \`delete\` 用来删除页面，必传 \`title\`。
+      1. 用户说删就直接删，不用确认。只删这一页，不连带删别的；别的页面指向它的链接会失效，返回里会列出这些页面，要告诉用户。
+      2. 能删总结、概念页、实体页。原文、主题、摘录、速递不归它删。
+3. 正文怎么写
+   1. 正文就是 markdown：二级和三级标题、列表、待办、代码块、表格、引用块、分割线、加粗、斜体、公式块（\`$$\`）、图片（\`![说明](网址)\`，或 wiki 目录里已有图片的相对路径），都直接写。
+   2. 不写一级标题：标题由页面名决定，正文从二级标题开始。开头写了会自动去掉或降成二级，返回里会说明。
+   3. 链接写 \`[[标题]]\`，可以指向任何主题里的任何页面或原文，但只能指向已经存在的；写错会被拒绝，并给出最接近的候选。取消链接就是把 \`[[ ]]\` 去掉，保留文字。
+   4. 引用别的页面某一段并带出处角标，写成 \`[[页面#^块id]]\`。块 id 要先用 \`browse_topics\` 的 \`read\`（\`format: "detailed"\`）读出来。
+   5. 不写页头：\`body\` 或 \`new_text\` 里出现 \`---\` 页头会被拒绝。
+4. 不做什么：
+   1. 不改页面属于哪个主题，那是 \`manage_topics\` 的 \`move\`。
+   2. 不建、不改、不删主题。
+   3. 一次只改一页。
+5. 调用示例：
+   1. 在主题里建一篇总结：\`{"action":"create","kind":"总结","topic":"大模型评测","title":"评测方法对比","body":"## 结论 …"}\`
+   2. 改一句话：\`{"action":"edit","title":"评测方法对比","old_text":"准确率最高","new_text":"在中文题上准确率最高"}\`
+   3. 在页尾补一段：\`{"action":"edit","title":"评测方法对比","position":"end","new_text":"## 补充 …"}\`
+   4. 整页重写：\`{"action":"edit","title":"评测方法对比","rewrite":true,"new_text":"…"}\`
+   5. 改一个模块：\`{"action":"edit","title":"评测方法对比","module":"m1","code":"…"}\`
+   6. 删一页：\`{"action":"delete","title":"评测方法对比"}\`
+   7. 写今天的速递：\`{"action":"create","kind":"速递","body":"## 今日总结 …"}\``,
+    rules: `**会被拒绝的情况**（拒绝时不落盘，返回里说清下一步）
 
-**七个动作**，\`action\` 必传：
+- **段尾的块 id \`^xxxx\` 原样保留**：跨页引用和出处角标靠它。精确替换时工具会核对替换前后的块 id，少了就拒绝，并指出少了哪一个。
+- **模块占位行原样保留**：读出来的 \`[reading-module m1: …]\` 一行代表一个模块。改别的文字时把它原样留着，模块就不变；删掉占位行就是删掉这个模块，只能用精确替换删。整页重写丢了占位会被拒绝；页尾追加和 \`create\` 里不能写占位。
+- **新模块写成完整的 \`reading-module\` 代码块**：写入前会自动编译检查，不过会带行列拒绝。
 
-- **\`edit\`** = 精确替换，**默认就用它**：传 \`page\`、\`old_text\`（要被换掉的原文片段，必须在这一页里唯一命中）、\`new_text\`。改一句只花一句的 token，改错也只错一处。
-- **\`create\`** = 建页：\`kind\` 选 主题总结 / 总结页 / 概念页 / 实体页，\`body\` 是正文。主题总结 / 概念页 / 实体页再传 \`topic\`（一个主题）+ \`title\`；概念页 / 实体页可选传 \`books\`，会在正文开头写一行对这些原文的引用；总结页传 \`book\`（标题自动用原文的标题）。
-- **\`append\`** = 在页尾追加一段 \`body\`。
-- **\`replace\`** = 整页重写正文。**只在「这页的内容被新素材整体推翻」时用**；不许拿它顺手重排、重写没有变化的段落，那会在 app 里制造满屏无意义的审查批注。调用之前先告诉用户这会整页覆盖。
-- **\`set_meta\`** = 只改页头不碰正文：关系数组、主题总结 / 概念页 / 实体页属于哪个主题（\`topic\`）。**这三类都只能属于一个主题**：\`topic\` 或 \`relations.parent\` 只给一个主题名，给多个或清空都会被拒绝。概念页 / 实体页不挂原文，要关联原文就在正文里引用。
-- **\`delete\`** = 删掉这一张页。**先跟用户确认再调。** 只删这一张、不级联，别的页里指向它的链接会变悬空，返回里会列出受影响的页面。
-- **\`edit_module\`** = 只改一个自定义模块：传 \`page\`、\`module\`（占位里的 id，如 \`m1\`），以及要改的 \`code\` / \`module_format\` / \`title\` / \`layout\` / \`width\`；页面其余部分不动，用户改过的文字与状态默认保留（\`reset_texts\` / \`reset_state\` 清空）。
+**匹配与重名**（与 \`browse_topics\` 同一套规则）：页面标题、主题名一律模糊匹配；不命中时返回最接近的候选，照着问用户，不要自己挑一个接着写。同名但类型不同时，把 \`kind\` 传成报错里括号中的类型再调一次；同名且同类型时，让用户按所属主题选，再把候选行末的路径原样填回 \`title\`，**路径只用于回传，不必念给用户**。
 
-**硬规矩**（违反会被拒绝写盘，返回里说清下一步）
-
-- **改之前先用 \`browse_topics(page=…)\` 读一遍**：\`edit\` 要原文片段，凭印象写 \`old_text\` 必然不命中。未命中或命中多次时返回会给命中次数，读完全文再试。
-- **页头不许手写**：\`body\` 里出现 \`---\` 页头直接拒绝。状态、归属、关联资料、关系一律走参数，由本地序列化。
-- **段尾的块 id \`^xxxx\` 原样保留**：跨页引用和出处角标全靠它。\`edit\` 只替换文字部分，工具会校验替换前后的块 id 集合，少了就拒绝并指出少了哪一个。
-- \`[[标题]]\` 链接必须指向已经存在的页，否则拒绝并给最接近的候选；页面标题全库唯一。
-- 引用原文写 \`[[book:b_xxxxxx]]\`，ID 照抄 browse_topics 给的原文短 ID，写盘前工具会换成完整 ID；短 ID 对不上任何原文就拒绝。
-- **模块占位行原样保留**：读出来的 \`[reading-module m1: …]\` 一行代表一个自定义模块，改别的文字时把它原样留着（\`old_text\` / \`new_text\` 里可以带它），模块就一个字节不变；**删掉占位行 = 删掉该模块**，只用 \`edit\` 删。\`replace\` 丢了占位会被拒绝；\`append\` / \`create\` 里不能写占位。
-- **写新模块或改模块前先 \`browse_topics(module="guide")\` 读规范**；读已有模块的代码用 \`browse_topics(page, module="m1")\`；只改一个模块用 \`edit_module\`。新模块写成完整的 \`reading-module\` 代码块；写入前会自动编译检查，不过会带行列拒绝。
-- 总结页 / 概念页已经存在时 \`create\` 会被拒绝：改用 \`edit\` 或 \`append\` 补充。不做隐式合并。
-
-**重名怎么办**（与 browse_topics、get_relation_map 同一套规则）：只命中一个就直接用；同名但类型不同时会报错列出「标题（类型）」，把 \`kind\` 传成括号里的类型再调一次；同名且同类型时会逐个列出所属与关联的页面（没有关联的列修改时间和正文第一句），每行末尾带一个路径（原文是短 ID）——让用户按所属和关联选，再把选中项的路径原样填回，**路径只用于回传，不必念给用户**。\`page\`、\`topic\`、\`relations\` 里的页面名都认页面路径；\`kind\` 在 \`create\` 以外的动作里就是这个类型限定。
-
-**写之前**：写概念页 / 实体页前先用 \`browse_topics(query, kind=概念/实体)\` 查重。一篇原文只提炼一个核心问题；总结页写一次即定稿；用户撤销过的改写不要原样再写一遍。
-
-**返回**里有页面标题、kind、本地生成的完整页头、是否已提交，以及 \`warnings\`（不阻断）：正文提到了已有的概念页却没加 \`[[ ]]\`、总结页没链到任何概念 / 实体页、新建的概念页有近似标题。照着 \`warnings\` 补一次 \`edit\` 就好。
-
-**页面就是 markdown**：标题、列表、待办、代码块、引用、分割线、表格、图片、公式块（\`$$\`）、页面链接 \`[[标题]]\`、带出处角标的引用段落（\`[[页面#^块id]]\`）直接写 markdown 语法即可，不用找专门的动作。**标题由页面名决定**：正文不要写一级标题 \`# \`，从二级标题 \`##\` 开始；开头写了会被自动去掉（与页面名相同时）或降成二级标题，返回的 note 里会说明。`,
+**返回里的 \`warnings\`** 不阻断写入：正文提到了已有的概念页却没加 \`[[ ]]\`、新建的概念页有近似标题。照着补一次 \`edit\` 就好。`,
     inputSchema: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
-          enum: ['create', 'edit', 'append', 'replace', 'set_meta', 'delete', 'edit_module'],
-          description:
-            '要做哪件事，必传：建页 / 精确替换（默认选择）/ 追加 / 整页重写 / 改页头 / 删页 / 改一个模块',
-        },
-        page: {
-          type: 'string',
-          description:
-            'edit / append / replace / set_meta / delete / edit_module 用，必传：页面标题，模糊匹配，不命中会返回候选；'
-            + '也认页面路径（重名候选行末给的那个，原样填回）',
-        },
-        kind: {
-          type: 'string',
-          enum: ['主题总结', '总结页', '概念页', '实体页'],
-          description:
-            'create 用，必传：要建哪一种页。摘录页只读，不能建也不能改。'
-            + '其他动作里可选：同名页面里只认这一类（重名报错里括号中的类型原样填这里）',
+          enum: ['create', 'edit', 'delete'],
+          description: '要做哪件事，必传：create 新建页面 / edit 修改页面 / delete 删除页面',
         },
         title: {
           type: 'string',
-          description: 'create 主题总结 / 概念页 / 实体页时必传：页面标题，全库唯一；总结页不用传，自动用原文标题。edit_module 时是模块的新标题',
+          description:
+            'create：新页面的标题，全库唯一（总结 / 概念 / 实体必传，用户没给就自己起）。'
+            + 'edit / delete：要改或要删的页面，必传；直接填用户说的名字，模糊匹配，不命中会返回候选；也认重名候选行末的路径',
+        },
+        kind: {
+          type: 'string',
+          enum: ['总结', '概念', '实体', '速递'],
+          description:
+            'create 必传：建哪一种页。edit / delete 可选：同名时限定是哪一类（重名报错里括号中的类型原样填这里）',
         },
         topic: {
           type: 'string',
-          description: 'create 主题总结 / 概念页 / 实体页时必传，set_meta 改它们的归属时可传：一个主题名（这三类都只属于一个主题），模糊匹配',
-        },
-        book: {
-          type: 'string',
-          description: 'create 总结页时必传：这张总结页挂在哪份原文上，按标题模糊匹配或传短 ID',
+          description: 'create 总结 / 概念 / 实体时必传：属于哪个主题，只给一个，模糊匹配。建好以后换主题用 manage_topics 的 move',
         },
         books: {
           type: 'array',
           items: { type: 'string' },
-          description:
-            'create 概念页 / 实体页时可选：要引用的原文，写成正文开头的一行引用（不算归属）',
+          description: 'create 可选：这篇引用了哪些原文（标题或短 ID），会在正文开头写一行引用',
+        },
+        date: {
+          type: 'string',
+          description: 'create 速递时可选：速递日期 YYYY-MM-DD，默认本机今天',
         },
         body: {
           type: 'string',
-          description:
-            'create / append / replace 用，必传：markdown 正文；'
-            + '里面不许写 --- 页头，段尾的块 id ^xxxx 要原样保留；标题由页面名决定，正文不要写一级标题，从二级标题开始',
+          description: 'create 必传：markdown 正文。不写 --- 页头，不写一级标题，从二级标题开始',
         },
         old_text: {
           type: 'string',
-          description: 'edit 用，必传：要被替换掉的原文片段，必须在这一页里唯一命中',
+          description: 'edit 精确替换用：要被换掉的原文片段，必须在这一页里只出现一次；先 read 再抄，不要凭印象写',
         },
         new_text: {
           type: 'string',
-          description: 'edit 用，必传：替换成的新文本；原片段里的块 id ^xxxx 要一并带过来',
+          description:
+            'edit 用：精确替换时是替换成的新文本（传空 = 删掉这段）；配 position="end" 是要追加的段落；'
+            + '配 rewrite=true 是整页新正文。原片段里的块 id ^xxxx 要一并带过来',
+        },
+        position: {
+          type: 'string',
+          enum: ['end'],
+          description: 'edit 可选：传 "end" = 把 new_text 接在页尾，不用 old_text',
+        },
+        rewrite: {
+          type: 'boolean',
+          description: 'edit 可选，默认 false：true = 用 new_text 整页重写。只在用户要求重写或内容被整体推翻时用',
         },
         module: {
           type: 'string',
-          description: 'edit_module 用，必传：要改的模块，填占位里的 id（如 m1）',
+          description: 'edit 改已有模块时必传：占位里的模块编号，如 m1',
         },
         code: {
           type: 'string',
-          description: 'edit_module 用，可选：模块的新源码（当前格式的，react 是 JSX/TSX，html 是 HTML），整段替换',
+          description: 'edit 改模块时可选：模块的新源码（react 是 JSX/TSX，html 是 HTML），整段替换',
         },
         module_format: {
           type: 'string',
           enum: ['react', 'html'],
-          description: 'edit_module 用，可选：改模块格式',
+          description: 'edit 改模块时可选：改模块格式',
+        },
+        module_title: {
+          type: 'string',
+          description: 'edit 改模块时可选：模块的新标题',
         },
         layout: {
           type: 'string',
           enum: ['block', 'left', 'right'],
-          description: 'edit_module 用，可选：独占一行 / 靠左 / 靠右（文字环绕）',
+          description: 'edit 改模块时可选：独占一行 / 靠左 / 靠右（文字环绕）',
         },
         width: {
           type: 'number',
-          description: 'edit_module 用，可选：宽度百分比，25–100',
-        },
-        reset_state: {
-          type: 'boolean',
-          description: 'edit_module 用，可选，默认 false：清空模块保存的交互状态',
+          description: 'edit 改模块时可选：宽度百分比，25–100',
         },
         reset_texts: {
           type: 'boolean',
-          description: 'edit_module 用，可选，默认 false：清空用户在页面上改过的文字',
+          description: 'edit 改模块时可选，默认 false：清空用户在模块里改过的文字',
         },
-        relations: {
-          type: 'object',
-          description:
-            'set_meta 用：页头的关系数组，传了哪一组就整组替换、没传的不动。值都是页面标题，重名时填候选给的路径',
-          properties: {
-            parent: { type: 'array', items: { type: 'string' }, description: '上级页面；主题总结 / 概念页 / 实体页的 parent 就是它属于的主题，只能给一个' },
-            children: { type: 'array', items: { type: 'string' }, description: '下级页面' },
-            related: { type: 'array', items: { type: 'string' }, description: '相关页面' },
-            depends_on: { type: 'array', items: { type: 'string' }, description: '依赖的页面' },
-            conflicts_with: { type: 'array', items: { type: 'string' }, description: '与之冲突的页面' },
-          },
+        reset_state: {
+          type: 'boolean',
+          description: 'edit 改模块时可选，默认 false：清空模块保存的交互状态',
         },
       },
       required: ['action'],
     },
+    annotations: {
+      title: '改页面',
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
   },
   {
-    name: 'get_relation_map',
-    description: `看用户知识库里的**关系网**：整库概览，或者以某一页 / 某份资料为中心取 N 跳邻域。只看不改——**改关系去 \`edit_page\` 的 \`set_meta\`**。
+    name: 'get_app_context',
+    summary: `本工具查看用户此刻在 app 里看着什么，只给现场，不读正文。没有参数，也没有 action，直接调。看原文和页面的内容由 \`browse_topics\` 负责；看订阅条目和速递由 \`check_feeds\` 负责。
 
-节点是页面和原文；边有七种：父子、相关、依赖、冲突、正文里的 \`[[链接]]\`、页面挂在原文上、主题收录资料。边的方向：父子从父指向子；页面挂原文从摘录指向原文；主题收录资料从主题指向原文；正文链接从引用方指向被引用方。
+1. 返回哪些字段（拿不准的字段会省略，不会乱填）：
+   1. \`view\`：在哪个页面，比如主题首页、阅读器、订阅、速递。
+   2. \`topic\`：在哪个主题。
+   3. \`book\`：哪篇原文，带短 ID。
+   4. \`page\`：哪一页，带类型和路径。
+   5. \`feed_item\`：哪条订阅，带短 ID。
+   6. \`digest\`：正在看哪一天的速递。
+   7. \`selection\`：选中的文字，最多 2000 字。
+   8. \`open_tabs\`：开着哪些标签。
+   9. \`ui_language\`、\`captured_at\`：界面语言和采集时间。
+2. 什么时候调：
+   1. 用户用「这篇」「这里」「当前」「我选中的」「我正在看的」指代，又没说是哪一篇时，先调它，再决定去读哪里。不要猜，不要拿最近读过的一篇凑数。
+   2. 用户问自己在哪：「我现在在看哪个主题」「我开着哪几个标签」。
+   3. 只在指代不清时调一次；用户没说换了地方，同一段对话里沿用上次的结果，不每轮都调。
+3. 拿到之后怎么读：
+   1. \`book\`、\`page\` 的短 ID 或路径，原样填进 \`browse_topics\` 的 \`read\` 的 \`title\`。
+   2. \`feed_item\` 填进 \`check_feeds\` 的 \`read\` 的 \`item\`；\`digest\` 填进 \`check_feeds\` 的 \`read\` 的 \`digest\`。
+   3. 有 \`selection\` 就以选中的文字为准，解释、改写都针对这一段。
+4. 不做什么：只读，不操作 app，不切页面、不打开标签，也不读正文。
+5. 调用示例：\`{}\``,
+    rules: `**app 没开时**：只回 \`app_running: false\`、采集时间和一句提示。没有现场可看，直接问用户指的是哪一篇、哪个主题，不要自己搜一篇顶上。
 
-**两档怎么调**
-
-- **第 1 档 · 不传 \`center\`** = 概览：节点数按类型分、边数按种类分、**枢纽前十**（边最多的节点）、**冲突边清单**。不返回全量边表。加 \`topic\` 可以把范围限到一个主题（该主题的原文、挂在这些原文上的总结页 / 摘录、属于该主题的主题总结 / 概念 / 实体，以及它们之间的边）。用户问「我的知识库大概是什么结构」「有没有互相冲突的说法」都走这一档。
-- **第 2 档 · 传 \`center\`** = 邻域子图：\`center\` 是页面标题、资料标题、页面路径或资料短 ID（\`b_xxxxxx\`，browse_topics 给的那个），模糊匹配，不命中会给候选；可加 \`kind\` 限定类型。\`hops\` 默认 1、**最多 2**——一跳是直接相关，两跳是相关的相关，再往外在小库里就等于整库、在大库里会撑爆上下文；传超过 2 会被拒绝。返回节点列表（带类型和短 ID）与按种类分组的边，每条边用一句人话写出来。
-
-用户说「围绕 X 梳理一下相关内容」就是 \`center=X\` + \`hops=2\`，**拿到子图之后由你自己整理成文，工具不做归纳**。
-
-**重名怎么办**（与 browse_topics、edit_page 同一套规则）：只命中一个就直接用；同名但类型不同时会报错列出「标题（类型）」，把 \`kind\` 传成括号里的类型再调一次；同名且同类型时会逐个列出所属与关联的页面（没有关联的列修改时间和正文第一句），每行末尾带一个路径（原文是短 ID）——让用户按所属和关联选，再把选中项的路径原样填回，**路径只用于回传，不必念给用户**。
-
-邻域超过 50 个节点时只返回边最多的 50 个，尾行会说还有多少、怎么缩小范围。
-
-**这件工具要 Reading app 在运行**：页面之间的关系存在 wiki 文件里，app 关着读不到，会如实回一句让用户打开 app，别改用别的工具凑一张关系图。`,
+**提一句时间**：用户可能在手机或网页上聊，app 里的现场可能是几小时前留下的。用了它的结果，回答里带一句「按 app 里当前打开的 X」；\`captured_at\` 离现在很久时也点明，让用户有机会纠正。`,
     inputSchema: {
       type: 'object',
-      properties: {
-        center: {
-          type: 'string',
-          description:
-            '第 2 档：以谁为中心，页面标题、资料标题、页面路径或资料短 ID，模糊匹配；不命中会返回候选。'
-            + '重名候选行末给的路径 / 短 ID 原样填回这里',
-        },
-        kind: {
-          type: 'string',
-          enum: ['主题', '原文', '总结页', '概念', '实体', '摘录', '主题总结'],
-          description: '第 2 档：限定 center 是哪一类，可选；同名不同类型时把重名报错里括号中的类型原样填这里',
-        },
-        hops: {
-          type: 'number',
-          description: '第 2 档：取几跳邻域，默认 1，最多 2；超过 2 会被拒绝',
-        },
-        topic: {
-          type: 'string',
-          description: '把范围限定在这个主题里，可选；两档都能用',
-        },
-        format: {
-          type: 'string',
-          enum: ['concise', 'detailed'],
-          description: '返回详略，默认 concise',
-        },
-      },
+      properties: {},
+    },
+    annotations: {
+      title: '看 app 现场',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
     },
   },
 ];
 
 /**
- * 英文版工具清单（界面语言为英文时发给模型）：与 TOOLS 同样七件、同名、同 inputSchema 结构
- * （type / required / enum 值 / 默认值完全一致），只有 description 是英文。
+ * 英文版工具清单（界面语言为英文时发给模型）：与 TOOLS 同样六件、同名、同 inputSchema 结构
+ * （type / required / enum 值 / 默认值完全一致），只有 summary / rules 与 annotations.title 是英文。
  *
  * 枚举值、参数名、工具名和中文数据值（主题状态、「未归类」「未分类」、「主题介绍」、kind 的取值等）
  * 原样保留，并配一句英文解释提醒照原值传——写成英文会被当成不命中或静默落到默认值。
@@ -592,300 +764,407 @@ export const TOOLS: McpToolDef[] = [
 export const TOOLS_EN: McpToolDef[] = [
   {
     name: 'check_feeds',
-    description: `Look at the **content** of the user's subscriptions: which categories and feeds have unseen items, what a category / feed / time range has published, the full text of a single item, and the material for writing the Briefing. **One tool, four modes**, selected by which parameter you pass.
+    summary: `This tool looks at subscription content: updates by time, by feed and by category, reading a single article, and the daily briefing. It only reads (reading an article marks it as seen by default, just like opening it in the app). Following and unfollowing feeds, organizing categories, and marking articles seen or deleted belong to \`manage_feeds\`; Sources already saved into a Topic belong to \`browse_topics\`; writing the briefing belongs to \`edit_page\`; saving an article into a Topic belongs to \`manage_topics\` \`move\`.
 
-**When to use**
+1. Terms:
+   1. A feed is a website, RSS feed or account the user follows; the app fetches new articles on a schedule, and each fetched article is an item.
+   2. A category is a group the user puts feeds in (e.g. "AI科技", "投资"); it is not the same thing as a research Topic. Feeds not in any group are in "未分类" (Uncategorized — pass this literal value).
+   3. An item has one of three statuses: unseen, seen, saved (already saved into a Topic, with the Topic name).
+   4. The briefing is a page summarizing subscription updates by day: one per day, identified by date.
+2. \`action\` is required — one of two.
+   1. \`list\` answers "what's new, is there an article about X". Filter by \`category\`, \`feed\`, \`period\`, \`query\`, \`status\`, combinable; passing nothing means unseen only:
+      1. With nothing passed, you get an overview of unseen updates: grouped by category, then by feed, each feed with its unseen count and those items' titles; at the end, the time range, how fresh the data is, and the feeds that failed to fetch with the reason.
+      2. With \`period\`, you get updates from that time range, widened to all statuses automatically (looking back by time should include seen items). Today, yesterday and the past week can be passed directly, or a range down to the minute. Newly followed feeds bring in a batch of old articles; those published more than two days before the range carry an \`old\` mark, and briefings skip them.
+      3. With \`category\` or \`feed\`, only that category or feed; names are fuzzy-matched.
+      4. With \`query\`, items are found by keyword, searching only titles and summaries, not full text, also widened to all statuses. Space-separated words must all match; a quoted phrase counts as one word. When the user asks "has X been saved, and into which Topic", use it to find that item and check its status.
+      5. Each row gives the item short ID, title, feed, category, arrival time, a one-line summary and status (saved ones with the Topic name). 30 rows by default; when there are more, the last line says how many more and how to narrow down.
+   2. \`read\` answers "what does this one say" and reads the briefing; exactly one of \`item\` and \`digest\` is required.
+      1. Pass \`item\` to read one article, using the item short ID from \`list\`. Returns title, feed, publish time, link and body. If the library has no full text, the app fetches it once; if that fails, the summary is returned with a note. Long bodies are cut; the last line gives the next \`offset\` — pass it back unchanged to keep reading.
+      2. Reading marks the item as seen by default; when looking at an article closely while writing the briefing, pass \`mark_seen: false\` so the user's status isn't changed.
+      3. Pass \`digest\` to read one briefing: a date, or \`latest\` for the most recent one. Returns the body, when it was written, whether the user edited it, plus the material time range to use for that day and the key points of the previous briefing (for writing the briefing); at the end, the list of past briefings (date and write time) — look there when the user asks "which days have a briefing". If that day has no briefing, say so plainly; the time range, previous key points and the list are still given.
+      4. When answering the user, give the article title and a short summary by default; give the original text only when asked.
+3. What each action does not return:
+   1. \`list\` only lists, with no body text, and changes no status. Don't read dozens of items one by one just to "see what's there".
+   2. \`read\` reads one item at a time. For "summarize these" or "summarize today's updates", \`list\` first, then \`read\` them one by one and answer after reading — don't guess the content from the one-line summary.
+   3. A feed's site, fetch interval and paused state are not here — use \`manage_feeds\`.
+4. Examples:
+   1. What's new in my feeds: \`{"action":"list"}\`
+   2. What's new today: \`{"action":"list","period":"today"}\`
+   3. What a feed posted in the past week: \`{"action":"list","feed":"少数派","period":"week"}\`
+   4. Is there an article about agents: \`{"action":"list","query":"agent"}\`
+   5. Read one: \`{"action":"read","item":"3f9a1c2e"}\`
+   6. Read a day's briefing: \`{"action":"read","digest":"2026-10-16"}\``,
+    rules: `**Matching and errors**: \`category\` and \`feed\` are fuzzy-matched; when nothing matches, the result lists similar names — ask the user which one, don't pick one yourself and carry on. If an \`item\` isn't found it may have been deleted; list again with \`status=all\`. If \`period\` is written wrong, the result lists the accepted forms — follow them. Parameters an action doesn't use are ignored, and the result notes which ones; a missing required parameter is rejected with what to add.
 
-1. When the user asks "anything new?", "what's new today?", "what has feed X posted lately?", "what's in the AI category?".
-2. When summarizing articles from the subscriptions — list them first, then read each one in full, and answer only after reading; never guess the content from a one-line summary.
-3. When writing today's Briefing — get the material with mode 4, write it, then hand it to \`write_feed_digest\`.
-4. All querying and reading of subscriptions happens in this one tool. **For Sources already saved in the library, use browse_topics**; for following / unfollowing feeds and the built-in directory, use manage_feeds.
-
-A "category" is a folder the user puts feeds into (shown as Folders in the app, e.g. "Tech", "Investing"); it is not the same thing as a research Topic. Feeds without a group belong to \`"未分类"\` (Uncategorized — a literal value, pass it exactly as written).
-
-**The four modes**
-
-- **Mode 1 · no parameters** = update overview: feeds listed by category (in the user's order, with "未分类" (Uncategorized) last); for each feed, how many items are unseen, how many arrived today, and why fetching failed if it did; at the end, the total number of feeds, total unseen, and how fresh the data is. Management details such as site, fetch interval or paused state are not here — use manage_feeds.
-- **Mode 2 · pass any of \`category\` / \`feed\` / \`period\` / \`query\`** (they combine) = item list: newest first by publish time; each item has its short ID, title, feed, category, publish time, a one-line summary and status (saved items show their Topic name); detailed mode adds the original link. 30 items by default; when there are more, the last line says how many more and how to narrow down.
-- **Mode 3 · pass \`item\`** = read this item: title, feed, publish time, link, full text. The full text in the library is preferred; if there is none the app fetches it once on the spot; if that fails you get the summary with a note. Long text is cut at \`max_chars\` and the last line gives the next \`offset\` — pass it back unchanged as \`offset\` to keep reading. By default reading marks the item as seen; pass \`mark_seen: false\` to read without changing its status.
-- **Mode 4 · pass \`digest: true\`** = material for the Briefing (exclusive with all other parameters; any you pass are noted as ignored): the arrival-time window this Briefing covers, every item in the window grouped by category (short ID, title, feed, publish time, an excerpt of up to 1500 characters each), the full text of the user's "主题介绍" (Topic intros) document, the previous Briefing's summary and the first sentence of each of its sections (don't say the same thing two days in a row), whether today's Briefing already exists / has been edited by the user, and the writing rules \`rules\`. **This mode does not change the status of any item.** At most 80 items; beyond that the latest by arrival time are kept, with a note.
-
-**Defaults**
-
-- When the user asks "anything new?", that means **unseen** — don't add a time window on your own; pass \`period=today\` only when the user says "today".
-- \`status\` defaults to \`unseen\`; if you pass \`period\` without \`status\` it widens to \`all\` automatically — looking back by time should include items already read.
-- **Listing does not change status; only reading the full text marks an item as seen**, the same rule as the blue unseen dots in the app. So don't read dozens of items one by one just to "see what's there". When looking closely at an item while writing the Briefing, pass \`mark_seen: false\`.
-- While the app is running, modes 1, 2 and 4 first fetch feeds that are due (10-second limit) before returning; if the app is not open the library is read directly, and the result notes that the data is as of the last fetch.
-
-**When there is an error**
-
-- \`category\` / \`feed\` doesn't match: the result lists similar names — **ask the user which one they mean; don't pick one yourself and carry on**.
-- \`item\` doesn't exist: the item may have been archived; list again with \`status=all\`.
-- \`period\` has the wrong format: the result lists the accepted forms; fix it accordingly.
-
-**Next step**: to save some items into a Topic, keep the item short IDs from mode 2 and hand them to the \`move\` action of \`manage_topics\` — no need to read them again.`,
-    inputSchema: {
-      type: 'object',
-      properties: {
-        category: {
-          type: 'string',
-          description: 'Mode 2: only feeds in this category, fuzzy-matched by category name; for feeds without a group pass the literal "未分类" (Uncategorized). Returns candidates when nothing matches',
-        },
-        feed: {
-          type: 'string',
-          description: 'Mode 2: only this feed, fuzzy-matched by feed name; returns the closest candidates when nothing matches',
-        },
-        period: {
-          type: 'string',
-          description:
-            'Mode 2: time window, by **publish time** in calendar days of the local time zone. '
-            + 'Accepts presets like today / yesterday / week / 7d, or a YYYY-MM-DD..YYYY-MM-DD range',
-        },
-        status: {
-          type: 'string',
-          enum: ['unseen', 'seen', 'saved', 'all'],
-          description:
-            'Filter by item status, default unseen; all includes archived items. '
-            + 'If period is passed without this parameter, all is used automatically',
-        },
-        query: {
-          type: 'string',
-          description: 'Mode 2: keywords, searched in titles and summaries; don\'t pull back hundreds of items to filter yourself',
-        },
-        item: {
-          type: 'string',
-          description: 'Mode 3: item short ID, copied exactly from the list in mode 2 / 4; passing it reads the full text of that item',
-        },
-        mark_seen: {
-          type: 'boolean',
-          description: 'Mode 3: whether reading marks the item as seen, default true; pass false when looking closely at an item while writing the Briefing, so the user\'s status is left alone',
-        },
-        offset: {
-          type: 'number',
-          description: 'Mode 3 character offset, optional, default 0; to keep reading pass the next_offset from the previous result',
-        },
-        max_chars: {
-          type: 'number',
-          description: 'Mode 3: maximum number of text characters returned per call, optional',
-        },
-        digest: {
-          type: 'boolean',
-          description: 'Mode 4: pass true to get the material for today\'s Briefing (items in the window grouped by category + Topic intros + previous outline + writing rules); changes no item status',
-        },
-        format: {
-          type: 'string',
-          enum: ['concise', 'detailed'],
-          description: 'Level of detail, default concise; pass detailed for extra fields such as the original link',
-        },
-      },
-    },
-  },
-  {
-    name: 'manage_feeds',
-    description: `Manage the **feeds** the user subscribes to: browse the built-in curated directory, see followed feeds, follow a feed, unfollow. For what's new in the subscriptions or what an item says, use \`check_feeds\`.
-
-**Four actions**; \`action\` is required — nothing is inferred from combinations of parameters:
-
-- **\`directory\`** = browse the built-in curated directory (128 feeds). Without \`query\`, the whole directory grouped by category, each feed with its name and a one-line blurb, followed feeds marked; with \`query\`, filter the directory. Use this when the user asks "what feeds can I follow?" or "is there a feed about investing?".
-- **\`list\`** = see the feeds already **followed**: name, site, feed type, fetch interval, paused or not, last fetch time, failure reason. \`origin\` filters to \`builtin\` (from the built-in directory) or \`custom\` (added by the user from a link); omit it for all. Use this when the user asks "which feeds did I add myself?" — not \`check_feeds\`.
-- **\`follow\`** = follow a feed; **this really writes data**. \`target\` may be a feed name from the directory, a site's homepage link, a direct RSS link, or an \`rsshub://\` route — the tool works out which. A site link goes through discovery (direct link → address declared in the page → common paths); **when several candidates are found they are listed — ask the user which one; don't decide on your own**. If the feed is already followed you are told "already followed, named X" and nothing is added twice. On success the result explains that **historical articles from the first fetch are treated as seen and don't count as updates** — so don't follow up with "subscribed, but there are no updates".
-- **\`unfollow\`** = unfollow; \`feed\` is fuzzy-matched by feed name; **this really writes data**. Same rule as in the app: deleting a feed also deletes its items, but **material already saved into Topics is kept**. **You must confirm with the user before deleting**, and call only after they confirm; the result says how many items were deleted and how many saved Sources were kept.
-
-**When there is an error**
-
-- The link opens but no feed address is found: the site has no public RSS; you can suggest the user try an \`rsshub://\` route.
-- A feed or directory name doesn't match: the result lists similar names — ask the user; don't pick one at random.
-
-**Not supported**: OPML import/export, changing the fetch interval, pausing a feed — these rare operations take one click in the app.`,
+**How fresh the data is**: when the app is open, \`list\` first fetches the feeds that are due (waiting up to 10 seconds) and then returns; when the app is closed it reads the library directly and notes "data as of the last fetch".`,
     inputSchema: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
-          enum: ['directory', 'list', 'follow', 'unfollow'],
-          description: 'What to do, required: browse directory / list followed / follow / unfollow',
+          enum: ['list', 'read'],
+          description: 'What to do, required: list = what\'s new / is there an article about X; read = read one article or a briefing',
         },
-        query: {
+        category: {
           type: 'string',
-          description: 'For directory: filter the built-in directory by keyword; omit to list everything grouped by category',
-        },
-        origin: {
-          type: 'string',
-          enum: ['builtin', 'custom'],
-          description: 'For list: only feeds from the built-in directory, or only feeds the user added; omit for all',
-        },
-        target: {
-          type: 'string',
-          description:
-            'For follow, required: a feed name from the directory, a site homepage link, a direct RSS link or an rsshub:// route; the tool works out which',
+          description: 'list: only feeds in this category, fuzzy-matched; feeds without a group are "未分类" (Uncategorized — pass the literal value). Returns candidates when nothing matches',
         },
         feed: {
           type: 'string',
-          description: 'For unfollow, required: the name of the feed to unfollow, fuzzy-matched; returns candidates when nothing matches',
+          description: 'list: only this feed, fuzzy-matched; returns candidates when nothing matches',
         },
-      },
-      required: ['action'],
-    },
-  },
-  {
-    name: 'write_feed_digest',
-    description: `Write today's **Briefing** into the user's Reading (\`digests/YYYY-MM-DD.md\` under the wiki root); **this really writes data**. The user reads it in the app under "Feeds › Updates".
-
-**When to use**: in the daily scheduled task — first call \`check_feeds\` (\`digest: true\`) for the material, write it following the \`rules\` it gives, then call this tool to save it. Don't use it for anything that isn't a Briefing — Topic pages are written with \`edit_page\`.
-
-**Parameters**
-
-- \`markdown\` (required): the Briefing body, **without a level-1 heading and without frontmatter** (the title and frontmatter are generated by the app and the tool).
-- \`date\` (optional): YYYY-MM-DD, default is today on this machine. Writing the same day again overwrites the previous draft if the user hasn't edited it.
-
-**How to write the body** (anything that breaks these rules is rejected and nothing at all is written; the error points out the line, section, citation and candidates for each problem — fix them and send the whole Briefing again)
-
-1. Open with a paragraph **summarizing the day**, then one section per category: level-2 headings may only be the **exact category names** (category in the material's groups), plus two fixed sections, "Worth a look" and "Everything else"; no level-3 headings, and only one section per category.
-2. **Every paragraph / every list item** in the summary, the category sections and "Worth a look" must carry at least one source citation \`[[feed:shortID]]\`; copy the short ID from item in the material (8 characters), and cite only items listed in this material; the tool expands it to the full id.
-3. "Everything else" is a single paragraph with no list that mentions the remaining items in passing; citations are optional.
-4. "Worth a look" has at most 3 items; end each with **exactly one** reason in parentheses: \`(covered by several feeds)\`, \`(related to [[research topic]])\`, \`(not in your wiki yet)\`.
-5. Write the user's research Topics as \`[[topic name]]\`, spelled exactly as in the material's topic_intro; **no other double-bracket links at all**.
-6. When something contradicts one of the user's Topic summaries, write \`differs from "Summary title"\`; the summary must actually exist (check with browse_topics if unsure) and the tool turns it into a link; if you're not sure, leave it out.
-7. At most 300 visible words in total (citations and Markdown markup don't count).
-8. If the material shows no items in the window, the body is just the one sentence "No new updates today".
-
-**Stop if the user has edited it**: if the user has changed this day's Briefing in the app, the tool refuses to overwrite it — then don't write again; tell the user plainly that they have already edited today's Briefing.
-
-**Returns**: the date written, the arrival-time window this Briefing covers, and whether an earlier draft for the same day was overwritten; tell the user "open Feeds › Updates in Reading to see it".
-
-**Works even when the Reading app is closed**: it is written straight into the local wiki folder and shows up the next time the app opens. If the user has never chosen a wiki folder in Reading, an error is returned — follow it and ask the user to choose one first.`,
-    inputSchema: {
-      type: 'object',
-      properties: {
-        markdown: {
-          type: 'string',
-          description: 'Briefing body: no level-1 heading or frontmatter; every paragraph carries a [[feed:shortID]] citation; see the tool description for the rules',
-        },
-        date: {
-          type: 'string',
-          description: 'Briefing date YYYY-MM-DD, optional, default is today on this machine',
-        },
-      },
-      required: ['markdown'],
-    },
-  },
-  {
-    name: 'browse_topics',
-    description: `Browse the user's Wiki: Topics, the Sources and pages inside them, keyword search, and reading text. This is the **only read entry point** on the Topic side. **One tool, four modes**, selected by which parameter you pass; the parameters don't overlap.
-
-**Topic statuses and kinds are fixed Chinese values**: when passing them as parameters, use the Chinese value exactly as written (results may show the English names; the English names are also accepted). Statuses: \`"待研究"\` (To research), \`"研究中"\` (In progress), \`"阶段完成"\` (Done for now). Kinds: \`"主题"\` (Topic), \`"原文"\` (Source), \`"总结页"\` (source summary page), \`"概念"\` (concept), \`"实体"\` (entity), \`"摘录"\` (excerpts), \`"主题总结"\` (Topic summary).
-
-**The four modes**
-
-- **Mode 1 · no parameters** = Topic overview: Topics grouped by status (results show the English names In progress / To research / Done for now), each with its number of Sources and pages and last update time; plus how many items are unsorted and the total number of Sources in the library. **To see only Topics in one status, pass \`status\`** ("待研究" / "研究中" / "阶段完成"); omit it to get all, grouped by status.
-- **Mode 2 · pass \`topic\`** = Topic details, in **two layers**: the "Topic-centered" layer lists the Topic summaries, concept pages and entity pages that belong to this Topic (a Topic itself is a container and **has no body**); the "Source-centered" layer lists each Source with its summary page / excerpts hanging under it plus the concept / entity pages whose body cites it, or "no pages yet". Pass \`topic: "未归类"\` (Unsorted — a literal value) to list Sources not yet in any Topic. **Sources, Topic summaries, concepts and entities each belong to exactly one Topic**; concepts / entities are connected to Sources only by citations; being cited in another Topic's body does not count as belonging and won't be listed under that Topic.
-- **Mode 3 · pass \`query\`** = keyword search, optionally with \`topic\` to limit to a Topic and \`kind\` to limit by kind. Each hit has its title, location, short ID, number of matches and up to three snippets with context; **snippets from Sources carry a character offset** — when reading on, put it into \`offset\` to jump straight to that passage instead of reading from the start.
-- **Mode 4 · pass \`book\` or \`page\`** = read text. \`book\` reads a Source (title, Topic, format, total characters, a text segment; long text is cut at \`max_chars\` and the last line gives the next \`offset\`); \`page\` reads a page (frontmatter + body as-is). Custom modules in the body (interactive components with long source code) come back as a one-line placeholder \`[reading-module m1: title (react, code omitted)]\` without their code; search does not look inside module code either. **Two more ways to read modules**: \`page\` + \`module: "m1"\` returns that module's title, format, layout, width, full source (paged by \`offset\` when long), state and texts; \`module: "guide"\` (nothing else needed) returns the module writing guide — read it before writing or changing a module.
-
-Topic names, page titles and Source titles are all **fuzzy-matched**; when nothing matches the result lists the closest candidates — ask the user; don't pick one yourself and carry on. **Duplicate names** (same rules as get_relation_map and edit_page): if only one thing matches, use it; if the same name exists with different kinds, the error lists "title (kind)" — call again with \`kind\` set to the kind in parentheses; if the same name exists with the same kind, each one is listed with the pages it belongs to and is related to (unrelated ones show their modified time and first sentence), and each line ends with a path (a short ID for Sources) — let the user choose by what it belongs to and is related to, then pass the chosen path back unchanged; **the path is only for passing back, no need to read it out to the user**. \`page\` also accepts a page path directly. If you pass mutually exclusive parameters (e.g. \`topic\` and \`book\`), the more specific mode runs and the result notes which parameter was ignored.
-
-**Search rules**: literal substring matching, the same for Chinese and English, **no semantic search**. Several space-separated words must **all** match; wrap a phrase in quotes to match it as a whole. If you can't think of the exact word, try a few synonyms in separate searches — that works better than one broad word. \`kind\` may be "主题" / "原文" / "总结页" / "概念" / "实体" / "摘录" / "主题总结": \`"主题"\` searches Topic names and summaries (Topics have no body), for questions like "is there a Topic about investing?"; the others search body text. Omit \`kind\` to search everything, grouped by kind. 20 hits by default; when there are more, the last line says how to narrow down. On zero hits, rephrase and search again before answering "nothing". A \`query\` shorter than 2 characters is rejected.
-
-**Which mode to use**
-
-- The user already named a Topic → pass \`topic\` for details; don't search.
-- You don't know where something is → pass \`query\`.
-- Subscription updates are not here — use \`check_feeds\`.
-- **Read a page with \`page\` before changing it**: exact replacement in \`edit_page\` needs a snippet of the original text. \`format: "detailed"\` also returns the block id \`^xxxx\` at the end of each paragraph, needed for quote paragraphs with source citations.
-- Before writing a concept / entity page, check for duplicates with \`query\` + \`kind="概念"\` / \`kind="实体"\`.
-- \`page\` pointing at a Topic file is rejected: Topics have no body — use \`topic\` for details instead.
-- A Source that is still being transcribed has no readable text yet; tell the user plainly to try again later — don't make up content.`,
-    inputSchema: {
-      type: 'object',
-      properties: {
-        topic: {
+        period: {
           type: 'string',
           description:
-            'Mode 2: details of this Topic, fuzzy-matched by Topic name; the special literal value "未归类" (Unsorted) lists Sources not yet in any Topic; '
-            + 'passed together with query, it limits the search to this Topic',
+            'list: time range, by when items arrived on this machine, in local time. '
+            + 'Accepts today / yesterday / week / 7d, or a range YYYY-MM-DD..YYYY-MM-DD; down to the minute: YYYY-MM-DD HH:mm..YYYY-MM-DD HH:mm. '
+            + 'When passed without status, all statuses are included',
         },
         status: {
           type: 'string',
-          enum: ['待研究', '研究中', '阶段完成'],
-          description: 'Mode 1: only Topics in this status, optional; omit to get all grouped by status. Pass the Chinese value exactly: "待研究" (To research) / "研究中" (In progress) / "阶段完成" (Done for now)',
+          enum: ['unseen', 'seen', 'saved', 'all'],
+          description: 'list: unseen / seen / saved / all, default unseen; when period or query is passed without this, treated as all',
         },
         query: {
           type: 'string',
-          description:
-            'Mode 3: keywords, literal substring match. Space-separated words must all match; wrap in quotes to match a whole phrase; at least 2 characters',
+          description: 'list: keywords, searching only titles and summaries, every space-separated word must match; don\'t pull hundreds of items back to filter them yourself',
         },
-        kind: {
+        item: {
           type: 'string',
-          enum: ['主题', '原文', '总结页', '概念', '实体', '摘录', '主题总结'],
-          description:
-            'Kind filter, optional; pass the Chinese value exactly: "主题" (Topic) / "原文" (Source) / "总结页" (source summary page) / "概念" (concept) / "实体" (entity) / "摘录" (excerpts) / "主题总结" (Topic summary). '
-            + 'Mode 3: limit the search to this kind; omit to search everything, grouped by kind. '
-            + 'Mode 4 reading a page: among pages with the same name, only this kind (copy the kind in parentheses from the duplicate-name error)',
+          description: 'read: the article to read, the item short ID from list, copied unchanged; exactly one of item and digest',
         },
-        book: {
+        digest: {
           type: 'string',
-          description: 'Mode 4: read the text of this Source, fuzzy-matched by title or by short ID',
+          description: 'read: which day\'s briefing to read, YYYY-MM-DD, or latest = the most recent one; exactly one of item and digest',
         },
-        page: {
-          type: 'string',
-          description:
-            'Mode 4: read this page\'s frontmatter and body, fuzzy-matched by title; also accepts a page path (the one at the end of a duplicate-name candidate line, passed back unchanged); '
-            + 'combine with kind when the same name exists with different kinds. Read a page with this before changing it. Pointing at a Topic file is rejected',
-        },
-        module: {
-          type: 'string',
-          description:
-            'Optional. "guide" = read the custom module writing guide (no other parameters needed); a placeholder id like "m1" together with page = read that module\'s full source and attributes',
+        mark_seen: {
+          type: 'boolean',
+          description: 'read: whether to mark it seen after reading, default true; pass false when looking closely while writing the briefing, so the user\'s status isn\'t changed',
         },
         offset: {
           type: 'number',
-          description: 'Mode 4 character offset, optional, default 0; to keep reading pass the next_offset from the previous result',
+          description: 'read: character offset to start from, optional, default 0; to keep reading pass the next_offset from the previous result',
         },
         max_chars: {
           type: 'number',
-          description: 'Mode 4: maximum number of text characters returned per call, optional',
+          description: 'read: maximum number of body characters returned this time, optional',
         },
         format: {
           type: 'string',
           enum: ['concise', 'detailed'],
-          description:
-            'Level of detail, default concise; detailed gives a one-line summary for each page, and when reading a page also includes the block ids at paragraph ends',
+          description: 'list: level of detail, default concise; pass detailed to get original links',
         },
       },
+      required: ['action'],
+    },
+    annotations: {
+      title: 'Check feeds',
+      readOnlyHint: false, // read marks items as seen by default, which counts as a write
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+  },
+  {
+    name: 'manage_feeds',
+    summary: `This tool manages feeds: discovering and listing feeds, following, unfollowing, changing settings of feeds and categories, and changing article statuses in bulk. Every action except \`list\` really writes the user's data. What's new in the feeds and what an article says belong to \`check_feeds\`; saving an article into a Topic belongs to \`manage_topics\` \`move\`.
+
+1. General approach
+   1. When the user names what to do, just do it — don't ask "are you sure?" first; report the result afterwards.
+   2. Pass feed names and category names as the user said them; they are fuzzy-matched, and when nothing matches the result gives candidates — then ask the user using those.
+   3. A subscription "category" is a group the user puts feeds in; it is not the same thing as a research "Topic". Feeds not in any group are in "未分类" (Uncategorized).
+2. \`action\` is required — one of five.
+   1. \`list\` answers "which feeds are there"; it only reads.
+      1. One list: the app's built-in curated directory plus the feeds the user imported themselves. Grouped by directory category (self-imported feeds in a group of their own), each feed with its name and a one-line description; followed ones are marked.
+      2. Followed feeds also show their category, site, fetch interval, whether paused, last fetch time and failure reason; feeds the user imported are marked "self-added".
+      3. Pass \`followed\` for only followed (true) or only not followed (false); \`query\` filters by keyword or directory group, searching feed names, descriptions, addresses and group names: put several related words in one query, space-separated (any one matching counts, more matches rank higher) instead of trying one word at a time; \`category\` shows only the feeds in one of the user's categories. When the user wants new feeds recommended, give only ones not followed by default.
+      4. \`your_categories\` in the result lists the user's existing categories. The list's groups are directory groups, not the user's categories.
+   2. \`follow\` follows feeds; \`targets\` is required, one or several — to follow several, pass them all in one call instead of one call each.
+      1. Each entry can be a feed name from the directory, a website link, a direct RSS link or an \`rsshub://\` route; the tool tells them apart. When a website has several feed addresses, the result lists candidates — ask the user which one.
+      2. \`category\` is the user's own category; the whole batch goes into it. If the user didn't say where, leave it out (they go to Uncategorized); otherwise pick one from \`your_categories\` returned by list. A category that doesn't exist is rejected and nothing is followed; pass \`new_category: true\` only when the user explicitly wants that new category. Don't use directory group names as categories.
+      3. A feed already followed returns "already followed, named X" and isn't added twice. When following several, each gets its own result, and one failing doesn't affect the others.
+      4. Older articles fetched the first time count as seen, not as updates — don't follow up with "subscribed, but there are no updates".
+   3. \`unfollow\` unfollows; \`feeds\` is required, one or several — to unfollow several, pass them all in one call.
+      1. A feed from the directory: when the user says unfollow, just do it — no confirmation.
+      2. A feed the user imported themselves: the first call does not delete it; it only returns a reminder (it isn't in the directory, so getting it back means pasting the link again). Directory feeds in the same call are unfollowed as usual. Pass the reminder on to the user; only after they confirm, call again for those feeds with \`confirm: true\` to delete them.
+      3. All of the feed's articles are deleted too; Sources already saved into Topics are untouched. The result says how many were deleted and how many kept.
+   4. \`update\` changes settings: pass \`feeds\` to change feeds, or only \`category\` to change a category itself.
+      1. Feeds: \`feeds\` takes one or more feed names, plus what to change: \`paused\` pause or resume, \`interval\` fetch interval, \`category\` which category to put them in (created if missing; "未分类" takes them out of their category), \`title\` the display name (only one feed). Only settings change; existing articles are untouched.
+      2. Category: without \`feeds\`, \`category\` is the category name. With \`new_name\` it renames; with \`delete_category: true\` it deletes the category — only the grouping is removed, its feeds become uncategorized and stay followed; with neither, an empty category is created.
+   5. \`mark\` changes article status; \`status\` is required, plus at least one of \`items\`, \`feed\`, \`category\` to say which.
+      1. \`status\` has two values: \`seen\` marks as seen, \`deleted\` deletes. Deleted articles no longer show up in the feeds, the same as deleting in the app; Sources already saved into Topics are not affected.
+      2. \`items\` takes item short IDs from \`check_feeds\`; \`feed\` and \`category\` change a whole feed or category at once, optionally combined with \`period\` to change only that time range.
+      3. No confirmation needed; report how many were changed.
+3. Examples:
+   1. Recommend investing feeds: \`{"action":"list","query":"投资","followed":false}\`
+   2. Which feeds do I follow: \`{"action":"list","followed":true}\`
+   3. Follow several into an existing category: \`{"action":"follow","targets":["少数派","https://sspai.com"],"category":"科技"}\`
+   4. Unfollow several: \`{"action":"unfollow","feeds":["少数派","阮一峰的网络日志"]}\`
+   5. Pause a feed: \`{"action":"update","feeds":["少数派"],"paused":true}\`
+   6. Move a feed to another category: \`{"action":"update","feeds":["少数派"],"category":"科技"}\`
+   7. Rename a category: \`{"action":"update","category":"AI","new_name":"人工智能"}\`
+   8. Mark a whole category as seen: \`{"action":"mark","status":"seen","category":"AI"}\``,
+    rules: `**When something fails**: if a link opens but no feed address is found, the site has no public RSS — you can suggest an \`rsshub://\` route. When a feed or category name doesn't match, the result lists similar names — ask the user using those, don't pick one yourself and carry on. Parameters an action doesn't use are ignored, and the result notes which ones; a missing required parameter is rejected with what to add.
+
+**When the app is closed**: every action of this tool needs the app (discovering feed addresses, fetching and the built-in directory all live in the app); with the app closed it reports an error plainly — ask the user to open the app and try again.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['list', 'follow', 'unfollow', 'update', 'mark'],
+          description: 'What to do, required: list = list feeds / follow / unfollow / update = change feed or category settings / mark = change article status',
+        },
+        query: {
+          type: 'string',
+          description: 'list: keywords, searching feed names, descriptions, addresses and directory group names; put several words in one query, space-separated — any one matching counts, more matches rank higher',
+        },
+        followed: {
+          type: 'boolean',
+          description: 'list: true = only followed, false = only not followed; omit for all',
+        },
+        category: {
+          type: 'string',
+          description:
+            'The user\'s own category name, fuzzy-matched. list: only feeds in this category; follow: put the feed into this category after following; '
+            + 'update: with feeds, put those feeds into this category ("未分类" = take them out of their category); without feeds, the category to change; '
+            + 'mark: change all articles in the category. For update, a missing category is created; for follow it is rejected — pass new_category: true only when the user explicitly wants a new category',
+        },
+        targets: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Required for follow: one or more feeds to follow, each a feed name from the directory, a website link, a direct RSS link or an rsshub:// route; the tool tells them apart',
+        },
+        target: {
+          type: 'string',
+          description: 'follow: when following just one, may be used instead of targets',
+        },
+        feed: {
+          type: 'string',
+          description: 'mark: change all of this feed\'s articles; unfollow: when unfollowing just one, may be used instead of feeds. Fuzzy-matched by name; returns candidates when nothing matches',
+        },
+        new_category: {
+          type: 'boolean',
+          description: 'follow: when category is a new one, pass true only if the user explicitly wants it created; without it a missing category is rejected',
+        },
+        confirm: {
+          type: 'boolean',
+          description: 'unfollow: when unfollowing a feed the user imported themselves, pass true only after the user has seen the reminder and confirmed; not needed for directory feeds',
+        },
+        feeds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'update: one or more feeds whose settings to change; required for unfollow: one or more feeds to unfollow. By name, fuzzy-matched; for update, omit = change the category named by category',
+        },
+        paused: {
+          type: 'boolean',
+          description: 'update: true pauses fetching, false resumes',
+        },
+        interval: {
+          type: 'string',
+          enum: ['15m', '1h', '6h', '1d'],
+          description: 'update: fetch interval — 15 minutes / 1 hour / 6 hours / 1 day',
+        },
+        title: {
+          type: 'string',
+          description: 'update: the feed\'s new display name; feeds must contain exactly one feed',
+        },
+        new_name: {
+          type: 'string',
+          description: 'update: the category\'s new name, used without feeds; rejected if a category with that name exists',
+        },
+        delete_category: {
+          type: 'boolean',
+          description: 'update: true = delete the category named by category; its feeds become uncategorized and stay followed',
+        },
+        status: {
+          type: 'string',
+          enum: ['seen', 'deleted'],
+          description: 'For mark, required: seen = mark as seen / deleted = delete',
+        },
+        items: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'mark: item short IDs to change, copied unchanged from check_feeds',
+        },
+        period: {
+          type: 'string',
+          description: 'mark: with feed / category, change only articles that arrived in this time range; same forms as check_feeds period',
+        },
+      },
+      required: ['action'],
+    },
+    annotations: {
+      title: 'Manage feeds',
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
+  },
+  {
+    name: 'browse_topics',
+    summary: `This tool looks at Topic content: a Topic's properties, reading a specific Source or page, a node's map relations, and searching within Topics. It only reads. Creating and editing pages belongs to \`edit_page\`; managing Topics (create, change, delete) belongs to \`manage_topics\`; subscription content belongs to \`check_feeds\`; what the user has open in the app right now belongs to \`get_app_context\`.
+
+1. A Topic contains materials (Sources) and pages.
+   1. Sources include web pages, EPUB, PDF, video and other formats; each Source belongs to exactly one Topic, and other Topics can only cite it. Sources not in any Topic are Unsorted.
+   2. Pages are summaries, concept pages, entity pages and excerpts.
+   3. \`kind\` takes six **fixed Chinese values**: \`"主题"\` (Topic) / \`"原文"\` (Source) / \`"总结"\` (summary) / \`"概念"\` (concept) / \`"实体"\` (entity) / \`"摘录"\` (excerpts). Pass them exactly as written; results may show the English names, and the English names are also accepted.
+2. \`action\` is required — one of four.
+   1. \`list\` answers "which ones are there". What you pass decides what is listed:
+      1. With nothing passed, all Topics are listed, grouped by research status (In progress, To research, Done for now), each with its intro, number of Sources and pages, and last update. Pass \`status\` for one status only — the fixed Chinese values \`"待研究"\` (To research) / \`"研究中"\` (In progress) / \`"阶段完成"\` (Done for now).
+      2. With \`topic=X\`, Topic X in detail: research status, intro, last update, and the Sources, summaries, concepts, entities and excerpts it contains. Add \`kind\` to list only one kind inside the Topic, with the actual titles.
+      3. With \`topic="未归类"\` (Unsorted — a literal value), the Sources not in any Topic, with their names.
+      4. With only \`kind\`, everything of that kind in the whole library, each with its Topic.
+   2. \`search\` answers "where is it, is there any"; \`query\` is required.
+      1. Searches body text by keyword, not just titles. With \`topic\`, only within that Topic; with \`kind\`, only that kind across all Topics.
+      2. Each hit gives kind, title, its Topic, short ID or path, and number of matches.
+      3. Snippets from Sources carry a character offset — when reading on, put it into \`read\`'s \`offset\` to jump straight to that passage.
+   3. \`read\` answers "what exactly does this page say"; \`title\` is required.
+      1. Sources and every other kind are all found by title. With \`topic\`, only within that Topic; otherwise the whole library. A single match is read directly; \`kind\` in the result says which kind it is and which Topic it is in.
+      2. Reading a Source returns the title, its Topic, format, and the text — summarize it. If you didn't read the whole article, say which part you read.
+      3. Reading a page returns its title, kind and Topic, followed by "who references it".
+      4. Custom modules in the body come back as a one-line placeholder \`[reading-module m1: title (react, code omitted)]\`; pass \`module: "m1"\` to read that module's full source and attributes.
+   4. \`map\` answers "what is it connected to"; \`title\` is required.
+      1. Takes the relation graph around the item named by \`title\`. \`hops\` defaults to 1, direct connections only; at most 2, connections of connections.
+      2. Returns the surrounding nodes (with kind and short ID) and the connections grouped by kind, each written as a sentence.
+      3. Nodes are Sources and pages. There are three kinds of connection: filed in a Topic (a Topic includes its Sources, summaries, concepts and entities), a \`[[link]]\` in the body, and an excerpt of a Source.
+      4. Connections have a direction: filed-in points from the Topic to the item; excerpt-of points from the excerpt to the Source; a body link points from the page that links to the page linked. For "who references X" look at lines pointing to X; for "what does X reference" look at lines going out of X.
+3. What each action does not return:
+   1. \`list\` only lists, with no body text.
+   2. \`search\` only gives matching snippets, not full text, and doesn't understand synonyms.
+   3. \`read\` reads one item at a time and can't read a Topic (Topics have no body).
+   4. \`map\` only gives nodes and connections — it doesn't read content or summarize for you.
+4. Examples:
+   1. Which Topics are there: \`{"action":"list"}\`
+   2. Which summaries are in a Topic: \`{"action":"list","topic":"大模型评测","kind":"总结"}\`
+   3. Where a term was discussed: \`{"action":"search","query":"注意力机制"}\`
+   4. What one says: \`{"action":"read","title":"Attention Is All You Need","kind":"原文"}\`
+   5. Map out everything around a concept: \`{"action":"map","title":"Transformer","hops":2}\``,
+    rules: `**Don't list every Topic**: \`list\` without \`topic\` returns every Topic with its intro, which gets long when there are many — use it only when the user wants to see what Topics there are. To check whether a name is a Topic, or to find one Topic, call \`list\` with \`topic=<name>\` (when nothing matches it returns the closest candidates); to find where something is, use \`search\`.
+
+**Matching and duplicate names** (same rules as \`edit_page\`): Topic names and titles are fuzzy-matched; when nothing matches the result lists the closest candidates — ask the user, don't pick one yourself and carry on. If only one thing matches, use it; if the same name exists with different kinds, the error lists "title (kind)" — call again with \`kind\` set to the kind in parentheses; if the same name exists with the same kind, each one is listed with what it belongs to and is related to (unrelated ones show their modified time and first sentence), and each line ends with a path (a short ID for Sources) — let the user choose, then pass the path back unchanged in \`title\`; **the path is only for passing back, no need to read it out to the user**. Parameters an action doesn't use are ignored, and the result notes which ones; a missing required parameter is rejected with what to add.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['list', 'search', 'read', 'map'],
+          description: 'What to do, required: list = which ones are there / search = where is it, is there any / read = what does it say / map = what is it connected to',
+        },
+        topic: {
+          type: 'string',
+          description:
+            'list: everything inside this Topic (fuzzy-matched; the literal value "未归类" = Sources not yet in any Topic), with kind only that kind; '
+            + 'search / read: limit the scope to this Topic. Not used by map',
+        },
+        kind: {
+          type: 'string',
+          enum: ['主题', '原文', '总结', '概念', '实体', '摘录'],
+          description:
+            'Pass the Chinese value exactly: "主题" (Topic) / "原文" (Source) / "总结" (summary) / "概念" (concept) / "实体" (entity) / "摘录" (excerpts). '
+            + 'list: without topic, this kind across the library; with topic, only this kind inside the Topic; search: only this kind, omit to search everything; '
+            + 'read / map: among things with the same name, only this kind (copy the kind in parentheses from the duplicate-name error)',
+        },
+        status: {
+          type: 'string',
+          enum: ['待研究', '研究中', '阶段完成'],
+          description: 'list: only Topics in this status, optional; ignored when topic is passed. Pass the Chinese value exactly: "待研究" (To research) / "研究中" (In progress) / "阶段完成" (Done for now)',
+        },
+        query: {
+          type: 'string',
+          description:
+            'For search, required: keywords, literal substring match. Space-separated words must all match; wrap in quotes to match a whole phrase; at least 2 characters',
+        },
+        title: {
+          type: 'string',
+          description:
+            'For read / map, required: the item read reads, or the center of map. A title (Source or page), fuzzy-matched; returns candidates when nothing matches; '
+            + 'also accepts a Source short ID or a page path (the one at the end of a duplicate-name candidate line, passed back unchanged). Pass the name the user said — no need to search first',
+        },
+        hops: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2,
+          description: 'map: how many hops, default 1 (direct connections), at most 2 (connections of connections)',
+        },
+        module: {
+          type: 'string',
+          description: 'read, optional: a placeholder id like "m1" = read that module\'s full source and attributes',
+        },
+        offset: {
+          type: 'number',
+          description: 'read: character offset, optional, default 0; to keep reading pass the next_offset from the previous result',
+        },
+        max_chars: {
+          type: 'number',
+          description: 'read: maximum number of body characters returned this time, optional',
+        },
+        format: {
+          type: 'string',
+          enum: ['concise', 'detailed'],
+          description: 'read: level of detail, default concise; detailed also includes the block id at the end of each paragraph (needed for quotes with source citations)',
+        },
+      },
+      required: ['action'],
+    },
+    annotations: {
+      title: 'Browse topics',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
     },
   },
   {
     name: 'manage_topics',
-    description: `Manage the **Topic** container: create / rename / change status / delete / put things into a Topic. **This really writes the user's data.** Writing page bodies belongs to \`edit_page\`; viewing Topics belongs to \`browse_topics\`.
+    summary: `This tool manages Topics: creating, deleting and changing them (status, name, and moving Sources and summaries between Topics). It really writes the user's data. Viewing Topics belongs to \`browse_topics\`; creating, editing and deleting pages belongs to \`edit_page\`; subscription content belongs to \`check_feeds\`.
 
 **Topic statuses are fixed Chinese values**: pass them exactly as written, never translated — \`"待研究"\` (To research), \`"研究中"\` (In progress), \`"阶段完成"\` (Done for now).
 
-**Five actions**; \`action\` is required:
+1. General approach
+   1. When creating, changing or deleting a Topic, pass the Topic name the user said straight into \`topic\` — no need to check with \`browse_topics\` first. It is fuzzy-matched against the name the user gave; when nothing matches the result gives candidates — then ask the user using those.
+   2. When the user names what to do, just do it — don't ask "are you sure?" first; tell the user the result afterwards. Every write is committed, so mistakes can be undone.
+   3. Ask only when information is missing: which Topic, which items, or a name that didn't match.
+2. \`action\` is required — one of five.
+   1. \`create\` creates a Topic; \`name\` and \`intro\` are required.
+      1. \`intro\` is a one-to-three-sentence description: what question it studies and what it focuses on. If the user gave one, create it directly; if not, draft a sentence from the Topic name and give it back to the user with the name to confirm, then create it.
+      2. Pass \`status\` to set the starting status; default "待研究".
+      3. Pass \`items\` to put these in right after creating, in one call — no need to move them afterwards.
+      4. To create several Topics, pass \`new_topics\`, each entry \`{name, intro, status?}\`, all in one call instead of one call each; \`items\` is not accepted then — create first, then move into each.
+   2. \`rename\` renames a Topic; \`topic\` and \`new_name\` are required.
+      1. Just do it. Renaming also updates the links and memberships pointing to it in other pages; the result says how many places changed.
+      2. If the new name is taken by another Topic it is rejected — tell the user plainly.
+   3. \`set_status\` changes a Topic's status; \`status\` is required, plus \`topic\` (one) or \`topics\` (several, all set to the same status in one call).
+      1. \`status\` has three values: "待研究", "研究中", "阶段完成".
+      2. Map what the user says onto one of the three: finished research, done, completed, archive → "阶段完成"; start researching, reading it now, activate → "研究中"; put it aside, look later → "待研究". If it maps, change it directly; ask only when it doesn't.
+   4. \`delete\` deletes Topics; pass \`topic\` (one) or \`topics\` (several, all in one call).
+      1. When the user says delete, just delete — no confirmation.
+      2. The Topic itself and the summaries, concepts and entities that belong only to it are deleted. The Sources in it are not deleted; they all go back to Unsorted; excerpts attached to Sources go with their Source and are untouched. Links in other pages pointing to this Topic stop working.
+      3. The result reports the impact: how many summaries were deleted, how many Sources went back to Unsorted, and the references that disappeared. When deleting several, each gets its own result — tell the user about each.
+   5. \`move\` manages the Sources, summaries, concept and entity pages in a Topic; \`topic\` and \`items\` are required. It is also the only way to save anything: subscription items, web links and local files all go into a Topic through it.
+      1. A Source or a summary belongs to only one Topic. move really moves: putting it into a new Topic takes it out of the old one automatically. If another Topic wants to use it, cite it in the body — citing doesn't count as belonging.
+      2. To take a Source out of its Topic without naming a new one, pass \`topic\` as "未归类" (Unsorted — the literal value). A summary always belongs to some Topic and can't be moved to Unsorted; if it's no longer wanted, delete it with \`edit_page\`.
+      3. A target Topic that doesn't exist is not created automatically; the result gives similar candidates. Once the user confirms they want a new one, call again with \`new_topic: true\` and \`intro\`.
+      4. To add a subscription item to a Topic, get its short ID from \`check_feeds\` first, then pass it in \`items\`.
+3. Examples:
+   1. Create a Topic and put two items in: \`{"action":"create","name":"大模型评测","intro":"研究怎么评估大模型的能力和可靠性。","items":["Attention Is All You Need","b_9c1d"]}\`
+   2. Rename: \`{"action":"rename","topic":"大模型评测","new_name":"LLM 评测"}\`
+   3. Change several Topics' status: \`{"action":"set_status","topics":["大模型评测","美债"],"status":"阶段完成"}\`
+   4. Delete several: \`{"action":"delete","topics":["大模型评测","美债"]}\`
+   5. Create several: \`{"action":"create","new_topics":[{"name":"大模型评测","intro":"研究怎么评估大模型。"},{"name":"美债","intro":"弄清美债收益率由什么决定。"}]}\`
+   6. Move a summary to another Topic: \`{"action":"move","topic":"LLM 评测","items":["评测方法对比"]}\`
+   7. Take a Source out of its Topic: \`{"action":"move","topic":"未归类","items":["Attention Is All You Need"]}\``,
+    rules: `**move results**: items are processed one by one; partial failure is allowed and nothing is rolled back. The result has one line per item: input, outcome, title, short ID, which Topic it is in now. There are five outcomes: imported / already existed (only its Topic changed) / transcribing / processing in the background / failed (with the reason). A link imported before is not imported again: the existing copy is recognized and only its Topic changes. When a video or podcast comes back as transcribing, tell the user to check the result later with \`browse_topics\`; don't wait in place.
 
-- **\`create\`** = create a Topic. \`name\` and \`intro\` are required; \`intro\` is a one-to-three-sentence description (what question it studies, what it focuses on, what it leaves out) and is recorded in the "主题介绍" (Topic intros) document at the wiki root — if the user didn't give one, ask first or draft a sentence from the conversation for the user to confirm; \`status\` is optional (default "待研究"); you can also pass \`items\` to put a batch of things in with the same call instead of moving them after creating.
-- **\`rename\`** = rename; pass \`topic\` + \`new_name\`. A Topic's name is its identity: renaming also updates links and memberships pointing to it in other pages, in one commit; the result says how many places changed. A duplicate name is rejected.
-- **\`set_status\`** = change status; \`status\` is one of: "待研究" / "研究中" / "阶段完成".
-- **\`delete\`** = delete a Topic. **Confirm with the user before calling.** Same rule as in the app: the Topic itself and the Topic summaries, concept and entity pages belonging to it are deleted, **the Sources in it are not** — they all go back to Unsorted; tell the user this so they don't think the material is gone too. The result reports the impact: how many pages were deleted and how many Sources went back to Unsorted.
-- **\`move\`** = put things into a Topic. This is the **only way to save anything**: subscription items, web links, local files, Sources already in the library, Topic summaries / concept pages / entity pages — all go through it; there is no other import tool. **Sources, Topic summaries, concepts and entities can each belong to only one Topic**: move really moves — putting it into a new Topic takes it out of the old one automatically; if another Topic wants to use it, cite it in the body — citing doesn't count as belonging.
-
-**\`move\` details**
-
-- \`items\` is an array and may mix: subscription item short IDs (copied from \`check_feeds\`), links, local file paths, Source short IDs, Topic summary / concept / entity page titles; the tool tells them apart by their shape.
-- \`topic\` takes **one** target Topic name only (several are rejected), or the literal value \`"未归类"\` (Unsorted — pass it exactly as written to take Sources out of their Topic; a Topic summary / concept / entity always belongs to some Topic and can't be moved to Unsorted — if it's no longer wanted, use \`delete\` in \`edit_page\`). **A target Topic that doesn't exist is not created automatically**: the result gives similar candidates — ask the user first; once they confirm they want a new one, call again with \`new_topic: true\` and \`intro\` (the new Topic's description). Don't create it directly to save a round trip — that produces piles of near-duplicate Topics.
-- Items are processed one by one; partial failure is allowed and nothing is rolled back. The result has one line per item: input, outcome, title, short ID, which Topic it is in now. There are five outcomes: imported / already existed (only its Topic changed) / transcribing / processing in the background / failed (with the reason). The last line gives how many Sources this Topic now has.
-- A link that was imported before is not imported again: the existing copy is recognized, only its Topic changes, and the result says so. When a video or podcast comes back as transcribing, tell the user to check the result later with \`browse_topics\`; don't wait in place.
-- Moving a Source automatically takes along the summary page / excerpts attached to it (no files are touched), and the result says "along with N Source pages"; concept / entity pages citing it stay where they are. Moving a Topic summary / concept page / entity page only changes which Topic it belongs to (from the old Topic to the target).
-- When the user says "save into some Topic" without saying which items, first list candidates with \`check_feeds\` or \`browse_topics\` for the user to confirm; don't choose for them.
-- If an input's shape isn't recognized, or a local file doesn't exist / has an unsupported format, that item is marked failed with an explanation of what can be passed; the rest go ahead as normal.
-
-**Not supported**: listing Topics by status (the \`browse_topics\` overview is already grouped by status), pinning / unpinning Topics.`,
+**Matching and errors**: parameters an action doesn't use are ignored, and the result notes which ones; a missing required parameter is rejected with what to add.`,
     inputSchema: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
           enum: ['create', 'rename', 'set_status', 'delete', 'move'],
-          description: 'What to do, required: create / rename / change status / delete / put things into a Topic',
+          description: 'What to do, required: create / rename / set_status = change status / delete / move = manage the Sources and summaries in a Topic',
         },
         name: {
           type: 'string',
@@ -894,14 +1173,32 @@ Topic names, page titles and Source titles are all **fuzzy-matched**; when nothi
         intro: {
           type: 'string',
           description:
-            'Required for create; also required for move with new_topic=true: a one-to-three-sentence description of the new Topic '
-            + '(what question it studies, what it focuses on, what it leaves out), recorded in the "主题介绍" (Topic intros) document',
+            'Required for create; also required for move with new_topic=true: a one-to-three-sentence description of what question it studies and what it focuses on. '
+            + 'If the user didn\'t give one, draft a sentence from the Topic name and confirm it with the user first',
         },
         topic: {
           type: 'string',
           description:
-            'For rename / set_status / delete / move: the target Topic name (only one), fuzzy-matched; returns candidates when nothing matches. '
-            + 'For move, the literal value "未归类" (Unsorted) takes Sources out of their Topic (Topic summaries can\'t be moved to Unsorted)',
+            'Required for rename / move; for set_status / delete when changing just one: the target Topic name, only one. Pass the name the user said; fuzzy-matched, returns candidates when nothing matches. '
+            + 'For move, "未归类" (Unsorted — the literal value) takes Sources out of their Topic (summaries can\'t be moved to Unsorted)',
+        },
+        topics: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'For set_status / delete on several Topics at once: Topic names, each fuzzy-matched; each gets its own result, one not matching doesn\'t affect the others',
+        },
+        new_topics: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', description: 'The new Topic\'s name' },
+              intro: { type: 'string', description: 'A one-to-three-sentence description' },
+              status: { type: 'string', enum: ['待研究', '研究中', '阶段完成'], description: 'Optional, default "待研究"' },
+            },
+            required: ['name', 'intro'],
+          },
+          description: 'For create when creating several at once: one entry per Topic, each with name and intro; items is not accepted then',
         },
         new_name: {
           type: 'string',
@@ -910,215 +1207,253 @@ Topic names, page titles and Source titles are all **fuzzy-matched**; when nothi
         status: {
           type: 'string',
           enum: ['待研究', '研究中', '阶段完成'],
-          description: 'For create / set_status: Topic status, pass the Chinese value exactly: "待研究" (To research) / "研究中" (In progress) / "阶段完成" (Done for now); create defaults to "待研究"',
+          description: 'Required for set_status; optional for create, default "待研究". Pass the Chinese value exactly: "待研究" (To research) / "研究中" (In progress) / "阶段完成" (Done for now)',
         },
         items: {
           type: 'array',
           items: { type: 'string' },
           description:
-            'For create / move: the things to put into the Topic; may mix subscription item short IDs, links, local file paths, '
-            + 'Source short IDs and Topic summary titles',
+            'Required for move; optional for create: the things to put into the Topic; may mix Source titles or short IDs, summary / concept / entity titles, subscription item short IDs, web links and local file paths',
         },
         new_topic: {
           type: 'boolean',
-          description:
-            'For move: whether to create the target Topic if it doesn\'t exist, default false. Pass true only after confirming with the user, and pass intro as well',
+          description: 'For move: whether to create the target Topic if it doesn\'t exist, default false. Pass true only after the user confirms, and pass intro as well',
         },
       },
       required: ['action'],
     },
+    annotations: {
+      title: 'Manage topics',
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
   },
   {
     name: 'edit_page',
-    description: `Write page bodies and frontmatter: create / exact replace / append / rewrite the whole page / change frontmatter / delete / change one module. **This really writes the user's data**; every call is saved to disk and committed. The Topic container belongs to \`manage_topics\`; reading pages belongs to \`browse_topics\`.
+    summary: `This tool creates and deletes pages and edits page content. It really writes the user's data, and every write is committed. Creating, changing and deleting Topics, and moving a page to another Topic, belong to \`manage_topics\`; viewing Topics and reading pages belong to \`browse_topics\`.
 
-**Page kinds are fixed Chinese values**: pass \`kind\` exactly as written, never translated — \`"主题总结"\` (Topic summary), \`"总结页"\` (source summary page), \`"概念页"\` (concept page), \`"实体页"\` (entity page).
+1. Pages it can write
+   1. Summaries, concept pages, entity pages: each belongs to exactly one Topic; the frontmatter only records the Topic and is generated by the tool. To connect a Source, write a link to it in the body.
+   2. The briefing: the daily subscription briefing, written as a whole page per date.
+   3. Excerpts are read-only: they are created by selecting text in the reader. If the user wants to change an excerpt, decline plainly and explain why.
+   4. Topics have no body and can't be written with this tool.
+2. \`action\` is required — one of three.
+   1. \`create\` creates a page; \`kind\` and \`body\` are required.
+      1. Summaries, concept pages and entity pages require \`title\` and \`topic\` (one Topic). If the user gave no title, make one up and tell the user the title afterwards. Pass \`books\` to write a line citing those Sources at the top of the body.
+      2. The briefing takes only \`body\`, with optional \`date\` (YYYY-MM-DD, today if omitted). Before writing, follow the steps of the "daily-briefing" skill: first \`check_feeds\` \`read\` (with \`digest\`) to get this time's material time range and the previous briefing's key points; then \`check_feeds\` \`list\` with that time range to get the material, \`read\` what needs a closer look (with \`mark_seen: false\`, so the user's status isn't changed); finally write it here. Without that skill, write as usual — the write check sends back what's wrong and how to fix it. Creating the same day again overwrites the whole page. A briefing the user edited in the app is still written; the app marks the changes as annotations for the user to review, like a summary page — tell the user so after writing.
+      3. If a page with the same name exists, it is rejected — use \`edit\` to add to it.
+      4. Before writing a concept or entity page, check with \`browse_topics\` \`search\` whether one already exists.
+   2. \`edit\` changes an existing page; \`title\` is required. Four ways to use it, one at a time:
+      1. Exact replacement (default): pass \`old_text\` and \`new_text\`; \`old_text\` must occur exactly once on the page. Changing a sentence, deleting a paragraph (\`new_text\` empty), inserting at a position (\`old_text\` is that passage, \`new_text\` is that passage plus the new content), adding or removing links, and adding a new module all use this. Before writing a new module or rewriting one substantially, follow the "interactive-modules" skill; without that skill, write as usual — the write check sends back what's wrong and how to fix it. \`browse_topics\` \`read\` the page first to get the original snippet.
+      2. Append at the end: pass \`position: "end"\` and \`new_text\`; it goes at the end of the page, no need to read first.
+      3. Rewrite the whole page: pass \`rewrite: true\` and \`new_text\`; the whole body is replaced. Use it only when the user asks for a rewrite or new material overturns the content as a whole — don't use it to casually reshuffle unchanged paragraphs: the app flags heavily changed pages for the user to review.
+      4. Change an existing module: pass \`module\` (the number in the placeholder, e.g. \`m1\`) and whichever of \`code\` / \`module_format\` / \`module_title\` / \`layout\` / \`width\` to change; the rest of the page is untouched. Text and state the user changed in the module are kept by default; pass \`reset_texts\` / \`reset_state\` to clear them.
+   3. \`delete\` deletes a page; \`title\` is required.
+      1. When the user says delete, just delete — no confirmation. Only this page is deleted, nothing else; links to it from other pages stop working — the result lists those pages; tell the user.
+      2. It can delete summaries, concept pages and entity pages. Sources, Topics, excerpts and briefings are not deleted by it.
+3. How to write the body
+   1. The body is markdown: level-2 and level-3 headings, lists, to-dos, code blocks, tables, quote blocks, horizontal rules, bold, italic, math blocks (\`$$\`), images (\`![caption](url)\`, or the relative path of an image already in the wiki folder) — write them directly.
+   2. No level-1 heading: the title comes from the page name; the body starts at level 2. A level-1 heading at the top is removed or demoted to level 2, and the result says so.
+   3. Links are \`[[title]]\` and can point to any page or Source in any Topic, but only to ones that exist; a wrong one is rejected with the closest candidates. Removing a link means taking off the \`[[ ]]\` and keeping the text.
+   4. To quote a passage of another page with a source citation, write \`[[page#^blockid]]\`. Read the block id first with \`browse_topics\` \`read\` (\`format: "detailed"\`).
+   5. No frontmatter: a \`---\` frontmatter in \`body\` or \`new_text\` is rejected.
+4. What it doesn't do:
+   1. It doesn't change which Topic a page belongs to — that is \`manage_topics\` \`move\`.
+   2. It doesn't create, change or delete Topics.
+   3. It changes one page at a time.
+5. Examples:
+   1. Create a summary in a Topic: \`{"action":"create","kind":"总结","topic":"大模型评测","title":"评测方法对比","body":"## 结论 …"}\`
+   2. Change a sentence: \`{"action":"edit","title":"评测方法对比","old_text":"准确率最高","new_text":"在中文题上准确率最高"}\`
+   3. Add a section at the end: \`{"action":"edit","title":"评测方法对比","position":"end","new_text":"## 补充 …"}\`
+   4. Rewrite the whole page: \`{"action":"edit","title":"评测方法对比","rewrite":true,"new_text":"…"}\`
+   5. Change a module: \`{"action":"edit","title":"评测方法对比","module":"m1","code":"…"}\`
+   6. Delete a page: \`{"action":"delete","title":"评测方法对比"}\`
+   7. Write today's briefing: \`{"action":"create","kind":"速递","body":"## 今日总结 …"}\``,
+    rules: `**What gets rejected** (nothing is written; the result explains the next step)
 
-Four kinds of page can be written: **Topic summaries** / **concept pages** / **entity pages** (each belongs to exactly one Topic and is connected to Sources only by citations in its body), **source summary pages** (one per Source). **Excerpt pages are read-only** — they are generated by the reader, every paragraph has a block id and a position citation, and breaking them breaks cross-page quotes; if the user wants to change excerpts, decline plainly and explain why. **Topic files have no body**; a Topic's status and renaming go through \`manage_topics\`.
+- **Keep the block id \`^xxxx\` at the end of a paragraph as is**: cross-page quotes and source citations rely on it. For exact replacements the tool compares block ids before and after, and rejects the edit if one is missing, saying which.
+- **Keep module placeholder lines as is**: a \`[reading-module m1: …]\` line you read stands for one module. Leave it unchanged when editing other text and the module stays; deleting the placeholder line deletes the module, which only exact replacement can do. A whole-page rewrite that drops a placeholder is rejected; appends and \`create\` can't contain placeholders.
+- **Write a new module as a complete \`reading-module\` code block**: it is compiled before writing, and if it fails it is rejected with line and column.
 
-**Seven actions**; \`action\` is required:
+**Matching and duplicate names** (same rules as \`browse_topics\`): page titles and Topic names are fuzzy-matched; when nothing matches the result lists the closest candidates — ask the user, don't pick one yourself and carry on writing. If the same name exists with different kinds, call again with \`kind\` set to the kind in parentheses from the error; if the same name exists with the same kind, let the user choose by Topic, then pass the path at the end of the candidate line back unchanged in \`title\`; **the path is only for passing back, no need to read it out to the user**.
 
-- **\`edit\`** = exact replacement, **use this by default**: pass \`page\`, \`old_text\` (the snippet of original text to replace; it must match exactly once in this page) and \`new_text\`. Changing a sentence costs only a sentence of tokens, and a mistake breaks only one spot.
-- **\`create\`** = create a page: \`kind\` is "主题总结" / "总结页" / "概念页" / "实体页", \`body\` is the body. A Topic summary / concept page / entity page also takes \`topic\` (one Topic) + \`title\`; concept / entity pages may also take \`books\`, written as a line citing those Sources at the top of the body; a source summary page takes \`book\` (the title is the Source's title automatically).
-- **\`append\`** = append a \`body\` paragraph at the end of the page.
-- **\`replace\`** = rewrite the whole body. **Only when the page's content has been overturned as a whole by new material**; never use it to reorder or rewrite unchanged paragraphs in passing — that floods the app with meaningless review annotations. Before calling, tell the user this will overwrite the whole page.
-- **\`set_meta\`** = change only the frontmatter, not the body: relation arrays, which Topic a Topic summary / concept page / entity page belongs to (\`topic\`). **Each of these belongs to only one Topic**: \`topic\` or \`relations.parent\` takes exactly one Topic name; several or none are rejected. Concept / entity pages are not attached to Sources — to connect one to a Source, cite it in the body.
-- **\`delete\`** = delete this page. **Confirm with the user before calling.** Only this page is deleted, nothing cascades; links to it from other pages become dangling, and the result lists the affected pages.
-- **\`edit_module\`** = change one custom module only: pass \`page\`, \`module\` (the placeholder id, e.g. \`m1\`) and whichever of \`code\` / \`module_format\` / \`title\` / \`layout\` / \`width\` changes; the rest of the page is untouched, and the user's edited text and state are kept by default (\`reset_texts\` / \`reset_state\` clear them).
-
-**Hard rules** (breaking them means nothing is written; the result says what to do next)
-
-- **Read the page with \`browse_topics(page=…)\` before changing it**: \`edit\` needs a snippet of the original text, and an \`old_text\` written from memory will never match. When it doesn't match or matches several times, the result gives the match count — read the full text and try again.
-- **Never write frontmatter by hand**: a \`---\` frontmatter block in \`body\` is rejected outright. Status, membership, attached Sources and relations all go through parameters and are serialized locally.
-- **Keep the block ids \`^xxxx\` at paragraph ends exactly as they are**: cross-page quotes and source citations depend on them. \`edit\` replaces only the text part; the tool checks that the set of block ids is the same before and after, and rejects the change naming any missing one.
-- A \`[[title]]\` link must point to a page that already exists, otherwise it is rejected with the closest candidates; page titles are unique across the whole library.
-- Cite a Source as \`[[book:b_xxxxxx]]\`, copying the Source short ID browse_topics gives; the tool expands it to the full ID before writing, and rejects a short ID that matches no Source.
-- **Keep module placeholder lines exactly as they are**: each \`[reading-module m1: …]\` line you read stands for one custom module; leave it unchanged when editing other text (it may appear in \`old_text\` / \`new_text\`) and the module stays byte-for-byte intact. **Deleting a placeholder line deletes that module** — do that only with \`edit\`. A \`replace\` that drops a placeholder is rejected; \`append\` / \`create\` cannot contain placeholders.
-- **Before writing or changing a module, read the guide with \`browse_topics(module="guide")\`**; read an existing module's code with \`browse_topics(page, module="m1")\`; to change only one module use \`edit_module\`. Write a new module as a complete \`reading-module\` code block; every write is compile-checked first and rejected with line and column if it fails.
-- When a source summary page / concept page already exists, \`create\` is rejected: use \`edit\` or \`append\` to add to it. Nothing is merged implicitly.
-
-**Duplicate names** (same rules as browse_topics and get_relation_map): if only one thing matches, use it; if the same name exists with different kinds, the error lists "title (kind)" — call again with \`kind\` set to the kind in parentheses; if the same name exists with the same kind, each one is listed with the pages it belongs to and is related to (unrelated ones show their modified time and first sentence), and each line ends with a path (a short ID for Sources) — let the user choose by what it belongs to and is related to, then pass the chosen path back unchanged; **the path is only for passing back, no need to read it out to the user**. Page names in \`page\`, \`topic\` and \`relations\` all accept page paths; in actions other than \`create\`, \`kind\` is this kind filter.
-
-**Before writing**: before writing a concept / entity page, check for duplicates with \`browse_topics(query, kind="概念"/"实体")\`. Distill only one core question per Source; a source summary page is written once and then final; don't rewrite verbatim a change the user has undone.
-
-**Returns**: the page title, kind, the full frontmatter generated locally, whether it was committed, and \`warnings\` (non-blocking): the body mentions an existing concept page without \`[[ ]]\`, a source summary page links to no concept / entity page, a new concept page has a similar title to an existing one. Follow the \`warnings\` with one more \`edit\`.
-
-**A page is just markdown**: headings, lists, to-dos, code blocks, quotes, dividers, tables, images, math blocks (\`$$\`), page links \`[[title]]\`, and quote paragraphs with source citations (\`[[page#^blockid]]\`) are written directly in markdown syntax — there are no special actions for them. **The title comes from the page name**: don't write a level-1 heading \`# \` in the body; start from level-2 \`##\`; a leading one is removed automatically (when it matches the page name) or demoted to level 2, and the returned note says so.`,
+**\`warnings\` in the result** don't block the write: the body mentions an existing concept page without \`[[ ]]\`, or a new concept page has a similar title. Just follow up with one \`edit\`.`,
     inputSchema: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
-          enum: ['create', 'edit', 'append', 'replace', 'set_meta', 'delete', 'edit_module'],
-          description:
-            'What to do, required: create page / exact replace (the default choice) / append / rewrite whole page / change frontmatter / delete page / change one module',
-        },
-        page: {
-          type: 'string',
-          description:
-            'For edit / append / replace / set_meta / delete / edit_module, required: page title, fuzzy-matched; returns candidates when nothing matches; '
-            + 'also accepts a page path (the one at the end of a duplicate-name candidate line, passed back unchanged)',
-        },
-        kind: {
-          type: 'string',
-          enum: ['主题总结', '总结页', '概念页', '实体页'],
-          description:
-            'For create, required: which kind of page to create; pass the Chinese value exactly: "主题总结" (Topic summary) / "总结页" (source summary page) / "概念页" (concept page) / "实体页" (entity page). Excerpt pages are read-only and can\'t be created or changed. '
-            + 'Optional in other actions: among pages with the same name, only this kind (copy the kind in parentheses from the duplicate-name error)',
+          enum: ['create', 'edit', 'delete'],
+          description: 'What to do, required: create = create a page / edit = change a page / delete = delete a page',
         },
         title: {
           type: 'string',
-          description: 'Required when creating a Topic summary / concept page / entity page: page title, unique across the library; not needed for a source summary page, which uses the Source\'s title. For edit_module: the module\'s new title',
+          description:
+            'create: the new page\'s title, unique across the library (required for summaries / concepts / entities; make one up if the user gave none). '
+            + 'edit / delete: the page to change or delete, required; pass the name the user said, fuzzy-matched, returns candidates when nothing matches; also accepts the path at the end of a duplicate-name candidate line',
+        },
+        kind: {
+          type: 'string',
+          enum: ['总结', '概念', '实体', '速递'],
+          description:
+            'Pass the Chinese value exactly: "总结" (summary) / "概念" (concept) / "实体" (entity) / "速递" (briefing). '
+            + 'Required for create: which kind of page. Optional for edit / delete: among pages with the same name, only this kind (copy the kind in parentheses from the duplicate-name error)',
         },
         topic: {
           type: 'string',
-          description: 'Required when creating a Topic summary / concept page / entity page; optional for set_meta to change which Topic one of them belongs to: one Topic name (each belongs to only one Topic), fuzzy-matched',
-        },
-        book: {
-          type: 'string',
-          description: 'Required when creating a source summary page: which Source it is attached to, fuzzy-matched by title or by short ID',
+          description: 'Required when creating a summary / concept / entity: which Topic it belongs to, only one, fuzzy-matched. To change it later use manage_topics move',
         },
         books: {
           type: 'array',
           items: { type: 'string' },
-          description:
-            'Optional when creating a concept / entity page: Sources to cite, written as one citation line at the top of the body (citing is not belonging)',
+          description: 'create, optional: which Sources this page cites (titles or short IDs); a citation line is written at the top of the body',
+        },
+        date: {
+          type: 'string',
+          description: 'create, briefing only, optional: the briefing date YYYY-MM-DD, default today on this machine',
         },
         body: {
           type: 'string',
-          description:
-            'For create / append / replace, required: markdown body; '
-            + 'no --- frontmatter inside, keep the block ids ^xxxx at paragraph ends unchanged; the title comes from the page name, so don\'t write a level-1 heading — start from level 2',
+          description: 'Required for create: markdown body. No --- frontmatter, no level-1 heading; start at level 2',
         },
         old_text: {
           type: 'string',
-          description: 'For edit, required: the snippet of original text to replace; it must match exactly once in this page',
+          description: 'edit, exact replacement: the original snippet to replace, which must occur exactly once on the page; read first and copy it — don\'t write it from memory',
         },
         new_text: {
           type: 'string',
-          description: 'For edit, required: the new text to replace it with; carry over any block ids ^xxxx from the original snippet',
+          description:
+            'edit: for exact replacement the new text (empty = delete that passage); with position="end" the passage to append; '
+            + 'with rewrite=true the new whole-page body. Carry over the block ids ^xxxx from the original snippet',
+        },
+        position: {
+          type: 'string',
+          enum: ['end'],
+          description: 'edit, optional: "end" = append new_text at the end of the page, without old_text',
+        },
+        rewrite: {
+          type: 'boolean',
+          description: 'edit, optional, default false: true = rewrite the whole page with new_text. Only when the user asks for a rewrite or the content is overturned as a whole',
         },
         module: {
           type: 'string',
-          description: 'For edit_module, required: the module to change, the id from its placeholder (e.g. m1)',
+          description: 'Required when changing an existing module in edit: the module number in the placeholder, e.g. m1',
         },
         code: {
           type: 'string',
-          description: 'For edit_module, optional: the module\'s new source in its current format (JSX/TSX for react, HTML for html), replacing it whole',
+          description: 'edit, changing a module, optional: the module\'s new source (JSX/TSX for react, HTML for html), replacing it whole',
         },
         module_format: {
           type: 'string',
           enum: ['react', 'html'],
-          description: 'For edit_module, optional: change the module format',
+          description: 'edit, changing a module, optional: change the module format',
+        },
+        module_title: {
+          type: 'string',
+          description: 'edit, changing a module, optional: the module\'s new title',
         },
         layout: {
           type: 'string',
           enum: ['block', 'left', 'right'],
-          description: 'For edit_module, optional: own line / float left / float right (text wraps around)',
+          description: 'edit, changing a module, optional: full width / left / right (text wraps around)',
         },
         width: {
           type: 'number',
-          description: 'For edit_module, optional: width percentage, 25–100',
-        },
-        reset_state: {
-          type: 'boolean',
-          description: 'For edit_module, optional, default false: clear the module\'s saved interaction state',
+          description: 'edit, changing a module, optional: width as a percentage, 25–100',
         },
         reset_texts: {
           type: 'boolean',
-          description: 'For edit_module, optional, default false: clear the text the user edited on the page',
+          description: 'edit, changing a module, optional, default false: clear the text the user changed in the module',
         },
-        relations: {
-          type: 'object',
-          description:
-            'For set_meta: the frontmatter relation arrays; each group you pass replaces that whole group, groups you omit are left alone. Values are page titles; for duplicate names use the path from the candidates',
-          properties: {
-            parent: { type: 'array', items: { type: 'string' }, description: 'Parent pages; for a Topic summary / concept page / entity page the parent is the Topic it belongs to, and only one is allowed' },
-            children: { type: 'array', items: { type: 'string' }, description: 'Child pages' },
-            related: { type: 'array', items: { type: 'string' }, description: 'Related pages' },
-            depends_on: { type: 'array', items: { type: 'string' }, description: 'Pages this one depends on' },
-            conflicts_with: { type: 'array', items: { type: 'string' }, description: 'Pages this one conflicts with' },
-          },
+        reset_state: {
+          type: 'boolean',
+          description: 'edit, changing a module, optional, default false: clear the module\'s saved interactive state',
         },
       },
       required: ['action'],
     },
+    annotations: {
+      title: 'Edit pages',
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
   },
   {
-    name: 'get_relation_map',
-    description: `Look at the **web of relations** in the user's Wiki: an overview of the whole library, or the N-hop neighborhood around one page / Source. Read-only — **to change relations, use \`set_meta\` in \`edit_page\`**.
+    name: 'get_app_context',
+    summary: `This tool shows what the user is looking at in the app right now — only the situation, not the content. It has no parameters and no action; just call it. Reading Sources and pages belongs to \`browse_topics\`; reading subscription items and briefings belongs to \`check_feeds\`.
 
-Nodes are pages and Sources; there are seven kinds of edge: parent-child, related, depends on, conflicts with, \`[[links]]\` in body text, page attached to a Source, and Topic contains Source. Edge directions: parent-child points from parent to child; page-attached-to-Source points from the excerpts page to the Source; Topic-contains-Source points from the Topic to the Source; body links point from the citing page to the cited one.
+1. Fields returned (fields that can't be determined are left out, never guessed):
+   1. \`view\`: which screen, e.g. a Topic home, the reader, feeds, the briefing.
+   2. \`topic\`: which Topic.
+   3. \`book\`: which Source, with its short ID.
+   4. \`page\`: which page, with its kind and path.
+   5. \`feed_item\`: which subscription item, with its short ID.
+   6. \`digest\`: which day's briefing is open.
+   7. \`selection\`: the selected text, up to 2000 characters.
+   8. \`open_tabs\`: which tabs are open.
+   9. \`ui_language\`, \`captured_at\`: interface language and capture time.
+2. When to call it:
+   1. When the user says "this one", "here", "the current", "what I selected", "what I'm reading" without saying which, call it first, then decide where to read. Don't guess, and don't substitute the last thing you read.
+   2. When the user asks where they are: "which Topic am I in", "which tabs do I have open".
+   3. Call it once when the reference is unclear; unless the user says they moved, reuse the last result in the same conversation instead of calling every turn.
+3. How to read what you get:
+   1. Pass the short ID or path from \`book\` / \`page\` unchanged into \`browse_topics\` \`read\` \`title\`.
+   2. Pass \`feed_item\` into \`check_feeds\` \`read\` \`item\`; pass \`digest\` into \`check_feeds\` \`read\` \`digest\`.
+   3. If there is a \`selection\`, go by the selected text — explanations and rewrites target that passage.
+4. What it doesn't do: it only reads — it doesn't operate the app, switch pages, open tabs or read content.
+5. Example: \`{}\``,
+    rules: `**When the app is closed**: it only returns \`app_running: false\`, the capture time and a short note. With nothing to look at, ask the user which item or Topic they mean — don't search for one yourself to fill in.
 
-**Kinds are fixed Chinese values**: pass \`kind\` exactly as written — \`"主题"\` (Topic), \`"原文"\` (Source), \`"总结页"\` (source summary page), \`"概念"\` (concept), \`"实体"\` (entity), \`"摘录"\` (excerpts), \`"主题总结"\` (Topic summary).
-
-**The two modes**
-
-- **Mode 1 · no \`center\`** = overview: node counts by kind, edge counts by type, the **top ten hubs** (nodes with the most edges), and the **list of conflict edges**. The full edge table is not returned. Add \`topic\` to limit the scope to one Topic (that Topic's Sources, the summary pages / excerpts attached to them, the Topic summaries / concepts / entities belonging to that Topic, and the edges among them). Use this when the user asks "what does my Wiki look like overall?" or "are there conflicting claims?".
-- **Mode 2 · pass \`center\`** = neighborhood subgraph: \`center\` is a page title, Source title, page path or Source short ID (\`b_xxxxxx\`, the one browse_topics gives), fuzzy-matched; candidates are returned when nothing matches; \`kind\` may limit the kind. \`hops\` defaults to 1, **at most 2** — one hop is directly related, two hops is related-to-related; further out it equals the whole library in a small one and floods the context in a large one; more than 2 is rejected. Returns the node list (with kind and short ID) and the edges grouped by type, each edge written as a plain sentence.
-
-When the user says "pull together everything related to X", that means \`center=X\` + \`hops=2\`; **once you have the subgraph, organize it into prose yourself — the tool does not summarize**.
-
-**Duplicate names** (same rules as browse_topics and edit_page): if only one thing matches, use it; if the same name exists with different kinds, the error lists "title (kind)" — call again with \`kind\` set to the kind in parentheses; if the same name exists with the same kind, each one is listed with the pages it belongs to and is related to (unrelated ones show their modified time and first sentence), and each line ends with a path (a short ID for Sources) — let the user choose by what it belongs to and is related to, then pass the chosen path back unchanged; **the path is only for passing back, no need to read it out to the user**.
-
-When the neighborhood has more than 50 nodes, only the 50 with the most edges are returned; the last line says how many more and how to narrow down.
-
-**This tool needs the Reading app running**: relations between pages are stored in the wiki files and can't be read while the app is closed; you'll get a sentence asking the user to open the app — don't piece together a relation map with other tools.`,
+**Mention the time**: the user may be chatting from a phone or the web, and the app state may be from hours ago. When you use the result, add "based on X currently open in the app"; if \`captured_at\` is long ago, say so, so the user can correct you.`,
     inputSchema: {
       type: 'object',
-      properties: {
-        center: {
-          type: 'string',
-          description:
-            'Mode 2: what to center on — a page title, Source title, page path or Source short ID, fuzzy-matched; returns candidates when nothing matches. '
-            + 'Pass back here, unchanged, the path / short ID at the end of a duplicate-name candidate line',
-        },
-        kind: {
-          type: 'string',
-          enum: ['主题', '原文', '总结页', '概念', '实体', '摘录', '主题总结'],
-          description: 'Mode 2: which kind center is, optional; pass the Chinese value exactly: "主题" (Topic) / "原文" (Source) / "总结页" (source summary page) / "概念" (concept) / "实体" (entity) / "摘录" (excerpts) / "主题总结" (Topic summary). When the same name exists with different kinds, copy the kind in parentheses from the duplicate-name error',
-        },
-        hops: {
-          type: 'number',
-          description: 'Mode 2: how many hops of neighborhood, default 1, at most 2; more than 2 is rejected',
-        },
-        topic: {
-          type: 'string',
-          description: 'Limit the scope to this Topic, optional; works in both modes',
-        },
-        format: {
-          type: 'string',
-          enum: ['concise', 'detailed'],
-          description: 'Level of detail, default concise',
-        },
-      },
+      properties: {},
+    },
+    annotations: {
+      title: 'See app context',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
     },
   },
 ];
 
-/** 按界面语言取工具清单：英文给 TOOLS_EN，其余一律中文版 TOOLS */
-export function toolDefs(lang: McpUiLanguage): McpToolDef[] {
+/** 按界面语言取源定义（两层形态）：英文给 TOOLS_EN，其余一律中文版 TOOLS */
+export function toolDefSources(lang: McpUiLanguage): McpToolDef[] {
   return lang === 'en' ? TOOLS_EN : TOOLS;
+}
+
+const builtDefs = new Map<string, McpToolDefOut[]>();
+
+/**
+ * 按界面语言取发给宿主的工具清单。layout 默认 'mcp'：description = summary + 空行 + rules；
+ * 'split'：description = summary（rules 用 toolRulesPrompt 放进系统提示词）。
+ * 同一语言同一拼法每次返回同一个数组。
+ */
+export function toolDefs(lang: McpUiLanguage, opts: { layout?: ToolDefLayout } = {}): McpToolDefOut[] {
+  const layout = opts.layout ?? 'mcp';
+  const key = `${lang === 'en' ? 'en' : 'zh'}:${layout}`;
+  let defs = builtDefs.get(key);
+  if (!defs) {
+    defs = toolDefSources(lang).map(({ name, summary, rules, inputSchema, annotations }) => ({
+      name,
+      description: layout === 'mcp' ? `${summary}\n\n${rules}` : summary,
+      inputSchema,
+      ...(annotations ? { annotations } : {}),
+    }));
+    builtDefs.set(key, defs);
+  }
+  return defs;
+}
+
+/** 六件的规则层按工具顺序拼成一段，每件前面一行「## 工具名」，给 split 拼法的系统提示词用 */
+export function toolRulesPrompt(lang: McpUiLanguage): string {
+  return toolDefSources(lang).map(tool => `## ${tool.name}\n\n${tool.rules}`).join('\n\n');
 }
 
 /** 工具名清单（分发时的白名单与错误文案用） */
@@ -1126,14 +1461,15 @@ export const MCP_TOOLS = TOOLS.map(tool => tool.name) as readonly string[];
 
 /**
  * 可本地执行的工具：分发时**先探 app**，开着就转发过去，没开才在无头侧本地执行。
- * 读三件之外还有 write_feed_digest——它会写数据（不是只读），但只写 wiki 根下不进索引的 digests/，
+ * 读两件之外，edit_page 的速递 create（kind=速递）也走这条路，但它不在这张表里——edit_page 其余动作
+ * 一律转发 app，按入参选路在 packages/mcp 的 dispatch 里判。速递只写 wiki 根下不进索引的 digests/，
  * 无头侧直接写文件就够（开发方案 §2.4）。
  * check_feeds 在 app 关着时退化为只读库、不拉新（返回里注明「数据截至上次拉取」）；
- * get_relation_map 在本地那一档没有降级版，直接让用户去开 app（见 packages/mcp 的 runLocally）。
+ * browse_topics 的 map 在本地那一档没有降级版，直接让用户去开 app；
+ * get_app_context 在本地那一档回「app 没开、没有现场」（headlessAppContext）。
  */
 export const LOCAL_MCP_TOOLS = [
   'check_feeds',
   'browse_topics',
-  'get_relation_map',
-  'write_feed_digest',
+  'get_app_context',
 ] as const;

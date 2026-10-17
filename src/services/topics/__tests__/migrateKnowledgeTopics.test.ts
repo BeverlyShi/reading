@@ -79,7 +79,10 @@ const knowledge = ({ bookIds, parent = [] }: { bookIds?: string[]; parent?: stri
   `---\ncreated_at: 2026-09-01\n${bookIds ? `book_ids:\n${bookIds.map(id => `  - ${id}\n`).join('')}` : ''}relations:\n${
     parent.length ? `  parent:\n${parent.map(name => `    - ${name}\n`).join('')}` : '  parent: []\n'}${RELS}---\n\n${body}`;
 
-const parentOf = (rel: string) => parsePage(fs.files.get(rel)!).meta.relations.parent;
+const parentOf = (rel: string) => {
+  const { topic } = parsePage(fs.files.get(rel)!).meta;
+  return topic ? [topic] : [];
+};
 
 beforeEach(async () => {
   fs.files.clear();
@@ -121,7 +124,7 @@ describe('a · book_ids 改成正文书引用行', () => {
 });
 
 describe('b · parent 已有主题', () => {
-  it('只留第一个主题且排最前，指向非主题的值保留在后', async () => {
+  it('只留第一个主题写成 topic，指向非主题的值进正文「相关」一行', async () => {
     fs.files.set('questions/甲.md', topic());
     fs.files.set('questions/乙.md', topic());
     fs.files.set('concepts/利率.md', knowledge({}));
@@ -129,7 +132,8 @@ describe('b · parent 已有主题', () => {
 
     const result = await run();
 
-    expect(parentOf('concepts/久期.md')).toEqual(['乙', '利率']);
+    expect(parentOf('concepts/久期.md')).toEqual(['乙']);
+    expect(fs.files.get('concepts/久期.md')!.trimEnd().endsWith('相关：[[利率]]')).toBe(true);
     expect(result.topicsChanged).toEqual(['concepts/久期.md']);
   });
 
@@ -159,7 +163,7 @@ describe('c · 老页推主题', () => {
     expect(body.trim()).toBe('[[book:b2]] [[book:b9]]\n\n正文');
   });
 
-  it('平分按主题标题 zh 排序取第一；parent 里原有的非主题值保留在后', async () => {
+  it('平分按主题标题 zh 排序取第一；parent 里原有的非主题值进正文「相关」一行', async () => {
     fs.files.set('questions/B 主题.md', topic([], '[[实体甲]]'));
     fs.files.set('questions/A 主题.md', topic([], '[[实体甲]]'));
     fs.files.set('concepts/上位.md', knowledge({}));
@@ -167,7 +171,8 @@ describe('c · 老页推主题', () => {
 
     await run();
 
-    expect(parentOf('entities/实体甲.md')).toEqual(['A 主题', '上位']);
+    expect(parentOf('entities/实体甲.md')).toEqual(['A 主题']);
+    expect(fs.files.get('entities/实体甲.md')!.trimEnd().endsWith('相关：[[上位]]')).toBe(true);
   });
 
   it('都是 0 分：留 parent: []，不写盘；没被总结 / 主题引用、只被没主题的总结引用也算 0', async () => {

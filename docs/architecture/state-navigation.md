@@ -48,7 +48,7 @@
 ## 知识库关系地图
 
 - `services/wiki/relationMap.ts` 从当前索引的五类页面与来源 `bookId` 建图，一书可连多个来源；
-  归属书边只来自页头（摘录 `book_id`，主题 / 概念 / 实体 `book_ids`）与正文书链接。同端点边合并，但保留每种关系的方向；冲突红线、其余中性线。
+  连线只有三种（2026-10-17 需求四）：正文链接、主题收录（主题 → `book_ids` 的书与页头 `topic` 写它的总结 / 概念 / 实体）、摘录挂原文（`book_id`）。同端点边合并，但保留每种关系的方向；一律中性线。
 - 普通页面的小图、大图、侧边弹出图使用完整关系网络及同一套持久坐标。学习主题只过滤展示相关范围，布局与坐标清理仍以完整可信索引为准；不采用独立局部布局。
   所有页面复用 `KnowledgeMap` 和 `GraphNodeGlyph`；输出星图及内外圈、面包屑、光标自动跟随已移除。
 - `WikiPageShell` 持有普通地图实例、嵌入目标与放大状态；主页面是稳定锚点，聚焦栏当前标签只影响右栏元信息。
@@ -193,7 +193,7 @@
   - 「⋯」是 `TopicActionsMenu`（固定 / 状态单选 / 重命名 / 删除），状态图标统一为 `StatusRing`（待研究空心圈 / 研究中半圈 / 阶段完成实心对勾）。
 - 旧分组横幅 `LegacyGroupsBanner` 在文件夹 / 列表 / 看板布局的内容最上方，迁移逻辑见 `services/topics/legacyGroups.ts`。
 - 改名 `services/topics/renameTopic.ts`：新建 + 删旧，改写全库指向旧主题的 `[[…]]`、`[文字](路径.md)`（含 URL 编码、
-  尖括号写法）、页头 `relations` 各字段与原生主题的 wikiLink 节点 / link 标记，全部 `markUserEdit`，并搬标签布局与固定列表。
+  尖括号写法）、页头 `topic`（与迁移前老页头 `relations` 各字段）与原生主题的 wikiLink 节点 / link 标记，全部 `markUserEdit`，并搬标签布局与固定列表。
 - 状态显示文案 待研究 / 研究中 / 阶段完成（`STATUS_LABEL`），磁盘值 未解答 / 部分回答 / 已回答 不变。原 `QuestionColumns`
   三列看板与跨列拖动已删除，`pageView.groupQuestionsByStatus` 随之删除（2026-10-07 起由「显示」面板里的看板布局 `TopicsBoard` 重新提供）。
 
@@ -224,7 +224,7 @@
     `WikiPage` 负责落盘、刷新、开标签（`openPeek(rel, { editing: true })`，光标落正文末尾）、高亮新行与撤销。
     页尾资料 chip 一律打开原文；概念 / 实体仍由共享横幅的编辑态控制。（内容总结与它的「写内容总结」入口已在批 ②B 退役。）
   - 文件夹最多两层（界面限制）：二级文件夹的「+」里没有新建文件夹，拖动不许移成第三层；存量多层数据照常显示、不迁移。
-- **新建文档** `services/topics/createOutput.ts`：`输出/未命名文档.md`（重名加 2、3…），页头 `relations.parent` 写主题、正文留空，
+- **新建文档** `services/topics/createOutput.ts`：`输出/未命名文档.md`（重名加 2、3…），页头 `topic` 写主题、正文留空，
   刷新树与索引后在聚焦栏开标签，带一次性意图 `openPeek(rel, { focusTitle: true })`：卡片挂上后聚焦标题框并全选，
   直接打字就替换默认名，回车后光标进正文末尾。撤销 = 关标签 → `discardWikiWrites(root, rel)`（各自动保存实例丢掉这一页欠着的写、
   停在这一页时不再写它，换到别页再换回来（如同名重建）照常写，已发出的写盘等它落完）→ 删文件，关标签时的卸载保存不会把文件写回来。
@@ -242,7 +242,7 @@
   只读（读取中）时不给入口；有待审查改动不影响（页面不再因审查只读）。判断一律看索引（草稿投影）里的 `WikiPage.noResearchNote`，工作台与主区同一来源。
 - **存量主题的正文迁移**：打开一个还没迁过的主题（索引里没有 `noResearchNote`）且可写时跑一次
   `services/topics/migrateTopicNote.ts`：`discardWikiWrites(root, 主题 rel)` → 正文非空就 `docToMarkdown` 转成
-  `输出/研究笔记.md`（重名依次「研究笔记 2」「研究笔记 3」…，页头 `relations.parent` 写主题，于是落在这个主题的工作台里）→
+  `输出/研究笔记.md`（重名依次「研究笔记 2」「研究笔记 3」…，页头 `topic` 写主题，于是落在这个主题的工作台里）→
   `deleteResearchNote`（并入正文引用的资料、清空正文、打 `noResearchNote`，口径见 data-model）→ `doc.adoptSavedContent(新全文)`
   → `resumeWikiWrites` → 刷新树与索引 → toast「已把研究笔记转成文档「…」，在工作台里」；正文本来就是空的只打标记、不出 toast。
   先建文档再清主题：中途失败正文还在，下次打开再迁（本次会话里同一个主题不重试）。有待审查改动也照迁（页面不再因审查只读）。

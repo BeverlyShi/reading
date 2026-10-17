@@ -26,7 +26,6 @@ const {
   bookReferencesLine, knowledgePageContent,
 } = await import('../createKnowledge');
 
-const RELATIONS = 'relations:\n  parent: []\n  children: []\n  related: []\n  depends_on: []\n  conflicts_with: []\n';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -131,25 +130,25 @@ describe('checkKnowledgeName', () => {
 describe('页头模板', () => {
   const today = new Date(2026, 8, 4);
 
-  it('摘录页：created_at + book_id + 五项空 relations，正文空', async () => {
+  it('摘录页：created_at + book_id，正文空', async () => {
     const content = excerptPageContent('b1', today);
-    expect(content).toBe(`---\ncreated_at: 2026-09-04\nbook_id: b1\n${RELATIONS}---\n\n`);
+    expect(content).toBe('---\ncreated_at: 2026-09-04\nbook_id: b1\n---\n\n');
     const index = await indexOf({ 'excerpts/新.md': content });
     expect(index.byRel.get('excerpts/新.md')).toMatchObject({ bookId: 'b1', parseWarnings: [] });
   });
 
-  it('概念 / 实体：parent 写主题（单元素），不写 book_ids；书写成正文开头的一行书引用', async () => {
+  it('概念 / 实体：topic 写主题，不写 book_ids；书写成正文开头的一行书引用', async () => {
     const content = knowledgePageContent('主题一', [], today);
-    expect(content).toBe(`---\ncreated_at: 2026-09-04\n${RELATIONS.replace('  parent: []\n', '  parent:\n    - 主题一\n')}---\n\n`);
+    expect(content).toBe('---\ncreated_at: 2026-09-04\ntopic: 主题一\n---\n\n');
     const withBooks = knowledgePageContent('主题一', ['b1', 'b2', 'b1'], today);
     expect(withBooks).toBe(`${content}[[book:b1]] [[book:b2]]\n`);
     const index = await indexOf({ 'questions/主题一.md': '---\n---\n\n', 'concepts/新.md': withBooks });
-    expect(index.byRel.get('concepts/新.md')).toMatchObject({ bookIds: [], parseWarnings: [], relations: { parent: ['主题一'] } });
+    expect(index.byRel.get('concepts/新.md')).toMatchObject({ bookIds: [], parseWarnings: [], topic: '主题一' });
     expect(index.byRel.get('concepts/新.md')!.linkNames).toEqual(['book:b1', 'book:b2']);
   });
 
-  it('推不出主题（空串）写成 parent: []', () => {
-    expect(knowledgePageContent('  ', [], today)).toBe(`---\ncreated_at: 2026-09-04\n${RELATIONS}---\n\n`);
+  it('推不出主题（空串）就不写 topic', () => {
+    expect(knowledgePageContent('  ', [], today)).toBe('---\ncreated_at: 2026-09-04\n---\n\n');
   });
 
   it('书引用行：去重、去空白、同一行空格隔开；没有书是空串', () => {
@@ -185,7 +184,7 @@ describe('落盘', () => {
     const rel = await createKnowledgePage('/wiki', { kind: 'entity', name: ' Anthropic ', topicTitle: '主题一', bookIds: ['b1'] });
     expect(rel).toBe('entities/Anthropic.md');
     expect(state.calls).toEqual(['seed', 'create:entities/Anthropic.md', 'mark:entities/Anthropic.md']);
-    expect(state.files.get(rel)).toContain('  parent:\n    - 主题一\n');
+    expect(state.files.get(rel)).toContain('topic: 主题一\n');
     expect(state.files.get(rel)).not.toContain('book_ids');
     expect(state.files.get(rel)).toMatch(/---\n\n\[\[book:b1\]\]\n$/);
 

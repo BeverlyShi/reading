@@ -19,7 +19,7 @@
  */
 
 import { stripBlockId } from './blockIds';
-import { parsePage, type QuestionStatus, type WikiRelations } from './frontmatter';
+import { parsePage, type QuestionStatus } from './frontmatter';
 import { extractLinks, normalizeLinkRel, normalizeLinkTarget } from './links';
 import { listTree, readFile, type WikiEntry } from './wikiService';
 import { bookIdFromTarget, collectReferenceBooks } from './bookReference';
@@ -76,7 +76,10 @@ export interface WikiPage<T extends LegacyAwarePageType = WikiPageType> {
   /** 文件修改时间（毫秒），来自列树；取不到就只剩 createdAt 可显示 */
   mtimeMs: number | null;
   mergedFrom: string[];
-  relations: WikiRelations;
+  /** 总结 / 概念 / 实体属于哪个主题（页头 topic，老页读 relations.parent 第一个）；其余类型为 null */
+  topic: string | null;
+  /** 页头里还留着老的 relations 块，待 migratePageRelations 迁 */
+  legacyRelations?: boolean;
   /** 摘录页页头的 book_id（遗留的内容总结也写它） */
   bookId: string | null;
   /** 主题、概念、实体页头直接关联的原书 id */
@@ -100,7 +103,7 @@ export interface WikiPage<T extends LegacyAwarePageType = WikiPageType> {
 export interface WikiIndex<T extends LegacyAwarePageType = WikiPageType> {
   byRel: Map<string, WikiPage<T>>;
   byType: Record<T, WikiPage<T>[]>;
-  /** rel → 链到它的页面 rel[]（正文 outLinks + relations 一起反推） */
+  /** rel → 正文链到它的页面 rel[]（由 outLinks 反推；页头的 topic 是归属，不算链接） */
   backlinks: Map<string, string[]>;
   /** book id → 摘录页 rel；摘录页页头同样写 book_id，一份资料正常只有一页 */
   bookIdToExcerpts: Map<string, string[]>;
@@ -185,7 +188,8 @@ type PageSeed =
       createdAt: string | null;
       mtimeMs: number | null;
       mergedFrom: string[];
-      relations: WikiRelations;
+      topic: string | null;
+      legacyRelations?: boolean;
       bookId: string | null;
       bookIds: string[];
       referenceBooks?: Record<string, string>;
@@ -250,7 +254,8 @@ function seedFromText(rel: string, text: string, mtimeMs: number | null): Exclud
     createdAt: parsed.meta.createdAt,
     mtimeMs,
     mergedFrom: parsed.meta.mergedFrom,
-    relations: parsed.meta.relations,
+    topic: parsed.meta.topic,
+    ...(parsed.meta.legacyRelations ? { legacyRelations: true } : {}),
     bookId: parsed.meta.bookId,
     bookIds: parsed.meta.bookIds,
     referenceBooks: native ? collectReferenceBooks(native.doc) : {},
@@ -261,10 +266,10 @@ function seedFromText(rel: string, text: string, mtimeMs: number | null): Exclud
   };
 }
 
-type LinkFields = Pick<WikiPage<LegacyAwarePageType>, 'title' | 'linkNames' | 'relations' | 'bookId'> & { bookIds?: string[] };
+type LinkFields = Pick<WikiPage<LegacyAwarePageType>, 'title' | 'linkNames' | 'topic' | 'bookId'> & { bookIds?: string[] };
 
 function signatureOf(fields: LinkFields): string {
-  return JSON.stringify([fields.title, fields.linkNames, fields.relations, fields.bookId, fields.bookIds ?? []]);
+  return JSON.stringify([fields.title, fields.linkNames, fields.topic, fields.bookId, fields.bookIds ?? []]);
 }
 
 /**
@@ -307,7 +312,8 @@ function assembleIndex(seeds: PageSeed[], types: readonly LegacyAwarePageType[])
       createdAt: seed.createdAt,
       mtimeMs: seed.mtimeMs,
       mergedFrom: seed.mergedFrom,
-      relations: seed.relations,
+      topic: seed.topic,
+      ...(seed.legacyRelations ? { legacyRelations: true } : {}),
       bookId: seed.bookId,
       bookIds: seed.bookIds,
       referenceBooks: seed.referenceBooks ?? {},
@@ -364,7 +370,7 @@ function assembleIndex(seeds: PageSeed[], types: readonly LegacyAwarePageType[])
     return hit.rel;
   };
 
-  // 第三遍：落 outLinks / 悬空链接，并由 outLinks + relations 一起反推入链
+  // 第三遍：落 outLinks / 悬空链接，并由 outLinks 反推入链
   const backlinks = new Map<string, Set<string>>();
   const addBacklink = (target: string, from: string) => {
     if (target === from) return; // 自引不算入链
@@ -384,17 +390,6 @@ function assembleIndex(seeds: PageSeed[], types: readonly LegacyAwarePageType[])
       } else if (!page.danglingLinks.includes(name)) {
         page.danglingLinks.push(name);
       }
-    }
-    const related = [
-      ...page.relations.parent,
-      ...page.relations.children,
-      ...page.relations.related,
-      ...page.relations.dependsOn,
-      ...page.relations.conflictsWith,
-    ];
-    for (const name of related) {
-      const target = resolve(name, page);
-      if (target) addBacklink(target, page.rel);
     }
   }
 
@@ -420,7 +415,8 @@ function seedOfPage(page: WikiPage<LegacyAwarePageType>): PageSeed {
     createdAt: page.createdAt,
     mtimeMs: page.mtimeMs,
     mergedFrom: page.mergedFrom,
-    relations: page.relations,
+    topic: page.topic,
+    legacyRelations: page.legacyRelations,
     bookId: page.bookId,
     bookIds: page.bookIds ?? [],
     referenceBooks: page.referenceBooks,

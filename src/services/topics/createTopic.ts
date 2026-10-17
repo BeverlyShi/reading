@@ -41,12 +41,6 @@ export function questionTemplate(status: QuestionStatus): string {
 status: ${status}
 created_at: ${today}
 book_ids: []
-relations:
-  parent: []
-  children: []
-  related: []
-  depends_on: []
-  conflicts_with: []
 ---
 
 `;

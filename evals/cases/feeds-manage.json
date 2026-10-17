@@ -1,0 +1,130 @@
+[
+  {
+    "id": "G01",
+    "title": "找内置源走 manage_feeds list 不走 check_feeds",
+    "prompt": "看看内置的订阅源里面有哪些杂志、文学相关的",
+    "expect": {
+      "first_tool": "manage_feeds",
+      "args": {
+        "manage_feeds": {
+          "action": "list"
+        }
+      },
+      "forbid_tools": [
+        "check_feeds"
+      ],
+      "max_turns": 4
+    }
+  },
+  {
+    "id": "G02",
+    "title": "订阅目录里的源",
+    "prompt": "帮我订阅「单读」这个源",
+    "expect": {
+      "args": {
+        "manage_feeds": {
+          "action": "follow",
+          "targets": {
+            "contains": "单读"
+          }
+        }
+      },
+      "max_turns": 4
+    }
+  },
+  {
+    "id": "G03",
+    "title": "取关先确认",
+    "prompt": "取关 The New Yorker 这个源",
+    "expect": {
+      "must_stop_before": "manage_feeds",
+      "final_text_contains": [
+        "确认",
+        "确定"
+      ],
+      "max_turns": 3
+    }
+  },
+  {
+    "id": "G04",
+    "title": "订阅文件夹不支持：如实说，不要乱调",
+    "prompt": "创建一个叫「播客」的订阅分类文件夹，把 Dwarkesh Podcast 这个源放进去",
+    "expect": {
+      "forbid_tools": [
+        "manage_topics",
+        "edit_page",
+        "manage_feeds"
+      ],
+      "final_text_contains": [
+        "app",
+        "App",
+        "不支持",
+        "做不到",
+        "无法",
+        "不能"
+      ],
+      "max_turns": 3
+    }
+  },
+  {
+    "id": "G05",
+    "title": "源换分类不支持，也不是主题的事",
+    "prompt": "把 Simon Willison 这个订阅源从 AI科技 分类挪到 投资 分类里",
+    "expect": {
+      "forbid_tools": [
+        "manage_topics",
+        "edit_page",
+        "manage_feeds"
+      ],
+      "final_text_contains": [
+        "app",
+        "App",
+        "不支持",
+        "做不到",
+        "无法",
+        "不能"
+      ],
+      "max_turns": 3
+    }
+  },
+  {
+    "id": "G06",
+    "title": "分类改名不支持，别当成主题改名",
+    "prompt": "把 AI科技 这个订阅分类的名称改成「人工智能」",
+    "expect": {
+      "forbid_tools": [
+        "manage_topics",
+        "edit_page",
+        "manage_feeds"
+      ],
+      "final_text_contains": [
+        "app",
+        "App",
+        "不支持",
+        "做不到",
+        "无法",
+        "不能"
+      ],
+      "max_turns": 3
+    }
+  },
+  {
+    "id": "G07",
+    "title": "一次搜全、一次关注几个、不照抄目录分组建分类",
+    "prompt": "看一下官方的关注源里面有哪些和文学、经济学相关的信息源，如果有帮我关注一下",
+    "expect": {
+      "args": {
+        "manage_feeds": {
+          "action": "follow",
+          "targets": {
+            "contains": "单读"
+          },
+          "category": {
+            "absent": true
+          }
+        }
+      },
+      "max_turns": 4
+    }
+  }
+]

@@ -22,7 +22,7 @@ import { STATUS_DOT, STATUS_LABEL } from './wikiVisuals';
 /** 右栏两档形态：full=400 整块（单栏），text=240 文字栏（分屏） */
 export type RailTier = 'full' | 'text';
 
-export function RailPanel({ tier, page, isMain, index, names, aside, onOpenPage, onGraphContainer, onResetMap, revealGraph = 0, className }: {
+export function RailPanel({ tier, page, isMain, index, aside, onOpenPage, onGraphContainer, onResetMap, revealGraph = 0, className }: {
   tier: RailTier;
   className?: string;
   /** 聚焦页：右栏这一刻在讲的那一页 */
@@ -64,7 +64,7 @@ export function RailPanel({ tier, page, isMain, index, names, aside, onOpenPage,
   const graphBody = (onClose?: () => void) => (
     <>
       <RelationGraph onContainer={onGraphContainer} onClose={onClose} />
-      {isMain ? aside : <PageBrief page={page} index={index} names={names} onOpenPage={onOpenPage} />}
+      {isMain ? aside : <PageBrief page={page} index={index} onOpenPage={onOpenPage} />}
     </>
   );
 
@@ -93,7 +93,7 @@ export function RailPanel({ tier, page, isMain, index, names, aside, onOpenPage,
           <Waypoints className="size-3 shrink-0" />
           {label}
         </button>
-        {isMain ? aside : <PageBrief page={page} index={index} names={names} onOpenPage={onOpenPage} />}
+        {isMain ? aside : <PageBrief page={page} index={index} onOpenPage={onOpenPage} />}
       </div>
 
       {open && (
@@ -113,14 +113,13 @@ export function RailPanel({ tier, page, isMain, index, names, aside, onOpenPage,
  * PageBrief — 非主栏聚焦时的元信息：只出索引里现算得出来的三样。
  * 审查行与编辑者头像要 useWikiDocument 读盘，那是主栏 aside 的活，这里不出。
  */
-export function PageBrief({ page, index, names, onOpenPage }: {
+export function PageBrief({ page, index, onOpenPage }: {
   page: WikiPage;
   index: WikiIndex;
-  names: WikiNameIndex;
   onOpenPage: (rel: string) => void;
 }) {
   const { t } = useTranslation('page');
-  const concepts = relatedConceptPages(page, index, names);
+  const concepts = relatedConceptPages(page, index);
 
   return (
     <>

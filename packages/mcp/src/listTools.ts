@@ -5,8 +5,8 @@
  * 列工具，所以切语言后要开新对话才会换说明。单独成文件是为了不起 stdio、不开库也能测。
  */
 
-import { toolDefs, type McpToolDef, type McpToolDeps } from '@reading/core/tools';
+import { toolDefs, type McpToolDefOut, type McpToolDeps } from '@reading/core/tools';
 
-export async function listTools(deps: Pick<McpToolDeps, 'uiLanguage'>): Promise<{ tools: McpToolDef[] }> {
+export async function listTools(deps: Pick<McpToolDeps, 'uiLanguage'>): Promise<{ tools: McpToolDefOut[] }> {
   return { tools: toolDefs(await deps.uiLanguage()) };
 }

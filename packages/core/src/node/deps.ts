@@ -19,6 +19,7 @@ import { createNodeRetrievalPortsWithProbe } from './retrievalPorts.js';
 import { createNodeSearchBooks } from './searchBooks.js';
 import type { SqlExecutor } from '../db/types.js';
 import { DIGEST_DIR, digestRel, isDigestDate, parentTopicsOf, parseDigestFile } from '../tools/digest.js';
+import { parseTerms } from '../tools/browseTopics.js';
 import { normalizeUiLanguage } from '../tools/lang.js';
 import {
   McpToolError,
@@ -287,21 +288,22 @@ export async function listFeedItemsFromDb(
     params.push(...query.statuses);
   }
   if (query.since != null) {
-    where.push('COALESCE(published_at, fetched_at) >= ?');
+    where.push('fetched_at >= ?');
     params.push(query.since);
   }
   if (query.until != null) {
-    where.push('COALESCE(published_at, fetched_at) <= ?');
+    where.push('fetched_at <= ?');
     params.push(query.until);
   }
-  if (query.query) {
+  // 按词匹配，口径同 src/services/feed/feedRepo.ts 的 buildSearchItemsQuery
+  for (const term of query.query ? parseTerms(query.query) : []) {
     where.push("(lower(title) LIKE ? ESCAPE '\\' OR lower(COALESCE(summary, '')) LIKE ? ESCAPE '\\')");
-    params.push(likeParam(query.query), likeParam(query.query));
+    params.push(likeParam(term), likeParam(term));
   }
 
   let sql = `SELECT ${FEED_ITEM_COLUMNS} FROM feed_items`;
   if (where.length) sql += ` WHERE ${where.join(' AND ')}`;
-  sql += ' ORDER BY COALESCE(published_at, fetched_at) DESC';
+  sql += ' ORDER BY fetched_at DESC';
   if (query.limit != null) {
     sql += ' LIMIT ?';
     params.push(query.limit);
@@ -316,11 +318,11 @@ export async function countFeedUpdatesFromDb(
   todayStart: number,
   todayEnd: number,
 ): Promise<McpFeedUpdateCount[]> {
-  // 「今天」的口径与 listFeedItemsFromDb 的 since / until 一致：发布时间，没有就用到达时间
+  // 「今天」的口径与 listFeedItemsFromDb 的 since / until 一致：拉到本机的时间
   const rows = await db.select<Array<{ feed_id: string; unseen: number; today: number }>>(
     `SELECT feed_id,
             SUM(CASE WHEN status = 'unseen' THEN 1 ELSE 0 END) AS unseen,
-            SUM(CASE WHEN COALESCE(published_at, fetched_at) BETWEEN ? AND ? THEN 1 ELSE 0 END) AS today
+            SUM(CASE WHEN fetched_at BETWEEN ? AND ? THEN 1 ELSE 0 END) AS today
        FROM feed_items GROUP BY feed_id`,
     [todayStart, todayEnd],
   );
@@ -347,7 +349,7 @@ export async function listFeedItemsFetchedBetweenFromDb(
   end: number,
 ): Promise<McpFeedItem[]> {
   const rows = await db.select<FeedItemRow[]>(
-    `SELECT ${FEED_ITEM_COLUMNS} FROM feed_items WHERE fetched_at > ? AND fetched_at <= ? ORDER BY fetched_at`,
+    `SELECT ${FEED_ITEM_COLUMNS} FROM feed_items WHERE fetched_at >= ? AND fetched_at <= ? ORDER BY fetched_at`,
     [start, end],
   );
   return rows.map(toMcpFeedItem);
@@ -474,7 +476,7 @@ export async function listResearchTopicsFromDir(root: string): Promise<string[]>
   return [...new Set(names)];
 }
 
-/** 主题总结：`输出/*.md`，挂在哪些研究主题下读页头 relations.parent */
+/** 总结：`输出/*.md`，属于哪个研究主题读页头 topic（老页读 relations.parent） */
 export async function listTopicSummariesFromDir(root: string): Promise<McpTopicSummary[]> {
   const files = (await listNames(path.join(root, OUTPUT_DIR))).filter(name => /\.md$/i.test(name));
   const summaries: McpTopicSummary[] = [];

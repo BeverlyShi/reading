@@ -90,12 +90,12 @@ export function firstSentence(body: string): string {
   return [...sentence].length > SENTENCE_MAX ? `${[...sentence].slice(0, SENTENCE_MAX).join('')}…` : sentence;
 }
 
-/** 量词：原文论份、主题论个、主题总结论篇，其余页面论张（「概念」说成「概念页」）；英文不分量词 */
+/** 量词：原文论份、主题论个、总结论篇，其余页面论张（「概念」说成「概念页」）；英文不分量词 */
 function countPhrase(count: number, label: string, lang: McpUiLanguage): string {
   if (lang === 'en') return `${count} items of type "${label}"`;
   if (label === '原文') return `${count} 份原文`;
   if (label === '主题') return `${count} 个主题`;
-  if (label === '主题总结') return `${count} 篇主题总结`;
+  if (label === '总结') return `${count} 篇总结`;
   return `${count} 张${label.endsWith('页') ? label : `${label}页`}`;
 }
 
@@ -258,7 +258,7 @@ export function wikiLinks(body: string): string[] {
   return found;
 }
 
-/** 主题总结的所属：属于哪个主题（get_relation_map 的候选事实也用这句） */
+/** 总结的所属：属于哪个主题（get_relation_map 的候选事实也用这句） */
 export function topicOwnerText(topics: readonly string[], lang: McpUiLanguage): string {
   if (lang === 'en') return topics.length ? `in topic ${topics.join(', ')}` : 'not in any topic';
   return topics.length ? `属于 ${topics.join('、')} 主题` : '不属于任何主题';
@@ -275,21 +275,13 @@ export function bookOwnerText(titles: readonly string[], lang: McpUiLanguage): s
   return titles.length ? `挂在${titles.map(title => `《${title}》`).join('')}上` : '没挂原文';
 }
 
-const relationNames = (page: McpWikiPage) => [
-  ...page.relations.parent,
-  ...page.relations.children,
-  ...page.relations.related,
-  ...page.relations.dependsOn,
-  ...page.relations.conflictsWith,
-];
-
 /**
- * 一张 wiki 页面的候选事实：所属（主题页说主题，其余说挂在哪份原文上）、关联（自己页头的关系、
- * 别的页头里指向它的关系、正文里的链接）、修改时间与正文。readBody 给的是去掉页头的正文。
+ * 一张 wiki 页面的候选事实：所属（总结 / 概念 / 实体说主题，其余说挂在哪份原文上）、关联（正文里的链接）、
+ * 修改时间与正文。readBody 给的是去掉页头的正文。
  */
 export async function wikiPageFacts(
   page: McpWikiPage,
-  pages: readonly McpWikiPage[],
+  _pages: readonly McpWikiPage[],
   books: readonly McpBook[],
   readBody?: (page: McpWikiPage) => Promise<string>,
   lang: McpUiLanguage = 'zh',
@@ -315,10 +307,6 @@ export async function wikiPageFacts(
     seen.add(key);
     related.push(title);
   };
-  relationNames(page).forEach(add);
-  for (const other of pages) {
-    if (other !== page && relationNames(other).some(name => norm(name) === self)) add(other.title);
-  }
   if (body) wikiLinks(body).forEach(add);
 
   return { owner, related, updatedAt: page.updatedAt, body };

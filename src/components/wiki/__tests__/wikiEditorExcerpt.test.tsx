@@ -19,7 +19,6 @@ vi.mock('@/stores/wikiStore', () => ({
 }));
 
 const { WikiEditor } = await import('@/components/wiki/WikiEditor');
-const { emptyRelations } = await import('@/services/wiki/frontmatter');
 const { normalizeLinkTarget } = await import('@/services/wiki/links');
 type WikiPage = import('@/services/wiki/wikiIndex').WikiPage;
 
@@ -31,7 +30,7 @@ const SOURCE_PAGE: WikiPage = {
   createdAt: null,
   mtimeMs: null,
   mergedFrom: [],
-  relations: emptyRelations(),
+  topic: null,
   bookId: null,
   summary: '',
   outLinks: [],

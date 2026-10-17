@@ -1,7 +1,7 @@
 /**
  * createOutput — 主题工作台「新建文档」的落盘口径（主题书架合并 · 批 4）。
  *
- * 文档 = `输出/` 下的一篇 markdown，页头 `relations.parent` 写主题：文档挂在哪个主题，只看这一条
+ * 文档 = `输出/` 下的一篇 markdown，页头 `topic` 写主题：文档属于哪个主题，只看这一条
  * （单一归属，恰好一个；正文里链到主题的 `[[…]]` 只是引用，见 outputTopicRels），正文本身开局是空的。
  * 文件名从「未命名总结」（英文界面「Untitled summary」）起，重名依次试「未命名总结 2」「未命名总结 3」……起名前缀可换（存量研究笔记迁移过来时用）。
  * 刷新文件树、索引与开标签留给调用方。
@@ -48,9 +48,9 @@ export function nextOutputRel(taken: Iterable<string>, name: string = untitledOu
   }
 }
 
-/** 新文档的初始内容：页头 relations.parent 写主题，正文留空 */
+/** 新文档的初始内容：页头 topic 写主题，正文留空 */
 export function outputFileContent(topicTitle: string): string {
-  return `---\nrelations:\n  parent:\n    - ${yamlListValue(topicTitle)}\n---\n\n`;
+  return `---\ntopic: ${yamlListValue(topicTitle)}\n---\n\n`;
 }
 
 /**

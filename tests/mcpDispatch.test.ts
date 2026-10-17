@@ -1,8 +1,9 @@
 /**
  * reading-mcp 的分发选路（packages/mcp/src/dispatch.ts）。
  *
- * 覆盖：write_feed_digest 与读三件同一条路——app 开着转发给 app，app 不在时在本进程里执行
- * （速递直接写进 wiki 目录）；get_relation_map 本地没有降级版；其余写工具只转发；未知工具列出全部七件。
+ * 覆盖：edit_page 的速递 create（kind=速递）与读三件同一条路——app 开着转发给 app，app 不在时在本进程里
+ * 执行（速递直接写进 wiki 目录）；edit_page 别的调用本地不执行；browse_topics 的 map 本地没有降级版；
+ * 其余写工具只转发；get_app_context 没开回「没有现场」、开着转发；未知工具列出全部七件。
  */
 
 import { describe, it, expect, vi } from 'vitest';
@@ -55,40 +56,66 @@ function ports(appRunning: boolean, deps = localDeps()): DispatchPorts & { deps:
   };
 }
 
-const DIGEST = { markdown: '今天就一条[[feed:abcd1234]]。' };
+const DIGEST = { action: 'create', kind: '速递', body: '今天就一条[[feed:abcd1234]]。' };
 
 describe('reading-mcp 分发', () => {
-  it('write_feed_digest：app 不在 → 本进程直接写速递，不转发', async () => {
+  it('edit_page 写速递：app 不在 → 本进程直接写速递，不转发', async () => {
     const p = ports(false);
-    const result = await execute('write_feed_digest', DIGEST, p) as { date: string };
+    const result = await execute('edit_page', DIGEST, p) as { date: string };
     expect(p.callApp).not.toHaveBeenCalled();
     expect(p.deps.written).toHaveLength(1);
     expect(p.deps.written[0][0]).toBe(result.date);
     expect(p.deps.written[0][1]).toContain('[[feed:abcd1234-full]]');
   });
 
-  it('write_feed_digest：app 开着 → 转发给 app（落盘后订阅页立刻刷新）', async () => {
+  it('edit_page 写速递：app 开着 → 转发给 app（落盘后订阅页立刻刷新）', async () => {
     const p = ports(true);
-    expect(await execute('write_feed_digest', DIGEST, p)).toEqual({ forwarded: true });
-    expect(p.callApp).toHaveBeenCalledWith('write_feed_digest', DIGEST);
+    expect(await execute('edit_page', DIGEST, p)).toEqual({ forwarded: true });
+    expect(p.callApp).toHaveBeenCalledWith('edit_page', DIGEST);
     expect(p.deps.written).toHaveLength(0);
   });
 
-  it('读工具同理：app 不在本地跑；get_relation_map 本地没有降级版', async () => {
+  it('runLocally 的 edit_page 只服务速递：别的 kind 走到本地说「app 没开」', async () => {
+    const { runLocally } = await import('../packages/mcp/src/dispatch');
+    await expect(runLocally('edit_page', { action: 'create', kind: '概念页', body: 'x' }, localDeps()))
+      .rejects.toThrow(/Reading app 未在运行，edit_page 用不了/);
+  });
+
+  it('读工具同理：app 不在本地跑；browse_topics 的 map 本地没有降级版', async () => {
     const p = ports(false);
-    await expect(execute('check_feeds', {}, p)).resolves.toMatchObject({ total_feeds: 1 });
-    await expect(execute('get_relation_map', {}, p)).rejects.toThrow(/app/);
+    await expect(execute('check_feeds', { action: 'list' }, p)).resolves.toMatchObject({ total_feeds: 1 });
+    await expect(execute('browse_topics', { action: 'map', title: 'x' }, p)).rejects.toThrow(/app/);
     expect(p.callApp).not.toHaveBeenCalled();
   });
 
-  it('其余写工具不看 app 在不在，一律转发', async () => {
+  it('其余写工具（含 edit_page 速递以外的调用）不看 app 在不在，一律转发', async () => {
     const p = ports(false);
     await execute('edit_page', { action: 'edit' }, p);
     expect(p.callApp).toHaveBeenCalledWith('edit_page', { action: 'edit' });
+    await execute('edit_page', { action: 'edit', kind: '速递', title: 'x' }, p);
+    expect(p.callApp).toHaveBeenCalledWith('edit_page', { action: 'edit', kind: '速递', title: 'x' });
     expect(p.isAppRunning).not.toHaveBeenCalled();
   });
 
-  it('未知工具列出全部七件', async () => {
-    await expect(execute('nope', {}, ports(false))).rejects.toThrow(/write_feed_digest/);
+  it('get_app_context：app 没开 → 本进程回 app_running: false 与一句「要问清楚」，不转发', async () => {
+    const p = ports(false);
+    const result = await execute('get_app_context', {}, p) as Record<string, unknown>;
+    expect(p.callApp).not.toHaveBeenCalled();
+    expect(result.app_running).toBe(false);
+    expect(Number.isNaN(Date.parse(result.captured_at as string))).toBe(false);
+    expect(result.note).toMatch(/app 没开/);
+    expect(Object.keys(result).sort()).toEqual(['app_running', 'captured_at', 'note']);
+  });
+
+  it('get_app_context：app 开着 → 转发给 app（现场在界面里）', async () => {
+    const p = ports(true);
+    expect(await execute('get_app_context', {}, p)).toEqual({ forwarded: true });
+    expect(p.callApp).toHaveBeenCalledWith('get_app_context', {});
+  });
+
+  it('未知工具列出全部六件', async () => {
+    await expect(execute('nope', {}, ports(false))).rejects.toThrow(/check_feeds \/ manage_feeds \/ browse_topics/);
+    await expect(execute('nope', {}, ports(false))).rejects.toThrow(/get_app_context/);
+    await expect(execute('nope', {}, ports(false))).rejects.not.toThrow(/write_feed_digest|get_relation_map/);
   });
 });

@@ -1,11 +1,12 @@
 /**
  * tools/manageTopics.ts — manage_topics 的工具语义层：主题这个**容器**。
  *
- * 五个动作显式传 action：create（新建，可顺手收一批东西进去）、rename（改名，级联改反链）、
- * set_status（三态）、delete（删主题，原文回未归类不删）、move（把东西收进主题，**唯一的收录入口**）。
+ * 五个动作显式传 action：create（新建，可顺手收一批东西进去；new_topics 一次建几个）、rename（改名，级联改反链，一次一个）、
+ * set_status（三态，topics 一次改几个）、delete（删主题，原文回未归类不删，topics 一次删几个）、
+ * move（把东西收进主题，**唯一的收录入口**）。一次几个时逐个给结果，一个失败不拖累其他的。
  *
- * **单一归属**：原文、主题总结、概念、实体都只属于一个主题，move 一律是「挪」（从原主题摘掉再放进），一次只认一个
- * 目标主题；原文可以挪回未归类，主题总结 / 概念 / 实体一定有主题、不能挪到未归类。正文里的引用不算归属。
+ * **单一归属**：原文、总结、概念、实体都只属于一个主题，move 一律是「挪」（从原主题摘掉再放进），一次只认一个
+ * 目标主题；原文可以挪回未归类，总结 / 概念 / 实体一定有主题、不能挪到未归类。正文里的引用不算归属。
  * 页面正文归 edit_page，看主题归 browse_topics。
  *
  * 这一件**只在 app 侧跑**（无头侧由 appBridge 整件转发）：主题文件、索引、导入链路全在前端，
@@ -82,8 +83,8 @@ const SOURCE_PAGE_TYPES: McpWikiPageType[] = ['source', 'excerpt'];
 const TOPIC_PAGE_TYPES: McpWikiPageType[] = ['output', 'concept', 'entity'];
 
 const TOPIC_PAGE_LABEL: Record<McpUiLanguage, Partial<Record<McpWikiPageType, string>>> = {
-  zh: { output: '主题总结', concept: '概念页', entity: '实体页' },
-  en: { output: 'topic summary', concept: 'concept page', entity: 'entity page' },
+  zh: { output: '总结', concept: '概念页', entity: '实体页' },
+  en: { output: 'summary', concept: 'concept page', entity: 'entity page' },
 };
 
 /** app 独有的能力缺席 = 无头侧误接了这件工具（写工具本该整件转发给 app） */
@@ -201,9 +202,102 @@ function introArg(args: Record<string, unknown>, action: string, lang: McpUiLang
   return intro;
 }
 
+// ── 一次几个 ────────────────────────────────────────────────────────────────
+
+/** topic（一个）与 topics（几个）合成一张名单，大小写不同算同一个，保持先后 */
+function topicNamesArg(args: Record<string, unknown>): string[] {
+  const seen = new Set<string>();
+  return [...asStringArray(args.topics), asString(args.topic).trim()].filter(name => {
+    const key = name.toLowerCase();
+    if (!name || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** 一次几个的回执：逐个结果 + 一句汇总 + 失败的怎么办 */
+function batchResult(
+  action: string,
+  rows: Array<Record<string, unknown> & { status: string }>,
+  done: string,
+  lang: McpUiLanguage,
+  extra: string = '',
+): Record<string, unknown> {
+  const ok = rows.filter(row => row.status !== 'failed').length;
+  const failed = rows.length - ok;
+  return {
+    action,
+    results: rows,
+    summary: pick(lang, {
+      zh: `${rows.length} 个里${done} ${ok} 个、失败 ${failed} 个。`,
+      en: `Of ${rows.length}: ${ok} ${done}, ${failed} failed.`,
+    }),
+    note: [
+      extra,
+      failed ? pick(lang, {
+        zh: '标 failed 的照 reason 处理（名字不命中时 reason 里有相近的，照着问用户），别的不用重做。',
+        en: 'Handle rows marked failed according to their reason (for unmatched names it lists close ones — ask the user); the others need no retry.',
+      }) : '',
+    ].filter(Boolean).join(' '),
+  };
+}
+
 // ── create ──────────────────────────────────────────────────────────────────
 
+/** new_topics 里的一项：{ name, intro, status? } */
+interface NewTopicSpec { name: string; intro: string; status: string }
+
+function newTopicsArg(args: Record<string, unknown>): NewTopicSpec[] {
+  const raw = Array.isArray(args.new_topics) ? args.new_topics : [];
+  return raw.map(item => {
+    const spec = (item && typeof item === 'object' ? item : { name: item }) as Record<string, unknown>;
+    return {
+      name: asString(spec.name).trim(),
+      intro: asString(spec.intro).replace(/\s+/g, ' ').trim(),
+      status: asString(spec.status).trim(),
+    };
+  }).filter(spec => spec.name || spec.intro);
+}
+
+/** 一次建几个：每个各带简介；顺手收东西（items）只在建一个时用，免得分不清哪条进哪个 */
+async function createMany(specs: NewTopicSpec[], args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
+  if (asStringArray(args.items).length) {
+    throw new McpToolError(pick(lang, {
+      zh: 'new_topics 一次建几个主题时不收 items：先建好，再用 move 分别把东西放进各个主题。本次没有动任何东西。',
+      en: 'items is not accepted when creating several topics with new_topics: create them first, then use move for each topic. Nothing was changed.',
+    }));
+  }
+  const add = requireApp(deps.createTopic, 'create', lang);
+  const world = await loadWorld(deps, 'create', lang);
+  const rows: Array<Record<string, unknown> & { status: string }> = [];
+  for (const spec of specs) {
+    try {
+      if (!spec.intro) introArg({}, 'create', lang);
+      checkNewName(spec.name, world);
+      const status = statusArg(spec.status, lang) || DEFAULT_STATUS;
+      const created = await add(spec.name, status, spec.intro);
+      // 后面的名字要和这一批里先建的比重名
+      world.refs.push({ name: spec.name, topicId: created.topicId, rel: created.rel, page: null } as unknown as FiledTopic);
+      rows.push({ topic: spec.name, status: 'created', topic_status: statusLabel(status, lang) });
+    } catch (e) {
+      rows.push({ topic: spec.name, status: 'failed', reason: errorText(e) });
+    }
+  }
+  return batchResult('create', rows, pick(lang, { zh: '新建了', en: 'created' }), lang, pick(lang, {
+    zh: '要往里放东西用 move，要在里面写页面用 edit_page。',
+    en: 'To add items use move; to write pages in them use edit_page.',
+  }));
+}
+
 async function create(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
+  const specs = newTopicsArg(args);
+  if (specs.length > 1 || (specs.length === 1 && !asString(args.name).trim())) {
+    if (specs.length > 1) return createMany(specs, args, deps, lang);
+    // new_topics 只给了一个：照单个建的口径走
+    args = { ...args, name: specs[0].name, intro: specs[0].intro, ...(specs[0].status ? { status: specs[0].status } : {}) };
+  }
   const name = requiredArg(args, 'name', 'name', lang);
   const add = requireApp(deps.createTopic, 'create', lang);
   const intro = introArg(args, 'create', lang);
@@ -262,11 +356,31 @@ async function rename(args: Record<string, unknown>, deps: McpToolDeps, lang: Mc
 // ── set_status ──────────────────────────────────────────────────────────────
 
 async function setStatus(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
-  const name = requiredArg(args, 'topic', 'topic', lang);
+  const names = topicNamesArg(args);
+  if (!names.length) requiredArg(args, 'topic', 'topic', lang);
   const status = statusArg(requiredArg(args, 'status', 'status', lang), lang);
   const run = requireApp(deps.setTopicStatus, 'set_status', lang);
   const world = await loadWorld(deps, 'set_status', lang);
-  const ref = resolveTopic(name, world);
+
+  if (names.length > 1) {
+    const rows: Array<Record<string, unknown> & { status: string }> = [];
+    const done = new Set<string>();
+    for (const each of names) {
+      try {
+        const ref = resolveTopic(each, world);
+        if (done.has(ref.rel)) continue;
+        done.add(ref.rel);
+        await run(ref.rel, status);
+        rows.push({ topic: ref.name, status: 'updated', topic_status: statusLabel(status, lang) });
+      } catch (e) {
+        rows.push({ topic: each, status: 'failed', reason: errorText(e) });
+      }
+    }
+    return batchResult('set_status', rows, pick(lang, { zh: `改为${topicStatusLabel(status)}`, en: `set to ${statusLabel(status, lang)}` }), lang,
+      pick(lang, { zh: 'app 主题首页的分组会跟着变。', en: 'The grouping on the app\'s topic home page follows.' }));
+  }
+
+  const ref = resolveTopic(names[0], world);
 
   await run(ref.rel, status);
   return {
@@ -283,10 +397,40 @@ async function setStatus(args: Record<string, unknown>, deps: McpToolDeps, lang:
 // ── delete ──────────────────────────────────────────────────────────────────
 
 async function remove(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
-  const name = requiredArg(args, 'topic', 'topic', lang);
+  const names = topicNamesArg(args);
+  if (!names.length) requiredArg(args, 'topic', 'topic', lang);
   const run = requireApp(deps.deleteTopic, 'delete', lang);
   const world = await loadWorld(deps, 'delete', lang);
-  const ref = resolveTopic(name, world);
+
+  if (names.length > 1) {
+    // 先把名字全认一遍，再删：删前算好每个连带回未归类的原文数（删掉一个之后页面清单就旧了）
+    const rows: Array<Record<string, unknown> & { status: string }> = [];
+    const plan: Array<{ ref: FiledTopic; books: number }> = [];
+    for (const each of names) {
+      try {
+        const ref = resolveTopic(each, world);
+        if (!plan.some(item => item.ref.rel === ref.rel)) plan.push({ ref, books: exclusiveBookIds(ref, world).length });
+      } catch (e) {
+        rows.push({ topic: each, status: 'failed', reason: errorText(e) });
+      }
+    }
+    for (const { ref, books } of plan) {
+      try {
+        const result = await run(fileOf(ref));
+        rows.push({ topic: ref.name, status: 'deleted', removed_topic_pages: result.removedPages, books_to_uncategorized: books });
+      } catch (e) {
+        rows.push({ topic: ref.name, status: 'failed', reason: errorText(e) });
+      }
+    }
+    return batchResult('delete', rows, pick(lang, { zh: '删除了', en: 'deleted' }), lang, pick(lang, {
+      zh: '每个主题连带删掉属于它的总结 / 概念 / 实体（removed_topic_pages）；原文没有删，回到了未归类（books_to_uncategorized）。'
+        + '回复用户时逐个说清删了什么。',
+      en: 'Each topic took the summary / concept / entity pages that belonged to it (removed_topic_pages); its sources were not deleted '
+        + 'and are back in Unsorted (books_to_uncategorized). Tell the user what each deletion removed.',
+    }));
+  }
+
+  const ref = resolveTopic(names[0], world);
   // 回未归类的就是它名下的资料（单一归属）
   const books = exclusiveBookIds(ref, world).length;
 
@@ -297,9 +441,9 @@ async function remove(args: Record<string, unknown>, deps: McpToolDeps, lang: Mc
     removed_topic_pages: result.removedPages,
     books_to_uncategorized: books,
     note: pick(lang, {
-      zh: `已删除主题「${ref.name}」：连带删掉属于它的 ${result.removedPages} 篇主题总结 / 概念页 / 实体页；`
+      zh: `已删除主题「${ref.name}」：连带删掉属于它的 ${result.removedPages} 篇总结 / 概念 / 实体；`
         + `里面的 ${books} 份原文没有删，回到了未归类。挂在原文上的总结页 / 摘录也都还在。`,
-      en: `Deleted topic "${ref.name}", along with the ${result.removedPages} topic summary / concept / entity page(s) that belonged to it. `
+      en: `Deleted topic "${ref.name}", along with the ${result.removedPages} summary / concept / entity page(s) that belonged to it. `
         + `Its ${books} source(s) were not deleted; they are back in Unsorted. Summaries and excerpts attached to those sources are all still there.`,
     }),
   };
@@ -533,7 +677,7 @@ async function saveFeedItem(
   };
 }
 
-/** 主题总结 / 概念页 / 实体页标题 → 只改它页头的 relations.parent，正文不动 */
+/** 总结 / 概念页 / 实体页标题 → 只改它页头的 topic，正文不动 */
 async function moveTopicPage(
   input: string,
   target: TopicRef,
@@ -548,7 +692,7 @@ async function moveTopicPage(
     if (match.candidates.length === 0) return null;
     throw new McpToolError(unmatchedText(
       lang,
-      pick(lang, { zh: '主题总结 / 概念页 / 实体页', en: 'topic summary / concept / entity page' }),
+      pick(lang, { zh: '总结 / 概念 / 实体', en: 'summary / concept / entity page' }),
       input,
       match,
       page => page.title,
@@ -565,8 +709,8 @@ async function moveTopicPage(
         + 'to switch topics pass the target topic name as topic; to get rid of it use edit_page delete.',
     }));
   }
-  const setParent = requireApp(deps.setOutputParent, 'move', lang);
-  await setParent(page.rel, [target.name]);
+  const setTopic = requireApp(deps.setPageTopic, 'move', lang);
+  await setTopic(page.rel, target.name);
   return {
     input,
     status: '已存在',
@@ -580,7 +724,8 @@ async function moveTopicPage(
 }
 
 /**
- * 一条输入 → 一行结果。形状分辨顺序：链接 → 本机文件 → 原文短 ID → 订阅条目短 ID → 主题总结 / 概念 / 实体标题。
+ * 一条输入 → 一行结果。形状分辨顺序：链接 → 本机文件 → 原文短 ID → 订阅条目短 ID → 原文标题（一字不差）
+ * → 总结 / 概念 / 实体标题 → 原文标题（模糊匹配）。原文认标题（工具面 V3 批 4）：模型直接填用户说的名字，不用先 search 拿短 ID。
  * 逐条执行、允许部分失败：这一条抛出来的话翻成「失败 + 原因」，后面的照常跑。
  */
 async function runItem(
@@ -607,14 +752,23 @@ async function runItem(
     const item = await saveFeedItem(input, target, world, deps);
     if (item) return item;
 
+    const byTitle = matchByName(input, world.books, book => book.title);
+    const exact = byTitle.hit && byTitle.hit.title.trim().toLowerCase() === input.toLowerCase();
+    if (byTitle.hit && exact) return await moveExistingBook(byTitle.hit, input, '已存在', target, world, deps);
+
     const page = await moveTopicPage(input, target, world, deps);
     if (page) return page;
 
+    if (byTitle.hit) return await moveExistingBook(byTitle.hit, input, '已存在', target, world, deps);
+    if (byTitle.candidates.length > 0) {
+      throw new McpToolError(unmatchedText(lang, pick(lang, { zh: '原文', en: 'source' }), input, byTitle, book => book.title));
+    }
+
     throw new McpToolError(pick(lang, {
       zh: `不认识的输入：「${input}」。可以是订阅条目短 ID（抄自 check_feeds）、链接、`
-        + '本机文件路径、原文短 ID（b_ 开头）或主题总结 / 概念页 / 实体页标题',
+        + '本机文件路径、原文标题或短 ID（b_ 开头），或总结 / 概念 / 实体标题',
       en: `Unrecognized input "${input}". It can be a feed item short ID (copied from check_feeds), a link, `
-        + 'a local file path, a source short ID (starting with b_) or a topic summary / concept / entity page title',
+        + 'a local file path, a source title or short ID (starting with b_), or a summary / concept / entity page title',
     }));
   } catch (e) {
     return { input, status: '失败', reason: e instanceof Error ? e.message : String(e) };
@@ -657,9 +811,9 @@ function singleTopicArg(args: Record<string, unknown>, lang: McpUiLanguage): str
     const names = [...new Set(asStringArray(raw))];
     if (names.length > 1) {
       throw new McpToolError(pick(lang, {
-        zh: `topic 只能给一个主题，收到了 ${names.length} 个（${names.join('、')}）：原文、主题总结、概念、实体都只属于一个主题，`
+        zh: `topic 只能给一个主题，收到了 ${names.length} 个（${names.join('、')}）：原文、总结、概念、实体都只属于一个主题，`
           + '要放进哪个就只传那一个主题名。本次没有动任何东西。',
-        en: `topic takes exactly one topic, got ${names.length} (${names.join(', ')}): sources, topic summaries, concepts and entities belong to a single topic, `
+        en: `topic takes exactly one topic, got ${names.length} (${names.join(', ')}): sources, summaries, concepts and entities belong to a single topic, `
           + 'so pass only the name of the one to put them in. Nothing was changed.',
       }));
     }
@@ -673,9 +827,9 @@ async function move(args: Record<string, unknown>, deps: McpToolDeps, lang: McpU
   if (items.length === 0) {
     throw new McpToolError(pick(lang, {
       zh: '缺少 items 参数：要收进主题的东西至少给一条，可以是订阅条目短 ID、链接、本机文件路径、'
-        + '原文短 ID 或主题总结 / 概念页 / 实体页标题。用户没指明收哪几篇时，先用 check_feeds 或 browse_topics 列候选给他确认。',
+        + '原文短 ID 或总结 / 概念 / 实体标题。用户没指明收哪几篇时，先用 check_feeds 或 browse_topics 列候选给他确认。',
       en: 'Missing items parameter: give at least one thing to put in the topic — a feed item short ID, a link, a local file path, '
-        + 'a source short ID or a topic summary / concept / entity page title. If the user has not said which ones, list candidates with check_feeds or browse_topics and confirm with them first.',
+        + 'a source short ID or a summary / concept / entity page title. If the user has not said which ones, list candidates with check_feeds or browse_topics and confirm with them first.',
     }));
   }
   const name = singleTopicArg(args, lang);
@@ -724,10 +878,10 @@ async function move(args: Record<string, unknown>, deps: McpToolDeps, lang: McpU
     ...(created ? { created_topic: true } : {}),
     ...(await moveItems(items, target, world, deps)),
     note: pick(lang, {
-      zh: '挂在原文上的总结页 / 概念页 / 实体页 / 摘录跟着原文走，没有动任何文件。'
-        + '要看这个主题现在长什么样，用 browse_topics 传 topic。',
-      en: 'Summaries, concepts, entities and excerpts attached to a source move with it; no files were touched. '
-        + 'To see what the topic looks like now, call browse_topics with topic.',
+      zh: '挂在原文上的概念页 / 实体页 / 摘录跟着原文走，没有动任何文件。'
+        + '要看这个主题现在长什么样，用 browse_topics（action=list）只传 topic。',
+      en: 'Concepts, entities and excerpts attached to a source move with it; no files were touched. '
+        + 'To see what the topic looks like now, call browse_topics with action=list and only topic.',
     }),
   };
 }

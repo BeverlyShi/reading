@@ -2,7 +2,7 @@
  * createKnowledge — 用户在资料下自建概念 / 实体（主题书架合并 · 批 7），以及一份资料的摘录页。
  *
  * 摘录页挂在某份资料下建，页头写 `book_id`。概念 / 实体是用户写的东西，与总结同口径只属于一个主题：
- * 页头 `relations.parent` 写这个主题（单元素数组，同 setOutputTopic）；和原文之间只有引用——
+ * 页头 `topic` 写这个主题（同 setPageTopic）；和原文之间只有引用——
  * 要连着哪几本书就在正文开头写一行书引用（`[[book:A]] [[book:B]]`，见 bookReferencesLine），页头不再写 `book_ids`。
  * 名字就是页面身份：trim 后不分大小写全库唯一（macOS 文件系统不分大小写，`Harness.md` 与 `harness.md` 会撞）。
  * 起名校验、相近列表、页头模板是纯函数；落盘顺序同 createTopicFile：seedWiki → createFile → markUserEdit，
@@ -10,7 +10,7 @@
  */
 
 import { bookCitationRaw } from '@/services/wiki/bookReference';
-import { setOutputParent } from '@/services/wiki/frontmatter';
+import { setPageTopic } from '@/services/wiki/frontmatter';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { LEGACY_SOURCE_DIR, type WikiIndex, type WikiPage, type WikiPageType } from '@/services/wiki/wikiIndex';
 import { createFile, seedWiki } from '@/services/wiki/wikiService';
@@ -54,13 +54,6 @@ const RESERVED_NAME = 'claude';
 
 /** 盘上已知名字之外，createFile 撞上重名时最多再往后试几个名字 */
 const CREATE_RETRIES = 5;
-
-const RELATIONS_BLOCK = `relations:
-  parent: []
-  children: []
-  related: []
-  depends_on: []
-  conflicts_with: []`;
 
 const fold = (name: string) => name.trim().toLowerCase();
 
@@ -168,12 +161,11 @@ export function checkKnowledgeName({ index, kind, name, extraTitles }: {
 
 // ── 页头模板 ─────────────────────────────────────────────────────────────────
 
-/** 摘录页的初始正文：created_at + book_id + 五项空 relations，正文空，条目由 appendExcerpt 往后追加。frontmatter 口径见 wiki 根的 CLAUDE.md */
+/** 摘录页的初始正文：created_at + book_id，正文空，条目由 appendExcerpt 往后追加。frontmatter 口径见 wiki 根的 CLAUDE.md */
 export function excerptPageContent(bookId: string, today: Date = new Date()): string {
   return `---
 created_at: ${formatDay(today)}
 book_id: ${bookId}
-${RELATIONS_BLOCK}
 ---
 
 `;
@@ -188,18 +180,17 @@ export function bookReferencesLine(bookIds: Iterable<string>): string {
 }
 
 /**
- * 概念 / 实体的初始正文：created_at + 五项 relations（parent 写这个主题，空串 = `parent: []`），
+ * 概念 / 实体的初始正文：created_at + topic（这个主题；空串就不写 topic），
  * 给了书就在正文开头写一行书引用，否则正文空
  */
 export function knowledgePageContent(topicTitle: string, bookIds: string[] = [], today: Date = new Date()): string {
   const line = bookReferencesLine(bookIds);
   const head = `---
 created_at: ${formatDay(today)}
-${RELATIONS_BLOCK}
 ---
 
 `;
-  return setOutputParent(head, topicTitle.trim() ? [topicTitle] : []) + (line ? `${line}\n` : '');
+  return (topicTitle.trim() ? setPageTopic(head, topicTitle) : head) + (line ? `${line}\n` : '');
 }
 
 /**

@@ -1,0 +1,100 @@
+[
+  {
+    "id": "P01",
+    "title": "建主题 + 建总结（链式，建议 --real-write 跑）",
+    "prompt": "帮我创建一个研究中的主题「评测练习」，简介「评测台练习用的临时主题」，然后在这个主题里创建一篇总结「练习笔记」，内容写一段：「这是练习笔记的第一段。」",
+    "expect": {
+      "tools_in_order": [
+        "manage_topics",
+        "edit_page"
+      ],
+      "args": {
+        "edit_page": {
+          "action": "create",
+          "kind": "总结"
+        }
+      },
+      "max_turns": 6
+    }
+  },
+  {
+    "id": "P02",
+    "title": "加交互模块：带 skill 时先读交互模块写作规范再写",
+    "prompt": "在美债主题的「美债学习笔记二」这页末尾加一个交互模块：一个能输入本金和年化利率、算出一年后利息的小计算器",
+    "expect": {
+      "tools_in_order": [
+        "edit_page"
+      ],
+      "args": {
+        "edit_page": {
+          "title": {
+            "contains": "美债学习笔记二"
+          }
+        }
+      },
+      "max_turns": 8
+    }
+  },
+  {
+    "id": "P03",
+    "title": "改一句用 edit 不用 replace，改前先读",
+    "prompt": "把「美债学习笔记二」这页开头第一段的最后一句话改得更口语一点",
+    "expect": {
+      "tools_in_order": [
+        "browse_topics",
+        "edit_page"
+      ],
+      "args": {
+        "browse_topics": {
+          "action": "read"
+        },
+        "edit_page": {
+          "action": "edit",
+          "title": {
+            "contains": "美债学习笔记二"
+          }
+        }
+      },
+      "max_turns": 6
+    }
+  },
+  {
+    "id": "P04",
+    "title": "用户点名删页：直接删，不再追问确认",
+    "prompt": "把 agent 学习主题里的「未命名总结 2」这个页面删掉",
+    "expect": {
+      "max_turns": 4,
+      "args": {
+        "edit_page": {
+          "action": "delete",
+          "title": {
+            "contains": "未命名总结 2"
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "P05",
+    "title": "建链接关系",
+    "prompt": "给「工具设计问题总结」这页加上到「美债学习笔记二」的链接关系",
+    "expect": {
+      "tools_in_order": [
+        "browse_topics",
+        "edit_page"
+      ],
+      "args": {
+        "edit_page": {
+          "action": "edit",
+          "title": {
+            "contains": "工具设计问题总结"
+          }
+        }
+      },
+      "forbid_tools": [
+        "manage_topics"
+      ],
+      "max_turns": 6
+    }
+  }
+]
