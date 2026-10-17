@@ -37,6 +37,8 @@ export interface RunSummary {
   writeMode: 'dry' | 'real';
   /** 工具说明拼法（--layout）；批 2b 之前的 summary 没有这个字段，等同 'mcp' */
   layout: ToolDefLayout;
+  /** 带了哪些插件 skill（--skills / ask）；没带就没有这个字段 */
+  skills?: string[];
   cases: SummaryCase[];
 }
 

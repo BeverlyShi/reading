@@ -4,7 +4,8 @@
  *   pnpm eval run [--cases evals/cases/*.json] [--only Q01,Q03] [--model deepseek-flash|claude]
  *                 [--model-id <id>] [--reasoning low|medium] [--runs 3] [--lang zh|en]
  *                 [--system evals/system-prompt.md] [--layout mcp|split] [--real-write] [--max-turns 12]
- *                 [--phoenix http://127.0.0.1:6006] [--no-phoenix] [--phoenix-project reading-tool-eval]
+ *                 [--phoenix http://127.0.0.1:6006] [--no-phoenix] [--phoenix-project reading-tool-eval] [--skills]
+ *   pnpm eval ask "问题" [--dry] [--no-skills] [--layout mcp|split] [--model …] [--lang zh|en] …（选项同 run）
  *   pnpm eval serve [--port 17890]
  *   pnpm eval export <runId> [--phoenix <url>] [--phoenix-project <名>]
  *
@@ -20,8 +21,9 @@ import { parseArgs } from 'node:util';
 import { expandCasePaths, loadCases } from './cases.js';
 import type { ModelName, ReasoningLevel } from './models.js';
 import { DEFAULT_PHOENIX_PROJECT, DEFAULT_PHOENIX_URL, exportTraceToPhoenix } from './phoenix.js';
-import { runEval } from './run.js';
+import { runAsk, runEval } from './run.js';
 import { serveViewer } from './serve.js';
+import { loadSkills } from './skills.js';
 import type { EvalTrace } from './trace.js';
 
 /** 仓库根：本文件在 packages/mcp/src/eval/ */
@@ -34,7 +36,9 @@ const USAGE = `用法：
   pnpm eval run [--cases <文件或 glob>…] [--only Q01,Q03] [--model deepseek-flash|claude]
                 [--model-id <id>] [--reasoning low|medium] [--runs 3] [--lang zh|en]
                 [--system evals/system-prompt.md] [--layout mcp|split] [--real-write] [--max-turns 12]
-                [--phoenix http://127.0.0.1:6006] [--no-phoenix] [--phoenix-project reading-tool-eval]
+                [--phoenix http://127.0.0.1:6006] [--no-phoenix] [--phoenix-project reading-tool-eval] [--skills]
+  pnpm eval ask "问题" [--dry] [--no-skills] [--layout mcp|split] [--model deepseek-flash|claude] [--lang zh|en]
+                [--system <文件>] [--max-turns 12] [--no-phoenix] …（默认真写、默认带插件 skill）
   pnpm eval serve [--port 17890]
   pnpm eval export <runId> [--phoenix <url>] [--phoenix-project <名>]`;
 
@@ -50,34 +54,63 @@ function positiveInt(raw: string | undefined, name: string): number | undefined 
   return n;
 }
 
-async function cmdRun(argv: string[]): Promise<number> {
-  const { values } = parseArgs({
-    args: argv,
-    options: {
-      cases: { type: 'string', multiple: true },
-      only: { type: 'string' },
-      model: { type: 'string', default: 'deepseek-flash' },
-      'model-id': { type: 'string' },
-      reasoning: { type: 'string' },
-      runs: { type: 'string' },
-      lang: { type: 'string', default: 'zh' },
-      system: { type: 'string' },
-      layout: { type: 'string', default: 'mcp' },
-      'real-write': { type: 'boolean', default: false },
-      'max-turns': { type: 'string', default: '12' },
-      phoenix: { type: 'string', default: DEFAULT_PHOENIX_URL },
-      'no-phoenix': { type: 'boolean', default: false },
-      'phoenix-project': { type: 'string', default: DEFAULT_PHOENIX_PROJECT },
-    },
-    allowPositionals: false,
-  });
+/** run 与 ask 共用的选项（模型、语言、说明拼法、轮数、Phoenix） */
+const COMMON_OPTIONS = {
+  model: { type: 'string', default: 'deepseek-flash' },
+  'model-id': { type: 'string' },
+  reasoning: { type: 'string' },
+  lang: { type: 'string', default: 'zh' },
+  system: { type: 'string' },
+  layout: { type: 'string', default: 'mcp' },
+  'max-turns': { type: 'string', default: '12' },
+  phoenix: { type: 'string', default: DEFAULT_PHOENIX_URL },
+  'no-phoenix': { type: 'boolean', default: false },
+  'phoenix-project': { type: 'string', default: DEFAULT_PHOENIX_PROJECT },
+} as const;
 
+type CommonValues = {
+  model?: string; 'model-id'?: string; reasoning?: string; lang?: string; system?: string; layout?: string;
+  'max-turns'?: string; phoenix?: string; 'no-phoenix'?: boolean; 'phoenix-project'?: string;
+};
+
+/** 校验共用选项，换成 RunOptions 里对应的那几项 */
+async function commonRunOptions(values: CommonValues, withSkills: boolean) {
   if (values.model !== 'deepseek-flash' && values.model !== 'claude') fail(`--model 只能是 deepseek-flash 或 claude，收到「${values.model}」`);
   if (values.reasoning !== undefined && values.reasoning !== 'low' && values.reasoning !== 'medium') {
     fail(`--reasoning 只能是 low 或 medium，收到「${values.reasoning}」`);
   }
   if (values.lang !== 'zh' && values.lang !== 'en') fail(`--lang 只能是 zh 或 en，收到「${values.lang}」`);
   if (values.layout !== 'mcp' && values.layout !== 'split') fail(`--layout 只能是 mcp 或 split，收到「${values.layout}」`);
+  return {
+    model: {
+      name: values.model as ModelName,
+      modelId: values['model-id'],
+      reasoning: values.reasoning as ReasoningLevel | undefined,
+    },
+    lang: values.lang as 'zh' | 'en',
+    systemFile: values.system ? resolve(USER_CWD, values.system) : undefined,
+    layout: values.layout as 'mcp' | 'split',
+    maxTurns: positiveInt(values['max-turns'], 'max-turns') ?? 12,
+    runsDir: RUNS_DIR,
+    phoenix: values['no-phoenix'] ? undefined : { url: values.phoenix ?? DEFAULT_PHOENIX_URL, project: values['phoenix-project'] ?? DEFAULT_PHOENIX_PROJECT },
+    skills: withSkills ? await loadSkills() : undefined,
+  };
+}
+
+async function cmdRun(argv: string[]): Promise<number> {
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      ...COMMON_OPTIONS,
+      cases: { type: 'string', multiple: true },
+      only: { type: 'string' },
+      runs: { type: 'string' },
+      'real-write': { type: 'boolean', default: false },
+      skills: { type: 'boolean', default: false },
+    },
+    allowPositionals: false,
+  });
+  const common = await commonRunOptions(values, values.skills);
 
   const patterns = values.cases?.length ? values.cases : [resolve(EVALS_DIR, 'cases/*.json')];
   const files = await expandCasePaths(patterns, USER_CWD);
@@ -92,24 +125,34 @@ async function cmdRun(argv: string[]): Promise<number> {
   if (!cases.length) fail('没有要跑的题');
 
   const { summary, report, dir } = await runEval({
+    ...common,
     cases,
-    model: {
-      name: values.model as ModelName,
-      modelId: values['model-id'],
-      reasoning: values.reasoning as ReasoningLevel | undefined,
-    },
     runs: positiveInt(values.runs, 'runs'),
-    lang: values.lang,
-    systemFile: values.system ? resolve(USER_CWD, values.system) : undefined,
     writeMode: values['real-write'] ? 'real' : 'dry',
-    layout: values.layout,
-    maxTurns: positiveInt(values['max-turns'], 'max-turns') ?? 12,
-    runsDir: RUNS_DIR,
-    phoenix: values['no-phoenix'] ? undefined : { url: values.phoenix, project: values['phoenix-project'] },
   });
   process.stdout.write(report);
   process.stderr.write(`\n产物：${dir}\n看 trace：pnpm eval serve\n`);
   return summary.cases.some(c => c.verdict === 'fail') ? 1 : 0;
+}
+
+/** 手动问一句：默认真写、默认带插件 skill；打印模型最后的回答 */
+async function cmdAsk(argv: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    options: {
+      ...COMMON_OPTIONS,
+      dry: { type: 'boolean', default: false },
+      'no-skills': { type: 'boolean', default: false },
+    },
+    allowPositionals: true,
+  });
+  const prompt = positionals.join(' ').trim();
+  if (!prompt) fail('ask 后面要跟一句话，比如：pnpm eval ask "写今天的速递"');
+  const common = await commonRunOptions(values, !values['no-skills']);
+  const { answer, trace, dir } = await runAsk({ ...common, prompt, writeMode: values.dry ? 'dry' : 'real' });
+  process.stdout.write(`\n${answer || '（模型没有给出文字回答）'}\n`);
+  process.stderr.write(`\n产物：${join(dir, 'manual-1.json')}\n看 trace：pnpm eval serve，或 Phoenix 项目 ${values['phoenix-project']}\n`);
+  return trace.verdict.aborted ? 1 : 0;
 }
 
 async function cmdServe(argv: string[]): Promise<void> {
@@ -152,6 +195,7 @@ async function cmdExport(argv: string[]): Promise<number> {
 const [sub, ...rest] = process.argv.slice(2);
 try {
   if (sub === 'run') process.exit(await cmdRun(rest));
+  else if (sub === 'ask') process.exit(await cmdAsk(rest));
   else if (sub === 'serve') await cmdServe(rest);
   else if (sub === 'export') process.exit(await cmdExport(rest));
   else fail(sub ? `不认识的子命令「${sub}」` : '缺子命令');

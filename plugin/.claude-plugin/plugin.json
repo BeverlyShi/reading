@@ -1,0 +1,8 @@
+{
+  "name": "reading",
+  "displayName": "ReadingWiki",
+  "version": "0.1.0",
+  "description": "连接 ReadingWiki（深读）：订阅、主题、页面六件工具走远程连接器；附带「速递写作规范」「交互模块写作规范」两个 skill。",
+  "author": { "name": "ReadingWiki" },
+  "homepage": "https://readingwiki.com"
+}

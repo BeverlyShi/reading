@@ -1,11 +1,11 @@
 /**
- * kernel.ts — 评测台的 agent 内核：Pi 的循环 + 七件工具的胶水 + trace 收集。
+ * kernel.ts — 评测台的 agent 内核：Pi 的循环 + 六件工具的胶水 + trace 收集（带 skill 时多一件 `skill`，见 skills.ts）。
  *
  * 用 Pi（pi-agent-core）代替 Claude 调同一套分发（dispatch.ts）：工具说明、参数 schema、
  * 返回文字都和 server.ts 给 Claude 的一字不差，评测出的行为才能代表线上。
  *
  * 写入拦截默认开（硬规则）：dry 模式下 manage_feeds / manage_topics / edit_page（含速递 create）
- * 不调分发，回一句固定文字，trace 照常记下这次调用。读三件永远真跑。
+ * 不调分发，回一句固定文字，trace 照常记下这次调用。读工具永远真跑。
  */
 
 import { Agent, type AgentTool } from '@earendil-works/pi-agent-core';
@@ -14,6 +14,7 @@ import { Type } from 'typebox';
 
 import { execute, type DispatchPorts } from '../dispatch.js';
 import { getApiKeyFor, resolveModel, type ModelChoice } from './models.js';
+import { skillTool, skillsPrompt, type EvalSkill } from './skills.js';
 import { createTraceCollector, type AgentEventLike, type TraceCollector } from './trace.js';
 
 /** dry 模式下拦下的写工具 */
@@ -38,6 +39,8 @@ export interface ReadingAgentOptions {
   maxTurns: number;
   /** 工具说明怎么拼：'mcp'（默认，同 claude.ai 那条路）= summary + rules；'split' = 只发 summary，rules 进系统提示词 */
   layout?: ToolDefLayout;
+  /** 插件里的 skill（系统提示里另列，见 buildSystemPrompt）：给了就多一件 `skill` 工具 */
+  skills?: readonly EvalSkill[];
 }
 
 export interface ReadingAgent {
@@ -87,12 +90,18 @@ export function runInfoPrompt(lang: 'zh' | 'en', now = new Date()): string {
 
 /**
  * 系统提示词 = 运行信息 + 可选的 --system 文件内容；split 拼法时运行信息之后再插六件工具的规则层
- * （toolRulesPrompt），工具说明里就只剩参数层
+ * （toolRulesPrompt），工具说明里就只剩参数层；带 skill 时末尾列出可用的 skill（名字 + 一句说明）
  */
-export function buildSystemPrompt(lang: 'zh' | 'en', extra?: string, layout: ToolDefLayout = 'mcp'): string {
+export function buildSystemPrompt(
+  lang: 'zh' | 'en',
+  extra?: string,
+  layout: ToolDefLayout = 'mcp',
+  skills: readonly EvalSkill[] = [],
+): string {
   const parts = [runInfoPrompt(lang)];
   if (layout === 'split') parts.push(toolRulesPrompt(lang));
   if (extra?.trim()) parts.push(extra.trim());
+  if (skills.length) parts.push(skillsPrompt(skills, lang));
   return parts.join('\n\n');
 }
 
@@ -101,6 +110,8 @@ export function createReadingAgent(opts: ReadingAgentOptions): ReadingAgent {
   const defs = toolDefs(opts.lang, { layout: opts.layout ?? 'mcp' });
   const rulesChars = new Map(toolDefSources(opts.lang).map(def => [def.name, def.rules.length]));
   const tools = defs.map(def => toAgentTool(def, opts.ports, opts.writeMode));
+  const skillDef = opts.skills?.length ? skillTool(opts.skills) : null;
+  if (skillDef) tools.push(skillDef);
 
   const agent = new Agent({
     initialState: {
@@ -129,10 +140,13 @@ export function createReadingAgent(opts: ReadingAgentOptions): ReadingAgent {
     agent,
     trace,
     model: opts.model.reasoning ? { provider, id, reasoning: opts.model.reasoning } : { provider, id },
-    tools: defs.map(def => ({
-      name: def.name,
-      descriptionChars: def.description.length,
-      rulesChars: rulesChars.get(def.name) ?? 0,
-    })),
+    tools: [
+      ...defs.map(def => ({
+        name: def.name,
+        descriptionChars: def.description.length,
+        rulesChars: rulesChars.get(def.name) ?? 0,
+      })),
+      ...(skillDef ? [{ name: skillDef.name, descriptionChars: skillDef.description.length, rulesChars: 0 }] : []),
+    ],
   };
 }

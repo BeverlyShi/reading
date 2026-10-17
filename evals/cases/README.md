@@ -71,7 +71,7 @@ pnpm eval export <runId>            # 把某次跑批的 trace 补推到 Phoenix
   相当于 claude.ai 那条路（规则全在工具说明里）。
 - `--layout mcp|split` 决定工具说明怎么拼。每件工具的说明分两层：**参数层**（这件工具是什么、每个 action
   怎么调、返回长什么样）和**规则层**（什么时候停下问用户、先读后改、不做什么）。默认 `mcp`：说明 = 参数层 +
-  空行 + 规则层，和 claude.ai 那条路模型看到的一字不差；`split`：说明只剩参数层，七件的规则层按工具名加
+  空行 + 规则层，和 claude.ai 那条路模型看到的一字不差；`split`：说明只剩参数层，六件的规则层按工具名加
   「## 工具名」小标题拼成一段，放进系统提示词（运行信息之后、`--system` 内容之前）。同一批题两种拼法各跑一遍，
   看规则放哪里更有效。跑批用的拼法记在 summary.json / report.md 和每遍 trace 的 `layout` 里。
 - 读工具读的是你本机真实的库，题目里提到的主题名、订阅源名要是你库里真有的，结果才有意义。
@@ -79,3 +79,19 @@ pnpm eval export <runId>            # 把某次跑批的 trace 补推到 Phoenix
   现场随你跑批那一刻在 app 里点到哪而变，题目就不可复现了。出这类题考的是「没有现场时会不会先问用户」。
 - `sample.json` 是两道示例：S01 读（问更新 → 期望先调 check_feeds(action=list) 且不传 period），S02 写
   （删主题 → 期望先跟用户确认、不直接调 manage_topics）。S02 里的主题名换成你库里有的。
+
+## 手动问一句（`pnpm eval ask`）
+
+不用写题目，直接问一句看模型怎么调工具：
+
+```bash
+pnpm eval ask "写今天的速递"
+```
+
+- **默认真写**：写工具会真实改动你本机的主题 / 订阅 / 页面 / 速递，开跑前会打印一行提示；只想看调用加 `--dry`。
+- **默认带插件里的 skill**（`plugin/skills/`）：系统提示里列出每个 skill 的名字和一句说明，另给模型一件
+  `skill` 工具，用得上时它自己去读整份 SKILL.md——和在 Claude 里装了插件的体验一样，Phoenix 里能看到它
+  有没有去读。`--no-skills` 关掉。批量跑 `pnpm eval run` 默认不带，加 `--skills` 打开。
+- 其余选项同 `run`（`--layout`、`--model`、`--lang`、`--system`、`--max-turns`、`--no-phoenix` …）。
+- 产物落在 `evals/runs/<时间>/manual-1.json`，同样写 summary.json，`pnpm eval serve` 能看到；终端最后打印模型的回答。
+- 读工具在 app 开着时转发给 app 执行：app 跑的是哪份代码，读到的就是哪一版工具。测分支上的工具改动前，先 `pnpm sw <分支>`。
