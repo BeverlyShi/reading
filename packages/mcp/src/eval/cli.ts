@@ -38,7 +38,7 @@ const USAGE = `用法：
                 [--system evals/system-prompt.md] [--layout mcp|split] [--real-write] [--max-turns 12]
                 [--phoenix http://127.0.0.1:6006] [--no-phoenix] [--phoenix-project reading-tool-eval] [--skills]
   pnpm eval ask "问题" [--dry] [--no-skills] [--layout mcp|split] [--model deepseek-flash|claude] [--lang zh|en]
-                [--system <文件>] [--max-turns 12] [--no-phoenix] …（默认真写、默认带插件 skill）
+                [--system <文件>] [--max-turns 20] [--no-phoenix] …（默认真写、默认带插件 skill）
   pnpm eval serve [--port 17890]
   pnpm eval export <runId> [--phoenix <url>] [--phoenix-project <名>]`;
 
@@ -62,7 +62,8 @@ const COMMON_OPTIONS = {
   lang: { type: 'string', default: 'zh' },
   system: { type: 'string' },
   layout: { type: 'string', default: 'mcp' },
-  'max-turns': { type: 'string', default: '12' },
+  // 不给默认值：run 默认 12 轮，ask 默认 20 轮（手动问的多是写速递这类长任务：读 skill、拿素材、读几篇、写入被退回再改）
+  'max-turns': { type: 'string' },
   phoenix: { type: 'string', default: DEFAULT_PHOENIX_URL },
   'no-phoenix': { type: 'boolean', default: false },
   'phoenix-project': { type: 'string', default: DEFAULT_PHOENIX_PROJECT },
@@ -74,7 +75,7 @@ type CommonValues = {
 };
 
 /** 校验共用选项，换成 RunOptions 里对应的那几项 */
-async function commonRunOptions(values: CommonValues, withSkills: boolean) {
+async function commonRunOptions(values: CommonValues, withSkills: boolean, defaultMaxTurns: number) {
   if (values.model !== 'deepseek-flash' && values.model !== 'claude') fail(`--model 只能是 deepseek-flash 或 claude，收到「${values.model}」`);
   if (values.reasoning !== undefined && values.reasoning !== 'low' && values.reasoning !== 'medium') {
     fail(`--reasoning 只能是 low 或 medium，收到「${values.reasoning}」`);
@@ -90,7 +91,7 @@ async function commonRunOptions(values: CommonValues, withSkills: boolean) {
     lang: values.lang as 'zh' | 'en',
     systemFile: values.system ? resolve(USER_CWD, values.system) : undefined,
     layout: values.layout as 'mcp' | 'split',
-    maxTurns: positiveInt(values['max-turns'], 'max-turns') ?? 12,
+    maxTurns: positiveInt(values['max-turns'], 'max-turns') ?? defaultMaxTurns,
     runsDir: RUNS_DIR,
     phoenix: values['no-phoenix'] ? undefined : { url: values.phoenix ?? DEFAULT_PHOENIX_URL, project: values['phoenix-project'] ?? DEFAULT_PHOENIX_PROJECT },
     skills: withSkills ? await loadSkills() : undefined,
@@ -110,7 +111,7 @@ async function cmdRun(argv: string[]): Promise<number> {
     },
     allowPositionals: false,
   });
-  const common = await commonRunOptions(values, values.skills);
+  const common = await commonRunOptions(values, values.skills, 12);
 
   const patterns = values.cases?.length ? values.cases : [resolve(EVALS_DIR, 'cases/*.json')];
   const files = await expandCasePaths(patterns, USER_CWD);
@@ -148,7 +149,7 @@ async function cmdAsk(argv: string[]): Promise<number> {
   });
   const prompt = positionals.join(' ').trim();
   if (!prompt) fail('ask 后面要跟一句话，比如：pnpm eval ask "写今天的速递"');
-  const common = await commonRunOptions(values, !values['no-skills']);
+  const common = await commonRunOptions(values, !values['no-skills'], 20);
   const { answer, trace, dir } = await runAsk({ ...common, prompt, writeMode: values.dry ? 'dry' : 'real' });
   process.stdout.write(`\n${answer || '（模型没有给出文字回答）'}\n`);
   process.stderr.write(`\n产物：${join(dir, 'manual-1.json')}\n看 trace：pnpm eval serve，或 Phoenix 项目 ${values['phoenix-project']}\n`);

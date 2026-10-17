@@ -118,7 +118,15 @@ describe('buildSearchItemsQuery（MCP 的 check_feeds list）', () => {
   it('关键词搜标题与摘要，LIKE 的通配符先转义（一个 % 就能把过滤废掉）', () => {
     const { sql, params } = buildSearchItemsQuery({ query: '100% Harness' });
     expect(sql).toContain("lower(title) LIKE ? ESCAPE '\\'");
-    expect(params).toEqual(['%100\\% harness%', '%100\\% harness%']);
+    expect(params).toEqual(['%100\\%%', '%100\\%%', '%harness%', '%harness%']);
+  });
+
+  it('关键词按词匹配：空格拆开每个词都要命中（单复数不同也找得到），引号括起的整句算一个词', () => {
+    const split = buildSearchItemsQuery({ query: 'The AI expectation gap' });
+    expect(split.sql.match(/lower\(title\) LIKE/g)).toHaveLength(4);
+    expect(split.params).toEqual(['%the%', '%the%', '%ai%', '%ai%', '%expectation%', '%expectation%', '%gap%', '%gap%']);
+    expect(buildSearchItemsQuery({ query: '"AI expectations" gap' }).params)
+      .toEqual(['%ai expectations%', '%ai expectations%', '%gap%', '%gap%']);
   });
 
   it('feedIds 按一组源筛（check_feeds 按分类）；空组写成恒假，一条都不要', () => {

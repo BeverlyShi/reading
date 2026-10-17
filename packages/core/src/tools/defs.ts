@@ -108,9 +108,9 @@ export const TOOLS: McpToolDef[] = [
 2. \`action\` 必传，只能二选一。
    1. \`list\` 用来处理「有什么更新、有没有某一篇」的问题。按 \`category\`、\`feed\`、\`period\`、\`query\`、\`status\` 筛，可以叠加；什么都不传等于只看未看：
       1. 什么都不传，则给未看的更新概况：按分类、再按订阅源分组，每个源给未看几条和这些条目的标题；末尾给时间范围、数据截至时间，以及拉取失败的源和原因。
-      2. 传 \`period\` 则看这段时间的更新，自动放宽到全部状态（按时间回看本来就该看到已看的）。今天、昨天、近一周可以直接填，也可以填到分钟的区间。
+      2. 传 \`period\` 则看这段时间的更新，自动放宽到全部状态（按时间回看本来就该看到已看的）。今天、昨天、近一周可以直接填，也可以填到分钟的区间。新关注一个源时会顺带拉回一批旧文章，发布时间比这段时间早两天以上的带 \`old\` 标记，速递不收。
       3. 传 \`category\` 或 \`feed\` 则只看这个分类或这个源，名字模糊匹配。
-      4. 传 \`query\` 则按关键词找条目，只搜标题和摘要，不搜全文，也自动放宽到全部状态。用户问「X 收录了没有、在哪个主题」，就用它找到那一条看状态。
+      4. 传 \`query\` 则按关键词找条目，只搜标题和摘要，不搜全文，也自动放宽到全部状态。空格分开的几个词要全部命中，引号括起的整句算一个词。用户问「X 收录了没有、在哪个主题」，就用它找到那一条看状态。
       5. 每条给条目短 ID、标题、来源、分类、到达时间、一行摘要、状态（已收录的带主题名）。默认 30 条，超出时尾行说还有多少条、怎么缩小范围。
    2. \`read\` 用来处理「这一篇讲了什么」和看速递的问题，\`item\` 和 \`digest\` 必传其中一个。
       1. 传 \`item\` 读一篇文章，填 \`list\` 给的条目短 ID。返回标题、来源、发布时间、链接和正文。库里没有全文时让 app 现抓一次；抓不到就给摘要并注明。正文太长会截断，尾行给下一段的 \`offset\`，原样填回接着读。
@@ -161,7 +161,7 @@ export const TOOLS: McpToolDef[] = [
         },
         query: {
           type: 'string',
-          description: 'list：关键词，只搜标题和摘要；别把几百条拉回来自己筛',
+          description: 'list：关键词，只搜标题和摘要，空格分开的词都要命中；别把几百条拉回来自己筛',
         },
         item: {
           type: 'string',
@@ -365,7 +365,9 @@ export const TOOLS: McpToolDef[] = [
    3. 哪里讲过某个词：\`{"action":"search","query":"注意力机制"}\`
    4. 某篇讲了什么：\`{"action":"read","title":"Attention Is All You Need","kind":"原文"}\`
    5. 围绕某个概念梳理相关内容：\`{"action":"map","title":"Transformer","hops":2}\``,
-    rules: `**匹配与重名**（与 \`edit_page\` 同一套规则）：主题名、标题一律模糊匹配；不命中时返回最接近的候选，照着问用户，不要自己挑一个接着做。只命中一个就直接用；同名但类型不同时报错列出「标题（类型）」，把 \`kind\` 传成括号里的类型再调一次；同名且同类型时逐个列出所属与关联（没有关联的列修改时间和正文第一句），每行末尾带一个路径（原文是短 ID），让用户选，再把路径原样填回 \`title\`，**路径只用于回传，不必念给用户**。某个 action 用不上的参数传了会被忽略，返回里注明忽略了谁；缺了必传参数会被拒绝，并说明要补什么。`,
+    rules: `**少列全部主题**：不传 \`topic\` 的 \`list\` 会把所有主题连同简介一起列出来，主题多时很长，只在用户要看「有哪些主题」时用。要确认某个名字是不是主题、或找某一个主题，直接 \`list\` 传 \`topic=名字\`（不命中会返回最接近的候选）；要找内容在哪，用 \`search\`。
+
+**匹配与重名**（与 \`edit_page\` 同一套规则）：主题名、标题一律模糊匹配；不命中时返回最接近的候选，照着问用户，不要自己挑一个接着做。只命中一个就直接用；同名但类型不同时报错列出「标题（类型）」，把 \`kind\` 传成括号里的类型再调一次；同名且同类型时逐个列出所属与关联（没有关联的列修改时间和正文第一句），每行末尾带一个路径（原文是短 ID），让用户选，再把路径原样填回 \`title\`，**路径只用于回传，不必念给用户**。某个 action 用不上的参数传了会被忽略，返回里注明忽略了谁；缺了必传参数会被拒绝，并说明要补什么。`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -742,9 +744,9 @@ export const TOOLS_EN: McpToolDef[] = [
 2. \`action\` is required — one of two.
    1. \`list\` answers "what's new, is there an article about X". Filter by \`category\`, \`feed\`, \`period\`, \`query\`, \`status\`, combinable; passing nothing means unseen only:
       1. With nothing passed, you get an overview of unseen updates: grouped by category, then by feed, each feed with its unseen count and those items' titles; at the end, the time range, how fresh the data is, and the feeds that failed to fetch with the reason.
-      2. With \`period\`, you get updates from that time range, widened to all statuses automatically (looking back by time should include seen items). Today, yesterday and the past week can be passed directly, or a range down to the minute.
+      2. With \`period\`, you get updates from that time range, widened to all statuses automatically (looking back by time should include seen items). Today, yesterday and the past week can be passed directly, or a range down to the minute. Newly followed feeds bring in a batch of old articles; those published more than two days before the range carry an \`old\` mark, and briefings skip them.
       3. With \`category\` or \`feed\`, only that category or feed; names are fuzzy-matched.
-      4. With \`query\`, items are found by keyword, searching only titles and summaries, not full text, also widened to all statuses. When the user asks "has X been saved, and into which Topic", use it to find that item and check its status.
+      4. With \`query\`, items are found by keyword, searching only titles and summaries, not full text, also widened to all statuses. Space-separated words must all match; a quoted phrase counts as one word. When the user asks "has X been saved, and into which Topic", use it to find that item and check its status.
       5. Each row gives the item short ID, title, feed, category, arrival time, a one-line summary and status (saved ones with the Topic name). 30 rows by default; when there are more, the last line says how many more and how to narrow down.
    2. \`read\` answers "what does this one say" and reads the briefing; exactly one of \`item\` and \`digest\` is required.
       1. Pass \`item\` to read one article, using the item short ID from \`list\`. Returns title, feed, publish time, link and body. If the library has no full text, the app fetches it once; if that fails, the summary is returned with a note. Long bodies are cut; the last line gives the next \`offset\` — pass it back unchanged to keep reading.
@@ -795,7 +797,7 @@ export const TOOLS_EN: McpToolDef[] = [
         },
         query: {
           type: 'string',
-          description: 'list: keywords, searching only titles and summaries; don\'t pull hundreds of items back to filter them yourself',
+          description: 'list: keywords, searching only titles and summaries, every space-separated word must match; don\'t pull hundreds of items back to filter them yourself',
         },
         item: {
           type: 'string',
@@ -999,7 +1001,9 @@ export const TOOLS_EN: McpToolDef[] = [
    3. Where a term was discussed: \`{"action":"search","query":"注意力机制"}\`
    4. What one says: \`{"action":"read","title":"Attention Is All You Need","kind":"原文"}\`
    5. Map out everything around a concept: \`{"action":"map","title":"Transformer","hops":2}\``,
-    rules: `**Matching and duplicate names** (same rules as \`edit_page\`): Topic names and titles are fuzzy-matched; when nothing matches the result lists the closest candidates — ask the user, don't pick one yourself and carry on. If only one thing matches, use it; if the same name exists with different kinds, the error lists "title (kind)" — call again with \`kind\` set to the kind in parentheses; if the same name exists with the same kind, each one is listed with what it belongs to and is related to (unrelated ones show their modified time and first sentence), and each line ends with a path (a short ID for Sources) — let the user choose, then pass the path back unchanged in \`title\`; **the path is only for passing back, no need to read it out to the user**. Parameters an action doesn't use are ignored, and the result notes which ones; a missing required parameter is rejected with what to add.`,
+    rules: `**Don't list every Topic**: \`list\` without \`topic\` returns every Topic with its intro, which gets long when there are many — use it only when the user wants to see what Topics there are. To check whether a name is a Topic, or to find one Topic, call \`list\` with \`topic=<name>\` (when nothing matches it returns the closest candidates); to find where something is, use \`search\`.
+
+**Matching and duplicate names** (same rules as \`edit_page\`): Topic names and titles are fuzzy-matched; when nothing matches the result lists the closest candidates — ask the user, don't pick one yourself and carry on. If only one thing matches, use it; if the same name exists with different kinds, the error lists "title (kind)" — call again with \`kind\` set to the kind in parentheses; if the same name exists with the same kind, each one is listed with what it belongs to and is related to (unrelated ones show their modified time and first sentence), and each line ends with a path (a short ID for Sources) — let the user choose, then pass the path back unchanged in \`title\`; **the path is only for passing back, no need to read it out to the user**. Parameters an action doesn't use are ignored, and the result notes which ones; a missing required parameter is rejected with what to add.`,
     inputSchema: {
       type: 'object',
       properties: {

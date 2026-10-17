@@ -14,7 +14,7 @@ import { describe, expect, it } from 'vitest';
 
 import { MODULE_ALLOWED_IMPORTS } from '@reading/core/wikiModuleSpec';
 import { checkModuleSource } from '@reading/core/tools/moduleCheck';
-import { DIGEST_MAX_CHARS, DIGEST_MAX_WORDS, DIGEST_WORDING, WATCH_MAX } from '@reading/core/tools/digest';
+import { DIGEST_WORDING, WATCH_MAX } from '@reading/core/tools/digest';
 
 const PLUGIN = resolve(process.cwd(), 'plugin');
 const skill = (name: string) => readFileSync(join(PLUGIN, 'skills', name, 'SKILL.md'), 'utf8');
@@ -114,9 +114,8 @@ describe('速递 skill ↔ 写入检查', () => {
     expect(body).toContain('(related to [[topic]])');
   });
 
-  it('条数与字数上限与代码一致', () => {
+  it('条数上限与代码一致，不写字数上限（速递不限字数）', () => {
     expect(body).toContain(`最多 ${WATCH_MAX} 条`);
-    expect(body).toContain(`全文不超过 ${DIGEST_MAX_CHARS} 字`);
-    expect(body).toContain(`${DIGEST_MAX_WORDS} 个单词`);
+    expect(body).not.toMatch(/不超过 \d+ 字|字数上限|个单词/);
   });
 });

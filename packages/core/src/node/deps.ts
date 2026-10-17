@@ -19,6 +19,7 @@ import { createNodeRetrievalPortsWithProbe } from './retrievalPorts.js';
 import { createNodeSearchBooks } from './searchBooks.js';
 import type { SqlExecutor } from '../db/types.js';
 import { DIGEST_DIR, digestRel, isDigestDate, parentTopicsOf, parseDigestFile } from '../tools/digest.js';
+import { parseTerms } from '../tools/browseTopics.js';
 import { normalizeUiLanguage } from '../tools/lang.js';
 import {
   McpToolError,
@@ -294,9 +295,10 @@ export async function listFeedItemsFromDb(
     where.push('fetched_at <= ?');
     params.push(query.until);
   }
-  if (query.query) {
+  // 按词匹配，口径同 src/services/feed/feedRepo.ts 的 buildSearchItemsQuery
+  for (const term of query.query ? parseTerms(query.query) : []) {
     where.push("(lower(title) LIKE ? ESCAPE '\\' OR lower(COALESCE(summary, '')) LIKE ? ESCAPE '\\')");
-    params.push(likeParam(query.query), likeParam(query.query));
+    params.push(likeParam(term), likeParam(term));
   }
 
   let sql = `SELECT ${FEED_ITEM_COLUMNS} FROM feed_items`;

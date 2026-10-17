@@ -11,8 +11,6 @@ import { describe, it, expect } from 'vitest';
 
 import {
   checkDigest,
-  digestVisibleLength,
-  digestVisibleWords,
   feedRefsOf,
   type DigestCheckContext,
 } from '../digestRules.js';
@@ -26,7 +24,9 @@ const OLD = feedItem({ id: 'dddd4444-0000-full', title: '上周的旧闻' });
 const GONE = feedItem({ id: 'eeee5555-0000-full', title: '删掉的', status: 'ignored' });
 const TWIN1 = feedItem({ id: 'ffff0000-1111', title: '双胞胎一' });
 const TWIN2 = feedItem({ id: 'ffff0000-2222', title: '双胞胎二' });
-const ALL = [A, B, C, OLD, GONE, TWIN1, TWIN2];
+/** 拉到的时间在窗口里、发布时间早得多：新关注源时补拉的老文章 */
+const PULLED = feedItem({ id: '9999aaaa-0000-full', title: '补拉的老文章', fetchedAt: 50, publishedAt: -10 * 86_400_000 });
+const ALL = [A, B, C, OLD, GONE, TWIN1, TWIN2, PULLED];
 
 /** 校验上下文；角标按正文里出现的短 ID 去 ALL 里按前缀找（同工具里 findFeedItemsByIdPrefix 的口径） */
 function ctx(markdown: string, patch: Partial<DigestCheckContext> = {}): DigestCheckContext {
@@ -155,6 +155,12 @@ describe('checkDigest · 规则 4：角标', () => {
   it('不在写入时的窗口里', () => {
     expect(problemOf(GOOD.replace('aaaa1111]]', 'dddd4444]]'))).toMatch(/上周的旧闻）不在这次速递的窗口里/);
   });
+
+  it('补拉的老文章说清真实原因（发布日期 + 速递不收），不说「不在窗口里」', () => {
+    const message = problemOf(GOOD.replace('aaaa1111]]', '9999aaaa]]'));
+    expect(message).toMatch(/补拉的老文章）发布于 1969-12-22，是新关注源时补拉进来的老文章，速递不收/);
+    expect(message).not.toMatch(/不在这次速递的窗口里/);
+  });
 });
 
 describe('checkDigest · 规则 5、6：研究主题与冲突', () => {
@@ -199,14 +205,9 @@ describe('checkDigest · 规则 7：值得留意', () => {
   });
 });
 
-describe('checkDigest · 规则 8、9：长度与空窗口', () => {
-  it('超过 500 字报当前字数', () => {
-    const long = GOOD.replace('另有几条零碎更新。', `${'字'.repeat(480)}。`);
-    expect(problemOf(long)).toMatch(/可见字数 \d+，超过 500/);
-  });
-
-  it('可见字数不算角标、链接方括号、标记与空白', () => {
-    expect(digestVisibleLength('## 分类\n- 一二三[[feed:abc]] [[美债|别名]] **粗**')).toBe(2 + 3 + 2 + 1);
+describe('checkDigest · 规则 8：不限字数、空窗口', () => {
+  it('再长也不因为字数退回', () => {
+    expect(() => check(GOOD.replace('另有几条零碎更新。', `${'字'.repeat(2000)}。`))).not.toThrow();
   });
 
   it('空窗口只认「今天没有新的动态」', () => {
@@ -280,32 +281,6 @@ describe('checkDigest · 英文速递', () => {
     expect(check('no new updates today', empty)).toBe('no new updates today');
     expect(problemOf('## AI\nNothing', { ...empty, lang: 'en' }))
       .toMatch(/must be just the sentence "No new updates today"/);
-  });
-});
-
-describe('checkDigest · 英文按单词数限长', () => {
-  const en = { lang: 'en' as const };
-  /** 把「其余」那段补到全文正好 total 个可见单词 */
-  const padTo = (total: number) => {
-    const base = digestVisibleWords(GOOD_EN);
-    return GOOD_EN.replace('A few minor updates.', `A few minor updates.${' word'.repeat(total - base)}`);
-  };
-
-  it('可见单词数不算角标与标记，按空白切分', () => {
-    expect(digestVisibleWords('## Worth a look\n- one two[[feed:abc]] [[美债|alias]] **bold**')).toBe(3 + 2 + 1 + 1);
-  });
-
-  it('英文界面 300 词以内通过', () => {
-    expect(() => check(padTo(300), en)).not.toThrow();
-  });
-
-  it('英文界面超过 300 词报错，说的是 words', () => {
-    expect(problemOf(padTo(301), en))
-      .toMatch(/The visible text is 301 words, over the 300-word limit .*cut at least 1 word\./);
-  });
-
-  it('中文界面仍按 500 字量，300 多个英文词超字数照报中文', () => {
-    expect(problemOf(padTo(301))).toMatch(/可见字数 \d+，超过 500/);
   });
 });
 

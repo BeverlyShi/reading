@@ -28,7 +28,7 @@ export {
   previousDigest, resolveDigestWindow, windowItems, loadDigestWindow, digestOutline, parentTopicsOf,
   DIGEST_WORDING, windowPeriod, windowIsEmpty, type DigestWindow, type DigestWording,
 } from './digest.js';
-export { checkDigest, feedRefsOf, digestVisibleLength, type DigestCheckContext } from './digestRules.js';
+export { checkDigest, feedRefsOf, type DigestCheckContext } from './digestRules.js';
 export { manageFeeds } from './manageFeeds.js';
 export { manageTopics } from './manageTopics.js';
 export {

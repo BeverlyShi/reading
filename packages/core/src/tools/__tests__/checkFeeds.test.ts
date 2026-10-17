@@ -274,6 +274,28 @@ describe('check_feeds · 第 2 档（feed / period / query）', () => {
     expect(result.filter.status).toBe('all');
   });
 
+  it('按 period 列时，发布比时间范围早两天以上的老文章带 old 标记（速递不收）', async () => {
+    const since = new Date(2026, 9, 15, 13, 47).getTime();
+    const listFeedItems = vi.fn().mockResolvedValue([
+      feedItem({ id: 'new00001', fetchedAt: since + 1000, publishedAt: since - 3_600_000 }),
+      feedItem({ id: 'old00001', fetchedAt: since + 1000, publishedAt: Date.UTC(2025, 10, 19) }),
+    ]);
+    const result = await checkFeeds({ action: 'list', period: '2026-10-15 13:47..2026-10-17 19:02' }, listing({ listFeedItems })) as {
+      items: Array<{ item: string; old?: string }>;
+    };
+    expect(result.items.find(row => row.item === 'new00001')?.old).toBeUndefined();
+    expect(result.items.find(row => row.item === 'old00001')?.old).toBe('发布于 2025-11-19，新关注源时补拉进来的老文章，速递不收');
+  });
+
+  it('带 query 搜不到 → 提示换说法再搜、去 browse_topics 找，不要直接回「没有」', async () => {
+    const result = await checkFeeds({ action: 'list', query: 'The AI expectation gap' }, listing({
+      listFeedItems: async () => [],
+    })) as { count: number; note: string };
+    expect(result.count).toBe(0);
+    expect(result.note).toContain('没找到「The AI expectation gap」');
+    expect(result.note).toContain('browse_topics');
+  });
+
   it('status 写错 → 列出接受的写法', async () => {
     await expect(checkFeeds({ action: 'list', query: 'a', status: 'new' }, listing()))
       .rejects.toThrow(/unseen（默认）、seen、saved、all/);

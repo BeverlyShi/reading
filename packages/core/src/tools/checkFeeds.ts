@@ -24,6 +24,7 @@ import {
   DIGEST_WORDING,
   digestDateArg,
   digestOutline,
+  isBackfill,
   loadDigestWindow,
   localDate,
   parseDigestFile,
@@ -298,6 +299,8 @@ interface ItemView {
   summary?: string;
   status: string;
   link?: string;
+  /** 按时间筛时，发布得比时间范围早两天以上的老文章（新关注源时补拉的）：速递不收 */
+  old?: string;
 }
 
 /**
@@ -311,7 +314,11 @@ function itemView(
   topicOf: (bookId: string) => string | undefined,
   detailed: boolean,
   lang: McpUiLanguage,
+  range?: { since: number; until: number },
 ): ItemView {
+  const old = range && isBackfill(item, { start: range.since, end: range.until })
+    ? new Date(item.publishedAt!).toISOString().slice(0, 10)
+    : null;
   const topic = item.status === 'saved' && item.savedBookId ? topicOf(item.savedBookId) : undefined;
   return {
     item: feedItemShortId(item.id),
@@ -322,6 +329,12 @@ function itemView(
     ...(item.summary ? { summary: item.summary } : {}),
     status: topic ? `${pick(lang, STATUS_LABEL.saved)} · ${topic}` : pick(lang, STATUS_LABEL[item.status]),
     ...(detailed && item.link ? { link: item.link } : {}),
+    ...(old ? {
+      old: pick(lang, {
+        zh: `发布于 ${old}，新关注源时补拉进来的老文章，速递不收`,
+        en: `published ${old}; an old article pulled in when the feed was newly followed, briefings skip it`,
+      }),
+    } : {}),
   };
 }
 
@@ -458,7 +471,7 @@ async function listItems(
   const topicOf = await topicLookup(items, deps);
   const unknownFeed = pick(lang, { zh: '未知来源', en: 'Unknown feed' });
   const views = items.map(item =>
-    itemView(item, id => feedName.get(id) ?? unknownFeed, categoryOf, topicOf, detailed, lang));
+    itemView(item, id => feedName.get(id) ?? unknownFeed, categoryOf, topicOf, detailed, lang, range ?? undefined));
   const page = truncateList(
     views,
     LIST_LIMIT,
@@ -484,7 +497,13 @@ async function listItems(
     ...(page.note ? { truncated: page.note } : {}),
     ...(failing.length ? { failing_feeds: failing } : {}),
     ...(staleNote ? { data_note: staleNote } : {}),
-    note: pick(lang, {
+    note: input.query && page.total === 0 ? pick(lang, {
+      zh: `订阅里没找到「${input.query}」（按词匹配：每个词都要出现在标题或摘要里）。换个说法（同义词、更短的词）再搜一次，`
+        + '或者去掉 category / feed / period 限定放宽范围；已经收进主题的文章用 browse_topics 的 search 找。不要直接回用户「没有」。',
+      en: `Nothing in feeds matched "${input.query}" (every word must appear in the title or summary). Search again with different `
+        + 'wording (synonyms, shorter words), or drop the category / feed / period filter; for articles already saved into a topic, '
+        + 'use browse_topics search. Do not just tell the user there is nothing.',
+    }) : pick(lang, {
       zh: '列清单不改状态。要读某一篇的全文，把它的 item 短 ID 传回 check_feeds（action=read）；'
         + '要把它收进主题，把短 ID 交给 manage_topics 的 move。',
       en: 'Listing does not change status. To read one in full, pass its item short ID back to check_feeds (action=read); '

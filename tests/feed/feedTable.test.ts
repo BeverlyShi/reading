@@ -259,6 +259,13 @@ describe('streamItems', () => {
     expect(ids(streamItems(feeds, items, all, filters({ q: '关键词' }), folders))).toEqual(['b1']);
     expect(ids(streamItems(feeds, items, all, filters({ q: '甲', time: 'all' }), folders))).toEqual(['a1', 'a0']);
   });
+
+  it('多个词按词匹配：每个词都要命中，可以分落在源名、标题、摘要里；引号括起的整句算一个词', () => {
+    expect(ids(streamItems(feeds, items, all, filters({ q: '甲 a1', time: 'all' }), folders))).toEqual(['a1']);
+    expect(ids(streamItems(feeds, items, all, filters({ q: '乙 有关键词' }), folders))).toEqual(['b1']);
+    expect(ids(streamItems(feeds, items, all, filters({ q: '甲 关键词' }), folders))).toEqual([]);
+    expect(ids(streamItems(feeds, items, all, filters({ q: '"里有 关键"' }), folders))).toEqual([]);
+  });
 });
 
 describe('readingRange', () => {

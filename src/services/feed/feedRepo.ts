@@ -5,6 +5,7 @@
  * 行→对象由 toFeed / toFeedItem 收口。SQL 拼装（列白名单、筛选条件）抽成纯函数放在
  * 顶部，既能单测又不必在测试里起一个真库。
  */
+import { parseTerms } from '@reading/core/tools';
 import { executeBatchAtomic, getDb, type BatchStatement } from '../db';
 import { isTauri } from '../env';
 import { decodeEntities } from './decodeEntities';
@@ -161,7 +162,7 @@ export interface SearchItemsOptions {
   /** 时间窗，两端都含，按「发布时间，没有就用到达时间」比（与排序同一把尺子）。 */
   since?: number;
   until?: number;
-  /** 关键词：标题与摘要的子串，大小写不敏感。 */
+  /** 关键词：按空格拆词，每个词都要是标题或摘要的子串（大小写不敏感）；引号括起的整句算一个词。 */
   query?: string;
   limit?: number;
 }
@@ -201,9 +202,10 @@ export function buildSearchItemsQuery(opts: SearchItemsOptions = {}): { sql: str
     where.push('fetched_at <= ?');
     params.push(opts.until);
   }
-  if (opts.query) {
+  // 按词匹配（同 browse_topics search）：空格分开的每个词都要在标题或摘要里出现，引号括起的整句算一个词
+  for (const term of opts.query ? parseTerms(opts.query) : []) {
     where.push("(lower(title) LIKE ? ESCAPE '\\' OR lower(COALESCE(summary, '')) LIKE ? ESCAPE '\\')");
-    params.push(likeParam(opts.query), likeParam(opts.query));
+    params.push(likeParam(term), likeParam(term));
   }
 
   let sql = 'SELECT * FROM feed_items';

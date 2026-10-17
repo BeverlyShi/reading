@@ -92,6 +92,6 @@ pnpm eval ask "写今天的速递"
 - **默认带插件里的 skill**（`plugin/skills/`）：系统提示里列出每个 skill 的名字和一句说明，另给模型一件
   `skill` 工具，用得上时它自己去读整份 SKILL.md——和在 Claude 里装了插件的体验一样，Phoenix 里能看到它
   有没有去读。`--no-skills` 关掉。批量跑 `pnpm eval run` 默认不带，加 `--skills` 打开。
-- 其余选项同 `run`（`--layout`、`--model`、`--lang`、`--system`、`--max-turns`、`--no-phoenix` …）。
+- 其余选项同 `run`（`--layout`、`--model`、`--lang`、`--system`、`--max-turns`、`--no-phoenix` …）；轮数上限默认 20（`run` 默认 12）。
 - 产物落在 `evals/runs/<时间>/manual-1.json`，同样写 summary.json，`pnpm eval serve` 能看到；终端最后打印模型的回答。
 - 读工具在 app 开着时转发给 app 执行：app 跑的是哪份代码，读到的就是哪一版工具。测分支上的工具改动前，先 `pnpm sw <分支>`。

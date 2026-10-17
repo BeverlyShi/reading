@@ -134,10 +134,6 @@ export function serializeDigest(
 
 // ── 写作规则（writeFeedDigest 校验它们；写给模型看的那份在「速递写作规范」skill 里，一条对一条）──
 
-/** 可见字数上限（中文界面；角标与标记不算） */
-export const DIGEST_MAX_CHARS = 500;
-/** 可见单词数上限（英文界面；角标与标记不算，按空白切分计数） */
-export const DIGEST_MAX_WORDS = 300;
 /** 值得留意最多几条 */
 export const WATCH_MAX = 3;
 
