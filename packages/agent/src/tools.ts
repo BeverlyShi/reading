@@ -86,7 +86,13 @@ export function pageChangesOf(tool: string, args: Record<string, unknown>, resul
   return [];
 }
 
-export function toPiTool(def: McpToolDefOut, ports: DispatchPorts): ToolDefinition {
+/**
+ * 换掉一次调用的执行：返回 Promise 就用它的结果、不走分发；返回 undefined 照常执行。
+ * 评测台用它拦写入（dry 模式）和把 get_app_context 固定成「app 没开」。
+ */
+export type ToolOverride = (tool: string, args: Record<string, unknown>) => Promise<unknown> | undefined;
+
+export function toPiTool(def: McpToolDefOut, ports: DispatchPorts, override?: ToolOverride): ToolDefinition {
   return {
     name: def.name,
     label: def.name,
@@ -97,19 +103,19 @@ export function toPiTool(def: McpToolDefOut, ports: DispatchPorts): ToolDefiniti
       const args = asRecord(params);
       let result: unknown;
       try {
-        result = await execute(def.name, args, ports);
+        result = await (override?.(def.name, args) ?? execute(def.name, args, ports));
       } catch (e) {
         // 抛给 Pi，它以失败的工具结果回给模型；非 Error 的异常补成 Error，口径同 MCP
         throw e instanceof Error ? e : new Error(`调用失败：${String(e)}`);
       }
       const details: WenjiToolDetails = { tool: def.name, result, pageChanges: pageChangesOf(def.name, args, result) };
-      return { content: [{ type: 'text', text: JSON.stringify(result) }], details };
+      return { content: [{ type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result) }], details };
     },
   } as ToolDefinition;
 }
 
-export function createWenjiTools(lang: 'zh' | 'en', ports: DispatchPorts): ToolDefinition[] {
-  return toolDefs(lang, { layout: 'mcp' }).map(def => toPiTool(def, ports));
+export function createWenjiTools(lang: 'zh' | 'en', ports: DispatchPorts, override?: ToolOverride): ToolDefinition[] {
+  return toolDefs(lang, { layout: 'mcp' }).map(def => toPiTool(def, ports, override));
 }
 
 export const WENJI_TOOL_NAMES: readonly string[] = toolDefs('zh', { layout: 'mcp' }).map(def => def.name);

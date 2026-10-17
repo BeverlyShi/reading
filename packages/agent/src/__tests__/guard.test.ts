@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { afterAll, describe, expect, it } from 'vitest';
 
-import { checkToolCall, expandToAbsolute, type GuardOptions } from '../guard.js';
+import { BASH_DENIED, checkToolCall, expandToAbsolute, guardExtension, type GuardOptions } from '../guard.js';
 
 const base = mkdtempSync(join(tmpdir(), 'wenji-guard-'));
 const wiki = join(base, 'wiki');
@@ -78,5 +78,34 @@ describe('checkToolCall：后台会话只能新建', () => {
   it('读工具在后台也照常', () => {
     expect(checkToolCall('check_feeds', { action: 'list' }, background)).toBeNull();
     expect(checkToolCall('browse_topics', {}, background)).toBeNull();
+  });
+});
+
+describe('执行命令：设置打开后只在对话里放行，每条都问用户', () => {
+  it('打开开关后对话里放行，后台照拦', () => {
+    expect(checkToolCall('bash', { command: 'ls' }, { ...chat, bashAllowed: true })).toBeNull();
+    expect(checkToolCall('bash', { command: 'ls' }, { ...background, bashAllowed: true })).toMatch(/不可用/);
+    expect(checkToolCall('write', { path: 'a.md' }, { ...chat, bashAllowed: true })).toMatch(/不可用/);
+  });
+
+  type Handler = (event: { toolName: string; input: Record<string, unknown> }) => Promise<unknown>;
+  function handlerOf(opts: GuardOptions): Handler {
+    let handler: Handler | undefined;
+    const pi = { on: (_name: string, h: Handler) => { handler = h; } };
+    (guardExtension(opts) as unknown as (p: typeof pi) => void)(pi);
+    return handler!;
+  }
+
+  it('用户点允许才跑，拒绝或没人能答都拦', async () => {
+    const asked: string[] = [];
+    const allow = handlerOf({ ...chat, bashAllowed: true, confirmBash: async c => { asked.push(c); return true; } });
+    expect(await allow({ toolName: 'bash', input: { command: 'git log -1' } })).toBeUndefined();
+    expect(asked).toEqual(['git log -1']);
+
+    const deny = handlerOf({ ...chat, bashAllowed: true, confirmBash: async () => false });
+    expect(await deny({ toolName: 'bash', input: { command: 'rm -rf x' } })).toEqual({ block: true, reason: BASH_DENIED });
+
+    const nobody = handlerOf({ ...chat, bashAllowed: true });
+    expect(await nobody({ toolName: 'bash', input: { command: 'ls' } })).toEqual({ block: true, reason: BASH_DENIED });
   });
 });

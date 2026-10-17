@@ -5,8 +5,9 @@
  * 所以拦在工具调用之前：
  *  1. 读文件的四件（read / grep / find / ls）只能读 wiki 目录和 skill 目录。路径先解析成真实路径
  *     再比，软链绕不出去；
- *  2. Pi 自带的写文件、改文件、执行命令（write / edit / bash / powershell）一律不可用：写 wiki 只走
- *     edit_page，才有审查批注和 git 提交（执行命令的开关与逐条确认在 A2 做，开之前这里照拦）；
+ *  2. Pi 自带的写文件、改文件（write / edit / powershell）一律不可用：写 wiki 只走 edit_page，才有审查批注
+ *     和 git 提交。执行命令（bash）默认也拦；用户在设置里打开后，对话里每条命令先问用户，点了允许才跑，
+ *     后台会话永远不给；
  *  3. 后台会话（没人看着）只能做加法：各写工具只放行新建类动作。
  *
  * checkToolCall 是纯函数，便于单测；guardExtension 把它挂到 Pi 的 tool_call 事件上。
@@ -27,6 +28,10 @@ export interface GuardOptions {
   /** 读文件的四件能读的目录：wiki 根目录 + skill 目录 */
   readRoots: readonly string[];
   mode: SessionMode;
+  /** 设置里打开了「执行命令」（只在对话里生效） */
+  bashAllowed?: boolean;
+  /** 每条命令执行前问用户；没给 = 一律不允许 */
+  confirmBash?: (command: string) => Promise<boolean>;
 }
 
 /** Pi 自带的读文件工具 */
@@ -87,6 +92,8 @@ export function outsideMessage(raw: string): string {
 
 /** 这次调用要不要拦：要拦返回给模型看的原因，放行返回 null */
 export function checkToolCall(toolName: string, input: Record<string, unknown>, opts: GuardOptions): string | null {
+  // 放行的 bash 还要逐条问用户，见 guardExtension
+  if (toolName === 'bash' && opts.bashAllowed && opts.mode === 'chat') return null;
   if (BLOCKED_BUILTIN_TOOLS.includes(toolName)) {
     return `「${toolName}」在深读助手里不可用。写 wiki 页面用 edit_page，主题与订阅的改动用 manage_topics / manage_feeds。`;
   }
@@ -109,12 +116,20 @@ export function checkToolCall(toolName: string, input: Record<string, unknown>, 
   return null;
 }
 
+export const BASH_DENIED = '用户没有允许执行这条命令。不要换个写法再试，在回复里说明你想做什么、为什么需要它。';
+
 /** 挂到 Pi 上的守门扩展 */
 export function guardExtension(opts: GuardOptions): ExtensionFactory {
   return pi => {
-    pi.on('tool_call', event => {
-      const reason = checkToolCall(event.toolName, (event.input ?? {}) as Record<string, unknown>, opts);
-      return reason ? { block: true, reason } : undefined;
+    pi.on('tool_call', async event => {
+      const input = (event.input ?? {}) as Record<string, unknown>;
+      const reason = checkToolCall(event.toolName, input, opts);
+      if (reason) return { block: true, reason };
+      if (event.toolName === 'bash') {
+        const allowed = opts.confirmBash ? await opts.confirmBash(String(input.command ?? '')) : false;
+        if (!allowed) return { block: true, reason: BASH_DENIED };
+      }
+      return undefined;
     });
   };
 }

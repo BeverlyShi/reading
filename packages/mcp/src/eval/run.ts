@@ -9,19 +9,19 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { openAppDb } from '@reading/core/db/node';
-import { createNodeToolDeps } from '@reading/core/node';
+import { createNodeToolDeps, readWikiRootFromDb } from '@reading/core/node';
 import type { ToolDefLayout } from '@reading/core/tools';
 
 import { callApp, isAppRunning } from '../appBridge.js';
 import type { DispatchPorts } from '../dispatch.js';
 import type { EvalCase } from './cases.js';
 import { caseVerdict, judge } from './judge.js';
-import { buildSystemPrompt, createReadingAgent } from './kernel.js';
+import { bareRun, buildSystemPrompt, evalToolOverride, loadFullKernel, type EvalRun, type KernelName } from './kernel.js';
 import { assertApiKey, resolveModel, type ModelChoice } from './models.js';
 import { exportTraceToPhoenix, type PhoenixOptions } from './phoenix.js';
 import { writeRunFiles, type RunSummary, type SummaryCase } from './report.js';
 import type { EvalSkill } from './skills.js';
-import { buildTrace, finalText, toolSeq, type EvalTrace } from './trace.js';
+import { buildTrace, createTraceCollector, finalText, toolSeq, type EvalTrace } from './trace.js';
 
 /** 整遍超时 */
 export const ATTEMPT_TIMEOUT_MS = 180_000;
@@ -44,6 +44,10 @@ export interface RunOptions {
   phoenix?: PhoenixOptions;
   /** 插件里的 skill（--skills / ask 默认带）；不给 = 只有六件工具 */
   skills?: readonly EvalSkill[];
+  /** 内核：bare（默认，只有 Pi 循环 + 六件工具）/ full（内置助手本体，见 kernel.ts） */
+  kernel?: KernelName;
+  /** full 内核要的 wiki 根目录（prepare 从库里读） */
+  wikiRoot?: string;
 }
 
 const log = (message: string) => process.stderr.write(`${message}\n`);
@@ -61,31 +65,25 @@ export async function runAttempt(
   ports: DispatchPorts,
   opts: Omit<RunOptions, 'cases' | 'runs'>,
 ): Promise<EvalTrace> {
-  const { agent, trace, model, tools } = createReadingAgent({
-    model: opts.model,
-    systemPrompt,
-    lang: opts.lang,
-    ports,
-    writeMode: opts.writeMode,
-    maxTurns: opts.maxTurns,
-    layout: opts.layout ?? 'mcp',
-    skills: opts.skills,
-  });
+  const run = await createRun(systemPrompt, ports, opts);
+  const { trace, model, tools } = run;
   const startedAt = Date.now();
   const timer = setTimeout(() => {
     trace.markAborted('timeout', `超过 ${ATTEMPT_TIMEOUT_MS / 1000} 秒`);
-    agent.abort();
+    run.abort();
   }, ATTEMPT_TIMEOUT_MS);
   try {
-    await agent.prompt(c.prompt);
-    await agent.waitForIdle();
+    await run.prompt(c.prompt);
   } catch (e) {
     trace.markAborted('error', e instanceof Error ? e.message : String(e));
   } finally {
     clearTimeout(timer);
   }
-  // 模型调用失败时 Pi 不一定抛，错误留在 state.errorMessage
-  if (agent.state.errorMessage && !trace.aborted) trace.markAborted('error', agent.state.errorMessage);
+  // 模型调用失败时 Pi 不一定抛，错误留在 errorMessage
+  const errorMessage = run.errorMessage();
+  if (errorMessage && !trace.aborted) trace.markAborted('error', errorMessage);
+  const messages = run.messages();
+  run.dispose();
 
   const built = buildTrace({
     runId,
@@ -95,17 +93,50 @@ export async function runAttempt(
     lang: opts.lang,
     writeMode: opts.writeMode,
     layout: opts.layout ?? 'mcp',
-    systemPrompt,
+    systemPrompt: run.systemPrompt,
     tools,
     prompt: c.prompt,
     startedAt,
     endedAt: Date.now(),
     events: trace.events,
-    messages: [...agent.state.messages],
+    messages: messages as EvalTrace['messages'],
   });
   const verdict = judge(built, c.expect);
   built.verdict = trace.aborted ? { ...verdict, aborted: trace.aborted } : verdict;
   return built;
+}
+
+/** 一遍评测的内核：bare 照旧；full 每遍新建一个不落盘的内置助手会话 */
+async function createRun(
+  systemPrompt: string,
+  ports: DispatchPorts,
+  opts: Omit<RunOptions, 'cases' | 'runs'>,
+): Promise<EvalRun> {
+  if (opts.kernel !== 'full') {
+    return bareRun({
+      model: opts.model,
+      systemPrompt,
+      lang: opts.lang,
+      ports,
+      writeMode: opts.writeMode,
+      maxTurns: opts.maxTurns,
+      layout: opts.layout ?? 'mcp',
+      skills: opts.skills,
+    });
+  }
+  if (!opts.wikiRoot) throw new Error('full 内核要 wiki 根目录：库里没有 wiki_root 设置');
+  const trace = createTraceCollector();
+  const createEvalKernel = await loadFullKernel();
+  const run = await createEvalKernel({
+    model: opts.model,
+    lang: opts.lang,
+    maxTurns: opts.maxTurns,
+    ports,
+    wikiRoot: opts.wikiRoot,
+    trace,
+    overrideTool: evalToolOverride(ports, opts.writeMode),
+  });
+  return { ...run, trace };
 }
 
 /** 跑批与手动模式共用的开场：查 key、提示 app 没开、开库、拼系统提示词、建本次的目录 */
@@ -120,7 +151,9 @@ async function prepare(opts: Omit<RunOptions, 'cases' | 'runs'>) {
   const ports: DispatchPorts = { deps, isAppRunning, callApp };
   const extra = opts.systemFile ? await readFile(opts.systemFile, 'utf8') : undefined;
   const layout = opts.layout ?? 'mcp';
+  // full 内核的提示词由内置助手自己拼（trace 里记实际那份），这里拼的只给 bare 用
   const systemPrompt = buildSystemPrompt(opts.lang, extra, layout, opts.skills ?? []);
+  if (opts.kernel === 'full') opts.wikiRoot = (await readWikiRootFromDb(db)) ?? undefined;
   const runId = runIdNow();
   const dir = join(opts.runsDir, runId);
   await mkdir(dir, { recursive: true });
@@ -133,6 +166,7 @@ async function prepare(opts: Omit<RunOptions, 'cases' | 'runs'>) {
     writeMode: opts.writeMode,
     layout,
     ...(opts.skills?.length ? { skills: opts.skills.map(skill => skill.name) } : {}),
+    ...(opts.kernel === 'full' ? { kernel: 'full' as const } : {}),
     cases: [],
   };
   return { provider, id, ports, systemPrompt, layout, runId, dir, summary };

@@ -8,19 +8,23 @@
  * 同一进程只加载一次：第一次调用定下的目录对整个进程生效（助手跑在自己的子进程里，正好一进程一个用户）。
  */
 
+import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import type { AgentSession, ToolDefinition } from '@earendil-works/pi-coding-agent';
+import type { AgentSession, ExtensionFactory, ToolDefinition } from '@earendil-works/pi-coding-agent';
 import type { DispatchPorts } from '@reading/mcp/dispatch';
 
+import { askUserTool, type AskAnswer, type AskQuestion } from './askUser.js';
+import { translateEvent, type WenjiEvent } from './events.js';
 import { createFsTools, hasRipgrep } from './fsTools.js';
 import { guardExtension, type SessionMode } from './guard.js';
 import { DEFAULT_MODEL, MissingApiKeyError, MODEL_IDS, PROVIDER, readDeepseekKey, type WenjiModelId } from './models.js';
 import { piAgentDir, sessionsDir } from './paths.js';
 import { systemPrompt, type Lang } from './prompt.js';
-import { createWenjiTools } from './tools.js';
+import { createWenjiTools, type ToolOverride } from './tools.js';
+import { appContextSource, userContextExtension, type UserContextSource } from './userContext.js';
 
 type PiModule = typeof import('@earendil-works/pi-coding-agent');
 
@@ -60,6 +64,14 @@ export interface WenjiAgentOptions {
   /** 工具分发的依赖；默认直开用户的库（不跑迁移）+ 转发给在跑的 app */
   ports?: DispatchPorts;
   skillsDir?: string;
+  /** 设置里的「执行命令」开关，默认关；只在对话里生效，每条都要用户点允许 */
+  allowBash?: boolean;
+  /** 有没有人能回答确认和提问；默认对话 = 有、后台 = 没有（没有时不给 ask_user，命令一律不允许） */
+  interactive?: boolean;
+  /** 每轮附一行「用户在哪」的来源；默认问在跑的 app，false = 不附（评测要可复现） */
+  userContext?: UserContextSource | false;
+  /** 换掉某次工具调用的执行（评测台的 dry 模式用） */
+  overrideTool?: ToolOverride;
 }
 
 export interface WenjiAgent {
@@ -69,6 +81,16 @@ export interface WenjiAgent {
   model: WenjiModelId;
   /** 实际开着的工具名（grep 要看本机有没有 rg） */
   tools: string[];
+  /** 界面事件（见 events.ts）；返回取消订阅 */
+  subscribe(listener: (event: WenjiEvent) => void): () => void;
+  /**
+   * 发一句话。空闲时开始新的一轮，跑完才 resolve；生成中再发，按「做完当前这步再插进来」处理。
+   */
+  send(text: string): Promise<void>;
+  /** 停止：没回答的确认当作拒绝、提问当作跳过，然后中止 */
+  stop(): Promise<void>;
+  /** 回答确认（true / false）或提问（每题一个答案，null = 跳过） */
+  answer(id: string, value: boolean | AskAnswer[] | null): void;
   setModel(id: WenjiModelId): Promise<void>;
   dispose(): void;
 }
@@ -152,10 +174,47 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
     });
 
     const mode = opts.mode ?? 'chat';
+    const interactive = opts.interactive ?? mode === 'chat';
+    const bashAllowed = Boolean(opts.allowBash) && mode === 'chat';
     const agentDir = piAgentDir(opts.dataDir);
     const skillsDir = realOr(opts.skillsDir ?? DEFAULT_SKILLS_DIR);
     const readRoots = [wikiRoot, skillsDir];
     const wikiClaudeMd = new Set([join(wikiRoot, 'CLAUDE.md'), join(wikiRoot, 'AGENTS.md')]);
+
+    // 界面事件与「等用户回答」的那几件
+    const listeners = new Set<(event: WenjiEvent) => void>();
+    const emit = (event: WenjiEvent) => {
+      for (const listener of listeners) listener(event);
+    };
+    const pending = new Map<string, (value: boolean | AskAnswer[] | null) => void>();
+    const waitForAnswer = (event: (id: string) => WenjiEvent, signal?: AbortSignal) =>
+      new Promise<boolean | AskAnswer[] | null>(resolveAnswer => {
+        const id = randomUUID();
+        const done = (value: boolean | AskAnswer[] | null) => {
+          pending.delete(id);
+          signal?.removeEventListener('abort', onAbort);
+          resolveAnswer(value);
+        };
+        const onAbort = () => done(null);
+        signal?.addEventListener('abort', onAbort, { once: true });
+        pending.set(id, done);
+        emit(event(id));
+      });
+    const confirmBash = interactive
+      ? async (command: string) => (await waitForAnswer(id => ({ type: 'confirm_request', id, command }))) === true
+      : undefined;
+    const ask = async (questions: AskQuestion[], signal?: AbortSignal) => {
+      const value = await waitForAnswer(id => ({ type: 'question', id, questions }), signal);
+      return Array.isArray(value) ? value : null;
+    };
+
+    const contextSource = opts.userContext === false || mode === 'background'
+      ? null
+      : opts.userContext ?? appContextSource(ports);
+    const extensionFactories: ExtensionFactory[] = [
+      guardExtension({ cwd: wikiRoot, readRoots, mode, bashAllowed, confirmBash }),
+      ...(contextSource ? [userContextExtension(contextSource, lang)] : []),
+    ];
 
     const resourceLoader = new pi.DefaultResourceLoader({
       cwd: wikiRoot,
@@ -163,7 +222,7 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
       settingsManager,
       // 不发现任何扩展、提示词模板、主题、默认位置的 skill：只用我们给的
       noExtensions: true,
-      extensionFactories: [guardExtension({ cwd: wikiRoot, readRoots, mode })],
+      extensionFactories,
       noSkills: true,
       additionalSkillPaths: [skillsDir],
       noPromptTemplates: true,
@@ -186,9 +245,11 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
 
     const customTools: ToolDefinition[] = [
       ...createFsTools(pi, { cwd: wikiRoot, readRoots, withGrep: hasRipgrep(agentDir) }),
-      ...createWenjiTools(lang, ports),
+      ...createWenjiTools(lang, ports, opts.overrideTool),
+      ...(interactive ? [askUserTool(ask, lang)] : []),
     ];
-    const tools = customTools.map(t => t.name);
+    // bash 用 Pi 自带的（工作目录 = wiki 根目录），放进清单才开
+    const tools = [...customTools.map(t => t.name), ...(bashAllowed ? ['bash'] : [])];
 
     const { session } = await pi.createAgentSession({
       cwd: wikiRoot,
@@ -203,6 +264,14 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
       settingsManager,
     });
 
+    const unsubscribe = session.subscribe(event => {
+      for (const out of translateEvent(event)) emit(out);
+      if (event.type === 'agent_settled') {
+        const stats = session.getSessionStats();
+        emit({ type: 'done', aborted: event.aborted, tokens: stats.tokens.total, cost: stats.cost });
+      }
+    });
+
     let current: WenjiModelId = modelId;
     return {
       session,
@@ -212,6 +281,21 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
         return current;
       },
       tools,
+      subscribe(listener) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      async send(text) {
+        if (session.isStreaming) await session.prompt(text, { streamingBehavior: 'steer' });
+        else await session.prompt(text);
+      },
+      async stop() {
+        for (const done of [...pending.values()]) done(null);
+        await session.abort();
+      },
+      answer(id, value) {
+        pending.get(id)?.(value);
+      },
       async setModel(id) {
         const next = runtime.getModel(PROVIDER, id);
         if (!next) throw new Error(`Pi 的模型目录里没有 ${PROVIDER}/${id}`);
@@ -219,6 +303,9 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
         current = id;
       },
       dispose() {
+        for (const done of [...pending.values()]) done(null);
+        unsubscribe();
+        listeners.clear();
         session.dispose();
         owned?.close();
       },
