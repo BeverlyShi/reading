@@ -18,6 +18,7 @@ import type {
 
 import { createWenjiAgent, type WenjiAgent } from './agent.js';
 import { MissingApiKeyError } from './models.js';
+import { createRoundTracer, type RoundTracer } from './phoenixTrace.js';
 import { deleteSession, listSessions, renameSession } from './sessions.js';
 
 export interface HostPort {
@@ -79,10 +80,15 @@ export function historyOf(messages: AgentSession['messages']): AgentHistoryItem[
 export function runHost(port: HostPort): void {
   let agent: WenjiAgent | null = null;
   let unsubscribe: (() => void) | null = null;
+  let tracer: RoundTracer | null = null;
+  /** 开发版给了地址才推（WENJI_PHOENIX_URL，见 desktop/agentHost.ts） */
+  const phoenixUrl = process.env.WENJI_PHOENIX_URL?.trim();
 
   const close = () => {
     unsubscribe?.();
     unsubscribe = null;
+    tracer?.dispose();
+    tracer = null;
     agent?.dispose();
     agent = null;
   };
@@ -97,6 +103,9 @@ export function runHost(port: HostPort): void {
     });
     agent = next;
     unsubscribe = next.subscribe(event => port.post({ type: 'event', event }));
+    if (phoenixUrl) {
+      tracer = await createRoundTracer(next.session, { url: phoenixUrl, model: () => next.model }).catch(() => null);
+    }
     return { sessionPath: next.session.sessionFile ?? null, model: next.model, history: historyOf(next.session.messages) };
   };
 
@@ -111,6 +120,7 @@ export function runHost(port: HostPort): void {
         return start(request.options);
       case 'send': {
         const current = need();
+        tracer?.begin(request.text);
         // 一轮跑完才 resolve：不等它，结果都走事件
         current.send(request.text).catch((e: unknown) => {
           port.post({ type: 'event', event: { type: 'error', kind: 'other', message: (e as Error).message ?? String(e) } });

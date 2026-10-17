@@ -7,7 +7,7 @@
  */
 
 import path from 'node:path';
-import { utilityProcess, type UtilityProcess } from 'electron';
+import { app, utilityProcess, type UtilityProcess } from 'electron';
 import type { AgentHostMessage, AgentHostRequest, AgentModelId } from '@reading/core/agent';
 import { getApiKey } from '@reading/core/keychain';
 import { tr } from '@reading/core/uiLang';
@@ -41,7 +41,12 @@ function spawn(): Promise<void> {
     const proc = utilityProcess.fork(HOST_ENTRY, [], {
       serviceName: 'wenji-agent',
       stdio: 'pipe',
-      env: { ...process.env, ...(port ? { WENJI_APP_PORT: String(port) } : {}) },
+      env: {
+        ...process.env,
+        ...(port ? { WENJI_APP_PORT: String(port) } : {}),
+        // 开发版每轮推一条 trace 到本机 Phoenix（没开就跳过）；正式版不推
+        ...(!app.isPackaged && !process.env.WENJI_PHOENIX_URL ? { WENJI_PHOENIX_URL: 'http://127.0.0.1:6006' } : {}),
+      },
     });
     child = proc;
     proc.stdout?.on('data', d => process.stdout.write(`[agent] ${d}`));
