@@ -24,7 +24,7 @@ import { formatArg } from './format.js';
 import { matchByName } from './fuzzy.js';
 import { collapseModules } from './moduleFold.js';
 import { pick, type Bilingual } from './lang.js';
-import { bookOwnerText, pickNamed, topicOwnerText, unmatchedText, type CandidateFacts } from './pickNamed.js';
+import { bookOwnerText, ownedByTopic, pickNamed, topicOwnerText, unmatchedText, type CandidateFacts } from './pickNamed.js';
 import { toPlainText } from './plainText.js';
 import { truncateList } from './truncate.js';
 import {
@@ -257,7 +257,7 @@ async function scopeToTopic(
   ]);
   for (const page of pages) {
     if (page.type === 'question') continue;
-    const mine = page.type === 'output'
+    const mine = ownedByTopic(page)
       ? (page.topicNames ?? []).includes(question.title)
       : pageBookIds(page).some(id => bookIds.has(id));
     if (mine) keep.add(`${PAGE_PREFIX}${page.rel}`);
@@ -421,7 +421,7 @@ async function centerFacts(
   const rel = pageRel(node) ?? '';
   const page = (await deps.listWikiPages?.())?.find(item => item.rel === rel);
   let owner: string | undefined;
-  if (node.type === 'output') {
+  if (node.type === 'output' || node.type === 'concept' || node.type === 'entity') {
     owner = topicOwnerText(page?.topicNames ?? [], lang);
   } else if (node.type !== 'question') {
     owner = bookOwnerText(neighbors(new Set(['book']), isBook), lang);

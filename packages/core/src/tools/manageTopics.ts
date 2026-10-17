@@ -4,8 +4,8 @@
  * 五个动作显式传 action：create（新建，可顺手收一批东西进去）、rename（改名，级联改反链）、
  * set_status（三态）、delete（删主题，原文回未归类不删）、move（把东西收进主题，**唯一的收录入口**）。
  *
- * **单一归属**：原文与总结都只属于一个主题，move 一律是「挪」（从原主题摘掉再放进），一次只认一个
- * 目标主题；原文可以挪回未归类，总结一定有主题、不能挪到未归类。正文里的引用不算归属。
+ * **单一归属**：原文、总结、概念、实体都只属于一个主题，move 一律是「挪」（从原主题摘掉再放进），一次只认一个
+ * 目标主题；原文可以挪回未归类，总结 / 概念 / 实体一定有主题、不能挪到未归类。正文里的引用不算归属。
  * 页面正文归 edit_page，看主题归 browse_topics。
  *
  * 这一件**只在 app 侧跑**（无头侧由 appBridge 整件转发）：主题文件、索引、导入链路全在前端，
@@ -75,8 +75,16 @@ const TITLE_RULE_MESSAGE = {
   en: 'a topic name cannot contain / \\ : * ? " < > | or start with .',
 };
 
-/** 挂在原文上的四类页面：挪原文时它们跟着走，不动任何文件 */
-const SOURCE_PAGE_TYPES: McpWikiPageType[] = ['source', 'concept', 'entity', 'excerpt'];
+/** 挂在原文上的页面（总结页、摘录）：挪原文时它们跟着走，不动任何文件。概念 / 实体属于主题，不跟着书走 */
+const SOURCE_PAGE_TYPES: McpWikiPageType[] = ['source', 'excerpt'];
+
+/** 只属于一个主题、归属写在自己页头 relations.parent 的三类页面：move 按标题认它们 */
+const TOPIC_PAGE_TYPES: McpWikiPageType[] = ['output', 'concept', 'entity'];
+
+const TOPIC_PAGE_LABEL: Record<McpUiLanguage, Partial<Record<McpWikiPageType, string>>> = {
+  zh: { output: '总结', concept: '概念页', entity: '实体页' },
+  en: { output: 'summary', concept: 'concept page', entity: 'entity page' },
+};
 
 /** app 独有的能力缺席 = 无头侧误接了这件工具（写工具本该整件转发给 app） */
 function requireApp<T>(capability: T | undefined, action: string, lang: McpUiLanguage): T {
@@ -289,10 +297,10 @@ async function remove(args: Record<string, unknown>, deps: McpToolDeps, lang: Mc
     removed_topic_pages: result.removedPages,
     books_to_uncategorized: books,
     note: pick(lang, {
-      zh: `已删除主题「${ref.name}」：连带删掉只属于它的 ${result.removedPages} 篇总结；`
-        + `里面的 ${books} 份原文没有删，回到了未归类。挂在原文上的概念页 / 实体页 / 摘录也都还在。`,
-      en: `Deleted topic "${ref.name}", along with the ${result.removedPages} summary(ies) that belonged only to it. `
-        + `Its ${books} source(s) were not deleted; they are back in Unsorted. Concepts, entities and excerpts attached to those sources are all still there.`,
+      zh: `已删除主题「${ref.name}」：连带删掉属于它的 ${result.removedPages} 篇总结 / 概念 / 实体；`
+        + `里面的 ${books} 份原文没有删，回到了未归类。挂在原文上的总结页 / 摘录也都还在。`,
+      en: `Deleted topic "${ref.name}", along with the ${result.removedPages} summary / concept / entity page(s) that belonged to it. `
+        + `Its ${books} source(s) were not deleted; they are back in Unsorted. Summaries and excerpts attached to those sources are all still there.`,
     }),
   };
 }
@@ -525,28 +533,35 @@ async function saveFeedItem(
   };
 }
 
-/** 主题页标题 → 只改它页头的 relations.parent，正文不动 */
-async function moveOutputPage(
+/** 主题总结 / 概念页 / 实体页标题 → 只改它页头的 relations.parent，正文不动 */
+async function moveTopicPage(
   input: string,
   target: TopicRef,
   world: TopicWorld,
   deps: McpToolDeps,
 ): Promise<MoveRow | null> {
-  const outputs = world.pages.filter(page => page.type === 'output');
-  const match = matchByName(input, outputs, page => page.title);
   const lang = world.lang;
+  const owned = world.pages.filter(page => TOPIC_PAGE_TYPES.includes(page.type));
+  const labelOf = (page: McpWikiPage) => TOPIC_PAGE_LABEL[lang][page.type] ?? '';
+  const match = matchByName(input, owned, page => page.title);
   if (!match.hit) {
     if (match.candidates.length === 0) return null;
-    throw new McpToolError(
-      unmatchedText(lang, pick(lang, { zh: '总结', en: 'summary' }), input, match, page => page.title),
-    );
+    throw new McpToolError(unmatchedText(
+      lang,
+      pick(lang, { zh: '总结 / 概念 / 实体', en: 'summary / concept / entity page' }),
+      input,
+      match,
+      page => page.title,
+      page => pick(lang, { zh: `${page.title}（${labelOf(page)}）`, en: `${page.title} (${labelOf(page)})` }),
+    ));
   }
   const page = match.hit;
+  const label = labelOf(page);
   if (!target.rel) {
     throw new McpToolError(pick(lang, {
-      zh: `「${page.title}」是总结，一定属于某个主题，不能挪到${UNCATEGORIZED}：`
+      zh: `「${page.title}」是${label}，一定属于某个主题，不能挪到${UNCATEGORIZED}：`
         + '要换主题就把 topic 传成目标主题名；不要这篇了用 edit_page 的 delete 删掉。',
-      en: `"${page.title}" is a summary; it always belongs to a topic and cannot be moved to Unsorted: `
+      en: `"${page.title}" is a ${label}; it always belongs to a topic and cannot be moved to Unsorted: `
         + 'to switch topics pass the target topic name as topic; to get rid of it use edit_page delete.',
     }));
   }
@@ -558,14 +573,14 @@ async function moveOutputPage(
     title: page.title,
     topic: target.name,
     reason: pick(lang, {
-      zh: '总结，只改了归属（从原主题挪了过来）',
-      en: 'Summary; only its topic was changed (moved over from its previous topic)',
+      zh: `${label}，只改了归属（从原主题挪了过来）`,
+      en: `${label.charAt(0).toUpperCase()}${label.slice(1)}; only its topic was changed (moved over from its previous topic)`,
     }),
   };
 }
 
 /**
- * 一条输入 → 一行结果。形状分辨顺序：链接 → 本机文件 → 原文短 ID → 订阅条目短 ID → 主题页标题。
+ * 一条输入 → 一行结果。形状分辨顺序：链接 → 本机文件 → 原文短 ID → 订阅条目短 ID → 主题总结 / 概念 / 实体标题。
  * 逐条执行、允许部分失败：这一条抛出来的话翻成「失败 + 原因」，后面的照常跑。
  */
 async function runItem(
@@ -592,14 +607,14 @@ async function runItem(
     const item = await saveFeedItem(input, target, world, deps);
     if (item) return item;
 
-    const page = await moveOutputPage(input, target, world, deps);
+    const page = await moveTopicPage(input, target, world, deps);
     if (page) return page;
 
     throw new McpToolError(pick(lang, {
       zh: `不认识的输入：「${input}」。可以是订阅条目短 ID（抄自 check_feeds）、链接、`
-        + '本机文件路径、原文短 ID（b_ 开头）或总结标题',
+        + '本机文件路径、原文短 ID（b_ 开头）或总结 / 概念 / 实体标题',
       en: `Unrecognized input "${input}". It can be a feed item short ID (copied from check_feeds), a link, `
-        + 'a local file path, a source short ID (starting with b_) or a summary title',
+        + 'a local file path, a source short ID (starting with b_) or a summary / concept / entity page title',
     }));
   } catch (e) {
     return { input, status: '失败', reason: e instanceof Error ? e.message : String(e) };
@@ -642,9 +657,9 @@ function singleTopicArg(args: Record<string, unknown>, lang: McpUiLanguage): str
     const names = [...new Set(asStringArray(raw))];
     if (names.length > 1) {
       throw new McpToolError(pick(lang, {
-        zh: `topic 只能给一个主题，收到了 ${names.length} 个（${names.join('、')}）：原文和总结都只属于一个主题，`
+        zh: `topic 只能给一个主题，收到了 ${names.length} 个（${names.join('、')}）：原文、总结、概念、实体都只属于一个主题，`
           + '要放进哪个就只传那一个主题名。本次没有动任何东西。',
-        en: `topic takes exactly one topic, got ${names.length} (${names.join(', ')}): sources and summaries belong to a single topic, `
+        en: `topic takes exactly one topic, got ${names.length} (${names.join(', ')}): sources, summaries, concepts and entities belong to a single topic, `
           + 'so pass only the name of the one to put them in. Nothing was changed.',
       }));
     }
@@ -658,9 +673,9 @@ async function move(args: Record<string, unknown>, deps: McpToolDeps, lang: McpU
   if (items.length === 0) {
     throw new McpToolError(pick(lang, {
       zh: '缺少 items 参数：要收进主题的东西至少给一条，可以是订阅条目短 ID、链接、本机文件路径、'
-        + '原文短 ID 或总结标题。用户没指明收哪几篇时，先用 check_feeds 或 browse_topics 列候选给他确认。',
+        + '原文短 ID 或总结 / 概念 / 实体标题。用户没指明收哪几篇时，先用 check_feeds 或 browse_topics 列候选给他确认。',
       en: 'Missing items parameter: give at least one thing to put in the topic — a feed item short ID, a link, a local file path, '
-        + 'a source short ID or a summary title. If the user has not said which ones, list candidates with check_feeds or browse_topics and confirm with them first.',
+        + 'a source short ID or a summary / concept / entity page title. If the user has not said which ones, list candidates with check_feeds or browse_topics and confirm with them first.',
     }));
   }
   const name = singleTopicArg(args, lang);

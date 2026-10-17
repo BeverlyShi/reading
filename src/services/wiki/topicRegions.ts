@@ -14,11 +14,10 @@ export const REGION_RADIUS = 12;
 export const REGION_GAP = 40;
 
 /**
- * 每个节点所在 / 有关的主题。主题对原文与总结是「包含」，单一归属、只看页头（正文引用不算）：
- * 原文看主题页头 book_ids（主题 → 书的 book 边），挂主题的总结看 parent（主题 → 总结），
- * 被别的主题引用的原文 / 总结仍落在它自己所属主题的区域，未归类的原文不进任何区域；
- * 摘录跟着它的原文走；概念 / 实体不属于主题，「有关」由引用推算——
- * 主题的总结在正文里链接了它，或它出自主题收录的原文。概念 / 实体在这里给出全部有关的主题。
+ * 每个节点所属的主题。单一归属、只看页头（正文引用不算）：
+ * 原文看主题页头 book_ids（主题 → 书的 book 边），总结 / 概念 / 实体看 parent（主题 → 它），
+ * 被别的主题引用的仍落在它自己所属主题的区域，没有主题的原文 / 概念 / 实体不进任何区域；
+ * 摘录跟着它的原文走。
  */
 export function nodeTopics(graph: RelationMap): Map<string, string[]> {
   const types = new Map(graph.nodes.map(node => [node.id, node.type]));
@@ -33,33 +32,27 @@ export function nodeTopics(graph: RelationMap): Map<string, string[]> {
   for (const topic of graph.nodes) {
     if (topic.type !== 'question') continue;
     const books = new Set<string>();
-    const outputs = new Set<string>();
+    const owned = new Set<string>();
     for (const relation of relations) {
       if (relation.source !== topic.id) continue;
-      if (relation.kind === 'book' && types.get(relation.target) === 'book') books.add(relation.target);
-      if (relation.kind === 'parent' && types.get(relation.target) === 'output') outputs.add(relation.target);
+      const target = types.get(relation.target);
+      if (relation.kind === 'book' && target === 'book') books.add(relation.target);
+      if (relation.kind === 'parent' && (target === 'output' || target === 'concept' || target === 'entity')) owned.add(relation.target);
     }
-    for (const id of [...books, ...outputs]) add(id, topic.id);
+    for (const id of [...books, ...owned]) add(id, topic.id);
+    // 摘录（页头 book_id → 书的 book 边）跟着它的原文走
     for (const relation of relations) {
-      const type = types.get(relation.source);
-      if (relation.kind === 'book' && books.has(relation.target) && type !== 'question') add(relation.source, topic.id);
-      if (relation.kind === 'link' && outputs.has(relation.source)) {
-        const target = types.get(relation.target);
-        if (target === 'concept' || target === 'entity') add(relation.target, topic.id);
-      }
+      if (relation.kind === 'book' && books.has(relation.target) && types.get(relation.source) === 'excerpt') add(relation.source, topic.id);
     }
   }
   return result;
 }
 
-/** 主题 → 区域成员。概念 / 实体只与一个主题有关才算进去，与多个主题有关的停在区域之间 */
+/** 主题 → 区域成员（nodeTopics 反过来） */
 export function topicMembers(graph: RelationMap): Map<string, Set<string>> {
-  const types = new Map(graph.nodes.map(node => [node.id, node.type]));
   const result = new Map<string, Set<string>>();
   for (const node of graph.nodes) if (node.type === 'question') result.set(node.id, new Set());
   for (const [nodeId, topics] of nodeTopics(graph)) {
-    const type = types.get(nodeId);
-    if ((type === 'concept' || type === 'entity') && topics.length !== 1) continue;
     for (const topicId of topics) result.get(topicId)?.add(nodeId);
   }
   return result;

@@ -68,13 +68,19 @@ export interface PageTabsOptions {
    * 索引是异步加载的，宿主页自己都还查不到时先不恢复，等索引到位那一轮再来。
    */
   pageExists?: (rel: string) => boolean;
+  /**
+   * 不分宽窄都开标签页：主题工作区用。主题页没有右栏，窄屏也放得下一栏标签；
+   * 窄屏要是关掉标签，点文档只能整页跳到旧版输出编辑页（右栏关系图、页头当正文显示还会被改写）。
+   */
+  anyWidth?: boolean;
 }
 
 /** @param mainRel 当前宿主页：main 标签挂的就是它 */
 export function usePageTabs(mainRel: string, options?: PageTabsOptions): PageTabsApi {
-  const { storageKey, pageExists } = options ?? {};
+  const { storageKey, pageExists, anyWidth = false } = options ?? {};
   const [state, dispatch] = useReducer(tabsReducer, mainRel, createTabsState);
-  const [enabled, setEnabled] = useState(matchWide);
+  const [wide, setWide] = useState(matchWide);
+  const enabled = anyWidth || wide;
   // 首挂载时状态已经是按 mainRel 建的，别再白重置一次
   const lastRel = useRef(mainRel);
   // 已经按哪个键恢复过：没恢复之前不许写盘，否则空标签会把存的那份盖掉。
@@ -93,15 +99,15 @@ export function usePageTabs(mainRel: string, options?: PageTabsOptions): PageTab
     dispatch({ type: 'open', rel, readOnly: opts?.readOnly, blockId: opts?.blockId, position: opts?.position, background: opts?.background, editing: opts?.editing, focusTitle: opts?.focusTitle });
   }, []);
 
-  // 宽窄切换：窄屏不启用标签页，已开的标签一并清掉
+  // 宽窄切换：窄屏不启用标签页，已开的标签一并清掉（anyWidth 的不管宽窄，标签照旧）
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
     const mql = window.matchMedia(WIDE_QUERY);
     const onChange = () => {
-      setEnabled(mql.matches);
+      setWide(mql.matches);
       // 切窄把标签清掉，同时把「已恢复」记号也擦掉：再拉宽时重新从盘上恢复，
       // 不然拉宽后那份清空的状态会把存着的标签盖掉
-      if (!mql.matches) {
+      if (!mql.matches && !anyWidth) {
         restored.current = null;
         setRestoredKey(null);
         dispatch({ type: 'reset', rel: lastRel.current });
@@ -110,7 +116,7 @@ export function usePageTabs(mainRel: string, options?: PageTabsOptions): PageTab
     onChange();
     mql.addEventListener('change', onChange);
     return () => mql.removeEventListener('change', onChange);
-  }, []);
+  }, [anyWidth]);
 
   // 恢复：换宿主页（或索引刚加载出来）时读一次盘
   useEffect(() => {

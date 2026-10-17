@@ -32,12 +32,12 @@ describe('topicListing · 组 1 本主题', () => {
     expect(result.members[1].title).toBe('收益率推文');
   });
 
-  it('两个主题都用到的概念不进组 1', async () => {
+  it('没主题的概念不进组 1：本主题的总结链了它也不算', async () => {
     const { result } = await listing();
     expect(flat(result.members)).not.toContain(`page:${RATE}`);
   });
 
-  it('「本篇引用」跟着焦点页走：链接与页头归属都算；停在主题概览不标', async () => {
+  it('「本篇引用」跟着焦点页走：正文链接（含书引用行）都算；停在主题概览不标', async () => {
     const cited = (rows: TopicListRow[]) => rows.flatMap(row => [row, ...(row.satellites ?? [])])
       .filter(row => row.label.startsWith('本篇引用')).map(row => [row.id, row.label]);
     expect(cited((await listing(`page:${NOTE}`)).result.members)).toEqual([
@@ -46,7 +46,7 @@ describe('topicListing · 组 1 本主题', () => {
     expect(cited((await listing(`page:${SGOV}`)).result.members)).toEqual([
       ['book:b2', '本篇引用 · 原文'], [`page:${DURATION}`, '本篇引用 · 概念'],
     ]);
-    // 美联储页头 book_ids 收了 b2：归属也算引用
+    // 美联储正文开头的书引用行引了 b2
     expect(cited((await listing(`page:${FED}`)).result.members)).toEqual([['book:b2', '本篇引用 · 原文']]);
     expect(cited((await listing(null)).result.members)).toEqual([]);
     expect(cited((await listing(topicId)).result.members)).toEqual([]);

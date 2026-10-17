@@ -12,6 +12,7 @@ import { useNavigationStack } from './hooks/useNavigationStack';
 import { useUpdateCheck } from './hooks/useUpdateCheck';
 import { useTodoAutoComplete } from './hooks/useTodoAutoComplete';
 import { useSourcePageMigration } from './hooks/useSourcePageMigration';
+import { useKnowledgeTopicMigration } from './hooks/useKnowledgeTopicMigration';
 import { useBookStore } from './stores/bookStore';
 import { useInboxStore, type FeedView } from './stores/inboxStore';
 import { showFeedList, useFeedTabRequestStore } from './stores/feedTabRequestStore';
@@ -35,6 +36,8 @@ import { initExtensionImportListener } from '@/services/extensionImportService';
 import { initMcpBridgeListener } from '@/services/mcpBridgeService';
 import { publishAppView } from '@/services/appContextService';
 import { isOutputRel } from '@/services/output/outputService';
+import { outputTopicRels } from '@/services/topics/topicStats';
+import { useTopicTabRequestStore } from '@/stores/topicTabRequestStore';
 import { recordRecent } from '@/services/recent/recentStore';
 import { enterReading } from '@/services/library/enterReading';
 import { confirmDialog } from '@/lib/nativeDialog';
@@ -147,6 +150,8 @@ function App() {
   // 内容总结退役：wiki 根就绪后把 `sources/` 下的内容总结迁成总结，之后再冒出来的也迁（见 useSourcePageMigration）。
   // 迁走的页面：导航栈里停着它的那一屏换到新路径（总结走输出文档那一屏），返回不会落到已删掉的旧页上
   useSourcePageMigration();
+  // 概念 / 实体改成属于主题：页头 book_ids 改成正文书引用行、parent 只留一个主题、老页推一次主题（见 useKnowledgeTopicMigration）
+  useKnowledgeTopicMigration();
   const lastRelMoves = useWikiStore(s => s.lastRelMoves);
   const rewriteStack = stack.rewrite;
   useEffect(() => {
@@ -273,13 +278,24 @@ function App() {
   // 正编辑着没保存就换文件：确认一次再丢（页面自己的返回按钮同款确认，见 WikiPage）。
   // 确认框走 confirmDialog（WKWebView 的 window.confirm 永远返回假，会把用户卡在页面里）。
   const openWikiPage = useCallback(async (rel: string) => {
+    // 挂在主题下的文档：落到那个主题的工作区里开成标签（同速递的「说法不同」），不进旧版输出编辑页
+    const index = useWikiIndexStore.getState().index;
+    const doc = index.byRel.get(rel);
+    const topicRel = doc?.type === 'output' ? outputTopicRels(doc, index)[0] : undefined;
+    if (topicRel) {
+      useTopicTabRequestStore.getState().open(topicRel, rel);
+      if (view.page === 'wiki' && view.rel === topicRel) return; // 已经在这个主题里：工作区自己接请求开标签
+      if (!await confirmLeave()) return;
+      nav.push({ page: 'wiki', rel: topicRel });
+      return;
+    }
     if (view.page === 'wiki' || view.page === 'outputDoc') {
       if (view.rel === rel) return;
       if (useWikiStore.getState().dirty && !await confirmDialog(t('unsavedLeaveConfirm'))) return;
     }
     // 输出页之间换文件与 wiki 页同款：压栈，返回能回到上一篇（改名才是 replace，见 openOutputDoc）
     nav.push(isOutputRel(rel) ? { page: 'outputDoc', rel } : { page: 'wiki', rel });
-  }, [nav, view]);
+  }, [nav, view, confirmLeave]);
 
   // 输出页的「浏览知识库」= 横跳（replace，不压栈）：只换当前这一屏。
   const selectTab = useCallback(async (tab: TabKey) => {

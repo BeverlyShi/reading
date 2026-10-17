@@ -56,10 +56,11 @@ const pages = [
   // 用户在 app 里新建的主题只落文件、不写旧分组表，照样是主题
   wikiPage({ rel: 'questions/自建主题.md', type: 'question', status: '未解答' }),
   wikiPage({ rel: 'sources/工具即提示词.md', type: 'source', bookId: 'bk0001aaaa' }),
-  wikiPage({ rel: 'concepts/工具描述即提示词.md', type: 'concept', bookIds: ['bk0001aaaa'] }),
-  // 一张概念页来自两份原文：两边都要列，并标「也见于」
-  wikiPage({ rel: 'concepts/增强型 LLM.md', type: 'concept', bookIds: ['bk0002bbbb', 'bk0001aaaa'] }),
-  wikiPage({ rel: 'entities/Anthropic.md', type: 'entity', bookIds: ['bk0001aaaa'] }),
+  // 概念 / 实体属于主题（topicNames 由 app 侧按页头 parent 算好）；bookIds 是正文里引用到的书
+  wikiPage({ rel: 'concepts/工具描述即提示词.md', type: 'concept', bookIds: ['bk0001aaaa'], topicNames: ['Harness'] }),
+  // 一张概念页引用了两份原文：两边都要列，并标「也见于」
+  wikiPage({ rel: 'concepts/增强型 LLM.md', type: 'concept', bookIds: ['bk0002bbbb', 'bk0001aaaa'], topicNames: ['Harness'] }),
+  wikiPage({ rel: 'entities/Anthropic.md', type: 'entity', bookIds: ['bk0001aaaa'], topicNames: ['Harness'] }),
   wikiPage({ rel: 'excerpts/摘录一.md', type: 'excerpt', bookId: 'bk0001aaaa' }),
   wikiPage({
     rel: '输出/harness 设计原则草稿.md',
@@ -250,7 +251,7 @@ type Contents = {
 };
 
 describe('browse_topics · list(topic=X)', () => {
-  it('开头是主题自己的状态、简介、更新时间；sources 每份带摘录 / 概念 / 实体，summaries 每篇带引用的原文', async () => {
+  it('开头是主题自己的状态、简介、更新时间；sources 每份带摘录，概念 / 实体属于主题单列，summaries 每篇带引用的原文', async () => {
     const result = await browseTopics({ action: 'list', topic: 'Harness' }, appDeps()) as Contents;
 
     expect(result).toMatchObject({
@@ -265,11 +266,13 @@ describe('browse_topics · list(topic=X)', () => {
       short_id: 'b_bk0001',
       type: '网页',
       excerpts: [{ kind: '摘录', title: '摘录一' }],
-      concepts: [{ kind: '概念', title: '工具描述即提示词' }, { kind: '概念', title: '增强型 LLM' }],
-      entities: [{ kind: '实体', title: 'Anthropic' }],
     });
-    // 一张概念页来自多份原文：每份下面都列
-    expect(result.sources[1]).toMatchObject({ concepts: [{ kind: '概念', title: '增强型 LLM' }], excerpts: [], entities: [] });
+    expect(result.sources[0]).not.toHaveProperty('concepts');
+    // 概念 / 实体属于主题，正文引用原文不算挂在原文上
+    expect((result as unknown as Record<string, unknown>).concepts).toMatchObject(
+      [{ kind: '概念', title: '工具描述即提示词' }, { kind: '概念', title: '增强型 LLM' }],
+    );
+    expect((result as unknown as Record<string, unknown>).entities).toMatchObject([{ kind: '实体', title: 'Anthropic' }]);
     expect(result.note).toContain('action=read');
   });
 
@@ -294,7 +297,7 @@ describe('browse_topics · list(topic=X)', () => {
   it('转写中的那份标「转写中」，挂的页面都是空列表', async () => {
     const result = await browseTopics({ action: 'list', topic: 'Harness' }, appDeps()) as Contents;
     expect(result.sources[2]).toMatchObject({
-      title: '某播客', status: '转写中', excerpts: [], concepts: [], entities: [],
+      title: '某播客', status: '转写中', excerpts: [],
     });
   });
 
@@ -305,7 +308,8 @@ describe('browse_topics · list(topic=X)', () => {
     const detailed = await browseTopics({ action: 'list', topic: 'Harness', format: 'detailed' }, appDeps()) as Contents;
     expect(detailed.summaries[1].summary).toBe('设计原则草稿的第一段。');
     expect(detailed.summaries[0].summary).toBe('工具的描述就是提示词，写给模型看。');
-    expect((detailed.sources[0].concepts as Array<Record<string, string>>)[0].summary).toBe('工具描述即提示词，这是最重要的一条。');
+    const concepts = (detailed as unknown as Record<string, unknown>).concepts as Array<Record<string, string>>;
+    expect(concepts[0].summary).toBe('工具描述即提示词，这是最重要的一条。');
   });
 
   it('一份资料同时属于多个主题时，每个主题下都列它', async () => {
@@ -366,15 +370,15 @@ describe('browse_topics · list(kind=原文 / 总结 / 概念…)', () => {
     expect(loose.items.map(row => row.title)).toEqual(['没人管的那篇']);
   });
 
-  it('kind=概念：所在主题按挂的原文反查，多个用顿号连；加 topic 只留这个主题的', async () => {
+  it('kind=概念：所在主题读它自己的归属（正文引用的原文不算）；加 topic 只留这个主题的', async () => {
     const all = await browseTopics({ action: 'list', kind: '概念' }, appDeps()) as Listing;
     expect(all.items).toEqual(expect.arrayContaining([
-      expect.objectContaining({ kind: '概念', title: '增强型 LLM', topic: 'Harness、模型评测' }),
+      expect.objectContaining({ kind: '概念', title: '增强型 LLM', topic: 'Harness' }),
       expect.objectContaining({ kind: '概念', title: '工具描述即提示词', topic: 'Harness' }),
     ]));
 
     const scoped = await browseTopics({ action: 'list', kind: '概念', topic: '模型评测' }, appDeps()) as Listing;
-    expect(scoped.items.map(row => row.title)).toEqual(['增强型 LLM']);
+    expect(scoped.items).toEqual([]);
   });
 
   it('kind=总结：output 与遗留 source 页都算，所在主题读归属，按更新时间倒序', async () => {
@@ -688,7 +692,7 @@ describe('browse_topics · read（原文与页面同一入口）', () => {
   it('topic 把查找限定在这个主题里', async () => {
     await expect(browseTopics({ action: 'read', title: '没人管的那篇', topic: 'Harness' }, appDeps()))
       .rejects.toThrow(/没有叫「没人管的那篇」/);
-    const read = await browseTopics({ action: 'read', title: '增强型', topic: '模型评测' }, appDeps()) as PageRead;
+    const read = await browseTopics({ action: 'read', title: '增强型', topic: 'Harness' }, appDeps()) as PageRead;
     expect(read).toMatchObject({ kind: '概念', title: '增强型 LLM' });
   });
 
@@ -781,7 +785,7 @@ describe('browse_topics · 英文界面', () => {
     expect(detail.status).toBe('In progress');
     expect(detail.sources[0]).toMatchObject({ kind: '原文', type: 'Web page' });
     expect(detail.sources[2]).toMatchObject({ type: 'Audio/video', status: 'Transcribing' });
-    expect(detail.note).toMatch(/^Excerpts, concepts and entities/);
+    expect(detail.note).toMatch(/^Excerpts are attached to a source; summaries, concepts and entities belong to the topic/);
   });
 
   it('未归类：入参认 Unsorted，出参也叫 Unsorted', async () => {

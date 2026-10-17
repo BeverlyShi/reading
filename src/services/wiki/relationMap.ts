@@ -5,10 +5,13 @@ import type { RelationMap, RelationMapEdge, RelationMapNode, RelationMapRelation
 import type { WikiIndex, WikiPage } from './wikiIndex';
 import { referencedBookIds } from './bookReference';
 
-/** 页头声明的归属书：摘录取 book_id，主题 / 概念 / 实体取 book_ids。 */
+/**
+ * 页头声明的归属书：摘录取 book_id，主题取 book_ids。概念 / 实体页头的 book_ids 已退役（与书只有正文引用，
+ * 走下面的 link 边），残留的旧字段这里不认，等 migrateKnowledgeTopics 改成正文书引用行。
+ */
 export function ownedBookIds(page: WikiPage): string[] {
   if (page.type === 'excerpt') return page.bookId ? [page.bookId] : [];
-  if (page.type === 'question' || page.type === 'concept' || page.type === 'entity') return page.bookIds ?? [];
+  if (page.type === 'question') return page.bookIds ?? [];
   return [];
 }
 
@@ -18,7 +21,7 @@ export function relationMapBookIds(index: WikiIndex): string[] {
 }
 
 /**
- * 全库只读图。父子统一按父 → 子存储，其余页面关系保留声明方向；归属按来源 / 主题 / 概念 / 实体 → 书。
+ * 全库只读图。父子统一按父 → 子存储，其余页面关系保留声明方向；归属按摘录 / 主题 → 书，正文书引用是 link 边。
  * `dropMissingBooks`：书库里已经没有的书不画节点（连带它的边）。只有书名确实读完了才能开——
  * 还在读、读失败时 books 是空的，开了会把所有原文都当成删掉。
  */

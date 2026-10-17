@@ -27,7 +27,7 @@ import { matchByName } from './fuzzy.js';
 import { collapseModules, moduleId, moduleListText } from './moduleFold.js';
 import { moduleGuide } from './moduleGuide.js';
 import { pick, type Bilingual } from './lang.js';
-import { pickNamed, stripCode, topicOwnerText, unmatchedText, wikiPageFacts, type CandidateFacts } from './pickNamed.js';
+import { ownedByTopic, pickNamed, stripCode, topicOwnerText, unmatchedText, wikiPageFacts, type CandidateFacts } from './pickNamed.js';
 import { toPlainText } from './plainText.js';
 import { paginateText, truncateList } from './truncate.js';
 import { WIKI_LINK_INNER, wikiLinkText } from '../wikiMarkup.js';
@@ -426,12 +426,12 @@ function resolveTopic(name: string, world: TopicWorld, lang: McpUiLanguage): Top
   return scopeOfLegacy(match.hit, world);
 }
 
-/** 一个主题下的 wiki 页面：挂在它名下资料上的四类原文页面 + 归属于它的主题页 */
+/** 一个主题下的 wiki 页面：挂在它名下资料上的摘录 / 遗留总结页 + 属于它的总结 / 概念 / 实体 */
 function pagesOfTopic(scope: TopicScope, pages: readonly McpWikiPage[]): McpWikiPage[] {
   const bookIds = new Set(scope.books.map(book => book.id));
   return pages.filter(page => {
     if (page.type === 'question') return false;
-    if (page.type === 'output') return (page.topicNames ?? []).includes(scope.name);
+    if (ownedByTopic(page)) return (page.topicNames ?? []).includes(scope.name);
     return pageBookIds(page).some(id => bookIds.has(id));
   });
 }
@@ -439,12 +439,12 @@ function pagesOfTopic(scope: TopicScope, pages: readonly McpWikiPage[]): McpWiki
 // ── 归属与简介 ──────────────────────────────────────────────────────────────
 
 /**
- * 一张页面在哪个主题下：总结读它自己的归属（topicNames），挂在原文上的那几类跟着原文走
+ * 一张页面在哪个主题下：总结 / 概念 / 实体读它自己的归属（topicNames），摘录跟着原文走
  * （可能不止一个），主题就是它自己。一个都没有就是未归类。
  */
 function pageTopics(page: McpWikiPage, world: TopicWorld): string[] {
   if (page.type === 'question') return [page.title];
-  if (page.type === 'output') return page.topicNames?.length ? page.topicNames : [UNCATEGORIZED];
+  if (ownedByTopic(page)) return page.topicNames?.length ? page.topicNames : [UNCATEGORIZED];
   const names = pageBookIds(page)
     .map(id => world.books.find(book => book.id === id))
     .filter((book): book is McpBook => Boolean(book))
@@ -609,7 +609,7 @@ function bookHead(book: McpBook, lang: McpUiLanguage): Record<string, unknown> {
   };
 }
 
-/** 一份原文 + 挂在它上面的摘录 / 概念 / 实体；app 没开时只有行头 */
+/** 一份原文 + 挂在它上面的摘录；app 没开时只有行头。概念 / 实体属于主题，正文引用原文不算挂在原文上 */
 async function sourceView(
   book: McpBook,
   pages: readonly McpWikiPage[] | null,
@@ -627,8 +627,6 @@ async function sourceView(
   return {
     ...head,
     excerpts: await pageItems(mine('excerpt'), deps, detailed),
-    concepts: await pageItems(mine('concept'), deps, detailed),
-    entities: await pageItems(mine('entity'), deps, detailed),
   };
 }
 
@@ -698,6 +696,8 @@ async function topicContents(
 
   const intro = introOf(scope, await topicIntros(deps), world);
   const updated = scopeUpdatedAt(scope, pages);
+  const ownedOf = (type: McpWikiPageType) =>
+    (pages ?? []).filter(page => page.type === type && (page.topicNames ?? []).includes(scope.name));
   return {
     kind: '主题',
     topic: scope.name,
@@ -706,11 +706,13 @@ async function topicContents(
     ...(isoTime(updated) ? { updated_at: isoTime(updated) } : {}),
     sources,
     ...(pages ? { summaries: await summaryViews(scope, world, deps, detailed) } : {}),
+    ...(pages ? { concepts: await pageItems(ownedOf('concept'), deps, detailed) } : {}),
+    ...(pages ? { entities: await pageItems(ownedOf('entity'), deps, detailed) } : {}),
     ...(pages ? {} : { data_note: appOffNote(lang) }),
     note: pick(lang, {
-      zh: '摘录 / 概念 / 实体挂在某一份原文上，总结挂在主题上（books 是它引用的原文）。'
+      zh: '摘录挂在某一份原文上；总结、概念、实体属于主题（books 是正文引用的原文，引用不算归属）。'
         + '要读其中一篇用 action=read 把标题传给 title（原文也认 short_id），可带上 topic 限定范围。',
-      en: 'Excerpts, concepts and entities are attached to a source; summaries are attached to the topic (books lists the sources it cites). '
+      en: 'Excerpts are attached to a source; summaries, concepts and entities belong to the topic (books lists the sources cited in the body; citing is not ownership). '
         + 'To read one, use action=read with its title as title (a source also accepts its short_id); you can add topic to narrow the scope.',
     }),
   };

@@ -857,6 +857,8 @@ describe('KnowledgeMap', () => {
 
   it('范围只含部分成员时区域只包这些成员', () => {
     addTopic();
+    // 概念属于主题：页头 parent（主题 → 概念）
+    graph.edges.push({ id: 'q-concept', source: topic, target: concept, conflict: false, relations: [{ source: topic, target: concept, kind: 'parent' }] });
     layout.positions[article] = { x: 0, y: 0 };
     layout.positions[concept] = { x: 200, y: 100 };
     layout.positions[source] = { x: 1000, y: 800 };

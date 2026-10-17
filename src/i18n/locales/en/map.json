@@ -94,6 +94,10 @@
     "addSources": "Add sources",
     "import": "Import",
     "newSummary": "New summary",
+    "newPage": "New",
+    "knowledgeNamePlaceholder": "Name the {{label}}",
+    "knowledgeEnterCreate": "Press Enter to create this {{label}} in this topic",
+    "knowledgeEnterOpen": "A {{label}} named “{{title}}” already exists — press Enter to open it",
     "emptyTopic": "Nothing here yet",
     "currentTopic": "Current topic",
     "detachToUnsorted": "Remove from topic (back to Unsorted)"

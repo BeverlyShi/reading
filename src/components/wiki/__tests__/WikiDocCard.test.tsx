@@ -49,14 +49,14 @@ vi.mock('../WikiEditor', () => ({
 
 const files: Record<string, string> = {
   'questions/研究甲.md': '---\nstatus: 部分回答\nbook_ids: [b1]\n---\n\n',
-  'questions/研究乙.md': '---\nstatus: 未解答\nbook_ids: [b1]\n---\n\n',
+  'questions/研究乙.md': '---\nstatus: 未解答\nbook_ids: [b1]\n---\n\n[[共享概念]] [[某个人]]',
   'questions/研究丙是一个名字很长很长的主题.md': '---\nstatus: 未解答\n---\n\n[[独享概念]]',
   'excerpts/来源.md': '---\nbook_id: b1\n---\n\n划下的一段',
   '输出/读书笔记.md': '[[book:b1]]\n\n[[共享概念]] [[某个人]]',
-  'concepts/共享概念.md': '正文',
+  'concepts/共享概念.md': '---\nrelations:\n  parent: [研究甲]\n---\n\n正文',
   'concepts/独享概念.md': '正文',
   'concepts/无人概念.md': '正文',
-  'entities/某个人.md': '正文',
+  'entities/某个人.md': '---\nrelations:\n  parent: [研究甲]\n---\n\n正文',
   '输出/稿子.md': '---\nrelations:\n  parent:\n    - 研究甲\n---\n\n[[研究甲]]\n\n',
   '输出/页头稿.md': '---\nrelations:\n  parent:\n    - 研究乙\n---\n\n',
 };

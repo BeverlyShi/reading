@@ -220,9 +220,10 @@ describe('WikiPageShell · 标签页', () => {
     expect(screen.getByTestId('inline-map')).toBeTruthy();
   });
 
-  it('窄屏目录仍与正文并排，不放回资料区或变为浮层', async () => {
+  it('窄屏的主题工作区照样开标签：点文档在主题里开，不整页跳走', async () => {
     wide(false);
     const index = await buildWikiIndex(memoryPorts(FILES));
+    const onOpenPage = vi.fn();
     render(
       <WikiPageShell
         page={index.byRel.get(QUESTION)!}
@@ -230,19 +231,18 @@ describe('WikiPageShell · 标签页', () => {
         header={<h1>久期是什么</h1>}
         index={index}
         names={buildNameIndex(index)}
-        onOpenPage={vi.fn()}
+        onOpenPage={onOpenPage}
         onOpenBook={vi.fn()}
-        left={() => <div data-testid="materials">主题资料</div>}
+        head={workspace => <button onClick={workspace.toggleMap}>地图</button>}
+        left={openPeek => <button onClick={() => openPeek(CONCEPT)}>预览资料</button>}
         body={() => <h2>学习目标</h2>}
       />,
     );
-    fireEvent.click(screen.getByRole('button', { name: '目录' }));
-    const outline = screen.getByRole('navigation', { name: '文档目录' });
-    const card = screen.getByRole('heading', { name: '学习目标' }).closest('[data-slot=card]');
-    expect(outline.closest('aside')?.parentElement).toBe(card?.parentElement);
-    // 地图抽屉默认关着：抽屉里的列表不在页面上
-    expect(screen.queryByTestId('materials')).not.toBeInTheDocument();
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '地图' }));
+    fireEvent.click(screen.getByRole('button', { name: '预览资料' }));
+    expect(onOpenPage).not.toHaveBeenCalled();
+    expect(document.querySelector(`[data-peek="${CONCEPT}"]`)).toBeInTheDocument();
+    expect(screen.getByRole('tablist', { name: '页面标签' })).toBeInTheDocument();
   });
 
   it('主题开关目录和首个预览时，主编辑器保持挂载并保留未保存输入', async () => {
@@ -512,7 +512,7 @@ describe('WikiPageShell · 主题地图抽屉', () => {
     expect(rail()).toBeNull();
   });
 
-  it('窄屏同样是抽屉：开关不丢草稿，列表里开页面直接导航', async () => {
+  it('窄屏同样是抽屉：开关不丢草稿，列表里开页面在主题里开标签', async () => {
     window.matchMedia = vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() });
     const { onOpenPage } = await renderTopic();
     const editor = screen.getByRole('textbox', { name: '主题正文' });
@@ -525,8 +525,8 @@ describe('WikiPageShell · 主题地图抽屉', () => {
     expect(screen.getByRole('textbox', { name: '主题正文' })).toBe(editor);
     expect(editor).toHaveValue('窄屏草稿');
     fireEvent.click(screen.getByRole('button', { name: '预览资料' }));
-    expect(onOpenPage).toHaveBeenCalledWith(CONCEPT);
-    expect(document.querySelector('[data-peek]')).not.toBeInTheDocument();
+    expect(onOpenPage).not.toHaveBeenCalled();
+    expect(document.querySelector(`[data-peek="${CONCEPT}"]`)).toBeInTheDocument();
   });
 });
 
@@ -1106,7 +1106,7 @@ describe('WikiPageShell · 进主题停在首页与「+」菜单', () => {
   const NEW = '输出/新稿.md';
   const pageTabTexts = () => within(screen.getByRole('tablist', { name: '页面标签' })).queryAllByRole('tab').map(tab => tab.textContent);
 
-  async function renderTopic(withOutputs: boolean, onNewOutput?: (workspace: TopicWorkspace) => void) {
+  async function renderTopic(withOutputs: boolean, onNewOutput?: (workspace: TopicWorkspace) => void, onNewKnowledge?: (workspace: TopicWorkspace, kind: 'concept' | 'entity', name: string) => void) {
     const files: Record<string, string> = { ...FILES };
     const mtimes: Record<string, number> = {};
     if (withOutputs) {
@@ -1131,17 +1131,18 @@ describe('WikiPageShell · 进主题停在首页与「+」菜单', () => {
         head={workspace => <div data-testid="ws-head"><button onClick={workspace.toggleMap}>地图</button></div>}
         left={openPeek => <button onClick={() => openPeek(CONCEPT)}>开概念</button>}
         onNewOutput={onNewOutput}
+        onNewKnowledge={onNewKnowledge}
         body={() => <h2>笔记正文</h2>}
       />,
     );
   }
 
-  it('标签末尾「+」：第一项新建总结，下面列本主题的总结（带日期、开着的打勾），点了开 / 切过去不重复开', async () => {
+  it('标签末尾「+」：上面新建总结 / 概念 / 实体，下面按类分组列本主题的页面（带日期、开着的打勾），点了开 / 切过去不重复开', async () => {
     const onNewOutput = vi.fn();
     await renderTopic(true, onNewOutput);
     await act(async () => {});
     expect(pageTabTexts()).toEqual([]);
-    const plus = screen.getByRole('button', { name: '新建或打开总结' });
+    const plus = screen.getByRole('button', { name: '新建或打开' });
     // 「+」在标签条上、在标签列表后面
     const strip = screen.getByRole('tablist', { name: '页面标签' });
     expect(strip.closest('[data-tab-strip]')?.contains(plus)).toBe(true);
@@ -1157,12 +1158,12 @@ describe('WikiPageShell · 进主题停在首页与「+」菜单', () => {
 
     fireEvent.click(plus);
     menu = await screen.findByRole('menu');
-    expect(menu).toHaveTextContent('本主题的总结');
+    expect(within(menu).getByText('总结')).toBeInTheDocument();
     const items = within(menu).getAllByRole('menuitem');
-    expect(items.map(item => item.textContent?.replace(/\d+月\d+日$/, ''))).toEqual(['新建总结', '新稿', '旧稿']);
-    expect(items[1]).toHaveAttribute('data-open');
-    expect(items[2]).not.toHaveAttribute('data-open');
-    fireEvent.click(items[2]);
+    expect(items.map(item => item.textContent?.replace(/\d+月\d+日$/, ''))).toEqual(['新建总结', '新建概念…', '新建实体…', '新稿', '旧稿']);
+    expect(items[3]).toHaveAttribute('data-open');
+    expect(items[4]).not.toHaveAttribute('data-open');
+    fireEvent.click(items[4]);
     expect(pageTabTexts()).toEqual(['新稿', '旧稿']);
     expect(within(strip).getByRole('tab', { selected: true })).toHaveTextContent('旧稿');
 
@@ -1181,13 +1182,34 @@ describe('WikiPageShell · 进主题停在首页与「+」菜单', () => {
     expect(onNewOutput.mock.lastCall?.[0]).toEqual(expect.objectContaining({ openPeek: expect.any(Function) }));
   });
 
-  it('没有总结：「+」菜单里只有新建总结', async () => {
+  it('没有总结：「+」菜单里只有三项新建', async () => {
     await renderTopic(false, vi.fn());
     await act(async () => {});
-    fireEvent.click(screen.getByRole('button', { name: '新建或打开总结' }));
+    fireEvent.click(screen.getByRole('button', { name: '新建或打开' }));
     const menu = await screen.findByRole('menu');
-    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['新建总结']);
-    expect(menu).not.toHaveTextContent('本主题的总结');
+    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['新建总结', '新建概念…', '新建实体…']);
+    expect(within(menu).queryByText('总结')).toBeNull();
+  });
+
+  it('「+」→ 新建概念…：菜单原地换成起名框，回车按名字新建；名字被别的类型占用就拦住', async () => {
+    const onNewKnowledge = vi.fn();
+    await renderTopic(true, vi.fn(), onNewKnowledge);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: '新建或打开' }));
+    let menu = await screen.findByRole('menu');
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '新建概念…' }));
+    menu = await screen.findByRole('menu');
+    const input = within(menu).getByRole('textbox', { name: '概念名称' });
+    // 「新稿」已是一篇总结：拦住，回车不建
+    fireEvent.change(input, { target: { value: '新稿' } });
+    expect(menu).toHaveTextContent('换一个吧');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onNewKnowledge).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: ' 凸性 ' } });
+    expect(menu).toHaveTextContent('回车新建概念');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onNewKnowledge).toHaveBeenCalledWith(expect.objectContaining({ openPeek: expect.any(Function) }), 'concept', '凸性');
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
   });
 
   it('有总结、除主标签外没开标签：进主题不自动开总结，停在首页', async () => {

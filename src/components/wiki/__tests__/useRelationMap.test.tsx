@@ -139,10 +139,10 @@ describe('useRelationMap · 数据完整性与异步书名', () => {
     expect(result.current.graph.nodes.find(node => node.id === 'book:same')?.title).toBe('新根书名');
     expect(result.current.canPrune).toBe(true);
   });
-  it('只挂在概念 / 实体 / 摘录页头上的书也会取书名，不会误显示为原书不可用', async () => {
+  it('只被概念 / 实体正文引用、只挂在摘录页头上的书也会取书名，不会误显示为原书不可用', async () => {
     const files: Record<string, string> = {
-      'concepts/你好.md': '---\nbook_ids: [B1]\n---\n概念正文',
-      'entities/某人.md': '---\nbook_ids: [B2]\n---\n实体正文',
+      'concepts/你好.md': '---\n---\n[[book:B1]]\n\n概念正文',
+      'entities/某人.md': '---\n---\n[[book:B2]]\n\n实体正文',
       'excerpts/摘录.md': '---\nbook_id: B3\n---\n角标已被删掉的摘录',
     };
     const index = await buildWikiIndex({

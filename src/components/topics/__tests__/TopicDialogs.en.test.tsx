@@ -9,7 +9,7 @@ describe('DeleteTopicDialog（英文）', () => {
     await i18n.changeLanguage('en');
     render(<DeleteTopicDialog target={{ titles: ['Research'], outputs: 1, materials: 3, exclusive: 2 }} busy={false} onOpenChange={vi.fn()} onConfirm={vi.fn()} />);
     expect(screen.getByRole('alertdialog')).toHaveTextContent(
-      "1 topic summary will also be deleted. Its 3 sources won't be deleted; they just won't belong to this topic anymore. 2 of them will go back to Unsorted.",
+      "1 summary, concept or entity page filed under it will also be deleted. Its 3 sources won't be deleted; they just won't belong to this topic anymore. 2 of them will go back to Unsorted.",
     );
   });
 

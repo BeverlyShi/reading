@@ -37,7 +37,8 @@
  *
  * 右栏元信息跟着「聚焦栏当前标签」走；地图始终以主页面为 home，小窗与大窗共享同一探索状态。
  *
- * 窄屏（<1024px）不启用标签页：退回今天的上下堆叠版面，节点点击照旧整页跳转。
+ * 窄屏（<1024px）不启用标签页：退回今天的上下堆叠版面，节点点击照旧整页跳转。主题工作区例外，
+ * 不分宽窄都开标签（usePageTabs 的 anyWidth）——窄屏点文档整页跳会落到旧版输出编辑页。
  *
  * 输出页也走这只外壳（header 给 null——标题与保存状态在它自己的顶栏里），
  * 正文位置换成输出编辑器；右栏使用同一地图，输出页额外提供引用上下文。
@@ -54,7 +55,8 @@ import { useTopicTabRequestStore } from '@/stores/topicTabRequestStore';
 import { truncateTitle } from '@/components/topics/topicVisuals';
 import { useCiteStore } from '@/stores/citeStore';
 import { cn } from '@/lib/utils';
-import { topicOutputs } from '@/services/topics/topicStats';
+import { topicKnowledge, topicOutputs } from '@/services/topics/topicStats';
+import type { KnowledgeKind } from '@/services/topics/createKnowledge';
 import { topicMembers } from '@/services/wiki/topicRegions';
 import { TopicHome, TopicMapDrawer } from './TopicMapDrawer';
 import { TopicDocumentLayout } from './TopicDocumentLayout';
@@ -66,7 +68,7 @@ import { RailPanel } from './RailPanel';
 import { RelationGraph } from './RelationGraph';
 import { domIndexToTabIndex, findTab, focusedTab, mainPane, type PageTab, type PaneId } from './pageTabs';
 import { topicTabsStorageKey } from './pageTabsStorage';
-import { TabStrip, type TabLabel } from './TabStrip';
+import { TabStrip, type TabAddMenu, type TabLabel } from './TabStrip';
 import type { TopicWorkspace } from './topicWorkspace';
 import { usePageTabs } from './usePageTabs';
 import { publishPageTabs } from '@/services/appContextService';
@@ -185,7 +187,7 @@ export interface OpenBookRequest {
   seq: number;
 }
 
-export function WikiPageShell({ page, title, header, body, aside, head, left, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap, onRenameOutput, onNewOutput, openBookRequest, onOpenBookHandled }: {
+export function WikiPageShell({ page, title, header, body, aside, head, left, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap, onRenameOutput, onNewOutput, onNewKnowledge, openBookRequest, onOpenBookHandled }: {
   page: WikiPage;
   /** 页面标题：进主题标签那一格（栏头撤了之后，标题只在标签上） */
   title: string;
@@ -216,6 +218,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   onRenameOutput?: RenameOutput;
   /** 主题工作区：标签条「+」菜单里的「新建总结」（建文件在调用方，做完回头用 workspace 开标签） */
   onNewOutput?: (workspace: TopicWorkspace) => void;
+  /** 标签条「+」里新建概念 / 实体（属于本主题） */
+  onNewKnowledge?: (workspace: TopicWorkspace, kind: KnowledgeKind, name: string) => void;
   /** 主题工作区：从外面打开一本书（见 OpenBookRequest）；处理完调 onOpenBookHandled 让 App 抹掉 */
   openBookRequest?: OpenBookRequest;
   onOpenBookHandled?: () => void;
@@ -223,7 +227,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   const { t } = useTranslation('page');
   // 恢复存下来的标签时拿它筛：删掉/改名的页面不该被恢复出来；原文标签的哨兵 rel 照认
   const pageExists = useCallback((rel: string) => bookIdOfTabRel(rel) !== null || index.byRel.has(rel), [index]);
-  const tabs = usePageTabs(page.rel, { storageKey: topicTabsStorageKey(page.rel), pageExists });
+  const tabs = usePageTabs(page.rel, { storageKey: topicTabsStorageKey(page.rel), pageExists, anyWidth: !!left });
   const { state, dispatch } = tabs;
   // MCP 的 get_app_context 要知道开着哪些标签、眼前是哪一个：窄屏没有标签就不发布
   const publishedTabs = tabs.enabled ? state : null;
@@ -601,12 +605,23 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     const target = index.byRel.get(tab.rel);
     return target ? { title: target.title, tooltip: target.title } : null;
   };
-  // 标签末尾「+」：本主题的总结，开着标签的打勾，点了开 / 切过去
-  const addMenu = left ? {
+  // 标签末尾「+」：新建总结 / 概念 / 实体 + 本主题的这三类页面，开着标签的打勾，点了开 / 切过去
+  const knowledge = left ? topicKnowledge(index, page.rel) : [];
+  const addMenu: TabAddMenu | undefined = left ? {
     outputs: topicOutputs(index, page.rel),
+    concepts: knowledge.filter(item => item.type === 'concept'),
+    entities: knowledge.filter(item => item.type === 'entity'),
     openRels,
     onOpen: (rel: string) => openFromRail(rel),
-    onNew: () => onNewOutput?.(workspace),
+    onNewSummary: () => onNewOutput?.(workspace),
+    onNewKnowledge: (kind, name) => onNewKnowledge?.(workspace, kind, name),
+    // 名字已是同类页：开它，它照旧属于原来的主题
+    onOpenExisting: rel => {
+      openFromRail(rel);
+      const existing = index.byRel.get(rel);
+      const owner = existing?.relations.parent[0];
+      if (existing && owner && owner !== title) toast(t('tabs.openedExisting', { title: existing.title, topic: owner }));
+    },
   } : undefined;
 
   const split = state.panes.length > 1;

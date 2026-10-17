@@ -84,7 +84,7 @@ export function dropFrontmatterKey(text: string, key: string): string {
 }
 
 /** 页头（含收尾 `---` 那一行与它的行尾）与正文；没有闭合的页头就全是正文 */
-function splitHead(text: string): { head: string; body: string } {
+export function splitHead(text: string): { head: string; body: string } {
   const parts = splitKeepEol(text);
   if (parts[0]?.replace(/^\uFEFF/, '').trim() !== '---') return { head: '', body: text };
   for (let i = 2; i < parts.length; i += 2) {

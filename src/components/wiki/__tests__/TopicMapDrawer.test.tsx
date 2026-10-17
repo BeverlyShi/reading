@@ -18,7 +18,7 @@ beforeEach(() => {
 
 const makeHandlers = () => ({
   onOpenPage: vi.fn(), onAddExisting: vi.fn(), onImport: vi.fn(), onOpenMaterialFullScreen: vi.fn(),
-  onRemoveBook: vi.fn(), onNewKnowledge: vi.fn(),
+  onRemoveBook: vi.fn(),
 });
 
 function listElement(index: WikiIndex, focusedRel: string | null, handlers: ReturnType<typeof makeHandlers>, extra: Partial<React.ComponentProps<typeof TopicMapList>> = {}) {
@@ -130,8 +130,9 @@ describe('TopicMapList', () => {
     expect(screen.getAllByRole('region')).toHaveLength(1);
     const linkedIndex = updateWikiIndexPage(index, NOTE, '---\nrelations:\n  parent: [美债]\n---\n\n[[book:b1]] [[利率]]\n', 3);
     rerender(linkedIndex);
-    // 只被一个主题的总结链到：利率进了框里
-    expect(rows(members())).toContain('利率本篇引用 · 概念');
+    // 没主题的概念被本主题的总结链到也只是引用：不进框里，落在「其他」
+    expect(rows(members())).not.toContain('利率本篇引用 · 概念');
+    expect(rows(screen.getByRole('region', { name: '其他' }))).toEqual(['利率概念']);
     const outside = updateWikiIndexPage(linkedIndex, NOTE, '---\nrelations:\n  parent: [美债]\n---\n\n[[book:b1]] [[外部书摘]]\n', 4);
     const withOther = updateWikiIndexPage(outside, 'questions/别处.md', '---\nbook_ids: [b5]\n---\n\n正文\n', 1);
     rerender(updateWikiIndexPage(withOther, 'excerpts/外部书摘.md', '---\nbook_id: b5\n---\n\n一段\n', 1));
@@ -155,7 +156,7 @@ describe('TopicMapList', () => {
     expect(within(members()).getByRole('button', { name: '导入' })).toBeDisabled();
   });
 
-  it('原文行「⋯」：打开原文、整屏阅读、新建概念 / 实体、从本主题移出各走各的回调', async () => {
+  it('原文行「⋯」：打开原文、整屏阅读、从本主题移出各走各的回调（不再有新建概念 / 实体）', async () => {
     const index = await fixtureIndex();
     const { handlers } = renderList(index, null);
     const open = async () => {
@@ -164,24 +165,20 @@ describe('TopicMapList', () => {
     };
     let menu = await open();
     expect(within(menu).getAllByRole('menuitem').map(item => item.textContent))
-      .toEqual(['打开原文', '整屏阅读', '新建概念…', '新建实体…', '移出本主题']);
+      .toEqual(['打开原文', '整屏阅读', '移出本主题']);
     const pick = async (name: string) => {
       fireEvent.click(within(menu).getByRole('menuitem', { name }));
       menu = await open();
     };
     await pick('打开原文');
     await pick('整屏阅读');
-    await pick('新建概念…');
-    await pick('新建实体…');
     fireEvent.click(within(menu).getByRole('menuitem', { name: '移出本主题' }));
     expect(handlers.onOpenPage).toHaveBeenCalledWith('book:b2');
     expect(handlers.onOpenMaterialFullScreen).toHaveBeenCalledWith('b2');
-    expect(handlers.onNewKnowledge).toHaveBeenCalledWith('concept', 'b2');
-    expect(handlers.onNewKnowledge).toHaveBeenCalledWith('entity', 'b2');
     expect(handlers.onRemoveBook).toHaveBeenCalledWith('b2');
   });
 
-  it('总结行「⋯」：移到其他主题…（原地换成选主题）/ 删除；概念只有删除', async () => {
+  it('总结 / 概念行「⋯」：移到其他主题…（原地换成选主题）/ 删除', async () => {
     const index = await fixtureIndex();
     const onMovePage = vi.fn();
     const onDeletePage = vi.fn();
@@ -205,7 +202,40 @@ describe('TopicMapList', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '操作：久期' }));
     menu = await screen.findByRole('menu');
-    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['删除']);
+    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['移到其他主题…', '删除']);
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '移到其他主题…' }));
+    fireEvent.click(within(menu).getByRole('menuitem', { name: target.title }));
+    expect(onMovePage).toHaveBeenCalledWith(DURATION, OTHER_TOPIC);
+  });
+
+  it('首页组名行「新建 ▾」：新建总结直接走回调；新建实体…原地起名，回车新建，已有同类页回车打开它', async () => {
+    const index = await fixtureIndex();
+    const newPage = { onNewSummary: vi.fn(), onNewKnowledge: vi.fn(), onOpenExisting: vi.fn() };
+    renderList(index, null, { home: true, newPage });
+    const open = async () => {
+      fireEvent.click(within(members()).getByRole('button', { name: '新建' }));
+      return screen.findByRole('menu');
+    };
+    let menu = await open();
+    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['新建总结', '新建概念…', '新建实体…']);
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '新建总结' }));
+    expect(newPage.onNewSummary).toHaveBeenCalledOnce();
+
+    menu = await open();
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '新建概念…' }));
+    let input = within(menu).getByRole('textbox', { name: '概念名称' });
+    fireEvent.change(input, { target: { value: '久期' } });
+    expect(menu).toHaveTextContent('已有概念「久期」，回车打开');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(newPage.onOpenExisting).toHaveBeenCalledWith(DURATION);
+    expect(newPage.onNewKnowledge).not.toHaveBeenCalled();
+
+    menu = await open();
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '新建实体…' }));
+    input = within(menu).getByRole('textbox', { name: '实体名称' });
+    fireEvent.change(input, { target: { value: '鲍威尔' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(newPage.onNewKnowledge).toHaveBeenCalledWith('entity', '鲍威尔');
   });
 
   it('移到其他主题…里输入没有的名字：出「新建主题」，回车新建并移过去；恰好一个匹配时回车选它', async () => {

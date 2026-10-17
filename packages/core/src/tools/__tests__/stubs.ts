@@ -65,7 +65,10 @@ export function wikiPage(patch: Partial<McpWikiPage> & { rel: string }): McpWiki
   return {
     ...page,
     ...(page.type === 'question' ? { materialBookIds: page.materialBookIds ?? page.bookIds ?? [] } : {}),
-    ...(page.type === 'output' ? { topicNames: page.topicNames ?? page.relations.parent } : {}),
+    // 主题总结 / 概念 / 实体属于哪个主题看页头 parent（同 app 侧 pageTopicRels）
+    ...(page.type === 'output' || page.type === 'concept' || page.type === 'entity'
+      ? { topicNames: page.topicNames ?? page.relations.parent }
+      : {}),
   };
 }
 
