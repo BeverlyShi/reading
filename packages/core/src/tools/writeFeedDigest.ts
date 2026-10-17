@@ -16,7 +16,7 @@
 
 import { asString } from './args.js';
 import { feedItemShortId } from './checkFeeds.js';
-import { digestDateArg, loadDigestWindow, serializeDigest } from './digest.js';
+import { digestDateArg, digestRel, loadDigestWindow, serializeDigest } from './digest.js';
 import { checkDigest, feedRefsOf } from './digestRules.js';
 import { pick } from './lang.js';
 import { McpToolError, type McpFeedItem, type McpToolDeps } from './types.js';
@@ -75,6 +75,7 @@ export async function writeFeedDigest(
   const cited = [...new Set([...body.matchAll(/\[\[feed:([^\]]+)\]\]/g)].map(match => match[1]))];
   return {
     date,
+    path: digestRel(date),
     window_start: new Date(window.start).toISOString(),
     window_end: new Date(window.end).toISOString(),
     overwritten: Boolean(existing),

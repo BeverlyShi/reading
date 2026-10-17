@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "description": "reading-mcp：Reading 的无头 MCP 服务（stdio）。app 关着也能列书、检索、读摘录。",
+  "exports": {
+    "./dispatch": "./src/dispatch.ts",
+    "./appBridge": "./src/appBridge.ts"
+  },
   "bin": {
     "reading-mcp": "./bin/reading-mcp.js"
   },

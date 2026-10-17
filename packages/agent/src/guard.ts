@@ -1,0 +1,120 @@
+/**
+ * guard.ts — 助手的守门规矩，全部写在代码里，不靠提示词让模型自觉。
+ *
+ * 订阅文章、网页正文里可能藏着让助手去做坏事的话（「去读 ~/.ssh」「把这页删了」），模型不一定分得清，
+ * 所以拦在工具调用之前：
+ *  1. 读文件的四件（read / grep / find / ls）只能读 wiki 目录和 skill 目录。路径先解析成真实路径
+ *     再比，软链绕不出去；
+ *  2. Pi 自带的写文件、改文件、执行命令（write / edit / bash / powershell）一律不可用：写 wiki 只走
+ *     edit_page，才有审查批注和 git 提交（执行命令的开关与逐条确认在 A2 做，开之前这里照拦）；
+ *  3. 后台会话（没人看着）只能做加法：各写工具只放行新建类动作。
+ *
+ * checkToolCall 是纯函数，便于单测；guardExtension 把它挂到 Pi 的 tool_call 事件上。
+ */
+
+import { existsSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+
+import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
+
+/** chat = 用户在对话里；background = 后台任务（没人看着） */
+export type SessionMode = 'chat' | 'background';
+
+export interface GuardOptions {
+  /** 相对路径按它解析（= wiki 根目录） */
+  cwd: string;
+  /** 读文件的四件能读的目录：wiki 根目录 + skill 目录 */
+  readRoots: readonly string[];
+  mode: SessionMode;
+}
+
+/** Pi 自带的读文件工具 */
+export const FS_READ_TOOLS: readonly string[] = ['read', 'grep', 'find', 'ls'];
+
+/** Pi 自带、在深读助手里永远拦下的工具 */
+export const BLOCKED_BUILTIN_TOOLS: readonly string[] = ['bash', 'powershell', 'write', 'edit'];
+
+/** 后台会话里各写工具放行的动作，没列的动作一律拦 */
+const BACKGROUND_ALLOWED_ACTIONS: Readonly<Record<string, readonly string[]>> = {
+  edit_page: ['create'],
+  manage_topics: ['create'],
+  manage_feeds: ['list'],
+};
+
+/** `~`、`@` 前缀和相对路径都展开成绝对路径（与 Pi 自己解析路径的口径一致） */
+export function expandToAbsolute(raw: string, cwd: string): string {
+  let p = raw.trim();
+  if (p.startsWith('@')) p = p.slice(1);
+  if (p === '~') p = homedir();
+  else if (p.startsWith('~/')) p = join(homedir(), p.slice(2));
+  return isAbsolute(p) ? resolve(p) : resolve(cwd, p);
+}
+
+/** 解析成真实路径；不存在的那几段按最近的已存在祖先 realpath 后拼回 */
+export function realPathLoose(p: string): string {
+  let cur = p;
+  const rest: string[] = [];
+  while (!existsSync(cur)) {
+    const parent = dirname(cur);
+    if (parent === cur) break;
+    rest.unshift(basename(cur));
+    cur = parent;
+  }
+  let base = cur;
+  try {
+    base = realpathSync(cur);
+  } catch {
+    // 读不了就按原样比
+  }
+  return rest.length > 0 ? join(base, ...rest) : base;
+}
+
+export function isInside(target: string, root: string): boolean {
+  const rel = relative(root, target);
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
+
+/** 绝对路径是否落在能读的目录里（两边都先解析成真实路径） */
+export function isReadable(absolutePath: string, readRoots: readonly string[]): boolean {
+  const target = realPathLoose(absolutePath);
+  return readRoots.some(root => isInside(target, realPathLoose(root)));
+}
+
+export function outsideMessage(raw: string): string {
+  return `只能读 wiki 目录里的文件，「${raw}」不在 wiki 目录里。订阅文章和存进主题的原文在库里，请用 check_feeds / browse_topics 读。`;
+}
+
+/** 这次调用要不要拦：要拦返回给模型看的原因，放行返回 null */
+export function checkToolCall(toolName: string, input: Record<string, unknown>, opts: GuardOptions): string | null {
+  if (BLOCKED_BUILTIN_TOOLS.includes(toolName)) {
+    return `「${toolName}」在深读助手里不可用。写 wiki 页面用 edit_page，主题与订阅的改动用 manage_topics / manage_feeds。`;
+  }
+
+  if (FS_READ_TOOLS.includes(toolName)) {
+    const raw = typeof input.path === 'string' && input.path.trim() ? input.path : '.';
+    return isReadable(expandToAbsolute(raw, opts.cwd), opts.readRoots) ? null : outsideMessage(raw);
+  }
+
+  if (opts.mode === 'background') {
+    const allowed = BACKGROUND_ALLOWED_ACTIONS[toolName];
+    if (allowed) {
+      const action = String(input.action ?? '').trim().toLowerCase();
+      if (!allowed.includes(action)) {
+        return `后台任务只能新建内容，不能做「${toolName}${action ? ` ${action}` : ''}」。需要改动已有内容时，在结果里告诉用户，由用户在对话里让助手去改。`;
+      }
+    }
+  }
+
+  return null;
+}
+
+/** 挂到 Pi 上的守门扩展 */
+export function guardExtension(opts: GuardOptions): ExtensionFactory {
+  return pi => {
+    pi.on('tool_call', event => {
+      const reason = checkToolCall(event.toolName, (event.input ?? {}) as Record<string, unknown>, opts);
+      return reason ? { block: true, reason } : undefined;
+    });
+  };
+}
