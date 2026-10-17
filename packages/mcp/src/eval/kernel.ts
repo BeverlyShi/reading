@@ -5,7 +5,7 @@
  * 返回文字都和 server.ts 给 Claude 的一字不差，评测出的行为才能代表线上。
  *
  * 写入拦截默认开（硬规则）：dry 模式下 manage_feeds / manage_topics / edit_page（含速递 create）
- * 不调分发，回一句固定文字，trace 照常记下这次调用。读工具永远真跑。
+ * 不调分发，回一句固定文字，trace 照常记下这次调用。读工具永远真跑；写工具里只读的动作（manage_feeds list）也真跑。
  */
 
 import { Agent, type AgentTool } from '@earendil-works/pi-agent-core';
@@ -19,6 +19,15 @@ import { createTraceCollector, type AgentEventLike, type TraceCollector } from '
 
 /** dry 模式下拦下的写工具 */
 export const WRITE_TOOLS: readonly string[] = ['manage_feeds', 'manage_topics', 'edit_page'];
+
+/** 写工具里只读的动作：dry 模式照常真跑（manage_feeds list 只看目录与已关注的源，不写任何东西） */
+const READ_ONLY_ACTIONS: Readonly<Record<string, readonly string[]>> = { manage_feeds: ['list'] };
+
+/** dry 模式下这次调用要不要拦 */
+export function isInterceptedWrite(tool: string, args: Record<string, unknown>): boolean {
+  if (!WRITE_TOOLS.includes(tool)) return false;
+  return !(READ_ONLY_ACTIONS[tool] ?? []).includes(String(args.action ?? ''));
+}
 
 /**
  * 评测里永远当 app 没开的工具：get_app_context 读的是用户此刻在 app 里点到哪，本机 app 开着时
@@ -64,7 +73,7 @@ function toAgentTool(def: McpToolDefOut, ports: DispatchPorts, writeMode: 'dry' 
     executionMode: 'sequential',
     execute: async (_toolCallId, params) => {
       const args = (params ?? {}) as Record<string, unknown>;
-      if (writeMode === 'dry' && WRITE_TOOLS.includes(def.name)) {
+      if (writeMode === 'dry' && isInterceptedWrite(def.name, args)) {
         return { content: [{ type: 'text', text: dryRunText(args) }], details: undefined };
       }
       let result: unknown;

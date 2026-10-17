@@ -88,7 +88,7 @@ pnpm eval export <runId>            # 把某次跑批的 trace 补推到 Phoenix
 pnpm eval ask "写今天的速递"
 ```
 
-- **默认真写**：写工具会真实改动你本机的主题 / 订阅 / 页面 / 速递，开跑前会打印一行提示；只想看调用加 `--dry`。
+- **默认真写**：写工具会真实改动你本机的主题 / 订阅 / 页面 / 速递，开跑前会打印一行提示；只想看调用加 `--dry`（写工具里只读的 `manage_feeds` list 照常真跑）。
 - **默认带插件里的 skill**（`plugin/skills/`）：系统提示里列出每个 skill 的名字和一句说明，另给模型一件
   `skill` 工具，用得上时它自己去读整份 SKILL.md——和在 Claude 里装了插件的体验一样，Phoenix 里能看到它
   有没有去读。`--no-skills` 关掉。批量跑 `pnpm eval run` 默认不带，加 `--skills` 打开。

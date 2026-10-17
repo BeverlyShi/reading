@@ -10,7 +10,7 @@ import { describe, it, expect } from 'vitest';
 
 import { toolRulesPrompt } from '@reading/core/tools';
 
-import { buildSystemPrompt, runInfoPrompt } from '../packages/mcp/src/eval/kernel';
+import { buildSystemPrompt, isInterceptedWrite, runInfoPrompt } from '../packages/mcp/src/eval/kernel';
 import {
   TOOL_RESULT_MAX_CHARS,
   buildTrace,
@@ -27,6 +27,16 @@ function clock() {
   let t = 1000;
   return () => (t += 10);
 }
+
+describe('isInterceptedWrite（dry 模式拦哪些调用）', () => {
+  it('写工具拦下，manage_feeds 的 list 只读照常跑，读工具不拦', () => {
+    expect(isInterceptedWrite('manage_feeds', { action: 'follow' })).toBe(true);
+    expect(isInterceptedWrite('manage_feeds', { action: 'list' })).toBe(false);
+    expect(isInterceptedWrite('manage_topics', { action: 'move' })).toBe(true);
+    expect(isInterceptedWrite('edit_page', { action: 'create' })).toBe(true);
+    expect(isInterceptedWrite('check_feeds', { action: 'list' })).toBe(false);
+  });
+});
 
 describe('createTraceCollector', () => {
   it('把一遍对话的事件按顺序收成 EvalEvent', () => {
