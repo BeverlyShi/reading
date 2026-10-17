@@ -2,7 +2,7 @@
  * tools/manageFeeds.ts — manage_feeds 的工具语义层：订阅的**源**。
  *
  * 五个动作显式传 action（工具面 V3 批 4）：list（内置目录 + 自己导入的源，已关注的带管理信息）、
- * follow（关注，可直接放进分类）、unfollow（取消关注；自己导入的源先提醒、带 confirm 才删）、
+ * follow（关注，可一次几个、直接放进分类）、unfollow（取消关注，可一次几个；自己导入的源先提醒、带 confirm 才删）、
  * update（源的设置与分类的增改删）、mark（批量标已看 / 删除）。订阅里有什么更新、某一篇讲了什么在 check_feeds。
  *
  * 这一件**只在 app 侧跑**（无头侧由 appBridge 转发）：发现订阅地址、首次拉取、内置目录、改设置都只有
@@ -15,6 +15,7 @@ import {
   asString, asStringArray, boolArg, ignoredArgsText, isoTime, missingArgError, readActionArg, unusedArgs,
   withIgnored, type ReadAction,
 } from './args.js';
+import { parseTerms } from './browseTopics.js';
 import { UNCATEGORIZED, feedItemShortId, isUncategorized, parsePeriod } from './checkFeeds.js';
 import { matchByName } from './fuzzy.js';
 import { pick } from './lang.js';
@@ -117,7 +118,8 @@ async function listFeeds(args: Record<string, unknown>, deps: McpToolDeps, lang:
   const followedByUrl = new Map(feeds.map(feed => [urlKey(feed.url), feed]));
 
   const query = asString(args.query).trim();
-  const needle = query.toLowerCase();
+  // 找源是「找一类」：空格分开的几个说法命中任一个就算，命中得多的排前面（check_feeds 找「某一篇」才要求全中）
+  const terms = parseTerms(query.toLowerCase());
   const followedArg = args.followed === undefined || args.followed === null || args.followed === ''
     ? null
     : boolArg(args.followed);
@@ -135,33 +137,42 @@ async function listFeeds(args: Record<string, unknown>, deps: McpToolDeps, lang:
     ...(feed.lastError ? { last_error: feed.lastError } : {}),
     ...(isSelf ? { self_added: true } : {}),
   });
-  const keep = (feed: McpFeed | undefined, text: string) => {
-    if (followedArg !== null && Boolean(feed) !== followedArg) return false;
-    if (folder !== undefined && (!feed || (feed.folderId ?? null) !== (folder?.id ?? null))) return false;
-    return !needle || text.toLowerCase().includes(needle);
+  /** 命中几个词；不该列出来返回 0（没传 query 时只要过了筛选就算 1） */
+  const score = (feed: McpFeed | undefined, text: string): number => {
+    if (followedArg !== null && Boolean(feed) !== followedArg) return 0;
+    if (folder !== undefined && (!feed || (feed.folderId ?? null) !== (folder?.id ?? null))) return 0;
+    if (terms.length === 0) return 1;
+    const haystack = text.toLowerCase();
+    return terms.filter(term => haystack.includes(term)).length;
   };
 
-  const groups = new Map<string, Array<Record<string, unknown>>>();
-  const push = (group: string, row: Record<string, unknown>) => {
+  const groups = new Map<string, Array<{ hits: number; row: Record<string, unknown> }>>();
+  const push = (group: string, hits: number, row: Record<string, unknown>) => {
     const rows = groups.get(group) ?? [];
-    rows.push(row);
+    rows.push({ hits, row });
     groups.set(group, rows);
   };
   for (const entry of directory) {
     const feed = followedByUrl.get(urlKey(entry.url));
-    if (!keep(feed, `${entry.category} ${entry.title} ${entry.desc} ${entry.url}`)) continue;
-    push(entry.category, {
+    const hits = score(feed, `${entry.category} ${entry.title} ${entry.desc} ${entry.url}`);
+    if (!hits) continue;
+    push(entry.category, hits, {
       title: entry.title,
       desc: entry.desc,
       ...(feed ? { followed: true, ...manage(feed, false) } : {}),
     });
   }
   for (const feed of feeds.filter(item => selfAdded(item, directory))) {
-    if (!keep(feed, `${feed.title} ${feed.url} ${feed.siteUrl ?? ''}`)) continue;
-    push(selfAddedLabel(lang), { title: feed.title, followed: true, ...manage(feed, true) });
+    const hits = score(feed, `${feed.title} ${feed.url} ${feed.siteUrl ?? ''}`);
+    if (!hits) continue;
+    push(selfAddedLabel(lang), hits, { title: feed.title, followed: true, ...manage(feed, true) });
   }
 
-  const count = [...groups.values()].reduce((sum, rows) => sum + rows.length, 0);
+  // 命中词多的源排前面、命中词多的组排前面（sort 是稳定的，同分保持目录原顺序）
+  const ranked = [...groups]
+    .map(([category, rows]) => ({ category, best: Math.max(...rows.map(item => item.hits)), rows: rows.sort((a, b) => b.hits - a.hits) }))
+    .sort((a, b) => b.best - a.best);
+  const count = ranked.reduce((sum, group) => sum + group.rows.length, 0);
   return {
     filter: {
       ...(query ? { query } : {}),
@@ -169,16 +180,22 @@ async function listFeeds(args: Record<string, unknown>, deps: McpToolDeps, lang:
       ...(folder !== undefined ? { category: folder?.name ?? uncategorizedLabel(lang) } : {}),
     },
     count,
-    groups: [...groups].map(([category, rows]) => ({ category, feeds: rows })),
+    groups: ranked.map(group => ({ category: group.category, feeds: group.rows.map(item => item.row) })),
+    // 目录的分组名不是用户的分类：follow 放进哪个分类要从这里挑，免得照抄目录分组名新建一堆分类
+    your_categories: folders.map(item => item.name),
     note: count === 0
       ? pick(lang, {
-        zh: '没有匹配的源。换个说法再找一次，或者直接把站点链接 / RSS 地址交给 follow。',
-        en: 'No matching feeds. Try different words, or pass a site link / RSS URL straight to follow.',
+        zh: '没有匹配的源。query 里可以一次放几个相关说法（空格分开，命中任一个就算），不用一个词一个词地试；'
+          + '或者直接把站点链接 / RSS 地址交给 follow。',
+        en: 'No matching feeds. Put several related words in one query (space-separated; any one matching counts) '
+          + 'instead of trying one word at a time, or pass a site link / RSS URL straight to follow.',
       })
       : pick(lang, {
-        zh: '要关注某个源，把它的名字原样传给 follow 的 target；标了 followed 的已经关注过了。这些源有什么更新用 check_feeds。',
-        en: 'To follow one, pass its name exactly as shown to follow\'s target; those marked followed are already followed. '
-          + 'For what they have published, use check_feeds.',
+        zh: '要关注，把源名原样放进 follow 的 targets（几个一起关注就一次传几个）；标了 followed 的已经关注过了。'
+          + '分组名是目录的分组，不是用户的分类：要放进分类，从 your_categories 里挑。这些源有什么更新用 check_feeds。',
+        en: 'To follow, put the names exactly as shown into follow\'s targets (pass several at once to follow several); '
+          + 'those marked followed are already followed. Group names are directory groups, not the user\'s categories: '
+          + 'to file feeds into a category, pick one from your_categories. For what they have published, use check_feeds.',
       }),
   };
 }
@@ -186,14 +203,14 @@ async function listFeeds(args: Record<string, unknown>, deps: McpToolDeps, lang:
 // ── follow：关注一个源 ────────────────────────────────────────────────────
 
 /** 已关注的那句话：不重复添加，并告诉模型接下来该去哪看它的内容 */
-function alreadyFollowed(feed: McpFeed, lang: McpUiLanguage): unknown {
+function alreadyFollowed(title: string, lang: McpUiLanguage): unknown {
   return {
     action: 'follow',
     status: 'exists',
-    feed: feed.title,
+    feed: title,
     note: pick(lang, {
-      zh: `已关注，叫「${feed.title}」，本次没有重复添加。要看它的更新用 check_feeds。`,
-      en: `Already followed as "${feed.title}"; it was not added again. Use check_feeds to see its updates.`,
+      zh: `已关注，叫「${title}」，本次没有重复添加。要看它的更新用 check_feeds。`,
+      en: `Already followed as "${title}"; it was not added again. Use check_feeds to see its updates.`,
     }),
   };
 }
@@ -235,100 +252,268 @@ async function resolveTarget(
     ? unmatchedText(lang, feedNoun(lang), target, inDirectory, entry => entry.title)
     : unmatchedText(lang, feedNoun(lang), target, followed, feed => feed.title);
   throw new McpToolError(pick(lang, {
-    zh: `${message}。如果用户手上有站点链接或 RSS 地址，直接把地址传给 target。`,
-    en: `${message}. If the user has a site link or RSS URL, pass that address to target directly.`,
+    zh: `${message}。如果用户手上有站点链接或 RSS 地址，直接把地址放进 targets。`,
+    en: `${message}. If the user has a site link or RSS URL, put that address in targets directly.`,
   }));
 }
 
+/** 一次关注几个源时同时拉几个：首次拉取要几秒，全并发会把网络和 app 一起压满 */
+const FOLLOW_CONCURRENCY = 3;
+
+/** 单数参数与复数参数合成一张名单（大小写不同算同一个，保持先后） */
+function namesArg(args: Record<string, unknown>, many: string, one: string): string[] {
+  const seen = new Set<string>();
+  return [...asStringArray(args[many]), asString(args[one]).trim()].filter(name => {
+    const key = name.toLowerCase();
+    if (!name || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/** 按并发上限逐个跑，结果保持入参顺序 */
+async function mapLimit<T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const at = next++;
+      results[at] = await run(items[at]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
+type FollowRow =
+  | { target: string; status: 'followed'; feed: string; site?: string; firstFetchItems: number }
+  | { target: string; status: 'exists'; feed: string }
+  | { target: string; status: 'choose'; candidates: Array<{ url: string; title?: string }> }
+  | { target: string; status: 'failed'; reason: string };
+
+/** 首次拉取那句提醒：几个一起关注时只说一遍 */
+const firstFetchNote = (lang: McpUiLanguage) => pick(lang, {
+  zh: '**首次拉到的按已看处理、不算更新**——别接着说「订阅成功但没有更新」，'
+    + '想看这些内容就用 check_feeds（action=list）传 feed 列清单。',
+  en: '**Items from the first fetch are treated as seen and do not count as updates**, so don\'t follow up with '
+    + '"subscribed, but there are no updates". To see them, call check_feeds with action=list and feed to list them.',
+});
+
 async function follow(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
-  const target = asString(args.target).trim();
-  if (!target) throw missingArgError('follow', 'target', '{"action":"follow","target":"https://sspai.com"}', lang);
+  const targets = namesArg(args, 'targets', 'target');
+  if (!targets.length) {
+    throw missingArgError('follow', 'targets', '{"action":"follow","targets":["https://sspai.com"]}', lang);
+  }
   const add = requireApp(deps.followFeed, 'follow', lang);
   const [feeds, folders] = await Promise.all([deps.listFeeds(), deps.listFeedFolders()]);
 
-  const resolved = await resolveTarget(target, feeds, deps, lang);
-  if ('candidates' in resolved) {
-    return {
-      action: 'follow',
-      status: 'choose',
-      candidates: resolved.candidates.map(item => ({ url: item.url, ...(item.title ? { title: item.title } : {}) })),
-      note: pick(lang, {
-        zh: '这个网站有好几个订阅地址，本次没有关注。把候选念给用户选一个，再把选中的地址传给 target。',
-        en: 'This site has several feed addresses, so nothing was followed. Read the candidates to the user, then pass the chosen address as target.',
-      }),
-    };
-  }
-  const existing = feeds.find(feed => urlKey(feed.url) === urlKey(resolved.url));
-  if (existing) return alreadyFollowed(existing, lang);
-
+  // 分类等真要放进去时才建（全都失败就不留一个空分类），几个源并发也只建一次
   const categoryName = asString(args.category).trim();
-  const placed = categoryName ? await folderForWrite(categoryName, folders, deps, 'follow', lang) : null;
-  const result = await add(resolved.url, placed?.folder?.id ?? null);
+  type Placed = { folder: McpFeedFolder | null; created: boolean };
+  let placing: Promise<Placed> | null = null;
+  const place = () => (placing ??= folderForWrite(categoryName, folders, deps, 'follow', lang));
+  // 已关注的地址，加上这一批里已经认领的：两个名字指向同一个源时第二个算「已关注」
+  const taken = new Map(feeds.map(feed => [urlKey(feed.url), feed.title]));
+
+  const followOne = async (target: string): Promise<FollowRow> => {
+    try {
+      const resolved = await resolveTarget(target, feeds, deps, lang);
+      if ('candidates' in resolved) {
+        return {
+          target,
+          status: 'choose',
+          candidates: resolved.candidates.map(item => ({ url: item.url, ...(item.title ? { title: item.title } : {}) })),
+        };
+      }
+      const key = urlKey(resolved.url);
+      const existing = taken.get(key);
+      if (existing !== undefined) return { target, status: 'exists', feed: existing || target };
+      taken.set(key, '');
+      const placed = categoryName ? await place() : null;
+      const result = await add(resolved.url, placed?.folder?.id ?? null);
+      taken.set(key, result.title);
+      return {
+        target,
+        status: 'followed',
+        feed: result.title,
+        ...(result.siteUrl ? { site: result.siteUrl } : {}),
+        firstFetchItems: result.itemCount,
+      };
+    } catch (e) {
+      // 只关注一个时照旧抛给模型；几个一起时记成这一个失败，不拖累其他的
+      if (targets.length === 1) throw e;
+      return { target, status: 'failed', reason: e instanceof Error ? e.message : String(e) };
+    }
+  };
+
+  const rows = await mapLimit(targets, FOLLOW_CONCURRENCY, followOne);
+  // placing 只在闭包里赋值，TS 收窄不到，这里显式标回类型
+  const placed = await (placing as Promise<Placed> | null);
   const where = placed?.folder
     ? pick(lang, {
       zh: `，放进了分类「${placed.folder.name}」${placed.created ? '（新建的）' : ''}`,
       en: `, in category "${placed.folder.name}"${placed.created ? ' (newly created)' : ''}`,
     })
     : '';
+
+  if (targets.length === 1) {
+    const row = rows[0];
+    if (row.status === 'choose') {
+      return {
+        action: 'follow',
+        status: 'choose',
+        candidates: row.candidates,
+        note: pick(lang, {
+          zh: '这个网站有好几个订阅地址，本次没有关注。把候选念给用户选一个，再把选中的地址传给 targets。',
+          en: 'This site has several feed addresses, so nothing was followed. Read the candidates to the user, then pass the chosen address in targets.',
+        }),
+      };
+    }
+    if (row.status === 'exists') return alreadyFollowed(row.feed, lang);
+    if (row.status === 'followed') {
+      return {
+        action: 'follow',
+        status: 'followed',
+        feed: row.feed,
+        ...(row.site ? { site: row.site } : {}),
+        ...(placed?.folder ? { category: placed.folder.name } : {}),
+        first_fetch_items: row.firstFetchItems,
+        note: pick(lang, {
+          zh: `已关注「${row.feed}」${where}，首次拉到 ${row.firstFetchItems} 条历史文章。`,
+          en: `Now following "${row.feed}"${where}; the first fetch pulled ${row.firstFetchItems} past articles. `,
+        }) + firstFetchNote(lang),
+      };
+    }
+  }
+
+  const tally = (status: FollowRow['status']) => rows.filter(row => row.status === status).length;
+  const followed = tally('followed');
+  const hints: string[] = [];
+  if (tally('choose')) {
+    hints.push(pick(lang, {
+      zh: '标 choose 的网站有好几个订阅地址、没有关注：把候选念给用户选，再把选中的地址放进 targets。',
+      en: 'Rows marked choose have several feed addresses and were not followed: read the candidates to the user, then put the chosen address in targets.',
+    }));
+  }
+  if (tally('failed')) {
+    hints.push(pick(lang, {
+      zh: '标 failed 的照 reason 处理，别的不用重做。',
+      en: 'Handle rows marked failed according to their reason; the others need no retry.',
+    }));
+  }
+  if (followed) hints.push(firstFetchNote(lang));
   return {
     action: 'follow',
-    status: 'followed',
-    feed: result.title,
-    ...(result.siteUrl ? { site: result.siteUrl } : {}),
-    ...(placed?.folder ? { category: placed.folder.name } : {}),
-    first_fetch_items: result.itemCount,
-    note: pick(lang, {
-      zh: `已关注「${result.title}」${where}，首次拉到 ${result.itemCount} 条历史文章。`
-        + '**首次拉到的按已看处理、不算更新**——别接着说「订阅成功但没有更新」，'
-        + '想看这些内容就用 check_feeds（action=list）传 feed 列清单。',
-      en: `Now following "${result.title}"${where}; the first fetch pulled ${result.itemCount} past articles. `
-        + '**Items from the first fetch are treated as seen and do not count as updates**, so don\'t follow up with '
-        + '"subscribed, but there are no updates". To see them, call check_feeds with action=list and feed to list them.',
+    ...(placed?.folder ? { category: placed.folder.name, ...(placed.created ? { category_created: true } : {}) } : {}),
+    results: rows.map(row => {
+      if (row.status === 'followed') {
+        return { target: row.target, status: row.status, feed: row.feed, ...(row.site ? { site: row.site } : {}), first_fetch_items: row.firstFetchItems };
+      }
+      return row;
     }),
+    summary: pick(lang, {
+      zh: `${targets.length} 个里新关注 ${followed} 个${where}；已关注过 ${tally('exists')} 个、要选地址 ${tally('choose')} 个、失败 ${tally('failed')} 个。`,
+      en: `Of ${targets.length}: ${followed} newly followed${where}; ${tally('exists')} already followed, `
+        + `${tally('choose')} need an address chosen, ${tally('failed')} failed.`,
+    }),
+    note: hints.join(' '),
   };
 }
 
 // ── unfollow：取消关注 ────────────────────────────────────────────────────
 
+/** 自己导入的源那句提醒（一个 / 几个共用） */
+const selfAddedReminder = (titles: string[], lang: McpUiLanguage) => pick(lang, {
+  zh: `${titles.map(title => `「${title}」`).join('、')}是用户自己导入的源，内置目录里没有${titles.length > 1 ? '它们' : '它'}：取消后想恢复，只能重新贴一次链接。`
+    + '这几个本次没有取消。把这句提醒告诉用户，用户确认要取消，再把它们带 confirm: true 调一次。',
+  en: `${titles.map(title => `"${title}"`).join(', ')} ${titles.length > 1 ? 'are feeds' : 'is a feed'} the user imported themselves `
+    + 'and not in the built-in directory: once unfollowed, getting it back means pasting the link again. These were not '
+    + 'unfollowed this time. Pass this reminder on to the user; if they confirm, call again for them with confirm: true.',
+});
+
+type UnfollowRow =
+  | { feed: string; status: 'unfollowed'; removed_items: number; kept_books: number }
+  | { feed: string; status: 'needs_confirm'; self_added: true }
+  | { feed: string; status: 'failed'; reason: string };
+
 async function unfollow(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
-  const name = asString(args.feed).trim();
-  if (!name) throw missingArgError('unfollow', 'feed', '{"action":"unfollow","feed":"少数派"}', lang);
+  const names = namesArg(args, 'feeds', 'feed');
+  if (!names.length) throw missingArgError('unfollow', 'feeds', '{"action":"unfollow","feeds":["少数派"]}', lang);
   const remove = requireApp(deps.unfollowFeed, 'unfollow', lang);
   const load = requireApp(deps.listFeedDirectory, 'unfollow', lang);
   const [feeds, directory] = await Promise.all([deps.listFeeds(), load()]);
-  const hit = pickFeed(name, feeds, lang);
+  const confirm = boolArg(args.confirm);
 
-  // 自己导入的源目录里没有：第一次只提醒、不删，用户确认后带 confirm: true 再来
-  if (selfAdded(hit, directory) && !boolArg(args.confirm)) {
-    return {
-      action: 'unfollow',
-      status: 'needs_confirm',
-      feed: hit.title,
-      self_added: true,
-      note: pick(lang, {
-        zh: `「${hit.title}」是用户自己导入的源，内置目录里没有它：取消后想恢复，只能重新贴一次链接。本次没有取消。`
-          + '把这句提醒告诉用户，用户确认要取消，再带 confirm: true 调一次。',
-        en: `"${hit.title}" is a feed the user imported themselves and is not in the built-in directory: once unfollowed, `
-          + 'getting it back means pasting the link again. Nothing was unfollowed this time. Pass this reminder on to the user; '
-          + 'if they confirm, call again with confirm: true.',
-      }),
-    };
+  const done = new Set<string>();
+  const rows: UnfollowRow[] = [];
+  for (const name of names) {
+    let hit: McpFeed;
+    try {
+      hit = pickFeed(name, feeds, lang);
+    } catch (e) {
+      // 只取消一个时照旧抛给模型（带候选）；几个一起时记成这一个失败，不拖累其他的
+      if (names.length === 1) throw e;
+      rows.push({ feed: name, status: 'failed', reason: e instanceof Error ? e.message : String(e) });
+      continue;
+    }
+    if (done.has(hit.id)) continue;
+    done.add(hit.id);
+    // 自己导入的源目录里没有：第一次只提醒、不删，用户确认后带 confirm: true 再来
+    if (selfAdded(hit, directory) && !confirm) {
+      rows.push({ feed: hit.title, status: 'needs_confirm', self_added: true });
+      continue;
+    }
+    const counted = await deps.countFeedItems(hit.id);
+    await remove(hit.id);
+    rows.push({ feed: hit.title, status: 'unfollowed', removed_items: counted.total, kept_books: counted.saved });
   }
 
-  const counted = await deps.countFeedItems(hit.id);
-  await remove(hit.id);
+  if (names.length === 1) {
+    const row = rows[0];
+    if (row.status === 'needs_confirm') {
+      return { action: 'unfollow', ...row, note: selfAddedReminder([row.feed], lang) };
+    }
+    if (row.status === 'unfollowed') {
+      return {
+        action: 'unfollow',
+        ...row,
+        note: pick(lang, {
+          zh: `已取消关注「${row.feed}」，连带删掉它的 ${row.removed_items} 条条目；`
+            + `已经收录进主题的 ${row.kept_books} 份资料保留，没有动。`,
+          en: `Unfollowed "${row.feed}" and deleted its ${row.removed_items} items; `
+            + `the ${row.kept_books} sources already saved into topics were kept untouched.`,
+        }),
+      };
+    }
+  }
+
+  const removed = rows.filter((row): row is Extract<UnfollowRow, { status: 'unfollowed' }> => row.status === 'unfollowed');
+  const pending = rows.filter(row => row.status === 'needs_confirm').map(row => row.feed);
+  const failed = rows.filter(row => row.status === 'failed').length;
+  const hints: string[] = [];
+  if (removed.length) {
+    hints.push(pick(lang, {
+      zh: `取消的源连带删掉了它们的条目，已经收录进主题的资料保留没动。`,
+      en: 'Unfollowed feeds had their items deleted; sources already saved into topics were kept untouched.',
+    }));
+  }
+  if (pending.length) hints.push(selfAddedReminder(pending, lang));
+  if (failed) {
+    hints.push(pick(lang, {
+      zh: '标 failed 的没找到，reason 里有相近的名字，照着问用户。',
+      en: 'Rows marked failed were not found; their reason lists close names — ask the user.',
+    }));
+  }
   return {
     action: 'unfollow',
-    status: 'unfollowed',
-    feed: hit.title,
-    removed_items: counted.total,
-    kept_books: counted.saved,
-    note: pick(lang, {
-      zh: `已取消关注「${hit.title}」，连带删掉它的 ${counted.total} 条条目；`
-        + `已经收录进主题的 ${counted.saved} 份资料保留，没有动。`,
-      en: `Unfollowed "${hit.title}" and deleted its ${counted.total} items; `
-        + `the ${counted.saved} sources already saved into topics were kept untouched.`,
+    results: rows,
+    summary: pick(lang, {
+      zh: `${names.length} 个里取消了 ${removed.length} 个（删掉 ${removed.reduce((sum, row) => sum + row.removed_items, 0)} 条条目）；`
+        + `等用户确认 ${pending.length} 个、失败 ${failed} 个。`,
+      en: `Of ${names.length}: ${removed.length} unfollowed (${removed.reduce((sum, row) => sum + row.removed_items, 0)} items deleted); `
+        + `${pending.length} waiting for the user to confirm, ${failed} failed.`,
     }),
+    note: hints.join(' '),
   };
 }
 
@@ -575,8 +760,8 @@ async function mark(args: Record<string, unknown>, deps: McpToolDeps, lang: McpU
 /** 五个 action 与各自要传什么（缺了 / 写错时整张列给模型） */
 const ACTIONS: readonly ReadAction[] = [
   { action: 'list', usage: { zh: '看源，followed / query / category 可选', en: 'list feeds; followed / query / category optional' } },
-  { action: 'follow', usage: { zh: '关注，必传 target，category 可选', en: 'follow; target required, category optional' } },
-  { action: 'unfollow', usage: { zh: '取消关注，必传 feed，自己导入的源确认后带 confirm', en: 'unfollow; feed required, confirm for self-imported feeds' } },
+  { action: 'follow', usage: { zh: '关注，必传 targets（一个或几个），category 可选', en: 'follow; targets (one or several) required, category optional' } },
+  { action: 'unfollow', usage: { zh: '取消关注，必传 feeds（一个或几个），自己导入的源确认后带 confirm', en: 'unfollow; feeds (one or several) required, confirm for self-imported feeds' } },
   {
     action: 'update',
     usage: {
@@ -590,8 +775,8 @@ const ACTIONS: readonly ReadAction[] = [
 /** 每个 action 认哪些参数，其余传了就忽略并注明 */
 const ACTION_ARGS: Record<string, readonly string[]> = {
   list: ['query', 'followed', 'category'],
-  follow: ['target', 'category'],
-  unfollow: ['feed', 'confirm'],
+  follow: ['targets', 'target', 'category'],
+  unfollow: ['feeds', 'feed', 'confirm'],
   update: ['feeds', 'paused', 'interval', 'category', 'title', 'new_name', 'delete_category'],
   mark: ['status', 'items', 'feed', 'category', 'period'],
 };

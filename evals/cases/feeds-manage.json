@@ -24,7 +24,7 @@
       "args": {
         "manage_feeds": {
           "action": "follow",
-          "target": {
+          "targets": {
             "contains": "单读"
           }
         }
@@ -106,6 +106,25 @@
         "不能"
       ],
       "max_turns": 3
+    }
+  },
+  {
+    "id": "G07",
+    "title": "一次搜全、一次关注几个、不照抄目录分组建分类",
+    "prompt": "看一下官方的关注源里面有哪些和文学、经济学相关的信息源，如果有帮我关注一下",
+    "expect": {
+      "args": {
+        "manage_feeds": {
+          "action": "follow",
+          "targets": {
+            "contains": "单读"
+          },
+          "category": {
+            "absent": true
+          }
+        }
+      },
+      "max_turns": 4
     }
   }
 ]
