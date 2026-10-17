@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  gitEnv,
   checkRelShape,
   safeJoin,
   wikiCreateFile,
@@ -105,7 +106,7 @@ describe('原生主题文档', () => {
       wikiCreateFile(root, 'questions/b.md', TOPIC_DOCUMENT.replace('"version":1', '"version":2')),
     ).rejects.toThrow();
     expect(fs.existsSync(path.join(root, 'questions/b.tiptap.json'))).toBe(false);
-    const committed = execFileSync('git', ['show', 'HEAD:questions/a.tiptap.json'], { cwd: root, encoding: 'utf8' });
+    const committed = execFileSync('git', ['show', 'HEAD:questions/a.tiptap.json'], { cwd: root, encoding: 'utf8', env: gitEnv() });
     expect(committed).toBe(TOPIC_DOCUMENT);
   });
 

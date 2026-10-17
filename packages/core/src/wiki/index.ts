@@ -165,9 +165,17 @@ async function writeTopicDocument(target: string, content: string): Promise<void
 
 // ── git（尽力而为，失败只打日志）────────────────────────────────────────────
 
+/**
+ * 去掉外面带进来的 GIT_* 环境变量（GIT_DIR、GIT_INDEX_FILE…）：在 git 钩子里（比如 pre-push 跑测试）它们指着
+ * 外层仓库，不去掉的话 wiki 的 init / add / commit 会改到那个仓库上（曾把仓库配置改成 core.bare=true）。
+ */
+export function gitEnv(): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
+}
+
 function runGit(root: string, args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile('git', args, { cwd: root }, (err, stdout, stderr) => {
+    execFile('git', args, { cwd: root, env: gitEnv() }, (err, stdout, stderr) => {
       if (err) reject(new Error(stderr.trim() || `git ${args.join(' ')} failed`));
       else resolve(stdout.trim());
     });
