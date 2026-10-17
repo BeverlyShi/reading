@@ -18,6 +18,8 @@
     "./retrieval/*": "./src/retrieval/*.ts",
     "./keychain": "./src/keychain/index.ts",
     "./paths": "./src/paths.ts",
+    "./uiLang": "./src/uiLang.ts",
+    "./wiki": "./src/wiki/index.ts",
     "./refs": "./src/refs.ts",
     "./wikiMarkup": "./src/wikiMarkup.ts",
     "./wikiModuleFence": "./src/wikiModuleFence.ts",

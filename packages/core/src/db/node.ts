@@ -44,8 +44,10 @@ export function openNodeSqlite(path: string): SqlExecutor & { close(): void } {
         return { rowsAffected: Number(r.changes), lastInsertId: Number(r.lastInsertRowid) };
       }
       // 无参数时走 exec：支持一次执行多条语句（迁移 SQL 就是整段多语句）。
+      // 影响行数取最后一条增删改的（与 plugin-sql 单条语句时一致，CAS 校验要用）。
       sqlite.exec(sql);
-      return { rowsAffected: 0, lastInsertId: 0 };
+      const r = sqlite.prepare('SELECT changes() AS c, last_insert_rowid() AS id').get() as { c: number; id: number };
+      return { rowsAffected: Number(r.c), lastInsertId: Number(r.id) };
     },
     async select<T>(sql: string, params: unknown[] = []): Promise<T> {
       return sqlite.prepare(sql).all(...params.map(toBindable)) as T;

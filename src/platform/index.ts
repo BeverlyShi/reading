@@ -7,6 +7,7 @@
  * 测试也落在 Tauri 那份上，调用会失败，业务侧照旧先用 isTauri() 守卫）。
  */
 
+import { createElectronPlatform } from './electron';
 import { tauriPlatform } from './tauri';
 import type {
   AppUpdate,
@@ -32,14 +33,25 @@ export type {
 } from './types';
 
 let override: Platform | null = null;
+let electron: Platform | null = null;
 
-/** Electron 实现在 B2a 接入时调用；测试也可以塞一份假的 */
+// Electron 壳：给根元素打标记，拖窗区域的样式（App.css 的 .shell-electron）靠它生效
+if (typeof window !== 'undefined' && window.wenji) {
+  document.documentElement.classList.add('shell-electron');
+}
+
+/** 测试塞一份假的平台；传 null 恢复按环境挑选 */
 export function setPlatform(p: Platform | null): void {
   override = p;
 }
 
 export function currentPlatform(): Platform {
-  return override ?? tauriPlatform;
+  if (override) return override;
+  if (typeof window !== 'undefined' && window.wenji) {
+    electron ??= createElectronPlatform(window.wenji);
+    return electron;
+  }
+  return tauriPlatform;
 }
 
 export function invoke<T = unknown>(cmd: string, args?: Record<string, unknown>): Promise<T> {
