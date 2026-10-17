@@ -68,8 +68,14 @@ export function latestSchemaVersion(): number {
  *
  * 库里的 schema 版本比本份 core 认识的更新时（用户跑着更新的 app、core 是旧的），
  * **只告警不崩、也不降级写入**：跳过 migrate，直接把连接给上层用。
+ *
+ * `migrate: false` 给只借用户库来读的旁路进程（内置助手）：迁移只该由 app 自己跑，
+ * 旁路进程的 core 和 app 版本不一致时去迁移，会把库改成 app 不认识的样子。版本对不上只告警。
  */
-export async function openAppDb(dataDir?: string): Promise<SqlExecutor & { close(): void }> {
+export async function openAppDb(
+  dataDir?: string,
+  opts: { migrate?: boolean } = {},
+): Promise<SqlExecutor & { close(): void }> {
   const db = openNodeSqlite(dbPath(dataDir));
 
   const rows = await db
@@ -82,6 +88,13 @@ export async function openAppDb(dataDir?: string): Promise<SqlExecutor & { close
     console.warn(
       `[core/db] 库的 schema 版本 v${current} 高于本进程认识的 v${latest}，跳过迁移、只读式沿用（请升级 core）`
     );
+    return db;
+  }
+
+  if (opts.migrate === false) {
+    if (current !== latest) {
+      console.warn(`[core/db] 库的 schema 版本 v${current} 与本进程认识的 v${latest} 不一致，按约定不迁移，原样沿用`);
+    }
     return db;
   }
 

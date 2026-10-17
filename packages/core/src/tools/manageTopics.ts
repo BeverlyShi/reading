@@ -280,7 +280,7 @@ async function createMany(specs: NewTopicSpec[], args: Record<string, unknown>, 
       const created = await add(spec.name, status, spec.intro);
       // 后面的名字要和这一批里先建的比重名
       world.refs.push({ name: spec.name, topicId: created.topicId, rel: created.rel, page: null } as unknown as FiledTopic);
-      rows.push({ topic: spec.name, status: 'created', topic_status: statusLabel(status, lang) });
+      rows.push({ topic: spec.name, status: 'created', topic_status: statusLabel(status, lang), path: created.rel });
     } catch (e) {
       rows.push({ topic: spec.name, status: 'failed', reason: errorText(e) });
     }
@@ -315,6 +315,7 @@ async function create(args: Record<string, unknown>, deps: McpToolDeps, lang: Mc
     action: 'create',
     topic: name,
     status: statusLabel(status, lang),
+    path: created.rel,
     ...(moved ?? {}),
     note: moved
       ? pick(lang, {
