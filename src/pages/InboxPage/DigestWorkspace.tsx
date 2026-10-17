@@ -26,7 +26,7 @@ import { TabStrip } from '@/components/wiki/TabStrip';
 import { usePageTabs } from '@/components/wiki/usePageTabs';
 import { useTabDrag, type TabDropTarget } from '@/components/wiki/useTabDrag';
 import type { PeekOpenOptions } from '@/components/wiki/peekContext';
-import { DIGEST_WRITTEN_EVENT, listDigestDates, localDate, monthDayLabel } from '@/services/digest/digestFile';
+import { DIGEST_WRITTEN_EVENT, digestRel, listDigestDates, localDate, monthDayLabel } from '@/services/digest/digestFile';
 import { outputTopicRels } from '@/services/topics/topicStats';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import { useFeedTabRequestStore } from '@/stores/feedTabRequestStore';
@@ -216,7 +216,8 @@ export function DigestWorkspace({
 
   const labelOf = useCallback((tab: PageTab) => {
     const date = dateOfTabRel(tab.rel);
-    if (date) return { title: t('tab', { date: monthDayLabel(date) }) };
+    // reviewRel：AI 重写了用户改过的那一天，日期标签上出待审查小点（审查态由 DigestDocument 推）
+    if (date) return { title: t('tab', { date: monthDayLabel(date) }), reviewRel: digestRel(date) };
     const itemId = itemIdOfTabRel(tab.rel);
     if (!itemId) return null;
     const item = items.find(entry => entry.id === itemId);

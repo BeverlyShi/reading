@@ -10,6 +10,11 @@
  * 磁盘上被 MCP 重写（收到 reading:digest-written，或窗口重新聚焦）且本地没有没存的改动时，原地换成新内容。
  *
  * 没有这一天的文件时分三种：从没生成过（开启引导）、今天还没生成（指向最近一份）、往期这天没有生成。
+ *
+ * 审查（工具面 V3 批 4）：用户存盘时同时 markUserEdit——这一天记成「用户写过」、快照推到这一版。之后 AI 重写
+ * （MCP 不再因为用户改过而拒绝），打开时磁盘内容与快照一比就出批注：顶上提示条（全部保留 / 全部撤销 / 收起），
+ * 正文逐块只读、改动处插批注卡逐条保留或撤销；app 关着时写的也一样。审查态推给 wikiIndexStore，
+ * 日期标签据此出小点。速递不在 wiki 索引里，usePageReview 用 `{ always: true }` 显式开启。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -19,13 +24,18 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { DOC_H1, DOC_META, DocCardFrame } from '@/components/wiki/DocCard';
 import { CollapsibleOutline } from '@/components/wiki/TopicDocumentOutline';
+import { ReviewDirtyBar } from '@/components/wiki/ReviewAnnotation';
+import { ReviewBody } from '@/components/wiki/ReviewBody';
+import { usePageReview, type PageReview } from '@/components/wiki/usePageReview';
 import { WikiEditor } from '@/components/wiki/WikiEditor';
 import type { OpenPeek } from '@/components/wiki/peekContext';
 import {
   DIGEST_WRITTEN_EVENT, digestRel, localDate, monthDayLabel, readDigest, saveEditedDigest, type DigestDoc,
 } from '@/services/digest/digestFile';
+import { markUserEdit } from '@/services/wiki/pageAttribution';
 import type { WikiNameIndex } from '@/services/wiki/pageView';
 import { useInboxStore } from '@/stores/inboxStore';
+import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 
 const EDITOR_FLOW = '[&_[data-slot=wiki-editor]]:h-auto [&_[data-slot=wiki-editor]]:overflow-visible [&_[data-slot=wiki-editor]]:p-0';
 const SAVE_DELAY = 800;
@@ -93,6 +103,8 @@ export function DigestDocument({ root, date, dates, names, onFocusIn, onOpenPage
   const pending = useRef<string | null>(null);
   const touched = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 当前这一天的审查：flush 可能在换天之后才跑（卸载收尾），按 rel 对上了才推本地快照 */
+  const reviewRef = useRef<{ rel: string; review: PageReview } | null>(null);
 
   const flush = useCallback(async () => {
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
@@ -103,6 +115,10 @@ export function DigestDocument({ root, date, dates, names, onFocusIn, onOpenPage
     setSaveState('saving');
     try {
       const next = await saveEditedDigest(root, current, body);
+      const rel = digestRel(current.meta.date);
+      // 记成用户写过、快照推到这一版：之后 AI 重写才有得比；用户自己写的不进审查
+      await markUserEdit(root, rel, next.text).catch(() => { /* 归属记不上不影响保存 */ });
+      if (reviewRef.current?.rel === rel) reviewRef.current.review.noteUserSave(next.text);
       // 存的这一拍里又改了：留着新的待存正文，只把页头换成已编辑
       docRef.current = next;
       setDoc(next);
@@ -163,6 +179,19 @@ export function DigestDocument({ root, date, dates, names, onFocusIn, onOpenPage
 
   const markTouched = () => { touched.current = true; };
 
+  const rel = digestRel(date);
+  const reload = useCallback(() => { void load({ quiet: true }); }, [load]);
+  const review = usePageReview(rel, doc?.text ?? '', undefined, reload, { always: !!doc });
+  reviewRef.current = { rel, review };
+  const dirty = review.state === 'dirty';
+  const [annotationsOpen, setAnnotationsOpen] = useState(true);
+  useEffect(() => { setAnnotationsOpen(true); }, [date]);
+  // 审查态推给全局：日期标签上的小点看它
+  const setReviewState = useWikiIndexStore(s => s.setReviewState);
+  useEffect(() => {
+    if (review.state) setReviewState(rel, review.state);
+  }, [rel, review.state, setReviewState]);
+
   // 之后又来了新动态：窗口截止之后到达、没删掉的条目
   const items = useInboxStore(s => s.items);
   const windowEnd = doc?.meta.windowEnd ?? null;
@@ -217,6 +246,15 @@ export function DigestDocument({ root, date, dates, names, onFocusIn, onOpenPage
         {newer && (
           <p className="-mt-3 mb-5 text-[11px] text-muted-foreground/80">{t('document.newerItems')}</p>
         )}
+        {dirty && (
+          <ReviewDirtyBar
+            open={annotationsOpen}
+            onToggle={() => setAnnotationsOpen(v => !v)}
+            busy={review.busy}
+            onAcceptAll={review.acceptAll}
+            onRevertAll={review.revertAll}
+          />
+        )}
         <div
           ref={setBodyEl}
           className={EDITOR_FLOW}
@@ -225,17 +263,31 @@ export function DigestDocument({ root, date, dates, names, onFocusIn, onOpenPage
           onCutCapture={markTouched}
           onDropCapture={markTouched}
         >
-          <WikiEditor
-            key={`${date}:${editorKey}`}
+          <ReviewBody
+            content={doc.text}
             body={doc.body}
-            onChange={onChange}
+            editor={(
+              <WikiEditor
+                key={`${date}:${editorKey}`}
+                body={doc.body}
+                onChange={onChange}
+                names={names}
+                rel={rel}
+                onOpenPage={onOpenPage}
+                kind="output"
+                // 速递不在 wiki 索引里，复制出去不给它挂「出自哪一页」的出处（那会指向一个查不到的页面）；
+                // 段落里的订阅条目角标随内容照常带走
+                citable={false}
+              />
+            )}
             names={names}
-            rel={digestRel(date)}
+            rel={rel}
+            changes={dirty && annotationsOpen ? review.changes : []}
+            busy={review.busy}
+            onAccept={review.accept}
+            onRevert={review.revert}
             onOpenPage={onOpenPage}
-            kind="output"
-            // 速递不在 wiki 索引里，复制出去不给它挂「出自哪一页」的出处（那会指向一个查不到的页面）；
-            // 段落里的订阅条目角标随内容照常带走
-            citable={false}
+            blockEditor
           />
         </div>
         <div className="mt-8 border-t border-border/60 pt-3">

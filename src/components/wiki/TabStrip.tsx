@@ -54,6 +54,8 @@ export interface TabLabel {
   title: string;
   /** 悬停提示；不给就是 rel（标签窄会截断，靠它看全名） */
   tooltip?: string;
+  /** 待审查小点按哪个文件查：标签 rel 不是文件路径时给（速递的日期标签 → digests/<日期>.md） */
+  reviewRel?: string;
 }
 
 /** 标签末尾「+」菜单：新建总结 / 概念 / 实体 + 本主题的这三类页面（主题工作区才给） */
@@ -271,7 +273,8 @@ function Tab({
   const label = labelOf?.(tab) ?? null;
   const title = label?.title ?? (tab.main ? mainTitle : page?.title ?? tab.rel);
   const hasRight = pane.tabs.slice(position + 1).some(item => !item.pinned);
-  const pending = useWikiIndexStore(s => s.reviewStates.get(tab.rel) === 'dirty');
+  const reviewRel = label?.reviewRel ?? tab.rel;
+  const pending = useWikiIndexStore(s => s.reviewStates.get(reviewRel) === 'dirty');
 
   async function copyLink() {
     try {

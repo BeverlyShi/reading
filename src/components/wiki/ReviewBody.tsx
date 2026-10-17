@@ -25,7 +25,7 @@ import { WikiEditor } from './WikiEditor';
  * 页头改动也不出条目（只改页头不算待审查）。
  * 预览栏（PeekColumn）也用它出正文，两处正文因此同一套行为。
  */
-export function ReviewBody({ content, body, editor, names, fromType, rel, changes, busy, onAccept, onRevert, onOpenPage, onOpenBook }: {
+export function ReviewBody({ content, body, editor, names, fromType, rel, changes, busy, onAccept, onRevert, onOpenPage, onOpenBook, blockEditor = false }: {
   content: string;
   body: string;
   /** 常驻编辑器：没有待审查条目时正文就是它 */
@@ -39,6 +39,11 @@ export function ReviewBody({ content, body, editor, names, fromType, rel, change
   onRevert: (changeId: string) => void;
   onOpenPage: (rel: string) => void;
   onOpenBook?: OpenBook;
+  /**
+   * Markdown 块也用只读编辑器画（默认用 WikiMarkdown）：速递正文里的订阅条目角标 `[[feed:…]]`
+   * 只有编辑器那套节点会画，WikiMarkdown 会把它当成一条找不到的页面链接
+   */
+  blockEditor?: boolean;
 }) {
   const annotated = changes.length > 0;
   const native = useMemo(() => parseNativeTopic(content), [content]);
@@ -94,9 +99,21 @@ export function ReviewBody({ content, body, editor, names, fromType, rel, change
               rel={rel}
               onOpenPage={onOpenPage} onOpenBook={onOpenBook}
             />
-          ) : block.kind !== 'frontmatter' && (
+          ) : block.kind !== 'frontmatter' && (blockEditor ? (
+            <WikiEditor
+              key={block.text}
+              body={block.text}
+              readOnly
+              citable={false}
+              fragment
+              names={names}
+              fromType={fromType}
+              rel={rel}
+              onOpenPage={onOpenPage} onOpenBook={onOpenBook}
+            />
+          ) : (
             <WikiMarkdown body={block.text} names={names} fromType={fromType} rel={rel} onOpenPage={onOpenPage} onOpenBook={onOpenBook} />
-          )}
+          ))}
         </Fragment>
       ))}
       {/* 锚在文末之后的（末尾被删掉的那些段）挂在最后 */}

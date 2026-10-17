@@ -135,6 +135,8 @@
     "dirty": "AI changes to confirm",
     "acceptAllTitle": "Keep all: clears the notes, the file stays as is",
     "acceptAll": "Keep all",
+    "revertAllTitle": "Undo all: the whole page goes back to the version you last saved",
+    "revertAll": "Undo all",
     "collapseNotes": "Hide notes",
     "expandNotes": "Show notes",
     "citeBlocked": "Copying with the notes open carries no citation. Collapse the notes first.",

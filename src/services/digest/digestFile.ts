@@ -36,6 +36,8 @@ export interface DigestDoc {
   body: string;
   /** 页头原样的行（不含围栏）：写回时只改 edited_by_user 一行 */
   head: string[];
+  /** 文件全文（页头 + 正文），审查拿它与快照比 */
+  text: string;
 }
 
 export function digestRel(date: string): string {
@@ -120,6 +122,7 @@ export function parseDigest(date: string, text: string): DigestDoc {
     },
     body: body.replace(/^\n+/, ''),
     head,
+    text,
   };
 }
 

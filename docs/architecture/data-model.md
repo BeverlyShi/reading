@@ -195,6 +195,10 @@ App 级 `hooks/useKnowledgeTopicMigration.ts`（挂法同 `useSourcePageMigratio
   不算；AI 新建、用户从没写过的页不审。可审类型是 question / concept / entity / output。`markUserEdit` 每次应用内写盘都把
   快照推到这一版全文，所以用户自己的改动永远不进审查。审查态只有 `clean | dirty`；待审查不锁页，用户在待审查时接着写并
   保存 = 全部保留（快照随这次保存推到新全文）。
+  **速递也审**（2026-10-17 工具面 V3 批 4）：`digests/<日期>.md` 不在 wiki 索引里，`usePageReview` 用 `{ always: true }` 显式开启，
+  审查行同样按路径记在 `wiki_page_state`。用户在速递页存盘时 `markUserEdit`；MCP 重写用户改过的速递不再被拒（页头保留
+  `edited_by_user: true`），打开时磁盘与快照一比就出批注，提示条多一个「全部撤销」（快照整份写回磁盘再 `markUserEdit`），
+  审查态推给 `wikiIndexStore.reviewStates`，日期标签按 `TabLabel.reviewRel` 出小点。
 - **顺序与幂等**：建新文件 → 改反链与待办 → 状态改键 → 最后删旧文件；任何一步失败只抛错、留着旧文件。重跑时候选路径上已有文件且
   **正文**（去页头）与这次要落的一致，就认定是上一轮建好的、接着往下做——页头不比（主题归属或用户改过页头都不该再生出「X 2」）；
   链接改写只改仍解析到旧页的，状态搬家旧行没了就不做。失败的页 toast.error，本次会话不再重试，下次打开 app 再迁。
