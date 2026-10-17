@@ -12,18 +12,9 @@ import { execute } from '@reading/mcp/dispatch';
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 
-export type PageChangeAction = 'create' | 'edit' | 'delete';
+import type { PageChange, PageChangeAction } from '@reading/core/agent';
 
-export interface PageChange {
-  action: PageChangeAction;
-  /** wiki 根目录下的相对路径，界面用它打开页面 */
-  path: string;
-  title: string;
-  /** 页面类型：总结 / 概念 / 实体 / 速递 / 主题 */
-  kind?: string;
-  /** 改了哪儿：界面打开页面后滚到这段文字并高亮（整页重写、改模块时没有） */
-  anchor?: string;
-}
+export type { PageChange, PageChangeAction };
 
 export interface WenjiToolDetails {
   tool: string;

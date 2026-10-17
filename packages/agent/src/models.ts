@@ -5,7 +5,9 @@
  * Key 和 app 共用钥匙串里那一把（wenji / deepseek），只交给 Pi 的内存凭据，不落 Pi 的 auth 文件。
  */
 
-export const MODEL_IDS = ['deepseek-flash', 'deepseek-v4-pro'] as const;
+import { AGENT_MODEL_IDS } from '@reading/core/agent';
+
+export const MODEL_IDS = AGENT_MODEL_IDS;
 export type WenjiModelId = (typeof MODEL_IDS)[number];
 
 export const DEFAULT_MODEL: WenjiModelId = 'deepseek-flash';

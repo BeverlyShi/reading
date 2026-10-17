@@ -19,6 +19,7 @@
     "./keychain": "./src/keychain/index.ts",
     "./paths": "./src/paths.ts",
     "./uiLang": "./src/uiLang.ts",
+    "./agent": "./src/agent.ts",
     "./wiki": "./src/wiki/index.ts",
     "./refs": "./src/refs.ts",
     "./wikiMarkup": "./src/wikiMarkup.ts",

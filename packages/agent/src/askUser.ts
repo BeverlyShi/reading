@@ -9,16 +9,9 @@ import { Type } from 'typebox';
 
 import type { Lang } from './prompt.js';
 
-export interface AskQuestion {
-  question: string;
-  /** 给几个选项；用户也可以不选、自己写 */
-  options?: string[];
-  /** 可以多选 */
-  multiple?: boolean;
-}
+import type { AskAnswer, AskQuestion } from '@reading/core/agent';
 
-/** 每题一个答案：单选/自己写是字符串，多选是数组；null = 用户跳过了这题 */
-export type AskAnswer = string | string[] | null;
+export type { AskAnswer, AskQuestion };
 
 export type AskHandler = (questions: AskQuestion[], signal?: AbortSignal) => Promise<AskAnswer[] | null>;
 

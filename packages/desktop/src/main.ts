@@ -16,6 +16,7 @@ import { registerHttpProxy } from './http';
 import { registerIpc } from './ipc';
 import { startLocalServer } from './localServer';
 import { shutdownRelay, startRelay } from './relay';
+import { shutdownAgent } from './agentHost';
 import './articleImages';
 import './transcribe';
 import './zhihu';
@@ -155,5 +156,6 @@ app.on('window-all-closed', () => {
 
 app.on('will-quit', () => {
   shutdownRelay();
+  shutdownAgent();
   closeDb();
 });

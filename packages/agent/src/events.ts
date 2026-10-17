@@ -7,36 +7,11 @@
 
 import type { AgentSessionEvent } from '@earendil-works/pi-coding-agent';
 
-import type { AskQuestion } from './askUser.js';
-import type { PageChange, WenjiToolDetails } from './tools.js';
+import type { WenjiErrorKind, WenjiEvent } from '@reading/core/agent';
 
-export type WenjiErrorKind = 'missing_key' | 'invalid_key' | 'quota' | 'network' | 'other';
+import type { WenjiToolDetails } from './tools.js';
 
-export type WenjiEvent =
-  /** 回复逐字出现 */
-  | { type: 'text'; delta: string }
-  /** 可折叠的「思考」 */
-  | { type: 'thinking'; delta: string }
-  /** 活动行：「正在查订阅…」 */
-  | { type: 'tool_start'; id: string; tool: string; args: Record<string, unknown> }
-  /** 活动行：完成或报错 */
-  | { type: 'tool_end'; id: string; tool: string; ok: boolean; error?: string }
-  /** 回复末尾的页面卡片（建了或改了一页；删除不出卡） */
-  | { type: 'page_change'; change: PageChange }
-  /** 执行命令前的确认条 */
-  | { type: 'confirm_request'; id: string; command: string }
-  /** 问卷卡 */
-  | { type: 'question'; id: string; questions: AskQuestion[] }
-  /** 「正在整理较早内容…」 */
-  | { type: 'compaction_start' }
-  /** 分隔线「较早内容已整理」 */
-  | { type: 'compaction_end'; ok: boolean; error?: string }
-  /** 一行小字「正在重试」 */
-  | { type: 'retry'; attempt: number; maxAttempts: number; error: string }
-  /** 缺 key / key 无效出「填 key」卡，其余出报错行 */
-  | { type: 'error'; kind: WenjiErrorKind; message: string }
-  /** Pi 不会再自动继续：停止按钮变回发送 */
-  | { type: 'done'; aborted: boolean; tokens: number; cost: number };
+export type { WenjiErrorKind, WenjiEvent };
 
 /** 模型请求失败的原因归类（看错误文字，DeepSeek 与网络层的常见说法） */
 export function classifyError(message: string): WenjiErrorKind {
