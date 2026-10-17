@@ -103,7 +103,7 @@ describe('manage_feeds · follow', () => {
     expect(followFeed).toHaveBeenLastCalledWith('https://semianalysis.com/feed', 'd2');
     expect(createFeedFolder).not.toHaveBeenCalled();
 
-    const result = await manageFeeds({ action: 'follow', target: 'semianalysis', category: '科技' }, managing({ followFeed, createFeedFolder })) as {
+    const result = await manageFeeds({ action: 'follow', target: 'semianalysis', category: '科技', new_category: true }, managing({ followFeed, createFeedFolder })) as {
       category: string; note: string;
     };
     expect(createFeedFolder).toHaveBeenCalledWith('科技');
@@ -158,7 +158,7 @@ describe('manage_feeds · follow', () => {
       url.includes('anthropic') ? { feedId: 'f8', title: 'Anthropic News', itemCount: 10 } : followed));
     const createFeedFolder = vi.fn().mockResolvedValue({ id: 'd9', name: '科技', position: 2 });
     const result = await manageFeeds({
-      action: 'follow', targets: ['semianalysis', 'Anthropic News', 'Latent Space', 'SemiAnalyst 周刊'], category: '科技',
+      action: 'follow', targets: ['semianalysis', 'Anthropic News', 'Latent Space', 'SemiAnalyst 周刊'], category: '科技', new_category: true,
     }, managing({ followFeed, createFeedFolder })) as {
       category: string; category_created: boolean; results: Array<{ target: string; status: string; feed?: string; reason?: string }>;
       summary: string; note: string;
@@ -174,9 +174,21 @@ describe('manage_feeds · follow', () => {
     expect(result.note).toContain('按已看处理、不算更新');
   });
 
+  it('分类不存在又没带 new_category：一个都不关注，列出已有分类与相近的', async () => {
+    const followFeed = vi.fn().mockResolvedValue(followed);
+    const createFeedFolder = vi.fn();
+    await expect(manageFeeds({ action: 'follow', targets: ['semianalysis'], category: '投资分析' }, managing({ followFeed, createFeedFolder })))
+      .rejects.toThrow(/还没有叫「投资分析」的分类，本次一个都没有关注。相近的有：投资。用户已有的分类：AI科技、投资。[\s\S]*new_category: true/);
+    expect(followFeed).not.toHaveBeenCalled();
+    expect(createFeedFolder).not.toHaveBeenCalled();
+    // 「未分类」不算新分类
+    await manageFeeds({ action: 'follow', target: 'semianalysis', category: '未分类' }, managing({ followFeed, createFeedFolder }));
+    expect(followFeed).toHaveBeenLastCalledWith('https://semianalysis.com/feed', null);
+  });
+
   it('一次关注几个全都没成：不留一个空分类', async () => {
     const createFeedFolder = vi.fn();
-    const result = await manageFeeds({ action: 'follow', targets: ['Latent Space', '不存在的源 XYZ'], category: '科技' },
+    const result = await manageFeeds({ action: 'follow', targets: ['Latent Space', '不存在的源 XYZ'], category: '科技', new_category: true },
       managing({ followFeed: vi.fn(), createFeedFolder })) as { results: Array<{ status: string }> };
     expect(result.results.map(row => row.status)).toEqual(['exists', 'failed']);
     expect(createFeedFolder).not.toHaveBeenCalled();

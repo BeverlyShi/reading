@@ -114,6 +114,38 @@ describe('manage_topics · create', () => {
     expect(result.topic_books).toBe(1);
   });
 
+  it('new_topics 一次建几个：各带简介，缺简介、重名的单列失败，这一批里也不许重名', async () => {
+    const createTopic = vi.fn(async (name: string) => ({ topicId: `id-${name}`, rel: `questions/${name}.md` }));
+    const result = await manageTopics({
+      action: 'create',
+      new_topics: [
+        { name: '大模型评测', intro: '研究怎么评估大模型。' },
+        { name: '美债', intro: '弄清收益率。', status: '研究中' },
+        { name: '没简介的' },
+        { name: 'Harness', intro: '重名' },
+        { name: '美债', intro: '同一批重名' },
+      ],
+    }, writing({ createTopic })) as { results: Array<{ topic: string; status: string; reason?: string }>; summary: string };
+    expect(createTopic.mock.calls).toEqual([
+      ['大模型评测', '未解答', '研究怎么评估大模型。'],
+      ['美债', '部分回答', '弄清收益率。'],
+    ]);
+    expect(result.results.map(row => row.status)).toEqual(['created', 'created', 'failed', 'failed', 'failed']);
+    expect(result.results[2].reason).toMatch(/intro/);
+    expect(result.results[3].reason).toMatch(/已有主题叫「Harness」/);
+    expect(result.summary).toBe('5 个里新建了 2 个、失败 3 个。');
+  });
+
+  it('new_topics 一次建几个时不收 items，什么都不建', async () => {
+    const createTopic = vi.fn();
+    await expect(manageTopics({
+      action: 'create',
+      new_topics: [{ name: '甲', intro: '一' }, { name: '乙', intro: '二' }],
+      items: ['b3f2a1cafe'],
+    }, writing({ createTopic }))).rejects.toThrow(/不收 items/);
+    expect(createTopic).not.toHaveBeenCalled();
+  });
+
   it('名字带文件名非法字符时拒绝，不落盘', async () => {
     const createTopic = vi.fn();
     await expect(manageTopics({ action: 'create', name: 'A/B 测试', intro: '简介' }, writing({ createTopic })))
@@ -191,6 +223,19 @@ describe('manage_topics · set_status', () => {
     expect(setTopicStatus).toHaveBeenCalledWith('questions/Harness.md', '部分回答');
   });
 
+  it('topics 一次改几个：同一个状态逐个改，不命中的单列失败、不拖累其他的', async () => {
+    const setTopicStatus = vi.fn(async () => {});
+    const result = await manageTopics(
+      { action: 'set_status', topics: ['Harness', 'agent 评测', '不存在的主题 XYZ'], status: '阶段完成' },
+      writing({ setTopicStatus }),
+    ) as { results: Array<{ topic: string; status: string }>; summary: string };
+    expect(setTopicStatus.mock.calls).toEqual([['questions/Harness.md', '已回答'], ['questions/Agent 评测.md', '已回答']]);
+    expect(result.results.map(row => [row.topic, row.status])).toEqual([
+      ['Harness', 'updated'], ['Agent 评测', 'updated'], ['不存在的主题 XYZ', 'failed'],
+    ]);
+    expect(result.summary).toBe('3 个里改为阶段完成 2 个、失败 1 个。');
+  });
+
   it('三态之外的写法拒绝并列出接受的写法', async () => {
     await expect(manageTopics({ action: 'set_status', topic: 'Harness', status: '完成了' }, writing()))
       .rejects.toThrow(/待研究 \/ 研究中 \/ 阶段完成/);
@@ -209,6 +254,23 @@ describe('manage_topics · delete', () => {
     expect(result.removed_topic_pages).toBe(2);
     expect(result.books_to_uncategorized).toBe(1);
     expect(result.note).toContain('没有删');
+  });
+
+  it('topics 一次删几个：逐个给影响面，不命中的单列失败', async () => {
+    const deleteTopic = vi.fn(async () => ({ removedPages: 2 }));
+    const result = await manageTopics(
+      { action: 'delete', topics: ['Harness', 'Agent 评测', 'harness', '不存在的主题 XYZ'] },
+      writing({ deleteTopic }),
+    ) as { results: Array<Record<string, unknown>>; summary: string; note: string };
+    expect(deleteTopic).toHaveBeenCalledTimes(2);
+    expect(result.results).toEqual([
+      expect.objectContaining({ topic: '不存在的主题 XYZ', status: 'failed' }),
+      { topic: 'Harness', status: 'deleted', removed_topic_pages: 2, books_to_uncategorized: 1 },
+      { topic: 'Agent 评测', status: 'deleted', removed_topic_pages: 2, books_to_uncategorized: 1 },
+    ]);
+    // 「harness」与「Harness」算同一个，只删一次
+    expect(result.summary).toBe('3 个里删除了 2 个、失败 1 个。');
+    expect(result.note).toContain('逐个说清');
   });
 
   it('同时挂在别的主题下的资料不算回未归类', async () => {

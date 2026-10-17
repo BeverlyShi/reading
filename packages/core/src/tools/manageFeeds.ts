@@ -309,6 +309,25 @@ async function follow(args: Record<string, unknown>, deps: McpToolDeps, lang: Mc
 
   // 分类等真要放进去时才建（全都失败就不留一个空分类），几个源并发也只建一次
   const categoryName = asString(args.category).trim();
+  // 分类不存在时先拦下：模型爱照抄目录分组名新建分类，用户点名要新分类才带 new_category: true
+  if (categoryName && !isUncategorized(categoryName) && !boolArg(args.new_category)
+    && !folders.some(folder => folder.name.trim().toLowerCase() === categoryName.toLowerCase())) {
+    const near = matchByName(categoryName, folders, folder => folder.name);
+    const close = near.hit ? [near.hit] : near.candidates;
+    const existing = folders.map(folder => folder.name);
+    throw new McpToolError(pick(lang, {
+      zh: `用户还没有叫「${categoryName}」的分类，本次一个都没有关注。`
+        + `${close.length ? `相近的有：${close.map(folder => folder.name).join('、')}。` : ''}`
+        + `用户已有的分类：${existing.length ? existing.join('、') : '还没有'}。`
+        + '放进已有分类就改填它的名字；用户没说放哪就去掉 category（进「未分类」）；'
+        + '用户明确要建这个新分类，才带 new_category: true 再调一次。',
+      en: `The user has no category named "${categoryName}"; nothing was followed. `
+        + `${close.length ? `Close matches: ${close.map(folder => folder.name).join(', ')}. ` : ''}`
+        + `The user's categories: ${existing.length ? existing.join(', ') : 'none yet'}. `
+        + 'To use an existing one, pass its name; if the user didn\'t say where, drop category (they go to Uncategorized); '
+        + 'only if the user explicitly wants this new category, call again with new_category: true.',
+    }));
+  }
   type Placed = { folder: McpFeedFolder | null; created: boolean };
   let placing: Promise<Placed> | null = null;
   const place = () => (placing ??= folderForWrite(categoryName, folders, deps, 'follow', lang));
@@ -760,7 +779,7 @@ async function mark(args: Record<string, unknown>, deps: McpToolDeps, lang: McpU
 /** 五个 action 与各自要传什么（缺了 / 写错时整张列给模型） */
 const ACTIONS: readonly ReadAction[] = [
   { action: 'list', usage: { zh: '看源，followed / query / category 可选', en: 'list feeds; followed / query / category optional' } },
-  { action: 'follow', usage: { zh: '关注，必传 targets（一个或几个），category 可选', en: 'follow; targets (one or several) required, category optional' } },
+  { action: 'follow', usage: { zh: '关注，必传 targets（一个或几个），category 可选（新分类要带 new_category）', en: 'follow; targets (one or several) required, category optional (new_category for a new one)' } },
   { action: 'unfollow', usage: { zh: '取消关注，必传 feeds（一个或几个），自己导入的源确认后带 confirm', en: 'unfollow; feeds (one or several) required, confirm for self-imported feeds' } },
   {
     action: 'update',
@@ -775,7 +794,7 @@ const ACTIONS: readonly ReadAction[] = [
 /** 每个 action 认哪些参数，其余传了就忽略并注明 */
 const ACTION_ARGS: Record<string, readonly string[]> = {
   list: ['query', 'followed', 'category'],
-  follow: ['targets', 'target', 'category'],
+  follow: ['targets', 'target', 'category', 'new_category'],
   unfollow: ['feeds', 'feed', 'confirm'],
   update: ['feeds', 'paused', 'interval', 'category', 'title', 'new_name', 'delete_category'],
   mark: ['status', 'items', 'feed', 'category', 'period'],

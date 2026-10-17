@@ -215,7 +215,7 @@ export const TOOLS: McpToolDef[] = [
       4. 返回里的 \`your_categories\` 是用户已有的分类。清单的分组是目录分组，不是用户的分类。
    2. \`follow\` 用来关注源，必传 \`targets\`，填一个或几个；要关注几个就一次传完，不要一个一个调。
       1. 每一项可以是目录里的源名、网站链接、RSS 直链或 \`rsshub://\` 路由，工具自己分辨。网站有多个订阅地址时会列出候选，问用户选哪一个。
-      2. \`category\` 是用户自己的分类，这一批都放进去，分类不存在就新建。用户没说放哪就不传（进「未分类」）；要放就从 list 返回的 \`your_categories\` 里挑；不要拿目录分组名新建分类，用户点名要新分类时才填新名字。
+      2. \`category\` 是用户自己的分类，这一批都放进去。用户没说放哪就不传（进「未分类」）；要放就从 list 返回的 \`your_categories\` 里挑。填了不存在的分类会被退回、一个都不关注；用户明确要新建这个分类时才带 \`new_category: true\`。不要拿目录分组名当分类。
       3. 已经关注过的会直接告诉你「已关注，叫 X」，不会重复添加。几个一起关注时逐个给结果，一个失败不影响其他的。
       4. 首次拉到的历史文章按已看处理、不算更新，别紧接着说「订阅成功但没有更新」。
    3. \`unfollow\` 用来取消关注，必传 \`feeds\`，填一个或几个；要取消几个就一次传完。
@@ -262,7 +262,7 @@ export const TOOLS: McpToolDef[] = [
           description:
             '用户自己的分类名，模糊匹配。list：只看这个分类里的源；follow：关注后放进这个分类；'
             + 'update：带 feeds 时把这些源放进这个分类（填「未分类」= 移出分类），不带 feeds 时就是要改的那个分类；'
-            + 'mark：整个分类的文章一起改。follow / update 时分类不存在就新建——用户没点名新分类就从 list 的 your_categories 里挑，不要照抄目录分组名',
+            + 'mark：整个分类的文章一起改。update 时分类不存在就新建；follow 时不存在会被退回，用户明确要新分类才带 new_category: true',
         },
         targets: {
           type: 'array',
@@ -276,6 +276,10 @@ export const TOOLS: McpToolDef[] = [
         feed: {
           type: 'string',
           description: 'mark：整个源的文章一起改；unfollow 只取消一个时也可以用它代替 feeds。源名模糊匹配，不命中会返回候选',
+        },
+        new_category: {
+          type: 'boolean',
+          description: 'follow：category 是新分类时，用户明确要建才传 true；不传时分类不存在会被退回',
         },
         confirm: {
           type: 'boolean',
@@ -458,16 +462,17 @@ export const TOOLS: McpToolDef[] = [
       1. \`intro\` 是一到三句简介，说明研究什么问题、关注什么。用户给了就直接建；没给就按主题名拟一句，连同名字一起回给用户确认，确认后再建。
       2. 传 \`status\` 则设定初始状态，不传默认「待研究」。
       3. 传 \`items\` 则建好后把这几篇一起放进去，一次调用完成，不用建完再 move。
+      4. 一次建几个主题：传 \`new_topics\`，每项是 \`{name, intro, status?}\`，一次传完，不要一个一个调；这时不收 \`items\`，建好再分别 move。
    2. \`rename\` 用来修改主题名称，必传 \`topic\` 和 \`new_name\`。
       1. 直接改。改名会同时改掉别的页面里指向它的链接和归属，返回里说改了几处。
       2. 新名字已被别的主题占用会被拒绝，如实告诉用户。
-   3. \`set_status\` 用来修改主题状态，必传 \`topic\` 和 \`status\`。
+   3. \`set_status\` 用来修改主题状态，必传 \`status\`，再用 \`topic\`（一个）或 \`topics\`（几个，同一个状态一次改完）指定主题。
       1. \`status\` 只有三档：待研究、研究中、阶段完成。
       2. 用户的说法按这个对照换成三档之一：研究结束、完成、做完了、归档 → 阶段完成；开始研究、在看、激活 → 研究中；先放着、以后再看 → 待研究。对得上就直接改，对不上才问。
-   4. \`delete\` 用来删除主题，必传 \`topic\`。
+   4. \`delete\` 用来删除主题，用 \`topic\`（一个）或 \`topics\`（几个，一次删完）指定。
       1. 用户说删就直接删，不用确认。
       2. 删掉的是主题本身和只属于它的总结、概念、实体。里面的原文不删，全部退回未归类；挂在原文上的摘录跟着原文走，不动。别的页面指向这个主题的链接会失效。
-      3. 返回里给出影响面：删了几篇总结、几份原文退回未归类，引用消失。
+      3. 返回里给出影响面：删了几篇总结、几份原文退回未归类，引用消失。一次删几个时逐个给结果，回复用户时逐个说清。
    5. \`move\` 用来管理主题里的资料、总结、概念、实体页，必传 \`topic\` 和 \`items\`。它也是唯一的收录入口：订阅条目、网页链接、本机文件，都用它放进主题。
       1. 一份原文、一篇总结只属于一个主题。move 是「挪」：放进新主题，会自动从原主题移出。别的主题想用它，在正文里引用即可，引用不算归属。
       2. 如果说把原文移出主题但没指定主题，\`topic\` 传「未归类」。总结一定属于某个主题，不能挪到未归类；总结不要了可以用 \`edit_page\` 删除。
@@ -476,10 +481,11 @@ export const TOOLS: McpToolDef[] = [
 3. 调用示例：
    1. 新建主题并放进两篇：\`{"action":"create","name":"大模型评测","intro":"研究怎么评估大模型的能力和可靠性。","items":["Attention Is All You Need","b_9c1d"]}\`
    2. 改名：\`{"action":"rename","topic":"大模型评测","new_name":"LLM 评测"}\`
-   3. 改状态：\`{"action":"set_status","topic":"大模型评测","status":"阶段完成"}\`
-   4. 删除：\`{"action":"delete","topic":"大模型评测"}\`
-   5. 把总结挪到别的主题：\`{"action":"move","topic":"LLM 评测","items":["评测方法对比"]}\`
-   6. 把原文移出主题：\`{"action":"move","topic":"未归类","items":["Attention Is All You Need"]}\``,
+   3. 几个主题一起改状态：\`{"action":"set_status","topics":["大模型评测","美债"],"status":"阶段完成"}\`
+   4. 一次删几个：\`{"action":"delete","topics":["大模型评测","美债"]}\`
+   5. 一次建几个：\`{"action":"create","new_topics":[{"name":"大模型评测","intro":"研究怎么评估大模型。"},{"name":"美债","intro":"弄清美债收益率由什么决定。"}]}\`
+   6. 把总结挪到别的主题：\`{"action":"move","topic":"LLM 评测","items":["评测方法对比"]}\`
+   7. 把原文移出主题：\`{"action":"move","topic":"未归类","items":["Attention Is All You Need"]}\``,
     rules: `**move 的结果**：逐条执行，允许部分失败、不整批回滚。返回每条一行：输入、结果、标题、短 ID、现在在哪个主题。结果有五种：已导入 / 已存在（只改了归属）/ 转写中 / 后台处理中 / 失败（附原因）。链接已经导过的不会重复导，会认出旧的那份只改归属。视频、播客返回「转写中」时告诉用户稍后用 \`browse_topics\` 看结果，不要原地等。
 
 **匹配与报错**：某个 action 用不上的参数传了会被忽略，返回里注明忽略了谁；缺了必传参数会被拒绝，并说明要补什么。`,
@@ -504,8 +510,26 @@ export const TOOLS: McpToolDef[] = [
         topic: {
           type: 'string',
           description:
-            'rename / set_status / delete / move 用，必传：目标主题名，只给一个。直接填用户说的名字，模糊匹配，不命中会返回候选。'
+            'rename / move 必传，set_status / delete 只改一个时用：目标主题名，只给一个。直接填用户说的名字，模糊匹配，不命中会返回候选。'
             + 'move 时传「未归类」= 把原文移出主题（总结不能挪到未归类）',
+        },
+        topics: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'set_status / delete 一次改几个、删几个时用：主题名，各自模糊匹配；逐个给结果，一个没命中不影响其他的',
+        },
+        new_topics: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', description: '新主题的名字' },
+              intro: { type: 'string', description: '一到三句简介' },
+              status: { type: 'string', enum: ['待研究', '研究中', '阶段完成'], description: '可选，默认「待研究」' },
+            },
+            required: ['name', 'intro'],
+          },
+          description: 'create 一次建几个时用：每项一个主题，各带名字和简介；这时不收 items',
         },
         new_name: {
           type: 'string',
@@ -857,7 +881,7 @@ export const TOOLS_EN: McpToolDef[] = [
       4. \`your_categories\` in the result lists the user's existing categories. The list's groups are directory groups, not the user's categories.
    2. \`follow\` follows feeds; \`targets\` is required, one or several — to follow several, pass them all in one call instead of one call each.
       1. Each entry can be a feed name from the directory, a website link, a direct RSS link or an \`rsshub://\` route; the tool tells them apart. When a website has several feed addresses, the result lists candidates — ask the user which one.
-      2. \`category\` is the user's own category; the whole batch goes into it, and a missing one is created. If the user didn't say where, leave it out (they go to Uncategorized); otherwise pick one from \`your_categories\` returned by list; don't create categories from directory group names — only use a new name when the user asks for a new category.
+      2. \`category\` is the user's own category; the whole batch goes into it. If the user didn't say where, leave it out (they go to Uncategorized); otherwise pick one from \`your_categories\` returned by list. A category that doesn't exist is rejected and nothing is followed; pass \`new_category: true\` only when the user explicitly wants that new category. Don't use directory group names as categories.
       3. A feed already followed returns "already followed, named X" and isn't added twice. When following several, each gets its own result, and one failing doesn't affect the others.
       4. Older articles fetched the first time count as seen, not as updates — don't follow up with "subscribed, but there are no updates".
    3. \`unfollow\` unfollows; \`feeds\` is required, one or several — to unfollow several, pass them all in one call.
@@ -904,7 +928,7 @@ export const TOOLS_EN: McpToolDef[] = [
           description:
             'The user\'s own category name, fuzzy-matched. list: only feeds in this category; follow: put the feed into this category after following; '
             + 'update: with feeds, put those feeds into this category ("未分类" = take them out of their category); without feeds, the category to change; '
-            + 'mark: change all articles in the category. For follow / update, a missing category is created — unless the user named a new category, pick one from your_categories in list, don\'t copy directory group names',
+            + 'mark: change all articles in the category. For update, a missing category is created; for follow it is rejected — pass new_category: true only when the user explicitly wants a new category',
         },
         targets: {
           type: 'array',
@@ -918,6 +942,10 @@ export const TOOLS_EN: McpToolDef[] = [
         feed: {
           type: 'string',
           description: 'mark: change all of this feed\'s articles; unfollow: when unfollowing just one, may be used instead of feeds. Fuzzy-matched by name; returns candidates when nothing matches',
+        },
+        new_category: {
+          type: 'boolean',
+          description: 'follow: when category is a new one, pass true only if the user explicitly wants it created; without it a missing category is rejected',
         },
         confirm: {
           type: 'boolean',
@@ -1103,16 +1131,17 @@ export const TOOLS_EN: McpToolDef[] = [
       1. \`intro\` is a one-to-three-sentence description: what question it studies and what it focuses on. If the user gave one, create it directly; if not, draft a sentence from the Topic name and give it back to the user with the name to confirm, then create it.
       2. Pass \`status\` to set the starting status; default "待研究".
       3. Pass \`items\` to put these in right after creating, in one call — no need to move them afterwards.
+      4. To create several Topics, pass \`new_topics\`, each entry \`{name, intro, status?}\`, all in one call instead of one call each; \`items\` is not accepted then — create first, then move into each.
    2. \`rename\` renames a Topic; \`topic\` and \`new_name\` are required.
       1. Just do it. Renaming also updates the links and memberships pointing to it in other pages; the result says how many places changed.
       2. If the new name is taken by another Topic it is rejected — tell the user plainly.
-   3. \`set_status\` changes a Topic's status; \`topic\` and \`status\` are required.
+   3. \`set_status\` changes a Topic's status; \`status\` is required, plus \`topic\` (one) or \`topics\` (several, all set to the same status in one call).
       1. \`status\` has three values: "待研究", "研究中", "阶段完成".
       2. Map what the user says onto one of the three: finished research, done, completed, archive → "阶段完成"; start researching, reading it now, activate → "研究中"; put it aside, look later → "待研究". If it maps, change it directly; ask only when it doesn't.
-   4. \`delete\` deletes a Topic; \`topic\` is required.
+   4. \`delete\` deletes Topics; pass \`topic\` (one) or \`topics\` (several, all in one call).
       1. When the user says delete, just delete — no confirmation.
       2. The Topic itself and the summaries, concepts and entities that belong only to it are deleted. The Sources in it are not deleted; they all go back to Unsorted; excerpts attached to Sources go with their Source and are untouched. Links in other pages pointing to this Topic stop working.
-      3. The result reports the impact: how many summaries were deleted, how many Sources went back to Unsorted, and the references that disappeared.
+      3. The result reports the impact: how many summaries were deleted, how many Sources went back to Unsorted, and the references that disappeared. When deleting several, each gets its own result — tell the user about each.
    5. \`move\` manages the Sources, summaries, concept and entity pages in a Topic; \`topic\` and \`items\` are required. It is also the only way to save anything: subscription items, web links and local files all go into a Topic through it.
       1. A Source or a summary belongs to only one Topic. move really moves: putting it into a new Topic takes it out of the old one automatically. If another Topic wants to use it, cite it in the body — citing doesn't count as belonging.
       2. To take a Source out of its Topic without naming a new one, pass \`topic\` as "未归类" (Unsorted — the literal value). A summary always belongs to some Topic and can't be moved to Unsorted; if it's no longer wanted, delete it with \`edit_page\`.
@@ -1121,10 +1150,11 @@ export const TOOLS_EN: McpToolDef[] = [
 3. Examples:
    1. Create a Topic and put two items in: \`{"action":"create","name":"大模型评测","intro":"研究怎么评估大模型的能力和可靠性。","items":["Attention Is All You Need","b_9c1d"]}\`
    2. Rename: \`{"action":"rename","topic":"大模型评测","new_name":"LLM 评测"}\`
-   3. Change status: \`{"action":"set_status","topic":"大模型评测","status":"阶段完成"}\`
-   4. Delete: \`{"action":"delete","topic":"大模型评测"}\`
-   5. Move a summary to another Topic: \`{"action":"move","topic":"LLM 评测","items":["评测方法对比"]}\`
-   6. Take a Source out of its Topic: \`{"action":"move","topic":"未归类","items":["Attention Is All You Need"]}\``,
+   3. Change several Topics' status: \`{"action":"set_status","topics":["大模型评测","美债"],"status":"阶段完成"}\`
+   4. Delete several: \`{"action":"delete","topics":["大模型评测","美债"]}\`
+   5. Create several: \`{"action":"create","new_topics":[{"name":"大模型评测","intro":"研究怎么评估大模型。"},{"name":"美债","intro":"弄清美债收益率由什么决定。"}]}\`
+   6. Move a summary to another Topic: \`{"action":"move","topic":"LLM 评测","items":["评测方法对比"]}\`
+   7. Take a Source out of its Topic: \`{"action":"move","topic":"未归类","items":["Attention Is All You Need"]}\``,
     rules: `**move results**: items are processed one by one; partial failure is allowed and nothing is rolled back. The result has one line per item: input, outcome, title, short ID, which Topic it is in now. There are five outcomes: imported / already existed (only its Topic changed) / transcribing / processing in the background / failed (with the reason). A link imported before is not imported again: the existing copy is recognized and only its Topic changes. When a video or podcast comes back as transcribing, tell the user to check the result later with \`browse_topics\`; don't wait in place.
 
 **Matching and errors**: parameters an action doesn't use are ignored, and the result notes which ones; a missing required parameter is rejected with what to add.`,
@@ -1149,8 +1179,26 @@ export const TOOLS_EN: McpToolDef[] = [
         topic: {
           type: 'string',
           description:
-            'For rename / set_status / delete / move, required: the target Topic name, only one. Pass the name the user said; fuzzy-matched, returns candidates when nothing matches. '
+            'Required for rename / move; for set_status / delete when changing just one: the target Topic name, only one. Pass the name the user said; fuzzy-matched, returns candidates when nothing matches. '
             + 'For move, "未归类" (Unsorted — the literal value) takes Sources out of their Topic (summaries can\'t be moved to Unsorted)',
+        },
+        topics: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'For set_status / delete on several Topics at once: Topic names, each fuzzy-matched; each gets its own result, one not matching doesn\'t affect the others',
+        },
+        new_topics: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', description: 'The new Topic\'s name' },
+              intro: { type: 'string', description: 'A one-to-three-sentence description' },
+              status: { type: 'string', enum: ['待研究', '研究中', '阶段完成'], description: 'Optional, default "待研究"' },
+            },
+            required: ['name', 'intro'],
+          },
+          description: 'For create when creating several at once: one entry per Topic, each with name and intro; items is not accepted then',
         },
         new_name: {
           type: 'string',
