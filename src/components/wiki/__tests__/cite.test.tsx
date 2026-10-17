@@ -55,7 +55,6 @@ const { filterSlashItems } = await import('@/components/wiki/slashMenu');
 const { wikiEditorExtensions } = await import('@/components/wiki/wikiEditorExtensions');
 const { citeSourceGroups } = await import('@/components/wiki/wikiLinkCandidates');
 const { CiteSourceDialog } = await import('@/components/wiki/CiteSourceDialog');
-const { emptyRelations } = await import('@/services/wiki/frontmatter');
 const { normalizeLinkTarget } = await import('@/services/wiki/links');
 const { docToMarkdown, markdownToDoc } = await import('@/services/wiki/markdownRoundtrip');
 const { bookExcerptBlock, parseExcerptSource } = await import('@/services/wiki/refClipboard');
@@ -82,7 +81,7 @@ const SOURCE_PAGE: WikiPage = {
   createdAt: null,
   mtimeMs: null,
   mergedFrom: [],
-  relations: emptyRelations(),
+  topic: null,
   bookId: null,
   summary: '',
   outLinks: [],
@@ -322,7 +321,7 @@ describe('「引用到…」：落到菜单选的那篇', () => {
     const rel = await createSummaryWithCite('questions/美债.md', bookNode());
     const [, created, content] = createFile.mock.calls[0];
     expect(created).toBe(rel);
-    expect(content).toContain('    - 美债');
+    expect(content).toContain('topic: 美债');
     expect(content).toContain(':::excerpt{src=book:b1 pos=para%3A3}');
   });
 });

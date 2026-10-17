@@ -6,7 +6,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, type BatchStatement } from '@/services/db';
-import { parsePage } from '@/services/wiki/frontmatter';
+import { legacyRelations, parsePage } from '@/services/wiki/frontmatter';
 import { hashContent, markUserEdit, type PageAttributionPorts } from '@/services/wiki/pageAttribution';
 import { buildWikiIndex } from '@/services/wiki/wikiIndex';
 import { readRecent, recordRecent } from '@/services/recent/recentStore';
@@ -117,9 +117,9 @@ describe('挂哪个主题与落盘内容', () => {
     expect(result).toEqual({ moves: [{ from: 'sources/深度工作.md', to: '输出/深度工作.md' }], failures: [] });
     expect(fs.files.has('sources/深度工作.md')).toBe(false);
     const text = fs.files.get('输出/深度工作.md')!;
-    expect(text).toBe('---\ncreated_at: 2026-09-01\nrelations:\n  parent:\n    - 甲 主题\n  children: []\n  related: []\n  depends_on: []\n  conflicts_with: []\n---\n\n[[book:b1]]\n\n## 要点\n\n专注是稀缺能力。\n');
+    expect(text).toBe('---\ncreated_at: 2026-09-01\ntopic: 甲 主题\n---\n\n[[book:b1]]\n\n## 要点\n\n专注是稀缺能力。\n');
     const { meta } = parsePage(text);
-    expect(meta.relations.parent).toEqual(['甲 主题']);
+    expect(meta.topic).toBe('甲 主题');
     expect(meta.bookId).toBeNull();
     // 迁完在索引里是一篇总结，挂在甲主题下，正文链着原书
     const page = (await index()).byRel.get('输出/深度工作.md')!;
@@ -134,7 +134,7 @@ describe('挂哪个主题与落盘内容', () => {
     await run();
 
     const { meta, body } = parsePage(fs.files.get('输出/散篇.md')!);
-    expect(meta.relations.parent).toEqual([]);
+    expect(meta.topic).toBeNull();
     expect(body.trim()).toBe('[[book:b1]]\n\n正文');
   });
 
@@ -148,7 +148,7 @@ describe('挂哪个主题与落盘内容', () => {
     expect(parsePage(fs.files.get('输出/乙.md')!).body).toBe('\n:::excerpt{src=book:b2 pos=para%3A1}\n原文一段\n:::\n');
   });
 
-  it('原 relations 的非空项保留；原 parent 里指向主题的去掉，只挂选中的那个', async () => {
+  it('原 relations 的非空项保留；原 parent 里指向主题的去掉，选中的写成 topic，其余进正文「相关」一行', async () => {
     fs.files.set('questions/甲.md', topic(['b1']));
     fs.files.set('questions/乙.md', topic([]));
     fs.files.set('concepts/心流.md', '---\nrelations:\n  parent: []\n---\n\n');
@@ -157,13 +157,15 @@ describe('挂哪个主题与落盘内容', () => {
 
     await run();
 
-    const { meta } = parsePage(fs.files.get('输出/甲书.md')!);
-    expect(meta.relations.parent).toEqual(['甲', '心流']);
-    expect(meta.relations.related).toEqual(['心流']);
+    const migrated = fs.files.get('输出/甲书.md')!;
+    expect(parsePage(migrated).meta.topic).toBe('甲');
+    expect(legacyRelations(migrated)?.related).toEqual(['心流']);
+    expect(migrated.trimEnd().endsWith('相关：[[心流]]')).toBe(true);
   });
 
-  it('migratedContent 是纯函数：没页头的也补出 parent', () => {
-    expect(migratedContent('只有正文', { bookId: null, parents: [] })).toBe('---\nrelations:\n  parent: []\n---\n\n只有正文');
+  it('migratedContent 是纯函数：没页头、没主题时原样（只在挂了主题时补出 topic）', () => {
+    expect(migratedContent('只有正文', { bookId: null, parents: [] })).toBe('只有正文');
+    expect(migratedContent('只有正文', { bookId: null, parents: ['甲'] })).toBe('---\ntopic: 甲\n---\n\n只有正文');
   });
 });
 
@@ -388,14 +390,14 @@ describe('幂等与中途失败', () => {
     expect(first.failures.map(f => f.rel)).toEqual(['sources/X.md']);
     expect(fs.files.has('sources/X.md')).toBe(true);
     expect(fs.files.has('输出/X.md')).toBe(true);
-    fs.files.set('输出/X.md', fs.files.get('输出/X.md')!.replace('    - 甲\n', '    - 乙\n'));
+    fs.files.set('输出/X.md', fs.files.get('输出/X.md')!.replace('topic: 甲\n', 'topic: 乙\n'));
 
     fs.failWrite.clear();
     const second = await run();
 
     expect(second.moves).toEqual([{ from: 'sources/X.md', to: '输出/X.md' }]);
     expect([...fs.files.keys()].filter(rel => rel.startsWith('输出/'))).toEqual(['输出/X.md']);
-    expect(parsePage(fs.files.get('输出/X.md')!).meta.relations.parent).toEqual(['乙']);
+    expect(parsePage(fs.files.get('输出/X.md')!).meta.topic).toBe('乙');
     expect(fs.files.get('concepts/甲.md')).toBe('[[输出/X]]');
   });
 
@@ -419,7 +421,7 @@ describe('幂等与中途失败', () => {
     const result = await run();
 
     expect(result.moves).toEqual([{ from: 'sources/Y.md', to: '输出/Y.md' }]);
-    expect(parsePage(fs.files.get('输出/Y.md')!).meta.relations.parent).toEqual(['甲']);
+    expect(parsePage(fs.files.get('输出/Y.md')!).meta.topic).toBe('甲');
     expect(sourcesOnDisk()).toEqual([]);
   });
 

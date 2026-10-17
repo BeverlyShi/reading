@@ -320,14 +320,21 @@ export function digestOutline(body: string): { summary: string; sections: Array<
 // ── 主题总结的归属（无头侧扫 `输出/` 时读页头用）──────────────────────────────
 
 /**
- * 页头 `relations.parent` 的取值（主题名），去掉 `[[ ]]` 与引号。只认顶格的 `relations:` 下面
- * 缩进的 `parent:`，与前端 frontmatter.parseYamlSubset 同一口径；行内 `[a, b]` 与块状 `- a` 都收。
+ * 一篇总结属于哪个主题：页头顶格的 `topic:`（需求四之后的写法），去掉 `[[ ]]` 与引号；
+ * 迁移前的老页读 `relations:` 下面缩进的 `parent:`，与前端 frontmatter.parseYamlSubset 同一口径；
+ * 行内 `[a, b]` 与块状 `- a` 都收。
  */
 export function parentTopicsOf(text: string): string[] {
   const matched = FRONTMATTER.exec(text);
   if (!matched) return [];
   const lines = matched[1].split(/\r?\n/);
   const clean = (raw: string) => unquote(raw).replace(/^\[\[(.*)\]\]$/, '$1').split('|')[0].trim();
+  // 页头 topic（需求四之后的写法）优先；迁移前的老页读 relations.parent
+  const topicLine = lines.map(line => /^topic[ \t]*:(.*)$/.exec(line)).find(Boolean);
+  if (topicLine) {
+    const name = clean(topicLine[1].trim());
+    return name ? [name] : [];
+  }
   const relationsAt = lines.findIndex(line => /^relations[ \t]*:[ \t]*$/.test(line));
   if (relationsAt === -1) return [];
 

@@ -85,7 +85,7 @@ describe('整库地图异步布局', () => {
     const node = (id: string, type: RelationMap['nodes'][number]['type']) => ({ id, title: id, type, summary: '', available: true, outputCitations: 0 });
     const contains = (book: string) => ({
       id: `page:t-${book}`, source: 'page:t', target: book, conflict: false,
-      relations: [{ source: 'page:t', target: book, kind: 'book' as const }],
+      relations: [{ source: 'page:t', target: book, kind: 'includes' as const }],
     });
     const nodes = [node('page:t', 'question'), node('book:b', 'book'), node('book:c', 'book')];
     const before: RelationMap = { nodes, edges: [contains('book:c')] };

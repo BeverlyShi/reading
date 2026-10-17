@@ -65,7 +65,7 @@ const pages = [
   wikiPage({
     rel: '输出/harness 设计原则草稿.md',
     type: 'output',
-    relations: { parent: ['Harness'], children: [], related: ['Anthropic'], dependsOn: [], conflictsWith: [] },
+    topic: 'Harness',
     updatedAt: NOW,
   }),
   // 页头没写归属、只在正文里链到两个主题：归属同样由 app 侧解析成 topicNames
@@ -107,22 +107,18 @@ const relationMap = {
     {
       source: 'page:输出/harness 设计原则草稿.md',
       target: 'page:concepts/工具描述即提示词.md',
-      conflict: false,
       relations: [
         { source: 'page:输出/harness 设计原则草稿.md', target: 'page:concepts/工具描述即提示词.md', kind: 'link' as const },
-        { source: 'page:输出/harness 设计原则草稿.md', target: 'page:concepts/工具描述即提示词.md', kind: 'related' as const },
       ],
     },
     {
       source: 'page:sources/工具即提示词.md',
       target: 'page:concepts/工具描述即提示词.md',
-      conflict: false,
       relations: [{ source: 'page:sources/工具即提示词.md', target: 'page:concepts/工具描述即提示词.md', kind: 'link' as const }],
     },
     {
       source: 'page:concepts/工具描述即提示词.md',
       target: 'book:bk0001aaaa',
-      conflict: false,
       relations: [{ source: 'page:concepts/工具描述即提示词.md', target: 'book:bk0001aaaa', kind: 'book' as const }],
     },
   ],
@@ -572,7 +568,7 @@ describe('browse_topics · search', () => {
 type PageRead = {
   kind: string; title: string; path: string; topic: string;
   books: Array<{ title: string; book_id: string }>;
-  relations: Record<string, string[]>; text: string; note: string;
+  text: string; note: string;
   referenced_by?: { count: number; items: Array<{ kind: string; title: string }> };
 };
 
@@ -613,19 +609,17 @@ describe('browse_topics · read（原文与页面同一入口）', () => {
       .rejects.toThrow(/没有叫「Building effective agent 的续集」的原文或页面/);
   });
 
-  it('页面：返回 kind（新词）、归属主题、关联资料、五个关系与正文', async () => {
+  it('页面：返回 kind（新词）、归属主题、关联资料与正文；页头关系已退役，不再返回 relations', async () => {
     const result = await browseTopics({ action: 'read', title: '工具即提示词' }, appDeps()) as PageRead;
     expect(result).toMatchObject({ kind: '总结', title: '工具即提示词', path: 'sources/工具即提示词.md', topic: 'Harness' });
     expect(result.books).toEqual([{ title: 'Writing effective tools for agents', book_id: 'b_bk0001' }]);
-    expect(Object.keys(result.relations))
-      .toEqual(['parent', 'children', 'related', 'depends_on', 'conflicts_with']);
+    expect(result).not.toHaveProperty('relations');
     expect(result.text.startsWith('工具的描述')).toBe(true);
   });
 
-  it('总结的归属主题读 relations.parent', async () => {
+  it('总结的归属主题读页头 topic', async () => {
     const result = await browseTopics({ action: 'read', title: 'harness 设计原则草稿' }, appDeps()) as PageRead;
     expect(result).toMatchObject({ kind: '总结', topic: 'Harness' });
-    expect(result.relations.related).toEqual(['Anthropic']);
   });
 
   it('页面末尾带 referenced_by：指向它的关系按来源去重，挂原文那条不算', async () => {
@@ -834,7 +828,7 @@ describe('browse_topics · read 重名（三件工具共用的规则）', () => 
       rel: '输出/未命名文档.md',
       type: 'output',
       topicNames: ['Harness'],
-      relations: { parent: ['Harness'], children: [], related: ['Anthropic'], dependsOn: [], conflictsWith: [] },
+      topic: 'Harness',
     }),
     wikiPage({ rel: '输出/未命名 2.md', type: 'output', topicNames: ['投资'], updatedAt: NOW }),
   ];
@@ -863,7 +857,7 @@ describe('browse_topics · read 重名（三件工具共用的规则）', () => 
   it('同名同类型 → 每个候选列所属与关联、带路径；无关联的列修改时间与空白页；路径原样传回就能读', async () => {
     const failure = await browseTopics({ action: 'read', title: '未命名' }, twinDeps()).catch(e => e as McpToolError) as McpToolError;
     expect(failure.message).toContain('「未命名」匹配到 2 篇总结，请让用户选');
-    expect(failure.message).toContain('① 未命名文档 · 属于 Harness 主题 · 关联了《Harness》《Anthropic》《增强型 LLM》 · 路径 输出/未命名文档.md');
+    expect(failure.message).toContain('① 未命名文档 · 属于 Harness 主题 · 关联了《增强型 LLM》 · 路径 输出/未命名文档.md');
     expect(failure.message).toContain('② 未命名 2 · 属于 投资 主题 · 没有关联页面 · 2026-09-21 10:00 修改 · 空白页 · 路径 输出/未命名 2.md');
     expect(failure.message).toMatch(/原样填回 title；路径只用于回传，不必念给用户/);
 

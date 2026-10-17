@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
-  emptyMeta, metaFields, parsePage, serializeWikiMeta, setOutputParent, setOutputTopic, setQuestionBookIds,
-  setQuestionStatus, splitFrontmatter, type WikiMeta,
+  dropFrontmatterKey, legacyRelations, parsePage, setPageTopic, setQuestionBookIds,
+  setQuestionStatus, splitFrontmatter,
 } from '../frontmatter';
 import { excerptPageContent, knowledgePageContent } from '@/services/topics/createKnowledge';
 import { outputFileContent } from '@/services/topics/createOutput';
@@ -28,20 +28,29 @@ relations:
 `;
 
 describe('parsePage — 完整页头', () => {
-  it('五项字段都解析出来', () => {
+  it('各字段都解析出来；老页头的 relations 只把 parent 第一个读成 topic，并记下还有老关系', () => {
     const { meta, body, warnings } = parsePage(FULL);
     expect(meta.status).toBe('部分回答');
     expect(meta.createdAt).toBe('2026-08-30');
     expect(meta.bookId).toBe('bk-123');
     expect(meta.bookIds).toEqual([]);
     expect(meta.mergedFrom).toEqual(['旧问题.md', '更旧的问题.md']);
-    expect(meta.relations.parent).toEqual(['大问题.md']);
-    expect(meta.relations.children).toEqual([]);
-    expect(meta.relations.related).toEqual(['概念A.md', '概念B.md']);
-    expect(meta.relations.dependsOn).toEqual([]);
-    expect(meta.relations.conflictsWith).toEqual(['反例.md']);
+    expect(meta.topic).toBe('大问题.md');
+    expect(meta.legacyRelations).toBe(true);
     expect(body.trim()).toBe('正文第一行。');
     expect(warnings).toEqual([]);
+  });
+
+  it('legacyRelations 给迁移读出老 relations 的五组；没有 relations 键是 null', () => {
+    expect(legacyRelations(FULL)).toEqual({
+      parent: ['大问题.md'], children: [], related: ['概念A.md', '概念B.md'], depends_on: [], conflicts_with: ['反例.md'],
+    });
+    expect(legacyRelations('---\ntopic: Harness\n---\n')).toBeNull();
+  });
+
+  it('页头 topic 优先于老 relations.parent', () => {
+    const { meta } = parsePage('---\ntopic: 新主题\nrelations:\n  parent: [旧主题]\n---\n');
+    expect(meta.topic).toBe('新主题');
   });
 
   it('吃得下 CRLF、注释与引号', () => {
@@ -64,7 +73,8 @@ describe('parsePage — 容错', () => {
     expect(meta.status).toBe('未解答');
     expect(meta.mergedFrom).toEqual([]);
     expect(meta.bookId).toBeNull();
-    expect(meta.relations.parent).toEqual([]);
+    expect(meta.topic).toBeNull();
+    expect(meta.legacyRelations).toBe(false);
     expect(warnings).toEqual([]);
   });
 
@@ -74,11 +84,10 @@ describe('parsePage — 容错', () => {
     expect(warnings.join()).toContain('status');
   });
 
-  it('relations 写成标量时整块忽略，其余字段照常', () => {
-    const { meta, warnings } = parsePage('---\nstatus: 已回答\nrelations: 无\n---\n正文');
+  it('relations 写成标量时读不出 topic，其余字段照常', () => {
+    const { meta } = parsePage('---\nstatus: 已回答\nrelations: 无\n---\n正文');
     expect(meta.status).toBe('已回答');
-    expect(meta.relations.parent).toEqual([]);
-    expect(warnings.join()).toContain('relations');
+    expect(meta.topic).toBeNull();
   });
 
   it('读不懂的行跳过，不影响同块其他字段', () => {
@@ -89,8 +98,8 @@ describe('parsePage — 容错', () => {
 
   it('嵌套 map 里少写几个关系键也不炸', () => {
     const { meta } = parsePage('---\nrelations:\n  parent: [a.md]\n---\n正文');
-    expect(meta.relations.parent).toEqual(['a.md']);
-    expect(meta.relations.conflictsWith).toEqual([]);
+    expect(meta.topic).toBe('a.md');
+    expect(legacyRelations('---\nrelations:\n  parent: [a.md]\n---\n正文')?.conflicts_with).toEqual([]);
   });
 
   it('merged_from 写成单个标量时按单项列表读', () => {
@@ -181,7 +190,7 @@ describe('setQuestionBookIds — 定点回写', () => {
     const src = '---\nstatus: 未解答\nbook_ids:\n  - old\n\nrelations:\n  related: [概念]\n---\n正文';
     const next = setQuestionBookIds(src, ['new']);
     expect(next).toBe('---\nstatus: 未解答\nbook_ids:\n  - new\n\nrelations:\n  related: [概念]\n---\n正文');
-    expect(parsePage(next).meta.relations.related).toEqual(['概念']);
+    expect(legacyRelations(next)?.related).toEqual(['概念']);
   });
 
   it('保留 CRLF、BOM，并可清空为显式空列表', () => {
@@ -209,118 +218,53 @@ describe('setQuestionBookIds — 定点回写', () => {
   });
 });
 
-describe('setOutputParent — 定点改主题页的归属', () => {
-  it('setOutputTopic 写成单元素数组，替换掉原来的（含存量多值）', () => {
-    const src = '---\nrelations:\n  parent:\n    - 甲\n    - 乙\n---\n正文';
-    const next = setOutputTopic(src, '丙');
-    expect(next).toBe('---\nrelations:\n  parent:\n    - 丙\n---\n正文');
-    expect(parsePage(next).meta.relations.parent).toEqual(['丙']);
+describe('setPageTopic — 定点改总结 / 概念 / 实体的归属', () => {
+  it('补一行 topic，页头其余字段与正文逐字节保留', () => {
+    const src = '---\ncreated_at: 2026-09-01\n---\n\n正文\n';
+    expect(setPageTopic(src, 'Harness')).toBe('---\ncreated_at: 2026-09-01\ntopic: Harness\n---\n\n正文\n');
+    expect(parsePage(setPageTopic(src, 'Harness')).meta.topic).toBe('Harness');
   });
 
-  it('替换已有 parent 块，relations 的其余字段与正文逐字节保留', () => {
-    const next = setOutputParent(FULL, ['新主题']);
-    expect(next).toBe(FULL.replace('    - 大问题.md', '    - 新主题'));
-    const { meta } = parsePage(next);
-    expect(meta.relations.parent).toEqual(['新主题']);
-    expect(meta.relations.related).toEqual(['概念A.md', '概念B.md']);
-    expect(meta.relations.conflictsWith).toEqual(['反例.md']);
+  it('替换已有 topic', () => {
+    expect(setPageTopic('---\ntopic: 甲\nstatus: 未解答\n---\n正文', '乙')).toBe('---\ntopic: 乙\nstatus: 未解答\n---\n正文');
   });
 
-  it('行内空列表换成块列表，去重且保留标题原样', () => {
-    const src = '---\nrelations:\n  parent: []\n  children: []\n---\n\n正文\n';
-    const next = setOutputParent(src, [' Harness ', 'Harness']);
-    expect(next).toBe('---\nrelations:\n  parent:\n    - Harness\n  children: []\n---\n\n正文\n');
-  });
-
-  it('清空归属写成显式空列表（挪出主题）', () => {
-    const src = '---\nrelations:\n  parent:\n    - Harness\n  related: []\n---\n正文';
-    expect(setOutputParent(src, [])).toBe('---\nrelations:\n  parent: []\n  related: []\n---\n正文');
+  it('老 relations 只有 parent 时整块去掉；另外四种还有值就只去掉 parent，其余留给迁移', () => {
+    const onlyParent = '---\ncreated_at: 2026-09-01\nrelations:\n  parent:\n    - 旧主题\n  children: []\n  related: []\n---\n正文';
+    expect(setPageTopic(onlyParent, 'Harness')).toBe('---\ncreated_at: 2026-09-01\ntopic: Harness\n---\n正文');
+    const withOthers = setPageTopic(FULL, '新主题');
+    expect(withOthers).toContain('topic: 新主题');
+    expect(withOthers).not.toContain('大问题.md');
+    expect(legacyRelations(withOthers)).toMatchObject({ parent: [], related: ['概念A.md', '概念B.md'], conflicts_with: ['反例.md'] });
+    expect(parsePage(withOthers).meta.topic).toBe('新主题');
   });
 
   it('会被当成行尾注释的主题名包一层引号，读回来仍是原名', () => {
-    const src = '---\nrelations:\n  parent: []\n---\n正文';
-    const next = setOutputParent(src, ['笔记 #1']);
-    expect(next).toBe('---\nrelations:\n  parent:\n    - "笔记 #1"\n---\n正文');
-    expect(parsePage(next).meta.relations.parent).toEqual(['笔记 #1']);
-  });
-
-  it('页头里没有 relations / 没有 parent 时补出来，其余字段不动', () => {
-    const noRelations = '---\nstatus: 未解答\n---\n正文';
-    expect(setOutputParent(noRelations, ['Harness']))
-      .toBe('---\nrelations:\n  parent:\n    - Harness\nstatus: 未解答\n---\n正文');
-    const noParent = '---\nrelations:\n  children: []\n---\n正文';
-    expect(setOutputParent(noParent, ['Harness']))
-      .toBe('---\nrelations:\n  parent:\n    - Harness\n  children: []\n---\n正文');
+    const next = setPageTopic('---\n---\n正文', '笔记 #1');
+    expect(next).toBe('---\ntopic: "笔记 #1"\n---\n正文');
+    expect(parsePage(next).meta.topic).toBe('笔记 #1');
   });
 
   it('保留 CRLF 与 BOM；没有页头时补一个只含归属的页头', () => {
-    const src = '﻿---\r\nrelations:\r\n  parent: [旧]\r\n---\r\n正文';
-    expect(setOutputParent(src, ['新'])).toBe('﻿---\r\nrelations:\r\n  parent:\r\n    - 新\r\n---\r\n正文');
-    expect(setOutputParent('# 标题\n\n正文', ['Harness']))
-      .toBe('---\nrelations:\n  parent:\n    - Harness\n---\n\n# 标题\n\n正文');
-  });
-
-  it('往返一致：写进去的归属再读出来是同一份', () => {
-    for (const names of [['A'], ['A', 'B'], []]) {
-      const next = setOutputParent(FULL, names);
-      expect(parsePage(next).meta.relations.parent).toEqual(names);
-      expect(parsePage(next).body).toBe(parsePage(FULL).body);
-    }
+    const src = '\uFEFF---\r\nrelations:\r\n  parent: [旧]\r\n---\r\n正文';
+    expect(setPageTopic(src, '新')).toBe('\uFEFF---\r\ntopic: 新\r\n---\r\n正文');
+    expect(setPageTopic('# 标题\n\n正文', 'Harness')).toBe('---\ntopic: Harness\n---\n\n# 标题\n\n正文');
   });
 });
 
-describe('serializeWikiMeta — 页头整份序列化（MCP 写页头走它）', () => {
-  const ALL = ['status', 'created_at', 'book_id', 'book_ids', 'merged_from', 'relations'] as const;
-
-  it('往返一致：任意 meta 序列化出去再解析回来逐字段相等', () => {
-    const metas: WikiMeta[] = [
-      emptyMeta(),
-      parsePage(FULL).meta,
-      {
-        ...emptyMeta(),
-        status: '已回答',
-        createdAt: '2026-09-21',
-        bookId: 'bk-1',
-        bookIds: ['bk-1', 'bk-2'],
-        mergedFrom: ['旧问题.md'],
-        relations: {
-          // 前后空白不进往返：解析器的 unquote 会 trim，而页面标题就是文件名，本来也不带空白
-          parent: ['Harness'], children: ['子页'], related: ['带 # 号的页', "带'引号的页"],
-          dependsOn: [], conflictsWith: ['反例'],
-        },
-      },
-    ];
-    for (const meta of metas) {
-      const text = `${serializeWikiMeta(meta, { fields: ALL })}\n正文。\n`;
-      expect(parsePage(text).meta).toEqual(meta);
-      expect(parsePage(text).warnings).toEqual([]);
-      expect(parsePage(text).body).toBe('\n正文。\n');
-    }
+describe('dropFrontmatterKey', () => {
+  it('去掉一个顶层键连同续行，其余逐字节保留', () => {
+    expect(dropFrontmatterKey(FULL, 'relations')).toBe(FULL.replace(/relations:[\s\S]*?(?=---)/, ''));
+    expect(dropFrontmatterKey('---\nstatus: 已回答\n---\n正文', 'relations')).toBe('---\nstatus: 已回答\n---\n正文');
   });
+});
 
-  it('不传 fields 时只写有内容的字段，空 meta 只剩 relations', () => {
-    expect(serializeWikiMeta(emptyMeta())).toBe(
-      '---\nrelations:\n  parent: []\n  children: []\n  related: []\n  depends_on: []\n  conflicts_with: []\n---\n',
-    );
-  });
-
-  it('四份新建模板：解析再序列化，逐字节等于模板自己的页头', () => {
-    const templates = [
-      questionTemplate('未解答'),
-      excerptPageContent('bk-1', new Date(2026, 8, 21)),
-      knowledgePageContent('Harness 主题', [], new Date(2026, 8, 21)),
-      outputFileContent('Harness'),
-    ];
-    for (const template of templates) {
-      const present = metaFields(template);
-      const head = serializeWikiMeta(parsePage(template).meta, present);
-      expect(head).toBe(template.slice(0, template.length - parsePage(template).body.length));
-    }
-  });
-
-  it('metaFields 只报页头里真有的字段', () => {
-    expect(metaFields(outputFileContent('Harness'))).toEqual({ fields: ['relations'], relationKeys: ['parent'] });
-    expect(metaFields('没有页头的正文')).toEqual({ fields: [], relationKeys: [] });
-    expect(metaFields(excerptPageContent('bk-1')).fields).toEqual(['created_at', 'book_id', 'relations']);
+describe('新建模板不再写 relations', () => {
+  it('主题、摘录、概念、总结四份模板', () => {
+    expect(questionTemplate('未解答')).not.toContain('relations');
+    expect(excerptPageContent('bk-1', new Date(2026, 8, 21))).toBe('---\ncreated_at: 2026-09-21\nbook_id: bk-1\n---\n\n');
+    expect(knowledgePageContent('Harness 主题', [], new Date(2026, 8, 21))).toBe('---\ncreated_at: 2026-09-21\ntopic: Harness 主题\n---\n\n');
+    expect(outputFileContent('Harness')).toBe('---\ntopic: Harness\n---\n\n');
+    expect(parsePage(outputFileContent('Harness')).meta.topic).toBe('Harness');
   });
 });

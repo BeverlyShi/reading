@@ -194,7 +194,6 @@
     "updated": "{{date}}更新",
     "created": "{{date}}创建",
     "mergedFrom": "合并自：",
-    "conflicts": "与其他页面存在未裁决冲突",
     "saveFailedRetry": "保存失败，请重试后再点完成",
     "savedShared_other": "已保存，{{count}} 个主题里看到的都是新版本"
   },

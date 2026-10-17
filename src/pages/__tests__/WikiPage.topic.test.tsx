@@ -1,7 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { WikiRelations } from '@/services/wiki/frontmatter';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { migrateTopicMarkdown } from '@/services/wiki/topicDocument';
 import { serializeNativeTopic } from '@/services/wiki/nativeTopic';
@@ -13,10 +12,9 @@ import { useTopicPinsStore } from '@/stores/topicPinsStore';
 import { WikiPage as WikiPageView } from '../WikiPage';
 
 const state = vi.hoisted(() => {
-  const relations: WikiRelations = { parent: [], children: [], related: [], dependsOn: [], conflictsWith: [] };
   const page: WikiPage = {
     rel: 'questions/主题.md', type: 'question', title: '主题', status: '未解答', createdAt: null,
-    mtimeMs: null, mergedFrom: [], relations, bookId: null, bookIds: ['existing'],
+    mtimeMs: null, mergedFrom: [], topic: null, bookId: null, bookIds: ['existing'],
     summary: '', outLinks: [], danglingLinks: [], linkNames: [], parseWarnings: [],
   };
   const index: WikiIndex = {
@@ -460,7 +458,7 @@ describe('WikiPage · 主题工作区头部', () => {
 describe('WikiPage · 页头面包屑与总结', () => {
   const output = (rel: string, title: string, mtimeMs: number): WikiPage => ({
     ...state.page, rel, type: 'output', title, mtimeMs, bookIds: [], linkNames: ['主题'],
-    relations: { ...state.page.relations, parent: ['主题'] },
+    topic: '主题',
   });
   const OLD = output('输出/旧稿.md', '旧稿', new Date(2026, 8, 3).getTime());
   const NEW = output('输出/新稿.md', '新稿', new Date(2026, 9, 5).getTime());
@@ -605,7 +603,7 @@ describe('WikiPage · 删除文档', () => {
   // 删总结的入口在页头「⋯ → 删除这篇总结」：焦点停在这篇总结上它才出现
   const outputPage: WikiPage = {
     ...state.page, rel: OUTPUT, type: 'output', title: '稿一', bookIds: [], linkNames: ['主题', '稿一'],
-    relations: { ...state.page.relations, parent: ['主题'] },
+    topic: '主题',
   };
   let unseed: () => void = () => {};
   beforeEach(() => {

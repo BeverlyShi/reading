@@ -111,18 +111,17 @@ signal 监听器在返回 Response 时就移除了，此后的 SSE 读取不感�
   等待窗口 `manage_topics` 320 秒（它接了导入，要抓取解析转写），其余 130 秒。
 
 **主题的真源是 wiki 主题文件**（`questions/` 下的 question 页），归属 = 页头 `book_ids`（单一归属：
-一份资料只属于一个主题，正文 `[[book:…]]` 只是引用、不算归属；主题总结 / 概念 / 实体同理只看页头 `relations.parent`，
+一份资料只属于一个主题，正文 `[[book:…]]` 只是引用、不算归属；总结 / 概念 / 实体同理只看页头 `topic`（2026-10-17 需求四前是 `relations.parent`），
 见 `data-model.md`「单一归属」）。`topics` 表 + `books.topic_id` 只是主题书架
 合并前的旧分组：写入时按**名字**对齐顺手同步一份，读的时候一律不看表——只有 app 没开的降级路径才
 拿它兜底列主题，并在 `data_note` 里说清「可能与 app 里的主题不一致」。
 
 **MCP 写入口的归属口径**（2026-10-16，同 `data-model.md`「概念 / 实体归到主题下」）：主题总结、概念页、实体页都只属于
 一个主题，和原文之间只有正文引用。`edit_page create` 建这三类都必须给恰好一个 `topic`；概念 / 实体的 `books` 可选，
-经桥传 `bookIds` 由 `createKnowledgePage` 写成正文开头的书引用行，不进页头。`set_meta` 的 `topic` / `relations.parent`
-对三类同样只收一个主题（多个、清空都拒），走 `setOutputParent` 定点改写；`books` 已退役，概念 / 实体传了直接报错、指去正文
-`[[book:<id>]]`（app 侧 `writeWikiMeta` 也不再给 `concepts/` / `entities/` 写 `book_ids`）。`manage_topics move`
-按标题在主题总结 / 概念 / 实体里找，只改页头 parent，三类都不能挪到未归类；挪原文只带走总结页与摘录，概念 / 实体不跟着书走。
-读侧：桥的 `listWikiPages` 给概念 / 实体交 `topicNames`（`pageTopicRels`，按 parent）与 `bookIds`（正文引用到的书，
+经桥传 `bookIds` 由 `createKnowledgePage` 写成正文开头的书引用行，不进页头。`set_meta` 只剩 `topic`（走 `setPageTopic`
+定点改写；`relations` 已退役，传了直接拒并指去正文 `[[链接]]`；`books` 同样拒、指去正文 `[[book:<id>]]`；app 侧 `writeWikiMeta`
+已删）。`manage_topics move` 按标题在总结 / 概念 / 实体里找，只改页头 `topic`，三类都不能挪到未归类；挪原文只带走总结页与摘录，概念 / 实体不跟着书走。
+读侧：桥的 `listWikiPages` 给概念 / 实体交 `topicNames`（`pageTopicRels`，按页头 topic）与 `bookIds`（正文引用到的书，
 `referencedBookIds`），core 里「属于哪个主题」一律看 `topicNames`（`pickNamed.ownedByTopic`），`browse_topics` 主题详情的
 「以主题为中心」层列这个主题的主题总结 + 概念 + 实体，「以原文为中心」层下的概念 / 实体只是引用了这份原文。
 

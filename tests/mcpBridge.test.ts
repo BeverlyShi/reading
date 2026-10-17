@@ -186,7 +186,6 @@ const wikiDeps = {
       type: 'concept' as const,
       title: '工具描述即提示词',
       bookIds: ['b1'],
-      relations: { parent: [], children: [], related: [], dependsOn: [], conflictsWith: [] },
       updatedAt: 1700000000000,
     },
   ]),
@@ -239,9 +238,8 @@ const mapDeps = {
         source: 'book:b1',
         target: 'page:concepts/工具描述即提示词.md',
         relations: [
-          { source: 'page:concepts/工具描述即提示词.md', target: 'book:b1', kind: 'book' },
+          { source: 'page:concepts/工具描述即提示词.md', target: 'book:b1', kind: 'link' },
         ],
-        conflict: false,
       },
     ],
   }),
@@ -257,7 +255,7 @@ describe('get_relation_map · 批 5 已接上分发', () => {
 
     expect(mapDeps.getRelationMap).toHaveBeenCalled();
     expect(result.nodes.total).toBe(2);
-    expect(result.edges.by_kind).toEqual([{ kind: '页面挂原文', count: 1 }]);
+    expect(result.edges.by_kind).toEqual([{ kind: '正文链接', count: 1 }]);
     expect(result).not.toHaveProperty('unconnected_pages');
     expect(result.hubs.map(hub => hub.title)).toContain('工具描述即提示词');
   });
@@ -270,7 +268,7 @@ describe('get_relation_map · 批 5 已接上分发', () => {
     ) as { center: { title: string }; edges: Array<{ kind: string; relations: string[] }> };
 
     expect(result.center.title).toBe('工具描述即提示词');
-    expect(result.edges[0].relations).toEqual(['「工具描述即提示词」的原文书籍是「活着」']);
+    expect(result.edges[0].relations).toEqual(['「工具描述即提示词」在正文中链接「活着」']);
   });
 
   it('没有关系图依赖时整件拒绝，让用户先打开 app', async () => {
@@ -280,7 +278,6 @@ describe('get_relation_map · 批 5 已接上分发', () => {
 });
 
 /** 验收时的现场：一个只挂原文的总结页、一个收录了资料的主题，外加重名的原文与总结页 */
-const NO_RELATIONS = { parent: [], children: [], related: [], dependsOn: [], conflictsWith: [] };
 const TOPIC = 'page:questions/AI编程代理与自动化开发实践.md';
 const SUMMARY = 'page:sources/The Busy Brain Cure.md';
 const SCALING = 'book:b634eb7aaa';
@@ -295,39 +292,37 @@ const acceptanceMap = {
     ],
     edges: [
       {
-        // app 的图把主题页头 book_ids 记成 book，那就是收录（正文 [[book:]] 记成 link，只是引用，不算收录）
+        // app 的图把主题页头 book_ids 记成 includes（收录）；正文 [[book:]] 记成 link，只是引用，不算收录
         source: SCALING,
         target: TOPIC,
         relations: [
-          { source: TOPIC, target: SCALING, kind: 'book' },
+          { source: TOPIC, target: SCALING, kind: 'includes' },
         ],
-        conflict: false,
       },
       {
         source: BUSY,
         target: SUMMARY,
         relations: [{ source: SUMMARY, target: BUSY, kind: 'book' }],
-        conflict: false,
       },
     ],
   }),
 };
 
 describe('get_relation_map · 验收修复', () => {
-  it('主题 → 原文说成「主题收录资料」，总结页挂原文仍是「页面挂原文」', async () => {
+  it('主题 → 原文说成「主题收录」，挂在原文上的页说成「摘录挂原文」', async () => {
     const summary = await executeMcpTool('get_relation_map', { action: 'overview' }, deps(acceptanceMap)) as {
       edges: { by_kind: Array<{ kind: string; count: number }> };
     };
     expect(summary.edges.by_kind).toEqual([
-      { kind: '页面挂原文', count: 1 },
-      { kind: '主题收录资料', count: 1 },
+      { kind: '主题收录', count: 1 },
+      { kind: '摘录挂原文', count: 1 },
     ]);
 
     const around = await executeMcpTool(
       'get_relation_map', { action: 'neighborhood', center: 'AI编程代理与自动化开发实践' }, deps(acceptanceMap),
     ) as { edges: Array<{ kind: string; relations: string[] }> };
     expect(around.edges).toEqual([{
-      kind: '主题收录资料',
+      kind: '主题收录',
       count: 1,
       relations: ['「AI编程代理与自动化开发实践」主题收录了「Scaling Laws, Honestly」'],
     }]);
@@ -357,9 +352,9 @@ describe('browse_topics · 重名候选', () => {
   /** 两张同名总结页挂在不同原文上，外加一张名字含着它的概念页 */
   const twinPages = {
     listWikiPages: vi.fn().mockResolvedValue([
-      { rel: 'sources/a.md', type: 'source' as const, title: 'The Busy Brain Cure', bookId: 'b1', relations: NO_RELATIONS },
-      { rel: 'sources/b.md', type: 'source' as const, title: 'The Busy Brain Cure', bookId: 'b2', relations: NO_RELATIONS },
-      { rel: 'concepts/c.md', type: 'concept' as const, title: 'The Busy Brain Cure 2', relations: NO_RELATIONS },
+      { rel: 'sources/a.md', type: 'source' as const, title: 'The Busy Brain Cure', bookId: 'b1' },
+      { rel: 'sources/b.md', type: 'source' as const, title: 'The Busy Brain Cure', bookId: 'b2' },
+      { rel: 'concepts/c.md', type: 'concept' as const, title: 'The Busy Brain Cure 2' },
     ]),
     readWikiPage: vi.fn().mockResolvedValue('---\nbook_id: b2\n---\n\n第二张总结页。'),
     listBooks: vi.fn().mockResolvedValue([
@@ -480,7 +475,6 @@ function topicWriting(patch: Partial<McpToolDeps> = {}): McpToolDeps {
         bookIds: ['b1'],
         // 主题的资料归属由 app 侧算好（页头 book_ids 并上正文引用），工具只读它
         materialBookIds: ['b1'],
-        relations: { parent: [], children: [], related: [], dependsOn: [], conflictsWith: [] },
       },
     ]),
     createTopic: vi.fn().mockResolvedValue({ topicId: 't9', rel: 'questions/新主题.md' }),
@@ -580,7 +574,6 @@ describe('edit_page · 批 4 已接上分发', () => {
           rel: 'questions/余华.md',
           type: 'question' as const,
           title: '余华',
-          relations: { parent: [], children: [], related: [], dependsOn: [], conflictsWith: [] },
         },
       ]),
     });

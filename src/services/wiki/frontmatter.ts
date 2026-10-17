@@ -2,7 +2,7 @@
  * frontmatter — wiki 页头的受限 YAML 解析（问题导向知识库 · 批 2a）
  *
  * wiki 根的 CLAUDE.md 规定了页头能出现的字段，形状很窄：字符串/日期标量、`[]` 行内空列表、
- * `- item` 块列表、`relations` 一层嵌套 map。所以这里手写一个受限子集解析器，不引第三方
+ * `- item` 块列表；老页头还有 `relations` 一层嵌套 map（已退役，只读出来给迁移用）。所以这里手写一个受限子集解析器，不引第三方
  * YAML 库（页头是 agent 写的，出格的写法宁可容错取默认值，也不让整页读不出来）。
  *
  * Markdown 页头解析不了的字段退回默认值并留 warning；原生主题 envelope 不合法则报错，避免降级写回。
@@ -17,21 +17,18 @@ export type QuestionStatus = '未解答' | '部分回答' | '已回答';
 // i18n-exception: frontmatter status 的落盘值，显示名在界面层映射
 export const QUESTION_STATUSES: QuestionStatus[] = ['未解答', '部分回答', '已回答'];
 
-/** relations 下的五种关系（键名照磁盘上的 snake_case，这里转成驼峰） */
-export interface WikiRelations {
-  parent: string[];
-  children: string[];
-  related: string[];
-  dependsOn: string[];
-  conflictsWith: string[];
-}
-
 export interface WikiMeta {
   /** 问题页专用；缺失或非法一律按「未解答」 */
   status: QuestionStatus;
   createdAt: string | null;
   mergedFrom: string[];
-  relations: WikiRelations;
+  /**
+   * 总结 / 概念 / 实体属于哪个主题（主题名，单一归属）。页头 `topic:`；
+   * 迁移前的老页没有它，读老页头 `relations.parent` 的第一个顶上
+   */
+  topic: string | null;
+  /** 页头里还留着老的 relations 块（需求四之前的写法）：迁移据此挑出待迁的页 */
+  legacyRelations: boolean;
   /** 仅摘录页有意义（遗留的内容总结也写它）：书库中对应书籍的 id */
   bookId: string | null;
   /** 仅学习主题页有意义：直接关联的原书 id，可跨主题复用 */
@@ -52,21 +49,13 @@ const CHILD_KEY = /^[ \t]+([A-Za-z_][A-Za-z0-9_-]*)[ \t]*:(.*)$/;
 const LIST_ITEM = /^[ \t]*-([ \t].*)?$/;
 const FENCE = /^(---|\.\.\.)[ \t]*$/;
 
-const RELATION_KEYS: Array<[keyof WikiRelations, string]> = [
-  ['parent', 'parent'],
-  ['children', 'children'],
-  ['related', 'related'],
-  ['dependsOn', 'depends_on'],
-  ['conflictsWith', 'conflicts_with'],
-];
-
-export function emptyRelations(): WikiRelations {
-  return { parent: [], children: [], related: [], dependsOn: [], conflictsWith: [] };
-}
+/** 老页头 relations 下的五种关系（磁盘上的键名）；需求四已退役，只给迁移读 */
+export const LEGACY_RELATION_KEYS = ['parent', 'children', 'related', 'depends_on', 'conflicts_with'] as const;
+export type LegacyRelationKey = typeof LEGACY_RELATION_KEYS[number];
 
 export function emptyMeta(): WikiMeta {
   // i18n-exception: frontmatter status 的落盘值，显示名在界面层映射
-  return { status: '未解答', createdAt: null, mergedFrom: [], relations: emptyRelations(), bookId: null, bookIds: [] };
+  return { status: '未解答', createdAt: null, mergedFrom: [], topic: null, legacyRelations: false, bookId: null, bookIds: [] };
 }
 
 // ── 词法零件 ──────────────────────────────────────────────────────────────
@@ -239,19 +228,34 @@ export function toWikiMeta(data: Record<string, YamlValue>): { meta: WikiMeta; w
   meta.bookId = asScalar(data.book_id, 'book_id', warnings);
   meta.bookIds = [...new Set(asStrictList(data.book_ids, 'book_ids', warnings))];
 
-  const rel = data.relations;
-  if (rel !== undefined) {
-    if (rel && !Array.isArray(rel) && typeof rel === 'object') {
-      for (const [field, diskKey] of RELATION_KEYS) {
-        meta.relations[field] = asList(rel[diskKey], `relations.${diskKey}`, warnings);
-      }
-    } else if (!(typeof rel === 'string' && rel.trim() === '')) {
-      // i18n-exception: 索引诊断信息（warnings），不显示在界面上
-      warnings.push('relations 不是嵌套结构，已忽略');
-    }
-  }
+  meta.topic = asScalar(data.topic, 'topic', warnings)
+    ?? legacyRelationsOf(data).parent[0]
+    ?? null;
+  meta.legacyRelations = data.relations !== undefined;
 
   return { meta, warnings };
+}
+
+/** 受限 YAML 结果里的老 relations 块 → 五个列表（缺的、写坏的都给空列表） */
+function legacyRelationsOf(data: Record<string, YamlValue>): Record<LegacyRelationKey, string[]> {
+  const rel = data.relations;
+  const map = rel && !Array.isArray(rel) && typeof rel === 'object' ? rel : {};
+  const ignored: string[] = [];
+  const out = {} as Record<LegacyRelationKey, string[]>;
+  for (const key of LEGACY_RELATION_KEYS) out[key] = asList(map[key], key, ignored);
+  return out;
+}
+
+/**
+ * 一份页面文本的老 relations（需求四之前的页头）：null = 页头里根本没有 relations 键。
+ * 只给迁移用——迁移据此把 parent 换成 topic、把另外四种非空关系搬进正文。
+ */
+export function legacyRelations(text: string): Record<LegacyRelationKey, string[]> | null {
+  const { block } = splitFrontmatter(text);
+  if (!block) return null;
+  const { data } = parseYamlSubset(block);
+  if (data.relations === undefined) return null;
+  return legacyRelationsOf(data);
 }
 
 // ── 定点回写 ──────────────────────────────────────────────────────────────
@@ -351,7 +355,7 @@ export function setQuestionBookIds(text: string, bookIds: string[]): string {
 }
 
 /**
- * relations 列表项里的一个值：本文件的页头解析器对 `- item` 只做去空白 + 去一层引号，
+ * 页头列表项 / 标量里的一个值：本文件的页头解析器只做去空白 + 去一层引号，
  * 所以多数标题原样写就能读回来；首尾有空白、自带外层引号、或带 `#`（会当行尾注释）的才包一层引号。
  */
 export function yamlListValue(value: string): string {
@@ -361,164 +365,104 @@ export function yamlListValue(value: string): string {
   return `${quote}${value}${quote}`;
 }
 
-/** `parent:` 那几行：空集合写成显式的 `parent: []`，与新建文档的模板同一副长相 */
-function parentLines(indent: string, names: string[], eol: string): Array<{ content: string; eol: string }> {
-  if (names.length === 0) return [{ content: `${indent}parent: []`, eol }];
-  return [
-    { content: `${indent}parent:`, eol },
-    ...names.map(name => ({ content: `${indent}  - ${yamlListValue(name)}`, eol })),
-  ];
+/** 页头里顶格键 `key` 的取值块终点（不含）：它自己的缩进行 / 列表项都算，遇到下一个顶层键就结束 */
+function topBlockEnd(lines: Array<{ content: string }>, at: number, end: number): number {
+  let after = at + 1;
+  while (after < end) {
+    const content = lines[after].content;
+    if (content.trim() !== '' && indentOf(content) === 0 && !LIST_ITEM.test(content)) break;
+    after++;
+  }
+  return after;
+}
+
+/** relations 块里子键 key 的行区间 [起, 止)：它自己与它的列表项 / 更深缩进行；没有这个子键就是空区间 */
+function childKeySpan(lines: Array<{ content: string }>, blockAt: number, blockEnd: number, key: string): [number, number] {
+  for (let i = blockAt + 1; i < blockEnd; i++) {
+    const child = CHILD_KEY.exec(lines[i].content);
+    if (!child || LIST_ITEM.test(lines[i].content) || child[1] !== key) continue;
+    const indent = indentOf(lines[i].content);
+    let after = i + 1;
+    while (after < blockEnd) {
+      const content = lines[after].content;
+      if (content.trim() === '') break;
+      if (LIST_ITEM.test(content) || indentOf(content) > indent) { after++; continue; }
+      break;
+    }
+    return [i, after];
+  }
+  return [blockAt + 1, blockAt + 1];
 }
 
 /**
- * 改主题页的归属：只替换 `relations.parent` 那几行，页头其余字段、正文与行尾符逐字节保留
- * （同 setQuestionStatus / setQuestionBookIds 的定点写法，不重新序列化整份页头）。
+ * 改总结 / 概念 / 实体属于哪个主题：页头只写一行 `topic: 主题名`（单一归属，需求四），
+ * 页头其余字段、正文与行尾符逐字节保留（同 setQuestionStatus 的定点写法，不重新序列化整份页头）。
  *
- * 顶层判定口径与 parseYamlSubset 一致：顶格的 `relations:` 下面缩进的 `parent:` 才算。
- * 页头 / relations / parent 依次缺席就依次补出来，补出来的长相与新建主题页的模板一致。
+ * 老页头里的 relations 块：parent 一律去掉（归属已经换成 topic，挪主题时老归属作废）；另外四种都空就整块去掉，
+ * 还有值的留给迁移搬进正文。
  */
-export function setOutputParent(text: string, parents: string[]): string {
+export function setPageTopic(text: string, topic: string): string {
   const native = parseNativeTopic(text);
-  if (native) return serializeNativeTopic({ ...native, head: setOutputParent(native.head, parents) });
-  const names = [...new Set(parents.map(name => name.trim()).filter(Boolean))];
-  const bom = text.startsWith('﻿') ? '﻿' : '';
+  if (native) return serializeNativeTopic({ ...native, head: setPageTopic(native.head, topic) });
+  const name = topic.trim();
+  const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '';
   const clean = bom ? text.slice(1) : text;
   const lines = splitLines(clean);
   const opened = lines[0]?.content.trim() === '---';
   const end = opened ? lines.findIndex((l, i) => i > 0 && FENCE.test(l.content.trim())) : -1;
+  const value = `topic: ${yamlListValue(name)}`;
 
-  // 没有页头 / 围栏没闭合：整篇当正文，头上补一个只含 relations.parent 的页头
+  // 没有页头 / 围栏没闭合：整篇当正文，头上补一个只含 topic 的页头
   if (end === -1) {
     const eol = lines[0]?.eol || '\n';
-    const head = ['---', 'relations:', ...parentLines('  ', names, eol).map(l => l.content), '---'];
-    return `${bom}${head.join(eol)}${eol}${eol}${clean}`;
+    return `${bom}---${eol}${value}${eol}---${eol}${eol}${clean}`;
   }
 
   const eol = lines[0].eol || '\n';
-  let relationsAt = -1;
-  for (let i = 1; i < end; i++) {
-    if (indentOf(lines[i].content) === 0 && TOP_KEY.exec(lines[i].content)?.[1] === 'relations') {
-      relationsAt = i;
-      break;
-    }
-  }
-  if (relationsAt === -1) {
-    lines.splice(1, 0, { content: 'relations:', eol }, ...parentLines('  ', names, eol));
-    return bom + lines.map(l => l.content + l.eol).join('');
+  const keyAt = (key: string) => lines.findIndex((l, i) =>
+    i > 0 && i < end && indentOf(l.content) === 0 && TOP_KEY.exec(l.content)?.[1] === key);
+
+  const relationsAt = keyAt('relations');
+  let closing = end;
+  if (relationsAt !== -1) {
+    const blockEnd = topBlockEnd(lines, relationsAt, end);
+    const legacy = legacyRelations(text);
+    const others = legacy ? LEGACY_RELATION_KEYS.some(key => key !== 'parent' && legacy[key].length > 0) : false;
+    // 老归属已经换成 topic：另外四种都空就整块去掉，否则只去掉 parent 那几行，其余留给迁移
+    const [from, to] = others ? childKeySpan(lines, relationsAt, blockEnd, 'parent') : [relationsAt, blockEnd];
+    lines.splice(from, to - from);
+    closing -= to - from;
   }
 
-  // relations 的子键块：缩进行与列表项都算它的，遇到下一个顶层键就结束
-  let blockEnd = relationsAt + 1;
-  while (blockEnd < end) {
-    const content = lines[blockEnd].content;
-    if (content.trim() !== '' && indentOf(content) === 0 && !LIST_ITEM.test(content)) break;
-    blockEnd++;
+  const at = lines.findIndex((l, i) =>
+    i > 0 && i < closing && indentOf(l.content) === 0 && TOP_KEY.exec(l.content)?.[1] === 'topic');
+  if (at === -1) {
+    lines.splice(closing, 0, { content: value, eol });
+  } else {
+    const blockEnd = topBlockEnd(lines, at, closing);
+    lines.splice(at, blockEnd - at, { content: value, eol: lines[at].eol || eol });
   }
-  let parentAt = -1;
-  for (let i = relationsAt + 1; i < blockEnd; i++) {
-    const child = CHILD_KEY.exec(lines[i].content);
-    if (child && !LIST_ITEM.test(lines[i].content) && child[1] === 'parent') { parentAt = i; break; }
-  }
-  if (parentAt === -1) {
-    lines.splice(relationsAt + 1, 0, ...parentLines('  ', names, eol));
-    return bom + lines.map(l => l.content + l.eol).join('');
-  }
-
-  const indent = /^[ \t]*/.exec(lines[parentAt].content)![0];
-  // parent 的取值块：它自己的列表项与更深的缩进行，遇到同级/更浅的键就结束
-  let valueEnd = parentAt + 1;
-  while (valueEnd < blockEnd) {
-    const content = lines[valueEnd].content;
-    if (content.trim() === '') break;
-    if (LIST_ITEM.test(content) || indentOf(content) > indent.length) { valueEnd++; continue; }
-    break;
-  }
-  lines.splice(parentAt, valueEnd - parentAt, ...parentLines(indent, names, lines[parentAt].eol || eol));
   return bom + lines.map(l => l.content + l.eol).join('');
 }
 
-/** 把一篇主题总结放进 topicName 这个主题：单一归属，写成单元素的 relations.parent（替换掉原来的） */
-export function setOutputTopic(text: string, topicName: string): string {
-  return setOutputParent(text, [topicName]);
-}
-
-// ── 整份序列化 ────────────────────────────────────────────────────────────
-
-/** 页头里可能出现的顶层字段，序列化时按这个顺序写（同新建模板的字段顺序） */
-export type WikiMetaField = 'status' | 'created_at' | 'book_id' | 'book_ids' | 'merged_from' | 'relations';
-
-const META_FIELDS: WikiMetaField[] = ['status', 'created_at', 'book_id', 'book_ids', 'merged_from', 'relations'];
-
-/** 块列表：空集合写成行内 `[]`，与新建模板同一副长相 */
-function listBlock(key: string, values: string[], indent = ''): string[] {
-  if (values.length === 0) return [`${indent}${key}: []`];
-  return [`${indent}${key}:`, ...values.map(value => `${indent}  - ${yamlListValue(value)}`)];
-}
-
 /**
- * 一份 meta → 完整页头块（含首尾 `---`，以换行结尾）。**MCP 写页头走它**：
- * 页头字段一律由参数结构化传入、在本地序列化，不让模型手写 YAML（见工具面 V2 PRD §四）。
- *
- * 与 toWikiMeta 互为往返：serialize 出来的文本 parsePage 回去逐字段相等。
- * `fields` / `relationKeys` 给的是「这份页头本来有哪些字段」（metaFields 算得出来）：
- * 定点改写时按原样写回，不凭空补出模板里没有的字段；不传就按有内容的字段写。
+ * 页头里去掉一个顶层键（连同它的续行：缩进行与列表项）；没有页头或没有这个键原样返回。
+ * 原生主题文件改它 envelope 里的 head。
  */
-export function serializeWikiMeta(meta: WikiMeta, opts?: {
-  fields?: readonly WikiMetaField[];
-  relationKeys?: readonly (keyof WikiRelations)[];
-}): string {
-  const has = (field: WikiMetaField) => {
-    if (opts?.fields) return opts.fields.includes(field);
-    switch (field) {
-      // i18n-exception: frontmatter status 的落盘值，显示名在界面层映射
-      case 'status': return meta.status !== '未解答';
-      case 'created_at': return meta.createdAt !== null;
-      case 'book_id': return meta.bookId !== null;
-      case 'book_ids': return meta.bookIds.length > 0;
-      case 'merged_from': return meta.mergedFrom.length > 0;
-      default: return true;
-    }
-  };
-  const relationKeys = opts?.relationKeys ?? RELATION_KEYS.map(([field]) => field);
-
-  const lines: string[] = [];
-  for (const field of META_FIELDS) {
-    if (!has(field)) continue;
-    switch (field) {
-      case 'status': lines.push(`status: ${meta.status}`); break;
-      case 'created_at': lines.push(`created_at: ${yamlListValue(meta.createdAt ?? '')}`); break;
-      case 'book_id': lines.push(`book_id: ${yamlListValue(meta.bookId ?? '')}`); break;
-      case 'book_ids': lines.push(...listBlock('book_ids', meta.bookIds)); break;
-      case 'merged_from': lines.push(...listBlock('merged_from', meta.mergedFrom)); break;
-      default: {
-        lines.push('relations:');
-        for (const [key, diskKey] of RELATION_KEYS) {
-          if (relationKeys.includes(key)) lines.push(...listBlock(diskKey, meta.relations[key], '  '));
-        }
-      }
-    }
-  }
-  return `---\n${lines.map(line => `${line}\n`).join('')}---\n`;
-}
-
-/**
- * 这份页头里本来出现过哪些字段：定点改写时交给 serializeWikiMeta，
- * 免得给一张只有 relations 的主题页凭空补出 created_at / book_ids。
- */
-export function metaFields(text: string): {
-  fields: WikiMetaField[];
-  relationKeys: Array<keyof WikiRelations>;
-} {
-  const { block } = splitFrontmatter(text);
-  if (!block) return { fields: [], relationKeys: [] };
-  const { data } = parseYamlSubset(block);
-  const fields = META_FIELDS.filter(field => data[field] !== undefined);
-  const rel = data.relations;
-  const present = rel && !Array.isArray(rel) && typeof rel === 'object' ? rel : {};
-  return {
-    fields,
-    relationKeys: RELATION_KEYS.filter(([, diskKey]) => present[diskKey] !== undefined).map(([key]) => key),
-  };
+export function dropFrontmatterKey(text: string, key: string): string {
+  const native = parseNativeTopic(text);
+  if (native) return serializeNativeTopic({ ...native, head: dropFrontmatterKey(native.head, key) });
+  const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '';
+  const clean = bom ? text.slice(1) : text;
+  const lines = splitLines(clean);
+  const opened = lines[0]?.content.trim() === '---';
+  const end = opened ? lines.findIndex((l, i) => i > 0 && FENCE.test(l.content.trim())) : -1;
+  if (end === -1) return text;
+  const at = lines.findIndex((l, i) =>
+    i > 0 && i < end && indentOf(l.content) === 0 && TOP_KEY.exec(l.content)?.[1] === key);
+  if (at === -1) return text;
+  lines.splice(at, topBlockEnd(lines, at, end) - at);
+  return bom + lines.map(l => l.content + l.eol).join('');
 }
 
 /** 整文件 → 页头 + 正文。任何输入都有结果，读不出来就是一份默认 meta。 */

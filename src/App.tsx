@@ -13,6 +13,7 @@ import { useUpdateCheck } from './hooks/useUpdateCheck';
 import { useTodoAutoComplete } from './hooks/useTodoAutoComplete';
 import { useSourcePageMigration } from './hooks/useSourcePageMigration';
 import { useKnowledgeTopicMigration } from './hooks/useKnowledgeTopicMigration';
+import { useRelationsMigration } from './hooks/useRelationsMigration';
 import { useBookStore } from './stores/bookStore';
 import { useInboxStore, type FeedView } from './stores/inboxStore';
 import { showFeedList, useFeedTabRequestStore } from './stores/feedTabRequestStore';
@@ -152,6 +153,8 @@ function App() {
   useSourcePageMigration();
   // 概念 / 实体改成属于主题：页头 book_ids 改成正文书引用行、parent 只留一个主题、老页推一次主题（见 useKnowledgeTopicMigration）
   useKnowledgeTopicMigration();
+  // 页头去掉页面关系：parent 换成 topic、其余非空关系搬进正文末尾一行，整批提交一次（见 useRelationsMigration）
+  useRelationsMigration();
   const lastRelMoves = useWikiStore(s => s.lastRelMoves);
   const rewriteStack = stack.rewrite;
   useEffect(() => {

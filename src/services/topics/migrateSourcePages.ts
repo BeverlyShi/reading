@@ -35,7 +35,8 @@
 import { renameRelInAllSavedTabs } from '@/components/wiki/pageTabsStorage';
 import { renameRecentRel } from '@/services/recent/recentStore';
 import { bookCitationRaw, referencedBookIds } from '@/services/wiki/bookReference';
-import { parsePage, setOutputParent } from '@/services/wiki/frontmatter';
+import { dropFrontmatterKey, legacyRelations, parsePage, setPageTopic } from '@/services/wiki/frontmatter';
+import { withRelatedLine } from './migratePageRelations';
 import { extractLinks } from '@/services/wiki/links';
 import { moveRelState, noteAppRewrite, type PageAttributionPorts } from '@/services/wiki/pageAttribution';
 import { buildNameIndex, resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
@@ -65,23 +66,8 @@ function splitKeepEol(text: string): string[] {
   return text.split(/(\r?\n)/);
 }
 
-/** 页头里去掉一个顶层键（连同它的续行：缩进行与列表项）；没有页头或没有这个键原样返回 */
-export function dropFrontmatterKey(text: string, key: string): string {
-  const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '';
-  const parts = splitKeepEol(bom ? text.slice(1) : text);
-  if (parts[0]?.trim() !== '---') return text;
-  const head = new RegExp(`^${key}[ \\t]*:`);
-  for (let i = 2; i < parts.length; i += 2) {
-    const line = parts[i];
-    if (/^(---|\.\.\.)[ \t]*$/.test(line)) break;
-    if (!head.test(line)) continue;
-    let j = i + 2;
-    while (j < parts.length && (/^[ \t]+\S/.test(parts[j]) || /^-([ \t]|$)/.test(parts[j]))) j += 2;
-    parts.splice(i, j - i);
-    return bom + parts.join('');
-  }
-  return text;
-}
+/** 页头里去掉一个顶层键：实现挪到 frontmatter，这里转出去给老调用方 */
+export { dropFrontmatterKey };
 
 /** 页头（含收尾 `---` 那一行与它的行尾）与正文；没有闭合的页头就全是正文 */
 export function splitHead(text: string): { head: string; body: string } {
@@ -109,11 +95,13 @@ export function migratedParents(original: string[], topicTitle: string | null, n
 }
 
 /**
- * 一篇内容总结迁成总结之后的全文：去掉 book_id，parent 换成 parents，正文没引到这本书就在开头加书链接。
- * 页头其余字段（created_at、另外四项 relations、不认识的键）与正文逐字节保留。
+ * 一篇内容总结迁成总结之后的全文：去掉 book_id，parents 的第一个写成页头 topic，正文没引到这本书就在开头加书链接。
+ * parents 里其余的（不是主题的名字）写成正文末尾的「相关」一行；页头其余字段（created_at、老 relations 的另外四种、
+ * 不认识的键）与正文逐字节保留，老 relations 留给 migratePageRelations。
  */
 export function migratedContent(sourceText: string, { bookId, parents }: { bookId: string | null; parents: string[] }): string {
-  let text = setOutputParent(dropFrontmatterKey(sourceText, 'book_id'), parents);
+  let text = dropFrontmatterKey(sourceText, 'book_id');
+  if (parents[0]) text = withRelatedLine(setPageTopic(text, parents[0]), parents.slice(1));
   if (bookId && !referencedBookIds(extractLinks(parsePage(text).body)).includes(bookId)) text = withBookLink(text, bookId);
   return text;
 }
@@ -222,7 +210,7 @@ export async function migrateSourcePages(
     const { meta } = parsePage(text);
     const topicRel = meta.bookId ? bookTopics.get(meta.bookId)?.[0] : undefined;
     const topicTitle = topicRel ? index.byRel.get(topicRel)?.title ?? null : null;
-    const base = migratedContent(text, { bookId: meta.bookId, parents: migratedParents(meta.relations.parent, topicTitle, names) });
+    const base = migratedContent(text, { bookId: meta.bookId, parents: migratedParents(legacyRelations(text)?.parent ?? (meta.topic ? [meta.topic] : []), topicTitle, names) });
     const target = await place(oldRel, base);
     const newRel = target.rel;
     onDisk.set(fold(newRel), newRel);

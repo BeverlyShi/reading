@@ -171,7 +171,7 @@ describe('useRelationMap · 数据完整性与异步书名', () => {
     const { result } = renderHook(() => useRelationMap(useWikiIndexStore(s => s.index)));
     await waitFor(() => expect(result.current.loading).toBe(false));
     const bookEdge = () => result.current.graph.edges.some(edge => edge.relations.some(relation =>
-      relation.kind === 'book' && relation.source === 'page:questions/乙.md' && relation.target === 'book:b1'));
+      relation.kind === 'includes' && relation.source === 'page:questions/乙.md' && relation.target === 'book:b1'));
     expect(bookEdge()).toBe(false);
     expect(topicMembers(result.current.graph).get('page:questions/乙.md')?.has('book:b1')).toBe(false);
 

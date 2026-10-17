@@ -194,7 +194,6 @@
     "updated": "Updated {{date}}",
     "created": "Created {{date}}",
     "mergedFrom": "Merged from: ",
-    "conflicts": "Unresolved conflicts with other pages",
     "saveFailedRetry": "Save failed. Try again, then click Done.",
     "savedShared_one": "Saved. {{count}} topic now shows the new version.",
     "savedShared_other": "Saved. All {{count}} topics now show the new version."

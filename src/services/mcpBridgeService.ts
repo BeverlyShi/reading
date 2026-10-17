@@ -247,7 +247,7 @@ export const productionMcpToolDeps: McpToolDeps = {
   listResearchTopics: async () => (await wikiIndexNow()).byType.question.map(page => page.title),
   listTopicSummaries: async () => (await wikiIndexNow()).byType.output.map(page => ({
     title: page.title,
-    topics: page.relations.parent.map(parentName).filter(Boolean),
+    topics: page.topic ? [parentName(page.topic)].filter(Boolean) : [],
   })),
   // 限时拉新：拉不完就按库里现有的答，别把模型晾在那里等一个慢源
   refreshDueFeeds: async timeoutMs => {
@@ -312,7 +312,6 @@ export const productionMcpToolDeps: McpToolDeps = {
               .filter((title): title is string => !!title),
           }
           : {}),
-        relations: page.relations,
         updatedAt: page.mtimeMs,
       };
     });
@@ -342,7 +341,6 @@ export const productionMcpToolDeps: McpToolDeps = {
         source: edge.source,
         target: edge.target,
         relations: edge.relations,
-        conflict: edge.conflict,
       })),
     };
   },
@@ -408,15 +406,12 @@ export const productionMcpToolDeps: McpToolDeps = {
     // 书库那一侧的内存态重读一次，否则资料列表里的归属还停在改之前
     await (await import('../stores/bookStore')).useBookStore.getState().loadBooks();
   },
-  setOutputParent: async (rel, parents) => {
-    // 单一归属：主题总结 / 概念 / 实体只能属于一个主题（core 那边已拦过，这里兜底）
-    // i18n-exception: 返回给 Claude 的 MCP 结果
-    if (parents.length !== 1) throw new Error('一篇文档只能属于一个主题');
+  setPageTopic: async (rel, topic) => {
     const root = await wikiRoot();
     const wiki = await import('./wiki/wikiService');
-    const { setOutputTopic } = await import('./wiki/frontmatter');
+    const { setPageTopic } = await import('./wiki/frontmatter');
     const text = await wiki.readFile(root, rel);
-    await wiki.writeFile(root, rel, setOutputTopic(text, parents[0]));
+    await wiki.writeFile(root, rel, setPageTopic(text, topic));
     await noteWikiWrite(root, rel);
   },
   saveFeedItemAsBook: async itemId => {
@@ -466,33 +461,6 @@ export const productionMcpToolDeps: McpToolDeps = {
   writeWikiPage: async (rel, content) => {
     const root = await wikiRoot();
     await (await import('./wiki/wikiService')).writeFile(root, rel, content);
-    await noteWikiWrite(root, rel);
-  },
-  // 页头改写：读回来的 meta 打上补丁再整段序列化（serializeWikiMeta），正文逐字保留；
-  // 页头里本来没有的字段不凭空补出来（metaFields 给的就是「本来有哪些」）
-  writeWikiMeta: async (rel, patch) => {
-    const root = await wikiRoot();
-    const wiki = await import('./wiki/wikiService');
-    const { metaFields, parsePage, serializeWikiMeta } = await import('./wiki/frontmatter');
-    const text = await wiki.readFile(root, rel);
-    const { meta, body } = parsePage(text);
-    const present = metaFields(text);
-    const relations = { ...meta.relations, ...patch.relations };
-    const fields = new Set(present.fields);
-    // 概念 / 实体页头的 book_ids 已退役，不往上写（core 也不再给它们传 bookIds）
-    const knowledge = /^(concepts|entities)\//.test(rel);
-    const bookIds = knowledge ? undefined : patch.bookIds;
-    if (bookIds) fields.add('book_ids');
-    if (patch.relations) fields.add('relations');
-    const relationKeys = new Set([
-      ...present.relationKeys,
-      ...Object.keys(patch.relations ?? {}) as Array<keyof typeof relations>,
-    ]);
-    const head = serializeWikiMeta(
-      { ...meta, relations, bookIds: bookIds ?? meta.bookIds },
-      { fields: [...fields], relationKeys: [...relationKeys] },
-    );
-    await wiki.writeFile(root, rel, head + body);
     await noteWikiWrite(root, rel);
   },
   deleteWikiPage: async rel => {

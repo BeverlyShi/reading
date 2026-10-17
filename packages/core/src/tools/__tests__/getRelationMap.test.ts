@@ -1,11 +1,10 @@
 /**
  * get_relation_map：地图 tab 的两档（整库概览 / 邻域子图）。
  *
- * 覆盖：概览的各字段（按类型数节点、按种类数边、枢纽排序、冲突边人话）、
+ * 覆盖：概览的各字段（按类型数节点、按种类数边、枢纽排序）、
  * 邻域一跳与两跳、hops 超上限被拒、center 不命中给候选（分「没有这个东西」与「匹配到多个」）、
  * center 按资料短 ID 认、重名规则（不同类型带类型与短 ID 并可用 kind 限定、同类型列所属与关联并可用路径回传、
- * 无关联列修改时间与空白页）、topic 限范围、50 个节点的截断尾行、七种边的措辞与方向
- * （主题 → 原文改记「主题收录资料」）、
+ * 无关联列修改时间与空白页）、topic 限范围、50 个节点的截断尾行、三种边的措辞与方向、
  * 精简 / 详细两档的差别，以及 app 没开时整件工具的拒绝文案。
  *
  * 图由前端的 relationMap.ts 建（边已按两端 id 排序合并，方向在 relations 里），
@@ -14,7 +13,7 @@
 
 import { describe, it, expect } from 'vitest';
 
-import { getRelationMap, withMaterialEdges } from '../getRelationMap.js';
+import { getRelationMap } from '../getRelationMap.js';
 import { McpToolError } from '../types.js';
 import type {
   McpRelationKind,
@@ -60,7 +59,6 @@ function edge(
     source,
     target,
     relations: relations.map(([from, to, kind]) => ({ source: from, target: to, kind })),
-    conflict: relations.some(([, , kind]) => kind === 'conflict'),
   };
 }
 
@@ -82,20 +80,20 @@ const graph: McpRelationMap = {
     node({ id: BOOK_GONE, title: '原书已不可用（bk0009zzzz）', available: false }),
   ],
   edges: [
-    edge([[HARNESS, OUTPUT, 'parent']]),
-    edge([[CONCEPT, SOURCE, 'related']]),
-    edge([[CONCEPT, LLM, 'depends']]),
-    edge([[CONCEPT, ANTHROPIC, 'conflict']]),
+    edge([[HARNESS, OUTPUT, 'includes']]),
+    edge([[CONCEPT, SOURCE, 'link']]),
+    edge([[CONCEPT, LLM, 'link']]),
+    edge([[CONCEPT, ANTHROPIC, 'link']]),
     edge([[OUTPUT, CONCEPT, 'link']]),
     edge([[SOURCE, BOOK_TOOLS, 'book']]),
-    edge([[CONCEPT, BOOK_TOOLS, 'book']]),
-    edge([[ANTHROPIC, BOOK_TOOLS, 'book']]),
-    edge([[HARNESS, BOOK_TOOLS, 'book']]),
-    edge([[HARNESS, BOOK_AGENTS, 'book']]),
-    edge([[LLM, BOOK_AGENTS, 'book']]),
-    edge([[LONELY_WITH_BOOK, BOOK_GONE, 'book']]),
-    edge([[VALUE, BOOK_INVEST, 'book']]),
-    edge([[INVEST, BOOK_INVEST, 'book']]),
+    edge([[CONCEPT, BOOK_TOOLS, 'link']]),
+    edge([[ANTHROPIC, BOOK_TOOLS, 'link']]),
+    edge([[HARNESS, BOOK_TOOLS, 'includes']]),
+    edge([[HARNESS, BOOK_AGENTS, 'includes']]),
+    edge([[LLM, BOOK_AGENTS, 'link']]),
+    edge([[LONELY_WITH_BOOK, BOOK_GONE, 'link']]),
+    edge([[VALUE, BOOK_INVEST, 'link']]),
+    edge([[INVEST, BOOK_INVEST, 'includes']]),
   ],
 };
 
@@ -184,14 +182,11 @@ describe('第 1 档 · 整库概览', () => {
     expect(result.nodes.by_type).toContainEqual({ type: '主题', count: 2 });
     expect(result.edges.total).toBe(14);
     expect(result.edges.by_kind).toEqual([
-      { kind: '父子', count: 1 },
-      { kind: '相关', count: 1 },
-      { kind: '依赖', count: 1 },
-      { kind: '冲突', count: 1 },
-      { kind: '正文链接', count: 1 },
-      { kind: '页面挂原文', count: 6 },
-      { kind: '主题收录资料', count: 3 },
+      { kind: '主题收录', count: 4 },
+      { kind: '正文链接', count: 9 },
+      { kind: '摘录挂原文', count: 1 },
     ]);
+    expect(result).not.toHaveProperty('conflicts');
     expect(result).not.toHaveProperty('relations');
     expect(result).not.toHaveProperty('unconnected_pages');
   });
@@ -202,12 +197,6 @@ describe('第 1 档 · 整库概览', () => {
     expect(result.hubs[0]).toMatchObject({ title: '工具描述即提示词', type: '概念', edges: 5 });
     expect(result.hubs[1]).toMatchObject({ title: 'Writing effective tools for agents', edges: 4 });
     expect(result.hubs.map(hub => hub.title)).not.toContain('孤岛');
-  });
-
-  it('冲突边用人话列出来，方向照声明方', async () => {
-    const result = await overview();
-    expect(result.conflicts.count).toBe(1);
-    expect(result.conflicts.edges).toEqual(['「工具描述即提示词」将「Anthropic」标记为冲突']);
   });
 
   it('尾句把下一步写清楚：看邻域传 center、改关系去 edit_page', async () => {
@@ -251,19 +240,15 @@ describe('第 2 档 · 邻域子图', () => {
     expect(result.center).toMatchObject({ title: 'Building effective agents', type: '原文' });
   });
 
-  it('边按种类分组，七种措辞与方向：前六种照 app 里的图例，主题 → 原文说成收录', async () => {
+  it('边按种类分组，三种措辞与方向：主题收录从主题指出去，正文链接从引用方指向被引用方', async () => {
     const result = await around({ center: '工具描述即提示词', hops: 2 });
     const lines = result.edges.flatMap(group => group.relations);
-    expect(result.edges.map(group => group.kind))
-      .toEqual(['父子', '相关', '依赖', '冲突', '正文链接', '页面挂原文', '主题收录资料']);
+    expect(result.edges.map(group => group.kind)).toEqual(['主题收录', '正文链接', '摘录挂原文']);
     expect(lines).toContain('「Harness」主题收录了「Writing effective tools for agents」');
-    expect(lines).not.toContain('「Harness」的原文书籍是「Writing effective tools for agents」');
-    expect(lines).toContain('「Harness」是「评测方法笔记」的父级');
-    expect(lines).toContain('「工具描述即提示词」将「工具即提示词」标记为相关');
-    expect(lines).toContain('「工具描述即提示词」依赖「增强型 LLM」');
-    expect(lines).toContain('「工具描述即提示词」将「Anthropic」标记为冲突');
+    expect(lines).toContain('「Harness」主题收录了「评测方法笔记」');
+    expect(lines).toContain('「工具描述即提示词」在正文中链接「工具即提示词」');
     expect(lines).toContain('「评测方法笔记」在正文中链接「工具描述即提示词」');
-    expect(lines).toContain('「工具即提示词」的原文书籍是「Writing effective tools for agents」');
+    expect(lines).toContain('「工具即提示词」摘自原文「Writing effective tools for agents」');
   });
 
   it('尾句说清工具不做归纳，梳理成文是模型自己的事', async () => {
@@ -319,9 +304,9 @@ describe('第 2 档 · 邻域子图', () => {
       edges: [
         ...graph.edges,
         edge([['page:outputs/未命名文档.md', CONCEPT, 'link']]),
-        edge([['page:outputs/未命名文档.md', LLM, 'related']]),
-        edge([['page:outputs/未命名文档.md', ANTHROPIC, 'related']]),
-        edge([['page:outputs/未命名文档.md', SOURCE, 'related']]),
+        edge([['page:outputs/未命名文档.md', LLM, 'link']]),
+        edge([['page:outputs/未命名文档.md', ANTHROPIC, 'link']]),
+        edge([['page:outputs/未命名文档.md', SOURCE, 'link']]),
       ],
     };
     const twinDeps = mapDeps({
@@ -382,7 +367,7 @@ describe('第 2 档 · 邻域子图', () => {
     const leaves = Array.from({ length: 60 }, (_, at) => `page:concepts/叶子${at}.md`);
     const big: McpRelationMap = {
       nodes: [node({ id: hub, title: '枢纽' }), ...leaves.map(id => node({ id }))],
-      edges: leaves.map(id => edge([[hub, id, 'related']])),
+      edges: leaves.map(id => edge([[hub, id, 'link']])),
     };
     const result = await around({ center: '枢纽' }, mapDeps({ getRelationMap: async () => big }));
     expect(result.node_count).toBe(61);
@@ -446,29 +431,15 @@ describe('app 没开', () => {
   });
 });
 
-describe('withMaterialEdges · 单一归属', () => {
-  it('只有主题页头 book_ids（book 边）算收录；主题正文的 [[book:]] 只是引用，照旧是正文链接', () => {
-    const map: McpRelationMap = {
-      nodes: [node({ id: HARNESS, type: 'question' }), node({ id: BOOK_TOOLS }), node({ id: BOOK_AGENTS })],
-      edges: [edge([[HARNESS, BOOK_TOOLS, 'book']]), edge([[HARNESS, BOOK_AGENTS, 'link']])],
-    };
-    const kinds = withMaterialEdges(map).edges.flatMap(item => item.relations.map(relation => relation.kind));
-    expect(kinds.sort()).toEqual(['link', 'material']);
-  });
-});
-
 describe('英文界面', () => {
   const english = (patch: Partial<McpToolDeps> = {}) => mapDeps({ uiLanguage: async () => 'en', ...patch });
 
-  it('概览的类型、边种类、冲突人话与 note 都是英文', async () => {
+  it('概览的类型、边种类与 note 都是英文', async () => {
     const result = await overview({}, english());
     expect(result.scope).toBe('whole wiki');
     expect(result.nodes.by_type).toContainEqual({ type: 'Concept', count: 5 });
     expect(result.nodes.by_type).toContainEqual({ type: 'Source', count: 4 });
-    expect(result.edges.by_kind.map(row => row.kind)).toEqual([
-      'Parent / child', 'Related', 'Depends on', 'Conflict', 'Body link', 'Page attached to source', 'Source filed in topic',
-    ]);
-    expect(result.conflicts.edges).toEqual(['"工具描述即提示词" marks "Anthropic" as conflicting']);
+    expect(result.edges.by_kind.map(row => row.kind)).toEqual(['Filed in topic', 'Body link', 'Excerpt of source']);
     expect(result.note).toMatch(/^This mode does not return the full edge list/);
   });
 
@@ -491,9 +462,9 @@ describe('英文界面', () => {
     const page = await around({ center: 'The Busy Brain Cure', kind: 'summary' }, twinDeps);
     expect(page.center).toMatchObject({ type: 'Summary' });
     expect(page.edges[0]).toEqual({
-      kind: 'Page attached to source',
+      kind: 'Excerpt of source',
       count: 1,
-      relations: ['"The Busy Brain Cure" is based on the source "The Busy Brain Cure"'],
+      relations: ['"The Busy Brain Cure" is an excerpt of the source "The Busy Brain Cure"'],
     });
     expect(page.note).toMatch(/^This is the raw subgraph/);
   });

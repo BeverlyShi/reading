@@ -28,8 +28,8 @@ describe('新建文档', () => {
     expect(nextOutputRel(['输出/未命名总结.md', '输出/未命名总结 2.md', 'questions/未命名总结 3.md'])).toBe('输出/未命名总结 3.md');
   });
 
-  it('页头 relations.parent 写主题、正文留空；落盘后记人工编辑', async () => {
-    const content = '---\nrelations:\n  parent:\n    - 利率如何影响估值\n---\n\n';
+  it('页头 topic 写主题、正文留空；落盘后记人工编辑', async () => {
+    const content = '---\ntopic: 利率如何影响估值\n---\n\n';
     expect(outputFileContent('利率如何影响估值')).toBe(content);
     const rel = await createTopicOutput('/wiki', '利率如何影响估值', ['输出/未命名总结.md']);
     expect(rel).toBe('输出/未命名总结 2.md');
@@ -41,7 +41,7 @@ describe('新建文档', () => {
     '页头读得回原标题、正文为空：%j',
     title => {
       const parsed = parsePage(outputFileContent(title));
-      expect(parsed.meta.relations.parent).toEqual(title.trim() === '' ? [] : [title.trim()]);
+      expect(parsed.meta.topic).toBe(title.trim() === '' ? null : title.trim());
       expect(parsed.body.trim()).toBe('');
       expect(parsed.warnings).toEqual([]);
     },

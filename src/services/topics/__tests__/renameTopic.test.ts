@@ -3,7 +3,7 @@ import { parsePage } from '@/services/wiki/frontmatter';
 import { parseNativeTopic, serializeNativeTopic } from '@/services/wiki/nativeTopic';
 import { buildWikiIndex } from '@/services/wiki/wikiIndex';
 import { buildNameIndex } from '@/services/wiki/pageView';
-import { renameTopic, rewriteFrontmatterRelations, rewriteLinkInner, rewriteMarkdownLinks } from '../renameTopic';
+import { renameTopic, rewriteFrontmatterRefs, rewriteLinkInner, rewriteMarkdownLinks } from '../renameTopic';
 import { outputFileContent } from '../createOutput';
 import { __resetTodoStore, useTodoStore } from '@/stores/todoStore';
 
@@ -85,7 +85,7 @@ describe('rewriteMarkdownLinks · markdown 链接', () => {
   });
 });
 
-describe('rewriteFrontmatterRelations', () => {
+describe('rewriteFrontmatterRefs', () => {
   const matches = (inner: string) => /^(\[\[)?(questions\/)?旧主题(\.md)?(#[^|]*)?(\|.*)?(\]\])?$/.test(inner);
   it('relations 各字段：标题换标题、路径换路径，引号、注释、其他字段与正文原样', () => {
     const text = [
@@ -107,7 +107,7 @@ describe('rewriteFrontmatterRelations', () => {
       '',
       '正文 parent: 旧主题',
     ].join('\r\n');
-    const out = rewriteFrontmatterRelations(text, matches, 'questions/新主题.md');
+    const out = rewriteFrontmatterRefs(text, matches, 'questions/新主题.md');
     expect(out).toBe([
       '---',
       'status: 未解答',
@@ -129,8 +129,14 @@ describe('rewriteFrontmatterRelations', () => {
     ].join('\r\n'));
   });
 
+  it('页头 topic 指向目标就换成新名，别的主题不动', () => {
+    expect(rewriteFrontmatterRefs('---\ntopic: 旧主题\n---\n正文 topic: 旧主题', matches, 'questions/新主题.md'))
+      .toBe('---\ntopic: 新主题\n---\n正文 topic: 旧主题');
+    expect(rewriteFrontmatterRefs('---\ntopic: 别的\n---\n', matches, 'questions/新主题.md')).toBe('---\ntopic: 别的\n---\n');
+  });
+
   it('没有页头原样返回', () => {
-    expect(rewriteFrontmatterRelations('relations:\n  parent: 旧主题', matches, 'questions/新主题.md')).toBe('relations:\n  parent: 旧主题');
+    expect(rewriteFrontmatterRefs('relations:\n  parent: 旧主题', matches, 'questions/新主题.md')).toBe('relations:\n  parent: 旧主题');
   });
 });
 
@@ -153,6 +159,15 @@ describe('renameTopic', () => {
     expect(child.doc.content![0].content![0].marks).toEqual([{ type: 'link', attrs: { href: 'questions/新%20主题.md' } }]);
   });
 
+  it('页头 topic 写着它的概念页（正文没链它、不在反链里）也跟着改', async () => {
+    fs.files.set('questions/旧主题.md', nativeTopic([]));
+    fs.files.set('concepts/久期.md', '---\ncreated_at: 2026-09-01\ntopic: 旧主题\n---\n\n正文\n');
+
+    await renameTopic('/wiki', await index(), 'questions/旧主题.md', '新主题');
+
+    expect(fs.files.get('concepts/久期.md')).toBe('---\ncreated_at: 2026-09-01\ntopic: 新主题\n---\n\n正文\n');
+  });
+
   it('新模板建的文档（页头写主题、正文为空）改名后页头跟着换，正文仍是空的', async () => {
     fs.files.set('questions/旧主题.md', nativeTopic([]));
     fs.files.set('输出/未命名文档.md', outputFileContent('旧主题'));
@@ -162,7 +177,7 @@ describe('renameTopic', () => {
     const text = fs.files.get('输出/未命名文档.md')!;
     expect(text).toBe(outputFileContent('新主题'));
     const parsed = parsePage(text);
-    expect(parsed.meta.relations.parent).toEqual(['新主题']);
+    expect(parsed.meta.topic).toBe('新主题');
     expect(parsed.body.trim()).toBe('');
   });
 

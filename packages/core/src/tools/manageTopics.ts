@@ -533,7 +533,7 @@ async function saveFeedItem(
   };
 }
 
-/** 主题总结 / 概念页 / 实体页标题 → 只改它页头的 relations.parent，正文不动 */
+/** 总结 / 概念页 / 实体页标题 → 只改它页头的 topic，正文不动 */
 async function moveTopicPage(
   input: string,
   target: TopicRef,
@@ -565,8 +565,8 @@ async function moveTopicPage(
         + 'to switch topics pass the target topic name as topic; to get rid of it use edit_page delete.',
     }));
   }
-  const setParent = requireApp(deps.setOutputParent, 'move', lang);
-  await setParent(page.rel, [target.name]);
+  const setTopic = requireApp(deps.setPageTopic, 'move', lang);
+  await setTopic(page.rel, target.name);
   return {
     input,
     status: '已存在',

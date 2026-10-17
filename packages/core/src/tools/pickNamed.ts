@@ -275,21 +275,13 @@ export function bookOwnerText(titles: readonly string[], lang: McpUiLanguage): s
   return titles.length ? `挂在${titles.map(title => `《${title}》`).join('')}上` : '没挂原文';
 }
 
-const relationNames = (page: McpWikiPage) => [
-  ...page.relations.parent,
-  ...page.relations.children,
-  ...page.relations.related,
-  ...page.relations.dependsOn,
-  ...page.relations.conflictsWith,
-];
-
 /**
- * 一张 wiki 页面的候选事实：所属（主题页说主题，其余说挂在哪份原文上）、关联（自己页头的关系、
- * 别的页头里指向它的关系、正文里的链接）、修改时间与正文。readBody 给的是去掉页头的正文。
+ * 一张 wiki 页面的候选事实：所属（总结 / 概念 / 实体说主题，其余说挂在哪份原文上）、关联（正文里的链接）、
+ * 修改时间与正文。readBody 给的是去掉页头的正文。
  */
 export async function wikiPageFacts(
   page: McpWikiPage,
-  pages: readonly McpWikiPage[],
+  _pages: readonly McpWikiPage[],
   books: readonly McpBook[],
   readBody?: (page: McpWikiPage) => Promise<string>,
   lang: McpUiLanguage = 'zh',
@@ -315,10 +307,6 @@ export async function wikiPageFacts(
     seen.add(key);
     related.push(title);
   };
-  relationNames(page).forEach(add);
-  for (const other of pages) {
-    if (other !== page && relationNames(other).some(name => norm(name) === self)) add(other.title);
-  }
   if (body) wikiLinks(body).forEach(add);
 
   return { owner, related, updatedAt: page.updatedAt, body };

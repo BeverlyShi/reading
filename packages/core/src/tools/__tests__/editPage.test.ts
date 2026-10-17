@@ -24,16 +24,10 @@ const pages = [
   // 「另一篇原文」收在 Harness 下（老调法「总结页 + book」按它找主题）
   wikiPage({ rel: 'questions/Harness.md', type: 'question', status: '未解答', materialBookIds: ['b9c11beef0'] }),
   wikiPage({ rel: 'sources/Writing effective tools.md', type: 'source', bookId: 'b3f2a1cafe' }),
-  wikiPage({ rel: 'concepts/工具描述即提示词.md', type: 'concept', bookIds: ['b3f2a1cafe'], relations: {
-    parent: ['Harness'], children: [], related: [], dependsOn: [], conflictsWith: [],
-  } }),
-  wikiPage({ rel: 'entities/Anthropic.md', type: 'entity', bookIds: ['b3f2a1cafe'], relations: {
-    parent: ['Harness'], children: [], related: [], dependsOn: [], conflictsWith: [],
-  } }),
+  wikiPage({ rel: 'concepts/工具描述即提示词.md', type: 'concept', bookIds: ['b3f2a1cafe'], topic: 'Harness' }),
+  wikiPage({ rel: 'entities/Anthropic.md', type: 'entity', bookIds: ['b3f2a1cafe'], topic: 'Harness' }),
   wikiPage({ rel: 'questions/工具设计.md', type: 'question', status: '研究中' }),
-  wikiPage({ rel: '输出/评测记录.md', type: 'output', relations: {
-    parent: ['Harness'], children: [], related: [], dependsOn: [], conflictsWith: [],
-  } }),
+  wikiPage({ rel: '输出/评测记录.md', type: 'output', topic: 'Harness' }),
   wikiPage({ rel: 'excerpts/Writing effective tools 摘录.md', type: 'excerpt', bookId: 'b3f2a1cafe' }),
 ];
 
@@ -61,24 +55,22 @@ function writing(patch: Partial<McpToolDeps> = {}) {
     return { rel, title };
   });
   const writeWikiPage = vi.fn(async (rel: string, content: string) => { disk[rel] = content; });
-  const writeWikiMeta = vi.fn(async () => {});
   const deleteWikiPage = vi.fn(async (rel: string) => {
     delete disk[rel];
     return { affected: ['Writing effective tools', '评测记录'] };
   });
-  const setOutputParent = vi.fn(async () => {});
+  const setPageTopic = vi.fn(async () => {});
   const all = deps({
     listBooks: async () => books,
     listWikiPages: async () => pages,
     readWikiPage: async rel => disk[rel] ?? '',
     createWikiPage,
     writeWikiPage,
-    writeWikiMeta,
     deleteWikiPage,
-    setOutputParent,
+    setPageTopic,
     ...patch,
   });
-  return { deps: all, disk, createWikiPage, writeWikiPage, writeWikiMeta, deleteWikiPage, setOutputParent };
+  return { deps: all, disk, createWikiPage, writeWikiPage, deleteWikiPage, setPageTopic };
 }
 
 type Receipt = {
@@ -459,78 +451,31 @@ describe('开头的一级标题：标题由页面名决定，正文从二级标�
 
 describe('set_meta', () => {
   it('概念页的 books 已退役：拒绝并指去正文引用，什么都不写', async () => {
-    const { deps: d, writeWikiMeta, writeWikiPage, setOutputParent } = writing();
+    const { deps: d, writeWikiPage, setPageTopic } = writing();
     await expect(editPage({
       action: 'set_meta', page: '工具描述即提示词', books: ['b_b3f2a1', '另一篇原文'], topic: '工具设计',
     }, d)).rejects.toThrow(/概念页不挂原文[\s\S]*\[\[book:b_xxxxxx\]\]/);
-    expect(writeWikiMeta).not.toHaveBeenCalled();
     expect(writeWikiPage).not.toHaveBeenCalled();
-    expect(setOutputParent).not.toHaveBeenCalled();
+    expect(setPageTopic).not.toHaveBeenCalled();
   });
 
-  it('概念页 / 实体页改归属：topic 与 relations.parent 都走定点改写，只收一个主题', async () => {
-    const { deps: d, setOutputParent, writeWikiMeta } = writing();
+  it('概念页 / 实体页 / 总结改归属：topic 走定点改写（只动 topic 那一行）', async () => {
+    const { deps: d, setPageTopic } = writing();
     const result = await editPage({ action: 'set_meta', page: '工具描述即提示词', topic: '工具设计' }, d) as Receipt;
-    expect(setOutputParent).toHaveBeenCalledWith('concepts/工具描述即提示词.md', ['工具设计']);
+    expect(setPageTopic).toHaveBeenCalledWith('concepts/工具描述即提示词.md', '工具设计');
     expect(result.note).toContain('归属主题改成「工具设计」');
 
-    await editPage({ action: 'set_meta', page: 'Anthropic', relations: { parent: ['工具设计'], related: ['工具描述即提示词'] } }, d);
-    expect(setOutputParent).toHaveBeenCalledWith('entities/Anthropic.md', ['工具设计']);
-    // parent 已经走定点改写，整段页头改写里不再带它
-    expect(writeWikiMeta).toHaveBeenCalledWith('entities/Anthropic.md', { relations: { related: ['工具描述即提示词'] } });
-
-    await expect(editPage({
-      action: 'set_meta', page: 'Anthropic', relations: { parent: ['Harness', '工具设计'] },
-    }, d)).rejects.toThrow('一篇文档只能属于一个主题，请只给一个');
-    await expect(editPage({ action: 'set_meta', page: 'Anthropic', relations: { parent: [] } }, d))
-      .rejects.toThrow(/不能清空归属/);
-    expect(setOutputParent).toHaveBeenCalledTimes(2);
-  });
-
-  it('主题页改归属走定点改写（只动 relations.parent 那几行）', async () => {
-    const { deps: d, setOutputParent, writeWikiMeta } = writing();
     await editPage({ action: 'set_meta', page: '评测记录', topic: 'harness' }, d);
-    expect(setOutputParent).toHaveBeenCalledWith('输出/评测记录.md', ['Harness']);
-    expect(writeWikiMeta).not.toHaveBeenCalled();
+    expect(setPageTopic).toHaveBeenCalledWith('输出/评测记录.md', 'Harness');
   });
 
-  it('主题总结 relations.parent 给一个：正常改归属', async () => {
-    const { deps: d, setOutputParent } = writing();
-    await editPage({ action: 'set_meta', page: '评测记录', relations: { parent: ['Harness'] } }, d);
-    expect(setOutputParent).toHaveBeenCalledWith('输出/评测记录.md', ['Harness']);
-  });
-
-  it('主题总结 relations.parent 给两个：单一归属，直接报错，不写盘', async () => {
-    const { deps: d, setOutputParent, writeWikiMeta } = writing();
+  it('页头不再记页面关系：传 relations 直接拒绝，指去正文链接', async () => {
+    const { deps: d, setPageTopic, writeWikiPage } = writing();
     await expect(editPage({
-      action: 'set_meta', page: '评测记录', relations: { parent: ['Harness', '工具描述即提示词'] },
-    }, d)).rejects.toThrow('一篇文档只能属于一个主题，请只给一个');
-    expect(setOutputParent).not.toHaveBeenCalled();
-    expect(writeWikiMeta).not.toHaveBeenCalled();
-  });
-
-  it('主题总结 relations.parent 给空数组：文档一定有主题，报错并指去 manage_topics 或删除', async () => {
-    const { deps: d, setOutputParent } = writing();
-    const error = await editPage({ action: 'set_meta', page: '评测记录', relations: { parent: [] } }, d)
-      .catch((e: Error) => e);
-    expect(error).toBeInstanceOf(Error);
-    expect((error as Error).message).toContain('manage_topics');
-    expect((error as Error).message).toContain('delete');
-    expect(setOutputParent).not.toHaveBeenCalled();
-  });
-
-  it('关系数组写进页头，名字必须是已有的页面', async () => {
-    const { deps: d, writeWikiMeta } = writing();
-    await editPage({
-      action: 'set_meta', page: 'Anthropic', relations: { related: ['工具描述即提示词'], depends_on: [] },
-    }, d);
-    expect(writeWikiMeta).toHaveBeenCalledWith('entities/Anthropic.md', {
-      relations: { related: ['工具描述即提示词'], dependsOn: [] },
-    });
-
-    await expect(editPage({
-      action: 'set_meta', page: 'Anthropic', relations: { related: ['查无此页'] },
-    }, d)).rejects.toThrow(/relations 里的「查无此页」没能定位到已有的唯一一页/);
+      action: 'set_meta', page: 'Anthropic', relations: { related: ['工具描述即提示词'] },
+    }, d)).rejects.toThrow(/页头不再记页面之间的关系[\s\S]*\[\[页面标题\]\]/);
+    expect(setPageTopic).not.toHaveBeenCalled();
+    expect(writeWikiPage).not.toHaveBeenCalled();
   });
 
   it('遗留的总结页不能改挂哪份原文；一样都没传也拒', async () => {
@@ -538,7 +483,7 @@ describe('set_meta', () => {
     await expect(editPage({ action: 'set_meta', page: 'Writing effective tools', books: ['另一篇原文'] }, d))
       .rejects.toThrow(/总结页挂在哪份原文上[\s\S]*不能改/);
     await expect(editPage({ action: 'set_meta', page: 'Anthropic' }, d))
-      .rejects.toThrow(/至少要改一样/);
+      .rejects.toThrow(/set_meta 只能改 topic/);
   });
 });
 
@@ -614,9 +559,7 @@ describe('page 重名（三件工具共用的规则）', () => {
   const twinPages = [
     ...pages,
     wikiPage({ rel: 'concepts/评测记录.md', type: 'concept', bookIds: ['b3f2a1cafe'] }),
-    wikiPage({ rel: 'concepts/Agent 循环 草稿.md', type: 'concept', bookIds: ['b3f2a1cafe'], relations: {
-      parent: ['Harness'], children: [], related: [], dependsOn: [], conflictsWith: [],
-    } }),
+    wikiPage({ rel: 'concepts/Agent 循环 草稿.md', type: 'concept', bookIds: ['b3f2a1cafe'], topic: 'Harness' }),
     wikiPage({ rel: 'concepts/Agent 循环 2.md', type: 'concept', updatedAt: EDITED }),
   ];
   const twinTexts: Record<string, string> = {
@@ -646,19 +589,11 @@ describe('page 重名（三件工具共用的规则）', () => {
       .catch(error => error as Error) as Error;
     expect(failure.message).toContain('「Agent 循环」匹配到 2 张概念页，请让用户选');
     expect(failure.message).toContain('① Agent 循环 2 · 不属于任何主题 · 没有关联页面 · 2026-09-21 17:12 修改 · 「一句话说明。」 · 路径 concepts/Agent 循环 2.md');
-    expect(failure.message).toContain('② Agent 循环 草稿 · 属于 Harness 主题 · 关联了《Harness》《Anthropic》 · 路径 concepts/Agent 循环 草稿.md');
+    expect(failure.message).toContain('② Agent 循环 草稿 · 属于 Harness 主题 · 关联了《Anthropic》 · 路径 concepts/Agent 循环 草稿.md');
     expect(failure.message).toMatch(/原样填回 page；路径只用于回传/);
 
     await editPage({ action: 'append', page: 'concepts/Agent 循环 2.md', body: '补一段。' }, d);
     expect(writeWikiPage).toHaveBeenCalledWith('concepts/Agent 循环 2.md', expect.stringContaining('补一段。'));
-  });
-
-  it('relations 里的页面名也认路径', async () => {
-    const { deps: d, writeWikiMeta } = twinWriting();
-    await editPage({
-      action: 'set_meta', page: 'Anthropic', relations: { related: ['concepts/Agent 循环 2.md'] },
-    }, d);
-    expect(writeWikiMeta).toHaveBeenCalledWith('entities/Anthropic.md', { relations: { related: ['Agent 循环 2'] } });
   });
 
   it('非 create 动作的 kind 只认能写的四种', async () => {
@@ -733,9 +668,7 @@ describe('英文界面 · 同名同类型的候选行（pickNamed）', () => {
     const EDITED = new Date(2026, 8, 21, 17, 12).getTime();
     const twin = [
       ...pages,
-      wikiPage({ rel: 'concepts/Agent 循环 草稿.md', type: 'concept', bookIds: ['b3f2a1cafe'], relations: {
-        parent: ['Harness'], children: [], related: [], dependsOn: [], conflictsWith: [],
-      } }),
+      wikiPage({ rel: 'concepts/Agent 循环 草稿.md', type: 'concept', bookIds: ['b3f2a1cafe'], topic: 'Harness' }),
       wikiPage({ rel: 'concepts/Agent 循环 2.md', type: 'concept', updatedAt: EDITED }),
     ];
     const texts: Record<string, string> = {
@@ -751,7 +684,7 @@ describe('英文界面 · 同名同类型的候选行（pickNamed）', () => {
       .catch(error => error as Error) as Error;
     expect(failure.message).toContain('"Agent 循环" matches 2 items of type "Concept". Ask the user to choose:');
     expect(failure.message).toContain('① Agent 循环 2 · not in any topic · no linked pages · 2026-09-21 17:12 modified · "One line." · path concepts/Agent 循环 2.md');
-    expect(failure.message).toContain('② Agent 循环 草稿 · in topic Harness · linked to "Harness", "Anthropic" · path concepts/Agent 循环 草稿.md');
+    expect(failure.message).toContain('② Agent 循环 草稿 · in topic Harness · linked to "Anthropic" · path concepts/Agent 循环 草稿.md');
     expect(failure.message).toMatch(/pass the chosen item's path back in page exactly as shown/);
   });
 });

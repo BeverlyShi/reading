@@ -52,13 +52,10 @@ export function typeDotClass(type: WikiPageType): string {
   return `size-1.5 shrink-0 ${meta.dot} ${meta.square ? 'rounded-[1px]' : 'rounded-full'}`;
 }
 
-/** 关系仅合并视觉编码：冲突红线，其余关联同一种线。 */
+/** 正文链接与主题收录同一种线 */
 export const EDGE_STYLE: Record<RelationKind, { stroke: string; width: number; dash?: string }> = {
-  parent: { stroke: 'var(--canvas-edge)', width: 1 },
-  related: { stroke: 'var(--canvas-edge)', width: 1 },
-  depends: { stroke: 'var(--canvas-edge)', width: 1 },
-  conflict: { stroke: 'var(--danger)', width: 1.5 },
   link: { stroke: 'var(--canvas-edge)', width: 1 },
+  includes: { stroke: 'var(--canvas-edge)', width: 1 },
 };
 
 export type MapCategoryKey = 'book' | 'summary' | 'concept' | 'entity' | 'excerpt' | 'question';

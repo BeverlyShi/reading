@@ -96,25 +96,9 @@ function dedupePages(pages: Array<WikiPage | null>, self: string): WikiPage[] {
   return out;
 }
 
-/**
- * 与本页存在未裁决冲突的页面：本页 conflicts_with 指出去的，
- * 加上入链里反过来声明与本页冲突的（冲突是双向的，只写一边也要能看见）。
- */
-export function conflictPages(page: WikiPage, index: WikiIndex, names: WikiNameIndex): WikiPage[] {
-  const out: Array<WikiPage | null> = page.relations.conflictsWith.map(n => resolveName(names, n, page.type));
-  for (const rel of index.backlinks.get(page.rel) ?? []) {
-    const from = index.byRel.get(rel);
-    if (!from) continue;
-    const hits = from.relations.conflictsWith.some(n => resolveName(names, n, from.type)?.rel === page.rel);
-    if (hits) out.push(from);
-  }
-  return dedupePages(out, page.rel).sort((a, b) => a.title.localeCompare(b.title, 'zh'));
-}
-
-/** 相关概念：relations.related + 出链 + 入链里所有概念页的去重集合 */
-export function relatedConceptPages(page: WikiPage, index: WikiIndex, names: WikiNameIndex): WikiPage[] {
+/** 相关概念：出链 + 入链里所有概念页的去重集合 */
+export function relatedConceptPages(page: WikiPage, index: WikiIndex): WikiPage[] {
   const candidates: Array<WikiPage | null> = [
-    ...page.relations.related.map(n => resolveName(names, n, page.type)),
     ...page.outLinks.map(rel => index.byRel.get(rel) ?? null),
     ...(index.backlinks.get(page.rel) ?? []).map(rel => index.byRel.get(rel) ?? null),
   ];

@@ -48,7 +48,6 @@ describe('地图上书库已没有的书', () => {
   const index = {
     byRel: new Map([['excerpts/a.md', {
       rel: 'excerpts/a.md', type: 'excerpt', title: 'a', summary: '', bookId: 'gone', linkNames: [],
-      relations: { parent: [], children: [], related: [], dependsOn: [], conflictsWith: [] },
     }]]),
   } as unknown as Parameters<typeof buildRelationMap>[0];
 

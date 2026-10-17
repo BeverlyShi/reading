@@ -55,7 +55,7 @@ import { useTopicTabRequestStore } from '@/stores/topicTabRequestStore';
 import { truncateTitle } from '@/components/topics/topicVisuals';
 import { useCiteStore } from '@/stores/citeStore';
 import { cn } from '@/lib/utils';
-import { topicKnowledge, topicOutputs } from '@/services/topics/topicStats';
+import { exclusiveTopicOutputs, topicKnowledge, topicOutputs } from '@/services/topics/topicStats';
 import type { KnowledgeKind } from '@/services/topics/createKnowledge';
 import { topicMembers } from '@/services/wiki/topicRegions';
 import { TopicHome, TopicMapDrawer } from './TopicMapDrawer';
@@ -358,8 +358,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     if (page.type !== 'question') return undefined;
     const scope = new Set<string>([`page:${page.rel}`]);
     const linkedNames = [
-      ...page.outLinks, ...page.relations.parent, ...page.relations.children,
-      ...page.relations.related, ...page.relations.dependsOn, ...page.relations.conflictsWith,
+      ...page.outLinks,
+      ...exclusiveTopicOutputs(index, page.rel).map(owned => owned.rel),
       ...(index.backlinks.get(page.rel) ?? []),
     ];
     for (const name of linkedNames) {
@@ -619,7 +619,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     onOpenExisting: rel => {
       openFromRail(rel);
       const existing = index.byRel.get(rel);
-      const owner = existing?.relations.parent[0];
+      const owner = existing?.topic;
       if (existing && owner && owner !== title) toast(t('tabs.openedExisting', { title: existing.title, topic: owner }));
     },
   } : undefined;

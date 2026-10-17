@@ -51,23 +51,23 @@ export function feedItem(patch: Partial<McpFeedItem> & { id: string }): McpFeedI
 }
 
 /**
- * 一张 wiki 页面的索引行；标题默认取 rel 的文件名，关系数组默认全空。
- * 两个由 app 侧算好的派生字段不传就按**只有页头那一半**兜底：主题的资料取 book_ids、
- * 主题页的归属取 relations.parent；要测正文 `[[book:]]` 引用、正文链接那一半就显式传。
+ * 一张 wiki 页面的索引行；标题默认取 rel 的文件名。
+ * 由 app 侧算好的派生字段不传就按**只有页头那一半**兜底：主题的资料取 book_ids；
+ * 总结 / 概念 / 实体的归属（topicNames）传 topic 时由它补成单元素数组；要测正文 `[[book:]]` 引用那一半就显式传。
  */
-export function wikiPage(patch: Partial<McpWikiPage> & { rel: string }): McpWikiPage {
+export function wikiPage(patch: Partial<McpWikiPage> & { rel: string; topic?: string }): McpWikiPage {
+  const { topic, ...rest } = patch;
   const page: McpWikiPage = {
     type: 'concept',
     title: (patch.rel.split('/').pop() ?? '').replace(/\.md$/i, ''),
-    relations: { parent: [], children: [], related: [], dependsOn: [], conflictsWith: [] },
-    ...patch,
+    ...rest,
   };
   return {
     ...page,
     ...(page.type === 'question' ? { materialBookIds: page.materialBookIds ?? page.bookIds ?? [] } : {}),
-    // 主题总结 / 概念 / 实体属于哪个主题看页头 parent（同 app 侧 pageTopicRels）
+    // 总结 / 概念 / 实体属于哪个主题看页头 topic（同 app 侧 pageTopicRels）
     ...(page.type === 'output' || page.type === 'concept' || page.type === 'entity'
-      ? { topicNames: page.topicNames ?? page.relations.parent }
+      ? { topicNames: page.topicNames ?? (topic ? [topic] : []) }
       : {}),
   };
 }

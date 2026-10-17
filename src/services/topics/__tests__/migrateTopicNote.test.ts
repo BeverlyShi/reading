@@ -70,7 +70,7 @@ describe('迁移存量主题', () => {
 
     expect(result?.outputRel).toBe('输出/研究笔记.md');
     const parsed = parsePage(saved('输出/研究笔记.md'));
-    expect(parsed.meta.relations.parent).toEqual([TITLE]);
+    expect(parsed.meta.topic).toBe(TITLE);
     expect(parsed.body).toContain('第一段。');
     expect(parsed.body).toContain('[[book:b2]]');
     expect(fs.markUserEdit).toHaveBeenCalledWith(ROOT, '输出/研究笔记.md', saved('输出/研究笔记.md'));

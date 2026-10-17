@@ -61,12 +61,12 @@ const DRAWER_TOOL = 'flex size-6 items-center justify-center rounded-md text-for
 /** 本篇新连上的线（与屏外那一端的指引签）闪多久 */
 const FLASH_MS = 1200;
 
-/** 详情卡第一行「分类 · 挂在哪」的后半段：主题总结挂在父主题下，摘录挂在原书下，其他类型没有 */
+/** 详情卡第一行「分类 · 挂在哪」的后半段：总结属于哪个主题，摘录挂在原书下，其他类型没有 */
 export function describeAttachment(node: RelationMapNode, graph: RelationMap): string | null {
   const relations = graph.edges.flatMap(edge => edge.relations);
   const titleOf = (id: string) => graph.nodes.find(n => n.id === id)?.title ?? null;
   if (node.type === 'output') {
-    const parent = relations.find(r => r.kind === 'parent' && r.target === node.id);
+    const parent = relations.find(r => r.kind === 'includes' && r.target === node.id);
     return parent ? titleOf(parent.source) : null;
   }
   if (node.type === 'excerpt') {

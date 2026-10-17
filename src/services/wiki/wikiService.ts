@@ -132,10 +132,13 @@ export async function writeFile(
   await invoke('wiki_write_file', { root, rel, content, commit: opts?.commit ?? true });
 }
 
-/** 单独提交一次工作区：把 writeFile(commit:false) 攒下的改动收进一个 git 提交 */
-export async function commitWiki(root: string, rel?: string): Promise<void> {
+/**
+ * 单独提交一次工作区：把 writeFile(commit:false) 攒下的改动收进一个 git 提交。
+ * message 给了就用它当提交说明（批量迁移收尾用），否则是「wiki: 更新 <rel>」。
+ */
+export async function commitWiki(root: string, rel?: string, message?: string): Promise<void> {
   const { invoke } = await import('@tauri-apps/api/core');
-  await invoke('wiki_commit', { root, rel: rel ?? null });
+  await invoke('wiki_commit', { root, rel: rel ?? null, message: message ?? null });
 }
 
 /**

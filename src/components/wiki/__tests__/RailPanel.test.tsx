@@ -123,7 +123,6 @@ describe('PageBrief', () => {
       <PageBrief
         page={index.byRel.get(CENTER)!}
         index={index}
-        names={buildNameIndex(index)}
         onOpenPage={onOpenPage}
       />,
     );

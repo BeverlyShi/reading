@@ -193,7 +193,7 @@ export interface McpDigestEntry {
   meta: McpDigestMeta;
 }
 
-/** 一篇主题总结（`输出/` 下的文档）与它挂在哪几个研究主题下（页头 relations.parent，已去掉 [[ ]]） */
+/** 一篇总结（`输出/` 下的文档）与它属于的研究主题（页头 topic，已去掉 [[ ]]） */
 export interface McpTopicSummary {
   title: string;
   topics: string[];
@@ -210,15 +210,6 @@ export interface McpDirectoryFeed {
 
 /** wiki 页面的六类（同前端 WikiPageType，core 只是把取值抄过来） */
 export type McpWikiPageType = 'question' | 'source' | 'excerpt' | 'concept' | 'entity' | 'output';
-
-/** 页头 relations 下的五种关系（同前端 WikiRelations，键名照驼峰） */
-export interface McpWikiRelations {
-  parent: string[];
-  children: string[];
-  related: string[];
-  dependsOn: string[];
-  conflictsWith: string[];
-}
 
 /**
  * 一张 wiki 页面的索引行（前端 WikiPage 的子集）。**刻意只声明工具读得到的那几个字段**：
@@ -250,10 +241,9 @@ export interface McpWikiPage {
   materialBookIds?: string[];
   /**
    * 只对 output / concept / entity 有意义：这篇属于哪个主题（单一归属，正常恰好一个），已解析成主题名。
-   * 同样由 app 侧算好（topicStats.outputTopicRels）：只看页头 relations.parent，正文链接不算归属。
+   * 同样由 app 侧算好（topicStats.pageTopicRels）：只看页头 topic，正文链接不算归属。
    */
   topicNames?: string[];
-  relations: McpWikiRelations;
   /** 文件修改时间（毫秒），前端取自列树 */
   updatedAt?: number | null;
 }
@@ -288,12 +278,10 @@ export interface McpDiscoveredFeed {
 }
 
 /**
- * 关系地图里一条关系的七种种类：前端 RelationKind 加上「页面挂原文」的 book，再加「主题收录资料」
- * 的 material（主题 → 原文）。material 前端的图里没有——那边把它记成 book / link，
- * 工具取图时改记（getRelationMap 的 withMaterialEdges）。
+ * 关系地图里一条关系的三种种类（同前端）：正文链接 link、主题收录 includes（主题 → 它的原文 /
+ * 总结 / 概念 / 实体）、摘录挂原文 book。页头的五种页面关系已退役（需求四）。
  */
-export type McpRelationKind =
-  | 'parent' | 'related' | 'depends' | 'conflict' | 'link' | 'book' | 'material';
+export type McpRelationKind = 'link' | 'includes' | 'book';
 
 /**
  * 关系地图的一个节点。**id 带着身份**：页面是 `page:<rel>`、原文是 `book:<id>`——
@@ -322,13 +310,11 @@ export interface McpRelationMapEdge {
   source: string;
   target: string;
   relations: McpRelationMapRelation[];
-  /** 这两个节点之间有「标记为冲突」的关系 */
-  conflict: boolean;
 }
 
 /**
  * 整库关系图（前端 RelationMap 的子集）。**刻意只声明工具读得到的那几个字段**：
- * 图怎么建（页头关系、正文链接、归属）全在前端 src/services/wiki/relationMap.ts，
+ * 图怎么建（正文链接、主题收录、摘录挂原文）全在前端 src/services/wiki/relationMap.ts，
  * core 只拿结果算概览与邻域，不认识 WikiIndex。
  */
 export interface McpRelationMap {
@@ -423,7 +409,7 @@ export interface McpToolDeps {
   readTopicIntro: () => Promise<string | null>;
   /** 研究主题名（questions/ 下的主题文件） */
   listResearchTopics: () => Promise<string[]>;
-  /** 主题总结（`输出/` 下的文档）与它挂在哪几个研究主题下（页头 relations.parent） */
+  /** 总结（`输出/` 下的文档）与它属于的研究主题（页头 topic） */
   listTopicSummaries: () => Promise<McpTopicSummary[]>;
 
   /** 让调度器把到期的源拉一遍（限时）。字段缺席 = app 没开，这一次只读库 */
@@ -487,8 +473,8 @@ export interface McpToolDeps {
     addRel: string | null;
     removeRels: string[];
   }) => Promise<void>;
-  /** 改一篇主题总结 / 概念 / 实体的归属：只动页头 relations.parent，再刷新单页索引。单一归属，parents 恰好一个 */
-  setOutputParent?: (rel: string, parents: string[]) => Promise<void>;
+  /** 改一篇总结 / 概念 / 实体属于哪个主题：只动页头 topic 那一行，再刷新单页索引 */
+  setPageTopic?: (rel: string, topic: string) => Promise<void>;
   /** 把一条订阅条目收录成一份资料（落未归类）；已收录过的还旧账，created=false */
   saveFeedItemAsBook?: (itemId: string) => Promise<{ bookId: string; created: boolean }>;
   /** 导入链接 / 本机文件进资料库（原 import_article 那条链路，逐条给结局不抛错） */
@@ -519,12 +505,6 @@ export interface McpToolDeps {
   }) => Promise<{ rel: string; title: string }>;
   /** 整份写回一页（含页头），默认 git 提交，写完刷新这一页的索引 */
   writeWikiPage?: (rel: string, content: string) => Promise<void>;
-  /** 只改页头不碰正文：传了哪一项改哪一项，页头里本来没有的字段不凭空补出来 */
-  writeWikiMeta?: (rel: string, patch: {
-    relations?: Partial<McpWikiRelations>;
-    /** 页头 book_ids；概念 / 实体的已退役，app 侧对它们不写 */
-    bookIds?: string[];
-  }) => Promise<void>;
   /** 删一页（只删这一张不级联）；返回正文里链到它、因此会变悬空的页面标题 */
   deleteWikiPage?: (rel: string) => Promise<{ affected: string[] }>;
 }

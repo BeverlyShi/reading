@@ -474,7 +474,7 @@ export async function listResearchTopicsFromDir(root: string): Promise<string[]>
   return [...new Set(names)];
 }
 
-/** 主题总结：`输出/*.md`，挂在哪些研究主题下读页头 relations.parent */
+/** 总结：`输出/*.md`，属于哪个研究主题读页头 topic（老页读 relations.parent） */
 export async function listTopicSummariesFromDir(root: string): Promise<McpTopicSummary[]> {
   const files = (await listNames(path.join(root, OUTPUT_DIR))).filter(name => /\.md$/i.test(name));
   const summaries: McpTopicSummary[] = [];

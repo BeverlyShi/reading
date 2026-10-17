@@ -53,7 +53,6 @@ import {
   type McpUiLanguage,
   type McpWikiPage,
   type McpWikiPageType,
-  type McpWikiRelations,
 } from './types.js';
 
 export { wikiLinks };
@@ -684,69 +683,8 @@ function resolveTopic(name: string, world: PageWorld, deps: McpToolDeps, lang: M
   return pickNamed(name, topics, pageSpec(world, deps, 'topic', lang, pick(lang, { zh: '主题', en: 'topic' })));
 }
 
-/** 主题总结 / 概念 / 实体的 relations.parent 传了多个：单一归属，直接拒 */
-const SINGLE_TOPIC_MESSAGE = {
-  zh: '一篇文档只能属于一个主题，请只给一个',
-  en: 'A summary, concept or entity belongs to exactly one topic; pass only one',
-};
-/** 主题总结 / 概念 / 实体的 relations.parent 传了空数组：一定有主题，不能清空 */
-const NO_TOPIC_MESSAGE = {
-  zh: '一篇文档一定属于某个主题，不能清空归属：要换主题就只给新主题一个名字，'
-    + '或用 manage_topics 的 move 把它挪到别的主题；不要这篇了就用 action="delete" 删掉。',
-  en: 'A summary, concept or entity always belongs to a topic, so its topic cannot be cleared: to switch topics pass just the new topic name, '
-    + 'or move it with manage_topics move; to get rid of it use action="delete".',
-};
-
-/** 只属于一个主题的三类页面：归属是页头 relations.parent，恰好一个主题 */
+/** 只属于一个主题的三类页面：归属是页头 topic，恰好一个主题 */
 const TOPIC_OWNED: readonly WritableType[] = ['output', 'concept', 'entity'];
-
-/**
- * relations 入参 → 传了哪几组；名字必须都指向存在的页（不存在给候选，重名按 pickNamed 的规则说清楚）。
- * singleParent = 主题总结 / 概念 / 实体：parent 就是它属于哪个主题，只收恰好一个（单一归属），解析名字之前先拦。
- */
-async function resolveRelations(
-  raw: unknown,
-  world: PageWorld,
-  deps: McpToolDeps,
-  lang: McpUiLanguage,
-  singleParent = false,
-): Promise<Partial<McpWikiRelations>> {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
-  const source = raw as Record<string, unknown>;
-  const keys: Array<[keyof McpWikiRelations, string[]]> = [
-    ['parent', ['parent']],
-    ['children', ['children']],
-    ['related', ['related']],
-    ['dependsOn', ['depends_on', 'dependsOn']],
-    ['conflictsWith', ['conflicts_with', 'conflictsWith']],
-  ];
-  const out: Partial<McpWikiRelations> = {};
-  for (const [field, aliases] of keys) {
-    const key = aliases.find(alias => source[alias] !== undefined);
-    if (key === undefined) continue;
-    if (singleParent && field === 'parent') {
-      const names = [...new Set(asStringArray(source[key]))];
-      if (names.length > 1) throw new McpToolError(pick(lang, SINGLE_TOPIC_MESSAGE));
-      if (names.length === 0) throw new McpToolError(pick(lang, NO_TOPIC_MESSAGE));
-    }
-    const titles: string[] = [];
-    for (const name of asStringArray(source[key])) {
-      try {
-        titles.push((await pickNamed(name, world.pages, pageSpec(world, deps, `relations.${key}`, lang))).title);
-      } catch (error) {
-        if (!(error instanceof McpToolError)) throw error;
-        throw new McpToolError(pick(lang, {
-          zh: `relations 里的「${name}」没能定位到已有的唯一一页：${error.message}。`
-            + '关系数组里写的是页面标题（重名时填候选给的路径），先用 browse_topics 查准再传。',
-          en: `"${name}" in relations does not resolve to exactly one existing page: ${error.message}. `
-            + 'Relation arrays take page titles (for same-named pages, the path given in the candidates); check with browse_topics first.',
-        }));
-      }
-    }
-    out[field] = titles;
-  }
-  return out;
-}
 
 // ── 出参 ────────────────────────────────────────────────────────────────────
 
@@ -1028,12 +966,15 @@ async function setMeta(args: Record<string, unknown>, deps: McpToolDeps, lang: M
   const page = await resolvePage(args, world, deps, lang);
   const type = page.type as WritableType;
   const topic = asString(args.topic).trim();
-  // 传了 topic 时 relations.parent 不生效（下面以 topic 为准），不必再按单一归属拦一遍
-  const owned = TOPIC_OWNED.includes(type);
-  const relations = await resolveRelations(args.relations, world, deps, lang, owned && !topic);
-  const bookRefs = asStringArray(args.books);
-  // 只剩总结页还挂原文（建页时定死）；概念 / 实体页头的 books 已退役，和原文之间只有正文引用
-  if (bookRefs.length > 0) {
+  if (args.relations !== undefined) {
+    throw new McpToolError(pick(lang, {
+      zh: '页头不再记页面之间的关系（父子 / 相关 / 依赖 / 冲突都已去掉）：要和别的页面关联，'
+        + '就在正文里写 [[页面标题]]（edit / append 写进去）；要改它属于哪个主题，传 topic。',
+      en: 'The frontmatter no longer records relations between pages (parent / related / depends / conflicts are gone): '
+        + 'to connect it to another page, write [[page title]] in the body (via edit / append); to change its topic, pass topic.',
+    }));
+  }
+  if (asStringArray(args.books).length > 0) {
     throw new McpToolError(
       type === 'source'
         ? pick(lang, {
@@ -1048,46 +989,27 @@ async function setMeta(args: Record<string, unknown>, deps: McpToolDeps, lang: M
         }),
     );
   }
-
-  if (Object.keys(relations).length === 0 && !topic) {
+  if (!topic) {
     throw new McpToolError(pick(lang, {
-      zh: 'set_meta 至少要改一样：relations（关系数组）、'
-        + 'topic（总结 / 概念 / 实体属于哪个主题）。只改正文用 edit / append / replace。',
-      en: 'set_meta needs at least one change: relations (relation arrays) '
-        + 'or topic (which topic a summary / concept / entity belongs to). To change only the body use edit / append / replace.',
+      zh: 'set_meta 只能改 topic（总结 / 概念 / 实体属于哪个主题）。只改正文用 edit / append / replace。',
+      en: 'set_meta can only change topic (which topic a summary / concept / entity belongs to). To change only the body use edit / append / replace.',
+    }));
+  }
+  if (!TOPIC_OWNED.includes(type)) {
+    throw new McpToolError(pick(lang, {
+      zh: '总结页挂在原文上，归属跟着原文走：要把那份原文挪进别的主题，用 manage_topics 的 move。',
+      en: 'A summary page is attached to a source and follows that source\'s topic: to put the source in another topic, use manage_topics move.',
     }));
   }
 
-  const changed: string[] = [];
-
-  // 主题总结 / 概念 / 实体的归属就是页头的 relations.parent（单一归属，恰好一个），走定点改写那一条（只动 parent 那几行）
-  const parents = topic
-    ? [(await resolveTopic(topic, world, deps, lang)).title]
-    : (owned ? relations.parent : undefined);
-  if (parents) {
-    if (!owned) {
-      throw new McpToolError(pick(lang, {
-        zh: '总结页挂在原文上，归属跟着原文走：要把那份原文挪进别的主题，用 manage_topics 的 move。',
-        en: 'A summary page is attached to a source and follows that source\'s topic: to put the source in another topic, use manage_topics move.',
-      }));
-    }
-    await requireApp(deps.setOutputParent, 'set_meta', lang)(page.rel, parents);
-    changed.push(pick(lang, { zh: `归属主题改成「${parents[0]}」`, en: `topic set to "${parents[0]}"` }));
-  }
-
-  // parent 已经由上面那条路写过了，剩下的四组走整段页头改写
-  const rest: Partial<McpWikiRelations> = { ...relations };
-  if (owned) delete rest.parent;
-  if (Object.keys(rest).length > 0) {
-    await requireApp(deps.writeWikiMeta, 'set_meta', lang)(page.rel, { relations: rest });
-    const groups = Object.keys(rest).length;
-    changed.push(pick(lang, { zh: `改了 ${groups} 组关系`, en: `${groups} relation group(s) changed` }));
-  }
+  // 总结 / 概念 / 实体的归属就是页头的 topic（单一归属），走定点改写那一条（只动 topic 那一行）
+  const target = (await resolveTopic(topic, world, deps, lang)).title;
+  await requireApp(deps.setPageTopic, 'set_meta', lang)(page.rel, target);
 
   return receipt('set_meta', { rel: page.rel, title: page.title, type }, deps, world, lang, {
     note: pick(lang, {
-      zh: `「${page.title}」的页头已更新（${changed.join('、')}），正文一个字没动，已提交。`,
-      en: `Updated the frontmatter of "${page.title}" (${changed.join('; ')}); the body was left untouched. Committed.`,
+      zh: `「${page.title}」的页头已更新（归属主题改成「${target}」），正文一个字没动，已提交。`,
+      en: `Updated the frontmatter of "${page.title}" (topic set to "${target}"); the body was left untouched. Committed.`,
     }),
   });
 }

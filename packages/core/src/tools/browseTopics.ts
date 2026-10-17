@@ -1218,13 +1218,6 @@ async function readPage(
     ...(owners.length
       ? { books: owners.map(book => ({ title: book.title, book_id: bookShortId(book.id) })) }
       : {}),
-    relations: {
-      parent: page.relations.parent,
-      children: page.relations.children,
-      related: page.relations.related,
-      depends_on: page.relations.dependsOn,
-      conflicts_with: page.relations.conflictsWith,
-    },
     ...(isoTime(page.updatedAt ?? undefined) ? { updated_at: isoTime(page.updatedAt ?? undefined) } : {}),
     ...paginateText(
       detailed ? body : stripBlockIds(body),
