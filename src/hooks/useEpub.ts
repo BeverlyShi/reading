@@ -195,7 +195,7 @@ export function useEpub(
         if (src.type === 'file') {
           buffer = await src.file.arrayBuffer();
         } else {
-          const { readFile } = await import('@tauri-apps/plugin-fs');
+          const { readFile } = await import('@/platform');
           const bytes = await readFile(src.path);
           buffer = bytes.buffer.slice(
             bytes.byteOffset,
@@ -427,8 +427,8 @@ export function useEpub(
         // 用 Tauri 原生 API —— getCurrentWindow().onResized() 作为替代。
         unlistenTauriResize = null;
         try {
-          const { getCurrentWindow } = await import('@tauri-apps/api/window');
-          unlistenTauriResize = await getCurrentWindow().onResized(() => {
+          const { onWindowResized } = await import('@/platform');
+          unlistenTauriResize = await onWindowResized(() => {
             handleWindowResize?.();
           });
         } catch (err) {

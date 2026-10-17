@@ -1,0 +1,125 @@
+/**
+ * agentHost.ts — 内置助手的主进程这一端：按需起助手子进程（packages/agent 的 host），把界面的请求转过去、
+ * 把助手事件转给界面（事件名 agent-event）。
+ *
+ * 助手跑在独立的 utilityProcess 里：模型请求、读文件、上下文整理都重，放主进程会卡界面；崩了也只丢当前回复。
+ * Key 由主进程读钥匙串交给子进程（钥匙串授权框只弹在 app 本体上）。
+ */
+
+import path from 'node:path';
+import { app, utilityProcess, type UtilityProcess } from 'electron';
+import type { AgentHostMessage, AgentHostRequest, AgentModelId } from '@reading/core/agent';
+import { getApiKey } from '@reading/core/keychain';
+import { tr } from '@reading/core/uiLang';
+import { registerCommand } from './commands';
+import { emit } from './ipc';
+import { localEndpoint } from './localServer';
+
+/** dist/main.cjs → packages/agent/bin（打包时 B3 再换成随包的位置） */
+const HOST_ENTRY = path.resolve(__dirname, '../../agent/bin/wenji-agent-host.js');
+
+interface Pending {
+  resolve(value: unknown): void;
+  reject(error: Error): void;
+}
+
+class AgentError extends Error {
+  constructor(message: string, readonly code?: string) {
+    super(message);
+  }
+}
+
+let child: UtilityProcess | null = null;
+let ready: Promise<void> | null = null;
+let nextId = 1;
+const pending = new Map<number, Pending>();
+
+function spawn(): Promise<void> {
+  if (ready) return ready;
+  ready = new Promise<void>((resolve, reject) => {
+    const port = localEndpoint()?.port;
+    const proc = utilityProcess.fork(HOST_ENTRY, [], {
+      serviceName: 'wenji-agent',
+      stdio: 'pipe',
+      env: {
+        ...process.env,
+        ...(port ? { WENJI_APP_PORT: String(port) } : {}),
+        // 开发版每轮推一条 trace 到本机 Phoenix（没开就跳过）；正式版不推
+        ...(!app.isPackaged && !process.env.WENJI_PHOENIX_URL ? { WENJI_PHOENIX_URL: 'http://127.0.0.1:6006' } : {}),
+      },
+    });
+    child = proc;
+    proc.stdout?.on('data', d => process.stdout.write(`[agent] ${d}`));
+    proc.stderr?.on('data', d => process.stderr.write(`[agent] ${d}`));
+    proc.on('message', (msg: AgentHostMessage) => {
+      if (msg.type === 'ready') return resolve();
+      if (msg.type === 'event') return emit('agent-event', msg.event);
+      const p = pending.get(msg.reqId);
+      if (!p) return;
+      pending.delete(msg.reqId);
+      if (msg.ok) p.resolve(msg.result);
+      else p.reject(new AgentError(msg.error, msg.code));
+    });
+    proc.on('exit', code => {
+      const wasReady = child === proc;
+      child = null;
+      ready = null;
+      const err = new AgentError(tr('助手进程意外退出，请重试', 'The assistant process exited unexpectedly. Please try again.'));
+      for (const p of pending.values()) p.reject(err);
+      pending.clear();
+      reject(err);
+      if (wasReady && code !== 0) {
+        console.error(`[agent] host exited with code ${code}`);
+        emit('agent-event', { type: 'error', kind: 'other', message: err.message });
+        emit('agent-event', { type: 'done', aborted: true, tokens: 0, cost: 0 });
+      }
+    });
+  });
+  return ready;
+}
+
+async function request(req: AgentHostRequest): Promise<unknown> {
+  await spawn();
+  return new Promise((resolve, reject) => {
+    const reqId = nextId++;
+    pending.set(reqId, { resolve, reject });
+    child!.postMessage({ reqId, request: req });
+  });
+}
+
+/** 界面拿到的错误：缺 key 时消息前缀 missing_key:，界面据此出「填 key」卡 */
+async function call(req: AgentHostRequest): Promise<unknown> {
+  try {
+    return await request(req);
+  } catch (e) {
+    if (e instanceof AgentError && e.code) throw new Error(`${e.code}:${e.message}`);
+    throw e;
+  }
+}
+
+registerCommand('agent_start', a => {
+  const session = typeof a.open === 'string' && a.open ? { open: a.open } : 'new';
+  return call({
+    op: 'start',
+    options: {
+      session,
+      model: a.model as AgentModelId,
+      apiKey: getApiKey('deepseek') || undefined,
+      allowBash: Boolean(a.allowBash),
+    },
+  });
+});
+registerCommand('agent_send', a => call({ op: 'send', text: String(a.text ?? '') }));
+registerCommand('agent_stop', () => (child ? call({ op: 'stop' }) : null));
+registerCommand('agent_answer', a => call({ op: 'answer', id: String(a.id), value: a.value ?? null }));
+registerCommand('agent_set_model', a => call({ op: 'setModel', model: a.model as AgentModelId }));
+registerCommand('agent_close', () => (child ? call({ op: 'close' }) : null));
+registerCommand('agent_list_sessions', () => call({ op: 'list' }));
+registerCommand('agent_rename_session', a => call({ op: 'rename', path: String(a.path), name: String(a.name ?? '') }));
+registerCommand('agent_delete_session', a => call({ op: 'delete', path: String(a.path) }));
+
+export function shutdownAgent(): void {
+  child?.kill();
+  child = null;
+  ready = null;
+}

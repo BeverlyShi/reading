@@ -44,8 +44,10 @@ export function openNodeSqlite(path: string): SqlExecutor & { close(): void } {
         return { rowsAffected: Number(r.changes), lastInsertId: Number(r.lastInsertRowid) };
       }
       // 无参数时走 exec：支持一次执行多条语句（迁移 SQL 就是整段多语句）。
+      // 影响行数取最后一条增删改的（与 plugin-sql 单条语句时一致，CAS 校验要用）。
       sqlite.exec(sql);
-      return { rowsAffected: 0, lastInsertId: 0 };
+      const r = sqlite.prepare('SELECT changes() AS c, last_insert_rowid() AS id').get() as { c: number; id: number };
+      return { rowsAffected: Number(r.c), lastInsertId: Number(r.id) };
     },
     async select<T>(sql: string, params: unknown[] = []): Promise<T> {
       return sqlite.prepare(sql).all(...params.map(toBindable)) as T;
@@ -66,8 +68,14 @@ export function latestSchemaVersion(): number {
  *
  * 库里的 schema 版本比本份 core 认识的更新时（用户跑着更新的 app、core 是旧的），
  * **只告警不崩、也不降级写入**：跳过 migrate，直接把连接给上层用。
+ *
+ * `migrate: false` 给只借用户库来读的旁路进程（内置助手）：迁移只该由 app 自己跑，
+ * 旁路进程的 core 和 app 版本不一致时去迁移，会把库改成 app 不认识的样子。版本对不上只告警。
  */
-export async function openAppDb(dataDir?: string): Promise<SqlExecutor & { close(): void }> {
+export async function openAppDb(
+  dataDir?: string,
+  opts: { migrate?: boolean } = {},
+): Promise<SqlExecutor & { close(): void }> {
   const db = openNodeSqlite(dbPath(dataDir));
 
   const rows = await db
@@ -80,6 +88,13 @@ export async function openAppDb(dataDir?: string): Promise<SqlExecutor & { close
     console.warn(
       `[core/db] 库的 schema 版本 v${current} 高于本进程认识的 v${latest}，跳过迁移、只读式沿用（请升级 core）`
     );
+    return db;
+  }
+
+  if (opts.migrate === false) {
+    if (current !== latest) {
+      console.warn(`[core/db] 库的 schema 版本 v${current} 与本进程认识的 v${latest} 不一致，按约定不迁移，原样沿用`);
+    }
     return db;
   }
 

@@ -15,7 +15,7 @@
  * 喂给核心的适配器，所有导出签名保持不变。
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/platform';
 import { getDb } from './db';
 import { embedQuery, getSiliconflowKey } from './embeddingService';
 import { rerankDocuments } from './rerankService';

@@ -21,7 +21,7 @@ async function readText(source: ParseSource): Promise<string> {
   if (source.type === 'file') return source.file.text();
   // readFile 而不是 readTextFile：前者已在 capabilities 里放行（epub/pdf 走同一条），
   // 解码交给 TextDecoder，不为一个新命令再开一份权限
-  const { readFile } = await import('@tauri-apps/plugin-fs');
+  const { readFile } = await import('@/platform');
   const bytes = await readFile(source.path);
   return new TextDecoder('utf-8').decode(bytes);
 }

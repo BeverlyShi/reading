@@ -11,6 +11,6 @@ import i18n from '@/i18n';
 /** 二次确认：确定返回 true，取消返回 false。 */
 export async function confirmDialog(message: string): Promise<boolean> {
   if (!isTauri()) return window.confirm(message);
-  const { confirm } = await import('@tauri-apps/plugin-dialog');
+  const { confirmDialog: confirm } = await import('@/platform');
   return confirm(message, { okLabel: i18n.t('app:common.ok'), cancelLabel: i18n.t('app:common.cancel') });
 }

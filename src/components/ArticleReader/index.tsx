@@ -1,5 +1,5 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { openUrl } from '@tauri-apps/plugin-opener';
+import { openUrl } from '@/platform';
 import { useTranslation } from 'react-i18next';
 import { getYouTubeVideoId } from '@/services/youtube';
 import { YouTubePlayer } from './YouTubePlayer';

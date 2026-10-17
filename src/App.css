@@ -455,6 +455,18 @@ body {
   color: var(--foreground);
 }
 
+/* Electron 壳的拖窗区域：沿用 Tauri 的 data-tauri-drag-region 标记。区域里能点的东西（按钮、
+   链接、输入框、标签、可拖的卡片……）标成不可拖，否则点击会被拖窗吞掉。 */
+.shell-electron [data-tauri-drag-region] {
+  -webkit-app-region: drag;
+}
+.shell-electron [data-tauri-drag-region] :is(
+  button, a, input, textarea, select, label, summary, iframe,
+  [role], [tabindex], [contenteditable], [draggable='true'], [data-no-drag], .cursor-pointer
+) {
+  -webkit-app-region: no-drag;
+}
+
 /* 引用选取态（照原型 Glow 做法 A）：来源那一栏内缘一圈品牌蓝内阴影，透明度在 .45 ↔ 1 之间缓慢往返；
    新落下的引用块闪一下淡蓝。减弱动态时光环静止在中间亮度，引用块不闪。 */
 .cite-glow {

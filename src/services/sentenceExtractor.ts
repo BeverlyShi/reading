@@ -9,7 +9,7 @@
  * - 通过 Rust 命令 write_chapter_phase1 原子写入三层数据
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/platform';
 import { isTauri } from './env';
 import { isBeforeFirstContent } from '../utils/epubContentUtils';
 import { normalizeHref } from '../utils/hrefUtils';

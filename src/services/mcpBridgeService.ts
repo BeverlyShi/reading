@@ -49,8 +49,7 @@
 import { currentUiLanguage } from '@/i18n';
 import { DIGEST_WRITTEN_EVENT } from './digest/digestFile';
 import { captureAppContext } from './appContextService';
-import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { invoke, listen } from '@/platform';
 import {
   MCP_TOOLS as CORE_MCP_TOOLS,
   McpToolError,

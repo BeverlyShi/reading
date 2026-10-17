@@ -2,7 +2,7 @@
  * projectService.ts — 学习项目（projects）落库层（BEV-176 / B-2）
  *
  * 负责 projects / project_books 的读写。
- * 沿用项目惯例：前端通过 @tauri-apps/plugin-sql 直接读写，isTauri() 守卫。
+ * 沿用项目惯例：前端通过 平台层 @/platform 的数据库 直接读写，isTauri() 守卫。
  *
  * 数据模型来自 A（BEV-157，v20）：projects / project_books；软删列 is_deleted。
  *

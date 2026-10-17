@@ -9,7 +9,7 @@
  * （装的是 dev 构建，装不上去），一律直接当「已是最新」。
  */
 
-import type { Update } from '@tauri-apps/plugin-updater';
+import { checkUpdate, getAppVersion as platformAppVersion, relaunch, type AppUpdate as Update } from '@/platform';
 import { isTauri } from './env';
 import { logError } from './errorLogSink';
 
@@ -32,8 +32,7 @@ export async function checkForUpdateResult(): Promise<UpdateCheckResult> {
   if (!updaterEnabled()) return { status: 'latest' };
 
   try {
-    const { check } = await import('@tauri-apps/plugin-updater');
-    const update = await check();
+    const update = await checkUpdate();
     return update ? { status: 'available', update } : { status: 'latest' };
   } catch (error) {
     void logError({
@@ -59,29 +58,11 @@ export async function downloadAndInstall(
   update: Update,
   onProgress: (downloaded: number, total: number) => void,
 ): Promise<void> {
-  let downloaded = 0;
-  let total = 0;
-
-  await update.downloadAndInstall(event => {
-    switch (event.event) {
-      case 'Started':
-        total = event.data.contentLength ?? 0;
-        onProgress(downloaded, total);
-        break;
-      case 'Progress':
-        downloaded += event.data.chunkLength;
-        onProgress(downloaded, total);
-        break;
-      case 'Finished':
-        onProgress(total || downloaded, total || downloaded);
-        break;
-    }
-  });
+  await update.downloadAndInstall(onProgress);
 }
 
 /** 装完重启进新版本（Windows 的 NSIS passive 安装会自己重启，这里主要给 macOS 用） */
 export async function relaunchApp(): Promise<void> {
-  const { relaunch } = await import('@tauri-apps/plugin-process');
   await relaunch();
 }
 
@@ -89,8 +70,7 @@ export async function relaunchApp(): Promise<void> {
 export async function getAppVersion(): Promise<string | null> {
   if (!isTauri()) return null;
   try {
-    const { getVersion } = await import('@tauri-apps/api/app');
-    return await getVersion();
+    return await platformAppVersion();
   } catch {
     return null;
   }

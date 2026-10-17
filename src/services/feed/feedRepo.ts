@@ -1,7 +1,7 @@
 /**
  * feed/feedRepo.ts — feeds / feed_items / feed_folders 的读写（迁移 v102、v104/v105）。
  *
- * 沿用项目惯例：前端经 @tauri-apps/plugin-sql 直接读写 SQLite，isTauri() 守卫，
+ * 沿用项目惯例：前端经 平台层 @/platform 的数据库 直接读写 SQLite，isTauri() 守卫，
  * 行→对象由 toFeed / toFeedItem 收口。SQL 拼装（列白名单、筛选条件）抽成纯函数放在
  * 顶部，既能单测又不必在测试里起一个真库。
  */

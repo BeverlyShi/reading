@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/platform';
 import { isTauri } from './env';
 import { getDb } from './db';
 import { getParser } from './parsers';

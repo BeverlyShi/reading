@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { Update } from '@tauri-apps/plugin-updater';
+import type { AppUpdate as Update } from '@/platform';
 import {
   Dialog,
   DialogContent,

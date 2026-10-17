@@ -197,11 +197,11 @@ export function FeedManagerPane({ onOpenInbox }: {
   const exportToFile = async () => {
     if (!isTauri()) return;
     try {
-      const { save } = await import('@tauri-apps/plugin-dialog');
+      const { saveDialog: save } = await import('@/platform');
       // i18n-exception: 导出文件的默认文件名（与 OPML 里的标题一致）
       const target = await save({ defaultPath: t('exportFileName'), filters: [{ name: 'OPML', extensions: ['opml'] }] });
       if (!target) return;
-      const { writeTextFile } = await import('@tauri-apps/plugin-fs');
+      const { writeTextFile } = await import('@/platform');
       await writeTextFile(target, exportOpml(feeds, useInboxStore.getState().folders));
       toast.success(t('discover.exported'));
     } catch (error) {

@@ -267,8 +267,15 @@ async function postAnnotation(url: string, body: SpanAnnotationBody): Promise<vo
   throw new Error(`判定挂不上：${last}`);
 }
 
-/** 推一遍 trace + 判定到 Phoenix。成功返回 true；不可达 / 出错打一行警告返回 false，不抛 */
-export async function exportTraceToPhoenix(trace: EvalTrace, opts: PhoenixOptions): Promise<boolean> {
+/**
+ * 推一棵节点树到 Phoenix；annotate 给了就在根 span 上挂一条标注（评测台挂判定）。
+ * 成功返回 true；不可达 / 出错打一行警告返回 false，不抛。app 内置助手每轮的 trace 也走这里。
+ */
+export async function exportSpanTreeToPhoenix(
+  root: SpanNode,
+  opts: PhoenixOptions,
+  annotate?: (spanId: string) => SpanAnnotationBody,
+): Promise<boolean> {
   const url = baseUrl(opts.url);
   if (!(await reachable(url))) {
     warn(`连不上 ${url}，跳过导出（起 Phoenix：uvx --from arize-phoenix phoenix serve）`);
@@ -283,14 +290,19 @@ export async function exportTraceToPhoenix(trace: EvalTrace, opts: PhoenixOption
     spanProcessors: [new SimpleSpanProcessor(exporter)],
   });
   try {
-    const spanId = emit(provider, buildSpanTree(trace));
+    const spanId = emit(provider, root);
     await provider.forceFlush();
-    await postAnnotation(url, buildJudgeAnnotation(spanId, trace.verdict));
+    if (annotate) await postAnnotation(url, annotate(spanId));
     return true;
   } catch (e) {
-    warn(`${trace.caseId} #${trace.attempt} 导出失败：${e instanceof Error ? e.message : String(e)}`);
+    warn(`${root.name} 导出失败：${e instanceof Error ? e.message : String(e)}`);
     return false;
   } finally {
     await provider.shutdown().catch(() => {});
   }
+}
+
+/** 推一遍 trace + 判定到 Phoenix。成功返回 true；不可达 / 出错打一行警告返回 false，不抛 */
+export function exportTraceToPhoenix(trace: EvalTrace, opts: PhoenixOptions): Promise<boolean> {
+  return exportSpanTreeToPhoenix(buildSpanTree(trace), opts, spanId => buildJudgeAnnotation(spanId, trace.verdict));
 }

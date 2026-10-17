@@ -1,5 +1,4 @@
-import Database from '@tauri-apps/plugin-sql';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke, openDatabase, type PlatformDatabase } from '@/platform';
 import { migrate } from '@reading/core/db';
 
 // 迁移定义与推进器已随数据层整体迁入 packages/core（桌面壳与无头 MCP 共用同一份），
@@ -15,11 +14,11 @@ export interface BatchStatement {
   expected_rows?: number;
 }
 
-let initPromise: Promise<Database> | null = null;
+let initPromise: Promise<PlatformDatabase> | null = null;
 
-export function getDb(): Promise<Database> {
+export function getDb(): Promise<PlatformDatabase> {
   if (!initPromise) {
-    initPromise = Database.load('sqlite:reading-sby.db')
+    initPromise = openDatabase('sqlite:reading-sby.db')
       .then(async db => {
         await db.execute('PRAGMA foreign_keys = ON');
         // WAL：写不阻塞读、读不阻塞写，大幅减少后台密集写入下的 "database is locked"

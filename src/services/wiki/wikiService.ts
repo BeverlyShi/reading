@@ -84,14 +84,14 @@ export async function setWikiRoot(path: string): Promise<void> {
  */
 export async function seedWiki(root: string): Promise<void> {
   if (!isTauri()) return;
-  const { invoke } = await import('@tauri-apps/api/core');
+  const { invoke } = await import('@/platform');
   await invoke('wiki_seed', { root, lang: currentUiLanguage() });
 }
 
 /** 弹目录选择器 → 记住根 → 幂等播种骨架。用户取消返回 null。 */
 export async function pickWikiRoot(): Promise<string | null> {
   if (!isTauri()) throw new Error(i18n.t('editor:wikiService.desktopOnly'));
-  const { open } = await import('@tauri-apps/plugin-dialog');
+  const { openDialog: open } = await import('@/platform');
   const picked = await open({ directory: true, multiple: false });
   if (!picked) return null;
   const root = Array.isArray(picked) ? picked[0] : picked;
@@ -105,13 +105,13 @@ export async function pickWikiRoot(): Promise<string | null> {
 
 export async function listTree(root: string): Promise<WikiEntry[]> {
   if (!isTauri()) return [];
-  const { invoke } = await import('@tauri-apps/api/core');
+  const { invoke } = await import('@/platform');
   return await invoke<WikiEntry[]>('wiki_list_tree', { root });
 }
 
 export async function readFile(root: string, rel: string): Promise<string> {
   if (!validateWikiRel(rel)) throw new Error(i18n.t('editor:wikiService.invalidPath'));
-  const { invoke } = await import('@tauri-apps/api/core');
+  const { invoke } = await import('@/platform');
   return await invoke<string>('wiki_read_file', { root, rel });
 }
 
@@ -128,7 +128,7 @@ export async function writeFile(
   opts?: { commit?: boolean },
 ): Promise<void> {
   if (!validateWikiRel(rel)) throw new Error(i18n.t('editor:wikiService.invalidPath'));
-  const { invoke } = await import('@tauri-apps/api/core');
+  const { invoke } = await import('@/platform');
   await invoke('wiki_write_file', { root, rel, content, commit: opts?.commit ?? true });
 }
 
@@ -137,7 +137,7 @@ export async function writeFile(
  * message 给了就用它当提交说明（批量迁移收尾用），否则是「wiki: 更新 <rel>」。
  */
 export async function commitWiki(root: string, rel?: string, message?: string): Promise<void> {
-  const { invoke } = await import('@tauri-apps/api/core');
+  const { invoke } = await import('@/platform');
   await invoke('wiki_commit', { root, rel: rel ?? null, message: message ?? null });
 }
 
@@ -147,7 +147,7 @@ export async function commitWiki(root: string, rel?: string, message?: string): 
  * 格式白名单与 10MB 上限在 Rust 侧，这里只做薄封装。
  */
 export async function readImage(root: string, rel: string): Promise<string> {
-  const { invoke } = await import('@tauri-apps/api/core');
+  const { invoke } = await import('@/platform');
   const img = await invoke<{ mime: string; data: string }>('wiki_read_image', { root, rel });
   return `data:${img.mime};base64,${img.data}`;
 }
@@ -158,19 +158,19 @@ export async function readImage(root: string, rel: string): Promise<string> {
  */
 export async function ensureDir(root: string, dir: string): Promise<void> {
   if (!isTauri()) return;
-  const { invoke } = await import('@tauri-apps/api/core');
+  const { invoke } = await import('@/platform');
   await invoke('wiki_ensure_dir', { root, dir });
 }
 
 export async function createFile(root: string, rel: string, content: string): Promise<void> {
   if (!validateWikiRel(rel)) throw new Error(i18n.t('editor:wikiService.invalidPath'));
-  const { invoke } = await import('@tauri-apps/api/core');
+  const { invoke } = await import('@/platform');
   await invoke('wiki_create_file', { root, rel, content });
 }
 
 /** 删除页面并提交一次 git（Rust 侧 git 失败静默降级） */
 export async function deleteFile(root: string, rel: string): Promise<void> {
   if (!validateWikiRel(rel)) throw new Error(i18n.t('editor:wikiService.invalidPath'));
-  const { invoke } = await import('@tauri-apps/api/core');
+  const { invoke } = await import('@/platform');
   await invoke('wiki_delete_file', { root, rel });
 }

@@ -89,6 +89,9 @@ async function ping(port: number): Promise<boolean> {
 
 /** 按候选表找在跑的 app；找不到返回 null（app 没开是常态，不是异常） */
 export async function discoverApp(): Promise<number | null> {
+  // app 内置助手的子进程：只认起它的那个 app（开发时可能同时开着别的 app 占着 17872）
+  const own = Number(process.env.WENJI_APP_PORT);
+  if (own) return (await ping(own)) ? own : null;
   for (const port of PORT_CANDIDATES) {
     if (await ping(port)) return port;
   }

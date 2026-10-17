@@ -6,8 +6,7 @@
  * 本层负责：① 取百炼 Key 并触发；② 把 `transcribe-progress` 事件转交 UI（BEV-216 消费）；
  * ③ 可选 DeepSeek 清洗——**红线①：绝不改动 ASR 句子边界**，校验失败或任一环节出错即回退原始转写。
  */
-import { invoke } from '@tauri-apps/api/core';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { invoke, listen, type Unlisten as UnlistenFn } from '@/platform';
 import { isTauri } from './env';
 import i18n from '@/i18n';
 import { chatComplete } from './llm/llmClient';

@@ -74,7 +74,7 @@ function syncDocumentLang(lng: string) {
 function syncRustLang(lng: string) {
   if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return;
   const lang = lng === 'en' ? 'en' : 'zh';
-  void import('@tauri-apps/api/core')
+  void import('@/platform')
     .then(({ invoke }) => Promise.all([invoke('set_ui_language', { lang }), invoke('relay_set_lang', { lang })]))
     .catch(e => console.warn('[i18n] failed to sync ui_language to Rust:', e));
 }

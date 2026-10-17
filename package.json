@@ -8,16 +8,18 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
+    "dev:electron": "pnpm --filter @reading/desktop dev",
     "dev:branch": "bash scripts/dev-branch.sh",
     "sw": "bash scripts/dev-view.sh",
-    "test": "vitest run && pnpm --filter @reading/core test",
+    "test": "vitest run && pnpm --filter @reading/core test && pnpm --filter @reading/agent test",
     "test:watch": "vitest",
     "prepare": "git config core.hooksPath .githooks || true",
     "gen:mcp-defs": "node --import tsx/esm scripts/gen-mcp-defs.mjs",
     "plugin:pack": "node scripts/pack-plugin.mjs",
     "feeds:verify": "node scripts/verify-feed-directory.mjs",
     "eval": "node packages/mcp/bin/reading-eval.js",
-    "tsc": "tsc --noEmit && pnpm --filter @reading/core exec tsc --noEmit && pnpm --filter @reading/mcp exec tsc --noEmit"
+    "agent": "node packages/agent/bin/wenji-agent.js",
+    "tsc": "tsc --noEmit && pnpm --filter @reading/core exec tsc --noEmit && pnpm --filter @reading/mcp exec tsc --noEmit && pnpm --filter @reading/agent exec tsc --noEmit && pnpm --filter @reading/desktop exec tsc --noEmit"
   },
   "dependencies": {
     "@base-ui/react": "^1.4.1",

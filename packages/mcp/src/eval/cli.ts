@@ -3,7 +3,7 @@
  *
  *   pnpm eval run [--cases evals/cases/*.json] [--only Q01,Q03] [--model deepseek-flash|claude]
  *                 [--model-id <id>] [--reasoning low|medium] [--runs 3] [--lang zh|en]
- *                 [--system evals/system-prompt.md] [--layout mcp|split] [--real-write] [--max-turns 12]
+ *                 [--system evals/system-prompt.md] [--layout mcp|split] [--kernel bare|full] [--real-write] [--max-turns 12]
  *                 [--phoenix http://127.0.0.1:6006] [--no-phoenix] [--phoenix-project reading-tool-eval] [--skills]
  *   pnpm eval ask "问题" [--dry] [--no-skills] [--layout mcp|split] [--model …] [--lang zh|en] …（选项同 run）
  *   pnpm eval serve [--port 17890]
@@ -35,7 +35,7 @@ const USER_CWD = process.env.READING_EVAL_CWD ?? REPO_ROOT;
 const USAGE = `用法：
   pnpm eval run [--cases <文件或 glob>…] [--only Q01,Q03] [--model deepseek-flash|claude]
                 [--model-id <id>] [--reasoning low|medium] [--runs 3] [--lang zh|en]
-                [--system evals/system-prompt.md] [--layout mcp|split] [--real-write] [--max-turns 12]
+                [--system evals/system-prompt.md] [--layout mcp|split] [--kernel bare|full] [--real-write] [--max-turns 12]
                 [--phoenix http://127.0.0.1:6006] [--no-phoenix] [--phoenix-project reading-tool-eval] [--skills]
   pnpm eval ask "问题" [--dry] [--no-skills] [--layout mcp|split] [--model deepseek-flash|claude] [--lang zh|en]
                 [--system <文件>] [--max-turns 20] [--no-phoenix] …（默认真写、默认带插件 skill）
@@ -62,6 +62,7 @@ const COMMON_OPTIONS = {
   lang: { type: 'string', default: 'zh' },
   system: { type: 'string' },
   layout: { type: 'string', default: 'mcp' },
+  kernel: { type: 'string', default: 'bare' },
   // 不给默认值：run 默认 12 轮，ask 默认 20 轮（手动问的多是写速递这类长任务：读 skill、拿素材、读几篇、写入被退回再改）
   'max-turns': { type: 'string' },
   phoenix: { type: 'string', default: DEFAULT_PHOENIX_URL },
@@ -70,7 +71,7 @@ const COMMON_OPTIONS = {
 } as const;
 
 type CommonValues = {
-  model?: string; 'model-id'?: string; reasoning?: string; lang?: string; system?: string; layout?: string;
+  model?: string; 'model-id'?: string; reasoning?: string; lang?: string; system?: string; layout?: string; kernel?: string;
   'max-turns'?: string; phoenix?: string; 'no-phoenix'?: boolean; 'phoenix-project'?: string;
 };
 
@@ -82,6 +83,8 @@ async function commonRunOptions(values: CommonValues, withSkills: boolean, defau
   }
   if (values.lang !== 'zh' && values.lang !== 'en') fail(`--lang 只能是 zh 或 en，收到「${values.lang}」`);
   if (values.layout !== 'mcp' && values.layout !== 'split') fail(`--layout 只能是 mcp 或 split，收到「${values.layout}」`);
+  if (values.kernel !== 'bare' && values.kernel !== 'full') fail(`--kernel 只能是 bare 或 full，收到「${values.kernel}」`);
+  if (values.kernel === 'full' && values.model !== 'deepseek-flash') fail('--kernel full 只接 DeepSeek（--model deepseek-flash，可用 --model-id deepseek-v4-pro）');
   return {
     model: {
       name: values.model as ModelName,
@@ -91,6 +94,7 @@ async function commonRunOptions(values: CommonValues, withSkills: boolean, defau
     lang: values.lang as 'zh' | 'en',
     systemFile: values.system ? resolve(USER_CWD, values.system) : undefined,
     layout: values.layout as 'mcp' | 'split',
+    kernel: values.kernel as 'bare' | 'full',
     maxTurns: positiveInt(values['max-turns'], 'max-turns') ?? defaultMaxTurns,
     runsDir: RUNS_DIR,
     phoenix: values['no-phoenix'] ? undefined : { url: values.phoenix ?? DEFAULT_PHOENIX_URL, project: values['phoenix-project'] ?? DEFAULT_PHOENIX_PROJECT },

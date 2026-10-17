@@ -35,7 +35,7 @@
  *   src-tauri/src/fts.rs 的剥离函数处理，零 AI 成本。
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/platform';
 import { getDb } from './db';
 import { getSiliconflowKey, embedChapterChunks, createLimiter } from './embeddingService';
 import { chatComplete } from './llm/llmClient';

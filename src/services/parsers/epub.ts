@@ -116,7 +116,7 @@ export class EpubParser implements BookParser {
     if (source.type === 'file') {
       return source.file.arrayBuffer();
     }
-    const { readFile } = await import('@tauri-apps/plugin-fs');
+    const { readFile } = await import('@/platform');
     const bytes = await readFile(source.path);
     return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
   }

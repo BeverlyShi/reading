@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import type { Update } from '@tauri-apps/plugin-updater';
+import type { AppUpdate as Update } from '@/platform';
 
 const mocks = vi.hoisted(() => ({
   isTauri: vi.fn(() => true),
@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('../env', () => ({ isTauri: mocks.isTauri }));
-vi.mock('@tauri-apps/plugin-updater', () => ({ check: mocks.check }));
+vi.mock('@/platform', () => ({ checkUpdate: mocks.check }));
 vi.mock('../errorLogSink', () => ({ logError: mocks.logError }));
 
 import { checkForUpdate, checkForUpdateResult } from '../updater';

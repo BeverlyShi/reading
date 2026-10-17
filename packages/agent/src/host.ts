@@ -1,0 +1,171 @@
+/**
+ * host.ts — 桌面 app 里的助手子进程：收主进程的请求（开会话、发话、停止、回答…），把界面事件推回去。
+ *
+ * 一个子进程只开一个会话：换会话就把旧的关掉再开新的（Pi 一进程只加载一次，配置目录全程不变）。
+ * 写工具照旧经本机 17872 交给 app 执行，和命令行、Claude 桌面版走同一条路。
+ * 消息约定见 @reading/core/agent。
+ */
+
+import type { AgentSession } from '@earendil-works/pi-coding-agent';
+import type {
+  AgentHistoryItem,
+  AgentHostMessage,
+  AgentHostRequest,
+  AgentStarted,
+  AgentStartOptions,
+  PageChange,
+} from '@reading/core/agent';
+
+import { createWenjiAgent, type WenjiAgent } from './agent.js';
+import { MissingApiKeyError } from './models.js';
+import { createRoundTracer, type RoundTracer } from './phoenixTrace.js';
+import { deleteSession, listSessions, renameSession } from './sessions.js';
+
+export interface HostPort {
+  post(message: AgentHostMessage): void;
+  onMessage(listener: (message: { reqId: number; request: AgentHostRequest }) => void): void;
+}
+
+interface ContentPart {
+  type: string;
+  text?: string;
+  thinking?: string;
+  id?: string;
+  name?: string;
+  arguments?: Record<string, unknown>;
+}
+
+function textParts(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return (content as ContentPart[]).filter(p => p.type === 'text').map(p => p.text ?? '').join('');
+}
+
+/** 会话里的消息 → 界面回放用的记录（较早内容整理过的只剩一条分隔线） */
+export function historyOf(messages: AgentSession['messages']): AgentHistoryItem[] {
+  const items: AgentHistoryItem[] = [];
+  const tools = new Map<string, Extract<AgentHistoryItem, { kind: 'tool' }>>();
+  for (const raw of messages as unknown as Array<Record<string, unknown>>) {
+    const role = raw.role;
+    if (role === 'user') {
+      const text = textParts(raw.content).trim();
+      if (text) items.push({ kind: 'user', text });
+    } else if (role === 'assistant') {
+      const parts = (raw.content ?? []) as ContentPart[];
+      const text = parts.filter(p => p.type === 'text').map(p => p.text ?? '').join('').trim();
+      const thinking = parts.filter(p => p.type === 'thinking').map(p => p.thinking ?? '').join('').trim();
+      if (text || thinking) items.push({ kind: 'assistant', text, ...(thinking ? { thinking } : {}) });
+      for (const p of parts) {
+        if (p.type !== 'toolCall' || !p.id) continue;
+        const item = { kind: 'tool' as const, id: p.id, tool: p.name ?? '', args: p.arguments ?? {}, ok: true };
+        tools.set(p.id, item);
+        items.push(item);
+      }
+    } else if (role === 'toolResult') {
+      const item = tools.get(String(raw.toolCallId));
+      if (item && raw.isError) {
+        item.ok = false;
+        item.error = textParts(raw.content);
+      }
+      const changes = ((raw.details as { pageChanges?: PageChange[] } | undefined)?.pageChanges ?? [])
+        .filter(c => c.action !== 'delete');
+      for (const change of changes) items.push({ kind: 'page', change });
+    } else if (role === 'compactionSummary') {
+      items.push({ kind: 'compaction' });
+    }
+  }
+  return items;
+}
+
+export function runHost(port: HostPort): void {
+  let agent: WenjiAgent | null = null;
+  let unsubscribe: (() => void) | null = null;
+  let tracer: RoundTracer | null = null;
+  /** 开发版给了地址才推（WENJI_PHOENIX_URL，见 desktop/agentHost.ts） */
+  const phoenixUrl = process.env.WENJI_PHOENIX_URL?.trim();
+
+  const close = () => {
+    unsubscribe?.();
+    unsubscribe = null;
+    tracer?.dispose();
+    tracer = null;
+    agent?.dispose();
+    agent = null;
+  };
+
+  const start = async (options: AgentStartOptions): Promise<AgentStarted> => {
+    close();
+    const next = await createWenjiAgent({
+      session: options.session,
+      model: options.model,
+      apiKey: options.apiKey,
+      allowBash: options.allowBash,
+    });
+    agent = next;
+    unsubscribe = next.subscribe(event => port.post({ type: 'event', event }));
+    if (phoenixUrl) {
+      tracer = await createRoundTracer(next.session, { url: phoenixUrl, model: () => next.model }).catch(() => null);
+    }
+    return { sessionPath: next.session.sessionFile ?? null, model: next.model, history: historyOf(next.session.messages) };
+  };
+
+  const need = (): WenjiAgent => {
+    if (!agent) throw new Error('助手还没开始');
+    return agent;
+  };
+
+  const handle = async (request: AgentHostRequest): Promise<unknown> => {
+    switch (request.op) {
+      case 'start':
+        return start(request.options);
+      case 'send': {
+        const current = need();
+        tracer?.begin(request.text);
+        // 一轮跑完才 resolve：不等它，结果都走事件
+        current.send(request.text).catch((e: unknown) => {
+          port.post({ type: 'event', event: { type: 'error', kind: 'other', message: (e as Error).message ?? String(e) } });
+          port.post({ type: 'event', event: { type: 'done', aborted: true, tokens: 0, cost: 0 } });
+        });
+        return null;
+      }
+      case 'stop':
+        await agent?.stop();
+        return null;
+      case 'answer':
+        agent?.answer(request.id, request.value);
+        return null;
+      case 'setModel':
+        await need().setModel(request.model);
+        return null;
+      case 'close':
+        close();
+        return null;
+      case 'list': {
+        const lang = agent?.lang ?? 'zh';
+        const list = await listSessions(undefined, lang);
+        return list.filter(s => s.messageCount > 0).map(s => ({ path: s.path, title: s.title, modified: s.modified.getTime() }));
+      }
+      case 'rename':
+        await renameSession(request.path, request.name);
+        return null;
+      case 'delete':
+        if (agent && agent.session.sessionFile === request.path) close();
+        await deleteSession(request.path);
+        return null;
+    }
+  };
+
+  port.onMessage(({ reqId, request }) => {
+    handle(request).then(
+      result => port.post({ type: 'reply', reqId, ok: true, result }),
+      (e: unknown) => port.post({
+        type: 'reply',
+        reqId,
+        ok: false,
+        error: (e as Error)?.message ?? String(e),
+        ...(e instanceof MissingApiKeyError ? { code: 'missing_key' } : {}),
+      }),
+    );
+  });
+  port.post({ type: 'ready' });
+}

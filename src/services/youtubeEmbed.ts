@@ -8,7 +8,7 @@
  * 结果按 videoId 在内存里缓存到本次会话结束，null 也缓存——探不出来就别反复探。
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/platform';
 import { isTauri } from '@/services/env';
 
 const cache = new Map<string, boolean | null>();

@@ -159,3 +159,77 @@ export function createReadingAgent(opts: ReadingAgentOptions): ReadingAgent {
     ],
   };
 }
+
+// ── 两种内核 ─────────────────────────────────────────────────────────────────
+//
+// bare（默认）= 上面的 createReadingAgent：只有 Pi 的循环 + 六件工具，系统提示词由评测台拼。
+// full = 内置助手本体（packages/agent 的 createWenjiAgent，完整版 Pi）：提示词、守门、skill、读 wiki 的
+// 工具都和用户用到的一样，评测测到的就是产品。agent 包依赖本包（复用分发），本包不能反过来声明依赖它，
+// 所以按路径动态加载（tsx 直接跑 TS 源码）。
+
+export type KernelName = 'bare' | 'full';
+
+/** 一遍评测里内核要给 runAttempt 的东西（两种内核同一个形状） */
+export interface EvalRun {
+  trace: TraceCollector;
+  model: { provider: string; id: string; reasoning?: string };
+  tools: Array<{ name: string; descriptionChars: number; rulesChars: number }>;
+  /** 实际发给模型的系统提示词（进 trace） */
+  systemPrompt: string;
+  /** 跑到停 */
+  prompt(text: string): Promise<void>;
+  abort(): void;
+  /** 模型调用失败时 Pi 不一定抛，错误留在这里 */
+  errorMessage(): string | undefined;
+  messages(): unknown[];
+  dispose(): void;
+}
+
+/** 工具调用的替换：dry 模式拦写入、get_app_context 固定当 app 没开（口径同 toAgentTool） */
+export type EvalToolOverride = (tool: string, args: Record<string, unknown>) => Promise<unknown> | undefined;
+
+export function evalToolOverride(ports: DispatchPorts, writeMode: 'dry' | 'real'): EvalToolOverride {
+  return (tool, args) => {
+    if (writeMode === 'dry' && isInterceptedWrite(tool, args)) return Promise.resolve(dryRunText(args));
+    if (NO_APP_TOOLS.includes(tool)) return execute(tool, args, { ...ports, isAppRunning: async () => false });
+    return undefined;
+  };
+}
+
+export interface FullKernelArgs {
+  model: ModelChoice;
+  lang: 'zh' | 'en';
+  maxTurns: number;
+  ports: DispatchPorts;
+  wikiRoot: string;
+  trace: TraceCollector;
+  overrideTool: EvalToolOverride;
+}
+
+export type FullKernelFactory = (args: FullKernelArgs) => Promise<Omit<EvalRun, 'trace'>>;
+
+/** packages/agent/src/evalKernel.ts：本文件在 packages/mcp/src/eval/ */
+const FULL_KERNEL_URL = new URL('../../../agent/src/evalKernel.ts', import.meta.url).href;
+
+export async function loadFullKernel(): Promise<FullKernelFactory> {
+  const mod = (await import(FULL_KERNEL_URL)) as { createEvalKernel: FullKernelFactory };
+  return mod.createEvalKernel;
+}
+
+export function bareRun(opts: ReadingAgentOptions): EvalRun {
+  const { agent, trace, model, tools } = createReadingAgent(opts);
+  return {
+    trace,
+    model,
+    tools,
+    systemPrompt: opts.systemPrompt,
+    async prompt(text) {
+      await agent.prompt(text);
+      await agent.waitForIdle();
+    },
+    abort: () => agent.abort(),
+    errorMessage: () => agent.state.errorMessage,
+    messages: () => [...agent.state.messages],
+    dispose: () => {},
+  };
+}

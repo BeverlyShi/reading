@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
-import { openUrl } from '@tauri-apps/plugin-opener';
+import { openUrl } from '@/platform';
 import {
   Dialog,
   DialogContent,
@@ -14,6 +14,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ConnectClaudeSection } from '@/components/ConnectClaudeSection';
 import { ExtensionImportSection } from '@/components/ExtensionImportSection';
+import { AgentSettingsSection } from '@/components/agent/AgentSettingsSection';
+import { agentAvailable } from '@/services/agentService';
 import { getApiKey } from '@/services/translationService';
 import { getSiliconflowKey, saveSiliconflowKey } from '@/services/embeddingService';
 import { getDashscopeKey, saveDashscopeKey } from '@/services/transcriptionService';
@@ -244,6 +246,13 @@ export function ApiKeySettingsDialog({ open, onOpenChange }: ApiKeySettingsDialo
             value={bochaDraft}
             onChange={setBochaDraft}
           />
+
+          {/* 内置助手：执行命令开关（只有 Electron 版有助手） */}
+          {agentAvailable() && (
+            <div className="pt-4 border-t">
+              <AgentSettingsSection />
+            </div>
+          )}
 
           {/* 连接 Claude（云端中转）：状态 + 配对码，同样不参与本弹窗的保存/取消 */}
           <div className="pt-4 border-t">
