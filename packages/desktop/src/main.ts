@@ -11,9 +11,15 @@
 import path from 'node:path';
 import { app, BrowserWindow, Menu, shell, type MenuItemConstructorOptions } from 'electron';
 import { APP_IDENTIFIER } from '@reading/core/paths';
-import { closeDb } from './db';
+import { closeDb, openDb } from './db';
 import { registerHttpProxy } from './http';
 import { registerIpc } from './ipc';
+import { startLocalServer } from './localServer';
+import { shutdownRelay, startRelay } from './relay';
+import './articleImages';
+import './transcribe';
+import './zhihu';
+import { registerPreviewCommands } from './preview';
 import { registerProtocolHandlers, registerSchemes } from './protocol';
 
 const DEV_URL = process.env.WENJI_RENDERER_URL;
@@ -127,8 +133,16 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(buildMenu());
   registerProtocolHandlers(path.join(__dirname, '..', 'dist'));
   registerIpc();
+  if (isDev) registerPreviewCommands();
   registerHttpProxy();
   createWindow();
+  // 浏览器插件导入、Claude 桌面版 MCP、助手写入都走这个本地服务；起不来只打日志
+  void startLocalServer();
+  // 云端中转：开发版默认不连（和正在跑的正式版共用一个设备身份，两边会互相顶掉），WENJI_RELAY=1 才连
+  if (!isDev || process.env.WENJI_RELAY === '1') {
+    openDb();
+    void startRelay();
+  }
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -140,5 +154,6 @@ app.on('window-all-closed', () => {
 });
 
 app.on('will-quit', () => {
+  shutdownRelay();
   closeDb();
 });

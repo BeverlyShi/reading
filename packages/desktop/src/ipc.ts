@@ -9,9 +9,8 @@ import path from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, shell, type OpenDialogOptions } from 'electron';
 import { getAppDataDir } from '@reading/core/paths';
 import { tr } from '@reading/core/uiLang';
-import { registerCommand, runCommand } from './commands';
+import { runCommand } from './commands';
 import { dbExecute, dbSelect, openDb } from './db';
-import { allowMediaFile } from './protocol';
 
 interface DialogFilter {
   name: string;
@@ -41,7 +40,6 @@ export function emit(name: string, payload: unknown): void {
 export function registerIpc(): void {
   // ── 命令 ──
   ipcMain.handle('wenji:cmd', (_e, cmd: string, args?: Record<string, unknown>) => runCommand(cmd, args ?? {}));
-  registerCommand('allow_media_file', a => allowMediaFile(a.path));
 
   // ── 数据库 ──
   ipcMain.handle('wenji:db:load', (_e, url: string) => {
