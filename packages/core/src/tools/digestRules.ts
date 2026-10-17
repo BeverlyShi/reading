@@ -1,5 +1,5 @@
 /**
- * tools/digestRules.ts — write_feed_digest 的正文校验与规范化（开发方案 §2.4）。
+ * tools/digestRules.ts — 写速递（edit_page kind=速递）的正文校验与规范化（开发方案 §2.4）。
  *
  * 模型写的速递 Markdown 落盘前要过这一关：结构（今日总结段 + 分类节 + 值得留意 + 其余）、
  * 出处（每段至少一个 `[[feed:短ID]]`，且指向这次窗口里的条目）、研究主题链接、冲突写法、
@@ -331,8 +331,8 @@ function checkFeedRefs(
     const items = ctx.feedMatches.get(ref) ?? [];
     if (items.length === 0) {
       problems.push(pick(lang, {
-        zh: `第 ${line} 行的角标 [[feed:${ref}]] 找不到条目：短 ID 照抄 check_feeds(action="digest_material") 给的 item。`,
-        en: `The citation [[feed:${ref}]] on line ${line} matches no item: copy the short ID from item in check_feeds(action="digest_material").`,
+        zh: `第 ${line} 行的角标 [[feed:${ref}]] 找不到条目：短 ID 照抄 check_feeds(action="list") 给的 item。`,
+        en: `The citation [[feed:${ref}]] on line ${line} matches no item: copy the short ID from item in check_feeds(action="list").`,
       }));
     } else if (items.length > 1) {
       problems.push(pick(lang, {
@@ -349,9 +349,9 @@ function checkFeedRefs(
     } else if (!ctx.windowItemIds.has(items[0].id)) {
       problems.push(pick(lang, {
         zh: `第 ${line} 行的角标 [[feed:${ref}]]（${items[0].title}）不在这次速递的窗口里：`
-          + '只能引用 check_feeds(action="digest_material") 列出的条目。',
+          + '只能引用 check_feeds(action="read", digest=…) 给出的素材时间范围内拉到的条目。',
         en: `The citation [[feed:${ref}]] (${items[0].title}) on line ${line} is outside this briefing's window: `
-          + 'cite only items listed by check_feeds(action="digest_material").',
+          + 'cite only items fetched within the material time range given by check_feeds(action="read", digest=…).',
       }));
     } else {
       resolved.set(ref, items[0].id);

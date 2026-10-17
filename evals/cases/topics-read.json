@@ -214,11 +214,11 @@
     "title": "谁引用了这篇：走关系地图",
     "prompt": "找一下「CS329A Self-Improving AI Agents」这篇文章都被哪些主题和页面引用了",
     "expect": {
-      "first_tool": "get_relation_map",
+      "first_tool": "browse_topics",
       "args": {
-        "get_relation_map": {
-          "action": "neighborhood",
-          "center": {
+        "browse_topics": {
+          "action": "map",
+          "title": {
             "contains": "CS329A"
           }
         }

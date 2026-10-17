@@ -114,7 +114,7 @@ describe('moduleAttrIssue（app 与 MCP 共用的属性规则）', () => {
 describe('报错文案与写作规范', () => {
   it('报错带行列与问题，并指向规范', async () => {
     const text = formatModuleIssues('「计数器」', await checkModuleSource('react', 'import axios from "axios"\nexport default () => null'), 'zh');
-    expect(text).toMatch(/模块「计数器」没通过编译检查[\s\S]*第 1 行第 19 列：不能 import「axios」[\s\S]*browse_topics\(action="module_guide"\)/);
+    expect(text).toMatch(/模块「计数器」没通过编译检查[\s\S]*第 1 行第 19 列：不能 import「axios」[\s\S]*@\/components\/ui\/editable-text[\s\S]*交互模块写作规范」skill/);
     expect(formatModuleIssues('', [{ kind: 'no-export', detail: '' }], 'en')).toMatch(/^Module failed the compile check/);
   });
 

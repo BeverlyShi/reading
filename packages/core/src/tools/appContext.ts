@@ -21,6 +21,7 @@ export type AppContextView =
   | 'materials'
   | 'reader'
   | 'feeds'
+  | 'digest'
   | 'feed_item'
   | 'feed_manager'
   | 'map'
@@ -42,6 +43,8 @@ export interface AppContext {
   book?: { title: string; short_id: string };
   /** 当前订阅条目：short_id 可原样填回 check_feeds 的 read */
   feed_item?: { title: string; short_id: string };
+  /** 正在看的速递是哪一天（YYYY-MM-DD）：可原样填回 check_feeds read 的 digest */
+  digest?: string;
   /** 选中文字，≤ SELECTION_MAX 字，超出截断并在末尾加「…」 */
   selection?: string;
   open_tabs?: { title: string; kind: string }[];
@@ -64,7 +67,7 @@ export function clipSelection(text: string | null | undefined): string | undefin
   return `${chars.slice(0, SELECTION_MAX).join('')}…`;
 }
 
-/** 原文在 open_tabs 里的类型说法（与 browse_topics / get_relation_map 的 kind 枚举同一个词） */
+/** 原文在 open_tabs 里的类型说法（与 browse_topics 的 kind 枚举同一个词） */
 export const BOOK_KIND_LABEL = '原文';
 
 /** wiki 页面类型 → 对外说法（同 browse_topics 的术语表）；表外的类型返回 undefined，由调用方省略 */

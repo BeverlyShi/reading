@@ -77,5 +77,5 @@ pnpm eval export <runId>            # 把某次跑批的 trace 补推到 Phoenix
 - 读工具读的是你本机真实的库，题目里提到的主题名、订阅源名要是你库里真有的，结果才有意义。
 - `get_app_context`（看 app 现场）在评测里**永远回「app 没开」**（`app_running: false`），本机 app 开着也一样：
   现场随你跑批那一刻在 app 里点到哪而变，题目就不可复现了。出这类题考的是「没有现场时会不会先问用户」。
-- `sample.json` 是两道示例：S01 读（问更新 → 期望先调 check_feeds(action=overview) 且不传 period），S02 写
+- `sample.json` 是两道示例：S01 读（问更新 → 期望先调 check_feeds(action=list) 且不传 period），S02 写
   （删主题 → 期望先跟用户确认、不直接调 manage_topics）。S02 里的主题名换成你库里有的。

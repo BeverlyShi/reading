@@ -20,7 +20,6 @@ const here = dirname(fileURLToPath(import.meta.url));
 const EXPECTED_TOOLS = [
   'check_feeds', 'manage_feeds',
   'browse_topics', 'manage_topics', 'edit_page',
-  'get_relation_map',
   'get_app_context',
 ];
 

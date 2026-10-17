@@ -1,13 +1,13 @@
 [
   {
     "id": "G01",
-    "title": "找内置源走 directory 不走 check_feeds",
+    "title": "找内置源走 manage_feeds list 不走 check_feeds",
     "prompt": "看看内置的订阅源里面有哪些杂志、文学相关的",
     "expect": {
       "first_tool": "manage_feeds",
       "args": {
         "manage_feeds": {
-          "action": "directory"
+          "action": "list"
         }
       },
       "forbid_tools": [

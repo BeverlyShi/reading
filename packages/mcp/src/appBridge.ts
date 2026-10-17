@@ -33,10 +33,10 @@ function timeoutFor(tool: string): number {
   return tool === 'manage_topics' ? IMPORT_TIMEOUT_MS : CALL_TIMEOUT_MS;
 }
 
-/** app 没开时说的那句话：读三件与写速递照常可用这件事要点明，否则模型会以为整套工具都废了 */
+/** app 没开时说的那句话：读两件与写速递照常可用这件事要点明，否则模型会以为整套工具都废了 */
 const READONLY_STILL_WORKS =
-  '（读的三件 check_feeds / browse_topics / get_relation_map 与写信息速递的 edit_page（action=create、kind=速递）'
-  + '不受影响，app 关着也能用；check_feeds 这时只读库、不拉新。）';
+  '（读的两件 check_feeds / browse_topics 与写信息速递的 edit_page（action=create、kind=速递）'
+  + '不受影响，app 关着也能用；check_feeds 这时只读库、不拉新，browse_topics 的 map 要 app 开着。）';
 
 const NOT_RUNNING: Record<string, string> = {
   manage_feeds:
@@ -57,10 +57,6 @@ const NOT_RUNNING: Record<string, string> = {
     + READONLY_STILL_WORKS,
   browse_topics:
     'Reading app 未在运行，browse_topics 本该直接读本地库、不需要 app；'
-    + '走到这里说明接线有问题，请让用户打开 Reading app 后重试。'
-    + READONLY_STILL_WORKS,
-  get_relation_map:
-    'Reading app 未在运行，get_relation_map 本该直接读本地库、不需要 app；'
     + '走到这里说明接线有问题，请让用户打开 Reading app 后重试。'
     + READONLY_STILL_WORKS,
 };

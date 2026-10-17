@@ -5,7 +5,7 @@
  * 本地依赖都由调用方注入，这里只管选路。
  *
  * 选路两条：
- *  1. LOCAL_MCP_TOOLS（读三件与 get_app_context）与 edit_page 的速递 create（kind=速递）**先试 app**：开着就转发过去
+ *  1. LOCAL_MCP_TOOLS（读两件与 get_app_context）与 edit_page 的速递 create（kind=速递）**先试 app**：开着就转发过去
  *     （那侧能拉新、能现抓全文、写完速递订阅页立刻刷新），没开才在本进程里执行；
  *  2. 其余写工具（manage_feeds / manage_topics / edit_page 的其余调用）一律转发，app 没开由 callApp 说清楚。
  */
@@ -13,16 +13,13 @@
 import {
   LOCAL_MCP_TOOLS,
   MCP_TOOLS,
-  RELATION_MAP_APP_REQUIRED_TEXT,
   asString,
   browseTopics,
   checkFeeds,
   editPage,
   headlessAppContext,
   isDigestKind,
-  McpToolError,
   pendingToolError,
-  pick,
   type McpToolDeps,
 } from '@reading/core/tools';
 
@@ -36,8 +33,8 @@ export interface DispatchPorts {
 }
 
 /**
- * app 没开时在本进程里执行——**除了 get_relation_map**：页面之间的关系只存在 wiki 索引里，
- * 本地这一侧读不到，半张图比没有更误导，所以整件直接让用户去开 app。
+ * app 没开时在本进程里执行。browse_topics 的 map 例外：页面之间的关系只存在 wiki 索引里，
+ * 本地这一侧读不到（依赖里没有 getRelationMap），topicMap 自己会如实让用户去开 app。
  *
  * 读工具的本地档是**降级版**：依赖里没有 app 独有的那几件能力（拉新、现抓全文、读 wiki 页面），
  * 工具自己会在返回里注明。edit_page 的速递 create 本地档不降级：速递是 wiki 根下的普通文件，直接写；
@@ -54,7 +51,6 @@ export async function runLocally(
     case 'edit_page':
       if (isDigestCreate(tool, args)) return editPage(args, deps);
       throw new AppBridgeError(appNotRunning('edit_page'));
-    case 'get_relation_map': throw new McpToolError(pick(await deps.uiLanguage(), RELATION_MAP_APP_REQUIRED_TEXT));
     // 现场只在 app 里：没开就如实回「没有现场」，让模型去问用户
     case 'get_app_context': return headlessAppContext(await deps.uiLanguage());
     // 可本地执行的清单里新添的工具还没写本地这一档时会落到这里，照旧说一句人话
@@ -62,7 +58,7 @@ export async function runLocally(
   }
 }
 
-/** edit_page 写速递（action=create、kind=速递）：和读三件同一条路，app 没开也能在本进程写 */
+/** edit_page 写速递（action=create、kind=速递）：和读两件同一条路，app 没开也能在本进程写 */
 function isDigestCreate(tool: string, args: Record<string, unknown>): boolean {
   return tool === 'edit_page' && asString(args.action).trim().toLowerCase() === 'create' && isDigestKind(args.kind);
 }

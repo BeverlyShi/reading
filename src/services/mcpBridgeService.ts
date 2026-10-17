@@ -19,6 +19,8 @@
  * core，本文件只补取数与写入依赖：订阅那几件、wiki 页面索引与单页读取、主题的新建 / 改名 /
  * 改状态 / 删除 / 归属、页面的建 / 写 / 改页头 / 删）、批 5 接上了 get_relation_map（建图的引擎
  * 是 app 内那份 relationMap.ts，core 只拿一张窄图算概览与邻域）。
+ * 工具面 V3 批 4（2026-10-17）：get_relation_map 并进 browse_topics 的 map，七件收成六件；
+ * write_feed_digest 并进 edit_page（kind=速递），manage_feeds 补齐 list / update / mark。
  * 页面写盘之后除了刷单页索引，还要 noteExternalWrite 通知正开着这一页的编辑器（撞写防护，
  * 见 useWikiDocument）：没有未保存改动就自动重载，有就出提示条让用户选一边。
  * browse_library 已从清单下架（由 browse_topics 取代），实现留着给后面批次复用；import_article
@@ -56,7 +58,6 @@ import {
   browseTopics,
   checkFeeds,
   editPage,
-  getRelationMap,
   manageFeeds,
   manageTopics,
   DIGEST_DIR,
@@ -259,9 +260,9 @@ export const productionMcpToolDeps: McpToolDeps = {
   },
   fetchFullContent: async url => (await import('./feed/fetchFullContent')).fetchFullContent(url),
   discoverFeed: async target => (await import('./feed/discoverFeed')).discoverFeed(target),
-  followFeed: async feedUrl => {
+  followFeed: async (feedUrl, folderId) => {
     const { useInboxStore } = await import('../stores/inboxStore');
-    const feed = await useInboxStore.getState().addFeed(feedUrl);
+    const feed = await useInboxStore.getState().addFeed(feedUrl, folderId ?? null);
     const { total } = await (await import('./feed/feedRepo')).countItemsByFeed(feed.id);
     return { feedId: feed.id, title: feed.title, siteUrl: feed.siteUrl, itemCount: total };
   },
@@ -269,6 +270,36 @@ export const productionMcpToolDeps: McpToolDeps = {
   unfollowFeed: async feedId => {
     const { useInboxStore } = await import('../stores/inboxStore');
     await useInboxStore.getState().deleteFeed(feedId);
+  },
+  // 改设置、分类、条目状态：一律走 inboxStore（同 app 里的那几个按钮），侧栏、列表与蓝点跟着变
+  updateFeeds: async (feedIds, patch) => {
+    const { useInboxStore } = await import('../stores/inboxStore');
+    const store = useInboxStore.getState();
+    if (patch.paused !== undefined) await store.setFeedsEnabled(feedIds, !patch.paused);
+    if (patch.folderId !== undefined) await store.setFeedsFolder(feedIds, patch.folderId);
+    const fields = {
+      ...(patch.intervalMin !== undefined ? { intervalMin: patch.intervalMin } : {}),
+      ...(patch.title !== undefined ? { title: patch.title } : {}),
+    };
+    if (Object.keys(fields).length) for (const feedId of feedIds) await store.updateFeed(feedId, fields);
+  },
+  createFeedFolder: async name => {
+    const { useInboxStore } = await import('../stores/inboxStore');
+    const folder = await useInboxStore.getState().createFolder(name);
+    return { id: folder.id, name: folder.name, position: folder.sortOrder };
+  },
+  renameFeedFolder: async (folderId, name) => {
+    const { useInboxStore } = await import('../stores/inboxStore');
+    await useInboxStore.getState().renameFolder(folderId, name);
+  },
+  deleteFeedFolder: async folderId => {
+    const { useInboxStore } = await import('../stores/inboxStore');
+    await useInboxStore.getState().deleteFolder(folderId);
+  },
+  setFeedItemsStatus: async (itemIds, status) => {
+    const { useInboxStore } = await import('../stores/inboxStore');
+    await useInboxStore.getState().setItemsStatus(itemIds, status);
+    await useInboxStore.getState().refreshUnseenToday();
   },
   listFeedDirectory: async () => {
     const { loadFeedDirectory } = await import('./feed/directory');
@@ -500,7 +531,6 @@ export async function executeMcpTool(
     case 'browse_topics': return browseTopics(args, deps);
     case 'manage_topics': return manageTopics(args, deps);
     case 'edit_page': return editPage(args, deps);
-    case 'get_relation_map': return getRelationMap(args, deps);
     case 'get_app_context': return captureAppContext();
     default:
       // i18n-exception: 返回给 Claude 的 MCP 结果

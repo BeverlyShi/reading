@@ -1,8 +1,9 @@
 /**
  * tools/browseTopics.ts — browse_topics 的工具语义层：主题 tab 的唯一读入口。
  *
- * action 必传、四选一（工具面 V3 批 3）：list = 按类型列清单（kind 与 topic 至少一个）、search = 关键词找、
- * read = 读一篇（原文与页面同一入口）、module_guide = 模块写作规范。这个 action 用不上的参数传了就忽略，
+ * action 必传、四选一（工具面 V3 批 4）：list = 列清单（什么都不传 = 主题清单）、search = 关键词找、
+ * read = 读一篇（原文与页面同一入口）、map = 以一篇为中心的关系图（原 get_relation_map，见 topicMap.ts）。
+ * 模块写作规范已从这里下架，改成「交互模块写作规范」skill。这个 action 用不上的参数传了就忽略，
  * 并在返回里说清忽略了谁——模型偶尔会把上一轮的参数原样带上，静默忽略它只会让它以为答的是另一个问题。
  *
  * kind 六个固定值：主题 / 原文 / 总结 / 概念 / 实体 / 摘录。内容总结（sources/、type source）已退役，
@@ -20,16 +21,16 @@
  */
 
 import {
-  asString, ignoredArgsText, isoTime, readActionArg, unusedArgs, withIgnored, type ReadAction,
+  asString, ignoredArgsText, isoTime, missingArgError, readActionArg, unusedArgs, withIgnored, type ReadAction,
 } from './args.js';
 import { formatArg } from './format.js';
 import { matchByName } from './fuzzy.js';
 import { collapseModules, moduleId, moduleListText } from './moduleFold.js';
-import { moduleGuide } from './moduleGuide.js';
 import { pick, type Bilingual } from './lang.js';
 import { ownedByTopic, pickNamed, stripCode, topicOwnerText, unmatchedText, wikiPageFacts, type CandidateFacts } from './pickNamed.js';
 import { toPlainText } from './plainText.js';
 import { paginateText, truncateList } from './truncate.js';
+import { topicMap } from './topicMap.js';
 import { WIKI_LINK_INNER, wikiLinkText } from '../wikiMarkup.js';
 import { parseIndentedModuleFence } from '../wikiModuleFence.js';
 import {
@@ -1205,8 +1206,8 @@ async function readPage(
           + 'To change this page use edit_page; exact replacements must copy the text above verbatim.',
       }),
     ...(refs ? [] : [pick(lang, {
-      zh: '这一次取不到关系图，没给「谁引用了它」；要看引用关系用 get_relation_map。',
-      en: 'The relation map was unavailable this time, so referenced_by is missing; use get_relation_map for references.',
+      zh: '这一次取不到关系图，没给「谁引用了它」；要看引用关系用 action="map"。',
+      en: 'The relation map was unavailable this time, so referenced_by is missing; use action="map" for references.',
     })]),
   ];
 
@@ -1246,8 +1247,8 @@ async function readModule(
       zh: `「${page.title}」里没有模块「${rawId}」。`,
       en: `"${page.title}" has no module "${rawId}". `,
     }) + moduleListText(modules, lang) + pick(lang, {
-      zh: 'module 填占位里的 id（如 m1）；要看写法规范用 action="module_guide"。',
-      en: 'Pass the id from the placeholder (e.g. m1) as module; for the writing guide use action="module_guide".',
+      zh: 'module 填占位里的 id（如 m1）。',
+      en: 'Pass the id from the placeholder (e.g. m1) as module.',
     }));
   }
   const attrs = parseIndentedModuleFence(module.raw)?.attrs;
@@ -1278,10 +1279,10 @@ async function readModule(
     code: text,
     ...paging,
     note: [paging.note, pick(lang, {
-      zh: `改这个模块用 edit_page(action="edit_module", page, module="${id}", code=…)，只传要改的字段；`
-        + 'state 和 texts 默认保留。写法拿不准先读 browse_topics(action="module_guide")。',
-      en: `To change this module use edit_page(action="edit_module", page, module="${id}", code=…), passing only what changes; `
-        + 'state and texts are kept by default. If unsure how to write it, read browse_topics(action="module_guide") first.',
+      zh: `改这个模块用 edit_page(action="edit", title, module="${id}", code=…)，只传要改的字段；`
+        + 'state 和 texts 默认保留。写法按「交互模块写作规范」skill 来。',
+      en: `To change this module use edit_page(action="edit", title, module="${id}", code=…), passing only what changes; `
+        + 'state and texts are kept by default. Follow the "interactive-modules" skill for how to write it.',
     })].filter(Boolean).join(pick(lang, { zh: '。', en: '. ' })),
   };
 }
@@ -1296,10 +1297,8 @@ async function readOne(
   const module = asString(args.module).trim();
   if (module.toLowerCase() === 'guide') {
     throw new McpToolError(pick(lang, {
-      zh: '模块写作规范是单独的 action：传 action="module_guide"（不用别的参数）。'
-        + 'read 的 module 只填占位里的模块 id（如 m1）。',
-      en: 'The module writing guide is its own action: pass action="module_guide" (no other parameters). '
-        + 'In read, module only takes a placeholder id such as m1.',
+      zh: '模块写作规范已下架，改成「交互模块写作规范」skill。read 的 module 只填占位里的模块 id（如 m1）。',
+      en: 'The module writing guide has moved into the "interactive-modules" skill. In read, module only takes a placeholder id such as m1.',
     }));
   }
   const world = await loadWorld(deps);
@@ -1334,15 +1333,9 @@ async function readOne(
 async function list(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
   const kind = kindArg(asString(args.kind), lang);
   const topicName = asString(args.topic).trim();
-  if (!kind && !topicName) {
-    throw new McpToolError(pick(lang, {
-      zh: 'action=list 要传 kind 或 topic（至少一个）：'
-        + `kind=${KINDS.join(' / ')} 按类型列清单（可再加 topic 只看一个主题）；只传 topic 看这个主题里有什么。`,
-      en: 'action=list needs kind or topic (at least one): '
-        + `kind=${KINDS.join(' / ')} lists one kind (add topic to see one topic only); topic alone shows what that topic holds.`,
-    }));
-  }
   const world = await loadWorld(deps);
+  // 什么都不传 = 主题清单（同 kind=主题）
+  if (!kind && !topicName) return listTopicKinds(args, world, deps, lang);
   if (topicName && (!kind || kind === '主题')) {
     return topicContents(resolveTopic(topicName, world, lang), args, world, deps, lang);
   }
@@ -1358,8 +1351,8 @@ const ACTIONS: readonly ReadAction[] = [
   {
     action: 'list',
     usage: {
-      zh: '按类型列清单，kind 与 topic 至少传一个；kind=主题 时 status 可选',
-      en: 'list by kind; pass kind or topic (at least one); status optional with kind=主题',
+      zh: '列清单：什么都不传 = 主题清单（status 可选），topic = 一个主题的全貌，kind = 全库这一类',
+      en: 'list: nothing = all Topics (status optional), topic = everything in one Topic, kind = that kind across the library',
     },
   },
   { action: 'search', usage: { zh: '关键词找，必传 query，topic / kind 可选', en: 'keyword search; query required, topic / kind optional' } },
@@ -1370,7 +1363,10 @@ const ACTIONS: readonly ReadAction[] = [
       en: 'read one source or page; title required, topic / kind / module / offset / max_chars optional',
     },
   },
-  { action: 'module_guide', usage: { zh: '模块写作规范，不用别的参数', en: 'module writing guide, no other parameters' } },
+  {
+    action: 'map',
+    usage: { zh: '以一篇为中心的关系图，必传 title，kind / hops 可选', en: 'relation graph around one item; title required, kind / hops optional' },
+  },
 ];
 
 /** 每个 action 认哪些参数，其余传了就忽略并注明（camelCase 是模型偶尔抄错的写法，照收） */
@@ -1378,25 +1374,26 @@ const ACTION_ARGS: Record<string, readonly string[]> = {
   search: ['query', 'topic', 'kind'],
   // page / book 是改名前的旧参数，当 title 的别名照收
   read: ['title', 'page', 'book', 'kind', 'topic', 'module', 'offset', 'max_chars', 'maxChars'],
-  module_guide: [],
+  // center 是 get_relation_map 时代的旧参数，当 title 的别名照收
+  map: ['title', 'center', 'kind', 'hops'],
 };
 
-/** list 认哪些参数：status 只对 list(kind=主题) 有用，看一个主题的全貌时传了就忽略 */
+/** list 认哪些参数：status 只对主题清单有用，看一个主题的全貌时传了就忽略 */
 function listArgs(args: Record<string, unknown>): readonly string[] {
-  const topicList = canonicalKind(asString(args.kind).trim()) === '主题' && !asString(args.topic).trim();
+  const kind = canonicalKind(asString(args.kind).trim());
+  const topicList = (!kind || kind === '主题') && !asString(args.topic).trim();
   return topicList ? ['kind', 'status'] : ['kind', 'topic'];
 }
 
-/** 每个 action 的必传参数缺了怎么说 */
-function missingArg(action: string, name: string, lang: McpUiLanguage): McpToolError {
-  return new McpToolError(pick(lang, {
-    zh: `action=${action} 要传 ${name}。`,
-    en: `action=${action} needs ${name}.`,
-  }));
-}
+/** 缺必传参数时附一条照着就能调对的示例 */
+const EXAMPLES: Record<string, Record<string, string>> = {
+  search: { query: '{"action":"search","query":"注意力机制"}' },
+  read: { title: '{"action":"read","title":"Attention Is All You Need"}' },
+  map: { title: '{"action":"map","title":"Transformer"}' },
+};
 
 /**
- * 主题这一侧的四个 action：列清单 → 关键词找 → 读一篇（含读模块源码）→ 模块写作规范。
+ * 主题这一侧的四个 action：列清单 → 关键词找 → 读一篇（含读模块源码）→ 关系图。
  * action 必传、不猜；用不上的参数传了就忽略并注明。
  */
 export async function browseTopics(
@@ -1407,20 +1404,24 @@ export async function browseTopics(
   const action = readActionArg('browse_topics', args, ACTIONS, lang);
   const used = action === 'list' ? listArgs(args) : ACTION_ARGS[action];
   const note = ignoredArgsText(action, unusedArgs(args, used), lang);
+  const missing = (name: string) => missingArgError(action, name, EXAMPLES[action]?.[name] ?? '', lang);
   const need = (name: string) => {
     const value = asString(args[name]).trim();
-    if (!value) throw missingArg(action, name, lang);
+    if (!value) throw missing(name);
     return value;
   };
 
   switch (action) {
-    case 'module_guide':
-      return withIgnored(Promise.resolve({ module: 'guide', guide: moduleGuide(lang) }), note);
+    case 'map': {
+      const title = asString(args.title).trim() || asString(args.center).trim();
+      if (!title) throw missing('title');
+      return withIgnored(topicMap(title, args, deps, lang), note);
+    }
     case 'read': {
       const title = asString(args.title).trim();
       // 中转缓存着旧的工具清单，老对话还会传 page / book：当 title 的别名收下，并在返回里说一句
       const legacy = asString(args.page).trim() || asString(args.book).trim();
-      if (!title && !legacy) throw missingArg(action, 'title', lang);
+      if (!title && !legacy) throw missing('title');
       const result = withIgnored(readOne(title || legacy, args, deps, lang), note);
       if (title || !legacy) return result;
       const value = await result;

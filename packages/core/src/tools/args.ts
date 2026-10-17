@@ -100,6 +100,14 @@ export function readActionArg(
     }));
 }
 
+/** 缺了必传参数：说清 action 要传什么，附一条照着就能调对的示例（没有示例就只说缺了谁） */
+export function missingArgError(action: string, name: string, example: string, lang: McpUiLanguage): McpToolError {
+  return new McpToolError(pick(lang, {
+    zh: `action=${action} 要传 ${name}${example ? `，例如 ${example}` : ''}。`,
+    en: `action=${action} needs ${name}${example ? `, for example ${example}` : ''}.`,
+  }));
+}
+
 /** 这次 action 用不上、却传了值的参数名（action 与 format 不算：前者是选档，后者各档通用） */
 export function unusedArgs(args: Record<string, unknown>, used: readonly string[]): string[] {
   const keep = new Set(['action', 'format', ...used]);

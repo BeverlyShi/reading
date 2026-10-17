@@ -104,13 +104,13 @@ describe('buildListItemsQuery', () => {
   });
 });
 
-describe('buildSearchItemsQuery（MCP 的 check_feeds 第 2 档）', () => {
-  it('时间窗按「发布时间，没有就用到达时间」比，两端都含', () => {
+describe('buildSearchItemsQuery（MCP 的 check_feeds list）', () => {
+  it('时间窗按拉到本机的时间（fetched_at）比，两端都含，按到达时间倒序', () => {
     const { sql, params } = buildSearchItemsQuery({ feedId: 'f1', since: 100, until: 200, limit: 30 });
     expect(sql).toBe(
       'SELECT * FROM feed_items WHERE feed_id = ?' +
-      ' AND COALESCE(published_at, fetched_at) >= ? AND COALESCE(published_at, fetched_at) <= ?' +
-      ' ORDER BY COALESCE(published_at, fetched_at) DESC LIMIT ?',
+      ' AND fetched_at >= ? AND fetched_at <= ?' +
+      ' ORDER BY fetched_at DESC LIMIT ?',
     );
     expect(params).toEqual(['f1', 100, 200, 30]);
   });
@@ -123,7 +123,7 @@ describe('buildSearchItemsQuery（MCP 的 check_feeds 第 2 档）', () => {
 
   it('feedIds 按一组源筛（check_feeds 按分类）；空组写成恒假，一条都不要', () => {
     expect(buildSearchItemsQuery({ feedIds: ['f1', 'f2'] })).toEqual({
-      sql: 'SELECT * FROM feed_items WHERE feed_id IN (?, ?) ORDER BY COALESCE(published_at, fetched_at) DESC',
+      sql: 'SELECT * FROM feed_items WHERE feed_id IN (?, ?) ORDER BY fetched_at DESC',
       params: ['f1', 'f2'],
     });
     expect(buildSearchItemsQuery({ feedIds: [] }).sql).toContain('WHERE 0');
@@ -341,7 +341,7 @@ describe('feed_items 读写', () => {
   it('countUpdatesByFeed / countItemsByFeed：一条聚合扫完，不把条目流拉回内存', async () => {
     dbSelect.mockResolvedValue([{ feed_id: 'f1', unseen: 2, today: 1 }]);
     expect(await countUpdatesByFeed(900, 1900)).toEqual([{ feedId: 'f1', unseen: 2, today: 1 }]);
-    expect(dbSelect.mock.calls[0][0]).toContain('COALESCE(published_at, fetched_at) BETWEEN ? AND ?');
+    expect(dbSelect.mock.calls[0][0]).toContain('fetched_at BETWEEN ? AND ?');
     expect(dbSelect.mock.calls[0][1]).toEqual([900, 1900]);
 
     dbSelect.mockResolvedValue([{ total: 12, saved: 3 }]);

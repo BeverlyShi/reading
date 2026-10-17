@@ -37,6 +37,7 @@ import { DigestArchive } from './DigestArchive';
 import type { DigestCalendarState } from './DigestCalendar';
 import { DigestDocument } from './DigestDocument';
 import { FeedItemReaderPane } from './FeedItemReaderPane';
+import { publishDigestDate } from '@/services/appContextService';
 
 export const DIGEST_TAB_REL = 'digest';
 export const INBOX_TABS_KEY = 'pageTabs:inbox';
@@ -235,6 +236,11 @@ export function DigestWorkspace({
     onCalendarChangeRef.current?.({ dates, openDates: openDatesKey ? openDatesKey.split(',') : [], activeDate, onPick: openDate });
   }, [dates, openDatesKey, activeDate, openDate]);
   useEffect(() => () => onCalendarChangeRef.current?.(null), []);
+  // 报给 MCP 的 get_app_context：用户此刻在看哪一天的速递
+  useEffect(() => {
+    publishDigestDate(activeDate);
+    return () => publishDigestDate(null, activeDate);
+  }, [activeDate]);
 
   const digest = (paneId: PaneId, date: string) => (
     <DigestDocument

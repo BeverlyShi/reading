@@ -109,7 +109,7 @@ export async function runEval(opts: RunOptions): Promise<{ summary: RunSummary; 
   await assertApiKey(provider);
 
   if (!(await isAppRunning())) {
-    log('⚠ Reading app 没开：读工具走本地降级档（check_feeds 不拉新、get_relation_map 用不了），写工具会报「app 没开」。继续跑。');
+    log('⚠ Reading app 没开：读工具走本地降级档（check_feeds 不拉新、browse_topics map 用不了），写工具会报「app 没开」。继续跑。');
   }
   if (opts.writeMode === 'real') {
     log('');

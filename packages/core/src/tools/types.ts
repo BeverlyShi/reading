@@ -142,7 +142,7 @@ export interface McpFeedItem {
 
 /**
  * 条目流的筛选条件。**筛选由取数侧做完**（无头侧一条 SQL，app 侧在 feedRepo 的结果上筛），
- * 时间窗按「发布时间，没有就用到达时间」比，与库里 COALESCE(published_at, fetched_at) 同一把尺子。
+ * 时间窗按拉到本机的时间（fetched_at）比，与速递的素材窗口同一把尺子；按到达时间倒序。
  */
 export interface McpFeedItemQuery {
   feedId?: string;
@@ -275,6 +275,20 @@ export interface McpTopicRef {
 /** 发现出来的订阅地址（app 的 discoverFeed 的子集） */
 export interface McpDiscoveredFeed {
   feedUrl: string;
+  /** 站点声明了不止一个订阅地址时的全部候选（让用户选，manage_feeds follow 不自己挑） */
+  candidates?: Array<{ url: string; title?: string }>;
+}
+
+/** manage_feeds update 改一个源的哪几项（只给要改的） */
+export interface McpFeedPatch {
+  /** true = 暂停拉取 */
+  paused?: boolean;
+  /** 拉取间隔（分钟） */
+  intervalMin?: number;
+  /** 放进哪个分类；null = 移出分类（未分类） */
+  folderId?: string | null;
+  /** 显示名称 */
+  title?: string;
 }
 
 /**
@@ -388,7 +402,7 @@ export interface McpToolDeps {
   updateFeedItemContent: (itemId: string, contentHtml: string) => Promise<void>;
   /** 全部分类（feed_folders），按侧栏顺序；源归哪个分类看 McpFeed.folderId */
   listFeedFolders: () => Promise<McpFeedFolder[]>;
-  /** 按到达时间取条目（速递窗口）：start < fetched_at ≤ end，不限状态（已删除的由工具筛） */
+  /** 按到达时间取条目（速递窗口）：start ≤ fetched_at ≤ end，不限状态（已删除的由工具筛） */
   listFeedItemsFetchedBetween: (start: number, end: number) => Promise<McpFeedItem[]>;
   /** 未删除（status ≠ ignored）条目里最晚的到达时间，即速递的「数据截至」；一条都没有返回 null */
   latestFeedItemFetchedAt: () => Promise<number | null>;
@@ -418,10 +432,18 @@ export interface McpToolDeps {
   fetchFullContent?: (url: string) => Promise<string | null>;
   /** 从一个站点 / RSS 地址发现订阅地址；找不到返回 null */
   discoverFeed?: (target: string) => Promise<McpDiscoveredFeed | null>;
-  /** 关注一个源：登记 → 抓图标 → 首次拉取（历史条目标已看） */
-  followFeed?: (feedUrl: string) => Promise<McpFollowResult>;
+  /** 关注一个源：登记（可直接放进分类）→ 抓图标 → 首次拉取（历史条目标已看） */
+  followFeed?: (feedUrl: string, folderId?: string | null) => Promise<McpFollowResult>;
   /** 取消关注：删源连带删它的条目（已收录进主题的资料不动） */
   unfollowFeed?: (feedId: string) => Promise<void>;
+  /** 改一个或几个源的设置（暂停 / 间隔 / 分类 / 名称），走 inboxStore 让界面跟着变 */
+  updateFeeds?: (feedIds: string[], patch: McpFeedPatch) => Promise<void>;
+  /** 订阅分类的增改删：删分类只删分组，里面的源退回未分类 */
+  createFeedFolder?: (name: string) => Promise<McpFeedFolder>;
+  renameFeedFolder?: (folderId: string, name: string) => Promise<void>;
+  deleteFeedFolder?: (folderId: string) => Promise<void>;
+  /** 批量改条目状态（manage_feeds mark）：seen 标已看 / ignored 删除，走 inboxStore 让蓝点跟着变 */
+  setFeedItemsStatus?: (itemIds: string[], status: 'seen' | 'ignored') => Promise<void>;
   /** 内置精选目录（随 app 走的静态清单，无头侧没有） */
   listFeedDirectory?: () => Promise<McpDirectoryFeed[]>;
 
@@ -436,11 +458,11 @@ export interface McpToolDeps {
   /** 一页的原始 markdown（含页头），rel 抄自 listWikiPages */
   readWikiPage?: (rel: string) => Promise<string>;
 
-  // ── 关系地图（get_relation_map）───────────────────────────────────────────
+  // ── 关系地图（browse_topics map）───────────────────────────────────────────
 
   /**
    * 整库关系图。建图的引擎在前端（src/services/wiki/relationMap.ts，与 app 内的关系地图同一份），
-   * 无头侧读不到页面关系，字段缺席 = app 没开：get_relation_map 整件直接拒绝并让用户打开 app，
+   * 无头侧读不到页面关系，字段缺席 = app 没开：browse_topics map 直接拒绝并让用户打开 app，
    * 不做降级——没有页面就没有关系可言，半张图比没有更误导。
    */
   getRelationMap?: () => Promise<McpRelationMap>;

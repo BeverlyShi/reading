@@ -4,7 +4,7 @@
  * 覆盖：六动作各走一次；每条硬校验各一例（正文写页头、悬空链接给候选、块 id 丢失指出是哪一个、
  * old_text 零命中与多命中、概念页已存在、标题全库唯一、摘录只读、主题文件没有正文）；
  * 三种 warning（提到已有页却没加链接、总结页没链到概念实体、新建概念页有近似标题）；
- * set_meta 的几条路（概念页 / 实体页与主题总结同样只收一个主题、books 已退役、关系数组里的名字必须存在）；
+ * set_meta 已下架（调了回一句指路）；
  * 重名定位（同名不同类型靠 kind 限定、同名同类型列所属与关联并认路径、无关联列修改时间与第一句）；
  * delete 报出哪几页的链接会悬空。写入一律走桩，断言的是**发给 app 的落盘参数与回给模型的话**。
  */
@@ -86,15 +86,38 @@ type Receipt = {
 };
 
 describe('入口', () => {
-  it('action 认不出来就把六个都列出来，并点名默认用 edit', async () => {
+  it('action 认不出来就把三个动作与各自要传什么都列出来', async () => {
     const { deps: d } = writing();
-    await expect(editPage({}, d)).rejects.toThrow(/create \/ edit \/ append \/ replace \/ set_meta \/ delete/);
-    await expect(editPage({}, d)).rejects.toThrow(/改一句正文就用 edit/);
+    await expect(editPage({}, d))
+      .rejects.toThrow(/edit_page 缺少 action 参数（必传）[\s\S]*create（新建页面[\s\S]*edit（改已有页面[\s\S]*delete（删一页/);
     await expect(editPage({ action: '改一下' }, d)).rejects.toThrow(/认不出来/);
   });
 
+  it('改名前的老动作与 page 参数照收，回执里说一句新写法；set_meta 已下架', async () => {
+    const { deps: d, writeWikiPage } = writing();
+    const appended = await editPage({ action: 'append', page: 'Anthropic', body: '补一段。' }, d) as Receipt & { renamed: string };
+    expect(writeWikiPage.mock.calls[0][1]).toContain('补一段。');
+    expect(appended.renamed).toMatch(/append \/ replace \/ edit_module 已并进 edit/);
+    const replaced = await editPage({ action: 'replace', page: 'Anthropic', body: '整页重写。' }, d) as Receipt & { renamed: string };
+    expect(writeWikiPage.mock.calls[1][1]).toMatch(/\n整页重写。\n$/);
+    expect(replaced.renamed).toBeTruthy();
+    const edited = await editPage({ action: 'edit', page: 'Anthropic', old_text: '整页重写。', new_text: '改过。' }, d) as Receipt & { renamed: string };
+    expect(edited.renamed).toMatch(/page 参数已改名 title/);
+    await expect(editPage({ action: 'set_meta', page: 'Anthropic', topic: 'Harness' }, d))
+      .rejects.toThrow(/set_meta 已下架[\s\S]*manage_topics 的 move[\s\S]*\[\[链接\]\]/);
+  });
+
+  it('edit 每次只用一种用法，混着传就拒；position 只认 end', async () => {
+    const { deps: d, writeWikiPage } = writing();
+    await expect(editPage({ action: 'edit', title: 'Anthropic', position: 'end', rewrite: true, new_text: 'x' }, d))
+      .rejects.toThrow(/edit 每次只用一种用法，这次同时传了 rewrite \/ position/);
+    await expect(editPage({ action: 'edit', title: 'Anthropic', position: 'start', new_text: 'x' }, d))
+      .rejects.toThrow(/position「start」认不出来/);
+    expect(writeWikiPage).not.toHaveBeenCalled();
+  });
+
   it('无头侧误接（app 独有的依赖缺席）时说清要 app 在跑，不按「app 没开」降级', async () => {
-    await expect(editPage({ action: 'edit', page: 'X' }, deps())).rejects.toThrow(/要由 Reading app 执行/);
+    await expect(editPage({ action: 'edit', title: 'X' }, deps())).rejects.toThrow(/要由 Reading app 执行/);
   });
 });
 
@@ -144,7 +167,7 @@ describe('create', () => {
     const { deps: d } = writing();
     await expect(editPage({
       action: 'create', kind: '概念页', title: '工具描述即提示词', topic: 'Harness', body: '正文',
-    }, d)).rejects.toThrow(/已经有概念页「工具描述即提示词」了[\s\S]*edit[\s\S]*append/);
+    }, d)).rejects.toThrow(/已经有概念「工具描述即提示词」了[\s\S]*action="edit"[\s\S]*position="end"/);
   });
 
   it('概念页 / 实体页属于一个主题：topic 交给 app，books 可选、只作正文开头的书引用行', async () => {
@@ -195,7 +218,7 @@ describe('create', () => {
     const { deps: d } = writing();
     await expect(editPage({
       action: 'create', kind: '主题页', title: 'Anthropic', topic: 'Harness', body: '正文',
-    }, d)).rejects.toThrow(/已经有一张叫「Anthropic」的实体页了，页面标题全库唯一/);
+    }, d)).rejects.toThrow(/已经有一张叫「Anthropic」的实体了，页面标题全库唯一/);
   });
 
   it('非法字符、保留名、过长的标题都拒', async () => {
@@ -230,31 +253,31 @@ describe('create', () => {
     const result = await editPage({
       action: 'create', kind: '概念页', title: '工具描述', topic: 'Harness', body: '正文',
     }, d) as Receipt;
-    expect(result.warnings?.join('')).toMatch(/名字相近的概念页：工具描述即提示词/);
+    expect(result.warnings?.join('')).toMatch(/名字相近的概念：工具描述即提示词/);
   });
 });
 
 describe('硬校验：正文的三条底线', () => {
-  it('正文里写了 `---` 页头块 → 拒绝，并指路 set_meta', async () => {
+  it('正文里写了 `---` 页头块 → 拒绝，换主题指路 manage_topics move', async () => {
     const { deps: d, writeWikiPage } = writing();
     await expect(editPage({
-      action: 'append',
-      page: '工具描述即提示词',
-      body: '---\nbook_ids:\n  - b9c11beef0\n---\n\n新的一段',
-    }, d)).rejects.toThrow(/不能写 `---` 页头块[\s\S]*set_meta/);
+      action: 'edit', position: 'end',
+      title: '工具描述即提示词',
+      new_text: '---\nbook_ids:\n  - b9c11beef0\n---\n\n新的一段',
+    }, d)).rejects.toThrow(/不能写 `---` 页头块[\s\S]*manage_topics 的 move/);
     expect(writeWikiPage).not.toHaveBeenCalled();
   });
 
   it('分割线不算页头：`---` 夹在段落之间照写不误', async () => {
     const { deps: d, writeWikiPage } = writing();
-    await editPage({ action: 'append', page: 'Anthropic', body: '一段\n\n---\n\n另一段' }, d);
+    await editPage({ action: 'edit', position: 'end', title: 'Anthropic', new_text: '一段\n\n---\n\n另一段' }, d);
     expect(writeWikiPage.mock.calls[0][1]).toContain('---\n\n另一段');
   });
 
   it('链到不存在的页 → 拒绝并给最接近的候选', async () => {
     const { deps: d, writeWikiPage } = writing();
     await expect(editPage({
-      action: 'append', page: 'Anthropic', body: '见 [[工具描述即提示]]。',
+      action: 'edit', position: 'end', title: 'Anthropic', new_text: '见 [[工具描述即提示]]。',
     }, d)).rejects.toThrow(/不存在的页面「工具描述即提示」[\s\S]*工具描述即提示词/);
     expect(writeWikiPage).not.toHaveBeenCalled();
   });
@@ -262,9 +285,9 @@ describe('硬校验：正文的三条底线', () => {
   it('代码块里的 [[…]] 与 [[book:…]] 都不当页面链接', async () => {
     const { deps: d, writeWikiPage } = writing();
     await editPage({
-      action: 'append',
-      page: 'Anthropic',
-      body: '```\n[[不存在的页]]\n```\n\n出处见 [[book:b3f2a1cafe]]。',
+      action: 'edit', position: 'end',
+      title: 'Anthropic',
+      new_text: '```\n[[不存在的页]]\n```\n\n出处见 [[book:b3f2a1cafe]]。',
     }, d);
     expect(writeWikiPage).toHaveBeenCalled();
   });
@@ -273,7 +296,7 @@ describe('硬校验：正文的三条底线', () => {
     const { deps: d, writeWikiPage } = writing();
     await expect(editPage({
       action: 'edit',
-      page: 'Writing effective tools',
+      title: 'Writing effective tools',
       old_text: '工具描述即提示词是这篇文章的主张。 ^ab12cd',
       new_text: '工具描述即提示词是这篇文章的主张。',
     }, d)).rejects.toThrow(/少了 1 个行尾块 id：\^ab12cd/);
@@ -283,7 +306,7 @@ describe('硬校验：正文的三条底线', () => {
   it('replace 整页重写同样不许丢块 id', async () => {
     const { deps: d } = writing();
     await expect(editPage({
-      action: 'replace', page: 'Writing effective tools', body: '重写过的一整页。',
+      action: 'edit', rewrite: true, title: 'Writing effective tools', new_text: '重写过的一整页。',
     }, d)).rejects.toThrow(/\^ab12cd[\s\S]*\^ef34gh|少了 2 个行尾块 id/);
   });
 });
@@ -293,7 +316,7 @@ describe('edit / append / replace', () => {
     const { deps: d, writeWikiPage } = writing();
     const result = await editPage({
       action: 'edit',
-      page: 'Writing effective tools',
+      title: 'Writing effective tools',
       old_text: '写工具要像写提示词一样打磨。 ^ef34gh',
       new_text: '写工具就是写提示词，描述要反复打磨。 ^ef34gh',
     }, d) as Receipt;
@@ -309,28 +332,28 @@ describe('edit / append / replace', () => {
   it('old_text 一次都没命中 → 让它先 browse_topics 读全文', async () => {
     const { deps: d } = writing();
     await expect(editPage({
-      action: 'edit', page: 'Writing effective tools', old_text: '凭印象写的一句', new_text: '新的',
+      action: 'edit', title: 'Writing effective tools', old_text: '凭印象写的一句', new_text: '新的',
     }, d)).rejects.toThrow(/一次都没命中[\s\S]*browse_topics/);
   });
 
   it('old_text 命中多次 → 报命中次数，让它把前后文一起抄进来', async () => {
     const { deps: d } = writing();
     await expect(editPage({
-      action: 'edit', page: 'Writing effective tools', old_text: '工具', new_text: '工具们',
+      action: 'edit', title: 'Writing effective tools', old_text: '工具', new_text: '工具们',
     }, d)).rejects.toThrow(/命中了 2 次/);
   });
 
   it('替换里的 $& 不会被当成正则替换符', async () => {
     const { deps: d, writeWikiPage } = writing();
     await editPage({
-      action: 'edit', page: 'Anthropic', old_text: '做 Claude 的公司。', new_text: '$& 做 Claude 的公司。',
+      action: 'edit', title: 'Anthropic', old_text: '做 Claude 的公司。', new_text: '$& 做 Claude 的公司。',
     }, d);
     expect(writeWikiPage.mock.calls[0][1]).toContain('$& 做 Claude 的公司。');
   });
 
   it('append 只在末尾加一段，原有正文一个字不动', async () => {
     const { deps: d, writeWikiPage } = writing();
-    const result = await editPage({ action: 'append', page: 'Anthropic', body: '2026 年发布了 Claude Code。' }, d) as Receipt;
+    const result = await editPage({ action: 'edit', position: 'end', title: 'Anthropic', new_text: '2026 年发布了 Claude Code。' }, d) as Receipt;
     const content = writeWikiPage.mock.calls[0][1];
     expect(content).toContain('做 Claude 的公司。\n\n2026 年发布了 Claude Code。\n');
     expect(result.note).toContain('原有正文一个字没动');
@@ -338,7 +361,7 @@ describe('edit / append / replace', () => {
 
   it('replace 整页重写，回执点名这一版覆盖了全部正文', async () => {
     const { deps: d, writeWikiPage } = writing();
-    const result = await editPage({ action: 'replace', page: 'Anthropic', body: '重写过的一整页。' }, d) as Receipt;
+    const result = await editPage({ action: 'edit', rewrite: true, title: 'Anthropic', new_text: '重写过的一整页。' }, d) as Receipt;
     const content = writeWikiPage.mock.calls[0][1];
     expect(content).toContain('重写过的一整页。');
     expect(content).not.toContain('做 Claude 的公司。');
@@ -363,13 +386,13 @@ describe('正文里引原文：短 ID 写盘前换成完整 ID', () => {
 
   it('已是完整 ID 的原样留着；对不上任何原文的短 ID / 乱写的 ID 直接拒，什么都不落盘', async () => {
     const { deps: d, createWikiPage, writeWikiPage } = writing();
-    await editPage({ action: 'append', page: 'Anthropic', body: '另见 [[book:b9c11beef0]]。' }, d);
+    await editPage({ action: 'edit', position: 'end', title: 'Anthropic', new_text: '另见 [[book:b9c11beef0]]。' }, d);
     expect(writeWikiPage.mock.calls[0][1]).toContain('[[book:b9c11beef0]]');
 
     await expect(editPage({
       action: 'create', kind: '概念页', title: '上下文工程', topic: 'Harness', body: '见 [[book:b_ffffff]]。',
     }, d)).rejects.toThrow(/没有短 ID 为「b_ffffff」的资料/);
-    await expect(editPage({ action: 'append', page: 'Anthropic', body: '见 [[book:Writing effective tools]]。' }, d))
+    await expect(editPage({ action: 'edit', position: 'end', title: 'Anthropic', new_text: '见 [[book:Writing effective tools]]。' }, d))
       .rejects.toThrow(/不是任何一份资料的 ID[\s\S]*b_xxxxxx/);
     expect(createWikiPage).not.toHaveBeenCalled();
     expect(writeWikiPage).toHaveBeenCalledTimes(1);
@@ -378,10 +401,10 @@ describe('正文里引原文：短 ID 写盘前换成完整 ID', () => {
   it('edit / replace 同样展开；页面里本来就有的旧引用（书已删）原样抄回不拦', async () => {
     const { deps: d, disk, writeWikiPage } = writing();
     disk['entities/Anthropic.md'] = '---\nrelations:\n  parent:\n    - Harness\n---\n\n做 Claude 的公司。[[book:gone-book-id]]\n';
-    await editPage({ action: 'edit', page: 'Anthropic', old_text: '做 Claude 的公司。', new_text: '做 Claude 的公司，见 [[book:b_b3f2a1]]。' }, d);
+    await editPage({ action: 'edit', title: 'Anthropic', old_text: '做 Claude 的公司。', new_text: '做 Claude 的公司，见 [[book:b_b3f2a1]]。' }, d);
     expect(writeWikiPage.mock.calls[0][1]).toContain('见 [[book:b3f2a1cafe]]。[[book:gone-book-id]]');
 
-    await editPage({ action: 'replace', page: 'Anthropic', body: '重写，仍引 [[book:gone-book-id]] 和 [[book:b_b9c11b]]。' }, d);
+    await editPage({ action: 'edit', rewrite: true, title: 'Anthropic', new_text: '重写，仍引 [[book:gone-book-id]] 和 [[book:b_b9c11b]]。' }, d);
     expect(writeWikiPage.mock.calls[1][1]).toContain('重写，仍引 [[book:gone-book-id]] 和 [[book:b9c11beef0]]。');
   });
 });
@@ -424,73 +447,35 @@ describe('开头的一级标题：标题由页面名决定，正文从二级标�
 
   it('replace / append / edit 也按页面名修正最终正文', async () => {
     const replaced = writing();
-    const r1 = await editPage({ action: 'replace', page: 'Anthropic', body: '# anthropic\n\n重写过的一整页。' }, replaced.deps) as Receipt;
+    const r1 = await editPage({ action: 'edit', rewrite: true, title: 'Anthropic', new_text: '# anthropic\n\n重写过的一整页。' }, replaced.deps) as Receipt;
     expect(replaced.writeWikiPage.mock.calls[0][1]).toMatch(/---\n\n重写过的一整页。\n$/);
     expect(r1.note).toContain('已去掉');
 
     const edited = writing();
     const r2 = await editPage({
-      action: 'edit', page: 'Anthropic', old_text: '做 Claude 的公司。', new_text: '# 公司简介\n\n做 Claude 的公司。',
+      action: 'edit', title: 'Anthropic', old_text: '做 Claude 的公司。', new_text: '# 公司简介\n\n做 Claude 的公司。',
     }, edited.deps) as Receipt;
     expect(edited.writeWikiPage.mock.calls[0][1]).toContain('\n## 公司简介\n\n做 Claude 的公司。');
     expect(r2.note).toContain('已降成二级标题');
 
     const appended = writing({ readWikiPage: async () => '---\na: 1\n---\n' });
-    const r3 = await editPage({ action: 'append', page: 'Anthropic', body: '# Anthropic\n\n补一段。' }, appended.deps) as Receipt;
+    const r3 = await editPage({ action: 'edit', position: 'end', title: 'Anthropic', new_text: '# Anthropic\n\n补一段。' }, appended.deps) as Receipt;
     expect(appended.writeWikiPage.mock.calls[0][1]).toBe('---\na: 1\n---\n\n补一段。\n');
     expect(r3.note).toContain('已去掉');
   });
 
   it('没写一级标题就一个字不改，note 里也不提', async () => {
     const { deps: d, writeWikiPage } = writing();
-    const result = await editPage({ action: 'replace', page: 'Anthropic', body: '## 小节\n\n正文。' }, d) as Receipt;
+    const result = await editPage({ action: 'edit', rewrite: true, title: 'Anthropic', new_text: '## 小节\n\n正文。' }, d) as Receipt;
     expect(writeWikiPage.mock.calls[0][1]).toContain('\n## 小节\n\n正文。\n');
     expect(result.note).not.toContain('一级标题');
-  });
-});
-
-describe('set_meta', () => {
-  it('概念页的 books 已退役：拒绝并指去正文引用，什么都不写', async () => {
-    const { deps: d, writeWikiPage, setPageTopic } = writing();
-    await expect(editPage({
-      action: 'set_meta', page: '工具描述即提示词', books: ['b_b3f2a1', '另一篇原文'], topic: '工具设计',
-    }, d)).rejects.toThrow(/概念页不挂原文[\s\S]*\[\[book:b_xxxxxx\]\]/);
-    expect(writeWikiPage).not.toHaveBeenCalled();
-    expect(setPageTopic).not.toHaveBeenCalled();
-  });
-
-  it('概念页 / 实体页 / 总结改归属：topic 走定点改写（只动 topic 那一行）', async () => {
-    const { deps: d, setPageTopic } = writing();
-    const result = await editPage({ action: 'set_meta', page: '工具描述即提示词', topic: '工具设计' }, d) as Receipt;
-    expect(setPageTopic).toHaveBeenCalledWith('concepts/工具描述即提示词.md', '工具设计');
-    expect(result.note).toContain('归属主题改成「工具设计」');
-
-    await editPage({ action: 'set_meta', page: '评测记录', topic: 'harness' }, d);
-    expect(setPageTopic).toHaveBeenCalledWith('输出/评测记录.md', 'Harness');
-  });
-
-  it('页头不再记页面关系：传 relations 直接拒绝，指去正文链接', async () => {
-    const { deps: d, setPageTopic, writeWikiPage } = writing();
-    await expect(editPage({
-      action: 'set_meta', page: 'Anthropic', relations: { related: ['工具描述即提示词'] },
-    }, d)).rejects.toThrow(/页头不再记页面之间的关系[\s\S]*\[\[页面标题\]\]/);
-    expect(setPageTopic).not.toHaveBeenCalled();
-    expect(writeWikiPage).not.toHaveBeenCalled();
-  });
-
-  it('遗留的总结页不能改挂哪份原文；一样都没传也拒', async () => {
-    const { deps: d } = writing();
-    await expect(editPage({ action: 'set_meta', page: 'Writing effective tools', books: ['另一篇原文'] }, d))
-      .rejects.toThrow(/总结页挂在哪份原文上[\s\S]*不能改/);
-    await expect(editPage({ action: 'set_meta', page: 'Anthropic' }, d))
-      .rejects.toThrow(/set_meta 只能改 topic/);
   });
 });
 
 describe('delete', () => {
   it('只删这一张，返回哪几页的链接会悬空', async () => {
     const { deps: d, deleteWikiPage } = writing();
-    const result = await editPage({ action: 'delete', page: 'Anthropic' }, d) as Receipt;
+    const result = await editPage({ action: 'delete', title: 'Anthropic' }, d) as Receipt;
     expect(deleteWikiPage).toHaveBeenCalledWith('entities/Anthropic.md');
     expect(result.affected_pages).toEqual(['Writing effective tools', '评测记录']);
     expect(result.note).toContain('没有级联');
@@ -502,21 +487,21 @@ describe('只读的两种页面', () => {
   it('摘录页：拒绝并解释为什么只读', async () => {
     const { deps: d } = writing();
     await expect(editPage({
-      action: 'edit', page: 'Writing effective tools 摘录', old_text: '摘的一段。', new_text: '改过的',
+      action: 'edit', title: 'Writing effective tools 摘录', old_text: '摘的一段。', new_text: '改过的',
     }, d)).rejects.toThrow(/摘录页，只读[\s\S]*阅读器/);
   });
 
   it('主题文件：说清它没有正文，状态与改名走 manage_topics', async () => {
     const { deps: d } = writing();
-    await expect(editPage({ action: 'append', page: 'Harness', body: '一段' }, d))
+    await expect(editPage({ action: 'edit', position: 'end', title: 'Harness', new_text: '一段' }, d))
       .rejects.toThrow(/主题文件没有正文[\s\S]*manage_topics/);
   });
 
   it('页面不存在 → 如实说没有这一页（名字只差一个字的按模糊命中处理）', async () => {
     const { deps: d, writeWikiPage } = writing();
-    await expect(editPage({ action: 'append', page: '查无此页', body: '一段' }, d))
+    await expect(editPage({ action: 'edit', position: 'end', title: '查无此页', new_text: '一段' }, d))
       .rejects.toThrow(/没有叫「查无此页」的页面/);
-    await editPage({ action: 'append', page: 'Anthropi', body: '一段' }, d);
+    await editPage({ action: 'edit', position: 'end', title: 'Anthropi', new_text: '一段' }, d);
     expect(writeWikiPage.mock.calls[0][0]).toBe('entities/Anthropic.md');
   });
 });
@@ -525,7 +510,7 @@ describe('warnings（不阻断的自查）', () => {
   it('正文提到了已有的概念页却没加 [[ ]] → 提醒补一次 edit', async () => {
     const { deps: d } = writing();
     const result = await editPage({
-      action: 'append', page: 'Anthropic', body: '他们也在讲工具描述即提示词。',
+      action: 'edit', position: 'end', title: 'Anthropic', new_text: '他们也在讲工具描述即提示词。',
     }, d) as Receipt;
     expect(result.warnings?.join('')).toMatch(/没加链接：工具描述即提示词/);
   });
@@ -534,7 +519,7 @@ describe('warnings（不阻断的自查）', () => {
     const { deps: d } = writing();
     const result = await editPage({
       action: 'edit',
-      page: 'Writing effective tools',
+      title: 'Writing effective tools',
       old_text: '写工具要像写提示词一样打磨。 ^ef34gh',
       new_text: '写工具要反复打磨描述。 ^ef34gh',
     }, d) as Receipt;
@@ -545,7 +530,7 @@ describe('warnings（不阻断的自查）', () => {
     const { deps: d } = writing();
     const result = await editPage({
       action: 'edit',
-      page: 'Writing effective tools',
+      title: 'Writing effective tools',
       old_text: '工具描述即提示词是这篇文章的主张。 ^ab12cd',
       new_text: '[[工具描述即提示词]]是这篇文章的主张。 ^ab12cd',
     }, d) as Receipt;
@@ -574,31 +559,31 @@ describe('page 重名（三件工具共用的规则）', () => {
 
   it('同名不同类型 → 列「标题（类型）」；传 kind 限定后写到那一张', async () => {
     const { deps: d, writeWikiPage } = twinWriting();
-    await expect(editPage({ action: 'append', page: '评测记录', body: '补一段。' }, d))
-      .rejects.toThrow(/评测记录（总结）[\s\S]*评测记录（概念页）[\s\S]*kind/);
+    await expect(editPage({ action: 'edit', position: 'end', title: '评测记录', new_text: '补一段。' }, d))
+      .rejects.toThrow(/评测记录（总结）[\s\S]*评测记录（概念）[\s\S]*kind/);
     expect(writeWikiPage).not.toHaveBeenCalled();
 
-    const result = await editPage({ action: 'append', page: '评测记录', kind: '概念页', body: '补一段。' }, d) as Receipt;
+    const result = await editPage({ action: 'edit', position: 'end', title: '评测记录', kind: '概念页', new_text: '补一段。' }, d) as Receipt;
     expect(result.path).toBe('concepts/评测记录.md');
     expect(writeWikiPage).toHaveBeenCalledWith('concepts/评测记录.md', expect.stringContaining('补一段。'));
   });
 
   it('同名同类型 → 列所属与关联、无关联的列修改时间与第一句；路径原样传回就能定位', async () => {
     const { deps: d, writeWikiPage } = twinWriting();
-    const failure = await editPage({ action: 'append', page: 'Agent 循环', body: '补一段。' }, d)
+    const failure = await editPage({ action: 'edit', position: 'end', title: 'Agent 循环', new_text: '补一段。' }, d)
       .catch(error => error as Error) as Error;
     expect(failure.message).toContain('「Agent 循环」匹配到 2 张概念页，请让用户选');
     expect(failure.message).toContain('① Agent 循环 2 · 不属于任何主题 · 没有关联页面 · 2026-09-21 17:12 修改 · 「一句话说明。」 · 路径 concepts/Agent 循环 2.md');
     expect(failure.message).toContain('② Agent 循环 草稿 · 属于 Harness 主题 · 关联了《Anthropic》 · 路径 concepts/Agent 循环 草稿.md');
-    expect(failure.message).toMatch(/原样填回 page；路径只用于回传/);
+    expect(failure.message).toMatch(/原样填回 title；路径只用于回传/);
 
-    await editPage({ action: 'append', page: 'concepts/Agent 循环 2.md', body: '补一段。' }, d);
+    await editPage({ action: 'edit', position: 'end', title: 'concepts/Agent 循环 2.md', new_text: '补一段。' }, d);
     expect(writeWikiPage).toHaveBeenCalledWith('concepts/Agent 循环 2.md', expect.stringContaining('补一段。'));
   });
 
   it('非 create 动作的 kind 只认能写的四种', async () => {
     const { deps: d } = twinWriting();
-    await expect(editPage({ action: 'append', page: '评测记录', kind: '摘录', body: 'x' }, d))
+    await expect(editPage({ action: 'edit', position: 'end', title: '评测记录', kind: '摘录', new_text: 'x' }, d))
       .rejects.toThrow(/kind「摘录」认不出来/);
   });
 });
@@ -629,34 +614,34 @@ describe('英文界面：回给模型的话跟随界面语言', () => {
 
   it('报错是英文：action、kind、old_text 零命中、摘录只读、app 不在', async () => {
     const { deps: d } = english();
-    await expect(editPage({}, d)).rejects.toThrow(/^Missing action parameter\. Available: create \/ edit/);
+    await expect(editPage({}, d)).rejects.toThrow(/^edit_page is missing the action parameter \(required\); options: create/);
     await expect(editPage({ action: 'create', kind: 'Note', body: 'x' }, d))
       .rejects.toThrow('Unrecognized kind "Note". Writable kinds: Summary / Concept / Entity / "速递" (briefing).');
-    await expect(editPage({ action: 'edit', page: 'Anthropic', old_text: '没有这句' }, d))
+    await expect(editPage({ action: 'edit', title: 'Anthropic', old_text: '没有这句' }, d))
       .rejects.toThrow(/old_text was not found in "Anthropic"[\s\S]*browse_topics\(action="read", title="Anthropic"\)/);
-    await expect(editPage({ action: 'edit', page: 'Writing effective tools 摘录', old_text: 'x' }, d))
+    await expect(editPage({ action: 'edit', title: 'Writing effective tools 摘录', old_text: 'x' }, d))
       .rejects.toThrow(/is an excerpt and read-only/);
-    await expect(editPage({ action: 'edit', page: 'X' }, deps({ uiLanguage: async () => 'en' })))
+    await expect(editPage({ action: 'edit', title: 'X' }, deps({ uiLanguage: async () => 'en' })))
       .rejects.toThrow(/has to run in the Reading app/);
   });
 
   it('重名候选是英文，路径照旧能原样传回', async () => {
     const twin = [...pages, wikiPage({ rel: 'concepts/评测记录.md', type: 'concept', bookIds: ['b3f2a1cafe'] })];
     const { deps: d } = english({ listWikiPages: async () => twin });
-    const failure = await editPage({ action: 'append', page: '评测记录', body: 'x' }, d)
+    const failure = await editPage({ action: 'edit', position: 'end', title: '评测记录', new_text: 'x' }, d)
       .catch(error => error as Error) as Error;
     expect(failure.message).toContain('评测记录 (Summary)');
     expect(failure.message).toContain('评测记录 (Concept)');
     expect(failure.message).toMatch(/call again with kind set to the type shown in parentheses/);
 
-    const result = await editPage({ action: 'append', page: '评测记录', kind: 'Concept', body: 'More.' }, d) as Receipt;
+    const result = await editPage({ action: 'edit', position: 'end', title: '评测记录', kind: 'Concept', new_text: 'More.' }, d) as Receipt;
     expect(result.path).toBe('concepts/评测记录.md');
     expect(result.note).toMatch(/^Appended a passage to the end of "评测记录"/);
   });
 
   it('delete 的 note 是英文，列出会悬空的页面', async () => {
     const { deps: d } = english();
-    const result = await editPage({ action: 'delete', page: 'Anthropic' }, d) as Receipt;
+    const result = await editPage({ action: 'delete', title: 'Anthropic' }, d) as Receipt;
     expect(result.kind).toBe('Entity');
     expect(result.note).toMatch(/^Deleted Entity page "Anthropic"\. Only this page was deleted/);
     expect(result.note).toMatch(/links to it in 2 page\(s\) are now dangling: Writing effective tools, 评测记录/);
@@ -680,12 +665,12 @@ describe('英文界面 · 同名同类型的候选行（pickNamed）', () => {
       listWikiPages: async () => twin,
       readWikiPage: async rel => texts[rel] ?? TEXTS[rel] ?? '',
     });
-    const failure = await editPage({ action: 'append', page: 'Agent 循环', body: 'x' }, d)
+    const failure = await editPage({ action: 'edit', position: 'end', title: 'Agent 循环', new_text: 'x' }, d)
       .catch(error => error as Error) as Error;
     expect(failure.message).toContain('"Agent 循环" matches 2 items of type "Concept". Ask the user to choose:');
     expect(failure.message).toContain('① Agent 循环 2 · not in any topic · no linked pages · 2026-09-21 17:12 modified · "One line." · path concepts/Agent 循环 2.md');
     expect(failure.message).toContain('② Agent 循环 草稿 · in topic Harness · linked to "Anthropic" · path concepts/Agent 循环 草稿.md');
-    expect(failure.message).toMatch(/pass the chosen item's path back in page exactly as shown/);
+    expect(failure.message).toMatch(/pass the chosen item's path back in title exactly as shown/);
   });
 });
 
@@ -704,24 +689,24 @@ describe('自定义模块：读折叠、写还原', () => {
 
   it('edit 改模块旁的文字：模块逐字节不变（含列表里的）', async () => {
     const { deps: d, writeWikiPage } = withModules();
-    await editPage({ action: 'edit', page: 'Anthropic', old_text: '开头一段。', new_text: '改过的开头。' }, d);
+    await editPage({ action: 'edit', title: 'Anthropic', old_text: '开头一段。', new_text: '改过的开头。' }, d);
     expect(writeWikiPage.mock.calls[0][1]).toBe(PAGE.replace('开头一段。', '改过的开头。'));
   });
 
   it('old_text 可以带占位；模块源码里的字不参与匹配', async () => {
     const { deps: d, writeWikiPage } = withModules();
     await editPage({
-      action: 'edit', page: 'Anthropic', old_text: `开头一段。\n\n${P1}`, new_text: `新开头。\n\n${P1}`,
+      action: 'edit', title: 'Anthropic', old_text: `开头一段。\n\n${P1}`, new_text: `新开头。\n\n${P1}`,
     }, d);
     expect(writeWikiPage.mock.calls[0][1]).toContain(`新开头。\n\n${MODULE}\n`);
     // 「工具」只在模块源码里出现
-    await expect(editPage({ action: 'edit', page: 'Anthropic', old_text: '工具', new_text: 'x' }, d))
+    await expect(editPage({ action: 'edit', title: 'Anthropic', old_text: '工具', new_text: 'x' }, d))
       .rejects.toThrow(/一次都没命中/);
   });
 
   it('edit 删掉占位行 = 删掉该模块，note 里说删了哪个', async () => {
     const { deps: d, writeWikiPage } = withModules();
-    const result = await editPage({ action: 'edit', page: 'Anthropic', old_text: `${P1}\n\n`, new_text: '' }, d) as Receipt;
+    const result = await editPage({ action: 'edit', title: 'Anthropic', old_text: `${P1}\n\n`, new_text: '' }, d) as Receipt;
     const content = writeWikiPage.mock.calls[0][1];
     expect(content).not.toContain(`\n${MODULE_HEAD}`);
     expect(content).toContain(LISTED);
@@ -730,29 +715,29 @@ describe('自定义模块：读折叠、写还原', () => {
 
   it('replace 原样保留占位：写盘还原成原段', async () => {
     const { deps: d, writeWikiPage } = withModules();
-    await editPage({ action: 'replace', page: 'Anthropic', body: `重写。\n\n${P1}\n\n- 新项\n${P2}` }, d);
+    await editPage({ action: 'edit', rewrite: true, title: 'Anthropic', new_text: `重写。\n\n${P1}\n\n- 新项\n${P2}` }, d);
     expect(writeWikiPage.mock.calls[0][1]).toBe(`---\ncreated_at: 2026-09-01\n---\n\n重写。\n\n${MODULE}\n\n- 新项\n${LISTED}\n`);
   });
 
   it('replace 丢了占位 → 拒绝，列出模块标题', async () => {
     const { deps: d, writeWikiPage } = withModules();
-    await expect(editPage({ action: 'replace', page: 'Anthropic', body: `重写。\n\n${P1}` }, d))
-      .rejects.toThrow(/少了 1 个自定义模块的占位：「时间线」（m2）[\s\S]*用 edit 去掉那一行占位/);
+    await expect(editPage({ action: 'edit', rewrite: true, title: 'Anthropic', new_text: `重写。\n\n${P1}` }, d))
+      .rejects.toThrow(/少了 1 个自定义模块的占位：「时间线」（m2）[\s\S]*用精确替换去掉那一行占位/);
     expect(writeWikiPage).not.toHaveBeenCalled();
   });
 
   it('同一个占位出现两次、指向不存在的模块 → 拒绝', async () => {
     const { deps: d, writeWikiPage } = withModules();
-    await expect(editPage({ action: 'edit', page: 'Anthropic', old_text: '结尾一段。', new_text: P1 }, d))
+    await expect(editPage({ action: 'edit', title: 'Anthropic', old_text: '结尾一段。', new_text: P1 }, d))
       .rejects.toThrow(/m1（时间线）在正文里出现了不止一次/);
-    await expect(editPage({ action: 'edit', page: 'Anthropic', old_text: '结尾一段。', new_text: '[reading-module m9: x]' }, d))
+    await expect(editPage({ action: 'edit', title: 'Anthropic', old_text: '结尾一段。', new_text: '[reading-module m9: x]' }, d))
       .rejects.toThrow(/不存在的模块 m9/);
     expect(writeWikiPage).not.toHaveBeenCalled();
   });
 
   it('append / create 里带占位 → 拒绝', async () => {
     const { deps: d, writeWikiPage, createWikiPage } = withModules();
-    await expect(editPage({ action: 'append', page: 'Anthropic', body: P1 }, d)).rejects.toThrow(/不能有模块占位/);
+    await expect(editPage({ action: 'edit', position: 'end', title: 'Anthropic', new_text: P1 }, d)).rejects.toThrow(/不能有模块占位/);
     await expect(editPage({ action: 'create', kind: '概念页', title: '新概念', topic: 'Harness', body: P1 }, d))
       .rejects.toThrow(/不能有模块占位/);
     expect(writeWikiPage).not.toHaveBeenCalled();
@@ -761,19 +746,19 @@ describe('自定义模块：读折叠、写还原', () => {
 
   it('新写的完整模块块照写；坏块（JSON 坏、没闭合）拒绝并给格式提示', async () => {
     const { deps: d, disk } = withModules();
-    await editPage({ action: 'append', page: 'Anthropic', body: MODULE.replace('时间线', '计数器') }, d);
+    await editPage({ action: 'edit', position: 'end', title: 'Anthropic', new_text: MODULE.replace('时间线', '计数器') }, d);
     expect(disk['entities/Anthropic.md']).toContain('"title":"计数器"');
 
     const bad = '```reading-module {"version":1,\nx\n```';
-    await expect(editPage({ action: 'append', page: 'Anthropic', body: bad }, d)).rejects.toThrow(/格式不对[\s\S]*单行 JSON/);
-    await expect(editPage({ action: 'edit', page: 'Anthropic', old_text: '结尾一段。', new_text: `${MODULE_HEAD}\nx` }, d))
+    await expect(editPage({ action: 'edit', position: 'end', title: 'Anthropic', new_text: bad }, d)).rejects.toThrow(/格式不对[\s\S]*单行 JSON/);
+    await expect(editPage({ action: 'edit', title: 'Anthropic', old_text: '结尾一段。', new_text: `${MODULE_HEAD}\nx` }, d))
       .rejects.toThrow(/没有闭合/);
   });
 
   it('兜底：整页重写丢了引用块里的模块（读出来是原样代码）→ 拒绝', async () => {
     const quoted = MODULE.split('\n').map(line => `> ${line}`).join('\n');
     const { deps: d, writeWikiPage } = withModules(`\n${quoted}\n`);
-    await expect(editPage({ action: 'replace', page: 'Anthropic', body: `重写。\n\n${P1}\n\n${P2}` }, d))
+    await expect(editPage({ action: 'edit', rewrite: true, title: 'Anthropic', new_text: `重写。\n\n${P1}\n\n${P2}` }, d))
       .rejects.toThrow(/少了 1 个自定义模块（多半在引用块里/);
     expect(writeWikiPage).not.toHaveBeenCalled();
   });
@@ -794,12 +779,12 @@ describe('自定义模块：写入前编译检查与 edit_module', () => {
   it('新写的模块编译不过 → 拒绝，报行列与问题并指向规范；页面里原有的模块不查', async () => {
     const { deps: d, writeWikiPage } = withModules();
     const bad = '```reading-module {"version":1,"title":"坏的","format":"react","layout":"block","width":100}\nimport axios from "axios"\nexport default () => null\n```';
-    await expect(editPage({ action: 'append', page: 'Anthropic', body: bad }, d))
-      .rejects.toThrow(/模块「坏的」没通过编译检查[\s\S]*第 1 行第 19 列：不能 import「axios」[\s\S]*action="module_guide"/);
-    await expect(editPage({ action: 'edit', page: 'Anthropic', old_text: '结尾一段。', new_text: bad.replace('import axios from "axios"\n', '') + '\n' }, d))
+    await expect(editPage({ action: 'edit', position: 'end', title: 'Anthropic', new_text: bad }, d))
+      .rejects.toThrow(/模块「坏的」没通过编译检查[\s\S]*第 1 行第 19 列：不能 import「axios」[\s\S]*交互模块写作规范」skill/);
+    await expect(editPage({ action: 'edit', title: 'Anthropic', old_text: '结尾一段。', new_text: bad.replace('import axios from "axios"\n', '') + '\n' }, d))
       .resolves.toBeTruthy();
     const html = '```reading-module {"version":1,"title":"H","format":"html","layout":"block","width":100}\n<button onclick="x()">x</button>\n```';
-    await expect(editPage({ action: 'append', page: 'Anthropic', body: html }, d)).rejects.toThrow(/内联事件属性/);
+    await expect(editPage({ action: 'edit', position: 'end', title: 'Anthropic', new_text: html }, d)).rejects.toThrow(/内联事件属性/);
     expect(writeWikiPage).toHaveBeenCalledTimes(1);
   });
 
@@ -816,7 +801,7 @@ describe('自定义模块：写入前编译检查与 edit_module', () => {
       ['{"version":1,"title":"x","format":"react","color":"red"}', /认不得的字段：color/],
     ];
     for (const [json, error] of cases) {
-      await expect(editPage({ action: 'append', page: 'Anthropic', body: fence(json) }, d)).rejects.toThrow(error);
+      await expect(editPage({ action: 'edit', position: 'end', title: 'Anthropic', new_text: fence(json) }, d)).rejects.toThrow(error);
     }
     expect(writeWikiPage).not.toHaveBeenCalled();
   });
@@ -824,41 +809,41 @@ describe('自定义模块：写入前编译检查与 edit_module', () => {
   it('React 模块没用 EditableText：照写不拦，回执 warnings 提醒用 edit_module 包上；用了就不提醒', async () => {
     const { deps: d, writeWikiPage } = withModules();
     const plain = '```reading-module {"version":1,"title":"时间轴","format":"react","layout":"block","width":100}\nexport default () => <p>写死的字</p>\n```';
-    const appended = await editPage({ action: 'append', page: 'Anthropic', body: plain }, d) as Receipt;
+    const appended = await editPage({ action: 'edit', position: 'end', title: 'Anthropic', new_text: plain }, d) as Receipt;
     expect(writeWikiPage).toHaveBeenCalledTimes(1);
-    expect(appended.warnings?.join('\n')).toMatch(/模块「时间轴」没有用 EditableText[\s\S]*edit_module/);
+    expect(appended.warnings?.join('\n')).toMatch(/模块「时间轴」没有用 EditableText[\s\S]*用 edit（传 module）/);
     const editable = '```reading-module {"version":1,"title":"可改","format":"react","layout":"block","width":100}\n'
       + 'import { EditableText } from "@/components/ui/editable-text"\nexport default () => <p><EditableText id="a">字</EditableText></p>\n```';
-    const ok = await editPage({ action: 'append', page: 'Anthropic', body: editable }, d) as Receipt;
+    const ok = await editPage({ action: 'edit', position: 'end', title: 'Anthropic', new_text: editable }, d) as Receipt;
     expect(ok.warnings?.join('\n') ?? '').not.toMatch(/EditableText/);
-    const changed = await editPage({ action: 'edit_module', page: 'Anthropic', module: 'm1', code: NEW_CODE }, d) as Receipt;
+    const changed = await editPage({ action: 'edit', title: 'Anthropic', module: 'm1', code: NEW_CODE }, d) as Receipt;
     expect(changed.warnings?.join('\n')).toMatch(/没有用 EditableText/);
   });
 
   it('edit_module 合并后的属性也查：标题过长拒绝', async () => {
     const { deps: d, writeWikiPage } = withModules();
-    await expect(editPage({ action: 'edit_module', page: 'Anthropic', module: 'm1', title: 'x'.repeat(121) }, d))
+    await expect(editPage({ action: 'edit', title: 'Anthropic', module: 'm1', module_title: 'x'.repeat(121) }, d))
       .rejects.toThrow(/title 不合法/);
-    await expect(editPage({ action: 'edit_module', page: 'Anthropic', module: 'm1', module_format: 'vue' }, d))
+    await expect(editPage({ action: 'edit', title: 'Anthropic', module: 'm1', module_format: 'vue' }, d))
       .rejects.toThrow(/format 不合法/);
     expect(writeWikiPage).not.toHaveBeenCalled();
   });
 
   it('edit_module 换代码：只重写这一个围栏（列表里保留缩进），state / texts 保留，回执提醒 reset', async () => {
     const { deps: d, writeWikiPage } = withModules();
-    const result = await editPage({ action: 'edit_module', page: 'Anthropic', module: 'm2', code: NEW_CODE }, d) as Receipt;
+    const result = await editPage({ action: 'edit', title: 'Anthropic', module: 'm2', code: NEW_CODE }, d) as Receipt;
     const expected = MODULE.replace('export default function C() { return <b>x</b> }', NEW_CODE)
       .split('\n').map(line => `  ${line}`).join('\n');
     expect(writeWikiPage.mock.calls[0][1]).toBe(PAGE.replace(LISTED, expected));
     expect(expected).toContain('"state":{"count":3},"texts":{"label":"次数"}');
-    expect(result.action).toBe('edit_module');
+    expect(result.action).toBe('edit');
     expect(result.note).toMatch(/模块 m2「计数器」（源码）[\s\S]*reset_texts \/ reset_state/);
   });
 
   it('edit_module 改属性与清空：标题、排版、宽度、reset_state / reset_texts', async () => {
     const { deps: d, writeWikiPage } = withModules();
     await editPage({
-      action: 'edit_module', page: 'Anthropic', module: 'M1', title: '新标题', layout: 'left', width: '60',
+      action: 'edit', title: 'Anthropic', module: 'M1', module_title: '新标题', layout: 'left', width: '60',
       reset_state: true, reset_texts: true,
     }, d);
     const content = writeWikiPage.mock.calls[0][1];
@@ -868,20 +853,20 @@ describe('自定义模块：写入前编译检查与 edit_module', () => {
 
   it('edit_module 新代码编译不过 → 拒绝不落盘', async () => {
     const { deps: d, writeWikiPage } = withModules();
-    await expect(editPage({ action: 'edit_module', page: 'Anthropic', module: 'm1', code: 'export default function A() { return <div> }' }, d))
+    await expect(editPage({ action: 'edit', title: 'Anthropic', module: 'm1', code: 'export default function A() { return <div> }' }, d))
       .rejects.toThrow(/没通过编译检查[\s\S]*语法错误/);
-    await expect(editPage({ action: 'edit_module', page: 'Anthropic', module: 'm1', module_format: 'html' }, d))
+    await expect(editPage({ action: 'edit', title: 'Anthropic', module: 'm1', module_format: 'html' }, d))
       .resolves.toBeTruthy();
     expect(writeWikiPage).toHaveBeenCalledTimes(1);
   });
 
   it('edit_module 的拒绝：模块不存在列出现有模块、一项都没改、取值越界', async () => {
     const { deps: d, writeWikiPage } = withModules();
-    await expect(editPage({ action: 'edit_module', page: 'Anthropic', module: 'm9', code: NEW_CODE }, d))
+    await expect(editPage({ action: 'edit', title: 'Anthropic', module: 'm9', code: NEW_CODE }, d))
       .rejects.toThrow(/没有模块「m9」[\s\S]*m1「计数器」、m2「计数器」/);
-    await expect(editPage({ action: 'edit_module', page: 'Anthropic', module: 'm1' }, d)).rejects.toThrow(/至少要改一样/);
-    await expect(editPage({ action: 'edit_module', page: 'Anthropic', module: 'm1', width: 10 }, d)).rejects.toThrow(/25–100/);
-    await expect(editPage({ action: 'edit_module', page: 'Anthropic', module: 'm1', layout: 'center' }, d)).rejects.toThrow(/block \/ left \/ right/);
+    await expect(editPage({ action: 'edit', title: 'Anthropic', module: 'm1' }, d)).rejects.toThrow(/至少要改一样/);
+    await expect(editPage({ action: 'edit', title: 'Anthropic', module: 'm1', width: 10 }, d)).rejects.toThrow(/25–100/);
+    await expect(editPage({ action: 'edit', title: 'Anthropic', module: 'm1', layout: 'center' }, d)).rejects.toThrow(/block \/ left \/ right/);
     expect(writeWikiPage).not.toHaveBeenCalled();
   });
 });
@@ -917,13 +902,13 @@ describe('速递：kind=速递 只支持整篇 create（原 write_feed_digest �
 
   it('对速递调别的动作、或 page 指着 digests/：拒绝并说整篇再 create', async () => {
     const { deps: d, writeWikiPage } = writing();
-    await expect(editPage({ action: 'append', kind: '速递', page: 'x', body: 'y' }, d))
+    await expect(editPage({ action: 'edit', position: 'end', kind: '速递', title: 'x', new_text: 'y' }, d))
       .rejects.toThrow(/速递整篇生成、整篇校验，改好后再 create 一次/);
-    await expect(editPage({ action: 'edit', page: 'digests/2026-10-11.md', old_text: 'a', new_text: 'b' }, d))
+    await expect(editPage({ action: 'edit', title: 'digests/2026-10-11.md', old_text: 'a', new_text: 'b' }, d))
       .rejects.toThrow(/速递整篇生成/);
     expect(writeWikiPage).not.toHaveBeenCalled();
     const en = writing({ uiLanguage: async () => 'en' }).deps;
-    await expect(editPage({ action: 'delete', page: 'digests/2026-10-11.md' }, en))
+    await expect(editPage({ action: 'delete', title: 'digests/2026-10-11.md' }, en))
       .rejects.toThrow(/^A briefing is generated and checked as a whole/);
   });
 });

@@ -580,7 +580,8 @@ async function moveTopicPage(
 }
 
 /**
- * 一条输入 → 一行结果。形状分辨顺序：链接 → 本机文件 → 原文短 ID → 订阅条目短 ID → 主题总结 / 概念 / 实体标题。
+ * 一条输入 → 一行结果。形状分辨顺序：链接 → 本机文件 → 原文短 ID → 订阅条目短 ID → 原文标题（一字不差）
+ * → 总结 / 概念 / 实体标题 → 原文标题（模糊匹配）。原文认标题（工具面 V3 批 4）：模型直接填用户说的名字，不用先 search 拿短 ID。
  * 逐条执行、允许部分失败：这一条抛出来的话翻成「失败 + 原因」，后面的照常跑。
  */
 async function runItem(
@@ -607,14 +608,23 @@ async function runItem(
     const item = await saveFeedItem(input, target, world, deps);
     if (item) return item;
 
+    const byTitle = matchByName(input, world.books, book => book.title);
+    const exact = byTitle.hit && byTitle.hit.title.trim().toLowerCase() === input.toLowerCase();
+    if (byTitle.hit && exact) return await moveExistingBook(byTitle.hit, input, '已存在', target, world, deps);
+
     const page = await moveTopicPage(input, target, world, deps);
     if (page) return page;
 
+    if (byTitle.hit) return await moveExistingBook(byTitle.hit, input, '已存在', target, world, deps);
+    if (byTitle.candidates.length > 0) {
+      throw new McpToolError(unmatchedText(lang, pick(lang, { zh: '原文', en: 'source' }), input, byTitle, book => book.title));
+    }
+
     throw new McpToolError(pick(lang, {
       zh: `不认识的输入：「${input}」。可以是订阅条目短 ID（抄自 check_feeds）、链接、`
-        + '本机文件路径、原文短 ID（b_ 开头）或总结 / 概念 / 实体标题',
+        + '本机文件路径、原文标题或短 ID（b_ 开头），或总结 / 概念 / 实体标题',
       en: `Unrecognized input "${input}". It can be a feed item short ID (copied from check_feeds), a link, `
-        + 'a local file path, a source short ID (starting with b_) or a summary / concept / entity page title',
+        + 'a local file path, a source title or short ID (starting with b_), or a summary / concept / entity page title',
     }));
   } catch (e) {
     return { input, status: '失败', reason: e instanceof Error ? e.message : String(e) };

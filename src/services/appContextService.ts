@@ -51,6 +51,8 @@ export interface AppContextInput {
   page: (rel: string) => { title: string; type: string } | undefined;
   book: (id: string) => { title: string } | undefined;
   feedItem: (id: string) => { title: string } | undefined;
+  /** 订阅页正开着的速递日期（DigestWorkspace 发布）；不在看速递就是 null */
+  digest?: string | null;
 }
 
 /** 工作区「原文」标签的哨兵 rel（同 components/wiki/DocCard 的 BOOK_TAB_PREFIX；那边是组件文件，这里不引它） */
@@ -62,6 +64,16 @@ function bookIdOfTabRel(rel: string): string | null {
 
 let currentView: PublishedView | null = null;
 let currentTabs: PublishedTabs | null = null;
+let currentDigest: string | null = null;
+
+/**
+ * 速递页的当前日期变了时调（DigestWorkspace）；null = 不在看速递了（卸载 / 没有焦点日期）。
+ * 卸载时只清自己发布的那一天：换页时新的发布可能先于旧的清理到达。
+ */
+export function publishDigestDate(date: string | null, previous?: string | null): void {
+  if (date) currentDigest = date;
+  else if (!previous || currentDigest === previous) currentDigest = null;
+}
 
 /** App 换屏时调：导航栈栈顶那一屏 */
 export function publishAppView(view: PublishedView): void {
@@ -90,6 +102,7 @@ export function publishPageTabs(mainRel: string, state: TabsState | null): void 
 export function resetPublishedAppState(): void {
   currentView = null;
   currentTabs = null;
+  currentDigest = null;
 }
 
 /** 一个标签（或一页）的标题与类型：原文标签查书库，其余查 wiki 索引；都查不到返回 null */
@@ -158,6 +171,11 @@ export function buildAppContext(input: AppContextInput): AppContext {
       case 'tab': {
         const map: Record<TabKey, AppContextView> = { home: 'home', questions: 'other', feeds: 'feeds' };
         out.view = map[view.tab] ?? 'other';
+        // 订阅页停在速递上：报哪一天，模型照着去 check_feeds read 读
+        if (view.tab === 'feeds' && input.digest) {
+          out.view = 'digest';
+          out.digest = input.digest;
+        }
         break;
       }
       case 'materials':
@@ -221,5 +239,6 @@ export async function captureAppContext(now: Date = new Date()): Promise<AppCont
     page: rel => index.byRel.get(rel),
     book: id => books.find(book => book.id === id),
     feedItem: id => items.find(item => item.id === id),
+    digest: currentDigest,
   });
 }

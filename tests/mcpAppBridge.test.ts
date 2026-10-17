@@ -24,11 +24,11 @@ describe('reading-mcp App bridge 错误文案', () => {
     expect(appNotRunning('edit_page')).toContain('索引');
   });
 
-  it('文案点明读的三件照常可用，模型才不会以为整套工具都废了', () => {
+  it('文案点明读的两件照常可用，模型才不会以为整套工具都废了', () => {
     const message = appNotRunning('manage_topics');
     expect(message).toContain('check_feeds');
     expect(message).toContain('browse_topics');
-    expect(message).toContain('get_relation_map');
+    expect(message).toContain('map 要 app 开着');
     expect(message).toContain('app 关着也能用');
     // check_feeds 这时只读库不拉新，不说清模型会以为拉过一遍了
     expect(message).toContain('不拉新');
@@ -36,7 +36,7 @@ describe('reading-mcp App bridge 错误文案', () => {
 
   it('已下架 / 已退役的工具名不该再出现在文案里', () => {
     const message = appNotRunning('manage_topics');
-    for (const gone of ['import_article', 'browse_library', 'read_outline', 'search_library']) {
+    for (const gone of ['import_article', 'browse_library', 'read_outline', 'search_library', 'get_relation_map']) {
       expect(message).not.toContain(gone);
     }
   });

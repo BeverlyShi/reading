@@ -1,28 +1,23 @@
 /**
- * tools/getRelationMap.ts — get_relation_map 的工具语义层：地图 tab 的唯一读入口。
+ * tools/topicMap.ts — browse_topics 的 map 动作（原 get_relation_map 的邻域那一档，工具面 V3 批 4 并进来）。
  *
- * 两档一件，action 必传：overview = 整库概览（数一数、找枢纽），
- * neighborhood（center）= 以它为中心的 N 跳邻域子图。**只看不改**——页面之间的关系就是正文链接，改它走 edit_page。
+ * 以 title 指的那一篇为中心，取 hops 跳以内的邻域子图。**只看不改**——页面之间的关系就是正文链接，改它走 edit_page。
+ * 整库概览已去掉：库一大就是一坨数字，「某主题内部有什么」就是 browse_topics 的 list(topic=X)。
  *
  * 建图不在这里：节点（页面 + 原文）与三种边（主题收录 / 正文链接 / 摘录挂原文）
  * 由前端的 relationMap.ts 算好，经 deps.getRelationMap 交过来一张窄图。那是 **app 独有的能力**
- * （页面存在 wiki 文件里），缺席 = app 没开：整件直接拒绝并让用户打开 app，不做降级——
+ * （页面存在 wiki 文件里），缺席 = app 没开：直接拒绝并让用户打开 app，不做降级——
  * 没有页面就没有关系可言，半张图比没有更误导。
  *
- * 边的方向在 relations 里（合并边同时可能带好几条），出参一律翻成人话。
- *
- * 纯函数，取数一律走 deps。
+ * 边的方向在 relations 里（合并边同时可能带好几条），出参一律翻成人话。纯函数，取数一律走 deps。
  */
 
-import {
-  asString, ignoredArgsText, readActionArg, unusedArgs, withIgnored, type ReadAction,
-} from './args.js';
-import { PAGE_TYPE_LABEL, bookShortId, canonicalKind, pageBookIds, wikiBody } from './browseTopics.js';
+import { asString } from './args.js';
+import { PAGE_TYPE_LABEL, bookShortId, canonicalKind, wikiBody } from './browseTopics.js';
 import { formatArg } from './format.js';
-import { matchByName } from './fuzzy.js';
 import { collapseModules } from './moduleFold.js';
 import { pick, type Bilingual } from './lang.js';
-import { bookOwnerText, ownedByTopic, pickNamed, topicOwnerText, unmatchedText, type CandidateFacts } from './pickNamed.js';
+import { bookOwnerText, pickNamed, topicOwnerText, type CandidateFacts } from './pickNamed.js';
 import { toPlainText } from './plainText.js';
 import { truncateList } from './truncate.js';
 import {
@@ -41,9 +36,6 @@ const MAX_HOPS = 2;
 const DEFAULT_HOPS = 1;
 /** 邻域单次最多几个节点（PRD：超了只留边最多的那些，尾行说怎么缩小范围） */
 const NEIGHBOR_LIMIT = 50;
-/** 概览里枢纽列前几个、冲突边列多少条 */
-const HUB_LIMIT = 10;
-
 /** app 没开时整件工具说的那句话，中英两份（server.ts 的本地降级档也用它，两处不各写一遍） */
 export const RELATION_MAP_APP_REQUIRED_TEXT: Bilingual = {
   zh: '关系地图需要 Reading app 在运行（页面之间的关系存在 wiki 文件里，读它要走 app 内的 wiki 服务）。'
@@ -187,81 +179,7 @@ async function loadGraph(deps: McpToolDeps, lang: McpUiLanguage): Promise<McpRel
  * 边因此全留，别的主题收录同一份原文的那几条随别的主题文件一起出范围。
  * 主题按主题文件（question 页）模糊匹配，不命中给候选不乱选。
  */
-async function scopeToTopic(
-  graph: McpRelationMap,
-  name: string,
-  deps: McpToolDeps,
-  lang: McpUiLanguage,
-): Promise<{ graph: McpRelationMap; topic: string }> {
-  if (!deps.listWikiPages) throw new McpToolError(pick(lang, RELATION_MAP_APP_REQUIRED_TEXT));
-  const pages = await deps.listWikiPages();
-  const questions = pages.filter(page => page.type === 'question');
-  const match = matchByName(name, questions, page => page.title);
-  if (!match.hit) {
-    throw new McpToolError(unmatchedText(lang, pick(lang, { zh: '主题', en: 'topic' }), name, match, page => page.title));
-  }
-
-  const question = match.hit;
-  const bookIds = new Set(question.materialBookIds ?? []);
-  const keep = new Set<string>([
-    `${PAGE_PREFIX}${question.rel}`,
-    ...[...bookIds].map(id => `book:${id}`),
-  ]);
-  for (const page of pages) {
-    if (page.type === 'question') continue;
-    const mine = ownedByTopic(page)
-      ? (page.topicNames ?? []).includes(question.title)
-      : pageBookIds(page).some(id => bookIds.has(id));
-    if (mine) keep.add(`${PAGE_PREFIX}${page.rel}`);
-  }
-  return { graph: subgraph(graph, keep), topic: question.title };
-}
-
-// ── 第 1 档：整库概览 ───────────────────────────────────────────────────────
-
-/** 按出现次数从多到少数一数，空的种类不列 */
-function tally(entries: readonly string[], key: string): Array<Record<string, unknown>> {
-  const counts = new Map<string, number>();
-  for (const entry of entries) counts.set(entry, (counts.get(entry) ?? 0) + 1);
-  return [...counts.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .map(([name, count]) => ({ [key]: name, count }));
-}
-
-function overview(graph: McpRelationMap, topic: string, detailed: boolean, lang: McpUiLanguage): unknown {
-  const degree = degrees(graph);
-
-  const relations = graph.edges.flatMap(edge => edge.relations);
-  const byKind = KIND_ORDER
-    .map(kind => ({ kind: KIND_LABEL[lang][kind], count: relations.filter(item => item.kind === kind).length }))
-    .filter(row => row.count > 0);
-
-  const hubs = [...graph.nodes]
-    .filter(node => (degree.get(node.id) ?? 0) > 0)
-    .sort((a, b) => (degree.get(b.id) ?? 0) - (degree.get(a.id) ?? 0))
-    .slice(0, HUB_LIMIT);
-
-  return {
-    ...(topic ? { topic } : { scope: pick(lang, { zh: '整库', en: 'whole wiki' }) }),
-    nodes: {
-      total: graph.nodes.length,
-      by_type: tally(graph.nodes.map(node => nodeTypeText(node, lang)), 'type'),
-    },
-    edges: {
-      total: graph.edges.length,
-      by_kind: byKind,
-    },
-    hubs: hubs.map(node => ({ ...nodeView(node, detailed, lang), edges: degree.get(node.id) ?? 0 })),
-    note: pick(lang, {
-      zh: '这一档不返回全量边表。要看某个东西周围有什么，用 action=neighborhood 把它的标题传给 center；'
-        + '只想看一个主题里的关系就传 topic。页面之间的关系就是正文链接，改它用 edit_page 改正文；本工具只看不改。',
-      en: 'This mode does not return the full edge list. To see what surrounds something, use action=neighborhood and pass its title as center; '
-        + 'to see only the relations inside one topic, pass topic. Relations between pages are body links, changed by editing the body with edit_page; this tool only reads.',
-    }),
-  };
-}
-
-// ── 第 2 档：邻域子图 ───────────────────────────────────────────────────────
+// ── 邻域子图 ────────────────────────────────────────────────────────────────
 
 /** hops 归一：默认 1，超过上限**拒绝**而不是夹回去——夹回去模型不知道自己要少了 */
 export function hopsArg(raw: unknown, lang: McpUiLanguage = 'zh'): number {
@@ -280,7 +198,7 @@ export function hopsArg(raw: unknown, lang: McpUiLanguage = 'zh'): number {
   return Math.max(1, hops);
 }
 
-/** kind 入参：同 browse_topics 那套中文类型，限定 center 是哪一类 */
+/** kind 入参：同 browse_topics 那套中文类型，限定 title 指的是哪一类 */
 const CENTER_KINDS = ['主题', '原文', '总结', '概念', '实体', '摘录'];
 
 /**
@@ -374,7 +292,7 @@ async function centerFacts(
 }
 
 /**
- * center 入参 → 图上那个节点：先按资料短 ID / 完整 id 的前缀认，再走三件工具共用的定位规则
+ * title 入参 → 图上那个节点：先按资料短 ID / 完整 id 的前缀认，再走三件工具共用的定位规则
  * （pickNamed）：认页面路径与短 ID、按 kind 限类型、按标题模糊匹配，重名时说清楚怎么选。
  */
 async function pickCenter(
@@ -403,7 +321,7 @@ async function pickCenter(
   const kindText = lang === 'en' && kind ? CENTER_KINDS_EN[CENTER_KINDS.indexOf(kind)] ?? kind : kind;
   return pickNamed(ref, graph.nodes, {
     noun: pick(lang, { zh: '页面或资料', en: 'page or source' }),
-    param: 'center',
+    param: 'title',
     lang,
     kind: kind ? { value: kindText, matches: node => nodeTypeLabel(node) === kind } : undefined,
     title: node => node.title,
@@ -494,51 +412,19 @@ async function neighborhood(
 
 // ── 入口 ────────────────────────────────────────────────────────────────────
 
-/** 两个 action 与各自要传什么（缺了 / 写错时整张列给模型） */
-const ACTIONS: readonly ReadAction[] = [
-  { action: 'overview', usage: { zh: '整库概览，topic 可选', en: 'whole-wiki overview; topic optional' } },
-  {
-    action: 'neighborhood',
-    usage: { zh: '邻域子图，必传 center，kind / hops / topic 可选', en: 'neighborhood subgraph; center required, kind / hops / topic optional' },
-  },
-];
-
-/** 每个 action 认哪些参数，其余传了就忽略并注明 */
-const ACTION_ARGS: Record<string, readonly string[]> = {
-  overview: ['topic'],
-  neighborhood: ['center', 'kind', 'hops', 'topic'],
-};
-
 /**
- * 地图 tab 的两档：overview = 整库概览，neighborhood = 邻域子图，action 必传、不猜。两档都能加 topic 限范围。
- * 概览用不上 center / kind / hops，传了就忽略并注明；邻域里 hops 超上限直说，不悄悄夹回去。
+ * browse_topics 的 map：以 title 为中心的邻域子图（center 是改名前的旧参数，当 title 的别名照收）。
+ * title 必传、由 browse_topics 那边先查过；hops 超上限直说，不悄悄夹回去。
  */
-export async function getRelationMap(
+export async function topicMap(
+  title: string,
   args: Record<string, unknown>,
   deps: McpToolDeps,
+  lang: McpUiLanguage,
 ): Promise<unknown> {
-  const lang = await deps.uiLanguage();
-  const action = readActionArg('get_relation_map', args, ACTIONS, lang);
-  const note = ignoredArgsText(action, unusedArgs(args, ACTION_ARGS[action]), lang);
-  const center = asString(args.center).trim();
-  const topicName = asString(args.topic).trim();
+  const hops = hopsArg(args.hops, lang);
+  const kind = centerKindArg(args.kind, lang);
   const detailed = formatArg(args) === 'detailed';
-
-  if (action === 'neighborhood') {
-    if (!center) {
-      throw new McpToolError(pick(lang, {
-        zh: 'action=neighborhood 要传 center：页面标题、资料标题、页面路径或资料短 ID。看整库用 action=overview。',
-        en: 'action=neighborhood needs center: a page title, source title, page path or source short ID. For the whole wiki use action=overview.',
-      }));
-    }
-    const hops = hopsArg(args.hops, lang);
-    const kind = centerKindArg(args.kind, lang);
-    const full = await loadGraph(deps, lang);
-    const scoped = topicName ? await scopeToTopic(full, topicName, deps, lang) : { graph: full, topic: '' };
-    return withIgnored(neighborhood(scoped.graph, center, kind, hops, scoped.topic, detailed, deps, lang), note);
-  }
-
-  const full = await loadGraph(deps, lang);
-  const scoped = topicName ? await scopeToTopic(full, topicName, deps, lang) : { graph: full, topic: '' };
-  return withIgnored(Promise.resolve(overview(scoped.graph, scoped.topic, detailed, lang)), note);
+  const graph = await loadGraph(deps, lang);
+  return neighborhood(graph, title, kind, hops, '', detailed, deps, lang);
 }

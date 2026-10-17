@@ -2,16 +2,16 @@
  * server.ts — reading-mcp：Reading 的无头 MCP 服务（stdio）。
  *
  * 与被它取代的薄桥（mcpb-bridge）的根本差别：**读工具在本进程里执行**，直接开用户的
- * SQLite 库（WAL，与 app 同时开着也安全），app 关着照样能查订阅、逛主题、看关系图。
+ * SQLite 库（WAL，与 app 同时开着也安全），app 关着照样能查订阅、逛主题。
  * 写工具（manage_feeds / manage_topics / edit_page）仍需 app 在跑：抓取正文、归类、
  * 写 wiki 文件与建索引都在 app 内（见 appBridge.ts）。
  *
- * 工具面 V2（2026-09-21）：对外六件，按 app 的 tab 切，批 5 之后六件全部接线。读三件里
- * check_feeds（批 1）与 browse_topics（批 2）在本进程里执行，get_relation_map 只在 app 侧跑
- * （页面关系存在 wiki 文件里）；写三件照常转发给 app。
+ * 工具面 V3 批 4（2026-10-17）：对外六件，按 app 的 tab 切。读两件 check_feeds 与 browse_topics 在本进程里执行
+ * （browse_topics 的 map 只在 app 侧跑：页面关系存在 wiki 文件里），get_app_context 本地回「没有现场」；
+ * 写三件照常转发给 app。
  * 信息速递（2026-10-10）曾单独成第 7 件工具，工具面 V3（2026-10-15）把它并进
  * edit_page(action=create, kind=速递)，对外回到六件：速递写数据，但只写 wiki 根下不进索引的
- * digests/，所以和读三件走同一条路——**先试 app**：开着就转发过去（那侧能拉新、能现抓全文、
+ * digests/，所以和读两件走同一条路——**先试 app**：开着就转发过去（那侧能拉新、能现抓全文、
  * 写完速递订阅页立刻刷新），没开才在本进程里执行。选路在 dispatch.ts。
  * tools/list 原样返回 core 的工具定义（含 annotations），见 listTools.ts。
  *

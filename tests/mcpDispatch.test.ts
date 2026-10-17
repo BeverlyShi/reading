@@ -2,7 +2,7 @@
  * reading-mcp 的分发选路（packages/mcp/src/dispatch.ts）。
  *
  * 覆盖：edit_page 的速递 create（kind=速递）与读三件同一条路——app 开着转发给 app，app 不在时在本进程里
- * 执行（速递直接写进 wiki 目录）；edit_page 别的调用本地不执行；get_relation_map 本地没有降级版；
+ * 执行（速递直接写进 wiki 目录）；edit_page 别的调用本地不执行；browse_topics 的 map 本地没有降级版；
  * 其余写工具只转发；get_app_context 没开回「没有现场」、开着转发；未知工具列出全部七件。
  */
 
@@ -81,10 +81,10 @@ describe('reading-mcp 分发', () => {
       .rejects.toThrow(/Reading app 未在运行，edit_page 用不了/);
   });
 
-  it('读工具同理：app 不在本地跑；get_relation_map 本地没有降级版', async () => {
+  it('读工具同理：app 不在本地跑；browse_topics 的 map 本地没有降级版', async () => {
     const p = ports(false);
-    await expect(execute('check_feeds', { action: 'overview' }, p)).resolves.toMatchObject({ total_feeds: 1 });
-    await expect(execute('get_relation_map', { action: 'overview' }, p)).rejects.toThrow(/app/);
+    await expect(execute('check_feeds', { action: 'list' }, p)).resolves.toMatchObject({ total_feeds: 1 });
+    await expect(execute('browse_topics', { action: 'map', title: 'x' }, p)).rejects.toThrow(/app/);
     expect(p.callApp).not.toHaveBeenCalled();
   });
 
@@ -92,8 +92,8 @@ describe('reading-mcp 分发', () => {
     const p = ports(false);
     await execute('edit_page', { action: 'edit' }, p);
     expect(p.callApp).toHaveBeenCalledWith('edit_page', { action: 'edit' });
-    await execute('edit_page', { action: 'append', kind: '速递', page: 'x' }, p);
-    expect(p.callApp).toHaveBeenCalledWith('edit_page', { action: 'append', kind: '速递', page: 'x' });
+    await execute('edit_page', { action: 'edit', kind: '速递', title: 'x' }, p);
+    expect(p.callApp).toHaveBeenCalledWith('edit_page', { action: 'edit', kind: '速递', title: 'x' });
     expect(p.isAppRunning).not.toHaveBeenCalled();
   });
 
@@ -113,9 +113,9 @@ describe('reading-mcp 分发', () => {
     expect(p.callApp).toHaveBeenCalledWith('get_app_context', {});
   });
 
-  it('未知工具列出全部七件', async () => {
+  it('未知工具列出全部六件', async () => {
     await expect(execute('nope', {}, ports(false))).rejects.toThrow(/check_feeds \/ manage_feeds \/ browse_topics/);
     await expect(execute('nope', {}, ports(false))).rejects.toThrow(/get_app_context/);
-    await expect(execute('nope', {}, ports(false))).rejects.not.toThrow(/write_feed_digest/);
+    await expect(execute('nope', {}, ports(false))).rejects.not.toThrow(/write_feed_digest|get_relation_map/);
   });
 });

@@ -17,7 +17,9 @@ import {
   previousDigest,
   resolveDigestWindow,
   serializeDigest,
+  windowIsEmpty,
   windowItems,
+  windowPeriod,
 } from '../digest.js';
 import type { McpDigestEntry } from '../types.js';
 import { feedItem } from './stubs.js';
@@ -33,21 +35,29 @@ function entry(date: string, windowEnd: number | null, editedByUser = false): Mc
 }
 
 describe('速递窗口', () => {
-  it('首份：没有上一份 → 截至最晚到达的那条，往前 24 小时', () => {
-    const window = resolveDigestWindow(null, T0, T0 + 999);
-    expect(window).toEqual({ start: T0 - 24 * HOUR, end: T0 });
+  const MINUTE = 60 * 1000;
+  // T0 落在整分钟上；窗口两端都含、对齐到整分钟：start 是某分钟的 :00，end 是某分钟的 :59.999
+  const endOf = (ms: number) => Math.floor(ms / MINUTE) * MINUTE + MINUTE - 1;
+  const TODAY = localDate(T0);
+
+  it('首份：没有上一份 → 截至最晚到达那一分钟的末尾，往前 24 小时', () => {
+    const window = resolveDigestWindow(TODAY, null, T0 + 30_000, T0 + 999);
+    expect(window).toEqual({ start: T0 - 24 * HOUR, end: endOf(T0) });
   });
 
-  it('有上一份 → 从它的 window_end 接着往后，到最晚到达的那条', () => {
-    const prev = previousDigest('2026-10-10', [entry('2026-10-09', T0 - 5 * HOUR)]);
-    expect(resolveDigestWindow(prev, T0, T0)).toEqual({ start: T0 - 5 * HOUR, end: T0 });
+  it('有上一份 → 从它的 window_end 的下一刻所在那一分钟接着往后，到最晚到达的那条', () => {
+    const prev = previousDigest('2026-10-10', [entry('2026-10-09', T0 - 5 * HOUR - 1)]);
+    expect(resolveDigestWindow(TODAY, prev, T0, T0)).toEqual({ start: T0 - 5 * HOUR, end: endOf(T0) });
+    // 老速递的 window_end 不在分钟边界上：宁可和上一份重叠不到一分钟，也不漏
+    const legacy = previousDigest('2026-10-10', [entry('2026-10-09', T0 - 5 * HOUR + 27_000)]);
+    expect(resolveDigestWindow(TODAY, legacy, T0, T0).start).toBe(T0 - 5 * HOUR);
   });
 
   it('同一天重跑：今天那份不算上一份，窗口仍按更早那份的截至时间算', () => {
-    const digests = [entry('2026-10-08', T0 - 30 * HOUR), entry('2026-10-09', T0 - 2 * HOUR)];
+    const digests = [entry('2026-10-08', T0 - 30 * HOUR - 1), entry('2026-10-09', T0 - 2 * HOUR)];
     const prev = previousDigest('2026-10-09', digests);
     expect(prev?.date).toBe('2026-10-08');
-    expect(resolveDigestWindow(prev, T0, T0).start).toBe(T0 - 30 * HOUR);
+    expect(resolveDigestWindow(TODAY, prev, T0, T0).start).toBe(T0 - 30 * HOUR);
   });
 
   it('上一份页头读不出 window_end 就跳过它，接再前面那份', () => {
@@ -55,17 +65,38 @@ describe('速递窗口', () => {
     expect(prev?.date).toBe('2026-10-07');
   });
 
-  it('没有比上一份更晚到达的条目 → end = start，空窗口', () => {
-    const prev = entry('2026-10-09', T0);
-    expect(resolveDigestWindow(prev, T0 - HOUR, T0 + HOUR)).toEqual({ start: T0, end: T0 });
-    expect(resolveDigestWindow(prev, null, T0 + HOUR)).toEqual({ start: T0, end: T0 });
+  it('没有比上一份更晚到达的条目 → 空窗口（end 早于 start）', () => {
+    const prev = entry('2026-10-09', T0 - 1);
+    expect(windowIsEmpty(resolveDigestWindow(TODAY, prev, T0 - HOUR, T0 + HOUR))).toBe(true);
+    expect(windowIsEmpty(resolveDigestWindow(TODAY, prev, null, T0 + HOUR))).toBe(true);
   });
 
-  it('从没生成过、库里也没有条目 → 两头都取此刻', () => {
-    expect(resolveDigestWindow(null, null, T0)).toEqual({ start: T0, end: T0 });
+  it('从没生成过、库里也没有条目 → 两头都在此刻、空窗口', () => {
+    const window = resolveDigestWindow(TODAY, null, null, T0);
+    expect(window.start).toBe(T0);
+    expect(windowIsEmpty(window)).toBe(true);
   });
 
-  it('入选：左开右闭、排除已删除、排除历史补抓（发布早于起点 48 小时）', () => {
+  it('补写往期：结束时间不超过那一天的 23:59（本机时区）', () => {
+    const day = localDate(T0 - 48 * HOUR);
+    const [year, month, date] = day.split('-').map(Number);
+    const dayEnd = new Date(year, month - 1, date + 1).getTime() - 1;
+    const window = resolveDigestWindow(day, null, T0, T0);
+    expect(window.end).toBe(dayEnd);
+    expect(window.start).toBe(Math.floor((dayEnd - 24 * HOUR) / MINUTE) * MINUTE);
+  });
+
+  it('窗口写成 period：本机时间到分钟，list 原样认', () => {
+    const window = resolveDigestWindow(TODAY, null, T0, T0);
+    const at = (ms: number) => {
+      const d = new Date(ms);
+      const pad = (n: number) => String(n).padStart(2, '0');
+      return `${localDate(ms)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    };
+    expect(windowPeriod(window)).toBe(`${at(T0 - 24 * HOUR)}..${at(T0)}`);
+  });
+
+  it('入选：两端都含、排除已删除、排除历史补抓（发布早于起点 48 小时）', () => {
     const window = { start: T0 - 24 * HOUR, end: T0 };
     const items = [
       feedItem({ id: 'edge-start', fetchedAt: T0 - 24 * HOUR }),
@@ -79,7 +110,7 @@ describe('速递窗口', () => {
       feedItem({ id: 'seen', fetchedAt: T0 - HOUR, status: 'seen' }),
     ];
     expect(windowItems(items, window).map(item => item.id))
-      .toEqual(['in', 'edge-end', 'just-old', 'undated', 'seen']);
+      .toEqual(['edge-start', 'in', 'edge-end', 'just-old', 'undated', 'seen']);
   });
 });
 

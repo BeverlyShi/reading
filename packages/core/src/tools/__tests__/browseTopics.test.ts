@@ -147,9 +147,12 @@ const offlineDeps = deps({
 type Group = { status: string; count: number; topics: Array<Record<string, unknown>> };
 
 describe('browse_topics · list 的两种调法', () => {
-  it('kind 与 topic 都没传 → 报错说明两种调法', async () => {
-    await expect(browseTopics({ action: 'list' }, appDeps()))
-      .rejects.toThrow(/action=list 要传 kind 或 topic（至少一个）[\s\S]*主题 \/ 原文 \/ 总结 \/ 概念 \/ 实体 \/ 摘录/);
+  it('kind 与 topic 都没传 → 主题清单（同 kind=主题），status 照样能筛', async () => {
+    const plain = await browseTopics({ action: 'list' }, appDeps()) as { kind: string };
+    const topics = await browseTopics({ action: 'list', kind: '主题' }, appDeps());
+    expect(plain).toEqual(topics);
+    const busy = await browseTopics({ action: 'list', status: '研究中' }, appDeps()) as { ignored?: string };
+    expect(busy.ignored).toBeUndefined();
   });
 
   it('kind 写错 → 列出六个可选值', async () => {
@@ -717,10 +720,12 @@ describe('browse_topics · read（原文与页面同一入口）', () => {
 describe('browse_topics · action 必传与无关参数', () => {
   it('缺 action 或写错：报错并列出全部 action 与各自要传什么，不猜', async () => {
     await expect(browseTopics({ topic: 'Harness' }, appDeps()))
-      .rejects.toThrow(/browse_topics 缺少 action 参数（必传）[\s\S]*list（按类型列清单[\s\S]*search[\s\S]*read（读一篇[\s\S]*module_guide/);
+      .rejects.toThrow(/browse_topics 缺少 action 参数（必传）[\s\S]*list（列清单[\s\S]*search[\s\S]*read（读一篇[\s\S]*map（以一篇为中心的关系图/);
     await expect(browseTopics({ action: 'read_page' }, appDeps())).rejects.toThrow(/action「read_page」认不出来/);
     await expect(browseTopics({ action: 'overview' }, appDeps())).rejects.toThrow(/action「overview」认不出来/);
-    await expect(browseTopics({ action: 'read' }, appDeps())).rejects.toThrow(/action=read 要传 title/);
+    await expect(browseTopics({ action: 'read' }, appDeps()))
+      .rejects.toThrow('action=read 要传 title，例如 {"action":"read","title":"Attention Is All You Need"}。');
+    await expect(browseTopics({ action: 'module_guide' }, appDeps())).rejects.toThrow(/action「module_guide」认不出来/);
     await expect(browseTopics({}, appDeps({ uiLanguage: async () => 'en' })))
       .rejects.toThrow(/^browse_topics is missing the action parameter \(required\); options: list/);
   });
@@ -800,7 +805,8 @@ describe('browse_topics · 英文界面', () => {
     await expect(browseTopics({ action: 'search', query: 'a' }, en())).rejects.toThrow(/is too short/);
     await expect(browseTopics({ action: 'search', query: 'agent', kind: 'video' }, en())).rejects.toThrow(/^Unrecognized kind "video"/);
     await expect(browseTopics({ action: 'list', topic: 'Quantum' }, en())).rejects.toThrow(/^No topic named "Quantum"/);
-    await expect(browseTopics({ action: 'list' }, en())).rejects.toThrow(/^action=list needs kind or topic/);
+    await expect(browseTopics({ action: 'search' }, en()))
+      .rejects.toThrow('action=search needs query, for example {"action":"search","query":"注意力机制"}.');
   });
 
   it('app 没开：data_note 与读页面的报错是英文', async () => {
@@ -910,19 +916,9 @@ describe('browse_topics · module 参数', () => {
     ...patch,
   });
 
-  it('action=module_guide 返回写作规范，随界面语言；别的参数注明忽略', async () => {
-    const zh = await browseTopics({ action: 'module_guide', title: 'Anthropic' }, withModule()) as { guide: string; ignored?: string };
-    expect(zh.guide).toContain('自定义模块写作规范');
-    expect(zh.guide).toContain('@/components/ui/editable-text');
-    expect(zh.guide).toContain('browse_topics(action="read", title, module="m1")');
-    expect(zh.ignored).toContain('title');
-    const en = await browseTopics({ action: 'module_guide' }, withModule({ uiLanguage: async () => 'en' })) as { guide: string };
-    expect(en.guide).toContain('Writing custom modules');
-  });
-
-  it('read 里 module="guide" 不再认：指去 action=module_guide', async () => {
+  it('read 里 module="guide" 不再认：说清写作规范改成了 skill', async () => {
     await expect(browseTopics({ action: 'read', title: 'Anthropic', module: 'guide' }, withModule()))
-      .rejects.toThrow(/action="module_guide"/);
+      .rejects.toThrow(/交互模块写作规范」skill/);
   });
 
   it('title + module 读出完整源码与属性，源码沿用分页', async () => {
@@ -931,7 +927,7 @@ describe('browse_topics · module 参数', () => {
       module: 'm1', title: '计数器', format: 'react', layout: 'right', width: 40,
       state: { count: 2 }, texts: { t: '改过' }, code, has_more: false,
     });
-    expect(result.note).toContain('edit_module');
+    expect(result.note).toContain('edit_page(action="edit", title, module="m1"');
     const part = await browseTopics({ action: 'read', title: 'Anthropic', module: '1', offset: 10, max_chars: 20 }, withModule()) as Record<string, unknown>;
     expect(part.code).toBe(code.slice(10, 30));
     expect(part.next_offset).toBe(30);

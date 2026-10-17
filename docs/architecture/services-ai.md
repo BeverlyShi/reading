@@ -76,21 +76,25 @@ signal 监听器在返回 Response 时就移除了，此后的 SSE 读取不感�
 | 翻译/定位 | `translationService.ts`（翻译 + Key 兼容封装，**仍存活**）、`citationLocator.ts`（引用→句级 CFI，BEV-155；逐字校验门 BEV-304：验真 + 信任分档） |
 | 工具 | `httpClient.ts`、`aiHttp.ts`（AI 请求重试/超时，BEV-298）、`apiKeyStore.ts`（Key 统一存取，BEV-298）、`jsonParse.ts`（LLM JSON 容错）、`env.ts`（isTauri）、`readingStatsService.ts`、`lightweightAiService.ts` |
 
-## MCP 对外工具（工具面 V3，共 7 件）
+## MCP 对外工具（工具面 V3，共 6 件）
 
 **按 app 的 tab 切，不按数据表切**：一件工具吃掉一条完整工作流，多档/多动作靠必传的 `action` 区分
 （工具面 V3 起读工具也一样）。信息速递原先单独一件 `write_feed_digest`，V3 并进 `edit_page` 的
-`create`（`kind=速递`），这一档和读三件同路：app 开着转发、没开在无头侧直写 `digests/`。
+`create`（`kind=速递`），这一档和读工具同路：app 开着转发、没开在无头侧直写 `digests/`。V3 批 4（2026-10-17）
+再把 `get_relation_map` 并进 `browse_topics` 的 `map`，七件收成六件。
+
+**写作规范在 skill 里，不在工具说明里**：速递写作规范（`daily-briefing`）与交互模块写作规范（`interactive-modules`）
+做成 skill，和远程连接器一起打成插件（`plugin/`）；`edit_page` 的说明只在新建速递 / 新建模块那两处各点一次名。
+写入检查（`digestRules.checkDigest`、`moduleCheck`）照旧在 core 里拦，没装 skill 的客户端靠退回的提示改。
 
 | 工具 | 读/写 | 一句话定位 |
 |---|---|---|
-| `check_feeds` | 只读 | 订阅里的**内容**，三档：不传参 = 更新概览、传 `feed`/`period`/`query` = 条目清单、传 `item` = 读这一篇 |
-| `manage_feeds` | **写** | 订阅的**源**，四动作：`directory`（内置精选目录）/ `list` / `follow` / `unfollow` |
-| `browse_topics` | 只读 | 主题这一侧的唯一读入口，`action` 四选一：`list`（`kind` 与 `topic` 至少一个：`kind=主题` 列主题可传 `status` 筛，只传 `topic` 看一个主题的全貌，`kind=原文 / 总结 / 概念 / 实体 / 摘录` 列清单）、`search` = 关键词搜索、`read` = 读一篇（原文与页面同一入口，`title` 必传）、`module_guide` = 模块写作规范；kind 六个固定值 主题 / 原文 / 总结 / 概念 / 实体 / 摘录 |
-| `manage_topics` | **写** | 主题这个**容器**，五动作：`create` / `rename`（级联改反链）/ `set_status` / `delete`（资料退回未归类）/ `move`（**唯一的收录入口**，接手原 `import_article`） |
-| `edit_page` | **写** | 页面的正文与页头，六动作：`create` / `edit`（精确替换，默认选择）/ `append` / `replace` / `set_meta` / `delete` |
-| `get_relation_map` | 只读 | 地图 tab 的唯一读入口，两档：不传 `center` = 整库概览（计数 / 枢纽前十 / 冲突边）、传了 = 最多两跳的邻域子图 |
-| `get_app_context` | 只读 | 用户此刻在 app 里看着什么（哪一屏 / 主题 / 原文 / 页面 / 选中文字 / 标签 / 界面语言 / 采集时间），无参；类型在 core `tools/appContext.ts`，app 侧由 `appContextService.ts` 从 App / WikiPageShell 发布的导航与标签状态组装，app 没开在无头侧回 `app_running: false`（评测台里恒走这一档） |
+| `check_feeds` | 只读 | 订阅里的**内容**，两动作：`list`（什么都不传 = 未看更新概况 + 拉取失败的源；传 `category`/`feed`/`period`/`query`/`status` = 条目清单，`period` 只按拉到本机的时间 `fetched_at` 算，支持 `YYYY-MM-DD HH:mm..YYYY-MM-DD HH:mm`）/ `read`（传 `item` 读一篇；传 `digest`（日期或 `latest`）读一份速递：正文、是否被用户改过、素材时间范围、上一份的总结与各节首句、往期清单） |
+| `manage_feeds` | **写** | 订阅的**源**，五动作：`list`（内置目录与已关注合成一张表）/ `follow`（可带 `category`，多个订阅地址列候选）/ `unfollow`（目录源直接删；用户自己导入的源第一次只回 `needs_confirm`，带 `confirm: true` 再调才删）/ `update`（暂停恢复、频率、显示名、放进分类，分类的新建 / 改名 / 删除）/ `mark`（按条目 / 源 / 分类标已看或删除，可叠 `period`） |
+| `browse_topics` | 只读 | 主题这一侧的唯一读入口，`action` 四选一：`list`（`kind` 与 `topic` 至少一个：`kind=主题` 列主题可传 `status` 筛，只传 `topic` 看一个主题的全貌，`kind=原文 / 总结 / 概念 / 实体 / 摘录` 列清单）、`search` = 关键词搜索、`read` = 读一篇（原文与页面同一入口，`title` 必传；页面带所属主题）、`map` = 以 `title` 那一篇为中心、最多两跳的邻域子图（`center` 老名照收，超过 50 个节点只留连线最多的，边三种：主题收录 / 正文链接 / 摘录挂原文；不再有整库概览）；kind 六个固定值 主题 / 原文 / 总结 / 概念 / 实体 / 摘录；缺必传参数的报错附一条正确调用示例（`args.missingArgError`） |
+| `manage_topics` | **写** | 主题这个**容器**，五动作：`create` / `rename`（级联改反链）/ `set_status` / `delete`（资料退回未归类）/ `move`（**唯一的收录入口**，接手原 `import_article`；`items` 认原文标题，模糊匹配同 `browse_topics read`） |
+| `edit_page` | **写** | 页面的正文，三动作：`create` / `edit` / `delete`。`edit` 按参数分四种用法：默认 `old_text`+`new_text` 精确替换、`position:"end"` 页尾追加、`rewrite:true` 整页重写、`module` 改已有模块。参数 `page` 改叫 `title`、模块标题叫 `module_title`、kind 叫「总结 / 概念 / 实体 / 速递」，老名与老动作（`append` / `replace` / `edit_module`）照收、回执里说一句；`set_meta` 下架 |
+| `get_app_context` | 只读 | 用户此刻在 app 里看着什么（哪一屏 / 主题 / 原文 / 页面 / 正在看哪天的速递 / 选中文字 / 标签 / 界面语言 / 采集时间），无参；速递日期由 `DigestWorkspace` 经 `publishDigestDate` 发布；类型在 core `tools/appContext.ts`，app 侧由 `appContextService.ts` 从 App / WikiPageShell 发布的导航与标签状态组装，app 没开在无头侧回 `app_running: false`（评测台里恒走这一档） |
 
 **分层**：工具的语义层全在 `packages/core/src/tools/`（一件一文件），**纯函数、取数与写入一律走
 `McpToolDeps` 注入**，两个宿主共用同一份实现。app 侧 `mcpBridgeService.ts` 只做三件事：生产 Tauri
@@ -101,13 +105,13 @@ signal 监听器在返回 Response 时就移除了，此后的 SSE 读取不感�
 
 **分发规则**（`server.ts` 的 `execute`）：
 
-- **读三件先探 app**（`isAppRunning`）：开着就整件转发过去——那侧的依赖带着「让调度器拉一遍」
+- **读两件与 `get_app_context` 先探 app**（`isAppRunning`）：开着就整件转发过去——那侧的依赖带着「让调度器拉一遍」
   「现抓全文」「读 wiki 页面」这些 app 独有的能力，答案更全；没开才在本进程里直读 SQLite。
   本地这一档是**降级路径，不是错误**，工具自己在返回里注明降了什么。
-- **`get_relation_map` 不降级**：页面之间的关系存在 wiki 文件里，无头侧根本读不到，半张图比没有
+- **`browse_topics map` 不降级**：页面之间的关系存在 wiki 文件里，无头侧根本读不到，半张图比没有
   更误导，本地档直接回 `RELATION_MAP_APP_REQUIRED` 那句话让用户开 app。
 - **写三件只在 app**：`manage_feeds` / `manage_topics` / `edit_page` 一律经 `appBridge` 转发
-  （端口 17872–17876 + `X-Import-Token`，同浏览器插件）。app 没开时的话术点明「读三件照常可用」。
+  （端口 17872–17876 + `X-Import-Token`，同浏览器插件）。app 没开时的话术点明「读的两件照常可用」。
   等待窗口 `manage_topics` 320 秒（它接了导入，要抓取解析转写），其余 130 秒。
 
 **主题的真源是 wiki 主题文件**（`questions/` 下的 question 页），归属 = 页头 `book_ids`（单一归属：
@@ -118,16 +122,15 @@ signal 监听器在返回 Response 时就移除了，此后的 SSE 读取不感�
 
 **MCP 写入口的归属口径**（2026-10-16，同 `data-model.md`「概念 / 实体归到主题下」）：主题总结、概念页、实体页都只属于
 一个主题，和原文之间只有正文引用。`edit_page create` 建这三类都必须给恰好一个 `topic`；概念 / 实体的 `books` 可选，
-经桥传 `bookIds` 由 `createKnowledgePage` 写成正文开头的书引用行，不进页头。`set_meta` 只剩 `topic`（走 `setPageTopic`
-定点改写；`relations` 已退役，传了直接拒并指去正文 `[[链接]]`；`books` 同样拒、指去正文 `[[book:<id>]]`；app 侧 `writeWikiMeta`
-已删）。`manage_topics move` 按标题在总结 / 概念 / 实体里找，只改页头 `topic`，三类都不能挪到未归类；挪原文只带走总结页与摘录，概念 / 实体不跟着书走。
+经桥传 `bookIds` 由 `createKnowledgePage` 写成正文开头的书引用行，不进页头。`set_meta` 已下架（工具面 V3 批 4）：
+换主题走 `manage_topics move`，页面之间的关系写正文 `[[链接]]`；app 侧 `writeWikiMeta` 已删。`manage_topics move` 按标题在总结 / 概念 / 实体里找，只改页头 `topic`，三类都不能挪到未归类；挪原文只带走总结页与摘录，概念 / 实体不跟着书走。
 读侧：桥的 `listWikiPages` 给概念 / 实体交 `topicNames`（`pageTopicRels`，按页头 topic）与 `bookIds`（正文引用到的书，
 `referencedBookIds`），core 里「属于哪个主题」一律看 `topicNames`（`pickNamed.ownedByTopic`），`browse_topics` 主题详情的
 「以主题为中心」层列这个主题的主题总结 + 概念 + 实体，「以原文为中心」层下的概念 / 实体只是引用了这份原文。
 
 **`edit_page` 的校验全在 core**（纯函数、可单测），拒绝就不落盘：正文里不许有 `---` 页头块、
 `[[链接]]` 必须指向存在的页（悬空给候选）、行尾块 id 一个都不能少、精确替换必须唯一命中、标题全库
-唯一、建已有的页拒绝；能建三种（总结 / 概念页 / 实体页），**摘录只读**（阅读器生成、带块
+唯一、建已有的页拒绝；能建三种（总结 / 概念 / 实体），外加速递，**摘录只读**（阅读器生成、带块
 id 与位置角标），**主题文件没有正文**。页头不让模型手写 YAML，一律结构化传参后由
 `serializeWikiMeta` 序列化。app 侧只负责落盘（复用既有建页与写盘链路，`attribution` 参数让 MCP
 写入跳过 `markUserEdit`）。内容总结已退役（见 data-model「内容总结迁成总结」），工具面 V3 批 3b 起 core 也不再建

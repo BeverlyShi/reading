@@ -26,7 +26,7 @@ export { writeFeedDigest } from './writeFeedDigest.js';
 export {
   DIGEST_DIR, digestRel, isDigestDate, digestDateArg, localDate, parseDigestFile, serializeDigest,
   previousDigest, resolveDigestWindow, windowItems, loadDigestWindow, digestOutline, parentTopicsOf,
-  DIGEST_WRITING_RULES, DIGEST_WORDING, type DigestWindow, type DigestWording,
+  DIGEST_WORDING, windowPeriod, windowIsEmpty, type DigestWindow, type DigestWording,
 } from './digest.js';
 export { checkDigest, feedRefsOf, digestVisibleLength, type DigestCheckContext } from './digestRules.js';
 export { manageFeeds } from './manageFeeds.js';
@@ -35,8 +35,8 @@ export {
   editPage, isDigestKind, splitPage, wikiLinks, blockIdsOf, hasFrontmatterBlock, countOccurrences,
 } from './editPage.js';
 export {
-  getRelationMap, describeRelation, hopsArg, RELATION_MAP_APP_REQUIRED, RELATION_MAP_APP_REQUIRED_TEXT,
-} from './getRelationMap.js';
+  topicMap, describeRelation, hopsArg, RELATION_MAP_APP_REQUIRED, RELATION_MAP_APP_REQUIRED_TEXT,
+} from './topicMap.js';
 export {
   clipSelection, headlessAppContext, appContextPageKind, SELECTION_MAX, BOOK_KIND_LABEL, APP_NOT_RUNNING_NOTE,
   type AppContext, type AppContextView,

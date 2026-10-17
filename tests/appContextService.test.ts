@@ -30,7 +30,7 @@ vi.mock('../src/stores/inboxStore', () => ({
 }));
 
 import {
-  buildAppContext, captureAppContext, publishAppView, publishPageTabs, resetPublishedAppState,
+  buildAppContext, captureAppContext, publishAppView, publishDigestDate, publishPageTabs, resetPublishedAppState,
   type AppContextInput, type PublishedView,
 } from '../src/services/appContextService';
 import { createTabsState, tabsReducer } from '../src/components/wiki/pageTabs';
@@ -172,6 +172,15 @@ describe('buildAppContext · 选中文字', () => {
   });
 });
 
+describe('buildAppContext · 速递', () => {
+  it('订阅页停在速递上 → view=digest，带那一天；不在订阅页就不报', () => {
+    expect(buildAppContext(input({ page: 'tab', tab: 'feeds' }, { digest: '2026-10-16' })))
+      .toMatchObject({ view: 'digest', digest: '2026-10-16' });
+    expect(buildAppContext(input({ page: 'tab', tab: 'home' }, { digest: '2026-10-16' })))
+      .not.toHaveProperty('digest');
+  });
+});
+
 describe('发布机制与 captureAppContext', () => {
   afterEach(() => {
     resetPublishedAppState();
@@ -198,5 +207,18 @@ describe('发布机制与 captureAppContext', () => {
     expect((await captureAppContext()).page).toBeDefined();
     publishPageTabs('questions/AI 编程.md', null);
     expect((await captureAppContext()).page).toBeUndefined();
+  });
+
+  it('publishDigestDate：发布哪天报哪天；卸载只清自己发布的那一天', async () => {
+    publishAppView({ page: 'tab', tab: 'feeds' });
+    publishDigestDate('2026-10-16');
+    expect(await captureAppContext()).toMatchObject({ view: 'digest', digest: '2026-10-16' });
+
+    publishDigestDate('2026-10-17');
+    publishDigestDate(null, '2026-10-16');
+    expect((await captureAppContext()).digest).toBe('2026-10-17');
+    publishDigestDate(null, '2026-10-17');
+    expect(await captureAppContext()).toMatchObject({ view: 'feeds' });
+    expect((await captureAppContext()).digest).toBeUndefined();
   });
 });
