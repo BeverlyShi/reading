@@ -7,7 +7,7 @@
  */
 import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import type { Ref } from 'react';
-import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+import { convertFileSrc, invoke } from '@/platform';
 import { AlertTriangle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';

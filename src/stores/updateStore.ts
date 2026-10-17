@@ -8,7 +8,7 @@
  * postponed 是「本次会话已被推掉」，只活在内存里：重开 app 会再提示一次。
  */
 import { create } from 'zustand';
-import type { Update } from '@tauri-apps/plugin-updater';
+import type { AppUpdate as Update } from '@/platform';
 
 interface UpdateStore {
   /** 待安装的新版本，null = 还没查到 */

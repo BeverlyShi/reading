@@ -7,7 +7,7 @@
  * 仅负责"调 API + 重试"，落库与并发编排在调用方（runPhase1）。
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/platform';
 import { appFetch } from './httpClient';
 import { getDb } from './db';
 import { getKeychainKey, saveKeychainKey } from './apiKeyStore';

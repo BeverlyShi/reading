@@ -18,7 +18,7 @@ export function isSupportedImportPath(path: string): boolean {
 
 export async function pickEpubFiles(): Promise<ParseSource[]> {
   if (isTauri()) {
-    const { open } = await import('@tauri-apps/plugin-dialog');
+    const { openDialog: open } = await import('@/platform');
     const result = await open({
       multiple: true,
       filters: [{ name: 'EPUB', extensions: ['epub'] }],
@@ -59,7 +59,7 @@ export async function pickEpubFiles(): Promise<ParseSource[]> {
 
 export async function pickBookFiles(): Promise<ParseSource[]> {
   if (isTauri()) {
-    const { open } = await import('@tauri-apps/plugin-dialog');
+    const { openDialog: open } = await import('@/platform');
     const result = await open({
       multiple: true,
       filters: [

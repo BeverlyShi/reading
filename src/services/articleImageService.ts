@@ -12,7 +12,7 @@
  * 打开时看一眼，有残留就再跑一次（下载侧幂等，已下过的图不会重下）。
  */
 
-import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+import { convertFileSrc, invoke } from '@/platform';
 import { isTauri } from './env';
 import { getContentRawText } from './contentRawService';
 import { updateArticleRawText } from './bookService';

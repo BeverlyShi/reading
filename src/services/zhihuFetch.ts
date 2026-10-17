@@ -7,8 +7,7 @@
  * 事件流封装成一个 Promise：拿到正文即 resolve，超时/登录墙/风控则以带错误码的异常 reject。
  */
 
-import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { invoke, listen } from '@/platform';
 import { isTauri } from './env';
 import { sanitizeArticleHtml } from './htmlSanitize';
 

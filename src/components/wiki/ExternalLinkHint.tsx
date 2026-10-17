@@ -9,7 +9,7 @@
  */
 
 import { useEffect, useState } from 'react';
-import { openUrl } from '@tauri-apps/plugin-opener';
+import { openUrl } from '@/platform';
 import { Tooltip, TooltipContent } from '@/components/ui/tooltip';
 import { LINK_HINT_DELAY } from './LinkHint';
 

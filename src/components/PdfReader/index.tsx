@@ -49,7 +49,7 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
         try {
           let buffer: ArrayBuffer;
           if (isTauri()) {
-            const { readFile } = await import('@tauri-apps/plugin-fs');
+            const { readFile } = await import('@/platform');
             const bytes = await readFile(book.filePath);
             buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
           } else {

@@ -21,7 +21,7 @@ import type { Book } from '../../types/book';
 export async function loadHeadlessEpubBook(book: Book): Promise<any | null> {
   if (!isTauri() || book.format !== 'epub') return null;
 
-  const { readFile } = await import('@tauri-apps/plugin-fs');
+  const { readFile } = await import('@/platform');
   const bytes = await readFile(book.filePath);
   const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 

@@ -35,7 +35,7 @@ export async function extractChapters(book: Book): Promise<ChapterUnit[]> {
 // ── PDF ───────────────────────────────────────────────────────────────────────
 
 async function extractChaptersFromPdf(filePath: string): Promise<ChapterUnit[]> {
-  const { readFile } = await import('@tauri-apps/plugin-fs');
+  const { readFile } = await import('@/platform');
   const bytes = await readFile(filePath);
   const buffer = bytes.buffer.slice(
     bytes.byteOffset,

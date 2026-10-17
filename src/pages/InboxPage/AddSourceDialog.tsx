@@ -96,10 +96,10 @@ export function AddSourceDialog({ open, onOpenChange, folderId = null }: {
   const importFromFile = async () => {
     if (!isTauri()) return;
     try {
-      const { open: openFile } = await import('@tauri-apps/plugin-dialog');
+      const { openDialog: openFile } = await import('@/platform');
       const picked = await openFile({ multiple: false, filters: [{ name: 'OPML', extensions: ['opml', 'xml'] }] });
       if (!picked || Array.isArray(picked)) return;
-      const { readFile } = await import('@tauri-apps/plugin-fs');
+      const { readFile } = await import('@/platform');
       const text = new TextDecoder().decode(await readFile(picked));
       const parsed = importOpml(text);
       if (!parsed.length) { toast.error(t('addSource.opmlEmpty')); return; }

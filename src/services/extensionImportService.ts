@@ -9,7 +9,7 @@
  * 替换正文与标题。
  */
 
-import { listen } from '@tauri-apps/api/event';
+import { listen } from '@/platform';
 import { isTauri } from './env';
 import { findBookBySourceUrl, updateArticleContent } from './bookService';
 import { sanitizeArticleHtml } from './htmlSanitize';

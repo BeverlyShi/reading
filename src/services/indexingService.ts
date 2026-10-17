@@ -36,7 +36,7 @@
  * 历史：原 useBookImportPipeline.ts 的核心逻辑纯搬家提取而来（BEV-300 向量化时机改造）。
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/platform';
 import { toast } from 'sonner';
 import i18n from '@/i18n';
 import { isTauri } from './env';

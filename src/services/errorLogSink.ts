@@ -7,7 +7,7 @@
  *  - 落点：$APPDATA/dev-logs/error-log/，一个会话一个文件（会话启动时戳时间）。
  *  - 格式：NDJSON（每行一个 JSON 记录）。
  *  - 队列串行化 append，保证行记录完整性（无交错/半行）。
- *  - 动态 import @tauri-apps/plugin-fs，避免在纯浏览器环境下被迫 polyfill。
+ *  - 经平台层 appendAppDataFile 落盘（动态 import，纯浏览器环境不加载）。
  *  - 防递归：sink 自身失败时的报错不许再进 console.error 拦截循环。
  */
 
@@ -60,53 +60,21 @@ interface ErrorRecord {
   target?: string; // 资源加载错误的 src/href
 }
 
-/** 初始化会话文件：仅第一次调用时生成时间戳文件名，后续复用 */
-async function ensureSessionFile(): Promise<string> {
+/** 会话文件的相对路径（相对 app 数据目录）：仅第一次调用时生成时间戳文件名，后续复用 */
+function ensureSessionFile(): string {
   if (currentSessionFile) return currentSessionFile;
+  // ISO 时间戳去掉 : 和 .（合法化文件名）
+  const filename = `error-log-${new Date().toISOString().replace(/[:.]/g, '-')}.ndjson`;
+  currentSessionFile = `dev-logs/error-log/${filename}`;
+  return currentSessionFile;
+}
 
-  try {
-    // 动态 import，避免在纯浏览器环境下报错
-    const { mkdir, BaseDirectory } = await import('@tauri-apps/plugin-fs');
-    const { appDataDir, join } = await import('@tauri-apps/api/path');
-
-    // 生成会话文件名：ISO 时间戳去掉 : 和 .（合法化文件名）
-    const now = new Date();
-    const isoTime = now.toISOString();
-    const filename = `error-log-${isoTime.replace(/[:.]/g, '-')}.ndjson`;
-
-    // 确保目录存在
-    const logDir = 'dev-logs/error-log';
-    try {
-      await mkdir(logDir, { baseDir: BaseDirectory.AppData, recursive: true });
-    } catch (e) {
-      // 目录可能已存在，忽略错误
-      console.warn(`[errorLogSink] mkdir failed (may already exist):`, e);
-    }
-
-    // 写入用相对路径（配 baseDir: AppData）；展示用真实绝对路径
-    currentSessionFile = `${logDir}/${filename}`;
-    const absPath = await join(await appDataDir(), logDir, filename);
-
-    // 打印真实绝对路径到控制台（方便用户找文件）
-    if (!isInSinkOperation && originalConsoleError) {
-      originalConsoleError(`[errorLogSink] Error log enabled, writing to:\n  ${absPath}\n`);
-    }
-
-    // 挂到 window，方便用户复制
-    if (typeof window !== 'undefined') {
-      window.__errorLogFile = absPath;
-    }
-
-    return currentSessionFile;
-  } catch (e) {
-    if (!isInSinkOperation && originalConsoleError) {
-      originalConsoleError('[errorLogSink] Init failed; sink disabled:', e);
-    }
-    // 失败后禁用 sink
-    if (typeof window !== 'undefined') {
-      window.__errorLogSink = false;
-    }
-    throw e;
+/** 第一次写成功后打印并挂出绝对路径（方便用户找文件） */
+function announceFile(absPath: string): void {
+  if (typeof window === 'undefined' || window.__errorLogFile) return;
+  window.__errorLogFile = absPath;
+  if (!isInSinkOperation && originalConsoleError) {
+    originalConsoleError(`[errorLogSink] Error log enabled, writing to:\n  ${absPath}\n`);
   }
 }
 
@@ -117,17 +85,9 @@ async function appendLine(record: ErrorRecord): Promise<void> {
   appendQueue = appendQueue.then(async () => {
     try {
       isInSinkOperation = true;
-      const { writeTextFile, BaseDirectory } = await import('@tauri-apps/plugin-fs');
-      const filepath = await ensureSessionFile();
-      if (!filepath) return;
-
+      const { appendAppDataFile } = await import('@/platform');
       const line = JSON.stringify(record) + '\n';
-
-      await writeTextFile(filepath, line, {
-        baseDir: BaseDirectory.AppData,
-        append: true,
-        create: true,
-      });
+      announceFile(await appendAppDataFile(ensureSessionFile(), line));
     } catch (e) {
       // 失败后禁用 sink 以避免频繁错误
       if (typeof window !== 'undefined') {
@@ -293,6 +253,7 @@ export function installGlobalErrorHandlers(): void {
  */
 export function resetErrorLogSink(): void {
   currentSessionFile = null;
+  if (typeof window !== 'undefined') delete window.__errorLogFile;
   appendQueue = Promise.resolve();
   handlersInstalled = false;
   isInSinkOperation = false;

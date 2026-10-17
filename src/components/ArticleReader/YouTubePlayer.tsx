@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
-import { openUrl } from '@tauri-apps/plugin-opener';
+import { invoke, openUrl } from '@/platform';
 import { useTranslation } from 'react-i18next';
 import { isTauri } from '@/services/env';
 import { checkYouTubeEmbeddable } from '@/services/youtubeEmbed';

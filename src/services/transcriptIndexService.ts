@@ -5,7 +5,7 @@
  * 红线②：transcript 无 CFI——用合成时间码 `t:<ms>` / `t:<start>-<end>` 占 cfi_* 列（列只是 TEXT），
  * 既满足 NOT NULL 约束，又把时间信息带进检索结果，供引用标到对应时间点。
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/platform';
 import { isTauri } from './env';
 import { getDb } from './db';
 import { createEmbeddingMounter, getSiliconflowKey } from './embeddingService';
