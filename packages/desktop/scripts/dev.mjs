@@ -5,6 +5,7 @@
  * 端口默认 1430（和 Tauri 开发版的 1420 错开，两个壳可以同时开），VITE_DEV_PORT 可改。
  */
 import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,7 +37,9 @@ const vite = spawn('pnpm', ['exec', 'vite', '--port', String(port), '--strictPor
 
 let electron = null;
 let restarting = false;
-const electronBin = path.join(desktop, 'node_modules', '.bin', 'electron');
+// 直接起 Electron 本体（electron 包导出的就是可执行文件路径）：经 .bin/electron 那层 node 包装起的话，
+// 重启时只杀得掉包装、里面的 Electron 会留下来，越开越多窗口
+const electronBin = createRequire(path.join(desktop, 'package.json'))('electron');
 
 function startElectron() {
   electron = spawn(electronBin, [desktop], {

@@ -131,6 +131,8 @@ function createWindow(): BrowserWindow {
 }
 
 app.whenReady().then(() => {
+  // 开发时跑的是 Electron 自带程序，程序坞默认是 Electron 的图标；换成深读的（打包后图标来自安装包）
+  if (isDev && process.platform === 'darwin') app.dock?.setIcon(path.join(__dirname, '..', 'assets', 'icon.png'));
   Menu.setApplicationMenu(buildMenu());
   registerProtocolHandlers(path.join(__dirname, '..', 'dist'));
   registerIpc();
