@@ -4,7 +4,7 @@
 
 import { describe, it, expect } from 'vitest';
 
-import { paginateText, truncateList } from '../truncate.js';
+import { listTier, paginateText, truncateList } from '../truncate.js';
 
 describe('truncateList', () => {
   it('没超上限时原样给回，不挂多余的提示', () => {
@@ -67,5 +67,20 @@ describe('paginateText', () => {
   it('offset 越界当读完，不炸也不回负数', () => {
     const page = paginateText('12345', { offset: 99 }, defaults);
     expect(page).toMatchObject({ offset: 5, returned_chars: 0, has_more: false });
+  });
+});
+
+describe('listTier', () => {
+  it('默认 30 / 100 两道线：≤30 平铺、≤100 精简、更多给分组概况', () => {
+    expect(listTier(0)).toBe('full');
+    expect(listTier(30)).toBe('full');
+    expect(listTier(31)).toBe('compact');
+    expect(listTier(100)).toBe('compact');
+    expect(listTier(101)).toBe('summary');
+  });
+
+  it('线可以由调用方给', () => {
+    expect(listTier(6, { full: 5, compact: 10 })).toBe('compact');
+    expect(listTier(11, { full: 5, compact: 10 })).toBe('summary');
   });
 });

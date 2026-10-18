@@ -212,23 +212,27 @@ export const TOOLS: McpToolDef[] = [
       1. 一张清单：app 内置的精选目录，加上用户自己导入的源。按目录分类分组（自己导入的单列一组），每个源给名字和一句简介，已关注的打标记。
       2. 已关注的源再给所在分类、站点、拉取频率、是否暂停、上次拉取时间和失败原因；用户自己导入的标「自己加的」。
       3. 传 \`followed\` 只看已关注（true）或只看没关注（false）；传 \`query\` 按关键词或目录分组筛，搜源名、简介、地址和分组名：几个相关说法空格分开一次传完（命中任一个就算，命中多的排前面），不要一个词一个词地试；传 \`category\` 只看用户某个分类里的源。用户要推荐新源时，默认只给没关注的。
-      4. 返回里的 \`your_categories\` 是用户已有的分类。清单的分组是目录分组，不是用户的分类。
+      4. 返回里的 \`your_categories\` 是用户已有的分类，\`category_counts\` 是每个分类里有几个已关注的源。想知道用户有哪些分类看这两项就够了，不用列全部源。清单的分组是目录分组，不是用户的分类。
+      5. 源多时不整份倒出：没缩小范围先给分组概况（只看已关注时按用户的分类分组），每组给源数和前几个源名，按返回里的提示展开某一组；传了 \`query\` 或 \`category\` 但还是很多，就只给精简行。
    2. \`follow\` 用来关注源，必传 \`targets\`，填一个或几个；要关注几个就一次传完，不要一个一个调。
       1. 每一项可以是目录里的源名、网站链接、RSS 直链或 \`rsshub://\` 路由，工具自己分辨。网站有多个订阅地址时会列出候选，问用户选哪一个。
       2. \`category\` 是用户自己的分类，这一批都放进去。用户没说放哪就不传（进「未分类」）；要放就从 list 返回的 \`your_categories\` 里挑。填了不存在的分类会被退回、一个都不关注；用户明确要新建这个分类时才带 \`new_category: true\`。不要拿目录分组名当分类。
       3. 已经关注过的会直接告诉你「已关注，叫 X」，不会重复添加。几个一起关注时逐个给结果，一个失败不影响其他的。
       4. 首次拉到的历史文章按已看处理、不算更新，别紧接着说「订阅成功但没有更新」。
-   3. \`unfollow\` 用来取消关注，必传 \`feeds\`，填一个或几个；要取消几个就一次传完。
-      1. 目录里的源：用户说取消就直接取消，不用确认。
-      2. 用户自己导入的源：第一次调用不会删，只返回一句提醒（目录里没有它，删了想恢复只能重新贴链接）；同一批里的目录源照常取消。把提醒告诉用户，用户确认后把这几个带 \`confirm: true\` 再调一次才删。
-      3. 连带删掉这个源的全部文章；已经收进主题的资料不动。返回里说删了几条、保留了几份。
-   4. \`update\` 用来改设置：改源就传 \`feeds\`，改分类本身就只传 \`category\`。
-      1. 改源：\`feeds\` 填一个或几个源名，再带要改的项：\`paused\` 暂停或恢复，\`interval\` 拉取频率，\`category\` 放进哪个分类（不存在就新建，填「未分类」就移出分类），\`title\` 改显示名称（只能改一个源）。只改设置，不动已有的文章。
+   3. \`unfollow\` 用来取消关注：点名取消传 \`feeds\`，填一个或几个，要取消几个就一次传完；按分类取消传 \`categories\`（或 \`category\`），全部取消传 \`all: true\`。
+      1. 点名取消目录里的源：用户说取消就直接取消，不用确认。
+      2. 点名取消用户自己导入的源：第一次调用不会删，只返回一句提醒（目录里没有它，删了想恢复只能重新贴链接）；同一批里的目录源照常取消。把提醒告诉用户，用户确认后把这几个带 \`confirm: true\` 再调一次才删。
+      3. 按分类或全部取消：第一次调用一个都不取消，只返回影响面（会取消哪些源、删掉多少条、保留几份）。把影响面告诉用户，用户确认后原样带 \`confirm: true\` 再调一次才执行。分类本身不会删，要删分类用 \`update\` 的 \`delete_category\`。
+      4. 连带删掉这个源的全部文章；已经收进主题的资料不动。返回里说删了几条、保留了几份。
+   4. \`update\` 用来改设置：改源就用 \`feeds\`、\`categories\` 或 \`all\` 指定源，改分类本身就只传 \`category\`。
+      1. 改源：\`feeds\` 填一个或几个源名；\`categories\` 是这几个分类里的全部源，\`all: true\` 是全部源，几种可以并用。再带要改的项：\`paused\` 暂停或恢复，\`interval\` 拉取频率，\`category\` 放进哪个分类（不存在就新建，填「未分类」就移出分类），\`title\` 改显示名称（只能改一个源）。只改设置，不动已有的文章，不用确认。
       2. 改分类：不传 \`feeds\`，\`category\` 填分类名。带 \`new_name\` 是改名；带 \`delete_category: true\` 是删分类，只删分组，里面的源变成未分类，不取消关注；什么都不带就是新建一个空分类。
-   5. \`mark\` 用来改文章状态，必传 \`status\`，再用 \`items\`、\`feed\`、\`category\` 指定改哪些，至少传一个。
+      3. 一次删几个分类：\`categories\` 填这几个分类，带 \`delete_category: true\`，逐个给结果，一个没找到不影响其他的。
+   5. \`mark\` 用来改文章状态，必传 \`status\`，再指定改哪些，至少一种：\`items\` 几条文章，\`feed\` / \`feeds\` 整个源，\`category\` / \`categories\` 整个分类，\`all: true\` 订阅里全部。几种可以并用。
       1. \`status\` 只有两种：\`seen\` 标已看，\`deleted\` 删除。删除的文章不再出现在订阅里，和 app 里的删除一样；已经收进主题的资料不受影响。
-      2. \`items\` 填 \`check_feeds\` 给的条目短 ID；\`feed\`、\`category\` 是整个源、整个分类一起改，可以再叠加 \`period\` 只改这段时间的。
-      3. 不用确认，做完报改了几条。
+      2. \`items\` 填 \`check_feeds\` 给的条目短 ID；源、分类、全部这几种范围可以再叠加 \`period\` 只改这段时间的。
+      3. 几个分类就一次传完，不要一个一个调。标已看、删除不用先列清单，返回里的 \`by_category\` 会按分类报改了几条。
+      4. 不用确认，做完报改了几条。唯一例外是 \`all: true\` 加 \`deleted\`：第一次只返回会删多少条、不删，把数量告诉用户，用户确认后带 \`confirm: true\` 再调一次。
 3. 调用示例：
    1. 推荐讲投资的源：\`{"action":"list","query":"投资","followed":false}\`
    2. 我关注了哪些源：\`{"action":"list","followed":true}\`
@@ -237,7 +241,11 @@ export const TOOLS: McpToolDef[] = [
    5. 暂停一个源：\`{"action":"update","feeds":["少数派"],"paused":true}\`
    6. 把源挪到别的分类：\`{"action":"update","feeds":["少数派"],"category":"科技"}\`
    7. 分类改名：\`{"action":"update","category":"AI","new_name":"人工智能"}\`
-   8. 把一个分类的文章都标已看：\`{"action":"mark","status":"seen","category":"AI"}\``,
+   8. 把一个分类的文章都标已看：\`{"action":"mark","status":"seen","category":"AI"}\`
+   9. 几个分类一次标已看：\`{"action":"mark","status":"seen","categories":["AI科技","投资"]}\`
+   10. 全部标已看：\`{"action":"mark","status":"seen","all":true}\`
+   11. 取消一个分类里的全部源：\`{"action":"unfollow","categories":["投资"]}\`
+   12. 全部源暂停：\`{"action":"update","all":true,"paused":true}\``,
     rules: `**报错时怎么办**：链接打得开但找不到订阅地址，说明这个站点没有公开 RSS，可以建议用户试 \`rsshub://\` 路由。源名、分类名不命中时返回里列了相近的名字，照着问用户，不要自己挑一个接着做。某个 action 用不上的参数传了会被忽略，返回里注明忽略了谁；缺了必传参数会被拒绝，并说明要补什么。
 
 **app 没开时**：这件工具的动作都要 app 执行（发现订阅地址、拉取和内置目录都在 app 里），app 没开会如实报错，请用户打开 app 后重试。`,
@@ -262,7 +270,19 @@ export const TOOLS: McpToolDef[] = [
           description:
             '用户自己的分类名，模糊匹配。list：只看这个分类里的源；follow：关注后放进这个分类；'
             + 'update：带 feeds 时把这些源放进这个分类（填「未分类」= 移出分类），不带 feeds 时就是要改的那个分类；'
-            + 'mark：整个分类的文章一起改。update 时分类不存在就新建；follow 时不存在会被退回，用户明确要新分类才带 new_category: true',
+            + 'mark / unfollow：整个分类（unfollow 要确认）。update 时分类不存在就新建；follow 时不存在会被退回，用户明确要新分类才带 new_category: true',
+        },
+        categories: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            '几个用户分类一次指定，模糊匹配，「未分类」也认。mark：这几个分类的文章一起改；unfollow：取消这几个分类里的全部源（先返回影响面，确认后带 confirm）；'
+            + 'update：改这几个分类里全部源的设置，配 delete_category: true 就是一次删掉这几个分类',
+        },
+        all: {
+          type: 'boolean',
+          description:
+            'true = 订阅里全部（全部已关注的源）。mark：全部文章一起改（删除要确认）；unfollow：取消全部源（先返回影响面，确认后带 confirm）；update：改全部源的设置',
         },
         targets: {
           type: 'array',
@@ -275,7 +295,7 @@ export const TOOLS: McpToolDef[] = [
         },
         feed: {
           type: 'string',
-          description: 'mark：整个源的文章一起改；unfollow 只取消一个时也可以用它代替 feeds。源名模糊匹配，不命中会返回候选',
+          description: 'mark：整个源的文章一起改；unfollow 只取消一个时也可以用它代替 feeds。源名模糊匹配，不命中会返回候选（mark 时整批不改）',
         },
         new_category: {
           type: 'boolean',
@@ -283,12 +303,14 @@ export const TOOLS: McpToolDef[] = [
         },
         confirm: {
           type: 'boolean',
-          description: 'unfollow：取消用户自己导入的源时，用户看过提醒、确认要删之后才传 true；目录里的源不用传',
+          description: 'unfollow：用户看过提醒或影响面、确认之后才传 true——点名取消自己导入的源、按 categories / category / all 取消都要；点名取消目录里的源不用传。'
+            + 'mark：all + deleted 时用户确认要删之后才传 true',
         },
         feeds: {
           type: 'array',
           items: { type: 'string' },
-          description: 'update：要改设置的一个或几个源；unfollow 必传：要取消关注的一个或几个源。填源名，模糊匹配；update 不传 = 改的是 category 指的那个分类',
+          description: 'update：要改设置的一个或几个源（可与 categories / all 并用）；unfollow：要取消关注的一个或几个源；mark：这几个源的文章一起改。'
+            + '填源名，模糊匹配；update 不传 feeds / categories / all = 改的是 category 指的那个分类',
         },
         paused: {
           type: 'boolean',
@@ -301,7 +323,7 @@ export const TOOLS: McpToolDef[] = [
         },
         title: {
           type: 'string',
-          description: 'update：源的新显示名称，feeds 里只能有一个源',
+          description: 'update：源的新显示名称，feeds 里只能有一个源，不能配 categories / all',
         },
         new_name: {
           type: 'string',
@@ -309,7 +331,7 @@ export const TOOLS: McpToolDef[] = [
         },
         delete_category: {
           type: 'boolean',
-          description: 'update：true = 删掉 category 指的分类，里面的源变成未分类，不取消关注',
+          description: 'update：true = 删掉 category 指的分类，配 categories 一次删几个；里面的源变成未分类，不取消关注',
         },
         status: {
           type: 'string',
@@ -323,7 +345,7 @@ export const TOOLS: McpToolDef[] = [
         },
         period: {
           type: 'string',
-          description: 'mark：配合 feed / category，只改这段时间到的文章；写法同 check_feeds 的 period',
+          description: 'mark：配合 feed(s) / category(categories) / all，只改这段时间到的文章；写法同 check_feeds 的 period',
         },
       },
       required: ['action'],
@@ -878,23 +900,27 @@ export const TOOLS_EN: McpToolDef[] = [
       1. One list: the app's built-in curated directory plus the feeds the user imported themselves. Grouped by directory category (self-imported feeds in a group of their own), each feed with its name and a one-line description; followed ones are marked.
       2. Followed feeds also show their category, site, fetch interval, whether paused, last fetch time and failure reason; feeds the user imported are marked "self-added".
       3. Pass \`followed\` for only followed (true) or only not followed (false); \`query\` filters by keyword or directory group, searching feed names, descriptions, addresses and group names: put several related words in one query, space-separated (any one matching counts, more matches rank higher) instead of trying one word at a time; \`category\` shows only the feeds in one of the user's categories. When the user wants new feeds recommended, give only ones not followed by default.
-      4. \`your_categories\` in the result lists the user's existing categories. The list's groups are directory groups, not the user's categories.
+      4. \`your_categories\` in the result lists the user's existing categories, and \`category_counts\` how many followed feeds each one has. To learn what categories the user has, these two are enough — no need to list every feed. The list's groups are directory groups, not the user's categories.
+      5. With many feeds the list isn't dumped whole: without a narrower scope it first gives a group overview (grouped by the user's categories when only followed feeds are listed), each group with its feed count and first few names — expand a group as the result suggests; with \`query\` or \`category\` but still many matches, it gives compact rows only.
    2. \`follow\` follows feeds; \`targets\` is required, one or several — to follow several, pass them all in one call instead of one call each.
       1. Each entry can be a feed name from the directory, a website link, a direct RSS link or an \`rsshub://\` route; the tool tells them apart. When a website has several feed addresses, the result lists candidates — ask the user which one.
       2. \`category\` is the user's own category; the whole batch goes into it. If the user didn't say where, leave it out (they go to Uncategorized); otherwise pick one from \`your_categories\` returned by list. A category that doesn't exist is rejected and nothing is followed; pass \`new_category: true\` only when the user explicitly wants that new category. Don't use directory group names as categories.
       3. A feed already followed returns "already followed, named X" and isn't added twice. When following several, each gets its own result, and one failing doesn't affect the others.
       4. Older articles fetched the first time count as seen, not as updates — don't follow up with "subscribed, but there are no updates".
-   3. \`unfollow\` unfollows; \`feeds\` is required, one or several — to unfollow several, pass them all in one call.
-      1. A feed from the directory: when the user says unfollow, just do it — no confirmation.
-      2. A feed the user imported themselves: the first call does not delete it; it only returns a reminder (it isn't in the directory, so getting it back means pasting the link again). Directory feeds in the same call are unfollowed as usual. Pass the reminder on to the user; only after they confirm, call again for those feeds with \`confirm: true\` to delete them.
-      3. All of the feed's articles are deleted too; Sources already saved into Topics are untouched. The result says how many were deleted and how many kept.
-   4. \`update\` changes settings: pass \`feeds\` to change feeds, or only \`category\` to change a category itself.
-      1. Feeds: \`feeds\` takes one or more feed names, plus what to change: \`paused\` pause or resume, \`interval\` fetch interval, \`category\` which category to put them in (created if missing; "未分类" takes them out of their category), \`title\` the display name (only one feed). Only settings change; existing articles are untouched.
+   3. \`unfollow\` unfollows: to unfollow by name pass \`feeds\`, one or several — to unfollow several, pass them all in one call; to unfollow by category pass \`categories\` (or \`category\`); to unfollow everything pass \`all: true\`.
+      1. A directory feed named by the user: when the user says unfollow, just do it — no confirmation.
+      2. A feed the user imported themselves, named by the user: the first call does not delete it; it only returns a reminder (it isn't in the directory, so getting it back means pasting the link again). Directory feeds in the same call are unfollowed as usual. Pass the reminder on to the user; only after they confirm, call again for those feeds with \`confirm: true\` to delete them.
+      3. By category or everything: the first call unfollows nothing and only returns the impact (which feeds, how many items deleted, how many kept). Tell the user the impact; only after they confirm, call again with the same arguments plus \`confirm: true\`. Categories themselves are not deleted — to delete a category use \`update\` with \`delete_category\`.
+      4. All of the feed's articles are deleted too; Sources already saved into Topics are untouched. The result says how many were deleted and how many kept.
+   4. \`update\` changes settings: to change feeds, name them with \`feeds\`, \`categories\` or \`all\`; to change a category itself, pass only \`category\`.
+      1. Feeds: \`feeds\` takes one or more feed names; \`categories\` means every feed in those categories, \`all: true\` every feed; they can be combined. Then add what to change: \`paused\` pause or resume, \`interval\` fetch interval, \`category\` which category to put them in (created if missing; "未分类" takes them out of their category), \`title\` the display name (only one feed). Only settings change; existing articles are untouched; no confirmation needed.
       2. Category: without \`feeds\`, \`category\` is the category name. With \`new_name\` it renames; with \`delete_category: true\` it deletes the category — only the grouping is removed, its feeds become uncategorized and stay followed; with neither, an empty category is created.
-   5. \`mark\` changes article status; \`status\` is required, plus at least one of \`items\`, \`feed\`, \`category\` to say which.
+      3. Delete several categories at once: put them in \`categories\` with \`delete_category: true\`; each gets its own result, and one not found doesn't affect the others.
+   5. \`mark\` changes article status; \`status\` is required, plus at least one scope: \`items\` specific articles, \`feed\` / \`feeds\` whole feeds, \`category\` / \`categories\` whole categories, \`all: true\` everything in the feeds. Scopes can be combined.
       1. \`status\` has two values: \`seen\` marks as seen, \`deleted\` deletes. Deleted articles no longer show up in the feeds, the same as deleting in the app; Sources already saved into Topics are not affected.
-      2. \`items\` takes item short IDs from \`check_feeds\`; \`feed\` and \`category\` change a whole feed or category at once, optionally combined with \`period\` to change only that time range.
-      3. No confirmation needed; report how many were changed.
+      2. \`items\` takes item short IDs from \`check_feeds\`; the feed, category and all scopes can be combined with \`period\` to change only that time range.
+      3. Pass several categories in one call instead of one call each. Marking seen or deleting needs no listing first — \`by_category\` in the result reports how many changed per category.
+      4. No confirmation needed; report how many were changed. The one exception is \`all: true\` with \`deleted\`: the first call only returns how many would be deleted and deletes nothing — tell the user the number, and once they confirm, call again with \`confirm: true\`.
 3. Examples:
    1. Recommend investing feeds: \`{"action":"list","query":"投资","followed":false}\`
    2. Which feeds do I follow: \`{"action":"list","followed":true}\`
@@ -903,7 +929,11 @@ export const TOOLS_EN: McpToolDef[] = [
    5. Pause a feed: \`{"action":"update","feeds":["少数派"],"paused":true}\`
    6. Move a feed to another category: \`{"action":"update","feeds":["少数派"],"category":"科技"}\`
    7. Rename a category: \`{"action":"update","category":"AI","new_name":"人工智能"}\`
-   8. Mark a whole category as seen: \`{"action":"mark","status":"seen","category":"AI"}\``,
+   8. Mark a whole category as seen: \`{"action":"mark","status":"seen","category":"AI"}\`
+   9. Mark several categories as seen in one call: \`{"action":"mark","status":"seen","categories":["AI科技","投资"]}\`
+   10. Mark everything as seen: \`{"action":"mark","status":"seen","all":true}\`
+   11. Unfollow every feed in a category: \`{"action":"unfollow","categories":["投资"]}\`
+   12. Pause every feed: \`{"action":"update","all":true,"paused":true}\``,
     rules: `**When something fails**: if a link opens but no feed address is found, the site has no public RSS — you can suggest an \`rsshub://\` route. When a feed or category name doesn't match, the result lists similar names — ask the user using those, don't pick one yourself and carry on. Parameters an action doesn't use are ignored, and the result notes which ones; a missing required parameter is rejected with what to add.
 
 **When the app is closed**: every action of this tool needs the app (discovering feed addresses, fetching and the built-in directory all live in the app); with the app closed it reports an error plainly — ask the user to open the app and try again.`,
@@ -928,7 +958,19 @@ export const TOOLS_EN: McpToolDef[] = [
           description:
             'The user\'s own category name, fuzzy-matched. list: only feeds in this category; follow: put the feed into this category after following; '
             + 'update: with feeds, put those feeds into this category ("未分类" = take them out of their category); without feeds, the category to change; '
-            + 'mark: change all articles in the category. For update, a missing category is created; for follow it is rejected — pass new_category: true only when the user explicitly wants a new category',
+            + 'mark / unfollow: the whole category (unfollow needs confirmation). For update, a missing category is created; for follow it is rejected — pass new_category: true only when the user explicitly wants a new category',
+        },
+        categories: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            'Several of the user\'s categories at once, fuzzy-matched; "未分类" (Uncategorized) works too. mark: change the articles in these categories; unfollow: unfollow every feed in them (returns the impact first, confirm afterwards); '
+            + 'update: change the settings of every feed in them, or with delete_category: true delete these categories in one call',
+        },
+        all: {
+          type: 'boolean',
+          description:
+            'true = everything in the feeds (every followed feed). mark: change all articles (deleting needs confirmation); unfollow: unfollow every feed (returns the impact first, confirm afterwards); update: change every feed\'s settings',
         },
         targets: {
           type: 'array',
@@ -941,7 +983,7 @@ export const TOOLS_EN: McpToolDef[] = [
         },
         feed: {
           type: 'string',
-          description: 'mark: change all of this feed\'s articles; unfollow: when unfollowing just one, may be used instead of feeds. Fuzzy-matched by name; returns candidates when nothing matches',
+          description: 'mark: change all of this feed\'s articles; unfollow: when unfollowing just one, may be used instead of feeds. Fuzzy-matched by name; returns candidates when nothing matches (for mark nothing is changed)',
         },
         new_category: {
           type: 'boolean',
@@ -949,12 +991,14 @@ export const TOOLS_EN: McpToolDef[] = [
         },
         confirm: {
           type: 'boolean',
-          description: 'unfollow: when unfollowing a feed the user imported themselves, pass true only after the user has seen the reminder and confirmed; not needed for directory feeds',
+          description: 'unfollow: pass true only after the user has seen the reminder or impact and confirmed — needed for naming a feed the user imported themselves and for unfollowing by categories / category / all; not needed for naming directory feeds. '
+            + 'mark: with all + deleted, pass true only after the user confirms the deletion',
         },
         feeds: {
           type: 'array',
           items: { type: 'string' },
-          description: 'update: one or more feeds whose settings to change; required for unfollow: one or more feeds to unfollow. By name, fuzzy-matched; for update, omit = change the category named by category',
+          description: 'update: one or more feeds whose settings to change (can be combined with categories / all); unfollow: one or more feeds to unfollow; mark: change these feeds\' articles. '
+            + 'By name, fuzzy-matched; for update, omitting feeds / categories / all = change the category named by category',
         },
         paused: {
           type: 'boolean',
@@ -967,7 +1011,7 @@ export const TOOLS_EN: McpToolDef[] = [
         },
         title: {
           type: 'string',
-          description: 'update: the feed\'s new display name; feeds must contain exactly one feed',
+          description: 'update: the feed\'s new display name; feeds must contain exactly one feed, without categories / all',
         },
         new_name: {
           type: 'string',
@@ -975,7 +1019,7 @@ export const TOOLS_EN: McpToolDef[] = [
         },
         delete_category: {
           type: 'boolean',
-          description: 'update: true = delete the category named by category; its feeds become uncategorized and stay followed',
+          description: 'update: true = delete the category named by category, or several with categories; their feeds become uncategorized and stay followed',
         },
         status: {
           type: 'string',
@@ -989,7 +1033,7 @@ export const TOOLS_EN: McpToolDef[] = [
         },
         period: {
           type: 'string',
-          description: 'mark: with feed / category, change only articles that arrived in this time range; same forms as check_feeds period',
+          description: 'mark: with feed(s) / category(categories) / all, change only articles that arrived in this time range; same forms as check_feeds period',
         },
       },
       required: ['action'],
