@@ -63,6 +63,7 @@ const FEED_ITEMS_HOST_REL = 'items';
 const DIGEST_HOST_REL = 'digest';
 const FEED_TAB_PREFIX = 'feed:';
 /** 订阅条目在 open_tabs 里的类型说法 */
+// i18n-exception: 报给模型的类型说法（同 core 的 BOOK_KIND_LABEL「原文」），不是界面文案
 const FEED_ITEM_KIND_LABEL = '订阅文章';
 
 function bookIdOfTabRel(rel: string): string | null {
