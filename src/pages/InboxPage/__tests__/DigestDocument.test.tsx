@@ -150,7 +150,7 @@ describe('审查：用户改过的速递被 AI 重写', () => {
     fs.files.set(REL, ai);
     renderDoc('2026-10-09', ['2026-10-09']);
     expect(await screen.findByText('有 AI 改动待确认')).toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: '✗ 撤销' }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('button', { name: '撤销' }).length).toBeGreaterThan(0);
     expect(useWikiIndexStore.getState().reviewStates.get(REL)).toBe('dirty');
 
     fireEvent.click(screen.getByRole('button', { name: '全部撤销' }));

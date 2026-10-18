@@ -1,21 +1,21 @@
 /**
- * ReviewAnnotation.test.tsx — 审查零件（问题导向知识库 · 批 4b）
+ * ReviewAnnotation.test.tsx — 右栏批注卡（AI 改动批注改版）
  *
  * 组件本身只管画，动作的方向（保留落快照 / 撤销写盘）钉在 WikiReadingView.test.tsx。
- * 这里盯三类条目各自的样子。
+ * 这里盯三类条目各自的样子：标签、一句话摘要、对号 / X 两枚按钮。
  */
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 
-import { ReviewAnnotation } from '@/components/wiki/ReviewAnnotation';
+import { ReviewNoteCard } from '@/components/wiki/ReviewAnnotation';
 import type { ReviewChange } from '@/services/wiki/reviewDiff';
 
 function change(over: Partial<ReviewChange> = {}): ReviewChange {
   return {
     id: 'c1',
     kind: 'rewritten',
-    oldText: '旧的一段',
-    newText: '新的一段',
+    oldText: '支持 equb 格式',
+    newText: '支持 epub 格式',
     anchorIndex: 1,
     snapshotIndex: 1,
     isFrontmatter: false,
@@ -23,64 +23,59 @@ function change(over: Partial<ReviewChange> = {}): ReviewChange {
   };
 }
 
-describe('ReviewAnnotation', () => {
-  it('原生节点批注展示可读正文，属性变化也有提示', () => {
+function card(over: Partial<ReviewChange> = {}, props: Partial<Parameters<typeof ReviewNoteCard>[0]> = {}) {
+  return render(
+    <ReviewNoteCard change={change(over)} busy={false} active={false} onActivate={vi.fn()} onAccept={vi.fn()} onRevert={vi.fn()} {...props} />,
+  );
+}
+
+describe('ReviewNoteCard', () => {
+  it('改写：摘要只出改了的那几个字，不再整段重抄', () => {
+    const { container } = card();
+    expect(screen.getByText('AI 改写')).toBeTruthy();
+    expect(container.querySelector('.review-del')?.textContent).toBe('equb');
+    expect(container.querySelector('.review-ins')?.textContent).toBe('epub');
+    expect(container.textContent).not.toContain('支持 equb 格式');
+  });
+
+  it('原生节点只改了属性：提示格式已更新，不露 JSON', () => {
     const node = { type: 'image', attrs: { src: 'picture.png', alt: '图片', width: 200 } };
-    const { container } = render(<ReviewAnnotation
-      change={change({
-        isTiptap: true,
-        oldText: JSON.stringify(node),
-        newText: JSON.stringify({ ...node, attrs: { ...node.attrs, width: 400 } }),
-      })}
-      busy={false}
-      onAccept={vi.fn()}
-      onRevert={vi.fn()}
-    />);
+    const { container } = card({
+      isTiptap: true,
+      oldText: JSON.stringify(node),
+      newText: JSON.stringify({ ...node, attrs: { ...node.attrs, width: 400 } }),
+    });
     expect(screen.getByText('格式或属性已更新')).toBeTruthy();
-    expect(screen.getAllByText('![图片](picture.png)')).toHaveLength(2);
     expect(container.textContent).not.toContain('"attrs"');
   });
 
-  it('改写：原来与现在都出，两枚按钮各触发各的动作', () => {
-    const onAccept = vi.fn();
-    const onRevert = vi.fn();
-    render(<ReviewAnnotation change={change()} busy={false} onAccept={onAccept} onRevert={onRevert} />);
-    expect(screen.getByText('原来')).toBeTruthy();
-    expect(screen.getByText('现在')).toBeTruthy();
-    fireEvent.click(screen.getByText('✓ 保留'));
-    fireEvent.click(screen.getByText('✗ 撤销'));
-    expect(onAccept).toHaveBeenCalledTimes(1);
-    expect(onRevert).toHaveBeenCalledTimes(1);
-  });
-
-  it('新增只有现在，删除只有原来', () => {
-    const { unmount } = render(
-      <ReviewAnnotation
-        change={change({ kind: 'added', oldText: undefined })}
-        busy={false}
-        onAccept={vi.fn()}
-        onRevert={vi.fn()}
-      />,
-    );
-    expect(screen.getByText('新增')).toBeTruthy();
-    expect(screen.queryByText('原来')).toBeNull();
+  it('新增与删除各有自己的标签和摘要', () => {
+    const { unmount } = card({ kind: 'added', oldText: undefined, newText: '附件的样式要统一' });
+    expect(screen.getByText('AI 新增')).toBeTruthy();
+    expect(screen.getByText('新加：附件的样式要统一')).toBeTruthy();
     unmount();
 
-    render(
-      <ReviewAnnotation
-        change={change({ kind: 'removed', newText: undefined })}
-        busy={false}
-        onAccept={vi.fn()}
-        onRevert={vi.fn()}
-      />,
-    );
-    expect(screen.getByText('删除')).toBeTruthy();
-    expect(screen.queryByText('现在')).toBeNull();
+    card({ kind: 'removed', newText: undefined, oldText: '后面再考虑自定义模型。' });
+    expect(screen.getByText('AI 删除')).toBeTruthy();
+    expect(screen.getByText('删去「后面再考虑自定义模型。」')).toBeTruthy();
+  });
+
+  it('对号是保留、X 是撤销，点摘要是定位', () => {
+    const onAccept = vi.fn();
+    const onRevert = vi.fn();
+    const onActivate = vi.fn();
+    card({}, { onAccept, onRevert, onActivate });
+    fireEvent.click(screen.getByRole('button', { name: '保留' }));
+    fireEvent.click(screen.getByRole('button', { name: '撤销' }));
+    fireEvent.click(screen.getByRole('button', { pressed: false }));
+    expect(onAccept).toHaveBeenCalledTimes(1);
+    expect(onRevert).toHaveBeenCalledTimes(1);
+    expect(onActivate).toHaveBeenCalledTimes(1);
   });
 
   it('处理中两枚按钮都禁用，防重复点', () => {
-    render(<ReviewAnnotation change={change()} busy onAccept={vi.fn()} onRevert={vi.fn()} />);
-    expect(screen.getByText('✓ 保留').hasAttribute('disabled')).toBe(true);
-    expect(screen.getByText('✗ 撤销').hasAttribute('disabled')).toBe(true);
+    card({}, { busy: true });
+    expect(screen.getByRole('button', { name: '保留' }).hasAttribute('disabled')).toBe(true);
+    expect(screen.getByRole('button', { name: '撤销' }).hasAttribute('disabled')).toBe(true);
   });
 });

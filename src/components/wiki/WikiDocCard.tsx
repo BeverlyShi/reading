@@ -251,7 +251,7 @@ export function WikiDocCard({
   } : undefined;
 
   return (
-    <DocCardFrame dataPeek={rel} onFocusIn={onFocusIn} scrollRef={scrollRef} outline={outlineFrame}>
+    <DocCardFrame dataPeek={rel} onFocusIn={onFocusIn} scrollRef={scrollRef} outline={outlineFrame} wide={dirty && annotationsOpen && review.changes.length > 0}>
       {!page ? (
         <div className="text-xs text-muted-foreground">{t('peek.missing')}</div>
       ) : (
@@ -372,6 +372,9 @@ export function WikiDocCard({
                   busy={review.busy}
                   onAccept={review.accept}
                   onRevert={review.revert}
+                  onAcceptAll={review.acceptAll}
+                  onRevertAll={review.revertAll}
+                  onCollapse={() => setAnnotationsOpen(false)}
                   onOpenPage={onOpenPeek}
                 />
               </div>

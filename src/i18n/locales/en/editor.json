@@ -120,18 +120,7 @@
     "copy": "Copy"
   },
   "review": {
-    "kind": {
-      "rewritten": "Rewritten",
-      "added": "Added",
-      "removed": "Removed"
-    },
-    "collapse": "Collapse",
-    "expand": "Expand",
-    "before": "Before",
-    "after": "After",
     "formatUpdated": "Formatting or attributes updated",
-    "accept": "✓ Keep",
-    "revert": "✗ Revert",
     "dirty": "AI changes to confirm",
     "acceptAllTitle": "Keep all: clears the notes, the file stays as is",
     "acceptAll": "Keep all",
@@ -142,7 +131,19 @@
     "citeBlocked": "Copying with the notes open carries no citation. Collapse the notes first.",
     "keepFailed": "Couldn't keep the change. Try again.",
     "revertFailed": "Couldn't revert the change. Try again.",
-    "markFailed": "Couldn't mark as reviewed. Try again."
+    "markFailed": "Couldn't mark as reviewed. Try again.",
+    "note": {
+      "rewritten": "AI rewrite",
+      "added": "AI addition",
+      "removed": "AI deletion"
+    },
+    "gist": {
+      "removed": "Removed “{{text}}”",
+      "added": "Added: {{text}}"
+    },
+    "keep": "Keep",
+    "undo": "Revert",
+    "showNote": "Show the AI change here"
   },
   "table": {
     "addRowBefore": "Add row above",

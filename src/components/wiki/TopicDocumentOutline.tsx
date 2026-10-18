@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { ChevronsRight, List } from 'lucide-react';
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { ChevronsLeft, List } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Scrollspy } from '@/components/reui/scrollspy';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -92,9 +92,13 @@ export function TopicDocumentOutline({ body, scrollRef, action }: {
 
 const FOLD_BTN = 'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/70 outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring';
 
+/** 外层版面告诉目录：窗口太窄，目录改成浮层（只占一列小横线，点开浮在正文上，不挤正文） */
+export const OutlineFloatContext = createContext(false);
+
 /**
- * 可收起的目录：展开是完整目录（标题行带「收起」）；收起后缩成一列小横线，一节一根，读到的那一节更长更深，
- * 点它展开回来（照 Notion 页面右侧的目录条）。开合由调用方记（跨标签、跨重开保持一致）。
+ * 可收起的目录（在正文左边）：展开是完整目录（标题行带「收起」）；收起后缩成一列小横线，一节一根，
+ * 读到的那一节更长更深，点它展开回来（照 Notion 的目录条，左右镜像）。开合由调用方记（跨标签、跨重开保持一致）。
+ * 窗口窄时（OutlineFloatContext）不管调用方记的开合，始终是小横线，点开的目录浮在正文上、开合只在本地。
  */
 export function CollapsibleOutline({ body, scrollRef, open, onToggle }: {
   body: HTMLElement | null;
@@ -103,41 +107,52 @@ export function CollapsibleOutline({ body, scrollRef, open, onToggle }: {
   onToggle: () => void;
 }) {
   const { t } = useTranslation('page');
+  const floating = useContext(OutlineFloatContext);
+  const [floatOpen, setFloatOpen] = useState(false);
   const headings = useOutlineHeadings(body);
-  const active = useActiveHeading(open ? [] : headings, scrollRef);
-  if (open) {
-    return (
-      <TopicDocumentOutline
-        body={body}
-        scrollRef={scrollRef}
-        action={(
-          <button type="button" aria-label={t('outline.collapse')} title={t('outline.collapse')} onClick={onToggle} className={FOLD_BTN}>
-            <ChevronsRight className="size-3" />
-          </button>
-        )}
-      />
-    );
-  }
+  const expanded = floating ? floatOpen : open;
+  const toggle = floating ? () => setFloatOpen(value => !value) : onToggle;
+  const active = useActiveHeading(expanded && !floating ? [] : headings, scrollRef);
+  const panel = (
+    <TopicDocumentOutline
+      body={body}
+      scrollRef={scrollRef}
+      action={(
+        <button type="button" aria-label={t('outline.collapse')} title={t('outline.collapse')} onClick={toggle} className={FOLD_BTN}>
+          <ChevronsLeft className="size-3" />
+        </button>
+      )}
+    />
+  );
+  if (expanded && !floating) return panel;
   const minLevel = Math.min(...headings.map(heading => heading.level));
   return (
-    <button
-      type="button"
-      aria-label={t('outline.expand')}
-      title={t('outline.expand')}
-      onClick={onToggle}
-      className="flex w-7 flex-col items-end gap-2 rounded-md px-1.5 py-2 outline-hidden hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-    >
-      {headings.length === 0 ? <List aria-hidden="true" className="size-3 text-muted-foreground" /> : headings.map((heading, index) => (
-        <span
-          key={index}
-          aria-hidden="true"
-          data-outline-dash={index === active ? 'active' : ''}
-          className={cn(
-            'block h-0.5 shrink-0 rounded-full',
-            index === active ? 'w-4 bg-foreground' : cn('bg-muted-foreground/30', heading.level - minLevel > 0 ? 'w-2' : 'w-3'),
-          )}
-        />
-      ))}
-    </button>
+    <div className="relative">
+      <button
+        type="button"
+        aria-label={t('outline.expand')}
+        title={t('outline.expand')}
+        aria-expanded={expanded}
+        onClick={toggle}
+        className="flex w-7 flex-col items-start gap-2 rounded-md px-1.5 py-2 outline-hidden hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {headings.length === 0 ? <List aria-hidden="true" className="size-3 text-muted-foreground" /> : headings.map((heading, index) => (
+          <span
+            key={index}
+            aria-hidden="true"
+            data-outline-dash={index === active ? 'active' : ''}
+            className={cn(
+              'block h-0.5 shrink-0 rounded-full',
+              index === active ? 'w-4 bg-foreground' : cn('bg-muted-foreground/30', heading.level - minLevel > 0 ? 'w-2' : 'w-3'),
+            )}
+          />
+        ))}
+      </button>
+      {floating && expanded && (
+        <div className="absolute top-0 left-0 z-30 w-[220px] rounded-xl bg-popover py-2.5 pr-2.5 pl-0.5 shadow-lg ring-1 ring-foreground/5">
+          {panel}
+        </div>
+      )}
+    </div>
   );
 }

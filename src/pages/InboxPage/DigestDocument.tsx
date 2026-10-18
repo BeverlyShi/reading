@@ -252,7 +252,6 @@ export function DigestDocument({ root, date, dates, names, onFocusIn, onOpenPage
             onToggle={() => setAnnotationsOpen(v => !v)}
             busy={review.busy}
             onAcceptAll={review.acceptAll}
-            onRevertAll={review.revertAll}
           />
         )}
         <div
@@ -286,6 +285,9 @@ export function DigestDocument({ root, date, dates, names, onFocusIn, onOpenPage
             busy={review.busy}
             onAccept={review.accept}
             onRevert={review.revert}
+            onAcceptAll={review.acceptAll}
+            onRevertAll={review.revertAll}
+            onCollapse={() => setAnnotationsOpen(false)}
             onOpenPage={onOpenPage}
             blockEditor
           />
@@ -304,7 +306,7 @@ export function DigestDocument({ root, date, dates, names, onFocusIn, onOpenPage
   }
 
   return (
-    <DocCardFrame dataPeek={digestRel(date)} onFocusIn={onFocusIn} scrollRef={scrollRef} outline={outline}>
+    <DocCardFrame dataPeek={digestRel(date)} onFocusIn={onFocusIn} scrollRef={scrollRef} outline={outline} wide={dirty && annotationsOpen && review.changes.length > 0}>
       <h1 className={DOC_H1}>{title}</h1>
       {content}
     </DocCardFrame>

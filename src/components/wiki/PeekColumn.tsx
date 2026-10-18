@@ -129,6 +129,9 @@ export function PeekColumn({ rel, page, names, className, readOnly = false, onFo
                   busy={review.busy}
                   onAccept={review.accept}
                   onRevert={review.revert}
+                  onAcceptAll={review.acceptAll}
+                  onRevertAll={review.revertAll}
+                  onCollapse={() => setAnnotationsOpen(false)}
                   onOpenPage={onOpenPeek}
                 />
               </>

@@ -48,6 +48,7 @@ import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
 import { bookIdFromTarget } from '@/services/wiki/bookReference';
 import type { WikiPageType } from '@/services/wiki/wikiIndex';
 import { forgetPageMarkdown, wikiEditorExtensions } from './wikiEditorExtensions';
+import { ReviewMarks, type ReviewMark } from './reviewMarks';
 import { createWikiLinkSuggestion } from './wikiLinkSuggestion';
 import { inferTopicRel, type ReferenceLibrary } from './wikiLinkCandidates';
 import { createSlashMenu, type SlashKind } from './slashMenu';
@@ -281,7 +282,7 @@ export interface WikiEditorHandle {
   insertWikiLink: (title: string, alias?: string) => void;
 }
 
-export function WikiEditor({ body = '', onChange, document, onDocumentChange, readOnly = false, citable = true, names, rel, fromType, onOpenPage, onOpenBook, library, getTopicRel, onSuggestingChange, kind = 'wiki', locate, onLocated, editorRef, focusEnd = false, onFocusedEnd, fragment = false }: {
+export function WikiEditor({ body = '', onChange, document, onDocumentChange, readOnly = false, citable = true, names, rel, fromType, onOpenPage, onOpenBook, library, getTopicRel, onSuggestingChange, kind = 'wiki', locate, onLocated, editorRef, focusEnd = false, onFocusedEnd, fragment = false, reviewMark }: {
   /** 初始正文（已剥掉 frontmatter）。换页面/换编辑模式时由 key 强制重建，不做受控同步 */
   body?: string;
   /** 每次改动回调一次最新正文 markdown，外壳拿它判断脏与保存 */
@@ -318,6 +319,8 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
   onFocusedEnd?: () => void;
   /** 只是正文的一个片段（审查态逐块渲染）：不在页面开头，不处理开头的一级标题 */
   fragment?: boolean;
+  /** 审查态正文里改过的块：新加 / 删掉 / 改写的字画成标记（只读块用，挂载时定死） */
+  reviewMark?: ReviewMark;
 }) {
   // 初始文档只在挂载时转一次：body 会随着编辑回流（外壳拿它当草稿），不冻住就是每次按键白转一遍。
   // 一级标题归页头的页面名：开头那行 `# ` 同名就去掉、不同就降成二级（initialTitleDoc）。只改装进编辑器的这一份，
@@ -387,6 +390,7 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
       TableKeys,
       BlockCaret,
       Placeholder.configure({ placeholder: i18n.t('editor:editor.placeholder') }),
+      ...(reviewMark ? [ReviewMarks.configure({ mark: reviewMark })] : []),
     ],
     content: initialDoc,
     editable: !readOnly,

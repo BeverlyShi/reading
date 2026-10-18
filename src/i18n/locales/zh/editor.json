@@ -120,18 +120,7 @@
     "copy": "复制"
   },
   "review": {
-    "kind": {
-      "rewritten": "这段被改写了",
-      "added": "新增",
-      "removed": "删除"
-    },
-    "collapse": "收起",
-    "expand": "展开",
-    "before": "原来",
-    "after": "现在",
     "formatUpdated": "格式或属性已更新",
-    "accept": "✓ 保留",
-    "revert": "✗ 撤销",
     "dirty": "有 AI 改动待确认",
     "acceptAllTitle": "全部保留：清掉批注，文件内容不变",
     "acceptAll": "全部保留",
@@ -142,7 +131,19 @@
     "citeBlocked": "批注展开时复制不带出处，收起批注后再复制",
     "keepFailed": "保留失败，请重试",
     "revertFailed": "撤销失败，请重试",
-    "markFailed": "标记失败，请重试"
+    "markFailed": "标记失败，请重试",
+    "note": {
+      "rewritten": "AI 改写",
+      "added": "AI 新增",
+      "removed": "AI 删除"
+    },
+    "gist": {
+      "removed": "删去「{{text}}」",
+      "added": "新加：{{text}}"
+    },
+    "keep": "保留",
+    "undo": "撤销",
+    "showNote": "查看这里的 AI 改动"
   },
   "table": {
     "addRowBefore": "上方加行",

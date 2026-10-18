@@ -6,11 +6,13 @@
  * 原文信息条、概念 / 实体页的共享横幅、页尾「出现在这些资料里」。
  */
 
-import type { ReactNode, Ref } from 'react';
+import { useCallback, useState, type ReactNode, type Ref } from 'react';
 import { ExternalLink, Pencil, Users } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
 import { cn } from '@/lib/utils';
+import { useElementWidth } from '@/hooks/useElementWidth';
+import { OutlineFloatContext } from './TopicDocumentOutline';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
 import type { Book } from '@/types/book';
 import { useBookStore } from '@/stores/bookStore';
@@ -25,13 +27,20 @@ export const DOC = 'mx-auto w-full max-w-[760px]';
 /** .doc-card：只留版心内边距，不带外框 */
 export const DOC_CARD = 'min-w-0 px-9 pt-7 pb-10';
 /**
- * 卡片旁边并排一列目录：展开时目录占 140–220、整体放宽到 1000；收起成小横线时只留 28 宽一条，放宽到 800
+ * 卡片左边并排一列目录：展开时目录占 140–220、整体放宽到 1000；收起成小横线时只留 28 宽一条，放宽到 800。
+ * 有 AI 改动批注时右边还要放一列批注（见 ReviewBody），整体再放宽 300（wide）。
  */
-export const outlineDocWidth = (open: boolean) => (open ? 'max-w-[1000px]' : 'max-w-[800px]');
+export const outlineDocWidth = (open: boolean, wide = false) => (wide
+  ? (open ? 'max-w-[1300px]' : 'max-w-[1100px]')
+  : (open ? 'max-w-[1000px]' : 'max-w-[800px]'));
 export const outlineGrid = (open: boolean) => cn(
   'grid items-start',
-  open ? 'grid-cols-[minmax(0,1fr)_clamp(140px,22%,220px)] gap-4 xl:gap-8' : 'grid-cols-[minmax(0,1fr)_28px] gap-3',
+  open ? 'grid-cols-[clamp(140px,22%,220px)_minmax(0,1fr)] gap-4 xl:gap-8' : 'grid-cols-[28px_minmax(0,1fr)] gap-3',
 );
+/** 窗口窄到放不下并排目录时（滚动容器宽度低于它），目录只留一列小横线、点开浮在正文上 */
+export const OUTLINE_FLOAT_BELOW = 720;
+/** 放批注的版心：比 DOC 宽 300，右边那一列给批注卡 */
+export const DOC_WIDE = 'max-w-[1060px]';
 /** .doc h1 */
 export const DOC_H1 = 'mb-2.5 text-base leading-[1.35] font-semibold break-words';
 /** .doc .meta */
@@ -69,27 +78,43 @@ export function docTitle(page: WikiPage, books: Book[], max?: number): string {
   return page.title;
 }
 
-/** .doc-wrap > .doc > .doc-card；给了 label 卡片就是一个带名字的 article */
-export function DocCardFrame({ label, scrollRef, dataPeek, onFocusIn, outline, children }: {
+/**
+ * .doc-wrap > .doc > .doc-card；给了 label 卡片就是一个带名字的 article。
+ * 目录在卡片左边；窗口窄（滚动容器不到 OUTLINE_FLOAT_BELOW）时目录改成浮层，只占一列小横线。
+ * wide：正文右边要放一列 AI 改动批注，版心放宽 300（批注处理完 wide 撤掉，版心收回去）。
+ */
+export function DocCardFrame({ label, scrollRef, dataPeek, onFocusIn, outline, wide = false, children }: {
   label?: string;
   scrollRef?: Ref<HTMLDivElement>;
   /** 测试与定位用的标记（同 ColumnFrame） */
   dataPeek?: string;
   /** 卡片内一有鼠标按下或焦点进来就认作聚焦 */
   onFocusIn?: () => void;
-  /** 卡片右边并排的目录（随卡片外层滚动，目录自己吸顶） */
+  /** 卡片左边并排的目录（随卡片外层滚动，目录自己吸顶） */
   outline?: { open: boolean; content: ReactNode };
+  wide?: boolean;
   children: ReactNode;
 }) {
+  const [wrapEl, setWrapEl] = useState<HTMLDivElement | null>(null);
+  const width = useElementWidth(wrapEl);
+  const floating = width > 0 && width < OUTLINE_FLOAT_BELOW;
+  const setRefs = useCallback((el: HTMLDivElement | null) => {
+    setWrapEl(el);
+    if (typeof scrollRef === 'function') scrollRef(el);
+    else if (scrollRef) (scrollRef as { current: HTMLDivElement | null }).current = el;
+  }, [scrollRef]);
   const Card = label ? 'article' : 'div';
   const card = <Card aria-label={label} data-doc-card="" className={DOC_CARD}>{children}</Card>;
+  const open = !!outline?.open && !floating;
   return (
-    <div ref={scrollRef} data-peek={dataPeek} onMouseDownCapture={onFocusIn} onFocusCapture={onFocusIn} className={DOC_WRAP}>
-      <div className={cn(DOC, outline && outlineDocWidth(outline.open))}>
+    <div ref={setRefs} data-peek={dataPeek} onMouseDownCapture={onFocusIn} onFocusCapture={onFocusIn} className={DOC_WRAP}>
+      <div className={cn(DOC, 'transition-[max-width] duration-300', outline ? outlineDocWidth(open, wide) : wide && DOC_WIDE)}>
         {outline ? (
-          <div className={outlineGrid(outline.open)}>
+          <div className={outlineGrid(open)}>
+            <aside className="sticky top-0 z-20 min-w-0 pt-7">
+              <OutlineFloatContext.Provider value={floating}>{outline.content}</OutlineFloatContext.Provider>
+            </aside>
             {card}
-            <aside className="sticky top-0 min-w-0">{outline.content}</aside>
           </div>
         ) : card}
       </div>
