@@ -287,6 +287,8 @@ export function DigestDocument({ root, date, dates, names, onFocusIn, onOpenPage
             onRevert={review.revert}
             onAcceptAll={review.acceptAll}
             onRevertAll={review.revertAll}
+            snapshot={review.snapshot}
+            onAcceptSnapshot={review.acceptSnapshot}
             onCollapse={() => setAnnotationsOpen(false)}
             onOpenPage={onOpenPage}
             blockEditor

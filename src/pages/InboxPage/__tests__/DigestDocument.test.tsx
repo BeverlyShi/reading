@@ -39,8 +39,17 @@ vi.mock('@/services/wiki/reviewEngine', async importOriginal => ({
   },
 }));
 vi.mock('@/components/wiki/WikiEditor', () => ({
-  WikiEditor: ({ body, onChange }: { body: string; onChange: (md: string) => void }) => (
-    <textarea aria-label="正文" defaultValue={body} onChange={e => onChange(e.target.value)} />
+  // 批注态（liveReview）时编辑器桩只出列头与「全部保留」：标记与批注卡画在真编辑器里，见 ReviewMargin 的测试
+  WikiEditor: ({ body, onChange, liveReview }: { body: string; onChange: (md: string) => void; liveReview?: { snapshot: unknown[]; onAcceptAll: () => void } }) => (
+    <>
+      {liveReview && (
+        <div data-live-review={liveReview.snapshot.length}>
+          <span>有 AI 改动待确认</span>
+          <button type="button" onClick={liveReview.onAcceptAll}>全部保留</button>
+        </div>
+      )}
+      <textarea aria-label="正文" defaultValue={body} onChange={e => onChange(e.target.value)} />
+    </>
   ),
 }));
 
@@ -145,19 +154,20 @@ describe('审查：用户改过的速递被 AI 重写', () => {
     expect(screen.queryByText('有 AI 改动待确认')).not.toBeInTheDocument();
   });
 
-  it('打开时磁盘与快照不同：提示条 + 批注卡，审查态推给日期标签；「全部撤销」写回快照', async () => {
+  it('打开时磁盘与快照不同：编辑器进批注态（照常可写），审查态推给日期标签；「全部保留」快照对齐磁盘', async () => {
     review.rows.set(REL, { snapshot: mine, edited: true });
     fs.files.set(REL, ai);
     renderDoc('2026-10-09', ['2026-10-09']);
     expect(await screen.findByText('有 AI 改动待确认')).toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: '撤销' }).length).toBeGreaterThan(0);
+    // 批注态下正文仍是常驻编辑器
+    expect(screen.getByRole('textbox', { name: '正文' })).toBeInTheDocument();
     expect(useWikiIndexStore.getState().reviewStates.get(REL)).toBe('dirty');
 
-    fireEvent.click(screen.getByRole('button', { name: '全部撤销' }));
-    await waitFor(() => expect(fs.files.get(REL)).toBe(mine));
+    fireEvent.click(screen.getByRole('button', { name: '全部保留' }));
+    await waitFor(() => expect(review.rows.get(REL)?.snapshot).toBe(ai));
+    expect(fs.files.get(REL)).toBe(ai);
     await waitFor(() => expect(screen.queryByText('有 AI 改动待确认')).not.toBeInTheDocument());
     expect(useWikiIndexStore.getState().reviewStates.get(REL)).toBe('clean');
-    expect(await screen.findByRole('textbox', { name: '正文' })).toHaveValue('我写的第一段。\n\n## AI科技\n我写的第二段。\n');
   });
 
   it('用户没改过（没有审查行）：AI 重写不出批注', async () => {

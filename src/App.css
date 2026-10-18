@@ -510,8 +510,20 @@ body {
   border-radius: 2px;
   transition: background-color .15s;
 }
-[data-review-active] .review-ins { background: var(--review-strong); }
-[data-review-active] .review-del { background: var(--review-soft); }
+[data-review-active] .review-ins, .review-ins.review-active { background: var(--review-strong); }
+[data-review-active] .review-del, .review-del.review-active { background: var(--review-soft); }
+/* 边看批注边编辑：被 AI 删掉的整段画在原位（不可编辑），新加的图片等非文字块描一圈淡蓝 */
+.review-del-block {
+  color: var(--review-del);
+  text-decoration: line-through;
+  text-decoration-color: var(--review);
+  text-decoration-thickness: 1.5px;
+  user-select: none;
+  border-radius: 4px;
+  transition: background-color .15s;
+}
+.review-del-block.review-active { background: var(--review-soft); }
+.review-ins-block:not(p):not(h1):not(h2):not(h3):not(h4):not(h5):not(h6) { outline: 1.5px solid var(--review-line); outline-offset: 2px; border-radius: 4px; }
 
 /* 批注展开时正文逐块渲染，每块自成一份 prose，首尾外边距被 prose 清零，段与段会贴在一起：
    在这里把段落类的下边距、标题的上边距补回 prose-sm 的值（批注做进常驻编辑器后这段可删） */

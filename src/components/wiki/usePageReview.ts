@@ -9,9 +9,10 @@
  *   · 全部撤销（只有速递页给这个按钮）→ 快照整份写回磁盘 → markUserEdit，页面回到用户最后存的那一版。
  * 每处理一条重算 diff 刷新批注；快照与当前内容收敛到一致时顺手把快照对齐到当前全文，状态自动翻绿。
  *
- * 用户自己在编辑器里写的不进审查流——落盘后由 noteUserSave 把快照一并推到新内容，否则纯内容
+ * 用户自己在编辑器里写的不进审查流——落盘后由 noteUserSave 把用户这次的修改并进快照，否则纯内容
  * 比对会把用户自己敲的字列成待审查条目（审查引擎不看是谁改的，见 reviewEngine）。待审查时不锁页，
- * 用户接着写并保存就等于全部保留。
+ * 2026-10-18 起批注展开时也能直接编辑（Word / 飞书那样）：保存不再等于全部保留——用户改在 AI 没动过的地方，
+ * AI 的批注留着；改在 AI 改过的那一段里，那一条算保留（三方合并，见 liveReview）。
  *
  * 不参与审查的页面（摘录、索引之外的页、用户没写过的页）整块静默：state 恒为 null，什么都不出。
  * 速递不在索引里、没有页面类型，由调用方传 `{ always: true }` 显式开启（审查行照样按路径记在 wiki_page_state）。
@@ -34,6 +35,7 @@ import {
   type PageReviewState,
   type ReviewRow,
 } from '@/services/wiki/reviewEngine';
+import { mergeOnSave } from '@/services/wiki/liveReviewDocs';
 import { writeFile } from '@/services/wiki/wikiService';
 import type { WikiPageType } from '@/services/wiki/wikiIndex';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
@@ -43,6 +45,8 @@ export interface PageReview {
   /** null = 这一页不参与审查，或审查行还没读到 */
   state: PageReviewState | null;
   changes: ReviewChange[];
+  /** 审查快照（用户最后认可的版本）；不审或还没读到是 null */
+  snapshot: string | null;
   busy: boolean;
   accept: (changeId: string) => void;
   revert: (changeId: string) => void;
@@ -50,8 +54,10 @@ export interface PageReview {
   acceptAll: () => void;
   /** 全部撤销：快照整份写回磁盘 */
   revertAll: () => void;
-  /** 用户自己存了盘：把快照一并推到这一版，自己的改动不进审查流 */
+  /** 用户自己存了盘：把这次的修改并进快照，自己的改动不进审查流（AI 的待审改动留着） */
   noteUserSave: (content: string) => void;
+  /** 边看批注边编辑时点了 ✓：编辑器算好的新快照直接落库 */
+  acceptSnapshot: (snapshot: string) => void;
 }
 
 /** 处理到只差块间空白时直接把快照对齐到当前全文：逐字节一致，reviewedAt 也跟着推到现在 */
@@ -140,16 +146,31 @@ export function usePageReview(
   }, [root, rel, content, row, busy, applySnapshot, onContentChange]);
 
   /**
-   * 用户自己存盘之后调：把快照推到刚写下去的这一版，这一页从此算「用户写过」。
-   * 待审查时用户接着写并保存，就等于全部保留。
+   * 用户自己存盘之后调，这一页从此算「用户写过」。没有待审改动时快照直接推到这一版；
+   * 有的话把用户这次的修改（content → next）并进快照，AI 的批注留着（mergeOnSave）。
    */
   const noteUserSave = useCallback((next: string) => {
     if (!root) return;
+    const snapshot = row?.editedByUser && row.reviewSnapshot !== null ? row.reviewSnapshot : null;
+    let merged = next;
+    if (snapshot !== null) {
+      try {
+        merged = mergeOnSave(snapshot, content, next, rel);
+      } catch {
+        merged = next;
+      }
+    }
     // 先同步推本地行：content 与 row 在同一次渲染里一起变，
     // 否则中间会闪一帧 dirty，正文被切成批注视图、编辑器连同光标一起没了
-    applySnapshot(next, next);
-    void saveSnapshot(root, rel, next).catch(() => { /* 落库失败下次保存再推 */ });
-  }, [root, rel, applySnapshot]);
+    applySnapshot(merged, next);
+    void saveSnapshot(root, rel, merged).catch(() => { /* 落库失败下次保存再推 */ });
+  }, [root, rel, row, content, applySnapshot]);
+
+  const acceptSnapshot = useCallback((next: string) => {
+    if (!root) return;
+    applySnapshot(next, content);
+    void saveSnapshot(root, rel, next).catch(() => { toast.error(i18n.t('editor:review.keepFailed')); });
+  }, [root, rel, content, applySnapshot]);
 
   const acceptAll = useCallback(() => {
     if (!root || busy) return;
@@ -185,5 +206,6 @@ export function usePageReview(
     })();
   }, [root, rel, row, busy, applySnapshot, onContentChange]);
 
-  return { state, changes, busy, accept, revert, acceptAll, revertAll, noteUserSave };
+  const snapshot = active && row ? row.reviewSnapshot : null;
+  return { state, changes, snapshot, busy, accept, revert, acceptAll, revertAll, noteUserSave, acceptSnapshot };
 }

@@ -946,6 +946,12 @@ function wrapStrayInline(node: JSONContent): JSONContent {
   return { ...node, content: wrapped };
 }
 
+/** 编辑器同款 schema（节点集合与 wikiEditorExtensions 一致，后者只多了 NodeView） */
+export function wikiMarkdownSchema(): ReturnType<typeof getSchema> {
+  schema ??= getSchema(wikiMarkdownExtensions);
+  return schema;
+}
+
 function getManager(): MarkdownManager {
   if (!manager) manager = new MarkdownManager({ extensions: wikiMarkdownExtensions });
   return manager;

@@ -5,7 +5,7 @@
  * 而预览栏本身由 WikiPageShell 渲染、外壳又由版面用——三者互相 import 会绕成一圈。
  */
 
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { cloneElement, isValidElement, useCallback, useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import type { JSONContent } from '@tiptap/react';
@@ -17,6 +17,8 @@ import type { ReviewChange } from '@/services/wiki/reviewDiff';
 import { splitBlocks } from '@/services/wiki/reviewBlocks';
 import { markdownToDoc } from '@/services/wiki/markdownRoundtrip';
 import { parseNativeTopic } from '@/services/wiki/nativeTopic';
+import { reviewNodes, serializeSnapshot } from '@/services/wiki/liveReviewDocs';
+import type { LiveReviewProps } from './ReviewMargin';
 import type { WikiPageType } from '@/services/wiki/wikiIndex';
 import type { OpenBook } from './peekContext';
 import { ReviewNoteCard, ReviewNotesHead } from './ReviewAnnotation';
@@ -40,7 +42,7 @@ type Row = { key: string; content: ReactNode; change?: ReviewChange };
  * 页头改动也不出条目（只改页头不算待审查）。
  * 预览栏（PeekColumn）也用它出正文，两处正文因此同一套行为。
  */
-export function ReviewBody({ content, body, editor, names, fromType, rel, changes, busy, onAccept, onRevert, onAcceptAll, onRevertAll, onCollapse, onOpenPage, onOpenBook, blockEditor = false }: {
+export function ReviewBody({ content, body, editor, names, fromType, rel, changes, busy, onAccept, onRevert, onAcceptAll, onRevertAll, onCollapse, snapshot = null, onAcceptSnapshot, onOpenPage, onOpenBook, blockEditor = false }: {
   content: string;
   body: string;
   /** 常驻编辑器：没有待审查条目时正文就是它 */
@@ -56,6 +58,12 @@ export function ReviewBody({ content, body, editor, names, fromType, rel, change
   onAcceptAll?: () => void;
   onRevertAll?: () => void;
   onCollapse?: () => void;
+  /**
+   * 审查快照与「保留一条后落新快照」：两样都给、又有可写的常驻编辑器时，批注展开也照常能编辑
+   * （改动标记画在编辑器里、批注卡在右边，见 ReviewMargin）；否则退回逐块只读渲染
+   */
+  snapshot?: string | null;
+  onAcceptSnapshot?: (snapshot: string) => void;
   onOpenPage: (rel: string) => void;
   onOpenBook?: OpenBook;
   /**
@@ -78,6 +86,22 @@ export function ReviewBody({ content, body, editor, names, fromType, rel, change
     if (!window.getSelection()?.toString().trim()) return;
     toast(i18n.t('editor:review.citeBlocked'), { duration: 2500 });
   }, []);
+
+  const live = annotated && snapshot !== null && !!onAcceptSnapshot && isValidElement(editor);
+  const liveBase = useMemo(() => (live ? safeNodes(content, rel) : null), [live, content, rel]);
+  const liveSnapshot = useMemo(() => (live && snapshot !== null ? safeNodes(snapshot, rel) : null), [live, snapshot, rel]);
+  if (live && liveBase && liveSnapshot) {
+    const liveReview: LiveReviewProps = {
+      base: liveBase,
+      snapshot: liveSnapshot,
+      busy,
+      // 已经没有待审条目：快照直接对齐到磁盘全文（逐字节一致，页面立刻转已审查）
+      onAccept: (nodes, settled) => onAcceptSnapshot!(settled ? content : serializeSnapshot(nodes, content, rel)),
+      onAcceptAll: onAcceptAll ?? (() => {}),
+      onCollapse,
+    };
+    return cloneElement(editor as ReactElement<{ liveReview?: LiveReviewProps }>, { liveReview });
+  }
 
   if (!annotated) {
     // 有编辑器就用编辑器：正文本身即可编辑，没有「进入编辑」这一步
@@ -109,6 +133,15 @@ export function ReviewBody({ content, body, editor, names, fromType, rel, change
       showNoteLabel={t('review.showNote')}
     />
   );
+}
+
+/** 解析不了（极少见）就不走边看边编辑，退回只读批注 */
+function safeNodes(text: string, rel: string) {
+  try {
+    return reviewNodes(text, rel);
+  } catch {
+    return null;
+  }
 }
 
 /** 改写那一块的旧版本，交给 reviewMarks 逐词比 */

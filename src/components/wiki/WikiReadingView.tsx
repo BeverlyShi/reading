@@ -120,6 +120,8 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
       onRevert={review.revert}
       onAcceptAll={review.acceptAll}
       onRevertAll={review.revertAll}
+      snapshot={review.snapshot}
+      onAcceptSnapshot={review.acceptSnapshot}
       onCollapse={() => setAnnotationsOpen(false)}
       onOpenPage={openLink}
     />
