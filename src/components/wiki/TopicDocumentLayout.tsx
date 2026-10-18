@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
-import { DOC, DOC_CARD, outlineDocWidth, outlineGrid } from './DocCard';
+import { DOC, DOC_CARD, OUTLINE_ASIDE, outlineGrid } from './DocCard';
 import { CollapsibleOutline, TopicDocumentOutline } from './TopicDocumentOutline';
 
 /**
@@ -27,24 +27,24 @@ export function TopicDocumentLayout({ header, scrollRef, compact, outline, child
   const outlineId = useId();
 
   if (outline !== undefined) {
-    return (
-      <div className={cn(DOC, outline && outlineDocWidth(outline.open))}>
-        <div className={outline ? outlineGrid(outline.open) : 'grid grid-cols-[minmax(0,1fr)] items-start'}>
-          {outline && (
-            <aside id={outlineId} className="sticky top-0 z-20 min-w-0 pt-7">
-              <CollapsibleOutline body={body} scrollRef={scrollRef} open={outline.open} onToggle={outline.onToggle} />
-            </aside>
-          )}
-          <div data-doc-card="" className={DOC_CARD}>
-            {header}
-            <div
-              ref={setBody}
-              className="[&_[data-slot=wiki-editor]]:h-auto [&_[data-slot=wiki-editor]]:overflow-visible [&_[data-slot=wiki-editor]]:p-0"
-            >
-              {children}
-            </div>
-          </div>
+    const card = (
+      <div data-doc-card="" className={DOC_CARD}>
+        {header}
+        <div
+          ref={setBody}
+          className="[&_[data-slot=wiki-editor]]:h-auto [&_[data-slot=wiki-editor]]:overflow-visible [&_[data-slot=wiki-editor]]:p-0"
+        >
+          {children}
         </div>
+      </div>
+    );
+    if (!outline) return <div className={DOC}>{card}</div>;
+    return (
+      <div className={outlineGrid(outline.open)}>
+        <aside id={outlineId} className={OUTLINE_ASIDE}>
+          <CollapsibleOutline body={body} scrollRef={scrollRef} open={outline.open} onToggle={outline.onToggle} />
+        </aside>
+        <div className={DOC}>{card}</div>
       </div>
     );
   }

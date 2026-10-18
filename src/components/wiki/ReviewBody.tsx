@@ -26,8 +26,10 @@ import { WikiEditor } from './WikiEditor';
 
 /** 正文那一栏至少留这么宽，批注卡才放得到右边；再窄就退成每段右边一个蓝点，点开浮出批注卡 */
 const BODY_MIN = 480;
-const NOTE_COL = 260;
-const NOTE_GAP = 32;
+const NOTE_COL = 212;
+const NOTE_GAP = 24;
+/** 批注列伸进卡片右侧内边距（DOC_CARD 的 px-9），把位置让给正文 */
+const NOTE_OVERHANG = 32;
 
 type Row = { key: string; content: ReactNode; change?: ReviewChange };
 
@@ -135,7 +137,7 @@ function AnnotatedBody({ blocks, changes, busy, onAccept, onRevert, onAcceptAll,
 }) {
   const [rootEl, setRootEl] = useState<HTMLDivElement | null>(null);
   const width = useElementWidth(rootEl);
-  const side = width === 0 || width >= BODY_MIN + NOTE_GAP + NOTE_COL;
+  const side = width === 0 || width >= BODY_MIN + NOTE_GAP + NOTE_COL - NOTE_OVERHANG;
   const [activeId, setActiveId] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
 
@@ -186,11 +188,11 @@ function AnnotatedBody({ blocks, changes, busy, onAccept, onRevert, onAcceptAll,
       onRevert={() => { setOpenId(null); onRevert(change.id); }}
     />
   );
-  const grid = side ? 'grid-cols-[minmax(0,1fr)_260px] gap-x-8' : 'grid-cols-[minmax(0,1fr)_28px] gap-x-3';
+  const grid = side ? 'grid-cols-[minmax(0,1fr)_212px] gap-x-6' : 'grid-cols-[minmax(0,1fr)_28px] gap-x-3';
   const head = <ReviewNotesHead busy={busy} onAcceptAll={onAcceptAll} onRevertAll={onRevertAll} onCollapse={onCollapse} bar={!side} />;
 
   return (
-    <div ref={setRootEl} onCopy={onCopy}>
+    <div ref={setRootEl} onCopy={onCopy} data-review-body="" className={cn(side && '-mr-8')}>
       {side ? (
         <div className={cn('mb-3 grid', grid)}><div />{head}</div>
       ) : head}

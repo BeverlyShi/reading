@@ -119,7 +119,7 @@ export function ReviewNotesHead({ busy, onAcceptAll, onRevertAll, onCollapse, ba
   const link = 'shrink-0 text-[11px] transition-colors hover:underline disabled:opacity-50';
   return (
     <div className={cn('flex flex-wrap items-center gap-x-3 gap-y-1', bar && 'mb-5 rounded-lg bg-review-soft/70 px-3 py-2')}>
-      <span className={cn('flex items-center gap-1.5 text-[11px] font-semibold text-foreground', bar && 'mr-auto')}>
+      <span className={cn('flex items-center gap-1.5 text-[11px] font-semibold text-foreground', bar ? 'mr-auto' : 'basis-full')}>
         <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-review" />
         {t('review.dirty')}
       </span>

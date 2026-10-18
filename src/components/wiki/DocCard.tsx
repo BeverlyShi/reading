@@ -27,20 +27,19 @@ export const DOC = 'mx-auto w-full max-w-[760px]';
 /** .doc-card：只留版心内边距，不带外框 */
 export const DOC_CARD = 'min-w-0 px-9 pt-7 pb-10';
 /**
- * 卡片左边并排一列目录：展开时目录占 140–220、整体放宽到 1000；收起成小横线时只留 28 宽一条，放宽到 800。
- * 有 AI 改动批注时右边还要放一列批注（见 ReviewBody），整体再放宽 300（wide）。
+ * 卡片左边并排一列目录：目录贴着内容区左边（-ml-4 让它和第一个标签的左边对齐），展开 148 宽、收起成小横线 28 宽；
+ * 卡片在剩下的宽度里居中，版心照旧 760（有批注时 1000，见 DOC_WIDE）。
  */
-export const outlineDocWidth = (open: boolean, wide = false) => (wide
-  ? (open ? 'max-w-[1300px]' : 'max-w-[1100px]')
-  : (open ? 'max-w-[1000px]' : 'max-w-[800px]'));
 export const outlineGrid = (open: boolean) => cn(
   'grid items-start',
-  open ? 'grid-cols-[clamp(140px,22%,220px)_minmax(0,1fr)] gap-4 xl:gap-8' : 'grid-cols-[28px_minmax(0,1fr)] gap-3',
+  open ? 'grid-cols-[148px_minmax(0,1fr)] gap-6' : 'grid-cols-[28px_minmax(0,1fr)] gap-3',
 );
+/** 目录那一列：吸顶、和卡片标题同一高度起、左边与标签条第一个标签对齐 */
+export const OUTLINE_ASIDE = 'sticky top-0 z-20 -ml-4 min-w-0 pt-7';
 /** 窗口窄到放不下并排目录时（滚动容器宽度低于它），目录只留一列小横线、点开浮在正文上 */
 export const OUTLINE_FLOAT_BELOW = 720;
-/** 放批注的版心：比 DOC 宽 300，右边那一列给批注卡 */
-export const DOC_WIDE = 'max-w-[1060px]';
+/** 放批注的版心：比 DOC 宽 240，右边那一列给批注卡（批注列还伸进卡片右内边距，见 ReviewBody） */
+export const DOC_WIDE = 'max-w-[1000px]';
 /** .doc h1 */
 export const DOC_H1 = 'mb-2.5 text-base leading-[1.35] font-semibold break-words';
 /** .doc .meta */
@@ -108,16 +107,16 @@ export function DocCardFrame({ label, scrollRef, dataPeek, onFocusIn, outline, w
   const open = !!outline?.open && !floating;
   return (
     <div ref={setRefs} data-peek={dataPeek} onMouseDownCapture={onFocusIn} onFocusCapture={onFocusIn} className={DOC_WRAP}>
-      <div className={cn(DOC, 'transition-[max-width] duration-300', outline ? outlineDocWidth(open, wide) : wide && DOC_WIDE)}>
-        {outline ? (
-          <div className={outlineGrid(open)}>
-            <aside className="sticky top-0 z-20 min-w-0 pt-7">
-              <OutlineFloatContext.Provider value={floating}>{outline.content}</OutlineFloatContext.Provider>
-            </aside>
-            {card}
-          </div>
-        ) : card}
-      </div>
+      {outline ? (
+        <div className={outlineGrid(open)}>
+          <aside className={OUTLINE_ASIDE}>
+            <OutlineFloatContext.Provider value={floating}>{outline.content}</OutlineFloatContext.Provider>
+          </aside>
+          <div className={cn(DOC, 'transition-[max-width] duration-300', wide && DOC_WIDE)}>{card}</div>
+        </div>
+      ) : (
+        <div className={cn(DOC, 'transition-[max-width] duration-300', wide && DOC_WIDE)}>{card}</div>
+      )}
     </div>
   );
 }

@@ -512,3 +512,9 @@ body {
 }
 [data-review-active] .review-ins { background: var(--review-strong); }
 [data-review-active] .review-del { background: var(--review-soft); }
+
+/* 批注展开时正文逐块渲染，每块自成一份 prose，首尾外边距被 prose 清零，段与段会贴在一起：
+   在这里把段落类的下边距、标题的上边距补回 prose-sm 的值（批注做进常驻编辑器后这段可删） */
+[data-review-body] .prose > :is(p, ul, ol, blockquote, pre, table, figure, hr):last-child { margin-bottom: 1.1428571em; }
+[data-review-body] .prose > :is(h1, h2):first-child { margin-top: 1.6em; }
+[data-review-body] .prose > :is(h3, h4, h5, h6):first-child { margin-top: 1.4em; }
