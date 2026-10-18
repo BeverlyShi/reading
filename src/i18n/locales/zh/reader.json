@@ -46,7 +46,8 @@
     "cite": "引用",
     "translate": "翻译",
     "excerpt": "摘录",
-    "copy": "复制"
+    "copy": "复制",
+    "ask": "AI 伴读"
   },
   "migration": {
     "done": "已把内容总结转成总结，挂在原文所在的主题下",

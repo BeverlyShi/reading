@@ -42,7 +42,8 @@ export function formatUserContext(ctx: Partial<AppContext> | null | undefined, l
   if (!ctx || ctx.app_running === false) return null;
   const en = lang === 'en';
   const parts: string[] = [];
-  if (ctx.view) parts.push(VIEW_LABEL[lang][ctx.view] ?? ctx.view);
+  // 订阅文章那一屏有标题时只说一次「订阅文章「…」」，不再先报一遍屏名
+  if (ctx.view && !(ctx.view === 'feed_item' && ctx.feed_item)) parts.push(VIEW_LABEL[lang][ctx.view] ?? ctx.view);
   if (ctx.topic) parts.push(en ? `Topic "${ctx.topic}"` : `主题「${ctx.topic}」`);
   if (ctx.page) parts.push(en ? `page "${ctx.page.title}" (${ctx.page.kind})` : `页面「${ctx.page.title}」（${ctx.page.kind}）`);
   if (ctx.book) parts.push(en ? `reading "${ctx.book.title}"` : `在读《${ctx.book.title}》`);

@@ -108,10 +108,10 @@ export const TOOLS: McpToolDef[] = [
 2. \`action\` 必传，只能二选一。
    1. \`list\` 用来处理「有什么更新、有没有某一篇」的问题。按 \`category\`、\`feed\`、\`period\`、\`query\`、\`status\` 筛，可以叠加；什么都不传等于只看未看：
       1. 什么都不传，则给未看的更新概况：按分类、再按订阅源分组，每个源给未看几条和这些条目的标题；末尾给时间范围、数据截至时间，以及拉取失败的源和原因。
-      2. 传 \`period\` 则看这段时间的更新，自动放宽到全部状态（按时间回看本来就该看到已看的）。今天、昨天、近一周可以直接填，也可以填到分钟的区间。新关注一个源时会顺带拉回一批旧文章，发布时间比这段时间早两天以上的带 \`old\` 标记，速递不收。
+      2. 传 \`period\` 则看这段时间的更新，自动放宽到全部状态（按时间回看本来就该看到已看的）。今天、昨天、近一周可以直接填，也可以填到分钟的区间。新关注一个源时会顺带拉回一批旧文章（发布时间比这段时间早两天以上），按时间看时默认不列、也不算进条数，只说略过了几条；确实要看传 \`include_old: true\`，这时它们带 \`old\` 标记，速递不收。
       3. 传 \`category\` 或 \`feed\` 则只看这个分类或这个源，名字模糊匹配。
       4. 传 \`query\` 则按关键词找条目，只搜标题和摘要，不搜全文，也自动放宽到全部状态。空格分开的几个词要全部命中，引号括起的整句算一个词。用户问「X 收录了没有、在哪个主题」，就用它找到那一条看状态。
-      5. 每条给条目短 ID、标题、来源、分类、到达时间、一行摘要、状态（已收录的带主题名）。默认 30 条，超出时尾行说还有多少条、怎么缩小范围。
+      5. 每条给条目短 ID、标题、来源、分类、到达时间、一行摘要、状态（已收录的带主题名）。一次最多 30 条。超出时附上各分类、各订阅源分别有几条（\`by_category\`、\`by_feed\`），照它按分类或来源分开列；单个分类、来源也超过 30 条就传 \`offset\` 翻页（尾行给下一页的值）。
    2. \`read\` 用来处理「这一篇讲了什么」和看速递的问题，\`item\` 和 \`digest\` 必传其中一个。
       1. 传 \`item\` 读一篇文章，填 \`list\` 给的条目短 ID。返回标题、来源、发布时间、链接和正文。库里没有全文时让 app 现抓一次；抓不到就给摘要并注明。正文太长会截断，尾行给下一段的 \`offset\`，原样填回接着读。
       2. 读完默认标已看；写速递时细看某一篇传 \`mark_seen: false\`，不替用户改状态。
@@ -177,7 +177,7 @@ export const TOOLS: McpToolDef[] = [
         },
         offset: {
           type: 'number',
-          description: 'read：从第几个字开始读，可选，默认 0；接着读就填上一次返回的 next_offset',
+          description: 'read：从第几个字开始读，可选，默认 0；接着读就填上一次返回的 next_offset。list：从第几条开始列，翻页时填尾行给的值',
         },
         max_chars: {
           type: 'number',
@@ -187,6 +187,10 @@ export const TOOLS: McpToolDef[] = [
           type: 'string',
           enum: ['concise', 'detailed'],
           description: 'list：返回详略，默认 concise；要拿原文链接再传 detailed',
+        },
+        include_old: {
+          type: 'boolean',
+          description: 'list：传了 period 时，也列出新关注源补拉的旧文章，默认 false；写速递时不要传',
         },
       },
       required: ['action'],
@@ -774,10 +778,10 @@ export const TOOLS_EN: McpToolDef[] = [
 2. \`action\` is required — one of two.
    1. \`list\` answers "what's new, is there an article about X". Filter by \`category\`, \`feed\`, \`period\`, \`query\`, \`status\`, combinable; passing nothing means unseen only:
       1. With nothing passed, you get an overview of unseen updates: grouped by category, then by feed, each feed with its unseen count and those items' titles; at the end, the time range, how fresh the data is, and the feeds that failed to fetch with the reason.
-      2. With \`period\`, you get updates from that time range, widened to all statuses automatically (looking back by time should include seen items). Today, yesterday and the past week can be passed directly, or a range down to the minute. Newly followed feeds bring in a batch of old articles; those published more than two days before the range carry an \`old\` mark, and briefings skip them.
+      2. With \`period\`, you get updates from that time range, widened to all statuses automatically (looking back by time should include seen items). Today, yesterday and the past week can be passed directly, or a range down to the minute. Newly followed feeds bring in a batch of old articles (published more than two days before the range); when looking by time they are left out by default and not counted, with only a note of how many were skipped. Pass \`include_old: true\` if you really need them; they then carry an \`old\` mark, and briefings skip them.
       3. With \`category\` or \`feed\`, only that category or feed; names are fuzzy-matched.
       4. With \`query\`, items are found by keyword, searching only titles and summaries, not full text, also widened to all statuses. Space-separated words must all match; a quoted phrase counts as one word. When the user asks "has X been saved, and into which Topic", use it to find that item and check its status.
-      5. Each row gives the item short ID, title, feed, category, arrival time, a one-line summary and status (saved ones with the Topic name). 30 rows by default; when there are more, the last line says how many more and how to narrow down.
+      5. Each row gives the item short ID, title, feed, category, arrival time, a one-line summary and status (saved ones with the Topic name). At most 30 rows at a time. When there are more, you also get how many each category and each feed has (\`by_category\`, \`by_feed\`): list them category by category or feed by feed from that; if a single category or feed still has more than 30, page with \`offset\` (the last line gives the next value).
    2. \`read\` answers "what does this one say" and reads the briefing; exactly one of \`item\` and \`digest\` is required.
       1. Pass \`item\` to read one article, using the item short ID from \`list\`. Returns title, feed, publish time, link and body. If the library has no full text, the app fetches it once; if that fails, the summary is returned with a note. Long bodies are cut; the last line gives the next \`offset\` — pass it back unchanged to keep reading.
       2. Reading marks the item as seen by default; when looking at an article closely while writing the briefing, pass \`mark_seen: false\` so the user's status isn't changed.
@@ -843,7 +847,7 @@ export const TOOLS_EN: McpToolDef[] = [
         },
         offset: {
           type: 'number',
-          description: 'read: character offset to start from, optional, default 0; to keep reading pass the next_offset from the previous result',
+          description: 'read: character offset to start from, optional, default 0; to keep reading pass the next_offset from the previous result. list: which row to start from; when paging pass the value from the last line',
         },
         max_chars: {
           type: 'number',
@@ -853,6 +857,10 @@ export const TOOLS_EN: McpToolDef[] = [
           type: 'string',
           enum: ['concise', 'detailed'],
           description: 'list: level of detail, default concise; pass detailed to get original links',
+        },
+        include_old: {
+          type: 'boolean',
+          description: 'list: with period, also list the old articles pulled in by newly followed feeds, default false; do not pass it when writing the briefing',
         },
       },
       required: ['action'],

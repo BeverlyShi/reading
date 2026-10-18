@@ -10,16 +10,20 @@ import { useEffect, useState } from 'react';
 import type { Editor } from '@tiptap/react';
 import { Copy, TextQuote } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { AiCompanionIcon } from '@/components/agent/AiCompanionIcon';
 
 const BTN = 'flex h-6 items-center gap-1 rounded-md px-2 text-xs text-foreground transition-colors hover:bg-muted';
 
-export function ReadOnlySelectionBar({ editor, container, hidden = false, onCite }: {
+export function ReadOnlySelectionBar({ editor, container, hidden = false, onCite, onAskAi }: {
   editor: Editor | null;
   /** 定位容器（正文那一栏，relative）：工具条按它的坐标摆 */
   container: HTMLElement | null;
   /** 「引用到…」菜单开着时让位 */
   hidden?: boolean;
-  onCite: () => void;
+  /** 不给（待审查页）就不出「引用」 */
+  onCite?: () => void;
+  /** 「AI 伴读」；不给（不在桌面 app 里）就不出 */
+  onAskAi?: () => void;
 }) {
   const { t } = useTranslation('editor');
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
@@ -63,10 +67,14 @@ export function ReadOnlySelectionBar({ editor, container, hidden = false, onCite
       style={{ top: pos.top, left: pos.left }}
       className="absolute z-30 flex -translate-x-1/2 -translate-y-full items-center gap-0.5 rounded-lg border border-border bg-background p-1 shadow-lg"
     >
-      <button type="button" className={`${BTN} font-semibold`} onClick={onCite}>
-        <TextQuote className="size-3" />{t('selectionBar.cite')}
-      </button>
-      <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border" />
+      {onCite && (
+        <>
+          <button type="button" className={`${BTN} font-semibold`} onClick={onCite}>
+            <TextQuote className="size-3" />{t('selectionBar.cite')}
+          </button>
+          <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border" />
+        </>
+      )}
       <button
         type="button"
         className={BTN}
@@ -75,6 +83,14 @@ export function ReadOnlySelectionBar({ editor, container, hidden = false, onCite
       >
         <Copy className="size-3" />{t('selectionBar.copy')}
       </button>
+      {onAskAi && (
+        <>
+          <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border" />
+          <button type="button" className={BTN} onClick={() => { onAskAi(); setPos(null); }}>
+            <AiCompanionIcon />{t('selectionBar.ask')}
+          </button>
+        </>
+      )}
     </div>
   );
 }

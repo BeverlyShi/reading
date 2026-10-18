@@ -46,7 +46,8 @@
     "cite": "Cite",
     "translate": "Translate",
     "excerpt": "Excerpt",
-    "copy": "Copy"
+    "copy": "Copy",
+    "ask": "Ask AI"
   },
   "migration": {
     "done": "Converted content summaries to summaries under the source's topic",

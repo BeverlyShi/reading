@@ -16,7 +16,7 @@ import { useKnowledgeTopicMigration } from './hooks/useKnowledgeTopicMigration';
 import { useRelationsMigration } from './hooks/useRelationsMigration';
 import { useBookStore } from './stores/bookStore';
 import { useInboxStore, type FeedView } from './stores/inboxStore';
-import { showFeedList, useFeedTabRequestStore } from './stores/feedTabRequestStore';
+import { digestDateOfRel, openDigestDateTab, showFeedList, useFeedTabRequestStore } from './stores/feedTabRequestStore';
 import { feedsInScope, type FeedScope } from './services/feed/feedTable';
 import { useWikiStore } from './stores/wikiStore';
 import { useWikiIndexStore } from './stores/wikiIndexStore';
@@ -283,6 +283,12 @@ function App() {
   // 正编辑着没保存就换文件：确认一次再丢（页面自己的返回按钮同款确认，见 WikiPage）。
   // 确认框走 confirmDialog（WKWebView 的 window.confirm 永远返回假，会把用户卡在页面里）。
   const openWikiPage = useCallback(async (rel: string) => {
+    // 速递文件不当普通文档开：去订阅 › 每日速递开那一天
+    const digestDate = digestDateOfRel(rel);
+    if (digestDate) {
+      openDigestDateTab(digestDate);
+      return;
+    }
     // 挂在主题下的文档：落到那个主题的工作区里开成标签（同速递的「说法不同」），不进旧版输出编辑页
     const index = useWikiIndexStore.getState().index;
     const doc = index.byRel.get(rel);
@@ -357,6 +363,20 @@ function App() {
       else useFeedTabRequestStore.getState().clear(feedTabRequest.seq);
     })();
   }, [feedTabRequest, view, nav, confirmLeave]);
+
+  // 要开某一天的速递：同上回到订阅 › 每日速递，由速递工作区开那一天的标签
+  const digestRequest = useFeedTabRequestStore(s => s.digest);
+  useEffect(() => {
+    if (!digestRequest) return;
+    const inbox = useInboxStore.getState();
+    if (inbox.scope.kind !== 'all') inbox.setScope({ kind: 'all' });
+    if (inbox.feedView !== 'digest') inbox.setFeedView('digest');
+    if (view.page === 'tab' && view.tab === 'feeds') return;
+    void (async () => {
+      if (await confirmLeave()) nav.reset({ page: 'tab', tab: 'feeds' });
+      else useFeedTabRequestStore.getState().clearDigest(digestRequest.seq);
+    })();
+  }, [digestRequest, view, nav, confirmLeave]);
 
   // 侧栏订阅子树的高亮：停在哪一档（读正文时留在点开它的那一项上，侧栏自己按范围与筛选算）
   const feedsView = view.page === 'feedManager' ? 'manager'

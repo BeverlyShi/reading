@@ -4,7 +4,7 @@
  * 界面拿不到 Node 和 ipcRenderer 本身，只能调这里列出来的方法（src/platform/electron.ts 用它）。
  */
 
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
 
 type Handler = (...args: unknown[]) => void;
 
@@ -39,6 +39,9 @@ const bridge = {
   },
 
   openUrl: (url: string) => ipcRenderer.invoke('wenji:shell:openUrl', url),
+
+  /** 拖进来的文件在本机的路径（粘贴的、网页里拖来的没有路径，返回空串） */
+  pathForFile: (file: File) => webUtils.getPathForFile(file),
 
   dialog: {
     open: (options: unknown) => ipcRenderer.invoke('wenji:dialog:open', options),

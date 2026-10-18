@@ -46,6 +46,8 @@ import type { Book } from '@/types/book';
 import type { SelectionParams } from '@/types/translation';
 import { CollectSplitButton, SavedTag, useCollectItem, useSavedTopicLabel } from './CollectControls';
 import { deleteItems } from './feedActions';
+import { feedItemShortId } from '@reading/core/tools';
+import { aiCompanionAvailable, askAiAbout } from '@/services/aiCompanion';
 
 /** 临时 Book：只为喂 ArticleReader，绝不落库（`feed:` 前缀是它的身份证）。 */
 function toTempBook(itemId: string, title: string, link: string | null): Book {
@@ -404,6 +406,9 @@ export function FeedItemReaderPane({
               onTranslate={() => void runTranslate()}
               onSave={() => void saveHighlight()}
               hint={t('reader.excerptHint')}
+              onAskAi={aiCompanionAvailable() && item ? () => {
+                if (askAiAbout(bubble.selectedText ?? '', { kind: 'feed_item', title: item.title, short_id: feedItemShortId(item.id) })) closeBubble();
+              } : undefined}
             />
           )}
           <TranslationBubble

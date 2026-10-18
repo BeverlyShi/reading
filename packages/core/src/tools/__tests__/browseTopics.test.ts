@@ -538,6 +538,40 @@ describe('browse_topics · search', () => {
     expect(result.truncated).toContain('加 kind 或 topic 缩小范围');
   });
 
+  it('EPUB 没有纯文本：读原文用切好的章节拼正文、带目录，按目录的 offset 能直接读到那一章；搜索也搜得到', async () => {
+    const epub = book({ id: 'ep0001aaaa', title: 'The Busy Brain Cure', format: 'epub', topicId: 't1' });
+    const chapters = [
+      { title: 'Praise', text: 'Readers love it.' },
+      { title: 'Introduction', text: 'Your busy brain is not a character flaw.' },
+      { title: '1: Are You Stuck?', text: 'The stress-success cycle.' },
+    ];
+    const epubDeps = appDeps({ listBooks: async () => [epub], getBookRawText: async () => '', listBookChapters: async () => chapters });
+
+    const first = await browseTopics({ action: 'read', title: 'The Busy Brain Cure', kind: '原文' }, epubDeps) as {
+      toc: Array<{ title: string; offset: number; chars: number }>; text: string; note: string; status?: string;
+    };
+    expect(first.status).toBeUndefined();
+    expect(first.toc.map(row => row.title)).toEqual(['Praise', 'Introduction', '1: Are You Stuck?']);
+    expect(first.text.startsWith('Praise\n\nReaders love it.')).toBe(true);
+    expect(first.note).toContain('toc 是目录');
+
+    const intro = first.toc[1];
+    const read = await browseTopics({ action: 'read', title: 'The Busy Brain Cure', kind: '原文', offset: intro.offset, max_chars: 60 }, epubDeps) as { text: string };
+    expect(read.text.startsWith('Introduction\n\nYour busy brain')).toBe(true);
+
+    const search = await browseTopics({ action: 'search', query: 'character flaw', kind: '原文' }, epubDeps) as Search;
+    expect(search.count).toBe(1);
+  });
+
+  it('EPUB 也没切过章节 → 如实说读不到，不许编', async () => {
+    const epub = book({ id: 'ep0002aaaa', title: '没建索引的书', format: 'epub', topicId: 't1' });
+    const result = await browseTopics({ action: 'read', title: '没建索引的书', kind: '原文' }, appDeps({
+      listBooks: async () => [epub], getBookRawText: async () => '', listBookChapters: async () => [],
+    })) as { status: string; note: string };
+    expect(result.status).toBe('无可读原文');
+    expect(result.note).toContain('不要编内容');
+  });
+
   it('零命中 → 让它换个说法再搜，不许直接回「没有」', async () => {
     const result = await browseTopics({ action: 'search', query: 'scaling law' }, appDeps()) as Search & { hits: [] };
     expect(result.count).toBe(0);
@@ -656,6 +690,11 @@ describe('browse_topics · read（原文与页面同一入口）', () => {
     expect((failure as McpToolError).message).toContain('主题没有正文');
     expect((failure as McpToolError).message).toContain('action="list"、topic="Harness"');
     await expect(browseTopics({ action: 'read', title: 'harness', kind: '主题' }, appDeps())).rejects.toThrow(/topic="Harness"/);
+  });
+
+  it('拿主题名当总结读（kind=总结 找不到）→ 直接说它是主题、改用 list(topic=X)', async () => {
+    await expect(browseTopics({ action: 'read', title: '投资', kind: '总结' }, appDeps()))
+      .rejects.toThrow(/「投资」是一个主题[\s\S]*topic="投资"/);
   });
 
   it('页面与页面跨类型重名 → 列「标题（类型）」；传 kind 后直接读到那一张', async () => {

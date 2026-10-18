@@ -53,7 +53,8 @@
     "cite": "引用",
     "bold": "加粗",
     "italic": "斜体",
-    "link": "链接"
+    "link": "链接",
+    "ask": "AI 伴读"
   },
   "media": {
     "deleted": {
@@ -117,7 +118,8 @@
   "selectionBar": {
     "label": "选区工具",
     "cite": "引用",
-    "copy": "复制"
+    "copy": "复制",
+    "ask": "AI 伴读"
   },
   "review": {
     "kind": {

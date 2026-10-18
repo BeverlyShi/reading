@@ -20,6 +20,8 @@ import { translate } from '@/services/translationService';
 import { TranslationBubble } from '@/components/TranslationBubble';
 import { SelectionActionBar } from '@/components/SelectionActionBar';
 import { copySelectionAsBookRef } from '@/lib/readerCopy';
+import { bookShortId } from '@reading/core/tools';
+import { aiCompanionAvailable, askAiAbout } from '@/services/aiCompanion';
 import { toContainerCoords } from '@/lib/selectionCoords';
 import {
   loadTranscriptBlocks,
@@ -344,6 +346,9 @@ export function TranscriptReaderPage({
           onTranslate={handleActionBarTranslate}
           onSave={handleActionBarSave}
           onCopy={handleActionBarCopy}
+          onAskAi={aiCompanionAvailable() && book ? () => {
+            if (askAiAbout(bubble.selectedText ?? '', { kind: 'book', title: book.title, short_id: bookShortId(book.id) })) closeBubble();
+          } : undefined}
         />
       )}
       <TranslationBubble

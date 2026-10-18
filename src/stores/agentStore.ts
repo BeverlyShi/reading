@@ -4,19 +4,37 @@
  * 消息是一串「块」，按事件到达的顺序排：用户一句、思考、回复文字、活动行、页面卡片、确认条、问卷、
  * 分隔线、报错、填 key 卡。渲染时再按轮分组（页面卡片收到每轮末尾）。
  * 会话第一次发话时才开（agent_start），换会话、新对话会先关掉旧的。
+ * 输入框里还没发的附件（drafts）也放这里：面板收起再打开、换对话都还在；当前模型读不了的一开始就不收，记进 rejects。
  */
 
 import { create } from 'zustand';
-import type {
-  AgentHistoryItem,
-  AgentModelId,
-  AgentSessionInfo,
-  AskAnswer,
-  AskQuestion,
-  PageChange,
-  WenjiEvent,
-} from '@reading/core/agent';
 import {
+  AGENT_IMAGE_MAX_BYTES,
+  AGENT_FILE_MAX_BYTES,
+  AGENT_MAX_ATTACHMENTS,
+  attachmentKind,
+  modelCanRead,
+  type AgentAttachment,
+  type AgentAttachmentKind,
+  type AgentHistoryItem,
+  type AgentModelId,
+  type AgentQuote,
+  type AgentSessionInfo,
+  type AskAnswer,
+  type AskQuestion,
+  type PageChange,
+  type WenjiEvent,
+} from '@reading/core/agent';
+import i18n from '@/i18n';
+import { convertFileSrc } from '@/platform';
+import {
+  convertAttachmentText,
+  removeAttachment,
+  storeAttachment,
+  type AttachmentSource,
+} from '@/services/agentAttachments';
+import {
+  AGENT_MODEL_LABELS,
   AgentMissingKeyError,
   answerAgent,
   closeAgent,
@@ -34,7 +52,8 @@ import {
 } from '@/services/agentService';
 
 export type AgentBlock =
-  | { kind: 'user'; text: string }
+  /** images：能直接显示的地址；files：图片以外的附件 */
+  | { kind: 'user'; text: string; images?: string[]; files?: AgentAttachment[]; quote?: AgentQuote }
   | { kind: 'thinking'; text: string }
   | { kind: 'text'; text: string }
   | { kind: 'tool'; id: string; tool: string; args: Record<string, unknown>; status: 'running' | 'ok' | 'error'; error?: string }
@@ -46,6 +65,43 @@ export type AgentBlock =
   | { kind: 'error'; errorKind: 'quota' | 'network' | 'other'; message: string }
   | { kind: 'needKey'; invalid: boolean }
   | { kind: 'stopped' };
+
+/** 面板收起期间这一轮结束了：球旁留一条结果，打开面板才消失 */
+export type AgentOutcome =
+  | { kind: 'done' }
+  | { kind: 'page'; action: 'create' | 'edit'; title: string }
+  | { kind: 'error' }
+  | { kind: 'needKey' };
+
+/** 最近一轮（最后一条用户消息之后）怎么收的尾 */
+function turnOutcome(blocks: AgentBlock[]): AgentOutcome {
+  let start = blocks.length;
+  while (start > 0 && blocks[start - 1].kind !== 'user') start--;
+  const turn = blocks.slice(start);
+  if (turn.some(b => b.kind === 'needKey')) return { kind: 'needKey' };
+  if (turn.some(b => b.kind === 'error')) return { kind: 'error' };
+  const page = [...turn].reverse().find(b => b.kind === 'page' && b.change.action !== 'delete');
+  if (page?.kind === 'page') return { kind: 'page', action: page.change.action === 'create' ? 'create' : 'edit', title: page.change.title };
+  return { kind: 'done' };
+}
+
+/** 输入框里还没发的附件：uploading = 主进程在存/缩小，processing = PDF/EPUB 在转文字 */
+export interface DraftAttachment {
+  key: string;
+  name: string;
+  kind: AgentAttachmentKind;
+  status: 'uploading' | 'processing' | 'done';
+  att?: AgentAttachment;
+  /** 图片缩略图地址 */
+  preview?: string;
+}
+
+/** 没加进来的文件和原因（输入框上方的提示卡） */
+export interface AttachReject {
+  name: string;
+  reason: string;
+  kind?: AgentAttachmentKind;
+}
 
 interface AgentState {
   panelOpen: boolean;
@@ -60,11 +116,26 @@ interface AgentState {
   sessions: AgentSessionInfo[];
   /** 发出去但因缺 key 没跑成的那句，填完 key 自动重发 */
   pendingText: string | null;
+  pendingAttachments: AgentAttachment[];
+  pendingQuote: AgentQuote | null;
+  /** 「AI 伴读」带过来、还没发出去的那段（一次一段，新的换掉旧的） */
+  quote: AgentQuote | null;
+  /** 加一次 = 输入框该抢焦点了（点了 AI 伴读） */
+  focusSeq: number;
+  drafts: DraftAttachment[];
+  rejects: AttachReject[];
+  /** 看大图 */
+  preview: { src: string; name: string } | null;
+  outcome: AgentOutcome | null;
 
   init(): Promise<void>;
   setPanelOpen(open: boolean): void;
   setView(view: 'chat' | 'history'): void;
-  send(text: string): Promise<void>;
+  /** resend：填完 key 重发那句时带上原来的附件（不读输入框里的） */
+  send(text: string, resend?: { attachments: AgentAttachment[]; quote: AgentQuote | null }): Promise<void>;
+  /** 「AI 伴读」：带上这段、打开面板、光标进输入框，不发送 */
+  askAbout(quote: AgentQuote): void;
+  clearQuote(): void;
   stop(): Promise<void>;
   answerConfirm(id: string, allow: boolean): void;
   answerQuestion(id: string, answers: AskAnswer[] | null): void;
@@ -76,12 +147,29 @@ interface AgentState {
   deleteSession(path: string): Promise<void>;
   /** 填好 key 之后：重开会话，把没发出去的那句再发一次 */
   retryAfterKey(): Promise<void>;
+  addAttachments(sources: AttachmentSource[]): void;
+  removeDraft(key: string): void;
+  clearRejects(): void;
+  setPreview(preview: { src: string; name: string } | null): void;
 }
+
+const ta = (key: string, opts?: Record<string, string | number>): string =>
+  (i18n.t as (k: string, o?: Record<string, string | number>) => string)(`agent:${key}`, opts);
+
+/** 当前模型读不了时给用户看的原因 */
+export function unreadableReason(kind: AgentAttachmentKind, modelLabel: string): string {
+  if (kind === 'image') return ta('attach.noImage', { model: modelLabel });
+  if (kind === 'video' || kind === 'audio') return ta('attach.noMedia');
+  if (kind === 'office') return ta('attach.noOffice');
+  return ta('attach.noType');
+}
+
+let draftSeq = 0;
 
 function historyToBlocks(items: AgentHistoryItem[]): AgentBlock[] {
   const blocks: AgentBlock[] = [];
   for (const it of items) {
-    if (it.kind === 'user') blocks.push({ kind: 'user', text: it.text });
+    if (it.kind === 'user') blocks.push({ kind: 'user', text: it.text, images: it.images, files: it.files, ...(it.quote ? { quote: it.quote } : {}) });
     else if (it.kind === 'assistant') {
       if (it.thinking) blocks.push({ kind: 'thinking', text: it.thinking });
       if (it.text) blocks.push({ kind: 'text', text: it.text });
@@ -162,6 +250,14 @@ export const useAgentStore = create<AgentState>((set, get) => {
     model: 'deepseek-flash',
     sessions: [],
     pendingText: null,
+    pendingAttachments: [],
+    pendingQuote: null,
+    quote: null,
+    focusSeq: 0,
+    drafts: [],
+    rejects: [],
+    preview: null,
+    outcome: null,
 
     async init() {
       if (listening) return;
@@ -170,18 +266,30 @@ export const useAgentStore = create<AgentState>((set, get) => {
       await onAgentEvent(e => {
         set(s => {
           const next: Partial<AgentState> = { blocks: applyEvent(s.blocks, e) };
-          if (e.type === 'done') next.busy = false;
+          if (e.type === 'done') {
+            next.busy = false;
+            if (!s.panelOpen && !e.aborted) next.outcome = turnOutcome(next.blocks!);
+          }
           if (e.type === 'error' && (e.kind === 'missing_key' || e.kind === 'invalid_key')) {
             const lastUser = [...s.blocks].reverse().find(b => b.kind === 'user');
             next.pendingText = lastUser?.kind === 'user' ? lastUser.text : null;
+            next.pendingQuote = lastUser?.kind === 'user' ? lastUser.quote ?? null : null;
           }
           return next;
         });
       });
     },
 
+    askAbout(quote) {
+      set(s => ({ quote, panelOpen: true, outcome: null, view: 'chat', focusSeq: s.focusSeq + 1 }));
+    },
+
+    clearQuote() {
+      set({ quote: null });
+    },
+
     setPanelOpen(open) {
-      set({ panelOpen: open });
+      set(open ? { panelOpen: true, outcome: null } : { panelOpen: false });
     },
 
     setView(view) {
@@ -189,30 +297,42 @@ export const useAgentStore = create<AgentState>((set, get) => {
       if (view === 'history') void get().refreshSessions();
     },
 
-    async send(raw) {
+    async send(raw, resend) {
       const text = raw.trim();
-      if (!text) return;
-      const { busy, title } = get();
+      const { busy, title, drafts, model } = get();
+      const fromDrafts = !resend;
+      if (fromDrafts && drafts.some(d => d.status !== 'done' || !modelCanRead(model, d.kind))) return;
+      const attachments = resend?.attachments ?? drafts.map(d => d.att!).filter(Boolean);
+      const quote = resend ? resend.quote : get().quote;
+      if (!text && attachments.length === 0 && !quote) return;
+      const images = attachments.filter(a => a.kind === 'image').map(a => convertFileSrc(a.path));
+      const files = attachments.filter(a => a.kind !== 'image');
       set(s => ({
-        blocks: [...s.blocks.filter(b => b.kind !== 'needKey'), { kind: 'user', text }],
-        title: title ?? text,
+        blocks: [...s.blocks.filter(b => b.kind !== 'needKey'), {
+          kind: 'user', text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(quote ? { quote } : {}),
+        }],
+        title: title ?? (text || quote?.text || attachments[0]?.name || null),
         busy: true,
+        outcome: null,
         pendingText: null,
+        pendingAttachments: [],
+        pendingQuote: null,
+        ...(fromDrafts ? { drafts: [], rejects: [], quote: null } : {}),
       }));
       if (busy) {
         // 生成中再发：核心按「做完这步再插进来」处理
-        await sendToAgent(text).catch(() => {});
+        await sendToAgent(text, attachments, quote).catch(() => {});
         return;
       }
       try {
         await ensureSession();
-        await sendToAgent(text);
+        await sendToAgent(text, attachments, quote);
       } catch (e) {
         if (e instanceof AgentMissingKeyError) {
-          set(s => ({ busy: false, pendingText: text, blocks: [...s.blocks, { kind: 'needKey', invalid: false }] }));
+          set(s => ({ busy: false, pendingText: text, pendingAttachments: attachments, pendingQuote: quote, blocks: [...s.blocks, { kind: 'needKey', invalid: false }], outcome: s.panelOpen ? null : { kind: 'needKey' } }));
         } else {
           const message = e instanceof Error ? e.message : String(e);
-          set(s => ({ busy: false, blocks: [...s.blocks, { kind: 'error', errorKind: 'other', message }] }));
+          set(s => ({ busy: false, blocks: [...s.blocks, { kind: 'error', errorKind: 'other', message }], outcome: s.panelOpen ? null : { kind: 'error' } }));
         }
       }
     },
@@ -240,7 +360,7 @@ export const useAgentStore = create<AgentState>((set, get) => {
     async newChat() {
       if (get().busy) await get().stop();
       await closeAgent().catch(() => {});
-      set({ blocks: [], busy: false, sessionPath: null, sessionAllowBash: null, title: null, pendingText: null, view: 'chat' });
+      set({ blocks: [], busy: false, outcome: null, sessionPath: null, sessionAllowBash: null, title: null, pendingText: null, view: 'chat' });
     },
 
     async refreshSessions() {
@@ -260,6 +380,7 @@ export const useAgentStore = create<AgentState>((set, get) => {
           sessionAllowBash: allowBash,
           title: info?.title ?? null,
           busy: false,
+          outcome: null,
           view: 'chat',
         });
       } catch (e) {
@@ -286,20 +407,98 @@ export const useAgentStore = create<AgentState>((set, get) => {
     },
 
     async retryAfterKey() {
-      const { pendingText, sessionPath } = get();
+      const { pendingText, pendingAttachments, pendingQuote, sessionPath } = get();
       // key 是开会话时读的：强制重开
       set({ sessionAllowBash: null, sessionPath });
       set(s => ({ blocks: s.blocks.filter(b => b.kind !== 'needKey') }));
-      if (pendingText) {
+      if (pendingText !== null) {
         // send 会再加一条用户消息：把原来那条先去掉
         set(s => {
           const idx = s.blocks.map(b => b.kind === 'user' && b.text === pendingText).lastIndexOf(true);
           return { blocks: idx >= 0 ? s.blocks.filter((_, i) => i !== idx) : s.blocks };
         });
-        await get().send(pendingText);
+        await get().send(pendingText, { attachments: pendingAttachments, quote: pendingQuote });
       } else {
         await ensureSession().catch(() => {});
       }
+    },
+
+    addAttachments(sources) {
+      const { model, drafts } = get();
+      const rejects: AttachReject[] = [];
+      const added: DraftAttachment[] = [];
+      const srcOf = new Map<string, AttachmentSource>();
+      for (const src of sources) {
+        const kind = attachmentKind(src.name, 'mime' in src ? src.mime : undefined);
+        if (!modelCanRead(model, kind)) {
+          rejects.push({ name: src.name, kind, reason: unreadableReason(kind, AGENT_MODEL_LABELS[model]) });
+          continue;
+        }
+        if ('bytes' in src) {
+          const limit = kind === 'image' ? AGENT_IMAGE_MAX_BYTES : AGENT_FILE_MAX_BYTES;
+          if (src.bytes.byteLength > limit) {
+            rejects.push({ name: src.name, kind, reason: ta('attach.tooBig', { mb: Math.round(limit / 1024 / 1024) }) });
+            continue;
+          }
+        }
+        if (drafts.length + added.length >= AGENT_MAX_ATTACHMENTS) {
+          rejects.push({ name: src.name, kind, reason: ta('attach.tooMany', { n: AGENT_MAX_ATTACHMENTS }) });
+          continue;
+        }
+        const key = `d${++draftSeq}`;
+        srcOf.set(key, src);
+        added.push({ key, name: src.name, kind, status: 'uploading' });
+      }
+      set(s => ({ drafts: [...s.drafts, ...added], rejects }));
+
+      const patch = (key: string, next: Partial<DraftAttachment>) =>
+        set(s => ({ drafts: s.drafts.map(d => (d.key === key ? { ...d, ...next } : d)) }));
+      const drop = (key: string, name: string, kind: AgentAttachmentKind, reason: string) =>
+        set(s => ({ drafts: s.drafts.filter(d => d.key !== key), rejects: [...s.rejects, { name, kind, reason }] }));
+      const stillThere = (key: string) => get().drafts.some(d => d.key === key);
+
+      added.forEach(draft => {
+        const src = srcOf.get(draft.key)!;
+        void (async () => {
+          let att: AgentAttachment;
+          try {
+            att = await storeAttachment(src);
+          } catch (e) {
+            if (stillThere(draft.key)) drop(draft.key, draft.name, draft.kind, e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e));
+            return;
+          }
+          // 存的时候用户已经点了 ×
+          if (!stillThere(draft.key)) { void removeAttachment(att.id).catch(() => {}); return; }
+          const preview = att.kind === 'image' ? convertFileSrc(att.path) : undefined;
+          if (att.kind !== 'pdf' && att.kind !== 'epub') {
+            patch(draft.key, { att, preview, status: 'done' });
+            return;
+          }
+          patch(draft.key, { att, status: 'processing' });
+          const textPath = await convertAttachmentText(att).catch(() => null);
+          if (!stillThere(draft.key)) return;
+          if (!textPath) {
+            drop(draft.key, draft.name, draft.kind, ta('attach.noText'));
+            void removeAttachment(att.id).catch(() => {});
+            return;
+          }
+          patch(draft.key, { att: { ...att, textPath }, status: 'done' });
+        })();
+      });
+    },
+
+    removeDraft(key) {
+      const draft = get().drafts.find(d => d.key === key);
+      set(s => ({ drafts: s.drafts.filter(d => d.key !== key) }));
+      if (draft?.att) void removeAttachment(draft.att.id).catch(() => {});
+    },
+
+    clearRejects() {
+      set({ rejects: [] });
+    },
+
+    setPreview(preview) {
+      set({ preview });
     },
   };
 });

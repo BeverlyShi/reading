@@ -2,8 +2,8 @@
  * get_app_context 的 app 侧组装（src/services/appContextService.ts）。
  *
  * buildAppContext 是纯函数：导航栈顶那一屏 + 标签快照 + 几张查表 → AppContext。覆盖屏 → view 的映射、
- * 主题页 / 文档页的分法、聚焦标签决定 page / book、查不到的字段省略；另验发布机制（publishAppView /
- * publishPageTabs）与 captureAppContext 能把它们接起来。
+ * 主题页 / 文档页的分法、聚焦标签决定 page / book、订阅页的条目标签、查不到的字段省略；另验发布机制
+ * （publishAppView / publishPageTabs，多套标签各存一份）与 captureAppContext 能把它们接起来（含条目按 id 补查）。
  */
 
 import { afterEach, describe, it, expect, vi } from 'vitest';
@@ -17,6 +17,12 @@ const { PAGES, BOOKS, ITEMS } = vi.hoisted(() => ({
   BOOKS: { 'abcdef123456': { title: 'The Busy Brain Cure' } } as Record<string, { title: string }>,
   ITEMS: { '12345678-aaaa': { title: '今天的一条' } } as Record<string, { title: string }>,
 }));
+
+// store 外的条目（列表分批加载没加载到）按 id 去库里补查：库里只有这一条
+const findItemsByIdPrefix = vi.hoisted(() => vi.fn(async (prefix: string) => (
+  prefix === '87654321-bbbb' ? [{ id: '87654321-bbbb', title: '库里补查到的一条' }] : []
+)));
+vi.mock('../src/services/feed/feedRepo', () => ({ findItemsByIdPrefix }));
 
 // 三个 store 真加载会连带拉起解析器（pdfjs 在 jsdom 里起不来）：只给 captureAppContext 读的那几样
 vi.mock('../src/stores/wikiIndexStore', () => ({
@@ -38,7 +44,7 @@ import { createTabsState, tabsReducer } from '../src/components/wiki/pageTabs';
 function input(view: PublishedView | null, patch: Partial<AppContextInput> = {}): AppContextInput {
   return {
     view,
-    tabs: null,
+    tabs: [],
     uiLanguage: 'zh',
     capturedAt: '2026-10-15T08:00:00.000Z',
     selection: null,
@@ -130,7 +136,7 @@ describe('buildAppContext · wiki 页', () => {
       ],
       focusedRel: 'book:abcdef123456',
     };
-    const result = buildAppContext(input({ page: 'wiki', rel: 'questions/AI 编程.md' }, { tabs }));
+    const result = buildAppContext(input({ page: 'wiki', rel: 'questions/AI 编程.md' }, { tabs: [tabs] }));
     expect(result.view).toBe('topic');
     expect(result.topic).toBe('AI 编程');
     expect(result.book).toEqual({ title: 'The Busy Brain Cure', short_id: 'b_abcdef' });
@@ -147,7 +153,7 @@ describe('buildAppContext · wiki 页', () => {
       tabs: [{ rel: 'questions/AI 编程.md', main: true }, { rel: 'concepts/上下文工程.md', main: false }],
       focusedRel: 'concepts/上下文工程.md',
     };
-    const result = buildAppContext(input({ page: 'wiki', rel: 'questions/AI 编程.md' }, { tabs }));
+    const result = buildAppContext(input({ page: 'wiki', rel: 'questions/AI 编程.md' }, { tabs: [tabs] }));
     expect(result.page).toEqual({ title: '上下文工程', kind: '概念', path: 'concepts/上下文工程.md' });
   });
 
@@ -157,8 +163,55 @@ describe('buildAppContext · wiki 页', () => {
       tabs: [{ rel: 'concepts/上下文工程.md', main: false }],
       focusedRel: 'concepts/上下文工程.md',
     };
-    const result = buildAppContext(input({ page: 'wiki', rel: 'questions/AI 编程.md' }, { tabs }));
+    const result = buildAppContext(input({ page: 'wiki', rel: 'questions/AI 编程.md' }, { tabs: [tabs] }));
     expect(result).not.toHaveProperty('page');
+    expect(result).not.toHaveProperty('open_tabs');
+  });
+});
+
+describe('buildAppContext · 订阅页的条目标签', () => {
+  const FEEDS: PublishedView = { page: 'tab', tab: 'feeds' };
+  const itemsTabs = (focusedRel: string) => ({
+    mainRel: 'items',
+    tabs: [
+      { rel: 'items', main: true },
+      { rel: 'feed:12345678-aaaa', main: false },
+      { rel: 'feed:gone', main: false },
+    ],
+    focusedRel,
+  });
+
+  it('聚焦在条目标签 → view=feed_item 带短 ID；open_tabs 列条目标签，查不到的跳过', () => {
+    const result = buildAppContext(input(FEEDS, { tabs: [itemsTabs('feed:12345678-aaaa')] }));
+    expect(result.view).toBe('feed_item');
+    expect(result.feed_item).toEqual({ title: '今天的一条', short_id: '12345678' });
+    expect(result.open_tabs).toEqual([{ title: '今天的一条', kind: '订阅文章' }]);
+  });
+
+  it('聚焦在列表主标签 → 仍是 view=feeds，没有 feed_item，开着的条目照列', () => {
+    const result = buildAppContext(input(FEEDS, { tabs: [itemsTabs('items')] }));
+    expect(result.view).toBe('feeds');
+    expect(result).not.toHaveProperty('feed_item');
+    expect(result.open_tabs).toEqual([{ title: '今天的一条', kind: '订阅文章' }]);
+  });
+
+  it('速递里聚焦在条目标签 → feed_item；聚焦在某一天 → digest', () => {
+    const digestTabs = (focusedRel: string) => ({
+      mainRel: 'digest',
+      tabs: [{ rel: 'digest', main: true }, { rel: 'digest:2026-10-16', main: false }, { rel: 'feed:12345678-aaaa', main: false }],
+      focusedRel,
+    });
+    expect(buildAppContext(input(FEEDS, { tabs: [digestTabs('feed:12345678-aaaa')] })))
+      .toMatchObject({ view: 'feed_item', feed_item: { title: '今天的一条', short_id: '12345678' } });
+    const onDate = buildAppContext(input(FEEDS, { tabs: [digestTabs('digest:2026-10-16')], digest: '2026-10-16' }));
+    expect(onDate).toMatchObject({ view: 'digest', digest: '2026-10-16' });
+    expect(onDate).not.toHaveProperty('feed_item');
+  });
+
+  it('不在订阅页时条目标签不参与', () => {
+    const result = buildAppContext(input({ page: 'tab', tab: 'home' }, { tabs: [itemsTabs('feed:12345678-aaaa')] }));
+    expect(result.view).toBe('home');
+    expect(result).not.toHaveProperty('feed_item');
     expect(result).not.toHaveProperty('open_tabs');
   });
 });
@@ -207,6 +260,46 @@ describe('发布机制与 captureAppContext', () => {
     expect((await captureAppContext()).page).toBeDefined();
     publishPageTabs('questions/AI 编程.md', null);
     expect((await captureAppContext()).page).toBeUndefined();
+  });
+
+  it('订阅条目不在 store 里：按 id 去库里补查到就照报，库里也没有才省略', async () => {
+    publishAppView({ page: 'tab', tab: 'feeds' });
+    let state = createTabsState('items');
+    state = tabsReducer(state, { type: 'open', rel: 'feed:87654321-bbbb' });
+    publishPageTabs('items', state);
+    expect(await captureAppContext()).toMatchObject({
+      view: 'feed_item',
+      feed_item: { title: '库里补查到的一条', short_id: '87654321' },
+      open_tabs: [{ title: '库里补查到的一条', kind: '订阅文章' }],
+    });
+
+    state = tabsReducer(state, { type: 'open', rel: 'feed:nowhere' });
+    publishPageTabs('items', state);
+    const missing = await captureAppContext();
+    expect(missing.view).toBe('feed_item');
+    expect(missing).not.toHaveProperty('feed_item');
+  });
+
+  it('多套标签各存一份：后发布的不覆盖先发布的，卸载只清自己（同一宿主新挂的那份不被旧的清理擦掉）', async () => {
+    let topic = createTabsState('questions/AI 编程.md');
+    topic = tabsReducer(topic, { type: 'open', rel: 'concepts/上下文工程.md' });
+    publishPageTabs('questions/AI 编程.md', topic, {});
+    const items = tabsReducer(createTabsState('items'), { type: 'open', rel: 'feed:12345678-aaaa' });
+    const oldItems = {};
+    const newItems = {};
+    publishPageTabs('items', items, oldItems);
+    publishPageTabs('items', items, newItems);
+    publishPageTabs('items', null, oldItems);
+
+    publishAppView({ page: 'wiki', rel: 'questions/AI 编程.md' });
+    expect((await captureAppContext()).page).toMatchObject({ path: 'concepts/上下文工程.md' });
+    publishAppView({ page: 'tab', tab: 'feeds' });
+    expect((await captureAppContext()).feed_item).toEqual({ title: '今天的一条', short_id: '12345678' });
+
+    publishPageTabs('items', null, newItems);
+    expect(await captureAppContext()).toMatchObject({ view: 'feeds' });
+    publishAppView({ page: 'wiki', rel: 'questions/AI 编程.md' });
+    expect((await captureAppContext()).page).toBeDefined();
   });
 
   it('publishDigestDate：发布哪天报哪天；卸载只清自己发布的那一天', async () => {

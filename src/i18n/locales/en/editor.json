@@ -53,7 +53,8 @@
     "cite": "Reference",
     "bold": "Bold",
     "italic": "Italic",
-    "link": "Link"
+    "link": "Link",
+    "ask": "Ask AI"
   },
   "media": {
     "deleted": {
@@ -117,7 +118,8 @@
   "selectionBar": {
     "label": "Selection tools",
     "cite": "Reference",
-    "copy": "Copy"
+    "copy": "Copy",
+    "ask": "Ask AI"
   },
   "review": {
     "kind": {

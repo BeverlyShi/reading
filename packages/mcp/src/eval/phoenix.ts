@@ -17,7 +17,7 @@
 import { ROOT_CONTEXT, SpanStatusCode, trace as otelTrace, type Context } from '@opentelemetry/api';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto';
 import { resourceFromAttributes } from '@opentelemetry/resources';
-import { BasicTracerProvider, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
+import { BasicTracerProvider, BatchSpanProcessor, type SpanExporter } from '@opentelemetry/sdk-trace-base';
 import {
   OpenInferenceSpanKind,
   SEMRESATTRS_PROJECT_NAME,
@@ -282,16 +282,29 @@ export async function exportSpanTreeToPhoenix(
     return false;
   }
   const exporter = new OTLPTraceExporter({ url: `${url}/v1/traces`, timeoutMillis: 10_000 });
+  // 整棵树攒成一批推：逐个 span 推（SimpleSpanProcessor）同时最多 30 个在路上，超过就报
+  // 「Concurrent export limit reached」，长一点的一轮（工具调得多）整轮推不上去。
+  // 导出失败 SDK 只回给回调、不抛：这里记下来，flush 完自己抛，调用方才知道没推上
+  let failure: string | null = null;
+  const reporting: SpanExporter = {
+    export: (spans, done) => exporter.export(spans, result => {
+      if (result.code !== 0) failure = result.error?.message ?? '导出失败';
+      done(result);
+    }),
+    shutdown: () => exporter.shutdown(),
+    forceFlush: () => exporter.forceFlush(),
+  };
   const provider = new BasicTracerProvider({
     resource: resourceFromAttributes({
       'service.name': opts.project,
       [SEMRESATTRS_PROJECT_NAME]: opts.project,
     }),
-    spanProcessors: [new SimpleSpanProcessor(exporter)],
+    spanProcessors: [new BatchSpanProcessor(reporting, { maxExportBatchSize: 4096, maxQueueSize: 8192, scheduledDelayMillis: 50 })],
   });
   try {
     const spanId = emit(provider, root);
     await provider.forceFlush();
+    if (failure) throw new Error(failure);
     if (annotate) await postAnnotation(url, annotate(spanId));
     return true;
   } catch (e) {

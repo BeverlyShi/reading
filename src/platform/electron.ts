@@ -30,6 +30,7 @@ export interface WenjiBridge {
     onError(handler: (id: string, message: string) => void): () => void;
   };
   openUrl(url: string): Promise<void>;
+  pathForFile(file: File): string;
   dialog: {
     open(options: unknown): Promise<string | string[] | null>;
     save(options: unknown): Promise<string | null>;
