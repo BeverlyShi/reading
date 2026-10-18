@@ -80,3 +80,12 @@ export function paginateText(
       : {}),
   };
 }
+
+export type ListTier = 'full' | 'compact' | 'summary';
+
+/** 按命中总数决定返回形态：≤full 平铺详情；≤compact 精简行；更多给分组概况 */
+export function listTier(total: number, limits: { full: number; compact: number } = { full: 30, compact: 100 }): ListTier {
+  if (total <= limits.full) return 'full';
+  if (total <= limits.compact) return 'compact';
+  return 'summary';
+}

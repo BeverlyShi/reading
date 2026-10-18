@@ -176,6 +176,37 @@ describe('browse_topics · list(kind=主题)', () => {
     expect(result.total_topics).toBe(4);
   });
 
+  it('主题超过 30 个且没传 status → 分组概况，每组只给主题名', async () => {
+    const questions = Array.from({ length: 35 }, (_, i) =>
+      wikiPage({ rel: `questions/主题${i}.md`, type: 'question', status: i < 5 ? '部分回答' : '未解答' }));
+    const result = await browseTopics({ action: 'list' }, appDeps({ listWikiPages: async () => questions })) as {
+      mode: string; groups: Array<{ status: string; count: number; topics: unknown[] }>; total_topics: number; note: string;
+    };
+    expect(result.mode).toBe('summary');
+    expect(result.total_topics).toBe(35);
+    expect(result.groups[0]).toEqual({ status: '研究中', count: 5, topics: ['主题0', '主题1', '主题2', '主题3', '主题4'] });
+    expect(result.groups[1].count).toBe(30);
+    expect(result.note).toContain('要看某一组的详情传 status，要看某个主题传 topic');
+  });
+
+  it('主题多时传了 status → 这一组照旧给详情；一组超过 100 个只给名字', async () => {
+    const questions = Array.from({ length: 35 }, (_, i) =>
+      wikiPage({ rel: `questions/主题${i}.md`, type: 'question', status: i < 5 ? '部分回答' : '未解答' }));
+    const one = await browseTopics({ action: 'list', status: '研究中' }, appDeps({ listWikiPages: async () => questions })) as {
+      mode?: string; groups: Group[];
+    };
+    expect(one.mode).toBeUndefined();
+    expect(one.groups).toHaveLength(1);
+    expect(one.groups[0].topics[0]).toMatchObject({ kind: '主题', topic: '主题0', books: 0 });
+
+    const huge = Array.from({ length: 101 }, (_, i) => wikiPage({ rel: `questions/主题${i}.md`, type: 'question', status: '未解答' }));
+    const names = await browseTopics({ action: 'list', status: '待研究' }, appDeps({ listWikiPages: async () => huge })) as {
+      groups: Array<{ count: number; topics: unknown[] }>;
+    };
+    expect(names.groups[0].count).toBe(101);
+    expect(names.groups[0].topics[0]).toBe('主题0');
+  });
+
   it('没写简介的主题退回旧分组表的摘要，两边都没有就不给', async () => {
     const result = await browseTopics({ action: 'list', kind: '主题' }, appDeps()) as { groups: Group[] };
     const rows = result.groups.flatMap(group => group.topics);
@@ -246,6 +277,7 @@ type Contents = {
   updated_at: string;
   sources: Array<Record<string, unknown>>;
   summaries: Array<Record<string, unknown>>;
+  concepts: Array<Record<string, unknown>>;
   note: string;
 };
 
@@ -309,6 +341,48 @@ describe('browse_topics · list(topic=X)', () => {
     expect(detailed.summaries[0].summary).toBe('工具的描述就是提示词，写给模型看。');
     const concepts = (detailed as unknown as Record<string, unknown>).concepts as Array<Record<string, string>>;
     expect(concepts[0].summary).toBe('工具描述即提示词，这是最重要的一条。');
+  });
+
+  it('原文 31–100 份 → 精简行（标题、短 ID、类型），不带摘录与时间', async () => {
+    const many = Array.from({ length: 40 }, (_, i) =>
+      book({ id: `many${String(i).padStart(3, '0')}`, title: `第 ${i} 篇`, format: 'article', createdAt: NOW }));
+    const harness = pages.map(page => (page.rel === 'questions/Harness.md'
+      ? { ...page, materialBookIds: many.map(item => item.id) }
+      : page));
+    const result = await browseTopics({ action: 'list', topic: 'Harness' }, appDeps({
+      listBooks: async () => many, listWikiPages: async () => harness,
+    })) as Contents & { sources_mode: string; sources_count: number };
+    expect(result.sources_mode).toBe('compact');
+    expect(result.sources_count).toBe(40);
+    expect(result.sources).toHaveLength(40);
+    expect(result.sources[0]).toEqual({ title: '第 0 篇', short_id: 'b_many00', type: '网页' });
+    // 总结 / 概念照旧
+    expect(result.concepts.length).toBeGreaterThan(0);
+  });
+
+  it('原文超过 100 份 → 只给前 100 条精简行 + 总数，说怎么翻页', async () => {
+    const many = Array.from({ length: 130 }, (_, i) =>
+      book({ id: `many${String(i).padStart(3, '0')}`, title: `第 ${i} 篇`, format: 'article' }));
+    const harness = pages.map(page => (page.rel === 'questions/Harness.md'
+      ? { ...page, materialBookIds: many.map(item => item.id) }
+      : page));
+    const result = await browseTopics({ action: 'list', topic: 'Harness' }, appDeps({
+      listBooks: async () => many, listWikiPages: async () => harness,
+    })) as Contents & { sources_count: number; sources_note: string };
+    expect(result.sources).toHaveLength(100);
+    expect(result.sources_count).toBe(130);
+    expect(result.sources_note).toContain('kind=原文 配 topic 和 offset 翻页');
+  });
+
+  it('某类页面超过 100 篇 → 截断并注明总数', async () => {
+    const concepts = Array.from({ length: 105 }, (_, i) =>
+      wikiPage({ rel: `concepts/概念${i}.md`, type: 'concept', topicNames: ['Harness'] }));
+    const result = await browseTopics({ action: 'list', topic: 'Harness' }, appDeps({
+      listWikiPages: async () => [...pages, ...concepts],
+    })) as Contents & { concepts_count: number; concepts_note: string };
+    expect(result.concepts).toHaveLength(100);
+    expect(result.concepts_count).toBe(107);
+    expect(result.concepts_note).toContain('只给前 100 篇');
   });
 
   it('一份资料同时属于多个主题时，每个主题下都列它', async () => {
@@ -397,13 +471,63 @@ describe('browse_topics · list(kind=原文 / 总结 / 概念…)', () => {
     }
   });
 
-  it('超过上限 → 只给前 100 条，尾行说怎么缩小范围', async () => {
+  it('全库超过 100 条 → 按主题分组概况（个数降序、每组最新 3 篇），给照抄的展开调用', async () => {
+    // 120 篇：前 90 篇收在 Harness，后 30 篇没归类
+    const many = Array.from({ length: 120 }, (_, i) =>
+      book({ id: `many${String(i).padStart(3, '0')}`, title: `第 ${i} 篇`, format: 'article', createdAt: i }));
+    const harness = pages.map(page => (page.rel === 'questions/Harness.md'
+      ? { ...page, materialBookIds: many.slice(0, 90).map(item => item.id) }
+      : page));
+    const result = await browseTopics({ action: 'list', kind: '原文' }, appDeps({
+      listBooks: async () => many,
+      listWikiPages: async () => harness,
+    })) as Listing & { mode: string; groups: Array<{ topic: string; count: number; latest?: string[] }>; expand: string };
+    expect(result.mode).toBe('summary');
+    expect(result.count).toBe(120);
+    expect(result.items).toBeUndefined();
+    expect(result.groups).toEqual([
+      { topic: 'Harness', count: 90, latest: ['第 89 篇', '第 88 篇', '第 87 篇'] },
+      { topic: '未归类', count: 30, latest: ['第 119 篇', '第 118 篇', '第 117 篇'] },
+    ]);
+    expect(result.expand).toContain('{"action":"list","kind":"原文","topic":"<主题名>"}');
+  });
+
+  it('分组概况的「最新几篇」全部最多 60 篇', async () => {
+    // 30 个主题各 4 篇 = 120 篇
     const many = Array.from({ length: 120 }, (_, i) =>
       book({ id: `many${String(i).padStart(3, '0')}`, title: `第 ${i} 篇`, format: 'article' }));
-    const result = await browseTopics({ action: 'list', kind: '原文' }, appDeps({ listBooks: async () => many })) as Listing;
-    expect(result.count).toBe(120);
-    expect(result.items).toHaveLength(100);
-    expect(result.truncated).toContain('加 topic 只看一个主题');
+    const questions = Array.from({ length: 30 }, (_, t) => wikiPage({
+      rel: `questions/主题${t}.md`, type: 'question', materialBookIds: many.slice(t * 4, t * 4 + 4).map(item => item.id),
+    }));
+    const result = await browseTopics({ action: 'list', kind: '原文' }, appDeps({
+      listBooks: async () => many,
+      listWikiPages: async () => questions,
+    })) as { groups: Array<{ count: number; latest?: string[] }> };
+    expect(result.groups).toHaveLength(30);
+    expect(result.groups.reduce((sum, group) => sum + (group.latest?.length ?? 0), 0)).toBe(60);
+  });
+
+  it('传了 topic → 平铺并用 offset 翻页，每页 100，给 next_offset', async () => {
+    const many = Array.from({ length: 150 }, (_, i) =>
+      book({ id: `many${String(i).padStart(3, '0')}`, title: `第 ${i} 篇`, format: 'article' }));
+    const harness = pages.map(page => (page.rel === 'questions/Harness.md'
+      ? { ...page, materialBookIds: many.map(item => item.id) }
+      : page));
+    const d = appDeps({ listBooks: async () => many, listWikiPages: async () => harness });
+    const first = await browseTopics({ action: 'list', kind: '原文', topic: 'Harness' }, d) as Listing & { next_offset?: number };
+    expect(first.count).toBe(150);
+    expect(first.items).toHaveLength(100);
+    expect(first.next_offset).toBe(100);
+    expect(first.truncated).toContain('next_offset=100');
+
+    const second = await browseTopics({ action: 'list', kind: '原文', topic: 'Harness', offset: 100 }, d) as Listing & {
+      next_offset?: number; offset?: number; ignored?: string;
+    };
+    expect(second.items).toHaveLength(50);
+    expect(second.items[0].title).toBe('第 100 篇');
+    expect(second.offset).toBe(100);
+    expect(second.next_offset).toBeUndefined();
+    expect(second.ignored).toBeUndefined();
   });
 
   it('app 没开 → 页面类的清单列不出来并说明；原文照常列', async () => {
@@ -536,6 +660,25 @@ describe('browse_topics · search', () => {
     expect(result.count).toBe(25);
     expect(result.groups[0].hits).toHaveLength(20);
     expect(result.truncated).toContain('加 kind 或 topic 缩小范围');
+  });
+
+  it('截断时给全部命中按主题与类型的分布（降序）', async () => {
+    const many = Array.from({ length: 25 }, (_, i) =>
+      book({ id: `many${String(i).padStart(2, '0')}`, title: `第 ${i} 篇`, format: 'article' }));
+    const harness = pages.map(page => (page.rel === 'questions/Harness.md'
+      ? { ...page, materialBookIds: many.slice(0, 15).map(item => item.id) }
+      : page));
+    const result = await browseTopics({ action: 'search', query: '工具写法' }, appDeps({
+      listBooks: async () => many,
+      listWikiPages: async () => harness,
+      getBookRawText: async () => '这一篇讲工具写法。',
+    })) as Search & { by_topic: Array<{ topic: string; count: number }>; by_kind: Array<{ kind: string; count: number }> };
+    expect(result.by_topic).toEqual([{ topic: 'Harness', count: 15 }, { topic: '未归类', count: 10 }]);
+    expect(result.by_kind).toEqual([{ kind: '原文', count: 25 }]);
+    expect(result.truncated).toContain('按 topic 或 kind 缩小范围再搜');
+
+    const few = await browseTopics({ action: 'search', query: '工具写法' }, appDeps()) as Search & { by_topic?: unknown };
+    expect(few.by_topic).toBeUndefined();
   });
 
   it('EPUB 没有纯文本：读原文用切好的章节拼正文、带目录，按目录的 offset 能直接读到那一章；搜索也搜得到', async () => {

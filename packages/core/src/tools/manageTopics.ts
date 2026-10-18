@@ -700,8 +700,19 @@ async function moveTopicPage(
       page => pick(lang, { zh: `${page.title}（${labelOf(page)}）`, en: `${page.title} (${labelOf(page)})` }),
     ));
   }
-  const page = match.hit;
-  const label = labelOf(page);
+  return setPageOwner(match.hit, input, target, world, deps);
+}
+
+/** 一篇总结 / 概念 / 实体换主题：只改它页头的 topic；它一定有主题，挪到未归类就拒 */
+async function setPageOwner(
+  page: McpWikiPage,
+  input: string,
+  target: TopicRef,
+  world: TopicWorld,
+  deps: McpToolDeps,
+): Promise<MoveRow> {
+  const lang = world.lang;
+  const label = TOPIC_PAGE_LABEL[lang][page.type] ?? '';
   if (!target.rel) {
     throw new McpToolError(pick(lang, {
       zh: `「${page.title}」是${label}，一定属于某个主题，不能挪到${UNCATEGORIZED}：`
@@ -776,16 +787,50 @@ async function runItem(
   }
 }
 
-/** 逐条跑完 items，再算出「这个主题现在有几份原文」 */
-async function moveItems(
-  items: readonly string[],
+/** move 的一条输入：模型给的字符串，或 from_topic 展开出来、已经认好的原文 / 页面 */
+type MoveInput = string | { book: McpBook } | { page: McpWikiPage };
+
+/** 已经认好的那一条：原文只改归属，页面只改页头；抛出来的同样翻成「失败 + 原因」 */
+async function runResolved(
+  input: Exclude<MoveInput, string>,
   target: TopicRef,
   world: TopicWorld,
   deps: McpToolDeps,
-): Promise<Record<string, unknown>> {
-  const results: MoveRow[] = [];
-  for (const item of items) results.push(await runItem(item, target, world, deps));
+): Promise<MoveRow> {
+  const label = 'book' in input ? bookShortId(input.book.id) : input.page.title;
+  try {
+    if ('book' in input) return await moveExistingBook(input.book, label, '已存在', target, world, deps);
+    return await setPageOwner(input.page, label, target, world, deps);
+  } catch (e) {
+    return { input: label, status: '失败', reason: e instanceof Error ? e.message : String(e) };
+  }
+}
 
+/** 逐条跑完，结果与输入一一对应（同一下标） */
+async function runAll(
+  inputs: readonly MoveInput[],
+  target: TopicRef,
+  world: TopicWorld,
+  deps: McpToolDeps,
+): Promise<MoveRow[]> {
+  const results: MoveRow[] = [];
+  for (const input of inputs) {
+    results.push(typeof input === 'string'
+      ? await runItem(input, target, world, deps)
+      : await runResolved(input, target, world, deps));
+  }
+  return results;
+}
+
+/** 回执里最多逐行列几条：多了只列失败的与前这么多条，计数照算全部 */
+const RESULTS_SHOWN = 30;
+
+/** 结果行 → 回执：算出「这个主题现在有几份原文」，行太多只列失败行与前 30 行 */
+function moveReceipt(
+  results: readonly MoveRow[],
+  target: TopicRef,
+  world: TopicWorld,
+): Record<string, unknown> {
   const failed = results.filter(row => row.status === '失败').length;
   // books 那一侧的快照是动手之前取的，本次挪进来的并上去才是现在的份数（两边都按短 ID 比）
   const ids = new Set(
@@ -794,8 +839,18 @@ async function moveItems(
   for (const row of results) if (row.book_id && row.status !== '失败') ids.add(row.book_id);
 
   const lang = world.lang;
+  const many = results.length > RESULTS_SHOWN;
+  const shown = many ? results.filter((row, i) => i < RESULTS_SHOWN || row.status === '失败') : results;
   return {
-    results: lang === 'en' ? results.map(row => ({ ...row, status: MOVE_STATUS_EN[row.status] })) : results,
+    results: lang === 'en' ? shown.map(row => ({ ...row, status: MOVE_STATUS_EN[row.status] })) : shown,
+    ...(many
+      ? {
+        results_note: pick(lang, {
+          zh: `共 ${results.length} 条，只逐行列出前 ${RESULTS_SHOWN} 条与全部失败的（${shown.length} 行），成功 / 失败计数见 summary。`,
+          en: `${results.length} rows in all; only the first ${RESULTS_SHOWN} plus every failed one are listed (${shown.length} rows); see summary for the counts.`,
+        }),
+      }
+      : {}),
     ...(target.rel ? { topic_books: ids.size } : {}),
     summary: lang === 'en'
       ? `${results.length - failed} of ${results.length} succeeded, ${failed} failed`
@@ -803,6 +858,124 @@ async function moveItems(
       : `${results.length} 条里成功 ${results.length - failed} 条、失败 ${failed} 条`
         + (target.rel ? `；「${target.name}」现在有 ${ids.size} 份原文。` : `；这些已挪到${UNCATEGORIZED}。`),
   };
+}
+
+/** 逐条跑完 items，再出回执 */
+async function moveItems(
+  items: readonly MoveInput[],
+  target: TopicRef,
+  world: TopicWorld,
+  deps: McpToolDeps,
+): Promise<Record<string, unknown>> {
+  return moveReceipt(await runAll(items, target, world, deps), target, world);
+}
+
+// ── move 的 from_topic：整个主题一次搬 ──────────────────────────────────────
+
+/** from_topic 展开的结果：它名下的原文（单一归属的那些）与页面（with_pages 时） */
+interface FromPlan {
+  /** 对外显示名（未归类按语言换说法） */
+  name: string;
+  /** 主题文件；未归类为 null */
+  ref: FiledTopic | null;
+  books: McpBook[];
+  pages: McpWikiPage[];
+  /** 它名下的总结 / 概念 / 实体总数（没带 with_pages 也算，搬完要告诉模型还剩几篇） */
+  ownedPages: number;
+}
+
+/**
+ * from_topic → 要搬的东西。不命中、与目标是同一个、带 with_pages 却挪到未归类，一律整批拒绝、不动任何东西。
+ * 原文按「只属于它」算（同 delete 回未归类的口径）；未归类 = 不属于任何主题的原文与没有主题的页面。
+ */
+function planFromTopic(
+  fromName: string,
+  targetName: string,
+  withPages: boolean,
+  world: TopicWorld,
+): FromPlan {
+  const lang = world.lang;
+  const nothing = pick(lang, { zh: '本次没有动任何东西。', en: 'Nothing was changed.' });
+  const toUncategorized = isUncategorized(targetName);
+  if (withPages && toUncategorized) {
+    throw new McpToolError(pick(lang, {
+      zh: `with_pages 要把总结 / 概念 / 实体一起挪，但它们一定属于某个主题，不能挪到${UNCATEGORIZED}。`
+        + `只挪原文就去掉 with_pages；要合并主题就把 topic 传成目标主题名。${nothing}`,
+      en: `with_pages moves summaries / concepts / entities too, but they always belong to a topic and cannot go to Unsorted. `
+        + `To move only the sources drop with_pages; to merge topics pass the target topic name as topic. ${nothing}`,
+    }));
+  }
+
+  let ref: FiledTopic | null = null;
+  if (!isUncategorized(fromName)) {
+    const match = matchByName(fromName, world.refs, item => item.name);
+    if (!match.hit) {
+      throw new McpToolError(`${unmatchedText(lang, topicNoun(lang), fromName, match, item => item.name)}${pick(lang, {
+        zh: `。from_topic 没认出来，${nothing}`,
+        en: `. from_topic was not recognized. ${nothing}`,
+      })}`);
+    }
+    ref = match.hit;
+  }
+
+  const sameAsTarget = ref
+    ? !toUncategorized && matchByName(targetName, world.refs, item => item.name).hit?.rel === ref.rel
+    : toUncategorized;
+  if (sameAsTarget) {
+    const label = ref ? ref.name : uncategorizedLabel(lang);
+    throw new McpToolError(pick(lang, {
+      zh: `from_topic 与 topic 是同一个（「${label}」），没有东西可挪。${nothing}`,
+      en: `from_topic and topic are the same ("${label}"), so there is nothing to move. ${nothing}`,
+    }));
+  }
+
+  const ownedBy = (page: McpWikiPage) => {
+    if (!TOPIC_PAGE_TYPES.includes(page.type)) return false;
+    const names = page.topicNames ?? [];
+    return ref ? names.includes(ref.name) : names.length === 0;
+  };
+  const owned = world.pages.filter(ownedBy);
+  let bookIds: Set<string>;
+  if (ref) {
+    bookIds = new Set(exclusiveBookIds(ref, world));
+  } else {
+    const filed = new Set(world.pages.filter(page => page.type === 'question').flatMap(page => page.materialBookIds ?? []));
+    bookIds = new Set(world.books.filter(book => !filed.has(book.id)).map(book => book.id));
+  }
+  return {
+    name: ref ? ref.name : uncategorizedLabel(lang),
+    ref,
+    books: world.books.filter(book => bookIds.has(book.id)),
+    pages: withPages ? owned : [],
+    ownedPages: owned.length,
+  };
+}
+
+/** 搬完 from_topic 的那句话：它本身不删，空了（或还剩几篇）告诉模型，要删用 delete */
+function fromNote(plan: FromPlan, rows: readonly MoveRow[], lang: McpUiLanguage): string {
+  const failedBooks = rows.slice(0, plan.books.length).filter(row => row.status === '失败').length;
+  const movedPages = rows.slice(plan.books.length).filter(row => row.status !== '失败').length;
+  const leftPages = plan.ownedPages - movedPages;
+  if (!plan.ref) {
+    return failedBooks
+      ? pick(lang, {
+        zh: `${UNCATEGORIZED}里还有 ${failedBooks} 份没挪成，见失败行。`,
+        en: `${failedBooks} source(s) in Unsorted could not be moved; see the failed rows.`,
+      })
+      : '';
+  }
+  if (!failedBooks && !leftPages) {
+    return pick(lang, {
+      zh: `「${plan.name}」现在空了，主题本身没有删；要删用 delete。`,
+      en: `"${plan.name}" is now empty; the topic itself was not deleted. To delete it, use delete.`,
+    });
+  }
+  return pick(lang, {
+    zh: `「${plan.name}」还剩 ${failedBooks} 份原文、${leftPages} 篇总结 / 概念 / 实体，主题本身没有删；`
+      + '要删用 delete（会连带删掉剩下的总结 / 概念 / 实体），要把页面也挪走就带 with_pages=true 再搬一次。',
+    en: `"${plan.name}" still has ${failedBooks} source(s) and ${leftPages} summary / concept / entity page(s); the topic itself was not deleted. `
+      + 'To delete it use delete (which also deletes the remaining pages); to move the pages too, run it again with with_pages=true.',
+  });
 }
 
 /** move 的目标主题：单一归属，只认一个；模型偶尔把它写成数组，单元素照收，多个直接拒 */
@@ -825,29 +998,46 @@ function singleTopicArg(args: Record<string, unknown>, lang: McpUiLanguage): str
 
 async function move(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
   const items = asStringArray(args.items);
-  if (items.length === 0) {
+  const fromName = asString(args.from_topic ?? args.fromTopic).trim();
+  const withPages = boolArg(args.with_pages ?? args.withPages);
+  if (items.length === 0 && !fromName) {
     throw new McpToolError(pick(lang, {
       zh: '缺少 items 参数：要收进主题的东西至少给一条，可以是订阅条目短 ID、链接、本机文件路径、'
-        + '原文短 ID 或总结 / 概念 / 实体标题。用户没指明收哪几篇时，先用 check_feeds 或 browse_topics 列候选给他确认。',
+        + '原文短 ID 或总结 / 概念 / 实体标题；要把一个主题（或未归类）里的原文整个挪过来就传 from_topic。'
+        + '用户没指明收哪几篇时，先用 check_feeds 或 browse_topics 列候选给他确认。',
       en: 'Missing items parameter: give at least one thing to put in the topic — a feed item short ID, a link, a local file path, '
-        + 'a source short ID or a summary / concept / entity page title. If the user has not said which ones, list candidates with check_feeds or browse_topics and confirm with them first.',
+        + 'a source short ID or a summary / concept / entity page title; to move every source of a topic (or Unsorted) at once, pass from_topic. '
+        + 'If the user has not said which ones, list candidates with check_feeds or browse_topics and confirm with them first.',
     }));
   }
   const name = singleTopicArg(args, lang);
   const world = await loadWorld(deps, 'move', lang);
+  // from_topic 先认清再动手：不命中 / 同一个 / with_pages 到未归类都在这里整批拒
+  const plan = fromName ? planFromTopic(fromName, name, withPages, world) : null;
+  const inputs: MoveInput[] = [
+    ...(plan ? [...plan.books.map(book => ({ book })), ...plan.pages.map(page => ({ page }))] : []),
+    ...items,
+  ];
+  const run = async (target: TopicRef) => {
+    const rows = await runAll(inputs, target, world, deps);
+    return { receipt: moveReceipt(rows, target, world), extra: plan ? fromNote(plan, rows, lang) : '' };
+  };
+  const fromHead = plan ? { from_topic: plan.name } : {};
 
   // 未归类不是主题，是「没有主题」：挪出主题就传它（英文写法 Unsorted 也认）
   if (isUncategorized(name)) {
     const label = uncategorizedLabel(lang);
     const target: TopicRef = { name: label, topicId: null, rel: null, page: null };
+    const { receipt, extra } = await run(target);
     return {
       action: 'move',
       topic: label,
-      ...(await moveItems(items, target, world, deps)),
-      note: pick(lang, {
+      ...fromHead,
+      ...receipt,
+      note: [pick(lang, {
         zh: '这些已经挪出主题，落在未归类。要再归类就把 topic 传成主题名。',
         en: 'These are now out of any topic, in Unsorted. To file them again, pass a topic name as topic.',
-      }),
+      }), extra].filter(Boolean).join(' '),
     };
   }
 
@@ -873,17 +1063,19 @@ async function move(args: Record<string, unknown>, deps: McpToolDeps, lang: McpU
     created = true;
   }
 
+  const { receipt, extra } = await run(target);
   return {
     action: 'move',
     topic: target.name,
     ...(created ? { created_topic: true } : {}),
-    ...(await moveItems(items, target, world, deps)),
-    note: pick(lang, {
+    ...fromHead,
+    ...receipt,
+    note: [pick(lang, {
       zh: '挂在原文上的概念页 / 实体页 / 摘录跟着原文走，没有动任何文件。'
         + '要看这个主题现在长什么样，用 browse_topics（action=list）只传 topic。',
       en: 'Concepts, entities and excerpts attached to a source move with it; no files were touched. '
         + 'To see what the topic looks like now, call browse_topics with action=list and only topic.',
-    }),
+    }), extra].filter(Boolean).join(' '),
   };
 }
 

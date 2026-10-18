@@ -107,27 +107,31 @@ export const TOOLS: McpToolDef[] = [
    4. 速递是按天汇总订阅更新的页面，一天一份，按日期区分。
 2. \`action\` 必传，只能二选一。
    1. \`list\` 用来处理「有什么更新、有没有某一篇」的问题。按 \`category\`、\`feed\`、\`period\`、\`query\`、\`status\` 筛，可以叠加；什么都不传等于只看未看：
-      1. 什么都不传，则给未看的更新概况：按分类、再按订阅源分组，每个源给未看几条和这些条目的标题；末尾给时间范围、数据截至时间，以及拉取失败的源和原因。
+      1. 什么都不传或只传 \`status=unseen\`，都给未看的更新概况：按分类、再按订阅源分组，每个源给未看几条和最新几条未看的标题（全部最多 60 条）；没有未看的源不列；末尾给数据截至时间，以及拉取失败的源和原因。
       2. 传 \`period\` 则看这段时间的更新，自动放宽到全部状态（按时间回看本来就该看到已看的）。今天、昨天、近一周可以直接填，也可以填到分钟的区间。新关注一个源时会顺带拉回一批旧文章（发布时间比这段时间早两天以上），按时间看时默认不列、也不算进条数，只说略过了几条；确实要看传 \`include_old: true\`，这时它们带 \`old\` 标记，速递不收。
-      3. 传 \`category\` 或 \`feed\` 则只看这个分类或这个源，名字模糊匹配。
+      3. 传 \`category\` 或 \`feed\` 则只看这个分类或这个源，名字模糊匹配；一次看几个分类、几个源传 \`categories\`、\`feeds\`（数组），和 \`category\`、\`feed\` 取并集。
       4. 传 \`query\` 则按关键词找条目，只搜标题和摘要，不搜全文，也自动放宽到全部状态。空格分开的几个词要全部命中，引号括起的整句算一个词。用户问「X 收录了没有、在哪个主题」，就用它找到那一条看状态。
-      5. 每条给条目短 ID、标题、来源、分类、到达时间、一行摘要、状态（已收录的带主题名）。一次最多 30 条。超出时附上各分类、各订阅源分别有几条（\`by_category\`、\`by_feed\`），照它按分类或来源分开列；单个分类、来源也超过 30 条就传 \`offset\` 翻页（尾行给下一页的值）。
+      5. 按命中多少分三档返回：30 条以内平铺，每条给条目短 ID、标题、来源、分类、到达时间、一行摘要、状态（已收录的带主题名）；31–100 条给精简清单（短 ID、标题、来源、到达时间、状态，不带摘要），开头附 \`by_category\` 分类分布；超过 100 条不平铺，给 \`groups\` 分组概况（分类 → 源的条数，每个源附最新几条标题）和 \`expand\` 展开方式。命中太多时 \`count\` 封顶 2000 并带 \`count_capped\`。
+      6. 要逐条过完（比如写速递拿素材），传 \`offset\` 翻页：从 0 开始，按完整行每页 30 条、带摘要，\`next_offset\` 是下一页的起点，原样填回；没有 \`next_offset\` 就是最后一页。
    2. \`read\` 用来处理「这一篇讲了什么」和看速递的问题，\`item\` 和 \`digest\` 必传其中一个。
       1. 传 \`item\` 读一篇文章，填 \`list\` 给的条目短 ID。返回标题、来源、发布时间、链接和正文。库里没有全文时让 app 现抓一次；抓不到就给摘要并注明。正文太长会截断，尾行给下一段的 \`offset\`，原样填回接着读。
       2. 读完默认标已看；写速递时细看某一篇传 \`mark_seen: false\`，不替用户改状态。
       3. 传 \`digest\` 读一份速递，填日期，或填 \`latest\` 读最近一份。返回正文、写入时间、是否被用户改过，以及写这一天该用的素材时间范围和上一份速递的要点（写速递时用）；末尾附往期速递清单（日期和写入时间），用户问「有哪几天有速递」看这里。那天没有速递时如实说没有，时间范围、上一份要点和清单照样给。
       4. 回答用户时，默认给文章标题和一段总结；用户要原文再给原文。
 3. 每个动作不返回什么：
-   1. \`list\` 只列清单，不给正文，也不改状态。别为了「看看有什么」把几十条挨个读一遍。
-   2. \`read\` 一次只读一篇。「总结这几篇」「总结今天的更新」要先 \`list\`，再逐篇 \`read\`，读完再答，不要凭一行摘要臆测内容。
-   3. 订阅源的站点、拉取频率、是否暂停这些设置不在这里，去 \`manage_feeds\`。
+   1. \`list\` 只列清单，不给正文，也不改状态。别为了「看看有什么」把几十条挨个读一遍。结果多时先把分布告诉用户，按用户关心的分类展开，不要一页页全翻完。
+   2. 不要为了标已看或删除先列清单：那是 \`manage_feeds\` 的 \`mark\`，直接把源、分类或时间范围传过去。
+   3. \`read\` 一次只读一篇。「总结这几篇」「总结今天的更新」要先 \`list\`，再逐篇 \`read\`，读完再答，不要凭一行摘要臆测内容。
+   4. 订阅源的站点、拉取频率、是否暂停这些设置不在这里，去 \`manage_feeds\`。
 4. 调用示例：
    1. 订阅有什么更新：\`{"action":"list"}\`
    2. 今天有什么更新：\`{"action":"list","period":"today"}\`
    3. 某个源近一周有什么更新：\`{"action":"list","feed":"少数派","period":"week"}\`
    4. 有没有讲 agent 的文章：\`{"action":"list","query":"agent"}\`
-   5. 读一篇：\`{"action":"read","item":"3f9a1c2e"}\`
-   6. 看某天的速递：\`{"action":"read","digest":"2026-10-16"}\``,
+   5. 一次看几个分类：\`{"action":"list","categories":["AI科技","投资"]}\`
+   6. 翻下一页：\`{"action":"list","category":"AI科技","offset":100}\`
+   7. 读一篇：\`{"action":"read","item":"3f9a1c2e"}\`
+   8. 看某天的速递：\`{"action":"read","digest":"2026-10-16"}\``,
     rules: `**匹配与报错**：\`category\`、\`feed\` 模糊匹配，不命中时返回相近的名字，照着问用户是哪一个，不要自己挑一个接着做。\`item\` 找不到时条目可能已删除，用 \`status=all\` 重列一次。\`period\` 写法不对时返回里列了接受的写法，照着改。某个 action 用不上的参数传了会被忽略，返回里注明忽略了谁；缺了必传参数会被拒绝，并说明要补什么。
 
 **数据新不新**：app 开着时 \`list\` 会先拉一遍到期的源（最多等 10 秒）再返回；app 没开就直接读库，返回里注明「数据截至上次拉取」。`,
@@ -143,9 +147,19 @@ export const TOOLS: McpToolDef[] = [
           type: 'string',
           description: 'list：只看这个分类下的源，模糊匹配；没分组的源传「未分类」。不命中会返回候选',
         },
+        categories: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'list：一次看几个分类，模糊匹配，「未分类」也认；和 category、feed(s) 取并集',
+        },
         feed: {
           type: 'string',
           description: 'list：只看这个订阅源，模糊匹配；不命中会返回候选',
+        },
+        feeds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'list：一次看几个订阅源，模糊匹配；和 feed、category(categories) 取并集',
         },
         period: {
           type: 'string',
@@ -157,7 +171,7 @@ export const TOOLS: McpToolDef[] = [
         status: {
           type: 'string',
           enum: ['unseen', 'seen', 'saved', 'all'],
-          description: 'list：未看 / 已看 / 已收录 / 全部，默认 unseen；传了 period 或 query 而没传本参数时按 all 处理',
+          description: 'list：未看 / 已看 / 已收录 / 全部，默认 unseen；传了 period 或 query 而没传本参数时按 all 处理。只传 unseen、不带别的筛选，和什么都不传一样给未看概况',
         },
         query: {
           type: 'string',
@@ -177,7 +191,7 @@ export const TOOLS: McpToolDef[] = [
         },
         offset: {
           type: 'number',
-          description: 'read：从第几个字开始读，可选，默认 0；接着读就填上一次返回的 next_offset。list：从第几条开始列，翻页时填尾行给的值',
+          description: 'read：从第几个字开始读；list：从第几条开始列（完整行带摘要，每页 30 条）。可选，默认 0；接着读、翻下一页都填上一次返回的 next_offset',
         },
         max_chars: {
           type: 'number',
@@ -216,23 +230,27 @@ export const TOOLS: McpToolDef[] = [
       1. 一张清单：app 内置的精选目录，加上用户自己导入的源。按目录分类分组（自己导入的单列一组），每个源给名字和一句简介，已关注的打标记。
       2. 已关注的源再给所在分类、站点、拉取频率、是否暂停、上次拉取时间和失败原因；用户自己导入的标「自己加的」。
       3. 传 \`followed\` 只看已关注（true）或只看没关注（false）；传 \`query\` 按关键词或目录分组筛，搜源名、简介、地址和分组名：几个相关说法空格分开一次传完（命中任一个就算，命中多的排前面），不要一个词一个词地试；传 \`category\` 只看用户某个分类里的源。用户要推荐新源时，默认只给没关注的。
-      4. 返回里的 \`your_categories\` 是用户已有的分类。清单的分组是目录分组，不是用户的分类。
+      4. 返回里的 \`your_categories\` 是用户已有的分类，\`category_counts\` 是每个分类里有几个已关注的源。想知道用户有哪些分类看这两项就够了，不用列全部源。清单的分组是目录分组，不是用户的分类。
+      5. 源多时不整份倒出：没缩小范围先给分组概况（只看已关注时按用户的分类分组），每组给源数和前几个源名，按返回里的提示展开某一组；传了 \`query\` 或 \`category\` 但还是很多，就只给精简行。
    2. \`follow\` 用来关注源，必传 \`targets\`，填一个或几个；要关注几个就一次传完，不要一个一个调。
       1. 每一项可以是目录里的源名、网站链接、RSS 直链或 \`rsshub://\` 路由，工具自己分辨。网站有多个订阅地址时会列出候选，问用户选哪一个。
       2. \`category\` 是用户自己的分类，这一批都放进去。用户没说放哪就不传（进「未分类」）；要放就从 list 返回的 \`your_categories\` 里挑。填了不存在的分类会被退回、一个都不关注；用户明确要新建这个分类时才带 \`new_category: true\`。不要拿目录分组名当分类。
       3. 已经关注过的会直接告诉你「已关注，叫 X」，不会重复添加。几个一起关注时逐个给结果，一个失败不影响其他的。
       4. 首次拉到的历史文章按已看处理、不算更新，别紧接着说「订阅成功但没有更新」。
-   3. \`unfollow\` 用来取消关注，必传 \`feeds\`，填一个或几个；要取消几个就一次传完。
-      1. 目录里的源：用户说取消就直接取消，不用确认。
-      2. 用户自己导入的源：第一次调用不会删，只返回一句提醒（目录里没有它，删了想恢复只能重新贴链接）；同一批里的目录源照常取消。把提醒告诉用户，用户确认后把这几个带 \`confirm: true\` 再调一次才删。
-      3. 连带删掉这个源的全部文章；已经收进主题的资料不动。返回里说删了几条、保留了几份。
-   4. \`update\` 用来改设置：改源就传 \`feeds\`，改分类本身就只传 \`category\`。
-      1. 改源：\`feeds\` 填一个或几个源名，再带要改的项：\`paused\` 暂停或恢复，\`interval\` 拉取频率，\`category\` 放进哪个分类（不存在就新建，填「未分类」就移出分类），\`title\` 改显示名称（只能改一个源）。只改设置，不动已有的文章。
+   3. \`unfollow\` 用来取消关注：点名取消传 \`feeds\`，填一个或几个，要取消几个就一次传完；按分类取消传 \`categories\`（或 \`category\`），全部取消传 \`all: true\`。
+      1. 点名取消目录里的源：用户说取消就直接取消，不用确认。
+      2. 点名取消用户自己导入的源：第一次调用不会删，只返回一句提醒（目录里没有它，删了想恢复只能重新贴链接）；同一批里的目录源照常取消。把提醒告诉用户，用户确认后把这几个带 \`confirm: true\` 再调一次才删。
+      3. 按分类或全部取消：第一次调用一个都不取消，只返回影响面（会取消哪些源、删掉多少条、保留几份）。把影响面告诉用户，用户确认后原样带 \`confirm: true\` 再调一次才执行。分类本身不会删，要删分类用 \`update\` 的 \`delete_category\`。
+      4. 连带删掉这个源的全部文章；已经收进主题的资料不动。返回里说删了几条、保留了几份。
+   4. \`update\` 用来改设置：改源就用 \`feeds\`、\`categories\` 或 \`all\` 指定源，改分类本身就只传 \`category\`。
+      1. 改源：\`feeds\` 填一个或几个源名；\`categories\` 是这几个分类里的全部源，\`all: true\` 是全部源，几种可以并用。再带要改的项：\`paused\` 暂停或恢复，\`interval\` 拉取频率，\`category\` 放进哪个分类（不存在就新建，填「未分类」就移出分类），\`title\` 改显示名称（只能改一个源）。只改设置，不动已有的文章，不用确认。
       2. 改分类：不传 \`feeds\`，\`category\` 填分类名。带 \`new_name\` 是改名；带 \`delete_category: true\` 是删分类，只删分组，里面的源变成未分类，不取消关注；什么都不带就是新建一个空分类。
-   5. \`mark\` 用来改文章状态，必传 \`status\`，再用 \`items\`、\`feed\`、\`category\` 指定改哪些，至少传一个。
+      3. 一次删几个分类：\`categories\` 填这几个分类，带 \`delete_category: true\`，逐个给结果，一个没找到不影响其他的。
+   5. \`mark\` 用来改文章状态，必传 \`status\`，再指定改哪些，至少一种：\`items\` 几条文章，\`feed\` / \`feeds\` 整个源，\`category\` / \`categories\` 整个分类，\`all: true\` 订阅里全部。几种可以并用。
       1. \`status\` 只有两种：\`seen\` 标已看，\`deleted\` 删除。删除的文章不再出现在订阅里，和 app 里的删除一样；已经收进主题的资料不受影响。
-      2. \`items\` 填 \`check_feeds\` 给的条目短 ID；\`feed\`、\`category\` 是整个源、整个分类一起改，可以再叠加 \`period\` 只改这段时间的。
-      3. 不用确认，做完报改了几条。
+      2. \`items\` 填 \`check_feeds\` 给的条目短 ID；源、分类、全部这几种范围可以再叠加 \`period\` 只改这段时间的。
+      3. 几个分类就一次传完，不要一个一个调。标已看、删除不用先列清单，返回里的 \`by_category\` 会按分类报改了几条。
+      4. 不用确认，做完报改了几条。唯一例外是 \`all: true\` 加 \`deleted\`：第一次只返回会删多少条、不删，把数量告诉用户，用户确认后带 \`confirm: true\` 再调一次。
 3. 调用示例：
    1. 推荐讲投资的源：\`{"action":"list","query":"投资","followed":false}\`
    2. 我关注了哪些源：\`{"action":"list","followed":true}\`
@@ -241,7 +259,11 @@ export const TOOLS: McpToolDef[] = [
    5. 暂停一个源：\`{"action":"update","feeds":["少数派"],"paused":true}\`
    6. 把源挪到别的分类：\`{"action":"update","feeds":["少数派"],"category":"科技"}\`
    7. 分类改名：\`{"action":"update","category":"AI","new_name":"人工智能"}\`
-   8. 把一个分类的文章都标已看：\`{"action":"mark","status":"seen","category":"AI"}\``,
+   8. 把一个分类的文章都标已看：\`{"action":"mark","status":"seen","category":"AI"}\`
+   9. 几个分类一次标已看：\`{"action":"mark","status":"seen","categories":["AI科技","投资"]}\`
+   10. 全部标已看：\`{"action":"mark","status":"seen","all":true}\`
+   11. 取消一个分类里的全部源：\`{"action":"unfollow","categories":["投资"]}\`
+   12. 全部源暂停：\`{"action":"update","all":true,"paused":true}\``,
     rules: `**报错时怎么办**：链接打得开但找不到订阅地址，说明这个站点没有公开 RSS，可以建议用户试 \`rsshub://\` 路由。源名、分类名不命中时返回里列了相近的名字，照着问用户，不要自己挑一个接着做。某个 action 用不上的参数传了会被忽略，返回里注明忽略了谁；缺了必传参数会被拒绝，并说明要补什么。
 
 **app 没开时**：这件工具的动作都要 app 执行（发现订阅地址、拉取和内置目录都在 app 里），app 没开会如实报错，请用户打开 app 后重试。`,
@@ -266,7 +288,19 @@ export const TOOLS: McpToolDef[] = [
           description:
             '用户自己的分类名，模糊匹配。list：只看这个分类里的源；follow：关注后放进这个分类；'
             + 'update：带 feeds 时把这些源放进这个分类（填「未分类」= 移出分类），不带 feeds 时就是要改的那个分类；'
-            + 'mark：整个分类的文章一起改。update 时分类不存在就新建；follow 时不存在会被退回，用户明确要新分类才带 new_category: true',
+            + 'mark / unfollow：整个分类（unfollow 要确认）。update 时分类不存在就新建；follow 时不存在会被退回，用户明确要新分类才带 new_category: true',
+        },
+        categories: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            '几个用户分类一次指定，模糊匹配，「未分类」也认。mark：这几个分类的文章一起改；unfollow：取消这几个分类里的全部源（先返回影响面，确认后带 confirm）；'
+            + 'update：改这几个分类里全部源的设置，配 delete_category: true 就是一次删掉这几个分类',
+        },
+        all: {
+          type: 'boolean',
+          description:
+            'true = 订阅里全部（全部已关注的源）。mark：全部文章一起改（删除要确认）；unfollow：取消全部源（先返回影响面，确认后带 confirm）；update：改全部源的设置',
         },
         targets: {
           type: 'array',
@@ -279,7 +313,7 @@ export const TOOLS: McpToolDef[] = [
         },
         feed: {
           type: 'string',
-          description: 'mark：整个源的文章一起改；unfollow 只取消一个时也可以用它代替 feeds。源名模糊匹配，不命中会返回候选',
+          description: 'mark：整个源的文章一起改；unfollow 只取消一个时也可以用它代替 feeds。源名模糊匹配，不命中会返回候选（mark 时整批不改）',
         },
         new_category: {
           type: 'boolean',
@@ -287,12 +321,14 @@ export const TOOLS: McpToolDef[] = [
         },
         confirm: {
           type: 'boolean',
-          description: 'unfollow：取消用户自己导入的源时，用户看过提醒、确认要删之后才传 true；目录里的源不用传',
+          description: 'unfollow：用户看过提醒或影响面、确认之后才传 true——点名取消自己导入的源、按 categories / category / all 取消都要；点名取消目录里的源不用传。'
+            + 'mark：all + deleted 时用户确认要删之后才传 true',
         },
         feeds: {
           type: 'array',
           items: { type: 'string' },
-          description: 'update：要改设置的一个或几个源；unfollow 必传：要取消关注的一个或几个源。填源名，模糊匹配；update 不传 = 改的是 category 指的那个分类',
+          description: 'update：要改设置的一个或几个源（可与 categories / all 并用）；unfollow：要取消关注的一个或几个源；mark：这几个源的文章一起改。'
+            + '填源名，模糊匹配；update 不传 feeds / categories / all = 改的是 category 指的那个分类',
         },
         paused: {
           type: 'boolean',
@@ -305,7 +341,7 @@ export const TOOLS: McpToolDef[] = [
         },
         title: {
           type: 'string',
-          description: 'update：源的新显示名称，feeds 里只能有一个源',
+          description: 'update：源的新显示名称，feeds 里只能有一个源，不能配 categories / all',
         },
         new_name: {
           type: 'string',
@@ -313,7 +349,7 @@ export const TOOLS: McpToolDef[] = [
         },
         delete_category: {
           type: 'boolean',
-          description: 'update：true = 删掉 category 指的分类，里面的源变成未分类，不取消关注',
+          description: 'update：true = 删掉 category 指的分类，配 categories 一次删几个；里面的源变成未分类，不取消关注',
         },
         status: {
           type: 'string',
@@ -327,7 +363,7 @@ export const TOOLS: McpToolDef[] = [
         },
         period: {
           type: 'string',
-          description: 'mark：配合 feed / category，只改这段时间到的文章；写法同 check_feeds 的 period',
+          description: 'mark：配合 feed(s) / category(categories) / all，只改这段时间到的文章；写法同 check_feeds 的 period',
         },
       },
       required: ['action'],
@@ -350,13 +386,14 @@ export const TOOLS: McpToolDef[] = [
    3. \`kind\` 的取值包括六个，分别是主题、原文、总结、概念、实体和摘录。
 2. \`action\` 必传，只能四选一。
    1. \`list\` 用来处理「有哪些」的问题。传什么决定列什么：
-      1. 什么都不传，列出所有的主题清单，按研究状态（研究中、待研究、阶段完成）分组，每个主题给出简介、资料数、页面数和最近更新时间。传 \`status\` 则只列这一个状态的主题。
-      2. \`topic=X\`，则给出这个主题的详细介绍，包括研究状态、简介、更新时间，以及包括的资料、总结、概念、实体、摘录。再传 \`kind\` 则只列主题中其中一类内容，要给出具体的题目。
+      1. 什么都不传，列出所有的主题清单，按研究状态（研究中、待研究、阶段完成）分组，每个主题给出简介、资料数、页面数和最近更新时间。传 \`status\` 则只列这一个状态的主题。主题超过 30 个时只给分组概况（\`mode: "summary"\`，每组只有主题名），要看某一组的详情传 \`status\`，要看某个主题传 \`topic\`。
+      2. \`topic=X\`，则给出这个主题的详细介绍，包括研究状态、简介、更新时间，以及包括的资料、总结、概念、实体、摘录。再传 \`kind\` 则只列主题中其中一类内容，要给出具体的题目。原文超过 30 份时精简成只有标题、短 ID、类型（\`sources_mode: "compact"\`）；超过 100 份只给前 100 条和总数，其余用 \`kind="原文"\` 配 \`topic\` 和 \`offset\` 翻页，或用 \`search\` 找。
       3. \`topic="未归类"\`，则列出还没归进主题的资料，需要给出资料名称。
-      4. 只传 \`kind\`，则列出全库的这一类内容，每条带上所在主题。
+      4. 只传 \`kind\`，则列出全库的这一类内容，每条带上所在主题。超过 100 条时不平铺，给按主题的分组概况（\`mode: "summary"\`：每组个数和最新几篇标题），按 \`expand\` 里的调用传 \`topic\` 展开某一组。
+      5. 按类型列（传了 \`kind\`）一页 100 条，没列完会给 \`next_offset\`，原样填进 \`offset\` 接着看。
    2. \`search\` 用来处理「在哪、有没有」的问题，必传 \`query\`。
       1. 按关键词搜正文，不只搜标题。传 \`topic\` 则只在这个主题里搜，传 \`kind\` 则在所有主题里面只搜这一类内容。
-      2. 每个命中给出类型、标题、所在主题、短 ID 或路径、命中次数。
+      2. 每个命中给出类型、标题、所在主题、短 ID 或路径、命中次数。最多返回 20 个；超出时额外给全部命中的分布 \`by_topic\` / \`by_kind\`，按其中的 \`topic\` 或 \`kind\` 缩小范围再搜。
       3. 原文的片段带字符位置，要接着读时，把位置填进 \`read\` 的 \`offset\`，直接跳到那一段。
    3. \`read\` 用来处理「某个页面具体讲了什么内容」的问题，必传 \`title\`。
       1. 不管是原文还是其他种类的内容，都按标题找。传 \`topic\` 则只在特定主题里找，不传就找全库。只命中一个就直接读，返回里的 \`kind\` 说明读到的是哪一类，在哪一个主题。
@@ -379,7 +416,7 @@ export const TOOLS: McpToolDef[] = [
    3. 哪里讲过某个词：\`{"action":"search","query":"注意力机制"}\`
    4. 某篇讲了什么：\`{"action":"read","title":"Attention Is All You Need","kind":"原文"}\`
    5. 围绕某个概念梳理相关内容：\`{"action":"map","title":"Transformer","hops":2}\``,
-    rules: `**少列全部主题**：不传 \`topic\` 的 \`list\` 会把所有主题连同简介一起列出来，主题多时很长，只在用户要看「有哪些主题」时用。要确认某个名字是不是主题、或找某一个主题，直接 \`list\` 传 \`topic=名字\`（不命中会返回最接近的候选）；要找内容在哪，用 \`search\`。
+    rules: `**少列全部主题**：不传 \`topic\` 的 \`list\` 会把所有主题连同简介一起列出来（超过 30 个时只给每组的主题名），只在用户要看「有哪些主题」时用。要确认某个名字是不是主题、或找某一个主题，直接 \`list\` 传 \`topic=名字\`（不命中会返回最接近的候选）；要找内容在哪，用 \`search\`。
 
 **匹配与重名**（与 \`edit_page\` 同一套规则）：主题名、标题一律模糊匹配；不命中时返回最接近的候选，照着问用户，不要自己挑一个接着做。只命中一个就直接用；同名但类型不同时报错列出「标题（类型）」，把 \`kind\` 传成括号里的类型再调一次；同名且同类型时逐个列出所属与关联（没有关联的列修改时间和正文第一句），每行末尾带一个路径（原文是短 ID），让用户选，再把路径原样填回 \`title\`，**路径只用于回传，不必念给用户**。某个 action 用不上的参数传了会被忽略，返回里注明忽略了谁；缺了必传参数会被拒绝，并说明要补什么。`,
     inputSchema: {
@@ -431,7 +468,7 @@ export const TOOLS: McpToolDef[] = [
         },
         offset: {
           type: 'number',
-          description: 'read：从第几个字开始读，可选，默认 0；接着读就填上一次返回的 next_offset',
+          description: 'read：从第几个字开始读；list（传了 kind 时）：从第几条开始列，每页 100 条。可选，默认 0；接着读、翻下一页都填上一次返回的 next_offset',
         },
         max_chars: {
           type: 'number',
@@ -482,6 +519,7 @@ export const TOOLS: McpToolDef[] = [
       2. 如果说把原文移出主题但没指定主题，\`topic\` 传「未归类」。总结一定属于某个主题，不能挪到未归类；总结不要了可以用 \`edit_page\` 删除。
       3. 目标主题不存在时不会自动新建，返回里给相近的候选。用户确认要新建，再带 \`new_topic: true\` 和 \`intro\` 重调一次。
       4. 如果要添加一个订阅的条目到某个主题，需要先用 \`check_feeds\` 拿到短 ID，再填进 \`items\`。
+      5. 整个主题一次搬：传 \`from_topic\`（主题名或「未归类」）代替一条条 \`items\`，把它名下的全部原文一次挪到 \`topic\`。「把 A 的原文都挪到 B」「未归类的全放进 X」都这样一次调完，不要先列清单再一个个传。再带 \`with_pages: true\` 则连它的总结、概念、实体一起挪，等于合并主题；这时目标不能是「未归类」。\`from_topic\` 可以和 \`items\` 一起传。搬完 \`from_topic\` 那个主题本身不删，返回里会说它空了没有，要删再用 \`delete\`。
 3. 调用示例：
    1. 新建主题并放进两篇：\`{"action":"create","name":"大模型评测","intro":"研究怎么评估大模型的能力和可靠性。","items":["Attention Is All You Need","b_9c1d"]}\`
    2. 改名：\`{"action":"rename","topic":"大模型评测","new_name":"LLM 评测"}\`
@@ -489,8 +527,10 @@ export const TOOLS: McpToolDef[] = [
    4. 一次删几个：\`{"action":"delete","topics":["大模型评测","美债"]}\`
    5. 一次建几个：\`{"action":"create","new_topics":[{"name":"大模型评测","intro":"研究怎么评估大模型。"},{"name":"美债","intro":"弄清美债收益率由什么决定。"}]}\`
    6. 把总结挪到别的主题：\`{"action":"move","topic":"LLM 评测","items":["评测方法对比"]}\`
-   7. 把原文移出主题：\`{"action":"move","topic":"未归类","items":["Attention Is All You Need"]}\``,
-    rules: `**move 的结果**：逐条执行，允许部分失败、不整批回滚。返回每条一行：输入、结果、标题、短 ID、现在在哪个主题。结果有五种：已导入 / 已存在（只改了归属）/ 转写中 / 后台处理中 / 失败（附原因）。链接已经导过的不会重复导，会认出旧的那份只改归属。视频、播客返回「转写中」时告诉用户稍后用 \`browse_topics\` 看结果，不要原地等。
+   7. 把原文移出主题：\`{"action":"move","topic":"未归类","items":["Attention Is All You Need"]}\`
+   8. 未归类的原文全放进一个主题：\`{"action":"move","from_topic":"未归类","topic":"大模型评测"}\`
+   9. 合并主题（原文和总结、概念、实体一起搬）：\`{"action":"move","from_topic":"美债","topic":"宏观","with_pages":true}\``,
+    rules: `**move 的结果**：逐条执行，允许部分失败、不整批回滚。返回每条一行：输入、结果、标题、短 ID、现在在哪个主题；超过 30 行时只列前 30 行和全部失败行，成功、失败计数见 \`summary\`。结果有五种：已导入 / 已存在（只改了归属）/ 转写中 / 后台处理中 / 失败（附原因）。链接已经导过的不会重复导，会认出旧的那份只改归属。视频、播客返回「转写中」时告诉用户稍后用 \`browse_topics\` 看结果，不要原地等。
 
 **匹配与报错**：某个 action 用不上的参数传了会被忽略，返回里注明忽略了谁；缺了必传参数会被拒绝，并说明要补什么。`,
     inputSchema: {
@@ -548,11 +588,19 @@ export const TOOLS: McpToolDef[] = [
           type: 'array',
           items: { type: 'string' },
           description:
-            'move 必传；create 可选：要放进主题的东西，可混传原文标题或短 ID、总结 / 概念 / 实体标题、订阅条目短 ID、网页链接、本机文件路径',
+            'move 必传（传了 from_topic 时可不传）；create 可选：要放进主题的东西，可混传原文标题或短 ID、总结 / 概念 / 实体标题、订阅条目短 ID、网页链接、本机文件路径',
         },
         new_topic: {
           type: 'boolean',
           description: 'move 用：目标主题不存在时是否新建，默认 false。用户确认要新建后才传 true，同时要传 intro',
+        },
+        from_topic: {
+          type: 'string',
+          description: 'move 用，可选：把这个主题（或「未归类」）名下的全部原文一次挪到 topic；可与 items 并用。不能与 topic 相同',
+        },
+        with_pages: {
+          type: 'boolean',
+          description: 'move 配 from_topic 用，默认 false：true = 连同它的总结 / 概念 / 实体一起挪（合并主题）；目标不能是「未归类」',
         },
       },
       required: ['action'],
@@ -585,9 +633,10 @@ export const TOOLS: McpToolDef[] = [
       2. 页尾追加：传 \`position: "end"\` 和 \`new_text\`，接在页面最后，不用先读。
       3. 整页重写：传 \`rewrite: true\` 和 \`new_text\`，整页正文换掉。只在用户要求重写、或内容被新资料整体推翻时用，不要拿它顺手重排没变的段落：app 会把被大改的页面标出来给用户审查。
       4. 改已有模块：传 \`module\`（占位里的编号，如 \`m1\`）和要改的 \`code\` / \`module_format\` / \`module_title\` / \`layout\` / \`width\`，页面其余文字不动。用户在模块里改过的文字和状态默认保留，传 \`reset_texts\` / \`reset_state\` 则清空。
-   3. \`delete\` 用来删除页面，必传 \`title\`。
+   3. \`delete\` 用来删除页面，必传 \`title\`；一次删几篇传 \`titles\`，一次传完，不要一篇篇调。
       1. 用户说删就直接删，不用确认。只删这一页，不连带删别的；别的页面指向它的链接会失效，返回里会列出这些页面，要告诉用户。
-      2. 能删总结、概念页、实体页。原文、主题、摘录、速递不归它删。
+      2. 用 \`titles\` 删几篇时逐篇执行，一篇不命中或重名只记那一行失败，不影响其他的；返回逐篇结果和合并后的悬空链接页面。
+      3. 能删总结、概念页、实体页。原文、主题、摘录、速递不归它删。
 3. 正文怎么写
    1. 正文就是 markdown：二级和三级标题、列表、待办、代码块、表格、引用块、分割线、加粗、斜体、公式块（\`$$\`）、图片（\`![说明](网址)\`，或 wiki 目录里已有图片的相对路径），都直接写。
    2. 不写一级标题：标题由页面名决定，正文从二级标题开始。开头写了会自动去掉或降成二级，返回里会说明。
@@ -597,7 +646,7 @@ export const TOOLS: McpToolDef[] = [
 4. 不做什么：
    1. 不改页面属于哪个主题，那是 \`manage_topics\` 的 \`move\`。
    2. 不建、不改、不删主题。
-   3. 一次只改一页。
+   3. 一次只改一页（删除可以一次删几篇）。
 5. 调用示例：
    1. 在主题里建一篇总结：\`{"action":"create","kind":"总结","topic":"大模型评测","title":"评测方法对比","body":"## 结论 …"}\`
    2. 改一句话：\`{"action":"edit","title":"评测方法对比","old_text":"准确率最高","new_text":"在中文题上准确率最高"}\`
@@ -605,7 +654,8 @@ export const TOOLS: McpToolDef[] = [
    4. 整页重写：\`{"action":"edit","title":"评测方法对比","rewrite":true,"new_text":"…"}\`
    5. 改一个模块：\`{"action":"edit","title":"评测方法对比","module":"m1","code":"…"}\`
    6. 删一页：\`{"action":"delete","title":"评测方法对比"}\`
-   7. 写今天的速递：\`{"action":"create","kind":"速递","body":"## 今日总结 …"}\``,
+   7. 一次删几篇：\`{"action":"delete","titles":["评测方法对比","旧笔记"]}\`
+   8. 写今天的速递：\`{"action":"create","kind":"速递","body":"## 今日总结 …"}\``,
     rules: `**会被拒绝的情况**（拒绝时不落盘，返回里说清下一步）
 
 - **段尾的块 id \`^xxxx\` 原样保留**：跨页引用和出处角标靠它。精确替换时工具会核对替换前后的块 id，少了就拒绝，并指出少了哪一个。
@@ -627,7 +677,12 @@ export const TOOLS: McpToolDef[] = [
           type: 'string',
           description:
             'create：新页面的标题，全库唯一（总结 / 概念 / 实体必传，用户没给就自己起）。'
-            + 'edit / delete：要改或要删的页面，必传；直接填用户说的名字，模糊匹配，不命中会返回候选；也认重名候选行末的路径',
+            + 'edit / delete：要改或要删的页面，必传（delete 传了 titles 时可不传）；直接填用户说的名字，模糊匹配，不命中会返回候选；也认重名候选行末的路径',
+        },
+        titles: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'delete 用，可选：一次删几篇时的页面标题，各自模糊匹配；逐篇给结果，一篇失败不影响其他的。可与 title 并用',
         },
         kind: {
           type: 'string',
@@ -777,27 +832,31 @@ export const TOOLS_EN: McpToolDef[] = [
    4. The briefing is a page summarizing subscription updates by day: one per day, identified by date.
 2. \`action\` is required — one of two.
    1. \`list\` answers "what's new, is there an article about X". Filter by \`category\`, \`feed\`, \`period\`, \`query\`, \`status\`, combinable; passing nothing means unseen only:
-      1. With nothing passed, you get an overview of unseen updates: grouped by category, then by feed, each feed with its unseen count and those items' titles; at the end, the time range, how fresh the data is, and the feeds that failed to fetch with the reason.
+      1. With nothing passed, or only \`status=unseen\`, you get an overview of unseen updates: grouped by category, then by feed, each feed with its unseen count and the titles of its newest few unseen items (at most 60 in all); feeds with nothing unseen are left out; at the end, how fresh the data is, and the feeds that failed to fetch with the reason.
       2. With \`period\`, you get updates from that time range, widened to all statuses automatically (looking back by time should include seen items). Today, yesterday and the past week can be passed directly, or a range down to the minute. Newly followed feeds bring in a batch of old articles (published more than two days before the range); when looking by time they are left out by default and not counted, with only a note of how many were skipped. Pass \`include_old: true\` if you really need them; they then carry an \`old\` mark, and briefings skip them.
-      3. With \`category\` or \`feed\`, only that category or feed; names are fuzzy-matched.
+      3. With \`category\` or \`feed\`, only that category or feed; names are fuzzy-matched. To look at several categories or feeds at once pass \`categories\` / \`feeds\` (arrays); they are unioned with \`category\` / \`feed\`.
       4. With \`query\`, items are found by keyword, searching only titles and summaries, not full text, also widened to all statuses. Space-separated words must all match; a quoted phrase counts as one word. When the user asks "has X been saved, and into which Topic", use it to find that item and check its status.
-      5. Each row gives the item short ID, title, feed, category, arrival time, a one-line summary and status (saved ones with the Topic name). At most 30 rows at a time. When there are more, you also get how many each category and each feed has (\`by_category\`, \`by_feed\`): list them category by category or feed by feed from that; if a single category or feed still has more than 30, page with \`offset\` (the last line gives the next value).
+      5. The shape depends on how many items match: up to 30 are listed flat, each with the item short ID, title, feed, category, arrival time, a one-line summary and status (saved ones with the Topic name); 31–100 come as a compact list (short ID, title, feed, arrival time, status, no summary) headed by a \`by_category\` spread; more than 100 are not listed flat — you get \`groups\` (counts by category → feed, each feed with its newest few titles) and \`expand\` telling you how to drill in. With very many matches \`count\` stops at 2000 and carries \`count_capped\`.
+      6. To go through every item (for example when gathering briefing material), page with \`offset\`: start at 0, full rows with summaries, 30 per page; \`next_offset\` is where the next page starts — pass it back unchanged; no \`next_offset\` means the last page.
    2. \`read\` answers "what does this one say" and reads the briefing; exactly one of \`item\` and \`digest\` is required.
       1. Pass \`item\` to read one article, using the item short ID from \`list\`. Returns title, feed, publish time, link and body. If the library has no full text, the app fetches it once; if that fails, the summary is returned with a note. Long bodies are cut; the last line gives the next \`offset\` — pass it back unchanged to keep reading.
       2. Reading marks the item as seen by default; when looking at an article closely while writing the briefing, pass \`mark_seen: false\` so the user's status isn't changed.
       3. Pass \`digest\` to read one briefing: a date, or \`latest\` for the most recent one. Returns the body, when it was written, whether the user edited it, plus the material time range to use for that day and the key points of the previous briefing (for writing the briefing); at the end, the list of past briefings (date and write time) — look there when the user asks "which days have a briefing". If that day has no briefing, say so plainly; the time range, previous key points and the list are still given.
       4. When answering the user, give the article title and a short summary by default; give the original text only when asked.
 3. What each action does not return:
-   1. \`list\` only lists, with no body text, and changes no status. Don't read dozens of items one by one just to "see what's there".
-   2. \`read\` reads one item at a time. For "summarize these" or "summarize today's updates", \`list\` first, then \`read\` them one by one and answer after reading — don't guess the content from the one-line summary.
-   3. A feed's site, fetch interval and paused state are not here — use \`manage_feeds\`.
+   1. \`list\` only lists, with no body text, and changes no status. Don't read dozens of items one by one just to "see what's there". When there are many results, tell the user the spread first and expand the categories they care about — don't page through everything.
+   2. Don't list items first just to mark them seen or delete them: that is \`manage_feeds\` \`mark\` — pass the feeds, categories or time range straight to it.
+   3. \`read\` reads one item at a time. For "summarize these" or "summarize today's updates", \`list\` first, then \`read\` them one by one and answer after reading — don't guess the content from the one-line summary.
+   4. A feed's site, fetch interval and paused state are not here — use \`manage_feeds\`.
 4. Examples:
    1. What's new in my feeds: \`{"action":"list"}\`
    2. What's new today: \`{"action":"list","period":"today"}\`
    3. What a feed posted in the past week: \`{"action":"list","feed":"少数派","period":"week"}\`
    4. Is there an article about agents: \`{"action":"list","query":"agent"}\`
-   5. Read one: \`{"action":"read","item":"3f9a1c2e"}\`
-   6. Read a day's briefing: \`{"action":"read","digest":"2026-10-16"}\``,
+   5. Several categories at once: \`{"action":"list","categories":["AI科技","投资"]}\`
+   6. Next page: \`{"action":"list","category":"AI科技","offset":100}\`
+   7. Read one: \`{"action":"read","item":"3f9a1c2e"}\`
+   8. Read a day's briefing: \`{"action":"read","digest":"2026-10-16"}\``,
     rules: `**Matching and errors**: \`category\` and \`feed\` are fuzzy-matched; when nothing matches, the result lists similar names — ask the user which one, don't pick one yourself and carry on. If an \`item\` isn't found it may have been deleted; list again with \`status=all\`. If \`period\` is written wrong, the result lists the accepted forms — follow them. Parameters an action doesn't use are ignored, and the result notes which ones; a missing required parameter is rejected with what to add.
 
 **How fresh the data is**: when the app is open, \`list\` first fetches the feeds that are due (waiting up to 10 seconds) and then returns; when the app is closed it reads the library directly and notes "data as of the last fetch".`,
@@ -813,9 +872,19 @@ export const TOOLS_EN: McpToolDef[] = [
           type: 'string',
           description: 'list: only feeds in this category, fuzzy-matched; feeds without a group are "未分类" (Uncategorized — pass the literal value). Returns candidates when nothing matches',
         },
+        categories: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'list: several categories at once, fuzzy-matched; "未分类" (Uncategorized) works too; unioned with category and feed(s)',
+        },
         feed: {
           type: 'string',
           description: 'list: only this feed, fuzzy-matched; returns candidates when nothing matches',
+        },
+        feeds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'list: several feeds at once, fuzzy-matched; unioned with feed and category(categories)',
         },
         period: {
           type: 'string',
@@ -827,7 +896,7 @@ export const TOOLS_EN: McpToolDef[] = [
         status: {
           type: 'string',
           enum: ['unseen', 'seen', 'saved', 'all'],
-          description: 'list: unseen / seen / saved / all, default unseen; when period or query is passed without this, treated as all',
+          description: 'list: unseen / seen / saved / all, default unseen; when period or query is passed without this, treated as all. Only unseen with no other filter gives the unseen overview, same as passing nothing',
         },
         query: {
           type: 'string',
@@ -847,7 +916,7 @@ export const TOOLS_EN: McpToolDef[] = [
         },
         offset: {
           type: 'number',
-          description: 'read: character offset to start from, optional, default 0; to keep reading pass the next_offset from the previous result. list: which row to start from; when paging pass the value from the last line',
+          description: 'read: character offset to start from; list: item offset to list from (full rows with summaries, 30 per page). Optional, default 0; to keep reading or get the next page pass the next_offset from the previous result',
         },
         max_chars: {
           type: 'number',
@@ -886,23 +955,27 @@ export const TOOLS_EN: McpToolDef[] = [
       1. One list: the app's built-in curated directory plus the feeds the user imported themselves. Grouped by directory category (self-imported feeds in a group of their own), each feed with its name and a one-line description; followed ones are marked.
       2. Followed feeds also show their category, site, fetch interval, whether paused, last fetch time and failure reason; feeds the user imported are marked "self-added".
       3. Pass \`followed\` for only followed (true) or only not followed (false); \`query\` filters by keyword or directory group, searching feed names, descriptions, addresses and group names: put several related words in one query, space-separated (any one matching counts, more matches rank higher) instead of trying one word at a time; \`category\` shows only the feeds in one of the user's categories. When the user wants new feeds recommended, give only ones not followed by default.
-      4. \`your_categories\` in the result lists the user's existing categories. The list's groups are directory groups, not the user's categories.
+      4. \`your_categories\` in the result lists the user's existing categories, and \`category_counts\` how many followed feeds each one has. To learn what categories the user has, these two are enough — no need to list every feed. The list's groups are directory groups, not the user's categories.
+      5. With many feeds the list isn't dumped whole: without a narrower scope it first gives a group overview (grouped by the user's categories when only followed feeds are listed), each group with its feed count and first few names — expand a group as the result suggests; with \`query\` or \`category\` but still many matches, it gives compact rows only.
    2. \`follow\` follows feeds; \`targets\` is required, one or several — to follow several, pass them all in one call instead of one call each.
       1. Each entry can be a feed name from the directory, a website link, a direct RSS link or an \`rsshub://\` route; the tool tells them apart. When a website has several feed addresses, the result lists candidates — ask the user which one.
       2. \`category\` is the user's own category; the whole batch goes into it. If the user didn't say where, leave it out (they go to Uncategorized); otherwise pick one from \`your_categories\` returned by list. A category that doesn't exist is rejected and nothing is followed; pass \`new_category: true\` only when the user explicitly wants that new category. Don't use directory group names as categories.
       3. A feed already followed returns "already followed, named X" and isn't added twice. When following several, each gets its own result, and one failing doesn't affect the others.
       4. Older articles fetched the first time count as seen, not as updates — don't follow up with "subscribed, but there are no updates".
-   3. \`unfollow\` unfollows; \`feeds\` is required, one or several — to unfollow several, pass them all in one call.
-      1. A feed from the directory: when the user says unfollow, just do it — no confirmation.
-      2. A feed the user imported themselves: the first call does not delete it; it only returns a reminder (it isn't in the directory, so getting it back means pasting the link again). Directory feeds in the same call are unfollowed as usual. Pass the reminder on to the user; only after they confirm, call again for those feeds with \`confirm: true\` to delete them.
-      3. All of the feed's articles are deleted too; Sources already saved into Topics are untouched. The result says how many were deleted and how many kept.
-   4. \`update\` changes settings: pass \`feeds\` to change feeds, or only \`category\` to change a category itself.
-      1. Feeds: \`feeds\` takes one or more feed names, plus what to change: \`paused\` pause or resume, \`interval\` fetch interval, \`category\` which category to put them in (created if missing; "未分类" takes them out of their category), \`title\` the display name (only one feed). Only settings change; existing articles are untouched.
+   3. \`unfollow\` unfollows: to unfollow by name pass \`feeds\`, one or several — to unfollow several, pass them all in one call; to unfollow by category pass \`categories\` (or \`category\`); to unfollow everything pass \`all: true\`.
+      1. A directory feed named by the user: when the user says unfollow, just do it — no confirmation.
+      2. A feed the user imported themselves, named by the user: the first call does not delete it; it only returns a reminder (it isn't in the directory, so getting it back means pasting the link again). Directory feeds in the same call are unfollowed as usual. Pass the reminder on to the user; only after they confirm, call again for those feeds with \`confirm: true\` to delete them.
+      3. By category or everything: the first call unfollows nothing and only returns the impact (which feeds, how many items deleted, how many kept). Tell the user the impact; only after they confirm, call again with the same arguments plus \`confirm: true\`. Categories themselves are not deleted — to delete a category use \`update\` with \`delete_category\`.
+      4. All of the feed's articles are deleted too; Sources already saved into Topics are untouched. The result says how many were deleted and how many kept.
+   4. \`update\` changes settings: to change feeds, name them with \`feeds\`, \`categories\` or \`all\`; to change a category itself, pass only \`category\`.
+      1. Feeds: \`feeds\` takes one or more feed names; \`categories\` means every feed in those categories, \`all: true\` every feed; they can be combined. Then add what to change: \`paused\` pause or resume, \`interval\` fetch interval, \`category\` which category to put them in (created if missing; "未分类" takes them out of their category), \`title\` the display name (only one feed). Only settings change; existing articles are untouched; no confirmation needed.
       2. Category: without \`feeds\`, \`category\` is the category name. With \`new_name\` it renames; with \`delete_category: true\` it deletes the category — only the grouping is removed, its feeds become uncategorized and stay followed; with neither, an empty category is created.
-   5. \`mark\` changes article status; \`status\` is required, plus at least one of \`items\`, \`feed\`, \`category\` to say which.
+      3. Delete several categories at once: put them in \`categories\` with \`delete_category: true\`; each gets its own result, and one not found doesn't affect the others.
+   5. \`mark\` changes article status; \`status\` is required, plus at least one scope: \`items\` specific articles, \`feed\` / \`feeds\` whole feeds, \`category\` / \`categories\` whole categories, \`all: true\` everything in the feeds. Scopes can be combined.
       1. \`status\` has two values: \`seen\` marks as seen, \`deleted\` deletes. Deleted articles no longer show up in the feeds, the same as deleting in the app; Sources already saved into Topics are not affected.
-      2. \`items\` takes item short IDs from \`check_feeds\`; \`feed\` and \`category\` change a whole feed or category at once, optionally combined with \`period\` to change only that time range.
-      3. No confirmation needed; report how many were changed.
+      2. \`items\` takes item short IDs from \`check_feeds\`; the feed, category and all scopes can be combined with \`period\` to change only that time range.
+      3. Pass several categories in one call instead of one call each. Marking seen or deleting needs no listing first — \`by_category\` in the result reports how many changed per category.
+      4. No confirmation needed; report how many were changed. The one exception is \`all: true\` with \`deleted\`: the first call only returns how many would be deleted and deletes nothing — tell the user the number, and once they confirm, call again with \`confirm: true\`.
 3. Examples:
    1. Recommend investing feeds: \`{"action":"list","query":"投资","followed":false}\`
    2. Which feeds do I follow: \`{"action":"list","followed":true}\`
@@ -911,7 +984,11 @@ export const TOOLS_EN: McpToolDef[] = [
    5. Pause a feed: \`{"action":"update","feeds":["少数派"],"paused":true}\`
    6. Move a feed to another category: \`{"action":"update","feeds":["少数派"],"category":"科技"}\`
    7. Rename a category: \`{"action":"update","category":"AI","new_name":"人工智能"}\`
-   8. Mark a whole category as seen: \`{"action":"mark","status":"seen","category":"AI"}\``,
+   8. Mark a whole category as seen: \`{"action":"mark","status":"seen","category":"AI"}\`
+   9. Mark several categories as seen in one call: \`{"action":"mark","status":"seen","categories":["AI科技","投资"]}\`
+   10. Mark everything as seen: \`{"action":"mark","status":"seen","all":true}\`
+   11. Unfollow every feed in a category: \`{"action":"unfollow","categories":["投资"]}\`
+   12. Pause every feed: \`{"action":"update","all":true,"paused":true}\``,
     rules: `**When something fails**: if a link opens but no feed address is found, the site has no public RSS — you can suggest an \`rsshub://\` route. When a feed or category name doesn't match, the result lists similar names — ask the user using those, don't pick one yourself and carry on. Parameters an action doesn't use are ignored, and the result notes which ones; a missing required parameter is rejected with what to add.
 
 **When the app is closed**: every action of this tool needs the app (discovering feed addresses, fetching and the built-in directory all live in the app); with the app closed it reports an error plainly — ask the user to open the app and try again.`,
@@ -936,7 +1013,19 @@ export const TOOLS_EN: McpToolDef[] = [
           description:
             'The user\'s own category name, fuzzy-matched. list: only feeds in this category; follow: put the feed into this category after following; '
             + 'update: with feeds, put those feeds into this category ("未分类" = take them out of their category); without feeds, the category to change; '
-            + 'mark: change all articles in the category. For update, a missing category is created; for follow it is rejected — pass new_category: true only when the user explicitly wants a new category',
+            + 'mark / unfollow: the whole category (unfollow needs confirmation). For update, a missing category is created; for follow it is rejected — pass new_category: true only when the user explicitly wants a new category',
+        },
+        categories: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            'Several of the user\'s categories at once, fuzzy-matched; "未分类" (Uncategorized) works too. mark: change the articles in these categories; unfollow: unfollow every feed in them (returns the impact first, confirm afterwards); '
+            + 'update: change the settings of every feed in them, or with delete_category: true delete these categories in one call',
+        },
+        all: {
+          type: 'boolean',
+          description:
+            'true = everything in the feeds (every followed feed). mark: change all articles (deleting needs confirmation); unfollow: unfollow every feed (returns the impact first, confirm afterwards); update: change every feed\'s settings',
         },
         targets: {
           type: 'array',
@@ -949,7 +1038,7 @@ export const TOOLS_EN: McpToolDef[] = [
         },
         feed: {
           type: 'string',
-          description: 'mark: change all of this feed\'s articles; unfollow: when unfollowing just one, may be used instead of feeds. Fuzzy-matched by name; returns candidates when nothing matches',
+          description: 'mark: change all of this feed\'s articles; unfollow: when unfollowing just one, may be used instead of feeds. Fuzzy-matched by name; returns candidates when nothing matches (for mark nothing is changed)',
         },
         new_category: {
           type: 'boolean',
@@ -957,12 +1046,14 @@ export const TOOLS_EN: McpToolDef[] = [
         },
         confirm: {
           type: 'boolean',
-          description: 'unfollow: when unfollowing a feed the user imported themselves, pass true only after the user has seen the reminder and confirmed; not needed for directory feeds',
+          description: 'unfollow: pass true only after the user has seen the reminder or impact and confirmed — needed for naming a feed the user imported themselves and for unfollowing by categories / category / all; not needed for naming directory feeds. '
+            + 'mark: with all + deleted, pass true only after the user confirms the deletion',
         },
         feeds: {
           type: 'array',
           items: { type: 'string' },
-          description: 'update: one or more feeds whose settings to change; required for unfollow: one or more feeds to unfollow. By name, fuzzy-matched; for update, omit = change the category named by category',
+          description: 'update: one or more feeds whose settings to change (can be combined with categories / all); unfollow: one or more feeds to unfollow; mark: change these feeds\' articles. '
+            + 'By name, fuzzy-matched; for update, omitting feeds / categories / all = change the category named by category',
         },
         paused: {
           type: 'boolean',
@@ -975,7 +1066,7 @@ export const TOOLS_EN: McpToolDef[] = [
         },
         title: {
           type: 'string',
-          description: 'update: the feed\'s new display name; feeds must contain exactly one feed',
+          description: 'update: the feed\'s new display name; feeds must contain exactly one feed, without categories / all',
         },
         new_name: {
           type: 'string',
@@ -983,7 +1074,7 @@ export const TOOLS_EN: McpToolDef[] = [
         },
         delete_category: {
           type: 'boolean',
-          description: 'update: true = delete the category named by category; its feeds become uncategorized and stay followed',
+          description: 'update: true = delete the category named by category, or several with categories; their feeds become uncategorized and stay followed',
         },
         status: {
           type: 'string',
@@ -997,7 +1088,7 @@ export const TOOLS_EN: McpToolDef[] = [
         },
         period: {
           type: 'string',
-          description: 'mark: with feed / category, change only articles that arrived in this time range; same forms as check_feeds period',
+          description: 'mark: with feed(s) / category(categories) / all, change only articles that arrived in this time range; same forms as check_feeds period',
         },
       },
       required: ['action'],
@@ -1020,13 +1111,14 @@ export const TOOLS_EN: McpToolDef[] = [
    3. \`kind\` takes six **fixed Chinese values**: \`"主题"\` (Topic) / \`"原文"\` (Source) / \`"总结"\` (summary) / \`"概念"\` (concept) / \`"实体"\` (entity) / \`"摘录"\` (excerpts). Pass them exactly as written; results may show the English names, and the English names are also accepted.
 2. \`action\` is required — one of four.
    1. \`list\` answers "which ones are there". What you pass decides what is listed:
-      1. With nothing passed, all Topics are listed, grouped by research status (In progress, To research, Done for now), each with its intro, number of Sources and pages, and last update. Pass \`status\` for one status only — the fixed Chinese values \`"待研究"\` (To research) / \`"研究中"\` (In progress) / \`"阶段完成"\` (Done for now).
-      2. With \`topic=X\`, Topic X in detail: research status, intro, last update, and the Sources, summaries, concepts, entities and excerpts it contains. Add \`kind\` to list only one kind inside the Topic, with the actual titles.
+      1. With nothing passed, all Topics are listed, grouped by research status (In progress, To research, Done for now), each with its intro, number of Sources and pages, and last update. Pass \`status\` for one status only — the fixed Chinese values \`"待研究"\` (To research) / \`"研究中"\` (In progress) / \`"阶段完成"\` (Done for now). With more than 30 Topics only a grouped overview comes back (\`mode: "summary"\`, Topic names only per group); pass \`status\` for one group's details, or \`topic\` for one Topic.
+      2. With \`topic=X\`, Topic X in detail: research status, intro, last update, and the Sources, summaries, concepts, entities and excerpts it contains. Add \`kind\` to list only one kind inside the Topic, with the actual titles. With more than 30 Sources they are compacted to title, short ID and type only (\`sources_mode: "compact"\`); with more than 100 only the first 100 and the total are given — page through the rest with \`kind="原文"\` plus \`topic\` and \`offset\`, or use \`search\`.
       3. With \`topic="未归类"\` (Unsorted — a literal value), the Sources not in any Topic, with their names.
-      4. With only \`kind\`, everything of that kind in the whole library, each with its Topic.
+      4. With only \`kind\`, everything of that kind in the whole library, each with its Topic. With more than 100 items they are not listed flat: a grouped overview by Topic comes back (\`mode: "summary"\`: count and newest few titles per group); expand one group by passing \`topic\` as in the call given in \`expand\`.
+      5. Listing by kind (with \`kind\`) gives 100 per page; if not finished there is a \`next_offset\` — pass it back unchanged as \`offset\` to continue.
    2. \`search\` answers "where is it, is there any"; \`query\` is required.
       1. Searches body text by keyword, not just titles. With \`topic\`, only within that Topic; with \`kind\`, only that kind across all Topics.
-      2. Each hit gives kind, title, its Topic, short ID or path, and number of matches.
+      2. Each hit gives kind, title, its Topic, short ID or path, and number of matches. At most 20 hits come back; beyond that the spread of all hits is added as \`by_topic\` / \`by_kind\` — narrow by one of those \`topic\` or \`kind\` values and search again.
       3. Snippets from Sources carry a character offset — when reading on, put it into \`read\`'s \`offset\` to jump straight to that passage.
    3. \`read\` answers "what exactly does this page say"; \`title\` is required.
       1. Sources and every other kind are all found by title. With \`topic\`, only within that Topic; otherwise the whole library. A single match is read directly; \`kind\` in the result says which kind it is and which Topic it is in.
@@ -1049,7 +1141,7 @@ export const TOOLS_EN: McpToolDef[] = [
    3. Where a term was discussed: \`{"action":"search","query":"注意力机制"}\`
    4. What one says: \`{"action":"read","title":"Attention Is All You Need","kind":"原文"}\`
    5. Map out everything around a concept: \`{"action":"map","title":"Transformer","hops":2}\``,
-    rules: `**Don't list every Topic**: \`list\` without \`topic\` returns every Topic with its intro, which gets long when there are many — use it only when the user wants to see what Topics there are. To check whether a name is a Topic, or to find one Topic, call \`list\` with \`topic=<name>\` (when nothing matches it returns the closest candidates); to find where something is, use \`search\`.
+    rules: `**Don't list every Topic**: \`list\` without \`topic\` returns every Topic with its intro (only names per group beyond 30 Topics) — use it only when the user wants to see what Topics there are. To check whether a name is a Topic, or to find one Topic, call \`list\` with \`topic=<name>\` (when nothing matches it returns the closest candidates); to find where something is, use \`search\`.
 
 **Matching and duplicate names** (same rules as \`edit_page\`): Topic names and titles are fuzzy-matched; when nothing matches the result lists the closest candidates — ask the user, don't pick one yourself and carry on. If only one thing matches, use it; if the same name exists with different kinds, the error lists "title (kind)" — call again with \`kind\` set to the kind in parentheses; if the same name exists with the same kind, each one is listed with what it belongs to and is related to (unrelated ones show their modified time and first sentence), and each line ends with a path (a short ID for Sources) — let the user choose, then pass the path back unchanged in \`title\`; **the path is only for passing back, no need to read it out to the user**. Parameters an action doesn't use are ignored, and the result notes which ones; a missing required parameter is rejected with what to add.`,
     inputSchema: {
@@ -1102,7 +1194,7 @@ export const TOOLS_EN: McpToolDef[] = [
         },
         offset: {
           type: 'number',
-          description: 'read: character offset, optional, default 0; to keep reading pass the next_offset from the previous result',
+          description: 'read: character offset to start from; list (with kind): item offset to list from, 100 per page. Optional, default 0; to keep reading or get the next page pass the next_offset from the previous result',
         },
         max_chars: {
           type: 'number',
@@ -1155,6 +1247,7 @@ export const TOOLS_EN: McpToolDef[] = [
       2. To take a Source out of its Topic without naming a new one, pass \`topic\` as "未归类" (Unsorted — the literal value). A summary always belongs to some Topic and can't be moved to Unsorted; if it's no longer wanted, delete it with \`edit_page\`.
       3. A target Topic that doesn't exist is not created automatically; the result gives similar candidates. Once the user confirms they want a new one, call again with \`new_topic: true\` and \`intro\`.
       4. To add a subscription item to a Topic, get its short ID from \`check_feeds\` first, then pass it in \`items\`.
+      5. Move a whole Topic at once: pass \`from_topic\` (a Topic name or "未归类") instead of listing \`items\` one by one, and every Source in it moves to \`topic\`. "Move all of A's Sources to B" and "put everything Unsorted into X" are each one call — don't list first and pass them one at a time. Add \`with_pages: true\` to move its summaries, concepts and entities too, which merges the Topics; the target can't be "未归类" then. \`from_topic\` can be combined with \`items\`. The \`from_topic\` Topic itself is not deleted; the result says whether it is empty — use \`delete\` to remove it.
 3. Examples:
    1. Create a Topic and put two items in: \`{"action":"create","name":"大模型评测","intro":"研究怎么评估大模型的能力和可靠性。","items":["Attention Is All You Need","b_9c1d"]}\`
    2. Rename: \`{"action":"rename","topic":"大模型评测","new_name":"LLM 评测"}\`
@@ -1162,8 +1255,10 @@ export const TOOLS_EN: McpToolDef[] = [
    4. Delete several: \`{"action":"delete","topics":["大模型评测","美债"]}\`
    5. Create several: \`{"action":"create","new_topics":[{"name":"大模型评测","intro":"研究怎么评估大模型。"},{"name":"美债","intro":"弄清美债收益率由什么决定。"}]}\`
    6. Move a summary to another Topic: \`{"action":"move","topic":"LLM 评测","items":["评测方法对比"]}\`
-   7. Take a Source out of its Topic: \`{"action":"move","topic":"未归类","items":["Attention Is All You Need"]}\``,
-    rules: `**move results**: items are processed one by one; partial failure is allowed and nothing is rolled back. The result has one line per item: input, outcome, title, short ID, which Topic it is in now. There are five outcomes: imported / already existed (only its Topic changed) / transcribing / processing in the background / failed (with the reason). A link imported before is not imported again: the existing copy is recognized and only its Topic changes. When a video or podcast comes back as transcribing, tell the user to check the result later with \`browse_topics\`; don't wait in place.
+   7. Take a Source out of its Topic: \`{"action":"move","topic":"未归类","items":["Attention Is All You Need"]}\`
+   8. Put every Unsorted Source into a Topic: \`{"action":"move","from_topic":"未归类","topic":"大模型评测"}\`
+   9. Merge Topics (Sources plus summaries, concepts and entities): \`{"action":"move","from_topic":"美债","topic":"宏观","with_pages":true}\``,
+    rules: `**move results**: items are processed one by one; partial failure is allowed and nothing is rolled back. The result has one line per item: input, outcome, title, short ID, which Topic it is in now; beyond 30 lines only the first 30 plus every failed line are listed, and \`summary\` gives the success / failure counts. There are five outcomes: imported / already existed (only its Topic changed) / transcribing / processing in the background / failed (with the reason). A link imported before is not imported again: the existing copy is recognized and only its Topic changes. When a video or podcast comes back as transcribing, tell the user to check the result later with \`browse_topics\`; don't wait in place.
 
 **Matching and errors**: parameters an action doesn't use are ignored, and the result notes which ones; a missing required parameter is rejected with what to add.`,
     inputSchema: {
@@ -1221,11 +1316,19 @@ export const TOOLS_EN: McpToolDef[] = [
           type: 'array',
           items: { type: 'string' },
           description:
-            'Required for move; optional for create: the things to put into the Topic; may mix Source titles or short IDs, summary / concept / entity titles, subscription item short IDs, web links and local file paths',
+            'Required for move (unless from_topic is passed); optional for create: the things to put into the Topic; may mix Source titles or short IDs, summary / concept / entity titles, subscription item short IDs, web links and local file paths',
         },
         new_topic: {
           type: 'boolean',
           description: 'For move: whether to create the target Topic if it doesn\'t exist, default false. Pass true only after the user confirms, and pass intro as well',
+        },
+        from_topic: {
+          type: 'string',
+          description: 'For move, optional: move every Source in this Topic (or "未归类") to topic at once; can be combined with items. Must differ from topic',
+        },
+        with_pages: {
+          type: 'boolean',
+          description: 'For move with from_topic, default false: true = also move its summaries / concepts / entities (merge Topics); the target can\'t be "未归类"',
         },
       },
       required: ['action'],
@@ -1258,9 +1361,10 @@ export const TOOLS_EN: McpToolDef[] = [
       2. Append at the end: pass \`position: "end"\` and \`new_text\`; it goes at the end of the page, no need to read first.
       3. Rewrite the whole page: pass \`rewrite: true\` and \`new_text\`; the whole body is replaced. Use it only when the user asks for a rewrite or new material overturns the content as a whole — don't use it to casually reshuffle unchanged paragraphs: the app flags heavily changed pages for the user to review.
       4. Change an existing module: pass \`module\` (the number in the placeholder, e.g. \`m1\`) and whichever of \`code\` / \`module_format\` / \`module_title\` / \`layout\` / \`width\` to change; the rest of the page is untouched. Text and state the user changed in the module are kept by default; pass \`reset_texts\` / \`reset_state\` to clear them.
-   3. \`delete\` deletes a page; \`title\` is required.
+   3. \`delete\` deletes a page; \`title\` is required; to delete several pass \`titles\`, all in one call instead of one call each.
       1. When the user says delete, just delete — no confirmation. Only this page is deleted, nothing else; links to it from other pages stop working — the result lists those pages; tell the user.
-      2. It can delete summaries, concept pages and entity pages. Sources, Topics, excerpts and briefings are not deleted by it.
+      2. With \`titles\`, pages are deleted one by one; one that doesn't match or has a duplicate name only fails its own line and doesn't affect the others; the result gives each page's outcome and the merged list of pages with dangling links.
+      3. It can delete summaries, concept pages and entity pages. Sources, Topics, excerpts and briefings are not deleted by it.
 3. How to write the body
    1. The body is markdown: level-2 and level-3 headings, lists, to-dos, code blocks, tables, quote blocks, horizontal rules, bold, italic, math blocks (\`$$\`), images (\`![caption](url)\`, or the relative path of an image already in the wiki folder) — write them directly.
    2. No level-1 heading: the title comes from the page name; the body starts at level 2. A level-1 heading at the top is removed or demoted to level 2, and the result says so.
@@ -1270,7 +1374,7 @@ export const TOOLS_EN: McpToolDef[] = [
 4. What it doesn't do:
    1. It doesn't change which Topic a page belongs to — that is \`manage_topics\` \`move\`.
    2. It doesn't create, change or delete Topics.
-   3. It changes one page at a time.
+   3. It changes one page at a time (deleting can take several at once).
 5. Examples:
    1. Create a summary in a Topic: \`{"action":"create","kind":"总结","topic":"大模型评测","title":"评测方法对比","body":"## 结论 …"}\`
    2. Change a sentence: \`{"action":"edit","title":"评测方法对比","old_text":"准确率最高","new_text":"在中文题上准确率最高"}\`
@@ -1278,7 +1382,8 @@ export const TOOLS_EN: McpToolDef[] = [
    4. Rewrite the whole page: \`{"action":"edit","title":"评测方法对比","rewrite":true,"new_text":"…"}\`
    5. Change a module: \`{"action":"edit","title":"评测方法对比","module":"m1","code":"…"}\`
    6. Delete a page: \`{"action":"delete","title":"评测方法对比"}\`
-   7. Write today's briefing: \`{"action":"create","kind":"速递","body":"## 今日总结 …"}\``,
+   7. Delete several pages: \`{"action":"delete","titles":["评测方法对比","旧笔记"]}\`
+   8. Write today's briefing: \`{"action":"create","kind":"速递","body":"## 今日总结 …"}\``,
     rules: `**What gets rejected** (nothing is written; the result explains the next step)
 
 - **Keep the block id \`^xxxx\` at the end of a paragraph as is**: cross-page quotes and source citations rely on it. For exact replacements the tool compares block ids before and after, and rejects the edit if one is missing, saying which.
@@ -1300,7 +1405,12 @@ export const TOOLS_EN: McpToolDef[] = [
           type: 'string',
           description:
             'create: the new page\'s title, unique across the library (required for summaries / concepts / entities; make one up if the user gave none). '
-            + 'edit / delete: the page to change or delete, required; pass the name the user said, fuzzy-matched, returns candidates when nothing matches; also accepts the path at the end of a duplicate-name candidate line',
+            + 'edit / delete: the page to change or delete, required (for delete, unless titles is passed); pass the name the user said, fuzzy-matched, returns candidates when nothing matches; also accepts the path at the end of a duplicate-name candidate line',
+        },
+        titles: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'For delete, optional: titles of several pages to delete at once, each fuzzy-matched; each gets its own result, one failing doesn\'t affect the others. Can be combined with title',
         },
         kind: {
           type: 'string',

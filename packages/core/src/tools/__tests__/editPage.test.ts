@@ -89,7 +89,7 @@ describe('入口', () => {
   it('action 认不出来就把三个动作与各自要传什么都列出来', async () => {
     const { deps: d } = writing();
     await expect(editPage({}, d))
-      .rejects.toThrow(/edit_page 缺少 action 参数（必传）[\s\S]*create（新建页面[\s\S]*edit（改已有页面[\s\S]*delete（删一页/);
+      .rejects.toThrow(/edit_page 缺少 action 参数（必传）[\s\S]*create（新建页面[\s\S]*edit（改已有页面[\s\S]*delete（删页/);
     await expect(editPage({ action: '改一下' }, d)).rejects.toThrow(/认不出来/);
   });
 
@@ -480,6 +480,44 @@ describe('delete', () => {
     expect(result.affected_pages).toEqual(['Writing effective tools', '评测记录']);
     expect(result.note).toContain('没有级联');
     expect(result.committed).toBe(true);
+  });
+
+  it('titles 只给一个 → 与单个 title 完全一样', async () => {
+    const { deps: d, deleteWikiPage } = writing();
+    const result = await editPage({ action: 'delete', titles: ['Anthropic'] }, d) as Receipt;
+    expect(deleteWikiPage).toHaveBeenCalledWith('entities/Anthropic.md');
+    expect(result.page).toBe('Anthropic');
+    expect(result.affected_pages).toEqual(['Writing effective tools', '评测记录']);
+  });
+
+  it('单个 title 不命中照旧抛错给候选', async () => {
+    const { deps: d, deleteWikiPage } = writing();
+    await expect(editPage({ action: 'delete', title: '完全不存在的一页' }, d)).rejects.toThrow();
+    expect(deleteWikiPage).not.toHaveBeenCalled();
+  });
+
+  it('titles 一次删几篇：逐篇执行、部分失败不拖累其他；悬空页合并去重，本批已删的不算', async () => {
+    const { deps: d, deleteWikiPage } = writing();
+    const result = await editPage({
+      action: 'delete', title: '评测记录', titles: ['Anthropic', '完全不存在的一页', 'Harness', 'Anthropic'],
+    }, d) as {
+      results: Array<{ title: string; kind?: string; status: string; reason?: string; affected_pages?: string[] }>;
+      summary: string; affected_pages: string[]; note: string;
+    };
+
+    expect(deleteWikiPage.mock.calls.map(call => call[0])).toEqual(['输出/评测记录.md', 'entities/Anthropic.md']);
+    expect(result.results.map(row => [row.title, row.status])).toEqual([
+      ['评测记录', 'deleted'],
+      ['Anthropic', 'deleted'],
+      ['完全不存在的一页', 'failed'],
+      ['Harness', 'failed'],
+    ]);
+    expect(result.results[0]).toMatchObject({ kind: '总结', affected_pages: ['Writing effective tools', '评测记录'] });
+    expect(result.results[3].reason).toContain('主题');
+    expect(result.summary).toBe('4 篇里删除了 2 篇、失败 2 篇。');
+    // 「评测记录」本批已删，不再算悬空
+    expect(result.affected_pages).toEqual(['Writing effective tools']);
+    expect(result.note).toContain('标 failed 的照 reason 处理');
   });
 });
 

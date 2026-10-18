@@ -1,8 +1,9 @@
 /**
  * tools/checkFeeds.ts — check_feeds 的工具语义层：订阅里的**内容**。
  *
- * 两档一件，action 必传（工具面 V3 批 4）：list = 有什么更新（什么都不传 = 未看概况；category / feed / period /
- * query / status 筛条目清单，不传 feed 时末尾附拉取失败的源），read = 读一篇（item）或读一份速递（digest，
+ * 两档一件，action 必传（工具面 V3 批 4）：list = 有什么更新（什么都不传或只传 status=unseen = 未看概况；
+ * category(categories) / feed(feeds) / period / query / status 筛条目清单，按命中数分三档：≤30 平铺带摘要、
+ * ≤100 精简行带分类分布、更多给分组概况；offset 按精简行翻页；不传 feed 时末尾附拉取失败的源），read = 读一篇（item）或读一份速递（digest，
  * 一次给齐正文、是否被用户改过、这一天的素材时间范围、上一份要点、往期清单）。
  * 时间窗一律按条目拉到本机的时间（fetched_at）算，period 认到分钟的区间，和速递的素材窗口同一个口径。
  * 源本身的增删、标已看与删除归 manage_feeds，资料库的原文归 browse_topics，写速递归 edit_page。
@@ -18,7 +19,8 @@
  */
 
 import {
-  asString, boolArg, ignoredArgsText, isoTime, missingArgError, readActionArg, spanArg, unusedArgs, withIgnored, type ReadAction,
+  asString, asStringArray, boolArg, ignoredArgsText, isoTime, missingArgError, readActionArg, spanArg, unusedArgs, withIgnored,
+  type ReadAction,
 } from './args.js';
 import {
   DIGEST_WORDING,
@@ -36,7 +38,7 @@ import { matchByName } from './fuzzy.js';
 import { pick, type Bilingual } from './lang.js';
 import { unmatchedText } from './pickNamed.js';
 import { toPlainText } from './plainText.js';
-import { paginateText, truncateList } from './truncate.js';
+import { listTier, paginateText } from './truncate.js';
 import {
   McpToolError,
   type McpFeed,
@@ -47,10 +49,14 @@ import {
   type McpUiLanguage,
 } from './types.js';
 
-/** 第 2 档单次最多列几条（PRD：默认 30 条，超出尾行说怎么缩小范围） */
-const LIST_LIMIT = 30;
-/** 取数上限：14 天的流水正常远小于它，兜住畸形源把整张表拖回来 */
-const LIST_CAP = 500;
+/** 清单三档的分界：≤30 平铺带摘要，≤100 精简行，更多给分组概况；翻页一页也是 100 条 */
+const LIST_FULL = 30;
+const LIST_COMPACT = 100;
+/** 取数上限：取回的条数顶到它就说「至少这么多」，不假装精确 */
+export const LIST_CAP = 2000;
+/** 分组概况里每个源附几条最新标题，全部加起来最多几条 */
+const LATEST_PER_FEED = 3;
+const LATEST_TOTAL = 60;
 /** 第 3 档单次返回的正文上限：一篇文章通常几千字，一页装得下 */
 const BODY_DEFAULT_CHARS = 8_000;
 const BODY_MAX_CHARS = 20_000;
@@ -350,6 +356,41 @@ async function topicLookup(
   return bookId => topicName.get(bookTopic.get(bookId) ?? '');
 }
 
+/** 精简行（31–100 条与翻页）：只留认得出这一条、决定下一步要用的几项，不带摘要与链接 */
+function compactView(view: ItemView): Omit<ItemView, 'category' | 'summary' | 'link'> {
+  const { category: _category, summary: _summary, link: _link, ...rest } = view;
+  return rest;
+}
+
+interface LatestTitle {
+  item: string;
+  title: string;
+}
+
+/**
+ * 「每源最新几条标题」的配额：按调用顺序（分类、源的先后）每源最多 LATEST_PER_FEED 条，
+ * 全局用完 LATEST_TOTAL 就不再给——排在后面的源只剩计数。items 已是最新在前。
+ */
+function latestAllocator(): (items: readonly McpFeedItem[]) => LatestTitle[] {
+  let left = LATEST_TOTAL;
+  return items => {
+    const taken = items.slice(0, Math.min(LATEST_PER_FEED, left));
+    left -= taken.length;
+    return taken.map(item => ({ item: feedItemShortId(item.id), title: item.title }));
+  };
+}
+
+/** 条目按源分组，组内保持原顺序（最新在前） */
+function groupByFeed(items: readonly McpFeedItem[]): Map<string, McpFeedItem[]> {
+  const groups = new Map<string, McpFeedItem[]>();
+  for (const item of items) {
+    const list = groups.get(item.feedId);
+    if (list) list.push(item);
+    else groups.set(item.feedId, [item]);
+  }
+  return groups;
+}
+
 // ── 拉新 ────────────────────────────────────────────────────────────────────
 
 /**
@@ -380,30 +421,45 @@ async function overview(deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown
   const staleNote = await pullDueFeeds(deps, lang);
   // 「今天」与 period=today 同一个时间窗，概览里的数按 today 查出来对得上
   const today = parsePeriod('today', Date.now(), lang);
-  const [feeds, folders, counts] = await Promise.all([
+  const [feeds, folders, counts, unseenItems] = await Promise.all([
     deps.listFeeds(),
     deps.listFeedFolders(),
     deps.countFeedUpdates(today.since, today.until),
+    deps.listFeedItems({ statuses: ['unseen'], limit: LIST_CAP }),
   ]);
   const countOf = new Map(counts.map(row => [row.feedId, row]));
+  const unseenOf = groupByFeed(unseenItems);
+  const latest = latestAllocator();
 
-  // 分类按侧栏顺序，分类里有未看的源排前面
-  const categories = feedCategories(folders, feeds).map(category => ({
-    category: categoryLabel(category.name, lang),
-    feeds: category.feeds
-      .map(feed => {
-        const count = countOf.get(feed.id);
-        return {
-          feed: feed.title,
-          unseen: count?.unseen ?? 0,
-          today_new: count?.today ?? 0,
-          ...(feed.lastError
-            ? { failing: pick(lang, { zh: `最近一次拉取失败：${feed.lastError}`, en: `Last fetch failed: ${feed.lastError}` }) }
-            : {}),
-        };
-      })
-      .sort((a, b) => b.unseen - a.unseen || b.today_new - a.today_new || a.feed.localeCompare(b.feed)),
-  }));
+  // 分类按侧栏顺序，分类里有未看的源排前面；没有未看也没拉取失败的源不出（只是噪音），一个源都不剩的分类也不出
+  const categories = feedCategories(folders, feeds)
+    .map(category => ({
+      category: categoryLabel(category.name, lang),
+      feeds: category.feeds
+        .map(feed => {
+          const count = countOf.get(feed.id);
+          return {
+            feed,
+            unseen: count?.unseen ?? 0,
+            today_new: count?.today ?? 0,
+          };
+        })
+        .filter(row => row.unseen > 0 || row.feed.lastError)
+        .sort((a, b) => b.unseen - a.unseen || b.today_new - a.today_new || a.feed.title.localeCompare(b.feed.title))
+        .map(row => {
+          const titles = row.unseen > 0 ? latest(unseenOf.get(row.feed.id) ?? []) : [];
+          return {
+            feed: row.feed.title,
+            unseen: row.unseen,
+            today_new: row.today_new,
+            ...(titles.length ? { latest: titles } : {}),
+            ...(row.feed.lastError
+              ? { failing: pick(lang, { zh: `最近一次拉取失败：${row.feed.lastError}`, en: `Last fetch failed: ${row.feed.lastError}` }) }
+              : {}),
+          };
+        }),
+    }))
+    .filter(category => category.feeds.length > 0);
 
   const lastFetched = feeds.reduce((max, feed) => Math.max(max, feed.lastFetchedAt ?? 0), 0);
   return {
@@ -414,9 +470,12 @@ async function overview(deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown
     ...(isoTime(lastFetched) ? { data_as_of: isoTime(lastFetched) } : {}),
     ...(staleNote ? { data_note: staleNote } : {}),
     note: pick(lang, {
-      zh: '要看某个分类更新了什么，action=list 传 category，某个源传 feed，某段时间传 period。'
+      zh: '没有未看也没拉取失败的源这里不列（total_feeds 是全部源数）；latest 是每个源最新几条未看的标题，全部最多 60 条。'
+        + '要看某个分类更新了什么，action=list 传 category（几个一起看传 categories），某个源传 feed（几个传 feeds），某段时间传 period。'
         + '站点、拉取间隔、是否暂停这些管理信息在 manage_feeds。',
-      en: 'To see what a category has, use action=list with category; for one feed, pass feed; for a time span, pass period. '
+      en: 'Feeds with nothing unseen and no fetch failure are left out here (total_feeds counts every feed); latest is the newest few unseen '
+        + 'titles per feed, at most 60 in all. To see what a category has, use action=list with category (several: categories); '
+        + 'for one feed, pass feed (several: feeds); for a time span, pass period. '
         + 'Management details such as site, fetch interval and paused state are in manage_feeds.',
     }),
   };
@@ -433,112 +492,118 @@ function pickFeed(name: string, feeds: readonly McpFeed[], lang: McpUiLanguage):
   );
 }
 
-/** 截断时报的分布最多列几个来源（按条数从多到少） */
-const BREAKDOWN_FEEDS = 20;
+/** 单个与多个的写法合成一张名单（大小写不同算同一个，保持先后） */
+function namesOf(one: string, many: unknown): string[] {
+  const seen = new Set<string>();
+  return [one, ...asStringArray(many)].map(name => name.trim()).filter(name => {
+    const key = name.toLowerCase();
+    if (!name || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
 
-/** 清单按分类、按来源各有几条（从多到少）；已经限定了的那一维不报 */
-function listBreakdown(
-  views: readonly ItemView[],
-  byCategory: 'category' | null,
-  byFeed: 'feed' | null,
-): { by_category?: { category: string; count: number }[]; by_feed?: { feed: string; category: string; count: number }[] } {
-  const tally = <K extends string>(keyOf: (view: ItemView) => K) => {
-    const counts = new Map<K, { view: ItemView; count: number }>();
-    for (const view of views) {
-      const key = keyOf(view);
-      const hit = counts.get(key);
-      if (hit) hit.count += 1;
-      else counts.set(key, { view, count: 1 });
-    }
-    return [...counts.values()].sort((a, b) => b.count - a.count);
-  };
-  return {
-    ...(byCategory ? { by_category: tally(view => view.category).map(({ view, count }) => ({ category: view.category, count })) } : {}),
-    ...(byFeed ? {
-      by_feed: tally(view => view.feed).slice(0, BREAKDOWN_FEEDS)
-        .map(({ view, count }) => ({ feed: view.feed, category: view.category, count })),
-    } : {}),
-  };
+/** 有没有传 offset（翻页）：传了就按精简行一页页给，不走分组概况 */
+function hasOffset(args: Record<string, unknown>): boolean {
+  return typeof args.offset === 'number' || asString(args.offset).trim() !== '';
+}
+
+interface ListInput {
+  category: string;
+  feed: string;
+  categories: unknown;
+  feeds: unknown;
+  period: string;
+  query: string;
 }
 
 async function listItems(
   args: Record<string, unknown>,
   deps: McpToolDeps,
-  input: { category: string; feed: string; period: string; query: string },
+  input: ListInput,
   lang: McpUiLanguage,
 ): Promise<unknown> {
   const staleNote = await pullDueFeeds(deps, lang);
   const [feeds, folders] = await Promise.all([deps.listFeeds(), deps.listFeedFolders()]);
   const categories = feedCategories(folders, feeds, true);
   const categoryOf = categoryLookup(categories);
-  const category = input.category ? pickCategory(input.category, categories, lang) : null;
-  const feed = input.feed ? pickFeed(input.feed, feeds, lang) : null;
-  if (feed && category && categoryOf(feed.id) !== category.name) {
-    const wanted = categoryLabel(category.name, lang);
-    const actual = categoryLabel(categoryOf(feed.id), lang);
-    throw new McpToolError(pick(lang, {
-      zh: `来源「${feed.title}」不在分类「${wanted}」里，它在「${actual}」。只传其中一个，或换成对的分类。`,
-      en: `Feed "${feed.title}" is not in category "${wanted}"; it is in "${actual}". Pass only one of them, or use the right category.`,
-    }));
+  const pickedCategories = namesOf(input.category, input.categories).map(name => pickCategory(name, categories, lang));
+  const pickedFeeds = namesOf(input.feed, input.feeds).map(name => pickFeed(name, feeds, lang));
+  // 单个分类 + 单个源：源不在这个分类里多半是认错了，说出它在哪；多个时取并集，不查冲突
+  if (pickedCategories.length === 1 && pickedFeeds.length === 1) {
+    const [category] = pickedCategories;
+    const [feed] = pickedFeeds;
+    if (categoryOf(feed.id) !== category.name) {
+      const wanted = categoryLabel(category.name, lang);
+      const actual = categoryLabel(categoryOf(feed.id), lang);
+      throw new McpToolError(pick(lang, {
+        zh: `来源「${feed.title}」不在分类「${wanted}」里，它在「${actual}」。只传其中一个，或换成对的分类。`,
+        en: `Feed "${feed.title}" is not in category "${wanted}"; it is in "${actual}". Pass only one of them, or use the right category.`,
+      }));
+    }
   }
   const range = input.period ? parsePeriod(input.period, Date.now(), lang) : null;
   // 按时间回看、按关键词回想，都奔着「我记得有一篇」去，没传 status 就放宽到全部
   const status = statusesArg(asString(args.status), Boolean(input.period || input.query), lang);
 
-  const items = await deps.listFeedItems({
-    ...(feed ? { feedId: feed.id } : {}),
-    ...(category && !feed ? { feedIds: category.feeds.map(member => member.id) } : {}),
+  // 范围：一个源（单分类单源时源已在分类里，等于只看这个源）走 feedId；否则分类里的源 ∪ 点名的源
+  const singleFeed = pickedFeeds.length === 1 && pickedCategories.length <= 1 ? pickedFeeds[0] : null;
+  const scopeIds = singleFeed || (!pickedFeeds.length && !pickedCategories.length) ? null : [...new Set([
+    ...pickedCategories.flatMap(category => category.feeds.map(member => member.id)),
+    ...pickedFeeds.map(feed => feed.id),
+  ])];
+
+  const fetched = await deps.listFeedItems({
+    ...(singleFeed ? { feedId: singleFeed.id } : {}),
+    ...(scopeIds ? { feedIds: scopeIds } : {}),
     ...(status.statuses ? { statuses: status.statuses } : {}),
     ...(range ? { since: range.since, until: range.until } : {}),
     ...(input.query ? { query: input.query } : {}),
     limit: LIST_CAP,
   });
-
-  const detailed = formatArg(args) === 'detailed';
-  const feedName = new Map(feeds.map(item => [item.id, item.title]));
-  const topicOf = await topicLookup(items, deps);
-  const unknownFeed = pick(lang, { zh: '未知来源', en: 'Unknown feed' });
-  const allViews = items.map(item =>
-    itemView(item, id => feedName.get(id) ?? unknownFeed, categoryOf, topicOf, detailed, lang, range ?? undefined));
+  const capped = fetched.length >= LIST_CAP;
   // 按时间看时，新关注源补拉的旧文章默认不列、不算数：它们发布得早，只是刚拉到本机，速递也不收；
-  // 混在里面会占满 30 条的名额（写速递时一个源 20 条里 19 条是旧的）
+  // 混在里面会挤满清单（写速递时一个源 20 条里 19 条是旧的）
   const includeOld = boolArg(args.include_old ?? args.includeOld);
-  const views = range && !includeOld ? allViews.filter(view => !view.old) : allViews;
-  const oldSkipped = allViews.length - views.length;
-  const offset = spanArg(args.offset, 0, views.length);
-  const rest = views.slice(offset);
-  const nextOffset = offset + LIST_LIMIT;
-  const page = truncateList(
-    rest,
-    LIST_LIMIT,
-    pick(lang, {
-      zh: `照 by_category / by_feed 按分类或来源分开列，或传 offset=${nextOffset} 接着列下一页`,
-      en: `list category by category or feed by feed from by_category / by_feed, or pass offset=${nextOffset} for the next page`,
-    }),
-    lang,
-  );
-  // 截断时给分布：模型据此决定按哪个分类、哪个源分开列，不用先去 manage_feeds 查有哪些源、再挨个试空的
-  const breakdown = page.note ? listBreakdown(views, category ? null : 'category', feed ? null : 'feed') : null;
+  const items = range && !includeOld
+    ? fetched.filter(item => !isBackfill(item, { start: range.since, end: range.until }))
+    : fetched;
+  const oldSkipped = fetched.length - items.length;
+  const total = items.length;
 
-  // 不指定源时把拉取失败的源附在末尾（原 overview 的这一块）；限了分类就只报这个分类里的
-  const failing = feed ? [] : feeds
-    .filter(item => item.lastError && (!category || category.feeds.some(member => member.id === item.id)))
+  const feedName = new Map(feeds.map(item => [item.id, item.title]));
+  const unknownFeed = pick(lang, { zh: '未知来源', en: 'Unknown feed' });
+  const nameOfFeed = (id: string) => feedName.get(id) ?? unknownFeed;
+  // 翻页按完整行走（带摘要，每页 LIST_FULL 条）：逐条过完、写速递拿素材都要看摘要
+  const paging = hasOffset(args);
+  const tier = paging ? 'full' : listTier(total, { full: LIST_FULL, compact: LIST_COMPACT });
+
+  // 只点了源、没点分类时不附拉取失败的源；否则只报范围里的
+  const failing = pickedFeeds.length && !pickedCategories.length ? [] : feeds
+    .filter(item => item.lastError && (!scopeIds || scopeIds.includes(item.id)))
     .map(item => ({ feed: item.title, reason: item.lastError! }));
 
-  return {
-    filter: {
-      ...(category ? { category: categoryLabel(category.name, lang) } : {}),
-      ...(feed ? { feed: feed.title } : {}),
-      ...(range ? { period: range.label } : {}),
-      ...(input.query ? { query: input.query } : {}),
-      status: status.label,
-    },
-    count: views.length,
-    ...(offset ? { offset } : {}),
-    items: page.items,
-    ...(page.note ? { truncated: page.note } : {}),
-    ...(breakdown?.by_category ? { by_category: breakdown.by_category } : {}),
-    ...(breakdown?.by_feed ? { by_feed: breakdown.by_feed } : {}),
+  const filter = {
+    ...(pickedCategories.length === 1 ? { category: categoryLabel(pickedCategories[0].name, lang) } : {}),
+    ...(pickedCategories.length > 1 ? { categories: pickedCategories.map(category => categoryLabel(category.name, lang)) } : {}),
+    ...(pickedFeeds.length === 1 ? { feed: pickedFeeds[0].title } : {}),
+    ...(pickedFeeds.length > 1 ? { feeds: pickedFeeds.map(feed => feed.title) } : {}),
+    ...(range ? { period: range.label } : {}),
+    ...(input.query ? { query: input.query } : {}),
+    status: status.label,
+  };
+  const cappedText = capped ? pick(lang, {
+    zh: `命中至少 ${LIST_CAP} 条（只取了最新的 ${LIST_CAP} 条，count 不是精确总数）。`,
+    en: `At least ${LIST_CAP} items matched (only the newest ${LIST_CAP} were fetched, so count is not exact). `,
+  }) : '';
+  const listNote = pick(lang, {
+    zh: '列清单不改状态。要读某一篇的全文，把它的 item 短 ID 传回 check_feeds（action=read）；'
+      + '要把它收进主题，把短 ID 交给 manage_topics 的 move；要标已看或删除，直接把范围交给 manage_feeds 的 mark，不用先列清单。',
+    en: 'Listing does not change status. To read one in full, pass its item short ID back to check_feeds (action=read); '
+      + 'to save it into a topic, give the short ID to manage_topics move; to mark seen or delete, pass the scope straight to '
+      + 'manage_feeds mark — no need to list first.',
+  });
+  const tail = {
     ...(oldSkipped ? {
       old_skipped: pick(lang, {
         zh: `另有 ${oldSkipped} 条是新关注源补拉的旧文章，没列也没算进条数（速递不收）；确实要看传 include_old: true`,
@@ -547,18 +612,119 @@ async function listItems(
     } : {}),
     ...(failing.length ? { failing_feeds: failing } : {}),
     ...(staleNote ? { data_note: staleNote } : {}),
-    note: input.query && page.total === 0 ? pick(lang, {
+  };
+
+  if (tier === 'summary') {
+    const byCategory = new Map<string, Map<string, McpFeedItem[]>>();
+    for (const item of items) {
+      const name = categoryOf(item.feedId);
+      const group = byCategory.get(name) ?? new Map<string, McpFeedItem[]>();
+      byCategory.set(name, group);
+      const list = group.get(item.feedId);
+      if (list) list.push(item);
+      else group.set(item.feedId, [item]);
+    }
+    const latest = latestAllocator();
+    const groups = [...byCategory.entries()]
+      .map(([name, members]) => ({
+        name,
+        count: [...members.values()].reduce((sum, list) => sum + list.length, 0),
+        feeds: [...members.entries()]
+          .map(([feedId, list]) => ({ feedId, list }))
+          .sort((a, b) => b.list.length - a.list.length || nameOfFeed(a.feedId).localeCompare(nameOfFeed(b.feedId))),
+      }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+      .map(group => ({
+        category: categoryLabel(group.name, lang),
+        count: group.count,
+        feeds: group.feeds.map(({ feedId, list }) => {
+          const titles = latest(list);
+          return { feed: nameOfFeed(feedId), count: list.length, ...(titles.length ? { latest: titles } : {}) };
+        }),
+      }));
+
+    // 展开的照抄调用：带上本次的 period / query / status；只剩一个分类时按源展开才缩得小
+    const carried = {
+      ...(asString(args.status).trim() ? { status: status.label } : {}),
+      ...(input.period ? { period: input.period } : {}),
+      ...(input.query ? { query: input.query } : {}),
+    };
+    const byFeed = groups.length === 1;
+    const call = JSON.stringify({
+      action: 'list',
+      ...carried,
+      ...(byFeed
+        ? { feed: pick(lang, { zh: '<源名>', en: '<feed name>' }) }
+        : { category: pick(lang, { zh: '<分类名>', en: '<category name>' }) }),
+    });
+    return {
+      filter,
+      count: total,
+      ...(capped ? { count_capped: true } : {}),
+      mode: 'summary',
+      groups,
+      expand: pick(lang, {
+        zh: `条目太多不平铺，这里是按分类 → 源的分布，每个源附最新几条标题（全部最多 ${LATEST_TOTAL} 条）。`
+          + `要看某个${byFeed ? '源' : '分类'}的清单照抄 ${call}，换上${byFeed ? '源名' : '分类名'}；`
+          + `要逐条过完就按${byFeed ? '源' : '分类'}展开，再用 offset 翻页（每页 ${LIST_FULL} 条，带摘要）。`,
+        en: `Too many items to list flat; here is the spread by category → feed, each feed with its newest few titles (at most ${LATEST_TOTAL} in all). `
+          + `To list one ${byFeed ? 'feed' : 'category'}, copy ${call} with the ${byFeed ? 'feed' : 'category'} name filled in; `
+          + `to go through every item, expand by ${byFeed ? 'feed' : 'category'} and page with offset (${LIST_FULL} per page, with summaries).`,
+      }),
+      ...tail,
+      note: cappedText + pick(lang, {
+        zh: '先把分布告诉用户，按用户关心的分类展开。',
+        en: 'Tell the user the spread first, then expand the categories they care about. ',
+      }) + listNote,
+    };
+  }
+
+  const detailed = formatArg(args) === 'detailed';
+  const offset = paging ? spanArg(args.offset, 0, Number.MAX_SAFE_INTEGER) : 0;
+  const shown = paging ? items.slice(offset, offset + LIST_FULL) : items;
+  const topicOf = await topicLookup(shown, deps);
+  const views = shown.map(item =>
+    itemView(item, nameOfFeed, categoryOf, topicOf, detailed && tier === 'full', lang, range ?? undefined));
+  const nextOffset = paging && offset + LIST_FULL < total ? offset + LIST_FULL : null;
+
+  if (tier === 'compact') {
+    const byCategory = new Map<string, number>();
+    for (const item of items) byCategory.set(categoryOf(item.feedId), (byCategory.get(categoryOf(item.feedId)) ?? 0) + 1);
+    return {
+      filter,
+      count: total,
+      ...(capped ? { count_capped: true } : {}),
+      mode: 'compact',
+      by_category: [...byCategory.entries()]
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .map(([name, count]) => ({ category: categoryLabel(name, lang), count })),
+      items: views.map(compactView),
+      ...tail,
+      note: cappedText + pick(lang, {
+        zh: `精简清单不带摘要和链接；要带摘要逐页看，传 offset（从 0 开始，每页 ${LIST_FULL} 条）。`,
+        en: `The compact list carries no summaries or links; to page through with summaries, pass offset (from 0, ${LIST_FULL} per page). `,
+      }) + listNote,
+    };
+  }
+
+  return {
+    filter,
+    count: total,
+    ...(capped ? { count_capped: true } : {}),
+    ...(paging ? { offset } : {}),
+    items: views,
+    ...(nextOffset !== null ? { next_offset: nextOffset } : {}),
+    ...tail,
+    note: input.query && total === 0 ? pick(lang, {
       zh: `订阅里没找到「${input.query}」（按词匹配：每个词都要出现在标题或摘要里）。换个说法（同义词、更短的词）再搜一次，`
         + '或者去掉 category / feed / period 限定放宽范围；已经收进主题的文章用 browse_topics 的 search 找。不要直接回用户「没有」。',
       en: `Nothing in feeds matched "${input.query}" (every word must appear in the title or summary). Search again with different `
         + 'wording (synonyms, shorter words), or drop the category / feed / period filter; for articles already saved into a topic, '
         + 'use browse_topics search. Do not just tell the user there is nothing.',
-    }) : pick(lang, {
-      zh: '列清单不改状态。要读某一篇的全文，把它的 item 短 ID 传回 check_feeds（action=read）；'
-        + '要把它收进主题，把短 ID 交给 manage_topics 的 move。',
-      en: 'Listing does not change status. To read one in full, pass its item short ID back to check_feeds (action=read); '
-        + 'to save it into a topic, give the short ID to manage_topics move.',
-    }),
+    }) : cappedText + (nextOffset !== null ? pick(lang, {
+      zh: `还没列完，把 next_offset=${nextOffset} 填进 offset 接着看。`,
+      en: `Not done yet; pass next_offset=${nextOffset} as offset to continue. `,
+    }) : '') + listNote,
   };
 }
 
@@ -749,8 +915,8 @@ const ACTIONS: readonly ReadAction[] = [
   {
     action: 'list',
     usage: {
-      zh: '有什么更新：什么都不传 = 未看概况，category / feed / period / query / status 可叠加筛条目',
-      en: 'what\'s new: nothing = overview of unseen updates; category / feed / period / query / status filter items',
+      zh: '有什么更新：什么都不传（或只传 status=unseen）= 未看概况，category(categories) / feed(feeds) / period / query / status 可叠加筛条目，offset 翻页',
+      en: 'what\'s new: nothing (or only status=unseen) = overview of unseen updates; category(categories) / feed(feeds) / period / query / status filter items, offset pages',
     },
   },
   {
@@ -764,7 +930,7 @@ const ACTIONS: readonly ReadAction[] = [
 
 /** 每个 action 认哪些参数，其余传了就忽略并注明（camelCase 是模型偶尔抄错的写法，照收） */
 const ACTION_ARGS: Record<string, readonly string[]> = {
-  list: ['category', 'feed', 'period', 'query', 'status', 'offset', 'include_old', 'includeOld'],
+  list: ['category', 'categories', 'feed', 'feeds', 'period', 'query', 'status', 'offset', 'include_old', 'includeOld'],
   read: ['item', 'digest', 'offset', 'max_chars', 'maxChars', 'mark_seen', 'markSeen'],
 };
 
@@ -794,14 +960,18 @@ export async function checkFeeds(
     return withIgnored(readItem(item, args, deps, lang), note);
   }
 
-  const input = {
+  const input: ListInput = {
     category: asString(args.category).trim(),
     feed: asString(args.feed).trim(),
+    categories: args.categories,
+    feeds: args.feeds,
     period: asString(args.period).trim(),
     query: asString(args.query).trim(),
   };
-  // 什么都不传 = 未看的更新概况（原 overview）
-  if (!input.category && !input.feed && !input.period && !input.query && !asString(args.status).trim()) {
+  // 什么都不传、只传 status=unseen 是同一个意思，一律给未看的更新概况
+  const statusText = asString(args.status).trim().toLowerCase();
+  const scoped = input.category || input.feed || asStringArray(input.categories).length || asStringArray(input.feeds).length;
+  if (!scoped && !input.period && !input.query && (!statusText || statusText === 'unseen') && !hasOffset(args)) {
     return withIgnored(overview(deps, lang), note);
   }
   return withIgnored(listItems(args, deps, input, lang), note);

@@ -11,6 +11,7 @@ import type {
   McpChunk,
   McpFeed,
   McpFeedItem,
+  McpFeedItemQuery,
   McpSearchResult,
   McpToolDeps,
   McpTopic,
@@ -48,6 +49,15 @@ export function feed(patch: Partial<McpFeed> & { id: string }): McpFeed {
 
 export function feedItem(patch: Partial<McpFeedItem> & { id: string }): McpFeedItem {
   return { feedId: 'f1', title: patch.id, fetchedAt: 0, status: 'unseen', ...patch };
+}
+
+/** 一个照查询条件真筛的 listFeedItems：按 feedId / feedIds / statuses / limit 筛，保持入参顺序（当作已按时间倒序） */
+export function feedItemSource(items: readonly McpFeedItem[]): (query: McpFeedItemQuery) => Promise<McpFeedItem[]> {
+  return async query => items
+    .filter(item => !query.feedId || item.feedId === query.feedId)
+    .filter(item => !query.feedIds || query.feedIds.includes(item.feedId))
+    .filter(item => !query.statuses || query.statuses.includes(item.status))
+    .slice(0, query.limit ?? Infinity);
 }
 
 /**
