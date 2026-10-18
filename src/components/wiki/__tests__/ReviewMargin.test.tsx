@@ -58,9 +58,9 @@ describe('ReviewMargin（边看批注边编辑）', () => {
     expect(screen.getByText('AI 删除')).toBeInTheDocument();
   });
 
-  it('全部撤销：AI 的改动全部退回', async () => {
+  it('全部拒绝：AI 的改动全部退回', async () => {
     const { onChange } = setup('一。\n\n二。', '一改。\n\n二。\n\n三。');
-    fireEvent.click(await screen.findByRole('button', { name: '全部撤销' }));
+    fireEvent.click(await screen.findByRole('button', { name: '全部拒绝' }));
     await waitFor(() => expect(onChange).toHaveBeenLastCalledWith('一。\n\n二。'));
   });
 });

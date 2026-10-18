@@ -35,6 +35,8 @@ const NOTE_OVERHANG = 32;
 
 type Row = { key: string; content: ReactNode; change?: ReviewChange };
 
+const MODULE_FENCE = /^\s*(`{3,}|~{3,})reading-module\b/;
+
 /**
  * 正文：没有待审查条目时就是常驻编辑器（批 3 之前是一整块 WikiMarkdown）；有条目时按
  * reviewBlocks 的切法逐块渲染——审查期间正文只读，改动标在正文里、批注卡放在右边一列（AnnotatedBody）。
@@ -127,7 +129,8 @@ export function ReviewBody({ content, body, editor, names, fromType, rel, change
           return <WikiEditor key={key} document={{ type: 'doc', content: [JSON.parse(text)] }} {...shared} />;
         }
         if (kind === 'frontmatter') return null;
-        if (blockEditor || mark) return <WikiEditor key={key} body={text} {...shared} />;
+        // 自定义模块只有编辑器那套节点画得出来（WikiMarkdown 会画成空白）
+        if (blockEditor || mark || MODULE_FENCE.test(text)) return <WikiEditor key={key} body={text} {...shared} />;
         return <WikiMarkdown key={key} body={text} names={names} fromType={fromType} rel={rel} onOpenPage={onOpenPage} onOpenBook={onOpenBook} />;
       }}
       showNoteLabel={t('review.showNote')}

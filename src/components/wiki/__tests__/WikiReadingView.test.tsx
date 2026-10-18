@@ -433,7 +433,7 @@ describe('WikiReadingView', () => {
 
     it('全部保留：快照对齐到当前全文，提示条与批注一起消失', async () => {
       await openWithRow({ rel: REL, reviewSnapshot: SNAPSHOT, reviewedAt: 1, editedByUser: true });
-      fireEvent.click(await screen.findByText('全部保留'));
+      fireEvent.click(await screen.findByText('全部接受'));
       await waitFor(() => expect(review.markReviewed).toHaveBeenCalledWith('/wiki', REL, CURRENT));
       await waitFor(() => expect(screen.queryByText(/AI 改动待确认/)).toBeNull());
       expect(screen.queryByRole('button', { name: '保留' })).toBeNull();
