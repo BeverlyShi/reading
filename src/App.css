@@ -16,6 +16,8 @@
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
   --color-link: var(--link);
+  --color-review: var(--review);
+  --color-review-soft: var(--review-soft);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
@@ -64,6 +66,12 @@
   --primary-foreground: oklch(0.985 0 0);
   /* 2026-10-15 正文里能点走的东西（页面链接、书链接、网址、出处角标）单独一个蓝，与近黑正文分开；按钮与强调仍是近黑 primary */
   --link: #3457D5;
+  /* 2026-10-18 AI 改动批注：淡蓝一套（新加的字底色 + 下划线、删掉的字灰字淡蓝划线、批注小圆点）；按钮仍是近黑 */
+  --review: #7FA3EC;
+  --review-soft: #EAF1FD;
+  --review-strong: #D8E5FB;
+  --review-line: #A9C2F2;
+  --review-del: #66748F;
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
   --muted: oklch(0.97 0 0);
@@ -486,3 +494,39 @@ body {
   .cite-glow { animation: none; opacity: .75; }
   .cite-flash { animation: none; }
 }
+
+/* AI 改动批注：正文里改过的字（reviewMarks 的装饰）。卡片被点中时那一块加深一档 */
+.review-ins {
+  background: var(--review-soft);
+  box-shadow: inset 0 -1.5px 0 var(--review-line);
+  border-radius: 2px;
+  transition: background-color .15s;
+}
+.review-del {
+  color: var(--review-del);
+  text-decoration: line-through;
+  text-decoration-color: var(--review);
+  text-decoration-thickness: 1.5px;
+  border-radius: 2px;
+  transition: background-color .15s;
+}
+[data-review-active] .review-ins, .review-ins.review-active { background: var(--review-strong); }
+[data-review-active] .review-del, .review-del.review-active { background: var(--review-soft); }
+/* 边看批注边编辑：被 AI 删掉的整段画在原位（不可编辑），新加的图片等非文字块描一圈淡蓝 */
+.review-del-block {
+  color: var(--review-del);
+  text-decoration: line-through;
+  text-decoration-color: var(--review);
+  text-decoration-thickness: 1.5px;
+  user-select: none;
+  border-radius: 4px;
+  transition: background-color .15s;
+}
+.review-del-block.review-active { background: var(--review-soft); }
+.review-ins-block:not(p):not(h1):not(h2):not(h3):not(h4):not(h5):not(h6) { outline: 1.5px solid var(--review-line); outline-offset: 2px; border-radius: 4px; }
+
+/* 批注展开时正文逐块渲染，每块自成一份 prose，首尾外边距被 prose 清零，段与段会贴在一起：
+   在这里把段落类的下边距、标题的上边距补回 prose-sm 的值（批注做进常驻编辑器后这段可删） */
+[data-review-body] .prose > :is(p, ul, ol, blockquote, pre, table, figure, hr):last-child { margin-bottom: 1.1428571em; }
+[data-review-body] .prose > :is(h1, h2):first-child { margin-top: 1.6em; }
+[data-review-body] .prose > :is(h3, h4, h5, h6):first-child { margin-top: 1.4em; }

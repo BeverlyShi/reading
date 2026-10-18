@@ -21,8 +21,9 @@ import { checkDigest, feedRefsOf } from './digestRules.js';
 import { pick } from './lang.js';
 import { McpToolError, type McpFeedItem, type McpToolDeps } from './types.js';
 
-/** MCP 写入的速递都记成定时任务生成（将来内置 agent 记 builtin） */
+/** MCP 写入的速递记成定时任务生成；app 内置助手写的记 builtin（助手调工具时带上 generator: 'builtin'） */
 const GENERATOR = 'claude-scheduled';
+const BUILTIN_GENERATOR = 'builtin';
 
 export async function writeFeedDigest(
   args: Record<string, unknown>,
@@ -68,7 +69,7 @@ export async function writeFeedDigest(
     windowStart: window.start,
     windowEnd: window.end,
     generatedAt: now,
-    generator: GENERATOR,
+    generator: args.generator === BUILTIN_GENERATOR ? BUILTIN_GENERATOR : GENERATOR,
     editedByUser,
   }, body));
 
@@ -83,9 +84,9 @@ export async function writeFeedDigest(
     window_items: items.length,
     ...(editedByUser ? { edited_by_user: true } : {}),
     note: pick(lang, {
-      zh: `${existing ? '已覆盖这一天原来的速递。' : '已写入。'}打开 Reading 的 订阅 › 动态 就能看到。`
+      zh: `${existing ? '已覆盖这一天原来的速递。' : '已写入。'}打开 Reading 的 订阅 › 每日速递 就能看到。`
         + (editedByUser ? '用户改过这一天的速递：告诉用户，他改过的地方会以批注显示，可以逐条保留或撤销。' : ''),
-      en: `${existing ? 'Replaced the existing briefing for that day.' : 'Written.'} Open Feeds › Updates in Reading to see it.`
+      en: `${existing ? 'Replaced the existing briefing for that day.' : 'Written.'} Open Feeds › Daily digest in Reading to see it.`
         + (editedByUser ? ' The user had edited this day\'s briefing: tell them their changes show up as annotations they can keep or undo one by one.' : ''),
     }),
   };

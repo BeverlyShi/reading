@@ -2,6 +2,7 @@
  * EditorBubbleMenu — 选中文本时浮出的行内工具条（wiki 编辑器 · 输出 tab 共用）
  *
  * 与 `/` 菜单（slashMenu）互补：那个管「另起一个块」，这个管「改已经选中的这一段」。
+ * 「AI 伴读」恒排最后（给了 onAskAi 才出，即桌面 app 里）：把选中的这段带进助手输入框，见 services/aiCompanion。
  * 「引用」恒排第一（给了 onCite 才出）：把选中的这一段作为引用块落进总结——选取态里直接插进
  * 正在写的那篇，否则 WikiEditor 展开「引用到…」菜单；加粗、斜体、链接三项两种编辑器都给。
  * 菜单项是一张表，按 kind 过滤（同 slashMenu 的口径）。只读页没有这只菜单，「引用」在 ReadOnlySelectionBar。
@@ -19,6 +20,7 @@ import { Bold, Italic, Link2, TextQuote, Trash2, type LucideIcon } from 'lucide-
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import i18n from '@/i18n';
+import { AiCompanionIcon } from '@/components/agent/AiCompanionIcon';
 import type { SlashKind } from './slashMenu';
 
 type ShouldShow = NonNullable<BubbleMenuProps['shouldShow']>;
@@ -102,7 +104,7 @@ export function bubbleItems(kind: SlashKind): BubbleItem[] {
   return BUBBLE_ITEMS.filter(item => !item.kinds || item.kinds.includes(kind));
 }
 
-export function EditorBubbleMenu({ editor, kind, suppressed = false, onCite }: {
+export function EditorBubbleMenu({ editor, kind, suppressed = false, onCite, onAskAi }: {
   /** 编辑器还没挂好就给 null，这里自己兜住 */
   editor: Editor | null;
   /** 编辑的是 wiki 正文还是输出文档：决定出哪几项 */
@@ -111,6 +113,8 @@ export function EditorBubbleMenu({ editor, kind, suppressed = false, onCite }: {
   suppressed?: boolean;
   /** 「引用」被点；不给（待审查页，块 id 写不进去）就不出这一项 */
   onCite?: () => void;
+  /** 「AI 伴读」被点；不给（不在桌面 app 里）就不出这一项 */
+  onAskAi?: () => void;
 }) {
   const { t } = useTranslation('editor');
   // 激活态要跟着每次事务重算，不然点完加粗按钮的高亮不亮
@@ -159,6 +163,21 @@ export function EditorBubbleMenu({ editor, kind, suppressed = false, onCite }: {
           </Fragment>
         );
       })}
+      {onAskAi && (
+        <>
+          <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border" />
+          <button
+            type="button"
+            title={t('bubble.ask')}
+            onMouseDown={e => e.preventDefault()}
+            onClick={onAskAi}
+            className="flex h-6 items-center gap-1 rounded-md px-2 text-xs text-foreground transition-colors hover:bg-muted"
+          >
+            <AiCompanionIcon />
+            {t('bubble.ask')}
+          </button>
+        </>
+      )}
     </BubbleMenu>
   );
 }

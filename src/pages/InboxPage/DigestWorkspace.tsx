@@ -182,6 +182,14 @@ export function DigestWorkspace({
     else onOpenItemPage(request.itemId);
   }, [request, tabs.restored, enabled, openItem, onOpenItemPage]);
 
+  // 别处要开某一天的速递（助手写完速递的页面卡片等）：开成那一天的标签
+  const digestRequest = useFeedTabRequestStore(s => s.digest);
+  useEffect(() => {
+    if (!digestRequest || (enabled && !tabs.restored)) return;
+    useFeedTabRequestStore.getState().clearDigest(digestRequest.seq);
+    openDate(digestRequest.date);
+  }, [digestRequest, tabs.restored, enabled, openDate]);
+
   const onTabDrop = useCallback((tabId: string, target: TabDropTarget) => {
     if (target.kind === 'edge') {
       dispatch({ type: 'split', tabId, side: target.side });

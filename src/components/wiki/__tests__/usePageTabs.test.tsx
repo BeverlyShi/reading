@@ -5,6 +5,10 @@ import { createTabsState, tabsReducer } from '../pageTabs';
 import { serializeTabs, topicTabsStorageKey } from '../pageTabsStorage';
 import { usePageTabs } from '../usePageTabs';
 
+// 发布给 get_app_context 的那一下：只看调用，不拉起真的组装
+const publishPageTabs = vi.hoisted(() => vi.fn());
+vi.mock('@/services/appContextService', () => ({ publishPageTabs }));
+
 const MAIN = 'questions/久期是什么.md';
 const A = 'concepts/某个概念.md';
 const all = () => true;
@@ -48,5 +52,39 @@ describe('usePageTabs · 持久化', () => {
     expect(result.current.state.panes[0].tabs.map(tab => tab.rel)).toEqual([MAIN, 'entities/某个人.md']);
     expect(localStorage.getItem(key)).toBe(before);
     expect(localStorage.length).toBe(1);
+  });
+});
+
+describe('usePageTabs · 报给 get_app_context', () => {
+  const original = window.matchMedia;
+  const mockWide = (matches: boolean) => {
+    window.matchMedia = vi.fn().mockReturnValue({
+      matches,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }) as unknown as typeof window.matchMedia;
+  };
+  beforeEach(() => publishPageTabs.mockClear());
+  afterEach(() => { window.matchMedia = original; });
+
+  it('状态一变就按宿主 rel 发布，卸载时清掉自己那份（带同一个身份）', () => {
+    mockWide(true);
+    const { result, unmount } = renderHook(() => usePageTabs(MAIN));
+    act(() => result.current.openPeek(A));
+    const [rel, state, owner] = publishPageTabs.mock.calls[publishPageTabs.mock.calls.length - 1];
+    expect(rel).toBe(MAIN);
+    expect(state.panes[0].tabs.map((tab: { rel: string }) => tab.rel)).toEqual([MAIN, A]);
+    expect(owner).toBeTypeOf('object');
+
+    publishPageTabs.mockClear();
+    unmount();
+    expect(publishPageTabs).toHaveBeenCalledWith(MAIN, null, owner);
+  });
+
+  it('窄屏没启用标签：只报 null', () => {
+    mockWide(false);
+    renderHook(() => usePageTabs(MAIN));
+    expect(publishPageTabs.mock.calls.length).toBeGreaterThan(0);
+    for (const [, state] of publishPageTabs.mock.calls) expect(state).toBeNull();
   });
 });

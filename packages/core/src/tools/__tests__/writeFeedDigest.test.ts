@@ -73,7 +73,7 @@ describe('write_feed_digest', () => {
       overwritten: false,
       cited_items: ['aaaa1111', 'bbbb2222'],
     });
-    expect(result.note).toMatch(/订阅 › 动态/);
+    expect(result.note).toMatch(/订阅 › 每日速递/);
   });
 
   it('同一天已有没被改过的旧稿 → 覆盖并说明', async () => {
@@ -143,7 +143,7 @@ describe('write_feed_digest', () => {
   it('英文界面：返回提示、缺参数、日期、用户改过都说英文', async () => {
     const en = (patch = {}) => writing({ uiLanguage: async () => 'en', ...patch });
     const result = await writeFeedDigest({ markdown: BODY }, en(), NOW) as { note: string };
-    expect(result.note).toBe('Written. Open Feeds › Updates in Reading to see it.');
+    expect(result.note).toBe('Written. Open Feeds › Daily digest in Reading to see it.');
     await expect(writeFeedDigest({}, en(), NOW)).rejects.toThrow(/^Missing the body parameter/);
     await expect(writeFeedDigest({ markdown: BODY, date: '10/10' }, en(), NOW)).rejects.toThrow(/^Unrecognized date "10\/10"/);
     const edited = { ...prev, date: '2026-10-10', meta: { ...prev.meta, date: '2026-10-10', editedByUser: true } };

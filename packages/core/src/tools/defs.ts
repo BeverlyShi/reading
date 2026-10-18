@@ -108,11 +108,11 @@ export const TOOLS: McpToolDef[] = [
 2. \`action\` 必传，只能二选一。
    1. \`list\` 用来处理「有什么更新、有没有某一篇」的问题。按 \`category\`、\`feed\`、\`period\`、\`query\`、\`status\` 筛，可以叠加；什么都不传等于只看未看：
       1. 什么都不传或只传 \`status=unseen\`，都给未看的更新概况：按分类、再按订阅源分组，每个源给未看几条和最新几条未看的标题（全部最多 60 条）；没有未看的源不列；末尾给数据截至时间，以及拉取失败的源和原因。
-      2. 传 \`period\` 则看这段时间的更新，自动放宽到全部状态（按时间回看本来就该看到已看的）。今天、昨天、近一周可以直接填，也可以填到分钟的区间。新关注一个源时会顺带拉回一批旧文章，发布时间比这段时间早两天以上的带 \`old\` 标记，速递不收。
+      2. 传 \`period\` 则看这段时间的更新，自动放宽到全部状态（按时间回看本来就该看到已看的）。今天、昨天、近一周可以直接填，也可以填到分钟的区间。新关注一个源时会顺带拉回一批旧文章（发布时间比这段时间早两天以上），按时间看时默认不列、也不算进条数，只说略过了几条；确实要看传 \`include_old: true\`，这时它们带 \`old\` 标记，速递不收。
       3. 传 \`category\` 或 \`feed\` 则只看这个分类或这个源，名字模糊匹配；一次看几个分类、几个源传 \`categories\`、\`feeds\`（数组），和 \`category\`、\`feed\` 取并集。
       4. 传 \`query\` 则按关键词找条目，只搜标题和摘要，不搜全文，也自动放宽到全部状态。空格分开的几个词要全部命中，引号括起的整句算一个词。用户问「X 收录了没有、在哪个主题」，就用它找到那一条看状态。
       5. 按命中多少分三档返回：30 条以内平铺，每条给条目短 ID、标题、来源、分类、到达时间、一行摘要、状态（已收录的带主题名）；31–100 条给精简清单（短 ID、标题、来源、到达时间、状态，不带摘要），开头附 \`by_category\` 分类分布；超过 100 条不平铺，给 \`groups\` 分组概况（分类 → 源的条数，每个源附最新几条标题）和 \`expand\` 展开方式。命中太多时 \`count\` 封顶 2000 并带 \`count_capped\`。
-      6. 要逐条过完，传 \`offset\` 翻页：按精简清单每页 100 条，\`next_offset\` 是下一页的起点，原样填回；没有 \`next_offset\` 就是最后一页。
+      6. 要逐条过完（比如写速递拿素材），传 \`offset\` 翻页：从 0 开始，按完整行每页 30 条、带摘要，\`next_offset\` 是下一页的起点，原样填回；没有 \`next_offset\` 就是最后一页。
    2. \`read\` 用来处理「这一篇讲了什么」和看速递的问题，\`item\` 和 \`digest\` 必传其中一个。
       1. 传 \`item\` 读一篇文章，填 \`list\` 给的条目短 ID。返回标题、来源、发布时间、链接和正文。库里没有全文时让 app 现抓一次；抓不到就给摘要并注明。正文太长会截断，尾行给下一段的 \`offset\`，原样填回接着读。
       2. 读完默认标已看；写速递时细看某一篇传 \`mark_seen: false\`，不替用户改状态。
@@ -191,7 +191,7 @@ export const TOOLS: McpToolDef[] = [
         },
         offset: {
           type: 'number',
-          description: 'read：从第几个字开始读；list：从第几条开始列（按精简清单每页 100 条）。可选，默认 0；接着读、翻下一页都填上一次返回的 next_offset',
+          description: 'read：从第几个字开始读；list：从第几条开始列（完整行带摘要，每页 30 条）。可选，默认 0；接着读、翻下一页都填上一次返回的 next_offset',
         },
         max_chars: {
           type: 'number',
@@ -201,6 +201,10 @@ export const TOOLS: McpToolDef[] = [
           type: 'string',
           enum: ['concise', 'detailed'],
           description: 'list：返回详略，默认 concise；要拿原文链接再传 detailed',
+        },
+        include_old: {
+          type: 'boolean',
+          description: 'list：传了 period 时，也列出新关注源补拉的旧文章，默认 false；写速递时不要传',
         },
       },
       required: ['action'],
@@ -829,11 +833,11 @@ export const TOOLS_EN: McpToolDef[] = [
 2. \`action\` is required — one of two.
    1. \`list\` answers "what's new, is there an article about X". Filter by \`category\`, \`feed\`, \`period\`, \`query\`, \`status\`, combinable; passing nothing means unseen only:
       1. With nothing passed, or only \`status=unseen\`, you get an overview of unseen updates: grouped by category, then by feed, each feed with its unseen count and the titles of its newest few unseen items (at most 60 in all); feeds with nothing unseen are left out; at the end, how fresh the data is, and the feeds that failed to fetch with the reason.
-      2. With \`period\`, you get updates from that time range, widened to all statuses automatically (looking back by time should include seen items). Today, yesterday and the past week can be passed directly, or a range down to the minute. Newly followed feeds bring in a batch of old articles; those published more than two days before the range carry an \`old\` mark, and briefings skip them.
+      2. With \`period\`, you get updates from that time range, widened to all statuses automatically (looking back by time should include seen items). Today, yesterday and the past week can be passed directly, or a range down to the minute. Newly followed feeds bring in a batch of old articles (published more than two days before the range); when looking by time they are left out by default and not counted, with only a note of how many were skipped. Pass \`include_old: true\` if you really need them; they then carry an \`old\` mark, and briefings skip them.
       3. With \`category\` or \`feed\`, only that category or feed; names are fuzzy-matched. To look at several categories or feeds at once pass \`categories\` / \`feeds\` (arrays); they are unioned with \`category\` / \`feed\`.
       4. With \`query\`, items are found by keyword, searching only titles and summaries, not full text, also widened to all statuses. Space-separated words must all match; a quoted phrase counts as one word. When the user asks "has X been saved, and into which Topic", use it to find that item and check its status.
       5. The shape depends on how many items match: up to 30 are listed flat, each with the item short ID, title, feed, category, arrival time, a one-line summary and status (saved ones with the Topic name); 31–100 come as a compact list (short ID, title, feed, arrival time, status, no summary) headed by a \`by_category\` spread; more than 100 are not listed flat — you get \`groups\` (counts by category → feed, each feed with its newest few titles) and \`expand\` telling you how to drill in. With very many matches \`count\` stops at 2000 and carries \`count_capped\`.
-      6. To go through every item, page with \`offset\`: compact rows, 100 per page; \`next_offset\` is where the next page starts — pass it back unchanged; no \`next_offset\` means the last page.
+      6. To go through every item (for example when gathering briefing material), page with \`offset\`: start at 0, full rows with summaries, 30 per page; \`next_offset\` is where the next page starts — pass it back unchanged; no \`next_offset\` means the last page.
    2. \`read\` answers "what does this one say" and reads the briefing; exactly one of \`item\` and \`digest\` is required.
       1. Pass \`item\` to read one article, using the item short ID from \`list\`. Returns title, feed, publish time, link and body. If the library has no full text, the app fetches it once; if that fails, the summary is returned with a note. Long bodies are cut; the last line gives the next \`offset\` — pass it back unchanged to keep reading.
       2. Reading marks the item as seen by default; when looking at an article closely while writing the briefing, pass \`mark_seen: false\` so the user's status isn't changed.
@@ -912,7 +916,7 @@ export const TOOLS_EN: McpToolDef[] = [
         },
         offset: {
           type: 'number',
-          description: 'read: character offset to start from; list: item offset to list from (compact rows, 100 per page). Optional, default 0; to keep reading or get the next page pass the next_offset from the previous result',
+          description: 'read: character offset to start from; list: item offset to list from (full rows with summaries, 30 per page). Optional, default 0; to keep reading or get the next page pass the next_offset from the previous result',
         },
         max_chars: {
           type: 'number',
@@ -922,6 +926,10 @@ export const TOOLS_EN: McpToolDef[] = [
           type: 'string',
           enum: ['concise', 'detailed'],
           description: 'list: level of detail, default concise; pass detailed to get original links',
+        },
+        include_old: {
+          type: 'boolean',
+          description: 'list: with period, also list the old articles pulled in by newly followed feeds, default false; do not pass it when writing the briefing',
         },
       },
       required: ['action'],

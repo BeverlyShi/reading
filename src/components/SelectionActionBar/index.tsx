@@ -3,7 +3,8 @@
  *
  * 用户选中文本后弹出的毛玻璃操作条，提供「引用」「翻译」「摘录」「复制」入口
  * （「引用」只在给了 onCite 时出现，恒排第一：把选中的原文作为引用块落进总结；
- * 「复制」只在给了 onCopy 时出现：收件箱条目这类没有真 bookId 的场景不该有这两样）。
+ * 「复制」只在给了 onCopy 时出现：收件箱条目这类没有真 bookId 的场景不该有这两样；
+ * 「AI 伴读」只在给了 onAskAi 时出现，恒排最后：把选中的这段带进助手输入框，见 services/aiCompanion）。
  * 遵循两步触发设计：操作条本身不发起任何 AI 请求，由用户主动点击触发。
  *
  * 定位逻辑复用 calcPosition()，与 TranslationBubble 共享同一套坐标系。
@@ -15,6 +16,7 @@
 import { Copy, Languages, Quote, Loader2, TextQuote } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { ABOVE_GAP, BELOW_GAP, TOP_MARGIN } from '@/lib/bubblePosition';
+import { AiCompanionIcon } from '@/components/agent/AiCompanionIcon';
 
 /** 一格的宽度；格与格之间一条 1px 分隔线 */
 const ACTION_BTN_W = 56;
@@ -35,6 +37,8 @@ interface SelectionActionBarProps {
   onCopy?: () => void;
   /** 引用（见 SelectionOverlay）；不给就不渲染这一格。给了恒排第一 */
   onCite?: () => void;
+  /** 「AI 伴读」；不给（不在桌面 app 里）就不渲染这一格。给了恒排最后 */
+  onAskAi?: () => void;
   /** 操作条旁边的一句灰字提示（收件箱用它说明「摘录后自动收录到未归类」）；不给就不显示。 */
   hint?: string;
 }
@@ -47,10 +51,11 @@ export function SelectionActionBar({
   onSave,
   onCopy,
   onCite,
+  onAskAi,
   hint,
 }: SelectionActionBarProps) {
   const { t } = useTranslation('reader');
-  const count = 2 + (onCopy ? 1 : 0) + (onCite ? 1 : 0);
+  const count = 2 + (onCopy ? 1 : 0) + (onCite ? 1 : 0) + (onAskAi ? 1 : 0);
   // 只有翻译 / 摘录两格时沿用原来的 128 宽（收件箱条目），多格按 56 一格排
   const barWidth = count === 2 ? 128 : count * ACTION_BTN_W + (count - 1);
   const btnWidth = (barWidth - (count - 1)) / count;
@@ -244,6 +249,27 @@ export function SelectionActionBar({
             >
               <Copy size={14} />
               <span style={labelStyle}>{t('actionBar.copy')}</span>
+            </button>
+          </>
+        )}
+
+        {onAskAi && (
+          <>
+            <div style={dividerStyle} />
+            <button
+              style={btnStyle(isTranslating)}
+              onClick={onAskAi}
+              onMouseEnter={e => {
+                if (!isTranslating)
+                  (e.currentTarget as HTMLElement).style.background = 'rgba(0,0,0,0.05)';
+              }}
+              onMouseLeave={e => {
+                (e.currentTarget as HTMLElement).style.background = 'transparent';
+              }}
+              title={t('actionBar.ask')}
+            >
+              <AiCompanionIcon size={14} />
+              <span style={labelStyle}>{t('actionBar.ask')}</span>
             </button>
           </>
         )}

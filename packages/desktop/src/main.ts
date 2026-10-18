@@ -17,6 +17,7 @@ import { registerIpc } from './ipc';
 import { startLocalServer } from './localServer';
 import { shutdownRelay, startRelay } from './relay';
 import { shutdownAgent } from './agentHost';
+import { cleanOrphanAttachments } from './agentAttachments';
 import './articleImages';
 import './transcribe';
 import './zhihu';
@@ -139,6 +140,13 @@ app.whenReady().then(() => {
   if (isDev) registerPreviewCommands();
   registerHttpProxy();
   createWindow();
+  // 助手附件里加了没发的残留：启动稳了再清，不和开窗抢
+  setTimeout(() => {
+    cleanOrphanAttachments().then(
+      n => { if (n) console.log(`[agent] 清掉 ${n} 个没发出去的附件`); },
+      e => console.error('[agent] 清理附件失败', e),
+    );
+  }, 10_000);
   // 浏览器插件导入、Claude 桌面版 MCP、助手写入都走这个本地服务；起不来只打日志
   void startLocalServer();
   // 云端中转：开发版默认不连（和正在跑的正式版共用一个设备身份，两边会互相顶掉），WENJI_RELAY=1 才连

@@ -24,6 +24,7 @@ import {
   asString, ignoredArgsText, isoTime, missingArgError, readActionArg, spanArg, unusedArgs, withIgnored, type ReadAction,
 } from './args.js';
 import { formatArg } from './format.js';
+import { bookTextFromChapters, type BookToc } from './bookChapters.js';
 import { matchByName } from './fuzzy.js';
 import { collapseModules, moduleId, moduleListText } from './moduleFold.js';
 import { pick, type Bilingual } from './lang.js';
@@ -1087,7 +1088,7 @@ async function search(
   if (!kind || kind === '原文') {
     for (const book of scope ? scope.books : books) {
       if (isTranscribing(book)) continue;
-      const text = toPlainText(await deps.getBookRawText(book.id));
+      const { text } = await bookPlainText(book.id, deps);
       const matched = matchText(text, terms, true);
       if (matched) {
         hits.push({
@@ -1300,6 +1301,15 @@ async function pickTarget(
   }
 }
 
+/** 原文的纯文本：content_raw / 转写；都没有（EPUB）就用切好的章节拼，带上目录 */
+async function bookPlainText(bookId: string, deps: McpToolDeps): Promise<{ text: string; toc?: BookToc[] }> {
+  const raw = toPlainText(await deps.getBookRawText(bookId));
+  if (raw || !deps.listBookChapters) return { text: raw };
+  const chapters = await deps.listBookChapters(bookId).catch(() => []);
+  if (chapters.length === 0) return { text: '' };
+  return bookTextFromChapters(chapters);
+}
+
 async function readBook(
   book: McpBook,
   args: Record<string, unknown>,
@@ -1329,28 +1339,32 @@ async function readBook(
     };
   }
 
-  const text = toPlainText(await deps.getBookRawText(book.id));
+  const { text, toc } = await bookPlainText(book.id, deps);
   if (!text) {
     return {
       ...head,
       status: pick(lang, NO_RAW_TEXT),
       note: pick(lang, {
-        zh: '这份没有存成可直接读取的纯文本（EPUB 这类要在 app 内阅读），本工具读不到它的正文。',
-        en: 'This one is not stored as directly readable plain text (EPUB and the like are read inside the app), '
-          + 'so this tool cannot read its text.',
+        zh: '这份还没有可读的正文：没存纯文本，也还没切好章节（EPUB 要在 app 里建好索引后才读得到），本工具读不到它的正文。如实告诉用户，不要编内容。',
+        en: 'This one has no readable text yet: no plain text is stored and it has not been split into chapters (an EPUB becomes '
+          + 'readable once the app has indexed it), so this tool cannot read its text. Tell the user plainly; do not make up content.',
       }),
     };
   }
 
-  return {
-    ...head,
-    ...paginateText(
-      text,
-      { offset: args.offset, max_chars: args.max_chars ?? args.maxChars },
-      { maxChars: RAW_DEFAULT_CHARS, cap: RAW_MAX_CHARS },
-      lang,
-    ),
-  };
+  const page = paginateText(
+    text,
+    { offset: args.offset, max_chars: args.max_chars ?? args.maxChars },
+    { maxChars: RAW_DEFAULT_CHARS, cap: RAW_MAX_CHARS },
+    lang,
+  );
+  if (!toc) return { ...head, ...page };
+  // 按章节拼出来的正文（EPUB）：带上目录，读某一章把它的 offset 原样填回来
+  const tocNote = pick(lang, {
+    zh: `这本书按章节存着，toc 是目录：每章从正文第几个字开始（offset）、有多少字（chars）。读某一章就把它的 offset 填进 offset 再调一次。`,
+    en: 'This book is stored by chapter; toc is its table of contents: where each chapter starts in the text (offset) and how long it is (chars). To read a chapter, call again with its offset.',
+  });
+  return { ...head, toc, ...page, note: [tocNote, page.note].filter(Boolean).join(pick(lang, { zh: '', en: ' ' })) };
 }
 
 /** 「谁引用了它」最多列几条 */
@@ -1524,7 +1538,17 @@ async function readOne(
   const topicName = asString(args.topic).trim();
   const scope = topicName ? resolveTopic(topicName, world, lang) : null;
 
-  const target = await pickTarget(ref, kind, scope, world, deps, lang);
+  let target: Awaited<ReturnType<typeof pickTarget>>;
+  try {
+    target = await pickTarget(ref, kind, scope, world, deps, lang);
+  } catch (e) {
+    // 按别的类型找没找到、名字却正好是个主题（拿主题名当总结读）：直接说它是主题、该怎么看
+    const topic = e instanceof McpToolError && kind && world.pages
+      ? world.questions.find(page => page.title.trim().toLowerCase() === ref.trim().toLowerCase())
+      : undefined;
+    if (topic) throw topicHasNoBody(topic.title, lang);
+    throw e;
+  }
   if (target.book) {
     if (module) {
       throw new McpToolError(pick(lang, {

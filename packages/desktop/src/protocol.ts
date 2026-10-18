@@ -3,7 +3,7 @@
  *
  * - asset://localhost/<编码后的绝对路径>：界面里显示本地文件（文章图片、音视频）。地址格式和
  *   Tauri 在 mac 上的 convertFileSrc 一模一样，所以正文里存的老图片地址不用改就能显示。只放行
- *   app 数据目录下的 article_images / canvas_media，和界面授权过的音视频文件；支持分段读取
+ *   app 数据目录下的 article_images / canvas_media / agent/attachments（助手附件），和界面授权过的音视频文件；支持分段读取
  *   （视频拖进度要用）。
  * - app://bundle/...：打包后的界面（dist 目录），给界面一个固定的安全来源。
  */
@@ -131,7 +131,7 @@ async function assetAllowed(file: string): Promise<boolean> {
   const resolved = path.resolve(file);
   if (allowedMedia.has(resolved)) return true;
   const data = getAppDataDir();
-  const roots = [path.join(data, 'article_images'), path.join(data, 'canvas_media')];
+  const roots = [path.join(data, 'article_images'), path.join(data, 'canvas_media'), path.join(data, 'agent', 'attachments')];
   let real: string;
   try {
     real = await fs.realpath(resolved);

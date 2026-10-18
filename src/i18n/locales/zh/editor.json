@@ -53,7 +53,8 @@
     "cite": "引用",
     "bold": "加粗",
     "italic": "斜体",
-    "link": "链接"
+    "link": "链接",
+    "ask": "AI 伴读"
   },
   "media": {
     "deleted": {
@@ -117,32 +118,34 @@
   "selectionBar": {
     "label": "选区工具",
     "cite": "引用",
-    "copy": "复制"
+    "copy": "复制",
+    "ask": "AI 伴读"
   },
   "review": {
-    "kind": {
-      "rewritten": "这段被改写了",
-      "added": "新增",
-      "removed": "删除"
-    },
-    "collapse": "收起",
-    "expand": "展开",
-    "before": "原来",
-    "after": "现在",
     "formatUpdated": "格式或属性已更新",
-    "accept": "✓ 保留",
-    "revert": "✗ 撤销",
     "dirty": "有 AI 改动待确认",
-    "acceptAllTitle": "全部保留：清掉批注，文件内容不变",
-    "acceptAll": "全部保留",
-    "revertAllTitle": "全部撤销：整篇回到你最后保存的那一版",
-    "revertAll": "全部撤销",
+    "acceptAllTitle": "全部接受：清掉批注，文件内容不变",
+    "acceptAll": "全部接受",
+    "revertAllTitle": "全部拒绝：AI 的改动全部退回，你自己写的保留",
+    "revertAll": "全部拒绝",
     "collapseNotes": "收起批注",
     "expandNotes": "展开批注",
     "citeBlocked": "批注展开时复制不带出处，收起批注后再复制",
     "keepFailed": "保留失败，请重试",
     "revertFailed": "撤销失败，请重试",
-    "markFailed": "标记失败，请重试"
+    "markFailed": "标记失败，请重试",
+    "note": {
+      "rewritten": "AI 改写",
+      "added": "AI 新增",
+      "removed": "AI 删除"
+    },
+    "gist": {
+      "removed": "删去「{{text}}」",
+      "added": "新加：{{text}}"
+    },
+    "keep": "保留",
+    "undo": "撤销",
+    "showNote": "查看这里的 AI 改动"
   },
   "table": {
     "addRowBefore": "上方加行",

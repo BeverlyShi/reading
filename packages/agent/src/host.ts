@@ -7,7 +7,9 @@
  */
 
 import type { AgentSession } from '@earendil-works/pi-coding-agent';
+import { splitAttachmentBlock, splitQuoteBlock } from '@reading/core/agent';
 import type {
+  AgentAttachment,
   AgentHistoryItem,
   AgentHostMessage,
   AgentHostRequest,
@@ -29,6 +31,8 @@ export interface HostPort {
 interface ContentPart {
   type: string;
   text?: string;
+  data?: string;
+  mimeType?: string;
   thinking?: string;
   id?: string;
   name?: string;
@@ -48,8 +52,16 @@ export function historyOf(messages: AgentSession['messages']): AgentHistoryItem[
   for (const raw of messages as unknown as Array<Record<string, unknown>>) {
     const role = raw.role;
     if (role === 'user') {
-      const text = textParts(raw.content).trim();
-      if (text) items.push({ kind: 'user', text });
+      const split = splitAttachmentBlock(textParts(raw.content).trim());
+      const { attachments } = split;
+      const { text, quote } = splitQuoteBlock(split.text);
+      const images = Array.isArray(raw.content)
+        ? (raw.content as ContentPart[]).filter(p => p.type === 'image' && p.data).map(p => `data:${p.mimeType ?? 'image/png'};base64,${p.data}`)
+        : [];
+      const files = attachments.filter((a): a is AgentAttachment => a.kind !== 'image' && typeof a.path === 'string');
+      if (text || images.length || files.length || quote) {
+        items.push({ kind: 'user', text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(quote ? { quote } : {}) });
+      }
     } else if (role === 'assistant') {
       const parts = (raw.content ?? []) as ContentPart[];
       const text = parts.filter(p => p.type === 'text').map(p => p.text ?? '').join('').trim();
@@ -122,7 +134,7 @@ export function runHost(port: HostPort): void {
         const current = need();
         tracer?.begin(request.text);
         // 一轮跑完才 resolve：不等它，结果都走事件
-        current.send(request.text).catch((e: unknown) => {
+        current.send(request.text, request.attachments ?? [], request.quote).catch((e: unknown) => {
           port.post({ type: 'event', event: { type: 'error', kind: 'other', message: (e as Error).message ?? String(e) } });
           port.post({ type: 'event', event: { type: 'done', aborted: true, tokens: 0, cost: 0 } });
         });

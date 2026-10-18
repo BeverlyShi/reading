@@ -35,7 +35,7 @@
  * `mcp-tool-call` 事件（多带 method 字段），tools/list 在这里按界面语言从 core 的 toolDefs 产出。
  *
  * 现场（工具面 V3 批 2c，2026-10-15）：第七件 get_app_context 回答「用户此刻在 app 里看着什么」，
- * 读的是界面状态而不是数据，组装在 appContextService（App / WikiPageShell 把导航与标签发布过去）。
+ * 读的是界面状态而不是数据，组装在 appContextService（App / usePageTabs 把导航与标签发布过去）。
  *
  * 两条纪律不变：
  *  1. **取数一律复用既有链路**（find_books 的 matchBooks、search_book 的 searchBooks），
@@ -207,6 +207,11 @@ export const productionMcpToolDeps: McpToolDeps = {
     if (raw.trim()) return raw;
     const blocks = await (await import('./transcriptReadService')).loadTranscriptBlocks(bookId);
     return blocks.map(block => block.text).join('\n\n');
+  },
+  // EPUB 没有纯文本：读原文、在原文里搜回落到建索引时切好的章节
+  listBookChapters: async bookId => {
+    const [{ getDb }, { bookChaptersFromDb }] = await Promise.all([import('./db'), import('@reading/core/tools/bookChapters')]);
+    return bookChaptersFromDb(await getDb(), bookId);
   },
   findChunk: async chunkId => (await import('./readSectionService')).findParagraphChunk(chunkId),
   listChapterChunks: async chapterChunkId =>

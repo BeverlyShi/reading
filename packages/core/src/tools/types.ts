@@ -376,6 +376,11 @@ export interface McpToolDeps {
    * 没有正文时返回空串（转写中、或 EPUB 这类没存纯文本的格式）。
    */
   getBookRawText: (bookId: string) => Promise<string>;
+  /**
+   * 一本书建索引时切好的章节（按书里的顺序）。EPUB 没有纯文本，读原文、在原文里搜都回落到它（见 tools/bookChapters）。
+   * 可选：不给就当没有章节。
+   */
+  listBookChapters?: (bookId: string) => Promise<Array<{ title: string; text: string }>>;
   /** 按 id 取一个段落块；库里没有这个 id 时返回 null（read_source_context 据此报错） */
   findChunk: (chunkId: string) => Promise<McpChunk | null>;
   /** 同一章的全部段落块（按 seq 升序 = 原文顺序） */

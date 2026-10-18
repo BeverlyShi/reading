@@ -1,14 +1,15 @@
 /**
  * appContextService.ts — get_app_context 的 app 侧：把「用户此刻在 app 里看着什么」组装成 core 的 AppContext。
  *
- * app 没有全局的导航 store：当前屏是 App.tsx 里导航栈的栈顶，标签页在各个 WikiPageShell 自己的 reducer 里。
+ * app 没有全局的导航 store：当前屏是 App.tsx 里导航栈的栈顶，标签页在各个宿主自己的 reducer 里。
  * 所以用最小的「发布」机制——App 每次换屏把栈顶那一屏写进这里的模块级变量（publishAppView），
- * 主题工作区 / wiki 页把自己那套标签写进来（publishPageTabs）；MCP 调用来了再现取一次（captureAppContext）。
+ * 每套标签（主题工作区 / wiki 页、速递、订阅条目）由 usePageTabs 按宿主 rel 各写一份（publishPageTabs）；
+ * MCP 调用来了再现取一次（captureAppContext），组装时按当前屏挑对应宿主那份。
  * 不引入新的 store 库，也不让界面为了这件工具多渲染一次。
  *
  * 组装本身是纯函数（buildAppContext）：输入导航状态与几张查表，输出 AppContext，单测覆盖映射与省略。
  * 屏 → view：工作台首页 'home'、主题首页（全部主题的列表，没有「当前主题」）'other'、订阅 'feeds'、资料 'materials'、
- * 阅读壳 'reader'、订阅条目 'feed_item'、发现 'feed_manager'；wiki 页按索引里的类型分——主题页 'topic'，
+ * 阅读壳 'reader'、订阅条目 'feed_item'（整页，或订阅页里聚焦在条目标签上）、发现 'feed_manager'；wiki 页按索引里的类型分——主题页 'topic'，
  * 其余（含旧输出文档那一屏）'document'。侧栏高亮的 tab 不参与：主题 / 文档看页面本身就分得清，
  * 从哪个 tab 进来的不改变用户眼前是什么。
  * 拿不准的字段一律省略而不是填错（索引里查不到的页、书库里查不到的书、订阅里查不到的条目）。
@@ -43,8 +44,8 @@ export interface PublishedTabs {
 /** 组装的输入：导航状态 + 查表（查不到返回 undefined，对应字段省略） */
 export interface AppContextInput {
   view: PublishedView | null;
-  /** 当前宿主页的那套标签；宿主页不是当前 wiki 页（或窄屏没有标签）时为 null */
-  tabs: PublishedTabs | null;
+  /** 发布着的全部标签（每个宿主一份）；组装时按当前屏挑宿主对得上的那份，窄屏没有标签就不在里面 */
+  tabs: PublishedTabs[];
   uiLanguage: McpUiLanguage;
   capturedAt: string;
   selection: string | null | undefined;
@@ -57,13 +58,25 @@ export interface AppContextInput {
 
 /** 工作区「原文」标签的哨兵 rel（同 components/wiki/DocCard 的 BOOK_TAB_PREFIX；那边是组件文件，这里不引它） */
 const BOOK_TAB_PREFIX = 'book:';
+/** 订阅页两套标签的宿主 rel 与条目标签前缀（同 InboxPage 的 ITEMS_TAB_REL / DIGEST_TAB_REL / feedTabRel） */
+const FEED_ITEMS_HOST_REL = 'items';
+const DIGEST_HOST_REL = 'digest';
+const FEED_TAB_PREFIX = 'feed:';
+/** 订阅条目在 open_tabs 里的类型说法 */
+// i18n-exception: 报给模型的类型说法（同 core 的 BOOK_KIND_LABEL「原文」），不是界面文案
+const FEED_ITEM_KIND_LABEL = '订阅文章';
 
 function bookIdOfTabRel(rel: string): string | null {
   return rel.startsWith(BOOK_TAB_PREFIX) ? rel.slice(BOOK_TAB_PREFIX.length) || null : null;
 }
 
+function itemIdOfTabRel(rel: string): string | null {
+  return rel.startsWith(FEED_TAB_PREFIX) ? rel.slice(FEED_TAB_PREFIX.length) || null : null;
+}
+
 let currentView: PublishedView | null = null;
-let currentTabs: PublishedTabs | null = null;
+/** 按宿主 rel 存的标签快照；owner 是发布方的身份，清理时只清自己发布的那份 */
+const currentTabs = new Map<string, { tabs: PublishedTabs; owner?: object }>();
 let currentDigest: string | null = null;
 
 /**
@@ -81,27 +94,32 @@ export function publishAppView(view: PublishedView): void {
 }
 
 /**
- * 某个宿主页的标签变了时调（WikiPageShell）；state 为 null = 这套标签不在了（卸载 / 窄屏）。
- * 卸载时只清自己那一份：换页时新页的发布可能先于旧页的清理到达。
+ * 某套标签变了时调（usePageTabs）；state 为 null = 这套标签不在了（卸载 / 窄屏）。
+ * 各宿主各存一份，互不覆盖；卸载时只清自己那一份：同一宿主新挂的发布可能先于旧的清理到达，
+ * 给了 owner 就只在那份仍是自己发布的时候才清。
  */
-export function publishPageTabs(mainRel: string, state: TabsState | null): void {
+export function publishPageTabs(mainRel: string, state: TabsState | null, owner?: object): void {
   if (!state) {
-    if (currentTabs?.mainRel === mainRel) currentTabs = null;
+    const entry = currentTabs.get(mainRel);
+    if (entry && (!owner || !entry.owner || entry.owner === owner)) currentTabs.delete(mainRel);
     return;
   }
   const focused = state.panes.find(pane => pane.id === state.focusedPane) ?? state.panes[0];
   const focusedTab = focused?.tabs.find(tab => tab.id === focused.activeId) ?? null;
-  currentTabs = {
-    mainRel,
-    tabs: state.panes.flatMap(pane => pane.tabs.map(tab => ({ rel: tab.rel, main: !!tab.main }))),
-    focusedRel: focusedTab?.rel ?? null,
-  };
+  currentTabs.set(mainRel, {
+    owner,
+    tabs: {
+      mainRel,
+      tabs: state.panes.flatMap(pane => pane.tabs.map(tab => ({ rel: tab.rel, main: !!tab.main }))),
+      focusedRel: focusedTab?.rel ?? null,
+    },
+  });
 }
 
 /** 测试用：清掉发布过的状态 */
 export function resetPublishedAppState(): void {
   currentView = null;
-  currentTabs = null;
+  currentTabs.clear();
   currentDigest = null;
 }
 
@@ -145,7 +163,7 @@ function fillWiki(out: AppContext, rel: string, input: AppContextInput): void {
   out.view = isTopic ? 'topic' : 'document';
   if (isTopic) out.topic = host.title;
 
-  const tabs = input.tabs?.mainRel === rel ? input.tabs : null;
+  const tabs = input.tabs.find(entry => entry.mainRel === rel) ?? null;
   const focusedRel = tabs?.focusedRel ?? rel;
   if (focusedRel !== rel || !isTopic) fillFocused(out, focusedRel, input);
 
@@ -154,6 +172,39 @@ function fillWiki(out: AppContext, rel: string, input: AppContextInput): void {
       .filter(tab => !(isTopic && tab.main))
       .map(tab => describeRel(tab.rel, input))
       .filter((tab): tab is { title: string; kind: string } => tab !== null);
+    if (listed.length) out.open_tabs = listed;
+  }
+}
+
+function fillFeedItem(out: AppContext, itemId: string, input: AppContextInput): void {
+  const item = input.feedItem(itemId);
+  if (item) out.feed_item = { title: item.title, short_id: feedItemShortId(itemId) };
+}
+
+/**
+ * 订阅页那一屏：条目列表与速递是同一屏里互斥挂着的两个工作区，各有一套标签（宿主 'items' / 'digest'）。
+ * 聚焦在条目标签（`feed:<id>`）上 → 'feed_item'；速递聚焦在某一天 → 'digest'；停在列表 / 速递目录上 → 'feeds'。
+ * open_tabs 列出开着的条目标签（查不到标题的跳过）。
+ */
+function fillFeeds(out: AppContext, input: AppContextInput): void {
+  out.view = 'feeds';
+  const tabs = input.tabs.find(entry => entry.mainRel === FEED_ITEMS_HOST_REL)
+    ?? input.tabs.find(entry => entry.mainRel === DIGEST_HOST_REL);
+  const focusedItemId = tabs?.focusedRel ? itemIdOfTabRel(tabs.focusedRel) : null;
+  if (focusedItemId) {
+    out.view = 'feed_item';
+    fillFeedItem(out, focusedItemId, input);
+  } else if (input.digest) {
+    // 订阅页停在速递上：报哪一天，模型照着去 check_feeds read 读
+    out.view = 'digest';
+    out.digest = input.digest;
+  }
+  if (tabs) {
+    const listed = tabs.tabs
+      .map(tab => itemIdOfTabRel(tab.rel))
+      .map(itemId => (itemId ? input.feedItem(itemId) : undefined))
+      .filter((item): item is { title: string } => !!item)
+      .map(item => ({ title: item.title, kind: FEED_ITEM_KIND_LABEL }));
     if (listed.length) out.open_tabs = listed;
   }
 }
@@ -169,13 +220,12 @@ export function buildAppContext(input: AppContextInput): AppContext {
   if (view) {
     switch (view.page) {
       case 'tab': {
+        if (view.tab === 'feeds') {
+          fillFeeds(out, input);
+          break;
+        }
         const map: Record<TabKey, AppContextView> = { home: 'home', questions: 'other', feeds: 'feeds' };
         out.view = map[view.tab] ?? 'other';
-        // 订阅页停在速递上：报哪一天，模型照着去 check_feeds read 读
-        if (view.tab === 'feeds' && input.digest) {
-          out.view = 'digest';
-          out.digest = input.digest;
-        }
         break;
       }
       case 'materials':
@@ -192,8 +242,7 @@ export function buildAppContext(input: AppContextInput): AppContext {
       }
       case 'feedItem': {
         out.view = 'feed_item';
-        const item = input.feedItem(view.itemId);
-        if (item) out.feed_item = { title: item.title, short_id: feedItemShortId(view.itemId) };
+        fillFeedItem(out, view.itemId, input);
         break;
       }
       case 'feedManager':
@@ -220,6 +269,36 @@ function readSelection(): string | null {
   }
 }
 
+/**
+ * 订阅条目的标题查表：先看 store，store 里没有的（列表分批加载、条目在已加载范围外）按 id 去库里补查；
+ * 库里也查不到（或查询失败）就不进表，对应字段省略。
+ */
+async function resolveFeedItems(
+  ids: string[],
+  items: { id: string; title: string }[],
+): Promise<Map<string, { title: string }>> {
+  const found = new Map<string, { title: string }>();
+  const missing: string[] = [];
+  for (const id of new Set(ids)) {
+    const item = items.find(entry => entry.id === id);
+    if (item) found.set(id, { title: item.title });
+    else missing.push(id);
+  }
+  if (missing.length) {
+    try {
+      const { findItemsByIdPrefix } = await import('@/services/feed/feedRepo');
+      const rows = await Promise.all(missing.map(id => findItemsByIdPrefix(id)));
+      rows.forEach((matches, i) => {
+        const item = matches.find(entry => entry.id === missing[i]);
+        if (item) found.set(item.id, { title: item.title });
+      });
+    } catch {
+      // 补查失败就当查不到，不让整次 get_app_context 失败
+    }
+  }
+  return found;
+}
+
 /** MCP 调用来时现取一次：发布过的导航状态 + 现成的 store（wiki 索引 / 书库 / 订阅条目） */
 export async function captureAppContext(now: Date = new Date()): Promise<AppContext> {
   const [{ useWikiIndexStore }, { useBookStore }, { useInboxStore }] = await Promise.all([
@@ -229,16 +308,20 @@ export async function captureAppContext(now: Date = new Date()): Promise<AppCont
   ]);
   const index = useWikiIndexStore.getState().index;
   const books = useBookStore.getState().books;
-  const items = useInboxStore.getState().items;
+  const tabs = [...currentTabs.values()].map(entry => entry.tabs);
+  const itemIds = tabs.flatMap(entry => entry.tabs.map(tab => itemIdOfTabRel(tab.rel)))
+    .filter((id): id is string => !!id);
+  if (currentView?.page === 'feedItem') itemIds.push(currentView.itemId);
+  const feedItems = await resolveFeedItems(itemIds, useInboxStore.getState().items);
   return buildAppContext({
     view: currentView,
-    tabs: currentTabs,
+    tabs,
     uiLanguage: currentUiLanguage(),
     capturedAt: now.toISOString(),
     selection: readSelection(),
     page: rel => index.byRel.get(rel),
     book: id => books.find(book => book.id === id),
-    feedItem: id => items.find(item => item.id === id),
+    feedItem: id => feedItems.get(id),
     digest: currentDigest,
   });
 }

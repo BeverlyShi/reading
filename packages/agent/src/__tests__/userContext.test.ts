@@ -28,4 +28,11 @@ describe('formatUserContext：每轮附的一行「用户在哪」', () => {
     expect(formatUserContext({ app_running: true, view: 'reader', book: { title: 'SICP', short_id: 'ab' } }, 'en'))
       .toBe('[Where the user is in the app right now, for reference only; their question may be unrelated] Reader, reading "SICP"');
   });
+
+  it('订阅文章那一屏有标题时只报一次，不先报屏名', () => {
+    expect(formatUserContext({ app_running: true, view: 'feed_item', feed_item: { title: '今天的一条', short_id: '12345678' } }, 'zh'))
+      .toBe('[用户此刻在 app 里的位置，仅供参考，用户问的不一定和它有关] 订阅文章「今天的一条」');
+    expect(formatUserContext({ app_running: true, view: 'feed_item' }, 'zh'))
+      .toBe('[用户此刻在 app 里的位置，仅供参考，用户问的不一定和它有关] 订阅文章');
+  });
 });

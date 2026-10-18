@@ -1289,7 +1289,7 @@ export async function editPage(
 
   if (isDigestKind(input.kind)) {
     if (action !== 'create') throw digestCreateOnly(lang);
-    return writeFeedDigest({ markdown: input.body, date: input.date }, deps);
+    return writeFeedDigest({ markdown: input.body, date: input.date, generator: args.generator }, deps);
   }
   if (action !== 'create' && /^[./]*digests\//i.test(asString(input.title).trim())) throw digestCreateOnly(lang);
 

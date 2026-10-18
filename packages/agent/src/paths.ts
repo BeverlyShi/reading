@@ -4,10 +4,12 @@
  *  - agent/pi        Pi 的配置目录（PI_CODING_AGENT_DIR）：和用户电脑上自己装的 ~/.pi 隔开；
  *                    rg / fd 也从这里的 bin/ 找（打包时放进来）
  *  - agent/sessions  对话记录，一个会话一个 JSONL 文件
+ *  - agent/attachments  输入框里加的附件，一个附件一个目录（Electron 主进程存，见 desktop/agentAttachments.ts）
  */
 
 import { join } from 'node:path';
 
+import { AGENT_ATTACHMENTS_SUBDIR } from '@reading/core/agent';
 import { getAppDataDir } from '@reading/core/paths';
 
 export function agentHome(dataDir: string = getAppDataDir()): string {
@@ -20,4 +22,8 @@ export function piAgentDir(dataDir?: string): string {
 
 export function sessionsDir(dataDir?: string): string {
   return join(agentHome(dataDir), 'sessions');
+}
+
+export function attachmentsDir(dataDir: string = getAppDataDir()): string {
+  return join(dataDir, ...AGENT_ATTACHMENTS_SUBDIR);
 }

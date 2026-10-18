@@ -283,7 +283,9 @@ describe('WikiPageShell · 标签页', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     const outline = screen.getByRole('navigation', { name: '文档目录' });
     const card = editor.closest('[data-doc-card]');
-    expect(outline.closest('aside')?.parentElement).toBe(card?.parentElement);
+    // 目录在卡片左边：aside 与卡片的版心容器同在一个网格里，排在前面
+    expect(outline.closest('aside')?.parentElement).toBe(card?.parentElement?.parentElement);
+    expect(outline.closest('aside')!.compareDocumentPosition(card!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // 目录不是弹层（页面上唯一的 dialog 是地图抽屉）
     expect(screen.queryAllByRole('dialog').map(dialog => dialog.getAttribute('aria-labelledby') && within(dialog).queryByText('地图') ? '地图' : '?')).toEqual(['地图']);
     // 目录里的「收起」：缩成一列小横线，点它展开回来

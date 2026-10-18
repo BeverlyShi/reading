@@ -2,16 +2,18 @@
  * sessions.ts — 会话库：列表、改名、删除。
  *
  * 会话是 Pi 的 JSONL 文件，一个会话一个，放在 app 数据目录 agent/sessions，不进 wiki；用户不删就一直留着。
- * Pi 不自动起标题：用户改过名用名字，没改过用第一句话。删除就是删文件（Pi 没有删除接口）。
+ * Pi 不自动起标题：用户改过名用名字，没改过用第一句话。删除就是删文件（Pi 没有删除接口），会话里用到的附件目录一起删。
  */
 
 import { existsSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { readFile, rm } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+
+import { attachmentIdsIn, splitAttachmentBlock, splitQuoteBlock } from '@reading/core/agent';
 
 import { loadPi } from './agent.js';
 import { isInside } from './guard.js';
-import { sessionsDir } from './paths.js';
+import { attachmentsDir, sessionsDir } from './paths.js';
 
 export interface SessionSummary {
   path: string;
@@ -27,7 +29,10 @@ const TITLE_MAX = 40;
 export function sessionTitle(name: string | undefined, firstMessage: string, lang: 'zh' | 'en' = 'zh'): string {
   const named = name?.trim();
   if (named) return named;
-  const first = firstMessage.replace(/\s+/g, ' ').trim();
+  // 只发了引用 / 附件的一句：用引用的原文、第一个附件的名字
+  const split = splitAttachmentBlock(firstMessage);
+  const { text, quote } = splitQuoteBlock(split.text);
+  const first = (text || quote?.text || split.attachments[0]?.name || '').replace(/\s+/g, ' ').trim();
   if (!first) return lang === 'en' ? 'New chat' : '新对话';
   return first.length > TITLE_MAX ? `${first.slice(0, TITLE_MAX)}…` : first;
 }
@@ -68,5 +73,9 @@ export async function renameSession(path: string, name: string, dataDir?: string
 }
 
 export async function deleteSession(path: string, dataDir?: string): Promise<void> {
-  await rm(assertSessionFile(path, dataDir), { force: true });
+  const file = assertSessionFile(path, dataDir);
+  const ids = attachmentIdsIn(await readFile(file, 'utf8').catch(() => ''));
+  const root = attachmentsDir(dataDir);
+  await Promise.all([...ids].map(id => rm(join(root, id), { recursive: true, force: true })));
+  await rm(file, { force: true });
 }

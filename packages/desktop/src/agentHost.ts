@@ -8,7 +8,7 @@
 
 import path from 'node:path';
 import { app, utilityProcess, type UtilityProcess } from 'electron';
-import type { AgentHostMessage, AgentHostRequest, AgentModelId } from '@reading/core/agent';
+import type { AgentAttachment, AgentHostMessage, AgentHostRequest, AgentModelId, AgentQuote } from '@reading/core/agent';
 import { getApiKey } from '@reading/core/keychain';
 import { tr } from '@reading/core/uiLang';
 import { registerCommand } from './commands';
@@ -109,7 +109,12 @@ registerCommand('agent_start', a => {
     },
   });
 });
-registerCommand('agent_send', a => call({ op: 'send', text: String(a.text ?? '') }));
+registerCommand('agent_send', a => call({
+  op: 'send',
+  text: String(a.text ?? ''),
+  attachments: Array.isArray(a.attachments) ? (a.attachments as AgentAttachment[]) : [],
+  ...(a.quote && typeof a.quote === 'object' ? { quote: a.quote as AgentQuote } : {}),
+}));
 registerCommand('agent_stop', () => (child ? call({ op: 'stop' }) : null));
 registerCommand('agent_answer', a => call({ op: 'answer', id: String(a.id), value: a.value ?? null }));
 registerCommand('agent_set_model', a => call({ op: 'setModel', model: a.model as AgentModelId }));

@@ -553,7 +553,7 @@ async function listItems(
     ...pickedFeeds.map(feed => feed.id),
   ])];
 
-  const items = await deps.listFeedItems({
+  const fetched = await deps.listFeedItems({
     ...(singleFeed ? { feedId: singleFeed.id } : {}),
     ...(scopeIds ? { feedIds: scopeIds } : {}),
     ...(status.statuses ? { statuses: status.statuses } : {}),
@@ -561,14 +561,22 @@ async function listItems(
     ...(input.query ? { query: input.query } : {}),
     limit: LIST_CAP,
   });
+  const capped = fetched.length >= LIST_CAP;
+  // 按时间看时，新关注源补拉的旧文章默认不列、不算数：它们发布得早，只是刚拉到本机，速递也不收；
+  // 混在里面会挤满清单（写速递时一个源 20 条里 19 条是旧的）
+  const includeOld = boolArg(args.include_old ?? args.includeOld);
+  const items = range && !includeOld
+    ? fetched.filter(item => !isBackfill(item, { start: range.since, end: range.until }))
+    : fetched;
+  const oldSkipped = fetched.length - items.length;
   const total = items.length;
-  const capped = total >= LIST_CAP;
 
   const feedName = new Map(feeds.map(item => [item.id, item.title]));
   const unknownFeed = pick(lang, { zh: '未知来源', en: 'Unknown feed' });
   const nameOfFeed = (id: string) => feedName.get(id) ?? unknownFeed;
+  // 翻页按完整行走（带摘要，每页 LIST_FULL 条）：逐条过完、写速递拿素材都要看摘要
   const paging = hasOffset(args);
-  const tier = paging ? 'compact' : listTier(total, { full: LIST_FULL, compact: LIST_COMPACT });
+  const tier = paging ? 'full' : listTier(total, { full: LIST_FULL, compact: LIST_COMPACT });
 
   // 只点了源、没点分类时不附拉取失败的源；否则只报范围里的
   const failing = pickedFeeds.length && !pickedCategories.length ? [] : feeds
@@ -596,6 +604,12 @@ async function listItems(
       + 'manage_feeds mark — no need to list first.',
   });
   const tail = {
+    ...(oldSkipped ? {
+      old_skipped: pick(lang, {
+        zh: `另有 ${oldSkipped} 条是新关注源补拉的旧文章，没列也没算进条数（速递不收）；确实要看传 include_old: true`,
+        en: `${oldSkipped} more are old articles pulled in by newly followed feeds; not listed or counted (briefings skip them). Pass include_old: true if you really need them`,
+      }),
+    } : {}),
     ...(failing.length ? { failing_feeds: failing } : {}),
     ...(staleNote ? { data_note: staleNote } : {}),
   };
@@ -652,10 +666,10 @@ async function listItems(
       expand: pick(lang, {
         zh: `条目太多不平铺，这里是按分类 → 源的分布，每个源附最新几条标题（全部最多 ${LATEST_TOTAL} 条）。`
           + `要看某个${byFeed ? '源' : '分类'}的清单照抄 ${call}，换上${byFeed ? '源名' : '分类名'}；`
-          + `要逐条过完就按${byFeed ? '源' : '分类'}展开，再用 offset 翻页（每页 ${LIST_COMPACT} 条）。`,
+          + `要逐条过完就按${byFeed ? '源' : '分类'}展开，再用 offset 翻页（每页 ${LIST_FULL} 条，带摘要）。`,
         en: `Too many items to list flat; here is the spread by category → feed, each feed with its newest few titles (at most ${LATEST_TOTAL} in all). `
           + `To list one ${byFeed ? 'feed' : 'category'}, copy ${call} with the ${byFeed ? 'feed' : 'category'} name filled in; `
-          + `to go through every item, expand by ${byFeed ? 'feed' : 'category'} and page with offset (${LIST_COMPACT} per page).`,
+          + `to go through every item, expand by ${byFeed ? 'feed' : 'category'} and page with offset (${LIST_FULL} per page, with summaries).`,
       }),
       ...tail,
       note: cappedText + pick(lang, {
@@ -667,34 +681,28 @@ async function listItems(
 
   const detailed = formatArg(args) === 'detailed';
   const offset = paging ? spanArg(args.offset, 0, Number.MAX_SAFE_INTEGER) : 0;
-  const shown = paging ? items.slice(offset, offset + LIST_COMPACT) : items;
+  const shown = paging ? items.slice(offset, offset + LIST_FULL) : items;
   const topicOf = await topicLookup(shown, deps);
   const views = shown.map(item =>
     itemView(item, nameOfFeed, categoryOf, topicOf, detailed && tier === 'full', lang, range ?? undefined));
-  const nextOffset = paging && offset + LIST_COMPACT < total ? offset + LIST_COMPACT : null;
+  const nextOffset = paging && offset + LIST_FULL < total ? offset + LIST_FULL : null;
 
   if (tier === 'compact') {
     const byCategory = new Map<string, number>();
-    if (!paging) for (const item of items) byCategory.set(categoryOf(item.feedId), (byCategory.get(categoryOf(item.feedId)) ?? 0) + 1);
+    for (const item of items) byCategory.set(categoryOf(item.feedId), (byCategory.get(categoryOf(item.feedId)) ?? 0) + 1);
     return {
       filter,
       count: total,
       ...(capped ? { count_capped: true } : {}),
       mode: 'compact',
-      ...(paging ? { offset } : {
-        by_category: [...byCategory.entries()]
-          .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-          .map(([name, count]) => ({ category: categoryLabel(name, lang), count })),
-      }),
+      by_category: [...byCategory.entries()]
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .map(([name, count]) => ({ category: categoryLabel(name, lang), count })),
       items: views.map(compactView),
-      ...(nextOffset !== null ? { next_offset: nextOffset } : {}),
       ...tail,
-      note: cappedText + (nextOffset !== null ? pick(lang, {
-        zh: `还没列完，把 next_offset=${nextOffset} 填进 offset 接着看。`,
-        en: `Not done yet; pass next_offset=${nextOffset} as offset to continue. `,
-      }) : '') + pick(lang, {
-        zh: '精简清单不带摘要和链接。',
-        en: 'The compact list carries no summaries or links. ',
+      note: cappedText + pick(lang, {
+        zh: `精简清单不带摘要和链接；要带摘要逐页看，传 offset（从 0 开始，每页 ${LIST_FULL} 条）。`,
+        en: `The compact list carries no summaries or links; to page through with summaries, pass offset (from 0, ${LIST_FULL} per page). `,
       }) + listNote,
     };
   }
@@ -702,7 +710,10 @@ async function listItems(
   return {
     filter,
     count: total,
+    ...(capped ? { count_capped: true } : {}),
+    ...(paging ? { offset } : {}),
     items: views,
+    ...(nextOffset !== null ? { next_offset: nextOffset } : {}),
     ...tail,
     note: input.query && total === 0 ? pick(lang, {
       zh: `订阅里没找到「${input.query}」（按词匹配：每个词都要出现在标题或摘要里）。换个说法（同义词、更短的词）再搜一次，`
@@ -710,7 +721,10 @@ async function listItems(
       en: `Nothing in feeds matched "${input.query}" (every word must appear in the title or summary). Search again with different `
         + 'wording (synonyms, shorter words), or drop the category / feed / period filter; for articles already saved into a topic, '
         + 'use browse_topics search. Do not just tell the user there is nothing.',
-    }) : listNote,
+    }) : cappedText + (nextOffset !== null ? pick(lang, {
+      zh: `还没列完，把 next_offset=${nextOffset} 填进 offset 接着看。`,
+      en: `Not done yet; pass next_offset=${nextOffset} as offset to continue. `,
+    }) : '') + listNote,
   };
 }
 
@@ -916,7 +930,7 @@ const ACTIONS: readonly ReadAction[] = [
 
 /** 每个 action 认哪些参数，其余传了就忽略并注明（camelCase 是模型偶尔抄错的写法，照收） */
 const ACTION_ARGS: Record<string, readonly string[]> = {
-  list: ['category', 'categories', 'feed', 'feeds', 'period', 'query', 'status', 'offset'],
+  list: ['category', 'categories', 'feed', 'feeds', 'period', 'query', 'status', 'offset', 'include_old', 'includeOld'],
   read: ['item', 'digest', 'offset', 'max_chars', 'maxChars', 'mark_seen', 'markSeen'],
 };
 

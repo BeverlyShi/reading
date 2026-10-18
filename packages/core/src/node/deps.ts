@@ -18,6 +18,7 @@ import { createNodeHttp, resolveApiKey } from './http.js';
 import { createNodeRetrievalPortsWithProbe } from './retrievalPorts.js';
 import { createNodeSearchBooks } from './searchBooks.js';
 import type { SqlExecutor } from '../db/types.js';
+import { bookChaptersFromDb } from '../tools/bookChapters.js';
 import { DIGEST_DIR, digestRel, isDigestDate, parentTopicsOf, parseDigestFile } from '../tools/digest.js';
 import { parseTerms } from '../tools/browseTopics.js';
 import { normalizeUiLanguage } from '../tools/lang.js';
@@ -511,6 +512,7 @@ export function createNodeToolDeps(db: SqlExecutor): McpToolDeps {
     listTopics: () => listTopicsFromDb(db),
     listIndexStatus: () => listIndexStatusFromDb(db),
     getBookRawText: bookId => getBookRawTextFromDb(db, bookId),
+    listBookChapters: bookId => bookChaptersFromDb(db, bookId),
     findChunk: chunkId => findChunkFromDb(db, chunkId),
     listChapterChunks: chapterChunkId => listChapterChunksFromDb(db, chapterChunkId),
     findBookBySourceUrl: url => findBookBySourceUrlFromDb(db, url),
