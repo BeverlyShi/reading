@@ -69,12 +69,16 @@ worktree 开发目录里天然没有 `.env`（gitignore，纯净检出），所�
 - `pnpm test` — 跑全部单元测试（vitest）
 - `pnpm vitest related --run <文件…>` — 只跑这些文件牵连到的测试（pre-push 用的就是它）
 - `pnpm tsc --noEmit` — 类型检查
-- `pnpm dev:branch <分支>` — 开一个 worktree 开发分支
+- `pnpm dev:branch <分支>` — 开一个 worktree 开发分支，并起该分支的 Electron 开发版（带内置助手）。
+  端口从 1430 起自动挑空闲的（跳过预览独占的 1420），几个 worktree 可同时开；界面热更新，
+  主进程（`packages/desktop/src`、core）改了自动重启窗口
   - worktree 里**不要直接 `pnpm add`**（node_modules 是软链接主仓库的，会报
     ERR_PNPM_UNEXPECTED_VIRTUAL_STORE，绕过去装也只该落在 worktree 本地）。装新依赖的
     正确姿势：回主仓库 `pnpm add --filter @reading/<包> <依赖>`，再重跑
     `pnpm dev:branch <分支>` 重建软链。
-- `pnpm sw <分支>` — 切换预览 app 正在跑的代码（分支/主仓库间切换）
+- `pnpm sw <分支>` — 切换预览 app 正在跑的代码（分支/主仓库间切换）。预览是 `_preview` 里的
+  Electron 开发版，独占 1420；没在跑就顺手起一个。1420 若被换壳前的 Tauri 预览占着会报错，
+  先 Cmd+Q 关掉它再重跑。早于 PR#720 的老分支没有 Electron 壳，会退回 Tauri dev（没有助手）
 
 ## 架构文档
 

@@ -18,9 +18,10 @@
  */
 
 import type { WikiPageType } from './wikiIndex';
-import { isListBlock, listBlockTexts, stripBlockIdLine } from './blockIds';
-import type { JSONContent } from '@tiptap/react';
+import { listBlockTexts, stripBlockIdLine } from './blockIds';
 import { parseNativeTopic, serializeNativeTopic } from './nativeTopic';
+import { compareNode, stableJson } from './reviewCompare';
+export { reviewNodeKey } from './reviewCompare';
 import { migrateTopicMarkdown } from './topicDocument';
 import {
   blockTextsEqual,
@@ -78,24 +79,6 @@ export function isReviewable(type: WikiPageType): boolean {
  */
 function compareText(text: string, lists: ReadonlyMap<string, string>): string {
   return text.split(/\r?\n/).map(line => stripBlockIdLine(line, lists)).join('\n');
-}
-
-function compareNode(node: JSONContent, topLevel = true): JSONContent {
-  const attrs = { ...node.attrs };
-  if (topLevel && (node.type === 'paragraph' || node.type === 'heading')) delete attrs.blockId;
-  if (node.type === 'table') delete attrs.wikiRaw;
-  if (node.type === 'wikiContainer') delete attrs.raw;
-  const next = { ...node, ...(node.content ? { content: node.content.map(child => compareNode(child, topLevel && isListBlock(node.type ?? ''))) } : {}) };
-  if (Object.keys(attrs).length) next.attrs = attrs;
-  else delete next.attrs;
-  return next;
-}
-
-/** JSON 属性顺序不属于内容差异；只影响比较，不改变写回节点。 */
-function stableJson(value: unknown): string {
-  return JSON.stringify(value, (_key, item) => item && typeof item === 'object' && !Array.isArray(item)
-    ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)))
-    : item);
 }
 
 function reviewDocuments(snapshot: string, current: string): [ReviewBlockDoc, ReviewBlockDoc] {
