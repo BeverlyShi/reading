@@ -7,8 +7,18 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, Clock, PencilLine, Search, SquarePen, Trash2, X } from 'lucide-react';
-import { AGENT_MODEL_IDS, type PageChange } from '@reading/core/agent';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, Clock, PencilLine, Search, SquarePen, Trash2, X } from 'lucide-react';
+import { AGENT_MODEL_IDS, type AgentModelId, type PageChange } from '@reading/core/agent';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { InputGroupButton } from '@/components/ui/input-group';
 import { confirmDialog } from '@/lib/nativeDialog';
 import { AGENT_MODEL_LABELS } from '@/services/agentService';
 import { useAgentStore, type AgentBlock } from '@/stores/agentStore';
@@ -58,39 +68,28 @@ function ModelMenu() {
   const model = useAgentStore(s => s.model);
   const chooseModel = useAgentStore(s => s.chooseModel);
   const busy = useAgentStore(s => s.busy);
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
-    document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
-  }, [open]);
+  // 照 shadcn model-selector-demo（dropdown-menu + input-group），只改成向上弹、右边对齐按钮
   return (
-    <div className="ag-dd" ref={ref}>
-      <button type="button" className="ag-dd-trig" aria-haspopup="menu" aria-expanded={open} aria-label={t('model')} disabled={busy} onClick={() => setOpen(o => !o)}>
-        <span>{AGENT_MODEL_LABELS[model]}</span>
-        <ChevronDown size={14} aria-hidden />
-      </button>
-      {open && (
-        <div className="ag-dd-c" role="menu" aria-label={t('model')}>
-          <div className="ag-dd-l" role="presentation">DeepSeek</div>
-          {AGENT_MODEL_IDS.map(id => (
-            <button
-              key={id}
-              type="button"
-              role="menuitemradio"
-              aria-checked={id === model}
-              className="ag-dd-i"
-              onClick={() => { setOpen(false); void chooseModel(id); }}
-            >
-              <span>{AGENT_MODEL_LABELS[id]}</span>
-              <span className="ag-dd-ind">{id === model && <Check size={14} aria-hidden />}</span>
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={<InputGroupButton size="sm" variant="outline" className="ml-auto" aria-label={`${t('model')}: ${AGENT_MODEL_LABELS[model]}`} disabled={busy} />}
+      >
+        {AGENT_MODEL_LABELS[model]}
+        <ChevronDown />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="end" className="w-48">
+        <DropdownMenuRadioGroup value={model} onValueChange={id => void chooseModel(id as AgentModelId)}>
+          <DropdownMenuGroup>
+            <DropdownMenuLabel>DeepSeek</DropdownMenuLabel>
+            {AGENT_MODEL_IDS.map(id => (
+              <DropdownMenuRadioItem key={id} value={id} closeOnClick>
+                {AGENT_MODEL_LABELS[id]}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuGroup>
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -343,7 +342,8 @@ export function AgentWidget({ onOpenPage }: { onOpenPage: (rel: string) => void 
           role="dialog"
           aria-label={t('title')}
           onKeyDown={e => {
-            if (e.key !== 'Escape') return;
+            // 下拉菜单渲染在面板外（portal），它的 Esc 只关菜单，不能顺着 React 冒泡把面板也关了
+            if (e.key !== 'Escape' || !e.currentTarget.contains(e.target as Node)) return;
             if (view === 'history') setView('chat');
             else setPanelOpen(false);
           }}

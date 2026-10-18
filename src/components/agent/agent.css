@@ -3,7 +3,8 @@
 
 .ag-root{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;color:#171717;-webkit-font-smoothing:antialiased}
 .ag-root *{box-sizing:border-box}
-.ag-root button{font-family:inherit;font-size:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left}
+/* :where 不加权重；shadcn 组件（带 data-slot）不吃这条重置，否则 Tailwind 的边框/底色/内边距会被盖掉 */
+.ag-root button:where(:not([data-slot])){font-family:inherit;font-size:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left}
 .ag-root button:disabled{cursor:default}
 .ag-root textarea,.ag-root input{font-family:inherit;color:inherit}
 .ag-root textarea:focus,.ag-root input:focus{outline:none}
@@ -157,17 +158,6 @@
 .ag-root .ag-igb:disabled{pointer-events:none;opacity:.5}
 .ag-root .ag-igb-default{background:#171717;color:#fafafa}
 .ag-root .ag-igb-default:hover{background:rgba(23,23,23,.8)}
-
-/* 模型下拉（shadcn base-rhea DropdownMenu，向上弹） */
-.ag-dd{position:relative;display:inline-flex;min-width:0;margin-left:auto}
-.ag-root .ag-dd-trig{display:inline-flex;height:32px;align-items:center;gap:6px;padding:0 12px;border:1px solid #e5e5e5;border-radius:16px;background:#fff;font-size:12px;color:#737373;white-space:nowrap;transition:all .15s}
-.ag-root .ag-dd-trig:hover,.ag-root .ag-dd-trig[aria-expanded="true"]{background:#f5f5f5;color:#171717}
-.ag-dd-c{position:absolute;bottom:100%;right:0;margin-bottom:4px;z-index:30;width:192px;padding:4px;border-radius:16px;background:#fff;box-shadow:0 0 0 1px rgba(23,23,23,.05),0 10px 15px -3px rgba(0,0,0,.1),0 4px 6px -4px rgba(0,0,0,.1);transform-origin:bottom right;animation:ag-dd-in .1s ease-out}
-@keyframes ag-dd-in{from{opacity:0;transform:translateY(8px) scale(.95)}to{opacity:1;transform:none}}
-.ag-dd-l{padding:4px 8px;font-size:12px;line-height:16px;color:#737373}
-.ag-root .ag-dd-i{position:relative;display:flex;width:100%;min-height:28px;align-items:center;border-radius:12px;padding:6px 32px 6px 8px;font-size:12px;line-height:20px;white-space:nowrap}
-.ag-root .ag-dd-i:hover{background:#f5f5f5}
-.ag-dd-ind{position:absolute;right:8px;display:flex}
 
 /* 历史对话 */
 .ag-hist{display:flex;flex:1;min-height:0;flex-direction:column}
