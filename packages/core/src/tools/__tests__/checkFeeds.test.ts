@@ -11,9 +11,9 @@
 
 import { describe, it, expect, vi } from 'vitest';
 
-import { checkFeeds, feedCategories, parsePeriod } from '../checkFeeds.js';
+import { LIST_CAP, checkFeeds, feedCategories, parsePeriod } from '../checkFeeds.js';
 import { McpToolError, type McpDigestEntry, type McpFeedFolder } from '../types.js';
-import { book, deps, feed, feedItem, topic } from './stubs.js';
+import { book, deps, feed, feedItem, feedItemSource, topic } from './stubs.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 /** 2026-09-21 10:00 本机时间 */
@@ -88,21 +88,21 @@ describe('check_feeds · list 不传参 = 未看概况', () => {
     data_as_of: string;
   };
 
-  it('按分类分组（侧栏顺序、未分类最后、空分类不出），分类里有未看的排前面，给未看总数与源总数', async () => {
+  it('按分类分组（侧栏顺序、未分类最后），没未看也没失败的源与因此空掉的分类不出，给未看总数与全部源数', async () => {
     const result = await checkFeeds({ action: 'list' }, deps({
       listFeeds: async () => feeds,
       listFeedFolders: async () => folders,
-      countFeedUpdates: async () => counts,
+      countFeedUpdates: async () => [...counts, { feedId: 'f4', unseen: 2, today: 0 }],
     })) as Overview;
 
     expect(result.categories.map(group => [group.category, group.feeds.map(row => row.feed)])).toEqual([
       ['投资', ['雪球']],
-      ['AI科技', ['Anthropic 工程博客', 'Latent Space']],
+      ['AI科技', ['Anthropic 工程博客']],
       ['未分类', ['Anthropic 新闻']],
     ]);
     expect(result.categories[1].feeds[0]).toMatchObject({ unseen: 3, today_new: 2 });
     expect(result.total_feeds).toBe(4);
-    expect(result.total_unseen).toBe(4);
+    expect(result.total_unseen).toBe(6);
   });
 
   it('拉取失败的源带失败标记，数据截至时间取最近一次拉取', async () => {
@@ -112,7 +112,8 @@ describe('check_feeds · list 不传参 = 未看概况', () => {
       countFeedUpdates: async () => counts,
     })) as Overview;
 
-    expect(result.categories[2].feeds[0].failing).toContain('HTTP 503');
+    expect(result.categories.map(group => group.category)).toEqual(['AI科技', '未分类']);
+    expect(result.categories[1].feeds[0].failing).toContain('HTTP 503');
     expect(result.data_as_of).toBe(new Date(1_700_000_000_000).toISOString());
   });
 
@@ -308,17 +309,6 @@ describe('check_feeds · 第 2 档（feed / period / query）', () => {
     expect(listFeedItems).not.toHaveBeenCalled();
   });
 
-  it('超过 30 条截断，尾行说还有多少条、怎么缩小范围', async () => {
-    const many = Array.from({ length: 42 }, (_, i) => feedItem({ id: `i${i}`.padEnd(8, '0'), feedId: 'f1' }));
-    const result = await checkFeeds({ action: 'list', query: 'x' }, listing({ listFeedItems: async () => many })) as {
-      items: unknown[]; count: number; truncated: string;
-    };
-
-    expect(result.items).toHaveLength(30);
-    expect(result.count).toBe(42);
-    expect(result.truncated).toContain('还有 12 条');
-    expect(result.truncated).toContain('加 feed 或 period 缩小范围');
-  });
 
   it('列清单一个字都不改：不标已看', async () => {
     const setFeedItemStatus = vi.fn();
@@ -333,6 +323,165 @@ describe('check_feeds · 第 2 档（feed / period / query）', () => {
       listBooks,
     }));
     expect(listBooks).not.toHaveBeenCalled();
+  });
+});
+
+describe('check_feeds · list 按命中数分三档、翻页、多分类', () => {
+  /** 某个源的 n 条（最新在前） */
+  const batch = (feedId: string, n: number, patch = {}) =>
+    Array.from({ length: n }, (_, i) => feedItem({
+      id: `${feedId}-${String(i).padStart(4, '0')}`, feedId, title: `${feedId} 第 ${i} 篇`,
+      summary: '一行摘要', link: `https://x.com/${feedId}/${i}`, fetchedAt: NOW - i * 1000, ...patch,
+    }));
+  /** 30 个额外的 AI科技 源，凑出「源很多」的场景 */
+  const extraFeeds = Array.from({ length: 30 }, (_, i) => feed({ id: `x${String(i).padStart(2, '0')}`, title: `源 ${i}`, folderId: 'd1' }));
+  const allFeeds = [...feeds, ...extraFeeds];
+  const tiers = (items: ReturnType<typeof batch>, patch = {}) => deps({
+    listFeeds: async () => allFeeds,
+    listFeedFolders: async () => folders,
+    listFeedItems: feedItemSource(items),
+    ...patch,
+  });
+  type Listed = {
+    count: number; mode?: string; count_capped?: boolean; items?: Array<Record<string, unknown>>;
+    by_category?: Array<{ category: string; count: number }>; next_offset?: number; offset?: number;
+    groups?: Array<{ category: string; count: number; feeds: Array<{ feed: string; count: number; latest?: Array<{ item: string; title: string }> }> }>;
+    expand?: string; truncated?: string; note: string; filter: Record<string, unknown>;
+  };
+
+  it('≤30 条平铺，每条带摘要，不加 mode', async () => {
+    const result = await checkFeeds({ action: 'list', feed: 'Latent' }, tiers(batch('f1', 5))) as Listed;
+    expect(result.count).toBe(5);
+    expect(result.mode).toBeUndefined();
+    expect(result.items).toHaveLength(5);
+    expect(result.items![0]).toMatchObject({ summary: '一行摘要', category: 'AI科技' });
+  });
+
+  it('31–100 条给精简行：不带摘要 / 链接 / 分类，开头附分类分布（降序），全部列出不截断', async () => {
+    const items = [...batch('f4', 15), ...batch('f1', 30), ...batch('f3', 5)];
+    const result = await checkFeeds({ action: 'list', status: 'all', format: 'detailed' }, tiers(items)) as Listed;
+    expect(result.mode).toBe('compact');
+    expect(result.count).toBe(50);
+    expect(result.items).toHaveLength(50);
+    expect(Object.keys(result.items![0]).sort()).toEqual(['arrived_at', 'feed', 'item', 'status', 'title']);
+    expect(result.items![0]).not.toHaveProperty('summary');
+    expect(result.items![0]).not.toHaveProperty('link');
+    expect(result.items![0]).not.toHaveProperty('category');
+    expect(result.by_category).toEqual([
+      { category: 'AI科技', count: 30 }, { category: '投资', count: 15 }, { category: '未分类', count: 5 },
+    ]);
+    expect(result.truncated).toBeUndefined();
+    expect(result.next_offset).toBeUndefined();
+  });
+
+  it('>100 条给分组概况：分类、源都按条数降序，每源最新 ≤3 条，全部 latest ≤60，展开调用带上本次筛选', async () => {
+    const items = [...batch('f4', 20), ...extraFeeds.flatMap((item, i) => batch(item.id, 8 + (i === 5 ? 4 : 0)))];
+    const result = await checkFeeds({ action: 'list', status: 'unseen', period: 'week' }, tiers(items, {
+      listFeedItems: feedItemSource(items),
+    })) as Listed;
+    expect(result.mode).toBe('summary');
+    expect(result.count).toBe(264);
+    expect(result.items).toBeUndefined();
+    expect(result.groups!.map(group => [group.category, group.count])).toEqual([['AI科技', 244], ['投资', 20]]);
+    const ai = result.groups![0];
+    expect(ai.feeds[0]).toMatchObject({ feed: '源 5', count: 12 });
+    const counts = ai.feeds.map(row => row.count);
+    expect([...counts].sort((a, b) => b - a)).toEqual(counts);
+    expect(ai.feeds[0].latest).toEqual([
+      { item: 'x05-0000', title: 'x05 第 0 篇' }, { item: 'x05-0001', title: 'x05 第 1 篇' }, { item: 'x05-0002', title: 'x05 第 2 篇' },
+    ]);
+    const all = result.groups!.flatMap(group => group.feeds);
+    expect(all.every(row => (row.latest?.length ?? 0) <= 3)).toBe(true);
+    expect(all.reduce((sum, row) => sum + (row.latest?.length ?? 0), 0)).toBe(60);
+    // 配额用完后的源只剩计数
+    expect(result.groups![1].feeds[0]).toEqual({ feed: '雪球', count: 20 });
+    expect(result.expand).toContain('{"action":"list","status":"unseen","period":"week","category":"<分类名>"}');
+    expect(result.expand).toContain('offset');
+    expect(result.truncated).toBeUndefined();
+  });
+
+  it('只剩一个分类时按源展开', async () => {
+    const items = extraFeeds.flatMap(item => batch(item.id, 4));
+    const result = await checkFeeds({ action: 'list', category: 'AI科技' }, tiers(items)) as Listed;
+    expect(result.mode).toBe('summary');
+    expect(result.expand).toContain('{"action":"list","feed":"<源名>"}');
+  });
+
+  it('offset 翻页：每页 100 条精简行，next_offset 给下一页，最后一页没有；count 仍是总数；非法 offset 按 0', async () => {
+    const items = batch('f1', 250);
+    const first = await checkFeeds({ action: 'list', feed: 'Latent', offset: 0 }, tiers(items)) as Listed;
+    expect(first).toMatchObject({ mode: 'compact', count: 250, offset: 0, next_offset: 100 });
+    expect(first.items).toHaveLength(100);
+    expect(first.items![0]).not.toHaveProperty('summary');
+    expect(first.groups).toBeUndefined();
+
+    const second = await checkFeeds({ action: 'list', feed: 'Latent', offset: 100 }, tiers(items)) as Listed;
+    expect(second.items![0].item).toBe('f1-0100');
+    expect(second.next_offset).toBe(200);
+
+    const last = await checkFeeds({ action: 'list', feed: 'Latent', offset: '200' }, tiers(items)) as Listed;
+    expect(last.items).toHaveLength(50);
+    expect(last.next_offset).toBeUndefined();
+
+    for (const bad of [-5, 'abc']) {
+      const page = await checkFeeds({ action: 'list', feed: 'Latent', offset: bad }, tiers(items)) as Listed;
+      expect(page.offset).toBe(0);
+      expect(page.items![0].item).toBe('f1-0000');
+    }
+  });
+
+  it('categories / feeds 一次看几个，与 category / feed 取并集；名字不命中照样报错', async () => {
+    const listFeedItems = vi.fn().mockResolvedValue([]);
+    const many = await checkFeeds({ action: 'list', categories: ['AI科技', '投资'] }, tiers([], { listFeedItems })) as Listed;
+    expect(listFeedItems.mock.calls[0][0].feedIds.sort()).toEqual(['f1', 'f2', 'f4', ...extraFeeds.map(item => item.id)].sort());
+    expect(listFeedItems.mock.calls[0][0].feedId).toBeUndefined();
+    expect(many.filter.categories).toEqual(['AI科技', '投资']);
+
+    await checkFeeds({ action: 'list', feeds: ['Latent', '雪球'], category: '未分类' }, tiers([], { listFeedItems }));
+    expect(listFeedItems.mock.calls[1][0].feedIds).toEqual(['f3', 'f1', 'f4']);
+
+    // 多个时不查「源不在分类里」的冲突，直接并集
+    await checkFeeds({ action: 'list', categories: ['投资', '未分类'], feed: 'Latent' }, tiers([], { listFeedItems }));
+    expect(listFeedItems.mock.calls[2][0].feedIds).toEqual(['f4', 'f3', 'f1']);
+
+    await expect(checkFeeds({ action: 'list', categories: ['AI科技', 'AI 科技'] }, tiers([])))
+      .rejects.toThrow(/没有叫「AI 科技」的分类/);
+  });
+
+  it('只传 status=unseen 与什么都不传同形：都给未看概况，每源附最新 ≤3 条、全部 ≤60 条', async () => {
+    const items = [...batch('f2', 5), ...batch('f2', 2, { status: 'seen' as const }).map(item => ({ ...item, id: `${item.id}s` })),
+      ...extraFeeds.flatMap(item => batch(item.id, 4))];
+    const counts = [{ feedId: 'f2', unseen: 5, today: 0 }, ...extraFeeds.map(item => ({ feedId: item.id, unseen: 4, today: 0 }))];
+    const make = () => tiers(items, { countFeedUpdates: async () => counts });
+    const bare = await checkFeeds({ action: 'list' }, make()) as {
+      categories: Array<{ category: string; feeds: Array<{ feed: string; unseen: number; latest?: Array<{ item: string; title: string }> }> }>;
+      total_unseen: number; total_feeds: number;
+    };
+    const unseen = await checkFeeds({ action: 'list', status: 'unseen' }, make());
+    expect(unseen).toEqual(bare);
+    expect(bare.total_feeds).toBe(34);
+    expect(bare.total_unseen).toBe(125);
+    const rows = bare.categories.flatMap(group => group.feeds);
+    expect(rows[0]).toMatchObject({ feed: 'Anthropic 工程博客', unseen: 5 });
+    expect(rows[0].latest).toEqual([
+      { item: 'f2-0000', title: 'f2 第 0 篇' }, { item: 'f2-0001', title: 'f2 第 1 篇' }, { item: 'f2-0002', title: 'f2 第 2 篇' },
+    ]);
+    expect(rows.every(row => (row.latest?.length ?? 0) <= 3)).toBe(true);
+    expect(rows.reduce((sum, row) => sum + (row.latest?.length ?? 0), 0)).toBe(60);
+    // 没未看也没失败的源（Latent Space、雪球）不出
+    expect(rows.map(row => row.feed)).not.toContain('Latent Space');
+    expect(rows.map(row => row.feed)).not.toContain('雪球');
+  });
+
+  it('取回的条数顶到上限：count 报上限并带 count_capped，文案说「至少」', async () => {
+    const items = batch('f1', LIST_CAP + 10);
+    const result = await checkFeeds({ action: 'list', status: 'all' }, tiers(items)) as Listed;
+    expect(LIST_CAP).toBe(2000);
+    expect(result).toMatchObject({ count: 2000, count_capped: true, mode: 'summary' });
+    expect(result.note).toContain('至少 2000 条');
+
+    const under = await checkFeeds({ action: 'list', status: 'all' }, tiers(batch('f1', 150))) as Listed;
+    expect(under.count_capped).toBeUndefined();
   });
 });
 
