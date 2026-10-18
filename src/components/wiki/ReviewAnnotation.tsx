@@ -69,7 +69,7 @@ export function ReviewNoteCard({ change, busy, active, onActivate, onAccept, onR
           title={t('review.keep')}
           className={cn(ICON_BTN, 'text-foreground/70 hover:bg-review-soft hover:text-foreground')}
         >
-          <Check className="size-3.5" strokeWidth={2.25} />
+          <Check className="size-3.5" />
         </button>
         <button
           type="button"
@@ -79,7 +79,7 @@ export function ReviewNoteCard({ change, busy, active, onActivate, onAccept, onR
           title={t('review.undo')}
           className={cn(ICON_BTN, 'hover:bg-muted hover:text-foreground')}
         >
-          <X className="size-3.5" strokeWidth={2.25} />
+          <X className="size-3.5" />
         </button>
       </div>
       <button
