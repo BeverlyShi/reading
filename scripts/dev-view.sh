@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# 常驻预览：固定一个 _preview worktree 跑 Tauri dev，app 窗口一直开着；
-# 之后 pnpm sw <分支> 只切换代码，Vite HMR 自动刷新界面，不重启 app。
-# （src-tauri 有改动时 tauri dev 会自动重编译并重启窗口，稍慢但同样无需手动操作）
+# 常驻预览：固定一个 _preview worktree 跑 Electron 开发版（pnpm dev:electron，带内置助手），
+# app 窗口一直开着；之后 pnpm sw <分支> 只切换代码，Vite HMR 自动刷新界面，不重启 app。
+# （主进程 packages/desktop/src 或 core 有改动时，dev:electron 会自动重打并重启 Electron 窗口，无需手动操作）
 #
 # 用法：pnpm sw <分支名>   例：pnpm sw canvas-dev
 #（曾叫 pnpm run view：pre+view 撞名 preview 脚本被当作 pre 钩子劫持挂起，故改名，见 .npmrc）
 #
 # 注意事项：
-# - 预览 app 独占 1420 端口，跑着它时别再在别处 pnpm tauri dev
+# - 预览 app 独占 1420 端口；别处手动起 dev:electron 默认 1430，pnpm dev:branch 会自动挑空闲端口，
+#   都不会抢到 1420。Electron 开发版共用同一个浏览器缓存目录（ReadingWiki-dev），可以同时开多个窗口
+# - 早于 PR#720 的老分支没有 Electron 壳，预览没在跑时会退回 Tauri dev 启动（没有助手）
 # - node_modules 软链主仓库共享，分支依赖不一致时脚本会提醒（去主仓库 pnpm install）
 # - 各分支共用同一个开发数据库：从迁移版本高的分支切回低版本分支，schema 不会回退
 # - 界面里的 VITE_GIT_BRANCH 是 dev server 启动时取的，常驻期间切分支不会更新
@@ -116,12 +118,37 @@ fi
 # reading-mcp 是 DSH 宿主级常驻子进程，切码只换磁盘不换内存——杀掉它，DSH 会自动重拉新代码
 pkill -f 'reading-mcp\.js' 2>/dev/null && echo "▶ 已重启 reading-mcp（DSH 自动重拉新进程）" || true
 
-# 预览 app 已在跑（1420 被占）→ 代码已切好，HMR 会自动刷新，直接结束
-if lsof -nP -iTCP:1420 -sTCP:LISTEN >/dev/null 2>&1; then
-  echo "✓ 已切到 ${BRANCH}，预览 app 会自动热更新，无需重启"
-  exit 0
+PORT=1420
+HAS_ELECTRON=0
+[ -f "$WT_DIR/packages/desktop/scripts/dev.mjs" ] && HAS_ELECTRON=1
+
+# 预览 app 已在跑（1420 被占）→ 代码已切好，HMR 会自动刷新，直接结束。
+# 但要确认占着 1420 的是 _preview 的 Electron 预览：换壳前留下的 Tauri 预览窗口也占 1420，
+# 当它是预览就会一直看到没有助手的老壳。判据：占端口的 vite 在 _preview 里跑，且 _preview 的 Electron 在。
+if LISTEN_PID="$(lsof -tnP -iTCP:$PORT -sTCP:LISTEN 2>/dev/null | head -1)" && [ -n "$LISTEN_PID" ]; then
+  LISTEN_CWD="$(lsof -a -p "$LISTEN_PID" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')"
+  if [ "$LISTEN_CWD" = "$WT_DIR" ] && pgrep -f "$WT_DIR/packages/desktop\$" >/dev/null 2>&1; then
+    if [ "$HAS_ELECTRON" = 1 ]; then
+      echo "✓ 已切到 ${BRANCH}，预览 app 会自动热更新，无需重启"
+    else
+      echo "⚠ 已切到 ${BRANCH}，但这个分支没有 Electron 壳（早于 PR#720）：关掉预览窗口后重跑 pnpm sw $BRANCH，会改用 Tauri 启动"
+    fi
+    exit 0
+  fi
+  if [ "$HAS_ELECTRON" = 0 ] && [ "$LISTEN_CWD" = "$WT_DIR" ]; then
+    echo "✓ 已切到 ${BRANCH}（老分支，Tauri 预览），预览 app 会自动热更新，无需重启"
+    exit 0
+  fi
+  echo "✗ 代码已切到 ${BRANCH}，但 $PORT 端口被别的进程占着，不是 Electron 预览（多半是换壳前的 Tauri 预览窗口）：" >&2
+  lsof -nP -iTCP:$PORT -sTCP:LISTEN >&2 || true
+  echo "  关掉它（窗口里 Cmd+Q，或 kill 上面的 PID）后重跑 pnpm sw $BRANCH" >&2
+  exit 1
 fi
 
-echo "▶ 预览 app 未在运行，启动 Tauri dev（之后保持窗口常开即可）"
 cd "$WT_DIR"
-exec pnpm tauri dev
+if [ "$HAS_ELECTRON" = 0 ]; then
+  echo "▶ 预览 app 未在运行；${BRANCH} 早于 Electron 壳，启动 Tauri dev（没有助手）"
+  exec pnpm tauri dev
+fi
+echo "▶ 预览 app 未在运行，启动 Electron 开发版 @ localhost:$PORT（之后保持窗口常开即可）"
+VITE_DEV_PORT=$PORT exec pnpm dev:electron
