@@ -48,6 +48,11 @@ import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
 import { bookIdFromTarget } from '@/services/wiki/bookReference';
 import type { WikiPageType } from '@/services/wiki/wikiIndex';
 import { forgetPageMarkdown, wikiEditorExtensions } from './wikiEditorExtensions';
+import { ReviewMarks, type ReviewMark } from './reviewMarks';
+import { ReviewLive, setLiveReviewConfig } from './reviewLive';
+import { LiveReviewBar, MARGIN_COL, MARGIN_GAP, MARGIN_OVERHANG, ReviewMargin, type LiveReviewProps } from './ReviewMargin';
+import { useElementWidth } from '@/hooks/useElementWidth';
+import { cn } from '@/lib/utils';
 import { createWikiLinkSuggestion } from './wikiLinkSuggestion';
 import { inferTopicRel, type ReferenceLibrary } from './wikiLinkCandidates';
 import { createSlashMenu, type SlashKind } from './slashMenu';
@@ -281,7 +286,7 @@ export interface WikiEditorHandle {
   insertWikiLink: (title: string, alias?: string) => void;
 }
 
-export function WikiEditor({ body = '', onChange, document, onDocumentChange, readOnly = false, citable = true, names, rel, fromType, onOpenPage, onOpenBook, library, getTopicRel, onSuggestingChange, kind = 'wiki', locate, onLocated, editorRef, focusEnd = false, onFocusedEnd, fragment = false }: {
+export function WikiEditor({ body = '', onChange, document, onDocumentChange, readOnly = false, citable = true, names, rel, fromType, onOpenPage, onOpenBook, library, getTopicRel, onSuggestingChange, kind = 'wiki', locate, onLocated, editorRef, focusEnd = false, onFocusedEnd, fragment = false, reviewMark, liveReview }: {
   /** 初始正文（已剥掉 frontmatter）。换页面/换编辑模式时由 key 强制重建，不做受控同步 */
   body?: string;
   /** 每次改动回调一次最新正文 markdown，外壳拿它判断脏与保存 */
@@ -318,6 +323,13 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
   onFocusedEnd?: () => void;
   /** 只是正文的一个片段（审查态逐块渲染）：不在页面开头，不处理开头的一级标题 */
   fragment?: boolean;
+  /** 审查态正文里改过的块：新加 / 删掉 / 改写的字画成标记（只读块用，挂载时定死） */
+  reviewMark?: ReviewMark;
+  /**
+   * 批注展开时的边看批注边编辑（第二步）：正文照常可写，改动标记画在正文里、批注卡放右边一列。
+   * 不给 = 不在批注态（插件常驻，开合不重建编辑器）
+   */
+  liveReview?: LiveReviewProps;
 }) {
   // 初始文档只在挂载时转一次：body 会随着编辑回流（外壳拿它当草稿），不冻住就是每次按键白转一遍。
   // 一级标题归页头的页面名：开头那行 `# ` 同名就去掉、不同就降成二级（initialTitleDoc）。只改装进编辑器的这一份，
@@ -387,6 +399,8 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
       TableKeys,
       BlockCaret,
       Placeholder.configure({ placeholder: i18n.t('editor:editor.placeholder') }),
+      ...(reviewMark ? [ReviewMarks.configure({ mark: reviewMark })] : []),
+      ...(fragment ? [] : [ReviewLive]),
     ],
     content: initialDoc,
     editable: !readOnly,
@@ -538,10 +552,28 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
     // locate 每次点都换一个 seq，locateKey 变了就重滚一趟
   }, [editor, locateKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 批注态：比对基准换了就推给插件（开合不重建编辑器）
+  const liveBase = liveReview?.base;
+  const liveSnapshot = liveReview?.snapshot;
+  useEffect(() => {
+    if (!editor) return;
+    setLiveReviewConfig(editor, liveBase && liveSnapshot ? { base: liveBase, snapshot: liveSnapshot } : null);
+  }, [editor, liveBase, liveSnapshot]);
+  const [wrapEl, setWrapEl] = useState<HTMLDivElement | null>(null);
+  const wrapWidth = useElementWidth(wrapEl);
+  // 正文至少留 480 宽，批注卡才放得到右边；再窄就退成每处一个蓝点
+  const reviewSide = !!liveReview && (wrapWidth === 0 || wrapWidth >= 480 + MARGIN_GAP + MARGIN_COL - MARGIN_OVERHANG);
+
   return (
-    <div data-slot="wiki-editor" className={readOnly ? '' : 'h-full overflow-y-auto px-6 py-5'}>
-      {/* relative：表格的工具条与行列抓手按这一层定位，随正文一起滚（见 TableControls） */}
-      <div ref={setColumnEl} className="relative max-w-[720px] mx-auto">
+    <div ref={setWrapEl} data-slot="wiki-editor" className={readOnly ? '' : 'h-full overflow-y-auto px-6 py-5'}>
+      {/* relative：表格的工具条与行列抓手按这一层定位，随正文一起滚（见 TableControls）。
+          批注态宽屏时这一栏伸到右边，右侧留出批注列 */}
+      <div
+        ref={setColumnEl}
+        className={cn('relative mx-auto max-w-[720px]', liveReview && (reviewSide ? 'max-w-none -mr-8' : 'max-w-none pr-10'))}
+        style={liveReview && reviewSide ? { paddingRight: MARGIN_COL + MARGIN_GAP } : undefined}
+      >
+        {liveReview && editor && !reviewSide && <LiveReviewBar editor={editor} live={liveReview} />}
         {/* NodeView 走 portal 挂在这棵树上，context 因此能继承下去 */}
         <WikiEditorProvider value={context}>
           <EditorBubbleMenu
@@ -552,6 +584,7 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
           />
           <MediaBubbleMenu editor={editor} />
           <EditorContent editor={editor} />
+          {liveReview && editor && columnEl && <ReviewMargin editor={editor} column={columnEl} side={reviewSide} live={liveReview} />}
           <ExternalLinkHint container={columnEl} />
           {!readOnly && <TableControls editor={editor} container={columnEl} />}
           {readOnly && citable && (

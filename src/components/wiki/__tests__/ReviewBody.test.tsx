@@ -27,12 +27,14 @@ describe('原生主题审阅正文', () => {
     };
     const current = native('第一次改写');
     const { container, rerender } = render(<ReviewBody {...props} content={current} changes={listChanges({ reviewSnapshot: snapshot, editedByUser: true }, current)} />);
-    expect(screen.getByRole('heading', { level: 2, name: '第一次改写' })).toBeTruthy();
+    // 改写的那一块：新字标蓝、旧字划掉插在原位
+    expect(container.querySelector('h2 .review-ins')?.textContent).toBe('第一次改写');
+    expect(container.querySelector('h2 .review-del')?.textContent).toBe('原文');
     expect(container.querySelector('.tiptap')?.getAttribute('contenteditable')).toBe('false');
     expect(container.textContent).not.toContain('"type"');
     const updated = native('再次改写');
     rerender(<ReviewBody {...props} content={updated} changes={listChanges({ reviewSnapshot: snapshot, editedByUser: true }, updated)} />);
-    expect(screen.getByRole('heading', { level: 2, name: '再次改写' })).toBeTruthy();
-    expect(screen.queryByRole('heading', { name: '第一次改写' })).toBeNull();
+    expect(container.querySelector('h2 .review-ins')?.textContent).toBe('再次改写');
+    expect(container.textContent).not.toContain('第一次改写');
   });
 });
