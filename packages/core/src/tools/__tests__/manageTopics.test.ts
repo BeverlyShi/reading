@@ -536,6 +536,108 @@ describe('manage_topics · move', () => {
   });
 });
 
+describe('manage_topics · move from_topic（整个主题一次搬）', () => {
+  type FromResult = MoveResult & { from_topic: string; note: string; results_note?: string };
+
+  it('把一个主题的全部原文挪过去；页面不动，note 说还剩几篇、主题本身没删', async () => {
+    const moveBooksToTopic = vi.fn(async () => {});
+    const setPageTopic = vi.fn(async () => {});
+    const result = await manageTopics(
+      { action: 'move', from_topic: 'Harness', topic: 'Agent 评测' },
+      writing({ moveBooksToTopic, setPageTopic }),
+    ) as FromResult;
+
+    expect(moveBooksToTopic).toHaveBeenCalledWith({
+      bookIds: ['b3f2a1cafe'], topicId: 't2', addRel: 'questions/Agent 评测.md', removeRels: ['questions/Harness.md'],
+    });
+    expect(setPageTopic).not.toHaveBeenCalled();
+    expect(result.from_topic).toBe('Harness');
+    expect(result.results).toHaveLength(1);
+    expect(result.topic_books).toBe(2);
+    expect(result.note).toContain('「Harness」还剩 0 份原文、1 篇总结 / 概念 / 实体');
+    expect(result.note).toContain('要删用 delete');
+  });
+
+  it('with_pages=true 连同总结 / 概念 / 实体一起挪（合并主题），搬完说它空了', async () => {
+    const setPageTopic = vi.fn(async () => {});
+    const result = await manageTopics(
+      { action: 'move', from_topic: 'Harness', topic: 'Agent 评测', with_pages: true },
+      writing({ setPageTopic }),
+    ) as FromResult;
+
+    expect(setPageTopic).toHaveBeenCalledWith('concepts/工具描述即提示词.md', 'Agent 评测');
+    expect(result.results.map(row => row.status)).toEqual(['已存在', '已存在']);
+    expect(result.note).toContain('「Harness」现在空了，主题本身没有删；要删用 delete');
+  });
+
+  it('from_topic=未归类：不属于任何主题的原文全放进目标主题', async () => {
+    const moveBooksToTopic = vi.fn(async () => {});
+    const result = await manageTopics(
+      { action: 'move', from_topic: '未归类', topic: 'Harness' },
+      writing({ moveBooksToTopic }),
+    ) as FromResult;
+
+    expect(moveBooksToTopic).toHaveBeenCalledTimes(1);
+    expect(moveBooksToTopic).toHaveBeenCalledWith({
+      bookIds: ['b9c11beef0'], topicId: 't1', addRel: 'questions/Harness.md', removeRels: [],
+    });
+    expect(result.from_topic).toBe('未归类');
+    expect(result.note).not.toContain('要删用 delete');
+  });
+
+  it('from_topic 与 items 并用取并集', async () => {
+    const moveBooksToTopic = vi.fn(async () => {});
+    const result = await manageTopics(
+      { action: 'move', from_topic: '未归类', topic: 'Harness', items: ['agent - verification'] },
+      writing({ moveBooksToTopic }),
+    ) as FromResult;
+    expect(result.results).toHaveLength(2);
+    expect(result.results[1]).toMatchObject({ title: 'agent - verification', topic: 'Harness' });
+  });
+
+  it('from_topic 与 topic 是同一个 → 拒绝，什么都不动', async () => {
+    const moveBooksToTopic = vi.fn(async () => {});
+    await expect(manageTopics({ action: 'move', from_topic: 'Harness', topic: 'harness' }, writing({ moveBooksToTopic })))
+      .rejects.toThrow(/同一个[\s\S]*本次没有动任何东西/);
+    await expect(manageTopics({ action: 'move', from_topic: '未归类', topic: 'Unsorted' }, writing({ moveBooksToTopic })))
+      .rejects.toThrow(/同一个/);
+    expect(moveBooksToTopic).not.toHaveBeenCalled();
+  });
+
+  it('with_pages 挪到未归类 → 整批拒绝，原文也不动', async () => {
+    const moveBooksToTopic = vi.fn(async () => {});
+    const setPageTopic = vi.fn(async () => {});
+    await expect(manageTopics(
+      { action: 'move', from_topic: 'Harness', topic: '未归类', with_pages: true },
+      writing({ moveBooksToTopic, setPageTopic }),
+    )).rejects.toThrow(/不能挪到未归类[\s\S]*本次没有动任何东西/);
+    expect(moveBooksToTopic).not.toHaveBeenCalled();
+    expect(setPageTopic).not.toHaveBeenCalled();
+  });
+
+  it('from_topic 不命中 → 给候选，不动任何东西', async () => {
+    const moveBooksToTopic = vi.fn(async () => {});
+    await expect(manageTopics({ action: 'move', from_topic: 'Harnes 设计', topic: 'Agent 评测' }, writing({ moveBooksToTopic })))
+      .rejects.toThrow(/Harness[\s\S]*本次没有动任何东西/);
+    expect(moveBooksToTopic).not.toHaveBeenCalled();
+  });
+
+  it('结果超过 30 行 → 只列前 30 行与失败行，计数照算全部', async () => {
+    const many = Array.from({ length: 35 }, (_, i) =>
+      book({ id: `bm${String(i).padStart(4, '0')}ff`, title: `第 ${i} 篇`, topicId: null, format: 'article' }));
+    const items = many.map(item => `b_${item.id.slice(0, 6)}`);
+    items.splice(32, 0, '???');
+    const result = await manageTopics(
+      { action: 'move', topic: 'Harness', items },
+      writing({ listBooks: async () => many }),
+    ) as FromResult;
+    expect(result.results).toHaveLength(31);
+    expect(result.results[30]).toMatchObject({ input: '???', status: '失败' });
+    expect(result.summary).toContain('36 条里成功 35 条、失败 1 条');
+    expect(result.results_note).toContain('共 36 条');
+  });
+});
+
 describe('manage_topics · 英文界面', () => {
   const english = (patch: Partial<McpToolDeps> = {}) => writing({ uiLanguage: async () => 'en', ...patch });
 

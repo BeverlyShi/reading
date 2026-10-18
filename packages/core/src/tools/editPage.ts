@@ -70,7 +70,10 @@ const ACTIONS: readonly ReadAction[] = [
       en: 'change a page; title required; one of old_text + new_text / position="end" / rewrite=true / module',
     },
   },
-  { action: 'delete', usage: { zh: '删一页，必传 title', en: 'delete a page; title required' } },
+  {
+    action: 'delete',
+    usage: { zh: '删页，必传 title（或 titles 一次删几篇）', en: 'delete pages; title required (or titles for several at once)' },
+  },
 ];
 
 /** 改名前的老动作 → 现在的 edit 用法（中转缓存着旧工具清单，老对话还会这么调） */
@@ -983,9 +986,11 @@ async function replace(args: Record<string, unknown>, deps: McpToolDeps, lang: M
 // ── delete ──────────────────────────────────────────────────────────────────
 
 async function remove(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
+  const names = deleteTitlesArg(args);
+  if (names.length > 1) return removeMany(names, args, deps, lang);
   const run = requireApp(deps.deleteWikiPage, 'delete', lang);
   const world = await loadWorld(deps, 'delete', lang);
-  const page = await resolvePage(args, world, deps, lang);
+  const page = await resolvePage(names.length ? { ...args, title: names[0] } : args, world, deps, lang);
   const type = page.type as WritableType;
 
   const { affected } = await run(page.rel);
@@ -1009,6 +1014,84 @@ async function remove(args: Record<string, unknown>, deps: McpToolDeps, lang: Mc
             + '要清理就逐张 edit 把那些 [[链接]] 改掉。'
           : '没有别的页面链到它。')
         + '删错了可以让用户在 app 的 git 历史里找回。',
+  };
+}
+
+/** delete 的 title（一个）与 titles（几个）合成一张名单，去重保持先后 */
+function deleteTitlesArg(args: Record<string, unknown>): string[] {
+  const seen = new Set<string>();
+  return [asString(args.title).trim(), ...asStringArray(args.titles)].filter(name => {
+    if (!name || seen.has(name)) return false;
+    seen.add(name);
+    return true;
+  });
+}
+
+/**
+ * 一次删几篇：每篇各自定位（模糊匹配与重名规则同单篇），一篇不命中 / 重名 / 类型不许删只记这一行失败，
+ * 不拖累其他的；悬空链接的页面合并去重，本批已删掉的不算。
+ */
+async function removeMany(
+  names: readonly string[],
+  args: Record<string, unknown>,
+  deps: McpToolDeps,
+  lang: McpUiLanguage,
+): Promise<unknown> {
+  const run = requireApp(deps.deleteWikiPage, 'delete', lang);
+  const world = await loadWorld(deps, 'delete', lang);
+  const rows: Array<Record<string, unknown> & { status: string }> = [];
+  const deletedRels = new Set<string>();
+  const deletedTitles = new Set<string>();
+  const affected: string[] = [];
+  for (const name of names) {
+    try {
+      if (/^[./]*digests\//i.test(name)) throw digestCreateOnly(lang);
+      const page = await resolvePage({ ...args, title: name }, world, deps, lang);
+      if (deletedRels.has(page.rel)) continue;
+      const result = await run(page.rel);
+      deletedRels.add(page.rel);
+      deletedTitles.add(page.title);
+      for (const title of result.affected) if (!affected.includes(title)) affected.push(title);
+      rows.push({
+        title: page.title,
+        kind: PAGE_LABEL[lang][page.type],
+        status: 'deleted',
+        ...(result.affected.length ? { affected_pages: result.affected } : {}),
+      });
+    } catch (e) {
+      rows.push({ title: name, status: 'failed', reason: e instanceof Error ? e.message : String(e) });
+    }
+  }
+  const dangling = affected.filter(title => !deletedTitles.has(title));
+  const ok = rows.filter(row => row.status === 'deleted').length;
+  const failed = rows.length - ok;
+  return {
+    action: 'delete',
+    results: rows,
+    summary: pick(lang, {
+      zh: `${rows.length} 篇里删除了 ${ok} 篇、失败 ${failed} 篇。`,
+      en: `Of ${rows.length}: ${ok} deleted, ${failed} failed.`,
+    }),
+    committed: ok > 0,
+    affected_pages: dangling,
+    note: [
+      pick(lang, {
+        zh: '每篇只删它自己，没有级联。'
+          + (dangling.length > 0
+            ? `${dangling.length} 张页面里指向它们的链接变成了悬空：${dangling.join('、')}。要清理就逐张 edit 把那些 [[链接]] 改掉。`
+            : '没有留下的页面链到它们。')
+          + '删错了可以让用户在 app 的 git 历史里找回。',
+        en: 'Each deletion removed only that page, nothing cascaded. '
+          + (dangling.length > 0
+            ? `Links to them in ${dangling.length} page(s) are now dangling: ${dangling.join(', ')}. To clean up, edit each of them and change those [[links]]. `
+            : 'No remaining page links to them. ')
+          + 'If this was a mistake, the user can recover them from the app\'s git history.',
+      }),
+      failed ? pick(lang, {
+        zh: '标 failed 的照 reason 处理（不命中时 reason 里有相近的，重名时照 reason 带 kind 或路径再删），别的不用重做。',
+        en: 'Handle rows marked failed according to their reason (unmatched names list close ones; for duplicates pass kind or the path), the others need no retry.',
+      }) : '',
+    ].filter(Boolean).join(' '),
   };
 }
 

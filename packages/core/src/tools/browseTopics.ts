@@ -21,7 +21,7 @@
  */
 
 import {
-  asString, ignoredArgsText, isoTime, missingArgError, readActionArg, unusedArgs, withIgnored, type ReadAction,
+  asString, ignoredArgsText, isoTime, missingArgError, readActionArg, spanArg, unusedArgs, withIgnored, type ReadAction,
 } from './args.js';
 import { formatArg } from './format.js';
 import { matchByName } from './fuzzy.js';
@@ -29,7 +29,7 @@ import { collapseModules, moduleId, moduleListText } from './moduleFold.js';
 import { pick, type Bilingual } from './lang.js';
 import { ownedByTopic, pickNamed, stripCode, topicOwnerText, unmatchedText, wikiPageFacts, type CandidateFacts } from './pickNamed.js';
 import { toPlainText } from './plainText.js';
-import { paginateText, truncateList } from './truncate.js';
+import { listTier, paginateText, truncateList } from './truncate.js';
 import { topicMap } from './topicMap.js';
 import { WIKI_LINK_INNER, wikiLinkText } from '../wikiMarkup.js';
 import { parseIndentedModuleFence } from '../wikiModuleFence.js';
@@ -506,8 +506,13 @@ function scopeUpdatedAt(scope: TopicScope, pages: readonly McpWikiPage[] | null)
 
 // ── list(kind=主题)：有哪些主题 ─────────────────────────────────────────────
 
-/** 列清单一次最多几行，超出尾行说怎么缩小范围 */
+/** 列清单一次最多几行（也是 offset 翻页的页长），超出给分组概况或翻页 */
 const LIST_LIMIT = 100;
+/** 主题清单与一个主题下的原文：不超过这个数平铺详情 */
+const TOPIC_LIST_FULL = 30;
+/** 分组概况里「最新几篇」的配额：每组最多几篇、全部最多几篇 */
+const LATEST_PER_GROUP = 3;
+const LATEST_TOTAL = 60;
 
 async function listTopicKinds(
   args: Record<string, unknown>,
@@ -537,23 +542,26 @@ async function listTopicKinds(
   });
 
   // app 没开就没有状态可分组：一组装下全部，并说清为什么
-  const groups = pages
+  const buckets = pages
     ? STATUS_ORDER
       .filter(status => !wanted || status === wanted)
-      .map(status => ({
-        status: topicStatusLabel(status, lang),
-        count: rows.filter(row => row.status === status).length,
-        topics: rows.filter(row => row.status === status).map(row => row.view),
-      }))
-    : [{
-      status: pick(lang, { zh: '状态不可用', en: 'Status unavailable' }),
-      count: rows.length,
-      topics: rows.map(row => row.view),
-    }];
+      .map(status => ({ status: topicStatusLabel(status, lang), rows: rows.filter(row => row.status === status) }))
+    : [{ status: pick(lang, { zh: '状态不可用', en: 'Status unavailable' }), rows }];
 
-  return {
+  // 主题多又没点状态：只给每组的主题名，详情按组或按主题展开
+  const summary = !wanted && rows.length > TOPIC_LIST_FULL;
+  // 点了状态但那一组仍很多：只给名字
+  const namesOnly = summary || buckets.some(bucket => bucket.rows.length > LIST_LIMIT);
+  const groups = buckets.map(bucket => ({
+    status: bucket.status,
+    count: bucket.rows.length,
+    topics: namesOnly ? bucket.rows.map(row => row.view.topic) : bucket.rows.map(row => row.view),
+  }));
+
+  const head = {
     kind: '主题',
     ...(wanted && pages ? { filter: { status: topicStatusLabel(wanted, lang) } } : {}),
+    ...(summary ? { mode: 'summary' } : namesOnly ? { mode: 'compact' } : {}),
     groups,
     uncategorized: uncategorizedBooks(world).length,
     total_topics: rows.length,
@@ -566,6 +574,34 @@ async function listTopicKinds(
           en: 'Topic status, page counts and filtering by status are unavailable this time.',
         }),
       }),
+  };
+
+  if (summary) {
+    return {
+      ...head,
+      note: pages
+        ? pick(lang, {
+          zh: `主题有 ${rows.length} 个，这里每组只给主题名。要看某一组的详情传 status，要看某个主题传 topic。`,
+          en: `There are ${rows.length} topics, so each group lists names only. For details of one group pass status; to see one topic pass topic.`,
+        })
+        : pick(lang, {
+          zh: `主题有 ${rows.length} 个，这里只给主题名。要看某个主题传 topic。`,
+          en: `There are ${rows.length} topics, so only names are listed. To see one topic pass topic.`,
+        }),
+    };
+  }
+  if (namesOnly) {
+    return {
+      ...head,
+      note: pick(lang, {
+        zh: `这一组超过 ${LIST_LIMIT} 个，只给主题名。要看某个主题传 topic；不知道在哪就用 action=search 传 query 搜。`,
+        en: `This group has more than ${LIST_LIMIT} topics, so only names are listed. To see one topic pass topic; if you don't know where something is, use action=search with query.`,
+      }),
+    };
+  }
+
+  return {
+    ...head,
     note: pick(lang, {
       zh: '要看某个主题里有什么，用 action=list 把主题名传给 topic；不知道东西在哪就用 action=search 传 query 搜。'
         + '只想看某一组主题就传 status（待研究 / 研究中 / 阶段完成）。',
@@ -640,7 +676,7 @@ async function summaryViews(
   world: TopicWorld,
   deps: McpToolDeps,
   detailed: boolean,
-): Promise<Array<Record<string, unknown>>> {
+): Promise<{ views: Array<Record<string, unknown>>; total: number }> {
   const pages = world.pages ?? [];
   const bookIds = new Set(scope.books.map(book => book.id));
   const titleOf = (id: string) => world.books.find(book => book.id === id)?.title;
@@ -649,7 +685,8 @@ async function summaryViews(
     || (page.type === 'source' && pageBookIds(page).some(id => bookIds.has(id))));
 
   const views: Array<Record<string, unknown>> = [];
-  for (const page of list) {
+  // 超出上限的那些不读盘，只算个数
+  for (const page of list.slice(0, LIST_LIMIT)) {
     let titles: string[] | undefined;
     let summary = '';
     const raw = deps.readWikiPage && (page.type === 'output' || detailed)
@@ -667,7 +704,92 @@ async function summaryViews(
       ...(summary ? { summary } : {}),
     });
   }
-  return views;
+  return { views, total: list.length };
+}
+
+/**
+ * 一个主题下的原文清单，按份数降级：≤30 平铺（带摘录）；31–100 精简行（标题、短 ID、类型）；
+ * 更多只给前 100 条精简行，并说清怎么翻页。
+ */
+async function sourcesOfScope(
+  scope: TopicScope,
+  pages: readonly McpWikiPage[] | null,
+  deps: McpToolDeps,
+  detailed: boolean,
+  lang: McpUiLanguage,
+): Promise<Record<string, unknown>> {
+  const total = scope.books.length;
+  const tier = listTier(total, { full: TOPIC_LIST_FULL, compact: LIST_LIMIT });
+  if (tier === 'full') {
+    const sources: Array<Record<string, unknown>> = [];
+    for (const book of scope.books) sources.push(await sourceView(book, pages, deps, detailed, lang));
+    return { sources };
+  }
+  const sources = scope.books.slice(0, LIST_LIMIT).map(book => ({
+    title: book.title,
+    short_id: bookShortId(book.id),
+    type: bookTypeLabel(book, lang),
+  }));
+  const call = JSON.stringify({ action: 'list', kind: '原文', topic: topicLabel(scope.name, lang), offset: LIST_LIMIT });
+  return {
+    sources_mode: 'compact',
+    sources_count: total,
+    sources,
+    ...(tier === 'summary'
+      ? {
+        sources_note: pick(lang, {
+          zh: `原文有 ${total} 份，这里只给前 ${LIST_LIMIT} 份的精简行。用 kind=原文 配 topic 和 offset 翻页（如 ${call}），或用 search 找。`,
+          en: `There are ${total} sources; only the first ${LIST_LIMIT} are listed as compact rows. Page with kind=原文 plus topic and offset (e.g. ${call}), or use search.`,
+        }),
+      }
+      : {
+        sources_note: pick(lang, {
+          zh: `原文有 ${total} 份，精简清单不带摘录与时间。`,
+          en: `There are ${total} sources; the compact list carries no excerpts or times.`,
+        }),
+      }),
+  };
+}
+
+/** 主题下某一类页面超过上限：只留前 100 篇，并给总数与一句说明 */
+function cappedPages(
+  key: string,
+  items: readonly unknown[],
+  total: number,
+  kind: string,
+  scope: TopicScope,
+  lang: McpUiLanguage,
+): Record<string, unknown> {
+  if (total <= LIST_LIMIT) return { [key]: items };
+  const call = JSON.stringify({ action: 'list', kind, topic: topicLabel(scope.name, lang), offset: LIST_LIMIT });
+  return {
+    [key]: items.slice(0, LIST_LIMIT),
+    [`${key}_count`]: total,
+    [`${key}_note`]: pick(lang, {
+      zh: `${kind}有 ${total} 篇，只给前 ${LIST_LIMIT} 篇。用 ${call} 翻页，或用 search 找。`,
+      en: `There are ${total} ${key}; only the first ${LIST_LIMIT} are listed. Page with ${call}, or use search.`,
+    }),
+  };
+}
+
+/** 主题名下的总结 / 概念 / 实体，每类超过上限各自截断 */
+async function ownedViews(
+  scope: TopicScope,
+  world: TopicWorld,
+  deps: McpToolDeps,
+  detailed: boolean,
+  lang: McpUiLanguage,
+): Promise<Record<string, unknown>> {
+  const ownedOf = (type: McpWikiPageType) =>
+    (world.pages ?? []).filter(page => page.type === type && (page.topicNames ?? []).includes(scope.name));
+  const summaries = await summaryViews(scope, world, deps, detailed);
+  const concepts = ownedOf('concept');
+  const entities = ownedOf('entity');
+  return {
+    ...cappedPages('summaries', summaries.views, summaries.total, '总结', scope, lang),
+    ...cappedPages('concepts', await pageItems(concepts.slice(0, LIST_LIMIT), deps, detailed), concepts.length, '概念', scope, lang),
+    ...cappedPages('entities', await pageItems(entities.slice(0, LIST_LIMIT), deps, detailed), entities.length, '实体', scope, lang),
+  };
 }
 
 async function topicContents(
@@ -679,14 +801,13 @@ async function topicContents(
 ): Promise<unknown> {
   const { pages } = world;
   const detailed = formatArg(args) === 'detailed';
-  const sources: Array<Record<string, unknown>> = [];
-  for (const book of scope.books) sources.push(await sourceView(book, pages, deps, detailed, lang));
+  const sources = await sourcesOfScope(scope, pages, deps, detailed, lang);
 
   // 未归类没有「以主题为中心」那一层，只有资料清单
   if (scope.uncategorized) {
     return {
       topic: topicLabel(UNCATEGORIZED, lang),
-      sources,
+      ...sources,
       ...(pages ? {} : { data_note: appOffNote(lang) }),
       note: pick(lang, {
         zh: '这些资料还没归类。要把它们收进主题用 manage_topics 的 move。',
@@ -697,18 +818,14 @@ async function topicContents(
 
   const intro = introOf(scope, await topicIntros(deps), world);
   const updated = scopeUpdatedAt(scope, pages);
-  const ownedOf = (type: McpWikiPageType) =>
-    (pages ?? []).filter(page => page.type === type && (page.topicNames ?? []).includes(scope.name));
   return {
     kind: '主题',
     topic: scope.name,
     ...(pages ? { status: topicStatusLabel(scope.question?.status, lang) } : {}),
     ...(intro ? { intro } : {}),
     ...(isoTime(updated) ? { updated_at: isoTime(updated) } : {}),
-    sources,
-    ...(pages ? { summaries: await summaryViews(scope, world, deps, detailed) } : {}),
-    ...(pages ? { concepts: await pageItems(ownedOf('concept'), deps, detailed) } : {}),
-    ...(pages ? { entities: await pageItems(ownedOf('entity'), deps, detailed) } : {}),
+    ...sources,
+    ...(pages ? await ownedViews(scope, world, deps, detailed, lang) : {}),
     ...(pages ? {} : { data_note: appOffNote(lang) }),
     note: pick(lang, {
       zh: '摘录挂在某一份原文上；总结、概念、实体属于主题（books 是正文引用的原文，引用不算归属）。'
@@ -720,6 +837,57 @@ async function topicContents(
 }
 
 // ── list(kind=原文 / 总结 / 概念 / 实体 / 摘录) ─────────────────────────────
+
+/** 清单里的一条：先只算归属与时间，决定了形态再按需读盘 */
+interface KindEntry {
+  title: string;
+  topics: string[];
+  at: number;
+  book?: McpBook;
+  page?: McpWikiPage;
+}
+
+/**
+ * 全库某一类、命中又多：按主题分组给分布（个数降序），每组附最新几篇标题（全部最多 LATEST_TOTAL 篇），
+ * 外加照抄就能展开某个主题的调用。
+ */
+function kindSummary(
+  kind: string,
+  entries: readonly KindEntry[],
+  lang: McpUiLanguage,
+): Record<string, unknown> {
+  const byTopic = new Map<string, KindEntry[]>();
+  for (const entry of entries) {
+    for (const name of entry.topics) {
+      const list = byTopic.get(name);
+      if (list) list.push(entry);
+      else byTopic.set(name, [entry]);
+    }
+  }
+  let left = LATEST_TOTAL;
+  const groups = [...byTopic.entries()]
+    .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
+    .map(([name, list]) => {
+      const latest = [...list]
+        .sort((a, b) => b.at - a.at)
+        .slice(0, Math.min(LATEST_PER_GROUP, left))
+        .map(entry => entry.title);
+      left -= latest.length;
+      return { topic: topicLabel(name, lang), count: list.length, ...(latest.length ? { latest } : {}) };
+    });
+  const call = JSON.stringify({ action: 'list', kind, topic: pick(lang, { zh: '<主题名>', en: '<topic name>' }) });
+  return {
+    count: entries.length,
+    mode: 'summary',
+    groups,
+    expand: pick(lang, {
+      zh: `${kind}有 ${entries.length} 篇，太多不平铺，这里是按主题的分布，每组附最新几篇标题（全部最多 ${LATEST_TOTAL} 篇）。`
+        + `要看某个主题的清单照抄 ${call}，换上主题名；一页 ${LIST_LIMIT} 条，用 offset 翻页。`,
+      en: `There are ${entries.length} items of kind ${kind}, too many to list flat; here is the spread by topic, each group with its newest few titles (at most ${LATEST_TOTAL} in all). `
+        + `To list one topic, copy ${call} with the topic name filled in; ${LIST_LIMIT} per page, page with offset.`,
+    }),
+  };
+}
 
 async function listByKind(
   kind: string,
@@ -737,16 +905,14 @@ async function listByKind(
     en: 'To read one, use action=read with its title as title (a source also accepts its short_id); '
       + 'for everything in one topic, use action=list with only topic.',
   });
-  const hint = scope
-    ? pick(lang, { zh: '用 action=search 按关键词找', en: 'use action=search to find by keyword' })
-    : pick(lang, { zh: '加 topic 只看一个主题', en: 'add topic to see one topic only' });
 
-  let rows: Array<Record<string, unknown>>;
+  let entries: KindEntry[];
   if (kind === '原文') {
-    rows = (scope ? scope.books : world.books).map(book => ({
-      ...bookHead(book, lang),
-      topic: bookTopicsText(book, world, lang),
-      ...(isoTime(book.createdAt) ? { updated_at: isoTime(book.createdAt) } : {}),
+    entries = (scope ? scope.books : world.books).map(book => ({
+      title: book.title,
+      topics: bookTopics(book, world),
+      at: book.createdAt ?? 0,
+      book,
     }));
   } else {
     if (!pages) {
@@ -762,32 +928,57 @@ async function listByKind(
       };
     }
     const types = KIND_TYPES[kind] ?? [];
-    const list = pages
+    entries = pages
       .filter(page => types.includes(page.type))
-      .filter(page => !scope || pageTopics(page, world).includes(scope.name))
-      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
-    rows = [];
-    for (const page of list.slice(0, LIST_LIMIT)) {
-      const item = await pageItem(page, deps, detailed);
+      .map(page => ({ title: page.title, topics: pageTopics(page, world), at: page.updatedAt ?? 0, page }))
+      .filter(entry => !scope || entry.topics.includes(scope.name))
+      .sort((a, b) => b.at - a.at);
+  }
+  const offAppNote = kind === '原文' && !pages ? { data_note: appOffNote(lang) } : {};
+
+  // 全库这一类太多：给按主题的分布，不平铺
+  const paging = args.offset !== undefined && args.offset !== null && asString(args.offset).trim() !== '';
+  if (!scope && !paging && entries.length > LIST_LIMIT) {
+    return { ...head, ...kindSummary(kind, entries, lang), ...offAppNote, note };
+  }
+
+  const total = entries.length;
+  const offset = Math.min(spanArg(args.offset, 0, Number.MAX_SAFE_INTEGER), total);
+  const shown = entries.slice(offset, offset + LIST_LIMIT);
+  const rows: Array<Record<string, unknown>> = [];
+  for (const entry of shown) {
+    if (entry.book) {
+      rows.push({
+        ...bookHead(entry.book, lang),
+        topic: bookTopicsText(entry.book, world, lang),
+        ...(isoTime(entry.book.createdAt) ? { updated_at: isoTime(entry.book.createdAt) } : {}),
+      });
+    } else if (entry.page) {
+      const item = await pageItem(entry.page, deps, detailed);
       rows.push({
         kind: item.kind,
         title: item.title,
-        topic: pageTopicsText(page, world, lang),
-        ...(isoTime(page.updatedAt ?? undefined) ? { updated_at: isoTime(page.updatedAt ?? undefined) } : {}),
+        topic: pageTopicsText(entry.page, world, lang),
+        ...(isoTime(entry.page.updatedAt ?? undefined) ? { updated_at: isoTime(entry.page.updatedAt ?? undefined) } : {}),
         ...(item.summary ? { summary: item.summary } : {}),
       });
     }
-    // 超出上限的那些不读盘，只算个数
-    rows.push(...list.slice(LIST_LIMIT).map(page => ({ kind: PAGE_TYPE_LABEL[page.type], title: page.title })));
   }
-
-  const page = truncateList(rows, LIST_LIMIT, hint, lang);
+  const end = offset + shown.length;
+  const nextOffset = end < total ? end : null;
+  const pageNote = nextOffset !== null
+    ? pick(lang, {
+      zh: `返回第 ${offset + 1}–${end} 条，共 ${total} 条；把 next_offset=${nextOffset} 填进 offset 接着看，或用 action=search 按关键词找。`,
+      en: `Showing ${offset + 1}–${end} of ${total}; pass next_offset=${nextOffset} as offset to continue, or use action=search to find by keyword.`,
+    })
+    : '';
   return {
     ...head,
-    count: page.total,
-    items: page.items,
-    ...(page.note ? { truncated: page.note } : {}),
-    ...(kind === '原文' && !pages ? { data_note: appOffNote(lang) } : {}),
+    count: total,
+    ...(offset > 0 ? { offset } : {}),
+    items: rows,
+    ...(nextOffset !== null ? { next_offset: nextOffset, truncated: pageNote } : {}),
+    ...offAppNote,
     note,
   };
 }
@@ -845,6 +1036,13 @@ const SEARCHED_ONLY: Bilingual = {
   zh: '这一次只搜了资料原文与主题。',
   en: 'This search covered only source texts and topics.',
 };
+
+/** 按某个键计数，个数降序（同数按名字） */
+function countBy<T>(items: readonly T[], key: (item: T) => string): Array<[string, number]> {
+  const counts = new Map<string, number>();
+  for (const item of items) counts.set(key(item), (counts.get(key(item)) ?? 0) + 1);
+  return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+}
 
 async function search(
   query: string,
@@ -956,12 +1154,27 @@ async function search(
     kind: group,
     hits: page.items.filter(hit => hit.kind === group),
   }));
+  // 截断了就给全部命中的分布：模型据此挑一个主题或一类缩小范围再搜
+  const spread = page.note
+    ? {
+      by_topic: countBy(hits, hit => hit.topic).map(([topic, count]) => ({ topic, count })),
+      by_kind: countBy(hits, hit => hit.kind).map(([group, count]) => ({ kind: group, count })),
+    }
+    : {};
 
   return {
     ...filter,
     count: page.total,
     groups,
-    ...(page.note ? { truncated: page.note } : {}),
+    ...(page.note
+      ? {
+        truncated: `${page.note}${pick(lang, {
+          zh: '。by_topic / by_kind 是全部命中的分布，按 topic 或 kind 缩小范围再搜。',
+          en: '. by_topic / by_kind give the spread of all hits; narrow by topic or kind and search again.',
+        })}`,
+      }
+      : {}),
+    ...spread,
     ...(missingWiki ? { data_note: appOffNote(lang, SEARCHED_ONLY) } : {}),
     note: pick(lang, {
       zh: '原文的片段带 offset，接着读那一段就用 action=read 把短 ID 传给 title、offset 一起传，不用从头读。'
@@ -1351,8 +1564,8 @@ const ACTIONS: readonly ReadAction[] = [
   {
     action: 'list',
     usage: {
-      zh: '列清单：什么都不传 = 主题清单（status 可选），topic = 一个主题的全貌，kind = 全库这一类',
-      en: 'list: nothing = all Topics (status optional), topic = everything in one Topic, kind = that kind across the library',
+      zh: '列清单：什么都不传 = 主题清单（status 可选），topic = 一个主题的全貌，kind = 全库这一类（offset 翻页）',
+      en: 'list: nothing = all Topics (status optional), topic = everything in one Topic, kind = that kind across the library (page with offset)',
     },
   },
   { action: 'search', usage: { zh: '关键词找，必传 query，topic / kind 可选', en: 'keyword search; query required, topic / kind optional' } },
@@ -1378,11 +1591,13 @@ const ACTION_ARGS: Record<string, readonly string[]> = {
   map: ['title', 'center', 'kind', 'hops'],
 };
 
-/** list 认哪些参数：status 只对主题清单有用，看一个主题的全貌时传了就忽略 */
+/** list 认哪些参数：status 只对主题清单有用，看一个主题的全貌时传了就忽略；offset 只对按类型列有用 */
 function listArgs(args: Record<string, unknown>): readonly string[] {
   const kind = canonicalKind(asString(args.kind).trim());
   const topicList = (!kind || kind === '主题') && !asString(args.topic).trim();
-  return topicList ? ['kind', 'status'] : ['kind', 'topic'];
+  if (topicList) return ['kind', 'status'];
+  // offset 只对按类型列（listByKind）有用
+  return kind && kind !== '主题' ? ['kind', 'topic', 'offset'] : ['kind', 'topic'];
 }
 
 /** 缺必传参数时附一条照着就能调对的示例 */

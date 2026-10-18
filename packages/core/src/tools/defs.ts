@@ -382,13 +382,14 @@ export const TOOLS: McpToolDef[] = [
    3. \`kind\` 的取值包括六个，分别是主题、原文、总结、概念、实体和摘录。
 2. \`action\` 必传，只能四选一。
    1. \`list\` 用来处理「有哪些」的问题。传什么决定列什么：
-      1. 什么都不传，列出所有的主题清单，按研究状态（研究中、待研究、阶段完成）分组，每个主题给出简介、资料数、页面数和最近更新时间。传 \`status\` 则只列这一个状态的主题。
-      2. \`topic=X\`，则给出这个主题的详细介绍，包括研究状态、简介、更新时间，以及包括的资料、总结、概念、实体、摘录。再传 \`kind\` 则只列主题中其中一类内容，要给出具体的题目。
+      1. 什么都不传，列出所有的主题清单，按研究状态（研究中、待研究、阶段完成）分组，每个主题给出简介、资料数、页面数和最近更新时间。传 \`status\` 则只列这一个状态的主题。主题超过 30 个时只给分组概况（\`mode: "summary"\`，每组只有主题名），要看某一组的详情传 \`status\`，要看某个主题传 \`topic\`。
+      2. \`topic=X\`，则给出这个主题的详细介绍，包括研究状态、简介、更新时间，以及包括的资料、总结、概念、实体、摘录。再传 \`kind\` 则只列主题中其中一类内容，要给出具体的题目。原文超过 30 份时精简成只有标题、短 ID、类型（\`sources_mode: "compact"\`）；超过 100 份只给前 100 条和总数，其余用 \`kind="原文"\` 配 \`topic\` 和 \`offset\` 翻页，或用 \`search\` 找。
       3. \`topic="未归类"\`，则列出还没归进主题的资料，需要给出资料名称。
-      4. 只传 \`kind\`，则列出全库的这一类内容，每条带上所在主题。
+      4. 只传 \`kind\`，则列出全库的这一类内容，每条带上所在主题。超过 100 条时不平铺，给按主题的分组概况（\`mode: "summary"\`：每组个数和最新几篇标题），按 \`expand\` 里的调用传 \`topic\` 展开某一组。
+      5. 按类型列（传了 \`kind\`）一页 100 条，没列完会给 \`next_offset\`，原样填进 \`offset\` 接着看。
    2. \`search\` 用来处理「在哪、有没有」的问题，必传 \`query\`。
       1. 按关键词搜正文，不只搜标题。传 \`topic\` 则只在这个主题里搜，传 \`kind\` 则在所有主题里面只搜这一类内容。
-      2. 每个命中给出类型、标题、所在主题、短 ID 或路径、命中次数。
+      2. 每个命中给出类型、标题、所在主题、短 ID 或路径、命中次数。最多返回 20 个；超出时额外给全部命中的分布 \`by_topic\` / \`by_kind\`，按其中的 \`topic\` 或 \`kind\` 缩小范围再搜。
       3. 原文的片段带字符位置，要接着读时，把位置填进 \`read\` 的 \`offset\`，直接跳到那一段。
    3. \`read\` 用来处理「某个页面具体讲了什么内容」的问题，必传 \`title\`。
       1. 不管是原文还是其他种类的内容，都按标题找。传 \`topic\` 则只在特定主题里找，不传就找全库。只命中一个就直接读，返回里的 \`kind\` 说明读到的是哪一类，在哪一个主题。
@@ -411,7 +412,7 @@ export const TOOLS: McpToolDef[] = [
    3. 哪里讲过某个词：\`{"action":"search","query":"注意力机制"}\`
    4. 某篇讲了什么：\`{"action":"read","title":"Attention Is All You Need","kind":"原文"}\`
    5. 围绕某个概念梳理相关内容：\`{"action":"map","title":"Transformer","hops":2}\``,
-    rules: `**少列全部主题**：不传 \`topic\` 的 \`list\` 会把所有主题连同简介一起列出来，主题多时很长，只在用户要看「有哪些主题」时用。要确认某个名字是不是主题、或找某一个主题，直接 \`list\` 传 \`topic=名字\`（不命中会返回最接近的候选）；要找内容在哪，用 \`search\`。
+    rules: `**少列全部主题**：不传 \`topic\` 的 \`list\` 会把所有主题连同简介一起列出来（超过 30 个时只给每组的主题名），只在用户要看「有哪些主题」时用。要确认某个名字是不是主题、或找某一个主题，直接 \`list\` 传 \`topic=名字\`（不命中会返回最接近的候选）；要找内容在哪，用 \`search\`。
 
 **匹配与重名**（与 \`edit_page\` 同一套规则）：主题名、标题一律模糊匹配；不命中时返回最接近的候选，照着问用户，不要自己挑一个接着做。只命中一个就直接用；同名但类型不同时报错列出「标题（类型）」，把 \`kind\` 传成括号里的类型再调一次；同名且同类型时逐个列出所属与关联（没有关联的列修改时间和正文第一句），每行末尾带一个路径（原文是短 ID），让用户选，再把路径原样填回 \`title\`，**路径只用于回传，不必念给用户**。某个 action 用不上的参数传了会被忽略，返回里注明忽略了谁；缺了必传参数会被拒绝，并说明要补什么。`,
     inputSchema: {
@@ -463,7 +464,7 @@ export const TOOLS: McpToolDef[] = [
         },
         offset: {
           type: 'number',
-          description: 'read：从第几个字开始读，可选，默认 0；接着读就填上一次返回的 next_offset',
+          description: 'read：从第几个字开始读；list（传了 kind 时）：从第几条开始列，每页 100 条。可选，默认 0；接着读、翻下一页都填上一次返回的 next_offset',
         },
         max_chars: {
           type: 'number',
@@ -514,6 +515,7 @@ export const TOOLS: McpToolDef[] = [
       2. 如果说把原文移出主题但没指定主题，\`topic\` 传「未归类」。总结一定属于某个主题，不能挪到未归类；总结不要了可以用 \`edit_page\` 删除。
       3. 目标主题不存在时不会自动新建，返回里给相近的候选。用户确认要新建，再带 \`new_topic: true\` 和 \`intro\` 重调一次。
       4. 如果要添加一个订阅的条目到某个主题，需要先用 \`check_feeds\` 拿到短 ID，再填进 \`items\`。
+      5. 整个主题一次搬：传 \`from_topic\`（主题名或「未归类」）代替一条条 \`items\`，把它名下的全部原文一次挪到 \`topic\`。「把 A 的原文都挪到 B」「未归类的全放进 X」都这样一次调完，不要先列清单再一个个传。再带 \`with_pages: true\` 则连它的总结、概念、实体一起挪，等于合并主题；这时目标不能是「未归类」。\`from_topic\` 可以和 \`items\` 一起传。搬完 \`from_topic\` 那个主题本身不删，返回里会说它空了没有，要删再用 \`delete\`。
 3. 调用示例：
    1. 新建主题并放进两篇：\`{"action":"create","name":"大模型评测","intro":"研究怎么评估大模型的能力和可靠性。","items":["Attention Is All You Need","b_9c1d"]}\`
    2. 改名：\`{"action":"rename","topic":"大模型评测","new_name":"LLM 评测"}\`
@@ -521,8 +523,10 @@ export const TOOLS: McpToolDef[] = [
    4. 一次删几个：\`{"action":"delete","topics":["大模型评测","美债"]}\`
    5. 一次建几个：\`{"action":"create","new_topics":[{"name":"大模型评测","intro":"研究怎么评估大模型。"},{"name":"美债","intro":"弄清美债收益率由什么决定。"}]}\`
    6. 把总结挪到别的主题：\`{"action":"move","topic":"LLM 评测","items":["评测方法对比"]}\`
-   7. 把原文移出主题：\`{"action":"move","topic":"未归类","items":["Attention Is All You Need"]}\``,
-    rules: `**move 的结果**：逐条执行，允许部分失败、不整批回滚。返回每条一行：输入、结果、标题、短 ID、现在在哪个主题。结果有五种：已导入 / 已存在（只改了归属）/ 转写中 / 后台处理中 / 失败（附原因）。链接已经导过的不会重复导，会认出旧的那份只改归属。视频、播客返回「转写中」时告诉用户稍后用 \`browse_topics\` 看结果，不要原地等。
+   7. 把原文移出主题：\`{"action":"move","topic":"未归类","items":["Attention Is All You Need"]}\`
+   8. 未归类的原文全放进一个主题：\`{"action":"move","from_topic":"未归类","topic":"大模型评测"}\`
+   9. 合并主题（原文和总结、概念、实体一起搬）：\`{"action":"move","from_topic":"美债","topic":"宏观","with_pages":true}\``,
+    rules: `**move 的结果**：逐条执行，允许部分失败、不整批回滚。返回每条一行：输入、结果、标题、短 ID、现在在哪个主题；超过 30 行时只列前 30 行和全部失败行，成功、失败计数见 \`summary\`。结果有五种：已导入 / 已存在（只改了归属）/ 转写中 / 后台处理中 / 失败（附原因）。链接已经导过的不会重复导，会认出旧的那份只改归属。视频、播客返回「转写中」时告诉用户稍后用 \`browse_topics\` 看结果，不要原地等。
 
 **匹配与报错**：某个 action 用不上的参数传了会被忽略，返回里注明忽略了谁；缺了必传参数会被拒绝，并说明要补什么。`,
     inputSchema: {
@@ -580,11 +584,19 @@ export const TOOLS: McpToolDef[] = [
           type: 'array',
           items: { type: 'string' },
           description:
-            'move 必传；create 可选：要放进主题的东西，可混传原文标题或短 ID、总结 / 概念 / 实体标题、订阅条目短 ID、网页链接、本机文件路径',
+            'move 必传（传了 from_topic 时可不传）；create 可选：要放进主题的东西，可混传原文标题或短 ID、总结 / 概念 / 实体标题、订阅条目短 ID、网页链接、本机文件路径',
         },
         new_topic: {
           type: 'boolean',
           description: 'move 用：目标主题不存在时是否新建，默认 false。用户确认要新建后才传 true，同时要传 intro',
+        },
+        from_topic: {
+          type: 'string',
+          description: 'move 用，可选：把这个主题（或「未归类」）名下的全部原文一次挪到 topic；可与 items 并用。不能与 topic 相同',
+        },
+        with_pages: {
+          type: 'boolean',
+          description: 'move 配 from_topic 用，默认 false：true = 连同它的总结 / 概念 / 实体一起挪（合并主题）；目标不能是「未归类」',
         },
       },
       required: ['action'],
@@ -617,9 +629,10 @@ export const TOOLS: McpToolDef[] = [
       2. 页尾追加：传 \`position: "end"\` 和 \`new_text\`，接在页面最后，不用先读。
       3. 整页重写：传 \`rewrite: true\` 和 \`new_text\`，整页正文换掉。只在用户要求重写、或内容被新资料整体推翻时用，不要拿它顺手重排没变的段落：app 会把被大改的页面标出来给用户审查。
       4. 改已有模块：传 \`module\`（占位里的编号，如 \`m1\`）和要改的 \`code\` / \`module_format\` / \`module_title\` / \`layout\` / \`width\`，页面其余文字不动。用户在模块里改过的文字和状态默认保留，传 \`reset_texts\` / \`reset_state\` 则清空。
-   3. \`delete\` 用来删除页面，必传 \`title\`。
+   3. \`delete\` 用来删除页面，必传 \`title\`；一次删几篇传 \`titles\`，一次传完，不要一篇篇调。
       1. 用户说删就直接删，不用确认。只删这一页，不连带删别的；别的页面指向它的链接会失效，返回里会列出这些页面，要告诉用户。
-      2. 能删总结、概念页、实体页。原文、主题、摘录、速递不归它删。
+      2. 用 \`titles\` 删几篇时逐篇执行，一篇不命中或重名只记那一行失败，不影响其他的；返回逐篇结果和合并后的悬空链接页面。
+      3. 能删总结、概念页、实体页。原文、主题、摘录、速递不归它删。
 3. 正文怎么写
    1. 正文就是 markdown：二级和三级标题、列表、待办、代码块、表格、引用块、分割线、加粗、斜体、公式块（\`$$\`）、图片（\`![说明](网址)\`，或 wiki 目录里已有图片的相对路径），都直接写。
    2. 不写一级标题：标题由页面名决定，正文从二级标题开始。开头写了会自动去掉或降成二级，返回里会说明。
@@ -629,7 +642,7 @@ export const TOOLS: McpToolDef[] = [
 4. 不做什么：
    1. 不改页面属于哪个主题，那是 \`manage_topics\` 的 \`move\`。
    2. 不建、不改、不删主题。
-   3. 一次只改一页。
+   3. 一次只改一页（删除可以一次删几篇）。
 5. 调用示例：
    1. 在主题里建一篇总结：\`{"action":"create","kind":"总结","topic":"大模型评测","title":"评测方法对比","body":"## 结论 …"}\`
    2. 改一句话：\`{"action":"edit","title":"评测方法对比","old_text":"准确率最高","new_text":"在中文题上准确率最高"}\`
@@ -637,7 +650,8 @@ export const TOOLS: McpToolDef[] = [
    4. 整页重写：\`{"action":"edit","title":"评测方法对比","rewrite":true,"new_text":"…"}\`
    5. 改一个模块：\`{"action":"edit","title":"评测方法对比","module":"m1","code":"…"}\`
    6. 删一页：\`{"action":"delete","title":"评测方法对比"}\`
-   7. 写今天的速递：\`{"action":"create","kind":"速递","body":"## 今日总结 …"}\``,
+   7. 一次删几篇：\`{"action":"delete","titles":["评测方法对比","旧笔记"]}\`
+   8. 写今天的速递：\`{"action":"create","kind":"速递","body":"## 今日总结 …"}\``,
     rules: `**会被拒绝的情况**（拒绝时不落盘，返回里说清下一步）
 
 - **段尾的块 id \`^xxxx\` 原样保留**：跨页引用和出处角标靠它。精确替换时工具会核对替换前后的块 id，少了就拒绝，并指出少了哪一个。
@@ -659,7 +673,12 @@ export const TOOLS: McpToolDef[] = [
           type: 'string',
           description:
             'create：新页面的标题，全库唯一（总结 / 概念 / 实体必传，用户没给就自己起）。'
-            + 'edit / delete：要改或要删的页面，必传；直接填用户说的名字，模糊匹配，不命中会返回候选；也认重名候选行末的路径',
+            + 'edit / delete：要改或要删的页面，必传（delete 传了 titles 时可不传）；直接填用户说的名字，模糊匹配，不命中会返回候选；也认重名候选行末的路径',
+        },
+        titles: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'delete 用，可选：一次删几篇时的页面标题，各自模糊匹配；逐篇给结果，一篇失败不影响其他的。可与 title 并用',
         },
         kind: {
           type: 'string',
@@ -1084,13 +1103,14 @@ export const TOOLS_EN: McpToolDef[] = [
    3. \`kind\` takes six **fixed Chinese values**: \`"主题"\` (Topic) / \`"原文"\` (Source) / \`"总结"\` (summary) / \`"概念"\` (concept) / \`"实体"\` (entity) / \`"摘录"\` (excerpts). Pass them exactly as written; results may show the English names, and the English names are also accepted.
 2. \`action\` is required — one of four.
    1. \`list\` answers "which ones are there". What you pass decides what is listed:
-      1. With nothing passed, all Topics are listed, grouped by research status (In progress, To research, Done for now), each with its intro, number of Sources and pages, and last update. Pass \`status\` for one status only — the fixed Chinese values \`"待研究"\` (To research) / \`"研究中"\` (In progress) / \`"阶段完成"\` (Done for now).
-      2. With \`topic=X\`, Topic X in detail: research status, intro, last update, and the Sources, summaries, concepts, entities and excerpts it contains. Add \`kind\` to list only one kind inside the Topic, with the actual titles.
+      1. With nothing passed, all Topics are listed, grouped by research status (In progress, To research, Done for now), each with its intro, number of Sources and pages, and last update. Pass \`status\` for one status only — the fixed Chinese values \`"待研究"\` (To research) / \`"研究中"\` (In progress) / \`"阶段完成"\` (Done for now). With more than 30 Topics only a grouped overview comes back (\`mode: "summary"\`, Topic names only per group); pass \`status\` for one group's details, or \`topic\` for one Topic.
+      2. With \`topic=X\`, Topic X in detail: research status, intro, last update, and the Sources, summaries, concepts, entities and excerpts it contains. Add \`kind\` to list only one kind inside the Topic, with the actual titles. With more than 30 Sources they are compacted to title, short ID and type only (\`sources_mode: "compact"\`); with more than 100 only the first 100 and the total are given — page through the rest with \`kind="原文"\` plus \`topic\` and \`offset\`, or use \`search\`.
       3. With \`topic="未归类"\` (Unsorted — a literal value), the Sources not in any Topic, with their names.
-      4. With only \`kind\`, everything of that kind in the whole library, each with its Topic.
+      4. With only \`kind\`, everything of that kind in the whole library, each with its Topic. With more than 100 items they are not listed flat: a grouped overview by Topic comes back (\`mode: "summary"\`: count and newest few titles per group); expand one group by passing \`topic\` as in the call given in \`expand\`.
+      5. Listing by kind (with \`kind\`) gives 100 per page; if not finished there is a \`next_offset\` — pass it back unchanged as \`offset\` to continue.
    2. \`search\` answers "where is it, is there any"; \`query\` is required.
       1. Searches body text by keyword, not just titles. With \`topic\`, only within that Topic; with \`kind\`, only that kind across all Topics.
-      2. Each hit gives kind, title, its Topic, short ID or path, and number of matches.
+      2. Each hit gives kind, title, its Topic, short ID or path, and number of matches. At most 20 hits come back; beyond that the spread of all hits is added as \`by_topic\` / \`by_kind\` — narrow by one of those \`topic\` or \`kind\` values and search again.
       3. Snippets from Sources carry a character offset — when reading on, put it into \`read\`'s \`offset\` to jump straight to that passage.
    3. \`read\` answers "what exactly does this page say"; \`title\` is required.
       1. Sources and every other kind are all found by title. With \`topic\`, only within that Topic; otherwise the whole library. A single match is read directly; \`kind\` in the result says which kind it is and which Topic it is in.
@@ -1113,7 +1133,7 @@ export const TOOLS_EN: McpToolDef[] = [
    3. Where a term was discussed: \`{"action":"search","query":"注意力机制"}\`
    4. What one says: \`{"action":"read","title":"Attention Is All You Need","kind":"原文"}\`
    5. Map out everything around a concept: \`{"action":"map","title":"Transformer","hops":2}\``,
-    rules: `**Don't list every Topic**: \`list\` without \`topic\` returns every Topic with its intro, which gets long when there are many — use it only when the user wants to see what Topics there are. To check whether a name is a Topic, or to find one Topic, call \`list\` with \`topic=<name>\` (when nothing matches it returns the closest candidates); to find where something is, use \`search\`.
+    rules: `**Don't list every Topic**: \`list\` without \`topic\` returns every Topic with its intro (only names per group beyond 30 Topics) — use it only when the user wants to see what Topics there are. To check whether a name is a Topic, or to find one Topic, call \`list\` with \`topic=<name>\` (when nothing matches it returns the closest candidates); to find where something is, use \`search\`.
 
 **Matching and duplicate names** (same rules as \`edit_page\`): Topic names and titles are fuzzy-matched; when nothing matches the result lists the closest candidates — ask the user, don't pick one yourself and carry on. If only one thing matches, use it; if the same name exists with different kinds, the error lists "title (kind)" — call again with \`kind\` set to the kind in parentheses; if the same name exists with the same kind, each one is listed with what it belongs to and is related to (unrelated ones show their modified time and first sentence), and each line ends with a path (a short ID for Sources) — let the user choose, then pass the path back unchanged in \`title\`; **the path is only for passing back, no need to read it out to the user**. Parameters an action doesn't use are ignored, and the result notes which ones; a missing required parameter is rejected with what to add.`,
     inputSchema: {
@@ -1166,7 +1186,7 @@ export const TOOLS_EN: McpToolDef[] = [
         },
         offset: {
           type: 'number',
-          description: 'read: character offset, optional, default 0; to keep reading pass the next_offset from the previous result',
+          description: 'read: character offset to start from; list (with kind): item offset to list from, 100 per page. Optional, default 0; to keep reading or get the next page pass the next_offset from the previous result',
         },
         max_chars: {
           type: 'number',
@@ -1219,6 +1239,7 @@ export const TOOLS_EN: McpToolDef[] = [
       2. To take a Source out of its Topic without naming a new one, pass \`topic\` as "未归类" (Unsorted — the literal value). A summary always belongs to some Topic and can't be moved to Unsorted; if it's no longer wanted, delete it with \`edit_page\`.
       3. A target Topic that doesn't exist is not created automatically; the result gives similar candidates. Once the user confirms they want a new one, call again with \`new_topic: true\` and \`intro\`.
       4. To add a subscription item to a Topic, get its short ID from \`check_feeds\` first, then pass it in \`items\`.
+      5. Move a whole Topic at once: pass \`from_topic\` (a Topic name or "未归类") instead of listing \`items\` one by one, and every Source in it moves to \`topic\`. "Move all of A's Sources to B" and "put everything Unsorted into X" are each one call — don't list first and pass them one at a time. Add \`with_pages: true\` to move its summaries, concepts and entities too, which merges the Topics; the target can't be "未归类" then. \`from_topic\` can be combined with \`items\`. The \`from_topic\` Topic itself is not deleted; the result says whether it is empty — use \`delete\` to remove it.
 3. Examples:
    1. Create a Topic and put two items in: \`{"action":"create","name":"大模型评测","intro":"研究怎么评估大模型的能力和可靠性。","items":["Attention Is All You Need","b_9c1d"]}\`
    2. Rename: \`{"action":"rename","topic":"大模型评测","new_name":"LLM 评测"}\`
@@ -1226,8 +1247,10 @@ export const TOOLS_EN: McpToolDef[] = [
    4. Delete several: \`{"action":"delete","topics":["大模型评测","美债"]}\`
    5. Create several: \`{"action":"create","new_topics":[{"name":"大模型评测","intro":"研究怎么评估大模型。"},{"name":"美债","intro":"弄清美债收益率由什么决定。"}]}\`
    6. Move a summary to another Topic: \`{"action":"move","topic":"LLM 评测","items":["评测方法对比"]}\`
-   7. Take a Source out of its Topic: \`{"action":"move","topic":"未归类","items":["Attention Is All You Need"]}\``,
-    rules: `**move results**: items are processed one by one; partial failure is allowed and nothing is rolled back. The result has one line per item: input, outcome, title, short ID, which Topic it is in now. There are five outcomes: imported / already existed (only its Topic changed) / transcribing / processing in the background / failed (with the reason). A link imported before is not imported again: the existing copy is recognized and only its Topic changes. When a video or podcast comes back as transcribing, tell the user to check the result later with \`browse_topics\`; don't wait in place.
+   7. Take a Source out of its Topic: \`{"action":"move","topic":"未归类","items":["Attention Is All You Need"]}\`
+   8. Put every Unsorted Source into a Topic: \`{"action":"move","from_topic":"未归类","topic":"大模型评测"}\`
+   9. Merge Topics (Sources plus summaries, concepts and entities): \`{"action":"move","from_topic":"美债","topic":"宏观","with_pages":true}\``,
+    rules: `**move results**: items are processed one by one; partial failure is allowed and nothing is rolled back. The result has one line per item: input, outcome, title, short ID, which Topic it is in now; beyond 30 lines only the first 30 plus every failed line are listed, and \`summary\` gives the success / failure counts. There are five outcomes: imported / already existed (only its Topic changed) / transcribing / processing in the background / failed (with the reason). A link imported before is not imported again: the existing copy is recognized and only its Topic changes. When a video or podcast comes back as transcribing, tell the user to check the result later with \`browse_topics\`; don't wait in place.
 
 **Matching and errors**: parameters an action doesn't use are ignored, and the result notes which ones; a missing required parameter is rejected with what to add.`,
     inputSchema: {
@@ -1285,11 +1308,19 @@ export const TOOLS_EN: McpToolDef[] = [
           type: 'array',
           items: { type: 'string' },
           description:
-            'Required for move; optional for create: the things to put into the Topic; may mix Source titles or short IDs, summary / concept / entity titles, subscription item short IDs, web links and local file paths',
+            'Required for move (unless from_topic is passed); optional for create: the things to put into the Topic; may mix Source titles or short IDs, summary / concept / entity titles, subscription item short IDs, web links and local file paths',
         },
         new_topic: {
           type: 'boolean',
           description: 'For move: whether to create the target Topic if it doesn\'t exist, default false. Pass true only after the user confirms, and pass intro as well',
+        },
+        from_topic: {
+          type: 'string',
+          description: 'For move, optional: move every Source in this Topic (or "未归类") to topic at once; can be combined with items. Must differ from topic',
+        },
+        with_pages: {
+          type: 'boolean',
+          description: 'For move with from_topic, default false: true = also move its summaries / concepts / entities (merge Topics); the target can\'t be "未归类"',
         },
       },
       required: ['action'],
@@ -1322,9 +1353,10 @@ export const TOOLS_EN: McpToolDef[] = [
       2. Append at the end: pass \`position: "end"\` and \`new_text\`; it goes at the end of the page, no need to read first.
       3. Rewrite the whole page: pass \`rewrite: true\` and \`new_text\`; the whole body is replaced. Use it only when the user asks for a rewrite or new material overturns the content as a whole — don't use it to casually reshuffle unchanged paragraphs: the app flags heavily changed pages for the user to review.
       4. Change an existing module: pass \`module\` (the number in the placeholder, e.g. \`m1\`) and whichever of \`code\` / \`module_format\` / \`module_title\` / \`layout\` / \`width\` to change; the rest of the page is untouched. Text and state the user changed in the module are kept by default; pass \`reset_texts\` / \`reset_state\` to clear them.
-   3. \`delete\` deletes a page; \`title\` is required.
+   3. \`delete\` deletes a page; \`title\` is required; to delete several pass \`titles\`, all in one call instead of one call each.
       1. When the user says delete, just delete — no confirmation. Only this page is deleted, nothing else; links to it from other pages stop working — the result lists those pages; tell the user.
-      2. It can delete summaries, concept pages and entity pages. Sources, Topics, excerpts and briefings are not deleted by it.
+      2. With \`titles\`, pages are deleted one by one; one that doesn't match or has a duplicate name only fails its own line and doesn't affect the others; the result gives each page's outcome and the merged list of pages with dangling links.
+      3. It can delete summaries, concept pages and entity pages. Sources, Topics, excerpts and briefings are not deleted by it.
 3. How to write the body
    1. The body is markdown: level-2 and level-3 headings, lists, to-dos, code blocks, tables, quote blocks, horizontal rules, bold, italic, math blocks (\`$$\`), images (\`![caption](url)\`, or the relative path of an image already in the wiki folder) — write them directly.
    2. No level-1 heading: the title comes from the page name; the body starts at level 2. A level-1 heading at the top is removed or demoted to level 2, and the result says so.
@@ -1334,7 +1366,7 @@ export const TOOLS_EN: McpToolDef[] = [
 4. What it doesn't do:
    1. It doesn't change which Topic a page belongs to — that is \`manage_topics\` \`move\`.
    2. It doesn't create, change or delete Topics.
-   3. It changes one page at a time.
+   3. It changes one page at a time (deleting can take several at once).
 5. Examples:
    1. Create a summary in a Topic: \`{"action":"create","kind":"总结","topic":"大模型评测","title":"评测方法对比","body":"## 结论 …"}\`
    2. Change a sentence: \`{"action":"edit","title":"评测方法对比","old_text":"准确率最高","new_text":"在中文题上准确率最高"}\`
@@ -1342,7 +1374,8 @@ export const TOOLS_EN: McpToolDef[] = [
    4. Rewrite the whole page: \`{"action":"edit","title":"评测方法对比","rewrite":true,"new_text":"…"}\`
    5. Change a module: \`{"action":"edit","title":"评测方法对比","module":"m1","code":"…"}\`
    6. Delete a page: \`{"action":"delete","title":"评测方法对比"}\`
-   7. Write today's briefing: \`{"action":"create","kind":"速递","body":"## 今日总结 …"}\``,
+   7. Delete several pages: \`{"action":"delete","titles":["评测方法对比","旧笔记"]}\`
+   8. Write today's briefing: \`{"action":"create","kind":"速递","body":"## 今日总结 …"}\``,
     rules: `**What gets rejected** (nothing is written; the result explains the next step)
 
 - **Keep the block id \`^xxxx\` at the end of a paragraph as is**: cross-page quotes and source citations rely on it. For exact replacements the tool compares block ids before and after, and rejects the edit if one is missing, saying which.
@@ -1364,7 +1397,12 @@ export const TOOLS_EN: McpToolDef[] = [
           type: 'string',
           description:
             'create: the new page\'s title, unique across the library (required for summaries / concepts / entities; make one up if the user gave none). '
-            + 'edit / delete: the page to change or delete, required; pass the name the user said, fuzzy-matched, returns candidates when nothing matches; also accepts the path at the end of a duplicate-name candidate line',
+            + 'edit / delete: the page to change or delete, required (for delete, unless titles is passed); pass the name the user said, fuzzy-matched, returns candidates when nothing matches; also accepts the path at the end of a duplicate-name candidate line',
+        },
+        titles: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'For delete, optional: titles of several pages to delete at once, each fuzzy-matched; each gets its own result, one failing doesn\'t affect the others. Can be combined with title',
         },
         kind: {
           type: 'string',
