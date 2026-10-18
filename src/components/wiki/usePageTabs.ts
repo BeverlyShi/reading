@@ -6,7 +6,8 @@
  * ② 换宿主页就重开一套标签，别把上一页的标签带过来；换过去先看 localStorage 里有没有存过；
  * ③ 键盘：Esc 关聚焦栏当前那个没钉住的标签、⌘W 同上（钉住的按不动）、⌘⇧T 恢复最近关闭、
  *    ⌘1…9 跳到聚焦栏第 n 个标签（⌘9 = 最后一个，与浏览器一致）；一处 keydown 全管；
- * ④ 持久化：状态一变就 debounce 300ms 写盘，键由调用方给（不给就整个不落盘）。
+ * ④ 持久化：状态一变就 debounce 300ms 写盘，键由调用方给（不给就整个不落盘）；
+ * ⑤ 报现场：状态一变就按宿主 rel 发布给 MCP 的 get_app_context（appContextService），未启用 / 卸载时清掉自己那份。
  *
  * 快捷键都带 ⌘/Ctrl，在编辑器里照样生效（浏览器就是这样），所以不问 isEditableTarget；只有
  * 光杆 Esc 要让路——正文里的链接候选菜单、斜杠菜单都拿 Esc 收起自己，不能顺手把标签也关了。
@@ -16,6 +17,7 @@
 
 import { useCallback, useEffect, useReducer, useRef, useState, type Dispatch } from 'react';
 import { isEditableTarget } from '@/lib/keyboard';
+import { publishPageTabs } from '@/services/appContextService';
 import type { OpenPeek } from './peekContext';
 import { createTabsState, focusedTab, tabsReducer, type TabsAction, type TabsState } from './pageTabs';
 import { loadTabs, saveTabs } from './pageTabsStorage';
@@ -134,6 +136,16 @@ export function usePageTabs(mainRel: string, options?: PageTabsOptions): PageTab
     const timer = setTimeout(() => saveTabs(storageKey, state), SAVE_DELAY);
     return () => clearTimeout(timer);
   }, [enabled, storageKey, state]);
+
+  // 报给 MCP 的 get_app_context：开着哪些标签、眼前是哪一个；窄屏没有标签就不报。
+  // 带上本实例的身份，同一宿主新挂的那份先发布时，旧的清理不会把它擦掉
+  const publisher = useRef({});
+  const published = enabled ? state : null;
+  useEffect(() => {
+    const owner = publisher.current;
+    publishPageTabs(mainRel, published, owner);
+    return () => publishPageTabs(mainRel, null, owner);
+  }, [mainRel, published]);
 
   // 一处 keydown 管全部标签快捷键
   useEffect(() => {

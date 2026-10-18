@@ -10,18 +10,20 @@
 
 import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { AgentSession, ExtensionFactory, ToolDefinition } from '@earendil-works/pi-coding-agent';
+import { formatAttachmentBlock, formatQuoteBlock, type AgentAttachment, type AgentQuote } from '@reading/core/agent';
 import type { DispatchPorts } from '@reading/mcp/dispatch';
 
 import { askUserTool, type AskAnswer, type AskQuestion } from './askUser.js';
 import { translateEvent, type WenjiEvent } from './events.js';
 import { createFsTools, hasRipgrep } from './fsTools.js';
-import { guardExtension, type SessionMode } from './guard.js';
+import { guardExtension, isInside, type SessionMode } from './guard.js';
 import { DEFAULT_MODEL, MissingApiKeyError, MODEL_IDS, PROVIDER, readDeepseekKey, type WenjiModelId } from './models.js';
-import { piAgentDir, sessionsDir } from './paths.js';
+import { attachmentsDir, piAgentDir, sessionsDir } from './paths.js';
 import { systemPrompt, type Lang } from './prompt.js';
 import { createWenjiTools, type ToolOverride } from './tools.js';
 import { appContextSource, userContextExtension, type UserContextSource } from './userContext.js';
@@ -85,8 +87,10 @@ export interface WenjiAgent {
   subscribe(listener: (event: WenjiEvent) => void): () => void;
   /**
    * 发一句话。空闲时开始新的一轮，跑完才 resolve；生成中再发，按「做完当前这步再插进来」处理。
+   * 附件：图片直接给模型看，其他的在这句话末尾附一段说明（路径），助手自己用 read 读。
    */
-  send(text: string): Promise<void>;
+  /** quote：「AI 伴读」带过来的那段原文与出处 */
+  send(text: string, attachments?: AgentAttachment[], quote?: AgentQuote): Promise<void>;
   /** 停止：没回答的确认当作拒绝、提问当作跳过，然后中止 */
   stop(): Promise<void>;
   /** 回答确认（true / false）或提问（每题一个答案，null = 跳过） */
@@ -178,7 +182,9 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
     const bashAllowed = Boolean(opts.allowBash) && mode === 'chat';
     const agentDir = piAgentDir(opts.dataDir);
     const skillsDir = realOr(opts.skillsDir ?? DEFAULT_SKILLS_DIR);
-    const readRoots = [wikiRoot, skillsDir];
+    // 附件目录也能读：用户加的 PDF 转文字、文本文件都在这里
+    const attachRoot = realOr(attachmentsDir(opts.dataDir));
+    const readRoots = [wikiRoot, skillsDir, attachRoot];
     const wikiClaudeMd = new Set([join(wikiRoot, 'CLAUDE.md'), join(wikiRoot, 'AGENTS.md')]);
 
     // 界面事件与「等用户回答」的那几件
@@ -285,9 +291,18 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
         listeners.add(listener);
         return () => listeners.delete(listener);
       },
-      async send(text) {
-        if (session.isStreaming) await session.prompt(text, { streamingBehavior: 'steer' });
-        else await session.prompt(text);
+      async send(text, attachments = [], quote) {
+        const atts = attachments.filter(a => isInside(realOr(a.path), attachRoot));
+        const images = await Promise.all(atts.filter(a => a.kind === 'image').map(async a => ({
+          type: 'image' as const,
+          data: (await readFile(a.path)).toString('base64'),
+          mimeType: a.mime ?? 'image/png',
+        })));
+        // 顺序：用户那句 → 引用段 → 附件段（回放时附件段连同其后 Pi 追加的图片说明一起拆掉，引用段再单独拆）
+        const full = text + formatQuoteBlock(quote, lang) + formatAttachmentBlock(atts, lang);
+        const opts = images.length > 0 ? { images } : {};
+        if (session.isStreaming) await session.prompt(full, { ...opts, streamingBehavior: 'steer' });
+        else await session.prompt(full, opts);
       },
       async stop() {
         for (const done of [...pending.values()]) done(null);

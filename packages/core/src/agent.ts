@@ -60,10 +60,169 @@ export type WenjiEvent =
 export const AGENT_MODEL_IDS = ['deepseek-flash', 'deepseek-v4-pro'] as const;
 export type AgentModelId = (typeof AGENT_MODEL_IDS)[number];
 
+// ── 附件 ──────────────────────────────────────────────────────────────────
+//
+// 规则只有一条：当前模型读不了的，一开始就不让加。图片直接给模型看（只有 V4.1 Flash 能看）；PDF / EPUB 先转成
+// 文字、文本类原样，助手用 read 读；音视频、Office 两个模型都读不了。附件存在 app 数据目录 agent/attachments/<id>/，
+// 不进资料库也不进 wiki，删对话时一起删。
+
+export type AgentAttachmentKind = 'image' | 'pdf' | 'epub' | 'text' | 'video' | 'audio' | 'office' | 'other';
+
+export interface AgentAttachment {
+  /** 目录名（uuid） */
+  id: string;
+  kind: AgentAttachmentKind;
+  name: string;
+  /** 原文件字节数（图片缩小前） */
+  size: number;
+  /** 存好的文件（图片是缩小后的那份） */
+  path: string;
+  mime?: string;
+  /** PDF / EPUB 转出来的文字 */
+  textPath?: string;
+}
+
+/** app 数据目录下放附件的子目录 */
+export const AGENT_ATTACHMENTS_SUBDIR = ['agent', 'attachments'] as const;
+export const AGENT_MAX_ATTACHMENTS = 9;
+/** 图片发送前会缩小，只拦特别夸张的 */
+export const AGENT_IMAGE_MAX_BYTES = 50 * 1024 * 1024;
+export const AGENT_FILE_MAX_BYTES = 200 * 1024 * 1024;
+
+const KIND_EXTS: Array<[AgentAttachmentKind, string[]]> = [
+  ['image', ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'heic', 'heif']],
+  ['pdf', ['pdf']],
+  ['epub', ['epub']],
+  ['text', ['txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'jsonl', 'html', 'htm', 'xml', 'yaml', 'yml', 'toml', 'tex', 'srt', 'vtt', 'log',
+    'js', 'mjs', 'ts', 'tsx', 'jsx', 'py', 'rb', 'go', 'rs', 'java', 'kt', 'swift', 'c', 'h', 'cpp', 'hpp', 'cs', 'php', 'sh', 'sql', 'css', 'r', 'ipynb']],
+  ['video', ['mp4', 'mov', 'webm', 'mkv', 'avi', 'm4v', 'flv', 'wmv']],
+  ['audio', ['mp3', 'm4a', 'wav', 'aac', 'flac', 'ogg', 'opus', 'amr']],
+  ['office', ['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'key', 'pages', 'numbers', 'rtf', 'odt']],
+];
+
+export function attachmentKind(name: string, mime?: string): AgentAttachmentKind {
+  const ext = name.includes('.') ? name.split('.').pop()!.toLowerCase() : '';
+  for (const [kind, exts] of KIND_EXTS) if (exts.includes(ext)) return kind;
+  if (mime === 'application/pdf') return 'pdf';
+  if (mime === 'application/epub+zip') return 'epub';
+  if (mime?.startsWith('image/')) return 'image';
+  if (mime?.startsWith('video/')) return 'video';
+  if (mime?.startsWith('audio/')) return 'audio';
+  if (mime?.startsWith('text/')) return 'text';
+  return 'other';
+}
+
+export function attachmentExtensions(kind: AgentAttachmentKind): string[] {
+  return KIND_EXTS.find(([k]) => k === kind)?.[1] ?? [];
+}
+
+/** 各模型能读的附件（V4 Pro 只认文字，见 Pi 模型目录里的 input） */
+export const AGENT_MODEL_READS: Record<AgentModelId, AgentAttachmentKind[]> = {
+  'deepseek-flash': ['image', 'pdf', 'epub', 'text'],
+  'deepseek-v4-pro': ['pdf', 'epub', 'text'],
+};
+
+export function modelCanRead(model: AgentModelId, kind: AgentAttachmentKind): boolean {
+  return AGENT_MODEL_READS[model].includes(kind);
+}
+
+// 发给模型的那句话末尾带一段附件说明；回放历史、起会话标题时再拆掉。
+// 带图时 Pi 还会在整句后面追加给模型看的图片说明（缩放提示等），所以说明段之后的内容也一并不显示
+const BLOCK_RE = /\n*<attachments>\n([\s\S]*?)\n<\/attachments>[\s\S]*$/;
+
+export function formatAttachmentBlock(atts: AgentAttachment[], lang: 'zh' | 'en' = 'zh'): string {
+  if (atts.length === 0) return '';
+  const note = lang === 'en'
+    ? 'The user attached these files to this message (they are not in the wiki). Images are shown to you directly; read the others with read (path, or textPath for PDF/EPUB converted to text), using offset/limit for long files.'
+    : '用户这条消息附了这些文件（只在这次对话里用，不在 wiki 里）。图片已经直接给你看了；其他的用 read 读（PDF / EPUB 读 textPath，是转好的文字），长的用 offset/limit 分段读。';
+  const rows = atts.map(a => ({ id: a.id, kind: a.kind, name: a.name, size: a.size, ...(a.kind === 'image' ? {} : { path: a.path }), ...(a.textPath ? { textPath: a.textPath } : {}) }));
+  return `\n\n<attachments>\n${note}\n${JSON.stringify(rows)}\n</attachments>`;
+}
+
+export function splitAttachmentBlock(text: string): { text: string; attachments: Array<Omit<AgentAttachment, 'path'> & { path?: string }> } {
+  const m = BLOCK_RE.exec(text);
+  if (!m) return { text, attachments: [] };
+  const json = m[1].split('\n').pop() ?? '';
+  let attachments: Array<Omit<AgentAttachment, 'path'> & { path?: string }> = [];
+  try {
+    const parsed = JSON.parse(json);
+    if (Array.isArray(parsed)) attachments = parsed;
+  } catch {
+    // 说明段被改坏了：只把它从正文里拿掉
+  }
+  return { text: text.slice(0, m.index).trimEnd(), attachments };
+}
+
+// ── 引用（AI 伴读）──────────────────────────────────────────────────────────
+//
+// 用户在文档 / 阅读器里划选一段、点「AI 伴读」：那段原文连同出处跟着这一句发给模型。出处带上能原样填回工具的
+// 路径或短 ID，模型要上下文、要改那一页时自己去读。界面上只显示原文那一行，出处不显示。
+
+export type AgentQuoteSource =
+  /** wiki 页面 / 文档：path 可填回 browse_topics 的 read（title）、edit_page */
+  | { kind: 'page'; title: string; path: string }
+  /** 原文：short_id 可填回 browse_topics 的 read（title） */
+  | { kind: 'book'; title: string; short_id: string }
+  /** 订阅文章：short_id 可填回 check_feeds 的 read（item） */
+  | { kind: 'feed_item'; title: string; short_id: string };
+
+export interface AgentQuote {
+  text: string;
+  /** 原文超过 AGENT_QUOTE_MAX，只带了前面那些 */
+  truncated?: boolean;
+  source: AgentQuoteSource;
+}
+
+/** 一次最多带这么多字：再长就是整篇了，整篇让模型自己去读 */
+export const AGENT_QUOTE_MAX = 4000;
+
+/** 选中的文字 → 引用（按码点截，不把一个字劈成半个）；空的返回 null */
+export function makeQuote(text: string, source: AgentQuoteSource): AgentQuote | null {
+  const trimmed = text.replace(/\u00a0/g, ' ').trim();
+  if (!trimmed) return null;
+  const chars = Array.from(trimmed);
+  return chars.length > AGENT_QUOTE_MAX
+    ? { text: chars.slice(0, AGENT_QUOTE_MAX).join(''), truncated: true, source }
+    : { text: trimmed, source };
+}
+
+const QUOTE_RE = /\n*<quote>\n([\s\S]*?)\n<\/quote>/;
+
+export function formatQuoteBlock(quote: AgentQuote | null | undefined, lang: 'zh' | 'en' = 'zh'): string {
+  if (!quote) return '';
+  const where = quote.source.kind === 'page'
+    ? (lang === 'en' ? 'path can go into browse_topics read (title) or edit_page' : 'path 可填进 browse_topics 的 read（title）或 edit_page')
+    : quote.source.kind === 'book'
+      ? (lang === 'en' ? 'short_id can go into browse_topics read (title)' : 'short_id 可填进 browse_topics 的 read（title）')
+      : (lang === 'en' ? 'short_id can go into check_feeds read (item)' : 'short_id 可填进 check_feeds 的 read（item）');
+  const note = lang === 'en'
+    ? `The user selected this passage and is asking about it; their message above is about this text. Source: ${where}. `
+      + 'Read the source for more context when needed. To rewrite it in a page, read that page first and find the matching markdown (the selection is rendered text, formatting marks may differ).'
+      + (quote.truncated ? ' The selection was longer; only the first part is included.' : '')
+    : `用户选中了下面这段，这句话针对的就是它。出处：${where}。需要上下文就去读出处；要在页面里改写这段，先读那一页、找到对应的 Markdown 原文再改（选中的是排版后的文字，加粗、链接等符号对不上）。`
+      + (quote.truncated ? '选中的内容更长，这里只带了前面一部分。' : '');
+  return `\n\n<quote>\n${note}\n${JSON.stringify({ text: quote.text, ...(quote.truncated ? { truncated: true } : {}), source: quote.source })}\n</quote>`;
+}
+
+/** 从发给模型的那句话里拿出引用段（回放、起标题时用）；没有就原样返回 */
+export function splitQuoteBlock(text: string): { text: string; quote?: AgentQuote } {
+  const m = QUOTE_RE.exec(text);
+  if (!m) return { text };
+  const rest = (text.slice(0, m.index) + text.slice(m.index + m[0].length)).trimEnd();
+  try {
+    const parsed = JSON.parse(m[1].split('\n').pop() ?? '') as AgentQuote;
+    if (parsed && typeof parsed.text === 'string' && parsed.source) return { text: rest, quote: parsed };
+  } catch {
+    // 说明段被改坏了：只把它从正文里拿掉
+  }
+  return { text: rest };
+}
+
 // ── 打开老会话时回放给界面的记录 ───────────────────────────────────────────
 
 export type AgentHistoryItem =
-  | { kind: 'user'; text: string }
+  /** images：data: 地址（会话里存的是缩小后的图）；files：图片以外的附件 */
+  | { kind: 'user'; text: string; images?: string[]; files?: AgentAttachment[]; quote?: AgentQuote }
   | { kind: 'assistant'; text: string; thinking?: string }
   | { kind: 'tool'; id: string; tool: string; args: Record<string, unknown>; ok: boolean; error?: string }
   | { kind: 'page'; change: PageChange }
@@ -88,7 +247,7 @@ export interface AgentStartOptions {
 
 export type AgentHostRequest =
   | { op: 'start'; options: AgentStartOptions }
-  | { op: 'send'; text: string }
+  | { op: 'send'; text: string; attachments?: AgentAttachment[]; quote?: AgentQuote }
   | { op: 'stop' }
   | { op: 'answer'; id: string; value: boolean | AskAnswer[] | null }
   | { op: 'setModel'; model: AgentModelId }
@@ -109,3 +268,13 @@ export type AgentHostMessage =
   | { type: 'reply'; reqId: number; ok: true; result: unknown }
   | { type: 'reply'; reqId: number; ok: false; error: string; code?: string }
   | { type: 'event'; event: WenjiEvent };
+
+const ATTACHMENT_ID_RE = /"id":"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"/g;
+
+/**
+ * 会话文件（JSONL 原文）里用到的附件 id。附件说明是一行 JSON，又被 Pi 转义一层存进会话，所以 \" 和 " 都认。
+ * 会混进别的 uuid 形状的 id 也没关系：删会话时只删附件目录下的同名目录，清理时多留一个而已。
+ */
+export function attachmentIdsIn(raw: string): Set<string> {
+  return new Set([...raw.replace(/\\"/g, '"').matchAll(ATTACHMENT_ID_RE)].map(m => m[1]));
+}

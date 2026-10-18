@@ -7,8 +7,10 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { ArrowRight, Brain, Check, ChevronRight, CircleAlert, CircleCheck, FileText, SquareTerminal, Wrench } from 'lucide-react';
-import type { AskAnswer, AskQuestion, PageChange } from '@reading/core/agent';
+import { ArrowRight, BookOpen, Brain, Check, ChevronRight, CircleAlert, CircleCheck, FileCode, FileText, SquareTerminal, TextQuote, Wrench } from 'lucide-react';
+import type { AgentAttachment, AgentAttachmentKind, AskAnswer, AskQuestion, PageChange } from '@reading/core/agent';
+import { Attachment, AttachmentContent, AttachmentMedia, AttachmentTitle, AttachmentTrigger } from '@/components/ui/attachment';
+import { openAttachment } from '@/services/agentAttachments';
 import { openUrl } from '@/platform';
 import { saveApiKey } from '@/services/translationService';
 import { useAgentStore, type AgentBlock } from '@/stores/agentStore';
@@ -27,7 +29,11 @@ function toolLabel(t: T, tool: string): string {
 function toolDetail(args: Record<string, unknown>): string {
   for (const key of ['title', 'path', 'pattern', 'query', 'command', 'topic']) {
     const v = args[key];
-    if (typeof v === 'string' && v.trim()) return v.trim().split('\n')[0].slice(0, 60);
+    if (typeof v !== 'string' || !v.trim()) continue;
+    // 读附件：只显示文件名（转好的文字去掉 .txt，显示成原文件名）
+    const m = /[\\/]agent[\\/]attachments[\\/][^\\/]+[\\/](.+)$/.exec(v.trim());
+    if (m) return m[1].replace(/\.(pdf|epub)\.txt$/i, '.$1');
+    return v.trim().split('\n')[0].slice(0, 60);
   }
   return '';
 }
@@ -307,15 +313,70 @@ function AssistantBlock({ block, live, t }: { block: AgentBlock; live: boolean; 
   }
 }
 
+export function fileIcon(kind: AgentAttachmentKind) {
+  if (kind === 'epub') return <BookOpen aria-hidden />;
+  if (kind === 'text') return <FileCode aria-hidden />;
+  return <FileText aria-hidden />;
+}
+
 interface Turn {
-  user?: string;
+  user?: Extract<AgentBlock, { kind: 'user' }>;
   blocks: AgentBlock[];
+}
+
+/** 发出去的一句：图片（一张按原比例、多张 96px 方块）、文件（shadcn Attachment xs，点了用系统程序打开）、文字气泡 */
+/** 发出去的那条上面的引用：一行，点一下展开全文 */
+function SentQuote({ text }: { text: string }) {
+  const { t } = useTranslation('agent');
+  const [open, setOpen] = useState(false);
+  return (
+    <button type="button" className="ag-msg-quote" aria-expanded={open} title={open ? undefined : t('quote.expand')} onClick={() => setOpen(v => !v)}>
+      <TextQuote size={12} className="ag-quote-ico" aria-hidden />
+      <span className="ag-quote-t">{open ? text : text.replace(/\s+/g, ' ')}</span>
+    </button>
+  );
+}
+
+function UserMessage({ block }: { block: Extract<AgentBlock, { kind: 'user' }> }) {
+  const { t } = useTranslation('agent');
+  const setPreview = useAgentStore(s => s.setPreview);
+  const images = block.images ?? [];
+  const files: AgentAttachment[] = block.files ?? [];
+  return (
+    <div className="ag-msg end ag-msg-in">
+      {block.quote && <SentQuote text={block.quote.text} />}
+      {images.length > 0 && (
+        <div className="ag-msg-imgs" data-one={images.length === 1 ? '1' : '0'}>
+          {images.map((src, i) => {
+            const name = t('attach.imageN', { n: i + 1 });
+            return (
+              <button key={i} type="button" className="ag-msg-img" aria-label={t('attach.view', { name })} onClick={() => setPreview({ src, name })}>
+                <img src={src} alt={name} />
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {files.length > 0 && (
+        <div className="ag-msg-files">
+          {files.map(f => (
+            <Attachment key={f.id} size="xs" className="ag-msg-file" title={t('attach.openFile', { name: f.name })}>
+              <AttachmentMedia>{fileIcon(f.kind)}</AttachmentMedia>
+              <AttachmentContent><AttachmentTitle>{f.name}</AttachmentTitle></AttachmentContent>
+              <AttachmentTrigger aria-label={t('attach.openFile', { name: f.name })} onClick={() => void openAttachment(f.path).catch(() => {})} />
+            </Attachment>
+          ))}
+        </div>
+      )}
+      {block.text && <div className="ag-bub">{block.text}</div>}
+    </div>
+  );
 }
 
 function toTurns(blocks: AgentBlock[]): Turn[] {
   const turns: Turn[] = [];
   for (const b of blocks) {
-    if (b.kind === 'user') turns.push({ user: b.text, blocks: [] });
+    if (b.kind === 'user') turns.push({ user: b, blocks: [] });
     else {
       if (turns.length === 0) turns.push({ blocks: [] });
       turns[turns.length - 1].blocks.push(b);
@@ -347,9 +408,7 @@ export function AgentMessages({ onOpenPage }: { onOpenPage: (change: PageChange)
           .join('\n\n');
         return (
           <div key={ti} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            {turn.user !== undefined && (
-              <div className="ag-msg end ag-msg-in"><div className="ag-bub">{turn.user}</div></div>
-            )}
+            {turn.user && <UserMessage block={turn.user} />}
             {(turn.blocks.length > 0 || (isLastTurn && waitingFirstToken)) && (
               <div className="ag-msg">
                 {thoughts && (

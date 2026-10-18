@@ -18,7 +18,7 @@
  */
 
 import {
-  asString, boolArg, ignoredArgsText, isoTime, missingArgError, readActionArg, unusedArgs, withIgnored, type ReadAction,
+  asString, boolArg, ignoredArgsText, isoTime, missingArgError, readActionArg, spanArg, unusedArgs, withIgnored, type ReadAction,
 } from './args.js';
 import {
   DIGEST_WORDING,
@@ -433,6 +433,34 @@ function pickFeed(name: string, feeds: readonly McpFeed[], lang: McpUiLanguage):
   );
 }
 
+/** 截断时报的分布最多列几个来源（按条数从多到少） */
+const BREAKDOWN_FEEDS = 20;
+
+/** 清单按分类、按来源各有几条（从多到少）；已经限定了的那一维不报 */
+function listBreakdown(
+  views: readonly ItemView[],
+  byCategory: 'category' | null,
+  byFeed: 'feed' | null,
+): { by_category?: { category: string; count: number }[]; by_feed?: { feed: string; category: string; count: number }[] } {
+  const tally = <K extends string>(keyOf: (view: ItemView) => K) => {
+    const counts = new Map<K, { view: ItemView; count: number }>();
+    for (const view of views) {
+      const key = keyOf(view);
+      const hit = counts.get(key);
+      if (hit) hit.count += 1;
+      else counts.set(key, { view, count: 1 });
+    }
+    return [...counts.values()].sort((a, b) => b.count - a.count);
+  };
+  return {
+    ...(byCategory ? { by_category: tally(view => view.category).map(({ view, count }) => ({ category: view.category, count })) } : {}),
+    ...(byFeed ? {
+      by_feed: tally(view => view.feed).slice(0, BREAKDOWN_FEEDS)
+        .map(({ view, count }) => ({ feed: view.feed, category: view.category, count })),
+    } : {}),
+  };
+}
+
 async function listItems(
   args: Record<string, unknown>,
   deps: McpToolDeps,
@@ -470,14 +498,27 @@ async function listItems(
   const feedName = new Map(feeds.map(item => [item.id, item.title]));
   const topicOf = await topicLookup(items, deps);
   const unknownFeed = pick(lang, { zh: '未知来源', en: 'Unknown feed' });
-  const views = items.map(item =>
+  const allViews = items.map(item =>
     itemView(item, id => feedName.get(id) ?? unknownFeed, categoryOf, topicOf, detailed, lang, range ?? undefined));
+  // 按时间看时，新关注源补拉的旧文章默认不列、不算数：它们发布得早，只是刚拉到本机，速递也不收；
+  // 混在里面会占满 30 条的名额（写速递时一个源 20 条里 19 条是旧的）
+  const includeOld = boolArg(args.include_old ?? args.includeOld);
+  const views = range && !includeOld ? allViews.filter(view => !view.old) : allViews;
+  const oldSkipped = allViews.length - views.length;
+  const offset = spanArg(args.offset, 0, views.length);
+  const rest = views.slice(offset);
+  const nextOffset = offset + LIST_LIMIT;
   const page = truncateList(
-    views,
+    rest,
     LIST_LIMIT,
-    pick(lang, { zh: '加 feed 或 period 缩小范围', en: 'add feed or period to narrow it down' }),
+    pick(lang, {
+      zh: `照 by_category / by_feed 按分类或来源分开列，或传 offset=${nextOffset} 接着列下一页`,
+      en: `list category by category or feed by feed from by_category / by_feed, or pass offset=${nextOffset} for the next page`,
+    }),
     lang,
   );
+  // 截断时给分布：模型据此决定按哪个分类、哪个源分开列，不用先去 manage_feeds 查有哪些源、再挨个试空的
+  const breakdown = page.note ? listBreakdown(views, category ? null : 'category', feed ? null : 'feed') : null;
 
   // 不指定源时把拉取失败的源附在末尾（原 overview 的这一块）；限了分类就只报这个分类里的
   const failing = feed ? [] : feeds
@@ -492,9 +533,18 @@ async function listItems(
       ...(input.query ? { query: input.query } : {}),
       status: status.label,
     },
-    count: page.total,
+    count: views.length,
+    ...(offset ? { offset } : {}),
     items: page.items,
     ...(page.note ? { truncated: page.note } : {}),
+    ...(breakdown?.by_category ? { by_category: breakdown.by_category } : {}),
+    ...(breakdown?.by_feed ? { by_feed: breakdown.by_feed } : {}),
+    ...(oldSkipped ? {
+      old_skipped: pick(lang, {
+        zh: `另有 ${oldSkipped} 条是新关注源补拉的旧文章，没列也没算进条数（速递不收）；确实要看传 include_old: true`,
+        en: `${oldSkipped} more are old articles pulled in by newly followed feeds; not listed or counted (briefings skip them). Pass include_old: true if you really need them`,
+      }),
+    } : {}),
     ...(failing.length ? { failing_feeds: failing } : {}),
     ...(staleNote ? { data_note: staleNote } : {}),
     note: input.query && page.total === 0 ? pick(lang, {
@@ -714,7 +764,7 @@ const ACTIONS: readonly ReadAction[] = [
 
 /** 每个 action 认哪些参数，其余传了就忽略并注明（camelCase 是模型偶尔抄错的写法，照收） */
 const ACTION_ARGS: Record<string, readonly string[]> = {
-  list: ['category', 'feed', 'period', 'query', 'status'],
+  list: ['category', 'feed', 'period', 'query', 'status', 'offset', 'include_old', 'includeOld'],
   read: ['item', 'digest', 'offset', 'max_chars', 'maxChars', 'mark_seen', 'markSeen'],
 };
 

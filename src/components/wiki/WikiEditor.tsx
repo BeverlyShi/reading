@@ -66,6 +66,7 @@ import { CiteSourceDialog } from './CiteSourceDialog';
 import { ExternalLinkHint } from './ExternalLinkHint';
 import { CiteMenu } from './CiteMenu';
 import { ReadOnlySelectionBar } from './ReadOnlySelectionBar';
+import { aiCompanionAvailable, askAiAbout } from '@/services/aiCompanion';
 import { persistBlockIdsFromReadOnly, registerWikiEditor, type ReadOnlyStamp } from './citeSource';
 import type { CiteSourceItem } from './wikiLinkCandidates';
 import type { OpenBook, OpenPeek } from './peekContext';
@@ -465,6 +466,16 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
     if (session && session.id === sessionRef.current) finish();
   }, []);
 
+  /** 选区工具栏的「AI 伴读」：选中的这段连同这一页交给助手（出处 path 让它能读、能改这一页） */
+  const askAiFromSelection = aiCompanionAvailable() ? () => {
+    const instance = instanceRef.current;
+    if (!instance) return;
+    const { from, to } = instance.state.selection;
+    const text = instance.state.doc.textBetween(from, to, '\n', ' ');
+    const page = getLibrary().index.byRel.get(relRef.current);
+    askAiAbout(text, { kind: 'page', title: page?.title ?? pageTitleFromRel(relRef.current), path: relRef.current });
+  } : undefined;
+
   /** 选区工具栏的「引用」：选取态里直接插进正在写的那篇；否则在选区下方展开「引用到…」菜单 */
   const citeFromSelection = () => {
     const instance = instanceRef.current;
@@ -581,14 +592,21 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
             kind={kind}
             suppressed={suggesting || picking || citeMenu !== null}
             onCite={citable ? citeFromSelection : undefined}
+            onAskAi={askAiFromSelection}
           />
           <MediaBubbleMenu editor={editor} />
           <EditorContent editor={editor} />
           {liveReview && editor && columnEl && <ReviewMargin editor={editor} column={columnEl} side={reviewSide} live={liveReview} />}
           <ExternalLinkHint container={columnEl} />
           {!readOnly && <TableControls editor={editor} container={columnEl} />}
-          {readOnly && citable && (
-            <ReadOnlySelectionBar editor={editor} container={columnEl} hidden={citeMenu !== null} onCite={citeFromSelection} />
+          {readOnly && (citable || askAiFromSelection) && (
+            <ReadOnlySelectionBar
+              editor={editor}
+              container={columnEl}
+              hidden={citeMenu !== null}
+              onCite={citable ? citeFromSelection : undefined}
+              onAskAi={askAiFromSelection}
+            />
           )}
           {citeMenu && (
             <CiteMenu

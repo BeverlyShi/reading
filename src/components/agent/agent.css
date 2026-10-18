@@ -3,7 +3,8 @@
 
 .ag-root{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;color:#171717;-webkit-font-smoothing:antialiased}
 .ag-root *{box-sizing:border-box}
-.ag-root button{font-family:inherit;font-size:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left}
+/* :where 不加权重；shadcn 组件（带 data-slot）不吃这条重置，否则 Tailwind 的边框/底色/内边距会被盖掉 */
+.ag-root button:where(:not([data-slot])){font-family:inherit;font-size:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left}
 .ag-root button:disabled{cursor:default}
 .ag-root textarea,.ag-root input{font-family:inherit;color:inherit}
 .ag-root textarea:focus,.ag-root input:focus{outline:none}
@@ -36,9 +37,14 @@
 .ag-orbbtn:active{transform:scale(.97)}
 .ag-orbtip{height:28px;display:inline-flex;align-items:center;padding:0 10px;border-radius:999px;background:#171717;color:#fcfcfc;font-size:12px;opacity:0;transform:translateX(4px);transition:opacity .15s,transform .15s;pointer-events:none}
 .ag-orbwrap:hover .ag-orbtip{opacity:1;transform:none}
-.ag-root .ag-pill-wait{flex:none;border-radius:999px;border:1px solid rgba(200,138,10,.3);background:rgba(255,247,235,.96);color:#C88A0A;padding:4px 10px;font-size:11px}
-.ag-root .ag-pill-busy{flex:none;max-width:260px;height:28px;display:inline-flex;align-items:center;border-radius:999px;border:1px solid rgba(23,23,23,.06);background:#fcfcfc;padding:0 12px;font-size:12px}
-.ag-pill-busy .ag-shim{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+/* 收起时球旁的状态：黑胶囊白字（照原型「速递写好了」），前面的点区分等你处理 / 好了 / 出错，进行中是流光字 */
+.ag-root .ag-pill{flex:none;max-width:280px;height:28px;display:inline-flex;align-items:center;gap:6px;padding:0 10px;border-radius:999px;background:#171717;color:#fcfcfc;font-size:12px;filter:drop-shadow(0 6px 12px rgba(0,0,0,.14))}
+.ag-pill-dot{width:6px;height:6px;border-radius:999px;flex:none}
+.ag-pill[data-tone="wait"] .ag-pill-dot{background:#C88A0A}
+.ag-pill[data-tone="done"] .ag-pill-dot{background:#0E9F6E}
+.ag-pill[data-tone="error"] .ag-pill-dot{background:#D53457}
+.ag-pill-t{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ag-shim-inv{background-image:linear-gradient(110deg,rgba(252,252,252,.5) 30%,#fcfcfc 50%,rgba(252,252,252,.5) 70%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:ag-text-shimmer 2.5s linear infinite}
 
 /* —— 面板（PopoverMorph：从球的位置展开） —— */
 .ag-panel{position:fixed;right:24px;bottom:92px;width:408px;height:min(680px,calc(100vh - 124px));display:flex;flex-direction:column;border:1px solid rgba(23,23,23,.06);background:#fcfcfc;border-radius:24px;overflow:hidden;filter:drop-shadow(0 10px 18px rgba(0,0,0,.14));z-index:40;font-size:13px;animation:ag-morph .34s cubic-bezier(.22,1,.36,1);transform-origin:100% 100%}
@@ -158,16 +164,71 @@
 .ag-root .ag-igb-default{background:#171717;color:#fafafa}
 .ag-root .ag-igb-default:hover{background:rgba(23,23,23,.8)}
 
-/* 模型下拉（shadcn base-rhea DropdownMenu，向上弹） */
-.ag-dd{position:relative;display:inline-flex;min-width:0;margin-left:auto}
-.ag-root .ag-dd-trig{display:inline-flex;height:32px;align-items:center;gap:6px;padding:0 12px;border:1px solid #e5e5e5;border-radius:16px;background:#fff;font-size:12px;color:#737373;white-space:nowrap;transition:all .15s}
-.ag-root .ag-dd-trig:hover,.ag-root .ag-dd-trig[aria-expanded="true"]{background:#f5f5f5;color:#171717}
-.ag-dd-c{position:absolute;bottom:100%;right:0;margin-bottom:4px;z-index:30;width:192px;padding:4px;border-radius:16px;background:#fff;box-shadow:0 0 0 1px rgba(23,23,23,.05),0 10px 15px -3px rgba(0,0,0,.1),0 4px 6px -4px rgba(0,0,0,.1);transform-origin:bottom right;animation:ag-dd-in .1s ease-out}
-@keyframes ag-dd-in{from{opacity:0;transform:translateY(8px) scale(.95)}to{opacity:1;transform:none}}
-.ag-dd-l{padding:4px 8px;font-size:12px;line-height:16px;color:#737373}
-.ag-root .ag-dd-i{position:relative;display:flex;width:100%;min-height:28px;align-items:center;border-radius:12px;padding:6px 32px 6px 8px;font-size:12px;line-height:20px;white-space:nowrap}
-.ag-root .ag-dd-i:hover{background:#f5f5f5}
-.ag-dd-ind{position:absolute;right:8px;display:flex}
+/* 附件：输入框上面一排，超出往右滚，滚动条看得见、能拖。图片照原型 56px 方块；文件是 shadcn Attachment */
+/* 「AI 伴读」带过来的那段：附件排上面一行，撑满整行；出处不显示 */
+.ag-quote-row{padding:8px 10px 0}
+.ag-quote{display:flex;align-items:center;gap:6px;width:100%;min-width:0;height:28px;padding:0 4px 0 8px;border-radius:8px;background:rgba(23,23,23,.06);font-size:12px;color:#171717;animation:ag-msg-up .22s cubic-bezier(.16,1,.3,1) both}
+.ag-quote-ico{flex:none;color:#737373}
+.ag-quote-t{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ag-quote-cut{flex:none;font-size:11px;color:#C88A0A}
+.ag-root .ag-quote-x{flex:none;display:grid;place-items:center;width:20px;height:20px;border-radius:6px;color:#737373;transition:background-color .15s,color .15s}
+.ag-root .ag-quote-x:hover{background:rgba(23,23,23,.06);color:#171717}
+.ag-quote-row + .ag-atts{padding-top:12px}
+/* 发出去的那条上面：一行，点开看全文 */
+.ag-root .ag-msg-quote{display:flex;align-items:center;gap:6px;max-width:80%;min-width:0;height:26px;padding:0 8px;border-radius:8px;background:rgba(23,23,23,.05);font-size:12px;line-height:18px;color:#404040;text-align:left;transition:background-color .15s}
+.ag-root .ag-msg-quote:hover{background:rgba(23,23,23,.08)}
+.ag-root .ag-msg-quote[aria-expanded="true"]{height:auto;align-items:flex-start;padding:6px 8px}
+.ag-msg-quote[aria-expanded="true"] .ag-quote-t{white-space:pre-wrap;overflow:visible;overflow-wrap:anywhere}
+.ag-msg-quote[aria-expanded="true"] .ag-quote-ico{margin-top:3px}
+.ag-atts{display:flex;width:100%;min-width:0;gap:8px;overflow-x:auto;overscroll-behavior-x:contain;padding:14px 10px 8px 12px;scrollbar-width:thin;scrollbar-color:#c7c7c7 transparent}
+.ag-atts::-webkit-scrollbar{height:6px}
+.ag-atts::-webkit-scrollbar-thumb{background:#c7c7c7;border-radius:999px}
+.ag-atts::-webkit-scrollbar-track{background:transparent}
+.ag-att{position:relative;flex:none;width:56px;height:56px;padding:3px;border-radius:10px;border:1px solid #e5e5e5;background:#fff;transition:background-color .15s,border-color .15s}
+.ag-att:hover{background:rgba(245,245,245,.6)}
+.ag-att[data-state="error"]{border-color:rgba(231,0,11,.3)}
+.ag-att-m{position:relative;display:grid;place-items:center;width:100%;height:100%;overflow:hidden;border-radius:7px;background:#f5f5f5}
+.ag-att-m img{display:block;width:100%;height:100%;object-fit:cover;opacity:.55;transition:opacity .2s}
+.ag-att[data-state="done"] .ag-att-m img{opacity:1}
+.ag-att[data-state="error"] .ag-att-m img{opacity:.35}
+.ag-att-err{position:absolute;color:#D53457}
+.ag-root .ag-att-trig{position:absolute;inset:0;z-index:1;border-radius:10px;cursor:zoom-in}
+.ag-root .ag-att-trig:disabled{cursor:default}
+.ag-root .ag-att-x{position:absolute;top:-6px;right:-6px;z-index:21;display:grid;place-items:center;width:18px;height:18px;border-radius:999px;border:2px solid #fff;background:#171717;color:#fafafa;opacity:0;transition:opacity .15s}
+.ag-att:hover .ag-att-x,.ag-att:focus-within .ag-att-x,.ag-att[data-state="error"] .ag-att-x,
+.ag-attf:hover .ag-att-x,.ag-attf:focus-within .ag-att-x{opacity:1}
+.ag-attf{width:184px;flex:none;min-width:0;overflow:visible}
+.ag-att-spin{position:absolute;width:16px;height:16px;border-radius:999px;border:2px solid rgba(23,23,23,.18);border-top-color:#171717;animation:ag-spin .8s linear infinite}
+[data-slot="attachment-media"] .ag-att-spin{position:static}
+@keyframes ag-spin{to{transform:rotate(360deg)}}
+
+/* 输入框上方的提示卡：没加进来的文件 */
+.ag-notice{display:flex;align-items:flex-start;gap:8px;margin-bottom:6px;padding:8px 8px 8px 12px;border:1px solid rgba(231,0,11,.3);border-radius:12px;background:#fff;font-size:12px;line-height:18px;color:#D53457;animation:ag-msg-up .2s cubic-bezier(.16,1,.3,1) both}
+.ag-notice ul{flex:1;min-width:0;margin:0;padding:0;list-style:none}
+.ag-notice li{overflow-wrap:anywhere}
+.ag-root .ag-notice-act{color:#171717;text-decoration:underline;text-underline-offset:2px}
+.ag-root .ag-notice-x{display:grid;flex:none;place-items:center;width:18px;height:18px;border-radius:6px}
+
+/* 拖进面板 / 看大图 */
+.ag-drop{position:absolute;inset:8px;z-index:50;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:20px;border-radius:18px;border:1.5px dashed #a1a1a1;background:rgba(252,252,252,.95);pointer-events:none;text-align:center;color:#171717}
+.ag-drop[data-blocked="1"]{border-color:rgba(231,0,11,.3)}
+.ag-drop[data-blocked="1"] .ag-drop-big{color:#D53457}
+.ag-drop-big{font-size:13px}
+.ag-drop-small{font-size:12px;color:#737373}
+.ag-lb{position:absolute;inset:0;z-index:60;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:48px 20px 20px;background:rgba(23,23,23,.78);cursor:zoom-out}
+.ag-lb img{display:block;max-width:100%;max-height:calc(100% - 40px);border-radius:12px;object-fit:contain}
+.ag-lb span{max-width:100%;font-size:12px;color:rgba(250,250,250,.75);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ag-root .ag-lb-x{position:absolute;top:10px;right:10px;display:grid;place-items:center;width:32px;height:32px;border-radius:8px;color:#fafafa}
+.ag-root .ag-lb-x:hover{background:rgba(250,250,250,.12)}
+
+/* 发出去的消息里的附件 */
+.ag-msg-imgs{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;max-width:80%}
+.ag-root .ag-msg-img{display:block;width:96px;height:96px;overflow:hidden;border-radius:12px;border:1px solid #e5e5e5;background:#f5f5f5;cursor:zoom-in}
+.ag-msg-img img{display:block;width:100%;height:100%;object-fit:cover}
+.ag-msg-imgs[data-one="1"] .ag-msg-img{width:auto;height:auto}
+.ag-msg-imgs[data-one="1"] .ag-msg-img img{width:auto;height:auto;max-width:220px;max-height:220px}
+.ag-msg-files{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;max-width:90%}
+.ag-msg-file{max-width:220px;min-width:0;cursor:pointer}
 
 /* 历史对话 */
 .ag-hist{display:flex;flex:1;min-height:0;flex-direction:column}
@@ -195,6 +256,7 @@
 
 @media (prefers-reduced-motion: reduce){
   .ag-shim{animation:none!important;background:none;color:#737373}
-  .ag-in,.ag-msg-in,.ag-orb,.ag-orb::before,.ag-panel,.ag-qc{animation:none!important}
+  .ag-shim-inv{animation:none!important;background:none;color:#fcfcfc}
+  .ag-in,.ag-msg-in,.ag-orb,.ag-orb::before,.ag-panel,.ag-qc,.ag-notice,.ag-att-spin,.ag-quote{animation:none!important}
   .ag-tl[data-status="running"] .ag-tt{animation:none;background-image:none;-webkit-text-fill-color:currentColor}
 }

@@ -5,7 +5,7 @@
  * 两个偏好（上次选的模型、「执行命令」开关）存在 settings 表。
  */
 
-import type { AgentModelId, AgentSessionInfo, AgentStarted, AskAnswer, WenjiEvent } from '@reading/core/agent';
+import type { AgentAttachment, AgentModelId, AgentQuote, AgentSessionInfo, AgentStarted, AskAnswer, WenjiEvent } from '@reading/core/agent';
 import { AGENT_MODEL_IDS } from '@reading/core/agent';
 import { invoke, listen } from '@/platform';
 import { getDb } from './db';
@@ -42,7 +42,8 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
 export function startAgent(opts: { open?: string; model: AgentModelId; allowBash: boolean }): Promise<AgentStarted> {
   return call<AgentStarted>('agent_start', opts);
 }
-export const sendToAgent = (text: string) => call<void>('agent_send', { text });
+export const sendToAgent = (text: string, attachments: AgentAttachment[] = [], quote?: AgentQuote | null) =>
+  call<void>('agent_send', { text, attachments, ...(quote ? { quote } : {}) });
 export const stopAgent = () => call<void>('agent_stop');
 export const answerAgent = (id: string, value: boolean | AskAnswer[] | null) => call<void>('agent_answer', { id, value });
 export const setAgentModel = (model: AgentModelId) => call<void>('agent_set_model', { model });

@@ -200,7 +200,8 @@ describe('check_feeds · 第 2 档（feed / period / query）', () => {
   it('英文界面：category 认 Uncategorized，出参的分类、状态、period、提示都是英文', async () => {
     const listFeedItems = vi.fn().mockResolvedValue(items);
     const en = (patch = {}) => listing({ uiLanguage: async () => 'en', listFeedItems, ...patch });
-    const result = await checkFeeds({ action: 'list', category: 'uncategorized', period: 'week' }, en()) as {
+    // 夹具的发布时间是固定的 NOW，按真实时钟算的「近 7 天」会把它们当补拉的老文章略过，这里只测英文出参
+    const result = await checkFeeds({ action: 'list', category: 'uncategorized', period: 'week', include_old: true }, en()) as {
       filter: Record<string, unknown>; items: Array<Record<string, unknown>>; note: string; data_note: string;
     };
     expect(listFeedItems.mock.calls[0][0]).toMatchObject({ feedIds: ['f3'] });
@@ -274,17 +275,67 @@ describe('check_feeds · 第 2 档（feed / period / query）', () => {
     expect(result.filter.status).toBe('all');
   });
 
-  it('按 period 列时，发布比时间范围早两天以上的老文章带 old 标记（速递不收）', async () => {
+  it('按 period 列时，新关注源补拉的老文章默认不列、不算数，只说略过了几条', async () => {
     const since = new Date(2026, 9, 15, 13, 47).getTime();
     const listFeedItems = vi.fn().mockResolvedValue([
       feedItem({ id: 'new00001', fetchedAt: since + 1000, publishedAt: since - 3_600_000 }),
       feedItem({ id: 'old00001', fetchedAt: since + 1000, publishedAt: Date.UTC(2025, 10, 19) }),
     ]);
     const result = await checkFeeds({ action: 'list', period: '2026-10-15 13:47..2026-10-17 19:02' }, listing({ listFeedItems })) as {
-      items: Array<{ item: string; old?: string }>;
+      count: number; items: Array<{ item: string }>; old_skipped: string;
     };
+    expect(result.count).toBe(1);
+    expect(result.items.map(row => row.item)).toEqual(['new00001']);
+    expect(result.old_skipped).toMatch(/^另有 1 条是新关注源补拉的旧文章/);
+  });
+
+  it('include_old: true 才列老文章，带 old 标记（速递不收）', async () => {
+    const since = new Date(2026, 9, 15, 13, 47).getTime();
+    const listFeedItems = vi.fn().mockResolvedValue([
+      feedItem({ id: 'new00001', fetchedAt: since + 1000, publishedAt: since - 3_600_000 }),
+      feedItem({ id: 'old00001', fetchedAt: since + 1000, publishedAt: Date.UTC(2025, 10, 19) }),
+    ]);
+    const result = await checkFeeds({ action: 'list', period: '2026-10-15 13:47..2026-10-17 19:02', include_old: true }, listing({ listFeedItems })) as {
+      count: number; items: Array<{ item: string; old?: string }>; old_skipped?: string; note: string;
+    };
+    expect(result.count).toBe(2);
+    expect(result.old_skipped).toBeUndefined();
     expect(result.items.find(row => row.item === 'new00001')?.old).toBeUndefined();
     expect(result.items.find(row => row.item === 'old00001')?.old).toBe('发布于 2025-11-19，新关注源时补拉进来的老文章，速递不收');
+    expect(result.note).not.toContain('忽略');
+  });
+
+  it('超过 30 条：附上各分类、各来源的条数，offset 翻页', async () => {
+    const many = [
+      ...Array.from({ length: 25 }, (_, i) => feedItem({ id: `a${String(i).padStart(7, '0')}`, feedId: 'f1', fetchedAt: NOW - i })),
+      ...Array.from({ length: 10 }, (_, i) => feedItem({ id: `b${String(i).padStart(7, '0')}`, feedId: 'f2', fetchedAt: NOW - 100 - i })),
+    ];
+    const first = await checkFeeds({ action: 'list', period: 'week' }, listing({ listFeedItems: async () => many })) as {
+      count: number; items: unknown[]; truncated: string;
+      by_category: Array<{ category: string; count: number }>; by_feed: Array<{ feed: string; count: number }>;
+    };
+    expect(first.count).toBe(35);
+    expect(first.items).toHaveLength(30);
+    expect(first.truncated).toContain('offset=30');
+    expect(first.by_feed.map(row => row.count)).toEqual([25, 10]);
+    expect(first.by_category.reduce((sum, row) => sum + row.count, 0)).toBe(35);
+
+    const next = await checkFeeds({ action: 'list', period: 'week', offset: 30 }, listing({ listFeedItems: async () => many })) as {
+      count: number; offset: number; items: unknown[]; truncated?: string; by_feed?: unknown;
+    };
+    expect(next).toMatchObject({ count: 35, offset: 30 });
+    expect(next.items).toHaveLength(5);
+    expect(next.truncated).toBeUndefined();
+    expect(next.by_feed).toBeUndefined();
+  });
+
+  it('限定了来源就不再报来源分布', async () => {
+    const many = Array.from({ length: 31 }, (_, i) => feedItem({ id: `a${String(i).padStart(7, '0')}`, feedId: 'f1', fetchedAt: NOW - i }));
+    const result = await checkFeeds({ action: 'list', feed: 'Latent Space', status: 'all' }, listing({ listFeedItems: async () => many })) as {
+      by_feed?: unknown; by_category?: unknown;
+    };
+    expect(result.by_feed).toBeUndefined();
+    expect(result.by_category).toBeDefined();
   });
 
   it('带 query 搜不到 → 提示换说法再搜、去 browse_topics 找，不要直接回「没有」', async () => {
@@ -308,7 +359,7 @@ describe('check_feeds · 第 2 档（feed / period / query）', () => {
     expect(listFeedItems).not.toHaveBeenCalled();
   });
 
-  it('超过 30 条截断，尾行说还有多少条、怎么缩小范围', async () => {
+  it('超过 30 条截断，尾行说还有多少条、怎么分开列或翻页', async () => {
     const many = Array.from({ length: 42 }, (_, i) => feedItem({ id: `i${i}`.padEnd(8, '0'), feedId: 'f1' }));
     const result = await checkFeeds({ action: 'list', query: 'x' }, listing({ listFeedItems: async () => many })) as {
       items: unknown[]; count: number; truncated: string;
@@ -317,7 +368,7 @@ describe('check_feeds · 第 2 档（feed / period / query）', () => {
     expect(result.items).toHaveLength(30);
     expect(result.count).toBe(42);
     expect(result.truncated).toContain('还有 12 条');
-    expect(result.truncated).toContain('加 feed 或 period 缩小范围');
+    expect(result.truncated).toContain('照 by_category / by_feed 按分类或来源分开列，或传 offset=30 接着列下一页');
   });
 
   it('列清单一个字都不改：不标已看', async () => {

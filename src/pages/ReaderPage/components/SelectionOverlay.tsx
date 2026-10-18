@@ -6,6 +6,8 @@ import { CiteMenu } from '@/components/wiki/CiteMenu';
 import { bookTabRel } from '@/components/wiki/DocCard';
 import { bookExcerptBlock } from '@/services/wiki/refClipboard';
 import { citeIntoSession } from '@/services/wiki/citeTo';
+import { bookShortId } from '@reading/core/tools';
+import { aiCompanionAvailable, askAiAbout } from '@/services/aiCompanion';
 import { getReaderWidth, getReaderHeight } from '../helpers';
 import type { ReaderViewModel } from '../viewTypes';
 
@@ -37,6 +39,11 @@ export function SelectionOverlay({ vm, sizeRef }: { vm: ReaderViewModel; sizeRef
     setCiteNode(current => (current ? null : node));
   };
 
+  // AI 伴读：选中的这段连同这本书交给助手（short_id 让它能读全文）
+  const askAi = aiCompanionAvailable() && book ? () => {
+    if (askAiAbout(bubble.selectedText ?? '', { kind: 'book', title: book.title, short_id: bookShortId(book.id) })) closeBubble();
+  } : undefined;
+
   const menuLeft = Math.max(8, Math.min(bubble.x - CITE_MENU_W / 2, containerWidth - CITE_MENU_W - 8));
 
   return (
@@ -53,6 +60,7 @@ export function SelectionOverlay({ vm, sizeRef }: { vm: ReaderViewModel; sizeRef
           onTranslate={vm.handleActionBarTranslate}
           onSave={vm.handleActionBarSave}
           onCopy={vm.handleActionBarCopy}
+          onAskAi={askAi}
         />
       )}
 

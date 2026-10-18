@@ -91,7 +91,8 @@ export function toPiTool(def: McpToolDefOut, ports: DispatchPorts, override?: To
     parameters: Type.Unsafe<Record<string, unknown>>(def.inputSchema),
     executionMode: PARALLEL_TOOLS.includes(def.name) ? 'parallel' : 'sequential',
     async execute(_toolCallId, params) {
-      const args = asRecord(params);
+      // 内置助手写的速递记成 builtin（MCP 那边的默认是定时任务）
+      const args = def.name === 'edit_page' ? { ...asRecord(params), generator: 'builtin' } : asRecord(params);
       let result: unknown;
       try {
         result = await (override?.(def.name, args) ?? execute(def.name, args, ports));
