@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
-# 一键拉起某分支的 worktree 开发版：建/复用 worktree → 接 node_modules → 起 Tauri dev。
+# 一键拉起某分支的 worktree 开发版：建/复用 worktree → 接 node_modules → 起 Electron 开发版
+# （pnpm dev:electron，带内置助手；界面走 Vite 热更新，主进程改了自动重启窗口）。
 #
 # 用法：pnpm dev:branch <分支名>
 #   例：pnpm dev:branch canvas-dev
+#
+# 端口：从 1430 起自动挑一个空闲的（跳过预览 app 独占的 1420），几个 worktree 可以同时开；
+# 想指定就 VITE_DEV_PORT=1450 pnpm dev:branch <分支>。各窗口共用 ReadingWiki-dev 浏览器缓存
+# 目录和同一个开发数据库。早于 PR#720 的老分支没有 Electron 壳，退回 Tauri dev（固定 1420，
+# 会和预览 app 抢端口）。
 #
 # 共享 Rust 编译缓存由仓库根 .cargo/config.toml 自动生效（worktree 嵌套在主仓库下，
 # cargo 向上查找命中），缺失时由 ensure-cargo-cache.sh 自动补回，所以这里不用再管
@@ -94,6 +100,27 @@ for PKG_NM in "$ROOT"/packages/*/node_modules; do
   done
 done
 
-echo "▶ 启动 Tauri dev @ ${SAFE}（共享编译缓存已自动生效）"
 cd "$WT_DIR"
-exec pnpm tauri dev
+if [ ! -f "$WT_DIR/packages/desktop/scripts/dev.mjs" ]; then
+  echo "▶ ${BRANCH} 早于 Electron 壳，启动 Tauri dev @ ${SAFE}（共享编译缓存已自动生效）"
+  exec pnpm tauri dev
+fi
+
+port_busy() { lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }
+if [ -n "${VITE_DEV_PORT:-}" ]; then
+  PORT="$VITE_DEV_PORT"
+  if port_busy "$PORT"; then
+    echo "✗ 端口 $PORT 已被占用，换一个 VITE_DEV_PORT 或去掉它让脚本自动挑" >&2
+    exit 1
+  fi
+else
+  # 1420 留给预览 app（pnpm sw）；1430 是手动 pnpm dev:electron 的默认端口，被占就往后找
+  PORT=1430
+  while port_busy "$PORT"; do
+    PORT=$((PORT + 1))
+    [ "$PORT" -le 1499 ] || { echo "✗ 1430–1499 没有空闲端口" >&2; exit 1; }
+  done
+fi
+
+echo "▶ 启动 Electron 开发版 @ ${SAFE}，localhost:$PORT"
+VITE_DEV_PORT=$PORT exec pnpm dev:electron
