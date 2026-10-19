@@ -117,14 +117,29 @@ async function call(req: AgentHostRequest): Promise<unknown> {
   }
 }
 
+/**
+ * 子进程要用的 Key：DeepSeek（模型）、硅基流动（搜索资料的向量检索；改名前的旧条目兜底）。
+ * 每次开会话现读，用户刚在设置里改过也能跟上
+ */
+function handedKeys(): Record<string, string> {
+  const keys: Record<string, string> = {};
+  const deepseek = getApiKey('deepseek');
+  const siliconflow = getApiKey('siliconflow') || getApiKey('siliconflow-proxy');
+  if (deepseek) keys.deepseek = deepseek;
+  if (siliconflow) keys.siliconflow = siliconflow;
+  return keys;
+}
+
 registerCommand('agent_start', a => {
   const session = typeof a.open === 'string' && a.open ? { open: a.open } : 'new';
+  const keys = handedKeys();
   return call({
     op: 'start',
     options: {
       session,
       model: a.model as AgentModelId,
-      apiKey: getApiKey('deepseek') || undefined,
+      apiKey: keys.deepseek,
+      keys,
       allowBash: Boolean(a.allowBash),
     },
   });

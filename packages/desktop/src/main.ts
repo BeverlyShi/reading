@@ -1,7 +1,7 @@
 /**
  * electron/main.ts — Electron 壳的主进程入口。
  *
- * 窗口照 Tauri 版的配置复刻（1280×900、隐藏标题栏、红绿灯在 12,26）；菜单去掉 Close Window，
+ * 窗口照 Tauri 版的配置复刻（1280×900、隐藏标题栏、红绿灯在 12,26；Windows 用系统画的窗口按钮）；菜单去掉 Close Window，
  * ⌘W 留给界面里的「关标签页」。数据库、外网请求、文件、弹窗都在主进程，界面经预加载脚本的
  * wenji 桥调用（安全开关全开：界面隔离、沙箱、不给界面 Node）。
  *
@@ -10,7 +10,6 @@
 
 import path from 'node:path';
 import { app, BrowserWindow, Menu, shell, type MenuItemConstructorOptions } from 'electron';
-import { APP_IDENTIFIER } from '@reading/core/paths';
 import { closeDb, openDb } from './db';
 import { registerHttpProxy } from './http';
 import { registerIpc } from './ipc';
@@ -23,6 +22,7 @@ import './transcribe';
 import './zhihu';
 import { registerPreviewCommands } from './preview';
 import { registerProtocolHandlers, registerSchemes } from './protocol';
+import { registerUpdater } from './updater';
 
 const DEV_URL = process.env.WENJI_RENDERER_URL;
 const isDev = !app.isPackaged;
@@ -33,7 +33,8 @@ if (DEV_URL) process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = 'true';
 // Electron 自己的浏览器缓存放在 ReadingWiki 目录，和 core 的数据目录（com.tauri-app.reading-sby）分开
 app.setName('ReadingWiki');
 app.setPath('userData', path.join(app.getPath('appData'), isDev ? 'ReadingWiki-dev' : 'ReadingWiki'));
-if (process.platform === 'win32') app.setAppUserModelId(APP_IDENTIFIER);
+// 与安装包的 appId 一致（electron-builder.yml），任务栏图标和通知才认得是同一个 app
+if (process.platform === 'win32') app.setAppUserModelId('com.readingwiki.app');
 
 registerSchemes();
 
@@ -91,13 +92,22 @@ function isAppUrl(url: string): boolean {
   return url.startsWith('app://bundle/');
 }
 
+/**
+ * 标题栏：都藏起来，界面自己画顶栏。Mac 留红绿灯（12,26，和各页标题行中线对齐）；
+ * Windows 用系统画的最小化 / 最大化 / 关闭（titleBarOverlay），底色同界面顶栏的白、高度同顶栏 48，
+ * 界面给右上角让位（App.css 的 .shell-win）
+ */
+const TITLE_BAR: Electron.BrowserWindowConstructorOptions =
+  process.platform === 'darwin'
+    ? { titleBarStyle: 'hidden', trafficLightPosition: { x: 12, y: 26 } }
+    : { titleBarStyle: 'hidden', titleBarOverlay: { color: '#ffffff', symbolColor: '#0a0a0a', height: 48 } };
+
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
     width: 1280,
     height: 900,
     title: '深读',
-    titleBarStyle: 'hidden',
-    trafficLightPosition: { x: 12, y: 26 },
+    ...TITLE_BAR,
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -139,6 +149,7 @@ app.whenReady().then(() => {
   // 只放这一个目录，界面读不到主进程的 dist/*.cjs
   registerProtocolHandlers(app.isPackaged ? path.join(app.getAppPath(), 'renderer') : path.resolve(__dirname, '../../../dist'));
   registerIpc();
+  registerUpdater();
   if (isDev) registerPreviewCommands();
   registerHttpProxy();
   createWindow();

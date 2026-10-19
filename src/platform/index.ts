@@ -35,9 +35,11 @@ export type {
 let override: Platform | null = null;
 let electron: Platform | null = null;
 
-// Electron 壳：给根元素打标记，拖窗区域的样式（App.css 的 .shell-electron）靠它生效
+// Electron 壳：给根元素打标记，拖窗区域的样式（App.css 的 .shell-electron）靠它生效；
+// Windows 上右上角是系统画的窗口按钮，顶栏要给它让位（.shell-win）
 if (typeof window !== 'undefined' && window.wenji) {
   document.documentElement.classList.add('shell-electron');
+  if (window.wenji.platform === 'win32') document.documentElement.classList.add('shell-win');
 }
 
 /** 测试塞一份假的平台；传 null 恢复按环境挑选 */

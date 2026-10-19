@@ -8,6 +8,8 @@ import {
   getApiKey,
   setApiKey,
   setEntryFactory,
+  setHandedKeys,
+  usingHandedKeys,
   type KeychainEntry,
 } from '../index.js';
 
@@ -34,6 +36,7 @@ function fakeStore(initial: Record<string, string> = {}) {
 }
 
 afterEach(() => {
+  setHandedKeys(null);
   setEntryFactory(null);
   delete process.env.READING_KEYRING_SERVICE;
 });
@@ -86,6 +89,20 @@ describe('keychain', () => {
   it('删除不存在的条目不报错', () => {
     fakeStore();
     expect(() => setApiKey('never-set', '')).not.toThrow();
+  });
+
+  it('交进来的 Key：只查这一份、缺的当未配置，完全不碰钥匙串', () => {
+    const { calls } = fakeStore({ 'wenji::deepseek': 'sk-real', 'wenji::siliconflow': 'sk-real' });
+    setHandedKeys({});
+    expect(usingHandedKeys()).toBe(true);
+    expect(getApiKey('deepseek')).toBe('');
+    setHandedKeys({ deepseek: 'sk-handed', siliconflow: '' });
+    expect(getApiKey('deepseek')).toBe('sk-handed');
+    expect(getApiKey('siliconflow')).toBe('');
+    expect(calls).toEqual([]);
+    setHandedKeys(null);
+    expect(usingHandedKeys()).toBe(false);
+    expect(getApiKey('deepseek')).toBe('sk-real');
   });
 
   it('NoEntry 以外的错误原样抛出', () => {

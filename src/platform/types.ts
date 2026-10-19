@@ -51,6 +51,8 @@ export interface ConfirmDialogOptions {
 export interface AppUpdate {
   version: string;
   body?: string;
+  /** 有值 = 这台机器上不能自动装（如 Mac 上 app 所在目录不可写），界面改给「去下载」，打开这个地址 */
+  manualDownloadUrl?: string;
   /** total 在服务端没给大小时为 0 */
   downloadAndInstall(onProgress: (downloaded: number, total: number) => void): Promise<void>;
 }

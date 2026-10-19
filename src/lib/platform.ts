@@ -8,3 +8,11 @@
 export const isMac: boolean =
   typeof navigator !== 'undefined' &&
   /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+
+/**
+ * 窗口没有系统标题栏、要靠界面顶栏拖窗：macOS，以及 Electron 壳的 Windows（标题栏藏起来，只留系统画的
+ * 窗口按钮，见 packages/desktop/src/main.ts）。Tauri 的 Windows 有原生标题栏，不用。
+ * 右上角给 Windows 窗口按钮让位在 App.css 的 .shell-win。
+ */
+export const needsDragRegion: boolean =
+  isMac || (typeof window !== 'undefined' && window.wenji?.platform === 'win32');
