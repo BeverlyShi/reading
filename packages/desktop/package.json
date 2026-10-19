@@ -7,7 +7,9 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "dev": "node scripts/dev.mjs",
-    "tsc": "tsc --noEmit"
+    "tsc": "tsc --noEmit",
+    "dist:mac": "pnpm -C ../.. build && node scripts/build.mjs && node scripts/stage.mjs mac && node scripts/pack.mjs mac",
+    "dist:win": "pnpm -C ../.. build && node scripts/build.mjs && node scripts/stage.mjs win && node scripts/pack.mjs win"
   },
   "dependencies": {
     "@napi-rs/keyring": "^1.2.0",

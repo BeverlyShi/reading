@@ -15,8 +15,27 @@ import { registerCommand } from './commands';
 import { emit } from './ipc';
 import { localEndpoint } from './localServer';
 
-/** dist/main.cjs → packages/agent/bin（打包时 B3 再换成随包的位置） */
-const HOST_ENTRY = path.resolve(__dirname, '../../agent/bin/wenji-agent-host.js');
+/**
+ * 打包后：和 main.cjs 同在 dist/ 的 agent-host.mjs（scripts/build.mjs 打的）；
+ * 开发时：dist/main.cjs → packages/agent/bin，经 tsx 直接跑源码
+ */
+const HOST_ENTRY = app.isPackaged
+  ? path.join(__dirname, 'agent-host.mjs')
+  : path.resolve(__dirname, '../../agent/bin/wenji-agent-host.js');
+
+/**
+ * 打包后随包的资源：skills 目录交给子进程（WENJI_SKILLS_DIR），bin/（rg）放到子进程 PATH 最前面，
+ * 助手的 grep 工具和 Pi 都从 PATH 找 rg。Windows 上环境变量名可能是 Path，沿用原来的键名
+ */
+function packagedEnv(): Record<string, string> {
+  if (!app.isPackaged) return {};
+  const pathKey = Object.keys(process.env).find(k => k.toUpperCase() === 'PATH') ?? 'PATH';
+  const bin = path.join(process.resourcesPath, 'bin');
+  return {
+    WENJI_SKILLS_DIR: path.join(process.resourcesPath, 'skills'),
+    [pathKey]: [bin, process.env[pathKey]].filter(Boolean).join(path.delimiter),
+  };
+}
 
 interface Pending {
   resolve(value: unknown): void;
@@ -43,6 +62,7 @@ function spawn(): Promise<void> {
       stdio: 'pipe',
       env: {
         ...process.env,
+        ...packagedEnv(),
         ...(port ? { WENJI_APP_PORT: String(port) } : {}),
         // 开发版每轮推一条 trace 到本机 Phoenix（没开就跳过）；正式版不推
         ...(!app.isPackaged && !process.env.WENJI_PHOENIX_URL ? { WENJI_PHOENIX_URL: 'http://127.0.0.1:6006' } : {}),

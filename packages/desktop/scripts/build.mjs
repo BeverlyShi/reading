@@ -1,6 +1,8 @@
 /**
  * 打主进程和预加载脚本：esbuild 把 src/*.ts（连同 @reading/core 的源码）打成 dist/*.cjs。
  * 原生模块（钥匙串、分词）和 electron 本身不打进去，运行时从 node_modules 加载。
+ * 另打一份助手子进程（packages/agent 的 host）成 dist/agent-host.mjs，给打包后的 app 用；
+ * 开发时子进程仍经 tsx 跑源码（见 agentHost.ts）。Pi 要读自己包目录里的文件，不打进去。
  *
  *   node scripts/build.mjs           打一次
  *   node scripts/build.mjs --watch   改了就重打（dev.mjs 用）
@@ -10,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const agentSrc = path.resolve(root, '../agent/src');
 
 const common = {
   outdir: path.join(root, 'dist'),
@@ -37,6 +40,49 @@ export const builds = [
     entryPoints: { preload: path.join(root, 'src/preload.ts') },
     external: ['electron'],
   },
+  {
+    // 助手子进程：入口同 packages/agent/bin/wenji-agent-host.js，只是不经 tsx
+    ...common,
+    stdin: {
+      contents: [
+        "import { runHost } from './host.ts';",
+        'const port = process.parentPort;',
+        'runHost({',
+        '  post: message => port.postMessage(message),',
+        '  onMessage: listener => port.on(\'message\', e => listener(e.data)),',
+        '});',
+      ].join('\n'),
+      resolveDir: agentSrc,
+      sourcefile: 'agent-host-entry.js',
+      loader: 'js',
+    },
+    outfile: path.join(root, 'dist/agent-host.mjs'),
+    outdir: undefined,
+    outExtension: undefined,
+    format: 'esm',
+    // 打进来的 CJS 依赖会 require 内置模块，ESM 里没有 require / __dirname，补上
+    banner: {
+      js: [
+        "import { createRequire as __wenjiCreateRequire } from 'node:module';",
+        "import { fileURLToPath as __wenjiFileURLToPath } from 'node:url';",
+        "import { dirname as __wenjiDirname } from 'node:path';",
+        'const require = __wenjiCreateRequire(import.meta.url);',
+        'const __filename = __wenjiFileURLToPath(import.meta.url);',
+        'const __dirname = __wenjiDirname(__filename);',
+      ].join('\n'),
+    },
+    // Phoenix trace（@opentelemetry/*）只有开发版会动态加载，正式版走不到。eval/phoenix 也留在外面：
+    // 打进来的话它对 @opentelemetry 的 import 会被提到文件顶上，子进程一启动就找不到包
+    external: [
+      'electron',
+      '@earendil-works/*',
+      '@napi-rs/keyring',
+      '@node-rs/jieba',
+      '@node-rs/jieba/*',
+      '@opentelemetry/*',
+      '@reading/mcp/eval/phoenix',
+    ],
+  },
 ];
 
 export async function watch(onRebuild) {
@@ -51,7 +97,7 @@ export async function watch(onRebuild) {
           setup(b) {
             b.onEnd(result => {
               if (result.errors.length) return;
-              // 第一轮等两个都打完再通知
+              // 第一轮等全部打完再通知
               if (pending > 0 && --pending > 0) return;
               onRebuild?.();
             });

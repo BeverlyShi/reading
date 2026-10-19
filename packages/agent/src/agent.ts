@@ -30,8 +30,12 @@ import { appContextSource, userContextExtension, type UserContextSource } from '
 
 type PiModule = typeof import('@earendil-works/pi-coding-agent');
 
-/** 插件里的两本 skill（速递、交互模块）：本文件在 packages/agent/src/ */
-export const DEFAULT_SKILLS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../../../plugin/skills');
+/**
+ * 插件里的两本 skill（速递、交互模块）。打包后的 app 由主进程用 WENJI_SKILLS_DIR 指到随包的 resources/skills；
+ * 没设时按源码位置找（本文件在 packages/agent/src/）
+ */
+export const DEFAULT_SKILLS_DIR = process.env.WENJI_SKILLS_DIR?.trim()
+  || resolve(dirname(fileURLToPath(import.meta.url)), '../../../plugin/skills');
 
 /** 上下文到这么多 token 就自动整理（两个模型窗口都是 100 万，太长又慢又贵，回答也会变差） */
 export const COMPACT_AT_TOKENS = 100_000;

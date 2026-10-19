@@ -33,7 +33,10 @@ function fakeStore(initial: Record<string, string> = {}) {
   return { store, calls };
 }
 
-afterEach(() => setEntryFactory(null));
+afterEach(() => {
+  setEntryFactory(null);
+  delete process.env.READING_KEYRING_SERVICE;
+});
 
 describe('keychain', () => {
   it('service 名与 account 口径与 Rust 版一致（service=wenji，account=provider）', () => {
@@ -49,6 +52,16 @@ describe('keychain', () => {
     // 迁移后新名下也有了，旧条目保留
     expect(store.get('wenji::siliconflow')).toBe('sk-old');
     expect(store.get('reading-sby::siliconflow')).toBe('sk-old');
+  });
+
+  it('设了 READING_KEYRING_SERVICE 就只读写隔离服务名，不碰真实条目也不回退旧名', () => {
+    process.env.READING_KEYRING_SERVICE = 'wenji-smoke';
+    const { store, calls } = fakeStore({ 'wenji::siliconflow': 'sk-real', 'reading-sby::siliconflow': 'sk-old' });
+    expect(getApiKey('siliconflow')).toBe('');
+    setApiKey('siliconflow', 'sk-test');
+    expect(getApiKey('siliconflow')).toBe('sk-test');
+    expect(calls.every(c => c.service === 'wenji-smoke')).toBe(true);
+    expect(store.get('wenji::siliconflow')).toBe('sk-real');
   });
 
   it('无条目时返回空串', () => {

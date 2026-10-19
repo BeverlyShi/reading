@@ -135,7 +135,9 @@ app.whenReady().then(() => {
   // 开发时跑的是 Electron 自带程序，程序坞默认是 Electron 的图标；换成深读的（打包后图标来自安装包）
   if (isDev && process.platform === 'darwin') app.dock?.setIcon(path.join(__dirname, '..', 'assets', 'icon.png'));
   Menu.setApplicationMenu(buildMenu());
-  registerProtocolHandlers(path.join(__dirname, '..', 'dist'));
+  // 界面文件：打包后在 app 里的 renderer/（scripts/stage.mjs 拷进去），开发时是仓库根的 vite 产物 dist/。
+  // 只放这一个目录，界面读不到主进程的 dist/*.cjs
+  registerProtocolHandlers(app.isPackaged ? path.join(app.getAppPath(), 'renderer') : path.resolve(__dirname, '../../../dist'));
   registerIpc();
   if (isDev) registerPreviewCommands();
   registerHttpProxy();

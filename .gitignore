@@ -47,3 +47,7 @@ dist-ssr
 
 # 工具评测台的跑批产物（trace / 报告），本机生成，不入库
 evals/runs/
+
+# Electron 安装包：staging 目录与产物（packages/desktop/scripts/stage.mjs、electron-builder）
+packages/desktop/build/
+packages/desktop/release/
