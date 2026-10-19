@@ -428,6 +428,24 @@
 .ProseMirror:has(.selectedCell) ::selection {
   background: transparent;
 }
+/* 页内查找（FindInPage）的命中高亮：其余命中淡黄，当前这处实心琥珀底、白字 */
+::highlight(find-match) {
+  background-color: color-mix(in oklab, var(--warning) 28%, transparent);
+}
+::highlight(find-current) {
+  background-color: var(--warning);
+  color: var(--background);
+}
+/* 列表层级样式（对齐 Google Docs / Notion）：有序 1. → a. → i. → 再回到 1.，无序 • → ◦ → ▪ → 再回到 •。
+   按「嵌套了几层列表」数，有序无序混着嵌也照算；待办列表不画标记，不参与。编辑态与只读态共用 .wiki-lists。 */
+.wiki-lists ol { list-style-type: decimal; }
+.wiki-lists :is(ol, ul) ol { list-style-type: lower-alpha; }
+.wiki-lists :is(ol, ul) :is(ol, ul) ol { list-style-type: lower-roman; }
+.wiki-lists :is(ol, ul) :is(ol, ul) :is(ol, ul) ol { list-style-type: decimal; }
+.wiki-lists ul:not([data-type='taskList']) { list-style-type: disc; }
+.wiki-lists :is(ol, ul) ul:not([data-type='taskList']) { list-style-type: circle; }
+.wiki-lists :is(ol, ul) :is(ol, ul) ul:not([data-type='taskList']) { list-style-type: square; }
+.wiki-lists :is(ol, ul) :is(ol, ul) :is(ol, ul) ul:not([data-type='taskList']) { list-style-type: disc; }
 .ProseMirror ul[data-type='taskList'] {
   list-style: none;
   padding-left: 0.25rem;

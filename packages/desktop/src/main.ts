@@ -70,6 +70,13 @@ function buildMenu(): Menu {
       { role: 'copy' },
       { role: 'paste' },
       { role: 'selectAll' },
+      { type: 'separator' },
+      // 页内查找框在界面里画（FindInPage），这里只给快捷键、推一声给当前窗口
+      {
+        label: 'Find…',
+        accelerator: 'CmdOrCtrl+F',
+        click: () => BrowserWindow.getFocusedWindow()?.webContents.send('wenji:event', 'app:find', null),
+      },
     ],
   });
   template.push({

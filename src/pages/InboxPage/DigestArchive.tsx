@@ -90,7 +90,7 @@ export function DigestArchive({ root, dates, openDates, onOpen }: {
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto w-full max-w-[720px] px-8 pt-7 pb-20">
+      <div className="mx-auto w-full px-8 pt-7 pb-20">
         <h1 className={DOC_H1}>{t('archive.title')}</h1>
         <p className="mb-6 text-xs text-muted-foreground">{t('archive.intro')}</p>
 

@@ -39,7 +39,7 @@ export function PlainTextReader({ book }: PlainTextReaderProps) {
 
   return (
     <div className="h-full overflow-y-auto bg-background">
-      <article className="mx-auto max-w-3xl px-10 py-10">
+      <article className="mx-auto px-10 py-10">
         <div className="mb-8 flex items-start gap-3 border-b border-border/40 pb-5">
           <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
             <FileText className="size-3.5" />

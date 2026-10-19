@@ -296,7 +296,7 @@ export function TranscriptReaderPage({
         ) : blocks.length === 0 ? (
           <div className="py-12 text-center text-xs text-muted-foreground">{t('transcript.notReady')}</div>
         ) : (
-          <div className="mx-auto max-w-[680px]">
+          <div className="mx-auto">
             {blocks.map((b, i) => (
               <div
                 key={i}

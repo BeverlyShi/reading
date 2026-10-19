@@ -12,5 +12,12 @@
   "language": {
     "zh": "中文",
     "en": "English"
+  },
+  "find": {
+    "placeholder": "Find in page",
+    "none": "No results",
+    "previous": "Previous (⇧↵)",
+    "next": "Next (↵)",
+    "close": "Close (Esc)"
   }
 }

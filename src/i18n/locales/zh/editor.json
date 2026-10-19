@@ -54,7 +54,12 @@
     "bold": "加粗",
     "italic": "斜体",
     "link": "链接",
-    "ask": "AI 伴读"
+    "ask": "AI 伴读",
+    "blockType": "块类型",
+    "typeGroups": {
+      "text": "文字",
+      "block": "列表与块"
+    }
   },
   "media": {
     "deleted": {

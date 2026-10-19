@@ -10,7 +10,7 @@ import { CollapsibleOutline, TopicDocumentOutline } from './TopicDocumentOutline
 /**
  * 目录与正文同处布局流（目录在左）；开关只改变列宽，保留编辑器实例。
  *
- * 给了 outline 就是主题工作区：正文铺白、不套外框（.doc-card 只剩版心，最大宽 760），左边并排一列可收起的目录
+ * 给了 outline 就是主题工作区：正文铺白、不套外框（.doc-card 只剩版心，不封顶），左边并排一列可收起的目录
  * （开合由外壳记）；outline 给 null = 没有正文可提取（主题没有研究笔记），不出目录。
  * 不给则保留自带「目录」按钮的老版面（窄屏堆叠布局用）。
  */
@@ -51,7 +51,7 @@ export function TopicDocumentLayout({ header, scrollRef, compact, outline, child
 
   const open = ownOpen;
   return (
-    <div className={cn('mx-auto w-full', compact ? 'pt-3' : 'pt-5 xl:pt-8', open ? 'max-w-[1000px]' : 'max-w-[800px]')}>
+    <div className={cn('mx-auto w-full', compact ? 'pt-3' : 'pt-5 xl:pt-8')}>
       <div className="sticky top-0 z-10 mb-3 flex min-h-10 items-center justify-end gap-3 bg-background py-1">
         <Button variant="ghost" size="sm" aria-expanded={open} aria-controls={outlineId} onClick={() => setOwnOpen(value => !value)}>
           <List />{t('outline.title')}
