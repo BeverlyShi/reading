@@ -10,7 +10,7 @@
  * 搜不到；PDF 只加载当前页前后几页，也只能搜到这几页。
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { listen } from '@/platform';
@@ -153,9 +153,11 @@ export function FindInPage() {
   const counter = query ? (hits.length ? `${index + 1}/${hits.length}` : t('find.none')) : '';
 
   return (
+    // 浮在窗口顶部的拖窗区域上面：不标 no-drag 的话，Electron 把这里的点击当成拖窗，按钮全点不动
     <div
       ref={barRef}
       role="search"
+      style={{ WebkitAppRegion: 'no-drag' } as CSSProperties}
       className="fixed right-4 top-11 z-[60] flex h-9 w-80 items-center gap-0.5 rounded-lg border border-border bg-background pe-1 ps-2.5 shadow-lg"
     >
       <Search className="size-3 shrink-0 text-muted-foreground" />
