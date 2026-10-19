@@ -1,14 +1,14 @@
 /**
  * platform — 界面调系统能力的唯一入口。
  *
- * 业务代码一律 `import { invoke, openUrl, ... } from '@/platform'`，不直接引 @tauri-apps
- * 或 Electron（守门测试 platformBoundary.test.ts 拦着）。实现按运行环境挑：Electron 壳的
- * 预加载脚本在 window 上挂了 wenji 桥就用 Electron 那份，否则用 Tauri 那份（浏览器预览、
- * 测试也落在 Tauri 那份上，调用会失败，业务侧照旧先用 isTauri() 守卫）。
+ * 业务代码一律 `import { invoke, openUrl, ... } from '@/platform'`，不直接引 Electron
+ * （守门测试 platformBoundary.test.ts 拦着）。实现按运行环境挑：Electron 壳的预加载脚本在
+ * window 上挂了 wenji 桥就用 Electron 那份，否则用浏览器那份（浏览器预览、测试；命令和数据库
+ * 调用会失败，业务侧照旧先用 isTauri() 守卫）。
  */
 
+import { browserPlatform } from './browser';
 import { createElectronPlatform } from './electron';
-import { tauriPlatform } from './tauri';
 import type {
   AppUpdate,
   ConfirmDialogOptions,
@@ -53,7 +53,7 @@ export function currentPlatform(): Platform {
     electron ??= createElectronPlatform(window.wenji);
     return electron;
   }
-  return tauriPlatform;
+  return browserPlatform;
 }
 
 export function invoke<T = unknown>(cmd: string, args?: Record<string, unknown>): Promise<T> {

@@ -13,7 +13,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('../src/services/env', () => ({ isTauri: () => true }));
 
 const mockInvoke = vi.fn();
-vi.mock('@tauri-apps/api/core', () => ({
+vi.mock('@/platform', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/platform')>()),
   invoke: (...a: unknown[]) => mockInvoke(...a),
   convertFileSrc: (p: string) => `asset://localhost/${encodeURIComponent(p)}`,
 }));

@@ -7,7 +7,6 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "tauri": "tauri",
     "dev:electron": "pnpm --filter @reading/desktop dev",
     "dev:branch": "bash scripts/dev-branch.sh",
     "sw": "bash scripts/dev-view.sh",
@@ -32,14 +31,6 @@
     "@radix-ui/react-tabs": "^1.1.21",
     "@reading/core": "workspace:*",
     "@tailwindcss/typography": "^0.5.19",
-    "@tauri-apps/api": "^2",
-    "@tauri-apps/plugin-dialog": "^2.7.1",
-    "@tauri-apps/plugin-fs": "^2.5.1",
-    "@tauri-apps/plugin-http": "^2.5.9",
-    "@tauri-apps/plugin-opener": "^2",
-    "@tauri-apps/plugin-process": "^2.3.1",
-    "@tauri-apps/plugin-sql": "^2.4.0",
-    "@tauri-apps/plugin-updater": "^2.11.0",
     "@tiptap/extension-list": "^3.30.5",
     "@tiptap/extension-table": "^3.30.5",
     "@tiptap/extensions": "^3.30.5",
@@ -92,7 +83,6 @@
   "pnpm": {
     "onlyBuiltDependencies": [
       "esbuild",
-      "@tauri-apps/cli",
       "msw",
       "core-js",
       "es5-ext"
@@ -100,7 +90,6 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.0",
-    "@tauri-apps/cli": "^2",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.2",
     "@types/d3-force": "^3.0.10",

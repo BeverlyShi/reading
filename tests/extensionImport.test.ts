@@ -40,7 +40,10 @@ vi.mock('../src/stores/bookStore', () => ({
   },
 }));
 
-vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn().mockResolvedValue(() => {}) }));
+vi.mock('@/platform', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/platform')>()),
+  listen: vi.fn().mockResolvedValue(() => {}),
+}));
 
 import { getParser } from '../src/services/parsers';
 import { ArticleParser } from '../src/services/parsers/article';

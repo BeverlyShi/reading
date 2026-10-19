@@ -16,7 +16,7 @@
     "loading": "正在加载文章…"
   },
   "pdf": {
-    "tauriOnly": "仅支持 Tauri 环境",
+    "tauriOnly": "仅支持桌面 app",
     "loading": "正在加载 PDF…",
     "scanned": "此 PDF 为扫描版，暂不支持划词翻译",
     "pageN": "第 {{page}} 页"

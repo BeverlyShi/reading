@@ -16,7 +16,7 @@
 | `src/services/bookService.ts` | 书籍/主题/进度/统计的数据库读写；导入后触发 AI 归类 |
 | `src/services/parsers/` | 内容解析路由：EPUB / PDF / Article / Media（`getParser()`） |
 | `src/services/fileService.ts` | 文件选择与扩展名校验（epub/pdf/mp4/m4a/mp3 等，BEV-214） |
-| `src/services/zhihuFetch.ts` | 知乎回答抓取（Rust WebView 过风控，BEV-201） |
+| `src/services/zhihuFetch.ts` | 知乎回答抓取（主进程开隐藏窗口过风控，BEV-201） |
 | `src/services/podcast/` | 播客：RSS / 小宇宙解析（BEV-250） |
 | `src/services/lightweightAiService.ts` | AI 主题归类 + 摘要（DeepSeek，序列化队列，BEV-189） |
 | `src/hooks/useBookImportPipeline.ts` | 阅读器打开时兜底索引（见下） |
@@ -42,8 +42,8 @@
 3. **阅读器打开兜底**：EPUB 打开时在 `useBookImportPipeline` 触发 live Book 索引（低成本兜底）；PDF/Article 无需。
 
 **分块 + 向量化流程**：
-- **分块**：EPUB 走 `sentenceExtractor`（spine 遍历 + TreeWalker 断句，主线程）；PDF/文章走 `deepParse/chapterExtractor` 纯文本 → `chunkingService` 两级分块（h2/h3 硬边界 + 1500 字软边界）→ Rust `write_chapter_phase1` 原子写 3 表。
-- **向量化**：`embeddingService`（SiliconFlow BAAI/bge-m3, 1024 维，代理转发）→ Rust 批量写 `chunk_embeddings`。失败静默，不阻塞主流程；`runBackfill` 后台补齐（BEV-44）。
+- **分块**：EPUB 走 `sentenceExtractor`（spine 遍历 + TreeWalker 断句，主线程）；PDF/文章走 `deepParse/chapterExtractor` 纯文本 → `chunkingService` 两级分块（h2/h3 硬边界 + 1500 字软边界）→ 主进程命令 `write_chapter_phase1` 原子写 3 表。
+- **向量化**：`embeddingService`（SiliconFlow BAAI/bge-m3, 1024 维，代理转发）→ 主进程命令批量写 `chunk_embeddings`。失败静默，不阻塞主流程；`runBackfill` 后台补齐（BEV-44）。
 - **状态管理**：记在 `mm_book_status`（`bookAnalysisService`）；模块级 Set 防重（phase1Running、sweptBooks）。
 - **上下文注释的超时口径**（`contextAnnotationService`，2026-08-03）：该链路的 system 消息塞的是**整章全文**（≤30000 字 ≈ 6000+ prompt token），不是普通短 prompt——实测 deepseek-v4-flash 正常返回要 29.6~96s。故 `ANNOTATE_TIMEOUT_MS = 120s` 且传 `retryOnTimeout: false`（超时重发同一个大 prompt 只是把耗时和 token 成倍烧掉；失败的 chunk 仍是 `context_text IS NULL`，下轮触发原样重试）。原值 30s 压在正常耗时下沿，平时被 DeepSeek 的快响应掩盖，一旦上游变慢就大面积判失败——341 块的英文书 10 分钟只落 9 条注释。
 - **注释不会自愈**：注释跑在前端渲染进程，关掉 app 即中断，且重启后停在首页**不会自动续跑**——必须命中上面三个触发点之一（重新导入 / 进主题工作台 / 打开阅读器）才继续。

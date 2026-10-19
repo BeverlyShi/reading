@@ -41,9 +41,10 @@ dist-ssr
 # codegraph 本地代码索引（可随时用 `codegraph init` 重建，不入库）
 .codegraph/
 
-# Rust 共享编译缓存的机器本地配置（含绝对 target-dir 路径，见 .cargo/config.toml）。
-# 路径因机器而异，不入库；他人克隆后各自默认独立编译，不受影响。
+# 换壳前 Tauri 的本地遗留：Rust 共享编译缓存配置（含机器绝对路径）与编译产物。
+# 现在只有老分支（早于 PR#720）退回 tauri dev 时还会用到，不入库。
 .cargo/
+/src-tauri/
 
 # 工具评测台的跑批产物（trace / 报告），本机生成，不入库
 evals/runs/

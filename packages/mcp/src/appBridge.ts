@@ -4,7 +4,7 @@
  * 写工具走这里：抓取正文、归类、写 wiki 文件、刷索引与 git 提交的编排都在 app 内。无头进程
  * 复制一份既不现实也会立刻漂移。只读工具一律本地执行，不碰这一层。
  *
- * 端口与鉴权与浏览器插件完全一致：候选表 17872-17876（同 src-tauri/src/extension_server.rs
+ * 端口与鉴权与浏览器插件完全一致：候选表 17872-17876（同 packages/desktop/src/localServer.ts
  * 的 PORT_CANDIDATES），token 读 app data 目录下的 extension_token.txt，请求头 X-Import-Token。
  */
 

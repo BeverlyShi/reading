@@ -11,7 +11,7 @@
  * 抽取失败（这个页面 Readability 认不出正文）。
  */
 
-/** 端口候选表，顺序与 src-tauri/src/extension_server.rs 的 PORT_CANDIDATES 一致 */
+/** 端口候选表，顺序与 packages/desktop/src/localServer.ts 的 PORT_CANDIDATES 一致 */
 const PORT_CANDIDATES = [17872, 17873, 17874, 17875, 17876];
 
 /** storage.local 的键：token 由用户从 app 复制粘贴，port 是上次探测命中的端口 */

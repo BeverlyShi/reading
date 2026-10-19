@@ -1,11 +1,10 @@
 /**
  * updater.ts — 自动更新（批 2）
  *
- * 清单放在 R2（`https://dl.readingwiki.com/latest/latest.json`，地址与公钥见
- * src-tauri/tauri.conf.json 的 plugins.updater）：仓库是 private，GitHub Releases
- * 的附件外人下不了，更新源只能走 R2。
+ * 清单放在 R2（`https://dl.readingwiki.com/latest/` 下的 latest-mac.yml / latest.yml，主进程
+ * packages/desktop/src/updater.ts 去查）：仓库是 private，GitHub Releases 的附件外人下不了，更新源只能走 R2。
  *
- * 守卫：只在 Tauri 壳里且非开发态才真去查。浏览器预览没有 IPC，开发态查了也没意义
+ * 守卫：只在桌面壳里且非开发态才真去查。浏览器预览没有 IPC，开发态查了也没意义
  * （装的是 dev 构建，装不上去），一律直接当「已是最新」。
  */
 

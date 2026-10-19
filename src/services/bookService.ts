@@ -641,7 +641,7 @@ export async function renameTopic(id: string, name: string): Promise<void> {
  * - 主题内书籍回到未归类（topic_id NULL / topic_source 'ai'，交还 AI 重聚类）；书本体与数据键在
  *   book_id，永不丢失
  * - 删 topics 行
- * 多表破坏性写需原子性，故不再在前端裸跑多条 execute（详见 src-tauri delete_topic_in_pool）。
+ * 多表破坏性写需原子性，故不再在前端裸跑多条 execute（详见 packages/core/src/commands 的 delete_topic_with_degrade）。
  */
 export async function deleteTopic(id: string): Promise<void> {
   if (!isTauri()) return;
@@ -664,6 +664,6 @@ export async function moveBookToTopic(
 ): Promise<void> {
   if (!isTauri()) return;
   // BEV-298 P1：跨 4 条 SQL 的多步写在连接池下无可靠事务（见 canvasService 手动事务注记），
-  // 整体搬入 Rust 单事务命令，语义与原前端实现逐句对应（详见 src-tauri move_book_in_pool）。
+  // 整体搬入主进程单事务命令，语义与原前端实现逐句对应（详见 packages/core/src/commands 的 move_book_to_topic）。
   await invoke('move_book_to_topic', { input: { bookId, topicId, source } });
 }

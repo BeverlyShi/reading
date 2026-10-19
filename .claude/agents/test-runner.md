@@ -66,6 +66,6 @@ model: sonnet
 
 ## 仓库背景
 
-- Tauri 2 + React 19 + TypeScript，测试跑 vitest（`vitest.config.ts`）
-- CI 只做三件事：`tsc --noEmit`、ESLint、vitest。不碰 Rust/Tauri 打包
+- Electron 壳（`packages/desktop`）+ React 19 + TypeScript，测试跑 vitest（`vitest.config.ts`）
+- CI 只做三件事：`tsc --noEmit`、ESLint、vitest。不打安装包
 - 当前主要开发区在 `src/services/agentV2/`

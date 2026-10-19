@@ -21,7 +21,10 @@ vi.mock('../src/services/db', () => ({
   getDb: async () => ({ execute: dbExecute, select: dbSelect }),
 }));
 
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
+vi.mock('@/platform', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/platform')>()),
+  invoke: vi.fn(),
+}));
 
 import { updateEmbeddingStatus, getMmBookStatus } from '../src/services/bookAnalysisService';
 import { EMBEDDING_MODEL } from '../src/services/embeddingService';
