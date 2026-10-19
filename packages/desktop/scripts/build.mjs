@@ -9,7 +9,7 @@
  */
 import { context, build } from 'esbuild';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const agentSrc = path.resolve(root, '../agent/src');
@@ -111,7 +111,8 @@ export async function watch(onRebuild) {
   return contexts;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// 直接运行（不是被 dev.mjs import）时才打；用 pathToFileURL 比较，Windows 盘符路径才对得上
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.argv.includes('--watch')) await watch();
   else await Promise.all(builds.map(o => build(o)));
 }
