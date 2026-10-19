@@ -40,6 +40,14 @@
     items.forEach(function (el) { io.observe(el); });
   }
 
+  // 首屏宣传片：系统开了「减少动态效果」就不自动播，停在封面等人点
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    document.querySelectorAll('.hero-video video[autoplay]').forEach(function (v) {
+      v.removeAttribute('autoplay');
+      v.pause();
+    });
+  }
+
   // 语言切换：点了就记住选择，之后不再按浏览器语言自动分流
   document.querySelectorAll('[data-lang]').forEach(function (a) {
     a.addEventListener('click', function () {
