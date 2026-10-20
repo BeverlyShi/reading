@@ -430,6 +430,15 @@ export const productionMcpToolDeps: McpToolDeps = {
     await refreshWiki();
     return { removedPages };
   },
+  deleteBook: async bookId => {
+    const root = await wikiRoot();
+    const index = await wikiIndexNow();
+    // 同资料列表的删除（DeleteMaterialDialog）：先从列着它的主题里摘掉，再删资料本身
+    const topicRels = (await import('./wiki/topicBookIndex')).buildBookTopicIndex(index).get(bookId) ?? [];
+    if (topicRels.length > 0) await (await import('./topics/setBooksTopics')).setBooksTopics(root, [bookId], [], topicRels);
+    await (await import('../stores/bookStore')).useBookStore.getState().removeBook(bookId);
+    await refreshWiki();
+  },
   moveBooksToTopic: async ({ bookIds, topicId, addRel, removeRels }) => {
     for (const bookId of bookIds) {
       await (await import('./bookService')).moveBookToTopic(bookId, topicId);

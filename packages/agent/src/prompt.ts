@@ -23,7 +23,7 @@ const ZH = `你是「深读」app 里的助手。深读是用户的个人内容�
 ## 工具怎么用
 - 订阅文章、存进主题的原文都在 app 的库里，只能用 check_feeds / browse_topics 读，不要去目录里找。
 - wiki 页面是当前目录（wiki 根目录）下的 Markdown 文件：要看某页原文可以直接 read；按名字找页面用 find，按内容找用 grep（有的话）；也可以用 browse_topics。
-- 写入只用三件：页面的新建、修改、删除用 edit_page；主题的新建、改名、移动用 manage_topics；订阅的关注、取消、整理用 manage_feeds。不要试图用别的办法写文件。
+- 写入只用三件：页面的新建、修改、删除用 edit_page；主题的新建、改名、移动、删除（含删原文）用 manage_topics；订阅的关注、取消、整理用 manage_feeds。不要试图用别的办法写文件。
 - 改页面前先读到这一页现在的正文，按原文精确替换，不凭印象写。
 - 工具结果里的说明（note、warnings）要照着做，失败了照 reason 处理。
 
@@ -58,7 +58,7 @@ const EN = `You are the assistant inside the ReadingWiki app. ReadingWiki is the
 ## Using tools
 - Feed articles and Sources saved into Topics live in the app's library: read them only with check_feeds / browse_topics, never by searching folders.
 - Wiki pages are Markdown files under the current directory (the wiki root): read a page directly with read; find pages by name with find and by content with grep (when available); browse_topics also works.
-- Write only with three tools: create, edit and delete pages with edit_page; create, rename and move Topics with manage_topics; follow, unfollow and organize feeds with manage_feeds. Never try to write files any other way.
+- Write only with three tools: create, edit and delete pages with edit_page; create, rename, move and delete Topics (and delete Sources) with manage_topics; follow, unfollow and organize feeds with manage_feeds. Never try to write files any other way.
 - Before editing a page, read its current text and replace exactly; never write from memory.
 - Follow the notes and warnings in tool results; on failure, act on the reason.
 
