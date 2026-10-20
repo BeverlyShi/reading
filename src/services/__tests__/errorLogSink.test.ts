@@ -5,17 +5,9 @@ import {
   resetErrorLogSink,
 } from '../errorLogSink';
 
-// Mock @tauri-apps/plugin-fs
-vi.mock('@tauri-apps/plugin-fs', () => ({
-  mkdir: vi.fn(),
-  writeTextFile: vi.fn(),
-  BaseDirectory: { AppData: 'AppData' },
-}));
-
-// Mock @tauri-apps/api/path
-vi.mock('@tauri-apps/api/path', () => ({
-  appDataDir: vi.fn(() => Promise.resolve('/mock/appdata')),
-  join: vi.fn((...args) => Promise.resolve(args.join('/'))),
+// Mock 平台层落盘：返回 app 数据目录下的绝对路径
+vi.mock('@/platform', () => ({
+  appendAppDataFile: vi.fn((relPath: string) => Promise.resolve(`/mock/appdata/${relPath}`)),
 }));
 
 // Mock env service
@@ -37,7 +29,7 @@ describe('errorLogSink', () => {
 
   describe('logError', () => {
     it('should serialize Error object with message and stack', async () => {
-      const { writeTextFile } = await import('@tauri-apps/plugin-fs');
+      const { appendAppDataFile } = await import('@/platform');
       const error = new Error('Test error');
       error.stack = 'at test.ts:10';
 
@@ -50,8 +42,8 @@ describe('errorLogSink', () => {
       // 等待异步写入
       await new Promise((resolve) => setTimeout(resolve, 50));
 
-      expect(writeTextFile).toHaveBeenCalled();
-      const callArgs = (writeTextFile as any).mock.calls[0];
+      expect(appendAppDataFile).toHaveBeenCalled();
+      const callArgs = (appendAppDataFile as any).mock.calls[0];
       const jsonLine = callArgs[1];
       const record = JSON.parse(jsonLine);
 
@@ -63,7 +55,7 @@ describe('errorLogSink', () => {
     });
 
     it('should serialize non-Error rejection reason', async () => {
-      const { writeTextFile } = await import('@tauri-apps/plugin-fs');
+      const { appendAppDataFile } = await import('@/platform');
 
       await logError({
         kind: 'unhandledrejection',
@@ -72,7 +64,7 @@ describe('errorLogSink', () => {
 
       await new Promise((resolve) => setTimeout(resolve, 50));
 
-      const callArgs = (writeTextFile as any).mock.calls[0];
+      const callArgs = (appendAppDataFile as any).mock.calls[0];
       const jsonLine = callArgs[1];
       const record = JSON.parse(jsonLine);
 
@@ -139,7 +131,7 @@ describe('errorLogSink', () => {
     });
 
     it('should intercept console.error and log to sink', async () => {
-      const { writeTextFile } = await import('@tauri-apps/plugin-fs');
+      const { appendAppDataFile } = await import('@/platform');
 
       installGlobalErrorHandlers();
 
@@ -149,7 +141,7 @@ describe('errorLogSink', () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
 
       // 应该有 console.error 落盘
-      const calls = (writeTextFile as any).mock.calls;
+      const calls = (appendAppDataFile as any).mock.calls;
       const hasConsoleError = calls.some((call: any) => {
         try {
           const record = JSON.parse(call[1]);
@@ -194,7 +186,7 @@ describe('errorLogSink', () => {
 
   describe('React ErrorBoundary integration', () => {
     it('should log React boundary errors with componentStack', async () => {
-      const { writeTextFile } = await import('@tauri-apps/plugin-fs');
+      const { appendAppDataFile } = await import('@/platform');
 
       await logError({
         kind: 'react-boundary',
@@ -205,7 +197,7 @@ describe('errorLogSink', () => {
 
       await new Promise((resolve) => setTimeout(resolve, 50));
 
-      const calls = (writeTextFile as any).mock.calls;
+      const calls = (appendAppDataFile as any).mock.calls;
       const hasReactBoundary = calls.some((call: any) => {
         try {
           const record = JSON.parse(call[1]);
@@ -226,7 +218,7 @@ describe('errorLogSink', () => {
     it('should disable sink when DEV is false', async () => {
       import.meta.env.DEV = false;
 
-      const { writeTextFile } = await import('@tauri-apps/plugin-fs');
+      const { appendAppDataFile } = await import('@/platform');
 
       await logError({
         kind: 'error',
@@ -235,13 +227,13 @@ describe('errorLogSink', () => {
 
       await new Promise((resolve) => setTimeout(resolve, 50));
 
-      expect(writeTextFile).not.toHaveBeenCalled();
+      expect(appendAppDataFile).not.toHaveBeenCalled();
     });
 
     it('should respect window.__errorLogSink switch', async () => {
       window.__errorLogSink = false;
 
-      const { writeTextFile } = await import('@tauri-apps/plugin-fs');
+      const { appendAppDataFile } = await import('@/platform');
 
       await logError({
         kind: 'error',
@@ -250,7 +242,7 @@ describe('errorLogSink', () => {
 
       await new Promise((resolve) => setTimeout(resolve, 50));
 
-      expect(writeTextFile).not.toHaveBeenCalled();
+      expect(appendAppDataFile).not.toHaveBeenCalled();
 
       // 恢复
       window.__errorLogSink = true;

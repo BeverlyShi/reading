@@ -248,6 +248,21 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
   margin: 72px auto 0;
 }
 
+/* 首屏宣传片：和截图窗口同一套圆角、发丝边、投影，不再套一层假窗口栏 */
+.hero-video {
+  max-width: 1040px;
+  margin: 72px auto 0;
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+  background: var(--paper-2);
+  border: 1px solid var(--line);
+  box-shadow:
+    0 1px 2px rgba(27, 31, 42, 0.04),
+    0 24px 48px -24px rgba(27, 31, 42, 0.22);
+  overflow: hidden;
+}
+.hero-video video { display: block; width: 100%; height: 100%; object-fit: cover; }
+
 /* ---------- 段落标题 ---------- */
 
 section { scroll-margin-top: 72px; }
@@ -636,6 +651,7 @@ html[lang="en"] .card h3 { font-family: var(--serif); font-size: 20px; }
   .br-wide { display: none; }
   .hero-lead { font-size: 16px; }
   .hero-shot { margin-top: 48px; }
+  .hero-video { margin-top: 48px; }
   .section { padding-top: 96px; }
   .section-head h2,
   .final h2 { font-size: 28px; }

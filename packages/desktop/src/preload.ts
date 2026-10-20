@@ -58,6 +58,9 @@ const bridge = {
   app: {
     version: () => ipcRenderer.invoke('wenji:app:version'),
     relaunch: () => ipcRenderer.invoke('wenji:app:relaunch'),
+    /** 查更新（开发版恒为 null）；下载进度走事件 update-progress */
+    checkUpdate: () => ipcRenderer.invoke('wenji:update:check'),
+    downloadUpdate: () => ipcRenderer.invoke('wenji:update:download'),
   },
 };
 

@@ -15,13 +15,13 @@
  * 旧版 app 没有这条路由）按中文。薄桥自己的报错用最近一次问到的语言，从没问到过按中文。
  */
 
-/** 端口候选表，顺序与 src-tauri/src/extension_server.rs 的 PORT_CANDIDATES 一致 */
+/** 端口候选表，顺序与 packages/desktop/src/localServer.ts 的 PORT_CANDIDATES 一致 */
 export const PORT_CANDIDATES = [17872, 17873, 17874, 17875, 17876];
 
 /** 探活超时：回环地址上的一次 GET，1.5 秒还不回就当这个端口没人 */
 const PING_TIMEOUT_MS = 1500;
 /**
- * 调用超时按工具分档，每档都比 Rust 侧（src-tauri/src/mcp_endpoint.rs 的 call_timeout：
+ * 调用超时按工具分档，每档都比 app 侧（packages/desktop/src/toolBridge.ts 的超时：
  * 120 / 225 秒）多留 5 秒——超时要以 app 的 ok:false 形式回来，而不是薄桥先掐断：
  * 前者能告诉用户「哪件工具超时了」，后者只剩一个断掉的连接。两档都得在 Claude 上限 240s 之内。
  */

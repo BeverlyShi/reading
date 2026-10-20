@@ -40,7 +40,7 @@
 
 ## 和 app 的接口
 
-app 侧实现见 `src-tauri/src/extension_server.rs`：
+app 侧实现见 `packages/desktop/src/localServer.ts`：
 
 - `GET /ping` → `{"ok":true,"app":"reading"}`，不需要 token，用来认端口
 - `GET /auth-check` → 带 `X-Import-Token` 头，对返回 200、错返回 401，「测试连接」用

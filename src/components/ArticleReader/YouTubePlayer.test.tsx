@@ -3,8 +3,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { YouTubePlayer } from './YouTubePlayer';
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), openUrl: vi.fn(), isTauri: vi.fn(), checkEmbeddable: vi.fn() }));
-vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
-vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: mocks.openUrl }));
+vi.mock('@/platform', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/platform')>()),
+  invoke: mocks.invoke,
+  openUrl: mocks.openUrl,
+}));
 vi.mock('@/services/env', () => ({ isTauri: mocks.isTauri }));
 vi.mock('@/services/youtubeEmbed', () => ({ checkYouTubeEmbeddable: mocks.checkEmbeddable }));
 

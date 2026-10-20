@@ -72,15 +72,13 @@
             下载 Windows 版
           </a>
         </div>
-        <!-- 每次发版手动更新这行版本号（与 src-tauri/tauri.conf.json 的 version 对齐） -->
+        <!-- 每次发版手动更新这行版本号（与 packages/desktop/package.json 的 version 对齐） -->
         <p class="hero-note">版本 0.9.1 测试版 · macOS 通用版 / Windows 10、11 · <a href="guide.html#install">第一次安装看这里</a></p>
 
-        <figure class="window hero-shot reveal">
-          <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
-          <div class="window-body">
-            <!-- TODO: 首屏截图：主题首页（地图 + 清单） -->
-            <span class="placeholder">截图：主题首页，地图与清单</span>
-          </div>
+        <!-- 首屏宣传片（28 秒）：静音自动循环播放，点控制条可开声音；源工程在仓库 promo/（不进 git） -->
+        <figure class="hero-video reveal">
+          <video src="media/promo.mp4" poster="media/promo-poster.jpg" autoplay muted loop playsinline controls preload="metadata"
+            aria-label="深读宣传片：让助手导入资料并建好主题、订阅优质源生成今日速递、读过的内容连成知识地图、写出每一句都有出处的文档"></video>
         </figure>
       </div>
     </section>
@@ -118,8 +116,7 @@
             <figure class="window">
               <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
               <div class="window-body">
-                <!-- TODO: 截图：一个主题下聚着 PDF、网页文章、播客等多类资料 -->
-                <span class="placeholder">截图：一个问题下聚着书、文章、播客</span>
+                <img src="media/shot-collect.jpg" width="2304" height="1440" loading="lazy" decoding="async" alt="资料页：书、PDF、网页文章、讲座视频按所在主题归在一起">
               </div>
             </figure>
           </article>
@@ -138,8 +135,7 @@
             <figure class="window">
               <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
               <div class="window-body">
-                <!-- TODO: 截图：知识地图 -->
-                <span class="placeholder">截图：知识地图</span>
+                <img src="media/shot-think.jpg" width="2304" height="1440" loading="lazy" decoding="async" alt="主题首页：知识地图把原文、总结、概念和人物连在一起，下面列出这个主题的全部内容">
               </div>
             </figure>
           </article>
@@ -158,8 +154,7 @@
             <figure class="window">
               <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
               <div class="window-body">
-                <!-- TODO: 截图：以问题为标题的文档，正文带出处角标与悬浮预览 -->
-                <span class="placeholder">截图：以问题为标题的文档与出处角标</span>
+                <img src="media/shot-write.jpg" width="2304" height="1440" loading="lazy" decoding="async" alt="文档页：一篇总结，每段末尾带出处角标，点一下回到原文">
               </div>
             </figure>
           </article>

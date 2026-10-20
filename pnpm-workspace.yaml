@@ -9,3 +9,4 @@ allowBuilds:
   msw: set this to true or false
   protobufjs: set this to true or false
   electron: true
+  electron-winstaller: set this to true or false

@@ -44,6 +44,8 @@ export interface WenjiBridge {
   app: {
     version(): Promise<string>;
     relaunch(): Promise<void>;
+    checkUpdate(): Promise<{ version: string; notes?: string; manualDownloadUrl?: string } | null>;
+    downloadUpdate(): Promise<void>;
   };
 }
 
@@ -181,8 +183,28 @@ export function createElectronPlatform(bridge: WenjiBridge): Platform {
     confirmDialog: (message, options) => bridge.dialog.confirm(message, options),
 
     getAppVersion: () => bridge.app.version(),
-    // 自动更新在 B3 换 electron-updater 后接上
-    checkUpdate: async (): Promise<AppUpdate | null> => null,
+    // 主进程查清单（Mac 自己比版本、Windows 走 electron-updater）；下载进度经事件 update-progress 推回来，
+    // 装在重启时（relaunch → 主进程先装下好的更新）
+    async checkUpdate(): Promise<AppUpdate | null> {
+      const info = await bridge.app.checkUpdate();
+      if (!info) return null;
+      return {
+        version: info.version,
+        body: info.notes,
+        manualDownloadUrl: info.manualDownloadUrl,
+        async downloadAndInstall(onProgress) {
+          const off = bridge.onEvent('update-progress', payload => {
+            const p = payload as { downloaded: number; total: number };
+            onProgress(p.downloaded, p.total);
+          });
+          try {
+            await bridge.app.downloadUpdate();
+          } finally {
+            off();
+          }
+        },
+      };
+    },
     relaunch: () => bridge.app.relaunch(),
 
     async onWindowResized(handler) {

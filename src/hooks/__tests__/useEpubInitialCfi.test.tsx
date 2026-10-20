@@ -21,9 +21,6 @@ vi.mock('epubjs', () => ({
     destroy: () => {},
   }),
 }));
-vi.mock('@tauri-apps/api/window', () => ({
-  getCurrentWindow: () => { throw new Error('not tauri'); },
-}));
 
 import { useEpub } from '../useEpub';
 

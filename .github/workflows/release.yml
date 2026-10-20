@@ -1,264 +1,186 @@
-# 发布流水线：把某个版本 tag 打包成 macOS 的 .dmg 与 Windows 的 NSIS 安装包，
-# 上传到 GitHub Releases（草稿）并同步一份到 Cloudflare R2 对外分发。
+# 发布流水线：把 Electron 壳打成 macOS（universal dmg + zip）与 Windows（NSIS Setup.exe）安装包，
+# 挂到该 tag 的 GitHub Release 草稿，并留档到 Cloudflare R2 的 `releases/<版本>/`。
 #
-# 为什么还要 R2：仓库是 private，GitHub Releases 的附件外人下不了，官网的下载按钮只能指向 R2。
+# **构建不碰 `latest/`**：官网下载按钮和已装 app 的更新清单都在 `latest/`，由人工确认后单独跑
+# release-promote.yml 才覆盖。所以这里传上去的东西不会被任何用户自动拿到。
 #
-# 怎么触发：
-#   1) 正式发布——推一个 v 开头的 tag（`git tag v1.0.0 && git push origin v1.0.0`），自动跑；
-#   2) 试跑/补发——在 Actions 页手动触发，或
-#      `gh workflow run release.yml --ref <分支> -f tag=v0.9.0-test`（tag 留空则用当前 ref）。
+# 为什么还要 R2：仓库是 private，GitHub Releases 的附件外人下不了，对外分发只能走 dl.readingwiki.com。
 #
-# 为什么发成草稿（releaseDraft: true）：产物传完不会立刻对外可见，留一道人工确认——
-# 下载 dmg 装一遍、确认能打开、改好发布说明，再在 Releases 页点 Publish。搞砸了可以直接删草稿。
-# 两个平台的 job 各自往同一个 tag 的 Release 挂附件，tauri-action 支持这种并发。
+# 怎么触发、跑成什么（规则只看 ref 是不是 tag）：
+#   1) 正式——推一个 v 开头的 tag（`git push origin v0.9.2`），或在 Actions 页对某个 tag 手动 Run；
+#      tag 必须等于 `v` + packages/desktop/package.json 的 version，否则直接失败（防止忘改版本号）。
+#      产物：Release 草稿「深读 <版本>」+ R2 `releases/<版本>/`。
+#   2) 试跑——手动 Run 时选一个分支（`gh workflow run release.yml --ref <分支>`）。
+#      不建 Release，只传 R2 `releases/<版本>-test/`（每次试跑覆盖），和正式版分开。
 #
-# 需要的 Secrets（仓库 Settings → Secrets and variables → Actions，详细取值方法见
-# docs/release-pipeline.md）。**一个都不配也能跑**：会打出未签名的包，本机能装，别人下载会被
-# Gatekeeper / SmartScreen 拦；R2 那组没配就只跳过上传。
-#   APPLE_CERTIFICATE           Developer ID Application 证书导出的 .p12，base64 后的文本
-#   APPLE_CERTIFICATE_PASSWORD  导出 .p12 时设的密码
-#   APPLE_SIGNING_IDENTITY      签名身份，形如 "Developer ID Application: 名字 (TEAMID)"
-#   APPLE_ID                    Apple 开发者账号邮箱（公证用）
-#   APPLE_PASSWORD              该账号的 App 专用密码（公证用，不是登录密码）
-#   APPLE_TEAM_ID               开发者账号的 Team ID
-#   TAURI_SIGNING_PRIVATE_KEY            自动更新器的签名私钥（`~/.tauri/wenji.key` 全文）。自动更新上线后
-#                                        这把是**必配**：配置里写了公钥，没私钥 tauri build 会在签名那步失败
-#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD   该私钥的密码（本项目的私钥无密码，不用配）
-#   R2_ACCOUNT_ID               Cloudflare 账号 ID（R2 的 S3 兼容端点里那一段）
-#   R2_ACCESS_KEY_ID            R2 API 令牌的 Access Key ID
-#   R2_SECRET_ACCESS_KEY        R2 API 令牌的 Secret Access Key
+# 一个 prepare job 先算版本、建草稿，两个平台的 build job 再往这个草稿上挂附件——
+# 草稿只建一次，避免两个平台并发各建一个。
 #
-# 自动更新：已装的 app 定期读 `https://dl.readingwiki.com/latest/latest.json`（地址与验签公钥写死在
-# src-tauri/tauri.conf.json 的 plugins.updater）。这份清单由本流水线自己生成——tauri-action 也能生成
-# 一份，但它的下载地址指向 private 仓库的 Releases 附件，用户下不动，所以 `includeUpdaterJson: false`。
-# 清单放在独立的 manifest job 里发：它 `needs: build`，两个平台都出完包才跑。中途只成一个平台就发清单，
-# 等于给另一个平台的用户推一个不存在的下载地址，更新会一直失败。
-#
-# 注意：Apple 那组 env 由下面「准备签名与公证环境变量」那一步按需导出，**Secrets 没配就整组不导出**。
-# 不能直接 `env: FOO: ${{ secrets.FOO }}` 一把梭——未配置的 Secret 会变成空字符串，而 Tauri CLI
-# 只看变量「在不在」不看空不空，空值会让它当成「要签名」然后在解证书那一步直接失败。
-# R2 那组没这个问题（自己写的脚本，空就跳过），可以直接映射进 env。
+# 需要的 Secrets（取值方法见 docs/release-pipeline.md）。没配就跳过 R2 上传，只出 Release 草稿：
+#   R2_ACCOUNT_ID / R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY
+# Mac 包是 ad-hoc 签名（没有 Apple 开发者账号），不需要证书类 Secrets；Tauri 的更新器私钥也不再用。
 name: Release
 
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "要发布的 tag（留空则用当前 ref，例：v0.9.0-test）"
-        required: false
-        default: ""
+
+# 同一个 ref 的两次发布排队跑，不互相覆盖附件
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # 建 Release 草稿
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      mode: ${{ steps.meta.outputs.mode }}
+      r2_prefix: ${{ steps.meta.outputs.r2_prefix }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: 定版本与模式
+        id: meta
+        run: |
+          VERSION=$(node -p "require('./packages/desktop/package.json').version")
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            if [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+              echo "::error::tag 是 $GITHUB_REF_NAME，但 packages/desktop/package.json 的版本是 $VERSION——先改版本号再打 tag"
+              exit 1
+            fi
+            MODE="release"
+            PREFIX="releases/$VERSION"
+          else
+            MODE="test"
+            PREFIX="releases/$VERSION-test"
+          fi
+          {
+            echo "version=$VERSION"
+            echo "mode=$MODE"
+            echo "r2_prefix=$PREFIX"
+          } >> "$GITHUB_OUTPUT"
+          echo "版本 $VERSION，模式 $MODE（ref: $GITHUB_REF_NAME），R2 目录 $PREFIX/"
+
+      - name: 建 Release 草稿（已有就沿用）
+        if: steps.meta.outputs.mode == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          TAG="v$VERSION"
+          # gh release view 按 tag 也能找到草稿；重跑同一个 tag 时沿用已有的那个，附件靠 --clobber 覆盖
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG 已存在，沿用"
+          else
+            gh release create "$TAG" --draft --verify-tag \
+              --title "深读 $VERSION" \
+              --notes "macOS 下载 dmg（Intel 与 Apple 芯片通用，首次打开需在「隐私与安全性」里放行），Windows 下载 Setup.exe（测试版）。"
+          fi
+
   build:
+    needs: prepare
     strategy:
       fail-fast: false # 一个平台挂了不连累另一个，能出一个是一个
       matrix:
         include:
           - platform: macos-latest
-            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
-            tauri_args: --target universal-apple-darwin --bundles app,dmg
-            bundle_glob: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
-            latest_name: ReadingWiki-macOS.dmg
-            bundle_dir: src-tauri/target/universal-apple-darwin/release/bundle
-            # 更新走 .app.tar.gz（原地换掉 .app），连同它的 .sig 一起留档
-            updater_glob: src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz*
+            target: mac
           - platform: windows-latest
-            rust_targets: "" # 空 = 用 runner 默认的 msvc 目标
-            tauri_args: --bundles nsis
-            bundle_glob: src-tauri/target/release/bundle/nsis/*-setup.exe
-            latest_name: ReadingWiki-Windows-Setup.exe
-            bundle_dir: src-tauri/target/release/bundle
-            # Windows 的更新包就是安装包本身（上面已传），这里只补签名
-            updater_glob: src-tauri/target/release/bundle/nsis/*-setup.exe.sig
+            target: win
     runs-on: ${{ matrix.platform }}
     timeout-minutes: 60
     permissions:
-      contents: write # 需要创建 Release 并上传产物
+      contents: write # 往 Release 草稿挂附件
     env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      MODE: ${{ needs.prepare.outputs.mode }}
+      R2_PREFIX: ${{ needs.prepare.outputs.r2_prefix }}
+      TARGET: ${{ matrix.target }}
       R2_BUCKET: wenji-releases
       R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+    defaults:
+      run:
+        # Windows runner 上是 Git Bash；macOS 自带的是 bash 3.2（没有 mapfile），脚本按 3.2 写
+        shell: bash
 
     steps:
       - uses: actions/checkout@v7
 
       - uses: pnpm/action-setup@v6
         with:
-          version: 10
+          version: 10 # 与 ci.yml 一致
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 24 # 与 ci.yml 一致
+          node-version: 24 # 与 ci.yml 一致；stage.mjs 还要用它自带的 npm 装运行时依赖
           cache: pnpm
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          # macOS 的 universal 包 = 两个架构各编一份再合并，两个 target 都得装；Windows 留空用默认
-          targets: ${{ matrix.rust_targets }}
-
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri # Cargo 工程在 src-tauri/，不在仓库根
 
       - name: 安装依赖
         run: pnpm install --frozen-lockfile
 
-      # 更新器签名私钥两个平台都要：tauri.conf.json 里写了公钥，哪个平台缺私钥 tauri build 就在哪个平台失败。
-      # 所以它单独一步、不限平台；Apple 那组才是 macOS 专属（见下一步）。
-      - name: 准备更新器签名私钥（Secret 为空则不导出）
-        shell: bash
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      # 界面 vite build → 主进程 esbuild → stage（npm 装运行时依赖、下 ripgrep）→ electron-builder，
+      # 产物落 packages/desktop/release/
+      - name: 打包
+        run: pnpm --filter @reading/desktop "dist:$TARGET"
+
+      - name: 核对产物
         run: |
-          export_env() {
-            printf '%s<<__TAURI_ENV_EOF__\n%s\n__TAURI_ENV_EOF__\n' "$1" "$2" >> "$GITHUB_ENV"
-          }
-          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            export_env TAURI_SIGNING_PRIVATE_KEY "$TAURI_SIGNING_PRIVATE_KEY"
-            # 私钥没设密码时别导出空值：Tauri CLI 只看变量在不在，空字符串会被当成「有密码」
-            if [ -n "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" ]; then
-              export_env TAURI_SIGNING_PRIVATE_KEY_PASSWORD "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD"
-            fi
-            echo "已配置更新器签名私钥"
+          cd packages/desktop/release
+          if [ "$TARGET" = mac ]; then
+            FILES=(
+              "ReadingWiki-$VERSION-mac-universal.dmg" "ReadingWiki-$VERSION-mac-universal.dmg.blockmap"
+              "ReadingWiki-$VERSION-mac-universal.zip" "ReadingWiki-$VERSION-mac-universal.zip.blockmap"
+              latest-mac.yml
+            )
           else
-            echo "未配置 TAURI_SIGNING_PRIVATE_KEY：不产出更新器签名（配置里有公钥时 tauri build 会失败）"
+            FILES=(
+              "ReadingWiki-$VERSION-win-x64-Setup.exe" "ReadingWiki-$VERSION-win-x64-Setup.exe.blockmap"
+              latest.yml
+            )
           fi
+          missing=0
+          for f in "${FILES[@]}"; do
+            if [ -f "$f" ]; then ls -l "$f"; else echo "::error::缺少产物 $f"; missing=1; fi
+          done
+          [ "$missing" = 0 ] || { echo "release/ 里实际有："; ls -la; exit 1; }
+          printf '%s\n' "${FILES[@]}" > "$RUNNER_TEMP/release-files.txt"
 
-      - name: 准备 Apple 签名与公证环境变量（Secrets 为空则整组不导出）
-        if: matrix.platform == 'macos-latest'
+      - name: 挂到 Release 草稿
+        if: env.MODE == 'release'
         env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          # 用 heredoc 形式写 $GITHUB_ENV：证书 base64 常带换行，单行 KEY=VALUE 会被截断。
-          export_env() {
-            printf '%s<<__TAURI_ENV_EOF__\n%s\n__TAURI_ENV_EOF__\n' "$1" "$2" >> "$GITHUB_ENV"
-          }
-
-          if [ -n "$APPLE_CERTIFICATE" ]; then
-            export_env APPLE_CERTIFICATE "$APPLE_CERTIFICATE"
-            export_env APPLE_CERTIFICATE_PASSWORD "$APPLE_CERTIFICATE_PASSWORD"
-            export_env APPLE_SIGNING_IDENTITY "$APPLE_SIGNING_IDENTITY"
-            echo "已配置证书：本次会签名"
-            if [ -n "$APPLE_ID" ] && [ -n "$APPLE_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
-              export_env APPLE_ID "$APPLE_ID"
-              export_env APPLE_PASSWORD "$APPLE_PASSWORD"
-              export_env APPLE_TEAM_ID "$APPLE_TEAM_ID"
-              echo "已配置公证账号：本次会公证（较慢，Apple 侧排队可能要几分钟）"
-            else
-              echo "未配齐 APPLE_ID / APPLE_PASSWORD / APPLE_TEAM_ID：跳过公证"
-            fi
-          else
-            echo "未配置 APPLE_CERTIFICATE：跳过签名与公证，产出未签名的包"
-          fi
-
-      - name: 构建并发布到 Releases
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          # 手动触发时用输入的 tag；tag push 时用被推的那个 tag
-          tagName: ${{ inputs.tag || github.ref_name }}
-          releaseName: "深读 __VERSION__" # __VERSION__ 由 tauri-action 用 tauri.conf.json 的 version 替换
-          releaseBody: |
-            macOS 下载 dmg，Windows 下载 setup.exe。
-          releaseDraft: true
-          prerelease: false
-          # 清单自己生成（地址要指 R2，见文件头「自动更新」）
-          includeUpdaterJson: false
-          # macOS 一个包同时支持 Intel 与 Apple Silicon；产物文件名由 tauri 自己生成，这里不写死
-          args: ${{ matrix.tauri_args }}
+          cd packages/desktop/release
+          FILES=(); while IFS= read -r f; do FILES+=("$f"); done < "$RUNNER_TEMP/release-files.txt"
+          # 两个平台的文件名不重叠，并发上传互不覆盖；--clobber 只为同一平台重跑时替换旧附件
+          gh release upload "v$VERSION" "${FILES[@]}" --clobber
 
       - name: 上传到 R2（Secrets 没配就跳过）
         if: env.R2_ACCESS_KEY_ID != ''
-        shell: bash # Windows runner 上是 Git Bash：glob / basename 都能用，路径写正斜杠
+        env:
+          # 新版 aws cli 默认给每个请求带校验和头，R2 兼容性以 Cloudflare 文档建议为准：只在必需时带
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
         run: |
           command -v aws >/dev/null || pip3 install awscli
           export AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" AWS_DEFAULT_REGION=auto
           ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
-          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
-          # 每个包传两份：releases/<版本>/ 留档，latest/ 是官网下载按钮指的固定地址
-          for f in ${{ matrix.bundle_glob }}; do
-            name=$(basename "$f")
-            aws s3 cp "$f" "s3://$R2_BUCKET/releases/$VERSION/$name" --endpoint-url "$ENDPOINT" --content-type application/octet-stream
-            aws s3 cp "$f" "s3://$R2_BUCKET/latest/${{ matrix.latest_name }}" --endpoint-url "$ENDPOINT" --content-type application/octet-stream --cache-control "public, max-age=300"
+          cd packages/desktop/release
+          FILES=(); while IFS= read -r f; do FILES+=("$f"); done < "$RUNNER_TEMP/release-files.txt"
+          for f in "${FILES[@]}"; do
+            case "$f" in
+              *.yml) type=text/yaml ;;
+              *) type=application/octet-stream ;;
+            esac
+            aws s3 cp "$f" "s3://$R2_BUCKET/$R2_PREFIX/$f" --endpoint-url "$ENDPOINT" --content-type "$type"
           done
-          # 更新器产物只留档到 releases/<版本>/，清单里的 url 指的就是这些地址
-          for f in ${{ matrix.updater_glob }}; do
-            [ -e "$f" ] || continue
-            name=$(basename "$f")
-            aws s3 cp "$f" "s3://$R2_BUCKET/releases/$VERSION/$name" --endpoint-url "$ENDPOINT" --content-type application/octet-stream
-          done
-          printf '{"version":"%s","tag":"%s"}\n' "$VERSION" "${GITHUB_REF_NAME}" > version.json
-          aws s3 cp version.json "s3://$R2_BUCKET/latest/version.json" --endpoint-url "$ENDPOINT" --content-type application/json --cache-control "public, max-age=300"
-
-      - name: 生成更新清单片段
-        shell: bash
-        run: |
-          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
-          node scripts/release/updater-manifest.mjs fragment \
-            --platform ${{ matrix.platform == 'macos-latest' && 'macos' || 'windows' }} \
-            --version "$VERSION" \
-            --bundle-dir "${{ matrix.bundle_dir }}" \
-            --base-url https://dl.readingwiki.com \
-            --out "updater-${{ matrix.platform }}.json"
-          cat "updater-${{ matrix.platform }}.json"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: updater-${{ matrix.platform }}
-          path: updater-${{ matrix.platform }}.json
-
-  # 两个平台都出完包才发清单：只发一半等于给另一半用户推一个下不动的地址
-  manifest:
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
-      R2_BUCKET: wenji-releases
-      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: updater-*
-          merge-multiple: true
-          path: fragments
-
-      - name: 合成 latest.json
-        run: |
-          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
-          node scripts/release/updater-manifest.mjs merge \
-            --version "$VERSION" \
-            --notes "深读 $VERSION" \
-            --out latest.json \
-            fragments/*.json
-          cat latest.json
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: latest-json
-          path: latest.json
-
-      - name: 上传清单到 R2（Secrets 没配就跳过）
-        if: env.R2_ACCESS_KEY_ID != ''
-        run: |
-          export AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" AWS_DEFAULT_REGION=auto
-          ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
-          aws s3 cp latest.json "s3://$R2_BUCKET/latest/latest.json" --endpoint-url "$ENDPOINT" --content-type application/json --cache-control "public, max-age=300"
+          echo "已传到 https://dl.readingwiki.com/$R2_PREFIX/"

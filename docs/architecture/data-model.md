@@ -1,4 +1,4 @@
-# 数据库结构与 Rust 命令
+# 数据库结构与主进程命令
 
 > 最后核实：2026-10-16（概念 / 实体改成属于主题、页头 `book_ids` 退役与运行时迁移，见「单一归属」与「概念 / 实体归到主题下」；SQLite 迁移未变，下一个仍是 v108）· 更早核实 2026-10-15（审查规则重定：只审用户写过的页被外部改了正文、待审查不锁页，`moveRelState` 快照随迁移推进，见「按 rel 存的状态改键」下「审查规则」）· 更早核实 2026-09-13（主题书架合并：主题与资料多对多与未归类口径、文档归属、固定主题与旧分组标记的 localStorage 结构、主题资料文件夹界面限两层；SQLite 迁移未变）· 更早核实 2026-09-08（wikiLink 原书 target 与书籍引用上下文；主题多层资料文件夹与子树移动；主题自定义模块支持 React/HTML 与文字编辑；学习主题 TipTap 原生文件与 book_ids 契约；SQLite 迁移未变）· 画布老表
 > （岛/簇/节点/边/大纲/产出物那一族）前端代码已一行不读不写，表与迁移历史原样保留、只剩 Rust 级联
@@ -374,28 +374,30 @@ agent 与老对话层那一族（14 张 `agent_*` + `ai_conversations` / `chat_e
 
 **废弃字段（BEV-297，停写不删列）**：`canvas_clusters.headline`/`loop_note`、`canvas_nodes.slot`/`order_index`、`canvas_clusters.archetype` 的 `'card'` 哨兵值——**整段已随老画布退役**，无代码再读它们，仅作历史记录保留。
 
-## Rust 命令（src-tauri/src/lib.rs 的 `invoke_handler`，共 24 个）
+## 主进程命令（`packages/desktop/src` 各模块 `registerCommand` 注册，入口 `commands.ts`；命令名与参数沿用换壳前的 Rust 命令，多表事务实现在 `packages/core/src/commands`）
+
+下表是数据与内容相关的命令；另有 wiki 磁盘端（`wiki_*`）、助手（`agent_*`）、中转（`relay_*`）、`db_execute_batch`、`set_ui_language` 等，以 `registerCommand` 为准。
 
 | 类别 | 命令 |
 |---|---|
 | Keychain | `get_api_key` / `set_api_key`（provider: deepseek / siliconflow-proxy / dashscope） |
 | 批量写 | `write_chapter_phase1`（3 表原子）、`write_chunk_embeddings_batch`、`update_chunk_contexts_batch`、`backfill_chunk_fts` |
-| 检索 | `search_similar_chunks`（cosine，Rust 侧计算）、`search_chunks_fts` |
+| 检索 | `search_similar_chunks`（cosine，主进程计算）、`search_chunks_fts` |
 | 级联删除 | `delete_book_with_degrade`（书锚软删、project 锚产出存活）、`delete_topic_with_degrade`（硬删研究层，书回未分类）——**老画布表的行也只在这两条里被清理**（见上「已退役表的口径」） |
 | 原子移动 | `move_book_to_topic`（BEV-298：books 更新 + 新旧项目成员同步，单事务；前端 `bookService.moveBookToTopic` 仅 invoke） |
-| 抓取/转写 | `zhihu_fetch_run` / `zhihu_fetch_close`、`transcribe::transcribe_media` / `transcribe_remote` / `write_transcript_cleanup` / `allow_media_file` |
-| 对外端口 | `extension_server::get_extension_import_token`（浏览器扩展导入 token）、`mcp_endpoint::mcp_tool_result`（MCP 薄桥：前端把工具执行结果回交 Rust 写回 HTTP 应答） |
-| 其他 | `article_images::download_article_image`（图片本地化，须自定义 Referer 故走 Rust）、`preview::preview_git_state` / `preview::preview_switch`（预览 app 切码，DEV） |
+| 抓取/转写 | `zhihu_fetch_run` / `zhihu_fetch_close`、`transcribe_media` / `transcribe_remote` / `write_transcript_cleanup` / `allow_media_file` |
+| 对外端口 | `get_extension_import_token`（浏览器扩展导入 token）、`mcp_tool_result`（MCP 薄桥：前端把工具执行结果回交主进程写回应答，`toolBridge.ts`） |
+| 其他 | `download_article_image`（图片本地化，须自定义 Referer 故走主进程）、`preview_git_state` / `preview_switch`（预览 app 切码，DEV） |
 
 **随老画布一并删除**（2026-08-23，不要再引用）：`fork_canvas_node` / `unfork_canvas_node` /
 `apply_outline_change_op` / `write_cluster_embeddings_batch` / `search_similar_clusters`。
 **卡内媒体两条命令**（`canvas_media::import_card_media` / `canvas_media::remove_card_media_file`）
 在画布退役后无调用方，2026-09-02 连同 `src-tauri/src/canvas_media.rs` 整个模块一并摘除；
-`$APPDATA/canvas_media/blocks/` 下的存量文件与 `assetProtocol.scope` 里的那一项保持原样。
+`$APPDATA/canvas_media/blocks/` 下的存量文件原样保留（asset 协议仍放行 `canvas_media`，见 build-release.md）。
 
-## 前端 SQL vs Rust 的分界
+## 前端 SQL vs 主进程命令的分界
 
-前端（tauri-plugin-sql）：单表读写、简单聚合。走 Rust 的判据：**多表事务、向量/BLOB 编解码、Keychain/WebView 跨进程、破坏性级联、异步后台任务**。注意：tauri-plugin-sql 走连接池，前端手动 BEGIN/COMMIT 不可靠（见 canvasService 注记）——**新的跨表多步写一律做成 Rust 命令**（BEV-298 教训，先例 `move_book_to_topic`）。
+前端（经平台层 `openDatabase` 直接发 SQL，原 tauri-plugin-sql 口径）：单表读写、简单聚合。走主进程命令的判据：**多表事务、向量/BLOB 编解码、Keychain/WebView 跨进程、破坏性级联、异步后台任务**。注意：前端逐条发的 SQL 不保证落在同一个事务里，手动 BEGIN/COMMIT 不可靠（见 canvasService 注记）——**新的跨表多步写一律做成主进程命令**（`packages/core/src/commands`）（BEV-298 教训，先例 `move_book_to_topic`）。
 
 ## 设计原则
 
