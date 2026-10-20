@@ -12,7 +12,8 @@ vi.mock('../src/services/httpClient', () => ({
 }));
 
 const invoke = vi.fn();
-vi.mock('@tauri-apps/api/core', () => ({
+vi.mock('@/platform', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/platform')>()),
   invoke: (...args: unknown[]) => invoke(...args),
 }));
 

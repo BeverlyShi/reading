@@ -1,8 +1,8 @@
 /**
- * BEV-298 P1 后 moveBookToTopic 走 Rust 单事务命令 move_book_to_topic。
+ * BEV-298 P1 后 moveBookToTopic 走主进程单事务命令 move_book_to_topic。
  * 前端行为测试（节点跟随 / 成员同步 / 钉住）仍需驱动真实数据变化，这里在测试
- * 内存库上原样执行 Rust move_book_in_pool 的 SQL 序列（语义镜像，供 invoke mock
- * 路由调用；原子性本身由 src-tauri 的 move_book_tests 集成测试覆盖）。
+ * 内存库上原样执行该命令的 SQL 序列（语义镜像，供 invoke mock 路由调用；原子性本身由
+ * packages/core 的 commands/__tests__/deleteAndMove.test.ts 覆盖）。
  */
 import { getDb } from '../db';
 

@@ -56,7 +56,7 @@ import type { TopicWorkspace } from '@/components/wiki/topicWorkspace';
 import type { OpenBookRequest } from '@/components/wiki/WikiPageShell';
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
 import { cn } from '@/lib/utils';
-import { isMac } from '@/lib/platform';
+import { needsDragRegion } from '@/lib/platform';
 import { TopicMapList } from '@/components/wiki/TopicMapDrawer';
 import { useTopicDraftIndex } from '@/components/wiki/useTopicDraftIndex';
 import { AddMaterialsDialog } from '@/components/topics/AddMaterialsDialog';
@@ -729,7 +729,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     <div className="flex flex-col h-full bg-background">
       {/* 主题详情不显示独立顶栏；其余 wiki 页保留返回、源码开关和保存状态。 */}
       {pageTypeOf(rel) !== 'question' && <div
-        data-tauri-drag-region={isMac ? 'deep' : undefined}
+        data-tauri-drag-region={needsDragRegion ? 'deep' : undefined}
         className={cn(
           'flex items-center gap-2 h-12 shrink-0 px-3 border-b border-border',
         )}

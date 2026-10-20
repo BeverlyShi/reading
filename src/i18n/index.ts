@@ -67,16 +67,16 @@ function syncDocumentLang(lng: string) {
 }
 
 /**
- * 把界面语言同步给 Rust（命令报错等用户可见文案按它出中 / 英文）。挂在 languageChanged 上：启动定下语言、
- * 手动切换、读 settings 表后切换都会走到。非 Tauri 环境跳过；同步失败只警告，不影响界面切换。
+ * 把界面语言同步给主进程（命令报错等用户可见文案按它出中 / 英文）。挂在 languageChanged 上：启动定下语言、
+ * 手动切换、读 settings 表后切换都会走到。不在桌面壳里跳过；同步失败只警告，不影响界面切换。
  * 不 import services/env：免得各测试对它的 mock 牵连到 i18n 本身。
  */
 function syncRustLang(lng: string) {
-  if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return;
+  if (typeof window === 'undefined' || !('wenji' in window)) return;
   const lang = lng === 'en' ? 'en' : 'zh';
   void import('@/platform')
     .then(({ invoke }) => Promise.all([invoke('set_ui_language', { lang }), invoke('relay_set_lang', { lang })]))
-    .catch(e => console.warn('[i18n] failed to sync ui_language to Rust:', e));
+    .catch(e => console.warn('[i18n] failed to sync ui_language to main process:', e));
 }
 
 i18n.on('languageChanged', syncDocumentLang);

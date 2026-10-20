@@ -33,9 +33,6 @@ case "$ROOT" in
     ;;
 esac
 
-# 共享 Rust 编译缓存配置缺失时补回，免得 _preview 冷编译
-bash "$ROOT/scripts/ensure-cargo-cache.sh" "$ROOT"
-
 WT_DIR="$ROOT/.claude/worktrees/_preview"
 
 # 固定的预览 worktree：detached HEAD，不占用任何分支
@@ -147,6 +144,8 @@ fi
 
 cd "$WT_DIR"
 if [ "$HAS_ELECTRON" = 0 ]; then
+  # 老分支自带 src-tauri 与共享 Rust 编译缓存脚本，用它自己那份补回 .cargo/config.toml，免得冷编译
+  [ -f "$WT_DIR/scripts/ensure-cargo-cache.sh" ] && bash "$WT_DIR/scripts/ensure-cargo-cache.sh" "$ROOT"
   echo "▶ 预览 app 未在运行；${BRANCH} 早于 Electron 壳，启动 Tauri dev（没有助手）"
   exec pnpm tauri dev
 fi

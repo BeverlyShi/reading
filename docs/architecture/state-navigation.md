@@ -91,7 +91,7 @@
   `isEditableTarget` 判定）、⌘W 同上（钉住的按不动，但一律 `preventDefault`）、⌘⇧T 恢复最近关闭
   （栈上限 10）、⌘1…9 跳到聚焦栏第 n 个标签（⌘9 恒是最后一个）。带 ⌘/Ctrl 的三组在编辑器里照样生效。
   mac 原生菜单的 File ▸ Close Window 与 Window ▸ Close Window 都绑着 ⌘W 且先于网页处理，所以
-  `src-tauri/src/lib.rs` 用 `app_menu()` 换掉 Tauri 默认菜单，去掉这两项把 ⌘W 让给前端。
+  主进程 `packages/desktop/src/main.ts` 的 `buildMenu()` 换掉默认菜单，去掉 Close Window 把 ⌘W 让给前端。
 - **持久化**：`pageTabsStorage.ts` 的 `serializeTabs` / `hydrateTabs` 是纯函数，按主题存 localStorage
   键 `pageTabs:<主题rel>`，写入 debounce 300ms。只存标签的 rel / history / cursor / pinned / readOnly /
   main 与两栏形状（激活与聚焦用下标表示），不存 `closed` / `anchor` / `seq` / 标签 id。恢复时拿当前索引筛：
@@ -447,7 +447,7 @@ toast「已取消订阅… · 撤销」；窗口内退出 app 则这次取消不
 
 > 历史口径：顶部 Tab 已被左侧 `AppSidebar` 取代（主题 / 订阅 / 设置），见上「一级导航与视图」。
 
-- `AppNavigation` 替代全局 `NavRail`，顶部左侧为「主题 / 资料库」两个 Tab，右侧依次为 API 设置齿轮、书本图标与「深读」品牌；左侧预留 96px 为 macOS 红绿灯让位。顶栏高 56px，`tauri.conf.json` 的 `trafficLightPosition: { x: 12, y: 30 }` 将原生红绿灯向下调整，与 Tab 保持水平对齐。此处 y 是原生标题栏的 inset，不是圆点中心；当前 macOS 按钮高 14px、内部 y=9px，Tao 的标题栏高度为 `14 + inset`，所以圆点中心为 `inset - 2`，取 30 后落在顶栏中线 28px。内容区不加外层卡片，主题详情的 `TopicMaterialsRail` 保留。
+- `AppNavigation` 替代全局 `NavRail`，顶部左侧为「主题 / 资料库」两个 Tab，右侧依次为 API 设置齿轮、书本图标与「深读」品牌；左侧预留 96px 为 macOS 红绿灯让位。顶栏高 56px（此条是早期记录）。红绿灯位置现在由 `packages/desktop/src/main.ts` 的 `trafficLightPosition: { x: 12, y: 26 }` 决定，各页标题行中线对齐它。内容区不加外层卡片，主题详情的 `TopicMaterialsRail` 保留。
 - 样式依据 [ReUI `c-tabs-7`](https://reui.io/components/tabs/c-tabs-7) 的 `base-nova` 源码：透明底、选中下划线、数量徽标，使用项目已有 Base UI Tabs 和主题变量，无安装或全局样式覆盖。主题徽标沿用看板索引数量，仅在当前根索引完整、加载完成且无错误时显示；资料库因缺少同口径的可靠加载标志省略徽标。
 - 详情页高亮沿用栈中最近的 Tab；点击当前 Tab 仍回列表，方向键只移动焦点，显式激活才经过现有未保存确认。未新增各 Tab 的详情或滚动位置记忆。
 - 资料库导入/排序、阅读目录/设置仍通过 `AppTopBar` 的 portal 槽显示；主题新建保留，独立输出新建已退役。阅读沉浸态同时收起全局导航和页面操作顶栏。

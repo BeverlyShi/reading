@@ -210,17 +210,15 @@ CSS 变量定义在 `src/App.css`（`:root` 浅色 / `.dark` 深色），经 `@t
   - `tests/i18nLocales.test.ts`：中英每个 namespace 的键集合一致（复数后缀归一后比较），英文里不许有中文（语言名「中文」除外）。
 - **测试环境**：`src/test-setup.ts` 把语言固定成中文（jsdom 的 `navigator.language` 是 en-US）；要测英文的用例自己
   `changeLanguage('en')`，收尾自动切回。
-- **Rust 侧文案**：`src-tauri/src/ui_lang.rs` 存一个全局开关（默认中文）。前端 `src/i18n/index.ts` 在每次
+- **主进程侧文案**：`packages/core/src/uiLang.ts` 存一个全局开关（默认中文）。前端 `src/i18n/index.ts` 在每次
   `languageChanged`（启动定下语言、手动切换、读 settings 表后切换）时 `invoke('set_ui_language', { lang })`，
-  非 Tauri 环境跳过、失败只 `console.warn`。Rust 里返回给前端显示的报错 / 提示一律写
-  `tr!("中文格式串", "English format", 参数…)`：按 `ui_lang::is_en()` 二选一再 `format!`，两条格式串用同一组参数
-  （支持 `{e}` 内联捕获与位置参数，不支持 `name = expr`）。`#[macro_use] mod ui_lang;` 在 lib.rs 最前，各模块直接用。
+  不在桌面壳里跳过、失败只 `console.warn`。主进程返回给前端显示的报错 / 提示一律写
+  `tr('中文', 'English')`：按 `isUiEn()` 二选一。（换壳前 Rust 侧是 `ui_lang.rs` 的 `tr!` 宏，口径相同。）
   - 不翻（保留中文并在行尾写 `// i18n-exception: 原因`）：写进文件 / 数据库 / git 历史的字符串（wiki 的 git 提交信息、
-    `SEED_CLAUDE` 规范文件正文——英文界面下新建的 wiki 写英文版 `SEED_CLAUDE_EN`，由 `wiki_seed` 的 `lang` 参数选择，只在缺失时补写，已有的不动）、返回给 MCP 客户端的结果（`mcp_endpoint.rs`）、给 LLM 的提示词、
-    匹配中文内容的规则（如 `fts.rs` 的「本段出自《」前缀、知乎抓取脚本里的风控文案正则）。
-  - 日志（`println!` / `eprintln!`）、只进日志不上屏的错误直接写英文，不走 `tr!`。
-  - 前端不按 Rust 报错的文字分支；以后真要分支，用稳定的英文前缀码（如 `transcribe.rs` 的 `[AUTH]`），别匹配译文。
-  - Rust 单测里断言中文报错照常成立（全局默认中文）；要测英文用 `ui_lang` 测试模块里的线程内开关，别改全局。
+    `SEED_CLAUDE` 规范文件正文——英文界面下新建的 wiki 写英文版 `SEED_CLAUDE_EN`，由 `wiki_seed` 的 `lang` 参数选择，只在缺失时补写，已有的不动）、返回给 MCP 客户端的结果（`toolBridge.ts`）、给 LLM 的提示词、
+    匹配中文内容的规则（如 `packages/core/src/fts` 的「本段出自《」前缀、知乎抓取脚本里的风控文案正则）。
+  - 日志（`console.log` / `console.error`）、只进日志不上屏的错误直接写英文，不走 `tr()`。
+  - 前端不按主进程报错的文字分支；以后真要分支，用稳定的英文前缀码（如 `transcribe.ts` 的 `[AUTH]`），别匹配译文。
 
 ## 主题详情页（2026-09-08）
 

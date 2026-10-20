@@ -61,7 +61,9 @@
     "retry": "Retry",
     "installNow": "Update now",
     "toast": "ReadingWiki {{version}} is available",
-    "view": "View"
+    "view": "View",
+    "manualHint": "ReadingWiki can't replace itself here (for example, it isn't in the Applications folder, or the folder isn't writable). Download the new installer and replace the current app.",
+    "goDownload": "Download"
   },
   "branchSwitcher": {
     "switchedRust": "Switched to {{branch}}. Rust changed, so the window will rebuild and restart (this takes a while).",

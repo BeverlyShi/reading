@@ -8,6 +8,7 @@
 
 import type { AgentSession } from '@earendil-works/pi-coding-agent';
 import { splitAttachmentBlock, splitQuoteBlock } from '@reading/core/agent';
+import { setHandedKeys } from '@reading/core/keychain';
 import type {
   AgentAttachment,
   AgentHistoryItem,
@@ -90,6 +91,8 @@ export function historyOf(messages: AgentSession['messages']): AgentHistoryItem[
 }
 
 export function runHost(port: HostPort): void {
+  // Key 只用主进程交来的（每次开会话交一份），本进程不读钥匙串：读了会在 app 之外再弹一次授权框
+  setHandedKeys({});
   let agent: WenjiAgent | null = null;
   let unsubscribe: (() => void) | null = null;
   let tracer: RoundTracer | null = null;
@@ -107,6 +110,7 @@ export function runHost(port: HostPort): void {
 
   const start = async (options: AgentStartOptions): Promise<AgentStarted> => {
     close();
+    setHandedKeys(options.keys ?? {});
     const next = await createWenjiAgent({
       session: options.session,
       model: options.model,

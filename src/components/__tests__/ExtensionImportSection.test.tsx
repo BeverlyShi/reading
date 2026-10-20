@@ -2,7 +2,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 
 const invoke = vi.fn();
-vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: any[]) => invoke(...args) }));
+vi.mock('@/platform', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/platform')>()),
+  invoke: (...args: any[]) => invoke(...args),
+}));
 
 const isTauri = vi.fn(() => true);
 vi.mock('@/services/env', () => ({ isTauri: () => isTauri() }));

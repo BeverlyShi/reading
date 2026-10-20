@@ -28,7 +28,10 @@ const mocks = vi.hoisted(() => ({
   setBookStatusErrorMock: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock('@tauri-apps/api/core', () => ({ invoke: (...a: unknown[]) => mocks.invokeMock(...a) }));
+vi.mock('@/platform', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/platform')>()),
+  invoke: (...a: unknown[]) => mocks.invokeMock(...a),
+}));
 vi.mock('sonner', () => ({ toast: { info: vi.fn(), error: vi.fn() } }));
 vi.mock('../env', () => ({ isTauri: () => true }));
 vi.mock('../db', () => ({

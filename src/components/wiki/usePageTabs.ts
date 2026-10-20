@@ -11,8 +11,8 @@
  *
  * 快捷键都带 ⌘/Ctrl，在编辑器里照样生效（浏览器就是这样），所以不问 isEditableTarget；只有
  * 光杆 Esc 要让路——正文里的链接候选菜单、斜杠菜单都拿 Esc 收起自己，不能顺手把标签也关了。
- * mac 原生菜单的 File ▸ Close Window 也绑着 ⌘W，会抢在网页前面关窗口，所以 `src-tauri` 里
- * 换掉了默认菜单（去掉两处 close_window），⌘W 才落得到这里。
+ * mac 原生菜单的 File ▸ Close Window 也绑着 ⌘W，会抢在网页前面关窗口，所以主进程
+ * （packages/desktop/src/main.ts 的 buildMenu）换掉了默认菜单、去掉 Close Window，⌘W 才落得到这里。
  */
 
 import { useCallback, useEffect, useReducer, useRef, useState, type Dispatch } from 'react';

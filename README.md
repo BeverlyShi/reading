@@ -1,7 +1,6 @@
-# Tauri + React + Typescript
+# 深读 / ReadingWiki
 
-This template should help get you started developing with Tauri, React and Typescript in Vite.
+个人内容工作台：React + TypeScript 界面（`src/`），桌面壳是 Electron（`packages/desktop`），
+数据层与主进程命令在 `packages/core`。
 
-## Recommended IDE Setup
-
-- [VS Code](https://code.visualstudio.com/) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
+开发流程与常用命令见 `CLAUDE.md`，构建与发版见 `docs/architecture/build-release.md`、`docs/release-pipeline.md`。

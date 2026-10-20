@@ -20,7 +20,7 @@ Worker（relay/src/index.ts，mcp.readingwiki.com）
                                   DeviceRelay DO（一台 app 一个，deviceRelay.ts + mcp.ts）
                                       │  Hibernation WebSocket
                                       ▼
-深读 app：src-tauri/src/relay_client.rs ─→ mcp_endpoint::dispatch_to_frontend
+深读 app：packages/desktop/src/relay.ts ─→ toolBridge.ts（交给界面执行）
           ─→ emit `mcp-tool-call` ─→ mcpBridgeService.handleMcpToolCall（执行）─→ mcp_tool_result 回执
 ```
 
@@ -52,7 +52,7 @@ app 侧与本地端口（.mcpb 薄桥走的 `127.0.0.1:17872–17876/mcp/call`�
 
 | 层 | 短档 | 长档（manage_topics） | 位置 |
 | --- | --- | --- | --- |
-| app 执行方（本地端口与中转共用） | 120s | 225s | `src-tauri/src/mcp_endpoint.rs` `call_timeout` |
+| app 执行方（本地端口与中转共用） | 120s | 225s | `packages/desktop/src/toolBridge.ts` `CALL_TIMEOUT_MS` / `IMPORT_TIMEOUT_MS` |
 | 中转 | 230s（不分档） | 230s | `relay/src/mcp.ts` `TOOLS_CALL_TIMEOUT_MS` |
 | .mcpb 薄桥 | 125s | 230s | `mcpb-bridge/bridge.js` |
 | reading-mcp（stdio） | 125s | 230s | `packages/mcp/src/appBridge.ts` |
