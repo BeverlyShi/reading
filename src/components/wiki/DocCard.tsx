@@ -1,7 +1,7 @@
 /**
  * DocCard — 主题工作区与整屏阅读共用的文档卡片（照原型 pages.js 的 `P.pageBody`，views.css 的 `.doc-wrap .doc .doc-card`）。
  *
- * 外层白底，留白 24 / 28 / 110；版心最大宽 760 居中，内边距 28 / 36 / 40。正文直接铺白，不再画圆角描边的外框。
+ * 外层白底，留白 24 / 28 / 110；版心不封顶、跟着可用宽度走，内边距 28 / 36 / 40。正文直接铺白，不再画圆角描边的外框。
  * 卡片里只放页头与正文，不嵌标签条、局部关系图、文件路径头。这里是骨架与几块零件：
  * 原文信息条、概念 / 实体页的共享横幅、页尾「出现在这些资料里」。
  */
@@ -23,12 +23,13 @@ import { FormatIcon, truncateTitle } from '@/components/topics/topicVisuals';
 /** .doc-wrap：滚动容器 */
 export const DOC_WRAP = 'h-full min-h-0 overflow-y-auto bg-background px-7 pt-6 pb-[110px]';
 /** .doc */
-export const DOC = 'mx-auto w-full max-w-[760px]';
+/** 正文列不封顶：跟着可用宽度走，两侧只留 DOC_WRAP / DOC_CARD 的内边距（2026-10-19 拍板） */
+export const DOC = 'mx-auto w-full';
 /** .doc-card：只留版心内边距，不带外框 */
 export const DOC_CARD = 'min-w-0 px-9 pt-7 pb-10';
 /**
  * 卡片左边并排一列目录：目录贴着内容区左边（-ml-4 让它和第一个标签的左边对齐），展开 148 宽、收起成小横线 28 宽；
- * 卡片在剩下的宽度里居中，版心照旧 760（有批注时 1000，见 DOC_WIDE）。
+ * 卡片占满剩下的宽度（版心不封顶）。
  */
 export const outlineGrid = (open: boolean) => cn(
   'grid items-start',
@@ -38,8 +39,8 @@ export const outlineGrid = (open: boolean) => cn(
 export const OUTLINE_ASIDE = 'sticky top-0 z-20 -ml-4 min-w-0 pt-7';
 /** 窗口窄到放不下并排目录时（滚动容器宽度低于它），目录只留一列小横线、点开浮在正文上 */
 export const OUTLINE_FLOAT_BELOW = 720;
-/** 放批注的版心：比 DOC 宽 240，右边那一列给批注卡（批注列还伸进卡片右内边距，见 ReviewBody） */
-export const DOC_WIDE = 'max-w-[1000px]';
+/** 放批注的版心：版心已不封顶，留着这个名字给批注态的调用方，不再额外放宽 */
+export const DOC_WIDE = 'max-w-none';
 /** .doc h1 */
 export const DOC_H1 = 'mb-2.5 text-base leading-[1.35] font-semibold break-words';
 /** .doc .meta */

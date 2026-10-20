@@ -178,7 +178,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
   }
   return (
     <div className="h-full overflow-y-auto px-6 py-5">
-      <div className="max-w-[720px] mx-auto">
+      <div>
         {/* 只读也用编辑器出正文：这样选中复制才走得到 handleRefCopy，跨页粘贴能带出处 */}
         {editor ?? <WikiEditor key={body} body={body} readOnly names={names} rel={rel} onOpenPage={onOpenPage} />}
       </div>
@@ -340,7 +340,7 @@ function TopicDocList({ outputs, onOpen, footer }: {
   const { t } = useTranslation(['editor', 'page']);
   const reviewStates = useWikiIndexStore(s => s.reviewStates);
   return (
-    <div className="max-w-[720px] overflow-hidden rounded-lg border border-border">
+    <div className="overflow-hidden rounded-lg border border-border">
       {outputs.map((output, i) => {
         const edited = formatRelativeEdited(output.mtimeMs);
         return (
@@ -479,8 +479,8 @@ function MaterialLayout({ page, body, index, names, reviewBar, onOpenPage, onOpe
         </>
       }
       body={openLink => (
-        // 正文照旧守着阅读宽度
-        <div className="max-w-[720px]">
+        // 正文跟着可用宽度走，不封顶
+        <div>
           {shared && (
             <SharedKnowledgeBanner
               bannerRef={bannerRef}

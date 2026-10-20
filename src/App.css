@@ -428,18 +428,65 @@
 .ProseMirror:has(.selectedCell) ::selection {
   background: transparent;
 }
+/* 页内查找（FindInPage）的命中高亮：其余命中淡黄，当前这处实心琥珀底、白字 */
+::highlight(find-match) {
+  background-color: color-mix(in oklab, var(--warning) 28%, transparent);
+}
+::highlight(find-current) {
+  background-color: var(--warning);
+  color: var(--background);
+}
+/* 列表层级样式（对齐 Google Docs / Notion）：有序 1. → a. → i. → 再回到 1.，无序 • → ◦ → ▪ → 再回到 •。
+   按「嵌套了几层列表」数，有序无序混着嵌也照算；待办列表不画标记，不参与。编辑态与只读态共用 .wiki-lists。 */
+.wiki-lists ol { list-style-type: decimal; }
+.wiki-lists :is(ol, ul) ol { list-style-type: lower-alpha; }
+.wiki-lists :is(ol, ul) :is(ol, ul) ol { list-style-type: lower-roman; }
+.wiki-lists :is(ol, ul) :is(ol, ul) :is(ol, ul) ol { list-style-type: decimal; }
+.wiki-lists ul:not([data-type='taskList']) { list-style-type: disc; }
+.wiki-lists :is(ol, ul) ul:not([data-type='taskList']) { list-style-type: circle; }
+.wiki-lists :is(ol, ul) :is(ol, ul) ul:not([data-type='taskList']) { list-style-type: square; }
+.wiki-lists :is(ol, ul) :is(ol, ul) :is(ol, ul) ul:not([data-type='taskList']) { list-style-type: disc; }
 .ProseMirror ul[data-type='taskList'] {
   list-style: none;
   padding-left: 0.25rem;
 }
 .ProseMirror ul[data-type='taskList'] li {
   display: flex;
-  align-items: baseline;
+  align-items: flex-start;
   gap: 0.5rem;
 }
+/* 勾选框与第一行文字上下居中：label 高度取正文行高（1lh），框在里面居中，多行项也只对齐第一行 */
 .ProseMirror ul[data-type='taskList'] li > label {
   flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  height: 1lh;
   user-select: none;
+}
+.ProseMirror ul[data-type='taskList'] li > label > input[type='checkbox'] {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  border: 1.5px solid color-mix(in oklab, var(--foreground) 45%, transparent);
+  border-radius: 3px;
+  background: var(--background) center / 10px 10px no-repeat;
+  cursor: pointer;
+}
+/* 勾上：近黑实心 + 白色对勾 */
+.ProseMirror ul[data-type='taskList'] li > label > input[type='checkbox']:checked {
+  border-color: var(--brand);
+  background-color: var(--brand);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+}
+.ProseMirror ul[data-type='taskList'] li > label > input[type='checkbox']:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+/* 勾上的项：文字划掉、变灰 */
+.ProseMirror ul[data-type='taskList'] li[data-checked='true'] > div {
+  color: var(--muted-foreground);
+  text-decoration: line-through;
 }
 .ProseMirror ul[data-type='taskList'] li > div {
   flex: 1 1 auto;

@@ -243,7 +243,7 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
           />
         ) : (
           <div className="h-full overflow-y-auto px-6 py-5">
-            <div className="max-w-[720px]">
+            <div>
               <OutputEditor
                 key={`${rel}:${editorKey}`}
                 markdown={content}

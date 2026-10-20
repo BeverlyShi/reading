@@ -5,6 +5,7 @@
  * 「AI 伴读」恒排最后（给了 onAskAi 才出，即桌面 app 里）：把选中的这段带进助手输入框，见 services/aiCompanion。
  * 「引用」恒排第一（给了 onCite 才出）：把选中的这一段作为引用块落进总结——选取态里直接插进
  * 正在写的那篇，否则 WikiEditor 展开「引用到…」菜单；加粗、斜体、链接三项两种编辑器都给。
+ * 最左边是「块类型」（BlockTypePicker，飞书式格子面板：正文 / 标题 / 列表 / 引述 / 代码块互换），表格里不出。
  * 菜单项是一张表，按 kind 过滤（同 slashMenu 的口径）。只读页没有这只菜单，「引用」在 ReadOnlySelectionBar。
  *
  * 浮层的定位交给 Tiptap 的 BubbleMenu（@tiptap/react/menus），这里只画样子：选区空、
@@ -22,6 +23,7 @@ import { toast } from 'sonner';
 import i18n from '@/i18n';
 import { AiCompanionIcon } from '@/components/agent/AiCompanionIcon';
 import type { SlashKind } from './slashMenu';
+import { BlockTypePicker, canPickBlockType } from './BlockTypePicker';
 
 type ShouldShow = NonNullable<BubbleMenuProps['shouldShow']>;
 
@@ -125,6 +127,8 @@ export function EditorBubbleMenu({ editor, kind, suppressed = false, onCite, onA
       instance ? items.map(item => item.isActive?.(instance) ?? false) : [],
   });
 
+  const pickType = useEditorState({ editor, selector: ({ editor: instance }) => !!instance && canPickBlockType(instance) });
+
   if (!editor || !editor.isEditable) return null;
 
   return (
@@ -135,6 +139,12 @@ export function EditorBubbleMenu({ editor, kind, suppressed = false, onCite, onA
       style={{ display: suppressed ? 'none' : undefined }}
       className="flex items-center gap-0.5 rounded-lg border border-border bg-background p-1 shadow-lg"
     >
+      {pickType && (
+        <>
+          <BlockTypePicker editor={editor} />
+          <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border" />
+        </>
+      )}
       {items.map((item, i) => {
         const Icon = item.icon;
         const on = active?.[i] ?? false;

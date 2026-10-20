@@ -24,6 +24,7 @@ import { buildBookTopicIndex } from './services/wiki/topicBookIndex';
 import { WIDE_QUERY } from '@/components/wiki/usePageTabs';
 import type { OpenBookRequest } from '@/components/wiki/WikiPageShell';
 import { Toaster } from '@/components/ui/sonner';
+import { FindInPage } from '@/components/FindInPage';
 import { AgentWidget } from '@/components/agent/AgentWidget';
 import { agentAvailable } from '@/services/agentService';
 import { ApiKeySettingsDialog } from '@/components/ApiKeySettingsDialog';
@@ -557,6 +558,8 @@ function App() {
         <OnboardingKeyDialog onOpenSettings={() => setApiSettingsOpen(true)} />
       </Fragment>
       <Toaster />
+      {/* 任何页面 ⌘F 页内查找 */}
+      <FindInPage />
       {/* 内置助手：只在 Electron 版里有（主进程起助手子进程） */}
       {agentAvailable() && <AgentWidget onOpenPage={openWikiPage} />}
       {/* Dev-only 分支角标：多 worktree 并行开发时区分当前窗口属于哪个分支；预览 app 里可点击切分支；生产构建不渲染 */}

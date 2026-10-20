@@ -542,7 +542,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
         <div className={cn(left ? 'relative min-h-0 flex-1' : 'h-full')}>
         <div ref={documentScrollRef} className={cn(left ? 'h-full overflow-y-auto bg-background' : 'h-full overflow-y-auto px-6 py-5')}>
           {mapLayer}
-          <div className={cn(!left && 'max-w-[1180px] mx-auto')}>
+          <div>
             {left ? (
               <div className="flex flex-col">
                 <div className={cn('min-w-0', head ? 'px-4 pt-5 pb-[110px] sm:px-7' : 'px-4 pb-4 sm:px-6 sm:pb-6')}>

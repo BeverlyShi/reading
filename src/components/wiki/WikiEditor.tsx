@@ -57,6 +57,7 @@ import { createWikiLinkSuggestion } from './wikiLinkSuggestion';
 import { inferTopicRel, type ReferenceLibrary } from './wikiLinkCandidates';
 import { createSlashMenu, type SlashKind } from './slashMenu';
 import { listTypeInputRules } from './listTypeInputRules';
+import { ListKeys } from './listKeys';
 import { EditorBubbleMenu, MediaBubbleMenu } from './EditorBubbleMenu';
 import { TableControls } from './TableControls';
 import { TableKeys } from './tableActions';
@@ -397,6 +398,7 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
       suggestion,
       slashMenu,
       listTypeInputRules,
+      ListKeys,
       TableKeys,
       BlockCaret,
       Placeholder.configure({ placeholder: i18n.t('editor:editor.placeholder') }),
@@ -408,7 +410,7 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
     editorProps: {
       attributes: {
         // 版面与 WikiMarkdown 同源；outline-none 去掉 contenteditable 的聚焦框
-        class: 'prose prose-sm prose-neutral max-w-none outline-none [&_ul]:ps-6 [&_ol]:ps-6 [&_li]:ps-0.5 [&_li>p]:my-0 [&_li>p+p]:mt-2 [&_li>ul]:my-1 [&_li>ol]:my-1',
+        class: 'prose prose-sm prose-neutral wiki-lists max-w-none outline-none [&_ul]:ps-6 [&_ol]:ps-6 [&_li]:ps-0.5 [&_li>p]:my-0 [&_li>p+p]:mt-2 [&_li>ul]:my-1 [&_li>ol]:my-1',
       },
       handleDOMEvents: {
         copy: (view, event) => handleRefCopy(view, event, relRef.current, rootRef.current, citableRef.current),
@@ -581,7 +583,7 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
           批注态宽屏时这一栏伸到右边，右侧留出批注列 */}
       <div
         ref={setColumnEl}
-        className={cn('relative mx-auto max-w-[720px]', liveReview && (reviewSide ? 'max-w-none -mr-8' : 'max-w-none pr-10'))}
+        className={cn('relative mx-auto', liveReview && (reviewSide ? 'max-w-none -mr-8' : 'max-w-none pr-10'))}
         style={liveReview && reviewSide ? { paddingRight: MARGIN_COL + MARGIN_GAP } : undefined}
       >
         {liveReview && editor && !reviewSide && <LiveReviewBar editor={editor} live={liveReview} />}

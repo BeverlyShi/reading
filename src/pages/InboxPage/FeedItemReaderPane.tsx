@@ -423,7 +423,7 @@ export function FeedItemReaderPane({
       ) : (
         // 没正文的两种状态：版心与 ArticleReader 同宽（720px + 40/32 内边距），只放摘要与去浏览器看
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-[720px] px-8 py-10">
+          <div className="mx-auto w-full px-8 py-10">
             {fetchingContent ? (
               <p className="text-[13px] text-muted-foreground" role="status">{t('reader.fetchingContent')}</p>
             ) : (

@@ -54,7 +54,12 @@
     "bold": "Bold",
     "italic": "Italic",
     "link": "Link",
-    "ask": "Ask AI"
+    "ask": "Ask AI",
+    "blockType": "Block type",
+    "typeGroups": {
+      "text": "Text",
+      "block": "Lists & blocks"
+    }
   },
   "media": {
     "deleted": {
