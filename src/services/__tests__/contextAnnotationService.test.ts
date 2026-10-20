@@ -24,7 +24,10 @@ const { selectMock, invokeMock, chatCompleteMock, getSiliconflowKeyMock, embedCh
   embedChapterChunksMock: vi.fn().mockResolvedValue({ ok: 0, fail: 0 }),
 }));
 
-vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invokeMock(...args) }));
+vi.mock('@/platform', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/platform')>()),
+  invoke: (...args: unknown[]) => invokeMock(...args),
+}));
 vi.mock('../db', () => ({ getDb: vi.fn().mockResolvedValue({ select: selectMock }) }));
 vi.mock('../embeddingService', async () => {
   const actual = await vi.importActual<typeof import('../embeddingService')>('../embeddingService');

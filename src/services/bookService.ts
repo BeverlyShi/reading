@@ -6,7 +6,8 @@ import { getFileName } from './fileService';
 import { clampTitle } from '@/utils/titleUtils';
 import type { LightweightAiResult } from './lightweightAiService';
 import { isPodcastUrl, isUnsupportedPodcastUrl, resolvePodcastEpisode } from './podcast';
-import type { ParseSource } from './parsers/base';
+import { RemotePdfError, arxivIdOf, fetchArxivMeta, looksLikePdfUrl, normalizeArxivUrl, type ArxivMeta } from './remotePdf';
+import type { BookParser, ParseSource, QuickParseResult } from './parsers/base';
 import type { Book, BookProgress, ReaderSettings, Topic, TopicSource } from '@/types/book';
 import { READER_SETTINGS_DEFAULTS } from '@/types/book';
 import i18n, { type UiLanguage } from '@/i18n';
@@ -208,6 +209,42 @@ export async function updateArticleRawText(bookId: string, rawText: string): Pro
   );
 }
 
+/**
+ * 网址导入的 PDF：主进程下到 <数据目录>/pdfs/ 后按本地 PDF 解析。
+ * allowNotPdf：按网址形态猜是 PDF 的那条路，下下来不是 PDF 就返回 null，让调用方退回网页解析。
+ */
+async function downloadRemotePdf(url: string, allowNotPdf: boolean): Promise<string | null> {
+  try {
+    return await invoke<string>('download_remote_pdf', { url });
+  } catch (err) {
+    // 主进程抛的 message 过 IPC 会被包一层前缀，按包含判断
+    if (allowNotPdf && String((err as Error)?.message ?? err).includes('NOT_PDF')) return null;
+    throw err;
+  }
+}
+
+/** 远程 PDF 的兜底书名：arxiv 用编号，其他用网址里的文件名，再不行用域名 */
+function remotePdfFallbackTitle(url: string): string {
+  const arxivId = arxivIdOf(url);
+  if (arxivId) return `arXiv ${arxivId}`;
+  try {
+    const u = new URL(url);
+    const name = decodeURIComponent(u.pathname.split('/').pop() ?? '').replace(/\.pdf$/i, '').trim();
+    return name || u.hostname;
+  } catch {
+    return '';
+  }
+}
+
+interface ParsePlan {
+  /** 实际交给解析器的来源：远程 PDF 是下载后的本地路径，其余就是调用方传进来的 */
+  parseSource: ParseSource;
+  parser: BookParser;
+  parsed: QuickParseResult;
+  /** 远程 PDF 才有：标题作者的覆盖与兜底 */
+  remote: { arxivMeta: ArxivMeta | null; fallbackTitle: string } | null;
+}
+
 export async function importBook(
   source: ParseSource,
   onStatsReady?: (bookId: string, totalChars: number) => void,
@@ -217,41 +254,83 @@ export async function importBook(
   /** 收件箱收录时带上来源订阅源（迁移 v103）；本期只写不读，供日后「这篇从哪来的」溯源 */
   feedId?: string | null,
 ): Promise<Book> {
-  const filePath = source.path;
+  const inputPath = source.path;
+  const isUrlSource = inputPath.startsWith('http://') || inputPath.startsWith('https://');
+  const normalizedUrl = isUrlSource ? normalizeArxivUrl(inputPath) : inputPath;
 
-  if (isTauri()) {
+  const assertNotDuplicate = async (filePath: string) => {
+    if (!isTauri()) return;
     const db = await getDb();
-    const existing = await db.select<BookRow[]>(
-      'SELECT id FROM books WHERE file_path = ? LIMIT 1',
-      [filePath]
-    );
+    // 网址来源另按 source_url 查：远程 PDF 的 file_path 是本地下载路径，用户贴的网址只记在 source_url
+    const existing = isUrlSource
+      ? await db.select<BookRow[]>(
+          'SELECT id FROM books WHERE file_path = ? OR source_url = ? OR source_url = ? LIMIT 1',
+          [filePath, inputPath, normalizedUrl],
+        )
+      : await db.select<BookRow[]>('SELECT id FROM books WHERE file_path = ? LIMIT 1', [filePath]);
     if (existing.length > 0) throw new Error('DUPLICATE');
-  }
+  };
+  await assertNotDuplicate(inputPath);
 
   // BEV-250 链接类型识别分流：播客单集 → 转写链路；暂不支持的播客平台 → 明确报错；
   // 其余链接照旧走下方文章/文件解析。
-  if (source.type === 'path' && (isPodcastUrl(filePath) || isUnsupportedPodcastUrl(filePath))) {
-    return importPodcastEpisode(filePath);
+  if (source.type === 'path' && (isPodcastUrl(inputPath) || isUnsupportedPodcastUrl(inputPath))) {
+    return importPodcastEpisode(inputPath);
   }
 
-  const parser = getParser(source);
-  const parsed = await parser.quickParse(source);
+  // 网址指向 PDF（形态上就是，或抓下来才发现是）→ 下到本地，按本地 PDF 解析落库；
+  // 其余照旧：网址走文章解析，本地文件按扩展名选解析器。
+  const parseRemotePdf = async (localPath: string): Promise<ParsePlan> => {
+    // 同一篇的不同写法（abs/pdf）落同一个本地文件，再查一次防止两本书共用一个文件
+    await assertNotDuplicate(localPath);
+    const arxivId = arxivIdOf(normalizedUrl);
+    const metaTask = arxivId ? fetchArxivMeta(arxivId) : Promise.resolve(null);
+    const parseSource: ParseSource = { type: 'path', path: localPath };
+    const parser = getParser(parseSource);
+    const parsed = await parser.quickParse(parseSource);
+    return {
+      parseSource, parser, parsed,
+      remote: { arxivMeta: await metaTask, fallbackTitle: remotePdfFallbackTitle(normalizedUrl) },
+    };
+  };
+
+  const guessedPdfPath = source.type === 'path' && isUrlSource && looksLikePdfUrl(normalizedUrl)
+    ? await downloadRemotePdf(normalizedUrl, true)
+    : null;
+  let plan: ParsePlan;
+  if (guessedPdfPath) {
+    plan = await parseRemotePdf(guessedPdfPath);
+  } else {
+    const parser = getParser(source);
+    try {
+      plan = { parseSource: source, parser, parsed: await parser.quickParse(source), remote: null };
+    } catch (err) {
+      if (!(err instanceof RemotePdfError) || source.type !== 'path') throw err;
+      plan = await parseRemotePdf((await downloadRemotePdf(normalizedUrl, false))!);
+    }
+  }
+  const { parseSource, parser, parsed, remote } = plan;
 
   console.log(`[importBook] quickParse done format=${parsed.format} title="${parsed.title}" rawText=${parsed.rawText?.length ?? 0} chars seedText=${parsed.seedText?.length ?? 0} chars`);
 
   const id = crypto.randomUUID();
   const now = Date.now();
+  const filePath = parseSource.path;
 
   // format='article' 有两个来源：网页链接，以及本地 txt（复用 article 落库，见 parsers/txt.ts）。
   // 判据用「路径是不是 http(s)」而不是 format——否则本地 txt 会把磁盘路径写进 source_url，
   // 阅读器把它当「原文链接」展示/点开。
-  const isUrlSource = filePath.startsWith('http://') || filePath.startsWith('https://');
-  const fallback = parsed.format === 'article' && isUrlSource
-    ? (() => { try { return new URL(filePath).hostname; } catch { return ''; } })()
-    : getFileName(filePath).replace(/\.(epub|pdf|txt)$/i, '');
-  const title = clampTitle(parsed.title || fallback || '未知书名'); // i18n-exception: 落库的书名兜底值，不随界面语言变
+  const fallback = remote
+    ? remote.fallbackTitle
+    : parsed.format === 'article' && isUrlSource
+      ? (() => { try { return new URL(filePath).hostname; } catch { return ''; } })()
+      : getFileName(filePath).replace(/\.(epub|pdf|txt)$/i, '');
+  // arxiv 的 PDF 元数据常常没有标题或只是编号，官方接口查到的优先
+  const title = clampTitle(remote?.arxivMeta?.title || parsed.title || fallback || '未知书名'); // i18n-exception: 落库的书名兜底值，不随界面语言变
+  const author = remote?.arxivMeta?.author || parsed.author;
 
-  const sourceUrl = parsed.format === 'article' && isUrlSource ? filePath : null;
+  // 远程 PDF 记用户贴的原始网址：MCP 按用户传的网址 findBookBySourceUrl 查重
+  const sourceUrl = remote ? inputPath : parsed.format === 'article' && isUrlSource ? filePath : null;
 
   if (isTauri()) {
     const db = await getDb();
@@ -259,7 +338,7 @@ export async function importBook(
       `INSERT INTO books
          (id, file_path, title, author, language, cover_data, format, media_path, toc, created_at, source_url, feed_id)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, filePath, title, parsed.author, parsed.language,
+      [id, filePath, title, author, parsed.language,
        parsed.coverData, parsed.format, parsed.mediaPath ?? null, JSON.stringify(parsed.toc), now, sourceUrl,
        feedId ?? null]
     );
@@ -273,7 +352,7 @@ export async function importBook(
       ).catch(err => console.warn('[content_raw article]', err));
     }
 
-    parser.deepParse(source).then(async result => {
+    parser.deepParse(parseSource).then(async result => {
       if (result.scanError === 'SCANNED_PDF') {
         // 扫描版两分支的错误码保留：SCANNED_PDF 上层弹「无文字层」提示，低信息量书名不弹
         onDeepParseError?.(id, isLowInfoTitle(title) ? 'SCANNED_PDF_LOW_INFO' : 'SCANNED_PDF');
@@ -293,14 +372,14 @@ export async function importBook(
       console.warn('[deepParse]', err);
     });
   } else {
-    parser.deepParse(source).then(result => {
+    parser.deepParse(parseSource).then(result => {
       if (!result.scanError) onStatsReady?.(id, result.totalChars);
     }).catch(err => console.warn('[deepParse]', err));
   }
 
   return toBook({
     id, file_path: filePath, title,
-    author: parsed.author, language: parsed.language,
+    author, language: parsed.language,
     cover_data: parsed.coverData, format: parsed.format,
     media_path: parsed.mediaPath ?? null, source_url: sourceUrl,
     total_chars: null, toc: JSON.stringify(parsed.toc), created_at: now,
@@ -351,7 +430,19 @@ async function importPodcastEpisode(url: string): Promise<Book> {
  */
 export async function removeBook(id: string): Promise<void> {
   if (!isTauri()) return;
+  const db = await getDb();
+  const rows = await db.select<Array<{ file_path: string; format: string; source_url: string | null }>>(
+    'SELECT file_path, format, source_url FROM books WHERE id = ?',
+    [id],
+  );
   await invoke('delete_book_with_degrade', { input: { bookId: id } });
+  // 网址导入的 PDF 是下到 <数据目录>/pdfs/ 的副本，随书删掉；本地选择导入的 PDF 没有
+  // source_url，指向用户自己的原文件，不碰（主进程也只肯删 pdfs/ 里的文件，双保险）
+  const row = rows[0];
+  if (row?.format === 'pdf' && row.source_url) {
+    await invoke('remove_downloaded_pdf', { path: row.file_path })
+      .catch(err => console.warn('[removeBook] remove_downloaded_pdf', err));
+  }
 }
 
 export async function updateBookMeta(
@@ -641,7 +732,7 @@ export async function renameTopic(id: string, name: string): Promise<void> {
  * - 主题内书籍回到未归类（topic_id NULL / topic_source 'ai'，交还 AI 重聚类）；书本体与数据键在
  *   book_id，永不丢失
  * - 删 topics 行
- * 多表破坏性写需原子性，故不再在前端裸跑多条 execute（详见 src-tauri delete_topic_in_pool）。
+ * 多表破坏性写需原子性，故不再在前端裸跑多条 execute（详见 packages/core/src/commands 的 delete_topic_with_degrade）。
  */
 export async function deleteTopic(id: string): Promise<void> {
   if (!isTauri()) return;
@@ -664,6 +755,6 @@ export async function moveBookToTopic(
 ): Promise<void> {
   if (!isTauri()) return;
   // BEV-298 P1：跨 4 条 SQL 的多步写在连接池下无可靠事务（见 canvasService 手动事务注记），
-  // 整体搬入 Rust 单事务命令，语义与原前端实现逐句对应（详见 src-tauri move_book_in_pool）。
+  // 整体搬入主进程单事务命令，语义与原前端实现逐句对应（详见 packages/core/src/commands 的 move_book_to_topic）。
   await invoke('move_book_to_topic', { input: { bookId, topicId, source } });
 }

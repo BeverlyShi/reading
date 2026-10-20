@@ -40,15 +40,13 @@ vi.mock('pdfjs-dist', () => ({
   GlobalWorkerOptions: { workerSrc: '' },
 }));
 
-vi.mock('@tauri-apps/plugin-fs', () => ({
-  readFile: vi.fn().mockResolvedValue(new Uint8Array(0)),
-}));
-
 vi.mock('../src/services/db', () => ({
   getDb: vi.fn().mockResolvedValue({ select: (...args: unknown[]) => mockDbSelect(...args) }),
 }));
 
-vi.mock('@tauri-apps/api/core', () => ({
+vi.mock('@/platform', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/platform')>()),
+  readFile: vi.fn().mockResolvedValue(new Uint8Array(0)),
   invoke: (...args: unknown[]) => mockInvoke(...args),
 }));
 

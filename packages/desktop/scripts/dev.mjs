@@ -2,7 +2,7 @@
  * pnpm dev:electron — 开发时跑 Electron 版：起 vite（界面）+ esbuild 监听（主进程），
  * 主进程改了就重启 Electron，界面改了走 vite 热更新。
  *
- * 端口默认 1430（和 Tauri 开发版的 1420 错开，两个壳可以同时开），VITE_DEV_PORT 可改。
+ * 端口默认 1430（和预览 app 独占的 1420 错开，可以同时开），VITE_DEV_PORT 可改。
  */
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';

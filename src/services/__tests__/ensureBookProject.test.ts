@@ -12,9 +12,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 vi.mock('../env', () => ({ isTauri: () => true }));
 
 const invokeMock = vi.fn();
-vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invokeMock(...args) }));
 
-vi.mock('@tauri-apps/plugin-sql', async () => {
+vi.mock('@/platform', async importOriginal => {
   const { DatabaseSync } = await import('node:sqlite');
   const sqlite = new DatabaseSync(':memory:');
   class FakeDb {
@@ -31,7 +30,11 @@ vi.mock('@tauri-apps/plugin-sql', async () => {
       return sqlite.prepare(sql).all(...(params as never[])) as T;
     }
   }
-  return { default: FakeDb };
+  return {
+    ...(await importOriginal<typeof import('@/platform')>()),
+    openDatabase: () => FakeDb.load(),
+    invoke: (...args: unknown[]) => invokeMock(...args),
+  };
 });
 
 import { getDb } from '../db';

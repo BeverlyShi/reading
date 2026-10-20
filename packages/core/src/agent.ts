@@ -242,6 +242,11 @@ export interface AgentStartOptions {
   session: 'new' | { open: string };
   model: AgentModelId;
   apiKey?: string;
+  /**
+   * 主进程从钥匙串读好的 Key（provider → key，如 deepseek、siliconflow）。子进程不自己读钥匙串，
+   * 只用这一份，缺的按「未配置」处理
+   */
+  keys?: Record<string, string>;
   allowBash: boolean;
 }
 

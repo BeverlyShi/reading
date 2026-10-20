@@ -1,11 +1,10 @@
 /**
  * platform/types.ts — 界面能用的全部系统能力（平台层的接口）。
  *
- * 界面代码只认这里的形状，不直接碰 Tauri 或 Electron。两个壳各有一份实现
- * （tauri.ts / electron.ts），index.ts 按运行环境挑一份。换壳、加壳只动实现，不动业务。
+ * 界面代码只认这里的形状，不直接碰 Electron。实现两份：electron.ts（桌面壳）与
+ * browser.ts（浏览器预览 / 测试），index.ts 按运行环境挑一份。换壳只动实现，不动业务。
  *
- * 形状尽量贴着 Tauri 现有 API 定（命令名和参数原样沿用），这样 B1 只是换 import，
- * Electron 主进程按同名命令接住即可。
+ * 形状沿用换壳前 Tauri 的 API（命令名和参数原样保留），Electron 主进程按同名命令接住。
  */
 
 import type { SqlExecutor } from '@reading/core/db';
@@ -51,15 +50,17 @@ export interface ConfirmDialogOptions {
 export interface AppUpdate {
   version: string;
   body?: string;
+  /** 有值 = 这台机器上不能自动装（如 Mac 上 app 所在目录不可写），界面改给「去下载」，打开这个地址 */
+  manualDownloadUrl?: string;
   /** total 在服务端没给大小时为 0 */
   downloadAndInstall(onProgress: (downloaded: number, total: number) => void): Promise<void>;
 }
 
 export interface Platform {
-  /** 壳的名字：'tauri' | 'electron' | 'browser'（浏览器预览 / 测试） */
-  readonly shell: 'tauri' | 'electron' | 'browser';
+  /** 壳的名字：'electron' | 'browser'（浏览器预览 / 测试） */
+  readonly shell: 'electron' | 'browser';
 
-  /** 调主进程命令（命令名、参数与 Rust 命令一致） */
+  /** 调主进程命令（命令名、参数沿用换壳前的 Rust 命令） */
   invoke<T = unknown>(cmd: string, args?: Record<string, unknown>): Promise<T>;
   /** 订阅主进程推来的事件 */
   listen<T = unknown>(event: string, handler: (event: PlatformEvent<T>) => void): Promise<Unlisten>;

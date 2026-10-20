@@ -1,237 +1,173 @@
 # 发版流水线使用说明
 
-面向「要发一个新版本给别人用」的场景。打包在 GitHub 的机器上跑，本机不用装 Xcode 也不用等编译。
+面向「要发一个新版本给别人用」的场景。打包在 GitHub 的机器上跑，本机不用等打包。
 
-一次跑两个平台（矩阵，互不牵连，一个挂了另一个照出包）：
+发版分两段，中间隔一道人工确认：
 
-| 平台 | runner | 产物 |
+1. **构建**（`.github/workflows/release.yml`，推 tag 自动跑）：两个平台各出安装包，挂到 GitHub Release
+   草稿，并留档到 R2 的 `releases/<版本>/`。**这一段不影响任何用户**。
+2. **推广**（`.github/workflows/release-promote.yml`，手动跑）：把 `releases/<版本>/` 放进 R2 的 `latest/`——
+   官网下载按钮立刻拿到新包，已装的 app 下次查更新就会看到。
+
+| 平台 | runner | 命令 | 产物（`packages/desktop/release/`） |
+|---|---|---|---|
+| macOS | `macos-latest` | `pnpm --filter @reading/desktop dist:mac` | `ReadingWiki-<版本>-mac-universal.dmg` / `.zip`（各带 `.blockmap`）、`latest-mac.yml` |
+| Windows | `windows-latest` | `pnpm --filter @reading/desktop dist:win` | `ReadingWiki-<版本>-win-x64-Setup.exe`（带 `.blockmap`）、`latest.yml` |
+
+两个平台互不牵连（`fail-fast: false`），一个挂了另一个照出包。Mac 是 universal 包（Intel / Apple 芯片
+通用），ad-hoc 签名（没有 Apple 开发者账号），用户首次打开要在「系统设置 → 隐私与安全性」里放行；
+Windows 是 NSIS 一键安装、装到当前用户目录，未签名，暂标「测试版」。
+
+**仓库是 private，Releases 的附件外人下不了**，给别人的链接一律走 R2（`dl.readingwiki.com`）。
+
+---
+
+## 一、发一个版本
+
+### 1. 改版本号
+
+只改一处：`packages/desktop/package.json` 的 `"version"`。安装包文件名、更新清单、R2 目录、Release 标题
+都取它。tag 必须等于 `v` + 这个版本号，对不上流水线第一步就失败。
+
+> 官网几个 html 里的「当前版本 x.y.z」是手写的，推广完再改（见第 7 步）。
+
+### 2. 合入 main
+
+照常走分支 → PR → CI 绿 → 合入（见 CLAUDE.md）。
+
+### 3. 推 tag（触发构建）
+
+```bash
+git checkout main && git pull
+git tag v0.9.2
+git push origin v0.9.2
+```
+
+### 4. 等构建
+
+Actions 页的 `Release` 任务：先 `prepare`（定版本、建草稿 Release「深读 0.9.2」），再两个平台的 `build`
+并行。跑完后：
+
+- Releases 页有一个**草稿**，挂着两个平台的全部产物；
+- R2 `releases/0.9.2/` 有同样一套文件（R2 Secrets 没配就只有草稿）。
+
+### 5. 本机装一遍
+
+从 Release 草稿（或 `https://dl.readingwiki.com/releases/0.9.2/ReadingWiki-0.9.2-mac-universal.dmg`）
+下载装上，打开、助手能回复、读一本书，确认能用。
+
+### 6. 推广到 latest/
+
+```bash
+gh workflow run release-promote.yml -f version=0.9.2
+```
+
+（或网页：Actions → `Release Promote` → Run workflow，填版本号。）跑完看任务摘要，列出了写进 `latest/` 的
+每个文件。同时去 Releases 页把草稿的发布说明写好、点 **Publish release**（只是留档，对外分发不靠它）。
+
+- 某个平台的安装包不在 `releases/0.9.2/` 里就跳过该平台（比如 Windows 那格挂了，先只推 Mac）；
+  之后补上了再跑一次 promote 即可。
+- 安装包在、但清单缺了或清单引用的文件缺了，整次失败，`latest/` 一个文件都不动。
+- **回退**：对上一个版本再跑一次 promote。
+
+### 7. 官网切链接
+
+官网下载按钮指 `https://dl.readingwiki.com/latest/ReadingWiki-macOS.dmg`、
+`…/latest/ReadingWiki-Windows-Setup.exe`，版本文字改成新版本号（中英 4 个 html），合入后核对线上。
+
+---
+
+## 二、R2 布局
+
+**bucket**：`wenji-releases`，公开域名 `dl.readingwiki.com`（R2 → 设置 → 自定义域名）。
+
+| 对象路径 | 谁写 | 是什么 |
 |---|---|---|
-| macOS | `macos-latest` | `.dmg`（安装包）和 `.app`（应用本体），Intel / Apple Silicon 同一个包 |
-| Windows | `windows-latest` | NSIS 安装包 `*-setup.exe`，x64，装到当前用户目录（不用管理员权限） |
+| `releases/<版本>/ReadingWiki-<版本>-mac-universal.dmg` / `.zip`（+ `.blockmap`） | 构建 | Mac 留档；zip 是自动更新用的 |
+| `releases/<版本>/ReadingWiki-<版本>-win-x64-Setup.exe`（+ `.blockmap`） | 构建 | Windows 留档，也是 Windows 的更新包 |
+| `releases/<版本>/latest-mac.yml`、`latest.yml` | 构建 | electron-builder 原样清单，文件地址是相对文件名 |
+| `releases/<版本>-test/…` | 试跑 | 同上一套，见第四节 |
+| `latest/ReadingWiki-macOS.dmg` | 推广 | 官网 Mac 下载按钮 |
+| `latest/ReadingWiki-Windows-Setup.exe` | 推广 | 官网 Windows 下载按钮 |
+| `latest/latest-mac.yml`、`latest/latest.yml` | 推广 | 自动更新清单，已装的 app 读这里；文件地址改写成 `https://dl.readingwiki.com/releases/<版本>/<文件名>` |
+| `latest/version.json` | 推广 | `{"version":"0.9.2","tag":"v0.9.2"}` |
 
-产物有两个去处：GitHub Releases（草稿，留档 + 人工确认）和 Cloudflare R2（对外分发，官网下载按钮
-指的就是它）。**仓库是 private，Releases 的附件外人下不了**，所以给别人的链接一律走 R2。
+`latest/` 下的对象都带 `Cache-Control: public, max-age=300`（5 分钟）。
 
----
+清单改写由 `scripts/release/rewrite-update-yml.mjs` 做：只动 `url:` / `path:` 两种行，其余（sha512、size）
+原样；会核对清单里的 `version` 与要推广的版本一致，拒绝已经是绝对地址的清单（防止改两遍）。为什么要改写：
+electron-builder 写的是相对文件名，app 会把它拼在清单所在目录后面，也就是 `latest/<文件名>`，而安装包只在
+`releases/<版本>/`。
 
-## 一、发一个版本，五步
-
-### 1. 改版本号（三处必须一致）
-
-| 文件 | 改哪一行 |
-|---|---|
-| `package.json` | `"version": "1.0.0"` |
-| `src-tauri/tauri.conf.json` | `"version": "1.0.0"` |
-| `src-tauri/Cargo.toml` | `version = "1.0.0"` |
-
-> Release 的标题「问集 1.0.0」取的是 `src-tauri/tauri.conf.json` 里的版本号，别漏改这一处；
-> R2 的留档路径 `releases/<版本>/` 也取自它。改完 `Cargo.toml` 在 `src-tauri/` 下跑一次
-> `cargo metadata --format-version 1 > /dev/null` 把 `Cargo.lock` 里的版本号一起刷新。
->
-> 官网 `site/index.html` 里那行「当前版本 x.y.z」是手写的，发版时顺手改掉。
-
-### 2. 提交
-
-```bash
-git commit -am "chore: 发布 1.0.0"
-git push
-```
-
-### 3. 打 tag
-
-```bash
-git tag v1.0.0
-```
-
-tag 名字必须是 `v` 开头（`v1.0.0`），流水线只认这个前缀。
-
-### 4. 推 tag（这一步才真正触发打包）
-
-```bash
-git push origin v1.0.0
-```
-
-### 5. 看进度、发布
-
-- 打开仓库的 **Actions** 标签页，会看到一个叫 `Release` 的任务在跑，两个平台各一格。全程大约 15~30 分钟（编译 Rust 最慢；开了公证还要等 Apple 排队）。
-- 跑完后去 **Releases** 页，会看到一个**草稿（Draft）**版本，两个平台的产物都挂在下面；同时 R2 上的 `latest/` 已经被这一版覆盖（官网下载按钮立刻生效，不等你点 Publish）。
-- 自己先下载 dmg / exe 各装一遍确认没问题，把发布说明写好，再点 **Publish release**。发布之前外人看不到；觉得不对可以直接删掉草稿重来。
+老 Tauri 时代留下的 `latest/Wenji-*`、`latest/latest.json` 不删也不再更新（没有存量用户）。
 
 ---
 
-## 二、Secrets 清单（配了才会签名，不配也能打包）
+## 三、Secrets 清单
 
-不配任何 Secret 也能跑完，只是产出的是**未签名**的包：自己电脑上能装，别人下载后 macOS 会弹「无法验证开发者」。要给别人用就得配下面这些。
-
-配置位置：仓库 **Settings → Secrets and variables → Actions → New repository secret**。
-
-| 名字 | 是什么 | 从哪拿 |
-|---|---|---|
-| `APPLE_CERTIFICATE` | 签名证书本身（文本形式） | 钥匙串里找到 **Developer ID Application** 证书 → 右键导出为 `.p12` → 终端里 `base64 -i 证书.p12 \| pbcopy` → 粘贴 |
-| `APPLE_CERTIFICATE_PASSWORD` | 上一步导出 `.p12` 时设的密码 | 你自己设的那个 |
-| `APPLE_SIGNING_IDENTITY` | 用哪个身份签名 | 形如 `Developer ID Application: 张三 (A1B2C3D4E5)`；终端 `security find-identity -v -p codesigning` 能列出来，整行引号里的内容照抄 |
-| `APPLE_ID` | 开发者账号邮箱 | 你登录 developer.apple.com 用的邮箱 |
-| `APPLE_PASSWORD` | **App 专用密码**（不是账号登录密码） | appleid.apple.com → 登录 → 「登录与安全」→「App 专用密码」→ 生成一个，形如 `abcd-efgh-ijkl-mnop` |
-| `APPLE_TEAM_ID` | 团队编号，10 位字母数字 | developer.apple.com → Membership（会员详情）页上的 Team ID |
-| `TAURI_SIGNING_PRIVATE_KEY` | 自动更新用的签名私钥 | **必配**（自动更新上线后），填 `~/.tauri/wenji.key` 的全文，见下面第三节 |
-| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | 上面这把私钥的密码 | 本项目的私钥没设密码，**不用配** |
-
-几点说明：
-
-- **证书和公证是两件事**：证书（前三项）解决「包是谁签的」，公证（中间三项）解决「Apple 认不认这个包」。只配证书不配公证也能跑，但用户首次打开仍可能被拦。
-- 只要 `APPLE_CERTIFICATE` 没配，签名和公证会整组跳过，流水线照样绿。
-- Secret 存进去之后**看不到原文**，只能覆盖重填。
-
----
-
-## 二·五、R2 分发（官网下载按钮指的地方）
-
-仓库是 private，GitHub Releases 的附件外人下不了，所以官网的下载链接指向 Cloudflare R2 的
-公开域名。流水线在 tauri-action 之后多跑一步，把包按下面的布局传上去。
-
-**bucket**：`wenji-releases`
-
-| 对象路径 | 是什么 |
-|---|---|
-| `releases/<版本>/<原文件名>` | 留档，按版本号分目录，永不覆盖（版本号取 `tauri.conf.json`） |
-| `latest/ReadingWiki-macOS.dmg` | 最新 macOS 包，固定地址，每次发版覆盖 |
-| `latest/ReadingWiki-Windows-Setup.exe` | 最新 Windows 安装包，同上 |
-| `latest/version.json` | `{"version":"0.9.0","tag":"v0.9.0"}`，给官网/更新检查读 |
-| `latest/latest.json` | 自动更新清单，已装的 app 读的就是它（格式见第三节） |
-
-`latest/` 下的对象带 `Cache-Control: public, max-age=300`（5 分钟），发版后不用等太久就能拿到新包。
-
-需要三个 Secret，都在 Cloudflare 控制台拿（**R2 → 管理 API 令牌 → 创建 API 令牌**，权限选
-「对象读写」并限定到 `wenji-releases` 这一个 bucket）：
+配置位置：仓库 **Settings → Secrets and variables → Actions**。
 
 | 名字 | 是什么 | 从哪拿 |
 |---|---|---|
 | `R2_ACCOUNT_ID` | Cloudflare 账号 ID | R2 概览页右侧，或 S3 兼容端点 `https://<账号ID>.r2.cloudflarestorage.com` 里那一段 |
-| `R2_ACCESS_KEY_ID` | 令牌的 Access Key ID | 创建令牌时给一次 |
-| `R2_SECRET_ACCESS_KEY` | 令牌的 Secret Access Key | 同上，**只显示一次**，当场存好 |
+| `R2_ACCESS_KEY_ID` | R2 API 令牌的 Access Key ID | R2 → 管理 API 令牌 → 创建（权限「对象读写」，限定到 `wenji-releases`），创建时给一次 |
+| `R2_SECRET_ACCESS_KEY` | 同一令牌的 Secret Access Key | 同上，**只显示一次**，当场存好 |
 
-三个都不配也不会红：上传那步的 `if` 判到 `R2_ACCESS_KEY_ID` 为空就整步跳过，只出 Releases 草稿。
+- 构建：三个都不配也不会红，只跳过 R2 上传，产物只在 Release 草稿里。
+- 推广：没配直接失败（推广就是写 R2）。
+- `GITHUB_TOKEN` 是 Actions 自带的，不用配。
 
-bucket 还要接一个公开访问的域名（R2 → 设置 → 自定义域名）：`dl.readingwiki.com`，官网
-`site/index.html` 里的下载链接已指向它。官网本身托管在 Cloudflare Pages（连 GitHub 仓库，输出目录
-`site`，无构建命令），绑 `readingwiki.com`。
+**不再需要的**：Tauri 时代的 `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
+（更新器签名私钥）和 `APPLE_*` 一组（Mac 现在是 ad-hoc 签名）。Secrets 里留着无害，可以删。
+但 **`~/.tauri/wenji.key` 这把私钥本身请保留备份**（密码管理器 / 离线介质）：万一要给装着老 Tauri 版的人
+推一次更新，只有它签的包能被老版本接受。
 
----
-
-## 三、自动更新
-
-已装的 app 自己发现新版、下载、装上、重启。更新源同样是 R2（private 仓库的 Releases 外人下不了）。
-
-### 签名密钥（最要紧的一件事）
-
-更新包必须用一把固定的私钥签名，app 里写死了对应的公钥，验不过的包一律拒装。
-
-- 私钥：`~/.tauri/wenji.key`（开发者本机，无密码）。
-- 公钥：写死在 `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`。
-- CI 用的 Secret：`TAURI_SIGNING_PRIVATE_KEY` = 私钥文件的**全文**（`cat ~/.tauri/wenji.key | pbcopy`）；
-  密码那个 Secret 不用配（这把私钥没设密码）。
-
-> **私钥丢了 = 所有已装的 app 永远收不到更新**。换一把新的，老版本验签一律失败，只能让每个用户
-> 自己去官网重下重装。**务必另存一份备份**（密码管理器 / 离线介质），别只躺在这一台机器的
-> `~/.tauri/` 里。
-
-### 清单长什么样
-
-地址固定在 `https://dl.readingwiki.com/latest/latest.json`（app 里写死，见 `plugins.updater.endpoints`）：
-
-```json
-{
-  "version": "0.9.1",
-  "notes": "问集 0.9.1",
-  "pub_date": "2026-09-12T10:00:00Z",
-  "platforms": {
-    "darwin-aarch64": { "signature": "…", "url": "https://dl.readingwiki.com/releases/0.9.1/ReadingWiki.app.tar.gz" },
-    "darwin-x86_64":  { "signature": "…", "url": "…（同一个 universal 包）" },
-    "darwin-universal": { "signature": "…", "url": "…" },
-    "windows-x86_64": { "signature": "…", "url": "https://dl.readingwiki.com/releases/0.9.1/ReadingWiki_0.9.1_x64-setup.exe" }
-  }
-}
-```
-
-- macOS 更新走 `.app.tar.gz`（原地替换 `.app`），不是 dmg；dmg 只给人手动下载装。
-- Windows 更新就是那个 `*-setup.exe`，`installMode: passive` = 静默装完自己重启。
-
-### 谁生成它
-
-`scripts/release/updater-manifest.mjs`，两个子命令：
-
-1. `fragment` — 每个平台的 build job 跑一次，在自己的 bundle 目录里找更新器产物和 `.sig`，
-   产出该平台的 `platforms` 片段，用 artifact 传出去；
-2. `merge` — 独立的 `manifest` job（`needs: build`）把两个片段合成 `latest.json` 传到 R2。
-
-**为什么要等两个平台都成功**：清单是一份整体，只发一半等于给另一半平台的用户推一个下不动的
-地址，更新会一直失败。所以 macOS 那格挂了，Windows 的清单也不会发。
-
-tauri-action 自己也能生成一份清单（`includeUpdaterJson`），但它写的地址指向 private 仓库的
-Releases 附件，用户下不动，所以关掉了。
-
-### app 那边的行为
-
-- 启动 8 秒后静默查一次（`src/hooks/useUpdateCheck.ts`）。有新版只弹一条 toast「问集有新版本 x.y.z」，
-  点「查看」才出更新弹窗；点「稍后」本次运行不再提示，重开 app 会再问。
-- 设置面板（阅读器右上角齿轮）底部有「关于」：当前版本 + 手动「检查更新」，能区分「已是最新版本」
-  和「检查失败，稍后再试」。
-- **开发态和浏览器预览一律不查**（`pnpm dev` 装不上更新包，查了也白查）。
-
-### 第一次带自动更新的版本是 0.9.1
-
-更新器是 0.9.1 才加进去的，**0.9.0 装机的用户收不到任何提示**——他们的 app 里根本没有更新器。
-这批人只能手动去官网重下一次。从 0.9.1 起才是自动的。
+将来有了 Apple 开发者账号要正式签名公证，再在 `release.yml` 的 Mac 打包步骤加证书相关 env
+（electron-builder 认 `CSC_LINK` / `CSC_KEY_PASSWORD` / `APPLE_ID` 等），并把 `electron-builder.yml` 的
+`identity: "-"` 去掉。
 
 ---
 
-## 四、手动触发（试跑、补发）
+## 四、试跑（不打正式 tag）
 
-不想真打一个正式 tag，或者想在开发分支上先试一次：
+规则只看 ref：**在 tag 上跑 = 正式；在分支上跑 = 试跑**。
 
 ```bash
-gh workflow run release.yml --ref <分支名> -f tag=v0.9.0-test
+gh workflow run release.yml --ref <分支名>
 ```
 
-- `--ref` 指定用哪个分支的代码。
-- `-f tag=` 指定给这次产物挂的 tag 名（会自动创建）。测试就用 `-test` 之类的后缀，跟正式版本区分开。
-- 也可以在网页上操作：Actions → 左侧选 `Release` → 右上角 **Run workflow**。
-- 试跑完记得把草稿 Release 和测试 tag 删掉，别留在仓库里。
+试跑不建 Release，只把产物传到 R2 `releases/<版本>-test/`（同一版本每次试跑覆盖），和正式版分开。下载：
+`https://dl.readingwiki.com/releases/0.9.2-test/ReadingWiki-0.9.2-mac-universal.dmg`。
+`-test` 目录不能推广（promote 会拒绝）。R2 Secrets 没配时试跑只能看日志，拿不到包。
+
+试跑用的是 `--ref` 那个分支上的 workflow 文件，所以改 `release.yml` 本身也能先在分支上验。
+`release-promote.yml` 只能对已存在的版本跑，改它之后可以对某个已推广的版本再推一次来验证（结果不变）。
+
+要补发某个已有 tag（比如 Windows 那格挂了想整体重跑）：Actions 页 Re-run failed jobs；或
+`gh workflow run release.yml --ref v0.9.2`。附件按同名覆盖。
 
 ---
 
 ## 五、常见失败与处理
 
-### 证书密码错
+### prepare 报「tag 是 vX，但版本是 Y」
 
-日志里出现 `security: SecKeychainItemImport: MAC verification failed` 或导入证书那步失败。
+忘了改 `packages/desktop/package.json` 的版本，或 tag 打错。删掉 tag（`git push origin :refs/tags/v0.9.2`
++ `git tag -d v0.9.2`），改好版本合入 main 后重打。
 
-→ `APPLE_CERTIFICATE_PASSWORD` 和导出 `.p12` 时设的密码对不上。重新导出一次证书，密码用简单点的，两个 Secret 一起更新（base64 内容也要重贴）。
+### 「缺少产物 …」
 
-### 公证被拒
+electron-builder 的产物名和流水线核对的名字对不上（改过 `electron-builder.yml` 的 `artifactName`？）。
+日志里会列出 `release/` 里实际有什么。两边要一起改，推广流程里的名字也一样（`release-promote.yml`）。
 
-日志里 `notarytool` 返回 `Invalid` 或 `Rejected`。Apple 只说「不通过」，具体原因要单独查：
+### stage 那步下载失败
 
-```bash
-xcrun notarytool log <日志里给的 submission-id> \
-  --apple-id <你的邮箱> --password <App 专用密码> --team-id <TeamID>
-```
+`packages/desktop/scripts/stage.mjs` 会从 GitHub 下载 ripgrep、用 npm 拉原生包的其它架构版本。网络抖动
+直接 Re-run failed jobs。报「ripgrep 校验失败」说明下载内容不对，不要改 sha256 绕过，先查原因。
 
-常见原因：用了错误类型的证书（必须是 **Developer ID Application**，不是 Development 或 Distribution）、App 专用密码过期、Team ID 填错。
+### 一个平台挂了，另一个没事
 
-### Rust 编译超时
-
-任务卡在编译，跑满 60 分钟被掐断。
-
-→ 一般是缓存没命中（第一次跑、或改了依赖）导致全量编译。**先直接重跑一次**（Actions 页面右上角 Re-run failed jobs），第二次有缓存通常十几分钟就过。连续两次都超时再考虑调大 `release.yml` 里的 `timeout-minutes`。
-
-### Windows 那格挂了，macOS 没事
-
-矩阵 `fail-fast: false`，两个平台互不牵连——重跑失败的那格即可（Actions 页右上角 Re-run
-failed jobs），已经成功的那格产物还在。
-
-Windows 侧常见的是原生依赖编译不过（keyring 的 `windows-native` 等）。日志里找第一个
-`error:` 开头的 Rust 报错，不在最后几行。
+重跑失败的那格即可（Actions 页右上角 Re-run failed jobs），附件按同名覆盖。也可以先只推广成功的那个平台。
 
 ### 其他
 

@@ -15,17 +15,6 @@ import { DatabaseSync } from 'node:sqlite';
 import { MIGRATIONS, migrate } from '../db';
 
 vi.mock('../env', () => ({ isTauri: () => true }));
-// BEV-298 P1：moveBookToTopic 已搬入 Rust 单事务命令，测试里把 invoke 路由到
-// SQL 语义镜像（moveBookRustMock），继续驱动内存库的真实数据变化
-vi.mock('@tauri-apps/api/core', () => ({
-  invoke: async (cmd: string, args?: Record<string, unknown>) => {
-    if (cmd === 'move_book_to_topic') {
-      const { simulateMoveBookToTopic } = await import('./moveBookRustMock');
-      return simulateMoveBookToTopic((args as { input: import('./moveBookRustMock').MoveBookInput }).input);
-    }
-    return undefined;
-  },
-}));
 // bookService 顶层 import parsers/fileService（epubjs/pdfjs/插件），测试不触达，挡掉避免加载
 vi.mock('../parsers', () => ({ getParser: () => { throw new Error('not used in test'); } }));
 vi.mock('../fileService', () => ({ getFileName: (p: string) => p.split('/').pop() ?? p }));
@@ -44,7 +33,9 @@ vi.mock('../httpClient', () => ({
   }),
 }));
 
-vi.mock('@tauri-apps/plugin-sql', async () => {
+// 平台层：数据库换成内存库；BEV-298 P1：moveBookToTopic 已搬入主进程单事务命令，invoke 路由到
+// SQL 语义镜像（moveBookRustMock），继续驱动内存库的真实数据变化
+vi.mock('@/platform', async importOriginal => {
   const { DatabaseSync } = await import('node:sqlite');
   const sqlite = new DatabaseSync(':memory:');
   class FakeDb {
@@ -61,7 +52,17 @@ vi.mock('@tauri-apps/plugin-sql', async () => {
       return sqlite.prepare(sql).all(...(params as never[])) as T;
     }
   }
-  return { default: FakeDb };
+  return {
+    ...(await importOriginal<typeof import('@/platform')>()),
+    openDatabase: () => FakeDb.load(),
+    invoke: async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === 'move_book_to_topic') {
+        const { simulateMoveBookToTopic } = await import('./moveBookRustMock');
+        return simulateMoveBookToTopic((args as { input: import('./moveBookRustMock').MoveBookInput }).input);
+      }
+      return undefined;
+    },
+  };
 });
 
 import { getDb } from '../db';

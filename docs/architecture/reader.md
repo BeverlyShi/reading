@@ -52,7 +52,7 @@
 ## YouTube 来源文章播放
 
 - `ArticleReader` 用 `services/youtube.ts` 从 `sourceUrl` 识别视频 ID，在正文上方挂独立的 `YouTubePlayer`；切换资料通过 key 卸载旧播放器，不把 iframe 写进正文。
-- Tauri 通过 `get_youtube_player_url` 获取本地 HTTP 包装页地址；`src-tauri/src/youtube_player.rs` 只接收合法视频 ID，返回固定 HTML，内嵌官方 YouTube 播放器。HTTP 包装页让 WebView 自动提供 Referer，避免直接从 `tauri://` 页面嵌入缺少来源；浏览器预览直接使用官方 embed。
+- 桌面 app 通过 `get_youtube_player_url` 获取本地 HTTP 包装页地址；`packages/desktop/src/localServer.ts` 的 `/youtube/<id>` 只接收合法视频 ID，返回固定 HTML，内嵌官方 YouTube 播放器。HTTP 包装页让 WebView 自动提供 Referer，避免直接从 `app://` 页面嵌入缺少来源；浏览器预览直接使用官方 embed。
 - 复用本地插件服务端口 17872–17876，主应用 CSP 仅为 frame-src 增加这五个回环地址。包装页有独立 CSP，无 App IPC、导入 token 或用户正文。播放器不自动播放，提供 YouTube 原链接；服务失败不阻塞阅读，YouTube 自身的登录或禁嵌提示由官方播放器显示。
 - 浏览器实测播放器加载成功，但点击播放触发 YouTube 登录／非机器人确认，未验证完整播放；macOS 正式版 WKWebView 播放仍需实测。未实现离线播放、字幕抓取或同步。
 

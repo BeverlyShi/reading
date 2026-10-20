@@ -13,7 +13,7 @@ import { describe, it, expect, beforeAll, vi } from 'vitest';
 
 vi.mock('../env', () => ({ isTauri: () => true }));
 
-vi.mock('@tauri-apps/plugin-sql', async () => {
+vi.mock('@/platform', async importOriginal => {
   const { DatabaseSync } = await import('node:sqlite');
   const sqlite = new DatabaseSync(':memory:');
   class FakeDb {
@@ -30,7 +30,10 @@ vi.mock('@tauri-apps/plugin-sql', async () => {
       return sqlite.prepare(sql).all(...(params as never[])) as T;
     }
   }
-  return { default: FakeDb };
+  return {
+    ...(await importOriginal<typeof import('@/platform')>()),
+    openDatabase: () => FakeDb.load(),
+  };
 });
 
 import { getDb } from '../db';
