@@ -28,7 +28,7 @@ import { useWikiStore } from '@/stores/wikiStore';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 import { BLOCK_CLASS, gridClass } from './wikiBlockStyles';
-import { WikiInlineImage } from './WikiInlineImage';
+import { ImageView, imageBlockDropPlugin } from './imageBlock';
 import { InteractiveModuleView } from './InteractiveModuleView';
 import { useWikiEditorContext } from './wikiEditorContext';
 import { openEditorsFor } from './citeSource';
@@ -512,24 +512,6 @@ function CitationView(props: NodeViewProps) {
   );
 }
 
-// ── 图片 ──────────────────────────────────────────────────────────────────
-
-function ImageView({ node, selected }: NodeViewProps) {
-  const { rel } = useWikiEditorContext();
-
-  return (
-    <NodeViewWrapper as="span" className={`inline ${selected ? SELECTED_RING : ''}`}>
-      <span contentEditable={false}>
-        <WikiInlineImage
-          src={String(node.attrs.src ?? '')}
-          alt={node.attrs.alt == null ? undefined : String(node.attrs.alt)}
-          pageRel={rel}
-        />
-      </span>
-    </NodeViewWrapper>
-  );
-}
-
 // ── 装配 ──────────────────────────────────────────────────────────────────
 
 /** 节点名 → NodeView。转换层加了新节点而这里没配，就自动退回朴素渲染，不会漏装。 */
@@ -553,9 +535,18 @@ const NODE_VIEWS: Record<string, () => ReturnType<typeof ReactNodeViewRenderer>>
  */
 type Extendable = { name: string; extend: (config: Record<string, unknown>) => unknown };
 
+/** 只在编辑器里要的插件，挂在对应节点上（不另加扩展，名单与顺序保持和转换层一致） */
+const NODE_PLUGINS: Record<string, () => ReturnType<typeof imageBlockDropPlugin>[]> = {
+  // 图片拖到段落之间
+  image: () => [imageBlockDropPlugin()],
+};
+
 export const wikiEditorExtensions = wikiMarkdownExtensions.map(extension => {
   const make = NODE_VIEWS[extension.name];
   if (!make) return extension;
+  const plugins = NODE_PLUGINS[extension.name];
   // 扩展表是各种节点/扩展的联合类型，各自的 extend 签名不互相兼容，这里按最小形状收口
-  return (extension as unknown as Extendable).extend({ addNodeView: make }) as typeof extension;
+  return (extension as unknown as Extendable).extend(
+    plugins ? { addNodeView: make, addProseMirrorPlugins: plugins } : { addNodeView: make },
+  ) as typeof extension;
 });
