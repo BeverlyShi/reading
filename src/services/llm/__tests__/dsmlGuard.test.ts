@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * dsmlGuard 单测 —— 样本取自线上泄漏截图（2026-07-05，书籍问答「第一周到第八周」）：
  * 模型把 4 个 search_books 调用写成走样 DSML 标记，服务端未解析、当正文流出。

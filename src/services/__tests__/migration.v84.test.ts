@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * migration.v84.test.ts — 画布组件库表的迁移冒烟（画布交互重构 · 批 2）
  *

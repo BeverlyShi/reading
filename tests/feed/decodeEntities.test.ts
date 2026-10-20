@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * 收件箱 · HTML 实体解码
  *

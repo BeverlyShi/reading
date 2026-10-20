@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * migratePageRelations.test.ts — 页头去掉「页面关系」（需求四）的存量迁移：
  * parent 换成 topic、空 relations 整块删掉、非空关系搬进正文末尾「相关」一行、原生主题页、

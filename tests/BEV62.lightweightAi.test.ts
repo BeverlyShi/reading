@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * BEV-62 — 轻量 AI Pipeline 单元测试（G1-G6）
  *

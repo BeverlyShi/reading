@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * migration.v61.test.ts — C1 结构感知切块：paragraph_chunks.struct_group_id 列迁移冒烟
  *

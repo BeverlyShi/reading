@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * 单独一行的图片要包进段落：否则文档不合 schema，正文这一层回车分段、插空行都会报错。
  */

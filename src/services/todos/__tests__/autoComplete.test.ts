@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
 import { buildWikiIndex, type WikiIndex } from '@/services/wiki/wikiIndex';

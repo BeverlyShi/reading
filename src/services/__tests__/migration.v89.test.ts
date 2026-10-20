@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * migration.v89.test.ts — 写作卡片「收起」列的迁移冒烟（卡片引用与关联卡 · 批 1）
  *

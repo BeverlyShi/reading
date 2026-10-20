@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { buildWikiIndex } from '@/services/wiki/wikiIndex';
 import { buildKnowledgeUsage, topicsUsingKnowledge } from '../knowledgeUsage';

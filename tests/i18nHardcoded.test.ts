@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * i18nHardcoded.test.ts — 界面写死中文的守门测试（规范见 docs/architecture/design-spec.md §8「界面语言（i18n）」）
  *

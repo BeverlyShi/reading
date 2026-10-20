@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * 收件箱 · 发现页表格的行（发现页表格化方案 §3）
  *

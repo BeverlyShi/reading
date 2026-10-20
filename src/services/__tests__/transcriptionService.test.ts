@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * transcriptionService.test.ts — BEV-215 清洗红线①（句子边界守恒）回归。
  * 校验 boundariesPreserved：唯有「返回 idx 集合 == 原 idx 集合」才放行清洗，否则回退原始转写。

@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * readSectionService.test.ts — BEV-321 read_section 服务层测试。
  * 覆盖模式A/B、编号边界、maxChars 截断、不存在数据处理。

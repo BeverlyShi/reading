@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * migration.v86.test.ts — 画布模板区域表的迁移冒烟（画布布局模板 · 批 2）
  *

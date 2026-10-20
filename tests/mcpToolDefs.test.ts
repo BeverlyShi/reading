@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * 工具清单只有一份来源（`@reading/core/tools` 的 defs.ts）。
  *

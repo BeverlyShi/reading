@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * transcriptReadService.test.ts — BEV-217 时间块分组回归。
  * groupIntoBlocks 决定阅读面板「按时间块呈现 + 点段跳播」的最小单位。

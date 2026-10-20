@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * 收件箱 · feeds / feed_items 读写
  *

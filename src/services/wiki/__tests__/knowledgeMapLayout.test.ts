@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { GRAPH_NODE_GAP } from '../graphNodeMetrics';
 import { COLUMN_GAP, MIN_ROW_WIDTH, ROW_GAP, calculateKnowledgeLayout, type KnowledgeLayoutInput } from '../knowledgeMapLayout';

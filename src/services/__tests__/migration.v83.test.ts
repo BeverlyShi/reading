@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * migration.v83.test.ts — 画布写作卡片表的迁移冒烟（画布交互重构 · 批 1）
  *

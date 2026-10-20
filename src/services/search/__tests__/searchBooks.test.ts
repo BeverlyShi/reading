@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * searchBooks.test.ts — 书内语义检索适配（BEV-363）+ 直读命中透传（BEV-377 P0-1）
  *

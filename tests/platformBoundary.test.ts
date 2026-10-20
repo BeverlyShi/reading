@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * platformBoundary.test.ts — 平台层守门测试。
  *

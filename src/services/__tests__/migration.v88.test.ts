@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * migration.v88.test.ts — 写作卡片媒体登记表的迁移冒烟（写作卡片内嵌媒体块 · 批 1）
  *

@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * migrateTopicNote.test.ts — 存量主题正文转成工作台里的一篇文档：转出来的文件、清空后的主题、已迁过不再动盘。
  */

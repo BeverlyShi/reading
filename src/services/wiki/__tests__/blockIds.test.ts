@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * blockIds.test.ts — 段落级块 id 的读写口径（段落引用 · 形态二）
  *

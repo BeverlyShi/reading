@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * todoStore.test.ts — 待办的加载、串行写盘、外部改动合并与撤销（工作台首页 · 批 2）
  */

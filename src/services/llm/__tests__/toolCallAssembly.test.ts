@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * llm/__tests__/toolCallAssembly.test.ts — 流式 tool_call 分片累积器单测
  *

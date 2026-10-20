@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * migration.v74_v78.test.ts — 大纲 2.0 数据模型地基（阶段 1）的迁移冒烟
  *

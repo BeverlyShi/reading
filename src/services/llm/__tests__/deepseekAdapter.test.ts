@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * llm/__tests__/deepseekAdapter.test.ts — DeepSeek 适配器单测
  *

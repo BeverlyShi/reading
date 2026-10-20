@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * wikiMarkdownRoundtrip.test.ts — 所见即所得编辑器的 markdown 往返保真（wiki 编辑器 · 批 1）
  *

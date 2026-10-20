@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { deleteMaterialFolder, EMPTY_TOPIC_MATERIALS, exceedsFolderDepth, folderDepth, moveTopicMaterials, saveMaterialFolder, validateTopicMaterials, type TopicMaterials } from '../topicMaterials';
 import { parseNativeTopic, serializeNativeTopic } from '../nativeTopic';

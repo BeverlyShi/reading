@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * digestLead.test.ts — 速递目录的预览文字：取第一个标题之前的那段（今日总结段），去掉角标与标记。
  */

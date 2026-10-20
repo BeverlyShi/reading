@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import {
   buildWikiIndex, isLegacySourceRel, labelModules, linkSignature, pageLinkSignature, pageTypeOf, updateWikiIndexPage, withLegacySourcePages,

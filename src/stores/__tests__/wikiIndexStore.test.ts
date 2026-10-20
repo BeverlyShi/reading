@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { listTree, readFile, type WikiEntry } from '@/services/wiki/wikiService';
 import { useWikiStore } from '../wikiStore';

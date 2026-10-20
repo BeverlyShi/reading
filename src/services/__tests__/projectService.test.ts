@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * projectService.test.ts — 项目落库层验收（BEV-176 / B-2 · D1）
  *

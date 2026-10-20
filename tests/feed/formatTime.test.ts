@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * 收件箱 · 列表时间的说法
  *

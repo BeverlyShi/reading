@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * reading-mcp 无头侧的「app 没开」文案（工具面 V2 · 批 0）。
  *

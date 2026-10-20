@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * semanticSearchService.test.ts — BEV-377 第二步：混合检索（RRF）+ 短文档直读
  *

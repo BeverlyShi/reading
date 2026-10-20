@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * i18nLocales.test.ts — 中英文案对齐（规范见 docs/architecture/design-spec.md §8「界面语言（i18n）」）
  *

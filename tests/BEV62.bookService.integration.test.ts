@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * bookService 导入链路集成测试（原 BEV-62 G7）
  *

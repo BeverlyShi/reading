@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { buildRelationMap, describeMapEdge } from '../relationMap';
 import { buildWikiIndex } from '../wikiIndex';

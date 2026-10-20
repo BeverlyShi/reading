@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * canvasCardDocs.test.ts — 画布写作卡片的数据层验收（画布交互重构 · 批 1）
  *

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import { topicMembers } from '@/services/wiki/topicRegions';
 import { topicListing, type TopicListRow } from '../topicListing';

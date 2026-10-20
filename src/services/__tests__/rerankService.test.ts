@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * rerankService.test.ts — 精排服务单元测试（BEV-328）
  */

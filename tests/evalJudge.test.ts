@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * 评测台判定（packages/mcp/src/eval/judge.ts）。
  *

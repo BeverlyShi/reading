@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * deriveProgress.test.ts — BEV-216 转写进度事件 → 卡片视图态映射回归。
  * 保证「解析中」卡显示的是**真实事件**派生的进度/文案（非假动画）。

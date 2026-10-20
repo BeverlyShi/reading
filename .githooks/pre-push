@@ -69,7 +69,7 @@ test_failed() {
 }
 
 SRC_PATTERN='\.(ts|tsx|js|jsx|mjs|cjs)$'
-FULL_PATTERN='(^|/)(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig[^/]*\.json|vitest\.config\.[cm]?[jt]s|vite\.config\.[cm]?[jt]s|test-setup\.ts)$|^\.githooks/|^\.github/'
+FULL_PATTERN='(^|/)(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig[^/]*\.json|vitest\.config\.[cm]?[jt]s|vite\.config\.[cm]?[jt]s|test-setup[^/]*\.ts)$|^\.githooks/|^\.github/'
 
 FULL_REASON=""
 if [ -n "${FULL_TESTS:-}" ]; then
