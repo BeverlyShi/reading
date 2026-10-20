@@ -1,5 +1,5 @@
 # 最小 CI 门禁：类型检查 + ESLint 门禁 + 单元测试。
-# 不碰 Tauri/Rust 打包（重，签名打包是独立规划项，见 docs/architecture/build-release.md）。
+# 不打安装包（Electron 打包在 release.yml，见 docs/architecture/build-release.md）。
 # 定位：合并前的机器兜底——本地自检（/wrap-up、code-writer 自查）可能被跳过或谎报，这里绕不过去；
 # 与本地 .githooks/pre-push 分工：pre-push 先拦一道（同样跑 tsc + test），CI 兜住只在纯净 CI
 # 环境才暴露的问题（worktree/CI 都没有开发者本机的 .env，本地若靠 .env 兜底会掩盖问题）。

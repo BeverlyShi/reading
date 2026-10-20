@@ -2,7 +2,7 @@
   "platform": "web",
   "mode": "precise",
   "baseUrl": "http://localhost:1420",
-  "startCommand": "pnpm tauri dev",
+  "startCommand": "pnpm dev",
   "verifyFile": "src/verify/index.ts",
   "note": "添加场景请编辑 verifyFile，然后重新运行 /autotest"
 }

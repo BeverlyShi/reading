@@ -2,11 +2,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 const invoke = vi.fn();
-vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: any[]) => invoke(...args) }));
 
 // 记下 relay-status 的监听，用例里手动推状态
 let statusListener: ((event: { payload: { state: string; since: number } }) => void) | null = null;
-vi.mock('@tauri-apps/api/event', () => ({
+vi.mock('@/platform', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/platform')>()),
+  invoke: (...args: any[]) => invoke(...args),
   listen: vi.fn(async (_name: string, cb: typeof statusListener) => {
     statusListener = cb;
     return () => { statusListener = null; };

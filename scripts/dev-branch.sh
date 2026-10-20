@@ -9,10 +9,6 @@
 # 想指定就 VITE_DEV_PORT=1450 pnpm dev:branch <分支>。各窗口共用 ReadingWiki-dev 浏览器缓存
 # 目录和同一个开发数据库。早于 PR#720 的老分支没有 Electron 壳，退回 Tauri dev（固定 1420，
 # 会和预览 app 抢端口）。
-#
-# 共享 Rust 编译缓存由仓库根 .cargo/config.toml 自动生效（worktree 嵌套在主仓库下，
-# cargo 向上查找命中），缺失时由 ensure-cargo-cache.sh 自动补回，所以这里不用再管
-# target 目录，首次启动即吃现成缓存。
 set -euo pipefail
 
 BRANCH="${1:-}"
@@ -24,9 +20,6 @@ fi
 # 主仓库根 = 本脚本所在目录的上一级
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
-
-# 共享 Rust 编译缓存配置缺失时补回（从 worktree 内执行时脚本自会落到主仓库根）
-bash "$ROOT/scripts/ensure-cargo-cache.sh" "$ROOT"
 
 # worktree 目录名：分支名里的 / 换成 -，统一放到 .claude/worktrees/ 下
 SAFE="${BRANCH//\//-}"
@@ -102,7 +95,9 @@ done
 
 cd "$WT_DIR"
 if [ ! -f "$WT_DIR/packages/desktop/scripts/dev.mjs" ]; then
-  echo "▶ ${BRANCH} 早于 Electron 壳，启动 Tauri dev @ ${SAFE}（共享编译缓存已自动生效）"
+  # 老分支自带 src-tauri 与共享 Rust 编译缓存脚本，用它自己那份补回 .cargo/config.toml
+  [ -f "$WT_DIR/scripts/ensure-cargo-cache.sh" ] && bash "$WT_DIR/scripts/ensure-cargo-cache.sh" "$ROOT"
+  echo "▶ ${BRANCH} 早于 Electron 壳，启动 Tauri dev @ ${SAFE}"
   exec pnpm tauri dev
 fi
 

@@ -18,8 +18,11 @@ vi.mock('@/services/apiKeyStore', () => ({
 vi.mock('@/stores/translationStore', () => ({
   useTranslationStore: (selector: any) => selector({ setApiKey: vi.fn(async () => {}) }),
 }));
-// 「去获取」走外部浏览器，jsdom 里没有 Tauri 宿主
-vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn(async () => {}) }));
+// 「去获取」走外部浏览器，jsdom 里没有桌面壳
+vi.mock('@/platform', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/platform')>()),
+  openUrl: vi.fn(async () => {}),
+}));
 
 import { ApiKeySettingsDialog } from '@/components/ApiKeySettingsDialog';
 

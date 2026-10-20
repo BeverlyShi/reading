@@ -32,7 +32,7 @@
  *   对全部 chunk 恒定重复，对检索没有区分度，反而占了 FTS/embedding 的 token 预算、
  *   稀释真正有信息量的章题与位置说明。新模板不再写书名，只保留「章题」（检索资产，
  *   见下方 buildChapterSystemMessage 头注释）。存量索引侧同名前缀由
- *   src-tauri/src/fts.rs 的剥离函数处理，零 AI 成本。
+ *   packages/core/src/fts 的 stripBookTitlePrefix 处理，零 AI 成本。
  */
 
 import { invoke } from '@/platform';

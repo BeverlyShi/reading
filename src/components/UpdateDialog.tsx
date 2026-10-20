@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { AppUpdate as Update } from '@/platform';
+import { openUrl, type AppUpdate as Update } from '@/platform';
 import {
   Dialog,
   DialogContent,
@@ -31,6 +31,7 @@ function formatMB(bytes: number): string {
 /**
  * 发现新版本后的更新弹窗：下载 → 安装 → 重启。
  * 下载中不许关窗（安装包写到一半退出没意义），装完只留「重启完成更新」。
+ * 这台机器上不能自动装（update.manualDownloadUrl 有值）时只给「去下载」，打开下载地址。
  */
 export function UpdateDialog({ open, onOpenChange, update, onPostpone }: UpdateDialogProps) {
   const { t } = useTranslation('app');
@@ -73,6 +74,19 @@ export function UpdateDialog({ open, onOpenChange, update, onPostpone }: UpdateD
     }
   };
 
+  const manualUrl = update?.manualDownloadUrl;
+
+  const handleManualDownload = async () => {
+    if (!manualUrl) return;
+    try {
+      await openUrl(manualUrl);
+      onOpenChange(false);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+      setPhase('error');
+    }
+  };
+
   const percent = total > 0 ? Math.min(100, Math.round((downloaded / total) * 100)) : null;
 
   return (
@@ -90,9 +104,13 @@ export function UpdateDialog({ open, onOpenChange, update, onPostpone }: UpdateD
           <DialogDescription>
             {update?.body?.trim()
               ? update.body
-              : t('update.defaultBody')}
+              : manualUrl ? t('update.manualHint') : t('update.defaultBody')}
           </DialogDescription>
         </DialogHeader>
+
+        {manualUrl && update?.body?.trim() && (
+          <p className="text-[11px] text-muted-foreground">{t('update.manualHint')}</p>
+        )}
 
         {phase === 'downloading' && (
           <div className="space-y-2">
@@ -128,9 +146,13 @@ export function UpdateDialog({ open, onOpenChange, update, onPostpone }: UpdateD
               >
                 {t('update.later')}
               </Button>
-              <Button disabled={phase === 'downloading' || !update} onClick={() => void handleInstall()}>
-                {phase === 'downloading' ? t('update.downloading') : phase === 'error' ? t('update.retry') : t('update.installNow')}
-              </Button>
+              {manualUrl ? (
+                <Button onClick={() => void handleManualDownload()}>{t('update.goDownload')}</Button>
+              ) : (
+                <Button disabled={phase === 'downloading' || !update} onClick={() => void handleInstall()}>
+                  {phase === 'downloading' ? t('update.downloading') : phase === 'error' ? t('update.retry') : t('update.installNow')}
+                </Button>
+              )}
             </>
           )}
         </DialogFooter>

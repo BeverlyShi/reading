@@ -105,7 +105,7 @@ A macOS depth-reading application (深读) combining language acquisition and kn
 | AI chat UI + shared types (V1 runtime retired) | `src/services/aiChatService.ts` + `src/components/ChatPanel/` | Done |
 | Agent V2 (single tool-using agent loop) | `src/services/agentV2/` — 地图见 `docs/architecture/agent-v2.md` | Done |
 | Chunking + embeddings + retrieval | `src/services/{chunkingService,embeddingService,indexingService}.ts` | Done |
-| Media transcription (百炼 ASR + diarization) | `src/services/transcriptionService.ts` + Rust `transcribe_media` | Done |
+| Media transcription (百炼 ASR + diarization) | `src/services/transcriptionService.ts` + main-process `transcribe_media` | Done |
 | Projects / topics (multi-book) | `src/services/projectService.ts` + `src/components/TopicsView.tsx` | Done |
 | SQLite schema (migrations v1–v72) | `src/services/db/schema/*` + `src/services/db.ts` | Done |
 | Settings (font/size/theme) | `src/stores/settingsStore.ts` | Done |
@@ -113,7 +113,7 @@ A macOS depth-reading application (深读) combining language acquisition and kn
 
 ### Not yet implemented (roadmap)
 - TXT import — supported formats today are EPUB, PDF, `mp4/mov/m4a/mp3/wav`, and URL articles/podcasts
-- iCloud sync, annotations/notes, auto-update (tauri-updater)
+- iCloud sync, annotations/notes, auto-update
 - Signed `.dmg` release pipeline — see `docs/architecture/build-release.md`
 
 ### Known technical debt
@@ -124,24 +124,24 @@ A macOS depth-reading application (深读) combining language acquisition and kn
 
 | Layer | Choice |
 |---|---|
-| Framework | Tauri 2.x (Rust backend + WebView frontend) |
+| Framework | Electron (`packages/desktop` main process + `packages/core` Node core; renderer is the React app in `src/`) |
 | Frontend | React 19 + TypeScript + Tailwind CSS v4 |
 | State | Zustand |
 | EPUB rendering | epubjs (metadata parsing + rendering) |
 | PDF rendering | pdfjs-dist |
 | Canvas rendering | `@xyflow/react` (React Flow) |
-| Database | SQLite via `tauri-plugin-sql` (frontend opens the DB directly) |
-| AI requests | `tauri-plugin-http` via `appFetch` (direct device→provider, no proxy) |
+| Database | SQLite (`node:sqlite` in the main process; the frontend issues SQL directly through the `@/platform` bridge) |
+| AI requests | main-process fetch via `appFetch` → `@/platform` (direct device→provider, no proxy) |
 | AI providers | DeepSeek (chat), SiliconFlow (`BAAI/bge-m3` embeddings), 百炼 DashScope (ASR) |
-| CI | GitHub Actions, ubuntu runner: `tsc --noEmit` + ESLint + vitest. No Rust/Tauri packaging |
+| CI | GitHub Actions, ubuntu runner: `tsc --noEmit` + ESLint + vitest. No app packaging (that's `release.yml`) |
 
 ## Build Commands
 
 ```bash
-# Development (hot-reload)
-pnpm tauri dev
+# Development (Electron, hot-reload; default localhost:1430)
+pnpm dev:electron
 
-# Development on another branch's worktree (shared cargo target)
+# Development on another branch's worktree
 pnpm dev:branch <branch>
 
 # 常驻预览：想看某分支的运行效果时用这个，不要新起 dev 实例。
@@ -149,8 +149,8 @@ pnpm dev:branch <branch>
 # HMR 秒级刷新、app 不重启。注意事项见 scripts/dev-view.sh 头注释。
 pnpm sw <branch>
 
-# Local production build (unsigned)
-pnpm tauri build
+# Local installer build (ad-hoc signed universal dmg/zip → packages/desktop/release/)
+pnpm --filter @reading/desktop dist:mac
 
 # Frontend only
 pnpm dev
@@ -162,18 +162,18 @@ pnpm tsc --noEmit
 pnpm test
 ```
 
-There is **no signed-release pipeline yet** — `.dmg` builds are local and unsigned. CI (`.github/workflows/ci.yml`) only runs type check + ESLint + vitest on an ubuntu runner and never touches Rust/Tauri packaging. Details and the local build-speed setup are in `docs/architecture/build-release.md`.
+Release builds run in `.github/workflows/release.yml` (Mac + Windows installers, see `docs/release-pipeline.md`). CI (`.github/workflows/ci.yml`) only runs type check + ESLint + vitest on an ubuntu runner and never builds installers. Details are in `docs/architecture/build-release.md`.
 
 ## Architecture
 
-### Frontend / Rust split
-The frontend owns most of the logic: it opens SQLite **directly** through `tauri-plugin-sql` (`src/services/db.ts`) and makes AI calls through `tauri-plugin-http`. Rust commands (`#[tauri::command]`, see `src-tauri/src/lib.rs` and `transcribe.rs`) are reserved for what the WebView cannot do or would do too slowly:
+### Frontend / main-process split
+The frontend owns most of the logic: it opens SQLite **directly** through the platform layer (`src/services/db.ts` → `@/platform` `openDatabase`) and makes AI calls through `appFetch`. Main-process commands (`invoke`, registered in `packages/desktop/src/commands.ts` and `packages/core/src/commands`; command names kept from the former Rust shell) are reserved for what the renderer cannot do or would do too slowly:
 - Keychain reads/writes — `get_api_key` / `set_api_key`
 - Media transcription — `transcribe_media` / `transcribe_remote` (audio extraction + DashScope ASR + diarization)
 - Bulk embedding writes and vector similarity search — `write_chunk_embeddings_batch`, `search_similar_chunks`, `search_similar_clusters`
 - Multi-table transactional operations — `fork_canvas_node`, `delete_book_with_degrade`, `move_book_to_topic`, …
 
-Progress and streaming state come back as Tauri events (e.g. `transcribe-progress`).
+Progress and streaming state come back as platform events (`listen`, e.g. `transcribe-progress`).
 
 ### EPUB Lifecycle
 All EPUB work happens in the frontend via **epubjs**:
@@ -202,7 +202,7 @@ An append-only `MIGRATIONS` array (currently 70 entries, head **v72**, ~52 table
 | Agent V2 | `agent_conversations`, `agent_messages`, `agent_tasks`, `agent_research_*`, `agent_evidence`, `agent_rolling_summaries`, `agent_tool_traces`, … (v50 起，BEV-362；fully isolated from V1 — no migration, no dual-write) |
 | Legacy (dead) | `mind_map_*`, `mm_nodes`, `node_sentences` |
 
-API keys are stored in **macOS Keychain** (Rust `keyring` crate with `apple-native`), never in SQLite — go through `src/services/apiKeyStore.ts`, which also lazily migrates historical plaintext rows out of `settings`.
+API keys are stored in **macOS Keychain** (`@napi-rs/keyring` in the main process, service `wenji`), never in SQLite — go through `src/services/apiKeyStore.ts`, which also lazily migrates historical plaintext rows out of `settings`.
 
 ### EPUB Parsing (Two-Phase)
 - **Phase 1 (sync, <100ms):** title, author, language, cover → write to SQLite immediately → bookshelf card renders

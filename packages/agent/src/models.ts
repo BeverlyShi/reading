@@ -36,13 +36,15 @@ export class MissingApiKeyError extends Error {
 /** 钥匙串只读一次：macOS 可能弹授权框，同一进程里别反复问 */
 let keychainKey: string | undefined;
 
-/** 环境变量优先（开发与评测用），其次钥匙串 */
+/**
+ * 环境变量优先（开发与评测用），其次钥匙串。桌面 app 的助手子进程里钥匙串换成主进程交来的 Key
+ * （见 host.ts / @reading/core/keychain 的 setHandedKeys），每次现查不缓存
+ */
 export async function readDeepseekKey(): Promise<string | undefined> {
   const env = process.env.DEEPSEEK_API_KEY?.trim();
   if (env) return env;
-  if (keychainKey === undefined) {
-    const { getApiKey } = await import('@reading/core/keychain');
-    keychainKey = getApiKey(PROVIDER);
-  }
+  const { getApiKey, usingHandedKeys } = await import('@reading/core/keychain');
+  if (usingHandedKeys()) return getApiKey(PROVIDER) || undefined;
+  if (keychainKey === undefined) keychainKey = getApiKey(PROVIDER);
   return keychainKey || undefined;
 }

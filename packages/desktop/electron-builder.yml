@@ -1,0 +1,79 @@
+# 安装包配置（electron-builder）。先跑 scripts/stage.mjs 摆好 build/app 与 build/resources，
+# 命令见 package.json 的 dist:mac / dist:win。版本取 build/app/package.json（stage 从本包 package.json 抄过去）。
+appId: com.readingwiki.app
+productName: ReadingWiki
+copyright: Copyright © ReadingWiki
+
+directories:
+  app: build/app
+  output: release
+  # 默认是 build/，和 staging 目录撞名；图标等都在 assets/
+  buildResources: assets
+
+# 原生模块都是预编译包，数据库用 node:sqlite，不需要按 Electron 重编
+npmRebuild: false
+nodeGypRebuild: false
+
+# 只留界面用到的两种语言的 Electron 语言包（全量约 49MB）
+electronLanguages:
+  - zh_CN
+  - en
+
+asar: true
+# 原生模块要在 asar 外面才能加载；Pi 读自己包目录里的文件，整包放外面
+asarUnpack:
+  - "**/*.node"
+  - "node_modules/@earendil-works/**"
+files:
+  - "**/*"
+  - "!**/*.map"
+  - "!package-lock.json"
+
+extraResources:
+  - from: build/resources/skills
+    to: skills
+  - from: build/resources/bin
+    to: bin
+
+# 更新清单（latest-mac.yml / latest.yml）按这个地址生成；构建只出文件，上传由发版流水线做
+publish:
+  provider: generic
+  url: https://dl.readingwiki.com/latest/
+
+mac:
+  target:
+    - target: dmg
+      arch: universal
+    - target: zip
+      arch: universal
+  icon: assets/icon.icns
+  category: public.app-category.productivity
+  minimumSystemVersion: "12.0"
+  # 没有 Apple 开发者账号：ad-hoc 签名（Apple 芯片上未签名的程序起不来）；ad-hoc 配不了 hardened runtime
+  identity: "-"
+  hardenedRuntime: false
+  # universal 合并：两个架构的 app 内容完全一样（原生包 x64、arm64 两套都在），asar 不用逐文件合并，
+  # 直接核对两边一致取一份（逐文件合并会把 Pi 解包出来的几千个文件拼成一条过长的匹配串而失败）
+  mergeASARs: false
+  # 两边一模一样的 Mach-O：单架构的 .node（各架构加载自己那份）
+  x64ArchFiles: "**/{*.node,rg}"
+  extendInfo:
+    CFBundleDisplayName: 深读
+  artifactName: ${productName}-${version}-mac-universal.${ext}
+
+dmg:
+  artifactName: ${productName}-${version}-mac-universal.${ext}
+
+win:
+  target:
+    - target: nsis
+      arch: x64
+  icon: assets/icon.ico
+  artifactName: ${productName}-${version}-win-x64-Setup.${ext}
+
+nsis:
+  oneClick: true
+  perMachine: false
+  # 卸载不删数据（数据在 %APPDATA%\com.tauri-app.reading-sby，和 app 自己的缓存目录都留着）
+  deleteAppDataOnUninstall: false
+  artifactName: ${productName}-${version}-win-x64-Setup.${ext}

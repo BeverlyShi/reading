@@ -18,7 +18,10 @@ const { invokeMock, selectMock, embedQueryMock, getSiliconflowKeyMock } = vi.hoi
   getSiliconflowKeyMock: vi.fn().mockResolvedValue('sk-test'),
 }));
 
-vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invokeMock(...args) }));
+vi.mock('@/platform', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/platform')>()),
+  invoke: (...args: unknown[]) => invokeMock(...args),
+}));
 vi.mock('../db', () => ({ getDb: vi.fn().mockResolvedValue({ select: selectMock }) }));
 vi.mock('../embeddingService', () => ({
   embedQuery: (...args: unknown[]) => embedQueryMock(...args),

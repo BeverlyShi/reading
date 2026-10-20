@@ -522,6 +522,17 @@ body {
   -webkit-app-region: no-drag;
 }
 
+/* Windows（Electron）：右上角是系统画的最小化 / 最大化 / 关闭（main.ts 的 titleBarOverlay，高 48），
+   主区域和右侧抽屉里的顶栏右边让出按钮那么宽。按钮宽取 Window Controls Overlay 的 env()，取不到按 138px；
+   只加在最外层的拖窗行上，嵌套的不重复让 */
+.shell-win {
+  --win-controls-width: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 138px)));
+}
+.shell-win :is([data-slot='sidebar-inset'], [data-slot='drawer-content'])
+  [data-tauri-drag-region]:not([data-tauri-drag-region] [data-tauri-drag-region]) {
+  padding-right: calc(var(--win-controls-width) + 0.75rem);
+}
+
 /* 引用选取态（照原型 Glow 做法 A）：来源那一栏内缘一圈品牌蓝内阴影，透明度在 .45 ↔ 1 之间缓慢往返；
    新落下的引用块闪一下淡蓝。减弱动态时光环静止在中间亮度，引用块不闪。 */
 .cite-glow {

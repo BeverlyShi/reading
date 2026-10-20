@@ -23,7 +23,10 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock('sonner', () => ({ toast: state.toast }));
-vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn() }));
+vi.mock('@/platform', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/platform')>()),
+  openUrl: vi.fn(),
+}));
 vi.mock('@/components/ArticleReader', () => ({ ArticleReader: () => null }));
 // 阅读设置走 settingsStore → bookService（连带 pdf 解析，jsdom 没有 DOMMatrix）：桩成默认设置
 vi.mock('@/stores/settingsStore', () => ({

@@ -11,6 +11,7 @@ import { getAppDataDir } from '@reading/core/paths';
 import { tr } from '@reading/core/uiLang';
 import { runCommand } from './commands';
 import { dbExecute, dbSelect, openDb } from './db';
+import { installDownloadedUpdate } from './updater';
 
 interface DialogFilter {
   name: string;
@@ -118,7 +119,9 @@ export function registerIpc(): void {
 
   // ── app ──
   ipcMain.handle('wenji:app:version', () => app.getVersion());
-  ipcMain.handle('wenji:app:relaunch', () => {
+  // 有下好的更新：装上并由安装流程重开新版；没有就普通重启
+  ipcMain.handle('wenji:app:relaunch', async () => {
+    if (await installDownloadedUpdate()) return;
     app.relaunch();
     app.exit(0);
   });

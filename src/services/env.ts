@@ -1,5 +1,5 @@
 /**
- * 是否跑在桌面壳里（Tauri 或 Electron）。名字是历史沿用：换 Electron 期间两个壳都算，
- * 浏览器预览和测试环境返回 false。Electron 的预加载脚本在 window 上挂 wenji 桥。
+ * 是否跑在桌面壳（Electron）里。名字是 Tauri 时代的历史沿用；Electron 的预加载脚本在 window 上
+ * 挂 wenji 桥。浏览器预览和测试环境返回 false。
  */
-export const isTauri = (): boolean => '__TAURI_INTERNALS__' in window || 'wenji' in window;
+export const isTauri = (): boolean => 'wenji' in window;
