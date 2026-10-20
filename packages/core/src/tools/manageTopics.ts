@@ -2,7 +2,7 @@
  * tools/manageTopics.ts — manage_topics 的工具语义层：主题这个**容器**。
  *
  * 五个动作显式传 action：create（新建，可顺手收一批东西进去；new_topics 一次建几个）、rename（改名，级联改反链，一次一个）、
- * set_status（三态，topics 一次改几个）、delete（删主题，原文回未归类不删，topics 一次删几个）、
+ * set_status（三态，topics 一次改几个）、delete（删主题，原文回未归类不删，topics 一次删几个；items 删原文，不可恢复）、
  * move（把东西收进主题，**唯一的收录入口**）。一次几个时逐个给结果，一个失败不拖累其他的。
  *
  * **单一归属**：原文、总结、概念、实体都只属于一个主题，move 一律是「挪」（从原主题摘掉再放进），一次只认一个
@@ -397,9 +397,7 @@ async function setStatus(args: Record<string, unknown>, deps: McpToolDeps, lang:
 
 // ── delete ──────────────────────────────────────────────────────────────────
 
-async function remove(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
-  const names = topicNamesArg(args);
-  if (!names.length) requiredArg(args, 'topic', 'topic', lang);
+async function removeTopics(names: string[], deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
   const run = requireApp(deps.deleteTopic, 'delete', lang);
   const world = await loadWorld(deps, 'delete', lang);
 
@@ -448,6 +446,133 @@ async function remove(args: Record<string, unknown>, deps: McpToolDeps, lang: Mc
         + `Its ${books} source(s) were not deleted; they are back in Unsorted. Summaries and excerpts attached to those sources are all still there.`,
     }),
   };
+}
+
+/** 一条 items 输入 → 要删的那份原文。认法：短 ID → 链接 → 一字不差的标题；只是相近的不删，抛出来给候选 */
+async function resolveSourceToDelete(input: string, world: TopicWorld, deps: McpToolDeps): Promise<McpBook> {
+  const lang = world.lang;
+  const withId = (book: McpBook) => pick(lang, {
+    zh: `${book.title}（${bookShortId(book.id)}）`,
+    en: `${book.title} (${bookShortId(book.id)})`,
+  });
+
+  const byId = findBookByShortId(input, world.books, lang);
+  if (byId) return byId;
+
+  if (isLink(input)) {
+    const book = await deps.findBookBySourceUrl(input);
+    if (book) return book;
+    throw new McpToolError(pick(lang, { zh: '库里没有这个链接的原文', en: 'No source in the library has this link' }));
+  }
+
+  const needle = input.toLowerCase();
+  const exact = world.books.filter(book => book.title.trim().toLowerCase() === needle);
+  if (exact.length === 1) return exact[0];
+  if (exact.length > 1) {
+    throw new McpToolError(pick(lang, {
+      zh: `有 ${exact.length} 份原文都叫「${input}」：${exact.map(withId).join('、')}。跟用户确认是哪份，再按短 ID 传。`,
+      en: `${exact.length} sources are titled "${input}": ${exact.map(withId).join(', ')}. Confirm with the user which one, then pass its short ID.`,
+    }));
+  }
+
+  // 总结 / 概念 / 实体不是原文：标题对上了就指去 edit_page
+  const owned = world.pages.filter(page => TOPIC_PAGE_TYPES.includes(page.type));
+  const pageMatch = matchByName(input, owned, page => page.title);
+  const notSource = (page: McpWikiPage) => {
+    const label = TOPIC_PAGE_LABEL[lang][page.type] ?? '';
+    return new McpToolError(pick(lang, {
+      zh: `「${page.title}」是${label}，不是原文；要删这一页用 edit_page 的 delete`,
+      en: `"${page.title}" is a ${label}, not a source; to delete that page use edit_page delete`,
+    }));
+  };
+  const exactPage = owned.find(page => page.title.trim().toLowerCase() === needle);
+  if (exactPage) throw notSource(exactPage);
+
+  const byTitle = matchByName(input, world.books, book => book.title);
+  const near = byTitle.hit ? [byTitle.hit] : byTitle.candidates;
+  if (near.length > 0) {
+    throw new McpToolError(pick(lang, {
+      zh: `没有标题正好是「${input}」的原文，相近的有：${near.map(withId).join('、')}。`
+        + '删除不可恢复，不按相近的删：跟用户确认是哪份，再传完整标题或短 ID',
+      en: `No source is titled exactly "${input}". Close ones: ${near.map(withId).join(', ')}. `
+        + 'Deletion cannot be undone, so nothing close is deleted: confirm with the user which one, then pass its exact title or short ID',
+    }));
+  }
+  if (pageMatch.hit) throw notSource(pageMatch.hit);
+
+  throw new McpToolError(pick(lang, {
+    zh: `没有叫「${input}」的原文。可以传原文的完整标题、短 ID（b_ 开头）或链接`,
+    en: `No source named "${input}". Pass a source's exact title, short ID (starting with b_) or link`,
+  }));
+}
+
+/** 一份原文眼下所在的主题（主题文件的归属口径）；不在哪个主题里就是未归类 */
+function bookTopicName(bookId: string, world: TopicWorld): string {
+  const names = world.refs
+    .filter(ref => (ref.page.materialBookIds ?? []).includes(bookId))
+    .map(ref => ref.name);
+  return names.length ? names.join(pick(world.lang, { zh: '、', en: ', ' })) : uncategorizedLabel(world.lang);
+}
+
+/** items 里的原文逐份删：先全部认一遍（同一份只删一次），再逐个删，一份失败不拖累其他的 */
+async function removeSources(items: string[], deps: McpToolDeps, lang: McpUiLanguage): Promise<Record<string, unknown>> {
+  const run = requireApp(deps.deleteBook, 'delete', lang);
+  const world = await loadWorld(deps, 'delete', lang);
+  const rows: Array<Record<string, unknown> & { status: string }> = [];
+  const plan: Array<{ input: string; book: McpBook }> = [];
+  for (const input of items) {
+    try {
+      const book = await resolveSourceToDelete(input, world, deps);
+      if (!plan.some(item => item.book.id === book.id)) plan.push({ input, book });
+    } catch (e) {
+      rows.push({ input, status: 'failed', reason: errorText(e) });
+    }
+  }
+  for (const { input, book } of plan) {
+    const head = {
+      input,
+      title: book.title,
+      book_id: bookShortId(book.id),
+      topic: bookTopicName(book.id, world),
+      kept_pages: bookPageCount(book.id, world.pages),
+    };
+    try {
+      await run(book.id);
+      rows.push({ ...head, status: 'deleted' });
+    } catch (e) {
+      rows.push({ ...head, status: 'failed', reason: errorText(e) });
+    }
+  }
+  return batchResult('delete', rows, pick(lang, { zh: '删除了', en: 'deleted' }), lang, pick(lang, {
+    zh: '原文删了就不可恢复（不像页面有提交记录），它也从所在主题（topic）里摘掉了；'
+      + '挂在它上面的总结页 / 摘录没有删，还在 wiki 里（kept_pages）。回复用户时逐个说清删了哪份、原来在哪个主题。',
+    en: 'Deleted sources cannot be restored (unlike pages, they have no commit history), and each was removed from its topic (topic); '
+      + 'the summaries / excerpts attached to it were not deleted and are still in the wiki (kept_pages). '
+      + 'Tell the user which source each deletion removed and which topic it was in.',
+  }));
+}
+
+/** delete：topic / topics 删主题，items 删原文，两样可以一次都传 */
+async function remove(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
+  const names = topicNamesArg(args);
+  const items = [...new Set(asStringArray(args.items).map(item => item.trim()).filter(Boolean))];
+  if (!names.length && !items.length) {
+    throw new McpToolError(pick(lang, {
+      zh: '缺少 topic / topics 或 items 参数：删主题传 topic / topics，删原文传 items（原文标题、短 ID 或链接）。',
+      en: 'Missing the topic / topics or items argument: pass topic / topics to delete topics, items to delete sources (source titles, short IDs or links).',
+    }));
+  }
+  if (!items.length) return removeTopics(names, deps, lang);
+  // 先删原文再删主题：主题回执里回未归类的原文数按删完之后的算
+  const sources = await removeSources(items, deps, lang);
+  if (!names.length) return sources;
+  let topics: unknown;
+  try {
+    topics = await removeTopics(names, deps, lang);
+  } catch (e) {
+    topics = { action: 'delete', status: 'failed', reason: errorText(e) };
+  }
+  return { action: 'delete', topics, sources };
 }
 
 // ── move ────────────────────────────────────────────────────────────────────

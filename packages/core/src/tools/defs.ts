@@ -492,7 +492,7 @@ export const TOOLS: McpToolDef[] = [
   },
   {
     name: 'manage_topics',
-    summary: `本工具负责主题的管理，包括主题的创建、删除和修改（修改状态、修改名称、主题里的资料和总结的挪动）。会真实写入用户的数据。查看主题由 \`browse_topics\` 负责；创建、编辑和删除页面由 \`edit_page\` 负责；订阅内容查询由 \`check_feeds\` 负责。
+    summary: `本工具负责主题的管理，包括主题的创建、删除和修改（修改状态、修改名称、主题里的资料和总结的挪动），也负责删除原文。会真实写入用户的数据。查看主题由 \`browse_topics\` 负责；创建、编辑和删除页面由 \`edit_page\` 负责；订阅内容查询由 \`check_feeds\` 负责。
 
 1. 通用做法
    1. 在进行主题的创建、修改、删除时，\`topic\` 直接填用户说的主题名，不用先 \`browse_topics\` 核对。通过用户给的主题名称来模糊匹配，没命中会返回候选，到那时再照着候选问用户。
@@ -510,10 +510,11 @@ export const TOOLS: McpToolDef[] = [
    3. \`set_status\` 用来修改主题状态，必传 \`status\`，再用 \`topic\`（一个）或 \`topics\`（几个，同一个状态一次改完）指定主题。
       1. \`status\` 只有三档：待研究、研究中、阶段完成。
       2. 用户的说法按这个对照换成三档之一：研究结束、完成、做完了、归档 → 阶段完成；开始研究、在看、激活 → 研究中；先放着、以后再看 → 待研究。对得上就直接改，对不上才问。
-   4. \`delete\` 用来删除主题，用 \`topic\`（一个）或 \`topics\`（几个，一次删完）指定。
+   4. \`delete\` 用来删除主题或原文：删主题用 \`topic\`（一个）或 \`topics\`（几个，一次删完）指定；删原文用 \`items\` 指定。两样可以一次都传。
       1. 用户说删就直接删，不用确认。
       2. 删掉的是主题本身和只属于它的总结、概念、实体。里面的原文不删，全部退回未归类；挂在原文上的摘录跟着原文走，不动。别的页面指向这个主题的链接会失效。
       3. 返回里给出影响面：删了几篇总结、几份原文退回未归类，引用消失。一次删几个时逐个给结果，回复用户时逐个说清。
+      4. 删原文：\`items\` 里每项传原文的完整标题、短 ID（b_ 开头）或链接。标题要一字不差（不分大小写）才删；只是相近的不删，返回里列出候选和短 ID，跟用户确认后再传完整标题或短 ID。原文删了不可恢复（不像页面有提交记录）；它会从所在主题里摘掉，挂在它上面的总结页、摘录不删，还留在 wiki 里。总结、概念、实体不是原文，删它们用 \`edit_page\`。返回逐份给结果：删了哪份、原来在哪个主题、留下几篇挂在它上面的页面，回复用户时逐个说清。
    5. \`move\` 用来管理主题里的资料、总结、概念、实体页，必传 \`topic\` 和 \`items\`。它也是唯一的收录入口：订阅条目、网页链接、本机文件，都用它放进主题。
       1. 一份原文、一篇总结只属于一个主题。move 是「挪」：放进新主题，会自动从原主题移出。别的主题想用它，在正文里引用即可，引用不算归属。
       2. 如果说把原文移出主题但没指定主题，\`topic\` 传「未归类」。总结一定属于某个主题，不能挪到未归类；总结不要了可以用 \`edit_page\` 删除。
@@ -524,7 +525,7 @@ export const TOOLS: McpToolDef[] = [
    1. 新建主题并放进两篇：\`{"action":"create","name":"大模型评测","intro":"研究怎么评估大模型的能力和可靠性。","items":["Attention Is All You Need","b_9c1d"]}\`
    2. 改名：\`{"action":"rename","topic":"大模型评测","new_name":"LLM 评测"}\`
    3. 几个主题一起改状态：\`{"action":"set_status","topics":["大模型评测","美债"],"status":"阶段完成"}\`
-   4. 一次删几个：\`{"action":"delete","topics":["大模型评测","美债"]}\`
+   4. 一次删几个：\`{"action":"delete","topics":["大模型评测","美债"]}\`；删一份原文：\`{"action":"delete","items":["b_6bc11e"]}\`
    5. 一次建几个：\`{"action":"create","new_topics":[{"name":"大模型评测","intro":"研究怎么评估大模型。"},{"name":"美债","intro":"弄清美债收益率由什么决定。"}]}\`
    6. 把总结挪到别的主题：\`{"action":"move","topic":"LLM 评测","items":["评测方法对比"]}\`
    7. 把原文移出主题：\`{"action":"move","topic":"未归类","items":["Attention Is All You Need"]}\`
@@ -588,7 +589,8 @@ export const TOOLS: McpToolDef[] = [
           type: 'array',
           items: { type: 'string' },
           description:
-            'move 必传（传了 from_topic 时可不传）；create 可选：要放进主题的东西，可混传原文标题或短 ID、总结 / 概念 / 实体标题、订阅条目短 ID、网页链接、本机文件路径',
+            'move 必传（传了 from_topic 时可不传）；create 可选：要放进主题的东西，可混传原文标题或短 ID、总结 / 概念 / 实体标题、订阅条目短 ID、网页链接、本机文件路径。'
+            + 'delete 用：要删的原文，传完整标题、短 ID（b_ 开头）或链接，标题只是相近的不删、返回候选',
         },
         new_topic: {
           type: 'boolean',
@@ -636,7 +638,7 @@ export const TOOLS: McpToolDef[] = [
    3. \`delete\` 用来删除页面，必传 \`title\`；一次删几篇传 \`titles\`，一次传完，不要一篇篇调。
       1. 用户说删就直接删，不用确认。只删这一页，不连带删别的；别的页面指向它的链接会失效，返回里会列出这些页面，要告诉用户。
       2. 用 \`titles\` 删几篇时逐篇执行，一篇不命中或重名只记那一行失败，不影响其他的；返回逐篇结果和合并后的悬空链接页面。
-      3. 能删总结、概念页、实体页。原文、主题、摘录、速递不归它删。
+      3. 能删总结、概念页、实体页。主题、摘录、速递不归它删；删原文用 \`manage_topics\` 的 \`delete\`（传 \`items\`）。
 3. 正文怎么写
    1. 正文就是 markdown：二级和三级标题、列表、待办、代码块、表格、引用块、分割线、加粗、斜体、公式块（\`$$\`）、图片（\`![说明](网址)\`，或 wiki 目录里已有图片的相对路径），都直接写。
    2. 不写一级标题：标题由页面名决定，正文从二级标题开始。开头写了会自动去掉或降成二级，返回里会说明。
@@ -1218,7 +1220,7 @@ export const TOOLS_EN: McpToolDef[] = [
   },
   {
     name: 'manage_topics',
-    summary: `This tool manages Topics: creating, deleting and changing them (status, name, and moving Sources and summaries between Topics). It really writes the user's data. Viewing Topics belongs to \`browse_topics\`; creating, editing and deleting pages belongs to \`edit_page\`; subscription content belongs to \`check_feeds\`.
+    summary: `This tool manages Topics: creating, deleting and changing them (status, name, and moving Sources and summaries between Topics); it also deletes Sources. It really writes the user's data. Viewing Topics belongs to \`browse_topics\`; creating, editing and deleting pages belongs to \`edit_page\`; subscription content belongs to \`check_feeds\`.
 
 **Topic statuses are fixed Chinese values**: pass them exactly as written, never translated — \`"待研究"\` (To research), \`"研究中"\` (In progress), \`"阶段完成"\` (Done for now).
 
@@ -1238,10 +1240,11 @@ export const TOOLS_EN: McpToolDef[] = [
    3. \`set_status\` changes a Topic's status; \`status\` is required, plus \`topic\` (one) or \`topics\` (several, all set to the same status in one call).
       1. \`status\` has three values: "待研究", "研究中", "阶段完成".
       2. Map what the user says onto one of the three: finished research, done, completed, archive → "阶段完成"; start researching, reading it now, activate → "研究中"; put it aside, look later → "待研究". If it maps, change it directly; ask only when it doesn't.
-   4. \`delete\` deletes Topics; pass \`topic\` (one) or \`topics\` (several, all in one call).
+   4. \`delete\` deletes Topics or Sources: for Topics pass \`topic\` (one) or \`topics\` (several, all in one call); for Sources pass \`items\`. Both can go in one call.
       1. When the user says delete, just delete — no confirmation.
       2. The Topic itself and the summaries, concepts and entities that belong only to it are deleted. The Sources in it are not deleted; they all go back to Unsorted; excerpts attached to Sources go with their Source and are untouched. Links in other pages pointing to this Topic stop working.
       3. The result reports the impact: how many summaries were deleted, how many Sources went back to Unsorted, and the references that disappeared. When deleting several, each gets its own result — tell the user about each.
+      4. Deleting Sources: each entry in \`items\` is a Source's exact title, short ID (starting with b_) or link. A title is deleted only on an exact match (case-insensitive); a merely close one is not deleted — the result lists candidates with their short IDs; confirm with the user, then pass the exact title or short ID. A deleted Source cannot be restored (unlike pages, it has no commit history); it is removed from its Topic, and the summaries and excerpts attached to it are not deleted and stay in the wiki. Summaries, concepts and entities are not Sources — delete them with \`edit_page\`. The result gives one row per Source: which one was deleted, which Topic it was in, and how many attached pages were kept — tell the user about each.
    5. \`move\` manages the Sources, summaries, concept and entity pages in a Topic; \`topic\` and \`items\` are required. It is also the only way to save anything: subscription items, web links and local files all go into a Topic through it.
       1. A Source or a summary belongs to only one Topic. move really moves: putting it into a new Topic takes it out of the old one automatically. If another Topic wants to use it, cite it in the body — citing doesn't count as belonging.
       2. To take a Source out of its Topic without naming a new one, pass \`topic\` as "未归类" (Unsorted — the literal value). A summary always belongs to some Topic and can't be moved to Unsorted; if it's no longer wanted, delete it with \`edit_page\`.
@@ -1252,7 +1255,7 @@ export const TOOLS_EN: McpToolDef[] = [
    1. Create a Topic and put two items in: \`{"action":"create","name":"大模型评测","intro":"研究怎么评估大模型的能力和可靠性。","items":["Attention Is All You Need","b_9c1d"]}\`
    2. Rename: \`{"action":"rename","topic":"大模型评测","new_name":"LLM 评测"}\`
    3. Change several Topics' status: \`{"action":"set_status","topics":["大模型评测","美债"],"status":"阶段完成"}\`
-   4. Delete several: \`{"action":"delete","topics":["大模型评测","美债"]}\`
+   4. Delete several: \`{"action":"delete","topics":["大模型评测","美债"]}\`; delete a Source: \`{"action":"delete","items":["b_6bc11e"]}\`
    5. Create several: \`{"action":"create","new_topics":[{"name":"大模型评测","intro":"研究怎么评估大模型。"},{"name":"美债","intro":"弄清美债收益率由什么决定。"}]}\`
    6. Move a summary to another Topic: \`{"action":"move","topic":"LLM 评测","items":["评测方法对比"]}\`
    7. Take a Source out of its Topic: \`{"action":"move","topic":"未归类","items":["Attention Is All You Need"]}\`
@@ -1316,7 +1319,8 @@ export const TOOLS_EN: McpToolDef[] = [
           type: 'array',
           items: { type: 'string' },
           description:
-            'Required for move (unless from_topic is passed); optional for create: the things to put into the Topic; may mix Source titles or short IDs, summary / concept / entity titles, subscription item short IDs, web links and local file paths',
+            'Required for move (unless from_topic is passed); optional for create: the things to put into the Topic; may mix Source titles or short IDs, summary / concept / entity titles, subscription item short IDs, web links and local file paths. '
+            + 'For delete: the Sources to delete, as exact titles, short IDs (starting with b_) or links; a merely close title is not deleted, candidates are returned',
         },
         new_topic: {
           type: 'boolean',
@@ -1364,7 +1368,7 @@ export const TOOLS_EN: McpToolDef[] = [
    3. \`delete\` deletes a page; \`title\` is required; to delete several pass \`titles\`, all in one call instead of one call each.
       1. When the user says delete, just delete — no confirmation. Only this page is deleted, nothing else; links to it from other pages stop working — the result lists those pages; tell the user.
       2. With \`titles\`, pages are deleted one by one; one that doesn't match or has a duplicate name only fails its own line and doesn't affect the others; the result gives each page's outcome and the merged list of pages with dangling links.
-      3. It can delete summaries, concept pages and entity pages. Sources, Topics, excerpts and briefings are not deleted by it.
+      3. It can delete summaries, concept pages and entity pages. Topics, excerpts and briefings are not deleted by it; to delete a Source use \`manage_topics\` \`delete\` (with \`items\`).
 3. How to write the body
    1. The body is markdown: level-2 and level-3 headings, lists, to-dos, code blocks, tables, quote blocks, horizontal rules, bold, italic, math blocks (\`$$\`), images (\`![caption](url)\`, or the relative path of an image already in the wiki folder) — write them directly.
    2. No level-1 heading: the title comes from the page name; the body starts at level 2. A level-1 heading at the top is removed or demoted to level 2, and the result says so.

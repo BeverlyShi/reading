@@ -286,6 +286,125 @@ describe('manage_topics · delete', () => {
   });
 });
 
+describe('manage_topics · delete 原文（items）', () => {
+  type SourceResult = { action: string; results: Array<Record<string, unknown>>; summary: string; note: string };
+
+  it('按短 ID 删：回执带标题、短 ID、原来所在主题、留下几篇挂在它上面的页面', async () => {
+    const deleteBook = vi.fn(async () => {});
+    const result = await manageTopics(
+      { action: 'delete', items: ['b_b3f2a1'] },
+      writing({ deleteBook }),
+    ) as SourceResult;
+    expect(deleteBook).toHaveBeenCalledWith('b3f2a1cafe');
+    expect(result.results).toEqual([{
+      input: 'b_b3f2a1',
+      title: 'Writing effective tools',
+      book_id: 'b_b3f2a1',
+      topic: 'Harness',
+      kept_pages: 1,
+      status: 'deleted',
+    }]);
+    expect(result.summary).toBe('1 个里删除了 1 个、失败 0 个。');
+    expect(result.note).toContain('不可恢复');
+  });
+
+  it('按一字不差的标题删（不分大小写）；不在主题里的标未归类', async () => {
+    const deleteBook = vi.fn(async () => {});
+    const result = await manageTopics(
+      { action: 'delete', items: ['writing effective tools', '一篇还没归类的'] },
+      writing({ deleteBook }),
+    ) as SourceResult;
+    expect(deleteBook.mock.calls).toEqual([['b3f2a1cafe'], ['b9c11beef0']]);
+    expect(result.results[1]).toMatchObject({ status: 'deleted', topic: '未归类', kept_pages: 0 });
+  });
+
+  it('按链接删：查库里那份；库里没有的单列失败', async () => {
+    const deleteBook = vi.fn(async () => {});
+    const findBookBySourceUrl = vi.fn(async (url: string) =>
+      (url === 'https://arxiv.org/pdf/2312.08935' ? books[2] : null));
+    const result = await manageTopics(
+      { action: 'delete', items: ['https://arxiv.org/pdf/2312.08935', 'https://example.com/none'] },
+      writing({ deleteBook, findBookBySourceUrl }),
+    ) as SourceResult;
+    expect(deleteBook).toHaveBeenCalledTimes(1);
+    expect(deleteBook).toHaveBeenCalledWith('b7d40feed1');
+    expect(result.results).toEqual([
+      { input: 'https://example.com/none', status: 'failed', reason: '库里没有这个链接的原文' },
+      expect.objectContaining({ status: 'deleted', topic: 'Agent 评测' }),
+    ]);
+  });
+
+  it('标题只是相近：不删，列候选与短 ID，让跟用户确认', async () => {
+    const deleteBook = vi.fn(async () => {});
+    const result = await manageTopics(
+      { action: 'delete', items: ['Writing effective'] },
+      writing({ deleteBook }),
+    ) as SourceResult;
+    expect(deleteBook).not.toHaveBeenCalled();
+    expect(result.results[0]).toMatchObject({ status: 'failed' });
+    expect(result.results[0].reason).toMatch(/Writing effective tools（b_b3f2a1）/);
+    expect(result.results[0].reason).toMatch(/跟用户确认/);
+  });
+
+  it('总结 / 概念 / 实体的标题不是原文：指去 edit_page；什么都对不上的说没有', async () => {
+    const deleteBook = vi.fn(async () => {});
+    const result = await manageTopics(
+      { action: 'delete', items: ['工具描述即提示词', 'zzqqxx'] },
+      writing({ deleteBook }),
+    ) as SourceResult;
+    expect(deleteBook).not.toHaveBeenCalled();
+    expect(result.results[0].reason).toMatch(/概念页，不是原文[\s\S]*edit_page/);
+    expect(result.results[1].reason).toMatch(/没有叫「zzqqxx」的原文/);
+  });
+
+  it('几条指向同一份原文只删一次', async () => {
+    const deleteBook = vi.fn(async () => {});
+    const result = await manageTopics(
+      { action: 'delete', items: ['b_b3f2a1', 'Writing effective tools', 'b_b3f2a1'] },
+      writing({ deleteBook }),
+    ) as SourceResult;
+    expect(deleteBook).toHaveBeenCalledTimes(1);
+    expect(result.results).toHaveLength(1);
+  });
+
+  it('一份删失败只记那一行，其余照删', async () => {
+    const deleteBook = vi.fn(async (id: string) => {
+      if (id === 'b3f2a1cafe') throw new Error('数据库忙');
+    });
+    const result = await manageTopics(
+      { action: 'delete', items: ['b_b3f2a1', 'b_b9c11b'] },
+      writing({ deleteBook }),
+    ) as SourceResult;
+    expect(deleteBook).toHaveBeenCalledTimes(2);
+    expect(result.results[0]).toMatchObject({ status: 'failed', title: 'Writing effective tools', reason: '数据库忙' });
+    expect(result.results[1]).toMatchObject({ status: 'deleted', title: '一篇还没归类的' });
+    expect(result.summary).toBe('2 个里删除了 1 个、失败 1 个。');
+  });
+
+  it('items 与 topic 一起传：主题照旧删，原文另给一份结果', async () => {
+    const deleteBook = vi.fn(async () => {});
+    const deleteTopic = vi.fn(async () => ({ removedPages: 2 }));
+    const result = await manageTopics(
+      { action: 'delete', topic: 'Agent 评测', items: ['b_b9c11b'] },
+      writing({ deleteBook, deleteTopic }),
+    ) as { action: string; topics: Record<string, unknown>; sources: SourceResult };
+    expect(deleteBook).toHaveBeenCalledWith('b9c11beef0');
+    expect(deleteTopic).toHaveBeenCalledWith({ topicId: 't2', rel: 'questions/Agent 评测.md' });
+    expect(result.action).toBe('delete');
+    expect(result.topics).toMatchObject({ action: 'delete', topic: 'Agent 评测', removed_topic_pages: 2 });
+    expect(result.sources.results[0]).toMatchObject({ status: 'deleted', title: '一篇还没归类的' });
+  });
+
+  it('topic / topics 与 items 都没传：报缺参数并两样都提', async () => {
+    await expect(manageTopics({ action: 'delete' }, writing())).rejects.toThrow(/topic \/ topics 或 items/);
+  });
+
+  it('删原文缺 deleteBook（无头侧误接）如实报要 app', async () => {
+    await expect(manageTopics({ action: 'delete', items: ['b_b3f2a1'] }, writing({ deleteBook: undefined })))
+      .rejects.toThrow(/Reading app/);
+  });
+});
+
 describe('manage_topics · move', () => {
   it('原文短 ID → 只改归属，并说清连同几张原文页面（引用它的概念不算、不跟着走）', async () => {
     const setPageTopic = vi.fn(async () => {});

@@ -490,6 +490,11 @@ export interface McpToolDeps {
   /** 删主题：删主题文件与只属于它的主题页（原文不删，回未归类）；返回删了几篇主题页 */
   deleteTopic?: (topic: McpTopicRef) => Promise<{ removedPages: number }>;
   /**
+   * 删一份原文（同资料列表的删除）：先从列着它的主题文件 book_ids 里摘掉，再删资料本身
+   * （delete_book_with_degrade）。挂在它上面的总结页、摘录与盘上的文件都不动；删了不可恢复
+   */
+  deleteBook?: (bookId: string) => Promise<void>;
+  /**
    * 把一批资料挪进 / 移出主题（单一归属：放进 addRel 时 app 会把它们从其他所有主题摘掉）：
    * 归属同时落 books.topic_id 与主题文件的 book_ids。addRel 为 null = 挪去未归类；
    * removeRels 是要从中摘掉这几份资料的主题文件。
