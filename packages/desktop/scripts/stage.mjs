@@ -165,8 +165,9 @@ async function ripgrep(key) {
   const out = path.join(dir, key);
   fs.rmSync(out, { recursive: true, force: true });
   fs.mkdirSync(out, { recursive: true });
-  // Windows 10 起自带的 tar（bsdtar）也能解 zip
-  run('tar', ['-xf', archive, '-C', out], dir);
+  // Windows 10 起自带的 tar（bsdtar）也能解 zip；写全路径，免得 PATH 里先撞上 Git 带的 GNU tar（它把 D: 当远程主机）
+  const tar = isWin ? path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
+  run(tar, ['-xf', archive, '-C', out], dir);
   const exe = key.startsWith('win32') ? 'rg.exe' : 'rg';
   const bin = path.join(out, file.replace(/\.(tar\.gz|zip)$/, ''), exe);
   if (!fs.existsSync(bin)) throw new Error(`ripgrep 压缩包里没找到 ${exe}`);
