@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * migration.create-drift-heal.test.ts — 纯建表迁移的结构漂移自愈（写作卡片内嵌媒体块 · 批 1 修）
  *

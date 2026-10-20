@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * migration.v100.test.ts — 资料「未读」位的迁移冒烟（资料库未读提示，v100 加列 + v101 回填）
  *

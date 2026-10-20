@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * excerpts.test — 摘录条目的 markdown 口径与追加落盘（阅读器摘录 · 批 2）
  *

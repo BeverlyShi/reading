@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * transcriptionService.cleanup.test.ts — BEV-209 ④ 分批清洗装配回归。
  * assembleCleanup 把「逐批清洗结果」拼成全库回写列表：段号跨批累加保持全局单调，

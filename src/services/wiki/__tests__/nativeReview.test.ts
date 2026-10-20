@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import type { JSONContent } from '@tiptap/react';
 import { parseNativeTopic, serializeNativeTopic } from '../nativeTopic';

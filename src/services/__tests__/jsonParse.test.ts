@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * jsonParse.test.ts — parseJsonLoose 多级容错解析单测（阅读 agent 延迟优化专项 D）
  *

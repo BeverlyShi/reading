@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * contextAnnotationService.test.ts — BEV-377 第三步：上下文注释
  *

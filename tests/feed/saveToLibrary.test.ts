@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * 收件箱 · 收进资料库
  *

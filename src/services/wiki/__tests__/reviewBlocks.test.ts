@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * reviewBlocks.test.ts — 分块与逐字节拼回（问题导向知识库 · 批 4a）
  *

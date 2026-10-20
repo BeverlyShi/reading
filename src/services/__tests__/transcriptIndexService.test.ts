@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * transcriptIndexService.test.ts — BEV-218③ 转写并入分块/向量管线（纯构造）回归。
  * 校验合成时间码 cfi 与分块/句对应，保证检索命中块=阅读看到的块、引用能还原时间。

@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * BEV-64 验收测试 — 深度解析 Pipeline 多格式适配
  *

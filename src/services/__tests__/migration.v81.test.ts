@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * migration.v81.test.ts — 材料积木列（大纲 2.0 · 批次二）的迁移冒烟
  *

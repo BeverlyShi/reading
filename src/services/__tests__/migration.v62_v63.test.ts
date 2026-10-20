@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * migration.v62_v63.test.ts — C3/C4（docs/C2-C4-实施方案.md）触发存量重生成的迁移冒烟
  *

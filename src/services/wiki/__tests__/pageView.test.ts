@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import { buildWikiIndex, type WikiIndex, type WikiIndexPorts } from '../wikiIndex';
 import type { WikiEntry } from '../wikiService';

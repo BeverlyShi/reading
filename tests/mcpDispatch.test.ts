@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * reading-mcp 的分发选路（packages/mcp/src/dispatch.ts）。
  *

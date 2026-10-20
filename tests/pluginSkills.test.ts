@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * 插件（plugin/）与代码对齐：写作规范搬进 skill 之后，规则的「真源」仍在代码里（写入检查照它拦），
  * skill 正文是写给模型看的副本。这里钉死两边：

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import { calcPosition, ABOVE_GAP, BELOW_GAP, NAV_H, MIN_USABLE_HEIGHT } from '../bubblePosition';
 

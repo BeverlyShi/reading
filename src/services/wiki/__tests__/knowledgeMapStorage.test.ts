@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const db = vi.hoisted(() => ({ select: vi.fn(), execute: vi.fn() }));
 vi.mock('@/services/db', () => ({ getDb: async () => db }));

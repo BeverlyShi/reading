@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * migration.v56.test.ts — BEV-377 第二步：chunk_fts（FTS5 虚表）迁移冒烟
  *

@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * migration.v60.test.ts — 提炼框架型分支：维度簇二级提纲列迁移冒烟
  *

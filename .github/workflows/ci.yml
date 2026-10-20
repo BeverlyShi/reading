@@ -1,9 +1,17 @@
-# 最小 CI 门禁：类型检查 + ESLint 门禁 + 单元测试。
+# 最小 CI 门禁：类型检查 + 单元测试（全量，一个不少）。
 # 不打安装包（Electron 打包在 release.yml，见 docs/architecture/build-release.md）。
-# 定位：合并前的机器兜底——本地自检（/wrap-up、code-writer 自查）可能被跳过或谎报，这里绕不过去；
-# 与本地 .githooks/pre-push 分工：pre-push 先拦一道（同样跑 tsc + test），CI 兜住只在纯净 CI
+# 定位：合并前的机器兜底——本地自检可能被跳过或谎报，这里绕不过去；
+# 与本地 .githooks/pre-push 分工：pre-push 只跑改动牵连到的测试先拦一道，CI 跑全量，兜住只在纯净 CI
 # 环境才暴露的问题（worktree/CI 都没有开发者本机的 .env，本地若靠 .env 兜底会掩盖问题）。
 # 测试本身不依赖 .env：所有用到的 VITE_* 环境变量都在 vitest.config.ts 的 test.env 里给了桩值。
+#
+# 提速（2026-10-20）：原来一个 job 串行跑 tsc + 全量测试约 8 分钟，其中根目录 vitest 占 6 分半
+# （私有仓库的 runner 只有 2 核，再多 worker 也没用）。现在拆成几个 job 同时跑：
+#   - test（矩阵 4 片）：根目录 vitest 按文件均分成 4 份（--shard），每片各占一台机器；
+#   - typecheck：tsc + 子包（core/agent）测试；
+#   - relay：独立 npm 包。
+# 测试集合不变：4 片的并集 = `vitest run`，子包测试走 `pnpm test:packages`，与 `pnpm test` 同一份定义。
+# 最后的 check job 汇总全部结果，是 PR 上的门禁名（/ship 用 `gh pr checks` 看它）。
 name: CI
 
 on:
@@ -14,8 +22,14 @@ on:
   # 有了这条触发器，合入 main 后可用 `gh workflow run CI --ref <分支>` 手动在分支上跑一遍。
   workflow_dispatch:
 
+# 同一个 PR 推了新提交，旧的那次 CI 直接取消（结论已经过时，白占机器和分钟数）；main 上的不取消。
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  check:
+  typecheck:
+    name: 类型检查 + 子包测试
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -36,8 +50,35 @@ jobs:
       - name: 类型检查
         run: pnpm tsc --noEmit
 
-      - name: 单元测试
-        run: pnpm test
+      - name: 子包单元测试（core / agent）
+        run: pnpm test:packages
+
+  test:
+    name: 单元测试 ${{ matrix.shard }}/4
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      # 一片红了其余照跑完，一次就能看到全部失败用例
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 单元测试（第 ${{ matrix.shard }} 片，共 4 片）
+        run: pnpm vitest run --shard=${{ matrix.shard }}/4
 
   # 云端中转 relay/ 是独立 npm 包（不在 pnpm workspace 里），单独一个 job；只测不部署（部署手动 npm run deploy）
   relay:
@@ -63,3 +104,24 @@ jobs:
 
       - name: 类型检查
         run: npx tsc --noEmit
+
+  # 汇总门禁：上面任何一个 job 失败 / 取消 / 被跳过，这里就红。
+  # always() 保证前面有失败时它也会跑出结论（否则会显示为 skipped，看起来像没拦住）。
+  check:
+    if: always()
+    needs: [typecheck, test, relay]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 汇总各 job 结果
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "各 job 结果：$RESULTS"
+          for r in $RESULTS; do
+            if [ "$r" != "success" ]; then
+              echo "✗ 有 job 没通过（$r），门禁不放行"
+              exit 1
+            fi
+          done
+          echo "✓ 全部通过"

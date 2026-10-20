@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { bookIdFromTarget, bookPositionFromTarget, collectReferenceBooks, referencedBookIds } from '../bookReference';
 import { buildWikiIndex, emptyWikiIndex, updateWikiIndexPage } from '../wikiIndex';

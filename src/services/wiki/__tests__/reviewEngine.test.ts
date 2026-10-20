@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * reviewEngine.test.ts — 逐条保留/撤销与审查态（问题导向知识库 · 批 4a）
  *

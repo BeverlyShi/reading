@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * BEV-61 验收测试 - 服务层（bookService.importBook）
  *

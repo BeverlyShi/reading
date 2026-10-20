@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * searchBooksExcerpt.test.ts — 候选摘录的逐名次预算 + 保守句子边界回退。
  *

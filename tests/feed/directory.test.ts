@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * 收件箱 · 内置精选目录
  *

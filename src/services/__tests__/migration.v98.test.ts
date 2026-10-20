@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * migration.v98.test.ts — wiki 页面归属表的迁移冒烟（问题导向知识库 · 批 2d）
  *

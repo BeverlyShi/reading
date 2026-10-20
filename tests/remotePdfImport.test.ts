@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * 网址导入 PDF · importBook 分流与删书清文件
  *

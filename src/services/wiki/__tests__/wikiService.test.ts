@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import { sortWikiTree, validateWikiRel, type WikiEntry } from '../wikiService';
 

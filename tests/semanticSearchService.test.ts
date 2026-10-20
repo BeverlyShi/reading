@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * semanticSearchService 单元测试（BEV-41 + BEV-377 第二步）
  * 覆盖：按融合序回填 chunk + 无 key 跳过（非短文档）+ 空结果 + 空 query + 缺失 chunk 丢弃 +

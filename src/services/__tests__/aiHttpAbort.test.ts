@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * BEV-343：AI 调用可中断基建单测
  *

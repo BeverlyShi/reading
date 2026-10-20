@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * 模块运行时与 core 规范对齐：sandbox 模块表的 import 路径与 MODULE_ALLOWED_IMPORTS 一致（加组件忘了同步就红），
  * 收录的 ReUI Timeline 原例过得了 MCP 写入前的编译检查（真实示例不被误报）。

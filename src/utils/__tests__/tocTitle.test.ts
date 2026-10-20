@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import { buildTocTitleMap, lookupChapterTitle } from '../tocTitle';
 import type { TocItem } from '@/types/book';

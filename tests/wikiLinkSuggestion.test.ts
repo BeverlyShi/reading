@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * wikiLinkSuggestion.test.ts — `[[` 补全的候选排序（wiki 编辑器 · 批 2b）
  *

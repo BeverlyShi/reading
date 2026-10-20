@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * bookStore.loadBooks.test.ts — 「至少成功加载过一次」标志：计数类展示靠它决定报不报数；
  * 以及重读书单前先等没写完的进度落库，免得旧进度盖回内存里的新进度。

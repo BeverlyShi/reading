@@ -1,7 +1,9 @@
-import '@testing-library/jest-dom/vitest';
-import { cleanup } from '@testing-library/react';
-import { afterEach, vi } from 'vitest';
+import { afterEach } from 'vitest';
 import i18n from '@/i18n';
+
+// 两种测试环境共用这一份 setup：默认 jsdom；不碰页面的纯逻辑测试文件头写 `// @vitest-environment node`，
+// 省掉每个文件约 1 秒的 jsdom 搭建（CI 上 274 个文件累计几分钟）。只在有 document 时才装 DOM 那一半
+// （jest-dom 断言、RTL 收尾、jsdom 缺的浏览器 API 桩），见 test-setup-dom.ts。
 
 // ── 界面语言固定中文 ────────────────────────────────────────────────────────────
 // jsdom 的 navigator.language 是 en-US，开发 / 测试环境又放开了跟随系统（i18nAvailable），不强制的话
@@ -36,7 +38,6 @@ globalThis.setTimeout = Object.assign(
 ) as typeof globalThis.setTimeout;
 
 afterEach(async () => {
-  cleanup();
   if (i18n.language !== 'zh') await i18n.changeLanguage('zh');
   if (pendingTimers.size === 0) return;
   // @tiptap/react 的 useEditor 为兼容 StrictMode，把 editor.destroy() 放在 1ms 的定时器里；
@@ -47,26 +48,5 @@ afterEach(async () => {
   pendingTimers.clear();
 });
 
-// jsdom doesn't implement scrollIntoView
-Element.prototype.scrollIntoView = vi.fn();
-
-// Command and ScrollArea use browser layout/animation APIs absent from jsdom.
-globalThis.ResizeObserver = class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-};
-Element.prototype.getAnimations = () => [];
-
-// jsdom doesn't implement matchMedia; shadcn Sidebar 拿它判窄屏（useIsMobile）。
-// 桌面壳里永远是宽屏，桩成不匹配即可。
-window.matchMedia ??= ((query: string) => ({
-  matches: false,
-  media: query,
-  onchange: null,
-  addListener() {},
-  removeListener() {},
-  addEventListener() {},
-  removeEventListener() {},
-  dispatchEvent: () => false,
-})) as typeof window.matchMedia;
+// 放在上面的 afterEach 之后登记：after 钩子按登记的倒序跑，RTL 的 cleanup() 仍先于清定时器。
+if (typeof document !== 'undefined') await import('./test-setup-dom');

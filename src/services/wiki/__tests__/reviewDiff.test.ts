@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * reviewDiff.test.ts — 段落级 diff 的三种条目与锚点（问题导向知识库 · 批 4a）
  */

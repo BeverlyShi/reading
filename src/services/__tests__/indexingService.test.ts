@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * indexingService.test.ts — 章节定位缺失需求 第四步：跳过裸嵌入 + 状态终态收敛
  *

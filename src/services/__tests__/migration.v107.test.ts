@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * migration.v107.test.ts — 订阅未看消息一次性清零的迁移冒烟
  *

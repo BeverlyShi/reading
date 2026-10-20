@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * transcriptSchema.v29.test.ts — BEV-209 / 子1（BEV-214）视频/音频转写·数据底座迁移回归
  *

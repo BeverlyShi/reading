@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * 收件箱 · OPML 导入导出
  *

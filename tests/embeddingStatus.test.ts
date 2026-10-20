@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * BEV-53 验收测试：embedding 完成状态字段
  *

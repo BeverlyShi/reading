@@ -36,6 +36,10 @@ export default defineConfig({
     },
   },
   test: {
+    // 默认 jsdom；不碰页面的纯逻辑测试在文件头写 `// @vitest-environment node`，省掉每个文件约 1 秒的 jsdom
+    // 搭建（2026-10-20 批量改了 122 个文件：两种环境下逐文件比对过用例结果一致才改）。会因环境不同走岔的
+    // 模块（判断 window/document/DOMParser/localStorage/navigator 的，如 lib/platform、feed/parseFeed）牵连到的
+    // 测试保留 jsdom。新写的测试不确定就别加，默认 jsdom 最稳。setup 两种环境共用，DOM 那一半见 test-setup-dom.ts。
     environment: 'jsdom',
     setupFiles: ['./src/test-setup.ts'],
     // 测试必须自足，不能依赖开发者本机的 .env（gitignore，CI/worktree 里天然没有）。

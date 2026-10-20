@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * migration.duplicateColumnGuard.test.ts — db.ts 迁移兜底窄验证回归（code review #1）
  *

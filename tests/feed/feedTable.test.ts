@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * 订阅页 · 范围、筛选与成行
  *

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { citedRels, parseCitedBlocks } from '../outputReferences';
 import { buildNameIndex } from '../pageView';

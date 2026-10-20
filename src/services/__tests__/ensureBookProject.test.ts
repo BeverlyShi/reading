@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * ensureBookProject.test.ts — BEV-246（散书 = 单成员主题）数据层验收
  *

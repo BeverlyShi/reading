@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { booksUsingKnowledge, buildKnowledgeUsage } from '@/services/topics/knowledgeUsage';
 import { collectBookKnowledge } from '../bookKnowledge';

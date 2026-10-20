@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * bookStore.markOpened.test.ts — 未读红点的「点开即消」（资料库未读提示）
  *

@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * designTokens.test.ts — 字号 / 字重 / 图标的守门测试（规范见 docs/architecture/design-spec.md §2）
  *

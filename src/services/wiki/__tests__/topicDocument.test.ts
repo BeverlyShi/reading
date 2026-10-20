@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { findBlockIndex, findBlockText, listCitableBlocks, withBlockIdAt } from '../blockIds';
 import { parsePage, setQuestionBookIds, setQuestionStatus } from '../frontmatter';

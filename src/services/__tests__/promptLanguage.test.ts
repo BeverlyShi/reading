@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import i18n from '@/i18n';
 import { buildTranslateSystemPrompt, buildTranslateUserPrompt, TRANSLATE_SYSTEM_PROMPT } from '../prompts/translation';
