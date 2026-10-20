@@ -18,6 +18,7 @@ import { shutdownRelay, startRelay } from './relay';
 import { shutdownAgent } from './agentHost';
 import { cleanOrphanAttachments } from './agentAttachments';
 import './articleImages';
+import './remotePdf';
 import './transcribe';
 import './zhihu';
 import { registerPreviewCommands } from './preview';

@@ -4,6 +4,7 @@ import { appFetch } from '../httpClient';
 import { fetchZhihuAnswer, isZhihuAnswerUrl } from '../zhihuFetch';
 import { sanitizeArticleHtml } from '../htmlSanitize';
 import { clampTitle } from '@/utils/titleUtils';
+import { RemotePdfError } from '../remotePdf';
 import type { BookParser, ExtensionPayload, ParseSource, QuickParseResult, DeepParseResult } from './base';
 
 const UA =
@@ -453,7 +454,13 @@ export class ArticleParser implements BookParser {
       throw new Error(`HTTP ${response.status}: ${i18n.t('import:parser.urlUnreachable', { url })}`);
     }
 
+    // 网址其实指向 PDF：交回 importBook 改走 PDF 导入，不能把二进制当网页正文存下
+    // （也兜住服务器把 PDF 报成 text/html、octet-stream 的情况）
+    if ((response.headers?.get('content-type') ?? '').toLowerCase().includes('application/pdf')) {
+      throw new RemotePdfError(url);
+    }
     const html = await response.text();
+    if (html.startsWith('%PDF-')) throw new RemotePdfError(url);
     const domParser = new DOMParser();
     const doc = domParser.parseFromString(html, 'text/html');
 
