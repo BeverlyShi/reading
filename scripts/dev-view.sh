@@ -13,6 +13,8 @@
 # - node_modules 软链主仓库共享，分支依赖不一致时脚本会提醒（去主仓库 pnpm install）
 # - 各分支共用同一个开发数据库：从迁移版本高的分支切回低版本分支，schema 不会回退
 # - 界面里的 VITE_GIT_BRANCH 是 dev server 启动时取的，常驻期间切分支不会更新
+# - 预览默认连云端中转（WENJI_RELAY=1），Claude 插件/连接器直接能用；别的开发版仍默认不连。
+#   本机同时开着正式版时两边共用设备身份会互相顶掉，此时用 WENJI_RELAY=0 pnpm sw <分支> 起预览
 set -euo pipefail
 
 BRANCH="${1:-}"
@@ -151,4 +153,4 @@ if [ "$HAS_ELECTRON" = 0 ]; then
   exec pnpm tauri dev
 fi
 echo "▶ 预览 app 未在运行，启动 Electron 开发版 @ localhost:$PORT（之后保持窗口常开即可）"
-VITE_DEV_PORT=$PORT exec pnpm dev:electron
+WENJI_RELAY="${WENJI_RELAY:-1}" VITE_DEV_PORT=$PORT exec pnpm dev:electron

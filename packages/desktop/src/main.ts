@@ -149,7 +149,8 @@ app.whenReady().then(() => {
   }, 10_000);
   // 浏览器插件导入、Claude 桌面版 MCP、助手写入都走这个本地服务；起不来只打日志
   void startLocalServer();
-  // 云端中转：开发版默认不连（和正在跑的正式版共用一个设备身份，两边会互相顶掉），WENJI_RELAY=1 才连
+  // 云端中转：开发版默认不连（和正在跑的正式版共用一个设备身份，两边会互相顶掉），WENJI_RELAY=1 才连；
+  // pnpm sw 起的预览默认带 WENJI_RELAY=1（scripts/dev-view.sh）
   if (!isDev || process.env.WENJI_RELAY === '1') {
     openDb();
     void startRelay();
