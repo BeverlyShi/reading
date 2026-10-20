@@ -79,6 +79,7 @@ worktree 开发目录里天然没有 `.env`（gitignore，纯净检出），所�
 - `pnpm sw <分支>` — 切换预览 app 正在跑的代码（分支/主仓库间切换）。预览是 `_preview` 里的
   Electron 开发版，独占 1420；没在跑就顺手起一个。1420 若被换壳前的 Tauri 预览占着会报错，
   先 Cmd+Q 关掉它再重跑。早于 PR#720 的老分支没有 Electron 壳，会退回 Tauri dev（没有助手）
+  预览默认连云端中转（Claude 插件/连接器能直接用），本机开着正式版时用 `WENJI_RELAY=0 pnpm sw <分支>` 避免互相顶掉
 
 ## 架构文档
 
