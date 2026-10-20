@@ -69,6 +69,7 @@ app 侧与本地端口（.mcpb 薄桥走的 `127.0.0.1:17872–17876/mcp/call`�
 - 部署手动：`cd relay && npm run deploy`（wrangler，需本机 `wrangler login`）。
 - `wrangler.jsonc`：自定义域 `mcp.readingwiki.com`；`vars.PUBLIC_URL` 决定 OAuth issuer / resource；
   KV 命名空间 `OAUTH_KV`（OAuth 库存 client / grant / token 哈希）；两个 DO：`DeviceRelay`、`Pairing`。
+- 开发版默认不连中转（`WENJI_RELAY=1` 才连），`pnpm sw` 起的 `_preview` 预览默认带上它。
 - app 侧可用环境变量 `READING_RELAY_URL` 指向本地 `wrangler dev`。联调工具（假设备、命令行拿 token）见
   `relay/README.md`。
 
