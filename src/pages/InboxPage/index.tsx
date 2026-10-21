@@ -24,7 +24,7 @@
  *
  * 拉取由 inboxStore 的调度器在应用级驱动，本页只订阅结果，不自己发起轮询。
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CheckCheck, Compass, Plus, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { Breadcrumb } from '@/components/Breadcrumb';
@@ -147,6 +147,17 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
     const own: FeedFilters = storedFilters.folderIds.length ? { ...storedFilters, folderIds: [] } : storedFilters;
     return scopedFilters(feeds, folders, scope, own);
   }, [feeds, folders, scope, storedFilters]);
+  /**
+   * 列表按「慢半拍」的筛选算：在「来源」等弹层里勾一下，勾选框与按钮徽标先跟着变（上面的 filters），
+   * 几千条的重算与上百行的重画放到后台、可被下一次勾选打断——连着勾几个源也不卡，中间那几版直接跳过。
+   */
+  const listStoredFilters = useDeferredValue(storedFilters);
+  const listFilters = useMemo(() => {
+    const own: FeedFilters = listStoredFilters.folderIds.length ? { ...listStoredFilters, folderIds: [] } : listStoredFilters;
+    return scopedFilters(feeds, folders, scope, own);
+  }, [feeds, folders, scope, listStoredFilters]);
+  /** 列表还停在上一版筛选：淡一点，告诉用户在更新 */
+  const listStale = listStoredFilters !== storedFilters;
 
   useEffect(() => { clearSelection(); }, [scope, feedView, filters, manageFilters, clearSelection]);
 
@@ -189,16 +200,16 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
   }, [reading, readingItem, onOpenInbox]);
 
   const streamList = useMemo(
-    () => (view === 'list' && stream ? streamItems(feeds, items, scope, filters, folders) : []),
-    [view, stream, feeds, items, scope, filters, folders],
+    () => (view === 'list' && stream ? streamItems(feeds, items, scope, listFilters, folders) : []),
+    [view, stream, feeds, items, scope, listFilters, folders],
   );
   /** 条目标签页头 ‹ › 的先后：与列表同序同筛选、不看状态（见 feedTable.readingRange） */
   const readingOrder = useMemo(
-    () => (view === 'list' && stream ? readingRange(feeds, items, scope, storedFilters, folders).map(item => item.id) : []),
-    [view, stream, feeds, items, scope, storedFilters, folders],
+    () => (view === 'list' && stream ? readingRange(feeds, items, scope, listStoredFilters, folders).map(item => item.id) : []),
+    [view, stream, feeds, items, scope, listStoredFilters, folders],
   );
   /** 动态列表的身份：范围或筛选一变，列表退回第一批、滚回顶部，记着的位置作废 */
-  const listKey = useMemo(() => JSON.stringify([scope, filters]), [scope, filters]);
+  const listKey = useMemo(() => JSON.stringify([scope, listFilters]), [scope, listFilters]);
   const rows = useMemo(
     () => (view === 'list' && !stream ? manageRows(feeds, items, scope, manageFilters, manageSort, folders) : []),
     [view, stream, feeds, items, scope, manageFilters, manageSort, folders],
@@ -206,9 +217,9 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
   /** 日历上的小蓝点：当前范围（筛了订阅源就是这些源）里有消息的日子（不看时间 / 状态筛选） */
   const days = useMemo(() => {
     if (view !== 'list') return new Set<number>();
-    const ids = new Set(filters.feedIds.length ? filters.feedIds : feedsInScope(feeds, folders, scope).map(feed => feed.id));
+    const ids = new Set(listFilters.feedIds.length ? listFilters.feedIds : feedsInScope(feeds, folders, scope).map(feed => feed.id));
     return itemDays(items.filter(item => ids.has(item.feedId)));
-  }, [view, filters.feedIds, feeds, folders, scope, items]);
+  }, [view, listFilters.feedIds, feeds, folders, scope, items]);
   const hasUnfiled = useMemo(() => feeds.some(feed => feedFolderOf(feed, folders) === null), [feeds, folders]);
   const feedGroups = useMemo(() => feedFilterOptions(feeds, folders, scope), [feeds, folders, scope]);
   const unseenFeeds = useMemo(() => unseenFeedIds(items), [items]);
@@ -226,7 +237,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
     );
 
     // 动态：没筛（默认全部时间）还是空就只说一句；筛光了给「重置筛选」
-    const streamEmpty = isDefaultFilters(filters) ? (
+    const streamEmpty = isDefaultFilters(listFilters) ? (
       <div className="border-t border-border/60 px-4 py-14 text-center text-xs text-muted-foreground">{t('page.noItems')}</div>
     ) : emptyState(t('page.noMatchingItems'), t('discover.resetFilters'), resetFilters);
     // 管理订阅：被筛光了给「重置筛选」；没筛也没有（空主题）就只说一句
@@ -321,7 +332,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
                     />
                   </div>
                   <div ref={setScrollRoot} className="min-h-0 flex-1 overflow-y-auto">
-                    <div className="w-full px-6 pt-3.5 pb-10">
+                    <div className={cn('w-full px-6 pt-3.5 pb-10 transition-opacity', listStale && 'opacity-60')}>
                       <FeedStreamList
                         items={streamList}
                         feeds={feeds}
