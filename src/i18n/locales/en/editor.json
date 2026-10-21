@@ -66,7 +66,20 @@
       "image": "Image deleted",
       "math": "Equation deleted"
     },
-    "deleteTitle": "Delete (⌘Z to undo)"
+    "deleteTitle": "Delete (⌘Z to undo)",
+    "sizeLabel": "Image size",
+    "size": {
+      "small": "S",
+      "medium": "M",
+      "large": "L"
+    },
+    "sizeTitle": {
+      "small": "Small: about a third of the column",
+      "medium": "Medium: about 60% of the column",
+      "large": "Large: full column width"
+    },
+    "snapTo": "Release to snap to {{size}}",
+    "dragImage": "Drag to move the image"
   },
   "feedCitation": {
     "deleted": "This item was deleted",

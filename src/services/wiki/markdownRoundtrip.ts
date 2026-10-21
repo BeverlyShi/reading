@@ -33,6 +33,7 @@ import { WIKI_BLOCK_NAMES } from '@/services/wiki/remarkWikiBlocks';
 import { WIKI_LINK_INNER } from '@reading/core/wikiMarkup';
 import { findModuleFences } from '@reading/core/wikiModuleFence';
 import { InteractiveModule } from './interactiveModule';
+import { isImageSize, splitImageAlt } from './imageSize';
 
 // @tiptap/markdown 序列化文本节点时无条件做两件我们担不起的事：HTML 实体编码（`<` → `&lt;`）
 // 和反斜杠转义（`snake_case` → `snake\_case`）。两者都没有开关，方法本身还是 private，
@@ -572,7 +573,8 @@ const WikiListItem = ListItem.extend({
 
 /**
  * StarterKit 不带图片节点，缺了它 `![图](a.png)` 会在解析时整个丢掉。
- * 批 1 只求进出无损，本地图片的真实预览（要走 Rust 读盘，见 WikiMarkdown）留给批 2。
+ * 仍是行内节点（老页面、原生主题 JSON 都按行内存，不迁移）；显示上独占一行、居中，见 imageBlock。
+ * size 属性的存法见 imageSize。
  */
 export const WikiImage = Node.create({
   name: 'image',
@@ -586,6 +588,14 @@ export const WikiImage = Node.create({
       src: { default: '' },
       alt: { default: null },
       title: { default: null },
+      size: {
+        default: null,
+        parseHTML: element => {
+          const size = element.getAttribute('data-size');
+          return isImageSize(size) ? size : null;
+        },
+        renderHTML: attrs => (isImageSize(attrs.size) ? { 'data-size': attrs.size } : {}),
+      },
     };
   },
 
@@ -599,19 +609,24 @@ export const WikiImage = Node.create({
 
   markdownTokenName: 'image',
 
-  parseMarkdown: token => ({
-    type: 'image',
-    attrs: {
-      src: token.href ?? '',
-      alt: token.text ?? null,
-      title: token.title ?? null,
-    },
-  }),
+  parseMarkdown: token => {
+    const { alt, size } = splitImageAlt(token.text ?? null);
+    return {
+      type: 'image',
+      attrs: {
+        src: token.href ?? '',
+        alt,
+        title: token.title ?? null,
+        size,
+      },
+    };
+  },
 
   renderMarkdown: (node: JSONContent) => {
     const attrs = node.attrs ?? {};
     const title = attrs.title ? ` "${String(attrs.title)}"` : '';
-    return `![${String(attrs.alt ?? '')}](${String(attrs.src ?? '')}${title})`;
+    const size = isImageSize(attrs.size) ? `|${attrs.size}` : '';
+    return `![${String(attrs.alt ?? '')}${size}](${String(attrs.src ?? '')}${title})`;
   },
 });
 

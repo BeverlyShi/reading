@@ -66,7 +66,20 @@
       "image": "已删除图片",
       "math": "已删除公式"
     },
-    "deleteTitle": "删除（⌘Z 可撤销）"
+    "deleteTitle": "删除（⌘Z 可撤销）",
+    "sizeLabel": "图片大小",
+    "size": {
+      "small": "小",
+      "medium": "中",
+      "large": "大"
+    },
+    "sizeTitle": {
+      "small": "小图：约三分之一栏宽",
+      "medium": "中图：约六成栏宽",
+      "large": "大图：铺满正文栏"
+    },
+    "snapTo": "松手吸附到「{{size}}」",
+    "dragImage": "拖动以移动图片"
   },
   "feedCitation": {
     "deleted": "这条已删除",

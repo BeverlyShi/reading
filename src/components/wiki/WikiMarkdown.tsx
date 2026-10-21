@@ -30,6 +30,7 @@ import { cn } from '@/lib/utils';
 import type { OpenBook } from './peekContext';
 import { BLOCK_CLASS, gridClass } from './wikiBlockStyles';
 import { WikiInlineImage } from './WikiInlineImage';
+import { IMAGE_SIZE_PERCENT, splitImageAlt } from '@/services/wiki/imageSize';
 import { BookCitationMark } from './BookCitationMark';
 import { openFeedItemTab } from '@/stores/feedTabRequestStore';
 import type { WikiPageType } from '@/services/wiki/wikiIndex';
@@ -174,9 +175,21 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
             }
             return <div {...props}>{children}</div>;
           },
-          img: ({ node: _node, src, alt, ...rest }) => (
-            <WikiInlineImage src={typeof src === 'string' ? src : undefined} alt={alt} pageRel={rel} {...rest} />
-          ),
+          // 同编辑态：独占一行居中，alt 末尾的 `|small` 之类是三档宽度（见 imageSize）
+          img: ({ node: _node, src, alt, ...rest }) => {
+            const { alt: caption, size } = splitImageAlt(alt);
+            return (
+              <span className="mx-auto my-2 block max-w-full" style={{ width: size ? `${IMAGE_SIZE_PERCENT[size]}%` : 'fit-content' }}>
+                <WikiInlineImage
+                  src={typeof src === 'string' ? src : undefined}
+                  alt={caption ?? undefined}
+                  pageRel={rel}
+                  {...rest}
+                  className={size ? 'block w-full rounded-lg' : 'block max-w-full rounded-lg'}
+                />
+              </span>
+            );
+          },
           code: ({ children }) => (
             <code className="bg-muted rounded px-1 py-0.5 text-[11px] font-mono">{children}</code>
           ),

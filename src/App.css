@@ -521,6 +521,22 @@ body {
 ) {
   -webkit-app-region: no-drag;
 }
+/* 弹出层（菜单、弹出框、下拉、提示）挂在 body 上，不在拖窗区域里面，上面那条管不到它们；
+   可它们一旦盖住顶栏 / 标签条，Electron 仍按底下的拖窗区域吞点击（主题页「⋯」的第一项
+   「固定到侧栏」压在标签条上点不动）。拖窗区域与盖在上面的元素无关，只认 no-drag，所以这里全部显式标出。 */
+.shell-electron :is(
+  [role='menu'], [role='dialog'], [role='alertdialog'], [role='listbox'], [role='tooltip'],
+  [data-slot='dropdown-menu-content'], [data-slot='dropdown-menu-sub-content'],
+  [data-slot='context-menu-content'], [data-slot='context-menu-sub-content'],
+  [data-slot='select-content'], [data-slot='tooltip-content']
+) {
+  -webkit-app-region: no-drag;
+}
+
+/* 拖正文图片时落点只在段落之间，由 imageBlock 自己画蓝线；Dropcursor 那根插在字里的竖线藏掉 */
+body:has(.ProseMirror[data-image-dragging]) :is(.prosemirror-dropcursor-block, .prosemirror-dropcursor-inline) {
+  display: none;
+}
 
 /* Windows（Electron）：右上角是系统画的最小化 / 最大化 / 关闭（main.ts 的 titleBarOverlay，高 48），
    主区域和右侧抽屉里的顶栏右边让出按钮那么宽。按钮宽取 Window Controls Overlay 的 env()，取不到按 138px；

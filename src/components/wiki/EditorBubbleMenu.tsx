@@ -24,6 +24,7 @@ import i18n from '@/i18n';
 import { AiCompanionIcon } from '@/components/agent/AiCompanionIcon';
 import type { SlashKind } from './slashMenu';
 import { BlockTypePicker, canPickBlockType } from './BlockTypePicker';
+import { IMAGE_SIZES, isImageSize, type ImageSize } from '@/services/wiki/imageSize';
 
 type ShouldShow = NonNullable<BubbleMenuProps['shouldShow']>;
 
@@ -217,7 +218,20 @@ const showForMedia: ShouldShow = props => {
  */
 export function MediaBubbleMenu({ editor }: { editor: Editor | null }) {
   const { t } = useTranslation('editor');
+  // 选中的是图片时多一组「小 / 中 / 大」，当前档高亮；没设过尺寸（原图大小）就都不亮
+  const imageSize = useEditorState({
+    editor,
+    selector: ({ editor: instance }) => {
+      const sel = instance?.state.selection;
+      if (!(sel instanceof NodeSelection) || sel.node.type.name !== 'image') return undefined;
+      return isImageSize(sel.node.attrs.size) ? sel.node.attrs.size : null;
+    },
+  });
   if (!editor || !editor.isEditable) return null;
+
+  const setSize = (size: ImageSize) => {
+    editor.chain().focus().updateAttributes('image', { size }).run();
+  };
 
   const remove = () => {
     const media = selectedMedia(editor);
@@ -232,8 +246,28 @@ export function MediaBubbleMenu({ editor }: { editor: Editor | null }) {
       editor={editor}
       pluginKey="mediaBubbleMenu"
       shouldShow={showForMedia}
-      className="flex items-center rounded-lg border border-border bg-background p-1 shadow-lg"
+      className="flex items-center gap-1 rounded-lg border border-border bg-background p-1 shadow-lg"
     >
+      {imageSize !== undefined && (
+        <>
+          <div role="group" aria-label={t('media.sizeLabel')} className="flex items-center gap-0.5 rounded-md bg-muted p-0.5">
+            {IMAGE_SIZES.map(size => (
+              <button
+                key={size}
+                type="button"
+                aria-pressed={imageSize === size}
+                title={t(`media.sizeTitle.${size}`)}
+                onMouseDown={e => e.preventDefault()}
+                onClick={() => setSize(size)}
+                className={`h-5 min-w-7 rounded px-1.5 text-xs transition-colors ${imageSize === size ? 'bg-background font-semibold text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+              >
+                {t(`media.size.${size}`)}
+              </button>
+            ))}
+          </div>
+          <span aria-hidden className="mx-0.5 h-4 w-px bg-border" />
+        </>
+      )}
       <button
         type="button"
         title={t('media.deleteTitle')}
