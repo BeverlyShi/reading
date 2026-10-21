@@ -1,6 +1,6 @@
 # 状态管理、Hooks 与页面导航
 
-> 最后核实：2026-10-15（审查规则重定：待审查不再让页面只读，复制不带出处只在批注展开那一刻，待审查只在标签 / 清单行出一个小点，工作台审查提示条去掉）· 更早核实 2026-10-07（订阅页「动态 | 管理订阅」两视图：动态阅读列表、管理订阅表格与重试、主题选择器改名，见「订阅」）· 同日（侧栏分组名只开合、各组第一项「概览」；全 app 面包屑统一 16px，见「一级导航与视图」）· 同日（订阅页表格化：侧栏「订阅」下只挂主题与「未分类」，订阅源表格 / 删除消息；批 4 订阅源页退役改为订阅源筛选 + 消息表格，见「侧栏订阅子树」「订阅」）· 更早核实 2026-10-06（订阅中间栏并入全局侧栏）· 更早核实 2026-09-13（主题书架合并：一级导航改为主题 / 订阅 / 设置，资料库档位、书架与主题三列看板退役；新增资料列表页、侧栏固定主题、主题首页文件夹卡、主题工作区与资料页改版，见下「主题书架合并」一节）· 更早核实 2026-09-10（主题工作区改浏览器式页面标签页（标签／两栏分屏／拖拽／右键／快捷键／按主题持久化）；跨页复制统一带出处角标（只读源页写块 id、待审查页提示、列表项可引用）；主题引用菜单按主题／资料库分组；资料文件夹按书级去重并按标题搜索；完整资料 submenu 与命中关键词高亮；原书、来源、概念、实体叶项；跨页复制出处的标准 HTML 后备；主题两级资料引用与按书归组；主题多层资料文件树拖拽与按文件夹导入；资料库文件夹空间与保存导航保护；主题跨页链接显示；主题草稿关系实时更新；主题自定义 React/HTML 模块、文字编辑与环绕排版；主题原生文档；主题文档右侧目录与 ReUI Scrollspy；主题/资料库双入口与阅读知识侧栏；主题详情面包屑返回；主题看板列头新建与卡片状态/删除菜单；主题侧栏合并资料/关系与同排收起按钮，删除主题独立顶栏与笔记页头学习状态，资料条目单行与三点菜单；保留红绿灯几何校正） · 更早依据：画布线与大纲线整体退役（代码清退 76fd856 / f57813c）——画布相关的
+> 最后核实：2026-10-22（PR#734 侧栏改 概览 / 订阅 / 主题 三项 + 「置顶主题」一节（「+」新建、「待归类」），资料入口挪到主题首页右上角；每日速递挪进概览，订阅页去面包屑、「来源」筛选、分类在主题选择器里删除；切页不再整库重建索引；红绿灯 y=17，见「一级导航与视图」「订阅」「概览」）· 更早核实 2026-10-15（审查规则重定：待审查不再让页面只读，复制不带出处只在批注展开那一刻，待审查只在标签 / 清单行出一个小点，工作台审查提示条去掉）· 更早核实 2026-10-07（订阅页「动态 | 管理订阅」两视图：动态阅读列表、管理订阅表格与重试、主题选择器改名，见「订阅」）· 同日（侧栏分组名只开合、各组第一项「概览」；全 app 面包屑统一 16px，见「一级导航与视图」）· 同日（订阅页表格化：侧栏「订阅」下只挂主题与「未分类」，订阅源表格 / 删除消息；批 4 订阅源页退役改为订阅源筛选 + 消息表格，见「侧栏订阅子树」「订阅」）· 更早核实 2026-10-06（订阅中间栏并入全局侧栏）· 更早核实 2026-09-13（主题书架合并：一级导航改为主题 / 订阅 / 设置，资料库档位、书架与主题三列看板退役；新增资料列表页、侧栏固定主题、主题首页文件夹卡、主题工作区与资料页改版，见下「主题书架合并」一节）· 更早核实 2026-09-10（主题工作区改浏览器式页面标签页（标签／两栏分屏／拖拽／右键／快捷键／按主题持久化）；跨页复制统一带出处角标（只读源页写块 id、待审查页提示、列表项可引用）；主题引用菜单按主题／资料库分组；资料文件夹按书级去重并按标题搜索；完整资料 submenu 与命中关键词高亮；原书、来源、概念、实体叶项；跨页复制出处的标准 HTML 后备；主题两级资料引用与按书归组；主题多层资料文件树拖拽与按文件夹导入；资料库文件夹空间与保存导航保护；主题跨页链接显示；主题草稿关系实时更新；主题自定义 React/HTML 模块、文字编辑与环绕排版；主题原生文档；主题文档右侧目录与 ReUI Scrollspy；主题/资料库双入口与阅读知识侧栏；主题详情面包屑返回；主题看板列头新建与卡片状态/删除菜单；主题侧栏合并资料/关系与同排收起按钮，删除主题独立顶栏与笔记页头学习状态，资料条目单行与三点菜单；保留红绿灯几何校正） · 更早依据：画布线与大纲线整体退役（代码清退 76fd856 / f57813c）——画布相关的
 > store / 页面 / hooks（`canvasStore`、`canvasCardStore`、`componentLibraryStore`、
 > `CanvasWorkspacePage`、`ConversationCanvas` 及其 hooks）已全部删除，退役记录见 [canvas.md](canvas.md)
 > 与 [outline.md](outline.md)。更早依据：应用外壳错误捕获机制（BEV-349）。
@@ -10,7 +10,7 @@
 > 这条链路一并消失（`citationJumpStore` 已于 2026-09-02 随画布/大纲退役删除，剩下的
 > `ReaderPage/hooks/useCitationJump` 唯一消费方是助手浮层，本批删除）。
 >
-> 当前一级导航为 **工作台 / 订阅 / 设置**（左侧常驻 `AppSidebar`；「订阅」下只挂订阅主题与「未分类」，订阅页自己的中间栏已撤，见下「侧栏订阅子树」）；资料库档位、书架页与 `librarySectionStore` 已随主题书架合并退役。摘录、概念和实体通过主题工作区、整屏阅读（左栏与知识页标签）与 wiki 链接访问；旧画布相关段落仅作退役记录。
+> 当前一级导航为 **概览 / 订阅 / 主题**，设置在底部（左侧常驻 `AppSidebar`；下面一节「置顶主题」，侧栏不再挂订阅分类与速递，见下「一级导航与视图」）；资料库档位、书架页与 `librarySectionStore` 已随主题书架合并退役。摘录、概念和实体通过主题工作区、整屏阅读（左栏与知识页标签）与 wiki 链接访问；旧画布相关段落仅作退役记录。
 
 ## 应用外壳与错误捕获（BEV-349）
 
@@ -36,11 +36,13 @@
 | `bookStore.ts` | **全局中枢**：书籍库存、导入、AI 分类动效、转写全流程（BEV-189/216；applyClassifyResult 合并多 set 调用 + patch 前实时判钉住、动效 timer 模块级管理；runTranscription 带 15 分钟无进度看门狗，BEV-298；转写成功/失败均**单次 set 原子清理** transcribingIds+transcribeProgress，无中间态；transcribeProgress 细粒度订阅于 ContentCard 内部） | 所有页面 |
 | `appTopBarStore.ts` | App 级常驻顶栏与页面之间的细通道：右侧动作区挂载点（页面 createPortal 投按钮进来）+ `readerFocus`（原文阅读壳的专注与否；顶栏据此画面包屑，不折侧栏） | AppTopBar、ReaderFocusPage |
 | `wikiStore.ts` | wiki 区域的根目录与扁平文件树（层级由 relPath 表达）+ 当前页 dirty 标记 | App、QuestionsPage、wiki/输出各页与其 hooks |
-| `wikiIndexStore.ts` | 全库索引的内存态（不落库）：全量重建 + 单页增量、编辑者归属对账与审查态（clean / dirty）；`indexedRoot` / `error` 区分当前根的可靠索引与读盘失败 | AppSidebar、QuestionsPage、MaterialsPage、CollectControls、WikiReadingView、usePageReview、useRelationMap |
+| `wikiIndexStore.ts` | 全库索引的内存态（不落库）：全量重建 + 单页增量、编辑者归属对账与审查态（clean / dirty）；`indexedRoot` / `error` 区分当前根的可靠索引与读盘失败。`useWikiIndex` 挂载时只在该根还没建过索引（且没在建）时全量重建，切页不再整库重读；之后的新鲜度靠自己保存走单页增量、MCP / 助手写盘后 `mcpBridgeService` 通知重建、窗口聚焦重建（2 秒节流）。重建期间沿用上一版索引，不清空 | AppSidebar、QuestionsPage、MaterialsPage、CollectControls、WikiReadingView、usePageReview、useRelationMap |
 | `translationStore.ts` | **单源化改造**：allTranslations 唯一数据源（去双数组同步）；bookTranslations 改为使用侧派生。只留阅读器一口加载：`loadBookTranslations(bookId)`（按书查询后**合并**进单源，不做全表 IO；全表口 `loadAllTranslations` 随词库页删除后已一并摘除） | ReaderPage、TranscriptReaderPage |
 | `todoStore.ts` | 工作台首页待办：wiki 根 `待办.md` 的内存态，按根加载、写操作串行排队、写前重读盘、返回撤销快照；见下「工作台首页」 | TodoSection、useTodoAutoComplete、renameTopic |
-| `topicPinsStore.ts` | 侧栏「主题」下手动固定的主题（按 wiki 根分开）与子列表开合；见下「侧栏固定主题」 | AppSidebar、QuestionsPage、TopicWorkspaceHeader、WikiPage |
-| `feedSidebarStore.ts` | 侧栏「订阅」子树的展开/收起（localStorage；主题只有一层、不记开合）；见下「侧栏订阅子树」 | AppSidebar |
+| `topicPinsStore.ts` | 侧栏「置顶主题」里手动固定的主题（按 wiki 根分开）；见下「侧栏固定主题」 | AppSidebar、QuestionsPage、TopicWorkspaceHeader、WikiPage |
+| `topicsHomeRequestStore.ts` | 别处请主题首页做的事（目前只有侧栏「置顶主题」旁的「+」= 新建主题）：先切到主题首页再挂 `newTopicPending`，主题首页消费后开新建弹窗；只在内存 | AppSidebar（经 App）、QuestionsPage |
+| `feedTabRequestStore.ts` | 出处角标 `[[feed:]]` 被点（`request`，App 据此整页读那条原文）、「全部条目」回列表（`listSeq`）、开某一天的速递（`digest`，App 切到概览、`DigestBrief` 换到那一天） | App、FeedItemsWorkspace、DigestBrief、FeedCitationView、WikiMarkdown |
+| `feedSidebarStore.ts` | ~~侧栏「订阅」子树的展开/收起~~：2026-10-22（PR#734）侧栏不再有订阅子树，文件还在但已没有消费方 | — |
 | `settingsStore.ts` | 阅读器设置（字体/字号/主题） | ReaderPage |
 | `panelWidthStore.ts` | 左右面板宽度持久化 | ReaderPage |
 | `transcribeProgress.ts` | 转写进度「视图态」派生（BEV-216）：Rust 事件 → 卡片可显示进度 | 转写流程 |
@@ -106,67 +108,62 @@
 
 ### 一级导航与视图
 
-- `AppSidebar` 一级项只有 **工作台 / 订阅**，**设置** 在底部。展开态点分组名（整行）只收起展开子列表，与右侧箭头同效，
-  不跳页、不亮；各组子列表第一项「概览」才是原来点分组名打开的页（工作台 › 概览 = 工作台首页，订阅 › 概览 = 全部订阅源）。
-  折成窄栏时子列表看不见，点分组图标仍直接进该组概览。
-  工作台子列表 = 「概览」+「资料」（未归类，有未读时红点）+「主题」（下挂固定主题，可拖动排序，悬停出 ×）。
-  「订阅」在今天有未看条目时带红点。折叠态只留图标，红点降级成图标右上角的小点（条件渲染，不是 CSS 隐藏）。
-- `TabKey = 'home' | 'questions' | 'feeds'`（2026-10-06 加 `home`，见下「工作台首页」）。`AppView` 里与本次相关的几种：
-  - `{ page: 'tab', tab }`：工作台首页 `WorkbenchHomePage` / 主题首页 `QuestionsPage` / 订阅 `InboxPage`；
-  - `{ page: 'materials', filter: 'unclassified' | 'all' }`：资料列表 `MaterialsPage`，两档之间切换走 `replace`；
+2026-10-22（PR#734）起侧栏改版，照已验收原型（侧边栏设计方案 · App.dc.html）：
+
+- `AppSidebar` 一级项三个：**概览 / 订阅 / 主题**，**设置**（与语言开关）在底部。点一级项 = 切根（`resetToTab`）：
+  概览 → `home`（工作台首页，见下「概览」），主题 → `questions`（主题首页），订阅 → 全部范围的条目列表
+  （`openFeedsFromSidebar({ kind: 'all' }, 'stream')`）。「订阅」在今天有未看条目（`unseenTodayCount > 0`）时带红点。
+  一级项没有子列表、没有开合，原来的「工作台」分组名、各组「概览」子项与订阅子树都已删除。
+- 一级项下面一节「**置顶主题**」（只在展开态渲染）：小标题右边「+」= `newTopicFromSidebar`（守门后 reset 到主题首页，
+  经 `topicsHomeRequestStore.requestNewTopic()` 请主题首页开新建主题弹窗）；列表第一行「**待归类**」= 资料表的未归类筛选
+  （`openUnclassified`：清掉搜索与格式筛选、主题筛选设成 `[UNCLASSIFIED]`，再 `jumpFromHome('questions', { page: 'materials' })`），
+  只在有没放进任何主题的资料时出现（`useUnclassifiedBooks`，书库与索引就绪前一律当没有），其中有未读（`firstOpenedAt == null`）时带红点；
+  下面是用户固定的主题（灰色「#」前缀，可拖动排序、悬停出 ×，见下「侧栏固定主题」）。一个都没固定时给一行灰字提示。
+- 资料表不再挂侧栏一级入口：主题首页右上角「资料」进全部资料，「待归类」直接进未归类筛选；资料表的上一级是主题首页（面包屑「主题 / 资料」）。
+- 折叠态只留三个一级项的图标，「置顶主题」整节不渲染，红点降级成图标右上角的小点（条件渲染，不是 CSS 隐藏）。
+- `TabKey = 'home' | 'questions' | 'feeds'`。`AppView` 里与本次相关的几种：
+  - `{ page: 'tab', tab }`：概览 `WorkbenchHomePage` / 主题首页 `QuestionsPage` / 订阅 `InboxPage`；
+  - `{ page: 'materials' }`：资料表 `MaterialsPage`（一张表，未归类是主题筛选里的一项，筛选存在 `materialsViewStore`）；
   - `{ page: 'reader', bookId, from?, locate? }`：原文阅读壳 `ReaderFocusPage`，只接主题工作区接不住的原文（未归类 / 转写稿 / 窄屏），
-    `from` 给面包屑用（普通态「主题 / 未归类」，专注态接「/ 标题 ⤢ Esc 退出」）；归了主题的原文落到 `{ page: 'wiki', rel: 主题, openBook }` 开标签；
-  - `{ page: 'feedItem', itemId }` / `{ page: 'feedManager' }`：订阅下面的条目正文整页（窄屏；宽屏在全部条目的标签里读）与「发现」（原订阅源管理），归「订阅」。
-- 高亮：栈顶是 `feedItem` / `feedManager` 时归订阅；其余取栈里最近的 `tab`。侧栏子项在停在未归类列表或对应固定主题时亮，
-  工作台首页与主题体系内其他页面亮「概览」；子列表收起或侧栏折叠时子项看不见，改亮分组名。订阅子树的高亮规则见下「侧栏订阅子树」。
+    `from` 给面包屑用（第一段一律「主题」，第二段是来时的主题或「资料」；专注态接「/ 标题 ⤢ Esc 退出」）；归了主题的原文落到 `{ page: 'wiki', rel: 主题, openBook }` 开标签；
+  - `{ page: 'feedItem', itemId }` / `{ page: 'feedManager' }`：订阅下面的条目正文整页（窄屏、或点了出处角标；宽屏在全部条目的标签里读）与「发现」，归「订阅」。
+- 高亮（`activeTab`：栈顶是 `feedItem` / `feedManager` 归订阅，其余取栈里最近的 `tab`）：
+  - 订阅体系（列表 / 管理源 / 条目正文 / 发现）亮「订阅」；
+  - 停在已固定主题上（wiki 页，或从那个主题进的阅读壳）亮那一行；停在资料表（或从资料表进的阅读壳）上，筛的正好只有未归类时亮「待归类」，否则亮「主题」；
+  - 其余按 `activeTab` 亮「概览」或「主题」。
 
 ### 跳到那一层
 
-侧栏一级项 = 切根：`nav.reset({ page: 'tab', tab })`，清栈只留那个 tab。侧栏子项、面包屑的中间层、首页托盘与主题卡
+侧栏一级项 = 切根：`nav.reset({ page: 'tab', tab })`，清栈只留那个 tab。侧栏「置顶主题」里的行、面包屑的中间层与主题卡
 = **跳到那一层**（`App.tsx` 的 `jumpFromHome(base, target)`）：先 `reset` 回某个首页，再 `push` 目标页，所以返回总是回到那个首页。
-2026-10-06 起分两个首页：资料列表、从资料列表进的阅读器、工作台首页待办上的主题标签以 `home` 为底；固定主题、主题页面包屑以 `questions` 为底。
+两个首页：概览待办上的主题标签以 `home` 为底；固定主题、主题页面包屑、资料表（主题首页右上角「资料」、侧栏「待归类」、
+阅读壳面包屑「资料」、删除资料后）以 `questions` 为底（2026-10-22 起资料表挂在主题下面，原来以 `home` 为底）。
 目标就是当前页（点正停着的固定主题）时不算离开，不弹未保存确认。订阅条目面包屑「订阅」同理是 `reset` 到订阅 tab。
 
-### 侧栏订阅子树（2026-10-06；2026-10-15 改为三个视图项 + 分类挂在「全部条目」下）
+### 订阅的入口与范围（2026-10-22 起侧栏不再有订阅子树）
 
-订阅页（`InboxPage`）没有自己的中间栏，范围与视图的入口都在 `AppSidebar` 的「订阅」一级项（`FeedsMenuItem`），与「工作台」同构；
-订阅页页头不再有视图切换。范围存在 `inboxStore.scope`：`{ kind: 'all' } | { kind: 'folder', folderId: string | null }`（null = 虚拟分类「未分类」），
-视图存在 `inboxStore.feedView`（`digest` 每日速递 / `stream` 全部条目 / `manage` 管理源）。分类只有条目视图：范围是分类时页面一律出条目。
-单个订阅源不是范围，是条目的筛选（`filters.feedIds`，见下「订阅」）。
+2026-10-06 – 10-21 侧栏「订阅」下挂过「每日速递 / 全部条目（下挂分类）/ 管理源」子树，PR#734 整块删掉：
+「订阅」只是一个一级项，速递挪进概览（见下「概览」），分类变成订阅页「来源」筛选的分组，管理源在订阅页工具条右侧。
 
-- **父项**展开态点击 = 开合（同右侧箭头，`feedSidebarStore.feedsOpen`）；窄栏时点图标进全部范围（视图不变）。右键「订阅」行只有「新建分类」。
-- **子列表**：「每日速递」→「全部条目」（下挂分类列表）→「管理源」。三项 = `setScope({ kind: 'all' })` + `setFeedView(对应视图)` 后 reset 到订阅 tab。
-  「全部条目」右侧箭头只开合分类列表（`feedSidebarStore.itemsOpen`，不跳页），悬停 / 焦点在行内时多出「+」新建分类，新建的分类直接进入行内改名
-  （Enter / 失焦提交，Esc 放弃，组字中的回车不算）。分类列表与「主题」下的已固定主题同一写法（不带图标、左边一条引导线）：
-  订阅分类（代码与表名仍叫 folder / `feed_folders`，按 `folders` 顺序）→ 虚拟分类「未分类」（`folderId` 为空或指向已删分类的源；有这类源才出现，
-  固定最后，不能改名 / 删除、没有右键）。点分类 = 全部条目 + 订阅源筛选筛到这个分类的全部源（`setScope({ kind: 'all' })` 后
-  `setFeedView('stream', { feedIds })`，筛选里还能再勾别的）；空分类没有源筛不出来，退回分类范围。「发现更多源」不在侧栏，在管理源页工具条上。
-  **单个订阅源不在侧栏里列**，在管理源表格里点源名 = 回全部条目、订阅源筛选只留它。
-- **红点**：分类里任一源有未看（`unseenFeedIds`）就亮在分类上；分类列表收起时「全部条目」按同一口径亮；子列表看不见（窄栏 / 收起）时
-  父项按「今天新到」（`unseenTodayCount > 0`）亮，窄栏降级成 PIP。「管理源」不亮红点（红点只表示有未看）。
-- **高亮**（`App` 传 `feedsView = 'list' | 'manager' | 'item' | null`）：范围是分类、或全部条目的订阅源筛选正好是一个分类的全部源
-  （`feedTable.filterFolder`）时亮那个分类（分类列表收起时亮「全部条目」），全部范围按 `feedView` 亮三项之一；
-  读正文时留在点开它的那一项上（同列表的算法）；发现页亮「管理源」；子列表看不见时一律亮父项。
-  页面面包屑第二格同一口径：筛选正好是一个分类叫分类名（「订阅 / AI科技」），否则叫视图名。
-  全部条目（含分类）是列表 + 标签工作区（`FeedItemsWorkspace`，持久化键 `pageTabs:feedItems`，全部条目与各分类共用一组）：
-  宿主标签藏起来、内容是列表；停在列表上时就是原来的列表页（面包屑与刷新在 800px 那一栏里，不画标签条），
-  点一行开原文标签（`feed:<id>`，同一条只开一个），这时才出整宽页头 + 标签条，面包屑仍是「订阅 / 那一格」、标题只在标签上，
-  那一格可点、点了回列表（标签留着，再点那一条就回去）；页头 ‹ › 在当前标签里原地换成列表的上一条 / 下一条（`readingRange` 的顺序）。
-  侧栏点「全部条目」或分类发 `showFeedList()`（`feedTabRequestStore.listSeq`），工作区据此回列表；条目置 ignored 或没了，它的标签自动关。
-  窄屏没有标签：点一行整页读（`feedItem`），面包屑「订阅 / 那一格 / 标题」。不跳去每日速递。
-- **跳转**：三个视图项 / 分类都是 reset 回订阅列表（离开前照一级项守门）；换范围清搜索词、分类筛选与订阅源筛选（条目与管理源两边），
-  时间 / 状态 / 管理源的健康状态与排序保留。管理源工具条的「发现更多源」push `feedManager`，面包屑「订阅 / 管理源 / 发现」，点「管理源」回管理源视图。
-- **右键**：主题 = 重命名 / 全部标记已看（`markFolderSeen`，没有未看置灰）/ 删除主题（只拆主题，菜单里注明「N 个源会回到未分类」，
-  不弹确认，删完 toast）。
-- 订阅页内容区条目列表 `max-w-[800px]`、管理订阅 `max-w-[1120px]`，页头是面包屑（见 [design-spec](design-spec.md)「订阅」）；范围指向的源 / 主题已不存在时退回全部
-  （列表还没加载时不动）。发现页容器同宽 `max-w-[1120px]`，筛选与勾选只在页面内存里。
+- 范围仍存在 `inboxStore.scope`：`{ kind: 'all' } | { kind: 'folder', folderId: string | null }`（null = 虚拟分类「未分类」）；
+  视图存在 `inboxStore.feedView`，只剩 `stream`（全部条目，默认）| `manage`（管理源）。分类只有条目视图：范围是分类时页面一律出条目。
+  侧栏不再能把范围设成分类，点「订阅」= `setScope({ kind: 'all' })` + `setFeedView('stream')`，按分类看就是在「来源」筛选里勾整组。
+- 单个订阅源与分类都是条目的筛选（`filters.feedIds`，见下「订阅」）；管理源表格里点源名 = 回全部条目、来源筛选只留它、时间放到「全部」。
+- 全部条目是列表 + 标签工作区（`FeedItemsWorkspace`，持久化键 `pageTabs:feedItems`）：宿主标签藏起来、内容是列表；
+  点一行开原文标签（`feed:<id>`，同一条只开一个），这时才出整宽页头 + 标签条，页头 ‹ › 在当前标签里原地换成列表的上一条 / 下一条
+  （`readingRange` 的顺序）。侧栏点「订阅」发 `showFeedList()`（`feedTabRequestStore.listSeq`），工作区据此回列表（标签留着）；
+  条目置 ignored 或没了，它的标签自动关。窄屏没有标签：点一行整页读（`feedItem`）。
+- 出处角标 `[[feed:<id>]]`（速递正文、复制进主题总结的速递段落）被点：App 守门后 `openFeedItem` 整页读那条原文（push，返回回来时那一屏），
+  不再切去订阅页开标签。
+- 管理源工具条的「发现更多源」push `feedManager`，面包屑「订阅 / 管理源 / 发现」。
+- 范围指向的分类已不存在时退回全部（列表还没加载时不动）。
 
 ### 侧栏固定主题
 
-- `stores/topicPinsStore.ts`，localStorage `wenji.topicPins` = `{ [wikiRoot]: rel[] }`，数组顺序即侧栏顺序；
-  子列表开合另存 `wenji.sidebar.topicsOpen`。
+- `stores/topicPinsStore.ts`，localStorage `wenji.topicPins` = `{ [wikiRoot]: rel[] }`，数组顺序即侧栏「置顶主题」里的顺序（排在「待归类」后面）。
+  store 里的开合字段（`wenji.sidebar.topicsOpen` / `wenji.sidebar.pinnedOpen`）2026-10-22 起侧栏不再读，「置顶主题」一节总是展开。
 - 任何状态都能固定，改成阶段完成也不自动取消，不设上限。入口：主题卡 / 工作区头部「⋯」菜单、工作区头部图钉、
-  把主题卡拖进侧栏「主题」区（dataTransfer 类型 `application/x-wenji-topic`，值为 rel）。
+  把主题卡拖进侧栏「置顶主题」一节（dataTransfer 类型 `application/x-wenji-topic`，值为 rel）。
 - 种子：某个根**第一次**就绪且没有记录时，按 `mtimeMs` 倒序取最多 3 个研究中主题固定上；之后完全由用户管理，
   全部取消后留下空数组，不会再种一遍。
 - 主题删除时 `removeRel`，改名时 `renameRel` 原位替换；渲染时 `selectPinnedRels` 过滤掉索引里已不存在的 rel，但不回写
@@ -175,8 +172,10 @@
 ### 主题首页（QuestionsPage）
 
 - ~~上层「资料」托盘~~：2026-10-06 随工作台首页拆出删除（`MaterialTrays.tsx` 已删），审查提示条也搬去了工作台首页（2026-10-15 起工作台也不再有提示条，见下）。
-  页头改为面包屑「工作台 › 主题」。
-- 「主题」页头：搜索、「显示」、「地图」、新建主题（2026-10-07 状态分组批 1，原「文件夹 / 地图」分段控件已删）。
+  页头面包屑 2026-10-22 起只有「主题」一格（主题是侧栏一级项，原「工作台 › 主题」）。
+- 「主题」页头：搜索、「显示」、「资料」（2026-10-22 起资料表的入口，`jumpFromHome('questions', { page: 'materials' })`）、「地图」、新建主题
+  （2026-10-07 状态分组批 1，原「文件夹 / 地图」分段控件已删）。侧栏「置顶主题」旁的「+」切到这一页后，页面消费
+  `topicsHomeRequestStore.newTopicPending`，开新建主题弹窗（状态 未解答 = 待研究）。
   - 「显示」面板 `TopicsDisplayMenu`：布局（文件夹 / 列表 / 看板，数组驱动）、分组（按状态 / 不分组；看板下禁用并注明「看板按状态分列」）、排序（最近编辑 / 名称）、恢复默认。
     偏好连同各状态组的收起落 localStorage `wenji.topicsDisplay`（`services/topics/topicsDisplayPrefs.ts`，单机、不分 wiki 根，
     默认 文件夹 / 按状态 / 最近编辑 / 阶段完成收起）；收起在各布局间共用，搜索时所有组视为展开；新建或改状态到某组时若收起则自动展开。
@@ -199,12 +198,13 @@
 
 ### 资料列表与打开资料
 
-- `MaterialsPage`：面包屑「主题 › 资料」、「未归类 N | 全部 N」分段、搜索、格式 / 主题筛选（只在全部，`components/materials/LibraryFilters.tsx`）、
-  加入时间排序、导入；行悬停出 阅读 / 放进主题 / ⋯；勾选后底部浮条批量放进主题或新建主题并放入。
+- `MaterialsPage`：面包屑「主题 / 资料」（「主题」reset 回主题首页，2026-10-22 前是「工作台」回工作台首页）；资料是一张表（2026-10-13 起
+  「未归类 | 全部」两档合并，未归类是主题筛选里的第一项），搜索、格式 / 主题筛选、加入时间排序、导入，筛选存在 `materialsViewStore`；
+  行悬停出 阅读 / ⋯；勾选后底部浮条放进主题… / 删除。侧栏「待归类」与概览的待归类提醒进来时主题筛选只留「未归类」。
 - 放进主题弹窗 `components/topics/AssignTopicsDialog.tsx` 是共用组件（资料列表、阅读器文档头的「…」/「放进主题」、阅读壳的 ⋯、订阅收录到主题），
   写入走 `services/topics/setBooksTopics.ts`，toast 可撤销。删除资料只在全部资料 / 阅读壳的 ⋯ 做（`DeleteMaterialDialog`）。
 - **打开一份资料 = 在它的主题里整屏读**（2026-10-10，批①；取代 2026-09-15 的整屏阅读页）：资料列表主点击与「阅读」、主题首页托盘、
-  概念 / 实体页尾的资料 chip、关系图书籍 chip、书角标、工作台「最近」、订阅「已收录到 X」都走 App 的 `openBookFromSidebar`：
+  概念 / 实体页尾的资料 chip、关系图书籍 chip、书角标、概览「最近」、订阅「已收录到 X」都走 App 的 `openBookFromSidebar`：
   宽屏且书归了主题（`from` 是主题页就用它，否则取 `buildBookTopicIndex` 的第一个）→ `{ page: 'wiki', rel: 主题, openBook: { bookId, position?, seq } }`
   （已停在那个主题页则 replace，否则 push；「最近」另记这本书）；主题页开 / 切到原文标签、把位置交给阅读器（普通态打开，2026-10-10 起不再直接进专注），处理完回调
   `onOpenBookHandled`，App 用栈的 `replace` 把 `openBook` 抹掉（不再记一次「最近」）。其余（未归类、转写稿、窄屏）push `reader` 阅读壳。
@@ -294,34 +294,42 @@
 
 ### 订阅
 
-`InboxPage` 是订阅一级页（2026-10-07 订阅页表格化；同日「动态 / 管理订阅」两视图）：没有自己的左栏（范围入口在全局侧栏的订阅子树，见上），
-按 `inboxStore.scope`（全部 / 主题）出内容，页头右侧分段切换「动态 | 管理订阅」（`inboxStore.feedView`，默认动态，不落盘；换视图清勾选）：
+`InboxPage` 是订阅一级页（2026-10-07 订阅页表格化；2026-10-22 PR#734 侧栏只剩「订阅」一项、速递挪进概览）：没有自己的左栏，
+侧栏也不再管范围与视图（见上「订阅的入口与范围」），按 `inboxStore.scope` 与 `feedView`（`stream` | `manage`，默认 `stream`，不落盘；换视图清勾选）出内容：
 
-- **动态**（`FeedStreamList`）：一行一条消息、不分组、新 → 旧（`feedTable.streamItems`），工具条 `FeedFilterBar`（搜索标题 / 摘要 / 源名、
-  时间、状态、订阅源多选、重置，右侧「当前全部已看」），没有主题筛选——侧栏管范围。行上悬停出收录 / 已看·未看切换（已收录的没有，
-  免得「标记未看」冲掉收录状态）/ 删除；勾选后底部 `FeedItemBulkBar`（标记已看——只改没看过的 / 收录 / 删除）。点 meta 行源名 = 订阅源筛选只留它。
-- **管理订阅**（`FeedManageTable`）：范围内**全部**已订阅源一行一个（`feedTable.manageRows`），不受时间与消息状态影响；
-  列：订阅源（点名字 = `setFeedView('stream', { feedIds: [id], time: 'all' })`）/ 所在主题 chip（`TopicPicker`，选中即移动、可改主题名）/
+- **全部条目**（`FeedStreamList`，`feedView = 'stream'` 或范围是分类）：**没有面包屑**——订阅是侧栏一级项，`h1` 只给读屏；
+  工具条 `FeedFilterBar` 就是第一行，固定在顶上、不随列表滚动（列表在它下面单独的滚动容器里）。左边搜索（标题 / 摘要 / 源名）、时间、状态、
+  「**来源**」多选（原「订阅源」筛选改名）、重置；右边「当前全部已看」、「管理订阅源」（`setFeedView('manage')`，侧栏里不再有这一项）、刷新。
+  一行一条消息、不分组、新 → 旧（`feedTable.streamItems`），滚到底分批追加；行上悬停出收录 / 已看·未看切换（已收录的没有，
+  免得「标记未看」冲掉收录状态）/ 删除；勾选后底部 `FeedItemBulkBar`（标记已看——只改没看过的 / 收录 / 删除）。点 meta 行源名 = 来源筛选只留它。
+  列表按 `useDeferredValue` 延后一拍的筛选重算：在「来源」等弹层里勾选时勾选框与按钮徽标先跟着变，几千条的重算与重画放到后台、
+  可被下一次勾选打断；列表还停在上一版筛选时整块淡到 60%。
+- **来源筛选**（`FeedSourceFilterMenu`）：全部范围按分类分两级（`FeedSourceTree`：分类一行带半选框，右边箭头展开它的源，
+  开弹层时选了一部分的分类自动展开；分类范围只有一组，平铺）。有未看的分类和源后面一颗红点（`unseenFeedIds`），
+  按钮右上角也带一颗（有任何未看就亮）。选中仍记成源 id 列表（`filters.feedIds`）；徽标（`feedFilterBadges`）：
+  整组选中报分类名、零散的报源名，1–2 个照报，多于 2 个报「多个分类」/「多个订阅源」，整组与零散混在一起报「多个来源」。
+- **管理源**（`FeedManageTable`，`feedView = 'manage'`）：页头是面包屑「订阅 / 管理源」（点「订阅」回全部条目）+ 刷新；
+  范围内**全部**已订阅源一行一个（`feedTable.manageRows`），不受时间与消息状态影响；
+  列：订阅源（点名字 = `setFeedView('stream', { feedIds: [id], time: 'all' })`）/ 所在分类 chip（`TopicPicker`，选中即移动、可改名、可删）/
   最近更新（`formatTime.formatAgo`，≥30 天灰）/ 状态（`feedTable.feedHealth`：正常 / 已暂停 / 拉取失败，暂停优先，失败 = 连续 ≥3 次）/ ⋯（`FeedRowMenu`）。
-  工具条 `ManageFilterBar`（搜索源名 /（概览）主题多选 / 状态单选 / 重置，右侧「添加订阅源」）；筛选与排序是单独的
-  `manageFilters`（`q` / `folderIds` / `health`）与 `manageSort`，不和动态的 `filters` 混用。勾选后底部 `FeedBulkBar`
+  工具条 `ManageFilterBar`（搜索源名 /（全部范围）分类多选 / 状态单选 / 重置，右侧「发现更多源」「添加订阅源」）；筛选与排序是单独的
+  `manageFilters`（`q` / `folderIds` / `health`）与 `manageSort`，不和条目的 `filters` 混用。勾选后底部 `FeedBulkBar`
   （移动到… / 暂停·恢复 / 取消订阅）。拉取失败的行带重试：`inboxStore.retryFeed(feedId)` 不看到期单拉这个源
   （与调度器同一层 `fetchAndPublish` → `fetchFeed`，失败照样记进 `last_error`），之后重读源 / 条目 / 未看计数，
   按拉取后的 `failCount` / `lastError` 判成败；「正在重试… / 重试成功（约 3 秒回正常）/ 重试失败」是表格自己的内存态。
-- **主题选择器** `TopicPicker`：搜索（回车：同名选它，否则第一项，都没有则新建）、「新建主题「xxx」」；传了 `onRename` 的
-  （管理订阅的所在主题 chip、浮条「移动到…」）每行悬停出铅笔行内改名（`feedActions.renameTopic` → `renameFolder`，全局生效；
-  「未分类」不能改，与已有主题重名不保存并提示）。发现页与行 ⋯「移动到…」不传，没有铅笔。
-- **每日速递**（`DigestWorkspace`，宽屏是标签工作区，键 `pageTabs:inbox`）：宿主标签 `digest` 藏起来（TabStrip `hideMain`）当**速递目录**
-  （`DigestArchive`：最新一期一张卡 + 往期按本周 / 上周 / 更早一行一期，预览取 `digestLead`；一期都没有时是开启引导），标签全关掉就落回它；
-  每一天一个日期标签 `digest:<YYYY-MM-DD>`（标题「10月15日 速递」，可关，同一天只开一个），没有「今日速递」这个名字。
-  入口是页头的日历图标（`DigestCalendar`：小月历 + 最近几期；状态由工作区经 `onCalendarChange` 报给页头）与目录页；
-  今天这一期生成后一天自动开一次（`localStorage['inbox.digestAutoOpened']` 记日期，停在目录上就切过去，否则后台开）。
-  窄屏不开标签，只显示一期（默认今天，日历原地换天）。
-- **正文** `FeedItemReaderPane`（整页与速递标签共用，长相同资料阅读器，见 reader.md）：速递标签里文档头多 ⤢，`DigestWorkspace` 记 `focusRel`
-  做专注态（藏标签条与另一栏、`onFocusChange` 让订阅页头接「/ 标题 ⤢ Esc 退出」，专注时 Esc 退出）。上一篇 / 下一篇的范围 = 动态列表的可见顺序（`readingRange`：同 `streamItems` 但不按状态筛）。
-  面包屑点来源名 = `inboxStore.focusFeed`（筛选换成只看它，当前范围装不下就换到它所在的主题）后 reset 回订阅 tab。
+- **分类选择器** `TopicPicker`（代码沿用 topic 的叫法，界面叫「分类」）：搜索（回车：同名选它，否则第一项，都没有则新建）、「新建分类「xxx」」；
+  传了 `onRename` / `onDelete` 的（管理源的所在分类 chip、浮条「移动到…」）每行悬停出铅笔与垃圾桶：铅笔行内改名
+  （`feedActions.renameTopic` → `renameFolder`，全局生效；与已有分类重名不保存并提示）；垃圾桶删除分类（`feedActions.deleteTopic`：
+  只拆分类，里面的源回「未分类」，toast 带撤销 = 按原名重建分类、把这些源移回去）。「未分类」不能改名也不能删。
+  侧栏不再挂分类，这里是分类改名 / 删除的唯一入口。发现页与行 ⋯「移动到…」不传，没有铅笔和垃圾桶。
+- **每日速递**：2026-10-22 起不在订阅页，挪进概览（`DigestBrief`，见下「概览」）；`DigestWorkspace` / `DigestArchive` 与日期标签
+  `digest:<YYYY-MM-DD>`、`localStorage['inbox.digestAutoOpened']` 自动开一期都随之删除。速递文件（`digests/<日期>.md`）被点到、
+  或助手写完速递，走 `feedTabRequestStore.openDigest(date)`：App 切到概览，速递卡片换到那一天。
+- **正文** `FeedItemReaderPane`（整页与条目标签共用，长相同资料阅读器，见 reader.md）：条目标签里文档头多 ⤢，`FeedItemsWorkspace` 记 `focusRel`
+  做专注态。上一篇 / 下一篇的范围 = 条目列表的可见顺序（`readingRange`：同 `streamItems` 但不按状态筛）。
+  整页时面包屑「订阅 / 那一层 / 标题」，点来源名 = `inboxStore.focusFeed`（筛选换成只看它，当前范围装不下就换到它所在的分类）后 reset 回订阅 tab。
 
-动态的筛选（`filters`：时间预设符号或本地日起止、状态 全部 / 未看 / 已看、搜索词、订阅源多选 `feedIds`）存在 store 里不落盘，
+条目的筛选（`filters`：时间预设符号或本地日起止、状态 全部 / 未看 / 已看、搜索词、来源多选 `feedIds`）存在 store 里不落盘，
 列表与正文页之间共用。`feedIds` 里不在当前范围（被删、移出当前主题）的源由 `scopedFilters` 在算的时候剔掉、
 不写回 store；取消订阅时 store 顺手把它从 `feedIds` 里拿掉。条目一次全读进内存（除 `ignored` 外全部状态、含 `archived`，上限 3000，新 → 旧），`archived` 在界面上算「已看」。
 
@@ -367,19 +375,37 @@ toast「已取消订阅… · 撤销」；窗口内退出 app 则这次取消不
 - 主题审阅按原生顶层节点比较、保留和撤销，旧 Markdown 快照先迁移再比较；只读正文由 TipTap 渲染。节点属性不经 Markdown 往返，索引使用只读投影。文件变化仍在窗口聚焦时重读；本次未新增外部 agent 写入接口。
 - `AppTopBar` 不再查询旧 SQLite 分组，只呈现资料库或资料标题，保留常驻动作挂载点与阅读沉浸态。原文和输出的返回按钮仍沿用导航栈；主题详情 Card 上方新增 shadcn Breadcrumb「主题 › 当前主题名称」，点击「主题」先 flush 文档，成功后 reset 到主题列表，失败留在当前页。当前主题不可点击，长名称省略并通过 title 展示全文；宽屏、窄屏与分屏均与主文档 Card 左边缘对齐。
 
-## 工作台首页（2026-10-06）
+## 概览（工作台首页，2026-10-06；2026-10-22 改名「概览」并放进每日速递）
 
-实施方案与偏离见 [实施-工作台首页待办](../实施-工作台首页待办-20261006.md)，视觉见 [design-spec.md](design-spec.md)「工作台首页」。
+实施方案与偏离见 [实施-工作台首页待办](../实施-工作台首页待办-20261006.md)，视觉见 [design-spec.md](design-spec.md)「概览」。
 
 ### 两个首页与侧栏
 
-- `TabKey` 里 `home` = 工作台首页（`pages/WorkbenchHomePage.tsx`），是 app 启动视图与侧栏「工作台 › 概览」（窄栏时「工作台」图标）的落点；
-  `questions` = 主题首页（`QuestionsPage`），侧栏「主题」文字进它。两个都是 `reset` 切根。「工作台」分组名与它的 chevron 只管开合子列表，
-  「主题」的 chevron 只管开合已固定主题，无边框灰色、悬停变深。回调各一个：`onOpenWorkbenchHome` / `onOpenTopicsHome`。
-- 高亮：停在 `home` 亮「工作台 › 概览」，停在 `questions` 亮「主题」（`topicsHomeActive`），其余沿用上文。
-  面包屑里指向主题首页的一律叫「主题」，指向工作台首页的叫「工作台」。
+- `TabKey` 里 `home` = 概览（`pages/WorkbenchHomePage.tsx`），是 app 启动视图与侧栏一级项「概览」的落点；
+  `questions` = 主题首页（`QuestionsPage`），侧栏一级项「主题」进它。两个都是 `reset` 切根，回调 `onOpenOverview` / `onOpenTopicsHome`。
+- 高亮：停在 `home` 亮「概览」，停在 `questions` 亮「主题」（`topicsHomeActive`），其余沿用上文「一级导航与视图」。
+  面包屑里指向主题首页的一律叫「主题」；概览自己的面包屑只有「概览」一格，别的页面包屑不再指向它。
+- 版面：页头「概览」+ 右侧「主题介绍」；下面两栏，左边每日速递（`DigestBrief`），右边 320 宽一列依次是待归类提醒、待办、最近。
+  宽屏两栏各自滚动，窄了上下堆叠、整页滚动。没选 wiki 根时速递位置给一句提示。
 - 首页挂载时走 `useWikiTree`（`loadRoot` + 聚焦重列树）：app 启动停在这一屏，没有别的页替它读 wiki 根；
-  索引由同屏的 `useWikiIndex` 随根重建。待审查只在标签 / 清单行上出一个小点（`TabStrip`、地图抽屉 `ListRow`、主题概览文档清单，读 `wikiIndexStore.reviewStates`，不报数），工作台不再有提示条。
+  索引由同屏的 `useWikiIndex` 在这个根还没建过索引时建（见上 `wikiIndexStore`）。待审查只在标签 / 清单行上出一个小点（`TabStrip`、地图抽屉 `ListRow`、主题概览文档清单，读 `wikiIndexStore.reviewStates`，不报数），工作台不再有提示条。
+
+### 每日速递（2026-10-22 从订阅页挪来）
+
+- `components/workbench/DigestBrief.tsx`：一张卡片，上面报头、下面那一天的速递正文（`DigestDocument` 的 `embedded` 版：日期已在报头上，
+  文档标题只给读屏，自己滚动、可编辑、带目录）。报头第一行「每日速递」+ ‹ › 上一期 / 下一期（只在有速递的日子间跳，到头置灰）+
+  「往期 ⌄」（`DigestCalendar` 的 `label` 版：小月历，有速递的日子可点，今天总能点）+「定时生成」闹钟图标钮（开 `DigestOnboardingDialog`）；
+  第二行宋体日期「10月22日 周四 · 今天」，一条细黑线收住（组件注释里说的订阅源头像代码里没有）。
+- 默认停在今天；今天还没生成就停在最近一期。`feedTabRequestStore.digest` 来了就换到那一天（App 先切到概览）。
+  停在哪一天经 `publishDigestDate` 报给 MCP 的 `get_app_context`。
+- 速递末尾「在条目里看这一天」= App 的 `showFeedDay(date)`：守门后范围设全部、`setFeedView('stream', { time: { from: 那天, to: 那天 } })`、
+  `showFeedList()`，reset 到订阅 tab。
+- `openWikiPage` 遇到速递文件（`digestDateOfRel`）不当普通文档开，转成 `openDigestDateTab(date)` 回概览看那一天。
+
+### 待归类提醒
+
+- 右栏最上面，有没放进任何主题的资料（`useUnclassifiedBooks`，与侧栏「待归类」同一口径）才出现：一张灰底卡片、`bg-warning` 小点 +
+  标题与说明 + ›，点了同侧栏「待归类」（`openUnclassified`，资料表筛到未归类，以主题首页为底）。
 
 ### 最近
 
@@ -423,11 +449,11 @@ toast「已取消订阅… · 撤销」；窗口内退出 app 则这次取消不
 
 | AppView | 页面 | 说明 |
 |---|---|---|
-| `tab` (tab: home/questions/feeds) | WorkbenchHomePage / QuestionsPage / InboxPage | 工作台首页（启动视图）/ 主题首页 / 订阅；`library` 档位已退役 |
-| `materials` (filter: unclassified/all) | MaterialsPage | 资料列表；两档切换 `replace`，从首页 / 侧栏进入走「跳到那一层」 |
+| `tab` (tab: home/questions/feeds) | WorkbenchHomePage / QuestionsPage / InboxPage | 概览（启动视图，侧栏一级项）/ 主题首页 / 订阅；`library` 档位已退役 |
+| `materials` | MaterialsPage | 资料表（一张表，筛选在 `materialsViewStore`）；从主题首页「资料」/ 侧栏「待归类」/ 概览待归类提醒进入，都走「跳到那一层」、以 `questions` 为底 |
 | `reader` (bookId, from?, locate?) | ReaderFocusPage | 原文阅读壳：未归类 / 转写稿 / 窄屏；`from` 决定面包屑中间层，顶栏那一段 = 跳到那一层；书名标签的 ✕ / 窄屏返回钮按导航栈回到来时一屏，⤢ / Esc 只进出专注。归了主题的原文不来这里（见 `wiki` 的 `openBook`） |
 | ~~`bookSpace`~~ | — | **已退役**（2026-09-15）：资料页 `BookSpacePage` 连同这一路由删除（当时并进的整屏阅读页又于 2026-10-10 退役） |
-| `feedItem` (itemId) / `feedManager` | InboxPage（view=item / manager） | 订阅下级屏，高亮归订阅；一划即收后 `replace` 成 `reader` |
+| `feedItem` (itemId) / `feedManager` | InboxPage（view=item / manager） | 订阅下级屏，高亮归订阅；`feedItem` 也是出处角标 `[[feed:]]` 被点后的落点；一划即收后 `replace` 成 `reader` |
 | `wiki` (rel, openBook?) | WikiPage | wiki 文档；`openBook` = 一次性的「在这个主题里开这本书的标签」；主题的逻辑 `.md` 身份映射到 `.tiptap.json`，其余仍是 Markdown |
 | `outputDoc` (rel) | OutputDocPage | 旧输出链接的兼容编辑入口（wiki 根 `输出/` 下的 Markdown），无独立主导航和新建流程 |
 | ~~`bookshelf`~~ / ~~`canvasWorkspace`~~ / ~~`vocabulary`~~ / ~~`devsearch`~~ | — | **已退役**：画布工作台整条路由随画布线退役（2026-08-30）删除，连同 `CanvasWorkspacePage` / `ConversationCanvas` / 大纲 rail / 大纲浮层 / 生成文章入口等（见 [canvas.md](canvas.md)、[outline.md](outline.md)）；内容库曾改为 `tab: library`，2026-09-13 随主题书架合并再改为 `materials`；`VocabularyPage` / `__DevSearchPage` 两个无路由挂载的页文件已于 2026-09-02 删除 |
@@ -445,9 +471,9 @@ toast「已取消订阅… · 撤销」；窗口内退出 app 则这次取消不
 
 ## 顶部主导航（2026-09-08）
 
-> 历史口径：顶部 Tab 已被左侧 `AppSidebar` 取代（主题 / 订阅 / 设置），见上「一级导航与视图」。
+> 历史口径：顶部 Tab 已被左侧 `AppSidebar` 取代（现为 概览 / 订阅 / 主题，设置在底部），见上「一级导航与视图」。
 
-- `AppNavigation` 替代全局 `NavRail`，顶部左侧为「主题 / 资料库」两个 Tab，右侧依次为 API 设置齿轮、书本图标与「深读」品牌；左侧预留 96px 为 macOS 红绿灯让位。顶栏高 56px（此条是早期记录）。红绿灯位置现在由 `packages/desktop/src/main.ts` 的 `trafficLightPosition: { x: 12, y: 26 }` 决定，各页标题行中线对齐它。内容区不加外层卡片，主题详情的 `TopicMaterialsRail` 保留。
+- `AppNavigation` 替代全局 `NavRail`，顶部左侧为「主题 / 资料库」两个 Tab，右侧依次为 API 设置齿轮、书本图标与「深读」品牌；左侧预留 96px 为 macOS 红绿灯让位。顶栏高 56px（此条是早期记录）。红绿灯位置现在由 `packages/desktop/src/main.ts` 的 `trafficLightPosition: { x: 12, y: 17 }` 决定（Electron 的 y 是按钮顶边、按钮高约 14，中线约 24；2026-10-22 从 y=26 上挪），各页标题行（6px 拖拽带 + 36px 标题行，中线 24）与订阅工具条对齐它。内容区不加外层卡片，主题详情的 `TopicMaterialsRail` 保留。
 - 样式依据 [ReUI `c-tabs-7`](https://reui.io/components/tabs/c-tabs-7) 的 `base-nova` 源码：透明底、选中下划线、数量徽标，使用项目已有 Base UI Tabs 和主题变量，无安装或全局样式覆盖。主题徽标沿用看板索引数量，仅在当前根索引完整、加载完成且无错误时显示；资料库因缺少同口径的可靠加载标志省略徽标。
 - 详情页高亮沿用栈中最近的 Tab；点击当前 Tab 仍回列表，方向键只移动焦点，显式激活才经过现有未保存确认。未新增各 Tab 的详情或滚动位置记忆。
 - 资料库导入/排序、阅读目录/设置仍通过 `AppTopBar` 的 portal 槽显示；主题新建保留，独立输出新建已退役。阅读沉浸态同时收起全局导航和页面操作顶栏。
