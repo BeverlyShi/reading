@@ -188,7 +188,7 @@ describe('「置顶主题」一节', () => {
     expect(inboxButton()).not.toBeInTheDocument();
   });
 
-  it('待归类里有没打开过的资料时亮红点；书库或索引没就绪时不出这一行', () => {
+  it('待归类里有没打开过的资料时亮红点；书库或索引没就绪时不出这一行，重建索引期间照常显示', () => {
     state.books = [book('loose', null)];
     const { unmount } = renderSidebar();
     expect(screen.getByRole('img', { name: '待归类里有未读资料' })).toBeInTheDocument();
@@ -199,10 +199,11 @@ describe('「置顶主题」一节', () => {
     expect(inboxButton()).not.toBeInTheDocument();
     second.unmount();
 
+    // 已建过的索引在重建期间沿用：这一行不消失，下面的置顶主题不跟着跳
     state.booksLoaded = true;
     state.loading = true;
     renderSidebar();
-    expect(inboxButton()).not.toBeInTheDocument();
+    expect(inboxButton()).toBeInTheDocument();
   });
 });
 
