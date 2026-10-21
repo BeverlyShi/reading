@@ -197,8 +197,8 @@
     "migrateFailed": "转换失败，请重试",
     "title": "主题",
     "navLabel": "主题首页导航",
-    "workspace": "工作台",
-    "rootHint": "选择知识库目录后，这里会列出你的学习主题。"
+    "rootHint": "选择知识库目录后，这里会列出你的学习主题。",
+    "materials": "资料"
   },
   "relationsMigration": {
     "failed": "有页面的页头没能整理完，下次打开会再试"

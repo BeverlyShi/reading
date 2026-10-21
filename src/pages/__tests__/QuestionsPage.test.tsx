@@ -76,7 +76,7 @@ const book = (id: string, format: Book['format'], createdAt: number, firstOpened
 const handlers = {
   onOpenPage: vi.fn(),
   onOpenBook: vi.fn(),
-  onOpenWorkbenchHome: vi.fn(),
+  onOpenMaterials: vi.fn(),
 };
 
 const renderPage = () => render(<QuestionsPage {...handlers} />);
@@ -379,12 +379,13 @@ describe('原生主题（回归）', () => {
 });
 
 describe('页头', () => {
-  it('面包屑「工作台 / 主题」，点「工作台」回工作台首页；资料托盘与导入已搬走', () => {
+  it('面包屑只有「主题」（侧栏一级项）；右上角「资料」进资料表；资料托盘与导入已搬走', () => {
     renderPage();
     const crumbs = within(screen.getByRole('navigation', { name: '主题首页导航' }));
     expect(crumbs.getByRole('heading', { level: 1, name: '主题' })).toHaveClass('text-sm', 'font-semibold');
-    fireEvent.click(crumbs.getByRole('button', { name: '工作台' }));
-    expect(handlers.onOpenWorkbenchHome).toHaveBeenCalledOnce();
+    expect(crumbs.queryByRole('button')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '资料' }));
+    expect(handlers.onOpenMaterials).toHaveBeenCalledOnce();
     expect(screen.queryByRole('region', { name: '资料' })).toBeNull();
     expect(screen.queryByRole('button', { name: /^未归类|^全部资料|导入资料/ })).toBeNull();
   });

@@ -124,7 +124,7 @@ describe('一张表', () => {
     // 正文引用不算归属
     expect(topicTrigger('c')).toHaveAccessibleName('所在主题：研究一，点击更换');
 
-    fireEvent.click(within(screen.getByRole('navigation', { name: '资料导航' })).getByRole('button', { name: '工作台' }));
+    fireEvent.click(within(screen.getByRole('navigation', { name: '资料导航' })).getByRole('button', { name: '主题' }));
     expect(state.handlers.onOpenWorkbenchHome).toHaveBeenCalledOnce();
   });
 

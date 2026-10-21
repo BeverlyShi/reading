@@ -2,7 +2,7 @@
  * QuestionsPage — 主题首页（主题书架合并 · 批 2；工作台首页拆出后只剩主题这一块）
  *
  * 照已验收原型（.design/topic-merge-demo 的 home.js + views.css；页头照 .design/workbench-home 的 TopicsHome）：
- * 标题行左边是面包屑「工作台 / 主题」（共用 Breadcrumb，「主题」即本页 h1），右边搜索 /「显示」/「地图」/ 新建主题。
+ * 标题行左边是面包屑「主题」（共用 Breadcrumb，即本页 h1；主题是侧栏一级项），右边搜索 /「显示」/「资料」/「地图」/ 新建主题。
  * 状态分组（.design/topic-status-groups）：「显示」面板选布局（文件夹 / 列表 / 看板）、分组（按状态 / 不分组）、排序（最近编辑 / 名称），
  * 偏好连同各组收起落 localStorage（services/topics/topicsDisplayPrefs）。按状态分组时 研究中 → 待研究 → 阶段完成（默认收起），
  * 文件夹布局每组一条吸顶分组条（TopicStatusBand），列表布局是平铺不分组的表格（TopicsTable：表头排序、状态筛选只在列表、行内改状态），
@@ -26,11 +26,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { Plus, Search } from 'lucide-react';
+import { Library, Plus, Search } from 'lucide-react';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndex, useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useBookStore } from '@/stores/bookStore';
 import { pinTopic, selectPinnedRels, unpinTopic, useTopicPinsStore } from '@/stores/topicPinsStore';
+import { useTopicsHomeRequestStore } from '@/stores/topicsHomeRequestStore';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { setQuestionStatus, type QuestionStatus } from '@/services/wiki/frontmatter';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
@@ -75,12 +76,12 @@ function titleOf(rel: string): string {
 
 const ZONE_HEAD = 'mb-3.5 flex min-h-9 items-center gap-2';
 
-export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
+export function QuestionsPage({ onOpenPage, onOpenBook, onOpenMaterials }: {
   onOpenPage: (rel: string) => void;
   /** 进整屏阅读（地图里点书）；from 给面包屑用 */
   onOpenBook: (bookId: string, from: ReaderFrom) => void;
-  /** 面包屑「工作台」：回工作台首页 */
-  onOpenWorkbenchHome: () => void;
+  /** 右上角「资料」：进全部资料表 */
+  onOpenMaterials: () => void;
 }) {
   const { t } = useTranslation('topics');
   const { root } = useWikiTree();
@@ -97,6 +98,13 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
   const display = useTopicsDisplay();
   const { prefs, update: updateDisplay, expand: expandGroup } = display;
   const [creating, setCreating] = useState<QuestionStatus | null>(null);
+  // 侧栏「置顶主题」旁的「+」：先切到这一页再请求新建，到了就开弹窗并消费掉
+  const newTopicPending = useTopicsHomeRequestStore(st => st.newTopicPending);
+  useEffect(() => {
+    if (!newTopicPending || !root) return;
+    useTopicsHomeRequestStore.getState().consumeNewTopic();
+    setCreating('未解答'); // i18n-exception: 状态是落盘的 frontmatter 值
+  }, [newTopicPending, root]);
   const [editingRel, setEditingRel] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<WikiPage[]>([]);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -523,7 +531,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
         <section aria-label={t('home.title')} className={cn(boardOn && 'flex flex-1 flex-col')}>
           <div data-tauri-drag-region="deep" className={ZONE_HEAD}>
             <nav aria-label={t('home.navLabel')} className="flex min-w-0">
-              <Breadcrumb items={[{ label: t('home.workspace'), onClick: onOpenWorkbenchHome }, { label: t('home.title') }]} />
+              <Breadcrumb items={[{ label: t('home.title') }]} />
             </nav>
             <span className="flex-1" />
             {!mapOn && (
@@ -546,6 +554,9 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
               onSetSort={sort => updateDisplay(() => ({ sort }))}
               onReset={display.reset}
             />
+            <Button variant="outline" onClick={onOpenMaterials} className="h-8 gap-1.5 px-3 text-xs">
+              <Library className="size-3" />{t('home.materials')}
+            </Button>
             <TopicsMapToggle on={mapOn} onToggle={() => { setMapOn(on => !on); setEditingRel(null); clearSelection(); }} />
             {/* i18n-exception: 状态是落盘的 frontmatter 值 */}
             <Button disabled={!root} onClick={() => setCreating('未解答')} className="h-7 gap-1.5 px-3 text-xs">

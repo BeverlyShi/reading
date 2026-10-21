@@ -1,48 +1,30 @@
 /**
  * AppSidebar — 左侧常驻主导航。
  *
- * 一级项两个：工作台、订阅（设置在底部）。「工作台」下挂三节：「概览」（工作台首页）、「资料」（未归类资料列表的入口）
- * 和「主题」（再下一级是用户手动固定的主题，见 topicPinsStore）。视觉与交互照已验收的原型
- * （.design/topic-merge-demo 的 sidebar.js + base.css 的 .sb-*）。
+ * 一级项三个：概览、订阅、主题（设置在底部）。下面一节「置顶主题」：小标题右边「+」新建主题，
+ * 先是「待归类」（有没放进任何主题的资料才出现），再是用户手动固定的主题（见 topicPinsStore）。
+ * 视觉照已验收的原型（侧边栏设计方案 · App.dc.html）：一级项与置顶主题同高同字号，置顶主题前面一个灰色「#」。
  *
- * 子项与父项的分工：展开态点父项（工作台、订阅）整行只管收起展开（同右边的箭头），不跳页；各组第一项「概览」
- * 才是原来点父项打开的那一页。折成窄栏时子列表看不见，点父项图标仍直接进该组的概览。
- * 点「主题」文字进主题首页，它右边的箭头同样只管收起展开已固定主题；「资料」和已固定主题是「跳到那一层」
- * （App 里先回对应的首页再压栈，返回回那个首页）。箭头一个写法（订阅那块的也一样）：无边框、灰色，悬停变深。
- * 高亮：停在工作台首页亮「概览」，停在主题首页亮「主题」，停在未归类列表上亮「资料」，停在某个已固定主题上亮那一行
- * （「主题」一节收起时改亮「主题」），工作台体系内其余页面亮「概览」；父项收起或整条侧栏折成窄栏时子项看不见，改亮父项。
+ * 资料列表不在侧栏里挂一级入口了：主题首页右上角「资料」进全部资料，「待归类」直接进资料表的「未归类」筛选。
+ * 订阅的分类、每日速递、管理源也都不在侧栏里：速递挪进概览，分类变成订阅页「来源」筛选的分组，管理源在订阅页右上角。
  *
- * 固定主题可以拖着换顺序；首页的主题卡按 TOPIC_DRAG_TYPE 拖进「工作台」这一块（父项或子列表）即固定。
+ * 高亮：
+ * - 订阅体系（列表 / 条目正文 / 管理源 / 发现）亮「订阅」；
+ * - 停在已固定主题上亮那一行，停在资料表上亮「待归类」（筛的正好是未归类时）或「主题」；
+ * - 其余工作台页面按栈里最近的 tab 亮「概览」或「主题」。
  *
- * 「订阅」与「工作台」同构（见 FeedsMenuItem），订阅页自己不再有左栏筛选器：
- * - 点父项 = 收起展开（同箭头，feedSidebarStore 记住；窄栏时进每日速递当前视图）；
- * - 子列表 = 「每日速递」「全部条目」「管理源」三项，就是订阅页的三个视图（页头不再有视图切换）。
- *   「全部条目」下再挂一层分类（代码里是 feed_folders）→ 虚拟分类「未分类」（有没归进分类的源才出现，固定在最后，
- *   不能改名删除）；分类只有条目视图。分类一层与「主题」下的已固定主题同一写法：不带图标、左边一条引导线，
- *   「全部条目」右边的箭头只管收起展开（feedSidebarStore.itemsOpen 记住），悬停出「+」新建分类。
- *   「发现更多源」挪进管理源页工具条。单个订阅源不在侧栏里列，在表格里点。
- * - 红点：分类里任一源有未看就亮；分类列表收起时「全部条目」按同一口径亮；整个子列表看不见时父项按「今天新到」亮。
- *   「管理源」不亮红点（红点只表示有未看）。
- * - 高亮：范围是分类、或全部条目的订阅源筛选正好是一个分类时亮那个分类（分类列表收起时亮「全部条目」），
- *   全部范围按视图亮三项之一；读正文时留在点开它的那一项上；发现页亮「管理源」；子列表看不见时一律亮父项。
- * - 本文件的拖拽（主题固定）是 HTML5 拖放（换壳前 Tauri 要关 `dragDropEnabled` 才放得下，Electron 无此问题）。
- *   发起拖动的元素不能是 <button>（WebKit 拖不起来）。
- * - 右键：「订阅」行只有新建分类；分类有重命名 / 全部标记已看 / 删除分类（只拆分类，源回未分类）；
- *   「未分类」没有右键。新建的分类直接进入行内改名。
+ * 固定主题可以拖着换顺序；首页的主题卡按 TOPIC_DRAG_TYPE 拖进「置顶主题」这一节即固定。
+ * 本文件的拖拽是 HTML5 拖放；发起拖动的元素不能是 <button>（WebKit 拖不起来）。
  *
  * 顶上先空出一条 34px 的拖拽带给 macOS overlay 标题栏的红绿灯：灯在 x≈12–66，
  * 所以折叠态的窄栏也得比 shadcn 默认的 3rem 宽（见 App.tsx 里覆盖的 --sidebar-width-icon）。
  * Windows 有原生标题栏，这一条只留一点点留白。
  *
- * 折叠态子列表整块不渲染，红点降级成图标右上角的小点。降级是条件渲染不是 CSS 隐藏——
+ * 折叠态只留三个一级项的图标，「置顶主题」整节不渲染，红点降级成图标右上角的小点。降级是条件渲染不是 CSS 隐藏——
  * 两种形态同时挂在 DOM 里读屏会念两遍。
  */
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
-import {
-  AlignLeft, BookOpen, ChevronLeft, ChevronRight, FolderPlus, Globe, Hash, LayoutDashboard, LayoutGrid, Library, Newspaper, Plus, Rss,
-  Settings, SlidersHorizontal, X,
-} from 'lucide-react';
-import { toast } from 'sonner';
+import { BookOpen, ChevronLeft, Globe, Hash, Inbox, LayoutGrid, Plus, Rss, Settings, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { currentUiLanguage, i18nAvailable, setUiLanguage } from '@/i18n';
 import type { UiLanguage } from '@/i18n';
@@ -50,21 +32,17 @@ import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarHeader,
   SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar,
 } from '@/components/ui/sidebar';
-import {
-  ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger,
-} from '@/components/ui/context-menu';
 import { cn } from '@/lib/utils';
 import { isMac } from '@/lib/platform';
 import { TOPIC_DRAG_TYPE } from '@/lib/dragTypes';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useBookStore } from '@/stores/bookStore';
-import { unseenFeedIds, useInboxStore, type FeedView } from '@/stores/inboxStore';
-import { useFeedSidebarStore } from '@/stores/feedSidebarStore';
-import { feedFolderOf, filterFolder } from '@/services/feed/feedTable';
-import { pinTopic, selectPinnedRels, unpinTopic, useTopicPinsStore } from '@/stores/topicPinsStore';
+import { useInboxStore } from '@/stores/inboxStore';
+import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
+import { selectPinnedRels, pinTopic, unpinTopic, useTopicPinsStore } from '@/stores/topicPinsStore';
 
-/** home = 工作台首页，questions = 主题首页（二者同属「工作台」一级项），feeds = 订阅 */
+/** home = 概览（工作台首页），questions = 主题首页，feeds = 订阅 */
 export type TabKey = 'home' | 'questions' | 'feeds';
 
 /** 折叠态窄栏要放得下红绿灯（x≈12–66），比 shadcn 默认的 3rem 宽 */
@@ -76,12 +54,9 @@ export const SIDEBAR_WIDTH = '236px';
 /** 折叠态把一级项收成 32px 方块，靠左右内边距把它摆到窄栏正中（(72-32)/2 = 20px） */
 const ICON_INSET = 'group-data-[collapsible=icon]:px-5';
 
-/** .sb-subitem：选中只加底色、字变深，不加粗——加粗的中文看着像大一号，和没选中的同级项对不齐 */
-const SUB_ITEM = 'flex h-6 w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-xs text-sidebar-foreground/80 outline-hidden ring-sidebar-ring hover:bg-sidebar-accent focus-visible:ring-2';
-const SUB_ITEM_ON = 'bg-sidebar-accent text-sidebar-foreground';
-
-/** 开合箭头（两个父项、「主题」一行共用）：无边框、灰色，悬停变深 */
-const CHEVRON_BTN = 'absolute right-2 flex size-[18px] items-center justify-center rounded-sm text-muted-foreground outline-hidden transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring';
+/** 置顶主题 / 待归类一行：与一级项同高同字号；选中只加底色，不加粗 */
+const PIN_ROW = 'flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-[13px] text-sidebar-foreground outline-hidden ring-sidebar-ring hover:bg-sidebar-accent focus-visible:ring-2';
+const PIN_ROW_ON = 'bg-sidebar-accent';
 
 /** 红点（.dot.red）；折叠态的 .pip 再加定位与一圈侧栏底色 */
 const RED_DOT = 'size-1.5 shrink-0 rounded-full bg-red-500';
@@ -89,37 +64,28 @@ const PIP = 'pointer-events-none absolute top-[7px] right-[7px] ring-2 ring-side
 
 type DropHint = { rel: string; after: boolean } | 'zone' | null;
 
-/** 订阅体系的三档：条目列表 / 发现页 / 条目正文 */
-export type FeedsView = 'list' | 'manager' | 'item';
-
 export function AppSidebar({
-  activeTab, topicsHomeActive = false, materialsActive = false, currentRel = null,
-  feedsView = null,
-  onOpenWorkbenchHome, onOpenTopicsHome, onOpenMaterials, onOpenTopic,
-  onOpenFeeds, onOpenFeedView, onOpenFeedFolder, onOpenSettings,
+  activeTab, topicsHomeActive = false, materialsActive = false, unclassifiedActive = false, currentRel = null,
+  onOpenOverview, onOpenFeeds, onOpenTopicsHome, onOpenTopic, onOpenUnclassified, onNewTopic, onOpenSettings,
 }: {
-  /** 当前属于哪个一级项（阅读器按栈里最近的 tab 算） */
+  /** 当前属于哪个一级项（详情页按栈里最近的 tab 算） */
   activeTab: TabKey;
-  /** 正停在主题首页本身（侧栏里亮「主题」） */
+  /** 正停在主题首页本身 */
   topicsHomeActive?: boolean;
-  /** 停在资料列表上 */
+  /** 停在资料表（或从资料表进的阅读壳）上 */
   materialsActive?: boolean;
+  /** 资料表筛的正好是「未归类」：亮「待归类」 */
+  unclassifiedActive?: boolean;
   /** 停在某个 wiki 页上时它的 rel；是已固定主题就亮那一行 */
   currentRel?: string | null;
-  /** 「工作台 › 概览」（窄栏时点父项图标）：回工作台首页 */
-  onOpenWorkbenchHome: () => void;
-  /** 子项「主题」：进主题首页 */
-  onOpenTopicsHome: () => void;
-  onOpenMaterials: () => void;
-  onOpenTopic: (rel: string) => void;
-  /** 停在订阅体系的哪一档（列表 / 发现 / 条目正文）；不在订阅里为 null */
-  feedsView?: FeedsView | null;
-  /** 窄栏时点「订阅」图标：全部范围、视图不变 */
+  onOpenOverview: () => void;
   onOpenFeeds: () => void;
-  /** 「每日速递 / 全部条目 / 管理源」：全部范围的某个视图 */
-  onOpenFeedView: (view: FeedView) => void;
-  /** 点主题：该主题的订阅源；null = 虚拟主题「未分类」 */
-  onOpenFeedFolder: (folderId: string | null) => void;
+  onOpenTopicsHome: () => void;
+  onOpenTopic: (rel: string) => void;
+  /** 「待归类」：资料表筛到未归类 */
+  onOpenUnclassified: () => void;
+  /** 「置顶主题」右边的「+」：去主题首页开新建主题弹窗 */
+  onNewTopic: () => void;
   onOpenSettings: () => void;
 }) {
   const { t } = useTranslation(['sidebar', 'common']);
@@ -133,11 +99,7 @@ export function AppSidebar({
   const books = useBookStore(s => s.books);
   const booksLoaded = useBookStore(s => s.loaded);
   const pins = useTopicPinsStore(s => s.pins);
-  // 子列表开合在 store 里（见 topicPinsStore）：从首页卡片菜单等别处固定主题也要能把它展开
-  const topicsOpen = useTopicPinsStore(s => s.topicsOpen);
-  const setTopicsOpen = useTopicPinsStore(s => s.setTopicsOpen);
-  const pinnedOpen = useTopicPinsStore(s => s.pinnedOpen);
-  const setPinnedOpen = useTopicPinsStore(s => s.setPinnedOpen);
+  const hasNewItems = useInboxStore(s => s.unseenTodayCount > 0);
 
   // 固定主题的种子：该根的索引第一次建好时种一次（store 里没有记录才真的种）
   const questionPages = index.byType.question;
@@ -146,20 +108,22 @@ export function AppSidebar({
     useTopicPinsStore.getState().seedIfAbsent(root, questionPages);
   }, [root, indexedRoot, loading, error, questionPages]);
 
-  // 「资料」上的红点：有任何一份没打开过的资料就亮（不论在不在主题里）。书库还没加载完一次时不亮
   const indexReady = !root || indexedRoot === root;
-  const materialsUnread = booksLoaded && books.some(book => book.firstOpenedAt == null);
+  /** 没放进任何主题的资料；索引或书库还没就绪时一律当没有，免得「待归类」闪一下 */
+  const unclassified = useMemo(() => {
+    if (!booksLoaded || !root || indexedRoot !== root || loading) return [];
+    const owned = buildBookTopicIndex(index);
+    return books.filter(book => !owned.has(book.id));
+  }, [books, booksLoaded, index, root, indexedRoot, loading]);
+  const unclassifiedUnread = unclassified.some(book => book.firstOpenedAt == null);
 
   const pinned = useMemo(() => selectPinnedRels(pins, root, index), [pins, root, index]);
-
-  const subsShown = !collapsed && topicsOpen;
   const pinOn = currentRel !== null && pinned.includes(currentRel);
-  const inWorkbench = activeTab === 'home' || activeTab === 'questions';
-  // 子列表看得见时亮「概览」，看不见时父项代亮
-  const overviewOn = inWorkbench && subsShown && !(materialsActive || pinOn || topicsHomeActive);
-  const topicsOn = inWorkbench && !subsShown;
-  // 「主题」一行：停在主题首页上亮；一节收起时，停在已固定主题上也亮这一行
-  const pinSectionOn = inWorkbench && subsShown && (topicsHomeActive || (!pinnedOpen && pinOn));
+  const inboxOn = materialsActive && unclassifiedActive && unclassified.length > 0;
+
+  const overviewOn = activeTab === 'home' && !pinOn && !materialsActive;
+  const feedsOn = activeTab === 'feeds';
+  const topicsOn = (activeTab === 'questions' || materialsActive) && !pinOn && !inboxOn;
 
   // ── 拖拽：侧栏里拖动排序；外面拖进来的主题 = 固定 ──
   /** 侧栏内部正在拖的那一行（dragover 阶段拿不到 dataTransfer 的值，自己记着） */
@@ -214,12 +178,28 @@ export function AppSidebar({
     const at = hit && rest.includes(hit.rel)
       ? rest.indexOf(hit.rel) + (hit.after ? 1 : 0)
       : before.includes(rel) ? before.indexOf(rel) : undefined;
-    // pinTopic 顺带把子列表和「主题」一节都展开（收起的父项上落下来也看得见）
     pinTopic(root, rel, page.title, at);
     endDrag();
   };
 
-  const zoneProps = { onDragOver: onZoneDragOver, onDragLeave: onZoneDragLeave, onDrop: onZoneDrop };
+  const mainItem = (label: string, Icon: typeof Rss, on: boolean, onClick: () => void, dot = false, dotLabel = '') => (
+    <SidebarMenuItem>
+      <div className="relative">
+        <SidebarMenuButton
+          tooltip={label}
+          isActive={on}
+          aria-current={on ? 'page' : undefined}
+          aria-controls="app-page-panel"
+          onClick={onClick}
+        >
+          <Icon />
+          <span className="flex-1 truncate">{label}</span>
+          {!collapsed && dot && <span role="img" aria-label={dotLabel} className={RED_DOT} />}
+        </SidebarMenuButton>
+        {collapsed && dot && <span role="img" aria-label={dotLabel} className={cn(RED_DOT, PIP)} />}
+      </div>
+    </SidebarMenuItem>
+  );
 
   return (
     <Sidebar collapsible="icon">
@@ -242,165 +222,111 @@ export function AppSidebar({
       <SidebarContent>
         <SidebarGroup className={cn('px-2.5 py-2', ICON_INSET)}>
           <SidebarMenu className="gap-0.5">
-            <SidebarMenuItem {...zoneProps}>
-              <div className="group/topics relative">
-                <SidebarMenuButton
-                  tooltip={t('workspace')}
-                  isActive={topicsOn}
-                  aria-current={topicsOn ? 'page' : undefined}
-                  aria-expanded={collapsed ? undefined : topicsOpen}
-                  aria-controls={collapsed ? 'app-page-panel' : undefined}
-                  onClick={collapsed ? onOpenWorkbenchHome : () => setTopicsOpen(!topicsOpen)}
-                  className={cn('group-hover/topics:bg-sidebar-accent', !collapsed && 'pr-8')}
+            {mainItem(t('overview'), LayoutGrid, overviewOn, onOpenOverview)}
+            {mainItem(t('feeds'), Rss, feedsOn, onOpenFeeds, hasNewItems, t('feedsHaveNewItems'))}
+            {mainItem(t('topics'), Hash, topicsOn || (topicsHomeActive && !pinOn), onOpenTopicsHome)}
+          </SidebarMenu>
+
+          {!collapsed && (
+            <section
+              aria-label={t('pinnedTopics')}
+              data-testid="pinned-section"
+              data-drop-zone={dropHint === 'zone' || undefined}
+              onDragOver={onZoneDragOver}
+              onDragLeave={onZoneDragLeave}
+              onDrop={onZoneDrop}
+              className={cn('mt-4 rounded-md', dropHint === 'zone' && 'bg-primary/6 ring-1 ring-primary/30')}
+            >
+              <div className="flex h-6 items-center justify-between pr-1 pl-2">
+                <span className="text-[11px] text-muted-foreground">{t('pinnedTopics')}</span>
+                <button
+                  type="button"
+                  aria-label={t('newTopic')}
+                  title={t('newTopic')}
+                  onClick={onNewTopic}
+                  className="flex size-5 items-center justify-center rounded-sm text-muted-foreground outline-hidden hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
                 >
-                  <LayoutDashboard />
-                  <span className="flex-1 truncate">{t('workspace')}</span>
-                </SidebarMenuButton>
-                {!collapsed && (
-                  <button
-                    type="button"
-                    aria-expanded={topicsOpen}
-                    aria-label={topicsOpen ? t('collapseWorkspace') : t('expandWorkspace')}
-                    onClick={event => { event.stopPropagation(); setTopicsOpen(!topicsOpen); }}
-                    className={cn(CHEVRON_BTN, 'top-[5px]')}
-                  >
-                    <ChevronRight className={cn('size-3 transition-transform duration-150', topicsOpen && 'rotate-90')} />
-                  </button>
-                )}
-                {collapsed && materialsUnread && (
-                  <span role="img" aria-label={t('sourcesHaveUnread')} className={cn(RED_DOT, PIP)} />
-                )}
+                  <Plus className="size-3" />
+                </button>
               </div>
 
-              {subsShown && (
-                <div
-                  data-testid="topic-sub-list"
-                  data-drop-zone={dropHint === 'zone' || undefined}
-                  className={cn(
-                    'mt-0.5 mb-1.5 ml-[17px] flex flex-col gap-px border-l border-sidebar-border py-px pl-[9px]',
-                    dropHint === 'zone' && 'rounded-r-md border-l-primary bg-primary/6',
-                  )}
-                >
+              <div data-testid="pinned-topic-list" className="mt-0.5 flex flex-col gap-px">
+                {unclassified.length > 0 && (
                   <button
                     type="button"
-                    aria-current={overviewOn ? 'page' : undefined}
+                    aria-current={inboxOn ? 'page' : undefined}
                     aria-controls="app-page-panel"
-                    onClick={onOpenWorkbenchHome}
-                    className={cn(SUB_ITEM, overviewOn && SUB_ITEM_ON)}
+                    onClick={onOpenUnclassified}
+                    className={cn(PIN_ROW, inboxOn && PIN_ROW_ON)}
                   >
-                    <LayoutGrid aria-hidden="true" className="size-3 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate">{t('overview')}</span>
+                    <Inbox aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="min-w-0 flex-1 truncate">{t('unclassified')}</span>
+                    {unclassifiedUnread && <span role="img" aria-label={t('unclassifiedHasUnread')} className={RED_DOT} />}
                   </button>
+                )}
 
-                  <button
-                    type="button"
-                    aria-current={materialsActive ? 'page' : undefined}
-                    aria-controls="app-page-panel"
-                    onClick={onOpenMaterials}
-                    className={cn(SUB_ITEM, materialsActive && SUB_ITEM_ON)}
-                  >
-                    <Library aria-hidden="true" className="size-3 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate">{t('sources')}</span>
-                    {materialsUnread && <span role="img" aria-label={t('unreadSources')} className={RED_DOT} />}
-                  </button>
-
-                  <div className="relative">
-                    <button
-                      type="button"
-                      aria-current={pinSectionOn ? 'page' : undefined}
-                      aria-controls="app-page-panel"
-                      onClick={onOpenTopicsHome}
-                      className={cn(SUB_ITEM, 'pr-8', pinSectionOn && SUB_ITEM_ON)}
-                    >
-                      <Hash aria-hidden="true" className="size-3 shrink-0" />
-                      <span className="min-w-0 flex-1 truncate">{t('topics')}</span>
-                    </button>
-                    <button
-                      type="button"
-                      aria-expanded={pinnedOpen}
-                      aria-label={pinnedOpen ? t('collapsePinned') : t('expandPinned')}
-                      onClick={() => setPinnedOpen(!pinnedOpen)}
-                      className={cn(CHEVRON_BTN, 'top-[3px]')}
-                    >
-                      <ChevronRight className={cn('size-3 transition-transform duration-150', pinnedOpen && 'rotate-90')} />
-                    </button>
-                  </div>
-
-                  {pinnedOpen && (
-                    <div data-testid="pinned-topic-list" className="ml-[15px] flex flex-col gap-px border-l border-sidebar-border pl-[9px]">
-                      {pinned.map(rel => {
-                        const title = index.byRel.get(rel)?.title ?? rel;
-                        const on = currentRel === rel;
-                        const hint = dropHint && dropHint !== 'zone' && dropHint.rel === rel ? dropHint : null;
-                        return (
-                          <div
-                            key={rel}
-                            data-pin={rel}
-                            draggable
-                            title={t('dragToReorder', { title })}
-                            onDragStart={event => {
-                              draggingRel.current = rel;
-                              setDragging(rel);
-                              try {
-                                event.dataTransfer.effectAllowed = 'move';
-                                event.dataTransfer.setData(TOPIC_DRAG_TYPE, rel);
-                              } catch {
-                                // 部分环境不给写 dataTransfer，内部排序靠 draggingRel 也能走通
-                              }
-                            }}
-                            onDragEnd={endDrag}
-                            onClick={() => onOpenTopic(rel)}
-                            className={cn(
-                              SUB_ITEM, 'group/pin cursor-pointer select-none pr-2 pl-0',
-                              on && SUB_ITEM_ON,
-                              dragging === rel && 'opacity-40',
-                              hint && (hint.after ? 'shadow-[inset_0_-2px_0_var(--primary)]' : 'shadow-[inset_0_2px_0_var(--primary)]'),
-                            )}
-                          >
-                            <button
-                              type="button"
-                              aria-current={on ? 'page' : undefined}
-                              aria-controls="app-page-panel"
-                              className="h-full min-w-0 flex-1 truncate pl-2 text-left outline-hidden"
-                            >
-                              {title}
-                            </button>
-                            <button
-                              type="button"
-                              aria-label={t('unpinNamed', { title })}
-                              title={t('unpin')}
-                              onClick={event => {
-                                event.stopPropagation();
-                                if (root) unpinTopic(root, rel);
-                              }}
-                              className="hidden size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground group-focus-within/pin:flex group-hover/pin:flex hover:bg-foreground/8 hover:text-foreground"
-                            >
-                              <X className="size-2.5" />
-                            </button>
-                          </div>
-                        );
-                      })}
-
-                      {pinned.length === 0 && indexReady && (
-                        <div className="px-2 pt-0.5 pb-1.5 text-[11px] leading-normal text-muted-foreground">
-                          {t('pinnedEmpty')}
-                        </div>
+                {pinned.map(rel => {
+                  const title = index.byRel.get(rel)?.title ?? rel;
+                  const on = currentRel === rel;
+                  const hint = dropHint && dropHint !== 'zone' && dropHint.rel === rel ? dropHint : null;
+                  return (
+                    <div
+                      key={rel}
+                      data-pin={rel}
+                      draggable
+                      title={t('dragToReorder', { title })}
+                      onDragStart={event => {
+                        draggingRel.current = rel;
+                        setDragging(rel);
+                        try {
+                          event.dataTransfer.effectAllowed = 'move';
+                          event.dataTransfer.setData(TOPIC_DRAG_TYPE, rel);
+                        } catch {
+                          // 部分环境不给写 dataTransfer，内部排序靠 draggingRel 也能走通
+                        }
+                      }}
+                      onDragEnd={endDrag}
+                      onClick={() => onOpenTopic(rel)}
+                      className={cn(
+                        PIN_ROW, 'group/pin cursor-pointer select-none pr-1',
+                        on && PIN_ROW_ON,
+                        dragging === rel && 'opacity-40',
+                        hint && (hint.after ? 'shadow-[inset_0_-2px_0_var(--primary)]' : 'shadow-[inset_0_2px_0_var(--primary)]'),
                       )}
+                    >
+                      <span aria-hidden="true" className={cn('w-3.5 shrink-0 text-center text-xs', on ? 'text-foreground' : 'text-muted-foreground/70')}>#</span>
+                      <button
+                        type="button"
+                        aria-current={on ? 'page' : undefined}
+                        aria-controls="app-page-panel"
+                        className="h-full min-w-0 flex-1 truncate text-left outline-hidden"
+                      >
+                        {title}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={t('unpinNamed', { title })}
+                        title={t('unpin')}
+                        onClick={event => {
+                          event.stopPropagation();
+                          if (root) unpinTopic(root, rel);
+                        }}
+                        className="hidden size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground group-focus-within/pin:flex group-hover/pin:flex hover:bg-foreground/8 hover:text-foreground"
+                      >
+                        <X className="size-3" />
+                      </button>
                     </div>
-                  )}
-                </div>
-              )}
-            </SidebarMenuItem>
+                  );
+                })}
 
-            <FeedsMenuItem
-              collapsed={collapsed}
-              active={activeTab === 'feeds'}
-              view={feedsView}
-              onOpenFeeds={onOpenFeeds}
-              onOpenView={onOpenFeedView}
-              onOpenFolder={onOpenFeedFolder}
-            />
-          </SidebarMenu>
+                {pinned.length === 0 && indexReady && (
+                  <div className="px-2 pt-0.5 pb-1.5 text-[11px] leading-normal text-muted-foreground">
+                    {t('pinnedEmpty')}
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
         </SidebarGroup>
       </SidebarContent>
 
@@ -427,300 +353,6 @@ export function AppSidebar({
         <ChevronLeft className={cn('size-3 transition-transform', collapsed && 'rotate-180')} />
       </button>
     </Sidebar>
-  );
-}
-
-/** 订阅子树里该亮哪一行：view = 三个视图项之一（stream =「全部条目」）；folder 的 id 为 null 是「未分类」；整体 null = 不在订阅体系 */
-type FeedsLit =
-  | { kind: 'parent' }
-  | { kind: 'view'; view: FeedView }
-  | { kind: 'folder'; id: string | null }
-  | null;
-
-/**
- * 订阅分类的行内改名：Enter / 失焦提交，Esc 放弃。输入法组字中的回车不算提交。
- * 提交与放弃都只认第一次（Enter 之后卸载可能再补一次 blur）。
- */
-function FolderNameInput({ name, onDone }: { name: string; onDone: (next: string | null) => void }) {
-  const { t } = useTranslation('sidebar');
-  const done = useRef(false);
-  const finish = (next: string | null) => {
-    if (done.current) return;
-    done.current = true;
-    onDone(next);
-  };
-  return (
-    <input
-      autoFocus
-      defaultValue={name}
-      aria-label={t('folderName')}
-      onFocus={event => event.currentTarget.select()}
-      onKeyDown={event => {
-        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-        if (event.key === 'Enter') { event.preventDefault(); finish(event.currentTarget.value); }
-        else if (event.key === 'Escape') { event.preventDefault(); finish(null); }
-      }}
-      onBlur={event => finish(event.currentTarget.value)}
-      className="h-6 w-full min-w-0 rounded-md border border-sidebar-ring bg-background px-2 text-xs text-sidebar-foreground outline-hidden"
-    />
-  );
-}
-
-
-/** 「订阅」一级项与它下面的主题子树（规则见文件头） */
-function FeedsMenuItem({
-  collapsed, active, view, onOpenFeeds, onOpenView, onOpenFolder,
-}: {
-  collapsed: boolean;
-  /** 一级导航停在订阅上 */
-  active: boolean;
-  view: FeedsView | null;
-  onOpenFeeds: () => void;
-  onOpenView: (view: FeedView) => void;
-  onOpenFolder: (folderId: string | null) => void;
-}) {
-  const { t } = useTranslation('sidebar');
-  const hasNewItems = useInboxStore(s => s.unseenTodayCount > 0);
-  const feeds = useInboxStore(s => s.feeds);
-  const folders = useInboxStore(s => s.folders);
-  const items = useInboxStore(s => s.items);
-  const scope = useInboxStore(s => s.scope);
-  const feedView = useInboxStore(s => s.feedView);
-  const filterFeedIds = useInboxStore(s => s.filters.feedIds);
-  const createFolder = useInboxStore(s => s.createFolder);
-  const renameFolder = useInboxStore(s => s.renameFolder);
-  const deleteFolder = useInboxStore(s => s.deleteFolder);
-  const markFolderSeen = useInboxStore(s => s.markFolderSeen);
-  const feedsOpen = useFeedSidebarStore(s => s.feedsOpen);
-  const setFeedsOpen = useFeedSidebarStore(s => s.setFeedsOpen);
-  const itemsOpen = useFeedSidebarStore(s => s.itemsOpen);
-  const setItemsOpen = useFeedSidebarStore(s => s.setItemsOpen);
-  /** 正在行内改名的分类 */
-  const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
-
-  /** 源 id → 所在主题（null = 未分类） */
-  const folderOfFeed = useMemo(
-    () => new Map(feeds.map(feed => [feed.id, feedFolderOf(feed, folders)])),
-    [feeds, folders],
-  );
-  /** 有未看的主题（含 null = 未分类） */
-  const unseenFolders = useMemo(() => {
-    const ids = new Set<string | null>();
-    for (const feedId of unseenFeedIds(items)) {
-      if (folderOfFeed.has(feedId)) ids.add(folderOfFeed.get(feedId)!);
-    }
-    return ids;
-  }, [items, folderOfFeed]);
-  const hasUnfiled = useMemo(() => [...folderOfFeed.values()].includes(null), [folderOfFeed]);
-
-  const subsShown = !collapsed && feedsOpen;
-
-  // ── 高亮 ──
-  const allItems: FeedsLit = { kind: 'view', view: 'stream' };
-  /** 指向一个侧栏里看得见的分类；看不见（分类列表收起 / 已删 / 未分类此刻没有源）就亮「全部条目」 */
-  const litForFolder = (folderId: string | null): FeedsLit =>
-    itemsOpen && (folderId === null ? hasUnfiled : folders.some(folder => folder.id === folderId))
-      ? { kind: 'folder', id: folderId }
-      : allItems;
-  /** 列表停在哪：分类范围亮分类；全部条目的订阅源筛选正好是一个分类时也亮那个分类（侧栏点分类就是这么开的） */
-  const litForList = (): FeedsLit => {
-    if (scope.kind === 'folder') return litForFolder(scope.folderId);
-    if (feedView !== 'stream') return { kind: 'view', view: feedView };
-    const folderId = filterFolder(filterFeedIds, feeds, folders);
-    return folderId === undefined ? allItems : litForFolder(folderId);
-  };
-  let lit: FeedsLit = null;
-  if (active) {
-    if (!subsShown) lit = { kind: 'parent' };
-    else if (view === 'manager') lit = { kind: 'view', view: 'manage' };
-    // 读正文时留在点开它的那一项上（全部条目 / 分类 / 每日速递）
-    else lit = litForList();
-  }
-  const parentOn = lit?.kind === 'parent';
-  const viewOn = (v: FeedView) => lit?.kind === 'view' && lit.view === v;
-  const folderOn = (id: string | null) => lit?.kind === 'folder' && lit.id === id;
-
-  // ── 新建 / 改名 / 删除 ──
-  /** 新建分类并直接进入改名 */
-  const startNewFolder = async () => {
-    try {
-      const folder = await createFolder();
-      setFeedsOpen(true);
-      setItemsOpen(true);
-      setEditingFolderId(folder.id);
-    } catch (e) {
-      toast.error(t('newFolderFailed', { error: e instanceof Error ? e.message : String(e) }));
-    }
-  };
-
-  const finishRename = (folderId: string, name: string, next: string | null) => {
-    setEditingFolderId(null);
-    if (next === null || !next.trim() || next.trim() === name) return;
-    void renameFolder(folderId, next);
-  };
-
-  const removeFolder = async (folderId: string, name: string) => {
-    try {
-      await deleteFolder(folderId);
-      toast(t('folderDeleted', { name }));
-    } catch (e) {
-      toast.error(t('deleteFolderFailed', { error: e instanceof Error ? e.message : String(e) }));
-    }
-  };
-
-  /** 三个视图项一行；dot = 分类列表收起时「全部条目」代亮红点 */
-  const viewButton = (v: FeedView, Icon: typeof Rss, label: string, dot = false, extra?: string) => {
-    const on = viewOn(v);
-    return (
-      <button
-        type="button"
-        aria-current={on ? 'page' : undefined}
-        aria-controls="app-page-panel"
-        onClick={() => onOpenView(v)}
-        className={cn(SUB_ITEM, extra, on && SUB_ITEM_ON)}
-      >
-        <Icon aria-hidden="true" className="size-3 shrink-0" />
-        <span className="min-w-0 flex-1 truncate">{label}</span>
-        {dot && <span role="img" aria-label={t('itemsHaveUnseen')} className={RED_DOT} />}
-      </button>
-    );
-  };
-
-  /** 分类一行（含虚拟的「未分类」：folderId = null）：与已固定主题同一写法，不带图标 */
-  const folderButton = (folderId: string | null, name: string) => {
-    const on = folderOn(folderId);
-    const dot = unseenFolders.has(folderId);
-    return (
-      <button
-        type="button"
-        title={name}
-        aria-current={on ? 'page' : undefined}
-        aria-controls="app-page-panel"
-        onClick={() => onOpenFolder(folderId)}
-        className={cn(SUB_ITEM, on && SUB_ITEM_ON)}
-      >
-        <span className="min-w-0 flex-1 truncate">{name}</span>
-        {dot && <span role="img" aria-label={t('folderHasUnseen', { name })} className={RED_DOT} />}
-      </button>
-    );
-  };
-
-  return (
-    <SidebarMenuItem>
-      <ContextMenu disabled={collapsed}>
-        <ContextMenuTrigger className="group/feeds relative rounded-md">
-          <SidebarMenuButton
-            tooltip={t('feeds')}
-            isActive={parentOn}
-            aria-current={parentOn ? 'page' : undefined}
-            aria-expanded={collapsed ? undefined : feedsOpen}
-            aria-controls={collapsed ? 'app-page-panel' : undefined}
-            onClick={collapsed ? onOpenFeeds : () => setFeedsOpen(!feedsOpen)}
-            className={cn('group-hover/feeds:bg-sidebar-accent', !collapsed && 'pr-8')}
-          >
-            <Rss />
-            <span className="flex-1 truncate">{t('feeds')}</span>
-            {!collapsed && !feedsOpen && hasNewItems && (
-              <span
-                role="img"
-                aria-label={t('newItems')}
-                className={cn(RED_DOT, 'group-focus-within/feeds:invisible group-hover/feeds:invisible')}
-              />
-            )}
-          </SidebarMenuButton>
-          {!collapsed && (
-            <>
-              <button
-                type="button"
-                aria-expanded={feedsOpen}
-                aria-label={feedsOpen ? t('collapseFeeds') : t('expandFeeds')}
-                onClick={event => { event.stopPropagation(); setFeedsOpen(!feedsOpen); }}
-                className={cn(CHEVRON_BTN, 'top-[5px]')}
-              >
-                <ChevronRight className={cn('size-3 transition-transform duration-150', feedsOpen && 'rotate-90')} />
-              </button>
-            </>
-          )}
-          {collapsed && hasNewItems && (
-            <span role="img" aria-label={t('feedsHaveNewItems')} className={cn(RED_DOT, PIP)} />
-          )}
-        </ContextMenuTrigger>
-        <ContextMenuContent finalFocus={false}>
-          <ContextMenuItem onClick={() => void startNewFolder()}>
-            <FolderPlus className="text-muted-foreground" />{t('newFolder')}
-          </ContextMenuItem>
-        </ContextMenuContent>
-      </ContextMenu>
-
-      {subsShown && (
-        <div
-          data-testid="feed-sub-list"
-          className="mt-0.5 mb-1.5 ml-[17px] flex flex-col gap-px border-l border-sidebar-border py-px pl-[9px]"
-        >
-          {viewButton('digest', Newspaper, t('dailyDigest'))}
-
-          <div className="group/items relative">
-            {viewButton('stream', AlignLeft, t('allItems'), !itemsOpen && unseenFolders.size > 0, 'pr-12')}
-            <button
-              type="button"
-              aria-label={t('newFolder')}
-              title={t('newFolder')}
-              onClick={() => void startNewFolder()}
-              className="absolute top-[3px] right-[26px] hidden size-[18px] items-center justify-center rounded-sm text-muted-foreground outline-hidden group-focus-within/items:flex group-hover/items:flex hover:bg-foreground/8 hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
-            >
-              <Plus className="size-3" />
-            </button>
-            <button
-              type="button"
-              aria-expanded={itemsOpen}
-              aria-label={itemsOpen ? t('collapseFolders') : t('expandFolders')}
-              onClick={() => setItemsOpen(!itemsOpen)}
-              className={cn(CHEVRON_BTN, 'top-[3px]')}
-            >
-              <ChevronRight className={cn('size-3 transition-transform duration-150', itemsOpen && 'rotate-90')} />
-            </button>
-          </div>
-
-          {itemsOpen && (
-            <div data-testid="feed-folder-list" className="ml-[15px] flex flex-col gap-px border-l border-sidebar-border pl-[9px]">
-              {folders.map(folder => (
-                <div key={folder.id} data-feed-folder={folder.id}>
-                  {editingFolderId === folder.id ? (
-                    <FolderNameInput
-                      name={folder.name}
-                      onDone={next => finishRename(folder.id, folder.name, next)}
-                    />
-                  ) : (
-                    <ContextMenu>
-                      <ContextMenuTrigger className="relative">
-                        {folderButton(folder.id, folder.name)}
-                      </ContextMenuTrigger>
-                      <ContextMenuContent finalFocus={false}>
-                        <ContextMenuItem onClick={() => setEditingFolderId(folder.id)}>{t('rename')}</ContextMenuItem>
-                        <ContextMenuItem disabled={!unseenFolders.has(folder.id)} onClick={() => void markFolderSeen(folder.id)}>
-                          {t('markAllSeen')}
-                        </ContextMenuItem>
-                        <ContextMenuSeparator />
-                        <ContextMenuItem variant="destructive" onClick={() => void removeFolder(folder.id, folder.name)}>
-                          {t('deleteFolder')}
-                        </ContextMenuItem>
-                        <div className="px-1.5 pb-1 text-[11px] text-muted-foreground">
-                          {t('deleteFolderHint')}
-                        </div>
-                      </ContextMenuContent>
-                    </ContextMenu>
-                  )}
-                </div>
-              ))}
-
-              {hasUnfiled && <div data-feed-folder="unfiled">{folderButton(null, t('uncategorized'))}</div>}
-            </div>
-          )}
-
-          {viewButton('manage', SlidersHorizontal, t('manageSources'))}
-        </div>
-      )}
-    </SidebarMenuItem>
   );
 }
 
