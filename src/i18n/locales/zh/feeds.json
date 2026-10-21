@@ -230,7 +230,9 @@
     "searchAria": "搜索或新建分类",
     "rename": "改名",
     "renameAria": "给分类改名：{{name}}",
-    "create": "新建分类「{{name}}」"
+    "create": "新建分类「{{name}}」",
+    "delete": "删除分类",
+    "deleteAria": "删除分类「{{name}}」"
   },
   "actions": {
     "moved": "已移动到「{{name}}」",
@@ -248,7 +250,10 @@
     "followedMany_other": "已订阅 {{count}} 个源，放在「{{name}}」",
     "followedOne": "已订阅《{{title}}》，放在「{{name}}」",
     "followFailedWithReason": "订阅失败：{{reason}}",
-    "followFailed": "订阅失败"
+    "followFailed": "订阅失败",
+    "folderDeleted": "已删除分类「{{name}}」，其中的订阅源回到「未分类」",
+    "deleteFolderFailed": "删除分类失败",
+    "deleteFolderFailedWithReason": "删除分类失败：{{reason}}"
   },
   "views": {
     "digest": "每日速递",

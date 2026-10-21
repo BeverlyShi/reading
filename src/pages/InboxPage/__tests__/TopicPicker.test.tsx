@@ -15,11 +15,12 @@ import { TopicPicker, topicNameTaken, topicPickerModel } from '../TopicPicker';
 const folder = (id: string, name: string): FeedFolder => ({ id, name, sortOrder: 0, createdAt: 0 });
 const FOLDERS = [folder('d1', '科技'), folder('d2', 'AI 前沿'), folder('d3', '设计')];
 
-function Harness({ current, onPick, onCreate, onRename }: {
+function Harness({ current, onPick, onCreate, onRename, onDelete }: {
   current: string | null | undefined;
   onPick: (id: string | null) => void;
   onCreate: (name: string) => void;
   onRename?: (folderId: string, name: string) => void;
+  onDelete?: (folderId: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -31,6 +32,7 @@ function Harness({ current, onPick, onCreate, onRename }: {
       onPick={onPick}
       onCreate={onCreate}
       onRename={onRename}
+      onDelete={onDelete}
       trigger={<button type="button">所在分类</button>}
     />
   );
@@ -164,6 +166,25 @@ describe('TopicPicker', () => {
   it('不给 onRename：没有铅笔', () => {
     setup('d1');
     expect(screen.queryByRole('button', { name: /给分类改名/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('TopicPicker · 删除', () => {
+  it('给了 onDelete：每个分类行铅笔旁有垃圾桶（悬停才出），「未分类」没有；点了删那个分类、不移动', () => {
+    const onPick = vi.fn();
+    const onDelete = vi.fn();
+    render(<Harness current="d1" onPick={onPick} onCreate={vi.fn()} onRename={vi.fn()} onDelete={onDelete} />);
+    fireEvent.click(screen.getByRole('button', { name: '所在分类' }));
+    expect(screen.getByRole('button', { name: '删除分类「设计」' })).toHaveClass('opacity-0', 'group-hover/topic:opacity-100');
+    expect(screen.queryByRole('button', { name: '删除分类「未分类」' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '删除分类「设计」' }));
+    expect(onDelete).toHaveBeenCalledOnce();
+    expect(onPick).not.toHaveBeenCalled();
+  });
+
+  it('不给 onDelete：没有垃圾桶', () => {
+    setupRename();
+    expect(screen.queryByRole('button', { name: /^删除分类/ })).not.toBeInTheDocument();
   });
 });
 

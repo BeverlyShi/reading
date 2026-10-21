@@ -30,7 +30,7 @@ import { useInboxStore } from '@/stores/inboxStore';
 import { FeedAvatar } from './FeedAvatar';
 import { FeedRowMenu, RenameInput } from './FeedRowMenu';
 import { TopicPicker } from './TopicPicker';
-import { createTopicAndMove, moveFeeds, renameTopic } from './feedActions';
+import { createTopicAndMove, moveFeeds, deleteTopic, renameTopic } from './feedActions';
 
 /** 列模板：勾选 | 订阅源 | 所在主题 | 最近更新 | 状态 | ⋯ */
 const COLS = 'grid-cols-[44px_minmax(220px,1.6fr)_160px_150px_130px_48px]';
@@ -66,6 +66,7 @@ function TopicCell({ feed, folderId, folders }: { feed: Feed; folderId: string |
       onPick={target => void moveFeeds([feed.id], target)}
       onCreate={topic => void createTopicAndMove([feed.id], topic)}
       onRename={renameTopic}
+      onDelete={folderId => void deleteTopic(folderId)}
       trigger={(
         <button type="button" title={name} aria-label={t('manage.folderChipAria', { name })} className={CHIP_BTN}>
           <span className="min-w-0 truncate">{name}</span>

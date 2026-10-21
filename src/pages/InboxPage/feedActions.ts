@@ -96,6 +96,32 @@ export async function renameTopic(folderId: string, name: string) {
   }
 }
 
+/**
+ * 删除分类（主题选择器里的垃圾桶；侧栏不再挂分类后这是唯一的删除入口）：只拆分类，里面的源回「未分类」。
+ * 撤销 = 按原名重建一个分类（排到最后）、把这些源移回去。
+ */
+export async function deleteTopic(folderId: string) {
+  const store = useInboxStore.getState();
+  const folder = store.folders.find(f => f.id === folderId);
+  if (!folder) return;
+  const members = store.feeds.filter(f => f.folderId === folderId).map(f => f.id);
+  try {
+    await store.deleteFolder(folderId);
+  } catch (e) {
+    toast.error(e instanceof Error ? i18n.t('feeds:actions.deleteFolderFailedWithReason', { reason: e.message }) : i18n.t('feeds:actions.deleteFolderFailed'));
+    return;
+  }
+  toast(i18n.t('feeds:actions.folderDeleted', { name: folder.name }), {
+    action: {
+      label: undoLabel(),
+      onClick: () => void (async () => {
+        const again = await useInboxStore.getState().createFolder(folder.name);
+        if (members.length) await useInboxStore.getState().setFeedsFolder(members, again.id);
+      })(),
+    },
+  });
+}
+
 /** 暂停 / 恢复更新：选中的全都已暂停 → 恢复；否则全部暂停。 */
 export async function toggleFeedsPaused(feedIds: string[]) {
   if (!feedIds.length) return;

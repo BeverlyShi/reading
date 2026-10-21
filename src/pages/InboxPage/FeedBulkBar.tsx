@@ -15,7 +15,7 @@ import { feedFolderOf } from '@/services/feed/feedTable';
 import type { Feed, FeedFolder } from '@/services/feed/types';
 import { collectItems } from './CollectControls';
 import { TopicPicker } from './TopicPicker';
-import { createTopicAndMove, deleteItems, markItemsSeen, moveFeeds, renameTopic, toggleFeedsPaused } from './feedActions';
+import { createTopicAndMove, deleteItems, markItemsSeen, moveFeeds, deleteTopic, renameTopic, toggleFeedsPaused } from './feedActions';
 
 export const BAR_BTN = 'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs outline-hidden transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-muted [&_svg]:size-3';
 const DIVIDER = 'mx-1 h-4 w-px bg-border';
@@ -71,6 +71,7 @@ export function FeedBulkBar({ feeds, folders, onClear, onUnsubscribe }: {
         onPick={folderId => run(selected => moveFeeds(selected, folderId))}
         onCreate={name => run(selected => createTopicAndMove(selected, name))}
         onRename={renameTopic}
+        onDelete={folderId => void deleteTopic(folderId)}
         side="top"
         trigger={<button type="button" className={BAR_BTN}><FolderInput />{t('bulk.moveTo')}</button>}
       />

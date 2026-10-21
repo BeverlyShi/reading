@@ -232,7 +232,9 @@
     "searchAria": "Search or create a folder",
     "rename": "Rename",
     "renameAria": "Rename folder: {{name}}",
-    "create": "Create folder “{{name}}”"
+    "create": "Create folder “{{name}}”",
+    "delete": "Delete folder",
+    "deleteAria": "Delete folder \"{{name}}\""
   },
   "actions": {
     "moved": "Moved to “{{name}}”",
@@ -253,7 +255,10 @@
     "followedMany_other": "Subscribed to {{count}} feeds in “{{name}}”",
     "followedOne": "Subscribed to “{{title}}” in “{{name}}”",
     "followFailedWithReason": "Couldn't subscribe: {{reason}}",
-    "followFailed": "Couldn't subscribe"
+    "followFailed": "Couldn't subscribe",
+    "folderDeleted": "Deleted folder \"{{name}}\". Its feeds moved to Uncategorized.",
+    "deleteFolderFailed": "Couldn't delete folder",
+    "deleteFolderFailedWithReason": "Couldn't delete folder: {{reason}}"
   },
   "views": {
     "digest": "Daily digest",
