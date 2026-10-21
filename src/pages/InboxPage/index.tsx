@@ -3,7 +3,8 @@
  *
  * 范围（全部 / 分类）与视图（每日速递 / 全部条目 / 管理源）都由全局侧栏的「订阅」子树切换（页头不再有视图切换），
  * 都存在 inboxStore 里，本页只按它出内容。分类只有条目视图：范围是分类时不管 feedView 存的是什么都出条目。
- * 页头：面包屑「订阅 / 每日速递|全部条目|分类名|管理源」（共用 Breadcrumb）+ 仅图标的刷新。
+ * 全部条目没有面包屑：订阅是侧栏一级项，分类在「来源」筛选里，工具条就是第一行，右边「当前全部已看」「管理订阅源」与刷新。
+ * 管理源页头是面包屑「订阅 / 管理源」，点「订阅」回全部条目。
  * 全部条目（含分类）是列表 + 标签工作区（FeedItemsWorkspace）：停在列表上时就是原来的列表页（整宽铺开、左边距 24，
  * 没有标签条）；点一条开成原文标签，这时才出整宽页头 + 标签条（与主题页同一种版面），页头 ‹ › 在当前标签里换篇。
  * 管理源（与发现页）整宽铺开、贴左，左边距 24 与资料/主题页一致。
@@ -25,7 +26,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlarmClock, CheckCheck, Compass, Maximize2, Plus, RefreshCw } from 'lucide-react';
+import { AlarmClock, CheckCheck, Compass, Maximize2, Plus, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { Breadcrumb } from '@/components/Breadcrumb';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -35,7 +36,7 @@ import {
   feedFilterOptions, feedFolderOf, feedsInScope, isDefaultFilters, isDefaultManageFilters, itemDays, manageRows,
   filterFolder, readingRange, scopedFilters, streamItems, unfiledFolderName, type FeedFilters,
 } from '@/services/feed/feedTable';
-import { useInboxStore } from '@/stores/inboxStore';
+import { unseenFeedIds, useInboxStore } from '@/stores/inboxStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { dateStart } from '@/services/digest/digestFile';
 import { DigestWorkspace, type DigestFocus } from './DigestWorkspace';
@@ -227,6 +228,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
   }, [view, filters.feedIds, feeds, folders, scope, items]);
   const hasUnfiled = useMemo(() => feeds.some(feed => feedFolderOf(feed, folders) === null), [feeds, folders]);
   const feedGroups = useMemo(() => feedFilterOptions(feeds, folders, scope), [feeds, folders, scope]);
+  const unseenFeeds = useMemo(() => unseenFeedIds(items), [items]);
 
   if (view === 'list') {
     const isAll = scope.kind === 'all';
@@ -343,6 +345,13 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
       </Button>
     );
 
+    /** 动态工具条右侧进管理源（侧栏里不再有这一项） */
+    const manageButton = (
+      <Button variant="ghost" className={TOOL_BTN} onClick={() => setFeedView('manage')}>
+        <SlidersHorizontal className="size-3" />{t('page.manageFeeds')}
+      </Button>
+    );
+
     // 全部条目（含侧栏点分类）：列表 + 标签工作区，点一条开成原文标签（与主题页同一种版面），页头由工作区画
     if (stream) {
       return (
@@ -359,12 +368,11 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
                 {/* 顶部留白单独成一条拖拽区：整宽可拖窗口 */}
                 <div data-tauri-drag-region="deep" className="h-1.5" />
                 <div className="flex w-full flex-col gap-3.5 px-6 pb-10">
-                  <div data-tauri-drag-region="deep" className="flex min-h-9 flex-wrap items-center gap-2">
-                    <Breadcrumb className="flex-1" items={[{ label: t('nav.feeds') }, { label: listLabel }]} />
-                    {refreshButton}
-                  </div>
+                  {/* 订阅是侧栏一级项、分类在「来源」筛选里，页头不再有面包屑：工具条就是第一行（中线对齐红绿灯） */}
+                  <h1 className="sr-only">{t('nav.feeds')}</h1>
                   {loading && !feeds.length ? <LoadingTable /> : !feeds.length ? (
                     <div className="flex flex-col items-start gap-3 py-6">
+                      <div data-tauri-drag-region="deep" className="flex min-h-9 w-full items-center justify-end gap-1">{manageButton}{refreshButton}</div>
                       <p className="text-[13px] text-muted-foreground">{t('page.noFeedsYet')}</p>
                       <Button variant="outline" size="sm" onClick={onOpenManager}>
                         <Plus className="text-muted-foreground" />{t('page.discoverMore')}
@@ -372,25 +380,32 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
                     </div>
                   ) : (
                     <>
-                      <FeedFilterBar
-                        filters={filters}
-                        groupedFeeds={isAll}
-                        feedGroups={feedGroups}
-                        itemDays={days}
-                        searchPlaceholder={t('page.searchItems')}
-                        onChange={setFilters}
-                        onReset={resetFilters}
-                        actions={(
-                          <Button
-                            variant="ghost"
-                            className={TOOL_BTN}
-                            disabled={!visibleUnseen.length}
-                            onClick={() => void markItemsSeen(visibleUnseen)}
-                          >
-                            <CheckCheck className="size-3" />{t('page.markAllSeen')}
-                          </Button>
-                        )}
-                      />
+                      <div data-tauri-drag-region="deep" className="flex min-h-9 items-center">
+                        <FeedFilterBar
+                          filters={filters}
+                          groupedFeeds={isAll}
+                          feedGroups={feedGroups}
+                          unseenFeeds={unseenFeeds}
+                          itemDays={days}
+                          searchPlaceholder={t('page.searchItems')}
+                          onChange={setFilters}
+                          onReset={resetFilters}
+                          actions={(
+                            <div className="flex shrink-0 items-center gap-1">
+                              <Button
+                                variant="ghost"
+                                className={TOOL_BTN}
+                                disabled={!visibleUnseen.length}
+                                onClick={() => void markItemsSeen(visibleUnseen)}
+                              >
+                                <CheckCheck className="size-3" />{t('page.markAllSeen')}
+                              </Button>
+                              {manageButton}
+                              {refreshButton}
+                            </div>
+                          )}
+                        />
+                      </div>
                       <FeedStreamList
                         items={streamList}
                         feeds={feeds}
@@ -426,7 +441,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
             <div data-tauri-drag-region="deep" className="flex min-h-9 flex-wrap items-center gap-2">
               <Breadcrumb
                 className="flex-1"
-                items={[{ label: t('nav.feeds') }, { label: listLabel }]}
+                items={[{ label: t('nav.feeds'), onClick: () => setFeedView('stream') }, { label: listLabel }]}
               />
               {refreshButton}
             </div>

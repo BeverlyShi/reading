@@ -366,16 +366,21 @@ describe('订阅源筛选', () => {
     expect(feedFilterOptions(feeds, folders, { kind: 'folder', folderId: null }).map(g => ids(g.feeds))).toEqual([['b', 'e']]);
   });
 
-  it('feedFilterBadges：整个分类选中报分类名，其余报源名；合起来多于 2 个报「多个订阅源」', () => {
+  it('feedFilterBadges：整组报分类名、零散报源名；只有整组或只有零散时多于 2 个各报「多个分类 / 多个订阅源」，两者混选报「多个来源」', () => {
     const groups = feedFilterOptions(feeds, folders, { kind: 'all' });
     expect(feedFilterBadges([], groups)).toEqual([]);
     expect(feedFilterBadges(['a'], groups)).toEqual(['甲']);
     expect(feedFilterBadges(['a', 'b'], groups)).toEqual(['甲', '乙']);
+    // 「开发」只有 c 一个源：勾 c 就是整组
+    expect(feedFilterBadges(['c'], groups)).toEqual(['开发']);
     expect(feedFilterBadges(['d', 'a'], groups)).toEqual(['AI 前沿']);
-    expect(feedFilterBadges(['a', 'd', 'b'], groups)).toEqual(['AI 前沿', '乙']);
-    expect(feedFilterBadges(['a', 'b', 'e'], groups)).toEqual(['未分类', '甲']);
-    expect(feedFilterBadges(['a', 'b', 'c'], groups)).toEqual(['多个订阅源']);
-    expect(feedFilterBadges(['a', 'd', 'c', 'b', 'e'], groups)).toEqual(['多个订阅源']);
+    expect(feedFilterBadges(['d', 'a', 'c'], groups)).toEqual(['AI 前沿', '开发']);
+    expect(feedFilterBadges(['a', 'd', 'c', 'b', 'e'], groups)).toEqual(['多个分类']);
+    expect(feedFilterBadges(['a', 'd', 'b'], groups)).toEqual(['多个来源']);
+    expect(feedFilterBadges(['a', 'b', 'e'], groups)).toEqual(['多个来源']);
+    // 只有零散的源、多于 2 个（三个分类各挑一个、都不满组）
+    const wide = feedFilterOptions([...feeds, feed('f', '己', 'dev')], folders, { kind: 'all' });
+    expect(feedFilterBadges(['a', 'b', 'c'], wide)).toEqual(['多个订阅源']);
   });
 
   it('filterFolder：筛选正好是一个分类的全部源（不多不少、顺序不论）才给分类，未分类给 null', () => {

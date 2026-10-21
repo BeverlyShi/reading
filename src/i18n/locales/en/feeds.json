@@ -31,7 +31,11 @@
     "clearFilter": "Clear filter",
     "expandFolder": "Expand {{name}}",
     "collapseFolder": "Collapse {{name}}",
-    "addFeed": "Add feed"
+    "addFeed": "Add feed",
+    "multipleSources": "Multiple sources",
+    "hasUnseen": "Has unseen items",
+    "source": "Source",
+    "feedHasUnseen": "Unseen items in {{name}}"
   },
   "errors": {
     "noContentNoLink": "This item has no content or source link, so it can't be saved.",
@@ -271,7 +275,8 @@
     "noFeedsYet": "No feeds yet.",
     "discoverMore": "Discover more feeds",
     "searchItems": "Search titles, summaries, or feeds…",
-    "markAllSeen": "Mark all as seen"
+    "markAllSeen": "Mark all as seen",
+    "manageFeeds": "Manage feeds"
   },
   "exportFileName": "ReadingWiki feeds.opml"
 }
