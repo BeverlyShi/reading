@@ -1,14 +1,14 @@
 /**
  * FeedFilterBar — 订阅页的两条工具条（订阅页表格化方案 §5；订阅页动态与管理订阅方案批 2–3，照原型 Main.dc.html 的工具条）。
  *
- * 动态（FeedFilterBar）：左边 搜索框 · 时间 · 状态 · 订阅源多选 ·「重置 ×」（与默认筛选不同时才出现）；右边是页面给的动作
- * （「当前全部已看」）。没有主题筛选——侧栏管范围。
+ * 动态（FeedFilterBar）：左边 搜索框 · 时间 · 状态 · 来源多选 ·「重置 ×」（与默认筛选不同时才出现）；右边是页面给的动作
+ * （「当前全部已看」「管理订阅源」、刷新）。分类不在侧栏里了，按分类看就是在「来源」里勾整组。
  * 管理订阅（ManageFilterBar）：搜索订阅源名 ·（只在概览）主题多选（含「未分类」）· 状态（正常 / 已暂停 / 拉取失败，单选再点取消）·
  * 「重置 ×」；右边「添加订阅源」。筛选值是 inboxStore 的 manageFilters，与动态的各存各的。
  * 筛选按钮是 shadcn-admin 那种虚线款：图标 + 名字，选了值后竖线隔开挂灰底徽标。
  *
- * 订阅源多选：主题页列这个主题的源（不分组）；全部页按主题分组（组名小灰字）。每项勾选框 + 图标 + 名称，
- * 底部「清除筛选」。徽标 1–2 个报源名，多于 2 个报「多个订阅源」。
+ * 来源多选：按分类分两级（见 FeedSourceFilterMenu），有未看的分类和源后面一颗红点，按钮右上角也带一颗（有任何未看就亮）。
+ * 底部「清除筛选」。徽标规则见 feedTable.feedFilterBadges。
  *
  * 时间：Popover 里上面月历（周一开头、中文、未来禁用、有消息的日子底部小蓝点）、下面一排预设。
  * 点一天 = 只看那一天（弹层不关），再点另一天 = 两天之间的范围（关弹层）；预设一点即关。
@@ -39,6 +39,8 @@ import type { Feed, FeedFolder } from '@/services/feed/types';
 export const FILTER_BTN = 'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-dashed border-border bg-background px-2.5 text-xs outline-hidden transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-muted';
 /** 按钮里竖线后面的灰底徽标（.bdg） */
 export const BADGE = 'rounded-sm bg-muted px-1.5 py-0.5 text-[11px] font-normal text-foreground';
+/** 有未看的红点（与侧栏同一颗） */
+const UNSEEN_DOT = 'size-1.5 shrink-0 rounded-full bg-red-500';
 /** 弹层里的一行选项（.opt） */
 export const OPTION = 'flex h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-xs whitespace-nowrap hover:bg-muted';
 
@@ -233,24 +235,29 @@ function TopicFilterMenu({ options, selected, onChange }: {
  * 选了一部分时分类的框是半选；分类右边的箭头展开它的源，开弹层时选了一部分的分类自动展开。分类页只有一组，平铺不分级。
  * 选中仍记成源 id 的列表（filters.feedIds），徽标里整组选中的报分类名（feedFilterBadges）。
  */
-function FeedSourceFilterMenu({ groups, grouped, selected, onChange }: {
+function FeedSourceFilterMenu({ groups, grouped, selected, unseen, onChange }: {
   groups: FeedOptionGroup[];
   /** 全部页按分类分两级；分类页只有一组，平铺 */
   grouped: boolean;
   selected: string[];
+  /** 有未看消息的源 */
+  unseen: Set<string>;
   onChange: (feedIds: string[]) => void;
 }) {
   const { t } = useTranslation('feeds');
   return (
     <Popover>
-      <PopoverTrigger className={FILTER_BTN}>
-        <FilterButtonBody icon={<Rss className="size-3" />} label={t('filter.feed')} badges={feedFilterBadges(selected, groups)} />
+      <PopoverTrigger className={cn(FILTER_BTN, 'relative')}>
+        <FilterButtonBody icon={<Rss className="size-3" />} label={t('filter.source')} badges={feedFilterBadges(selected, groups)} />
+        {unseen.size > 0 && (
+          <span role="img" aria-label={t('filter.hasUnseen')} className={cn(UNSEEN_DOT, 'absolute -top-0.5 -right-0.5 ring-2 ring-background')} />
+        )}
       </PopoverTrigger>
       <PopoverContent align="start" className="max-h-[360px] w-64 overflow-y-auto bg-background p-1">
         {grouped
-          ? <FeedSourceTree groups={groups} selected={selected} onChange={onChange} />
+          ? <FeedSourceTree groups={groups} selected={selected} unseen={unseen} onChange={onChange} />
           : groups.flatMap(group => group.feeds).map(feed => (
-            <FeedOption key={feed.id} feed={feed} selected={selected} onChange={onChange} />
+            <FeedOption key={feed.id} feed={feed} selected={selected} unseen={unseen} onChange={onChange} />
           ))}
         {selected.length > 0 && (
           <>
@@ -263,24 +270,35 @@ function FeedSourceFilterMenu({ groups, grouped, selected, onChange }: {
   );
 }
 
-function FeedOption({ feed, selected, onChange }: { feed: Feed; selected: string[]; onChange: (feedIds: string[]) => void }) {
+function FeedOption({ feed, selected, unseen, onChange }: {
+  feed: Feed;
+  selected: string[];
+  unseen: Set<string>;
+  onChange: (feedIds: string[]) => void;
+}) {
+  const { t } = useTranslation('feeds');
   const on = selected.includes(feed.id);
+  // 红点放在 label 外面：勾选框的名字只是源名
   return (
-    <label className={OPTION}>
-      <Checkbox
-        checked={on}
-        onCheckedChange={() => onChange(on ? selected.filter(id => id !== feed.id) : [...selected, feed.id])}
-      />
-      <FeedAvatar feed={feed} className="size-[18px] rounded-sm text-[10px]" />
-      <span className="min-w-0 flex-1 truncate">{feed.title}</span>
-    </label>
+    <div className="flex items-center pr-2">
+      <label className={cn(OPTION, 'min-w-0 flex-1')}>
+        <Checkbox
+          checked={on}
+          onCheckedChange={() => onChange(on ? selected.filter(id => id !== feed.id) : [...selected, feed.id])}
+        />
+        <FeedAvatar feed={feed} className="size-[18px] rounded-sm text-[10px]" />
+        <span className="min-w-0 flex-1 truncate">{feed.title}</span>
+      </label>
+      {unseen.has(feed.id) && <span role="img" aria-label={t('filter.feedHasUnseen', { name: feed.title })} className={UNSEEN_DOT} />}
+    </div>
   );
 }
 
 /** 两级的那一块：弹层每次打开都重新挂，展开状态从「选了一部分的分类」起步 */
-function FeedSourceTree({ groups, selected, onChange }: {
+function FeedSourceTree({ groups, selected, unseen, onChange }: {
   groups: FeedOptionGroup[];
   selected: string[];
+  unseen: Set<string>;
   onChange: (feedIds: string[]) => void;
 }) {
   const { t } = useTranslation('feeds');
@@ -316,6 +334,9 @@ function FeedSourceTree({ groups, selected, onChange }: {
             />
             <span className="min-w-0 flex-1 truncate">{group.name}</span>
           </label>
+          {ids.some(id => unseen.has(id)) && (
+            <span role="img" aria-label={t('filter.feedHasUnseen', { name: group.name })} className={cn(UNSEEN_DOT, 'mx-1')} />
+          )}
           <button
             type="button"
             aria-expanded={open}
@@ -328,7 +349,7 @@ function FeedSourceTree({ groups, selected, onChange }: {
         </div>
         {open && (
           <div className="pl-5">
-            {group.feeds.map(feed => <FeedOption key={feed.id} feed={feed} selected={selected} onChange={onChange} />)}
+            {group.feeds.map(feed => <FeedOption key={feed.id} feed={feed} selected={selected} unseen={unseen} onChange={onChange} />)}
           </div>
         )}
       </div>
@@ -368,9 +389,11 @@ export function ResetFiltersButton({ onClick }: { onClick: () => void }) {
 }
 
 export function FeedFilterBar({
-  filters, groupedFeeds, feedGroups, itemDays, searchPlaceholder, onChange, onReset, actions,
+  filters, groupedFeeds, feedGroups, unseenFeeds, itemDays, searchPlaceholder, onChange, onReset, actions,
 }: {
   filters: FeedFilters;
+  /** 有未看消息的源：来源筛选里给分类、源和按钮挂红点 */
+  unseenFeeds: Set<string>;
   /** 订阅源筛选按主题分组报组名（概览范围分组，主题范围不分） */
   groupedFeeds: boolean;
   /** 订阅源筛选的选项（feedTable.feedFilterOptions） */
@@ -383,7 +406,7 @@ export function FeedFilterBar({
   actions?: ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex w-full flex-wrap items-center gap-2">
       <FilterSearchBox value={filters.q} placeholder={searchPlaceholder} onChange={q => onChange({ q })} />
       <TimeFilter time={filters.time} itemDays={itemDays} onChange={time => onChange({ time })} />
       <StatusFilterMenu status={filters.status} onChange={status => onChange({ status })} />
@@ -391,6 +414,7 @@ export function FeedFilterBar({
         groups={feedGroups}
         grouped={groupedFeeds}
         selected={filters.feedIds}
+        unseen={unseenFeeds}
         onChange={feedIds => onChange({ feedIds })}
       />
       {!isDefaultFilters(filters) && <ResetFiltersButton onClick={onReset} />}

@@ -29,7 +29,6 @@ export function AppTopBar({
   bookId,
   from,
   onBack,
-  onOpenWorkbenchHome,
   onOpenTopicsHome,
   onOpenMaterials,
   onOpenTopic,
@@ -42,9 +41,7 @@ export function AppTopBar({
   from?: ReaderFrom;
   /** 返回钮：阅读弹栈回来时那一屏；只在窄屏出（宽屏有书名标签，它的 ✕ 就是返回） */
   onBack?: () => void;
-  /** 面包屑「工作台」：回工作台首页 */
-  onOpenWorkbenchHome: () => void;
-  /** 面包屑「主题」（从主题页进来时的第一段）：回主题首页 */
+  /** 面包屑第一段「主题」：回主题首页（资料表也挂在主题下面） */
   onOpenTopicsHome: () => void;
   /** 面包屑「资料」：回资料列表 */
   onOpenMaterials: () => void;
@@ -72,13 +69,13 @@ export function AppTopBar({
         }
         : { label: t('topBar.sources'), onClick: onOpenMaterials };
       const head: BreadcrumbItem[] = [
-        topic ? { label: t('topBar.topics'), onClick: onOpenTopicsHome } : { label: t('topBar.workspace'), onClick: onOpenWorkbenchHome },
+        { label: t('topBar.topics'), onClick: onOpenTopicsHome },
         middle,
       ];
       return showTitle ? [...head, { label: book?.title ?? t('topBar.reading') }] : head;
     }
     return [{ label: t('topBar.sources') }];
-  }, [t, scene, book?.title, from, index, showTitle, onOpenWorkbenchHome, onOpenTopicsHome, onOpenMaterials, onOpenTopic]);
+  }, [t, scene, book?.title, from, index, showTitle, onOpenTopicsHome, onOpenMaterials, onOpenTopic]);
 
   const slotRef = useCallback((el: HTMLDivElement | null) => { setActionsSlot(el); }, [setActionsSlot]);
 

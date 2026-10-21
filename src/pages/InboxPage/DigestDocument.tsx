@@ -71,7 +71,9 @@ function Notice({ text, action }: { text: string; action?: { label: string; onCl
   );
 }
 
-export function DigestDocument({ root, date, dates, names, onFocusIn, onOpenPage, onPickDate, onStart, onShowItems }: {
+export function DigestDocument({
+  root, date, dates, names, onFocusIn, onOpenPage, onPickDate, onStart, onShowItems, embedded = false,
+}: {
   root: string;
   date: string;
   /** 有速递的日期，旧 → 新（判断「从没生成过」「最近一份是哪天」） */
@@ -85,6 +87,8 @@ export function DigestDocument({ root, date, dates, names, onFocusIn, onOpenPage
   onStart: () => void;
   /** 「在条目里看这一天」：切到条目视图并带这一天的筛选 */
   onShowItems: (date: string) => void;
+  /** 嵌在概览的速递卡片里：日期已经写在报头上，标题只留给读屏；外层留白收窄 */
+  embedded?: boolean;
 }) {
   const { t } = useTranslation('digest');
   const [doc, setDoc] = useState<DigestDoc | null>(null);
@@ -308,8 +312,16 @@ export function DigestDocument({ root, date, dates, names, onFocusIn, onOpenPage
   }
 
   return (
-    <DocCardFrame dataPeek={digestRel(date)} onFocusIn={onFocusIn} scrollRef={scrollRef} outline={outline} wide={dirty && annotationsOpen && review.changes.length > 0}>
-      <h1 className={DOC_H1}>{title}</h1>
+    <DocCardFrame
+      dataPeek={digestRel(date)}
+      onFocusIn={onFocusIn}
+      scrollRef={scrollRef}
+      outline={outline}
+      wide={dirty && annotationsOpen && review.changes.length > 0}
+      wrapClassName={embedded ? 'px-3 pt-2 pb-16' : undefined}
+      cardClassName={embedded ? 'px-4 pt-4' : undefined}
+    >
+      <h2 className={embedded ? 'sr-only' : DOC_H1}>{title}</h2>
       {content}
     </DocCardFrame>
   );

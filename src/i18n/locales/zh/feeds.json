@@ -31,7 +31,11 @@
     "clearFilter": "清除筛选",
     "expandFolder": "展开「{{name}}」",
     "collapseFolder": "收起「{{name}}」",
-    "addFeed": "添加订阅源"
+    "addFeed": "添加订阅源",
+    "multipleSources": "多个来源",
+    "hasUnseen": "有未看",
+    "source": "来源",
+    "feedHasUnseen": "{{name}}有未看"
   },
   "errors": {
     "noContentNoLink": "这条没有正文也没有原文链接，收录不了",
@@ -226,7 +230,9 @@
     "searchAria": "搜索或新建分类",
     "rename": "改名",
     "renameAria": "给分类改名：{{name}}",
-    "create": "新建分类「{{name}}」"
+    "create": "新建分类「{{name}}」",
+    "delete": "删除分类",
+    "deleteAria": "删除分类「{{name}}」"
   },
   "actions": {
     "moved": "已移动到「{{name}}」",
@@ -244,7 +250,10 @@
     "followedMany_other": "已订阅 {{count}} 个源，放在「{{name}}」",
     "followedOne": "已订阅《{{title}}》，放在「{{name}}」",
     "followFailedWithReason": "订阅失败：{{reason}}",
-    "followFailed": "订阅失败"
+    "followFailed": "订阅失败",
+    "folderDeleted": "已删除分类「{{name}}」，其中的订阅源回到「未分类」",
+    "deleteFolderFailed": "删除分类失败",
+    "deleteFolderFailedWithReason": "删除分类失败：{{reason}}"
   },
   "views": {
     "digest": "每日速递",
@@ -266,7 +275,8 @@
     "noFeedsYet": "还没有订阅源。",
     "discoverMore": "发现更多源",
     "searchItems": "搜索标题、摘要或订阅源…",
-    "markAllSeen": "当前全部已看"
+    "markAllSeen": "当前全部已看",
+    "manageFeeds": "管理订阅源"
   },
   "exportFileName": "闻记订阅源.opml"
 }

@@ -103,7 +103,7 @@ describe('有速递', () => {
 
   it('标题 + meta 行；挂载后不改不存；用户改了才存并标已编辑', async () => {
     renderDoc('2026-10-09', ['2026-10-09']);
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('10月9日 信息速递');
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('10月9日 信息速递');
     const editor = await screen.findByRole('textbox', { name: '正文' });
     expect(document.querySelector('[data-digest-meta]')).toHaveTextContent(/信息速递 · \d{2}:\d{2} 生成 · 已保存/);
 

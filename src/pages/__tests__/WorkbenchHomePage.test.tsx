@@ -44,7 +44,7 @@ const book = (id: string, format: Book['format'], title: string): Book => ({
   id, filePath: `/${id}`, title, author: '', language: 'zh', format, createdAt: 1, firstOpenedAt: 1,
 });
 
-const handlers = { onOpenPage: vi.fn(), onOpenBook: vi.fn(), onOpenTopic: vi.fn() };
+const handlers = { onOpenPage: vi.fn(), onOpenBook: vi.fn(), onOpenTopic: vi.fn(), onOpenUnclassified: vi.fn(), onShowFeedDay: vi.fn() };
 const renderPage = () => render(<WorkbenchHomePage {...handlers} />);
 const recent = () => within(screen.getByRole('region', { name: '最近' }));
 const record = (...entries: RecentEntry[]) => [...entries].reverse().forEach(entry => recordRecent('/wiki', entry));
@@ -75,12 +75,23 @@ beforeEach(async () => {
 });
 
 describe('标题行', () => {
-  it('页头是面包屑「工作台 / 概览」，不报数', () => {
+  it('页头只有「概览」（侧栏一级项），不报数；左栏是每日速递', () => {
     useTodoStore.setState({ root: '/wiki', status: 'ready', items: [todo('甲'), todo('乙'), todo('丙', true)] });
     renderPage();
     expect(screen.getByRole('heading', { level: 1, name: '概览' })).toBeInTheDocument();
-    expect(screen.getByText('工作台')).not.toHaveAttribute('role', 'button');
+    expect(screen.queryByText('工作台')).toBeNull();
+    expect(screen.getByRole('article', { name: '每日速递' })).toBeInTheDocument();
     expect(screen.queryByText(/个主题在研究中|件待办/)).toBeNull();
+  });
+
+  it('有没放进主题的资料时右栏顶上出待归类提醒，点了进未归类；都归好了就不出', () => {
+    const { unmount } = renderPage();
+    fireEvent.click(screen.getByRole('button', { name: /有资料待归类/ }));
+    expect(handlers.onOpenUnclassified).toHaveBeenCalledOnce();
+    unmount();
+    state.books = [book('b1', 'article', '归了主题的文章')];
+    renderPage();
+    expect(screen.queryByRole('button', { name: /有资料待归类/ })).toBeNull();
   });
 
   it('有待审查的页也不出提示条（待审查只在标签与清单行上出小点）', () => {

@@ -68,6 +68,8 @@ let pending: 'all' | Set<string> | null = null;
 let pendingRoot: string | null = null;
 /** 成功全量建过一次，才有底可供增量改 */
 let built = false;
+/** 正在全量重建的是哪个根：页面挂载时据此判断「这个根已经在建了」，不重复开一趟 */
+let buildingRoot: string | null = null;
 
 /**
  * 仅测试用：模块级的窗口状态跨用例会残留，测试拿它回到干净起点。
@@ -78,6 +80,7 @@ export function __resetWikiIndexScheduling() {
   pending = null;
   pendingRoot = null;
   built = false;
+  buildingRoot = null;
 }
 
 /** 攒活时记下根，根一换就把旧账丢掉重来 */
@@ -204,6 +207,7 @@ export const useWikiIndexStore = create<WikiIndexStore>(set => ({
       set({ index: emptyWikiIndex(), indexedRoot: null, warnings: [], attribution: new Map(), reviewStates: new Map() });
     }
     set({ loading: true, error: null });
+    buildingRoot = root;
     // 建索引读到的正文顺手留一份给归属对账，不为此再读一遍盘
     const ports = createWikiIndexPorts(root);
     const texts = new Map<string, string>();
@@ -216,6 +220,7 @@ export const useWikiIndexStore = create<WikiIndexStore>(set => ({
       },
     }).catch(() => null);
     if (seq !== buildSeq || root !== useWikiStore.getState().root) return;
+    buildingRoot = null;
     if (!index) { set({ loading: false, error: i18n.t('map:index.readFailed') }); return; }
     set({ index, indexedRoot: root, warnings: index.warnings, loading: false, error: null });
     built = true; // 有底了，之后的单页保存可以走增量
@@ -255,7 +260,11 @@ export function useWikiIndex() {
   const root = useWikiStore(s => s.root);
   const lastRefreshAt = useRef(0);
 
+  // 只在这个根还没建过索引时建：切页挂载不再整库重读（重读期间侧栏「待归类」、地图都会闪一下）。
+  // 之后的新鲜度靠：自己保存走单页增量、MCP / 助手写盘后 mcpBridgeService 通知、切回窗口全量重建。
   useEffect(() => {
+    const state = useWikiIndexStore.getState();
+    if (root && (state.indexedRoot === root || (state.loading && buildingRoot === root))) return;
     lastRefreshAt.current = Date.now();
     void refresh();
   }, [root, refresh]);

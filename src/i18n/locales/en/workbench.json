@@ -80,6 +80,10 @@
   },
   "home": {
     "workspace": "Workspace",
-    "overview": "Overview"
+    "overview": "Overview",
+    "unclassifiedTitle": "Sources to sort",
+    "unclassifiedHint": "Imported from the browser extension or Claude, not in a topic yet",
+    "digestNeedsRoot": "Daily digests live in your wiki folder. Choose a folder first.",
+    "rail": "To-dos and recent"
   }
 }

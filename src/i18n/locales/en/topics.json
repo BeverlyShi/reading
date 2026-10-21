@@ -211,8 +211,8 @@
     "migrateFailed": "Couldn't convert. Try again.",
     "title": "Topics",
     "navLabel": "Topics navigation",
-    "workspace": "Workspace",
-    "rootHint": "Choose a wiki folder to see your topics here."
+    "rootHint": "Choose a wiki folder to see your topics here.",
+    "materials": "Sources"
   },
   "relationsMigration": {
     "failed": "Some page headers couldn't be updated. We'll try again next time you open the app."

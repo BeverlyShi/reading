@@ -242,8 +242,9 @@ export function feedFilterOptions(
 }
 
 /**
- * 订阅源筛选按钮上的徽标：一个分类的源全选中就报分类名，其余单选的源报源名；合起来 1–2 个照报，
- * 多于 2 个报「多个订阅源」；找不到名字的源不报。
+ * 来源筛选按钮上的徽标：一个分类的源全选中就报分类名，其余单选的源报源名；找不到名字的源不报。
+ * 只选了整组：1–2 个照报分类名，多于 2 个报「多个分类」；只选了零散的源：1–2 个照报源名，多于 2 个报「多个订阅源」；
+ * 整组和零散的源混在一起：报「多个来源」。
  */
 export function feedFilterBadges(feedIds: string[], groups: FeedOptionGroup[]): string[] {
   const chosen = new Set(feedIds);
@@ -255,13 +256,17 @@ export function feedFilterBadges(feedIds: string[], groups: FeedOptionGroup[]): 
       for (const feed of group.feeds) covered.add(feed.id);
     }
   }
+  const groupNames = names.length;
   const feeds = groups.flatMap(group => group.feeds);
   for (const id of feedIds) {
     if (covered.has(id)) continue;
     const title = feeds.find(feed => feed.id === id)?.title;
     if (title) names.push(title);
   }
-  return names.length > 2 ? [i18n.t('feeds:filter.multipleFeeds')] : names;
+  const loose = names.length - groupNames;
+  if (groupNames > 0 && loose > 0) return [i18n.t('feeds:filter.multipleSources')];
+  if (names.length <= 2) return names;
+  return [i18n.t(groupNames > 0 ? 'feeds:filter.multipleFolders' : 'feeds:filter.multipleFeeds')];
 }
 
 /**

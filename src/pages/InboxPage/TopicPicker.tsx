@@ -12,6 +12,8 @@
  * 给了 onRename（管理订阅的所在主题 chip 与浮条「移动到…」）时，每个主题行悬停出铅笔 → 行内改名：回车 / 失焦保存、Esc 取消
  * （弹层不关）；「未分类」不能改；空名或没改动直接退出；与别的主题同名（trim、大小写不敏感）不保存，提示「已有同名主题」。
  * 改名是全局的（调用方走 renameFolder），不移动任何源。不给 onRename 的使用方（发现页、行 ⋯）没有铅笔。
+ * 给了 onDelete 时铅笔旁边再出一个垃圾桶：删除这个分类（只拆分类，源回「未分类」，调用方带撤销）。「未分类」不能删。
+ * 侧栏不再挂订阅分类，分类的改名 / 删除都在这里。
  *
  * 弹层用 Base UI Popover 直接拼：chip / 浮条按钮当触发器；行 ⋯ 菜单里点「移动到…」时没有自己的触发器，
  * 改用 anchor 贴着 ⋯ 那一格弹出。
@@ -19,7 +21,7 @@
 import { useMemo, useRef, useState, type ReactElement, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Popover as PopoverPrimitive } from '@base-ui/react/popover';
-import { Pencil, Plus } from 'lucide-react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { Command, CommandItem, CommandList } from '@/components/ui/command';
 import { cn } from '@/lib/utils';
 import { unfiledFolderName } from '@/services/feed/feedTable';
@@ -103,13 +105,14 @@ function RenameTopicInput({ folders, option, onRename, onDone }: {
   );
 }
 
-function TopicPickerBody({ folders, current, hint, onPick, onCreate, onRename, onClose }: {
+function TopicPickerBody({ folders, current, hint, onPick, onCreate, onRename, onDelete, onClose }: {
   folders: FeedFolder[];
   current: string | null | undefined;
   hint?: string;
   onPick: (folderId: string | null) => void;
   onCreate: (name: string) => void;
   onRename?: (folderId: string, name: string) => Promise<void> | void;
+  onDelete?: (folderId: string) => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation('feeds');
@@ -160,6 +163,7 @@ function TopicPickerBody({ folders, current, hint, onPick, onCreate, onRename, o
       <CommandList aria-label={t('filter.folder')} className="max-h-[min(280px,50vh)]">
         {list.map(option => {
           const renamable = !!onRename && option.folderId !== null;
+          const deletable = !!onDelete && option.folderId !== null;
           if (renamable && editing === option.folderId) {
             return (
               <RenameTopicInput
@@ -177,7 +181,7 @@ function TopicPickerBody({ folders, current, hint, onPick, onCreate, onRename, o
                 value={option.value}
                 data-checked={option.folderId === current}
                 onSelect={() => choose(option.value)}
-                className={cn('h-7 gap-2 rounded-md px-2 py-0 text-xs [&>svg:last-child]:text-primary', renamable && 'pr-9')}
+                className={cn('h-7 gap-2 rounded-md px-2 py-0 text-xs [&>svg:last-child]:text-primary', renamable && 'pr-9', renamable && deletable && 'pr-16')}
               >
                 <span className="min-w-0 flex-1 truncate" title={option.name}>{option.name}</span>
               </CommandItem>
@@ -187,9 +191,23 @@ function TopicPickerBody({ folders, current, hint, onPick, onCreate, onRename, o
                   title={t('picker.rename')}
                   aria-label={t('picker.renameAria', { name: option.name })}
                   onClick={() => setEditing(option.folderId)}
-                  className="absolute top-[3px] right-1 flex size-[26px] items-center justify-center rounded-md text-muted-foreground opacity-0 outline-hidden transition-opacity group-hover/topic:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:opacity-100"
+                  className={cn(
+                    'absolute top-[3px] flex size-[26px] items-center justify-center rounded-md text-muted-foreground opacity-0 outline-hidden transition-opacity group-hover/topic:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:opacity-100',
+                    deletable ? 'right-8' : 'right-1',
+                  )}
                 >
                   <Pencil className="size-3" />
+                </button>
+              )}
+              {deletable && (
+                <button
+                  type="button"
+                  title={t('picker.delete')}
+                  aria-label={t('picker.deleteAria', { name: option.name })}
+                  onClick={() => onDelete!(option.folderId!)}
+                  className="absolute top-[3px] right-1 flex size-[26px] items-center justify-center rounded-md text-muted-foreground opacity-0 outline-hidden transition-opacity group-hover/topic:opacity-100 hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:opacity-100"
+                >
+                  <Trash2 className="size-3" />
                 </button>
               )}
             </div>
@@ -211,7 +229,7 @@ function TopicPickerBody({ folders, current, hint, onPick, onCreate, onRename, o
 }
 
 export function TopicPicker({
-  folders, current, hint, open, onOpenChange, onPick, onCreate, onRename, trigger, anchor, side = 'bottom', align = 'start',
+  folders, current, hint, open, onOpenChange, onPick, onCreate, onRename, onDelete, trigger, anchor, side = 'bottom', align = 'start',
 }: {
   folders: FeedFolder[];
   /** 当前所在主题（null = 未分类）；undefined = 选中的几个源不在同一个主题，谁都不打勾 */
@@ -226,6 +244,8 @@ export function TopicPicker({
   onCreate: (name: string) => void;
   /** 给主题改名（名字已 trim、确认不重名）；不给就没有铅笔 */
   onRename?: (folderId: string, name: string) => Promise<void> | void;
+  /** 删除分类（源回「未分类」）；不给就没有垃圾桶 */
+  onDelete?: (folderId: string) => void;
   /** 触发器（所在主题 chip / 浮条按钮）；不给就用 anchor 定位 */
   trigger?: ReactElement;
   anchor?: RefObject<Element | null>;
@@ -255,6 +275,7 @@ export function TopicPicker({
               onPick={onPick}
               onCreate={onCreate}
               onRename={onRename}
+              onDelete={onDelete}
               onClose={() => onOpenChange(false)}
             />
           </PopoverPrimitive.Popup>

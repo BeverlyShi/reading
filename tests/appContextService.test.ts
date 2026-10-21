@@ -226,10 +226,10 @@ describe('buildAppContext · 选中文字', () => {
 });
 
 describe('buildAppContext · 速递', () => {
-  it('订阅页停在速递上 → view=digest，带那一天；不在订阅页就不报', () => {
-    expect(buildAppContext(input({ page: 'tab', tab: 'feeds' }, { digest: '2026-10-16' })))
-      .toMatchObject({ view: 'digest', digest: '2026-10-16' });
+  it('概览左栏就是速递：停在概览上报 view=home 并带那一天；别的页不报', () => {
     expect(buildAppContext(input({ page: 'tab', tab: 'home' }, { digest: '2026-10-16' })))
+      .toMatchObject({ view: 'home', digest: '2026-10-16' });
+    expect(buildAppContext(input({ page: 'tab', tab: 'questions' }, { digest: '2026-10-16' })))
       .not.toHaveProperty('digest');
   });
 });

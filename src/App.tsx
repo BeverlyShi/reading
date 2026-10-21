@@ -16,8 +16,12 @@ import { useKnowledgeTopicMigration } from './hooks/useKnowledgeTopicMigration';
 import { useRelationsMigration } from './hooks/useRelationsMigration';
 import { useBookStore } from './stores/bookStore';
 import { useInboxStore, type FeedView } from './stores/inboxStore';
+import { useMaterialsViewStore } from './stores/materialsViewStore';
+import { useTopicsHomeRequestStore } from './stores/topicsHomeRequestStore';
+import { UNCLASSIFIED } from './services/library/materialsFilter';
 import { digestDateOfRel, openDigestDateTab, showFeedList, useFeedTabRequestStore } from './stores/feedTabRequestStore';
 import { feedsInScope, type FeedScope } from './services/feed/feedTable';
+import { dateStart } from './services/digest/digestFile';
 import { useWikiStore } from './stores/wikiStore';
 import { useWikiIndexStore } from './stores/wikiIndexStore';
 import { buildBookTopicIndex } from './services/wiki/topicBookIndex';
@@ -49,9 +53,9 @@ import { topicOf, type ReaderFrom } from '@/types/navigation';
 import { toast } from 'sonner';
 import { syncUiLanguageFromDb } from '@/i18n';
 
-// 左侧主导航（工作台 / 订阅），wiki 页面可从主题和原文阅读器打开。
-// 工作台下有两个 tab 视图：工作台首页（home）与主题首页（questions）；资料（未归类 / 全部资料）也挂在工作台下面。
-// 订阅是独立 tab，它的两个下级屏仍是独立的 view（见下）。
+// 左侧主导航（概览 / 订阅 / 主题），wiki 页面可从主题和原文阅读器打开。
+// 三个 tab 视图：概览（home）、主题首页（questions）、订阅（feeds）；资料表挂在主题首页下面（右上角「资料」与侧栏「待归类」进）。
+// 订阅的两个下级屏仍是独立的 view（见下）。
 // 详情页（原文阅读壳 / wiki 页 / 输出文档）同样走导航栈，返回回来时那一屏。
 type AppView =
   // tab 主视图
@@ -115,6 +119,7 @@ function App() {
   };
   const view = nav.current;
   const wikiRoot = useWikiStore(s => s.root);
+  const materialsTopics = useMaterialsViewStore(s => s.topics);
   const [apiSettingsOpen, setApiSettingsOpen] = useState(false);
   // 侧栏开合只听用户的（折叠钮 / ⌘B），任何页面都不自动折起；偏好落 localStorage
   const [sidebarOpen, setSidebarOpen] = useState(readSidebarOpen);
@@ -329,6 +334,22 @@ function App() {
     nav.push(target);
   }, [nav, view, confirmLeave]);
 
+  // 侧栏「待归类」：资料表筛到未归类（清掉别的筛选），挂在主题首页下面
+  const openUnclassified = useCallback(async () => {
+    const materials = useMaterialsViewStore.getState();
+    materials.setQuery('');
+    materials.setFormats([]);
+    materials.setTopics([UNCLASSIFIED]);
+    await jumpFromHome('questions', { page: 'materials' });
+  }, [jumpFromHome]);
+
+  // 侧栏「置顶主题」旁的「+」：回主题首页并请它开新建主题弹窗
+  const newTopicFromSidebar = useCallback(async () => {
+    if (!await confirmLeave()) return;
+    nav.reset({ page: 'tab', tab: 'questions' });
+    useTopicsHomeRequestStore.getState().requestNewTopic();
+  }, [nav, confirmLeave]);
+
   // 侧栏「订阅」子树：「每日速递 / 全部条目 / 管理源」= 全部范围的三个视图，分类（含「未分类」）= 该分类的条目，
   // 都是回到订阅列表那一层（reset）。「发现更多源」在管理源页工具条里：先回列表再压发现页，返回回列表。
   // 离开详情页前照一级项的规矩守门（未保存的 wiki、阅读器里的知识页标签）。
@@ -351,39 +372,38 @@ function App() {
     openInboxRoot();
   }, [confirmLeave, openInboxRoot]);
 
-  // 出处角标 `[[feed:]]` 在别处被点（复制进主题总结的速递段落）：回到订阅 › 动态，由速递工作区开原文标签
+  // 出处角标 `[[feed:]]` 被点（速递正文、复制进主题总结的速递段落）：整页读这条原文，返回回来时那一屏
   const feedTabRequest = useFeedTabRequestStore(s => s.request);
   useEffect(() => {
     if (!feedTabRequest) return;
-    const inbox = useInboxStore.getState();
-    if (inbox.scope.kind !== 'all') inbox.setScope({ kind: 'all' });
-    if (inbox.feedView !== 'digest') inbox.setFeedView('digest');
-    if (view.page === 'tab' && view.tab === 'feeds') return;
+    useFeedTabRequestStore.getState().clear(feedTabRequest.seq);
     void (async () => {
-      if (await confirmLeave()) nav.reset({ page: 'tab', tab: 'feeds' });
-      else useFeedTabRequestStore.getState().clear(feedTabRequest.seq);
+      if (view.page !== 'feedItem' && !await confirmLeave()) return;
+      openFeedItem(feedTabRequest.itemId);
     })();
-  }, [feedTabRequest, view, nav, confirmLeave]);
+  }, [feedTabRequest, view.page, confirmLeave, openFeedItem]);
 
-  // 要开某一天的速递：同上回到订阅 › 每日速递，由速递工作区开那一天的标签
+  // 要开某一天的速递：回到概览，由概览的速递卡片换到那一天
   const digestRequest = useFeedTabRequestStore(s => s.digest);
   useEffect(() => {
     if (!digestRequest) return;
-    const inbox = useInboxStore.getState();
-    if (inbox.scope.kind !== 'all') inbox.setScope({ kind: 'all' });
-    if (inbox.feedView !== 'digest') inbox.setFeedView('digest');
-    if (view.page === 'tab' && view.tab === 'feeds') return;
+    if (view.page === 'tab' && view.tab === 'home') return;
     void (async () => {
-      if (await confirmLeave()) nav.reset({ page: 'tab', tab: 'feeds' });
+      if (await confirmLeave()) nav.reset({ page: 'tab', tab: 'home' });
       else useFeedTabRequestStore.getState().clearDigest(digestRequest.seq);
     })();
   }, [digestRequest, view, nav, confirmLeave]);
 
-  // 侧栏订阅子树的高亮：停在哪一档（读正文时留在点开它的那一项上，侧栏自己按范围与筛选算）
-  const feedsView = view.page === 'feedManager' ? 'manager'
-    : view.page === 'feedItem' ? 'item'
-    : view.page === 'tab' && view.tab === 'feeds' ? 'list'
-    : null;
+  // 速递末尾「在条目里看这一天」：去订阅 › 全部条目，时间筛到这一天
+  const showFeedDay = useCallback(async (date: string) => {
+    if (!await confirmLeave()) return;
+    const inbox = useInboxStore.getState();
+    inbox.setScope({ kind: 'all' });
+    const day = dateStart(date);
+    inbox.setFeedView('stream', { time: { from: day, to: day } });
+    showFeedList();
+    nav.reset({ page: 'tab', tab: 'feeds' });
+  }, [confirmLeave, nav]);
 
   // 阅读壳顶栏那枚返回钮、文档头的 ⤢、Esc 共用这一个动作。
   // 从主题页进来的（from 记着那一页）要落回那个主题：栈的上一层正是它就照常弹栈，
@@ -427,17 +447,16 @@ function App() {
           <AppSidebar
             activeTab={activeTab}
             topicsHomeActive={view.page === 'tab' && view.tab === 'questions'}
-            // 原文阅读壳：从主题页进来亮那个主题，否则亮「资料」
+            // 原文阅读壳：从主题页进来亮那个主题，否则算在资料表上
             materialsActive={view.page === 'materials' || (view.page === 'reader' && !topicOf(view.from))}
+            unclassifiedActive={materialsTopics.length === 1 && materialsTopics[0] === UNCLASSIFIED}
             currentRel={view.page === 'wiki' ? view.rel : view.page === 'reader' ? topicOf(view.from) : null}
-            onOpenWorkbenchHome={() => void resetToTab('home')}
+            onOpenOverview={() => void resetToTab('home')}
+            onOpenFeeds={() => void openFeedsFromSidebar({ kind: 'all' }, 'stream')}
             onOpenTopicsHome={() => void resetToTab('questions')}
-            onOpenMaterials={() => void jumpFromHome('home', { page: 'materials' })}
             onOpenTopic={rel => void jumpFromHome('questions', { page: 'wiki', rel })}
-            feedsView={feedsView}
-            onOpenFeeds={() => void openFeedsFromSidebar({ kind: 'all' })}
-            onOpenFeedView={feedView => void openFeedsFromSidebar({ kind: 'all' }, feedView)}
-            onOpenFeedFolder={folderId => void openFeedsFromSidebar({ kind: 'folder', folderId })}
+            onOpenUnclassified={() => void openUnclassified()}
+            onNewTopic={() => void newTopicFromSidebar()}
             onOpenSettings={() => setApiSettingsOpen(true)}
           />
           <SidebarInset className="min-w-0 min-h-0 overflow-hidden">
@@ -448,9 +467,8 @@ function App() {
                 bookId={view.bookId}
                 from={view.from}
                 onBack={backFromReader}
-                onOpenWorkbenchHome={() => void resetToTab('home')}
                 onOpenTopicsHome={() => void resetToTab('questions')}
-                onOpenMaterials={() => void jumpFromHome('home', { page: 'materials' })}
+                onOpenMaterials={() => void jumpFromHome('questions', { page: 'materials' })}
                 onOpenTopic={rel => void jumpFromHome('questions', { page: 'wiki', rel })}
               />
             )}
@@ -460,19 +478,21 @@ function App() {
                   onOpenPage={rel => void openWikiPage(rel)}
                   onOpenBook={bookId => void openBookFromSidebar(bookId)}
                   onOpenTopic={rel => void jumpFromHome('home', { page: 'wiki', rel })}
+                  onOpenUnclassified={() => void openUnclassified()}
+                  onShowFeedDay={date => void showFeedDay(date)}
                 />
               )}
               {view.page === 'tab' && view.tab === 'questions' && (
                 <QuestionsPage
                   onOpenPage={rel => void openWikiPage(rel)}
                   onOpenBook={(bookId, from) => void openBookFromSidebar(bookId, from)}
-                  onOpenWorkbenchHome={() => void resetToTab('home')}
+                  onOpenMaterials={() => void jumpFromHome('questions', { page: 'materials' })}
                 />
               )}
               {/* 资料列表：搜索、筛选、排序存在 materialsViewStore，进阅读器再返回时还在 */}
               {view.page === 'materials' && (
                 <MaterialsPage
-                  onOpenWorkbenchHome={() => void resetToTab('home')}
+                  onOpenWorkbenchHome={() => void resetToTab('questions')}
                   onOpenBook={bookId => void openBookFromSidebar(bookId, 'materials')}
                   onImport={openImport}
                 />
@@ -501,7 +521,7 @@ function App() {
                   locate={view.locate}
                   onLocated={clearReaderLocate}
                   onOpenTopic={rel => void jumpFromHome('questions', { page: 'wiki', rel })}
-                  onDeleted={() => void jumpFromHome('home', { page: 'materials' })}
+                  onDeleted={() => void jumpFromHome('questions', { page: 'materials' })}
                   onBack={backFromReader}
                 />
               )}

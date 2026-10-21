@@ -31,7 +31,11 @@
     "clearFilter": "Clear filter",
     "expandFolder": "Expand {{name}}",
     "collapseFolder": "Collapse {{name}}",
-    "addFeed": "Add feed"
+    "addFeed": "Add feed",
+    "multipleSources": "Multiple sources",
+    "hasUnseen": "Has unseen items",
+    "source": "Source",
+    "feedHasUnseen": "Unseen items in {{name}}"
   },
   "errors": {
     "noContentNoLink": "This item has no content or source link, so it can't be saved.",
@@ -228,7 +232,9 @@
     "searchAria": "Search or create a folder",
     "rename": "Rename",
     "renameAria": "Rename folder: {{name}}",
-    "create": "Create folder “{{name}}”"
+    "create": "Create folder “{{name}}”",
+    "delete": "Delete folder",
+    "deleteAria": "Delete folder \"{{name}}\""
   },
   "actions": {
     "moved": "Moved to “{{name}}”",
@@ -249,7 +255,10 @@
     "followedMany_other": "Subscribed to {{count}} feeds in “{{name}}”",
     "followedOne": "Subscribed to “{{title}}” in “{{name}}”",
     "followFailedWithReason": "Couldn't subscribe: {{reason}}",
-    "followFailed": "Couldn't subscribe"
+    "followFailed": "Couldn't subscribe",
+    "folderDeleted": "Deleted folder \"{{name}}\". Its feeds moved to Uncategorized.",
+    "deleteFolderFailed": "Couldn't delete folder",
+    "deleteFolderFailedWithReason": "Couldn't delete folder: {{reason}}"
   },
   "views": {
     "digest": "Daily digest",
@@ -271,7 +280,8 @@
     "noFeedsYet": "No feeds yet.",
     "discoverMore": "Discover more feeds",
     "searchItems": "Search titles, summaries, or feeds…",
-    "markAllSeen": "Mark all as seen"
+    "markAllSeen": "Mark all as seen",
+    "manageFeeds": "Manage feeds"
   },
   "exportFileName": "ReadingWiki feeds.opml"
 }

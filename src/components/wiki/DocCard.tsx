@@ -83,7 +83,7 @@ export function docTitle(page: WikiPage, books: Book[], max?: number): string {
  * 目录在卡片左边；窗口窄（滚动容器不到 OUTLINE_FLOAT_BELOW）时目录改成浮层，只占一列小横线。
  * wide：正文右边要放一列 AI 改动批注，版心放宽 300（批注处理完 wide 撤掉，版心收回去）。
  */
-export function DocCardFrame({ label, scrollRef, dataPeek, onFocusIn, outline, wide = false, children }: {
+export function DocCardFrame({ label, scrollRef, dataPeek, onFocusIn, outline, wide = false, wrapClassName, cardClassName, children }: {
   label?: string;
   scrollRef?: Ref<HTMLDivElement>;
   /** 测试与定位用的标记（同 ColumnFrame） */
@@ -93,6 +93,9 @@ export function DocCardFrame({ label, scrollRef, dataPeek, onFocusIn, outline, w
   /** 卡片左边并排的目录（随卡片外层滚动，目录自己吸顶） */
   outline?: { open: boolean; content: ReactNode };
   wide?: boolean;
+  /** 嵌在别的容器里时收一收外层留白（概览里的速递卡片） */
+  wrapClassName?: string;
+  cardClassName?: string;
   children: ReactNode;
 }) {
   const [wrapEl, setWrapEl] = useState<HTMLDivElement | null>(null);
@@ -104,10 +107,10 @@ export function DocCardFrame({ label, scrollRef, dataPeek, onFocusIn, outline, w
     else if (scrollRef) (scrollRef as { current: HTMLDivElement | null }).current = el;
   }, [scrollRef]);
   const Card = label ? 'article' : 'div';
-  const card = <Card aria-label={label} data-doc-card="" className={DOC_CARD}>{children}</Card>;
+  const card = <Card aria-label={label} data-doc-card="" className={cn(DOC_CARD, cardClassName)}>{children}</Card>;
   const open = !!outline?.open && !floating;
   return (
-    <div ref={setRefs} data-peek={dataPeek} onMouseDownCapture={onFocusIn} onFocusCapture={onFocusIn} className={DOC_WRAP}>
+    <div ref={setRefs} data-peek={dataPeek} onMouseDownCapture={onFocusIn} onFocusCapture={onFocusIn} className={cn(DOC_WRAP, wrapClassName)}>
       {outline ? (
         <div className={outlineGrid(open)}>
           <aside className={OUTLINE_ASIDE}>
