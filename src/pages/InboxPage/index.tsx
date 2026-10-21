@@ -277,9 +277,10 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
           onOpenSavedBook={onOpenSavedBook}
           list={openItem => (
             <>
-              {/* 顶部留白单独成一条拖拽区：整宽可拖窗口 */}
-              <div data-tauri-drag-region="deep" className="h-1.5 shrink-0" />
-              {/* 订阅是侧栏一级项、分类在「来源」筛选里，页头不再有面包屑：工具条就是第一行（中线 24 对齐红绿灯），不随列表滚动 */}
+              {/* 顶部留白单独成一条拖拽区：整宽可拖窗口。比别的页多 6px：这一行是 28px 高的带框控件，
+                  中线放在 24（同面包屑）时框顶只剩 10px 显得贴顶，下移到中线 30、框顶留 16 */}
+              <div data-tauri-drag-region="deep" className="h-3 shrink-0" />
+              {/* 订阅是侧栏一级项、分类在「来源」筛选里，页头不再有面包屑：工具条就是第一行，不随列表滚动 */}
               <h1 className="sr-only">{t('nav.feeds')}</h1>
               {loading && !feeds.length ? (
                 <div className="px-6 pt-1.5"><LoadingTable /></div>
