@@ -6,7 +6,7 @@
   "calendar": {
     "open": "Past briefings",
     "pick": "Pick a date",
-    "hint": "Grayed-out days have no briefing; a dot means that day is already open in a tab.",
+    "hint": "Grayed-out days have no digest.",
     "recent": "Recent",
     "today": "Today",
     "opened": "Open"
@@ -55,5 +55,13 @@
   "workspace": {
     "source": "Source",
     "splitOpen": "Open in split view"
+  },
+  "brief": {
+    "title": "Daily digest",
+    "prev": "Previous issue",
+    "next": "Next issue",
+    "archive": "Past issues",
+    "today": "Today",
+    "schedule": "Schedule"
   }
 }

@@ -8,7 +8,7 @@
 
 import { memo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CalendarDays } from 'lucide-react';
+import { CalendarDays, ChevronDown } from 'lucide-react';
 import { enUS, zhCN } from 'react-day-picker/locale';
 import { Calendar } from '@/components/ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -17,6 +17,8 @@ import { dateStart, localDate, monthDayLabel } from '@/services/digest/digestFil
 
 /** 页头报上来的那一份：速递工作区知道有哪些日子、开着哪些，页头只管画图标 */
 export interface DigestCalendarState {
+  /** 给了就画成「文字 ⌄」的按钮（概览报头里的「往期」），否则是仅图标的日历钮 */
+  label?: string;
   /** 有速递的日期，旧 → 新 */
   dates: string[];
   /** 开着标签的日期 */
@@ -32,7 +34,7 @@ const RECENT = 4;
  * memo：日历（ui/calendar 的内部零件是内联组件）每重绘一次就整片重建，按下与松开之间重建了就点不中日子；
  * 页头别的状态变化不该连带它重绘。
  */
-export const DigestCalendar = memo(function DigestCalendar({ dates, openDates, activeDate, onPick }: DigestCalendarState) {
+export const DigestCalendar = memo(function DigestCalendar({ label, dates, openDates, activeDate, onPick }: DigestCalendarState) {
   const { t } = useTranslation('digest');
   const [open, setOpen] = useState(false);
   const today = localDate();
@@ -47,13 +49,22 @@ export const DigestCalendar = memo(function DigestCalendar({ dates, openDates, a
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
-        title={t('calendar.open')}
-        aria-label={t('calendar.open')}
-        className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted aria-expanded:text-foreground"
-      >
-        <CalendarDays className="size-3" />
-      </PopoverTrigger>
+      {label ? (
+        <PopoverTrigger
+          title={t('calendar.open')}
+          className="flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted aria-expanded:text-foreground"
+        >
+          {label}<ChevronDown className="size-2.5" />
+        </PopoverTrigger>
+      ) : (
+        <PopoverTrigger
+          title={t('calendar.open')}
+          aria-label={t('calendar.open')}
+          className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted aria-expanded:text-foreground"
+        >
+          <CalendarDays className="size-3" />
+        </PopoverTrigger>
+      )}
       <PopoverContent align="end" className="w-auto rounded-lg border border-border bg-background p-1 shadow-none backdrop-blur-none">
         <Calendar
           mode="single"

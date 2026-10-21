@@ -73,8 +73,8 @@ function revivePendingUnsubscribe(url: string): string | null {
 // 正在抓全文的条目 → 那次抓取。StrictMode 双调 effect、或用户快速来回翻篇时，同一条只抓一次。
 const contentFetches = new Map<string, Promise<void>>();
 
-/** 订阅页三个视图：动态（信息速递 + 原文标签）/ 条目（逐条列表）/ 管理订阅 */
-export type FeedView = 'digest' | 'stream' | 'manage';
+/** 订阅页两个视图：全部条目（逐条列表 + 原文标签）/ 管理订阅；每日速递已挪进概览 */
+export type FeedView = 'stream' | 'manage';
 
 /** 一次收录的来龙去脉：撤销收录要知道资料是不是这次新建的、条目原先是什么状态。 */
 export interface SaveOrigin {
@@ -210,7 +210,7 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
   folders: [],
   items: [],
   scope: { kind: 'all' },
-  feedView: 'digest',
+  feedView: 'stream',
   filters: defaultFilters(),
   manageFilters: defaultManageFilters(),
   manageSort: DEFAULT_SORT,

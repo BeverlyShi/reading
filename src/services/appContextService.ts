@@ -52,7 +52,7 @@ export interface AppContextInput {
   page: (rel: string) => { title: string; type: string } | undefined;
   book: (id: string) => { title: string } | undefined;
   feedItem: (id: string) => { title: string } | undefined;
-  /** 订阅页正开着的速递日期（DigestWorkspace 发布）；不在看速递就是 null */
+  /** 正在看的速递日期（概览的速递卡片发布）；不在看速递就是 null */
   digest?: string | null;
 }
 
@@ -226,6 +226,8 @@ export function buildAppContext(input: AppContextInput): AppContext {
         }
         const map: Record<TabKey, AppContextView> = { home: 'home', questions: 'other', feeds: 'feeds' };
         out.view = map[view.tab] ?? 'other';
+        // 概览左栏就是每日速递：报正在看哪一天，模型照着去 check_feeds read 读
+        if (view.tab === 'home' && input.digest) out.digest = input.digest;
         break;
       }
       case 'materials':

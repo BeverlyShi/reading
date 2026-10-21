@@ -21,6 +21,7 @@ import { useTopicsHomeRequestStore } from './stores/topicsHomeRequestStore';
 import { UNCLASSIFIED } from './services/library/materialsFilter';
 import { digestDateOfRel, openDigestDateTab, showFeedList, useFeedTabRequestStore } from './stores/feedTabRequestStore';
 import { feedsInScope, type FeedScope } from './services/feed/feedTable';
+import { dateStart } from './services/digest/digestFile';
 import { useWikiStore } from './stores/wikiStore';
 import { useWikiIndexStore } from './stores/wikiIndexStore';
 import { buildBookTopicIndex } from './services/wiki/topicBookIndex';
@@ -371,33 +372,38 @@ function App() {
     openInboxRoot();
   }, [confirmLeave, openInboxRoot]);
 
-  // 出处角标 `[[feed:]]` 在别处被点（复制进主题总结的速递段落）：回到订阅 › 动态，由速递工作区开原文标签
+  // 出处角标 `[[feed:]]` 被点（速递正文、复制进主题总结的速递段落）：整页读这条原文，返回回来时那一屏
   const feedTabRequest = useFeedTabRequestStore(s => s.request);
   useEffect(() => {
     if (!feedTabRequest) return;
-    const inbox = useInboxStore.getState();
-    if (inbox.scope.kind !== 'all') inbox.setScope({ kind: 'all' });
-    if (inbox.feedView !== 'digest') inbox.setFeedView('digest');
-    if (view.page === 'tab' && view.tab === 'feeds') return;
+    useFeedTabRequestStore.getState().clear(feedTabRequest.seq);
     void (async () => {
-      if (await confirmLeave()) nav.reset({ page: 'tab', tab: 'feeds' });
-      else useFeedTabRequestStore.getState().clear(feedTabRequest.seq);
+      if (view.page !== 'feedItem' && !await confirmLeave()) return;
+      openFeedItem(feedTabRequest.itemId);
     })();
-  }, [feedTabRequest, view, nav, confirmLeave]);
+  }, [feedTabRequest, view.page, confirmLeave, openFeedItem]);
 
-  // 要开某一天的速递：同上回到订阅 › 每日速递，由速递工作区开那一天的标签
+  // 要开某一天的速递：回到概览，由概览的速递卡片换到那一天
   const digestRequest = useFeedTabRequestStore(s => s.digest);
   useEffect(() => {
     if (!digestRequest) return;
-    const inbox = useInboxStore.getState();
-    if (inbox.scope.kind !== 'all') inbox.setScope({ kind: 'all' });
-    if (inbox.feedView !== 'digest') inbox.setFeedView('digest');
-    if (view.page === 'tab' && view.tab === 'feeds') return;
+    if (view.page === 'tab' && view.tab === 'home') return;
     void (async () => {
-      if (await confirmLeave()) nav.reset({ page: 'tab', tab: 'feeds' });
+      if (await confirmLeave()) nav.reset({ page: 'tab', tab: 'home' });
       else useFeedTabRequestStore.getState().clearDigest(digestRequest.seq);
     })();
   }, [digestRequest, view, nav, confirmLeave]);
+
+  // 速递末尾「在条目里看这一天」：去订阅 › 全部条目，时间筛到这一天
+  const showFeedDay = useCallback(async (date: string) => {
+    if (!await confirmLeave()) return;
+    const inbox = useInboxStore.getState();
+    inbox.setScope({ kind: 'all' });
+    const day = dateStart(date);
+    inbox.setFeedView('stream', { time: { from: day, to: day } });
+    showFeedList();
+    nav.reset({ page: 'tab', tab: 'feeds' });
+  }, [confirmLeave, nav]);
 
   // 阅读壳顶栏那枚返回钮、文档头的 ⤢、Esc 共用这一个动作。
   // 从主题页进来的（from 记着那一页）要落回那个主题：栈的上一层正是它就照常弹栈，
@@ -472,6 +478,8 @@ function App() {
                   onOpenPage={rel => void openWikiPage(rel)}
                   onOpenBook={bookId => void openBookFromSidebar(bookId)}
                   onOpenTopic={rel => void jumpFromHome('home', { page: 'wiki', rel })}
+                  onOpenUnclassified={() => void openUnclassified()}
+                  onShowFeedDay={date => void showFeedDay(date)}
                 />
               )}
               {view.page === 'tab' && view.tab === 'questions' && (

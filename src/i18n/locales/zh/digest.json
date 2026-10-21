@@ -6,7 +6,7 @@
   "calendar": {
     "open": "往期速递",
     "pick": "选择日期",
-    "hint": "灰色的日子没有生成速递；带小点的日子已经开着标签。",
+    "hint": "灰色的日子没有生成速递。",
     "recent": "最近几期",
     "today": "今天",
     "opened": "已打开"
@@ -55,5 +55,13 @@
   "workspace": {
     "source": "原文",
     "splitOpen": "分屏打开"
+  },
+  "brief": {
+    "title": "每日速递",
+    "prev": "上一期",
+    "next": "下一期",
+    "archive": "往期",
+    "today": "今天",
+    "schedule": "定时生成"
   }
 }

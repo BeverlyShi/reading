@@ -26,7 +26,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlarmClock, CheckCheck, Compass, Maximize2, Plus, RefreshCw, SlidersHorizontal } from 'lucide-react';
+import { CheckCheck, Compass, Plus, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { Breadcrumb } from '@/components/Breadcrumb';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -37,11 +37,6 @@ import {
   filterFolder, readingRange, scopedFilters, streamItems, unfiledFolderName, type FeedFilters,
 } from '@/services/feed/feedTable';
 import { unseenFeedIds, useInboxStore } from '@/stores/inboxStore';
-import { useWikiStore } from '@/stores/wikiStore';
-import { dateStart } from '@/services/digest/digestFile';
-import { DigestWorkspace, type DigestFocus } from './DigestWorkspace';
-import { DigestCalendar, type DigestCalendarState } from './DigestCalendar';
-import { DigestOnboardingDialog } from './DigestOnboardingDialog';
 import { FeedManagerPane } from './FeedManagerPane';
 import { FeedItemReaderPane } from './FeedItemReaderPane';
 import { FeedItemsWorkspace } from './FeedItemsWorkspace';
@@ -100,7 +95,7 @@ function LoadingTable() {
   );
 }
 
-export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, onOpenInbox, onOpenBook, onOpenSavedBook, onOpenPage }: {
+export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, onOpenInbox, onOpenBook, onOpenSavedBook }: {
   /** list = 订阅页（看 inboxStore 的范围、视图与筛选）；manager = 发现（从精选目录加源）；item = 条目正文。 */
   view?: 'list' | 'manager' | 'item';
   /** view='item' 时要读的那一条。 */
@@ -114,8 +109,8 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
   onOpenBook: (bookId: string) => void;
   /** 正文里一划即收之后原地换成资料阅读器。 */
   onOpenSavedBook: (bookId: string) => void;
-  /** 速递正文里的 wiki 链接（研究主题、主题总结） */
-  onOpenPage: (rel: string) => void;
+  /** 保留给调用方的跳页入口（速递已挪进概览，本页暂不用） */
+  onOpenPage?: (rel: string) => void;
 }) {
   const { t } = useTranslation('feeds');
   const feeds = useInboxStore(s => s.feeds);
@@ -136,12 +131,6 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
   const setManageSort = useInboxStore(s => s.setManageSort);
   const refreshNow = useInboxStore(s => s.refreshNow);
   const [addOpen, setAddOpen] = useState(false);
-  const [onboardingOpen, setOnboardingOpen] = useState(false);
-  // 速递标签的专注态：页头面包屑接「/ 标题 ⤢ Esc 退出」（DigestWorkspace 报上来）
-  const [digestFocus, setDigestFocus] = useState<DigestFocus | null>(null);
-  // 速递工作区报上来的日历状态：页头的日历图标按它画（往期速递）
-  const [digestCalendar, setDigestCalendar] = useState<DigestCalendarState | null>(null);
-  const wikiRoot = useWikiStore(s => s.root);
   /**
    * 列表页的滚动容器：动态列表分批加载的观察根、「返回顶部」盯的也是它。
    * 用 state 回调 ref 而不是 ref 对象：子组件的 layout effect 先于这个 div 的 ref 挂上，拿 state 才能在挂上后再跑一轮。
@@ -150,14 +139,8 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
   /** 勾选的消息（动态）或订阅源（管理订阅）；换范围、换视图、改筛选就清掉 */
   const { selected, clear: clearSelection, toggleIn, toggleAllIn } = useRowSelection();
 
-  // 分类只有条目：范围是分类（含未分类）时速递、管理源都退成条目（侧栏点分类本来就切到条目，这里兜底）
-  const digestView = feedView === 'digest' && scope.kind === 'all';
-  const stream = !digestView && (feedView === 'stream' || scope.kind === 'folder');
-  /** 速递末尾「在条目里看这一天」：切到条目并带这一天的时间筛选 */
-  const showItemsOfDay = (date: string) => {
-    const day = dateStart(date);
-    setFeedView('stream', { time: { from: day, to: day } });
-  };
+  // 分类只有条目：范围是分类（含未分类）时管理源退成条目
+  const stream = feedView === 'stream' || scope.kind === 'folder';
 
   /** 动态实际生效的筛选：订阅源筛选里剔掉不在当前范围的源；不认主题筛选（侧栏管范围） */
   const filters = useMemo(() => {
@@ -179,7 +162,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
   const listFolder = scope.kind === 'folder' ? scope.folderId
     : feedView === 'stream' ? filterFolder(storedFilters.feedIds, feeds, folders) : undefined;
   const listLabel = listFolder !== undefined ? folderName(listFolder)
-    : t(digestView ? 'views.digest' : stream ? 'views.stream' : 'views.manage');
+    : t(stream ? 'views.stream' : 'views.manage');
 
   // 范围指向的主题被删了就退回「全部」，免得标题和表格对着一个不存在的范围。
   // 列表还没加载出来（空数组）时不算「没了」，别在开机那一下把记着的选择清掉。
@@ -232,76 +215,6 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
 
   if (view === 'list') {
     const isAll = scope.kind === 'all';
-
-    // 动态 = 标签栏 + 信息速递：整宽铺开（与主题工作区同一种版面），页头只留一行
-    if (digestView) {
-      return (
-        <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
-          <div data-tauri-drag-region="deep" className="h-1.5 shrink-0" />
-          <div data-tauri-drag-region="deep" className="flex min-h-9 shrink-0 items-center gap-2 px-6 pb-2">
-            <Breadcrumb
-              className="flex-1"
-              items={digestFocus
-                ? [{ label: t('nav.feeds'), onClick: digestFocus.onExit }, { label: t('views.digest'), onClick: digestFocus.onExit }, { label: digestFocus.title }]
-                : [{ label: t('nav.feeds') }, { label: t('views.digest') }]}
-              suffix={digestFocus ? (
-                <>
-                  <button
-                    type="button"
-                    aria-label={t('page.exitFocus')}
-                    aria-pressed="true"
-                    title={t('page.exitFocusTitle')}
-                    onClick={digestFocus.onExit}
-                    className="ml-1 flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-foreground transition-colors hover:bg-foreground/10"
-                  >
-                    <Maximize2 className="size-3" />
-                  </button>
-                  <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground/70">{t('page.escToExit')}</span>
-                </>
-              ) : undefined}
-            />
-            {digestCalendar && <DigestCalendar {...digestCalendar} />}
-            {/* 速递生成方式的常驻入口：生成过之后空状态的「开启」就不在了，引导（复制任务说明）还要能找到 */}
-            <Button
-              variant="ghost"
-              className="h-7 gap-1.5 px-2 text-xs text-foreground/70"
-              onClick={() => setOnboardingOpen(true)}
-            >
-              <AlarmClock className="size-3" />{t('page.schedule')}
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-7 text-muted-foreground"
-              title={t('page.refresh')}
-              aria-label={t('page.refresh')}
-              disabled={loading}
-              onClick={() => void refreshNow()}
-            >
-              <RefreshCw className={cn('size-3', loading && 'animate-spin')} />
-            </Button>
-          </div>
-          {wikiRoot ? (
-            <DigestWorkspace
-              root={wikiRoot}
-              onOpenPage={onOpenPage}
-              onOpenItemPage={onOpenItem}
-              onOpenBook={onOpenBook}
-              onOpenSavedBook={onOpenSavedBook}
-              onStart={() => setOnboardingOpen(true)}
-              onShowItems={showItemsOfDay}
-              onFocusChange={setDigestFocus}
-              onCalendarChange={setDigestCalendar}
-            />
-          ) : (
-            <p className="border-t border-border/60 px-6 py-14 text-center text-xs text-muted-foreground">
-              {t('page.needWikiRoot')}
-            </p>
-          )}
-          <DigestOnboardingDialog open={onboardingOpen} onOpenChange={setOnboardingOpen} />
-        </div>
-      );
-    }
 
     const emptyState = (text: string, action: string, onAction: () => void) => (
       <div className="flex flex-col items-center gap-2.5 border-t border-border/60 px-4 py-14 text-xs text-muted-foreground">

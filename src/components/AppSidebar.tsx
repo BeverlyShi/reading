@@ -37,9 +37,8 @@ import { isMac } from '@/lib/platform';
 import { TOPIC_DRAG_TYPE } from '@/lib/dragTypes';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
-import { useBookStore } from '@/stores/bookStore';
 import { useInboxStore } from '@/stores/inboxStore';
-import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
+import { useUnclassifiedBooks } from '@/hooks/useUnclassifiedBooks';
 import { selectPinnedRels, pinTopic, unpinTopic, useTopicPinsStore } from '@/stores/topicPinsStore';
 
 /** home = 概览（工作台首页），questions = 主题首页，feeds = 订阅 */
@@ -96,8 +95,6 @@ export function AppSidebar({
   const indexedRoot = useWikiIndexStore(s => s.indexedRoot);
   const loading = useWikiIndexStore(s => s.loading);
   const error = useWikiIndexStore(s => s.error);
-  const books = useBookStore(s => s.books);
-  const booksLoaded = useBookStore(s => s.loaded);
   const pins = useTopicPinsStore(s => s.pins);
   const hasNewItems = useInboxStore(s => s.unseenTodayCount > 0);
 
@@ -109,12 +106,8 @@ export function AppSidebar({
   }, [root, indexedRoot, loading, error, questionPages]);
 
   const indexReady = !root || indexedRoot === root;
-  /** 没放进任何主题的资料；索引或书库还没就绪时一律当没有，免得「待归类」闪一下 */
-  const unclassified = useMemo(() => {
-    if (!booksLoaded || !root || indexedRoot !== root || loading) return [];
-    const owned = buildBookTopicIndex(index);
-    return books.filter(book => !owned.has(book.id));
-  }, [books, booksLoaded, index, root, indexedRoot, loading]);
+  /** 没放进任何主题的资料（就绪前一律当没有） */
+  const unclassified = useUnclassifiedBooks();
   const unclassifiedUnread = unclassified.some(book => book.firstOpenedAt == null);
 
   const pinned = useMemo(() => selectPinnedRels(pins, root, index), [pins, root, index]);
