@@ -12,7 +12,7 @@ import { join, resolve } from 'node:path';
 import { attachmentIdsIn, splitAttachmentBlock, splitQuoteBlock } from '@reading/core/agent';
 
 import { loadPi } from './agent.js';
-import { isInside } from './guard.js';
+import { isInside } from './extensions/guard.js';
 import { attachmentsDir, sessionsDir } from './paths.js';
 
 export interface SessionSummary {

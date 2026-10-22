@@ -10,7 +10,7 @@ import type { DispatchPorts } from '@reading/mcp/dispatch';
 
 import { createWenjiAgent, type ThinkingLevel } from './agent.js';
 import { isModelId, PROVIDER } from './models.js';
-import type { ToolOverride } from './tools.js';
+import type { ToolOverride } from './tools/tools.js';
 
 interface TraceLike {
   onEvent(event: { type: string }): void;

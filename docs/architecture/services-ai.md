@@ -84,7 +84,7 @@ signal 监听器在返回 Response 时就移除了，此后的 SSE 读取不感�
 再把 `get_relation_map` 并进 `browse_topics` 的 `map`，七件收成六件。
 
 **写作规范在 skill 里，不在工具说明里**：速递写作规范（`daily-briefing`）与交互模块写作规范（`interactive-modules`）
-做成 skill，和远程连接器一起打成插件（`plugin/`）；`edit_page` 的说明只在新建速递 / 新建模块那两处各点一次名。
+做成 skill（真源在 `packages/agent/.pi/skills/`，app 内置助手直接读），打插件时和 `plugin/` 里的远程连接器清单一起组装；`edit_page` 的说明只在新建速递 / 新建模块那两处各点一次名。
 写入检查（`digestRules.checkDigest`、`moduleCheck`）照旧在 core 里拦，没装 skill 的客户端靠退回的提示改。
 
 | 工具 | 读/写 | 一句话定位 |
@@ -170,6 +170,22 @@ Claude 的主接入路径已改为云端中转（远程连接器 `mcp.readingwik
 `packages/mcp/src/eval/`，题目在 `evals/cases/*.json`（格式见同目录 README），产物在 `evals/runs/`（不入库）。
 `pnpm eval run` 跑批（默认 DeepSeek flash，**写工具默认拦截**，`--real-write` 才真写），`pnpm eval serve`
 起本地网页看 trace。方案与 trace / 题目格式见 `docs/需求-工具评测台-技术方案-20261015.md`。
+
+### 助手配置目录（`packages/agent/.pi/`）
+
+app 内置助手（`packages/agent`，基于 Pi coding agent）的文字类配置按 Pi 的命名放在这里，代码只管读：
+
+- `SYSTEM.md` / `SYSTEM.en.md`：系统提示词开头段（中 / 英）；日期、时区、界面语言那一行由 `prompt.ts` 在代码里拼上。
+- `settings.json`：Pi 原生设置键（自动整理 `compaction`、重试 `retry`）；按模型算的 `modelOverrides` 由 `agent.ts` 合并进去。
+- `skills/<名字>/SKILL.md`：助手与插件共用的 skill。**新增 skill 就是在这里加一个文件夹**；`pnpm plugin:pack`
+  从这里取 skill，和 `plugin/` 的清单、`.mcp.json` 一起在 `dist/reading-plugin/` 组装后压 zip；评测台的 skill 模拟也读这里。
+
+读取在 `packages/agent/src/config.ts`；打包后的 app 把整个目录拷成 `resources/pi-config`，主进程用 `WENJI_PI_DIR` 告诉助手子进程。
+代码类（工具、守门扩展）在 `src/tools/`、`src/extensions/`。
+
+不用 Pi 的原生发现（不把 agentDir 指到 `.pi`）：一是原生发现还会读 wiki 根目录的 `.pi/skills`，用户 wiki 里的东西会混进来；
+二是 Pi 会往 agentDir 写（migrations、bin）。所以 agentDir 仍是 app 数据目录下的 `agent/pi`，`.pi` 的内容由我们读出来，
+经 `DefaultResourceLoader`（`noSkills` + `additionalSkillPaths`、`systemPrompt` 字符串）与 `SettingsManager.inMemory` 喂给 Pi。
 
 ## 约束
 

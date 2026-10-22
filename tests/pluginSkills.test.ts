@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * 插件（plugin/）与代码对齐：写作规范搬进 skill 之后，规则的「真源」仍在代码里（写入检查照它拦），
+ * 插件（plugin/ 的清单 + packages/agent/.pi/skills 的 skill）与代码对齐：写作规范搬进 skill 之后，规则的「真源」仍在代码里（写入检查照它拦），
  * skill 正文是写给模型看的副本。这里钉死两边：
  *
  * - 交互模块 skill 列的 import 清单 === MODULE_ALLOWED_IMPORTS，两个范例过得了写入前的编译检查；
@@ -18,7 +18,8 @@ import { checkModuleSource } from '@reading/core/tools/moduleCheck';
 import { DIGEST_WORDING, WATCH_MAX } from '@reading/core/tools/digest';
 
 const PLUGIN = resolve(process.cwd(), 'plugin');
-const skill = (name: string) => readFileSync(join(PLUGIN, 'skills', name, 'SKILL.md'), 'utf8');
+const SKILLS = resolve(process.cwd(), 'packages/agent/.pi/skills');
+const skill = (name: string) => readFileSync(join(SKILLS, name, 'SKILL.md'), 'utf8');
 
 /** 拆出 frontmatter（只认顶格 `键: 值` 单行）与正文 */
 function splitSkill(text: string): { meta: Record<string, string>; body: string } {
@@ -41,7 +42,7 @@ describe('插件清单', () => {
   });
 
   it('每个 skill 的 frontmatter 只用 claude.ai 认的字段，name 与目录同名、合规，description 不超 1024 字', () => {
-    const names = readdirSync(join(PLUGIN, 'skills'));
+    const names = readdirSync(SKILLS);
     expect(names.sort()).toEqual(['daily-briefing', 'interactive-modules']);
     for (const name of names) {
       const { meta } = splitSkill(skill(name));

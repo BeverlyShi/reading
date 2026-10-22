@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { afterAll, describe, expect, it } from 'vitest';
 
-import { BASH_DENIED, checkToolCall, expandToAbsolute, guardExtension, type GuardOptions } from '../guard.js';
+import { BASH_DENIED, checkToolCall, expandToAbsolute, guardExtension, type GuardOptions } from '../extensions/guard.js';
 
 const base = mkdtempSync(join(tmpdir(), 'wenji-guard-'));
 const wiki = join(base, 'wiki');

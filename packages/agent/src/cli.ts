@@ -18,8 +18,8 @@
 import { createInterface } from 'node:readline/promises';
 
 import { createWenjiAgent, type SessionChoice } from './agent.js';
-import type { AskAnswer } from './askUser.js';
-import type { SessionMode } from './guard.js';
+import type { AskAnswer } from './tools/askUser.js';
+import type { SessionMode } from './extensions/guard.js';
 import { MODEL_LABELS, type WenjiModelId } from './models.js';
 import { listSessions } from './sessions.js';
 

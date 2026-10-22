@@ -4,7 +4,8 @@
  *
  *   build/app/        app 本体（进 asar）：package.json、dist/（主进程、预加载、助手子进程）、
  *                     renderer/（界面）、node_modules/（运行时依赖）
- *   build/resources/  随包资源（extraResources）：skills/（插件的两本 skill）、bin/rg（助手的 grep 工具用）
+ *   build/resources/  随包资源（extraResources）：pi-config/（助手配置目录 packages/agent/.pi：提示词、设置、skill）、
+ *                     bin/rg（助手的 grep 工具用）
  *   build/cache/      下载缓存（ripgrep、原生包），重跑不重下
  *
  *   node scripts/stage.mjs mac|win    默认当前平台
@@ -175,7 +176,8 @@ async function ripgrep(key) {
 }
 
 async function stageResources() {
-  copyFresh(path.join(repo, 'plugin', 'skills'), path.join(resDir, 'skills'));
+  // 目标名不以点开头，免得打包时被当成隐藏文件滤掉
+  copyFresh(path.join(repo, 'packages', 'agent', '.pi'), path.join(resDir, 'pi-config'));
 
   const binDir = path.join(resDir, 'bin');
   fs.mkdirSync(binDir, { recursive: true });

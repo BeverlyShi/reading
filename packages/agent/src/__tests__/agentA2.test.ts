@@ -12,7 +12,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { createWenjiAgent, type WenjiAgentOptions } from '../agent.js';
 import type { WenjiEvent } from '../events.js';
 import { deleteSession, listSessions, renameSession, sessionTitle } from '../sessions.js';
-import { formatUserContext, userContextExtension } from '../userContext.js';
+import { formatUserContext, userContextExtension } from '../extensions/userContext.js';
 
 const base = mkdtempSync(join(tmpdir(), 'wenji-a2-'));
 const dataDir = join(base, 'data');
