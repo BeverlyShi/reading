@@ -42,7 +42,7 @@
 | `topicPinsStore.ts` | 侧栏「置顶主题」里手动固定的主题（按 wiki 根分开）；见下「侧栏固定主题」 | AppSidebar、QuestionsPage、TopicWorkspaceHeader、WikiPage |
 | `topicsHomeRequestStore.ts` | 别处请主题首页做的事（目前只有侧栏「置顶主题」旁的「+」= 新建主题）：先切到主题首页再挂 `newTopicPending`，主题首页消费后开新建弹窗；只在内存 | AppSidebar（经 App）、QuestionsPage |
 | `feedTabRequestStore.ts` | 出处角标 `[[feed:]]` 被点（`request`，App 据此整页读那条原文）、「全部条目」回列表（`listSeq`）、开某一天的速递（`digest`，App 切到概览、`DigestBrief` 换到那一天） | App、FeedItemsWorkspace、DigestBrief、FeedCitationView、WikiMarkdown |
-| `feedSidebarStore.ts` | ~~侧栏「订阅」子树的展开/收起~~：2026-10-22（PR#734）侧栏不再有订阅子树，文件还在但已没有消费方 | — |
+| ~~`feedSidebarStore.ts`~~ | 侧栏「订阅」子树的展开/收起：2026-10-22（PR#734）侧栏不再有订阅子树，随后连同测试删除 | — |
 | `settingsStore.ts` | 阅读器设置（字体/字号/主题） | ReaderPage |
 | `panelWidthStore.ts` | 左右面板宽度持久化 | ReaderPage |
 | `transcribeProgress.ts` | 转写进度「视图态」派生（BEV-216）：Rust 事件 → 卡片可显示进度 | 转写流程 |

@@ -1,12 +1,12 @@
 /**
- * feedTabRequestStore — 「在订阅 › 动态 的标签栏里打开这条原文」的请求（信息速递 · 批 2）。
+ * feedTabRequestStore — 别处请 App 打开订阅原文 / 某一天速递的请求（信息速递 · 批 2；2026-10-22 速递挪进概览后改口径）。
  *
- * 出处角标 `[[feed:<id>]]` 可能在任何编辑器里被点（速递本身、复制过去的主题总结），条目视图点一行也走它。
- * 发请求的一方不知道订阅页在不在屏上：App 盯着它，不在订阅页就切过去、视图换成「动态」；
- * 订阅页的速递工作区（DigestWorkspace）挂着时消费它，开标签后清掉。seq 让同一条连点两次也算两次。
- * listSeq：侧栏点「全部条目」或分类时加一，条目工作区（FeedItemsWorkspace）据此切回列表（开着的原文标签留着）。
- * digest：「打开某一天的速递」（助手写完速递的页面卡片、别处点到 digests/<日期>.md）：App 切到订阅 › 每日速递，
- * 速递工作区开那一天的标签后清掉。
+ * request：出处角标 `[[feed:<id>]]` 可能在任何编辑器里被点（速递本身、复制过去的主题总结）。发请求的一方不知道
+ * 自己在哪一屏：App 盯着它，消费掉后守门、整页读这条原文（feedItem，返回回来时那一屏）。seq 让同一条连点两次也算两次。
+ * `background`（⌘ 点）还记着，但 App 现在不看它：整页读没有「后台开」这一说。
+ * listSeq：侧栏点「订阅」（或速递末尾「在条目里看这一天」）时加一，条目工作区（FeedItemsWorkspace）据此切回列表（开着的原文标签留着）。
+ * digest：「打开某一天的速递」（助手写完速递的页面卡片、别处点到 digests/<日期>.md）：App 切到概览，
+ * 概览的速递卡片（DigestBrief）换到那一天后清掉。
  */
 
 import { create } from 'zustand';
@@ -61,12 +61,12 @@ export function openFeedItemTab(itemId: string, opts?: { background?: boolean })
   useFeedTabRequestStore.getState().open(itemId, opts);
 }
 
-/** 打开某一天的速递：切到订阅 › 每日速递，开成那一天的标签 */
+/** 打开某一天的速递：切到概览，速递卡片换到那一天 */
 export function openDigestDateTab(date: string): void {
   useFeedTabRequestStore.getState().openDigest(date);
 }
 
-/** 侧栏点「全部条目」或分类：条目工作区回到列表 */
+/** 侧栏点「订阅」等回到条目列表那一层：条目工作区回到列表 */
 export function showFeedList(): void {
   useFeedTabRequestStore.getState().showList();
 }

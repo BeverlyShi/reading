@@ -1,26 +1,26 @@
 /**
  * InboxPage — 「订阅」一级页（PRD §3.2；订阅页动态与管理订阅方案 2026-10-07 批 2–3）。
  *
- * 范围（全部 / 分类）与视图（每日速递 / 全部条目 / 管理源）都由全局侧栏的「订阅」子树切换（页头不再有视图切换），
- * 都存在 inboxStore 里，本页只按它出内容。分类只有条目视图：范围是分类时不管 feedView 存的是什么都出条目。
+ * 范围（全部 / 分类）与视图（全部条目 / 管理源）都存在 inboxStore 里，本页只按它出内容。2026-10-22 起侧栏只有「订阅」一项
+ * （= 全部范围的全部条目），每日速递挪进了概览，管理源从工具条右侧「管理订阅源」进。分类只有条目视图：范围是分类时不管 feedView 存的是什么都出条目。
  * 全部条目没有面包屑：订阅是侧栏一级项，分类在「来源」筛选里，工具条就是第一行，右边「当前全部已看」「管理订阅源」与刷新。
  * 管理源页头是面包屑「订阅 / 管理源」，点「订阅」回全部条目。
  * 全部条目（含分类）是列表 + 标签工作区（FeedItemsWorkspace）：停在列表上时就是原来的列表页（整宽铺开、左边距 24，
  * 没有标签条）；点一条开成原文标签，这时才出整宽页头 + 标签条（与主题页同一种版面），页头 ‹ › 在当前标签里换篇。
  * 管理源（与发现页）整宽铺开、贴左，左边距 24 与资料/主题页一致。
- * - 动态：工具条（搜索 / 时间 / 状态 / 订阅源 / 重置 + 右侧「当前全部已看」）+ 阅读列表（FeedStreamList，
- *   一行一条、新 → 旧，feedTable.streamItems，滚到底自动分批追加），消息浮条。不要主题筛选——侧栏管范围。
+ * - 全部条目：工具条（搜索 / 时间 / 状态 / 来源 / 重置 + 右侧「当前全部已看」「管理订阅源」、刷新；固定在顶上不随列表滚动）
+ *   + 阅读列表（FeedStreamList，一行一条、新 → 旧，feedTable.streamItems，滚到底自动分批追加），消息浮条。按分类看就在「来源」里勾整组。
  *   时间默认「全部」，空态只说一句「这里还没有消息」；筛过才给「重置筛选」。
  *   「当前全部已看」与 Shift 连选按筛选结果的全量算，不管列表眼下画了多少条。
  *   滚过一屏后底部居中出「返回顶部」胶囊（多选浮条出来时上移让开）。从正文返回时列表回到原来的条数与滚动位置。
  * - 管理源（批 3）：工具条（搜索源名 / 分类 / 状态 / 重置 + 右侧「发现更多源」「添加订阅源」）+ 订阅源表格（FeedManageTable，
  *   范围内全部源、不看时间与消息状态，feedTable.manageRows），订阅源浮条（移动到… / 暂停·恢复 / 取消订阅）。
- *   点源名 = 回动态、只看这个源、时间放到「全部」。筛选与排序是 store 里单独的 manageFilters / manageSort。
+ *   点源名 = 回全部条目、只看这个源、时间放到「全部」。筛选与排序是 store 里单独的 manageFilters / manageSort。
  *
- * 动态筛选里不在当前范围的源由 feedTable.scopedFilters 在算的时候剔掉（不写回 store）。勾选只在本页内存里，换范围、换视图、改筛选就清掉。
+ * 条目筛选里不在当前范围的源由 feedTable.scopedFilters 在算的时候剔掉（不写回 store）。勾选只在本页内存里，换范围、换视图、改筛选就清掉。
  *
  * 「发现」（`view='manager'`，从精选目录加源）与条目正文整页（`view='item'`，窄屏没有标签时走它）也在这一屏里，
- * 容器（宽度、面包屑行高）由这里统一给。上一篇 / 下一篇与动态列表同一顺序与筛选（feedTable.readingRange）。
+ * 容器（宽度、面包屑行高）由这里统一给。上一篇 / 下一篇与条目列表同一顺序与筛选（feedTable.readingRange）。
  *
  * 拉取由 inboxStore 的调度器在应用级驱动，本页只订阅结果，不自己发起轮询。
  */
@@ -142,7 +142,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
   // 分类只有条目：范围是分类（含未分类）时管理源退成条目
   const stream = feedView === 'stream' || scope.kind === 'folder';
 
-  /** 动态实际生效的筛选：订阅源筛选里剔掉不在当前范围的源；不认主题筛选（侧栏管范围） */
+  /** 条目实际生效的筛选：来源筛选里剔掉不在当前范围的源；不认 folderIds（按分类看就在「来源」里勾整组） */
   const filters = useMemo(() => {
     const own: FeedFilters = storedFilters.folderIds.length ? { ...storedFilters, folderIds: [] } : storedFilters;
     return scopedFilters(feeds, folders, scope, own);
@@ -167,8 +167,8 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
   const folderName = (id: string | null) =>
     (id === null ? unfiledFolderName() : folders.find(folder => folder.id === id)?.name ?? unfiledFolderName());
   /**
-   * 列表这一层叫什么（面包屑第二格，正文页也用它）：分类范围、或全部条目的订阅源筛选正好是一个分类时叫分类名
-   * （侧栏点分类就是这么开的），否则按视图叫「每日速递 / 全部条目 / 管理源」。
+   * 列表这一层叫什么（面包屑第二格，正文页也用它）：分类范围、或全部条目的来源筛选正好是一个分类时叫分类名，
+   * 否则按视图叫「全部条目 / 管理源」。
    */
   const listFolder = scope.kind === 'folder' ? scope.folderId
     : feedView === 'stream' ? filterFolder(storedFilters.feedIds, feeds, folders) : undefined;
