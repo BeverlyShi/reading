@@ -485,7 +485,7 @@ export function ManageFilterBar({ filters, showTopics, folders, hasUnfiled, onCh
 export function AddSourceButton({ onClick }: { onClick: () => void }) {
   const { t } = useTranslation('feeds');
   return (
-    <Button variant="outline" onClick={onClick} className="h-7 gap-1.5 px-3 text-xs">
+    <Button onClick={onClick} className="h-7 gap-1.5 px-3 text-xs">
       <Plus className="size-3" />{t('filter.addFeed')}
     </Button>
   );

@@ -1,7 +1,7 @@
 /**
  * MaterialsPage — 资料列表：所有资料一张表（原「未归类 | 全部」两档合并，未归类降成主题筛选里的一项）。
  *
- * 顶栏：面包屑「主题 / 资料」（资料表挂在主题首页下面，2026-10-22 起）、搜索、导入。筛选条：格式 / 主题（第一项「未归类」）两个筛选按钮 + 清除筛选。
+ * 顶栏：「‹ 资料」（资料表挂在主题首页下面、只有这一个入口，‹ 与 Esc / ⌘[ 回主题首页）、搜索、导入。筛选条：格式 / 主题（第一项「未归类」）两个筛选按钮 + 清除筛选。
  * 表头：全选、标题、所在主题、加入时间（点它切新旧）。行 = 勾选框（悬停或已在多选时才出）+ 类型色块 + 标题（未读蓝点）
  * 与来源 + 所在主题（点开选主题面板：切换 / 搜索 / 输入新名回车新建 / 移出主题）+ 日期 + 悬停动作（阅读 / ⋯）。
  * 勾选后底部浮条：放进主题…（同一个选主题面板）/ 删除。
@@ -26,6 +26,7 @@ import {
 import type { Book } from '@/types/book';
 import { cn } from '@/lib/utils';
 import { Breadcrumb } from '@/components/Breadcrumb';
+import { useBackShortcut } from '@/hooks/useBackShortcut';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { LibraryFilterMenu, type LibraryFilterOption } from '@/components/materials/LibraryFilters';
@@ -48,7 +49,7 @@ const COL_DATE = 'w-[76px] shrink-0';
 const COL_ACTS = 'w-[96px] shrink-0 max-[760px]:hidden';
 
 export function MaterialsPage({ onOpenTopicsHome, onOpenBook, onImport }: {
-  /** 面包屑「主题」：回主题首页 */
+  /** 页头 ‹（与 Esc / ⌘[）：回主题首页——资料页只有主题首页这一个入口 */
   onOpenTopicsHome: () => void;
   /** 整屏阅读 */
   onOpenBook: (bookId: string) => void;
@@ -115,6 +116,12 @@ export function MaterialsPage({ onOpenTopicsHome, onOpenBook, onImport }: {
     if (!root) return;
     void moveMaterials(root, bookIds, targetRel).then(ok => { if (ok && bookIds.length > 1) setPicked([]); });
   };
+  // Esc / ⌘[ 回主题首页；勾着资料时 Esc 先清勾选
+  useBackShortcut(key => {
+    if (key === 'escape' && picked.length) setPicked([]);
+    else onOpenTopicsHome();
+  });
+
   const createAndMove = (bookIds: string[], title: string) => {
     if (!root) return;
     void createTopicWithMaterials(root, title, bookIds).then(ok => { if (ok && bookIds.length > 1) setPicked([]); });
@@ -124,7 +131,7 @@ export function MaterialsPage({ onOpenTopicsHome, onOpenBook, onImport }: {
     <div className="relative flex h-full min-h-0 flex-col bg-background">
       <div data-tauri-drag-region="deep" className="flex min-h-[54px] shrink-0 flex-wrap items-center gap-2 px-6 pt-1.5 pb-2">
         <nav aria-label={t('page.navLabel')} className="flex min-w-0">
-          <Breadcrumb items={[{ label: t('page.workspace'), onClick: onOpenTopicsHome }, { label: t('page.title') }]} />
+          <Breadcrumb onBack={onOpenTopicsHome} backTitle={t('page.backToTopics')} items={[{ label: t('page.title') }]} />
         </nav>
         <span className="flex-1" />
         <label className="flex h-7 w-[240px] items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-muted-foreground">

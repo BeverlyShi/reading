@@ -9,7 +9,7 @@
  *
  * 组装本身是纯函数（buildAppContext）：输入导航状态与几张查表，输出 AppContext，单测覆盖映射与省略。
  * 屏 → view：工作台首页 'home'、主题首页（全部主题的列表，没有「当前主题」）'other'、订阅 'feeds'、资料 'materials'、
- * 阅读壳 'reader'、订阅条目 'feed_item'（整页，或订阅页里聚焦在条目标签上）、发现 'feed_manager'；wiki 页按索引里的类型分——主题页 'topic'，
+ * 阅读壳 'reader'、订阅条目 'feed_item'（整页，或订阅页里聚焦在条目标签上）；wiki 页按索引里的类型分——主题页 'topic'，
  * 其余（含旧输出文档那一屏）'document'。侧栏高亮的 tab 不参与：主题 / 文档看页面本身就分得清，
  * 从哪个 tab 进来的不改变用户眼前是什么。
  * 拿不准的字段一律省略而不是填错（索引里查不到的页、书库里查不到的书、订阅里查不到的条目）。
@@ -30,7 +30,6 @@ export type PublishedView =
   | { page: 'materials' }
   | { page: 'reader'; bookId: string; from?: ReaderFrom }
   | { page: 'feedItem'; itemId: string }
-  | { page: 'feedManager' }
   | { page: 'wiki'; rel: string }
   | { page: 'outputDoc'; rel: string };
 
@@ -247,9 +246,6 @@ export function buildAppContext(input: AppContextInput): AppContext {
         fillFeedItem(out, view.itemId, input);
         break;
       }
-      case 'feedManager':
-        out.view = 'feed_manager';
-        break;
       case 'wiki':
       case 'outputDoc':
         fillWiki(out, view.rel, input);

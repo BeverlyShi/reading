@@ -20,7 +20,7 @@ import { createTopicAndMove, deleteItems, markItemsSeen, moveFeeds, deleteTopic,
 export const BAR_BTN = 'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs outline-hidden transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-muted [&_svg]:size-3';
 const DIVIDER = 'mx-1 h-4 w-px bg-border';
 
-/** 浮条外壳：动作 | ×（不报选了几个；发现页的 DiscoverBulkBar 也套它） */
+/** 浮条外壳：动作 | ×（不报选了几个） */
 export function BarShell({ onClear, children }: { onClear: () => void; children: ReactNode }) {
   const { t } = useTranslation('feeds');
   return (

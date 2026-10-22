@@ -21,12 +21,14 @@ export interface BreadcrumbItem {
   onClick?: () => void;
 }
 
-export function Breadcrumb({ items, onBack, onCurrentClick, suffix, className }: {
+export function Breadcrumb({ items, onBack, backTitle, onCurrentClick, suffix, className }: {
   items: BreadcrumbItem[];
   /** 当前项（最后一项）也可点：订阅条目在读原文时点列表名回列表。不给就照旧不可点 */
   onCurrentClick?: () => void;
   /** 给一枚返回钮：书库页回一级、阅读器弹导航栈 */
   onBack?: () => void;
+  /** 返回钮的悬停提示与读屏名（「返回订阅」）；不给就是「返回」 */
+  backTitle?: string;
   /** 当前项后面的附注（书库页的「N 项」） */
   suffix?: React.ReactNode;
   className?: string;
@@ -38,7 +40,8 @@ export function Breadcrumb({ items, onBack, onCurrentClick, suffix, className }:
       {onBack && (
         <button
           onClick={onBack}
-          title={t('breadcrumb.back')}
+          title={backTitle ?? t('breadcrumb.back')}
+          aria-label={backTitle ?? t('breadcrumb.back')}
           className="flex items-center justify-center shrink-0 h-7 w-7 -ml-1.5 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
         >
           <ChevronLeft className="size-3.5" />

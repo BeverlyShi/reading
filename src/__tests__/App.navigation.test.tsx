@@ -156,17 +156,16 @@ vi.mock('@/pages/MaterialsPage', () => ({
     </div>
   ),
 }));
-// 订阅是独立 tab：列表 / 发现 / 正文都挂在这一屏里，订阅页不随视图消失
+// 订阅是独立 tab：列表 / 正文都挂在这一屏里，订阅页不随视图消失
 vi.mock('@/pages/InboxPage', () => ({
-  InboxPage: ({ view, itemId, onOpenItem, onOpenManager, onOpenInbox }: {
+  InboxPage: ({ view, itemId, onOpenItem, onOpenInbox }: {
     view?: string; itemId?: string;
-    onOpenItem: (id: string) => void; onOpenManager: () => void; onOpenInbox: (feedId?: string | null) => void;
+    onOpenItem: (id: string) => void; onOpenInbox: (feedId?: string | null) => void;
   }) => (
     <div>
       <span>订阅页</span>
-      {view === 'manager' ? '发现页' : view === 'item' ? `条目正文 ${itemId}` : '订阅列表'}
+      {view === 'item' ? `条目正文 ${itemId}` : '订阅列表'}
       <button onClick={() => onOpenItem('item-1')}>打开条目</button>
-      <button onClick={onOpenManager}>去发现</button>
       <button onClick={() => onOpenInbox(null)}>回订阅列表</button>
       <button onClick={() => onOpenInbox()}>回订阅档</button>
       <button onClick={() => onOpenInbox('feed-1')}>回某个源</button>
@@ -487,16 +486,6 @@ describe('订阅 tab', () => {
     expect(screen.getByText('订阅页')).toBeInTheDocument();
     expect(feeds()).toHaveAttribute('aria-current', 'page');
     fireEvent.click(screen.getByText('回订阅档'));
-    expect(await screen.findByText('订阅列表')).toBeInTheDocument();
-  });
-
-  it('发现页压栈打开，侧栏亮「订阅」，返回回列表', async () => {
-    render(<App />);
-    fireEvent.click(feeds());
-    fireEvent.click(await screen.findByText('去发现'));
-    expect(screen.getByText('发现页')).toBeInTheDocument();
-    expect(feeds()).toHaveAttribute('aria-current', 'page');
-    fireEvent.click(screen.getByText('回订阅列表'));
     expect(await screen.findByText('订阅列表')).toBeInTheDocument();
   });
 

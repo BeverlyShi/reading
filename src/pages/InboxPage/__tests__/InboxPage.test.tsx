@@ -5,11 +5,11 @@
  * 「收录 ⌄」两条路径与撤销、已收录到「X」随归属变化）、订阅源筛选（选项范围与分组、多选、徽标、清除 / 重置 / 换范围清空、失效的源剔掉）；
  * 管理订阅（列出范围内全部源、不受动态筛选影响、列与最近更新 / 状态说法、排序、空态、点源名回动态只看它；工具条搜索源名 / 主题 /
  * 状态 / 重置；拉取失败的重试三态；勾选与浮条移动 / 暂停 / 取消订阅、主题选择器里改名；行 ⋯ 菜单、所在主题 chip）、
- * 失效范围退回全部、在主题页添加订阅源带上主题；动态分批渲染（首批、滚到底追加、换筛选重置、从正文返回恢复、
+ * 管理源页头「‹ 管理源」与 Esc / ⌘[ 返回、「添加订阅源」开面板；失效范围退回全部；动态分批渲染（首批、滚到底追加、换筛选重置、从正文返回恢复、
  * 「当前全部已看」够得着没画出来的）与「返回顶部」。批量动作本身（乐观更新与撤销）在 tests/feed/feedBulkActions.test.ts。
  *
  * 真渲染 InboxPage / 列表与表格 / 工具条 / 收录控件；inboxStore 换成一份同形的小 zustand store（范围与筛选的写法照真 store），
- * 放进主题弹窗、添加订阅源弹窗、发现与正文两档打桩。
+ * 放进主题弹窗、添加订阅源面板与正文两档打桩。
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -30,7 +30,7 @@ const state = vi.hoisted(() => ({
   loadBooks: vi.fn(async () => {}),
   removeBook: vi.fn(async (_id: string) => {}),
   toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }),
-  addFolderId: undefined as string | null | undefined,
+  addOpened: false,
   actions: {
     markFeedsSeen: vi.fn(async (): Promise<string[] | null> => []),
     setFeedsFolder: vi.fn(async () => true),
@@ -107,15 +107,11 @@ vi.mock('@/components/topics/AssignTopicsDialog', () => ({
   AssignTopicsDialog: ({ bookIds }: { bookIds: string[] | null }) =>
     (bookIds ? <div role="dialog" aria-label="放进主题">{bookIds.join(',')}</div> : null),
 }));
-vi.mock('../AddSourceDialog', () => ({
-  AddSourceDialog: ({ open, folderId }: { open: boolean; folderId?: string | null }) => {
-    if (open) state.addFolderId = folderId;
-    return open ? <div role="dialog" aria-label="添加来源" /> : null;
+vi.mock('../AddSourcePanel', () => ({
+  AddSourcePanel: ({ open }: { open: boolean }) => {
+    if (open) state.addOpened = true;
+    return open ? <div role="dialog" aria-label="添加订阅源面板" /> : null;
   },
-}));
-vi.mock('../FeedManagerPane', async importOriginal => ({
-  ...(await importOriginal<typeof import('../FeedManagerPane')>()),
-  FeedManagerPane: () => <div>发现</div>,
 }));
 vi.mock('../FeedItemReaderPane', () => ({
   FeedItemReaderPane: ({ prevId, nextId }: { prevId: string | null; nextId: string | null }) =>
@@ -139,7 +135,7 @@ const makeIndex = (pages: ReturnType<typeof topic>[]) =>
   ({ byType: { question: pages }, byRel: new Map(pages.map(p => [p.rel, p])) }) as unknown as WikiIndex;
 
 const handlers = {
-  onOpenItem: vi.fn(), onOpenManager: vi.fn(), onOpenInbox: vi.fn(), onOpenBook: vi.fn(), onOpenSavedBook: vi.fn(), onOpenPage: vi.fn(),
+  onOpenItem: vi.fn(), onImportUrl: vi.fn(), onOpenInbox: vi.fn(), onOpenBook: vi.fn(), onOpenSavedBook: vi.fn(), onOpenPage: vi.fn(),
 };
 const renderPage = () => render(<InboxPage view="list" {...handlers} />);
 /** 动态列表里的一条 */
@@ -183,16 +179,16 @@ beforeEach(() => {
     loading: false,
   });
   state.index = makeIndex([]);
+  state.addOpened = false;
   state.saveWithOrigin.mockImplementation(async (id: string) => ({ bookId: `book-${id}`, created: true, prevStatus: 'unseen' }));
 });
 afterEach(() => { vi.useRealTimers(); });
 
 describe('管理订阅 · 表格', () => {
-  it('管理源：面包屑「订阅 / 管理源」+ 刷新 +「发现更多源」「添加订阅源」；列；列出全部源（没有消息的也在），不报任何计数', () => {
+  it('管理源：页头「‹ 管理源」+ 刷新 + 一个「添加订阅源」（没有「发现更多源」）；列；列出全部源（没有消息的也在），不报任何计数', () => {
     renderPage();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('管理源');
-    fireEvent.click(screen.getByRole('button', { name: '发现更多源' }));
-    expect(handlers.onOpenManager).toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: '发现更多源' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '刷新' }));
     expect(state.refreshNow).toHaveBeenCalled();
     expect(screen.getAllByRole('columnheader').map(h => h.textContent)).toEqual(
@@ -202,7 +198,7 @@ describe('管理订阅 · 表格', () => {
     expect(document.body.textContent).not.toMatch(/\d+\s*(个|条|项)/);
 
     fireEvent.click(screen.getByRole('button', { name: '添加订阅源' }));
-    expect(screen.getByRole('dialog', { name: '添加来源' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: '添加订阅源面板' })).toBeInTheDocument();
   });
 
   it('行：头像 + 名字 + 未看小蓝点、所在主题 chip、最近更新（相对时间，悬停看日期；没有消息「还没有消息」；≥30 天灰）、状态', () => {
@@ -426,12 +422,13 @@ describe('管理订阅 · 状态与重试', () => {
 });
 
 describe('订阅页 · 其他', () => {
-  it('没有任何订阅源：沿用「还没有订阅源 / 发现更多源」', () => {
+  it('没有任何订阅源：「还没有订阅源」+「添加订阅源」开面板', () => {
     setStore({ feeds: [], items: [] });
     renderPage();
     expect(screen.getByText('还没有订阅源。')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '发现更多源' }));
-    expect(handlers.onOpenManager).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '添加订阅源' }));
+    expect(state.addOpened).toBe(true);
+    expect(screen.getByRole('dialog', { name: '添加订阅源面板' })).toBeInTheDocument();
   });
 
   it('范围指向的主题已不存在就退回全部；列表还没加载时不动', () => {
@@ -443,13 +440,6 @@ describe('订阅页 · 其他', () => {
     setStore({ scope: { kind: 'folder', folderId: 'x' }, feeds: [], folders: [] });
     renderPage();
     expect(store().scope).toEqual({ kind: 'folder', folderId: 'x' });
-  });
-
-  it('发现页整宽贴左（不限宽不居中，左边距 24），外层给浮条定位', () => {
-    render(<InboxPage view="manager" {...handlers} />);
-    expect(screen.getByText('发现').parentElement).not.toHaveClass('mx-auto');
-    expect(screen.getByText('发现').parentElement!.className).not.toMatch(/max-w-/);
-    expect(screen.getByText('发现').parentElement!.parentElement).toHaveClass('relative', 'px-6');
   });
 });
 
@@ -481,8 +471,8 @@ describe('条目 · 页头与视图', () => {
     expect(store().feedView).toBe('manage');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('管理源');
     expect(screen.getByRole('table', { name: '订阅源' })).toBeInTheDocument();
-    // 面包屑「订阅」回全部条目
-    fireEvent.click(screen.getByRole('button', { name: '订阅' }));
+    // 页头 ‹ 回全部条目
+    fireEvent.click(screen.getByRole('button', { name: '返回订阅' }));
     expect(store().feedView).toBe('stream');
     setStore({ feedView: 'manage' });
     const manageBox = screen.getByRole('button', { name: '刷新' }).closest('.px-6');
@@ -1221,14 +1211,40 @@ describe('管理订阅 · 行 ⋯ 与所在主题', () => {
   });
 });
 
-describe('添加订阅源落到哪个分类', () => {
-  it('管理源里添加 → 未分类；分类里没有管理源，也就没有添加入口', () => {
+describe('添加订阅源与返回', () => {
+  it('管理源里「添加订阅源」打开面板；分类里没有管理源，也就没有添加入口', () => {
     renderPage();
     fireEvent.click(screen.getByRole('button', { name: '添加订阅源' }));
-    expect(state.addFolderId).toBeNull();
+    expect(state.addOpened).toBe(true);
 
     setStore({ scope: { kind: 'folder', folderId: 'f1' } });
     expect(screen.queryByRole('button', { name: '添加订阅源' })).not.toBeInTheDocument();
+  });
+
+  it('管理源 Esc / ⌘[ 回全部条目；有勾选时 Esc 先清勾选；输入框里按、面板开着时不接', () => {
+    renderPage();
+    const search = screen.getByPlaceholderText('搜索订阅源');
+    fireEvent.keyDown(search, { key: 'Escape' });
+    expect(store().feedView).toBe('manage');
+
+    fireEvent.click(screen.getAllByRole('checkbox')[1]);
+    expect(screen.getAllByRole('row').some(row => row.getAttribute('aria-selected') === 'true')).toBe(true);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(store().feedView).toBe('manage');
+    expect(screen.getAllByRole('row').some(row => row.getAttribute('aria-selected') === 'true')).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: '添加订阅源' }));
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(store().feedView).toBe('manage');
+  });
+
+  it('⌘[ 与 Esc 都能回全部条目', () => {
+    renderPage();
+    fireEvent.keyDown(window, { key: '[', metaKey: true });
+    expect(store().feedView).toBe('stream');
+    setStore({ feedView: 'manage' });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(store().feedView).toBe('stream');
   });
 });
 
@@ -1397,5 +1413,53 @@ describe('动态 · 分批渲染与返回顶部', { timeout: 15000 }, () => {
     expect(backToTop()).toBeInTheDocument();
     setStore({ feedView: 'manage' });
     expect(backToTop()).not.toBeInTheDocument();
+  });
+});
+
+describe('管理源 · 分批渲染与吸顶表头', () => {
+  class FakeIO {
+    static all: FakeIO[] = [];
+    targets: Element[] = [];
+    disconnected = false;
+    constructor(public cb: IntersectionObserverCallback, public options?: IntersectionObserverInit) { FakeIO.all.push(this); }
+    observe(target: Element) { this.targets.push(target); }
+    unobserve() {}
+    disconnect() { this.disconnected = true; }
+  }
+  const liveObserver = (): FakeIO | undefined => FakeIO.all.filter(io => !io.disconnected).slice(-1)[0];
+  const reachBottom = () => act(() => {
+    const io = liveObserver()!;
+    io.cb([{ isIntersecting: true, target: io.targets[0] } as IntersectionObserverEntry], io as unknown as IntersectionObserver);
+  });
+  const manyFeeds = Array.from({ length: 120 }, (_, i) => feed(`s${String(i).padStart(3, '0')}`, `源${i}`));
+
+  beforeEach(() => {
+    FakeIO.all = [];
+    vi.stubGlobal('IntersectionObserver', FakeIO);
+    useInboxStore.setState({ feeds: manyFeeds, items: [] });
+  });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('先画 50 行，滚到底再追加一批，画完哨兵撤掉；换筛选退回第一批；全选按全部行算；表头吸顶', () => {
+    renderPage();
+    expect(sourceIds()).toHaveLength(50);
+    expect(liveObserver()!.options?.rootMargin).toBe('0px 0px 100% 0px');
+    reachBottom();
+    expect(sourceIds()).toHaveLength(100);
+    reachBottom();
+    expect(sourceIds()).toHaveLength(120);
+    expect(liveObserver()).toBeUndefined();
+
+    act(() => { useInboxStore.getState().setManageSort({ key: 'name', dir: 'asc' }); });
+    expect(sourceIds()).toHaveLength(50);
+
+    fireEvent.click(screen.getByRole('checkbox', { name: '全选' }));
+    expect(document.querySelector('[role="toolbar"][aria-label="批量操作"]')).toBeInTheDocument();
+    // 没画出来的行也算进全选：表头勾选框是满勾不是半勾
+    expect(screen.getByRole('checkbox', { name: '全选' })).toHaveAttribute('aria-checked', 'true');
+
+    const header = screen.getAllByRole('columnheader')[0].parentElement!;
+    expect(header).toHaveClass('sticky', 'top-0');
+    expect(screen.getByRole('table', { name: '订阅源' }).parentElement).toHaveClass('overflow-clip');
   });
 });

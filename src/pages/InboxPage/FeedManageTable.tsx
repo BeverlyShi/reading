@@ -15,7 +15,12 @@
  * 表格是 CSS grid（表头与行共用一份列模板），样式照 shadcn Table：外框 `rounded-xl border`、表头 40 高 `bg-muted/50`
  * 12px 灰字、行高 48。勾选列常显：Shift+点击连选一段，表头勾选框全选当前可见行（部分选中显示横杠）；选择由页面持有（浮条在页面上）。
  *
- * 行怎么筛、怎么排都在 feed/feedTable 的 manageRows 里，这里只管画。ROW / CELL / CHIP 也给发现页的目录表用。
+ * 分批渲染（源多了一次全画会卡）：先画前 PAGE_SIZE 行，表格底下放一个哨兵，进入页面滚动容器往下约一屏就再追加一批，
+ * 直到画完；筛选或排序（页面给的 listKey）一变退回第一批。不报「还有几行」。表头全选、Shift 连选按全部行算，不管眼下画了多少。
+ * 表头吸顶：外框用 overflow-clip 而不是 overflow-auto（后者自成滚动容器，sticky 就只在框里粘），横向放不下由页面滚动容器横滚。
+ * 运行环境没有 IntersectionObserver（jsdom）就不分批、直接全画。
+ *
+ * 行怎么筛、怎么排都在 feed/feedTable 的 manageRows 里，这里只管画。
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -41,6 +46,8 @@ export const CHIP = 'inline-flex h-[22px] max-w-full shrink-0 items-center round
 /** 所在主题：可点的 chip（带 ⌄），点开主题选择器 */
 const CHIP_BTN = 'inline-flex h-6 max-w-full min-w-0 items-center gap-1 rounded-full bg-muted pr-1.5 pl-2.5 text-[11px] whitespace-nowrap text-foreground/70 outline-hidden transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:text-foreground';
 const SORT_BTN = 'inline-flex items-center gap-1 rounded-sm text-muted-foreground outline-hidden transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring';
+/** 每批画多少行 */
+export const MANAGE_PAGE_SIZE = 50;
 /** 「重试成功」停留多久再回「正常」 */
 const RETRY_OK_MS = 3000;
 
@@ -115,7 +122,7 @@ function StatusCell({ row, retry, onRetry }: { row: ManageRow; retry: RetryState
 }
 
 export function FeedManageTable({
-  rows, folders, sort, onSort, selected, onToggleRow, onToggleAll, onUnsubscribe, onFocusFeed, empty,
+  rows, folders, sort, onSort, selected, onToggleRow, onToggleAll, onUnsubscribe, onFocusFeed, scrollRoot = null, listKey = '', empty,
 }: {
   rows: ManageRow[];
   folders: FeedFolder[];
@@ -131,6 +138,10 @@ export function FeedManageTable({
   onUnsubscribe: (feed: Feed) => void;
   /** 点源名：回动态、只看这个源 */
   onFocusFeed: (feedId: string) => void;
+  /** 页面的滚动容器：分批加载的观察根 */
+  scrollRoot?: HTMLElement | null;
+  /** 筛选 + 排序的身份：一变就退回第一批 */
+  listKey?: string;
   /** 没有行时表头下面显示的空态 */
   empty: ReactNode;
 }) {
@@ -142,6 +153,30 @@ export function FeedManageTable({
   const allSelected = rows.length > 0 && rows.every(row => selected.has(row.feed.id));
   const someSelected = !allSelected && rows.some(row => selected.has(row.feed.id));
   const now = Date.now();
+
+  // ── 分批 ────────────────────────────────────────────────────────────────
+  const [paging, setPaging] = useState(() => ({ key: listKey, limit: MANAGE_PAGE_SIZE }));
+  let limit = paging.limit;
+  if (paging.key !== listKey) {
+    // 筛选或排序变了：渲染期就退回第一批（React 认可的「随 props 重置 state」写法）
+    limit = MANAGE_PAGE_SIZE;
+    setPaging({ key: listKey, limit });
+  }
+  const pageable = typeof IntersectionObserver !== 'undefined';
+  const shown = pageable ? rows.slice(0, limit) : rows;
+  const hasMore = shown.length < rows.length;
+  const sentinelRef = useRef<HTMLDivElement>(null);
+
+  // 哨兵进入滚动容器往下约一屏就追加一批；每批画完重建观察者，这批太矮哨兵还在范围里就接着加
+  useEffect(() => {
+    const target = sentinelRef.current;
+    if (!pageable || !hasMore || !target || !scrollRoot) return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) setPaging(prev => ({ ...prev, limit: prev.limit + MANAGE_PAGE_SIZE }));
+    }, { root: scrollRoot, rootMargin: '0px 0px 100% 0px' });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [pageable, hasMore, limit, scrollRoot]);
 
   useEffect(() => {
     const pending = timers.current;
@@ -177,9 +212,10 @@ export function FeedManageTable({
     (sort.key === key ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none');
 
   return (
-    <div className="overflow-x-auto rounded-xl border border-border">
-      <div role="table" aria-label={t('filter.feed')} className="min-w-[860px]">
-        <div role="row" className={cn('grid min-h-9 items-center rounded-t-xl bg-muted/50 text-[11px] text-muted-foreground', COLS)}>
+    <div className="min-w-[860px] overflow-clip rounded-xl border border-border">
+      <div role="table" aria-label={t('filter.feed')}>
+        {/* 吸顶：底色要实，滚过去的行不能从表头底下透出来（与 bg-muted/50 叠在白底上同色） */}
+        <div role="row" className={cn('sticky top-0 z-10 grid min-h-9 items-center rounded-t-xl bg-[color-mix(in_oklab,var(--muted)_50%,var(--background))] text-[11px] text-muted-foreground', COLS)}>
           <div role="columnheader" className="flex items-center justify-center">
             <Checkbox
               aria-label={t('selectAll')}
@@ -204,7 +240,7 @@ export function FeedManageTable({
           <div role="columnheader" aria-label={t('manage.columns.actions')} />
         </div>
 
-        {rows.length === 0 ? empty : rows.map(row => {
+        {rows.length === 0 ? empty : shown.map(row => {
           const { feed, latestAt } = row;
           const isSelected = selected.has(feed.id);
           const stale = latestAt !== null && now - latestAt >= STALE_AFTER_MS;
@@ -270,6 +306,7 @@ export function FeedManageTable({
           );
         })}
       </div>
+      {hasMore && <div ref={sentinelRef} aria-hidden="true" className="h-px" />}
     </div>
   );
 }

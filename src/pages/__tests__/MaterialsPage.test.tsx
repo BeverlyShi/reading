@@ -124,8 +124,14 @@ describe('一张表', () => {
     // 正文引用不算归属
     expect(topicTrigger('c')).toHaveAccessibleName('所在主题：研究一，点击更换');
 
-    fireEvent.click(within(screen.getByRole('navigation', { name: '资料导航' })).getByRole('button', { name: '主题' }));
+    // 页头「‹ 资料」：‹ 回主题首页；Esc / ⌘[ 同样返回
+    const nav = within(screen.getByRole('navigation', { name: '资料导航' }));
+    expect(nav.getByRole('heading', { level: 1 })).toHaveTextContent('资料');
+    fireEvent.click(nav.getByRole('button', { name: '返回主题' }));
     expect(state.handlers.onOpenTopicsHome).toHaveBeenCalledOnce();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(window, { key: '[', metaKey: true });
+    expect(state.handlers.onOpenTopicsHome).toHaveBeenCalledTimes(3);
   });
 
   it('行：未读蓝点、来源、日期；点标题与「阅读」都进整屏阅读', () => {

@@ -61,7 +61,6 @@ describe('buildAppContext · 屏 → view', () => {
     [{ page: 'tab', tab: 'questions' }, 'other'],
     [{ page: 'tab', tab: 'feeds' }, 'feeds'],
     [{ page: 'materials' }, 'materials'],
-    [{ page: 'feedManager' }, 'feed_manager'],
   ] as Array<[PublishedView, string]>)('%o → %s', (view, expected) => {
     expect(buildAppContext(input(view))).toEqual({
       app_running: true,

@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { Loader2, FileText, Link, Upload, Plus, Globe } from 'lucide-react';
@@ -19,6 +19,8 @@ interface ImportModalProps {
   onOpenChange: (open: boolean) => void;
   /** 导入完成后只回传本次真正落库的 book IDs；重复与失败不会混入 */
   onImported?: (bookIds: string[]) => void | Promise<void>;
+  /** 打开时直接停在「网址」页并填好这个地址（订阅面板里网址没找到订阅源，改当文章导入） */
+  initialUrl?: string;
 }
 
 type Tab = 'file' | 'url';
@@ -28,13 +30,21 @@ const TABS = [
   { id: 'url', labelKey: 'modal.tabs.url', icon: Link },
 ] as const satisfies readonly { id: Tab; labelKey: string; icon: typeof FileText }[];
 
-export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps) {
+export function ImportModal({ open, onOpenChange, onImported, initialUrl }: ImportModalProps) {
   const { t } = useTranslation('import');
   const { importBooks } = useBookStore();
   const [tab, setTab] = useState<Tab>('file');
   const [url, setUrl] = useState('');
   const [loading, setLoading] = useState(false);
   const urlInputRef = useRef<HTMLInputElement>(null);
+
+  // 带着网址打开：切到「网址」页、填好，光标进输入框，回车即导入
+  useEffect(() => {
+    if (!open || !initialUrl) return;
+    setTab('url');
+    setUrl(initialUrl);
+    setTimeout(() => urlInputRef.current?.focus(), 0);
+  }, [open, initialUrl]);
 
   const handleDeepParseError = useCallback((_bookId: string, error: string) => {
     if (error === 'SCANNED_PDF') {

@@ -276,7 +276,33 @@
     "discoverMore": "发现更多源",
     "searchItems": "搜索标题、摘要或订阅源…",
     "markAllSeen": "当前全部已看",
-    "manageFeeds": "管理订阅源"
+    "manageFeeds": "管理订阅源",
+    "backToFeeds": "返回订阅"
   },
-  "exportFileName": "闻记订阅源.opml"
+  "exportFileName": "闻记订阅源.opml",
+  "addPanel": {
+    "title": "添加订阅源",
+    "inputPlaceholder": "粘贴网址直接添加，或输入关键词搜索推荐的源",
+    "inputAria": "粘贴网址或搜索推荐的源",
+    "clear": "清空",
+    "categories": "推荐源分类",
+    "all": "全部",
+    "more": "更多",
+    "moreWith": "更多 · {{name}}",
+    "less": "收起",
+    "matching": "推荐源里匹配「{{q}}」的",
+    "noMatch": "推荐源里没有找到「{{q}}」",
+    "noMatchHint": "有它的网址的话，直接粘贴到上面就能添加",
+    "unsubscribeHint": "点一下取消订阅",
+    "identifying": "正在识别这个网址…",
+    "latest": "最近更新",
+    "noItemsYet": "暂时没拉到文章，订阅后会自动更新",
+    "viewFeed": "去看看",
+    "choicesTitle": "这个网站有好几个订阅源，挑你想要的",
+    "noneTitle": "这个网址没找到订阅源",
+    "noneHint": "网站可能没有提供 RSS。如果它是一篇文章，可以导入资料来读。",
+    "importAsMaterial": "导入为资料",
+    "importOpml": "从 OPML 文件导入",
+    "exportOpml": "导出 OPML"
+  }
 }
