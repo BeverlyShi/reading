@@ -105,6 +105,10 @@ export interface AttachReject {
 
 interface AgentState {
   panelOpen: boolean;
+  /** 固定：点面板外面不收起（记在本机，下次打开 app 还是固定的） */
+  pinned: boolean;
+  /** 输入框里还没发出去的字：面板收起再打开还在 */
+  draft: string;
   view: 'chat' | 'history';
   blocks: AgentBlock[];
   busy: boolean;
@@ -130,6 +134,8 @@ interface AgentState {
 
   init(): Promise<void>;
   setPanelOpen(open: boolean): void;
+  setPinned(pinned: boolean): void;
+  setDraft(draft: string): void;
   setView(view: 'chat' | 'history'): void;
   /** resend：填完 key 重发那句时带上原来的附件（不读输入框里的） */
   send(text: string, resend?: { attachments: AgentAttachment[]; quote: AgentQuote | null }): Promise<void>;
@@ -230,6 +236,11 @@ function applyEvent(blocks: AgentBlock[], e: WenjiEvent): AgentBlock[] {
 
 let listening = false;
 
+const PINNED_KEY = 'agent.panelPinned';
+function readPinned(): boolean {
+  try { return localStorage.getItem(PINNED_KEY) === '1'; } catch { return false; }
+}
+
 export const useAgentStore = create<AgentState>((set, get) => {
   const ensureSession = async (): Promise<void> => {
     const allowBash = await getAgentAllowBash();
@@ -241,6 +252,8 @@ export const useAgentStore = create<AgentState>((set, get) => {
 
   return {
     panelOpen: false,
+    pinned: readPinned(),
+    draft: '',
     view: 'chat',
     blocks: [],
     busy: false,
@@ -290,6 +303,15 @@ export const useAgentStore = create<AgentState>((set, get) => {
 
     setPanelOpen(open) {
       set(open ? { panelOpen: true, outcome: null } : { panelOpen: false });
+    },
+
+    setPinned(pinned) {
+      set({ pinned });
+      try { localStorage.setItem(PINNED_KEY, pinned ? '1' : '0'); } catch { /* 存不了就只管这一次 */ }
+    },
+
+    setDraft(draft) {
+      set({ draft });
     },
 
     setView(view) {

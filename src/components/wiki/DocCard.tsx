@@ -29,20 +29,23 @@ export const DOC = 'mx-auto w-full';
 export const DOC_CARD = 'min-w-0 px-9 pt-7 pb-10';
 /**
  * 卡片左边并排一列目录：目录贴着内容区左边（-ml-4 让它和第一个标签的左边对齐），展开 148 宽、收起成小横线 28 宽；
- * 卡片占满剩下的宽度（版心不封顶）。
+ * 卡片占满剩下的宽度（版心不封顶）。展开时目录到正文只留 30（不加栏间距，卡片左内边距从 36 收到 30，见 OUTLINE_OPEN_CARD）。
  */
 export const outlineGrid = (open: boolean) => cn(
   'grid items-start',
-  open ? 'grid-cols-[148px_minmax(0,1fr)] gap-6' : 'grid-cols-[28px_minmax(0,1fr)] gap-3',
+  open ? 'grid-cols-[148px_minmax(0,1fr)]' : 'grid-cols-[28px_minmax(0,1fr)] gap-3',
 );
+/** 目录展开时卡片的左内边距：和目录之间留 30 */
+export const OUTLINE_OPEN_CARD = 'pl-7.5';
 /** 目录那一列：吸顶、和卡片标题同一高度起、左边与标签条第一个标签对齐 */
 export const OUTLINE_ASIDE = 'sticky top-0 z-20 -ml-4 min-w-0 pt-7';
 /** 窗口窄到放不下并排目录时（滚动容器宽度低于它），目录只留一列小横线、点开浮在正文上 */
 export const OUTLINE_FLOAT_BELOW = 720;
 /** 放批注的版心：版心已不封顶，留着这个名字给批注态的调用方，不再额外放宽 */
 export const DOC_WIDE = 'max-w-none';
-/** .doc h1 */
-export const DOC_H1 = 'mb-2.5 text-base leading-[1.35] font-semibold break-words';
+/** .doc h1：页面名是整页最大的字，比正文一级标题（18，见 App.css .wiki-headings）大一档 */
+// design-token-exception: 页面名 22，正文标题三级之上
+export const DOC_H1 = 'mb-2.5 text-[22px] leading-[1.35] font-semibold break-words';
 /** .doc .meta */
 export const DOC_META = 'mb-5 flex flex-wrap items-center gap-1.5';
 /** .chip */
@@ -107,8 +110,8 @@ export function DocCardFrame({ label, scrollRef, dataPeek, onFocusIn, outline, w
     else if (scrollRef) (scrollRef as { current: HTMLDivElement | null }).current = el;
   }, [scrollRef]);
   const Card = label ? 'article' : 'div';
-  const card = <Card aria-label={label} data-doc-card="" className={cn(DOC_CARD, cardClassName)}>{children}</Card>;
   const open = !!outline?.open && !floating;
+  const card = <Card aria-label={label} data-doc-card="" className={cn(DOC_CARD, open && OUTLINE_OPEN_CARD, cardClassName)}>{children}</Card>;
   return (
     <div ref={setRefs} data-peek={dataPeek} onMouseDownCapture={onFocusIn} onFocusCapture={onFocusIn} className={cn(DOC_WRAP, wrapClassName)}>
       {outline ? (

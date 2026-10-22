@@ -69,8 +69,6 @@ type AppView =
   | { page: 'reader'; bookId: string; from?: ReaderFrom; locate?: string }
   // 订阅条目：临时 Book 喂 ArticleReader，条目本身不在库里（见 FeedItemReaderPane）。
   | { page: 'feedItem'; itemId: string }
-  // 发现（订阅源管理）：侧栏「发现更多源」先回订阅列表再压栈进来，返回回列表。
-  | { page: 'feedManager' }
   // wiki 区域 · 批1：自选磁盘目录里的一页 markdown（rel = 相对 wiki 根的路径）。
   // 同样走导航栈：从哪进来返回哪去。
   // openBook = 一次性的「在这个主题里开这本书的标签」，主题页处理完就把它从这一屏抹掉。
@@ -125,6 +123,8 @@ function App() {
   const [sidebarOpen, setSidebarOpen] = useState(readSidebarOpen);
   // 导入面板：页面操作与空白态「导入内容」共用同一个实例
   const [importOpen, setImportOpen] = useState(false);
+  /** 带着网址打开导入面板（订阅面板「导入为资料」） */
+  const [importUrl, setImportUrl] = useState<string | undefined>(undefined);
   /** 当前导入是否由某个主题发起；关联只回写这一页 */
   const [importTopic, setImportTopic] = useState<{ root: string; rel: string; folderId: string | null } | null>(null);
   const [topicImports, setTopicImports] = useState<Array<{ id: number; root: string; rel: string; folderId: string | null; ids: string[] }>>([]);
@@ -187,7 +187,7 @@ function App() {
   // 导航栏高亮：订阅的两个下级屏归订阅；停在阅读/wiki 详情时取栈里最近的那个 tab（从哪个 tab 进来的就亮哪个）
   const activeTab = useMemo<TabKey>(() => {
     const top = nav.stack[nav.stack.length - 1];
-    if (top.page === 'feedItem' || top.page === 'feedManager') return 'feeds';
+    if (top.page === 'feedItem') return 'feeds';
     for (let i = nav.stack.length - 1; i >= 0; i--) {
       const v = nav.stack[i];
       if (v.page === 'tab') return v.tab;
@@ -263,11 +263,12 @@ function App() {
     nav.reset({ page: 'tab', tab: 'feeds' });
   }, [nav]);
 
-  // 「发现」压栈（返回回条目列表）；已经在那一屏时不叠第二层。
-  const openFeedManager = useCallback(() => {
-    if (view.page === 'feedManager') return;
-    nav.push({ page: 'feedManager' });
-  }, [nav, view.page]);
+  // 订阅面板里网址没找到订阅源：改当文章导入资料，导入面板停在「网址」页、填好地址
+  const importUrlAsMaterial = useCallback((url: string) => {
+    setImportTopic(null);
+    setImportUrl(url);
+    setImportOpen(true);
+  }, []);
 
   // 一划即收：条目收录（落到未归类）后原地换成资料阅读器（replace，不留「刚才那条 feed 条目」这一层）。
   const openSavedFeedBook = useCallback((bookId: string) => {
@@ -417,12 +418,14 @@ function App() {
   // 稳定引用：书库把它当 prop 收下（每渲染换一个新函数会让下游 effect 反复重跑）
   const openImport = useCallback(() => {
     setImportTopic(null);
+    setImportUrl(undefined);
     setImportOpen(true);
   }, []);
   const openImportForTopic = useCallback((rel: string, folderId: string | null) => {
     const root = useWikiStore.getState().root;
     if (!root) return;
     setImportTopic({ root, rel, folderId });
+    setImportUrl(undefined);
     setImportOpen(true);
   }, []);
 
@@ -497,14 +500,14 @@ function App() {
                   onImport={openImport}
                 />
               )}
-              {/* 发现页与条目正文都是订阅那一屏的下一级（筛选器在全局侧栏的订阅子树里）。 */}
-              {((view.page === 'tab' && view.tab === 'feeds') || view.page === 'feedManager' || view.page === 'feedItem') && (
+              {/* 条目正文是订阅那一屏的下一级（筛选器在全局侧栏的订阅子树里）。 */}
+              {((view.page === 'tab' && view.tab === 'feeds') || view.page === 'feedItem') && (
                 <div className="flex h-full">
                   <InboxPage
-                    view={view.page === 'feedManager' ? 'manager' : view.page === 'feedItem' ? 'item' : 'list'}
+                    view={view.page === 'feedItem' ? 'item' : 'list'}
                     itemId={view.page === 'feedItem' ? view.itemId : undefined}
                     onOpenItem={openFeedItem}
-                    onOpenManager={openFeedManager}
+                    onImportUrl={importUrlAsMaterial}
                     onOpenInbox={openInboxRoot}
                     onOpenBook={bookId => void openBookFromSidebar(bookId)}
                     onOpenSavedBook={openSavedFeedBook}
@@ -560,6 +563,7 @@ function App() {
         <ImportModal
           open={importOpen}
           onOpenChange={setImportOpen}
+          initialUrl={importUrl}
           onImported={ids => {
             if (importTopic) {
               const id = ++topicImportSeq.current;

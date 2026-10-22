@@ -15,7 +15,6 @@ import {
   Node,
   getSchema,
   mergeAttributes,
-  textblockTypeInputRule,
   type AnyExtension,
   type JSONContent,
   type MarkdownParseHelpers,
@@ -869,31 +868,12 @@ function isEmptyParagraphMarker(node: JSONContent): boolean {
   return core === EMPTY_PARAGRAPH_MARKDOWN || core === '\u00A0';
 }
 
-/**
- * 一级标题归页头的页面名，正文从二级开始：行首打 `# ` 也只出二级标题，`##`–`######` 照常。
- * 只换输入规则，schema 仍认一级标题——正文中间已有的 `# ` 读写不受影响
- */
-function withoutH1InputRule(extension: AnyExtension): AnyExtension {
-  return (extension as unknown as {
-    extend: (config: Record<string, unknown>) => AnyExtension;
-  }).extend({
-    addInputRules(this: { type: Parameters<typeof textblockTypeInputRule>[0]['type'] }) {
-      return [1, 2, 3, 4, 5, 6].map(hashes => textblockTypeInputRule({
-        find: new RegExp(`^(#{${hashes}})\\s$`),
-        type: this.type,
-        getAttributes: { level: Math.max(2, hashes) },
-      }));
-    },
-  });
-}
-
-/** StarterKit 原样用，只把段落与标题换成带块 id 的那两个，标题再去掉 `# ` 出一级的输入规则 */
+/** StarterKit 原样用，只把段落与标题换成带块 id 的那两个（`#`–`###` 输入规则照官方：几个 `#` 出几级） */
 const WikiStarterKit = StarterKit.extend({
   addExtensions() {
     const children = (this.parent?.() ?? []) as AnyExtension[];
     return children.map(child => (
-      child.name === 'heading' ? withoutH1InputRule(withBlockId(child))
-        : child.name === 'paragraph' ? withBlockId(child) : child
+      child.name === 'heading' || child.name === 'paragraph' ? withBlockId(child) : child
     ));
   },
 });

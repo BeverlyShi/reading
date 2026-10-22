@@ -281,7 +281,33 @@
     "discoverMore": "Discover more feeds",
     "searchItems": "Search titles, summaries, or feeds…",
     "markAllSeen": "Mark all as seen",
-    "manageFeeds": "Manage feeds"
+    "manageFeeds": "Manage feeds",
+    "backToFeeds": "Back to Feeds"
   },
-  "exportFileName": "ReadingWiki feeds.opml"
+  "exportFileName": "ReadingWiki feeds.opml",
+  "addPanel": {
+    "title": "Add feed",
+    "inputPlaceholder": "Paste a link to add it, or type to search suggested feeds",
+    "inputAria": "Paste a link or search suggested feeds",
+    "clear": "Clear",
+    "categories": "Suggested feed categories",
+    "all": "All",
+    "more": "More",
+    "moreWith": "More · {{name}}",
+    "less": "Less",
+    "matching": "Suggested feeds matching “{{q}}”",
+    "noMatch": "No suggested feeds match “{{q}}”",
+    "noMatchHint": "If you have its link, paste it above to add it",
+    "unsubscribeHint": "Click to unsubscribe",
+    "identifying": "Checking this link…",
+    "latest": "Latest posts",
+    "noItemsYet": "No posts fetched yet; they'll arrive after you subscribe",
+    "viewFeed": "View",
+    "choicesTitle": "This site has several feeds. Pick the ones you want",
+    "noneTitle": "No feed found at this link",
+    "noneHint": "The site may not offer RSS. If it's an article, you can import it as a source to read.",
+    "importAsMaterial": "Import as source",
+    "importOpml": "Import OPML file",
+    "exportOpml": "Export OPML"
+  }
 }

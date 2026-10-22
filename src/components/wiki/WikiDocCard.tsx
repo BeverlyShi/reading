@@ -49,7 +49,8 @@ import { WikiEditor } from './WikiEditor';
 /** 标题框：平时看着就是 h1，聚焦时底色轻轻一提 */
 const TITLE_INPUT = cn(
   DOC_H1,
-  'mb-0 h-auto -mx-1 w-[calc(100%+0.5rem)] rounded-md border-0 bg-transparent px-1 py-0 text-base md:text-base text-foreground shadow-none',
+  // design-token-exception: 页面名 22，同 DOC_H1（Input 自带 md:text-sm，要一起盖掉）
+  'mb-0 h-auto -mx-1 w-[calc(100%+0.5rem)] rounded-md border-0 bg-transparent px-1 py-0 text-[22px] md:text-[22px] text-foreground shadow-none',
   'focus-visible:border-0 focus-visible:bg-muted/60 focus-visible:ring-0 disabled:bg-transparent disabled:opacity-100',
 );
 

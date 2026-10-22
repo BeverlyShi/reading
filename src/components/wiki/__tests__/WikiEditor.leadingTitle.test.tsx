@@ -8,7 +8,7 @@ vi.mock('@/stores/wikiStore', () => ({
   useWikiStore: (select: (state: { root: null }) => unknown) => select({ root: null }),
 }));
 
-/** 一级标题归页头的页面名：编辑器装载时处理开头那行 `# `，只改装进去的这一份、不触发保存 */
+/** 页面名在页头当大标题：编辑器装载时去掉开头与页面名同名的那行 `# `，只改装进去的这一份、不触发保存 */
 describe('打开页面时开头的一级标题', () => {
   it('与页面名重复 → 编辑器里只剩正文；不编辑就不回调保存，编辑后写回的是处理过的样子', async () => {
     const rel = '输出/AI日报索引.md';
@@ -24,12 +24,12 @@ describe('打开页面时开头的一级标题', () => {
     view.unmount();
   });
 
-  it('与页面名不同 → 降成二级标题', async () => {
+  it('与页面名不同 → 原样保留一级标题', async () => {
     const rel = 'sources/[AINews] Quasi-Riemann-Hypothesis.md';
     const view = render(<WikiEditor body={'# AINews 2026-10-05～10-06 总结\n\n正文'} names={new Map()} rel={rel} onOpenPage={vi.fn()} />);
     await waitFor(() => expect(openEditorsFor(rel)).toHaveLength(1));
     const first = openEditorsFor(rel)[0].getJSON().content?.[0];
-    expect(first).toMatchObject({ type: 'heading', attrs: { level: 2 } });
+    expect(first).toMatchObject({ type: 'heading', attrs: { level: 1 } });
     view.unmount();
   });
 

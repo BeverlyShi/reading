@@ -409,23 +409,23 @@ describe('正文里引原文：短 ID 写盘前换成完整 ID', () => {
   });
 });
 
-describe('开头的一级标题：标题由页面名决定，正文从二级标题开始', () => {
+describe('开头的一级标题：与页面名同名才去掉，其余一级标题照常保留', () => {
   it('create 时与页面名相同 → 去掉，note 里说明', async () => {
     const { deps: d, createWikiPage } = writing();
     const result = await editPage({
       action: 'create', kind: '概念页', title: '上下文工程', topic: 'Harness', body: '#  上下文工程 \n\n正文。',
     }, d) as Receipt;
     expect(createWikiPage).toHaveBeenCalledWith(expect.objectContaining({ body: '正文。' }));
-    expect(result.note).toContain('正文开头的一级标题已去掉（与页面名重复）');
+    expect(result.note).toContain('正文开头的一级标题已去掉');
   });
 
-  it('create 时与页面名不同 → 降成二级标题，内容不丢', async () => {
+  it('create 时与页面名不同 → 原样保留一级标题，不出 note', async () => {
     const { deps: d, createWikiPage } = writing();
     const result = await editPage({
       action: 'create', kind: '主题总结', title: '设计原则', topic: 'harness', body: '# 先读再写\n\n正文。',
     }, d) as Receipt;
-    expect(createWikiPage).toHaveBeenCalledWith(expect.objectContaining({ body: '## 先读再写\n\n正文。' }));
-    expect(result.note).toContain('已降成二级标题');
+    expect(createWikiPage).toHaveBeenCalledWith(expect.objectContaining({ body: '# 先读再写\n\n正文。' }));
+    expect(result.note ?? '').not.toContain('一级标题');
   });
 
   it('create 落盘的名字与预期不同时，以最终的名字为准再修一次（原文链接行照旧保留）', async () => {
@@ -440,7 +440,7 @@ describe('开头的一级标题：标题由页面名决定，正文从二级标�
     const result = await editPage({
       action: 'create', kind: '总结', title: '设计原则', topic: 'Harness', books: ['b_b3f2a1'], body: '# 设计原则 2\n\n正文。',
     }, w.deps) as Receipt;
-    expect(renamed).toHaveBeenCalledWith(expect.objectContaining({ body: '[[book:b3f2a1cafe]]\n\n## 设计原则 2\n\n正文。' }));
+    expect(renamed).toHaveBeenCalledWith(expect.objectContaining({ body: '[[book:b3f2a1cafe]]\n\n# 设计原则 2\n\n正文。' }));
     expect(disk['输出/设计原则 2.md']).toBe('---\ncreated_at: 2026-09-02\n---\n\n[[book:b3f2a1cafe]]\n\n正文。\n');
     expect(result.note).toContain('已去掉');
   });
@@ -455,8 +455,8 @@ describe('开头的一级标题：标题由页面名决定，正文从二级标�
     const r2 = await editPage({
       action: 'edit', title: 'Anthropic', old_text: '做 Claude 的公司。', new_text: '# 公司简介\n\n做 Claude 的公司。',
     }, edited.deps) as Receipt;
-    expect(edited.writeWikiPage.mock.calls[0][1]).toContain('\n## 公司简介\n\n做 Claude 的公司。');
-    expect(r2.note).toContain('已降成二级标题');
+    expect(edited.writeWikiPage.mock.calls[0][1]).toContain('\n# 公司简介\n\n做 Claude 的公司。');
+    expect(r2.note ?? '').not.toContain('一级标题');
 
     const appended = writing({ readWikiPage: async () => '---\na: 1\n---\n' });
     const r3 = await editPage({ action: 'edit', position: 'end', title: 'Anthropic', new_text: '# Anthropic\n\n补一段。' }, appended.deps) as Receipt;

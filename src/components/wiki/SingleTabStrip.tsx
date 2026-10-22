@@ -19,7 +19,8 @@ export function SingleTabStrip({ title, onClose }: { title: string; onClose: () 
           aria-selected="true"
           title={title}
           className={cn(
-            'group relative min-w-0 max-w-[240px] h-[30px] flex items-center gap-1 pl-3 pr-1.5',
+            // 宽度同 TabStrip 的标签（基准 200，等宽）
+            'group relative shrink grow-0 basis-[200px] min-w-[100px] h-[30px] flex items-center gap-1 pl-3 pr-1.5',
             'rounded-t-[7px] bg-background text-xs text-foreground cursor-default select-none',
           )}
         >

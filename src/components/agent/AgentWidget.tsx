@@ -7,7 +7,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowDown, ArrowUp, ChevronDown, CircleAlert, Paperclip, Plus, Upload, ChevronLeft, Clock, PencilLine, Search, SquarePen, TextQuote, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, CircleAlert, Paperclip, Pin, Plus, Upload, ChevronLeft, Clock, PencilLine, Search, SquarePen, TextQuote, Trash2, X } from 'lucide-react';
 import { AGENT_MODEL_IDS, AGENT_QUOTE_MAX, attachmentKind, modelCanRead, type AgentAttachmentKind, type AgentModelId, type PageChange } from '@reading/core/agent';
 import {
   DropdownMenu,
@@ -24,6 +24,7 @@ import { InputGroupButton } from '@/components/ui/input-group';
 import { confirmDialog } from '@/lib/nativeDialog';
 import { pickAttachmentPaths, sourceFromFile } from '@/services/agentAttachments';
 import { AGENT_MODEL_LABELS } from '@/services/agentService';
+import { AGENT_KEEP_OPEN_SELECTOR } from '@/services/aiCompanion';
 import { unreadableReason, useAgentStore, type AgentBlock } from '@/stores/agentStore';
 import { AgentMessages, fileIcon } from './AgentMessages';
 import './agent.css';
@@ -269,7 +270,8 @@ function Composer() {
   const addAttachments = useAgentStore(s => s.addAttachments);
   const quote = useAgentStore(s => s.quote);
   const focusSeq = useAgentStore(s => s.focusSeq);
-  const [draft, setDraft] = useState('');
+  const draft = useAgentStore(s => s.draft);
+  const setDraft = useAgentStore(s => s.setDraft);
   const ref = useRef<HTMLTextAreaElement>(null);
 
   useLayoutEffect(() => {
@@ -504,6 +506,9 @@ export function AgentWidget({ onOpenPage }: { onOpenPage: (rel: string) => void 
   const { t } = useTranslation('agent');
   const panelOpen = useAgentStore(s => s.panelOpen);
   const setPanelOpen = useAgentStore(s => s.setPanelOpen);
+  const pinned = useAgentStore(s => s.pinned);
+  const setPinned = useAgentStore(s => s.setPinned);
+  const rootRef = useRef<HTMLDivElement>(null);
   const view = useAgentStore(s => s.view);
   const setView = useAgentStore(s => s.setView);
   const newChat = useAgentStore(s => s.newChat);
@@ -520,6 +525,24 @@ export function AgentWidget({ onOpenPage }: { onOpenPage: (rel: string) => void 
   const dragDepth = useRef(0);
 
   useEffect(() => { void init(); }, [init]);
+
+  // 没固定时点面板外面就收起：只收面板，AI 照常跑、草稿还在；那一下照样落到被点的地方（不拦）。
+  // 不算「外面」的：悬浮球与球旁状态（都在 .ag-root 里）、AI 伴读按钮、面板弹出的菜单 / 确认框；
+  // 面板里的下拉正开着时这一下只关下拉。切到别的 app、系统对话框都不发 pointerdown，不会误收
+  useEffect(() => {
+    if (!panelOpen || pinned) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target;
+      if (!(target instanceof Element)) return;
+      const root = rootRef.current;
+      if (!root || root.contains(target)) return;
+      if (target.closest(`${AGENT_KEEP_OPEN_SELECTOR}, [role="menu"], [role="listbox"], [role="alertdialog"]`)) return;
+      if (root.querySelector('.ag-panel [aria-expanded="true"]')) return;
+      setPanelOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => document.removeEventListener('pointerdown', onPointerDown, true);
+  }, [panelOpen, pinned, setPanelOpen]);
 
   const hasFiles = (e: DragEvent) => [...e.dataTransfer.types].includes('Files');
   const dragHandlers = {
@@ -571,7 +594,7 @@ export function AgentWidget({ onOpenPage }: { onOpenPage: (rel: string) => void 
 
   return (
     // 面板浮在阅读器上时，阅读器挂在 window 上的滚轮拦截（useReaderReconcile）会把面板里的滚动也吞掉：放行
-    <div className="ag-root" data-wheel-passthrough>
+    <div ref={rootRef} className="ag-root" data-wheel-passthrough>
       {panelOpen && (
         <section
           className="ag-panel"
@@ -606,6 +629,17 @@ export function AgentWidget({ onOpenPage }: { onOpenPage: (rel: string) => void 
                 <h2>{t('history')}</h2>
               </>
             )}
+            <button
+              type="button"
+              className="ag-ghost ag-iconbtn"
+              data-on={pinned ? '1' : undefined}
+              aria-pressed={pinned}
+              aria-label={t(pinned ? 'unpin' : 'pin')}
+              title={t(pinned ? 'unpin' : 'pin')}
+              onClick={() => setPinned(!pinned)}
+            >
+              <Pin size={14} aria-hidden fill={pinned ? 'currentColor' : 'none'} />
+            </button>
             <button type="button" className="ag-ghost ag-iconbtn" aria-label={t('close')} title={t('close')} onClick={() => setPanelOpen(false)}>
               <X size={14} aria-hidden />
             </button>

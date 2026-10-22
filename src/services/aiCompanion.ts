@@ -7,6 +7,13 @@
 
 import { makeQuote, type AgentQuoteSource } from '@reading/core/agent';
 
+/**
+ * 摊到「AI 伴读」按钮上：助手面板没固定时点面板外面会收起，但这些按钮是往面板里送东西的，按下去不算「点外面」
+ * （否则先收起再被 askAbout 打开，面板闪一下）。面板那侧按 AGENT_KEEP_OPEN_SELECTOR 认。
+ */
+export const KEEP_AGENT_OPEN = { 'data-agent-keep-open': '' } as const;
+export const AGENT_KEEP_OPEN_SELECTOR = '[data-agent-keep-open]';
+
 /** 助手只在桌面 app（Electron）里有：别处不出这个按钮 */
 export function aiCompanionAvailable(): boolean {
   return typeof window !== 'undefined' && 'wenji' in window;

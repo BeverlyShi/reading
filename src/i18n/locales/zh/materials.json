@@ -75,7 +75,8 @@
     "emptyLibrary": "还没有资料，点右上角「导入资料」",
     "topicCell": "所在主题：{{title}}，点击更换",
     "pickerPlaceholder": "搜索主题，或输入新主题回车",
-    "delete": "删除"
+    "delete": "删除",
+    "backToTopics": "返回主题"
   },
   "move": {
     "moved": "已放进「{{title}}」",

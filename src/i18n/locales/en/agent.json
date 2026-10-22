@@ -7,6 +7,8 @@
   "history": "Chat history",
   "backToChat": "Back to chat",
   "close": "Close",
+  "pin": "Pin panel (stays open when you click outside)",
+  "unpin": "Unpin",
   "emptyTitle": "I can help you",
   "suggest1": "Anything worth reading in my feeds today?",
   "suggest2": "What is this page about?",

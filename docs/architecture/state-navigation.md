@@ -78,6 +78,8 @@
   自己的标签、同一 rel 全局只开一个标签（撞上已开的就切过去）。`usePageTabs.ts` 只包 `useReducer` +
   宽屏门 + 键盘 + 持久化，UI 在 `TabStrip.tsx` 与 `WikiPageShell.tsx`。
 - **主题标签**：每栏标签条第一个是当前主题页本身，钉住、无 ✕、不能关也不能拖；它所在的栏可以是右栏。
+- **标签等宽**（2026-10-22，同 Chrome）：所有标签（含宿主、钉住的）基准 200、最窄 100，放不下一起等比例缩，再多横向滚动（滚动条隐藏，
+  当前标签自动滚进视野）；点 ✕ 关掉一个后其余标签钉在原宽，鼠标离开标签条才重排，好连着点 ✕。
   主题正文那张 ColumnFrame 只建一次并始终挂载，切标签只是 `hidden`，编辑器实例、光标与滚动位置都不丢；
   其他标签的 PeekColumn 同样保持挂载。
 - **链接行为**：钉住的标签里点链接 = 开新标签（主题页永远不被换掉），未钉住的标签里点链接 = 本标签内
@@ -119,16 +121,17 @@
   （`openUnclassified`：清掉搜索与格式筛选、主题筛选设成 `[UNCLASSIFIED]`，再 `jumpFromHome('questions', { page: 'materials' })`），
   只在有没放进任何主题的资料时出现（`useUnclassifiedBooks`，书库与索引就绪前一律当没有），其中有未读（`firstOpenedAt == null`）时带红点；
   下面是用户固定的主题（灰色「#」前缀，可拖动排序、悬停出 ×，见下「侧栏固定主题」）。一个都没固定时给一行灰字提示。
-- 资料表不再挂侧栏一级入口：主题首页右上角「资料」进全部资料，「待归类」直接进未归类筛选；资料表的上一级是主题首页（面包屑「主题 / 资料」）。
+- 资料表不再挂侧栏一级入口：主题首页标题行的「资料」进全部资料，「待归类」直接进未归类筛选；资料表的上一级是主题首页（页头「‹ 资料」，Esc / ⌘[ 同样返回）。
 - 折叠态只留三个一级项的图标，「置顶主题」整节不渲染，红点降级成图标右上角的小点（条件渲染，不是 CSS 隐藏）。
 - `TabKey = 'home' | 'questions' | 'feeds'`。`AppView` 里与本次相关的几种：
   - `{ page: 'tab', tab }`：概览 `WorkbenchHomePage` / 主题首页 `QuestionsPage` / 订阅 `InboxPage`；
   - `{ page: 'materials' }`：资料表 `MaterialsPage`（一张表，未归类是主题筛选里的一项，筛选存在 `materialsViewStore`）；
   - `{ page: 'reader', bookId, from?, locate? }`：原文阅读壳 `ReaderFocusPage`，只接主题工作区接不住的原文（未归类 / 转写稿 / 窄屏），
     `from` 给面包屑用（第一段一律「主题」，第二段是来时的主题或「资料」；专注态接「/ 标题 ⤢ Esc 退出」）；归了主题的原文落到 `{ page: 'wiki', rel: 主题, openBook }` 开标签；
-  - `{ page: 'feedItem', itemId }` / `{ page: 'feedManager' }`：订阅下面的条目正文整页（窄屏、或点了出处角标；宽屏在全部条目的标签里读）与「发现」，归「订阅」。
-- 高亮（`activeTab`：栈顶是 `feedItem` / `feedManager` 归订阅，其余取栈里最近的 `tab`）：
-  - 订阅体系（列表 / 管理源 / 条目正文 / 发现）亮「订阅」；
+  - `{ page: 'feedItem', itemId }`：订阅下面的条目正文整页（窄屏、或点了出处角标；宽屏在全部条目的标签里读），归「订阅」。
+    （`feedManager`「发现」一屏 2026-10-22 退役，并进管理源的添加订阅源面板。）
+- 高亮（`activeTab`：栈顶是 `feedItem` 归订阅，其余取栈里最近的 `tab`）：
+  - 订阅体系（列表 / 管理源 / 条目正文）亮「订阅」；
   - 停在已固定主题上（wiki 页，或从那个主题进的阅读壳）亮那一行；停在资料表（或从资料表进的阅读壳）上，筛的正好只有未归类时亮「待归类」，否则亮「主题」；
   - 其余按 `activeTab` 亮「概览」或「主题」。
 
@@ -155,7 +158,8 @@
   条目置 ignored 或没了，它的标签自动关。窄屏没有标签：点一行整页读（`feedItem`）。
 - 出处角标 `[[feed:<id>]]`（速递正文、复制进主题总结的速递段落）被点：App 守门后 `openFeedItem` 整页读那条原文（push，返回回来时那一屏），
   不再切去订阅页开标签。
-- 管理源工具条的「发现更多源」push `feedManager`，面包屑「订阅 / 管理源 / 发现」。
+- 管理源工具条的「添加订阅源」与「还没有订阅源」空态开 `AddSourcePanel`（页内模态，不进导航栈）；面板里「去看看」= 回全部条目只看那个源，
+  「导入为资料」= InboxPage 的 `onImportUrl` → App 带着网址开 `ImportModal`（`initialUrl`，停在「网址」页）。
 - 范围指向的分类已不存在时退回全部（列表还没加载时不动）。
 
 ### 侧栏固定主题
@@ -198,7 +202,7 @@
 
 ### 资料列表与打开资料
 
-- `MaterialsPage`：面包屑「主题 / 资料」（「主题」reset 回主题首页，2026-10-22 前是「工作台」回工作台首页）；资料是一张表（2026-10-13 起
+- `MaterialsPage`：页头「‹ 资料」（‹ / Esc / ⌘[ 回主题首页，勾着资料时 Esc 先清勾选；2026-10-22 前是面包屑「主题 / 资料」）；资料是一张表（2026-10-13 起
   「未归类 | 全部」两档合并，未归类是主题筛选里的第一项），搜索、格式 / 主题筛选、加入时间排序、导入，筛选存在 `materialsViewStore`；
   行悬停出 阅读 / ⋯；勾选后底部浮条放进主题… / 删除。侧栏「待归类」与概览的待归类提醒进来时主题筛选只留「未归类」。
 - 放进主题弹窗 `components/topics/AssignTopicsDialog.tsx` 是共用组件（资料列表、阅读器文档头的「…」/「放进主题」、阅读壳的 ⋯、订阅收录到主题），
@@ -308,11 +312,12 @@
   开弹层时选了一部分的分类自动展开；分类范围只有一组，平铺）。有未看的分类和源后面一颗红点（`unseenFeedIds`），
   按钮右上角也带一颗（有任何未看就亮）。选中仍记成源 id 列表（`filters.feedIds`）；徽标（`feedFilterBadges`）：
   整组选中报分类名、零散的报源名，1–2 个照报，多于 2 个报「多个分类」/「多个订阅源」，整组与零散混在一起报「多个来源」。
-- **管理源**（`FeedManageTable`，`feedView = 'manage'`）：页头是面包屑「订阅 / 管理源」（点「订阅」回全部条目）+ 刷新；
+- **管理源**（`FeedManageTable`，`feedView = 'manage'`）：页头「‹ 管理源」（‹ / Esc / ⌘[ 回全部条目，有勾选时 Esc 先清勾选，面板开着时不接）+ 刷新；
+  表格先画 50 行、哨兵进入页面滚动容器往下一屏就追加（`listKey` = 筛选 + 排序，一变退回第一批），表头吸顶；
   范围内**全部**已订阅源一行一个（`feedTable.manageRows`），不受时间与消息状态影响；
   列：订阅源（点名字 = `setFeedView('stream', { feedIds: [id], time: 'all' })`）/ 所在分类 chip（`TopicPicker`，选中即移动、可改名、可删）/
   最近更新（`formatTime.formatAgo`，≥30 天灰）/ 状态（`feedTable.feedHealth`：正常 / 已暂停 / 拉取失败，暂停优先，失败 = 连续 ≥3 次）/ ⋯（`FeedRowMenu`）。
-  工具条 `ManageFilterBar`（搜索源名 /（全部范围）分类多选 / 状态单选 / 重置，右侧「发现更多源」「添加订阅源」）；筛选与排序是单独的
+  工具条 `ManageFilterBar`（搜索源名 /（全部范围）分类多选 / 状态单选 / 重置，右侧「添加订阅源」）；筛选与排序是单独的
   `manageFilters`（`q` / `folderIds` / `health`）与 `manageSort`，不和条目的 `filters` 混用。勾选后底部 `FeedBulkBar`
   （移动到… / 暂停·恢复 / 取消订阅）。拉取失败的行带重试：`inboxStore.retryFeed(feedId)` 不看到期单拉这个源
   （与调度器同一层 `fetchAndPublish` → `fetchFeed`，失败照样记进 `last_error`），之后重读源 / 条目 / 未看计数，
@@ -321,7 +326,7 @@
   传了 `onRename` / `onDelete` 的（管理源的所在分类 chip、浮条「移动到…」）每行悬停出铅笔与垃圾桶：铅笔行内改名
   （`feedActions.renameTopic` → `renameFolder`，全局生效；与已有分类重名不保存并提示）；垃圾桶删除分类（`feedActions.deleteTopic`：
   只拆分类，里面的源回「未分类」，toast 带撤销 = 按原名重建分类、把这些源移回去）。「未分类」不能改名也不能删。
-  侧栏不再挂分类，这里是分类改名 / 删除的唯一入口。发现页与行 ⋯「移动到…」不传，没有铅笔和垃圾桶。
+  侧栏不再挂分类，这里是分类改名 / 删除的唯一入口。添加订阅源面板与行 ⋯「移动到…」不传，没有铅笔和垃圾桶。
 - **每日速递**：2026-10-22 起不在订阅页，挪进概览（`DigestBrief`，见下「概览」）；`DigestWorkspace` / `DigestArchive` 与日期标签
   `digest:<YYYY-MM-DD>`、`localStorage['inbox.digestAutoOpened']` 自动开一期都随之删除。速递文件（`digests/<日期>.md`）被点到、
   或助手写完速递，走 `feedTabRequestStore.openDigest(date)`：App 切到概览，速递卡片换到那一天。
@@ -453,7 +458,7 @@ toast「已取消订阅… · 撤销」；窗口内退出 app 则这次取消不
 | `materials` | MaterialsPage | 资料表（一张表，筛选在 `materialsViewStore`）；从主题首页「资料」/ 侧栏「待归类」/ 概览待归类提醒进入，都走「跳到那一层」、以 `questions` 为底 |
 | `reader` (bookId, from?, locate?) | ReaderFocusPage | 原文阅读壳：未归类 / 转写稿 / 窄屏；`from` 决定面包屑中间层，顶栏那一段 = 跳到那一层；书名标签的 ✕ / 窄屏返回钮按导航栈回到来时一屏，⤢ / Esc 只进出专注。归了主题的原文不来这里（见 `wiki` 的 `openBook`） |
 | ~~`bookSpace`~~ | — | **已退役**（2026-09-15）：资料页 `BookSpacePage` 连同这一路由删除（当时并进的整屏阅读页又于 2026-10-10 退役） |
-| `feedItem` (itemId) / `feedManager` | InboxPage（view=item / manager） | 订阅下级屏，高亮归订阅；`feedItem` 也是出处角标 `[[feed:]]` 被点后的落点；一划即收后 `replace` 成 `reader` |
+| `feedItem` (itemId) | InboxPage（view=item） | 订阅下级屏，高亮归订阅；也是出处角标 `[[feed:]]` 被点后的落点；一划即收后 `replace` 成 `reader`（`feedManager` 发现屏 2026-10-22 退役） |
 | `wiki` (rel, openBook?) | WikiPage | wiki 文档；`openBook` = 一次性的「在这个主题里开这本书的标签」；主题的逻辑 `.md` 身份映射到 `.tiptap.json`，其余仍是 Markdown |
 | `outputDoc` (rel) | OutputDocPage | 旧输出链接的兼容编辑入口（wiki 根 `输出/` 下的 Markdown），无独立主导航和新建流程 |
 | ~~`bookshelf`~~ / ~~`canvasWorkspace`~~ / ~~`vocabulary`~~ / ~~`devsearch`~~ | — | **已退役**：画布工作台整条路由随画布线退役（2026-08-30）删除，连同 `CanvasWorkspacePage` / `ConversationCanvas` / 大纲 rail / 大纲浮层 / 生成文章入口等（见 [canvas.md](canvas.md)、[outline.md](outline.md)）；内容库曾改为 `tab: library`，2026-09-13 随主题书架合并再改为 `materials`；`VocabularyPage` / `__DevSearchPage` 两个无路由挂载的页文件已于 2026-09-02 删除 |

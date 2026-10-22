@@ -12,16 +12,17 @@
  * 编辑器只读时不挂；`[[` 补全/`/` 菜单正开着（suppressed）时只隐藏，免得两个弹层叠一起。
  */
 
-import { Fragment } from 'react';
+import { Fragment, useMemo } from 'react';
 import { useEditorState, type Editor } from '@tiptap/react';
 import { BubbleMenu, type BubbleMenuProps } from '@tiptap/react/menus';
 import { NodeSelection } from '@tiptap/pm/state';
 import { CellSelection } from '@tiptap/pm/tables';
-import { Bold, Italic, Link2, TextQuote, Trash2, type LucideIcon } from 'lucide-react';
+import { Bold, Italic, Link2, Strikethrough, TextQuote, Trash2, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import i18n from '@/i18n';
 import { AiCompanionIcon } from '@/components/agent/AiCompanionIcon';
+import { KEEP_AGENT_OPEN } from '@/services/aiCompanion';
 import type { SlashKind } from './slashMenu';
 import { BlockTypePicker, canPickBlockType } from './BlockTypePicker';
 import { IMAGE_SIZES, isImageSize, type ImageSize } from '@/services/wiki/imageSize';
@@ -53,7 +54,7 @@ export interface BubbleContext {
 export interface BubbleItem {
   id: string;
   /** editor 文案 bubble.<labelKey>，渲染时再翻 */
-  labelKey: 'cite' | 'bold' | 'italic' | 'link';
+  labelKey: 'cite' | 'bold' | 'italic' | 'strike' | 'link';
   icon: LucideIcon;
   /** 不写就是没有激活态（像「链接」这种一次性动作） */
   isActive?: (editor: Editor) => boolean;
@@ -83,6 +84,13 @@ const BUBBLE_ITEMS: BubbleItem[] = [
     icon: Italic,
     isActive: editor => editor.isActive('italic'),
     run: editor => editor.chain().focus().toggleItalic().run(),
+  },
+  {
+    id: 'strike',
+    labelKey: 'strike',
+    icon: Strikethrough,
+    isActive: editor => editor.isActive('strike'),
+    run: editor => editor.chain().focus().toggleStrike().run(),
   },
   {
     id: 'wikiLink',
@@ -130,12 +138,21 @@ export function EditorBubbleMenu({ editor, kind, suppressed = false, onCite, onA
 
   const pickType = useEditorState({ editor, selector: ({ editor: instance }) => !!instance && canPickBlockType(instance) });
 
+  // 工具条左缘对齐选区起点、横向夹在正文栏里：居中摆时选区一靠左，宽工具条就压到左边的目录上。
+  // 对象要稳定——每次换新的，BubbleMenu 会每次渲染都往编辑器里派一遍更新
+  const options = useMemo(() => {
+    let boundary: Element | undefined;
+    try { boundary = editor?.view.dom; } catch { /* 视图还没挂上：退回默认（视口） */ }
+    return { placement: 'top-start' as const, shift: boundary ? { boundary, padding: 0 } : true };
+  }, [editor]);
+
   if (!editor || !editor.isEditable) return null;
 
   return (
     <BubbleMenu
       editor={editor}
       shouldShow={showForText}
+      options={options}
       // 卸载会注销插件、重建全部 plugin view，连带关闭刚打开的补全菜单并丢失焦点。
       style={{ display: suppressed ? 'none' : undefined }}
       className="flex items-center gap-0.5 rounded-lg border border-border bg-background p-1 shadow-lg"
@@ -179,6 +196,7 @@ export function EditorBubbleMenu({ editor, kind, suppressed = false, onCite, onA
           <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border" />
           <button
             type="button"
+            {...KEEP_AGENT_OPEN}
             title={t('bubble.ask')}
             onMouseDown={e => e.preventDefault()}
             onClick={onAskAi}

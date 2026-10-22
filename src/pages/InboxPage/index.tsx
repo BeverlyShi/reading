@@ -4,29 +4,30 @@
  * 范围（全部 / 分类）与视图（全部条目 / 管理源）都存在 inboxStore 里，本页只按它出内容。2026-10-22 起侧栏只有「订阅」一项
  * （= 全部范围的全部条目），每日速递挪进了概览，管理源从工具条右侧「管理订阅源」进。分类只有条目视图：范围是分类时不管 feedView 存的是什么都出条目。
  * 全部条目没有面包屑：订阅是侧栏一级项，分类在「来源」筛选里，工具条就是第一行，右边「当前全部已看」「管理订阅源」与刷新。
- * 管理源页头是面包屑「订阅 / 管理源」，点「订阅」回全部条目。
+ * 管理源只有一个入口（全部条目工具条上的「管理订阅源」），页头是「‹ 管理源」：‹ 回全部条目（悬停「返回订阅」），Esc / ⌘[ 同样返回
+ * （有勾选时 Esc 先清勾选）。
  * 全部条目（含分类）是列表 + 标签工作区（FeedItemsWorkspace）：停在列表上时就是原来的列表页（整宽铺开、左边距 24，
  * 没有标签条）；点一条开成原文标签，这时才出整宽页头 + 标签条（与主题页同一种版面），页头 ‹ › 在当前标签里换篇。
- * 管理源（与发现页）整宽铺开、贴左，左边距 24 与资料/主题页一致。
+ * 管理源整宽铺开、贴左，左边距 24 与资料/主题页一致。
  * - 全部条目：工具条（搜索 / 时间 / 状态 / 来源 / 重置 + 右侧「当前全部已看」「管理订阅源」、刷新；固定在顶上不随列表滚动）
  *   + 阅读列表（FeedStreamList，一行一条、新 → 旧，feedTable.streamItems，滚到底自动分批追加），消息浮条。按分类看就在「来源」里勾整组。
  *   时间默认「全部」，空态只说一句「这里还没有消息」；筛过才给「重置筛选」。
  *   「当前全部已看」与 Shift 连选按筛选结果的全量算，不管列表眼下画了多少条。
  *   滚过一屏后底部居中出「返回顶部」胶囊（多选浮条出来时上移让开）。从正文返回时列表回到原来的条数与滚动位置。
- * - 管理源（批 3）：工具条（搜索源名 / 分类 / 状态 / 重置 + 右侧「发现更多源」「添加订阅源」）+ 订阅源表格（FeedManageTable，
- *   范围内全部源、不看时间与消息状态，feedTable.manageRows），订阅源浮条（移动到… / 暂停·恢复 / 取消订阅）。
+ * - 管理源（批 3）：工具条（搜索源名 / 分类 / 状态 / 重置 + 右侧「添加订阅源」）+ 订阅源表格（FeedManageTable，
+ *   范围内全部源、不看时间与消息状态，feedTable.manageRows；先画 50 行、滚到底再追加，表头吸顶），订阅源浮条（移动到… / 暂停·恢复 / 取消订阅）。
+ *   「添加订阅源」打开浮在页面上方的面板（AddSourcePanel：粘贴网址识别 + 精选目录 + OPML），原来的「发现」整页已退役。
  *   点源名 = 回全部条目、只看这个源、时间放到「全部」。筛选与排序是 store 里单独的 manageFilters / manageSort。
  *
  * 条目筛选里不在当前范围的源由 feedTable.scopedFilters 在算的时候剔掉（不写回 store）。勾选只在本页内存里，换范围、换视图、改筛选就清掉。
  *
- * 「发现」（`view='manager'`，从精选目录加源）与条目正文整页（`view='item'`，窄屏没有标签时走它）也在这一屏里，
- * 容器（宽度、面包屑行高）由这里统一给。上一篇 / 下一篇与条目列表同一顺序与筛选（feedTable.readingRange）。
+ * 条目正文整页（`view='item'`，窄屏没有标签时走它）也在这一屏里，容器（宽度、面包屑行高）由这里统一给。上一篇 / 下一篇与条目列表同一顺序与筛选（feedTable.readingRange）。
  *
  * 拉取由 inboxStore 的调度器在应用级驱动，本页只订阅结果，不自己发起轮询。
  */
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CheckCheck, Compass, Plus, RefreshCw, SlidersHorizontal } from 'lucide-react';
+import { CheckCheck, Plus, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { Breadcrumb } from '@/components/Breadcrumb';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -37,16 +38,16 @@ import {
   filterFolder, readingRange, scopedFilters, streamItems, unfiledFolderName, type FeedFilters,
 } from '@/services/feed/feedTable';
 import { unseenFeedIds, useInboxStore } from '@/stores/inboxStore';
-import { FeedManagerPane } from './FeedManagerPane';
 import { FeedItemReaderPane } from './FeedItemReaderPane';
 import { FeedItemsWorkspace } from './FeedItemsWorkspace';
 import { AddSourceButton, FeedFilterBar, ManageFilterBar } from './FeedFilterBar';
 import { FeedManageTable } from './FeedManageTable';
 import { FeedStreamList } from './FeedStreamList';
-import { AddSourceDialog } from './AddSourceDialog';
+import { AddSourcePanel } from './AddSourcePanel';
 import { FeedBulkBar, FeedItemBulkBar } from './FeedBulkBar';
 import { markItemsSeen, unsubscribeFeeds } from './feedActions';
 import { useRowSelection } from './useRowSelection';
+import { useBackShortcut } from '@/hooks/useBackShortcut';
 
 /** 工具条右侧的 ghost 按钮（「当前全部已看」）：无边框，悬停出浅底 */
 const TOOL_BTN = 'h-7 gap-1.5 rounded-md px-2.5 text-xs font-normal';
@@ -95,14 +96,14 @@ function LoadingTable() {
   );
 }
 
-export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, onOpenInbox, onOpenBook, onOpenSavedBook }: {
-  /** list = 订阅页（看 inboxStore 的范围、视图与筛选）；manager = 发现（从精选目录加源）；item = 条目正文。 */
-  view?: 'list' | 'manager' | 'item';
+export function InboxPage({ view = 'list', itemId, onOpenItem, onImportUrl, onOpenInbox, onOpenBook, onOpenSavedBook }: {
+  /** list = 订阅页（看 inboxStore 的范围、视图与筛选）；item = 条目正文。 */
+  view?: 'list' | 'item';
   /** view='item' 时要读的那一条。 */
   itemId?: string;
   onOpenItem: (itemId: string) => void;
-  /** 进发现页（没有订阅源时的空态用它）。 */
-  onOpenManager: () => void;
+  /** 添加订阅源面板里网址没找到订阅源时「导入为资料」：把网址交给资料导入。 */
+  onImportUrl?: (url: string) => void;
   /** 回列表视图；给了 feedId 顺带把订阅源筛选换成只看那个源（null = 「全部」）。 */
   onOpenInbox: (feedId?: string | null) => void;
   /** 「已收录到 X」标签：整屏阅读这份资料。 */
@@ -161,7 +162,6 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
 
   useEffect(() => { clearSelection(); }, [scope, feedView, filters, manageFilters, clearSelection]);
 
-  const manager = view === 'manager';
   const reading = view === 'item' && !!itemId;
 
   const folderName = (id: string | null) =>
@@ -214,6 +214,15 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
     () => (view === 'list' && !stream ? manageRows(feeds, items, scope, manageFilters, manageSort, folders) : []),
     [view, stream, feeds, items, scope, manageFilters, manageSort, folders],
   );
+  /** 管理源表格的身份：筛选或排序一变，分批退回第一批 */
+  const manageKey = useMemo(() => JSON.stringify([manageFilters, manageSort]), [manageFilters, manageSort]);
+
+  // 管理源页：Esc / ⌘[ 回全部条目；有勾选时 Esc 先清勾选。添加订阅源面板开着时不接（Esc 归面板）
+  const manageActive = view === 'list' && !stream && !addOpen;
+  useBackShortcut(manageActive ? key => {
+    if (key === 'escape' && selected.size > 0) clearSelection();
+    else setFeedView('stream');
+  } : null);
   /** 日历上的小蓝点：当前范围（筛了订阅源就是这些源）里有消息的日子（不看时间 / 状态筛选） */
   const days = useMemo(() => {
     if (view !== 'list') return new Set<number>();
@@ -276,6 +285,16 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
       </Button>
     );
 
+    /** 添加订阅源面板：管理源工具条与「还没有订阅源」的空态都开它；「去看看」回动态只看这个源 */
+    const addPanel = (
+      <AddSourcePanel
+        open={addOpen}
+        onOpenChange={setAddOpen}
+        onFocusFeed={feedId => setFeedView('stream', { feedIds: [feedId], time: 'all' })}
+        onImportUrl={onImportUrl}
+      />
+    );
+
     // 全部条目（含侧栏点分类）：列表 + 标签工作区，点一条开成原文标签（与主题页同一种版面），页头由工作区画
     if (stream) {
       return (
@@ -299,8 +318,8 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
                 <div className="flex flex-col items-start gap-3 px-6 pb-6">
                   <div data-tauri-drag-region="deep" className="flex min-h-9 w-full items-center justify-end gap-1">{manageButton}{refreshButton}</div>
                   <p className="text-[13px] text-muted-foreground">{t('page.noFeedsYet')}</p>
-                  <Button variant="outline" size="sm" onClick={onOpenManager}>
-                    <Plus className="text-muted-foreground" />{t('page.discoverMore')}
+                  <Button variant="outline" size="sm" onClick={() => setAddOpen(true)}>
+                    <Plus className="text-muted-foreground" />{t('filter.addFeed')}
                   </Button>
                 </div>
               ) : (
@@ -353,22 +372,26 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
               )}
               <FeedItemBulkBar itemIds={selectedItems} onClear={clearSelection} />
               {feeds.length > 0 && <BackToTopButton scrollRoot={scrollRoot} lifted={selectedItems.length > 0} />}
+              {addPanel}
             </>
           )}
         />
       );
     }
 
+    // 管理源：滚动容器两个方向都能滚——窗口窄过表格最小宽度时整页横向滚，表头的吸顶才认这一个滚动容器
     return (
       <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
-        <div ref={setScrollRoot} className="min-h-0 flex-1 overflow-y-auto">
+        <div ref={setScrollRoot} className="min-h-0 flex-1 overflow-auto">
           {/* 顶部留白单独成一条拖拽区：整宽可拖窗口 */}
           <div data-tauri-drag-region="deep" className="h-1.5" />
           <div className="flex w-full flex-col gap-3.5 px-6 pb-10">
             <div data-tauri-drag-region="deep" className="flex min-h-9 flex-wrap items-center gap-2">
               <Breadcrumb
                 className="flex-1"
-                items={[{ label: t('nav.feeds'), onClick: () => setFeedView('stream') }, { label: listLabel }]}
+                onBack={() => setFeedView('stream')}
+                backTitle={t('page.backToFeeds')}
+                items={[{ label: listLabel }]}
               />
               {refreshButton}
             </div>
@@ -376,8 +399,8 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
             {loading && !feeds.length ? <LoadingTable /> : !feeds.length ? (
               <div className="flex flex-col items-start gap-3 py-6">
                 <p className="text-[13px] text-muted-foreground">{t('page.noFeedsYet')}</p>
-                <Button variant="outline" size="sm" onClick={onOpenManager}>
-                  <Plus className="text-muted-foreground" />{t('page.discoverMore')}
+                <Button variant="outline" size="sm" onClick={() => setAddOpen(true)}>
+                  <Plus className="text-muted-foreground" />{t('filter.addFeed')}
                 </Button>
               </div>
             ) : (
@@ -389,14 +412,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
                   hasUnfiled={hasUnfiled}
                   onChange={setManageFilters}
                   onReset={resetManageFilters}
-                  actions={(
-                    <>
-                      <Button variant="outline" onClick={onOpenManager} className="h-7 gap-1.5 px-3 text-xs">
-                        <Compass className="size-3" />{t('page.discoverMore')}
-                      </Button>
-                      <AddSourceButton onClick={() => setAddOpen(true)} />
-                    </>
-                  )}
+                  actions={<AddSourceButton onClick={() => setAddOpen(true)} />}
                 />
                 <FeedManageTable
                   rows={rows}
@@ -408,6 +424,8 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
                   onToggleAll={toggleAllIn(sourceOrder)}
                   onUnsubscribe={feed => unsubscribeFeeds([feed])}
                   onFocusFeed={feedId => setFeedView('stream', { feedIds: [feedId], time: 'all' })}
+                  scrollRoot={scrollRoot}
+                  listKey={manageKey}
                   empty={manageEmpty}
                 />
               </>
@@ -420,8 +438,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
           onClear={clearSelection}
           onUnsubscribe={targets => { clearSelection(); unsubscribeFeeds(targets); }}
         />
-        {/* 管理源只在「全部」范围（分类只有条目）：新加的源不落分类 */}
-        <AddSourceDialog open={addOpen} onOpenChange={setAddOpen} folderId={null} />
+        {addPanel}
       </div>
     );
   }
@@ -445,15 +462,6 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
     );
   }
 
-  // 发现页：顶上那一排（面包屑 + 动作）上面 6px 留白、标题行 min-h-9。
-  // 五列的表整宽铺开、贴左（左边距 24 与资料/主题页一致）；relative 给它的底部浮条定位。
-  return (
-    <div className={cn('flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background px-6 pb-6', manager && 'relative')}>
-      {/* 顶部留白单独成一条拖拽区 */}
-      <div data-tauri-drag-region="deep" className="h-1.5 shrink-0" />
-      <div className="flex min-h-0 w-full flex-1 flex-col">
-        {manager ? <FeedManagerPane onOpenInbox={() => onOpenInbox()} /> : null}
-      </div>
-    </div>
-  );
+  // 条目视图却没给 itemId：空着，等外层换页
+  return <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background" />;
 }

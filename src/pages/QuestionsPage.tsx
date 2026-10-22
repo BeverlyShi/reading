@@ -2,7 +2,7 @@
  * QuestionsPage — 主题首页（主题书架合并 · 批 2；工作台首页拆出后只剩主题这一块）
  *
  * 照已验收原型（.design/topic-merge-demo 的 home.js + views.css；页头照 .design/workbench-home 的 TopicsHome）：
- * 标题行左边是面包屑「主题」（共用 Breadcrumb，即本页 h1；主题是侧栏一级项），右边搜索 /「显示」/「资料」/「地图」/ 新建主题。
+ * 标题行不放页名（侧栏「主题」已高亮，页名只留给读屏的隐藏 h1），控件靠左：搜索 /「显示」/「资料」/「地图」，新建主题留在最右。
  * 状态分组（.design/topic-status-groups）：「显示」面板选布局（文件夹 / 列表 / 看板）、分组（按状态 / 不分组）、排序（最近编辑 / 名称），
  * 偏好连同各组收起落 localStorage（services/topics/topicsDisplayPrefs）。按状态分组时 研究中 → 待研究 → 阶段完成（默认收起），
  * 文件夹布局每组一条吸顶分组条（TopicStatusBand），列表布局是平铺不分组的表格（TopicsTable：表头排序、状态筛选只在列表、行内改状态），
@@ -49,7 +49,6 @@ import {
 } from '@/services/topics/legacyGroups';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { Breadcrumb } from '@/components/Breadcrumb';
 import { WikiRootPrompt, useWikiTree } from '@/components/wiki/WikiTabShared';
 import { KnowledgeMap } from '@/components/wiki/KnowledgeMap';
 import { useRelationMap } from '@/components/wiki/useRelationMap';
@@ -525,15 +524,13 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenMaterials }: {
 
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-background">
-      <div data-tauri-drag-region="deep" className="h-1.5 shrink-0" />
+      {/* 不放页名（侧栏「主题」已高亮），控件行比其它页低 8px，和红绿灯错开、上方整条留给拖窗 */}
+      <div data-tauri-drag-region="deep" className="h-3.5 shrink-0" />
       <div ref={scrollRef} className={cn('min-h-0 flex-1 overflow-auto px-6', boardOn ? 'flex flex-col pb-6' : 'pb-[110px]')}>
         {/* 顶上留白只放在滚动容器外的拖拽带里：滚动容器自己带 padding-top 时吸顶的分组条 / 表头会停在留白下沿，卡片从缝里透出来 */}
         <section aria-label={t('home.title')} className={cn(boardOn && 'flex flex-1 flex-col')}>
           <div data-tauri-drag-region="deep" className={ZONE_HEAD}>
-            <nav aria-label={t('home.navLabel')} className="flex min-w-0">
-              <Breadcrumb items={[{ label: t('home.title') }]} />
-            </nav>
-            <span className="flex-1" />
+            <h1 className="sr-only">{t('home.title')}</h1>
             {!mapOn && (
               <label className="flex h-8 w-[220px] items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-muted-foreground">
                 <Search aria-hidden="true" className="size-3" />
@@ -558,6 +555,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenMaterials }: {
               <Library className="size-3" />{t('home.materials')}
             </Button>
             <TopicsMapToggle on={mapOn} onToggle={() => { setMapOn(on => !on); setEditingRel(null); clearSelection(); }} />
+            <span className="flex-1" />
             {/* i18n-exception: 状态是落盘的 frontmatter 值 */}
             <Button disabled={!root} onClick={() => setCreating('未解答')} className="h-7 gap-1.5 px-3 text-xs">
               <Plus className="size-3" />{t('newTopic')}

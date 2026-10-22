@@ -75,7 +75,8 @@
     "emptyLibrary": "No sources yet. Click “Import” at the top right.",
     "topicCell": "Topic: {{title}}, click to change",
     "pickerPlaceholder": "Search topics, or type a new name and press Enter",
-    "delete": "Delete"
+    "delete": "Delete",
+    "backToTopics": "Back to Topics"
   },
   "move": {
     "moved": "Added to “{{title}}”",

@@ -196,7 +196,6 @@
     "migratedWithSkipped_other": "已新建 {{count}} 个待研究主题，未归类从 {{before}} 份降到 {{after}} 份，{{skipped}} 个重名已跳过",
     "migrateFailed": "转换失败，请重试",
     "title": "主题",
-    "navLabel": "主题首页导航",
     "rootHint": "选择知识库目录后，这里会列出你的学习主题。",
     "materials": "资料"
   },

@@ -17,6 +17,7 @@ import { Copy, Languages, Quote, Loader2, TextQuote } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { ABOVE_GAP, BELOW_GAP, TOP_MARGIN } from '@/lib/bubblePosition';
 import { AiCompanionIcon } from '@/components/agent/AiCompanionIcon';
+import { KEEP_AGENT_OPEN } from '@/services/aiCompanion';
 
 /** 一格的宽度；格与格之间一条 1px 分隔线 */
 const ACTION_BTN_W = 56;
@@ -257,6 +258,7 @@ export function SelectionActionBar({
           <>
             <div style={dividerStyle} />
             <button
+              {...KEEP_AGENT_OPEN}
               style={btnStyle(isTranslating)}
               onClick={onAskAi}
               onMouseEnter={e => {

@@ -210,7 +210,6 @@
     "migratedWithSkipped_other": "Created {{count}} “To research” topics. Unsorted sources went from {{before}} to {{after}}. Skipped {{skipped}} with duplicate names",
     "migrateFailed": "Couldn't convert. Try again.",
     "title": "Topics",
-    "navLabel": "Topics navigation",
     "rootHint": "Choose a wiki folder to see your topics here.",
     "materials": "Sources"
   },
