@@ -118,6 +118,8 @@ function createWindow(): BrowserWindow {
     title: '深读',
     ...TITLE_BAR,
     show: false,
+    // 与启动页同色：页面画出第一帧前窗口底色也是白的
+    backgroundColor: '#ffffff',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,

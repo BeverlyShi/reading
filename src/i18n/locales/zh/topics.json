@@ -68,13 +68,11 @@
     "createdWith_other": "已新建主题并放入 {{count}} 份资料",
     "undoCreateFailed": "撤销失败，请手动删除"
   },
-  "open": "打开",
   "inlineTitle": {
     "rename": "重命名：{{title}}",
     "renameFailed": "重命名失败，请重试",
     "nameLabel": "主题名称",
-    "renaming": "正在重命名",
-    "openNamed": "打开：{{title}}"
+    "renaming": "正在重命名"
   },
   "legacyBanner": {
     "label": "旧分组",
@@ -129,8 +127,6 @@
   "more": "更多",
   "pinned": "已固定到侧栏",
   "untitledSource": "未命名资料",
-  "selectGroup": "选择本组",
-  "createIn": "在「{{label}}」新建",
   "header": {
     "navLabel": "主题导航",
     "topics": "主题",
@@ -142,44 +138,21 @@
     "map": "地图",
     "deleteOutput": "删除这篇总结"
   },
-  "board": {
-    "label": "主题看板",
-    "expand": "展开「{{label}}」",
-    "dropHere": "拖到这里"
-  },
   "display": {
-    "layout": {
-      "folder": "文件夹",
-      "list": "列表",
-      "board": "看板"
-    },
-    "boardNote": "看板按状态分列",
-    "listNote": "列表不分组",
-    "triggerLabel": "显示：{{layout}}",
-    "trigger": "显示",
-    "options": "显示选项",
-    "layoutLabel": "布局",
-    "group": "分组",
-    "groupByStatus": "按状态",
-    "noGroup": "不分组",
     "sort": "排序",
+    "sortLabel": "排序：{{sort}}",
     "sortRecent": "最近编辑",
     "sortName": "名称",
-    "reset": "恢复默认"
+    "filterLabel": "按状态筛选",
+    "filterAll": "全部"
   },
-  "emptyGroup": "暂无",
+  "emptyAll": "还没有主题",
+  "emptyFiltered": "这个状态下还没有主题",
   "allTopics": "全部主题",
   "selectionBar": {
     "label": "所选主题操作",
     "clear": "取消选择",
     "setStatus": "改状态"
-  },
-  "table": {
-    "noFilterMatch": "没有符合筛选的主题",
-    "showAll": "全部显示",
-    "label": "主题列表",
-    "selectAll": "全选",
-    "statusFor": "状态：{{title}}"
   },
   "home": {
     "created": "已新建主题",

@@ -18,6 +18,7 @@ import type { BookRefPayload } from '@/services/wiki/refClipboard';
 import { hasRemoteImages, localizeArticleImages } from '@/services/articleImageService';
 import { hasMathDelimiters, renderMathIn } from '@/services/mathRender';
 import 'katex/dist/katex.min.css';
+import { LoadingVeil } from '@/components/LoadingVeil';
 
 function plainTextToHtml(text: string): string {
   const lines = text.split(/\n+/).map(l => l.trim()).filter(Boolean);
@@ -355,8 +356,8 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
 
     if (loading) {
       return (
-        <div className="flex h-full items-center justify-center text-[13px] text-muted-foreground">
-          {t('article.loading')}
+        <div className="relative h-full">
+          <LoadingVeil label={t('article.loading')} />
         </div>
       );
     }

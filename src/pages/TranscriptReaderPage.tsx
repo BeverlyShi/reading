@@ -30,6 +30,7 @@ import {
   formatTimecode,
   type TranscriptBlock,
 } from '@/services/transcriptReadService';
+import { LoadingVeil } from '@/components/LoadingVeil';
 
 const VIDEO_EXTS = ['mp4', 'mov'];
 
@@ -292,7 +293,7 @@ export function TranscriptReaderPage({
       {/* 正文：时间块 */}
       <div ref={scrollRef} onMouseUp={handleMouseUp} className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
         {blocks === null ? (
-          <div className="py-12 text-center text-xs text-muted-foreground">{t('transcript.loading')}</div>
+          <div className="relative h-full min-h-[200px]"><LoadingVeil label={t('transcript.loading')} /></div>
         ) : blocks.length === 0 ? (
           <div className="py-12 text-center text-xs text-muted-foreground">{t('transcript.notReady')}</div>
         ) : (

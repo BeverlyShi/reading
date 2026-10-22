@@ -11,6 +11,7 @@ import type { ReaderHandle } from '@/types/reader';
 import type { Book } from '@/types/book';
 import type { SelectionParams } from '@/types/translation';
 import { isTauri } from '@/services/env';
+import { LoadingVeil } from '@/components/LoadingVeil';
 
 // Worker configured in pdf.ts parser; reuse the same static path
 pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
@@ -174,8 +175,8 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
     // ── Render ────────────────────────────────────────────────────────────────
     if (loading) {
       return (
-        <div className="flex h-full items-center justify-center text-[13px] text-muted-foreground">
-          {t('pdf.loading')}
+        <div className="relative h-full">
+          <LoadingVeil label={t('pdf.loading')} />
         </div>
       );
     }

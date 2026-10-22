@@ -7,20 +7,15 @@ import {
 beforeEach(() => localStorage.clear());
 
 describe('readTopicsDisplay / writeTopicsDisplay', () => {
-  it('没有记录时给默认：文件夹、按状态、最近编辑、阶段完成收起', () => {
-    expect(readTopicsDisplay()).toEqual({ layout: 'folder', group: 'status', sort: 'recent', collapsed: { 已回答: true } });
+  it('没有记录时给默认：全部、最近编辑', () => {
+    expect(readTopicsDisplay()).toEqual({ filter: 'all', sort: 'recent' });
   });
 
   it('写进去再读回来一致', () => {
-    const prefs = { layout: 'list', group: 'none', sort: 'name', collapsed: { 部分回答: true, 已回答: false } } as const;
-    writeTopicsDisplay({ ...prefs, collapsed: { ...prefs.collapsed } });
+    const prefs = { filter: '部分回答', sort: 'name' } as const;
+    writeTopicsDisplay({ ...prefs });
     expect(JSON.parse(localStorage.getItem(TOPICS_DISPLAY_KEY)!)).toEqual(prefs);
     expect(readTopicsDisplay()).toEqual(prefs);
-  });
-
-  it('看板布局合法，读回一致', () => {
-    writeTopicsDisplay({ layout: 'board', group: 'status', sort: 'name', collapsed: { 已回答: true } });
-    expect(readTopicsDisplay()).toEqual({ layout: 'board', group: 'status', sort: 'name', collapsed: { 已回答: true } });
   });
 
   it('非法 JSON / 非对象回默认', () => {
@@ -30,11 +25,11 @@ describe('readTopicsDisplay / writeTopicsDisplay', () => {
     expect(readTopicsDisplay()).toEqual(defaultTopicsDisplay());
   });
 
-  it('不认识的字段值逐项回默认，收起只留认识的状态与布尔值', () => {
+  it('不认识的字段值逐项回默认；老版本的布局 / 分组 / 收起字段直接忽略', () => {
     localStorage.setItem(TOPICS_DISPLAY_KEY, JSON.stringify({
-      layout: 'kanban', group: 'status', sort: 'size', collapsed: { 部分回答: true, 已回答: 'yes', 别的: true },
+      layout: 'board', group: 'status', collapsed: { 已回答: true }, filter: '别的', sort: 'name',
     }));
-    expect(readTopicsDisplay()).toEqual({ layout: 'folder', group: 'status', sort: 'recent', collapsed: { 部分回答: true } });
+    expect(readTopicsDisplay()).toEqual({ filter: 'all', sort: 'name' });
   });
 });
 

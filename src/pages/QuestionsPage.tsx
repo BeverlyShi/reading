@@ -3,22 +3,21 @@
  *
  * 照已验收原型（.design/topic-merge-demo 的 home.js + views.css；页头照 .design/workbench-home 的 TopicsHome）：
  * 标题行不放页名（侧栏「主题」已高亮，页名只留给读屏的隐藏 h1），控件靠左：搜索 /「显示」/「资料」/「地图」，新建主题留在最右。
- * 状态分组（.design/topic-status-groups）：「显示」面板选布局（文件夹 / 列表 / 看板）、分组（按状态 / 不分组）、排序（最近编辑 / 名称），
- * 偏好连同各组收起落 localStorage（services/topics/topicsDisplayPrefs）。按状态分组时 研究中 → 待研究 → 阶段完成（默认收起），
- * 文件夹布局每组一条吸顶分组条（TopicStatusBand），列表布局是平铺不分组的表格（TopicsTable：表头排序、状态筛选只在列表、行内改状态），
- * 看板（TopicsBoard）固定按状态分列 待研究 → 研究中 → 阶段完成、占满剩余高度列内各自滚动，拖卡片跨列改状态；
- * 三种布局改状态都走 handleSetStatus（带撤销）。全程不报数。「地图」是独立开关，进整库地图，再点回到原布局。
- * 改名是原地的（InlineTopicTitle）：三种布局点标题文字、或「⋯」菜单里的「重命名」，标题就地变输入框，回车保存；
- * 同时只改一个（editingRel），搜索、切布局、进地图都会收掉。改名成功不弹 toast，卡片一闪就够。
- * 旧分组横幅在各布局的内容最上方。
+ * 2026-10-22 起（原型「主题首页改版」方案 B）只留文件夹布局、不再按状态分组：页头下一排状态筛选
+ * 「全部 / 研究中 / 待研究 / 阶段完成」（TopicsStatusFilter），卡片标题前带状态圈；页头「排序」下拉（最近编辑 / 名称）。
+ * 筛选与排序落 localStorage（services/topics/topicsDisplayPrefs）。列表 / 看板 / 分组条已退役。
+ * 改状态走 handleSetStatus（带撤销），改到筛选之外的状态卡片随之消失。全程不报数。「地图」是独立开关，进整库地图，再点回到文件夹。
+ * 改名是原地的（InlineTopicTitle）：点标题文字、或「⋯」菜单里的「重命名」，标题就地变输入框，回车保存；
+ * 同时只改一个（editingRel），搜索、切筛选、进地图都会收掉。改名成功不弹 toast，卡片一闪就够。
+ * 旧分组横幅在筛选行下方、栅格上方。
  *
- * 多选（主题首页批 2）：三种布局都能勾选（勾选框悬停出现、有选中时常驻；Cmd/Ctrl+点击切换、Shift+点击按当前布局渲染顺序选区间，
+ * 多选（主题首页批 2）：文件夹卡可勾选（勾选框悬停出现、有选中时常驻；Cmd/Ctrl+点击切换、Shift+点击按栅格渲染顺序选区间，
  * 已有选中时普通点击就是切换）。选中状态在这里：selected（rel，按插入顺序）+ anchor（上次点的那项，区间起点）。
  * 搜索、进地图、换知识库、按 Esc 都清空；批量操作做完也清空，操作条随之消失（改状态、看板多选拖拽放下、删除成功；
- * 删除弹窗点取消保留）；切布局保留；索引刷新后剔掉已不存在的。
+ * 删除弹窗点取消保留）；切筛选清空；索引刷新后剔掉已不存在的。
  * 有选中时底部浮出操作条（TopicsSelectionBar）：取消选择 / 改状态（handleSetStatusMany，撤销写回全部原文）/
  * 删除（同一个删除确认弹窗，多个主题时汇总计数：资料按整批删完后算，文档只计各自独占的；confirmDelete 逐个删、
- * 撤销恢复全部文件与固定位置）。看板拖一张已选中的卡片 = 拖全部选中项。除删除弹窗与删除 toast 外不报选了几个。
+ * 撤销恢复全部文件与固定位置）。除删除弹窗与删除 toast 外不报选了几个。
  *
  * 资料托盘与审查提示条已搬走：资料走侧栏「资料」，审查提示条在工作台首页（WorkbenchHomePage）。
  * 所有写盘都记人工编辑（markUserEdit），免得索引对账把自己的改动当成 AI 写的。
@@ -48,19 +47,16 @@ import {
   type LegacyGroup,
 } from '@/services/topics/legacyGroups';
 import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
 import { WikiRootPrompt, useWikiTree } from '@/components/wiki/WikiTabShared';
 import { KnowledgeMap } from '@/components/wiki/KnowledgeMap';
 import { useRelationMap } from '@/components/wiki/useRelationMap';
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
 import { TopicsFolders } from '@/components/topics/TopicsFolders';
-import { TopicsTable } from '@/components/topics/TopicsTable';
-import { TopicsBoard } from '@/components/topics/TopicsBoard';
-import { TopicsDisplayMenu, TopicsMapToggle } from '@/components/topics/TopicsDisplayMenu';
+import { HEADER_BTN, TopicsMapToggle, TopicsSortMenu, TopicsStatusFilter } from '@/components/topics/TopicsDisplayMenu';
 import { TopicsSelectionBar } from '@/components/topics/TopicsSelectionBar';
 import { useTopicsDisplay } from '@/components/topics/useTopicsDisplay';
-import type { TopicEntry, TopicGroupControls, TopicItemHandlers } from '@/components/topics/topicsLayout';
-import { compareTopics } from '@/services/topics/topicsDisplayPrefs';
+import type { TopicEntry, TopicItemHandlers } from '@/components/topics/topicsLayout';
+import { compareTopics, type TopicsFilter } from '@/services/topics/topicsDisplayPrefs';
 import { LegacyGroupsBanner } from '@/components/topics/LegacyGroupsBanner';
 import { DeleteTopicDialog, MigrateGroupsDialog, NewTopicDialog } from '@/components/topics/TopicDialogs';
 import { flashElement, truncateTitle } from '@/components/topics/topicVisuals';
@@ -94,8 +90,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenMaterials }: {
 
   const [mapOn, setMapOn] = useState(false);
   const [query, setQuery] = useState('');
-  const display = useTopicsDisplay();
-  const { prefs, update: updateDisplay, expand: expandGroup } = display;
+  const { prefs, update: updateDisplay } = useTopicsDisplay();
   const [creating, setCreating] = useState<QuestionStatus | null>(null);
   // 侧栏「置顶主题」旁的「+」：先切到这一页再请求新建，到了就开弹窗并消费掉
   const newTopicPending = useTopicsHomeRequestStore(st => st.newTopicPending);
@@ -153,10 +148,6 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenMaterials }: {
     setAnchor(rel);
   }, [anchor]);
 
-  const selectMany = useCallback((rels: string[], on: boolean) => {
-    setSelected(prev => (on ? [...prev, ...rels.filter(r => !prev.includes(r))] : prev.filter(r => !rels.includes(r))));
-  }, []);
-
   // 换知识库清空；索引刷新后剔掉已不存在的主题
   useEffect(() => { clearSelection(); }, [root, clearSelection]);
   useEffect(() => {
@@ -206,7 +197,8 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenMaterials }: {
       const rel = await createTopicFile(root, title, status, [], { intro });
       await refreshAll();
       setCreating(null);
-      expandGroup(status);
+      // 新主题不在当前筛选里就切回「全部」，一闪高亮才看得见
+      if (prefs.filter !== 'all' && prefs.filter !== status) updateDisplay({ filter: 'all' });
       toast(i18n.t('topics:home.created'), {
         action: {
           label: i18n.t('topics:undo'),
@@ -230,7 +222,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenMaterials }: {
       toast.error(e instanceof Error ? e.message : i18n.t('topics:errors.createTopicFailed'));
       return false;
     }
-  }, [root, refreshAll, flashCard, expandGroup]);
+  }, [root, refreshAll, flashCard, prefs.filter, updateDisplay]);
 
   // ── 改状态：只动页头 status 那一行，撤销 = 把改之前的原文写回去 ──
   // 批量：跳过已是该状态的，逐个读原文 → 写回，最后刷一次索引；部分失败时成功的保留、另报错。撤销 = 把所有原文写回
@@ -254,7 +246,6 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenMaterials }: {
     }
     if (done.length) {
       await refreshIndex().catch(() => {});
-      expandGroup(status);
       const restore = done;
       const message = todo.length === 1
         ? i18n.t('topics:home.statusChangedOne', { title: truncateTitle(todo[0].title, 14), status: STATUS_LABEL[status] })
@@ -283,7 +274,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenMaterials }: {
       const fallback = done.length ? i18n.t('topics:home.statusPartialFailed') : i18n.t('topics:home.statusFailed');
       toast.error(failure instanceof Error && !done.length ? failure.message : fallback);
     }
-  }, [root, refreshIndex, flashCard, expandGroup]);
+  }, [root, refreshIndex, flashCard]);
 
   const handleSetStatus = useCallback(
     (page: WikiPage, status: QuestionStatus) => handleSetStatusMany([page], status),
@@ -454,13 +445,14 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenMaterials }: {
           },
         },
       });
-      // i18n-exception: 状态值做 DOM 标记
-      flashElement(() => scrollRef.current?.querySelector('[data-topic-section="未解答"]'));
+      // 新建的都是待研究：当前筛选看不到就切回「全部」
+      // i18n-exception: 状态是落盘的 frontmatter 值
+      if (prefs.filter !== 'all' && prefs.filter !== '未解答') updateDisplay({ filter: 'all' });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : i18n.t('topics:home.migrateFailed'));
       await refreshAll().catch(() => {});
     }
-  }, [root, groups, unclassified, index, books, setMark, refreshAll]);
+  }, [root, groups, unclassified, index, books, setMark, refreshAll, prefs.filter, updateDisplay]);
 
   // ── 地图 ──
   const map = useRelationMap(index);
@@ -469,9 +461,17 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenMaterials }: {
   // ── 布局 ──
   const q = query.trim().toLowerCase();
   const visible = useMemo(() => entries
+    // i18n-exception: 缺省状态是落盘的 frontmatter 值
+    .filter(entry => prefs.filter === 'all' || (entry.page.status ?? '未解答') === prefs.filter)
     .filter(entry => !q || entry.page.title.toLowerCase().includes(q))
     .sort((a, b) => compareTopics(prefs.sort)(a.page, b.page)),
-  [entries, q, prefs.sort]);
+  [entries, q, prefs.filter, prefs.sort]);
+
+  const setFilter = useCallback((filter: TopicsFilter) => {
+    updateDisplay({ filter });
+    setEditingRel(null);
+    clearSelection();
+  }, [updateDisplay, clearSelection]);
 
   const handlers = useMemo<TopicItemHandlers>(() => ({
     onOpen: page => onOpenPage(page.rel),
@@ -481,8 +481,6 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenMaterials }: {
       else pinTopic(root, page.rel, page.title);
     },
     onSetStatus: (page, next) => void handleSetStatus(page, next),
-    // 只有看板拖已选中的卡片走这里：放下即清空选择
-    onSetStatusMany: (pages, next) => { clearSelection(); void handleSetStatusMany(pages, next); },
     onDelete: page => setDeleting([page]),
     editingRel,
     onStartRename: page => setEditingRel(page.rel),
@@ -492,20 +490,10 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenMaterials }: {
     selected: selectedSet,
     selecting,
     onSelect: selectTopic,
-    onSelectMany: selectMany,
   }), [
-    root, pinned, onOpenPage, handleSetStatus, handleSetStatusMany, editingRel, validateRename, renamePage,
-    selectedSet, selecting, selectTopic, selectMany, clearSelection,
+    root, pinned, onOpenPage, handleSetStatus, editingRel, validateRename, renamePage,
+    selectedSet, selecting, selectTopic,
   ]);
-
-  const groupControls = useMemo<TopicGroupControls>(() => ({
-    collapsed: prefs.collapsed,
-    onToggleGroup: display.toggleCollapsed,
-    onCreate: setCreating,
-  }), [prefs.collapsed, display.toggleCollapsed]);
-
-  // 看板占满剩余高度、列内各自滚动：滚动容器与主题区改成纵向 flex，看板吃掉剩下的高度（太矮时至少 420，整页才滚）
-  const boardOn = !!root && !mapOn && prefs.layout === 'board';
 
   // Esc 清空选择：有选中、没有弹窗 / 菜单开着、焦点不在输入框里才算
   const dialogOpen = creating !== null || deleting.length > 0 || migrateOpen;
@@ -526,13 +514,12 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenMaterials }: {
     <div className="relative flex h-full min-h-0 flex-col bg-background">
       {/* 不放页名（侧栏「主题」已高亮），控件行比其它页低 8px，和红绿灯错开、上方整条留给拖窗 */}
       <div data-tauri-drag-region="deep" className="h-3.5 shrink-0" />
-      <div ref={scrollRef} className={cn('min-h-0 flex-1 overflow-auto px-6', boardOn ? 'flex flex-col pb-6' : 'pb-[110px]')}>
-        {/* 顶上留白只放在滚动容器外的拖拽带里：滚动容器自己带 padding-top 时吸顶的分组条 / 表头会停在留白下沿，卡片从缝里透出来 */}
-        <section aria-label={t('home.title')} className={cn(boardOn && 'flex flex-1 flex-col')}>
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto px-6 pb-[110px]">
+        <section aria-label={t('home.title')}>
           <div data-tauri-drag-region="deep" className={ZONE_HEAD}>
             <h1 className="sr-only">{t('home.title')}</h1>
             {!mapOn && (
-              <label className="flex h-8 w-[220px] items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-muted-foreground">
+              <label className="flex h-7 w-[220px] items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-muted-foreground">
                 <Search aria-hidden="true" className="size-3" />
                 <input
                   value={query}
@@ -543,21 +530,14 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenMaterials }: {
                 />
               </label>
             )}
-            <TopicsDisplayMenu
-              prefs={prefs}
-              mapOn={mapOn}
-              onPickLayout={layout => { updateDisplay(() => ({ layout })); setMapOn(false); setEditingRel(null); }}
-              onSetGroup={group => updateDisplay(() => ({ group }))}
-              onSetSort={sort => updateDisplay(() => ({ sort }))}
-              onReset={display.reset}
-            />
-            <Button variant="outline" onClick={onOpenMaterials} className="h-8 gap-1.5 px-3 text-xs">
-              <Library className="size-3" />{t('home.materials')}
-            </Button>
+            {!mapOn && <TopicsSortMenu sort={prefs.sort} onSetSort={sort => updateDisplay({ sort })} />}
+            <button type="button" onClick={onOpenMaterials} className={HEADER_BTN}>
+              <Library aria-hidden="true" className="size-2.5 shrink-0" />{t('home.materials')}
+            </button>
             <TopicsMapToggle on={mapOn} onToggle={() => { setMapOn(on => !on); setEditingRel(null); clearSelection(); }} />
             <span className="flex-1" />
-            {/* i18n-exception: 状态是落盘的 frontmatter 值 */}
-            <Button disabled={!root} onClick={() => setCreating('未解答')} className="h-7 gap-1.5 px-3 text-xs">
+            {/* 筛着某个状态时新建默认就是该状态；i18n-exception: 状态是落盘的 frontmatter 值 */}
+            <Button disabled={!root} onClick={() => setCreating(prefs.filter === 'all' ? '未解答' : prefs.filter)} className="h-7 gap-1.5 px-3 text-xs">
               <Plus className="size-3" />{t('newTopic')}
             </Button>
           </div>
@@ -582,38 +562,17 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenMaterials }: {
             </div>
           ) : (
             <>
+              <TopicsStatusFilter value={prefs.filter} onChange={setFilter} />
               {showBanner && (
                 <LegacyGroupsBanner onPick={() => setMigrateOpen(true)} onDismiss={dismissBanner} />
               )}
-              {prefs.layout === 'board' ? (
-                <div className="flex min-h-[420px] flex-1 flex-col">
-                  <TopicsBoard
-                    entries={visible}
-                    searching={!!q}
-                    pinned={pinned}
-                    handlers={handlers}
-                    groups={groupControls}
-                  />
-                </div>
-              ) : prefs.layout === 'list' ? (
-                <TopicsTable
-                  entries={visible}
-                  searching={!!q}
-                  sort={prefs.sort}
-                  onSort={sort => updateDisplay(() => ({ sort }))}
-                  pinned={pinned}
-                  handlers={handlers}
-                />
-              ) : (
-                <TopicsFolders
-                  entries={visible}
-                  grouped={prefs.group === 'status'}
-                  searching={!!q}
-                  pinned={pinned}
-                  handlers={handlers}
-                  groups={groupControls}
-                />
-              )}
+              <TopicsFolders
+                entries={visible}
+                searching={!!q}
+                filtered={prefs.filter !== 'all'}
+                pinned={pinned}
+                handlers={handlers}
+              />
             </>
           )}
         </section>

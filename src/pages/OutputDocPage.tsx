@@ -34,6 +34,7 @@ import { buildNameIndex } from '@/services/wiki/pageView';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { cn } from '@/lib/utils';
 import { needsDragRegion } from '@/lib/platform';
+import { LoadingVeil } from '@/components/LoadingVeil';
 
 /** 顶栏那行状态：只报，不请用户动手 */
 const SAVE_LABEL = {
@@ -213,7 +214,7 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
 
       <div className="flex-1 min-h-0 overflow-hidden">
         {loading ? (
-          <div className="h-full flex items-center justify-center text-[13px] text-muted-foreground">{t('common.loading')}</div>
+          <div className="relative h-full"><LoadingVeil label={t('common.loading')} /></div>
         ) : error ? (
           <div className="h-full flex items-center justify-center text-[13px] text-muted-foreground">{error}</div>
         ) : page ? (

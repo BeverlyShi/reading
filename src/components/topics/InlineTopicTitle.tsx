@@ -1,5 +1,5 @@
 /**
- * InlineTopicTitle — 主题首页三种布局共用的「点名字原地改名」（照已验收原型：像表格单元格一样）。
+ * InlineTopicTitle — 主题首页文件夹卡的「点名字原地改名」（照已验收原型：像表格单元格一样）。
  *
  * 显示态：一个按钮包着标题文字，悬停出浅灰底 + 1px 内描边（负 margin 抵消内边距，文字不位移），点它进入编辑。
  * 编辑态：输入框原地替换，自动聚焦并全选；输入时实时校验（空 / 不合法 / 重名），有错红框 + 下方小字（绝对定位，不撑开布局）。
@@ -7,12 +7,10 @@
  * 失败显示错误留在编辑态，成功由父组件把 editing 置回 false。Esc 取消。
  * 失焦：有改动且合法 = 提交，有错或为空 = 静默还原，没改动 = 取消；提交中失焦不处理。
  * 编辑态的点击 / 按下 / 按键都不往外冒泡，免得触发行或卡片的打开、拖拽。
- *
- * OpenTopicButton：标题旁悬停才出现的「打开 ↗」小按钮（列表行用），是键盘可达的打开入口。
  */
 
 import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
-import { ArrowUpRight, Loader2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useTranslation } from 'react-i18next';
 
@@ -178,32 +176,5 @@ function TitleEditor({ title, validate, onCommit, onCancel, inputClassName, clas
         )}
       </span>
     </span>
-  );
-}
-
-/** 「打开 ↗」：悬停（由调用方的 group-hover 类控制）或键盘聚焦时显示 */
-export function OpenTopicButton({ title, onOpen, className }: {
-  title: string;
-  onOpen: () => void;
-  /** 一般传 `group-hover/row:opacity-100` 之类的显隐类 */
-  className?: string;
-}) {
-  const { t } = useTranslation('topics');
-  return (
-    <button
-      type="button"
-      aria-label={t('inlineTitle.openNamed', { title })}
-      onClick={event => {
-        event.stopPropagation();
-        onOpen();
-      }}
-      className={cn(
-        'inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md border border-border bg-background pr-1 pl-1.5 text-[11px] font-normal text-muted-foreground opacity-0 outline-hidden transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring',
-        className,
-      )}
-    >
-      {t('open')}
-      <ArrowUpRight aria-hidden="true" className="size-2.5" />
-    </button>
   );
 }

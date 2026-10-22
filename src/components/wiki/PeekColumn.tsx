@@ -22,6 +22,7 @@ import { ExternalWriteBar } from './DocCard';
 import { SAVE_LABEL, useWikiDocument } from './useWikiDocument';
 import { WikiEditor } from './WikiEditor';
 import { TYPE_META, typeDotClass } from './wikiVisuals';
+import { LoadingVeil } from '@/components/LoadingVeil';
 
 export function PeekColumn({ rel, page, names, className, readOnly = false, onFocusIn, onOpenPeek, onOpenBook, locate, onLocated }: {
   rel: string;
@@ -79,7 +80,7 @@ export function PeekColumn({ rel, page, names, className, readOnly = false, onFo
           </div>
           <div className="mt-3">
             {loading ? (
-              <div className="text-[11px] text-muted-foreground">{t('loading')}</div>
+              <div className="relative min-h-[120px]"><LoadingVeil label={t('loading')} /></div>
             ) : error ? (
               <div className="text-[11px] text-danger">{t('readFailed')}</div>
             ) : (

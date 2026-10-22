@@ -3,6 +3,7 @@ import { invoke, openUrl } from '@/platform';
 import { useTranslation } from 'react-i18next';
 import { isTauri } from '@/services/env';
 import { checkYouTubeEmbeddable } from '@/services/youtubeEmbed';
+import { LoadingVeil } from '@/components/LoadingVeil';
 
 export function YouTubePlayer({ videoId }: { videoId: string }) {
   const { t } = useTranslation('reader');
@@ -77,7 +78,9 @@ export function YouTubePlayer({ videoId }: { videoId: string }) {
           onError={() => setError(true)}
         />
       ) : (
-        <p role="status" className="text-[13px] text-muted-foreground">{t('youtube.loading')}</p>
+        <div className="relative aspect-video min-h-[200px] w-full overflow-hidden rounded-lg bg-muted/40">
+          <LoadingVeil label={t('youtube.loading')} />
+        </div>
       )}
       {!blocked && (
         <p className="mt-2 text-[11px] text-muted-foreground">
