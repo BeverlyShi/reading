@@ -394,9 +394,9 @@ export function FeedFilterBar({
   filters: FeedFilters;
   /** 有未看消息的源：来源筛选里给分类、源和按钮挂红点 */
   unseenFeeds: Set<string>;
-  /** 订阅源筛选按主题分组报组名（概览范围分组，主题范围不分） */
+  /** 来源筛选按分类分两级（全部范围分级，分类范围只有一组、平铺） */
   groupedFeeds: boolean;
-  /** 订阅源筛选的选项（feedTable.feedFilterOptions） */
+  /** 来源筛选的选项（feedTable.feedFilterOptions） */
   feedGroups: FeedOptionGroup[];
   itemDays: Set<number>;
   searchPlaceholder: string;

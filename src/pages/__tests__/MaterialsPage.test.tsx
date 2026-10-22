@@ -30,7 +30,7 @@ const state = vi.hoisted(() => ({
     listTree: vi.fn(),
   },
   handlers: {
-    onOpenWorkbenchHome: vi.fn(),
+    onOpenTopicsHome: vi.fn(),
     onOpenBook: vi.fn(),
     onImport: vi.fn(),
   },
@@ -125,7 +125,7 @@ describe('一张表', () => {
     expect(topicTrigger('c')).toHaveAccessibleName('所在主题：研究一，点击更换');
 
     fireEvent.click(within(screen.getByRole('navigation', { name: '资料导航' })).getByRole('button', { name: '主题' }));
-    expect(state.handlers.onOpenWorkbenchHome).toHaveBeenCalledOnce();
+    expect(state.handlers.onOpenTopicsHome).toHaveBeenCalledOnce();
   });
 
   it('行：未读蓝点、来源、日期；点标题与「阅读」都进整屏阅读', () => {

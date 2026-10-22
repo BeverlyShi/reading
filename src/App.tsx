@@ -492,7 +492,7 @@ function App() {
               {/* 资料列表：搜索、筛选、排序存在 materialsViewStore，进阅读器再返回时还在 */}
               {view.page === 'materials' && (
                 <MaterialsPage
-                  onOpenWorkbenchHome={() => void resetToTab('questions')}
+                  onOpenTopicsHome={() => void resetToTab('questions')}
                   onOpenBook={bookId => void openBookFromSidebar(bookId, 'materials')}
                   onImport={openImport}
                 />

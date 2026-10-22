@@ -2,8 +2,8 @@
  * FeedCitationView — 订阅条目出处角标（信息速递 · 批 2，PRD §3.4）。
  *
  * 正文里是一个上标序号（本篇第几个订阅角标，按文档顺序现算）。悬停 300ms 出浮层：
- * 源名 · 时间 / 条目标题 / 摘要两行；点角标或点浮层都在「订阅 › 动态」的标签栏里开这条原文（openFeedItemTab），
- * ⌘ 点后台开。浮层的开合口径见 useCitationPopover（只认悬停、角标看不见就收）。读速递、悬停都不改已看状态，打开原文才算看过。条目已删除（ignored）或查不到：
+ * 源名 · 时间 / 条目标题 / 摘要两行；点角标或点浮层都整页读这条原文（openFeedItemTab → App 的 openFeedItem；
+ * ⌘ 点的「后台开」标记还在传，但整页读用不上它）。浮层的开合口径见 useCitationPopover（只认悬停、角标看不见就收）。读速递、悬停都不改已看状态，打开原文才算看过。条目已删除（ignored）或查不到：
  * 角标置灰、浮层说「这条已删除」、不可点。
  */
 
@@ -61,7 +61,7 @@ export function FeedCitationView(props: NodeViewProps) {
   const loaded = useInboxStore(s => s.items);
   const feeds = useInboxStore(s => s.feeds);
   const { open, setOpen, close, triggerRef } = useCitationPopover();
-  // 任何一处开了原文标签（角标所在的速递随即被藏起来），开着的浮层都收掉
+  // 任何一处点了出处角标（随即整页去读原文），开着的浮层都收掉
   const tabRequest = useFeedTabRequestStore(s => s.request);
   useEffect(() => { if (tabRequest) close(); }, [tabRequest, close]);
   const [state, setState] = useState<Lookup>(() => {
