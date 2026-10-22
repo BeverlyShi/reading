@@ -10,6 +10,8 @@ import type { WikiEntry } from '@/services/wiki/wikiService';
  */
 interface WikiStore {
   root: string | null;
+  /** loadRoot 已读过一次设置（root 为 null 也算读过）：启动页据此判断「有没有知识库」已经定下来 */
+  rootLoaded: boolean;
   tree: WikiEntry[];
   /** 当前 wiki 页有未保存的编辑：侧栏换文件前要拿它弹一次确认（页面自身的返回按钮自查） */
   dirty: boolean;
@@ -27,6 +29,7 @@ interface WikiStore {
 
 export const useWikiStore = create<WikiStore>((set, get) => ({
   root: null,
+  rootLoaded: false,
   tree: [],
   dirty: false,
   lastExternalWrite: null,
@@ -34,7 +37,7 @@ export const useWikiStore = create<WikiStore>((set, get) => ({
 
   loadRoot: async () => {
     const root = await svc.getWikiRoot().catch(() => null);
-    set({ root });
+    set({ root, rootLoaded: true });
     if (root) await get().refreshTree();
   },
 

@@ -3,6 +3,7 @@ import { FileText } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { getContentRawText } from '@/services/contentRawService';
 import type { Book } from '@/types/book';
+import { LoadingVeil } from '@/components/LoadingVeil';
 
 interface PlainTextReaderProps {
   book: Book;
@@ -58,8 +59,8 @@ export function PlainTextReader({ book }: PlainTextReaderProps) {
         </div>
 
         {loading ? (
-          <div className="flex min-h-[260px] items-center justify-center text-[13px] text-muted-foreground">
-            {t('plainText.loading')}
+          <div className="relative min-h-[260px]">
+            <LoadingVeil label={t('plainText.loading')} />
           </div>
         ) : paragraphs.length > 0 ? (
           <div

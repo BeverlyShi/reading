@@ -175,6 +175,17 @@ CSS 变量定义在 `src/App.css`（`:root` 浅色 / `.dark` 深色），经 `@t
 - 可访问性红线：循环动画必须带 `prefers-reduced-motion` 降级。
 - 节奏：呼吸 1.8s / 流光 4s。
 
+### 6.1 加载（2026-10-22，照原型「加载遮罩」方案 A）
+
+- **启动页**：`index.html` 里的 `#boot-splash`，React 挂载前就画好（窗口 `backgroundColor` 同为白，`ready-to-show` 第一帧就是它）：
+  白底居中，40px `bg-muted` 圆角 10 的图标块（lucide `BookOpen` 造型）+ 13px / 600 应用名，下面三个 5px 灰点轮流呼吸（1.2s，相位差 .15s）+ 12px 灰字「正在打开知识库…」。
+  文案按界面语言换（`public/boot-splash.js`，打包后 CSP 不许内联脚本）。`BootSplash` 等根目录读过、书库读完、该根索引建好（失败也算）后淡出 320ms 并删掉节点，最多等 8 秒。
+- **区域加载**：一律用 `LoadingVeil`（`components/LoadingVeil.tsx`），盖在正在加载的那块区域上（父元素 `relative`）：
+  `bg-background/60` + `backdrop-blur-[8px]`，中间三个呼吸点 + 12px 灰字（默认「正在加载…」，各处可传自己的文案）。只盖加载的那块，侧栏不盖。
+  加载 200ms 内不出白层（只留读屏文字），过了才 180ms 淡入；收起 180ms 淡出。`prefers-reduced-motion` 下点静止、不淡入淡出。
+  已接入：PDF / 文章 / 纯文本 / YouTube 播放器、主题页正文、旧版输出页、转写时间块、速递文档、wiki 文档卡与侧栏速览、订阅列表首次加载（原骨架条）。
+- **不用遮罩的**：按钮里、行内、气泡里的小加载（导入、订阅、翻译、改名、助手「正在思考…」）保持小转圈 / 闪字；EPUB 打开时的封面遮罩（`CoverLoading`）与知识库地图左上角的进度浮条照旧。
+
 ## 7. 待办与状态
 
 - ✅ 功能色/类型色 v1.1 定稿（PR #420）

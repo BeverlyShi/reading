@@ -36,6 +36,7 @@ import { markUserEdit } from '@/services/wiki/pageAttribution';
 import type { WikiNameIndex } from '@/services/wiki/pageView';
 import { useInboxStore } from '@/stores/inboxStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
+import { LoadingVeil } from '@/components/LoadingVeil';
 
 const EDITOR_FLOW = '[&_[data-slot=wiki-editor]]:h-auto [&_[data-slot=wiki-editor]]:overflow-visible [&_[data-slot=wiki-editor]]:p-0';
 const SAVE_DELAY = 800;
@@ -222,7 +223,7 @@ export function DigestDocument({
 
   let content;
   if (loading && !doc) {
-    content = <div className="text-xs text-muted-foreground">{t('document.loading')}</div>;
+    content = <div className="relative min-h-[240px]"><LoadingVeil label={t('document.loading')} /></div>;
   } else if (!doc) {
     content = !dates.length ? (
       <Notice text={t('document.neverGenerated')} action={{ label: t('document.enable'), onClick: onStart, solid: true }} />

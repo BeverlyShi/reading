@@ -30,7 +30,6 @@ import { useTranslation } from 'react-i18next';
 import { CheckCheck, Plus, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { Breadcrumb } from '@/components/Breadcrumb';
 import { Button } from '@/components/ui/button';
-import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { getAdjacentItemIds } from '@/services/feed/adjacentItems';
 import {
@@ -48,6 +47,7 @@ import { FeedBulkBar, FeedItemBulkBar } from './FeedBulkBar';
 import { markItemsSeen, unsubscribeFeeds } from './feedActions';
 import { useRowSelection } from './useRowSelection';
 import { useBackShortcut } from '@/hooks/useBackShortcut';
+import { LoadingVeil } from '@/components/LoadingVeil';
 
 /** 工具条右侧的 ghost 按钮（「当前全部已看」）：无边框，悬停出浅底 */
 const TOOL_BTN = 'h-7 gap-1.5 rounded-md px-2.5 text-xs font-normal';
@@ -82,16 +82,11 @@ function BackToTopButton({ scrollRoot, lifted }: { scrollRoot: HTMLElement | nul
   );
 }
 
+/** 订阅列表首次加载：统一的加载遮罩（原先是三行骨架条） */
 function LoadingTable() {
   return (
-    <div className="space-y-3 rounded-xl border border-border p-4">
-      {[0, 1, 2].map(i => (
-        <div key={i} className="flex items-center gap-3">
-          <Skeleton className="size-5 shrink-0 rounded-sm" />
-          <Skeleton className="h-3.5 w-40" />
-          <Skeleton className="h-3.5 flex-1" />
-        </div>
-      ))}
+    <div className="relative min-h-[240px]">
+      <LoadingVeil />
     </div>
   );
 }

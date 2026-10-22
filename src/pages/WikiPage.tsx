@@ -64,6 +64,7 @@ import { DeleteMaterialDialog } from '@/components/materials/DeleteMaterialDialo
 import { DeleteOutputDialog, DeleteTopicDialog, RenameTopicDialog } from '@/components/topics/TopicDialogs';
 import { TopicWorkspaceHeader } from '@/components/topics/TopicWorkspaceHeader';
 import { truncateTitle } from '@/components/topics/topicVisuals';
+import { LoadingVeil } from '@/components/LoadingVeil';
 
 /**
  * 编辑器外面这一薄层只为拿到「开预览栏」：节点在 WikiPage 里构造，却渲染在 WikiPageShell 的
@@ -768,7 +769,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
 
       <div className="flex-1 min-h-0 overflow-hidden">
         {loading ? (
-          <div className="h-full flex items-center justify-center text-[13px] text-muted-foreground">{t('topic.reading')}</div>
+          <div className="relative h-full"><LoadingVeil label={t('topic.reading')} /></div>
         ) : error ? (
           <div className="h-full flex items-center justify-center text-[13px] text-muted-foreground">{error}</div>
         ) : source ? (

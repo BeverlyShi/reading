@@ -39,6 +39,7 @@ import { AppSidebar, SIDEBAR_WIDTH, SIDEBAR_WIDTH_ICON, type TabKey } from '@/co
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
 import { useUpdateStore } from '@/stores/updateStore';
 import { AppTopBar } from '@/components/AppTopBar';
+import { BootSplash } from '@/components/BootSplash';
 import { BranchSwitcher } from '@/components/dev/BranchSwitcher';
 import { initExtensionImportListener } from '@/services/extensionImportService';
 import { initMcpBridgeListener } from '@/services/mcpBridgeService';
@@ -440,6 +441,7 @@ function App() {
 
   return (
     <>
+      <BootSplash />
       <Fragment key={i18n.language}>
         <SidebarProvider
           open={sidebarOpen}

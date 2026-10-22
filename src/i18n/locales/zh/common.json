@@ -4,6 +4,7 @@
   },
   "save": "保存",
   "saving": "保存中",
+  "loading": "正在加载…",
   "cancel": "取消",
   "copy": "复制",
   "required": "必填",

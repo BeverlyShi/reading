@@ -45,6 +45,7 @@ import { ReviewDirtyBar } from './ReviewAnnotation';
 import { CollapsibleOutline } from './TopicDocumentOutline';
 import { SAVE_LABEL, useWikiDocument } from './useWikiDocument';
 import { WikiEditor } from './WikiEditor';
+import { LoadingVeil } from '@/components/LoadingVeil';
 
 /** 标题框：平时看着就是 h1，聚焦时底色轻轻一提 */
 const TITLE_INPUT = cn(
@@ -317,7 +318,7 @@ export function WikiDocCard({
             />
           )}
           {loading ? (
-            <div className="text-xs text-muted-foreground">{t('loading')}</div>
+            <div className="relative min-h-[120px]"><LoadingVeil label={t('loading')} /></div>
           ) : error ? (
             <div className="text-xs text-danger">{t('readFailed')}</div>
           ) : (
