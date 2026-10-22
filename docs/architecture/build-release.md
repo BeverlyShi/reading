@@ -39,7 +39,7 @@ pnpm tsc                    # 类型检查（根 + core / mcp / agent / desktop 
    原生模块（钥匙串、分词）、electron-updater、Pi 不打进去，运行时从 node_modules 加载。
 3. `scripts/stage.mjs mac|win`：在 `packages/desktop/build/` 摆 staging 目录——`build/app/`（package.json、`dist/`、
    界面 `renderer/`、npm 在干净目录里装的运行时 node_modules，绕开 pnpm 软链；Mac 原生包 x64 / arm64 两套都装）、
-   `build/resources/`（`skills/` 与 ripgrep `bin/rg`，Mac 用 lipo 合成 universal）。
+   `build/resources/`（`pi-config/` = 助手配置目录 `packages/agent/.pi`，与 ripgrep `bin/rg`，Mac 用 lipo 合成 universal）。
 4. `scripts/pack.mjs mac|win`：去掉 pnpm 的环境变量后跑 electron-builder（配置 `packages/desktop/electron-builder.yml`），
    产物落 `packages/desktop/release/`（gitignore，`build/` 同样不入库）。
 
@@ -100,4 +100,4 @@ Mac 是 ad-hoc 签名（`identity: "-"`，没有 Apple 开发者账号，未公�
 - 打包失败：按 dist 的四步逐个看——界面 `pnpm build`、主进程 `build.mjs`、`stage.mjs`（npm 安装 / ripgrep 下载 / lipo）、
   electron-builder 输出。
 - 打包后的 app 白屏或资源 404：看 `app://` 协议是否指向 app 内的 `renderer/`（`protocol.ts`），以及 CSP 是否拦了资源。
-- 打包后功能不可用（助手起不来、grep 不可用）：看 `extraResources` 的 `skills/`、`bin/rg` 是否在包里，原生 `.node` 是否在 asar 外。
+- 打包后功能不可用（助手起不来、grep 不可用）：看 `extraResources` 的 `pi-config/`、`bin/rg` 是否在包里，原生 `.node` 是否在 asar 外。

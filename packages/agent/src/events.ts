@@ -9,7 +9,7 @@ import type { AgentSessionEvent } from '@earendil-works/pi-coding-agent';
 
 import type { WenjiErrorKind, WenjiEvent } from '@reading/core/agent';
 
-import type { WenjiToolDetails } from './tools.js';
+import type { WenjiToolDetails } from './tools/tools.js';
 
 export type { WenjiErrorKind, WenjiEvent };
 

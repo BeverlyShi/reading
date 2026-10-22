@@ -7,7 +7,7 @@
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 
-import type { Lang } from './prompt.js';
+import type { Lang } from '../prompt.js';
 
 import type { AskAnswer, AskQuestion } from '@reading/core/agent';
 

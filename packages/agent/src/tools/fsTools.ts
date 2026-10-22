@@ -21,7 +21,7 @@ import type {
   ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
 
-import { isReadable } from './guard.js';
+import { isReadable } from '../extensions/guard.js';
 
 export interface FsToolFactories {
   createReadToolDefinition: typeof CreateRead;

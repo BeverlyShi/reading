@@ -24,7 +24,7 @@ const HOST_ENTRY = app.isPackaged
   : path.resolve(__dirname, '../../agent/bin/wenji-agent-host.js');
 
 /**
- * 打包后随包的资源：skills 目录交给子进程（WENJI_SKILLS_DIR），bin/（rg）放到子进程 PATH 最前面，
+ * 打包后随包的资源：助手配置目录（提示词、设置、skill）交给子进程（WENJI_PI_DIR），bin/（rg）放到子进程 PATH 最前面，
  * 助手的 grep 工具和 Pi 都从 PATH 找 rg。Windows 上环境变量名可能是 Path，沿用原来的键名
  */
 function packagedEnv(): Record<string, string> {
@@ -32,7 +32,7 @@ function packagedEnv(): Record<string, string> {
   const pathKey = Object.keys(process.env).find(k => k.toUpperCase() === 'PATH') ?? 'PATH';
   const bin = path.join(process.resourcesPath, 'bin');
   return {
-    WENJI_SKILLS_DIR: path.join(process.resourcesPath, 'skills'),
+    WENJI_PI_DIR: path.join(process.resourcesPath, 'pi-config'),
     [pathKey]: [bin, process.env[pathKey]].filter(Boolean).join(path.delimiter),
   };
 }

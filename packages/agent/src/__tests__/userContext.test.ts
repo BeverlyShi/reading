@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatUserContext } from '../userContext.js';
+import { formatUserContext } from '../extensions/userContext.js';
 
 describe('formatUserContext：每轮附的一行「用户在哪」', () => {
   it('app 没开、没有现场时不附', () => {

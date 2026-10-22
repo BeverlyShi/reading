@@ -30,8 +30,8 @@ files:
   - "!package-lock.json"
 
 extraResources:
-  - from: build/resources/skills
-    to: skills
+  - from: build/resources/pi-config
+    to: pi-config
   - from: build/resources/bin
     to: bin
 

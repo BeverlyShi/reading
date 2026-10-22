@@ -2,7 +2,7 @@
  * skills.ts — 评测台里模拟「装了插件」的 skill 体验（批 4）。
  *
  * 插件里的 skill 在 Claude 那边是这样用的：系统提示里只列每个 skill 的名字与一句 description，模型觉得
- * 用得上时自己去读整份 SKILL.md。这里照搬：plugin/skills/<名字>/SKILL.md 读进来，名字与 description
+ * 用得上时自己去读整份 SKILL.md。这里照搬：packages/agent/.pi/skills/<名字>/SKILL.md（助手与插件共用的那份）读进来，名字与 description
  * 进系统提示，另加一件 `skill` 工具（参数 name）回整份正文。读不读由模型决定，Phoenix 里能看到它
  * 有没有去读——这正是要测的。
  */
@@ -14,8 +14,8 @@ import { fileURLToPath } from 'node:url';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { Type } from 'typebox';
 
-/** 插件目录：本文件在 packages/mcp/src/eval/ */
-export const PLUGIN_SKILLS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../plugin/skills');
+/** 助手配置目录里的 skill（插件打包也从这里取）：本文件在 packages/mcp/src/eval/ */
+export const PLUGIN_SKILLS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../../../agent/.pi/skills');
 
 /** 评测台加的那件读 skill 的工具名 */
 export const SKILL_TOOL = 'skill';

@@ -10,7 +10,7 @@ import type { AppContext } from '@reading/core/tools';
 import type { DispatchPorts } from '@reading/mcp/dispatch';
 import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
 
-import type { Lang } from './prompt.js';
+import type { Lang } from '../prompt.js';
 
 export const USER_CONTEXT_TYPE = 'wenji_user_context';
 

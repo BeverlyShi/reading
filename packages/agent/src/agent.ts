@@ -11,35 +11,31 @@
 import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join, resolve } from 'node:path';
 
 import type { AgentSession, ExtensionFactory, ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { formatAttachmentBlock, formatQuoteBlock, type AgentAttachment, type AgentQuote } from '@reading/core/agent';
 import type { DispatchPorts } from '@reading/mcp/dispatch';
 
-import { askUserTool, type AskAnswer, type AskQuestion } from './askUser.js';
+import { readPiSettings, skillsDir as piSkillsDir } from './config.js';
 import { translateEvent, type WenjiEvent } from './events.js';
-import { createFsTools, hasRipgrep } from './fsTools.js';
-import { guardExtension, isInside, type SessionMode } from './guard.js';
+import { guardExtension, isInside, type SessionMode } from './extensions/guard.js';
+import { appContextSource, userContextExtension, type UserContextSource } from './extensions/userContext.js';
 import { DEFAULT_MODEL, MissingApiKeyError, MODEL_IDS, PROVIDER, readDeepseekKey, type WenjiModelId } from './models.js';
 import { attachmentsDir, piAgentDir, sessionsDir } from './paths.js';
 import { systemPrompt, type Lang } from './prompt.js';
-import { createWenjiTools, type ToolOverride } from './tools.js';
-import { appContextSource, userContextExtension, type UserContextSource } from './userContext.js';
+import { askUserTool, type AskAnswer, type AskQuestion } from './tools/askUser.js';
+import { createFsTools, hasRipgrep } from './tools/fsTools.js';
+import { createWenjiTools, type ToolOverride } from './tools/tools.js';
 
 type PiModule = typeof import('@earendil-works/pi-coding-agent');
 
-/**
- * 插件里的两本 skill（速递、交互模块）。打包后的 app 由主进程用 WENJI_SKILLS_DIR 指到随包的 resources/skills；
- * 没设时按源码位置找（本文件在 packages/agent/src/）
- */
-export const DEFAULT_SKILLS_DIR = process.env.WENJI_SKILLS_DIR?.trim()
-  || resolve(dirname(fileURLToPath(import.meta.url)), '../../../plugin/skills');
+/** 配置目录 .pi/skills 里的 skill（速递、交互模块，插件打包也从这里取）；目录怎么找见 config.ts */
+export const DEFAULT_SKILLS_DIR = piSkillsDir();
 
 /** 上下文到这么多 token 就自动整理（两个模型窗口都是 100 万，太长又慢又贵，回答也会变差） */
 export const COMPACT_AT_TOKENS = 100_000;
-/** 整理时保留最近这么多 token 的原文 */
+/** 整理时保留最近这么多 token 的原文。实际生效的是 .pi/settings.json 里的 keepRecentTokens，两边由测试钉成一致 */
 export const KEEP_RECENT_TOKENS = 20_000;
 
 export type ThinkingLevel = 'off' | 'low' | 'high' | 'max';
@@ -176,9 +172,10 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
       const window = runtime.getModel(PROVIDER, id)?.contextWindow ?? 1_000_000;
       return [`${PROVIDER}/${id}`, { reserveTokens: Math.max(window - COMPACT_AT_TOKENS, 16_384) }];
     }));
+    const piSettings = readPiSettings();
     const settingsManager = pi.SettingsManager.inMemory({
-      compaction: { enabled: true, keepRecentTokens: KEEP_RECENT_TOKENS, modelOverrides },
-      retry: { enabled: true, maxRetries: 3 },
+      ...piSettings,
+      compaction: { ...piSettings.compaction, modelOverrides },
     });
 
     const mode = opts.mode ?? 'chat';

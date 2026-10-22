@@ -86,7 +86,7 @@ export type ToolDefLayout = 'mcp' | 'split';
  * 五件统一显式选档：`action` 必传、固定列表；某个 action 用不上的参数传了就忽略，并在返回里注明。
  * get_app_context 只有一个动作，不带 action、也没有参数。
  *
- * 写作规范不进工具说明：速递写作规范、交互模块写作规范做成 skill（随插件发，见 plugin/skills/），
+ * 写作规范不进工具说明：速递写作规范、交互模块写作规范做成 skill（助手与插件共用，见 packages/agent/.pi/skills/），
  * edit_page 只在新建速递、新建模块那两条各提一次名字；没有 skill 的客户端靠写入检查退回的提示改。
  *
  * 读两件（check_feeds / browse_topics）不写数据（check_feeds read 默认标已看除外），在无头侧本地查库，app 关着也能用；

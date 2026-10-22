@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { anchorOf, pageChangesOf } from '../tools.js';
+import { anchorOf, pageChangesOf } from '../tools/tools.js';
 
 describe('pageChangesOf：从工具结果认出页面变化（给页面卡片用）', () => {
   it('edit_page 新建 / 修改 / 删除', () => {
