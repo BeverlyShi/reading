@@ -59,11 +59,15 @@ describe('插件清单', () => {
 
 describe('交互模块 skill ↔ 模块运行时', () => {
   const { body } = splitSkill(skill('interactive-modules'));
+  const extra = (name: string) => readFileSync(join(SKILLS, 'interactive-modules', name), 'utf8');
+  const components = extra('components.md');
+  const examples = extra('examples.md');
 
-  /** 「只能 import 这些」下面那串列表：`- 路径：说明`，「其余…」两行是顿号分隔的一串路径 */
+  /** components.md「只能 import 这些」下面那串列表：`- 路径：说明`，「其余…」两行是顿号分隔的一串路径；列表到空行为止 */
   function listedImports(): string[] {
-    const start = body.indexOf('只能 import 这些');
-    const block = body.slice(start, body.indexOf('\n4. ', start));
+    const start = components.indexOf('只能 import 这些');
+    const end = components.indexOf('\n\n', components.indexOf('\n   - ', start));
+    const block = components.slice(start, end === -1 ? undefined : end);
     const out: string[] = [];
     for (const line of block.split('\n')) {
       const item = /^\s+- ([^：]+)：(.*)$/.exec(line);
@@ -74,6 +78,11 @@ describe('交互模块 skill ↔ 模块运行时', () => {
     return out;
   }
 
+  it('SKILL.md 指向两份附属文件，两份都在', () => {
+    expect(body).toContain('components.md');
+    expect(body).toContain('examples.md');
+  });
+
   it('列出的 import 清单与 MODULE_ALLOWED_IMPORTS 完全一致', () => {
     const listed = listedImports();
     expect(new Set(listed).size).toBe(listed.length);
@@ -81,9 +90,10 @@ describe('交互模块 skill ↔ 模块运行时', () => {
   });
 
   it('范例代码都过得了写入前的编译检查', async () => {
-    const examples = [...body.matchAll(/```tsx\n([\s\S]*?)\n```/g)].map(match => match[1]);
-    expect(examples).toHaveLength(2);
-    for (const code of examples) expect(await checkModuleSource('react', code)).toEqual([]);
+    const blocks = (text: string) => [...text.matchAll(/```tsx\n([\s\S]*?)\n```/g)].map(match => match[1]);
+    expect(blocks(components).length).toBeGreaterThanOrEqual(9);
+    expect(blocks(examples)).toHaveLength(3);
+    for (const code of [...blocks(components), ...blocks(examples)]) expect(await checkModuleSource('react', code)).toEqual([]);
   });
 
   it('提到的状态上限与 EditableText / useModuleState 写法在', () => {
