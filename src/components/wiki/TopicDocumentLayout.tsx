@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
-import { DOC, DOC_CARD, OUTLINE_ASIDE, outlineGrid } from './DocCard';
+import { DOC, DOC_CARD, OUTLINE_ASIDE, OUTLINE_OPEN_CARD, outlineGrid } from './DocCard';
 import { CollapsibleOutline, TopicDocumentOutline } from './TopicDocumentOutline';
 
 /**
@@ -28,7 +28,7 @@ export function TopicDocumentLayout({ header, scrollRef, compact, outline, child
 
   if (outline !== undefined) {
     const card = (
-      <div data-doc-card="" className={DOC_CARD}>
+      <div data-doc-card="" className={cn(DOC_CARD, outline?.open && OUTLINE_OPEN_CARD)}>
         {header}
         <div
           ref={setBody}
