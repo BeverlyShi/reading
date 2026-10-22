@@ -30,6 +30,27 @@ describe('模块运行环境', () => {
     expect(revokeObjectURL).toHaveBeenCalledTimes(createObjectURL.mock.calls.length);
   });
 
+  it('React 模块需要图表时，chart.js 排在 react.js 之后、模块代码之前，并进 script-src', () => {
+    const blobs: string[] = [];
+    vi.stubGlobal('Blob', class { constructor(parts: string[]) { blobs.push(parts.join('')); } });
+    vi.stubGlobal('URL', class extends URL { static createObjectURL = () => 'blob:test'; static revokeObjectURL = () => {}; });
+    const page = (runtimes: string[]) => {
+      createModuleRuntime('', 'token', {}, { code: 'run()', css: '', runtimes }).dispose();
+      return new DOMParser().parseFromString(blobs[blobs.length - 1], 'text/html');
+    };
+    const withChart = page(['chart']);
+    const sources = [...withChart.querySelectorAll('script')].map(script => script.dataset.source ?? script.src);
+    const react = sources.findIndex(src => src.endsWith('/module-runtime/react.js'));
+    const chart = sources.findIndex(src => src.endsWith('/module-runtime/chart.js'));
+    expect(react).toBeGreaterThanOrEqual(0);
+    expect(chart).toBeGreaterThan(react);
+    expect(sources.indexOf('run()')).toBeGreaterThan(chart);
+    expect(withChart.querySelector('meta[http-equiv]')?.getAttribute('content')).toContain('/module-runtime/chart.js');
+    const plain = page([]);
+    expect(plain.querySelector('script[src$="/module-runtime/chart.js"]')).toBeNull();
+    expect(plain.querySelector('meta[http-equiv]')?.getAttribute('content')).not.toContain('chart.js');
+  });
+
   it.each(['<script src="https://example.com/a.js"></script>', '<script type="module">import "x"</script>', '<button onclick="alert(1)">点</button>', '<a href="javascript:alert(1)">点</a>'])('对不支持的脚本提供明确错误：%s', html => {
     expect(() => validateModuleHtml(html)).toThrow();
   });

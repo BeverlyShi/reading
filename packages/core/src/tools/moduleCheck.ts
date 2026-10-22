@@ -1,5 +1,6 @@
 /**
- * tools/moduleCheck.ts — 自定义模块源码写入前的编译检查，只给 MCP 写入用（edit_page）。
+ * tools/moduleCheck.ts — 自定义模块源码写入前的编译检查，给 MCP 写入用（edit_page）；app 编译模块时也借
+ * moduleImportPaths 判断要加载哪些按需运行时。
  *
  * react：用与 app 相同的 sucrase 参数转换一遍，语法错带行列；import / export-from / require 的路径逐个对
  * MODULE_ALLOWED_IMPORTS，动态 import()、远程 URL、CSS、相对路径各自报；照 sandbox 的规则判有没有可显示的
@@ -229,6 +230,12 @@ function importIssue(ref: ImportRef): ModuleCheckKind | null {
   if (/\.(css|scss|sass|less|styl)(\?.*)?$/i.test(path)) return 'css-import';
   if (/^\.{0,2}\//.test(path)) return 'relative-import';
   return MODULE_ALLOWED_IMPORTS.includes(path) ? null : 'import-not-allowed';
+}
+
+/** 源码里静态 import / export-from / require 的路径（不含 import type）；源码有语法错误时由词法阶段抛出 */
+export async function moduleImportPaths(source: string): Promise<string[]> {
+  const { getFormattedTokens } = await import('sucrase');
+  return scanTokens(tokenize(source, getFormattedTokens)).imports.filter(ref => !ref.dynamic).map(ref => ref.path);
 }
 
 async function checkReact(source: string): Promise<ModuleCheckIssue[]> {

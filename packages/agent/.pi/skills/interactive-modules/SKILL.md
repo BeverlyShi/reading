@@ -40,9 +40,18 @@ description: 在 Reading 的页面里做交互模块时用。用户要在总结�
    - @/lib/module-state：useModuleState，见下
    - @/components/ui/editable-text：EditableText，见下
    - @/components/reui/timeline：Timeline、TimelineItem、TimelineHeader、TimelineDate、TimelineTitle、TimelineIndicator、TimelineSeparator、TimelineContent
+   - recharts：图表，BarChart、LineChart、AreaChart、PieChart、RadarChart、RadialBarChart、ScatterChart、ComposedChart 及 Bar、Line、Area、Pie、Radar、XAxis、YAxis、CartesianGrid、PolarGrid、Cell 等
+   - @/components/ui/chart：ChartContainer、ChartTooltip、ChartTooltipContent、ChartLegend、ChartLegendContent，类型 ChartConfig（配色与图例文字）
+   - @/components/ui/table：Table、TableHeader、TableBody、TableFooter、TableRow、TableHead、TableCell、TableCaption
    - @/components/ui/button：Button（variant: default / outline / secondary / ghost / destructive / link；size: sm / default / lg / icon）
    - @/components/ui/card：Card、CardHeader、CardTitle、CardDescription、CardContent、CardFooter
    - @/components/ui/badge：Badge
+   - @/components/ui/tabs：Tabs、TabsList、TabsTrigger、TabsContent
+   - @/components/ui/accordion：Accordion、AccordionItem、AccordionTrigger、AccordionContent
+   - @/components/ui/toggle：Toggle
+   - @/components/ui/toggle-group：ToggleGroup、ToggleGroupItem
+   - @/components/ui/alert：Alert、AlertTitle、AlertDescription、AlertAction
+   - @/components/reui/stepper：Stepper、StepperNav、StepperItem、StepperTrigger、StepperIndicator、StepperSeparator、StepperTitle、StepperDescription、StepperPanel、StepperContent
    - @/components/ui/progress：Progress（value 0–100）
    - @/components/ui/collapsible：Collapsible、CollapsibleTrigger、CollapsibleContent
    - @/components/ui/tooltip：Tooltip、TooltipTrigger、TooltipContent、TooltipProvider

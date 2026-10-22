@@ -21,7 +21,7 @@ function parseModule(html: string): Document {
 export function validateModuleHtml(html: string): void { parseModule(html); }
 
 /** blob 文档继承宿主 CSP；宿主只需允许 blob 脚本，不需要 unsafe-inline/eval。 */
-export function createModuleRuntime(html: string, token: string, initialState: ModuleState, reactModule?: { code: string; css: string }, texts: ModuleTexts = {}) {
+export function createModuleRuntime(html: string, token: string, initialState: ModuleState, reactModule?: { code: string; css: string; runtimes?: readonly string[] }, texts: ModuleTexts = {}) {
   const doc = parseModule(html);
   const urls: string[] = [];
   const blobUrl = (source: string, type: string) => {
@@ -33,7 +33,9 @@ export function createModuleRuntime(html: string, token: string, initialState: M
     // 禁止作者替换策略、基址、刷新或嵌入其他文档。
     doc.querySelectorAll('meta, base, iframe, frame, frameset, object, embed, link').forEach(element => element.remove());
     const scriptUrl = new URL(bridgeUrl, window.location.href).href;
-    const reactUrl = new URL('/module-runtime/react.js', window.location.href).href;
+    const runtimeUrl = (name: string) => new URL(`/module-runtime/${name}.js`, window.location.href).href;
+    const reactUrl = runtimeUrl('react');
+    const extraUrls = (reactModule?.runtimes ?? []).map(runtimeUrl);
     for (const script of doc.querySelectorAll('script')) {
       if (script.type === 'application/json') continue;
       const runner = doc.createElement('script');
@@ -43,7 +45,7 @@ export function createModuleRuntime(html: string, token: string, initialState: M
     }
     const policy = doc.createElement('meta');
     policy.httpEquiv = 'Content-Security-Policy';
-    policy.content = `default-src 'none'; script-src ${scriptUrl} ${reactModule ? reactUrl : ''} blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'`;
+    policy.content = `default-src 'none'; script-src ${scriptUrl} ${reactModule ? [reactUrl, ...extraUrls].join(' ') : ''} blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'`;
     const charset = doc.createElement('meta');
     charset.setAttribute('charset', 'utf-8');
     const style = doc.createElement('style');
@@ -61,6 +63,11 @@ export function createModuleRuntime(html: string, token: string, initialState: M
       const styles = doc.createElement('style');
       styles.textContent = reactModule.css;
       doc.head.append(styles, library);
+      for (const url of extraUrls) {
+        const extra = doc.createElement('script');
+        extra.src = url;
+        doc.head.append(extra);
+      }
       const root = doc.createElement('div');
       root.id = 'reading-module-root';
       const runner = doc.createElement('script');

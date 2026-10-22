@@ -86,7 +86,7 @@ export function InteractiveModuleFrame({ html, format = 'html', code = '', title
       setLoading(false);
       setError(cause instanceof Error ? cause.message : i18n.t('editor:module.loadFailed'));
     };
-    const start = (compiled?: { code: string; css: string }) => {
+    const start = (compiled?: { code: string; css: string; runtimes: string[] }) => {
       if (!active) return;
       runtime = createModuleRuntime(format === 'react' ? '' : html, token, initialState, compiled, current.current.texts);
       element.src = runtime.url;

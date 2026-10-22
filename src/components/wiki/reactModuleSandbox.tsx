@@ -7,6 +7,13 @@ import * as Icons from 'lucide-react';
 import * as Button from '@/components/ui/button';
 import * as Card from '@/components/ui/card';
 import * as Badge from '@/components/ui/badge';
+import * as Table from '@/components/ui/table';
+import * as Tabs from '@/components/ui/tabs';
+import * as Accordion from '@/components/ui/accordion';
+import * as Toggle from '@/components/ui/toggle';
+import * as ToggleGroup from '@/components/ui/toggle-group';
+import * as Alert from '@/components/ui/alert';
+import * as Stepper from '@/components/reui/stepper';
 import * as Input from '@/components/ui/input';
 import * as Dialog from '@/components/ui/dialog';
 import * as AlertDialog from '@/components/ui/alert-dialog';
@@ -32,6 +39,7 @@ import { editableTimeline } from './editableModuleTimeline';
 import { EditableText, sandboxTexts } from './ModuleEditableText';
 import * as Utils from '@/lib/utils';
 import type { ModuleState } from '@/services/wiki/interactiveModule';
+import { MODULE_ON_DEMAND } from '@reading/core/wikiModuleSpec';
 
 declare global {
   interface Window {
@@ -77,6 +85,13 @@ const modules: Record<string, unknown> = {
   '@/components/ui/button': Button,
   '@/components/ui/card': Card,
   '@/components/ui/badge': Badge,
+  '@/components/ui/table': Table,
+  '@/components/ui/tabs': Tabs,
+  '@/components/ui/accordion': Accordion,
+  '@/components/ui/toggle': Toggle,
+  '@/components/ui/toggle-group': ToggleGroup,
+  '@/components/ui/alert': Alert,
+  '@/components/reui/stepper': Stepper,
   '@/components/ui/input': Input,
   '@/components/ui/dialog': Dialog,
   '@/components/ui/alert-dialog': AlertDialog,
@@ -98,12 +113,22 @@ const modules: Record<string, unknown> = {
   '@/components/ui/editable-text': { EditableText },
 };
 
-/** 模块表里的 import 路径：必须与 core 的 MODULE_ALLOWED_IMPORTS 一致（测试钉死） */
+/** 常驻模块表里的 import 路径：加上 core 的 MODULE_ON_DEMAND 名单必须与 MODULE_ALLOWED_IMPORTS 一致（测试钉死） */
 export const SANDBOX_MODULE_NAMES: readonly string[] = Object.keys(modules);
 
+const onDemandNames = new Set(Object.values(MODULE_ON_DEMAND).flat());
+const registered: Record<string, unknown> = {};
+
+/** 按需运行时（/module-runtime/<名>.js）加载后把自己的导出登记进来；只收 MODULE_ON_DEMAND 里的名字 */
+export function registerModule(name: string, exports: unknown): void {
+  if (!onDemandNames.has(name)) throw new Error(sandboxTexts().missingModule(name));
+  registered[name] = exports;
+}
+
 export function requireModule(name: string): unknown {
-  if (!Object.prototype.hasOwnProperty.call(modules, name)) throw new Error(sandboxTexts().missingModule(name));
-  return modules[name];
+  if (Object.prototype.hasOwnProperty.call(modules, name)) return modules[name];
+  if (Object.prototype.hasOwnProperty.call(registered, name)) return registered[name];
+  throw new Error(sandboxTexts().missingModule(name));
 }
 
 export function renderModule(exports: Record<string, unknown>) {
