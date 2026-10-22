@@ -640,8 +640,8 @@ export const TOOLS: McpToolDef[] = [
       2. 用 \`titles\` 删几篇时逐篇执行，一篇不命中或重名只记那一行失败，不影响其他的；返回逐篇结果和合并后的悬空链接页面。
       3. 能删总结、概念页、实体页。主题、摘录、速递不归它删；删原文用 \`manage_topics\` 的 \`delete\`（传 \`items\`）。
 3. 正文怎么写
-   1. 正文就是 markdown：二级和三级标题、列表、待办、代码块、表格、引用块、分割线、加粗、斜体、公式块（\`$$\`）、图片（\`![说明](网址)\`，或 wiki 目录里已有图片的相对路径），都直接写。
-   2. 不写一级标题：标题由页面名决定，正文从二级标题开始。开头写了会自动去掉或降成二级，返回里会说明。
+   1. 正文就是 markdown：一到三级标题、列表、待办、代码块、表格、引用块、分割线、加粗、斜体、公式块（\`$$\`）、图片（\`![说明](网址)\`，或 wiki 目录里已有图片的相对路径），都直接写。
+   2. 页面名会在页头当大标题显示，正文不要再把页面名写成标题：开头写了同名的一级标题会自动去掉，返回里会说明。正文里的分节照常用一级、二级、三级标题。
    3. 链接写 \`[[标题]]\`，可以指向任何主题里的任何页面或原文，但只能指向已经存在的；写错会被拒绝，并给出最接近的候选。取消链接就是把 \`[[ ]]\` 去掉，保留文字。
    4. 引用别的页面某一段并带出处角标，写成 \`[[页面#^块id]]\`。块 id 要先用 \`browse_topics\` 的 \`read\`（\`format: "detailed"\`）读出来。
    5. 不写页头：\`body\` 或 \`new_text\` 里出现 \`---\` 页头会被拒绝。
@@ -707,7 +707,7 @@ export const TOOLS: McpToolDef[] = [
         },
         body: {
           type: 'string',
-          description: 'create 必传：markdown 正文。不写 --- 页头，不写一级标题，从二级标题开始',
+          description: 'create 必传：markdown 正文。不写 --- 页头，不要把页面名再写成开头的标题',
         },
         old_text: {
           type: 'string',
@@ -1370,8 +1370,8 @@ export const TOOLS_EN: McpToolDef[] = [
       2. With \`titles\`, pages are deleted one by one; one that doesn't match or has a duplicate name only fails its own line and doesn't affect the others; the result gives each page's outcome and the merged list of pages with dangling links.
       3. It can delete summaries, concept pages and entity pages. Topics, excerpts and briefings are not deleted by it; to delete a Source use \`manage_topics\` \`delete\` (with \`items\`).
 3. How to write the body
-   1. The body is markdown: level-2 and level-3 headings, lists, to-dos, code blocks, tables, quote blocks, horizontal rules, bold, italic, math blocks (\`$$\`), images (\`![caption](url)\`, or the relative path of an image already in the wiki folder) — write them directly.
-   2. No level-1 heading: the title comes from the page name; the body starts at level 2. A level-1 heading at the top is removed or demoted to level 2, and the result says so.
+   1. The body is markdown: level-1 to level-3 headings, lists, to-dos, code blocks, tables, quote blocks, horizontal rules, bold, italic, math blocks (\`$$\`), images (\`![caption](url)\`, or the relative path of an image already in the wiki folder) — write them directly.
+   2. The page name is shown as the page title, so don't repeat it as a heading: a level-1 heading at the top that matches the page name is removed, and the result says so. Use level-1, level-2 and level-3 headings for sections as usual.
    3. Links are \`[[title]]\` and can point to any page or Source in any Topic, but only to ones that exist; a wrong one is rejected with the closest candidates. Removing a link means taking off the \`[[ ]]\` and keeping the text.
    4. To quote a passage of another page with a source citation, write \`[[page#^blockid]]\`. Read the block id first with \`browse_topics\` \`read\` (\`format: "detailed"\`).
    5. No frontmatter: a \`---\` frontmatter in \`body\` or \`new_text\` is rejected.
@@ -1438,7 +1438,7 @@ export const TOOLS_EN: McpToolDef[] = [
         },
         body: {
           type: 'string',
-          description: 'Required for create: markdown body. No --- frontmatter, no level-1 heading; start at level 2',
+          description: 'Required for create: markdown body. No --- frontmatter; do not repeat the page name as a heading at the top',
         },
         old_text: {
           type: 'string',

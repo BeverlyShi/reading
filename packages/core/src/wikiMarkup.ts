@@ -4,8 +4,8 @@
  * ① `[[链接]]` 里面那一段怎么匹配：文件名可以带方括号（`[AINews] …` 这类网页标题），
  *    所以允许成对的单层 `[…]`，不跨行。全仓认 `[[ ]]` 的正则都从这里拼，别再各写一个 `[^[\]]+`
  *    ——那样遇到名字里的第一个 `]` 就断，链接原样露出来。
- * ② 正文开头的一级标题：页面的一级标题由页头的页面名（= 文件名）承担，正文从二级标题开始。
- *    开头那行 `# ` 与页面名相同就删掉，不同就降成 `## `（内容不丢）；正文中间的一级标题不管。
+ * ② 正文开头的一级标题：页面名（= 文件名）在页头显示，字号比正文一级标题大；正文可以用一到三级标题。
+ *    只有开头那行 `# ` 与页面名相同时删掉（免得标题显示两遍），其余一级标题原样保留。
  *    markdown 正文与 TipTap JSON 文档各一个版本，同一套口径。
  */
 
@@ -29,7 +29,7 @@ export function wikiLinkRegExp(flags = 'g'): RegExp {
 
 // ── 开头的一级标题 ──────────────────────────────────────────────────────────
 
-export type LeadingTitleChange = 'none' | 'removed' | 'demoted';
+export type LeadingTitleChange = 'none' | 'removed';
 
 /** ATX 一级标题：至多三格缩进、一个 `#`、后面是空白或行尾（`##` 与 `#标签` 都不算） */
 const ATX_H1 = /^( {0,3})#(?=[ \t]|$)/;
@@ -53,8 +53,8 @@ function headingText(line: string): string {
 
 /**
  * markdown 正文（已去掉 `---` 页头块）开头的一级标题：只看第一个非空行。
- * 与页面名相同就连同紧跟的空行一起删掉；不同就降成二级标题。
- * 标题带着行尾块 id 时即便同名也只降级：别的页面可能正拿这个 id 引用它，删了出处就断。
+ * 与页面名相同就连同紧跟的空行一起删掉；不同就保留。
+ * 标题带着行尾块 id 时即便同名也保留：别的页面可能正拿这个 id 引用它，删了出处就断。
  * 其余情况原样返回，一个字节不改。
  */
 export function normalizeLeadingTitle(body: string, pageTitle: string): { body: string; change: LeadingTitleChange } {
@@ -79,7 +79,7 @@ export function normalizeLeadingTitle(body: string, pageTitle: string): { body: 
       }
       return { body: body.slice(0, at) + body.slice(rest), change: 'removed' };
     }
-    return { body: body.slice(0, at) + line.replace(ATX_H1, '$1##') + raw.slice(line.length) + body.slice(end), change: 'demoted' };
+    return { body, change: 'none' };
   }
 }
 
@@ -99,7 +99,7 @@ function nodeText(node: DocNode): string {
 }
 
 /**
- * TipTap JSON 文档版（主题原生文档走它）：第一个块是一级标题时同一套口径删除 / 降成二级。
+ * TipTap JSON 文档版（主题原生文档走它）：第一个块是与页面名同名的一级标题时同一套口径删除。
  * 删完文档空了就留一个空段落（文档至少要有一个块）。不动时返回原对象。
  */
 export function normalizeLeadingTitleDoc<T extends DocNode>(doc: T, pageTitle: string): { doc: T; change: LeadingTitleChange } {
@@ -110,6 +110,5 @@ export function normalizeLeadingTitleDoc<T extends DocNode>(doc: T, pageTitle: s
     const rest = blocks.slice(1);
     return { doc: { ...doc, content: rest.length > 0 ? rest : [{ type: 'paragraph' }] }, change: 'removed' };
   }
-  const demoted: DocNode = { ...first, attrs: { ...first.attrs, level: 2 } };
-  return { doc: { ...doc, content: [demoted, ...blocks.slice(1)] }, change: 'demoted' };
+  return { doc, change: 'none' };
 }

@@ -17,11 +17,12 @@ import { useEditorState, type Editor } from '@tiptap/react';
 import { BubbleMenu, type BubbleMenuProps } from '@tiptap/react/menus';
 import { NodeSelection } from '@tiptap/pm/state';
 import { CellSelection } from '@tiptap/pm/tables';
-import { Bold, Italic, Link2, TextQuote, Trash2, type LucideIcon } from 'lucide-react';
+import { Bold, Italic, Link2, Strikethrough, TextQuote, Trash2, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import i18n from '@/i18n';
 import { AiCompanionIcon } from '@/components/agent/AiCompanionIcon';
+import { KEEP_AGENT_OPEN } from '@/services/aiCompanion';
 import type { SlashKind } from './slashMenu';
 import { BlockTypePicker, canPickBlockType } from './BlockTypePicker';
 import { IMAGE_SIZES, isImageSize, type ImageSize } from '@/services/wiki/imageSize';
@@ -53,7 +54,7 @@ export interface BubbleContext {
 export interface BubbleItem {
   id: string;
   /** editor 文案 bubble.<labelKey>，渲染时再翻 */
-  labelKey: 'cite' | 'bold' | 'italic' | 'link';
+  labelKey: 'cite' | 'bold' | 'italic' | 'strike' | 'link';
   icon: LucideIcon;
   /** 不写就是没有激活态（像「链接」这种一次性动作） */
   isActive?: (editor: Editor) => boolean;
@@ -83,6 +84,13 @@ const BUBBLE_ITEMS: BubbleItem[] = [
     icon: Italic,
     isActive: editor => editor.isActive('italic'),
     run: editor => editor.chain().focus().toggleItalic().run(),
+  },
+  {
+    id: 'strike',
+    labelKey: 'strike',
+    icon: Strikethrough,
+    isActive: editor => editor.isActive('strike'),
+    run: editor => editor.chain().focus().toggleStrike().run(),
   },
   {
     id: 'wikiLink',
@@ -179,6 +187,7 @@ export function EditorBubbleMenu({ editor, kind, suppressed = false, onCite, onA
           <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border" />
           <button
             type="button"
+            {...KEEP_AGENT_OPEN}
             title={t('bubble.ask')}
             onMouseDown={e => e.preventDefault()}
             onClick={onAskAi}

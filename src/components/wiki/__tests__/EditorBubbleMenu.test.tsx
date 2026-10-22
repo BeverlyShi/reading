@@ -60,7 +60,7 @@ describe('EditorBubbleMenu', () => {
     expect(first).toHaveAttribute('aria-selected', 'true');
     expect(editor.view.dom).toHaveFocus();
     await act(async () => { fireEvent.keyDown(editor.view.dom, { key: 'ArrowDown' }); });
-    expect(screen.getByRole('option', { name: /标题 2/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('option', { name: /标题 1/ })).toHaveAttribute('aria-selected', 'true');
     await act(async () => { fireEvent.pointerMove(screen.getByRole('option', { name: /分割线/ })); });
     expect(screen.getByRole('option', { name: /分割线/ })).toHaveAttribute('aria-selected', 'true');
     await act(async () => { fireEvent.keyDown(editor.view.dom, { key: 'Enter' }); });
@@ -152,7 +152,7 @@ describe('EditorBubbleMenu', () => {
   });
 
   it('「引用」恒排第一、两种编辑器一样；「补出处」已退役', () => {
-    expect(bubbleItems('wiki').map(i => i.id)).toEqual(['cite', 'bold', 'italic', 'wikiLink']);
-    expect(bubbleItems('output').map(i => i.id)).toEqual(['cite', 'bold', 'italic', 'wikiLink']);
+    expect(bubbleItems('wiki').map(i => i.id)).toEqual(['cite', 'bold', 'italic', 'strike', 'wikiLink']);
+    expect(bubbleItems('output').map(i => i.id)).toEqual(['cite', 'bold', 'italic', 'strike', 'wikiLink']);
   });
 });

@@ -1,10 +1,10 @@
 /**
  * BlockTypePicker — 选中工具条最左边的「块类型」按钮 + 格子面板（交互对齐飞书文档）
  *
- * 按钮显示选区所在块现在是什么（T / H2 / H3 / 列表图标），点开是两排格子：上排文字类型，
+ * 按钮显示选区所在块现在是什么（T / H1 / H2 / H3 / 列表图标），点开是两排格子：上排文字类型，
  * 下排列表、引述、代码块；当前类型带底色，悬停出名字和 Markdown 写法。选区跨几段时一起换。
  * 名字复用斜杠菜单的 slash.items.<id>.title，两处叫法一致。
- * 只有 H2 / H3：一级标题是页面大标题，正文里 `# ` 也出二级（见 page-h1-dedupe）。
+ * 正文标题给 H1–H3；页面名在页头当大标题，字号比正文 H1 大。
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -12,7 +12,7 @@ import { useEditorState, type Editor } from '@tiptap/react';
 import { ChevronDown, Code, List, ListOrdered, ListTodo, Quote, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
-export type BlockTypeId = 'paragraph' | 'heading2' | 'heading3' | 'bulletList' | 'orderedList' | 'taskList' | 'blockquote' | 'codeBlock';
+export type BlockTypeId = 'paragraph' | 'heading1' | 'heading2' | 'heading3' | 'bulletList' | 'orderedList' | 'taskList' | 'blockquote' | 'codeBlock';
 
 interface BlockTypeDef {
   id: BlockTypeId;
@@ -27,6 +27,7 @@ interface BlockTypeDef {
 
 export const BLOCK_TYPES: BlockTypeDef[] = [
   { id: 'paragraph', row: 'text', glyph: 'T', md: '' },
+  { id: 'heading1', row: 'text', glyph: 'H1', md: '#' },
   { id: 'heading2', row: 'text', glyph: 'H2', md: '##' },
   { id: 'heading3', row: 'text', glyph: 'H3', md: '###' },
   { id: 'bulletList', row: 'block', icon: List, md: '-' },
@@ -43,10 +44,13 @@ export function currentBlockType(editor: Editor): BlockTypeId {
   if (editor.isActive('bulletList')) return 'bulletList';
   if (editor.isActive('codeBlock')) return 'codeBlock';
   if (editor.isActive('blockquote')) return 'blockquote';
+  if (editor.isActive('heading', { level: 1 })) return 'heading1';
   if (editor.isActive('heading', { level: 2 })) return 'heading2';
   if (editor.isActive('heading', { level: 3 })) return 'heading3';
   return 'paragraph';
 }
+
+const HEADING_LEVEL = { heading1: 1, heading2: 2, heading3: 3 } as const;
 
 const LIST_COMMAND = {
   bulletList: 'toggleBulletList',
@@ -67,7 +71,7 @@ export function setBlockType(editor: Editor, id: BlockTypeId): void {
     return;
   }
   if (id === 'paragraph') chain().clearNodes().run();
-  else if (id === 'heading2' || id === 'heading3') chain().clearNodes().setHeading({ level: id === 'heading2' ? 2 : 3 }).run();
+  else if (id in HEADING_LEVEL) chain().clearNodes().setHeading({ level: HEADING_LEVEL[id as keyof typeof HEADING_LEVEL] }).run();
   else if (id === 'blockquote') chain().clearNodes().setBlockquote().run();
   else if (id === 'codeBlock') chain().clearNodes().setCodeBlock().run();
 }

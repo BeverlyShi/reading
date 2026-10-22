@@ -4,8 +4,8 @@
  * @tiptap/suggestion 处理匹配与光标，shadcn Command 呈现插入菜单。
  * 两个 suggestion 同时挂在一个编辑器上，pluginKey 必须各用各的，否则后挂的会顶掉先挂的状态。
  *
- * 菜单项是公共的一张表，按页面类型（wiki 正文 / 输出文档）微调。所有页面（含输出文档）的一级标题
- * 都由页头的页面名承担，正文从二级标题开始，所以菜单里没有「标题 1」。
+ * 菜单项是公共的一张表，按页面类型（wiki 正文 / 输出文档）微调。页面名在页头当大标题（字号比正文
+ * 一级标题大），正文标题给一到三级。
  */
 
 import { useState } from 'react';
@@ -18,6 +18,7 @@ import Suggestion, { type SuggestionProps } from '@tiptap/suggestion';
 import {
   Code,
   Blocks,
+  Heading1,
   Heading2,
   Heading3,
   Image as ImageIcon,
@@ -49,7 +50,7 @@ export interface SlashContext {
   requestCite: () => void;
 }
 
-type SlashItemId = 'paragraph' | 'heading2' | 'heading3' | 'blockquote' | 'horizontalRule' | 'bulletList' | 'orderedList'
+type SlashItemId = 'paragraph' | 'heading1' | 'heading2' | 'heading3' | 'blockquote' | 'horizontalRule' | 'bulletList' | 'orderedList'
   | 'taskList' | 'codeBlock' | 'table' | 'image' | 'mathBlock' | 'interactiveModule' | 'cite' | 'wikiLink';
 type SlashGroup = 'text' | 'list' | 'block' | 'relation';
 
@@ -105,6 +106,14 @@ const SLASH_ITEMS: SlashItemDef[] = [
     run: (editor, range) => chain(editor, range).setParagraph().run(),
   },
   {
+    id: 'heading1',
+    group: 'text',
+    icon: Heading1,
+    // i18n-exception: 搜索别名，中英文关键词任何界面下都能搜到
+    keywords: ['h1', '标题1', 'bt1', '标题', 'bt', 'heading', 'heading 1'],
+    run: (editor, range) => chain(editor, range).setHeading({ level: 1 }).run(),
+  },
+  {
     id: 'heading2',
     group: 'text',
     icon: Heading2,
@@ -117,7 +126,7 @@ const SLASH_ITEMS: SlashItemDef[] = [
     group: 'text',
     icon: Heading3,
     // i18n-exception: 搜索别名，中英文关键词任何界面下都能搜到
-    keywords: ['h3', '标题3', 'bt3', 'heading 3'],
+    keywords: ['h3', '标题3', 'bt3', '标题', 'bt', 'heading', 'heading 3'],
     run: (editor, range) => chain(editor, range).setHeading({ level: 3 }).run(),
   },
   {

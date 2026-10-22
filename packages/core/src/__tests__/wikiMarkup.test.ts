@@ -32,13 +32,13 @@ describe('normalizeLeadingTitle', () => {
     expect(normalizeLeadingTitle('# hello  world #\n\n正文', 'Hello World')).toEqual({ body: '正文', change: 'removed' });
   });
 
-  it('与页面名不同 → 降成二级标题，其余逐字保留', () => {
-    expect(normalizeLeadingTitle('\n# AINews 2026-10-05～10-06 总结\r\n\r\n正文\n', BRACKET_TITLE))
-      .toEqual({ body: '\n## AINews 2026-10-05～10-06 总结\r\n\r\n正文\n', change: 'demoted' });
+  it('与页面名不同 → 原样保留（正文可以用一级标题）', () => {
+    const body = '\n# AINews 2026-10-05～10-06 总结\r\n\r\n正文\n';
+    expect(normalizeLeadingTitle(body, BRACKET_TITLE)).toEqual({ body, change: 'none' });
   });
 
-  it('同名但带块 id → 只降级不删：别的页面可能正引用它', () => {
-    expect(normalizeLeadingTitle('# 甲 ^ab12cd\n\n正文', '甲')).toEqual({ body: '## 甲 ^ab12cd\n\n正文', change: 'demoted' });
+  it('同名但带块 id → 不删：别的页面可能正引用它', () => {
+    expect(normalizeLeadingTitle('# 甲 ^ab12cd\n\n正文', '甲')).toEqual({ body: '# 甲 ^ab12cd\n\n正文', change: 'none' });
   });
 
   it('二级标题、#标签、首个非空行不是标题、中间的一级标题都不动', () => {
@@ -61,11 +61,11 @@ describe('normalizeLeadingTitleDoc', () => {
       .toEqual({ doc: { type: 'doc', content: [{ type: 'paragraph' }] }, change: 'removed' });
   });
 
-  it('不同名或带块 id → 降成二级', () => {
-    const result = normalizeLeadingTitleDoc({ type: 'doc', content: [heading('乙'), para] }, '甲');
-    expect(result.change).toBe('demoted');
-    expect(result.doc.content?.[0]).toEqual({ type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: '乙' }] });
-    expect(normalizeLeadingTitleDoc({ type: 'doc', content: [heading('甲', { blockId: 'ab12cd' })] }, '甲').change).toBe('demoted');
+  it('不同名或带块 id → 原样返回同一个对象', () => {
+    const other = { type: 'doc', content: [heading('乙'), para] };
+    expect(normalizeLeadingTitleDoc(other, '甲')).toEqual({ doc: other, change: 'none' });
+    expect(normalizeLeadingTitleDoc(other, '甲').doc).toBe(other);
+    expect(normalizeLeadingTitleDoc({ type: 'doc', content: [heading('甲', { blockId: 'ab12cd' })] }, '甲').change).toBe('none');
   });
 
   it('第一个块不是一级标题就原样返回同一个对象', () => {

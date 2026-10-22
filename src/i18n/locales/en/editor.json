@@ -53,6 +53,7 @@
     "cite": "Reference",
     "bold": "Bold",
     "italic": "Italic",
+    "strike": "Strikethrough",
     "link": "Link",
     "ask": "Ask AI",
     "blockType": "Block type",
@@ -226,6 +227,10 @@
       "paragraph": {
         "title": "Text",
         "description": "Plain paragraph"
+      },
+      "heading1": {
+        "title": "Heading 1",
+        "description": "First-level heading"
       },
       "heading2": {
         "title": "Heading 2",

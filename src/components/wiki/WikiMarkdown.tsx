@@ -76,7 +76,7 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
   const text = useMemo(() => preprocessWikiLinks(body, names, fromType), [body, names, fromType]);
 
   return (
-    <div className="prose prose-sm prose-neutral wiki-lists max-w-none
+    <div className="prose prose-sm prose-neutral wiki-lists wiki-headings max-w-none
                     [&_ul]:ps-6 [&_ol]:ps-6 [&_li]:ps-0.5 [&_li>p]:my-0 [&_li>p+p]:mt-2 [&_li>ul]:my-1 [&_li>ol]:my-1">
       {/* 渲染配置与对话气泡同源（见 MessageBubble）：cjk-friendly 两枚必须排在 gfm 之后，
           否则 `**「小标题」**` 紧贴汉字时强调不生效，裸显成一串星号。

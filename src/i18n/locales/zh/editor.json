@@ -53,6 +53,7 @@
     "cite": "引用",
     "bold": "加粗",
     "italic": "斜体",
+    "strike": "删除线",
     "link": "链接",
     "ask": "AI 伴读",
     "blockType": "块类型",
@@ -225,6 +226,10 @@
       "paragraph": {
         "title": "正文",
         "description": "普通段落"
+      },
+      "heading1": {
+        "title": "标题 1",
+        "description": "一级标题"
       },
       "heading2": {
         "title": "标题 2",

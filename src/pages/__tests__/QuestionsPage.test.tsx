@@ -1,6 +1,6 @@
 /**
  * QuestionsPage.test.tsx — 主题首页：状态分组 / 搜索 / 分组收起、卡片菜单（固定、改状态、删除、原地重命名）、
- * 新建主题、页头面包屑、旧分组横幅与迁移、地图开关、「显示」面板（布局 / 分组 / 排序 / 持久化）、
+ * 新建主题、页头、旧分组横幅与迁移、地图开关、「显示」面板（布局 / 分组 / 排序 / 持久化）、
  * 列表布局（平铺不分组、点标题改名、点行打开）、看板布局（含拖拽改状态）、多选（勾选 / 区间 / 全选 / 批量改状态 / 批量删除 / 看板拖一组）。
  *
  * 索引用真的 buildWikiIndex 喂内存文件（文档数、归属口径都走真实计算），磁盘命令与归属落库打桩，
@@ -379,11 +379,10 @@ describe('原生主题（回归）', () => {
 });
 
 describe('页头', () => {
-  it('面包屑只有「主题」（侧栏一级项）；右上角「资料」进资料表；资料托盘与导入已搬走', () => {
+  it('页头不显示页名（只留读屏用的隐藏 h1）；「资料」进资料表；资料托盘与导入已搬走', () => {
     renderPage();
-    const crumbs = within(screen.getByRole('navigation', { name: '主题首页导航' }));
-    expect(crumbs.getByRole('heading', { level: 1, name: '主题' })).toHaveClass('text-sm', 'font-semibold');
-    expect(crumbs.queryByRole('button')).toBeNull();
+    expect(screen.getByRole('heading', { level: 1, name: '主题' })).toHaveClass('sr-only');
+    expect(screen.queryByRole('navigation', { name: '主题首页导航' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '资料' }));
     expect(handlers.onOpenMaterials).toHaveBeenCalledOnce();
     expect(screen.queryByRole('region', { name: '资料' })).toBeNull();

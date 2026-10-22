@@ -633,7 +633,7 @@ describe('WikiPageShell · 主题工作区', () => {
     expect(strip).toHaveClass('h-9', 'bg-muted', 'items-end');
     expect(strip.className).not.toMatch(/border-b/);
     const active = activePageTab();
-    expect(active).toHaveClass('bg-background', 'text-foreground', 'rounded-t-[7px]', 'h-[30px]', 'max-w-[240px]');
+    expect(active).toHaveClass('bg-background', 'text-foreground', 'rounded-t-[7px]', 'h-[30px]', 'basis-[200px]', 'min-w-[100px]');
     expect(active.querySelector('.truncate')).toHaveClass('font-semibold');
     const idle = pageTabs().getByRole('tab', { name: '某个概念' });
     expect(idle).toHaveClass('text-muted-foreground', 'hover:text-foreground');

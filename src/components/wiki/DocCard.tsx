@@ -41,8 +41,9 @@ export const OUTLINE_ASIDE = 'sticky top-0 z-20 -ml-4 min-w-0 pt-7';
 export const OUTLINE_FLOAT_BELOW = 720;
 /** 放批注的版心：版心已不封顶，留着这个名字给批注态的调用方，不再额外放宽 */
 export const DOC_WIDE = 'max-w-none';
-/** .doc h1 */
-export const DOC_H1 = 'mb-2.5 text-base leading-[1.35] font-semibold break-words';
+/** .doc h1：页面名是整页最大的字，比正文一级标题（18，见 App.css .wiki-headings）大一档 */
+// design-token-exception: 页面名 22，正文标题三级之上
+export const DOC_H1 = 'mb-2.5 text-[22px] leading-[1.35] font-semibold break-words';
 /** .doc .meta */
 export const DOC_META = 'mb-5 flex flex-wrap items-center gap-1.5';
 /** .chip */

@@ -446,6 +446,15 @@
 .wiki-lists :is(ol, ul) ul:not([data-type='taskList']) { list-style-type: circle; }
 .wiki-lists :is(ol, ul) :is(ol, ul) ul:not([data-type='taskList']) { list-style-type: square; }
 .wiki-lists :is(ol, ul) :is(ol, ul) :is(ol, ul) ul:not([data-type='taskList']) { list-style-type: disc; }
+
+/* wiki 正文标题三级（编辑态与只读态共用 .wiki-headings）：页头的页面名 22 最大，正文 H1 18 / H2 16 / H3 14 加粗，
+   正文 14。prose-sm 默认 H1 30、H2 20，比页面名还大，这里压下来；字重统一 600。
+   上下边距仍用 prose 的 em 值（跟着字号缩放），只给 H1 补上边距：prose 的 H1 默认不留上边距，夹在正文中间会贴住上一段。 */
+/* design-token-exception: 正文一级标题 18，比页面名 22 小一档、比二级 16 大一档 */
+.wiki-headings h1 { font-size: 18px; line-height: 1.4; font-weight: 600; }
+.wiki-headings h1:not(:first-child) { margin-top: 1.6em; }
+.wiki-headings h2 { font-size: 16px; line-height: 1.45; font-weight: 600; }
+.wiki-headings h3 { font-size: 14px; line-height: 1.5; font-weight: 600; }
 .ProseMirror ul[data-type='taskList'] {
   list-style: none;
   padding-left: 0.25rem;

@@ -11,6 +11,7 @@ import type { Editor } from '@tiptap/react';
 import { Copy, TextQuote } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { AiCompanionIcon } from '@/components/agent/AiCompanionIcon';
+import { KEEP_AGENT_OPEN } from '@/services/aiCompanion';
 
 const BTN = 'flex h-6 items-center gap-1 rounded-md px-2 text-xs text-foreground transition-colors hover:bg-muted';
 
@@ -86,7 +87,7 @@ export function ReadOnlySelectionBar({ editor, container, hidden = false, onCite
       {onAskAi && (
         <>
           <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border" />
-          <button type="button" className={BTN} onClick={() => { onAskAi(); setPos(null); }}>
+          <button type="button" {...KEEP_AGENT_OPEN} className={BTN} onClick={() => { onAskAi(); setPos(null); }}>
             <AiCompanionIcon />{t('selectionBar.ask')}
           </button>
         </>

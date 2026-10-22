@@ -277,7 +277,7 @@ function scrollToBlock(editor: Editor, blockId: string): boolean {
   return true;
 }
 
-/** 装进编辑器的初始文档：开头的一级标题按页面名处理（同名删除、不同降级），见 normalizeLeadingTitle */
+/** 装进编辑器的初始文档：开头与页面名同名的一级标题去掉，见 normalizeLeadingTitle */
 function initialTitleDoc(document: JSONContent | undefined, body: string, pageTitle: string): JSONContent {
   if (document) return normalizeLeadingTitleDoc(document, pageTitle).doc;
   return markdownToDoc(normalizeLeadingTitle(body, pageTitle).body);
@@ -334,7 +334,7 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
   liveReview?: LiveReviewProps;
 }) {
   // 初始文档只在挂载时转一次：body 会随着编辑回流（外壳拿它当草稿），不冻住就是每次按键白转一遍。
-  // 一级标题归页头的页面名：开头那行 `# ` 同名就去掉、不同就降成二级（initialTitleDoc）。只改装进编辑器的这一份，
+  // 页面名在页头当大标题：开头那行 `# ` 与页面名同名就去掉，免得显示两遍（initialTitleDoc）。只改装进编辑器的这一份，
   // 不触发保存——用户之后动了正文，处理过的样子才随自动保存写回去；不动就一个字节不碰盘
   const [initialDoc] = useState(() => (fragment
     ? document ?? markdownToDoc(body)
@@ -410,7 +410,7 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
     editorProps: {
       attributes: {
         // 版面与 WikiMarkdown 同源；outline-none 去掉 contenteditable 的聚焦框
-        class: 'prose prose-sm prose-neutral wiki-lists max-w-none outline-none [&_ul]:ps-6 [&_ol]:ps-6 [&_li]:ps-0.5 [&_li>p]:my-0 [&_li>p+p]:mt-2 [&_li>ul]:my-1 [&_li>ol]:my-1',
+        class: 'prose prose-sm prose-neutral wiki-lists wiki-headings max-w-none outline-none [&_ul]:ps-6 [&_ol]:ps-6 [&_li]:ps-0.5 [&_li>p]:my-0 [&_li>p+p]:mt-2 [&_li>ul]:my-1 [&_li>ol]:my-1',
       },
       handleDOMEvents: {
         copy: (view, event) => handleRefCopy(view, event, relRef.current, rootRef.current, citableRef.current),

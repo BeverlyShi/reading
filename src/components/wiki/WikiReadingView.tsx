@@ -287,7 +287,7 @@ function PageHeader({ page, names, onOpenPage }: {
 }) {
   return (
     <div>
-      <h1 className="text-base font-semibold leading-snug break-words">{page.title}</h1>
+      <h1 className={cn(DOC_H1, 'mb-0')}>{page.title}</h1>
       <PageMeta page={page} names={names} onOpenPage={onOpenPage} />
     </div>
   );

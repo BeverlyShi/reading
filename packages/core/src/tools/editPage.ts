@@ -20,8 +20,8 @@
  * 自定义模块读出来是一行占位（见 moduleFold）：edit / replace 在折叠后的正文上改，写盘前按占位还原原段，
  * 删掉占位 = 删掉模块（只有 edit 能删，replace 丢了占位就拒绝）；新写的模块代码块要结构完好、过了编译检查
  * （moduleCheck）才落盘。
- * 一级标题归页面名（页头显示的就是它）：正文开头写了 `# ` 不拒绝，落盘前自动修正——同名删掉、
- * 不同降成二级——并在回执的 note 里说一句（见 fixLeadingTitle）。
+ * 页面名在页头当大标题显示，正文可以用一到三级标题；只有开头那行 `# ` 与页面名同名时落盘前删掉，
+ * 并在回执的 note 里说一句（见 fixLeadingTitle）。
  *
  * 这一件**只在 app 侧跑**（无头侧由 appBridge 整件转发），所以 `?:` 依赖缺席就是接线出错，
  * 如实报出来，不按「app 没开」降级。
@@ -227,7 +227,7 @@ export function countOccurrences(haystack: string, needle: string): number {
 }
 
 /**
- * 正文开头的一级标题按页面名修正（同 app 打开页面时的口径，见 wikiMarkup.normalizeLeadingTitle），
+ * 正文开头与页面名同名的一级标题删掉（同 app 打开页面时的口径，见 wikiMarkup.normalizeLeadingTitle），
  * 动了就给回执补一句说明，没动 note 是空串。
  */
 export function fixLeadingTitle(
@@ -238,14 +238,8 @@ export function fixLeadingTitle(
   const { body: next, change } = normalizeLeadingTitle(body, title);
   if (change === 'removed') {
     return { body: next, note: pick(lang, {
-      zh: '正文开头的一级标题已去掉（与页面名重复）：标题由页面名决定，正文从二级标题开始。',
-      en: 'Removed the level-1 heading at the top of the body (it repeated the page name): the page name is the title, so the body starts at level-2 headings. ',
-    }) };
-  }
-  if (change === 'demoted') {
-    return { body: next, note: pick(lang, {
-      zh: '正文开头的一级标题已降成二级标题：标题由页面名决定，正文从二级标题开始。',
-      en: 'Demoted the level-1 heading at the top of the body to level 2: the page name is the title, so the body starts at level-2 headings. ',
+      zh: '正文开头的一级标题已去掉：它和页面名重复，页面名已经在页头显示。',
+      en: 'Removed the level-1 heading at the top of the body: it repeated the page name, which is already shown as the page title. ',
     }) };
   }
   return { body, note: '' };
@@ -764,7 +758,7 @@ async function create(args: Record<string, unknown>, deps: McpToolDeps, lang: Mc
 
   const warnings: string[] = [...moduleWarnings];
   let input: Parameters<typeof add>[0];
-  // 开头一级标题先按预期的页面名修正；app 落盘时撞名会带后缀，下面拿最终的名字再对一次
+  // 开头同名一级标题先按预期的页面名去掉；app 落盘时撞名会带后缀，下面拿最终的名字再对一次
   let expectedTitle: string;
   let body: string;
 

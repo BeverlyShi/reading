@@ -26,7 +26,7 @@
  * 「关掉最后一个标签落回 main」全靠它；藏掉之后 DOM 少一格，拖拽落点按 domIndexToTabIndex 补回来。
  */
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronLeft, ChevronRight, Plus, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
@@ -115,6 +115,15 @@ export function TabStrip({
     ? insertIndex(rest, drag.pinned, domIndexToTabIndex(pane, drag.target.index, hideMain))
     : -1;
 
+  // 标签一律等宽（同 Chrome）：放不下时一起等比例变窄，窄到 TAB_MIN 再多就横向滚动。
+  // 点 ✕ 关掉一个后宽度先钉住不动，鼠标离开标签条再重排——下一个 ✕ 正好落在指针底下，能连着点
+  const [frozenWidth, setFrozenWidth] = useState<number | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = listRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [pane.activeId, pane.tabs.length]);
+
   /** 让位：拖动方向上被跨过的标签整体平移一个标签宽 */
   function shiftOf(i: number): number {
     if (!drag || to === -1 || i === from) return 0;
@@ -139,9 +148,11 @@ export function TabStrip({
         </div>
       )}
       <div
+        ref={listRef}
         role="tablist"
         aria-label={t('tabs.label')}
-        className="min-w-0 shrink flex items-end gap-0.5 overflow-hidden"
+        onMouseLeave={() => setFrozenWidth(null)}
+        className="min-w-0 shrink flex items-end gap-0.5 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {pane.tabs.map((tab, i) => {
           // 藏起来的宿主标签连 data-tab-id 都不留：拖拽命中判定数的就是它
@@ -162,7 +173,9 @@ export function TabStrip({
               offset={drag?.tabId === tab.id ? drag.dx : shiftOf(i)}
               animated={!!drag && drag.tabId !== tab.id}
               onActivate={() => onActivate(tab.id)}
+              frozenWidth={frozenWidth}
               onClose={() => onClose(tab.id)}
+              onCloseByButton={width => { setFrozenWidth(width); onClose(tab.id); }}
               onCloseOthers={() => onCloseOthers(tab.id)}
               onCloseRight={() => onCloseRight(tab.id)}
               onTogglePin={() => onTogglePin(tab.id)}
@@ -242,8 +255,8 @@ function AddMenu({ menu, index }: { menu: TabAddMenu; index: WikiIndex }) {
 }
 
 function Tab({
-  tab, index, mainTitle, pageActions, labelOf, pane, position, active, split, dragging, offset, animated,
-  onActivate, onClose, onCloseOthers, onCloseRight, onTogglePin, onSplit, onOpenPage, onDragStart,
+  tab, index, mainTitle, pageActions, labelOf, pane, position, active, split, dragging, offset, animated, frozenWidth,
+  onActivate, onClose, onCloseByButton, onCloseOthers, onCloseRight, onTogglePin, onSplit, onOpenPage, onDragStart,
 }: {
   tab: PageTab;
   index: WikiIndex;
@@ -259,8 +272,12 @@ function Tab({
   offset: number;
   /** 让位要带过渡，跟手的那个不带（否则追不上指针） */
   animated: boolean;
+  /** 刚点 ✕ 关过标签、鼠标还没离开标签条：宽度钉在这个值上 */
+  frozenWidth: number | null;
   onActivate: () => void;
   onClose: () => void;
+  /** 点标签上的 ✕：带上这个标签当时的宽度，好让剩下的先保持原宽 */
+  onCloseByButton: (width: number) => void;
   onCloseOthers: () => void;
   onCloseRight: () => void;
   onTogglePin: () => void;
@@ -296,12 +313,14 @@ function Tab({
         onMouseDown={onActivate}
         onPointerDown={tab.main ? undefined : onDragStart}
         style={{
+          ...(frozenWidth ? { width: frozenWidth, flexBasis: 'auto', flexShrink: 0 } : null),
           transform: offset ? `translateX(${offset}px)` : undefined,
           transition: animated ? 'transform 150ms ease' : undefined,
           zIndex: dragging ? 20 : undefined,
         }}
         className={cn(
-          'group relative shrink basis-auto grow-0 min-w-0 max-w-[240px] h-[30px]',
+          // 等宽：同一个基准宽、同样可缩，flex 按比例缩下来就一样宽；宿主标签、钉住的也一样
+          'group relative shrink grow-0 basis-[200px] min-w-[100px] h-[30px]',
           'flex items-center gap-1 pl-3 pr-1.5 rounded-t-[7px] text-xs cursor-default select-none',
           !dragging && 'transition-colors',
           active ? 'bg-background text-foreground' : 'text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground',
@@ -313,8 +332,6 @@ function Tab({
           dragging && 'before:hidden',
           // 跟手的那个浮在最上层，带一层投影表示它被拎起来了
           dragging && 'bg-background text-foreground shadow-[0_8px_22px_rgba(30,41,80,0.16)]',
-          // main 不出 ✕，不用留那一格的位
-          tab.main && 'max-w-[160px]',
         )}
       >
         <span className={cn('flex-1 min-w-0 truncate', active && 'font-semibold')}>{title}</span>
@@ -327,7 +344,11 @@ function Tab({
             title={t('tabs.close')}
             onMouseDown={e => e.stopPropagation()}
             onPointerDown={e => e.stopPropagation()}
-            onClick={e => { e.stopPropagation(); onClose(); }}
+            onClick={e => {
+              e.stopPropagation();
+              const tabEl = e.currentTarget.closest<HTMLElement>('[role="tab"]');
+              onCloseByButton(tabEl?.getBoundingClientRect().width ?? 0);
+            }}
             className={cn(
               'size-4 shrink-0 flex items-center justify-center rounded-[4px] text-muted-foreground',
               // 用 visibility 而不是 display：出不出 ✕ 标签宽度都不变
