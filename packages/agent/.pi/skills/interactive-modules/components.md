@@ -31,7 +31,7 @@
 通用写法：
 
 1. 图表一律包在 ChartContainer 里，并给出高度：className="h-[220px] w-full"（高度 160–320 之间按内容定）。
-2. 每个系列在 ChartConfig 里写 label（图例和提示里显示的名字）和 color；color 用 var(--chart-1) 到 var(--chart-5)，按顺序取。图形里用 var(--color-<键名>) 引用这个颜色。
+2. 每个系列在 ChartConfig 里写 label（图例和提示里显示的名字）和 color；color 用 var(--chart-1) 到 var(--chart-5)，按顺序取。图形里用 var(--color-<键名>) 引用这个颜色。这五个是由浅到深的灰（跟 app 的中性色一套）；要突出某一项（比如最高的那根柱子），给那一项用 var(--primary)（近黑），其余保持灰，一张图只突出一处。
 3. 默认加 <ChartTooltip content={<ChartTooltipContent />} />；两个以上系列再加 <ChartLegend content={<ChartLegendContent />} />。
 4. 坐标轴去掉刻度线和轴线：tickLine={false} axisLine={false}；网格只留横线 <CartesianGrid vertical={false} />。
 5. 系列不超过 5 个；数据写在代码里。图里的坐标轴、图例文字来自数据，不用 EditableText；图表外的标题和说明照常用 EditableText。
