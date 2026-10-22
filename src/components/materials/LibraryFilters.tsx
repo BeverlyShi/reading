@@ -12,6 +12,9 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { cn } from '@/lib/utils';
 import { useTranslation } from 'react-i18next';
 
+/** 筛选条上的小按钮外观（24px 高、11px 灰字）；主题首页的「显示 / 资料 / 地图」也用这一款，两页对齐 */
+export const FILTER_CHIP = 'flex h-6 items-center gap-1 rounded-md border border-border px-2 text-[11px] text-foreground/70 outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring';
+
 export interface LibraryFilterOption {
   value: string;
   label: string;
@@ -48,7 +51,7 @@ export function LibraryFilterMenu({
     <Popover open={open} onOpenChange={next => { setOpen(next); if (!next) setQuery(''); }}>
       <PopoverTrigger
         className={cn(
-          'flex h-6 max-w-[320px] items-center gap-1 rounded-md border border-border px-2 text-[11px] text-foreground/70 outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+          FILTER_CHIP, 'max-w-[320px]',
           active && 'border-primary/20 bg-primary/8 text-primary hover:bg-primary/12 hover:text-primary',
         )}
       >

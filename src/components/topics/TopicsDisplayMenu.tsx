@@ -8,6 +8,7 @@
  */
 import { ChevronDown, Columns3, LayoutGrid, Share2, Table2, type LucideIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { FILTER_CHIP } from '@/components/materials/LibraryFilters';
 import type { TopicsDisplayPrefs, TopicsGroup, TopicsLayout, TopicsSort } from '@/services/topics/topicsDisplayPrefs';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useTranslation } from 'react-i18next';
@@ -19,8 +20,8 @@ export const TOPICS_LAYOUT_OPTIONS = [
   { key: 'board', labelKey: 'display.layout.board', Icon: Columns3 },
 ] as const satisfies ReadonlyArray<{ key: TopicsLayout; labelKey: string; Icon: LucideIcon }>;
 
-/** 页头细边框按钮（「显示」「地图」同款） */
-const HEADER_BTN = 'inline-flex h-7 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs text-foreground/80 outline-hidden hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring';
+/** 页头小按钮（「显示」「资料」「地图」）：与资料页筛选按钮同款，激活态加 bg-muted */
+export const HEADER_BTN = FILTER_CHIP;
 
 function Segmented<T extends string>({ label, value, options, onChange, disabled = false }: {
   label: string;
@@ -70,9 +71,9 @@ export function TopicsDisplayMenu({ prefs, mapOn, onPickLayout, onSetGroup, onSe
   return (
     <Popover>
       <PopoverTrigger aria-label={t('display.triggerLabel', { layout: t(current.labelKey) })} className={cn(HEADER_BTN, 'aria-expanded:bg-muted')}>
-        <CurrentIcon aria-hidden="true" className="size-3" />
+        <CurrentIcon aria-hidden="true" className="size-2.5 shrink-0" />
         {t('display.trigger')}
-        <ChevronDown aria-hidden="true" className="size-2.5 text-muted-foreground" />
+        <ChevronDown aria-hidden="true" className="size-2 shrink-0 opacity-60" />
       </PopoverTrigger>
       <PopoverContent aria-label={t('display.options')} className="flex w-[300px] flex-col gap-2.5 bg-background px-3.5 py-3">
         <div role="group" aria-label={t('display.layoutLabel')} className="grid grid-cols-3 gap-2">
@@ -127,7 +128,7 @@ export function TopicsMapToggle({ on, onToggle }: { on: boolean; onToggle: () =>
   const { t } = useTranslation('topics');
   return (
     <button type="button" aria-pressed={on} onClick={onToggle} className={cn(HEADER_BTN, on && 'bg-muted text-foreground')}>
-      <Share2 aria-hidden="true" className="size-3" />
+      <Share2 aria-hidden="true" className="size-2.5 shrink-0" />
       {t('header.map')}
     </button>
   );

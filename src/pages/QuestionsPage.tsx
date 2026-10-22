@@ -56,7 +56,7 @@ import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
 import { TopicsFolders } from '@/components/topics/TopicsFolders';
 import { TopicsTable } from '@/components/topics/TopicsTable';
 import { TopicsBoard } from '@/components/topics/TopicsBoard';
-import { TopicsDisplayMenu, TopicsMapToggle } from '@/components/topics/TopicsDisplayMenu';
+import { HEADER_BTN, TopicsDisplayMenu, TopicsMapToggle } from '@/components/topics/TopicsDisplayMenu';
 import { TopicsSelectionBar } from '@/components/topics/TopicsSelectionBar';
 import { useTopicsDisplay } from '@/components/topics/useTopicsDisplay';
 import type { TopicEntry, TopicGroupControls, TopicItemHandlers } from '@/components/topics/topicsLayout';
@@ -532,7 +532,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenMaterials }: {
           <div data-tauri-drag-region="deep" className={ZONE_HEAD}>
             <h1 className="sr-only">{t('home.title')}</h1>
             {!mapOn && (
-              <label className="flex h-8 w-[220px] items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-muted-foreground">
+              <label className="flex h-7 w-[220px] items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-muted-foreground">
                 <Search aria-hidden="true" className="size-3" />
                 <input
                   value={query}
@@ -551,9 +551,9 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenMaterials }: {
               onSetSort={sort => updateDisplay(() => ({ sort }))}
               onReset={display.reset}
             />
-            <Button variant="outline" onClick={onOpenMaterials} className="h-8 gap-1.5 px-3 text-xs">
-              <Library className="size-3" />{t('home.materials')}
-            </Button>
+            <button type="button" onClick={onOpenMaterials} className={HEADER_BTN}>
+              <Library aria-hidden="true" className="size-2.5 shrink-0" />{t('home.materials')}
+            </button>
             <TopicsMapToggle on={mapOn} onToggle={() => { setMapOn(on => !on); setEditingRel(null); clearSelection(); }} />
             <span className="flex-1" />
             {/* i18n-exception: 状态是落盘的 frontmatter 值 */}
