@@ -36,11 +36,12 @@ import { createTopicAndFollow, followToTopic, unsubscribeFeeds } from './feedAct
 
 /** 粘贴 / 打完网址后停手多久开始识别 */
 const IDENTIFY_DELAY_MS = 500;
-/** 分类徽标收起时露两行：徽标 28 高 ×2 + 行距 6 */
-const TWO_ROWS_PX = 62;
+/** 分类徽标收起时露两行：徽标 24 高 ×2 + 行距 6 */
+const TWO_ROWS_PX = 54;
 
-const BADGE = 'h-7 shrink-0 rounded-full border px-3 text-xs whitespace-nowrap outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring';
-const TAG = 'inline-flex h-4 shrink-0 items-center rounded-sm bg-muted px-1 text-[10px] text-muted-foreground';
+const BADGE = 'h-6 shrink-0 rounded-full border px-2.5 text-xs whitespace-nowrap outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring';
+/** 语言与标记跟在名称后面：不用小胶囊，11px 灰字（design-spec §2.1「小徽标直接同字号灰字」） */
+const TAG = 'shrink-0 text-[11px] text-muted-foreground';
 
 type Identify =
   | { status: 'idle' }
@@ -129,15 +130,15 @@ function CatalogCard({ row, folders, showCategory }: { row: DiscoverRow; folders
   const { t } = useTranslation('feeds');
   const { entry, feed } = row;
   return (
-    <div className="flex items-center gap-3 rounded-lg px-2 py-2.5 hover:bg-muted/40">
-      {feed ? <FeedAvatar feed={feed} className="size-8 rounded-md text-xs" /> : (
-        <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-xs font-semibold text-muted-foreground">
+    <div className="flex items-center gap-2.5 rounded-lg px-2 py-2 hover:bg-muted/40">
+      {feed ? <FeedAvatar feed={feed} className="size-6 rounded-md text-[10px]" /> : (
+        <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-[10px] text-muted-foreground">
           {entry.title.trim().charAt(0).toUpperCase() || '?'}
         </span>
       )}
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1.5">
-          <span className="min-w-0 truncate text-sm font-semibold" title={entry.title}>{entry.title}</span>
+          <span className="min-w-0 truncate text-[13px] font-semibold" title={entry.title}>{entry.title}</span>
           <span className={TAG}>{t(`discover.filter.lang.${entry.lang}`)}</span>
           {entry.tags?.map(tag => (
             <span key={tag} className={TAG} title={t(`discover.tags.${tag}.hint`)}>{t(`discover.tags.${tag}.label`)}</span>
@@ -197,7 +198,7 @@ function CategoryBadges({ categories, current, onPick }: {
         aria-pressed={on}
         onClick={() => onPick(id)}
         className={cn(BADGE, on
-          ? 'border-foreground bg-foreground font-semibold text-background'
+          ? 'border-foreground bg-foreground text-background'
           : 'border-border bg-background text-foreground/80 hover:bg-muted hover:text-foreground')}
       >
         {label}
@@ -211,7 +212,7 @@ function CategoryBadges({ categories, current, onPick }: {
         ref={boxRef}
         role="group"
         aria-label={t('addPanel.categories')}
-        className={cn('relative flex min-w-0 flex-1 flex-wrap gap-1.5 overflow-hidden', !expanded && 'max-h-[62px]')}
+        className={cn('relative flex min-w-0 flex-1 flex-wrap gap-1.5 overflow-hidden', !expanded && 'max-h-[54px]')}
       >
         {badge(null, t('addPanel.all'))}
         {categories.map(category => badge(category.id, category.title))}
@@ -221,10 +222,10 @@ function CategoryBadges({ categories, current, onPick }: {
           type="button"
           aria-expanded={expanded}
           onClick={() => setExpanded(v => !v)}
-          className="inline-flex h-7 shrink-0 items-center gap-0.5 rounded-full px-2 text-xs whitespace-nowrap text-muted-foreground outline-hidden transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-full px-2 text-xs whitespace-nowrap text-muted-foreground outline-hidden transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
           {expanded ? t('addPanel.less') : pickedHidden && pickedTitle ? t('addPanel.moreWith', { name: pickedTitle }) : t('addPanel.more')}
-          <ChevronDown aria-hidden="true" className={cn('size-3 transition-transform', expanded && 'rotate-180')} />
+          <ChevronDown aria-hidden="true" className={cn('size-2.5 transition-transform', expanded && 'rotate-180')} />
         </button>
       )}
     </div>
@@ -248,7 +249,7 @@ function IdentifyResult({ identify, folders, feedsByUrl, onFocusFeed, onImportUr
   if (identify.status === 'loading') {
     return (
       <div className="flex items-center gap-2 px-2 py-6 text-xs text-muted-foreground">
-        <Loader2 className="size-3.5 animate-spin" />{t('addPanel.identifying')}
+        <Loader2 className="size-3 animate-spin" />{t('addPanel.identifying')}
       </div>
     );
   }
@@ -294,7 +295,7 @@ function IdentifyResult({ identify, folders, feedsByUrl, onFocusFeed, onImportUr
     return (
       <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
         <SearchX aria-hidden="true" className="size-4 text-muted-foreground" />
-        <p className="text-sm font-semibold">{t('addPanel.noneTitle')}</p>
+        <p className="text-[13px] font-semibold">{t('addPanel.noneTitle')}</p>
         <p className="max-w-[420px] text-xs leading-relaxed text-muted-foreground">{t('addPanel.noneHint')}</p>
         {onImportUrl && (
           <Button variant="outline" size="sm" className="mt-1" onClick={() => onImportUrl(input)}>
@@ -310,10 +311,10 @@ function IdentifyResult({ identify, folders, feedsByUrl, onFocusFeed, onImportUr
       <div className="px-2 pt-2">
         <p className="pb-1 text-xs text-muted-foreground">{t('addPanel.choicesTitle')}</p>
         {result.candidates.map(candidate => (
-          <div key={candidate.url} className="flex items-center gap-3 rounded-lg py-2.5">
-            <Rss aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+          <div key={candidate.url} className="flex items-center gap-2.5 rounded-lg py-2">
+            <Rss aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
             <div className="min-w-0 flex-1">
-              <div className="truncate text-sm font-semibold">{candidate.title || candidate.url}</div>
+              <div className="truncate text-[13px] font-semibold">{candidate.title || candidate.url}</div>
               {candidate.title && <div className="truncate text-xs text-muted-foreground">{candidate.url}</div>}
             </div>
             {action(candidate.url, candidate.title || candidate.url)}
@@ -331,14 +332,14 @@ function IdentifyResult({ identify, folders, feedsByUrl, onFocusFeed, onImportUr
     <div className="mx-2 mt-2 rounded-xl border border-border p-4">
       <div className="flex items-center gap-3">
         {result.iconUrl ? (
-          <img src={result.iconUrl} alt="" className="size-8 shrink-0 rounded-md object-cover" />
+          <img src={result.iconUrl} alt="" className="size-6 shrink-0 rounded-md object-cover" />
         ) : (
-          <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-xs font-semibold text-muted-foreground">
+          <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-[10px] text-muted-foreground">
             {result.title.trim().charAt(0).toUpperCase() || '?'}
           </span>
         )}
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-semibold">{result.title}</div>
+          <div className="truncate text-[13px] font-semibold">{result.title}</div>
           <div className="truncate text-xs text-muted-foreground">{host}</div>
         </div>
         {action(result.feedUrl, result.title)}
@@ -470,13 +471,13 @@ export function AddSourcePanel({ open, onOpenChange, onFocusFeed, onImportUrl }:
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex h-[min(720px,calc(100vh-6rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[720px]">
         <div className="px-5 pt-4 pr-12">
-          <DialogTitle className="text-base font-semibold">{t('addPanel.title')}</DialogTitle>
+          <DialogTitle>{t('addPanel.title')}</DialogTitle>
           <DialogDescription className="sr-only">{t('addPanel.inputPlaceholder')}</DialogDescription>
         </div>
 
         <div className="px-5 pt-3">
-          <label className="flex h-10 items-center gap-2 rounded-lg border border-border bg-background px-3 focus-within:border-ring">
-            <Search aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+          <label className="flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 focus-within:border-ring">
+            <Search aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
             <input
               autoFocus
               value={q}
@@ -484,7 +485,7 @@ export function AddSourcePanel({ open, onOpenChange, onFocusFeed, onImportUrl }:
               onKeyDown={onKeyDown}
               placeholder={t('addPanel.inputPlaceholder')}
               aria-label={t('addPanel.inputAria')}
-              className="min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-muted-foreground"
+              className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-muted-foreground"
             />
             {q && (
               <button
@@ -524,7 +525,7 @@ export function AddSourcePanel({ open, onOpenChange, onFocusFeed, onImportUrl }:
               ))}
               {rows.length === 0 && (
                 <div className="px-6 py-12 text-center">
-                  <p className="text-[13px]">{t('addPanel.noMatch', { q: q.trim() })}</p>
+                  <p className="text-xs">{t('addPanel.noMatch', { q: q.trim() })}</p>
                   <p className="mt-1 text-xs text-muted-foreground">{t('addPanel.noMatchHint')}</p>
                 </div>
               )}
