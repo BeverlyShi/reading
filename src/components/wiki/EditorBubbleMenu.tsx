@@ -12,7 +12,7 @@
  * 编辑器只读时不挂；`[[` 补全/`/` 菜单正开着（suppressed）时只隐藏，免得两个弹层叠一起。
  */
 
-import { Fragment } from 'react';
+import { Fragment, useMemo } from 'react';
 import { useEditorState, type Editor } from '@tiptap/react';
 import { BubbleMenu, type BubbleMenuProps } from '@tiptap/react/menus';
 import { NodeSelection } from '@tiptap/pm/state';
@@ -138,12 +138,21 @@ export function EditorBubbleMenu({ editor, kind, suppressed = false, onCite, onA
 
   const pickType = useEditorState({ editor, selector: ({ editor: instance }) => !!instance && canPickBlockType(instance) });
 
+  // 工具条左缘对齐选区起点、横向夹在正文栏里：居中摆时选区一靠左，宽工具条就压到左边的目录上。
+  // 对象要稳定——每次换新的，BubbleMenu 会每次渲染都往编辑器里派一遍更新
+  const options = useMemo(() => {
+    let boundary: Element | undefined;
+    try { boundary = editor?.view.dom; } catch { /* 视图还没挂上：退回默认（视口） */ }
+    return { placement: 'top-start' as const, shift: boundary ? { boundary, padding: 0 } : true };
+  }, [editor]);
+
   if (!editor || !editor.isEditable) return null;
 
   return (
     <BubbleMenu
       editor={editor}
       shouldShow={showForText}
+      options={options}
       // 卸载会注销插件、重建全部 plugin view，连带关闭刚打开的补全菜单并丢失焦点。
       style={{ display: suppressed ? 'none' : undefined }}
       className="flex items-center gap-0.5 rounded-lg border border-border bg-background p-1 shadow-lg"
