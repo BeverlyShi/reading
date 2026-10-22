@@ -1,126 +1,46 @@
 /**
- * TopicsDisplayMenu — 主题首页页头的「显示」按钮与面板、「地图」开关（照原型 .design/topic-status-groups/PlanC 的 `.hbtn .pop`）。
+ * TopicsDisplayMenu — 主题首页页头的小按钮与状态筛选（照原型「主题首页改版」方案 B）。
  *
- * 面板从上到下：布局大块按钮（文件夹 / 列表 / 看板，数组驱动）、分组（按状态 / 不分组）、排序（最近编辑 / 名称）、恢复默认。
- * 看板固定按状态分列、列表永远平铺：这两种布局下分组一行变淡禁用，下面一行小字说明（分组偏好本身不动，只管文件夹布局）；
- * 排序照常决定顺序。
- * 切布局不关面板；在地图里点任一布局即退出地图。
+ * - TopicsSortMenu：「排序」下拉（最近编辑 / 名称），单选，选完即关。
+ * - TopicsMapToggle：「地图」开关，进整库地图，再点回到文件夹。
+ * - TopicsStatusFilter：页头下一排状态筛选「全部 / 研究中 / 待研究 / 阶段完成」，状态项带 StatusRing。
+ * 页头小按钮与资料页「格式 / 主题」筛选按钮同款（FILTER_CHIP）。
  */
-import { ChevronDown, Columns3, LayoutGrid, Share2, Table2, type LucideIcon } from 'lucide-react';
+import { ArrowUpDown, ChevronDown, Share2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { FILTER_CHIP } from '@/components/materials/LibraryFilters';
-import type { TopicsDisplayPrefs, TopicsGroup, TopicsLayout, TopicsSort } from '@/services/topics/topicsDisplayPrefs';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
+import type { TopicsFilter, TopicsSort } from '@/services/topics/topicsDisplayPrefs';
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { MENU_ITEM } from './TopicActionsMenu';
+import { HOME_STATUS_ORDER, StatusRing } from './topicVisuals';
 import { useTranslation } from 'react-i18next';
 
-/** labelKey 是 topics namespace 下的键，渲染时再翻 */
-export const TOPICS_LAYOUT_OPTIONS = [
-  { key: 'folder', labelKey: 'display.layout.folder', Icon: LayoutGrid },
-  { key: 'list', labelKey: 'display.layout.list', Icon: Table2 },
-  { key: 'board', labelKey: 'display.layout.board', Icon: Columns3 },
-] as const satisfies ReadonlyArray<{ key: TopicsLayout; labelKey: string; Icon: LucideIcon }>;
-
-/** 页头小按钮（「显示」「资料」「地图」）：与资料页筛选按钮同款，激活态加 bg-muted */
+/** 页头小按钮（「排序」「资料」「地图」）：与资料页筛选按钮同款，激活态加 bg-muted */
 export const HEADER_BTN = FILTER_CHIP;
 
-function Segmented<T extends string>({ label, value, options, onChange, disabled = false }: {
-  label: string;
-  value: T;
-  options: Array<[T, string]>;
-  onChange: (value: T) => void;
-  disabled?: boolean;
-}) {
-  return (
-    <div className={cn('flex min-h-[34px] items-center justify-between gap-3 text-xs', disabled && 'pointer-events-none opacity-40')}>
-      <span>{label}</span>
-      <div role="group" aria-label={label} className="flex gap-0.5 rounded-lg bg-muted p-0.5">
-        {options.map(([key, text]) => (
-          <button
-            key={key}
-            type="button"
-            aria-pressed={value === key}
-            disabled={disabled}
-            onClick={() => onChange(key)}
-            className={cn(
-              'h-7 rounded-md px-2.5 text-xs text-muted-foreground outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
-              value === key && 'bg-background text-foreground shadow-[0_1px_2px_rgba(0,0,0,.08)]',
-            )}
-          >
-            {text}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-export function TopicsDisplayMenu({ prefs, mapOn, onPickLayout, onSetGroup, onSetSort, onReset }: {
-  prefs: TopicsDisplayPrefs;
-  /** 地图视图中：布局块都不高亮，点任一块即退出地图 */
-  mapOn: boolean;
-  onPickLayout: (layout: TopicsLayout) => void;
-  onSetGroup: (group: TopicsGroup) => void;
-  onSetSort: (sort: TopicsSort) => void;
-  onReset: () => void;
-}) {
+export function TopicsSortMenu({ sort, onSetSort }: { sort: TopicsSort; onSetSort: (sort: TopicsSort) => void }) {
   const { t } = useTranslation('topics');
-  const current = TOPICS_LAYOUT_OPTIONS.find(option => option.key === prefs.layout) ?? TOPICS_LAYOUT_OPTIONS[0];
-  const CurrentIcon = current.Icon;
-  // 只有文件夹布局按偏好分组：看板固定按状态分列，列表不分组
-  const groupNote = prefs.layout === 'board' ? t('display.boardNote') : prefs.layout === 'list' ? t('display.listNote') : null;
+  const labels: Record<TopicsSort, string> = { recent: t('display.sortRecent'), name: t('display.sortName') };
   return (
-    <Popover>
-      <PopoverTrigger aria-label={t('display.triggerLabel', { layout: t(current.labelKey) })} className={cn(HEADER_BTN, 'aria-expanded:bg-muted')}>
-        <CurrentIcon aria-hidden="true" className="size-2.5 shrink-0" />
-        {t('display.trigger')}
+    <DropdownMenu>
+      <DropdownMenuTrigger aria-label={t('display.sortLabel', { sort: labels[sort] })} className={cn(HEADER_BTN, 'aria-expanded:bg-muted')}>
+        <ArrowUpDown aria-hidden="true" className="size-2.5 shrink-0" />
+        {t('display.sort')}
         <ChevronDown aria-hidden="true" className="size-2 shrink-0 opacity-60" />
-      </PopoverTrigger>
-      <PopoverContent aria-label={t('display.options')} className="flex w-[300px] flex-col gap-2.5 bg-background px-3.5 py-3">
-        <div role="group" aria-label={t('display.layoutLabel')} className="grid grid-cols-3 gap-2">
-          {TOPICS_LAYOUT_OPTIONS.map(({ key, labelKey, Icon }) => {
-            const on = !mapOn && prefs.layout === key;
-            return (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={on}
-                onClick={() => onPickLayout(key)}
-                className={cn(
-                  'flex h-16 flex-col items-center justify-center gap-1.5 rounded-[10px] border border-border text-xs text-muted-foreground outline-hidden hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
-                  on && 'border-primary bg-primary/6 text-primary shadow-[inset_0_0_0_1px_var(--primary)] hover:bg-primary/6 hover:text-primary',
-                )}
-              >
-                <Icon aria-hidden="true" className="size-3.5" />
-                {t(labelKey)}
-              </button>
-            );
-          })}
-        </div>
-        <div className="-mx-3.5 h-px bg-border/70" />
-        <div>
-          <Segmented<TopicsGroup>
-            label={t('display.group')}
-            value={prefs.group}
-            options={[['status', t('display.groupByStatus')], ['none', t('display.noGroup')]]}
-            onChange={onSetGroup}
-            disabled={groupNote !== null}
-          />
-          {groupNote && <p className="text-[11px] text-muted-foreground">{groupNote}</p>}
-        </div>
-        <Segmented<TopicsSort>
-          label={t('display.sort')}
-          value={prefs.sort}
-          options={[['recent', t('display.sortRecent')], ['name', t('display.sortName')]]}
-          onChange={onSetSort}
-        />
-        <div className="-mx-3.5 h-px bg-border/70" />
-        <div className="flex justify-end">
-          <button type="button" onClick={onReset} className="rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
-            {t('display.reset')}
-          </button>
-        </div>
-      </PopoverContent>
-    </Popover>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-auto min-w-[160px]">
+        <DropdownMenuRadioGroup value={sort} onValueChange={value => onSetSort(value as TopicsSort)}>
+          {(['recent', 'name'] as const).map(key => (
+            <DropdownMenuRadioItem key={key} value={key} closeOnClick className={cn(MENU_ITEM, 'pr-8')}>
+              {labels[key]}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -131,5 +51,33 @@ export function TopicsMapToggle({ on, onToggle }: { on: boolean; onToggle: () =>
       <Share2 aria-hidden="true" className="size-2.5 shrink-0" />
       {t('header.map')}
     </button>
+  );
+}
+
+/** 状态筛选：分段切换 12px / 400，当前项 bg-muted 深字，其余灰字悬停变深 */
+export function TopicsStatusFilter({ value, onChange }: { value: TopicsFilter; onChange: (value: TopicsFilter) => void }) {
+  const { t } = useTranslation('topics');
+  const options: TopicsFilter[] = ['all', ...HOME_STATUS_ORDER];
+  return (
+    <div role="group" aria-label={t('display.filterLabel')} className="mb-4 flex flex-wrap items-center gap-0.5 border-b border-border pb-2.5">
+      {options.map(key => {
+        const on = value === key;
+        return (
+          <button
+            key={key}
+            type="button"
+            aria-pressed={on}
+            onClick={() => onChange(key)}
+            className={cn(
+              'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs text-muted-foreground outline-hidden transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+              on && 'bg-muted text-foreground hover:bg-muted',
+            )}
+          >
+            {key !== 'all' && <StatusRing status={key} className="size-3" />}
+            {key === 'all' ? t('display.filterAll') : STATUS_LABEL[key]}
+          </button>
+        );
+      })}
+    </div>
   );
 }

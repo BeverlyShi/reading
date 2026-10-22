@@ -9,7 +9,7 @@ import type { Book } from '@/types/book';
 import { cn } from '@/lib/utils';
 import { STATUS_DOT } from '@/components/wiki/wikiVisuals';
 
-/** 首页的分组顺序：研究中 → 待研究 → 阶段完成 */
+/** 状态的展示顺序（首页筛选、状态菜单、选择对话框）：研究中 → 待研究 → 阶段完成 */
 // i18n-exception: 主题状态是落盘的 frontmatter 值，显示名走 STATUS_LABEL
 export const HOME_STATUS_ORDER: QuestionStatus[] = ['部分回答', '未解答', '已回答'];
 
@@ -25,16 +25,6 @@ const STATUS_TEXT: Record<QuestionStatus, string> = {
   '部分回答': 'text-type-epub',
   // i18n-exception: 状态值做键
   '已回答': 'text-success',
-};
-
-/** 状态组的浅色底（文件夹布局的分组条） */
-export const STATUS_TINT: Record<QuestionStatus, string> = {
-  // i18n-exception: 状态值做键
-  '未解答': 'bg-warning/10',
-  // i18n-exception: 状态值做键
-  '部分回答': 'bg-type-epub/10',
-  // i18n-exception: 状态值做键
-  '已回答': 'bg-success/10',
 };
 
 /**

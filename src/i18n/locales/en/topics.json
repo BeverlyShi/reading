@@ -71,13 +71,11 @@
     "createdWith_other": "Created topic with {{count}} sources",
     "undoCreateFailed": "Couldn't undo. Delete it manually."
   },
-  "open": "Open",
   "inlineTitle": {
     "rename": "Rename: {{title}}",
     "renameFailed": "Couldn't rename. Try again.",
     "nameLabel": "Topic name",
-    "renaming": "Renaming",
-    "openNamed": "Open: {{title}}"
+    "renaming": "Renaming"
   },
   "legacyBanner": {
     "label": "Old groups",
@@ -140,8 +138,6 @@
   "more": "More",
   "pinned": "Pinned to sidebar",
   "untitledSource": "Untitled source",
-  "selectGroup": "Select group",
-  "createIn": "New in “{{label}}”",
   "header": {
     "navLabel": "Topic navigation",
     "topics": "Topics",
@@ -153,44 +149,21 @@
     "map": "Map",
     "deleteOutput": "Delete this summary"
   },
-  "board": {
-    "label": "Topic board",
-    "expand": "Expand “{{label}}”",
-    "dropHere": "Drop here"
-  },
   "display": {
-    "layout": {
-      "folder": "Folders",
-      "list": "List",
-      "board": "Board"
-    },
-    "boardNote": "Board columns are always by status",
-    "listNote": "List isn't grouped",
-    "triggerLabel": "Display: {{layout}}",
-    "trigger": "Display",
-    "options": "Display options",
-    "layoutLabel": "Layout",
-    "group": "Grouping",
-    "groupByStatus": "By status",
-    "noGroup": "None",
     "sort": "Sort",
+    "sortLabel": "Sort: {{sort}}",
     "sortRecent": "Last edited",
     "sortName": "Name",
-    "reset": "Reset to default"
+    "filterLabel": "Filter by status",
+    "filterAll": "All"
   },
-  "emptyGroup": "None yet",
+  "emptyAll": "No topics yet",
+  "emptyFiltered": "No topics with this status",
   "allTopics": "All topics",
   "selectionBar": {
     "label": "Selected topic actions",
     "clear": "Clear selection",
     "setStatus": "Set status"
-  },
-  "table": {
-    "noFilterMatch": "No topics match the filter",
-    "showAll": "Show all",
-    "label": "Topic list",
-    "selectAll": "Select all",
-    "statusFor": "Status: {{title}}"
   },
   "home": {
     "created": "Topic created",
