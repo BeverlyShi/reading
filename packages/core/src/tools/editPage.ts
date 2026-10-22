@@ -46,6 +46,7 @@ import { bookLinkIds, bookShortId } from './browseTopics.js';
 import { matchByName } from './fuzzy.js';
 import { pick } from './lang.js';
 import { checkModuleSource, formatModuleIssues } from './moduleCheck.js';
+import { checkModuleStyle, type ModuleStyleKind } from './moduleStyle.js';
 import { collapseModules, expandModules, moduleId, moduleListText, placeholderIds, type FoldedModule } from './moduleFold.js';
 import { pickNamed, stripCode, unmatchedText, wikiLinks, wikiPageFacts, type PickSpec } from './pickNamed.js';
 import { writeFeedDigest } from './writeFeedDigest.js';
@@ -372,6 +373,55 @@ function editableTextWarning(attrs: ModuleFenceAttrs, label: string, lang: McpUi
   });
 }
 
+/** 样式自查各类问题的说法：问题 → 应该怎么写 */
+const STYLE_ADVICE: Record<ModuleStyleKind, { zh: [string, string]; en: [string, string] }> = {
+  'palette-color': {
+    zh: ['用了色板类名', '改用语义色：text-foreground、text-muted-foreground、bg-muted、border、bg-primary；状态用 text-success / text-warning / text-danger（浅底 bg-success/10）；图表颜色写在 ChartConfig 里用 var(--chart-1)…var(--chart-5)'],
+    en: ['uses palette color classes', 'switch to semantic colors: text-foreground, text-muted-foreground, bg-muted, border, bg-primary; for status use text-success / text-warning / text-danger (tinted background bg-success/10); put chart colors in ChartConfig as var(--chart-1)…var(--chart-5)'],
+  },
+  'raw-color': {
+    zh: ['写死了色值', '改用语义色：text-foreground、text-muted-foreground、bg-muted、border、bg-primary；状态用 text-success / text-warning / text-danger（浅底 bg-success/10）；图表颜色写在 ChartConfig 里用 var(--chart-1)…var(--chart-5)'],
+    en: ['hard-codes color values', 'switch to semantic colors: text-foreground, text-muted-foreground, bg-muted, border, bg-primary; for status use text-success / text-warning / text-danger (tinted background bg-success/10); put chart colors in ChartConfig as var(--chart-1)…var(--chart-5)'],
+  },
+  'dark-variant': {
+    zh: ['用了 dark: 前缀', '去掉，语义色会跟主题走'],
+    en: ['uses the dark: prefix', 'remove it; semantic colors follow the theme'],
+  },
+  'space-utility': {
+    zh: ['用了 space-x / space-y', '改用 flex / grid 配 gap-*'],
+    en: ['uses space-x / space-y', 'use flex / grid with gap-* instead'],
+  },
+  'font-weight': {
+    zh: ['用了规范外的字重', '只用 font-normal、font-semibold'],
+    en: ['uses font weights outside the spec', 'only use font-normal and font-semibold'],
+  },
+  'font-size': {
+    zh: ['用了规范外的字号', '标题 text-sm、正文 text-[13px]、界面文字 text-xs、辅助 text-[11px]，最大 text-base'],
+    en: ['uses font sizes outside the spec', 'titles text-sm, body text-[13px], UI text text-xs, secondary text-[11px], at most text-base'],
+  },
+};
+
+/** React 模块的样式明显违反写作规范（色板色、写死色值、dark:、space-x/y、字重字号）：不阻断，回执里逐类提醒 */
+function styleWarning(attrs: ModuleFenceAttrs, label: string, lang: McpUiLanguage): string | null {
+  if (attrs.format !== 'react') return null;
+  const issues = checkModuleStyle(String(attrs.code ?? ''));
+  if (issues.length === 0) return null;
+  return pick(lang, {
+    zh: `模块${label}的样式不合写作规范：`
+      + issues.map(({ kind, samples }) => {
+        const [problem, fix] = STYLE_ADVICE[kind].zh;
+        return `${problem}（${samples.join('、')}）→ ${fix}。`;
+      }).join('')
+      + '请用 edit（传 module）改掉，规则见「交互模块写作规范」skill 第三部分「风格」。',
+    en: `Module${label ? ` ${label}` : ''} has styles that break the writing spec: `
+      + issues.map(({ kind, samples }) => {
+        const [problem, fix] = STYLE_ADVICE[kind].en;
+        return `${problem} (${samples.join(', ')}) → ${fix}. `;
+      }).join('')
+      + 'Use edit (with module) to fix them; see the "Style" section of the "interactive-modules" skill.',
+  });
+}
+
 /** 新写的模块逐个校验（不过就抛错拒写）；返回不阻断的提醒 */
 async function checkNewModules(text: string, lang: McpUiLanguage): Promise<string[]> {
   const fences = findModuleFences(text);
@@ -397,7 +447,10 @@ async function checkNewModules(text: string, lang: McpUiLanguage): Promise<strin
     const format = attrs!.format === 'react' ? 'react' : 'html';
     await checkModuleCode(format, format === 'react' ? attrs!.code : attrs!.html, label, lang);
   }
-  return parsed.flatMap(({ attrs }) => editableTextWarning(attrs!, moduleTitleLabel(attrs!.title, lang), lang) ?? []);
+  return parsed.flatMap(({ attrs }) => {
+    const label = moduleTitleLabel(attrs!.title, lang);
+    return [editableTextWarning(attrs!, label, lang), styleWarning(attrs!, label, lang)].filter((w): w is string => w !== null);
+  });
 }
 
 /** append / create 里不许有占位：占位只指向这一页现有的模块 */
@@ -1193,9 +1246,9 @@ async function editModule(args: Record<string, unknown>, deps: McpToolDeps, lang
         + 'the old values may no longer fit — consider calling again with reset_texts / reset_state. ',
     })
     : '';
-  const moduleWarning = editableTextWarning(next, label, lang);
+  const moduleWarnings = [editableTextWarning(next, label, lang), styleWarning(next, label, lang)].filter((w): w is string => w !== null);
   return receipt('edit', { rel: page.rel, title: page.title, type: page.type as WritableType }, deps, world, lang, {
-    ...(moduleWarning ? { warnings: [moduleWarning] } : {}),
+    ...(moduleWarnings.length ? { warnings: moduleWarnings } : {}),
     note: pick(lang, {
       zh: `已改「${page.title}」里的模块 ${id}${label}（${changed.join('、')}），页面其余部分一个字没动，已提交。`,
       en: `Changed module ${id}${label ? ` ${label}` : ''} in "${page.title}" (${changed.join('; ')}); the rest of the page was left untouched. Committed. `,

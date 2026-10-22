@@ -64,6 +64,7 @@
     "react-json-pretty": "^2.2.0",
     "react-markdown": "^10.1.0",
     "react-resizable-panels": "^3.0.6",
+    "recharts": "3.8.0",
     "rehype-katex": "^7.0.1",
     "rehype-raw": "^7.0.0",
     "rehype-sanitize": "^6.0.0",

@@ -25,6 +25,13 @@ describe('React 自定义模块', () => {
     expect(result.css).toContain('data-orientation');
   });
 
+  it('import 了图表才带上按需运行时 chart，只 import 类型不算', async () => {
+    expect((await compileReactModule(TIMELINE_MODULE_CODE)).runtimes).toEqual([]);
+    expect((await compileReactModule("import { BarChart, Bar } from 'recharts';\nexport default function Demo() { return <BarChart data={[]}><Bar dataKey=\"x\" /></BarChart>; }")).runtimes).toEqual(['chart']);
+    expect((await compileReactModule("import { ChartContainer } from '@/components/ui/chart';\nexport default function Demo() { return <ChartContainer config={{}}><div /></ChartContainer>; }")).runtimes).toEqual(['chart']);
+    expect((await compileReactModule("import type { ChartConfig } from '@/components/ui/chart';\nconst c: ChartConfig = {};\nexport default function Demo() { return <p>{Object.keys(c).length}</p>; }")).runtimes).toEqual([]);
+  });
+
   it('移除 TypeScript 注解，按粘贴源码生成此前未出现的任意值样式', async () => {
     const result = await compileReactModule('export default function Demo() { const count: number = 2; return <div className="w-[317px] hover:bg-emerald-600">{count}</div>; }');
     expect(result.code).not.toContain('count: number');

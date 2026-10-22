@@ -1,8 +1,9 @@
 /**
  * wikiModuleSpec.ts — 自定义模块（interactiveModule）运行时规范的单一事实源，app 与 MCP 工具共用。
  *
- * - MODULE_ALLOWED_IMPORTS：React 模块在 iframe 里能 import 的路径（app 的 reactModuleSandbox 模块表
- *   必须与它一致，有测试钉死）。
+ * - MODULE_ALLOWED_IMPORTS：React 模块在 iframe 里能 import 的路径（app 的 reactModuleSandbox 常驻模块表
+ *   加上 MODULE_ON_DEMAND 的按需名单必须与它一致，有测试钉死）。
+ * - MODULE_ON_DEMAND：不进常驻运行时、按需加载的运行时包（如图表），源码 import 到才加载。
  * - 大小上限：单种源码、state、texts。
  * - HTML 格式的检查规则（checkModuleHtml）：纯字符串扫描，返回问题种类，文案由调用方各自翻。
  *
@@ -24,9 +25,18 @@ export const MODULE_ALLOWED_IMPORTS: readonly string[] = [
   '@/lib/module-state',
   '@/components/ui/editable-text',
   '@/components/reui/timeline',
+  'recharts',
+  '@/components/ui/chart',
+  '@/components/ui/table',
   '@/components/ui/button',
   '@/components/ui/card',
   '@/components/ui/badge',
+  '@/components/ui/tabs',
+  '@/components/ui/accordion',
+  '@/components/ui/toggle',
+  '@/components/ui/toggle-group',
+  '@/components/ui/alert',
+  '@/components/reui/stepper',
   '@/components/ui/input',
   '@/components/ui/dialog',
   '@/components/ui/alert-dialog',
@@ -45,6 +55,17 @@ export const MODULE_ALLOWED_IMPORTS: readonly string[] = [
   '@/components/ui/command',
   '@/components/ui/sonner',
 ];
+
+/** 按需运行时：键是运行时名（app 打成 /module-runtime/<名>.js），值是它提供的 import 路径 */
+export const MODULE_ON_DEMAND: Readonly<Record<string, readonly string[]>> = {
+  chart: ['recharts', '@/components/ui/chart'],
+};
+
+/** 一组 import 路径需要加载哪些按需运行时（按 MODULE_ON_DEMAND 的顺序） */
+export function moduleRuntimesFor(imports: Iterable<string>): string[] {
+  const used = new Set(imports);
+  return Object.keys(MODULE_ON_DEMAND).filter(name => MODULE_ON_DEMAND[name].some(path => used.has(path)));
+}
 
 /** 单种源码（react 的 code、html 的 html）最多多少字节 */
 export const MODULE_SOURCE_LIMIT = 512 * 1024;

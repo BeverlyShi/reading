@@ -86,6 +86,7 @@ signal 监听器在返回 Response 时就移除了，此后的 SSE 读取不感�
 **写作规范在 skill 里，不在工具说明里**：速递写作规范（`daily-briefing`）与交互模块写作规范（`interactive-modules`）
 做成 skill（真源在 `packages/agent/.pi/skills/`，app 内置助手直接读），打插件时和 `plugin/` 里的远程连接器清单一起组装；`edit_page` 的说明只在新建速递 / 新建模块那两处各点一次名。
 写入检查（`digestRules.checkDigest`、`moduleCheck`）照旧在 core 里拦，没装 skill 的客户端靠退回的提示改。
+新写 / 单改的 React 模块还会过一遍样式自查（`packages/core/src/tools/moduleStyle.ts`：色板类名、写死色值、`dark:`、`space-x/y`、规范外字重字号），只在回执 warnings 里逐类提醒、不拒写，和「没用 EditableText」的提醒并列各一条。
 
 | 工具 | 读/写 | 一句话定位 |
 |---|---|---|
