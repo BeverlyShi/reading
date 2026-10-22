@@ -12,7 +12,20 @@ import { moduleImportPaths } from '@reading/core/tools/moduleCheck';
 
 // 已提供组件的完整类名和粘贴源码一起编译，不依赖宿主构建时是否扫描到用户代码。
 const componentSources = import.meta.glob<string>(['../ui/*.tsx', '../reui/timeline.tsx', '../reui/stepper.tsx'], { query: '?raw', import: 'default', eager: true });
-const baseCandidates = Object.values(componentSources).join('\n').match(/[^\s"'`]+/g) ?? [];
+/**
+ * 从源码里切 Tailwind 候选类名。按引号切会把 `[&_line[stroke='#ccc']]:stroke-border/50` 这类带另一种引号的
+ * 任意值类切碎（shadcn 图表容器的网格线、坐标字样式全靠它们），所以三种切法取并集：任何引号都切、只切双引号、只切单引号。
+ * 切出来的无效候选 Tailwind 会忽略。
+ */
+function classCandidates(text: string): string[] {
+  return [
+    ...text.match(/[^\s"'`]+/g) ?? [],
+    ...text.match(/[^\s"`]+/g) ?? [],
+    ...text.match(/[^\s'`]+/g) ?? [],
+  ];
+}
+
+const baseCandidates = classCandidates(Object.values(componentSources).join('\n'));
 const tokens = appCss.match(/@theme inline\s*\{[\s\S]*?\}/)?.[0] ?? '';
 const variables = appCss.match(/:root\s*\{[\s\S]*?\}/)?.[0] ?? '';
 
@@ -36,7 +49,7 @@ export async function compileReactModule(source: string): Promise<CompiledReactM
   // 每次使用独立 builder，避免编辑许多模块后候选样式无限累积。
   const styles = await compile(`${themeCss}\n${preflightCss}\n${shadcnCss}\n${tokens}\n${variables}\n@tailwind utilities;`);
   // 上下不留内边距：模块没有外框，内容紧接上下文正文；左右 16px 保留给组件阴影、圆点这类贴边元素
-  const css = styles.build([...baseCandidates, ...source.match(/[^\s"'`]+/g) ?? []])
+  const css = styles.build([...baseCandidates, ...classCandidates(source)])
     + '\nbody{padding:0 16px;background:var(--background);color:var(--foreground);font-family:ui-sans-serif,system-ui,sans-serif}';
   return {
     code: `(() => { try { const module = { exports: {} };\n(function(module, exports, require) {\n${code}\n})(module, module.exports, window.ReadingReactRuntime.requireModule);\nwindow.ReadingReactRuntime.renderModule(module.exports); } catch (error) { window.dispatchEvent(new ErrorEvent('error', { message: error instanceof Error ? error.message : String(error) })); } })();`,
