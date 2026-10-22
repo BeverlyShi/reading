@@ -3,7 +3,7 @@
  * 插件（plugin/ 的清单 + packages/agent/.pi/skills 的 skill）与代码对齐：写作规范搬进 skill 之后，规则的「真源」仍在代码里（写入检查照它拦），
  * skill 正文是写给模型看的副本。这里钉死两边：
  *
- * - 交互模块 skill 列的 import 清单 === MODULE_ALLOWED_IMPORTS，两个范例过得了写入前的编译检查；
+ * - 交互模块 skill 列的 import 清单 === MODULE_ALLOWED_IMPORTS，范例过得了写入前的编译检查和样式自查；
  * - 速递 skill 里的固定节名、空窗口那句、理由写法、条数与字数上限与 digest.ts 一致；
  * - frontmatter 只用 claude.ai 上传认的字段，name 与目录同名；清单与远程连接器地址写对。
  *
@@ -15,6 +15,7 @@ import { describe, expect, it } from 'vitest';
 
 import { MODULE_ALLOWED_IMPORTS } from '@reading/core/wikiModuleSpec';
 import { checkModuleSource } from '@reading/core/tools/moduleCheck';
+import { checkModuleStyle } from '@reading/core/tools/moduleStyle';
 import { DIGEST_WORDING, WATCH_MAX } from '@reading/core/tools/digest';
 
 const PLUGIN = resolve(process.cwd(), 'plugin');
@@ -94,6 +95,11 @@ describe('交互模块 skill ↔ 模块运行时', () => {
     expect(blocks(components).length).toBeGreaterThanOrEqual(9);
     expect(blocks(examples)).toHaveLength(3);
     for (const code of [...blocks(components), ...blocks(examples)]) expect(await checkModuleSource('react', code)).toEqual([]);
+  });
+
+  it('范例代码都过得了样式自查（规范自己的范例必须合规）', () => {
+    const blocks = (text: string) => [...text.matchAll(/```tsx\n([\s\S]*?)\n```/g)].map(match => match[1]);
+    for (const code of [...blocks(components), ...blocks(examples)]) expect(checkModuleStyle(code)).toEqual([]);
   });
 
   it('提到的状态上限与 EditableText / useModuleState 写法在', () => {

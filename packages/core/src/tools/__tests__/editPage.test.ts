@@ -858,6 +858,31 @@ describe('自定义模块：写入前编译检查与 edit_module', () => {
     expect(changed.warnings?.join('\n')).toMatch(/没有用 EditableText/);
   });
 
+  it('React 模块样式不合规范：照写不拦，回执单独一条样式提醒（带样例与改法）；合规就不提醒；单改模块同样提醒', async () => {
+    const { deps: d, createWikiPage } = writing();
+    const styled = '```reading-module {"version":1,"title":"卡片","format":"react","layout":"block","width":100}\n'
+      + 'export default () => <div className="space-y-2"><p className="bg-blue-500">字</p></div>\n```';
+    const created = await editPage({
+      action: 'create', kind: '概念页', title: '样式检查', topic: 'Harness', body: `正文\n\n${styled}`,
+    }, d) as Receipt;
+    expect(createWikiPage).toHaveBeenCalledTimes(1);
+    const style = created.warnings?.find(w => w.includes('样式不合写作规范'));
+    expect(style).toMatch(/模块「卡片」[\s\S]*色板类名（bg-blue-500）[\s\S]*space-x \/ space-y（space-y-2）→ 改用 flex \/ grid 配 gap-\*/);
+    expect(style).toMatch(/请用 edit（传 module）改掉，规则见「交互模块写作规范」skill 第三部分「风格」/);
+    expect(created.warnings?.some(w => w.includes('EditableText') && !w.includes('样式'))).toBe(true);
+
+    const clean = '```reading-module {"version":1,"title":"合规","format":"react","layout":"block","width":100}\n'
+      + 'export default () => <div className="flex flex-col gap-2 text-[13px] text-muted-foreground"><p className="bg-success/10 text-success font-semibold">字</p></div>\n```';
+    const ok = await editPage({ action: 'create', kind: '概念页', title: '样式合规', topic: 'Harness', body: clean }, d) as Receipt;
+    expect(ok.warnings?.join('\n') ?? '').not.toMatch(/样式不合写作规范/);
+
+    const { deps: m } = withModules();
+    const changed = await editPage({
+      action: 'edit', title: 'Anthropic', module: 'm1', code: 'export default () => <p className="hover:text-emerald-600 font-bold">x</p>',
+    }, m) as Receipt;
+    expect(changed.warnings?.join('\n')).toMatch(/色板类名（hover:text-emerald-600）[\s\S]*规范外的字重（font-bold）/);
+  });
+
   it('edit_module 合并后的属性也查：标题过长拒绝', async () => {
     const { deps: d, writeWikiPage } = withModules();
     await expect(editPage({ action: 'edit', title: 'Anthropic', module: 'm1', module_title: 'x'.repeat(121) }, d))
