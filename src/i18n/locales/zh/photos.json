@@ -36,5 +36,41 @@
     "menu": "照片集操作",
     "renameFailed": "改名失败",
     "createFailed": "新建照片集失败"
+  },
+  "select": {
+    "selectPhoto": "选择",
+    "selectDay": "选择这一天",
+    "clear": "取消选择",
+    "clearHint": "取消选择 (Esc)"
+  },
+  "toolbar": {
+    "label": "照片操作",
+    "copy": "复制",
+    "copied_other": "已复制 {{count}} 张照片",
+    "copyFailed": "复制失败",
+    "aiCompanion": "AI 伴读",
+    "aiLater": "AI 伴读稍后支持",
+    "putInto": "放进总结页",
+    "putIntoNew": "新建总结页",
+    "putIntoExisting": "放进已有总结页",
+    "putIntoDone": "已放进「{{title}}」",
+    "putIntoFailed": "放进总结页失败",
+    "open": "打开",
+    "needTopic": "先把照片集放进主题",
+    "delete": "删除"
+  },
+  "delete": {
+    "titlePhotos_other": "删除 {{count}} 张照片？",
+    "titleVideos_other": "移除 {{count}} 个视频的引用？",
+    "titleBoth_other": "删除 {{count}} 张照片，并移除 {{videos}} 个视频的引用？",
+    "linePhotos": "照片会从照片集里删除，引用它们的总结页里会显示「照片已删除」。",
+    "lineVideos": "视频还在「音视频」里，只是不再出现在这个照片集。",
+    "cancel": "取消",
+    "confirm": "删除",
+    "confirmVideos": "移除引用",
+    "deleting": "正在删除…",
+    "donePhotos_other": "已删除 {{count}} 张照片",
+    "doneVideos_other": "已移除 {{count}} 个视频的引用",
+    "failed": "删除失败"
   }
 }

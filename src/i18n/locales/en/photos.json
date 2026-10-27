@@ -37,5 +37,47 @@
     "menu": "Photo set actions",
     "renameFailed": "Couldn't rename",
     "createFailed": "Couldn't create photo set"
+  },
+  "select": {
+    "selectPhoto": "Select",
+    "selectDay": "Select this day",
+    "clear": "Clear selection",
+    "clearHint": "Clear selection (Esc)"
+  },
+  "toolbar": {
+    "label": "Photo actions",
+    "copy": "Copy",
+    "copied_one": "Copied {{count}} photo",
+    "copied_other": "Copied {{count}} photos",
+    "copyFailed": "Couldn't copy",
+    "aiCompanion": "AI companion",
+    "aiLater": "AI companion is coming soon",
+    "putInto": "Put into summary",
+    "putIntoNew": "New summary",
+    "putIntoExisting": "Put into an existing summary",
+    "putIntoDone": "Put into “{{title}}”",
+    "putIntoFailed": "Couldn't put into summary",
+    "open": "Open",
+    "needTopic": "Put this photo set into a topic first",
+    "delete": "Delete"
+  },
+  "delete": {
+    "titlePhotos_one": "Delete {{count}} photo?",
+    "titlePhotos_other": "Delete {{count}} photos?",
+    "titleVideos_one": "Remove {{count}} video reference?",
+    "titleVideos_other": "Remove {{count}} video references?",
+    "titleBoth_one": "Delete {{count}} photo and remove {{videos}} video reference(s)?",
+    "titleBoth_other": "Delete {{count}} photos and remove {{videos}} video reference(s)?",
+    "linePhotos": "The photos will be deleted from this photo set. Summaries that use them will show “Photo deleted”.",
+    "lineVideos": "The videos stay in Audio/Video; they just won't appear in this photo set.",
+    "cancel": "Cancel",
+    "confirm": "Delete",
+    "confirmVideos": "Remove references",
+    "deleting": "Deleting…",
+    "donePhotos_one": "Deleted {{count}} photo",
+    "donePhotos_other": "Deleted {{count}} photos",
+    "doneVideos_one": "Removed {{count}} video reference",
+    "doneVideos_other": "Removed {{count}} video references",
+    "failed": "Couldn't delete"
   }
 }

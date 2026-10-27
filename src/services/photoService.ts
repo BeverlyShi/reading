@@ -210,6 +210,23 @@ export async function addAlbumVideos(albumId: string, videos: Array<{ bookId: st
   }
 }
 
+/** 从照片集里删几张照片（主进程删正片、缩略图、Live mov 与行）；返回实际删掉的张数 */
+export async function deletePhotos(albumId: string, photoIds: string[]): Promise<number> {
+  if (!isTauri() || photoIds.length === 0) return 0;
+  const { deleted } = await invoke<{ deleted: number }>('delete_photos', { albumId, photoIds });
+  return deleted;
+}
+
+/** 视频不再出现在这个照片集（只删登记，音视频原文还在） */
+export async function removeAlbumVideos(albumId: string, bookIds: string[]): Promise<void> {
+  if (!isTauri() || bookIds.length === 0) return;
+  const db = await getDb();
+  await db.execute(
+    `DELETE FROM photo_album_videos WHERE album_id = ? AND book_id IN (${bookIds.map(() => '?').join(', ')})`,
+    [albumId, ...bookIds],
+  );
+}
+
 /** 一批照片集的张数、日期范围与封面（前 3 张缩略图）；没有照片的照片集也有一条（count 0） */
 export async function albumSummary(albumIds: string[]): Promise<Record<string, AlbumSummary>> {
   const out: Record<string, AlbumSummary> = {};

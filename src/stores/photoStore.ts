@@ -26,6 +26,8 @@ interface PhotoStore {
   loadSummaries: (albumIds: string[]) => Promise<void>;
   /** 把照片导进照片集；进度写进 importing，结束后刷新该照片集与摘要 */
   runImport: (args: { albumId: string; files: string[]; livePairs: Record<string, string> }) => Promise<PhotoImportResult>;
+  /** 删几张照片、移除几个视频的登记，然后重读该照片集与摘要 */
+  deletePhotos: (args: { albumId: string; photoIds: string[]; videoBookIds: string[] }) => Promise<void>;
 }
 
 export const usePhotoStore = create<PhotoStore>((set, get) => ({
@@ -71,6 +73,16 @@ export const usePhotoStore = create<PhotoStore>((set, get) => ({
         const { [jobId]: _done, ...rest } = s.importing;
         return { importing: rest };
       });
+    }
+  },
+
+  deletePhotos: async ({ albumId, photoIds, videoBookIds }) => {
+    try {
+      await Promise.all([svc.deletePhotos(albumId, photoIds), svc.removeAlbumVideos(albumId, videoBookIds)]);
+    } finally {
+      await Promise.all([get().loadAlbum(albumId), get().loadSummaries([albumId])]).catch(err =>
+        console.warn('[photoStore] refresh after delete', err),
+      );
     }
   },
 }));
