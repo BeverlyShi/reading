@@ -878,7 +878,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
               workspaceRef.current = workspace;
               return (
                 <>
-                  {workspace.mapInline && albums.length > 0 && (
+                  {workspace.mapInline && (
                     <AlbumFolders
                       albums={albums}
                       freshIds={freshAlbumIds}
