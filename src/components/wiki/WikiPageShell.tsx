@@ -74,6 +74,8 @@ import { usePageTabs } from './usePageTabs';
 import { useTabDrag, type TabDropTarget } from './useTabDrag';
 import { KnowledgeMap, knowledgeNeighborhood, type OutputMapContext } from './KnowledgeMap';
 import { canReadInTab, EmbeddedBookReader } from './EmbeddedBookReader';
+import { PhotoAlbumPage } from '@/pages/PhotoAlbumPage';
+import type { ReaderEmbedded } from '@/types/reader';
 import { isFocusedTab, pickMountedOriginalTabs, touchRecentOriginals, visibleOriginalTabIds } from './originalTabs';
 import { useRelationMap } from './useRelationMap';
 import { WikiDocCard, type RenameOutput } from './WikiDocCard';
@@ -107,17 +109,53 @@ function expandThemeScope(graph: ReturnType<typeof useRelationMap>['graph'], see
   return result;
 }
 
+/** `book:<id>` 标签里的照片集：外壳与 EmbeddedBookReader 一致（原文标记、data-peek、焦点上报） */
+function PhotoAlbumTab({ bookId, onFocusIn, focused, onToggleFocus, onOpenTopic, topicRel, onOpenBook }: {
+  bookId: string;
+  onFocusIn: () => void;
+  focused: boolean;
+  onToggleFocus: () => void;
+  onOpenTopic: (rel: string) => void;
+  topicRel?: string;
+  onOpenBook: (bookId: string) => void;
+}) {
+  const { t } = useTranslation('editor');
+  const onToggleFocusRef = useRef(onToggleFocus);
+  onToggleFocusRef.current = onToggleFocus;
+  const onOpenTopicRef = useRef(onOpenTopic);
+  onOpenTopicRef.current = onOpenTopic;
+  const embedded = useMemo<ReaderEmbedded>(() => ({
+    focused,
+    onToggleFocus: () => onToggleFocusRef.current(),
+    topicRel,
+    onOpenTopic: (rel: string) => onOpenTopicRef.current(rel),
+  }), [focused, topicRel]);
+  return (
+    <article
+      aria-label={t('bookCitation.source')}
+      data-peek={bookTabRel(bookId)}
+      onMouseDownCapture={onFocusIn}
+      onFocusCapture={onFocusIn}
+      className="h-full min-h-0 overflow-hidden bg-background"
+    >
+      <PhotoAlbumPage bookId={bookId} embedded={embedded} onOpenBook={onOpenBook} />
+    </article>
+  );
+}
+
 /**
- * `book:<id>` 标签：article / pdf / epub 在标签里直接读（嵌入阅读器）；
+ * `book:<id>` 标签：照片集装照片集页面；article / pdf / epub 在标签里直接读（嵌入阅读器）；
  * 转写稿与已不在资料库的书仍是原文卡片（资料信息条 +「整屏阅读」+ 摘要）
  */
-function BookTabCard({ bookId, active, onFocusIn, onRead, focused, onToggleFocus, onOpenTopic, topicRel, locate, onLocated }: {
+function BookTabCard({ bookId, active, onFocusIn, onRead, onOpenOtherBook, focused, onToggleFocus, onOpenTopic, topicRel, locate, onLocated }: {
   bookId: string;
   /** 聚焦栏的当前标签就是它 */
   active: boolean;
   onFocusIn: () => void;
   /** 转写稿 / 已删资料的原文卡片上的「整屏阅读」：交给 App 去阅读壳 */
   onRead: () => void;
+  /** 照片集里的视频卡片：在工作区开那条音视频原文 */
+  onOpenOtherBook: (bookId: string) => void;
   /** 正处于专注态 */
   focused: boolean;
   /** 文档头的 ⤢ */
@@ -132,6 +170,19 @@ function BookTabCard({ bookId, active, onFocusIn, onRead, focused, onToggleFocus
 }) {
   const { t } = useTranslation('page');
   const book = useBookStore(s => s.books.find(item => item.id === bookId));
+  if (book?.format === 'photos') {
+    return (
+      <PhotoAlbumTab
+        bookId={bookId}
+        onFocusIn={onFocusIn}
+        focused={focused}
+        onToggleFocus={onToggleFocus}
+        onOpenTopic={onOpenTopic}
+        topicRel={topicRel}
+        onOpenBook={onOpenOtherBook}
+      />
+    );
+  }
   if (book && canReadInTab(book.format)) {
     return (
       <EmbeddedBookReader
@@ -752,6 +803,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                             active={isFocusedTab(state, tab.id)}
                             onFocusIn={focusIn}
                             onRead={() => onOpenBook(bookId)}
+                            onOpenOtherBook={id => (tabs.enabled ? tabs.openPeek(bookTabRel(id)) : onOpenBook(id))}
                             focused={focusing && focusPane?.id === pane.id && isActive}
                             onToggleFocus={() => toggleFocus(pane.id, tab.rel)}
                             onOpenTopic={onOpenPage}

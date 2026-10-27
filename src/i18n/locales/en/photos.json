@@ -1,0 +1,31 @@
+{
+  "album": {
+    "kind": "Album",
+    "dateRange": "{{from}} – {{to}}",
+    "gridTitle": "Photo grid",
+    "add": "Add",
+    "importPhotos": "Import photos",
+    "importing": "Importing photos… {{done}}/{{total}}",
+    "unknownDate": "Unknown date",
+    "collapseDay": "Collapse this day",
+    "expandDay": "Expand this day",
+    "video": "Video",
+    "videoDeleted": "Video deleted",
+    "livePhoto": "Live Photo",
+    "empty": "No photos in this album yet"
+  },
+  "lightbox": {
+    "label": "Photo viewer",
+    "prev": "Previous photo",
+    "next": "Next photo",
+    "close": "Close",
+    "position": "{{index}} / {{total}}"
+  },
+  "import": {
+    "dialogFilter": "Photos",
+    "skipped_one": "{{count}} file skipped",
+    "skipped_other": "{{count}} files skipped",
+    "noPhotos": "No photos to import",
+    "failed": "Couldn't import photos"
+  }
+}

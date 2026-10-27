@@ -9,10 +9,11 @@
  * 顶栏右侧留一个「···」（放进主题 / 复制 ID / 删除资料）。
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { TranscriptReaderPage } from '@/pages/TranscriptReaderPage';
+import { PhotoAlbumPage } from '@/pages/PhotoAlbumPage';
 import { EmbeddedBookReader } from '@/components/wiki/EmbeddedBookReader';
 import { AssignTopicsDialog } from '@/components/topics/AssignTopicsDialog';
 import { DeleteMaterialDialog } from '@/components/materials/DeleteMaterialDialog';
@@ -22,10 +23,11 @@ import { useIsWide } from '@/components/wiki/usePageTabs';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { useBookStore } from '@/stores/bookStore';
 import { topicOf, type ReaderFrom } from '@/types/navigation';
+import type { ReaderEmbedded } from '@/types/reader';
 
 const NOOP = () => {};
 
-export function ReaderFocusPage({ bookId, from, locate, onLocated, onBack, onOpenTopic, onDeleted }: {
+export function ReaderFocusPage({ bookId, from, locate, onLocated, onBack, onOpenTopic, onOpenBook, onDeleted }: {
   bookId: string;
   /** 从哪进来的：从某个主题页进来（窄屏）时文档头把它当当前主题 */
   from?: ReaderFrom;
@@ -37,6 +39,8 @@ export function ReaderFocusPage({ bookId, from, locate, onLocated, onBack, onOpe
   onBack: () => void;
   /** 文档头的所在主题 chip */
   onOpenTopic: (rel: string) => void;
+  /** 照片集里的视频卡片：打开那条音视频原文 */
+  onOpenBook?: (bookId: string) => void;
   /** 资料删掉之后（回资料列表） */
   onDeleted: () => void;
 }) {
@@ -55,8 +59,15 @@ export function ReaderFocusPage({ bookId, from, locate, onLocated, onBack, onOpe
   const [deleting, setDeleting] = useState(false);
   const topicRel = topicOf(from) ?? undefined;
   const transcript = book?.format === 'transcript';
-  // 转写稿阅读器接不住位置，当场回调让外壳把它抹掉
-  useEffect(() => { if (transcript && locate) onLocated?.(); }, [transcript, locate, onLocated]);
+  const photos = book?.format === 'photos';
+  // 转写稿阅读器、照片集接不住位置，当场回调让外壳把它抹掉
+  useEffect(() => { if ((transcript || photos) && locate) onLocated?.(); }, [transcript, photos, locate, onLocated]);
+  const photoEmbedded = useMemo<ReaderEmbedded>(() => ({
+    focused,
+    onToggleFocus: () => setReaderFocus(!focused),
+    topicRel,
+    onOpenTopic,
+  }), [focused, setReaderFocus, topicRel, onOpenTopic]);
 
   const menu = book && topBarSlot && createPortal(
     <MaterialMenu
@@ -75,6 +86,8 @@ export function ReaderFocusPage({ bookId, from, locate, onLocated, onBack, onOpe
       <div className="min-h-0 flex-1">
       {transcript ? (
         <TranscriptReaderPage key={bookId} bookId={bookId} />
+      ) : photos ? (
+        <PhotoAlbumPage key={bookId} bookId={bookId} embedded={photoEmbedded} onOpenBook={onOpenBook} />
       ) : (
         <EmbeddedBookReader
           key={bookId}

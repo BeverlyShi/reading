@@ -1,0 +1,30 @@
+{
+  "album": {
+    "kind": "照片集",
+    "dateRange": "{{from}} – {{to}}",
+    "gridTitle": "照片网格",
+    "add": "添加",
+    "importPhotos": "导入照片",
+    "importing": "正在导入照片… {{done}}/{{total}}",
+    "unknownDate": "未知日期",
+    "collapseDay": "收起这一天",
+    "expandDay": "展开这一天",
+    "video": "视频",
+    "videoDeleted": "视频已删除",
+    "livePhoto": "实况照片",
+    "empty": "这个照片集还没有照片"
+  },
+  "lightbox": {
+    "label": "查看照片",
+    "prev": "上一张",
+    "next": "下一张",
+    "close": "关闭",
+    "position": "{{index}} / {{total}}"
+  },
+  "import": {
+    "dialogFilter": "照片",
+    "skipped_other": "{{count}} 个文件已跳过",
+    "noPhotos": "没有可导入的照片",
+    "failed": "导入照片失败"
+  }
+}
