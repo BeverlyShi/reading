@@ -24,6 +24,7 @@
     "./refs": "./src/refs.ts",
     "./wikiMarkup": "./src/wikiMarkup.ts",
     "./wikiModuleFence": "./src/wikiModuleFence.ts",
+    "./wikiPhotoFence": "./src/wikiPhotoFence.ts",
     "./tools": "./src/tools/index.ts",
     "./tools/*": "./src/tools/*.ts",
     "./photos/*": "./src/photos/*.ts",

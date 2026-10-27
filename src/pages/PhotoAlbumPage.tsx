@@ -5,13 +5,17 @@
  * 一个「照片网格」模块外框——右上「添加 ▾ → 导入照片」，里面按拍摄日分段（日期行吸顶、可收起），
  * 每段先列同一天的视频卡片（点开去那条音视频原文），再铺缩略图网格；点缩略图开大图（PhotoLightbox）。
  * 数据在 photoStore：挂载与换照片集时读一次，导入结束 store 自己重读。
+ *
+ * 多选：缩略图 / 视频卡左上角的圆圈、日期行的圆圈（整天）、Shift 区间、Cmd 单项、空白处拖框；有选中时点格子 = 切换，
+ * 底部出 PhotoSelectionBar（复制 / 放进总结页 / 删除）；Esc 清空（大图开着时 Esc 归大图）。
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { Aperture, CalendarDays, ChevronDown, ChevronRight, Images, LayoutGrid, Loader2, Play, Plus } from 'lucide-react';
+import { Aperture, CalendarDays, Check, ChevronDown, ChevronRight, Images, LayoutGrid, Loader2, Minus, Play, Plus } from 'lucide-react';
 import i18n from '@/i18n';
+import { cn } from '@/lib/utils';
 import { pickImportPaths } from '@/services/fileService';
 import { photoUrl, scanImportPaths, type AlbumVideo, type Photo } from '@/services/photoService';
 import { usePhotoStore } from '@/stores/photoStore';
@@ -20,12 +24,22 @@ import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { DOC_H1 } from '@/components/wiki/DocCard';
 import { PhotoLightbox } from '@/components/photos/PhotoLightbox';
+import { ModuleFrame } from '@/components/modules/ModuleFrame';
+import { PhotoSelectionBar } from '@/components/photos/PhotoSelectionBar';
+import { usePhotoSelection, videoKey, type PickModifiers } from '@/components/photos/usePhotoSelection';
+import { useMarqueeSelect } from '@/components/photos/useMarqueeSelect';
 import { formatDateRange, formatDayLabel, formatDayYear, groupByDay, UNKNOWN_DAY, type PhotoDay } from '@/components/photos/photoDays';
 import { ReaderDocHead } from '@/pages/ReaderPage/components/ReaderDocHead';
 import type { ReaderEmbedded } from '@/types/reader';
 
 const EMPTY_PHOTOS: Photo[] = [];
 const EMPTY_VIDEOS: AlbumVideo[] = [];
+
+/** 一天里能选的项，按页面顺序：视频卡在前、照片在后 */
+const dayKeys = (day: PhotoDay) => [...day.videos.map(v => videoKey(v.bookId)), ...day.photos.map(p => p.id)];
+
+/** 选择圆圈：缩略图上白边半透明黑底，选中实黑 + 白勾 */
+const CIRCLE = 'grid size-5 place-items-center rounded-full border-[1.5px] transition-opacity duration-150 focus-visible:opacity-100';
 
 /** 选照片或文件夹 → 清点 → 导进这个照片集；跳过的、没有照片的用 toast 说一声 */
 async function importPhotosInto(albumId: string): Promise<void> {
@@ -51,11 +65,15 @@ async function importPhotosInto(albumId: string): Promise<void> {
   }
 }
 
-export function PhotoAlbumPage({ bookId, embedded, onOpenBook }: {
+export function PhotoAlbumPage({ bookId, embedded, onOpenBook, onOpenPage, tabElementFor }: {
   bookId: string;
   embedded: ReaderEmbedded;
   /** 视频卡片：打开那条音视频原文 */
   onOpenBook?: (bookId: string) => void;
+  /** 放进总结页后开 / 切到那篇（主题工作区给；整屏阅读不给） */
+  onOpenPage?: (rel: string) => void;
+  /** 总结页 rel 对应的标签元素：飞入动效的落点 */
+  tabElementFor?: (rel: string) => Element | null;
 }) {
   const { t } = useTranslation('photos');
   const book = useBookStore(s => s.books.find(b => b.id === bookId));
@@ -65,6 +83,9 @@ export function PhotoAlbumPage({ bookId, embedded, onOpenBook }: {
   const job = usePhotoStore(s => Object.values(s.importing).find(j => j.albumId === bookId));
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const [lightbox, setLightbox] = useState<number | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const [gridEl, setGridEl] = useState<HTMLDivElement | null>(null);
 
   useEffect(() => {
     void loadAlbum(bookId).catch(err => console.warn('[PhotoAlbumPage] load album', err));
@@ -80,6 +101,51 @@ export function PhotoAlbumPage({ bookId, embedded, onOpenBook }: {
   );
   const empty = photos.length === 0 && videos.length === 0 && !job;
 
+  /** Shift 区间按页面上看得见的顺序数（收起的日子不算） */
+  const visibleOrder = useMemo(() => days.filter(d => !collapsed.has(d.key)).flatMap(dayKeys), [days, collapsed]);
+  const allKeys = useMemo<ReadonlySet<string>>(() => new Set(days.flatMap(dayKeys)), [days]);
+  const { selected, pick, toggleMany, replace, clear } = usePhotoSelection(visibleOrder, allKeys);
+  const selecting = selected.size > 0;
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
+  const box = useMarqueeSelect({
+    container: gridEl,
+    scrollerRef,
+    enabled: lightbox === null,
+    getSelected: () => selectedRef.current,
+    onChange: replace,
+    onBlankClick: clear,
+  });
+  const selectedPhotos = useMemo(() => ordered.filter(p => selected.has(p.id)), [ordered, selected]);
+  const selectedVideos = useMemo(
+    () => days.flatMap(d => d.videos).filter(v => selected.has(videoKey(v.bookId))).map(v => v.bookId),
+    [days, selected],
+  );
+
+  // Esc 清空选择；大图、确认框、菜单开着时 Esc 归它们，藏起来的标签不响应
+  useEffect(() => {
+    if (!selecting || lightbox !== null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest('[role="dialog"], [role="alertdialog"], [role="menu"], input, textarea, [contenteditable="true"]')) return;
+      if (rootRef.current?.closest('[hidden], [inert]')) return;
+      e.stopPropagation();
+      clear();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [selecting, lightbox, clear]);
+
+  /** 点格子 / 视频卡：带修饰键或已在多选 = 选择，否则照常打开 */
+  const clickItem = (key: string, e: ReactMouseEvent, open: () => void) => {
+    if (e.shiftKey || e.metaKey || e.ctrlKey || selecting) {
+      pick(key, e);
+      return;
+    }
+    open();
+  };
+
   const toggleDay = (key: string) => setCollapsed(prev => {
     const next = new Set(prev);
     if (next.has(key)) next.delete(key);
@@ -91,9 +157,9 @@ export function PhotoAlbumPage({ bookId, embedded, onOpenBook }: {
   if (!book) return null;
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background">
+    <div ref={rootRef} className="relative flex h-full min-h-0 flex-col bg-background">
       <ReaderDocHead book={book} embedded={embedded} />
-      <div className="min-h-0 flex-1 overflow-y-auto" data-photo-album-scroller="">
+      <div ref={scrollerRef} className="min-h-0 flex-1 overflow-y-auto" data-photo-album-scroller="">
         <div className="mx-auto max-w-[1180px] px-8 py-9">
           <h1 className={DOC_H1}>{book.title}</h1>
           <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
@@ -110,12 +176,12 @@ export function PhotoAlbumPage({ bookId, embedded, onOpenBook }: {
             {/* TODO 地点：本批只存了经纬度，反查地名待做 */}
           </div>
 
-          <section aria-label={t('album.gridTitle')} className="mt-6 rounded-xl border border-border bg-background">
-            <div className="flex items-center justify-between px-4 py-2.5">
-              <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                <LayoutGrid aria-hidden="true" className="size-3" />
-                {t('album.gridTitle')}
-              </span>
+          <ModuleFrame
+            className="mt-6"
+            icon={LayoutGrid}
+            title={t('album.gridTitle')}
+            summary={range ?? undefined}
+            actions={(
               <DropdownMenu>
                 <DropdownMenuTrigger render={<Button variant="outline" />}>
                   <Plus aria-hidden="true" className="size-3" />
@@ -126,9 +192,9 @@ export function PhotoAlbumPage({ bookId, embedded, onOpenBook }: {
                   <DropdownMenuItem onClick={runImport}>{t('album.importPhotos')}</DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
-            </div>
-
-            <div className="px-4 pb-4">
+            )}
+          >
+            <div ref={setGridEl} className="relative select-none">
               {job && (
                 <div role="status" className="flex h-8 items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
                   <Loader2 aria-hidden="true" className="size-3 animate-spin" />
@@ -152,13 +218,37 @@ export function PhotoAlbumPage({ bookId, embedded, onOpenBook }: {
                     onToggle={() => toggleDay(day.key)}
                     onOpenPhoto={photo => setLightbox(indexById.get(photo.id) ?? null)}
                     onOpenBook={onOpenBook}
+                    selected={selected}
+                    selecting={selecting}
+                    onPick={pick}
+                    onToggleDaySelection={toggleMany}
+                    onItemClick={clickItem}
                   />
                 ))
               )}
+              {box && (
+                <div
+                  aria-hidden="true"
+                  data-marquee=""
+                  className="pointer-events-none absolute z-[3] rounded-[2px] border border-foreground/40 bg-foreground/5"
+                  style={{ left: box.left, top: box.top, width: box.width, height: box.height }}
+                />
+              )}
             </div>
-          </section>
+          </ModuleFrame>
         </div>
       </div>
+      {selecting && (
+        <PhotoSelectionBar
+          albumId={bookId}
+          photos={selectedPhotos}
+          videoBookIds={selectedVideos}
+          topicRel={embedded.topicRel}
+          onOpenPage={onOpenPage}
+          tabElementFor={tabElementFor}
+          onClear={clear}
+        />
+      )}
       {lightbox !== null && (
         <PhotoLightbox photos={ordered} index={lightbox} onIndexChange={setLightbox} onClose={() => setLightbox(null)} />
       )}
@@ -167,22 +257,49 @@ export function PhotoAlbumPage({ bookId, embedded, onOpenBook }: {
 }
 
 /** 一天：吸顶日期行（可收起）+ 同一天的视频卡片 + 缩略图网格 */
-function PhotoDaySection({ day, collapsed, onToggle, onOpenPhoto, onOpenBook }: {
+function PhotoDaySection({ day, collapsed, onToggle, onOpenPhoto, onOpenBook, selected, selecting, onPick, onToggleDaySelection, onItemClick }: {
   day: PhotoDay;
   collapsed: boolean;
   onToggle: () => void;
   onOpenPhoto: (photo: Photo) => void;
   onOpenBook?: (bookId: string) => void;
+  selected: ReadonlySet<string>;
+  /** 有任何选中：圆圈常显 */
+  selecting: boolean;
+  /** 点圆圈：Shift = 区间，否则切换 */
+  onPick: (key: string, mods: PickModifiers) => void;
+  onToggleDaySelection: (keys: string[]) => void;
+  onItemClick: (key: string, e: ReactMouseEvent, open: () => void) => void;
 }) {
   const { t } = useTranslation('photos');
   const unknown = day.key === UNKNOWN_DAY || day.at == null;
   const label = unknown ? t('album.unknownDate') : formatDayLabel(day.at!);
   const year = unknown ? '' : formatDayYear(day.at!);
   const Chevron = collapsed ? ChevronRight : ChevronDown;
+  const keys = dayKeys(day);
+  const picked = keys.filter(key => selected.has(key)).length;
+  const all = keys.length > 0 && picked === keys.length;
+  const part = picked > 0 && !all;
 
   return (
     <div data-photo-day={day.key}>
-      <div className="sticky top-0 z-[2] flex h-10 items-center gap-1.5 bg-background">
+      <div data-day-row="" className="group/day sticky top-0 z-[2] flex h-10 items-center gap-1.5 bg-background">
+        <button
+          type="button"
+          data-select-circle=""
+          aria-label={t('select.selectDay')}
+          aria-pressed={all ? true : part ? 'mixed' : false}
+          onClick={() => onToggleDaySelection(keys)}
+          className={cn(
+            'grid size-[18px] shrink-0 place-items-center rounded-full border-[1.5px] text-background transition-opacity duration-150 focus-visible:opacity-100',
+            all || part
+              ? 'border-foreground bg-foreground opacity-100'
+              : cn('border-border hover:border-muted-foreground', selecting ? 'opacity-100' : 'opacity-0 group-hover/day:opacity-100'),
+          )}
+        >
+          {all && <Check aria-hidden="true" className="size-2.5" />}
+          {part && <Minus aria-hidden="true" className="size-2.5" />}
+        </button>
         <button
           type="button"
           aria-expanded={!collapsed}
@@ -200,31 +317,73 @@ function PhotoDaySection({ day, collapsed, onToggle, onOpenPhoto, onOpenBook }: 
           {day.videos.length > 0 && (
             <div className="mb-1 grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-1">
               {day.videos.map(video => (
-                <AlbumVideoCard key={video.bookId} video={video} onOpenBook={onOpenBook} />
+                <AlbumVideoCard
+                  key={video.bookId}
+                  video={video}
+                  onOpenBook={onOpenBook}
+                  on={selected.has(videoKey(video.bookId))}
+                  selecting={selecting}
+                  onPick={onPick}
+                  onItemClick={onItemClick}
+                />
               ))}
             </div>
           )}
           {day.photos.length > 0 && (
             <div className="grid grid-cols-[repeat(auto-fill,minmax(112px,1fr))] gap-1">
-              {day.photos.map(photo => (
-                <button
-                  key={photo.id}
-                  type="button"
-                  data-photo-cell=""
-                  onClick={() => onOpenPhoto(photo)}
-                  className="relative aspect-square overflow-hidden rounded-sm bg-muted focus-visible:outline-2 focus-visible:outline-ring"
-                >
-                  <img loading="lazy" src={photoUrl(photo.thumbPath ?? photo.filePath)} alt={photo.fileName} className="size-full object-cover" />
-                  {photo.liveVideoPath && (
-                    <span
-                      aria-label={t('album.livePhoto')}
-                      className="absolute top-1 left-1 grid size-4 place-items-center rounded-full bg-white/70 text-foreground"
+              {day.photos.map(photo => {
+                const on = selected.has(photo.id);
+                return (
+                  <div
+                    key={photo.id}
+                    data-photo-cell=""
+                    data-select-key={photo.id}
+                    className={cn(
+                      'group/cell relative aspect-square overflow-hidden rounded-sm bg-muted',
+                      // design-token-exception: 选中描边（2px 实黑内描边）
+                      on && 'shadow-[inset_0_0_0_2px_var(--foreground)]',
+                    )}
+                  >
+                    <button
+                      type="button"
+                      onClick={e => onItemClick(photo.id, e, () => onOpenPhoto(photo))}
+                      className="block size-full focus-visible:outline-2 focus-visible:outline-ring"
                     >
-                      <Aperture aria-hidden="true" className="size-2.5" />
-                    </span>
-                  )}
-                </button>
-              ))}
+                      <img
+                        loading="lazy"
+                        draggable={false}
+                        src={photoUrl(photo.thumbPath ?? photo.filePath)}
+                        alt={photo.fileName}
+                        className={cn('size-full object-cover transition-[transform,border-radius] duration-150', on && 'scale-[.88] rounded-[3px]')}
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      data-select-circle=""
+                      aria-label={t('select.selectPhoto')}
+                      aria-pressed={on}
+                      onClick={e => onPick(photo.id, e)}
+                      className={cn(
+                        CIRCLE,
+                        'absolute top-1.5 left-1.5 z-[1] text-white',
+                        on
+                          ? 'border-foreground bg-foreground opacity-100'
+                          : cn('border-white/95 bg-black/20 hover:bg-black/40', selecting ? 'opacity-100' : 'opacity-0 group-hover/cell:opacity-100'),
+                      )}
+                    >
+                      {on && <Check aria-hidden="true" className="size-2.5" />}
+                    </button>
+                    {photo.liveVideoPath && (
+                      <span
+                        aria-label={t('album.livePhoto')}
+                        className="pointer-events-none absolute top-1.5 right-1.5 grid size-4 place-items-center rounded-full bg-white/70 text-foreground"
+                      >
+                        <Aperture aria-hidden="true" className="size-2.5" />
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
@@ -233,29 +392,69 @@ function PhotoDaySection({ day, collapsed, onToggle, onOpenPhoto, onOpenBook }: 
   );
 }
 
-/** 同一天的视频：点开那条音视频原文；原文已删就灰掉不可点 */
-function AlbumVideoCard({ video, onOpenBook }: { video: AlbumVideo; onOpenBook?: (bookId: string) => void }) {
+/** 同一天的视频：点开那条音视频原文；原文已删就灰掉不可点（多选时照样能选） */
+function AlbumVideoCard({ video, onOpenBook, on, selecting, onPick, onItemClick }: {
+  video: AlbumVideo;
+  onOpenBook?: (bookId: string) => void;
+  on: boolean;
+  selecting: boolean;
+  onPick: (key: string, mods: PickModifiers) => void;
+  onItemClick: (key: string, e: ReactMouseEvent, open: () => void) => void;
+}) {
   const { t } = useTranslation('photos');
   const book = useBookStore(s => s.books.find(b => b.id === video.bookId));
-  const base = 'flex h-14 w-full items-center gap-2 rounded-lg border border-border px-3 text-left';
+  const key = videoKey(video.bookId);
+  const base = cn(
+    'flex h-14 w-full items-center gap-2 rounded-lg border border-border pr-3 pl-9 text-left',
+    // design-token-exception: 选中描边（2px 实黑内描边）
+    on && 'border-foreground shadow-[inset_0_0_0_1px_var(--foreground)]',
+  );
+  const circle = (
+    <button
+      type="button"
+      data-select-circle=""
+      aria-label={t('select.selectPhoto')}
+      aria-pressed={on}
+      onClick={e => onPick(key, e)}
+      className={cn(
+        CIRCLE,
+        'absolute top-1/2 left-2.5 z-[1] -translate-y-1/2 text-background',
+        on
+          ? 'border-foreground bg-foreground opacity-100'
+          : cn('border-border hover:border-muted-foreground', selecting ? 'opacity-100' : 'opacity-0 group-hover/cell:opacity-100'),
+      )}
+    >
+      {on && <Check aria-hidden="true" className="size-2.5" />}
+    </button>
+  );
   if (!book) {
     return (
-      <div data-album-video={video.bookId} className={`${base} text-[13px] text-muted-foreground`}>
-        <Play aria-hidden="true" className="size-3 shrink-0" />
-        <span className="min-w-0 flex-1 truncate">{t('album.videoDeleted')}</span>
+      <div data-select-key={key} className="group/cell relative">
+        <div
+          data-album-video={video.bookId}
+          onClick={e => { if (selecting || e.shiftKey || e.metaKey || e.ctrlKey) onPick(key, e); }}
+          className={cn(base, 'text-[13px] text-muted-foreground')}
+        >
+          <Play aria-hidden="true" className="size-3 shrink-0" />
+          <span className="min-w-0 flex-1 truncate">{t('album.videoDeleted')}</span>
+        </div>
+        {circle}
       </div>
     );
   }
   return (
-    <button
-      type="button"
-      data-album-video={video.bookId}
-      onClick={() => onOpenBook?.(book.id)}
-      className={`${base} hover:bg-muted`}
-    >
-      <Play aria-hidden="true" className="size-3 shrink-0" />
-      <span className="min-w-0 flex-1 truncate text-[13px]">{book.title}</span>
-      <span className="shrink-0 text-[11px] text-muted-foreground">{t('album.video')}</span>
-    </button>
+    <div data-select-key={key} className="group/cell relative">
+      <button
+        type="button"
+        data-album-video={video.bookId}
+        onClick={e => onItemClick(key, e, () => onOpenBook?.(book.id))}
+        className={cn(base, 'hover:bg-muted')}
+      >
+        <Play aria-hidden="true" className="size-3 shrink-0" />
+        <span className="min-w-0 flex-1 truncate text-[13px]">{book.title}</span>
+        <span className="shrink-0 text-[11px] text-muted-foreground">{t('album.video')}</span>
+      </button>
+      {circle}
+    </div>
   );
 }

@@ -344,5 +344,30 @@
   "wikiService": {
     "desktopOnly": "wiki 仅桌面版支持",
     "invalidPath": "wiki 路径非法"
+  },
+  "moduleFrame": {
+    "collapse": "收起",
+    "expand": "展开"
+  },
+  "photoModule": {
+    "title": "照片网格",
+    "sourceFrom": "引用自「{{album}}」",
+    "albumDeleted": "照片集已删除",
+    "dropUnkept": "删除不保留的",
+    "newPhotos": "照片集有新照片",
+    "addNew": "加进来",
+    "photoDeleted": "照片已删除",
+    "keep": "保留",
+    "unknownDate": "未知日期",
+    "summaryName": "{{album}} · 挑选",
+    "confirmDropTitle": "删除不保留的照片？",
+    "confirmDropBody": "删除的是照片集「{{album}}」里的原图，引用它们的页面里会显示「照片已删除」。",
+    "confirmDropAction": "删除",
+    "cancel": "取消"
+  },
+  "references": {
+    "title": "引用",
+    "albumPhotos_other": "「{{title}}」里的 {{count}} 张照片",
+    "book": "《{{title}}》"
   }
 }

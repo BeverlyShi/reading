@@ -7,11 +7,13 @@
  *
  * 引用块 `:::excerpt{src=…}` 的出处同样算一条链接（引用页面 = 链到那一页，引原文 = 链到 `book:<id>`）：
  * 总结与它引的原文 / 概念之间的关系就靠它，地图上才连得上线。
+ * 照片模块（`reading-photos` 围栏）同理：嵌进来就算引用了那个照片集，记作 `book:<照片集 id>`。
  *
  * 产出是「规范化的目标名」（去目录、去扩展名、去锚点），落到哪一页由 wikiIndex 解析。
  */
 
 import { WIKI_LINK_INNER } from '@reading/core/wikiMarkup';
+import { findPhotoFences, parsePhotoFence } from '@reading/core/wikiPhotoFence';
 
 /** 两种写法合一条扫，保证结果是正文里的出现顺序：`[[名]]` 与 `[文字](路径 "标题")` */
 const ANY_LINK = new RegExp(String.raw`\[\[(${WIKI_LINK_INNER})\]\]|\[[^\]]*\]\(([^)\s]+)(?:[ \t]+"[^"]*")?\)`, 'g');
@@ -105,6 +107,11 @@ export function extractLinks(body: string): string[] {
       continue;
     }
     push(normalizeLinkRel(value) ?? normalizeLinkTarget(value));
+  }
+
+  for (const fence of findPhotoFences(body)) {
+    const album = parsePhotoFence(fence.raw)?.album;
+    if (album) push(`book:${album}`);
   }
 
   return found;

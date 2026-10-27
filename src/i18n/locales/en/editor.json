@@ -345,5 +345,31 @@
   "wikiService": {
     "desktopOnly": "The wiki is only available in the desktop app",
     "invalidPath": "Invalid wiki path"
+  },
+  "moduleFrame": {
+    "collapse": "Collapse",
+    "expand": "Expand"
+  },
+  "photoModule": {
+    "title": "Photo grid",
+    "sourceFrom": "From “{{album}}”",
+    "albumDeleted": "Album deleted",
+    "dropUnkept": "Delete unkept",
+    "newPhotos": "The album has new photos",
+    "addNew": "Add them",
+    "photoDeleted": "Photo deleted",
+    "keep": "Keep",
+    "unknownDate": "Unknown date",
+    "summaryName": "{{album}} · Picks",
+    "confirmDropTitle": "Delete photos not kept?",
+    "confirmDropBody": "This deletes the original photos in the album “{{album}}”. Pages that use them will show “Photo deleted”.",
+    "confirmDropAction": "Delete",
+    "cancel": "Cancel"
+  },
+  "references": {
+    "title": "References",
+    "albumPhotos_one": "{{count}} photo from “{{title}}”",
+    "albumPhotos_other": "{{count}} photos from “{{title}}”",
+    "book": "“{{title}}”"
   }
 }

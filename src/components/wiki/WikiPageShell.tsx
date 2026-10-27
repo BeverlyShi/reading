@@ -66,7 +66,7 @@ import { PeekColumn } from './PeekColumn';
 import { PeekContext, type OpenBook, type OpenPeek, type PeekOpenOptions } from './peekContext';
 import { RailPanel } from './RailPanel';
 import { RelationGraph } from './RelationGraph';
-import { domIndexToTabIndex, findTab, focusedTab, mainPane, type PageTab, type PaneId } from './pageTabs';
+import { domIndexToTabIndex, findByRel, findTab, focusedTab, mainPane, type PageTab, type PaneId } from './pageTabs';
 import { topicTabsStorageKey } from './pageTabsStorage';
 import { TabStrip, type TabAddMenu, type TabLabel } from './TabStrip';
 import type { TopicWorkspace } from './topicWorkspace';
@@ -110,7 +110,7 @@ function expandThemeScope(graph: ReturnType<typeof useRelationMap>['graph'], see
 }
 
 /** `book:<id>` 标签里的照片集：外壳与 EmbeddedBookReader 一致（原文标记、data-peek、焦点上报） */
-function PhotoAlbumTab({ bookId, onFocusIn, focused, onToggleFocus, onOpenTopic, topicRel, onOpenBook }: {
+function PhotoAlbumTab({ bookId, onFocusIn, focused, onToggleFocus, onOpenTopic, topicRel, onOpenBook, onOpenPage, tabElementFor }: {
   bookId: string;
   onFocusIn: () => void;
   focused: boolean;
@@ -118,6 +118,8 @@ function PhotoAlbumTab({ bookId, onFocusIn, focused, onToggleFocus, onOpenTopic,
   onOpenTopic: (rel: string) => void;
   topicRel?: string;
   onOpenBook: (bookId: string) => void;
+  onOpenPage?: (rel: string) => void;
+  tabElementFor?: (rel: string) => Element | null;
 }) {
   const { t } = useTranslation('editor');
   const onToggleFocusRef = useRef(onToggleFocus);
@@ -138,7 +140,7 @@ function PhotoAlbumTab({ bookId, onFocusIn, focused, onToggleFocus, onOpenTopic,
       onFocusCapture={onFocusIn}
       className="h-full min-h-0 overflow-hidden bg-background"
     >
-      <PhotoAlbumPage bookId={bookId} embedded={embedded} onOpenBook={onOpenBook} />
+      <PhotoAlbumPage bookId={bookId} embedded={embedded} onOpenBook={onOpenBook} onOpenPage={onOpenPage} tabElementFor={tabElementFor} />
     </article>
   );
 }
@@ -147,7 +149,7 @@ function PhotoAlbumTab({ bookId, onFocusIn, focused, onToggleFocus, onOpenTopic,
  * `book:<id>` 标签：照片集装照片集页面；article / pdf / epub 在标签里直接读（嵌入阅读器）；
  * 转写稿与已不在资料库的书仍是原文卡片（资料信息条 +「整屏阅读」+ 摘要）
  */
-function BookTabCard({ bookId, active, onFocusIn, onRead, onOpenOtherBook, focused, onToggleFocus, onOpenTopic, topicRel, locate, onLocated }: {
+function BookTabCard({ bookId, active, onFocusIn, onRead, onOpenOtherBook, onOpenPage, tabElementFor, focused, onToggleFocus, onOpenTopic, topicRel, locate, onLocated }: {
   bookId: string;
   /** 聚焦栏的当前标签就是它 */
   active: boolean;
@@ -156,6 +158,9 @@ function BookTabCard({ bookId, active, onFocusIn, onRead, onOpenOtherBook, focus
   onRead: () => void;
   /** 照片集里的视频卡片：在工作区开那条音视频原文 */
   onOpenOtherBook: (bookId: string) => void;
+  /** 照片集放进总结页后：在工作区开那篇总结页；tabElementFor 给飞入动效找落点标签 */
+  onOpenPage?: (rel: string) => void;
+  tabElementFor?: (rel: string) => Element | null;
   /** 正处于专注态 */
   focused: boolean;
   /** 文档头的 ⤢ */
@@ -180,6 +185,8 @@ function BookTabCard({ bookId, active, onFocusIn, onRead, onOpenOtherBook, focus
         onOpenTopic={onOpenTopic}
         topicRel={topicRel}
         onOpenBook={onOpenOtherBook}
+        onOpenPage={onOpenPage}
+        tabElementFor={tabElementFor}
       />
     );
   }
@@ -279,6 +286,13 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   const pageExists = useCallback((rel: string) => bookIdOfTabRel(rel) !== null || index.byRel.has(rel), [index]);
   const tabs = usePageTabs(page.rel, { storageKey: topicTabsStorageKey(page.rel), pageExists, anyWidth: !!left });
   const { state, dispatch } = tabs;
+  // 照片飞入动效在开标签之后才找落点：读最新的标签状态
+  const tabsStateRef = useRef(state);
+  tabsStateRef.current = state;
+  const tabElementFor = useCallback((rel: string) => {
+    const found = findByRel(tabsStateRef.current, rel);
+    return found ? document.querySelector(`[data-tab-id="${found.tab.id}"]`) : null;
+  }, []);
   const stateRef = useRef(state);
   stateRef.current = state;
   // 应用把页面挪了路径（内容总结迁成总结）：开着的标签与标签历史里的旧 rel 换成新的，免得指着已删掉的旧页
@@ -804,6 +818,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                             onFocusIn={focusIn}
                             onRead={() => onOpenBook(bookId)}
                             onOpenOtherBook={id => (tabs.enabled ? tabs.openPeek(bookTabRel(id)) : onOpenBook(id))}
+                            onOpenPage={rel => tabs.openPeek(rel)}
+                            tabElementFor={tabElementFor}
                             focused={focusing && focusPane?.id === pane.id && isActive}
                             onToggleFocus={() => toggleFocus(pane.id, tab.rel)}
                             onOpenTopic={onOpenPage}

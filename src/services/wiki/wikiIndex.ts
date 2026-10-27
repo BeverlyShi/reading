@@ -27,6 +27,7 @@ import { feedItemIdFromTarget } from '@/services/digest/feedReference';
 import { parseNativeTopic } from './nativeTopic';
 import { wikiLinkRegExp } from '@reading/core/wikiMarkup';
 import { findModuleFences, parseIndentedModuleFence } from '@reading/core/wikiModuleFence';
+import { findPhotoFences } from '@reading/core/wikiPhotoFence';
 import i18n from '@/i18n';
 
 export type WikiPageType = 'question' | 'excerpt' | 'concept' | 'entity' | 'output';
@@ -205,15 +206,19 @@ const SUMMARY_MAX = 80;
 /** 不像正文的行：空行、标题、列表项、围栏、图片、分隔线——摘要从第一行正文取 */
 const SUMMARY_SKIP = /^(?:#{1,6}[ \t]|[-*+][ \t]|\d+[.)][ \t]|:{3}|```|---|!\[)/;
 
-/** 模块代码块整段换成一行「自定义模块：标题」：源码动辄几百 KB，不能拿去做摘要或匹配 */
+/** 模块代码块整段换成一行「自定义模块：标题」：源码动辄几百 KB，不能拿去做摘要或匹配。照片模块换成「照片网格」 */
 export function labelModules(body: string): string {
   let out = '';
   let from = 0;
-  for (const fence of findModuleFences(body)) {
-    const title = parseIndentedModuleFence(fence.raw)?.attrs.title;
-    const label = typeof title === 'string' && title.trim()
-      ? i18n.t('editor:module.placeholderWithTitle', { title: title.trim() })
-      : i18n.t('editor:module.placeholder');
+  const modules = findModuleFences(body).map(fence => ({ ...fence, photos: false }));
+  const photos = findPhotoFences(body).map(fence => ({ ...fence, photos: true }));
+  for (const fence of [...modules, ...photos].sort((a, b) => a.start - b.start)) {
+    const title = fence.photos ? undefined : parseIndentedModuleFence(fence.raw)?.attrs.title;
+    const label = fence.photos
+      ? i18n.t('editor:photoModule.title')
+      : typeof title === 'string' && title.trim()
+        ? i18n.t('editor:module.placeholderWithTitle', { title: title.trim() })
+        : i18n.t('editor:module.placeholder');
     out += body.slice(from, fence.start) + /^ */.exec(fence.raw)![0] + label;
     from = fence.end;
   }
