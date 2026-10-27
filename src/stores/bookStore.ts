@@ -61,6 +61,8 @@ interface BookStore {
   updateBookMeta: (id: string, data: Partial<Pick<Book, 'title' | 'author'>>) => Promise<void>;
   saveProgress: (bookId: string, progress: BookProgress) => Promise<void>;
   patchBook: (id: string, data: Partial<Book>) => void;
+  /** 已落库的新资料（如新建的照片集）直接放进书库头部，不跑解析 / 转写 / 归类 */
+  addImportedBook: (book: Book) => void;
   /** 资料被点开（进资料空间或进阅读器）：消掉未读红点，见迁移 v100 */
   markOpened: (id: string) => void;
   /** BEV-216：把 AI 分类结果落地（清极光呼吸 + patch + slot-in 动效），导入与转写后归类共用 */
@@ -200,6 +202,10 @@ export const useBookStore = create<BookStore>((set, get) => ({
 
   patchBook: (id, data) => {
     set(s => ({ books: s.books.map(b => (b.id === id ? { ...b, ...data } : b)) }));
+  },
+
+  addImportedBook: book => {
+    set(s => ({ books: [book, ...s.books.filter(b => b.id !== book.id)] }));
   },
 
   // 未读红点：先本地置时间戳（红点立刻消失，不等落库），再异步写 DB。

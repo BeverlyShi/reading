@@ -923,4 +923,54 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
       UPDATE feed_items SET status = 'seen' WHERE status = 'unseen';
     `,
   },
+  {
+    // v108: 照片集（照片导入批 1）。照片集不另起实体：它就是 books 里 format='photos' 的一行，
+    //  资料表、主题归属、地图、删除、改名全部复用原文那套。books.file_path 的取值：
+    //  - 文件夹导入的 = 源文件夹绝对路径。作唯一键用：同一文件夹再导一次，并入原照片集；
+    //  - 零散照片 / 新建的空照片集 = `photos://<id>`。
+    //
+    //  photos 是照片集里的一张张照片。file_path 是复制进 <appData>/photos/<albumId>/ 的正片
+    //  （HEIC/RAW 已转 JPG），thumb_path 是长边 512 的缩略图（生成失败为 NULL）；source_path /
+    //  file_name+size_bytes 记原文件，用于再导时去重。taken_at 取 EXIF 拍摄时间，缺省取文件 mtime。
+    //  live_video_path 是 Live Photo 配对的 mov（一并复制，不进音视频）。
+    //
+    //  photo_album_videos 记「随照片一起导进来的视频」：视频本身仍是独立的 books 行（音视频原文），
+    //  这里只登记它属于哪个照片集、拍摄时间，供照片集页面按天穿插。
+    //
+    //  两张表的外键都 ON DELETE CASCADE：删照片集（deleteBookWithDegrade 删 books 行，连接开着
+    //  foreign_keys）连带删照片行与视频登记；磁盘上的文件由 bookService.removeBook 另调
+    //  remove_photo_album_files 清目录。删掉一个视频原文也只拆登记、不动照片集。
+    //
+    //  纯 CREATE ... IF NOT EXISTS，吃得到 healCreateDrift 的结构漂移自愈（见 migrate.ts）。
+    version: 108,
+    sql: `
+      CREATE TABLE IF NOT EXISTS photos (
+        id              TEXT    PRIMARY KEY,
+        album_id        TEXT    NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+        file_path       TEXT    NOT NULL,
+        thumb_path      TEXT,
+        source_path     TEXT    NOT NULL,
+        file_name       TEXT    NOT NULL,
+        size_bytes      INTEGER NOT NULL,
+        width           INTEGER,
+        height          INTEGER,
+        taken_at        INTEGER,
+        lat             REAL,
+        lng             REAL,
+        camera          TEXT,
+        live_video_path TEXT,
+        created_at      INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_photos_album_taken ON photos(album_id, taken_at);
+      CREATE INDEX IF NOT EXISTS idx_photos_source ON photos(source_path);
+
+      CREATE TABLE IF NOT EXISTS photo_album_videos (
+        album_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+        book_id  TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+        taken_at INTEGER,
+        PRIMARY KEY (album_id, book_id)
+      );
+    `,
+  },
 ];

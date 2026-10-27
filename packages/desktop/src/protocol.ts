@@ -3,7 +3,7 @@
  *
  * - asset://localhost/<编码后的绝对路径>：界面里显示本地文件（文章图片、音视频）。地址格式和
  *   Tauri 在 mac 上的 convertFileSrc 一模一样，所以正文里存的老图片地址不用改就能显示。只放行
- *   app 数据目录下的 article_images / canvas_media / agent/attachments（助手附件），和界面授权过的音视频文件；支持分段读取
+ *   app 数据目录下的 article_images / canvas_media / agent/attachments（助手附件）/ photos（照片集），和界面授权过的音视频文件；支持分段读取
  *   （视频拖进度要用）。
  * - app://bundle/...：打包后的界面（app 里的 renderer/ 目录），给界面一个固定的安全来源。
  */
@@ -48,6 +48,9 @@ const MIME: Record<string, string> = {
   '.gif': 'image/gif',
   '.webp': 'image/webp',
   '.avif': 'image/avif',
+  '.heic': 'image/heic',
+  '.tif': 'image/tiff',
+  '.tiff': 'image/tiff',
   '.ico': 'image/x-icon',
   '.woff': 'font/woff',
   '.woff2': 'font/woff2',
@@ -131,7 +134,12 @@ async function assetAllowed(file: string): Promise<boolean> {
   const resolved = path.resolve(file);
   if (allowedMedia.has(resolved)) return true;
   const data = getAppDataDir();
-  const roots = [path.join(data, 'article_images'), path.join(data, 'canvas_media'), path.join(data, 'agent', 'attachments')];
+  const roots = [
+    path.join(data, 'article_images'),
+    path.join(data, 'canvas_media'),
+    path.join(data, 'agent', 'attachments'),
+    path.join(data, 'photos'),
+  ];
   let real: string;
   try {
     real = await fs.realpath(resolved);

@@ -443,6 +443,11 @@ export async function removeBook(id: string): Promise<void> {
     await invoke('remove_downloaded_pdf', { path: row.file_path })
       .catch(err => console.warn('[removeBook] remove_downloaded_pdf', err));
   }
+  // 照片集的照片复制在 <数据目录>/photos/<id>/，photos 行已随 books 级联删掉，这里清目录
+  if (row?.format === 'photos') {
+    await invoke('remove_photo_album_files', { albumId: id })
+      .catch(err => console.warn('[removeBook] remove_photo_album_files', err));
+  }
 }
 
 export async function updateBookMeta(

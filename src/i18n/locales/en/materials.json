@@ -1,12 +1,14 @@
 {
   "format": {
     "article": "Web article",
-    "transcript": "Audio/Video"
+    "transcript": "Audio/Video",
+    "photos": "Photo set"
   },
   "formatOption": {
     "epub": "EPUB ebook",
     "article": "Web article",
-    "transcript": "Audio/Video transcript"
+    "transcript": "Audio/Video transcript",
+    "photos": "Photo set"
   },
   "source": "Source",
   "cancel": "Cancel",

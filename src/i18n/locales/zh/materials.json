@@ -1,12 +1,14 @@
 {
   "format": {
     "article": "网页文章",
-    "transcript": "音视频"
+    "transcript": "音视频",
+    "photos": "照片集"
   },
   "formatOption": {
     "epub": "EPUB 电子书",
     "article": "网页文章",
-    "transcript": "音视频转写"
+    "transcript": "音视频转写",
+    "photos": "照片集"
   },
   "source": "资料",
   "cancel": "取消",

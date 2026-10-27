@@ -16,6 +16,7 @@ export const FORMAT_NAME: Record<Book['format'], string> = {
   epub: 'EPUB',
   get transcript() { return i18n.t('materials:format.transcript'); },
   pdf: 'PDF',
+  get photos() { return i18n.t('materials:format.photos'); },
 };
 
 /** 格式筛选的全集与它们的类型色（与设计规范 v1.1 的内容类型色同一份） */
@@ -24,6 +25,7 @@ export const FORMAT_OPTIONS: Array<{ value: Book['format']; label: string; color
   { value: 'pdf', label: 'PDF', color: 'var(--type-pdf)' },
   { value: 'article', get label() { return i18n.t('materials:formatOption.article'); }, color: 'var(--type-article)' },
   { value: 'transcript', get label() { return i18n.t('materials:formatOption.transcript'); }, color: 'var(--type-video)' },
+  { value: 'photos', get label() { return i18n.t('materials:formatOption.photos'); }, color: 'var(--type-epub)' },
 ];
 
 /** 来源域名：去掉 www. 前缀，取不到（没有 sourceUrl / 不是合法 URL）就是 null */
