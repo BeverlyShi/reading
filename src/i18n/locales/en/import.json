@@ -29,7 +29,58 @@
     "importing": "Importing…",
     "urlHint": "Paste an article link to extract its text, or a podcast episode link (Xiaoyuzhou / RSS) to transcribe it",
     "fetching": "Fetching…",
-    "importArticle": "Import article"
+    "importArticle": "Import article",
+    "kinds": {
+      "doc": "Docs",
+      "book": "Books",
+      "media": "Audio & video",
+      "photo": "Photos"
+    },
+    "scan": {
+      "scanning": "Counting files…",
+      "back": "Choose again",
+      "kind": {
+        "photo": "Photos",
+        "video": "Videos",
+        "audio": "Audio",
+        "doc": "Docs",
+        "book": "Books"
+      },
+      "skipped": "Skipped automatically",
+      "skip": {
+        "system": {
+          "name": "System files",
+          "why": "Hidden system records like .DS_Store"
+        },
+        "duplicate": {
+          "name": "Already imported",
+          "why": "The same file is already in your library"
+        },
+        "rawWithJpg": {
+          "name": "RAW originals",
+          "why": "A JPG with the same name exists; only the JPG is imported"
+        },
+        "unsupported": {
+          "name": "Unsupported formats",
+          "why": "{{detail}}"
+        },
+        "unsupportedOnPlatform": {
+          "name": "Not supported yet",
+          "why": "{{detail}} (can't be converted on this computer)"
+        }
+      },
+      "dest": "Put photos in",
+      "destNew": "New “{{name}}”",
+      "cancel": "Cancel",
+      "import": "Import",
+      "importingPhotos": "Importing photos… {{done}}/{{total}}"
+    },
+    "photosImported_one": "Imported {{count}} photo to “{{album}}”",
+    "photosImported_other": "Imported {{count}} photos to “{{album}}”",
+    "photosImportedFiles_one": ", {{count}} file",
+    "photosImportedFiles_other": ", {{count}} files",
+    "photosFailed_one": "{{count}} photo couldn't be imported",
+    "photosFailed_other": "{{count}} photos couldn't be imported"
   },
   "errors": {
     "unsupportedPodcastSource": "This podcast source (e.g. Apple / Spotify) isn't supported yet. Supported: Xiaoyuzhou and standard RSS / Fireside.",
@@ -81,7 +132,8 @@
   "filePicker": {
     "supported": "Supported content",
     "ebooks": "Ebooks",
-    "media": "Video/audio"
+    "media": "Video/audio",
+    "photos": "Photos"
   },
   "transcribe": {
     "noDashscopeKey": "No Alibaba Cloud Model Studio API key. Add one in Settings.",

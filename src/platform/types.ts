@@ -29,6 +29,8 @@ export interface DialogFilter {
 export interface OpenDialogOptions {
   multiple?: boolean;
   directory?: boolean;
+  /** 文件与文件夹同时可选（mac）；其他平台退回只选文件 */
+  allowDirectories?: boolean;
   filters?: DialogFilter[];
   title?: string;
   defaultPath?: string;
@@ -79,6 +81,8 @@ export interface Platform {
   /** 往 app 数据目录下的相对路径追加文本（目录不存在就建），返回绝对路径 */
   appendAppDataFile(relPath: string, text: string): Promise<string>;
 
+  /** 拖进来的 File → 本地绝对路径；拿不到（浏览器）为空串 */
+  pathForFile(file: File): string;
   openDialog(options: OpenDialogOptions): Promise<string | string[] | null>;
   saveDialog(options: SaveDialogOptions): Promise<string | null>;
   confirmDialog(message: string, options?: ConfirmDialogOptions): Promise<boolean>;

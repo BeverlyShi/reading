@@ -60,6 +60,8 @@ export interface ScanImportResult {
   suggestedName: string;
   /** 第一个目录以前导入过的照片集（同一文件夹再导默认并入它） */
   existingAlbumId: string | null;
+  /** 视频类文件的修改时间（ms），按绝对路径；登记照片集视频时当拍摄时间 */
+  mtimes: Record<string, number>;
 }
 
 export interface PhotoImportProgress {

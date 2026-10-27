@@ -1,7 +1,7 @@
-import { useState, useRef, useCallback, useEffect } from 'react';
+import { useState, useRef, useCallback, useEffect, useMemo, type DragEvent } from 'react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
-import { Loader2, FileText, Link, Upload, Plus, Globe } from 'lucide-react';
+import { Loader2, FileText, Link, Upload, Plus, Globe, Check, ChevronRight, ChevronLeft } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -10,9 +10,20 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useBookStore } from '@/stores/bookStore';
-import { pickBookFiles, isSupportedImportPath, getExtension } from '@/services/fileService';
+import { usePhotoStore } from '@/stores/photoStore';
+import { useWikiIndexStore } from '@/stores/wikiIndexStore';
+import { pickBookFiles, pickImportPaths, isSupportedImportPath, getExtension } from '@/services/fileService';
 import { importErrorText } from '@/services/importErrorMessages';
+import * as svc from '@/services/bookService';
+import { addAlbumVideos, createAlbum, scanImportPaths } from '@/services/photoService';
+import type { ScanCategoryKind, ScanImportResult, ScanSkipReason } from '@/services/photoService';
+import type { ParseSource } from '@/services/parsers/base';
+import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
+import { isTauri } from '@/services/env';
+import { pathForFile } from '@/platform';
+import type { Book } from '@/types/book';
 
 interface ImportModalProps {
   open: boolean;
@@ -21,22 +32,76 @@ interface ImportModalProps {
   onImported?: (bookIds: string[]) => void | Promise<void>;
   /** 打开时直接停在「网址」页并填好这个地址（订阅面板里网址没找到订阅源，改当文章导入） */
   initialUrl?: string;
+  /** 当前主题的 rel：「照片放进」只列这个主题里的照片集；不传列全部 */
+  topicRel?: string;
 }
 
 type Tab = 'file' | 'url';
+/** pick 选文件 → scanning 清点 → review 清点面板 → importing 导入中 */
+type Step = 'pick' | 'scanning' | 'review' | 'importing';
+
+const KIND_LABEL_KEYS = ['doc', 'book', 'media', 'photo'] as const;
+/** 除照片外逐个走 importBook 的几类（视频音频不自动转写） */
+const FILE_KINDS: ScanCategoryKind[] = ['video', 'audio', 'doc', 'book'];
+const NEW_ALBUM = 'new';
 
 const TABS = [
   { id: 'file', labelKey: 'modal.tabs.file', icon: FileText },
   { id: 'url', labelKey: 'modal.tabs.url', icon: Link },
 ] as const satisfies readonly { id: Tab; labelKey: string; icon: typeof FileText }[];
 
-export function ImportModal({ open, onOpenChange, onImported, initialUrl }: ImportModalProps) {
+export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicRel }: ImportModalProps) {
   const { t } = useTranslation('import');
   const { importBooks } = useBookStore();
+  const books = useBookStore(s => s.books);
+  const wikiIndex = useWikiIndexStore(s => s.index);
+  const photoJobs = usePhotoStore(s => s.importing);
   const [tab, setTab] = useState<Tab>('file');
   const [url, setUrl] = useState('');
   const [loading, setLoading] = useState(false);
   const urlInputRef = useRef<HTMLInputElement>(null);
+
+  const [step, setStep] = useState<Step>('pick');
+  const [scan, setScan] = useState<ScanImportResult | null>(null);
+  /** 清点面板里取消勾选的类 */
+  const [off, setOff] = useState<Set<ScanCategoryKind>>(() => new Set());
+  const [skipOpen, setSkipOpen] = useState(false);
+  /** 「照片放进」：null = 按默认（同一文件夹以前导过就并入原照片集，否则新建） */
+  const [dest, setDest] = useState<string | null>(null);
+  /** 正在往里导照片的照片集（从 photoStore 取进度） */
+  const [importAlbumId, setImportAlbumId] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
+  const busy = step === 'scanning' || step === 'importing';
+
+  const reset = useCallback(() => {
+    setStep('pick');
+    setScan(null);
+    setOff(new Set());
+    setSkipOpen(false);
+    setDest(null);
+    setImportAlbumId(null);
+    setDragging(false);
+    dragDepth.current = 0;
+  }, []);
+
+  const handleOpenChange = useCallback((next: boolean) => {
+    if (!next && busy) return;
+    if (!next) reset();
+    onOpenChange(next);
+  }, [busy, onOpenChange, reset]);
+
+  /** 「照片放进」可选的已有照片集：当前主题里的；没有主题时列全部 */
+  const albumOptions = useMemo(() => {
+    if (step !== 'review') return [];
+    const albums = books.filter(b => b.format === 'photos');
+    if (!topicRel) return albums;
+    const topicsOf = buildBookTopicIndex(wikiIndex);
+    return albums.filter(b => topicsOf.get(b.id)?.includes(topicRel));
+  }, [step, books, wikiIndex, topicRel]);
+
+  const resolvedDest = dest
+    ?? (scan?.existingAlbumId && albumOptions.some(a => a.id === scan.existingAlbumId) ? scan.existingAlbumId : NEW_ALBUM);
 
   // 带着网址打开：切到「网址」页、填好，光标进输入框，回车即导入
   useEffect(() => {
@@ -62,8 +127,8 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl }: Impo
     }
   }, [onImported, t]);
 
-  const handleFileImport = useCallback(async () => {
-    const picked = await pickBookFiles();
+  /** 原有的「只有文件」导入：过滤不支持的格式后整批走 importBooks */
+  const importSources = useCallback(async (picked: ParseSource[]) => {
     if (!picked.length) return;
     // 冷门容器（mkv/webm 等）兜底：原生对话框已按扩展名过滤，但浏览器 accept 非强制/未来拖拽可能混入 → 拦下并提示
     const unsupported = picked.filter(s => !isSupportedImportPath(s.path));
@@ -91,6 +156,167 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl }: Impo
       setLoading(false);
     }
   }, [importBooks, handleDeepParseError, notifyImported, onOpenChange, t]);
+
+  /** 按清点结果导入：照片进照片集，其余逐个落成原文（视频音频不自动转写），视频再登记进照片集 */
+  const runPlan = useCallback(async (result: ScanImportResult, skipKinds: Set<ScanCategoryKind>, target: string) => {
+    const filesOf = (kind: ScanCategoryKind) =>
+      skipKinds.has(kind) ? [] : result.plan.categories.find(c => c.kind === kind)?.files ?? [];
+    const bookStore = useBookStore.getState();
+    setStep('importing');
+    try {
+      const photos = filesOf('photo');
+      let album: Book | null = null;
+      let createdAlbum = false;
+      let photoCount = 0;
+      let photoFailed = 0;
+      if (photos.length > 0) {
+        album = target !== NEW_ALBUM ? bookStore.books.find(b => b.id === target) ?? null : null;
+        if (!album) {
+          // 同一文件夹以前导过却选了新建：books.file_path 唯一，新照片集不能再占这个文件夹路径
+          album = await createAlbum({
+            title: result.suggestedName,
+            sourceDir: result.existingAlbumId ? undefined : result.roots[0],
+          });
+          bookStore.addImportedBook(album);
+          createdAlbum = true;
+        }
+        setImportAlbumId(album.id);
+        const r = await usePhotoStore.getState().runImport({ albumId: album.id, files: photos, livePairs: result.plan.livePairs });
+        photoCount = r.imported;
+        photoFailed = r.failed.length;
+      }
+
+      const added: Book[] = [];
+      const videos: Array<{ bookId: string; takenAt: number | null }> = [];
+      let dupes = 0;
+      let failed = 0;
+      for (const kind of FILE_KINDS) {
+        for (const path of filesOf(kind)) {
+          try {
+            const book = await svc.importBook(
+              { type: 'path', path },
+              (id, totalChars) => { useBookStore.getState().patchBook(id, { totalChars }); },
+              handleDeepParseError,
+            );
+            bookStore.addImportedBook(book);
+            added.push(book);
+            if (kind === 'video') videos.push({ bookId: book.id, takenAt: result.mtimes[path] ?? null });
+          } catch (err) {
+            if (String(err).includes('DUPLICATE')) dupes++;
+            else failed++;
+          }
+        }
+      }
+      if (album && videos.length > 0) await addAlbumVideos(album.id, videos);
+
+      if (album && photoCount > 0) {
+        toast.success(
+          t('modal.photosImported', { count: photoCount, album: album.title })
+          + (added.length > 0 ? t('modal.photosImportedFiles', { count: added.length }) : ''),
+        );
+      } else if (added.length > 0) {
+        toast.success(t('modal.importedFiles', { count: added.length }));
+      }
+      if (photoFailed > 0) toast.error(t('modal.photosFailed', { count: photoFailed }));
+      if (dupes > 0) toast.warning(t('modal.duplicateFiles', { count: dupes }));
+      if (failed > 0) toast.error(t('modal.failedFiles', { count: failed }));
+
+      const ids = [...(album && (createdAlbum || photoCount > 0) ? [album.id] : []), ...added.map(b => b.id)];
+      await notifyImported(ids);
+      reset();
+      onOpenChange(false);
+    } catch (err) {
+      console.error('[ImportModal] import plan failed:', err);
+      toast.error(t('modal.importFailed'));
+      reset();
+    }
+  }, [handleDeepParseError, notifyImported, onOpenChange, reset, t]);
+
+  /** 选中 / 拖进来的路径：先清点；只有零散文件且没有照片的照旧走 importBooks */
+  const handlePaths = useCallback(async (paths: string[]) => {
+    if (!paths.length) return;
+    const asSources = () => paths.map(path => ({ type: 'path', path }) satisfies ParseSource);
+    setStep('scanning');
+    let result: ScanImportResult | null;
+    try {
+      result = await scanImportPaths(paths);
+    } catch (err) {
+      console.error('[ImportModal] scan failed:', err);
+      toast.error(t('modal.importFailed'));
+      setStep('pick');
+      return;
+    }
+    const kinds = new Set(result?.plan.categories.map(c => c.kind) ?? []);
+    if (!result || (result.roots.length === 0 && !kinds.has('photo'))) {
+      setStep('pick');
+      await importSources(asSources());
+      return;
+    }
+    // 只选了几张照片（可带视频）：不出面板，直接新建照片集导入
+    if (result.roots.length === 0 && [...kinds].every(k => k === 'photo' || k === 'video')) {
+      await runPlan(result, new Set(), NEW_ALBUM);
+      return;
+    }
+    setScan(result);
+    setOff(new Set());
+    setSkipOpen(false);
+    setDest(null);
+    setStep('review');
+  }, [importSources, runPlan, t]);
+
+  const handleFileImport = useCallback(async () => {
+    // 浏览器里拿不到本地路径，照旧走只选文件的老流程
+    if (!isTauri()) {
+      await importSources(await pickBookFiles());
+      return;
+    }
+    await handlePaths(await pickImportPaths());
+  }, [handlePaths, importSources]);
+
+  const hasFiles = (e: DragEvent) => [...e.dataTransfer.types].includes('Files');
+  const dragHandlers = {
+    onDragEnter(e: DragEvent) {
+      if (!hasFiles(e) || loading || busy) return;
+      e.preventDefault();
+      dragDepth.current += 1;
+      setDragging(true);
+    },
+    onDragOver(e: DragEvent) {
+      if (hasFiles(e)) e.preventDefault();
+    },
+    onDragLeave() {
+      dragDepth.current = Math.max(0, dragDepth.current - 1);
+      if (dragDepth.current === 0) setDragging(false);
+    },
+    onDrop(e: DragEvent) {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragDepth.current = 0;
+      setDragging(false);
+      if (loading || busy) return;
+      const paths = [...e.dataTransfer.files].map(f => pathForFile(f)).filter(Boolean);
+      if (paths.length) void handlePaths(paths);
+    },
+  };
+
+  const photoJob = importAlbumId ? Object.values(photoJobs).find(j => j.albumId === importAlbumId) : undefined;
+  const photoCategory = scan?.plan.categories.find(c => c.kind === 'photo');
+  const showDest = !!photoCategory && !off.has('photo');
+  const noneChecked = !scan || scan.plan.categories.every(c => off.has(c.kind));
+  const toggleKind = (kind: ScanCategoryKind) => {
+    setOff(prev => {
+      const next = new Set(prev);
+      if (next.has(kind)) next.delete(kind);
+      else next.add(kind);
+      return next;
+    });
+  };
+  const skipWhy = (reason: ScanSkipReason, detail: string) =>
+    t(`modal.scan.skip.${reason}.why`, { detail });
+  const destLabel = (value: string) =>
+    value === NEW_ALBUM
+      ? t('modal.scan.destNew', { name: scan?.suggestedName ?? '' })
+      : albumOptions.find(a => a.id === value)?.title ?? '';
 
   const handleUrlImport = useCallback(async () => {
     const trimmed = url.trim();
@@ -129,7 +355,7 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl }: Impo
   }, [handleUrlImport, loading]);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-[420px]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -139,7 +365,7 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl }: Impo
         </DialogHeader>
 
         {/* Tab switcher with underline indicator */}
-        <div className="relative flex border-b border-border">
+        {step === 'pick' && <div className="relative flex border-b border-border">
           {TABS.map(({ id, labelKey, icon: Icon }) => (
             <button
               key={id}
@@ -165,15 +391,18 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl }: Impo
               width: '50%',
             }}
           />
-        </div>
+        </div>}
 
         {/* File import panel */}
-        {tab === 'file' && (
+        {step === 'pick' && tab === 'file' && (
           <div className="flex flex-col gap-4 py-1">
             <button
               onClick={handleFileImport}
               disabled={loading}
-              className="group flex flex-col items-center justify-center gap-3 rounded-lg border-2 border-dashed border-border py-8 px-4 transition-colors duration-200 hover:border-foreground/25 hover:bg-muted/30 disabled:opacity-50 disabled:cursor-not-allowed"
+              {...dragHandlers}
+              className={`group flex flex-col items-center justify-center gap-3 rounded-lg border-2 border-dashed py-8 px-4 transition-colors duration-200 hover:border-foreground/25 hover:bg-muted/30 disabled:opacity-50 disabled:cursor-not-allowed ${
+                dragging ? 'border-foreground/40 bg-muted/40' : 'border-border'
+              }`}
             >
               <div className="flex h-12 w-12 items-center justify-center rounded-full bg-muted/50 transition-colors duration-200 group-hover:bg-muted">
                 <Upload className="size-4 text-muted-foreground" />
@@ -181,12 +410,12 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl }: Impo
               <div className="flex flex-col items-center gap-1">
                 <p className="text-[13px] text-foreground">{t('modal.clickToChoose')}</p>
                 <div className="flex flex-wrap items-center justify-center gap-1.5">
-                  {['EPUB', 'PDF', 'TXT', 'MP4', 'MP3'].map(fmt => (
+                  {KIND_LABEL_KEYS.map(kind => (
                     <span
-                      key={fmt}
+                      key={kind}
                       className="inline-flex items-center rounded-md border border-border px-2 py-0.5 text-[11px] text-muted-foreground"
                     >
-                      {fmt}
+                      {t(`modal.kinds.${kind}`)}
                     </span>
                   ))}
                 </div>
@@ -201,8 +430,111 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl }: Impo
           </div>
         )}
 
+        {(step === 'scanning' || step === 'importing') && (
+          <div className="flex items-center justify-center gap-2 py-12 text-[13px] text-muted-foreground">
+            <Loader2 className="size-3.5 animate-spin" />
+            {step === 'scanning'
+              ? t('modal.scan.scanning')
+              : photoJob
+                ? t('modal.scan.importingPhotos', { done: photoJob.done, total: photoJob.total })
+                : t('modal.importing')}
+          </div>
+        )}
+
+        {/* 清点面板：每类一行勾选 + 自动跳过 + 照片放进哪个照片集 */}
+        {step === 'review' && scan && (
+          <div className="flex flex-col gap-3.5">
+            <button
+              type="button"
+              onClick={reset}
+              className="-ml-1.5 inline-flex h-6 w-fit items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <ChevronLeft className="size-3" />
+              {t('modal.scan.back')}
+            </button>
+            <div role="list" className="flex flex-col gap-2.5">
+              {scan.plan.categories.map(c => {
+                const on = !off.has(c.kind);
+                return (
+                  <button
+                    key={c.kind}
+                    type="button"
+                    role="checkbox"
+                    aria-checked={on}
+                    onClick={() => toggleKind(c.kind)}
+                    className={`flex w-full items-center gap-2.5 rounded-lg border border-border px-3 py-2.5 text-left transition-colors hover:bg-muted/40 ${
+                      on ? '' : 'text-muted-foreground'
+                    }`}
+                  >
+                    <span
+                      aria-hidden
+                      className={`grid size-3.5 flex-none place-items-center rounded-[4px] border transition-colors ${
+                        on ? 'border-foreground bg-foreground text-background' : 'border-input'
+                      }`}
+                    >
+                      {on && <Check className="size-2.5" />}
+                    </span>
+                    <span className="min-w-0 flex-1 text-[13px]">{t(`modal.scan.kind.${c.kind}`)}</span>
+                    <span className="text-xs text-muted-foreground tabular-nums">{c.count}</span>
+                  </button>
+                );
+              })}
+              {scan.plan.skips.length > 0 && (
+                <div className="rounded-md bg-muted/50">
+                  <button
+                    type="button"
+                    aria-expanded={skipOpen}
+                    onClick={() => setSkipOpen(v => !v)}
+                    className="flex w-full items-center gap-2.5 rounded-md px-3 py-2.5 text-left text-[13px] hover:bg-muted/60"
+                  >
+                    <ChevronRight
+                      className={`size-3 text-muted-foreground transition-transform duration-150 ${skipOpen ? 'rotate-90' : ''}`}
+                    />
+                    <span className="flex-1">{t('modal.scan.skipped')}</span>
+                  </button>
+                  {skipOpen && (
+                    <div className="flex flex-col gap-1.5 pb-3 pl-9 pr-3">
+                      {scan.plan.skips.map(sk => (
+                        <div key={sk.reason} className="flex gap-2 text-xs">
+                          <span className="min-w-24 flex-none">{t(`modal.scan.skip.${sk.reason}.name`)}</span>
+                          <span className="flex-1 text-muted-foreground">{skipWhy(sk.reason, sk.detail)}</span>
+                          <span className="text-muted-foreground tabular-nums">{sk.count}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {showDest && (
+              <div className="flex items-center gap-2.5 px-0.5">
+                <span className="flex-none text-xs text-muted-foreground">{t('modal.scan.dest')}</span>
+                <Select value={resolvedDest} onValueChange={v => { if (typeof v === 'string') setDest(v); }}>
+                  <SelectTrigger className="h-7 min-w-0 flex-1" aria-label={t('modal.scan.dest')}>
+                    <SelectValue className="truncate">{(v: string) => destLabel(v)}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NEW_ALBUM}>{destLabel(NEW_ALBUM)}</SelectItem>
+                    {albumOptions.map(a => (
+                      <SelectItem key={a.id} value={a.id}>{a.title}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <Button variant="outline" onClick={() => handleOpenChange(false)}>{t('modal.scan.cancel')}</Button>
+              <Button disabled={noneChecked} onClick={() => void runPlan(scan, off, resolvedDest)}>
+                {t('modal.scan.import')}
+              </Button>
+            </div>
+          </div>
+        )}
+
         {/* URL import panel */}
-        {tab === 'url' && (
+        {step === 'pick' && tab === 'url' && (
           <div className="flex flex-col gap-3 py-1">
             <p className="text-[13px] text-muted-foreground">{t('modal.urlHint')}</p>
             <div className="relative">

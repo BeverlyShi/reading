@@ -28,6 +28,7 @@ export const browserPlatform: Platform = {
   writeTextFile: () => desktopOnly('writeTextFile'),
   appendAppDataFile: () => desktopOnly('appendAppDataFile'),
 
+  pathForFile: () => '',
   openDialog: async () => null,
   saveDialog: async () => null,
   confirmDialog: async message => window.confirm(message),

@@ -23,6 +23,8 @@ export interface ScanResult {
   suggestedName: string;
   /** books 里 format='photos' 且 file_path = 第一个目录的照片集（同一文件夹再导并入它） */
   existingAlbumId: string | null;
+  /** 视频类文件的修改时间（ms），按绝对路径；照片集登记视频时当拍摄时间用 */
+  mtimes: Record<string, number>;
 }
 
 function platform(): ScanPlatform {
@@ -114,6 +116,13 @@ export async function scanImportPaths(paths: string[]): Promise<ScanResult> {
   const existing = await loadExisting();
   const plan = buildScanPlan(entries, existing, platform(), root);
 
+  const mtimeByPath = new Map(files.map(f => [f.abs, f.mtimeMs]));
+  const mtimes: Record<string, number> = {};
+  for (const abs of plan.categories.find(c => c.kind === 'video')?.files ?? []) {
+    const m = mtimeByPath.get(abs);
+    if (m != null) mtimes[abs] = Math.round(m);
+  }
+
   let existingAlbumId: string | null = null;
   if (roots.length > 0) {
     const rows = await enqueue(() =>
@@ -130,6 +139,7 @@ export async function scanImportPaths(paths: string[]): Promise<ScanResult> {
     roots,
     suggestedName: roots.length > 0 ? path.basename(roots[0]) : todayName(),
     existingAlbumId,
+    mtimes,
   };
 }
 

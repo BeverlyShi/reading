@@ -92,6 +92,10 @@ export function appendAppDataFile(relPath: string, text: string): Promise<string
   return currentPlatform().appendAppDataFile(relPath, text);
 }
 
+export function pathForFile(file: File): string {
+  return currentPlatform().pathForFile(file);
+}
+
 export function openDialog(options: OpenDialogOptions): Promise<string | string[] | null> {
   return currentPlatform().openDialog(options);
 }

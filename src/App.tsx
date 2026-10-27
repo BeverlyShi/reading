@@ -526,6 +526,7 @@ function App() {
                   locate={view.locate}
                   onLocated={clearReaderLocate}
                   onOpenTopic={rel => void jumpFromHome('questions', { page: 'wiki', rel })}
+                  onOpenBook={bookId => void openBookFromSidebar(bookId)}
                   onDeleted={() => void jumpFromHome('questions', { page: 'materials' })}
                   onBack={backFromReader}
                 />
@@ -566,6 +567,7 @@ function App() {
           open={importOpen}
           onOpenChange={setImportOpen}
           initialUrl={importUrl}
+          topicRel={importTopic?.rel}
           onImported={ids => {
             if (importTopic) {
               const id = ++topicImportSeq.current;
