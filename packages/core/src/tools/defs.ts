@@ -81,6 +81,7 @@ export type ToolDefLayout = 'mcp' | 'split';
  *   update / mark）
  * - 主题 tab：browse_topics 是唯一读入口（list / search / read / map），manage_topics 管主题这个容器（含唯一的收录入口 move），
  *   edit_page 写页面（create / edit / delete，含当天的信息速递）
+ * - 转写：transcribe_media 给一份音视频提取文字（用户自付费，调用即返回、转写在 app 后台跑；只在 app 侧跑）
  * - 现场：get_app_context 看用户此刻在 app 里看着什么（无参、只读）
  *
  * 五件统一显式选档：`action` 必传、固定列表；某个 action 用不上的参数传了就忽略，并在返回里注明。
@@ -771,6 +772,55 @@ export const TOOLS: McpToolDef[] = [
       destructiveHint: true,
       idempotentHint: false,
       openWorldHint: false,
+    },
+  },
+  {
+    name: 'transcribe_media',
+    summary: `本工具给一份音视频（播客、视频、录音）提取文字：调用阿里云百炼的语音识别，转出带时间点和说话人的文字稿，存进资料库。会真实写入用户的数据，并且花的是用户自己的钱。找到那份音视频由 \`browse_topics\` 的 \`list\` / \`search\` 负责；读文字稿由 \`browse_topics\` 的 \`read\` 负责。
+
+1. 参数：
+   1. \`book_id\` 必传：那份音视频的短 ID（b_ 开头），照 \`browse_topics\` 清单里的原样抄。
+   2. \`cleanup\` 可选：转写后要不要让 AI 整理文字稿（去口头禅、补标点，不改句子边界）。不传按用户在设置里的选择。
+   3. \`force\` 可选，默认 false：已经转写过、还要重新转（跳过缓存、重新计费）才传 true。
+2. 返回分五种：
+   1. 已开始转写：带时长（知道的话）、预估费用和转写服务名。转写在 app 后台跑，本工具立刻返回、不等结果。
+   2. 转写中：带当前进行到哪一步（有的话）。不要重复提交。
+   3. 已转写（没传 \`force\`）：带时长、句数和开头三句，不再转。
+   4. 没填百炼 API Key：报错。
+   5. 找不到这份资料，或它不是音视频：报错。
+3. 音视频在 \`browse_topics\` 里的 \`status\` 是「已转写」「转写中」「转写失败」「未转写」之一。转写失败的再调本工具就重新开始。
+4. 调用示例：\`{"book_id":"b_1a2b3c"}\``,
+    rules: `**先说费用再调**：这是用户自付费的操作（阿里云百炼，一小时约 ¥0.1）。调用前先把这份音视频的时长（知道的话）和预估费用告诉用户。
+
+**调了不用等**：本工具立刻返回、不等结果。告诉用户几分钟后再看；之后用 \`browse_topics\` 的 \`read\` 读文字稿，或再调本工具查状态。转写中的不要重复提交。
+
+**没有 Key 别重试**：返回说没填百炼 API Key 时，请用户去 app 的设置里填好，不要反复重试。
+
+**引用带时间点**：文字稿一句一行，开头是 \`[mm:ss]\` 时间点，引用时带上它，方便用户回到原处听。`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        book_id: {
+          type: 'string',
+          description: '必传：那份音视频的短 ID（b_ 开头），照 browse_topics 清单里的原样抄',
+        },
+        cleanup: {
+          type: 'boolean',
+          description: '可选：转写后是否让 AI 整理文字稿；不传按用户设置',
+        },
+        force: {
+          type: 'boolean',
+          description: '可选，默认 false：true = 已转写过也重新转，跳过缓存、重新计费',
+        },
+      },
+      required: ['book_id'],
+    },
+    annotations: {
+      title: '提取文字',
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
     },
   },
   {
@@ -1502,6 +1552,55 @@ export const TOOLS_EN: McpToolDef[] = [
       destructiveHint: true,
       idempotentHint: false,
       openWorldHint: false,
+    },
+  },
+  {
+    name: 'transcribe_media',
+    summary: `This tool extracts the text of an audio / video Source (podcast, video, recording): it calls Alibaba Model Studio speech recognition to produce a transcript with timestamps and speakers, and stores it in the library. It really writes the user's data, and it spends the user's own money. Finding the audio / video belongs to \`browse_topics\` \`list\` / \`search\`; reading the transcript belongs to \`browse_topics\` \`read\`.
+
+1. Parameters:
+   1. \`book_id\` is required: the short ID of the audio / video (starting with b_), copied exactly from a \`browse_topics\` list.
+   2. \`cleanup\` is optional: whether AI tidies up the transcript afterwards (removes filler words, fixes punctuation, keeps sentence boundaries). If omitted, the user's setting applies.
+   3. \`force\` is optional, default false: pass true only to redo an existing transcript (skips the cache, billed again).
+2. Five kinds of result:
+   1. Transcription started: with the duration (if known), the estimated cost and the service name. It runs in the background in the app; this tool returns immediately without waiting.
+   2. Transcribing: with the current stage (if any). Do not submit it again.
+   3. Already transcribed (no \`force\`): with the duration, sentence count and the first three sentences; nothing is redone.
+   4. No Model Studio API key set: an error.
+   5. The Source does not exist, or is not audio / video: an error.
+3. In \`browse_topics\`, an audio / video's \`status\` is one of Transcribed, Transcribing, Transcription failed, Not transcribed. After a failure, calling this tool again starts over.
+4. Example: \`{"book_id":"b_1a2b3c"}\``,
+    rules: `**Tell the cost before calling**: this is paid for by the user (Alibaba Model Studio, about ¥0.1 per hour). Before calling, tell the user the duration of this audio / video (if known) and the estimated cost.
+
+**Don't wait after calling**: this tool returns immediately. Tell the user to check back in a few minutes; then read the transcript with \`browse_topics\` \`read\`, or call this tool again to check the status. Do not resubmit one that is being transcribed.
+
+**No key, no retries**: when the result says no Model Studio API key is set, ask the user to enter it in the app settings; do not keep retrying.
+
+**Cite with timestamps**: the transcript has one sentence per line starting with a \`[mm:ss]\` timestamp; include it when quoting so the user can jump back and listen.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        book_id: {
+          type: 'string',
+          description: 'Required: the short ID of the audio / video (starting with b_), copied exactly from a browse_topics list',
+        },
+        cleanup: {
+          type: 'boolean',
+          description: 'Optional: whether AI tidies up the transcript afterwards; if omitted, the user setting applies',
+        },
+        force: {
+          type: 'boolean',
+          description: 'Optional, default false: true = redo even if already transcribed, skipping the cache and billed again',
+        },
+      },
+      required: ['book_id'],
+    },
+    annotations: {
+      title: 'Transcribe media',
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
     },
   },
   {

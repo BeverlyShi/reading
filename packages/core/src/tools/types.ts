@@ -26,7 +26,29 @@ export interface McpBook {
   topicId?: string | null;
   /** 只对 format === 'transcript' 有意义：转写句已落库 = 转写完成（同书架卡片的口径） */
   transcriptReady?: boolean;
+  /**
+   * 只对 format === 'transcript' 有意义：app 里这一份此刻的转写任务状态（getTranscribeState 现取后由工具填上，
+   * 取数侧不填）。缺席按 idle——没在跑、也没失败过。
+   */
+  transcribeState?: McpTranscribeState;
 }
+
+/** 一份音视频的转写任务状态：没在跑 / 正在跑 / 上次失败了（已转写看 McpBook.transcriptReady） */
+export type McpTranscribeState = 'idle' | 'transcribing' | 'failed';
+
+/** 一句转写（transcript_segments 一行）：speakerId 是识别结果原样（从 0 起），没开说话人分离为 null */
+export interface McpTranscriptSegment {
+  startMs: number;
+  endMs: number;
+  /** 整理过的文字（clean_text）优先，没有用识别原文 */
+  text: string;
+  speakerId: number | null;
+}
+
+/** startTranscription 的结局：开跑了（知道时长就带上），或为什么没开跑 */
+export type McpStartTranscriptionResult =
+  | { started: true; durationMs?: number }
+  | { started: false; reason: 'missing_key' | 'not_media' | 'not_found' | 'already_running' };
 
 /**
  * 旧分组：SQLite `topics` 表那一行（books.topic_id 指向它）。
@@ -371,11 +393,20 @@ export interface McpToolDeps {
   /** 全部书的索引进度（search_library 的未就绪警告读它） */
   listIndexStatus: () => Promise<McpBookIndexStatus[]>;
   /**
-   * 一本书的纯文本正文（content_raw.raw_text；转写类回落 transcript_segments）。
+   * 一本书的纯文本正文（content_raw.raw_text）。转写类（format === 'transcript'）一律从 transcript_segments
+   * 组文字稿（一句一行带时间与说话人，见 tools/transcript 的 formatTranscript）：content_raw 里存的是播客简介，
+   * 有就作为「简介」放在文字稿前面。lang 只管说话人那几个字（说话人1 / Speaker 1），不传按中文。
    * browse_library 第 3 档直接读它，**不走 paragraph_chunks / 索引**——索引没建好也读得到。
-   * 没有正文时返回空串（转写中、或 EPUB 这类没存纯文本的格式）。
+   * 没有正文时返回空串（还没转写、或 EPUB 这类没存纯文本的格式）。
    */
-  getBookRawText: (bookId: string) => Promise<string>;
+  getBookRawText: (bookId: string, lang?: McpUiLanguage) => Promise<string>;
+  /** 一份音视频的逐句转写（按 idx 升序）：读原文时报时长、transcribe_media 报句数与预览用。可选：不给就不报 */
+  listTranscriptSegments?: (bookId: string) => Promise<McpTranscriptSegment[]>;
+  /**
+   * 一份音视频在 app 里此刻的转写任务状态（bookStore 的 transcribingIds / transcribeErrors）。
+   * app 独有：字段缺席（无头侧）一律按 idle。
+   */
+  getTranscribeState?: (bookId: string) => Promise<McpTranscribeState>;
   /**
    * 一本书建索引时切好的章节（按书里的顺序）。EPUB 没有纯文本，读原文、在原文里搜都回落到它（见 tools/bookChapters）。
    * 可选：不给就当没有章节。
@@ -539,6 +570,21 @@ export interface McpToolDeps {
   writeWikiPage?: (rel: string, content: string) => Promise<void>;
   /** 删一页（只删这一张不级联）；返回正文里链到它、因此会变悬空的页面标题 */
   deleteWikiPage?: (rel: string) => Promise<{ affected: string[] }>;
+
+  // ── 转写（transcribe_media）───────────────────────────────────────────────
+  //
+  // 整件工具只在 app 侧跑（转写的进度、Key 与后台任务都在 app 里），缺席 = 接线出错。
+
+  /**
+   * 开一次转写：找书、核对是音视频、核对百炼 Key、没在跑才在后台开跑，**立即返回**不等结果。
+   * cleanup 不传按用户设置；force 跳过转写缓存重新识别（会重新计费）。
+   */
+  startTranscription?: (
+    bookId: string,
+    opts: { cleanup?: boolean; force?: boolean },
+  ) => Promise<McpStartTranscriptionResult>;
+  /** 一份转写中的任务当前在哪一步（进度条上那句话）；没有返回 null */
+  getTranscribeProgress?: (bookId: string) => Promise<string | null>;
 }
 
 export interface McpToolReply {
