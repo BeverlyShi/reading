@@ -16,7 +16,8 @@
     "label": "Legend",
     "book": "Source",
     "summaryExcerpt": "Summary · Excerpt",
-    "conceptEntity": "Concept · Entity"
+    "conceptEntity": "Concept · Entity",
+    "photos": "Photo set (source)"
   },
   "node": {
     "label": "{{type}}: {{title}}",

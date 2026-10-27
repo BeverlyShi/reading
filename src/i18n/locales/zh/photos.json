@@ -26,5 +26,15 @@
     "skipped_other": "{{count}} 个文件已跳过",
     "noPhotos": "没有可导入的照片",
     "failed": "导入照片失败"
+  },
+  "folders": {
+    "title": "照片集",
+    "newAlbum": "新建照片集",
+    "untitled": "新照片集",
+    "rename": "改名",
+    "noPhotos": "还没有照片",
+    "menu": "照片集操作",
+    "renameFailed": "改名失败",
+    "createFailed": "新建照片集失败"
   }
 }

@@ -126,14 +126,15 @@ export interface BookDigest {
   id: string;
   title: string;
   topicId: string | null;
+  format: Book['format'];
 }
 
-function toDigest(row: { id: string; title: string; topic_id: string | null }): BookDigest {
-  return { id: row.id, title: row.title, topicId: row.topic_id };
+function toDigest(row: { id: string; title: string; topic_id: string | null; format: Book['format'] }): BookDigest {
+  return { id: row.id, title: row.title, topicId: row.topic_id, format: row.format };
 }
 
 /**
- * 按 id 精确查书目，只回 id / title / topic_id（BEV-363）。
+ * 按 id 精确查书目，只回 id / title / topic_id / format（BEV-363）。
  *
  * 与 getAllBooks 的分工：那个是给资料列表用的，会把 cover_data（base64 封面）和 toc 一并
  * 拉回内存。只想把几个 ref 翻成书名的调用方不该付整个书库的代价。
@@ -141,8 +142,8 @@ function toDigest(row: { id: string; title: string; topic_id: string | null }): 
 export async function getBookDigests(ids: string[]): Promise<BookDigest[]> {
   if (!isTauri() || ids.length === 0) return [];
   const db = await getDb();
-  const rows = await db.select<Array<{ id: string; title: string; topic_id: string | null }>>(
-    `SELECT id, title, topic_id FROM books WHERE id IN (${ids.map(() => '?').join(',')})`,
+  const rows = await db.select<Array<{ id: string; title: string; topic_id: string | null; format: Book['format'] }>>(
+    `SELECT id, title, topic_id, format FROM books WHERE id IN (${ids.map(() => '?').join(',')})`,
     ids,
   );
   return rows.map(toDigest);
@@ -152,8 +153,8 @@ export async function getBookDigests(ids: string[]): Promise<BookDigest[]> {
 export async function getTopicBookDigests(topicId: string): Promise<BookDigest[]> {
   if (!isTauri()) return [];
   const db = await getDb();
-  const rows = await db.select<Array<{ id: string; title: string; topic_id: string | null }>>(
-    'SELECT id, title, topic_id FROM books WHERE topic_id = ? ORDER BY created_at DESC',
+  const rows = await db.select<Array<{ id: string; title: string; topic_id: string | null; format: Book['format'] }>>(
+    'SELECT id, title, topic_id, format FROM books WHERE topic_id = ? ORDER BY created_at DESC',
     [topicId],
   );
   return rows.map(toDigest);

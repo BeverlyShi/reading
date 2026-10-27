@@ -416,10 +416,15 @@ export function TopicMapList({
   // 原文标签不算焦点页：书不会引用别的
   const focusId = focusedRel && !bookIdOfTabRel(focusedRel) ? `page:${focusedRel}` : null;
   const topicId = `page:${topic.rel}`;
-  const { members, linked } = useMemo(
+  const listing = useMemo(
     () => topicListing({ graph, topicId, focusId, books }),
     [graph, topicId, focusId, books],
   );
+  const { linked } = listing;
+  // 首页上照片集已经铺成文件夹卡，组 1 不再列；抽屉里照列
+  const members = home
+    ? listing.members.filter(row => !(row.type === 'book' && row.bookId && booksById.get(row.bookId)?.format === 'photos'))
+    : listing.members;
   const topicHover = useRowHover(topicId);
 
   // 「移到其他主题…」的候选：除本主题外的全部主题，最近编辑的在前

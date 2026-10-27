@@ -27,5 +27,15 @@
     "skipped_other": "{{count}} files skipped",
     "noPhotos": "No photos to import",
     "failed": "Couldn't import photos"
+  },
+  "folders": {
+    "title": "Photo sets",
+    "newAlbum": "New photo set",
+    "untitled": "New photo set",
+    "rename": "Rename",
+    "noPhotos": "No photos yet",
+    "menu": "Photo set actions",
+    "renameFailed": "Couldn't rename",
+    "createFailed": "Couldn't create photo set"
   }
 }

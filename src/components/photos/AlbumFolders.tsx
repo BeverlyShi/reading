@@ -1,0 +1,196 @@
+/**
+ * AlbumFolders — 主题首页「照片集」一块：每个照片集一张立体文件夹卡，最后一张「新建照片集」。
+ *
+ * 文件夹造型（背板 / 三张纸 / 前片）是自绘的，样式在 albumFolder.css：悬停前片前倾、纸散开；
+ * freshIds 里的卡（刚导入 / 刚新建）播一次照片落进文件夹的动效。纸上贴的是照片集前三张缩略图，
+ * 摘要（张数、日期范围、封面）从 photoStore 取，没读过的照片集挂载时补读一次。
+ * 改名在卡上原地改：⋯ →「改名」，或新建后直接进入改名态；Enter / 失焦提交、Esc 取消、空名不提交。
+ */
+
+import { useEffect, useRef, useState } from 'react';
+import { MoreHorizontal, Pencil, Plus } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import type { Book } from '@/types/book';
+import { photoUrl } from '@/services/photoService';
+import { usePhotoStore } from '@/stores/photoStore';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Input } from '@/components/ui/input';
+import { cn } from '@/lib/utils';
+import { formatDateRange } from './photoDays';
+import './albumFolder.css';
+
+const MENU_TRIGGER = 'absolute top-4 right-1 flex size-6 items-center justify-center rounded-md text-muted-foreground opacity-0 outline-hidden group-hover:opacity-100 hover:bg-black/[0.06] hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:opacity-100 disabled:opacity-0';
+const MENU_ITEM = 'min-h-8 gap-2.5 px-2 py-1.5 text-xs';
+
+/** 背板：左上带一个小标签页的文件夹轮廓 */
+const BACK_PATH = 'M0 10Q0 0 10 0H42C49 0 49 12 57 12H146Q156 12 156 22V106Q156 116 146 116H10Q0 116 0 106Z';
+/** 新建卡的虚线背板：内缩半像素，描边不被裁 */
+const NEW_BACK_PATH = 'M1 10Q1 1 10 1H42C49 1 49 13 57 13H146Q155 13 155 22V106Q155 115 146 115H10Q1 115 1 106Z';
+
+export function AlbumFolders({ albums, freshIds, disabled = false, onOpen, onCreate, onRename }: {
+  albums: Book[];
+  /** 刚导入 / 刚新建的照片集：播一次落进文件夹的动效 */
+  freshIds?: Set<string>;
+  disabled?: boolean;
+  onOpen: (bookId: string) => void;
+  /** 新建一个空照片集，返回它的 id；失败返回 null */
+  onCreate?: () => Promise<string | null>;
+  onRename: (bookId: string, title: string) => Promise<void>;
+}) {
+  const { t } = useTranslation('photos');
+  const loadSummaries = usePhotoStore(s => s.loadSummaries);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  // 每个照片集只补读一次摘要：读失败也不在渲染里反复重试
+  const requested = useRef(new Set<string>());
+
+  const ids = albums.map(album => album.id).join('\0');
+  useEffect(() => {
+    const { summaries } = usePhotoStore.getState();
+    const missing = ids.split('\0').filter(id => id && !summaries[id] && !requested.current.has(id));
+    if (missing.length === 0) return;
+    missing.forEach(id => requested.current.add(id));
+    void loadSummaries(missing).catch(err => console.warn('[AlbumFolders] load summaries', err));
+  }, [ids, loadSummaries]);
+
+  const create = async () => {
+    if (!onCreate || creating) return;
+    setCreating(true);
+    try {
+      const id = await onCreate();
+      if (id) setRenamingId(id);
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  return (
+    <section aria-label={t('folders.title')} className="mt-5">
+      <div className="flex h-7 items-center gap-2 pl-2">
+        <h3 className="min-w-0 truncate text-xs font-semibold text-foreground/80">{t('folders.title')}</h3>
+      </div>
+      <div className="flex flex-wrap gap-5 px-2 pt-3 pb-1">
+        {albums.map(album => (
+          <AlbumFolder
+            key={album.id}
+            album={album}
+            fresh={!!freshIds?.has(album.id)}
+            disabled={disabled}
+            renaming={renamingId === album.id}
+            onOpen={() => onOpen(album.id)}
+            onStartRename={() => setRenamingId(album.id)}
+            onEndRename={() => setRenamingId(current => (current === album.id ? null : current))}
+            onRename={title => onRename(album.id, title)}
+          />
+        ))}
+        {onCreate && (
+          <div className="album-folder new">
+            <button type="button" className="fd" disabled={disabled || creating} onClick={() => void create()} aria-label={t('folders.newAlbum')}>
+              <svg className="fd-back" viewBox="0 0 156 116" aria-hidden="true"><path d={NEW_BACK_PATH} /></svg>
+              <span className="fd-plus"><Plus aria-hidden="true" className="size-3.5" /></span>
+            </button>
+            <span className="mt-2 truncate text-xs text-muted-foreground">{t('folders.newAlbum')}</span>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function AlbumFolder({ album, fresh, disabled, renaming, onOpen, onStartRename, onEndRename, onRename }: {
+  album: Book;
+  fresh: boolean;
+  disabled: boolean;
+  renaming: boolean;
+  onOpen: () => void;
+  onStartRename: () => void;
+  onEndRename: () => void;
+  onRename: (title: string) => Promise<void>;
+}) {
+  const { t } = useTranslation('photos');
+  const summary = usePhotoStore(s => s.summaries[album.id]);
+  const covers = summary?.coverThumbs ?? [];
+  // 点「改名」后等菜单收完再换输入框，焦点也别回到 ⋯ 按钮：否则刚出来的输入框会被抢走焦点、一失焦就提交了
+  const renameRequested = useRef(false);
+  const date = !summary
+    ? ''
+    : summary.count === 0
+      ? t('folders.noPhotos')
+      : formatDateRange([summary.from, summary.to]) ?? '';
+
+  return (
+    <div className={cn('album-folder group', fresh && 'fresh')} data-album-id={album.id}>
+      <button type="button" className="fd" onClick={onOpen} aria-label={album.title}>
+        <svg className="fd-back" viewBox="0 0 156 116" aria-hidden="true"><path d={BACK_PATH} /></svg>
+        {[0, 1, 2].map(i => (
+          <span key={i} className={`fd-p p${i + 1}`}>
+            <span style={covers[i] ? { backgroundImage: `url("${photoUrl(covers[i])}")` } : undefined} />
+          </span>
+        ))}
+        <span className="fd-front" />
+      </button>
+      <DropdownMenu
+        onOpenChange={open => { if (open) renameRequested.current = false; }}
+        onOpenChangeComplete={open => { if (!open && renameRequested.current) onStartRename(); }}
+      >
+        <DropdownMenuTrigger aria-label={t('folders.menu')} title={t('folders.menu')} disabled={disabled} className={MENU_TRIGGER}>
+          <MoreHorizontal className="size-3" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="end"
+          className="w-auto min-w-32"
+          finalFocus={() => !renameRequested.current}
+        >
+          <DropdownMenuItem className={MENU_ITEM} onClick={() => { renameRequested.current = true; }}>
+            <Pencil className="size-3" /><span className="flex-1">{t('folders.rename')}</span>
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {renaming
+        ? <RenameInput title={album.title} onDone={onEndRename} onSubmit={onRename} />
+        : <span className="mt-2 truncate text-xs text-foreground" title={album.title}>{album.title}</span>}
+      <span className="truncate text-[11px] text-muted-foreground">{date || ' '}</span>
+    </div>
+  );
+}
+
+function RenameInput({ title, onDone, onSubmit }: {
+  title: string;
+  onDone: () => void;
+  onSubmit: (title: string) => Promise<void>;
+}) {
+  const { t } = useTranslation('photos');
+  const ref = useRef<HTMLInputElement>(null);
+  // Enter 提交后输入框卸载还会再触发一次失焦：只认第一次
+  const settled = useRef(false);
+
+  useEffect(() => {
+    const input = ref.current;
+    if (!input) return;
+    input.focus();
+    input.select();
+  }, []);
+
+  const finish = (commit: boolean) => {
+    if (settled.current) return;
+    settled.current = true;
+    const next = ref.current?.value.trim() ?? '';
+    onDone();
+    if (commit && next && next !== title) void onSubmit(next).catch(err => console.warn('[AlbumFolders] rename', err));
+  };
+
+  return (
+    <Input
+      ref={ref}
+      defaultValue={title}
+      aria-label={t('folders.rename')}
+      className="mt-1.5 h-6 px-1.5 text-xs"
+      onKeyDown={event => {
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === 'Enter') { event.preventDefault(); finish(true); }
+        else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finish(false); }
+      }}
+      onBlur={() => finish(true)}
+    />
+  );
+}

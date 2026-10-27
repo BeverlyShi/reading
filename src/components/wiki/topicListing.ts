@@ -95,8 +95,11 @@ export function topicListing({ graph, topicId, focusId, books }: {
     ...(node.page ? { rel: node.page.rel } : {}),
     ...(node.bookId ? { bookId: node.bookId } : {}),
   });
+  // 照片集仍归「原文」，只是行里的类型小字写「照片集」
   const memberRow = (node: RelationMapNode): TopicListRow => {
-    const type = typeLabel(node.type);
+    const type = node.bookId && bookById.get(node.bookId)?.format === 'photos'
+      ? i18n.t('materials:format.photos')
+      : typeLabel(node.type);
     if (node.id === focusId) return { ...row(node, i18n.t('map:listing.currentPage')), current: true };
     return row(node, cited.has(node.id) ? i18n.t('map:listing.citedHere', { type }) : type);
   };

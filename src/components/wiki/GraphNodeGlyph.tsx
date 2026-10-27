@@ -52,8 +52,27 @@ function paintOf(type: RelationMapNodeType, available: boolean, cited?: boolean,
   return base;
 }
 
+/** 照片集（原文）画成带白边的小相片：白边描深灰，里面一块灰；书库里没有了里面褪成浅灰 */
+function PhotoShape({ available = true, glyph }: { available?: boolean; glyph?: boolean }) {
+  return (
+    <g data-glyph={glyph || undefined} data-photo-glyph="">
+      {/* design-token-exception: SVG 图形描边，不是 lucide 图标 */}
+      <rect x={-9} y={-15} width={18} height={14} rx={1.5} fill="var(--background)" stroke={INK[900]} strokeWidth={1.25} />
+      <rect x={-7} y={-13} width={14} height={10} rx={1} fill={available ? INK[700] : INK[300]} />
+    </g>
+  );
+}
+
 /** 图形中心固定在 (0, -8)：连线端点与已保存的位置都按这个约定 */
-function GlyphShape({ type, paint, glyph }: { type: RelationMapNodeType; paint: Paint; glyph?: boolean }) {
+function GlyphShape({ type, paint, glyph, bookFormat, available }: {
+  type: RelationMapNodeType;
+  paint: Paint;
+  glyph?: boolean;
+  /** 原文的格式：照片集画成小相片 */
+  bookFormat?: RelationMapNode['bookFormat'];
+  available?: boolean;
+}) {
+  if (type === 'book' && bookFormat === 'photos') return <PhotoShape available={available} glyph={glyph} />;
   const r = RADIUS[type];
   // design-token-exception: SVG 图形描边，不是 lucide 图标
   const common = { 'data-glyph': glyph || undefined, fill: paint.fill, stroke: paint.stroke ?? 'none', strokeWidth: paint.width };
@@ -76,13 +95,13 @@ export function MapCategorySwatch({ category, on }: { category: MapCategoryKey; 
   );
 }
 
-/** 图例只讲三档，不再逐一列六种形状 */
+/** 图例只讲三档，不再逐一列六种形状；照片集是原文里唯一换了形状的，单列一项 */
 export function MapLegend({ className = '' }: { className?: string }) {
   const { t } = useTranslation('map');
-  const item = (label: string, shapes: RelationMapNodeType[]) => (
+  const item = (label: string, shapes: RelationMapNodeType[], bookFormat?: RelationMapNode['bookFormat']) => (
     <span key={label} className="flex items-center gap-1">
       <svg aria-hidden="true" className="h-2.5 shrink-0" style={{ width: shapes.length * 12 }} viewBox={`-9 -17 ${shapes.length * 18} 18`}>
-        {shapes.map((type, i) => <g key={i} transform={`translate(${i * 18} 0)`}><GlyphShape type={type} paint={PAINT[type]} /></g>)}
+        {shapes.map((type, i) => <g key={i} transform={`translate(${i * 18} 0)`}><GlyphShape type={type} paint={PAINT[type]} bookFormat={bookFormat} /></g>)}
       </svg>
       {label}
     </span>
@@ -90,6 +109,7 @@ export function MapLegend({ className = '' }: { className?: string }) {
   return (
     <div aria-label={t('legend.label')} className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground ${className}`}>
       {item(t('legend.book'), ['book'])}
+      {item(t('legend.photos'), ['book'], 'photos')}
       {item(t('legend.summaryExcerpt'), ['output', 'excerpt'])}
       {item(t('legend.conceptEntity'), ['concept', 'entity'])}
     </div>
@@ -213,7 +233,7 @@ export function GraphNodeGlyph({ node, x, y, focused, previewed, cited, labelVis
       {previewed && !focused && <circle data-preview-ring cx={0} cy={-8} r={radius + 4} fill="none" stroke={INK[400]} strokeWidth={1} />}
       {/* design-token-exception: 选中一圈细环的 SVG 描边 */}
       {focused && <circle data-focus-ring cx={0} cy={-8} r={radius + 4.5} fill="none" stroke={INK[900]} strokeWidth={1} />}
-      <GlyphShape type={node.type} paint={paintOf(node.type, node.available, cited, lit)} glyph />
+      <GlyphShape type={node.type} paint={paintOf(node.type, node.available, cited, lit)} bookFormat={node.bookFormat} available={node.available} glyph />
       {labelVisible && (
         <>
           <defs><clipPath id={clipId}><rect x={-GRAPH_NODE_WIDTH / 2} y={3} width={GRAPH_NODE_WIDTH} height={LABEL_LINE * LABEL_LINES + 4} /></clipPath></defs>

@@ -11,9 +11,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { Aperture, CalendarDays, ChevronDown, ChevronRight, Images, LayoutGrid, Loader2, Play, Plus } from 'lucide-react';
-import { openDialog } from '@/platform';
-import { PHOTO_EXTS, RAW_EXTS } from '@reading/core/photos/scanPlan';
 import i18n from '@/i18n';
+import { pickImportPaths } from '@/services/fileService';
 import { photoUrl, scanImportPaths, type AlbumVideo, type Photo } from '@/services/photoService';
 import { usePhotoStore } from '@/stores/photoStore';
 import { useBookStore } from '@/stores/bookStore';
@@ -28,13 +27,10 @@ import type { ReaderEmbedded } from '@/types/reader';
 const EMPTY_PHOTOS: Photo[] = [];
 const EMPTY_VIDEOS: AlbumVideo[] = [];
 
-/** 选照片 → 清点 → 导进这个照片集；跳过的、没有照片的用 toast 说一声 */
+/** 选照片或文件夹 → 清点 → 导进这个照片集；跳过的、没有照片的用 toast 说一声 */
 async function importPhotosInto(albumId: string): Promise<void> {
-  const picked = await openDialog({
-    multiple: true,
-    filters: [{ name: i18n.t('photos:import.dialogFilter'), extensions: [...PHOTO_EXTS, ...RAW_EXTS] }],
-  });
-  const paths = picked == null ? [] : Array.isArray(picked) ? picked : [picked];
+  // 文件和文件夹都能选：选文件夹时 Live Photo 的 mov 才配得上
+  const paths = await pickImportPaths();
   if (paths.length === 0) return;
   try {
     const scanned = await scanImportPaths(paths);
