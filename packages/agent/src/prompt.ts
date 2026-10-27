@@ -17,7 +17,7 @@ function today(now: Date): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
-/** 打开「写代码与执行命令」时的工作区信息；没打开不给 */
+/** 能写代码时的工作区信息（app 对话里默认能写；后台、评测不给） */
 export interface CodePromptInfo {
   workspace: string;
   /** 命令跑在沙箱里 */
@@ -29,7 +29,7 @@ export function codeSection(lang: Lang, code: CodePromptInfo): string {
   if (lang === 'en') {
     return [
       '## Writing code',
-      'The user turned on "Write code and run commands". You can write scripts and run commands for things the app tools can\'t do: downloading files, processing audio and video, batch format conversion.',
+      'You can write scripts and run commands for things the app tools can\'t do: downloading files, processing audio and video, batch format conversion.',
       `- Workspace: ${code.workspace}. Commands run here; write / edit can only write here. Make one subfolder per task and keep downloads, intermediate files and results in it.`,
       '- Wiki pages are still written only with edit_page. Never change wiki files with commands or write.',
       `- The user sees a confirmation before each command${code.sandboxed ? '. Commands run in a sandbox: they can only write the workspace and temp folders, and can\'t read keys, browser data and similar places' : ''}. If a command is denied, don't retry it another way; explain what you wanted to do.`,
@@ -40,7 +40,7 @@ export function codeSection(lang: Lang, code: CodePromptInfo): string {
   }
   return [
     '## 写代码',
-    '用户打开了「写代码与执行命令」。app 工具做不到的事，可以写脚本、跑命令来做：下载文件、处理音频视频、批量转换格式等。',
+    'app 工具做不到的事，可以写脚本、跑命令来做：下载文件、处理音频视频、批量转换格式等。',
     `- 工作区：${code.workspace}。命令都在这里执行；write / edit 只能写这里。每个任务建一个子文件夹，下载的、中间的、做好的文件都放里面。`,
     '- wiki 页面仍然只用 edit_page 写，不要用命令或 write 改 wiki 文件。',
     `- 每条命令执行前用户会看到确认条${code.sandboxed ? '；命令跑在沙箱里，只能写工作区和临时目录，读不到密钥、浏览器数据这类位置' : ''}。被拒绝就别换个写法再试，说明你想做什么。`,
@@ -50,7 +50,7 @@ export function codeSection(lang: Lang, code: CodePromptInfo): string {
   ].join('\n');
 }
 
-/** 系统提示词开头段 + 运行信息（日期、时区、界面语言：check_feeds 判「今天」靠它）+ 打开时的写代码一节 */
+/** 系统提示词开头段 + 运行信息（日期、时区、界面语言：check_feeds 判「今天」靠它）+ 能写代码时的写代码一节 */
 export function systemPrompt(lang: Lang, now: Date = new Date(), code?: CodePromptInfo): string {
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const info = lang === 'en'

@@ -5,7 +5,7 @@
  * 所以拦在工具调用之前：
  *  1. 读文件的四件（read / grep / find / ls）只能读 wiki 目录和 skill 目录。路径先解析成真实路径
  *     再比，软链绕不出去；
- *  2. 写代码的三件（bash / write / edit）默认都拦；用户在设置里打开「写代码与执行命令」后，只在对话里给：
+ *  2. 写代码的三件（bash / write / edit）只在对话里给（app 对话默认给，见 allowBash；后台、评测不给）：
  *     write / edit 只能写工作区，bash 在工作区里跑（macOS 上套沙箱，见 sandbox.ts），每条命令先问用户
  *     （套了沙箱时可以选「本次对话都允许」）。写 wiki 仍只走 edit_page，才有审查批注和 git 提交。
  *     powershell 一律不给，后台会话三件都不给；
@@ -29,7 +29,7 @@ export interface GuardOptions {
   /** 读文件的四件能读的目录：wiki 根目录 + skill 目录 */
   readRoots: readonly string[];
   mode: SessionMode;
-  /** 设置里打开了「写代码与执行命令」（只在对话里生效） */
+  /** 能写代码与执行命令（只在对话里生效；app 对话默认打开） */
   bashAllowed?: boolean;
   /** 工作区：write / edit 只能写这里，相对路径按它解析 */
   workspace?: string;
@@ -107,7 +107,7 @@ export function checkToolCall(toolName: string, input: Record<string, unknown>, 
     return `只能在工作区里写文件，「${raw}」不在工作区（${opts.workspace}）里。wiki 页面用 edit_page 写，不要用 ${toolName} 改。`;
   }
   if (BLOCKED_BUILTIN_TOOLS.includes(toolName)) {
-    return `「${toolName}」现在不可用${toolName === 'powershell' ? '' : '（用户没有在设置里打开「写代码与执行命令」，或这是后台任务）'}。写 wiki 页面用 edit_page，主题与订阅的改动用 manage_topics / manage_feeds。`;
+    return `「${toolName}」现在不可用${toolName === 'powershell' ? '' : '（后台任务不能写代码、执行命令）'}。写 wiki 页面用 edit_page，主题与订阅的改动用 manage_topics / manage_feeds。`;
   }
 
   if (FS_READ_TOOLS.includes(toolName)) {

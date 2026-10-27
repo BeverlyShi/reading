@@ -71,7 +71,7 @@ export interface WenjiAgentOptions {
   ports?: DispatchPorts;
   skillsDir?: string;
   /**
-   * 设置里的「写代码与执行命令」开关，默认关；只在对话里生效：给 bash / write / edit，都关在工作区里，
+   * 写代码与执行命令；app 对话里始终传 true，命令行、评测默认不给。只在对话里生效：给 bash / write / edit，都关在工作区里，
    * 每条命令要用户点允许（macOS 上套沙箱，可以选「本次对话都允许」）
    */
   allowBash?: boolean;

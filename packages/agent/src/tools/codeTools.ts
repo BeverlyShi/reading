@@ -1,5 +1,5 @@
 /**
- * codeTools.ts — 设置里打开「写代码与执行命令」后给的三件：bash / write / edit，全部关在工作区里。
+ * codeTools.ts — 对话里写代码的三件（app 对话默认给）：bash / write / edit，全部关在工作区里。
  *
  *  - bash：工作目录固定在工作区（Pi 默认用会话目录 = wiki 根目录，这里在 spawnHook 里改掉）；
  *    macOS 上包进沙箱（见 sandbox.ts），缓存目录也指进工作区，免得 npm / pip 往家目录写被拦；

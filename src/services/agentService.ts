@@ -39,8 +39,9 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
   }
 }
 
-export function startAgent(opts: { open?: string; model: AgentModelId; allowBash: boolean }): Promise<AgentStarted> {
-  return call<AgentStarted>('agent_start', opts);
+/** 对话里默认就能写代码、执行命令（关在工作区和沙箱里，每条命令先问用户），不设开关 */
+export function startAgent(opts: { open?: string; model: AgentModelId }): Promise<AgentStarted> {
+  return call<AgentStarted>('agent_start', { ...opts, allowBash: true });
 }
 export const sendToAgent = (text: string, attachments: AgentAttachment[] = [], quote?: AgentQuote | null) =>
   call<void>('agent_send', { text, attachments, ...(quote ? { quote } : {}) });
@@ -59,7 +60,6 @@ export function onAgentEvent(handler: (event: WenjiEvent) => void): Promise<() =
 // ── 偏好 ────────────────────────────────────────────────────────────────
 
 const MODEL_KEY = 'agent_model';
-const ALLOW_BASH_KEY = 'agent_allow_bash';
 
 async function readSetting(key: string): Promise<string | undefined> {
   if (!agentAvailable()) return undefined;
@@ -83,7 +83,3 @@ export async function getAgentModel(): Promise<AgentModelId> {
 }
 export const saveAgentModel = (model: AgentModelId) => writeSetting(MODEL_KEY, model);
 
-export async function getAgentAllowBash(): Promise<boolean> {
-  return (await readSetting(ALLOW_BASH_KEY).catch(() => undefined)) === 'true';
-}
-export const saveAgentAllowBash = (on: boolean) => writeSetting(ALLOW_BASH_KEY, on ? 'true' : 'false');

@@ -91,9 +91,6 @@
     "needKey": "Needs an API key"
   },
   "toLatest": "Jump to latest",
-  "settingsTitle": "Assistant",
-  "allowBash": "Let the assistant write code and run commands",
-  "allowBashDesc": "When on, the assistant can write scripts and run terminal commands in its own workspace, for example to download audio from a web page or edit a video. Commands run in a sandbox: they can only write the workspace and can't read keys or browser data. You approve each command, or allow them all for one chat. Off by default.",
   "attach": {
     "add": "Add",
     "upload": "Upload files or photos",

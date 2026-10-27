@@ -5,7 +5,7 @@
  *                    rg / fd 也从这里的 bin/ 找（打包时放进来）
  *  - agent/sessions  对话记录，一个会话一个 JSONL 文件
  *  - agent/attachments  输入框里加的附件，一个附件一个目录（Electron 主进程存，见 desktop/agentAttachments.ts）
- *  - agent/workspace  工作区：打开「写代码与执行命令」后，助手写脚本、下载文件、出成品都在这里
+ *  - agent/workspace  工作区：助手写脚本、下载文件、出成品都在这里
  */
 
 import { join } from 'node:path';

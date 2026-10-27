@@ -39,7 +39,6 @@ import {
   answerAgent,
   closeAgent,
   deleteAgentSession,
-  getAgentAllowBash,
   getAgentModel,
   listAgentSessions,
   onAgentEvent,
@@ -114,8 +113,8 @@ interface AgentState {
   blocks: AgentBlock[];
   busy: boolean;
   sessionPath: string | null;
-  /** 这次会话开着时用的「执行命令」开关；设置改了下次发话时重开会话 */
-  sessionAllowBash: boolean | null;
+  /** 会话已在助手进程里开好；false 时下次发话重开（换了 key 等） */
+  sessionReady: boolean;
   title: string | null;
   model: AgentModelId;
   sessions: AgentSessionInfo[];
@@ -244,11 +243,10 @@ function readPinned(): boolean {
 
 export const useAgentStore = create<AgentState>((set, get) => {
   const ensureSession = async (): Promise<void> => {
-    const allowBash = await getAgentAllowBash();
-    const { sessionPath, sessionAllowBash, model } = get();
-    if (sessionPath && sessionAllowBash === allowBash) return;
-    const started = await startAgent({ open: sessionPath ?? undefined, model, allowBash });
-    set({ sessionPath: started.sessionPath, sessionAllowBash: allowBash });
+    const { sessionPath, sessionReady, model } = get();
+    if (sessionPath && sessionReady) return;
+    const started = await startAgent({ open: sessionPath ?? undefined, model });
+    set({ sessionPath: started.sessionPath, sessionReady: true });
   };
 
   return {
@@ -259,7 +257,7 @@ export const useAgentStore = create<AgentState>((set, get) => {
     blocks: [],
     busy: false,
     sessionPath: null,
-    sessionAllowBash: null,
+    sessionReady: false,
     title: null,
     model: 'deepseek-flash',
     sessions: [],
@@ -383,7 +381,7 @@ export const useAgentStore = create<AgentState>((set, get) => {
     async newChat() {
       if (get().busy) await get().stop();
       await closeAgent().catch(() => {});
-      set({ blocks: [], busy: false, outcome: null, sessionPath: null, sessionAllowBash: null, title: null, pendingText: null, view: 'chat' });
+      set({ blocks: [], busy: false, outcome: null, sessionPath: null, sessionReady: false, title: null, pendingText: null, view: 'chat' });
     },
 
     async refreshSessions() {
@@ -393,14 +391,13 @@ export const useAgentStore = create<AgentState>((set, get) => {
 
     async openSession(path) {
       if (get().busy) await get().stop();
-      const allowBash = await getAgentAllowBash();
       try {
-        const started = await startAgent({ open: path, model: get().model, allowBash });
+        const started = await startAgent({ open: path, model: get().model });
         const info = get().sessions.find(s => s.path === path);
         set({
           blocks: historyToBlocks(started.history),
           sessionPath: started.sessionPath,
-          sessionAllowBash: allowBash,
+          sessionReady: true,
           title: info?.title ?? null,
           busy: false,
           outcome: null,
@@ -424,7 +421,7 @@ export const useAgentStore = create<AgentState>((set, get) => {
     async deleteSession(path) {
       await deleteAgentSession(path);
       if (get().sessionPath === path) {
-        set({ blocks: [], sessionPath: null, sessionAllowBash: null, title: null, busy: false });
+        set({ blocks: [], sessionPath: null, sessionReady: false, title: null, busy: false });
       }
       await get().refreshSessions();
     },
@@ -432,7 +429,7 @@ export const useAgentStore = create<AgentState>((set, get) => {
     async retryAfterKey() {
       const { pendingText, pendingAttachments, pendingQuote, sessionPath } = get();
       // key 是开会话时读的：强制重开
-      set({ sessionAllowBash: null, sessionPath });
+      set({ sessionReady: false, sessionPath });
       set(s => ({ blocks: s.blocks.filter(b => b.kind !== 'needKey') }));
       if (pendingText !== null) {
         // send 会再加一条用户消息：把原来那条先去掉
