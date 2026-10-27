@@ -20,6 +20,8 @@ export interface ResolvedEpisode {
   durationMs?: number;
   /** 封面（base64 dataURL，可选）。 */
   coverData?: string | null;
+  /** 单集简介（show notes，纯文本、保留换行）——落 content_raw.raw_text，阅读页当「简介」显示，里面的时间点可点 */
+  description?: string;
 }
 
 /** 单个平台适配器。新增平台 = 多一个实现并注册进 registry。 */

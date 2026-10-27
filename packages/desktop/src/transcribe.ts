@@ -505,9 +505,11 @@ registerCommand('write_transcript_cleanup', async a => {
   });
 });
 
-/** 转写阅读器播放前调：只放行这一个文件给 asset 协议 */
+/** 转写阅读器播放前调：只放行这一个文件给 asset 协议；顺带回文件修改时间（页头「录制于」用） */
 registerCommand('allow_media_file', async a => {
   const validated = await validateMediaPath(String(a.path));
   allowMediaFile(validated);
   allowMediaFile(String(a.path));
+  const st = await fs.stat(validated).catch(() => null);
+  return { mtimeMs: st ? Math.floor(st.mtimeMs) : null };
 });

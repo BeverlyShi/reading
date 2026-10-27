@@ -32,7 +32,7 @@
     "importArticle": "Import article"
   },
   "errors": {
-    "unsupportedPodcastSource": "This podcast source (e.g. Apple / Spotify) isn't supported yet. Supported: Xiaoyuzhou and standard RSS / Fireside.",
+    "unsupportedPodcastSource": "Audio can't be fetched from this platform (e.g. Apple / Spotify). Download the file and drag it in instead.",
     "privateEpisode": "This episode is paid or members-only, so its audio can't be fetched.",
     "rssEpisodeNotFound": "Couldn't find this episode in the podcast's RSS. Make sure it's an episode link.",
     "podcastAudioNotFound": "Couldn't find podcast audio at this link. Check that the address is correct.",

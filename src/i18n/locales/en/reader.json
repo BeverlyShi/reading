@@ -120,6 +120,29 @@
       "noKeyTitle": "No Model Studio API key yet",
       "noKeyBody": "Extracting text uses Alibaba Cloud Model Studio speech recognition. Add the API key in Settings first.",
       "openSettings": "Add key"
-    }
+    },
+    "status": {
+      "none": "Not transcribed",
+      "running": "Transcribing",
+      "ready": "Transcribed",
+      "failed": "Transcription failed"
+    },
+    "kindAudio": "Audio",
+    "kindVideo": "Video",
+    "recordedAt": "Recorded {{date}}",
+    "aiTranscribed": "Transcribed by AI",
+    "player": "Player",
+    "play": "Play",
+    "pause": "Pause",
+    "back15": "Back 15 seconds",
+    "forward15": "Forward 15 seconds",
+    "speed": "Playback speed",
+    "seek": "Playback position",
+    "downloading": "Downloading audio…",
+    "follow": "Follow playback",
+    "backToPlaying": "Back to what's playing",
+    "intro": "Description",
+    "introMore": "Show all",
+    "introLess": "Show less"
   }
 }

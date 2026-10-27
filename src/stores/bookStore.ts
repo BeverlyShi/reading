@@ -54,6 +54,8 @@ interface BookStore {
   transcribeProgress: Record<string, TranscribeView>;
   /** BEV-216：转写失败的 book → 错误文案（卡片显「失败 · 重试」） */
   transcribeErrors: Record<string, string>;
+  /** 播客音频正在后台下载到本地的 book（阅读页播放器显示「音频下载中…」而不是「源文件不可用」） */
+  downloadingIds: Set<string>;
 
   loadBooks: () => Promise<void>;
   importBooks: (
@@ -81,6 +83,8 @@ interface BookStore {
   runTranscription: (book: Book, opts?: TranscribeOptions) => Promise<void>;
   /** BEV-216：失败后重试转写（命中缓存秒回） */
   retryTranscription: (bookId: string, opts?: TranscribeOptions) => Promise<void>;
+  /** 播客：后台把音频下载到本地（不转写）。导入后自动跑；阅读页打开一条还没下载的也会补跑。同一条不并发 */
+  downloadMedia: (book: Book) => Promise<void>;
 }
 
 export interface ImportResult {
@@ -102,6 +106,7 @@ export const useBookStore = create<BookStore>((set, get) => ({
   transcribingIds: new Set<string>(),
   transcribeProgress: {},
   transcribeErrors: {},
+  downloadingIds: new Set<string>(),
 
   loadBooks: async () => {
     set({ loading: true, error: null });
@@ -162,9 +167,7 @@ export const useBookStore = create<BookStore>((set, get) => ({
         set(s => ({ books: [book, ...s.books] }));
         // 播客：后台把音频下载到本地（不转写），没转写也能播放；转写由用户在阅读页点「提取文字」触发
         if (book.format === 'transcript' && !book.mediaPath && book.sourceUrl) {
-          void downloadPodcastMedia(book)
-            .then(path => { if (path) get().patchBook(book.id, { mediaPath: path }); })
-            .catch(err => console.warn('[importBooks] podcast download failed:', err));
+          void get().downloadMedia(book);
         }
         results.push({ filePath: source.path, book });
       } catch (err) {
@@ -369,6 +372,25 @@ export const useBookStore = create<BookStore>((set, get) => ({
   },
 
   // BEV-216：失败后重试（命中缓存秒回）
+  downloadMedia: async book => {
+    const id = book.id;
+    if (book.format !== 'transcript' || book.mediaPath || !book.sourceUrl) return;
+    if (get().downloadingIds.has(id)) return;
+    set(s => ({ downloadingIds: new Set(s.downloadingIds).add(id) }));
+    try {
+      const path = await downloadPodcastMedia(book);
+      if (path) get().patchBook(id, { mediaPath: path });
+    } catch (err) {
+      console.warn('[downloadMedia] podcast download failed:', err);
+    } finally {
+      set(s => {
+        const next = new Set(s.downloadingIds);
+        next.delete(id);
+        return { downloadingIds: next };
+      });
+    }
+  },
+
   retryTranscription: async (bookId, opts) => {
     const book = get().books.find(b => b.id === bookId);
     if (!book) return;

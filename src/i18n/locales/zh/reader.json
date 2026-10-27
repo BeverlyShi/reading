@@ -120,6 +120,29 @@
       "noKeyTitle": "还没填百炼 API Key",
       "noKeyBody": "提取文字要用阿里云百炼的语音识别，先在设置里填好 API Key。",
       "openSettings": "去填写"
-    }
+    },
+    "status": {
+      "none": "未转写",
+      "running": "转写中",
+      "ready": "已转写",
+      "failed": "转写失败"
+    },
+    "kindAudio": "音频",
+    "kindVideo": "视频",
+    "recordedAt": "录制于 {{date}}",
+    "aiTranscribed": "文字稿由 AI 转写",
+    "player": "播放器",
+    "play": "播放",
+    "pause": "暂停",
+    "back15": "后退 15 秒",
+    "forward15": "前进 15 秒",
+    "speed": "播放速度",
+    "seek": "播放进度",
+    "downloading": "音频下载中…",
+    "follow": "跟着播放滚动",
+    "backToPlaying": "回到正在播放的位置",
+    "intro": "简介",
+    "introMore": "展开全部",
+    "introLess": "收起"
   }
 }

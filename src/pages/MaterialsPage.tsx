@@ -33,6 +33,7 @@ import { LibraryFilterMenu, type LibraryFilterOption } from '@/components/materi
 import { CheckBox } from '@/components/topics/AssignTopicsDialog';
 import { TopicPickerPanel, type TopicOption } from '@/components/topics/TopicPickerPanel';
 import { FormatTile, StatusDot } from '@/components/topics/topicVisuals';
+import { TranscriptStatusText } from '@/components/transcript/TranscriptStatus';
 import { DeleteMaterialDialog } from '@/components/materials/DeleteMaterialDialog';
 import { BTN_SM_GHOST, MaterialMenu } from '@/components/materials/MaterialActions';
 import { createTopicWithMaterials, moveMaterials } from '@/components/materials/moveMaterials';
@@ -256,6 +257,7 @@ export function MaterialsPage({ onOpenTopicsHome, onOpenBook, onImport }: {
                   <span className="max-w-[220px] shrink-0 truncate text-xs text-muted-foreground">
                     {sourceHost(book.sourceUrl) ?? FORMAT_NAME[book.format] ?? i18n.t('materials:source')}
                   </span>
+                  <TranscriptStatusText book={book} className="shrink-0 text-xs text-muted-foreground" />
                 </div>
                 <div role="cell" data-testid="material-topic" className={cn(COL_TOPIC, 'flex items-center')}>
                   <DropdownMenu

@@ -20,6 +20,7 @@ import { useBookStore } from '@/stores/bookStore';
 import { useMapHoverStore } from '@/stores/mapHoverStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import type { Book } from '@/types/book';
+import { useTranscriptStatusLabel } from '@/components/transcript/TranscriptStatus';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -220,6 +221,7 @@ function MaterialRow({ bookId, book, title, label, onOpen, actions }: {
 }) {
   const { t } = useTranslation('map');
   const hover = useRowHover(`book:${bookId}`);
+  const transcriptStatus = useTranscriptStatusLabel(book);
   const canMove = actions.inTopic && !!actions.onMoveBook && (actions.topics.length > 0 || !!actions.onCreateMoveBook);
   return (
     <div className="group/row relative" data-material={bookId}>
@@ -233,7 +235,7 @@ function MaterialRow({ bookId, book, title, label, onOpen, actions }: {
         className={cn(ROW, 'text-foreground hover:bg-muted disabled:cursor-default')}
       >
         <span className="min-w-0 flex-1 truncate">{title}</span>
-        <span className={cn(DETAIL, LABEL_SWAP)}>{label}</span>
+        <span className={cn(DETAIL, LABEL_SWAP)}>{transcriptStatus ? `${label} · ${transcriptStatus}` : label}</span>
       </button>
       <RowMenu title={title} label={t('drawer.sourceActions', { title })} topics={actions.topics}
         onMove={canMove ? topicRel => actions.onMoveBook?.(bookId, topicRel) : undefined}
