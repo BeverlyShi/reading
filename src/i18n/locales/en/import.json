@@ -103,6 +103,11 @@
       "writing": "Writing…",
       "done": "Transcription complete",
       "processing": "Processing…"
-    }
+    },
+    "doneWithMinutes_one": "Transcription complete · {{count}} billed minute",
+    "doneWithMinutes_other": "Transcription complete · {{count}} billed minutes",
+    "doneWithTokens_one": "Transcription complete · {{count}} token used",
+    "doneWithTokens_other": "Transcription complete · {{count}} tokens used",
+    "noDiarizationOver2h": "Longer than two hours, so speakers aren't separated"
   }
 }

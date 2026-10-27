@@ -99,6 +99,27 @@
     "mediaMissing": "源文件不可用（可能已被移动或删除）——文本仍可阅读，但无法播放。",
     "loading": "加载中…",
     "notReady": "转写尚未完成，完成后即可在此阅读。",
-    "seekHere": "跳到这一刻"
+    "seekHere": "跳到这一刻",
+    "empty": "还没有文字稿",
+    "extract": "提取文字",
+    "reextract": "重新提取",
+    "transcribing": "转写中…",
+    "failed": "提取失败",
+    "retry": "重试",
+    "confirm": {
+      "title": "提取文字",
+      "reTitle": "重新提取文字",
+      "duration": "时长：{{value}}",
+      "durationUnknown": "时长未知",
+      "cost": "预计不到 ¥{{amount}}",
+      "service": "服务：{{name}}",
+      "over2h": "超过两小时，不会区分说话人",
+      "force": "强制重新转写",
+      "forceDesc": "不用上次的结果，重新识别（会重新计费）",
+      "start": "开始提取",
+      "noKeyTitle": "还没填百炼 API Key",
+      "noKeyBody": "提取文字要用阿里云百炼的语音识别，先在设置里填好 API Key。",
+      "openSettings": "去填写"
+    }
   }
 }

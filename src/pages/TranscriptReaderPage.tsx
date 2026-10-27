@@ -31,6 +31,8 @@ import {
   type TranscriptBlock,
 } from '@/services/transcriptReadService';
 import { LoadingVeil } from '@/components/LoadingVeil';
+import { Button } from '@/components/ui/button';
+import { TranscribeButton } from '@/components/transcript/TranscribeAction';
 
 const VIDEO_EXTS = ['mp4', 'mov'];
 
@@ -58,6 +60,10 @@ export function TranscriptReaderPage({
   const { t } = useTranslation('reader');
   const book = useBookStore(s => s.books.find(b => b.id === bookId));
   const saveProgress = useBookStore(s => s.saveProgress);
+  const transcribing = useBookStore(s => s.transcribingIds.has(bookId));
+  const transcribeView = useBookStore(s => s.transcribeProgress[bookId]);
+  const transcribeError = useBookStore(s => s.transcribeErrors[bookId]);
+  const retryTranscription = useBookStore(s => s.retryTranscription);
 
   // BEV-218②：划词翻译与摘录（复用 ReaderPage 的选区→操作条→气泡 那套，store/组件全复用）
   const { bubble, setBubble, closeBubble, apiKey, loadApiKey } = useTranslationStore();
@@ -161,8 +167,9 @@ export function TranscriptReaderPage({
     return () => { cancelled = true; };
   }, [book?.mediaPath]);
 
-  // 载入时间块 + 上次播放位置
+  // 载入时间块 + 上次播放位置；转写结束时重读一次（提取完的文字稿直接显示出来）
   useEffect(() => {
+    if (transcribing) return;
     let cancelled = false;
     void (async () => {
       const [bs, pos] = await Promise.all([
@@ -175,7 +182,7 @@ export function TranscriptReaderPage({
       setBlocks(bs);
     })();
     return () => { cancelled = true; };
-  }, [bookId]);
+  }, [bookId, transcribing]);
 
   // 当前块 = startMs ≤ 当前播放时间的最后一块（blocks 按 startMs 升序，二分）
   const blockIndexAt = useCallback(
@@ -258,7 +265,7 @@ export function TranscriptReaderPage({
 
   return (
     <div ref={rootRef} className="relative flex h-full flex-col bg-background">
-      {/* 顶栏归 App 统一那条（见 AppTopBar），本页右侧无动作可注入 */}
+      {/* 顶栏归 App 统一那条（见 AppTopBar）；「提取文字」按钮由外壳 ReaderFocusPage 注入动作区 */}
 
       {/* 播放器 */}
       <div className="border-b border-border/50 bg-black/[0.02] p-3">
@@ -292,12 +299,47 @@ export function TranscriptReaderPage({
 
       {/* 正文：时间块 */}
       <div ref={scrollRef} onMouseUp={handleMouseUp} className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-        {blocks === null ? (
+        {transcribing ? (
+          <div className="mx-auto flex max-w-[320px] flex-col items-stretch gap-2 py-12">
+            <div className="h-1 overflow-hidden rounded-full bg-muted">
+              <div
+                className="h-full rounded-full bg-progress transition-[width] duration-500"
+                style={{ width: `${Math.max(3, transcribeView?.percent ?? 3)}%` }}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+              <span>{transcribeView?.label ?? t('transcript.transcribing')}</span>
+              <span className="tabular-nums">{transcribeView?.percent ?? 0}%</span>
+            </div>
+            {transcribeView?.note && <div className="text-[11px] text-muted-foreground">{transcribeView.note}</div>}
+          </div>
+        ) : blocks === null ? (
           <div className="relative h-full min-h-[200px]"><LoadingVeil label={t('transcript.loading')} /></div>
         ) : blocks.length === 0 ? (
-          <div className="py-12 text-center text-xs text-muted-foreground">{t('transcript.notReady')}</div>
+          transcribeError ? (
+            <div className="mx-auto flex max-w-[360px] flex-col items-center gap-3 py-12 text-center">
+              <div className="flex items-center gap-1.5 text-xs text-foreground">
+                <AlertTriangle className="size-3 shrink-0 text-danger" />
+                {t('transcript.failed')}
+              </div>
+              <p className="text-[11px] leading-relaxed text-muted-foreground break-all">{transcribeError}</p>
+              <Button variant="outline" onClick={() => void retryTranscription(bookId)}>{t('transcript.retry')}</Button>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center gap-3 py-12 text-center">
+              <div className="text-xs text-muted-foreground">{t('transcript.empty')}</div>
+              {book && <TranscribeButton book={book} variant="primary" />}
+            </div>
+          )
         ) : (
           <div className="mx-auto">
+            {transcribeError && (
+              <div className="mb-3 flex items-center gap-2 rounded-lg bg-danger/10 px-3 py-2 text-[11px] text-muted-foreground">
+                <AlertTriangle className="size-3 shrink-0 text-danger" />
+                <span className="min-w-0 flex-1 truncate" title={transcribeError}>{t('transcript.failed')} · {transcribeError}</span>
+                <Button variant="ghost" size="sm" onClick={() => void retryTranscription(bookId)}>{t('transcript.retry')}</Button>
+              </div>
+            )}
             {blocks.map((b, i) => (
               <div
                 key={i}

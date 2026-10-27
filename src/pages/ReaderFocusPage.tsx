@@ -6,7 +6,7 @@
  * 长相与主题页一致：打开是普通态——侧栏照旧、宽屏有一个书名标签（✕ = 返回来时那一屏）、文档头一行；
  * 文档头的 ⤢ 进专注态（藏标签、书名进面包屑；侧栏不动），再点 ⤢、面包屑的 ⤢、Esc 退出专注。
  * 专注与否记在 appTopBarStore.readerFocus（顶栏据此画面包屑），离开这一屏复位。
- * 顶栏右侧留一个「···」（放进主题 / 复制 ID / 删除资料）。
+ * 顶栏右侧留一个「···」（放进主题 / 复制 ID / 删除资料）；转写稿在它左边多一个「提取文字 / 重新提取」。
  */
 
 import { useEffect, useState } from 'react';
@@ -17,6 +17,7 @@ import { EmbeddedBookReader } from '@/components/wiki/EmbeddedBookReader';
 import { AssignTopicsDialog } from '@/components/topics/AssignTopicsDialog';
 import { DeleteMaterialDialog } from '@/components/materials/DeleteMaterialDialog';
 import { MaterialMenu } from '@/components/materials/MaterialActions';
+import { TranscribeButton } from '@/components/transcript/TranscribeAction';
 import { SingleTabStrip } from '@/components/wiki/SingleTabStrip';
 import { useIsWide } from '@/components/wiki/usePageTabs';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
@@ -59,12 +60,15 @@ export function ReaderFocusPage({ bookId, from, locate, onLocated, onBack, onOpe
   useEffect(() => { if (transcript && locate) onLocated?.(); }, [transcript, locate, onLocated]);
 
   const menu = book && topBarSlot && createPortal(
-    <MaterialMenu
-      bookId={book.id}
-      title={book.title}
-      onAssign={() => setAssigning(true)}
-      onDelete={() => setDeleting(true)}
-    />,
+    <>
+      {transcript && <TranscribeButton book={book} />}
+      <MaterialMenu
+        bookId={book.id}
+        title={book.title}
+        onAssign={() => setAssigning(true)}
+        onDelete={() => setDeleting(true)}
+      />
+    </>,
     topBarSlot,
   );
 

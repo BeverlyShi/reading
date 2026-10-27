@@ -1,12 +1,13 @@
 /**
  * transcribe.ts — 视频/音频转写（原 src-tauri/src/transcribe.rs，逐段搬来）。
  *
- * 阿里云 Paraformer 录音文件识别异步 API（paraformer-v2，带说话人分离）：提交 task → 轮询 → 取结果。
+ * 阿里云百炼录音文件识别异步 API（模型见 @reading/core/transcribe，带说话人分离）：提交 task → 轮询 → 取结果。
  * 两条链路共用一个异步内核，差别只在怎么拿到云端可访问的音频地址：
- *   - 本地视频/音频：mac 自带 afconvert 抽单声道音频 → 上传百炼临时存储得 oss:// 链接（Windows 和
- *     Tauri 版一样不支持）；
- *   - 播客：下载到本地（供点句跳播）→ 用重定向后的最终直链。
- * 转写结果按文件指纹缓存（和 Tauri 版同一个缓存目录），同一文件重转不再计费。
+ *   - 本地视频/音频（含已下载到本地的播客）：mac 自带 afconvert 抽单声道音频 → 上传百炼临时存储得
+ *     oss:// 链接（Windows 和 Tauri 版一样不支持）；
+ *   - 播客还没下载：先下载到本地（供点句跳播，download_media 单独也能调）→ 用重定向后的最终直链。
+ * 转写结果按「模型 + 文件指纹」缓存（和 Tauri 版同一个缓存目录），同一文件同一模型重转不再计费；force 跳过缓存。
+ * 时长超过两小时不开说话人分离（官方建议上限），进度事件里带 note 告诉界面。
  */
 
 import { execFile } from 'node:child_process';
@@ -16,6 +17,16 @@ import { existsSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { APP_IDENTIFIER } from '@reading/core/paths';
+import {
+  NOTE_NO_DIARIZATION_OVER_2H,
+  TRANSCRIBE_MODEL,
+  buildAsrParameters,
+  cacheUsable,
+  fingerprintSource,
+  parseAfinfoDuration,
+  parseTranscriptionResult,
+  type AsrParameters,
+} from '@reading/core/transcribe';
 import { isUiEn, tr } from '@reading/core/uiLang';
 import { registerCommand } from './commands';
 import { enqueue, executor } from './db';
@@ -25,7 +36,7 @@ import { allowMediaFile } from './protocol';
 const AUTH_FAIL_TAG = '[AUTH]';
 const ASR_SUBMIT_URL = 'https://dashscope.aliyuncs.com/api/v1/services/audio/asr/transcription';
 const ASR_TASK_URL = 'https://dashscope.aliyuncs.com/api/v1/tasks/';
-const REMOTE_MODEL = 'paraformer-v2';
+const REMOTE_MODEL = TRANSCRIBE_MODEL;
 const UPLOAD_POLICY_URL = 'https://dashscope.aliyuncs.com/api/v1/uploads';
 const POLL_INTERVAL_MS = 3000;
 const POLL_MAX_TRIES = 400;
@@ -41,7 +52,16 @@ export interface Segment {
   speakerId?: number | null;
 }
 
+/** 两个转写命令的返回：usage 是查询任务返回里的原样计费信息（缓存命中时取缓存里存的那份） */
+export interface TranscribeOutput {
+  segments: Segment[];
+  usage?: unknown;
+  cached: boolean;
+}
+
 const inflight = new Set<string>();
+/** 同一链接的下载在飞时共用一个 promise（后台下载与点「提取文字」撞上不会写同一个文件两次） */
+const downloads = new Map<string, Promise<{ mediaPath: string; finalUrl: string }>>();
 
 function progress(phase: string, bookId: string, extra: Record<string, unknown> = {}): void {
   emit('transcribe-progress', { phase, bookId, ...extra });
@@ -54,9 +74,9 @@ function sha1Short(s: string): string {
 function fingerprint(mediaPath: string): string {
   try {
     const st = statSync(mediaPath);
-    return sha1Short(`${mediaPath}|${st.size}|${Math.floor(st.mtimeMs / 1000)}`);
+    return sha1Short(fingerprintSource(`${mediaPath}|${st.size}|${Math.floor(st.mtimeMs / 1000)}`));
   } catch {
-    return sha1Short(mediaPath);
+    return sha1Short(fingerprintSource(mediaPath));
   }
 }
 
@@ -122,6 +142,16 @@ async function extractAudio(mediaPath: string, dir: string): Promise<{ m4a: stri
   return { m4a, wav };
 }
 
+/** 读音频时长（毫秒）：macOS 用 afinfo，读不到返回 null */
+function probeDurationMs(file: string): Promise<number | null> {
+  if (process.platform !== 'darwin') return Promise.resolve(null);
+  return new Promise(resolve => {
+    execFile('/usr/bin/afinfo', [file], (err, stdout) => {
+      resolve(err ? null : parseAfinfoDuration(String(stdout)));
+    });
+  });
+}
+
 async function writeSegments(bookId: string, segments: Segment[]): Promise<void> {
   await enqueue(async () => {
     const ex = executor();
@@ -142,17 +172,17 @@ async function writeSegments(bookId: string, segments: Segment[]): Promise<void>
   });
 }
 
-async function loadCache(file: string): Promise<Segment[] | null> {
+async function loadCache(file: string): Promise<{ segments: Segment[]; usage?: unknown } | null> {
   try {
-    const cache = JSON.parse(await fs.readFile(file, 'utf8')) as { segments?: Segment[] };
-    return cache.segments?.length ? cache.segments : null;
+    const cache = JSON.parse(await fs.readFile(file, 'utf8')) as { segments: Segment[]; usage?: unknown };
+    return cacheUsable(cache, REMOTE_MODEL) ? { segments: cache.segments, usage: cache.usage } : null;
   } catch {
     return null;
   }
 }
 
-async function saveCache(file: string, segments: Segment[]): Promise<void> {
-  await fs.writeFile(file, JSON.stringify({ version: 1, model: REMOTE_MODEL, segments })).catch(() => {});
+async function saveCache(file: string, segments: Segment[], usage: unknown): Promise<void> {
+  await fs.writeFile(file, JSON.stringify({ version: 2, model: REMOTE_MODEL, usage: usage ?? null, segments })).catch(() => {});
 }
 
 function authError(status: number): Error {
@@ -211,7 +241,7 @@ async function uploadToDashscope(key: string, filePath: string): Promise<string>
   return `oss://${objectKey}`;
 }
 
-async function submitTask(key: string, audioUrl: string): Promise<string> {
+async function submitTask(key: string, audioUrl: string, parameters: AsrParameters): Promise<string> {
   const headers: Record<string, string> = {
     Authorization: `Bearer ${key}`,
     'X-DashScope-Async': 'enable',
@@ -227,7 +257,7 @@ async function submitTask(key: string, audioUrl: string): Promise<string> {
       body: JSON.stringify({
         model: REMOTE_MODEL,
         input: { file_urls: [audioUrl] },
-        parameters: { channel_id: [0], diarization_enabled: true, timestamp_alignment_enabled: true, language_hints: ['zh', 'en'] },
+        parameters,
       }),
     });
   } catch (e) {
@@ -278,34 +308,31 @@ async function fetchTranscription(url: string): Promise<Segment[]> {
   const v = (await res.json().catch(() => {
     throw new Error(tr('转写结果非法 JSON', 'Transcription result is invalid JSON'));
   })) as any;
-  const out: Segment[] = [];
-  for (const t of v?.transcripts ?? []) {
-    for (const s of t?.sentences ?? []) {
-      const text = String(s?.text ?? '').trim();
-      if (!text) continue;
-      out.push({
-        idx: out.length,
-        beginMs: Number(s.begin_time ?? 0),
-        endMs: Number(s.end_time ?? 0),
-        text,
-        speakerId: typeof s.speaker_id === 'number' ? s.speaker_id : null,
-      });
-    }
-  }
-  return out;
+  return parseTranscriptionResult(v);
 }
 
-/** 共享内核：缓存命中 → 提交 → 轮询 → 取结果 → 缓存 → 落库 */
-async function runAsyncTranscription(key: string, bookId: string, audioUrl: string, cacheFile: string): Promise<Segment[]> {
-  const cached = await loadCache(cacheFile);
+/**
+ * 共享内核：缓存命中 → 取音频地址（本地链路此时才上传）→ 提交 → 轮询 → 取结果 → 缓存 → 落库。
+ * force 跳过缓存命中；durationMs 已知且超两小时则不开说话人分离。
+ */
+async function runAsyncTranscription(
+  key: string,
+  bookId: string,
+  getAudioUrl: () => Promise<string>,
+  cacheFile: string,
+  opts: { force?: boolean; durationMs?: number | null },
+): Promise<TranscribeOutput> {
+  const cached = opts.force ? null : await loadCache(cacheFile);
   if (cached) {
-    progress('cache_hit', bookId, { sentences: cached.length });
-    await writeSegments(bookId, cached);
-    progress('done', bookId, { sentences: cached.length, cached: true });
-    return cached;
+    progress('cache_hit', bookId, { sentences: cached.segments.length });
+    await writeSegments(bookId, cached.segments);
+    progress('done', bookId, { sentences: cached.segments.length, cached: true });
+    return { segments: cached.segments, usage: cached.usage ?? undefined, cached: true };
   }
-  progress('asr', bookId);
-  const taskId = await submitTask(key, audioUrl);
+  const audioUrl = await getAudioUrl();
+  const { parameters, diarizationSkipped } = buildAsrParameters(opts.durationMs);
+  progress('asr', bookId, diarizationSkipped ? { note: NOTE_NO_DIARIZATION_OVER_2H } : {});
+  const taskId = await submitTask(key, audioUrl, parameters);
   const result = await pollTask(key, taskId, bookId);
   const transUrl = result?.output?.results?.[0]?.transcription_url;
   if (typeof transUrl !== 'string') {
@@ -317,11 +344,17 @@ async function runAsyncTranscription(key: string, bookId: string, audioUrl: stri
   if (segments.length === 0) {
     throw new Error(tr('转写返回 0 句，请确认音频里有语音内容', 'Transcription returned no sentences. Check that the audio contains speech.'));
   }
-  await saveCache(cacheFile, segments);
+  const usage = result?.usage ?? undefined;
+  await saveCache(cacheFile, segments, usage);
   progress('writing', bookId, { sentences: segments.length });
   await writeSegments(bookId, segments);
   progress('done', bookId, { sentences: segments.length, cached: false });
-  return segments;
+  return { segments, usage, cached: false };
+}
+
+/** 输入里的时长提示（界面从 <audio> 读到的），不是正数就当不知道 */
+function durationHint(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null;
 }
 
 function requireKey(key: unknown): string {
@@ -342,6 +375,7 @@ async function withInflight<T>(fp: string, busyMessage: string, fn: () => Promis
 
 registerCommand('transcribe_media', async a => {
   const { bookId, mediaPath } = a.input ?? {};
+  const force = a.input?.force === true;
   const key = requireKey(a.input?.key);
   const validated = await validateMediaPath(String(mediaPath));
   const fp = fingerprint(validated);
@@ -355,14 +389,19 @@ registerCommand('transcribe_media', async a => {
       const { m4a, wav } = await extractAudio(validated, dir);
       let ok = false;
       try {
-        let audioUrl = '';
-        if (!(await loadCache(cacheFile))) {
-          progress('upload', bookId);
-          audioUrl = await uploadToDashscope(key, existsSync(m4a) ? m4a : wav);
-        }
-        const segments = await runAsyncTranscription(key, bookId, audioUrl, cacheFile);
+        const durationMs = (await probeDurationMs(wav)) ?? durationHint(a.input?.durationMs);
+        const out = await runAsyncTranscription(
+          key,
+          bookId,
+          async () => {
+            progress('upload', bookId);
+            return uploadToDashscope(key, existsSync(m4a) ? m4a : wav);
+          },
+          cacheFile,
+          { force, durationMs },
+        );
         ok = true;
-        return segments;
+        return out;
       } finally {
         // 失败时清掉抽出来的音频（保留转写缓存）
         if (!ok) {
@@ -374,34 +413,70 @@ registerCommand('transcribe_media', async a => {
   );
 });
 
+/** 把播客音频下载到本地并写回 books.media_path（已下好就直接用）。finalUrl = 重定向后的直链，供云端识别 */
+function downloadMedia(bookId: string, audioUrl: string): Promise<{ mediaPath: string; finalUrl: string }> {
+  const existing = downloads.get(audioUrl);
+  if (existing) return existing;
+  const job = (async () => {
+    const dir = await workDir(sha1Short(audioUrl));
+    progress('download', bookId);
+    const extMatch = /\.([A-Za-z0-9]{1,5})$/.exec(audioUrl.split('?')[0]);
+    // 扩展名不在白名单就按 mp3 存：本地转写与播放都要过 validateMediaPath
+    const ext = extMatch && MEDIA_EXTS.includes(extMatch[1].toLowerCase()) ? extMatch[1].toLowerCase() : 'mp3';
+    const out = path.join(dir, `audio.${ext}`);
+    let finalUrl = audioUrl;
+    const st = await fs.stat(out).catch(() => null);
+    if (!st || st.size === 0) {
+      let res: Response;
+      try {
+        res = await fetch(audioUrl, { headers: { 'User-Agent': UA } });
+      } catch (e) {
+        throw new Error(tr(`下载音频失败: ${(e as Error).message}`, `Failed to download audio: ${(e as Error).message}`));
+      }
+      if (!res.ok) throw new Error(tr(`下载音频失败：HTTP ${res.status}`, `Failed to download audio: HTTP ${res.status}`));
+      finalUrl = res.url || finalUrl;
+      // 先写临时文件再改名：下载中途失败不会留下半截文件被当成已下好
+      const tmp = `${out}.part`;
+      await fs.writeFile(tmp, new Uint8Array(await res.arrayBuffer()));
+      await fs.rename(tmp, out);
+    }
+    if (bookId) {
+      await enqueue(() => executor().execute('UPDATE books SET media_path = ? WHERE id = ?', [out, bookId]));
+    }
+    return { mediaPath: out, finalUrl };
+  })();
+  downloads.set(audioUrl, job);
+  job.then(
+    () => downloads.delete(audioUrl),
+    () => downloads.delete(audioUrl),
+  );
+  return job;
+}
+
+/** 导入播客后后台调：只下载、不转写（未转写也能播放） */
+registerCommand('download_media', async a => {
+  const { bookId, audioUrl } = a.input ?? {};
+  const { mediaPath } = await downloadMedia(String(bookId ?? ''), String(audioUrl));
+  progress('done', bookId, { download: true });
+  return { mediaPath };
+});
+
+/** 播客还没下载到本地时的转写：先下载（写回 media_path），再用直链走云端识别 */
 registerCommand('transcribe_remote', async a => {
   const { bookId, audioUrl } = a.input ?? {};
+  const force = a.input?.force === true;
   const key = requireKey(a.input?.key);
-  const fp = sha1Short(String(audioUrl));
+  const fp = sha1Short(fingerprintSource(String(audioUrl)));
   return withInflight(
     fp,
     tr('该播客正在转写中，请等当前任务完成后再试', 'This podcast is already being transcribed. Try again when the current task finishes.'),
     async () => {
       const dir = await workDir(fp);
       const cacheFile = path.join(dir, 'transcript.json');
-      progress('download', bookId);
-      const extMatch = /\.([A-Za-z0-9]{1,5})$/.exec(String(audioUrl).split('?')[0]);
-      const out = path.join(dir, `audio.${extMatch ? extMatch[1] : 'audio'}`);
-      let finalUrl = String(audioUrl);
-      const existing = await fs.stat(out).catch(() => null);
-      if (!existing || existing.size === 0) {
-        let res: Response;
-        try {
-          res = await fetch(String(audioUrl), { headers: { 'User-Agent': UA } });
-        } catch (e) {
-          throw new Error(tr(`下载音频失败: ${(e as Error).message}`, `Failed to download audio: ${(e as Error).message}`));
-        }
-        if (!res.ok) throw new Error(tr(`下载音频失败：HTTP ${res.status}`, `Failed to download audio: HTTP ${res.status}`));
-        finalUrl = res.url || finalUrl;
-        await fs.writeFile(out, new Uint8Array(await res.arrayBuffer()));
-      }
-      const segments = await runAsyncTranscription(key, bookId, finalUrl, cacheFile);
-      return { segments, mediaPath: out };
+      const { mediaPath, finalUrl } = await downloadMedia(String(bookId ?? ''), String(audioUrl));
+      const durationMs = (await probeDurationMs(mediaPath)) ?? durationHint(a.input?.durationMs);
+      const out = await runAsyncTranscription(key, bookId, async () => finalUrl, cacheFile, { force, durationMs });
+      return { ...out, mediaPath };
     },
   );
 });

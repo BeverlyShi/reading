@@ -97,6 +97,9 @@
       "writing": "写入中…",
       "done": "转写完成",
       "processing": "处理中…"
-    }
+    },
+    "doneWithMinutes_other": "转写完成 · 计费时长 {{count}} 分钟",
+    "doneWithTokens_other": "转写完成 · 用量 {{count}} tokens",
+    "noDiarizationOver2h": "超过两小时，没有区分说话人"
   }
 }

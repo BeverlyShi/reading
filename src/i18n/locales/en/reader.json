@@ -99,6 +99,27 @@
     "mediaMissing": "The source file is unavailable (it may have been moved or deleted). You can still read the text, but it can't be played.",
     "loading": "Loading…",
     "notReady": "Transcription isn't finished yet. You can read it here once it's done.",
-    "seekHere": "Jump to this moment"
+    "seekHere": "Jump to this moment",
+    "empty": "No transcript yet",
+    "extract": "Extract text",
+    "reextract": "Extract again",
+    "transcribing": "Transcribing…",
+    "failed": "Extraction failed",
+    "retry": "Retry",
+    "confirm": {
+      "title": "Extract text",
+      "reTitle": "Extract text again",
+      "duration": "Duration: {{value}}",
+      "durationUnknown": "Duration unknown",
+      "cost": "Estimated under ¥{{amount}}",
+      "service": "Service: {{name}}",
+      "over2h": "Longer than two hours, so speakers won't be separated",
+      "force": "Force a fresh transcription",
+      "forceDesc": "Ignore the previous result and recognize again (billed again)",
+      "start": "Start",
+      "noKeyTitle": "No Model Studio API key yet",
+      "noKeyBody": "Extracting text uses Alibaba Cloud Model Studio speech recognition. Add the API key in Settings first.",
+      "openSettings": "Add key"
+    }
   }
 }
