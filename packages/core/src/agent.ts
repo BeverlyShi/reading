@@ -42,8 +42,8 @@ export type WenjiEvent =
   | { type: 'tool_end'; id: string; tool: string; ok: boolean; error?: string }
   /** 回复末尾的页面卡片（建了或改了一页；删除不出卡） */
   | { type: 'page_change'; change: PageChange }
-  /** 执行命令前的确认条 */
-  | { type: 'confirm_request'; id: string; command: string }
+  /** 执行命令前的确认条；allowAll = 可以选「本次对话都允许」（命令套了沙箱） */
+  | { type: 'confirm_request'; id: string; command: string; allowAll?: boolean }
   /** 问卷卡 */
   | { type: 'question'; id: string; questions: AskQuestion[] }
   /** 「正在整理较早内容…」 */
@@ -254,7 +254,7 @@ export type AgentHostRequest =
   | { op: 'start'; options: AgentStartOptions }
   | { op: 'send'; text: string; attachments?: AgentAttachment[]; quote?: AgentQuote }
   | { op: 'stop' }
-  | { op: 'answer'; id: string; value: boolean | AskAnswer[] | null }
+  | { op: 'answer'; id: string; value: boolean | 'session' | AskAnswer[] | null }
   | { op: 'setModel'; model: AgentModelId }
   | { op: 'close' }
   | { op: 'list' }

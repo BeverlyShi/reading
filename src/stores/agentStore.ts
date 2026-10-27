@@ -58,7 +58,8 @@ export type AgentBlock =
   | { kind: 'text'; text: string }
   | { kind: 'tool'; id: string; tool: string; args: Record<string, unknown>; status: 'running' | 'ok' | 'error'; error?: string }
   | { kind: 'page'; change: PageChange }
-  | { kind: 'confirm'; id: string; command: string; answer?: boolean }
+  /** answer：true 允许、false 拒绝、'session' 本次对话都允许；allowAll = 能选「本次对话都允许」 */
+  | { kind: 'confirm'; id: string; command: string; allowAll?: boolean; answer?: boolean | 'session' }
   | { kind: 'question'; id: string; questions: AskQuestion[]; answers?: AskAnswer[] | null; done?: boolean }
   | { kind: 'compaction'; status: 'running' | 'done' | 'error' }
   | { kind: 'retry'; attempt: number; max: number }
@@ -143,7 +144,7 @@ interface AgentState {
   askAbout(quote: AgentQuote): void;
   clearQuote(): void;
   stop(): Promise<void>;
-  answerConfirm(id: string, allow: boolean): void;
+  answerConfirm(id: string, allow: boolean | 'session'): void;
   answerQuestion(id: string, answers: AskAnswer[] | null): void;
   chooseModel(model: AgentModelId): Promise<void>;
   newChat(): Promise<void>;
@@ -207,7 +208,7 @@ function applyEvent(blocks: AgentBlock[], e: WenjiEvent): AgentBlock[] {
     case 'page_change':
       return [...blocks, { kind: 'page', change: e.change }];
     case 'confirm_request':
-      return [...blocks, { kind: 'confirm', id: e.id, command: e.command }];
+      return [...blocks, { kind: 'confirm', id: e.id, command: e.command, allowAll: e.allowAll }];
     case 'question':
       return [...blocks, { kind: 'question', id: e.id, questions: e.questions }];
     case 'compaction_start':

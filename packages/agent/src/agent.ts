@@ -9,12 +9,13 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { realpathSync } from 'node:fs';
+import { mkdirSync, realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
 import type { AgentSession, ExtensionFactory, ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { formatAttachmentBlock, formatQuoteBlock, type AgentAttachment, type AgentQuote } from '@reading/core/agent';
+import { getAppDataDir } from '@reading/core/paths';
 import type { DispatchPorts } from '@reading/mcp/dispatch';
 
 import { readPiSettings, skillsDir as piSkillsDir } from './config.js';
@@ -22,9 +23,12 @@ import { translateEvent, type WenjiEvent } from './events.js';
 import { guardExtension, isInside, type SessionMode } from './extensions/guard.js';
 import { appContextSource, userContextExtension, type UserContextSource } from './extensions/userContext.js';
 import { DEFAULT_MODEL, MissingApiKeyError, MODEL_IDS, PROVIDER, readDeepseekKey, type WenjiModelId } from './models.js';
-import { attachmentsDir, piAgentDir, sessionsDir } from './paths.js';
+import { agentHome, attachmentsDir, piAgentDir, sessionsDir, workspaceDir } from './paths.js';
 import { systemPrompt, type Lang } from './prompt.js';
+import { sandboxAvailable, writeSandboxProfile } from './sandbox.js';
 import { askUserTool, type AskAnswer, type AskQuestion } from './tools/askUser.js';
+import { createCodeTools } from './tools/codeTools.js';
+import { fetchUrlTool } from './tools/fetchUrl.js';
 import { createFsTools, hasRipgrep } from './tools/fsTools.js';
 import { createWenjiTools, type ToolOverride } from './tools/tools.js';
 
@@ -66,7 +70,10 @@ export interface WenjiAgentOptions {
   /** 工具分发的依赖；默认直开用户的库（不跑迁移）+ 转发给在跑的 app */
   ports?: DispatchPorts;
   skillsDir?: string;
-  /** 设置里的「执行命令」开关，默认关；只在对话里生效，每条都要用户点允许 */
+  /**
+   * 设置里的「写代码与执行命令」开关，默认关；只在对话里生效：给 bash / write / edit，都关在工作区里，
+   * 每条命令要用户点允许（macOS 上套沙箱，可以选「本次对话都允许」）
+   */
   allowBash?: boolean;
   /** 有没有人能回答确认和提问；默认对话 = 有、后台 = 没有（没有时不给 ask_user，命令一律不允许） */
   interactive?: boolean;
@@ -93,10 +100,32 @@ export interface WenjiAgent {
   send(text: string, attachments?: AgentAttachment[], quote?: AgentQuote): Promise<void>;
   /** 停止：没回答的确认当作拒绝、提问当作跳过，然后中止 */
   stop(): Promise<void>;
-  /** 回答确认（true / false）或提问（每题一个答案，null = 跳过） */
-  answer(id: string, value: boolean | AskAnswer[] | null): void;
+  /** 回答确认（true / false / 'session' = 本次对话都允许）或提问（每题一个答案，null = 跳过） */
+  answer(id: string, value: ConfirmAnswer | AskAnswer[] | null): void;
   setModel(id: WenjiModelId): Promise<void>;
   dispose(): void;
+}
+
+/** 确认条的回答：允许、拒绝、本次对话都允许 */
+export type ConfirmAnswer = boolean | 'session';
+
+type AnswerValue = ConfirmAnswer | AskAnswer[] | null;
+
+/**
+ * 执行命令前的确认：逐条问用户；选了「本次对话都允许」后这个会话里不再问。
+ * 「本次对话都允许」只在套了沙箱时给：边界由系统守着，才敢不逐条问。
+ */
+export function commandConfirmer(
+  allowAll: boolean,
+  ask: (command: string, allowAll: boolean) => Promise<AnswerValue>,
+): (command: string) => Promise<boolean> {
+  let approvedAll = false;
+  return async command => {
+    if (approvedAll) return true;
+    const value = await ask(command, allowAll);
+    if (value === 'session' && allowAll) approvedAll = true;
+    return value === true || approvedAll;
+  };
 }
 
 let piPromise: Promise<PiModule> | null = null;
@@ -185,7 +214,20 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
     const skillsDir = realOr(opts.skillsDir ?? DEFAULT_SKILLS_DIR);
     // 附件目录也能读：用户加的 PDF 转文字、文本文件都在这里
     const attachRoot = realOr(attachmentsDir(opts.dataDir));
-    const readRoots = [wikiRoot, skillsDir, attachRoot];
+    // 写代码：工作区（能读能写）+ macOS 上的沙箱规则
+    const workspace = bashAllowed ? realOr(workspaceDir(opts.dataDir)) : null;
+    let sandboxProfile: string | null = null;
+    if (workspace) {
+      mkdirSync(workspace, { recursive: true });
+      if (sandboxAvailable()) {
+        sandboxProfile = writeSandboxProfile(agentHome(opts.dataDir), {
+          workspace,
+          appDataDir: opts.dataDir ?? getAppDataDir(),
+          attachments: attachRoot,
+        });
+      }
+    }
+    const readRoots = [wikiRoot, skillsDir, attachRoot, ...(workspace ? [workspace] : [])];
     const wikiClaudeMd = new Set([join(wikiRoot, 'CLAUDE.md'), join(wikiRoot, 'AGENTS.md')]);
 
     // 界面事件与「等用户回答」的那几件
@@ -193,11 +235,11 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
     const emit = (event: WenjiEvent) => {
       for (const listener of listeners) listener(event);
     };
-    const pending = new Map<string, (value: boolean | AskAnswer[] | null) => void>();
+    const pending = new Map<string, (value: AnswerValue) => void>();
     const waitForAnswer = (event: (id: string) => WenjiEvent, signal?: AbortSignal) =>
-      new Promise<boolean | AskAnswer[] | null>(resolveAnswer => {
+      new Promise<AnswerValue>(resolveAnswer => {
         const id = randomUUID();
-        const done = (value: boolean | AskAnswer[] | null) => {
+        const done = (value: AnswerValue) => {
           pending.delete(id);
           signal?.removeEventListener('abort', onAbort);
           resolveAnswer(value);
@@ -207,8 +249,9 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
         pending.set(id, done);
         emit(event(id));
       });
+    const allowAll = sandboxProfile !== null;
     const confirmBash = interactive
-      ? async (command: string) => (await waitForAnswer(id => ({ type: 'confirm_request', id, command }))) === true
+      ? commandConfirmer(allowAll, (command, all) => waitForAnswer(id => ({ type: 'confirm_request', id, command, allowAll: all })))
       : undefined;
     const ask = async (questions: AskQuestion[], signal?: AbortSignal) => {
       const value = await waitForAnswer(id => ({ type: 'question', id, questions }), signal);
@@ -219,7 +262,7 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
       ? null
       : opts.userContext ?? appContextSource(ports);
     const extensionFactories: ExtensionFactory[] = [
-      guardExtension({ cwd: wikiRoot, readRoots, mode, bashAllowed, confirmBash }),
+      guardExtension({ cwd: wikiRoot, readRoots, mode, bashAllowed, workspace: workspace ?? undefined, confirmBash }),
       ...(contextSource ? [userContextExtension(contextSource, lang)] : []),
     ];
 
@@ -234,7 +277,7 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
       additionalSkillPaths: [skillsDir],
       noPromptTemplates: true,
       noThemes: true,
-      systemPrompt: systemPrompt(lang),
+      systemPrompt: systemPrompt(lang, undefined, workspace ? { workspace, sandboxed: allowAll } : undefined),
       // 只带 wiki 根目录那一份 CLAUDE.md：上层目录、Pi 配置目录里的都不要
       agentsFilesOverride: base => ({ agentsFiles: base.agentsFiles.filter(f => wikiClaudeMd.has(realOr(f.path))) }),
     });
@@ -253,10 +296,10 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
     const customTools: ToolDefinition[] = [
       ...createFsTools(pi, { cwd: wikiRoot, readRoots, withGrep: hasRipgrep(agentDir) }),
       ...createWenjiTools(lang, ports, opts.overrideTool),
-      ...(interactive ? [askUserTool(ask, lang)] : []),
+      ...(interactive ? [askUserTool(ask, lang), fetchUrlTool(lang)] : []),
+      ...(workspace ? createCodeTools(pi, { workspace, sandboxProfile }) : []),
     ];
-    // bash 用 Pi 自带的（工作目录 = wiki 根目录），放进清单才开
-    const tools = [...customTools.map(t => t.name), ...(bashAllowed ? ['bash'] : [])];
+    const tools = customTools.map(t => t.name);
 
     const { session } = await pi.createAgentSession({
       cwd: wikiRoot,

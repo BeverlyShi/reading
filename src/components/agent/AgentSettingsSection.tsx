@@ -1,5 +1,5 @@
 /**
- * AgentSettingsSection.tsx — 设置弹窗里的「助手」一节：执行命令开关（默认关，点了立即生效，不走弹窗的保存）。
+ * AgentSettingsSection.tsx — 设置弹窗里的「助手」一节：写代码与执行命令开关（默认关，点了立即生效，不走弹窗的保存）。
  * 开关改了，下一次发话时助手会按新设置重开会话（见 agentStore.ensureSession）。
  */
 
