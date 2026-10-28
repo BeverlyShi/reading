@@ -32,6 +32,9 @@
     "grep": "搜内容",
     "find": "找文件",
     "bash": "执行命令",
+    "write": "写文件",
+    "edit": "改文件",
+    "fetch_url": "看网页",
     "ask_user": "问你问题",
     "other": "用工具"
   },
@@ -42,8 +45,10 @@
   "confirmTitle": "要执行这条命令吗？",
   "confirmDeny": "拒绝",
   "confirmAllow": "允许",
+  "confirmAllowAll": "本次对话都允许",
   "confirmAllowed": "允许执行命令",
   "confirmDenied": "没有允许执行命令",
+  "confirmAllowedAll": "本次对话里的命令都允许",
   "qProgress": "第 {{n}} / {{total}} 题",
   "qOtherPlaceholder": "自己写…",
   "qPrev": "上一题",
@@ -86,9 +91,6 @@
     "needKey": "需要填 API Key"
   },
   "toLatest": "回到最新",
-  "settingsTitle": "助手",
-  "allowBash": "允许助手执行命令",
-  "allowBashDesc": "打开后，助手可以在 wiki 文件夹里执行终端命令，每条都要你点允许。默认关。",
   "attach": {
     "add": "添加",
     "upload": "上传文件或照片",

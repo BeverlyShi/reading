@@ -28,6 +28,20 @@ function textOf(result: unknown): string {
   return content.filter(c => c.type === 'text').map(c => c.text ?? '').join('\n');
 }
 
+/** \r 是「回到行首重写」（进度条就是这么刷新的）：每行只留最后一次写的内容 */
+export function collapseCarriageReturns(text: string): string {
+  return text
+    .split('\n')
+    .map(line => line.split('\r').filter(seg => seg.length > 0).pop() ?? '')
+    .join('\n');
+}
+
+/** 命令输出的最新一行，给活动行下面那行小字；最多 200 字。curl -# 那种「####  45.2%」只留百分比（窄面板里长进度条会把数字挤出去） */
+export function lastOutputLine(text: string): string {
+  const lines = collapseCarriageReturns(text).split('\n').map(l => l.trim()).filter(Boolean);
+  return (lines.at(-1) ?? '').replace(/^[#=>\-]{3,}\s*(?=\d+(?:\.\d+)?%$)/, '').slice(0, 200);
+}
+
 interface AssistantLike {
   role?: string;
   stopReason?: string;
@@ -45,6 +59,11 @@ export function translateEvent(e: AgentSessionEvent): WenjiEvent[] {
     }
     case 'tool_execution_start':
       return [{ type: 'tool_start', id: e.toolCallId, tool: e.toolName, args: (e.args ?? {}) as Record<string, unknown> }];
+    case 'tool_execution_update': {
+      if (e.toolName !== 'bash') return [];
+      const line = lastOutputLine(textOf(e.partialResult));
+      return line ? [{ type: 'tool_progress', id: e.toolCallId, line }] : [];
+    }
     case 'tool_execution_end': {
       if (e.isError) return [{ type: 'tool_end', id: e.toolCallId, tool: e.toolName, ok: false, error: textOf(e.result) }];
       const details = (e.result as { details?: Partial<WenjiToolDetails> } | undefined)?.details;
