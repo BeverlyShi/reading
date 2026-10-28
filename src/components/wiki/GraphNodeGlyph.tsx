@@ -1,4 +1,4 @@
-import { useId, type PointerEvent } from 'react';
+import { memo, useId, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { RelationMapNode, RelationMapNodeType } from '@/services/wiki/relationMapTypes';
 import { mapCategoryOf, type MapCategoryKey } from './wikiVisuals';
@@ -162,7 +162,24 @@ export function wrapLabel(title: string, maxWidth: number, lines = LABEL_LINES, 
   return result;
 }
 
-export function GraphNodeGlyph({ node, x, y, focused, previewed, cited, labelVisible = true, labelScale, satellite, dimmed, lit, onClick, onDoubleClick, onPointerDown, onPointerEnter, onPointerLeave }: {
+/** 折行结果按「名字 + 宽度」缓存：悬停一下全图淡化时每个节点都要重画，不必每次重新折行 */
+const wrapCache = new Map<string, string[]>();
+function wrapLabelCached(title: string, maxWidth: number): string[] {
+  const key = `${maxWidth}\u0000${title}`;
+  let lines = wrapCache.get(key);
+  if (!lines) {
+    if (wrapCache.size > 4000) wrapCache.clear();
+    lines = wrapLabel(title, maxWidth);
+    wrapCache.set(key, lines);
+  }
+  return lines;
+}
+
+/**
+ * 地图上的一个节点。用 memo 包着：拖动、缩放、悬停时只有自己的样子变了的节点才重画——
+ * 调用方要传身份不变的回调（KnowledgeMap 按节点建好一份）
+ */
+export const GraphNodeGlyph = memo(function GraphNodeGlyph({ node, x, y, focused, previewed, cited, labelVisible = true, labelScale, satellite, dimmed, lit, onClick, onDoubleClick, onPointerDown, onPointerEnter, onPointerLeave }: {
   node: RelationMapNode;
   x: number;
   y: number;
@@ -197,7 +214,7 @@ export function GraphNodeGlyph({ node, x, y, focused, previewed, cited, labelVis
     : tier === 3
       ? { x: -GRAPH_MINOR_NODE_SIZE / 2, y: -8 - GRAPH_MINOR_NODE_SIZE / 2, width: GRAPH_MINOR_NODE_SIZE, height: GRAPH_MINOR_NODE_SIZE }
       : { x: -GRAPH_NODE_WIDTH / 2, y: -GRAPH_NODE_HEIGHT / 2, width: GRAPH_NODE_WIDTH, height: GRAPH_NODE_HEIGHT };
-  const lines = labelVisible ? wrapLabel(node.title, GRAPH_NODE_WIDTH - 8) : [];
+  const lines = labelVisible ? wrapLabelCached(node.title, GRAPH_NODE_WIDTH - 8) : [];
 
   return (
     <g
@@ -247,4 +264,4 @@ export function GraphNodeGlyph({ node, x, y, focused, previewed, cited, labelVis
       )}
     </g>
   );
-}
+});
