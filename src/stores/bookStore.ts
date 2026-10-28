@@ -15,8 +15,14 @@ import { summarizeUsage } from '@reading/core/transcribe';
 import type { LightweightAiResult } from '@/services/lightweightAiService';
 import type { LightweightAiCallback } from '@/services/bookService';
 import { deriveProgress, type TranscribeView } from '@/stores/transcribeProgress';
+import { useOpenBookRequestStore } from '@/stores/openBookRequestStore';
 import type { ParseSource } from '@/services/parsers/base';
 import type { Book, BookProgress } from '@/types/book';
+
+/** 转写完成 / 失败提示里的标题：太长截断，提示一行放得下 */
+function truncate(title: string, max = 24): string {
+  return title.length > max ? `${title.slice(0, max)}…` : title;
+}
 
 // Runtime-only cache for browser File objects (not persisted to Zustand state)
 const browserFileCache = new Map<string, File>();
@@ -354,13 +360,15 @@ export const useBookStore = create<BookStore>((set, get) => ({
         return { transcribingIds: next, transcribeProgress: prog };
       });
       get().patchBook(id, { transcriptReady: true });
-      // 实际计费：有时长报分钟、有 token 报 token 数，都没有只说完成
+      // 提取在后台跑，人可能早离开了那一页：提示写明是哪一条，带「打开」；实际计费放在第二行（有时长报分钟、有 token 报 token 数）
       const usage = summarizeUsage(result?.usage);
-      toast.success(
-        usage?.kind === 'duration' ? i18n.t('import:transcribe.doneWithMinutes', { count: usage.minutes })
+      const title = truncate(get().books.find(b => b.id === id)?.title ?? book.title);
+      toast.success(i18n.t('import:transcribe.doneTitled', { title }), {
+        description: usage?.kind === 'duration' ? i18n.t('import:transcribe.doneWithMinutes', { count: usage.minutes })
           : usage?.kind === 'tokens' ? i18n.t('import:transcribe.doneWithTokens', { count: usage.tokens })
-            : i18n.t('import:transcribe.phase.done'),
-      );
+            : undefined,
+        action: { label: i18n.t('import:transcribe.open'), onClick: () => useOpenBookRequestStore.getState().open(id) },
+      });
       // 转写完成即结束：不再接 AI 归类，也不再并入 RAG 管线
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -373,6 +381,12 @@ export const useBookStore = create<BookStore>((set, get) => ({
         const prog = { ...s.transcribeProgress };
         delete prog[id];
         return { transcribingIds: next, transcribeProgress: prog, transcribeErrors: { ...s.transcribeErrors, [id]: msg } };
+      });
+      // 失败也说一声：离开了那一页就看不到页里的失败提示，「查看」回去重试
+      const title = truncate(get().books.find(b => b.id === id)?.title ?? book.title);
+      toast.error(i18n.t('import:transcribe.failedTitled', { title }), {
+        description: msg,
+        action: { label: i18n.t('import:transcribe.view'), onClick: () => useOpenBookRequestStore.getState().open(id) },
       });
     }
   },

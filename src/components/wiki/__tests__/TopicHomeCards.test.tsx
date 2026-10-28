@@ -11,8 +11,15 @@ vi.mock('@/services/photoService', () => ({
   photoUrl: (path: string) => `asset://${path}`,
 }));
 
+const transcribe = vi.hoisted(() => ({
+  ids: new Set<string>(),
+  progress: {} as Record<string, { percent: number }>,
+  errors: {} as Record<string, string>,
+}));
 vi.mock('@/stores/bookStore', () => ({
-  useBookStore: (selector: (state: { books: Book[] }) => unknown) => selector({ books: [] }),
+  useBookStore: (selector: (state: unknown) => unknown) => selector({
+    books: [], transcribingIds: transcribe.ids, transcribeProgress: transcribe.progress, transcribeErrors: transcribe.errors,
+  }),
 }));
 
 const TOPIC = 'questions/主题.md';
@@ -70,6 +77,23 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); });
 
 describe('TopicHomeCards', () => {
+  it('音视频行尾：日期后跟提取文字的状态，转写中带百分比', () => {
+    const { graph, books } = fixture({ media: 3 });
+    books[0].transcriptReady = true;
+    transcribe.ids = new Set(['m1']);
+    transcribe.progress = { m1: { percent: 35.4 } };
+    transcribe.errors = { m2: '网络断了' };
+    render(<TopicHomeCards topic={{ rel: TOPIC }} graph={graph} books={books} onOpen={vi.fn()} onViewAll={vi.fn()} onRenameAlbum={vi.fn(async () => {})} />);
+    const card = screen.getByRole('region', { name: '音视频' });
+    const row = (title: string) => within(card).getByRole('button', { name: new RegExp(title) });
+    expect(row('书 m0')).toHaveTextContent('10月23日 · 已转写');
+    expect(row('书 m1')).toHaveTextContent('转写中 35%');
+    expect(row('书 m2')).toHaveTextContent('转写失败');
+    transcribe.ids = new Set();
+    transcribe.progress = {};
+    transcribe.errors = {};
+  });
+
   it('五类都有：卡片按 总结 → 文档 → 音视频 → 照片集 → 摘录 · 概念 · 实体 排，整行 / 半行各归各位', () => {
     renderCards({ summaries: 2, docs: 2, media: 1, photos: 1, parts: 1 });
     expect(cards()).toEqual(['总结', '文档', '音视频', '照片集', '摘录 · 概念 · 实体']);

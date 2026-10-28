@@ -8,7 +8,7 @@
  * freshIds 里的原文（刚导入）那一行底色闪一下，照片集卡播落入动效。不显示任何数量。
  */
 
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { ChevronRight, Download, List, Plus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
@@ -18,6 +18,8 @@ import { formatMonthDayFromMs } from '@/services/wiki/pageView';
 import type { Book } from '@/types/book';
 import type { NewPageActions } from '@/components/topics/NewPageMenu';
 import { AlbumFolders } from '@/components/photos/AlbumFolders';
+import { useTranscriptStatus } from '@/components/transcript/TranscriptStatus';
+import { useBookStore } from '@/stores/bookStore';
 import { HOME_ACTION, NewPageButton } from './TopicMapDrawer';
 import { groupTopicMaterials, topicMaterialItems, type TopicMaterialCategory, type TopicMaterialItem } from './topicMaterials';
 import { mapCategoryOf } from './wikiVisuals';
@@ -129,7 +131,9 @@ export function TopicHomeCards({
             >
               <span aria-hidden="true" className="grid size-4 shrink-0 place-items-center"><span className={dotOf(item)} /></span>
               <span className="min-w-0 flex-1 truncate text-[13px] text-foreground">{item.title}</span>
-              <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">{meta(item)}</span>
+              <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+                {item.category === 'media' && item.book ? <MediaMeta book={item.book}>{meta(item)}</MediaMeta> : meta(item)}
+              </span>
             </button>
           ))}
         </div>
@@ -177,6 +181,27 @@ export function TopicHomeCards({
         </div>
       )}
     </section>
+  );
+}
+
+/**
+ * 音视频行尾：日期后面跟提取文字的状态（未转写 / 转写中 35% / 已转写 / 转写失败），和地图抽屉同一口径。
+ * 提取在后台跑，离开原文页也看得到进到哪了。
+ */
+function MediaMeta({ book, children }: { book: Book; children: ReactNode }) {
+  const { t } = useTranslation('reader');
+  const status = useTranscriptStatus(book);
+  const percent = useBookStore(s => s.transcribeProgress?.[book.id]?.percent);
+  if (!status) return <>{children}</>;
+  const label = status === 'running' && percent != null
+    ? `${t('transcript.status.running')} ${Math.round(percent)}%`
+    : t(`transcript.status.${status}`);
+  return (
+    <>
+      {children}
+      {children ? ' · ' : ''}
+      <span data-transcript-status={status}>{label}</span>
+    </>
   );
 }
 

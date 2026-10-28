@@ -147,8 +147,12 @@
       "done": "转写完成",
       "processing": "处理中…"
     },
-    "doneWithMinutes_other": "转写完成 · 计费时长 {{count}} 分钟",
-    "doneWithTokens_other": "转写完成 · 用量 {{count}} tokens",
-    "noDiarizationOver2h": "超过两小时，没有区分说话人"
+    "doneWithMinutes_other": "计费时长 {{count}} 分钟",
+    "doneWithTokens_other": "用量 {{count}} tokens",
+    "noDiarizationOver2h": "超过两小时，没有区分说话人",
+    "doneTitled": "「{{title}}」文字已提取好",
+    "failedTitled": "「{{title}}」提取文字失败",
+    "open": "打开",
+    "view": "查看"
   }
 }

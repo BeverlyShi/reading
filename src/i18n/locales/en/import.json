@@ -156,10 +156,14 @@
       "done": "Transcription complete",
       "processing": "Processing…"
     },
-    "doneWithMinutes_one": "Transcription complete · {{count}} billed minute",
-    "doneWithMinutes_other": "Transcription complete · {{count}} billed minutes",
-    "doneWithTokens_one": "Transcription complete · {{count}} token used",
-    "doneWithTokens_other": "Transcription complete · {{count}} tokens used",
-    "noDiarizationOver2h": "Longer than two hours, so speakers aren't separated"
+    "doneWithMinutes_one": "{{count}} billed minute",
+    "doneWithMinutes_other": "{{count}} billed minutes",
+    "doneWithTokens_one": "{{count}} token used",
+    "doneWithTokens_other": "{{count}} tokens used",
+    "noDiarizationOver2h": "Longer than two hours, so speakers aren't separated",
+    "doneTitled": "Text extracted from “{{title}}”",
+    "failedTitled": "Couldn’t extract text from “{{title}}”",
+    "open": "Open",
+    "view": "View"
   }
 }

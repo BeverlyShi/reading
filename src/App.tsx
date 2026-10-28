@@ -47,6 +47,7 @@ import { publishAppView } from '@/services/appContextService';
 import { isOutputRel } from '@/services/output/outputService';
 import { outputTopicRels } from '@/services/topics/topicStats';
 import { useTopicTabRequestStore } from '@/stores/topicTabRequestStore';
+import { useOpenBookRequestStore } from '@/stores/openBookRequestStore';
 import { recordRecent } from '@/services/recent/recentStore';
 import { enterReading } from '@/services/library/enterReading';
 import { confirmDialog } from '@/lib/nativeDialog';
@@ -204,9 +205,9 @@ function App() {
   }, [view.page, t]);
 
   // 所有「打开一份资料」的入口：归了主题的落到那个主题页的专注态（整屏阅读），开 / 切到它的原文标签；
-  // 主题工作区接不住的（未归类、转写稿、窄屏没有标签页）进原文阅读壳。
+  // 主题工作区接不住的（未归类、窄屏没有标签页）进原文阅读壳；音视频也落进主题标签（标签里就是播放器 + 文字稿）。
   // 落哪个主题：从某个主题页进来的就是那一个，否则取这本书所在的第一个主题。
-  // transcript 未转写也照样进阅读壳：能播放，文字稿区和页头给「提取文字」。
+  // 音视频未转写也照样能开：能播放，文字稿区和文档头给「提取文字」。
   // 已经停在那个主题页 / 阅读壳里 = 原地换参（replace，不入栈），返回仍回来时那一屏。
   // position = wiki 正文里点书角标带过来的原文位置，交给阅读器跳一次。
   const openBookFromSidebar = useCallback(async (bookId: string, from?: ReaderFrom, position?: string) => {
@@ -214,7 +215,7 @@ function App() {
     if (!book) return;
     // 点了就算读过（未读红点消失）
     enterReading(bookId);
-    const topic = book.format === 'transcript' || !isWide() ? null
+    const topic = !isWide() ? null
       : topicOf(from) ?? buildBookTopicIndex(useWikiIndexStore.getState().index).get(bookId)?.[0] ?? null;
     if (topic) {
       const same = view.page === 'wiki' && view.rel === topic;
@@ -229,6 +230,14 @@ function App() {
     const next = { page: 'reader', bookId, from, locate: position } as const;
     if (view.page === 'reader') nav.replace(next); else nav.push(next);
   }, [nav, view, confirmLeave]);
+
+  // 不在页面树里的发起方（全局 toast 的「打开」）递来的打开请求：走同一个入口，处理完清掉
+  const openBookRequest = useOpenBookRequestStore(s => s.request);
+  useEffect(() => {
+    if (!openBookRequest) return;
+    useOpenBookRequestStore.getState().clear();
+    void openBookFromSidebar(openBookRequest.bookId);
+  }, [openBookRequest, openBookFromSidebar]);
 
   // 主题页处理完「打开这本书」就把它从这一屏抹掉（直接换栈顶，不再记一次「最近」）：
   // 否则返回再进来、或主题页重挂，同一本书又会被打开一次。
