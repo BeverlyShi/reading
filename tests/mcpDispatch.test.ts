@@ -98,6 +98,13 @@ describe('reading-mcp 分发', () => {
     expect(p.isAppRunning).not.toHaveBeenCalled();
   });
 
+  it('transcribe_media 只在 app 里跑：不看 app 在不在，整件转发', async () => {
+    const p = ports(false);
+    await execute('transcribe_media', { book_id: 'b_pod001' }, p);
+    expect(p.callApp).toHaveBeenCalledWith('transcribe_media', { book_id: 'b_pod001' });
+    expect(p.isAppRunning).not.toHaveBeenCalled();
+  });
+
   it('get_app_context：app 没开 → 本进程回 app_running: false 与一句「要问清楚」，不转发', async () => {
     const p = ports(false);
     const result = await execute('get_app_context', {}, p) as Record<string, unknown>;

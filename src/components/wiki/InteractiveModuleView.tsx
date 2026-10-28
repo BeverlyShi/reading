@@ -1,20 +1,15 @@
 import { useState } from 'react';
 import { NodeViewWrapper, type NodeViewProps } from '@tiptap/react';
-import { AlignCenter, AlignLeft, AlignRight, Code2, GripVertical, Trash2, Type } from 'lucide-react';
+import { Blocks, Code2, GripVertical, Trash2, Type } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { COUNTER_MODULE_HTML, validateModuleAttrs, type InteractiveModuleAttrs, type ModuleFormat } from '@/services/wiki/interactiveModule';
+import { ModuleFrame } from '@/components/ui/module-frame';
 import { InteractiveModuleFrame } from './InteractiveModuleFrame';
+import { ModuleToolbar, moduleWrapperClass } from './ModuleToolbar';
 import { validateModuleHtml } from './interactiveModuleRuntime';
 import { TIMELINE_MODULE_CODE } from '@/services/wiki/reactModuleExample';
-
-const WIDTH_PRESETS = [25, 33, 40, 50, 60, 75, 100];
-const LAYOUTS = [
-  { value: 'left', icon: AlignLeft, label: 'module.layoutLeft' },
-  { value: 'block', icon: AlignCenter, label: 'module.layoutBlock' },
-  { value: 'right', icon: AlignRight, label: 'module.layoutRight' },
-] as const;
 
 export function InteractiveModuleView({ node, editor, selected, updateAttributes, deleteNode }: NodeViewProps) {
   const { t } = useTranslation('editor');
@@ -45,14 +40,11 @@ export function InteractiveModuleView({ node, editor, selected, updateAttributes
     } finally { setBusy(false); }
   };
   const editable = editor.isEditable;
-  const widthOptions = [...new Set([...WIDTH_PRESETS, attrs.width])].sort((a, b) => a - b);
-  const setLayout = (layout: InteractiveModuleAttrs['layout']) =>
-    updateAttributes({ layout, width: layout !== 'block' && attrs.width === 100 ? 50 : attrs.width });
 
   // 写代码时是一张完整的卡片：标题、格式、源码、显示
   if (editing && editable) {
     return (
-      <NodeViewWrapper contentEditable={false} className={`not-prose overflow-hidden rounded-xl border bg-card text-card-foreground ${selected ? 'border-primary ring-2 ring-primary/20' : 'border-border'}`}>
+      <NodeViewWrapper contentEditable={false} className={`not-prose overflow-hidden rounded-xl border border-border bg-card text-card-foreground ${selected ? 'ring-2 ring-foreground/15' : ''}`}>
         <div className="flex items-center gap-1 border-b border-border px-2 py-1.5">
           <span data-drag-handle className="cursor-grab text-muted-foreground" title={t('module.drag')}><GripVertical className="size-3.5" /></span>
           <Input aria-label={t('module.titleLabel')} className="h-7 min-w-0 flex-1 text-meta" value={attrs.title} maxLength={120} onChange={event => updateAttributes({ title: event.target.value })} />
@@ -88,28 +80,12 @@ export function InteractiveModuleView({ node, editor, selected, updateAttributes
     );
   }
 
-  // 平时只有模块本身；悬停、选中或正在改文字时上沿外浮出工具条（不挤动正文）
+  // 平时是统一外框（名称行 + 模块）；可编辑文档里悬停、选中或正在改文字时上沿外浮出工具条（不挤动正文）
   const pinned = selected || textEditing;
   return (
-    <NodeViewWrapper contentEditable={false}
-      className={`group not-prose relative rounded-sm outline-offset-4 ${pinned ? 'outline-2 outline-primary/30' : editable ? 'hover:outline-1 hover:outline-border' : ''}`}>
+    <NodeViewWrapper contentEditable={false} className={moduleWrapperClass(editable && pinned)}>
       {editable && (
-        // 浮在模块上沿之外；用下内边距而不是外边距留缝，鼠标从模块移上去途中不会断开悬停
-        <div className={`absolute bottom-full z-10 pb-1.5 transition-opacity ${attrs.layout === 'right' ? 'right-0' : 'left-0'} ${pinned ? 'opacity-100' : 'pointer-events-none opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100'}`}>
-        <div role="toolbar" aria-label={t('module.toolbar')}
-          className="flex items-center gap-0.5 whitespace-nowrap rounded-lg border border-border bg-background p-1 shadow-lg">
-          <span data-drag-handle className="flex cursor-grab items-center px-0.5 text-muted-foreground" title={t('module.drag')}><GripVertical className="size-3.5" /></span>
-          <span className="mx-0.5 h-4 w-px bg-border" />
-          {LAYOUTS.map(({ value, icon: Icon, label }) => (
-            <Button key={value} variant="ghost" size="icon-xs" aria-label={t(label)} title={t(label)} aria-pressed={attrs.layout === value}
-              className={attrs.layout === value ? 'bg-accent text-foreground' : 'text-muted-foreground'} onClick={() => setLayout(value)}><Icon /></Button>
-          ))}
-          <select aria-label={t('module.widthLabel')} title={t('module.widthLabel')} value={attrs.width}
-            className="h-6 rounded-md px-1 text-meta text-muted-foreground hover:bg-accent focus:outline-none"
-            onChange={event => updateAttributes({ width: Number(event.target.value) })}>
-            {widthOptions.map(width => <option key={width} value={width}>{width}%</option>)}
-          </select>
-          <span className="mx-0.5 h-4 w-px bg-border" />
+        <ModuleToolbar pinned={pinned} layout={attrs.layout} width={attrs.width} onChange={updateAttributes} onDelete={deleteNode}>
           {/* 代码里没用 EditableText 就没有可改的字，不给这个按钮 */}
           {attrs.format === 'react' && /\bEditableText\b/.test(source) && (
             <Button variant="ghost" size="icon-xs" aria-pressed={textEditing}
@@ -120,16 +96,16 @@ export function InteractiveModuleView({ node, editor, selected, updateAttributes
           )}
           <Button variant="ghost" size="icon-xs" aria-label={t('module.editCode')} title={t('module.editCode')} className="text-muted-foreground"
             onClick={() => { setTextEditing(false); setEditing(true); setError(''); }}><Code2 className="size-3" /></Button>
-          <Button variant="ghost" size="icon-xs" aria-label={t('module.delete')} title={t('module.delete')} className="text-muted-foreground" onClick={deleteNode}><Trash2 className="size-3" /></Button>
-        </div>
-        </div>
+        </ModuleToolbar>
       )}
-      {source
-        ? <div className="overflow-hidden rounded-xl"><InteractiveModuleFrame html={attrs.html} code={attrs.code} format={attrs.format} title={attrs.title} state={attrs.state}
-          texts={attrs.texts} textEditing={editable && textEditing} onTextsChange={editable ? texts => updateAttributes({ texts }) : undefined}
-          onFinishTextEditing={() => setTextEditing(false)}
-          onStateChange={editable ? state => updateAttributes({ state }) : undefined} /></div>
-        : <div className="rounded-xl border border-dashed border-border px-4 py-8 text-ui text-muted-foreground">{t('module.empty')}</div>}
+      <ModuleFrame icon={<Blocks className="size-3" />} title={attrs.title || t('module.placeholder')}>
+        {source
+          ? <InteractiveModuleFrame html={attrs.html} code={attrs.code} format={attrs.format} title={attrs.title} state={attrs.state}
+            texts={attrs.texts} textEditing={editable && textEditing} onTextsChange={editable ? texts => updateAttributes({ texts }) : undefined}
+            onFinishTextEditing={() => setTextEditing(false)}
+            onStateChange={editable ? state => updateAttributes({ state }) : undefined} />
+          : <div className="rounded-lg border border-dashed border-border px-4 py-8 text-ui text-muted-foreground">{t('module.empty')}</div>}
+      </ModuleFrame>
     </NodeViewWrapper>
   );
 }

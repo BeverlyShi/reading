@@ -10,9 +10,6 @@
  * **标签条绝不横向滚**：标签一律 `flex:0 1 auto` + `min-w-0`，位置不够就一起压、标题 truncate，
  * 压到极限也还剩 ✕（它不参与收缩）。滚动条一出现就说明这条已经不是标签条了。
  *
- * 主题工作区给 `addMenu`：标签末尾一个「+」，点开是「新建总结 / 新建概念… / 新建实体…」（NewPageMenu，
- * 概念实体原地换成起名框）+ 本主题的总结、概念、实体分组列出（已开着标签的打勾，点了只切过去）。
- *
  * 拖动排序（手势在 useTabDrag）：被拖的那个跟着指针平移并提到最上层，其余按落点用 transform
  * 滑开让位（150ms），松手才真正派 reorder / moveToPane —— 拖动中不动状态，React 只在收尾时重排，
  * 肉眼看不出跳变。让位的落点与 reducer 用同一只 insertIndex 算，钉住区与未钉住区不互相插队。
@@ -21,30 +18,28 @@
  * 右键菜单走 ui/context-menu；「在本页打开」「钉住」从原先的卡片栏头挪进来了——栏头已经撤掉，
  * 那两件事只剩这一个入口。宿主页标签（main）只是不能关、不能钉、不能拖，右键照样能复制链接。
  *
- * 主题页与订阅速递给 `hideMain`：宿主标签（主题概览 / 速递目录）不画出来，标签条只放用户开的文档与原文，没开标签时
- * 这条仍在，只是一个标签都没有。状态机不动——main 照旧存在、钉住、关不掉，
+ * 主题工作区的顶行（`topRow`）照 Chrome：整条浅灰底、没有底线，标签贴底排、36px 高；当前标签白底、顶部两角圆角 8，
+ * 底下两角往外弯出一段弧（脚），与下方白色正文连成一片；非当前标签只是淡色文字，标签间细竖线，悬停一块深一点的灰。
+ * 名字前一个 12px 类型小图标（与地图图例同一套形状），✕ 常驻（标签窄到 120 以下只在当前标签上出），当前标签名字不加粗。
+ * Chrome 的条是浅蓝，这里换成浅灰：蓝色只给 AI。
+ *
+ * 主题页与订阅速递给 `hideMain`：宿主标签（主题概览 / 速递目录）不画出来，标签条只放用户开的文档与原文；没开标签时
+ * 速递这条仍在、一个标签都没有。主题的标签条是页面最上面一行（`topRow`），停在首页时整条不出
+ * （WikiPageShell 不挂它，标签都还记着，再开任一篇时一起回来）。状态机不动——main 照旧存在、钉住、关不掉，
  * 「关掉最后一个标签落回 main」全靠它；藏掉之后 DOM 少一格，拖拽落点按 domIndexToTabIndex 补回来。
  */
 
-import { useEffect, useRef, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, Plus, X } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ChevronLeft, ChevronRight, List, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
-import type { KnowledgeKind } from '@/services/topics/createKnowledge';
 import { pageTitleFromRel } from '@/services/wiki/refClipboard';
-import { formatMonthDayFromMs } from '@/services/wiki/pageView';
-import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
+import type { WikiIndex } from '@/services/wiki/wikiIndex';
 import { cn } from '@/lib/utils';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger,
 } from '@/components/ui/context-menu';
-import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import { MENU_ITEM } from '@/components/topics/TopicActionsMenu';
-import { KnowledgeNamePanel, NewPageItems, type NewPageActions } from '@/components/topics/NewPageMenu';
 import { domIndexToTabIndex, insertIndex, type Pane, type PageTab } from './pageTabs';
 import { REVIEW_DOT } from './wikiVisuals';
 import type { TabDragState } from './useTabDrag';
@@ -56,23 +51,36 @@ export interface TabLabel {
   tooltip?: string;
   /** 待审查小点按哪个文件查：标签 rel 不是文件路径时给（速递的日期标签 → digests/<日期>.md） */
   reviewRel?: string;
+  /** 名字前的类型小图标（只有顶行画） */
+  mark?: TabMark;
 }
 
-/** 标签末尾「+」菜单：新建总结 / 概念 / 实体 + 本主题的这三类页面（主题工作区才给） */
-export interface TabAddMenu extends Omit<NewPageActions, 'index'> {
-  /** 本主题的总结、概念、实体，各自最近更新的在前 */
-  outputs: WikiPage[];
-  concepts: WikiPage[];
-  entities: WikiPage[];
-  /** 已经开着标签的 rel：菜单里打勾 */
-  openRels: Set<string>;
-  /** 开 / 切到这一页（已开的只切过去） */
-  onOpen: (rel: string) => void;
+/** 标签类型小图标，形状与地图图例一致：原文实心圆、照片集小相框、总结小方块、概念空心圆、实体空心菱形、摘录小点；资料表是列表图标 */
+export type TabMark = 'book' | 'photos' | 'summary' | 'concept' | 'entity' | 'excerpt' | 'list';
+
+const MARK_SHAPE: Record<Exclude<TabMark, 'list'>, string> = {
+  book: 'size-2 rounded-full bg-current',
+  photos: 'h-[9px] w-3 rounded-[2px] border-[1.5px] border-current',
+  summary: 'size-2 rounded-[2px] bg-current',
+  concept: 'size-2 rounded-full border-[1.5px] border-current',
+  entity: 'size-[7px] rotate-45 border-[1.5px] border-current',
+  excerpt: 'size-1.5 rounded-full bg-current opacity-60',
+};
+
+function TabMarkIcon({ mark }: { mark: TabMark }) {
+  return (
+    <span aria-hidden className="flex size-3 shrink-0 items-center justify-center">
+      {mark === 'list' ? <List className="size-3" /> : <span className={MARK_SHAPE[mark]} />}
+    </span>
+  );
 }
+
+/** 当前标签底下两角往外弯的脚：一小格白底，挖掉朝标签外侧上角的四分之一圆 */
+const FOOT = 'pointer-events-none absolute bottom-0 size-2';
 
 export function TabStrip({
   pane, index, mainTitle, pageActions = true, labelOf, hideMain, drag, split, onActivate, onClose, onCloseOthers, onCloseRight,
-  onTogglePin, onSplit, onOpenPage, onDragStart, onBack, onForward, onClosePane, addMenu,
+  onTogglePin, onSplit, onOpenPage, onDragStart, onBack, onForward, onClosePane, topRow = false, leading, trailing,
 }: {
   pane: Pane;
   index: WikiIndex;
@@ -103,8 +111,12 @@ export function TabStrip({
   onForward?: () => void;
   /** 仅分屏时给：点了关掉这一栏全部标签 */
   onClosePane?: () => void;
-  /** 给了就在标签末尾出「+」菜单 */
-  addMenu?: TabAddMenu;
+  /** 主题工作区：标签条就是页面最上面一行（高 48、Chrome 式灰条），左右各挂调用方给的按钮 */
+  topRow?: boolean;
+  /** 标签前面（主题工作区的「回到主题首页」） */
+  leading?: ReactNode;
+  /** 末尾靠右（主题工作区的「地图」） */
+  trailing?: ReactNode;
 }) {
   const { t } = useTranslation('page');
   const active = pane.tabs.find(tab => tab.id === pane.activeId);
@@ -135,7 +147,15 @@ export function TabStrip({
 
   return (
     // 整条可拖窗口：标签（role=tab）与按钮 Tauri 自己会放行，只有空白处拖得动
-    <div data-tab-strip={pane.id} data-tauri-drag-region="deep" className="h-9 shrink-0 flex items-end gap-0.5 pl-3 pr-1.5 bg-muted">
+    <div
+      data-tab-strip={pane.id}
+      data-tauri-drag-region="deep"
+      className={topRow
+        ? 'h-12 shrink-0 flex items-end gap-0.5 px-3 bg-muted'
+        : 'h-9 shrink-0 flex items-end gap-0.5 pl-3 pr-1.5 bg-muted'}
+    >
+      {/* 左右按钮与标签同高贴底、在标签里垂直居中：标签贴底连着正文，按钮要跟标签对齐，不跟整条居中 */}
+      {leading && <div className="h-9 shrink-0 flex items-center">{leading}</div>}
       {onBack && onForward && (
         <div className="self-center shrink-0 flex items-center gap-0.5 mr-1">
           <NavButton label={t('tabs.back')} disabled={!active || active.cursor === 0} onClick={onBack}>
@@ -152,7 +172,8 @@ export function TabStrip({
         role="tablist"
         aria-label={t('tabs.label')}
         onMouseLeave={() => setFrozenWidth(null)}
-        className="min-w-0 shrink flex items-end gap-0.5 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        // 顶行左右留 8：当前标签的脚伸出标签外 8px，第一个 / 最后一个的脚不能被滚动容器裁掉
+        className={cn('min-w-0 shrink flex items-end gap-0.5 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden', topRow && 'px-2')}
       >
         {pane.tabs.map((tab, i) => {
           // 藏起来的宿主标签连 data-tab-id 都不留：拖拽命中判定数的就是它
@@ -168,6 +189,7 @@ export function TabStrip({
               pane={pane}
               position={i}
               split={split}
+              topRow={topRow}
               active={tab.id === pane.activeId}
               dragging={drag?.tabId === tab.id}
               offset={drag?.tabId === tab.id ? drag.dx : shiftOf(i)}
@@ -186,8 +208,8 @@ export function TabStrip({
           );
         })}
       </div>
-      {addMenu && <AddMenu menu={addMenu} index={index} />}
       <span aria-hidden className="flex-1" />
+      {trailing && <div className="h-9 shrink-0 flex items-center">{trailing}</div>}
       {onClosePane && (
         <NavButton label={t('tabs.closePane')} onClick={onClosePane}>
           <X className="size-3" />
@@ -197,65 +219,8 @@ export function TabStrip({
   );
 }
 
-/** 标签末尾的「+」：上面三项新建，下面按 总结 / 概念 / 实体 分组列本主题的页面（空组不出） */
-function AddMenu({ menu, index }: { menu: TabAddMenu; index: WikiIndex }) {
-  const { t } = useTranslation('page');
-  const [open, setOpen] = useState(false);
-  const [naming, setNaming] = useState<KnowledgeKind | null>(null);
-  const actions: NewPageActions = { ...menu, index };
-  const groups = [
-    { key: 'output', label: t('tabs.groupSummaries'), pages: menu.outputs },
-    { key: 'concept', label: t('tabs.groupConcepts'), pages: menu.concepts },
-    { key: 'entity', label: t('tabs.groupEntities'), pages: menu.entities },
-  ].filter(group => group.pages.length > 0);
-  return (
-    <DropdownMenu open={open} onOpenChange={next => { setOpen(next); if (!next) setNaming(null); }}>
-      <DropdownMenuTrigger
-        aria-label={t('tabs.addSummary')}
-        title={t('tabs.addSummary')}
-        className="mb-[3px] ml-0.5 flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-expanded:text-foreground"
-      >
-        <Plus aria-hidden="true" className="size-3" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-auto min-w-[240px] max-w-[360px]">
-        {naming ? (
-          <KnowledgeNamePanel kind={naming} actions={actions} onBack={() => setNaming(null)} onDone={() => { setOpen(false); setNaming(null); }} />
-        ) : (
-          <>
-            <NewPageItems actions={actions} onNaming={setNaming} />
-            {groups.map(group => (
-              <DropdownMenuGroup key={group.key}>
-                <DropdownMenuSeparator />
-                <DropdownMenuLabel className="px-2 pt-1.5 pb-0.5 text-meta font-normal">{group.label}</DropdownMenuLabel>
-                {group.pages.map(page => {
-                  const updated = formatMonthDayFromMs(page.mtimeMs);
-                  const isOpen = menu.openRels.has(page.rel);
-                  return (
-                    <DropdownMenuItem
-                      key={page.rel}
-                      data-open={isOpen ? '' : undefined}
-                      className={MENU_ITEM}
-                      onClick={() => menu.onOpen(page.rel)}
-                    >
-                      <span className="flex size-3 shrink-0 items-center justify-center">
-                        {isOpen && <Check aria-hidden="true" className="size-3" />}
-                      </span>
-                      <span title={page.title} className="min-w-0 flex-1 truncate">{page.title}</span>
-                      {updated && <span className="shrink-0 text-meta text-fg-4">{updated}</span>}
-                    </DropdownMenuItem>
-                  );
-                })}
-              </DropdownMenuGroup>
-            ))}
-          </>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
 function Tab({
-  tab, index, mainTitle, pageActions, labelOf, pane, position, active, split, dragging, offset, animated, frozenWidth,
+  tab, index, mainTitle, pageActions, labelOf, pane, position, active, split, topRow, dragging, offset, animated, frozenWidth,
   onActivate, onClose, onCloseByButton, onCloseOthers, onCloseRight, onTogglePin, onSplit, onOpenPage, onDragStart,
 }: {
   tab: PageTab;
@@ -267,6 +232,7 @@ function Tab({
   position: number;
   active: boolean;
   split: boolean;
+  topRow: boolean;
   /** 正被拖的就是这一个：跟手平移并提到最上层 */
   dragging: boolean;
   offset: number;
@@ -320,21 +286,34 @@ function Tab({
         }}
         className={cn(
           // 等宽：同一个基准宽、同样可缩，flex 按比例缩下来就一样宽；宿主标签、钉住的也一样
-          'group relative shrink grow-0 basis-[200px] min-w-[100px] h-[30px]',
-          'flex items-center gap-1 pl-3 pr-1.5 rounded-t-md text-xs cursor-default select-none',
+          'group relative shrink grow-0 basis-[200px] min-w-[100px]',
+          'flex items-center cursor-default select-none text-xs',
+          // 顶行（主题工作区）照 Chrome：36 高、圆角 8、带类型图标，标签宽当容器量（✕ 窄了才藏）
+          topRow ? '@container h-9 gap-1.5 pl-2.5 pr-1.5 rounded-t-lg' : 'h-[30px] gap-1 pl-3 pr-1.5 rounded-t-md',
           !dragging && 'transition-colors',
-          active ? 'bg-background text-foreground' : 'text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground',
+          active
+            ? 'bg-background text-foreground'
+            : 'text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground',
           // 标签之间的细竖线（画在每个标签左缘，落在 2px 间隙正中）：第一个、选中的、悬停的、被拎起的不画，
           // 紧跟在选中 / 悬停标签后面的那个也不画——选中白底、悬停浅底已经自成一块。最后一个与「+」之间本就没有
-          "before:pointer-events-none before:absolute before:top-[7px] before:-left-[1.5px] before:h-4 before:w-px before:bg-foreground/15 before:content-['']",
+          "before:pointer-events-none before:absolute before:-left-[1.5px] before:h-4 before:w-px before:bg-foreground/15 before:content-['']",
+          topRow ? 'before:top-[10px]' : 'before:top-[7px]',
           'first:before:hidden aria-selected:before:hidden hover:before:hidden',
           '[[aria-selected=true]+&]:before:hidden [:hover+&]:before:hidden',
           dragging && 'before:hidden',
           // 跟手的那个浮在最上层，带一层投影表示它被拎起来了
-          dragging && 'bg-background text-foreground shadow-float',
+          dragging && 'bg-background text-foreground shadow-[0_8px_22px_rgba(30,41,80,0.16)]',
         )}
       >
-        <span className={cn('flex-1 min-w-0 truncate', active && 'font-semibold')}>{title}</span>
+        {topRow && active && !dragging && (
+          <>
+            {/* design-token-exception: 脚的弧半径 = 脚的边长 8 */}
+            <span aria-hidden className={cn(FOOT, '-left-2 bg-[radial-gradient(circle_at_0_0,transparent_7.5px,var(--background)_8px)]')} />
+            <span aria-hidden className={cn(FOOT, '-right-2 bg-[radial-gradient(circle_at_100%_0,transparent_7.5px,var(--background)_8px)]')} />
+          </>
+        )}
+        {topRow && label?.mark && <TabMarkIcon mark={label.mark} />}
+        <span className={cn('flex-1 min-w-0 truncate', active && !topRow && 'font-semibold')}>{title}</span>
         {!tab.main && pending && (
           <span aria-label={t('review.pending')} title={t('review.pending')} className={cn('size-1.5 shrink-0 rounded-full', REVIEW_DOT.dirty)} />
         )}
@@ -350,9 +329,11 @@ function Tab({
               onCloseByButton(tabEl?.getBoundingClientRect().width ?? 0);
             }}
             className={cn(
-              'size-4 shrink-0 flex items-center justify-center rounded-xs text-muted-foreground',
-              // 用 visibility 而不是 display：出不出 ✕ 标签宽度都不变
-              'invisible group-hover:visible focus-visible:visible',
+              'size-4 shrink-0 flex items-center justify-center text-muted-foreground',
+              // 用 visibility 而不是 display：出不出 ✕ 标签宽度都不变。顶行常驻，窄到 120 以下只留当前标签的
+              topRow
+                ? cn('rounded-full', !active && '@max-[120px]:invisible @max-[120px]:group-hover:visible')
+                : 'rounded-xs invisible group-hover:visible focus-visible:visible',
               'hover:bg-border hover:text-foreground',
             )}
           >

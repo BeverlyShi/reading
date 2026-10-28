@@ -60,6 +60,8 @@ export async function getSeedTextForBook(
   format: string,
 ): Promise<string> {
   if (!isTauri()) return '';
+  // 照片集没有正文
+  if (format === 'photos') return '';
   const db = await getDb();
 
   if (format === 'article' || format === 'pdf') {

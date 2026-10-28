@@ -60,6 +60,12 @@ const REGION_STROKE = 'var(--border)';
 const DRAWER_TOOL = 'flex size-6 items-center justify-center rounded-md text-fg-2 hover:bg-muted hover:text-foreground disabled:cursor-default disabled:opacity-40';
 /** 本篇新连上的线（与屏外那一端的指引签）闪多久 */
 const FLASH_MS = 1200;
+/** 拖动 / 滚轮缩放停手多久后提交一次取景（指引签、远看网格等跟着更新） */
+const SETTLE_MS = 150;
+
+const viewTransform = (view: View) => `translate(${view.x},${view.y}) scale(${view.scale})`;
+/** 抽屉里字号反向放大的倍数，按 0.05 取整：缩放途中不必每一帧都重排文字 */
+const drawerLabelScale = (scale: number) => Math.round(Math.max(1, Math.min(1 / scale, 1 / COMPACT_MIN_SCALE)) * 20) / 20;
 
 /** 详情卡第一行「分类 · 挂在哪」的后半段：总结属于哪个主题，摘录挂在原书下，其他类型没有 */
 export function describeAttachment(node: RelationMapNode, graph: RelationMap): string | null {
@@ -215,8 +221,18 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const [query, setQuery] = useState('');
   const [candidatesOpen, setCandidatesOpen] = useState(false);
   const [candidateIndex, setCandidateIndex] = useState(0);
-  const [view, setView] = useState<View>({ x: 0, y: 0, scale: 1 });
-  const viewRef = useRef(view);
+  /**
+   * 取景存在 viewRef 里，渲染一律读它；state 只用来触发重渲染。拖动 / 缩放途中只改世界层的 transform（moveView），
+   * 不重渲染整张图，期间别的原因重渲染也不会把画面拉回旧取景
+   */
+  const [, setView] = useState<View | null>(null);
+  const viewRef = useRef<View>({ x: 0, y: 0, scale: 1 });
+  const view = viewRef.current;
+  const worldRef = useRef<SVGGElement>(null);
+  const settleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 上次渲染时的语义缩放档位：取景跨档才需要立刻重渲染 */
+  const renderedZoom = useRef({ key: '', far: false });
+  const placeCard = useRef<() => void>(() => {});
   const panFrame = useRef<number | null>(null);
   const pointers = useRef(new Map<number, GraphPoint>());
   const drag = useRef<{ nodeId?: string; regionId?: string; moved: boolean; start: GraphPoint; nodeStart?: GraphPoint; regionStart?: GraphPositions } | null>(null);
@@ -273,8 +289,18 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   /**
    * 语义缩放：整库地图拉远到 FAR 以下只看主题卡片，MID 以下不画卫星（缩到几像素看不清）；局部小图本来就小、取景常低于 0.75，始终按近看画
    */
-  const mode: 'far' | 'mid' | 'near' = compact ? 'near' : view.scale < FAR_SCALE ? 'far' : view.scale < MID_SCALE ? 'mid' : 'near';
-  const tierScale = compact ? Math.max(view.scale, 1) : view.scale;
+  const modeAt = (scale: number): 'far' | 'mid' | 'near' => compact ? 'near' : scale < FAR_SCALE ? 'far' : scale < MID_SCALE ? 'mid' : 'near';
+  const tierScaleAt = (scale: number) => compact ? Math.max(scale, 1) : scale;
+  /** 语义缩放档位：远看 / 中看 / 近看、各类型出不出字、抽屉字号；同一档内缩放画面长得一样，只差 transform */
+  const zoomKey = (scale: number) => [
+    modeAt(scale),
+    ...TYPES.map(type => Number(labelVisibleAt(type, tierScaleAt(scale), false))),
+    Number(labelVisibleAt('book', tierScaleAt(scale), true)),
+    drawer ? drawerLabelScale(scale) : '',
+  ].join('|');
+  const mode = modeAt(view.scale);
+  const tierScale = tierScaleAt(view.scale);
+  renderedZoom.current = { key: zoomKey(view.scale), far: mode === 'far' };
   const showSatellites = mode === 'near';
   const glyphNodes = graph.nodes.filter(n => {
     if (n.type === 'question' || !visible.has(n.id) || !positions[n.id] || mode === 'far') return false;
@@ -320,7 +346,23 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
 
   const inBackground = (id: string) => !!activeEmphasis && !activeEmphasis.has(id);
 
-  const updateView = (next: View) => { viewRef.current = next; setView(next); };
+  const clearSettle = () => { if (settleTimer.current) { clearTimeout(settleTimer.current); settleTimer.current = null; } };
+  /** 立刻按当前取景重渲染 */
+  const updateView = (next: View) => { clearSettle(); viewRef.current = next; setView(next); };
+  /**
+   * 连续拖动 / 缩放的一步：同一语义档位里只改世界层 transform 与详情卡片位置，停手 SETTLE_MS 后再提交；
+   * 跨档（远看 / 中看、出字分层、抽屉字号）或远看（网格用屏幕坐标）时立刻提交
+   */
+  const moveView = (next: View) => {
+    viewRef.current = next;
+    if (renderedZoom.current.far || zoomKey(next.scale) !== renderedZoom.current.key || !worldRef.current) { updateView(next); return; }
+    worldRef.current.setAttribute('transform', viewTransform(next));
+    placeCard.current();
+    clearSettle();
+    settleTimer.current = setTimeout(() => { settleTimer.current = null; setView(viewRef.current); }, SETTLE_MS);
+  };
+  /** 停手：还有没提交的取景就提交 */
+  const settleView = () => { if (settleTimer.current) updateView(viewRef.current); };
   const stopPan = () => { if (panFrame.current !== null) { cancelAnimationFrame(panFrame.current); panFrame.current = null; } };
   const markInteracted = () => { autoFit.current = false; };
   const measureViewport = useCallback(() => {
@@ -383,7 +425,8 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     const start = performance.now();
     const step = (now: number) => {
       const k = Math.min(1, (now - start) / ms), eased = 1 - (1 - k) ** 3;
-      updateView({ scale: from.scale + (to.scale - from.scale) * eased, x: from.x + (to.x - from.x) * eased, y: from.y + (to.y - from.y) * eased });
+      const next = { scale: from.scale + (to.scale - from.scale) * eased, x: from.x + (to.x - from.x) * eased, y: from.y + (to.y - from.y) * eased };
+      if (k < 1) moveView(next); else updateView(next);
       panFrame.current = k < 1 ? requestAnimationFrame(step) : null;
     };
     panFrame.current = requestAnimationFrame(step);
@@ -509,6 +552,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   }, [relationId, layout.busy, positions, graph, size, embedded, container, measureViewport, outputEmpty]);
 
   useEffect(() => stopPan, []);
+  useEffect(() => () => { if (settleTimer.current) clearTimeout(settleTimer.current); }, []);
   useEffect(() => () => { if (farClickTimer.current) clearTimeout(farClickTimer.current); }, []);
 
   // 本篇新连上的线闪一下（写下链接那一刻地图就变，闪一下让人看见变在哪）：刚挂载、换根、换中心都不算新连上
@@ -564,6 +608,11 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     return () => window.removeEventListener('keydown', onKey, true);
   }, [candidatesOpen, onClose, embedded]);
 
+  // 原生监听只挂一次，经 ref 调到本次渲染的 moveView / settleView
+  const moveViewRef = useRef(moveView);
+  moveViewRef.current = moveView;
+  const settleViewRef = useRef(settleView);
+  settleViewRef.current = settleView;
   useEffect(() => {
     const svg = svgRef.current;
     if (!svg) return;
@@ -577,9 +626,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
       const previous = viewRef.current;
       const scale = Math.max(0.15, Math.min(3, previous.scale * Math.exp(-event.deltaY * 0.002)));
       const ratio = scale / previous.scale;
-      const next = { scale, x: p.x - (p.x - previous.x) * ratio, y: p.y - (p.y - previous.y) * ratio };
-      viewRef.current = next;
-      setView(next);
+      moveViewRef.current({ scale, x: p.x - (p.x - previous.x) * ratio, y: p.y - (p.y - previous.y) * ratio });
     };
     // WKWebView 的触控板捏合使用 GestureEvent，触屏则由下面的双指 pointer 处理。
     const gestureStart = (event: Event) => {
@@ -594,11 +641,9 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
       autoFit.current = false;
       const scale = Math.max(0.15, Math.min(3, gesture.view.scale * (event as Event & { scale: number }).scale));
       const ratio = scale / gesture.view.scale;
-      const next = { scale, x: gesture.point.x - (gesture.point.x - gesture.view.x) * ratio, y: gesture.point.y - (gesture.point.y - gesture.view.y) * ratio };
-      viewRef.current = next;
-      setView(next);
+      moveViewRef.current({ scale, x: gesture.point.x - (gesture.point.x - gesture.view.x) * ratio, y: gesture.point.y - (gesture.point.y - gesture.view.y) * ratio });
     };
-    const gestureEnd = () => { gesture = null; };
+    const gestureEnd = () => { gesture = null; settleViewRef.current(); };
     svg.addEventListener('wheel', wheel, { passive: false });
     svg.addEventListener('gesturestart', gestureStart, { passive: false });
     svg.addEventListener('gesturechange', gestureChange, { passive: false });
@@ -648,7 +693,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
       const rect = event.currentTarget.getBoundingClientRect();
       const a = midpoint(pointsBefore), b = midpoint(pointsAfter), previous = viewRef.current;
       const scale = Math.max(0.15, Math.min(3, previous.scale * distance(pointsAfter) / Math.max(1, distance(pointsBefore))));
-      updateView({ scale, x: b.x - rect.left - (a.x - rect.left - previous.x) * scale / previous.scale, y: b.y - rect.top - (a.y - rect.top - previous.y) * scale / previous.scale });
+      moveView({ scale, x: b.x - rect.left - (a.x - rect.left - previous.x) * scale / previous.scale, y: b.y - rect.top - (a.y - rect.top - previous.y) * scale / previous.scale });
       currentDrag.moved = true;
       markInteracted();
     } else {
@@ -665,11 +710,12 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
         // 远看的卡片网格只上下平移，装得下就不动
         const range = farPanRef.current;
         if (range) updateView({ ...viewRef.current, y: Math.min(range.max, Math.max(range.min, Math.min(range.max, Math.max(range.min, viewRef.current.y)) + after.y - before.y)) });
-      } else updateView({ ...viewRef.current, x: viewRef.current.x + after.x - before.x, y: viewRef.current.y + after.y - before.y });
+      } else moveView({ ...viewRef.current, x: viewRef.current.x + after.x - before.x, y: viewRef.current.y + after.y - before.y });
     }
   };
   const pointerUp = (event: ReactPointerEvent<SVGSVGElement>) => {
     pointers.current.delete(event.pointerId);
+    if (!pointers.current.size) settleView();
     if (drag.current?.moved) {
       suppressClickUntil.current = performance.now() + 300;
       if (drag.current.nodeId || drag.current.regionId) layout.save();
@@ -687,9 +733,9 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   // 主题的卡片锚在区域左上角的主题名旁
   const focusedRegion = focused?.type === 'question' ? regions.find(region => region.node.id === focused.id)?.rect : undefined;
   const focusPoint = focusedRegion ? { x: focusedRegion.x + 20, y: focusedRegion.y + 24 } : focused ? positions[focused.id] : undefined;
-  const cardPosition = (() => {
+  const cardPositionAt = (at: View) => {
     if (!focusPoint) return { left: 8, top: 8 };
-    const sx = focusPoint.x * view.scale + view.x, sy = focusPoint.y * view.scale + view.y;
+    const sx = focusPoint.x * at.scale + at.x, sy = focusPoint.y * at.scale + at.y;
     let left = sx + 18, top = sy - 16;
     if (left + CARD_WIDTH > size.width) left = sx - 18 - CARD_WIDTH;
     if (top + cardHeight > size.height) top = sy + 16 - cardHeight;
@@ -697,7 +743,15 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
       left: Math.max(8, Math.min(left, size.width - CARD_WIDTH - 8)),
       top: Math.max(8, Math.min(top, size.height - cardHeight - 8)),
     };
-  })();
+  };
+  const cardPosition = cardPositionAt(view);
+  placeCard.current = () => {
+    const card = cardRef.current;
+    if (!card) return;
+    const { left, top } = cardPositionAt(viewRef.current);
+    card.style.left = `${left}px`;
+    card.style.top = `${top}px`;
+  };
   const attachment = focused ? describeAttachment(focused, graph) : null;
   const activeId = hoverAny ?? focused?.id;
   /** 点亮来自选中的主题本身：区域外已经淡成背景，不再叠一层悬停 / 选中的淡化 */
@@ -707,7 +761,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const labelShown = (node: RelationMapNode) => node.id === activeId || (!!activeId && !!highlights?.has(node.id)) || orphans.has(node.id) || !!focusSet?.has(node.id) || labelVisibleAt(node.type, tierScale, satelliteBooks.has(node.id));
   const homeLabel = centerId ? t('knowledgeMap.backToPage') : t('knowledgeMap.showAll');
   /** 抽屉里倍率可能低到 0.75，字跟着缩到 9px 读不清：按倍率反向放大，屏幕上保持原字号 */
-  const labelScale = drawer ? Math.max(1, Math.min(1 / view.scale, 1 / COMPACT_MIN_SCALE)) : undefined;
+  const labelScale = drawer ? drawerLabelScale(view.scale) : undefined;
   /** 悬停 / 聚焦的节点引用了哪些主题：这些区域描边，与区域自己被聚焦时同一种 */
   const linkedTopics = new Set(topicLinks.filter(link => link.nodeId === activeId).map(link => link.topicId));
   /** 正在闪的边在本篇之外的那一端：它要是在屏外，指引签跟着闪 */
@@ -753,6 +807,23 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     animateView({ scale: from.scale, x: width / 2 - target.point.x * from.scale, y: height / 2 - target.point.y * from.scale }, 200);
   };
   const homeDisabled = !!centerId && !nodes.has(centerId);
+  /** 节点的事件经 ref 调到本次渲染的处理函数：每个节点拿到的回调身份不变，GraphNodeGlyph 才能跳过没变的节点 */
+  const nodeActionsNow = {
+    click: (node: RelationMapNode) => { if (performance.now() >= suppressClickUntil.current) { markInteracted(); setFocusId(node.id); setCardId(node.id); } },
+    open,
+    /** 卫星不能单独拖：按下就截住，不让画布平移 */
+    pointerDown: (event: ReactPointerEvent<SVGGElement>, node: RelationMapNode) => { if (satelliteBooks.has(node.id)) event.stopPropagation(); else pointerDown(event, node.id); },
+    hover: setHoverId,
+  };
+  const nodeActions = useRef(nodeActionsNow);
+  nodeActions.current = nodeActionsNow;
+  const nodeHandlers = useMemo(() => new Map(graph.nodes.map(node => [node.id, {
+    onClick: () => nodeActions.current.click(node),
+    onDoubleClick: () => nodeActions.current.open(node),
+    onPointerDown: (event: ReactPointerEvent<SVGGElement>) => nodeActions.current.pointerDown(event, node),
+    onPointerEnter: () => nodeActions.current.hover(node.id),
+    onPointerLeave: () => nodeActions.current.hover(null),
+  }])), [graph]);
 
   /** 远看时一张主题卡片上的缩略点：原文优先，最多 FAR_DOTS 颗 */
   const farDots = (ids: string[]) => ids
@@ -915,7 +986,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
         <div style={outputEmpty ? { display: 'none' } : undefined} aria-hidden={outputEmpty || undefined} className="relative flex min-h-0 flex-1 overflow-hidden">
           <div className="relative min-w-0 flex-1" style={MAP_GRID}>
             <svg ref={svgRef} data-testid="knowledge-map-svg" className="h-full w-full touch-none select-none" aria-label={t('knowledgeMap.canvasLabel')} onPointerDown={e => pointerDown(e)} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} onClick={e => { if (performance.now() >= suppressClickUntil.current && !(e.target as Element).closest('[data-node]')) setFocusId(null); }}>
-              <g transform={`translate(${view.x},${view.y}) scale(${view.scale})`}>
+              <g ref={worldRef} transform={viewTransform(view)}>
                 {mode === 'far' ? null : (
                   <>
                     <defs><mask id={maskId} maskUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000">
@@ -966,7 +1037,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
                     })}
                     {glyphNodes.map(node => {
                       const satellite = satelliteBooks.has(node.id);
-                      const glyph = <GraphNodeGlyph key={node.id} node={node} {...positions[node.id]} satellite={satellite} focused={focused?.id === node.id} previewed={node.page ? openRels?.has(node.page.rel) : false} cited={output && node.page && node.id !== centerId ? output.citedRels.has(node.page.rel) : undefined} labelVisible={labelShown(node)} labelScale={labelScale} dimmed={dimmedNode(node.id)} lit={!!activeId && node.id !== activeId && !!highlights?.has(node.id)} onClick={() => { if (performance.now() >= suppressClickUntil.current) { markInteracted(); setFocusId(node.id); setCardId(node.id); } }} onDoubleClick={() => open(node)} onPointerDown={satellite ? e => e.stopPropagation() : e => pointerDown(e, node.id)} onPointerEnter={() => setHoverId(node.id)} onPointerLeave={() => setHoverId(null)} />;
+                      const glyph = <GraphNodeGlyph key={node.id} node={node} {...positions[node.id]} satellite={satellite} focused={focused?.id === node.id} previewed={node.page ? openRels?.has(node.page.rel) : false} cited={output && node.page && node.id !== centerId ? output.citedRels.has(node.page.rel) : undefined} labelVisible={labelShown(node)} labelScale={labelScale} dimmed={dimmedNode(node.id)} lit={!!activeId && node.id !== activeId && !!highlights?.has(node.id)} {...nodeHandlers.get(node.id)} />;
                       // 背景节点包一层降不透明度，叠在节点自己的悬停 / 聚焦淡化之上
                       return inBackground(node.id) ? <g key={node.id} data-background opacity={BACKGROUND_OPACITY}>{glyph}</g> : glyph;
                     })}

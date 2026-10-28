@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { getBookDigests } from '@/services/bookService';
+import { getBookDigests, type BookDigest } from '@/services/bookService';
 import { buildRelationMap, relationMapBookIds } from '@/services/wiki/relationMap';
 import type { RelationMap } from '@/services/wiki/relationMapTypes';
 import type { WikiIndex } from '@/services/wiki/wikiIndex';
@@ -36,7 +36,7 @@ export function useRelationMap(index: WikiIndex) {
   const library = useBookStore(s => s.books);
   const ids = useMemo(() => relationMapBookIds(index), [index]);
   const key = JSON.stringify([root, ids]);
-  const [books, setBooks] = useState<{ key: string; values: { id: string; title: string }[]; error: string | null }>({ key: '', values: [], error: null });
+  const [books, setBooks] = useState<{ key: string; values: BookDigest[]; error: string | null }>({ key: '', values: [], error: null });
 
   useEffect(() => {
     if (ids.length === 0) return;

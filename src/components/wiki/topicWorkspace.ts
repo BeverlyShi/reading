@@ -7,6 +7,7 @@
 
 import type { RelationMap } from '@/services/wiki/relationMapTypes';
 import type { OpenPeek } from './peekContext';
+import type { TopicMaterialCategory } from './topicMaterials';
 
 export interface TopicWorkspace {
   /** 开标签并切过去（窄屏退回整页跳转） */
@@ -33,4 +34,6 @@ export interface TopicWorkspace {
   mapGraph: RelationMap;
   /** 专注态（整屏阅读）：头部面包屑接「/ 书名 ⤢ Esc 退出」；不在专注态为 null */
   focus: { title: string; onExit: () => void } | null;
+  /** 在主题里开「资料」标签并筛到这一类（'all' = 不筛） */
+  openMaterials?: (category: TopicMaterialCategory | 'all') => void;
 }

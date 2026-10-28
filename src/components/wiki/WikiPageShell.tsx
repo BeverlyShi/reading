@@ -11,13 +11,14 @@
  * 分屏最多两栏（panes.map），每栏一条自己的标签条；右栏（RailPanel）单栏是 400
  * 整块，分屏时缩成 240 文字栏。非主题页局部关系图钉在最右；主题页合并到左侧资料 / 关系面板。
  *
- * 主题页（给了 left）是主题工作区：头部（head）横跨整宽，下面是整宽的标签条，再下面是正文滚动区，
- * 页头「地图」开关打开的地图抽屉（TopicMapDrawer，shadcn Drawer 从右侧滑出、盖在正文上，非模态）：
+ * 主题页（给了 left）是主题工作区：停在首页时最上面是头部（head，只有「‹ 主题」），开着标签时头部不出、
+ * 标签条（TabStrip topRow）顶上来当最上面一行：左「‹」回主题首页，右「地图」开关打开地图抽屉
+ * （TopicMapDrawer，shadcn Drawer 从右侧滑出、盖在正文上，非模态）：
  * 上半是以焦点标签为中心的一层局部关系图，下半是 left 渲染的引用列表。标签区与正文都不套卡片，正文直接铺白；
- * 标签只显示名字（书名 / 页面标题），不带类型前缀与类型点；标签末尾「+」新建或打开本主题的总结；
- * 主标签（主题概览）在这里不画出来（TabStrip 的 hideMain），一个标签都没开时内容区就是主题首页：
+ * 标签只显示名字（书名 / 页面标题），不带类型前缀与类型点；标签条没有「+」，新建入口在首页卡片右上方；
+ * 主标签（主题概览）在这里不画出来（TabStrip 的 hideMain），停在首页时标签条整条不出（标签都还记着）、内容区就是主题首页：
  * 标题下面直接铺地图抽屉的内容（地图 + left 列表，见 TopicHome）。首页显示着的时候地图就在首页上，
- * 抽屉不出、页头「地图」按钮藏起来（workspace.mapInline）——地图只有一个实例，同一时刻只挂一处；
+ * 抽屉不出、「地图」按钮也不出（workspace.mapInline）——地图只有一个实例，同一时刻只挂一处；
  * 其余标签是 WikiDocCard；`book:<id>` 标签里 article / pdf / epub 直接读（嵌入阅读器，
  * 挂载上限与焦点口径见 originalTabs），转写稿与已删资料仍是原文卡片。主题没有正文（`page.noResearchNote`）
  * 主标签照旧在，目录不出（没有正文可提取）。总结标签与研究笔记右边并排可收起的目录，开合全工作区共用、记在本机。
@@ -45,35 +46,41 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ChevronLeft, Map as MapIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
-import { pageTypeOf, type WikiIndex, type WikiPage } from '@/services/wiki/wikiIndex';
+import { pageTypeOf, type WikiIndex, type WikiPage, type WikiPageType } from '@/services/wiki/wikiIndex';
 import { useBookStore } from '@/stores/bookStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useTopicTabRequestStore } from '@/stores/topicTabRequestStore';
+import { useTopicMaterialsViewStore } from '@/stores/topicMaterialsViewStore';
 import { truncateTitle } from '@/components/topics/topicVisuals';
 import { useCiteStore } from '@/stores/citeStore';
 import { cn } from '@/lib/utils';
-import { exclusiveTopicOutputs, topicKnowledge, topicOutputs } from '@/services/topics/topicStats';
-import type { KnowledgeKind } from '@/services/topics/createKnowledge';
+import { exclusiveTopicOutputs } from '@/services/topics/topicStats';
 import { topicMembers } from '@/services/wiki/topicRegions';
 import { TopicHome, TopicMapDrawer } from './TopicMapDrawer';
 import { TopicDocumentLayout } from './TopicDocumentLayout';
 import { ColumnFrame } from './ColumnFrame';
 import { BookOriginalBody, bookIdOfTabRel, bookTabRel, DocCardFrame } from './DocCard';
+import { isMaterialsTabRel, MATERIALS_TAB_REL } from './materialsTab';
 import { PeekColumn } from './PeekColumn';
 import { PeekContext, type OpenBook, type OpenPeek, type PeekOpenOptions } from './peekContext';
 import { RailPanel } from './RailPanel';
 import { RelationGraph } from './RelationGraph';
-import { domIndexToTabIndex, findTab, focusedTab, mainPane, type PageTab, type PaneId } from './pageTabs';
+import { domIndexToTabIndex, findByRel, findTab, focusedTab, mainPane, type PageTab, type PaneId } from './pageTabs';
 import { topicTabsStorageKey } from './pageTabsStorage';
-import { TabStrip, type TabAddMenu, type TabLabel } from './TabStrip';
+import { TabStrip, type TabLabel, type TabMark } from './TabStrip';
 import type { TopicWorkspace } from './topicWorkspace';
 import { usePageTabs } from './usePageTabs';
 import { useTabDrag, type TabDropTarget } from './useTabDrag';
 import { KnowledgeMap, knowledgeNeighborhood, type OutputMapContext } from './KnowledgeMap';
 import { canReadInTab, EmbeddedBookReader } from './EmbeddedBookReader';
+import { PhotoAlbumPage } from '@/pages/PhotoAlbumPage';
+import { TranscriptReaderPage } from '@/pages/TranscriptReaderPage';
+import type { Book } from '@/types/book';
+import type { ReaderEmbedded } from '@/types/reader';
 import { isFocusedTab, pickMountedOriginalTabs, touchRecentOriginals, visibleOriginalTabIds } from './originalTabs';
 import { useRelationMap } from './useRelationMap';
 import { WikiDocCard, type RenameOutput } from './WikiDocCard';
@@ -83,6 +90,11 @@ const HOME_MAP_HEIGHT = 340;
 
 /** 主题工作区的目录开合：所有总结标签共用一份，记在本机，重开 app 还是上次的样子 */
 const OUTLINE_OPEN_KEY = 'wiki.topicOutlineOpen';
+
+/** 标签名前的类型小图标：主题里开着的页按类型取（问题页不会成标签，跟总结同一个方块） */
+const TAB_MARK: Record<WikiPageType, TabMark> = {
+  output: 'summary', question: 'summary', concept: 'concept', entity: 'entity', excerpt: 'excerpt',
+};
 function readOutlineOpen(): boolean {
   try { return localStorage.getItem(OUTLINE_OPEN_KEY) !== 'false'; } catch { return true; }
 }
@@ -107,17 +119,89 @@ function expandThemeScope(graph: ReturnType<typeof useRelationMap>['graph'], see
   return result;
 }
 
+/** `book:<id>` 标签里的照片集：外壳与 EmbeddedBookReader 一致（原文标记、data-peek、焦点上报） */
+function PhotoAlbumTab({ bookId, onFocusIn, focused, onToggleFocus, onOpenTopic, topicRel, onOpenBook, onOpenPage, tabElementFor }: {
+  bookId: string;
+  onFocusIn: () => void;
+  focused: boolean;
+  onToggleFocus: () => void;
+  onOpenTopic: (rel: string) => void;
+  topicRel?: string;
+  onOpenBook: (bookId: string) => void;
+  onOpenPage?: (rel: string) => void;
+  tabElementFor?: (rel: string) => Element | null;
+}) {
+  const { t } = useTranslation('editor');
+  const onToggleFocusRef = useRef(onToggleFocus);
+  onToggleFocusRef.current = onToggleFocus;
+  const onOpenTopicRef = useRef(onOpenTopic);
+  onOpenTopicRef.current = onOpenTopic;
+  const embedded = useMemo<ReaderEmbedded>(() => ({
+    focused,
+    onToggleFocus: () => onToggleFocusRef.current(),
+    topicRel,
+    onOpenTopic: (rel: string) => onOpenTopicRef.current(rel),
+  }), [focused, topicRel]);
+  return (
+    <article
+      aria-label={t('bookCitation.source')}
+      data-peek={bookTabRel(bookId)}
+      onMouseDownCapture={onFocusIn}
+      onFocusCapture={onFocusIn}
+      className="h-full min-h-0 overflow-hidden bg-background"
+    >
+      <PhotoAlbumPage bookId={bookId} embedded={embedded} onOpenBook={onOpenBook} onOpenPage={onOpenPage} tabElementFor={tabElementFor} />
+    </article>
+  );
+}
+
 /**
- * `book:<id>` 标签：article / pdf / epub 在标签里直接读（嵌入阅读器）；
- * 转写稿与已不在资料库的书仍是原文卡片（资料信息条 +「整屏阅读」+ 摘要）
+ * 音视频（transcript）标签：直接装音视频原文页（播放器 + 文字稿），不带文档头；「提取文字」在页面自己的文字稿一栏里。
+ * 待跳位置是时间（`t:<ms>`，摘录书角标带过来的）：交给播放器跳过去，当场把 locate 抹掉；认不出的位置直接抹掉。
  */
-function BookTabCard({ bookId, active, onFocusIn, onRead, focused, onToggleFocus, onOpenTopic, topicRel, locate, onLocated }: {
+function TranscriptTab({ book, onFocusIn, locate, onLocated }: {
+  book: Book;
+  onFocusIn: () => void;
+  locate?: string;
+  onLocated?: () => void;
+}) {
+  const { t } = useTranslation('editor');
+  const [seekMs, setSeekMs] = useState<number | null>(null);
+  useEffect(() => {
+    if (!locate) return;
+    const m = /^t:(\d+)/.exec(locate);
+    if (m) setSeekMs(Number(m[1]));
+    onLocated?.();
+  }, [locate, onLocated]);
+  return (
+    <article
+      aria-label={t('bookCitation.source')}
+      data-peek={bookTabRel(book.id)}
+      onMouseDownCapture={onFocusIn}
+      onFocusCapture={onFocusIn}
+      className="h-full min-h-0 overflow-hidden bg-background"
+    >
+      <TranscriptReaderPage bookId={book.id} initialSeekMs={seekMs} />
+    </article>
+  );
+}
+
+/**
+ * `book:<id>` 标签：照片集装照片集页面；音视频装音视频原文页；article / pdf / epub 在标签里直接读（嵌入阅读器）；
+ * 已不在资料库的书仍是原文卡片（资料信息条 +「整屏阅读」+ 摘要）
+ */
+function BookTabCard({ bookId, active, onFocusIn, onRead, onOpenOtherBook, onOpenPage, tabElementFor, focused, onToggleFocus, onOpenTopic, topicRel, locate, onLocated }: {
   bookId: string;
   /** 聚焦栏的当前标签就是它 */
   active: boolean;
   onFocusIn: () => void;
-  /** 转写稿 / 已删资料的原文卡片上的「整屏阅读」：交给 App 去阅读壳 */
+  /** 已删资料的原文卡片上的「整屏阅读」：交给 App 去阅读壳 */
   onRead: () => void;
+  /** 照片集里的视频卡片：在工作区开那条音视频原文 */
+  onOpenOtherBook: (bookId: string) => void;
+  /** 照片集放进总结页后：在工作区开那篇总结页；tabElementFor 给飞入动效找落点标签 */
+  onOpenPage?: (rel: string) => void;
+  tabElementFor?: (rel: string) => Element | null;
   /** 正处于专注态 */
   focused: boolean;
   /** 文档头的 ⤢ */
@@ -132,6 +216,31 @@ function BookTabCard({ bookId, active, onFocusIn, onRead, focused, onToggleFocus
 }) {
   const { t } = useTranslation('page');
   const book = useBookStore(s => s.books.find(item => item.id === bookId));
+  if (book?.format === 'photos') {
+    return (
+      <PhotoAlbumTab
+        bookId={bookId}
+        onFocusIn={onFocusIn}
+        focused={focused}
+        onToggleFocus={onToggleFocus}
+        onOpenTopic={onOpenTopic}
+        topicRel={topicRel}
+        onOpenBook={onOpenOtherBook}
+        onOpenPage={onOpenPage}
+        tabElementFor={tabElementFor}
+      />
+    );
+  }
+  if (book?.format === 'transcript') {
+    return (
+      <TranscriptTab
+        book={book}
+        onFocusIn={onFocusIn}
+        locate={locate}
+        onLocated={onLocated}
+      />
+    );
+  }
   if (book && canReadInTab(book.format)) {
     return (
       <EmbeddedBookReader
@@ -186,7 +295,7 @@ export interface OpenBookRequest {
   seq: number;
 }
 
-export function WikiPageShell({ page, title, header, body, aside, head, left, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap, onRenameOutput, onNewOutput, onNewKnowledge, openBookRequest, onOpenBookHandled }: {
+export function WikiPageShell({ page, title, header, body, aside, head, left, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap, onRenameOutput, openBookRequest, onOpenBookHandled, materialsTab }: {
   page: WikiPage;
   /** 页面标题：进主题标签那一格（栏头撤了之后，标题只在标签上） */
   title: string;
@@ -215,19 +324,25 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   beforeOpenMap?: () => Promise<void>;
   /** 主题工作区：文档标签的标题框提交改名（编排在调用方） */
   onRenameOutput?: RenameOutput;
-  /** 主题工作区：标签条「+」菜单里的「新建总结」（建文件在调用方，做完回头用 workspace 开标签） */
-  onNewOutput?: (workspace: TopicWorkspace) => void;
-  /** 标签条「+」里新建概念 / 实体（属于本主题） */
-  onNewKnowledge?: (workspace: TopicWorkspace, kind: KnowledgeKind, name: string) => void;
   /** 主题工作区：从外面打开一本书（见 OpenBookRequest）；处理完调 onOpenBookHandled 让 App 抹掉 */
   openBookRequest?: OpenBookRequest;
   onOpenBookHandled?: () => void;
+  /** 主题工作区：「资料」标签（哨兵 rel MATERIALS_TAB_REL）里的本主题资料表格；不给就开不出这个标签 */
+  materialsTab?: (workspace: TopicWorkspace) => ReactNode;
 }) {
   const { t } = useTranslation('page');
-  // 恢复存下来的标签时拿它筛：删掉/改名的页面不该被恢复出来；原文标签的哨兵 rel 照认
-  const pageExists = useCallback((rel: string) => bookIdOfTabRel(rel) !== null || index.byRel.has(rel), [index]);
+  const { t: tMaterials } = useTranslation('materials');
+  // 恢复存下来的标签时拿它筛：删掉/改名的页面不该被恢复出来；原文标签与「资料」标签的哨兵 rel 照认
+  const pageExists = useCallback((rel: string) => bookIdOfTabRel(rel) !== null || isMaterialsTabRel(rel) || index.byRel.has(rel), [index]);
   const tabs = usePageTabs(page.rel, { storageKey: topicTabsStorageKey(page.rel), pageExists, anyWidth: !!left });
   const { state, dispatch } = tabs;
+  // 照片飞入动效在开标签之后才找落点：读最新的标签状态
+  const tabsStateRef = useRef(state);
+  tabsStateRef.current = state;
+  const tabElementFor = useCallback((rel: string) => {
+    const found = findByRel(tabsStateRef.current, rel);
+    return found ? document.querySelector(`[data-tab-id="${found.tab.id}"]`) : null;
+  }, []);
   const stateRef = useRef(state);
   stateRef.current = state;
   // 应用把页面挪了路径（内容总结迁成总结）：开着的标签与标签历史里的旧 rel 换成新的，免得指着已删掉的旧页
@@ -428,15 +543,16 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     else onOpenBook(bookId, opts);
   };
 
-  /** 整页跳转：原文标签的哨兵 rel 不是 wiki 页，改开阅读器 */
+  /** 整页跳转：原文标签的哨兵 rel 不是 wiki 页，改开阅读器；「资料」标签只活在工作区里，没有整页可跳 */
   const navigate = (rel: string) => {
+    if (isMaterialsTabRel(rel)) return;
     const bookId = bookIdOfTabRel(rel);
     if (bookId) onOpenBook(bookId);
     else onOpenPage(rel);
   };
   /**
    * 地图中心：主题工作区跟着焦点标签走（总结等 wiki 页 / 原文标签的书 / 停在概览就是主题自己），
-   * 图里还没有这个节点（比如刚建、索引没跟上）就退回主题；其余页面恒是本页
+   * 图里还没有这个节点（比如刚建、索引没跟上）就退回主题；「资料」标签也落回主题；其余页面恒是本页
    */
   // 主题首页正显示着（窄屏没有标签，恒是首页；宽屏是主栏停在主标签上）。存量主题还有研究笔记正文的，首页仍是正文、地图照旧走抽屉
   const homeInline = !!left && !!page.noResearchNote;
@@ -444,7 +560,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   const homeVisible = homeInline && (!tabs.enabled || !!homePane.tabs.find(tab => tab.id === homePane.activeId)?.main);
   const homeHasMembers = useMemo(() => !!topicMembers(map.graph).get(`page:${page.rel}`)?.size, [map.graph, page.rel]);
   const homeEmpty = homeVisible && !!map.root && !homeHasMembers;
-  const focusCenter = !left || !focusedRel ? null : bookIdOfTabRel(focusedRel) ? `book:${bookIdOfTabRel(focusedRel)}` : `page:${focusedRel}`;
+  const focusCenter = !left || !focusedRel || isMaterialsTabRel(focusedRel) ? null : bookIdOfTabRel(focusedRel) ? `book:${bookIdOfTabRel(focusedRel)}` : `page:${focusedRel}`;
   const centerId = focusCenter && map.graph.nodes.some(node => node.id === focusCenter) ? focusCenter : `page:${page.rel}`;
   // 抽屉里画整张图，中心与它的一层邻居之外淡成背景；放大成全屏就是整库、不再强调
   const drawerScope = useMemo(() => (left ? knowledgeNeighborhood(map.graph, centerId) : undefined), [left, map.graph, centerId]);
@@ -509,6 +625,13 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
       title: books.find(item => item.id === bookIdOfTabRel(focusRel))?.title ?? t('shell.source'),
       onExit: exitFocus,
     } : null,
+    // 先写筛选再开 / 切到「资料」标签：已开着就只换筛选（openPeek 对已开的 rel 只切过去）
+    openMaterials: materialsTab ? category => {
+      const view = useTopicMaterialsViewStore.getState();
+      view.setFilter(page.rel, category);
+      view.setQuery(page.rel, '');
+      openFromRail(MATERIALS_TAB_REL);
+    } : undefined,
   };
 
   // vaul 的抽屉是 portal 到 body 的浮层，放在哪一层渲染都一样；关着时不挂（里面的地图随之卸载）
@@ -545,7 +668,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
           <div>
             {left ? (
               <div className="flex flex-col">
-                <div className={cn('min-w-0', head ? 'px-4 pt-5 pb-[110px] sm:px-7' : 'px-4 pb-4 sm:px-6 sm:pb-6')}>
+                <div className={cn('min-w-0', head ? 'px-4 pb-[110px] sm:px-7' : 'px-4 pb-4 sm:px-6 sm:pb-6')}>
                   <TopicDocumentLayout header={header} scrollRef={documentScrollRef} outline={head ? mainOutline : undefined}>
                     {homeInline ? homeBody : body(onOpenPage)}
                   </TopicDocumentLayout>
@@ -590,33 +713,19 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   const labelOf = (tab: PageTab): TabLabel | null => {
     // 主标签与页头大标题同源，主题改名后跟着变；标签窄会截断，悬停看全名
     if (tab.main) return { title, tooltip: title };
+    if (isMaterialsTabRel(tab.rel)) {
+      const materialsTitle = tMaterials('topicTable.tabTitle');
+      return { title: materialsTitle, tooltip: materialsTitle, mark: 'list' };
+    }
     const bookId = bookIdOfTabRel(tab.rel);
     if (bookId) {
-      const bookTitle = books.find(item => item.id === bookId)?.title ?? bookId;
-      return { title: bookTitle, tooltip: bookTitle };
+      const book = books.find(item => item.id === bookId);
+      const bookTitle = book?.title ?? bookId;
+      return { title: bookTitle, tooltip: bookTitle, mark: book?.format === 'photos' ? 'photos' : 'book' };
     }
     const target = index.byRel.get(tab.rel);
-    return target ? { title: target.title, tooltip: target.title } : null;
+    return target ? { title: target.title, tooltip: target.title, mark: TAB_MARK[target.type] } : null;
   };
-  // 标签末尾「+」：新建总结 / 概念 / 实体 + 本主题的这三类页面，开着标签的打勾，点了开 / 切过去
-  const knowledge = left ? topicKnowledge(index, page.rel) : [];
-  const addMenu: TabAddMenu | undefined = left ? {
-    outputs: topicOutputs(index, page.rel),
-    concepts: knowledge.filter(item => item.type === 'concept'),
-    entities: knowledge.filter(item => item.type === 'entity'),
-    openRels,
-    onOpen: (rel: string) => openFromRail(rel),
-    onNewSummary: () => onNewOutput?.(workspace),
-    onNewKnowledge: (kind, name) => onNewKnowledge?.(workspace, kind, name),
-    // 名字已是同类页：开它，它照旧属于原来的主题
-    onOpenExisting: rel => {
-      openFromRail(rel);
-      const existing = index.byRel.get(rel);
-      const owner = existing?.topic;
-      if (existing && owner && owner !== title) toast(t('tabs.openedExisting', { title: existing.title, topic: owner }));
-    },
-  } : undefined;
-
   const split = state.panes.length > 1;
   const mountedOriginals = pickMountedOriginalTabs(state.panes, recentOriginals);
   /** 右键菜单那一项：单栏时在右边分出一栏，已分屏时移到另一栏 */
@@ -629,7 +738,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   const mainCard = (
     <ColumnFrame
       onFocusIn={() => dispatch({ type: 'focusPane', pane: mainPaneId })}
-      bodyClassName={left ? 'bg-background px-7 pt-6 pb-[110px]' : 'px-6 pt-4 pb-6'}
+      bodyClassName={left ? 'bg-background px-7 pb-[110px]' : 'px-6 pt-4 pb-6'}
       bodyRef={documentScrollRef}
     >
       {left ? (
@@ -703,7 +812,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
               {citeSession && pane.tabs.find(tab => tab.id === pane.activeId)?.rel === citeSession.sourceRel && (
                 <CiteSelectingChrome title={citeSession.targetTitle} onFinish={finishCite} />
               )}
-              {!focusing && <TabStrip
+              {/* 主题里停在首页时标签条整条不出（标签都还记着）；分屏时两栏都留着，标签还能拖回来 */}
+              {!focusing && !(left && !split && pane.tabs.find(tab => tab.id === pane.activeId)?.main) && <TabStrip
                 pane={pane}
                 index={index}
                 mainTitle={title}
@@ -720,7 +830,31 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                 onOpenPage={navigate}
                 onDragStart={(event: React.PointerEvent, tab: PageTab, paneId: PaneId) => startDrag(event, tab.id, paneId, tab.pinned)}
                 onClosePane={split ? () => dispatch({ type: 'closePane', pane: pane.id }) : undefined}
-                addMenu={addMenu}
+                topRow={!!left}
+                leading={left && paneIndex === 0 ? (
+                  <button
+                    type="button"
+                    aria-label={t('tabs.backToTopicHome')}
+                    title={t('tabs.backToTopicHome')}
+                    onClick={workspace.openNote}
+                    className="mr-1 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <ChevronLeft aria-hidden="true" className="size-3.5" />
+                  </button>
+                ) : undefined}
+                trailing={left && !homeVisible && paneIndex === state.panes.length - 1 ? (
+                  <button
+                    type="button"
+                    aria-pressed={mapOpen}
+                    onClick={workspace.toggleMap}
+                    className={cn(
+                      'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs text-fg-2 outline-hidden hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+                      mapOpen && 'bg-primary/10 text-primary hover:bg-primary/10 hover:text-primary',
+                    )}
+                  >
+                    <MapIcon aria-hidden="true" className="size-3" />{t('tabs.map')}
+                  </button>
+                ) : undefined}
               />}
               <div className="flex-1 min-h-0 flex">
               <div className="relative flex-1 min-w-0 min-h-0">
@@ -752,6 +886,9 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                             active={isFocusedTab(state, tab.id)}
                             onFocusIn={focusIn}
                             onRead={() => onOpenBook(bookId)}
+                            onOpenOtherBook={id => (tabs.enabled ? tabs.openPeek(bookTabRel(id)) : onOpenBook(id))}
+                            onOpenPage={rel => tabs.openPeek(rel)}
+                            tabElementFor={tabElementFor}
                             focused={focusing && focusPane?.id === pane.id && isActive}
                             onToggleFocus={() => toggleFocus(pane.id, tab.rel)}
                             onOpenTopic={onOpenPage}
@@ -760,6 +897,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                             onLocated={clearAnchor}
                           />
                         )
+                      ) : isMaterialsTabRel(tab.rel) ? (
+                        materialsTab?.(workspace) ?? null
                       ) : left ? (
                         <WikiDocCard
                           rel={tab.rel}

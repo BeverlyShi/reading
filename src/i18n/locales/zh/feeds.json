@@ -74,7 +74,7 @@
   },
   "undo": "撤销",
   "collect": {
-    "unsorted": "未归类",
+    "unsorted": "待整理",
     "topicQuoted": "「{{title}}」",
     "multipleTopics": "{{first}} 等多个主题",
     "savedTagPrefix": "已收录到",
@@ -82,7 +82,7 @@
     "collecting": "收录中…",
     "collect": "收录",
     "collectToMenu": "收录到…",
-    "collectToUnsorted": "收录到未归类",
+    "collectToUnsorted": "收录到「待整理」",
     "default": "默认",
     "collectToTopic": "收录到主题…",
     "undoBlocked": "它已经放进主题了，撤销不了；不想要可以到「全部资料」里删除",
@@ -90,7 +90,7 @@
     "partialFailed_other": "有 {{count}} 条没收录成功，请重试",
     "failed": "收录失败，请重试",
     "savedToLibrary": "已收录到资料库",
-    "savedToUnsorted": "已收录到「未归类」",
+    "savedToUnsorted": "已收录到「待整理」",
     "savedTo": "已收录到{{label}}"
   },
   "selectAll": "全选",
@@ -179,7 +179,7 @@
     "minutes": "{{count}} 分钟",
     "prev": "上一篇",
     "next": "下一篇",
-    "excerptHint": "摘录后自动收录到未归类",
+    "excerptHint": "摘录后自动收录到「待整理」",
     "fetchingContent": "正在获取全文…",
     "titleOnly": "这个源只给了标题，正文要到原文去看。",
     "openInBrowser": "在浏览器打开原文"

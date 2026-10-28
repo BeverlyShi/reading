@@ -178,6 +178,7 @@ export function createElectronPlatform(bridge: WenjiBridge): Platform {
     writeTextFile: (path, text) => bridge.fs.writeTextFile(path, text),
     appendAppDataFile: (rel, text) => bridge.fs.appendAppData(rel, text),
 
+    pathForFile: file => bridge.pathForFile(file),
     openDialog: options => bridge.dialog.open(options),
     saveDialog: options => bridge.dialog.save(options),
     confirmDialog: (message, options) => bridge.dialog.confirm(message, options),

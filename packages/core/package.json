@@ -22,10 +22,13 @@
     "./agent": "./src/agent.ts",
     "./wiki": "./src/wiki/index.ts",
     "./refs": "./src/refs.ts",
+    "./transcribe": "./src/transcribe/index.ts",
     "./wikiMarkup": "./src/wikiMarkup.ts",
     "./wikiModuleFence": "./src/wikiModuleFence.ts",
+    "./wikiPhotoFence": "./src/wikiPhotoFence.ts",
     "./tools": "./src/tools/index.ts",
     "./tools/*": "./src/tools/*.ts",
+    "./photos/*": "./src/photos/*.ts",
     "./node": "./src/node/index.ts"
   },
   "scripts": {

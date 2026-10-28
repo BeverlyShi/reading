@@ -1,8 +1,8 @@
 /**
  * AssignTopicsDialog — 放进主题（照原型 materials.js 的 `P.modals.assign`）。
  *
- * 一份资料只属于一个主题：单选「放进哪个主题」，也可以选「不放进任何主题」回未归类。选中资料现在
- * 同在一个主题（或都未归类）时预先选上它。确定时走移动语义落盘（moveBooksToTopic：从原主题摘掉再放进），
+ * 一份资料只属于一个主题：单选「放进哪个主题」（没有「不放进任何主题」——没主题的资料都在固定主题「待整理」里，
+ * 它也在列表里）。选中资料现在同在一个主题时预先选上它。确定时走移动语义落盘（moveBooksToTopic：从原主题摘掉再放进），
  * toast 可撤销（反向执行）。底部「新建主题」切到新建主题弹窗，搜索词带过去当标题。
  * 资料列表、整屏阅读、订阅收录（批 5）共用。
  *
@@ -64,7 +64,6 @@ export function AssignTopicsDialog({ bookIds, onOpenChange, onDone }: {
 }
 
 /** 单选里「不放进任何主题」那一项的值 */
-const NO_TOPIC = '';
 
 function AssignBody({ bookIds, onCancel, onNewTopic, onFinish }: {
   bookIds: string[];
@@ -78,10 +77,11 @@ function AssignBody({ bookIds, onCancel, onNewTopic, onFinish }: {
   const books = useBookStore(s => s.books);
   const bookTopics = useMemo(() => buildBookTopicIndex(index), [index]);
   // 预选只在打开那一刻算一次：之后索引刷新也不该把用户手上的选择冲掉。
-  // 选中资料同在一个主题 → 那个主题；都未归类 → 「不放进任何主题」；各在各处 → 不预选
+  // 选中资料同在一个主题 → 那个主题；各在各处（或一时还没主题）→ 不预选
   const [pre] = useState<string | undefined>(() => {
-    const homes = new Set(bookIds.map(id => bookTopics.get(id)?.[0] ?? NO_TOPIC));
-    return homes.size === 1 ? [...homes][0] : undefined;
+    const homes = new Set(bookIds.map(id => bookTopics.get(id)?.[0]));
+    const only = homes.size === 1 ? [...homes][0] : undefined;
+    return only ?? undefined;
   });
   const [picked, setPicked] = useState<string | undefined>(pre);
   const [query, setQuery] = useState('');
@@ -99,9 +99,9 @@ function AssignBody({ bookIds, onCancel, onNewTopic, onFinish }: {
   const submit = async () => {
     if (busy || picked === undefined) return;
     if (!root) return;
-    const target = picked === NO_TOPIC ? null : picked;
     setBusy(true);
     try {
+      const target = picked;
       const changes = await moveBooksToTopic(root, bookIds, target);
       if (changes.length === 0) {
         toast(t('assign.noChange'));
@@ -167,7 +167,6 @@ function AssignBody({ bookIds, onCancel, onNewTopic, onFinish }: {
         </label>
       </div>
       <div role="radiogroup" aria-label={t('assign.pickLabel')} className="max-h-[320px] min-h-0 overflow-auto px-3 pt-1 pb-2">
-        {!q && option(NO_TOPIC, t('assign.noTopic'))}
         {groups.length === 0 ? (
           <div className="py-5 text-center text-xs text-muted-foreground">{t('assign.noMatch')}</div>
         ) : groups.map(({ status, pages }) => (
@@ -205,13 +204,15 @@ function RadioDot({ on }: { on: boolean }) {
 }
 
 /** .cb：16px 勾选框 */
-export function CheckBox({ on }: { on: boolean }) {
+/** tone='ink'：勾上是黑底白勾（用户的选中态用黑灰、蓝色留给 AI 的地方用它）；缺省沿用品牌色 */
+export function CheckBox({ on, tone = 'brand' }: { on: boolean; tone?: 'brand' | 'ink' }) {
   return (
     <span
       aria-hidden="true"
       className={cn(
-        'flex size-4 shrink-0 items-center justify-center rounded-xs border text-primary-foreground',
-        on ? 'border-primary bg-primary' : 'border-foreground/20 bg-background',
+        'flex size-4 shrink-0 items-center justify-center rounded-xs border',
+        tone === 'ink' ? 'text-background' : 'text-primary-foreground',
+        on ? (tone === 'ink' ? 'border-foreground bg-foreground' : 'border-primary bg-primary') : 'border-foreground/20 bg-background',
       )}
     >
       {on && <Check className="size-2.5" />}

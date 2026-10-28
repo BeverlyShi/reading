@@ -56,7 +56,7 @@
     "noChange": "没有变化",
     "added": "已放进「{{topic}}」",
     "movedFrom": "已放进「{{topic}}」，并从原主题移出",
-    "removed": "已移出主题，资料回到了「未归类」",
+    "removed": "已移出主题，资料放进了「待整理」",
     "failed": "放进主题失败，请重试",
     "title": "放进主题",
     "descriptionOne": "「{{title}}」只能放进一个主题，放进新主题会从原主题移出。",
@@ -103,9 +103,9 @@
   "deleteDialog": {
     "outputs_other": "归属它的 <b>{{count}} 篇总结、概念、实体</b>会一起删除。",
     "materialsOne_other": "里面的 <b>{{count}} 份资料不会删</b>，只是不再属于这个主题。",
-    "materialsOneExclusive_other": "里面的 <b>{{count}} 份资料不会删</b>，只是不再属于这个主题，其中 {{exclusive}} 份会回到未归类。",
+    "materialsOneExclusive_other": "里面的 <b>{{count}} 份资料不会删</b>，只是不再属于这个主题，其中 {{exclusive}} 份会放进「待整理」。",
     "materialsMany_other": "里面的 <b>{{count}} 份资料不会删</b>，只是不再属于这些主题。",
-    "materialsManyExclusive_other": "里面的 <b>{{count}} 份资料不会删</b>，只是不再属于这些主题，其中 {{exclusive}} 份会回到未归类。",
+    "materialsManyExclusive_other": "里面的 <b>{{count}} 份资料不会删</b>，只是不再属于这些主题，其中 {{exclusive}} 份会放进「待整理」。",
     "titleMany_other": "删除 {{count}} 个主题？",
     "titleOne": "删除主题「{{title}}」？",
     "listLabel": "要删除的主题",
@@ -128,15 +128,11 @@
   "pinned": "已固定到侧栏",
   "untitledSource": "未命名资料",
   "header": {
-    "navLabel": "主题导航",
     "topics": "主题",
-    "statusFor": "研究状态：{{status}}",
-    "status": "研究状态",
     "exitFocus": "退出整屏阅读",
     "exitFocusEsc": "退出整屏阅读（Esc）",
     "escToExit": "Esc 退出",
-    "map": "地图",
-    "deleteOutput": "删除这篇总结"
+    "map": "地图"
   },
   "display": {
     "sort": "排序",
@@ -155,6 +151,7 @@
     "setStatus": "改状态"
   },
   "home": {
+    "search": "搜索主题和资料",
     "created": "已新建主题",
     "statusChangedOne": "「{{title}}」改为{{status}}",
     "statusChangedMany": "已把所选主题改为{{status}}",

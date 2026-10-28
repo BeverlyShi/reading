@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { Book } from '@/types/book';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
-import { filterBooks, matchesMaterialQuery, sortBooksByCreatedAt, sourceHost, UNCLASSIFIED } from '../materialsFilter';
+import { matchesMaterialQuery, sourceHost } from '../materialsFilter';
 
 function book(id: string, format: Book['format'], createdAt: number, extra: Partial<Book> = {}): Book {
   return { id, filePath: `/${id}`, title: id.toUpperCase(), author: '', language: 'zh', format, createdAt, ...extra };
@@ -14,34 +14,6 @@ function question(rel: string, bookIds: string[] = [], linkNames: string[] = [])
 }
 
 describe('materialsFilter', () => {
-  it('排序支持新→旧与旧→新', () => {
-    const rows = [book('a', 'epub', 100), book('b', 'epub', 300), book('c', 'epub', 200)];
-    expect(sortBooksByCreatedAt(rows, 'newest').map(row => row.id)).toEqual(['b', 'c', 'a']);
-    expect(sortBooksByCreatedAt(rows, 'oldest').map(row => row.id)).toEqual(['a', 'c', 'b']);
-  });
-
-  it('筛选：组内是或、两组之间是且，空的那组不筛', () => {
-    const rows = [book('a', 'epub', 100), book('b', 'article', 200), book('c', 'epub', 300)];
-    const map = new Map([['a', ['questions/读书.md']], ['b', ['questions/写作.md']]]);
-    const pick = (formats: string[], topics: string[]) => filterBooks(rows, { formats, topics }, map).map(row => row.id);
-
-    expect(pick([], [])).toEqual(['a', 'b', 'c']);
-    expect(pick(['article'], [])).toEqual(['b']);
-    expect(pick([], ['questions/读书.md', 'questions/写作.md'])).toEqual(['a', 'b']);
-    expect(pick(['epub'], ['questions/写作.md'])).toEqual([]);
-    expect(pick(['epub'], ['questions/读书.md'])).toEqual(['a']);
-  });
-
-  it('筛选：「未归类」是主题组里的一项，和真主题之间是或', () => {
-    const rows = [book('a', 'epub', 100), book('b', 'article', 200), book('c', 'epub', 300)];
-    const map = new Map([['a', ['questions/读书.md']]]);
-    const pick = (formats: string[], topics: string[]) => filterBooks(rows, { formats, topics }, map).map(row => row.id);
-
-    expect(pick([], [UNCLASSIFIED])).toEqual(['b', 'c']);
-    expect(pick([], [UNCLASSIFIED, 'questions/读书.md'])).toEqual(['a', 'b', 'c']);
-    expect(pick(['epub'], [UNCLASSIFIED])).toEqual(['c']);
-  });
-
   it('归属口径：只看主题页头 book_ids，正文引用的书不算', () => {
     const index = { byType: { question: [
       question('questions/如何读书.md', ['a']),

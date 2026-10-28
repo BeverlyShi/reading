@@ -51,7 +51,7 @@ describe('MCP 工具定义', () => {
   it('对外六件工具，按 app 的 tab 排：订阅两件、主题三件（地图并进 browse_topics、速递并进 edit_page），最后是看现场的 get_app_context', () => {
     expect(MCP_TOOLS).toEqual([
       'check_feeds', 'manage_feeds',
-      'browse_topics', 'manage_topics', 'edit_page',
+      'browse_topics', 'manage_topics', 'edit_page', 'transcribe_media',
       'get_app_context',
     ]);
   });
@@ -178,8 +178,21 @@ describe('MCP 工具定义', () => {
     expect(flags('manage_topics')).toEqual({ readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true });
     expect(flags('edit_page')).toEqual({ readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false });
     expect(flags('get_app_context')).toEqual({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+    expect(flags('transcribe_media')).toEqual({ readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true });
     expect(tool('check_feeds').annotations?.title).toBe('看订阅');
     expect(tool('get_app_context').annotations?.title).toBe('看 app 现场');
+  });
+
+  it('transcribe_media：book_id 必传、cleanup / force 可选；说明写明自付费先报费用、调了不用等、没 Key 别重试；不进本地档', () => {
+    const def = tool('transcribe_media');
+    expect(def.inputSchema.required).toEqual(['book_id']);
+    expect(def.inputSchema.properties.cleanup.type).toBe('boolean');
+    expect(def.inputSchema.properties.force.type).toBe('boolean');
+    expect(def.description).toMatch(/用户自付费/);
+    expect(def.description).toMatch(/调用前先把这份音视频的时长/);
+    expect(def.description).toMatch(/立刻返回、不等结果/);
+    expect(def.description).toMatch(/不要反复重试/);
+    expect(LOCAL_MCP_TOOLS as readonly string[]).not.toContain('transcribe_media');
   });
 
   it('get_app_context 无参、无 action：说明写明何时调（指代不清先调）、app 没开要问、提一句采集时间', () => {
@@ -223,7 +236,7 @@ function allDescriptions(def: McpToolDefOut): string[] {
  * 照原值传才认，写成英文会被当成不命中或静默落到默认值。长的排前面，免得被短的先剔掉一截。
  */
 const KEPT_CJK_VALUES = [
-  '主题介绍', '阶段完成', '待研究', '研究中', '未归类', '未分类',
+  '主题介绍', '阶段完成', '待研究', '研究中', '待整理', '未归类', '未分类',
   '主题', '原文', '总结', '概念', '实体', '摘录', '速递',
 ];
 const CJK = /[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/;

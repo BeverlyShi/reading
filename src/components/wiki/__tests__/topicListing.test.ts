@@ -33,6 +33,14 @@ describe('topicListing · 组 1 本主题', () => {
     expect(result.members[1].title).toBe('收益率推文');
   });
 
+  it('照片集原文的类型小字写「照片集」', async () => {
+    const index = await fixtureIndex();
+    const books = fixtureBooks().map(book => (book.id === 'b2' ? { ...book, format: 'photos' as const } : book));
+    const result = topicListing({ graph: fixtureGraph(index, books), topicId, focusId: null, books });
+    expect(result.members.map(row => [row.id, row.label])).toContainEqual(['book:b2', '照片集']);
+    expect(result.members.find(row => row.id === 'book:b1')?.label).toBe('原文');
+  });
+
   it('没主题的概念不进组 1：本主题的总结链了它也不算', async () => {
     const { result } = await listing();
     expect(flat(result.members)).not.toContain(`page:${RATE}`);

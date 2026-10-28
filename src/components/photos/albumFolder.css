@@ -1,0 +1,137 @@
+/* 主题首页的照片集文件夹卡：背板 + 三张纸 + 前片，悬停前片前倾、纸散开；新导入 / 新建时照片从上方落进文件夹。
+ * design-token-exception: 自绘文件夹造型的灰阶 */
+
+/* 一排文件夹：尺寸、间距照原型 .folders / .folder（156×116，行距 20、列距 24） */
+.album-folders {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px 24px;
+  padding: 12px 8px 4px;
+}
+
+.album-folder {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+  width: 156px;
+}
+
+.album-folder .fd {
+  position: relative;
+  display: block;
+  width: 156px;
+  height: 116px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  perspective: 640px;
+  cursor: pointer;
+  outline: none;
+  transition: filter 0.25s;
+}
+
+.album-folder .fd:focus-visible {
+  box-shadow: 0 0 0 2px var(--ring);
+}
+
+.album-folder .fd:disabled {
+  cursor: default;
+}
+
+.album-folder .fd-back {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: #d6d6d6;
+}
+
+.album-folder .fd-p {
+  position: absolute;
+  bottom: 38px;
+  width: 62px;
+  height: 54px;
+  padding: 3px;
+  border-radius: 5px;
+  background: #fff;
+  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 8%), 0 1px 3px rgb(0 0 0 / 14%);
+  transition: transform 0.38s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.album-folder .fd-p > span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 3px;
+  background-position: center;
+  background-size: cover;
+}
+
+.album-folder .fd-p.p1 { left: 14px; transform: rotate(-7deg); }
+.album-folder .fd-p.p2 { left: 47px; transform: rotate(2deg); }
+.album-folder .fd-p.p3 { left: 80px; transform: rotate(8deg); }
+
+.album-folder .fd-front {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 76px;
+  border-radius: 8px;
+  background: linear-gradient(170deg, #f1f1f1 0%, #e8e8e8 55%, #e1e1e1 100%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 85%), 0 -1px 3px rgb(0 0 0 / 7%);
+  transform-origin: 50% 100%;
+  transition: transform 0.38s cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+
+.album-folder:hover .fd { filter: drop-shadow(0 8px 12px rgb(0 0 0 / 8%)); }
+.album-folder:hover .fd-front { transform: rotateX(-26deg); }
+.album-folder:hover .fd-p.p1 { transform: translate(-8px, -12px) rotate(-13deg); }
+.album-folder:hover .fd-p.p2 { transform: translateY(-18px) rotate(0deg); }
+.album-folder:hover .fd-p.p3 { transform: translate(8px, -12px) rotate(14deg); }
+
+/* 新建照片集：虚线背板、中间一个加号 */
+.album-folder.new .fd-back {
+  fill: #fff;
+  stroke: #d4d4d4;
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+  transition: stroke 0.15s;
+}
+.album-folder.new:hover .fd { filter: none; }
+.album-folder.new:hover .fd-back { stroke: #a3a3a3; }
+.album-folder .fd-plus {
+  position: absolute;
+  inset: 12px 0 0;
+  display: grid;
+  place-items: center;
+  color: #6b6b6b;
+}
+.album-folder.new:hover .fd-plus { color: #171717; }
+
+/* 新导入 / 新建：照片从上方落进文件夹、前片合上；只在加上 fresh 时播一次 */
+.album-folder.fresh .fd-p { animation: album-drop 0.7s cubic-bezier(0.34, 1.4, 0.64, 1) backwards; }
+.album-folder.fresh .fd-p.p2 { animation-delay: 0.08s; }
+.album-folder.fresh .fd-p.p3 { animation-delay: 0.16s; }
+.album-folder.fresh .fd-front { animation: album-flap 0.9s cubic-bezier(0.34, 1.4, 0.64, 1); }
+
+@keyframes album-drop {
+  from { translate: 0 -34px; opacity: 0; }
+  to { translate: 0 0; opacity: 1; }
+}
+
+@keyframes album-flap {
+  0% { transform: rotateX(-30deg); }
+  100% { transform: rotateX(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .album-folder .fd-p,
+  .album-folder .fd-front { transition: none; }
+  .album-folder.fresh .fd-p,
+  .album-folder.fresh .fd-front { animation: none; }
+}

@@ -18,10 +18,11 @@
     "siliconflowDesc": "向量检索与精排",
     "dashscopeLabel": "阿里云百炼 API Key",
     "dashscopeDesc": "音频/视频转写",
-    "dashscopePlaceholder": "sk-...（Paraformer 语音转写用）",
+    "dashscopePlaceholder": "sk-...（Qwen-Audio 语音转写用）",
     "tavilyDesc": "网页搜索与网页正文提取",
     "bochaLabel": "博查 API Key",
-    "bochaDesc": "网页搜索，中文结果更好"
+    "bochaDesc": "网页搜索，中文结果更好",
+    "transcribeCleanup": "转写后用 DeepSeek 整理文字稿（修错别字、分段）"
   },
   "about": {
     "version": "当前版本 {{version}}",

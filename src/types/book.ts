@@ -19,7 +19,8 @@ export interface Book {
   author: string;
   language: string;
   coverData?: string;
-  format: 'epub' | 'pdf' | 'article' | 'transcript';
+  /** 'photos' = 照片集（原文）：photos 表挂在它下面，file_path 见迁移 v108 */
+  format: 'epub' | 'pdf' | 'article' | 'transcript' | 'photos';
   /** 视频/音频转写（BEV-209/transcript）：原媒体文件路径，仅引用、不复制进 App */
   mediaPath?: string;
   /** 来源页面 URL：article = 原文链接；transcript 播客（BEV-250）= 单集页链接（provenance + 转写重解析锚点） */

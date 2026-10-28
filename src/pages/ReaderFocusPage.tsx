@@ -3,16 +3,18 @@
  *
  * 书归了主题，从哪打开都落到那个主题里读（见 WikiPageShell）。这一屏只接主题工作区接不住的：
  * 未归类的原文（面包屑「主题 / 未归类」，「未归类」主题壳）、转写稿（标签里读不了）、窄屏（没有标签页）。
- * 长相与主题页一致：打开是普通态——侧栏照旧、宽屏有一个书名标签（✕ = 返回来时那一屏）、文档头一行；
- * 文档头的 ⤢ 进专注态（藏标签、书名进面包屑；侧栏不动），再点 ⤢、面包屑的 ⤢、Esc 退出专注。
+ * 长相与主题页一致：打开是普通态——侧栏照旧、宽屏有一个书名标签（✕ = 返回来时那一屏）；正文上方不再有文档头。
+ * 专注态（藏标签、书名进面包屑；侧栏不动）的入口随文档头一起去掉了，面包屑的 ⤢、Esc 仍能退出。
  * 专注与否记在 appTopBarStore.readerFocus（顶栏据此画面包屑），离开这一屏复位。
- * 顶栏右侧留一个「···」（放进主题 / 复制 ID / 删除资料）。
+ * 转写稿接得住时间位置（`t:<ms>`）：交给播放器跳过去。
+ * 顶栏右侧留一个「···」（放进主题 / 复制 ID / 删除资料）；转写稿的「提取文字 / 重新提取」在页面自己的文字稿一栏里。
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { TranscriptReaderPage } from '@/pages/TranscriptReaderPage';
+import { PhotoAlbumPage } from '@/pages/PhotoAlbumPage';
 import { EmbeddedBookReader } from '@/components/wiki/EmbeddedBookReader';
 import { AssignTopicsDialog } from '@/components/topics/AssignTopicsDialog';
 import { DeleteMaterialDialog } from '@/components/materials/DeleteMaterialDialog';
@@ -22,10 +24,11 @@ import { useIsWide } from '@/components/wiki/usePageTabs';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { useBookStore } from '@/stores/bookStore';
 import { topicOf, type ReaderFrom } from '@/types/navigation';
+import type { ReaderEmbedded } from '@/types/reader';
 
 const NOOP = () => {};
 
-export function ReaderFocusPage({ bookId, from, locate, onLocated, onBack, onOpenTopic, onDeleted }: {
+export function ReaderFocusPage({ bookId, from, locate, onLocated, onBack, onOpenTopic, onOpenBook, onDeleted }: {
   bookId: string;
   /** 从哪进来的：从某个主题页进来（窄屏）时文档头把它当当前主题 */
   from?: ReaderFrom;
@@ -37,6 +40,8 @@ export function ReaderFocusPage({ bookId, from, locate, onLocated, onBack, onOpe
   onBack: () => void;
   /** 文档头的所在主题 chip */
   onOpenTopic: (rel: string) => void;
+  /** 照片集里的视频卡片：打开那条音视频原文 */
+  onOpenBook?: (bookId: string) => void;
   /** 资料删掉之后（回资料列表） */
   onDeleted: () => void;
 }) {
@@ -55,16 +60,34 @@ export function ReaderFocusPage({ bookId, from, locate, onLocated, onBack, onOpe
   const [deleting, setDeleting] = useState(false);
   const topicRel = topicOf(from) ?? undefined;
   const transcript = book?.format === 'transcript';
-  // 转写稿阅读器接不住位置，当场回调让外壳把它抹掉
-  useEffect(() => { if (transcript && locate) onLocated?.(); }, [transcript, locate, onLocated]);
+  const photos = book?.format === 'photos';
+  // 照片集接不住位置，当场回调让外壳把它抹掉
+  useEffect(() => { if (photos && locate) onLocated?.(); }, [photos, locate, onLocated]);
+  // 照片集与音视频页的文档头（⤢ 专注、所在主题）
+  const docHeadEmbedded = useMemo<ReaderEmbedded>(() => ({
+    focused,
+    onToggleFocus: () => setReaderFocus(!focused),
+    topicRel,
+    onOpenTopic,
+  }), [focused, setReaderFocus, topicRel, onOpenTopic]);
+  // 转写稿的位置是时间（`t:<ms>`，书角标带过来的）：交给播放器跳，外壳当场把 locate 抹掉；认不出的位置直接抹掉
+  const [seek, setSeek] = useState<{ bookId: string; ms: number } | null>(null);
+  useEffect(() => {
+    if (!transcript || !locate) return;
+    const m = /^t:(\d+)/.exec(locate);
+    if (m) setSeek({ bookId, ms: Number(m[1]) });
+    onLocated?.();
+  }, [transcript, locate, onLocated, bookId]);
 
   const menu = book && topBarSlot && createPortal(
-    <MaterialMenu
-      bookId={book.id}
-      title={book.title}
-      onAssign={() => setAssigning(true)}
-      onDelete={() => setDeleting(true)}
-    />,
+    <>
+      <MaterialMenu
+        bookId={book.id}
+        title={book.title}
+        onAssign={() => setAssigning(true)}
+        onDelete={() => setDeleting(true)}
+      />
+    </>,
     topBarSlot,
   );
 
@@ -74,7 +97,9 @@ export function ReaderFocusPage({ bookId, from, locate, onLocated, onBack, onOpe
       {wide && !focused && <SingleTabStrip title={book?.title ?? t('focus.sourceFallback')} onClose={onBack} />}
       <div className="min-h-0 flex-1">
       {transcript ? (
-        <TranscriptReaderPage key={bookId} bookId={bookId} />
+        <TranscriptReaderPage key={bookId} bookId={bookId} initialSeekMs={seek?.bookId === bookId ? seek.ms : null} />
+      ) : photos ? (
+        <PhotoAlbumPage key={bookId} bookId={bookId} embedded={docHeadEmbedded} onOpenBook={onOpenBook} />
       ) : (
         <EmbeddedBookReader
           key={bookId}

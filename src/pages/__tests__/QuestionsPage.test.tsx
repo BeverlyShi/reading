@@ -76,7 +76,6 @@ const book = (id: string, format: Book['format'], createdAt: number, firstOpened
 const handlers = {
   onOpenPage: vi.fn(),
   onOpenBook: vi.fn(),
-  onOpenMaterials: vi.fn(),
 };
 
 const renderPage = () => render(<QuestionsPage {...handlers} />);
@@ -170,7 +169,7 @@ describe('状态筛选与排序', () => {
 
   it('搜索在当前筛选内按标题包含过滤，没有匹配时提示', () => {
     renderPage();
-    fireEvent.change(screen.getByRole('textbox', { name: '搜索主题' }), { target: { value: '研究' } });
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索主题和资料' }), { target: { value: '研究' } });
     expect(cards()).toEqual(['questions/研究二.md', 'questions/研究一.md']);
     pickFilter('阶段完成');
     expect(within(grid()).getByText('没有匹配的主题')).toBeInTheDocument();
@@ -256,7 +255,7 @@ describe('卡片菜单', () => {
     fireEvent.click(within(menu).getByRole('menuitem', { name: '删除主题' }));
     const dialog = await screen.findByRole('alertdialog');
     expect(within(dialog).getByText('删除主题「研究一」？')).toBeInTheDocument();
-    expect(dialog).toHaveTextContent('归属它的 1 篇总结、概念、实体会一起删除。里面的 2 份资料不会删，只是不再属于这个主题，其中 2 份会回到未归类。');
+    expect(dialog).toHaveTextContent('归属它的 1 篇总结、概念、实体会一起删除。里面的 2 份资料不会删，只是不再属于这个主题，其中 2 份会放进「待整理」。');
 
     fireEvent.click(within(dialog).getByRole('button', { name: '删除主题' }));
     await waitFor(() => expect(state.wiki.deleteFile).toHaveBeenCalledTimes(2));
@@ -320,7 +319,7 @@ describe('卡片菜单', () => {
     fireEvent.click(screen.getByRole('button', { name: '重命名：待办' }));
     expect(screen.getAllByRole('textbox', { name: '主题名称' })).toHaveLength(1);
     expect(renameInput()).toHaveValue('待办');
-    fireEvent.change(screen.getByRole('textbox', { name: '搜索主题' }), { target: { value: '待' } });
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索主题和资料' }), { target: { value: '待' } });
     expect(screen.queryByRole('textbox', { name: '主题名称' })).toBeNull();
   });
 });
@@ -405,12 +404,11 @@ describe('原生主题（回归）', () => {
 });
 
 describe('页头', () => {
-  it('页头不显示页名（只留读屏用的隐藏 h1）；「资料」进资料表；资料托盘与导入已搬走', () => {
+  it('页头不显示页名（只留读屏用的隐藏 h1）；没有跨主题的「资料」入口，资料托盘与导入已搬走', () => {
     renderPage();
     expect(screen.getByRole('heading', { level: 1, name: '主题' })).toHaveClass('sr-only');
     expect(screen.queryByRole('navigation', { name: '主题首页导航' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '资料' }));
-    expect(handlers.onOpenMaterials).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('button', { name: '资料' })).toBeNull();
     expect(screen.queryByRole('region', { name: '资料' })).toBeNull();
     expect(screen.queryByRole('button', { name: /^未归类|^全部资料|导入资料/ })).toBeNull();
   });
@@ -487,7 +485,7 @@ describe('地图视图', () => {
     renderPage();
     fireEvent.click(screen.getByRole('button', { name: '地图' }));
     expect(screen.getByRole('button', { name: '地图' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.queryByRole('textbox', { name: '搜索主题' })).toBeNull();
+    expect(screen.queryByRole('textbox', { name: '搜索主题和资料' })).toBeNull();
     expect(screen.queryByRole('button', { name: /^排序/ })).toBeNull();
     expect(screen.queryByRole('group', { name: '按状态筛选' })).toBeNull();
     const map = screen.getByTestId('knowledge-map');
@@ -495,7 +493,7 @@ describe('地图视图', () => {
     expect(map).toHaveAttribute('data-embedded', 'true');
     expect(screen.queryByRole('region', { name: '全部主题' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '地图里的书' }));
-    expect(handlers.onOpenBook).toHaveBeenCalledWith('b1', 'materials');
+    expect(handlers.onOpenBook).toHaveBeenCalledWith('b1');
 
     fireEvent.click(screen.getByRole('button', { name: '地图' }));
     expect(screen.queryByTestId('knowledge-map')).toBeNull();
@@ -515,7 +513,7 @@ describe('多选', () => {
   const checkbox = (name: string, scope: HTMLElement = document.body) => within(scope).getByRole('checkbox', { name });
   const bar = () => screen.queryByRole('toolbar', { name: '所选主题操作' });
   const isChecked = (name: string, scope?: HTMLElement) => checkbox(name, scope).getAttribute('aria-checked');
-  const search = () => screen.getByRole('textbox', { name: '搜索主题' });
+  const search = () => screen.getByRole('textbox', { name: '搜索主题和资料' });
 
   describe('文件夹', () => {
     it('卡片勾选框切换选中；有选中时点文件夹是切换不打开', () => {
@@ -632,7 +630,7 @@ describe('多选', () => {
       expect(within(dialog).getByText('删除 2 个主题？')).toBeInTheDocument();
       expect(within(within(dialog).getByRole('list', { name: '要删除的主题' })).getAllByRole('listitem').map(li => li.textContent)).toEqual(['研究一', '待办']);
       // 稿二只在正文里引用两者、不属于任何主题，不删不计
-      expect(dialog).toHaveTextContent('归属它的 1 篇总结、概念、实体会一起删除。里面的 3 份资料不会删，只是不再属于这些主题，其中 3 份会回到未归类。');
+      expect(dialog).toHaveTextContent('归属它的 1 篇总结、概念、实体会一起删除。里面的 3 份资料不会删，只是不再属于这些主题，其中 3 份会放进「待整理」。');
 
       fireEvent.click(within(dialog).getByRole('button', { name: '删除主题' }));
       await waitFor(() => expect(state.wiki.deleteFile).toHaveBeenCalledTimes(3));
@@ -651,13 +649,13 @@ describe('多选', () => {
       expect(state.files.get('输出/稿一.md')!.text).toBe(draft('研究一'));
     });
 
-    it('批量删除计数：这批主题的资料全部回到未归类；弹窗取消后选择与操作条保留', async () => {
+    it('批量删除计数：这批主题的资料全部放进「待整理」；弹窗取消后选择与操作条保留', async () => {
       renderPage();
       fireEvent.click(checkbox('选择：研究一'));
       fireEvent.click(checkbox('选择：研究二'));
       fireEvent.click(within(bar()!).getByRole('button', { name: '删除' }));
       const dialog = await screen.findByRole('alertdialog');
-      expect(dialog).toHaveTextContent('里面的 2 份资料不会删，只是不再属于这些主题，其中 2 份会回到未归类。');
+      expect(dialog).toHaveTextContent('里面的 2 份资料不会删，只是不再属于这些主题，其中 2 份会放进「待整理」。');
       fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
       await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
       expect(state.wiki.deleteFile).not.toHaveBeenCalled();

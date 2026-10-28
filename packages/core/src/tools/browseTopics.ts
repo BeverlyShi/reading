@@ -32,6 +32,9 @@ import { ownedByTopic, pickNamed, stripCode, topicOwnerText, unmatchedText, wiki
 import { toPlainText } from './plainText.js';
 import { listTier, paginateText, truncateList } from './truncate.js';
 import { topicMap } from './topicMap.js';
+import {
+  formatClock, transcriptDurationMs, transcriptPendingNote, transcriptStatus, withTranscribeStates, TRANSCRIPT_STATUS_LABEL,
+} from './transcript.js';
 import { WIKI_LINK_INNER, wikiLinkText } from '../wikiMarkup.js';
 import { parseIndentedModuleFence } from '../wikiModuleFence.js';
 import {
@@ -57,18 +60,18 @@ const SUMMARY_MAX = 80;
 /** 少于这个字数的 query 拒绝：一个字的子串会把整库都命中，答案等于没答 */
 const MIN_QUERY_CHARS = 2;
 
-/** 未归类那一档：不属于任何主题的那些资料，用字面值传 */
-const UNCATEGORIZED = '未归类';
-/** 未归类的英文显示名；入参 Unsorted / Uncategorized（不分大小写）也认 */
-const UNCATEGORIZED_EN = 'Unsorted';
+/** 「待整理」那一档：还没放进主题的那些资料（app 里侧栏「待整理」那张列表），用字面值传 */
+const UNCATEGORIZED = '待整理';
+/** 「待整理」的英文显示名；入参旧名「未归类」与 To sort / Unsorted / Uncategorized（不分大小写）也认 */
+const UNCATEGORIZED_EN = 'To sort';
 
-/** topic 入参是不是「未归类」 */
+/** topic 入参是不是「待整理」 */
 function isUncategorized(name: string): boolean {
   const text = name.trim();
-  return text === UNCATEGORIZED || ['unsorted', 'uncategorized'].includes(text.toLowerCase());
+  return text === UNCATEGORIZED || ['未归类', 'to sort', 'unsorted', 'uncategorized'].includes(text.toLowerCase());
 }
 
-/** 主题名的显示：内部一律用中文值，只有「未归类」按界面语言换说法 */
+/** 主题名的显示：内部一律用中文值，只有「待整理」按界面语言换说法 */
 const topicLabel = (name: string, lang: McpUiLanguage) =>
   (name === UNCATEGORIZED ? pick(lang, { zh: UNCATEGORIZED, en: UNCATEGORIZED_EN }) : name);
 
@@ -147,8 +150,7 @@ const BOOK_TYPE_LABEL: Record<string, Bilingual> = {
   pdf: { zh: 'PDF', en: 'PDF' },
 };
 
-/** 资料的两种读不到正文的状态 */
-const TRANSCRIBING: Bilingual = { zh: '转写中', en: 'Transcribing' };
+/** 资料读不到正文的状态（音视频的四种转写状态见 tools/transcript） */
 const NO_RAW_TEXT: Bilingual = { zh: '无可读原文', en: 'No readable text' };
 
 /** 并列项的分隔：中文顿号，英文逗号 */
@@ -166,8 +168,8 @@ const bookTypeLabel = (book: McpBook, lang: McpUiLanguage) => {
   return label ? pick(lang, label) : book.format;
 };
 
-/** 转写类的书没落转写句 = 还在转写，读不到正文（同书架卡片「待解析」的口径） */
-const isTranscribing = (book: McpBook) => book.format === 'transcript' && !book.transcriptReady;
+/** 音视频还没有文字稿（转写中 / 转写失败 / 未转写）：读不到正文，也不进原文搜索 */
+const transcriptPending = (book: McpBook) => book.format === 'transcript' && !book.transcriptReady;
 
 /** 页头值 → 对外文案（manage_topics 的出参也用它，三态只翻译一遍） */
 export const topicStatusLabel = (raw?: string, lang: McpUiLanguage = 'zh') => {
@@ -335,7 +337,7 @@ interface TopicWorld {
 
 async function loadWorld(deps: McpToolDeps): Promise<TopicWorld> {
   const [books, topics, pages] = await Promise.all([
-    deps.listBooks(),
+    deps.listBooks().then(list => withTranscribeStates(list, deps)),
     deps.listTopics(),
     deps.listWikiPages ? deps.listWikiPages() : Promise.resolve(null),
   ]);
@@ -638,12 +640,13 @@ async function pageItems(pages: readonly McpWikiPage[], deps: McpToolDeps, detai
 
 /** 一份原文的清单行头（list 与 list(topic) 共用） */
 function bookHead(book: McpBook, lang: McpUiLanguage): Record<string, unknown> {
+  const status = transcriptStatus(book);
   return {
     kind: '原文',
     title: book.title,
     short_id: bookShortId(book.id),
     type: bookTypeLabel(book, lang),
-    ...(isTranscribing(book) ? { status: pick(lang, TRANSCRIBING) } : {}),
+    ...(status && status !== 'ready' ? { status: pick(lang, TRANSCRIPT_STATUS_LABEL[status]) } : {}),
   };
 }
 
@@ -1087,8 +1090,8 @@ async function search(
   // 原文：扫 content_raw 的纯文本，片段带字符偏移（与 read 读正文的偏移同一把尺子）
   if (!kind || kind === '原文') {
     for (const book of scope ? scope.books : books) {
-      if (isTranscribing(book)) continue;
-      const { text } = await bookPlainText(book.id, deps);
+      if (transcriptPending(book)) continue;
+      const { text } = await bookPlainText(book.id, deps, lang);
       const matched = matchText(text, terms, true);
       if (matched) {
         hits.push({
@@ -1213,7 +1216,7 @@ function topicHasNoBody(name: string, lang: McpUiLanguage): McpToolError {
 }
 
 /** 原文的短 ID / 完整 id 前缀直接认（`b_` 可省）；认不出返回 null，交给按标题匹配 */
-function bookById(ref: string, books: readonly McpBook[], lang: McpUiLanguage): McpBook | null {
+export function bookById(ref: string, books: readonly McpBook[], lang: McpUiLanguage): McpBook | null {
   const needle = ref.trim().replace(/^b_/i, '').toLowerCase();
   if (!/^[a-z0-9-]{4,}$/i.test(needle)) return null;
   const byId = books.filter(book => book.id.toLowerCase().startsWith(needle));
@@ -1302,8 +1305,12 @@ async function pickTarget(
 }
 
 /** 原文的纯文本：content_raw / 转写；都没有（EPUB）就用切好的章节拼，带上目录 */
-async function bookPlainText(bookId: string, deps: McpToolDeps): Promise<{ text: string; toc?: BookToc[] }> {
-  const raw = toPlainText(await deps.getBookRawText(bookId));
+async function bookPlainText(
+  bookId: string,
+  deps: McpToolDeps,
+  lang: McpUiLanguage,
+): Promise<{ text: string; toc?: BookToc[] }> {
+  const raw = toPlainText(await deps.getBookRawText(bookId, lang));
   if (raw || !deps.listBookChapters) return { text: raw };
   const chapters = await deps.listBookChapters(bookId).catch(() => []);
   if (chapters.length === 0) return { text: '' };
@@ -1327,19 +1334,12 @@ async function readBook(
     ...(book.sourceUrl ? { source_url: book.sourceUrl } : {}),
   };
 
-  if (isTranscribing(book)) {
-    return {
-      ...head,
-      status: pick(lang, TRANSCRIBING),
-      note: pick(lang, {
-        zh: '这份还在转写中，现在读不到正文。如实告诉用户等转写完成后再试，不要编内容。',
-        en: 'This one is still being transcribed, so its text cannot be read yet. Tell the user plainly to try again '
-          + 'after transcription finishes; do not make up content.',
-      }),
-    };
+  const media = transcriptStatus(book);
+  if (media && media !== 'ready') {
+    return { ...head, status: pick(lang, TRANSCRIPT_STATUS_LABEL[media]), note: transcriptPendingNote(media, lang) };
   }
 
-  const { text, toc } = await bookPlainText(book.id, deps);
+  const { text, toc } = await bookPlainText(book.id, deps, lang);
   if (!text) {
     return {
       ...head,
@@ -1358,6 +1358,7 @@ async function readBook(
     { maxChars: RAW_DEFAULT_CHARS, cap: RAW_MAX_CHARS },
     lang,
   );
+  if (media) return { ...(await transcriptHead(book, head, deps, lang)), ...page, note: transcriptReadNote(page.note, lang) };
   if (!toc) return { ...head, ...page };
   // 按章节拼出来的正文（EPUB）：带上目录，读某一章把它的 offset 原样填回来
   const tocNote = pick(lang, {
@@ -1365,6 +1366,32 @@ async function readBook(
     en: 'This book is stored by chapter; toc is its table of contents: where each chapter starts in the text (offset) and how long it is (chars). To read a chapter, call again with its offset.',
   });
   return { ...head, toc, ...page, note: [tocNote, page.note].filter(Boolean).join(pick(lang, { zh: '', en: ' ' })) };
+}
+
+/** 已转写的音视频：行头带上状态与时长（最后一句的结束时间；宿主给不了逐句转写就不报时长） */
+async function transcriptHead(
+  book: McpBook,
+  head: Record<string, unknown>,
+  deps: McpToolDeps,
+  lang: McpUiLanguage,
+): Promise<Record<string, unknown>> {
+  const segments = deps.listTranscriptSegments ? await deps.listTranscriptSegments(book.id).catch(() => []) : [];
+  const duration = transcriptDurationMs(segments);
+  return {
+    ...head,
+    status: pick(lang, TRANSCRIPT_STATUS_LABEL.ready),
+    ...(duration > 0 ? { duration: formatClock(duration) } : {}),
+  };
+}
+
+/** 文字稿的读法提示，接在分页提示前面 */
+function transcriptReadNote(pageNote: string | undefined, lang: McpUiLanguage): string {
+  const tip = pick(lang, {
+    zh: '这是音视频的文字稿，一句一行带时间点；时间点可用于引用；读长文字稿用 offset 分页。',
+    en: 'This is the transcript of an audio / video, one sentence per line with its timestamp; timestamps can be used for '
+      + 'citations; page through a long transcript with offset.',
+  });
+  return [tip, pageNote].filter(Boolean).join(pick(lang, { zh: '', en: ' ' }));
 }
 
 /** 「谁引用了它」最多列几条 */

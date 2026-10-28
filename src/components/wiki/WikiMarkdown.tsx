@@ -35,6 +35,8 @@ import { BookCitationMark } from './BookCitationMark';
 import { openFeedItemTab } from '@/stores/feedTabRequestStore';
 import type { WikiPageType } from '@/services/wiki/wikiIndex';
 import { MODULE_FENCE_LANG } from '@reading/core/wikiModuleFence';
+import { PHOTO_FENCE_LANG, parsePhotoFence, type PhotoModuleAttrs } from '@reading/core/wikiPhotoFence';
+import { PhotoModuleView } from '@/components/photos/PhotoModuleView';
 // 顶层 katex 是 0.18（内部类名全带 katex- 前缀），rehype-katex 7 自带的是 0.16，两者 markup
 // 与样式对不上。别名固定指向 rehype-katex 实际解析到的那一份 CSS，见 vite/vitest config。
 import 'katex-rehype.css';
@@ -49,6 +51,16 @@ function moduleTitleOf(meta: unknown): string {
   } catch {
     return '';
   }
+}
+
+/** 照片模块的代码块（信息串在 data.meta、块体是文字子节点）→ 属性；拼回围栏原样解析，坏块返回 null */
+function photoAttrsOfCode(code: { data?: { meta?: unknown }; children?: unknown[] }): PhotoModuleAttrs | null {
+  const meta = typeof code.data?.meta === 'string' ? code.data.meta : '';
+  const text = (code.children ?? [])
+    .map(child => (child && typeof child === 'object' && 'value' in child && typeof child.value === 'string' ? child.value : ''))
+    .join('')
+    .replace(/\n$/, '');
+  return parsePhotoFence(`\`\`\`${PHOTO_FENCE_LANG}${meta ? ` ${meta}` : ''}\n${text}\n\`\`\``);
 }
 
 /** 只读视图里的自定义模块：不跑代码、不露源码，只画一张小卡说明这里有个模块 */
@@ -198,6 +210,10 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
             const lang = code?.type === 'element' ? code.properties.className : undefined;
             if (Array.isArray(lang) && lang.includes(`language-${MODULE_FENCE_LANG}`)) {
               return <ModuleCard title={moduleTitleOf((code as { data?: { meta?: unknown } }).data?.meta)} />;
+            }
+            if (Array.isArray(lang) && lang.includes(`language-${PHOTO_FENCE_LANG}`)) {
+              const attrs = photoAttrsOfCode(code as { data?: { meta?: unknown }; children?: unknown[] });
+              if (attrs) return <PhotoModuleView attrs={attrs} readOnly onOpenAlbum={onOpenBook ? bookId => onOpenBook(bookId) : undefined} />;
             }
             return (
               <pre className="not-prose my-3 overflow-x-auto rounded-lg border border-border-soft bg-foreground/[0.04] px-3 py-2.5 text-xs leading-prose text-fg-2 font-mono [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-inherit">

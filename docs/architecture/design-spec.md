@@ -189,7 +189,7 @@ shadcn 底座里的 `shadow-sm / md / lg` 保留。不写 `shadow-[…]` 任意�
 5. ts / tsx 里写死 `#hex` / `rgb()` / `rgba()` 色值。
 6. 用了 Tailwind 调色板类（`red-500` 之类）。
 7. 用了透明度灰：`text-foreground/数字`、`text-muted-foreground/数字`、`border-border/数字`、`bg-muted/数字`。
-8. 圆角任意值 `rounded-[Npx]`。
+8. 圆角任意值 `rounded-[Npx]`，以及裸 `rounded`（它等于 10px，写明档位）。
 
 例外：命中行或上一行写 `design-token-exception: 原因`；或进测试里的文件级名单（写明放行哪些规则、为什么，尽量少）。
 守门测试只拦「档外」；「档内但用错地方」（比如面板标题用了 16）拦不住，新界面写完要对照 §2–§4 自查。

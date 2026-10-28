@@ -1,5 +1,5 @@
 /**
- * AppSidebar.test.tsx — 左侧主导航：三个一级项（概览 / 订阅 / 主题）、「置顶主题」一节（「+」新建、「待归类」、
+ * AppSidebar.test.tsx — 左侧主导航：三个一级项（概览 / 订阅 / 主题）、「待整理」一行、「置顶主题」一节（「+」新建、
  * 固定主题的点击 / 取消 / 拖入 / 排序 / 种子）、高亮规则、红点与折叠态降级、语言切换。
  *
  * wiki 两个 store、bookStore 与 inboxStore 全部 mock 成纯数据；固定主题用真 store（它就是 localStorage 偏好），
@@ -66,16 +66,16 @@ const handlers = {
   openFeeds: vi.fn(),
   openTopicsHome: vi.fn(),
   openTopic: vi.fn(),
-  openUnclassified: vi.fn(),
+  openTriage: vi.fn(),
   newTopic: vi.fn(),
   openSettings: vi.fn(),
 };
 
 function renderSidebar({
-  activeTab = 'home', open = true, topicsHomeActive = false, materialsActive = false, unclassifiedActive = false,
+  activeTab = 'home', open = true, topicsHomeActive = false, triageActive = false,
   currentRel = null,
 }: {
-  activeTab?: TabKey; open?: boolean; topicsHomeActive?: boolean; materialsActive?: boolean; unclassifiedActive?: boolean;
+  activeTab?: TabKey; open?: boolean; topicsHomeActive?: boolean; triageActive?: boolean;
   currentRel?: string | null;
 } = {}) {
   return render(
@@ -83,14 +83,13 @@ function renderSidebar({
       <AppSidebar
         activeTab={activeTab}
         topicsHomeActive={topicsHomeActive}
-        materialsActive={materialsActive}
-        unclassifiedActive={unclassifiedActive}
+        triageActive={triageActive}
         currentRel={currentRel}
         onOpenOverview={handlers.openOverview}
         onOpenFeeds={handlers.openFeeds}
         onOpenTopicsHome={handlers.openTopicsHome}
         onOpenTopic={handlers.openTopic}
-        onOpenUnclassified={handlers.openUnclassified}
+        onOpenTriage={handlers.openTriage}
         onNewTopic={handlers.newTopic}
         onOpenSettings={handlers.openSettings}
       />
@@ -99,7 +98,7 @@ function renderSidebar({
 }
 
 const mainButton = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
-const inboxButton = () => screen.queryByRole('button', { name: /^待归类/ });
+const inboxButton = () => screen.queryByRole('button', { name: /^待整理/ });
 const pinButton = (title: string) => screen.getByRole('button', { name: title });
 const pinRow = (title: string) => document.querySelector<HTMLElement>(`[data-pin="${rel(title)}"]`)!;
 const pinSection = () => screen.getByTestId('pinned-section');
@@ -170,40 +169,36 @@ describe('「置顶主题」一节', () => {
     expect(handlers.newTopic).toHaveBeenCalledOnce();
   });
 
-  it('有没放进任何主题的资料才出「待归类」，排在置顶主题前面，点了进未归类', () => {
+  it('「待整理」单独一行排在「置顶主题」一节上面，空着也在，点了进待整理列表', () => {
     state.books = [book('in-topic', 1), book('loose', 1)];
     useTopicPinsStore.setState({ pins: { '/wiki': [rel('乙')] } });
     renderSidebar();
 
-    const list = screen.getByTestId('pinned-topic-list');
-    expect(list.firstElementChild).toBe(inboxButton());
-    expect(screen.queryByRole('img', { name: '待归类里有未读资料' })).not.toBeInTheDocument();
+    const section = screen.getByTestId('pinned-section');
+    expect(section).not.toContainElement(inboxButton());
+    expect(inboxButton()!.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole('img', { name: '待整理里有没看过的资料' })).not.toBeInTheDocument();
     fireEvent.click(inboxButton()!);
-    expect(handlers.openUnclassified).toHaveBeenCalledOnce();
+    expect(handlers.openTriage).toHaveBeenCalledOnce();
   });
 
-  it('资料都在主题里时没有「待归类」', () => {
+  it('资料都在主题里时「待整理」照样在，只是没红点', () => {
     state.books = [book('in-topic', null)];
     renderSidebar();
-    expect(inboxButton()).not.toBeInTheDocument();
+    expect(inboxButton()).toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: '待整理里有没看过的资料' })).not.toBeInTheDocument();
   });
 
-  it('待归类里有没打开过的资料时亮红点；书库或索引没就绪时不出这一行，重建索引期间照常显示', () => {
+  it('待整理里有没打开过的资料时亮红点；书库没就绪时不亮', () => {
     state.books = [book('loose', null)];
     const { unmount } = renderSidebar();
-    expect(screen.getByRole('img', { name: '待归类里有未读资料' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: '待整理里有没看过的资料' })).toBeInTheDocument();
     unmount();
 
     state.booksLoaded = false;
-    const second = renderSidebar();
-    expect(inboxButton()).not.toBeInTheDocument();
-    second.unmount();
-
-    // 已建过的索引在重建期间沿用：这一行不消失，下面的置顶主题不跟着跳
-    state.booksLoaded = true;
-    state.loading = true;
     renderSidebar();
     expect(inboxButton()).toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: '待整理里有没看过的资料' })).not.toBeInTheDocument();
   });
 });
 
@@ -335,14 +330,11 @@ describe('高亮', () => {
     expect(pinButton('甲')).toHaveAttribute('aria-current', 'page');
   });
 
-  it('资料表筛的是未归类时亮「待归类」，否则亮「主题」', () => {
-    const { unmount } = renderSidebar({ activeTab: 'questions', materialsActive: true, unclassifiedActive: true });
+  it('停在待整理列表上亮「待整理」，不亮「概览」', () => {
+    state.books = [book('loose', 1)];
+    renderSidebar({ activeTab: 'home', triageActive: true });
     expect(current()).toHaveLength(1);
     expect(inboxButton()).toHaveAttribute('aria-current', 'page');
-    unmount();
-    renderSidebar({ activeTab: 'questions', materialsActive: true });
-    expect(current()).toHaveLength(1);
-    expect(mainButton('主题')).toHaveAttribute('aria-current', 'page');
   });
 });
 

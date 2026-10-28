@@ -79,6 +79,26 @@ describe('extractLinks', () => {
   });
 });
 
+describe('照片模块算引用', () => {
+  it('reading-photos 围栏里的照片集记作 book:<id>，与已有链接去重；坏块与代码块里举例的不算', () => {
+    const block = (album: string) => `\`\`\`reading-photos {"version":1}\n{"album":"${album}","since":0,"photos":["p1"],"groups":null,"keep":[]}\n\`\`\``;
+    const body = [
+      '先看 [[book:alb1]]。',
+      '',
+      block('alb1'),
+      '',
+      block('alb2'),
+      '',
+      '```reading-photos {"version":1}\n{"album":5}\n```',
+      '',
+      '````md',
+      block('alb3'),
+      '````',
+    ].join('\n');
+    expect(extractLinks(body)).toEqual(['book:alb1', 'book:alb2']);
+  });
+});
+
 describe('stripCode', () => {
   it('保留非代码行的原文', () => {
     expect(stripCode('a\n```\nb\n```\nc')).toBe('a\n\n\n\nc');

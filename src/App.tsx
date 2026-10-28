@@ -4,8 +4,8 @@ import './App.css';
 import { ReaderFocusPage } from './pages/ReaderFocusPage';
 import { WikiPage } from './pages/WikiPage';
 import { QuestionsPage } from './pages/QuestionsPage';
+import { TriagePage } from './pages/TriagePage';
 import { WorkbenchHomePage } from './pages/WorkbenchHomePage';
-import { MaterialsPage } from './pages/MaterialsPage';
 import { InboxPage } from './pages/InboxPage';
 import { OutputDocPage } from './pages/OutputDocPage';
 import { useNavigationStack } from './hooks/useNavigationStack';
@@ -16,9 +16,7 @@ import { useKnowledgeTopicMigration } from './hooks/useKnowledgeTopicMigration';
 import { useRelationsMigration } from './hooks/useRelationsMigration';
 import { useBookStore } from './stores/bookStore';
 import { useInboxStore, type FeedView } from './stores/inboxStore';
-import { useMaterialsViewStore } from './stores/materialsViewStore';
 import { useTopicsHomeRequestStore } from './stores/topicsHomeRequestStore';
-import { UNCLASSIFIED } from './services/library/materialsFilter';
 import { digestDateOfRel, openDigestDateTab, showFeedList, useFeedTabRequestStore } from './stores/feedTabRequestStore';
 import { feedsInScope, type FeedScope } from './services/feed/feedTable';
 import { dateStart } from './services/digest/digestFile';
@@ -47,27 +45,28 @@ import { publishAppView } from '@/services/appContextService';
 import { isOutputRel } from '@/services/output/outputService';
 import { outputTopicRels } from '@/services/topics/topicStats';
 import { useTopicTabRequestStore } from '@/stores/topicTabRequestStore';
+import { useOpenBookRequestStore } from '@/stores/openBookRequestStore';
 import { recordRecent } from '@/services/recent/recentStore';
 import { enterReading } from '@/services/library/enterReading';
 import { confirmDialog } from '@/lib/nativeDialog';
 import { topicOf, type ReaderFrom } from '@/types/navigation';
-import { toast } from 'sonner';
 import { syncUiLanguageFromDb } from '@/i18n';
 
 // 左侧主导航（概览 / 订阅 / 主题），wiki 页面可从主题和原文阅读器打开。
-// 三个 tab 视图：概览（home）、主题首页（questions）、订阅（feeds）；资料表挂在主题首页下面（右上角「资料」与侧栏「待归类」进）。
+// 三个 tab 视图：概览（home）、主题首页（questions）、订阅（feeds）。没有跨主题的资料表：资料都该在主题里，
+// 还没放进主题的在「待整理」列表（侧栏「待整理」与概览的提醒进），一条条放进主题处理掉。
 // 订阅的两个下级屏仍是独立的 view（见下）。
 // 详情页（原文阅读壳 / wiki 页 / 输出文档）同样走导航栈，返回回来时那一屏。
 type AppView =
   // tab 主视图
   | { page: 'tab'; tab: TabKey }
-  // 资料列表：一张表，未归类是主题筛选里的一项（见 MaterialsPage）
-  | { page: 'materials' }
   // 原文阅读壳：主题工作区接不住的原文（未归类 / 转写稿 / 窄屏）在这儿读，长相同主题页（见 ReaderFocusPage）。
   // 归了主题的原文不进这一屏，落到主题页里开它的标签（wiki 那一项的 openBook）。
   // from = 从哪个资料列表、或哪个主题页进来（面包屑第二段与返回都用它），缺省按这本书归没归主题兜底。
   // locate = 一次性的待跳转位置（wiki 正文里点书角标带过来的 `?pos=`），阅读器跳完就把它从这一屏抹掉。
   | { page: 'reader'; bookId: string; from?: ReaderFrom; locate?: string }
+  // 待整理：还没放进主题的资料列表（见 TriagePage）
+  | { page: 'triage' }
   // 订阅条目：临时 Book 喂 ArticleReader，条目本身不在库里（见 FeedItemReaderPane）。
   | { page: 'feedItem'; itemId: string }
   // wiki 区域 · 批1：自选磁盘目录里的一页 markdown（rel = 相对 wiki 根的路径）。
@@ -118,7 +117,6 @@ function App() {
   };
   const view = nav.current;
   const wikiRoot = useWikiStore(s => s.root);
-  const materialsTopics = useMaterialsViewStore(s => s.topics);
   const [apiSettingsOpen, setApiSettingsOpen] = useState(false);
   // 侧栏开合只听用户的（折叠钮 / ⌘B），任何页面都不自动折起；偏好落 localStorage
   const [sidebarOpen, setSidebarOpen] = useState(readSidebarOpen);
@@ -205,21 +203,17 @@ function App() {
   }, [view.page, t]);
 
   // 所有「打开一份资料」的入口：归了主题的落到那个主题页的专注态（整屏阅读），开 / 切到它的原文标签；
-  // 主题工作区接不住的（未归类、转写稿、窄屏没有标签页）进原文阅读壳。
+  // 主题工作区接不住的（未归类、窄屏没有标签页）进原文阅读壳；音视频也落进主题标签（标签里就是播放器 + 文字稿）。
   // 落哪个主题：从某个主题页进来的就是那一个，否则取这本书所在的第一个主题。
-  // transcript 未转写完成时无正文可读，沿用旧内容库的提示，不进空阅读器。
+  // 音视频未转写也照样能开：能播放，文字稿区和文档头给「提取文字」。
   // 已经停在那个主题页 / 阅读壳里 = 原地换参（replace，不入栈），返回仍回来时那一屏。
   // position = wiki 正文里点书角标带过来的原文位置，交给阅读器跳一次。
   const openBookFromSidebar = useCallback(async (bookId: string, from?: ReaderFrom, position?: string) => {
     const book = useBookStore.getState().books.find(b => b.id === bookId);
     if (!book) return;
-    // 点了就算读过（未读红点消失），即便转写没完成、这次进不去阅读器
+    // 点了就算读过（未读红点消失）
     enterReading(bookId);
-    if (book.format === 'transcript' && !book.transcriptReady) {
-      toast(t('transcriptNotReady'));
-      return;
-    }
-    const topic = book.format === 'transcript' || !isWide() ? null
+    const topic = !isWide() ? null
       : topicOf(from) ?? buildBookTopicIndex(useWikiIndexStore.getState().index).get(bookId)?.[0] ?? null;
     if (topic) {
       const same = view.page === 'wiki' && view.rel === topic;
@@ -234,6 +228,14 @@ function App() {
     const next = { page: 'reader', bookId, from, locate: position } as const;
     if (view.page === 'reader') nav.replace(next); else nav.push(next);
   }, [nav, view, confirmLeave]);
+
+  // 不在页面树里的发起方（全局 toast 的「打开」）递来的打开请求：走同一个入口，处理完清掉
+  const openBookRequest = useOpenBookRequestStore(s => s.request);
+  useEffect(() => {
+    if (!openBookRequest) return;
+    useOpenBookRequestStore.getState().clear();
+    void openBookFromSidebar(openBookRequest.bookId);
+  }, [openBookRequest, openBookFromSidebar]);
 
   // 主题页处理完「打开这本书」就把它从这一屏抹掉（直接换栈顶，不再记一次「最近」）：
   // 否则返回再进来、或主题页重挂，同一本书又会被打开一次。
@@ -336,13 +338,10 @@ function App() {
     nav.push(target);
   }, [nav, view, confirmLeave]);
 
-  // 侧栏「待归类」：资料表筛到未归类（清掉别的筛选），挂在主题首页下面
-  const openUnclassified = useCallback(async () => {
-    const materials = useMaterialsViewStore.getState();
-    materials.setQuery('');
-    materials.setFormats([]);
-    materials.setTopics([UNCLASSIFIED]);
-    await jumpFromHome('questions', { page: 'materials' });
+
+  // 侧栏「待整理」、概览的待整理提醒：进待整理列表（挂在概览下面）
+  const openTriage = useCallback(async () => {
+    await jumpFromHome('home', { page: 'triage' });
   }, [jumpFromHome]);
 
   // 侧栏「置顶主题」旁的「+」：回主题首页并请它开新建主题弹窗
@@ -416,12 +415,6 @@ function App() {
     if (topic && !(below?.page === 'wiki' && below.rel === topic)) nav.replace({ page: 'wiki', rel: topic });
     else nav.back();
   }, [nav, view]);
-  // 稳定引用：书库把它当 prop 收下（每渲染换一个新函数会让下游 effect 反复重跑）
-  const openImport = useCallback(() => {
-    setImportTopic(null);
-    setImportUrl(undefined);
-    setImportOpen(true);
-  }, []);
   const openImportForTopic = useCallback((rel: string, folderId: string | null) => {
     const root = useWikiStore.getState().root;
     if (!root) return;
@@ -452,15 +445,14 @@ function App() {
           <AppSidebar
             activeTab={activeTab}
             topicsHomeActive={view.page === 'tab' && view.tab === 'questions'}
-            // 原文阅读壳：从主题页进来亮那个主题，否则算在资料表上
-            materialsActive={view.page === 'materials' || (view.page === 'reader' && !topicOf(view.from))}
-            unclassifiedActive={materialsTopics.length === 1 && materialsTopics[0] === UNCLASSIFIED}
+            // 从待整理列表进的阅读壳也算停在待整理上
+            triageActive={view.page === 'triage' || (view.page === 'reader' && view.from === 'triage')}
             currentRel={view.page === 'wiki' ? view.rel : view.page === 'reader' ? topicOf(view.from) : null}
             onOpenOverview={() => void resetToTab('home')}
             onOpenFeeds={() => void openFeedsFromSidebar({ kind: 'all' }, 'stream')}
             onOpenTopicsHome={() => void resetToTab('questions')}
             onOpenTopic={rel => void jumpFromHome('questions', { page: 'wiki', rel })}
-            onOpenUnclassified={() => void openUnclassified()}
+            onOpenTriage={() => void openTriage()}
             onNewTopic={() => void newTopicFromSidebar()}
             onOpenSettings={() => setApiSettingsOpen(true)}
           />
@@ -473,8 +465,8 @@ function App() {
                 from={view.from}
                 onBack={backFromReader}
                 onOpenTopicsHome={() => void resetToTab('questions')}
-                onOpenMaterials={() => void jumpFromHome('questions', { page: 'materials' })}
                 onOpenTopic={rel => void jumpFromHome('questions', { page: 'wiki', rel })}
+                onOpenTriage={() => void openTriage()}
               />
             )}
             <div id="app-page-panel" className="flex-1 min-h-0 overflow-hidden">
@@ -483,24 +475,18 @@ function App() {
                   onOpenPage={rel => void openWikiPage(rel)}
                   onOpenBook={bookId => void openBookFromSidebar(bookId)}
                   onOpenTopic={rel => void jumpFromHome('home', { page: 'wiki', rel })}
-                  onOpenUnclassified={() => void openUnclassified()}
+                  onOpenTriage={() => void openTriage()}
                   onShowFeedDay={date => void showFeedDay(date)}
                 />
               )}
               {view.page === 'tab' && view.tab === 'questions' && (
                 <QuestionsPage
                   onOpenPage={rel => void openWikiPage(rel)}
-                  onOpenBook={(bookId, from) => void openBookFromSidebar(bookId, from)}
-                  onOpenMaterials={() => void jumpFromHome('questions', { page: 'materials' })}
+                  onOpenBook={bookId => void openBookFromSidebar(bookId)}
                 />
               )}
-              {/* 资料列表：搜索、筛选、排序存在 materialsViewStore，进阅读器再返回时还在 */}
-              {view.page === 'materials' && (
-                <MaterialsPage
-                  onOpenTopicsHome={() => void resetToTab('questions')}
-                  onOpenBook={bookId => void openBookFromSidebar(bookId, 'materials')}
-                  onImport={openImport}
-                />
+              {view.page === 'triage' && (
+                <TriagePage onOpenBook={bookId => void openBookFromSidebar(bookId, 'triage')} />
               )}
               {/* 条目正文是订阅那一屏的下一级（筛选器在全局侧栏的订阅子树里）。 */}
               {((view.page === 'tab' && view.tab === 'feeds') || view.page === 'feedItem') && (
@@ -526,7 +512,8 @@ function App() {
                   locate={view.locate}
                   onLocated={clearReaderLocate}
                   onOpenTopic={rel => void jumpFromHome('questions', { page: 'wiki', rel })}
-                  onDeleted={() => void jumpFromHome('questions', { page: 'materials' })}
+                  onOpenBook={bookId => void openBookFromSidebar(bookId)}
+                  onDeleted={() => void resetToTab('questions')}
                   onBack={backFromReader}
                 />
               )}
@@ -566,6 +553,7 @@ function App() {
           open={importOpen}
           onOpenChange={setImportOpen}
           initialUrl={importUrl}
+          topicRel={importTopic?.rel}
           onImported={ids => {
             if (importTopic) {
               const id = ++topicImportSeq.current;

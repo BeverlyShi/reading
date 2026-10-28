@@ -1,6 +1,5 @@
 {
   "unsavedLeaveConfirm": "You have unsaved changes. Leave anyway?",
-  "transcriptNotReady": "You can read this once transcription finishes.",
   "common": {
     "ok": "OK",
     "cancel": "Cancel",
@@ -15,6 +14,7 @@
     "topics": "Topics",
     "workspace": "Workspace",
     "sources": "Sources",
+    "triage": "To sort",
     "reading": "Reading",
     "exitFocus": "Exit focus mode",
     "exitFocusTitle": "Exit focus mode (Esc)",

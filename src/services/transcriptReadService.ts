@@ -63,7 +63,49 @@ export function groupIntoBlocks(segments: TranscriptSegmentInput[]): TranscriptB
   return blocks;
 }
 
-export async function loadTranscriptBlocks(bookId: string): Promise<TranscriptBlock[]> {
+/** 文字稿里的一句：点了从这里播，正在播时浅灰底 */
+export interface TranscriptSentence {
+  idx: number;
+  startMs: number;
+  endMs: number;
+  text: string;
+}
+
+/** 文字稿的一段：段首时间点 + 说话人，段内逐句可点 */
+export interface TranscriptParagraph {
+  startMs: number;
+  endMs: number;
+  speakerId: number | null;
+  sentences: TranscriptSentence[];
+}
+
+/**
+ * 逐句转写 → 阅读页的段（句子保留，不拼接）。
+ * - 有说话人：同一说话人连续的句子合成一段；清洗分过自然段（paragraph 非空）的再按自然段断开。
+ * - 没说话人：按 paragraph 归段；paragraph 也为空（未清洗）则一句一段。
+ */
+export function groupIntoParagraphs(segments: TranscriptSegmentInput[]): TranscriptParagraph[] {
+  const out: TranscriptParagraph[] = [];
+  let curKey: string | null = null;
+  for (const s of segments) {
+    const spk = s.speakerId ?? null;
+    const para = s.paragraph != null ? `p${s.paragraph}` : spk != null ? 'p-' : `s${s.idx}`;
+    const key = `${spk ?? '-'}|${para}`;
+    const text = s.cleanText && s.cleanText.trim() ? s.cleanText : s.text;
+    const sentence = { idx: s.idx, startMs: s.startMs, endMs: s.endMs, text };
+    const last = out[out.length - 1];
+    if (last && key === curKey) {
+      last.sentences.push(sentence);
+      last.endMs = s.endMs;
+    } else {
+      out.push({ startMs: s.startMs, endMs: s.endMs, speakerId: spk, sentences: [sentence] });
+      curKey = key;
+    }
+  }
+  return out;
+}
+
+async function loadSegmentRows(bookId: string): Promise<TranscriptSegmentInput[]> {
   if (!isTauri()) return [];
   const db = await getDb();
   const rows = await db.select<
@@ -72,17 +114,23 @@ export async function loadTranscriptBlocks(bookId: string): Promise<TranscriptBl
     'SELECT idx, start_ms, end_ms, text, clean_text, paragraph, speaker_id FROM transcript_segments WHERE book_id = ? ORDER BY idx ASC',
     [bookId],
   );
-  return groupIntoBlocks(
-    rows.map(r => ({
-      idx: r.idx,
-      startMs: r.start_ms,
-      endMs: r.end_ms,
-      text: r.text,
-      cleanText: r.clean_text,
-      paragraph: r.paragraph,
-      speakerId: r.speaker_id,
-    })),
-  );
+  return rows.map(r => ({
+    idx: r.idx,
+    startMs: r.start_ms,
+    endMs: r.end_ms,
+    text: r.text,
+    cleanText: r.clean_text,
+    paragraph: r.paragraph,
+    speakerId: r.speaker_id,
+  }));
+}
+
+export async function loadTranscriptParagraphs(bookId: string): Promise<TranscriptParagraph[]> {
+  return groupIntoParagraphs(await loadSegmentRows(bookId));
+}
+
+export async function loadTranscriptBlocks(bookId: string): Promise<TranscriptBlock[]> {
+  return groupIntoBlocks(await loadSegmentRows(bookId));
 }
 
 /**
@@ -132,4 +180,31 @@ export function formatTimecode(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
   const m = Math.floor(s / 60);
   return `${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+
+/** 毫秒 → 播放器时间：不足一小时 m:ss，否则 h:mm:ss */
+export function formatClock(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = String(s % 60).padStart(2, '0');
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+}
+
+/** 简介里的时间点（`04:25` / `1:02:10`）切成「文字 / 时间点」片段，时间点可点跳播 */
+export type IntroPiece = { text: string; ms?: number };
+
+export function splitTimecodes(text: string): IntroPiece[] {
+  const out: IntroPiece[] = [];
+  const re = /(?<![\d:])(?:(\d{1,2}):)?([0-5]?\d):([0-5]\d)(?![\d:])/g;
+  let last = 0;
+  for (const m of text.matchAll(re)) {
+    const at = m.index ?? 0;
+    if (at > last) out.push({ text: text.slice(last, at) });
+    const h = m[1] ? Number(m[1]) : 0;
+    out.push({ text: m[0], ms: ((h * 60 + Number(m[2])) * 60 + Number(m[3])) * 1000 });
+    last = at + m[0].length;
+  }
+  if (last < text.length) out.push({ text: text.slice(last) });
+  return out;
 }

@@ -51,6 +51,10 @@ const NOT_RUNNING: Record<string, string> = {
     'Reading app 未在运行，edit_page 用不了：写 wiki 文件、刷新索引与 git 提交都在 app 内完成。'
     + '请让用户打开 Reading app 后重试。'
     + READONLY_STILL_WORKS,
+  transcribe_media:
+    'Reading app 未在运行，transcribe_media 用不了：转写要由 app 在后台跑（读百炼 Key、抽音频、提交识别），'
+    + '这些都只能在 app 内完成。请让用户打开 Reading app 后重试。'
+    + READONLY_STILL_WORKS,
   check_feeds:
     'Reading app 未在运行，check_feeds 这一次没能让 app 去拉新。'
     + '请让用户打开 Reading app 后重试。'

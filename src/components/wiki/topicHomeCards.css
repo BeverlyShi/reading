@@ -1,0 +1,16 @@
+/* 主题首页分类卡：刚导入的那一行底色闪一下（从 muted 渐到透明） */
+
+.topic-home-flash {
+  animation: topic-home-flash 1.2s ease-out;
+}
+
+@keyframes topic-home-flash {
+  from { background-color: var(--muted); }
+  to { background-color: transparent; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .topic-home-flash {
+    animation: none;
+  }
+}

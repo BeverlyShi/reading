@@ -31,14 +31,6 @@ export function EpubReaderArea({ vm }: ReaderViewProps) {
       }}
       ref={vm.readerAreaRef}
     >
-      {/* Top progress bar */}
-      {location && !immersive && (
-        <div
-          className="absolute top-0 left-0 h-[2px] bg-primary/50 z-10 transition-all duration-300"
-          style={{ width: `${location.percentage}%` }}
-        />
-      )}
-
       {/* Error */}
       {vm.error && vm.coverPhase === 'done' && (
         <div className="absolute inset-0 flex items-center justify-center z-10">

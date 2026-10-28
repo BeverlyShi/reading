@@ -10,7 +10,7 @@
  *   （size-2.5 / size-3 / size-3.5 / size-4，或 size={10|12|14|16}）。尺寸由变量传入的放行。
  * - 颜色：ts / tsx 里不写 #hex、rgb()、rgba() 色值，一律走 App.css 的 token；不用 Tailwind 调色板类（red-500 之类）；
  *   不用透明度拼出来的灰（text-foreground/70、text-muted-foreground/60、border-border/50 → text-fg-2 / text-fg-4 / border-border-soft）。
- * - 圆角：只用 xs 4 / sm 6 / md 8 / lg 10 / xl 14 / 2xl 16 / full，不写 rounded-[Npx]；
+ * - 圆角：只用 xs 4 / sm 6 / md 8 / lg 10 / xl 14 / 2xl 16 / full，不写 rounded-[Npx]，也不写裸 rounded（它等于 10px）；
  *   min() / calc() / var() / inherit 表达式放行，1–2px 的小方块标记放行。
  *
  * 例外两种写法：
@@ -65,6 +65,12 @@ const RULES: Rule[] = [
     id: 'radius',
     name: '圆角任意值（用 rounded-xs / sm / md / lg / xl / 2xl / full）',
     re: /\brounded(?:-[a-z]{1,2})?-\[(?!min\(|calc\(|var\(|inherit|[12]px\])[^\]]*\]/g,
+    only: TS,
+  },
+  {
+    id: 'radius',
+    name: '裸 rounded 读的是 --radius（10px），写明档位（rounded-xs / sm / md / lg）',
+    re: /(?<![\w:/-])rounded(?=[\s"'`])/g,
     only: TS,
   },
 ];

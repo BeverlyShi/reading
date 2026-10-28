@@ -53,6 +53,9 @@ const BACKGROUND_ALLOWED_ACTIONS: Readonly<Record<string, readonly string[]>> = 
   manage_feeds: ['list'],
 };
 
+/** 花用户钱的工具：只在用户在场的对话里调，后台任务整件拦下 */
+const BACKGROUND_BLOCKED_TOOLS: readonly string[] = ['transcribe_media'];
+
 /** `~`、`@` 前缀和相对路径都展开成绝对路径（与 Pi 自己解析路径的口径一致） */
 export function expandToAbsolute(raw: string, cwd: string): string {
   let p = raw.trim();
@@ -116,6 +119,9 @@ export function checkToolCall(toolName: string, input: Record<string, unknown>, 
   }
 
   if (opts.mode === 'background') {
+    if (BACKGROUND_BLOCKED_TOOLS.includes(toolName)) {
+      return `「${toolName}」要花用户的钱，后台任务不能调。需要时在结果里告诉用户，由用户在对话里让助手去做。`;
+    }
     const allowed = BACKGROUND_ALLOWED_ACTIONS[toolName];
     if (allowed) {
       const action = String(input.action ?? '').trim().toLowerCase();

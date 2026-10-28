@@ -2,6 +2,7 @@ import i18n from '@/i18n';
 import { buildNameIndex, resolveName } from './pageView';
 import type { RelationMap, RelationMapEdge, RelationMapNode, RelationMapRelation } from './relationMapTypes';
 import type { WikiIndex, WikiPage } from './wikiIndex';
+import type { Book } from '@/types/book';
 import { referencedBookIds } from './bookReference';
 
 /**
@@ -27,7 +28,7 @@ export function relationMapBookIds(index: WikiIndex): string[] {
  */
 export function buildRelationMap(
   index: WikiIndex,
-  books: Array<{ id: string; title: string }>,
+  books: Array<{ id: string; title: string; format?: Book['format'] }>,
   opts?: { dropMissingBooks?: boolean },
 ): RelationMap {
   const nodes = new Map<string, RelationMapNode>();
@@ -50,7 +51,7 @@ export function buildRelationMap(
         // i18n-exception: 节点标题与说明同时经 mcpBridgeService 返回给 Claude，保持与 packages/core 同一中文口径
         title: book?.title || `原书已不可用（${rawBookId}）`,
         summary: book ? '' : '这本书已不在书库中，仍保留来源关系。', // i18n-exception: 同上，MCP 共用
-        bookId: rawBookId, available: !!book, outputCitations: 0,
+        bookId: rawBookId, bookFormat: book?.format, available: !!book, outputCitations: 0,
       });
     }
   }

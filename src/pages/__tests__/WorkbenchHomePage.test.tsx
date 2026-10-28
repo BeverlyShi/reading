@@ -44,7 +44,7 @@ const book = (id: string, format: Book['format'], title: string): Book => ({
   id, filePath: `/${id}`, title, author: '', language: 'zh', format, createdAt: 1, firstOpenedAt: 1,
 });
 
-const handlers = { onOpenPage: vi.fn(), onOpenBook: vi.fn(), onOpenTopic: vi.fn(), onOpenUnclassified: vi.fn(), onShowFeedDay: vi.fn() };
+const handlers = { onOpenPage: vi.fn(), onOpenBook: vi.fn(), onOpenTopic: vi.fn(), onOpenTriage: vi.fn(), onShowFeedDay: vi.fn() };
 const renderPage = () => render(<WorkbenchHomePage {...handlers} />);
 const recent = () => within(screen.getByRole('region', { name: '最近' }));
 const record = (...entries: RecentEntry[]) => [...entries].reverse().forEach(entry => recordRecent('/wiki', entry));
@@ -84,14 +84,14 @@ describe('标题行', () => {
     expect(screen.queryByText(/个主题在研究中|件待办/)).toBeNull();
   });
 
-  it('有没放进主题的资料时右栏顶上出待归类提醒，点了进未归类；都归好了就不出', () => {
+  it('有还没放进主题的资料时右栏顶上出待整理提醒，点了进待整理列表；都放好了就不出', () => {
     const { unmount } = renderPage();
-    fireEvent.click(screen.getByRole('button', { name: /有资料待归类/ }));
-    expect(handlers.onOpenUnclassified).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: /有资料待整理/ }));
+    expect(handlers.onOpenTriage).toHaveBeenCalledOnce();
     unmount();
     state.books = [book('b1', 'article', '归了主题的文章')];
     renderPage();
-    expect(screen.queryByRole('button', { name: /有资料待归类/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /有资料待整理/ })).toBeNull();
   });
 
   it('有待审查的页也不出提示条（待审查只在标签与清单行上出小点）', () => {

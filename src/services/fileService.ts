@@ -1,4 +1,5 @@
 import type { ParseSource } from './parsers/base';
+import { PHOTO_EXTS, RAW_EXTS } from '@reading/core/photos/scanPlan';
 import { isTauri } from './env';
 import i18n from '@/i18n';
 
@@ -9,6 +10,8 @@ import i18n from '@/i18n';
 export const BOOK_EXTENSIONS = ['epub', 'pdf', 'txt'] as const;
 export const MEDIA_EXTENSIONS = ['mp4', 'mov', 'm4a', 'mp3', 'wav'] as const;
 export const SUPPORTED_IMPORT_EXTENSIONS: readonly string[] = [...BOOK_EXTENSIONS, ...MEDIA_EXTENSIONS];
+/** 照片（含 RAW）：只走照片集的清点流程，不进 importBooks */
+export const PHOTO_IMPORT_EXTENSIONS: readonly string[] = [...PHOTO_EXTS, ...RAW_EXTS];
 
 /** 路径扩展名是否受支持（URL 视为受支持，走文章解析器）。 */
 export function isSupportedImportPath(path: string): boolean {
@@ -100,6 +103,33 @@ export async function pickBookFiles(): Promise<ParseSource[]> {
 
     input.click();
   });
+}
+
+/**
+ * 导入弹窗选文件 / 文件夹：桌面版文件与文件夹同时可选（mac），返回绝对路径，交给清点；
+ * 浏览器回退沿用隐藏 input，只返回文件名（照片集流程在浏览器里不可用）。
+ */
+export async function pickImportPaths(): Promise<string[]> {
+  if (isTauri()) {
+    const { openDialog: open } = await import('@/platform');
+    const result = await open({
+      multiple: true,
+      allowDirectories: true,
+      filters: [
+        {
+          name: i18n.t('import:filePicker.supported'),
+          extensions: [...BOOK_EXTENSIONS, ...MEDIA_EXTENSIONS, ...PHOTO_IMPORT_EXTENSIONS],
+        },
+        { name: i18n.t('import:filePicker.ebooks'), extensions: [...BOOK_EXTENSIONS] },
+        { name: i18n.t('import:filePicker.media'), extensions: [...MEDIA_EXTENSIONS] },
+        { name: i18n.t('import:filePicker.photos'), extensions: [...PHOTO_IMPORT_EXTENSIONS] },
+      ],
+    });
+    if (!result) return [];
+    return Array.isArray(result) ? result : [result];
+  }
+  const sources = await pickBookFiles();
+  return sources.map(s => s.path);
 }
 
 export function getExtension(filePath: string): string {

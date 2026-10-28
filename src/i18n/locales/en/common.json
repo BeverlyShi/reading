@@ -20,5 +20,9 @@
     "previous": "Previous (⇧↵)",
     "next": "Next (↵)",
     "close": "Close (Esc)"
+  },
+  "module": {
+    "collapse": "Collapse {{name}}",
+    "expand": "Expand {{name}}"
   }
 }

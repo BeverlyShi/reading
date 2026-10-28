@@ -12,11 +12,13 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
 import { ConnectClaudeSection } from '@/components/ConnectClaudeSection';
 import { ExtensionImportSection } from '@/components/ExtensionImportSection';
 import { getApiKey } from '@/services/translationService';
 import { getSiliconflowKey, saveSiliconflowKey } from '@/services/embeddingService';
 import { getDashscopeKey, saveDashscopeKey } from '@/services/transcriptionService';
+import { getTranscribeCleanup, setTranscribeCleanup } from '@/services/transcribePrefs';
 import { getKeychainKey, saveKeychainKey } from '@/services/apiKeyStore';
 import { useTranslationStore } from '@/stores/translationStore';
 import { useUpdateStore } from '@/stores/updateStore';
@@ -74,6 +76,25 @@ function KeyField({
         placeholder={placeholder}
       />
     </div>
+  );
+}
+
+/** 转写后整理文字稿的开关：点了立即生效，不走弹窗的保存 */
+function TranscribeCleanupToggle() {
+  const { t } = useTranslation('settings');
+  const [on, setOn] = useState(getTranscribeCleanup);
+  return (
+    <label className="flex items-center justify-between gap-4">
+      <span className="text-meta text-muted-foreground">{t('apiSettings.transcribeCleanup')}</span>
+      <Switch
+        size="sm"
+        checked={on}
+        onCheckedChange={checked => {
+          setOn(checked);
+          setTranscribeCleanup(checked);
+        }}
+      />
+    </label>
   );
 }
 
@@ -212,16 +233,19 @@ export function ApiKeySettingsDialog({ open, onOpenChange }: ApiKeySettingsDialo
             onChange={setSiliconflowDraft}
           />
 
-          <KeyField
-            id="dashscope-api-key"
-            label={t('apiSettings.dashscopeLabel')}
-            desc={t('apiSettings.dashscopeDesc')}
-            required={false}
-            applyUrl="https://bailian.console.aliyun.com/"
-            placeholder={t('apiSettings.dashscopePlaceholder')}
-            value={dashscopeDraft}
-            onChange={setDashscopeDraft}
-          />
+          <div className="space-y-2">
+            <KeyField
+              id="dashscope-api-key"
+              label={t('apiSettings.dashscopeLabel')}
+              desc={t('apiSettings.dashscopeDesc')}
+              required={false}
+              applyUrl="https://bailian.console.aliyun.com/"
+              placeholder={t('apiSettings.dashscopePlaceholder')}
+              value={dashscopeDraft}
+              onChange={setDashscopeDraft}
+            />
+            <TranscribeCleanupToggle />
+          </div>
 
           <KeyField
             id="tavily-api-key"

@@ -7,7 +7,7 @@
  * - 铺满标签内容区，不套 DOC_WRAP 滚动与文档卡片，滚动与版心由阅读器自己管；
  * - 沿用原文卡片的标记（article「原文」、data-peek）与焦点上报：鼠标按下 / 焦点进来就让所在栏获得焦点；
  * - EPUB 正文在 iframe 里，按下事件冒不到外层文档，另把 iframe 文档里的 pointerdown 转成焦点上报。
- * transcript 不在这里（仍是原文信息卡），分发见 WikiPageShell 的 BookTabCard。
+ * transcript 不在这里（装音视频原文页），照片集同理，分发见 WikiPageShell 的 BookTabCard。
  */
 
 import { useEffect, useMemo, useRef, type RefObject } from 'react';
@@ -17,7 +17,7 @@ import type { Book } from '@/types/book';
 import type { ReaderEmbedded } from '@/types/reader';
 import { bookTabRel } from './DocCard';
 
-/** 标签里直接读的格式；其余（transcript）仍是原文信息卡 */
+/** 装阅读器读的格式；transcript / photos 各有自己的页面 */
 const EMBEDDED_FORMATS: ReadonlySet<Book['format']> = new Set(['article', 'pdf', 'epub']);
 
 export function canReadInTab(format: Book['format']): boolean {

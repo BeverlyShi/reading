@@ -87,7 +87,8 @@ describe('预选与列表', () => {
     expect(within(dialog).getAllByRole('group').map(group => group.getAttribute('aria-label'))).toEqual(['研究中', '待研究', '阶段完成']);
     expect(box('研究一')).toHaveAttribute('aria-checked', 'true');
     expect(box('研究二')).toHaveAttribute('aria-checked', 'false');
-    expect(box(NONE)).toHaveAttribute('aria-checked', 'false');
+    // 没有「不放进任何主题」：没主题的资料都在固定主题「待整理」里
+    expect(screen.queryByRole('radio', { name: NONE })).toBeNull();
     expect(box('研究一')).not.toHaveTextContent(/\d/);
     expect(box('空主题')).not.toHaveTextContent(/\d/);
   });
@@ -100,10 +101,10 @@ describe('预选与列表', () => {
     expect(screen.getAllByRole('radio').filter(el => el.getAttribute('aria-checked') === 'true')).toHaveLength(1);
   });
 
-  it('未归类资料预选「不放进任何主题」；各在各处时不预选，确定按钮不可点', async () => {
+  it('一时没主题的资料、各在各处的几份：都不预选，确定按钮不可点', async () => {
     const { unmount } = render(<Harness ids={['c']} />);
     await screen.findByRole('dialog', { name: '放进主题' });
-    expect(box(NONE)).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getAllByRole('radio').every(el => el.getAttribute('aria-checked') === 'false')).toBe(true);
     unmount();
 
     render(<Harness ids={['a', 'c']} />);
@@ -134,19 +135,6 @@ describe('确定', () => {
     options.action.onClick();
     await waitFor(() => expect(bookIdsOf('questions/研究一.md').sort()).toEqual(['a', 'b']));
     expect(bookIdsOf('questions/空主题.md')).toEqual([]);
-  });
-
-  it('选「不放进任何主题」：移回未归类', async () => {
-    render(<Harness ids={['a']} />);
-    await screen.findByRole('dialog', { name: '放进主题' });
-    fireEvent.click(box(NONE));
-    confirm();
-    await waitFor(() => expect(state.toast).toHaveBeenCalledWith(
-      '已移出主题，资料回到了「未归类」',
-      expect.objectContaining({ action: expect.objectContaining({ label: '撤销' }) }),
-    ));
-    expect(bookIdsOf('questions/研究一.md')).toEqual(['b']);
-    expect(state.onDone).toHaveBeenCalledWith([]);
   });
 
   it('没有变化：toast「没有变化」，不写盘', async () => {

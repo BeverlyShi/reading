@@ -2,9 +2,9 @@
  * manage_topics：主题容器的五个动作（新建 / 改名 / 改状态 / 删除 / 收进主题）。
  *
  * 覆盖：create 一次调用带 items、非法名与重名拒绝、rename 报出改了几处反链、set_status 把
- * 界面文案映射回页头值、delete 的影响面（删几篇主题页、几份原文回未归类）、move 的五种输入
+ * 界面文案映射回页头值、delete 的影响面（删几篇主题页、几份原文回待整理）、move 的五种输入
  * 形状（原文短 ID / 链接查重 / 本机文件 / 订阅条目 / 主题总结与概念实体标题）、挪原文只带走总结页与摘录、
- * 目标主题不存在不自动建（要 new_topic）、显式未归类挪出主题、部分失败不影响其余条目。
+ * 目标主题不存在不自动建（要 new_topic）、显式待整理挪出主题、部分失败不影响其余条目。
  * 主题的真源是 questions/ 下的主题文件：表里没有行的（用户自建）照样能改，表里有行、
  * 盘上没文件的旧分组不进候选；归属与影响面都按主题文件的 materialBookIds 算。
  */
@@ -243,7 +243,7 @@ describe('manage_topics · set_status', () => {
 });
 
 describe('manage_topics · delete', () => {
-  it('返回影响面：删了几篇主题页、几份原文回未归类', async () => {
+  it('返回影响面：删了几篇主题页、几份原文回待整理', async () => {
     const deleteTopic = vi.fn(async () => ({ removedPages: 2 }));
     const result = await manageTopics(
       { action: 'delete', topic: 'Harness' },
@@ -273,7 +273,7 @@ describe('manage_topics · delete', () => {
     expect(result.note).toContain('逐个说清');
   });
 
-  it('同时挂在别的主题下的资料不算回未归类', async () => {
+  it('同时挂在别的主题下的资料不算回待整理', async () => {
     const shared = [
       ...pages,
       wikiPage({ rel: 'questions/另一个主题.md', type: 'question', status: '未解答', bookIds: ['b3f2a1cafe'] }),
@@ -308,14 +308,14 @@ describe('manage_topics · delete 原文（items）', () => {
     expect(result.note).toContain('不可恢复');
   });
 
-  it('按一字不差的标题删（不分大小写）；不在主题里的标未归类', async () => {
+  it('按一字不差的标题删（不分大小写）；不在主题里的标待整理', async () => {
     const deleteBook = vi.fn(async () => {});
     const result = await manageTopics(
       { action: 'delete', items: ['writing effective tools', '一篇还没归类的'] },
       writing({ deleteBook }),
     ) as SourceResult;
     expect(deleteBook.mock.calls).toEqual([['b3f2a1cafe'], ['b9c11beef0']]);
-    expect(result.results[1]).toMatchObject({ status: 'deleted', topic: '未归类', kept_pages: 0 });
+    expect(result.results[1]).toMatchObject({ status: 'deleted', topic: '待整理', kept_pages: 0 });
   });
 
   it('按链接删：查库里那份；库里没有的单列失败', async () => {
@@ -545,22 +545,22 @@ describe('manage_topics · move', () => {
     expect(result.results[0].reason).toContain('概念页，只改了归属');
   });
 
-  it('概念页挪到未归类：一定有主题，单条报失败、不写盘', async () => {
+  it('概念页挪到待整理：一定有主题，单条报失败、不写盘', async () => {
     const setPageTopic = vi.fn(async () => {});
     const result = await manageTopics(
-      { action: 'move', topic: '未归类', items: ['工具描述即提示词'] },
+      { action: 'move', topic: '待整理', items: ['工具描述即提示词'] },
       writing({ setPageTopic }),
     ) as MoveResult;
     expect(setPageTopic).not.toHaveBeenCalled();
     expect(result.results[0]).toMatchObject({ status: '失败' });
-    expect(result.results[0].reason).toContain('是概念页，一定属于某个主题，不能挪到未归类');
+    expect(result.results[0].reason).toContain('是概念页，一定属于某个主题，不能挪到待整理');
   });
 
-  it('显式「未归类」把原文挪出主题；主题总结一定有主题，挪到未归类单条报失败、不写盘', async () => {
+  it('显式「待整理」把原文挪出主题；主题总结一定有主题，挪到待整理单条报失败、不写盘', async () => {
     const moveBooksToTopic = vi.fn(async () => {});
     const setPageTopic = vi.fn(async () => {});
     const result = await manageTopics(
-      { action: 'move', topic: '未归类', items: ['b_b3f2a1', 'agent - verification'] },
+      { action: 'move', topic: '待整理', items: ['b_b3f2a1', 'agent - verification'] },
       writing({ moveBooksToTopic, setPageTopic }),
     ) as MoveResult;
 
@@ -572,9 +572,9 @@ describe('manage_topics · move', () => {
     });
     expect(setPageTopic).not.toHaveBeenCalled();
     expect(result.results[1]).toMatchObject({ input: 'agent - verification', status: '失败' });
-    expect(result.results[1].reason).toContain('不能挪到未归类');
+    expect(result.results[1].reason).toContain('不能挪到待整理');
     expect(result.topic_books).toBeUndefined();
-    expect(result.summary).toContain('未归类');
+    expect(result.summary).toContain('待整理');
   });
 
   it('topic 传了多个主题：单一归属，直接报错，什么都不动', async () => {
@@ -689,10 +689,10 @@ describe('manage_topics · move from_topic（整个主题一次搬）', () => {
     expect(result.note).toContain('「Harness」现在空了，主题本身没有删；要删用 delete');
   });
 
-  it('from_topic=未归类：不属于任何主题的原文全放进目标主题', async () => {
+  it('from_topic=待整理：不属于任何主题的原文全放进目标主题', async () => {
     const moveBooksToTopic = vi.fn(async () => {});
     const result = await manageTopics(
-      { action: 'move', from_topic: '未归类', topic: 'Harness' },
+      { action: 'move', from_topic: '待整理', topic: 'Harness' },
       writing({ moveBooksToTopic }),
     ) as FromResult;
 
@@ -700,14 +700,14 @@ describe('manage_topics · move from_topic（整个主题一次搬）', () => {
     expect(moveBooksToTopic).toHaveBeenCalledWith({
       bookIds: ['b9c11beef0'], topicId: 't1', addRel: 'questions/Harness.md', removeRels: [],
     });
-    expect(result.from_topic).toBe('未归类');
+    expect(result.from_topic).toBe('待整理');
     expect(result.note).not.toContain('要删用 delete');
   });
 
   it('from_topic 与 items 并用取并集', async () => {
     const moveBooksToTopic = vi.fn(async () => {});
     const result = await manageTopics(
-      { action: 'move', from_topic: '未归类', topic: 'Harness', items: ['agent - verification'] },
+      { action: 'move', from_topic: '待整理', topic: 'Harness', items: ['agent - verification'] },
       writing({ moveBooksToTopic }),
     ) as FromResult;
     expect(result.results).toHaveLength(2);
@@ -718,18 +718,18 @@ describe('manage_topics · move from_topic（整个主题一次搬）', () => {
     const moveBooksToTopic = vi.fn(async () => {});
     await expect(manageTopics({ action: 'move', from_topic: 'Harness', topic: 'harness' }, writing({ moveBooksToTopic })))
       .rejects.toThrow(/同一个[\s\S]*本次没有动任何东西/);
-    await expect(manageTopics({ action: 'move', from_topic: '未归类', topic: 'Unsorted' }, writing({ moveBooksToTopic })))
+    await expect(manageTopics({ action: 'move', from_topic: '待整理', topic: 'To sort' }, writing({ moveBooksToTopic })))
       .rejects.toThrow(/同一个/);
     expect(moveBooksToTopic).not.toHaveBeenCalled();
   });
 
-  it('with_pages 挪到未归类 → 整批拒绝，原文也不动', async () => {
+  it('with_pages 挪到待整理 → 整批拒绝，原文也不动', async () => {
     const moveBooksToTopic = vi.fn(async () => {});
     const setPageTopic = vi.fn(async () => {});
     await expect(manageTopics(
-      { action: 'move', from_topic: 'Harness', topic: '未归类', with_pages: true },
+      { action: 'move', from_topic: 'Harness', topic: '待整理', with_pages: true },
       writing({ moveBooksToTopic, setPageTopic }),
-    )).rejects.toThrow(/不能挪到未归类[\s\S]*本次没有动任何东西/);
+    )).rejects.toThrow(/不能挪到待整理[\s\S]*本次没有动任何东西/);
     expect(moveBooksToTopic).not.toHaveBeenCalled();
     expect(setPageTopic).not.toHaveBeenCalled();
   });
@@ -797,19 +797,19 @@ describe('manage_topics · 英文界面', () => {
       .rejects.toThrow(/new_topic=true and intro/);
   });
 
-  it('「Unsorted」认作未归类；结果状态、原因与 summary 都是英文', async () => {
+  it('「To sort」认作待整理；结果状态、原因与 summary 都是英文', async () => {
     const moveBooksToTopic = vi.fn(async () => {});
     const result = await manageTopics(
-      { action: 'move', topic: 'Unsorted', items: ['b_b3f2a1', 'agent - verification'] },
+      { action: 'move', topic: 'To sort', items: ['b_b3f2a1', 'agent - verification'] },
       english({ moveBooksToTopic }),
     ) as MoveResult & { note: string };
     expect(moveBooksToTopic).toHaveBeenCalledWith(expect.objectContaining({ bookIds: ['b3f2a1cafe'], addRel: null }));
-    expect(result.topic).toBe('Unsorted');
-    expect(result.results[0]).toMatchObject({ status: 'already in library', topic: 'Unsorted' });
+    expect(result.topic).toBe('To sort');
+    expect(result.results[0]).toMatchObject({ status: 'already in library', topic: 'To sort' });
     expect(result.results[1]).toMatchObject({ status: 'failed' });
-    expect(result.results[1].reason).toMatch(/cannot be moved to Unsorted/);
-    expect(result.summary).toBe('1 of 2 succeeded, 1 failed; these are now in Unsorted.');
-    expect(result.note).toMatch(/in Unsorted/);
+    expect(result.results[1].reason).toMatch(/cannot be moved to To sort/);
+    expect(result.summary).toBe('1 of 2 succeeded, 1 failed; these are now in To sort.');
+    expect(result.note).toMatch(/in To sort/);
   });
 
   it('挪进主题：summary 报这个主题现在有几份原文', async () => {

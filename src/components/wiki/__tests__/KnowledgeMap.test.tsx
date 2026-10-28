@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { useState } from 'react';
+import { Profiler, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildRelationMap } from '@/services/wiki/relationMap';
 import { buildWikiIndex } from '@/services/wiki/wikiIndex';
@@ -912,6 +912,52 @@ function zoomTo(scale: number) {
   fireEvent.wheel(screen.getByTestId('knowledge-map-svg'), { deltaY: -Math.log(scale / currentView().scale) / 0.002, clientX: 100, clientY: 100 });
   expect(currentView().scale).toBeCloseTo(scale);
 }
+
+describe('KnowledgeMap 拖动缩放不重画整张图', () => {
+  it('拖动途中只挪画面（详情卡片跟着走）、不重渲染，松手提交一次；同一档位里滚轮缩放停手后才提交', () => {
+    const commits = vi.fn();
+    const callbacks = { onClose: vi.fn(), onOpenPage: vi.fn(), onOpenBook: vi.fn() };
+    render(<Profiler id="map" onRender={commits}><KnowledgeMap root="/wiki" graph={graph} centerId={concept} canPrune {...callbacks} /></Profiler>);
+    fireEvent.click(document.querySelector(`[data-node="${entity}"]`)!);
+    const card = screen.getByLabelText('节点详情');
+    const svg = screen.getByTestId('knowledge-map-svg');
+    const before = currentView();
+    const cardLeft = parseFloat(card.style.left);
+    commits.mockClear();
+
+    // 往左上拖：节点离开右边缘，卡片不翻边，跟着平移
+    fireEvent.pointerDown(svg, { button: 0, pointerId: 1, clientX: 60, clientY: 40 });
+    fireEvent.pointerMove(svg, { pointerId: 1, clientX: 30, clientY: 20 });
+    fireEvent.pointerMove(svg, { pointerId: 1, clientX: 10, clientY: 10 });
+    expect(currentView().x).toBeCloseTo(before.x - 50);
+    expect(currentView().y).toBeCloseTo(before.y - 30);
+    expect(parseFloat(card.style.left)).toBeCloseTo(cardLeft - 50);
+    expect(commits).not.toHaveBeenCalled();
+    fireEvent.pointerUp(svg, { pointerId: 1, clientX: 10, clientY: 10 });
+    expect(commits).toHaveBeenCalledTimes(1);
+    expect(currentView().x).toBeCloseTo(before.x - 50);
+
+    vi.useFakeTimers();
+    try {
+      commits.mockClear();
+      // 取景约 0.75：放大一点仍在近看、出字分层也不变，不跨档
+      fireEvent.wheel(svg, { deltaY: -30, clientX: 100, clientY: 100 });
+      fireEvent.wheel(svg, { deltaY: -30, clientX: 100, clientY: 100 });
+      expect(currentView().scale).toBeCloseTo(before.scale * Math.exp(0.12));
+      expect(commits).not.toHaveBeenCalled();
+      act(() => { vi.advanceTimersByTime(150); });
+      expect(commits).toHaveBeenCalledTimes(1);
+      expect(currentView().scale).toBeCloseTo(before.scale * Math.exp(0.12));
+      // 缩回 0.75 以下跨进中看：立刻重渲染
+      commits.mockClear();
+      fireEvent.wheel(svg, { deltaY: 100, clientX: 100, clientY: 100 });
+      expect(commits).toHaveBeenCalledTimes(1);
+      expect(document.querySelector('[data-knowledge-map]')).toHaveAttribute('data-map-mode', 'mid');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe('KnowledgeMap 卫星：摘录贴在原文身上', () => {
   it('卫星画在原文 20px 处、用短柄连着原文，不画它到原文的长线；柄不进遮罩', () => {
