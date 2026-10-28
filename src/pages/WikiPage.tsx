@@ -60,8 +60,8 @@ import { cn } from '@/lib/utils';
 import { needsDragRegion } from '@/lib/platform';
 import { TopicMapList } from '@/components/wiki/TopicMapDrawer';
 import { bookTabRel } from '@/components/wiki/DocCard';
-import { AlbumFolders } from '@/components/photos/AlbumFolders';
-import { useMaterialsViewStore } from '@/stores/materialsViewStore';
+import { TopicMaterialsTable } from '@/components/wiki/TopicMaterialsTable';
+import { TopicHomeCards } from '@/components/wiki/TopicHomeCards';
 import { useTopicDraftIndex } from '@/components/wiki/useTopicDraftIndex';
 import { AddMaterialsDialog } from '@/components/topics/AddMaterialsDialog';
 import { DeleteMaterialDialog } from '@/components/materials/DeleteMaterialDialog';
@@ -87,7 +87,7 @@ export interface WikiPageNavigation {
   flush: () => Promise<boolean>;
 }
 
-export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook, onRenamed, onImport, importEvent, onImportConsumed, openBookRequest, onOpenBookHandled, onOpenMaterials }: {
+export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook, onRenamed, onImport, importEvent, onImportConsumed, openBookRequest, onOpenBookHandled }: {
   navigationRef?: Ref<WikiPageNavigation>;
   rel: string;
   onBack: () => void;
@@ -131,30 +131,25 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     page?.type === 'question' && !loading && !error ? doc.fullText : null);
   const displayPage = displayIndex.byRel.get(rel);
   const topicBookIds = useMemo(() => displayPage?.bookIds ?? [], [displayPage?.bookIds]);
-  /** 本主题的照片集：首页铺成文件夹卡，新建的在前 */
-  const albums = useMemo(() => {
-    const ids = new Set(topicBookIds);
-    return books.filter(book => book.format === 'photos' && ids.has(book.id)).sort((a, b) => b.createdAt - a.createdAt);
-  }, [books, topicBookIds]);
-  /** 刚导入 / 刚新建的照片集：文件夹卡播一次落进去的动效，2 秒后摘掉 */
-  const [freshAlbumIds, setFreshAlbumIds] = useState<Set<string>>(() => new Set());
-  const freshAlbumTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  /** 刚导入 / 刚新建的原文：首页分类卡那一行闪一下、照片集播一次落进文件夹的动效，2 秒后摘掉 */
+  const [freshIds, setFreshIds] = useState<Set<string>>(() => new Set());
+  const freshTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
   useEffect(() => {
-    const timers = freshAlbumTimers.current;
+    const timers = freshTimers.current;
     return () => { timers.forEach(clearTimeout); timers.clear(); };
   }, []);
-  const flashAlbums = useCallback((ids: string[]) => {
+  const flashFresh = useCallback((ids: string[]) => {
     if (ids.length === 0) return;
-    setFreshAlbumIds(prev => new Set([...prev, ...ids]));
+    setFreshIds(prev => new Set([...prev, ...ids]));
     const timer = setTimeout(() => {
-      freshAlbumTimers.current.delete(timer);
-      setFreshAlbumIds(prev => {
+      freshTimers.current.delete(timer);
+      setFreshIds(prev => {
         const next = new Set(prev);
         ids.forEach(id => next.delete(id));
         return next;
       });
     }, 2000);
-    freshAlbumTimers.current.add(timer);
+    freshTimers.current.add(timer);
   }, []);
   const [source, setSource] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -196,7 +191,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     if (page?.type !== 'question' || loading || !!error || !root || importEvent?.root !== root || !importEvent || importEvent.rel !== rel || consumedImportIds.current.has(importEvent.id)) return;
     consumedImportIds.current.add(importEvent.id);
     changeTopicBooks([...topicBookIds, ...importEvent.ids]);
-    flashAlbums(importEvent.ids.filter(id => books.some(book => book.id === id && book.format === 'photos')));
+    flashFresh(importEvent.ids);
     // 单一归属：导入撞上书库里已有、且已在别的主题里的书，从原主题摘掉
     const bookTopics = buildBookTopicIndex(index);
     const otherRels = [...new Set(importEvent.ids.flatMap(id => (bookTopics.get(id) ?? []).filter(topicRel => topicRel !== rel)))];
@@ -209,7 +204,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       setMaterials(moveTopicMaterials(materials, importEvent.ids.map(id => `book:${id}`), destination));
     }
     onImportConsumed?.(importEvent.id);
-  }, [books, changeTopicBooks, error, flashAlbums, importEvent, index, loading, materials, onImportConsumed, page?.type, rel, root, setMaterials, t, topicBookIds]);
+  }, [changeTopicBooks, error, flashFresh, importEvent, index, loading, materials, onImportConsumed, page?.type, rel, root, setMaterials, t, topicBookIds]);
 
   // 存量主题打开就迁：正文（研究笔记）转成工作台里的一篇文档，主题只留页头与资料。
   useEffect(() => {
@@ -414,7 +409,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       useBookStore.getState().addImportedBook(book);
       const current = latest.current;
       current.changeTopicBooks([...current.topicBookIds, book.id]);
-      flashAlbums([book.id]);
+      flashFresh([book.id]);
       return book.id;
     } catch (e) {
       toast.error(e instanceof Error && e.message ? e.message : t('folders.createFailed', { ns: 'photos' }));
@@ -851,6 +846,19 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
             onNewKnowledge={isTopic && root ? (workspace, kind, name) => void createKnowledge(workspace, kind, name) : undefined}
             openBookRequest={isTopic ? openBookRequest : undefined}
             onOpenBookHandled={onOpenBookHandled}
+            materialsTab={isTopic ? workspace => (
+              <TopicMaterialsTable
+                topic={displayPage}
+                graph={workspace.mapGraph}
+                index={displayIndex}
+                onOpen={target => workspace.openPeek(target)}
+                onMoveBook={root ? (bookId, topicRel) => moveBook(bookId, topicRel, workspace) : undefined}
+                onMovePage={root ? (pageRel, topicRel) => movePage(pageRel, topicRel, workspace) : undefined}
+                onCreateTopicMove={root && organizable ? (topicTitle, item) => createTopicMove(topicTitle, item, workspace) : undefined}
+                onDeletePage={root ? pageRel => deletePage(pageRel, workspace) : undefined}
+                onDetachBook={bookId => detachBook(bookId, workspace)}
+              />
+            ) : undefined}
             onRenameTopic={isTopic && organizable ? () => setRenaming(true) : undefined}
             head={isTopic ? workspace => {
               workspaceRef.current = workspace;
@@ -881,49 +889,52 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
               workspaceRef.current = workspace;
               return (
                 <>
-                  {workspace.mapInline && albums.length > 0 && (
-                    <AlbumFolders
-                      albums={albums}
-                      freshIds={freshAlbumIds}
+                  {workspace.mapInline ? (
+                    <TopicHomeCards
+                      topic={displayPage}
+                      graph={workspace.mapGraph}
+                      books={books}
+                      freshIds={freshIds}
                       disabled={!organizable}
-                      onOpen={bookId => openLink(bookTabRel(bookId))}
-                      onCreate={createPhotoAlbum}
-                      onRename={renamePhotoAlbum}
-                      onDelete={bookId => { deleteBookWorkspace.current = workspace; setDeletingBookId(bookId); }}
-                      onViewAll={onOpenMaterials ? () => {
-                        // 资料表格筛到「本主题 · 照片集」再打开
-                        const view = useMaterialsViewStore.getState();
-                        view.setQuery('');
-                        view.setFormats(['photos']);
-                        view.setTopics([rel]);
-                        onOpenMaterials();
-                      } : undefined}
+                      onOpen={item => openLink(item.bookId && item.type === 'book' ? bookTabRel(item.bookId) : item.rel!)}
+                      onViewAll={category => workspace.openMaterials?.(category)}
+                      onAddExisting={() => setAdding(true)}
+                      onImport={onImport ? () => onImport(null) : undefined}
+                      newPage={{
+                        index: displayIndex,
+                        onNewSummary: () => void createOutput(workspace),
+                        onNewKnowledge: (kind, name) => void createKnowledge(workspace, kind, name),
+                        onOpenExisting: pageRel => workspace.openPeek(pageRel),
+                      }}
+                      onCreateAlbum={createPhotoAlbum}
+                      onRenameAlbum={renamePhotoAlbum}
+                      onDeleteAlbum={bookId => { deleteBookWorkspace.current = workspace; setDeletingBookId(bookId); }}
+                    />
+                  ) : (
+                    <TopicMapList
+                      topic={displayPage}
+                      graph={workspace.mapGraph}
+                      index={displayIndex}
+                      focusedRel={focusedRel}
+                      disabled={!organizable}
+                      onOpenPage={openLink}
+                      onAddExisting={() => setAdding(true)}
+                      onImport={onImport ? () => onImport(null) : undefined}
+                      onOpenMaterialFullScreen={openReferencedBook}
+                      onRemoveBook={bookId => removeBook(bookId, workspace)}
+                      onMoveBook={root ? (bookId, topicRel) => moveBook(bookId, topicRel, workspace) : undefined}
+                      onAddBook={addListedBook}
+                      onDeleteBook={bookId => { deleteBookWorkspace.current = workspace; setDeletingBookId(bookId); }}
+                      onMovePage={root ? (pageRel, topicRel) => void movePage(pageRel, topicRel, workspace) : undefined}
+                      onDeletePage={root ? pageRel => void deletePage(pageRel, workspace) : undefined}
+                      onCreateTopicMove={root && organizable ? (topicTitle, item) => void createTopicMove(topicTitle, item, workspace) : undefined}
+                      newPage={{
+                        onNewSummary: () => void createOutput(workspace),
+                        onNewKnowledge: (kind, name) => void createKnowledge(workspace, kind, name),
+                        onOpenExisting: pageRel => workspace.openPeek(pageRel),
+                      }}
                     />
                   )}
-                  <TopicMapList
-                    topic={displayPage}
-                    graph={workspace.mapGraph}
-                    index={displayIndex}
-                    focusedRel={focusedRel}
-                    disabled={!organizable}
-                    onOpenPage={openLink}
-                    onAddExisting={() => setAdding(true)}
-                    onImport={onImport ? () => onImport(null) : undefined}
-                    onOpenMaterialFullScreen={openReferencedBook}
-                    onRemoveBook={bookId => removeBook(bookId, workspace)}
-                    onMoveBook={root ? (bookId, topicRel) => moveBook(bookId, topicRel, workspace) : undefined}
-                    onAddBook={addListedBook}
-                    onDeleteBook={bookId => { deleteBookWorkspace.current = workspace; setDeletingBookId(bookId); }}
-                    onMovePage={root ? (pageRel, topicRel) => void movePage(pageRel, topicRel, workspace) : undefined}
-                    onDeletePage={root ? pageRel => void deletePage(pageRel, workspace) : undefined}
-                    onCreateTopicMove={root && organizable ? (topicTitle, item) => void createTopicMove(topicTitle, item, workspace) : undefined}
-                    home={workspace.mapInline}
-                    newPage={{
-                      onNewSummary: () => void createOutput(workspace),
-                      onNewKnowledge: (kind, name) => void createKnowledge(workspace, kind, name),
-                      onOpenExisting: pageRel => workspace.openPeek(pageRel),
-                    }}
-                  />
                 </>
               );
             } : undefined}

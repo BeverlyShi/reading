@@ -95,5 +95,35 @@
     "undo": "Undo",
     "undoFailed": "Couldn't undo",
     "undoFailedManual": "Couldn't undo. Delete it manually."
+  },
+  "topicTable": {
+    "tabTitle": "Materials",
+    "label": "Materials in this topic",
+    "search": "Search this topic's materials",
+    "filterLabel": "Filter by type",
+    "filters": {
+      "all": "All",
+      "summary": "Summaries",
+      "doc": "Documents",
+      "media": "Audio & video",
+      "photos": "Albums",
+      "parts": "Excerpts · Concepts · Entities"
+    },
+    "col": {
+      "name": "Name",
+      "type": "Type",
+      "added": "Added",
+      "edited": "Edited"
+    },
+    "selectAll": "Select all loaded rows",
+    "selectItem": "Select: {{title}}",
+    "empty": "Nothing in this category yet",
+    "noMatch": "No matching materials",
+    "noMore": "No more",
+    "bulkActions": "Bulk actions",
+    "move": "Move to another topic",
+    "movePlaceholder": "Search topics, or type a new one and press Enter",
+    "delete": "Delete",
+    "clear": "Clear selection"
   }
 }

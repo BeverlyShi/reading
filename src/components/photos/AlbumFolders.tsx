@@ -22,7 +22,8 @@ import { cn } from '@/lib/utils';
 import { formatDateRange } from './photoDays';
 import './albumFolder.css';
 
-const MENU_TRIGGER = 'absolute top-4 right-1 flex size-6 items-center justify-center rounded-md text-muted-foreground opacity-0 outline-hidden group-hover:opacity-100 hover:bg-black/[0.06] hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:opacity-100 disabled:opacity-0';
+/** 名字那一行行尾的 ⋯：不压在文件夹图形上（悬停时纸散开会盖住它，有照片时看不清）；悬停整张卡时出现，菜单开着常驻 */
+const MENU_TRIGGER = 'flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 outline-hidden group-hover:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:opacity-100 disabled:opacity-0';
 const MENU_ITEM = 'min-h-8 gap-2.5 px-2 py-1.5 text-xs';
 
 /** 背板：左上带一个小标签页的文件夹轮廓 */
@@ -30,8 +31,12 @@ const BACK_PATH = 'M0 10Q0 0 10 0H42C49 0 49 12 57 12H146Q156 12 156 22V106Q156 
 /** 新建卡的虚线背板：内缩半像素，描边不被裁 */
 const NEW_BACK_PATH = 'M1 10Q1 1 10 1H42C49 1 49 13 57 13H146Q155 13 155 22V106Q155 115 146 115H10Q1 115 1 106Z';
 
-export function AlbumFolders({ albums, freshIds, disabled = false, onOpen, onCreate, onRename, onDelete, onViewAll }: {
+export function AlbumFolders({ albums, freshIds, disabled = false, limit, className, onOpen, onCreate, onRename, onDelete, onViewAll }: {
   albums: Book[];
+  /** 最多铺几个文件夹（不含「新建照片集」卡）；不传全铺 */
+  limit?: number;
+  /** 卡片框的外加类名（放进网格时用来占整行） */
+  className?: string;
   /** 刚导入 / 刚新建的照片集：播一次落进文件夹的动效 */
   freshIds?: Set<string>;
   disabled?: boolean;
@@ -51,7 +56,8 @@ export function AlbumFolders({ albums, freshIds, disabled = false, onOpen, onCre
   // 每个照片集只补读一次摘要：读失败也不在渲染里反复重试
   const requested = useRef(new Set<string>());
 
-  const ids = albums.map(album => album.id).join('\0');
+  const shown = limit === undefined ? albums : albums.slice(0, limit);
+  const ids = shown.map(album => album.id).join('\0');
   useEffect(() => {
     const { summaries } = usePhotoStore.getState();
     const missing = ids.split('\0').filter(id => id && !summaries[id] && !requested.current.has(id));
@@ -74,7 +80,7 @@ export function AlbumFolders({ albums, freshIds, disabled = false, onOpen, onCre
   if (albums.length === 0) return null;
 
   return (
-    <section aria-label={t('folders.title')} className="mt-5 min-w-0 rounded-xl border border-border px-2 pt-2 pb-2.5">
+    <section aria-label={t('folders.title')} className={cn('min-w-0 rounded-xl border border-border px-2 pt-2 pb-2.5', className)}>
       <div className="flex h-8 items-center justify-between gap-2 pl-2">
         <h3 className="min-w-0 truncate text-[13px] font-semibold text-foreground">{t('folders.title')}</h3>
         {onViewAll && (
@@ -89,7 +95,7 @@ export function AlbumFolders({ albums, freshIds, disabled = false, onOpen, onCre
         )}
       </div>
       <div className="album-folders">
-        {albums.map(album => (
+        {shown.map(album => (
           <AlbumFolder
             key={album.id}
             album={album}
@@ -133,6 +139,8 @@ function AlbumFolder({ album, fresh, disabled, renaming, onOpen, onStartRename, 
   const covers = summary?.coverThumbs ?? [];
   // 点「改名」后等菜单收完再换输入框，焦点也别回到 ⋯ 按钮：否则刚出来的输入框会被抢走焦点、一失焦就提交了
   const renameRequested = useRef(false);
+  // 菜单受控：行尾 ⋯ 与右键整张卡开的是同一个菜单
+  const [menuOpen, setMenuOpen] = useState(false);
   const date = !summary
     ? ''
     : summary.count === 0
@@ -140,7 +148,16 @@ function AlbumFolder({ album, fresh, disabled, renaming, onOpen, onStartRename, 
       : formatDateRange([summary.from, summary.to]) ?? '';
 
   return (
-    <div className={cn('album-folder group', fresh && 'fresh')} data-album-id={album.id}>
+    <div
+      className={cn('album-folder group', fresh && 'fresh')}
+      data-album-id={album.id}
+      onContextMenu={event => {
+        if (disabled || renaming) return;
+        event.preventDefault();
+        renameRequested.current = false;
+        setMenuOpen(true);
+      }}
+    >
       <button type="button" className="fd" onClick={onOpen} aria-label={album.title}>
         <svg className="fd-back" viewBox="0 0 156 116" aria-hidden="true"><path d={BACK_PATH} /></svg>
         {[0, 1, 2].map(i => (
@@ -150,31 +167,34 @@ function AlbumFolder({ album, fresh, disabled, renaming, onOpen, onStartRename, 
         ))}
         <span className="fd-front" />
       </button>
-      <DropdownMenu
-        onOpenChange={open => { if (open) renameRequested.current = false; }}
-        onOpenChangeComplete={open => { if (!open && renameRequested.current) onStartRename(); }}
-      >
-        <DropdownMenuTrigger aria-label={t('folders.menu')} title={t('folders.menu')} disabled={disabled} className={MENU_TRIGGER}>
-          <MoreHorizontal className="size-3" />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="end"
-          className="w-auto min-w-32"
-          finalFocus={() => !renameRequested.current}
-        >
-          <DropdownMenuItem className={MENU_ITEM} onClick={() => { renameRequested.current = true; }}>
-            <Pencil className="size-3" /><span className="flex-1">{t('folders.rename')}</span>
-          </DropdownMenuItem>
-          {onDelete && (
-            <DropdownMenuItem className={MENU_ITEM} variant="destructive" onClick={onDelete}>
-              <Trash2 className="size-3" /><span className="flex-1">{t('folders.delete')}</span>
-            </DropdownMenuItem>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
-      {renaming
-        ? <RenameInput title={album.title} onDone={onEndRename} onSubmit={onRename} />
-        : <span className="mt-2 truncate text-xs text-foreground" title={album.title}>{album.title}</span>}
+      {renaming ? <RenameInput title={album.title} onDone={onEndRename} onSubmit={onRename} /> : (
+        <div className="mt-2 flex min-w-0 items-center gap-1">
+          <span className="min-w-0 flex-1 truncate text-xs text-foreground" title={album.title}>{album.title}</span>
+          <DropdownMenu
+            open={menuOpen}
+            onOpenChange={open => { if (open) renameRequested.current = false; setMenuOpen(open); }}
+            onOpenChangeComplete={open => { if (!open && renameRequested.current) onStartRename(); }}
+          >
+            <DropdownMenuTrigger aria-label={t('folders.menu')} title={t('folders.menu')} disabled={disabled} className={MENU_TRIGGER}>
+              <MoreHorizontal className="size-3" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              className="w-auto min-w-32"
+              finalFocus={() => !renameRequested.current}
+            >
+              <DropdownMenuItem className={MENU_ITEM} onClick={() => { renameRequested.current = true; }}>
+                <Pencil className="size-3" /><span className="flex-1">{t('folders.rename')}</span>
+              </DropdownMenuItem>
+              {onDelete && (
+                <DropdownMenuItem className={MENU_ITEM} variant="destructive" onClick={onDelete}>
+                  <Trash2 className="size-3" /><span className="flex-1">{t('folders.delete')}</span>
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      )}
       <span className="truncate text-[11px] text-muted-foreground">{date || ' '}</span>
     </div>
   );

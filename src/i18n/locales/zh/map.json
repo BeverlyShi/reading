@@ -126,5 +126,20 @@
   },
   "index": {
     "readFailed": "知识库读取失败，已保留上次内容与地图位置"
+  },
+  "homeCards": {
+    "title": "资料",
+    "viewAllMaterials": "全部资料",
+    "viewAll": "查看全部",
+    "empty": "还没有资料，点「导入」或「新建」开始",
+    "today": "今天",
+    "yesterday": "昨天",
+    "categories": {
+      "summary": "总结",
+      "doc": "文档",
+      "media": "音视频",
+      "photos": "照片集",
+      "parts": "摘录 · 概念 · 实体"
+    }
   }
 }

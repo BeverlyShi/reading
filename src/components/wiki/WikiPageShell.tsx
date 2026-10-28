@@ -52,6 +52,7 @@ import { pageTypeOf, type WikiIndex, type WikiPage } from '@/services/wiki/wikiI
 import { useBookStore } from '@/stores/bookStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useTopicTabRequestStore } from '@/stores/topicTabRequestStore';
+import { useTopicMaterialsViewStore } from '@/stores/topicMaterialsViewStore';
 import { truncateTitle } from '@/components/topics/topicVisuals';
 import { useCiteStore } from '@/stores/citeStore';
 import { cn } from '@/lib/utils';
@@ -62,6 +63,7 @@ import { TopicHome, TopicMapDrawer } from './TopicMapDrawer';
 import { TopicDocumentLayout } from './TopicDocumentLayout';
 import { ColumnFrame } from './ColumnFrame';
 import { BookOriginalBody, bookIdOfTabRel, bookTabRel, DocCardFrame } from './DocCard';
+import { isMaterialsTabRel, MATERIALS_TAB_REL } from './materialsTab';
 import { PeekColumn } from './PeekColumn';
 import { PeekContext, type OpenBook, type OpenPeek, type PeekOpenOptions } from './peekContext';
 import { RailPanel } from './RailPanel';
@@ -244,7 +246,7 @@ export interface OpenBookRequest {
   seq: number;
 }
 
-export function WikiPageShell({ page, title, header, body, aside, head, left, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap, onRenameOutput, onNewOutput, onNewKnowledge, openBookRequest, onOpenBookHandled }: {
+export function WikiPageShell({ page, title, header, body, aside, head, left, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap, onRenameOutput, onNewOutput, onNewKnowledge, openBookRequest, onOpenBookHandled, materialsTab }: {
   page: WikiPage;
   /** 页面标题：进主题标签那一格（栏头撤了之后，标题只在标签上） */
   title: string;
@@ -280,10 +282,13 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   /** 主题工作区：从外面打开一本书（见 OpenBookRequest）；处理完调 onOpenBookHandled 让 App 抹掉 */
   openBookRequest?: OpenBookRequest;
   onOpenBookHandled?: () => void;
+  /** 主题工作区：「资料」标签（哨兵 rel MATERIALS_TAB_REL）里的本主题资料表格；不给就开不出这个标签 */
+  materialsTab?: (workspace: TopicWorkspace) => ReactNode;
 }) {
   const { t } = useTranslation('page');
-  // 恢复存下来的标签时拿它筛：删掉/改名的页面不该被恢复出来；原文标签的哨兵 rel 照认
-  const pageExists = useCallback((rel: string) => bookIdOfTabRel(rel) !== null || index.byRel.has(rel), [index]);
+  const { t: tMaterials } = useTranslation('materials');
+  // 恢复存下来的标签时拿它筛：删掉/改名的页面不该被恢复出来；原文标签与「资料」标签的哨兵 rel 照认
+  const pageExists = useCallback((rel: string) => bookIdOfTabRel(rel) !== null || isMaterialsTabRel(rel) || index.byRel.has(rel), [index]);
   const tabs = usePageTabs(page.rel, { storageKey: topicTabsStorageKey(page.rel), pageExists, anyWidth: !!left });
   const { state, dispatch } = tabs;
   // 照片飞入动效在开标签之后才找落点：读最新的标签状态
@@ -493,15 +498,16 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     else onOpenBook(bookId, opts);
   };
 
-  /** 整页跳转：原文标签的哨兵 rel 不是 wiki 页，改开阅读器 */
+  /** 整页跳转：原文标签的哨兵 rel 不是 wiki 页，改开阅读器；「资料」标签只活在工作区里，没有整页可跳 */
   const navigate = (rel: string) => {
+    if (isMaterialsTabRel(rel)) return;
     const bookId = bookIdOfTabRel(rel);
     if (bookId) onOpenBook(bookId);
     else onOpenPage(rel);
   };
   /**
    * 地图中心：主题工作区跟着焦点标签走（总结等 wiki 页 / 原文标签的书 / 停在概览就是主题自己），
-   * 图里还没有这个节点（比如刚建、索引没跟上）就退回主题；其余页面恒是本页
+   * 图里还没有这个节点（比如刚建、索引没跟上）就退回主题；「资料」标签也落回主题；其余页面恒是本页
    */
   // 主题首页正显示着（窄屏没有标签，恒是首页；宽屏是主栏停在主标签上）。存量主题还有研究笔记正文的，首页仍是正文、地图照旧走抽屉
   const homeInline = !!left && !!page.noResearchNote;
@@ -509,7 +515,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   const homeVisible = homeInline && (!tabs.enabled || !!homePane.tabs.find(tab => tab.id === homePane.activeId)?.main);
   const homeHasMembers = useMemo(() => !!topicMembers(map.graph).get(`page:${page.rel}`)?.size, [map.graph, page.rel]);
   const homeEmpty = homeVisible && !!map.root && !homeHasMembers;
-  const focusCenter = !left || !focusedRel ? null : bookIdOfTabRel(focusedRel) ? `book:${bookIdOfTabRel(focusedRel)}` : `page:${focusedRel}`;
+  const focusCenter = !left || !focusedRel || isMaterialsTabRel(focusedRel) ? null : bookIdOfTabRel(focusedRel) ? `book:${bookIdOfTabRel(focusedRel)}` : `page:${focusedRel}`;
   const centerId = focusCenter && map.graph.nodes.some(node => node.id === focusCenter) ? focusCenter : `page:${page.rel}`;
   // 抽屉里画整张图，中心与它的一层邻居之外淡成背景；放大成全屏就是整库、不再强调
   const drawerScope = useMemo(() => (left ? knowledgeNeighborhood(map.graph, centerId) : undefined), [left, map.graph, centerId]);
@@ -574,6 +580,13 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
       title: books.find(item => item.id === bookIdOfTabRel(focusRel))?.title ?? t('shell.source'),
       onExit: exitFocus,
     } : null,
+    // 先写筛选再开 / 切到「资料」标签：已开着就只换筛选（openPeek 对已开的 rel 只切过去）
+    openMaterials: materialsTab ? category => {
+      const view = useTopicMaterialsViewStore.getState();
+      view.setFilter(page.rel, category);
+      view.setQuery(page.rel, '');
+      openFromRail(MATERIALS_TAB_REL);
+    } : undefined,
   };
 
   // vaul 的抽屉是 portal 到 body 的浮层，放在哪一层渲染都一样；关着时不挂（里面的地图随之卸载）
@@ -655,6 +668,10 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   const labelOf = (tab: PageTab): TabLabel | null => {
     // 主标签与页头大标题同源，主题改名后跟着变；标签窄会截断，悬停看全名
     if (tab.main) return { title, tooltip: title };
+    if (isMaterialsTabRel(tab.rel)) {
+      const materialsTitle = tMaterials('topicTable.tabTitle');
+      return { title: materialsTitle, tooltip: materialsTitle };
+    }
     const bookId = bookIdOfTabRel(tab.rel);
     if (bookId) {
       const bookTitle = books.find(item => item.id === bookId)?.title ?? bookId;
@@ -828,6 +845,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                             onLocated={clearAnchor}
                           />
                         )
+                      ) : isMaterialsTabRel(tab.rel) ? (
+                        materialsTab?.(workspace) ?? null
                       ) : left ? (
                         <WikiDocCard
                           rel={tab.rel}

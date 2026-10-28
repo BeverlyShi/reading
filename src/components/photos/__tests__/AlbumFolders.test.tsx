@@ -97,4 +97,16 @@ describe('AlbumFolders', () => {
     fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: '删除' }));
     expect(onDelete).toHaveBeenCalledWith('a2');
   });
+  it('有照片的文件夹：⋯ 在名字那一行，右键整张卡开同一个菜单，里面有「删除」', async () => {
+    const onDelete = vi.fn();
+    renderFolders({ onDelete });
+    const card = document.querySelector<HTMLElement>('[data-album-id="a1"]')!;
+    // ⋯ 不在文件夹图形（.fd）里，和名字同一行
+    const trigger = within(card).getByRole('button', { name: '照片集操作' });
+    expect(trigger.closest('.fd')).toBeNull();
+    expect(trigger.parentElement?.textContent).toContain('京都');
+    fireEvent.contextMenu(card.querySelector('.fd')!);
+    fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: '删除' }));
+    expect(onDelete).toHaveBeenCalledWith('a1');
+  });
 });

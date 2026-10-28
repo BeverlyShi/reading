@@ -5,6 +5,7 @@ import type { KnowledgeMapProps, OutputMapContext } from '../KnowledgeMap';
 
 import { WikiPageShell, type OpenBookRequest } from '@/components/wiki/WikiPageShell';
 import { useCiteStore } from '@/stores/citeStore';
+import { useTopicMaterialsViewStore } from '@/stores/topicMaterialsViewStore';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import { buildWikiIndex, type WikiIndex, type WikiIndexPorts, type WikiPage } from '@/services/wiki/wikiIndex';
 import type { WikiEntry } from '@/services/wiki/wikiService';
@@ -623,6 +624,45 @@ describe('WikiPageShell · 主题工作区', () => {
     // 主题改名：页头跟着变（标签上没有主题名可对）
     rerenderTitle('久期到底是什么');
     expect(screen.getByRole('heading', { name: '久期到底是什么' })).toBeInTheDocument();
+  });
+
+  it('openMaterials 开出「资料」标签、筛选写进 store；再调只换筛选，不新开第二个', async () => {
+    const index = await buildWikiIndex(memoryPorts(FILES));
+    render(<WikiPageShell
+      page={index.byRel.get(QUESTION)!}
+      title="久期是什么"
+      header={<h1>久期是什么</h1>}
+      index={index}
+      names={buildNameIndex(index)}
+      onOpenPage={vi.fn()}
+      onOpenBook={vi.fn()}
+      head={workspace => (
+        <div>
+          <button aria-pressed={workspace.mapOpen} onClick={workspace.toggleMap}>地图</button>
+          <button onClick={() => workspace.openMaterials?.('photos')}>看照片集</button>
+          <button onClick={() => workspace.openMaterials?.('doc')}>看文档</button>
+          <output data-testid="active-rel">{workspace.activeRel ?? '首页'}</output>
+        </div>
+      )}
+      left={openPeek => <button onClick={() => openPeek(CONCEPT)}>开概念</button>}
+      materialsTab={() => <p data-testid="materials-table">资料表格</p>}
+      body={() => <h2>笔记正文</h2>}
+    />);
+    fireEvent.click(screen.getByRole('button', { name: '看照片集' }));
+    expect(pageTabTexts()).toEqual(['资料']);
+    expect(activePageTab()).toHaveTextContent('资料');
+    expect(screen.getByTestId('materials-table')).toBeVisible();
+    expect(useTopicMaterialsViewStore.getState().filterByTopic[QUESTION]).toBe('photos');
+
+    // 切到别的标签再从首页卡片点另一类：切回同一个「资料」标签，只换筛选
+    fireEvent.click(screen.getByRole('button', { name: '地图' }));
+    fireEvent.click(screen.getByRole('button', { name: '开概念' }));
+    expect(activePageTab()).toHaveTextContent('某个概念');
+    fireEvent.click(screen.getByRole('button', { name: '看文档' }));
+    expect(pageTabTexts()).toEqual(['资料', '某个概念']);
+    expect(activePageTab()).toHaveTextContent('资料');
+    expect(screen.getAllByTestId('materials-table')).toHaveLength(1);
+    expect(useTopicMaterialsViewStore.getState().filterByTopic[QUESTION]).toBe('doc');
   });
 
   it('标签条照原型：整宽浅灰底、无底线、标签贴底；当前标签白底顶部圆角、名字加粗；名字前没有类型点与任何图形', async () => {

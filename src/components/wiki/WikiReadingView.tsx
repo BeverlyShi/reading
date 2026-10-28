@@ -58,7 +58,7 @@ import type { RenameOutput } from './WikiDocCard';
 import { WikiPageShell, type OpenBookRequest } from './WikiPageShell';
 import { REVIEW_DOT, STATUS_LABEL, TYPE_META, typeDotClass } from './wikiVisuals';
 
-export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush, review, editor, head, left, onRenameOutput, onNewOutput, onNewKnowledge, onRenameTopic, noteEmpty, noteFooter, openBookRequest, onOpenBookHandled, index: displayIndex }: {
+export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush, review, editor, head, left, onRenameOutput, onNewOutput, onNewKnowledge, onRenameTopic, noteEmpty, noteFooter, openBookRequest, onOpenBookHandled, materialsTab, index: displayIndex }: {
   rel: string;
   /** 主题编辑时共用当前草稿的关系索引。 */
   index?: WikiIndex;
@@ -92,6 +92,8 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
   /** 从外面打开一本书、落到这个主题的专注态（见 WikiPageShell 的 OpenBookRequest）；只在问题页使用 */
   openBookRequest?: OpenBookRequest;
   onOpenBookHandled?: () => void;
+  /** 主题工作区「资料」标签里的本主题资料表格；只在问题页使用 */
+  materialsTab?: (workspace: TopicWorkspace) => ReactNode;
 }) {
   const { index: storedIndex, attribution } = useWikiIndex();
   const index = displayIndex ?? storedIndex;
@@ -159,6 +161,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
         noteFooter={noteFooter}
         openBookRequest={openBookRequest}
         onOpenBookHandled={onOpenBookHandled}
+        materialsTab={materialsTab}
       />
     );
   }
@@ -188,7 +191,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
 
 // ── 问题页：左正文 + 右元信息 ──────────────────────────────────────────────
 
-function QuestionLayout({ page, body, index, names, editors, reviewBar, onOpenPage, onOpenBook, head, left, onRenameOutput, onNewOutput, onNewKnowledge, onRenameTopic, noteEmpty, noteFooter, openBookRequest, onOpenBookHandled }: {
+function QuestionLayout({ page, body, index, names, editors, reviewBar, onOpenPage, onOpenBook, head, left, onRenameOutput, onNewOutput, onNewKnowledge, onRenameTopic, noteEmpty, noteFooter, openBookRequest, onOpenBookHandled, materialsTab }: {
   page: WikiPage;
   /** 正文按外壳给的链接处理器渲染（宽屏开预览栏，窄屏整页跳转） */
   body: (onOpenPage: (rel: string) => void) => ReactNode;
@@ -211,6 +214,7 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, onOpenPa
   noteFooter?: ReactNode;
   openBookRequest?: OpenBookRequest;
   onOpenBookHandled?: () => void;
+  materialsTab?: (workspace: TopicWorkspace) => ReactNode;
 }) {
   const { t } = useTranslation('editor');
   const concepts = useMemo(() => relatedConceptPages(page, index), [page, index]);
@@ -232,6 +236,7 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, onOpenPa
       onNewKnowledge={onNewKnowledge}
       openBookRequest={openBookRequest}
       onOpenBookHandled={onOpenBookHandled}
+      materialsTab={materialsTab}
       title={page.title}
       header={head ? <TopicNoteHeader page={page} onRename={onRenameTopic} /> : <PageHeader page={page} names={names} onOpenPage={onOpenPage} />}
       body={openLink => (page.noResearchNote && (outputs.length > 0 || noteEmpty) ? (

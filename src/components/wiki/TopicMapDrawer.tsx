@@ -43,7 +43,7 @@ const ROW_TRIGGER = cn(TREE_ACTION, 'absolute top-1/2 right-1 -translate-y-1/2 o
 /** 组名行里的小图标按钮（添加资料 / 导入） */
 const GROUP_ACTION = 'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 disabled:hover:bg-transparent';
 /** 主题首页组名行的带字动作 */
-const HOME_ACTION = 'flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 disabled:hover:bg-transparent';
+export const HOME_ACTION = 'flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 disabled:hover:bg-transparent';
 
 /** 与地图联动的悬停：停在这一行 → 地图那个节点出字、连线加深；地图上停在那个节点 → 这一行出底 */
 function useRowHover(id: string) {
@@ -346,7 +346,7 @@ function LinkedGroup({ group, onOpenTopic, renderRow }: { group: TopicListGroup;
 }
 
 /** 主题首页组名行的「新建 ▾」：新建总结 / 概念… / 实体…（概念实体原地换成起名框） */
-function NewPageButton({ disabled, actions }: { disabled: boolean; actions?: NewPageActions }) {
+export function NewPageButton({ disabled, actions }: { disabled: boolean; actions?: NewPageActions }) {
   const { t } = useTranslation('map');
   const [open, setOpen] = useState(false);
   const [naming, setNaming] = useState<KnowledgeKind | null>(null);

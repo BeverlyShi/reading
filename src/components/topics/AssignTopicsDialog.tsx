@@ -205,13 +205,15 @@ function RadioDot({ on }: { on: boolean }) {
 }
 
 /** .cb：16px 勾选框 */
-export function CheckBox({ on }: { on: boolean }) {
+/** tone='ink'：勾上是黑底白勾（用户的选中态用黑灰、蓝色留给 AI 的地方用它）；缺省沿用品牌色 */
+export function CheckBox({ on, tone = 'brand' }: { on: boolean; tone?: 'brand' | 'ink' }) {
   return (
     <span
       aria-hidden="true"
       className={cn(
-        'flex size-4 shrink-0 items-center justify-center rounded-[4px] border text-primary-foreground',
-        on ? 'border-primary bg-primary' : 'border-foreground/20 bg-background',
+        'flex size-4 shrink-0 items-center justify-center rounded-[4px] border',
+        tone === 'ink' ? 'text-background' : 'text-primary-foreground',
+        on ? (tone === 'ink' ? 'border-foreground bg-foreground' : 'border-primary bg-primary') : 'border-foreground/20 bg-background',
       )}
     >
       {on && <Check className="size-2.5" />}
