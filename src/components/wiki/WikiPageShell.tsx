@@ -687,7 +687,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
           <div>
             {left ? (
               <div className="flex flex-col">
-                <div className={cn('min-w-0', head ? 'px-4 pt-5 pb-[110px] sm:px-7' : 'px-4 pb-4 sm:px-6 sm:pb-6')}>
+                <div className={cn('min-w-0', head ? 'px-4 pb-[110px] sm:px-7' : 'px-4 pb-4 sm:px-6 sm:pb-6')}>
                   <TopicDocumentLayout header={header} scrollRef={documentScrollRef} outline={head ? mainOutline : undefined}>
                     {homeInline ? homeBody : body(onOpenPage)}
                   </TopicDocumentLayout>
@@ -756,7 +756,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   const mainCard = (
     <ColumnFrame
       onFocusIn={() => dispatch({ type: 'focusPane', pane: mainPaneId })}
-      bodyClassName={left ? 'bg-background px-7 pt-6 pb-[110px]' : 'px-6 pt-4 pb-6'}
+      bodyClassName={left ? 'bg-background px-7 pb-[110px]' : 'px-6 pt-4 pb-6'}
       bodyRef={documentScrollRef}
     >
       {left ? (
