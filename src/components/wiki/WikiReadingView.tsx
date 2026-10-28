@@ -26,6 +26,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
+import { ChevronDown, Pin } from 'lucide-react';
 import type { OpenBook, OpenPeek } from './peekContext';
 import { splitFrontmatter } from '@/services/wiki/frontmatter';
 import {
@@ -42,6 +43,8 @@ import { booksUsingKnowledge, topicsUsingKnowledge } from '@/services/topics/kno
 import { formatRelativeEdited, topicOutputs } from '@/services/topics/topicStats';
 import { cn } from '@/lib/utils';
 import { flashElement, StatusDot } from '@/components/topics/topicVisuals';
+import { TopicStatusRadioGroup } from '@/components/topics/TopicActionsMenu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import '@/components/topics/topicHome.css';
 import { DOC_H1, DOC_META, KnowledgeBacklinks, SharedKnowledgeBanner } from './DocCard';
 import type { TopicWorkspace } from './topicWorkspace';
@@ -57,7 +60,7 @@ import type { RenameOutput } from './WikiDocCard';
 import { WikiPageShell, type OpenBookRequest } from './WikiPageShell';
 import { REVIEW_DOT, STATUS_LABEL, TYPE_META, typeDotClass } from './wikiVisuals';
 
-export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush, review, editor, head, left, onRenameOutput, onRenameTopic, noteEmpty, noteFooter, openBookRequest, onOpenBookHandled, materialsTab, index: displayIndex }: {
+export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush, review, editor, head, left, onRenameOutput, topicMeta, noteEmpty, noteFooter, openBookRequest, onOpenBookHandled, materialsTab, index: displayIndex }: {
   rel: string;
   /** 主题编辑时共用当前草稿的关系索引。 */
   index?: WikiIndex;
@@ -78,8 +81,8 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
   left?: (onOpenPage: OpenPeek, focusedRel: string | null, workspace: TopicWorkspace) => ReactNode;
   /** 主题工作区里文档标签的标题改名；只在问题页使用 */
   onRenameOutput?: RenameOutput;
-  /** 主题概览的 h1 点击改名（调用方弹重命名框）；只读时不给，标题就不可点 */
-  onRenameTopic?: () => void;
+  /** 主题概览页头的改名、研究状态、固定到侧边栏；不给就是只读页头 */
+  topicMeta?: TopicMeta;
   /** 主题概览正文位置的空状态（一篇文档都没有时）；只在问题页使用 */
   noteEmpty?: ReactNode;
   /** 主题概览文档列表底部的「新建文档」入口；只在问题页使用 */
@@ -149,7 +152,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
         head={head}
         left={left}
         onRenameOutput={onRenameOutput}
-        onRenameTopic={onRenameTopic}
+        topicMeta={topicMeta}
         noteEmpty={noteEmpty}
         noteFooter={noteFooter}
         openBookRequest={openBookRequest}
@@ -184,7 +187,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
 
 // ── 问题页：左正文 + 右元信息 ──────────────────────────────────────────────
 
-function QuestionLayout({ page, body, index, names, editors, reviewBar, onOpenPage, onOpenBook, head, left, onRenameOutput, onRenameTopic, noteEmpty, noteFooter, openBookRequest, onOpenBookHandled, materialsTab }: {
+function QuestionLayout({ page, body, index, names, editors, reviewBar, onOpenPage, onOpenBook, head, left, onRenameOutput, topicMeta, noteEmpty, noteFooter, openBookRequest, onOpenBookHandled, materialsTab }: {
   page: WikiPage;
   /** 正文按外壳给的链接处理器渲染（宽屏开预览栏，窄屏整页跳转） */
   body: (onOpenPage: (rel: string) => void) => ReactNode;
@@ -199,7 +202,7 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, onOpenPa
   head?: (workspace: TopicWorkspace) => ReactNode;
   left?: (onOpenPage: OpenPeek, focusedRel: string | null, workspace: TopicWorkspace) => ReactNode;
   onRenameOutput?: RenameOutput;
-  onRenameTopic?: () => void;
+  topicMeta?: TopicMeta;
   noteEmpty?: ReactNode;
   noteFooter?: ReactNode;
   openBookRequest?: OpenBookRequest;
@@ -226,7 +229,7 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, onOpenPa
       onOpenBookHandled={onOpenBookHandled}
       materialsTab={materialsTab}
       title={page.title}
-      header={head ? <TopicNoteHeader page={page} onRename={onRenameTopic} /> : <PageHeader page={page} names={names} onOpenPage={onOpenPage} />}
+      header={head ? <TopicNoteHeader page={page} meta={topicMeta} /> : <PageHeader page={page} names={names} onOpenPage={onOpenPage} />}
       body={openLink => (page.noResearchNote && (outputs.length > 0 || noteEmpty) ? (
         outputs.length > 0
           ? <TopicDocList outputs={outputs} onOpen={openLink} footer={noteFooter} />
@@ -286,38 +289,132 @@ function PageHeader({ page, names, onOpenPage }: {
   );
 }
 
+/** 主题概览页头上能改的三件事（调用方编排：改名要校验重名、写盘、刷新索引） */
+export interface TopicMeta {
+  /** 文档还在读 / 审查锁定时为 false：标题不可点、状态改不了 */
+  editable: boolean;
+  pinned: boolean;
+  onRename: (title: string) => Promise<void>;
+  onSetStatus: (status: QuestionStatus) => void;
+  onTogglePin: () => void;
+}
+
+/** 元信息行里的小按钮：和灰字同色同高，悬停才出浅底 */
+const META_BTN = 'inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] text-muted-foreground outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none';
+
 /**
- * 主题概览的页头（照原型 pages.js 的 metaChips）：h1 20px / 600，
- * 元信息行 = 状态点 + 状态 +「X 编辑」（口径同首页卡片，不画数量）。
- * 给了 onRename 时标题可点着改名（h1 语义留着，里面套一个按钮）。
+ * 主题概览的页头：h1 + 元信息行（状态点 + 状态 · 固定到侧边栏 ·「X 编辑」，口径同首页卡片，不画数量）。
+ * 给了 meta 时：点标题原地改名（Enter / 失焦保存，Esc 取消）；点状态出状态单选；
+ * 没固定时是「📌 固定到侧边栏」，固定了只剩一个实心图钉，点了取消固定。
  */
-function TopicNoteHeader({ page, onRename }: { page: WikiPage; onRename?: () => void }) {
+function TopicNoteHeader({ page, meta }: { page: WikiPage; meta?: TopicMeta }) {
   const { t } = useTranslation('editor');
+  const [renaming, setRenaming] = useState(false);
   // i18n-exception: frontmatter 的状态值（落盘数据），显示名走 STATUS_LABEL
   const status = (page.status ?? '未解答') as QuestionStatus;
   const edited = formatRelativeEdited(page.mtimeMs);
+  const editable = !!meta?.editable;
   return (
     <div>
-      <h1 className={DOC_H1}>
-        {onRename
-          ? (
-            <button
-              type="button"
-              title={t('readingView.clickToRename')}
-              onClick={onRename}
-              className="max-w-full cursor-text text-left break-words decoration-foreground/25 underline-offset-4 hover:underline"
+      {renaming && meta ? (
+        <TopicTitleInput title={page.title} onDone={() => setRenaming(false)} onSubmit={meta.onRename} />
+      ) : (
+        <h1 className={DOC_H1}>
+          {editable
+            ? (
+              <button
+                type="button"
+                title={t('readingView.clickToRename')}
+                onClick={() => setRenaming(true)}
+                className="-mx-1.5 max-w-full cursor-text rounded-md px-1.5 text-left break-words transition-colors hover:bg-muted"
+              >
+                {page.title}
+              </button>
+            )
+            : page.title}
+        </h1>
+      )}
+      <div className={cn(DOC_META, 'gap-1')}>
+        {meta ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              aria-label={t('readingView.statusFor', { status: STATUS_LABEL[status] })}
+              disabled={!editable}
+              className={cn(META_BTN, '-ml-1.5 gap-1.5')}
             >
-              {page.title}
-            </button>
-          )
-          : page.title}
-      </h1>
-      <div className={DOC_META}>
-        <StatusDot status={status} />
-        <span className="text-[11px] text-muted-foreground">{STATUS_LABEL[status]}</span>
-        {edited && <span className="text-[11px] text-muted-foreground">{t('readingView.edited', { time: edited })}</span>}
+              <StatusDot status={status} />
+              {STATUS_LABEL[status]}
+              <ChevronDown aria-hidden="true" className="size-2.5" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-auto min-w-[196px]">
+              <TopicStatusRadioGroup status={status} label={t('readingView.status')} onSetStatus={meta.onSetStatus} />
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (
+          <>
+            <StatusDot status={status} />
+            <span className="text-[11px] text-muted-foreground">{STATUS_LABEL[status]}</span>
+          </>
+        )}
+        {meta && (meta.pinned ? (
+          <button
+            type="button"
+            aria-label={t('readingView.pinnedHint')}
+            title={t('readingView.pinnedHint')}
+            aria-pressed="true"
+            onClick={meta.onTogglePin}
+            className={cn(META_BTN, 'w-6 justify-center px-0 text-foreground')}
+          >
+            <Pin aria-hidden="true" className="size-3 fill-current" />
+          </button>
+        ) : (
+          <button type="button" aria-pressed="false" onClick={meta.onTogglePin} className={META_BTN}>
+            <Pin aria-hidden="true" className="size-3" />
+            {t('readingView.pinToSidebar')}
+          </button>
+        ))}
+        {edited && <span className="ml-1 text-[11px] text-muted-foreground">{t('readingView.edited', { time: edited })}</span>}
       </div>
     </div>
+  );
+}
+
+/** 标题原地改名的输入框：和 h1 同字号，进来全选；Enter 提交后卸载还会再失焦一次，只认第一次 */
+function TopicTitleInput({ title, onDone, onSubmit }: {
+  title: string;
+  onDone: () => void;
+  onSubmit: (title: string) => Promise<void>;
+}) {
+  const { t } = useTranslation('editor');
+  const ref = useRef<HTMLInputElement>(null);
+  const settled = useRef(false);
+
+  useEffect(() => {
+    ref.current?.focus();
+    ref.current?.select();
+  }, []);
+
+  const finish = (commit: boolean) => {
+    if (settled.current) return;
+    settled.current = true;
+    const next = ref.current?.value.trim() ?? '';
+    onDone();
+    if (commit && next && next !== title) void onSubmit(next);
+  };
+
+  return (
+    <input
+      ref={ref}
+      defaultValue={title}
+      aria-label={t('readingView.topicName')}
+      className={cn(DOC_H1, '-mx-1.5 block w-[calc(100%+12px)] rounded-md border border-input bg-background px-1.5 outline-hidden focus-visible:ring-2 focus-visible:ring-ring')}
+      onKeyDown={event => {
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === 'Enter') { event.preventDefault(); finish(true); }
+        else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finish(false); }
+      }}
+      onBlur={() => finish(true)}
+    />
   );
 }
 

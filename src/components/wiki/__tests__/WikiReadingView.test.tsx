@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { TopicMeta } from '@/components/wiki/WikiReadingView';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 
 import type { WikiAttribution } from '@/services/wiki/pageAttribution';
@@ -88,7 +89,7 @@ const { usePageReview } = await import('@/components/wiki/usePageReview');
  * 与 WikiPage 同构的外壳：审查态在外层持有再传进来（保存要和审查快照在同一次渲染里一起变，
  * 理由见 WikiPage 文件头）。这些用例断言的仍是审查流程本身，只是驱动点跟着生产代码挪了。
  */
-function Harness({ rel, content, onOpenPage, onOpenBook, onContentChange, index, head, noteEmpty, noteFooter, onRenameTopic }: {
+function Harness({ rel, content, onOpenPage, onOpenBook, onContentChange, index, head, noteEmpty, noteFooter, topicMeta }: {
   rel: string;
   index?: WikiIndex;
   head?: () => ReactNode;
@@ -98,7 +99,7 @@ function Harness({ rel, content, onOpenPage, onOpenBook, onContentChange, index,
   onContentChange?: (next: string) => void;
   noteEmpty?: ReactNode;
   noteFooter?: ReactNode;
-  onRenameTopic?: () => void;
+  topicMeta?: TopicMeta;
 }) {
   const [text, setText] = useState(content);
   const review = usePageReview(rel, text, state.index.byRel.get(rel)?.type, next => {
@@ -116,7 +117,7 @@ function Harness({ rel, content, onOpenPage, onOpenBook, onContentChange, index,
       head={head}
       noteEmpty={noteEmpty}
       noteFooter={noteFooter}
-      onRenameTopic={onRenameTopic}
+      topicMeta={topicMeta}
     />
   );
 }
@@ -272,20 +273,34 @@ describe('WikiReadingView', () => {
     expect(onOpenPage).toHaveBeenCalledWith(outputRel);
   });
 
-  it('主题标题可点着改名：给了 onRenameTopic 才是按钮', async () => {
+  it('主题页头：点标题原地改名（Enter 提交、Esc 取消），状态可点着换，未固定时出「固定到侧边栏」；只读时都不可点', async () => {
     const rel = 'questions/利率如何影响估值.md';
-    const onRenameTopic = vi.fn();
+    const meta = { editable: true, pinned: false, onRename: vi.fn(async () => {}), onSetStatus: vi.fn(), onTogglePin: vi.fn() };
     const view = render(
-      <Harness rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} head={() => <span>主题头部</span>} onRenameTopic={onRenameTopic} />,
+      <Harness rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} head={() => <span>主题头部</span>} topicMeta={meta} />,
     );
     const title = await screen.findByRole('button', { name: '利率如何影响估值' });
     expect(title).toHaveAttribute('title', '点击重命名');
     fireEvent.click(title);
-    expect(onRenameTopic).toHaveBeenCalledOnce();
+    const input = screen.getByRole('textbox', { name: '主题名' });
+    fireEvent.change(input, { target: { value: '利率与估值' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(meta.onRename).toHaveBeenCalledWith('利率与估值');
+    expect(screen.queryByRole('textbox', { name: '主题名' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '利率如何影响估值' }));
+    fireEvent.keyDown(screen.getByRole('textbox', { name: '主题名' }), { key: 'Escape' });
+    expect(meta.onRename).toHaveBeenCalledOnce();
+
+    expect(screen.getByRole('button', { name: /^研究状态：/ })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: '固定到侧边栏' }));
+    expect(meta.onTogglePin).toHaveBeenCalledOnce();
     view.container.remove();
 
-    render(<Harness rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} head={() => <span>主题头部</span>} />);
+    render(<Harness rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} head={() => <span>主题头部</span>} topicMeta={{ ...meta, editable: false, pinned: true }} />);
     expect(screen.queryByRole('button', { name: '利率如何影响估值' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^研究状态：/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '已固定到侧边栏，点击取消固定' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('frontmatter 不泄露到正文', () => {

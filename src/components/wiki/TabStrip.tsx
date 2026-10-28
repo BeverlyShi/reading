@@ -19,11 +19,12 @@
  * 那两件事只剩这一个入口。宿主页标签（main）只是不能关、不能钉、不能拖，右键照样能复制链接。
  *
  * 主题页与订阅速递给 `hideMain`：宿主标签（主题概览 / 速递目录）不画出来，标签条只放用户开的文档与原文；没开标签时
- * 速递这条仍在、一个标签都没有，主题则整条不出（WikiPageShell 不挂它，新建入口在首页卡片右上方）。状态机不动——main 照旧存在、钉住、关不掉，
+ * 速递这条仍在、一个标签都没有。主题的标签条是页面最上面一行（`topRow`），停在首页时整条不出
+ * （WikiPageShell 不挂它，标签都还记着，再开任一篇时一起回来）。状态机不动——main 照旧存在、钉住、关不掉，
  * 「关掉最后一个标签落回 main」全靠它；藏掉之后 DOM 少一格，拖拽落点按 domIndexToTabIndex 补回来。
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
@@ -49,7 +50,7 @@ export interface TabLabel {
 
 export function TabStrip({
   pane, index, mainTitle, pageActions = true, labelOf, hideMain, drag, split, onActivate, onClose, onCloseOthers, onCloseRight,
-  onTogglePin, onSplit, onOpenPage, onDragStart, onBack, onForward, onClosePane,
+  onTogglePin, onSplit, onOpenPage, onDragStart, onBack, onForward, onClosePane, topRow = false, leading, trailing,
 }: {
   pane: Pane;
   index: WikiIndex;
@@ -80,7 +81,12 @@ export function TabStrip({
   onForward?: () => void;
   /** 仅分屏时给：点了关掉这一栏全部标签 */
   onClosePane?: () => void;
-  /** 给了就在标签末尾出「+」菜单 */
+  /** 主题工作区：标签条就是页面最上面一行（高 48、白底、标签是圆角块），左右各挂调用方给的按钮 */
+  topRow?: boolean;
+  /** 标签前面（主题工作区的「回到主题首页」） */
+  leading?: ReactNode;
+  /** 末尾靠右（主题工作区的「地图」） */
+  trailing?: ReactNode;
 }) {
   const { t } = useTranslation('page');
   const active = pane.tabs.find(tab => tab.id === pane.activeId);
@@ -111,7 +117,14 @@ export function TabStrip({
 
   return (
     // 整条可拖窗口：标签（role=tab）与按钮 Tauri 自己会放行，只有空白处拖得动
-    <div data-tab-strip={pane.id} data-tauri-drag-region="deep" className="h-9 shrink-0 flex items-end gap-0.5 pl-3 pr-1.5 bg-muted">
+    <div
+      data-tab-strip={pane.id}
+      data-tauri-drag-region="deep"
+      className={topRow
+        ? 'h-12 shrink-0 flex items-center gap-0.5 px-3 border-b border-border bg-background'
+        : 'h-9 shrink-0 flex items-end gap-0.5 pl-3 pr-1.5 bg-muted'}
+    >
+      {leading}
       {onBack && onForward && (
         <div className="self-center shrink-0 flex items-center gap-0.5 mr-1">
           <NavButton label={t('tabs.back')} disabled={!active || active.cursor === 0} onClick={onBack}>
@@ -128,7 +141,7 @@ export function TabStrip({
         role="tablist"
         aria-label={t('tabs.label')}
         onMouseLeave={() => setFrozenWidth(null)}
-        className="min-w-0 shrink flex items-end gap-0.5 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className={cn('min-w-0 shrink flex gap-0.5 overflow-x-auto', topRow ? 'items-center' : 'items-end', ' overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden')}
       >
         {pane.tabs.map((tab, i) => {
           // 藏起来的宿主标签连 data-tab-id 都不留：拖拽命中判定数的就是它
@@ -144,6 +157,7 @@ export function TabStrip({
               pane={pane}
               position={i}
               split={split}
+              topRow={topRow}
               active={tab.id === pane.activeId}
               dragging={drag?.tabId === tab.id}
               offset={drag?.tabId === tab.id ? drag.dx : shiftOf(i)}
@@ -163,6 +177,7 @@ export function TabStrip({
         })}
       </div>
       <span aria-hidden className="flex-1" />
+      {trailing}
       {onClosePane && (
         <NavButton label={t('tabs.closePane')} onClick={onClosePane}>
           <X className="size-3" />
@@ -173,7 +188,7 @@ export function TabStrip({
 }
 
 function Tab({
-  tab, index, mainTitle, pageActions, labelOf, pane, position, active, split, dragging, offset, animated, frozenWidth,
+  tab, index, mainTitle, pageActions, labelOf, pane, position, active, split, topRow, dragging, offset, animated, frozenWidth,
   onActivate, onClose, onCloseByButton, onCloseOthers, onCloseRight, onTogglePin, onSplit, onOpenPage, onDragStart,
 }: {
   tab: PageTab;
@@ -185,6 +200,7 @@ function Tab({
   position: number;
   active: boolean;
   split: boolean;
+  topRow: boolean;
   /** 正被拖的就是这一个：跟手平移并提到最上层 */
   dragging: boolean;
   offset: number;
@@ -239,15 +255,19 @@ function Tab({
         className={cn(
           // 等宽：同一个基准宽、同样可缩，flex 按比例缩下来就一样宽；宿主标签、钉住的也一样
           'group relative shrink grow-0 basis-[200px] min-w-[100px] h-[30px]',
-          'flex items-center gap-1 pl-3 pr-1.5 rounded-t-[7px] text-xs cursor-default select-none',
+          'flex items-center gap-1 pl-3 pr-1.5 text-xs cursor-default select-none',
+          // 顶行（主题工作区）是白底上的圆角块，选中浅灰底；其余是灰条上贴着正文的白色页签
+          topRow ? 'rounded-md' : 'rounded-t-[7px]',
           !dragging && 'transition-colors',
-          active ? 'bg-background text-foreground' : 'text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground',
+          active
+            ? (topRow ? 'bg-muted text-foreground' : 'bg-background text-foreground')
+            : 'text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground',
           // 标签之间的细竖线（画在每个标签左缘，落在 2px 间隙正中）：第一个、选中的、悬停的、被拎起的不画，
           // 紧跟在选中 / 悬停标签后面的那个也不画——选中白底、悬停浅底已经自成一块。最后一个与「+」之间本就没有
           "before:pointer-events-none before:absolute before:top-[7px] before:-left-[1.5px] before:h-4 before:w-px before:bg-foreground/15 before:content-['']",
           'first:before:hidden aria-selected:before:hidden hover:before:hidden',
           '[[aria-selected=true]+&]:before:hidden [:hover+&]:before:hidden',
-          dragging && 'before:hidden',
+          (dragging || topRow) && 'before:hidden',
           // 跟手的那个浮在最上层，带一层投影表示它被拎起来了
           dragging && 'bg-background text-foreground shadow-[0_8px_22px_rgba(30,41,80,0.16)]',
         )}

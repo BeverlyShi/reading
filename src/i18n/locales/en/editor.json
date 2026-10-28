@@ -213,6 +213,11 @@
   },
   "readingView": {
     "relatedConcepts": "Related concepts",
+    "status": "Research status",
+    "statusFor": "Research status: {{status}}",
+    "pinToSidebar": "Pin to sidebar",
+    "pinnedHint": "Pinned to the sidebar — click to unpin",
+    "topicName": "Topic name",
     "clickToRename": "Click to rename",
     "edited": "Edited {{time}}",
     "updated": "Updated {{date}}",

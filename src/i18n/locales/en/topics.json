@@ -139,15 +139,11 @@
   "pinned": "Pinned to sidebar",
   "untitledSource": "Untitled source",
   "header": {
-    "navLabel": "Topic navigation",
     "topics": "Topics",
-    "statusFor": "Research status: {{status}}",
-    "status": "Research status",
     "exitFocus": "Exit focus mode",
     "exitFocusEsc": "Exit focus mode (Esc)",
     "escToExit": "Esc to exit",
-    "map": "Map",
-    "deleteOutput": "Delete this summary"
+    "map": "Map"
   },
   "display": {
     "sort": "Sort",

@@ -578,7 +578,7 @@ describe('WikiPageShell · 主题工作区', () => {
       head={workspace => (
         <div data-testid="ws-head">
           <button aria-expanded={workspace.outlineOpen} onClick={workspace.toggleOutline}>目录</button>
-          <button aria-pressed={workspace.mapOpen} onClick={workspace.toggleMap}>地图</button>
+          <button aria-pressed={workspace.mapOpen} onClick={workspace.toggleMap}>页头地图</button>
           <output data-testid="active-rel">{workspace.activeRel ?? '研究笔记'}</output>
           <output data-testid="focus-title">{workspace.focus?.title ?? ''}</output>
           {workspace.focus && <button onClick={workspace.focus.onExit}>面包屑退出专注</button>}
@@ -601,7 +601,7 @@ describe('WikiPageShell · 主题工作区', () => {
     />);
     const utils = render(build('久期是什么'));
     // 测试用的开标签入口都放在抽屉里：先把地图打开
-    fireEvent.click(screen.getByRole('button', { name: '地图' }));
+    fireEvent.click(screen.getByRole('button', { name: '页头地图' }));
     return {
       ...utils, onOpenBook, onOpenPage, index,
       rerenderTitle: (title: string) => utils.rerender(build(title)),
@@ -646,7 +646,7 @@ describe('WikiPageShell · 主题工作区', () => {
       onOpenBook={vi.fn()}
       head={workspace => (
         <div>
-          <button aria-pressed={workspace.mapOpen} onClick={workspace.toggleMap}>地图</button>
+          <button aria-pressed={workspace.mapOpen} onClick={workspace.toggleMap}>页头地图</button>
           <button onClick={() => workspace.openMaterials?.('photos')}>看照片集</button>
           <button onClick={() => workspace.openMaterials?.('doc')}>看文档</button>
           <output data-testid="active-rel">{workspace.activeRel ?? '首页'}</output>
@@ -663,7 +663,7 @@ describe('WikiPageShell · 主题工作区', () => {
     expect(useTopicMaterialsViewStore.getState().filterByTopic[QUESTION]).toBe('photos');
 
     // 切到别的标签再从首页卡片点另一类：切回同一个「资料」标签，只换筛选
-    fireEvent.click(screen.getByRole('button', { name: '地图' }));
+    fireEvent.click(screen.getByRole('button', { name: '页头地图' }));
     fireEvent.click(screen.getByRole('button', { name: '开概念' }));
     expect(activePageTab()).toHaveTextContent('某个概念');
     fireEvent.click(screen.getByRole('button', { name: '看文档' }));
@@ -673,15 +673,18 @@ describe('WikiPageShell · 主题工作区', () => {
     expect(useTopicMaterialsViewStore.getState().filterByTopic[QUESTION]).toBe('doc');
   });
 
-  it('标签条照原型：整宽浅灰底、无底线、标签贴底；当前标签白底顶部圆角、名字加粗；名字前没有类型点与任何图形', async () => {
+  it('标签条是最上面一行：白底高 48 带底线，左「‹」回主题首页、右「地图」；当前标签浅灰圆角块、名字加粗；名字前没有类型点与任何图形', async () => {
     await renderWorkspace();
     fireEvent.click(screen.getByRole('button', { name: '开概念' }));
     fireEvent.click(screen.getByRole('button', { name: '开原文' }));
     const strip = screen.getByRole('tablist', { name: '页面标签' }).closest<HTMLElement>('[data-tab-strip]')!;
-    expect(strip).toHaveClass('h-9', 'bg-muted', 'items-end');
-    expect(strip.className).not.toMatch(/border-b/);
+    expect(strip).toHaveClass('h-12', 'bg-background', 'border-b', 'items-center');
+    const stripMap = within(strip).getByRole('button', { name: '地图' });
+    expect(stripMap).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(stripMap);
+    expect(stripMap).toHaveAttribute('aria-pressed', 'false');
     const active = activePageTab();
-    expect(active).toHaveClass('bg-background', 'text-foreground', 'rounded-t-[7px]', 'h-[30px]', 'basis-[200px]', 'min-w-[100px]');
+    expect(active).toHaveClass('bg-muted', 'text-foreground', 'rounded-md', 'h-[30px]', 'basis-[200px]', 'min-w-[100px]');
     expect(active.querySelector('.truncate')).toHaveClass('font-semibold');
     const idle = pageTabs().getByRole('tab', { name: '某个概念' });
     expect(idle).toHaveClass('text-muted-foreground', 'hover:text-foreground');
@@ -770,8 +773,16 @@ describe('WikiPageShell · 主题工作区', () => {
     fireEvent.click(screen.getByRole('button', { name: '开原文' }));
     fireEvent.click(screen.getByRole('button', { name: '开概念' }));
     fireEvent.click(screen.getByRole('button', { name: '回研究笔记' }));
-    expect(pageTabs().queryAllByRole('tab', { selected: true })).toHaveLength(0);
+    // 停在首页：标签条整条不出，标签都还记着，再开任一篇时一起回来
+    expect(screen.queryByRole('tablist', { name: '页面标签' })).not.toBeInTheDocument();
     expect(noteShown()).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: '开概念' }));
+    expect(pageTabTexts()).toEqual([BOOK_TITLE, '某个概念']);
+    // 标签条最左的「‹」也回首页
+    fireEvent.click(screen.getByRole('button', { name: '回到主题首页' }));
+    expect(screen.queryByRole('tablist', { name: '页面标签' })).not.toBeInTheDocument();
+    expect(noteShown()).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: '开概念' }));
 
     fireEvent.click(screen.getByRole('button', { name: '关原文标签' }));
     expect(pageTabTexts()).toEqual(['某个概念']);
@@ -787,7 +798,7 @@ describe('WikiPageShell · 主题工作区', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByRole('button', { name: '展开目录' })).toBeInTheDocument();
 
-    const map = screen.getByRole('button', { name: '地图' });
+    const map = screen.getByRole('button', { name: '页头地图' });
     expect(map).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(map);
     expect(map).toHaveAttribute('aria-pressed', 'false');

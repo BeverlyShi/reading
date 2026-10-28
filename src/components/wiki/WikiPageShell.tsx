@@ -11,13 +11,14 @@
  * 分屏最多两栏（panes.map），每栏一条自己的标签条；右栏（RailPanel）单栏是 400
  * 整块，分屏时缩成 240 文字栏。非主题页局部关系图钉在最右；主题页合并到左侧资料 / 关系面板。
  *
- * 主题页（给了 left）是主题工作区：头部（head）横跨整宽，下面是整宽的标签条，再下面是正文滚动区，
- * 页头「地图」开关打开的地图抽屉（TopicMapDrawer，shadcn Drawer 从右侧滑出、盖在正文上，非模态）：
+ * 主题页（给了 left）是主题工作区：停在首页时最上面是头部（head，只有「‹ 主题」），开着标签时头部不出、
+ * 标签条（TabStrip topRow）顶上来当最上面一行：左「‹」回主题首页，右「地图」开关打开地图抽屉
+ * （TopicMapDrawer，shadcn Drawer 从右侧滑出、盖在正文上，非模态）：
  * 上半是以焦点标签为中心的一层局部关系图，下半是 left 渲染的引用列表。标签区与正文都不套卡片，正文直接铺白；
  * 标签只显示名字（书名 / 页面标题），不带类型前缀与类型点；标签条没有「+」，新建入口在首页卡片右上方；
- * 主标签（主题概览）在这里不画出来（TabStrip 的 hideMain），一个标签都没开时标签条整条不出、内容区就是主题首页：
+ * 主标签（主题概览）在这里不画出来（TabStrip 的 hideMain），停在首页时标签条整条不出（标签都还记着）、内容区就是主题首页：
  * 标题下面直接铺地图抽屉的内容（地图 + left 列表，见 TopicHome）。首页显示着的时候地图就在首页上，
- * 抽屉不出、页头「地图」按钮藏起来（workspace.mapInline）——地图只有一个实例，同一时刻只挂一处；
+ * 抽屉不出、「地图」按钮也不出（workspace.mapInline）——地图只有一个实例，同一时刻只挂一处；
  * 其余标签是 WikiDocCard；`book:<id>` 标签里 article / pdf / epub 直接读（嵌入阅读器，
  * 挂载上限与焦点口径见 originalTabs），转写稿与已删资料仍是原文卡片。主题没有正文（`page.noResearchNote`）
  * 主标签照旧在，目录不出（没有正文可提取）。总结标签与研究笔记右边并排可收起的目录，开合全工作区共用、记在本机。
@@ -45,6 +46,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ChevronLeft, Map as MapIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
@@ -828,8 +830,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
               {citeSession && pane.tabs.find(tab => tab.id === pane.activeId)?.rel === citeSession.sourceRel && (
                 <CiteSelectingChrome title={citeSession.targetTitle} onFinish={finishCite} />
               )}
-              {/* 主题里没开标签时标签条整条不出，标题直接贴页头；分屏时两栏都留着，标签还能拖回来 */}
-              {!focusing && !(left && !split && pane.tabs.every(tab => tab.main)) && <TabStrip
+              {/* 主题里停在首页时标签条整条不出（标签都还记着）；分屏时两栏都留着，标签还能拖回来 */}
+              {!focusing && !(left && !split && pane.tabs.find(tab => tab.id === pane.activeId)?.main) && <TabStrip
                 pane={pane}
                 index={index}
                 mainTitle={title}
@@ -846,6 +848,31 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                 onOpenPage={navigate}
                 onDragStart={(event: React.PointerEvent, tab: PageTab, paneId: PaneId) => startDrag(event, tab.id, paneId, tab.pinned)}
                 onClosePane={split ? () => dispatch({ type: 'closePane', pane: pane.id }) : undefined}
+                topRow={!!left}
+                leading={left && paneIndex === 0 ? (
+                  <button
+                    type="button"
+                    aria-label={t('tabs.backToTopicHome')}
+                    title={t('tabs.backToTopicHome')}
+                    onClick={workspace.openNote}
+                    className="mr-1 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <ChevronLeft aria-hidden="true" className="size-3.5" />
+                  </button>
+                ) : undefined}
+                trailing={left && !homeVisible && paneIndex === state.panes.length - 1 ? (
+                  <button
+                    type="button"
+                    aria-pressed={mapOpen}
+                    onClick={workspace.toggleMap}
+                    className={cn(
+                      'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs text-foreground/70 outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+                      mapOpen && 'bg-primary/10 text-primary hover:bg-primary/10 hover:text-primary',
+                    )}
+                  >
+                    <MapIcon aria-hidden="true" className="size-3" />{t('tabs.map')}
+                  </button>
+                ) : undefined}
               />}
               <div className="flex-1 min-h-0 flex">
               <div className="relative flex-1 min-w-0 min-h-0">

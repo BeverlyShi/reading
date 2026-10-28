@@ -60,6 +60,8 @@
   "readFailed": "读取失败",
   "relatedConcepts": "相关概念",
   "tabs": {
+    "backToTopicHome": "回到主题首页",
+    "map": "地图",
     "label": "页面标签",
     "closeNamed": "关闭 {{title}}",
     "close": "关闭",

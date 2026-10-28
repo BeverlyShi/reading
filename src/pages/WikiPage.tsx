@@ -38,11 +38,9 @@ import {
 } from '@/services/topics/createKnowledge';
 import { createTopicOutput } from '@/services/topics/createOutput';
 import { migrateTopicNote } from '@/services/topics/migrateTopicNote';
-import { deleteTopicFiles, restoreTopicFiles } from '@/services/topics/deleteTopic';
 import { caseOnlyMessage, planOutputRename, renameOutput } from '@/services/topics/renameOutput';
 import { renameTopic } from '@/services/topics/renameTopic';
 import { revertBooksTopics, setBooksTopics, type TopicBooksChange } from '@/services/topics/setBooksTopics';
-import { exclusiveTopicBookIds, exclusiveTopicOutputs, topicMaterialBookIds } from '@/services/topics/topicStats';
 import { useBookStore } from '@/stores/bookStore';
 import { createAlbum } from '@/services/photoService';
 import { pinTopic, unpinTopic, useTopicPinsStore } from '@/stores/topicPinsStore';
@@ -65,7 +63,6 @@ import { TopicHomeCards } from '@/components/wiki/TopicHomeCards';
 import { useTopicDraftIndex } from '@/components/wiki/useTopicDraftIndex';
 import { AddMaterialsDialog } from '@/components/topics/AddMaterialsDialog';
 import { DeleteMaterialDialog } from '@/components/materials/DeleteMaterialDialog';
-import { DeleteOutputDialog, DeleteTopicDialog, RenameTopicDialog } from '@/components/topics/TopicDialogs';
 import { TopicWorkspaceHeader } from '@/components/topics/TopicWorkspaceHeader';
 import { truncateTitle } from '@/components/topics/topicVisuals';
 import { LoadingVeil } from '@/components/LoadingVeil';
@@ -153,15 +150,10 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   }, []);
   const [source, setSource] = useState(false);
   const [adding, setAdding] = useState(false);
-  const [renaming, setRenaming] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [deleteBusy, setDeleteBusy] = useState(false);
   const [knowledgeBusy, setKnowledgeBusy] = useState(false);
-  const [deletingOutput, setDeletingOutput] = useState<{ rel: string; title: string } | null>(null);
   /** 地图列表里要删的原文（删原文不可撤销，走确认框）；确认后本主题这边走文档链路摘掉 */
   const [deletingBookId, setDeletingBookId] = useState<string | null>(null);
   const deleteBookWorkspace = useRef<TopicWorkspace | null>(null);
-  const [deleteOutputBusy, setDeleteOutputBusy] = useState(false);
   /** 已经试过迁移的主题（root + rel）：迁失败不在本次会话里反复重试，下次打开再迁 */
   const migratedTopics = useRef(new Set<string>());
   /**
@@ -582,34 +574,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     }
   };
 
-  const deleteOutputTarget = deletingOutput ? {
-    title: deletingOutput.title,
-    backlinks: new Set((displayIndex.backlinks.get(deletingOutput.rel) ?? []).filter(from => from !== deletingOutput.rel)).size,
-  } : null;
-
-  /** 删文档：作废欠着的保存（在路上的写完）→ 删文件（自带 git 提交）→ 关标签 → 刷新；不级联、不给撤销 */
-  const confirmDeleteOutput = async () => {
-    const target = deletingOutput;
-    if (!root || !target || deleteOutputBusy) return;
-    setDeleteOutputBusy(true);
-    try {
-      await discardWikiWrites(root, target.rel);
-      await deleteFile(root, target.rel);
-      workspaceRef.current?.closeRel(target.rel);
-      dismissCreatedOutputToast(target.rel);
-      await refreshAll();
-      toast.success(t('topic.summaryDeleted', { title: truncateTitle(target.title, 16) }));
-    } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : t('topic.deleteSummaryFailed'));
-      if (mounted.current) await refreshAll().catch(() => {});
-    } finally {
-      if (mounted.current) {
-        setDeleteOutputBusy(false);
-        setDeletingOutput(null);
-      }
-    }
-  };
-
   /**
    * 文档标题框提交：清洗 → 没变 / 清空取「未命名总结」→ 只改大小写不支持 → 查重；
    * 能改就 flush → 作废欠着的保存 → 建新删旧并改写反链 → 标签换 rel → 刷新 → 关掉新建撤销 toast。成功不弹 toast。
@@ -682,9 +646,10 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     }
   };
 
+  /** 页头原地改名：不合规 / 重名 / 写盘失败返回原因（调用方弹 toast），成功返回 null */
   const handleRename = async (title: string): Promise<string | null> => {
     if (!root || !displayPage) return null;
-    if (title === displayPage.title) { setRenaming(false); return null; }
+    if (title === displayPage.title) return null;
     if (!isValidTopicTitle(title)) return titleRuleMessage();
     if (index.byType.question.some(item => item.rel !== rel && item.title === title)) return t('topic.topicNameTaken', { title });
     if (!await flush()) return t('topic.saveFailedBeforeRename');
@@ -693,65 +658,11 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       useTopicPinsStore.getState().renameRel(root, rel, next);
       await refreshAll();
       if (!mounted.current) return null;
-      setRenaming(false);
       toast.success(t('topic.renamed', { title: truncateTitle(title, 14) }));
       onRenamed?.(next);
       return null;
     } catch (e) {
       return e instanceof Error ? e.message : t('topic.renameTopicFailed');
-    }
-  };
-
-  const deleteTarget = deleting && displayPage ? {
-    titles: [displayPage.title],
-    outputs: exclusiveTopicOutputs(index, rel).length,
-    materials: topicMaterialBookIds(displayPage, books).length,
-    exclusive: exclusiveTopicBookIds(displayPage, displayIndex, books).length,
-  } : null;
-
-  const confirmDelete = async () => {
-    if (!root || !displayPage || deleteBusy) return;
-    const title = displayPage.title;
-    setDeleteBusy(true);
-    try {
-      if (!await flush()) {
-        toast.error(t('topic.saveFailedBeforeDelete'));
-        return;
-      }
-      const pinsBefore = useTopicPinsStore.getState().pins[root] ?? [];
-      const pinAt = pinsBefore.indexOf(rel);
-      const { backups, intros } = await deleteTopicFiles(root, index, rel);
-      useTopicPinsStore.getState().removeRel(root, rel);
-      await refreshAll();
-      toast(t('topic.topicDeleted', { title: truncateTitle(title, 14) }), backups ? {
-        action: {
-          label: t('undo'),
-          onClick: () => {
-            void (async () => {
-              try {
-                await restoreTopicFiles(root, backups, intros);
-                if (pinAt !== -1) {
-                  const store = useTopicPinsStore.getState();
-                  store.pin(root, rel);
-                  store.move(root, rel, pinAt);
-                }
-                await useWikiStore.getState().refreshTree();
-                await refreshIndex?.();
-              } catch (e) {
-                toast.error(e instanceof Error ? e.message : t('topic.restoreFailed'));
-              }
-            })();
-          },
-        },
-      } : undefined);
-      if (!mounted.current) return;
-      setDeleting(false);
-      onOpenTopicsRoot?.();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : t('topic.deleteTopicFailed'));
-      await refreshAll().catch(() => {});
-    } finally {
-      if (mounted.current) setDeleteBusy(false);
     }
   };
 
@@ -857,30 +768,23 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                 onDetachBook={bookId => detachBook(bookId, workspace)}
               />
             ) : undefined}
-            onRenameTopic={isTopic && organizable ? () => setRenaming(true) : undefined}
+            topicMeta={isTopic ? {
+              editable: organizable,
+              pinned,
+              onRename: async title => { const error = await handleRename(title); if (error) toast.error(error); },
+              onSetStatus: changeStatus,
+              onTogglePin: togglePin,
+            } : undefined}
             head={isTopic ? workspace => {
               workspaceRef.current = workspace;
               return (
-                <TopicWorkspaceHeader
-                  title={displayPage.title}
-                  topicRel={rel}
-                  index={displayIndex}
-                  activeRel={workspace.activeRel}
-                  // i18n-exception: 页头 status 的落盘值
-                  status={(displayPage.status ?? '未解答') as QuestionStatus}
-                  pinned={pinned}
-                  editable={organizable}
-                  onOpenTopicsRoot={() => afterFlush(() => onOpenTopicsRoot?.(), t('topic.saveFailedBeforeTopics'))}
-                  onSetStatus={changeStatus}
-                  mapOpen={workspace.mapOpen}
-                  focus={workspace.focus}
-                  // 主题首页上地图已经铺着，不再出「地图」按钮
-                  onToggleMap={workspace.mapInline ? undefined : workspace.toggleMap}
-                  onTogglePin={togglePin}
-                  onRename={() => setRenaming(true)}
-                  onDelete={() => setDeleting(true)}
-                  onDeleteOutput={root ? output => setDeletingOutput(output) : undefined}
-                />
+                // 开着标签时这一行不出：标签条顶上来当最上面一行（‹ 回首页、地图都在它上面）
+                workspace.mapInline || workspace.focus ? (
+                  <TopicWorkspaceHeader
+                    focus={workspace.focus}
+                    onOpenTopicsRoot={() => afterFlush(() => onOpenTopicsRoot?.(), t('topic.saveFailedBeforeTopics'))}
+                  />
+                ) : null
               );
             } : undefined}
             left={isTopic ? (openLink, focusedRel, workspace) => {
@@ -961,23 +865,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
             onOpenChange={setAdding}
             onImport={() => { setAdding(false); onImport?.(null); }}
             onConfirm={addBooks}
-          />
-          <RenameTopicDialog
-            title={renaming ? displayPage.title : null}
-            onOpenChange={open => { if (!open) setRenaming(false); }}
-            onRename={handleRename}
-          />
-          <DeleteTopicDialog
-            target={deleteTarget}
-            busy={deleteBusy}
-            onOpenChange={open => { if (!open) setDeleting(false); }}
-            onConfirm={() => void confirmDelete()}
-          />
-          <DeleteOutputDialog
-            target={deleteOutputTarget}
-            busy={deleteOutputBusy}
-            onOpenChange={open => { if (!open) setDeletingOutput(null); }}
-            onConfirm={() => void confirmDeleteOutput()}
           />
         </>
       )}

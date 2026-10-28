@@ -128,15 +128,11 @@
   "pinned": "已固定到侧栏",
   "untitledSource": "未命名资料",
   "header": {
-    "navLabel": "主题导航",
     "topics": "主题",
-    "statusFor": "研究状态：{{status}}",
-    "status": "研究状态",
     "exitFocus": "退出整屏阅读",
     "exitFocusEsc": "退出整屏阅读（Esc）",
     "escToExit": "Esc 退出",
-    "map": "地图",
-    "deleteOutput": "删除这篇总结"
+    "map": "地图"
   },
   "display": {
     "sort": "排序",

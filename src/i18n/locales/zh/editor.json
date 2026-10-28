@@ -213,6 +213,11 @@
   },
   "readingView": {
     "relatedConcepts": "相关概念",
+    "status": "研究状态",
+    "statusFor": "研究状态：{{status}}",
+    "pinToSidebar": "固定到侧边栏",
+    "pinnedHint": "已固定到侧边栏，点击取消固定",
+    "topicName": "主题名",
     "clickToRename": "点击重命名",
     "edited": "{{time}}编辑",
     "updated": "{{date}}更新",

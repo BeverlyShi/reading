@@ -1,52 +1,32 @@
 /**
- * 主题工作区头部的专注态：面包屑接「/ 书名」+ 按下态的 ⤢ +「Esc 退出」，主题名变可点，⤢ 与主题名都退出专注。
+ * 主题工作区最上面那一行：首页只有「‹ 主题」回主题列表；专注态是「‹」+ 书名 + 按下态的 ⤢ +「Esc 退出」，‹ 与 ⤢ 都退出专注。
  */
 
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { buildWikiIndex } from '@/services/wiki/wikiIndex';
 import { TopicWorkspaceHeader } from '../TopicWorkspaceHeader';
 
 afterEach(cleanup);
 
-async function renderHeader(focus?: { title: string; onExit: () => void } | null) {
-  const index = await buildWikiIndex({ listTree: async () => [], readFile: async () => '' });
-  render(
-    <TopicWorkspaceHeader
-      title="美债"
-      topicRel="questions/美债.md"
-      index={index}
-      activeRel={null}
-      status="部分回答"
-      pinned={false}
-      editable
-      focus={focus}
-      onOpenTopicsRoot={vi.fn()}
-      onSetStatus={vi.fn()}
-      onTogglePin={vi.fn()}
-      onRename={vi.fn()}
-      onDelete={vi.fn()}
-    />,
-  );
-}
-
-describe('TopicWorkspaceHeader · 专注态', () => {
-  it('不在专注态：主题名是当前页，没有书名与 ⤢', async () => {
-    await renderHeader(null);
-    expect(screen.getByRole('heading', { name: '美债' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.queryByRole('button', { name: '退出整屏阅读' })).toBeNull();
+describe('TopicWorkspaceHeader', () => {
+  it('首页：只有「‹ 主题」，点了回主题列表；没有书名、⤢ 和「⋯」', () => {
+    const onOpenTopicsRoot = vi.fn();
+    render(<TopicWorkspaceHeader focus={null} onOpenTopicsRoot={onOpenTopicsRoot} />);
+    fireEvent.click(screen.getByRole('button', { name: '主题' }));
+    expect(onOpenTopicsRoot).toHaveBeenCalledOnce();
+    expect(screen.getAllByRole('button')).toHaveLength(1);
     expect(screen.queryByText('Esc 退出')).toBeNull();
   });
 
-  it('专注态：接书名、按下态的 ⤢ 与「Esc 退出」；⤢ 和主题名都退出', async () => {
+  it('专注态：「‹」+ 书名 + 按下态的 ⤢ 与「Esc 退出」；‹ 和 ⤢ 都退出', () => {
     const onExit = vi.fn();
-    await renderHeader({ title: 'The Busy Brain Cure', onExit });
+    render(<TopicWorkspaceHeader focus={{ title: 'The Busy Brain Cure', onExit }} onOpenTopicsRoot={vi.fn()} />);
     expect(screen.getByText('The Busy Brain Cure')).toHaveAttribute('aria-current', 'page');
     expect(screen.getByText('Esc 退出')).toBeInTheDocument();
-    const exit = screen.getByRole('button', { name: '退出整屏阅读' });
-    expect(exit).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(exit);
-    fireEvent.click(screen.getByRole('button', { name: '美债' }));
+    const [back, maximize] = screen.getAllByRole('button', { name: '退出整屏阅读' });
+    expect(maximize).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(back);
+    fireEvent.click(maximize);
     expect(onExit).toHaveBeenCalledTimes(2);
   });
 });
