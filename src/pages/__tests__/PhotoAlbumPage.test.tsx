@@ -32,9 +32,6 @@ vi.mock('sonner', () => ({ toast }));
 vi.mock('@/stores/bookStore', () => ({
   useBookStore: (select: (s: unknown) => unknown) => select({ books: state.books }),
 }));
-vi.mock('@/pages/ReaderPage/components/ReaderDocHead', () => ({
-  ReaderDocHead: () => <header data-testid="doc-head" />,
-}));
 
 function book(id: string, title: string, format: Book['format']): Book {
   return { id, filePath: `/x/${id}`, title, author: '', language: '', format, toc: [], createdAt: 0, topicId: null, topicSource: 'ai', firstOpenedAt: null };

@@ -1,7 +1,7 @@
 /**
  * PhotoAlbumPage — 照片集（books 里 format='photos' 的一行）的页面：主题工作区的原文标签与未归类的阅读壳都装它。
  *
- * 顶上是阅读器同一只文档头（照片集 · 所在主题 + ⤢ 专注），下面一页可滚动：照片集名、元信息行（照片集 · 日期范围），
+ * 没有文档头，整页可滚动：照片集名、元信息行（照片集 · 日期范围），
  * 一个「照片网格」模块外框——右上「添加 ▾ → 导入照片」，里面按拍摄日分段（日期行吸顶、可收起），
  * 每段先列同一天的视频卡片（点开去那条音视频原文），再铺缩略图网格；点缩略图开大图（PhotoLightbox）。
  * 数据在 photoStore：挂载与换照片集时读一次，导入结束 store 自己重读。
@@ -29,7 +29,6 @@ import { PhotoSelectionBar } from '@/components/photos/PhotoSelectionBar';
 import { usePhotoSelection, videoKey, type PickModifiers } from '@/components/photos/usePhotoSelection';
 import { useMarqueeSelect } from '@/components/photos/useMarqueeSelect';
 import { formatDateRange, formatDayLabel, formatDayYear, groupByDay, UNKNOWN_DAY, type PhotoDay } from '@/components/photos/photoDays';
-import { ReaderDocHead } from '@/pages/ReaderPage/components/ReaderDocHead';
 import type { ReaderEmbedded } from '@/types/reader';
 
 const EMPTY_PHOTOS: Photo[] = [];
@@ -161,7 +160,6 @@ export function PhotoAlbumPage({ bookId, embedded, onOpenBook, onOpenPage, tabEl
 
   return (
     <div ref={rootRef} className="relative flex h-full min-h-0 flex-col bg-background">
-      <ReaderDocHead book={book} embedded={embedded} />
       <div ref={scrollerRef} className="min-h-0 flex-1 overflow-y-auto" data-photo-album-scroller="">
         {/* 版心和音视频原文页一致：860 居中。原先 1180 在常见窗口宽度下等于没封顶，整页贴左 */}
         <div className="mx-auto max-w-[860px] px-10 py-9">

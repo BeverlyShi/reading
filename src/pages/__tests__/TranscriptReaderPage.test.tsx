@@ -3,7 +3,7 @@
  * 按说话人分段、点句跳播（currentTime 被设、play 被调）、播放器收起成迷你播放条、播客下载中状态。
  * 波形解码、跟随滚动、sticky 贴顶在 jsdom 里测不了。
  */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Book } from '@/types/book';
 import type { TranscriptParagraph } from '@/services/transcriptReadService';
@@ -69,7 +69,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('音视频原文页', () => {
-  it('页头：标题 + 类型、来源，已转写出「文字稿由 AI 转写」；「文字稿」标题行', async () => {
+  it('页头：标题 + 类型、来源，已转写出「文字稿由 AI 转写」；「文字稿」标题行带「重新提取」；没有文档头横条', async () => {
     const { container } = render(<TranscriptReaderPage bookId="b1" />);
     await screen.findByText('换人了。');
     expect(screen.getByRole('heading', { level: 1, name: '一期' })).toBeTruthy();
@@ -78,7 +78,9 @@ describe('音视频原文页', () => {
     // 文件名和标题不同才写来源
     expect(meta.textContent).toContain('talk.mp3');
     expect(screen.getByText('文字稿由 AI 转写')).toBeTruthy();
-    expect(screen.getByRole('heading', { level: 2, name: '文字稿' })).toBeTruthy();
+    const heading = screen.getByRole('heading', { level: 2, name: '文字稿' });
+    expect(within(heading.parentElement!).getByRole('button', { name: '重新提取' })).toBeTruthy();
+    expect(container.querySelector('[data-reader-doc-head]')).toBeNull();
   });
 
   it('本地文件名和标题同名时不重复写来源', async () => {

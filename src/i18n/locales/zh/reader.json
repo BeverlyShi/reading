@@ -63,18 +63,7 @@
     "settings": "阅读设置",
     "focus": "整屏阅读",
     "exitFocus": "退出整屏阅读",
-    "exitFocusWithKey": "退出整屏阅读（Esc）",
-    "sourceFallback": "资料",
-    "putIntoDone": "已放进「{{title}}」",
-    "putIntoDoneMoved": "已放进「{{title}}」，并从原主题移出",
-    "undo": "撤销",
-    "undoFailed": "撤销失败",
-    "putIntoFailed": "放进主题失败，请重试",
-    "inTopics": "所在主题",
-    "allTopics": "全部所在主题",
-    "unsorted": "未归类",
-    "putInto": "放进「{{title}}」",
-    "putIntoTopic": "放进主题"
+    "exitFocusWithKey": "退出整屏阅读（Esc）"
   },
   "page": {
     "bookMissing": "书籍不存在",

@@ -154,7 +154,8 @@ export function TabStrip({
         ? 'h-12 shrink-0 flex items-end gap-0.5 px-3 bg-muted'
         : 'h-9 shrink-0 flex items-end gap-0.5 pl-3 pr-1.5 bg-muted'}
     >
-      {leading && <div className="self-center shrink-0 flex items-center">{leading}</div>}
+      {/* 左右按钮与标签同高贴底、在标签里垂直居中：标签贴底连着正文，按钮要跟标签对齐，不跟整条居中 */}
+      {leading && <div className="h-9 shrink-0 flex items-center">{leading}</div>}
       {onBack && onForward && (
         <div className="self-center shrink-0 flex items-center gap-0.5 mr-1">
           <NavButton label={t('tabs.back')} disabled={!active || active.cursor === 0} onClick={onBack}>
@@ -208,7 +209,7 @@ export function TabStrip({
         })}
       </div>
       <span aria-hidden className="flex-1" />
-      {trailing && <div className="self-center shrink-0 flex items-center">{trailing}</div>}
+      {trailing && <div className="h-9 shrink-0 flex items-center">{trailing}</div>}
       {onClosePane && (
         <NavButton label={t('tabs.closePane')} onClick={onClosePane}>
           <X className="size-3" />

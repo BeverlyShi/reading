@@ -63,18 +63,7 @@
     "settings": "Reading settings",
     "focus": "Focus mode",
     "exitFocus": "Exit focus mode",
-    "exitFocusWithKey": "Exit focus mode (Esc)",
-    "sourceFallback": "Source",
-    "putIntoDone": "Added to “{{title}}”",
-    "putIntoDoneMoved": "Added to “{{title}}” and removed from its previous topic",
-    "undo": "Undo",
-    "undoFailed": "Undo failed",
-    "putIntoFailed": "Couldn't add to topic. Try again.",
-    "inTopics": "In topics",
-    "allTopics": "All topics it's in",
-    "unsorted": "Unsorted",
-    "putInto": "Add to “{{title}}”",
-    "putIntoTopic": "Add to topic"
+    "exitFocusWithKey": "Exit focus mode (Esc)"
   },
   "page": {
     "bookMissing": "This book doesn't exist",

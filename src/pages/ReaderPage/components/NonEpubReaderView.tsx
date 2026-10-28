@@ -5,16 +5,16 @@ import { PlainTextReader } from '@/components/PlainTextReader';
 import { PdfReader } from '@/components/PdfReader';
 import { ArticleReader } from '@/components/ArticleReader';
 import { SelectionOverlay } from './SelectionOverlay';
-import { ReaderDocHead } from './ReaderDocHead';
+import { ReaderCornerTools } from './ReaderDocHead';
 import type { ReaderViewProps } from '../viewTypes';
 
 /**
- * PDF / 文章 / 纯文本分支。一行文档头（作者 · 格式 · 所在主题 + 设置 / 专注）钉在正文滚动容器上方，
- * 不随正文滚走；文章的设置面板受控渲染在这儿，入口是文档头的「阅读设置」。PDF / 纯文本没有设置、没有目录。
+ * PDF / 文章 / 纯文本分支。没有文档头；文章的设置面板受控渲染在这儿，入口是正文右上角浮着的「阅读设置」
+ * （ReaderCornerTools，不随正文滚走）。PDF / 纯文本没有设置、没有目录，右上角什么也不出。
  */
 export function NonEpubReaderView({ vm }: ReaderViewProps) {
   const { t } = useTranslation('reader');
-  const { book, embedded } = vm;
+  const { book } = vm;
 
   /* 文章的字体 / 字号设置：受控，由文档头的「阅读设置」打开 */
   const articleSettings = book.format === 'article' && (
@@ -39,15 +39,11 @@ export function NonEpubReaderView({ vm }: ReaderViewProps) {
   return (
     // 阅读栏：尺寸一律撑满父容器
     <div className="flex flex-col h-full bg-background text-foreground">
-      <ReaderDocHead
-        book={book}
-        embedded={embedded}
-        onOpenSettings={book.format === 'article' ? () => vm.setSettingsOpen(true) : undefined}
-      />
       {articleSettings || null}
 
       {/* ── Content area ───────────────────────────────────────────────── */}
       <div ref={vm.contentAreaRef} className="relative flex flex-1 min-h-0 overflow-hidden">
+        <ReaderCornerTools onOpenSettings={book.format === 'article' ? () => vm.setSettingsOpen(true) : undefined} />
         <div className="min-w-0 overflow-hidden relative flex-1">
           {book.format === 'pdf' && (
             <PdfReader
