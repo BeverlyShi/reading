@@ -1,5 +1,5 @@
 /**
- * i18n/index.ts — 界面语言（i18next + react-i18next）。规范见 docs/architecture/design-spec.md §8「界面语言（i18n）」。
+ * i18n/index.ts — 界面语言（i18next + react-i18next）。规范见 docs/architecture/design-spec.md §9「界面语言（i18n）」。
  *
  * - 启动语言同步决定，免得先闪一下中文再变英文：本机缓存（localStorage `ui_language`）→ 老安装（本机存储里已有别的键）
  *   按中文 → 系统语言。之后 App 读一次 settings 表（syncUiLanguageFromDb），与当前不同再切。

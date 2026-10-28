@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * i18nHardcoded.test.ts — 界面写死中文的守门测试（规范见 docs/architecture/design-spec.md §8「界面语言（i18n）」）
+ * i18nHardcoded.test.ts — 界面写死中文的守门测试（规范见 docs/architecture/design-spec.md §9「界面语言（i18n）」）
  *
  * 扫描口径见 tests/i18nScan.ts：src 下 ts / tsx 去掉注释后的 CJK 字符，报 文件:行:内容。
  * 跳过的目录：__tests__、src/i18n/locales（文案本身）、src/data（数据）、

@@ -40,7 +40,7 @@ const IDENTIFY_DELAY_MS = 500;
 const TWO_ROWS_PX = 54;
 
 const BADGE = 'h-6 shrink-0 rounded-full border px-2.5 text-xs whitespace-nowrap outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring';
-/** 语言与标记跟在名称后面：不用小胶囊，11px 灰字（design-spec §2.1「小徽标直接同字号灰字」） */
+/** 语言与标记跟在名称后面：不用小胶囊，11px 灰字（design-spec §2.2：元信息用 11px 灰字） */
 const TAG = 'shrink-0 text-meta text-muted-foreground';
 
 type Identify =
