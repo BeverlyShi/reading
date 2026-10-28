@@ -101,6 +101,33 @@ describe('音视频原文页', () => {
     await waitFor(() => expect(screen.getByText('第二句。').className).toContain('bg-foreground/8'));
   });
 
+  it('划选只在文字稿正文里出工具条：选标题、转写进度这些界面文字不出', async () => {
+    if (!Range.prototype.getBoundingClientRect) {
+      Range.prototype.getBoundingClientRect = () => ({ x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) });
+    }
+    const { container } = render(<TranscriptReaderPage bookId="b1" />);
+    await screen.findByText('第一句。');
+    const scroller = container.querySelector('[data-transcript]')!.parentElement!.parentElement!;
+    const select = (el: Element) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const sel = window.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+      fireEvent.mouseUp(scroller);
+    };
+
+    select(screen.getByRole('heading', { level: 1, name: '一期' }));
+    expect(screen.queryByRole('button', { name: '摘录' })).toBeNull();
+
+    select(screen.getByText('第一句。'));
+    expect(await screen.findByRole('button', { name: '摘录' })).toBeTruthy();
+
+    // 再去选界面文字：工具条收起
+    select(screen.getByRole('heading', { level: 2, name: '文字稿' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: '摘录' })).toBeNull());
+  });
+
   it('播放器可收起成迷你播放条，标题行里有播放键', async () => {
     const { container } = render(<TranscriptReaderPage bookId="b1" />);
     await screen.findByText('第一句。');

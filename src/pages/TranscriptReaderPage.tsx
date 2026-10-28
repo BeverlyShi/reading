@@ -241,7 +241,13 @@ export function TranscriptReaderPage({
     const sel = window.getSelection();
     const text = sel?.toString().trim() ?? '';
     if (!sel || sel.isCollapsed || !text || !rootRef.current) return;
-    selPosRef.current = selectionPosition(sel, transcriptRef.current);
+    // 只认文字稿正文里的划选：标题、元信息、简介、转写进度这些界面文字选中了不出工具条
+    const body = transcriptRef.current;
+    if (!body || !sel.anchorNode || !sel.focusNode || !body.contains(sel.anchorNode) || !body.contains(sel.focusNode)) {
+      closeBubble();
+      return;
+    }
+    selPosRef.current = selectionPosition(sel, body);
     const coords = toContainerCoords(
       sel.getRangeAt(0).getBoundingClientRect(),
       rootRef.current.getBoundingClientRect(),
@@ -258,7 +264,7 @@ export function TranscriptReaderPage({
       error: null,
       savedId: null,
     });
-  }, [setBubble]);
+  }, [setBubble, closeBubble]);
 
   const handleActionBarTranslate = useCallback(async () => {
     if (!apiKey) {
