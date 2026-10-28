@@ -1,5 +1,5 @@
 /**
- * PhotoLightbox — 照片集的大图层：整屏纯黑底、居中看正片，左右翻、Esc 关。
+ * PhotoLightbox — 照片集的大图层：整屏纯黑底、居中看正片，左右翻、Esc 或点照片外的空白处关。
  *
  * 挂到 body 上（盖住侧栏与标签条）。打开时拿走焦点、锁住背后滚动；键盘 ← → Esc 在这里用掉并截断传播，
  * Esc 只关大图，不连带关标签或退出专注态。关掉后焦点还给打开前的元素。
@@ -21,6 +21,8 @@ export function PhotoLightbox({ photos, index, onIndexChange, onClose }: {
 }) {
   const { t } = useTranslation('photos');
   const rootRef = useRef<HTMLDivElement>(null);
+  // 按下时是否落在空白处：从照片上拖出去松手不算点空白
+  const downOnBackdropRef = useRef(false);
   const photo = photos[index];
   const hasPrev = index > 0;
   const hasNext = index < photos.length - 1;
@@ -47,6 +49,15 @@ export function PhotoLightbox({ photos, index, onIndexChange, onClose }: {
     e.stopPropagation();
   };
 
+  // 照片、按钮之外都算空白（包括底下的「5 / 5 文件名」）
+  const isBackdrop = (target: EventTarget) =>
+    target instanceof Element && !target.closest('img, button');
+  const onPointerDown = (e: React.PointerEvent) => { downOnBackdropRef.current = isBackdrop(e.target); };
+  const onClick = (e: React.MouseEvent) => {
+    if (downOnBackdropRef.current && isBackdrop(e.target)) onClose();
+    downOnBackdropRef.current = false;
+  };
+
   return createPortal(
     <div
       ref={rootRef}
@@ -56,6 +67,8 @@ export function PhotoLightbox({ photos, index, onIndexChange, onClose }: {
       tabIndex={-1}
       data-photo-lightbox=""
       onKeyDown={onKeyDown}
+      onPointerDown={onPointerDown}
+      onClick={onClick}
       // design-token-exception: 看图的纯黑底
       className="fixed inset-0 z-[60] flex flex-col items-center justify-center overscroll-contain bg-[#0b0b0b] px-18 pt-14 pb-3 outline-none"
     >
