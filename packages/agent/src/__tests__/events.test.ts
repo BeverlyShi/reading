@@ -1,9 +1,28 @@
 import type { AgentSessionEvent } from '@earendil-works/pi-coding-agent';
 import { describe, expect, it } from 'vitest';
 
-import { classifyError, translateEvent } from '../events.js';
+import { classifyError, collapseCarriageReturns, lastOutputLine, translateEvent } from '../events.js';
 
 const ev = (e: unknown) => translateEvent(e as AgentSessionEvent);
+
+describe('命令实时输出', () => {
+  it('进度条的 \\r 重写只留最后一次；最新一行去空行', () => {
+    expect(collapseCarriageReturns('##   10%\r####   40%\r######  60%\nok\r\n')).toBe('######  60%\nok\n');
+    expect(lastOutputLine('下载中\n##   10%\r#####  52.3%\r')).toBe('52.3%');
+    expect(lastOutputLine('frame=  120 fps= 30 time=00:00:04.00')).toBe('frame=  120 fps= 30 time=00:00:04.00');
+    expect(lastOutputLine('\n  \n')).toBe('');
+  });
+
+  it('bash 的中途输出出成 tool_progress，别的工具和空输出不出', () => {
+    const update = (toolName: string, text: string) => ev({
+      type: 'tool_execution_update', toolCallId: 'b1', toolName, args: {},
+      partialResult: { content: [{ type: 'text', text }] },
+    });
+    expect(update('bash', '#####  52.3%\r')).toEqual([{ type: 'tool_progress', id: 'b1', line: '52.3%' }]);
+    expect(update('bash', '')).toEqual([]);
+    expect(update('read', 'x')).toEqual([]);
+  });
+});
 
 describe('translateEvent：Pi 事件 → 界面事件', () => {
   it('文字和思考增量', () => {

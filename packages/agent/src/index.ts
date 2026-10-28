@@ -12,7 +12,7 @@ export { checkToolCall, guardExtension } from './extensions/guard.js';
 export type { GuardOptions, SessionMode } from './extensions/guard.js';
 export { DEFAULT_MODEL, MissingApiKeyError, MODEL_IDS, MODEL_LABELS, isModelId } from './models.js';
 export type { WenjiModelId } from './models.js';
-export { agentHome, piAgentDir, sessionsDir } from './paths.js';
+export { agentHome, piAgentDir, sessionsDir, workspaceDir } from './paths.js';
 export { systemPrompt } from './prompt.js';
 export type { Lang } from './prompt.js';
 export { deleteSession, listSessions, renameSession, sessionTitle } from './sessions.js';

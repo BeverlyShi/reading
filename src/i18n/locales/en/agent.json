@@ -33,6 +33,9 @@
     "grep": "search",
     "find": "find files",
     "bash": "run a command",
+    "write": "write a file",
+    "edit": "edit a file",
+    "fetch_url": "read a web page",
     "ask_user": "ask you",
     "other": "use a tool"
   },
@@ -43,8 +46,10 @@
   "confirmTitle": "Run this command?",
   "confirmDeny": "Deny",
   "confirmAllow": "Allow",
+  "confirmAllowAll": "Allow for this chat",
   "confirmAllowed": "Allowed the command",
   "confirmDenied": "Didn't allow the command",
+  "confirmAllowedAll": "Allowed commands for this chat",
   "qProgress": "Question {{n}} of {{total}}",
   "qOtherPlaceholder": "Write your own…",
   "qPrev": "Back",
@@ -87,9 +92,6 @@
     "needKey": "Needs an API key"
   },
   "toLatest": "Jump to latest",
-  "settingsTitle": "Assistant",
-  "allowBash": "Let the assistant run commands",
-  "allowBashDesc": "When on, the assistant can run terminal commands in your wiki folder, and you approve each one. Off by default.",
   "attach": {
     "add": "Add",
     "upload": "Upload files or photos",

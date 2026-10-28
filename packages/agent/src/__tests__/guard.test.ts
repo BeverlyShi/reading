@@ -93,6 +93,18 @@ describe('执行命令：设置打开后只在对话里放行，每条都问用�
     expect(checkToolCall('write', { path: 'a.md' }, { ...chat, bashAllowed: true })).toMatch(/不可用/);
   });
 
+  it('write / edit 只能写工作区：相对路径按工作区解析，wiki 和外面都拦，后台照拦', () => {
+    const code: GuardOptions = { ...chat, bashAllowed: true, workspace: outside };
+    expect(checkToolCall('write', { path: 'job/a.py' }, code)).toBeNull();
+    expect(checkToolCall('edit', { path: join(outside, 'secret.txt') }, code)).toBeNull();
+    expect(checkToolCall('write', { path: join(wiki, 'topics/a.md') }, code)).toMatch(/只能在工作区里写文件/);
+    expect(checkToolCall('write', { path: '../wiki/topics/a.md' }, code)).toMatch(/只能在工作区里写文件/);
+    expect(checkToolCall('edit', { path: '~/.zshrc' }, code)).toMatch(/只能在工作区里写文件/);
+    expect(checkToolCall('write', {}, code)).toMatch(/只能在工作区里写文件/);
+    expect(checkToolCall('write', { path: 'a.py' }, { ...code, mode: 'background' })).toMatch(/不可用/);
+    expect(checkToolCall('powershell', { command: 'ls' }, code)).toMatch(/不可用/);
+  });
+
   type Handler = (event: { toolName: string; input: Record<string, unknown> }) => Promise<unknown>;
   function handlerOf(opts: GuardOptions): Handler {
     let handler: Handler | undefined;

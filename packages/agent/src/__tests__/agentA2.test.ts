@@ -1,7 +1,7 @@
 /**
  * A2：会话库、提问、执行命令开关、后台模式、整理阈值。真建 Pi 会话，不发模型请求。
  */
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -9,7 +9,8 @@ import { shouldCompact } from '@earendil-works/pi-coding-agent';
 import type { McpToolDeps } from '@reading/core/tools';
 import { afterAll, describe, expect, it } from 'vitest';
 
-import { createWenjiAgent, type WenjiAgentOptions } from '../agent.js';
+import { commandConfirmer, createWenjiAgent, type WenjiAgentOptions } from '../agent.js';
+import { workspaceDir } from '../paths.js';
 import type { WenjiEvent } from '../events.js';
 import { deleteSession, listSessions, renameSession, sessionTitle } from '../sessions.js';
 import { formatUserContext, userContextExtension } from '../extensions/userContext.js';
@@ -75,6 +76,47 @@ describe('执行命令开关', () => {
     expect((await make()).tools).not.toContain('bash');
     expect((await make({ allowBash: true })).tools).toContain('bash');
     expect((await make({ allowBash: true, mode: 'background' })).tools).not.toContain('bash');
+  });
+
+  it('打开后给 bash / write / edit，都关在工作区；fetch_url 对话里一直有', async () => {
+    const off = await make();
+    expect(off.tools).toContain('fetch_url');
+    for (const name of ['write', 'edit']) expect(off.tools).not.toContain(name);
+
+    const agent = await make({ allowBash: true });
+    for (const name of ['bash', 'write', 'edit', 'fetch_url']) expect(agent.tools).toContain(name);
+    const ws = realpathSync(workspaceDir(dataDir));
+    const tool = (name: string) => agent.session.agent.state.tools.find(t => t.name === name)!;
+
+    await tool('write').execute('w1', { path: 'job/hello.txt', content: 'hi' });
+    expect(readFileSync(join(ws, 'job/hello.txt'), 'utf8')).toBe('hi');
+    await expect(tool('write').execute('w2', { path: join(wiki, 'b.md'), content: 'x' })).rejects.toThrow(/只能在工作区里写文件/);
+    expect(existsSync(join(wiki, 'b.md'))).toBe(false);
+
+    const out = await tool('bash').execute('b1', { command: 'pwd && cat job/hello.txt' });
+    const text = (out.content as Array<{ text?: string }>).map(c => c.text ?? '').join('');
+    expect(text).toContain(ws);
+    expect(text).toContain('hi');
+
+    // 进度条刷新给模型时只留最后一次
+    const bar = await tool('bash').execute('b2', { command: "printf '10%%\\r50%%\\r100%%\\ndone\\n'" });
+    expect((bar.content as Array<{ text?: string }>).map(c => c.text ?? '').join('')).toMatch(/^100%\ndone/);
+
+    expect((await make({ allowBash: true, mode: 'background' })).tools).not.toContain('write');
+  });
+
+  it('确认：选「本次对话都允许」后不再问；没套沙箱时这个选项不算数', async () => {
+    const asked: string[] = [];
+    const answers: Array<boolean | 'session'> = ['session'];
+    const confirm = commandConfirmer(true, async c => { asked.push(c); return answers.shift() ?? false; });
+    expect(await confirm('ls')).toBe(true);
+    expect(await confirm('ffmpeg -i a.mp4 b.mp3')).toBe(true);
+    expect(asked).toEqual(['ls']);
+
+    const plain = commandConfirmer(false, async () => 'session');
+    expect(await plain('ls')).toBe(false);
+    const deny = commandConfirmer(true, async () => false);
+    expect(await deny('rm -rf x')).toBe(false);
   });
 });
 

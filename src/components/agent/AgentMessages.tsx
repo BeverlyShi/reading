@@ -17,7 +17,7 @@ import { useAgentStore, type AgentBlock } from '@/stores/agentStore';
 
 type T = ReturnType<typeof useTranslation<'agent'>>['t'];
 
-const KNOWN_TOOLS = ['check_feeds', 'browse_topics', 'manage_topics', 'manage_feeds', 'edit_page', 'transcribe_media', 'get_app_context', 'read', 'ls', 'grep', 'find', 'bash', 'ask_user'] as const;
+const KNOWN_TOOLS = ['check_feeds', 'browse_topics', 'manage_topics', 'manage_feeds', 'edit_page', 'transcribe_media', 'get_app_context', 'read', 'ls', 'grep', 'find', 'bash', 'write', 'edit', 'fetch_url', 'ask_user'] as const;
 
 function toolLabel(t: T, tool: string): string {
   return (KNOWN_TOOLS as readonly string[]).includes(tool)
@@ -27,7 +27,7 @@ function toolLabel(t: T, tool: string): string {
 
 /** 活动行后面跟的一小段：读哪个文件、搜什么、写哪一页 */
 function toolDetail(args: Record<string, unknown>): string {
-  for (const key of ['title', 'path', 'pattern', 'query', 'command', 'topic']) {
+  for (const key of ['title', 'path', 'pattern', 'query', 'command', 'url', 'topic']) {
     const v = args[key];
     if (typeof v !== 'string' || !v.trim()) continue;
     // 读附件：只显示文件名（转好的文字去掉 .txt，显示成原文件名）
@@ -90,10 +90,18 @@ function ToolLine({ block, t }: { block: Extract<AgentBlock, { kind: 'tool' }>; 
   if (block.status === 'error' && block.error) {
     return <Collapsible label={full} status="error" icon={icon}>{block.error}</Collapsible>;
   }
-  return (
+  const line = (
     <span className="ag-tl ag-in" data-status={block.status === 'ok' ? 'done' : block.status}>
       <span className="ag-ti">{icon}</span>
       <span className="ag-tt">{full}</span>
+    </span>
+  );
+  // 命令跑着时下面多一行小字：最新一行输出（下载进度等），让人知道没卡住
+  if (block.status !== 'running' || !block.progress) return line;
+  return (
+    <span className="ag-tlp">
+      {line}
+      <span className="ag-tp" title={block.progress}>{block.progress}</span>
     </span>
   );
 }
@@ -117,7 +125,7 @@ function ConfirmBar({ block, t }: { block: Extract<AgentBlock, { kind: 'confirm'
   if (block.answer !== undefined) {
     return (
       <Collapsible
-        label={block.answer ? t('confirmAllowed') : t('confirmDenied')}
+        label={block.answer === 'session' ? t('confirmAllowedAll') : block.answer ? t('confirmAllowed') : t('confirmDenied')}
         status={block.answer ? undefined : 'error'}
         icon={<SquareTerminal size={14} aria-hidden />}
       >
@@ -126,14 +134,17 @@ function ConfirmBar({ block, t }: { block: Extract<AgentBlock, { kind: 'confirm'
     );
   }
   return (
-    <div className="ag-item ag-in" role="group">
-      <div className="ag-item-media"><SquareTerminal size={14} aria-hidden /></div>
-      <div className="ag-item-content">
-        <div className="ag-item-title">{t('confirmTitle')}</div>
-        <p className="ag-item-desc">{block.command}</p>
+    <div className="ag-item ag-in" role="group" aria-label={t('confirmTitle')}>
+      <div className="ag-item-head">
+        <SquareTerminal size={14} aria-hidden />
+        <span className="ag-item-title">{t('confirmTitle')}</span>
       </div>
+      <pre className="ag-item-desc">{block.command}</pre>
       <div className="ag-item-actions">
-        <button type="button" className="ag-btn ag-btn-outline" onClick={() => answerConfirm(block.id, false)}>{t('confirmDeny')}</button>
+        {block.allowAll && (
+          <button type="button" className="ag-btn ag-btn-outline" onClick={() => answerConfirm(block.id, 'session')}>{t('confirmAllowAll')}</button>
+        )}
+        <button type="button" className="ag-btn ag-btn-outline ag-item-deny" onClick={() => answerConfirm(block.id, false)}>{t('confirmDeny')}</button>
         <button type="button" className="ag-btn ag-btn-default" onClick={() => answerConfirm(block.id, true)}>{t('confirmAllow')}</button>
       </div>
     </div>
