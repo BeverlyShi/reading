@@ -2,7 +2,7 @@
  * chatImportService.test.ts — 对话内导入的编排（决策 8/9/13/14/16）
  *
  * 依赖全部注入桩：不碰真 DB、不弹真 toast、不跑真解析。这一层只该保证四件事——
- * 逐条串行、导入完成即回话（不等归类，一律落「未整理」）、8 秒超时转后台并在后台完成时提示、
+ * 逐条串行、导入完成即回话（不等归类，一律落「待整理」）、8 秒超时转后台并在后台完成时提示、
  * 任何失败都翻成结构化结局。
  */
 import { describe, it, expect, vi } from 'vitest';
@@ -201,7 +201,7 @@ describe('importToBookshelf', () => {
     release?.();
     // 让后台队列跑完（第一条 → 第二条）
     await new Promise(resolve => setTimeout(resolve, 20));
-    expect(notify).toHaveBeenCalledWith('《系统架构设计》已导入，落在未整理');
+    expect(notify).toHaveBeenCalledWith('《系统架构设计》已导入，放在「待整理」');
   });
 
   it('没有归类回调也照样立刻回话，不卡住', async () => {
@@ -249,7 +249,7 @@ describe('文案', () => {
 
   it('backgroundDoneText 四态各有说法', () => {
     expect(backgroundDoneText({ source: 's', status: 'imported', title: 'A', topicName: null }))
-      .toBe('《A》已导入，落在未整理');
+      .toBe('《A》已导入，放在「待整理」');
     expect(backgroundDoneText({ source: 's', status: 'transcribing', title: 'A' }))
       .toBe('《A》已导入，正在转写中');
     expect(backgroundDoneText({ source: 's', status: 'failed', title: 'A', reason: '抓不到正文' }))

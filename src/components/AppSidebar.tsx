@@ -1,16 +1,17 @@
 /**
  * AppSidebar — 左侧常驻主导航。
  *
- * 一级项三个：概览、订阅、主题（设置在底部）。下面一节「置顶主题」：小标题右边「+」新建主题，
- * 先是「待归类」（有没放进任何主题的资料才出现），再是用户手动固定的主题（见 topicPinsStore）。
+ * 一级项三个：概览、订阅、主题（设置在底部）。下面单独一行「待整理」（一直在，空着也在，好让人知道有这个地方；
+ * 有没看过的资料亮红点），它不是主题，所以不放进「置顶主题」那一节。再下面一节「置顶主题」：小标题右边「+」新建主题，
+ * 下面是用户手动固定的主题（见 topicPinsStore）。
  * 视觉照已验收的原型（侧边栏设计方案 · App.dc.html）：一级项与置顶主题同高同字号，置顶主题前面一个灰色「#」。
  *
- * 资料列表不在侧栏里挂一级入口了：主题首页右上角「资料」进全部资料，「待归类」直接进资料表的「未归类」筛选。
+ * 没有跨主题的资料表：资料都该在主题里，还没放进主题的在「待整理」列表（见 TriagePage），点它进那张列表。
  * 订阅的分类、每日速递、管理源也都不在侧栏里：速递挪进概览，分类变成订阅页「来源」筛选的分组，管理源在订阅页右上角。
  *
  * 高亮：
  * - 订阅体系（列表 / 条目正文 / 管理源 / 发现）亮「订阅」；
- * - 停在已固定主题上亮那一行，停在资料表上亮「待归类」（筛的正好是未归类时）或「主题」；
+ * - 停在已固定主题上亮那一行，停在待整理列表上亮「待整理」；
  * - 其余工作台页面按栈里最近的 tab 亮「概览」或「主题」。
  *
  * 固定主题可以拖着换顺序；首页的主题卡按 TOPIC_DRAG_TYPE 拖进「置顶主题」这一节即固定。
@@ -20,7 +21,7 @@
  * 所以折叠态的窄栏也得比 shadcn 默认的 3rem 宽（见 App.tsx 里覆盖的 --sidebar-width-icon）。
  * Windows 有原生标题栏，这一条只留一点点留白。
  *
- * 折叠态只留三个一级项的图标，「置顶主题」整节不渲染，红点降级成图标右上角的小点。降级是条件渲染不是 CSS 隐藏——
+ * 折叠态只留三个一级项的图标，「待整理」与「置顶主题」都不渲染，红点降级成图标右上角的小点。降级是条件渲染不是 CSS 隐藏——
  * 两种形态同时挂在 DOM 里读屏会念两遍。
  */
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
@@ -53,7 +54,7 @@ export const SIDEBAR_WIDTH = '236px';
 /** 折叠态把一级项收成 32px 方块，靠左右内边距把它摆到窄栏正中（(72-32)/2 = 20px） */
 const ICON_INSET = 'group-data-[collapsible=icon]:px-5';
 
-/** 置顶主题 / 待归类一行：与一级项同高同字号；选中只加底色，不加粗 */
+/** 置顶主题 / 待整理一行：与一级项同高同字号；选中只加底色，不加粗 */
 const PIN_ROW = 'flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-[13px] text-sidebar-foreground outline-hidden ring-sidebar-ring hover:bg-sidebar-accent focus-visible:ring-2';
 const PIN_ROW_ON = 'bg-sidebar-accent';
 
@@ -64,25 +65,23 @@ const PIP = 'pointer-events-none absolute top-[7px] right-[7px] ring-2 ring-side
 type DropHint = { rel: string; after: boolean } | 'zone' | null;
 
 export function AppSidebar({
-  activeTab, topicsHomeActive = false, materialsActive = false, unclassifiedActive = false, currentRel = null,
-  onOpenOverview, onOpenFeeds, onOpenTopicsHome, onOpenTopic, onOpenUnclassified, onNewTopic, onOpenSettings,
+  activeTab, topicsHomeActive = false, triageActive = false, currentRel = null,
+  onOpenOverview, onOpenFeeds, onOpenTopicsHome, onOpenTopic, onOpenTriage, onNewTopic, onOpenSettings,
 }: {
   /** 当前属于哪个一级项（详情页按栈里最近的 tab 算） */
   activeTab: TabKey;
   /** 正停在主题首页本身 */
   topicsHomeActive?: boolean;
-  /** 停在资料表（或从资料表进的阅读壳）上 */
-  materialsActive?: boolean;
-  /** 资料表筛的正好是「未归类」：亮「待归类」 */
-  unclassifiedActive?: boolean;
+  /** 停在待整理列表上 */
+  triageActive?: boolean;
   /** 停在某个 wiki 页上时它的 rel；是已固定主题就亮那一行 */
   currentRel?: string | null;
   onOpenOverview: () => void;
   onOpenFeeds: () => void;
   onOpenTopicsHome: () => void;
   onOpenTopic: (rel: string) => void;
-  /** 「待归类」：资料表筛到未归类 */
-  onOpenUnclassified: () => void;
+  /** 「待整理」：进待整理列表 */
+  onOpenTriage: () => void;
   /** 「置顶主题」右边的「+」：去主题首页开新建主题弹窗 */
   onNewTopic: () => void;
   onOpenSettings: () => void;
@@ -106,17 +105,17 @@ export function AppSidebar({
   }, [root, indexedRoot, loading, error, questionPages]);
 
   const indexReady = !root || indexedRoot === root;
-  /** 没放进任何主题的资料（就绪前一律当没有） */
-  const unclassified = useUnclassifiedBooks();
-  const unclassifiedUnread = unclassified.some(book => book.firstOpenedAt == null);
+  /** 还没放进主题的资料（就绪前一律当没有） */
+  const triageBooks = useUnclassifiedBooks();
+  const triageUnread = triageBooks.some(book => book.firstOpenedAt == null);
 
   const pinned = useMemo(() => selectPinnedRels(pins, root, index), [pins, root, index]);
   const pinOn = currentRel !== null && pinned.includes(currentRel);
-  const inboxOn = materialsActive && unclassifiedActive && unclassified.length > 0;
+  const inboxOn = triageActive;
 
-  const overviewOn = activeTab === 'home' && !pinOn && !materialsActive;
+  const overviewOn = activeTab === 'home' && !pinOn && !inboxOn;
   const feedsOn = activeTab === 'feeds';
-  const topicsOn = (activeTab === 'questions' || materialsActive) && !pinOn && !inboxOn;
+  const topicsOn = activeTab === 'questions' && !pinOn && !inboxOn;
 
   // ── 拖拽：侧栏里拖动排序；外面拖进来的主题 = 固定 ──
   /** 侧栏内部正在拖的那一行（dragover 阶段拿不到 dataTransfer 的值，自己记着） */
@@ -221,6 +220,20 @@ export function AppSidebar({
           </SidebarMenu>
 
           {!collapsed && (
+            <button
+              type="button"
+              aria-current={inboxOn ? 'page' : undefined}
+              aria-controls="app-page-panel"
+              onClick={onOpenTriage}
+              className={cn(PIN_ROW, 'mt-4', inboxOn && PIN_ROW_ON)}
+            >
+              <Inbox aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate">{t('triage')}</span>
+              {triageUnread && <span role="img" aria-label={t('triageHasUnread')} className={RED_DOT} />}
+            </button>
+          )}
+
+          {!collapsed && (
             <section
               aria-label={t('pinnedTopics')}
               data-testid="pinned-section"
@@ -228,7 +241,7 @@ export function AppSidebar({
               onDragOver={onZoneDragOver}
               onDragLeave={onZoneDragLeave}
               onDrop={onZoneDrop}
-              className={cn('mt-4 rounded-md', dropHint === 'zone' && 'bg-primary/6 ring-1 ring-primary/30')}
+              className={cn('mt-3 rounded-md', dropHint === 'zone' && 'bg-primary/6 ring-1 ring-primary/30')}
             >
               <div className="flex h-6 items-center justify-between pr-1 pl-2">
                 <span className="text-[11px] text-muted-foreground">{t('pinnedTopics')}</span>
@@ -244,20 +257,6 @@ export function AppSidebar({
               </div>
 
               <div data-testid="pinned-topic-list" className="mt-0.5 flex flex-col gap-px">
-                {unclassified.length > 0 && (
-                  <button
-                    type="button"
-                    aria-current={inboxOn ? 'page' : undefined}
-                    aria-controls="app-page-panel"
-                    onClick={onOpenUnclassified}
-                    className={cn(PIN_ROW, inboxOn && PIN_ROW_ON)}
-                  >
-                    <Inbox aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 flex-1 truncate">{t('unclassified')}</span>
-                    {unclassifiedUnread && <span role="img" aria-label={t('unclassifiedHasUnread')} className={RED_DOT} />}
-                  </button>
-                )}
-
                 {pinned.map(rel => {
                   const title = index.byRel.get(rel)?.title ?? rel;
                   const on = currentRel === rel;

@@ -39,6 +39,7 @@ import {
   SharedKnowledgeBanner,
 } from './DocCard';
 import { OutputCitations } from './OutputCitations';
+import { PageReferences } from './PageReferences';
 import type { OpenBook, OpenPeek } from './peekContext';
 import { ReviewBody } from './ReviewBody';
 import { ReviewDirtyBar } from './ReviewAnnotation';
@@ -382,6 +383,7 @@ export function WikiDocCard({
                   onOpenPage={onOpenPeek}
                 />
               </div>
+              <PageReferences page={page} markdown={writable ? draft : body} onOpenBook={onOpenBook} />
             </>
           )}
           <div className="mt-6">

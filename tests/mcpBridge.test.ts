@@ -44,7 +44,7 @@ import type { Feed, FeedItem } from '../src/services/feed/types';
 /** 对外六件，顺序同 core 的 defs.ts */
 const ALL_TOOLS = [
   'check_feeds', 'manage_feeds',
-  'browse_topics', 'manage_topics', 'edit_page',
+  'browse_topics', 'manage_topics', 'edit_page', 'transcribe_media',
   'get_app_context',
 ];
 

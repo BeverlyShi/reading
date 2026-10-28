@@ -887,7 +887,7 @@ describe('动态 · 订阅源筛选', () => {
 describe('动态 · 收录 ⌄', () => {
   beforeEach(() => { useInboxStore.setState({ feedView: 'stream', filters: msgFilters(['a']) }); });
 
-  it('主按钮收录到未归类：不开正文，toast 带撤销，撤销删资料并还原条目状态', async () => {
+  it('主按钮收录到「待整理」：不开正文，toast 带撤销，撤销删资料并还原条目状态', async () => {
     renderPage();
     fireEvent.click(within(row('today')).getByRole('button', { name: '收录' }));
     await waitFor(() => expect(state.toast).toHaveBeenCalled());
@@ -896,7 +896,7 @@ describe('动态 · 收录 ⌄', () => {
     expect(handlers.onOpenItem).not.toHaveBeenCalled();
 
     const [message, options] = state.toast.mock.calls[0] as [string, { action: { label: string; onClick: () => void } }];
-    expect(message).toBe('已收录到「未归类」');
+    expect(message).toBe('已收录到「待整理」');
     expect(options.action.label).toBe('撤销');
     options.action.onClick();
     await waitFor(() => expect(state.unsave).toHaveBeenCalledWith('today', 'unseen'));
@@ -908,7 +908,7 @@ describe('动态 · 收录 ⌄', () => {
     renderPage();
     fireEvent.click(within(row('today')).getByRole('button', { name: '收录' }));
     await waitFor(() => expect(state.toast).toHaveBeenCalled());
-    expect(state.toast.mock.calls[0]).toEqual(['已收录到「未归类」', undefined]);
+    expect(state.toast.mock.calls[0]).toEqual(['已收录到「待整理」', undefined]);
   });
 
   it('期间已放进主题的不撤：报错且不删资料', async () => {
@@ -922,10 +922,10 @@ describe('动态 · 收录 ⌄', () => {
     expect(state.unsave).not.toHaveBeenCalled();
   });
 
-  it('菜单：收录到未归类（默认）/ 收录到主题…；后者先收录再打开放进主题弹窗', async () => {
+  it('菜单：收录到「待整理」（默认）/ 收录到主题…；后者先收录再打开放进主题弹窗', async () => {
     renderPage();
     fireEvent.click(within(row('today')).getByRole('button', { name: '收录到…' }));
-    const defaultItem = await screen.findByRole('menuitem', { name: /收录到未归类/ });
+    const defaultItem = await screen.findByRole('menuitem', { name: /收录到「待整理」/ });
     expect(defaultItem).toHaveTextContent('默认');
     fireEvent.click(screen.getByRole('menuitem', { name: '收录到主题…' }));
     expect(await screen.findByRole('dialog', { name: '放进主题' })).toHaveTextContent('book-today');
@@ -979,11 +979,11 @@ describe('动态 · 收录按钮的样式与显隐', () => {
 describe('动态 · 已收录到「X」', () => {
   beforeEach(() => { useInboxStore.setState({ feedView: 'stream', filters: msgFilters(['a']) }); });
 
-  it('按归属实时显示：未归类 / 单个主题（前 10 字）/ 多个主题；点了开整屏阅读', () => {
+  it('按归属实时显示：待整理 / 单个主题（前 10 字）/ 多个主题；点了开整屏阅读', () => {
     useInboxStore.setState({ items: [item('s', 'a', at(8, 13, 9, 0), { status: 'saved', savedBookId: 'b1' })] });
     const { rerender } = renderPage();
     const tag = () => within(row('s')).getByRole('button', { name: /已收录到/ });
-    expect(tag()).toHaveTextContent('已收录到「未归类」');
+    expect(tag()).toHaveTextContent('已收录到「待整理」');
 
     state.index = makeIndex([topic('questions/长.md', '一二三四五六七八九十十一', ['b1'])]);
     rerender(<InboxPage view="list" {...handlers} />);

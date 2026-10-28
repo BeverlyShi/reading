@@ -1,12 +1,14 @@
 {
   "format": {
     "article": "网页文章",
-    "transcript": "音视频"
+    "transcript": "音视频",
+    "photos": "照片集"
   },
   "formatOption": {
     "epub": "EPUB 电子书",
     "article": "网页文章",
-    "transcript": "音视频转写"
+    "transcript": "音视频转写",
+    "photos": "照片集"
   },
   "source": "资料",
   "cancel": "取消",
@@ -27,7 +29,11 @@
     "bulkBody": "选中的资料会从各自所在的主题里一起消失，删除后无法恢复。",
     "bulkHint": "只想让它们离开主题，用「放进主题…」里的「移出主题」就行。",
     "inTopic": "还在主题<b>「{{title}}」</b>里，删除后会从这个主题里一起消失。",
-    "irreversible": "删除后无法恢复。"
+    "irreversible": "删除后无法恢复。",
+    "albumTitle": "删除照片集「{{title}}」？",
+    "albumBody_other": "里面的 {{count}} 张照片会一起删除，引用它们的总结页里会显示「照片已删除」。",
+    "albumBodyNoCount": "里面的照片会一起删除，引用它们的总结页里会显示「照片已删除」。",
+    "albumConfirm": "删除照片集"
   },
   "filters": {
     "active": "{{label}}：{{names}}",
@@ -44,6 +50,11 @@
     "assignTopic": "放进主题…",
     "copyId": "复制 ID",
     "delete": "删除资料"
+  },
+  "triage": {
+    "title": "待整理",
+    "empty": "都整理好了，没有待整理的资料",
+    "assignNamed": "把「{{title}}」放进主题"
   },
   "page": {
     "navLabel": "资料导航",
@@ -88,5 +99,35 @@
     "undo": "撤销",
     "undoFailed": "撤销失败",
     "undoFailedManual": "撤销失败，请手动删除"
+  },
+  "topicTable": {
+    "tabTitle": "资料",
+    "label": "本主题的资料",
+    "search": "搜索本主题的资料",
+    "filterLabel": "按类型筛选",
+    "filters": {
+      "all": "全部",
+      "summary": "总结",
+      "doc": "文档",
+      "media": "音视频",
+      "photos": "照片集",
+      "parts": "摘录 · 概念 · 实体"
+    },
+    "col": {
+      "name": "名称",
+      "type": "类型",
+      "added": "添加时间",
+      "edited": "编辑时间"
+    },
+    "selectAll": "全选已加载的行",
+    "selectItem": "选择：{{title}}",
+    "empty": "这个分类还没有资料",
+    "noMatch": "没有匹配的资料",
+    "noMore": "没有更多了",
+    "bulkActions": "批量操作",
+    "move": "移到其他主题",
+    "movePlaceholder": "搜索主题，或输入新主题回车",
+    "delete": "删除",
+    "clear": "取消选择"
   }
 }

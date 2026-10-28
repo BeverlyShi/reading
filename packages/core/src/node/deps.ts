@@ -22,6 +22,7 @@ import { bookChaptersFromDb } from '../tools/bookChapters.js';
 import { DIGEST_DIR, digestRel, isDigestDate, parentTopicsOf, parseDigestFile } from '../tools/digest.js';
 import { parseTerms } from '../tools/browseTopics.js';
 import { normalizeUiLanguage } from '../tools/lang.js';
+import { bookRawTextFromDb, transcriptSegmentsFromDb } from '../tools/transcript.js';
 import {
   McpToolError,
   type McpBook,
@@ -88,22 +89,11 @@ export async function findBookBySourceUrlFromDb(db: SqlExecutor, url: string): P
 }
 
 /**
- * 一本书的纯文本正文：content_raw 是文章 / PDF 的落库处；转写类不写那张表，回落逐句转写
- * （同 lightweightAiService.getSeedTextForBook 的取数口径）。两处都没有就返回空串。
+ * 一本书的纯文本正文：content_raw 是文章 / PDF 的落库处；音视频从逐句转写组文字稿（带时间与说话人，
+ * content_raw 里的播客简介放在最前面），拼法见 tools/transcript。都没有就返回空串。
  */
-export async function getBookRawTextFromDb(db: SqlExecutor, bookId: string): Promise<string> {
-  const rows = await db.select<Array<{ raw_text: string }>>(
-    'SELECT raw_text FROM content_raw WHERE book_id = ? LIMIT 1',
-    [bookId],
-  );
-  const raw = rows[0]?.raw_text ?? '';
-  if (raw.trim()) return raw;
-
-  const segments = await db.select<Array<{ t: string }>>(
-    'SELECT COALESCE(clean_text, text) AS t FROM transcript_segments WHERE book_id = ? ORDER BY idx ASC',
-    [bookId],
-  );
-  return segments.map(row => row.t).filter(Boolean).join('\n');
+export async function getBookRawTextFromDb(db: SqlExecutor, bookId: string, lang: McpUiLanguage = 'zh'): Promise<string> {
+  return bookRawTextFromDb(db, bookId, lang);
 }
 
 /** 全部主题（同前端 bookService.getAllTopics 的排序，多带一列 summary 给 browse_library 用）。 */
@@ -511,7 +501,8 @@ export function createNodeToolDeps(db: SqlExecutor): McpToolDeps {
     listBooks: () => listBooksFromDb(db),
     listTopics: () => listTopicsFromDb(db),
     listIndexStatus: () => listIndexStatusFromDb(db),
-    getBookRawText: bookId => getBookRawTextFromDb(db, bookId),
+    getBookRawText: (bookId, lang) => getBookRawTextFromDb(db, bookId, lang),
+    listTranscriptSegments: bookId => transcriptSegmentsFromDb(db, bookId),
     listBookChapters: bookId => bookChaptersFromDb(db, bookId),
     findChunk: chunkId => findChunkFromDb(db, chunkId),
     listChapterChunks: chapterChunkId => listChapterChunksFromDb(db, chapterChunkId),

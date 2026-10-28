@@ -35,7 +35,7 @@ const NOTE_OVERHANG = 32;
 
 type Row = { key: string; content: ReactNode; change?: ReviewChange };
 
-const MODULE_FENCE = /^\s*(`{3,}|~{3,})reading-module\b/;
+const MODULE_FENCE = /^\s*(`{3,}|~{3,})reading-(?:module|photos)\b/;
 
 /**
  * 正文：没有待审查条目时就是常驻编辑器（批 3 之前是一整块 WikiMarkdown）；有条目时按

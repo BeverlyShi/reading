@@ -16,7 +16,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-const digest = (id: string, title = id): BookDigest => ({ id, title, topicId: null });
+const digest = (id: string, title = id): BookDigest => ({ id, title, topicId: null, format: 'epub' });
 async function sources(bookIds: string[]): Promise<WikiIndex> {
   return buildWikiIndex({
     listTree: async () => bookIds.map((_, i) => ({ relPath: `excerpts/${i}.md`, name: `${i}.md`, isDir: false })),

@@ -1,12 +1,14 @@
 {
   "format": {
     "article": "Web article",
-    "transcript": "Audio/Video"
+    "transcript": "Audio/Video",
+    "photos": "Photo set"
   },
   "formatOption": {
     "epub": "EPUB ebook",
     "article": "Web article",
-    "transcript": "Audio/Video transcript"
+    "transcript": "Audio/Video transcript",
+    "photos": "Photo set"
   },
   "source": "Source",
   "cancel": "Cancel",
@@ -27,7 +29,12 @@
     "bulkBody": "The selected sources will also be removed from their topics. This can't be undone.",
     "bulkHint": "To just take them out of topics, use “Remove from topic” under “Add to topic…”.",
     "inTopic": "It's still in the topic <b>“{{title}}”</b>. Deleting it removes it from this topic too. ",
-    "irreversible": "This can't be undone."
+    "irreversible": "This can't be undone.",
+    "albumTitle": "Delete photo set “{{title}}”?",
+    "albumBody_one": "The {{count}} photo in it will be deleted too. Summaries that use it will show “Photo deleted”. ",
+    "albumBody_other": "The {{count}} photos in it will be deleted too. Summaries that use them will show “Photo deleted”. ",
+    "albumBodyNoCount": "The photos in it will be deleted too. Summaries that use them will show “Photo deleted”. ",
+    "albumConfirm": "Delete photo set"
   },
   "filters": {
     "active": "{{label}}: {{names}}",
@@ -44,6 +51,11 @@
     "assignTopic": "Add to topic…",
     "copyId": "Copy ID",
     "delete": "Delete source"
+  },
+  "triage": {
+    "title": "To sort",
+    "empty": "All sorted. Nothing waiting for a topic.",
+    "assignNamed": "Add “{{title}}” to a topic"
   },
   "page": {
     "navLabel": "Sources navigation",
@@ -88,5 +100,35 @@
     "undo": "Undo",
     "undoFailed": "Couldn't undo",
     "undoFailedManual": "Couldn't undo. Delete it manually."
+  },
+  "topicTable": {
+    "tabTitle": "Materials",
+    "label": "Materials in this topic",
+    "search": "Search this topic's materials",
+    "filterLabel": "Filter by type",
+    "filters": {
+      "all": "All",
+      "summary": "Summaries",
+      "doc": "Documents",
+      "media": "Audio & video",
+      "photos": "Albums",
+      "parts": "Excerpts · Concepts · Entities"
+    },
+    "col": {
+      "name": "Name",
+      "type": "Type",
+      "added": "Added",
+      "edited": "Edited"
+    },
+    "selectAll": "Select all loaded rows",
+    "selectItem": "Select: {{title}}",
+    "empty": "Nothing in this category yet",
+    "noMatch": "No matching materials",
+    "noMore": "No more",
+    "bulkActions": "Bulk actions",
+    "move": "Move to another topic",
+    "movePlaceholder": "Search topics, or type a new one and press Enter",
+    "delete": "Delete",
+    "clear": "Clear selection"
   }
 }

@@ -18,7 +18,7 @@ import { skillTool, skillsPrompt, type EvalSkill } from './skills.js';
 import { createTraceCollector, type AgentEventLike, type TraceCollector } from './trace.js';
 
 /** dry 模式下拦下的写工具 */
-export const WRITE_TOOLS: readonly string[] = ['manage_feeds', 'manage_topics', 'edit_page'];
+export const WRITE_TOOLS: readonly string[] = ['manage_feeds', 'manage_topics', 'edit_page', 'transcribe_media'];
 
 /** 写工具里只读的动作：dry 模式照常真跑（manage_feeds list 只看目录与已关注的源，不写任何东西） */
 const READ_ONLY_ACTIONS: Readonly<Record<string, readonly string[]>> = { manage_feeds: ['list'] };

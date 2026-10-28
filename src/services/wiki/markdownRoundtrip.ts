@@ -31,7 +31,9 @@ import { BLOCK_ID_RE, BLOCK_ID_TAIL, isListBlock } from '@/services/wiki/blockId
 import { WIKI_BLOCK_NAMES } from '@/services/wiki/remarkWikiBlocks';
 import { WIKI_LINK_INNER } from '@reading/core/wikiMarkup';
 import { findModuleFences } from '@reading/core/wikiModuleFence';
+import { findPhotoFences } from '@reading/core/wikiPhotoFence';
 import { InteractiveModule } from './interactiveModule';
+import { PhotoModule } from './photoModule';
 import { isImageSize, splitImageAlt } from './imageSize';
 
 // @tiptap/markdown 序列化文本节点时无条件做两件我们担不起的事：HTML 实体编码（`<` → `&lt;`）
@@ -913,6 +915,7 @@ export const wikiMarkdownExtensions = [
   MathInline,
   WikiLink,
   InteractiveModule,
+  PhotoModule,
 ];
 
 let manager: MarkdownManager | null = null;
@@ -970,13 +973,14 @@ function stripBlankLinePadding(markdown: string): string {
 /**
  * 编辑器文档 → markdown。只清两样东西：列表/引用块渲染器给空行补上的缩进与 `> ` 前缀，
  * 以及文末的空行。正文里的行尾双空格是硬换行，必须留着，所以只处理整行都是空白/`>` 的行。
- * 顶层模块块里是用户源码，只含空白的行也得原样留着，跳过不清。
+ * 顶层模块块里是用户源码，只含空白的行也得原样留着，跳过不清（照片模块块同样跳过）。
  */
 export function docToMarkdown(doc: JSONContent): string {
   const markdown = getManager().serialize(doc);
   let out = '';
   let from = 0;
-  for (const fence of findModuleFences(markdown)) {
+  const fences = [...findModuleFences(markdown), ...findPhotoFences(markdown)].sort((a, b) => a.start - b.start);
+  for (const fence of fences) {
     out += stripBlankLinePadding(markdown.slice(from, fence.start)) + fence.raw;
     from = fence.end;
   }

@@ -1,0 +1,80 @@
+{
+  "album": {
+    "kind": "照片集",
+    "dateRange": "{{from}} – {{to}}",
+    "gridTitle": "照片网格",
+    "add": "添加",
+    "importPhotos": "导入照片",
+    "importing": "正在导入照片… {{done}}/{{total}}",
+    "unknownDate": "未知日期",
+    "collapseDay": "收起这一天",
+    "expandDay": "展开这一天",
+    "video": "视频",
+    "videoDeleted": "视频已删除",
+    "livePhoto": "实况照片",
+    "empty": "这个照片集还没有照片"
+  },
+  "lightbox": {
+    "label": "查看照片",
+    "prev": "上一张",
+    "next": "下一张",
+    "close": "关闭",
+    "position": "{{index}} / {{total}}"
+  },
+  "import": {
+    "dialogFilter": "照片",
+    "skipped_other": "{{count}} 个文件已跳过",
+    "noPhotos": "没有可导入的照片",
+    "allDuplicates": "这些照片已经在照片集里了，不用重复导入",
+    "duplicatesSkipped_other": "{{count}} 张照片已在照片集里，已跳过",
+    "failed": "导入照片失败"
+  },
+  "folders": {
+    "title": "照片集",
+    "newAlbum": "新建照片集",
+    "untitled": "新照片集",
+    "rename": "改名",
+    "noPhotos": "还没有照片",
+    "menu": "照片集操作",
+    "renameFailed": "改名失败",
+    "createFailed": "新建照片集失败",
+    "viewAll": "查看全部",
+    "delete": "删除"
+  },
+  "select": {
+    "selectPhoto": "选择",
+    "selectDay": "选择这一天",
+    "clear": "取消选择",
+    "clearHint": "取消选择 (Esc)"
+  },
+  "toolbar": {
+    "label": "照片操作",
+    "copy": "复制",
+    "copied_other": "已复制 {{count}} 张照片",
+    "copyFailed": "复制失败",
+    "aiCompanion": "AI 伴读",
+    "aiLater": "AI 伴读稍后支持",
+    "putInto": "放进总结页",
+    "putIntoNew": "新建总结页",
+    "putIntoExisting": "放进已有总结页",
+    "putIntoDone": "已放进「{{title}}」",
+    "putIntoFailed": "放进总结页失败",
+    "open": "打开",
+    "needTopic": "先把照片集放进主题",
+    "delete": "删除"
+  },
+  "delete": {
+    "titlePhotos_other": "删除 {{count}} 张照片？",
+    "titleVideos_other": "移除 {{count}} 个视频的引用？",
+    "titleBoth_other": "删除 {{count}} 张照片，并移除 {{videos}} 个视频的引用？",
+    "linePhotos": "照片会从照片集里删除，引用它们的总结页里会显示「照片已删除」。",
+    "lineVideos": "视频还在「音视频」里，只是不再出现在这个照片集。",
+    "cancel": "取消",
+    "confirm": "删除",
+    "confirmVideos": "移除引用",
+    "deleting": "正在删除…",
+    "donePhotos_other": "已删除 {{count}} 张照片",
+    "doneVideos_other": "已移除 {{count}} 个视频的引用",
+    "failed": "删除失败"
+  }
+}

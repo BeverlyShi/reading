@@ -16,7 +16,8 @@
     "label": "Legend",
     "book": "Source",
     "summaryExcerpt": "Summary · Excerpt",
-    "conceptEntity": "Concept · Entity"
+    "conceptEntity": "Concept · Entity",
+    "photos": "Photo set"
   },
   "node": {
     "label": "{{type}}: {{title}}",
@@ -125,5 +126,20 @@
   },
   "index": {
     "readFailed": "Couldn't read the wiki. Your last content and map positions are kept."
+  },
+  "homeCards": {
+    "title": "Materials",
+    "viewAllMaterials": "All materials",
+    "viewAll": "View all",
+    "empty": "No materials yet. Click \"Import\" or \"New\" to get started.",
+    "today": "Today",
+    "yesterday": "Yesterday",
+    "categories": {
+      "summary": "Summaries",
+      "doc": "Documents",
+      "media": "Audio & video",
+      "photos": "Photo albums",
+      "parts": "Excerpts · Concepts · Entities"
+    }
   }
 }

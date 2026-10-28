@@ -58,7 +58,7 @@
     "noChange": "No changes",
     "added": "Added to “{{topic}}”",
     "movedFrom": "Moved to “{{topic}}” from its previous topic",
-    "removed": "Removed from topic. Moved back to Unsorted.",
+    "removed": "Removed from topic. Moved to To sort.",
     "failed": "Couldn't add to topic. Try again.",
     "title": "Add to topic",
     "descriptionOne": "“{{title}}” can be in only one topic. Adding it to a new topic removes it from the previous one.",
@@ -108,12 +108,12 @@
     "outputs_other": "<b>{{count}} summary, concept and entity pages</b> filed under it will also be deleted. ",
     "materialsOne_one": "Its <b>{{count}} source won't be deleted</b>; it just won't belong to this topic anymore.",
     "materialsOne_other": "Its <b>{{count}} sources won't be deleted</b>; they just won't belong to this topic anymore.",
-    "materialsOneExclusive_one": "Its <b>{{count}} source won't be deleted</b>; it just won't belong to this topic anymore, and it will go back to Unsorted.",
-    "materialsOneExclusive_other": "Its <b>{{count}} sources won't be deleted</b>; they just won't belong to this topic anymore. {{exclusive}} of them will go back to Unsorted.",
+    "materialsOneExclusive_one": "Its <b>{{count}} source won't be deleted</b>; it just won't belong to this topic anymore, and it will move to To sort.",
+    "materialsOneExclusive_other": "Its <b>{{count}} sources won't be deleted</b>; they just won't belong to this topic anymore. {{exclusive}} of them will move to To sort.",
     "materialsMany_one": "Their <b>{{count}} source won't be deleted</b>; it just won't belong to these topics anymore.",
     "materialsMany_other": "Their <b>{{count}} sources won't be deleted</b>; they just won't belong to these topics anymore.",
-    "materialsManyExclusive_one": "Their <b>{{count}} source won't be deleted</b>; it just won't belong to these topics anymore, and it will go back to Unsorted.",
-    "materialsManyExclusive_other": "Their <b>{{count}} sources won't be deleted</b>; they just won't belong to these topics anymore. {{exclusive}} of them will go back to Unsorted.",
+    "materialsManyExclusive_one": "Their <b>{{count}} source won't be deleted</b>; it just won't belong to these topics anymore, and it will move to To sort.",
+    "materialsManyExclusive_other": "Their <b>{{count}} sources won't be deleted</b>; they just won't belong to these topics anymore. {{exclusive}} of them will move to To sort.",
     "titleMany_one": "Delete {{count}} topic?",
     "titleMany_other": "Delete {{count}} topics?",
     "titleOne": "Delete topic “{{title}}”?",
@@ -139,15 +139,11 @@
   "pinned": "Pinned to sidebar",
   "untitledSource": "Untitled source",
   "header": {
-    "navLabel": "Topic navigation",
     "topics": "Topics",
-    "statusFor": "Research status: {{status}}",
-    "status": "Research status",
     "exitFocus": "Exit focus mode",
     "exitFocusEsc": "Exit focus mode (Esc)",
     "escToExit": "Esc to exit",
-    "map": "Map",
-    "deleteOutput": "Delete this summary"
+    "map": "Map"
   },
   "display": {
     "sort": "Sort",
@@ -166,6 +162,7 @@
     "setStatus": "Set status"
   },
   "home": {
+    "search": "Search topics and sources",
     "created": "Topic created",
     "statusChangedOne": "“{{title}}” set to {{status}}",
     "statusChangedMany": "Selected topics set to {{status}}",

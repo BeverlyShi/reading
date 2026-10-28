@@ -40,3 +40,31 @@ export async function fetchImageAsBase64(url: string | null | undefined): Promis
     return null;
   }
 }
+
+const BLOCK_TAGS = new Set(['P', 'DIV', 'LI', 'UL', 'OL', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE', 'PRE', 'TR', 'SECTION', 'ARTICLE']);
+
+/** 简介 HTML → 纯文本：块级元素与 <br> 换行，连续空行压成一个。本来就是纯文本的原样返回（去首尾空白） */
+export function htmlToPlainText(raw: string): string {
+  if (!/<[a-z][\s\S]*>/i.test(raw)) return raw.replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  const doc = new DOMParser().parseFromString(`<body>${raw}</body>`, 'text/html');
+  const out: string[] = [];
+  const walk = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      out.push((node.textContent ?? '').replace(/\s+/g, ' '));
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const el = node as Element;
+    if (el.tagName === 'BR') { out.push('\n'); return; }
+    if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE') return;
+    const block = BLOCK_TAGS.has(el.tagName);
+    if (block) out.push('\n');
+    el.childNodes.forEach(walk);
+    if (block) out.push('\n');
+  };
+  doc.body.childNodes.forEach(walk);
+  return out.join('')
+    .split('\n').map(line => line.trim()).join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}

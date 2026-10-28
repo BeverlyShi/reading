@@ -82,7 +82,7 @@
     "workspace": "Workspace",
     "overview": "Overview",
     "unclassifiedTitle": "Sources to sort",
-    "unclassifiedHint": "Imported from the browser extension or Claude, not in a topic yet",
+    "unclassifiedHint": "Sources imported without a topic land here. Move them into the right topic.",
     "digestNeedsRoot": "Daily digests live in your wiki folder. Choose a folder first.",
     "rail": "To-dos and recent"
   }

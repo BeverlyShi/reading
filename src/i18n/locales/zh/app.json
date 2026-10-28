@@ -1,6 +1,5 @@
 {
   "unsavedLeaveConfirm": "有未保存的修改，确定离开吗？",
-  "transcriptNotReady": "转写完成后即可阅读",
   "common": {
     "ok": "确定",
     "cancel": "取消",
@@ -15,6 +14,7 @@
     "topics": "主题",
     "workspace": "工作台",
     "sources": "资料",
+    "triage": "待整理",
     "reading": "阅读",
     "exitFocus": "退出整屏阅读",
     "exitFocusTitle": "退出整屏阅读（Esc）",

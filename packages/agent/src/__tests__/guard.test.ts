@@ -75,6 +75,11 @@ describe('checkToolCall：后台会话只能新建', () => {
     expect(checkToolCall('manage_feeds', {}, background)).toMatch(/后台任务只能新建/);
   });
 
+  it('花钱的 transcribe_media：对话里放行，后台整件拦下', () => {
+    expect(checkToolCall('transcribe_media', { book_id: 'b_pod001' }, chat)).toBeNull();
+    expect(checkToolCall('transcribe_media', { book_id: 'b_pod001' }, background)).toMatch(/要花用户的钱，后台任务不能调/);
+  });
+
   it('读工具在后台也照常', () => {
     expect(checkToolCall('check_feeds', { action: 'list' }, background)).toBeNull();
     expect(checkToolCall('browse_topics', {}, background)).toBeNull();

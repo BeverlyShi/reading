@@ -4,11 +4,10 @@
  * - TopicsSortMenu：「排序」下拉（最近编辑 / 名称），单选，选完即关。
  * - TopicsMapToggle：「地图」开关，进整库地图，再点回到文件夹。
  * - TopicsStatusFilter：页头下一排状态筛选「全部 / 研究中 / 待研究 / 阶段完成」，状态项带 StatusRing。
- * 页头小按钮与资料页「格式 / 主题」筛选按钮同款（FILTER_CHIP）。
+ * 页头小按钮：带细边框的 24 高小按钮（HEADER_BTN）。
  */
 import { ArrowUpDown, ChevronDown, Share2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { FILTER_CHIP } from '@/components/materials/LibraryFilters';
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
 import type { TopicsFilter, TopicsSort } from '@/services/topics/topicsDisplayPrefs';
 import {
@@ -19,7 +18,7 @@ import { HOME_STATUS_ORDER, StatusRing } from './topicVisuals';
 import { useTranslation } from 'react-i18next';
 
 /** 页头小按钮（「排序」「资料」「地图」）：与资料页筛选按钮同款，激活态加 bg-muted */
-export const HEADER_BTN = FILTER_CHIP;
+export const HEADER_BTN = 'flex h-6 items-center gap-1 rounded-md border border-border px-2 text-[11px] text-foreground/70 outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring';
 
 export function TopicsSortMenu({ sort, onSetSort }: { sort: TopicsSort; onSetSort: (sort: TopicsSort) => void }) {
   const { t } = useTranslation('topics');

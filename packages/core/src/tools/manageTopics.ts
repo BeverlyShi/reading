@@ -38,17 +38,20 @@ import {
 
 const ACTIONS = ['create', 'rename', 'set_status', 'delete', 'move'];
 
-/** 未归类是字面值，不是主题：挪出主题就传它（同 browse_topics 第 2 档的口径）。这是入参的取值，不随语言变 */
-const UNCATEGORIZED = '未归类';
+/**
+ * 「待整理」是字面值，不是主题：还没放进主题的资料（app 里是侧栏「待整理」那张列表）。挪出主题就传它
+ * （同 browse_topics 第 2 档的口径）。这是入参的取值，不随语言变
+ */
+const UNCATEGORIZED = '待整理';
 
-/** topic 入参里也认作未归类的英文写法（英文界面下回执里显示的是 Unsorted，模型会照抄回来），比较时小写 */
-const UNCATEGORIZED_ALIASES = ['unsorted', 'uncategorized'];
+/** topic 入参里也认作「待整理」的写法：旧名「未归类」、英文界面回执里的 To sort（模型会照抄回来），比较时小写 */
+const UNCATEGORIZED_ALIASES = ['未归类', 'to sort', 'unsorted', 'uncategorized'];
 
 const isUncategorized = (name: string) =>
   name.trim() === UNCATEGORIZED || UNCATEGORIZED_ALIASES.includes(name.trim().toLowerCase());
 
-/** 未归类对外的显示名（中文就是那个字面值） */
-const uncategorizedLabel = (lang: McpUiLanguage) => pick(lang, { zh: UNCATEGORIZED, en: 'Unsorted' });
+/** 「待整理」对外的显示名（中文就是那个字面值） */
+const uncategorizedLabel = (lang: McpUiLanguage) => pick(lang, { zh: UNCATEGORIZED, en: 'To sort' });
 
 /** 新主题的默认状态（页头值，对外说「待研究」）：写进文件的数据，不随语言变 */
 const DEFAULT_STATUS = '未解答';
@@ -422,10 +425,10 @@ async function removeTopics(names: string[], deps: McpToolDeps, lang: McpUiLangu
       }
     }
     return batchResult('delete', rows, pick(lang, { zh: '删除了', en: 'deleted' }), lang, pick(lang, {
-      zh: '每个主题连带删掉属于它的总结 / 概念 / 实体（removed_topic_pages）；原文没有删，回到了未归类（books_to_uncategorized）。'
+      zh: '每个主题连带删掉属于它的总结 / 概念 / 实体（removed_topic_pages）；原文没有删，回到了「待整理」（books_to_uncategorized）。'
         + '回复用户时逐个说清删了什么。',
       en: 'Each topic took the summary / concept / entity pages that belonged to it (removed_topic_pages); its sources were not deleted '
-        + 'and are back in Unsorted (books_to_uncategorized). Tell the user what each deletion removed.',
+        + 'and are back in To sort (books_to_uncategorized). Tell the user what each deletion removed.',
     }));
   }
 
@@ -441,9 +444,9 @@ async function removeTopics(names: string[], deps: McpToolDeps, lang: McpUiLangu
     books_to_uncategorized: books,
     note: pick(lang, {
       zh: `已删除主题「${ref.name}」：连带删掉属于它的 ${result.removedPages} 篇总结 / 概念 / 实体；`
-        + `里面的 ${books} 份原文没有删，回到了未归类。挂在原文上的总结页 / 摘录也都还在。`,
+        + `里面的 ${books} 份原文没有删，回到了「待整理」。挂在原文上的总结页 / 摘录也都还在。`,
       en: `Deleted topic "${ref.name}", along with the ${result.removedPages} summary / concept / entity page(s) that belonged to it. `
-        + `Its ${books} source(s) were not deleted; they are back in Unsorted. Summaries and excerpts attached to those sources are all still there.`,
+        + `Its ${books} source(s) were not deleted; they are back in To sort. Summaries and excerpts attached to those sources are all still there.`,
     }),
   };
 }
@@ -752,9 +755,9 @@ async function importOne(
         ...head,
         status: '后台处理中',
         reason: pick(lang, {
-          zh: '内容较大，没能在等待窗口内导完，已转后台继续；导完还落在未归类，'
+          zh: '内容较大，没能在等待窗口内导完，已转后台继续；导完先落在「待整理」，'
             + '过一会儿用 browse_topics 查到它再 move 一次',
-          en: 'Too large to finish within the wait window; the import continues in the background and will land in Unsorted. '
+          en: 'Too large to finish within the wait window; the import continues in the background and will land in To sort. '
             + 'In a while, find it with browse_topics and move it again',
         }),
       };
@@ -842,7 +845,7 @@ async function setPageOwner(
     throw new McpToolError(pick(lang, {
       zh: `「${page.title}」是${label}，一定属于某个主题，不能挪到${UNCATEGORIZED}：`
         + '要换主题就把 topic 传成目标主题名；不要这篇了用 edit_page 的 delete 删掉。',
-      en: `"${page.title}" is a ${label}; it always belongs to a topic and cannot be moved to Unsorted: `
+      en: `"${page.title}" is a ${label}; it always belongs to a topic and cannot be moved to To sort: `
         + 'to switch topics pass the target topic name as topic; to get rid of it use edit_page delete.',
     }));
   }
@@ -979,7 +982,7 @@ function moveReceipt(
     ...(target.rel ? { topic_books: ids.size } : {}),
     summary: lang === 'en'
       ? `${results.length - failed} of ${results.length} succeeded, ${failed} failed`
-        + (target.rel ? `; "${target.name}" now has ${ids.size} source(s).` : '; these are now in Unsorted.')
+        + (target.rel ? `; "${target.name}" now has ${ids.size} source(s).` : '; these are now in To sort.')
       : `${results.length} 条里成功 ${results.length - failed} 条、失败 ${failed} 条`
         + (target.rel ? `；「${target.name}」现在有 ${ids.size} 份原文。` : `；这些已挪到${UNCATEGORIZED}。`),
   };
@@ -1026,7 +1029,7 @@ function planFromTopic(
     throw new McpToolError(pick(lang, {
       zh: `with_pages 要把总结 / 概念 / 实体一起挪，但它们一定属于某个主题，不能挪到${UNCATEGORIZED}。`
         + `只挪原文就去掉 with_pages；要合并主题就把 topic 传成目标主题名。${nothing}`,
-      en: `with_pages moves summaries / concepts / entities too, but they always belong to a topic and cannot go to Unsorted. `
+      en: `with_pages moves summaries / concepts / entities too, but they always belong to a topic and cannot go to To sort. `
         + `To move only the sources drop with_pages; to merge topics pass the target topic name as topic. ${nothing}`,
     }));
   }
@@ -1085,7 +1088,7 @@ function fromNote(plan: FromPlan, rows: readonly MoveRow[], lang: McpUiLanguage)
     return failedBooks
       ? pick(lang, {
         zh: `${UNCATEGORIZED}里还有 ${failedBooks} 份没挪成，见失败行。`,
-        en: `${failedBooks} source(s) in Unsorted could not be moved; see the failed rows.`,
+        en: `${failedBooks} source(s) in To sort could not be moved; see the failed rows.`,
       })
       : '';
   }
@@ -1128,10 +1131,10 @@ async function move(args: Record<string, unknown>, deps: McpToolDeps, lang: McpU
   if (items.length === 0 && !fromName) {
     throw new McpToolError(pick(lang, {
       zh: '缺少 items 参数：要收进主题的东西至少给一条，可以是订阅条目短 ID、链接、本机文件路径、'
-        + '原文短 ID 或总结 / 概念 / 实体标题；要把一个主题（或未归类）里的原文整个挪过来就传 from_topic。'
+        + '原文短 ID 或总结 / 概念 / 实体标题；要把一个主题（或「待整理」）里的原文整个挪过来就传 from_topic。'
         + '用户没指明收哪几篇时，先用 check_feeds 或 browse_topics 列候选给他确认。',
       en: 'Missing items parameter: give at least one thing to put in the topic — a feed item short ID, a link, a local file path, '
-        + 'a source short ID or a summary / concept / entity page title; to move every source of a topic (or Unsorted) at once, pass from_topic. '
+        + 'a source short ID or a summary / concept / entity page title; to move every source of a topic (or To sort) at once, pass from_topic. '
         + 'If the user has not said which ones, list candidates with check_feeds or browse_topics and confirm with them first.',
     }));
   }
@@ -1160,8 +1163,8 @@ async function move(args: Record<string, unknown>, deps: McpToolDeps, lang: McpU
       ...fromHead,
       ...receipt,
       note: [pick(lang, {
-        zh: '这些已经挪出主题，落在未归类。要再归类就把 topic 传成主题名。',
-        en: 'These are now out of any topic, in Unsorted. To file them again, pass a topic name as topic.',
+        zh: '这些已经挪出主题，放进了「待整理」。要再归类就把 topic 传成主题名。',
+        en: 'These are now out of any topic, in To sort. To file them again, pass a topic name as topic.',
       }), extra].filter(Boolean).join(' '),
     };
   }

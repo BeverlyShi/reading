@@ -3,7 +3,7 @@
  * 视觉照原型 base.css / views.css 的 `.st-dot .tile .flash`。
  */
 
-import { Book as BookIcon, File, Globe, Play, type LucideIcon } from 'lucide-react';
+import { Book as BookIcon, File, Globe, Images, Play, type LucideIcon } from 'lucide-react';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
 import type { Book } from '@/types/book';
 import { cn } from '@/lib/utils';
@@ -63,6 +63,7 @@ const FORMAT_VISUAL: Record<Book['format'], { tile: string; cssVar: string; Icon
   epub: { tile: 'bg-type-epub/12 text-type-epub', cssVar: 'var(--type-epub)', Icon: BookIcon },
   transcript: { tile: 'bg-type-video/12 text-type-video', cssVar: 'var(--type-video)', Icon: Play },
   pdf: { tile: 'bg-type-pdf/12 text-type-pdf', cssVar: 'var(--type-pdf)', Icon: File },
+  photos: { tile: 'bg-type-epub/12 text-type-epub', cssVar: 'var(--type-epub)', Icon: Images },
 };
 
 /** 类型色块：sm = 22px（.tile.sm），md = 32px（.tile） */

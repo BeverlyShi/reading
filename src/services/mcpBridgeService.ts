@@ -59,6 +59,7 @@ import {
   editPage,
   manageFeeds,
   manageTopics,
+  transcribeMedia,
   DIGEST_DIR,
   digestRel,
   isDigestDate,
@@ -201,12 +202,41 @@ export const productionMcpToolDeps: McpToolDeps = {
   listBooks: async () => (await import('./bookService')).getAllBooks(),
   listTopics: async () => (await import('./bookService')).getAllTopics(),
   listIndexStatus: async () => (await import('./bookAnalysisService')).listBookIndexStatus(),
-  // 读原文：文章 / PDF 落在 content_raw，转写类回落逐句转写
-  getBookRawText: async bookId => {
-    const raw = await (await import('./contentRawService')).getContentRawText(bookId);
-    if (raw.trim()) return raw;
-    const blocks = await (await import('./transcriptReadService')).loadTranscriptBlocks(bookId);
-    return blocks.map(block => block.text).join('\n\n');
+  // 读原文：文章 / PDF 落在 content_raw；音视频从逐句转写组文字稿（带时间与说话人，简介在前），拼法与无头侧同一份
+  getBookRawText: async (bookId, lang) => {
+    if (!isTauri()) return '';
+    const [{ getDb }, { bookRawTextFromDb }] = await Promise.all([import('./db'), import('@reading/core/tools/transcript')]);
+    return bookRawTextFromDb(await getDb(), bookId, lang ?? currentUiLanguage());
+  },
+  listTranscriptSegments: async bookId => {
+    if (!isTauri()) return [];
+    const [{ getDb }, { transcriptSegmentsFromDb }] = await Promise.all([import('./db'), import('@reading/core/tools/transcript')]);
+    return transcriptSegmentsFromDb(await getDb(), bookId);
+  },
+  // 转写任务状态在 bookStore：正在跑 / 上次失败；都不是按 idle
+  getTranscribeState: async bookId => {
+    const { useBookStore } = await import('../stores/bookStore');
+    const state = useBookStore.getState();
+    if (state.transcribingIds.has(bookId)) return 'transcribing';
+    return state.transcribeErrors[bookId] ? 'failed' : 'idle';
+  },
+  getTranscribeProgress: async bookId => {
+    const { useBookStore } = await import('../stores/bookStore');
+    return useBookStore.getState().transcribeProgress[bookId]?.label ?? null;
+  },
+  // 开一次转写：后台跑、立即返回（同阅读页「提取文字」那条链路，进度与失败照样落在卡片上）
+  startTranscription: async (bookId, opts) => {
+    const { useBookStore } = await import('../stores/bookStore');
+    const store = useBookStore.getState();
+    const book = store.books.find(item => item.id === bookId)
+      ?? (await (await import('./bookService')).getAllBooks()).find(item => item.id === bookId);
+    if (!book) return { started: false, reason: 'not_found' };
+    if (book.format !== 'transcript') return { started: false, reason: 'not_media' };
+    const key = await (await import('./transcriptionService')).getDashscopeKey().catch(() => '');
+    if (!key) return { started: false, reason: 'missing_key' };
+    if (store.transcribingIds.has(bookId)) return { started: false, reason: 'already_running' };
+    void store.runTranscription(book, opts);
+    return { started: true };
   },
   // EPUB 没有纯文本：读原文、在原文里搜回落到建索引时切好的章节
   listBookChapters: async bookId => {
@@ -544,6 +574,7 @@ export async function executeMcpTool(
     case 'browse_topics': return browseTopics(args, deps);
     case 'manage_topics': return manageTopics(args, deps);
     case 'edit_page': return editPage(args, deps);
+    case 'transcribe_media': return transcribeMedia(args, deps);
     case 'get_app_context': return captureAppContext();
     default:
       // i18n-exception: 返回给 Claude 的 MCP 结果

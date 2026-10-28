@@ -20,6 +20,7 @@ import { useBookStore } from '@/stores/bookStore';
 import { useMapHoverStore } from '@/stores/mapHoverStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import type { Book } from '@/types/book';
+import { useTranscriptStatusLabel } from '@/components/transcript/TranscriptStatus';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -43,7 +44,7 @@ const ROW_TRIGGER = cn(TREE_ACTION, 'absolute top-1/2 right-1 -translate-y-1/2 o
 /** 组名行里的小图标按钮（添加资料 / 导入） */
 const GROUP_ACTION = 'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 disabled:hover:bg-transparent';
 /** 主题首页组名行的带字动作 */
-const HOME_ACTION = 'flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 disabled:hover:bg-transparent';
+export const HOME_ACTION = 'flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 disabled:hover:bg-transparent';
 
 /** 与地图联动的悬停：停在这一行 → 地图那个节点出字、连线加深；地图上停在那个节点 → 这一行出底 */
 function useRowHover(id: string) {
@@ -220,6 +221,7 @@ function MaterialRow({ bookId, book, title, label, onOpen, actions }: {
 }) {
   const { t } = useTranslation('map');
   const hover = useRowHover(`book:${bookId}`);
+  const transcriptStatus = useTranscriptStatusLabel(book);
   const canMove = actions.inTopic && !!actions.onMoveBook && (actions.topics.length > 0 || !!actions.onCreateMoveBook);
   return (
     <div className="group/row relative" data-material={bookId}>
@@ -233,7 +235,7 @@ function MaterialRow({ bookId, book, title, label, onOpen, actions }: {
         className={cn(ROW, 'text-foreground hover:bg-muted disabled:cursor-default')}
       >
         <span className="min-w-0 flex-1 truncate">{title}</span>
-        <span className={cn(DETAIL, LABEL_SWAP)}>{label}</span>
+        <span className={cn(DETAIL, LABEL_SWAP)}>{transcriptStatus ? `${label} · ${transcriptStatus}` : label}</span>
       </button>
       <RowMenu title={title} label={t('drawer.sourceActions', { title })} topics={actions.topics}
         onMove={canMove ? topicRel => actions.onMoveBook?.(bookId, topicRel) : undefined}
@@ -346,7 +348,7 @@ function LinkedGroup({ group, onOpenTopic, renderRow }: { group: TopicListGroup;
 }
 
 /** 主题首页组名行的「新建 ▾」：新建总结 / 概念… / 实体…（概念实体原地换成起名框） */
-function NewPageButton({ disabled, actions }: { disabled: boolean; actions?: NewPageActions }) {
+export function NewPageButton({ disabled, actions }: { disabled: boolean; actions?: NewPageActions }) {
   const { t } = useTranslation('map');
   const [open, setOpen] = useState(false);
   const [naming, setNaming] = useState<KnowledgeKind | null>(null);
@@ -416,10 +418,15 @@ export function TopicMapList({
   // 原文标签不算焦点页：书不会引用别的
   const focusId = focusedRel && !bookIdOfTabRel(focusedRel) ? `page:${focusedRel}` : null;
   const topicId = `page:${topic.rel}`;
-  const { members, linked } = useMemo(
+  const listing = useMemo(
     () => topicListing({ graph, topicId, focusId, books }),
     [graph, topicId, focusId, books],
   );
+  const { linked } = listing;
+  // 首页上照片集已经铺成文件夹卡，组 1 不再列；抽屉里照列
+  const members = home
+    ? listing.members.filter(row => !(row.type === 'book' && row.bookId && booksById.get(row.bookId)?.format === 'photos'))
+    : listing.members;
   const topicHover = useRowHover(topicId);
 
   // 「移到其他主题…」的候选：除本主题外的全部主题，最近编辑的在前

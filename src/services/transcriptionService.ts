@@ -1,23 +1,25 @@
 /**
  * transcriptionService.ts — 转写前端编排层。
  *
- * Rust 命令 `transcribe_media` 做重活（抽音频 + 上传百炼临时存储 + 录音文件识别异步 API
+ * 主进程命令 `transcribe_media` 做重活（抽音频 + 上传百炼临时存储 + 录音文件识别异步 API
  * 带 diarization + 写 transcript_segments 原始文本与 speaker_id，BEV-258），
- * 本层负责：① 取百炼 Key 并触发；② 把 `transcribe-progress` 事件转交 UI（BEV-216 消费）；
- * ③ 可选 DeepSeek 清洗——**红线①：绝不改动 ASR 句子边界**，校验失败或任一环节出错即回退原始转写。
+ * 本层负责：① 取百炼 Key 并触发（导入不自动转写，用户在阅读页点「提取文字」才走到这里）；
+ * ② 把 `transcribe-progress` 事件转交 UI（BEV-216 消费）；
+ * ③ 可选 DeepSeek 清洗——**红线①：绝不改动 ASR 句子边界**，校验失败或任一环节出错即回退原始转写；
+ * ④ 播客导入后只把音频下载到本地（download_media），未转写也能播放。
  */
 import { invoke, listen, type Unlisten as UnlistenFn } from '@/platform';
 import { isTauri } from './env';
 import i18n from '@/i18n';
 import { chatComplete } from './llm/llmClient';
 import { buildCleanupPrompt } from './prompts/transcript';
-import { getDb } from './db';
 import { getApiKey as getDeepSeekKey } from './translationService';
 import { getKeychainKey, saveKeychainKey } from './apiKeyStore';
 import { resolvePodcastEpisode } from './podcast';
+import { TRANSCRIBE_PROVIDER } from '@reading/core/transcribe';
 import type { Book } from '@/types/book';
 
-const DASHSCOPE_PROVIDER = 'dashscope';
+const DASHSCOPE_PROVIDER = TRANSCRIBE_PROVIDER;
 
 export async function getDashscopeKey(): Promise<string> {
   return getKeychainKey(DASHSCOPE_PROVIDER);
@@ -39,6 +41,28 @@ export interface TranscriptSegment {
   text: string;
 }
 
+export interface TranscribeOptions {
+  /** 转写后用 DeepSeek 整理文字稿；默认整理 */
+  cleanup?: boolean;
+  /** 跳过转写缓存，重新提交识别（会重新计费） */
+  force?: boolean;
+  /** 界面读到的媒体时长（毫秒），主进程自己读不到时长时用它判断要不要关说话人分离 */
+  durationMs?: number | null;
+}
+
+/** 一次转写的结果：usage 是百炼查询返回里的计费信息原样（字段不固定），缓存命中时取缓存里的那份 */
+export interface TranscribeResult {
+  usage?: unknown;
+  cached: boolean;
+}
+
+interface CommandOutput {
+  segments: TranscriptSegment[];
+  usage?: unknown;
+  cached?: boolean;
+  mediaPath?: string;
+}
+
 /**
  * 红线①：清洗后必须与原文「句子边界数量/顺序未变」——即返回的 idx 集合与原 idx 集合**完全相同**。
  * 任何增删/合并/拆分都会改变集合 → 返回 false → 调用方回退原始转写。
@@ -51,15 +75,16 @@ export function boundariesPreserved(origIdx: number[], returnedIdx: number[]): b
 }
 
 /**
- * 触发一本 transcript book 的转写。命令返回时 Rust 已把原始逐句写入 transcript_segments；
+ * 触发一本 transcript book 的转写。命令返回时主进程已把原始逐句写入 transcript_segments；
  * 随后本层做可选清洗（写回 clean_text/paragraph）。无百炼 Key 时抛错由调用方提示。
  */
 export async function startTranscription(
   book: Book,
   onProgress?: (p: TranscribeProgress) => void,
-): Promise<void> {
-  if (!isTauri()) return;
-  if (book.format !== 'transcript' || !book.mediaPath) return;
+  opts: TranscribeOptions = {},
+): Promise<TranscribeResult> {
+  if (!isTauri()) return { cached: false };
+  if (book.format !== 'transcript' || !book.mediaPath) return { cached: false };
 
   const key = await getDashscopeKey();
   if (!key) throw new Error(i18n.t('import:transcribe.noDashscopeKey'));
@@ -73,38 +98,50 @@ export async function startTranscription(
     });
   }
   try {
-    const segments = await invoke<TranscriptSegment[]>('transcribe_media', {
-      input: { bookId: book.id, mediaPath: book.mediaPath, key },
+    const out = await invoke<CommandOutput>('transcribe_media', {
+      input: { bookId: book.id, mediaPath: book.mediaPath, key, force: opts.force === true, durationMs: opts.durationMs ?? null },
     });
     // 清洗是锦上添花——失败绝不能拖垮已转好的结果
-    await cleanupTranscript(book.id, segments).catch(err =>
-      console.warn('[transcription] cleanup skipped, keeping raw transcript:', err),
-    );
+    if (opts.cleanup !== false) {
+      await cleanupTranscript(book.id, out.segments).catch(err =>
+        console.warn('[transcription] cleanup skipped, keeping raw transcript:', err),
+      );
+    }
+    return { usage: out.usage, cached: out.cached === true };
   } finally {
     unlisten?.();
   }
 }
 
-/** Rust transcribe_remote 的返回（camelCase 对应 RemoteTranscribeOutput）。 */
-interface RemoteTranscribeResult {
-  segments: TranscriptSegment[];
-  mediaPath: string;
+/**
+ * 播客导入后把音频下载到本地（不转写）：从 source_url 重新解析音频直链，主进程下载并写回 books.media_path。
+ * 返回本地路径，调用方据此更新内存里的书；非桌面环境 / 没有来源链接返回 null。
+ */
+export async function downloadPodcastMedia(book: Book): Promise<string | null> {
+  if (!isTauri()) return null;
+  if (book.format !== 'transcript' || book.mediaPath || !book.sourceUrl) return null;
+  const episode = await resolvePodcastEpisode(book.sourceUrl);
+  const { mediaPath } = await invoke<{ mediaPath: string }>('download_media', {
+    input: { bookId: book.id, audioUrl: episode.audioUrl },
+  });
+  return mediaPath || null;
 }
 
 /**
- * 触发一期播客的转写（BEV-250 远端链路）。与本地文件（startTranscription）的差异：
+ * 触发一期还没下载到本地的播客的转写（BEV-250 远端链路；已下载的走 startTranscription）。差异：
  *  ① 音频在远端——先从 source_url **重新解析**出音频直链（音频 URL 不入库，source_url 为锚点）；
- *  ② 调 Rust transcribe_remote：下载音频 + paraformer-v2 录音文件识别异步 API（带说话人分离）；
- *  ③ 下载得到的本地路径回写 books.media_path（供点句跳播），并回调上层更新内存。
+ *  ② 调主进程 transcribe_remote：下载音频（并写回 books.media_path）+ 录音文件识别异步 API（带说话人分离）；
+ *  ③ 下载得到的本地路径回调上层更新内存（供点句跳播）。
  * 清洗（红线①）与本地链路复用同一套 cleanupTranscript。
  */
 export async function startPodcastTranscription(
   book: Book,
   onProgress?: (p: TranscribeProgress) => void,
   onMediaPath?: (path: string) => void,
-): Promise<void> {
-  if (!isTauri()) return;
-  if (book.format !== 'transcript') return;
+  opts: TranscribeOptions = {},
+): Promise<TranscribeResult> {
+  if (!isTauri()) return { cached: false };
+  if (book.format !== 'transcript') return { cached: false };
   const url = book.sourceUrl;
   if (!url) throw new Error(i18n.t('import:transcribe.noSourceUrl'));
 
@@ -122,20 +159,18 @@ export async function startPodcastTranscription(
     });
   }
   try {
-    const result = await invoke<RemoteTranscribeResult>('transcribe_remote', {
-      input: { bookId: book.id, audioUrl: episode.audioUrl, key },
+    const result = await invoke<CommandOutput>('transcribe_remote', {
+      input: { bookId: book.id, audioUrl: episode.audioUrl, key, force: opts.force === true, durationMs: opts.durationMs ?? null },
     });
-    // 下载到本地的音频路径回写 media_path（供点句跳播 / 离线）
-    if (result.mediaPath) {
-      await getDb()
-        .then(db => db.execute('UPDATE books SET media_path = ? WHERE id = ?', [result.mediaPath, book.id]))
-        .catch(err => console.warn('[podcast] failed to write back media_path:', err));
-      onMediaPath?.(result.mediaPath);
-    }
+    // 主进程已把下载到本地的音频路径写回 media_path，这里只更新内存（供点句跳播 / 离线）
+    if (result.mediaPath) onMediaPath?.(result.mediaPath);
     // 清洗是锦上添花——失败绝不能拖垮已转好的结果
-    await cleanupTranscript(book.id, result.segments).catch(err =>
-      console.warn('[podcast] cleanup skipped, keeping raw transcript:', err),
-    );
+    if (opts.cleanup !== false) {
+      await cleanupTranscript(book.id, result.segments).catch(err =>
+        console.warn('[podcast] cleanup skipped, keeping raw transcript:', err),
+      );
+    }
+    return { usage: result.usage, cached: result.cached === true };
   } finally {
     unlisten?.();
   }
@@ -154,7 +189,7 @@ export interface NormalizedBatch {
   groups: number[][];
 }
 
-/** 写库用的单句更新（与 Rust write_transcript_cleanup 的 CleanupUpdate 对应，camelCase）。 */
+/** 写库用的单句更新（与主进程 write_transcript_cleanup 的入参对应，camelCase）。 */
 export interface CleanupUpdate {
   idx: number;
   cleanText: string;
@@ -239,6 +274,6 @@ async function cleanupTranscript(bookId: string, segments: TranscriptSegment[]):
   }
 
   const updates = assembleCleanup(batches);
-  // 一笔事务批量回写 clean_text/paragraph（Rust，取代逐句无事务 UPDATE）
+  // 一笔事务批量回写 clean_text/paragraph（主进程命令，取代逐句无事务 UPDATE）
   await invoke('write_transcript_cleanup', { bookId, updates });
 }

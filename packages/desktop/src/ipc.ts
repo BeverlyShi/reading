@@ -61,8 +61,14 @@ export function registerIpc(): void {
   // ── 弹窗 ──
   ipcMain.handle(
     'wenji:dialog:open',
-    async (e, o: { multiple?: boolean; directory?: boolean; filters?: DialogFilter[]; title?: string; defaultPath?: string }) => {
-      const properties: OpenDialogOptions['properties'] = [o.directory ? 'openDirectory' : 'openFile', 'createDirectory'];
+    async (
+      e,
+      o: { multiple?: boolean; directory?: boolean; allowDirectories?: boolean; filters?: DialogFilter[]; title?: string; defaultPath?: string },
+    ) => {
+      // allowDirectories：文件与文件夹同时可选（只有 mac 的对话框支持，其他平台退回只选文件）
+      const properties: OpenDialogOptions['properties'] = o.allowDirectories
+        ? process.platform === 'darwin' ? ['openFile', 'openDirectory', 'createDirectory'] : ['openFile']
+        : [o.directory ? 'openDirectory' : 'openFile', 'createDirectory'];
       if (o.multiple) properties.push('multiSelections');
       const opts: OpenDialogOptions = { properties, filters: o.filters, title: o.title, defaultPath: o.defaultPath };
       const w = win(e);

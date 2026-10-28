@@ -53,7 +53,7 @@ describe('DeleteTopicDialog', () => {
     const dialog = screen.getByRole('alertdialog');
     expect(within(dialog).getByText('删除主题「研究」？')).toBeInTheDocument();
     expect(within(dialog).queryByRole('list')).toBeNull();
-    expect(dialog).toHaveTextContent('归属它的 1 篇总结、概念、实体会一起删除。里面的 2 份资料不会删，只是不再属于这个主题，其中 1 份会回到未归类。');
+    expect(dialog).toHaveTextContent('归属它的 1 篇总结、概念、实体会一起删除。里面的 2 份资料不会删，只是不再属于这个主题，其中 1 份会放进「待整理」。');
   });
 });
 

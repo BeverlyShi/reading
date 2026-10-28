@@ -6,7 +6,7 @@ import { buildWikiIndex } from '../wikiIndex';
 const page = (front = '', body = '') => `---\n${front}\n---\n\n${body}\n`;
 const id = (rel: string) => `page:${rel}`;
 
-async function build(files: Record<string, string>, books: Array<{ id: string; title: string }> = []) {
+async function build(files: Record<string, string>, books: Array<{ id: string; title: string; format?: 'epub' | 'photos' }> = []) {
   const index = await buildWikiIndex({
     listTree: async () => Object.keys(files).map(rel => ({ relPath: rel, name: rel.split('/').pop()!, isDir: false })),
     readFile: async rel => files[rel] ?? '',
@@ -32,6 +32,14 @@ describe('buildRelationMap', () => {
       { source: id('excerpts/摘录一.md'), target: 'book:book1', kind: 'book' },
       { source: id('excerpts/摘录二.md'), target: 'book:book1', kind: 'book' },
     ]);
+  });
+
+  it('照片集书节点带 bookFormat', async () => {
+    const graph = await build({
+      'questions/主题.md': page('book_ids: [album, book1]'),
+    }, [{ id: 'album', title: '京都', format: 'photos' }, { id: 'book1', title: '书一', format: 'epub' }]);
+    expect(graph.nodes.find(node => node.id === 'book:album')).toMatchObject({ type: 'book', bookFormat: 'photos' });
+    expect(graph.nodes.find(node => node.id === 'book:book1')?.bookFormat).toBe('epub');
   });
 
   it('已删原书保留灰态节点和归属边', async () => {

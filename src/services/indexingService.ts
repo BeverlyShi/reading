@@ -100,6 +100,8 @@ function needsCtxRebuild(status: { embeddingModel: string | null } | null | unde
 
 export async function runPhase1(book: Book, getEpubBook?: () => any): Promise<void> {
   if (!isTauri()) return;
+  // 照片集没有正文可分块
+  if (book.format === 'photos') return;
 
   const bookId = book.id;
   if (phase1Running.has(bookId)) return;

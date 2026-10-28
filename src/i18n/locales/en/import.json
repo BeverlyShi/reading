@@ -9,7 +9,7 @@
       "url": "Paste link"
     },
     "scannedPdf": "This PDF is a scan with no text layer, so its text can't be extracted. It was imported anyway.",
-    "linkTopicFailed": "Imported to Unsorted, but couldn't link it to the current topic. Try again later.",
+    "linkTopicFailed": "Imported to To sort, but couldn't link it to the current topic. Try again later.",
     "listSeparator": ", ",
     "unsupportedFormat": "Unsupported format ({{exts}}). Supported: epub/pdf/txt and mp4/mov/m4a/mp3/wav.",
     "importedFiles_one": "Imported {{count}} file",
@@ -29,10 +29,61 @@
     "importing": "Importing…",
     "urlHint": "Paste an article link to extract its text, or a podcast episode link (Xiaoyuzhou / RSS) to transcribe it",
     "fetching": "Fetching…",
-    "importArticle": "Import article"
+    "importArticle": "Import article",
+    "kinds": {
+      "doc": "Docs",
+      "book": "Books",
+      "media": "Audio & video",
+      "photo": "Photos"
+    },
+    "scan": {
+      "scanning": "Counting files…",
+      "back": "Choose again",
+      "kind": {
+        "photo": "Photos",
+        "video": "Videos",
+        "audio": "Audio",
+        "doc": "Docs",
+        "book": "Books"
+      },
+      "skipped": "Skipped automatically",
+      "skip": {
+        "system": {
+          "name": "System files",
+          "why": "Hidden system records like .DS_Store"
+        },
+        "duplicate": {
+          "name": "Already imported",
+          "why": "The same file is already in your library"
+        },
+        "rawWithJpg": {
+          "name": "RAW originals",
+          "why": "A JPG with the same name exists; only the JPG is imported"
+        },
+        "unsupported": {
+          "name": "Unsupported formats",
+          "why": "{{detail}}"
+        },
+        "unsupportedOnPlatform": {
+          "name": "Not supported yet",
+          "why": "{{detail}} (can't be converted on this computer)"
+        }
+      },
+      "dest": "Put photos in",
+      "destNew": "New “{{name}}”",
+      "cancel": "Cancel",
+      "import": "Import",
+      "importingPhotos": "Importing photos… {{done}}/{{total}}"
+    },
+    "photosImported_one": "Imported {{count}} photo to “{{album}}”",
+    "photosImported_other": "Imported {{count}} photos to “{{album}}”",
+    "photosImportedFiles_one": ", {{count}} file",
+    "photosImportedFiles_other": ", {{count}} files",
+    "photosFailed_one": "{{count}} photo couldn't be imported",
+    "photosFailed_other": "{{count}} photos couldn't be imported"
   },
   "errors": {
-    "unsupportedPodcastSource": "This podcast source (e.g. Apple / Spotify) isn't supported yet. Supported: Xiaoyuzhou and standard RSS / Fireside.",
+    "unsupportedPodcastSource": "Audio can't be fetched from this platform (e.g. Apple / Spotify). Download the file and drag it in instead.",
     "privateEpisode": "This episode is paid or members-only, so its audio can't be fetched.",
     "rssEpisodeNotFound": "Couldn't find this episode in the podcast's RSS. Make sure it's an episode link.",
     "podcastAudioNotFound": "Couldn't find podcast audio at this link. Check that the address is correct.",
@@ -52,7 +103,7 @@
     "importedDaysAgo_one": "Imported {{count}} day ago",
     "importedDaysAgo_other": "Imported {{count}} days ago",
     "done": {
-      "imported": "“{{title}}” imported to Unsorted",
+      "imported": "“{{title}}” imported to To sort",
       "transcribing": "“{{title}}” imported. Transcribing…",
       "duplicate": "“{{title}}” is already in your library",
       "failed": "“{{title}}” failed to import: {{reason}}",
@@ -81,7 +132,8 @@
   "filePicker": {
     "supported": "Supported content",
     "ebooks": "Ebooks",
-    "media": "Video/audio"
+    "media": "Video/audio",
+    "photos": "Photos"
   },
   "transcribe": {
     "noDashscopeKey": "No Alibaba Cloud Model Studio API key. Add one in Settings.",
@@ -103,6 +155,15 @@
       "writing": "Writing…",
       "done": "Transcription complete",
       "processing": "Processing…"
-    }
+    },
+    "doneWithMinutes_one": "{{count}} billed minute",
+    "doneWithMinutes_other": "{{count}} billed minutes",
+    "doneWithTokens_one": "{{count}} token used",
+    "doneWithTokens_other": "{{count}} tokens used",
+    "noDiarizationOver2h": "Longer than two hours, so speakers aren't separated",
+    "doneTitled": "Text extracted from “{{title}}”",
+    "failedTitled": "Couldn’t extract text from “{{title}}”",
+    "open": "Open",
+    "view": "View"
   }
 }
