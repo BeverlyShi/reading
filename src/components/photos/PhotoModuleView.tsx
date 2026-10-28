@@ -42,7 +42,11 @@ function useAlbumBook(albumId: string): Book | null | undefined {
     let unsubscribe = () => {};
     void loadBookStore().then(({ useBookStore }) => {
       if (!alive) return;
-      const pick = () => setBook(useBookStore.getState().books.find(b => b.id === albumId) ?? null);
+      // 书库还没读完时不下结论（undefined），读完了找不到才算照片集已删除（null）
+      const pick = () => {
+        const { books, loaded } = useBookStore.getState();
+        setBook(books.find(b => b.id === albumId) ?? (loaded ? null : undefined));
+      };
       pick();
       unsubscribe = useBookStore.subscribe(pick);
     }).catch(err => console.warn('[PhotoModuleView] load book store', err));
@@ -50,6 +54,8 @@ function useAlbumBook(albumId: string): Book | null | undefined {
   }, [albumId]);
   return book;
 }
+
+const NO_PHOTOS: Photo[] = [];
 
 /** 单击要等这么久确认不是双击（双击看大图，不该先切两次保留） */
 const CLICK_DELAY = 200;
@@ -72,7 +78,9 @@ export function PhotoModuleView({ attrs, readOnly = false, onChange, onOpenAlbum
 }) {
   const { t } = useTranslation('editor');
   const book = useAlbumBook(attrs.album);
-  const albumPhotos = usePhotoStore(s => s.photosByAlbum[attrs.album]) as Photo[] | undefined;
+  const cachedPhotos = usePhotoStore(s => s.photosByAlbum[attrs.album]) as Photo[] | undefined;
+  // 照片集整个删掉了：内存里可能还留着它的照片列表（文件已删、图会裂），一律当照片已删除
+  const albumPhotos = book === null ? NO_PHOTOS : cachedPhotos;
   const loadAlbum = usePhotoStore(s => s.loadAlbum);
   const [lightbox, setLightbox] = useState<number | null>(null);
   const [confirmDrop, setConfirmDrop] = useState(false);
@@ -80,9 +88,9 @@ export function PhotoModuleView({ attrs, readOnly = false, onChange, onOpenAlbum
   const editable = !readOnly && !!onChange;
 
   useEffect(() => {
-    if (!attrs.album || albumPhotos) return;
+    if (!attrs.album || albumPhotos || book === null) return;
     void loadAlbum(attrs.album).catch(err => console.warn('[PhotoModuleView] load album', err));
-  }, [attrs.album, albumPhotos, loadAlbum]);
+  }, [attrs.album, albumPhotos, book, loadAlbum]);
   useEffect(() => () => window.clearTimeout(clickTimer.current), []);
 
   const byId = useMemo(() => new Map((albumPhotos ?? []).map(p => [p.id, p])), [albumPhotos]);

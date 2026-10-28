@@ -61,6 +61,7 @@ export function DeleteMaterialDialog({ book, books, skipTopicRels, onOpenChange,
       const onDisk = topics.map(page => page.rel).filter(topicRel => !skipTopicRels?.includes(topicRel));
       if (root && onDisk.length > 0) await setBooksTopics(root, ids, [], onDisk);
       for (const id of ids) await removeBook(id);
+      usePhotoStore.getState().forgetAlbums(targets.filter(target => target.format === 'photos').map(target => target.id));
       onOpenChange(false);
       toast(t('deleteDialog.deleted'));
       for (const id of ids) onDeleted?.(id);

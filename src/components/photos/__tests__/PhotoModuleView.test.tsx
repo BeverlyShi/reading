@@ -9,7 +9,8 @@ const photo = (id: string, createdAt = 1) => ({
 const state = vi.hoisted(() => ({
   photosByAlbum: {} as Record<string, unknown[]>,
   loadAlbum: vi.fn(async () => {}),
-  books: [{ id: 'alb1', title: '京都', format: 'photos' }],
+  books: [{ id: 'alb1', title: '京都', format: 'photos' }] as Array<{ id: string; title: string; format: string }>,
+  loaded: true,
 }));
 vi.mock('@/stores/photoStore', () => ({
   usePhotoStore: (sel: (s: typeof state) => unknown) => sel(state),
@@ -25,6 +26,7 @@ const attrs: PhotoModuleAttrs = { version: 1, album: 'alb1', since: 10, photos: 
 
 beforeEach(() => {
   vi.useFakeTimers();
+  state.books = [{ id: 'alb1', title: '京都', format: 'photos' }];
   state.photosByAlbum = { alb1: [photo('p1'), photo('p2'), photo('p9', 20)] };
 });
 afterEach(() => { vi.useRealTimers(); });
@@ -63,5 +65,13 @@ describe('PhotoModuleView', () => {
     act(() => { vi.advanceTimersByTime(250); });
     expect(onChange).not.toHaveBeenCalled();
     expect(document.body.querySelector('[data-photo-lightbox]')).not.toBeNull();
+  });
+  it('照片集整个删掉后：内存里留着的照片不再显示，每格都是「照片已删除」，来源行写照片集已删除', async () => {
+    state.books = [];
+    render(<PhotoModuleView attrs={attrs} onChange={vi.fn()} />);
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(screen.queryByRole('button', { name: 'p1.jpg' })).toBeNull();
+    expect(screen.getAllByText('照片已删除')).toHaveLength(3);
+    expect(screen.queryByText('照片集有新照片')).toBeNull();
   });
 });

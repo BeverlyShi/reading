@@ -28,6 +28,8 @@ interface PhotoStore {
   runImport: (args: { albumId: string; files: string[]; livePairs: Record<string, string> }) => Promise<PhotoImportResult>;
   /** 删几张照片、移除几个视频的登记，然后重读该照片集与摘要 */
   deletePhotos: (args: { albumId: string; photoIds: string[]; videoBookIds: string[] }) => Promise<void>;
+  /** 照片集整个删掉之后：丢掉内存里它的照片、视频与摘要（文件已删，留着会让引用它的模块显示裂图） */
+  forgetAlbums: (albumIds: string[]) => void;
 }
 
 export const usePhotoStore = create<PhotoStore>((set, get) => ({
@@ -42,6 +44,14 @@ export const usePhotoStore = create<PhotoStore>((set, get) => ({
       photosByAlbum: { ...s.photosByAlbum, [albumId]: photos },
       videosByAlbum: { ...s.videosByAlbum, [albumId]: videos },
     }));
+  },
+
+  forgetAlbums: albumIds => {
+    if (albumIds.length === 0) return;
+    set(s => {
+      const drop = <T,>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).filter(([id]) => !albumIds.includes(id)));
+      return { photosByAlbum: drop(s.photosByAlbum), videosByAlbum: drop(s.videosByAlbum), summaries: drop(s.summaries) };
+    });
   },
 
   loadSummaries: async albumIds => {
