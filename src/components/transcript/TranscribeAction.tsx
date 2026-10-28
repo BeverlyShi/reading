@@ -149,7 +149,7 @@ function TranscribeConfirmDialog({ book, onClose }: { book: Book; onClose: () =>
               <label className="flex items-center justify-between gap-4 px-5 pb-3">
                 <span className="space-y-0.5">
                   <span className="block text-xs">{t('transcript.confirm.force')}</span>
-                  <span className="block text-[11px] text-muted-foreground">{t('transcript.confirm.forceDesc')}</span>
+                  <span className="block text-meta text-muted-foreground">{t('transcript.confirm.forceDesc')}</span>
                 </span>
                 <Switch size="sm" checked={force} onCheckedChange={setForce} />
               </label>

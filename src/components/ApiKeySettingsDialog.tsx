@@ -53,21 +53,21 @@ function KeyField({
   return (
     <div className="space-y-1.5">
       <div className="flex items-baseline justify-between gap-2">
-        <label className="text-[11px] text-foreground" htmlFor={id}>
+        <label className="text-meta text-foreground" htmlFor={id}>
           {label}
-          <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">
+          <span className="ml-1.5 text-tiny font-normal text-muted-foreground">
             {required ? t('common:required') : t('common:optional')}
           </span>
         </label>
         <button
           type="button"
           onClick={() => { void openUrl(applyUrl); }}
-          className="text-[11px] text-brand hover:underline shrink-0"
+          className="text-meta text-primary hover:underline shrink-0"
         >
           {t('apiSettings.getKey')}
         </button>
       </div>
-      <p className="text-[11px] text-muted-foreground">{desc}</p>
+      <p className="text-meta text-muted-foreground">{desc}</p>
       <Input
         id={id}
         type="password"
@@ -85,7 +85,7 @@ function TranscribeCleanupToggle() {
   const [on, setOn] = useState(getTranscribeCleanup);
   return (
     <label className="flex items-center justify-between gap-4">
-      <span className="text-[11px] text-muted-foreground">{t('apiSettings.transcribeCleanup')}</span>
+      <span className="text-meta text-muted-foreground">{t('apiSettings.transcribeCleanup')}</span>
       <Switch
         size="sm"
         checked={on}
@@ -125,7 +125,7 @@ function AboutSection() {
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] text-foreground">{t('about.version', { version: version ?? '—' })}</span>
+        <span className="text-meta text-foreground">{t('about.version', { version: version ?? '—' })}</span>
         <Button
           variant="outline"
           size="sm"
@@ -136,7 +136,7 @@ function AboutSection() {
         </Button>
       </div>
       {checkState !== 'idle' && (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-meta text-muted-foreground">
           {checkState === 'checking' && t('about.checking')}
           {checkState === 'latest' && t('about.upToDate')}
           {checkState === 'error' && t('about.checkFailed')}

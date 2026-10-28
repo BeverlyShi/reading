@@ -9,10 +9,10 @@ import { cn } from '@/lib/utils';
 
 /** .node */
 export const TREE_NODE = 'flex min-h-8 w-full items-center gap-1.5 rounded-md py-1 pr-1 pl-1.5 text-left text-xs';
-export const TREE_NODE_HOVER = 'cursor-pointer hover:bg-black/[0.045]';
-export const TREE_NODE_ACTIVE = 'bg-background shadow-[0_1px_2px_rgba(0,0,0,.07)] hover:bg-background';
+export const TREE_NODE_HOVER = 'cursor-pointer hover:bg-hover';
+export const TREE_NODE_ACTIVE = 'bg-background shadow-card hover:bg-background';
 /** 行尾 / 组标题上的小图标按钮（22px；组标题上加 size-6） */
-export const TREE_ACTION = 'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-black/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50';
+export const TREE_ACTION = 'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50';
 
 /** .ws-tree .node：前面留一格与带箭头的节点对齐 */
 export function TreeNode({ active, disabled, add, icon, label, title, ariaLabel, tail, onClick, className, treeRel }: {

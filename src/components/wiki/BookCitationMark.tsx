@@ -52,7 +52,7 @@ export function BookCitationMark({ position, bookTitle, onOpen, onMouseDown, cla
           'mx-px align-super rounded-sm px-1',
           onOpen
             ? 'bg-link/10 text-link cursor-pointer hover:outline-2 hover:outline hover:outline-link/25 hover:outline-offset-1'
-            : 'bg-muted text-muted-foreground/60',
+            : 'bg-muted text-fg-4',
           className,
         )}
       >
@@ -65,15 +65,15 @@ export function BookCitationMark({ position, bookTitle, onOpen, onMouseDown, cla
         positionerClassName="data-[anchor-hidden]:hidden"
         className={cn(
           'w-[320px] rounded-lg border border-border bg-background p-2.5 shadow-none backdrop-blur-none',
-          onOpen && 'cursor-pointer hover:bg-muted/60',
+          onOpen && 'cursor-pointer hover:bg-hover',
         )}
         // 浮层整块可点：和点角标一样跳原文
         onClick={go}
         onMouseDown={(event: React.MouseEvent) => event.preventDefault()}
       >
-        <div className="text-[11px] text-muted-foreground">{position ? t('bookCitation.sourceExcerptPosition') : t('bookCitation.source')}</div>
-        <div className="mt-1 text-xs font-semibold leading-[1.45] text-foreground line-clamp-2">{bookTitle?.trim() || t('bookCitation.book')}</div>
-        <div className="mt-1 text-[11px] text-muted-foreground">
+        <div className="text-meta text-muted-foreground">{position ? t('bookCitation.sourceExcerptPosition') : t('bookCitation.source')}</div>
+        <div className="mt-1 text-xs font-semibold leading-tight text-foreground line-clamp-2">{bookTitle?.trim() || t('bookCitation.book')}</div>
+        <div className="mt-1 text-meta text-muted-foreground">
           {!onOpen ? t('bookCitation.unavailable') : position ? t('bookCitation.clickToPosition') : t('bookCitation.clickToOpen')}
         </div>
       </PopoverContent>

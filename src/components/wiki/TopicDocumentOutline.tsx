@@ -73,13 +73,13 @@ export function TopicDocumentOutline({ body, scrollRef, action }: {
         <h2 className="flex-1 text-xs font-semibold text-muted-foreground">{t('outline.title')}</h2>
         {action}
       </div>
-      {headings.length === 0 ? <p className="pl-[11px] text-[11px] leading-relaxed text-muted-foreground">{t('outline.empty')}</p> : (
+      {headings.length === 0 ? <p className="pl-[11px] text-meta leading-prose text-muted-foreground">{t('outline.empty')}</p> : (
         <ScrollArea className="max-h-[calc(100dvh-220px)] [&_[data-slot=scroll-area-viewport]]:max-h-[calc(100dvh-220px)]">
           {/* 照原型：每项左边一道 1px 细线连成一条，读到的那一节细线与文字加深、文字加粗。标题一行放不下截断，悬停（title）看全文。
               App.css 里有条不分层的 `* { border-color }` 会压过所有边框色工具类，加深那一下得用 ! 才盖得住 */}
           <Scrollspy targetRef={scrollRef} getSectionElement={getSectionElement} onUpdate={revealActive} history={false} offset={64}>
             {headings.map((heading, index) => (
-              <button key={index} type="button" title={heading.text} data-scrollspy-anchor={`${id}-${index}`} className="block w-full truncate border-0 border-l border-solid border-l-border py-1 pr-2.5 text-left text-xs leading-normal text-muted-foreground/80 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[active=true]:border-l-foreground data-[active=true]:font-semibold data-[active=true]:text-foreground" style={{ paddingLeft: 10 + Math.min(heading.level - minLevel, 3) * 12 }}>
+              <button key={index} type="button" title={heading.text} data-scrollspy-anchor={`${id}-${index}`} className="block w-full truncate border-0 border-l border-solid border-l-border py-1 pr-2.5 text-left text-xs leading-normal text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[active=true]:border-l-foreground data-[active=true]:font-semibold data-[active=true]:text-foreground" style={{ paddingLeft: 10 + Math.min(heading.level - minLevel, 3) * 12 }}>
                 {heading.text}
               </button>
             ))}
@@ -90,7 +90,7 @@ export function TopicDocumentOutline({ body, scrollRef, action }: {
   );
 }
 
-const FOLD_BTN = 'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/70 outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring';
+const FOLD_BTN = 'flex size-6 shrink-0 items-center justify-center rounded-md text-fg-4 outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring';
 
 /** 外层版面告诉目录：窗口太窄，目录改成浮层（只占一列小横线，点开浮在正文上，不挤正文） */
 export const OutlineFloatContext = createContext(false);

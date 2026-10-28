@@ -49,7 +49,7 @@ export const DOC_H1 = 'mb-2.5 text-[22px] leading-[1.35] font-semibold break-wor
 /** .doc .meta */
 export const DOC_META = 'mb-5 flex flex-wrap items-center gap-1.5';
 /** .chip */
-export const CHIP = 'inline-flex h-[22px] max-w-[240px] shrink-0 items-center gap-[5px] rounded-full bg-muted px-2 text-[11px] whitespace-nowrap text-foreground/70';
+export const CHIP = 'inline-flex h-[22px] max-w-[240px] shrink-0 items-center gap-[5px] rounded-full bg-muted px-2 text-meta whitespace-nowrap text-fg-2';
 /** .chip.link */
 export const CHIP_LINK = cn(CHIP, 'cursor-pointer hover:bg-foreground/8 hover:text-foreground');
 /** .chip.brand */
@@ -143,8 +143,8 @@ export function BookOriginalBody({ book, onRead }: { book: Book; onRead: () => v
         )}
       />
       {book.aiSummary?.trim()
-        ? <p className="text-[13px] leading-[1.75] whitespace-pre-line text-foreground/85">{book.aiSummary}</p>
-        : <p className="text-[13px] leading-[1.75] text-muted-foreground">{t('docCard.readFullScreenHint')}</p>}
+        ? <p className="text-ui leading-prose whitespace-pre-line text-fg-2">{book.aiSummary}</p>
+        : <p className="text-ui leading-prose text-muted-foreground">{t('docCard.readFullScreenHint')}</p>}
     </>
   );
 }
@@ -173,7 +173,7 @@ export function ExternalWriteBar({ onLoadDisk, onKeepMine }: {
         type="button"
         onClick={onLoadDisk}
         title={t('externalWrite.loadDiskTitle')}
-        className="h-6 shrink-0 rounded-md px-2 text-xs text-foreground/80 transition-colors hover:bg-muted hover:text-foreground"
+        className="h-6 shrink-0 rounded-md px-2 text-xs text-fg-2 transition-colors hover:bg-muted hover:text-foreground"
       >
         {t('externalWrite.loadDisk')}
       </button>
@@ -220,10 +220,10 @@ export function SharedKnowledgeBanner({ users, editing, bannerRef, onToggle, onO
       aria-label={t('shared.label')}
       data-editing={editing || undefined}
       className={cn(
-        'mb-[18px] flex items-center gap-2.5 rounded-lg border px-3 py-2.5 text-[11px] leading-[1.55]',
+        'mb-[18px] flex items-center gap-2.5 rounded-lg border px-3 py-2.5 text-meta leading-normal',
         editing
           ? 'border-warning/35 bg-warning/10 text-[color-mix(in_srgb,var(--warning),black_55%)]'
-          : 'border-black/[0.06] bg-muted/70 text-foreground/75',
+          : 'border-border-soft bg-muted text-fg-2',
       )}
     >
       {editing
@@ -268,7 +268,7 @@ export function KnowledgeBacklinks({ bookIds, onOpen }: { bookIds: string[]; onO
   if (items.length === 0) return null;
   return (
     <div role="group" aria-label={t('backlinks.title')} className="mt-[26px] border-t border-border pt-3.5">
-      <div className="mb-2 text-[11px] text-muted-foreground">{t('backlinks.title')}</div>
+      <div className="mb-2 text-meta text-muted-foreground">{t('backlinks.title')}</div>
       <div className="flex flex-wrap gap-1.5">
         {items.map(book => (
           <button key={book.id} type="button" title={book.title} onClick={() => onOpen(book.id)} className={CHIP_LINK}>

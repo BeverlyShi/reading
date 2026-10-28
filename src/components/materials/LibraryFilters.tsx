@@ -13,7 +13,7 @@ import { cn } from '@/lib/utils';
 import { useTranslation } from 'react-i18next';
 
 /** 筛选条上的小按钮外观（24px 高、11px 灰字）；主题首页的「显示 / 资料 / 地图」也用这一款，两页对齐 */
-export const FILTER_CHIP = 'flex h-6 items-center gap-1 rounded-md border border-border px-2 text-[11px] text-foreground/70 outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring';
+export const FILTER_CHIP = 'flex h-6 items-center gap-1 rounded-md border border-border px-2 text-meta text-fg-2 outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring';
 
 export interface LibraryFilterOption {
   value: string;
@@ -57,11 +57,11 @@ export function LibraryFilterMenu({
       >
         {icon}
         <span className="min-w-0 truncate">{active ? t('filters.active', { label, names: names.join(t('listSeparator')) }) : label}</span>
-        <ChevronDown className="size-2 shrink-0 opacity-60" />
+        <ChevronDown className="size-2.5 shrink-0 opacity-60" />
       </PopoverTrigger>
       <PopoverContent align="start" sideOffset={6} className={cn('p-1', width)}>
         {searchPlaceholder && (
-          <label className="mb-1 flex h-8 items-center gap-1.5 border-b border-border/70 px-2 text-muted-foreground">
+          <label className="mb-1 flex h-8 items-center gap-1.5 border-b border-border-soft px-2 text-muted-foreground">
             <Search aria-hidden="true" className="size-3 shrink-0" />
             <input
               autoFocus
@@ -69,7 +69,7 @@ export function LibraryFilterMenu({
               onChange={e => setQuery(e.target.value)}
               placeholder={searchPlaceholder}
               aria-label={searchPlaceholder}
-              className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/70"
+              className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-fg-4"
             />
           </label>
         )}
@@ -86,12 +86,12 @@ export function LibraryFilterMenu({
                     aria-label={t('filters.multiSelectOf', { label: option.label })}
                     title={t('filters.multiSelect')}
                     onClick={() => onChange(checked ? selected.filter(v => v !== option.value) : [...selected, option.value])}
-                    className="flex size-6 shrink-0 items-center justify-center rounded-[5px] hover:bg-foreground/8"
+                    className="flex size-6 shrink-0 items-center justify-center rounded-xs hover:bg-foreground/8"
                   >
                     <span
                       aria-hidden="true"
                       className={cn(
-                        'flex size-3.5 items-center justify-center rounded-[4px] border text-primary-foreground',
+                        'flex size-3.5 items-center justify-center rounded-xs border text-primary-foreground',
                         checked ? 'border-primary bg-primary' : 'border-foreground/20 bg-background',
                       )}
                     >
@@ -105,7 +105,7 @@ export function LibraryFilterMenu({
                   >
                     {option.mark}
                     <span className="min-w-0 flex-1 truncate">{option.label}</span>
-                    {option.hint && <span className="shrink-0 text-[11px] text-muted-foreground">{option.hint}</span>}
+                    {option.hint && <span className="shrink-0 text-meta text-muted-foreground">{option.hint}</span>}
                   </button>
                 </div>
                 {option.divider && !q && <div className="mx-1.5 my-1 h-px bg-border" />}

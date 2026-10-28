@@ -49,7 +49,7 @@ export function Breadcrumb({ items, onBack, backTitle, onCurrentClick, suffix, c
       )}
       {items.map((item, i) => (
         <Fragment key={i}>
-          {i > 0 && <span className="shrink-0 text-sm text-muted-foreground/50">/</span>}
+          {i > 0 && <span className="shrink-0 text-sm text-fg-5">/</span>}
           {i === last ? (
             <h1 className="text-sm font-semibold min-w-0 truncate">
               {onCurrentClick ? (

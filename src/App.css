@@ -3,12 +3,21 @@
 @plugin "@tailwindcss/typography";
 
 @theme inline {
+  /* 圆角七档：xs 4 / sm 6 / md 8 / lg 10 / xl 14 / 2xl 16 / full */
+  --radius-xs: 4px;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  /* 文字灰五级：foreground / fg-2 / muted-foreground / fg-4 / fg-5，取代 /60 /70 /80 这类透明度灰 */
+  --color-fg-2: var(--fg-2);
+  --color-fg-4: var(--fg-4);
+  --color-fg-5: var(--fg-5);
+  --color-hover: var(--hover);
+  --color-border-soft: var(--border-soft);
+  --color-unread: var(--unread);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
   --color-popover: var(--popover);
@@ -41,22 +50,52 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
-  --color-anchor: var(--anchor);
-  --color-brand: var(--brand);
   --color-success: var(--success);
   --color-warning: var(--warning);
-  --color-danger: var(--danger);
-  --color-progress: var(--progress);
   --color-type-epub: var(--type-epub);
   --color-type-pdf: var(--type-pdf);
   --color-type-article: var(--type-article);
   --color-type-video: var(--type-video);
+  --color-type-topic: var(--type-topic);
+  /* 阴影四档：静止卡片 / 悬停浮起 / 菜单浮条弹窗 / 助手面板 */
+  --shadow-card: 0 1px 2px rgba(0,0,0,.04);
+  --shadow-raise: 0 4px 12px rgba(0,0,0,.08);
+  --shadow-float: 0 12px 32px rgba(0,0,0,.14);
+  --shadow-panel: 0 18px 50px rgba(30,41,80,.18);
+}
+
+/* 字体族与具名字号（非 inline：字号要连同默认行高一起生成）。
+   界面只用系统字体；serif 只给内容（速递报头、摘录块），mono 只给代码、密钥、配对码。
+   字号六档：tiny 10 / meta 11 / xs 12 / ui 13 / sm 14 / base 16；界面行高一律 1.5，标题 1.3 由用处自己加 leading-tight。 */
+@theme {
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-serif: "Songti SC", "Noto Serif SC", "Source Han Serif SC", Georgia, serif;
+  --text-tiny: 10px;
+  --text-tiny--line-height: 1.2;
+  --text-meta: 11px;
+  --text-meta--line-height: 1.5;
+  --text-xs: 12px;
+  --text-xs--line-height: 1.5;
+  --text-ui: 13px;
+  --text-ui--line-height: 1.5;
+  --text-sm: 14px;
+  --text-sm--line-height: 1.5;
+  --text-base: 16px;
+  --text-base--line-height: 1.4;
+  --leading-tight: 1.3;
+  --leading-prose: 1.7;
 }
 
 :root {
   --radius: 0.625rem;
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
+  --fg-2: oklch(0.371 0 0);
+  --fg-4: oklch(0.708 0 0);
+  --fg-5: oklch(0.87 0 0);
+  --hover: oklch(0.98 0 0);
+  --border-soft: oklch(0.95 0 0);
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.145 0 0);
   --popover: oklch(1 0 0);
@@ -79,6 +118,8 @@
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
   --destructive: #D53457;
+  /* 今天有新内容的红点（侧栏、来源筛选）；与 destructive 同值，语义分开 */
+  --unread: #D53457;
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
@@ -95,73 +136,18 @@
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
-  /* BEV-132 追问/锚点边 + 锚点 chip 专用靛蓝；浅色用较深以保证白底对比 */
-  --anchor: oklch(0.55 0.2 277);
-
-  /* 品牌色：近黑，与 --primary、--canvas-accent 同源 */
-  --brand: oklch(0.205 0 0);
-
   /* 设计规范 v1.1：功能色（浅色） */
   --success: #0E9F6E;
   --warning: #C88A0A;
-  --danger: #D53457;
-  --progress: oklch(0.205 0 0);
 
   /* 设计规范 v1.1：内容类型色（浅色） */
   --type-epub: #6879A6;
   --type-pdf: #C87A42;
   --type-article: #7E6FE3;
   --type-video: #2E9E96;
+  /* 主题（学习主题页）：与「进行中 / 待审查」的暖金分开 */
+  --type-topic: #B0568A;
 
-  /* 对话画布配色（BEV-144 · 方案 3 Slate+Cobalt，精确 hex 单一事实源；浅色） */
-  --canvas-bg: #eaedf3;
-  --canvas-bd: #e7eaf1;
-  --canvas-dot: #e2e6ef;
-  --canvas-node: #ffffff;
-  --canvas-node-bd: #e4e8f1;
-  --canvas-title: #1f2733;
-  --canvas-sum: #697489;
-  --canvas-edge: #a5b1c7;
-  --canvas-handle: #cdd5e6;
-  --canvas-accent: oklch(0.205 0 0);
-  --canvas-accent-title: oklch(0.145 0 0);
-  --canvas-accent-tint: oklch(0.97 0 0);
-  --canvas-accent-soft: oklch(0.985 0 0);
-  --canvas-body: #374152;
-  --canvas-chip-bg: #eef1f6;
-  --canvas-chip-tx: #69748a;
-  --canvas-rule: #edf0f5;
-  --canvas-th: #f4f6fb;
-  --canvas-shadow: 0 1px 2px rgba(30,41,80,.05), 0 8px 22px rgba(30,41,80,.08);
-  --canvas-shadow-lg: 0 2px 6px rgba(30,41,80,.08), 0 14px 34px rgba(30,41,80,.12);
-  /* 画布设计 token（画布资产 V2.1 · 批 1）：字体 / 字号 / 密度 / 圆角 / 阴影 / 边框宽。
-     值 = 卡片与区域现在的渲染口径，样式预设只覆盖这些变量，不改结构。 */
-  --canvas-font-body: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
-  --canvas-font-title: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
-  --canvas-fs-title: 14px;
-  --canvas-fs-sum: 12px;
-  --canvas-fs-body: 13px;
-  --canvas-fs-chip: 11px;
-  --canvas-lh-body: 1.7;
-  --canvas-fw-title: 600;
-  --canvas-pad-card: 10px 14px 16px;
-  --canvas-pad-block: 14px;
-  --canvas-gap: 8px;
-  --canvas-radius-card: 14px;
-  --canvas-radius-chip: 999px;
-  --canvas-shadow-card: 0 1px 2px rgba(30,41,80,.05), 0 8px 22px rgba(30,41,80,.08);
-  --canvas-bw: 1px;
-  /* BEV-226：画布「下沉工作台」内阴影——只压顶部、向下渐隐（负 spread 收住左右/底），
-     不再画整圈描边，避免画布左右出现竖向接缝/暗带；两侧分隔交给面板自身的 border。 */
-  --canvas-inset: inset 0 6px 13px -7px rgba(30,41,80,.16);
-  /* BEV-226：主题领地（簇）面板底——半透明高光面，与画布点阵底拉开，让「主题区」读作摆在工作台上的一块软面板 */
-  --canvas-cluster-bg: rgba(255,255,255,.5);
-  /* 大纲 2.0：问题（question）的低饱和暖色——只区分「尚无结论」，不上类型标签（PRD 12.7） */
-  --canvas-question-bg: #fff7ea;
-  --canvas-question-bd: #e7ba78;
-  --canvas-question-tx: #754b17;
-  /* 全局 Agent 浮层面板阴影：比画布卡片更远更散，读作「浮在整个应用之上」而非贴在某一栏里 */
-  --agent-panel-shadow: 0 18px 50px rgba(30,41,80,.18);
 }
 
 /* 细滚动条：全局统一。系统默认那根 15px 灰条太粗，压在页面右缘成了界面的主色调；
@@ -193,105 +179,6 @@
 @keyframes indeterminate {
   0%   { transform: translateX(-100%); }
   100% { transform: translateX(222%); }
-}
-
-/* BEV-178：框选成簇——松手后留在画布上的「待成簇」框，呼吸态提示按回车。
-   呼吸落在外发光(box-shadow)与边框透明度上，不动尺寸，避免抖动。 */
-@keyframes canvasClusterBreath {
-  0%, 100% {
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--canvas-accent) 35%, transparent),
-                0 0 0 6px color-mix(in srgb, var(--canvas-accent) 6%, transparent);
-    border-color: color-mix(in srgb, var(--canvas-accent) 55%, transparent);
-  }
-  50% {
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--canvas-accent) 70%, transparent),
-                0 0 0 12px color-mix(in srgb, var(--canvas-accent) 14%, transparent);
-    border-color: var(--canvas-accent);
-  }
-}
-
-/* 研究过程卡：进行中阶段的圆点缓慢呼吸（不是闪烁）。
-   同 canvasClusterBreath 的取舍——呼吸只落在外发光(box-shadow)与不透明度上，
-   绝不动 width/height，否则同行文字会跟着抖。 */
-.stage-dot-breath {
-  animation: stageDotBreath 1.6s ease-in-out infinite;
-}
-@keyframes stageDotBreath {
-  0%, 100% {
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--canvas-accent) 10%, transparent);
-    opacity: 0.75;
-  }
-  50% {
-    box-shadow: 0 0 0 5px color-mix(in srgb, var(--canvas-accent) 22%, transparent);
-    opacity: 1;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .stage-dot-breath { animation: none; }
-}
-
-/* Agent 面板：话题切换提示条入场——300ms 上滑淡入（标准缓动），替代生硬插入。
-   只动 opacity / transform，GPU 加速。 */
-@keyframes chatSuggestIn {
-  from { opacity: 0; transform: translateY(6px); }
-  to   { opacity: 1; transform: none; }
-}
-.chat-suggest-in { animation: chatSuggestIn 0.3s cubic-bezier(0.22, 1, 0.36, 1) both; }
-@media (prefers-reduced-motion: reduce) {
-  .chat-suggest-in { animation: none; }
-}
-
-/* ── BEV-189：分类中整卡极光呼吸 + 揭晓动效（C-2 终稿）──────────────
-   分类中：卡片罩一层 12-16% 浓度的极光渐变，横向流动（4s）× 明灭呼吸（1.8s）双层。
-   揭晓：主题 chip 盖章（chip-stamp）→ 卡片移入分组时展开淡入（book-arrive）；
-   新建主题时分组生长（group-born）+ 一次性扫光（group-shine）。
-   全部只动 opacity / transform / background-position，GPU 加速。 */
-.classifying-aurora { position: relative; overflow: hidden; }
-.classifying-aurora::before {
-  content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none;
-  background: linear-gradient(115deg,
-    rgba(94,92,230,.16), rgba(10,132,255,.12), rgba(90,200,250,.14),
-    rgba(191,90,242,.13), rgba(94,92,230,.16));
-  background-size: 300% 100%;
-  animation: auroraFlow 4s linear infinite, auroraBreathe 1.8s ease-in-out infinite;
-}
-.classifying-aurora > * { position: relative; z-index: 1; }
-@keyframes auroraFlow { 0% { background-position: 0% 0; } 100% { background-position: 300% 0; } }
-@keyframes auroraBreathe { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
-
-.chip-stamp { animation: chipStamp .4s cubic-bezier(.34,1.56,.64,1) both; }
-@keyframes chipStamp {
-  0%   { transform: scale(1.6); opacity: 0; }
-  60%  { transform: scale(.92); opacity: 1; }
-  100% { transform: scale(1); }
-}
-
-.book-arrive { animation: bookArrive .45s cubic-bezier(.22,1,.36,1) both; }
-@keyframes bookArrive {
-  from { opacity: 0; transform: translateY(-6px); }
-  to   { opacity: 1; transform: none; }
-}
-
-.group-born { animation: groupBorn .55s cubic-bezier(.22,1,.36,1) both; transform-origin: 50% 0; }
-@keyframes groupBorn {
-  0%   { opacity: 0; transform: translateY(-10px) scale(.97); }
-  100% { opacity: 1; transform: none; }
-}
-.group-shine { position: relative; overflow: hidden; }
-.group-shine::after {
-  content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 2;
-  background: linear-gradient(110deg, transparent 30%,
-    rgba(94,92,230,.14) 45%, rgba(10,132,255,.12) 50%,
-    rgba(191,90,242,.12) 55%, transparent 70%);
-  background-size: 280% 100%;
-  animation: shineOnce 1.1s ease-out .15s both;
-}
-@keyframes shineOnce { 0% { background-position: 130% 0; } 100% { background-position: -150% 0; } }
-
-@media (prefers-reduced-motion: reduce) {
-  .classifying-aurora::before,
-  .chip-stamp, .book-arrive, .group-born { animation: none !important; }
-  .group-shine::after { display: none; }
 }
 
 /* 知识库地图：本篇新连上的线闪一下——从加粗深色、不透明淡回这根线自己的样式
@@ -377,7 +264,7 @@
   border-radius: 0.5rem;
   border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
   background: color-mix(in srgb, var(--foreground) 4%, transparent);
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.6;
   white-space: pre-wrap;
@@ -386,7 +273,7 @@
   border-radius: 0.25rem;
   padding: 0 0.2rem;
   background: color-mix(in srgb, var(--primary) 10%, transparent);
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: var(--font-mono);
   font-size: 0.92em;
 }
 /* 表格：prose 默认只画行底线、表头不加底，空表看着就是几条横线。这里画整格边框、表头浅底、
@@ -485,8 +372,8 @@
 }
 /* 勾上：近黑实心 + 白色对勾 */
 .ProseMirror ul[data-type='taskList'] li > label > input[type='checkbox']:checked {
-  border-color: var(--brand);
-  background-color: var(--brand);
+  border-color: var(--primary);
+  background-color: var(--primary);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
 }
 .ProseMirror ul[data-type='taskList'] li > label > input[type='checkbox']:focus-visible {
@@ -518,6 +405,7 @@
 body {
   background-color: var(--background);
   color: var(--foreground);
+  font-family: var(--font-sans);
 }
 
 /* Electron 壳的拖窗区域：沿用 Tauri 的 data-tauri-drag-region 标记。区域里能点的东西（按钮、
@@ -559,10 +447,10 @@ body:has(.ProseMirror[data-image-dragging]) :is(.prosemirror-dropcursor-block, .
   padding-right: calc(var(--win-controls-width) + 0.75rem);
 }
 
-/* 引用选取态（照原型 Glow 做法 A）：来源那一栏内缘一圈品牌蓝内阴影，透明度在 .45 ↔ 1 之间缓慢往返；
-   新落下的引用块闪一下淡蓝。减弱动态时光环静止在中间亮度，引用块不闪。 */
+/* 引用选取态（照原型 Glow 做法 A）：来源那一栏内缘一圈链接蓝内阴影，透明度在 .45 ↔ 1 之间缓慢往返；
+   新落下的引用块闪一下淡链接蓝。减弱动态时光环静止在中间亮度，引用块不闪。 */
 .cite-glow {
-  box-shadow: inset 0 0 0 1.5px rgba(37,99,235,.55), inset 0 0 28px rgba(37,99,235,.18);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--link) 55%, transparent), inset 0 0 28px color-mix(in srgb, var(--link) 18%, transparent);
   animation: citeGlowBreathe 2.4s ease-in-out infinite;
 }
 @keyframes citeGlowBreathe {
@@ -571,7 +459,7 @@ body:has(.ProseMirror[data-image-dragging]) :is(.prosemirror-dropcursor-block, .
 }
 .cite-flash { animation: citeFlash 1s ease-out 1; }
 @keyframes citeFlash {
-  from { background-color: rgba(37,99,235,.08); }
+  from { background-color: color-mix(in srgb, var(--link) 8%, transparent); }
   to { background-color: transparent; }
 }
 @media (prefers-reduced-motion: reduce) {

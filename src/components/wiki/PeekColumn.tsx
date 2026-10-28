@@ -64,15 +64,15 @@ export function PeekColumn({ rel, page, names, className, readOnly = false, onFo
       bodyClassName="px-6 pt-4 pb-6"
     >
       {!page ? (
-        <div className="text-[11px] text-muted-foreground">{t('peek.missing')}</div>
+        <div className="text-meta text-muted-foreground">{t('peek.missing')}</div>
       ) : (
         <>
-          <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+          <div className="flex items-center gap-2 text-meta text-muted-foreground">
             {/* 类型色点原先在栏头上，栏头撤了就落到这一行：一眼看出这是哪一类页面 */}
             <span className={typeDotClass(page.type)} />
             <span className="min-w-0 truncate">
               {type?.label} ·{' '}
-              <span className={cn(saveState === 'error' && 'text-danger')} title={t('autosaveTitle')}>
+              <span className={cn(saveState === 'error' && 'text-destructive')} title={t('autosaveTitle')}>
                 {SAVE_LABEL[saveState]}
               </span>
               {updated ? ` · ${t('updatedAt', { date: updated })}` : ''}
@@ -82,7 +82,7 @@ export function PeekColumn({ rel, page, names, className, readOnly = false, onFo
             {loading ? (
               <div className="relative min-h-[120px]"><LoadingVeil label={t('loading')} /></div>
             ) : error ? (
-              <div className="text-[11px] text-danger">{t('readFailed')}</div>
+              <div className="text-meta text-destructive">{t('readFailed')}</div>
             ) : (
               <>
                 {doc.externalChange && (

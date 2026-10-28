@@ -290,7 +290,7 @@ export function FeedItemReaderPane({
 
   if (!item || !book) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 text-[13px] text-muted-foreground">
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 text-ui text-muted-foreground">
         <p role="status">{embedded ? t('reader.goneEmbedded') : t('reader.gone')}</p>
         <Button variant="outline" onClick={() => onOpenInbox()}>{embedded ? t('reader.closeTab') : t('reader.backToFeeds')}</Button>
       </div>
@@ -326,11 +326,11 @@ export function FeedItemReaderPane({
           <div className="flex shrink-0 items-center gap-1">
             <Button variant="outline" size="icon-sm" title={t('reader.prev')} aria-label={t('reader.prev')}
               disabled={!prevId} onClick={() => { if (prevId) onOpenItem(prevId); }}>
-              <ChevronLeft />
+              <ChevronLeft className="size-3" />
             </Button>
             <Button variant="outline" size="icon-sm" title={t('reader.next')} aria-label={t('reader.next')}
               disabled={!nextId} onClick={() => { if (nextId) onOpenItem(nextId); }}>
-              <ChevronRight />
+              <ChevronRight className="size-3" />
             </Button>
           </div>
         </div>
@@ -425,15 +425,15 @@ export function FeedItemReaderPane({
         <div className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto w-full px-8 py-10">
             {fetchingContent ? (
-              <p className="text-[13px] text-muted-foreground" role="status">{t('reader.fetchingContent')}</p>
+              <p className="text-ui text-muted-foreground" role="status">{t('reader.fetchingContent')}</p>
             ) : (
               <>
-                <p className="text-[13px] leading-relaxed text-muted-foreground">
+                <p className="text-ui leading-prose text-muted-foreground">
                   {item.summary ?? t('reader.titleOnly')}
                 </p>
                 {item.link && (
                   <Button variant="link" className="mt-4 px-0" onClick={openOriginal}>
-                    <ExternalLink />{t('reader.openInBrowser')}
+                    <ExternalLink className="size-3" />{t('reader.openInBrowser')}
                   </Button>
                 )}
               </>

@@ -289,7 +289,7 @@ function Tab({
           'group relative shrink grow-0 basis-[200px] min-w-[100px]',
           'flex items-center cursor-default select-none text-xs',
           // 顶行（主题工作区）照 Chrome：36 高、圆角 8、带类型图标，标签宽当容器量（✕ 窄了才藏）
-          topRow ? '@container h-9 gap-1.5 pl-2.5 pr-1.5 rounded-t-lg' : 'h-[30px] gap-1 pl-3 pr-1.5 rounded-t-[7px]',
+          topRow ? '@container h-9 gap-1.5 pl-2.5 pr-1.5 rounded-t-lg' : 'h-[30px] gap-1 pl-3 pr-1.5 rounded-t-md',
           !dragging && 'transition-colors',
           active
             ? 'bg-background text-foreground'
@@ -333,7 +333,7 @@ function Tab({
               // 用 visibility 而不是 display：出不出 ✕ 标签宽度都不变。顶行常驻，窄到 120 以下只留当前标签的
               topRow
                 ? cn('rounded-full', !active && '@max-[120px]:invisible @max-[120px]:group-hover:visible')
-                : 'rounded-[4px] invisible group-hover:visible focus-visible:visible',
+                : 'rounded-xs invisible group-hover:visible focus-visible:visible',
               'hover:bg-border hover:text-foreground',
             )}
           >
@@ -372,7 +372,7 @@ function NavButton({ label, disabled, onClick, children }: {
       disabled={disabled}
       title={label}
       aria-label={label}
-      className="self-center size-6 shrink-0 flex items-center justify-center rounded-sm text-foreground/70 transition-colors hover:bg-background hover:text-foreground disabled:text-foreground/20 disabled:hover:bg-transparent"
+      className="self-center size-6 shrink-0 flex items-center justify-center rounded-sm text-fg-2 transition-colors hover:bg-background hover:text-foreground disabled:text-fg-5 disabled:hover:bg-transparent"
     >
       {children}
     </button>

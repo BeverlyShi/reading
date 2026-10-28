@@ -67,7 +67,7 @@ function photoAttrsOfCode(code: { data?: { meta?: unknown }; children?: unknown[
 function ModuleCard({ title }: { title: string }) {
   const { t } = useTranslation('editor');
   return (
-    <div className="not-prose my-3 flex items-center gap-2 rounded-lg border border-border/70 bg-foreground/[0.04] px-3 py-2.5 text-xs text-muted-foreground">
+    <div className="not-prose my-3 flex items-center gap-2 rounded-lg border border-border-soft bg-foreground/[0.04] px-3 py-2.5 text-xs text-muted-foreground">
       <Blocks className="size-3 shrink-0" />
       <span className="truncate">{title ? t('module.placeholderWithTitle', { title }) : t('module.placeholder')}</span>
     </div>
@@ -122,8 +122,8 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
                   title={to ?? t('link.sourcePageMissing')}
                   onClick={to ? () => onOpenPage(to) : undefined}
                   className={cn(
-                    'mx-px text-[10px] align-super',
-                    to ? 'text-link cursor-pointer hover:underline' : 'text-muted-foreground/60',
+                    'mx-px text-tiny align-super',
+                    to ? 'text-link cursor-pointer hover:underline' : 'text-fg-4',
                   )}
                 >
                   {children}
@@ -136,7 +136,7 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
                 <sup
                   title={t('link.feedSource')}
                   onClick={() => openFeedItemTab(target.itemId)}
-                  className="mx-px cursor-pointer rounded-sm bg-link/10 px-1 text-[10px] align-super text-link"
+                  className="mx-px cursor-pointer rounded-sm bg-link/10 px-1 text-tiny align-super text-link"
                 >
                   {children}
                 </sup>
@@ -153,7 +153,7 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
               return open ? <a href={href} title={t('link.readBook')}
                 onClick={event => { event.preventDefault(); open(); }}
                 className="text-link no-underline hover:underline cursor-pointer">{children}</a>
-                : <span title={t('bookCitation.unavailable')} className="text-muted-foreground/70">{children}</span>;
+                : <span title={t('bookCitation.unavailable')} className="text-fg-4">{children}</span>;
             }
             if (target.kind === 'page') {
               return (
@@ -169,7 +169,7 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
             }
             if (target.kind === 'dangling') {
               return (
-                <span title={t('link.pageMissing')} className="text-muted-foreground/70 cursor-default">
+                <span title={t('link.pageMissing')} className="text-fg-4 cursor-default">
                   {children}
                 </span>
               );
@@ -203,7 +203,7 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
             );
           },
           code: ({ children }) => (
-            <code className="bg-muted rounded px-1 py-0.5 text-[11px] font-mono">{children}</code>
+            <code className="bg-muted rounded-xs px-1 py-0.5 text-meta font-mono">{children}</code>
           ),
           pre: ({ node, children }) => {
             const code = node?.children[0];
@@ -216,13 +216,13 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
               if (attrs) return <PhotoModuleView attrs={attrs} readOnly onOpenAlbum={onOpenBook ? bookId => onOpenBook(bookId) : undefined} />;
             }
             return (
-              <pre className="not-prose my-3 overflow-x-auto rounded-lg border border-border/70 bg-foreground/[0.04] px-3 py-2.5 text-xs leading-relaxed text-foreground/85 font-mono [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-inherit">
+              <pre className="not-prose my-3 overflow-x-auto rounded-lg border border-border-soft bg-foreground/[0.04] px-3 py-2.5 text-xs leading-prose text-fg-2 font-mono [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-inherit">
                 {children}
               </pre>
             );
           },
           table: ({ children }) => (
-            <div className="not-prose my-3 overflow-hidden rounded-lg border border-border/70">
+            <div className="not-prose my-3 overflow-hidden rounded-lg border border-border-soft">
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-xs">{children}</table>
               </div>
@@ -233,7 +233,7 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
             <th className="text-left font-semibold text-foreground px-3 py-2 border-b border-border whitespace-nowrap">{children}</th>
           ),
           td: ({ children }) => (
-            <td className="px-3 py-2 border-b border-border/50 align-top">{children}</td>
+            <td className="px-3 py-2 border-b border-border-soft align-top">{children}</td>
           ),
         }}
       >

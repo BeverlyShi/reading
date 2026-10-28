@@ -68,11 +68,11 @@ function LinkTopicBody({ index, onPick }: {
         />
       </label>
       <CommandList aria-label={t('linkTopic.listLabel')} className="max-h-[min(320px,50vh)] p-1">
-        <CommandEmpty className="py-5 text-[11px] text-muted-foreground">
+        <CommandEmpty className="py-5 text-meta text-muted-foreground">
           {index.byType.question.length === 0 ? t('linkTopic.noTopics') : t('linkTopic.noMatch')}
         </CommandEmpty>
         {groups.map(({ status, pages }) => (
-          <CommandGroup key={status} heading={STATUS_LABEL[status]} className="p-0 **:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:pt-1.5 **:[[cmdk-group-heading]]:pb-0.5 **:[[cmdk-group-heading]]:text-[11px] **:[[cmdk-group-heading]]:font-normal">
+          <CommandGroup key={status} heading={STATUS_LABEL[status]} className="p-0 **:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:pt-1.5 **:[[cmdk-group-heading]]:pb-0.5 **:[[cmdk-group-heading]]:text-meta **:[[cmdk-group-heading]]:font-normal">
             {pages.map(page => (
               <CommandItem
                 key={page.rel}
@@ -84,13 +84,13 @@ function LinkTopicBody({ index, onPick }: {
                 <span className="min-w-0 flex-1 truncate" title={page.title}>
                   <Highlight text={page.title} query={q} />
                 </span>
-                <span className="hidden shrink-0 text-[11px] text-muted-foreground group-data-[selected=true]/command-item:inline">{t('linkTopic.enterLink')}</span>
+                <span className="hidden shrink-0 text-meta text-muted-foreground group-data-[selected=true]/command-item:inline">{t('linkTopic.enterLink')}</span>
               </CommandItem>
             ))}
           </CommandGroup>
         ))}
       </CommandList>
-      <div className="flex gap-3 border-t border-border px-3 py-2 text-[11px] text-muted-foreground">
+      <div className="flex gap-3 border-t border-border px-3 py-2 text-meta text-muted-foreground">
         <span>{t('linkTopic.hintSelect')}</span>
         <span>{t('linkTopic.enterLink')}</span>
         <span>{t('linkTopic.hintClose')}</span>

@@ -62,7 +62,7 @@ export function InlineTopicTitle({
         onStartEdit();
       }}
       className={cn(
-        '-mx-1.5 min-w-0 cursor-text rounded-[6px] px-1.5 text-left outline-hidden hover:bg-muted hover:shadow-[inset_0_0_0_1px_var(--border)] focus-visible:ring-2 focus-visible:ring-ring',
+        '-mx-1.5 min-w-0 cursor-text rounded-sm px-1.5 text-left outline-hidden hover:bg-muted hover:shadow-[inset_0_0_0_1px_var(--border)] focus-visible:ring-2 focus-visible:ring-ring',
         className,
       )}
     >
@@ -154,7 +154,7 @@ function TitleEditor({ title, validate, onCommit, onCancel, inputClassName, clas
             void commit();
           }}
           className={cn(
-            '-mx-1.5 block w-[calc(100%+12px)] min-w-0 rounded-[6px] border border-primary/60 bg-background px-1.5 text-foreground outline-none [font:inherit] shadow-[0_0_0_2px_color-mix(in_oklab,var(--primary)_15%,transparent)] disabled:opacity-70',
+            '-mx-1.5 block w-[calc(100%+12px)] min-w-0 rounded-sm border border-primary/60 bg-background px-1.5 text-foreground outline-none [font:inherit] shadow-[0_0_0_2px_color-mix(in_oklab,var(--primary)_15%,transparent)] disabled:opacity-70',
             busy && 'pr-6',
             error && 'border-destructive shadow-[0_0_0_2px_color-mix(in_oklab,var(--destructive)_15%,transparent)]',
             inputClassName,
@@ -169,7 +169,7 @@ function TitleEditor({ title, validate, onCommit, onCancel, inputClassName, clas
         {error && (
           <span
             role="alert"
-            className="absolute top-full left-0 z-20 mt-1 max-w-[280px] rounded-md bg-background px-1.5 py-0.5 text-[11px] leading-snug font-normal text-destructive shadow-[0_2px_8px_rgba(0,0,0,.08)] ring-1 ring-destructive/25"
+            className="absolute top-full left-0 z-20 mt-1 max-w-[280px] rounded-md bg-background px-1.5 py-0.5 text-meta leading-tight font-normal text-destructive shadow-raise ring-1 ring-destructive/25"
           >
             {error}
           </span>

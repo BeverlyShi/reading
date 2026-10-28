@@ -19,7 +19,7 @@ export const PLAYBACK_RATES = [1, 1.5, 2] as const;
 /** 播放键：黑底白字的圆（照原型 .pbtn / .mini-play） */
 const ROUND_PLAY = 'shrink-0 rounded-full bg-foreground text-background hover:bg-foreground/85';
 /** 前进 / 后退 15 秒：图标 + 数字的小按钮 */
-const SKIP = 'h-7 gap-0.5 px-1.5 text-[11px] text-muted-foreground tabular-nums hover:text-foreground [&_svg]:size-3';
+const SKIP = 'h-7 gap-0.5 px-1.5 text-meta text-muted-foreground tabular-nums hover:text-foreground [&_svg]:size-3';
 
 export interface MediaEvents {
   onTimeUpdate: (e: SyntheticEvent<HTMLMediaElement>) => void;
@@ -93,7 +93,7 @@ function Waveform({ peaks, ratio, durationMs, onSeekRatio, label }: {
       onKeyDown={sliderKeys(ratio, durationMs, onSeekRatio)}
       className="relative h-18 w-full cursor-pointer touch-none rounded-md outline-hidden select-none focus-visible:ring-2 focus-visible:ring-ring"
     >
-      <WaveBars peaks={peaks} className="text-foreground/15" />
+      <WaveBars peaks={peaks} className="text-fg-5" />
       <div className="absolute inset-0" style={{ clipPath: `inset(0 ${(1 - ratio) * 100}% 0 0)` }}>
         <WaveBars peaks={peaks} className="text-foreground" />
       </div>
@@ -170,7 +170,7 @@ export function MediaPlayer({
   return (
     <ModuleFrame
       title={t('transcript.player')}
-      icon={isVideo ? <Video /> : <AudioLines />}
+      icon={isVideo ? <Video className="size-3" /> : <AudioLines className="size-3" />}
       collapsed={collapsed}
       onToggle={onToggleCollapsed}
       className={cn(collapsed && 'sticky top-2 z-10 shadow-sm')}
@@ -179,7 +179,7 @@ export function MediaPlayer({
           <Button size="icon-sm" aria-label={playLabel} title={playLabel} disabled={disabled} onClick={onTogglePlay} className={ROUND_PLAY}>
             <PlayIcon className="size-2.5 fill-current" />
           </Button>
-          <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">{time}</span>
+          <span className="shrink-0 text-meta text-muted-foreground tabular-nums">{time}</span>
           {currentText && <span className="min-w-0 flex-1 truncate text-xs text-foreground" title={currentText}>{currentText}</span>}
         </div>
       )}
@@ -225,10 +225,10 @@ export function MediaPlayer({
                 <PlayIcon className="size-3 fill-current" />
               </Button>
               <Button variant="ghost" size="sm" aria-label={t('transcript.back15')} title={t('transcript.back15')} onClick={() => onSkip(-15000)} className={SKIP}>
-                <RotateCcw />15
+                <RotateCcw className="size-3" />15
               </Button>
               <Button variant="ghost" size="sm" aria-label={t('transcript.forward15')} title={t('transcript.forward15')} onClick={() => onSkip(15000)} className={SKIP}>
-                15<RotateCw />
+                15<RotateCw className="size-3" />
               </Button>
               <span className="mx-1 shrink-0 text-xs text-muted-foreground tabular-nums">{time}</span>
               {isVideo || !peaks

@@ -28,7 +28,7 @@ export function TopicsSelectionBar({ onClear, onSetStatus, onDelete }: {
     <div
       role="toolbar"
       aria-label={t('selectionBar.label')}
-      className="absolute bottom-6 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 rounded-xl border border-border bg-background p-1.5 shadow-[0_8px_28px_rgba(0,0,0,.12)] duration-200 animate-in fade-in-0 slide-in-from-bottom-2"
+      className="absolute bottom-6 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 rounded-xl border border-border bg-background p-1.5 shadow-float duration-300 animate-in fade-in-0 slide-in-from-bottom-2"
     >
       <button type="button" onClick={onClear} className={cn(BAR_BTN, 'text-muted-foreground hover:text-foreground')}>
         <X aria-hidden="true" className="size-3" />

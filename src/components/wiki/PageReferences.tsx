@@ -62,7 +62,7 @@ export function PageReferences({ page, markdown, onOpenBook }: {
   if (rows.length === 0) return null;
   return (
     <section data-page-references="" aria-label={t('references.title')} className="mt-8 border-t border-border pt-3">
-      <div className="text-[11px] text-muted-foreground">{t('references.title')}</div>
+      <div className="text-meta text-muted-foreground">{t('references.title')}</div>
       <div className="mt-1.5 flex flex-col items-start gap-0.5">
         {rows.map(({ book, label }) => (
           <button

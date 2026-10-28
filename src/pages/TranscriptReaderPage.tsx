@@ -109,8 +109,8 @@ const TranscriptBody = memo(function TranscriptBody({ paragraphs, offsets, curSe
               data-seek-ms={p.startMs}
               title={seekLabel}
               className={cn(
-                'mt-px h-[22px] cursor-pointer rounded-md px-1.5 text-[11px] tabular-nums transition-colors hover:bg-muted hover:text-foreground',
-                pi === curPara ? 'text-foreground' : 'text-muted-foreground/70',
+                'mt-px h-[22px] cursor-pointer rounded-md px-1.5 text-meta tabular-nums transition-colors hover:bg-muted hover:text-foreground',
+                pi === curPara ? 'text-foreground' : 'text-fg-4',
               )}
             >
               {formatClock(p.startMs)}
@@ -172,8 +172,8 @@ function TranscriptIntro({ text, onSeek }: { text: string; onSeek: (ms: number) 
 
   return (
     <section data-transcript-intro="" className="rounded-lg bg-muted px-4 py-3">
-      <div className="mb-1 text-[11px] text-muted-foreground">{t('transcript.intro')}</div>
-      <p ref={bodyRef} className={cn('text-[13px] leading-relaxed whitespace-pre-line text-foreground', !open && 'line-clamp-3')}>
+      <div className="mb-1 text-meta text-muted-foreground">{t('transcript.intro')}</div>
+      <p ref={bodyRef} className={cn('text-ui leading-prose whitespace-pre-line text-foreground', !open && 'line-clamp-3')}>
         {pieces.map((piece, i) => piece.ms != null ? (
           <button
             key={i}
@@ -190,7 +190,7 @@ function TranscriptIntro({ text, onSeek }: { text: string; onSeek: (ms: number) 
         <button
           type="button"
           onClick={() => setOpen(v => !v)}
-          className="mt-1 cursor-pointer text-[11px] text-muted-foreground hover:text-foreground"
+          className="mt-1 cursor-pointer text-meta text-muted-foreground hover:text-foreground"
         >
           {open ? t('transcript.introLess') : t('transcript.introMore')}
         </button>
@@ -591,11 +591,11 @@ export function TranscriptReaderPage({
             {book && <h1 className={cn(DOC_H1, 'mb-0')}>{book.title}</h1>}
             <div data-transcript-meta="" className="mt-1.5 flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-xs text-muted-foreground">
               <span>{isVideo ? t('transcript.kindVideo') : t('transcript.kindAudio')}</span>
-              {totalMs > 0 && <MetaItem icon={<Clock />}>{formatClock(totalMs)}</MetaItem>}
-              {recorded && <MetaItem icon={<Calendar />}>{t('transcript.recordedAt', { date: recorded })}</MetaItem>}
-              {source && <MetaItem icon={book?.sourceUrl ? <Link2 /> : <File />}>{source}</MetaItem>}
+              {totalMs > 0 && <MetaItem icon={<Clock className="size-3" />}>{formatClock(totalMs)}</MetaItem>}
+              {recorded && <MetaItem icon={<Calendar className="size-3" />}>{t('transcript.recordedAt', { date: recorded })}</MetaItem>}
+              {source && <MetaItem icon={book?.sourceUrl ? <Link2 className="size-3" /> : <File className="size-3" />}>{source}</MetaItem>}
               {ready && (
-                <span data-ai-transcribed="" className="inline-flex h-5 items-center rounded-full bg-link/10 px-[7px] text-[11px] text-link">
+                <span data-ai-transcribed="" className="inline-flex h-5 items-center rounded-full bg-link/10 px-[7px] text-meta text-link">
                   {t('transcript.aiTranscribed')}
                 </span>
               )}
@@ -626,7 +626,7 @@ export function TranscriptReaderPage({
 
           <section data-transcript="" className="mt-3">
             {/* 「文字稿」标题行：左边名字，右边「跟着播放滚动」与「重新提取」（有文字稿才出；没有时空状态里给「提取文字」），底下一条分隔线 */}
-            <div className="mb-1 flex h-9 items-center justify-between gap-2 border-b border-border/70">
+            <div className="mb-1 flex h-9 items-center justify-between gap-2 border-b border-border-soft">
               <h2 className="text-sm font-semibold text-foreground">{t('transcript.heading')}</h2>
               {!transcribing && !!paragraphs?.length && (
                 <div className="flex items-center gap-3">
@@ -651,15 +651,15 @@ export function TranscriptReaderPage({
               <div className="mx-auto flex max-w-[320px] flex-col items-stretch gap-2 py-12">
                 <div className="h-1 overflow-hidden rounded-full bg-muted">
                   <div
-                    className="h-full rounded-full bg-progress transition-[width] duration-500"
+                    className="h-full rounded-full bg-primary transition-[width] duration-300"
                     style={{ width: `${Math.max(3, transcribeView?.percent ?? 3)}%` }}
                   />
                 </div>
-                <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                <div className="flex items-center justify-between gap-2 text-meta text-muted-foreground">
                   <span>{transcribeView?.label ?? t('transcript.transcribing')}</span>
                   <span className="tabular-nums">{transcribeView?.percent ?? 0}%</span>
                 </div>
-                {transcribeView?.note && <div className="text-[11px] text-muted-foreground">{transcribeView.note}</div>}
+                {transcribeView?.note && <div className="text-meta text-muted-foreground">{transcribeView.note}</div>}
               </div>
             ) : paragraphs === null ? (
               <div className="relative min-h-[200px]"><LoadingVeil label={t('transcript.loading')} /></div>
@@ -667,10 +667,10 @@ export function TranscriptReaderPage({
               transcribeError ? (
                 <div className="mx-auto flex max-w-[360px] flex-col items-center gap-3 py-12 text-center">
                   <div className="flex items-center gap-1.5 text-xs text-foreground">
-                    <AlertTriangle className="size-3 shrink-0 text-danger" />
+                    <AlertTriangle className="size-3 shrink-0 text-destructive" />
                     {t('transcript.failed')}
                   </div>
-                  <p className="text-[11px] leading-relaxed break-all text-muted-foreground">{transcribeError}</p>
+                  <p className="text-meta leading-prose break-all text-muted-foreground">{transcribeError}</p>
                   <Button variant="outline" onClick={() => void retryTranscription(bookId)}>{t('transcript.retry')}</Button>
                 </div>
               ) : (
@@ -682,8 +682,8 @@ export function TranscriptReaderPage({
             ) : (
               <>
                 {transcribeError && (
-                  <div className="mb-3 flex items-center gap-2 rounded-lg bg-danger/10 px-3 py-2 text-[11px] text-muted-foreground">
-                    <AlertTriangle className="size-3 shrink-0 text-danger" />
+                  <div className="mb-3 flex items-center gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-meta text-muted-foreground">
+                    <AlertTriangle className="size-3 shrink-0 text-destructive" />
                     <span className="min-w-0 flex-1 truncate" title={transcribeError}>{t('transcript.failed')} · {transcribeError}</span>
                     <Button variant="ghost" size="sm" onClick={() => void retryTranscription(bookId)}>{t('transcript.retry')}</Button>
                   </div>

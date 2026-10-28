@@ -104,7 +104,7 @@ function ModelMenu() {
         render={<InputGroupButton size="sm" variant="outline" className="ml-auto" aria-label={`${t('model')}: ${AGENT_MODEL_LABELS[model]}`} disabled={busy} />}
       >
         {AGENT_MODEL_LABELS[model]}
-        <ChevronDown />
+        <ChevronDown className="size-3" />
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="end" className="w-48">
         <DropdownMenuRadioGroup value={model} onValueChange={id => void chooseModel(id as AgentModelId)}>
@@ -138,11 +138,11 @@ function PlusMenu() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={<InputGroupButton size="icon-sm" variant="outline" className="ag-plus rounded-full" aria-label={t('attach.add')} />}>
-        <Plus />
+        <Plus className="size-3" />
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="start" className="w-auto">
         <DropdownMenuItem onClick={() => void pick()}>
-          <Paperclip />
+          <Paperclip className="size-3" />
           {t('attach.upload')}
         </DropdownMenuItem>
       </DropdownMenuContent>
@@ -647,7 +647,7 @@ export function AgentWidget({ onOpenPage }: { onOpenPage: (rel: string) => void 
           {view === 'chat' ? <ChatView onOpenPage={openPage} /> : <HistoryView />}
           {drag && (
             <div className="ag-drop" data-blocked={drag.blocked ? '1' : '0'} aria-hidden>
-              <Upload size={20} aria-hidden />
+              <Upload size={16} aria-hidden />
               <span className="ag-drop-big">{drag.blocked ? unreadableReason(drag.blocked, AGENT_MODEL_LABELS[model]) : t('attach.dropHere')}</span>
               <span className="ag-drop-small">{t(model === 'deepseek-flash' ? 'attach.canReadFlash' : 'attach.canReadPro')}</span>
             </div>
@@ -655,7 +655,7 @@ export function AgentWidget({ onOpenPage }: { onOpenPage: (rel: string) => void 
           {preview && (
             <div className="ag-lb" role="dialog" aria-label={preview.name} onClick={() => setPreview(null)}>
               <button type="button" className="ag-lb-x" aria-label={t('close')} onClick={() => setPreview(null)}>
-                <X size={16} aria-hidden />
+                <X size={14} aria-hidden />
               </button>
               <img src={preview.src} alt={preview.name} />
               <span>{preview.name} · {t('attach.onlyThisChat')}</span>
@@ -681,8 +681,8 @@ export function AgentWidget({ onOpenPage }: { onOpenPage: (rel: string) => void 
         >
           <span className={`ag-orb ${orbClass}`} style={{ position: 'absolute', inset: 0, width: 52, height: 52 }} />
           {panelOpen && (
-            <span className="ag-in" style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', color: '#fff', borderRadius: 999, background: 'rgba(23,23,23,.18)' }}>
-              <ChevronDown size={18} aria-hidden />
+            <span className="ag-in" style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', color: 'var(--background)', borderRadius: 999, background: 'color-mix(in srgb, var(--primary) 18%, transparent)' }}>
+              <ChevronDown size={16} aria-hidden />
             </span>
           )}
         </button>

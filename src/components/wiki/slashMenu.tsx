@@ -295,13 +295,13 @@ function SlashMenuList({ items, active, query, onActiveChange, onPick }: {
       onMouseDown={event => event.preventDefault()}
       className="h-auto w-80 max-w-[calc(100vw-1rem)] border border-border shadow-xl"
     >
-      <div className="flex items-center gap-2 px-3 py-2.5 text-[11px]">
-        <span className="flex size-5 shrink-0 items-center justify-center rounded bg-muted font-mono text-muted-foreground">/</span>
+      <div className="flex items-center gap-2 px-3 py-2.5 text-meta">
+        <span className="flex size-5 shrink-0 items-center justify-center rounded-xs bg-muted font-mono text-muted-foreground">/</span>
         <span className="min-w-0 truncate text-muted-foreground">{query || t('slash.filterHint')}</span>
       </div>
       <Separator />
       <CommandList aria-label={t('slash.label')} className="max-h-[min(320px,50vh)]">
-        <CommandEmpty className="px-4 text-[11px] text-muted-foreground">{t('slash.empty')}</CommandEmpty>
+        <CommandEmpty className="px-4 text-meta text-muted-foreground">{t('slash.empty')}</CommandEmpty>
         {groups.map((group, groupIndex) => (
           <CommandGroup key={`${group.heading}-${groupIndex}`} heading={group.heading}>
             {group.items.map(item => {
@@ -321,7 +321,7 @@ function SlashMenuList({ items, active, query, onActiveChange, onPick }: {
                   />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-xs">{item.title}</span>
-                    <span className="block truncate text-[11px] text-muted-foreground">{item.description}</span>
+                    <span className="block truncate text-meta text-muted-foreground">{item.description}</span>
                   </span>
                 </CommandItem>
               );
@@ -330,7 +330,7 @@ function SlashMenuList({ items, active, query, onActiveChange, onPick }: {
         ))}
       </CommandList>
       <Separator />
-      <div className="flex gap-3 px-3 py-2 text-[10px] text-muted-foreground">
+      <div className="flex gap-3 px-3 py-2 text-tiny text-muted-foreground">
         <span><kbd>↑↓</kbd> {t('slash.select')}</span>
         <span><kbd>↵</kbd> {t('slash.insert')}</span>
         <span className="ml-auto"><kbd>Esc</kbd> {t('common.close')}</span>
@@ -361,7 +361,7 @@ function ImagePrompt({ onSubmit, onCancel }: {
           if (e.key === 'Enter') { e.preventDefault(); onSubmit(value.trim()); }
           if (e.key === 'Escape') { e.preventDefault(); onCancel(); }
         }}
-        className="w-[260px] rounded border border-border bg-muted/40 px-2 py-1 text-xs outline-none"
+        className="w-[260px] rounded-md border border-border bg-hover px-2 py-1 text-xs outline-none"
       />
     </div>
   );

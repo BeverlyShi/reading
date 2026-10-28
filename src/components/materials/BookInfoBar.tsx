@@ -36,7 +36,7 @@ export function BookInfoBar({ book, variant = 'card', action, className }: {
       <div data-book-info="inline" className={cn('flex min-w-0 items-center gap-2', className)}>
         <FormatTile format={book.format} />
         <span className="min-w-0 truncate text-xs font-semibold" title={book.title}>{book.title}</span>
-        <span className="min-w-0 shrink-[2] truncate text-[11px] text-muted-foreground" title={subtitle}>{subtitle}</span>
+        <span className="min-w-0 shrink-[2] truncate text-meta text-muted-foreground" title={subtitle}>{subtitle}</span>
         {action}
       </div>
     );
@@ -47,7 +47,7 @@ export function BookInfoBar({ book, variant = 'card', action, className }: {
       <FormatTile format={book.format} size="md" />
       <div className="min-w-0 flex-1">
         <div className="truncate text-xs font-semibold" title={book.title}>{book.title}</div>
-        <div className="truncate text-[11px] text-muted-foreground">{subtitle}</div>
+        <div className="truncate text-meta text-muted-foreground">{subtitle}</div>
       </div>
       {action}
     </div>

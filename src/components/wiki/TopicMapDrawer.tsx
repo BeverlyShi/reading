@@ -35,7 +35,7 @@ import { REVIEW_DOT } from './wikiVisuals';
 
 const ICON_BTN = 'flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring';
 /** 列表行：左边空出组名前色块那一格，标题与组名对齐 */
-const ROW = 'flex h-[30px] w-full min-w-0 items-center gap-2 rounded-md pr-2 pl-7 text-left text-[13px] outline-hidden data-[hover]:bg-muted focus-visible:ring-2 focus-visible:ring-ring';
+const ROW = 'flex h-[30px] w-full min-w-0 items-center gap-2 rounded-md pr-2 pl-7 text-left text-ui outline-hidden data-[hover]:bg-muted focus-visible:ring-2 focus-visible:ring-ring';
 /** 行右侧的类型小字 */
 const DETAIL = 'max-w-[50%] shrink-0 truncate text-xs text-muted-foreground';
 /** 有「⋯」的行：悬停 / 菜单开着时类型小字淡出，原位换成「⋯」 */
@@ -94,7 +94,7 @@ export function TopicMapDrawer({ open, onClose, onExpand, graph, children }: {
         className="inset-y-3 right-3 w-[360px] max-w-[calc(100%-24px)] overflow-hidden rounded-xl border shadow-xl sm:max-w-none"
       >
         <DrawerHeader data-tauri-drag-region="deep" className="flex h-11 flex-row items-center gap-1 p-0 pr-2 pl-4 md:gap-1">
-          <DrawerTitle className="flex-1 text-[13px]">{t('drawer.title')}</DrawerTitle>
+          <DrawerTitle className="flex-1 text-ui">{t('drawer.title')}</DrawerTitle>
           <button type="button" aria-label={t('drawer.expand')} title={t('drawer.expand')} onClick={onExpand} className={ICON_BTN}>
             <Maximize2 className="size-3" />
           </button>
@@ -127,11 +127,11 @@ export function TopicHome({ title, empty, graph, onExpand, children }: {
   return (
     <div data-topic-home="" className="mt-6">
       {empty ? (
-        <div data-topic-home-empty="" className="relative h-[200px] overflow-hidden rounded-[10px] border border-[#ebebeb] bg-[#fafafa]">
-          <div className="absolute inset-x-8 inset-y-7 flex items-center justify-center rounded-[48px] bg-[#F2F2F0]">
+        <div data-topic-home-empty="" className="relative h-[200px] overflow-hidden rounded-lg border border-border bg-sidebar">
+          <div className="absolute inset-x-8 inset-y-7 flex items-center justify-center rounded-full bg-muted">
             <span className="text-xs text-muted-foreground">{t('drawer.emptyTopic')}</span>
           </div>
-          <span className="absolute top-11 left-14 max-w-[60%] truncate text-[11px] font-semibold text-muted-foreground">{title}</span>
+          <span className="absolute top-11 left-14 max-w-[60%] truncate text-meta font-semibold text-muted-foreground">{title}</span>
         </div>
       ) : (
         <div className="relative">
@@ -301,7 +301,7 @@ function ListRow({ row, indent, onOpen, actions }: { row: TopicListRow; indent?:
     >
       <span className="min-w-0 flex-1 truncate">{row.title}</span>
       {pending && <span aria-label={t('review.pending')} title={t('review.pending')} className={cn('size-1.5 shrink-0 rounded-full', REVIEW_DOT.dirty)} />}
-      <span className={cn(DETAIL, row.current && 'text-foreground/75', actions && LABEL_SWAP)}>{row.label}</span>
+      <span className={cn(DETAIL, row.current && 'text-fg-2', actions && LABEL_SWAP)}>{row.label}</span>
     </button>
   );
   if (!actions || (!canMove && !actions.onDelete)) return button;
@@ -323,7 +323,7 @@ function ListRow({ row, indent, onOpen, actions }: { row: TopicListRow; indent?:
 
 /** 组名前的小色块：与地图上主题区域同色；主题本身被引用时描一圈边，与地图上那块区域描边一致 */
 function RegionSwatch({ cited }: { cited?: boolean }) {
-  return <span aria-hidden="true" className={cn('h-[9px] w-3 shrink-0 rounded-[3px] bg-foreground/[0.08]', cited && 'ring-1 ring-foreground/35 ring-inset')} />;
+  return <span aria-hidden="true" className={cn('h-[9px] w-3 shrink-0 rounded-xs bg-foreground/[0.08]', cited && 'ring-1 ring-foreground/35 ring-inset')} />;
 }
 
 /** 框外一块区域：组名可点（打开那个主题），下面只列被链接到的条目 */
@@ -333,7 +333,7 @@ function LinkedGroup({ group, onOpenTopic, renderRow }: { group: TopicListGroup;
   const head = (
     <>
       <RegionSwatch cited={group.cited} />
-      <span className="min-w-0 truncate text-xs font-semibold text-foreground/80">{group.title}</span>
+      <span className="min-w-0 truncate text-xs font-semibold text-fg-2">{group.title}</span>
       {group.cited && <span className="shrink-0 text-xs text-muted-foreground">{t('drawer.cited')}</span>}
     </>
   );
@@ -463,7 +463,7 @@ export function TopicMapList({
       <section aria-label={caption}>
         <div {...topicHover} className="flex h-7 min-w-0 items-center gap-2 pr-1 pl-2">
           <RegionSwatch />
-          <h3 className="min-w-0 truncate text-xs font-semibold text-foreground/80">{topic.title}</h3>
+          <h3 className="min-w-0 truncate text-xs font-semibold text-fg-2">{topic.title}</h3>
           <span className="shrink-0 text-xs text-muted-foreground">{t('drawer.thisTopic')}</span>
           <span className="flex-1" />
           {home ? (

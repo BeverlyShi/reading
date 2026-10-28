@@ -180,7 +180,7 @@ export function PhotoModuleView({ attrs, readOnly = false, onChange, onOpenAlbum
   return (
     <div data-photo-module-view="" className="not-prose my-3">
       <ModuleFrame
-        icon={<LayoutGrid />}
+        icon={<LayoutGrid className="size-3" />}
         title={t('photoModule.title')}
         summary={range ?? undefined}
         headerExtra={source}
@@ -189,7 +189,7 @@ export function PhotoModuleView({ attrs, readOnly = false, onChange, onOpenAlbum
         ) : undefined}
       >
         {editable && newPhotos.length > 0 && (
-          <div className="mb-2 flex h-8 items-center justify-between rounded-md bg-muted/50 px-3 text-xs text-muted-foreground">
+          <div className="mb-2 flex h-8 items-center justify-between rounded-md bg-hover px-3 text-xs text-muted-foreground">
             <span className="truncate">{t('photoModule.newPhotos')}</span>
             <Button variant="outline" size="sm" onClick={addNew}>{t('photoModule.addNew')}</Button>
           </div>
@@ -197,8 +197,8 @@ export function PhotoModuleView({ attrs, readOnly = false, onChange, onOpenAlbum
         {sections.map(section => (
           <section key={section.key} aria-label={section.name} className="pb-2">
             <div className="flex h-8 items-baseline gap-2 pt-2">
-              <span className="text-[13px] font-semibold">{section.name}</span>
-              {section.meta && <span className="text-[11px] text-muted-foreground tabular-nums">{section.meta}</span>}
+              <span className="text-ui font-semibold">{section.name}</span>
+              {section.meta && <span className="text-meta text-muted-foreground tabular-nums">{section.meta}</span>}
             </div>
             <div className="grid grid-cols-[repeat(auto-fill,minmax(96px,1fr))] gap-1">
               {section.ids.map((id, i) => {
@@ -207,7 +207,7 @@ export function PhotoModuleView({ attrs, readOnly = false, onChange, onOpenAlbum
                   return albumPhotos ? (
                     <div key={`${id}:${i}`} data-photo-missing="" className="flex aspect-square flex-col items-center justify-center gap-1 rounded-sm bg-muted text-muted-foreground">
                       <ImageOff aria-hidden="true" className="size-3" />
-                      <span className="text-[11px]">{t('photoModule.photoDeleted')}</span>
+                      <span className="text-meta">{t('photoModule.photoDeleted')}</span>
                     </div>
                   ) : <div key={`${id}:${i}`} aria-hidden="true" className="aspect-square rounded-sm bg-muted" />;
                 }

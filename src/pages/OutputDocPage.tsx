@@ -199,13 +199,13 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
             if (e.key === 'Escape') { setTitle(outputTitle(rel)); titleInput.current?.blur(); }
           }}
           title={t('outputDoc.titleHint')}
-          className="flex-1 min-w-0 h-7 px-1.5 rounded-md bg-transparent text-[13px] font-semibold outline-none hover:bg-muted focus:bg-muted transition-colors"
+          className="flex-1 min-w-0 h-7 px-1.5 rounded-md bg-transparent text-ui font-semibold outline-none hover:bg-muted focus:bg-muted transition-colors"
         />
         <span
           title={t('outputDoc.autoSaveHint')}
           className={cn(
-            'shrink-0 text-[11px] tabular-nums transition-colors',
-            saveState === 'error' ? 'text-danger' : 'text-muted-foreground/70',
+            'shrink-0 text-meta tabular-nums transition-colors',
+            saveState === 'error' ? 'text-destructive' : 'text-fg-4',
           )}
         >
           {t(SAVE_LABEL[saveState])}
@@ -216,7 +216,7 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
         {loading ? (
           <div className="relative h-full"><LoadingVeil label={t('common.loading')} /></div>
         ) : error ? (
-          <div className="h-full flex items-center justify-center text-[13px] text-muted-foreground">{error}</div>
+          <div className="h-full flex items-center justify-center text-ui text-muted-foreground">{error}</div>
         ) : page ? (
           // 标题与保存状态都在上面那条顶栏里，外壳的页头整块不要（header 给 null）
           <WikiPageShell

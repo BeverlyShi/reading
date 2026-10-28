@@ -8,8 +8,8 @@
 /** card / note / excerpt 三种块各自的外观 */
 export const BLOCK_CLASS: Record<string, string> = {
   card: 'rounded-xl border border-border bg-card px-3.5 py-3 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0',
-  note: 'my-3 rounded-r-lg border-l-2 border-primary/60 bg-muted/40 px-3.5 py-2.5 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0',
-  excerpt: 'my-3 border-l-2 border-border pl-3.5 font-serif italic text-foreground/75 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0',
+  note: 'my-3 rounded-r-lg border-l-2 border-primary/60 bg-hover px-3.5 py-2.5 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0',
+  excerpt: 'my-3 border-l-2 border-border pl-3.5 font-serif italic text-fg-2 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0',
 };
 
 /** grid 列数 → 列类。窄屏（<640px）一律退化单列，720px 正文里两三列并排已经很挤 */

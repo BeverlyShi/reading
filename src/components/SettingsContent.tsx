@@ -36,7 +36,7 @@ export function SettingsContent({
   return (
     <>
       {/* Header */}
-      <div className="flex items-center justify-between px-4 py-3 border-b border-border/40 shrink-0">
+      <div className="flex items-center justify-between px-4 py-3 border-b border-border-soft shrink-0">
         <span className="text-sm font-semibold">{t('title')}</span>
         <SheetClose render={
           <Button variant="ghost" size="icon" className="h-7 w-7" />
@@ -49,7 +49,7 @@ export function SettingsContent({
 
         {/* Font family */}
         <div>
-          <p className="text-[10px] uppercase tracking-widest text-muted-foreground mb-2">{t('font')}</p>
+          <p className="text-meta text-muted-foreground mb-2">{t('font')}</p>
           <div className="grid grid-cols-2 gap-1.5">
             {READER_FONTS.map(f => (
               <button
@@ -57,10 +57,10 @@ export function SettingsContent({
                 style={{ fontFamily: f.value }}
                 onClick={() => onFontFamily(f.value)}
                 className={cn(
-                  'h-9 px-3 rounded-lg text-[13px] border transition-all text-left truncate',
+                  'h-8 px-3 rounded-md text-ui border transition-all text-left truncate',
                   fontFamily === f.value
                     ? 'border-primary/50 bg-primary/8 text-primary'
-                    : 'border-border/40 bg-muted/30 hover:bg-muted/60 text-foreground/80'
+                    : 'border-border-soft bg-hover hover:bg-hover text-fg-2'
                 )}
               >
                 {f.label}
@@ -73,17 +73,17 @@ export function SettingsContent({
 
         {/* Font size */}
         <div>
-          <p className="text-[10px] uppercase tracking-widest text-muted-foreground mb-2">{t('fontSize')}</p>
+          <p className="text-meta text-muted-foreground mb-2">{t('fontSize')}</p>
           <div className="flex gap-1">
             {READER_FONT_SIZES.map(size => (
               <button
                 key={size}
                 onClick={() => onFontSize(size)}
                 className={cn(
-                  'flex-1 h-7 rounded-md text-[11px] transition-all',
+                  'flex-1 h-7 rounded-md text-meta transition-all',
                   fontSize === size
                     ? 'bg-primary text-primary-foreground'
-                    : 'bg-muted/30 hover:bg-muted/60 text-foreground/70'
+                    : 'bg-hover hover:bg-hover text-fg-2'
                 )}
               >
                 {size}
@@ -96,21 +96,21 @@ export function SettingsContent({
 
         {/* DeepSeek API Key */}
         <div>
-          <p className="text-[10px] uppercase tracking-widest text-muted-foreground mb-2">{t('translationKey')}</p>
+          <p className="text-meta text-muted-foreground mb-2">{t('translationKey')}</p>
           <div className="flex gap-1.5">
             <Input
               type="password"
               placeholder="sk-..."
               value={apiKeyDraft}
               onChange={e => onApiKeyDraft(e.target.value)}
-              className="h-7 text-[11px] flex-1"
+              className="h-7 text-meta flex-1"
             />
             <button
               onClick={() => {
                 onSaveApiKey();
                 toast.success(t('apiKeySaved'));
               }}
-              className="h-7 px-2 rounded-md text-[11px] shrink-0 bg-primary text-primary-foreground"
+              className="h-7 px-2 rounded-md text-meta shrink-0 bg-primary text-primary-foreground"
             >
               {t('common:save')}
             </button>
@@ -121,14 +121,14 @@ export function SettingsContent({
 
         {/* 硅基流动 API Key（向量检索与精排） */}
         <div>
-          <p className="text-[10px] uppercase tracking-widest text-muted-foreground mb-2">{t('semanticSearchKey')}</p>
+          <p className="text-meta text-muted-foreground mb-2">{t('semanticSearchKey')}</p>
           <div className="flex gap-1.5">
             <Input
               type="password"
               placeholder={t('siliconflowPlaceholder')}
               value={proxyTokenDraft}
               onChange={e => onProxyTokenDraft(e.target.value)}
-              className="h-7 text-[11px] flex-1"
+              className="h-7 text-meta flex-1"
             />
             <button
               aria-label={t('saveSiliconflowKey')}
@@ -140,7 +140,7 @@ export function SettingsContent({
                   toast.error(t('common:saveFailedSeeConsole'));
                 }
               }}
-              className="h-7 px-2 rounded-md text-[11px] shrink-0 bg-primary text-primary-foreground"
+              className="h-7 px-2 rounded-md text-meta shrink-0 bg-primary text-primary-foreground"
             >
               {t('common:save')}
             </button>

@@ -238,7 +238,7 @@ const StreamRow = memo(function StreamRow({
       data-feed-item={item.id}
       data-selected={isSelected || undefined}
       className={cn(
-        'group relative flex gap-2.5 rounded-[10px] border-b border-border/60 py-3.5 pr-2.5 pl-1 transition-colors hover:bg-muted/40',
+        'group relative flex gap-2.5 rounded-lg border-b border-border-soft py-3.5 pr-2.5 pl-1 transition-colors hover:bg-hover',
         isSelected && 'bg-primary/5 hover:bg-primary/6',
       )}
     >
@@ -264,24 +264,24 @@ const StreamRow = memo(function StreamRow({
           <button
             type="button"
             onClick={() => onOpenItem(item.id)}
-            className="block max-w-full rounded-sm text-left text-[13px] leading-5 font-semibold text-foreground underline-offset-[3px] outline-hidden decoration-border hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+            className="block max-w-full rounded-sm text-left text-ui leading-5 font-semibold text-foreground underline-offset-[3px] outline-hidden decoration-border hover:underline focus-visible:ring-2 focus-visible:ring-ring"
           >
             <span className="line-clamp-2">{item.title}</span>
           </button>
         </div>
         {item.summary && (
-          <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+          <p className="mt-1 line-clamp-2 text-xs leading-prose text-muted-foreground">
             {item.summary}
           </p>
         )}
-        <div className="mt-2 flex items-center gap-1.5 overflow-hidden text-[11px] whitespace-nowrap text-muted-foreground">
+        <div className="mt-2 flex items-center gap-1.5 overflow-hidden text-meta whitespace-nowrap text-muted-foreground">
           <button
             type="button"
             title={t('stream.onlyThisFeed')}
             onClick={() => onFocusFeed(item.feedId)}
-            className="inline-flex min-w-0 items-center gap-1.5 rounded-sm text-foreground/70 underline-offset-2 outline-hidden hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex min-w-0 items-center gap-1.5 rounded-sm text-fg-2 underline-offset-2 outline-hidden hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <FeedAvatar feed={feed} className="size-4 rounded-sm text-[10px]" />
+            <FeedAvatar feed={feed} className="size-4 rounded-sm text-tiny" />
             <span className="min-w-0 truncate">{feed?.title ?? t('reader.unknownSource')}</span>
           </button>
           {topic !== null && <><Sep /><span>{topic}</span></>}
@@ -332,7 +332,7 @@ const StreamRow = memo(function StreamRow({
             onClick={() => void onSetStatus([item.id], unseen ? 'seen' : 'unseen')}
             className={ICON_BTN}
           >
-            {unseen ? <Eye /> : <EyeOff />}
+            {unseen ? <Eye className="size-3" /> : <EyeOff className="size-3" />}
           </button>
         )}
         <button
@@ -342,7 +342,7 @@ const StreamRow = memo(function StreamRow({
           onClick={() => void deleteItems([item.id])}
           className={cn(ICON_BTN, 'hover:bg-destructive/8 hover:text-destructive')}
         >
-          <Trash2 />
+          <Trash2 className="size-3" />
         </button>
       </div>
     </li>

@@ -32,7 +32,7 @@ export function ReaderPage(props: {
   if (vm.bookMissing) {
     return (
       <div className="flex h-full items-center justify-center bg-background">
-        <span className="text-muted-foreground text-[13px]">{t('page.bookMissing')}</span>
+        <span className="text-muted-foreground text-ui">{t('page.bookMissing')}</span>
       </div>
     );
   }
@@ -45,8 +45,8 @@ export function ReaderPage(props: {
     return (
       <div className="flex h-full items-center justify-center bg-background">
         <div className="text-center space-y-2">
-          <p className="text-[13px] text-muted-foreground">{t('page.cannotOpen')}</p>
-          <p className="text-[11px] text-muted-foreground/60">{t('page.browserPreviewHint')}</p>
+          <p className="text-ui text-muted-foreground">{t('page.cannotOpen')}</p>
+          <p className="text-meta text-fg-4">{t('page.browserPreviewHint')}</p>
         </div>
       </div>
     );

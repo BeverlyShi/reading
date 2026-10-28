@@ -38,9 +38,9 @@ import type { Feed, FeedFolder } from '@/services/feed/types';
 /** 虚线筛选按钮（.fbtn） */
 export const FILTER_BTN = 'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-dashed border-border bg-background px-2.5 text-xs outline-hidden transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-muted';
 /** 按钮里竖线后面的灰底徽标（.bdg） */
-export const BADGE = 'rounded-sm bg-muted px-1.5 py-0.5 text-[11px] font-normal text-foreground';
+export const BADGE = 'rounded-sm bg-muted px-1.5 py-0.5 text-meta font-normal text-foreground';
 /** 有未看的红点（与侧栏同一颗） */
-const UNSEEN_DOT = 'size-1.5 shrink-0 rounded-full bg-red-500';
+const UNSEEN_DOT = 'size-1.5 shrink-0 rounded-full bg-unread';
 /** 弹层里的一行选项（.opt） */
 export const OPTION = 'flex h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-xs whitespace-nowrap hover:bg-muted';
 
@@ -144,7 +144,7 @@ function TimeFilter({ time, itemDays, onChange }: {
           formatters={{ formatCaption, formatWeekdayName }}
           components={{ DayButton: DotDayButton }}
           className="[--cell-size:--spacing(8)]"
-          classNames={{ weekday: 'flex-1 text-[11px] font-normal text-muted-foreground select-none' }}
+          classNames={{ weekday: 'flex-1 text-meta font-normal text-muted-foreground select-none' }}
         />
         <div className="-mx-1 -mb-1 flex flex-wrap gap-1.5 border-t border-border p-2">
           {PRESETS.map(option => (
@@ -154,7 +154,7 @@ function TimeFilter({ time, itemDays, onChange }: {
               aria-pressed={preset === option}
               onClick={() => { setPending(null); onChange(option); setOpen(false); }}
               className={cn(
-                'h-6 rounded-md border px-2.5 text-[11px] whitespace-nowrap transition-colors',
+                'h-6 rounded-md border px-2.5 text-meta whitespace-nowrap transition-colors',
                 preset === option
                   ? 'border-primary bg-primary/6 text-primary'
                   : 'border-border bg-background hover:bg-muted',
@@ -286,7 +286,7 @@ function FeedOption({ feed, selected, unseen, onChange }: {
           checked={on}
           onCheckedChange={() => onChange(on ? selected.filter(id => id !== feed.id) : [...selected, feed.id])}
         />
-        <FeedAvatar feed={feed} className="size-[18px] rounded-sm text-[10px]" />
+        <FeedAvatar feed={feed} className="size-[18px] rounded-sm text-tiny" />
         <span className="min-w-0 flex-1 truncate">{feed.title}</span>
       </label>
       {unseen.has(feed.id) && <span role="img" aria-label={t('filter.feedHasUnseen', { name: feed.title })} className={UNSEEN_DOT} />}

@@ -43,7 +43,7 @@ export function ResizeOverlay({ isResizing, style: s }: ResizeOverlayProps) {
           background: s.pillBg,
           border: `1px solid ${s.pillBorder}`,
           fontSize: '14px',
-          boxShadow: '0 8px 28px rgba(0,0,0,0.12)',
+          boxShadow: 'var(--shadow-float)',
           whiteSpace: 'nowrap',
         }}
       >

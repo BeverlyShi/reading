@@ -175,7 +175,7 @@ export function FindInPage() {
         }}
         className="h-7 min-w-0 flex-1 bg-transparent px-1.5 text-xs outline-none placeholder:text-muted-foreground"
       />
-      <span className={`whitespace-nowrap px-1.5 text-[11px] tabular-nums ${query && !hits.length ? 'text-danger' : 'text-muted-foreground'}`}>
+      <span className={`whitespace-nowrap px-1.5 text-meta tabular-nums ${query && !hits.length ? 'text-destructive' : 'text-muted-foreground'}`}>
         {counter}
       </span>
       <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border" />

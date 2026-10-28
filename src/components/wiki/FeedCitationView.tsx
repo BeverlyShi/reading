@@ -19,7 +19,7 @@ import { useInboxStore } from '@/stores/inboxStore';
 import { openFeedItemTab, useFeedTabRequestStore } from '@/stores/feedTabRequestStore';
 import { useCitationPopover } from './useCitationPopover';
 
-const SELECTED_RING = 'ring-2 ring-primary/40 rounded';
+const SELECTED_RING = 'ring-2 ring-primary/40 rounded-md';
 
 /** 本篇里第几个订阅角标 */
 function useFeedCitationSeq(props: NodeViewProps): number {
@@ -110,9 +110,9 @@ export function FeedCitationView(props: NodeViewProps) {
           onMouseDown={(e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); }}
           onClick={openItem}
           className={cn(
-            'mx-px align-super text-[10px] tabular-nums rounded-sm px-1',
+            'mx-px align-super text-tiny tabular-nums rounded-sm px-1',
             gone
-              ? 'cursor-default bg-muted text-muted-foreground/60'
+              ? 'cursor-default bg-muted text-fg-4'
               : 'cursor-pointer bg-link/10 text-link hover:outline-2 hover:outline hover:outline-link/25 hover:outline-offset-1',
           )}
         >
@@ -125,25 +125,25 @@ export function FeedCitationView(props: NodeViewProps) {
           positionerClassName="data-[anchor-hidden]:hidden"
           className={cn(
             'w-[320px] rounded-lg border border-border bg-background p-2.5 shadow-none backdrop-blur-none',
-            !gone && item && 'cursor-pointer hover:bg-muted/60',
+            !gone && item && 'cursor-pointer hover:bg-hover',
           )}
           // 浮层整块可点：和点角标一样开原文
           onClick={item && !gone ? openItem : undefined}
           onMouseDown={(e: React.MouseEvent) => e.preventDefault()}
         >
           {gone ? (
-            <div className="text-[11px] text-muted-foreground">{t('feedCitation.deleted')}</div>
+            <div className="text-meta text-muted-foreground">{t('feedCitation.deleted')}</div>
           ) : !item ? (
-            <div className="text-[11px] text-muted-foreground">{t('common.loading')}</div>
+            <div className="text-meta text-muted-foreground">{t('common.loading')}</div>
           ) : (
             <>
-              <div className="flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
+              <div className="flex min-w-0 items-center gap-1 text-meta text-muted-foreground">
                 <span className="min-w-0 truncate">{feed?.title ?? t('feedCitation.unknownFeed')}</span>
                 {when && <span className="shrink-0">· {when}</span>}
               </div>
-              <div className="mt-1 text-xs font-semibold leading-[1.45] text-foreground line-clamp-2">{item.title}</div>
+              <div className="mt-1 text-xs font-semibold leading-tight text-foreground line-clamp-2">{item.title}</div>
               {item.summary && (
-                <div className="mt-1 text-[11px] leading-relaxed text-muted-foreground line-clamp-2">{item.summary}</div>
+                <div className="mt-1 text-meta leading-prose text-muted-foreground line-clamp-2">{item.summary}</div>
               )}
             </>
           )}

@@ -171,7 +171,7 @@ function AssignBody({ bookIds, onCancel, onNewTopic, onFinish }: {
           <div className="py-5 text-center text-xs text-muted-foreground">{t('assign.noMatch')}</div>
         ) : groups.map(({ status, pages }) => (
           <div key={status} role="group" aria-label={STATUS_LABEL[status]}>
-            <div className="px-2 pt-1.5 pb-0.5 text-[11px] text-muted-foreground">{STATUS_LABEL[status]}</div>
+            <div className="px-2 pt-1.5 pb-0.5 text-meta text-muted-foreground">{STATUS_LABEL[status]}</div>
             {pages.map(page => option(page.rel, page.title, page.status as QuestionStatus))}
           </div>
         ))}
@@ -210,7 +210,7 @@ export function CheckBox({ on, tone = 'brand' }: { on: boolean; tone?: 'brand' |
     <span
       aria-hidden="true"
       className={cn(
-        'flex size-4 shrink-0 items-center justify-center rounded-[4px] border',
+        'flex size-4 shrink-0 items-center justify-center rounded-xs border',
         tone === 'ink' ? 'text-background' : 'text-primary-foreground',
         on ? (tone === 'ink' ? 'border-foreground bg-foreground' : 'border-primary bg-primary') : 'border-foreground/20 bg-background',
       )}

@@ -77,7 +77,7 @@ export function ModuleFrame({
         </button>
         {headerExtra}
         {collapsed && summary != null && (
-          <span data-module-summary="" className="min-w-0 shrink truncate text-xs text-muted-foreground/70">{summary}</span>
+          <span data-module-summary="" className="min-w-0 shrink truncate text-xs text-fg-4">{summary}</span>
         )}
         {collapsed && collapsedExtra}
         {!collapsed && <div className="min-w-0 flex-1" />}

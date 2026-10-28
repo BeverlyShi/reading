@@ -72,7 +72,7 @@ function BackToTopButton({ scrollRoot, lifted }: { scrollRoot: HTMLElement | nul
       variant="outline"
       onClick={() => scrollRoot.scrollTo({ top: 0, behavior: 'smooth' })}
       className={cn(
-        'absolute left-1/2 z-20 h-7 -translate-x-1/2 rounded-full px-3.5 text-xs text-muted-foreground shadow-[0_12px_32px_rgba(0,0,0,.14)] transition-[bottom]',
+        'absolute left-1/2 z-20 h-7 -translate-x-1/2 rounded-full px-3.5 text-xs text-muted-foreground shadow-float transition-[bottom]',
         // 浮条 bottom-6、高约 42px：上移到它上面再留一点空
         lifted ? 'bottom-20' : 'bottom-6',
       )}
@@ -232,7 +232,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onImportUrl, onOp
     const isAll = scope.kind === 'all';
 
     const emptyState = (text: string, action: string, onAction: () => void) => (
-      <div className="flex flex-col items-center gap-2.5 border-t border-border/60 px-4 py-14 text-xs text-muted-foreground">
+      <div className="flex flex-col items-center gap-2.5 border-t border-border-soft px-4 py-14 text-xs text-muted-foreground">
         <span>{text}</span>
         <Button variant="outline" className="h-7 px-3 text-xs text-foreground" onClick={onAction}>
           {action}
@@ -242,11 +242,11 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onImportUrl, onOp
 
     // 动态：没筛（默认全部时间）还是空就只说一句；筛光了给「重置筛选」
     const streamEmpty = isDefaultFilters(listFilters) ? (
-      <div className="border-t border-border/60 px-4 py-14 text-center text-xs text-muted-foreground">{t('page.noItems')}</div>
+      <div className="border-t border-border-soft px-4 py-14 text-center text-xs text-muted-foreground">{t('page.noItems')}</div>
     ) : emptyState(t('page.noMatchingItems'), t('discover.resetFilters'), resetFilters);
     // 管理订阅：被筛光了给「重置筛选」；没筛也没有（空主题）就只说一句
     const manageEmpty = isDefaultManageFilters(manageFilters) ? (
-      <div className="border-t border-border/60 px-4 py-14 text-center text-xs text-muted-foreground">{t('page.noFeeds')}</div>
+      <div className="border-t border-border-soft px-4 py-14 text-center text-xs text-muted-foreground">{t('page.noFeeds')}</div>
     ) : emptyState(t('page.noMatchingFeeds'), t('discover.resetFilters'), resetManageFilters);
 
     const sourceOrder = rows.map(row => row.feed.id);
@@ -312,9 +312,9 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onImportUrl, onOp
               ) : !feeds.length ? (
                 <div className="flex flex-col items-start gap-3 px-6 pb-6">
                   <div data-tauri-drag-region="deep" className="flex min-h-9 w-full items-center justify-end gap-1">{manageButton}{refreshButton}</div>
-                  <p className="text-[13px] text-muted-foreground">{t('page.noFeedsYet')}</p>
+                  <p className="text-ui text-muted-foreground">{t('page.noFeedsYet')}</p>
                   <Button variant="outline" size="sm" onClick={() => setAddOpen(true)}>
-                    <Plus className="text-muted-foreground" />{t('filter.addFeed')}
+                    <Plus className="size-3 text-muted-foreground" />{t('filter.addFeed')}
                   </Button>
                 </div>
               ) : (
@@ -393,9 +393,9 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onImportUrl, onOp
 
             {loading && !feeds.length ? <LoadingTable /> : !feeds.length ? (
               <div className="flex flex-col items-start gap-3 py-6">
-                <p className="text-[13px] text-muted-foreground">{t('page.noFeedsYet')}</p>
+                <p className="text-ui text-muted-foreground">{t('page.noFeedsYet')}</p>
                 <Button variant="outline" size="sm" onClick={() => setAddOpen(true)}>
-                  <Plus className="text-muted-foreground" />{t('filter.addFeed')}
+                  <Plus className="size-3 text-muted-foreground" />{t('filter.addFeed')}
                 </Button>
               </div>
             ) : (

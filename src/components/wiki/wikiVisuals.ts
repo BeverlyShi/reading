@@ -6,7 +6,6 @@
  */
 
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
-import type { RelationKind } from '@/services/wiki/localGraph';
 import type { RelationMapNodeType } from '@/services/wiki/relationMapTypes';
 import type { PageReviewState } from '@/services/wiki/reviewEngine';
 import type { WikiPageType } from '@/services/wiki/wikiIndex';
@@ -39,7 +38,7 @@ export const REVIEW_DOT: Record<PageReviewState, string> = {
  * `tile` 是同一颜色的图标色块（12% 淡底 + 主色图标，品牌色按淡底 10%），工作台「最近」等处用；类名写全，Tailwind 才扫得到。
  */
 export const TYPE_META: Record<WikiPageType, { readonly label: string; dot: string; tile: string; square?: boolean }> = {
-  question: { get label() { return i18n.t('page:types.question'); }, dot: 'bg-warning', tile: 'bg-warning/12 text-warning' },
+  question: { get label() { return i18n.t('page:types.question'); }, dot: 'bg-type-topic', tile: 'bg-type-topic/12 text-type-topic' },
   excerpt: { get label() { return i18n.t('page:types.excerpt'); }, dot: 'bg-type-epub', tile: 'bg-type-epub/12 text-type-epub' },
   concept: { get label() { return i18n.t('page:types.concept'); }, dot: 'bg-type-article', tile: 'bg-type-article/12 text-type-article' },
   entity: { get label() { return i18n.t('page:types.entity'); }, dot: 'bg-type-video', tile: 'bg-type-video/12 text-type-video' },
@@ -51,12 +50,6 @@ export function typeDotClass(type: WikiPageType): string {
   const meta = TYPE_META[type];
   return `size-1.5 shrink-0 ${meta.dot} ${meta.square ? 'rounded-[1px]' : 'rounded-full'}`;
 }
-
-/** 正文链接与主题收录同一种线 */
-export const EDGE_STYLE: Record<RelationKind, { stroke: string; width: number; dash?: string }> = {
-  link: { stroke: 'var(--canvas-edge)', width: 1 },
-  includes: { stroke: 'var(--canvas-edge)', width: 1 },
-};
 
 export type MapCategoryKey = 'book' | 'summary' | 'concept' | 'entity' | 'excerpt' | 'question';
 

@@ -109,13 +109,13 @@ export function UpdateDialog({ open, onOpenChange, update, onPostpone }: UpdateD
         </DialogHeader>
 
         {manualUrl && update?.body?.trim() && (
-          <p className="text-[11px] text-muted-foreground">{t('update.manualHint')}</p>
+          <p className="text-meta text-muted-foreground">{t('update.manualHint')}</p>
         )}
 
         {phase === 'downloading' && (
           <div className="space-y-2">
             <Progress value={percent} />
-            <p className="text-[11px] text-muted-foreground tabular-nums">
+            <p className="text-meta text-muted-foreground tabular-nums">
               {total > 0
                 ? t('update.downloadingProgress', { downloaded: formatMB(downloaded), total: formatMB(total) })
                 : t('update.downloadingBytes', { downloaded: formatMB(downloaded) })}
@@ -124,11 +124,11 @@ export function UpdateDialog({ open, onOpenChange, update, onPostpone }: UpdateD
         )}
 
         {phase === 'installed' && (
-          <p className="text-[11px] text-muted-foreground">{t('update.installed')}</p>
+          <p className="text-meta text-muted-foreground">{t('update.installed')}</p>
         )}
 
         {phase === 'error' && (
-          <p className="text-[11px] text-destructive">{t('update.failed', { message: errorMessage || t('update.unknownError') })}</p>
+          <p className="text-meta text-destructive">{t('update.failed', { message: errorMessage || t('update.unknownError') })}</p>
         )}
 
         <DialogFooter>

@@ -202,7 +202,7 @@ export function TopicMaterialsTable(props: TopicMaterialsTableProps) {
         type="button"
         onClick={() => toggleSort(key)}
         className={cn(
-          '-ml-1 flex h-[22px] items-center gap-1 rounded px-1 hover:bg-muted hover:text-foreground',
+          '-ml-1 flex h-[22px] items-center gap-1 rounded-sm px-1 hover:bg-muted hover:text-foreground',
           on ? 'text-foreground' : 'text-muted-foreground',
         )}
       >
@@ -252,7 +252,7 @@ export function TopicMaterialsTable(props: TopicMaterialsTableProps) {
 
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto pb-[110px]">
         <div role="table" aria-label={t('topicTable.label')}>
-          <div role="row" className="sticky top-0 z-10 flex h-8 items-center gap-3 border-b border-border bg-background px-6 text-[11px] text-muted-foreground">
+          <div role="row" className="sticky top-0 z-10 flex h-8 items-center gap-3 border-b border-border bg-background px-6 text-meta text-muted-foreground">
             <button
               type="button"
               role="checkbox"
@@ -285,8 +285,8 @@ export function TopicMaterialsTable(props: TopicMaterialsTableProps) {
                 data-selected={on || undefined}
                 onClick={() => { if (target) onOpen(target); }}
                 className={cn(
-                  'group flex h-10 cursor-pointer items-center gap-3 border-b border-border/60 px-6',
-                  on ? 'bg-muted' : 'hover:bg-muted/40',
+                  'group flex h-10 cursor-pointer items-center gap-3 border-b border-border-soft px-6',
+                  on ? 'bg-muted' : 'hover:bg-hover',
                 )}
               >
                 <button
@@ -310,15 +310,15 @@ export function TopicMaterialsTable(props: TopicMaterialsTableProps) {
                         <span className={typeDotClass(item.type as WikiPageType)} />
                       </span>
                     )}
-                  <span title={item.title} className="min-w-0 truncate text-[13px]">{item.title}</span>
+                  <span title={item.title} className="min-w-0 truncate text-ui">{item.title}</span>
                 </div>
                 <div role="cell" className={cn(COL_TYPE, 'truncate text-xs text-muted-foreground')}>
                   {item.book ? FORMAT_NAME[item.book.format] : mapCategoryOf(item.type).label}
                 </div>
-                <div role="cell" className={cn(COL_DATE, 'text-[11px] text-muted-foreground tabular-nums')}>
+                <div role="cell" className={cn(COL_DATE, 'text-meta text-muted-foreground tabular-nums')}>
                   {formatMonthDayFromMs(item.addedAt) ?? ''}
                 </div>
-                <div role="cell" className={cn(COL_DATE, 'text-[11px] text-muted-foreground tabular-nums')}>
+                <div role="cell" className={cn(COL_DATE, 'text-meta text-muted-foreground tabular-nums')}>
                   {formatMonthDayFromMs(item.editedAt) ?? ''}
                 </div>
               </div>
@@ -326,7 +326,7 @@ export function TopicMaterialsTable(props: TopicMaterialsTableProps) {
           })}
           {hasMore && <div ref={sentinelRef} data-testid="topic-table-sentinel" aria-hidden="true" className="h-px" />}
           {!hasMore && rows.length > TOPIC_TABLE_PAGE && (
-            <div className="py-4 text-center text-[11px] text-muted-foreground">{t('topicTable.noMore')}</div>
+            <div className="py-4 text-center text-meta text-muted-foreground">{t('topicTable.noMore')}</div>
           )}
         </div>
       </div>
@@ -335,7 +335,7 @@ export function TopicMaterialsTable(props: TopicMaterialsTableProps) {
         <div
           role="toolbar"
           aria-label={t('topicTable.bulkActions')}
-          className="absolute bottom-6 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 rounded-xl border border-border bg-background p-1.5 shadow-[0_8px_28px_rgba(0,0,0,.12)] duration-200 animate-in fade-in-0 slide-in-from-bottom-2"
+          className="absolute bottom-6 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 rounded-xl border border-border bg-background p-1.5 shadow-[0_8px_28px_rgba(0,0,0,.12)] duration-300 animate-in fade-in-0 slide-in-from-bottom-2"
         >
           {canMove && (
             <DropdownMenu open={moving} onOpenChange={setMoving}>

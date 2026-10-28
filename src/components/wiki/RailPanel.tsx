@@ -70,7 +70,7 @@ export function RailPanel({ tier, page, isMain, index, aside, onOpenPage, onGrap
 
   if (tier === 'full') {
     return (
-      <aside className={cn('w-[400px] shrink-0 h-full overflow-y-auto border-l border-border px-4 py-5 space-y-4 transition-[width] duration-200', className)}>
+      <aside className={cn('w-[400px] shrink-0 h-full overflow-y-auto border-l border-border px-4 py-5 space-y-4 transition-[width] duration-300', className)}>
         {graphBody()}
       </aside>
     );
@@ -81,7 +81,7 @@ export function RailPanel({ tier, page, isMain, index, aside, onOpenPage, onGrap
   return (
     <aside
       className={cn(
-        'w-[240px] shrink-0 h-full relative border-l border-border transition-[width] duration-200',
+        'w-[240px] shrink-0 h-full relative border-l border-border transition-[width] duration-300',
         className,
       )}
     >
@@ -126,19 +126,19 @@ export function PageBrief({ page, index, onOpenPage }: {
       {page.type === 'question' && (
         <div className="flex items-center gap-2">
           <span className={`size-1.5 rounded-full ${STATUS_DOT[page.status]}`} />
-          <span className="text-[11px] text-muted-foreground">{STATUS_LABEL[page.status]}</span>
+          <span className="text-meta text-muted-foreground">{STATUS_LABEL[page.status]}</span>
         </div>
       )}
       {concepts.length > 0 && (
         <div>
-          <div className="text-[11px] text-muted-foreground mb-2">{t('relatedConcepts')}</div>
+          <div className="text-meta text-muted-foreground mb-2">{t('relatedConcepts')}</div>
           <div className="flex flex-wrap gap-1.5">
             {concepts.map(c => (
               <button
                 key={c.rel}
                 onClick={() => onOpenPage(c.rel)}
                 title={c.rel}
-                className="h-6 px-2 rounded-full bg-muted text-[11px] text-foreground/80 hover:bg-muted/70 transition-colors"
+                className="h-6 px-2 rounded-full bg-muted text-meta text-fg-2 hover:bg-muted transition-colors"
               >
                 {c.title}
               </button>

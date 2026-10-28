@@ -114,13 +114,13 @@ function TopicChip({ page, onOpen }: { page: WikiPage; onOpen: () => void }) {
       type="button"
       title={t('todo.openTopic', { title: page.title })}
       onClick={onOpen}
-      className="inline-flex h-6 max-w-[260px] min-w-0 flex-[0_1_auto] items-center gap-1.5 rounded-full bg-muted px-2.5 text-[11px] text-muted-foreground outline-hidden hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring"
+      className="inline-flex h-6 max-w-[260px] min-w-0 flex-[0_1_auto] items-center gap-1.5 rounded-full bg-muted px-2.5 text-meta text-muted-foreground outline-hidden hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring"
     >
       <span aria-hidden="true" className={cn('size-1.5 shrink-0 rounded-full', STATUS_DOT[status])} />
       <span className="shrink-0">{STATUS_LABEL[status]}</span>
-      <span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
+      <span aria-hidden="true" className="shrink-0 text-fg-5">·</span>
       <span className="min-w-0 truncate text-foreground">{page.title}</span>
-      <ChevronRight aria-hidden="true" className="size-2.5 shrink-0 text-muted-foreground/70" />
+      <ChevronRight aria-hidden="true" className="size-2.5 shrink-0 text-fg-4" />
     </button>
   );
 }
@@ -141,18 +141,18 @@ function OpenRow({ item, topic, onToggle, onStart, onLink, onUnlink, onRemove, o
   const linked = item.link !== null;
 
   return (
-    <li className="group/todo flex min-h-11 items-center gap-2.5 border-b border-border/50 px-3.5 py-1.5 hover:bg-black/[0.025]">
+    <li className="group/todo flex min-h-11 items-center gap-2.5 border-b border-border-soft px-3.5 py-1.5 hover:bg-hover">
       <button
         type="button"
         aria-label={t('todo.markDone', { text: item.text })}
         onClick={onToggle}
-        className="size-4 shrink-0 rounded-[5px] border-[1.5px] border-foreground/25 bg-background outline-hidden hover:border-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        className="size-4 shrink-0 rounded-xs border-[1.5px] border-foreground/25 bg-background outline-hidden hover:border-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
       />
       <span title={item.text} className="min-w-0 flex-[1_1_auto] truncate text-xs leading-normal">{item.text}</span>
 
       {topic && <TopicChip page={topic} onOpen={() => onOpenTopic(topic.rel)} />}
       {linked && !topic && (
-        <span className="inline-flex h-6 shrink-0 items-center rounded-full bg-muted px-2.5 text-[11px] text-muted-foreground">{t('todo.topicDeleted')}</span>
+        <span className="inline-flex h-6 shrink-0 items-center rounded-full bg-muted px-2.5 text-meta text-muted-foreground">{t('todo.topicDeleted')}</span>
       )}
 
       <div className={cn(ROW_ACTIONS, !menuOpen && HOVER_ONLY)}>
@@ -213,12 +213,12 @@ function DoneRow({ item, onToggle }: { item: TodoItem; onToggle: () => void }) {
         type="button"
         aria-label={t('todo.markUndone', { text: item.text })}
         onClick={onToggle}
-        className="flex size-4 shrink-0 items-center justify-center rounded-[5px] bg-muted-foreground/70 text-background outline-hidden hover:bg-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        className="flex size-4 shrink-0 items-center justify-center rounded-xs bg-fg-4 text-background outline-hidden hover:bg-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
       >
         <Check aria-hidden="true" className="size-2.5" />
       </button>
       <span title={item.text} className="min-w-0 flex-[1_1_auto] truncate text-xs text-muted-foreground line-through">{item.text}</span>
-      <span className="shrink-0 text-[11px] text-muted-foreground">
+      <span className="shrink-0 text-meta text-muted-foreground">
         {item.doneDate ? t('todo.doneWithDate', { how, date: formatDoneDate(item.doneDate) }) : how}
       </span>
     </li>
@@ -237,7 +237,7 @@ function AddRow({ empty, onAdd }: { empty: boolean; onAdd: (text: string) => voi
     setDraft('');
   };
   return (
-    <label className="flex h-11 cursor-text items-center gap-2.5 border-b border-border/70 px-3.5 text-muted-foreground focus-within:bg-sidebar">
+    <label className="flex h-11 cursor-text items-center gap-2.5 border-b border-border-soft px-3.5 text-muted-foreground focus-within:bg-sidebar">
       <Plus aria-hidden="true" className="size-3.5 shrink-0" />
       <input
         aria-label={t('todo.newLabel')}
@@ -245,9 +245,9 @@ function AddRow({ empty, onAdd }: { empty: boolean; onAdd: (text: string) => voi
         onChange={event => setDraft(event.target.value)}
         onKeyDown={onKeyDown}
         placeholder={empty ? t('todo.placeholderEmpty') : t('todo.placeholder')}
-        className="h-10 min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/70"
+        className="h-10 min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-fg-4"
       />
-      {draft.trim() && <span aria-hidden="true" className="shrink-0 text-[11px] text-muted-foreground/70">{t('todo.enter')}</span>}
+      {draft.trim() && <span aria-hidden="true" className="shrink-0 text-meta text-fg-4">{t('todo.enter')}</span>}
     </label>
   );
 }
@@ -360,8 +360,8 @@ export function TodoSection({ onOpenTopic }: {
   if (status === 'unavailable') {
     body = (
       <div className="flex flex-col items-start gap-2.5 px-4 pt-5 pb-[22px]">
-        <p className="text-xs leading-relaxed">{t('todo.chooseRootFirst')}</p>
-        <p className="text-[11px] leading-relaxed text-muted-foreground">{t('todo.chooseRootHint', { file: TODO_FILE_REL })}</p>
+        <p className="text-xs leading-prose">{t('todo.chooseRootFirst')}</p>
+        <p className="text-meta leading-prose text-muted-foreground">{t('todo.chooseRootHint', { file: TODO_FILE_REL })}</p>
         <button
           type="button"
           onClick={() => { void chooseRoot().catch(e => toast.error(messageOf(e, t('todo.chooseRootFailed')))); }}
@@ -375,12 +375,12 @@ export function TodoSection({ onOpenTopic }: {
   } else if (status === 'error') {
     body = (
       <div role="alert" className="flex flex-col items-start gap-2.5 px-4 pt-5 pb-[22px]">
-        <p className="text-xs leading-relaxed">{error ?? t('todo.loadFailedShort')}</p>
-        <p className="text-[11px] leading-relaxed text-muted-foreground">{t('todo.loadFailedHint')}</p>
+        <p className="text-xs leading-prose">{error ?? t('todo.loadFailedShort')}</p>
+        <p className="text-meta leading-prose text-muted-foreground">{t('todo.loadFailedHint')}</p>
         <button
           type="button"
           onClick={() => void useTodoStore.getState().reload()}
-          className="mt-0.5 inline-flex h-7 items-center rounded-md px-2.5 text-[11px] text-foreground/70 hover:bg-muted hover:text-foreground"
+          className="mt-0.5 inline-flex h-7 items-center rounded-md px-2.5 text-meta text-fg-2 hover:bg-muted hover:text-foreground"
         >
           {t('todo.retry')}
         </button>
@@ -393,8 +393,8 @@ export function TodoSection({ onOpenTopic }: {
         <AddRow empty={empty} onAdd={add} />
         {empty && (
           <div className="flex flex-col gap-1.5 px-4 pt-5 pb-[22px]">
-            <p className="text-xs leading-relaxed">{t('todo.emptyTitle')}</p>
-            <p className="text-[11px] leading-relaxed text-muted-foreground">
+            <p className="text-xs leading-prose">{t('todo.emptyTitle')}</p>
+            <p className="text-meta leading-prose text-muted-foreground">
               {t('todo.emptyHint')}
             </p>
           </div>
@@ -422,7 +422,7 @@ export function TodoSection({ onOpenTopic }: {
               type="button"
               aria-expanded={doneOpen}
               onClick={toggleDoneOpen}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md text-[11px] text-muted-foreground outline-hidden hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md text-meta text-muted-foreground outline-hidden hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               {doneOpen ? <ChevronDown aria-hidden="true" className="size-3" /> : <ChevronRight aria-hidden="true" className="size-3" />}
               {t('todo.done')}
@@ -443,7 +443,7 @@ export function TodoSection({ onOpenTopic }: {
       <div className="flex h-6 items-center gap-2">
         <h2 id="workbench-todo-heading" className="text-sm font-semibold">{t('todo.title')}</h2>
       </div>
-      <div className="overflow-hidden rounded-[14px] border border-border bg-card shadow-[0_1px_2px_rgba(0,0,0,.04)]">
+      <div className="overflow-hidden rounded-xl border border-border bg-card shadow-card">
         {body}
       </div>
 

@@ -129,13 +129,13 @@ export function InteractiveModuleFrame({ html, format = 'html', code = '', title
 
   return (
     <div className="relative">
-      {loading && <div className="px-3 py-2 text-[11px] text-muted-foreground" role="status">{t('module.loading')}</div>}
-      {error && <div className="flex items-start gap-2 px-3 py-2 text-[11px] text-destructive" role="alert">
+      {loading && <div className="px-3 py-2 text-meta text-muted-foreground" role="status">{t('module.loading')}</div>}
+      {error && <div className="flex items-start gap-2 px-3 py-2 text-meta text-destructive" role="alert">
         <span className="min-w-0 flex-1 break-words">{error}</span>
         <button type="button" className="shrink-0 underline" onClick={() => setRevision(value => value + 1)}>{t('module.reload')}</button>
       </div>}
       <iframe ref={frame} title={title} sandbox="allow-scripts" referrerPolicy="no-referrer"
-        className="block w-full border-0 bg-white" style={{ height }} />
+        className="block w-full border-0 bg-background" style={{ height }} />
     </div>
   );
 }

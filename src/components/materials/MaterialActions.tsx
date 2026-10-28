@@ -14,7 +14,7 @@ import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
 
 /** .btn.sm.ghost */
-export const BTN_SM_GHOST = 'h-7 rounded-md px-2.5 text-xs text-foreground/70 hover:bg-muted hover:text-foreground';
+export const BTN_SM_GHOST = 'h-7 rounded-md px-2.5 text-xs text-fg-2 hover:bg-muted hover:text-foreground';
 /** .btn.sm.quiet */
 export const BTN_SM_QUIET = 'h-7 gap-1.5 rounded-md bg-primary/10 px-2.5 text-xs text-primary hover:bg-primary/16 hover:text-primary';
 

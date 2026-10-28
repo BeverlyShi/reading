@@ -39,7 +39,7 @@ export function TopicWorkspaceHeader({ focus, onOpenTopicsRoot }: {
           >
             <Maximize2 className="size-3" />
           </button>
-          <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground/70">{t('header.escToExit')}</span>
+          <span className="shrink-0 whitespace-nowrap text-xs text-fg-4">{t('header.escToExit')}</span>
         </>
       ) : (
         <button

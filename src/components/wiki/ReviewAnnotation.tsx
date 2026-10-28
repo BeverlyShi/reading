@@ -52,12 +52,12 @@ export function ReviewNoteCard({ change, busy, active, onActivate, onAccept, onR
     <div
       data-review-card={change.id}
       className={cn(
-        'rounded-[10px] border bg-background px-3 pt-1.5 pb-2.5 shadow-xs transition-[border-color,box-shadow]',
-        active ? 'border-[var(--review-line)] shadow-[0_2px_12px_rgba(127,163,236,0.22)]' : 'border-border',
+        'rounded-lg border bg-background px-3 pt-1.5 pb-2.5 shadow-xs transition-[border-color,box-shadow]',
+        active ? 'border-[var(--review-line)] shadow-raise' : 'border-border',
       )}
     >
       <div className="-mr-1.5 flex items-center gap-2">
-        <span className="flex flex-1 items-center gap-1.5 text-[11px] font-semibold text-foreground/80">
+        <span className="flex flex-1 items-center gap-1.5 text-meta font-semibold text-fg-2">
           <Sparkle aria-hidden="true" className="size-3 text-review" />
           {t(`review.note.${change.kind}`)}
         </span>
@@ -67,7 +67,7 @@ export function ReviewNoteCard({ change, busy, active, onActivate, onAccept, onR
           disabled={busy}
           aria-label={t('review.keep')}
           title={t('review.keep')}
-          className={cn(ICON_BTN, 'text-foreground/70 hover:bg-review-soft hover:text-foreground')}
+          className={cn(ICON_BTN, 'text-fg-2 hover:bg-review-soft hover:text-foreground')}
         >
           <Check className="size-3.5" />
         </button>
@@ -86,7 +86,7 @@ export function ReviewNoteCard({ change, busy, active, onActivate, onAccept, onR
         type="button"
         onClick={onActivate}
         aria-pressed={active}
-        className="mt-0.5 line-clamp-2 block w-full text-left text-[11px] leading-relaxed break-words text-muted-foreground outline-hidden"
+        className="mt-0.5 line-clamp-2 block w-full text-left text-meta leading-prose break-words text-muted-foreground outline-hidden"
       >
         {gist === null ? t('review.formatUpdated') : (
           <>
@@ -116,10 +116,10 @@ export function ReviewNotesHead({ busy, onAcceptAll, onRevertAll, onCollapse, ba
   bar?: boolean;
 }) {
   const { t } = useTranslation('editor');
-  const link = 'shrink-0 text-[11px] transition-colors hover:underline disabled:opacity-50';
+  const link = 'shrink-0 text-meta transition-colors hover:underline disabled:opacity-50';
   return (
     <div className={cn('flex flex-wrap items-center gap-x-3 gap-y-1', bar && 'mb-5 rounded-lg bg-review-soft/70 px-3 py-2')}>
-      <span className={cn('flex items-center gap-1.5 text-[11px] font-semibold text-foreground', bar ? 'mr-auto' : 'basis-full')}>
+      <span className={cn('flex items-center gap-1.5 text-meta font-semibold text-foreground', bar ? 'mr-auto' : 'basis-full')}>
         <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-review" />
         {t('review.dirty')}
       </span>
@@ -155,7 +155,7 @@ export function ReviewDirtyBar({ open, onToggle, busy, onAcceptAll }: {
   const { t } = useTranslation('editor');
   if (open) return null;
   return (
-    <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+    <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-meta">
       <span className="flex items-center gap-1.5 text-foreground">
         <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-review" />
         {t('review.dirty')}

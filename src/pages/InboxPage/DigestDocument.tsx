@@ -243,13 +243,13 @@ export function DigestDocument({
     content = (
       <>
         <div className={DOC_META}>
-          <span data-digest-meta className="text-[11px] text-muted-foreground/80 tabular-nums">
+          <span data-digest-meta className="text-meta text-muted-foreground tabular-nums">
             {t('document.metaLabel')}{generated ? ` · ${t('document.generatedAt', { time: clock(generated) })}` : ''}{' · '}
-            <span className={cn(saveState === 'error' && 'font-semibold text-danger')}>{status}</span>
+            <span className={cn(saveState === 'error' && 'font-semibold text-destructive')}>{status}</span>
           </span>
         </div>
         {newer && (
-          <p className="-mt-3 mb-5 text-[11px] text-muted-foreground/80">{t('document.newerItems')}</p>
+          <p className="-mt-3 mb-5 text-meta text-muted-foreground">{t('document.newerItems')}</p>
         )}
         {dirty && (
           <ReviewDirtyBar
@@ -299,7 +299,7 @@ export function DigestDocument({
             blockEditor
           />
         </div>
-        <div className="mt-8 border-t border-border/60 pt-3">
+        <div className="mt-8 border-t border-border-soft pt-3">
           <button
             type="button"
             onClick={() => onShowItems(date)}

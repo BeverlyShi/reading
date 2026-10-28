@@ -108,7 +108,7 @@ export function ImageView({ node, selected, editor, getPos, updateAttributes }: 
                 data-drag-handle
                 title={t('media.dragImage')}
                 className={cn(
-                  'absolute -left-7 top-1 flex h-6 w-5 cursor-grab items-center justify-center rounded text-muted-foreground transition-opacity hover:bg-muted',
+                  'absolute -left-7 top-1 flex h-6 w-5 cursor-grab items-center justify-center rounded-sm text-muted-foreground transition-opacity hover:bg-muted',
                   selected ? 'opacity-100' : 'opacity-0 group-hover/image:opacity-100',
                 )}
               >
@@ -116,7 +116,7 @@ export function ImageView({ node, selected, editor, getPos, updateAttributes }: 
               </span>
             )}
             {livePercent != null && (
-              <span className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-black/85 px-2.5 py-1 text-[11px] text-white">
+              <span className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-black/85 px-2.5 py-1 text-meta text-white">
                 {t('media.snapTo', { size: t(`media.size.${nearestImageSize(livePercent)}`) })}
               </span>
             )}

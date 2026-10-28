@@ -21,7 +21,7 @@ export function SingleTabStrip({ title, onClose }: { title: string; onClose: () 
           className={cn(
             // 宽度同 TabStrip 的标签（基准 200，等宽）
             'group relative shrink grow-0 basis-[200px] min-w-[100px] h-[30px] flex items-center gap-1 pl-3 pr-1.5',
-            'rounded-t-[7px] bg-background text-xs text-foreground cursor-default select-none',
+            'rounded-t-md bg-background text-xs text-foreground cursor-default select-none',
           )}
         >
           <span className="flex-1 min-w-0 truncate font-semibold">{title}</span>
@@ -31,7 +31,7 @@ export function SingleTabStrip({ title, onClose }: { title: string; onClose: () 
             title={t('tabs.close')}
             onClick={onClose}
             className={cn(
-              'size-4 shrink-0 flex items-center justify-center rounded-[4px] text-muted-foreground',
+              'size-4 shrink-0 flex items-center justify-center rounded-xs text-muted-foreground',
               'invisible group-hover:visible focus-visible:visible',
               'hover:bg-border hover:text-foreground',
             )}

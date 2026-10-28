@@ -247,19 +247,19 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, onOpenPa
           {editorsText && (
             <div className="flex items-center gap-2">
               <EditorAvatars editors={editors} />
-              <span className="text-[11px] text-muted-foreground">{editorsText}</span>
+              <span className="text-meta text-muted-foreground">{editorsText}</span>
             </div>
           )}
           {concepts.length > 0 && (
             <div>
-              <div className="text-[11px] text-muted-foreground mb-2">{t('readingView.relatedConcepts')}</div>
+              <div className="text-meta text-muted-foreground mb-2">{t('readingView.relatedConcepts')}</div>
               <div className="flex flex-wrap gap-1.5">
                 {concepts.map(c => (
                   <button
                     key={c.rel}
                     onClick={() => onOpenPage(c.rel)}
                     title={c.rel}
-                    className="h-6 px-2 rounded-full bg-muted text-[11px] text-foreground/80 hover:bg-muted/70 transition-colors"
+                    className="h-6 px-2 rounded-full bg-muted text-meta text-fg-2 hover:bg-muted transition-colors"
                   >
                     {c.title}
                   </button>
@@ -300,7 +300,7 @@ export interface TopicMeta {
 }
 
 /** 元信息行里的小按钮：和灰字同色同高，悬停才出浅底 */
-const META_BTN = 'inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] text-muted-foreground outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none';
+const META_BTN = 'inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-meta text-muted-foreground outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none';
 
 /**
  * 主题概览的页头：h1 + 元信息行（状态点 + 状态 · 固定到侧边栏 ·「X 编辑」，口径同首页卡片，不画数量）。
@@ -353,7 +353,7 @@ function TopicNoteHeader({ page, meta }: { page: WikiPage; meta?: TopicMeta }) {
         ) : (
           <>
             <StatusDot status={status} />
-            <span className="text-[11px] text-muted-foreground">{STATUS_LABEL[status]}</span>
+            <span className="text-meta text-muted-foreground">{STATUS_LABEL[status]}</span>
           </>
         )}
         {meta && (meta.pinned ? (
@@ -373,7 +373,7 @@ function TopicNoteHeader({ page, meta }: { page: WikiPage; meta?: TopicMeta }) {
             {t('readingView.pinToSidebar')}
           </button>
         ))}
-        {edited && <span className="ml-1 text-[11px] text-muted-foreground">{t('readingView.edited', { time: edited })}</span>}
+        {edited && <span className="ml-1 text-meta text-muted-foreground">{t('readingView.edited', { time: edited })}</span>}
       </div>
     </div>
   );
@@ -440,7 +440,7 @@ function TopicDocList({ outputs, onOpen, footer }: {
             title={output.rel}
             onClick={() => onOpen(output.rel)}
             className={cn(
-              'flex w-full items-center gap-2 px-3.5 py-2.5 text-left text-xs transition-colors hover:bg-black/[0.045]',
+              'flex w-full items-center gap-2 px-3.5 py-2.5 text-left text-xs transition-colors hover:bg-hover',
               i > 0 && 'border-t border-border',
             )}
           >
@@ -449,7 +449,7 @@ function TopicDocList({ outputs, onOpen, footer }: {
             {reviewStates.get(output.rel) === 'dirty' && (
               <span aria-label={t('page:review.pending')} title={t('page:review.pending')} className={cn('size-1.5 shrink-0 rounded-full', REVIEW_DOT.dirty)} />
             )}
-            {edited && <span className="shrink-0 text-[11px] text-muted-foreground">{t('readingView.edited', { time: edited })}</span>}
+            {edited && <span className="shrink-0 text-meta text-muted-foreground">{t('readingView.edited', { time: edited })}</span>}
           </button>
         );
       })}
@@ -475,10 +475,10 @@ function PageMeta({ page, names, onOpenPage }: {
   return (
     <>
       {updated
-        ? <div className="mt-1.5 text-[11px] text-muted-foreground tabular-nums">{t('readingView.updated', { date: updated })}</div>
-        : created && <div className="mt-1.5 text-[11px] text-muted-foreground tabular-nums">{t('readingView.created', { date: created })}</div>}
+        ? <div className="mt-1.5 text-meta text-muted-foreground tabular-nums">{t('readingView.updated', { date: updated })}</div>
+        : created && <div className="mt-1.5 text-meta text-muted-foreground tabular-nums">{t('readingView.created', { date: created })}</div>}
       {merged.length > 0 && (
-        <div className="mt-1 text-[11px] text-muted-foreground">
+        <div className="mt-1 text-meta text-muted-foreground">
           {t('readingView.mergedFrom')}
           {merged.map((m, i) => (
             <span key={`${m.name}-${i}`}>
@@ -543,7 +543,7 @@ function MaterialLayout({ page, body, index, names, reviewBar, onOpenPage, onOpe
   const typeLine = (
     <div className="flex items-center gap-2 mb-2">
       <span className={typeDotClass(page.type)} />
-      <span className="text-[11px] text-muted-foreground">{type.label}</span>
+      <span className="text-meta text-muted-foreground">{type.label}</span>
     </div>
   );
   const headerFoot = (

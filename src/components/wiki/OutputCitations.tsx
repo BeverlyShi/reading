@@ -38,7 +38,7 @@ export function OutputCitations({ page, index, onOpenPage }: {
     <div className="mt-1">
       <button
         onClick={() => setOpen(v => !v)}
-        className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground transition-colors"
+        className="flex items-center gap-1 text-meta text-muted-foreground hover:text-foreground transition-colors"
       >
         <span>{t('outputCitations.label')}</span>
         {open ? <ChevronDown className="size-2.5" /> : <ChevronRight className="size-2.5" />}
@@ -50,7 +50,7 @@ export function OutputCitations({ page, index, onOpenPage }: {
               key={p.rel}
               onClick={() => onOpenPage(p.rel)}
               title={p.rel}
-              className="max-w-full truncate text-[11px] text-primary hover:underline"
+              className="max-w-full truncate text-meta text-primary hover:underline"
             >
               {p.title}
             </button>

@@ -47,7 +47,7 @@ export function useSavedTopicLabel(): (bookId: string | null) => string {
 export function SavedTag({ label, onOpen }: { label: string; onOpen?: () => void }) {
   const { t } = useTranslation('feeds');
   const body = <><Check aria-hidden="true" className="size-2.5" />{t('collect.savedTagPrefix')} <b className="font-normal text-foreground">{label}</b></>;
-  const cls = 'inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground';
+  const cls = 'inline-flex shrink-0 items-center gap-1 text-meta text-muted-foreground';
   if (!onOpen) return <span className={cls} onClick={event => event.stopPropagation()}>{body}</span>;
   return (
     <button
@@ -78,7 +78,7 @@ export const REVEAL_ON_HOVER = cn(
  * quiet = 安静款（淡主色底，中间一道淡主色线），列表每行都有一个，按颜色预算不用实心（design-spec 1.5）。
  */
 export type CollectSplitVariant = 'quiet' | 'solid';
-const SPLIT_BTN = 'h-6 rounded-none px-2.5 text-[11px]';
+const SPLIT_BTN = 'h-6 rounded-none px-2.5 text-meta';
 const SPLIT_TONE: Record<CollectSplitVariant, { button: string; divider: string }> = {
   solid: { button: 'hover:bg-primary/90', divider: 'border-l-white/30' },
   quiet: { button: 'bg-primary/10 text-primary hover:bg-primary/15', divider: 'border-l-primary/20' },
@@ -118,7 +118,7 @@ export function CollectSplitButton({ variant = 'solid', className, busy, onColle
           <DropdownMenuItem className={OPT} onClick={onCollect}>
             <Inbox className="size-3" />
             <span className="min-w-0 flex-1 truncate">{t('collect.collectToUnsorted')}</span>
-            <span className="text-[11px] text-muted-foreground">{t('collect.default')}</span>
+            <span className="text-meta text-muted-foreground">{t('collect.default')}</span>
           </DropdownMenuItem>
           <DropdownMenuItem className={OPT} onClick={onCollectTo}>
             <FolderPlus className="size-3" />

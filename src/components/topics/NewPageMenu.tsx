@@ -89,7 +89,7 @@ export function KnowledgeNamePanel({ kind, actions, onBack, onDone }: {
           }}
           placeholder={t('drawer.knowledgeNamePlaceholder', { label: label.toLowerCase() })}
           aria-label={t('drawer.knowledgeNamePlaceholder', { label: label.toLowerCase() })}
-          className="h-6 min-w-0 flex-1 bg-transparent px-1 text-xs outline-none placeholder:text-muted-foreground/70"
+          className="h-6 min-w-0 flex-1 bg-transparent px-1 text-xs outline-none placeholder:text-fg-4"
         />
       </div>
       {hint && (

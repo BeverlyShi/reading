@@ -43,7 +43,7 @@ export function StatusRing({ status, className }: { status: QuestionStatus; clas
         <>
           <circle cx="7" cy="7" r="7" fill="currentColor" />
           {/* design-token-exception: 自绘状态圈的描边，不是 lucide 图标 */}
-          <path d="M4.3 7.2 6.1 9l3.6-3.8" fill="none" stroke="#fff" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M4.3 7.2 6.1 9l3.6-3.8" fill="none" className="stroke-background" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
         </>
       ) : (
         <>

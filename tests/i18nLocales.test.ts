@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * i18nLocales.test.ts — 中英文案对齐（规范见 docs/architecture/design-spec.md §8「界面语言（i18n）」）
+ * i18nLocales.test.ts — 中英文案对齐（规范见 docs/architecture/design-spec.md §9「界面语言（i18n）」）
  *
  * - zh 与 en 的 namespace 文件一一对应，每个文件展开嵌套后的键集合完全一致；复数后缀（_zero / _one / _two / _few / _many / _other）
  *   归一后再比——中文只有 _other，英文有 _one / _other。

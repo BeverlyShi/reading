@@ -703,7 +703,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
         >
           <ChevronLeft className="size-3.5" />
         </button>
-        <div className="flex-1 min-w-0 text-[13px] font-semibold truncate" title={rel}>{rel}</div>
+        <div className="flex-1 min-w-0 text-ui font-semibold truncate" title={rel}>{rel}</div>
         {/* 源码是逃生口：所见即所得渲染不了或改不动的地方，切过去直接改正文原文 */}
         <button
           onClick={toggleSource}
@@ -712,7 +712,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
             'w-7 h-7 shrink-0 flex items-center justify-center rounded-md transition-colors',
             source
               ? 'bg-muted text-foreground'
-              : 'text-muted-foreground/60 hover:bg-muted hover:text-foreground',
+              : 'text-fg-4 hover:bg-muted hover:text-foreground',
           )}
         >
           {source ? <Eye className="size-3" /> : <Code2 className="size-3" />}
@@ -720,8 +720,8 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
         <span
           title={t('autosaveTitle')}
           className={cn(
-            'shrink-0 text-[11px] tabular-nums transition-colors',
-            saveState === 'error' ? 'text-danger' : 'text-muted-foreground/70',
+            'shrink-0 text-meta tabular-nums transition-colors',
+            saveState === 'error' ? 'text-destructive' : 'text-fg-4',
           )}
         >
           {SAVE_LABEL[saveState]}
@@ -732,13 +732,13 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
         {loading ? (
           <div className="relative h-full"><LoadingVeil label={t('topic.reading')} /></div>
         ) : error ? (
-          <div className="h-full flex items-center justify-center text-[13px] text-muted-foreground">{error}</div>
+          <div className="h-full flex items-center justify-center text-ui text-muted-foreground">{error}</div>
         ) : source ? (
           <textarea
             value={draft}
             onChange={e => setDraft(e.target.value)}
             spellCheck={false}
-            className="w-full h-full resize-none bg-background px-6 py-5 font-mono text-xs leading-relaxed text-foreground outline-none"
+            className="w-full h-full resize-none bg-background px-6 py-5 font-mono text-xs leading-prose text-foreground outline-none"
           />
         ) : (
           <WikiReadingView

@@ -774,7 +774,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                 drag.target.side === 'left' ? (left ? 'left-2' : 'left-6') : (left ? 'right-2' : 'right-6'),
               )}
             >
-              <span className="text-[11px] text-primary [writing-mode:vertical-rl]">{t('shell.splitOpen')}</span>
+              <span className="text-meta text-primary [writing-mode:vertical-rl]">{t('shell.splitOpen')}</span>
               <span
                 className={cn(
                   'absolute inset-y-0 w-[3px] rounded-full bg-primary',
@@ -848,7 +848,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                     aria-pressed={mapOpen}
                     onClick={workspace.toggleMap}
                     className={cn(
-                      'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs text-foreground/70 outline-hidden hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+                      'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs text-fg-2 outline-hidden hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
                       mapOpen && 'bg-primary/10 text-primary hover:bg-primary/10 hover:text-primary',
                     )}
                   >

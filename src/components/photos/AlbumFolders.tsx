@@ -82,7 +82,7 @@ export function AlbumFolders({ albums, freshIds, disabled = false, limit, classN
   return (
     <section aria-label={t('folders.title')} className={cn('min-w-0 rounded-xl border border-border px-2 pt-2 pb-2.5', className)}>
       <div className="flex h-8 items-center justify-between gap-2 pl-2">
-        <h3 className="min-w-0 truncate text-[13px] font-semibold text-foreground">{t('folders.title')}</h3>
+        <h3 className="min-w-0 truncate text-ui font-semibold text-foreground">{t('folders.title')}</h3>
         {onViewAll && (
           <button
             type="button"
@@ -195,7 +195,7 @@ function AlbumFolder({ album, fresh, disabled, renaming, onOpen, onStartRename, 
           </DropdownMenu>
         </div>
       )}
-      <span className="truncate text-[11px] text-muted-foreground">{date || ' '}</span>
+      <span className="truncate text-meta text-muted-foreground">{date || ' '}</span>
     </div>
   );
 }

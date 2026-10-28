@@ -116,11 +116,11 @@ export function RecentSection({ onOpen }: {
         <h2 id="workbench-recent-heading" className="text-sm font-semibold">{t('recent.title')}</h2>
       </div>
       {items && (items.length === 0 ? (
-        <div className="rounded-2xl bg-muted px-4 py-[18px] text-[11px] leading-relaxed text-muted-foreground">
+        <div className="rounded-2xl bg-muted px-4 py-[18px] text-meta leading-prose text-muted-foreground">
           {t('recent.empty')}
         </div>
       ) : (
-        <div className="rounded-2xl border border-border/70 bg-muted p-1.5">
+        <div className="rounded-2xl border border-border-soft bg-muted p-1.5">
           <ul className="flex flex-col rounded-lg bg-background p-1">
             {items.map(item => (
               <li key={`${item.entry.kind}:${item.entry.key}`}>
@@ -128,14 +128,14 @@ export function RecentSection({ onOpen }: {
                   type="button"
                   title={item.title}
                   onClick={() => onOpen(item.entry)}
-                  className="flex w-full min-w-0 items-center gap-2.5 rounded-lg px-2 py-[7px] text-left outline-hidden hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-ring"
+                  className="flex w-full min-w-0 items-center gap-2.5 rounded-lg px-2 py-[7px] text-left outline-hidden hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <span aria-hidden="true" className={cn('flex size-7 shrink-0 items-center justify-center rounded-lg', item.tile)}>
                     {item.icon}
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-xs leading-[1.4]">{item.title}</span>
-                    <span className="truncate text-[11px] leading-[1.4] text-muted-foreground">{item.subtitle}</span>
+                    <span className="truncate text-xs leading-tight">{item.title}</span>
+                    <span className="truncate text-meta leading-tight text-muted-foreground">{item.subtitle}</span>
                   </span>
                 </button>
               </li>

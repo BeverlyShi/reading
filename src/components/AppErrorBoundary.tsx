@@ -61,11 +61,11 @@ export class AppErrorBoundary extends React.Component<Props, State> {
             {/* 错误详情（仅在调试时展示） */}
             {import.meta.env.DEV && this.state.error && (
               <div className="w-full rounded-md bg-muted p-3">
-                <p className="text-[11px] text-danger">
+                <p className="text-meta text-destructive">
                   {this.state.error.message}
                 </p>
                 {this.state.error.stack && (
-                  <pre className="mt-2 max-h-32 overflow-y-auto text-[10px] text-muted-foreground">
+                  <pre className="mt-2 max-h-32 overflow-y-auto text-tiny text-muted-foreground">
                     {this.state.error.stack}
                   </pre>
                 )}
@@ -75,7 +75,7 @@ export class AppErrorBoundary extends React.Component<Props, State> {
             {/* 重新加载按钮 */}
             <button
               onClick={this.handleReload}
-              className="mt-2 rounded-md bg-brand px-4 py-2 text-xs text-white transition-opacity hover:opacity-90 active:opacity-75"
+              className="mt-2 rounded-md bg-primary px-4 py-2 text-xs text-white transition-opacity hover:opacity-90 active:opacity-75"
             >
               {i18n.t('app:errorBoundary.reload')}
             </button>

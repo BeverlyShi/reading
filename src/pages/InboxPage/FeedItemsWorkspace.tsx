@@ -202,18 +202,18 @@ export function FeedItemsWorkspace({
               >
                 <Maximize2 className="size-3" />
               </button>
-              <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground/70">{t('page.escToExit')}</span>
+              <span className="shrink-0 whitespace-nowrap text-xs text-fg-4">{t('page.escToExit')}</span>
             </>
           ) : undefined}
         />
         <div className="flex shrink-0 items-center gap-1">
           <Button variant="outline" size="icon-sm" title={t('reader.prev')} aria-label={t('reader.prev')}
             disabled={!prevId} onClick={() => { if (prevId) stepTo(reading.tab.id, prevId); }}>
-            <ChevronLeft />
+            <ChevronLeft className="size-3" />
           </Button>
           <Button variant="outline" size="icon-sm" title={t('reader.next')} aria-label={t('reader.next')}
             disabled={!nextId} onClick={() => { if (nextId) stepTo(reading.tab.id, nextId); }}>
-            <ChevronRight />
+            <ChevronRight className="size-3" />
           </Button>
         </div>
         {actions}
@@ -236,7 +236,7 @@ export function FeedItemsWorkspace({
               drag.target.side === 'left' ? 'left-2' : 'right-2',
             )}
           >
-            <span className="text-[11px] text-primary [writing-mode:vertical-rl]">{t('digest:workspace.splitOpen')}</span>
+            <span className="text-meta text-primary [writing-mode:vertical-rl]">{t('digest:workspace.splitOpen')}</span>
           </div>
         )}
         {state.panes.map((pane, paneIndex) => (

@@ -61,13 +61,13 @@ export function ModuleToolbar({ pinned, layout, width, onChange, onDelete, child
             className={layout === value ? 'bg-accent text-foreground' : 'text-muted-foreground'} onClick={() => onChange(layoutPatch(value, width))}><Icon /></Button>
         ))}
         <select aria-label={t('module.widthLabel')} title={t('module.widthLabel')} value={width}
-          className="h-6 rounded px-1 text-[11px] text-muted-foreground hover:bg-accent focus:outline-none"
+          className="h-6 rounded-md px-1 text-meta text-muted-foreground hover:bg-accent focus:outline-none"
           onChange={event => onChange({ layout, width: Number(event.target.value) })}>
           {widthOptions.map(option => <option key={option} value={option}>{option}%</option>)}
         </select>
         <span className="mx-0.5 h-4 w-px bg-border" />
         {children}
-        <Button variant="ghost" size="icon-xs" aria-label={t('module.delete')} title={t('module.delete')} className="text-muted-foreground" onClick={onDelete}><Trash2 /></Button>
+        <Button variant="ghost" size="icon-xs" aria-label={t('module.delete')} title={t('module.delete')} className="text-muted-foreground" onClick={onDelete}><Trash2 className="size-3" /></Button>
       </div>
     </div>
   );

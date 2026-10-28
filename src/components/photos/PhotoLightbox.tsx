@@ -75,7 +75,7 @@ export function PhotoLightbox({ photos, index, onIndexChange, onClose }: {
       <div className="flex min-h-0 w-full flex-1 items-center justify-center">
         <img src={photoUrl(photo.filePath)} alt={photo.fileName} className="max-h-full max-w-full object-contain" />
       </div>
-      <div className="mt-3 flex max-w-full items-center gap-2 text-[11px] text-white/60 tabular-nums">
+      <div className="mt-3 flex max-w-full items-center gap-2 text-meta text-white/60 tabular-nums">
         <span>{t('lightbox.position', { index: index + 1, total: photos.length })}</span>
         <span className="min-w-0 truncate">{photo.fileName}</span>
       </div>

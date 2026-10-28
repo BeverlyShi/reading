@@ -130,8 +130,8 @@ export function TopicHomeCards({
               className={cn(ROW, item.bookId && freshIds?.has(item.bookId) && 'topic-home-flash')}
             >
               <span aria-hidden="true" className="grid size-4 shrink-0 place-items-center"><span className={dotOf(item)} /></span>
-              <span className="min-w-0 flex-1 truncate text-[13px] text-foreground">{item.title}</span>
-              <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+              <span className="min-w-0 flex-1 truncate text-ui text-foreground">{item.title}</span>
+              <span className="shrink-0 text-meta text-muted-foreground tabular-nums">
                 {item.category === 'media' && item.book ? <MediaMeta book={item.book}>{meta(item)}</MediaMeta> : meta(item)}
               </span>
             </button>
@@ -144,7 +144,7 @@ export function TopicHomeCards({
   return (
     <section aria-label={t('homeCards.title')} data-topic-home-cards="" className="@container mt-7">
       <div className="flex flex-wrap items-center justify-between gap-2 px-2">
-        <h3 className="text-[13px] font-semibold text-foreground">{t('homeCards.title')}</h3>
+        <h3 className="text-ui font-semibold text-foreground">{t('homeCards.title')}</h3>
         <div className="flex gap-1">
           <button type="button" onClick={() => onViewAll('all')} className={HOME_ACTION}>
             <List aria-hidden="true" className="size-3" />{t('homeCards.viewAllMaterials')}
@@ -209,7 +209,7 @@ function CardHead({ name, onViewAll }: { name: string; onViewAll: () => void }) 
   const { t } = useTranslation('map');
   return (
     <div className="flex h-8 items-center justify-between gap-2 pl-2">
-      <h4 className="min-w-0 truncate text-[13px] font-semibold text-foreground">{name}</h4>
+      <h4 className="min-w-0 truncate text-ui font-semibold text-foreground">{name}</h4>
       <button type="button" onClick={onViewAll} className={VIEW_ALL}>
         {t('homeCards.viewAll')}
         <ChevronRight aria-hidden="true" className="size-2.5" />

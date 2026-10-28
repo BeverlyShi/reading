@@ -180,7 +180,7 @@ export function PhotoAlbumPage({ bookId, embedded, onOpenBook, onOpenPage, tabEl
 
           <ModuleFrame
             className="mt-6"
-            icon={<LayoutGrid />}
+            icon={<LayoutGrid className="size-3" />}
             title={t('album.gridTitle')}
             summary={range ?? undefined}
             actions={(
@@ -208,7 +208,7 @@ export function PhotoAlbumPage({ bookId, embedded, onOpenBook, onOpenPage, tabEl
                   <div className="grid size-12 place-items-center rounded-full bg-muted text-muted-foreground">
                     <Images aria-hidden="true" className="size-4" />
                   </div>
-                  <p className="text-[13px]">{t('album.empty')}</p>
+                  <p className="text-ui">{t('album.empty')}</p>
                   <Button onClick={runImport}>{t('album.importPhotos')}</Button>
                 </div>
               ) : (
@@ -318,8 +318,8 @@ function PhotoDaySection({ day, collapsed, onToggle, onOpenPhoto, onOpenBook, se
         >
           <Chevron aria-hidden="true" className="size-3" />
         </button>
-        <span className="text-[13px] font-semibold">{label}</span>
-        {year && <span className="text-[11px] text-muted-foreground tabular-nums">{year}</span>}
+        <span className="text-ui font-semibold">{label}</span>
+        {year && <span className="text-meta text-muted-foreground tabular-nums">{year}</span>}
       </div>
       {!collapsed && (
         <div className={cn('pb-2', DAY_INDENT)}>
@@ -363,7 +363,7 @@ function PhotoDaySection({ day, collapsed, onToggle, onOpenPhoto, onOpenBook, se
                         draggable={false}
                         src={photoUrl(photo.thumbPath ?? photo.filePath)}
                         alt={photo.fileName}
-                        className={cn('size-full object-cover transition-[transform,border-radius] duration-150', on && 'scale-[.88] rounded-[3px]')}
+                        className={cn('size-full object-cover transition-[transform,border-radius] duration-150', on && 'scale-[.88] rounded-xs')}
                       />
                     </button>
                     <button
@@ -442,7 +442,7 @@ function AlbumVideoCard({ video, onOpenBook, on, selecting, onPick, onItemClick 
         <div
           data-album-video={video.bookId}
           onClick={e => { if (selecting || e.shiftKey || e.metaKey || e.ctrlKey) onPick(key, e); }}
-          className={cn(base, 'text-[13px] text-muted-foreground')}
+          className={cn(base, 'text-ui text-muted-foreground')}
         >
           <Play aria-hidden="true" className="size-3 shrink-0" />
           <span className="min-w-0 flex-1 truncate">{t('album.videoDeleted')}</span>
@@ -460,8 +460,8 @@ function AlbumVideoCard({ video, onOpenBook, on, selecting, onPick, onItemClick 
         className={cn(base, 'hover:bg-muted')}
       >
         <Play aria-hidden="true" className="size-3 shrink-0" />
-        <span className="min-w-0 flex-1 truncate text-[13px]">{book.title}</span>
-        <span className="shrink-0 text-[11px] text-muted-foreground">{t('album.video')}</span>
+        <span className="min-w-0 flex-1 truncate text-ui">{book.title}</span>
+        <span className="shrink-0 text-meta text-muted-foreground">{t('album.video')}</span>
       </button>
       {circle}
     </div>

@@ -59,7 +59,7 @@ export function TopicPickerPanel({ topics, currentRel, placeholder, onBack, onPi
           }}
           placeholder={placeholder ?? (onCreate ? t('drawer.movePlaceholderCreate') : t('drawer.movePlaceholder'))}
           aria-label={t('drawer.searchTopics')}
-          className="h-6 min-w-0 flex-1 bg-transparent px-1 text-xs outline-none placeholder:text-muted-foreground/70"
+          className="h-6 min-w-0 flex-1 bg-transparent px-1 text-xs outline-none placeholder:text-fg-4"
         />
       </div>
       <DropdownMenuSeparator />
@@ -68,7 +68,7 @@ export function TopicPickerPanel({ topics, currentRel, placeholder, onBack, onPi
           <DropdownMenuItem key={topic.rel} className={MENU_ITEM} onClick={() => onPick(topic.rel)}>
             {topic.status
               ? <StatusDot status={topic.status} />
-              : <span aria-hidden="true" className="h-[9px] w-3 shrink-0 rounded-[3px] bg-foreground/[0.08]" />}
+              : <span aria-hidden="true" className="h-[9px] w-3 shrink-0 rounded-xs bg-foreground/[0.08]" />}
             <span className="min-w-0 flex-1 truncate">{topic.title}</span>
             {topic.rel === currentRel && <Check aria-label={t('drawer.currentTopic')} className="size-3 text-primary" />}
           </DropdownMenuItem>

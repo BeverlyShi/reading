@@ -123,7 +123,7 @@ export function TriagePage({ onOpenBook }: {
           <button
             type="button"
             onClick={() => setFormats([])}
-            className="flex h-6 items-center gap-1 rounded-md px-2 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+            className="flex h-6 items-center gap-1 rounded-md px-2 text-meta text-muted-foreground hover:bg-muted hover:text-foreground"
           >
             <X className="size-2.5" />{t('page.clearFilters')}
           </button>
@@ -132,7 +132,7 @@ export function TriagePage({ onOpenBook }: {
 
       <div className="min-h-0 flex-1 overflow-auto pb-[110px]">
         <div role="table" aria-label={t('triage.title')}>
-          <div role="row" className="flex h-8 items-center gap-3 border-b border-border/70 px-6 text-[11px] text-muted-foreground">
+          <div role="row" className="flex h-8 items-center gap-3 border-b border-border-soft px-6 text-meta text-muted-foreground">
             <button
               type="button"
               role="checkbox"
@@ -152,7 +152,7 @@ export function TriagePage({ onOpenBook }: {
                 type="button"
                 title={newestFirst ? t('page.sortNewestToggle') : t('page.sortOldestToggle')}
                 onClick={() => setNewestFirst(value => !value)}
-                className="flex h-[22px] items-center gap-1 rounded px-1 text-foreground/70 hover:bg-muted hover:text-foreground"
+                className="flex h-[22px] items-center gap-1 rounded-sm px-1 text-fg-2 hover:bg-muted hover:text-foreground"
               >
                 {t('page.sortByAdded')}
                 {newestFirst ? <ArrowDown className="size-2.5" /> : <ArrowUp className="size-2.5" />}
@@ -174,8 +174,8 @@ export function TriagePage({ onOpenBook }: {
                 data-material-row={book.id}
                 data-selected={on || undefined}
                 className={cn(
-                  'group flex h-10 items-center gap-3 border-b border-border/60 px-6',
-                  on ? 'bg-primary/6' : 'hover:bg-muted/40',
+                  'group flex h-10 items-center gap-3 border-b border-border-soft px-6',
+                  on ? 'bg-primary/6' : 'hover:bg-hover',
                 )}
               >
                 <button
@@ -197,7 +197,7 @@ export function TriagePage({ onOpenBook }: {
                     type="button"
                     title={book.title}
                     onClick={() => onOpenBook(book.id)}
-                    className="group/title flex min-w-0 cursor-pointer items-center gap-1.5 text-left text-[13px] font-semibold"
+                    className="group/title flex min-w-0 cursor-pointer items-center gap-1.5 text-left text-ui font-semibold"
                   >
                     {book.firstOpenedAt == null && (
                       <span role="img" aria-label={t('page.unread')} title={t('page.unread')} className="size-1.5 shrink-0 rounded-full bg-primary" />
@@ -215,10 +215,10 @@ export function TriagePage({ onOpenBook }: {
                       aria-label={t('triage.assignNamed', { title: book.title })}
                       className="group/topic flex h-[26px] max-w-full min-w-0 items-center gap-1 rounded-md pr-1 pl-0.5 outline-hidden hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-muted"
                     >
-                      <span className="inline-flex h-[22px] items-center rounded-full border border-dashed border-foreground/20 px-2 text-[11px] text-muted-foreground group-hover/topic:hidden group-data-[popup-open]/topic:hidden">
+                      <span className="inline-flex h-[22px] items-center rounded-full border border-dashed border-foreground/20 px-2 text-meta text-muted-foreground group-hover/topic:hidden group-data-[popup-open]/topic:hidden">
                         {t('triage.title')}
                       </span>
-                      <span className="hidden h-[22px] items-center gap-1 px-1.5 text-[11px] text-primary group-hover/topic:inline-flex group-data-[popup-open]/topic:inline-flex">
+                      <span className="hidden h-[22px] items-center gap-1 px-1.5 text-meta text-primary group-hover/topic:inline-flex group-data-[popup-open]/topic:inline-flex">
                         <Plus className="size-2.5" />{t('page.assign')}
                       </span>
                       <ChevronDown className="size-2.5 shrink-0 text-muted-foreground opacity-0 group-hover/topic:opacity-100 group-data-[popup-open]/topic:opacity-100" />

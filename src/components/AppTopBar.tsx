@@ -83,7 +83,7 @@ export function AppTopBar({
     <div
       data-tauri-drag-region="deep"
       className={cn(
-        'h-12 flex items-center shrink-0 gap-2 pr-3 select-none border-b border-border/50',
+        'h-12 flex items-center shrink-0 gap-2 pr-3 select-none border-b border-border-soft',
         'overflow-hidden pl-6',
       )}
     >
@@ -102,7 +102,7 @@ export function AppTopBar({
             >
               <Maximize2 className="size-3" />
             </button>
-            <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground/70">{t('topBar.escExit')}</span>
+            <span className="shrink-0 whitespace-nowrap text-xs text-fg-4">{t('topBar.escExit')}</span>
           </>
         ) : undefined}
         className="flex-1"

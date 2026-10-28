@@ -359,7 +359,7 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
       <DialogContent className="sm:max-w-[420px]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Plus className="size-3.5 text-foreground/70" />
+            <Plus className="size-3.5 text-fg-2" />
             {t('modal.title')}
           </DialogTitle>
         </DialogHeader>
@@ -369,7 +369,7 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
           {TABS.map(({ id, labelKey, icon: Icon }) => (
             <button
               key={id}
-              className={`relative flex-1 flex items-center justify-center gap-2 py-2.5 text-xs transition-colors duration-200 ${
+              className={`relative flex-1 flex items-center justify-center gap-2 py-2.5 text-xs transition-colors duration-150 ${
                 tab === id
                   ? 'text-foreground'
                   : 'text-muted-foreground hover:text-foreground'
@@ -385,7 +385,7 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
             </button>
           ))}
           <span
-            className="absolute bottom-0 h-[2px] bg-foreground rounded-full transition-all duration-200 ease-out"
+            className="absolute bottom-0 h-[2px] bg-foreground rounded-full transition-all duration-300 ease-out"
             style={{
               left: tab === 'file' ? '0%' : '50%',
               width: '50%',
@@ -400,20 +400,20 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
               onClick={handleFileImport}
               disabled={loading}
               {...dragHandlers}
-              className={`group flex flex-col items-center justify-center gap-3 rounded-lg border-2 border-dashed py-8 px-4 transition-colors duration-200 hover:border-foreground/25 hover:bg-muted/30 disabled:opacity-50 disabled:cursor-not-allowed ${
-                dragging ? 'border-foreground/40 bg-muted/40' : 'border-border'
+              className={`group flex flex-col items-center justify-center gap-3 rounded-lg border-2 border-dashed py-8 px-4 transition-colors duration-150 hover:border-foreground/25 hover:bg-hover disabled:opacity-50 disabled:cursor-not-allowed ${
+                dragging ? 'border-foreground/40 bg-hover' : 'border-border'
               }`}
             >
-              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-muted/50 transition-colors duration-200 group-hover:bg-muted">
+              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-hover transition-colors duration-150 group-hover:bg-muted">
                 <Upload className="size-4 text-muted-foreground" />
               </div>
               <div className="flex flex-col items-center gap-1">
-                <p className="text-[13px] text-foreground">{t('modal.clickToChoose')}</p>
+                <p className="text-ui text-foreground">{t('modal.clickToChoose')}</p>
                 <div className="flex flex-wrap items-center justify-center gap-1.5">
                   {KIND_LABEL_KEYS.map(kind => (
                     <span
                       key={kind}
-                      className="inline-flex items-center rounded-md border border-border px-2 py-0.5 text-[11px] text-muted-foreground"
+                      className="inline-flex items-center rounded-md border border-border px-2 py-0.5 text-meta text-muted-foreground"
                     >
                       {t(`modal.kinds.${kind}`)}
                     </span>
@@ -422,7 +422,7 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
               </div>
             </button>
             {loading && (
-              <div className="flex items-center justify-center gap-2 text-[13px] text-muted-foreground">
+              <div className="flex items-center justify-center gap-2 text-ui text-muted-foreground">
                 <Loader2 className="size-3.5 animate-spin" />
                 {t('modal.importing')}
               </div>
@@ -431,7 +431,7 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
         )}
 
         {(step === 'scanning' || step === 'importing') && (
-          <div className="flex items-center justify-center gap-2 py-12 text-[13px] text-muted-foreground">
+          <div className="flex items-center justify-center gap-2 py-12 text-ui text-muted-foreground">
             <Loader2 className="size-3.5 animate-spin" />
             {step === 'scanning'
               ? t('modal.scan.scanning')
@@ -462,30 +462,30 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
                     role="checkbox"
                     aria-checked={on}
                     onClick={() => toggleKind(c.kind)}
-                    className={`flex w-full items-center gap-2.5 rounded-lg border border-border px-3 py-2.5 text-left transition-colors hover:bg-muted/40 ${
+                    className={`flex w-full items-center gap-2.5 rounded-lg border border-border px-3 py-2.5 text-left transition-colors hover:bg-hover ${
                       on ? '' : 'text-muted-foreground'
                     }`}
                   >
                     <span
                       aria-hidden
-                      className={`grid size-3.5 flex-none place-items-center rounded-[4px] border transition-colors ${
+                      className={`grid size-3.5 flex-none place-items-center rounded-xs border transition-colors ${
                         on ? 'border-foreground bg-foreground text-background' : 'border-input'
                       }`}
                     >
                       {on && <Check className="size-2.5" />}
                     </span>
-                    <span className="min-w-0 flex-1 text-[13px]">{t(`modal.scan.kind.${c.kind}`)}</span>
+                    <span className="min-w-0 flex-1 text-ui">{t(`modal.scan.kind.${c.kind}`)}</span>
                     <span className="text-xs text-muted-foreground tabular-nums">{c.count}</span>
                   </button>
                 );
               })}
               {scan.plan.skips.length > 0 && (
-                <div className="rounded-md bg-muted/50">
+                <div className="rounded-md bg-hover">
                   <button
                     type="button"
                     aria-expanded={skipOpen}
                     onClick={() => setSkipOpen(v => !v)}
-                    className="flex w-full items-center gap-2.5 rounded-md px-3 py-2.5 text-left text-[13px] hover:bg-muted/60"
+                    className="flex w-full items-center gap-2.5 rounded-md px-3 py-2.5 text-left text-ui hover:bg-hover"
                   >
                     <ChevronRight
                       className={`size-3 text-muted-foreground transition-transform duration-150 ${skipOpen ? 'rotate-90' : ''}`}
@@ -536,7 +536,7 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
         {/* URL import panel */}
         {step === 'pick' && tab === 'url' && (
           <div className="flex flex-col gap-3 py-1">
-            <p className="text-[13px] text-muted-foreground">{t('modal.urlHint')}</p>
+            <p className="text-ui text-muted-foreground">{t('modal.urlHint')}</p>
             <div className="relative">
               <Globe className="absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground pointer-events-none" />
               <Input

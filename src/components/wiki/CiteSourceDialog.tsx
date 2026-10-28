@@ -23,7 +23,7 @@ function KindMark({ kind }: { kind: CiteSourceKind }) {
         className={cn(
           kind === 'book' && 'size-2 rounded-full bg-foreground/85',
           kind === 'summary' && 'size-2 rounded-[2px] bg-foreground/65',
-          kind === 'concept' && 'size-1.5 rounded-full bg-muted-foreground/60',
+          kind === 'concept' && 'size-1.5 rounded-full bg-fg-4',
           kind === 'entity' && 'size-1.5 rotate-45 border-[1.5px] border-muted-foreground',
         )}
       />
@@ -70,7 +70,7 @@ export function CiteSourceDialog({ index, books, currentRel, topicRel, onCancel,
       <div
         role="dialog"
         aria-label={t('citeDialog.title')}
-        className="relative mt-[14vh] flex w-[520px] max-w-[calc(100vw-32px)] flex-col rounded-xl border border-border bg-background shadow-2xl"
+        className="relative mt-[14vh] flex w-[520px] max-w-[calc(100vw-32px)] flex-col rounded-xl border border-border bg-background shadow-float"
       >
         <div className="flex items-center justify-between px-4 pt-3.5 pb-2.5">
           <div className="text-base font-semibold">{t('citeDialog.title')}</div>
@@ -85,7 +85,7 @@ export function CiteSourceDialog({ index, books, currentRel, topicRel, onCancel,
           </button>
         </div>
         <div className="px-4 pb-2.5">
-          <label className="flex h-9 items-center gap-2 rounded-md border border-border px-2.5">
+          <label className="flex h-8 items-center gap-2 rounded-md border border-border px-2.5">
             <Search className="size-3 shrink-0 text-muted-foreground" />
             <input
               autoFocus
@@ -99,7 +99,7 @@ export function CiteSourceDialog({ index, books, currentRel, topicRel, onCancel,
           </label>
         </div>
         <div className="flex max-h-[360px] flex-col overflow-y-auto px-2.5 pb-1.5">
-          {groups.length === 0 && <div className="px-2 py-3.5 text-xs text-muted-foreground/70">{t('citeDialog.noMatch')}</div>}
+          {groups.length === 0 && <div className="px-2 py-3.5 text-xs text-fg-4">{t('citeDialog.noMatch')}</div>}
           {groups.map((group, g) => (
             <div key={group.label} role="group" aria-label={group.label}>
               <div className={cn('px-2 pb-1 text-xs text-muted-foreground', g === 0 ? 'pt-1.5' : 'pt-3')}>{group.label}</div>

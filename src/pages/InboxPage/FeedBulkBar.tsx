@@ -27,7 +27,7 @@ export function BarShell({ onClear, children }: { onClear: () => void; children:
     <div
       role="toolbar"
       aria-label={t('bulk.label')}
-      className="absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-0.5 rounded-xl border border-border bg-background py-1.5 pr-1.5 pl-1.5 text-xs whitespace-nowrap shadow-[0_12px_32px_rgba(0,0,0,.14)] animate-in fade-in-0 slide-in-from-bottom-2 duration-300 motion-reduce:animate-none"
+      className="absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-0.5 rounded-xl border border-border bg-background py-1.5 pr-1.5 pl-1.5 text-xs whitespace-nowrap shadow-float animate-in fade-in-0 slide-in-from-bottom-2 duration-300 motion-reduce:animate-none"
     >
       {children}
       <span aria-hidden="true" className={DIVIDER} />
@@ -73,17 +73,17 @@ export function FeedBulkBar({ feeds, folders, onClear, onUnsubscribe }: {
         onRename={renameTopic}
         onDelete={folderId => void deleteTopic(folderId)}
         side="top"
-        trigger={<button type="button" className={BAR_BTN}><FolderInput />{t('bulk.moveTo')}</button>}
+        trigger={<button type="button" className={BAR_BTN}><FolderInput className="size-3" />{t('bulk.moveTo')}</button>}
       />
       <button type="button" className={BAR_BTN} onClick={() => run(toggleFeedsPaused)}>
-        {allPaused ? <Play /> : <Pause />}{allPaused ? t('bulk.resume') : t('bulk.pause')}
+        {allPaused ? <Play className="size-3" /> : <Pause className="size-3" />}{allPaused ? t('bulk.resume') : t('bulk.pause')}
       </button>
       <button
         type="button"
         className={cn(BAR_BTN, 'text-destructive hover:bg-destructive/8')}
         onClick={() => onUnsubscribe(feeds)}
       >
-        <Trash2 />{t('discover.unsubscribe')}
+        <Trash2 className="size-3" />{t('discover.unsubscribe')}
       </button>
     </BarShell>
   );
@@ -100,17 +100,17 @@ export function FeedItemBulkBar({ itemIds, onClear }: {
   return (
     <BarShell onClear={onClear}>
       <button type="button" className={BAR_BTN} onClick={() => run(markItemsSeen)}>
-        <CheckCheck />{t('bulk.markSeen')}
+        <CheckCheck className="size-3" />{t('bulk.markSeen')}
       </button>
       <button type="button" className={BAR_BTN} onClick={() => run(collectItems)}>
-        <Bookmark />{t('collect.collect')}
+        <Bookmark className="size-3" />{t('collect.collect')}
       </button>
       <button
         type="button"
         className={cn(BAR_BTN, 'text-destructive hover:bg-destructive/8')}
         onClick={() => run(deleteItems)}
       >
-        <Trash2 />{t('bulk.delete')}
+        <Trash2 className="size-3" />{t('bulk.delete')}
       </button>
     </BarShell>
   );

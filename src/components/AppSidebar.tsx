@@ -55,11 +55,11 @@ export const SIDEBAR_WIDTH = '236px';
 const ICON_INSET = 'group-data-[collapsible=icon]:px-5';
 
 /** 置顶主题 / 待整理一行：与一级项同高同字号；选中只加底色，不加粗 */
-const PIN_ROW = 'flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-[13px] text-sidebar-foreground outline-hidden ring-sidebar-ring hover:bg-sidebar-accent focus-visible:ring-2';
+const PIN_ROW = 'flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-ui text-sidebar-foreground outline-hidden ring-sidebar-ring hover:bg-sidebar-accent focus-visible:ring-2';
 const PIN_ROW_ON = 'bg-sidebar-accent';
 
 /** 红点（.dot.red）；折叠态的 .pip 再加定位与一圈侧栏底色 */
-const RED_DOT = 'size-1.5 shrink-0 rounded-full bg-red-500';
+const RED_DOT = 'size-1.5 shrink-0 rounded-full bg-unread';
 const PIP = 'pointer-events-none absolute top-[7px] right-[7px] ring-2 ring-sidebar';
 
 type DropHint = { rel: string; after: boolean } | 'zone' | null;
@@ -205,7 +205,7 @@ export function AppSidebar({
             <BookOpen aria-hidden="true" className="size-3.5" />
           </span>
           <span className={cn(
-            'min-w-0 flex-1 truncate text-[13px] font-semibold transition-opacity duration-100',
+            'min-w-0 flex-1 truncate text-ui font-semibold transition-opacity duration-150',
             collapsed && 'opacity-0',
           )}>{t('common:app.name')}</span>
         </div>
@@ -244,7 +244,7 @@ export function AppSidebar({
               className={cn('mt-3 rounded-md', dropHint === 'zone' && 'bg-primary/6 ring-1 ring-primary/30')}
             >
               <div className="flex h-6 items-center justify-between pr-1 pl-2">
-                <span className="text-[11px] text-muted-foreground">{t('pinnedTopics')}</span>
+                <span className="text-meta text-muted-foreground">{t('pinnedTopics')}</span>
                 <button
                   type="button"
                   aria-label={t('newTopic')}
@@ -286,7 +286,7 @@ export function AppSidebar({
                         hint && (hint.after ? 'shadow-[inset_0_-2px_0_var(--primary)]' : 'shadow-[inset_0_2px_0_var(--primary)]'),
                       )}
                     >
-                      <span aria-hidden="true" className={cn('w-3.5 shrink-0 text-center text-xs', on ? 'text-foreground' : 'text-muted-foreground/70')}>#</span>
+                      <span aria-hidden="true" className={cn('w-3.5 shrink-0 text-center text-xs', on ? 'text-foreground' : 'text-fg-4')}>#</span>
                       <button
                         type="button"
                         aria-current={on ? 'page' : undefined}
@@ -312,7 +312,7 @@ export function AppSidebar({
                 })}
 
                 {pinned.length === 0 && indexReady && (
-                  <div className="px-2 pt-0.5 pb-1.5 text-[11px] leading-normal text-muted-foreground">
+                  <div className="px-2 pt-0.5 pb-1.5 text-meta leading-normal text-muted-foreground">
                     {t('pinnedEmpty')}
                   </div>
                 )}
@@ -327,7 +327,7 @@ export function AppSidebar({
           {i18nAvailable && <LanguageMenuItem collapsed={collapsed} />}
           <SidebarMenuItem>
             <SidebarMenuButton tooltip={t('settings')} onClick={onOpenSettings}>
-              <Settings />
+              <Settings className="size-3.5" />
               <span className="flex-1 truncate">{t('settings')}</span>
             </SidebarMenuButton>
           </SidebarMenuItem>
@@ -370,7 +370,7 @@ function LanguageMenuItem({ collapsed }: { collapsed: boolean }) {
           tooltip={t('switchLanguage', { lang: t(`common:language.${target}`) })}
           onClick={() => void setUiLanguage(target)}
         >
-          <Globe />
+          <Globe className="size-3.5" />
           <span className="flex-1 truncate">{t('language')}</span>
         </SidebarMenuButton>
       </SidebarMenuItem>
@@ -379,8 +379,8 @@ function LanguageMenuItem({ collapsed }: { collapsed: boolean }) {
 
   return (
     <SidebarMenuItem>
-      <div className="flex h-7 w-full items-center gap-2 p-2 text-[13px] [&_svg]:size-3.5 [&_svg]:shrink-0">
-        <Globe />
+      <div className="flex h-7 w-full items-center gap-2 p-2 text-ui [&_svg]:size-3.5 [&_svg]:shrink-0">
+        <Globe className="size-3.5" />
         <span className="min-w-0 flex-1 truncate">{t('language')}</span>
         <div
           role="radiogroup"
@@ -397,7 +397,7 @@ function LanguageMenuItem({ collapsed }: { collapsed: boolean }) {
                 aria-checked={on}
                 onClick={() => { if (!on) void setUiLanguage(opt.value); }}
                 className={cn(
-                  'flex h-5 items-center rounded-[4px] border px-2 text-[12px] leading-none transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+                  'flex h-5 items-center rounded-xs border px-2 text-xs leading-none transition-colors focus-visible:outline-2 focus-visible:outline-ring',
                   on
                     ? 'border-sidebar-border bg-background text-foreground shadow-xs'
                     : 'border-transparent text-muted-foreground hover:text-foreground',

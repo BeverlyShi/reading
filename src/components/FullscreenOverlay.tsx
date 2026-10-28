@@ -68,15 +68,15 @@ export function FullscreenOverlay({ open, title, onClose, children, cover = 'con
         transition: `opacity ${EXIT_MS}ms ease-out, transform ${EXIT_MS}ms ease-out`,
       }}
     >
-      <div className="relative flex items-center px-4 h-10 border-b border-border/40 shrink-0">
+      <div className="relative flex items-center px-4 h-10 border-b border-border-soft shrink-0">
         <button
-          className="flex items-center gap-1.5 text-xs text-muted-foreground/70 hover:text-foreground transition-colors"
+          className="flex items-center gap-1.5 text-xs text-fg-4 hover:text-foreground transition-colors"
           onClick={onClose}
         >
           <ChevronLeft size={14} />
           <span>{t('fullscreen.backToReading')}</span>
         </button>
-        <span className="absolute inset-x-0 text-center text-xs font-semibold text-foreground/70 pointer-events-none">
+        <span className="absolute inset-x-0 text-center text-xs font-semibold text-fg-2 pointer-events-none">
           {title}
         </span>
       </div>

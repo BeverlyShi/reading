@@ -82,7 +82,7 @@ function TopicIntroBody({ root, onClose }: { root: string; onClose: () => void }
           onKeyDown={event => {
             if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void save(); }
           }}
-          className="block h-[320px] w-full resize-none rounded-lg border border-border bg-background px-3 py-2.5 text-xs leading-[1.7] text-foreground outline-none placeholder:text-muted-foreground"
+          className="block h-[320px] w-full resize-none rounded-lg border border-border bg-background px-3 py-2.5 text-xs leading-prose text-foreground outline-none placeholder:text-muted-foreground"
         />
       </div>
       <div className={FOOT}>
