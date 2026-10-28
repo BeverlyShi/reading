@@ -27,6 +27,8 @@ import { registerUpdater } from './updater';
 
 const DEV_URL = process.env.WENJI_RENDERER_URL;
 const isDev = !app.isPackaged;
+// 开发时由 pnpm dev:electron（scripts/dev.mjs）直接拉起，父进程就是它
+const devLauncherPid = DEV_URL ? process.ppid : 0;
 
 // 开发时界面来自 vite（热更新要内联脚本），没有 CSP；警告只在开发时出现，关掉免得刷屏
 if (DEV_URL) process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = 'true';
@@ -183,6 +185,19 @@ app.whenReady().then(() => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
+
+  // 启动脚本没了（终端关掉、被强杀）vite 也跟着没了，窗口留着只会是个连不上的孤儿，
+  // 下次 pnpm sw 看 1420 空着又起一个，越开越多——启动脚本一没就跟着退
+  if (devLauncherPid > 1) {
+    setInterval(() => {
+      try {
+        process.kill(devLauncherPid, 0);
+      } catch {
+        console.log('[dev] 启动脚本已退出，窗口跟着退出');
+        app.quit();
+      }
+    }, 2000).unref();
+  }
 });
 
 app.on('window-all-closed', () => {
