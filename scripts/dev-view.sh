@@ -144,6 +144,14 @@ if LISTEN_PID="$(lsof -tnP -iTCP:$PORT -sTCP:LISTEN 2>/dev/null | head -1)" && [
   exit 1
 fi
 
+# 走到这里说明 1420 空着、预览的 vite 已经没了；还留着的 _preview 窗口都是连不上的孤儿
+# （以前启动脚本被关掉时不会带走窗口，每 sw 一次多一个），起新的之前先收掉
+if pgrep -f "$WT_DIR/packages/desktop\$" >/dev/null 2>&1; then
+  echo "▶ 关掉残留的旧预览窗口（后台服务已经不在了）"
+  pkill -f "$WT_DIR/packages/desktop\$" || true
+  sleep 1
+fi
+
 cd "$WT_DIR"
 if [ "$HAS_ELECTRON" = 0 ]; then
   # 老分支自带 src-tauri 与共享 Rust 编译缓存脚本，用它自己那份补回 .cargo/config.toml，免得冷编译

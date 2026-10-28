@@ -69,6 +69,10 @@ function shutdown() {
 }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+// 关掉终端标签发的是 SIGHUP：不接的话本进程直接退，Electron 留成孤儿窗口
+process.on('SIGHUP', shutdown);
+// vite 自己挂了（含端口被占起不来），窗口也就连不上了，一起收掉
+vite.on('exit', shutdown);
 
 await waitForPort(port);
 let first = true;
