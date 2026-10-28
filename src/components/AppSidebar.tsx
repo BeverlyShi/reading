@@ -1,8 +1,9 @@
 /**
  * AppSidebar — 左侧常驻主导航。
  *
- * 一级项三个：概览、订阅、主题（设置在底部）。下面一节「置顶主题」：小标题右边「+」新建主题，
- * 先是「待整理」（有还没放进主题的资料才出现，有没看过的资料亮红点），再是用户手动固定的主题（见 topicPinsStore）。
+ * 一级项三个：概览、订阅、主题（设置在底部）。下面单独一行「待整理」（一直在，空着也在，好让人知道有这个地方；
+ * 有没看过的资料亮红点），它不是主题，所以不放进「置顶主题」那一节。再下面一节「置顶主题」：小标题右边「+」新建主题，
+ * 下面是用户手动固定的主题（见 topicPinsStore）。
  * 视觉照已验收的原型（侧边栏设计方案 · App.dc.html）：一级项与置顶主题同高同字号，置顶主题前面一个灰色「#」。
  *
  * 没有跨主题的资料表：资料都该在主题里，还没放进主题的在「待整理」列表（见 TriagePage），点它进那张列表。
@@ -20,7 +21,7 @@
  * 所以折叠态的窄栏也得比 shadcn 默认的 3rem 宽（见 App.tsx 里覆盖的 --sidebar-width-icon）。
  * Windows 有原生标题栏，这一条只留一点点留白。
  *
- * 折叠态只留三个一级项的图标，「置顶主题」整节不渲染，红点降级成图标右上角的小点。降级是条件渲染不是 CSS 隐藏——
+ * 折叠态只留三个一级项的图标，「待整理」与「置顶主题」都不渲染，红点降级成图标右上角的小点。降级是条件渲染不是 CSS 隐藏——
  * 两种形态同时挂在 DOM 里读屏会念两遍。
  */
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
@@ -53,7 +54,7 @@ export const SIDEBAR_WIDTH = '236px';
 /** 折叠态把一级项收成 32px 方块，靠左右内边距把它摆到窄栏正中（(72-32)/2 = 20px） */
 const ICON_INSET = 'group-data-[collapsible=icon]:px-5';
 
-/** 置顶主题 / 待归类一行：与一级项同高同字号；选中只加底色，不加粗 */
+/** 置顶主题 / 待整理一行：与一级项同高同字号；选中只加底色，不加粗 */
 const PIN_ROW = 'flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-[13px] text-sidebar-foreground outline-hidden ring-sidebar-ring hover:bg-sidebar-accent focus-visible:ring-2';
 const PIN_ROW_ON = 'bg-sidebar-accent';
 
@@ -110,7 +111,7 @@ export function AppSidebar({
 
   const pinned = useMemo(() => selectPinnedRels(pins, root, index), [pins, root, index]);
   const pinOn = currentRel !== null && pinned.includes(currentRel);
-  const inboxOn = triageActive && triageBooks.length > 0;
+  const inboxOn = triageActive;
 
   const overviewOn = activeTab === 'home' && !pinOn && !inboxOn;
   const feedsOn = activeTab === 'feeds';
@@ -219,6 +220,20 @@ export function AppSidebar({
           </SidebarMenu>
 
           {!collapsed && (
+            <button
+              type="button"
+              aria-current={inboxOn ? 'page' : undefined}
+              aria-controls="app-page-panel"
+              onClick={onOpenTriage}
+              className={cn(PIN_ROW, 'mt-4', inboxOn && PIN_ROW_ON)}
+            >
+              <Inbox aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate">{t('triage')}</span>
+              {triageUnread && <span role="img" aria-label={t('triageHasUnread')} className={RED_DOT} />}
+            </button>
+          )}
+
+          {!collapsed && (
             <section
               aria-label={t('pinnedTopics')}
               data-testid="pinned-section"
@@ -226,7 +241,7 @@ export function AppSidebar({
               onDragOver={onZoneDragOver}
               onDragLeave={onZoneDragLeave}
               onDrop={onZoneDrop}
-              className={cn('mt-4 rounded-md', dropHint === 'zone' && 'bg-primary/6 ring-1 ring-primary/30')}
+              className={cn('mt-3 rounded-md', dropHint === 'zone' && 'bg-primary/6 ring-1 ring-primary/30')}
             >
               <div className="flex h-6 items-center justify-between pr-1 pl-2">
                 <span className="text-[11px] text-muted-foreground">{t('pinnedTopics')}</span>
@@ -242,20 +257,6 @@ export function AppSidebar({
               </div>
 
               <div data-testid="pinned-topic-list" className="mt-0.5 flex flex-col gap-px">
-                {triageBooks.length > 0 && (
-                  <button
-                    type="button"
-                    aria-current={inboxOn ? 'page' : undefined}
-                    aria-controls="app-page-panel"
-                    onClick={onOpenTriage}
-                    className={cn(PIN_ROW, inboxOn && PIN_ROW_ON)}
-                  >
-                    <Inbox aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 flex-1 truncate">{t('triage')}</span>
-                    {triageUnread && <span role="img" aria-label={t('triageHasUnread')} className={RED_DOT} />}
-                  </button>
-                )}
-
                 {pinned.map(rel => {
                   const title = index.byRel.get(rel)?.title ?? rel;
                   const on = currentRel === rel;

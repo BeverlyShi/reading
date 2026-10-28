@@ -4,26 +4,29 @@
  * 不是主题：没有主题首页、地图、研究状态，也不出现在主题列表里。每份资料都该放进一个主题，
  * 主题外导入（订阅收进来、浏览器插件、粘贴链接）、移出主题、删主题剩下的资料先落在这里。
  *
- * 顶栏：「待整理」+ 搜索。表头：全选、标题、加入时间（点它切新旧）。行 = 勾选框（悬停或已在多选时才出）+ 类型色块 +
- * 标题（未读蓝点）与来源 + 「放进主题」（选主题面板：搜索 / 输入新名回车新建）+ 日期 + 悬停动作（阅读 / ⋯）。
+ * 版式沿用原资料表：顶栏「待整理」+ 搜索；筛选条只留「格式」（这里都没主题，主题筛选没意义）；表头：全选、标题、所在主题、
+ * 加入时间（点它切新旧）。行 = 勾选框（悬停或已在多选时才出）+ 类型色块 + 标题（未读蓝点）与来源 + 所在主题（虚线「待整理」，
+ * 悬停变「+ 放进主题」，点开选主题面板：搜索 / 输入新名回车新建）+ 日期 + 悬停动作（阅读 / ⋯）。
+ * 不放「导入」：导入资料要先选主题，这里不另开主题外导入的口子。
  * 勾选后底部浮条：放进主题… / 删除。放进主题后那一行就从这里消失。
- * 搜索与排序只活在页面 state 里（这一屏是侧栏一级入口，进阅读器再返回不需要保留）。
+ * 搜索、格式筛选与排序只活在页面 state 里（这一屏是侧栏一级入口，进阅读器再返回不需要保留）。
  */
 
 import { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, Hash, Plus, Search, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, Hash, ListFilter, Plus, Search, Trash2, X } from 'lucide-react';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useBookStore } from '@/stores/bookStore';
 import { useUnclassifiedBooks } from '@/hooks/useUnclassifiedBooks';
 import { formatMonthDayFromMs } from '@/services/wiki/pageView';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
-import { FORMAT_NAME, matchesMaterialQuery, sourceHost } from '@/services/library/materialsFilter';
+import { FORMAT_NAME, FORMAT_OPTIONS, matchesMaterialQuery, sourceHost } from '@/services/library/materialsFilter';
 import type { Book } from '@/types/book';
 import { cn } from '@/lib/utils';
 import { Breadcrumb } from '@/components/Breadcrumb';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { LibraryFilterMenu, type LibraryFilterOption } from '@/components/materials/LibraryFilters';
 import { CheckBox } from '@/components/topics/AssignTopicsDialog';
 import { TopicPickerPanel, type TopicOption } from '@/components/topics/TopicPickerPanel';
 import { FormatTile } from '@/components/topics/topicVisuals';
@@ -35,7 +38,7 @@ import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
 
 /** 表头与行共用的列宽 */
-const COL_ASSIGN = 'w-[120px] shrink-0 max-[760px]:hidden';
+const COL_TOPIC = 'w-[240px] shrink-0 max-[760px]:hidden';
 const COL_DATE = 'w-[76px] shrink-0';
 const COL_ACTS = 'w-[96px] shrink-0 max-[760px]:hidden';
 
@@ -50,6 +53,7 @@ export function TriagePage({ onOpenBook }: {
   /** 就绪前是空表：免得开机索引还没建好时整库都闪进来 */
   const books = useUnclassifiedBooks();
   const [query, setQuery] = useState('');
+  const [formats, setFormats] = useState<Book['format'][]>([]);
   const [newestFirst, setNewestFirst] = useState(true);
   const [picked, setPicked] = useState<string[]>([]);
   /** 开着「放进主题」面板的那一行 */
@@ -65,9 +69,15 @@ export function TriagePage({ onOpenBook }: {
   );
 
   const rows = useMemo(() => books
-    .filter(book => matchesMaterialQuery(book, query))
+    .filter(book => (formats.length === 0 || formats.includes(book.format)) && matchesMaterialQuery(book, query))
     .sort((a, b) => (newestFirst ? b.createdAt - a.createdAt : a.createdAt - b.createdAt)),
-  [books, query, newestFirst]);
+  [books, formats, query, newestFirst]);
+
+  const formatFilterOptions = useMemo<LibraryFilterOption[]>(() => FORMAT_OPTIONS.map(option => ({
+    value: option.value,
+    label: option.label,
+    mark: <span aria-hidden="true" className="size-2 shrink-0 rounded-[2px]" style={{ background: option.color }} />,
+  })), []);
 
   // 放进主题 / 删掉的资料不再算在选择里
   const selected = useMemo(() => picked.filter(id => books.some(book => book.id === id)), [picked, books]);
@@ -85,7 +95,7 @@ export function TriagePage({ onOpenBook }: {
 
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-background">
-      <div data-tauri-drag-region="deep" className="flex min-h-[54px] shrink-0 flex-wrap items-center gap-2 border-b border-border px-6 pt-1.5 pb-2">
+      <div data-tauri-drag-region="deep" className="flex min-h-[54px] shrink-0 flex-wrap items-center gap-2 px-6 pt-1.5 pb-2">
         <Breadcrumb items={[{ label: t('triage.title') }]} />
         <span className="flex-1" />
         <label className="flex h-7 w-[240px] items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-muted-foreground">
@@ -98,6 +108,26 @@ export function TriagePage({ onOpenBook }: {
             className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
           />
         </label>
+      </div>
+
+      <div role="toolbar" aria-label={t('page.filtersLabel')} className="flex min-h-[34px] shrink-0 flex-wrap items-center gap-1.5 border-b border-border px-6 pb-2.5">
+        <LibraryFilterMenu
+          label={t('page.formatFilter')}
+          icon={<ListFilter className="size-2.5 shrink-0" />}
+          width="w-[216px]"
+          options={formatFilterOptions}
+          selected={formats}
+          onChange={values => setFormats(values as Book['format'][])}
+        />
+        {formats.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setFormats([])}
+            className="flex h-6 items-center gap-1 rounded-md px-2 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <X className="size-2.5" />{t('page.clearFilters')}
+          </button>
+        )}
       </div>
 
       <div className="min-h-0 flex-1 overflow-auto pb-[110px]">
@@ -115,7 +145,7 @@ export function TriagePage({ onOpenBook }: {
               <CheckBox on={allOn} />
             </button>
             <span role="columnheader" className="min-w-0 flex-1 pl-[36px]">{t('page.colTitle')}</span>
-            <span aria-hidden="true" className={COL_ASSIGN} />
+            <span role="columnheader" className={cn(COL_TOPIC, 'pl-0.5')}>{t('page.colTopic')}</span>
             <span role="columnheader" aria-sort={newestFirst ? 'descending' : 'ascending'} className={cn(COL_DATE, 'flex justify-end')}>
               <button
                 type="button"
@@ -132,7 +162,7 @@ export function TriagePage({ onOpenBook }: {
 
           {rows.length === 0 ? (
             <div className="py-14 text-center text-xs text-muted-foreground">
-              {query.trim() && books.length > 0 ? t('page.noMatch') : t('triage.empty')}
+              {books.length > 0 ? t('page.noMatch') : t('triage.empty')}
             </div>
           ) : rows.map(book => {
             const on = selected.includes(book.id);
@@ -178,15 +208,21 @@ export function TriagePage({ onOpenBook }: {
                   </span>
                   <TranscriptStatusText book={book} className="shrink-0 text-xs text-muted-foreground" />
                 </div>
-                <div role="cell" className={cn(COL_ASSIGN, 'flex items-center justify-end')}>
+                <div role="cell" data-testid="material-topic" className={cn(COL_TOPIC, 'flex items-center')}>
                   <DropdownMenu open={pickerFor === book.id} onOpenChange={open => setPickerFor(open ? book.id : null)}>
                     <DropdownMenuTrigger
                       aria-label={t('triage.assignNamed', { title: book.title })}
-                      className="flex h-[26px] items-center gap-1 rounded-md px-2 text-xs text-foreground/70 outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-muted"
+                      className="group/topic flex h-[26px] max-w-full min-w-0 items-center gap-1 rounded-md pr-1 pl-0.5 outline-hidden hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-muted"
                     >
-                      <Plus className="size-2.5" />{t('page.assign')}
+                      <span className="inline-flex h-[22px] items-center rounded-full border border-dashed border-foreground/20 px-2 text-[11px] text-muted-foreground group-hover/topic:hidden group-data-[popup-open]/topic:hidden">
+                        {t('triage.title')}
+                      </span>
+                      <span className="hidden h-[22px] items-center gap-1 px-1.5 text-[11px] text-primary group-hover/topic:inline-flex group-data-[popup-open]/topic:inline-flex">
+                        <Plus className="size-2.5" />{t('page.assign')}
+                      </span>
+                      <ChevronDown className="size-2.5 shrink-0 text-muted-foreground opacity-0 group-hover/topic:opacity-100 group-data-[popup-open]/topic:opacity-100" />
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-[260px]">
+                    <DropdownMenuContent align="start" className="w-[260px]">
                       {pickerFor === book.id && (
                         <TopicPickerPanel
                           topics={topicOptions}

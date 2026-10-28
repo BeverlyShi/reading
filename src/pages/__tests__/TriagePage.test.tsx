@@ -1,5 +1,5 @@
 /**
- * TriagePage.test.tsx — 待整理：只列还没放进主题的资料、搜索、排序、「放进主题」面板（选主题 / 回车新建）、多选浮条。
+ * TriagePage.test.tsx — 待整理：只列还没放进主题的资料、搜索、格式筛选、排序、「放进主题」面板（选主题 / 回车新建）、多选浮条。
  *
  * 索引用真的 buildWikiIndex 喂内存文件，放进主题 / 新建主题 / 删除走真实服务，磁盘命令与归属落库打桩。
  */
@@ -104,8 +104,18 @@ describe('列表', () => {
     renderPage();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('待整理');
     expect(rowIds()).toEqual(['d', 'a']);
-    expect(screen.queryByRole('columnheader', { name: '所在主题' })).not.toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: '所在主题' })).toBeInTheDocument();
+    expect(within(row('a')).getByTestId('material-topic')).toHaveTextContent('待整理');
     expect(screen.queryByRole('button', { name: '导入资料' })).not.toBeInTheDocument();
+  });
+
+  it('按格式筛选，「清除筛选」复原', () => {
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: '格式' }));
+    fireEvent.click(screen.getByRole('button', { name: '网页文章' }));
+    expect(rowIds()).toEqual(['a']);
+    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
+    expect(rowIds()).toEqual(['d', 'a']);
   });
 
   it('点标题与「阅读」进整屏阅读；未读有蓝点', () => {
