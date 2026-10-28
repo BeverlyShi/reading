@@ -673,39 +673,40 @@ describe('WikiPageShell · 主题工作区', () => {
     expect(useTopicMaterialsViewStore.getState().filterByTopic[QUESTION]).toBe('doc');
   });
 
-  it('标签条是最上面一行：白底高 48 带底线，左「‹」回主题首页、右「地图」；当前标签浅灰圆角块、名字加粗；名字前没有类型点与任何图形', async () => {
+  it('标签条是最上面一行（Chrome 式）：浅灰条高 48 无底线，左「‹」回主题首页、右「地图」；当前标签白底圆角带两只脚、名字不加粗；名字前有类型小图标', async () => {
     await renderWorkspace();
     fireEvent.click(screen.getByRole('button', { name: '开概念' }));
     fireEvent.click(screen.getByRole('button', { name: '开原文' }));
     const strip = screen.getByRole('tablist', { name: '页面标签' }).closest<HTMLElement>('[data-tab-strip]')!;
-    expect(strip).toHaveClass('h-12', 'bg-background', 'border-b', 'items-center');
+    expect(strip).toHaveClass('h-12', 'bg-muted', 'items-end');
+    expect(strip).not.toHaveClass('border-b');
     const stripMap = within(strip).getByRole('button', { name: '地图' });
     expect(stripMap).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(stripMap);
     expect(stripMap).toHaveAttribute('aria-pressed', 'false');
     const active = activePageTab();
-    expect(active).toHaveClass('bg-muted', 'text-foreground', 'rounded-md', 'h-[30px]', 'basis-[200px]', 'min-w-[100px]');
-    expect(active.querySelector('.truncate')).toHaveClass('font-semibold');
+    expect(active).toHaveClass('bg-background', 'text-foreground', 'rounded-t-lg', 'h-9', 'basis-[200px]', 'min-w-[100px]');
+    expect(active.querySelector('.truncate')).not.toHaveClass('font-semibold');
+    expect(active.querySelectorAll('.pointer-events-none.absolute.bottom-0')).toHaveLength(2);
+    // 原文标签是实心圆，概念标签是空心圆
+    expect(active.querySelector('.rounded-full.bg-current')).not.toBeNull();
     const idle = pageTabs().getByRole('tab', { name: '某个概念' });
     expect(idle).toHaveClass('text-muted-foreground', 'hover:text-foreground');
     expect(idle).not.toHaveClass('bg-background');
-    expect(idle.querySelector('.truncate')).not.toHaveClass('font-semibold');
-    for (const tab of pageTabs().getAllByRole('tab')) {
-      expect(tab.querySelector('.rounded-full')).toBeNull();
-      expect(tab.querySelector('svg:not(button svg)')).toBeNull();
-      expect(tab.textContent).not.toMatch(/·/);
-    }
+    expect(idle.querySelector('.rounded-full.border-current')).not.toBeNull();
+    expect(idle.querySelectorAll('.pointer-events-none.absolute.bottom-0')).toHaveLength(0);
+    for (const tab of pageTabs().getAllByRole('tab')) expect(tab.textContent).not.toMatch(/·/);
   });
 
-  it('✕ 悬停才出（visibility，不改宽度），当前标签也一样；钉住的不出 ✕', async () => {
+  it('✕ 常驻（visibility，不改宽度），标签窄了只留当前标签的；钉住的不出 ✕', async () => {
     await renderWorkspace();
     fireEvent.click(screen.getByRole('button', { name: '开概念' }));
     fireEvent.click(screen.getByRole('button', { name: '开原文' }));
-    for (const title of ['某个概念', BOOK_TITLE]) {
-      const close = screen.getByRole('button', { name: `关闭 ${title}` });
-      expect(close).toHaveClass('invisible', 'group-hover:visible');
-      expect(close.className).not.toMatch(/\bhidden\b|opacity-/);
-    }
+    const idleClose = screen.getByRole('button', { name: '关闭 某个概念' });
+    expect(idleClose).not.toHaveClass('invisible');
+    expect(idleClose).toHaveClass('@max-[120px]:invisible', '@max-[120px]:group-hover:visible');
+    const activeClose = screen.getByRole('button', { name: `关闭 ${BOOK_TITLE}` });
+    expect(activeClose.className).not.toMatch(/invisible|\bhidden\b|opacity-/);
     fireEvent.contextMenu(pageTabs().getByRole('tab', { name: '某个概念' }));
     fireEvent.click(screen.getByRole('menuitem', { name: '钉住' }));
     expect(screen.queryByRole('button', { name: '关闭 某个概念' })).not.toBeInTheDocument();
