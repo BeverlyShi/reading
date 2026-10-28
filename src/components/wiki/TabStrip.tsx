@@ -18,6 +18,11 @@
  * 右键菜单走 ui/context-menu；「在本页打开」「钉住」从原先的卡片栏头挪进来了——栏头已经撤掉，
  * 那两件事只剩这一个入口。宿主页标签（main）只是不能关、不能钉、不能拖，右键照样能复制链接。
  *
+ * 主题工作区的顶行（`topRow`）照 Chrome：整条浅灰底、没有底线，标签贴底排、36px 高；当前标签白底、顶部两角圆角 8，
+ * 底下两角往外弯出一段弧（脚），与下方白色正文连成一片；非当前标签只是淡色文字，标签间细竖线，悬停一块深一点的灰。
+ * 名字前一个 12px 类型小图标（与地图图例同一套形状），✕ 常驻（标签窄到 120 以下只在当前标签上出），当前标签名字不加粗。
+ * Chrome 的条是浅蓝，这里换成浅灰：蓝色只给 AI。
+ *
  * 主题页与订阅速递给 `hideMain`：宿主标签（主题概览 / 速递目录）不画出来，标签条只放用户开的文档与原文；没开标签时
  * 速递这条仍在、一个标签都没有。主题的标签条是页面最上面一行（`topRow`），停在首页时整条不出
  * （WikiPageShell 不挂它，标签都还记着，再开任一篇时一起回来）。状态机不动——main 照旧存在、钉住、关不掉，
@@ -25,7 +30,7 @@
  */
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, List, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { pageTitleFromRel } from '@/services/wiki/refClipboard';
@@ -46,7 +51,32 @@ export interface TabLabel {
   tooltip?: string;
   /** 待审查小点按哪个文件查：标签 rel 不是文件路径时给（速递的日期标签 → digests/<日期>.md） */
   reviewRel?: string;
+  /** 名字前的类型小图标（只有顶行画） */
+  mark?: TabMark;
 }
+
+/** 标签类型小图标，形状与地图图例一致：原文实心圆、照片集小相框、总结小方块、概念空心圆、实体空心菱形、摘录小点；资料表是列表图标 */
+export type TabMark = 'book' | 'photos' | 'summary' | 'concept' | 'entity' | 'excerpt' | 'list';
+
+const MARK_SHAPE: Record<Exclude<TabMark, 'list'>, string> = {
+  book: 'size-2 rounded-full bg-current',
+  photos: 'h-[9px] w-3 rounded-[2px] border-[1.5px] border-current',
+  summary: 'size-2 rounded-[2px] bg-current',
+  concept: 'size-2 rounded-full border-[1.5px] border-current',
+  entity: 'size-[7px] rotate-45 border-[1.5px] border-current',
+  excerpt: 'size-1.5 rounded-full bg-current opacity-60',
+};
+
+function TabMarkIcon({ mark }: { mark: TabMark }) {
+  return (
+    <span aria-hidden className="flex size-3 shrink-0 items-center justify-center">
+      {mark === 'list' ? <List className="size-3" /> : <span className={MARK_SHAPE[mark]} />}
+    </span>
+  );
+}
+
+/** 当前标签底下两角往外弯的脚：一小格白底，挖掉朝标签外侧上角的四分之一圆 */
+const FOOT = 'pointer-events-none absolute bottom-0 size-2';
 
 export function TabStrip({
   pane, index, mainTitle, pageActions = true, labelOf, hideMain, drag, split, onActivate, onClose, onCloseOthers, onCloseRight,
@@ -81,7 +111,7 @@ export function TabStrip({
   onForward?: () => void;
   /** 仅分屏时给：点了关掉这一栏全部标签 */
   onClosePane?: () => void;
-  /** 主题工作区：标签条就是页面最上面一行（高 48、白底、标签是圆角块），左右各挂调用方给的按钮 */
+  /** 主题工作区：标签条就是页面最上面一行（高 48、Chrome 式灰条），左右各挂调用方给的按钮 */
   topRow?: boolean;
   /** 标签前面（主题工作区的「回到主题首页」） */
   leading?: ReactNode;
@@ -121,10 +151,10 @@ export function TabStrip({
       data-tab-strip={pane.id}
       data-tauri-drag-region="deep"
       className={topRow
-        ? 'h-12 shrink-0 flex items-center gap-0.5 px-3 border-b border-border bg-background'
+        ? 'h-12 shrink-0 flex items-end gap-0.5 px-3 bg-muted'
         : 'h-9 shrink-0 flex items-end gap-0.5 pl-3 pr-1.5 bg-muted'}
     >
-      {leading}
+      {leading && <div className="self-center shrink-0 flex items-center">{leading}</div>}
       {onBack && onForward && (
         <div className="self-center shrink-0 flex items-center gap-0.5 mr-1">
           <NavButton label={t('tabs.back')} disabled={!active || active.cursor === 0} onClick={onBack}>
@@ -141,7 +171,8 @@ export function TabStrip({
         role="tablist"
         aria-label={t('tabs.label')}
         onMouseLeave={() => setFrozenWidth(null)}
-        className={cn('min-w-0 shrink flex gap-0.5 overflow-x-auto', topRow ? 'items-center' : 'items-end', ' overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden')}
+        // 顶行左右留 8：当前标签的脚伸出标签外 8px，第一个 / 最后一个的脚不能被滚动容器裁掉
+        className={cn('min-w-0 shrink flex items-end gap-0.5 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden', topRow && 'px-2')}
       >
         {pane.tabs.map((tab, i) => {
           // 藏起来的宿主标签连 data-tab-id 都不留：拖拽命中判定数的就是它
@@ -177,7 +208,7 @@ export function TabStrip({
         })}
       </div>
       <span aria-hidden className="flex-1" />
-      {trailing}
+      {trailing && <div className="self-center shrink-0 flex items-center">{trailing}</div>}
       {onClosePane && (
         <NavButton label={t('tabs.closePane')} onClick={onClosePane}>
           <X className="size-3" />
@@ -254,25 +285,34 @@ function Tab({
         }}
         className={cn(
           // 等宽：同一个基准宽、同样可缩，flex 按比例缩下来就一样宽；宿主标签、钉住的也一样
-          'group relative shrink grow-0 basis-[200px] min-w-[100px] h-[30px]',
-          'flex items-center gap-1 pl-3 pr-1.5 text-xs cursor-default select-none',
-          // 顶行（主题工作区）是白底上的圆角块，选中浅灰底；其余是灰条上贴着正文的白色页签
-          topRow ? 'rounded-md' : 'rounded-t-[7px]',
+          'group relative shrink grow-0 basis-[200px] min-w-[100px]',
+          'flex items-center cursor-default select-none text-xs',
+          // 顶行（主题工作区）照 Chrome：36 高、圆角 8、带类型图标，标签宽当容器量（✕ 窄了才藏）
+          topRow ? '@container h-9 gap-1.5 pl-2.5 pr-1.5 rounded-t-lg' : 'h-[30px] gap-1 pl-3 pr-1.5 rounded-t-[7px]',
           !dragging && 'transition-colors',
           active
-            ? (topRow ? 'bg-muted text-foreground' : 'bg-background text-foreground')
+            ? 'bg-background text-foreground'
             : 'text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground',
           // 标签之间的细竖线（画在每个标签左缘，落在 2px 间隙正中）：第一个、选中的、悬停的、被拎起的不画，
           // 紧跟在选中 / 悬停标签后面的那个也不画——选中白底、悬停浅底已经自成一块。最后一个与「+」之间本就没有
-          "before:pointer-events-none before:absolute before:top-[7px] before:-left-[1.5px] before:h-4 before:w-px before:bg-foreground/15 before:content-['']",
+          "before:pointer-events-none before:absolute before:-left-[1.5px] before:h-4 before:w-px before:bg-foreground/15 before:content-['']",
+          topRow ? 'before:top-[10px]' : 'before:top-[7px]',
           'first:before:hidden aria-selected:before:hidden hover:before:hidden',
           '[[aria-selected=true]+&]:before:hidden [:hover+&]:before:hidden',
-          (dragging || topRow) && 'before:hidden',
+          dragging && 'before:hidden',
           // 跟手的那个浮在最上层，带一层投影表示它被拎起来了
           dragging && 'bg-background text-foreground shadow-[0_8px_22px_rgba(30,41,80,0.16)]',
         )}
       >
-        <span className={cn('flex-1 min-w-0 truncate', active && 'font-semibold')}>{title}</span>
+        {topRow && active && !dragging && (
+          <>
+            {/* design-token-exception: 脚的弧半径 = 脚的边长 8 */}
+            <span aria-hidden className={cn(FOOT, '-left-2 bg-[radial-gradient(circle_at_0_0,transparent_7.5px,var(--background)_8px)]')} />
+            <span aria-hidden className={cn(FOOT, '-right-2 bg-[radial-gradient(circle_at_100%_0,transparent_7.5px,var(--background)_8px)]')} />
+          </>
+        )}
+        {topRow && label?.mark && <TabMarkIcon mark={label.mark} />}
+        <span className={cn('flex-1 min-w-0 truncate', active && !topRow && 'font-semibold')}>{title}</span>
         {!tab.main && pending && (
           <span aria-label={t('review.pending')} title={t('review.pending')} className={cn('size-1.5 shrink-0 rounded-full', REVIEW_DOT.dirty)} />
         )}
@@ -288,9 +328,11 @@ function Tab({
               onCloseByButton(tabEl?.getBoundingClientRect().width ?? 0);
             }}
             className={cn(
-              'size-4 shrink-0 flex items-center justify-center rounded-[4px] text-muted-foreground',
-              // 用 visibility 而不是 display：出不出 ✕ 标签宽度都不变
-              'invisible group-hover:visible focus-visible:visible',
+              'size-4 shrink-0 flex items-center justify-center text-muted-foreground',
+              // 用 visibility 而不是 display：出不出 ✕ 标签宽度都不变。顶行常驻，窄到 120 以下只留当前标签的
+              topRow
+                ? cn('rounded-full', !active && '@max-[120px]:invisible @max-[120px]:group-hover:visible')
+                : 'rounded-[4px] invisible group-hover:visible focus-visible:visible',
               'hover:bg-border hover:text-foreground',
             )}
           >

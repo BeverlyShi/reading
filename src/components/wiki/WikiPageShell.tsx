@@ -50,7 +50,7 @@ import { ChevronLeft, Map as MapIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
-import { pageTypeOf, type WikiIndex, type WikiPage } from '@/services/wiki/wikiIndex';
+import { pageTypeOf, type WikiIndex, type WikiPage, type WikiPageType } from '@/services/wiki/wikiIndex';
 import { useBookStore } from '@/stores/bookStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useTopicTabRequestStore } from '@/stores/topicTabRequestStore';
@@ -71,7 +71,7 @@ import { RailPanel } from './RailPanel';
 import { RelationGraph } from './RelationGraph';
 import { domIndexToTabIndex, findByRel, findTab, focusedTab, mainPane, type PageTab, type PaneId } from './pageTabs';
 import { topicTabsStorageKey } from './pageTabsStorage';
-import { TabStrip, type TabLabel } from './TabStrip';
+import { TabStrip, type TabLabel, type TabMark } from './TabStrip';
 import type { TopicWorkspace } from './topicWorkspace';
 import { usePageTabs } from './usePageTabs';
 import { useTabDrag, type TabDropTarget } from './useTabDrag';
@@ -91,6 +91,11 @@ const HOME_MAP_HEIGHT = 340;
 
 /** 主题工作区的目录开合：所有总结标签共用一份，记在本机，重开 app 还是上次的样子 */
 const OUTLINE_OPEN_KEY = 'wiki.topicOutlineOpen';
+
+/** 标签名前的类型小图标：主题里开着的页按类型取（问题页不会成标签，跟总结同一个方块） */
+const TAB_MARK: Record<WikiPageType, TabMark> = {
+  output: 'summary', question: 'summary', concept: 'concept', entity: 'entity', excerpt: 'excerpt',
+};
 function readOutlineOpen(): boolean {
   try { return localStorage.getItem(OUTLINE_OPEN_KEY) !== 'false'; } catch { return true; }
 }
@@ -734,15 +739,16 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     if (tab.main) return { title, tooltip: title };
     if (isMaterialsTabRel(tab.rel)) {
       const materialsTitle = tMaterials('topicTable.tabTitle');
-      return { title: materialsTitle, tooltip: materialsTitle };
+      return { title: materialsTitle, tooltip: materialsTitle, mark: 'list' };
     }
     const bookId = bookIdOfTabRel(tab.rel);
     if (bookId) {
-      const bookTitle = books.find(item => item.id === bookId)?.title ?? bookId;
-      return { title: bookTitle, tooltip: bookTitle };
+      const book = books.find(item => item.id === bookId);
+      const bookTitle = book?.title ?? bookId;
+      return { title: bookTitle, tooltip: bookTitle, mark: book?.format === 'photos' ? 'photos' : 'book' };
     }
     const target = index.byRel.get(tab.rel);
-    return target ? { title: target.title, tooltip: target.title } : null;
+    return target ? { title: target.title, tooltip: target.title, mark: TAB_MARK[target.type] } : null;
   };
   const split = state.panes.length > 1;
   const mountedOriginals = pickMountedOriginalTabs(state.panes, recentOriginals);
@@ -855,7 +861,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                     aria-label={t('tabs.backToTopicHome')}
                     title={t('tabs.backToTopicHome')}
                     onClick={workspace.openNote}
-                    className="mr-1 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                    className="mr-1 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <ChevronLeft aria-hidden="true" className="size-3.5" />
                   </button>
@@ -866,7 +872,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                     aria-pressed={mapOpen}
                     onClick={workspace.toggleMap}
                     className={cn(
-                      'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs text-foreground/70 outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+                      'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs text-foreground/70 outline-hidden hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
                       mapOpen && 'bg-primary/10 text-primary hover:bg-primary/10 hover:text-primary',
                     )}
                   >
