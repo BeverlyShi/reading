@@ -28,7 +28,7 @@ const WIDE_LIMIT = 8;
 const HALF_LIMIT = 5;
 /** 首页照片集卡最多铺几个文件夹（另有一张新建卡） */
 const ALBUM_LIMIT = 4;
-const WIDE: ReadonlySet<TopicMaterialCategory> = new Set(['summary', 'photos', 'parts']);
+const WIDE: ReadonlySet<TopicMaterialCategory> = new Set(['photos', 'parts']);
 const LIST_CATEGORIES: TopicMaterialCategory[] = ['summary', 'doc', 'media', 'parts'];
 
 const CARD = 'min-w-0 rounded-xl border border-border px-2 pt-2 pb-2.5';
