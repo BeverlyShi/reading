@@ -88,7 +88,7 @@ function PickBody({ topicTitle, topicRel, existingBookIds, index, onCancel, onIm
         <CheckBox on={on} />
         <FormatTile format={book.format} />
         <span className="min-w-0 flex-1 truncate" title={book.title}>{book.title}</span>
-        {count > 0 && <span className="shrink-0 text-[11px] text-muted-foreground">{t('addMaterials.inOtherTopic')}</span>}
+        {count > 0 && <span className="shrink-0 text-meta text-muted-foreground">{t('addMaterials.inOtherTopic')}</span>}
       </button>
     );
   };
@@ -113,13 +113,13 @@ function PickBody({ topicTitle, topicRel, existingBookIds, index, onCancel, onIm
       <div className="max-h-[340px] min-h-0 overflow-auto px-3 pt-1 pb-2">
         {unclassified.length > 0 && (
           <div role="group" aria-label={t('unclassified')}>
-            <div className="px-2 pt-1.5 pb-0.5 text-[11px] text-muted-foreground">{t('unclassified')}</div>
+            <div className="px-2 pt-1.5 pb-0.5 text-meta text-muted-foreground">{t('unclassified')}</div>
             {unclassified.map(row)}
           </div>
         )}
         {elsewhere.length > 0 && (
           <div role="group" aria-label={t('addMaterials.inOtherTopic')}>
-            <div className="px-2 pt-1.5 pb-0.5 text-[11px] text-muted-foreground">{t('addMaterials.inOtherTopic')}</div>
+            <div className="px-2 pt-1.5 pb-0.5 text-meta text-muted-foreground">{t('addMaterials.inOtherTopic')}</div>
             {elsewhere.map(row)}
           </div>
         )}

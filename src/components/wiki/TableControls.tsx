@@ -249,7 +249,7 @@ export function TableControls({ editor, container }: {
   const showBar = !!on && on.mode !== 'cursor';
   const keep = (event: ReactMouseEvent) => event.preventDefault();
 
-  const gripClass = 'absolute flex items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground';
+  const gripClass = 'absolute flex items-center justify-center rounded-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground';
   const gripOn = 'bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground';
 
   return (
@@ -276,8 +276,8 @@ export function TableControls({ editor, container }: {
                     onMouseDown={keep}
                     onClick={() => item.run(editor)}
                     className={cn(
-                      'flex h-6 items-center gap-1 rounded-md px-2 text-xs transition-colors disabled:pointer-events-none disabled:text-muted-foreground/60',
-                      item.danger ? 'text-danger hover:bg-danger/10' : 'text-foreground hover:bg-muted',
+                      'flex h-6 items-center gap-1 rounded-md px-2 text-xs transition-colors disabled:pointer-events-none disabled:text-fg-4',
+                      item.danger ? 'text-destructive hover:bg-destructive/10' : 'text-foreground hover:bg-muted',
                     )}
                   >
                     <Icon className="size-3" />

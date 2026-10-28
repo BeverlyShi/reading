@@ -54,7 +54,7 @@ export function InputDialog({
 
   return (
     <Dialog open={open} onOpenChange={v => { if (!v) onCancel(); }}>
-      <DialogContent showCloseButton={false} className="gap-0 rounded-2xl p-6 sm:max-w-[400px]">
+      <DialogContent showCloseButton={false} className="gap-0 rounded-xl p-6 sm:max-w-[400px]">
         <DialogHeader>
           <DialogTitle className="text-sm font-semibold">{title}</DialogTitle>
         </DialogHeader>
@@ -72,13 +72,12 @@ export function InputDialog({
           className="mt-4 h-8"
         />
 
-        <div className="mt-5 flex justify-end gap-3">
-          <Button variant="outline" size="lg" className="min-w-[88px] rounded-xl" onClick={onCancel}>
+        <div className="mt-5 flex justify-end gap-2">
+          <Button variant="outline" className="min-w-20" onClick={onCancel}>
             {t('common.cancel')}
           </Button>
           <Button
-            size="lg"
-            className="min-w-[88px] rounded-xl"
+            className="min-w-20"
             disabled={!value.trim()}
             onClick={submit}
           >

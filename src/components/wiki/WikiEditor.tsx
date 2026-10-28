@@ -84,7 +84,7 @@ function preloadBookStore(): void {
 }
 
 /** 定位到某一段时的高亮：只加在 DOM 上，1.5 秒后自己撤掉，不进文档 */
-const LOCATE_HIGHLIGHT = ['bg-warning/20', 'rounded', 'transition-colors'];
+const LOCATE_HIGHLIGHT = ['bg-warning/20', 'rounded-xs', 'transition-colors'];
 
 /** 能打块 id 的块：顶层或列表中的段落与标题 */
 function isBlockIdType(name: string): boolean {

@@ -77,7 +77,7 @@ export function TocPanel({ toc, activeHref, onSelect, onClose, contained = false
         // ≡ 按钮在统一顶栏右侧，面板跟着从右边弹出
         contained ? 'absolute right-2 top-2 max-h-[calc(100%-16px)]' : 'fixed right-2 top-[46px]',
         'z-30 w-[300px] flex flex-col',
-        'rounded-2xl border border-white/20 shadow-2xl overflow-hidden',
+        'rounded-2xl border border-white/20 shadow-float overflow-hidden',
         'bg-background/55 backdrop-blur-2xl backdrop-saturate-150',
         'animate-in fade-in slide-in-from-top-2 duration-150 ease-out',
       )}
@@ -94,7 +94,7 @@ export function TocPanel({ toc, activeHref, onSelect, onClose, contained = false
       <div className={cn('overflow-y-auto overscroll-contain py-2', contained ? 'min-h-0' : 'max-h-[calc(100vh-102px)]')}>
         {toc.length > 0
           ? <TocItems items={toc} depth={0} activeHref={activeHref} onSelect={onSelect} onClose={onClose} />
-          : <p className="px-4 py-3 text-[11px] text-muted-foreground">{t('toc.empty')}</p>
+          : <p className="px-4 py-3 text-meta text-muted-foreground">{t('toc.empty')}</p>
         }
       </div>
     </div>
@@ -123,10 +123,10 @@ function TocItems({ items, depth, activeHref, onSelect, onClose }: TocItemsProps
               data-toc-href={item.href}
               style={{ paddingLeft: `${16 + depth * 16}px` }}
               className={cn(
-                'w-full text-left py-2 pr-4 text-[13px] rounded-sm transition-colors',
-                'hover:bg-muted/50 active:bg-muted',
+                'w-full text-left py-2 pr-4 text-ui rounded-sm transition-colors',
+                'hover:bg-hover active:bg-muted',
                 isActive ? 'text-primary bg-primary/8'
- : 'text-foreground/80'
+ : 'text-fg-2'
               )}
               onClick={() => { onSelect(item.href); onClose(); }}
             >

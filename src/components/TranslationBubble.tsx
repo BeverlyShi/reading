@@ -50,7 +50,7 @@ function Skeleton({ lines }: { lines: number }) {
         <div
           key={i}
           className={cn(
-            'h-[14px] rounded bg-muted animate-pulse',
+            'h-[14px] rounded-xs bg-muted animate-pulse',
             i === lines - 1 ? 'w-3/5'
             : i % 3 === 1   ? 'w-11/12'
             : 'w-full',
@@ -76,7 +76,7 @@ function ResultBody({
     <>
       {error && !loading && (
         <div className="flex items-center gap-2 py-1">
-          <p className={cn('flex-1 leading-snug text-destructive', isLarge ? 'text-[13px]' : 'text-[11px]')}>
+          <p className={cn('flex-1 leading-tight text-destructive', isLarge ? 'text-ui' : 'text-meta')}>
             {error}
           </p>
           <Button variant="ghost" size="icon" className={cn('shrink-0', isLarge ? 'size-7' : 'size-6')} onClick={onRetry}>
@@ -87,17 +87,17 @@ function ResultBody({
 
       {result && !loading && (
         <div className={cn('space-y-1', isLarge ? 'py-0' : 'py-0.5')}>
-          <p className={cn('leading-relaxed whitespace-pre-wrap', isLarge ? 'text-[13px] text-foreground' : 'text-[13px]')}>
+          <p className={cn('leading-prose whitespace-pre-wrap', isLarge ? 'text-ui text-foreground' : 'text-ui')}>
             {result.translation}
           </p>
           {result.partOfSpeech && (
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-meta text-muted-foreground">
               <span className="text-primary/70">{result.partOfSpeech}</span>
               {result.explanation && ` · ${result.explanation}`}
             </p>
           )}
           {result.truncated && (
-            <p className="text-[11px] leading-snug text-warning">
+            <p className="text-meta leading-tight text-warning">
               {t('translation.truncated')}
             </p>
           )}
@@ -111,7 +111,7 @@ function ResultBody({
 function SaveAction({ savedId, onSave }: { savedId: string | null; onSave: () => void }) {
   const { t } = useTranslation('reader');
   return savedId ? (
-    <span className="text-[11px] text-muted-foreground">{t('excerpt.saved')}</span>
+    <span className="text-meta text-muted-foreground">{t('excerpt.saved')}</span>
   ) : (
     <Button variant="ghost" size="sm" className="h-6 px-2 text-xs gap-1" onClick={onSave}>
       <Quote className="size-3" />{t('excerpt.save')}
@@ -146,8 +146,8 @@ export function TranslationBubble({
       <div
         className={cn(
           'absolute z-30 pointer-events-auto flex flex-col',
-          'rounded-xl border border-border/40 bg-background/97 backdrop-blur-xl shadow-2xl',
-          'animate-in fade-in zoom-in-90 duration-200 ease-out',
+          'rounded-xl border border-border-soft bg-background/97 backdrop-blur-xl shadow-float',
+          'animate-in fade-in zoom-in-90 duration-300 ease-out',
         )}
         style={{ width: bubbleW, left: clampedX, top: topPx, transform, maxHeight }}
         onWheel={(e) => e.stopPropagation()}
@@ -155,7 +155,7 @@ export function TranslationBubble({
       >
         {/* ── Fixed header: source preview + close ── */}
         <div className="flex items-start gap-2 px-4 pt-3 pb-2 shrink-0">
-          <p className="text-[11px] text-muted-foreground line-clamp-2 leading-relaxed flex-1">
+          <p className="text-meta text-muted-foreground line-clamp-2 leading-prose flex-1">
             {selectedText}
           </p>
           <Button variant="ghost" size="icon" className="size-6 shrink-0 mt-0.5" onClick={onClose}>
@@ -179,7 +179,7 @@ export function TranslationBubble({
 
         {/* ── Fixed footer: save action ── */}
         {result && !loading && (
-          <div className="shrink-0 flex items-center justify-end px-4 py-2 border-t border-border/25">
+          <div className="shrink-0 flex items-center justify-end px-4 py-2 border-t border-border-soft">
             <SaveAction savedId={savedId} onSave={onSave} />
           </div>
         )}
@@ -203,7 +203,7 @@ export function TranslationBubble({
     <div
       className={cn(
         'absolute z-30 pointer-events-auto flex flex-col',
-        'rounded-xl border border-border/40 bg-background/95 backdrop-blur-xl shadow-xl',
+        'rounded-xl border border-border-soft bg-background/95 backdrop-blur-xl shadow-xl',
         'animate-in fade-in zoom-in-95 duration-150',
       )}
       style={{ width: bubbleW, left: clampedX, top: topPx, transform, maxHeight }}
@@ -212,7 +212,7 @@ export function TranslationBubble({
     >
       {/* ── Fixed header: source preview + close ── */}
       <div className="flex items-start justify-between px-3 pt-2.5 pb-1 gap-2 shrink-0">
-        <p className="text-[11px] text-muted-foreground truncate leading-relaxed flex-1">
+        <p className="text-meta text-muted-foreground truncate leading-prose flex-1">
           {selectedText.length > 60 ? selectedText.slice(0, 60) + '…' : selectedText}
         </p>
         <Button variant="ghost" size="icon" className="size-6 shrink-0 -mt-1" onClick={onClose}>

@@ -53,7 +53,7 @@ export function WorkbenchHomePage({ onOpenPage, onOpenBook, onOpenTopic, onOpenU
       <div data-tauri-drag-region="deep" className="flex min-h-9 shrink-0 items-center justify-between px-6">
         <Breadcrumb items={[{ label: t('home.overview') }]} />
         {root && (
-          <Button variant="ghost" className="h-7 gap-1.5 px-2 text-xs text-foreground/70" onClick={() => setIntroOpen(true)}>
+          <Button variant="ghost" className="h-7 gap-1.5 px-2 text-xs text-fg-2" onClick={() => setIntroOpen(true)}>
             <BookText className="size-3" />{t('topicIntro.title')}
           </Button>
         )}
@@ -76,11 +76,11 @@ export function WorkbenchHomePage({ onOpenPage, onOpenBook, onOpenTopic, onOpenU
               <button
                 type="button"
                 onClick={onOpenUnclassified}
-                className="flex w-full items-center gap-2.5 rounded-xl border border-border bg-muted/50 px-3.5 py-3 text-left transition-colors hover:bg-muted"
+                className="flex w-full items-center gap-2.5 rounded-xl border border-border bg-hover px-3.5 py-3 text-left transition-colors hover:bg-muted"
               >
                 <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-warning" />
                 <span className="min-w-0 flex-1">
-                  <span className="block text-[13px] font-semibold">{t('home.unclassifiedTitle')}</span>
+                  <span className="block text-ui font-semibold">{t('home.unclassifiedTitle')}</span>
                   <span className="mt-0.5 block text-xs text-muted-foreground">{t('home.unclassifiedHint')}</span>
                 </span>
                 <ChevronRight className="size-3 shrink-0 text-muted-foreground" />

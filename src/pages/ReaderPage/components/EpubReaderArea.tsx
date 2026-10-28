@@ -34,7 +34,7 @@ export function EpubReaderArea({ vm }: ReaderViewProps) {
       {/* Top progress bar */}
       {location && !immersive && (
         <div
-          className="absolute top-0 left-0 h-[2px] bg-primary/50 z-10 transition-all duration-500"
+          className="absolute top-0 left-0 h-[2px] bg-primary/50 z-10 transition-all duration-300"
           style={{ width: `${location.percentage}%` }}
         />
       )}
@@ -42,7 +42,7 @@ export function EpubReaderArea({ vm }: ReaderViewProps) {
       {/* Error */}
       {vm.error && vm.coverPhase === 'done' && (
         <div className="absolute inset-0 flex items-center justify-center z-10">
-          <span className="text-[13px] text-destructive">{t('loadFailed', { error: vm.error })}</span>
+          <span className="text-ui text-destructive">{t('loadFailed', { error: vm.error })}</span>
         </div>
       )}
 
@@ -95,7 +95,7 @@ export function EpubReaderArea({ vm }: ReaderViewProps) {
           className={cn(
             'absolute left-3 top-1/2 -translate-y-1/2 z-[15]',
             'flex items-center justify-center w-7 h-16 rounded-full',
-            'transition-all duration-200 ease-out',
+            'transition-all duration-300 ease-out',
             (vm.leftBtnVisible)
               ? 'translate-x-0 pointer-events-auto'
               : '-translate-x-1.5 pointer-events-none',
@@ -122,7 +122,7 @@ export function EpubReaderArea({ vm }: ReaderViewProps) {
           className={cn(
             'absolute right-3 top-1/2 -translate-y-1/2 z-[15]',
             'flex items-center justify-center w-7 h-16 rounded-full',
-            'transition-all duration-200 ease-out',
+            'transition-all duration-300 ease-out',
             (vm.rightBtnVisible)
               ? 'translate-x-0 pointer-events-auto'
               : 'translate-x-1.5 pointer-events-none',
@@ -161,7 +161,7 @@ export function EpubReaderArea({ vm }: ReaderViewProps) {
       <div
         className={cn(
           'absolute bottom-4 left-1/2 -translate-x-1/2 z-10',
-          'transition-all duration-200 ease-out',
+          'transition-all duration-300 ease-out',
           vm.navVisible
             ? 'opacity-100 translate-y-0 pointer-events-auto'
             : 'opacity-0 translate-y-2 pointer-events-none'
@@ -171,11 +171,11 @@ export function EpubReaderArea({ vm }: ReaderViewProps) {
       >
         <div className="rounded-full px-4 py-1.5 text-center" style={{ ...glassBarStyle, color: glass.text }}>
           {vm.chapterLabel && (
-            <p className="text-[11px] truncate max-w-[16rem] leading-none">
+            <p className="text-meta truncate max-w-[16rem] leading-none">
               {vm.chapterLabel}
             </p>
           )}
-          <p className="text-[11px] tabular-nums leading-none mt-0.5 opacity-70">
+          <p className="text-meta tabular-nums leading-none mt-0.5 opacity-70">
             {location ? `${location.percentage}%` : '--'}
           </p>
         </div>

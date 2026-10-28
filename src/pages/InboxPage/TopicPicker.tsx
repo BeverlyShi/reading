@@ -100,7 +100,7 @@ function RenameTopicInput({ folders, option, onRename, onDone }: {
         aria-invalid={taken || undefined}
         className="h-[30px] w-full rounded-md border border-primary bg-background px-2 text-xs text-foreground ring-3 ring-primary/15 outline-none"
       />
-      {taken && <p role="alert" className="px-1 pt-1 pb-0.5 text-[11px] text-destructive">{t('picker.nameTaken')}</p>}
+      {taken && <p role="alert" className="px-1 pt-1 pb-0.5 text-meta text-destructive">{t('picker.nameTaken')}</p>}
     </div>
   );
 }
@@ -158,7 +158,7 @@ function TopicPickerBody({ folders, current, hint, onPick, onCreate, onRename, o
         aria-label={t('picker.searchAria')}
         className="h-7 w-full bg-transparent px-2 text-xs text-foreground outline-none placeholder:text-muted-foreground"
       />
-      {hint && <p className="px-2 pb-1 text-[11px] text-muted-foreground">{hint}</p>}
+      {hint && <p className="px-2 pb-1 text-meta text-muted-foreground">{hint}</p>}
       <div className="-mx-1 my-1 h-px bg-border" />
       <CommandList aria-label={t('filter.folder')} className="max-h-[min(280px,50vh)]">
         {list.map(option => {
@@ -266,7 +266,7 @@ export function TopicPicker({
         >
           <PopoverPrimitive.Popup
             aria-label={t('picker.label')}
-            className="w-[220px] rounded-[10px] border border-border bg-popover p-1 text-popover-foreground shadow-[0_10px_30px_rgba(0,0,0,.12)] outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 motion-reduce:animate-none"
+            className="w-[220px] rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-float outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 motion-reduce:animate-none"
           >
             <TopicPickerBody
               folders={folders}

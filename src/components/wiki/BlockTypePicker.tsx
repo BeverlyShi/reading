@@ -122,11 +122,11 @@ export function BlockTypePicker({ editor }: { editor: Editor }) {
       onMouseDown={e => e.preventDefault()}
       onClick={() => { setOpen(false); setBlockType(editor, def.id); }}
       className={`group relative flex h-9 items-center justify-center rounded-md border transition-colors ${
-        def.id === current ? 'border-border bg-muted text-foreground' : 'border-transparent text-foreground/80 hover:bg-muted hover:text-foreground'
+        def.id === current ? 'border-border bg-muted text-foreground' : 'border-transparent text-fg-2 hover:bg-muted hover:text-foreground'
       }`}
     >
       <Face def={def} iconClass="size-3.5" />
-      <span className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-1.5 hidden -translate-x-1/2 whitespace-nowrap rounded-md bg-foreground px-2 py-0.5 text-[11px] text-background group-hover:block">
+      <span className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-1.5 hidden -translate-x-1/2 whitespace-nowrap rounded-md bg-foreground px-2 py-0.5 text-meta text-background group-hover:block">
         {name(def.id)}
         {def.md && <span className="ms-1.5 font-mono opacity-60">{def.md}</span>}
       </span>
@@ -152,9 +152,9 @@ export function BlockTypePicker({ editor }: { editor: Editor }) {
           role="menu"
           className="absolute left-0 top-full z-50 mt-2 w-60 rounded-lg border border-border bg-background p-2 shadow-lg"
         >
-          <div className="mx-1 mb-1.5 text-[11px] text-muted-foreground">{t('bubble.typeGroups.text')}</div>
+          <div className="mx-1 mb-1.5 text-meta text-muted-foreground">{t('bubble.typeGroups.text')}</div>
           <div className="grid grid-cols-5 gap-1">{BLOCK_TYPES.filter(d => d.row === 'text').map(tile)}</div>
-          <div className="mx-1 mb-1.5 mt-2.5 text-[11px] text-muted-foreground">{t('bubble.typeGroups.block')}</div>
+          <div className="mx-1 mb-1.5 mt-2.5 text-meta text-muted-foreground">{t('bubble.typeGroups.block')}</div>
           <div className="grid grid-cols-5 gap-1">{BLOCK_TYPES.filter(d => d.row === 'block').map(tile)}</div>
         </div>
       )}

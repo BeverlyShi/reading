@@ -29,7 +29,7 @@ import { DigestDocument } from '@/pages/InboxPage/DigestDocument';
 import { DigestOnboardingDialog } from '@/pages/InboxPage/DigestOnboardingDialog';
 
 /** 报头日期用的宋体（速递是内容不是界面，按设计规范的正文例外处理） */
-const SERIF = "font-['Songti_SC','Noto_Serif_SC','Source_Han_Serif_SC',Georgia,serif]";
+const SERIF = 'font-serif';
 
 /** 报头右上的小图标钮 */
 const NAV_BTN = 'flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-30';
@@ -109,7 +109,7 @@ export function DigestBrief({ root, onOpenPage, onShowItems }: {
     <article aria-label={t('brief.title')} className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-border bg-background">
       <header className="shrink-0 px-7 pt-4">
         <div className="flex h-7 items-center justify-between gap-2">
-          <span className="text-[11px] tracking-[0.12em] text-muted-foreground">{t('brief.title')}</span>
+          <span className="text-meta tracking-[0.12em] text-muted-foreground">{t('brief.title')}</span>
           <div className="flex items-center gap-0.5">
             <button type="button" className={NAV_BTN} aria-label={t('brief.prev')} title={t('brief.prev')} disabled={!prev} onClick={() => prev && setPicked(prev)}>
               <ChevronLeft className="size-3.5" />
@@ -123,7 +123,7 @@ export function DigestBrief({ root, onOpenPage, onShowItems }: {
             </button>
           </div>
         </div>
-        <div className={cn('mt-1.5 flex items-center justify-between gap-3 border-b border-foreground pb-3.5 text-sm text-foreground/75', SERIF)}>
+        <div className={cn('mt-1.5 flex items-center justify-between gap-3 border-b border-foreground pb-3.5 text-sm text-fg-2', SERIF)}>
           <span data-testid="digest-date">{dateLine}</span>
         </div>
       </header>

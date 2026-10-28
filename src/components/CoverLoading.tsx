@@ -16,7 +16,7 @@ export function CoverLoading({ title, author, coverData, phase }: CoverLoadingPr
     <div
       className={cn(
         'absolute inset-0 z-10 flex flex-col items-center justify-center',
-        'transition-opacity duration-700 ease-in-out',
+        'transition-opacity duration-450 ease-in-out',
         phase === 'fade' ? 'opacity-0 pointer-events-none' : 'opacity-100'
       )}
       style={{ willChange: 'opacity' }}
@@ -43,7 +43,7 @@ export function CoverLoading({ title, author, coverData, phase }: CoverLoadingPr
       {/* Content card */}
       <div className="relative flex flex-col items-center gap-5">
         {/* Cover thumbnail */}
-        <div className="h-40 w-auto rounded-xl overflow-hidden shadow-2xl ring-1 ring-white/10">
+        <div className="h-40 w-auto rounded-xl overflow-hidden shadow-float ring-1 ring-white/10">
           {coverData ? (
             <img src={coverData} alt={title} className="h-full w-auto object-cover" />
           ) : (
@@ -51,16 +51,16 @@ export function CoverLoading({ title, author, coverData, phase }: CoverLoadingPr
               className="h-full w-28 flex items-end p-3"
               style={{ backgroundColor: placeholderColor }}
             >
-              <span className="text-white/80 text-[11px] leading-snug line-clamp-3">{title}</span>
+              <span className="text-white/80 text-meta leading-tight line-clamp-3">{title}</span>
             </div>
           )}
         </div>
 
         {/* Title + author（标题可能是超长文章标题——截断 2 行 + 断词，避免撑爆封面唤醒态） */}
         <div className="text-center px-8 max-w-md">
-          <p className="text-white font-semibold text-sm leading-snug line-clamp-2 break-words">{title}</p>
+          <p className="text-white font-semibold text-sm leading-tight line-clamp-2 break-words">{title}</p>
           {author && (
-            <p className="text-white/55 text-[13px] mt-1">{author}</p>
+            <p className="text-white/55 text-ui mt-1">{author}</p>
           )}
         </div>
 

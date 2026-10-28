@@ -88,7 +88,7 @@ export function MapLegend({ className = '' }: { className?: string }) {
     </span>
   );
   return (
-    <div aria-label={t('legend.label')} className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground ${className}`}>
+    <div aria-label={t('legend.label')} className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-muted-foreground ${className}`}>
       {item(t('legend.book'), ['book'])}
       {item(t('legend.summaryExcerpt'), ['output', 'excerpt'])}
       {item(t('legend.conceptEntity'), ['concept', 'entity'])}

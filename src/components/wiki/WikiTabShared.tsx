@@ -68,8 +68,8 @@ export function WikiRootPrompt({ hint }: { hint: string }) {
 
   return (
     <div className="max-w-[420px] rounded-2xl border border-dashed border-border p-6 flex flex-col items-start gap-3">
-      <div className="text-[13px] font-semibold">{t('wikiRoot.title')}</div>
-      <p className="text-xs leading-relaxed text-muted-foreground">{hint}</p>
+      <div className="text-ui font-semibold">{t('wikiRoot.title')}</div>
+      <p className="text-xs leading-prose text-muted-foreground">{hint}</p>
       <button
         onClick={() => void pick()}
         className="inline-flex items-center gap-1.5 h-7 px-3 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition-colors"

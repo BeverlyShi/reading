@@ -133,7 +133,7 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl }: Impo
       <DialogContent className="sm:max-w-[420px]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Plus className="size-3.5 text-foreground/70" />
+            <Plus className="size-3.5 text-fg-2" />
             {t('modal.title')}
           </DialogTitle>
         </DialogHeader>
@@ -143,7 +143,7 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl }: Impo
           {TABS.map(({ id, labelKey, icon: Icon }) => (
             <button
               key={id}
-              className={`relative flex-1 flex items-center justify-center gap-2 py-2.5 text-xs transition-colors duration-200 ${
+              className={`relative flex-1 flex items-center justify-center gap-2 py-2.5 text-xs transition-colors duration-150 ${
                 tab === id
                   ? 'text-foreground'
                   : 'text-muted-foreground hover:text-foreground'
@@ -159,7 +159,7 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl }: Impo
             </button>
           ))}
           <span
-            className="absolute bottom-0 h-[2px] bg-foreground rounded-full transition-all duration-200 ease-out"
+            className="absolute bottom-0 h-[2px] bg-foreground rounded-full transition-all duration-300 ease-out"
             style={{
               left: tab === 'file' ? '0%' : '50%',
               width: '50%',
@@ -173,18 +173,18 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl }: Impo
             <button
               onClick={handleFileImport}
               disabled={loading}
-              className="group flex flex-col items-center justify-center gap-3 rounded-lg border-2 border-dashed border-border py-8 px-4 transition-colors duration-200 hover:border-foreground/25 hover:bg-muted/30 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="group flex flex-col items-center justify-center gap-3 rounded-lg border-2 border-dashed border-border py-8 px-4 transition-colors duration-150 hover:border-foreground/25 hover:bg-hover disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-muted/50 transition-colors duration-200 group-hover:bg-muted">
+              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-hover transition-colors duration-150 group-hover:bg-muted">
                 <Upload className="size-4 text-muted-foreground" />
               </div>
               <div className="flex flex-col items-center gap-1">
-                <p className="text-[13px] text-foreground">{t('modal.clickToChoose')}</p>
+                <p className="text-ui text-foreground">{t('modal.clickToChoose')}</p>
                 <div className="flex flex-wrap items-center justify-center gap-1.5">
                   {['EPUB', 'PDF', 'TXT', 'MP4', 'MP3'].map(fmt => (
                     <span
                       key={fmt}
-                      className="inline-flex items-center rounded-md border border-border px-2 py-0.5 text-[11px] text-muted-foreground"
+                      className="inline-flex items-center rounded-md border border-border px-2 py-0.5 text-meta text-muted-foreground"
                     >
                       {fmt}
                     </span>
@@ -193,7 +193,7 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl }: Impo
               </div>
             </button>
             {loading && (
-              <div className="flex items-center justify-center gap-2 text-[13px] text-muted-foreground">
+              <div className="flex items-center justify-center gap-2 text-ui text-muted-foreground">
                 <Loader2 className="size-3.5 animate-spin" />
                 {t('modal.importing')}
               </div>
@@ -204,7 +204,7 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl }: Impo
         {/* URL import panel */}
         {tab === 'url' && (
           <div className="flex flex-col gap-3 py-1">
-            <p className="text-[13px] text-muted-foreground">{t('modal.urlHint')}</p>
+            <p className="text-ui text-muted-foreground">{t('modal.urlHint')}</p>
             <div className="relative">
               <Globe className="absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground pointer-events-none" />
               <Input

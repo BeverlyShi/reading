@@ -369,7 +369,7 @@ function StepperTitle({ children, className }: React.ComponentProps<"h3">) {
     <h3
       data-slot="stepper-title"
       data-state={state}
-      className={cn("text-[13px] leading-none font-semibold", className)}
+      className={cn("text-ui leading-none font-semibold", className)}
     >
       {children}
     </h3>

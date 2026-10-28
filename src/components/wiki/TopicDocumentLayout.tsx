@@ -54,7 +54,7 @@ export function TopicDocumentLayout({ header, scrollRef, compact, outline, child
     <div className={cn('mx-auto w-full', compact ? 'pt-3' : 'pt-5 xl:pt-8')}>
       <div className="sticky top-0 z-10 mb-3 flex min-h-10 items-center justify-end gap-3 bg-background py-1">
         <Button variant="ghost" size="sm" aria-expanded={open} aria-controls={outlineId} onClick={() => setOwnOpen(value => !value)}>
-          <List />{t('outline.title')}
+          <List className="size-3" />{t('outline.title')}
         </Button>
       </div>
       <div className={cn('grid items-start', open ? 'grid-cols-[minmax(0,1fr)_clamp(140px,22%,220px)] gap-4 xl:gap-8' : 'grid-cols-[minmax(0,1fr)]')}>

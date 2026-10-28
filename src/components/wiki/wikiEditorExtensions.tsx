@@ -45,7 +45,7 @@ import 'katex/dist/katex.min.css';
 // ── 公式 ──────────────────────────────────────────────────────────────────
 
 /** 选中时的轮廓：原子节点被选中要看得出来 */
-const SELECTED_RING = 'ring-2 ring-primary/40 rounded';
+const SELECTED_RING = 'ring-2 ring-primary/40 rounded-md';
 
 /** 剥掉定界符拿到纯 latex；块级的首尾换行一并去掉 */
 function stripMathDelimiters(raw: string, display: boolean): string {
@@ -121,7 +121,7 @@ function MathView({ node, updateAttributes, selected, display, editor }: NodeVie
             if (e.key === 'Escape') { e.preventDefault(); setDraft(latex); setEditing(false); }
           }}
           spellCheck={false}
-          className={`${display ? 'w-full' : 'min-w-[8ch]'} rounded border border-primary/50 bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] outline-none`}
+          className={`${display ? 'w-full' : 'min-w-[8ch]'} rounded-xs border border-primary/50 bg-hover px-1.5 py-0.5 font-mono text-meta outline-none`}
         />
       </NodeViewWrapper>
     );
@@ -139,7 +139,7 @@ function MathView({ node, updateAttributes, selected, display, editor }: NodeVie
         className="cursor-pointer"
         {...(html
           ? { dangerouslySetInnerHTML: html }
-          : { children: <span className="font-mono text-[11px] text-danger">{raw}</span> })}
+          : { children: <span className="font-mono text-meta text-destructive">{raw}</span> })}
       />
     </NodeViewWrapper>
   );
@@ -193,8 +193,8 @@ function ExcerptBookSourceLine({ bookId, position }: { bookId: string; position:
       contentEditable={false}
       title={gone ? t('excerpt.bookGone') : book?.title}
       className={cn(
-        'mt-2 flex items-center gap-1.5 font-sans not-italic text-[11px]',
-        gone ? 'text-muted-foreground/60' : 'text-muted-foreground',
+        'mt-2 flex items-center gap-1.5 font-sans not-italic text-meta',
+        gone ? 'text-fg-4' : 'text-muted-foreground',
       )}
     >
       <span className="size-1.5 shrink-0 rounded-full bg-foreground/70" />
@@ -254,8 +254,8 @@ function ExcerptSourceLine({ rel, blockId }: { rel: string; blockId: string }) {
       contentEditable={false}
       title={!page ? t('link.sourcePageMissing') : gone ? t('link.sourceBlockDeleted') : page.rel}
       className={cn(
-        'mt-2 flex items-center gap-1.5 font-sans not-italic text-[11px]',
-        stale ? 'text-muted-foreground/60' : 'text-muted-foreground',
+        'mt-2 flex items-center gap-1.5 font-sans not-italic text-meta',
+        stale ? 'text-fg-4' : 'text-muted-foreground',
       )}
     >
       {page && <span className={typeDotClass(page.type)} />}
@@ -350,7 +350,7 @@ function PlainLinkView({ node, selected }: NodeViewProps) {
           </span>
         </LinkHint>
       ) : (
-        <span contentEditable={false} title={bookId ? t('bookCitation.unavailable') : t('link.pageMissing')} className="text-muted-foreground/70">
+        <span contentEditable={false} title={bookId ? t('bookCitation.unavailable') : t('link.pageMissing')} className="text-fg-4">
           {label}
         </span>
       )}
@@ -470,19 +470,19 @@ function CitationView(props: NodeViewProps) {
           // 编辑器里点原子节点默认是选中它，这里拦下来只留浮层
           onMouseDown={(e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); }}
           className={cn(
-            'mx-px align-super text-[10px] cursor-pointer tabular-nums rounded-sm px-1',
+            'mx-px align-super text-tiny cursor-pointer tabular-nums rounded-sm px-1',
             'hover:outline-2 hover:outline hover:outline-link/25 hover:outline-offset-1',
-            stale ? 'bg-muted text-muted-foreground/60' : 'bg-link/10 text-link',
+            stale ? 'bg-muted text-fg-4' : 'bg-link/10 text-link',
           )}
         >
           {seq}
         </PopoverTrigger>
         <PopoverContent align="start" side="bottom" className="w-[280px] p-2.5">
-          <div className="flex items-center gap-1.5 text-[11px] text-foreground">
+          <div className="flex items-center gap-1.5 text-meta text-foreground">
             {page && <span className={typeDotClass(page.type)} />}
             <span className="min-w-0 truncate">{page ? page.title : target}</span>
           </div>
-          <div className="mt-1.5 border-l-2 border-border pl-3.5 text-[11px] leading-relaxed text-muted-foreground line-clamp-3 whitespace-pre-wrap">
+          <div className="mt-1.5 border-l-2 border-border pl-3.5 text-meta leading-prose text-muted-foreground line-clamp-3 whitespace-pre-wrap">
             {!page ? t('link.sourcePageMissing')
               : source.kind === 'loading' ? t('common.loading')
               : source.kind === 'gone' ? t('link.sourceBlockDeleted')

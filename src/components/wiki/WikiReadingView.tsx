@@ -251,19 +251,19 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, onOpenPa
           {editorsText && (
             <div className="flex items-center gap-2">
               <EditorAvatars editors={editors} />
-              <span className="text-[11px] text-muted-foreground">{editorsText}</span>
+              <span className="text-meta text-muted-foreground">{editorsText}</span>
             </div>
           )}
           {concepts.length > 0 && (
             <div>
-              <div className="text-[11px] text-muted-foreground mb-2">{t('readingView.relatedConcepts')}</div>
+              <div className="text-meta text-muted-foreground mb-2">{t('readingView.relatedConcepts')}</div>
               <div className="flex flex-wrap gap-1.5">
                 {concepts.map(c => (
                   <button
                     key={c.rel}
                     onClick={() => onOpenPage(c.rel)}
                     title={c.rel}
-                    className="h-6 px-2 rounded-full bg-muted text-[11px] text-foreground/80 hover:bg-muted/70 transition-colors"
+                    className="h-6 px-2 rounded-full bg-muted text-meta text-fg-2 hover:bg-muted transition-colors"
                   >
                     {c.title}
                   </button>
@@ -321,8 +321,8 @@ function TopicNoteHeader({ page, onRename }: { page: WikiPage; onRename?: () => 
       </h1>
       <div className={DOC_META}>
         <StatusDot status={status} />
-        <span className="text-[11px] text-muted-foreground">{STATUS_LABEL[status]}</span>
-        {edited && <span className="text-[11px] text-muted-foreground">{t('readingView.edited', { time: edited })}</span>}
+        <span className="text-meta text-muted-foreground">{STATUS_LABEL[status]}</span>
+        {edited && <span className="text-meta text-muted-foreground">{t('readingView.edited', { time: edited })}</span>}
       </div>
     </div>
   );
@@ -350,7 +350,7 @@ function TopicDocList({ outputs, onOpen, footer }: {
             title={output.rel}
             onClick={() => onOpen(output.rel)}
             className={cn(
-              'flex w-full items-center gap-2 px-3.5 py-2.5 text-left text-xs transition-colors hover:bg-black/[0.045]',
+              'flex w-full items-center gap-2 px-3.5 py-2.5 text-left text-xs transition-colors hover:bg-hover',
               i > 0 && 'border-t border-border',
             )}
           >
@@ -359,7 +359,7 @@ function TopicDocList({ outputs, onOpen, footer }: {
             {reviewStates.get(output.rel) === 'dirty' && (
               <span aria-label={t('page:review.pending')} title={t('page:review.pending')} className={cn('size-1.5 shrink-0 rounded-full', REVIEW_DOT.dirty)} />
             )}
-            {edited && <span className="shrink-0 text-[11px] text-muted-foreground">{t('readingView.edited', { time: edited })}</span>}
+            {edited && <span className="shrink-0 text-meta text-muted-foreground">{t('readingView.edited', { time: edited })}</span>}
           </button>
         );
       })}
@@ -385,10 +385,10 @@ function PageMeta({ page, names, onOpenPage }: {
   return (
     <>
       {updated
-        ? <div className="mt-1.5 text-[11px] text-muted-foreground tabular-nums">{t('readingView.updated', { date: updated })}</div>
-        : created && <div className="mt-1.5 text-[11px] text-muted-foreground tabular-nums">{t('readingView.created', { date: created })}</div>}
+        ? <div className="mt-1.5 text-meta text-muted-foreground tabular-nums">{t('readingView.updated', { date: updated })}</div>
+        : created && <div className="mt-1.5 text-meta text-muted-foreground tabular-nums">{t('readingView.created', { date: created })}</div>}
       {merged.length > 0 && (
-        <div className="mt-1 text-[11px] text-muted-foreground">
+        <div className="mt-1 text-meta text-muted-foreground">
           {t('readingView.mergedFrom')}
           {merged.map((m, i) => (
             <span key={`${m.name}-${i}`}>
@@ -453,7 +453,7 @@ function MaterialLayout({ page, body, index, names, reviewBar, onOpenPage, onOpe
   const typeLine = (
     <div className="flex items-center gap-2 mb-2">
       <span className={typeDotClass(page.type)} />
-      <span className="text-[11px] text-muted-foreground">{type.label}</span>
+      <span className="text-meta text-muted-foreground">{type.label}</span>
     </div>
   );
   const headerFoot = (

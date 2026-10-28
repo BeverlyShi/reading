@@ -29,7 +29,7 @@ export function TopicsSortMenu({ sort, onSetSort }: { sort: TopicsSort; onSetSor
       <DropdownMenuTrigger aria-label={t('display.sortLabel', { sort: labels[sort] })} className={cn(HEADER_BTN, 'aria-expanded:bg-muted')}>
         <ArrowUpDown aria-hidden="true" className="size-2.5 shrink-0" />
         {t('display.sort')}
-        <ChevronDown aria-hidden="true" className="size-2 shrink-0 opacity-60" />
+        <ChevronDown aria-hidden="true" className="size-2.5 shrink-0 opacity-60" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-auto min-w-[160px]">
         <DropdownMenuRadioGroup value={sort} onValueChange={value => onSetSort(value as TopicsSort)}>
@@ -69,7 +69,7 @@ export function TopicsStatusFilter({ value, onChange }: { value: TopicsFilter; o
             aria-pressed={on}
             onClick={() => onChange(key)}
             className={cn(
-              'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs text-muted-foreground outline-hidden transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+              'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs text-muted-foreground outline-hidden transition-colors hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
               on && 'bg-muted text-foreground hover:bg-muted',
             )}
           >

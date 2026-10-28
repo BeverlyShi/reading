@@ -26,7 +26,7 @@ export function TopicStatusRadioGroup({ status, label, onSetStatus }: {
 }) {
   return (
     <DropdownMenuGroup>
-      <DropdownMenuLabel className="px-2 pt-1.5 pb-0.5 text-[11px] font-normal">{label}</DropdownMenuLabel>
+      <DropdownMenuLabel className="px-2 pt-1.5 pb-0.5 text-meta font-normal">{label}</DropdownMenuLabel>
       <DropdownMenuRadioGroup
         value={status}
         onValueChange={value => { if (value !== status) onSetStatus(value as QuestionStatus); }}

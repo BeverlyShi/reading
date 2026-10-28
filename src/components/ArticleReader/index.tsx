@@ -387,9 +387,9 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
 
         <style>{`
           article .article-jump-highlight {
-            background-color: rgba(253, 224, 71, 0.5) !important;
+            background-color: color-mix(in oklab, var(--warning) 28%, transparent) !important;
             border-radius: 4px;
-            outline: 2px solid rgba(253, 224, 71, 0.7);
+            outline: 2px solid color-mix(in oklab, var(--warning) 55%, transparent);
             outline-offset: 2px;
             transition: background-color 0.3s ease-out, outline-color 0.3s ease-out;
           }

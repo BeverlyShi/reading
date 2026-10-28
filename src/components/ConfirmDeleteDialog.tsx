@@ -28,25 +28,24 @@ export function ConfirmDeleteDialog({
   const { t } = useTranslation('app');
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent showCloseButton={false} className="gap-0 rounded-2xl p-6 sm:max-w-[400px]">
+      <DialogContent showCloseButton={false} className="gap-0 rounded-xl p-6 sm:max-w-[400px]">
         <DialogHeader className="items-center gap-3 text-center">
           <div className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-destructive/10 text-destructive">
-              <Trash2 className="h-[18px] w-[18px]" />
+            <span className="flex size-8 items-center justify-center rounded-lg bg-destructive/10 text-destructive">
+              <Trash2 className="size-4" />
             </span>
             <DialogTitle className="text-sm font-semibold">{title}</DialogTitle>
           </div>
-          <DialogDescription className="text-center leading-relaxed">{description}</DialogDescription>
+          <DialogDescription className="text-center leading-prose">{description}</DialogDescription>
         </DialogHeader>
 
-        <div className="mt-6 flex justify-center gap-3">
-          <Button variant="outline" size="lg" className="min-w-[96px] rounded-xl" onClick={() => onOpenChange(false)}>
+        <div className="mt-6 flex justify-center gap-2">
+          <Button variant="outline" className="min-w-20" onClick={() => onOpenChange(false)}>
             {t('common.cancel')}
           </Button>
           <Button
             variant="destructive"
-            size="lg"
-            className="min-w-[96px] rounded-xl bg-destructive text-white hover:bg-destructive/90"
+            className="min-w-20"
             onClick={onConfirm}
           >
             {t('common.delete')}

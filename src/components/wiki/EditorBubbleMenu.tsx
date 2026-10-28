@@ -277,7 +277,7 @@ export function MediaBubbleMenu({ editor }: { editor: Editor | null }) {
                 title={t(`media.sizeTitle.${size}`)}
                 onMouseDown={e => e.preventDefault()}
                 onClick={() => setSize(size)}
-                className={`h-5 min-w-7 rounded px-1.5 text-xs transition-colors ${imageSize === size ? 'bg-background font-semibold text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+                className={`h-5 min-w-7 rounded-sm px-1.5 text-xs transition-colors ${imageSize === size ? 'bg-background font-semibold text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
               >
                 {t(`media.size.${size}`)}
               </button>
@@ -292,7 +292,7 @@ export function MediaBubbleMenu({ editor }: { editor: Editor | null }) {
         aria-label={t('common.delete')}
         onMouseDown={e => e.preventDefault()}
         onClick={remove}
-        className="flex h-6 items-center gap-1 rounded-md px-2 text-xs text-danger transition-colors hover:bg-danger/10"
+        className="flex h-6 items-center gap-1 rounded-md px-2 text-xs text-destructive transition-colors hover:bg-destructive/10"
       >
         <Trash2 className="size-3" />
         {t('common.delete')}

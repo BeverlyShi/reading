@@ -226,7 +226,7 @@ function AddMenu({ menu, index }: { menu: TabAddMenu; index: WikiIndex }) {
             {groups.map(group => (
               <DropdownMenuGroup key={group.key}>
                 <DropdownMenuSeparator />
-                <DropdownMenuLabel className="px-2 pt-1.5 pb-0.5 text-[11px] font-normal">{group.label}</DropdownMenuLabel>
+                <DropdownMenuLabel className="px-2 pt-1.5 pb-0.5 text-meta font-normal">{group.label}</DropdownMenuLabel>
                 {group.pages.map(page => {
                   const updated = formatMonthDayFromMs(page.mtimeMs);
                   const isOpen = menu.openRels.has(page.rel);
@@ -241,7 +241,7 @@ function AddMenu({ menu, index }: { menu: TabAddMenu; index: WikiIndex }) {
                         {isOpen && <Check aria-hidden="true" className="size-3" />}
                       </span>
                       <span title={page.title} className="min-w-0 flex-1 truncate">{page.title}</span>
-                      {updated && <span className="shrink-0 text-[11px] text-muted-foreground/70">{updated}</span>}
+                      {updated && <span className="shrink-0 text-meta text-fg-4">{updated}</span>}
                     </DropdownMenuItem>
                   );
                 })}
@@ -321,7 +321,7 @@ function Tab({
         className={cn(
           // 等宽：同一个基准宽、同样可缩，flex 按比例缩下来就一样宽；宿主标签、钉住的也一样
           'group relative shrink grow-0 basis-[200px] min-w-[100px] h-[30px]',
-          'flex items-center gap-1 pl-3 pr-1.5 rounded-t-[7px] text-xs cursor-default select-none',
+          'flex items-center gap-1 pl-3 pr-1.5 rounded-t-md text-xs cursor-default select-none',
           !dragging && 'transition-colors',
           active ? 'bg-background text-foreground' : 'text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground',
           // 标签之间的细竖线（画在每个标签左缘，落在 2px 间隙正中）：第一个、选中的、悬停的、被拎起的不画，
@@ -331,7 +331,7 @@ function Tab({
           '[[aria-selected=true]+&]:before:hidden [:hover+&]:before:hidden',
           dragging && 'before:hidden',
           // 跟手的那个浮在最上层，带一层投影表示它被拎起来了
-          dragging && 'bg-background text-foreground shadow-[0_8px_22px_rgba(30,41,80,0.16)]',
+          dragging && 'bg-background text-foreground shadow-float',
         )}
       >
         <span className={cn('flex-1 min-w-0 truncate', active && 'font-semibold')}>{title}</span>
@@ -350,7 +350,7 @@ function Tab({
               onCloseByButton(tabEl?.getBoundingClientRect().width ?? 0);
             }}
             className={cn(
-              'size-4 shrink-0 flex items-center justify-center rounded-[4px] text-muted-foreground',
+              'size-4 shrink-0 flex items-center justify-center rounded-xs text-muted-foreground',
               // 用 visibility 而不是 display：出不出 ✕ 标签宽度都不变
               'invisible group-hover:visible focus-visible:visible',
               'hover:bg-border hover:text-foreground',
@@ -391,7 +391,7 @@ function NavButton({ label, disabled, onClick, children }: {
       disabled={disabled}
       title={label}
       aria-label={label}
-      className="self-center size-6 shrink-0 flex items-center justify-center rounded-sm text-foreground/70 transition-colors hover:bg-background hover:text-foreground disabled:text-foreground/20 disabled:hover:bg-transparent"
+      className="self-center size-6 shrink-0 flex items-center justify-center rounded-sm text-fg-2 transition-colors hover:bg-background hover:text-foreground disabled:text-fg-5 disabled:hover:bg-transparent"
     >
       {children}
     </button>

@@ -58,12 +58,12 @@ export function YouTubePlayer({ videoId }: { videoId: string }) {
   return (
     <section aria-label={t('youtube.sectionLabel')} className="mx-auto max-w-[720px] px-8 pt-8">
       {blocked ? (
-        <div role="status" className="rounded-lg bg-muted p-4 text-[13px] text-muted-foreground">
+        <div role="status" className="rounded-lg bg-muted p-4 text-ui text-muted-foreground">
           <p>{t('youtube.embedBlocked')}</p>
           <p className="mt-2">{openOnYouTubeLink(t('youtube.openOnYouTubeStandalone'))}</p>
         </div>
       ) : error ? (
-        <p role="status" className="rounded-lg bg-muted p-4 text-[13px] text-muted-foreground">
+        <p role="status" className="rounded-lg bg-muted p-4 text-ui text-muted-foreground">
           {t('youtube.loadFailed')}
         </p>
       ) : src ? (
@@ -78,12 +78,12 @@ export function YouTubePlayer({ videoId }: { videoId: string }) {
           onError={() => setError(true)}
         />
       ) : (
-        <div className="relative aspect-video min-h-[200px] w-full overflow-hidden rounded-lg bg-muted/40">
+        <div className="relative aspect-video min-h-[200px] w-full overflow-hidden rounded-lg bg-hover">
           <LoadingVeil label={t('youtube.loading')} />
         </div>
       )}
       {!blocked && (
-        <p className="mt-2 text-[11px] text-muted-foreground">
+        <p className="mt-2 text-meta text-muted-foreground">
           {t('youtube.networkHintBefore')}<span className="ml-1">{openOnYouTubeLink(t('youtube.openOnYouTube'))}</span>{t('youtube.networkHintAfter')}
         </p>
       )}

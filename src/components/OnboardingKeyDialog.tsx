@@ -62,21 +62,21 @@ export function OnboardingKeyDialog({ onOpenSettings }: { onOpenSettings: () => 
 
         <div className="space-y-4">
           <div className="space-y-2">
-            <p className="text-[10px] uppercase tracking-widest text-muted-foreground">{t('onboarding.required')}</p>
+            <p className="text-meta text-muted-foreground">{t('onboarding.required')}</p>
             {REQUIRED_KEYS.map(k => (
               <div key={k} className="flex items-baseline gap-2">
-                <span className="text-[11px] text-foreground">{t(`onboarding.providers.${k}.label`)}</span>
-                <span className="text-[11px] text-muted-foreground">{t(`onboarding.providers.${k}.desc`)}</span>
+                <span className="text-meta text-foreground">{t(`onboarding.providers.${k}.label`)}</span>
+                <span className="text-meta text-muted-foreground">{t(`onboarding.providers.${k}.desc`)}</span>
               </div>
             ))}
           </div>
 
           <div className="space-y-2">
-            <p className="text-[10px] uppercase tracking-widest text-muted-foreground">{t('onboarding.optional')}</p>
+            <p className="text-meta text-muted-foreground">{t('onboarding.optional')}</p>
             {OPTIONAL_KEYS.map(k => (
               <div key={k} className="flex items-baseline gap-2">
-                <span className="text-[11px] text-foreground">{t(`onboarding.providers.${k}.label`)}</span>
-                <span className="text-[11px] text-muted-foreground">{t(`onboarding.providers.${k}.desc`)}</span>
+                <span className="text-meta text-foreground">{t(`onboarding.providers.${k}.label`)}</span>
+                <span className="text-meta text-muted-foreground">{t(`onboarding.providers.${k}.desc`)}</span>
               </div>
             ))}
           </div>

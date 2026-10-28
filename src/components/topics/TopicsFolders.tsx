@@ -25,7 +25,7 @@ export function TopicsFolders({ entries, searching, filtered, pinned, handlers }
   return (
     <section aria-label={t('allTopics')} className={`${GRID} px-1.5 pt-1.5`}>
       {entries.length === 0
-        ? <div className="col-span-full px-0.5 py-1 text-[11px] text-muted-foreground">{emptyText}</div>
+        ? <div className="col-span-full px-0.5 py-1 text-meta text-muted-foreground">{emptyText}</div>
         : entries.map(({ page, materials }) => (
           <TopicFolderCard
             key={page.rel}

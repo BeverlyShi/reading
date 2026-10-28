@@ -34,11 +34,11 @@ export function ExtensionImportSection() {
 
   return (
     <div>
-      <p className="text-[10px] uppercase tracking-widest text-muted-foreground mb-2">{t('extension.heading')}</p>
+      <p className="text-meta text-muted-foreground mb-2">{t('extension.heading')}</p>
       {endpoint ? (
         <>
           <div className="flex gap-1.5 items-center">
-            <div className="flex-1 h-7 px-2 rounded-md bg-muted/30 text-[11px] font-mono flex items-center gap-2 min-w-0">
+            <div className="flex-1 h-7 px-2 rounded-md bg-hover text-meta font-mono flex items-center gap-2 min-w-0">
               <span className="text-muted-foreground shrink-0">:{endpoint.port}</span>
               <span className="truncate">{endpoint.token.slice(0, 8)}……</span>
             </div>
@@ -51,17 +51,17 @@ export function ExtensionImportSection() {
                   toast.error(t('extension.copyFailed'));
                 }
               }}
-              className="h-7 px-2 rounded-md text-[11px] shrink-0 bg-primary text-primary-foreground"
+              className="h-7 px-2 rounded-md text-meta shrink-0 bg-primary text-primary-foreground"
             >
               {t('common:copy')}
             </button>
           </div>
-          <p className="text-[11px] text-muted-foreground mt-1.5 leading-relaxed">
+          <p className="text-meta text-muted-foreground mt-1.5 leading-prose">
             {t('extension.help')}
           </p>
         </>
       ) : (
-        <p className="text-[11px] text-muted-foreground leading-relaxed">
+        <p className="text-meta text-muted-foreground leading-prose">
           {error ? t('extension.unavailable', { error }) : t('extension.loading')}
         </p>
       )}

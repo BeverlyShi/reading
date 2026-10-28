@@ -52,7 +52,7 @@ const TITLE_INPUT = cn(
   DOC_H1,
   // design-token-exception: 页面名 22，同 DOC_H1（Input 自带 md:text-sm，要一起盖掉）
   'mb-0 h-auto -mx-1 w-[calc(100%+0.5rem)] rounded-md border-0 bg-transparent px-1 py-0 text-[22px] md:text-[22px] text-foreground shadow-none',
-  'focus-visible:border-0 focus-visible:bg-muted/60 focus-visible:ring-0 disabled:bg-transparent disabled:opacity-100',
+  'focus-visible:border-0 focus-visible:bg-hover focus-visible:ring-0 disabled:bg-transparent disabled:opacity-100',
 );
 
 /**
@@ -290,11 +290,11 @@ export function WikiDocCard({
               </button>
             )}
             {page.type === 'output' ? (
-              <span data-output-meta className="text-[11px] text-muted-foreground/80 tabular-nums">
+              <span data-output-meta className="text-meta text-muted-foreground tabular-nums">
                 {t('types.output')}{updated ? ` · ${t('updatedAt', { date: updated })}` : ''}{' · '}
                 <span
                   title={t('autosaveTitle')}
-                  className={cn(saveState === 'error' && 'font-semibold text-danger')}
+                  className={cn(saveState === 'error' && 'font-semibold text-destructive')}
                 >
                   {SAVE_LABEL[saveState]}
                 </span>
@@ -302,7 +302,7 @@ export function WikiDocCard({
             ) : (
               <span
                 title={t('autosaveTitle')}
-                className={cn('text-[11px] text-muted-foreground tabular-nums', saveState === 'error' && 'text-danger')}
+                className={cn('text-meta text-muted-foreground tabular-nums', saveState === 'error' && 'text-destructive')}
               >
                 {SAVE_LABEL[saveState]}{updated ? ` · ${t('updatedAt', { date: updated })}` : ''}
               </span>
@@ -320,7 +320,7 @@ export function WikiDocCard({
           {loading ? (
             <div className="relative min-h-[120px]"><LoadingVeil label={t('loading')} /></div>
           ) : error ? (
-            <div className="text-xs text-danger">{t('readFailed')}</div>
+            <div className="text-xs text-destructive">{t('readFailed')}</div>
           ) : (
             <>
               {doc.externalChange && (

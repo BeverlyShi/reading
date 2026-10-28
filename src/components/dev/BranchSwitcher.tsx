@@ -24,7 +24,7 @@ interface SwitchResult {
 }
 
 const BADGE_CLASS =
-  'fixed bottom-1.5 right-2 z-[9999] select-none rounded bg-black/70 px-1.5 py-0.5 font-mono text-[10px] leading-none text-white/90';
+  'fixed bottom-1.5 right-2 z-[9999] select-none rounded-xs bg-black/70 px-1.5 py-0.5 font-mono text-tiny leading-none text-white/90';
 
 /**
  * Dev-only 分支切换器（BEV：预览 app 内切换分支）。
@@ -108,7 +108,7 @@ export function BranchSwitcher() {
   return (
     <div ref={rootRef}>
       {open && clickable && (
-        <div className="fixed bottom-6 right-2 z-[9999] max-h-64 w-56 overflow-y-auto rounded bg-black/85 p-1 font-mono text-[10px] text-white/90 shadow-lg">
+        <div className="fixed bottom-6 right-2 z-[9999] max-h-64 w-56 overflow-y-auto rounded-xs bg-black/85 p-1 font-mono text-tiny text-white/90 shadow-lg">
           {sortedBranches.map(b => {
             const isCurrent = b.name === state?.currentBranch;
             return (
@@ -119,7 +119,7 @@ export function BranchSwitcher() {
                 onClick={() => handleSwitch(b.name)}
                 title={b.subject}
                 className={
-                  'block w-full truncate rounded px-1.5 py-1 text-left ' +
+                  'block w-full truncate rounded-xs px-1.5 py-1 text-left ' +
                   (isCurrent
                     ? 'cursor-default bg-white/20 text-white'
                     : 'cursor-pointer text-white/80 hover:bg-white/10')

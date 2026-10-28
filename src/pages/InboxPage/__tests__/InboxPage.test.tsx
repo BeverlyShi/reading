@@ -531,7 +531,7 @@ describe('动态 · 列表', () => {
     expect(gutter('today')).toContainElement(within(row('today')).getByRole('img', { name: '未看' }));
     expect(within(row('today2')).queryByRole('img', { name: '未看' })).not.toBeInTheDocument();
     for (const id of ['today', 'today2']) {
-      expect(title(id)).toHaveClass('text-[13px]', 'leading-5', 'font-semibold', 'text-foreground');
+      expect(title(id)).toHaveClass('text-ui', 'leading-5', 'font-semibold', 'text-foreground');
       expect(title(id)).not.toHaveClass('text-muted-foreground', 'font-medium');
       expect(title(id).firstElementChild).toHaveClass('line-clamp-2');
       // 标题行始终让出右上角操作组的宽度
@@ -947,7 +947,7 @@ describe('动态 · 收录按钮的样式与显隐', () => {
     expect(wrapper).toHaveAttribute('data-variant', 'quiet');
     expect(actions('today')).toContainElement(wrapper);
     for (const button of within(wrapper).getAllByRole('button')) {
-      expect(button).toHaveClass('bg-primary/10', 'text-primary', 'hover:bg-primary/15', 'h-6', 'text-[11px]');
+      expect(button).toHaveClass('bg-primary/10', 'text-primary', 'hover:bg-primary/15', 'h-6', 'text-meta');
       expect(button).not.toHaveClass('bg-primary');
     }
     expect(within(wrapper).getByRole('button', { name: '收录到…' })).toHaveClass('border-l-primary/20');

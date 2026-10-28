@@ -46,24 +46,24 @@ export function ReferenceSuggestionList({ items, query, active, onActive, onPick
       <div role="menu" aria-label={t('wikiLink.menuLabel')} data-reference-suggestion="" onMouseDown={event => event.preventDefault()}
         className="flex w-[360px] max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-lg">
         <div className="max-h-[min(360px,60vh)] overflow-y-auto p-1">
-          {!items.length && <p className="px-2 py-2 text-[11px] text-muted-foreground">{t('wikiLink.noMatch')}</p>}
+          {!items.length && <p className="px-2 py-2 text-meta text-muted-foreground">{t('wikiLink.noMatch')}</p>}
           {items.map((item, i) => {
             const groupStart = i === 0 || items[i - 1].group !== item.group;
             return <div key={`${item.group}:${item.target}`}>
               {groupStart && i > 0 && <DropdownMenuSeparator />}
-              {groupStart && <div className="px-2 py-1 text-[11px] text-muted-foreground">{item.group}</div>}
+              {groupStart && <div className="px-2 py-1 text-meta text-muted-foreground">{item.group}</div>}
               <button type="button" role="menuitem" data-reference-active={active === i || undefined}
                 title={item.title}
                 onMouseEnter={() => onActive(i)}
                 onMouseDown={event => { event.preventDefault(); onPick(item); }}
                 className={`flex h-8 w-full items-center gap-3 rounded-md px-2 text-left ${i === active ? 'bg-accent' : 'hover:bg-accent'}`}>
-                <span className="min-w-0 flex-1 truncate text-[13px]"><HighlightedText text={item.title} query={query} /></span>
-                <span className="max-w-[50%] shrink-0 truncate text-right text-[11px] text-muted-foreground">{item.detail}</span>
+                <span className="min-w-0 flex-1 truncate text-ui"><HighlightedText text={item.title} query={query} /></span>
+                <span className="max-w-[50%] shrink-0 truncate text-right text-meta text-muted-foreground">{item.detail}</span>
               </button>
             </div>;
           })}
         </div>
-        <div className="border-t border-border px-3 py-1.5 text-[11px] text-muted-foreground">{t('wikiLink.hint')}</div>
+        <div className="border-t border-border px-3 py-1.5 text-meta text-muted-foreground">{t('wikiLink.hint')}</div>
       </div>
       </MenuPrimitive.Positioner>
       </MenuPrimitive.Portal>

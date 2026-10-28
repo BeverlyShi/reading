@@ -50,14 +50,14 @@ const FAR_CLICK_DELAY = 220;
 /** 主题下拉里「全部」的取值 */
 const ALL_TOPICS = '';
 /** 右上角筛选下拉的触发按钮 */
-const FILTER_TRIGGER = 'flex h-6 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] outline-hidden hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring';
+const FILTER_TRIGGER = 'flex h-6 items-center gap-1 rounded-md border border-border bg-background px-2 text-meta outline-hidden hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring';
 /** 画布的点阵底 */
-const MAP_GRID = { backgroundImage: 'radial-gradient(#e5e5e3 1px, transparent 1px)', backgroundSize: '24px 24px' } as const;
+const MAP_GRID = { backgroundImage: 'radial-gradient(var(--border) 1px, transparent 1px)', backgroundSize: '24px 24px' } as const;
 /** 主题区域：极淡底 + 发丝描边；design-token-exception: 自绘图形的灰阶 */
-const REGION_FILL = '#F7F7F5';
-const REGION_STROKE = '#E5E5E3';
+const REGION_FILL = 'var(--sidebar)';
+const REGION_STROKE = 'var(--border)';
 /** 抽屉小图右下角工具组里的按钮 */
-const DRAWER_TOOL = 'flex size-6 items-center justify-center rounded-md text-foreground/70 hover:bg-muted hover:text-foreground disabled:cursor-default disabled:opacity-40';
+const DRAWER_TOOL = 'flex size-6 items-center justify-center rounded-md text-fg-2 hover:bg-muted hover:text-foreground disabled:cursor-default disabled:opacity-40';
 /** 本篇新连上的线（与屏外那一端的指引签）闪多久 */
 const FLASH_MS = 1200;
 
@@ -804,8 +804,8 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   /** 选中主题时的面包屑：前一级回到整库 */
   const breadcrumbTitle = focusedTopicNode?.title ?? (zoneSelected ? t('knowledgeMap.unsorted') : null);
   const breadcrumb = breadcrumbTitle && !compact ? (
-    <nav aria-label={t('knowledgeMap.breadcrumbLabel')} data-map-breadcrumb className="flex min-w-0 items-center gap-1 text-[13px]">
-      <button type="button" className="shrink-0 rounded px-1 text-muted-foreground hover:bg-muted hover:text-foreground" onClick={exitFocus}>{t('knowledgeMap.title')}</button>
+    <nav aria-label={t('knowledgeMap.breadcrumbLabel')} data-map-breadcrumb className="flex min-w-0 items-center gap-1 text-ui">
+      <button type="button" className="shrink-0 rounded-sm px-1 text-muted-foreground hover:bg-muted hover:text-foreground" onClick={exitFocus}>{t('knowledgeMap.title')}</button>
       <span aria-hidden="true" className="text-muted-foreground">›</span>
       <span className="min-w-0 truncate font-semibold">{breadcrumbTitle}</span>
     </nav>
@@ -833,7 +833,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
         }}
         onDoubleClick={node ? e => { e.stopPropagation(); cancelFarClick(); open(node); } : undefined}>
         {/* design-token-exception: 主题卡片的自绘灰阶底与描边 */}
-        <rect width={CARD_W} height={CARD_H} rx={10} fill={REGION_FILL} stroke={stroke} strokeWidth={1} vectorEffect="non-scaling-stroke" strokeDasharray={node ? undefined : '4 3'} />
+        <rect width={CARD_W} height={CARD_H} rx={10} style={{ fill: REGION_FILL, stroke }} strokeWidth={1} vectorEffect="non-scaling-stroke" strokeDasharray={node ? undefined : '4 3'} />
         <text x={12} y={24} fontSize={12} fontWeight={600} fill={node ? INK[900] : INK[500]} pointerEvents="none">{fitLabel(title, CARD_W - 24)}</text>
         {farDots(ids).map((n, i) => {
           const book = nodeTier(n.type) === 1;
@@ -850,10 +850,10 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   if (!portalTarget) return null;
   return createPortal(
     <div ref={embedded ? undefined : setOverlayEl} data-knowledge-map={embedded ? 'embedded' : 'true'} data-map-mode={mode} className={compact ? 'w-full' : embedded ? 'h-full w-full' : 'fixed inset-0 z-[70] flex items-center justify-center bg-black/35 p-4'} onClick={embedded ? undefined : onClose}>
-      <div ref={dialogRef} role={embedded ? 'region' : 'dialog'} aria-modal={embedded ? undefined : true} aria-label={t('knowledgeMap.title')} style={drawer && height ? { height } : undefined} className={drawer ? 'flex h-[300px] w-full flex-col overflow-hidden rounded-[10px] border border-[#ebebeb] bg-[#fafafa]' : compact ? `flex ${output ? 'h-[520px]' : 'h-[460px]'} w-full flex-col bg-background` : embedded ? 'flex h-full w-full flex-col bg-background' : 'flex h-[min(720px,82vh)] w-[min(1200px,92%)] flex-col rounded-xl bg-background p-5 shadow-2xl'} onClick={e => e.stopPropagation()}>
+      <div ref={dialogRef} role={embedded ? 'region' : 'dialog'} aria-modal={embedded ? undefined : true} aria-label={t('knowledgeMap.title')} style={drawer && height ? { height } : undefined} className={drawer ? 'flex h-[300px] w-full flex-col overflow-hidden rounded-lg border border-border bg-sidebar' : compact ? `flex ${output ? 'h-[520px]' : 'h-[460px]'} w-full flex-col bg-background` : embedded ? 'flex h-full w-full flex-col bg-background' : 'flex h-[min(720px,82vh)] w-[min(1200px,92%)] flex-col rounded-xl bg-background p-5 shadow-float'} onClick={e => e.stopPropagation()}>
         {(embedded && !centerId) || (compact && bare) ? null : (
           <header className="flex items-center gap-4">
-            <div className="min-w-0 flex-1">{breadcrumb ?? <h2 className={embedded ? 'text-[11px] font-semibold' : 'text-base font-semibold'}>{embedded ? t('knowledgeMap.localGraph') : t('knowledgeMap.title')}</h2>}</div>
+            <div className="min-w-0 flex-1">{breadcrumb ?? <h2 className={embedded ? 'text-meta font-semibold' : 'text-base font-semibold'}>{embedded ? t('knowledgeMap.localGraph') : t('knowledgeMap.title')}</h2>}</div>
             {embedded ? <button ref={expandRef} type="button" aria-label={t('knowledgeMap.expand')} className="rounded-md p-1 hover:bg-muted" onClick={() => { restoreEmbeddedFocus.current = true; onExpand?.(); }}><Maximize2 className="size-3" /></button> : <button type="button" aria-label={t('knowledgeMap.close')} className="rounded-md p-1.5 hover:bg-muted" onClick={onClose}><X className="size-3.5" /></button>}
           </header>
         )}
@@ -865,8 +865,8 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
               if (e.key === 'Enter' && candidatesOpen && candidates.length) { e.preventDefault(); locate(candidates[Math.min(candidateIndex, candidates.length - 1)]); }
             }} />
             {candidatesOpen && query.trim() && <div id={`${maskId}-results`} role="listbox" className="absolute top-8 left-0 z-20 max-h-56 w-72 overflow-auto rounded-md border border-border bg-background p-1 shadow-lg">
-              {!candidates.length && <p className="p-3 text-[13px] text-muted-foreground">{t('knowledgeMap.noMatches')}</p>}
-              {candidates.map((node, i) => <button type="button" role="option" aria-selected={i === candidateIndex} key={node.id} className={`block w-full rounded p-2 text-left text-[13px] hover:bg-muted ${i === candidateIndex ? 'bg-muted' : ''}`} onClick={() => locate(node)}><span>{typeLabel(node.type)} · {node.title}</span><span className="block truncate text-[11px] text-muted-foreground">{node.page?.rel ?? node.bookId}</span></button>)}
+              {!candidates.length && <p className="p-3 text-ui text-muted-foreground">{t('knowledgeMap.noMatches')}</p>}
+              {candidates.map((node, i) => <button type="button" role="option" aria-selected={i === candidateIndex} key={node.id} className={`block w-full rounded-md p-2 text-left text-ui hover:bg-muted ${i === candidateIndex ? 'bg-muted' : ''}`} onClick={() => locate(node)}><span>{typeLabel(node.type)} · {node.title}</span><span className="block truncate text-meta text-muted-foreground">{node.page?.rel ?? node.bookId}</span></button>)}
             </div>}
           </div>
           <div className="ml-auto flex items-center gap-1.5">
@@ -910,8 +910,8 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
             </DropdownMenu>
           </div>
         </div>}
-        {(error || layout.error) && <div role="alert" className="mb-2 flex items-center gap-2 text-[11px] text-destructive"><span>{error || layout.error}</span>{layout.error && <button type="button" className="underline" onClick={layout.retry}>{t('knowledgeMap.retry')}</button>}</div>}
-        {outputEmpty && <div data-testid="output-map-empty" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-border px-5 text-center text-[11px] text-muted-foreground"><p>{t('knowledgeMap.outputEmpty')}</p><p>{t('knowledgeMap.outputEmptyHint')}</p><button type="button" className="rounded-md border border-border px-3 py-1.5 text-foreground hover:bg-muted" onMouseDown={event => event.preventDefault()} onClick={() => { restoreEmbeddedFocus.current = false; output.onBrowse(); }}>{t('knowledgeMap.browseWiki')}</button></div>}
+        {(error || layout.error) && <div role="alert" className="mb-2 flex items-center gap-2 text-meta text-destructive"><span>{error || layout.error}</span>{layout.error && <button type="button" className="underline" onClick={layout.retry}>{t('knowledgeMap.retry')}</button>}</div>}
+        {outputEmpty && <div data-testid="output-map-empty" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-border px-5 text-center text-meta text-muted-foreground"><p>{t('knowledgeMap.outputEmpty')}</p><p>{t('knowledgeMap.outputEmptyHint')}</p><button type="button" className="rounded-md border border-border px-3 py-1.5 text-foreground hover:bg-muted" onMouseDown={event => event.preventDefault()} onClick={() => { restoreEmbeddedFocus.current = false; output.onBrowse(); }}>{t('knowledgeMap.browseWiki')}</button></div>}
         <div style={outputEmpty ? { display: 'none' } : undefined} aria-hidden={outputEmpty || undefined} className="relative flex min-h-0 flex-1 overflow-hidden">
           <div className="relative min-w-0 flex-1" style={MAP_GRID}>
             <svg ref={svgRef} data-testid="knowledge-map-svg" className="h-full w-full touch-none select-none" aria-label={t('knowledgeMap.canvasLabel')} onPointerDown={e => pointerDown(e)} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} onClick={e => { if (performance.now() >= suppressClickUntil.current && !(e.target as Element).closest('[data-node]')) setFocusId(null); }}>
@@ -933,7 +933,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
                       const outlined = isFocused || linked || (drawer && listHover === node.id);
                       const background = inBackground(node.id);
                       // design-token-exception: 主题区域是自绘图形的灰阶底与描边
-                      return <rect key={node.id} data-topic-region={node.id} data-focused={isFocused || undefined} data-linked={linked || undefined} x={rect.x} y={rect.y} width={rect.width} height={rect.height} rx={rect.rx} fill={REGION_FILL} stroke={regionStroke(node.id, outlined)} strokeWidth={1} opacity={background ? BACKGROUND_OPACITY : undefined} data-background={background || undefined}
+                      return <rect key={node.id} data-topic-region={node.id} data-focused={isFocused || undefined} data-linked={linked || undefined} x={rect.x} y={rect.y} width={rect.width} height={rect.height} rx={rect.rx} style={{ fill: REGION_FILL, stroke: regionStroke(node.id, outlined) }} strokeWidth={1} opacity={background ? BACKGROUND_OPACITY : undefined} data-background={background || undefined}
                         onPointerDown={compact ? undefined : e => pointerDown(e, undefined, node.id)}
                         className={compact ? undefined : 'cursor-grab'}
                         onPointerEnter={() => setHoverTopic(node.id)} onPointerLeave={() => setHoverTopic(null)}
@@ -993,12 +993,12 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
                 {farCards.map(topicCard)}
               </g>}
             </svg>
-            {(loading || layout.busy) && <div role="status" className="pointer-events-none absolute top-3 left-3 rounded bg-background/90 px-3 py-2 text-[11px] text-muted-foreground">{loading ? t('knowledgeMap.loading') : t('knowledgeMap.computing')}</div>}
-            {!loading && !layout.busy && !error && !layout.error && !visible.size && <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-[13px] text-muted-foreground"><p>{!graph.nodes.length ? t('knowledgeMap.emptyWiki') : t('knowledgeMap.emptyFilter')}</p>{!!graph.nodes.length && <button type="button" className="text-primary underline" onClick={clearFilters}>{t('knowledgeMap.clearFilters')}</button>}</div>}
+            {(loading || layout.busy) && <div role="status" className="pointer-events-none absolute top-3 left-3 rounded-lg bg-background/90 px-3 py-2 text-meta text-muted-foreground">{loading ? t('knowledgeMap.loading') : t('knowledgeMap.computing')}</div>}
+            {!loading && !layout.busy && !error && !layout.error && !visible.size && <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-ui text-muted-foreground"><p>{!graph.nodes.length ? t('knowledgeMap.emptyWiki') : t('knowledgeMap.emptyFilter')}</p>{!!graph.nodes.length && <button type="button" className="text-primary underline" onClick={clearFilters}>{t('knowledgeMap.clearFilters')}</button>}</div>}
             {/* 整库嵌入没有标题行：面包屑浮在画布左上角 */}
             {breadcrumb && embedded && !centerId && <div className="absolute top-3 left-3 z-[6] rounded-md border border-border bg-background px-2 py-1 shadow-xs">{breadcrumb}</div>}
             {/* 四边渐隐：卡片边缘把区域与连线柔和地收住，不像被硬切 */}
-            {drawer && <div aria-hidden="true" className="pointer-events-none absolute inset-0 shadow-[inset_0_0_20px_6px_#fafafa]" />}
+            {drawer && <div aria-hidden="true" className="pointer-events-none absolute inset-0 shadow-[inset_0_0_20px_6px_var(--sidebar)]" />}
             {!compact && <MapLegend className="pointer-events-none absolute bottom-3 left-3 rounded-md border border-border bg-background px-2.5 py-1 shadow-xs" />}
             {drawer
               ? <div className="absolute right-2 bottom-2 z-[6] flex items-center rounded-lg border border-border bg-background p-0.5 shadow-xs">
@@ -1008,7 +1008,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
                 <button type="button" aria-label={homeLabel} title={homeLabel} disabled={homeDisabled} className={DRAWER_TOOL} onClick={returnHome}><LocateFixed className="size-3" /></button>
               </div>
               : compact
-              ? <button type="button" disabled={homeDisabled} onClick={returnHome} className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-border bg-background/95 px-4 py-1.5 text-[11px] shadow-sm hover:bg-muted disabled:cursor-default disabled:opacity-40">{homeLabel}</button>
+              ? <button type="button" disabled={homeDisabled} onClick={returnHome} className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-border bg-background/95 px-4 py-1.5 text-meta shadow-sm hover:bg-muted disabled:cursor-default disabled:opacity-40">{homeLabel}</button>
               : <div className="absolute right-3 bottom-3 flex flex-col overflow-hidden rounded-md border border-border bg-background shadow-sm">
                 <button type="button" aria-label={t('knowledgeMap.zoomIn')} className="flex size-7 items-center justify-center hover:bg-muted" onClick={() => zoomBy(1.25)}><Plus className="size-3" /></button>
                 <button type="button" aria-label={t('knowledgeMap.zoomOut')} className="flex size-7 items-center justify-center hover:bg-muted" onClick={() => zoomBy(1 / 1.25)}><Minus className="size-3" /></button>
@@ -1019,8 +1019,8 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
               const node = nodes.get(pin.id)!;
               return (
                 <button key={pin.id} type="button" data-map-pin={pin.id} data-edge={pin.edge} data-flash={flashEnds.has(pin.id) || undefined} aria-label={t('knowledgeMap.locate', { title: node.title })} title={node.title} onClick={() => panTo(target)}
-                  className={`${flashEnds.has(pin.id) ? 'map-pin-flash ' : ''}absolute z-[5] flex items-center gap-1 rounded-full border border-[#e5e5e5] bg-white px-2.5 text-[12px] whitespace-nowrap hover:bg-muted`}
-                  style={{ left: pin.left, top: pin.top, width: pin.width, height: PIN_HEIGHT, boxShadow: '0 2px 8px rgba(0,0,0,0.08)' }}>
+                  className={`${flashEnds.has(pin.id) ? 'map-pin-flash ' : ''}absolute z-[5] flex items-center gap-1 rounded-full border border-border bg-background px-2.5 text-xs whitespace-nowrap hover:bg-muted`}
+                  style={{ left: pin.left, top: pin.top, width: pin.width, height: PIN_HEIGHT, boxShadow: 'var(--shadow-raise)' }}>
                   <ArrowRight aria-hidden className="size-3 shrink-0" style={{ transform: `rotate(${pin.angle}deg)` }} />
                   <span className="min-w-0 max-w-[120px] truncate">{node.title}</span>
                   <span className="shrink-0 text-muted-foreground">{pin.id === centerId ? t('knowledgeMap.thisDoc') : typeLabel(node.type)}</span>
@@ -1028,11 +1028,11 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
               );
             })}
             {focused && cardId === focused.id && mode !== 'far' && <aside ref={cardRef} aria-label={t('knowledgeMap.nodeDetails')} className="absolute z-10 w-[236px] rounded-lg border border-border bg-background p-3 shadow-md" style={cardPosition}>
-              <div className="flex items-center gap-2 text-[11px] text-muted-foreground"><span className="min-w-0 truncate">{attachment ? `${typeLabel(focused.type)} · ${attachment}` : typeLabel(focused.type)}</span>{output && citablePage && <span className="ml-auto shrink-0">{cited ? t('knowledgeMap.cited') : t('knowledgeMap.notCited')}</span>}</div>
-              <h3 className="mt-1 break-words text-[13px] font-semibold">{focused.title}</h3>
+              <div className="flex items-center gap-2 text-meta text-muted-foreground"><span className="min-w-0 truncate">{attachment ? `${typeLabel(focused.type)} · ${attachment}` : typeLabel(focused.type)}</span>{output && citablePage && <span className="ml-auto shrink-0">{cited ? t('knowledgeMap.cited') : t('knowledgeMap.notCited')}</span>}</div>
+              <h3 className="mt-1 break-words text-ui font-semibold">{focused.title}</h3>
               {focused.summary && !quote && <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{focused.summary}</p>}
               {quote && <blockquote aria-label={t('knowledgeMap.citedQuote')} className="mt-1 line-clamp-2 border-l-2 border-primary/30 pl-2 text-xs text-muted-foreground">{quote}</blockquote>}
-              {!focused.available && <p className="mt-1 text-[11px] text-muted-foreground">{t('knowledgeMap.bookUnavailable')}</p>}
+              {!focused.available && <p className="mt-1 text-meta text-muted-foreground">{t('knowledgeMap.bookUnavailable')}</p>}
               <div className="mt-2 flex gap-1.5"><button type="button" disabled={!focused.available} className="h-6 rounded-md bg-foreground px-2.5 text-xs text-background disabled:opacity-40" onClick={() => open(focused)}>{t('knowledgeMap.open')}</button><button type="button" className="h-6 rounded-md border border-border px-2.5 text-xs hover:bg-muted" onClick={() => { if (selectedTopic === focused.id) frameTopic(focused.id); else viewRelations(focused.id); }}>{t('knowledgeMap.viewRelations')}</button>{output && citablePage && <button type="button" className="h-6 rounded-md border border-primary/30 bg-primary/10 px-2.5 text-xs text-primary hover:bg-primary/20" onMouseDown={event => event.preventDefault()} onClick={() => { restoreEmbeddedFocus.current = false; output.onCite(citablePage); }}>{t('knowledgeMap.cite')}</button>}</div>
             </aside>}
           </div>

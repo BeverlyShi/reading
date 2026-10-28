@@ -82,7 +82,7 @@ export function TopicFolderCard({
       className={cn('topic-card topic-folder-trigger group/folder relative flex min-w-0 flex-col gap-2 text-left', dragging && 'topic-card--dragging')}
     >
       <div
-        className={cn('cursor-pointer rounded-[14px] transition-[background-color,box-shadow]', selected && 'bg-primary/5 ring-2 ring-primary')}
+        className={cn('cursor-pointer rounded-xl transition-[background-color,box-shadow]', selected && 'bg-primary/5 ring-2 ring-primary')}
         onClick={onOpen}
       >
         <TopicFolderVisual materials={materials} />
@@ -127,8 +127,8 @@ export function TopicFolderCard({
         validate={validateRename}
         onCommit={onCommitRename}
         onCancel={onCancelRename}
-        className="-mx-1 line-clamp-2 w-fit max-w-[calc(100%+8px)] text-[13px] leading-[1.35] font-semibold"
-        editClassName="text-[13px] leading-[1.35] font-semibold"
+        className="-mx-1 line-clamp-2 w-fit max-w-[calc(100%+8px)] text-ui leading-tight font-semibold"
+        editClassName="text-ui leading-tight font-semibold"
         inputClassName="h-[26px]"
       >
         {showStatus && <StatusRing status={status} className="mr-1.5 inline-block shrink-0 align-[-2px]" />}

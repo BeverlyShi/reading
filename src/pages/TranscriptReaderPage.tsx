@@ -261,7 +261,7 @@ export function TranscriptReaderPage({
       {/* 顶栏归 App 统一那条（见 AppTopBar），本页右侧无动作可注入 */}
 
       {/* 播放器 */}
-      <div className="border-b border-border/50 bg-black/[0.02] p-3">
+      <div className="border-b border-border-soft bg-hover p-3">
         {mediaError || !mediaUrl ? (
           <div className="flex items-center gap-2 rounded-lg bg-warning/10 px-3 py-2.5 text-xs text-warning">
             <AlertTriangle className="size-3.5 shrink-0" />
@@ -307,22 +307,22 @@ export function TranscriptReaderPage({
                   'group relative mb-2.5 cursor-pointer rounded-xl px-3.5 py-3 transition-colors ' +
                   (i === curIdx
                     ? 'bg-warning/10 shadow-[inset_0_0_0_1px_var(--warning)]'
-                    : 'hover:bg-muted/50')
+                    : 'hover:bg-hover')
                 }
               >
                 {/* BEV-250：说话人切换处显示说话人标签（diarization；无说话人信息时不展示） */}
                 {b.speakerId != null && (i === 0 || blocks[i - 1].speakerId !== b.speakerId) && (
-                  <div className="mb-1 text-[11px] font-semibold text-progress">
+                  <div className="mb-1 text-meta font-semibold text-primary">
                     {speakerLabel(b.speakerId)}
                   </div>
                 )}
                 <button
                   onClick={e => { e.stopPropagation(); seekTo(b.startMs); }}
                   className={
-                    'mb-1.5 inline-flex items-center rounded-md px-1.5 py-0.5 font-mono text-[11px] tabular-nums transition-colors ' +
+                    'mb-1.5 inline-flex items-center rounded-md px-1.5 py-0.5 font-mono text-meta tabular-nums transition-colors ' +
                     (i === curIdx
-                      ? 'bg-white text-warning'
-                      : 'bg-muted text-muted-foreground group-hover:bg-progress/15 group-hover:text-progress')
+                      ? 'bg-background text-warning'
+                      : 'bg-muted text-muted-foreground group-hover:bg-primary/15 group-hover:text-primary')
                   }
                   title={t('transcript.seekHere')}
                 >

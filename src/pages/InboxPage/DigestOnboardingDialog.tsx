@@ -21,10 +21,10 @@ export const DIGEST_RECIPE = recipe.trim();
 function Step({ n, title, children }: { n: number; title: string; children: React.ReactNode }) {
   return (
     <li className="flex gap-3">
-      <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-[11px] font-semibold text-foreground/70">{n}</span>
+      <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-meta font-semibold text-fg-2">{n}</span>
       <div className="min-w-0 flex-1">
         <p className="text-xs font-semibold text-foreground">{title}</p>
-        <div className="mt-1 text-xs leading-[1.65] text-muted-foreground">{children}</div>
+        <div className="mt-1 text-xs leading-prose text-muted-foreground">{children}</div>
       </div>
     </li>
   );
@@ -66,7 +66,7 @@ export function DigestOnboardingDialog({ open, onOpenChange }: { open: boolean; 
               {t('onboarding.step3Body')}
             </Step>
           </ol>
-          <p className="px-5 pb-3 text-[11px] leading-[1.6] text-muted-foreground/80">
+          <p className="px-5 pb-3 text-meta leading-prose text-muted-foreground">
             {t('onboarding.footnote')}
           </p>
           <div className={FOOT}>

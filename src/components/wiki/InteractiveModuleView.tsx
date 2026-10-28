@@ -55,19 +55,19 @@ export function InteractiveModuleView({ node, editor, selected, updateAttributes
       <NodeViewWrapper contentEditable={false} className={`not-prose overflow-hidden rounded-xl border bg-card text-card-foreground ${selected ? 'border-primary ring-2 ring-primary/20' : 'border-border'}`}>
         <div className="flex items-center gap-1 border-b border-border px-2 py-1.5">
           <span data-drag-handle className="cursor-grab text-muted-foreground" title={t('module.drag')}><GripVertical className="size-3.5" /></span>
-          <Input aria-label={t('module.titleLabel')} className="h-7 min-w-0 flex-1 text-[11px]" value={attrs.title} maxLength={120} onChange={event => updateAttributes({ title: event.target.value })} />
-          <Button variant="ghost" size="icon-xs" aria-label={t('module.delete')} onClick={deleteNode}><Trash2 /></Button>
+          <Input aria-label={t('module.titleLabel')} className="h-7 min-w-0 flex-1 text-meta" value={attrs.title} maxLength={120} onChange={event => updateAttributes({ title: event.target.value })} />
+          <Button variant="ghost" size="icon-xs" aria-label={t('module.delete')} onClick={deleteNode}><Trash2 className="size-3" /></Button>
         </div>
         <div className="grid gap-3 p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <select aria-label={t('module.codeFormat')} value={attrs.format} disabled={busy} className="rounded border border-input bg-background p-1 text-[11px]"
+            <select aria-label={t('module.codeFormat')} value={attrs.format} disabled={busy} className="rounded-md border border-input bg-background p-1 text-meta"
               onChange={event => updateAttributes({ format: event.target.value as ModuleFormat })}>
               <option value="react">React / JSX / TSX</option><option value="html">HTML / JavaScript</option>
             </select>
-            <span className="text-[11px] text-muted-foreground">{t('module.pasteHint')}</span>
+            <span className="text-meta text-muted-foreground">{t('module.pasteHint')}</span>
           </div>
           <textarea aria-label={t('module.code')} value={source} disabled={busy} spellCheck={false}
-            className="min-h-52 w-full resize-y rounded-md border border-input bg-transparent p-3 font-mono text-[11px] outline-none focus:border-ring"
+            className="min-h-52 w-full resize-y rounded-md border border-input bg-transparent p-3 font-mono text-meta outline-none focus:border-ring"
             placeholder={attrs.format === 'react' ? t('module.reactPlaceholder') : t('module.htmlPlaceholder')}
             onChange={event => saveSource(event.target.value)}
             onPaste={event => {
@@ -78,7 +78,7 @@ export function InteractiveModuleView({ node, editor, selected, updateAttributes
                 if (format !== attrs.format) { event.preventDefault(); saveSource(value, format); }
               }
             }} />
-          {error && <p role="alert" className="text-[11px] text-destructive">{error}</p>}
+          {error && <p role="alert" className="text-meta text-destructive">{error}</p>}
           <div className="flex items-center justify-between gap-2">
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => saveSource(attrs.format === 'react' ? TIMELINE_MODULE_CODE : COUNTER_MODULE_HTML)}>{t('module.fillExample')}</Button>
             <Button size="sm" disabled={busy || !source.trim()} onClick={() => void show()}>{busy ? t('module.preparing') : t('module.show')}</Button>
@@ -105,7 +105,7 @@ export function InteractiveModuleView({ node, editor, selected, updateAttributes
               className={attrs.layout === value ? 'bg-accent text-foreground' : 'text-muted-foreground'} onClick={() => setLayout(value)}><Icon /></Button>
           ))}
           <select aria-label={t('module.widthLabel')} title={t('module.widthLabel')} value={attrs.width}
-            className="h-6 rounded px-1 text-[11px] text-muted-foreground hover:bg-accent focus:outline-none"
+            className="h-6 rounded-md px-1 text-meta text-muted-foreground hover:bg-accent focus:outline-none"
             onChange={event => updateAttributes({ width: Number(event.target.value) })}>
             {widthOptions.map(width => <option key={width} value={width}>{width}%</option>)}
           </select>
@@ -116,11 +116,11 @@ export function InteractiveModuleView({ node, editor, selected, updateAttributes
               aria-label={textEditing ? t('module.finishTextEditing') : t('module.editText')}
               title={textEditing ? t('module.finishTextEditing') : t('module.textEditingHint')}
               className={textEditing ? 'bg-accent text-foreground' : 'text-muted-foreground'}
-              onClick={() => setTextEditing(value => !value)}><Type /></Button>
+              onClick={() => setTextEditing(value => !value)}><Type className="size-3" /></Button>
           )}
           <Button variant="ghost" size="icon-xs" aria-label={t('module.editCode')} title={t('module.editCode')} className="text-muted-foreground"
-            onClick={() => { setTextEditing(false); setEditing(true); setError(''); }}><Code2 /></Button>
-          <Button variant="ghost" size="icon-xs" aria-label={t('module.delete')} title={t('module.delete')} className="text-muted-foreground" onClick={deleteNode}><Trash2 /></Button>
+            onClick={() => { setTextEditing(false); setEditing(true); setError(''); }}><Code2 className="size-3" /></Button>
+          <Button variant="ghost" size="icon-xs" aria-label={t('module.delete')} title={t('module.delete')} className="text-muted-foreground" onClick={deleteNode}><Trash2 className="size-3" /></Button>
         </div>
         </div>
       )}
@@ -129,7 +129,7 @@ export function InteractiveModuleView({ node, editor, selected, updateAttributes
           texts={attrs.texts} textEditing={editable && textEditing} onTextsChange={editable ? texts => updateAttributes({ texts }) : undefined}
           onFinishTextEditing={() => setTextEditing(false)}
           onStateChange={editable ? state => updateAttributes({ state }) : undefined} /></div>
-        : <div className="rounded-xl border border-dashed border-border px-4 py-8 text-[13px] text-muted-foreground">{t('module.empty')}</div>}
+        : <div className="rounded-xl border border-dashed border-border px-4 py-8 text-ui text-muted-foreground">{t('module.empty')}</div>}
     </NodeViewWrapper>
   );
 }

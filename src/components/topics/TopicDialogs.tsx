@@ -20,10 +20,10 @@ import { Trans, useTranslation } from 'react-i18next';
 
 export const DIALOG = 'gap-0 overflow-hidden rounded-xl p-0 sm:max-w-none';
 export const TITLE = 'px-5 pt-[18px] pb-1.5 text-sm font-semibold';
-export const SUB = 'px-5 pb-3 text-xs leading-[1.65] text-muted-foreground [&_b]:font-semibold [&_b]:text-foreground';
+export const SUB = 'px-5 pb-3 text-xs leading-prose text-muted-foreground [&_b]:font-semibold [&_b]:text-foreground';
 export const FOOT = 'flex items-center justify-end gap-2 border-t border-border px-5 pt-3 pb-4';
 export const BTN = 'h-7 px-3 text-xs';
-export const GHOST = cn(BTN, 'text-foreground/70');
+export const GHOST = cn(BTN, 'text-fg-2');
 /** .btn.danger：删除类确认按钮 */
 export const DANGER = cn(BTN, 'border-destructive/45 bg-transparent text-destructive hover:bg-destructive/8 hover:text-destructive');
 
@@ -45,7 +45,7 @@ function TitleInput({ value, placeholder, label, autoFocus = true, inputRef, onC
     return () => clearTimeout(t);
   }, [autoFocus, ref]);
   return (
-    <label className="flex h-9 w-full items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-muted-foreground">
+    <label className="flex h-8 w-full items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-muted-foreground">
       <input
         ref={ref}
         value={value}
@@ -142,8 +142,8 @@ function NewTopicBody({ initialStatus, initialTitle, onCancel, onCreate }: {
               aria-checked={status === s}
               onClick={() => setStatus(s)}
               className={cn(
-                'inline-flex h-[22px] cursor-pointer items-center gap-[5px] rounded-full px-2 text-[11px] whitespace-nowrap',
-                status === s ? 'bg-primary/8 text-primary' : 'bg-muted text-foreground/70 hover:bg-foreground/8 hover:text-foreground',
+                'inline-flex h-[22px] cursor-pointer items-center gap-[5px] rounded-full px-2 text-meta whitespace-nowrap',
+                status === s ? 'bg-primary/8 text-primary' : 'bg-muted text-fg-2 hover:bg-foreground/8 hover:text-foreground',
               )}
             >
               <StatusDot status={s} />
@@ -201,7 +201,7 @@ function RenameBody({ initial, onCancel, onRename }: {
       <DialogDescription className={SUB}>{t('renameDialog.description')}</DialogDescription>
       <div className="px-5 pb-3.5">
         <TitleInput value={name} onChange={value => { setName(value); setError(null); }} onSubmit={() => void submit()} />
-        {error && <p role="alert" className="mt-2 text-[11px] text-destructive">{error}</p>}
+        {error && <p role="alert" className="mt-2 text-meta text-destructive">{error}</p>}
       </div>
       <div className={FOOT}>
         <Button variant="ghost" className={GHOST} onClick={onCancel}>{t('cancel')}</Button>
@@ -372,13 +372,13 @@ function MigrateBody({ groups, onCancel, onConfirm }: {
               className="flex min-h-9 w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted"
             >
               <span className={cn(
-                'flex size-4 shrink-0 items-center justify-center rounded-[4px] border text-primary-foreground',
+                'flex size-4 shrink-0 items-center justify-center rounded-xs border text-primary-foreground',
                 on ? 'border-primary bg-primary' : 'border-foreground/20 bg-background',
               )}>
                 {on && <Check className="size-2.5" />}
               </span>
               <span className="min-w-0 flex-1 truncate">{group.name}</span>
-              {!group.bookIds.length && <span className="text-[11px] text-muted-foreground">{t('migrateGroups.empty')}</span>}
+              {!group.bookIds.length && <span className="text-meta text-muted-foreground">{t('migrateGroups.empty')}</span>}
             </button>
           );
         })}

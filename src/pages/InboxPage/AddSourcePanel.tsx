@@ -41,7 +41,7 @@ const TWO_ROWS_PX = 54;
 
 const BADGE = 'h-6 shrink-0 rounded-full border px-2.5 text-xs whitespace-nowrap outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring';
 /** 语言与标记跟在名称后面：不用小胶囊，11px 灰字（design-spec §2.1「小徽标直接同字号灰字」） */
-const TAG = 'shrink-0 text-[11px] text-muted-foreground';
+const TAG = 'shrink-0 text-meta text-muted-foreground';
 
 type Identify =
   | { status: 'idle' }
@@ -61,7 +61,7 @@ function RssHubInstanceSetting() {
   };
   return (
     <div className="space-y-1.5">
-      <label htmlFor="rsshub-instance" className="text-[11px] text-muted-foreground">{t('addSource.rssHubInstance')}</label>
+      <label htmlFor="rsshub-instance" className="text-meta text-muted-foreground">{t('addSource.rssHubInstance')}</label>
       <div className="flex gap-2">
         <Input
           id="rsshub-instance"
@@ -73,7 +73,7 @@ function RssHubInstanceSetting() {
         />
         <Button variant="outline" className="shrink-0" onClick={save}>{t('addSource.save')}</Button>
       </div>
-      <p className="text-[11px] text-muted-foreground">{t('addSource.rssHubHint')}</p>
+      <p className="text-meta text-muted-foreground">{t('addSource.rssHubHint')}</p>
     </div>
   );
 }
@@ -90,7 +90,7 @@ function SubscribeButton({ title, folders, busy = false, onPick, onCreate }: {
   const [open, setOpen] = useState(false);
   const trigger: ReactElement = (
     <Button variant="outline" size="sm" disabled={busy} aria-label={t('discover.subscribeAria', { title })} className="shrink-0">
-      {busy ? <Loader2 className="animate-spin" /> : <Plus />}{t('discover.subscribe')}
+      {busy ? <Loader2 className="size-3 animate-spin" /> : <Plus className="size-3" />}{t('discover.subscribe')}
     </Button>
   );
   return (
@@ -120,7 +120,7 @@ function SubscribedButton({ feed }: { feed: Feed }) {
       onClick={() => unsubscribeFeeds([feed])}
       className="shrink-0 bg-muted text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
     >
-      <Check />{t('discover.filter.status.subscribed')}
+      <Check className="size-3" />{t('discover.filter.status.subscribed')}
     </Button>
   );
 }
@@ -130,15 +130,15 @@ function CatalogCard({ row, folders, showCategory }: { row: DiscoverRow; folders
   const { t } = useTranslation('feeds');
   const { entry, feed } = row;
   return (
-    <div className="flex items-center gap-2.5 rounded-lg px-2 py-2 hover:bg-muted/40">
-      {feed ? <FeedAvatar feed={feed} className="size-6 rounded-md text-[10px]" /> : (
-        <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-[10px] text-muted-foreground">
+    <div className="flex items-center gap-2.5 rounded-lg px-2 py-2 hover:bg-hover">
+      {feed ? <FeedAvatar feed={feed} className="size-6 rounded-md text-tiny" /> : (
+        <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-tiny text-muted-foreground">
           {entry.title.trim().charAt(0).toUpperCase() || '?'}
         </span>
       )}
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1.5">
-          <span className="min-w-0 truncate text-[13px] font-semibold" title={entry.title}>{entry.title}</span>
+          <span className="min-w-0 truncate text-ui font-semibold" title={entry.title}>{entry.title}</span>
           <span className={TAG}>{t(`discover.filter.lang.${entry.lang}`)}</span>
           {entry.tags?.map(tag => (
             <span key={tag} className={TAG} title={t(`discover.tags.${tag}.hint`)}>{t(`discover.tags.${tag}.label`)}</span>
@@ -146,7 +146,7 @@ function CatalogCard({ row, folders, showCategory }: { row: DiscoverRow; folders
         </div>
         <div className="mt-0.5 truncate text-xs text-muted-foreground" title={entry.desc}>
           {entry.desc}
-          {showCategory && <span className="text-muted-foreground/60"> · {row.categoryTitle}</span>}
+          {showCategory && <span className="text-fg-4"> · {row.categoryTitle}</span>}
         </div>
       </div>
       {feed ? <SubscribedButton feed={feed} /> : (
@@ -199,7 +199,7 @@ function CategoryBadges({ categories, current, onPick }: {
         onClick={() => onPick(id)}
         className={cn(BADGE, on
           ? 'border-foreground bg-foreground text-background'
-          : 'border-border bg-background text-foreground/80 hover:bg-muted hover:text-foreground')}
+          : 'border-border bg-background text-fg-2 hover:bg-muted hover:text-foreground')}
       >
         {label}
       </button>
@@ -295,11 +295,11 @@ function IdentifyResult({ identify, folders, feedsByUrl, onFocusFeed, onImportUr
     return (
       <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
         <SearchX aria-hidden="true" className="size-4 text-muted-foreground" />
-        <p className="text-[13px] font-semibold">{t('addPanel.noneTitle')}</p>
-        <p className="max-w-[420px] text-xs leading-relaxed text-muted-foreground">{t('addPanel.noneHint')}</p>
+        <p className="text-ui font-semibold">{t('addPanel.noneTitle')}</p>
+        <p className="max-w-[420px] text-xs leading-prose text-muted-foreground">{t('addPanel.noneHint')}</p>
         {onImportUrl && (
           <Button variant="outline" size="sm" className="mt-1" onClick={() => onImportUrl(input)}>
-            <Download />{t('addPanel.importAsMaterial')}
+            <Download className="size-3" />{t('addPanel.importAsMaterial')}
           </Button>
         )}
       </div>
@@ -314,7 +314,7 @@ function IdentifyResult({ identify, folders, feedsByUrl, onFocusFeed, onImportUr
           <div key={candidate.url} className="flex items-center gap-2.5 rounded-lg py-2">
             <Rss aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
             <div className="min-w-0 flex-1">
-              <div className="truncate text-[13px] font-semibold">{candidate.title || candidate.url}</div>
+              <div className="truncate text-ui font-semibold">{candidate.title || candidate.url}</div>
               {candidate.title && <div className="truncate text-xs text-muted-foreground">{candidate.url}</div>}
             </div>
             {action(candidate.url, candidate.title || candidate.url)}
@@ -334,24 +334,24 @@ function IdentifyResult({ identify, folders, feedsByUrl, onFocusFeed, onImportUr
         {result.iconUrl ? (
           <img src={result.iconUrl} alt="" className="size-6 shrink-0 rounded-md object-cover" />
         ) : (
-          <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-[10px] text-muted-foreground">
+          <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-tiny text-muted-foreground">
             {result.title.trim().charAt(0).toUpperCase() || '?'}
           </span>
         )}
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[13px] font-semibold">{result.title}</div>
+          <div className="truncate text-ui font-semibold">{result.title}</div>
           <div className="truncate text-xs text-muted-foreground">{host}</div>
         </div>
         {action(result.feedUrl, result.title)}
       </div>
-      <div className="mt-3 border-t border-border/60 pt-3">
-        <p className="mb-1.5 text-[11px] text-muted-foreground">{t('addPanel.latest')}</p>
+      <div className="mt-3 border-t border-border-soft pt-3">
+        <p className="mb-1.5 text-meta text-muted-foreground">{t('addPanel.latest')}</p>
         {result.items.length ? (
           <ul className="space-y-1.5">
             {result.items.map((item, i) => (
               <li key={i} className="flex items-baseline gap-3 text-xs">
                 <span className="min-w-0 flex-1 truncate">{item.title}</span>
-                {item.publishedAt !== null && <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">{formatAgo(item.publishedAt, now)}</span>}
+                {item.publishedAt !== null && <span className="shrink-0 text-meta text-muted-foreground tabular-nums">{formatAgo(item.publishedAt, now)}</span>}
               </li>
             ))}
           </ul>
@@ -501,7 +501,7 @@ export function AddSourcePanel({ open, onOpenChange, onFocusFeed, onImportUrl }:
         </div>
 
         {!isAddress && (
-          <div className="border-b border-border/60 px-5 pt-3.5 pb-3">
+          <div className="border-b border-border-soft px-5 pt-3.5 pb-3">
             <CategoryBadges categories={categories} current={category} onPick={setCategory} />
           </div>
         )}
@@ -518,7 +518,7 @@ export function AddSourcePanel({ open, onOpenChange, onFocusFeed, onImportUrl }:
           ) : (
             <>
               {searching && rows.length > 0 && (
-                <p className="px-2 pt-2 pb-1 text-[11px] text-muted-foreground">{t('addPanel.matching', { q: q.trim() })}</p>
+                <p className="px-2 pt-2 pb-1 text-meta text-muted-foreground">{t('addPanel.matching', { q: q.trim() })}</p>
               )}
               {rows.map(row => (
                 <CatalogCard key={row.entry.url} row={row} folders={folders} showCategory={category === null} />
@@ -533,13 +533,13 @@ export function AddSourcePanel({ open, onOpenChange, onFocusFeed, onImportUrl }:
           )}
         </div>
 
-        <div className="border-t border-border/60 px-5 py-2.5">
+        <div className="border-t border-border-soft px-5 py-2.5">
           <Collapsible open={advanced} onOpenChange={setAdvanced}>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-              <button type="button" onClick={() => void importFromFile()} className="inline-flex h-7 items-center gap-1.5 text-xs text-foreground/80 hover:text-foreground">
+              <button type="button" onClick={() => void importFromFile()} className="inline-flex h-7 items-center gap-1.5 text-xs text-fg-2 hover:text-foreground">
                 <FileUp className="size-3" />{t('addPanel.importOpml')}
               </button>
-              <button type="button" onClick={() => void exportToFile()} className="inline-flex h-7 items-center gap-1.5 text-xs text-foreground/80 hover:text-foreground">
+              <button type="button" onClick={() => void exportToFile()} className="inline-flex h-7 items-center gap-1.5 text-xs text-fg-2 hover:text-foreground">
                 <Download className="size-3" />{t('addPanel.exportOpml')}
               </button>
               <CollapsibleTrigger className="group inline-flex h-7 items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground">

@@ -204,7 +204,7 @@ describe('卡片头', () => {
     state.doc.saveState = 'error';
     try {
       const { view } = renderCard('输出/稿子.md');
-      expect(within(view.container.querySelector('[data-output-meta]') as HTMLElement).getByText('保存失败')).toHaveClass('text-danger');
+      expect(within(view.container.querySelector('[data-output-meta]') as HTMLElement).getByText('保存失败')).toHaveClass('text-destructive');
     } finally {
       state.doc.saveState = 'saved';
     }

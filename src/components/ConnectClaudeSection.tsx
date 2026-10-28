@@ -103,17 +103,17 @@ export function ConnectClaudeSection() {
 
   return (
     <div>
-      <p className="text-[10px] uppercase tracking-widest text-muted-foreground mb-2">{t('connectClaude.heading')}</p>
+      <p className="text-meta text-muted-foreground mb-2">{t('connectClaude.heading')}</p>
 
       <div className="flex items-center gap-1.5 mb-2" data-testid="relay-status">
         <span className={`size-1.5 rounded-full shrink-0 ${DOT_CLASS[state]}`} />
-        <span className="text-[11px] text-muted-foreground">{t(`connectClaude.status.${state}`)}</span>
+        <span className="text-meta text-muted-foreground">{t(`connectClaude.status.${state}`)}</span>
       </div>
 
       {pairing ? (
         <>
           <div className="flex gap-1.5 items-center">
-            <div className="flex-1 h-7 px-2 rounded-md bg-muted/30 flex items-center min-w-0">
+            <div className="flex-1 h-7 px-2 rounded-md bg-hover flex items-center min-w-0">
               <span
                 aria-label={t('connectClaude.codeLabel')}
                 className={`text-base font-mono tracking-widest tabular-nums ${expired ? 'line-through text-muted-foreground' : ''}`}
@@ -125,17 +125,17 @@ export function ConnectClaudeSection() {
               type="button"
               disabled={expired}
               onClick={() => void copyText(pairing.code, t('connectClaude.codeCopied'), t('connectClaude.copyFailed'))}
-              className="h-7 px-2 rounded-md text-[11px] shrink-0 bg-primary text-primary-foreground disabled:opacity-50"
+              className="h-7 px-2 rounded-md text-meta shrink-0 bg-primary text-primary-foreground disabled:opacity-50"
             >
               {t('common:copy')}
             </button>
           </div>
-          <p className="text-[11px] text-muted-foreground mt-1.5">
+          <p className="text-meta text-muted-foreground mt-1.5">
             {expired ? t('connectClaude.expired') : t('connectClaude.validFor')} · {regenerate}
           </p>
         </>
       ) : (
-        <p className="text-[11px] text-muted-foreground leading-relaxed">
+        <p className="text-meta text-muted-foreground leading-prose">
           {error ? (
             <>
               {t('connectClaude.codeFailed', { error })} ·{' '}
@@ -152,7 +152,7 @@ export function ConnectClaudeSection() {
         </p>
       )}
 
-      <div className="mt-3 space-y-1 text-[11px] text-muted-foreground leading-relaxed">
+      <div className="mt-3 space-y-1 text-meta text-muted-foreground leading-prose">
         <p>{t('connectClaude.step1')}</p>
         <p className="flex items-center gap-1.5 flex-wrap">
           <span>{t('connectClaude.step2')}</span>

@@ -127,7 +127,7 @@ export function PdfPage({ pageNum, pdfDoc, scale, shouldRender, onVisible, onSel
     <div
       ref={wrapperRef}
       id={`pdf-page-${pageNum}`}
-      className="relative mx-auto my-2 shadow-md bg-white"
+      className="relative mx-auto my-2 shadow-md bg-background"
       style={{ width: dims.w > 0 ? dims.w : '100%', height: minH }}
     >
       <canvas ref={canvasRef} className="block" />

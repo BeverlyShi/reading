@@ -12,7 +12,7 @@
  *
  * 状态按 design-spec 1.3「彩点 + 灰字」：圆点上语义色，文字一律灰。
  *
- * 表格是 CSS grid（表头与行共用一份列模板），样式照 shadcn Table：外框 `rounded-xl border`、表头 40 高 `bg-muted/50`
+ * 表格是 CSS grid（表头与行共用一份列模板），样式照 shadcn Table：外框 `rounded-xl border`、表头 40 高 `bg-hover`
  * 12px 灰字、行高 48。勾选列常显：Shift+点击连选一段，表头勾选框全选当前可见行（部分选中显示横杠）；选择由页面持有（浮条在页面上）。
  *
  * 分批渲染（源多了一次全画会卡）：先画前 PAGE_SIZE 行，表格底下放一个哨兵，进入页面滚动容器往下约一屏就再追加一批，
@@ -40,11 +40,11 @@ import { createTopicAndMove, moveFeeds, deleteTopic, renameTopic } from './feedA
 /** 列模板：勾选 | 订阅源 | 所在主题 | 最近更新 | 状态 | ⋯ */
 const COLS = 'grid-cols-[44px_minmax(220px,1.6fr)_160px_150px_130px_48px]';
 
-export const ROW = 'grid min-h-10 items-center border-t border-border/60 text-xs';
+export const ROW = 'grid min-h-10 items-center border-t border-border-soft text-xs';
 export const CELL = 'flex min-w-0 items-center gap-2 px-2.5';
-export const CHIP = 'inline-flex h-[22px] max-w-full shrink-0 items-center rounded-full bg-muted px-2 text-[11px] whitespace-nowrap text-foreground/70';
+export const CHIP = 'inline-flex h-[22px] max-w-full shrink-0 items-center rounded-full bg-muted px-2 text-meta whitespace-nowrap text-fg-2';
 /** 所在主题：可点的 chip（带 ⌄），点开主题选择器 */
-const CHIP_BTN = 'inline-flex h-6 max-w-full min-w-0 items-center gap-1 rounded-full bg-muted pr-1.5 pl-2.5 text-[11px] whitespace-nowrap text-foreground/70 outline-hidden transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:text-foreground';
+const CHIP_BTN = 'inline-flex h-6 max-w-full min-w-0 items-center gap-1 rounded-full bg-muted pr-1.5 pl-2.5 text-meta whitespace-nowrap text-fg-2 outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:text-foreground';
 const SORT_BTN = 'inline-flex items-center gap-1 rounded-sm text-muted-foreground outline-hidden transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring';
 /** 每批画多少行 */
 export const MANAGE_PAGE_SIZE = 50;
@@ -89,16 +89,16 @@ function StatusCell({ row, retry, onRetry }: { row: ManageRow; retry: RetryState
   const { t } = useTranslation('feeds');
   const { feed, health } = row;
   const label = (dot: string, text: string, title?: string) => (
-    <span title={title} className="inline-flex min-w-0 items-center gap-1.5 text-[11px] whitespace-nowrap text-muted-foreground">
+    <span title={title} className="inline-flex min-w-0 items-center gap-1.5 text-meta whitespace-nowrap text-muted-foreground">
       <span aria-hidden="true" className={cn('size-[7px] shrink-0 rounded-full', dot)} />
       {text}
     </span>
   );
 
-  if (health === 'paused') return label('bg-muted-foreground/50', t('filter.health.paused'));
+  if (health === 'paused') return label('bg-fg-4', t('filter.health.paused'));
   if (retry === 'busy') {
     return (
-      <span className="inline-flex items-center gap-1.5 text-[11px] whitespace-nowrap text-muted-foreground">
+      <span className="inline-flex items-center gap-1.5 text-meta whitespace-nowrap text-muted-foreground">
         <Loader2 aria-hidden="true" className="size-2.5 shrink-0 animate-spin" />{t('manage.retrying')}
       </span>
     );
@@ -214,8 +214,8 @@ export function FeedManageTable({
   return (
     <div className="min-w-[860px] overflow-clip rounded-xl border border-border">
       <div role="table" aria-label={t('filter.feed')}>
-        {/* 吸顶：底色要实，滚过去的行不能从表头底下透出来（与 bg-muted/50 叠在白底上同色） */}
-        <div role="row" className={cn('sticky top-0 z-10 grid min-h-9 items-center rounded-t-xl bg-[color-mix(in_oklab,var(--muted)_50%,var(--background))] text-[11px] text-muted-foreground', COLS)}>
+        {/* 吸顶：底色要实，滚过去的行不能从表头底下透出来（与 bg-hover 叠在白底上同色） */}
+        <div role="row" className={cn('sticky top-0 z-10 grid min-h-9 items-center rounded-t-xl bg-[color-mix(in_oklab,var(--muted)_50%,var(--background))] text-meta text-muted-foreground', COLS)}>
           <div role="columnheader" className="flex items-center justify-center">
             <Checkbox
               aria-label={t('selectAll')}
@@ -250,7 +250,7 @@ export function FeedManageTable({
               role="row"
               aria-selected={isSelected}
               data-feed-row={feed.id}
-              className={cn(ROW, 'min-h-10 hover:bg-muted/40', isSelected && 'bg-primary/4 hover:bg-primary/6', COLS)}
+              className={cn(ROW, 'min-h-10 hover:bg-hover', isSelected && 'bg-primary/4 hover:bg-primary/6', COLS)}
             >
               <div role="cell" className="flex items-center justify-center">
                 <Checkbox
@@ -260,7 +260,7 @@ export function FeedManageTable({
                 />
               </div>
               <div role="cell" className={CELL}>
-                <FeedAvatar feed={feed} className="size-5 rounded-sm text-[10px]" />
+                <FeedAvatar feed={feed} className="size-5 rounded-sm text-tiny" />
                 {renaming === feed.id ? (
                   <RenameInput feed={feed} onDone={() => setRenaming(null)} className="min-w-0 flex-1 text-xs" />
                 ) : (
@@ -284,7 +284,7 @@ export function FeedManageTable({
                 <span
                   data-stale={stale || undefined}
                   title={latestAt === null ? undefined : t('manage.latestAt', { date: formatMonthDay(latestAt, now) })}
-                  className={cn('text-[11px] whitespace-nowrap tabular-nums', stale ? 'text-muted-foreground/60' : 'text-foreground/70')}
+                  className={cn('text-meta whitespace-nowrap tabular-nums', stale ? 'text-fg-4' : 'text-fg-2')}
                 >
                   {latestAt === null ? t('manage.noItems') : formatAgo(latestAt, now)}
                 </span>

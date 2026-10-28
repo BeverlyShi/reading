@@ -36,7 +36,7 @@ function StatusPillDot({ status }: { status: QuestionStatus }) {
       className={cn(
         'size-2 shrink-0',
         // i18n-exception: 状态值比较
-        status === '已回答' ? 'text-success' : status === '部分回答' ? 'text-warning' : 'text-muted-foreground/70',
+        status === '已回答' ? 'text-success' : status === '部分回答' ? 'text-warning' : 'text-fg-4',
       )}
     >
       {/* i18n-exception: 状态值比较 */}
@@ -99,7 +99,7 @@ export function TopicWorkspaceHeader({
                 {t('header.topics')}
               </button>
             </BreadcrumbItem>
-            <BreadcrumbSeparator className="shrink-0 text-muted-foreground/50">/</BreadcrumbSeparator>
+            <BreadcrumbSeparator className="shrink-0 text-fg-5">/</BreadcrumbSeparator>
             <BreadcrumbItem className="min-w-0 shrink">
               {focus ? (
                 <h1 className="min-w-0">
@@ -123,7 +123,7 @@ export function TopicWorkspaceHeader({
           <DropdownMenuTrigger
             aria-label={t('header.statusFor', { status: STATUS_LABEL[status] })}
             disabled={!editable}
-            className="inline-flex h-[22px] shrink-0 items-center gap-1.5 rounded-full border border-border px-2 text-[11px] text-foreground/70 outline-hidden hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+            className="inline-flex h-[22px] shrink-0 items-center gap-1.5 rounded-full border border-border px-2 text-meta text-fg-2 outline-hidden hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
           >
             <StatusPillDot status={status} />
             {STATUS_LABEL[status]}
@@ -135,7 +135,7 @@ export function TopicWorkspaceHeader({
 
         {focus && (
           <>
-            <span aria-hidden="true" className="shrink-0 text-sm text-muted-foreground/50">/</span>
+            <span aria-hidden="true" className="shrink-0 text-sm text-fg-5">/</span>
             <span title={focus.title} aria-current="page" className="min-w-0 truncate text-sm font-semibold text-foreground">{focus.title}</span>
             <button
               type="button"
@@ -147,7 +147,7 @@ export function TopicWorkspaceHeader({
             >
               <Maximize2 className="size-3" />
             </button>
-            <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground/70">{t('header.escToExit')}</span>
+            <span className="shrink-0 whitespace-nowrap text-xs text-fg-4">{t('header.escToExit')}</span>
           </>
         )}
       </div>

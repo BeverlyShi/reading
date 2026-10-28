@@ -84,10 +84,10 @@ export const DigestCalendar = memo(function DigestCalendar({ label, dates, openD
           }}
           onSelect={day => { if (day) pick(localDate(day.getTime())); }}
         />
-        <p className="max-w-[244px] px-2 pb-1.5 text-[11px] leading-normal text-muted-foreground/80">{t('calendar.hint')}</p>
+        <p className="max-w-[244px] px-2 pb-1.5 text-meta leading-normal text-muted-foreground">{t('calendar.hint')}</p>
         {recent.length > 0 && (
           <div className="mx-1 mt-0.5 border-t border-border pt-1.5 pb-0.5">
-            <div className="px-1.5 pb-1 text-[11px] text-muted-foreground">{t('calendar.recent')}</div>
+            <div className="px-1.5 pb-1 text-meta text-muted-foreground">{t('calendar.recent')}</div>
             {recent.map(date => {
               const notes = [date === today ? t('calendar.today') : '', opened.has(date) ? t('calendar.opened') : ''].filter(Boolean);
               return (
@@ -98,7 +98,7 @@ export const DigestCalendar = memo(function DigestCalendar({ label, dates, openD
                   className="flex h-7 w-full items-center gap-2 rounded-md px-1.5 text-left text-xs hover:bg-muted"
                 >
                   <span className="flex-1">{t('tab', { date: monthDayLabel(date) })}</span>
-                  {notes.length > 0 && <span className="text-[11px] text-muted-foreground">{notes.join(' · ')}</span>}
+                  {notes.length > 0 && <span className="text-meta text-muted-foreground">{notes.join(' · ')}</span>}
                 </button>
               );
             })}

@@ -87,11 +87,11 @@ export function CiteMenu({ node, topicRel, excludeRel, onDone, className, style 
         <button key={page.rel} type="button" role="menuitem" disabled={busy} className={ROW} onClick={() => void pick(page.rel, page.title)}>
           <span aria-hidden="true" className="size-2 shrink-0 rounded-[2px] bg-foreground/70" />
           <span className="min-w-0 flex-1 truncate">{page.title}</span>
-          {i === 0 && <span className="shrink-0 text-xs text-muted-foreground/70">{t('cite.recent')}</span>}
+          {i === 0 && <span className="shrink-0 text-xs text-fg-4">{t('cite.recent')}</span>}
         </button>
       ))}
       {targets.length === 0 && !inTopic && (
-        <div className="px-2 py-2 text-xs text-muted-foreground/70">{t('cite.noSummaries')}</div>
+        <div className="px-2 py-2 text-xs text-fg-4">{t('cite.noSummaries')}</div>
       )}
       {inTopic && (
         <>

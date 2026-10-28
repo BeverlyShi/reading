@@ -213,7 +213,7 @@ function Questionnaire({ block, t }: { block: Extract<AgentBlock, { kind: 'quest
                 aria-checked={picked(opt)}
                 onClick={() => pick(opt)}
               >
-                <span className="ag-qn-ind">{picked(opt) && (q.multiple ? <Check size={10} aria-hidden /> : <span style={{ width: 6, height: 6, borderRadius: 999, background: '#fafafa' }} />)}</span>
+                <span className="ag-qn-ind">{picked(opt) && (q.multiple ? <Check size={10} aria-hidden /> : <span style={{ width: 6, height: 6, borderRadius: 999, background: 'var(--sidebar)' }} />)}</span>
                 <span style={{ minWidth: 0, flex: 1 }}>{opt}</span>
               </button>
             ))}
@@ -268,7 +268,7 @@ function KeyCard({ invalid, t }: { invalid: boolean; t: T }) {
       <div className="ag-key-t">{invalid ? t('keyInvalid') : t('keyTitle')}</div>
       <div className="ag-key-d">
         {t('keyDesc')}{' '}
-        <a href="https://platform.deepseek.com/api_keys" onClick={e => { e.preventDefault(); void openUrl('https://platform.deepseek.com/api_keys'); }} style={{ color: 'var(--link, #3457D5)' }}>
+        <a href="https://platform.deepseek.com/api_keys" onClick={e => { e.preventDefault(); void openUrl('https://platform.deepseek.com/api_keys'); }} style={{ color: 'var(--link)' }}>
           {t('keyApply')}
         </a>
       </div>
@@ -324,10 +324,11 @@ function AssistantBlock({ block, live, t }: { block: AgentBlock; live: boolean; 
   }
 }
 
-export function fileIcon(kind: AgentAttachmentKind) {
-  if (kind === 'epub') return <BookOpen aria-hidden />;
-  if (kind === 'text') return <FileCode aria-hidden />;
-  return <FileText aria-hidden />;
+/** 附件类型图标：默认 16（附件卡片），消息里的小附件传 size-3 */
+export function fileIcon(kind: AgentAttachmentKind, size: 'size-3' | 'size-4' = 'size-4') {
+  if (kind === 'epub') return <BookOpen className={size} aria-hidden />;
+  if (kind === 'text') return <FileCode className={size} aria-hidden />;
+  return <FileText className={size} aria-hidden />;
 }
 
 interface Turn {
@@ -372,7 +373,7 @@ function UserMessage({ block }: { block: Extract<AgentBlock, { kind: 'user' }> }
         <div className="ag-msg-files">
           {files.map(f => (
             <Attachment key={f.id} size="xs" className="ag-msg-file" title={t('attach.openFile', { name: f.name })}>
-              <AttachmentMedia>{fileIcon(f.kind)}</AttachmentMedia>
+              <AttachmentMedia>{fileIcon(f.kind, 'size-3')}</AttachmentMedia>
               <AttachmentContent><AttachmentTitle>{f.name}</AttachmentTitle></AttachmentContent>
               <AttachmentTrigger aria-label={t('attach.openFile', { name: f.name })} onClick={() => void openAttachment(f.path).catch(() => {})} />
             </Attachment>
