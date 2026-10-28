@@ -1,47 +1,190 @@
 /**
- * TranscriptReaderPage — BEV-217 视频/音频「转写阅读器」（与 epub/pdf/article 阅读器并列）。
+ * TranscriptReaderPage — 音视频原文页（PRD 5.3「音视频原文页」）。
  *
- * 顶部播放器（播原媒体文件）+ 正文按「时间块（清洗后自然段）」分块、段首时间码 chip。
- * 点段跳播、播放时当前段高亮 + 自动滚动。进度用播放时间持久化（红线②，不套 CFI）。
- * 交互参照 demo `prototype/BEV-209-demo` 的 buildReader，样式照原型 .block/.tc/.btext。
+ * 自上而下：页头一行元信息（类型 · 时长 · 录制时间 · 来源 · 「文字稿由 AI 转写」小标）→ 简介（有才显示，前 3 行，
+ * 时间点可点）→ 播放器模块（统一外框，可收起成贴顶的迷你播放条）→ 文字稿。
+ * 文字稿按说话人分段、段内逐句可点：点时间点或任意一句从那里播，正在播的句子浅灰底、那一段的时间点变黑；
+ * 「跟着播放滚动」默认开，播放中用户自己滚动就关掉，底部浮出「回到正在播放的位置」。
+ * 划选文字出阅读器统一的选中工具条（复制带出处角标 · AI 伴读 · 摘录）；出处位置用时间 `t:<ms>`（红线②：不套 CFI）。
+ * 进度用播放时间持久化。
  */
-import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import type { Ref } from 'react';
+import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { ClipboardEvent, Ref, SyntheticEvent } from 'react';
 import { convertFileSrc, invoke } from '@/platform';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, ArrowDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
+import { cn } from '@/lib/utils';
 import { useBookStore } from '@/stores/bookStore';
 import { useTranslationStore } from '@/stores/translationStore';
 import { useSaveExcerpt } from '@/hooks/useSaveExcerpt';
 import { isTauri } from '@/services/env';
-import { getExtension } from '@/services/fileService';
+import { getExtension, getFileName } from '@/services/fileService';
 import { translate } from '@/services/translationService';
+import { getContentRawText } from '@/services/contentRawService';
+import { TIME_CFI_PREFIX } from '@/services/transcriptIndexService';
+import { sourceHost } from '@/services/library/materialsFilter';
+import { formatMonthDayFromMs } from '@/services/wiki/pageView';
 import { TranslationBubble } from '@/components/TranslationBubble';
 import { SelectionActionBar } from '@/components/SelectionActionBar';
-import { copySelectionAsBookRef } from '@/lib/readerCopy';
+import { copySelectionAsBookRef, writeSelectionAsBookRef } from '@/lib/readerCopy';
 import { bookShortId } from '@reading/core/tools';
 import { aiCompanionAvailable, askAiAbout } from '@/services/aiCompanion';
 import { toContainerCoords } from '@/lib/selectionCoords';
 import {
-  loadTranscriptBlocks,
+  loadTranscriptParagraphs,
   getTranscriptPosition,
   saveTranscriptPosition,
-  formatTimecode,
-  type TranscriptBlock,
+  formatClock,
+  splitTimecodes,
+  type TranscriptParagraph,
+  type TranscriptSentence,
 } from '@/services/transcriptReadService';
 import { LoadingVeil } from '@/components/LoadingVeil';
+import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
+import { TranscribeButton } from '@/components/transcript/TranscribeAction';
+import { MediaPlayer, PLAYBACK_RATES, type MediaEvents } from '@/components/transcript/MediaPlayer';
+import { useWaveformPeaks } from '@/components/transcript/useWaveformPeaks';
+import { DocHeadBar } from '@/pages/ReaderPage/components/ReaderDocHead';
 
-const VIDEO_EXTS = ['mp4', 'mov'];
+const VIDEO_EXTS = ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi'];
+/** 跟随滚动的节流间隔 */
+const FOLLOW_THROTTLE_MS = 600;
 
 /** 说话人编号 → 展示名（BEV-250 diarization）。0 基转 1 基，更符合人类阅读。 */
 function speakerLabel(id: number): string {
   return i18n.t('reader:transcript.speaker', { n: id + 1 });
 }
 
+/** 相邻两句之间要不要补空格：拉丁文字的句子 ASR 不一定带尾空格，中文不需要 */
+function needsSpace(prev: string, next: string): boolean {
+  return /[A-Za-z0-9.,;:!?'")\]]$/.test(prev) && /^[A-Za-z0-9"'(\[]/.test(next);
+}
+
+/** 选区起点所在的那句 → `t:<ms>`；不在文字稿里返回 null */
+function selectionPosition(sel: Selection | null, root: HTMLElement | null): string | null {
+  if (!sel || sel.rangeCount === 0 || !root) return null;
+  const node = sel.getRangeAt(0).startContainer;
+  const el = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+  const hit = el?.closest('[data-sentence-ms]');
+  if (!hit || !root.contains(hit)) return null;
+  return `${TIME_CFI_PREFIX}${hit.getAttribute('data-sentence-ms')}`;
+}
+
+/** 当前句 = startMs ≤ 当前播放时间的最后一句（按 startMs 升序，二分） */
+function sentenceIndexAt(sentences: TranscriptSentence[], ms: number): number {
+  if (!sentences.length || ms < sentences[0].startMs) return -1;
+  let lo = 0, hi = sentences.length - 1, ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (sentences[mid].startMs <= ms) { ans = mid; lo = mid + 1; }
+    else hi = mid - 1;
+  }
+  return ans;
+}
+
 /** 命令式句柄：供工作台在 AI 引用点句跳播时驱动播放器（红线②：用时间，不套 CFI）。 */
 export interface TranscriptReaderHandle {
   seekTo: (ms: number) => void;
+}
+
+const TranscriptBody = memo(function TranscriptBody({ paragraphs, offsets, curSeg, curPara, sentenceEls, seekLabel }: {
+  paragraphs: TranscriptParagraph[];
+  /** 每段第一句在整篇里的序号 */
+  offsets: number[];
+  curSeg: number;
+  curPara: number;
+  sentenceEls: React.RefObject<(HTMLSpanElement | null)[]>;
+  seekLabel: string;
+}) {
+  return (
+    <>
+      {paragraphs.map((p, pi) => (
+        <div key={pi} data-transcript-para="" className="flex gap-3 py-1.5">
+          <button
+            type="button"
+            data-seek-ms={p.startMs}
+            title={seekLabel}
+            className={cn(
+              'w-12 shrink-0 cursor-pointer pt-[7px] text-right text-[11px] tabular-nums transition-colors',
+              pi === curPara ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            {formatClock(p.startMs)}
+          </button>
+          <div className="min-w-0 flex-1">
+            {p.speakerId != null && (
+              <div className="pt-[7px] text-[11px] text-muted-foreground">{speakerLabel(p.speakerId)}</div>
+            )}
+            {/* design-token-exception: 阅读器正文字号，不收敛 */}
+            <p className="font-serif text-[16.5px] leading-[1.95] text-foreground">
+              {p.sentences.map((s, si) => {
+                const flat = offsets[pi] + si;
+                return (
+                  <span key={s.idx}>
+                    {si > 0 && needsSpace(p.sentences[si - 1].text, s.text) ? ' ' : null}
+                    <span
+                      ref={el => { sentenceEls.current[flat] = el; }}
+                      data-seek-ms={s.startMs}
+                      data-sentence-ms={s.startMs}
+                      className={cn(
+                        'cursor-pointer rounded-[3px] transition-colors',
+                        flat === curSeg ? 'bg-black/[0.08]' : 'hover:bg-black/[0.04]',
+                      )}
+                    >
+                      {s.text}
+                    </span>
+                  </span>
+                );
+              })}
+            </p>
+          </div>
+        </div>
+      ))}
+    </>
+  );
+});
+
+/** 简介：前 3 行，其余折叠；里面的时间点可点跳播 */
+function TranscriptIntro({ text, onSeek }: { text: string; onSeek: (ms: number) => void }) {
+  const { t } = useTranslation('reader');
+  const [open, setOpen] = useState(false);
+  const [overflow, setOverflow] = useState(false);
+  const bodyRef = useRef<HTMLParagraphElement | null>(null);
+  const pieces = useMemo(() => splitTimecodes(text), [text]);
+  useLayoutEffect(() => {
+    const el = bodyRef.current;
+    if (el && !open) setOverflow(el.scrollHeight > el.clientHeight + 1);
+  }, [text, open]);
+
+  return (
+    <section data-transcript-intro="" className="rounded-lg bg-muted px-4 py-3">
+      <div className="mb-1 text-[11px] text-muted-foreground">{t('transcript.intro')}</div>
+      <p ref={bodyRef} className={cn('text-[13px] leading-relaxed whitespace-pre-line text-foreground', !open && 'line-clamp-3')}>
+        {pieces.map((piece, i) => piece.ms != null ? (
+          <button
+            key={i}
+            type="button"
+            onClick={() => onSeek(piece.ms!)}
+            title={t('transcript.seekHere')}
+            className="cursor-pointer tabular-nums underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground"
+          >
+            {piece.text}
+          </button>
+        ) : <span key={i}>{piece.text}</span>)}
+      </p>
+      {(overflow || open) && (
+        <button
+          type="button"
+          onClick={() => setOpen(v => !v)}
+          className="mt-1 cursor-pointer text-[11px] text-muted-foreground hover:text-foreground"
+        >
+          {open ? t('transcript.introLess') : t('transcript.introMore')}
+        </button>
+      )}
+    </section>
+  );
 }
 
 export function TranscriptReaderPage({
@@ -50,7 +193,7 @@ export function TranscriptReaderPage({
   ref,
 }: {
   bookId: string;
-  /** BEV-250：挂载时跳到的时刻（毫秒，「看原文·进原书这一处」）。优先于上次播放位置；空 = 沿用上次。 */
+  /** 挂载 / 变化时跳到的时刻（毫秒；书角标 `t:<ms>`、「看原文·进原书这一处」）。优先于上次播放位置；空 = 沿用上次。 */
   initialSeekMs?: number | null;
   /** BEV-218④：命令式跳播句柄（React 19 ref prop；工作台 AI 引用点句跳播用） */
   ref?: Ref<TranscriptReaderHandle>;
@@ -58,17 +201,27 @@ export function TranscriptReaderPage({
   const { t } = useTranslation('reader');
   const book = useBookStore(s => s.books.find(b => b.id === bookId));
   const saveProgress = useBookStore(s => s.saveProgress);
+  const transcribing = useBookStore(s => s.transcribingIds.has(bookId));
+  const transcribeView = useBookStore(s => s.transcribeProgress[bookId]);
+  const transcribeError = useBookStore(s => s.transcribeErrors[bookId]);
+  const retryTranscription = useBookStore(s => s.retryTranscription);
+  const downloading = useBookStore(s => s.downloadingIds.has(bookId));
+  const downloadMedia = useBookStore(s => s.downloadMedia);
 
   // BEV-218②：划词翻译与摘录（复用 ReaderPage 的选区→操作条→气泡 那套，store/组件全复用）
   const { bubble, setBubble, closeBubble, apiKey, loadApiKey } = useTranslationStore();
   const saveExcerpt = useSaveExcerpt();
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const transcriptRef = useRef<HTMLDivElement | null>(null);
+  /** 当前选区起点那句的时间位置（复制 / 摘录带出处用） */
+  const selPosRef = useRef<string | null>(null);
   useEffect(() => { void loadApiKey(); }, [loadApiKey]);
 
   const handleMouseUp = useCallback(() => {
     const sel = window.getSelection();
     const text = sel?.toString().trim() ?? '';
     if (!sel || sel.isCollapsed || !text || !rootRef.current) return;
+    selPosRef.current = selectionPosition(sel, transcriptRef.current);
     const coords = toContainerCoords(
       sel.getRangeAt(0).getBoundingClientRect(),
       rootRef.current.getBoundingClientRect(),
@@ -78,7 +231,7 @@ export function TranscriptReaderPage({
       visible: false,
       ...coords,
       selectedText: text,
-      cfiRange: '', // transcript 无 CFI（红线②）
+      cfiRange: '', // transcript 无 CFI（红线②），时间位置另记在 selPosRef
       contextSentence: text,
       result: null,
       loading: false,
@@ -101,19 +254,24 @@ export function TranscriptReaderPage({
     }
   }, [apiKey, bubble.selectedText, bubble.contextSentence, setBubble]);
 
-  // 转写稿没有 CFI（红线②），摘录条目因此不带位置行
   const handleActionBarSave = useCallback(async () => {
     if (!book || !bubble.selectedText) return;
-    await saveExcerpt({ bookId: book.id, bookTitle: book.title, text: bubble.selectedText });
+    await saveExcerpt({ bookId: book.id, bookTitle: book.title, text: bubble.selectedText, position: selPosRef.current ?? undefined });
     closeBubble();
   }, [book, bubble.selectedText, saveExcerpt, closeBubble]);
 
-  // 复制原文：转写稿没有位置，剪贴板上的出处只到书这一层（粘出来的角标跳回本页开头）
+  // 复制原文：出处位置是选区起点那句的时间（粘出来的角标点了从那句开始播）
   const handleActionBarCopy = useCallback(async () => {
     if (!book || !bubble.selectedText) return;
-    await copySelectionAsBookRef({ selectedText: bubble.selectedText, cfiRange: '' }, book.id);
+    await copySelectionAsBookRef({ selectedText: bubble.selectedText, cfiRange: selPosRef.current ?? '' }, book.id);
     closeBubble();
   }, [book, bubble.selectedText, closeBubble]);
+
+  // Cmd+C 同一份出处
+  const handleCopy = useCallback((e: ClipboardEvent<HTMLDivElement>) => {
+    const sel = window.getSelection();
+    if (writeSelectionAsBookRef(e.clipboardData, sel, book?.id, selectionPosition(sel, transcriptRef.current))) e.preventDefault();
+  }, [book?.id]);
 
   const handleSaveTranslation = useCallback(async () => {
     if (!bubble.result || !book) return;
@@ -122,6 +280,7 @@ export function TranscriptReaderPage({
       bookTitle: book.title,
       text: bubble.selectedText,
       translation: bubble.result.translation,
+      position: selPosRef.current ?? undefined,
     });
     if (saved) setBubble({ savedId: saved.blockId });
   }, [bubble, book, saveExcerpt, setBubble]);
@@ -137,116 +296,232 @@ export function TranscriptReaderPage({
     }
   }, [bubble.selectedText, bubble.contextSentence, apiKey, setBubble]);
 
-  const [blocks, setBlocks] = useState<TranscriptBlock[] | null>(null);
-  const [curIdx, setCurIdx] = useState(-1);
+  // ── 数据 ────────────────────────────────────────────────────────────────
+  const [paragraphs, setParagraphs] = useState<TranscriptParagraph[] | null>(null);
+  const [intro, setIntro] = useState('');
+  const { sentences, offsets, paraOf } = useMemo(() => {
+    const flat: TranscriptSentence[] = [];
+    const offs: number[] = [];
+    const owner: number[] = [];
+    (paragraphs ?? []).forEach((p, pi) => {
+      offs.push(flat.length);
+      for (const s of p.sentences) { flat.push(s); owner.push(pi); }
+    });
+    return { sentences: flat, offsets: offs, paraOf: owner };
+  }, [paragraphs]);
+
+  // ── 播放状态 ─────────────────────────────────────────────────────────────
+  const [curSeg, setCurSeg] = useState(-1);
+  const [playing, setPlaying] = useState(false);
+  const [currentMs, setCurrentMs] = useState(0);
+  const [durationMs, setDurationMs] = useState(0);
+  const [rate, setRate] = useState<number>(1);
+  const [collapsed, setCollapsed] = useState(false);
   const [mediaError, setMediaError] = useState(false);
+  const [mtimeMs, setMtimeMs] = useState<number | null>(null);
+  // 跟随滚动：follow = 开关；detached = 播放中被用户自己滚走了（浮出「回到正在播放的位置」）
+  const [follow, setFollow] = useState(true);
+  const [detached, setDetached] = useState(false);
 
   const mediaRef = useRef<HTMLMediaElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const blockEls = useRef<(HTMLDivElement | null)[]>([]);
+  const sentenceEls = useRef<(HTMLSpanElement | null)[]>([]);
   const restoreMsRef = useRef(0);
+  /** 外面要求跳到的时刻，媒体还没就绪时先记着 */
+  const pendingSeekRef = useRef<number | null>(initialSeekMs != null && initialSeekMs > 0 ? initialSeekMs : null);
   const lastSaveRef = useRef(0);
+  const lastFollowRef = useRef(0);
+  const curSegRef = useRef(-1);
+  curSegRef.current = curSeg;
+  const playingRef = useRef(false);
+  playingRef.current = playing;
 
-  const isVideo = book?.mediaPath ? VIDEO_EXTS.includes(getExtension(book.mediaPath)) : true;
+  const isVideo = book?.mediaPath ? VIDEO_EXTS.includes(getExtension(book.mediaPath).toLowerCase()) : false;
   // ⑤ asset 作用域已收窄为空：播放前先对这一个文件动态授权，授权后再生成可播 URL
   const [mediaUrl, setMediaUrl] = useState('');
   useEffect(() => {
     let cancelled = false;
     const path = book?.mediaPath;
+    setMediaError(false);
     if (!path || !isTauri()) { setMediaUrl(''); return; }
     void (async () => {
-      try { await invoke('allow_media_file', { path }); } catch { /* 授权失败仍尝试，至多走 mediaError */ }
+      try {
+        const info = await invoke<{ mtimeMs?: number | null } | undefined>('allow_media_file', { path });
+        if (!cancelled) setMtimeMs(info?.mtimeMs ?? null);
+      } catch { /* 授权失败仍尝试，至多走 mediaError */ }
       if (!cancelled) setMediaUrl(convertFileSrc(path));
     })();
     return () => { cancelled = true; };
   }, [book?.mediaPath]);
 
-  // 载入时间块 + 上次播放位置
+  // 播客音频还没下到本地（导入时的下载失败了 / 重启过）：打开就补下
+  const needsDownload = !!book && book.format === 'transcript' && !book.mediaPath && !!book.sourceUrl;
+  // 补下发起之前的那一帧也算「下载中」，下载失败后才落到「源文件不可用」
+  const [downloadKicked, setDownloadKicked] = useState(false);
   useEffect(() => {
+    if (needsDownload && book) void downloadMedia(book);
+    setDownloadKicked(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [needsDownload, bookId]);
+
+  const peaks = useWaveformPeaks(isVideo ? '' : mediaUrl, durationMs || null);
+
+  // 载入段落 + 上次播放位置；转写结束时重读一次（提取完的文字稿直接显示出来）
+  useEffect(() => {
+    if (transcribing) return;
     let cancelled = false;
     void (async () => {
-      const [bs, pos] = await Promise.all([
-        loadTranscriptBlocks(bookId).catch(() => []),
+      const [ps, pos] = await Promise.all([
+        loadTranscriptParagraphs(bookId).catch(() => []),
         getTranscriptPosition(bookId).catch(() => 0),
       ]);
       if (cancelled) return;
-      // BEV-250：「看原文」带来的时刻优先于上次播放位置（媒体 onLoadedMetadata 时消费 → 跳 + 高亮 + 滚动）
-      restoreMsRef.current = initialSeekMs != null && initialSeekMs > 0 ? initialSeekMs : pos;
-      setBlocks(bs);
+      restoreMsRef.current = pos;
+      setParagraphs(ps);
     })();
+    return () => { cancelled = true; };
+  }, [bookId, transcribing]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getContentRawText(bookId).catch(() => '').then(text => { if (!cancelled) setIntro(text.trim()); });
     return () => { cancelled = true; };
   }, [bookId]);
 
-  // 当前块 = startMs ≤ 当前播放时间的最后一块（blocks 按 startMs 升序，二分）
-  const blockIndexAt = useCallback(
-    (ms: number) => {
-      if (!blocks || !blocks.length || ms < blocks[0].startMs) return -1;
-      let lo = 0, hi = blocks.length - 1, ans = -1;
-      while (lo <= hi) {
-        const mid = (lo + hi) >> 1;
-        if (blocks[mid].startMs <= ms) { ans = mid; lo = mid + 1; }
-        else hi = mid - 1;
-      }
-      return ans;
-    },
-    [blocks],
-  );
-
-  const scrollBlockIntoView = useCallback((i: number) => {
-    const el = blockEls.current[i];
-    const sc = scrollRef.current;
-    if (!el || !sc) return;
-    const r = el.getBoundingClientRect();
-    const rc = sc.getBoundingClientRect();
-    if (r.top < rc.top + 56 || r.bottom > rc.bottom - 36) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-  }, []);
-
-  const seekTo = useCallback((startMs: number) => {
+  // 句子表变了（转写完成）按当前时间重算当前句
+  useEffect(() => {
     const m = mediaRef.current;
-    if (!m) return;
-    m.currentTime = startMs / 1000;
-    void m.play().catch(() => {});
+    setCurSeg(sentenceIndexAt(sentences, m ? m.currentTime * 1000 : restoreMsRef.current));
+  }, [sentences]);
+
+  // 跟随滚动：当前句变了就把它滚到中间（节流）
+  useEffect(() => {
+    if (!follow || curSeg < 0) return;
+    const wait = Math.max(0, lastFollowRef.current + FOLLOW_THROTTLE_MS - Date.now());
+    const timer = setTimeout(() => {
+      lastFollowRef.current = Date.now();
+      sentenceEls.current[curSeg]?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    }, wait);
+    return () => clearTimeout(timer);
+  }, [curSeg, follow]);
+
+  // 播放中用户自己滚动 → 关掉跟随，浮出「回到正在播放的位置」
+  const handleUserScroll = useCallback(() => {
+    if (!playingRef.current) return;
+    setFollow(f => {
+      if (f) setDetached(true);
+      return false;
+    });
   }, []);
+
+  const backToPlaying = useCallback(() => {
+    setDetached(false);
+    setFollow(true);
+    lastFollowRef.current = 0;
+    const i = curSegRef.current;
+    if (i >= 0) sentenceEls.current[i]?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+  }, []);
+
+  const applyTime = useCallback((ms: number) => {
+    setCurrentMs(ms);
+    const i = sentenceIndexAt(sentences, ms);
+    if (i !== curSegRef.current) setCurSeg(i);
+  }, [sentences]);
+
+  const seek = useCallback((ms: number, play: boolean) => {
+    const m = mediaRef.current;
+    if (!m) { pendingSeekRef.current = ms; return; }
+    const max = Number.isFinite(m.duration) && m.duration > 0 ? m.duration * 1000 : Infinity;
+    const target = Math.min(Math.max(0, ms), max);
+    m.currentTime = target / 1000;
+    applyTime(target);
+    if (play) void m.play().catch(() => {});
+  }, [applyTime]);
+
+  const seekTo = useCallback((ms: number) => seek(ms, true), [seek]);
 
   // BEV-218④：把跳播能力暴露给工作台（AI 引用「t:<ms>」点句跳播）
   useImperativeHandle(ref, () => ({ seekTo }), [seekTo]);
 
-  const handleTimeUpdate = useCallback(() => {
+  // 外面要求跳到某一刻（书角标带过来的 t:<ms>）：就绪了直接跳，没就绪等 loadedmetadata
+  useEffect(() => {
+    if (initialSeekMs == null || initialSeekMs <= 0) return;
     const m = mediaRef.current;
-    if (!m) return;
-    const ms = m.currentTime * 1000;
-    const i = blockIndexAt(ms);
-    if (i !== curIdx) {
-      setCurIdx(i);
-      if (i >= 0) scrollBlockIntoView(i);
-    }
-    // 节流持久化播放进度（红线②：时间，不用 CFI）
-    const now = Date.now();
-    if (now - lastSaveRef.current > 3000) {
-      lastSaveRef.current = now;
-      void saveTranscriptPosition(bookId, ms);
-      if (m.duration > 0) {
-        void saveProgress(bookId, { progressPercent: Math.round((ms / 1000 / m.duration) * 100), lastReadAt: now });
-      }
-    }
-  }, [blockIndexAt, curIdx, scrollBlockIntoView, bookId, saveProgress]);
+    if (m && m.readyState >= 1) { seek(initialSeekMs, false); setFollow(true); setDetached(false); }
+    else pendingSeekRef.current = initialSeekMs;
+  }, [initialSeekMs, seek]);
 
-  const handleLoadedMetadata = useCallback(() => {
+  // 点时间点或任意一句：从那里开始播（拖选文字时不跳）
+  const handleTranscriptClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed && sel.toString().trim()) return;
+    const hit = (e.target as Element).closest?.('[data-seek-ms]');
+    if (!hit) return;
+    const ms = Number(hit.getAttribute('data-seek-ms'));
+    if (!Number.isFinite(ms)) return;
+    if (detached) { setDetached(false); setFollow(true); }
+    seek(ms, true);
+  }, [seek, detached]);
+
+  const togglePlay = useCallback(() => {
     const m = mediaRef.current;
     if (!m) return;
-    const pos = restoreMsRef.current;
-    if (pos > 0 && pos / 1000 < m.duration - 1) {
-      m.currentTime = pos / 1000;
-      const i = blockIndexAt(pos);
-      if (i >= 0) {
-        setCurIdx(i);
-        // 等 DOM 就绪后滚动
-        requestAnimationFrame(() => scrollBlockIntoView(i));
+    if (m.paused) void m.play().catch(() => {});
+    else m.pause();
+  }, []);
+
+  const skip = useCallback((delta: number) => {
+    const m = mediaRef.current;
+    if (m) seek(m.currentTime * 1000 + delta, false);
+  }, [seek]);
+
+  const cycleRate = useCallback(() => {
+    setRate(r => {
+      const next = PLAYBACK_RATES[(PLAYBACK_RATES.indexOf(r as typeof PLAYBACK_RATES[number]) + 1) % PLAYBACK_RATES.length];
+      if (mediaRef.current) mediaRef.current.playbackRate = next;
+      return next;
+    });
+  }, []);
+
+  const events = useMemo<MediaEvents>(() => ({
+    onTimeUpdate: (e: SyntheticEvent<HTMLMediaElement>) => {
+      const m = e.currentTarget;
+      const ms = m.currentTime * 1000;
+      applyTime(ms);
+      // 节流持久化播放进度（红线②：时间，不用 CFI）
+      const now = Date.now();
+      if (now - lastSaveRef.current > 3000) {
+        lastSaveRef.current = now;
+        void saveTranscriptPosition(bookId, ms);
+        if (m.duration > 0) {
+          void saveProgress(bookId, { progressPercent: Math.round((ms / 1000 / m.duration) * 100), lastReadAt: now });
+        }
       }
-    }
-  }, [blockIndexAt, scrollBlockIntoView]);
+    },
+    onLoadedMetadata: (e: SyntheticEvent<HTMLMediaElement>) => {
+      const m = e.currentTarget;
+      m.playbackRate = rate;
+      if (Number.isFinite(m.duration)) setDurationMs(m.duration * 1000);
+      const pending = pendingSeekRef.current;
+      pendingSeekRef.current = null;
+      const pos = pending ?? restoreMsRef.current;
+      if (pos > 0 && pos / 1000 < m.duration - 1) {
+        m.currentTime = pos / 1000;
+        applyTime(pos);
+      }
+    },
+    onDurationChange: (e: SyntheticEvent<HTMLMediaElement>) => {
+      const d = e.currentTarget.duration;
+      if (Number.isFinite(d) && d > 0) setDurationMs(d * 1000);
+    },
+    onPlay: () => setPlaying(true),
+    onPause: () => setPlaying(false),
+    onError: () => setMediaError(true),
+    // rate 只在 loadedmetadata 时读一次（换源时恢复速度），不必让事件对象跟着变
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [applyTime, bookId, saveProgress]);
+
+  const setMediaEl = useCallback((el: HTMLMediaElement | null) => { mediaRef.current = el; }, []);
 
   // 卸载时存一次最终位置
   useEffect(() => {
@@ -256,85 +531,167 @@ export function TranscriptReaderPage({
     };
   }, [bookId]);
 
+  // ── 页头元信息 ─────────────────────────────────────────────────────────────
+  const ready = !!book?.transcriptReady || sentences.length > 0;
+  const totalMs = durationMs || (paragraphs?.length ? paragraphs[paragraphs.length - 1].endMs : 0);
+  const recorded = !book?.sourceUrl && mtimeMs ? formatMonthDayFromMs(mtimeMs) : null;
+  const source = book
+    ? book.sourceUrl
+      ? book.author || sourceHost(book.sourceUrl)
+      : getFileName(book.mediaPath || book.filePath)
+    : null;
+  const meta = [
+    isVideo ? t('transcript.kindVideo') : t('transcript.kindAudio'),
+    totalMs > 0 ? formatClock(totalMs) : null,
+    recorded ? t('transcript.recordedAt', { date: recorded }) : null,
+    source,
+  ].filter(Boolean).join(' · ');
+
+  const unavailable = downloading || (needsDownload && !downloadKicked) ? (
+    <div className="flex items-center gap-2 rounded-md bg-muted px-3 py-2.5 text-xs text-muted-foreground">
+      {t('transcript.downloading')}
+    </div>
+  ) : book?.mediaPath && isTauri() && !mediaUrl && !mediaError ? (
+    <div className="h-12" />
+  ) : mediaError || !mediaUrl ? (
+    <div className="flex items-center gap-2 rounded-md bg-warning/10 px-3 py-2.5 text-xs text-warning">
+      <AlertTriangle className="size-3 shrink-0" />
+      {t('transcript.mediaMissing')}
+    </div>
+  ) : undefined;
+
+  const showCapsule = detached && !follow && curSeg >= 0;
+
   return (
     <div ref={rootRef} className="relative flex h-full flex-col bg-background">
-      {/* 顶栏归 App 统一那条（见 AppTopBar），本页右侧无动作可注入 */}
-
-      {/* 播放器 */}
-      <div className="border-b border-border/50 bg-black/[0.02] p-3">
-        {mediaError || !mediaUrl ? (
-          <div className="flex items-center gap-2 rounded-lg bg-warning/10 px-3 py-2.5 text-xs text-warning">
-            <AlertTriangle className="size-3.5 shrink-0" />
-            {t('transcript.mediaMissing')}
-          </div>
-        ) : isVideo ? (
-          <video
-            ref={el => { mediaRef.current = el; }}
-            src={mediaUrl}
-            controls
-            className="max-h-[40vh] w-full rounded-lg bg-black"
-            onTimeUpdate={handleTimeUpdate}
-            onLoadedMetadata={handleLoadedMetadata}
-            onError={() => setMediaError(true)}
-          />
-        ) : (
-          <audio
-            ref={el => { mediaRef.current = el; }}
-            src={mediaUrl}
-            controls
-            className="w-full"
-            onTimeUpdate={handleTimeUpdate}
-            onLoadedMetadata={handleLoadedMetadata}
-            onError={() => setMediaError(true)}
-          />
+      {/* 顶栏归 App 统一那条（见 AppTopBar）；「提取文字」按钮由外壳 ReaderFocusPage 注入动作区 */}
+      <DocHeadBar
+        left={(
+          <>
+            <span className="truncate" title={meta}>{meta}</span>
+            {ready && (
+              <span data-ai-transcribed="" className="shrink-0 rounded-sm bg-link/10 px-1.5 py-px text-[11px] text-link">
+                {t('transcript.aiTranscribed')}
+              </span>
+            )}
+          </>
         )}
-      </div>
+        tools={null}
+      />
 
-      {/* 正文：时间块 */}
-      <div ref={scrollRef} onMouseUp={handleMouseUp} className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-        {blocks === null ? (
-          <div className="relative h-full min-h-[200px]"><LoadingVeil label={t('transcript.loading')} /></div>
-        ) : blocks.length === 0 ? (
-          <div className="py-12 text-center text-xs text-muted-foreground">{t('transcript.notReady')}</div>
-        ) : (
-          <div className="mx-auto">
-            {blocks.map((b, i) => (
-              <div
-                key={i}
-                ref={el => { blockEls.current[i] = el; }}
-                onClick={() => seekTo(b.startMs)}
-                className={
-                  'group relative mb-2.5 cursor-pointer rounded-xl px-3.5 py-3 transition-colors ' +
-                  (i === curIdx
-                    ? 'bg-warning/10 shadow-[inset_0_0_0_1px_var(--warning)]'
-                    : 'hover:bg-muted/50')
-                }
-              >
-                {/* BEV-250：说话人切换处显示说话人标签（diarization；无说话人信息时不展示） */}
-                {b.speakerId != null && (i === 0 || blocks[i - 1].speakerId !== b.speakerId) && (
-                  <div className="mb-1 text-[11px] font-semibold text-progress">
-                    {speakerLabel(b.speakerId)}
+      <div
+        ref={scrollRef}
+        onMouseUp={handleMouseUp}
+        onWheel={handleUserScroll}
+        onTouchMove={handleUserScroll}
+        className="min-h-0 flex-1 overflow-y-auto"
+      >
+        <div className="mx-auto flex max-w-[760px] flex-col gap-4 px-6 py-4">
+          {intro && <TranscriptIntro text={intro} onSeek={seekTo} />}
+
+          <MediaPlayer
+            src={mediaUrl}
+            isVideo={isVideo}
+            mediaRef={setMediaEl}
+            events={events}
+            unavailable={unavailable}
+            playing={playing}
+            currentMs={currentMs}
+            durationMs={durationMs}
+            rate={rate}
+            peaks={peaks}
+            currentText={curSeg >= 0 ? sentences[curSeg]?.text : undefined}
+            onTogglePlay={togglePlay}
+            onSkip={skip}
+            onSeekMs={ms => seek(ms, false)}
+            onCycleRate={cycleRate}
+            collapsed={collapsed}
+            onToggleCollapsed={setCollapsed}
+          />
+
+          <section data-transcript="">
+            {transcribing ? (
+              <div className="mx-auto flex max-w-[320px] flex-col items-stretch gap-2 py-12">
+                <div className="h-1 overflow-hidden rounded-full bg-muted">
+                  <div
+                    className="h-full rounded-full bg-progress transition-[width] duration-500"
+                    style={{ width: `${Math.max(3, transcribeView?.percent ?? 3)}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                  <span>{transcribeView?.label ?? t('transcript.transcribing')}</span>
+                  <span className="tabular-nums">{transcribeView?.percent ?? 0}%</span>
+                </div>
+                {transcribeView?.note && <div className="text-[11px] text-muted-foreground">{transcribeView.note}</div>}
+              </div>
+            ) : paragraphs === null ? (
+              <div className="relative min-h-[200px]"><LoadingVeil label={t('transcript.loading')} /></div>
+            ) : paragraphs.length === 0 ? (
+              transcribeError ? (
+                <div className="mx-auto flex max-w-[360px] flex-col items-center gap-3 py-12 text-center">
+                  <div className="flex items-center gap-1.5 text-xs text-foreground">
+                    <AlertTriangle className="size-3 shrink-0 text-danger" />
+                    {t('transcript.failed')}
+                  </div>
+                  <p className="text-[11px] leading-relaxed break-all text-muted-foreground">{transcribeError}</p>
+                  <Button variant="outline" onClick={() => void retryTranscription(bookId)}>{t('transcript.retry')}</Button>
+                </div>
+              ) : (
+                <div className="flex flex-col items-center gap-3 py-12 text-center">
+                  <div className="text-xs text-muted-foreground">{t('transcript.empty')}</div>
+                  {book && <TranscribeButton book={book} variant="primary" />}
+                </div>
+              )
+            ) : (
+              <>
+                {transcribeError && (
+                  <div className="mb-3 flex items-center gap-2 rounded-lg bg-danger/10 px-3 py-2 text-[11px] text-muted-foreground">
+                    <AlertTriangle className="size-3 shrink-0 text-danger" />
+                    <span className="min-w-0 flex-1 truncate" title={transcribeError}>{t('transcript.failed')} · {transcribeError}</span>
+                    <Button variant="ghost" size="sm" onClick={() => void retryTranscription(bookId)}>{t('transcript.retry')}</Button>
                   </div>
                 )}
-                <button
-                  onClick={e => { e.stopPropagation(); seekTo(b.startMs); }}
-                  className={
-                    'mb-1.5 inline-flex items-center rounded-md px-1.5 py-0.5 font-mono text-[11px] tabular-nums transition-colors ' +
-                    (i === curIdx
-                      ? 'bg-white text-warning'
-                      : 'bg-muted text-muted-foreground group-hover:bg-progress/15 group-hover:text-progress')
-                  }
-                  title={t('transcript.seekHere')}
-                >
-                  {formatTimecode(b.startMs)}
-                </button>
-                {/* design-token-exception: 阅读器正文字号，不收敛 */}
-                <p className="font-serif text-[16.5px] leading-[1.95] text-foreground">{b.text}</p>
-              </div>
-            ))}
-          </div>
-        )}
+                <div className="mb-1 flex items-center justify-end">
+                  <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+                    {t('transcript.follow')}
+                    <Switch
+                      size="sm"
+                      checked={follow}
+                      onCheckedChange={on => {
+                        setFollow(on);
+                        setDetached(false);
+                        if (on) lastFollowRef.current = 0;
+                      }}
+                      className="data-checked:bg-foreground"
+                    />
+                  </label>
+                </div>
+                <div ref={transcriptRef} onClick={handleTranscriptClick} onCopy={handleCopy}>
+                  <TranscriptBody
+                    paragraphs={paragraphs}
+                    offsets={offsets}
+                    curSeg={curSeg}
+                    curPara={curSeg >= 0 ? paraOf[curSeg] : -1}
+                    sentenceEls={sentenceEls}
+                    seekLabel={t('transcript.seekHere')}
+                  />
+                </div>
+              </>
+            )}
+          </section>
+        </div>
       </div>
+
+      {showCapsule && (
+        <button
+          type="button"
+          onClick={backToPlaying}
+          className="absolute bottom-4 left-1/2 z-20 flex h-7 -translate-x-1/2 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-background px-3 text-xs text-foreground shadow-md hover:bg-muted"
+        >
+          <ArrowDown className="size-3" />
+          {t('transcript.backToPlaying')}
+        </button>
+      )}
 
       {/* BEV-218②：划词 → 操作条 + 翻译气泡（复用 ReaderPage 同款组件/store） */}
       {bubble.showActionBar && (

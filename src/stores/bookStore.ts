@@ -2,7 +2,16 @@ import { create } from 'zustand';
 import i18n from '@/i18n';
 import * as svc from '@/services/bookService';
 import { isTauri } from '@/services/env';
-import { startTranscription, startPodcastTranscription, type TranscribeProgress } from '@/services/transcriptionService';
+import { toast } from 'sonner';
+import {
+  downloadPodcastMedia,
+  startTranscription,
+  startPodcastTranscription,
+  type TranscribeOptions,
+  type TranscribeProgress,
+} from '@/services/transcriptionService';
+import { getTranscribeCleanup } from '@/services/transcribePrefs';
+import { summarizeUsage } from '@reading/core/transcribe';
 import type { LightweightAiResult } from '@/services/lightweightAiService';
 import type { LightweightAiCallback } from '@/services/bookService';
 import { deriveProgress, type TranscribeView } from '@/stores/transcribeProgress';
@@ -45,6 +54,8 @@ interface BookStore {
   transcribeProgress: Record<string, TranscribeView>;
   /** BEV-216：转写失败的 book → 错误文案（卡片显「失败 · 重试」） */
   transcribeErrors: Record<string, string>;
+  /** 播客音频正在后台下载到本地的 book（阅读页播放器显示「音频下载中…」而不是「源文件不可用」） */
+  downloadingIds: Set<string>;
 
   loadBooks: () => Promise<void>;
   importBooks: (
@@ -67,10 +78,15 @@ interface BookStore {
   markOpened: (id: string) => void;
   /** BEV-216：把 AI 分类结果落地（清极光呼吸 + patch + slot-in 动效），导入与转写后归类共用 */
   applyClassifyResult: (id: string, data: LightweightAiResult) => void;
-  /** BEV-216：跑一本 transcript 的转写→AI 归类全流程（后台、不阻塞） */
-  runTranscription: (book: Book) => Promise<void>;
+  /**
+   * 跑一本 transcript 的转写（后台、不阻塞）。用户在阅读页点「提取文字 / 重新提取」触发，导入不再自动跑。
+   * cleanup 不传读设置里的「转写后整理文字稿」；force 跳过转写缓存。
+   */
+  runTranscription: (book: Book, opts?: TranscribeOptions) => Promise<void>;
   /** BEV-216：失败后重试转写（命中缓存秒回） */
-  retryTranscription: (bookId: string) => Promise<void>;
+  retryTranscription: (bookId: string, opts?: TranscribeOptions) => Promise<void>;
+  /** 播客：后台把音频下载到本地（不转写）。导入后自动跑；阅读页打开一条还没下载的也会补跑。同一条不并发 */
+  downloadMedia: (book: Book) => Promise<void>;
 }
 
 export interface ImportResult {
@@ -92,6 +108,7 @@ export const useBookStore = create<BookStore>((set, get) => ({
   transcribingIds: new Set<string>(),
   transcribeProgress: {},
   transcribeErrors: {},
+  downloadingIds: new Set<string>(),
 
   loadBooks: async () => {
     set({ loading: true, error: null });
@@ -150,8 +167,10 @@ export const useBookStore = create<BookStore>((set, get) => ({
         }
         // 导入不再自动分类：书直接进列表、落「未整理」，不进「分类中」暂存区
         set(s => ({ books: [book, ...s.books] }));
-        // transcript（BEV-216）：后台跑转写，不阻塞导入返回。
-        if (book.format === 'transcript') void get().runTranscription(book);
+        // 播客：后台把音频下载到本地（不转写），没转写也能播放；转写由用户在阅读页点「提取文字」触发
+        if (book.format === 'transcript' && !book.mediaPath && book.sourceUrl) {
+          void get().downloadMedia(book);
+        }
         results.push({ filePath: source.path, book });
       } catch (err) {
         console.error('[importBooks] import failed:', source.path, err);
@@ -268,8 +287,11 @@ export const useBookStore = create<BookStore>((set, get) => ({
   },
 
   // BEV-216：转写 → AI 归类 全流程（后台、不阻塞）。进度经事件实时回写卡片。
-  runTranscription: async (book) => {
-    const id = book.id;
+  runTranscription: async (bookArg, opts = {}) => {
+    const id = bookArg.id;
+    // 取内存里最新的那份：后台下载可能已经把 mediaPath 补上了
+    const book = get().books.find(b => b.id === id) ?? bookArg;
+    const runOpts: TranscribeOptions = { ...opts, cleanup: opts.cleanup ?? getTranscribeCleanup() };
     // ⑥ 已在转写中则忽略——挡住重复触发（重试/重复导入）导致的并发双跑双计费
     if (get().transcribingIds.has(id)) return;
     set(s => {
@@ -282,8 +304,8 @@ export const useBookStore = create<BookStore>((set, get) => ({
       };
     });
     try {
-      // BEV-250：播客远端链路（transcript + 无本地文件 + 有来源链接）走异步 ASR（带说话人分离）；
-      // 否则走 BEV-209 本地文件实时链路。
+      // BEV-250：还没下载到本地的播客（transcript + 无本地文件 + 有来源链接）先下载再识别；
+      // 有本地文件（含已下载的播客）走本地链路。
       const isPodcast = book.format === 'transcript' && !book.mediaPath && !!book.sourceUrl;
       // BEV-298 P1：卡死兜底——15 分钟收不到任何进度事件视为挂起，中止等待走 catch
       // 收走「转写中」状态（否则 UI 永久显示转写中）。每个进度事件重置计时；长播客
@@ -306,16 +328,19 @@ export const useBookStore = create<BookStore>((set, get) => ({
         set(s => {
           const prev = s.transcribeProgress[id];
           const percent = d.percent < 0 ? prev?.percent ?? 0 : d.percent;
-          return { transcribeProgress: { ...s.transcribeProgress, [id]: { ...d, percent } } };
+          // note（如超两小时不分说话人）一旦出现就留到这次转写结束
+          const note = d.note ?? prev?.note;
+          return { transcribeProgress: { ...s.transcribeProgress, [id]: { ...d, percent, ...(note ? { note } : {}) } } };
         });
       };
       armWatchdog();
       const run = isPodcast
-        ? startPodcastTranscription(book, onProgress, path => get().patchBook(id, { mediaPath: path }))
-        : startTranscription(book, onProgress);
+        ? startPodcastTranscription(book, onProgress, path => get().patchBook(id, { mediaPath: path }), runOpts)
+        : startTranscription(book, onProgress, runOpts);
       run.catch(() => {}); // watchdog 中止后迟到的 rejection 不落成 unhandled
+      let result: Awaited<typeof run> | undefined;
       try {
-        await Promise.race([run, stalled]);
+        result = await Promise.race([run, stalled]);
       } finally {
         clearTimeout(stallTimer);
       }
@@ -329,6 +354,13 @@ export const useBookStore = create<BookStore>((set, get) => ({
         return { transcribingIds: next, transcribeProgress: prog };
       });
       get().patchBook(id, { transcriptReady: true });
+      // 实际计费：有时长报分钟、有 token 报 token 数，都没有只说完成
+      const usage = summarizeUsage(result?.usage);
+      toast.success(
+        usage?.kind === 'duration' ? i18n.t('import:transcribe.doneWithMinutes', { count: usage.minutes })
+          : usage?.kind === 'tokens' ? i18n.t('import:transcribe.doneWithTokens', { count: usage.tokens })
+            : i18n.t('import:transcribe.phase.done'),
+      );
       // 转写完成即结束：不再接 AI 归类，也不再并入 RAG 管线
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -346,9 +378,28 @@ export const useBookStore = create<BookStore>((set, get) => ({
   },
 
   // BEV-216：失败后重试（命中缓存秒回）
-  retryTranscription: async (bookId) => {
+  downloadMedia: async book => {
+    const id = book.id;
+    if (book.format !== 'transcript' || book.mediaPath || !book.sourceUrl) return;
+    if (get().downloadingIds.has(id)) return;
+    set(s => ({ downloadingIds: new Set(s.downloadingIds).add(id) }));
+    try {
+      const path = await downloadPodcastMedia(book);
+      if (path) get().patchBook(id, { mediaPath: path });
+    } catch (err) {
+      console.warn('[downloadMedia] podcast download failed:', err);
+    } finally {
+      set(s => {
+        const next = new Set(s.downloadingIds);
+        next.delete(id);
+        return { downloadingIds: next };
+      });
+    }
+  },
+
+  retryTranscription: async (bookId, opts) => {
     const book = get().books.find(b => b.id === bookId);
     if (!book) return;
-    await get().runTranscription(book);
+    await get().runTranscription(book, opts);
   },
 }));

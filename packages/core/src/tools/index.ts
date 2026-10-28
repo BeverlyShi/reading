@@ -31,6 +31,12 @@ export {
 export { checkDigest, feedRefsOf, type DigestCheckContext } from './digestRules.js';
 export { manageFeeds } from './manageFeeds.js';
 export { manageTopics } from './manageTopics.js';
+export { transcribeMedia } from './transcribeMedia.js';
+export {
+  TRANSCRIPT_STATUS_LABEL, transcriptStatus, withTranscribeStates, transcriptPendingNote, formatClock,
+  formatTranscriptLines, formatTranscript, transcriptDurationMs, transcriptSegmentsFromDb, bookRawTextFromDb,
+  type TranscriptStatus,
+} from './transcript.js';
 export {
   editPage, isDigestKind, splitPage, wikiLinks, blockIdsOf, hasFrontmatterBlock, countOccurrences,
 } from './editPage.js';

@@ -325,11 +325,15 @@ describe('browse_topics · list(topic=X)', () => {
     expect(result.summaries[1]).not.toHaveProperty('books');
   });
 
-  it('转写中的那份标「转写中」，挂的页面都是空列表', async () => {
-    const result = await browseTopics({ action: 'list', topic: 'Harness' }, appDeps()) as Contents;
-    expect(result.sources[2]).toMatchObject({
-      title: '某播客', status: '转写中', excerpts: [],
-    });
+  it('没文字稿的音视频按任务状态标「未转写 / 转写中 / 转写失败」，挂的页面都是空列表', async () => {
+    const statusOf = async (patch: Record<string, unknown>) => {
+      const result = await browseTopics({ action: 'list', topic: 'Harness' }, appDeps(patch)) as Contents;
+      expect(result.sources[2]).toMatchObject({ title: '某播客', excerpts: [] });
+      return result.sources[2].status;
+    };
+    expect(await statusOf({})).toBe('未转写');
+    expect(await statusOf({ getTranscribeState: async () => 'transcribing' })).toBe('转写中');
+    expect(await statusOf({ getTranscribeState: async () => 'failed' })).toBe('转写失败');
   });
 
   it('精简档不给摘要，详细档每张页加一句正文首段（跳过开头的原文链接行）', async () => {
@@ -778,10 +782,39 @@ describe('browse_topics · read（原文与页面同一入口）', () => {
     expect(result.next_offset).toBe(5);
   });
 
-  it('转写中的资料读不到正文，如实说别编', async () => {
-    const result = await browseTopics({ action: 'read', title: '某播客' }, appDeps()) as { status: string; note: string };
-    expect(result.status).toBe('转写中');
-    expect(result.note).toContain('不要编内容');
+  it('没文字稿的音视频读不到正文：未转写指路 transcribe_media，转写中别重复提交，失败了可重试，都不要编', async () => {
+    const read = async (patch: Record<string, unknown>) =>
+      await browseTopics({ action: 'read', title: '某播客' }, appDeps(patch)) as { status: string; note: string; text?: string };
+
+    const idle = await read({});
+    expect(idle.status).toBe('未转写');
+    expect(idle.note).toMatch(/可调用 transcribe_media 提取文字（用户自付费，一小时约 ¥0\.1）/);
+    expect(idle.text).toBeUndefined();
+
+    const busy = await read({ getTranscribeState: async () => 'transcribing' });
+    expect(busy.status).toBe('转写中');
+    expect(busy.note).toContain('不要编内容');
+    expect(busy.note).toContain('不要重复提交');
+
+    const failed = await read({ getTranscribeState: async () => 'failed' });
+    expect(failed.status).toBe('转写失败');
+    expect(failed.note).toMatch(/transcribe_media/);
+  });
+
+  it('已转写的音视频：行头带状态与时长（最后一句的结束时间），提示时间点可引用、用 offset 分页', async () => {
+    const ready = books.map(item => (item.id === 'bk0003cccc' ? { ...item, transcriptReady: true } : item));
+    const result = await browseTopics({ action: 'read', title: '某播客' }, appDeps({
+      listBooks: async () => ready,
+      getBookRawText: async (id: string) => (id === 'bk0003cccc' ? '[00:00] 说话人1：第一句\n[01:05] 说话人1：第二句' : ''),
+      listTranscriptSegments: async () => [
+        { startMs: 0, endMs: 3000, text: '第一句', speakerId: 0 },
+        { startMs: 65_000, endMs: 125_000, text: '第二句', speakerId: 0 },
+      ],
+    })) as { status: string; duration: string; text: string; note: string };
+    expect(result.status).toBe('已转写');
+    expect(result.duration).toBe('02:05');
+    expect(result.text).toBe('[00:00] 说话人1：第一句\n[01:05] 说话人1：第二句');
+    expect(result.note).toMatch(/时间点可用于引用；读长文字稿用 offset 分页/);
   });
 
   it('不命中 → 给相近的候选', async () => {
@@ -965,7 +998,7 @@ describe('browse_topics · 英文界面', () => {
     const detail = await browseTopics({ action: 'list', topic: 'Harness' }, en()) as Contents;
     expect(detail.status).toBe('In progress');
     expect(detail.sources[0]).toMatchObject({ kind: '原文', type: 'Web page' });
-    expect(detail.sources[2]).toMatchObject({ type: 'Audio/video', status: 'Transcribing' });
+    expect(detail.sources[2]).toMatchObject({ type: 'Audio/video', status: 'Not transcribed' });
     expect(detail.note).toMatch(/^Excerpts are attached to a source; summaries, concepts and entities belong to the topic/);
   });
 

@@ -9,7 +9,7 @@
  * 付费/私密单集（isPrivateMedia=true 或 payType!=FREE）无公网音频 → 抛错提示。
  */
 import type { PodcastAdapter, ResolvedEpisode } from './types';
-import { fetchText, fetchImageAsBase64 } from './util';
+import { fetchText, fetchImageAsBase64, htmlToPlainText } from './util';
 
 function matchUrl(url: string): boolean {
   try {
@@ -29,6 +29,9 @@ interface XyzEpisode {
   isPrivateMedia?: boolean;
   payType?: string;
   podcast?: { title?: string; author?: string };
+  /** 简介：shownotes 是 HTML（带时间点的话题提示），description 是纯文本摘要 */
+  shownotes?: string;
+  description?: string;
 }
 
 /** 从 SSR HTML 取 __NEXT_DATA__ 里的 episode 对象（结构可能随小宇宙发版变，取不到即返回 null）。 */
@@ -83,6 +86,8 @@ export const xiaoyuzhouAdapter: PodcastAdapter = {
     const coverUrl = imageUrlOf(ep) ?? metaContent(html, 'og:image');
     const coverData = await fetchImageAsBase64(coverUrl);
 
-    return { episodeUrl: url, audioUrl, title, podcastName, durationMs, coverData };
+    const description = htmlToPlainText(ep?.shownotes || ep?.description || metaContent(html, 'og:description') || '') || undefined;
+
+    return { episodeUrl: url, audioUrl, title, podcastName, durationMs, coverData, description };
   },
 };

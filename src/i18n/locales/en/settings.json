@@ -18,10 +18,11 @@
     "siliconflowDesc": "Vector search and reranking",
     "dashscopeLabel": "Alibaba Cloud Model Studio API key",
     "dashscopeDesc": "Audio/video transcription",
-    "dashscopePlaceholder": "sk-... (for Paraformer transcription)",
+    "dashscopePlaceholder": "sk-... (for Qwen-Audio transcription)",
     "tavilyDesc": "Web search and page content extraction",
     "bochaLabel": "Bocha API key",
-    "bochaDesc": "Web search, better for Chinese results"
+    "bochaDesc": "Web search, better for Chinese results",
+    "transcribeCleanup": "Tidy transcripts with DeepSeek after transcription (fix typos, add paragraphs)"
   },
   "about": {
     "version": "Version {{version}}",

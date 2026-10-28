@@ -77,7 +77,7 @@
     "photosFailed_other": "{{count}} 张照片没能导入"
   },
   "errors": {
-    "unsupportedPodcastSource": "暂不支持该播客来源（如 Apple / Spotify），目前支持小宇宙和标准 RSS / Fireside",
+    "unsupportedPodcastSource": "这个平台不能抓音频（如 Apple / Spotify），请下载后把文件拖进来",
     "privateEpisode": "该单集为付费 / 会员内容，无法获取音频",
     "rssEpisodeNotFound": "未在该播客 RSS 中找到这一期，请确认是单集链接",
     "podcastAudioNotFound": "未能从该链接解析出播客音频，请确认地址是否正确",
@@ -146,6 +146,9 @@
       "writing": "写入中…",
       "done": "转写完成",
       "processing": "处理中…"
-    }
+    },
+    "doneWithMinutes_other": "转写完成 · 计费时长 {{count}} 分钟",
+    "doneWithTokens_other": "转写完成 · 用量 {{count}} tokens",
+    "noDiarizationOver2h": "超过两小时，没有区分说话人"
   }
 }

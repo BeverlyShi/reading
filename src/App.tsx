@@ -51,7 +51,6 @@ import { recordRecent } from '@/services/recent/recentStore';
 import { enterReading } from '@/services/library/enterReading';
 import { confirmDialog } from '@/lib/nativeDialog';
 import { topicOf, type ReaderFrom } from '@/types/navigation';
-import { toast } from 'sonner';
 import { syncUiLanguageFromDb } from '@/i18n';
 
 // 左侧主导航（概览 / 订阅 / 主题），wiki 页面可从主题和原文阅读器打开。
@@ -207,18 +206,14 @@ function App() {
   // 所有「打开一份资料」的入口：归了主题的落到那个主题页的专注态（整屏阅读），开 / 切到它的原文标签；
   // 主题工作区接不住的（未归类、转写稿、窄屏没有标签页）进原文阅读壳。
   // 落哪个主题：从某个主题页进来的就是那一个，否则取这本书所在的第一个主题。
-  // transcript 未转写完成时无正文可读，沿用旧内容库的提示，不进空阅读器。
+  // transcript 未转写也照样进阅读壳：能播放，文字稿区和页头给「提取文字」。
   // 已经停在那个主题页 / 阅读壳里 = 原地换参（replace，不入栈），返回仍回来时那一屏。
   // position = wiki 正文里点书角标带过来的原文位置，交给阅读器跳一次。
   const openBookFromSidebar = useCallback(async (bookId: string, from?: ReaderFrom, position?: string) => {
     const book = useBookStore.getState().books.find(b => b.id === bookId);
     if (!book) return;
-    // 点了就算读过（未读红点消失），即便转写没完成、这次进不去阅读器
+    // 点了就算读过（未读红点消失）
     enterReading(bookId);
-    if (book.format === 'transcript' && !book.transcriptReady) {
-      toast(t('transcriptNotReady'));
-      return;
-    }
     const topic = book.format === 'transcript' || !isWide() ? null
       : topicOf(from) ?? buildBookTopicIndex(useWikiIndexStore.getState().index).get(bookId)?.[0] ?? null;
     if (topic) {

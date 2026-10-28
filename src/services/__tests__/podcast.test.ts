@@ -17,7 +17,8 @@ vi.mock('../podcast/util', async (orig) => {
 });
 
 import { fetchText } from '../podcast/util';
-import { isPodcastUrl, isUnsupportedPodcastUrl, resolvePodcastEpisode } from '../podcast';
+import { isPodcastUrl, isUnsupportedPodcastUrl, probeMediaEpisode, resolvePodcastEpisode } from '../podcast';
+import { htmlToPlainText } from '../podcast/util';
 
 const mockFetchText = fetchText as unknown as ReturnType<typeof vi.fn>;
 
@@ -133,5 +134,89 @@ describe('Fireside / 标准 RSS 适配器', () => {
     await expect(resolvePodcastEpisode('https://podcast.latepost.com/999')).rejects.toThrow(
       'RSS_EPISODE_NOT_FOUND',
     );
+  });
+});
+
+describe('通用探测（不认识的站点）', () => {
+  const PAGE = 'https://radio.example.org/shows/42';
+
+  it('页面只有一个 <audio>（<source> 子元素）→ 当音视频，带标题与简介', async () => {
+    mockFetchText.mockResolvedValueOnce(`<html><head>
+      <title>站内标题</title>
+      <meta property="og:title" content="第 42 期 慢慢聊"/>
+      <meta property="og:site_name" content="慢电台"/>
+      <meta property="og:description" content="00:00 开场&#10;04:25 正题"/>
+      </head><body><audio controls><source src="/media/42.mp3" type="audio/mpeg"/><source src="/media/42.ogg"/></audio></body></html>`);
+    const ep = await probeMediaEpisode(PAGE);
+    expect(ep?.audioUrl).toBe('https://radio.example.org/media/42.mp3');
+    expect(ep?.title).toBe('第 42 期 慢慢聊');
+    expect(ep?.podcastName).toBe('慢电台');
+    expect(ep?.episodeUrl).toBe(PAGE);
+    expect(ep?.description).toContain('04:25 正题');
+    expect(mockFetchText).toHaveBeenCalledTimes(1);
+  });
+
+  it('页面没有媒体标签、有 RSS → RSS 里按页面路径匹配本集取 enclosure 与简介', async () => {
+    mockFetchText
+      .mockResolvedValueOnce(`<html><head><link rel="alternate" type="application/rss+xml" href="/feed.xml"/></head><body></body></html>`)
+      .mockResolvedValueOnce(`<?xml version="1.0"?>
+        <rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+        <channel><title>慢电台</title>
+          <item><title>第 43 期</title><link>https://radio.example.org/shows/43</link>
+            <enclosure url="https://cdn.example.org/43.mp3" type="audio/mpeg"/></item>
+          <item><title>第 42 期</title><link>https://radio.example.org/shows/42/</link>
+            <content:encoded><![CDATA[<p>本期话题</p><p>04:25 正题<br/>1:02:10 收尾</p>]]></content:encoded>
+            <enclosure url="https://cdn.example.org/42.mp3" type="audio/mpeg"/></item>
+        </channel></rss>`);
+    const ep = await probeMediaEpisode(PAGE);
+    expect(ep?.audioUrl).toBe('https://cdn.example.org/42.mp3');
+    expect(ep?.title).toBe('第 42 期');
+    expect(ep?.podcastName).toBe('慢电台');
+    expect(ep?.description).toBe('本期话题\n\n04:25 正题\n1:02:10 收尾');
+  });
+
+  it('零个候选（没有媒体也没有 RSS）→ null，回落文章导入', async () => {
+    mockFetchText.mockResolvedValueOnce('<html><body><p>一篇普通文章</p></body></html>');
+    expect(await probeMediaEpisode(PAGE)).toBeNull();
+  });
+
+  it('多个媒体候选 → null（不替用户挑）', async () => {
+    mockFetchText.mockResolvedValueOnce(`<html><body>
+      <audio src="https://cdn.example.org/a.mp3"></audio>
+      <video src="https://cdn.example.org/b.mp4"></video></body></html>`);
+    expect(await probeMediaEpisode(PAGE)).toBeNull();
+  });
+
+  it('RSS 里对不上本集 → null', async () => {
+    mockFetchText
+      .mockResolvedValueOnce('<html><head><link rel="alternate" type="application/rss+xml" href="/feed.xml"/></head></html>')
+      .mockResolvedValueOnce(`<rss><channel><title>x</title><item><link>https://radio.example.org/shows/1</link>
+        <enclosure url="https://cdn.example.org/1.mp3"/></item></channel></rss>`);
+    expect(await probeMediaEpisode(PAGE)).toBeNull();
+  });
+
+  it('抓取失败 → null，不抛错', async () => {
+    mockFetchText.mockRejectedValueOnce(new Error('HTTP 500'));
+    expect(await probeMediaEpisode(PAGE)).toBeNull();
+  });
+
+  it('isPodcastUrl 仍只认已知平台（通用探测要联网，不在此列）', () => {
+    expect(isPodcastUrl(PAGE)).toBe(false);
+  });
+
+  it('resolvePodcastEpisode 对通用链接走探测；探测不出抛 NOT_A_PODCAST', async () => {
+    mockFetchText.mockResolvedValueOnce('<html><body><video src="/v.mp4"></video></body></html>');
+    await expect(resolvePodcastEpisode(PAGE)).resolves.toMatchObject({ audioUrl: 'https://radio.example.org/v.mp4' });
+    mockFetchText.mockResolvedValueOnce('<html><body></body></html>');
+    await expect(resolvePodcastEpisode(PAGE)).rejects.toThrow('NOT_A_PODCAST');
+  });
+});
+
+describe('简介 HTML 转纯文本', () => {
+  it('块级元素与 <br> 换行，连续空行压成一个', () => {
+    expect(htmlToPlainText('<p>一</p><p></p><p></p><p>二<br>三</p>')).toBe('一\n\n二\n三');
+  });
+  it('纯文本原样', () => {
+    expect(htmlToPlainText('  04:25 正题\n05:00 下一题 ')).toBe('04:25 正题\n05:00 下一题');
   });
 });

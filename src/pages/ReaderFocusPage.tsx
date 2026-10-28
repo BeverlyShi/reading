@@ -6,7 +6,8 @@
  * 长相与主题页一致：打开是普通态——侧栏照旧、宽屏有一个书名标签（✕ = 返回来时那一屏）、文档头一行；
  * 文档头的 ⤢ 进专注态（藏标签、书名进面包屑；侧栏不动），再点 ⤢、面包屑的 ⤢、Esc 退出专注。
  * 专注与否记在 appTopBarStore.readerFocus（顶栏据此画面包屑），离开这一屏复位。
- * 顶栏右侧留一个「···」（放进主题 / 复制 ID / 删除资料）。
+ * 转写稿接得住时间位置（`t:<ms>`）：交给播放器跳过去。
+ * 顶栏右侧留一个「···」（放进主题 / 复制 ID / 删除资料）；转写稿在它左边多一个「提取文字 / 重新提取」。
  */
 
 import { useEffect, useMemo, useState } from 'react';
@@ -18,6 +19,7 @@ import { EmbeddedBookReader } from '@/components/wiki/EmbeddedBookReader';
 import { AssignTopicsDialog } from '@/components/topics/AssignTopicsDialog';
 import { DeleteMaterialDialog } from '@/components/materials/DeleteMaterialDialog';
 import { MaterialMenu } from '@/components/materials/MaterialActions';
+import { TranscribeButton } from '@/components/transcript/TranscribeAction';
 import { SingleTabStrip } from '@/components/wiki/SingleTabStrip';
 import { useIsWide } from '@/components/wiki/usePageTabs';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
@@ -60,22 +62,33 @@ export function ReaderFocusPage({ bookId, from, locate, onLocated, onBack, onOpe
   const topicRel = topicOf(from) ?? undefined;
   const transcript = book?.format === 'transcript';
   const photos = book?.format === 'photos';
-  // 转写稿阅读器、照片集接不住位置，当场回调让外壳把它抹掉
-  useEffect(() => { if ((transcript || photos) && locate) onLocated?.(); }, [transcript, photos, locate, onLocated]);
+  // 照片集接不住位置，当场回调让外壳把它抹掉
+  useEffect(() => { if (photos && locate) onLocated?.(); }, [photos, locate, onLocated]);
   const photoEmbedded = useMemo<ReaderEmbedded>(() => ({
     focused,
     onToggleFocus: () => setReaderFocus(!focused),
     topicRel,
     onOpenTopic,
   }), [focused, setReaderFocus, topicRel, onOpenTopic]);
+  // 转写稿的位置是时间（`t:<ms>`，书角标带过来的）：交给播放器跳，外壳当场把 locate 抹掉；认不出的位置直接抹掉
+  const [seek, setSeek] = useState<{ bookId: string; ms: number } | null>(null);
+  useEffect(() => {
+    if (!transcript || !locate) return;
+    const m = /^t:(\d+)/.exec(locate);
+    if (m) setSeek({ bookId, ms: Number(m[1]) });
+    onLocated?.();
+  }, [transcript, locate, onLocated, bookId]);
 
   const menu = book && topBarSlot && createPortal(
-    <MaterialMenu
-      bookId={book.id}
-      title={book.title}
-      onAssign={() => setAssigning(true)}
-      onDelete={() => setDeleting(true)}
-    />,
+    <>
+      {transcript && <TranscribeButton book={book} />}
+      <MaterialMenu
+        bookId={book.id}
+        title={book.title}
+        onAssign={() => setAssigning(true)}
+        onDelete={() => setDeleting(true)}
+      />
+    </>,
     topBarSlot,
   );
 
@@ -85,7 +98,7 @@ export function ReaderFocusPage({ bookId, from, locate, onLocated, onBack, onOpe
       {wide && !focused && <SingleTabStrip title={book?.title ?? t('focus.sourceFallback')} onClose={onBack} />}
       <div className="min-h-0 flex-1">
       {transcript ? (
-        <TranscriptReaderPage key={bookId} bookId={bookId} />
+        <TranscriptReaderPage key={bookId} bookId={bookId} initialSeekMs={seek?.bookId === bookId ? seek.ms : null} />
       ) : photos ? (
         <PhotoAlbumPage key={bookId} bookId={bookId} embedded={photoEmbedded} onOpenBook={onOpenBook} />
       ) : (

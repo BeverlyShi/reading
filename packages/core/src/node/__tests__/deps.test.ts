@@ -100,9 +100,47 @@ describe('getBookRawTextFromDb', () => {
     );
 
     expect(await getBookRawTextFromDb(db, 'b1')).toBe('<p>正文</p>');
-    // 有 clean_text 用它，按 idx 升序拼
-    expect(await getBookRawTextFromDb(db, 'b2')).toBe('原句一\n清洗句二');
+    // 有 clean_text 用它，按 idx 升序拼；没有说话人只写时间
+    expect(await getBookRawTextFromDb(db, 'b2')).toBe('[00:00] 原句一\n[00:00] 清洗句二');
     expect(await getBookRawTextFromDb(db, '不存在')).toBe('');
+    db.close();
+  });
+
+  it('音视频的文字稿：一句一行带时间与说话人（从 1 起），切换说话人空一行，过一小时用 h:mm:ss；简介在最前面', async () => {
+    const db = await makeMigratedDb();
+    await book(db, 'p1', { format: 'transcript' });
+    await db.execute("INSERT INTO content_raw (book_id, raw_text) VALUES ('p1', '<p>本期聊播客的简介</p>')");
+    const rows: Array<[number, number, number, string, number | null]> = [
+      [0, 5_000, 9_000, '大家好', 0],
+      [1, 9_500, 12_000, '欢迎收听', 0],
+      [2, 65_000, 70_000, '我是嘉宾', 1],
+      [3, 3_725_000, 3_730_000, '最后一句', null],
+    ];
+    for (const [idx, start, end, text, speaker] of rows) {
+      await db.execute(
+        'INSERT INTO transcript_segments (book_id, idx, start_ms, end_ms, text, speaker_id) VALUES (?, ?, ?, ?, ?, ?)',
+        ['p1', idx, start, end, text, speaker],
+      );
+    }
+
+    expect(await getBookRawTextFromDb(db, 'p1')).toBe([
+      '简介', '', '本期聊播客的简介', '',
+      '[00:05] 说话人1：大家好',
+      '[00:09] 说话人1：欢迎收听',
+      '',
+      '[01:05] 说话人2：我是嘉宾',
+      '',
+      '[1:02:05] 最后一句',
+    ].join('\n'));
+    expect(await getBookRawTextFromDb(db, 'p1', 'en')).toMatch(/^Show notes\n\n本期聊播客的简介\n\n\[00:05\] Speaker 1: 大家好/);
+    db.close();
+  });
+
+  it('音视频还没转写：文字稿为空时只给简介', async () => {
+    const db = await makeMigratedDb();
+    await book(db, 'p2', { format: 'transcript' });
+    await db.execute("INSERT INTO content_raw (book_id, raw_text) VALUES ('p2', '只有简介')");
+    expect(await getBookRawTextFromDb(db, 'p2')).toBe('简介\n\n只有简介');
     db.close();
   });
 });

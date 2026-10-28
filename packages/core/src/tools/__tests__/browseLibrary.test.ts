@@ -2,7 +2,7 @@
  * browse_library：MCP 唯一的读入口，三档钻取。
  *
  * 覆盖：不传参给主题总览（含未归类与总书数）、传 topic_id 给书单（含 uncategorized 那档）、
- * 传 book_id 读原文（HTML 剥成纯文本、翻页、读完为止）、book_id 不存在、转写中没有正文。
+ * 传 book_id 读原文（HTML 剥成纯文本、翻页、读完为止）、book_id 不存在、音视频没有文字稿时的三种状态（未转写 / 转写中 / 转写失败）。
  */
 
 import { describe, it, expect, vi } from 'vitest';
@@ -76,11 +76,17 @@ describe('browse_library · 第 2 档（topic_id）', () => {
     expect(result.books[1]).toMatchObject({ source_url: 'https://x.com/a', type: 'article' });
   });
 
-  it('转写句还没落库的转写类书 → status 为「转写中」', async () => {
-    const result = await browseLibrary({ topic_id: 'uncategorized' }, library()) as {
-      books: Array<{ book_id: string; status: string }>;
+  it('转写句还没落库的转写类书 → 按 app 里的任务状态报「未转写 / 转写中 / 转写失败」，无头侧没有状态按未转写', async () => {
+    const statusOf = async (patch: Record<string, unknown>) => {
+      const result = await browseLibrary({ topic_id: 'uncategorized' }, library(patch)) as {
+        books: Array<{ book_id: string; status: string }>;
+      };
+      return result.books.find(b => b.book_id === 'b4')!.status;
     };
-    expect(result.books.find(b => b.book_id === 'b4')!.status).toBe('转写中');
+    expect(await statusOf({})).toBe('未转写');
+    expect(await statusOf({ getTranscribeState: async () => 'idle' })).toBe('未转写');
+    expect(await statusOf({ getTranscribeState: async () => 'transcribing' })).toBe('转写中');
+    expect(await statusOf({ getTranscribeState: async () => 'failed' })).toBe('转写失败');
   });
 
   it('topic_id 不存在 → 报错并指路，不静默给空书单', async () => {
@@ -131,14 +137,21 @@ describe('browse_library · 第 3 档（book_id）', () => {
 
   it('转写中 → 只给状态说明，不去读正文', async () => {
     const getBookRawText = vi.fn();
-    const result = await browseLibrary({ book_id: 'b4' }, library({ getBookRawText })) as {
-      status: string; note: string; text?: string;
-    };
+    const result = await browseLibrary({ book_id: 'b4' }, library({
+      getBookRawText, getTranscribeState: async () => 'transcribing',
+    })) as { status: string; note: string; text?: string };
 
     expect(result.status).toBe('转写中');
-    expect(result.note).toContain('转写');
+    expect(result.note).toContain('不要重复提交');
     expect(result.text).toBeUndefined();
     expect(getBookRawText).not.toHaveBeenCalled();
+  });
+
+  it('未转写 → 指路 transcribe_media 并说明用户自付费', async () => {
+    const result = await browseLibrary({ book_id: 'b4' }, library()) as { status: string; note: string };
+    expect(result.status).toBe('未转写');
+    expect(result.note).toMatch(/transcribe_media/);
+    expect(result.note).toMatch(/用户自付费，一小时约 ¥0\.1/);
   });
 
   it('没有纯文本正文（EPUB 那种）→ 说清读不到，不装作空书', async () => {

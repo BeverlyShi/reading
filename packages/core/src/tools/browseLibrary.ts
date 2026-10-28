@@ -14,6 +14,7 @@
 
 import { asString, isoTime } from './args.js';
 import { toPlainText } from './plainText.js';
+import { TRANSCRIPT_STATUS_LABEL, transcriptPendingNote, transcriptStatus, withTranscribeStates } from './transcript.js';
 import { paginateText } from './truncate.js';
 import { McpToolError, type McpBook, type McpTopic, type McpToolDeps } from './types.js';
 
@@ -27,12 +28,12 @@ const UNCATEGORIZED_NAME = '未归类';
 
 /** 书的内容状态：只有「能不能读」这一个语义，索引状态已随 search_library 一并下架 */
 const STATUS_OK = '正常';
-const STATUS_TRANSCRIBING = '转写中';
 const STATUS_NO_TEXT = '无可读原文';
 
-/** 转写类的书没落转写句 = 还在转写，读不到正文（同书架卡片「待解析」的口径） */
+/** 音视频按转写状态报（转写中 / 转写失败 / 未转写），其余一律正常 */
 function bookStatus(book: McpBook): string {
-  if (book.format === 'transcript' && !book.transcriptReady) return STATUS_TRANSCRIBING;
+  const media = transcriptStatus(book);
+  if (media && media !== 'ready') return TRANSCRIPT_STATUS_LABEL[media].zh;
   return STATUS_OK;
 }
 
@@ -76,12 +77,8 @@ async function readBook(
   }
 
   const head = bookView(book);
-  if (head.status === STATUS_TRANSCRIBING) {
-    return {
-      ...head,
-      note: '这本还在转写中，现在读不到正文。如实告诉用户等转写完成后再查，不要编内容。',
-    };
-  }
+  const media = transcriptStatus(book);
+  if (media && media !== 'ready') return { ...head, note: transcriptPendingNote(media, 'zh') };
 
   const text = toPlainText(await deps.getBookRawText(bookId));
   if (!text) {
@@ -113,7 +110,7 @@ export async function browseLibrary(
   const bookId = asString(args.book_id ?? args.bookId).trim();
   const topicId = asString(args.topic_id ?? args.topicId).trim();
 
-  const books = await deps.listBooks();
+  const books = await withTranscribeStates(await deps.listBooks(), deps);
   if (bookId) return readBook(bookId, args, books, deps);
 
   // 第 2 档：列某个主题（含未归类那一档）下的书

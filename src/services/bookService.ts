@@ -5,7 +5,7 @@ import { getParser } from './parsers';
 import { getFileName } from './fileService';
 import { clampTitle } from '@/utils/titleUtils';
 import type { LightweightAiResult } from './lightweightAiService';
-import { isPodcastUrl, isUnsupportedPodcastUrl, resolvePodcastEpisode } from './podcast';
+import { isPodcastUrl, isUnsupportedPodcastUrl, probeMediaEpisode, resolvePodcastEpisode, type ResolvedEpisode } from './podcast';
 import { RemotePdfError, arxivIdOf, fetchArxivMeta, looksLikePdfUrl, normalizeArxivUrl, type ArxivMeta } from './remotePdf';
 import type { BookParser, ParseSource, QuickParseResult } from './parsers/base';
 import type { Book, BookProgress, ReaderSettings, Topic, TopicSource } from '@/types/book';
@@ -278,6 +278,11 @@ export async function importBook(
   if (source.type === 'path' && (isPodcastUrl(inputPath) || isUnsupportedPodcastUrl(inputPath))) {
     return importPodcastEpisode(inputPath);
   }
+  // 不认识的站点：联网探测页面里的 <audio>/<video> 与 RSS enclosure，恰好一个媒体才当音视频，否则照旧当网页
+  if (source.type === 'path' && isUrlSource && !looksLikePdfUrl(normalizedUrl)) {
+    const probed = await probeMediaEpisode(inputPath);
+    if (probed) return importPodcastEpisode(inputPath, probed);
+  }
 
   // 网址指向 PDF（形态上就是，或抓下来才发现是）→ 下到本地，按本地 PDF 解析落库；
   // 其余照旧：网址走文章解析，本地文件按扩展名选解析器。
@@ -397,8 +402,8 @@ export async function importBook(
  * 判定为播客远端链路，先下载再走 paraformer-v2 异步 ASR（带说话人分离）。source_url 既是
  * provenance，也是转写重试时的「重新解析音频直链」锚点（音频直链不入库）。
  */
-async function importPodcastEpisode(url: string): Promise<Book> {
-  const episode = await resolvePodcastEpisode(url); // 抛 UNSUPPORTED_PODCAST_SOURCE / NOT_A_PODCAST
+async function importPodcastEpisode(url: string, resolved?: ResolvedEpisode): Promise<Book> {
+  const episode = resolved ?? await resolvePodcastEpisode(url); // 抛 UNSUPPORTED_PODCAST_SOURCE / NOT_A_PODCAST
   const id = crypto.randomUUID();
   const now = Date.now();
   const title = episode.title || '未命名单集'; // i18n-exception: 落库的书名兜底值，不随界面语言变
@@ -411,6 +416,13 @@ async function importPodcastEpisode(url: string): Promise<Book> {
        VALUES (?, ?, ?, ?, ?, ?, 'transcript', NULL, '[]', ?, ?)`,
       [id, url, title, episode.podcastName, '', episode.coverData ?? null, now, episode.episodeUrl],
     );
+    // 单集简介（show notes）只当阅读页的「简介」；转写类 AI 读取一律从 transcript_segments 组文本
+    if (episode.description) {
+      await db.execute(
+        'INSERT INTO content_raw (book_id, raw_text) VALUES (?, ?)',
+        [id, episode.description],
+      ).catch(err => console.warn('[content_raw podcast]', err));
+    }
   }
 
   return toBook({

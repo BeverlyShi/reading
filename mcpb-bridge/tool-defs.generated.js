@@ -559,6 +559,37 @@ export const TOOLS = [
     }
   },
   {
+    "name": "transcribe_media",
+    "description": "本工具给一份音视频（播客、视频、录音）提取文字：调用阿里云百炼的语音识别，转出带时间点和说话人的文字稿，存进资料库。会真实写入用户的数据，并且花的是用户自己的钱。找到那份音视频由 `browse_topics` 的 `list` / `search` 负责；读文字稿由 `browse_topics` 的 `read` 负责。\n\n1. 参数：\n   1. `book_id` 必传：那份音视频的短 ID（b_ 开头），照 `browse_topics` 清单里的原样抄。\n   2. `cleanup` 可选：转写后要不要让 AI 整理文字稿（去口头禅、补标点，不改句子边界）。不传按用户在设置里的选择。\n   3. `force` 可选，默认 false：已经转写过、还要重新转（跳过缓存、重新计费）才传 true。\n2. 返回分五种：\n   1. 已开始转写：带时长（知道的话）、预估费用和转写服务名。转写在 app 后台跑，本工具立刻返回、不等结果。\n   2. 转写中：带当前进行到哪一步（有的话）。不要重复提交。\n   3. 已转写（没传 `force`）：带时长、句数和开头三句，不再转。\n   4. 没填百炼 API Key：报错。\n   5. 找不到这份资料，或它不是音视频：报错。\n3. 音视频在 `browse_topics` 里的 `status` 是「已转写」「转写中」「转写失败」「未转写」之一。转写失败的再调本工具就重新开始。\n4. 调用示例：`{\"book_id\":\"b_1a2b3c\"}`\n\n**先说费用再调**：这是用户自付费的操作（阿里云百炼，一小时约 ¥0.1）。调用前先把这份音视频的时长（知道的话）和预估费用告诉用户。\n\n**调了不用等**：本工具立刻返回、不等结果。告诉用户几分钟后再看；之后用 `browse_topics` 的 `read` 读文字稿，或再调本工具查状态。转写中的不要重复提交。\n\n**没有 Key 别重试**：返回说没填百炼 API Key 时，请用户去 app 的设置里填好，不要反复重试。\n\n**引用带时间点**：文字稿一句一行，开头是 `[mm:ss]` 时间点，引用时带上它，方便用户回到原处听。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "book_id": {
+          "type": "string",
+          "description": "必传：那份音视频的短 ID（b_ 开头），照 browse_topics 清单里的原样抄"
+        },
+        "cleanup": {
+          "type": "boolean",
+          "description": "可选：转写后是否让 AI 整理文字稿；不传按用户设置"
+        },
+        "force": {
+          "type": "boolean",
+          "description": "可选，默认 false：true = 已转写过也重新转，跳过缓存、重新计费"
+        }
+      },
+      "required": [
+        "book_id"
+      ]
+    },
+    "annotations": {
+      "title": "提取文字",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
     "name": "get_app_context",
     "description": "本工具查看用户此刻在 app 里看着什么，只给现场，不读正文。没有参数，也没有 action，直接调。看原文和页面的内容由 `browse_topics` 负责；看订阅条目和速递由 `check_feeds` 负责。\n\n1. 返回哪些字段（拿不准的字段会省略，不会乱填）：\n   1. `view`：在哪个页面，比如主题首页、阅读器、订阅、速递。\n   2. `topic`：在哪个主题。\n   3. `book`：哪篇原文，带短 ID。\n   4. `page`：哪一页，带类型和路径。\n   5. `feed_item`：哪条订阅，带短 ID。\n   6. `digest`：正在看哪一天的速递。\n   7. `selection`：选中的文字，最多 2000 字。\n   8. `open_tabs`：开着哪些标签。\n   9. `ui_language`、`captured_at`：界面语言和采集时间。\n2. 什么时候调：\n   1. 用户用「这篇」「这里」「当前」「我选中的」「我正在看的」指代，又没说是哪一篇时，先调它，再决定去读哪里。不要猜，不要拿最近读过的一篇凑数。\n   2. 用户问自己在哪：「我现在在看哪个主题」「我开着哪几个标签」。\n   3. 只在指代不清时调一次；用户没说换了地方，同一段对话里沿用上次的结果，不每轮都调。\n3. 拿到之后怎么读：\n   1. `book`、`page` 的短 ID 或路径，原样填进 `browse_topics` 的 `read` 的 `title`。\n   2. `feed_item` 填进 `check_feeds` 的 `read` 的 `item`；`digest` 填进 `check_feeds` 的 `read` 的 `digest`。\n   3. 有 `selection` 就以选中的文字为准，解释、改写都针对这一段。\n4. 不做什么：只读，不操作 app，不切页面、不打开标签，也不读正文。\n5. 调用示例：`{}`\n\n**app 没开时**：只回 `app_running: false`、采集时间和一句提示。没有现场可看，直接问用户指的是哪一篇、哪个主题，不要自己搜一篇顶上。\n\n**提一句时间**：用户可能在手机或网页上聊，app 里的现场可能是几小时前留下的。用了它的结果，回答里带一句「按 app 里当前打开的 X」；`captured_at` 离现在很久时也点明，让用户有机会纠正。",
     "inputSchema": {
@@ -1129,6 +1160,37 @@ export const TOOLS_EN = [
       "destructiveHint": true,
       "idempotentHint": false,
       "openWorldHint": false
+    }
+  },
+  {
+    "name": "transcribe_media",
+    "description": "This tool extracts the text of an audio / video Source (podcast, video, recording): it calls Alibaba Model Studio speech recognition to produce a transcript with timestamps and speakers, and stores it in the library. It really writes the user's data, and it spends the user's own money. Finding the audio / video belongs to `browse_topics` `list` / `search`; reading the transcript belongs to `browse_topics` `read`.\n\n1. Parameters:\n   1. `book_id` is required: the short ID of the audio / video (starting with b_), copied exactly from a `browse_topics` list.\n   2. `cleanup` is optional: whether AI tidies up the transcript afterwards (removes filler words, fixes punctuation, keeps sentence boundaries). If omitted, the user's setting applies.\n   3. `force` is optional, default false: pass true only to redo an existing transcript (skips the cache, billed again).\n2. Five kinds of result:\n   1. Transcription started: with the duration (if known), the estimated cost and the service name. It runs in the background in the app; this tool returns immediately without waiting.\n   2. Transcribing: with the current stage (if any). Do not submit it again.\n   3. Already transcribed (no `force`): with the duration, sentence count and the first three sentences; nothing is redone.\n   4. No Model Studio API key set: an error.\n   5. The Source does not exist, or is not audio / video: an error.\n3. In `browse_topics`, an audio / video's `status` is one of Transcribed, Transcribing, Transcription failed, Not transcribed. After a failure, calling this tool again starts over.\n4. Example: `{\"book_id\":\"b_1a2b3c\"}`\n\n**Tell the cost before calling**: this is paid for by the user (Alibaba Model Studio, about ¥0.1 per hour). Before calling, tell the user the duration of this audio / video (if known) and the estimated cost.\n\n**Don't wait after calling**: this tool returns immediately. Tell the user to check back in a few minutes; then read the transcript with `browse_topics` `read`, or call this tool again to check the status. Do not resubmit one that is being transcribed.\n\n**No key, no retries**: when the result says no Model Studio API key is set, ask the user to enter it in the app settings; do not keep retrying.\n\n**Cite with timestamps**: the transcript has one sentence per line starting with a `[mm:ss]` timestamp; include it when quoting so the user can jump back and listen.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "book_id": {
+          "type": "string",
+          "description": "Required: the short ID of the audio / video (starting with b_), copied exactly from a browse_topics list"
+        },
+        "cleanup": {
+          "type": "boolean",
+          "description": "Optional: whether AI tidies up the transcript afterwards; if omitted, the user setting applies"
+        },
+        "force": {
+          "type": "boolean",
+          "description": "Optional, default false: true = redo even if already transcribed, skipping the cache and billed again"
+        }
+      },
+      "required": [
+        "book_id"
+      ]
+    },
+    "annotations": {
+      "title": "Transcribe media",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
     }
   },
   {
