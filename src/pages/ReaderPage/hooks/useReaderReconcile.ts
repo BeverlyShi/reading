@@ -26,6 +26,10 @@ export function useReaderReconcile(params: {
       const readerEl = readerAreaRef.current;
       if (!readerEl) return;
 
+      // 保活藏起来的原文标签（inert、透明叠在当前标签底下）占着和当前标签同一块区域：
+      // 不放行的话，按区域判断会把当前标签（总结、文档）的滚轮也吞掉，整页滚不动
+      if (readerEl.closest('[inert]')) return;
+
       // 放行 React Flow 画布（含全屏 overlay 里的画布/知识图谱）：
       // 其滚轮用于缩放，触控板双指用于平移，不能被翻页拦截吞掉。
       if ((e.target as HTMLElement | null)?.closest?.('.react-flow')) return;
