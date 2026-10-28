@@ -38,6 +38,8 @@ export type WenjiEvent =
   | { type: 'thinking'; delta: string }
   /** 活动行：「正在查订阅…」 */
   | { type: 'tool_start'; id: string; tool: string; args: Record<string, unknown> }
+  /** 活动行下面的一行小字：命令正在输出的最新一行（比如下载进度） */
+  | { type: 'tool_progress'; id: string; line: string }
   /** 活动行：完成或报错 */
   | { type: 'tool_end'; id: string; tool: string; ok: boolean; error?: string }
   /** 回复末尾的页面卡片（建了或改了一页；删除不出卡） */

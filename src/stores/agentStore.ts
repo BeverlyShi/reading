@@ -55,7 +55,8 @@ export type AgentBlock =
   | { kind: 'user'; text: string; images?: string[]; files?: AgentAttachment[]; quote?: AgentQuote }
   | { kind: 'thinking'; text: string }
   | { kind: 'text'; text: string }
-  | { kind: 'tool'; id: string; tool: string; args: Record<string, unknown>; status: 'running' | 'ok' | 'error'; error?: string }
+  /** progress：命令跑着时输出的最新一行（下载进度等），跑完清掉 */
+  | { kind: 'tool'; id: string; tool: string; args: Record<string, unknown>; status: 'running' | 'ok' | 'error'; error?: string; progress?: string }
   | { kind: 'page'; change: PageChange }
   /** answer：true 允许、false 拒绝、'session' 本次对话都允许；allowAll = 能选「本次对话都允许」 */
   | { kind: 'confirm'; id: string; command: string; allowAll?: boolean; answer?: boolean | 'session' }
@@ -202,8 +203,10 @@ function applyEvent(blocks: AgentBlock[], e: WenjiEvent): AgentBlock[] {
       // ask_user 自己出问卷，不再多一条活动行
       if (e.tool === 'ask_user') return blocks;
       return [...blocks, { kind: 'tool', id: e.id, tool: e.tool, args: e.args, status: 'running' }];
+    case 'tool_progress':
+      return blocks.map(b => (b.kind === 'tool' && b.id === e.id && b.status === 'running' ? { ...b, progress: e.line } : b));
     case 'tool_end':
-      return blocks.map(b => (b.kind === 'tool' && b.id === e.id ? { ...b, status: e.ok ? 'ok' : 'error', error: e.error } : b));
+      return blocks.map(b => (b.kind === 'tool' && b.id === e.id ? { ...b, status: e.ok ? 'ok' : 'error', error: e.error, progress: undefined } : b));
     case 'page_change':
       return [...blocks, { kind: 'page', change: e.change }];
     case 'confirm_request':

@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { systemPrompt } from '../prompt.js';
-import { sandboxAvailable, sandboxProfile, shellQuote, wrapInSandbox, writeSandboxProfile } from '../sandbox.js';
+import { ancestorsWithin, sandboxAvailable, sandboxProfile, shellQuote, wrapInSandbox, writeSandboxProfile } from '../sandbox.js';
 import { commandEnv } from '../tools/codeTools.js';
 import { extractPage, fetchUrl, htmlToText, isPrivateHost } from '../tools/fetchUrl.js';
 
@@ -33,6 +33,12 @@ describe('沙箱规则', () => {
     // 后写的优先：工作区、附件目录的放行要排在 app 数据目录的拦截后面
     expect(profile.indexOf('(allow file-read*')).toBeGreaterThan(profile.indexOf(`(deny file-read* (subpath "${join(base, 'data')}"))`));
     expect(profile).toContain('(literal "/usr/bin/security")');
+  });
+
+  it('工作区上面的各层目录：从数据目录到工作区的上一层', () => {
+    expect(ancestorsWithin('/d', '/d/agent/workspace')).toEqual(['/d', '/d/agent']);
+    expect(ancestorsWithin('/d', '/elsewhere/ws')).toEqual([]);
+    expect(profile).toContain(`(allow file-read-metadata (literal "${join(base, 'data')}") (literal "${join(base, 'data/agent')}"))`);
   });
 
   it('命令包装：单引号转义不走样', () => {
@@ -60,6 +66,9 @@ describe('沙箱规则', () => {
     }
     expect(run(`ls ${shellQuote(join(base, 'data'))}`)).toBe('DENIED');
     expect(run(`ls ${shellQuote(attachments)} && echo ok`)).toBe('ok');
+    // 工作区上面几层只放开「存在不存在」：mkdir -p 整条路径能过，但列不出 app 数据目录里有什么
+    expect(run(`mkdir -p ${shellQuote(join(workspace, 'job/sub'))} && cd .. && pwd`)).toBe(join(base, 'data/agent'));
+    expect(run(`ls ${shellQuote(join(base, 'data/agent'))}`)).toBe('DENIED');
   });
 
   it('命令环境：缓存指进工作区，PATH 补 Homebrew', () => {

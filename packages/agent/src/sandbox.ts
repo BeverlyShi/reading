@@ -4,7 +4,7 @@
  * 命令照常能联网、能读系统里的程序和用户的普通文件，但：
  *  - 只能写工作区和临时目录（下载、中间文件、成品都落工作区）；
  *  - 读不到密钥、浏览器数据、聊天邮件、各类开发工具的登录凭据，也读不到 app 自己的数据目录
- *    （工作区和附件目录除外）；
+ *    （工作区和附件目录除外；它们上面那几层只放开「存在不存在」，不然 mkdir -p、cd .. 会报没权限）；
  *  - 不能调 security（钥匙串）和 osascript（操控别的 app）。
  *
  * 边界由系统保证，所以对话里可以选「本次对话都允许」，不用每条命令都点。
@@ -13,7 +13,7 @@
 
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 
 const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
 
@@ -59,11 +59,26 @@ function q(s: string): string {
   return `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
+/** root 到 target 之间的各层目录（含 root、不含 target）；target 不在 root 里时为空 */
+export function ancestorsWithin(root: string, target: string): string[] {
+  const rel = relative(root, target);
+  if (!rel || rel.startsWith('..')) return [];
+  const out: string[] = [];
+  for (let dir = dirname(target); ; dir = dirname(dir)) {
+    out.unshift(dir);
+    if (dir === root || dir === dirname(dir)) break;
+  }
+  return out;
+}
+
 /** 生成 Seatbelt 规则。后写的规则优先，所以「整块拦」在前、「其中放行」在后 */
 export function sandboxProfile(paths: SandboxPaths): string {
   const home = real(paths.home ?? homedir());
   const workspace = real(paths.workspace);
   const tmp = real(paths.tmp ?? tmpdir());
+  const appData = real(paths.appDataDir);
+  const attachments = real(paths.attachments);
+  const ancestors = [...new Set([...ancestorsWithin(appData, workspace), ...ancestorsWithin(appData, attachments)])];
   const sensitive = HOME_DENY.map(rel => `  (subpath ${q(join(home, rel))})`).join('\n');
   return [
     '(version 1)',
@@ -77,8 +92,9 @@ export function sandboxProfile(paths: SandboxPaths): string {
     '  (subpath "/dev"))',
     '(deny file-read* file-write*',
     sensitive + ')',
-    `(deny file-read* (subpath ${q(real(paths.appDataDir))}))`,
-    `(allow file-read* (subpath ${q(workspace)}) (subpath ${q(real(paths.attachments))}))`,
+    `(deny file-read* (subpath ${q(appData)}))`,
+    `(allow file-read* (subpath ${q(workspace)}) (subpath ${q(attachments)}))`,
+    ...(ancestors.length > 0 ? [`(allow file-read-metadata ${ancestors.map(d => `(literal ${q(d)})`).join(' ')})`] : []),
     `(deny process-exec ${DENY_EXEC.map(p => `(literal ${q(p)})`).join(' ')})`,
     '',
   ].join('\n');

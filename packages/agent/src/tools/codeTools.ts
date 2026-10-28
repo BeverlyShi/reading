@@ -20,6 +20,7 @@ import type {
   ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
 
+import { collapseCarriageReturns } from '../events.js';
 import { expandToAbsolute, isInside, realPathLoose } from '../extensions/guard.js';
 import { wrapInSandbox } from '../sandbox.js';
 
@@ -76,6 +77,19 @@ function pinToWorkspace(def: ToolDefinition, workspace: string): ToolDefinition 
   } as ToolDefinition;
 }
 
+/** 命令结果里的进度条（\r 反复重写的那种）只留最后一次，免得几百次刷新全塞给模型 */
+function collapseProgress(def: ToolDefinition): ToolDefinition {
+  const inner = def.execute.bind(def);
+  return {
+    ...def,
+    async execute(toolCallId, params, signal, onUpdate, ctx) {
+      const result = await inner(toolCallId, params, signal, onUpdate, ctx);
+      const content = result.content.map(c => (c.type === 'text' ? { ...c, text: collapseCarriageReturns(c.text) } : c));
+      return { ...result, content };
+    },
+  } as ToolDefinition;
+}
+
 export function createCodeTools(pi: CodeToolFactories, opts: CodeToolOptions): ToolDefinition[] {
   const { workspace, sandboxProfile } = opts;
   const bash = pi.createBashToolDefinition(workspace, {
@@ -114,7 +128,7 @@ export function createCodeTools(pi: CodeToolFactories, opts: CodeToolOptions): T
     },
   });
   return [
-    bash as ToolDefinition,
+    collapseProgress(bash as ToolDefinition),
     pinToWorkspace(write as ToolDefinition, workspace),
     pinToWorkspace(edit as ToolDefinition, workspace),
   ];

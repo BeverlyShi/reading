@@ -90,10 +90,18 @@ function ToolLine({ block, t }: { block: Extract<AgentBlock, { kind: 'tool' }>; 
   if (block.status === 'error' && block.error) {
     return <Collapsible label={full} status="error" icon={icon}>{block.error}</Collapsible>;
   }
-  return (
+  const line = (
     <span className="ag-tl ag-in" data-status={block.status === 'ok' ? 'done' : block.status}>
       <span className="ag-ti">{icon}</span>
       <span className="ag-tt">{full}</span>
+    </span>
+  );
+  // 命令跑着时下面多一行小字：最新一行输出（下载进度等），让人知道没卡住
+  if (block.status !== 'running' || !block.progress) return line;
+  return (
+    <span className="ag-tlp">
+      {line}
+      <span className="ag-tp" title={block.progress}>{block.progress}</span>
     </span>
   );
 }

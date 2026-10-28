@@ -98,6 +98,10 @@ describe('执行命令开关', () => {
     expect(text).toContain(ws);
     expect(text).toContain('hi');
 
+    // 进度条刷新给模型时只留最后一次
+    const bar = await tool('bash').execute('b2', { command: "printf '10%%\\r50%%\\r100%%\\ndone\\n'" });
+    expect((bar.content as Array<{ text?: string }>).map(c => c.text ?? '').join('')).toMatch(/^100%\ndone/);
+
     expect((await make({ allowBash: true, mode: 'background' })).tools).not.toContain('write');
   });
 
