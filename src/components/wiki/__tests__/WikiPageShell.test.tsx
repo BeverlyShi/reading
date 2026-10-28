@@ -52,13 +52,10 @@ vi.mock('@/pages/ReaderPage', async () => {
 });
 // 音视频原文页：桩掉，只看分发到了它、拿到了文档头与跳播位置
 vi.mock('@/pages/TranscriptReaderPage', () => ({
-  TranscriptReaderPage: ({ bookId, initialSeekMs, embedded, headTools }: {
-    bookId: string; initialSeekMs?: number | null; embedded?: { topicRel?: string }; headTools?: unknown;
-  }) => (
-    <div data-testid="transcript-page" data-book={bookId} data-seek={initialSeekMs ?? ''} data-topic={embedded?.topicRel ?? ''} data-tools={String(!!headTools)} />
+  TranscriptReaderPage: ({ bookId, initialSeekMs }: { bookId: string; initialSeekMs?: number | null }) => (
+    <div data-testid="transcript-page" data-book={bookId} data-seek={initialSeekMs ?? ''} />
   ),
 }));
-vi.mock('@/components/transcript/TranscribeAction', () => ({ TranscribeButton: () => null }));
 vi.mock('@/stores/bookStore', () => ({
   useBookStore: (selector: (state: { books: typeof shellBooks.books }) => unknown) => selector({ books: shellBooks.books }),
 }));
@@ -861,7 +858,6 @@ describe('WikiPageShell · 主题工作区', () => {
     expect(within(media).queryByTestId('embedded-reader')).not.toBeInTheDocument();
     const page = within(media).getByTestId('transcript-page');
     expect(page).toHaveAttribute('data-book', 'b4');
-    expect(page).toHaveAttribute('data-tools', 'true');
     // 不再出「整屏阅读」卡，也不去阅读壳
     expect(within(media).queryByRole('button', { name: '整屏阅读' })).not.toBeInTheDocument();
     expect(onOpenBook).not.toHaveBeenCalled();
