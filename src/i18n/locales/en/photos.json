@@ -26,6 +26,9 @@
     "skipped_one": "{{count}} file skipped",
     "skipped_other": "{{count}} files skipped",
     "noPhotos": "No photos to import",
+    "allDuplicates": "These photos are already in your photo sets",
+    "duplicatesSkipped_one": "{{count}} photo is already in your photo sets and was skipped",
+    "duplicatesSkipped_other": "{{count}} photos are already in your photo sets and were skipped",
     "failed": "Couldn't import photos"
   },
   "folders": {

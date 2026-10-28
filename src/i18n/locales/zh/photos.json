@@ -25,6 +25,8 @@
     "dialogFilter": "照片",
     "skipped_other": "{{count}} 个文件已跳过",
     "noPhotos": "没有可导入的照片",
+    "allDuplicates": "这些照片已经在照片集里了，不用重复导入",
+    "duplicatesSkipped_other": "{{count}} 张照片已在照片集里，已跳过",
     "failed": "导入照片失败"
   },
   "folders": {

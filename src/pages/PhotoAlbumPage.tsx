@@ -41,7 +41,7 @@ const dayKeys = (day: PhotoDay) => [...day.videos.map(v => videoKey(v.bookId)), 
 /** 选择圆圈：缩略图上白边半透明黑底，选中实黑 + 白勾 */
 const CIRCLE = 'grid size-5 place-items-center rounded-full border-[1.5px] transition-opacity duration-150 focus-visible:opacity-100';
 
-/** 选照片或文件夹 → 清点 → 导进这个照片集；跳过的、没有照片的用 toast 说一声 */
+/** 选照片或文件夹 → 清点 → 导进这个照片集；跳过的、没有照片的用 toast 说一声（跳过的全是导入过的照片就直说已在照片集里） */
 async function importPhotosInto(albumId: string): Promise<void> {
   // 文件和文件夹都能选：选文件夹时 Live Photo 的 mov 才配得上
   const paths = await pickImportPaths();
@@ -53,11 +53,14 @@ async function importPhotosInto(albumId: string): Promise<void> {
     const files = plan.categories.find(c => c.kind === 'photo')?.files ?? [];
     const skipped = plan.skips.reduce((sum, s) => sum + s.count, 0)
       + plan.categories.filter(c => c.kind !== 'photo').reduce((sum, c) => sum + c.count, 0);
+    const duplicates = plan.skips.find(s => s.reason === 'duplicate')?.count ?? 0;
+    const onlyDuplicates = duplicates > 0 && duplicates === skipped;
     if (files.length === 0) {
-      toast(i18n.t('photos:import.noPhotos'));
+      toast(i18n.t(onlyDuplicates ? 'photos:import.allDuplicates' : 'photos:import.noPhotos'));
       return;
     }
-    if (skipped > 0) toast(i18n.t('photos:import.skipped', { count: skipped }));
+    if (onlyDuplicates) toast(i18n.t('photos:import.duplicatesSkipped', { count: duplicates }));
+    else if (skipped > 0) toast(i18n.t('photos:import.skipped', { count: skipped }));
     await usePhotoStore.getState().runImport({ albumId, files, livePairs: plan.livePairs });
   } catch (err) {
     console.warn('[PhotoAlbumPage] import photos', err);
