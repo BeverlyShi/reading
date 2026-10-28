@@ -522,13 +522,6 @@ describe('WikiPage · 页头面包屑与总结', () => {
     expect(within(dialog).getByText('删除总结「旧稿」？')).toBeInTheDocument();
   });
 
-  it('标签条「+」菜单的「新建总结」接到新建链路', async () => {
-    render(<WikiPageView {...props()} />);
-    const { onNewOutput } = state.readingProps.mock.lastCall?.[0] as { onNewOutput?: (workspace: TopicWorkspace) => void };
-    await act(async () => { onNewOutput!(state.workspace); });
-    expect(state.createTopicOutput).toHaveBeenCalledWith(state.root, '主题', expect.any(Array));
-    expect(state.workspace.openPeek).toHaveBeenCalledWith('输出/未命名文档.md', { focusTitle: true });
-  });
 });
 
 describe('WikiPage · 主题工作区资料', () => {
@@ -951,11 +944,4 @@ describe('WikiPage · 在主题下新建概念 / 实体', () => {
     expect(state.createKnowledgePage).not.toHaveBeenCalled();
   });
 
-  it('标签条「+」里的新建概念 / 实体接到同一条链路', async () => {
-    render(<WikiPageView {...props()} />);
-    const onNewKnowledge = state.readingProps.mock.lastCall?.[0].onNewKnowledge;
-    expect(onNewKnowledge).toBeTypeOf('function');
-    await act(async () => { onNewKnowledge(state.workspace, 'entity', '美联储'); });
-    expect(state.createKnowledgePage).toHaveBeenCalledWith(state.root, { kind: 'entity', name: '美联储', topicTitle: '主题' });
-  });
 });

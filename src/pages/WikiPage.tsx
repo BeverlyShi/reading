@@ -842,8 +842,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
             review={review}
             editor={legacyNote ? editor : undefined}
             onRenameOutput={isTopic && root ? renameOutputTitle : undefined}
-            onNewOutput={isTopic ? workspace => void createOutput(workspace) : undefined}
-            onNewKnowledge={isTopic && root ? (workspace, kind, name) => void createKnowledge(workspace, kind, name) : undefined}
             openBookRequest={isTopic ? openBookRequest : undefined}
             onOpenBookHandled={onOpenBookHandled}
             materialsTab={isTopic ? workspace => (

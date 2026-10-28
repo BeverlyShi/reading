@@ -45,7 +45,6 @@ import { flashElement, StatusDot } from '@/components/topics/topicVisuals';
 import '@/components/topics/topicHome.css';
 import { DOC_H1, DOC_META, KnowledgeBacklinks, SharedKnowledgeBanner } from './DocCard';
 import type { TopicWorkspace } from './topicWorkspace';
-import type { KnowledgeKind } from '@/services/topics/createKnowledge';
 import type { PageReview } from './usePageReview';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { useWikiIndex, useWikiIndexStore } from '@/stores/wikiIndexStore';
@@ -58,7 +57,7 @@ import type { RenameOutput } from './WikiDocCard';
 import { WikiPageShell, type OpenBookRequest } from './WikiPageShell';
 import { REVIEW_DOT, STATUS_LABEL, TYPE_META, typeDotClass } from './wikiVisuals';
 
-export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush, review, editor, head, left, onRenameOutput, onNewOutput, onNewKnowledge, onRenameTopic, noteEmpty, noteFooter, openBookRequest, onOpenBookHandled, materialsTab, index: displayIndex }: {
+export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush, review, editor, head, left, onRenameOutput, onRenameTopic, noteEmpty, noteFooter, openBookRequest, onOpenBookHandled, materialsTab, index: displayIndex }: {
   rel: string;
   /** 主题编辑时共用当前草稿的关系索引。 */
   index?: WikiIndex;
@@ -79,10 +78,6 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
   left?: (onOpenPage: OpenPeek, focusedRel: string | null, workspace: TopicWorkspace) => ReactNode;
   /** 主题工作区里文档标签的标题改名；只在问题页使用 */
   onRenameOutput?: RenameOutput;
-  /** 主题工作区标签条「+」菜单的「新建总结」；只在问题页使用 */
-  onNewOutput?: (workspace: TopicWorkspace) => void;
-  /** 标签条「+」里新建概念 / 实体（属于本主题）；名字已是同类页时外壳自己开它，不走这里 */
-  onNewKnowledge?: (workspace: TopicWorkspace, kind: KnowledgeKind, name: string) => void;
   /** 主题概览的 h1 点击改名（调用方弹重命名框）；只读时不给，标题就不可点 */
   onRenameTopic?: () => void;
   /** 主题概览正文位置的空状态（一篇文档都没有时）；只在问题页使用 */
@@ -154,8 +149,6 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
         head={head}
         left={left}
         onRenameOutput={onRenameOutput}
-        onNewOutput={onNewOutput}
-        onNewKnowledge={onNewKnowledge}
         onRenameTopic={onRenameTopic}
         noteEmpty={noteEmpty}
         noteFooter={noteFooter}
@@ -191,7 +184,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
 
 // ── 问题页：左正文 + 右元信息 ──────────────────────────────────────────────
 
-function QuestionLayout({ page, body, index, names, editors, reviewBar, onOpenPage, onOpenBook, head, left, onRenameOutput, onNewOutput, onNewKnowledge, onRenameTopic, noteEmpty, noteFooter, openBookRequest, onOpenBookHandled, materialsTab }: {
+function QuestionLayout({ page, body, index, names, editors, reviewBar, onOpenPage, onOpenBook, head, left, onRenameOutput, onRenameTopic, noteEmpty, noteFooter, openBookRequest, onOpenBookHandled, materialsTab }: {
   page: WikiPage;
   /** 正文按外壳给的链接处理器渲染（宽屏开预览栏，窄屏整页跳转） */
   body: (onOpenPage: (rel: string) => void) => ReactNode;
@@ -206,9 +199,6 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, onOpenPa
   head?: (workspace: TopicWorkspace) => ReactNode;
   left?: (onOpenPage: OpenPeek, focusedRel: string | null, workspace: TopicWorkspace) => ReactNode;
   onRenameOutput?: RenameOutput;
-  onNewOutput?: (workspace: TopicWorkspace) => void;
-  /** 标签条「+」里新建概念 / 实体（属于本主题）；名字已是同类页时外壳自己开它，不走这里 */
-  onNewKnowledge?: (workspace: TopicWorkspace, kind: KnowledgeKind, name: string) => void;
   onRenameTopic?: () => void;
   noteEmpty?: ReactNode;
   noteFooter?: ReactNode;
@@ -232,8 +222,6 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, onOpenPa
       head={head}
       left={left}
       onRenameOutput={onRenameOutput}
-      onNewOutput={onNewOutput}
-      onNewKnowledge={onNewKnowledge}
       openBookRequest={openBookRequest}
       onOpenBookHandled={onOpenBookHandled}
       materialsTab={materialsTab}

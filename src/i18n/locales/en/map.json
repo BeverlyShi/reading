@@ -17,7 +17,7 @@
     "book": "Source",
     "summaryExcerpt": "Summary · Excerpt",
     "conceptEntity": "Concept · Entity",
-    "photos": "Photo set (source)"
+    "photos": "Photo set"
   },
   "node": {
     "label": "{{type}}: {{title}}",

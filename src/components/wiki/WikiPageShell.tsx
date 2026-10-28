@@ -14,8 +14,8 @@
  * 主题页（给了 left）是主题工作区：头部（head）横跨整宽，下面是整宽的标签条，再下面是正文滚动区，
  * 页头「地图」开关打开的地图抽屉（TopicMapDrawer，shadcn Drawer 从右侧滑出、盖在正文上，非模态）：
  * 上半是以焦点标签为中心的一层局部关系图，下半是 left 渲染的引用列表。标签区与正文都不套卡片，正文直接铺白；
- * 标签只显示名字（书名 / 页面标题），不带类型前缀与类型点；标签末尾「+」新建或打开本主题的总结；
- * 主标签（主题概览）在这里不画出来（TabStrip 的 hideMain），一个标签都没开时内容区就是主题首页：
+ * 标签只显示名字（书名 / 页面标题），不带类型前缀与类型点；标签条没有「+」，新建入口在首页卡片右上方；
+ * 主标签（主题概览）在这里不画出来（TabStrip 的 hideMain），一个标签都没开时标签条整条不出、内容区就是主题首页：
  * 标题下面直接铺地图抽屉的内容（地图 + left 列表，见 TopicHome）。首页显示着的时候地图就在首页上，
  * 抽屉不出、页头「地图」按钮藏起来（workspace.mapInline）——地图只有一个实例，同一时刻只挂一处；
  * 其余标签是 WikiDocCard；`book:<id>` 标签里 article / pdf / epub 直接读（嵌入阅读器，
@@ -56,8 +56,7 @@ import { useTopicMaterialsViewStore } from '@/stores/topicMaterialsViewStore';
 import { truncateTitle } from '@/components/topics/topicVisuals';
 import { useCiteStore } from '@/stores/citeStore';
 import { cn } from '@/lib/utils';
-import { exclusiveTopicOutputs, topicKnowledge, topicOutputs } from '@/services/topics/topicStats';
-import type { KnowledgeKind } from '@/services/topics/createKnowledge';
+import { exclusiveTopicOutputs } from '@/services/topics/topicStats';
 import { topicMembers } from '@/services/wiki/topicRegions';
 import { TopicHome, TopicMapDrawer } from './TopicMapDrawer';
 import { TopicDocumentLayout } from './TopicDocumentLayout';
@@ -70,7 +69,7 @@ import { RailPanel } from './RailPanel';
 import { RelationGraph } from './RelationGraph';
 import { domIndexToTabIndex, findByRel, findTab, focusedTab, mainPane, type PageTab, type PaneId } from './pageTabs';
 import { topicTabsStorageKey } from './pageTabsStorage';
-import { TabStrip, type TabAddMenu, type TabLabel } from './TabStrip';
+import { TabStrip, type TabLabel } from './TabStrip';
 import type { TopicWorkspace } from './topicWorkspace';
 import { usePageTabs } from './usePageTabs';
 import { useTabDrag, type TabDropTarget } from './useTabDrag';
@@ -246,7 +245,7 @@ export interface OpenBookRequest {
   seq: number;
 }
 
-export function WikiPageShell({ page, title, header, body, aside, head, left, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap, onRenameOutput, onNewOutput, onNewKnowledge, openBookRequest, onOpenBookHandled, materialsTab }: {
+export function WikiPageShell({ page, title, header, body, aside, head, left, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap, onRenameOutput, openBookRequest, onOpenBookHandled, materialsTab }: {
   page: WikiPage;
   /** 页面标题：进主题标签那一格（栏头撤了之后，标题只在标签上） */
   title: string;
@@ -275,10 +274,6 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   beforeOpenMap?: () => Promise<void>;
   /** 主题工作区：文档标签的标题框提交改名（编排在调用方） */
   onRenameOutput?: RenameOutput;
-  /** 主题工作区：标签条「+」菜单里的「新建总结」（建文件在调用方，做完回头用 workspace 开标签） */
-  onNewOutput?: (workspace: TopicWorkspace) => void;
-  /** 标签条「+」里新建概念 / 实体（属于本主题） */
-  onNewKnowledge?: (workspace: TopicWorkspace, kind: KnowledgeKind, name: string) => void;
   /** 主题工作区：从外面打开一本书（见 OpenBookRequest）；处理完调 onOpenBookHandled 让 App 抹掉 */
   openBookRequest?: OpenBookRequest;
   onOpenBookHandled?: () => void;
@@ -680,25 +675,6 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     const target = index.byRel.get(tab.rel);
     return target ? { title: target.title, tooltip: target.title } : null;
   };
-  // 标签末尾「+」：新建总结 / 概念 / 实体 + 本主题的这三类页面，开着标签的打勾，点了开 / 切过去
-  const knowledge = left ? topicKnowledge(index, page.rel) : [];
-  const addMenu: TabAddMenu | undefined = left ? {
-    outputs: topicOutputs(index, page.rel),
-    concepts: knowledge.filter(item => item.type === 'concept'),
-    entities: knowledge.filter(item => item.type === 'entity'),
-    openRels,
-    onOpen: (rel: string) => openFromRail(rel),
-    onNewSummary: () => onNewOutput?.(workspace),
-    onNewKnowledge: (kind, name) => onNewKnowledge?.(workspace, kind, name),
-    // 名字已是同类页：开它，它照旧属于原来的主题
-    onOpenExisting: rel => {
-      openFromRail(rel);
-      const existing = index.byRel.get(rel);
-      const owner = existing?.topic;
-      if (existing && owner && owner !== title) toast(t('tabs.openedExisting', { title: existing.title, topic: owner }));
-    },
-  } : undefined;
-
   const split = state.panes.length > 1;
   const mountedOriginals = pickMountedOriginalTabs(state.panes, recentOriginals);
   /** 右键菜单那一项：单栏时在右边分出一栏，已分屏时移到另一栏 */
@@ -785,7 +761,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
               {citeSession && pane.tabs.find(tab => tab.id === pane.activeId)?.rel === citeSession.sourceRel && (
                 <CiteSelectingChrome title={citeSession.targetTitle} onFinish={finishCite} />
               )}
-              {!focusing && <TabStrip
+              {/* 主题里没开标签时标签条整条不出，标题直接贴页头；分屏时两栏都留着，标签还能拖回来 */}
+              {!focusing && !(left && !split && pane.tabs.every(tab => tab.main)) && <TabStrip
                 pane={pane}
                 index={index}
                 mainTitle={title}
@@ -802,7 +779,6 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                 onOpenPage={navigate}
                 onDragStart={(event: React.PointerEvent, tab: PageTab, paneId: PaneId) => startDrag(event, tab.id, paneId, tab.pinned)}
                 onClosePane={split ? () => dispatch({ type: 'closePane', pane: pane.id }) : undefined}
-                addMenu={addMenu}
               />}
               <div className="flex-1 min-h-0 flex">
               <div className="relative flex-1 min-w-0 min-h-0">
