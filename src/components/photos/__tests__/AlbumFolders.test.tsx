@@ -81,4 +81,20 @@ describe('AlbumFolders', () => {
     fireEvent.blur(input);
     expect(handlers.onRename).not.toHaveBeenCalled();
   });
+  it('没有照片集时整块不出（连「新建照片集」也没有）', () => {
+    const { container } = render(<AlbumFolders albums={[]} onOpen={vi.fn()} onCreate={vi.fn(async () => null)} onRename={vi.fn(async () => {})} />);
+    expect(container.innerHTML).toBe('');
+  });
+
+  it('卡片头「查看全部」调 onViewAll；⋯ →「删除」调 onDelete', async () => {
+    const onViewAll = vi.fn();
+    const onDelete = vi.fn();
+    renderFolders({ onViewAll, onDelete });
+    fireEvent.click(screen.getByRole('button', { name: '查看全部' }));
+    expect(onViewAll).toHaveBeenCalledTimes(1);
+    const card = document.querySelector<HTMLElement>('[data-album-id="a2"]')!;
+    fireEvent.click(within(card).getByRole('button', { name: '照片集操作' }));
+    fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: '删除' }));
+    expect(onDelete).toHaveBeenCalledWith('a2');
+  });
 });

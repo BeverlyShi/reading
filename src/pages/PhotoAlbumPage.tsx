@@ -257,6 +257,9 @@ export function PhotoAlbumPage({ bookId, embedded, onOpenBook, onOpenPage, tabEl
 }
 
 /** 一天：吸顶日期行（可收起）+ 同一天的视频卡片 + 缩略图网格 */
+/** 每天的视频卡与缩略图的左缩进 = 日期行里日期文字前面那段宽度（圆圈槽 20 + 4 + 箭头 20 + 4） */
+const DAY_INDENT = 'pl-12';
+
 function PhotoDaySection({ day, collapsed, onToggle, onOpenPhoto, onOpenBook, selected, selecting, onPick, onToggleDaySelection, onItemClick }: {
   day: PhotoDay;
   collapsed: boolean;
@@ -283,29 +286,33 @@ function PhotoDaySection({ day, collapsed, onToggle, onOpenPhoto, onOpenBook, se
 
   return (
     <div data-photo-day={day.key}>
-      <div data-day-row="" className="group/day sticky top-0 z-[2] flex h-10 items-center gap-1.5 bg-background">
-        <button
-          type="button"
-          data-select-circle=""
-          aria-label={t('select.selectDay')}
-          aria-pressed={all ? true : part ? 'mixed' : false}
-          onClick={() => onToggleDaySelection(keys)}
-          className={cn(
-            'grid size-[18px] shrink-0 place-items-center rounded-full border-[1.5px] text-background transition-opacity duration-150 focus-visible:opacity-100',
-            all || part
-              ? 'border-foreground bg-foreground opacity-100'
-              : cn('border-border hover:border-muted-foreground', selecting ? 'opacity-100' : 'opacity-0 group-hover/day:opacity-100'),
-          )}
-        >
-          {all && <Check aria-hidden="true" className="size-2.5" />}
-          {part && <Minus aria-hidden="true" className="size-2.5" />}
-        </button>
+      {/* 日期行 = 选择圆圈的 20px 槽 + 4 + 收起箭头 20 + 4，日期文字从 48px 起；下面的视频卡与缩略图左缩进同样的 48（DAY_INDENT），
+          第一张照片的左缘与日期文字对齐。圆圈只改透明度，槽位始终占着，出没出现都不影响对齐 */}
+      <div data-day-row="" className="group/day sticky top-0 z-[2] flex h-10 items-center gap-1 bg-background">
+        <span className="grid w-5 shrink-0 place-items-center">
+          <button
+            type="button"
+            data-select-circle=""
+            aria-label={t('select.selectDay')}
+            aria-pressed={all ? true : part ? 'mixed' : false}
+            onClick={() => onToggleDaySelection(keys)}
+            className={cn(
+              'grid size-[18px] shrink-0 place-items-center rounded-full border-[1.5px] text-background transition-opacity duration-150 focus-visible:opacity-100',
+              all || part
+                ? 'border-foreground bg-foreground opacity-100'
+                : cn('border-border hover:border-muted-foreground', selecting ? 'opacity-100' : 'opacity-0 group-hover/day:opacity-100'),
+            )}
+          >
+            {all && <Check aria-hidden="true" className="size-2.5" />}
+            {part && <Minus aria-hidden="true" className="size-2.5" />}
+          </button>
+        </span>
         <button
           type="button"
           aria-expanded={!collapsed}
           aria-label={collapsed ? t('album.expandDay') : t('album.collapseDay')}
           onClick={onToggle}
-          className="grid size-5 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="grid size-5 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
         >
           <Chevron aria-hidden="true" className="size-3" />
         </button>
@@ -313,7 +320,7 @@ function PhotoDaySection({ day, collapsed, onToggle, onOpenPhoto, onOpenBook, se
         {year && <span className="text-[11px] text-muted-foreground tabular-nums">{year}</span>}
       </div>
       {!collapsed && (
-        <div className="pb-2">
+        <div className={cn('pb-2', DAY_INDENT)}>
           {day.videos.length > 0 && (
             <div className="mb-1 grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-1">
               {day.videos.map(video => (

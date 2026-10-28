@@ -546,6 +546,7 @@ function App() {
                   onImportConsumed={id => setTopicImports(items => items.filter(item => item.id !== id))}
                   openBookRequest={view.openBook}
                   onOpenBookHandled={clearOpenBook}
+                  onOpenMaterials={() => void jumpFromHome('questions', { page: 'materials' })}
                 />
               )}
               {/* 输出 tab · 批1：一篇输出文档的块编辑器。key 跟随 rel，换文档整页重挂 */}

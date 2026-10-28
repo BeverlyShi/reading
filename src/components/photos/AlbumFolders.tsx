@@ -5,10 +5,13 @@
  * freshIds 里的卡（刚导入 / 刚新建）播一次照片落进文件夹的动效。纸上贴的是照片集前三张缩略图，
  * 摘要（张数、日期范围、封面）从 photoStore 取，没读过的照片集挂载时补读一次。
  * 改名在卡上原地改：⋯ →「改名」，或新建后直接进入改名态；Enter / 失焦提交、Esc 取消、空名不提交。
+ * ⋯ 里还有「删除」：交给调用方弹删除确认（删的是照片集连同里面的照片）。
+ * 外面一张卡片框（照原型 TopicAfterImport 的 .card）：卡片头左「照片集」、右「查看全部 ›」（打开本主题资料表格、筛到照片集）。
+ * 主题里一个照片集都没有时整块不出，导入第一个照片集后才出现。
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { MoreHorizontal, Pencil, Plus } from 'lucide-react';
+import { ChevronRight, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { Book } from '@/types/book';
 import { photoUrl } from '@/services/photoService';
@@ -27,7 +30,7 @@ const BACK_PATH = 'M0 10Q0 0 10 0H42C49 0 49 12 57 12H146Q156 12 156 22V106Q156 
 /** 新建卡的虚线背板：内缩半像素，描边不被裁 */
 const NEW_BACK_PATH = 'M1 10Q1 1 10 1H42C49 1 49 13 57 13H146Q155 13 155 22V106Q155 115 146 115H10Q1 115 1 106Z';
 
-export function AlbumFolders({ albums, freshIds, disabled = false, onOpen, onCreate, onRename }: {
+export function AlbumFolders({ albums, freshIds, disabled = false, onOpen, onCreate, onRename, onDelete, onViewAll }: {
   albums: Book[];
   /** 刚导入 / 刚新建的照片集：播一次落进文件夹的动效 */
   freshIds?: Set<string>;
@@ -36,6 +39,10 @@ export function AlbumFolders({ albums, freshIds, disabled = false, onOpen, onCre
   /** 新建一个空照片集，返回它的 id；失败返回 null */
   onCreate?: () => Promise<string | null>;
   onRename: (bookId: string, title: string) => Promise<void>;
+  /** ⋯ →「删除」：调用方弹删除确认 */
+  onDelete?: (bookId: string) => void;
+  /** 卡片头「查看全部」：打开本主题资料表格并筛到照片集 */
+  onViewAll?: () => void;
 }) {
   const { t } = useTranslation('photos');
   const loadSummaries = usePhotoStore(s => s.loadSummaries);
@@ -64,12 +71,24 @@ export function AlbumFolders({ albums, freshIds, disabled = false, onOpen, onCre
     }
   };
 
+  if (albums.length === 0) return null;
+
   return (
-    <section aria-label={t('folders.title')} className="mt-5">
-      <div className="flex h-7 items-center gap-2 pl-2">
-        <h3 className="min-w-0 truncate text-xs font-semibold text-foreground/80">{t('folders.title')}</h3>
+    <section aria-label={t('folders.title')} className="mt-5 min-w-0 rounded-xl border border-border px-2 pt-2 pb-2.5">
+      <div className="flex h-8 items-center justify-between gap-2 pl-2">
+        <h3 className="min-w-0 truncate text-[13px] font-semibold text-foreground">{t('folders.title')}</h3>
+        {onViewAll && (
+          <button
+            type="button"
+            onClick={onViewAll}
+            className="inline-flex h-7 shrink-0 items-center gap-0.5 rounded-md px-2 text-xs text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {t('folders.viewAll')}
+            <ChevronRight aria-hidden="true" className="size-2.5" />
+          </button>
+        )}
       </div>
-      <div className="flex flex-wrap gap-5 px-2 pt-3 pb-1">
+      <div className="album-folders">
         {albums.map(album => (
           <AlbumFolder
             key={album.id}
@@ -81,6 +100,7 @@ export function AlbumFolders({ albums, freshIds, disabled = false, onOpen, onCre
             onStartRename={() => setRenamingId(album.id)}
             onEndRename={() => setRenamingId(current => (current === album.id ? null : current))}
             onRename={title => onRename(album.id, title)}
+            onDelete={onDelete ? () => onDelete(album.id) : undefined}
           />
         ))}
         {onCreate && (
@@ -97,7 +117,7 @@ export function AlbumFolders({ albums, freshIds, disabled = false, onOpen, onCre
   );
 }
 
-function AlbumFolder({ album, fresh, disabled, renaming, onOpen, onStartRename, onEndRename, onRename }: {
+function AlbumFolder({ album, fresh, disabled, renaming, onOpen, onStartRename, onEndRename, onRename, onDelete }: {
   album: Book;
   fresh: boolean;
   disabled: boolean;
@@ -106,6 +126,7 @@ function AlbumFolder({ album, fresh, disabled, renaming, onOpen, onStartRename, 
   onStartRename: () => void;
   onEndRename: () => void;
   onRename: (title: string) => Promise<void>;
+  onDelete?: () => void;
 }) {
   const { t } = useTranslation('photos');
   const summary = usePhotoStore(s => s.summaries[album.id]);
@@ -144,6 +165,11 @@ function AlbumFolder({ album, fresh, disabled, renaming, onOpen, onStartRename, 
           <DropdownMenuItem className={MENU_ITEM} onClick={() => { renameRequested.current = true; }}>
             <Pencil className="size-3" /><span className="flex-1">{t('folders.rename')}</span>
           </DropdownMenuItem>
+          {onDelete && (
+            <DropdownMenuItem className={MENU_ITEM} variant="destructive" onClick={onDelete}>
+              <Trash2 className="size-3" /><span className="flex-1">{t('folders.delete')}</span>
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       {renaming

@@ -3,6 +3,7 @@
  *
  * 真正删除资料只在资料列表与整屏阅读里有。确认后先把它从所在主题的 book_ids 摘掉（setBooksTopics），
  * 再删资料本身；删除不可撤销，toast 不带撤销。资料列表勾选后的批量删除也走这里（传 books）。
+ * 单删一个照片集换专门的文案：里面的照片一起删（连 app 数据目录里的文件），引用它们的总结页会显示「照片已删除」。
  */
 
 import { useMemo, useState } from 'react';
@@ -11,6 +12,7 @@ import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
 import { setBooksTopics } from '@/services/topics/setBooksTopics';
 import { useBookStore } from '@/stores/bookStore';
+import { usePhotoStore } from '@/stores/photoStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import type { Book } from '@/types/book';
@@ -42,6 +44,8 @@ export function DeleteMaterialDialog({ book, books, skipTopicRels, onOpenChange,
   const targets = useMemo(() => (books && books.length > 0 ? books : book ? [book] : []), [book, books]);
   const bulk = targets.length > 1;
   const one = targets.length === 1 ? targets[0] : null;
+  const album = one?.format === 'photos' ? one : null;
+  const albumCount = usePhotoStore(s => (album ? s.summaries[album.id]?.count : undefined));
 
   const topics = useMemo(() => {
     const bookTopics = buildBookTopicIndex(index);
@@ -70,9 +74,16 @@ export function DeleteMaterialDialog({ book, books, skipTopicRels, onOpenChange,
   return (
     <AlertDialog open={targets.length > 0} onOpenChange={open => { if (!busy) onOpenChange(open); }}>
       <AlertDialogContent className={cn(DIALOG, 'w-[440px] max-w-[calc(100%-2rem)] data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-[440px]')}>
-        <AlertDialogTitle className={TITLE}>{bulk ? t('deleteDialog.bulkTitle') : t('deleteDialog.title')}</AlertDialogTitle>
+        <AlertDialogTitle className={TITLE}>
+          {bulk ? t('deleteDialog.bulkTitle') : album ? t('deleteDialog.albumTitle', { title: truncateTitle(album.title, 40) }) : t('deleteDialog.title')}
+        </AlertDialogTitle>
         <AlertDialogDescription className={SUB}>
-          {bulk ? (
+          {album ? (
+            <>
+              {albumCount !== undefined ? t('deleteDialog.albumBody', { count: albumCount }) : t('deleteDialog.albumBodyNoCount')}
+              {t('deleteDialog.irreversible')}
+            </>
+          ) : bulk ? (
             <>
               {t('deleteDialog.bulkBody')}
               <br />
@@ -97,7 +108,7 @@ export function DeleteMaterialDialog({ book, books, skipTopicRels, onOpenChange,
         <div className={FOOT}>
           <AlertDialogCancel variant="ghost" className={GHOST} disabled={busy}>{t('cancel')}</AlertDialogCancel>
           <Button variant="outline" disabled={busy} onClick={() => void confirm()} className={DANGER}>
-            {busy ? t('deleteDialog.deleting') : t('deleteDialog.confirm')}
+            {busy ? t('deleteDialog.deleting') : album ? t('deleteDialog.albumConfirm') : t('deleteDialog.confirm')}
           </Button>
         </div>
       </AlertDialogContent>

@@ -61,6 +61,7 @@ import { needsDragRegion } from '@/lib/platform';
 import { TopicMapList } from '@/components/wiki/TopicMapDrawer';
 import { bookTabRel } from '@/components/wiki/DocCard';
 import { AlbumFolders } from '@/components/photos/AlbumFolders';
+import { useMaterialsViewStore } from '@/stores/materialsViewStore';
 import { useTopicDraftIndex } from '@/components/wiki/useTopicDraftIndex';
 import { AddMaterialsDialog } from '@/components/topics/AddMaterialsDialog';
 import { DeleteMaterialDialog } from '@/components/materials/DeleteMaterialDialog';
@@ -86,7 +87,7 @@ export interface WikiPageNavigation {
   flush: () => Promise<boolean>;
 }
 
-export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook, onRenamed, onImport, importEvent, onImportConsumed, openBookRequest, onOpenBookHandled }: {
+export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook, onRenamed, onImport, importEvent, onImportConsumed, openBookRequest, onOpenBookHandled, onOpenMaterials }: {
   navigationRef?: Ref<WikiPageNavigation>;
   rel: string;
   onBack: () => void;
@@ -103,6 +104,8 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   /** 当前主题发起的导入结果；由文档自身安全合并进 book_ids */
   importEvent?: { id: number; root: string; rel: string; ids: string[]; folderId?: string | null };
   onImportConsumed?: (id: number) => void;
+  /** 打开资料表格（筛选由调用前写进 materialsViewStore）：首页照片集卡片的「查看全部」用 */
+  onOpenMaterials?: () => void;
   /** 主题页：App 递来的「打开这本书并进专注态」（见 WikiPageShell 的 OpenBookRequest） */
   openBookRequest?: OpenBookRequest;
   onOpenBookHandled?: () => void;
@@ -878,7 +881,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
               workspaceRef.current = workspace;
               return (
                 <>
-                  {workspace.mapInline && (
+                  {workspace.mapInline && albums.length > 0 && (
                     <AlbumFolders
                       albums={albums}
                       freshIds={freshAlbumIds}
@@ -886,6 +889,15 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                       onOpen={bookId => openLink(bookTabRel(bookId))}
                       onCreate={createPhotoAlbum}
                       onRename={renamePhotoAlbum}
+                      onDelete={bookId => { deleteBookWorkspace.current = workspace; setDeletingBookId(bookId); }}
+                      onViewAll={onOpenMaterials ? () => {
+                        // 资料表格筛到「本主题 · 照片集」再打开
+                        const view = useMaterialsViewStore.getState();
+                        view.setQuery('');
+                        view.setFormats(['photos']);
+                        view.setTopics([rel]);
+                        onOpenMaterials();
+                      } : undefined}
                     />
                   )}
                   <TopicMapList

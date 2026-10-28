@@ -1,5 +1,14 @@
 /* 主题首页的照片集文件夹卡：背板 + 三张纸 + 前片，悬停前片前倾、纸散开；新导入 / 新建时照片从上方落进文件夹。
  * design-token-exception: 自绘文件夹造型的灰阶 */
+
+/* 一排文件夹：尺寸、间距照原型 .folders / .folder（156×116，行距 20、列距 24） */
+.album-folders {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px 24px;
+  padding: 12px 8px 4px;
+}
+
 .album-folder {
   position: relative;
   display: flex;

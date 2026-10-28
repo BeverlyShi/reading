@@ -36,7 +36,9 @@
     "noPhotos": "No photos yet",
     "menu": "Photo set actions",
     "renameFailed": "Couldn't rename",
-    "createFailed": "Couldn't create photo set"
+    "createFailed": "Couldn't create photo set",
+    "viewAll": "View all",
+    "delete": "Delete"
   },
   "select": {
     "selectPhoto": "Select",
