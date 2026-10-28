@@ -9,7 +9,7 @@
       "url": "粘贴链接"
     },
     "scannedPdf": "该 PDF 为扫描版（无文字层），无法提取文本，但已导入",
-    "linkTopicFailed": "已导入到「未归类」，但关联当前主题失败，请稍后重试",
+    "linkTopicFailed": "已导入到「待整理」，但放进当前主题失败，请稍后重试",
     "listSeparator": "、",
     "unsupportedFormat": "暂不支持该格式（{{exts}}），目前支持 epub/pdf/txt 与 mp4/mov/m4a/mp3/wav",
     "importedFiles_other": "已导入 {{count}} 个文件",
@@ -96,7 +96,7 @@
     "importedYesterday": "昨天导入",
     "importedDaysAgo_other": "{{count}} 天前导入",
     "done": {
-      "imported": "《{{title}}》已导入，落在未整理",
+      "imported": "《{{title}}》已导入，放在「待整理」",
       "transcribing": "《{{title}}》已导入，正在转写中",
       "duplicate": "《{{title}}》已经在书架里了",
       "failed": "《{{title}}》导入失败：{{reason}}",

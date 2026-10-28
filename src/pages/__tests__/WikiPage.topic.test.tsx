@@ -474,7 +474,7 @@ describe('WikiPage · 主题工作区资料', () => {
     const match = state.workspace.closeTabs.mock.lastCall?.[0] as (rel: string) => boolean;
     expect(match('book:existing')).toBe(true);
     expect(match('book:other')).toBe(false);
-    expect(state.toast).toHaveBeenLastCalledWith(expect.stringContaining('落到未归类'), expect.anything());
+    expect(state.toast).toHaveBeenLastCalledWith(expect.stringContaining('放进了「待整理」'), expect.anything());
 
     undoOf(state.toast.mock.lastCall)();
     expect(state.doc.setBookIds).toHaveBeenLastCalledWith(['existing']);
@@ -488,7 +488,7 @@ describe('WikiPage · 主题工作区资料', () => {
     try {
       render(<WikiPageView {...props()} />);
       fireEvent.click(screen.getByRole('button', { name: '移出资料' }));
-      expect(state.toast).toHaveBeenLastCalledWith(expect.stringContaining('落到未归类'), expect.anything());
+      expect(state.toast).toHaveBeenLastCalledWith(expect.stringContaining('放进了「待整理」'), expect.anything());
     } finally {
       state.index.byRel.delete(other.rel);
       state.index.byType.question.pop();
@@ -730,7 +730,7 @@ describe('WikiPage · 主题概览', () => {
     render(<WikiPageView {...props()} />);
     const meta = state.readingProps.mock.lastCall?.[0].topicMeta as TopicMeta;
     expect(meta.editable).toBe(true);
-    await act(async () => { await meta.onRename(state.page.title); });
+    await act(async () => { await meta.onRename!(state.page.title); });
     expect(state.toast.error).not.toHaveBeenCalled();
     expect(state.toast.success).not.toHaveBeenCalled();
 

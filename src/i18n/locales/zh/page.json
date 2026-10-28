@@ -137,7 +137,7 @@
     "quoteKnowledge": "「{{title}}」",
     "quoteTitle": "《{{title}}》",
     "sourceFallback": "资料",
-    "bookRemoved": "已从{{topic}}移出{{item}}，落到未归类",
+    "bookRemoved": "已从{{topic}}移出{{item}}，放进了「待整理」",
     "moveIntoTargetFailed": "放进目标主题失败，请重试",
     "movedToNewTopic": "已新建主题「{{topic}}」，并把{{item}}移过去",
     "movedTo": "已把{{item}}移到 {{topic}}",

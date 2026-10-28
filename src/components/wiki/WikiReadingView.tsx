@@ -294,7 +294,8 @@ export interface TopicMeta {
   /** 文档还在读 / 审查锁定时为 false：标题不可点、状态改不了 */
   editable: boolean;
   pinned: boolean;
-  onRename: (title: string) => Promise<void>;
+  /** 不给 = 名字不能改（固定主题「待整理」） */
+  onRename?: (title: string) => Promise<void>;
   onSetStatus: (status: QuestionStatus) => void;
   onTogglePin: () => void;
 }
@@ -314,13 +315,14 @@ function TopicNoteHeader({ page, meta }: { page: WikiPage; meta?: TopicMeta }) {
   const status = (page.status ?? '未解答') as QuestionStatus;
   const edited = formatRelativeEdited(page.mtimeMs);
   const editable = !!meta?.editable;
+  const renamable = editable && !!meta?.onRename;
   return (
     <div>
-      {renaming && meta ? (
+      {renaming && meta?.onRename ? (
         <TopicTitleInput title={page.title} onDone={() => setRenaming(false)} onSubmit={meta.onRename} />
       ) : (
         <h1 className={DOC_H1}>
-          {editable
+          {renamable
             ? (
               <button
                 type="button"

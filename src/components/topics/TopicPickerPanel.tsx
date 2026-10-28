@@ -18,7 +18,7 @@ import { StatusDot } from '@/components/topics/topicVisuals';
 /** 候选主题；给了 status 就在左边画状态圆点，没给是一枚灰色色块（地图上的区域） */
 export type TopicOption = { rel: string; title: string; status?: QuestionStatus };
 
-export function TopicPickerPanel({ topics, currentRel, placeholder, onBack, onPick, onCreate, onDetach }: {
+export function TopicPickerPanel({ topics, currentRel, placeholder, onBack, onPick, onCreate }: {
   topics: TopicOption[];
   /** 当前所在的主题：打勾，点它不算换 */
   currentRel?: string | null;
@@ -27,8 +27,6 @@ export function TopicPickerPanel({ topics, currentRel, placeholder, onBack, onPi
   onBack?: () => void;
   onPick: (rel: string) => void;
   onCreate?: (title: string) => void;
-  /** 给了就在末尾出「移出主题，回到未归类」 */
-  onDetach?: () => void;
 }) {
   const { t } = useTranslation('map');
   const [query, setQuery] = useState('');
@@ -82,15 +80,6 @@ export function TopicPickerPanel({ topics, currentRel, placeholder, onBack, onPi
         )}
         {shown.length === 0 && !canCreate && <p className="px-2 py-1.5 text-xs text-muted-foreground">{t('drawer.noTopics')}</p>}
       </div>
-      {onDetach && !title && (
-        <>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem className={cn(MENU_ITEM, 'text-muted-foreground')} onClick={onDetach}>
-            <span aria-hidden="true" className="size-[9px] shrink-0 rounded-full border-[1.5px] border-dashed border-muted-foreground/60" />
-            <span className="flex-1">{t('drawer.detachToUnsorted')}</span>
-          </DropdownMenuItem>
-        </>
-      )}
     </>
   );
 }

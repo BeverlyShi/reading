@@ -25,7 +25,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { Library, Plus, Search } from 'lucide-react';
+import { Plus, Search } from 'lucide-react';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndex, useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useBookStore } from '@/stores/bookStore';
@@ -42,6 +42,8 @@ import {
   exclusiveBookIdsForTopics, exclusiveTopicOutputs, topicMaterialBookIds,
   unclassifiedBooks,
 } from '@/services/topics/topicStats';
+import { isTriageTopic } from '@/services/topics/triageTopic';
+import { matchesMaterialQuery } from '@/services/library/materialsFilter';
 import {
   legacyGroups, legacyGroupTitle, migrateLegacyGroups, readLegacyGroupsMark, writeLegacyGroupsMark,
   type LegacyGroup,
@@ -52,7 +54,7 @@ import { KnowledgeMap } from '@/components/wiki/KnowledgeMap';
 import { useRelationMap } from '@/components/wiki/useRelationMap';
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
 import { TopicsFolders } from '@/components/topics/TopicsFolders';
-import { HEADER_BTN, TopicsMapToggle, TopicsSortMenu, TopicsStatusFilter } from '@/components/topics/TopicsDisplayMenu';
+import { TopicsMapToggle, TopicsSortMenu, TopicsStatusFilter } from '@/components/topics/TopicsDisplayMenu';
 import { TopicsSelectionBar } from '@/components/topics/TopicsSelectionBar';
 import { useTopicsDisplay } from '@/components/topics/useTopicsDisplay';
 import type { TopicEntry, TopicItemHandlers } from '@/components/topics/topicsLayout';
@@ -71,12 +73,10 @@ function titleOf(rel: string): string {
 
 const ZONE_HEAD = 'mb-3.5 flex min-h-9 items-center gap-2';
 
-export function QuestionsPage({ onOpenPage, onOpenBook, onOpenMaterials }: {
+export function QuestionsPage({ onOpenPage, onOpenBook }: {
   onOpenPage: (rel: string) => void;
   /** 进整屏阅读（地图里点书）；from 给面包屑用 */
   onOpenBook: (bookId: string, from: ReaderFrom) => void;
-  /** 右上角「资料」：进全部资料表 */
-  onOpenMaterials: () => void;
 }) {
   const { t } = useTranslation('topics');
   const { root } = useWikiTree();
@@ -284,7 +284,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenMaterials }: {
   // ── 删除：主题文件 + 归属它的文档（可一次删多个）。删之前把原文读下来，读全了才给撤销 ──
   const deleteTarget = useMemo(() => {
     if (!deleting.length) return null;
-    // 单一归属：这批主题的资料全部回到未归类，文档只删页头归属它们的（正文里只是引用的不删不计）
+    // 单一归属：这批主题的资料全部移到「待整理」（见 triageTopic），文档只删页头归属它们的（正文里只是引用的不删不计）
     const outputs = new Set<string>();
     const materials = new Set<string>();
     for (const page of deleting) {
@@ -459,12 +459,16 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenMaterials }: {
   const [mapContainer, setMapContainer] = useState<HTMLDivElement | null>(null);
 
   // ── 布局 ──
+  // 搜索同时搜主题名和资料（标题 / 来源域名）：资料没有跨主题的表了，搜到的资料就落在它所在的主题上
   const q = query.trim().toLowerCase();
   const visible = useMemo(() => entries
     // i18n-exception: 缺省状态是落盘的 frontmatter 值
-    .filter(entry => prefs.filter === 'all' || (entry.page.status ?? '未解答') === prefs.filter)
-    .filter(entry => !q || entry.page.title.toLowerCase().includes(q))
-    .sort((a, b) => compareTopics(prefs.sort)(a.page, b.page)),
+    // 「待整理」里有资料时不受状态筛选限制：它是收件箱，不该因为筛着「研究中」就看不见
+    .filter(entry => prefs.filter === 'all' || (entry.page.status ?? '未解答') === prefs.filter
+      || (isTriageTopic(entry.page.rel) && entry.materials.length > 0))
+    .filter(entry => !q || entry.page.title.toLowerCase().includes(q) || entry.materials.some(book => matchesMaterialQuery(book, q)))
+    // 固定主题「待整理」永远排第一
+    .sort((a, b) => Number(isTriageTopic(b.page.rel)) - Number(isTriageTopic(a.page.rel)) || compareTopics(prefs.sort)(a.page, b.page)),
   [entries, q, prefs.filter, prefs.sort]);
 
   const setFilter = useCallback((filter: TopicsFilter) => {
@@ -524,16 +528,13 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenMaterials }: {
                 <input
                   value={query}
                   onChange={event => { setQuery(event.target.value); setEditingRel(null); clearSelection(); }}
-                  placeholder={t('assign.search')}
-                  aria-label={t('assign.search')}
+                  placeholder={t('home.search')}
+                  aria-label={t('home.search')}
                   className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
                 />
               </label>
             )}
             {!mapOn && <TopicsSortMenu sort={prefs.sort} onSetSort={sort => updateDisplay({ sort })} />}
-            <button type="button" onClick={onOpenMaterials} className={HEADER_BTN}>
-              <Library aria-hidden="true" className="size-2.5 shrink-0" />{t('home.materials')}
-            </button>
             <TopicsMapToggle on={mapOn} onToggle={() => { setMapOn(on => !on); setEditingRel(null); clearSelection(); }} />
             <span className="flex-1" />
             {/* 筛着某个状态时新建默认就是该状态；i18n-exception: 状态是落盘的 frontmatter 值 */}
@@ -582,7 +583,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenMaterials }: {
         <TopicsSelectionBar
           onClear={clearSelection}
           onSetStatus={status => { clearSelection(); void handleSetStatusMany(selectedPages, status); }}
-          onDelete={() => setDeleting(selectedPages)}
+          onDelete={() => setDeleting(selectedPages.filter(page => !isTriageTopic(page.rel)))}
         />
       )}
 

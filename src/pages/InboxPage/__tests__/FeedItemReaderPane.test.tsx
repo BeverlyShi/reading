@@ -108,13 +108,13 @@ describe('正文面板的收录', () => {
     expect(screen.getByRole('button', { name: '收录到…' })).toHaveClass('border-l-white/30');
   });
 
-  it('「收录」收录到未归类并提示，按钮不再叫「收进资料库」', async () => {
+  it('「收录」收录到「待整理」并提示，按钮不再叫「收进资料库」', async () => {
     renderPane();
     expect(screen.queryByText(/收进资料库/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '收录' }));
     await waitFor(() => expect(state.toast).toHaveBeenCalled());
     expect(state.saveWithOrigin).toHaveBeenCalledWith('i1');
-    expect(state.toast.mock.calls[0][0]).toBe('已收录到「未归类」');
+    expect(state.toast.mock.calls[0][0]).toBe('已收录到「待整理」');
     expect(handlers.onOpenSavedBook).not.toHaveBeenCalled();
   });
 

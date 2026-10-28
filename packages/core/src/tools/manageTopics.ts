@@ -168,6 +168,21 @@ function exclusiveBookIds(ref: FiledTopic, world: TopicWorld): string[] {
     questions.filter(page => (page.materialBookIds ?? []).includes(id)).length <= 1);
 }
 
+/** 固定主题「待整理」：没主题的资料都收在这里（app 自动兜底），不能删、不能改名。名字是落盘身份，不随语言变 */
+const TRIAGE_TOPIC = '待整理';
+
+function assertNotTriage(ref: FiledTopic, action: 'rename' | 'delete', lang: McpUiLanguage): void {
+  if (ref.name !== TRIAGE_TOPIC) return;
+  throw new McpToolError(pick(lang, {
+    zh: action === 'rename'
+      ? `「${TRIAGE_TOPIC}」是固定主题，不能改名。要整理里面的资料，就把它们 move 到具体主题。`
+      : `「${TRIAGE_TOPIC}」是固定主题，不能删。要清空它，就把里面的资料 move 到具体主题，或者用 items 删掉不要的原文。`,
+    en: action === 'rename'
+      ? `"${TRIAGE_TOPIC}" (To sort) is a fixed topic and can't be renamed. To sort its sources, move them into real topics.`
+      : `"${TRIAGE_TOPIC}" (To sort) is a fixed topic and can't be deleted. To empty it, move its sources into real topics or delete unwanted sources with items.`,
+  }));
+}
+
 /** 新主题名的硬校验：非法字符、与已有主题重名 */
 function checkNewName(name: string, world: TopicWorld, exclude?: TopicRef): void {
   if (!name || ILLEGAL_TITLE_CHARS.test(name) || name.startsWith('.')) {
@@ -337,6 +352,7 @@ async function rename(args: Record<string, unknown>, deps: McpToolDeps, lang: Mc
   const run = requireApp(deps.renameTopic, 'rename', lang);
   const world = await loadWorld(deps, 'rename', lang);
   const ref = resolveTopic(name, world);
+  assertNotTriage(ref, 'rename', lang);
   checkNewName(newName, world, ref);
 
   const result = await run(fileOf(ref), newName);
@@ -408,6 +424,7 @@ async function removeTopics(names: string[], deps: McpToolDeps, lang: McpUiLangu
     for (const each of names) {
       try {
         const ref = resolveTopic(each, world);
+        assertNotTriage(ref, 'delete', lang);
         if (!plan.some(item => item.ref.rel === ref.rel)) plan.push({ ref, books: exclusiveBookIds(ref, world).length });
       } catch (e) {
         rows.push({ topic: each, status: 'failed', reason: errorText(e) });
@@ -422,15 +439,16 @@ async function removeTopics(names: string[], deps: McpToolDeps, lang: McpUiLangu
       }
     }
     return batchResult('delete', rows, pick(lang, { zh: '删除了', en: 'deleted' }), lang, pick(lang, {
-      zh: '每个主题连带删掉属于它的总结 / 概念 / 实体（removed_topic_pages）；原文没有删，回到了未归类（books_to_uncategorized）。'
+      zh: '每个主题连带删掉属于它的总结 / 概念 / 实体（removed_topic_pages）；原文没有删，移到了「待整理」（books_to_uncategorized）。'
         + '回复用户时逐个说清删了什么。',
       en: 'Each topic took the summary / concept / entity pages that belonged to it (removed_topic_pages); its sources were not deleted '
-        + 'and are back in Unsorted (books_to_uncategorized). Tell the user what each deletion removed.',
+        + 'and moved to "待整理" (To sort) (books_to_uncategorized). Tell the user what each deletion removed.',
     }));
   }
 
   const ref = resolveTopic(names[0], world);
-  // 回未归类的就是它名下的资料（单一归属）
+  assertNotTriage(ref, 'delete', lang);
+  // 移到「待整理」的就是它名下的资料（单一归属）
   const books = exclusiveBookIds(ref, world).length;
 
   const result = await run(fileOf(ref));
@@ -441,9 +459,9 @@ async function removeTopics(names: string[], deps: McpToolDeps, lang: McpUiLangu
     books_to_uncategorized: books,
     note: pick(lang, {
       zh: `已删除主题「${ref.name}」：连带删掉属于它的 ${result.removedPages} 篇总结 / 概念 / 实体；`
-        + `里面的 ${books} 份原文没有删，回到了未归类。挂在原文上的总结页 / 摘录也都还在。`,
+        + `里面的 ${books} 份原文没有删，移到了「待整理」。挂在原文上的总结页 / 摘录也都还在。`,
       en: `Deleted topic "${ref.name}", along with the ${result.removedPages} summary / concept / entity page(s) that belonged to it. `
-        + `Its ${books} source(s) were not deleted; they are back in Unsorted. Summaries and excerpts attached to those sources are all still there.`,
+        + `Its ${books} source(s) were not deleted; they moved to "待整理" (To sort). Summaries and excerpts attached to those sources are all still there.`,
     }),
   };
 }
@@ -752,9 +770,9 @@ async function importOne(
         ...head,
         status: '后台处理中',
         reason: pick(lang, {
-          zh: '内容较大，没能在等待窗口内导完，已转后台继续；导完还落在未归类，'
+          zh: '内容较大，没能在等待窗口内导完，已转后台继续；导完先落在「待整理」，'
             + '过一会儿用 browse_topics 查到它再 move 一次',
-          en: 'Too large to finish within the wait window; the import continues in the background and will land in Unsorted. '
+          en: 'Too large to finish within the wait window; the import continues in the background and will land in "待整理" (To sort). '
             + 'In a while, find it with browse_topics and move it again',
         }),
       };
@@ -1160,8 +1178,8 @@ async function move(args: Record<string, unknown>, deps: McpToolDeps, lang: McpU
       ...fromHead,
       ...receipt,
       note: [pick(lang, {
-        zh: '这些已经挪出主题，落在未归类。要再归类就把 topic 传成主题名。',
-        en: 'These are now out of any topic, in Unsorted. To file them again, pass a topic name as topic.',
+        zh: '这些已经挪出主题，放进了「待整理」。要再归类就把 topic 传成主题名。',
+        en: 'These are now out of their topic, parked in "待整理" (To sort). To file them again, pass a topic name as topic.',
       }), extra].filter(Boolean).join(' '),
     };
   }

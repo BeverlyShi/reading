@@ -81,8 +81,8 @@
   "home": {
     "workspace": "工作台",
     "overview": "概览",
-    "unclassifiedTitle": "有资料待归类",
-    "unclassifiedHint": "从浏览器插件和 Claude 导入，还没放进主题",
+    "unclassifiedTitle": "「待整理」里有资料",
+    "unclassifiedHint": "没指定主题导入的资料都在这里，去放进合适的主题",
     "digestNeedsRoot": "每日速递存在知识库目录里，先选好目录。",
     "rail": "待办与最近"
   }

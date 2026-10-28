@@ -75,7 +75,7 @@
   },
   "undo": "Undo",
   "collect": {
-    "unsorted": "Unsorted",
+    "unsorted": "To sort",
     "topicQuoted": "“{{title}}”",
     "multipleTopics": "{{first}} and other topics",
     "savedTagPrefix": "Saved to",
@@ -83,7 +83,7 @@
     "collecting": "Saving…",
     "collect": "Save",
     "collectToMenu": "Save to…",
-    "collectToUnsorted": "Save to Unsorted",
+    "collectToTo sort": "Save to To sort",
     "default": "Default",
     "collectToTopic": "Save to topic…",
     "undoBlocked": "It's already in a topic, so this can't be undone. To remove it, delete it from All sources.",
@@ -92,7 +92,7 @@
     "partialFailed_other": "{{count}} items couldn't be saved. Try again.",
     "failed": "Couldn't save. Try again.",
     "savedToLibrary": "Saved to library",
-    "savedToUnsorted": "Saved to Unsorted",
+    "savedToTo sort": "Saved to To sort",
     "savedTo": "Saved to {{label}}"
   },
   "selectAll": "Select all",
@@ -181,7 +181,7 @@
     "minutes": "{{count}} min",
     "prev": "Previous",
     "next": "Next",
-    "excerptHint": "Excerpting saves this item to Unsorted",
+    "excerptHint": "Excerpting saves this item to To sort",
     "fetchingContent": "Fetching full text…",
     "titleOnly": "This feed only provides titles. Open the original to read it.",
     "openInBrowser": "Open original in browser"

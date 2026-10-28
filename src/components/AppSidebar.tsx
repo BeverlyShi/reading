@@ -2,15 +2,15 @@
  * AppSidebar — 左侧常驻主导航。
  *
  * 一级项三个：概览、订阅、主题（设置在底部）。下面一节「置顶主题」：小标题右边「+」新建主题，
- * 先是「待归类」（有没放进任何主题的资料才出现），再是用户手动固定的主题（见 topicPinsStore）。
+ * 先是固定主题「待整理」（里面有资料才出现，有没看过的资料亮红点），再是用户手动固定的主题（见 topicPinsStore）。
  * 视觉照已验收的原型（侧边栏设计方案 · App.dc.html）：一级项与置顶主题同高同字号，置顶主题前面一个灰色「#」。
  *
- * 资料列表不在侧栏里挂一级入口了：主题首页右上角「资料」进全部资料，「待归类」直接进资料表的「未归类」筛选。
+ * 没有跨主题的资料表：资料都在主题里，没主题的收在「待整理」（见 triageTopic），点它进那个主题。
  * 订阅的分类、每日速递、管理源也都不在侧栏里：速递挪进概览，分类变成订阅页「来源」筛选的分组，管理源在订阅页右上角。
  *
  * 高亮：
  * - 订阅体系（列表 / 条目正文 / 管理源 / 发现）亮「订阅」；
- * - 停在已固定主题上亮那一行，停在资料表上亮「待归类」（筛的正好是未归类时）或「主题」；
+ * - 停在已固定主题或「待整理」上亮那一行；
  * - 其余工作台页面按栈里最近的 tab 亮「概览」或「主题」。
  *
  * 固定主题可以拖着换顺序；首页的主题卡按 TOPIC_DRAG_TYPE 拖进「置顶主题」这一节即固定。
@@ -38,7 +38,8 @@ import { TOPIC_DRAG_TYPE } from '@/lib/dragTypes';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useInboxStore } from '@/stores/inboxStore';
-import { useUnclassifiedBooks } from '@/hooks/useUnclassifiedBooks';
+import { useBookStore } from '@/stores/bookStore';
+import { TRIAGE_TOPIC_REL } from '@/services/topics/triageTopic';
 import { selectPinnedRels, pinTopic, unpinTopic, useTopicPinsStore } from '@/stores/topicPinsStore';
 
 /** home = 概览（工作台首页），questions = 主题首页，feeds = 订阅 */
@@ -64,25 +65,19 @@ const PIP = 'pointer-events-none absolute top-[7px] right-[7px] ring-2 ring-side
 type DropHint = { rel: string; after: boolean } | 'zone' | null;
 
 export function AppSidebar({
-  activeTab, topicsHomeActive = false, materialsActive = false, unclassifiedActive = false, currentRel = null,
-  onOpenOverview, onOpenFeeds, onOpenTopicsHome, onOpenTopic, onOpenUnclassified, onNewTopic, onOpenSettings,
+  activeTab, topicsHomeActive = false, currentRel = null,
+  onOpenOverview, onOpenFeeds, onOpenTopicsHome, onOpenTopic, onNewTopic, onOpenSettings,
 }: {
   /** 当前属于哪个一级项（详情页按栈里最近的 tab 算） */
   activeTab: TabKey;
   /** 正停在主题首页本身 */
   topicsHomeActive?: boolean;
-  /** 停在资料表（或从资料表进的阅读壳）上 */
-  materialsActive?: boolean;
-  /** 资料表筛的正好是「未归类」：亮「待归类」 */
-  unclassifiedActive?: boolean;
   /** 停在某个 wiki 页上时它的 rel；是已固定主题就亮那一行 */
   currentRel?: string | null;
   onOpenOverview: () => void;
   onOpenFeeds: () => void;
   onOpenTopicsHome: () => void;
   onOpenTopic: (rel: string) => void;
-  /** 「待归类」：资料表筛到未归类 */
-  onOpenUnclassified: () => void;
   /** 「置顶主题」右边的「+」：去主题首页开新建主题弹窗 */
   onNewTopic: () => void;
   onOpenSettings: () => void;
@@ -106,17 +101,23 @@ export function AppSidebar({
   }, [root, indexedRoot, loading, error, questionPages]);
 
   const indexReady = !root || indexedRoot === root;
-  /** 没放进任何主题的资料（就绪前一律当没有） */
-  const unclassified = useUnclassifiedBooks();
-  const unclassifiedUnread = unclassified.some(book => book.firstOpenedAt == null);
+  /** 「待整理」里的资料（主题文件还没有就是空） */
+  const books = useBookStore(s => s.books);
+  const triageIds = index.byRel.get(TRIAGE_TOPIC_REL)?.bookIds;
+  const triageBooks = useMemo(() => {
+    const ids = new Set(triageIds ?? []);
+    return books.filter(book => ids.has(book.id));
+  }, [books, triageIds]);
+  const triageUnread = triageBooks.some(book => book.firstOpenedAt == null);
 
-  const pinned = useMemo(() => selectPinnedRels(pins, root, index), [pins, root, index]);
-  const pinOn = currentRel !== null && pinned.includes(currentRel);
-  const inboxOn = materialsActive && unclassifiedActive && unclassified.length > 0;
+  // 「待整理」在上面单独一行，固定列表里不再出现它
+  const pinned = useMemo(() => selectPinnedRels(pins, root, index).filter(rel => rel !== TRIAGE_TOPIC_REL), [pins, root, index]);
+  const inboxOn = currentRel === TRIAGE_TOPIC_REL && triageBooks.length > 0;
+  const pinOn = currentRel !== null && (pinned.includes(currentRel) || inboxOn);
 
-  const overviewOn = activeTab === 'home' && !pinOn && !materialsActive;
+  const overviewOn = activeTab === 'home' && !pinOn;
   const feedsOn = activeTab === 'feeds';
-  const topicsOn = (activeTab === 'questions' || materialsActive) && !pinOn && !inboxOn;
+  const topicsOn = activeTab === 'questions' && !pinOn;
 
   // ── 拖拽：侧栏里拖动排序；外面拖进来的主题 = 固定 ──
   /** 侧栏内部正在拖的那一行（dragover 阶段拿不到 dataTransfer 的值，自己记着） */
@@ -244,17 +245,17 @@ export function AppSidebar({
               </div>
 
               <div data-testid="pinned-topic-list" className="mt-0.5 flex flex-col gap-px">
-                {unclassified.length > 0 && (
+                {indexReady && triageBooks.length > 0 && (
                   <button
                     type="button"
                     aria-current={inboxOn ? 'page' : undefined}
                     aria-controls="app-page-panel"
-                    onClick={onOpenUnclassified}
+                    onClick={() => onOpenTopic(TRIAGE_TOPIC_REL)}
                     className={cn(PIN_ROW, inboxOn && PIN_ROW_ON)}
                   >
                     <Inbox aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 flex-1 truncate">{t('unclassified')}</span>
-                    {unclassifiedUnread && <span role="img" aria-label={t('unclassifiedHasUnread')} className={RED_DOT} />}
+                    <span className="min-w-0 flex-1 truncate">{t('triage')}</span>
+                    {triageUnread && <span role="img" aria-label={t('triageHasUnread')} className={RED_DOT} />}
                   </button>
                 )}
 

@@ -22,7 +22,8 @@ export function InlineTopicTitle({
 }: {
   title: string;
   editing: boolean;
-  onStartEdit: () => void;
+  /** 不给 = 名字不能改（固定主题「待整理」），只显示文字 */
+  onStartEdit?: () => void;
   /** 同步校验：返回错误文案，合法返回 null */
   validate: (next: string) => string | null;
   /** 真正改名：返回错误文案（落盘失败等），成功返回 null */
@@ -50,6 +51,14 @@ export function InlineTopicTitle({
       >
         {children}
       </TitleEditor>
+    );
+  }
+  if (!onStartEdit) {
+    return (
+      <span title={title} className={cn('-mx-1.5 min-w-0 px-1.5', className)}>
+        {children}
+        {title}
+      </span>
     );
   }
   return (

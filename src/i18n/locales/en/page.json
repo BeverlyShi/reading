@@ -140,7 +140,7 @@
     "quoteKnowledge": "\"{{title}}\"",
     "quoteTitle": "\"{{title}}\"",
     "sourceFallback": "Source",
-    "bookRemoved": "Removed {{item}} from {{topic}}. It's now in Unsorted.",
+    "bookRemoved": "Removed {{item}} from {{topic}}. It's now in To sort.",
     "moveIntoTargetFailed": "Couldn't add to the target topic. Try again.",
     "movedToNewTopic": "Created topic \"{{topic}}\" and moved {{item}} there",
     "movedTo": "Moved {{item}} to {{topic}}",

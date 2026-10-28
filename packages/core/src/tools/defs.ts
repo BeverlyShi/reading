@@ -382,14 +382,14 @@ export const TOOLS: McpToolDef[] = [
     summary: `本工具主要查看主题相关内容，包括查看主题的相关属性、阅读一个具体原文和页面、查看某个节点的地图关系、在主题里面搜索相关内容。只看不改。创建编辑页面由 \`edit_page\` 负责；管理主题（创建、修改和删除）由 \`manage_topics\` 负责；订阅内容查询由 \`check_feeds\` 负责；用户此刻在app里面的状态，由get_app_context这个工具负责。
 
 1. 主题里面包括资料（也就是原文）和页面。
-   1. 资料（原文）包括网页、EPUB、PDF 和视频等格式，一个资料只属于一个主题，其他主题只能引用。未归进主题的资料处于未归类状态。
+   1. 资料（原文）包括网页、EPUB、PDF 和视频等格式，一个资料只属于一个主题，其他主题只能引用。没有指定主题的资料都在固定主题「待整理」里（它不能删、不能改名），不存在不属于任何主题的资料。
    2. 页面包括总结页、概念页、实体页、摘录页。
    3. \`kind\` 的取值包括六个，分别是主题、原文、总结、概念、实体和摘录。
 2. \`action\` 必传，只能四选一。
    1. \`list\` 用来处理「有哪些」的问题。传什么决定列什么：
       1. 什么都不传，列出所有的主题清单，按研究状态（研究中、待研究、阶段完成）分组，每个主题给出简介、资料数、页面数和最近更新时间。传 \`status\` 则只列这一个状态的主题。主题超过 30 个时只给分组概况（\`mode: "summary"\`，每组只有主题名），要看某一组的详情传 \`status\`，要看某个主题传 \`topic\`。
       2. \`topic=X\`，则给出这个主题的详细介绍，包括研究状态、简介、更新时间，以及包括的资料、总结、概念、实体、摘录。再传 \`kind\` 则只列主题中其中一类内容，要给出具体的题目。原文超过 30 份时精简成只有标题、短 ID、类型（\`sources_mode: "compact"\`）；超过 100 份只给前 100 条和总数，其余用 \`kind="原文"\` 配 \`topic\` 和 \`offset\` 翻页，或用 \`search\` 找。
-      3. \`topic="未归类"\`，则列出还没归进主题的资料，需要给出资料名称。
+      3. \`topic="待整理"\`，则列出还没整理进具体主题的资料，需要给出资料名称。
       4. 只传 \`kind\`，则列出全库的这一类内容，每条带上所在主题。超过 100 条时不平铺，给按主题的分组概况（\`mode: "summary"\`：每组个数和最新几篇标题），按 \`expand\` 里的调用传 \`topic\` 展开某一组。
       5. 按类型列（传了 \`kind\`）一页 100 条，没列完会给 \`next_offset\`，原样填进 \`offset\` 接着看。
    2. \`search\` 用来处理「在哪、有没有」的问题，必传 \`query\`。
@@ -431,7 +431,7 @@ export const TOOLS: McpToolDef[] = [
         topic: {
           type: 'string',
           description:
-            'list：看这个主题的全貌（模糊匹配，"未归类" = 还没归进主题的资料），配合 kind 只列其中一类；'
+            'list：看这个主题的全貌（模糊匹配，"待整理" = 还没整理进具体主题的资料），配合 kind 只列其中一类；'
             + 'search / read：把范围限定在这个主题里。map 不用',
         },
         kind: {
@@ -513,15 +513,15 @@ export const TOOLS: McpToolDef[] = [
       2. 用户的说法按这个对照换成三档之一：研究结束、完成、做完了、归档 → 阶段完成；开始研究、在看、激活 → 研究中；先放着、以后再看 → 待研究。对得上就直接改，对不上才问。
    4. \`delete\` 用来删除主题或原文：删主题用 \`topic\`（一个）或 \`topics\`（几个，一次删完）指定；删原文用 \`items\` 指定。两样可以一次都传。
       1. 用户说删就直接删，不用确认。
-      2. 删掉的是主题本身和只属于它的总结、概念、实体。里面的原文不删，全部退回未归类；挂在原文上的摘录跟着原文走，不动。别的页面指向这个主题的链接会失效。
-      3. 返回里给出影响面：删了几篇总结、几份原文退回未归类，引用消失。一次删几个时逐个给结果，回复用户时逐个说清。
+      2. 删掉的是主题本身和只属于它的总结、概念、实体。里面的原文不删，全部移到「待整理」；固定主题「待整理」本身不能删。挂在原文上的摘录跟着原文走，不动。别的页面指向这个主题的链接会失效。
+      3. 返回里给出影响面：删了几篇总结、几份原文移到「待整理」，引用消失。一次删几个时逐个给结果，回复用户时逐个说清。
       4. 删原文：\`items\` 里每项传原文的完整标题、短 ID（b_ 开头）或链接。标题要一字不差（不分大小写）才删；只是相近的不删，返回里列出候选和短 ID，跟用户确认后再传完整标题或短 ID。原文删了不可恢复（不像页面有提交记录）；它会从所在主题里摘掉，挂在它上面的总结页、摘录不删，还留在 wiki 里。总结、概念、实体不是原文，删它们用 \`edit_page\`。返回逐份给结果：删了哪份、原来在哪个主题、留下几篇挂在它上面的页面，回复用户时逐个说清。
    5. \`move\` 用来管理主题里的资料、总结、概念、实体页，必传 \`topic\` 和 \`items\`。它也是唯一的收录入口：订阅条目、网页链接、本机文件，都用它放进主题。
       1. 一份原文、一篇总结只属于一个主题。move 是「挪」：放进新主题，会自动从原主题移出。别的主题想用它，在正文里引用即可，引用不算归属。
-      2. 如果说把原文移出主题但没指定主题，\`topic\` 传「未归类」。总结一定属于某个主题，不能挪到未归类；总结不要了可以用 \`edit_page\` 删除。
+      2. 导入或挪动原文都要定一个主题：用户说了放哪个主题就放那里；没说就挑一个最相关的主题，拿不准就放进「待整理」，回复时告诉用户放在了哪里。把原文移出主题但没指定去处，\`topic\` 传「待整理」。总结一定属于某个具体主题，不能挪到「待整理」；总结不要了可以用 \`edit_page\` 删除。
       3. 目标主题不存在时不会自动新建，返回里给相近的候选。用户确认要新建，再带 \`new_topic: true\` 和 \`intro\` 重调一次。
       4. 如果要添加一个订阅的条目到某个主题，需要先用 \`check_feeds\` 拿到短 ID，再填进 \`items\`。
-      5. 整个主题一次搬：传 \`from_topic\`（主题名或「未归类」）代替一条条 \`items\`，把它名下的全部原文一次挪到 \`topic\`。「把 A 的原文都挪到 B」「未归类的全放进 X」都这样一次调完，不要先列清单再一个个传。再带 \`with_pages: true\` 则连它的总结、概念、实体一起挪，等于合并主题；这时目标不能是「未归类」。\`from_topic\` 可以和 \`items\` 一起传。搬完 \`from_topic\` 那个主题本身不删，返回里会说它空了没有，要删再用 \`delete\`。
+      5. 整个主题一次搬：传 \`from_topic\`（主题名，或「待整理」）代替一条条 \`items\`，把它名下的全部原文一次挪到 \`topic\`。「把 A 的原文都挪到 B」「待整理的全放进 X」都这样一次调完，不要先列清单再一个个传。再带 \`with_pages: true\` 则连它的总结、概念、实体一起挪，等于合并主题；这时目标不能是「待整理」。\`from_topic\` 可以和 \`items\` 一起传。搬完 \`from_topic\` 那个主题本身不删，返回里会说它空了没有，要删再用 \`delete\`。
 3. 调用示例：
    1. 新建主题并放进两篇：\`{"action":"create","name":"大模型评测","intro":"研究怎么评估大模型的能力和可靠性。","items":["Attention Is All You Need","b_9c1d"]}\`
    2. 改名：\`{"action":"rename","topic":"大模型评测","new_name":"LLM 评测"}\`
@@ -529,8 +529,8 @@ export const TOOLS: McpToolDef[] = [
    4. 一次删几个：\`{"action":"delete","topics":["大模型评测","美债"]}\`；删一份原文：\`{"action":"delete","items":["b_6bc11e"]}\`
    5. 一次建几个：\`{"action":"create","new_topics":[{"name":"大模型评测","intro":"研究怎么评估大模型。"},{"name":"美债","intro":"弄清美债收益率由什么决定。"}]}\`
    6. 把总结挪到别的主题：\`{"action":"move","topic":"LLM 评测","items":["评测方法对比"]}\`
-   7. 把原文移出主题：\`{"action":"move","topic":"未归类","items":["Attention Is All You Need"]}\`
-   8. 未归类的原文全放进一个主题：\`{"action":"move","from_topic":"未归类","topic":"大模型评测"}\`
+   7. 把原文移出主题：\`{"action":"move","topic":"待整理","items":["Attention Is All You Need"]}\`
+   8. 待整理的原文全放进一个主题：\`{"action":"move","from_topic":"待整理","topic":"大模型评测"}\`
    9. 合并主题（原文和总结、概念、实体一起搬）：\`{"action":"move","from_topic":"美债","topic":"宏观","with_pages":true}\``,
     rules: `**move 的结果**：逐条执行，允许部分失败、不整批回滚。返回每条一行：输入、结果、标题、短 ID、现在在哪个主题；超过 30 行时只列前 30 行和全部失败行，成功、失败计数见 \`summary\`。结果有五种：已导入 / 已存在（只改了归属）/ 转写中 / 后台处理中 / 失败（附原因）。链接已经导过的不会重复导，会认出旧的那份只改归属。视频、播客返回「转写中」时告诉用户稍后用 \`browse_topics\` 看结果，不要原地等。
 
@@ -557,7 +557,7 @@ export const TOOLS: McpToolDef[] = [
           type: 'string',
           description:
             'rename / move 必传，set_status / delete 只改一个时用：目标主题名，只给一个。直接填用户说的名字，模糊匹配，不命中会返回候选。'
-            + 'move 时传「未归类」= 把原文移出主题（总结不能挪到未归类）',
+            + 'move 时传「待整理」= 把原文移出主题、先放着（总结不能挪到「待整理」）',
         },
         topics: {
           type: 'array',
@@ -599,11 +599,11 @@ export const TOOLS: McpToolDef[] = [
         },
         from_topic: {
           type: 'string',
-          description: 'move 用，可选：把这个主题（或「未归类」）名下的全部原文一次挪到 topic；可与 items 并用。不能与 topic 相同',
+          description: 'move 用，可选：把这个主题（或「待整理」）名下的全部原文一次挪到 topic；可与 items 并用。不能与 topic 相同',
         },
         with_pages: {
           type: 'boolean',
-          description: 'move 配 from_topic 用，默认 false：true = 连同它的总结 / 概念 / 实体一起挪（合并主题）；目标不能是「未归类」',
+          description: 'move 配 from_topic 用，默认 false：true = 连同它的总结 / 概念 / 实体一起挪（合并主题）；目标不能是「待整理」',
         },
       },
       required: ['action'],
@@ -1158,14 +1158,14 @@ export const TOOLS_EN: McpToolDef[] = [
     summary: `This tool looks at Topic content: a Topic's properties, reading a specific Source or page, a node's map relations, and searching within Topics. It only reads. Creating and editing pages belongs to \`edit_page\`; managing Topics (create, change, delete) belongs to \`manage_topics\`; subscription content belongs to \`check_feeds\`; what the user has open in the app right now belongs to \`get_app_context\`.
 
 1. A Topic contains materials (Sources) and pages.
-   1. Sources include web pages, EPUB, PDF, video and other formats; each Source belongs to exactly one Topic, and other Topics can only cite it. Sources not in any Topic are Unsorted.
+   1. Sources include web pages, EPUB, PDF, video and other formats; each Source belongs to exactly one Topic, and other Topics can only cite it. Sources imported without a Topic live in the fixed Topic "待整理" (To sort), which can't be deleted or renamed; no Source is outside every Topic.
    2. Pages are summaries, concept pages, entity pages and excerpts.
    3. \`kind\` takes six **fixed Chinese values**: \`"主题"\` (Topic) / \`"原文"\` (Source) / \`"总结"\` (summary) / \`"概念"\` (concept) / \`"实体"\` (entity) / \`"摘录"\` (excerpts). Pass them exactly as written; results may show the English names, and the English names are also accepted.
 2. \`action\` is required — one of four.
    1. \`list\` answers "which ones are there". What you pass decides what is listed:
       1. With nothing passed, all Topics are listed, grouped by research status (In progress, To research, Done for now), each with its intro, number of Sources and pages, and last update. Pass \`status\` for one status only — the fixed Chinese values \`"待研究"\` (To research) / \`"研究中"\` (In progress) / \`"阶段完成"\` (Done for now). With more than 30 Topics only a grouped overview comes back (\`mode: "summary"\`, Topic names only per group); pass \`status\` for one group's details, or \`topic\` for one Topic.
       2. With \`topic=X\`, Topic X in detail: research status, intro, last update, and the Sources, summaries, concepts, entities and excerpts it contains. Add \`kind\` to list only one kind inside the Topic, with the actual titles. With more than 30 Sources they are compacted to title, short ID and type only (\`sources_mode: "compact"\`); with more than 100 only the first 100 and the total are given — page through the rest with \`kind="原文"\` plus \`topic\` and \`offset\`, or use \`search\`.
-      3. With \`topic="未归类"\` (Unsorted — a literal value), the Sources not in any Topic, with their names.
+      3. With \`topic="待整理"\` (To sort), the Sources not yet sorted into a real Topic, with their names.
       4. With only \`kind\`, everything of that kind in the whole library, each with its Topic. With more than 100 items they are not listed flat: a grouped overview by Topic comes back (\`mode: "summary"\`: count and newest few titles per group); expand one group by passing \`topic\` as in the call given in \`expand\`.
       5. Listing by kind (with \`kind\`) gives 100 per page; if not finished there is a \`next_offset\` — pass it back unchanged as \`offset\` to continue.
    2. \`search\` answers "where is it, is there any"; \`query\` is required.
@@ -1207,7 +1207,7 @@ export const TOOLS_EN: McpToolDef[] = [
         topic: {
           type: 'string',
           description:
-            'list: everything inside this Topic (fuzzy-matched; the literal value "未归类" = Sources not yet in any Topic), with kind only that kind; '
+            'list: everything inside this Topic (fuzzy-matched; "待整理" = Sources not yet sorted into a real Topic), with kind only that kind; '
             + 'search / read: limit the scope to this Topic. Not used by map',
         },
         kind: {
@@ -1292,15 +1292,15 @@ export const TOOLS_EN: McpToolDef[] = [
       2. Map what the user says onto one of the three: finished research, done, completed, archive → "阶段完成"; start researching, reading it now, activate → "研究中"; put it aside, look later → "待研究". If it maps, change it directly; ask only when it doesn't.
    4. \`delete\` deletes Topics or Sources: for Topics pass \`topic\` (one) or \`topics\` (several, all in one call); for Sources pass \`items\`. Both can go in one call.
       1. When the user says delete, just delete — no confirmation.
-      2. The Topic itself and the summaries, concepts and entities that belong only to it are deleted. The Sources in it are not deleted; they all go back to Unsorted; excerpts attached to Sources go with their Source and are untouched. Links in other pages pointing to this Topic stop working.
-      3. The result reports the impact: how many summaries were deleted, how many Sources went back to Unsorted, and the references that disappeared. When deleting several, each gets its own result — tell the user about each.
+      2. The Topic itself and the summaries, concepts and entities that belong only to it are deleted. The Sources in it are not deleted; they all move to "待整理" (To sort), which itself can't be deleted; excerpts attached to Sources go with their Source and are untouched. Links in other pages pointing to this Topic stop working.
+      3. The result reports the impact: how many summaries were deleted, how many Sources moved to "待整理", and the references that disappeared. When deleting several, each gets its own result — tell the user about each.
       4. Deleting Sources: each entry in \`items\` is a Source's exact title, short ID (starting with b_) or link. A title is deleted only on an exact match (case-insensitive); a merely close one is not deleted — the result lists candidates with their short IDs; confirm with the user, then pass the exact title or short ID. A deleted Source cannot be restored (unlike pages, it has no commit history); it is removed from its Topic, and the summaries and excerpts attached to it are not deleted and stay in the wiki. Summaries, concepts and entities are not Sources — delete them with \`edit_page\`. The result gives one row per Source: which one was deleted, which Topic it was in, and how many attached pages were kept — tell the user about each.
    5. \`move\` manages the Sources, summaries, concept and entity pages in a Topic; \`topic\` and \`items\` are required. It is also the only way to save anything: subscription items, web links and local files all go into a Topic through it.
       1. A Source or a summary belongs to only one Topic. move really moves: putting it into a new Topic takes it out of the old one automatically. If another Topic wants to use it, cite it in the body — citing doesn't count as belonging.
-      2. To take a Source out of its Topic without naming a new one, pass \`topic\` as "未归类" (Unsorted — the literal value). A summary always belongs to some Topic and can't be moved to Unsorted; if it's no longer wanted, delete it with \`edit_page\`.
+      2. Every imported or moved Source needs a Topic: use the one the user named; otherwise pick the most relevant Topic, or "待整理" when unsure, and tell the user where it went. To take a Source out of its Topic without naming a new one, pass \`topic\` as "待整理". A summary always belongs to a real Topic and can't be moved to "待整理"; if it's no longer wanted, delete it with \`edit_page\`.
       3. A target Topic that doesn't exist is not created automatically; the result gives similar candidates. Once the user confirms they want a new one, call again with \`new_topic: true\` and \`intro\`.
       4. To add a subscription item to a Topic, get its short ID from \`check_feeds\` first, then pass it in \`items\`.
-      5. Move a whole Topic at once: pass \`from_topic\` (a Topic name or "未归类") instead of listing \`items\` one by one, and every Source in it moves to \`topic\`. "Move all of A's Sources to B" and "put everything Unsorted into X" are each one call — don't list first and pass them one at a time. Add \`with_pages: true\` to move its summaries, concepts and entities too, which merges the Topics; the target can't be "未归类" then. \`from_topic\` can be combined with \`items\`. The \`from_topic\` Topic itself is not deleted; the result says whether it is empty — use \`delete\` to remove it.
+      5. Move a whole Topic at once: pass \`from_topic\` (a Topic name, or "待整理") instead of listing \`items\` one by one, and every Source in it moves to \`topic\`. "Move all of A's Sources to B" and "put everything in 待整理 into X" are each one call — don't list first and pass them one at a time. Add \`with_pages: true\` to move its summaries, concepts and entities too, which merges the Topics; the target can't be "待整理" then. \`from_topic\` can be combined with \`items\`. The \`from_topic\` Topic itself is not deleted; the result says whether it is empty — use \`delete\` to remove it.
 3. Examples:
    1. Create a Topic and put two items in: \`{"action":"create","name":"大模型评测","intro":"研究怎么评估大模型的能力和可靠性。","items":["Attention Is All You Need","b_9c1d"]}\`
    2. Rename: \`{"action":"rename","topic":"大模型评测","new_name":"LLM 评测"}\`
@@ -1308,8 +1308,8 @@ export const TOOLS_EN: McpToolDef[] = [
    4. Delete several: \`{"action":"delete","topics":["大模型评测","美债"]}\`; delete a Source: \`{"action":"delete","items":["b_6bc11e"]}\`
    5. Create several: \`{"action":"create","new_topics":[{"name":"大模型评测","intro":"研究怎么评估大模型。"},{"name":"美债","intro":"弄清美债收益率由什么决定。"}]}\`
    6. Move a summary to another Topic: \`{"action":"move","topic":"LLM 评测","items":["评测方法对比"]}\`
-   7. Take a Source out of its Topic: \`{"action":"move","topic":"未归类","items":["Attention Is All You Need"]}\`
-   8. Put every Unsorted Source into a Topic: \`{"action":"move","from_topic":"未归类","topic":"大模型评测"}\`
+   7. Take a Source out of its Topic: \`{"action":"move","topic":"待整理","items":["Attention Is All You Need"]}\`
+   8. Put every Source in 待整理 into a Topic: \`{"action":"move","from_topic":"待整理","topic":"大模型评测"}\`
    9. Merge Topics (Sources plus summaries, concepts and entities): \`{"action":"move","from_topic":"美债","topic":"宏观","with_pages":true}\``,
     rules: `**move results**: items are processed one by one; partial failure is allowed and nothing is rolled back. The result has one line per item: input, outcome, title, short ID, which Topic it is in now; beyond 30 lines only the first 30 plus every failed line are listed, and \`summary\` gives the success / failure counts. There are five outcomes: imported / already existed (only its Topic changed) / transcribing / processing in the background / failed (with the reason). A link imported before is not imported again: the existing copy is recognized and only its Topic changes. When a video or podcast comes back as transcribing, tell the user to check the result later with \`browse_topics\`; don't wait in place.
 
@@ -1336,7 +1336,7 @@ export const TOOLS_EN: McpToolDef[] = [
           type: 'string',
           description:
             'Required for rename / move; for set_status / delete when changing just one: the target Topic name, only one. Pass the name the user said; fuzzy-matched, returns candidates when nothing matches. '
-            + 'For move, "未归类" (Unsorted — the literal value) takes Sources out of their Topic (summaries can\'t be moved to Unsorted)',
+            + 'For move, "待整理" takes Sources out of their Topic and parks them there (summaries can\'t be moved to 待整理)',
         },
         topics: {
           type: 'array',
@@ -1378,11 +1378,11 @@ export const TOOLS_EN: McpToolDef[] = [
         },
         from_topic: {
           type: 'string',
-          description: 'For move, optional: move every Source in this Topic (or "未归类") to topic at once; can be combined with items. Must differ from topic',
+          description: 'For move, optional: move every Source in this Topic (or "待整理") to topic at once; can be combined with items. Must differ from topic',
         },
         with_pages: {
           type: 'boolean',
-          description: 'For move with from_topic, default false: true = also move its summaries / concepts / entities (merge Topics); the target can\'t be "未归类"',
+          description: 'For move with from_topic, default false: true = also move its summaries / concepts / entities (merge Topics); the target can\'t be "待整理"',
         },
       },
       required: ['action'],

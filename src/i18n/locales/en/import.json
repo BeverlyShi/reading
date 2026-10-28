@@ -9,7 +9,7 @@
       "url": "Paste link"
     },
     "scannedPdf": "This PDF is a scan with no text layer, so its text can't be extracted. It was imported anyway.",
-    "linkTopicFailed": "Imported to Unsorted, but couldn't link it to the current topic. Try again later.",
+    "linkTopicFailed": "Imported to To sort, but couldn't link it to the current topic. Try again later.",
     "listSeparator": ", ",
     "unsupportedFormat": "Unsupported format ({{exts}}). Supported: epub/pdf/txt and mp4/mov/m4a/mp3/wav.",
     "importedFiles_one": "Imported {{count}} file",
@@ -103,7 +103,7 @@
     "importedDaysAgo_one": "Imported {{count}} day ago",
     "importedDaysAgo_other": "Imported {{count}} days ago",
     "done": {
-      "imported": "“{{title}}” imported to Unsorted",
+      "imported": "“{{title}}” imported to To sort",
       "transcribing": "“{{title}}” imported. Transcribing…",
       "duplicate": "“{{title}}” is already in your library",
       "failed": "“{{title}}” failed to import: {{reason}}",

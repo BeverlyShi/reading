@@ -809,7 +809,7 @@ describe('manage_topics · 英文界面', () => {
     expect(result.results[1]).toMatchObject({ status: 'failed' });
     expect(result.results[1].reason).toMatch(/cannot be moved to Unsorted/);
     expect(result.summary).toBe('1 of 2 succeeded, 1 failed; these are now in Unsorted.');
-    expect(result.note).toMatch(/in Unsorted/);
+    expect(result.note).toMatch(/parked in "待整理"/);
   });
 
   it('挪进主题：summary 报这个主题现在有几份原文', async () => {
