@@ -1139,7 +1139,7 @@ describe('引用主题的线', () => {
     const region = () => document.querySelector(`[data-topic-region="${topic}"]`)!;
     const line = () => document.querySelector(`[data-topic-link="${topic}"]`)!;
     // 入口本页是概念（主题成员），它没有引用主题的边：区域只有发丝描边，跨区域的引用线默认几乎不见
-    expect(region().style.stroke).toBe('var(--border)');
+    expect((region() as SVGElement).style.stroke).toBe('var(--border)');
     expect(line()).toHaveAttribute('data-cross', 'true');
     expect(Number(line().getAttribute('opacity'))).toBeLessThan(0.2);
     fireEvent.click(document.querySelector(`[data-node="${entity}"]`)!);
@@ -1150,7 +1150,7 @@ describe('引用主题的线', () => {
     expect(line()).toHaveAttribute('stroke', '#262626');
     expect(line()).toHaveAttribute('opacity', '1');
     fireEvent.pointerEnter(document.querySelector(`[data-node="${source}"]`)!);
-    expect(region().style.stroke).toBe('var(--border)');
+    expect((region() as SVGElement).style.stroke).toBe('var(--border)');
     fireEvent.pointerLeave(document.querySelector(`[data-node="${source}"]`)!);
     expect(region()).toHaveStyle({ stroke: '#262626' });
   });
