@@ -81,7 +81,7 @@
   "home": {
     "workspace": "工作台",
     "overview": "概览",
-    "unclassifiedTitle": "「待整理」里有资料",
+    "unclassifiedTitle": "有资料待整理",
     "unclassifiedHint": "没指定主题导入的资料都在这里，去放进合适的主题",
     "digestNeedsRoot": "每日速递存在知识库目录里，先选好目录。",
     "rail": "待办与最近"

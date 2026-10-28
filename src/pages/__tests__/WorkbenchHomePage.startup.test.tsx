@@ -43,7 +43,7 @@ vi.mock('@/stores/bookStore', () => ({
 /** App 里挂着的那一份：待办跟着 wiki 根加载 */
 function Harness() {
   useTodoAutoComplete();
-  return <WorkbenchHomePage onOpenPage={vi.fn()} onOpenBook={vi.fn()} onOpenTopic={vi.fn()} onShowFeedDay={vi.fn()} />;
+  return <WorkbenchHomePage onOpenPage={vi.fn()} onOpenBook={vi.fn()} onOpenTopic={vi.fn()} onOpenTriage={vi.fn()} onShowFeedDay={vi.fn()} />;
 }
 
 beforeEach(() => {

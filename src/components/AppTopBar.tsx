@@ -9,7 +9,7 @@
  *
  * 原文阅读壳（窄屏，见 ReaderFocusPage）的形状与主题页一致：普通态「主题 / 主题名」（书名在标签上；
  * 窄屏没有标签，书名接在面包屑末尾），专注态「主题 / 主题名 / 书名 ⤢ Esc 退出」，⤢ 是按下态，点了退出专注。
- * 第二段是从哪个主题页进来的那个（导航状态里的 from），否则取这本书所在的主题（每份资料都有主题，没有的在「待整理」）。
+ * 第二段是从哪个主题页进来的那个（导航状态里的 from），否则取这本书所在的主题；还没放进主题的是「待整理」（点它回待整理列表）。
  */
 
 import { useCallback, useMemo } from 'react';
@@ -32,6 +32,7 @@ export function AppTopBar({
   onBack,
   onOpenTopicsHome,
   onOpenTopic,
+  onOpenTriage,
 }: {
   /** 停在哪一屏：资料列表或阅读 */
   scene: 'library' | 'reader';
@@ -45,6 +46,8 @@ export function AppTopBar({
   onOpenTopicsHome: () => void;
   /** 面包屑第二段是主题时：回那个主题页 */
   onOpenTopic?: (rel: string) => void;
+  /** 面包屑第二段是「待整理」时：回待整理列表 */
+  onOpenTriage?: () => void;
 }) {
   const { t } = useTranslation('app');
   const book = useBookStore(s => (bookId ? s.books.find(b => b.id === bookId) : undefined));
@@ -59,18 +62,20 @@ export function AppTopBar({
   const items = useMemo<BreadcrumbItem[]>(() => {
     if (scene === 'reader') {
       const topic = topicOf(from) ?? (bookId ? buildBookTopicIndex(index).get(bookId)?.[0] : undefined);
-      // 第二段是主题的名字（索引里没有这一页就退回文件名）；索引还没跟上、一时找不到主题就只留第一段
-      const head: BreadcrumbItem[] = [{ label: t('topBar.topics'), onClick: onOpenTopicsHome }];
-      if (topic) {
-        head.push({
-          label: truncateTitle(index.byRel.get(topic)?.title ?? (topic.split('/').pop() ?? '').replace(/\.md$/i, ''), 16),
-          onClick: onOpenTopic ? () => onOpenTopic(topic) : undefined,
-        });
-      }
+      // 第二段是主题的名字（索引里没有这一页就退回文件名）；还没放进主题就是「待整理」
+      const head: BreadcrumbItem[] = [
+        { label: t('topBar.topics'), onClick: onOpenTopicsHome },
+        topic
+          ? {
+            label: truncateTitle(index.byRel.get(topic)?.title ?? (topic.split('/').pop() ?? '').replace(/\.md$/i, ''), 16),
+            onClick: onOpenTopic ? () => onOpenTopic(topic) : undefined,
+          }
+          : { label: t('topBar.triage'), onClick: onOpenTriage },
+      ];
       return showTitle ? [...head, { label: book?.title ?? t('topBar.reading') }] : head;
     }
     return [{ label: t('topBar.sources') }];
-  }, [t, scene, book?.title, bookId, from, index, showTitle, onOpenTopicsHome, onOpenTopic]);
+  }, [t, scene, book?.title, bookId, from, index, showTitle, onOpenTopicsHome, onOpenTopic, onOpenTriage]);
 
   const slotRef = useCallback((el: HTMLDivElement | null) => { setActionsSlot(el); }, [setActionsSlot]);
 

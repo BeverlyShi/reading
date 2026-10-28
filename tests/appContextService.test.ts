@@ -60,7 +60,7 @@ describe('buildAppContext · 屏 → view', () => {
     [{ page: 'tab', tab: 'home' }, 'home'],
     [{ page: 'tab', tab: 'questions' }, 'other'],
     [{ page: 'tab', tab: 'feeds' }, 'feeds'],
-    [{ page: 'materials' }, 'materials'],
+    [{ page: 'triage' }, 'materials'],
   ] as Array<[PublishedView, string]>)('%o → %s', (view, expected) => {
     expect(buildAppContext(input(view))).toEqual({
       app_running: true,
@@ -84,7 +84,7 @@ describe('buildAppContext · 屏 → view', () => {
   });
 
   it('阅读壳：书库里查不到这本书就省略 book；从资料列表进来没有主题', () => {
-    const result = buildAppContext(input({ page: 'reader', bookId: 'gone', from: 'materials' }));
+    const result = buildAppContext(input({ page: 'reader', bookId: 'gone', from: 'triage' }));
     expect(result.view).toBe('reader');
     expect(result).not.toHaveProperty('book');
     expect(result).not.toHaveProperty('topic');

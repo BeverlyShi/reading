@@ -66,15 +66,16 @@ const handlers = {
   openFeeds: vi.fn(),
   openTopicsHome: vi.fn(),
   openTopic: vi.fn(),
+  openTriage: vi.fn(),
   newTopic: vi.fn(),
   openSettings: vi.fn(),
 };
 
 function renderSidebar({
-  activeTab = 'home', open = true, topicsHomeActive = false,
+  activeTab = 'home', open = true, topicsHomeActive = false, triageActive = false,
   currentRel = null,
 }: {
-  activeTab?: TabKey; open?: boolean; topicsHomeActive?: boolean;
+  activeTab?: TabKey; open?: boolean; topicsHomeActive?: boolean; triageActive?: boolean;
   currentRel?: string | null;
 } = {}) {
   return render(
@@ -82,11 +83,13 @@ function renderSidebar({
       <AppSidebar
         activeTab={activeTab}
         topicsHomeActive={topicsHomeActive}
+        triageActive={triageActive}
         currentRel={currentRel}
         onOpenOverview={handlers.openOverview}
         onOpenFeeds={handlers.openFeeds}
         onOpenTopicsHome={handlers.openTopicsHome}
         onOpenTopic={handlers.openTopic}
+        onOpenTriage={handlers.openTriage}
         onNewTopic={handlers.newTopic}
         onOpenSettings={handlers.openSettings}
       />
@@ -96,7 +99,6 @@ function renderSidebar({
 
 const mainButton = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
 const inboxButton = () => screen.queryByRole('button', { name: /^待整理/ });
-const TRIAGE = rel('待整理');
 const pinButton = (title: string) => screen.getByRole('button', { name: title });
 const pinRow = (title: string) => document.querySelector<HTMLElement>(`[data-pin="${rel(title)}"]`)!;
 const pinSection = () => screen.getByTestId('pinned-section');
@@ -167,40 +169,40 @@ describe('「置顶主题」一节', () => {
     expect(handlers.newTopic).toHaveBeenCalledOnce();
   });
 
-  it('「待整理」里有资料才出这一行，排在置顶主题前面，点了进那个主题；固定列表里不重复出现', () => {
+  it('有没放进任何主题的资料才出「待整理」，排在置顶主题前面，点了进待整理列表', () => {
     state.books = [book('in-topic', 1), book('loose', 1)];
-    setTopics([topic('甲', ['in-topic']), topic('乙'), topic('待整理', ['loose'])]);
-    useTopicPinsStore.setState({ pins: { '/wiki': [rel('乙'), TRIAGE] } });
+    useTopicPinsStore.setState({ pins: { '/wiki': [rel('乙')] } });
     renderSidebar();
 
     const list = screen.getByTestId('pinned-topic-list');
     expect(list.firstElementChild).toBe(inboxButton());
-    expect(screen.getAllByRole('button', { name: /^待整理/ })).toHaveLength(1);
     expect(screen.queryByRole('img', { name: '待整理里有没看过的资料' })).not.toBeInTheDocument();
     fireEvent.click(inboxButton()!);
-    expect(handlers.openTopic).toHaveBeenCalledWith(TRIAGE);
+    expect(handlers.openTriage).toHaveBeenCalledOnce();
   });
 
-  it('「待整理」空着或还没有时没有这一行', () => {
+  it('资料都在主题里时没有「待整理」', () => {
     state.books = [book('in-topic', null)];
-    const { unmount } = renderSidebar();
-    expect(inboxButton()).not.toBeInTheDocument();
-    unmount();
-    setTopics([topic('甲', ['in-topic']), topic('待整理')]);
     renderSidebar();
     expect(inboxButton()).not.toBeInTheDocument();
   });
 
-  it('「待整理」里有没打开过的资料时亮红点；索引对不上当前根时不出这一行', () => {
+  it('待整理里有没打开过的资料时亮红点；书库或索引没就绪时不出这一行，重建索引期间照常显示', () => {
     state.books = [book('loose', null)];
-    setTopics([topic('甲'), topic('待整理', ['loose'])]);
     const { unmount } = renderSidebar();
     expect(screen.getByRole('img', { name: '待整理里有没看过的资料' })).toBeInTheDocument();
     unmount();
 
-    state.indexedRoot = '/other';
-    renderSidebar();
+    state.booksLoaded = false;
+    const second = renderSidebar();
     expect(inboxButton()).not.toBeInTheDocument();
+    second.unmount();
+
+    // 已建过的索引在重建期间沿用：这一行不消失，下面的置顶主题不跟着跳
+    state.booksLoaded = true;
+    state.loading = true;
+    renderSidebar();
+    expect(inboxButton()).toBeInTheDocument();
   });
 });
 
@@ -332,10 +334,9 @@ describe('高亮', () => {
     expect(pinButton('甲')).toHaveAttribute('aria-current', 'page');
   });
 
-  it('停在「待整理」上亮那一行，不亮「主题」', () => {
+  it('停在待整理列表上亮「待整理」，不亮「概览」', () => {
     state.books = [book('loose', 1)];
-    setTopics([topic('甲'), topic('待整理', ['loose'])]);
-    renderSidebar({ activeTab: 'questions', currentRel: TRIAGE });
+    renderSidebar({ activeTab: 'home', triageActive: true });
     expect(current()).toHaveLength(1);
     expect(inboxButton()).toHaveAttribute('aria-current', 'page');
   });

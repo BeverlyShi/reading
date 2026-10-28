@@ -493,7 +493,7 @@ describe('地图视图', () => {
     expect(map).toHaveAttribute('data-embedded', 'true');
     expect(screen.queryByRole('region', { name: '全部主题' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '地图里的书' }));
-    expect(handlers.onOpenBook).toHaveBeenCalledWith('b1', 'materials');
+    expect(handlers.onOpenBook).toHaveBeenCalledWith('b1');
 
     fireEvent.click(screen.getByRole('button', { name: '地图' }));
     expect(screen.queryByTestId('knowledge-map')).toBeNull();

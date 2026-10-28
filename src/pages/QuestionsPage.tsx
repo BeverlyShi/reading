@@ -42,7 +42,6 @@ import {
   exclusiveBookIdsForTopics, exclusiveTopicOutputs, topicMaterialBookIds,
   unclassifiedBooks,
 } from '@/services/topics/topicStats';
-import { isTriageTopic } from '@/services/topics/triageTopic';
 import { matchesMaterialQuery } from '@/services/library/materialsFilter';
 import {
   legacyGroups, legacyGroupTitle, migrateLegacyGroups, readLegacyGroupsMark, writeLegacyGroupsMark,
@@ -62,7 +61,6 @@ import { compareTopics, type TopicsFilter } from '@/services/topics/topicsDispla
 import { LegacyGroupsBanner } from '@/components/topics/LegacyGroupsBanner';
 import { DeleteTopicDialog, MigrateGroupsDialog, NewTopicDialog } from '@/components/topics/TopicDialogs';
 import { flashElement, truncateTitle } from '@/components/topics/topicVisuals';
-import type { ReaderFrom } from '@/types/navigation';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
 
@@ -75,8 +73,8 @@ const ZONE_HEAD = 'mb-3.5 flex min-h-9 items-center gap-2';
 
 export function QuestionsPage({ onOpenPage, onOpenBook }: {
   onOpenPage: (rel: string) => void;
-  /** 进整屏阅读（地图里点书）；from 给面包屑用 */
-  onOpenBook: (bookId: string, from: ReaderFrom) => void;
+  /** 进整屏阅读（地图里点书）：落到这本书所在的主题 */
+  onOpenBook: (bookId: string) => void;
 }) {
   const { t } = useTranslation('topics');
   const { root } = useWikiTree();
@@ -284,7 +282,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
   // ── 删除：主题文件 + 归属它的文档（可一次删多个）。删之前把原文读下来，读全了才给撤销 ──
   const deleteTarget = useMemo(() => {
     if (!deleting.length) return null;
-    // 单一归属：这批主题的资料全部移到「待整理」（见 triageTopic），文档只删页头归属它们的（正文里只是引用的不删不计）
+    // 单一归属：这批主题的资料全部回到「待整理」（没有主题的资料列表），文档只删页头归属它们的（正文里只是引用的不删不计）
     const outputs = new Set<string>();
     const materials = new Set<string>();
     for (const page of deleting) {
@@ -463,12 +461,9 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
   const q = query.trim().toLowerCase();
   const visible = useMemo(() => entries
     // i18n-exception: 缺省状态是落盘的 frontmatter 值
-    // 「待整理」里有资料时不受状态筛选限制：它是收件箱，不该因为筛着「研究中」就看不见
-    .filter(entry => prefs.filter === 'all' || (entry.page.status ?? '未解答') === prefs.filter
-      || (isTriageTopic(entry.page.rel) && entry.materials.length > 0))
+    .filter(entry => prefs.filter === 'all' || (entry.page.status ?? '未解答') === prefs.filter)
     .filter(entry => !q || entry.page.title.toLowerCase().includes(q) || entry.materials.some(book => matchesMaterialQuery(book, q)))
-    // 固定主题「待整理」永远排第一
-    .sort((a, b) => Number(isTriageTopic(b.page.rel)) - Number(isTriageTopic(a.page.rel)) || compareTopics(prefs.sort)(a.page, b.page)),
+    .sort((a, b) => compareTopics(prefs.sort)(a.page, b.page)),
   [entries, q, prefs.filter, prefs.sort]);
 
   const setFilter = useCallback((filter: TopicsFilter) => {
@@ -557,7 +552,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
                   container={mapContainer}
                   onClose={() => {}}
                   onOpenPage={onOpenPage}
-                  onOpenBook={id => onOpenBook(id, 'materials')}
+                  onOpenBook={id => onOpenBook(id)}
                 />
               )}
             </div>
@@ -583,7 +578,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
         <TopicsSelectionBar
           onClear={clearSelection}
           onSetStatus={status => { clearSelection(); void handleSetStatusMany(selectedPages, status); }}
-          onDelete={() => setDeleting(selectedPages.filter(page => !isTriageTopic(page.rel)))}
+          onDelete={() => setDeleting(selectedPages)}
         />
       )}
 

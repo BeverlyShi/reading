@@ -4,6 +4,7 @@ import './App.css';
 import { ReaderFocusPage } from './pages/ReaderFocusPage';
 import { WikiPage } from './pages/WikiPage';
 import { QuestionsPage } from './pages/QuestionsPage';
+import { TriagePage } from './pages/TriagePage';
 import { WorkbenchHomePage } from './pages/WorkbenchHomePage';
 import { InboxPage } from './pages/InboxPage';
 import { OutputDocPage } from './pages/OutputDocPage';
@@ -13,7 +14,6 @@ import { useTodoAutoComplete } from './hooks/useTodoAutoComplete';
 import { useSourcePageMigration } from './hooks/useSourcePageMigration';
 import { useKnowledgeTopicMigration } from './hooks/useKnowledgeTopicMigration';
 import { useRelationsMigration } from './hooks/useRelationsMigration';
-import { useTriageReconcile } from './hooks/useTriageReconcile';
 import { useBookStore } from './stores/bookStore';
 import { useInboxStore, type FeedView } from './stores/inboxStore';
 import { useTopicsHomeRequestStore } from './stores/topicsHomeRequestStore';
@@ -53,7 +53,8 @@ import { topicOf, type ReaderFrom } from '@/types/navigation';
 import { syncUiLanguageFromDb } from '@/i18n';
 
 // 左侧主导航（概览 / 订阅 / 主题），wiki 页面可从主题和原文阅读器打开。
-// 三个 tab 视图：概览（home）、主题首页（questions）、订阅（feeds）。资料都在主题里（没主题的收进固定主题「待整理」），没有跨主题的资料表。
+// 三个 tab 视图：概览（home）、主题首页（questions）、订阅（feeds）。没有跨主题的资料表：资料都该在主题里，
+// 还没放进主题的在「待整理」列表（侧栏「待整理」与概览的提醒进），一条条放进主题处理掉。
 // 订阅的两个下级屏仍是独立的 view（见下）。
 // 详情页（原文阅读壳 / wiki 页 / 输出文档）同样走导航栈，返回回来时那一屏。
 type AppView =
@@ -64,6 +65,8 @@ type AppView =
   // from = 从哪个资料列表、或哪个主题页进来（面包屑第二段与返回都用它），缺省按这本书归没归主题兜底。
   // locate = 一次性的待跳转位置（wiki 正文里点书角标带过来的 `?pos=`），阅读器跳完就把它从这一屏抹掉。
   | { page: 'reader'; bookId: string; from?: ReaderFrom; locate?: string }
+  // 待整理：还没放进主题的资料列表（见 TriagePage）
+  | { page: 'triage' }
   // 订阅条目：临时 Book 喂 ArticleReader，条目本身不在库里（见 FeedItemReaderPane）。
   | { page: 'feedItem'; itemId: string }
   // wiki 区域 · 批1：自选磁盘目录里的一页 markdown（rel = 相对 wiki 根的路径）。
@@ -159,8 +162,6 @@ function App() {
   useKnowledgeTopicMigration();
   // 页头去掉页面关系：parent 换成 topic、其余非空关系搬进正文末尾一行，整批提交一次（见 useRelationsMigration）
   useRelationsMigration();
-  // 没有主题的资料收进「待整理」（导入、订阅收进来、移出、删主题、MCP 都靠它兜底）
-  useTriageReconcile();
   const lastRelMoves = useWikiStore(s => s.lastRelMoves);
   const rewriteStack = stack.rewrite;
   useEffect(() => {
@@ -338,6 +339,11 @@ function App() {
   }, [nav, view, confirmLeave]);
 
 
+  // 侧栏「待整理」、概览的待整理提醒：进待整理列表（挂在概览下面）
+  const openTriage = useCallback(async () => {
+    await jumpFromHome('home', { page: 'triage' });
+  }, [jumpFromHome]);
+
   // 侧栏「置顶主题」旁的「+」：回主题首页并请它开新建主题弹窗
   const newTopicFromSidebar = useCallback(async () => {
     if (!await confirmLeave()) return;
@@ -439,11 +445,14 @@ function App() {
           <AppSidebar
             activeTab={activeTab}
             topicsHomeActive={view.page === 'tab' && view.tab === 'questions'}
+            // 从待整理列表进的阅读壳也算停在待整理上
+            triageActive={view.page === 'triage' || (view.page === 'reader' && view.from === 'triage')}
             currentRel={view.page === 'wiki' ? view.rel : view.page === 'reader' ? topicOf(view.from) : null}
             onOpenOverview={() => void resetToTab('home')}
             onOpenFeeds={() => void openFeedsFromSidebar({ kind: 'all' }, 'stream')}
             onOpenTopicsHome={() => void resetToTab('questions')}
             onOpenTopic={rel => void jumpFromHome('questions', { page: 'wiki', rel })}
+            onOpenTriage={() => void openTriage()}
             onNewTopic={() => void newTopicFromSidebar()}
             onOpenSettings={() => setApiSettingsOpen(true)}
           />
@@ -457,6 +466,7 @@ function App() {
                 onBack={backFromReader}
                 onOpenTopicsHome={() => void resetToTab('questions')}
                 onOpenTopic={rel => void jumpFromHome('questions', { page: 'wiki', rel })}
+                onOpenTriage={() => void openTriage()}
               />
             )}
             <div id="app-page-panel" className="flex-1 min-h-0 overflow-hidden">
@@ -465,14 +475,18 @@ function App() {
                   onOpenPage={rel => void openWikiPage(rel)}
                   onOpenBook={bookId => void openBookFromSidebar(bookId)}
                   onOpenTopic={rel => void jumpFromHome('home', { page: 'wiki', rel })}
+                  onOpenTriage={() => void openTriage()}
                   onShowFeedDay={date => void showFeedDay(date)}
                 />
               )}
               {view.page === 'tab' && view.tab === 'questions' && (
                 <QuestionsPage
                   onOpenPage={rel => void openWikiPage(rel)}
-                  onOpenBook={(bookId, from) => void openBookFromSidebar(bookId, from)}
+                  onOpenBook={bookId => void openBookFromSidebar(bookId)}
                 />
+              )}
+              {view.page === 'triage' && (
+                <TriagePage onOpenBook={bookId => void openBookFromSidebar(bookId, 'triage')} />
               )}
               {/* 条目正文是订阅那一屏的下一级（筛选器在全局侧栏的订阅子树里）。 */}
               {((view.page === 'tab' && view.tab === 'feeds') || view.page === 'feedItem') && (

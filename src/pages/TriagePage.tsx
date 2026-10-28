@@ -1,0 +1,274 @@
+/**
+ * TriagePage — 待整理：还没放进主题的资料，一张列表，一条条放进主题处理掉（侧栏「待整理」与概览的提醒进来）。
+ *
+ * 不是主题：没有主题首页、地图、研究状态，也不出现在主题列表里。每份资料都该放进一个主题，
+ * 主题外导入（订阅收进来、浏览器插件、粘贴链接）、移出主题、删主题剩下的资料先落在这里。
+ *
+ * 顶栏：「待整理」+ 搜索。表头：全选、标题、加入时间（点它切新旧）。行 = 勾选框（悬停或已在多选时才出）+ 类型色块 +
+ * 标题（未读蓝点）与来源 + 「放进主题」（选主题面板：搜索 / 输入新名回车新建）+ 日期 + 悬停动作（阅读 / ⋯）。
+ * 勾选后底部浮条：放进主题… / 删除。放进主题后那一行就从这里消失。
+ * 搜索与排序只活在页面 state 里（这一屏是侧栏一级入口，进阅读器再返回不需要保留）。
+ */
+
+import { useMemo, useState } from 'react';
+import { ArrowDown, ArrowUp, Hash, Plus, Search, Trash2, X } from 'lucide-react';
+import { useWikiStore } from '@/stores/wikiStore';
+import { useWikiIndexStore } from '@/stores/wikiIndexStore';
+import { useBookStore } from '@/stores/bookStore';
+import { useUnclassifiedBooks } from '@/hooks/useUnclassifiedBooks';
+import { formatMonthDayFromMs } from '@/services/wiki/pageView';
+import type { QuestionStatus } from '@/services/wiki/frontmatter';
+import { FORMAT_NAME, matchesMaterialQuery, sourceHost } from '@/services/library/materialsFilter';
+import type { Book } from '@/types/book';
+import { cn } from '@/lib/utils';
+import { Breadcrumb } from '@/components/Breadcrumb';
+import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { CheckBox } from '@/components/topics/AssignTopicsDialog';
+import { TopicPickerPanel, type TopicOption } from '@/components/topics/TopicPickerPanel';
+import { FormatTile } from '@/components/topics/topicVisuals';
+import { TranscriptStatusText } from '@/components/transcript/TranscriptStatus';
+import { DeleteMaterialDialog } from '@/components/materials/DeleteMaterialDialog';
+import { BTN_SM_GHOST, MaterialMenu } from '@/components/materials/MaterialActions';
+import { createTopicWithMaterials, moveMaterials } from '@/components/materials/moveMaterials';
+import { useTranslation } from 'react-i18next';
+import i18n from '@/i18n';
+
+/** 表头与行共用的列宽 */
+const COL_ASSIGN = 'w-[120px] shrink-0 max-[760px]:hidden';
+const COL_DATE = 'w-[76px] shrink-0';
+const COL_ACTS = 'w-[96px] shrink-0 max-[760px]:hidden';
+
+export function TriagePage({ onOpenBook }: {
+  /** 整屏阅读 */
+  onOpenBook: (bookId: string) => void;
+}) {
+  const { t } = useTranslation('materials');
+  const root = useWikiStore(s => s.root);
+  const index = useWikiIndexStore(s => s.index);
+  const allBooks = useBookStore(s => s.books);
+  /** 就绪前是空表：免得开机索引还没建好时整库都闪进来 */
+  const books = useUnclassifiedBooks();
+  const [query, setQuery] = useState('');
+  const [newestFirst, setNewestFirst] = useState(true);
+  const [picked, setPicked] = useState<string[]>([]);
+  /** 开着「放进主题」面板的那一行 */
+  const [pickerFor, setPickerFor] = useState<string | null>(null);
+  const [bulkPicker, setBulkPicker] = useState(false);
+  const [deleting, setDeleting] = useState<Book[] | null>(null);
+
+  const topicOptions = useMemo<TopicOption[]>(
+    () => [...index.byType.question]
+      .sort((a, b) => a.title.localeCompare(b.title, 'zh'))
+      .map(page => ({ rel: page.rel, title: page.title, status: page.status as QuestionStatus })),
+    [index],
+  );
+
+  const rows = useMemo(() => books
+    .filter(book => matchesMaterialQuery(book, query))
+    .sort((a, b) => (newestFirst ? b.createdAt - a.createdAt : a.createdAt - b.createdAt)),
+  [books, query, newestFirst]);
+
+  // 放进主题 / 删掉的资料不再算在选择里
+  const selected = useMemo(() => picked.filter(id => books.some(book => book.id === id)), [picked, books]);
+  const toggleSelect = (id: string) => setPicked(list => (list.includes(id) ? list.filter(x => x !== id) : [...list, id]));
+  const allOn = rows.length > 0 && rows.every(book => selected.includes(book.id));
+
+  const moveTo = (bookIds: string[], targetRel: string) => {
+    if (!root) return;
+    void moveMaterials(root, bookIds, targetRel).then(ok => { if (ok) setPicked([]); });
+  };
+  const createAndMove = (bookIds: string[], title: string) => {
+    if (!root) return;
+    void createTopicWithMaterials(root, title, bookIds).then(ok => { if (ok) setPicked([]); });
+  };
+
+  return (
+    <div className="relative flex h-full min-h-0 flex-col bg-background">
+      <div data-tauri-drag-region="deep" className="flex min-h-[54px] shrink-0 flex-wrap items-center gap-2 border-b border-border px-6 pt-1.5 pb-2">
+        <Breadcrumb items={[{ label: t('triage.title') }]} />
+        <span className="flex-1" />
+        <label className="flex h-7 w-[240px] items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-muted-foreground">
+          <Search aria-hidden="true" className="size-3" />
+          <input
+            value={query}
+            onChange={event => setQuery(event.target.value)}
+            placeholder={t('page.searchPlaceholder')}
+            aria-label={t('page.searchPlaceholder')}
+            className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
+          />
+        </label>
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-auto pb-[110px]">
+        <div role="table" aria-label={t('triage.title')}>
+          <div role="row" className="flex h-8 items-center gap-3 border-b border-border/70 px-6 text-[11px] text-muted-foreground">
+            <button
+              type="button"
+              role="checkbox"
+              aria-checked={allOn}
+              aria-label={t('page.selectAll')}
+              disabled={rows.length === 0}
+              onClick={() => setPicked(allOn ? [] : rows.map(book => book.id))}
+              className="flex shrink-0 cursor-pointer items-center disabled:cursor-default disabled:opacity-40"
+            >
+              <CheckBox on={allOn} />
+            </button>
+            <span role="columnheader" className="min-w-0 flex-1 pl-[36px]">{t('page.colTitle')}</span>
+            <span aria-hidden="true" className={COL_ASSIGN} />
+            <span role="columnheader" aria-sort={newestFirst ? 'descending' : 'ascending'} className={cn(COL_DATE, 'flex justify-end')}>
+              <button
+                type="button"
+                title={newestFirst ? t('page.sortNewestToggle') : t('page.sortOldestToggle')}
+                onClick={() => setNewestFirst(value => !value)}
+                className="flex h-[22px] items-center gap-1 rounded px-1 text-foreground/70 hover:bg-muted hover:text-foreground"
+              >
+                {t('page.sortByAdded')}
+                {newestFirst ? <ArrowDown className="size-2.5" /> : <ArrowUp className="size-2.5" />}
+              </button>
+            </span>
+            <span aria-hidden="true" className={COL_ACTS} />
+          </div>
+
+          {rows.length === 0 ? (
+            <div className="py-14 text-center text-xs text-muted-foreground">
+              {query.trim() && books.length > 0 ? t('page.noMatch') : t('triage.empty')}
+            </div>
+          ) : rows.map(book => {
+            const on = selected.includes(book.id);
+            return (
+              <div
+                key={book.id}
+                role="row"
+                data-material-row={book.id}
+                data-selected={on || undefined}
+                className={cn(
+                  'group flex h-10 items-center gap-3 border-b border-border/60 px-6',
+                  on ? 'bg-primary/6' : 'hover:bg-muted/40',
+                )}
+              >
+                <button
+                  type="button"
+                  role="checkbox"
+                  aria-checked={on}
+                  aria-label={t('page.selectItem', { title: book.title })}
+                  onClick={() => toggleSelect(book.id)}
+                  className={cn(
+                    'flex shrink-0 cursor-pointer items-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
+                    (on || selected.length > 0) && 'opacity-100',
+                  )}
+                >
+                  <CheckBox on={on} />
+                </button>
+                <FormatTile format={book.format} />
+                <div role="cell" className="flex min-w-0 flex-1 items-center gap-2">
+                  <button
+                    type="button"
+                    title={book.title}
+                    onClick={() => onOpenBook(book.id)}
+                    className="group/title flex min-w-0 cursor-pointer items-center gap-1.5 text-left text-[13px] font-semibold"
+                  >
+                    {book.firstOpenedAt == null && (
+                      <span role="img" aria-label={t('page.unread')} title={t('page.unread')} className="size-1.5 shrink-0 rounded-full bg-primary" />
+                    )}
+                    <span className="truncate group-hover/title:text-primary">{book.title}</span>
+                  </button>
+                  <span className="max-w-[220px] shrink-0 truncate text-xs text-muted-foreground">
+                    {sourceHost(book.sourceUrl) ?? FORMAT_NAME[book.format] ?? i18n.t('materials:source')}
+                  </span>
+                  <TranscriptStatusText book={book} className="shrink-0 text-xs text-muted-foreground" />
+                </div>
+                <div role="cell" className={cn(COL_ASSIGN, 'flex items-center justify-end')}>
+                  <DropdownMenu open={pickerFor === book.id} onOpenChange={open => setPickerFor(open ? book.id : null)}>
+                    <DropdownMenuTrigger
+                      aria-label={t('triage.assignNamed', { title: book.title })}
+                      className="flex h-[26px] items-center gap-1 rounded-md px-2 text-xs text-foreground/70 outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-muted"
+                    >
+                      <Plus className="size-2.5" />{t('page.assign')}
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-[260px]">
+                      {pickerFor === book.id && (
+                        <TopicPickerPanel
+                          topics={topicOptions}
+                          placeholder={t('page.pickerPlaceholder')}
+                          onPick={target => { setPickerFor(null); moveTo([book.id], target); }}
+                          onCreate={title => { setPickerFor(null); createAndMove([book.id], title); }}
+                        />
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
+                <div role="cell" className={cn(COL_DATE, 'text-right text-xs text-muted-foreground tabular-nums')}>
+                  {formatMonthDayFromMs(book.createdAt)}
+                </div>
+                <div
+                  className={cn(
+                    COL_ACTS,
+                    'flex justify-end gap-0.5 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 has-[[aria-expanded=true]]:opacity-100',
+                  )}
+                >
+                  <Button variant="ghost" className={BTN_SM_GHOST} onClick={() => onOpenBook(book.id)}>{t('page.read')}</Button>
+                  <MaterialMenu
+                    bookId={book.id}
+                    title={book.title}
+                    // 等「⋯」菜单关完再开选主题面板，免得焦点回到「⋯」上把新开的面板当成点外面关掉
+                    onAssign={() => { setTimeout(() => setPickerFor(book.id), 0); }}
+                    onDelete={() => setDeleting([book])}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {selected.length > 0 && (
+        <div
+          role="toolbar"
+          aria-label={t('page.bulkActions')}
+          className="absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-0.5 rounded-xl bg-foreground p-1 text-xs whitespace-nowrap text-background shadow-[0_12px_32px_rgba(0,0,0,.22)] animate-in fade-in-0 slide-in-from-bottom-2 duration-300 motion-reduce:animate-none"
+        >
+          <DropdownMenu open={bulkPicker} onOpenChange={setBulkPicker}>
+            <DropdownMenuTrigger className="flex h-7 items-center gap-1.5 rounded-md px-2.5 outline-hidden hover:bg-background/12 focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-background/12">
+              <Hash className="size-3" />{t('actions.assignTopic')}
+            </DropdownMenuTrigger>
+            <DropdownMenuContent side="top" align="start" sideOffset={8} className="w-[260px]">
+              {bulkPicker && (
+                <TopicPickerPanel
+                  topics={topicOptions}
+                  placeholder={t('page.pickerPlaceholder')}
+                  onPick={target => { setBulkPicker(false); moveTo(selected, target); }}
+                  onCreate={title => { setBulkPicker(false); createAndMove(selected, title); }}
+                />
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <span aria-hidden="true" className="mx-1 h-4 w-px bg-background/20" />
+          <button
+            type="button"
+            onClick={() => setDeleting(allBooks.filter(book => selected.includes(book.id)))}
+            className="flex h-7 items-center gap-1.5 rounded-md px-2.5 hover:bg-background/12"
+          >
+            <Trash2 className="size-3" />{t('page.delete')}
+          </button>
+          <button
+            type="button"
+            aria-label={t('page.clearSelection')}
+            title={t('page.clearSelection')}
+            onClick={() => setPicked([])}
+            className="flex size-7 items-center justify-center rounded-md hover:bg-background/12"
+          >
+            <X className="size-3" />
+          </button>
+        </div>
+      )}
+
+      <DeleteMaterialDialog
+        book={null}
+        books={deleting}
+        onOpenChange={open => { if (!open) setDeleting(null); }}
+        onDeleted={id => setPicked(list => list.filter(x => x !== id))}
+      />
+    </div>
+  );
+}

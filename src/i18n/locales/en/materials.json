@@ -52,6 +52,11 @@
     "copyId": "Copy ID",
     "delete": "Delete source"
   },
+  "triage": {
+    "title": "To sort",
+    "empty": "All sorted. Nothing waiting for a topic.",
+    "assignNamed": "Add “{{title}}” to a topic"
+  },
   "page": {
     "navLabel": "Sources navigation",
     "workspace": "Topics",

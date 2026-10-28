@@ -8,7 +8,7 @@
  */
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildWikiIndex, type WikiIndex, type WikiPage } from '@/services/wiki/wikiIndex';
+import { buildWikiIndex, type WikiIndex } from '@/services/wiki/wikiIndex';
 import type { PageReviewState } from '@/services/wiki/reviewEngine';
 import { recordRecent, type RecentEntry } from '@/services/recent/recentStore';
 import type { TodoItem } from '@/services/todos/todoFile';
@@ -44,7 +44,7 @@ const book = (id: string, format: Book['format'], title: string): Book => ({
   id, filePath: `/${id}`, title, author: '', language: 'zh', format, createdAt: 1, firstOpenedAt: 1,
 });
 
-const handlers = { onOpenPage: vi.fn(), onOpenBook: vi.fn(), onOpenTopic: vi.fn(), onShowFeedDay: vi.fn() };
+const handlers = { onOpenPage: vi.fn(), onOpenBook: vi.fn(), onOpenTopic: vi.fn(), onOpenTriage: vi.fn(), onShowFeedDay: vi.fn() };
 const renderPage = () => render(<WorkbenchHomePage {...handlers} />);
 const recent = () => within(screen.getByRole('region', { name: '最近' }));
 const record = (...entries: RecentEntry[]) => [...entries].reverse().forEach(entry => recordRecent('/wiki', entry));
@@ -84,14 +84,14 @@ describe('标题行', () => {
     expect(screen.queryByText(/个主题在研究中|件待办/)).toBeNull();
   });
 
-  it('「待整理」里有资料时右栏顶上出提醒，点了进那个主题；空着就不出', () => {
+  it('有还没放进主题的资料时右栏顶上出待整理提醒，点了进待整理列表；都放好了就不出', () => {
     const { unmount } = renderPage();
-    expect(screen.queryByRole('button', { name: /「待整理」里有资料/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /有资料待整理/ }));
+    expect(handlers.onOpenTriage).toHaveBeenCalledOnce();
     unmount();
-    state.index.byRel.set('questions/待整理.md', { rel: 'questions/待整理.md', type: 'question', title: '待整理', bookIds: ['b2'], linkNames: [] } as unknown as WikiPage);
+    state.books = [book('b1', 'article', '归了主题的文章')];
     renderPage();
-    fireEvent.click(screen.getByRole('button', { name: /「待整理」里有资料/ }));
-    expect(handlers.onOpenTopic).toHaveBeenCalledWith('questions/待整理.md');
+    expect(screen.queryByRole('button', { name: /有资料待整理/ })).toBeNull();
   });
 
   it('有待审查的页也不出提示条（待审查只在标签与清单行上出小点）', () => {

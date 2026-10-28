@@ -51,6 +51,11 @@
     "copyId": "复制 ID",
     "delete": "删除资料"
   },
+  "triage": {
+    "title": "待整理",
+    "empty": "都整理好了，没有待整理的资料",
+    "assignNamed": "把「{{title}}」放进主题"
+  },
   "page": {
     "navLabel": "资料导航",
     "workspace": "主题",

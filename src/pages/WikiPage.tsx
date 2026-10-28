@@ -33,7 +33,6 @@ import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import { moveTopicMaterials } from '@/services/wiki/topicMaterials';
 import { deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
 import { createTopicFile, isValidTopicTitle, titleRuleMessage } from '@/services/topics/createTopic';
-import { isTriageTopic } from '@/services/topics/triageTopic';
 import {
   createKnowledgePage, KNOWLEDGE_LABEL, type KnowledgeKind,
 } from '@/services/topics/createKnowledge';
@@ -684,8 +683,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   );
 
   const isTopic = displayPage?.type === 'question';
-  // 固定主题「待整理」：不能改名，资料也不能「移出」（移出就是回到它自己）
-  const triage = isTriageTopic(rel);
   const organizable = !loading && !error;
   /** 还没迁过的存量主题：打开就会先迁走正文，只有还没迁完或迁失败时才看到老正文 */
   const legacyNote = !displayPage?.noResearchNote;
@@ -766,14 +763,13 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                 onMovePage={root ? (pageRel, topicRel) => movePage(pageRel, topicRel, workspace) : undefined}
                 onCreateTopicMove={root && organizable ? (topicTitle, item) => createTopicMove(topicTitle, item, workspace) : undefined}
                 onDeletePage={root ? pageRel => deletePage(pageRel, workspace) : undefined}
-                onDetachBook={triage ? undefined : bookId => detachBook(bookId, workspace)}
+                onDetachBook={bookId => detachBook(bookId, workspace)}
               />
             ) : undefined}
             topicMeta={isTopic ? {
               editable: organizable,
               pinned,
-              // 固定主题「待整理」不能改名
-              onRename: triage ? undefined : async title => { const error = await handleRename(title); if (error) toast.error(error); },
+              onRename: async title => { const error = await handleRename(title); if (error) toast.error(error); },
               onSetStatus: changeStatus,
               onTogglePin: togglePin,
             } : undefined}
@@ -825,7 +821,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                       onAddExisting={() => setAdding(true)}
                       onImport={onImport ? () => onImport(null) : undefined}
                       onOpenMaterialFullScreen={openReferencedBook}
-                      onRemoveBook={triage ? undefined : bookId => removeBook(bookId, workspace)}
+                      onRemoveBook={bookId => removeBook(bookId, workspace)}
                       onMoveBook={root ? (bookId, topicRel) => moveBook(bookId, topicRel, workspace) : undefined}
                       onAddBook={addListedBook}
                       onDeleteBook={bookId => { deleteBookWorkspace.current = workspace; setDeletingBookId(bookId); }}

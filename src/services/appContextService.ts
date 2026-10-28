@@ -8,7 +8,7 @@
  * 不引入新的 store 库，也不让界面为了这件工具多渲染一次。
  *
  * 组装本身是纯函数（buildAppContext）：输入导航状态与几张查表，输出 AppContext，单测覆盖映射与省略。
- * 屏 → view：工作台首页 'home'、主题首页（全部主题的列表，没有「当前主题」）'other'、订阅 'feeds'、资料 'materials'、
+ * 屏 → view：工作台首页 'home'、主题首页（全部主题的列表，没有「当前主题」）'other'、订阅 'feeds'、待整理列表 'materials'、
  * 阅读壳 'reader'、订阅条目 'feed_item'（整页，或订阅页里聚焦在条目标签上）；wiki 页按索引里的类型分——主题页 'topic'，
  * 其余（含旧输出文档那一屏）'document'。侧栏高亮的 tab 不参与：主题 / 文档看页面本身就分得清，
  * 从哪个 tab 进来的不改变用户眼前是什么。
@@ -27,7 +27,7 @@ import { topicOf, type ReaderFrom } from '@/types/navigation';
 /** App.tsx 导航栈里一屏的形状（AppView 的结构子集，App 那份类型是组件内私有的） */
 export type PublishedView =
   | { page: 'tab'; tab: TabKey }
-  | { page: 'materials' }
+  | { page: 'triage' }
   | { page: 'reader'; bookId: string; from?: ReaderFrom }
   | { page: 'feedItem'; itemId: string }
   | { page: 'wiki'; rel: string }
@@ -229,7 +229,7 @@ export function buildAppContext(input: AppContextInput): AppContext {
         if (view.tab === 'home' && input.digest) out.digest = input.digest;
         break;
       }
-      case 'materials':
+      case 'triage':
         out.view = 'materials';
         break;
       case 'reader': {

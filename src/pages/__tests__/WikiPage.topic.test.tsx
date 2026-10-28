@@ -730,7 +730,7 @@ describe('WikiPage · 主题概览', () => {
     render(<WikiPageView {...props()} />);
     const meta = state.readingProps.mock.lastCall?.[0].topicMeta as TopicMeta;
     expect(meta.editable).toBe(true);
-    await act(async () => { await meta.onRename!(state.page.title); });
+    await act(async () => { await meta.onRename(state.page.title); });
     expect(state.toast.error).not.toHaveBeenCalled();
     expect(state.toast.success).not.toHaveBeenCalled();
 

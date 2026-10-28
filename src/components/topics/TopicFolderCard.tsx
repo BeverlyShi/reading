@@ -27,7 +27,6 @@ import { StatusRing } from './topicVisuals';
 import { selectionCapture } from './topicsLayout';
 import './topicHome.css';
 import { useTranslation } from 'react-i18next';
-import { isTriageTopic } from '@/services/topics/triageTopic';
 
 export function TopicFolderCard({
   page, materials, pinned, showStatus = false, editing = false, selected = false, selecting = false, onSelect,
@@ -62,8 +61,6 @@ export function TopicFolderCard({
   // i18n-exception: 缺省状态是落盘的 frontmatter 值
   const status = page.status ?? '未解答';
   const capture = onSelect ? selectionCapture({ selecting, editing, onSelect }) : null;
-  // 固定主题「待整理」不能改名、不能删
-  const locked = isTriageTopic(page.rel);
 
   return (
     <div
@@ -118,15 +115,15 @@ export function TopicFolderCard({
           onTogglePin={onTogglePin}
           onSetStatus={onSetStatus}
           renameInline
-          onRename={locked ? undefined : onStartRename}
-          onDelete={locked ? undefined : onDelete}
+          onRename={onStartRename}
+          onDelete={onDelete}
         />
       </DropdownMenu>
 
       <InlineTopicTitle
         title={page.title}
         editing={editing}
-        onStartEdit={locked ? undefined : onStartRename}
+        onStartEdit={onStartRename}
         validate={validateRename}
         onCommit={onCommitRename}
         onCancel={onCancelRename}

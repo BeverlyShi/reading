@@ -60,18 +60,18 @@ const SUMMARY_MAX = 80;
 /** 少于这个字数的 query 拒绝：一个字的子串会把整库都命中，答案等于没答 */
 const MIN_QUERY_CHARS = 2;
 
-/** 未归类那一档：不属于任何主题的那些资料，用字面值传 */
-const UNCATEGORIZED = '未归类';
-/** 未归类的英文显示名；入参 Unsorted / Uncategorized（不分大小写）也认 */
-const UNCATEGORIZED_EN = 'Unsorted';
+/** 「待整理」那一档：还没放进主题的那些资料（app 里侧栏「待整理」那张列表），用字面值传 */
+const UNCATEGORIZED = '待整理';
+/** 「待整理」的英文显示名；入参旧名「未归类」与 To sort / Unsorted / Uncategorized（不分大小写）也认 */
+const UNCATEGORIZED_EN = 'To sort';
 
-/** topic 入参是不是「未归类」 */
+/** topic 入参是不是「待整理」 */
 function isUncategorized(name: string): boolean {
   const text = name.trim();
-  return text === UNCATEGORIZED || ['unsorted', 'uncategorized'].includes(text.toLowerCase());
+  return text === UNCATEGORIZED || ['未归类', 'to sort', 'unsorted', 'uncategorized'].includes(text.toLowerCase());
 }
 
-/** 主题名的显示：内部一律用中文值，只有「未归类」按界面语言换说法 */
+/** 主题名的显示：内部一律用中文值，只有「待整理」按界面语言换说法 */
 const topicLabel = (name: string, lang: McpUiLanguage) =>
   (name === UNCATEGORIZED ? pick(lang, { zh: UNCATEGORIZED, en: UNCATEGORIZED_EN }) : name);
 

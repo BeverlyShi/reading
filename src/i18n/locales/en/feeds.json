@@ -83,7 +83,7 @@
     "collecting": "Saving…",
     "collect": "Save",
     "collectToMenu": "Save to…",
-    "collectToTo sort": "Save to To sort",
+    "collectToUnsorted": "Save to To sort",
     "default": "Default",
     "collectToTopic": "Save to topic…",
     "undoBlocked": "It's already in a topic, so this can't be undone. To remove it, delete it from All sources.",
@@ -92,7 +92,7 @@
     "partialFailed_other": "{{count}} items couldn't be saved. Try again.",
     "failed": "Couldn't save. Try again.",
     "savedToLibrary": "Saved to library",
-    "savedToTo sort": "Saved to To sort",
+    "savedToUnsorted": "Saved to To sort",
     "savedTo": "Saved to {{label}}"
   },
   "selectAll": "Select all",

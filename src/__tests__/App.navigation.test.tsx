@@ -91,7 +91,6 @@ vi.mock('@/services/mcpBridgeService', () => ({ initMcpBridgeListener: vi.fn() }
 vi.mock('@/hooks/useSourcePageMigration', () => ({ useSourcePageMigration: vi.fn() }));
 vi.mock('@/hooks/useKnowledgeTopicMigration', () => ({ useKnowledgeTopicMigration: vi.fn() }));
 vi.mock('@/hooks/useRelationsMigration', () => ({ useRelationsMigration: vi.fn() }));
-vi.mock('@/hooks/useTriageReconcile', () => ({ useTriageReconcile: vi.fn() }));
 vi.mock('@/services/output/outputService', () => ({
   isOutputRel: (rel: string) => rel.startsWith('输出/'),
 }));
@@ -105,13 +104,14 @@ vi.mock('@/components/ApiKeySettingsDialog', () => ({
   ApiKeySettingsDialog: ({ open }: { open: boolean }) => open ? <div role="dialog">API 密钥</div> : null,
 }));
 vi.mock('@/pages/WorkbenchHomePage', () => ({
-  WorkbenchHomePage: ({ onOpenPage, onOpenBook, onShowFeedDay }: {
-    onOpenPage: (rel: string) => void; onOpenBook: (id: string) => void; onShowFeedDay: (date: string) => void;
+  WorkbenchHomePage: ({ onOpenPage, onOpenBook, onOpenTriage, onShowFeedDay }: {
+    onOpenPage: (rel: string) => void; onOpenBook: (id: string) => void; onOpenTriage: () => void; onShowFeedDay: (date: string) => void;
   }) => (
     <div>
       <span>概览页</span>
       <button onClick={() => onOpenPage('questions/topic.md')}>最近里的主题</button>
       <button onClick={() => onOpenBook('book-1')}>最近里的资料</button>
+      <button onClick={onOpenTriage}>概览里的待整理</button>
       <button onClick={() => onShowFeedDay('2026-10-21')}>在条目里看这一天</button>
     </div>
   ),
@@ -140,6 +140,15 @@ vi.mock('@/pages/WikiPage', () => ({
       {/* 正文里的书角标：带上位置 */}
       <button onClick={() => onOpenBook('book-1', { position: 'para:7' })}>点书角标</button>
       <button onClick={() => onOpenPage('输出/doc.md')}>打开旧输出链接</button>
+    </div>
+  ),
+}));
+// 待整理列表：只验打开资料
+vi.mock('@/pages/TriagePage', () => ({
+  TriagePage: ({ onOpenBook }: { onOpenBook: (id: string) => void }) => (
+    <div>
+      <span>待整理列表</span>
+      <button onClick={() => onOpenBook('book-1')}>打开待整理的资料</button>
     </div>
   ),
 }));
@@ -186,6 +195,7 @@ function item(name: string | RegExp) {
 const overview = () => item(/^概览/);
 const feeds = () => item(/^订阅/);
 const topicsHome = () => item(/^主题/);
+const triage = () => item(/^待整理/);
 const pinned = () => item('固定的主题');
 /** 阅读屏那条常驻顶栏（面包屑在里头）：它就是内容面板前面那一块 */
 const readerTopBar = () => document.getElementById('app-page-panel')!.previousElementSibling as HTMLElement;
@@ -243,7 +253,7 @@ describe('左侧主导航', () => {
     expect(screen.getByText('概览页')).toBeInTheDocument();
     expect(overview()).toHaveAttribute('aria-controls', 'app-page-panel');
     expect(overview()).toHaveAttribute('aria-current', 'page');
-    expect([overview(), feeds(), topicsHome(), pinned(), item('设置')]).toHaveLength(5);
+    expect([overview(), feeds(), topicsHome(), triage(), pinned(), item('设置')]).toHaveLength(6);
     expect(screen.queryByRole('button', { name: /^工作台|^资料|每日速递|全部条目|管理源|资料库|书架|收件箱/ })).not.toBeInTheDocument();
   });
 
@@ -292,6 +302,41 @@ describe('左侧主导航', () => {
     expect(feeds()).toHaveAttribute('aria-current', 'page');
   });
 
+  it('「待整理」：进待整理列表并亮它；未保存时先确认', async () => {
+    await renderAtTopicsHome();
+    fireEvent.click(screen.getByText('打开学习主题'));
+    state.dirty = true;
+    fireEvent.click(triage());
+    await waitFor(() => expect(state.confirm).toHaveBeenCalledOnce());
+    expect(screen.getByText(/学习主题详情/)).toBeInTheDocument();
+    state.confirm.mockResolvedValue(true);
+    fireEvent.click(triage());
+    expect(await screen.findByText('待整理列表')).toBeInTheDocument();
+    expect(triage()).toHaveAttribute('aria-current', 'page');
+    expect(topicsHome()).not.toHaveAttribute('aria-current');
+    expect(overview()).not.toHaveAttribute('aria-current');
+  });
+
+  it('概览里的待整理提醒同样进待整理列表', async () => {
+    render(<App />);
+    fireEvent.click(screen.getByText('概览里的待整理'));
+    expect(await screen.findByText('待整理列表')).toBeInTheDocument();
+  });
+
+  it('待整理里打开资料：面包屑「主题 / 待整理」，点「待整理」回列表，返回也回列表', async () => {
+    render(<App />);
+    fireEvent.click(triage());
+    fireEvent.click(await screen.findByText('打开待整理的资料'));
+    await screen.findByText('整屏阅读 book-1');
+    expect(triage()).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(within(readerTopBar()).getByRole('button', { name: '待整理' }));
+    expect(await screen.findByText('待整理列表')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('打开待整理的资料'));
+    await screen.findByText('整屏阅读 book-1');
+    fireEvent.click(within(readerTopBar()).getByRole('button', { name: '返回' }));
+    expect(await screen.findByText('待整理列表')).toBeInTheDocument();
+  });
+
   it('固定主题：跳到那一页并亮那一行，返回回到主题首页而不是来时那一页', async () => {
     render(<App />);
     fireEvent.click(feeds());
@@ -328,11 +373,11 @@ describe('左侧主导航', () => {
     expect(state.markOpened).toHaveBeenCalledWith('book-1');
   });
 
-  it('阅读壳面包屑「主题」（书一时没主题就只有这一段），专注态才接「标题 ⤢ Esc 退出」（⤢ 退出专注）', async () => {
+  it('阅读壳面包屑「主题 / 待整理」（书还没主题），专注态才接「标题 ⤢ Esc 退出」（⤢ 退出专注）', async () => {
     await renderAtTopicsHome();
     fireEvent.click(screen.getByText('打开学习主题'));
     fireEvent.click(screen.getByText('阅读原文'));
-    // 不是从某个主题点进来、书也还没主题：没有第二段，也不再有「资料」
+    // 不是从某个主题点进来、书也还没主题：第二段是「待整理」，不再有「资料」
     await screen.findByText('整屏阅读 book-1');
     const crumbs = readerTopBar();
     expect(within(crumbs).getByRole('button', { name: '主题' })).toBeInTheDocument();

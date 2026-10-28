@@ -47,9 +47,8 @@ export function TopicMenuContent({ pinned, status, onTogglePin, onSetStatus, onR
   status: QuestionStatus;
   onTogglePin: () => void;
   onSetStatus: (status: QuestionStatus) => void;
-  /** 不给 = 不能改名 / 不能删（固定主题「待整理」），菜单里不出这两项 */
-  onRename?: () => void;
-  onDelete?: () => void;
+  onRename: () => void;
+  onDelete: () => void;
   /** 重命名走原地输入框：选「重命名」后关菜单不还焦点 */
   renameInline?: boolean;
 }) {
@@ -71,25 +70,21 @@ export function TopicMenuContent({ pinned, status, onTogglePin, onSetStatus, onR
       </DropdownMenuItem>
       <DropdownMenuSeparator />
       <TopicStatusRadioGroup status={status} label={t('menu.status')} onSetStatus={onSetStatus} />
-      {(onRename || onDelete) && <DropdownMenuSeparator />}
-      {onRename && (
-        <DropdownMenuItem
-          className={MENU_ITEM}
-          onClick={() => {
-            renamingRef.current = renameInline;
-            onRename();
-          }}
-        >
-          <Pencil className="size-3" />
-          <span className="flex-1">{t('menu.rename')}</span>
-        </DropdownMenuItem>
-      )}
-      {onDelete && (
-        <DropdownMenuItem variant="destructive" className={MENU_ITEM} onClick={onDelete}>
-          <Trash2 className="size-3" />
-          <span className="flex-1">{t('menu.delete')}</span>
-        </DropdownMenuItem>
-      )}
+      <DropdownMenuSeparator />
+      <DropdownMenuItem
+        className={MENU_ITEM}
+        onClick={() => {
+          renamingRef.current = renameInline;
+          onRename();
+        }}
+      >
+        <Pencil className="size-3" />
+        <span className="flex-1">{t('menu.rename')}</span>
+      </DropdownMenuItem>
+      <DropdownMenuItem variant="destructive" className={MENU_ITEM} onClick={onDelete}>
+        <Trash2 className="size-3" />
+        <span className="flex-1">{t('menu.delete')}</span>
+      </DropdownMenuItem>
     </DropdownMenuContent>
   );
 }
