@@ -85,9 +85,11 @@ export function DocHeadFocusButton({ focused, onToggle }: { focused?: boolean; o
 /** 右侧纯图标按钮的样式（别处加图标时对齐用） */
 export const DOC_HEAD_ICON_BTN = ICON_BTN;
 
-export function ReaderDocHead({ book, embedded, toc, onOpenSettings, className }: {
+export function ReaderDocHead({ book, embedded, toc, onOpenSettings, extraTools, className }: {
   book: Pick<Book, 'id' | 'title' | 'author' | 'format'>;
   embedded: ReaderEmbedded;
+  /** 右侧图标前面再加的动作（音视频的「提取文字」） */
+  extraTools?: ReactNode;
   /** 目录开关：只有 EPUB 给 */
   toc?: { open: boolean; onToggle: () => void };
   /** 打开阅读设置：没有设置面板的格式（PDF / 纯文本）不给 */
@@ -204,6 +206,7 @@ export function ReaderDocHead({ book, embedded, toc, onOpenSettings, className }
       )}
       tools={(
       <>
+        {extraTools}
         {toc && (
           <Button
             variant="ghost"

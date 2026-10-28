@@ -131,6 +131,7 @@
     "kindVideo": "Video",
     "recordedAt": "Recorded {{date}}",
     "aiTranscribed": "Transcribed by AI",
+    "heading": "Transcript",
     "player": "Player",
     "play": "Play",
     "pause": "Pause",

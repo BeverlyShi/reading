@@ -76,6 +76,9 @@ import { useTabDrag, type TabDropTarget } from './useTabDrag';
 import { KnowledgeMap, knowledgeNeighborhood, type OutputMapContext } from './KnowledgeMap';
 import { canReadInTab, EmbeddedBookReader } from './EmbeddedBookReader';
 import { PhotoAlbumPage } from '@/pages/PhotoAlbumPage';
+import { TranscriptReaderPage } from '@/pages/TranscriptReaderPage';
+import { TranscribeButton } from '@/components/transcript/TranscribeAction';
+import type { Book } from '@/types/book';
 import type { ReaderEmbedded } from '@/types/reader';
 import { isFocusedTab, pickMountedOriginalTabs, touchRecentOriginals, visibleOriginalTabIds } from './originalTabs';
 import { useRelationMap } from './useRelationMap';
@@ -147,15 +150,65 @@ function PhotoAlbumTab({ bookId, onFocusIn, focused, onToggleFocus, onOpenTopic,
 }
 
 /**
- * `book:<id>` 标签：照片集装照片集页面；article / pdf / epub 在标签里直接读（嵌入阅读器）；
- * 转写稿与已不在资料库的书仍是原文卡片（资料信息条 +「整屏阅读」+ 摘要）
+ * 音视频（transcript）标签：直接装音视频原文页（播放器 + 文字稿），文档头和其他原文一致，右侧多「提取文字」。
+ * 待跳位置是时间（`t:<ms>`，摘录书角标带过来的）：交给播放器跳过去，当场把 locate 抹掉；认不出的位置直接抹掉。
+ */
+function TranscriptTab({ book, onFocusIn, focused, onToggleFocus, onOpenTopic, topicRel, locate, onLocated }: {
+  book: Book;
+  onFocusIn: () => void;
+  focused: boolean;
+  onToggleFocus: () => void;
+  onOpenTopic: (rel: string) => void;
+  topicRel?: string;
+  locate?: string;
+  onLocated?: () => void;
+}) {
+  const { t } = useTranslation('editor');
+  const onToggleFocusRef = useRef(onToggleFocus);
+  onToggleFocusRef.current = onToggleFocus;
+  const onOpenTopicRef = useRef(onOpenTopic);
+  onOpenTopicRef.current = onOpenTopic;
+  const embedded = useMemo<ReaderEmbedded>(() => ({
+    focused,
+    onToggleFocus: () => onToggleFocusRef.current(),
+    topicRel,
+    onOpenTopic: (rel: string) => onOpenTopicRef.current(rel),
+  }), [focused, topicRel]);
+  const [seekMs, setSeekMs] = useState<number | null>(null);
+  useEffect(() => {
+    if (!locate) return;
+    const m = /^t:(\d+)/.exec(locate);
+    if (m) setSeekMs(Number(m[1]));
+    onLocated?.();
+  }, [locate, onLocated]);
+  return (
+    <article
+      aria-label={t('bookCitation.source')}
+      data-peek={bookTabRel(book.id)}
+      onMouseDownCapture={onFocusIn}
+      onFocusCapture={onFocusIn}
+      className="h-full min-h-0 overflow-hidden bg-background"
+    >
+      <TranscriptReaderPage
+        bookId={book.id}
+        initialSeekMs={seekMs}
+        embedded={embedded}
+        headTools={<TranscribeButton book={book} />}
+      />
+    </article>
+  );
+}
+
+/**
+ * `book:<id>` 标签：照片集装照片集页面；音视频装音视频原文页；article / pdf / epub 在标签里直接读（嵌入阅读器）；
+ * 已不在资料库的书仍是原文卡片（资料信息条 +「整屏阅读」+ 摘要）
  */
 function BookTabCard({ bookId, active, onFocusIn, onRead, onOpenOtherBook, onOpenPage, tabElementFor, focused, onToggleFocus, onOpenTopic, topicRel, locate, onLocated }: {
   bookId: string;
   /** 聚焦栏的当前标签就是它 */
   active: boolean;
   onFocusIn: () => void;
-  /** 转写稿 / 已删资料的原文卡片上的「整屏阅读」：交给 App 去阅读壳 */
+  /** 已删资料的原文卡片上的「整屏阅读」：交给 App 去阅读壳 */
   onRead: () => void;
   /** 照片集里的视频卡片：在工作区开那条音视频原文 */
   onOpenOtherBook: (bookId: string) => void;
@@ -188,6 +241,20 @@ function BookTabCard({ bookId, active, onFocusIn, onRead, onOpenOtherBook, onOpe
         onOpenBook={onOpenOtherBook}
         onOpenPage={onOpenPage}
         tabElementFor={tabElementFor}
+      />
+    );
+  }
+  if (book?.format === 'transcript') {
+    return (
+      <TranscriptTab
+        book={book}
+        onFocusIn={onFocusIn}
+        focused={focused}
+        onToggleFocus={onToggleFocus}
+        onOpenTopic={onOpenTopic}
+        topicRel={topicRel}
+        locate={locate}
+        onLocated={onLocated}
       />
     );
   }

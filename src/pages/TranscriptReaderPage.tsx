@@ -9,9 +9,9 @@
  * 进度用播放时间持久化。
  */
 import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { ClipboardEvent, Ref, SyntheticEvent } from 'react';
+import type { ClipboardEvent, ReactNode, Ref, SyntheticEvent } from 'react';
 import { convertFileSrc, invoke } from '@/platform';
-import { AlertTriangle, ArrowDown } from 'lucide-react';
+import { AlertTriangle, ArrowDown, Calendar, Clock, File, Link2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
 import { cn } from '@/lib/utils';
@@ -46,7 +46,9 @@ import { Switch } from '@/components/ui/switch';
 import { TranscribeButton } from '@/components/transcript/TranscribeAction';
 import { MediaPlayer, PLAYBACK_RATES, type MediaEvents } from '@/components/transcript/MediaPlayer';
 import { useWaveformPeaks } from '@/components/transcript/useWaveformPeaks';
-import { DocHeadBar } from '@/pages/ReaderPage/components/ReaderDocHead';
+import { ReaderDocHead } from '@/pages/ReaderPage/components/ReaderDocHead';
+import { DOC_H1 } from '@/components/wiki/DocCard';
+import type { ReaderEmbedded } from '@/types/reader';
 
 const VIDEO_EXTS = ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi'];
 /** 跟随滚动的节流间隔 */
@@ -101,24 +103,27 @@ const TranscriptBody = memo(function TranscriptBody({ paragraphs, offsets, curSe
   return (
     <>
       {paragraphs.map((p, pi) => (
-        <div key={pi} data-transcript-para="" className="flex gap-3 py-1.5">
-          <button
-            type="button"
-            data-seek-ms={p.startMs}
-            title={seekLabel}
-            className={cn(
-              'w-12 shrink-0 cursor-pointer pt-[7px] text-right text-[11px] tabular-nums transition-colors',
-              pi === curPara ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
-            )}
-          >
-            {formatClock(p.startMs)}
-          </button>
-          <div className="min-w-0 flex-1">
+        <div key={pi} data-transcript-para="" className="grid grid-cols-[56px_minmax(0,1fr)] gap-x-3 py-2.5">
+          {/* 时间点一列：左对齐的小胶囊，正在播的那段变黑 */}
+          <div>
+            <button
+              type="button"
+              data-seek-ms={p.startMs}
+              title={seekLabel}
+              className={cn(
+                'mt-px h-[22px] cursor-pointer rounded-md px-1.5 text-[11px] tabular-nums transition-colors hover:bg-muted hover:text-foreground',
+                pi === curPara ? 'text-foreground' : 'text-muted-foreground/70',
+              )}
+            >
+              {formatClock(p.startMs)}
+            </button>
+          </div>
+          <div className="min-w-0">
             {p.speakerId != null && (
-              <div className="pt-[7px] text-[11px] text-muted-foreground">{speakerLabel(p.speakerId)}</div>
+              <div className="text-xs leading-6 font-semibold text-foreground">{speakerLabel(p.speakerId)}</div>
             )}
-            {/* design-token-exception: 阅读器正文字号，不收敛 */}
-            <p className="font-serif text-[16.5px] leading-[1.95] text-foreground">
+            {/* design-token-exception: 文字稿正文照原型 14 / 1.9，比界面字号行高大 */}
+            <p className="text-sm leading-[1.9] text-foreground/80">
               {p.sentences.map((s, si) => {
                 const flat = offsets[pi] + si;
                 return (
@@ -129,8 +134,8 @@ const TranscriptBody = memo(function TranscriptBody({ paragraphs, offsets, curSe
                       data-seek-ms={s.startMs}
                       data-sentence-ms={s.startMs}
                       className={cn(
-                        'cursor-pointer rounded-[3px] transition-colors',
-                        flat === curSeg ? 'bg-black/[0.08]' : 'hover:bg-black/[0.04]',
+                        'cursor-pointer rounded-sm transition-colors',
+                        flat === curSeg ? 'bg-foreground/8 text-foreground' : 'hover:bg-muted',
                       )}
                     >
                       {s.text}
@@ -145,6 +150,15 @@ const TranscriptBody = memo(function TranscriptBody({ paragraphs, offsets, curSe
     </>
   );
 });
+
+/** 页头元信息里带小图标的一项 */
+function MetaItem({ icon, children }: { icon: ReactNode; children: ReactNode }) {
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1 [&_svg]:size-3 [&_svg]:shrink-0">
+      {icon}<span className="truncate">{children}</span>
+    </span>
+  );
+}
 
 /** 简介：前 3 行，其余折叠；里面的时间点可点跳播 */
 function TranscriptIntro({ text, onSeek }: { text: string; onSeek: (ms: number) => void }) {
@@ -190,9 +204,15 @@ function TranscriptIntro({ text, onSeek }: { text: string; onSeek: (ms: number) 
 export function TranscriptReaderPage({
   bookId,
   initialSeekMs,
+  embedded,
+  headTools,
   ref,
 }: {
   bookId: string;
+  /** 放在主题标签 / 阅读壳里：顶上一行文档头（所在主题 + ⤢ 专注），和其他原文一致；不给就不出文档头 */
+  embedded?: ReaderEmbedded;
+  /** 文档头右侧图标前的动作（主题标签里放「提取文字」；阅读壳把它放进 App 顶栏，不给） */
+  headTools?: ReactNode;
   /** 挂载 / 变化时跳到的时刻（毫秒；书角标 `t:<ms>`、「看原文·进原书这一处」）。优先于上次播放位置；空 = 沿用上次。 */
   initialSeekMs?: number | null;
   /** BEV-218④：命令式跳播句柄（React 19 ref prop；工作台 AI 引用点句跳播用） */
@@ -535,17 +555,13 @@ export function TranscriptReaderPage({
   const ready = !!book?.transcriptReady || sentences.length > 0;
   const totalMs = durationMs || (paragraphs?.length ? paragraphs[paragraphs.length - 1].endMs : 0);
   const recorded = !book?.sourceUrl && mtimeMs ? formatMonthDayFromMs(mtimeMs) : null;
+  // 来源：链接导入写作者 / 站点；本地文件只在文件名和标题不一样时写（同名就是重复）
+  const fileName = book && !book.sourceUrl ? getFileName(book.mediaPath || book.filePath) : '';
   const source = book
     ? book.sourceUrl
       ? book.author || sourceHost(book.sourceUrl)
-      : getFileName(book.mediaPath || book.filePath)
+      : fileName && fileName.replace(/\.[^.]+$/, '') !== book.title ? fileName : null
     : null;
-  const meta = [
-    isVideo ? t('transcript.kindVideo') : t('transcript.kindAudio'),
-    totalMs > 0 ? formatClock(totalMs) : null,
-    recorded ? t('transcript.recordedAt', { date: recorded }) : null,
-    source,
-  ].filter(Boolean).join(' · ');
 
   const unavailable = downloading || (needsDownload && !downloadKicked) ? (
     <div className="flex items-center gap-2 rounded-md bg-muted px-3 py-2.5 text-xs text-muted-foreground">
@@ -564,20 +580,8 @@ export function TranscriptReaderPage({
 
   return (
     <div ref={rootRef} className="relative flex h-full flex-col bg-background">
-      {/* 顶栏归 App 统一那条（见 AppTopBar）；「提取文字」按钮由外壳 ReaderFocusPage 注入动作区 */}
-      <DocHeadBar
-        left={(
-          <>
-            <span className="truncate" title={meta}>{meta}</span>
-            {ready && (
-              <span data-ai-transcribed="" className="shrink-0 rounded-sm bg-link/10 px-1.5 py-px text-[11px] text-link">
-                {t('transcript.aiTranscribed')}
-              </span>
-            )}
-          </>
-        )}
-        tools={null}
-      />
+      {/* 文档头和其他原文同一只：所在主题 + ⤢；「提取文字」在主题标签里由调用方塞进来，阅读壳里在 App 顶栏 */}
+      {book && embedded && <ReaderDocHead book={book} embedded={embedded} extraTools={headTools} />}
 
       <div
         ref={scrollRef}
@@ -586,7 +590,23 @@ export function TranscriptReaderPage({
         onTouchMove={handleUserScroll}
         className="min-h-0 flex-1 overflow-y-auto"
       >
-        <div className="mx-auto flex max-w-[760px] flex-col gap-4 px-6 py-4">
+        {/* 照原型「音视频原文页」：版心 860，标题 + 带图标的元信息一行 */}
+        <div className="mx-auto flex max-w-[860px] flex-col gap-5 px-10 pt-9 pb-[120px]">
+          <header data-transcript-head="">
+            {book && <h1 className={cn(DOC_H1, 'mb-0')}>{book.title}</h1>}
+            <div data-transcript-meta="" className="mt-1.5 flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-xs text-muted-foreground">
+              <span>{isVideo ? t('transcript.kindVideo') : t('transcript.kindAudio')}</span>
+              {totalMs > 0 && <MetaItem icon={<Clock />}>{formatClock(totalMs)}</MetaItem>}
+              {recorded && <MetaItem icon={<Calendar />}>{t('transcript.recordedAt', { date: recorded })}</MetaItem>}
+              {source && <MetaItem icon={book?.sourceUrl ? <Link2 /> : <File />}>{source}</MetaItem>}
+              {ready && (
+                <span data-ai-transcribed="" className="inline-flex h-5 items-center rounded-full bg-link/10 px-[7px] text-[11px] text-link">
+                  {t('transcript.aiTranscribed')}
+                </span>
+              )}
+            </div>
+          </header>
+
           {intro && <TranscriptIntro text={intro} onSeek={seekTo} />}
 
           <MediaPlayer
@@ -609,7 +629,26 @@ export function TranscriptReaderPage({
             onToggleCollapsed={setCollapsed}
           />
 
-          <section data-transcript="">
+          <section data-transcript="" className="mt-3">
+            {/* 「文字稿」标题行：左边名字，右边「跟着播放滚动」（有文字稿才出），底下一条分隔线 */}
+            <div className="mb-1 flex h-9 items-center justify-between gap-2 border-b border-border/70">
+              <h2 className="text-sm font-semibold text-foreground">{t('transcript.heading')}</h2>
+              {!transcribing && !!paragraphs?.length && (
+                <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+                  {t('transcript.follow')}
+                  <Switch
+                    size="sm"
+                    checked={follow}
+                    onCheckedChange={on => {
+                      setFollow(on);
+                      setDetached(false);
+                      if (on) lastFollowRef.current = 0;
+                    }}
+                    className="data-checked:bg-foreground"
+                  />
+                </label>
+              )}
+            </div>
             {transcribing ? (
               <div className="mx-auto flex max-w-[320px] flex-col items-stretch gap-2 py-12">
                 <div className="h-1 overflow-hidden rounded-full bg-muted">
@@ -651,21 +690,6 @@ export function TranscriptReaderPage({
                     <Button variant="ghost" size="sm" onClick={() => void retryTranscription(bookId)}>{t('transcript.retry')}</Button>
                   </div>
                 )}
-                <div className="mb-1 flex items-center justify-end">
-                  <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
-                    {t('transcript.follow')}
-                    <Switch
-                      size="sm"
-                      checked={follow}
-                      onCheckedChange={on => {
-                        setFollow(on);
-                        setDetached(false);
-                        if (on) lastFollowRef.current = 0;
-                      }}
-                      className="data-checked:bg-foreground"
-                    />
-                  </label>
-                </div>
                 <div ref={transcriptRef} onClick={handleTranscriptClick} onCopy={handleCopy}>
                   <TranscriptBody
                     paragraphs={paragraphs}

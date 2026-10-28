@@ -64,7 +64,8 @@ export function ReaderFocusPage({ bookId, from, locate, onLocated, onBack, onOpe
   const photos = book?.format === 'photos';
   // 照片集接不住位置，当场回调让外壳把它抹掉
   useEffect(() => { if (photos && locate) onLocated?.(); }, [photos, locate, onLocated]);
-  const photoEmbedded = useMemo<ReaderEmbedded>(() => ({
+  // 照片集与音视频页的文档头（⤢ 专注、所在主题）
+  const docHeadEmbedded = useMemo<ReaderEmbedded>(() => ({
     focused,
     onToggleFocus: () => setReaderFocus(!focused),
     topicRel,
@@ -98,9 +99,9 @@ export function ReaderFocusPage({ bookId, from, locate, onLocated, onBack, onOpe
       {wide && !focused && <SingleTabStrip title={book?.title ?? t('focus.sourceFallback')} onClose={onBack} />}
       <div className="min-h-0 flex-1">
       {transcript ? (
-        <TranscriptReaderPage key={bookId} bookId={bookId} initialSeekMs={seek?.bookId === bookId ? seek.ms : null} />
+        <TranscriptReaderPage key={bookId} bookId={bookId} initialSeekMs={seek?.bookId === bookId ? seek.ms : null} embedded={docHeadEmbedded} />
       ) : photos ? (
-        <PhotoAlbumPage key={bookId} bookId={bookId} embedded={photoEmbedded} onOpenBook={onOpenBook} />
+        <PhotoAlbumPage key={bookId} bookId={bookId} embedded={docHeadEmbedded} onOpenBook={onOpenBook} />
       ) : (
         <EmbeddedBookReader
           key={bookId}

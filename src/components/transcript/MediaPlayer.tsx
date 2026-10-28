@@ -16,6 +16,11 @@ import { formatClock } from '@/services/transcriptReadService';
 
 export const PLAYBACK_RATES = [1, 1.5, 2] as const;
 
+/** 播放键：黑底白字的圆（照原型 .pbtn / .mini-play） */
+const ROUND_PLAY = 'shrink-0 rounded-full bg-foreground text-background hover:bg-foreground/85';
+/** 前进 / 后退 15 秒：图标 + 数字的小按钮 */
+const SKIP = 'h-7 gap-0.5 px-1.5 text-[11px] text-muted-foreground tabular-nums hover:text-foreground [&_svg]:size-3';
+
 export interface MediaEvents {
   onTimeUpdate: (e: SyntheticEvent<HTMLMediaElement>) => void;
   onLoadedMetadata: (e: SyntheticEvent<HTMLMediaElement>) => void;
@@ -86,7 +91,7 @@ function Waveform({ peaks, ratio, durationMs, onSeekRatio, label }: {
       data-waveform=""
       {...scrub}
       onKeyDown={sliderKeys(ratio, durationMs, onSeekRatio)}
-      className="relative h-12 w-full cursor-pointer touch-none rounded-md outline-hidden select-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="relative h-18 w-full cursor-pointer touch-none rounded-md outline-hidden select-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <WaveBars peaks={peaks} className="text-foreground/15" />
       <div className="absolute inset-0" style={{ clipPath: `inset(0 ${(1 - ratio) * 100}% 0 0)` }}>
@@ -171,8 +176,8 @@ export function MediaPlayer({
       className={cn(collapsed && 'sticky top-2 z-10 shadow-sm')}
       collapsedExtra={(
         <div data-mini-player="" className="flex min-w-0 flex-1 items-center gap-2">
-          <Button variant="ghost" size="icon-sm" aria-label={playLabel} title={playLabel} disabled={disabled} onClick={onTogglePlay}>
-            <PlayIcon className="size-3" />
+          <Button size="icon-sm" aria-label={playLabel} title={playLabel} disabled={disabled} onClick={onTogglePlay} className={ROUND_PLAY}>
+            <PlayIcon className="size-2.5 fill-current" />
           </Button>
           <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">{time}</span>
           {currentText && <span className="min-w-0 flex-1 truncate text-xs text-foreground" title={currentText}>{currentText}</span>}
@@ -188,41 +193,54 @@ export function MediaPlayer({
         {unavailable ?? (
           <>
             {isVideo ? (
-              <video
-                ref={mediaRef}
-                src={src}
-                playsInline
-                onClick={onTogglePlay}
-                className="aspect-video w-full rounded-md bg-black object-contain"
-                {...events}
-              />
+              <div className="relative">
+                <video
+                  ref={mediaRef}
+                  src={src}
+                  playsInline
+                  onClick={onTogglePlay}
+                  className="block aspect-video w-full rounded-md bg-black object-contain"
+                  {...events}
+                />
+                {/* 停着时画面正中一个大播放键（照原型）；播放中点画面暂停 */}
+                {!playing && (
+                  <button
+                    type="button"
+                    aria-label={playLabel}
+                    onClick={onTogglePlay}
+                    className="absolute top-1/2 left-1/2 grid size-14 -translate-x-1/2 -translate-y-1/2 cursor-pointer place-items-center rounded-full bg-black/45 text-white outline-hidden hover:bg-black/60 focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <Play className="size-4 fill-current" />
+                  </button>
+                )}
+              </div>
             ) : (
               <audio ref={mediaRef} src={src} preload="metadata" className="hidden" {...events} />
             )}
             {!isVideo && peaks && (
               <Waveform peaks={peaks} ratio={ratio} durationMs={durationMs} onSeekRatio={seekRatio} label={t('transcript.seek')} />
             )}
-            <div className="flex min-w-0 items-center gap-1">
-              <Button variant="ghost" size="icon" aria-label={playLabel} title={playLabel} onClick={onTogglePlay}>
-                <PlayIcon />
+            <div className="mt-1 flex min-w-0 items-center gap-1.5">
+              <Button size="icon" aria-label={playLabel} title={playLabel} onClick={onTogglePlay} className={cn(ROUND_PLAY, 'size-8')}>
+                <PlayIcon className="size-3 fill-current" />
               </Button>
-              <Button variant="ghost" size="icon-sm" aria-label={t('transcript.back15')} title={t('transcript.back15')} onClick={() => onSkip(-15000)}>
-                <RotateCcw />
+              <Button variant="ghost" size="sm" aria-label={t('transcript.back15')} title={t('transcript.back15')} onClick={() => onSkip(-15000)} className={SKIP}>
+                <RotateCcw />15
               </Button>
-              <Button variant="ghost" size="icon-sm" aria-label={t('transcript.forward15')} title={t('transcript.forward15')} onClick={() => onSkip(15000)}>
-                <RotateCw />
+              <Button variant="ghost" size="sm" aria-label={t('transcript.forward15')} title={t('transcript.forward15')} onClick={() => onSkip(15000)} className={SKIP}>
+                15<RotateCw />
               </Button>
               <span className="mx-1 shrink-0 text-xs text-muted-foreground tabular-nums">{time}</span>
               {isVideo || !peaks
                 ? <SeekBar ratio={ratio} durationMs={durationMs} onSeekRatio={seekRatio} label={t('transcript.seek')} />
                 : <div className="flex-1" />}
               <Button
-                variant="ghost"
+                variant="outline"
                 size="sm"
                 aria-label={t('transcript.speed')}
                 title={t('transcript.speed')}
                 onClick={onCycleRate}
-                className="w-10 tabular-nums"
+                className="h-6 min-w-10 px-2 text-xs text-muted-foreground tabular-nums hover:text-foreground"
               >
                 {rate}×
               </Button>

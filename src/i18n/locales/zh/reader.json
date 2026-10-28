@@ -131,6 +131,7 @@
     "kindVideo": "视频",
     "recordedAt": "录制于 {{date}}",
     "aiTranscribed": "文字稿由 AI 转写",
+    "heading": "文字稿",
     "player": "播放器",
     "play": "播放",
     "pause": "暂停",

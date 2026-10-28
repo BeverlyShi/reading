@@ -69,11 +69,23 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('音视频原文页', () => {
-  it('页头：类型 · 来源，已转写出「文字稿由 AI 转写」', async () => {
-    render(<TranscriptReaderPage bookId="b1" />);
+  it('页头：标题 + 类型、来源，已转写出「文字稿由 AI 转写」；「文字稿」标题行', async () => {
+    const { container } = render(<TranscriptReaderPage bookId="b1" />);
     await screen.findByText('换人了。');
-    expect(screen.getByText(/音频 · .*talk\.mp3/)).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1, name: '一期' })).toBeTruthy();
+    const meta = container.querySelector('[data-transcript-meta]')!;
+    expect(meta.textContent).toContain('音频');
+    // 文件名和标题不同才写来源
+    expect(meta.textContent).toContain('talk.mp3');
     expect(screen.getByText('文字稿由 AI 转写')).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 2, name: '文字稿' })).toBeTruthy();
+  });
+
+  it('本地文件名和标题同名时不重复写来源', async () => {
+    state.book = { ...state.book, title: 'talk' };
+    const { container } = render(<TranscriptReaderPage bookId="b1" />);
+    await screen.findByText('换人了。');
+    expect(container.querySelector('[data-transcript-meta]')!.textContent).not.toContain('talk.mp3');
   });
 
   it('按说话人分段，段首时间点 + 说话人；点一句从那里播', async () => {
@@ -86,7 +98,7 @@ describe('音视频原文页', () => {
     fireEvent.click(screen.getByText('第二句。'));
     expect(audio.currentTime).toBe(1);
     expect(HTMLMediaElement.prototype.play).toHaveBeenCalled();
-    await waitFor(() => expect(screen.getByText('第二句。').className).toContain('bg-black/[0.08]'));
+    await waitFor(() => expect(screen.getByText('第二句。').className).toContain('bg-foreground/8'));
   });
 
   it('播放器可收起成迷你播放条，标题行里有播放键', async () => {

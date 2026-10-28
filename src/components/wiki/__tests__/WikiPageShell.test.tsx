@@ -50,6 +50,15 @@ vi.mock('@/pages/ReaderPage', async () => {
     },
   };
 });
+// 音视频原文页：桩掉，只看分发到了它、拿到了文档头与跳播位置
+vi.mock('@/pages/TranscriptReaderPage', () => ({
+  TranscriptReaderPage: ({ bookId, initialSeekMs, embedded, headTools }: {
+    bookId: string; initialSeekMs?: number | null; embedded?: { topicRel?: string }; headTools?: unknown;
+  }) => (
+    <div data-testid="transcript-page" data-book={bookId} data-seek={initialSeekMs ?? ''} data-topic={embedded?.topicRel ?? ''} data-tools={String(!!headTools)} />
+  ),
+}));
+vi.mock('@/components/transcript/TranscribeAction', () => ({ TranscribeButton: () => null }));
 vi.mock('@/stores/bookStore', () => ({
   useBookStore: (selector: (state: { books: typeof shellBooks.books }) => unknown) => selector({ books: shellBooks.books }),
 }));
@@ -821,7 +830,7 @@ describe('WikiPageShell · 主题工作区', () => {
     expect(screen.getByRole('button', { name: '展开目录' })).toBeInTheDocument();
   });
 
-  it('原文标签按格式分发：文章 / PDF / EPUB 在标签里读，转写稿仍是原文卡片', async () => {
+  it('原文标签按格式分发：文章 / PDF / EPUB 在标签里读，音视频装音视频原文页', async () => {
     shellBooks.books = [
       { id: 'b1', title: 'EPUB 书', format: 'epub', createdAt: 1 },
       { id: 'b2', title: 'PDF 书', format: 'pdf', createdAt: 1 },
@@ -836,11 +845,14 @@ describe('WikiPageShell · 主题工作区', () => {
     }
 
     fireEvent.click(screen.getByRole('button', { name: '开原文4' }));
-    const card = screen.getByRole('article', { name: '原文' });
-    expect(within(card).queryByTestId('embedded-reader')).not.toBeInTheDocument();
-    expect(card).toHaveTextContent('播客转写');
-    fireEvent.click(within(card).getByRole('button', { name: '整屏阅读' }));
-    expect(onOpenBook).toHaveBeenCalledWith('b4');
+    const media = screen.getByRole('article', { name: '原文' });
+    expect(within(media).queryByTestId('embedded-reader')).not.toBeInTheDocument();
+    const page = within(media).getByTestId('transcript-page');
+    expect(page).toHaveAttribute('data-book', 'b4');
+    expect(page).toHaveAttribute('data-tools', 'true');
+    // 不再出「整屏阅读」卡，也不去阅读壳
+    expect(within(media).queryByRole('button', { name: '整屏阅读' })).not.toBeInTheDocument();
+    expect(onOpenBook).not.toHaveBeenCalled();
   });
 
   it('摘录条目的「原文位置」：开原文标签并把位置交给阅读器，跳完清掉；再点不重复开标签', async () => {
