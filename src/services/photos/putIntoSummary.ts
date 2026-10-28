@@ -28,7 +28,7 @@ export interface PutPhotosArgs {
 }
 
 function moduleAttrs(albumId: string, photoIds: string[]): PhotoModuleAttrs {
-  return { version: 1, album: albumId, since: Date.now(), photos: [...photoIds], groups: null, keep: [] };
+  return { version: 1, album: albumId, since: Date.now(), photos: [...photoIds], groups: null, keep: [], layout: 'block', width: 100 };
 }
 
 export async function putPhotosIntoSummary({ albumId, photoIds, target, topicRel }: PutPhotosArgs): Promise<string> {

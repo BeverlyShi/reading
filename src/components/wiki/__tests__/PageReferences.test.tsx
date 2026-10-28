@@ -19,9 +19,9 @@ describe('PageReferences', () => {
   const markdown = [
     '见 [[book:b1]]。',
     '',
-    serializePhotoFence({ version: 1, album: 'alb1', since: 0, photos: ['p1', 'p2'], groups: null, keep: [] }),
+    serializePhotoFence({ version: 1, album: 'alb1', since: 0, photos: ['p1', 'p2'], groups: null, keep: [], layout: 'block', width: 100 }),
     '',
-    serializePhotoFence({ version: 1, album: 'alb1', since: 0, photos: ['p2', 'p3'], groups: null, keep: [] }),
+    serializePhotoFence({ version: 1, album: 'alb1', since: 0, photos: ['p2', 'p3'], groups: null, keep: [], layout: 'block', width: 100 }),
     '',
     '[[book:gone]]',
   ].join('\n');

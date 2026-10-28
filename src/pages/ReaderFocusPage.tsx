@@ -7,7 +7,7 @@
  * 文档头的 ⤢ 进专注态（藏标签、书名进面包屑；侧栏不动），再点 ⤢、面包屑的 ⤢、Esc 退出专注。
  * 专注与否记在 appTopBarStore.readerFocus（顶栏据此画面包屑），离开这一屏复位。
  * 转写稿接得住时间位置（`t:<ms>`）：交给播放器跳过去。
- * 顶栏右侧留一个「···」（放进主题 / 复制 ID / 删除资料）；转写稿在它左边多一个「提取文字 / 重新提取」。
+ * 顶栏右侧留一个「···」（放进主题 / 复制 ID / 删除资料）；转写稿的「提取文字 / 重新提取」在页面自己的文字稿一栏里。
  */
 
 import { useEffect, useMemo, useState } from 'react';
@@ -19,7 +19,6 @@ import { EmbeddedBookReader } from '@/components/wiki/EmbeddedBookReader';
 import { AssignTopicsDialog } from '@/components/topics/AssignTopicsDialog';
 import { DeleteMaterialDialog } from '@/components/materials/DeleteMaterialDialog';
 import { MaterialMenu } from '@/components/materials/MaterialActions';
-import { TranscribeButton } from '@/components/transcript/TranscribeAction';
 import { SingleTabStrip } from '@/components/wiki/SingleTabStrip';
 import { useIsWide } from '@/components/wiki/usePageTabs';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
@@ -82,7 +81,6 @@ export function ReaderFocusPage({ bookId, from, locate, onLocated, onBack, onOpe
 
   const menu = book && topBarSlot && createPortal(
     <>
-      {transcript && <TranscribeButton book={book} />}
       <MaterialMenu
         bookId={book.id}
         title={book.title}
@@ -99,7 +97,7 @@ export function ReaderFocusPage({ bookId, from, locate, onLocated, onBack, onOpe
       {wide && !focused && <SingleTabStrip title={book?.title ?? t('focus.sourceFallback')} onClose={onBack} />}
       <div className="min-h-0 flex-1">
       {transcript ? (
-        <TranscriptReaderPage key={bookId} bookId={bookId} initialSeekMs={seek?.bookId === bookId ? seek.ms : null} embedded={docHeadEmbedded} />
+        <TranscriptReaderPage key={bookId} bookId={bookId} initialSeekMs={seek?.bookId === bookId ? seek.ms : null} />
       ) : photos ? (
         <PhotoAlbumPage key={bookId} bookId={bookId} embedded={docHeadEmbedded} onOpenBook={onOpenBook} />
       ) : (

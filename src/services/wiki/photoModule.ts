@@ -5,6 +5,8 @@
 import { Node, type MarkdownToken } from '@tiptap/react';
 import {
   PHOTO_FENCE_LANG,
+  PHOTO_LAYOUT_DEFAULT,
+  PHOTO_WIDTH_DEFAULT,
   matchPhotoFence,
   parsePhotoFence,
   serializePhotoFence,
@@ -30,6 +32,8 @@ export function photoAttrsOf(attrs: Record<string, unknown>): PhotoModuleAttrs {
     photos: list(attrs.photos),
     groups,
     keep: list(attrs.keep),
+    layout: attrs.layout === 'left' || attrs.layout === 'right' ? attrs.layout : PHOTO_LAYOUT_DEFAULT,
+    width: typeof attrs.width === 'number' && attrs.width >= 25 && attrs.width <= 100 ? attrs.width : PHOTO_WIDTH_DEFAULT,
   };
 }
 
@@ -47,6 +51,8 @@ export const PhotoModule = Node.create({
       photos: { default: [], rendered: false },
       groups: { default: null, rendered: false },
       keep: { default: [], rendered: false },
+      layout: { default: PHOTO_LAYOUT_DEFAULT, rendered: false },
+      width: { default: PHOTO_WIDTH_DEFAULT, rendered: false },
     };
   },
   parseHTML() {

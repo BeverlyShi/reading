@@ -79,7 +79,6 @@ import { KnowledgeMap, knowledgeNeighborhood, type OutputMapContext } from './Kn
 import { canReadInTab, EmbeddedBookReader } from './EmbeddedBookReader';
 import { PhotoAlbumPage } from '@/pages/PhotoAlbumPage';
 import { TranscriptReaderPage } from '@/pages/TranscriptReaderPage';
-import { TranscribeButton } from '@/components/transcript/TranscribeAction';
 import type { Book } from '@/types/book';
 import type { ReaderEmbedded } from '@/types/reader';
 import { isFocusedTab, pickMountedOriginalTabs, touchRecentOriginals, visibleOriginalTabIds } from './originalTabs';
@@ -157,30 +156,16 @@ function PhotoAlbumTab({ bookId, onFocusIn, focused, onToggleFocus, onOpenTopic,
 }
 
 /**
- * 音视频（transcript）标签：直接装音视频原文页（播放器 + 文字稿），文档头和其他原文一致，右侧多「提取文字」。
+ * 音视频（transcript）标签：直接装音视频原文页（播放器 + 文字稿），不带文档头；「提取文字」在页面自己的文字稿一栏里。
  * 待跳位置是时间（`t:<ms>`，摘录书角标带过来的）：交给播放器跳过去，当场把 locate 抹掉；认不出的位置直接抹掉。
  */
-function TranscriptTab({ book, onFocusIn, focused, onToggleFocus, onOpenTopic, topicRel, locate, onLocated }: {
+function TranscriptTab({ book, onFocusIn, locate, onLocated }: {
   book: Book;
   onFocusIn: () => void;
-  focused: boolean;
-  onToggleFocus: () => void;
-  onOpenTopic: (rel: string) => void;
-  topicRel?: string;
   locate?: string;
   onLocated?: () => void;
 }) {
   const { t } = useTranslation('editor');
-  const onToggleFocusRef = useRef(onToggleFocus);
-  onToggleFocusRef.current = onToggleFocus;
-  const onOpenTopicRef = useRef(onOpenTopic);
-  onOpenTopicRef.current = onOpenTopic;
-  const embedded = useMemo<ReaderEmbedded>(() => ({
-    focused,
-    onToggleFocus: () => onToggleFocusRef.current(),
-    topicRel,
-    onOpenTopic: (rel: string) => onOpenTopicRef.current(rel),
-  }), [focused, topicRel]);
   const [seekMs, setSeekMs] = useState<number | null>(null);
   useEffect(() => {
     if (!locate) return;
@@ -196,12 +181,7 @@ function TranscriptTab({ book, onFocusIn, focused, onToggleFocus, onOpenTopic, t
       onFocusCapture={onFocusIn}
       className="h-full min-h-0 overflow-hidden bg-background"
     >
-      <TranscriptReaderPage
-        bookId={book.id}
-        initialSeekMs={seekMs}
-        embedded={embedded}
-        headTools={<TranscribeButton book={book} />}
-      />
+      <TranscriptReaderPage bookId={book.id} initialSeekMs={seekMs} />
     </article>
   );
 }
@@ -256,10 +236,6 @@ function BookTabCard({ bookId, active, onFocusIn, onRead, onOpenOtherBook, onOpe
       <TranscriptTab
         book={book}
         onFocusIn={onFocusIn}
-        focused={focused}
-        onToggleFocus={onToggleFocus}
-        onOpenTopic={onOpenTopic}
-        topicRel={topicRel}
         locate={locate}
         onLocated={onLocated}
       />

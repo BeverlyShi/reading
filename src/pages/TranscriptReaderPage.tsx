@@ -46,9 +46,7 @@ import { Switch } from '@/components/ui/switch';
 import { TranscribeButton } from '@/components/transcript/TranscribeAction';
 import { MediaPlayer, PLAYBACK_RATES, type MediaEvents } from '@/components/transcript/MediaPlayer';
 import { useWaveformPeaks } from '@/components/transcript/useWaveformPeaks';
-import { ReaderDocHead } from '@/pages/ReaderPage/components/ReaderDocHead';
 import { DOC_H1 } from '@/components/wiki/DocCard';
-import type { ReaderEmbedded } from '@/types/reader';
 
 const VIDEO_EXTS = ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi'];
 /** 跟随滚动的节流间隔 */
@@ -204,15 +202,9 @@ function TranscriptIntro({ text, onSeek }: { text: string; onSeek: (ms: number) 
 export function TranscriptReaderPage({
   bookId,
   initialSeekMs,
-  embedded,
-  headTools,
   ref,
 }: {
   bookId: string;
-  /** 放在主题标签 / 阅读壳里：顶上一行文档头（所在主题 + ⤢ 专注），和其他原文一致；不给就不出文档头 */
-  embedded?: ReaderEmbedded;
-  /** 文档头右侧图标前的动作（主题标签里放「提取文字」；阅读壳把它放进 App 顶栏，不给） */
-  headTools?: ReactNode;
   /** 挂载 / 变化时跳到的时刻（毫秒；书角标 `t:<ms>`、「看原文·进原书这一处」）。优先于上次播放位置；空 = 沿用上次。 */
   initialSeekMs?: number | null;
   /** BEV-218④：命令式跳播句柄（React 19 ref prop；工作台 AI 引用点句跳播用） */
@@ -586,9 +578,6 @@ export function TranscriptReaderPage({
 
   return (
     <div ref={rootRef} className="relative flex h-full flex-col bg-background">
-      {/* 文档头和其他原文同一只：所在主题 + ⤢；「提取文字」在主题标签里由调用方塞进来，阅读壳里在 App 顶栏 */}
-      {book && embedded && <ReaderDocHead book={book} embedded={embedded} extraTools={headTools} />}
-
       <div
         ref={scrollRef}
         onMouseUp={handleMouseUp}
@@ -636,10 +625,11 @@ export function TranscriptReaderPage({
           />
 
           <section data-transcript="" className="mt-3">
-            {/* 「文字稿」标题行：左边名字，右边「跟着播放滚动」（有文字稿才出），底下一条分隔线 */}
+            {/* 「文字稿」标题行：左边名字，右边「跟着播放滚动」与「重新提取」（有文字稿才出；没有时空状态里给「提取文字」），底下一条分隔线 */}
             <div className="mb-1 flex h-9 items-center justify-between gap-2 border-b border-border/70">
               <h2 className="text-sm font-semibold text-foreground">{t('transcript.heading')}</h2>
               {!transcribing && !!paragraphs?.length && (
+                <div className="flex items-center gap-3">
                 <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
                   {t('transcript.follow')}
                   <Switch
@@ -653,6 +643,8 @@ export function TranscriptReaderPage({
                     className="data-checked:bg-foreground"
                   />
                 </label>
+                {book && <TranscribeButton book={book} />}
+                </div>
               )}
             </div>
             {transcribing ? (

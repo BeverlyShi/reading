@@ -322,27 +322,28 @@
 [data-slot='wiki-editor'] {
   container-type: inline-size;
 }
-.ProseMirror:has(.node-interactiveModule)::after {
+.ProseMirror:has(.node-interactiveModule, .node-photoModule)::after {
   content: '';
   display: block;
   clear: both;
 }
-.ProseMirror .node-interactiveModule {
+/* 可交互模块（自定义模块、照片模块）同一套排版：居中整块 / 靠左 / 靠右，宽度按正文百分比 */
+.ProseMirror :is(.node-interactiveModule, .node-photoModule) {
   width: var(--module-width, 100%);
   max-width: 100%;
   clear: both;
   margin: 1rem auto;
 }
-.ProseMirror .node-interactiveModule[data-layout='left'] {
+.ProseMirror :is(.node-interactiveModule, .node-photoModule)[data-layout='left'] {
   float: left;
   margin: 0.5rem 1.25rem 0.75rem 0;
 }
-.ProseMirror .node-interactiveModule[data-layout='right'] {
+.ProseMirror :is(.node-interactiveModule, .node-photoModule)[data-layout='right'] {
   float: right;
   margin: 0.5rem 0 0.75rem 1.25rem;
 }
 @container (max-width: 520px) {
-  .ProseMirror .node-interactiveModule[data-layout] {
+  .ProseMirror :is(.node-interactiveModule, .node-photoModule)[data-layout] {
     float: none;
     width: 100%;
     margin: 1rem 0;

@@ -24,7 +24,7 @@ import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { DOC_H1 } from '@/components/wiki/DocCard';
 import { PhotoLightbox } from '@/components/photos/PhotoLightbox';
-import { ModuleFrame } from '@/components/modules/ModuleFrame';
+import { ModuleFrame } from '@/components/ui/module-frame';
 import { PhotoSelectionBar } from '@/components/photos/PhotoSelectionBar';
 import { usePhotoSelection, videoKey, type PickModifiers } from '@/components/photos/usePhotoSelection';
 import { useMarqueeSelect } from '@/components/photos/useMarqueeSelect';
@@ -182,7 +182,7 @@ export function PhotoAlbumPage({ bookId, embedded, onOpenBook, onOpenPage, tabEl
 
           <ModuleFrame
             className="mt-6"
-            icon={LayoutGrid}
+            icon={<LayoutGrid />}
             title={t('album.gridTitle')}
             summary={range ?? undefined}
             actions={(

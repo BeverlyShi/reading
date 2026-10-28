@@ -1,6 +1,7 @@
 /**
  * PhotoModuleNodeView — 照片模块节点（photoModule）在编辑器里的 NodeView：属性交给 PhotoModuleView 画，
  * 保留标记、「加进来」等改动经 updateAttributes 回节点，由编辑器自己落盘。点来源行开照片集标签。
+ * 可编辑时同自定义模块：悬停 / 选中上沿浮出 ModuleToolbar（拖动、左中右、宽度、删除），选中一圈灰描边。
  */
 
 import { NodeViewWrapper, type NodeViewProps } from '@tiptap/react';
@@ -10,8 +11,9 @@ import { photoAttrsOf } from '@/services/wiki/photoModule';
 import { usePhotoStore } from '@/stores/photoStore';
 import { PhotoModuleView } from '@/components/photos/PhotoModuleView';
 import { useWikiEditorContext } from './wikiEditorContext';
+import { ModuleToolbar, moduleWrapperClass } from './ModuleToolbar';
 
-export function PhotoModuleNodeView({ node, editor, selected, updateAttributes }: NodeViewProps) {
+export function PhotoModuleNodeView({ node, editor, selected, updateAttributes, deleteNode }: NodeViewProps) {
   const { onOpenBook } = useWikiEditorContext();
   const { t } = useTranslation('photos');
   const attrs = photoAttrsOf(node.attrs);
@@ -33,10 +35,10 @@ export function PhotoModuleNodeView({ node, editor, selected, updateAttributes }
     }
   };
   return (
-    <NodeViewWrapper
-      contentEditable={false}
-      className={selected ? 'rounded-xl ring-2 ring-foreground/15' : undefined}
-    >
+    <NodeViewWrapper contentEditable={false} className={moduleWrapperClass(editor.isEditable && selected)}>
+      {editor.isEditable && (
+        <ModuleToolbar pinned={selected} layout={attrs.layout} width={attrs.width} onChange={updateAttributes} onDelete={deleteNode} />
+      )}
       <PhotoModuleView
         attrs={attrs}
         readOnly={!editor.isEditable}

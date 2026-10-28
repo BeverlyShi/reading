@@ -9,6 +9,8 @@ const attrs: PhotoModuleAttrs = {
   photos: ['p1', 'p2'],
   groups: [{ name: '第一天', photos: ['p1'] }],
   keep: ['p2'],
+  layout: 'block',
+  width: 100,
 };
 
 describe('照片模块的 Markdown 往返', () => {

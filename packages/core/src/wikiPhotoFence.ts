@@ -5,12 +5,17 @@
  * {"album":"<照片集 bookId>","since":<ms>,"photos":["<photoId>",…],"groups":[{"name":"…","photos":[…]}]|null,"keep":[…]}
  * ```
  *
- * - 信息串只放版本；块体 = 单行 JSON，键顺序固定（album / since / photos / groups / keep）。
+ * - 信息串放版本与排版（`{"version":1,"layout":"left","width":60}`，同 reading-module）：layout / width 是缺省值
+ *   （居中整宽）时不写，老页面一个字节不变。块体 = 单行 JSON，键顺序固定（album / since / photos / groups / keep）。
  * - 照片不复制：模块只记用了照片集里的哪几张、顺序、分组与「保留」标记，图从照片集读。
  * - 结构、类型不对或多出未知键都算坏块（返回 null），由调用方原样保管，不悄悄丢信息。
  */
 
+import { MODULE_LAYOUTS, MODULE_WIDTH_MAX, MODULE_WIDTH_MIN } from './wikiModuleSpec.js';
+
 export const PHOTO_FENCE_LANG = 'reading-photos';
+
+export type PhotoModuleLayout = 'block' | 'left' | 'right';
 
 export interface PhotoModuleGroup {
   name: string;
@@ -29,7 +34,15 @@ export interface PhotoModuleAttrs {
   groups: PhotoModuleGroup[] | null;
   /** 标了「保留」的照片 id */
   keep: string[];
+  /** 排版：居中整块 / 靠左 / 靠右（文字绕排），同自定义模块 */
+  layout: PhotoModuleLayout;
+  /** 占正文宽的百分比（25–100） */
+  width: number;
 }
+
+export const PHOTO_LAYOUT_DEFAULT: PhotoModuleLayout = 'block';
+export const PHOTO_WIDTH_DEFAULT = 100;
+const META_KEYS = new Set(['version', 'layout', 'width']);
 
 const BODY_KEYS = new Set(['album', 'since', 'photos', 'groups', 'keep']);
 const GROUP_KEYS = new Set(['name', 'photos']);
@@ -64,12 +77,19 @@ export function serializePhotoFence(attrs: PhotoModuleAttrs): string {
     groups: attrs.groups ? attrs.groups.map(group => ({ name: group.name, photos: group.photos })) : null,
     keep: attrs.keep,
   };
-  return `\`\`\`${PHOTO_FENCE_LANG} ${JSON.stringify({ version: 1 })}\n${JSON.stringify(body)}\n\`\`\``;
+  const meta: Record<string, unknown> = { version: 1 };
+  if (attrs.layout !== PHOTO_LAYOUT_DEFAULT) meta.layout = attrs.layout;
+  if (attrs.width !== PHOTO_WIDTH_DEFAULT) meta.width = attrs.width;
+  return `\`\`\`${PHOTO_FENCE_LANG} ${JSON.stringify(meta)}\n${JSON.stringify(body)}\n\`\`\``;
 }
 
-/** 块体 JSON → 属性；类型不对、多出未知键返回 null。groups / keep 缺省按 null / [] 补 */
+/** 信息串 + 块体 JSON → 属性；类型不对、多出未知键返回 null。groups / keep / layout / width 缺省按 null / [] / 居中 / 整宽补 */
 function photoAttrsFromJson(meta: unknown, body: unknown): PhotoModuleAttrs | null {
-  if (!isPlainObject(meta) || meta.version !== 1 || Object.keys(meta).some(key => key !== 'version')) return null;
+  if (!isPlainObject(meta) || meta.version !== 1 || Object.keys(meta).some(key => !META_KEYS.has(key))) return null;
+  const layout = meta.layout ?? PHOTO_LAYOUT_DEFAULT;
+  const width = meta.width ?? PHOTO_WIDTH_DEFAULT;
+  if (typeof layout !== 'string' || !MODULE_LAYOUTS.includes(layout)) return null;
+  if (typeof width !== 'number' || !Number.isFinite(width) || width < MODULE_WIDTH_MIN || width > MODULE_WIDTH_MAX) return null;
   if (!isPlainObject(body) || Object.keys(body).some(key => !BODY_KEYS.has(key))) return null;
   const { album, since, photos } = body;
   const groups = body.groups ?? null;
@@ -91,6 +111,8 @@ function photoAttrsFromJson(meta: unknown, body: unknown): PhotoModuleAttrs | nu
     photos: [...photos],
     groups: groups ? (groups as PhotoModuleGroup[]).map(group => ({ name: group.name, photos: [...group.photos] })) : null,
     keep: [...keep],
+    layout: layout as PhotoModuleLayout,
+    width,
   };
 }
 

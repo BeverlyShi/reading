@@ -528,7 +528,12 @@ const NODE_VIEWS: Record<string, () => ReturnType<typeof ReactNodeViewRenderer>>
       style: `--module-width: ${Number(node.attrs.width)}%`,
     }),
   }),
-  photoModule: () => ReactNodeViewRenderer(PhotoModuleNodeView),
+  photoModule: () => ReactNodeViewRenderer(PhotoModuleNodeView, {
+    attrs: ({ node }) => ({
+      'data-layout': String(node.attrs.layout),
+      style: `--module-width: ${Number(node.attrs.width)}%`,
+    }),
+  }),
 };
 
 /**

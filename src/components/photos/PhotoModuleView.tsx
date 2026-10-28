@@ -21,7 +21,7 @@ import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { DANGER, DIALOG, FOOT, GHOST, SUB, TITLE } from '@/components/topics/TopicDialogs';
-import { ModuleFrame } from '@/components/modules/ModuleFrame';
+import { ModuleFrame } from '@/components/ui/module-frame';
 import { PhotoLightbox } from './PhotoLightbox';
 import { formatDateRange, formatDayLabel, formatDayYear, groupByDay, UNKNOWN_DAY } from './photoDays';
 
@@ -180,7 +180,7 @@ export function PhotoModuleView({ attrs, readOnly = false, onChange, onOpenAlbum
   return (
     <div data-photo-module-view="" className="not-prose my-3">
       <ModuleFrame
-        icon={LayoutGrid}
+        icon={<LayoutGrid />}
         title={t('photoModule.title')}
         summary={range ?? undefined}
         headerExtra={source}

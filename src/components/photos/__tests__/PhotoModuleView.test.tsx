@@ -22,7 +22,7 @@ vi.mock('@/services/photoService', () => ({ photoUrl: (p: string) => `asset://${
 
 const { PhotoModuleView } = await import('../PhotoModuleView');
 
-const attrs: PhotoModuleAttrs = { version: 1, album: 'alb1', since: 10, photos: ['p1', 'p2', 'gone'], groups: null, keep: [] };
+const attrs: PhotoModuleAttrs = { version: 1, album: 'alb1', since: 10, photos: ['p1', 'p2', 'gone'], groups: null, keep: [], layout: 'block', width: 100 };
 
 beforeEach(() => {
   vi.useFakeTimers();
