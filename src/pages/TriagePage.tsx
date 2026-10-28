@@ -144,7 +144,8 @@ export function TriagePage({ onOpenBook }: {
             >
               <CheckBox on={allOn} />
             </button>
-            <span role="columnheader" className="min-w-0 flex-1 pl-[36px]">{t('page.colTitle')}</span>
+            {/* 「标题」与行里的类型色块左边对齐 */}
+            <span role="columnheader" className="min-w-0 flex-1">{t('page.colTitle')}</span>
             <span role="columnheader" className={cn(COL_TOPIC, 'pl-0.5')}>{t('page.colTopic')}</span>
             <span role="columnheader" aria-sort={newestFirst ? 'descending' : 'ascending'} className={cn(COL_DATE, 'flex justify-end')}>
               <button
