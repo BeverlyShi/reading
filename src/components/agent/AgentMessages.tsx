@@ -134,17 +134,17 @@ function ConfirmBar({ block, t }: { block: Extract<AgentBlock, { kind: 'confirm'
     );
   }
   return (
-    <div className="ag-item ag-in" role="group">
-      <div className="ag-item-media"><SquareTerminal size={14} aria-hidden /></div>
-      <div className="ag-item-content">
-        <div className="ag-item-title">{t('confirmTitle')}</div>
-        <p className="ag-item-desc">{block.command}</p>
+    <div className="ag-item ag-in" role="group" aria-label={t('confirmTitle')}>
+      <div className="ag-item-head">
+        <SquareTerminal size={14} aria-hidden />
+        <span className="ag-item-title">{t('confirmTitle')}</span>
       </div>
+      <pre className="ag-item-desc">{block.command}</pre>
       <div className="ag-item-actions">
-        <button type="button" className="ag-btn ag-btn-outline" onClick={() => answerConfirm(block.id, false)}>{t('confirmDeny')}</button>
         {block.allowAll && (
           <button type="button" className="ag-btn ag-btn-outline" onClick={() => answerConfirm(block.id, 'session')}>{t('confirmAllowAll')}</button>
         )}
+        <button type="button" className="ag-btn ag-btn-outline ag-item-deny" onClick={() => answerConfirm(block.id, false)}>{t('confirmDeny')}</button>
         <button type="button" className="ag-btn ag-btn-default" onClick={() => answerConfirm(block.id, true)}>{t('confirmAllow')}</button>
       </div>
     </div>
