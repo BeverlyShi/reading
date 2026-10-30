@@ -333,6 +333,7 @@ const ATTR_RULES: Record<ModuleAttrField, { zh: string; en: string }> = {
   texts: { zh: `texts 要是值全为字符串的 JSON 对象，最多 ${MODULE_TEXTS_LIMIT / 1024}KB；通常不用写`, en: `texts must be a JSON object of strings, at most ${MODULE_TEXTS_LIMIT / 1024}KB; usually leave it out` },
   layout: { zh: 'layout 只能是 block / left / right', en: 'layout must be block / left / right' },
   width: { zh: `width 是宽度百分比，要是 ${MODULE_WIDTH_MIN}–${MODULE_WIDTH_MAX} 之间的数字`, en: `width is a percentage and must be a number from ${MODULE_WIDTH_MIN} to ${MODULE_WIDTH_MAX}` },
+  component: { zh: 'component 是组件库来源，形如 {"id":"timeline","version":1}（id 只能用字母数字、_ 和 -，version 是正整数），通常不用写', en: 'component is the component-library source, like {"id":"timeline","version":1} (id uses only letters, digits, _ and -; version is a positive integer); usually leave it out' },
 };
 
 /** 模块属性的取值校验（规则在 wikiModuleSpec，与 app 同一套）：多出的键、不合法的字段都拒绝 */

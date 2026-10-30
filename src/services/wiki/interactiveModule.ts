@@ -10,6 +10,7 @@ import {
   isModuleJsonObject,
   isModuleTextsObject,
   moduleAttrIssue,
+  type ModuleComponentRef,
   unknownModuleAttrKeys,
   type ModuleAttrField,
 } from '@reading/core/wikiModuleSpec';
@@ -20,6 +21,7 @@ export { MODULE_STATE_LIMIT };
 export type ModuleState = Record<string, unknown>;
 export type ModuleTexts = Record<string, string>;
 export type ModuleFormat = 'html' | 'react';
+export type { ModuleComponentRef };
 export interface InteractiveModuleAttrs {
   version: number;
   title: string;
@@ -30,6 +32,8 @@ export interface InteractiveModuleAttrs {
   texts: ModuleTexts;
   layout: 'block' | 'left' | 'right';
   width: number;
+  /** 来自组件库的哪个组件、哪一版；手写的模块为 null */
+  component: ModuleComponentRef | null;
 }
 
 /** 消息与磁盘都只接受有限大小的 JSON 对象，不接受循环结构或非 JSON 值（规则在 core）。 */
@@ -52,6 +56,7 @@ const ATTR_ISSUE_TEXT = {
   texts: 'editor:module.invalid.texts',
   layout: 'editor:module.invalid.layout',
   width: 'editor:module.invalid.width',
+  component: 'editor:module.invalid.component',
 } as const satisfies Record<ModuleAttrField, string>;
 
 export function validateModuleAttrs(attrs: Record<string, unknown>): void {
@@ -77,6 +82,7 @@ export const InteractiveModule = Node.create({
       texts: { default: {}, rendered: false },
       layout: { default: 'block', rendered: false },
       width: { default: 100, rendered: false },
+      component: { default: null, rendered: false },
     };
   },
   parseHTML() {

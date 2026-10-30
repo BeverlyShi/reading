@@ -79,6 +79,8 @@ const RULES: Rule[] = [
 const ALLOWED_FILES: Record<string, { rules: string[]; reason: string }> = {
   // 「填入示例」写进用户交互模块的示例 HTML，在沙箱 iframe 里渲染，属用户内容；模板字符串里写不了行级注释
   'src/services/wiki/interactiveModule.ts': { rules: ['font-size', 'font-weight', 'color', 'radius', 'stroke'], reason: '交互模块示例代码（用户内容）' },
+  // 内置组件源码写进用户页面的 reading-module 围栏，在沙箱 iframe 里渲染，照模块写作规范用 text-[13px]；模板字符串里写不了行级注释
+  'src/data/moduleComponents.ts': { rules: ['font-size'], reason: '内置组件源码（插入后是用户内容）' },
   'src/lib/cover.ts': { rules: ['color'], reason: '没有封面时生成的书封配色，属内容' },
   'src/hooks/useEpub.ts': { rules: ['color'], reason: 'EPUB 正文在独立 iframe 里，读不到 app 的 CSS 变量' },
   'src/components/ui/chart.tsx': { rules: ['color'], reason: 'shadcn 图表用 recharts 自带的 #ccc / #fff 选择器做覆盖' },

@@ -75,13 +75,35 @@ export const MODULE_STATE_LIMIT = 64 * 1024;
 export const MODULE_TEXTS_LIMIT = 64 * 1024;
 
 /** 模块属性的全部键：多出来的键节点存不下（app 会把整块当原样代码保管） */
-export const MODULE_ATTR_KEYS: readonly string[] = ['version', 'title', 'html', 'format', 'code', 'state', 'texts', 'layout', 'width'];
+export const MODULE_ATTR_KEYS: readonly string[] = ['version', 'title', 'html', 'format', 'code', 'state', 'texts', 'layout', 'width', 'component'];
 export const MODULE_FORMATS: readonly string[] = ['html', 'react'];
 export const MODULE_LAYOUTS: readonly string[] = ['block', 'left', 'right'];
 /** 模块标题最多几个字 */
 export const MODULE_TITLE_MAX = 120;
 export const MODULE_WIDTH_MIN = 25;
 export const MODULE_WIDTH_MAX = 100;
+/** 组件 id 的字符集与长度：也用作「我的组件」的文件名，不许出现路径字符 */
+export const MODULE_COMPONENT_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
+/** 组件来源说明（如「时间线 v1」）最多几个字 */
+export const MODULE_COMPONENT_BASE_MAX = 120;
+
+/** 模块来自组件库的哪个组件、哪一版；base 是它从哪个内置组件改来的（给人看的说明） */
+export interface ModuleComponentRef {
+  id: string;
+  version: number;
+  base?: string;
+}
+
+/** component 属性的取值：id 合字符集、version 是 ≥1 的整数、base 可缺省，不许有别的键 */
+export function isModuleComponentRef(value: unknown): value is ModuleComponentRef {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const ref = value as Record<string, unknown>;
+  if (Object.keys(ref).some(key => key !== 'id' && key !== 'version' && key !== 'base')) return false;
+  if (typeof ref.id !== 'string' || !MODULE_COMPONENT_ID_RE.test(ref.id)) return false;
+  if (typeof ref.version !== 'number' || !Number.isInteger(ref.version) || ref.version < 1) return false;
+  if (ref.base !== undefined && (typeof ref.base !== 'string' || ref.base.length > MODULE_COMPONENT_BASE_MAX)) return false;
+  return true;
+}
 
 /** 源码的 UTF-8 字节数 */
 export function moduleByteLength(text: string): number {
@@ -203,7 +225,7 @@ export function isModuleTextsObject(value: unknown): value is Record<string, str
   return isModuleJsonObject(value, MODULE_TEXTS_LIMIT) && Object.values(value).every(text => typeof text === 'string');
 }
 
-export type ModuleAttrField = 'version' | 'format' | 'code' | 'html' | 'title' | 'state' | 'texts' | 'layout' | 'width';
+export type ModuleAttrField = 'version' | 'format' | 'code' | 'html' | 'title' | 'state' | 'texts' | 'layout' | 'width' | 'component';
 
 /**
  * 模块属性的取值校验：返回第一个不合法的字段，全部合法返回 null。缺省的字段不查（节点有默认值）。
@@ -221,6 +243,7 @@ export function moduleAttrIssue(attrs: Record<string, unknown>): ModuleAttrField
   if (attrs.layout !== undefined && !MODULE_LAYOUTS.includes(String(attrs.layout))) return 'layout';
   if (attrs.width !== undefined && (typeof attrs.width !== 'number' || !Number.isFinite(attrs.width)
     || attrs.width < MODULE_WIDTH_MIN || attrs.width > MODULE_WIDTH_MAX)) return 'width';
+  if (attrs.component !== undefined && attrs.component !== null && !isModuleComponentRef(attrs.component)) return 'component';
   return null;
 }
 

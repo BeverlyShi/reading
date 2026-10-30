@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Editor } from '@tiptap/react';
-import { docToMarkdown, wikiMarkdownExtensions } from '../markdownRoundtrip';
+import { docToMarkdown, markdownToDoc, wikiMarkdownExtensions } from '../markdownRoundtrip';
 import { parseNativeTopic, serializeNativeTopic } from '../nativeTopic';
 import { validateTopicDoc } from '../topicDocument';
 import { isModuleState, MODULE_STATE_LIMIT } from '../interactiveModule';
@@ -18,7 +18,7 @@ describe('主题交互模块契约', () => {
     expect(saved.doc).toEqual(doc);
     expect(docToMarkdown(doc)).toBe(serializeModuleFence(attrs));
     const editor = new Editor({ extensions: wikiMarkdownExtensions, content: saved.doc });
-    expect(editor.getJSON().content?.[0].attrs).toEqual({ ...attrs, format: 'html', code: '', texts: {} });
+    expect(editor.getJSON().content?.[0].attrs).toEqual({ ...attrs, format: 'html', code: '', texts: {}, component: null });
     editor.destroy();
   });
 
@@ -27,13 +27,27 @@ describe('主题交互模块契约', () => {
     const html = editor.getHTML();
     expect(new DOMParser().parseFromString(html, 'text/html').querySelectorAll('script')).toHaveLength(0);
     const reopened = new Editor({ extensions: wikiMarkdownExtensions, content: html });
-    expect(reopened.getJSON().content?.[0].attrs).toEqual({ ...attrs, format: 'html', code: '', texts: {} });
+    expect(reopened.getJSON().content?.[0].attrs).toEqual({ ...attrs, format: 'html', code: '', texts: {}, component: null });
     editor.destroy();
     reopened.destroy();
   });
 
   it.each([{ version: 2 }, { layout: 'absolute' }, { width: NaN }, { width: 200 }, { state: [] }, { html: 5 }])('拒绝损坏属性 %j', patch => {
     expect(() => validateTopicDoc({ type: 'doc', content: [{ type: 'interactiveModule', attrs: { ...attrs, ...patch } }] })).toThrow('交互模块');
+  });
+
+  it('来自组件库的模块：component 随 JSON 与 Markdown 无损往返，手写模块序列化时不带', () => {
+    const component = { id: 'timeline', version: 2, base: '时间线 v1' };
+    const doc = { type: 'doc', content: [{ type: 'interactiveModule', attrs: { ...attrs, component } }] };
+    validateTopicDoc(doc);
+    const markdown = docToMarkdown(doc);
+    expect(markdown).toContain('"width":45,"component":{"id":"timeline","version":2,"base":"时间线 v1"}');
+    expect(markdownToDoc(markdown).content?.[0]).toMatchObject({ type: 'interactiveModule', attrs: { component } });
+    expect(docToMarkdown({ type: 'doc', content: [{ type: 'interactiveModule', attrs: { ...attrs, component: null } }] })).not.toContain('component');
+  });
+
+  it.each([{ id: '../x', version: 1 }, { id: 'a', version: 0 }, { id: 'a', version: 1.5 }, { id: 'a', version: 1, extra: 1 }, 'timeline'])('拒绝损坏的 component %j', component => {
+    expect(() => validateTopicDoc({ type: 'doc', content: [{ type: 'interactiveModule', attrs: { ...attrs, component } }] })).toThrow('组件来源');
   });
 
   it('状态限制不允许非 JSON 值、循环与超大对象', () => {

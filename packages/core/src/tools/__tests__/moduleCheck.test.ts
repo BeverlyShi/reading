@@ -107,6 +107,13 @@ describe('moduleAttrIssue（app 与 MCP 共用的属性规则）', () => {
     expect(moduleAttrIssue({ width: 101 })).toBe('width');
     expect(moduleAttrIssue({ width: Number.POSITIVE_INFINITY })).toBe('width');
     expect(unknownModuleAttrKeys({ title: 'x', color: 'red' })).toEqual(['color']);
+    expect(moduleAttrIssue({ component: { id: 'timeline', version: 3, base: '时间线 v1' } })).toBeNull();
+    expect(moduleAttrIssue({ component: null })).toBeNull();
+    expect(unknownModuleAttrKeys({ component: { id: 'a', version: 1 } })).toEqual([]);
+    for (const component of [{ id: '', version: 1 }, { id: 'a/b', version: 1 }, { id: 'x'.repeat(81), version: 1 }, { id: 'a', version: 0 },
+      { id: 'a', version: '1' }, { id: 'a', version: 1, base: 'x'.repeat(121) }, { id: 'a', version: 1, other: true }, [], 'a']) {
+      expect(moduleAttrIssue({ component })).toBe('component');
+    }
   });
 });
 

@@ -19,6 +19,10 @@ import { getApiKey, setApiKey } from '@reading/core/keychain';
 import { setUiLanguage, tr } from '@reading/core/uiLang';
 import { searchSimilarChunks, writeChunkEmbeddingsBatch } from '@reading/core/vector';
 import {
+  deleteComponent,
+  listComponents,
+  restoreComponent,
+  saveComponent,
   wikiCommit,
   wikiCreateFile,
   wikiDeleteFile,
@@ -106,3 +110,7 @@ registerCommand('wiki_ensure_dir', a => wikiEnsureDir(a.root, a.dir));
 registerCommand('wiki_create_file', a => wikiCreateFile(a.root, a.rel, a.content));
 registerCommand('wiki_delete_file', a => wikiDeleteFile(a.root, a.rel));
 registerCommand('wiki_read_image', a => wikiReadImage(a.root, a.rel));
+registerCommand('wiki_components_list', a => listComponents(a.root));
+registerCommand('wiki_component_save', a => saveComponent(a.root, a.input));
+registerCommand('wiki_component_delete', a => deleteComponent(a.root, a.id));
+registerCommand('wiki_component_restore', a => restoreComponent(a.root, a.id));

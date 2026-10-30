@@ -26,6 +26,7 @@ import { buildBookTopicIndex } from './services/wiki/topicBookIndex';
 import { WIDE_QUERY } from '@/components/wiki/usePageTabs';
 import type { OpenBookRequest } from '@/components/wiki/WikiPageShell';
 import { Toaster } from '@/components/ui/sonner';
+import { ModuleLibraryDialog } from '@/components/wiki/ModuleLibraryDialog';
 import { FindInPage } from '@/components/FindInPage';
 import { AgentWidget } from '@/components/agent/AgentWidget';
 import { agentAvailable } from '@/services/agentService';
@@ -571,6 +572,7 @@ function App() {
         {/* BYOK 首次引导：两把必填 Key 都没有时弹一次，「去设置」直接开上面那个弹窗 */}
         <OnboardingKeyDialog onOpenSettings={() => setApiSettingsOpen(true)} />
       </Fragment>
+      <ModuleLibraryDialog />
       <Toaster />
       {/* 任何页面 ⌘F 页内查找 */}
       <FindInPage />

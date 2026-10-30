@@ -600,7 +600,7 @@ describe('自定义模块（reading-module 围栏）', () => {
     const md = `前文\n\n${fence()}`;
     const editor = new Editor({ extensions: wikiMarkdownExtensions, content: markdownToDoc(md) });
     try {
-      expect(modulesOf(editor.getJSON())[0].attrs).toEqual(ATTRS);
+      expect(modulesOf(editor.getJSON())[0].attrs).toEqual({ ...ATTRS, component: null });
       expect(docToMarkdown(editor.getJSON())).toBe(md);
     } finally {
       editor.destroy();

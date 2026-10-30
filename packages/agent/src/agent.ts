@@ -29,6 +29,7 @@ import { sandboxAvailable, writeSandboxProfile } from './sandbox.js';
 import { askUserTool, type AskAnswer, type AskQuestion } from './tools/askUser.js';
 import { createCodeTools } from './tools/codeTools.js';
 import { fetchUrlTool } from './tools/fetchUrl.js';
+import { saveComponentTool } from './tools/componentTools.js';
 import { createFsTools, hasRipgrep } from './tools/fsTools.js';
 import { createWenjiTools, type ToolOverride } from './tools/tools.js';
 
@@ -297,6 +298,7 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
       ...createFsTools(pi, { cwd: wikiRoot, readRoots, withGrep: hasRipgrep(agentDir) }),
       ...createWenjiTools(lang, ports, opts.overrideTool),
       ...(interactive ? [askUserTool(ask, lang), fetchUrlTool(lang)] : []),
+      saveComponentTool(lang, wikiRoot),
       ...(workspace ? createCodeTools(pi, { workspace, sandboxProfile }) : []),
     ];
     const tools = customTools.map(t => t.name);

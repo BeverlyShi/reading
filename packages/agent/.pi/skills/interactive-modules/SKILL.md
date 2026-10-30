@@ -84,6 +84,8 @@ description: 在 Reading 的页面里做交互模块时用。用户要在总结�
 2. 只改这个模块用 edit_page：{"action":"edit","title":"评测方法对比","module":"m1","code":"…"}。也可以只改 module_title / module_format / layout / width，页面其余文字不动。
 3. 用户在模块里改过的文字和保存的状态默认保留；改了 EditableText 的 id 或状态结构时，传 reset_texts / reset_state 清空。
 4. 改页面别处文字时，占位行原样留着；删掉占位行就是删掉这个模块。
+5. 用户点了模块上的「让助手改」（消息是「把这页里的「某某」模块改成：……」）时：先照上面改好这一块，再调 save_component 把新样式存进「我的组件」。name 起一个看得出新样式的名字；原模块的 reading-module JSON 里有 component 时，base 填它对应的组件名加版本（如「时间线 v1」）。改完告诉用户：页面上已经换成新的，模块库「我的」里也能再插入。
+6. 用户要新做一个组件（「帮我做一个新组件」）时，写好后同样用 save_component 存起来；用户没指定页面就不用写进页面。
 
 ## 五、不做什么
 

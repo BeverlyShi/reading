@@ -128,8 +128,11 @@
       "state": "Interactive module state must be a valid JSON object (up to 64 KB)",
       "texts": "Module text must be a dictionary of strings (up to 64 KB)",
       "layout": "Unsupported interactive module layout",
-      "width": "Interactive module width must be between 25 and 100"
-    }
+      "width": "Interactive module width must be between 25 and 100",
+      "component": "Invalid interactive module component reference"
+    },
+    "askAssistant": "Ask the assistant to change it",
+    "askAssistantDraft": "Change the \"{{title}}\" module on this page to: "
   },
   "outputCitations": {
     "label": "Referenced by summaries"
@@ -277,6 +280,10 @@
         "title": "Equation block",
         "description": "A LaTeX equation on its own line"
       },
+      "moduleLibrary": {
+        "title": "Module library",
+        "description": "Insert an interactive module from the library"
+      },
       "interactiveModule": {
         "title": "Custom module",
         "description": "Embed interactive content made by AI"
@@ -349,7 +356,8 @@
   },
   "wikiService": {
     "desktopOnly": "The wiki is only available in the desktop app",
-    "invalidPath": "Invalid wiki path"
+    "invalidPath": "Invalid wiki path",
+    "noRoot": "No wiki folder selected"
   },
   "moduleFrame": {
     "collapse": "Collapse",
@@ -376,5 +384,19 @@
     "albumPhotos_one": "{{count}} photo from “{{title}}”",
     "albumPhotos_other": "{{count}} photos from “{{title}}”",
     "book": "“{{title}}”"
+  },
+  "moduleLibrary": {
+    "title": "Module library",
+    "components": "Components",
+    "builtin": "Built-in",
+    "mine": "Mine",
+    "search": "Search",
+    "basedOn": "Based on {{base}}",
+    "delete": "Delete",
+    "deleted": "Deleted \"{{name}}\"",
+    "undo": "Undo",
+    "deleteFailed": "Couldn't delete",
+    "askAssistant": "Ask the assistant to make one",
+    "askDraft": "Make me a new component: "
   }
 }

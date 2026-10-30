@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { NodeViewWrapper, type NodeViewProps } from '@tiptap/react';
-import { Blocks, Code2, GripVertical, Trash2, Type } from 'lucide-react';
+import { Blocks, Code2, GripVertical, Sparkles, Trash2, Type } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -8,6 +8,8 @@ import { COUNTER_MODULE_HTML, validateModuleAttrs, type InteractiveModuleAttrs, 
 import { ModuleFrame } from '@/components/ui/module-frame';
 import { InteractiveModuleFrame } from './InteractiveModuleFrame';
 import { ModuleToolbar, moduleWrapperClass } from './ModuleToolbar';
+import { LiveModuleSlot } from './LiveModuleSlot';
+import { useAgentStore } from '@/stores/agentStore';
 import { validateModuleHtml } from './interactiveModuleRuntime';
 import { TIMELINE_MODULE_CODE } from '@/services/wiki/reactModuleExample';
 
@@ -94,16 +96,23 @@ export function InteractiveModuleView({ node, editor, selected, updateAttributes
               className={textEditing ? 'bg-accent text-foreground' : 'text-muted-foreground'}
               onClick={() => setTextEditing(value => !value)}><Type className="size-3" /></Button>
           )}
+          <Button variant="ghost" size="icon-xs" aria-label={t('module.askAssistant')} title={t('module.askAssistant')} className="text-muted-foreground"
+            onClick={() => {
+              setTextEditing(false);
+              const agent = useAgentStore.getState();
+              agent.setPanelOpen(true);
+              agent.setDraft(t('module.askAssistantDraft', { title: attrs.title || t('module.placeholder') }));
+            }}><Sparkles className="size-3" /></Button>
           <Button variant="ghost" size="icon-xs" aria-label={t('module.editCode')} title={t('module.editCode')} className="text-muted-foreground"
             onClick={() => { setTextEditing(false); setEditing(true); setError(''); }}><Code2 className="size-3" /></Button>
         </ModuleToolbar>
       )}
       <ModuleFrame icon={<Blocks className="size-3" />} title={attrs.title || t('module.placeholder')}>
         {source
-          ? <InteractiveModuleFrame html={attrs.html} code={attrs.code} format={attrs.format} title={attrs.title} state={attrs.state}
+          ? <LiveModuleSlot><InteractiveModuleFrame html={attrs.html} code={attrs.code} format={attrs.format} title={attrs.title} state={attrs.state}
             texts={attrs.texts} textEditing={editable && textEditing} onTextsChange={editable ? texts => updateAttributes({ texts }) : undefined}
             onFinishTextEditing={() => setTextEditing(false)}
-            onStateChange={editable ? state => updateAttributes({ state }) : undefined} />
+            onStateChange={editable ? state => updateAttributes({ state }) : undefined} /></LiveModuleSlot>
           : <div className="rounded-lg border border-dashed border-border px-4 py-8 text-ui text-muted-foreground">{t('module.empty')}</div>}
       </ModuleFrame>
     </NodeViewWrapper>
