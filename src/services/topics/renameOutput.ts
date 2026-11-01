@@ -10,12 +10,16 @@
  *
  * 按 rel 记的状态（存下的标签布局、最近、地图坐标、编辑者标位）收尾时经 relocate.rekeyRelState 改键；
  * 作废欠着的保存、开着的标签换 rel（workspace.renameRel）、刷新树与索引留给调用方。
+ *
+ * 主题即文件夹布局（rel 不在 `输出/` 下）：改名 = 经 relocate 在同一个文件夹里改文件名（状态与写死路径的引用一并改），
+ * 再按名字改写反链；查重只看同一个主题（不同主题允许同名）与同一个文件夹里的文件。
  */
 
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { buildNameIndex } from '@/services/wiki/pageView';
-import { rekeyRelState } from '@/services/wiki/relocate';
+import { rekeyRelState, relocate } from '@/services/wiki/relocate';
 import { OUTPUT_DIR, type WikiIndex } from '@/services/wiki/wikiIndex';
+import { topicDirOf } from '@/services/wiki/wikiLayout';
 import { createFile, deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
 import { cleanPageTitle, isReservedPageName, treeFileTitles } from './createKnowledge';
 import { isUntitledOutputTitle, nextOutputRel } from './createOutput';
@@ -46,6 +50,11 @@ function dirOf(rel: string): string {
   return rel.slice(0, rel.lastIndexOf('/') + 1);
 }
 
+/** 新布局的总结（不在老的 `输出/` 下）：改名走 relocate */
+function isFolderOutputRel(rel: string): boolean {
+  return !rel.startsWith(`${OUTPUT_DIR}/`);
+}
+
 /** 用户在标题框里写的 → 该怎么改。tree = 文件树（索引之外的同名文件也算占用） */
 export function planOutputRename({ index, tree, rel, input }: {
   index: WikiIndex;
@@ -67,10 +76,15 @@ export function planOutputRename({ index, tree, rel, input }: {
   if (low === current.toLowerCase()) return { kind: 'case' };
   if (isReservedPageName(title)) return { kind: 'invalid', message: i18n.t('topics:knowledgeName.reserved') };
 
+  const folder = isFolderOutputRel(rel);
+  const topicDir = folder ? topicDirOf(rel) : null;
   for (const page of index.byRel.values()) {
+    // 新布局不同主题允许同名：只和同一个主题（待整理里的只和待整理）里的页比
+    if (folder && (topicDirOf(page.rel) !== topicDir || (!topicDir && dirOf(page.rel) !== dirOf(rel)))) continue;
     if (page.rel !== rel && page.title.toLowerCase() === low) return { kind: 'taken', title: page.title };
   }
-  const outputFiles = entries.filter(entry => entry.relPath !== rel && entry.relPath.startsWith(`${OUTPUT_DIR}/`));
+  const sameDir = folder ? dirOf(rel) : `${OUTPUT_DIR}/`;
+  const outputFiles = entries.filter(entry => entry.relPath !== rel && !entry.isDir && dirOf(entry.relPath) === sameDir);
   const hit = treeFileTitles(outputFiles).find(name => name.toLowerCase() === low);
   if (hit !== undefined) return { kind: 'taken', title: hit };
 
@@ -87,10 +101,27 @@ export async function renameOutput(root: string, index: WikiIndex, oldRel: strin
   if (newRel.toLowerCase() === oldRel.toLowerCase()) throw new Error(caseOnlyMessage());
   if (index.byRel.has(newRel)) throw new Error(i18n.t('topics:errors.pageNameTaken', { title: newTitle }));
 
+  if (isFolderOutputRel(oldRel)) {
+    // 同一个文件夹里改文件名：按 rel 记的状态、写死路径的引用由 relocate 改，按名字的链接下面改
+    // i18n-exception: git 提交信息是数据
+    await relocate(root, [{ from: oldRel, to: newRel }], { index, notifyOpenViews: false, message: `wiki: 改名 ${oldRel} → ${newRel}` });
+    await rewriteNameLinks(root, index, oldRel, newRel);
+    return newRel;
+  }
+
   const content = await readFile(root, oldRel);
   await createFile(root, newRel, content);
   await markUserEdit(root, newRel, content).catch(() => { /* 归属记不上不影响改名 */ });
 
+  await rewriteNameLinks(root, index, oldRel, newRel);
+
+  await deleteFile(root, oldRel);
+  await rekeyRelState(root, [{ from: oldRel, to: newRel }], { notifyOpenViews: false });
+  return newRel;
+}
+
+/** 反链页里指向旧文档的链接改成新名字（按索引同一套名字解析）；每页写盘记人工编辑，某一页失败跳过 */
+async function rewriteNameLinks(root: string, index: WikiIndex, oldRel: string, newRel: string): Promise<void> {
   const names = buildNameIndex(index);
   for (const rel of new Set(index.backlinks.get(oldRel) ?? [])) {
     const from = index.byRel.get(rel);
@@ -105,8 +136,4 @@ export async function renameOutput(root: string, index: WikiIndex, oldRel: strin
       console.warn('[renameOutput] failed to rewrite links, skipped:', rel, e);
     }
   }
-
-  await deleteFile(root, oldRel);
-  await rekeyRelState(root, [{ from: oldRel, to: newRel }], { notifyOpenViews: false });
-  return newRel;
 }

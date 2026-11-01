@@ -108,6 +108,11 @@ function rememberRecent(view: AppView) {
   if (entry) recordRecent(useWikiStore.getState().root, entry);
 }
 
+/** 主题即文件夹布局下认总结要看索引里的类型（散在主题文件夹里）；老布局只认 `输出/`，不给索引 */
+function outputIndex() {
+  return isWikiLayoutV2(useWikiStore.getState().root) ? useWikiIndexStore.getState().index : undefined;
+}
+
 function App() {
   // 轻量导航栈（BEV-190 / P0-3）：push=进入新屏、replace=原屏换参、back=回来时那一屏。
   // 栈底恒为某个 tab（启动时是工作台首页）；tab 之间横跳走 replace（不压栈），阅读屏/wiki 页 push 进来，
@@ -175,7 +180,7 @@ function App() {
       if (screen.page !== 'wiki' && screen.page !== 'outputDoc') return screen;
       const to = moved.get(screen.rel);
       if (!to) return screen;
-      return isOutputRel(to) ? { page: 'outputDoc', rel: to } : { ...screen, rel: to };
+      return isOutputRel(to, outputIndex()) ? { page: 'outputDoc', rel: to } : { ...screen, rel: to };
     });
   }, [lastRelMoves, rewriteStack]);
 
@@ -319,7 +324,7 @@ function App() {
       if (useWikiStore.getState().dirty && !await confirmDialog(t('unsavedLeaveConfirm'))) return;
     }
     // 输出页之间换文件与 wiki 页同款：压栈，返回能回到上一篇（改名才是 replace，见 openOutputDoc）
-    nav.push(isOutputRel(rel) ? { page: 'outputDoc', rel } : { page: 'wiki', rel });
+    nav.push(isOutputRel(rel, outputIndex()) ? { page: 'outputDoc', rel } : { page: 'wiki', rel });
   }, [nav, view, confirmLeave]);
 
   // 输出页的「浏览知识库」= 横跳（replace，不压栈）：只换当前这一屏。

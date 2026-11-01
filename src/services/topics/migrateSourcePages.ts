@@ -30,6 +30,10 @@
  * 并成一份迁移用索引，主题归属、反链、名字解析都按它，与内容总结还在索引里时同一口径；读不出来的旧页不进（链着它的不改）。
  *
  * 作废 / 恢复打开中编辑器的保存、通知重读由调用方经 hooks 接入（服务层不碰组件）；刷新树、索引与 toast 也留给调用方。
+ *
+ * 主题即文件夹布局（folderLayout）：不落 `输出/`，落进书 B 所在的主题文件夹根上（书在待整理、没落盘就进 `待整理/`）；
+ * 归属由所在文件夹推出，页头不写 topic（relations.parent 里指向主题的值同样去掉）；同名只和同一个主题里的页比
+ * （不同主题允许同名），主题文件夹根上不能叫「主题」。
  */
 
 import { renameRelInAllSavedTabs } from '@/components/wiki/pageTabsStorage';
@@ -44,6 +48,7 @@ import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import {
   isLegacySourceRel, OUTPUT_DIR, withLegacySourcePages, type LegacyAwarePageType, type WikiIndex,
 } from '@/services/wiki/wikiIndex';
+import { fileBaseOfRel, INBOX_DIR, TOPIC_FILE, topicDirOf } from '@/services/wiki/wikiLayout';
 import { createFile, deleteFile, ensureDir, readFile, writeFile } from '@/services/wiki/wikiService';
 import { useTodoStore } from '@/stores/todoStore';
 import { useTopicPinsStore } from '@/stores/topicPinsStore';
@@ -99,9 +104,14 @@ export function migratedParents(original: string[], topicTitle: string | null, n
  * parents 里其余的（不是主题的名字）写成正文末尾的「相关」一行；页头其余字段（created_at、老 relations 的另外四种、
  * 不认识的键）与正文逐字节保留，老 relations 留给 migratePageRelations。
  */
-export function migratedContent(sourceText: string, { bookId, parents }: { bookId: string | null; parents: string[] }): string {
+export function migratedContent(
+  sourceText: string,
+  { bookId, parents, noTopic = false }: { bookId: string | null; parents: string[]; noTopic?: boolean },
+): string {
   let text = dropFrontmatterKey(sourceText, 'book_id');
-  if (parents[0]) text = withRelatedLine(setPageTopic(text, parents[0]), parents.slice(1));
+  // noTopic（主题即文件夹）：归属由所在文件夹推出，页头不写 topic，parents 全进「相关」一行
+  if (noTopic) text = parents.length > 0 ? withRelatedLine(dropFrontmatterKey(text, 'topic'), parents) : dropFrontmatterKey(text, 'topic');
+  else if (parents[0]) text = withRelatedLine(setPageTopic(text, parents[0]), parents.slice(1));
   if (bookId && !referencedBookIds(extractLinks(parsePage(text).body)).includes(bookId)) text = withBookLink(text, bookId);
   return text;
 }
@@ -136,10 +146,12 @@ export interface SourceMigrationResult {
  */
 export async function migrateSourcePages(
   root: string,
-  { index: liveIndex, tree, sourceRels }: {
+  { index: liveIndex, tree, sourceRels, folderLayout = false }: {
     index: WikiIndex;
     tree: Iterable<{ relPath: string; isDir: boolean }>;
     sourceRels: string[];
+    /** 主题即文件夹布局：落进书所在的主题文件夹（见文件头） */
+    folderLayout?: boolean;
   },
   hooks: SourceMigrationHooks = {},
 ): Promise<SourceMigrationResult> {
@@ -165,9 +177,13 @@ export async function migrateSourcePages(
   const moved = new Map<string, string>();
   const result: SourceMigrationResult = { moves: [], failures: [] };
 
-  /** 别的页面（内容总结除外——它们都要搬走）是不是已经用了这个标题 */
-  const titleTaken = (name: string) => [...index.byRel.values()]
-    .some(page => page.type !== 'source' && fold(page.title) === fold(name));
+  /** 别的页面（内容总结除外——它们都要搬走）是不是已经用了这个标题；新布局只和落点 dir 同一个主题里的页比 */
+  const sameTopic = (rel: string, dir: string) => {
+    const topic = topicDirOf(`${dir}/x.md`);
+    return topic ? topicDirOf(rel) === topic : rel.startsWith(`${dir}/`);
+  };
+  const titleTaken = (name: string, dir: string) => [...index.byRel.values()]
+    .some(page => page.type !== 'source' && fold(page.title) === fold(name) && (!folderLayout || sameTopic(page.rel, dir)));
 
   const readSame = async (rel: string, expected: string): Promise<string | null> => {
     try {
@@ -179,11 +195,14 @@ export async function migrateSourcePages(
   };
 
   /** 新文件落在哪：上一轮建好的直接认，被别人占着的往后试；返回落定的 rel 与盘上那份全文 */
-  const place = async (oldRel: string, base: string): Promise<{ rel: string; content: string }> => {
+  const place = async (oldRel: string, base: string, dir: string): Promise<{ rel: string; content: string }> => {
     const title = titleOf(oldRel);
+    if (folderLayout) await ensureDir(root, dir);
     for (let n = 1; n <= NAME_TRIES; n++) {
       const name = n === 1 ? title : `${title} ${n}`;
-      const rel = `${OUTPUT_DIR}/${name}.md`;
+      // 主题文件夹根上的「主题.md」是主题本身
+      if (folderLayout && dir !== INBOX_DIR && fold(name) === fold(fileBaseOfRel(TOPIC_FILE))) continue;
+      const rel = `${dir}/${name}.md`;
       // 正文里链到自己的（按旧名）也跟着换名
       const expected = rewriteTopicLinksInText(base, names, 'source', oldRel, rel);
       const existing = onDisk.get(fold(rel));
@@ -192,7 +211,7 @@ export async function migrateSourcePages(
         if (content !== null) return { rel: existing, content };
         continue;
       }
-      if (titleTaken(name)) continue;
+      if (titleTaken(name, dir)) continue;
       try {
         await createFile(root, rel, expected);
         return { rel, content: expected };
@@ -210,8 +229,12 @@ export async function migrateSourcePages(
     const { meta } = parsePage(text);
     const topicRel = meta.bookId ? bookTopics.get(meta.bookId)?.[0] : undefined;
     const topicTitle = topicRel ? index.byRel.get(topicRel)?.title ?? null : null;
-    const base = migratedContent(text, { bookId: meta.bookId, parents: migratedParents(legacyRelations(text)?.parent ?? (meta.topic ? [meta.topic] : []), topicTitle, names) });
-    const target = await place(oldRel, base);
+    // 新布局：落进书所在的主题文件夹（不在主题里就进待整理），归属由文件夹推出、页头不写主题
+    const bookDir = meta.bookId ? topicDirOf(index.bookLocations?.get(meta.bookId) ?? '') : null;
+    const dir = folderLayout ? bookDir ?? INBOX_DIR : OUTPUT_DIR;
+    const parents = migratedParents(legacyRelations(text)?.parent ?? (meta.topic ? [meta.topic] : []), folderLayout ? null : topicTitle, names);
+    const base = migratedContent(text, { bookId: meta.bookId, parents, noTopic: folderLayout });
+    const target = await place(oldRel, base, dir);
     const newRel = target.rel;
     onDisk.set(fold(newRel), newRel);
 
@@ -260,7 +283,7 @@ export async function migrateSourcePages(
   };
 
   try {
-    await ensureDir(root, OUTPUT_DIR);
+    if (!folderLayout) await ensureDir(root, OUTPUT_DIR);
   } catch (error) {
     return { moves: [], failures: sourceRels.map(rel => ({ rel, error })) };
   }
