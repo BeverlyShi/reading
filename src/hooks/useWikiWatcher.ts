@@ -1,0 +1,163 @@
+/**
+ * useWikiWatcher — wiki 目录文件监听的 App 级挂载点（主题即文件夹 · 批 3，方案第九节）。
+ *
+ * 只在新布局（这个根有迁移完成标记）下开：根就绪且标记在 → 请主进程监听这个根（wiki_watch），收 `wiki:changed`；
+ * 换根、标记没了、卸载 → 停。迁移写完标记那一刻也会跟着开起来（wikiLayoutFlag 的订阅）。
+ * 一批批排队处理（前一批的改键、导入做完再看下一批）；处理口径见 services/wiki/wikiExternalChanges。
+ * 窗口聚焦时的全量重读（useWikiIndex / useWikiDocument）照旧留着兜底。
+ */
+
+import { useEffect, useSyncExternalStore } from 'react';
+import { toast } from 'sonner';
+import i18n from '@/i18n';
+import { invoke, listen } from '@/platform';
+import { clearBookLocations, setBookLocation, wikiAbsPath } from '@/services/bookLocationService';
+import { isTauri } from '@/services/env';
+import { createPageAttributionPorts, hashContent } from '@/services/wiki/pageAttribution';
+import { rekeyRelState } from '@/services/wiki/relocate';
+import {
+  applyExternalChanges,
+  planExternalChanges,
+  type ApplyPorts,
+  type ExternalChangeContext,
+  type PlanPorts,
+} from '@/services/wiki/wikiExternalChanges';
+import { topicDirsOfTree } from '@/services/wiki/wikiLayout';
+import { isWikiLayoutV2, onWikiLayoutV2Changed } from '@/services/wiki/wikiLayoutFlag';
+import { listFiles, readFile, statPaths, watchWikiRoot } from '@/services/wiki/wikiService';
+import { useBookStore } from '@/stores/bookStore';
+import { refreshWikiPageNow, useWikiIndexStore } from '@/stores/wikiIndexStore';
+import { useWikiStore } from '@/stores/wikiStore';
+
+interface WikiChangedPayload {
+  root: string;
+  paths: string[];
+}
+
+/** 改动发生之前 app 知道的盘面：文件树、索引、书库 */
+function currentContext(root: string): ExternalChangeContext {
+  const tree = useWikiStore.getState().tree;
+  const index = useWikiIndexStore.getState().index;
+  const prefix = wikiAbsPath(root, '');
+  return {
+    knownFiles: new Set([
+      ...tree.filter(entry => !entry.isDir).map(entry => entry.relPath),
+      ...index.byRel.keys(),
+      ...(index.sourceSnapshots?.keys() ?? []),
+    ]),
+    knownDirs: new Set(tree.filter(entry => entry.isDir).map(entry => entry.relPath)),
+    topicDirs: index.topicDirs && index.topicDirs.size > 0 ? index.topicDirs : topicDirsOfTree(tree),
+    books: useBookStore.getState().books.map(book => ({
+      id: book.id,
+      title: book.title,
+      format: book.format,
+      relPath: book.relPath ?? null,
+      fileHash: book.fileHash ?? null,
+      mediaRel: book.mediaPath?.startsWith(prefix) ? book.mediaPath.slice(prefix.length) : null,
+    })),
+  };
+}
+
+function planPorts(root: string): PlanPorts {
+  const attribution = createPageAttributionPorts();
+  return {
+    stat: async rels => (await statPaths(root, rels)).map(stat => ({ rel: stat.rel, kind: stat.kind })),
+    sha1: async rel => {
+      try {
+        return await invoke<string>('file_sha1', { path: wikiAbsPath(root, rel) });
+      } catch {
+        return null;
+      }
+    },
+    pageHash: async rel => {
+      const rows = await attribution.select<Array<{ last_seen_hash: string }>>(
+        'SELECT last_seen_hash FROM wiki_page_state WHERE root = ? AND rel = ?',
+        [root, rel],
+      );
+      return rows[0]?.last_seen_hash ?? null;
+    },
+    textHash: async rel => hashContent(await readFile(root, rel)),
+    listFiles: dir => listFiles(root, dir),
+  };
+}
+
+/** 正在自动导入的原文（同一个文件连着报两批时别导两遍） */
+const importing = new Set<string>();
+
+function dirOf(rel: string): string {
+  const at = rel.lastIndexOf('/');
+  return at === -1 ? '' : rel.slice(0, at);
+}
+
+function applyPorts(root: string): ApplyPorts {
+  return {
+    rekey: moves => rekeyRelState(root, moves),
+    clearBookLocations: rels => clearBookLocations(rels),
+    setBookLocation: (bookId, rel, sha1) => setBookLocation(bookId, rel, sha1),
+    refreshTree: () => useWikiStore.getState().refreshTree(),
+    refreshIndex: () => useWikiIndexStore.getState().refresh(),
+    refreshPage: rel => refreshWikiPageNow(root, rel),
+    noteExternalWrite: rel => useWikiStore.getState().noteExternalWrite(rel),
+    importInPlace: async rel => {
+      if (importing.has(rel)) return;
+      importing.add(rel);
+      try {
+        const [result] = await useBookStore.getState().importBooks(
+          [{ type: 'path', path: wikiAbsPath(root, rel) }],
+          undefined,
+          undefined,
+          { destDir: dirOf(rel), inPlaceRel: rel },
+        );
+        // 已经在库里（同一份内容别处有一本）：不报错，文件留着
+        if (result?.error && result.error !== 'DUPLICATE') console.warn('[wikiWatcher] auto import failed:', rel, result.errorMessage);
+      } finally {
+        importing.delete(rel);
+      }
+    },
+    notifyMissing: titles => {
+      toast.warning(titles.length === 1
+        ? i18n.t('app:wikiWatch.fileMissing', { title: titles[0] })
+        : i18n.t('app:wikiWatch.fileMissingMany', { title: titles[0], total: titles.length, others: titles.length - 1 }));
+    },
+  };
+}
+
+/** 处理一批（调用方已排好队）。根换了、已经不是新布局就丢掉 */
+export async function handleWikiChanges(root: string, paths: readonly string[]): Promise<void> {
+  if (paths.length === 0 || !isWikiLayoutV2(root) || useWikiStore.getState().root !== root) return;
+  if (!useBookStore.getState().loaded) await useBookStore.getState().loadBooks();
+  const plan = await planExternalChanges(paths, currentContext(root), planPorts(root));
+  if (useWikiStore.getState().root !== root) return;
+  await applyExternalChanges(plan, applyPorts(root));
+}
+
+let queue: Promise<void> = Promise.resolve();
+
+function enqueue(root: string, paths: string[]): void {
+  queue = queue
+    .then(() => handleWikiChanges(root, paths))
+    .catch(e => console.warn('[wikiWatcher] failed to handle changes:', e));
+}
+
+export function useWikiWatcher(): void {
+  const root = useWikiStore(s => s.root);
+  const folderLayout = useSyncExternalStore(onWikiLayoutV2Changed, () => isWikiLayoutV2(root));
+
+  useEffect(() => {
+    if (!root || !folderLayout || !isTauri()) return;
+    let alive = true;
+    let unlisten: (() => void) | null = null;
+    void listen<WikiChangedPayload>('wiki:changed', event => {
+      if (alive && event.payload?.root === root && Array.isArray(event.payload.paths)) enqueue(root, event.payload.paths);
+    }).then(off => {
+      if (alive) unlisten = off;
+      else off();
+    });
+    void watchWikiRoot(root).catch(e => console.warn('[wikiWatcher] watch failed:', e));
+    return () => {
+      alive = false;
+      unlisten?.();
+      void watchWikiRoot(null).catch(() => {});
+    };
+  }, [root, folderLayout]);
+}

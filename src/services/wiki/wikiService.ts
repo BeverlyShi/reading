@@ -227,3 +227,32 @@ export async function copyIntoWiki(root: string, srcAbsPath: string, destRel: st
   const { invoke } = await import('@/platform');
   return await invoke<{ rel: string; sha1: string }>('wiki_copy_in', { root, srcAbsPath, destRel });
 }
+
+/** 一个 rel 在盘上的样子（文件监听用）；不存在 kind 为 null */
+export interface WikiPathStat {
+  rel: string;
+  kind: 'file' | 'dir' | null;
+  size: number | null;
+  mtimeMs: number | null;
+}
+
+/** 一批 rel 现在在不在、是文件还是文件夹（原文二进制不在列树里，只能逐个看） */
+export async function statPaths(root: string, rels: string[]): Promise<WikiPathStat[]> {
+  if (!isTauri() || rels.length === 0) return rels.map(rel => ({ rel, kind: null, size: null, mtimeMs: null }));
+  const { invoke } = await import('@/platform');
+  return await invoke<WikiPathStat[]>('wiki_stat_paths', { root, rels });
+}
+
+/** 一个文件夹底下的全部文件（任意扩展名、任意深度，隐藏项跳过） */
+export async function listFiles(root: string, dir: string): Promise<string[]> {
+  if (!isTauri()) return [];
+  const { invoke } = await import('@/platform');
+  return await invoke<string[]>('wiki_list_files', { root, dir });
+}
+
+/** 开始 / 换着 / 停止监听 wiki 根（null = 停）；变化经 `wiki:changed` 事件推回来 */
+export async function watchWikiRoot(root: string | null): Promise<void> {
+  if (!isTauri()) return;
+  const { invoke } = await import('@/platform');
+  await invoke('wiki_watch', { root });
+}

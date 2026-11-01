@@ -107,5 +107,9 @@
     "done": "Topics are now folders",
     "doneMissing": "Topics are now folders. Some source files couldn't be found; they're in the To sort folder",
     "failed": "Organizing didn't finish: {{message}}. What's done is kept, and it'll continue next time you open the app"
+  },
+  "wikiWatch": {
+    "fileMissing": "The file for “{{title}}” is gone, so it's now listed under To sort",
+    "fileMissingMany": "Files for “{{title}}” and {{others}} more are gone, so they're now listed under To sort"
   }
 }

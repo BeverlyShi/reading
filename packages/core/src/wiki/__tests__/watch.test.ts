@@ -14,7 +14,7 @@ import {
   startWikiWatch,
   type WatchFn,
 } from '../watch.js';
-import { wikiCanonicalRoot, wikiCreateFile, wikiMove, wikiRemoveDir, wikiStatPaths, wikiWriteFile } from '../index.js';
+import { wikiCanonicalRoot, wikiCreateFile, wikiListFiles, wikiMove, wikiRemoveDir, wikiStatPaths, wikiWriteFile } from '../index.js';
 
 const roots: string[] = [];
 
@@ -157,5 +157,16 @@ describe('wikiStatPaths', () => {
       ['主题A', 'dir'], ['主题A/x.pdf', 'file'], ['主题A/没有.md', null], ['../越界', null],
     ]);
     expect(stats[1].size).toBe(3);
+  });
+});
+
+describe('wikiListFiles', () => {
+  it('列出文件夹底下的全部文件（任意深度），隐藏项跳过', async () => {
+    const root = tempRoot();
+    fs.mkdirSync(path.join(root, '论文/子'), { recursive: true });
+    fs.writeFileSync(path.join(root, '论文/a.pdf'), '');
+    fs.writeFileSync(path.join(root, '论文/子/b.epub'), '');
+    fs.writeFileSync(path.join(root, '论文/.DS_Store'), '');
+    expect((await wikiListFiles(root, '论文')).sort()).toEqual(['论文/a.pdf', '论文/子/b.epub']);
   });
 });

@@ -18,6 +18,26 @@ export function wikiLayoutV2Key(root: string): string {
 }
 
 const cache = new Map<string, boolean>();
+const listeners = new Set<() => void>();
+
+/** 订阅「某个根的标记变了」（迁移写完标记后文件监听据此起来）；返回退订函数 */
+export function onWikiLayoutV2Changed(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function setCached(root: string, done: boolean): void {
+  const prev = cache.get(root);
+  cache.set(root, done);
+  if (prev === done) return;
+  for (const listener of [...listeners]) {
+    try {
+      listener();
+    } catch (e) {
+      console.warn('[wikiLayoutFlag] listener failed:', e);
+    }
+  }
+}
 
 /** 同步问：这个根已经迁到新布局了吗（缓存里没有 = 还没读过 = 按没迁） */
 export function isWikiLayoutV2(root: string | null | undefined): boolean {
@@ -26,7 +46,7 @@ export function isWikiLayoutV2(root: string | null | undefined): boolean {
 
 /** 直接改缓存（迁移写完标记后、测试里用） */
 export function setWikiLayoutV2Cached(root: string, done: boolean): void {
-  cache.set(root, done);
+  setCached(root, done);
 }
 
 /** 仅测试用：清空缓存 */
@@ -46,7 +66,7 @@ export async function loadWikiLayoutV2(root: string): Promise<boolean> {
       done = false;
     }
   }
-  cache.set(root, done);
+  setCached(root, done);
   return done;
 }
 
@@ -59,7 +79,7 @@ export async function markWikiLayoutV2Done(root: string): Promise<void> {
       [wikiLayoutV2Key(root), String(Date.now())],
     );
   }
-  cache.set(root, true);
+  setCached(root, true);
 }
 
 /** 新建主题时它该落在哪：已迁移的根落 `<题>/主题.md`，否则照旧 `questions/<题>.md` */

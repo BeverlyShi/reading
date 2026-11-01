@@ -717,6 +717,33 @@ export async function wikiStatPaths(root: string, rels: string[]): Promise<WikiP
   }));
 }
 
+/**
+ * 一个文件夹底下的全部文件（任意扩展名、任意深度，隐藏项跳过），rel 正斜杠。
+ * 文件监听用：整个文件夹从 wiki 外挪进来时只报文件夹本身，里面有哪些原文得自己看。
+ */
+export async function wikiListFiles(root: string, dir: string): Promise<string[]> {
+  checkRelShape(dir);
+  const base = await safeJoin(root, dir, false);
+  const out: string[] = [];
+  const visit = async (abs: string, prefix: string, depth: number): Promise<void> => {
+    if (depth >= MAX_DEPTH) return;
+    let entries;
+    try {
+      entries = await fs.readdir(abs, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue;
+      const rel = `${prefix}/${entry.name}`;
+      if (entry.isDirectory()) await visit(path.join(abs, entry.name), rel, depth + 1);
+      else if (entry.isFile()) out.push(rel);
+    }
+  };
+  await visit(base, dir.split(/[\\/]/).join('/'), 0);
+  return out;
+}
+
 /** 文件监听要的根：realpath 过的（自写登记表按它记路径） */
 export async function wikiCanonicalRoot(root: string): Promise<string> {
   return canonicalRoot(root);

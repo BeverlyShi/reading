@@ -15,6 +15,7 @@ import { useSourcePageMigration } from './hooks/useSourcePageMigration';
 import { WikiLayoutMigrationPrompt } from './hooks/useWikiLayoutMigration';
 import { useKnowledgeTopicMigration } from './hooks/useKnowledgeTopicMigration';
 import { useRelationsMigration } from './hooks/useRelationsMigration';
+import { useWikiWatcher } from './hooks/useWikiWatcher';
 import { useBookStore } from './stores/bookStore';
 import { useInboxStore, type FeedView } from './stores/inboxStore';
 import { useTopicsHomeRequestStore } from './stores/topicsHomeRequestStore';
@@ -171,6 +172,8 @@ function App() {
   useKnowledgeTopicMigration();
   // 页头去掉页面关系：parent 换成 topic、其余非空关系搬进正文末尾一行，整批提交一次（见 useRelationsMigration）
   useRelationsMigration();
+  // 文件监听（只在新布局下开）：访达里挪 / 删 / 放进来的文件，app 跟着认挪动、导入、刷新（见 useWikiWatcher）
+  useWikiWatcher();
   const lastRelMoves = useWikiStore(s => s.lastRelMoves);
   const rewriteStack = stack.rewrite;
   useEffect(() => {

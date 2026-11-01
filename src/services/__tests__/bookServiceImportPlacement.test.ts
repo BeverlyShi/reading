@@ -61,6 +61,16 @@ describe('importBook 落盘', () => {
     expect(book).toMatchObject({ relPath: 'AI/论文/论文.pdf', fileHash: 'hash-1', filePath: '/wiki/AI/论文/论文.pdf' });
   });
 
+  it('新布局：原件已在 wiki 里（文件监听认出放进来的）→ 不再复制，直接以这个 rel 记位置与指纹', async () => {
+    h.folderRoot = '/wiki';
+    const book = await importBook({ type: 'path', path: '/wiki/AI/论文.pdf' }, undefined, undefined, undefined, null, {
+      destDir: 'AI', inPlaceRel: 'AI/论文.pdf',
+    });
+    expect(h.placeNewBook).not.toHaveBeenCalled();
+    expect(book).toMatchObject({ relPath: 'AI/论文.pdf', fileHash: 'hash-1', filePath: '/wiki/AI/论文.pdf' });
+    expect(h.execute).toHaveBeenCalledWith('UPDATE books SET rel_path = ?, file_hash = ? WHERE id = ?', ['AI/论文.pdf', 'hash-1', book.id]);
+  });
+
   it('新布局：内容指纹撞上库里已有的书 → DUPLICATE，不落库', async () => {
     h.folderRoot = '/wiki';
     h.select.mockImplementation(async (sql: string) => (sql.includes('file_hash') ? [{ id: 'old' }] : []));

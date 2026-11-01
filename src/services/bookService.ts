@@ -11,7 +11,7 @@ import type { BookParser, ParseSource, QuickParseResult } from './parsers/base';
 import type { Book, BookProgress, ReaderSettings, Topic, TopicSource } from '@/types/book';
 import { READER_SETTINGS_DEFAULTS } from '@/types/book';
 import i18n, { type UiLanguage } from '@/i18n';
-import { notifyBookLocationsChanged } from './bookLocationService';
+import { notifyBookLocationsChanged, setBookLocation } from './bookLocationService';
 import { isWikiLayoutV2 } from './wiki/wikiLayoutFlag';
 import { useWikiStore } from '@/stores/wikiStore';
 
@@ -275,6 +275,11 @@ export interface ImportBookOptions {
    * 老布局不落盘，这一项不起作用。
    */
   destDir?: string | null;
+  /**
+   * 原件已经在 wiki 里（文件监听认出用户往主题 / 待整理里放了一份，见 wikiExternalChanges）：epub / pdf 不再复制，
+   * 直接以这个 rel 为 rel_path、按内容算指纹（file_path 本来就指着它）。音视频照旧在 destDir 写转写稿。
+   */
+  inPlaceRel?: string | null;
 }
 
 /**
@@ -331,8 +336,9 @@ export async function importBook(
   };
   await assertNotDuplicate(inputPath);
   // 新布局：本地 epub / pdf 另按内容查重（同一份文件从别处再导一次也认得出）
+  let localHash: string | null = null;
   if (folderRoot() && source.type === 'path' && !isUrlSource && /\.(epub|pdf)$/i.test(inputPath)) {
-    const hash = await localFileHash(inputPath);
+    const hash = localHash = await localFileHash(inputPath);
     if (hash) {
       const db = await getDb();
       const same = await db.select<Array<{ id: string }>>('SELECT id FROM books WHERE file_hash = ? LIMIT 1', [hash]);
@@ -461,6 +467,10 @@ export async function importBook(
     first_opened_at: null, // 新导入 = 未读，见迁移 v100
   });
   if (!folderRoot()) return book;
+  if (opts.inPlaceRel && (book.format === 'epub' || book.format === 'pdf')) {
+    await setBookLocation(id, opts.inPlaceRel, localHash);
+    return { ...book, relPath: opts.inPlaceRel, fileHash: localHash };
+  }
   const placed = await placeImported(book, opts.destDir);
   // 新布局：网址 PDF 已经复制进 wiki，数据目录 pdfs/ 里下载的那份等正文解析完就删掉（解析读的是它）
   if (remote && placed.relPath && placed.filePath !== filePath) {
