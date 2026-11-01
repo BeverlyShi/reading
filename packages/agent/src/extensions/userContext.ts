@@ -6,6 +6,7 @@
  * app 没开、取不到、超时都不加，不拖慢发问。
  */
 
+import { APP_CATALOG } from '@reading/core/apps/catalog';
 import type { AppContext } from '@reading/core/tools';
 import type { DispatchPorts } from '@reading/mcp/dispatch';
 import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
@@ -37,6 +38,29 @@ function clip(text: string, max: number): string {
   return flat.length > max ? `${flat.slice(0, max)}…` : flat;
 }
 
+/** 在场应用 → 「在场应用：便签（本页、右侧）」；按应用目录的顺序，目录外的 id 原样报 */
+function formatApps(apps: AppContext['apps'], lang: Lang): string | null {
+  if (!apps) return null;
+  const en = lang === 'en';
+  const page = apps.page ?? [];
+  const dock = apps.dock ?? [];
+  const ids = [...new Set([...page, ...dock])];
+  if (ids.length === 0) return null;
+  const order = (id: string) => {
+    const i = APP_CATALOG.findIndex(app => app.id === id);
+    return i < 0 ? APP_CATALOG.length : i;
+  };
+  const items = ids.sort((a, b) => order(a) - order(b)).map(id => {
+    const name = APP_CATALOG.find(app => app.id === id)?.name[lang] ?? id;
+    const where = [
+      ...(page.includes(id) ? [en ? 'this page' : '本页'] : []),
+      ...(dock.includes(id) ? [en ? 'side panel' : '右侧'] : []),
+    ];
+    return en ? `${name} (${where.join(', ')})` : `${name}（${where.join('、')}）`;
+  });
+  return en ? `apps in scene: ${items.join(', ')}` : `在场应用：${items.join('、')}`;
+}
+
 /** 现场 → 一行字；没有现场返回 null */
 export function formatUserContext(ctx: Partial<AppContext> | null | undefined, lang: Lang): string | null {
   if (!ctx || ctx.app_running === false) return null;
@@ -50,6 +74,8 @@ export function formatUserContext(ctx: Partial<AppContext> | null | undefined, l
   if (ctx.feed_item) parts.push(en ? `feed article "${ctx.feed_item.title}"` : `订阅文章「${ctx.feed_item.title}」`);
   if (ctx.digest) parts.push(en ? `briefing of ${ctx.digest}` : `${ctx.digest} 的速递`);
   if (ctx.selection?.trim()) parts.push(en ? `selected: "${clip(ctx.selection, SELECTION_MAX)}"` : `选中了：「${clip(ctx.selection, SELECTION_MAX)}」`);
+  const apps = formatApps(ctx.apps, lang);
+  if (apps) parts.push(apps);
   if (parts.length === 0) return null;
   return en
     ? `[Where the user is in the app right now, for reference only; their question may be unrelated] ${parts.join(', ')}`

@@ -576,6 +576,12 @@ export async function executeMcpTool(
     case 'edit_page': return editPage(args, deps);
     case 'transcribe_media': return transcribeMedia(args, deps);
     case 'get_app_context': return captureAppContext();
+    // 内置助手调应用（在场、打开、执行应用的工具），见 src/apps/appBridge.ts；不对外列出
+    case 'app_scene':
+    case 'open_app':
+    case 'app_tool':
+    case 'app_tool_label':
+      return (await import('@/apps/appBridge')).executeAppBridge(tool, args);
     default:
       // i18n-exception: 返回给 Claude 的 MCP 结果
       throw new McpToolError(`未知工具「${tool}」，可用工具：${MCP_TOOLS.join(' / ')}。`);

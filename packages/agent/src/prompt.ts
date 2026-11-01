@@ -8,6 +8,8 @@
  * 开头段的正文放在配置目录的 SYSTEM.md / SYSTEM.en.md（见 config.ts），这里只拼上运行信息那一行。
  */
 
+import { APP_CATALOG } from '@reading/core/apps/catalog';
+
 import { readSystemPromptBase } from './config.js';
 
 export type Lang = 'zh' | 'en';
@@ -54,11 +56,33 @@ export function codeSection(lang: Lang, code: CodePromptInfo): string {
   ].join('\n');
 }
 
-/** 系统提示词开头段 + 运行信息（日期、时区、界面语言：check_feeds 判「今天」靠它）+ 能写代码时的写代码一节 */
-export function systemPrompt(lang: Lang, now: Date = new Date(), code?: CodePromptInfo): string {
+/** 系统提示词里的「应用」一节：从固定的目录生成，整个会话不变 */
+export function appsPromptSection(lang: Lang): string {
+  if (lang === 'en') {
+    return [
+      '## Apps',
+      'The app has built-in apps that keep their own data. An app\'s tools are not in your tool list until the app is in scene (placed on the current page, or open in the right side panel); then they appear on their own.',
+      ...APP_CATALOG.map(app => `- ${app.id} (${app.name.en}): ${app.description.en}`),
+      'When what the user wants needs an app: if it is in scene, just use it; if not, call find_app (not sure which app) or open_app (you know which one) first. open_app asks the user first.',
+    ].join('\n');
+  }
+  return [
+    '## 应用',
+    'app 里有内置应用，数据归应用自己存。应用的工具平时不在你的工具列表里，应用在场（当前页面里放着它、或右侧面板开着它）时会自动出现。',
+    ...APP_CATALOG.map(app => `- ${app.id}（${app.name.zh}）：${app.description.zh}`),
+    '用户要做的事要用到应用时：在场的直接用；不在场先 find_app（不确定是哪个）或 open_app（确定是哪个）；open_app 会先问用户。',
+  ].join('\n');
+}
+
+/**
+ * 系统提示词开头段 + 运行信息（日期、时区、界面语言：check_feeds 判「今天」靠它）+ 能写代码时的写代码一节
+ * + 对话里（有 find_app / open_app 时）的应用一节
+ */
+export function systemPrompt(lang: Lang, now: Date = new Date(), code?: CodePromptInfo, apps = false): string {
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const info = lang === 'en'
     ? `Today is ${today(now)} (local time zone ${zone}). Interface language: English.`
     : `今天是 ${today(now)}（本机时区 ${zone}）。界面语言：中文。`;
-  return `${readSystemPromptBase(lang)}${code ? `\n\n${codeSection(lang, code)}` : ''}\n\n${info}`;
+  const sections = [readSystemPromptBase(lang), code ? codeSection(lang, code) : '', apps ? appsPromptSection(lang) : '', info];
+  return sections.filter(Boolean).join('\n\n');
 }

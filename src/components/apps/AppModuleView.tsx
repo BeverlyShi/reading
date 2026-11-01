@@ -4,12 +4,14 @@
  * 可编辑时同其他模块：悬停 / 选中上沿浮出 ModuleToolbar，模块自己的按钮是「在右侧展开」。
  */
 
+import { useEffect } from 'react';
 import { NodeViewWrapper, type NodeViewProps } from '@tiptap/react';
 import { Blocks, PanelRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { ModuleFrame } from '@/components/ui/module-frame';
 import { appById } from '@/apps/registry';
+import { registerPageApp } from '@/apps/scene';
 import { useAppDockStore } from '@/stores/appDockStore';
 import { useWikiEditorContext } from '@/components/wiki/wikiEditorContext';
 import { ModuleToolbar, moduleWrapperClass, type ModuleLayout } from '@/components/wiki/ModuleToolbar';
@@ -23,6 +25,8 @@ export function AppModuleView({ node, editor, selected, updateAttributes, delete
   const editable = editor.isEditable;
   const name = app ? app.name[lang] : attrs.app;
   const Icon = app?.icon ?? Blocks;
+  // 页面里放着它 = 应用在场，助手能用它的工具（见 apps/scene.ts）
+  useEffect(() => registerPageApp(attrs.app, rel), [attrs.app, rel]);
 
   return (
     <NodeViewWrapper contentEditable={false} className={moduleWrapperClass(editable && selected)}>

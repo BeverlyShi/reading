@@ -48,6 +48,8 @@ export interface AppContext {
   /** 选中文字，≤ SELECTION_MAX 字，超出截断并在末尾加「…」 */
   selection?: string;
   open_tabs?: { title: string; kind: string }[];
+  /** 在场的内置应用（id，见 apps/catalog）：page = 当前页面里放着的，dock = 右侧面板开着的；都没有就省略 */
+  apps?: { page: string[]; dock: string[] };
   /** 给模型的一句提示 */
   note?: string;
 }

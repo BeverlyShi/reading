@@ -44,8 +44,11 @@ export type WenjiEvent =
   | { type: 'tool_end'; id: string; tool: string; ok: boolean; error?: string }
   /** 回复末尾的页面卡片（建了或改了一页；删除不出卡） */
   | { type: 'page_change'; change: PageChange }
-  /** 执行命令前的确认条；allowAll = 可以选「本次对话都允许」（命令套了沙箱） */
-  | { type: 'confirm_request'; id: string; command: string; allowAll?: boolean }
+  /**
+   * 确认条。kind 'command'（默认）= 执行命令前，command 是那条命令，allowAll = 可以选「本次对话都允许」（命令套了沙箱）；
+   * kind 'app' = 用应用前（打开应用、删便签），text 是给用户看的那句话（command 也填同一句，老的接收方照样能显示），allowAll 恒为 true
+   */
+  | { type: 'confirm_request'; id: string; command: string; allowAll?: boolean; kind?: 'command' | 'app'; text?: string }
   /** 问卷卡 */
   | { type: 'question'; id: string; questions: AskQuestion[] }
   /** 「正在整理较早内容…」 */

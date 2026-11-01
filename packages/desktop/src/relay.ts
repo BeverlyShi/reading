@@ -18,6 +18,7 @@ import path from 'node:path';
 import { app } from 'electron';
 import { getAppDataDir } from '@reading/core/paths';
 import { tr } from '@reading/core/uiLang';
+import { MCP_TOOLS } from '@reading/core/tools';
 import { registerCommand } from './commands';
 import { dbSelect } from './db';
 import { emit } from './ipc';
@@ -114,6 +115,9 @@ export function planCall(id: unknown, method: string, params: Record<string, unk
   if (method === 'tools/call') {
     const tool = typeof params?.name === 'string' ? params.name.trim() : '';
     if (!tool) return { kind: 'reply', frame: rpcError(id, -32602, 'Missing tool name') };
+    // 中转来的只能调对外工具表里的；app_tool / open_app 这类内部转发只给内置助手（它走本机端口，带令牌），
+    // 否则云端能绕过助手的确认条直接改、删应用数据
+    if (!MCP_TOOLS.includes(tool)) return { kind: 'reply', frame: rpcError(id, -32602, `Unknown tool: ${tool}`) };
     const raw = params?.arguments;
     if (raw != null && (typeof raw !== 'object' || Array.isArray(raw))) {
       return { kind: 'reply', frame: rpcError(id, -32602, 'arguments must be an object') };
