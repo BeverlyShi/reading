@@ -27,6 +27,8 @@ import { WIDE_QUERY } from '@/components/wiki/usePageTabs';
 import type { OpenBookRequest } from '@/components/wiki/WikiPageShell';
 import { Toaster } from '@/components/ui/sonner';
 import { ModuleLibraryDialog } from '@/components/wiki/ModuleLibraryDialog';
+import { AppDock } from '@/components/apps/AppDock';
+import { useAppDockStore } from '@/stores/appDockStore';
 import { FindInPage } from '@/components/FindInPage';
 import { AgentWidget } from '@/components/agent/AgentWidget';
 import { agentAvailable } from '@/services/agentService';
@@ -117,6 +119,8 @@ function App() {
     replace: (next: AppView) => { rememberRecent(next); stack.replace(next); },
   };
   const view = nav.current;
+  const currentWikiPage = view.page === 'wiki' ? view.rel : null;
+  useEffect(() => { useAppDockStore.getState().setCurrentPage(currentWikiPage); }, [currentWikiPage]);
   const wikiRoot = useWikiStore(s => s.root);
   const [apiSettingsOpen, setApiSettingsOpen] = useState(false);
   // 侧栏开合只听用户的（折叠钮 / ⌘B），任何页面都不自动折起；偏好落 localStorage
@@ -549,6 +553,7 @@ function App() {
               )}
             </div>
           </SidebarInset>
+          <AppDock />
         </SidebarProvider>
         <ImportModal
           open={importOpen}

@@ -397,6 +397,24 @@
     "undo": "Undo",
     "deleteFailed": "Couldn't delete",
     "askAssistant": "Ask the assistant to make one",
-    "askDraft": "Make me a new component: "
+    "askDraft": "Make me a new component: ",
+    "apps": "Apps",
+    "insertApp": "Insert into page"
+  },
+  "apps": {
+    "dock": "Apps",
+    "closeTab": "Close {{name}}",
+    "openInDock": "Open on the right",
+    "missing": "App \"{{name}}\" not found",
+    "notes": {
+      "add": "Add",
+      "new": "New note",
+      "delete": "Delete this note",
+      "byAI": "Added by the assistant",
+      "noPage": "No page"
+    }
+  },
+  "appModule": {
+    "title": "App"
   }
 }
