@@ -307,6 +307,25 @@ export function digestOutline(body: string): { summary: string; sections: Array<
 // ── 主题总结的归属（无头侧扫 `输出/` 时读页头用）──────────────────────────────
 
 /**
+ * 主题即文件夹布局：主题文件夹里一个 `.md` 是不是总结——页头 `type:` 是 source（原文快照）/ excerpt（摘录）/
+ * concept / entity 的都不是；没写 type 但有 book_id 且文件名以「 摘录」结尾的也是摘录。归属由所在文件夹推出，不读页头 topic。
+ * 口径同 app 的 wikiIndex.folderTypeOf。
+ */
+export function isFolderSummaryPage(fileName: string, text: string): boolean {
+  const matched = FRONTMATTER.exec(text);
+  const fields = new Map<string, string>();
+  for (const line of matched ? matched[1].split(/\r?\n/) : []) {
+    const kv = /^([A-Za-z_][\w-]*)[ \t]*:(.*)$/.exec(line);
+    if (kv) fields.set(kv[1], unquote(kv[2]));
+  }
+  const type = fields.get('type')?.toLowerCase();
+  if (type && ['source', 'excerpt', 'concept', 'entity'].includes(type)) return false;
+  // i18n-exception: wiki 里的文件名（落盘数据）
+  if (fields.get('book_id') && /\s摘录\.md$/i.test(fileName)) return false;
+  return true;
+}
+
+/**
  * 一篇总结属于哪个主题：页头顶格的 `topic:`（需求四之后的写法），去掉 `[[ ]]` 与引号；
  * 迁移前的老页读 `relations:` 下面缩进的 `parent:`，与前端 frontmatter.parseYamlSubset 同一口径；
  * 行内 `[a, b]` 与块状 `- a` 都收。

@@ -513,6 +513,16 @@ export const productionMcpToolDeps: McpToolDeps = {
     if (kind === 'output') {
       rel = await (await import('./topics/createOutput'))
         .createTopicOutput(root, topic ?? '', taken.rels, { name: title, attribution: 'none' });
+    } else if (kind === 'source' && (await import('./wiki/wikiLayoutFlag')).isWikiLayoutV2(root)) {
+      // 新布局没有 sources/（也不再有迁去 输出/ 的那一步）：直接落成这本书所在主题里的一篇总结，开头一行书引用
+      const index = await wikiIndexNow();
+      const topicRel = (await import('./wiki/topicBookIndex')).buildBookTopicIndex(index).get(bookId ?? '')?.[0];
+      const book = (await (await import('./bookService')).getAllBooks()).find(item => item.id === bookId);
+      const { bookCitationRaw } = await import('./wiki/bookReference');
+      rel = await (await import('./topics/createOutput')).createTopicOutput(
+        root, (topicRel ? index.byRel.get(topicRel)?.title : '') ?? '', taken.rels,
+        { name: (await import('./sources/sourceFiles')).safeFileName(title || book?.title || ''), body: bookId ? `${bookCitationRaw(bookId)}\n` : '', attribution: 'none' },
+      );
     } else if (kind === 'source') {
       const book = (await (await import('./bookService')).getAllBooks()).find(item => item.id === bookId);
       rel = await knowledge.createLegacySourcePage(root, {

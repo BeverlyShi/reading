@@ -9,7 +9,7 @@
  * kind 六个固定值：主题 / 原文 / 总结 / 概念 / 实体 / 摘录。内容总结（sources/、type source）已退役，
  * 存量由 app 迁成总结（输出/、type output）；遗留的 source 页同样叫「总结」，老叫法「主题总结」「总结页」当别名照认。
  *
- * 取数分两侧：**主题的真源是 wiki 里的主题文件**（questions/ 下的 question 页），一个主题名下的
+ * 取数分两侧：**主题的真源是 wiki 里的主题文件**（question 页：新布局是主题文件夹里的 `主题.tiptap.json`，老布局在 questions/ 下），一个主题名下的
  * 资料 = 主题页头 book_ids（app 侧算好的 materialBookIds）。单一归属：一份资料只属于一个主题，
  * 正文里的 `[[book:…]]` 只是引用、不算归属；原文来自 books 表（两个宿主都读得到）。
  * wiki 页面来自 McpToolDeps 里带 `?` 的 listWikiPages / readWikiPage，那是 **app 独有的能力**

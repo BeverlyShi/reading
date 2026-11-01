@@ -215,7 +215,7 @@ export interface McpDigestEntry {
   meta: McpDigestMeta;
 }
 
-/** 一篇总结（`输出/` 下的文档）与它属于的研究主题（页头 topic，已去掉 [[ ]]） */
+/** 一篇总结与它属于的研究主题（新布局 = 所在主题文件夹；老布局 `输出/` 下读页头 topic，已去掉 [[ ]]） */
 export interface McpTopicSummary {
   title: string;
   topics: string[];
@@ -287,7 +287,7 @@ export interface McpImportOutcome {
   reason?: string;
 }
 
-/** 新建主题落盘后的身份：topics 表那一行 + questions/ 下那个文件 */
+/** 新建主题落盘后的身份：topics 表那一行 + 主题文件（新布局 `<题>/主题.md`，老布局 questions/ 下） */
 export interface McpTopicRef {
   /** 表里没有这一行时为 null（主题的身份是文件，表是旧分组那一侧） */
   topicId: string | null;
@@ -457,9 +457,9 @@ export interface McpToolDeps {
   writeDigest: (date: string, text: string) => Promise<void>;
   /** wiki 根的「主题介绍.md」全文；没有返回 null */
   readTopicIntro: () => Promise<string | null>;
-  /** 研究主题名（questions/ 下的主题文件） */
+  /** 研究主题名（新布局的主题文件夹名 + 老布局 questions/ 下的主题文件） */
   listResearchTopics: () => Promise<string[]>;
-  /** 总结（`输出/` 下的文档）与它属于的研究主题（页头 topic） */
+  /** 总结与它属于的研究主题（新布局按所在主题文件夹，老布局 `输出/` 下读页头 topic） */
   listTopicSummaries: () => Promise<McpTopicSummary[]>;
 
   /** 让调度器把到期的源拉一遍（限时）。字段缺席 = app 没开，这一次只读库 */

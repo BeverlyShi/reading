@@ -19,7 +19,7 @@ import { createNodeRetrievalPortsWithProbe } from './retrievalPorts.js';
 import { createNodeSearchBooks } from './searchBooks.js';
 import type { SqlExecutor } from '../db/types.js';
 import { bookChaptersFromDb } from '../tools/bookChapters.js';
-import { DIGEST_DIR, digestRel, isDigestDate, parentTopicsOf, parseDigestFile } from '../tools/digest.js';
+import { DIGEST_DIR, digestRel, isDigestDate, isFolderSummaryPage, parentTopicsOf, parseDigestFile } from '../tools/digest.js';
 import { parseTerms } from '../tools/browseTopics.js';
 import { normalizeUiLanguage } from '../tools/lang.js';
 import { bookRawTextFromDb, transcriptSegmentsFromDb } from '../tools/transcript.js';
@@ -377,6 +377,18 @@ const WIKI_ROOT_KEY = 'wiki_root';
 const TOPIC_INTRO_REL = '主题介绍.md';
 const TOPICS_DIR = 'questions';
 const OUTPUT_DIR = '输出';
+/** 主题即文件夹：根下一级文件夹里有这个文件就是一个主题（文件夹名 = 主题名） */
+// i18n-exception: wiki 里的文件名（落盘数据）
+const TOPIC_NATIVE_FILE = '主题.tiptap.json';
+// i18n-exception: wiki 里的文件名（落盘数据）
+const TOPIC_PAGE_FILE = '主题.md';
+// i18n-exception: wiki 里的文件夹名（落盘数据）
+const KNOWLEDGE_SUBDIR = '概念与实体';
+/** 根下永远不是主题文件夹的：老目录、待整理（隐藏目录另判） */
+// i18n-exception: wiki 里的文件夹名（落盘数据）
+const NON_TOPIC_DIRS = new Set(['questions', 'sources', 'excerpts', 'concepts', 'entities', '输出', '待整理']);
+/** 主题文件夹往下最多扫几层（同 core 列树的上限） */
+const MAX_TOPIC_DEPTH = 8;
 
 /** 读不到 wiki 根时说的那句话：速递要落在 wiki 目录里，没选过就无处可写 */
 export const NO_WIKI_ROOT =
@@ -459,21 +471,72 @@ export async function readTopicIntroFromDir(root: string): Promise<string | null
   return readOptional(path.join(root, TOPIC_INTRO_REL));
 }
 
-/** 研究主题名：questions/ 下的 `*.md` 与 `*.tiptap.json`（原生主题文件）去后缀去重 */
+/** 主题即文件夹：根下直接含 `主题.tiptap.json` 的文件夹（老目录、待整理、隐藏目录不算） */
+export async function listTopicFoldersFromDir(root: string): Promise<string[]> {
+  const out: string[] = [];
+  let entries;
+  try {
+    entries = await readdir(root, { withFileTypes: true });
+  } catch (e) {
+    if (isMissing(e)) return [];
+    throw e;
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name.startsWith('.') || NON_TOPIC_DIRS.has(entry.name)) continue;
+    if ((await listNames(path.join(root, entry.name))).includes(TOPIC_NATIVE_FILE)) out.push(entry.name);
+  }
+  return out;
+}
+
+/**
+ * 研究主题名：老布局 questions/ 下的 `*.md` 与 `*.tiptap.json`（原生主题文件）去后缀，
+ * 加上新布局的主题文件夹名，去重。两种布局并存（迁移前、迁移中途）都认。
+ */
 export async function listResearchTopicsFromDir(root: string): Promise<string[]> {
   const names = (await listNames(path.join(root, TOPICS_DIR)))
     .map(name => /^(.+?)(\.tiptap\.json|\.md)$/i.exec(name)?.[1])
     .filter((name): name is string => !!name);
-  return [...new Set(names)];
+  return [...new Set([...names, ...(await listTopicFoldersFromDir(root))])];
 }
 
-/** 总结：`输出/*.md`，属于哪个研究主题读页头 topic（老页读 relations.parent） */
+/** 一个主题文件夹里的总结（任意深度，跳过 `概念与实体/`、主题文件本身、原文快照与摘录），文件名 = 标题 */
+async function folderSummaries(dir: string, depth: number, out: string[]): Promise<void> {
+  if (depth >= MAX_TOPIC_DEPTH) return;
+  let entries;
+  try {
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch (e) {
+    if (isMissing(e)) return;
+    throw e;
+  }
+  for (const entry of entries) {
+    if (entry.name.startsWith('.')) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (depth === 0 && entry.name === KNOWLEDGE_SUBDIR) continue;
+      await folderSummaries(full, depth + 1, out);
+    } else if (/\.md$/i.test(entry.name) && !(depth === 0 && entry.name === TOPIC_PAGE_FILE)) {
+      const text = await readOptional(full);
+      if (text !== null && isFolderSummaryPage(entry.name, text)) out.push(entry.name.replace(/\.md$/i, ''));
+    }
+  }
+}
+
+/**
+ * 总结：老布局 `输出/*.md`，属于哪个研究主题读页头 topic（老页读 relations.parent）；
+ * 新布局主题文件夹里的总结，归属就是所在的主题文件夹。
+ */
 export async function listTopicSummariesFromDir(root: string): Promise<McpTopicSummary[]> {
   const files = (await listNames(path.join(root, OUTPUT_DIR))).filter(name => /\.md$/i.test(name));
   const summaries: McpTopicSummary[] = [];
   for (const name of files) {
     const text = await readOptional(path.join(root, OUTPUT_DIR, name));
     if (text !== null) summaries.push({ title: name.replace(/\.md$/i, ''), topics: parentTopicsOf(text) });
+  }
+  for (const topic of await listTopicFoldersFromDir(root)) {
+    const titles: string[] = [];
+    await folderSummaries(path.join(root, topic), 0, titles);
+    for (const title of titles) summaries.push({ title, topics: [topic] });
   }
   return summaries;
 }
