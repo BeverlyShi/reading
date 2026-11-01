@@ -14,7 +14,7 @@ import { constants as fsConstants, createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { tr } from '../uiLang.js';
-import { SEED_CLAUDE, SEED_CLAUDE_EN } from './seed.js';
+import { SEED_CLAUDE, SEED_CLAUDE_EN, SEED_CLAUDE_LEGACY, SEED_CLAUDE_LEGACY_EN } from './seed.js';
 
 /** 树里的一行：目录或逻辑 .md 页面；主题 JSON 同样映射为 .md，保持链接身份稳定 */
 export interface WikiEntry {
@@ -29,7 +29,28 @@ export interface WikiImageData {
   data: string;
 }
 
-const SEED_DIRS = ['questions', 'sources', 'excerpts', 'concepts', 'entities'];
+/** 老布局的骨架目录：只给还在老布局上的根补播（自愈缺掉的 questions/ 等） */
+const LEGACY_SEED_DIRS = ['questions', 'sources', 'excerpts', 'concepts', 'entities'];
+
+/** 主题即文件夹：未归类的原文与页面落在根下这个文件夹，新根只播它 */
+// i18n-exception: wiki 里的文件夹名（落盘数据）
+export const INBOX_DIR = '待整理';
+
+/** 新布局的骨架目录 */
+const SEED_DIRS = [INBOX_DIR];
+
+/**
+ * 播种用哪套骨架：'v2' = 主题即文件夹，'legacy' = 老目录。
+ * 不指定时看盘：根下已有任何一个老骨架目录（或 `输出/`）就按老布局补，否则是新根、按新布局播。
+ */
+export type WikiSeedLayout = 'v2' | 'legacy';
+
+async function detectSeedLayout(rootC: string): Promise<WikiSeedLayout> {
+  for (const dir of [...LEGACY_SEED_DIRS, '输出']) { // i18n-exception: wiki 里的文件夹名（落盘数据）
+    if (await present(path.join(rootC, dir))) return 'legacy';
+  }
+  return 'v2';
+}
 
 /** 列树深度上限：兜住误选到家目录时的失控递归 */
 const MAX_DEPTH = 8;
@@ -225,18 +246,24 @@ export function gitCommit(root: string, message: string): Promise<void> {
 
 // ── 命令 ──────────────────────────────────────────────────────────────────
 
-/** 幂等播种骨架：缺什么补什么，已存在的文件一个字节都不动。末尾提交一次 */
-export async function wikiSeed(root: string, lang?: string | null): Promise<void> {
+/**
+ * 幂等播种骨架：缺什么补什么，已存在的文件一个字节都不动。末尾提交一次。
+ * layout 见 WikiSeedLayout：老布局的根照旧补老目录与老版规范，新根只建 `待整理/` 与 `.gitignore`。
+ */
+export async function wikiSeed(root: string, lang?: string | null, layout?: WikiSeedLayout | null): Promise<void> {
   const rootC = await canonicalRoot(root);
+  const legacy = (layout ?? (await detectSeedLayout(rootC))) === 'legacy';
   const claude = path.join(rootC, 'CLAUDE.md');
   if (!(await present(claude))) {
     try {
-      await fs.writeFile(claude, lang === 'en' ? SEED_CLAUDE_EN : SEED_CLAUDE);
+      const text = legacy ? (lang === 'en' ? SEED_CLAUDE_LEGACY_EN : SEED_CLAUDE_LEGACY) : lang === 'en' ? SEED_CLAUDE_EN : SEED_CLAUDE;
+      await fs.writeFile(claude, text);
     } catch (e) {
       throw new Error(tr(`写入 CLAUDE.md 失败: ${errText(e)}`, `Failed to write CLAUDE.md: ${errText(e)}`));
     }
   }
-  for (const dir of SEED_DIRS) {
+  if (!legacy) await ensureGitignoreAt(rootC).catch(() => {});
+  for (const dir of legacy ? LEGACY_SEED_DIRS : SEED_DIRS) {
     const p = path.join(rootC, dir);
     try {
       await fs.mkdir(p, { recursive: true });
@@ -344,18 +371,53 @@ export async function wikiCommit(root: string, rel?: string | null, message?: st
   await gitCommit(rootC, msg);
 }
 
-/** 建一个根下的一级子目录（幂等） */
-export async function wikiEnsureDir(root: string, dir: string): Promise<void> {
+/**
+ * 建一个目录（幂等，可以多级：主题即文件夹要建 `<题>/概念与实体/`、资料子文件夹）。逐段校验不出根（同 wikiMove）。
+ * keep 为真时目录里放一枚 `.gitkeep`：空目录进不了 git，换台机器 clone 回来主题的固定子文件夹就没了（列树跳过隐藏文件）。
+ */
+export async function wikiEnsureDir(root: string, dir: string, keep?: boolean | null): Promise<void> {
   checkRelShape(dir);
-  if (dir.includes('/') || dir.includes('\\')) {
-    throw new Error(tr('只支持根下的一级目录', 'Only top-level folders under the root are supported'));
-  }
   const rootC = await canonicalRoot(root);
-  try {
-    await fs.mkdir(path.join(rootC, dir), { recursive: true });
-  } catch (e) {
-    throw new Error(tr(`创建 ${dir} 失败: ${errText(e)}`, `Failed to create ${dir}: ${errText(e)}`));
+  // ensureParentDir 建的是「rel 的父目录」：拼一个占位的末段，dir 本身就被逐段建出来
+  await ensureParentDir(rootC, `${dir}/.keep`);
+  if (keep) {
+    const file = await safeJoin(root, `${dir}/.gitkeep`, false);
+    if (!(await present(file))) {
+      try {
+        await fs.writeFile(file, '');
+      } catch (e) {
+        throw new Error(tr(`创建 ${dir} 失败: ${errText(e)}`, `Failed to create ${dir}: ${errText(e)}`));
+      }
+    }
   }
+}
+
+/**
+ * 删一个文件夹。recursive 为真时连里面的一切（页面、原文二进制、子文件夹）一起删（删除主题用）；
+ * 为假时只删空文件夹（只剩 `.gitkeep` 也算空，迁移收尾清老目录用），不空就不动、返回 false。
+ * 不提交 git：调用方收尾统一提交。根本身、软链、普通文件一律拒绝。
+ */
+export async function wikiRemoveDir(root: string, dir: string, recursive?: boolean | null): Promise<boolean> {
+  checkRelShape(dir);
+  const target = await safeJoin(root, dir, false);
+  let stat;
+  try {
+    stat = await fs.lstat(target);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw new Error(tr(`读取 ${dir} 失败: ${errText(e)}`, `Failed to read ${dir}: ${errText(e)}`));
+  }
+  if (!stat.isDirectory()) throw new Error(tr(`${dir} 不是文件夹`, `${dir} is not a folder`));
+  if (!recursive) {
+    const names = await fs.readdir(target);
+    if (names.some(name => name !== '.gitkeep' && name !== '.DS_Store')) return false;
+  }
+  try {
+    await fs.rm(target, { recursive: true, force: true });
+  } catch (e) {
+    throw new Error(tr(`删除 ${dir} 失败: ${errText(e)}`, `Failed to delete ${dir}: ${errText(e)}`));
+  }
+  return true;
 }
 
 /** 新建页面：父目录须已存在，重名直接报错，不覆盖既有内容 */
@@ -515,6 +577,21 @@ function caseInsensitiveGlob(ext: string): string {
 
 export const GITIGNORE_PATTERNS = GITIGNORE_EXTS.map(caseInsensitiveGlob);
 
+/** 图片只在主题文件夹与 `待整理/` 里算原文（照片集）；wiki 根 `assets/` 下的正文插图照常进 git */
+const GITIGNORE_IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'heic'];
+// i18n-exception: 写进用户 wiki 的 .gitignore 注释（落盘数据）
+const GITIGNORE_ASSETS_COMMENT = '# 以下由深读 app 维护：根下 assets/ 里的正文插图照常进 git';
+
+/** 反向规则：必须排在上面那批忽略规则之后才生效（git 按行序，后写的赢） */
+export const GITIGNORE_ASSET_PATTERNS = GITIGNORE_IMAGE_EXTS.map(ext => `!/assets/**/${caseInsensitiveGlob(ext)}`);
+
+/** 一段由 app 维护的规则：已有的行不重复写，缺的连同注释（注释也缺时）追加 */
+function missingSection(have: Set<string>, comment: string, patterns: string[]): string[] {
+  const missing = patterns.filter(line => !have.has(line));
+  if (missing.length === 0) return [];
+  return [...(have.has(comment) ? [] : [comment]), ...missing];
+}
+
 async function ensureGitignoreAt(rootC: string): Promise<boolean> {
   const file = path.join(rootC, '.gitignore');
   let existing = '';
@@ -524,9 +601,12 @@ async function ensureGitignoreAt(rootC: string): Promise<boolean> {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
   }
   const have = new Set(existing.split(/\r?\n/).map(line => line.trim()));
-  const missing = GITIGNORE_PATTERNS.filter(line => !have.has(line));
-  if (missing.length === 0) return false;
-  const lines = [...(have.has(GITIGNORE_COMMENT) ? [] : [GITIGNORE_COMMENT]), ...missing];
+  // 老版本只写了第一段：再调一次只在末尾补上 assets 的反向规则，顺序天然在忽略规则之后
+  const lines = [
+    ...missingSection(have, GITIGNORE_COMMENT, GITIGNORE_PATTERNS),
+    ...missingSection(have, GITIGNORE_ASSETS_COMMENT, GITIGNORE_ASSET_PATTERNS),
+  ];
+  if (lines.length === 0) return false;
   const lead = existing === '' ? '' : existing.endsWith('\n') ? '\n' : '\n\n';
   await fs.writeFile(file, `${existing}${lead}${lines.join('\n')}\n`);
   return true;

@@ -9,6 +9,7 @@
 import i18n, { currentUiLanguage } from '@/i18n';
 import { getDb } from '@/services/db';
 import { isTauri } from '@/services/env';
+import { isWikiLayoutV2 } from './wikiLayoutFlag';
 
 export interface WikiEntry {
   relPath: string;
@@ -81,11 +82,13 @@ export async function setWikiRoot(path: string): Promise<void> {
  * 幂等播种骨架：缺的目录与固定页补上，已存在的一概不动。
  * 选目录时播一次，新建页面前也补播一次——老 wiki 根缺 questions/ 时能自愈。
  * 缺失的规范文件按当前界面语言补写（英文界面写英文版）。
+ * 已迁到主题即文件夹的根明说按新布局播（只补 `待整理/` 与 .gitignore，不再长出老目录）；
+ * 其余交给主进程看盘判断（有老目录 = 老布局照旧补，空根 = 新布局）。
  */
 export async function seedWiki(root: string): Promise<void> {
   if (!isTauri()) return;
   const { invoke } = await import('@/platform');
-  await invoke('wiki_seed', { root, lang: currentUiLanguage() });
+  await invoke('wiki_seed', { root, lang: currentUiLanguage(), layout: isWikiLayoutV2(root) ? 'v2' : null });
 }
 
 /** 弹目录选择器 → 记住根 → 幂等播种骨架。用户取消返回 null。 */
@@ -153,13 +156,31 @@ export async function readImage(root: string, rel: string): Promise<string> {
 }
 
 /**
- * 建一个根下的一级子目录（幂等）。createFile 要求父目录已存在，而骨架之外的目录
- * （如输出文档的 `输出/`）不由播种负责，新建前先补一次。
+ * 建一个目录（幂等，可以多级）。createFile 要求父目录已存在，而骨架之外的目录
+ * （如输出文档的 `输出/`、主题文件夹里的子文件夹）不由播种负责，新建前先补一次。
+ * keep：目录里放一枚 `.gitkeep`，空着也能进 git（主题固定的 `概念与实体/` 用）。
  */
-export async function ensureDir(root: string, dir: string): Promise<void> {
+export async function ensureDir(root: string, dir: string, opts?: { keep?: boolean }): Promise<void> {
   if (!isTauri()) return;
   const { invoke } = await import('@/platform');
-  await invoke('wiki_ensure_dir', { root, dir });
+  await invoke('wiki_ensure_dir', { root, dir, keep: opts?.keep ?? false });
+}
+
+/**
+ * 删一个文件夹：recursive 连里面的一切一起删（删除主题），否则只删空文件夹（只剩 .gitkeep 也算空）。
+ * 返回删没删。不提交 git、不改按 rel 记的状态——调用方收尾（commitWiki、relocateRemoved）。
+ */
+export async function removeDir(root: string, dir: string, opts?: { recursive?: boolean }): Promise<boolean> {
+  if (!isTauri()) return false;
+  const { invoke } = await import('@/platform');
+  return await invoke<boolean>('wiki_remove_dir', { root, dir, recursive: opts?.recursive ?? false });
+}
+
+/** 把主库备份一份到数据目录 `backups/`（整理成主题文件夹之前用），返回备份文件的绝对路径 */
+export async function backupDatabase(): Promise<string | null> {
+  if (!isTauri()) return null;
+  const { invoke } = await import('@/platform');
+  return await invoke<string>('db_backup', {});
 }
 
 export async function createFile(root: string, rel: string, content: string): Promise<void> {

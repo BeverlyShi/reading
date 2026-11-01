@@ -10,6 +10,7 @@ import {
   gitEnv,
   checkRelShape,
   safeJoin,
+  GITIGNORE_ASSET_PATTERNS,
   GITIGNORE_PATTERNS,
   gitCommit,
   wikiCopyIn,
@@ -21,10 +22,11 @@ import {
   wikiMove,
   wikiReadFile,
   wikiReadImage,
+  wikiRemoveDir,
   wikiSeed,
   wikiWriteFile,
 } from '../index.js';
-import { SEED_CLAUDE, SEED_CLAUDE_EN } from '../seed.js';
+import { SEED_CLAUDE, SEED_CLAUDE_EN, SEED_CLAUDE_LEGACY, SEED_CLAUDE_LEGACY_EN } from '../seed.js';
 
 const TOPIC_DOCUMENT =
   '{"format":"reading-topic","version":1,"head":"---\\nstatus: 未解答\\n---\\n\\n","doc":{"type":"doc","content":[{"type":"paragraph","attrs":{"blockId":"abc123"},"content":[{"type":"text","text":"原生正文","marks":[{"type":"bold"}]}]}]}}';
@@ -162,14 +164,34 @@ describe('路径安全', () => {
     expect(ok.startsWith(fs.realpathSync(root))).toBe(true);
   });
 
-  it('建目录幂等，只收一级', async () => {
+  it('建目录幂等，可以多级，keep 时放 .gitkeep', async () => {
     const root = topicRoot();
     await wikiEnsureDir(root, '输出');
     expect(fs.statSync(path.join(root, '输出')).isDirectory()).toBe(true);
     await wikiEnsureDir(root, '输出');
-    await expect(wikiEnsureDir(root, 'a/b')).rejects.toThrow();
+    await wikiEnsureDir(root, 'A/概念与实体', true);
+    expect(fs.statSync(path.join(root, 'A/概念与实体')).isDirectory()).toBe(true);
+    expect(fs.existsSync(path.join(root, 'A/概念与实体/.gitkeep'))).toBe(true);
+    expect(fs.existsSync(path.join(root, 'A/.gitkeep'))).toBe(false);
+    await expect(wikiEnsureDir(root, 'a/../b')).rejects.toThrow();
     await expect(wikiEnsureDir(root, '..')).rejects.toThrow();
     await expect(wikiEnsureDir(root, '')).rejects.toThrow();
+  });
+
+  it('删文件夹：默认只删空的（.gitkeep 不算），recursive 连内容一起删，不出根', async () => {
+    const root = topicRoot();
+    fs.writeFileSync(path.join(root, 'questions/.gitkeep'), '');
+    expect(await wikiRemoveDir(root, 'questions')).toBe(true);
+    expect(fs.existsSync(path.join(root, 'questions'))).toBe(false);
+    fs.writeFileSync(path.join(root, 'concepts/a.md'), 'A');
+    expect(await wikiRemoveDir(root, 'concepts')).toBe(false);
+    expect(fs.existsSync(path.join(root, 'concepts/a.md'))).toBe(true);
+    expect(await wikiRemoveDir(root, 'concepts', true)).toBe(true);
+    expect(fs.existsSync(path.join(root, 'concepts'))).toBe(false);
+    expect(await wikiRemoveDir(root, 'missing')).toBe(false);
+    fs.writeFileSync(path.join(root, 'a.md'), 'A');
+    await expect(wikiRemoveDir(root, 'a.md', true)).rejects.toThrow();
+    await expect(wikiRemoveDir(root, '..', true)).rejects.toThrow();
   });
 });
 
@@ -193,31 +215,53 @@ describe('正文图片', () => {
 });
 
 describe('播种', () => {
-  it('按语言写规范文件，已存在的不覆盖', async () => {
+  it('老布局的根：按语言写老版规范文件、补老目录，已存在的不覆盖', async () => {
     const en = topicRoot();
     await wikiSeed(en, 'en');
-    expect(fs.readFileSync(path.join(en, 'CLAUDE.md'), 'utf8')).toBe(SEED_CLAUDE_EN);
+    expect(fs.readFileSync(path.join(en, 'CLAUDE.md'), 'utf8')).toBe(SEED_CLAUDE_LEGACY_EN);
     expect(fs.existsSync(path.join(en, 'sources/.gitkeep'))).toBe(true);
     await wikiSeed(en, null);
-    expect(fs.readFileSync(path.join(en, 'CLAUDE.md'), 'utf8')).toBe(SEED_CLAUDE_EN);
+    expect(fs.readFileSync(path.join(en, 'CLAUDE.md'), 'utf8')).toBe(SEED_CLAUDE_LEGACY_EN);
 
     const zh = topicRoot();
     await wikiSeed(zh, null);
-    expect(fs.readFileSync(path.join(zh, 'CLAUDE.md'), 'utf8')).toBe(SEED_CLAUDE);
+    expect(fs.readFileSync(path.join(zh, 'CLAUDE.md'), 'utf8')).toBe(SEED_CLAUDE_LEGACY);
     await wikiSeed(zh, 'en');
-    expect(fs.readFileSync(path.join(zh, 'CLAUDE.md'), 'utf8')).toBe(SEED_CLAUDE);
+    expect(fs.readFileSync(path.join(zh, 'CLAUDE.md'), 'utf8')).toBe(SEED_CLAUDE_LEGACY);
 
     const other = topicRoot();
     await wikiSeed(other, 'fr');
-    expect(fs.readFileSync(path.join(other, 'CLAUDE.md'), 'utf8')).toBe(SEED_CLAUDE);
+    expect(fs.readFileSync(path.join(other, 'CLAUDE.md'), 'utf8')).toBe(SEED_CLAUDE_LEGACY);
+  });
+
+  it('新根（没有老目录）与明说 v2 的根：只建 待整理/ 与 .gitignore，写新版规范', async () => {
+    const fresh = fs.mkdtempSync(path.join(os.tmpdir(), 'wiki-seed-v2-'));
+    roots.push(fresh);
+    await wikiSeed(fresh, null);
+    expect(fs.readFileSync(path.join(fresh, 'CLAUDE.md'), 'utf8')).toBe(SEED_CLAUDE);
+    expect(fs.existsSync(path.join(fresh, '待整理/.gitkeep'))).toBe(true);
+    expect(fs.existsSync(path.join(fresh, '.gitignore'))).toBe(true);
+    for (const dir of ['questions', 'sources', 'excerpts', 'concepts', 'entities']) {
+      expect(fs.existsSync(path.join(fresh, dir))).toBe(false);
+    }
+
+    // 迁移后的根：老目录还剩一个没删（里面有用户自己的东西），明说 v2 也不会再长出别的老目录
+    const migrated = topicRoot();
+    await wikiSeed(migrated, 'en', 'v2');
+    expect(fs.readFileSync(path.join(migrated, 'CLAUDE.md'), 'utf8')).toBe(SEED_CLAUDE_EN);
+    expect(fs.existsSync(path.join(migrated, 'sources'))).toBe(false);
   });
 
   it('英文规范保留机器取值原样', () => {
     for (const v of ['未解答', '部分回答', '已回答', 'reading-topic', '译：', 'book_id', 'topic:', 'browse_topics']) {
-      expect(SEED_CLAUDE_EN).toContain(v);
+      expect(SEED_CLAUDE_LEGACY_EN).toContain(v);
     }
     for (const dir of ['questions', 'sources', 'excerpts', 'concepts', 'entities']) {
-      expect(SEED_CLAUDE_EN).toContain(`\`${dir}/\``);
+      expect(SEED_CLAUDE_LEGACY_EN).toContain(`\`${dir}/\``);
+    }
+    for (const v of ['未解答', '部分回答', '已回答', 'reading-topic', '译：', 'book_id', 'browse_topics', '主题.tiptap.json', '概念与实体/', '待整理/', 'type: source', 'type: excerpt']) {
+      expect(SEED_CLAUDE_EN).toContain(v);
+      expect(SEED_CLAUDE).toContain(v);
     }
   });
 });
@@ -317,7 +361,8 @@ describe('wiki_ensure_gitignore', () => {
     const text = fs.readFileSync(path.join(root, '.gitignore'), 'utf8');
     expect(text).toContain('*.[Pp][Dd][Ff]');
     expect(text).toContain('*.[Mm][Pp]4');
-    expect(text.split('\n').filter(line => line.startsWith('#'))).toHaveLength(1);
+    // 两段由 app 维护：忽略二进制、assets/ 插图反向放行，各一行注释
+    expect(text.split('\n').filter(line => line.startsWith('#'))).toHaveLength(2);
     expect(await wikiEnsureGitignore(root)).toBe(false);
     expect(fs.readFileSync(path.join(root, '.gitignore'), 'utf8')).toBe(text);
   });
@@ -341,6 +386,61 @@ describe('wiki_ensure_gitignore', () => {
     expect(files).toContain('concepts/a.md');
     expect(files).toContain('.gitignore');
     expect(files).not.toContain('concepts/b.PDF');
+  });
+});
+
+describe('wiki_ensure_gitignore：图片只在主题文件夹与待整理里忽略', () => {
+  const checkIgnore = (root: string, rel: string): boolean => {
+    try {
+      execFileSync('git', ['check-ignore', '-q', rel], { cwd: root, env: gitEnv() });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  it('assets/ 下的插图进 git，主题文件夹与 待整理/ 里的图片、PDF 不进', async () => {
+    const root = topicRoot();
+    execFileSync('git', ['init', '-q'], { cwd: root, env: gitEnv() });
+    await wikiEnsureGitignore(root);
+    expect(checkIgnore(root, 'assets/a.png')).toBe(false);
+    expect(checkIgnore(root, 'assets/sub/b.JPG')).toBe(false);
+    expect(checkIgnore(root, 'assets/c.webp')).toBe(false);
+    expect(checkIgnore(root, 'AI 记忆/照片/a.png')).toBe(true);
+    expect(checkIgnore(root, 'AI 记忆/照片/b.HEIC')).toBe(true);
+    expect(checkIgnore(root, '待整理/a.jpeg')).toBe(true);
+    expect(checkIgnore(root, 'AI 记忆/论文/a.pdf')).toBe(true);
+    expect(checkIgnore(root, 'assets/a.pdf')).toBe(true);
+    expect(checkIgnore(root, 'AI 记忆/总结.md')).toBe(false);
+  });
+
+  it('只写过老版规则的 .gitignore 幂等升级：补上反向规则、排在忽略规则之后，不重复', async () => {
+    const root = topicRoot();
+    execFileSync('git', ['init', '-q'], { cwd: root, env: gitEnv() });
+    const legacy = `node_modules\n\n# 以下由深读 app 维护：原文二进制（PDF、EPUB、音视频、图片）不进 git。扩展名写成 [Pp][Dd][Ff] 形式，大小写都排除（不依赖 core.ignorecase）\n${GITIGNORE_PATTERNS.join('\n')}\n`;
+    fs.writeFileSync(path.join(root, '.gitignore'), legacy);
+    expect(checkIgnore(root, 'assets/a.png')).toBe(true);
+    expect(await wikiEnsureGitignore(root)).toBe(true);
+    const text = fs.readFileSync(path.join(root, '.gitignore'), 'utf8');
+    expect(text.startsWith(legacy)).toBe(true);
+    for (const pattern of GITIGNORE_ASSET_PATTERNS) {
+      expect(text.split('\n').filter(line => line === pattern)).toHaveLength(1);
+    }
+    expect(checkIgnore(root, 'assets/a.png')).toBe(false);
+    expect(await wikiEnsureGitignore(root)).toBe(false);
+    expect(fs.readFileSync(path.join(root, '.gitignore'), 'utf8')).toBe(text);
+  });
+
+  it('提交时 assets/ 插图进历史、主题文件夹里的照片不进', async () => {
+    const root = topicRoot();
+    fs.mkdirSync(path.join(root, 'assets'));
+    fs.mkdirSync(path.join(root, 'A'));
+    fs.writeFileSync(path.join(root, 'assets/a.png'), 'png');
+    fs.writeFileSync(path.join(root, 'A/b.png'), 'png');
+    await gitCommit(root, 'test');
+    const files = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8', env: gitEnv() }).split('\n');
+    expect(files).toContain('assets/a.png');
+    expect(files).not.toContain('A/b.png');
   });
 });
 

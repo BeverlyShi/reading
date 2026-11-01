@@ -33,10 +33,11 @@ import {
   wikiMove,
   wikiReadFile,
   wikiReadImage,
+  wikiRemoveDir,
   wikiSeed,
   wikiWriteFile,
 } from '@reading/core/wiki';
-import { enqueue, executeBatch, executor } from './db';
+import { backupDatabase, enqueue, executeBatch, executor } from './db';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Args = Record<string, any>;
@@ -70,6 +71,8 @@ registerCommand('set_ui_language', a => setUiLanguage(a.lang));
 // ── 数据 ─────────────────────────────────────────────────────────────────
 
 registerCommand('db_execute_batch', a => db(() => executeBatch(a.statements ?? [])));
+// 整理成主题文件夹之前备份一份主库（返回备份文件的绝对路径）
+registerCommand('db_backup', () => db(() => backupDatabase()));
 registerCommand('write_chapter_phase1', a =>
   db(() => writeChapterPhase1(executor(), a.chapterChunk, a.paragraphChunks ?? [], a.sentences ?? [])),
 );
@@ -104,12 +107,13 @@ registerCommand('move_book_to_topic', a =>
 
 // ── wiki 目录 ────────────────────────────────────────────────────────────
 
-registerCommand('wiki_seed', a => wikiSeed(a.root, a.lang));
+registerCommand('wiki_seed', a => wikiSeed(a.root, a.lang, a.layout ?? null));
 registerCommand('wiki_list_tree', a => wikiListTree(a.root));
 registerCommand('wiki_read_file', a => wikiReadFile(a.root, a.rel));
 registerCommand('wiki_write_file', a => wikiWriteFile(a.root, a.rel, a.content, a.commit));
 registerCommand('wiki_commit', a => wikiCommit(a.root, a.rel, a.message));
-registerCommand('wiki_ensure_dir', a => wikiEnsureDir(a.root, a.dir));
+registerCommand('wiki_ensure_dir', a => wikiEnsureDir(a.root, a.dir, a.keep ?? null));
+registerCommand('wiki_remove_dir', a => wikiRemoveDir(a.root, a.dir, a.recursive ?? null));
 registerCommand('wiki_create_file', a => wikiCreateFile(a.root, a.rel, a.content));
 registerCommand('wiki_delete_file', a => wikiDeleteFile(a.root, a.rel));
 registerCommand('wiki_read_image', a => wikiReadImage(a.root, a.rel));
