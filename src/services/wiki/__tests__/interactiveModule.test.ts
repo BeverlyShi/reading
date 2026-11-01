@@ -67,8 +67,8 @@ describe('主题交互模块契约', () => {
     }
   });
 
-  it('Markdown 页面的斜杠菜单同样提供交互模块', () => {
-    expect(filterSlashItems('交互', 'wiki').map(item => item.id)).toEqual(['interactiveModule']);
-    expect(filterSlashItems('交互', 'output').map(item => item.id)).toEqual(['interactiveModule']);
+  it('Markdown 页面的斜杠菜单同样提供交互模块（入口是模块库）', () => {
+    expect(filterSlashItems('交互', 'wiki').map(item => item.id)).toEqual(['moduleLibrary']);
+    expect(filterSlashItems('交互', 'output').map(item => item.id)).toEqual(['moduleLibrary']);
   });
 });

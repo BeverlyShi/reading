@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { NodeViewWrapper, type NodeViewProps } from '@tiptap/react';
-import { Blocks, Code2, GripVertical, Sparkles, Trash2, Type } from 'lucide-react';
+import { Blocks, Code2, GripVertical, Trash2, Type } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -10,6 +10,8 @@ import { InteractiveModuleFrame } from './InteractiveModuleFrame';
 import { ModuleToolbar, moduleWrapperClass } from './ModuleToolbar';
 import { LiveModuleSlot } from './LiveModuleSlot';
 import { useAgentStore } from '@/stores/agentStore';
+import { AiCompanionIcon } from '@/components/agent/AiCompanionIcon';
+import { KEEP_AGENT_OPEN } from '@/services/aiCompanion';
 import { validateModuleHtml } from './interactiveModuleRuntime';
 import { TIMELINE_MODULE_CODE } from '@/services/wiki/reactModuleExample';
 
@@ -96,13 +98,15 @@ export function InteractiveModuleView({ node, editor, selected, updateAttributes
               className={textEditing ? 'bg-accent text-foreground' : 'text-muted-foreground'}
               onClick={() => setTextEditing(value => !value)}><Type className="size-3" /></Button>
           )}
-          <Button variant="ghost" size="icon-xs" aria-label={t('module.askAssistant')} title={t('module.askAssistant')} className="text-muted-foreground"
+          {/* 同正文浮条的「AI 伴读」：橙绿小球 + 文字，页面里叫助手帮忙都是这一个样子 */}
+          <button type="button" title={t('module.askAssistant')} {...KEEP_AGENT_OPEN}
+            className="flex h-6 items-center gap-1 rounded-md px-2 text-xs text-foreground transition-colors hover:bg-muted"
             onClick={() => {
               setTextEditing(false);
               const agent = useAgentStore.getState();
               agent.setPanelOpen(true);
               agent.setDraft(t('module.askAssistantDraft', { title: attrs.title || t('module.placeholder') }));
-            }}><Sparkles className="size-3" /></Button>
+            }}><AiCompanionIcon />{t('bubble.ask')}</button>
           <Button variant="ghost" size="icon-xs" aria-label={t('module.editCode')} title={t('module.editCode')} className="text-muted-foreground"
             onClick={() => { setTextEditing(false); setEditing(true); setError(''); }}><Code2 className="size-3" /></Button>
         </ModuleToolbar>

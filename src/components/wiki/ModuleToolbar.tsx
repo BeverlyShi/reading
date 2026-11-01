@@ -6,11 +6,12 @@
  * 外层 NodeViewWrapper 用 moduleWrapperClass：带 group 让工具条跟着悬停出，选中是一圈灰描边（蓝色只给 AI）。
  */
 
-import type { ReactNode } from 'react';
-import { AlignCenter, AlignLeft, AlignRight, GripVertical, Trash2 } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { AlignCenter, AlignLeft, AlignRight, ChevronDown, GripVertical, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 
 export type ModuleLayout = 'block' | 'left' | 'right';
 
@@ -42,13 +43,16 @@ export function ModuleToolbar({ pinned, layout, width, onChange, onDelete, child
   children?: ReactNode;
 }) {
   const { t } = useTranslation('editor');
+  // 宽度菜单开着时工具条不能跟着悬停消失（菜单在 portal 里，鼠标移过去就离开了模块）
+  const [menuOpen, setMenuOpen] = useState(false);
+  const shown = pinned || menuOpen;
   const widthOptions = [...new Set([...WIDTH_PRESETS, width])].sort((a, b) => a - b);
   return (
     // 浮在模块上沿之外；用下内边距而不是外边距留缝，鼠标从模块移上去途中不会断开悬停
     <div className={cn(
       'absolute bottom-full z-10 pb-1.5 transition-opacity',
       layout === 'right' ? 'right-0' : 'left-0',
-      pinned
+      shown
         ? 'opacity-100'
         : 'pointer-events-none opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100',
     )}>
@@ -60,11 +64,20 @@ export function ModuleToolbar({ pinned, layout, width, onChange, onDelete, child
           <Button key={value} variant="ghost" size="icon-xs" aria-label={t(label)} title={t(label)} aria-pressed={layout === value}
             className={layout === value ? 'bg-accent text-foreground' : 'text-muted-foreground'} onClick={() => onChange(layoutPatch(value, width))}><Icon /></Button>
         ))}
-        <select aria-label={t('module.widthLabel')} title={t('module.widthLabel')} value={width}
-          className="h-6 rounded-md px-1 text-meta text-muted-foreground hover:bg-accent focus:outline-none"
-          onChange={event => onChange({ layout, width: Number(event.target.value) })}>
-          {widthOptions.map(option => <option key={option} value={option}>{option}%</option>)}
-        </select>
+        {/* 不用原生 select：它的弹层在编辑器里点了不生效（选中模块时 NodeView 重绘，选项落空） */}
+        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+          <DropdownMenuTrigger aria-label={t('module.widthLabel')} title={t('module.widthLabel')} onMouseDown={event => event.stopPropagation()}
+            className="flex h-6 items-center gap-0.5 rounded-md px-1.5 text-meta text-muted-foreground tabular-nums hover:bg-accent hover:text-foreground focus:outline-none data-popup-open:bg-accent">
+            {width}%<ChevronDown className="size-2.5" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-auto min-w-20">
+            <DropdownMenuRadioGroup value={String(width)} onValueChange={(value: string) => onChange({ layout, width: Number(value) })}>
+              {widthOptions.map(option => (
+                <DropdownMenuRadioItem key={option} value={String(option)} closeOnClick className="tabular-nums">{option}%</DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
         <span className="mx-0.5 h-4 w-px bg-border" />
         {children}
         <Button variant="ghost" size="icon-xs" aria-label={t('module.delete')} title={t('module.delete')} className="text-muted-foreground" onClick={onDelete}><Trash2 className="size-3" /></Button>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Blocks, LayoutGrid, Search, Sparkles, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -33,6 +33,8 @@ export function ModuleLibraryDialog() {
   const close = useModuleLibraryStore(s => s.close);
   const [source, setSource] = useState<Source>('builtin');
   const [query, setQuery] = useState('');
+  // 打开时焦点落在搜索框，不落在左侧目录第一项（否则「组件库」带一圈焦点框，像被选中了）
+  const searchRef = useRef<HTMLInputElement>(null);
   const [mine, setMine] = useState<MyComponent[]>([]);
   const lang = i18n.language.startsWith('zh') ? 'zh' : 'en';
 
@@ -108,7 +110,7 @@ export function ModuleLibraryDialog() {
 
   return (
     <Dialog open={!!editor} onOpenChange={open => { if (!open) close(); }}>
-      <DialogContent className="flex h-[560px] gap-0 overflow-hidden p-0 sm:max-w-[960px]" showCloseButton>
+      <DialogContent className="flex h-[560px] gap-0 overflow-hidden p-0 sm:max-w-[960px]" showCloseButton initialFocus={searchRef}>
         <DialogTitle className="sr-only">{t('moduleLibrary.title')}</DialogTitle>
         <nav aria-label={t('moduleLibrary.title')} className="flex w-44 shrink-0 flex-col gap-0.5 border-r border-border bg-hover p-2 pt-3">
           <button type="button" onClick={() => setSource('builtin')}
@@ -127,7 +129,7 @@ export function ModuleLibraryDialog() {
           <div className="flex h-13 shrink-0 items-center border-b border-border pr-12 pl-5">
             <label className="flex h-7 w-full max-w-72 items-center gap-1.5 rounded-md border border-input px-2 text-muted-foreground focus-within:border-ring">
               <Search className="size-3" />
-              <input value={query} onChange={event => setQuery(event.target.value)} aria-label={t('moduleLibrary.search')}
+              <input ref={searchRef} value={query} onChange={event => setQuery(event.target.value)} aria-label={t('moduleLibrary.search')}
                 placeholder={t('moduleLibrary.search')}
                 className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground" />
             </label>

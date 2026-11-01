@@ -17,7 +17,6 @@ import type { ResolvedPos } from '@tiptap/pm/model';
 import Suggestion, { type SuggestionProps } from '@tiptap/suggestion';
 import {
   Code,
-  Blocks,
   Heading1,
   Heading2,
   Heading3,
@@ -53,7 +52,7 @@ export interface SlashContext {
 }
 
 type SlashItemId = 'paragraph' | 'heading1' | 'heading2' | 'heading3' | 'blockquote' | 'horizontalRule' | 'bulletList' | 'orderedList'
-  | 'taskList' | 'codeBlock' | 'table' | 'image' | 'mathBlock' | 'moduleLibrary' | 'interactiveModule' | 'cite' | 'wikiLink';
+  | 'taskList' | 'codeBlock' | 'table' | 'image' | 'mathBlock' | 'moduleLibrary' | 'cite' | 'wikiLink';
 type SlashGroup = 'text' | 'list' | 'block' | 'relation';
 
 /** 表里存的定义：显示名与说明取 editor 文案 slash.items.<id>，分组名取 slash.groups.<group> */
@@ -219,19 +218,9 @@ const SLASH_ITEMS: SlashItemDef[] = [
     group: 'block',
     icon: LayoutGrid,
     // i18n-exception: 搜索别名，中英文关键词任何界面下都能搜到
-    keywords: ['模块库', '组件', '组件库', '模块', 'mkk', 'zj', 'library', 'component', 'module'],
+    keywords: ['模块库', '组件', '组件库', '模块', '交互', '自定义', 'mkk', 'zj', 'jh', 'library', 'component', 'module', 'interactive', 'widget'],
     // 先把 `/查询词` 删掉再弹模块库：选中的组件落在这里
     run: (editor, range) => { chain(editor, range).run(); useModuleLibraryStore.getState().openFor(editor); },
-  },
-  {
-    id: 'interactiveModule',
-    group: 'block',
-    icon: Blocks,
-    // i18n-exception: 搜索别名，中英文关键词任何界面下都能搜到
-    keywords: ['自定义', '交互', '模块', 'react', 'jsx', 'embed', 'widget', 'jh', 'mk', 'module', 'interactive', 'custom'],
-    run: (editor, range) => chain(editor, range).insertContent([
-      { type: 'interactiveModule', attrs: { format: 'react' } }, { type: 'paragraph' },
-    ]).run(),
   },
   {
     id: 'cite',
@@ -269,7 +258,7 @@ export interface SlashPlace {
 export function filterSlashItems(query: string, kind: SlashKind, place: SlashPlace = {}): SlashItem[] {
   const pool = SLASH_ITEMS
     .filter(item => !item.kinds || item.kinds.includes(kind))
-    .filter(item => !(place.inOrderedList && (item.id === 'interactiveModule' || item.id === 'moduleLibrary')))
+    .filter(item => !(place.inOrderedList && item.id === 'moduleLibrary'))
     .map(resolveItem);
   const q = query.trim().toLowerCase();
   if (!q) return pool;

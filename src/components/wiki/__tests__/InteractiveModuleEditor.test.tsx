@@ -5,6 +5,7 @@ import { closeHistory } from '@tiptap/pm/history';
 import { WikiEditor } from '../WikiEditor';
 import { openEditorsFor } from '../citeSource';
 import { MODULE_HTML_LIMIT } from '@/services/wiki/interactiveModule';
+import { useModuleLibraryStore } from '@/stores/moduleLibraryStore';
 
 vi.mock('@/stores/wikiStore', () => ({ useWikiStore: (select: (state: { root: null }) => unknown) => select({ root: null }) }));
 vi.mock('../InteractiveModuleFrame', () => ({
@@ -39,24 +40,19 @@ describe('Tiptap 交互容器编辑', () => {
     view.unmount();
   });
 
-  it('从实际斜杠菜单插入空容器，并可在后面的段落继续输入', async () => {
+  it('斜杠菜单「模块库」删掉 /查询词 后打开模块库，记下要插入的编辑器', async () => {
     Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
     Range.prototype.getBoundingClientRect = () => new DOMRect();
     const rel = 'questions/interactive-slash.md';
-    const save = vi.fn();
-    const view = render(<WikiEditor document={{ type: 'doc', content: [{ type: 'paragraph' }] }} onDocumentChange={save}
+    const view = render(<WikiEditor document={{ type: 'doc', content: [{ type: 'paragraph' }] }} onDocumentChange={vi.fn()}
       names={new Map()} rel={rel} onOpenPage={vi.fn()} />);
     await waitFor(() => expect(openEditorsFor(rel)).toHaveLength(1));
     const editor = openEditorsFor(rel)[0];
     await act(async () => { editor.chain().focus().insertContent('/交互').run(); });
-    await act(async () => { fireEvent.mouseDown(await screen.findByText('自定义模块')); });
-    expect(screen.getByRole('textbox', { name: '模块代码' })).toBeVisible();
-    expect(editor.state.selection.$from.parent.type.name).toBe('paragraph');
-    act(() => { editor.commands.insertContent('模块之后的正文'); });
-    expect(save.mock.lastCall?.[0].content).toEqual(expect.arrayContaining([
-      expect.objectContaining({ type: 'interactiveModule' }),
-      expect.objectContaining({ type: 'paragraph', content: [{ type: 'text', text: '模块之后的正文' }] }),
-    ]));
+    await act(async () => { fireEvent.mouseDown(await screen.findByText('模块库')); });
+    expect(useModuleLibraryStore.getState().editor).toBe(editor);
+    expect(editor.getText()).toBe('');
+    act(() => { useModuleLibraryStore.getState().close(); });
     view.unmount();
   });
 
