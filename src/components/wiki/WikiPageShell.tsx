@@ -295,7 +295,7 @@ export interface OpenBookRequest {
   seq: number;
 }
 
-export function WikiPageShell({ page, title, header, body, aside, head, left, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap, onRenameOutput, openBookRequest, onOpenBookHandled, materialsTab }: {
+export function WikiPageShell({ page, title, header, body, aside, head, left, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap, onRenameOutput, openBookRequest, onOpenBookHandled, materialsTab, tree }: {
   page: WikiPage;
   /** 页面标题：进主题标签那一格（栏头撤了之后，标题只在标签上） */
   title: string;
@@ -327,6 +327,11 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   /** 主题工作区：从外面打开一本书（见 OpenBookRequest）；处理完调 onOpenBookHandled 让 App 抹掉 */
   openBookRequest?: OpenBookRequest;
   onOpenBookHandled?: () => void;
+  /**
+   * 主题即文件夹：主题工作区左边的文件树（TopicFileTree）。给了就换成「灰底 + 主题白纸」的外形：
+   * 树在白纸里的浅灰托盘上，标签与正文在它右边；树顶上的主题名就是回首页的入口，标签条不再出「‹」。
+   */
+  tree?: (workspace: TopicWorkspace) => ReactNode;
   /** 主题工作区：「资料」标签（哨兵 rel MATERIALS_TAB_REL）里的本主题资料表格；不给就开不出这个标签 */
   materialsTab?: (workspace: TopicWorkspace) => ReactNode;
 }) {
@@ -653,7 +658,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
       graph={<RelationGraph onContainer={setMapContainer} />}
       onExpand={() => void openMap()}
     >
-      {left(openFromRail, null, workspace)}
+      {/* 有文件树时首页只放地图：文件都在左边的树里，不再列一遍 */}
+      {tree ? null : left(openFromRail, null, workspace)}
     </TopicHome>
   ) : null;
 
@@ -832,7 +838,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                 onDragStart={(event: React.PointerEvent, tab: PageTab, paneId: PaneId) => startDrag(event, tab.id, paneId, tab.pinned)}
                 onClosePane={split ? () => dispatch({ type: 'closePane', pane: pane.id }) : undefined}
                 topRow={!!left}
-                leading={left && paneIndex === 0 ? (
+                leading={left && !tree && paneIndex === 0 ? (
                   <button
                     type="button"
                     aria-label={t('tabs.backToTopicHome')}
@@ -963,6 +969,20 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   );
 
   if (!left) return row;
+  if (tree) {
+    return (
+      // 灰底 + 主题白纸：全局侧栏铺在灰底上，主题是一整张圆角白纸，文件树在纸里的浅灰托盘上
+      <div className="h-full bg-sidebar py-2 pr-2">
+        <div className="flex h-full min-h-0 overflow-hidden rounded-xl bg-background shadow-card">
+          <div className="flex min-h-0 py-2 pl-2">{tree(workspace)}</div>
+          <div className="flex min-w-0 flex-1 flex-col">
+            {head?.(workspace)}
+            {row}
+          </div>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="h-full flex flex-col">
       {head?.(workspace)}

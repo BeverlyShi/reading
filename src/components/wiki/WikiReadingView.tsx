@@ -42,6 +42,7 @@ import type { QuestionStatus } from '@/services/wiki/frontmatter';
 import { booksUsingKnowledge, topicsUsingKnowledge } from '@/services/topics/knowledgeUsage';
 import { formatRelativeEdited, topicOutputs } from '@/services/topics/topicStats';
 import { cn } from '@/lib/utils';
+import { TopicDescription } from '@/components/topics/TopicDescription';
 import { flashElement, StatusDot } from '@/components/topics/topicVisuals';
 import { TopicStatusRadioGroup } from '@/components/topics/TopicActionsMenu';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -60,7 +61,7 @@ import type { RenameOutput } from './WikiDocCard';
 import { WikiPageShell, type OpenBookRequest } from './WikiPageShell';
 import { REVIEW_DOT, STATUS_LABEL, TYPE_META, typeDotClass } from './wikiVisuals';
 
-export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush, review, editor, head, left, onRenameOutput, topicMeta, noteEmpty, noteFooter, openBookRequest, onOpenBookHandled, materialsTab, index: displayIndex }: {
+export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush, review, editor, head, left, onRenameOutput, topicMeta, noteEmpty, noteFooter, openBookRequest, onOpenBookHandled, materialsTab, tree, index: displayIndex }: {
   rel: string;
   /** 主题编辑时共用当前草稿的关系索引。 */
   index?: WikiIndex;
@@ -92,6 +93,8 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
   onOpenBookHandled?: () => void;
   /** 主题工作区「资料」标签里的本主题资料表格；只在问题页使用 */
   materialsTab?: (workspace: TopicWorkspace) => ReactNode;
+  /** 主题即文件夹：工作区左边的文件树（见 WikiPageShell.tree）；只在问题页使用 */
+  tree?: (workspace: TopicWorkspace) => ReactNode;
 }) {
   const { index: storedIndex, attribution } = useWikiIndex();
   const index = displayIndex ?? storedIndex;
@@ -158,6 +161,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
         openBookRequest={openBookRequest}
         onOpenBookHandled={onOpenBookHandled}
         materialsTab={materialsTab}
+        tree={tree}
       />
     );
   }
@@ -187,7 +191,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
 
 // ── 问题页：左正文 + 右元信息 ──────────────────────────────────────────────
 
-function QuestionLayout({ page, body, index, names, editors, reviewBar, onOpenPage, onOpenBook, head, left, onRenameOutput, topicMeta, noteEmpty, noteFooter, openBookRequest, onOpenBookHandled, materialsTab }: {
+function QuestionLayout({ page, body, index, names, editors, reviewBar, onOpenPage, onOpenBook, head, left, onRenameOutput, topicMeta, noteEmpty, noteFooter, openBookRequest, onOpenBookHandled, materialsTab, tree }: {
   page: WikiPage;
   /** 正文按外壳给的链接处理器渲染（宽屏开预览栏，窄屏整页跳转） */
   body: (onOpenPage: (rel: string) => void) => ReactNode;
@@ -208,6 +212,7 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, onOpenPa
   openBookRequest?: OpenBookRequest;
   onOpenBookHandled?: () => void;
   materialsTab?: (workspace: TopicWorkspace) => ReactNode;
+  tree?: (workspace: TopicWorkspace) => ReactNode;
 }) {
   const { t } = useTranslation('editor');
   const concepts = useMemo(() => relatedConceptPages(page, index), [page, index]);
@@ -228,6 +233,7 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, onOpenPa
       openBookRequest={openBookRequest}
       onOpenBookHandled={onOpenBookHandled}
       materialsTab={materialsTab}
+      tree={tree}
       title={page.title}
       header={head ? <TopicNoteHeader page={page} meta={topicMeta} /> : <PageHeader page={page} names={names} onOpenPage={onOpenPage} />}
       body={openLink => (page.noResearchNote && (outputs.length > 0 || noteEmpty) ? (
@@ -297,6 +303,8 @@ export interface TopicMeta {
   onRename: (title: string) => Promise<void>;
   onSetStatus: (status: QuestionStatus) => void;
   onTogglePin: () => void;
+  /** 主题即文件夹：首页标题下面的主题说明（存在主题文件的原生 doc 里）；不给就不出 */
+  description?: { text: string; onChange: (text: string) => void; onDraft?: () => void };
 }
 
 /** 元信息行里的小按钮：和灰字同色同高，悬停才出浅底 */
@@ -375,6 +383,14 @@ function TopicNoteHeader({ page, meta }: { page: WikiPage; meta?: TopicMeta }) {
         ))}
         {edited && <span className="ml-1 text-meta text-muted-foreground">{t('readingView.edited', { time: edited })}</span>}
       </div>
+      {meta?.description && (
+        <TopicDescription
+          text={meta.description.text}
+          editable={editable}
+          onChange={meta.description.onChange}
+          onDraft={meta.description.onDraft}
+        />
+      )}
     </div>
   );
 }

@@ -44,7 +44,7 @@ import { migrateTopicNote } from '@/services/topics/migrateTopicNote';
 import { caseOnlyMessage, planOutputRename, renameOutput } from '@/services/topics/renameOutput';
 import { renameTopic } from '@/services/topics/renameTopic';
 import { moveBooksToTopic, revertBooksTopics, setBooksTopics, type TopicBooksChange } from '@/services/topics/setBooksTopics';
-import { importDestDir } from '@/services/sources/bookFolders';
+import { freeSourceRel, importDestDir, moveBooksToFolder, undoBookMoves } from '@/services/sources/bookFolders';
 import { removeFolderTopic } from '@/services/topics/deleteTopic';
 import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
 import { useBookStore } from '@/stores/bookStore';
@@ -63,7 +63,7 @@ import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
 import { cn } from '@/lib/utils';
 import { needsDragRegion } from '@/lib/platform';
 import { TopicMapList } from '@/components/wiki/TopicMapDrawer';
-import { bookTabRel } from '@/components/wiki/DocCard';
+import { bookIdOfTabRel, bookTabRel } from '@/components/wiki/DocCard';
 import { TopicMaterialsTable } from '@/components/wiki/TopicMaterialsTable';
 import { TopicHomeCards } from '@/components/wiki/TopicHomeCards';
 import { useTopicDraftIndex } from '@/components/wiki/useTopicDraftIndex';
@@ -72,6 +72,11 @@ import { DeleteMaterialDialog } from '@/components/materials/DeleteMaterialDialo
 import { TopicWorkspaceHeader } from '@/components/topics/TopicWorkspaceHeader';
 import { truncateTitle } from '@/components/topics/topicVisuals';
 import { LoadingVeil } from '@/components/LoadingVeil';
+import { TopicFileTree } from '@/components/topics/TopicFileTree';
+import { buildTopicTree, treeBaseName, treeParentOf, type TopicTreeNode } from '@/components/topics/topicTreeModel';
+import { ensureDir, removeDir } from '@/services/wiki/wikiService';
+import { useAgentStore } from '@/stores/agentStore';
+import { topicDescriptionDoc, topicDescriptionOf } from '@/services/topics/topicDescription';
 
 /**
  * 编辑器外面这一薄层只为拿到「开预览栏」：节点在 WikiPage 里构造，却渲染在 WikiPageShell 的
@@ -115,6 +120,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   const setDirty = useWikiStore(s => s.setDirty);
   const root = useWikiStore(s => s.root);
   const refreshTree = useWikiStore(s => s.refreshTree);
+  const wikiTree = useWikiStore(s => s.tree);
   // 编辑器的 NodeView 要靠它认 `[[链接]]`：与阅读态同一份索引，两态判断口径一致
   const { index, refresh: refreshIndex } = useWikiIndex();
   const names = useMemo(() => buildNameIndex(index), [index]);
@@ -606,11 +612,11 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     toast.dismiss(toastId);
   };
 
-  const createOutput = async (workspace: TopicWorkspace) => {
+  const createOutput = async (workspace: TopicWorkspace, dirRel?: string) => {
     if (!root || !displayPage) return;
     const taken = [...index.byRel.keys(), ...(useWikiStore.getState().tree ?? []).map(entry => entry.relPath)];
     try {
-      const outputRel = await createTopicOutput(root, displayPage.title, taken);
+      const outputRel = await createTopicOutput(root, displayPage.title, taken, dirRel ? { dirRel } : undefined);
       await refreshAll();
       if (!mounted.current) return;
       workspace.openPeek(outputRel, { focusTitle: true });
@@ -645,6 +651,112 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
    * 文档标题框提交：清洗 → 没变 / 清空取「未命名总结」→ 只改大小写不支持 → 查重；
    * 能改就 flush → 作废欠着的保存 → 建新删旧并改写反链 → 标签换 rel → 刷新 → 关掉新建撤销 toast。成功不弹 toast。
    */
+  // ── 主题即文件夹：左栏文件树 ──
+
+  const folderLayout = !!root && isWikiLayoutV2(root);
+  const topicDir = folderLayout && displayPage?.type === 'question' ? treeParentOf(rel) : '';
+  const treeNodes = useMemo(
+    () => (topicDir ? buildTopicTree(topicDir, wikiTree, displayIndex, books) : []),
+    [topicDir, wikiTree, displayIndex, books],
+  );
+  /** 文件树里各条目当前的位置（小写），挪进去时撞名靠它换「名字 2」 */
+  const takenRels = () => new Set(useWikiStore.getState().tree.map(entry => entry.relPath.toLowerCase()));
+
+  const treeMove = async (node: TopicTreeNode, targetDir: string, workspace: TopicWorkspace) => {
+    if (!root) return;
+    const targetName = targetDir === topicDir ? t('tree.topicRoot', { ns: 'topics' }) : treeBaseName(targetDir);
+    try {
+      if (node.kind === 'book') {
+        const moves = await moveBooksToFolder(root, [node.bookId], targetDir, { index: displayIndex });
+        await refreshAll();
+        if (moves.length) {
+          toast(t('tree.moved', { ns: 'topics', name: targetName }), {
+            action: { label: t('undo'), onClick: () => void undoBookMoves(root, moves).then(refreshAll) },
+          });
+        }
+        return;
+      }
+      const to = freeSourceRel(targetDir, treeBaseName(node.rel), takenRels());
+      await relocate(root, [{ from: node.rel, to }], { index: displayIndex });
+      if (node.kind === 'page') workspace.renameRel(node.rel, to);
+      await refreshAll();
+      toast(t('tree.moved', { ns: 'topics', name: targetName }), {
+        action: {
+          label: t('undo'),
+          onClick: () => void relocate(root, [{ from: to, to: node.rel }]).then(() => {
+            if (node.kind === 'page') workspace.renameRel(to, node.rel);
+            return refreshAll();
+          }),
+        },
+      });
+    } catch (e) {
+      toast.error(String(e instanceof Error ? e.message : e));
+    }
+  };
+
+  const treeRename = async (node: TopicTreeNode, name: string, workspace: TopicWorkspace) => {
+    if (!root) return;
+    if (node.kind === 'page' && node.pageType === 'output') {
+      const error = await renameOutputTitle(node.rel, name, async () => true);
+      if (error) toast.error(error);
+      return;
+    }
+    if (node.kind !== 'folder') return;
+    if (!isValidTopicTitle(name)) { toast.error(titleRuleMessage()); return; }
+    const to = `${treeParentOf(node.rel)}/${name}`;
+    if (takenRels().has(to.toLowerCase())) { toast.error(t('tree.nameTaken', { ns: 'topics', name })); return; }
+    try {
+      await relocate(root, [{ from: node.rel, to }], { index: displayIndex });
+      await refreshAll();
+    } catch (e) {
+      toast.error(String(e instanceof Error ? e.message : e));
+    }
+    void workspace;
+  };
+
+  const treeDelete = async (node: TopicTreeNode, workspace: TopicWorkspace) => {
+    if (!root) return;
+    if (node.kind === 'page') { await deletePage(node.rel, workspace); return; }
+    if (node.kind === 'book') { deleteBookWorkspace.current = workspace; setDeletingBookId(node.bookId); return; }
+    if (node.children.length > 0) { toast(t('tree.folderNotEmpty', { ns: 'topics' })); return; }
+    try {
+      await removeDir(root, node.rel, { recursive: true });
+      await refreshAll();
+    } catch (e) {
+      toast.error(String(e instanceof Error ? e.message : e));
+    }
+  };
+
+  const treeAsk = (node: TopicTreeNode) => {
+    if (!root) return;
+    const agent = useAgentStore.getState();
+    if (!(node.kind === 'book' && node.format === 'photos')) {
+      agent.addAttachments([{ name: treeBaseName(node.rel), path: `${root.replace(/\/+$/, '')}/${node.rel}` }]);
+    }
+    agent.setPanelOpen(true);
+  };
+
+  const treeNewFolder = async (dir: string): Promise<string | null> => {
+    if (!root) return null;
+    const rel = freeSourceRel(dir, t('tree.newFolderName', { ns: 'topics' }), takenRels());
+    try {
+      await ensureDir(root, rel, { keep: true });
+      await refreshTree?.();
+      return rel;
+    } catch (e) {
+      toast.error(String(e instanceof Error ? e.message : e));
+      return null;
+    }
+  };
+
+  /** 文件树当前高亮的那一行：页面就是标签的 rel，原文标签换成书的 rel_path */
+  const treeActiveRel = (workspace: TopicWorkspace): string | null => {
+    const active = workspace.activeRel;
+    if (!active) return null;
+    const bookId = bookIdOfTabRel(active);
+    return bookId ? books.find(book => book.id === bookId)?.relPath ?? null : active;
+  };
+
   const renameOutputTitle = async (outputRel: string, input: string, flushCard: () => Promise<boolean>): Promise<string | null> => {
     if (!root) return null;
     const plan = planOutputRename({ index, tree: useWikiStore.getState().tree ?? [], rel: outputRel, input });
@@ -822,6 +934,26 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
             onRenameOutput={isTopic && root ? renameOutputTitle : undefined}
             openBookRequest={isTopic ? openBookRequest : undefined}
             onOpenBookHandled={onOpenBookHandled}
+            tree={topicDir ? workspace => (
+              <TopicFileTree
+                topicDir={topicDir}
+                title={displayPage?.title ?? ''}
+                status={(displayPage?.status ?? '未解答') as QuestionStatus} // i18n-exception: 页头 status 的落盘值
+                nodes={treeNodes}
+                activeRel={treeActiveRel(workspace)}
+                readOnly={!organizable}
+                onGoHome={workspace.openNote}
+                onOpen={node => workspace.openPeek(node.kind === 'book' ? bookTabRel(node.bookId) : node.rel)}
+                onMove={(node, dir) => void treeMove(node, dir, workspace)}
+                canRename={node => node.kind === 'folder' || (node.kind === 'page' && node.pageType === 'output')}
+                onRename={(node, name) => void treeRename(node, name, workspace)}
+                onDelete={node => void treeDelete(node, workspace)}
+                onAsk={treeAsk}
+                onNewSummary={dir => void createOutput(workspace, dir)}
+                onNewFolder={treeNewFolder}
+                onImport={dir => onImport?.(dir === topicDir ? null : dir.slice(topicDir.length + 1))}
+              />
+            ) : undefined}
             materialsTab={isTopic ? workspace => (
               <TopicMaterialsTable
                 topic={displayPage}
@@ -841,6 +973,17 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
               onRename: async title => { const error = await handleRename(title); if (error) toast.error(error); },
               onSetStatus: changeStatus,
               onTogglePin: togglePin,
+              description: topicDir ? {
+                text: topicDescriptionOf(doc.document),
+                onChange: text => doc.setDocument(topicDescriptionDoc(text)),
+                onDraft: () => {
+                  if (!root) return;
+                  const agent = useAgentStore.getState();
+                  agent.addAttachments([{ name: treeBaseName(rel), path: `${root.replace(/\/+$/, '')}/${treeParentOf(rel)}/主题.tiptap.json` }]); // i18n-exception: 落盘文件名
+                  agent.setPanelOpen(true);
+                  toast(t('description.draftHint', { ns: 'topics' }));
+                },
+              } : undefined,
             } : undefined}
             head={isTopic ? workspace => {
               workspaceRef.current = workspace;
