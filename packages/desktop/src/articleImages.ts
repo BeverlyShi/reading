@@ -103,3 +103,13 @@ registerCommand('download_article_image', async a => {
   await fs.writeFile(out, bytes);
   return out;
 });
+
+/** 删一本书时清掉它本地化的图片（<数据目录>/article_images/<book_id>/）；只认单段目录名，越界一律不碰 */
+registerCommand('remove_article_images', async a => {
+  const bookId = String(a.bookId ?? '');
+  if (!bookId || sanitizeComponent(bookId) !== bookId) return;
+  const root = path.resolve(articleImagesDir());
+  const target = path.resolve(root, bookId);
+  if (path.dirname(target) !== root) return;
+  await fs.rm(target, { recursive: true, force: true });
+});

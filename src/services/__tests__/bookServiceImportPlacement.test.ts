@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   execute: vi.fn(async () => ({ rowsAffected: 1 })),
   select: vi.fn(async (_sql: string, _params?: unknown[]) => [] as unknown[]),
   placeNewBook: vi.fn(),
+  removeBookFiles: vi.fn(async () => {}),
   deepParse: vi.fn(async () => ({ totalChars: 10, rawText: '' })),
 }));
 
@@ -23,11 +24,11 @@ vi.mock('@/services/parsers', () => ({
     deepParse: h.deepParse,
   }),
 }));
-vi.mock('@/services/sources/bookFolders', () => ({ placeNewBook: h.placeNewBook }));
+vi.mock('@/services/sources/bookFolders', () => ({ placeNewBook: h.placeNewBook, removeBookFiles: h.removeBookFiles }));
 vi.mock('@/stores/wikiStore', () => ({ useWikiStore: { getState: () => ({ root: h.folderRoot ?? '/legacy' }) } }));
 vi.mock('@/services/wiki/wikiLayoutFlag', () => ({ isWikiLayoutV2: (root: string) => root === h.folderRoot }));
 
-import { importBook } from '../bookService';
+import { importBook, removeBook } from '../bookService';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -80,5 +81,47 @@ describe('importBook 落盘', () => {
     await importBook({ type: 'path', path: 'https://example.com/paper.pdf' });
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(h.invoke).not.toHaveBeenCalledWith('remove_downloaded_pdf', expect.anything());
+  });
+});
+
+describe('removeBook 清理', () => {
+  const row = (over: Record<string, unknown>) => ({ file_path: '/x', format: 'pdf', source_url: null, media_path: null, rel_path: null, ...over });
+  const sqls = () => (h.execute.mock.calls as unknown[][]).map(call => String(call[0]));
+  const invoked = () => (h.invoke.mock.calls as unknown[][]).map(call => call[0]);
+
+  it('不分布局都补齐漏删：chunk_fts 行、订阅条目的已收录指向、文章图片、播客缓存', async () => {
+    h.select.mockImplementation(async () => [row({ format: 'transcript', media_path: '/cache/transcribe/ab/audio.mp3' })]);
+    await removeBook('b1');
+    expect(sqls()).toEqual(expect.arrayContaining([
+      'DELETE FROM chunk_fts WHERE book_id = ?',
+      'UPDATE feed_items SET saved_book_id = NULL WHERE saved_book_id = ?',
+    ]));
+    expect(h.invoke).toHaveBeenCalledWith('delete_book_with_degrade', { input: { bookId: 'b1' } });
+    expect(h.invoke).toHaveBeenCalledWith('remove_article_images', { bookId: 'b1' });
+    expect(h.invoke).toHaveBeenCalledWith('remove_transcribe_cache', { mediaPath: '/cache/transcribe/ab/audio.mp3' });
+    expect(h.removeBookFiles).not.toHaveBeenCalled();
+  });
+
+  it('老布局的网址 PDF：按下载路径删 pdfs/ 里那份', async () => {
+    h.select.mockImplementation(async () => [row({ file_path: '/data/pdfs/abc.pdf', source_url: 'https://a.com/p.pdf' })]);
+    await removeBook('b1');
+    expect(h.invoke).toHaveBeenCalledWith('remove_downloaded_pdf', { path: '/data/pdfs/abc.pdf' });
+  });
+
+  it('新布局：删文件夹里的原文与摘录；网址 PDF 的副本在 wiki 里，pdfs/ 里迁移前的那份按网址删（不再拿 wiki 路径去撞主进程）', async () => {
+    h.folderRoot = '/wiki';
+    h.select.mockImplementation(async () => [row({ file_path: '/wiki/AI/p.pdf', source_url: 'https://a.com/p.pdf', rel_path: 'AI/p.pdf' })]);
+    await removeBook('b1');
+    expect(h.removeBookFiles).toHaveBeenCalledWith('/wiki', { id: 'b1', format: 'pdf', relPath: 'AI/p.pdf' });
+    expect(h.invoke).toHaveBeenCalledWith('remove_downloaded_pdf', { url: 'https://a.com/p.pdf' });
+    expect(h.invoke).not.toHaveBeenCalledWith('remove_downloaded_pdf', { path: '/wiki/AI/p.pdf' });
+  });
+
+  it('照片集：数据目录里的缩略图目录照样清', async () => {
+    h.folderRoot = '/wiki';
+    h.select.mockImplementation(async () => [row({ format: 'photos', rel_path: '待整理/旅行' })]);
+    await removeBook('p1');
+    expect(h.removeBookFiles).toHaveBeenCalledWith('/wiki', { id: 'p1', format: 'photos', relPath: '待整理/旅行' });
+    expect(invoked()).toContain('remove_photo_album_files');
   });
 });

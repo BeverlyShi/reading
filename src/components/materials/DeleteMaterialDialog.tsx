@@ -11,6 +11,7 @@ import { toast } from 'sonner';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
 import { setBooksTopics } from '@/services/topics/setBooksTopics';
+import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
 import { useBookStore } from '@/stores/bookStore';
 import { usePhotoStore } from '@/stores/photoStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
@@ -59,7 +60,8 @@ export function DeleteMaterialDialog({ book, books, skipTopicRels, onOpenChange,
     try {
       const ids = targets.map(target => target.id);
       const onDisk = topics.map(page => page.rel).filter(topicRel => !skipTopicRels?.includes(topicRel));
-      if (root && onDisk.length > 0) await setBooksTopics(root, ids, [], onDisk);
+      // 新布局：归属就是文件所在的文件夹，删书时文件一起删，不必先挪出主题
+      if (root && onDisk.length > 0 && !isWikiLayoutV2(root)) await setBooksTopics(root, ids, [], onDisk);
       for (const id of ids) await removeBook(id);
       usePhotoStore.getState().forgetAlbums(targets.filter(target => target.format === 'photos').map(target => target.id));
       onOpenChange(false);

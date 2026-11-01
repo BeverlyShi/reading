@@ -105,10 +105,13 @@ registerCommand('download_remote_pdf', async a => {
   return out;
 });
 
-/** 只删 pdfs/ 目录里的文件：本地选择导入的 PDF 指向用户自己的原文件，绝不能动 */
+/**
+ * 只删 pdfs/ 目录里的文件：本地选择导入的 PDF 指向用户自己的原文件，绝不能动。
+ * 给 url 不给 path：按网址算出下载件的位置（主题即文件夹布局下 file_path 已改指 wiki 里的副本，下载件只能这样找）。
+ */
 registerCommand('remove_downloaded_pdf', async a => {
   const dir = path.resolve(pdfsDir());
-  const target = path.resolve(String(a.path ?? ''));
+  const target = a.path ? path.resolve(String(a.path)) : path.join(dir, fileNameFor(String(a.url ?? '')));
   if (path.dirname(target) !== dir) {
     throw new Error(tr(`不能删除这个文件：${target}`, `Can't delete this file: ${target}`));
   }

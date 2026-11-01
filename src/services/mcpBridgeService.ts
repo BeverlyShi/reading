@@ -466,7 +466,9 @@ export const productionMcpToolDeps: McpToolDeps = {
     const index = await wikiIndexNow();
     // 同资料列表的删除（DeleteMaterialDialog）：先从列着它的主题里摘掉，再删资料本身
     const topicRels = (await import('./wiki/topicBookIndex')).buildBookTopicIndex(index).get(bookId) ?? [];
-    if (topicRels.length > 0) await (await import('./topics/setBooksTopics')).setBooksTopics(root, [bookId], [], topicRels);
+    // 新布局：文件随书一起删（bookService.removeBook），不必先挪出主题
+    const folder = (await import('./wiki/wikiLayoutFlag')).isWikiLayoutV2(root);
+    if (topicRels.length > 0 && !folder) await (await import('./topics/setBooksTopics')).setBooksTopics(root, [bookId], [], topicRels);
     await (await import('../stores/bookStore')).useBookStore.getState().removeBook(bookId);
     await refreshWiki();
   },

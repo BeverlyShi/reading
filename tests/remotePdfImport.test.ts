@@ -156,7 +156,8 @@ describe('removeBook：清掉网址导入的 PDF 文件', () => {
     dbSelect.mockResolvedValue([{ file_path: LOCAL_PDF, format: 'pdf', source_url: 'https://arxiv.org/abs/1' }]);
     mockInvoke.mockResolvedValue(undefined);
     await removeBook('b1');
-    expect(mockInvoke.mock.calls.map(c => c[0])).toEqual(['delete_book_with_degrade', 'remove_downloaded_pdf']);
+    // 删书顺手清掉本地化的文章图片目录（批 2b 补的漏删）
+    expect(mockInvoke.mock.calls.map(c => c[0])).toEqual(['delete_book_with_degrade', 'remove_article_images', 'remove_downloaded_pdf']);
     expect(mockInvoke).toHaveBeenLastCalledWith('remove_downloaded_pdf', { path: LOCAL_PDF });
   });
 
@@ -164,6 +165,6 @@ describe('removeBook：清掉网址导入的 PDF 文件', () => {
     dbSelect.mockResolvedValue([{ file_path: '/Users/me/Downloads/a.pdf', format: 'pdf', source_url: null }]);
     mockInvoke.mockResolvedValue(undefined);
     await removeBook('b2');
-    expect(mockInvoke.mock.calls.map(c => c[0])).toEqual(['delete_book_with_degrade']);
+    expect(mockInvoke.mock.calls.map(c => c[0])).toEqual(['delete_book_with_degrade', 'remove_article_images']);
   });
 });

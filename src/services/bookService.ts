@@ -522,21 +522,45 @@ async function importPodcastEpisode(url: string, resolved?: ResolvedEpisode, opt
 export async function removeBook(id: string): Promise<void> {
   if (!isTauri()) return;
   const db = await getDb();
-  const rows = await db.select<Array<{ file_path: string; format: string; source_url: string | null }>>(
-    'SELECT file_path, format, source_url FROM books WHERE id = ?',
+  const rows = await db.select<Array<{ file_path: string; format: string; source_url: string | null; media_path: string | null; rel_path: string | null }>>(
+    'SELECT file_path, format, source_url, media_path, rel_path FROM books WHERE id = ?',
     [id],
   );
   await invoke('delete_book_with_degrade', { input: { bookId: id } });
   // 书没了，它的位置也就不在了：wiki 索引里主题的原文跟着少一本
   notifyBookLocationsChanged();
-  // 网址导入的 PDF 是下到 <数据目录>/pdfs/ 的副本，随书删掉；本地选择导入的 PDF 没有
-  // source_url，指向用户自己的原文件，不碰（主进程也只肯删 pdfs/ 里的文件，双保险）
   const row = rows[0];
-  if (row?.format === 'pdf' && row.source_url) {
-    await invoke('remove_downloaded_pdf', { path: row.file_path })
-      .catch(err => console.warn('[removeBook] remove_downloaded_pdf', err));
+  // 级联删不到的几样：全文检索行（fts5 虚表没有外键）、订阅条目的「已收录」指向（不建外键，置空让条目退回没收录）
+  await db.execute('DELETE FROM chunk_fts WHERE book_id = ?', [id])
+    .catch(err => console.warn('[removeBook] chunk_fts', err));
+  await db.execute('UPDATE feed_items SET saved_book_id = NULL WHERE saved_book_id = ?', [id])
+    .catch(err => console.warn('[removeBook] feed_items', err));
+  // 数据目录里本地化的文章图片、播客下载的音频与转写缓存
+  await invoke('remove_article_images', { bookId: id })
+    .catch(err => console.warn('[removeBook] remove_article_images', err));
+  if (row?.format === 'transcript' && row.media_path) {
+    await invoke('remove_transcribe_cache', { mediaPath: row.media_path })
+      .catch(err => console.warn('[removeBook] remove_transcribe_cache', err));
   }
-  // 照片集的照片复制在 <数据目录>/photos/<id>/，photos 行已随 books 级联删掉，这里清目录
+  // 主题即文件夹：文件夹里的原文文件（照片集是相册文件夹）与旁边的摘录页一起删
+  const root = folderRoot();
+  if (root && row?.rel_path) {
+    await (await import('./sources/bookFolders')).removeBookFiles(root, { id, format: row.format, relPath: row.rel_path });
+  }
+  // 网址导入的 PDF 是下到 <数据目录>/pdfs/ 的副本，随书删掉；本地选择导入的 PDF 没有
+  // source_url，指向用户自己的原文件，不碰（主进程也只肯删 pdfs/ 里的文件，双保险）。
+  // 新布局下 file_path 已指向 wiki 里的副本（上面已删），pdfs/ 里迁移前留下的那份按网址找
+  if (row?.format === 'pdf' && row.source_url) {
+    const inWiki = !!root && row.file_path.startsWith(`${root.replace(/[\\/]+$/, '')}/`);
+    const targets = inWiki
+      ? [...new Set([row.source_url, normalizeArxivUrl(row.source_url)])].map(url => ({ url }))
+      : [{ path: row.file_path }];
+    for (const target of targets) {
+      await invoke('remove_downloaded_pdf', target)
+        .catch(err => console.warn('[removeBook] remove_downloaded_pdf', err));
+    }
+  }
+  // 照片集的缩略图（老布局连正片）在 <数据目录>/photos/<id>/，photos 行已随 books 级联删掉，这里清目录
   if (row?.format === 'photos') {
     await invoke('remove_photo_album_files', { albumId: id })
       .catch(err => console.warn('[removeBook] remove_photo_album_files', err));
