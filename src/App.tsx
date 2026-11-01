@@ -567,7 +567,7 @@ function App() {
           initialUrl={importUrl}
           topicRel={importTopic?.rel}
           // 主题即文件夹：从主题里导入的直接落进这个主题文件夹（老布局不落盘，导入后照旧写页头 book_ids）
-          destDir={importTopic && isWikiLayoutV2(importTopic.root) ? importDestDir(importTopic.rel) : undefined}
+          destDir={importTopic && isWikiLayoutV2(importTopic.root) ? importDestDir(importTopic.rel, importTopic.folderId) : undefined}
           onImported={ids => {
             if (importTopic) {
               const id = ++topicImportSeq.current;

@@ -616,7 +616,9 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     if (!root || !displayPage) return;
     const taken = [...index.byRel.keys(), ...(useWikiStore.getState().tree ?? []).map(entry => entry.relPath)];
     try {
-      const outputRel = await createTopicOutput(root, displayPage.title, taken, dirRel ? { dirRel } : undefined);
+      const outputRel = dirRel
+        ? await createTopicOutput(root, displayPage.title, taken, { dirRel })
+        : await createTopicOutput(root, displayPage.title, taken);
       await refreshAll();
       if (!mounted.current) return;
       workspace.openPeek(outputRel, { focusTitle: true });
