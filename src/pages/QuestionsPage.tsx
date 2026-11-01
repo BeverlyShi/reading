@@ -34,7 +34,7 @@ import { useTopicsHomeRequestStore } from '@/stores/topicsHomeRequestStore';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { setQuestionStatus, type QuestionStatus } from '@/services/wiki/frontmatter';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
-import { createFile, deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
+import { deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
 import { createTopicFile, isValidTopicTitle, titleRuleMessage } from '@/services/topics/createTopic';
 import { dropTopicIntros, restoreTopicIntros } from '@/services/topics/topicIntro';
 import { renameTopic } from '@/services/topics/renameTopic';
@@ -63,7 +63,8 @@ import { DeleteTopicDialog, MigrateGroupsDialog, NewTopicDialog } from '@/compon
 import { flashElement, truncateTitle } from '@/components/topics/topicVisuals';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
-import { pageTitleOfRel as titleOf } from '@/services/wiki/wikiLayout';
+import { isFolderTopicRel, pageTitleOfRel as titleOf } from '@/services/wiki/wikiLayout';
+import { folderTopicPageRels, removeFolderTopic, restorePageBackup } from '@/services/topics/deleteTopic';
 
 const ZONE_HEAD = 'mb-3.5 flex min-h-9 items-center gap-2';
 
@@ -300,7 +301,8 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
     const seen = new Set<string>();
     const plan = pages.map(page => ({
       page,
-      rels: [page.rel, ...exclusiveTopicOutputs(index, page.rel).map(output => output.rel)].filter(rel => {
+      // 新布局：主题是文件夹，删的是整个文件夹（里面的页都读下来给撤销；原文挪到待整理，见 removeFolderTopic）
+      rels: (isFolderTopicRel(page.rel) ? folderTopicPageRels(index, page.rel) : [page.rel, ...exclusiveTopicOutputs(index, page.rel).map(output => output.rel)]).filter(rel => {
         if (seen.has(rel)) return false;
         seen.add(rel);
         return true;
@@ -321,7 +323,8 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
     const removed = new Set<string>();
     try {
       for (const { page, rels } of plan) {
-        for (const rel of rels) await deleteFile(root, rel);
+        if (isFolderTopicRel(page.rel)) await removeFolderTopic(root, index, page.rel);
+        else for (const rel of rels) await deleteFile(root, rel);
         useTopicPinsStore.getState().removeRel(root, page.rel);
         removed.add(page.rel);
       }
@@ -342,10 +345,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
           onClick: () => {
             void (async () => {
               try {
-                for (const { rel, text } of restore) {
-                  await createFile(root, rel, text);
-                  await markUserEdit(root, rel, text).catch(() => { /* 归属记不上不影响恢复 */ });
-                }
+                for (const { rel, text } of restore) await restorePageBackup(root, rel, text);
                 await restoreTopicIntros(root, intros).catch(() => { /* 简介插不回不影响恢复主题 */ });
                 const store = useTopicPinsStore.getState();
                 for (const { rel, at } of pinSpots) {

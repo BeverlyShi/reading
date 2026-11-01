@@ -20,11 +20,11 @@ import type { JSONContent } from '@tiptap/react';
 import { WIKI_LINK_INNER } from '@reading/core/wikiMarkup';
 import { parseNativeTopic, serializeNativeTopic } from '@/services/wiki/nativeTopic';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
-import { rekeyRelState } from '@/services/wiki/relocate';
+import { rekeyRelState, relocate } from '@/services/wiki/relocate';
 import { buildNameIndex, resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
 import type { LegacyAwarePageType, WikiIndex } from '@/services/wiki/wikiIndex';
-import { fileBaseOfRel, pageTitleOfRel } from '@/services/wiki/wikiLayout';
-import { createFile, deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
+import { applyRelMoves, fileBaseOfRel, isFolderTopicRel, pageTitleOfRel, topicRelOf } from '@/services/wiki/wikiLayout';
+import { commitWiki, createFile, deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
 import { TODO_FILE_REL } from '@/services/todos/todoFile';
 import { useTodoStore } from '@/stores/todoStore';
 import { isValidTopicTitle, titleRuleMessage } from './createTopic';
@@ -349,6 +349,7 @@ export function rewriteTopicLinksInText(
 export async function renameTopic(root: string, index: WikiIndex, oldRel: string, newTitle: string): Promise<string> {
   const title = newTitle.trim();
   if (!isValidTopicTitle(title)) throw new Error(titleRuleMessage());
+  if (isFolderTopicRel(oldRel)) return renameFolderTopic(root, index, oldRel, title);
   const newRel = `${oldRel.slice(0, oldRel.lastIndexOf('/') + 1)}${title}.md`;
   if (newRel === oldRel) return oldRel;
   if (index.byRel.has(newRel) || index.byType.question.some(page => page.rel !== oldRel && page.title === title)) {
@@ -397,5 +398,60 @@ export async function renameTopic(root: string, index: WikiIndex, oldRel: string
 
   // 按 rel 记的状态跟到新 rel（标签布局、固定、最近、地图、编辑者标位）；开着的界面由调用方自己跳到新页
   await rekeyRelState(root, [{ from: oldRel, to: newRel }], { notifyOpenViews: false });
+  return newRel;
+}
+
+/**
+ * 新布局（主题即文件夹）的改名：整个主题文件夹经 relocate 挪成新名字（里面的总结、原文、摘录一起走，
+ * 按 rel 记的状态、正文里写死路径的引用、原文的 rel_path 都由 relocate 改），再把全库按名字指向旧主题的 `[[旧名]]` 改成新名
+ * （与老布局同一套改写函数）。主题文件本身叫 `主题.md` 不变，变的是文件夹名。
+ */
+async function renameFolderTopic(root: string, index: WikiIndex, oldRel: string, title: string): Promise<string> {
+  const oldDir = oldRel.split('/')[0];
+  const newRel = topicRelOf(title);
+  if (newRel === oldRel) return oldRel;
+  if (!isFolderTopicRel(newRel)) throw new Error(i18n.t('topics:errors.topicNameTaken', { title }));
+  const caseOnly = oldDir.toLowerCase() === title.toLowerCase();
+  if (!caseOnly && (index.byRel.has(newRel) || index.byType.question.some(page => page.rel !== oldRel && page.title.toLowerCase() === title.toLowerCase()))) {
+    throw new Error(i18n.t('topics:errors.topicNameTaken', { title }));
+  }
+
+  const moves = [{ from: oldDir, to: title }];
+  // i18n-exception: git 提交信息是数据
+  await relocate(root, moves, { index, notifyOpenViews: false, commit: false, message: `wiki: 主题改名 ${oldDir} → ${title}` });
+
+  const names = buildNameIndex(index);
+  const oldTitle = index.byRel.get(oldRel)?.title;
+  const targets = new Set([
+    ...(index.backlinks.get(oldRel) ?? []),
+    ...(oldTitle ? pagesNamingTopic(index, oldTitle).map(page => page.rel) : []),
+  ]);
+  for (const rel of targets) {
+    const from = index.byRel.get(rel);
+    if (!from || rel === oldRel) continue;
+    // 引用方自己在被挪的文件夹里：读写落在新位置；名字解析仍按它原来的位置（本主题优先）
+    const actual = applyRelMoves(rel, moves) ?? rel;
+    try {
+      const text = await readFile(root, actual);
+      const next = rewriteTopicLinksInText(text, names, from.type, oldRel, newRel, rel);
+      if (next === text) continue;
+      await writeFile(root, actual, next, { commit: false });
+      await markUserEdit(root, actual, next).catch(() => { /* 归属记不上不影响改写 */ });
+    } catch (e) {
+      console.warn('[renameTopic] failed to rewrite links, skipped:', actual, e);
+    }
+  }
+  try {
+    await useTodoStore.getState().rewriteText(root, text => rewriteTopicLinksInText(text, names, 'question', oldRel, newRel));
+  } catch (e) {
+    console.warn('[renameTopic] failed to rewrite to-do links, skipped:', TODO_FILE_REL, e);
+  }
+  try {
+    await rewriteTopicIntro(root, text => rewriteTopicLinksInText(text, names, 'question', oldRel, newRel));
+  } catch (e) {
+    console.warn('[renameTopic] failed to rewrite topic intro links, skipped:', TOPIC_INTRO_REL, e);
+  }
+  // i18n-exception: git 提交信息是数据
+  await commitWiki(root, undefined, `wiki: 主题改名 ${oldDir} → ${title}`).catch(() => {});
   return newRel;
 }
