@@ -14,6 +14,7 @@
 
 import { executeBatchAtomic, getDb, type BatchStatement } from '@/services/db';
 import { isTauri } from '@/services/env';
+import { applyRelMoves } from './wikiLayout';
 
 /** 一页被谁编辑过。两位都为假的页面在 UI 上什么都不出（静默） */
 export interface PageEditors {
@@ -206,6 +207,47 @@ export async function moveRelState(
     },
     { sql: 'DELETE FROM wiki_page_state WHERE root = ? AND rel = ?', params: [root, from] },
   ]);
+}
+
+/**
+ * 一批纯挪动（relocate：文件或文件夹，文件夹按前缀整体改）：旧 rel 的行整行搬到新 rel 下。内容没变，
+ * 指纹与审查快照原样带走，旧行删掉。新 rel 上已经有行（挪动前应用刚为新位置记过一笔，如改名时的 markUserEdit）：
+ * 编辑者两个标位取并集（只加不减），其余以搬过来的旧行为准。没有命中任何行就什么都不写。
+ */
+export async function moveRelStates(
+  root: string,
+  moves: ReadonlyArray<{ from: string; to: string }>,
+  ports: PageAttributionPorts = createPageAttributionPorts(),
+): Promise<void> {
+  const real = moves.filter(move => move.from !== move.to);
+  if (real.length === 0) return;
+  const rows = await ports.select<Array<MovableRow & { rel: string }>>(
+    `SELECT rel, last_seen_hash, edited_by_user, edited_by_ai, review_snapshot, reviewed_at
+     FROM wiki_page_state WHERE root = ?`,
+    [root],
+  );
+  const now = Date.now();
+  const statements: BatchStatement[] = [];
+  for (const row of rows) {
+    const to = applyRelMoves(row.rel, real);
+    if (to === null || to === row.rel) continue;
+    statements.push(
+      {
+        sql: `INSERT INTO wiki_page_state (root, rel, last_seen_hash, edited_by_user, edited_by_ai, review_snapshot, reviewed_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(root, rel) DO UPDATE SET
+                last_seen_hash = excluded.last_seen_hash,
+                edited_by_user = MAX(wiki_page_state.edited_by_user, excluded.edited_by_user),
+                edited_by_ai = MAX(wiki_page_state.edited_by_ai, excluded.edited_by_ai),
+                review_snapshot = excluded.review_snapshot,
+                reviewed_at = excluded.reviewed_at,
+                updated_at = excluded.updated_at`,
+        params: [root, to, row.last_seen_hash, row.edited_by_user, row.edited_by_ai, row.review_snapshot, row.reviewed_at, now],
+      },
+      { sql: 'DELETE FROM wiki_page_state WHERE root = ? AND rel = ?', params: [root, row.rel] },
+    );
+  }
+  await ports.executeBatch(statements);
 }
 
 /**

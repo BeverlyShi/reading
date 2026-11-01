@@ -12,16 +12,18 @@
  * 链接是否指向旧主题，按索引同一套名字解析（同目录优先、跨目录按类型顺序），不是简单比字符串。
  * 每页写盘都记人工编辑，免得对账把这批改动当成 AI 写的。根目录的 `待办.md`、`主题介绍.md` 不在索引里，单独改一遍。
  *
- * 固定列表（renameRel）与刷新树 / 索引留给调用方。
+ * 按 rel 记的状态（固定、标签布局、最近、地图坐标、编辑者标位…）收尾时统一经 relocate.rekeyRelState 改键；
+ * 刷新树 / 索引留给调用方。
  */
 
 import type { JSONContent } from '@tiptap/react';
 import { WIKI_LINK_INNER } from '@reading/core/wikiMarkup';
-import { topicTabsStorageKey } from '@/components/wiki/pageTabsStorage';
 import { parseNativeTopic, serializeNativeTopic } from '@/services/wiki/nativeTopic';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
+import { rekeyRelState } from '@/services/wiki/relocate';
 import { buildNameIndex, resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
 import type { LegacyAwarePageType, WikiIndex } from '@/services/wiki/wikiIndex';
+import { fileBaseOfRel, pageTitleOfRel } from '@/services/wiki/wikiLayout';
 import { createFile, deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
 import { TODO_FILE_REL } from '@/services/todos/todoFile';
 import { useTodoStore } from '@/stores/todoStore';
@@ -32,9 +34,8 @@ import i18n from '@/i18n';
 
 const FENCE = /^[ \t]*(`{3,}|~{3,})/;
 
-function titleOf(rel: string): string {
-  return (rel.split('/').pop() ?? '').replace(/\.md$/i, '');
-}
+/** 页面标题（新布局的主题页是文件夹名，见 wikiLayout.pageTitleOfRel） */
+const titleOf = pageTitleOfRel;
 
 /** 换掉链接目标那一段，保留写法：带目录的换成新 rel（原来带 .md 才带），只写标题的换成新标题 */
 export function rewriteLinkTarget(target: string, newRel: string): string {
@@ -102,7 +103,8 @@ export function rewriteMarkdownHref(href: string, matches: (target: string) => b
   if (!matches(safeDecode(path.trim()))) return null;
   const slash = path.lastIndexOf('/');
   const file = path.slice(slash + 1);
-  const title = titleOf(newRel);
+  // 地址写的是文件，换的是文件名（新布局主题页的文件名是「主题」，不是标题）
+  const title = fileBaseOfRel(newRel);
   let nextName = title;
   if (safeDecode(file) !== file) {
     nextName = /[^\x00-\x7F]/.test(file) ? title.replace(/ /g, '%20') : encodeURIComponent(title);
@@ -326,8 +328,10 @@ export function rewriteTopicLinksInText(
   fromType: LegacyAwarePageType,
   oldRel: string,
   newRel: string,
+  fromRel?: string,
 ): string {
-  const matches = (inner: string) => resolveName(names, inner, fromType)?.rel === oldRel;
+  // fromRel = 这一页自己：链接按「本主题优先」解析，与索引同一口径（老布局下没有区别）
+  const matches = (inner: string) => resolveName(names, inner, fromType, fromRel)?.rel === oldRel;
   const native = parseNativeTopic(text);
   if (native) {
     const doc = rewriteNativeExcerpts(rewriteNativeLinks(native.doc, matches, newRel, oldRel), matches, newRel);
@@ -336,18 +340,6 @@ export function rewriteTopicLinksInText(
   }
   const linked = rewriteMarkdownLinks(rewriteFrontmatterRefs(text, matches, newRel), matches, newRel, oldRel);
   return rewriteMarkdownExcerpts(linked, matches, newRel);
-}
-
-/** 标签布局按主题 rel 记在 localStorage：跟着搬到新 rel 下 */
-function moveTopicTabs(oldRel: string, newRel: string) {
-  try {
-    const raw = localStorage.getItem(topicTabsStorageKey(oldRel));
-    if (raw === null) return;
-    localStorage.setItem(topicTabsStorageKey(newRel), raw);
-    localStorage.removeItem(topicTabsStorageKey(oldRel));
-  } catch {
-    // 读写不了就算了：标签布局丢了只是回到默认
-  }
 }
 
 /**
@@ -380,7 +372,7 @@ export async function renameTopic(root: string, index: WikiIndex, oldRel: string
     if (!from || rel === oldRel) continue;
     try {
       const text = await readFile(root, rel);
-      const next = rewriteTopicLinksInText(text, names, from.type, oldRel, newRel);
+      const next = rewriteTopicLinksInText(text, names, from.type, oldRel, newRel, rel);
       if (next === text) continue;
       await writeFile(root, rel, next);
       await markUserEdit(root, rel, next).catch(() => { /* 归属记不上不影响改写 */ });
@@ -403,6 +395,7 @@ export async function renameTopic(root: string, index: WikiIndex, oldRel: string
     console.warn('[renameTopic] failed to rewrite topic intro links, skipped:', TOPIC_INTRO_REL, e);
   }
 
-  moveTopicTabs(oldRel, newRel);
+  // 按 rel 记的状态跟到新 rel（标签布局、固定、最近、地图、编辑者标位）；开着的界面由调用方自己跳到新页
+  await rekeyRelState(root, [{ from: oldRel, to: newRel }], { notifyOpenViews: false });
   return newRel;
 }

@@ -72,6 +72,7 @@ import {
 } from '@reading/core/tools';
 import { isTauri } from './env';
 import type { QuestionStatus } from './wiki/frontmatter';
+import { pageTitleOfRel } from './wiki/wikiLayout';
 
 export { McpToolError };
 export type { McpToolReply } from '@reading/core/tools';
@@ -165,8 +166,8 @@ async function wikiIndexNow() {
   return useWikiIndexStore.getState().index;
 }
 
-/** 页面 rel → 标题（文件名去扩展名） */
-const pageTitleOf = (rel: string) => (rel.split('/').pop() ?? '').replace(/\.md$/i, '');
+/** 页面 rel → 标题（文件名去扩展名；新布局的主题页是文件夹名） */
+const pageTitleOf = pageTitleOfRel;
 
 /** 建页要避开的名字：索引里的页面 + 文件树上的文件（外部刚建、还没进索引的那些） */
 async function takenPageNames(): Promise<{ titles: string[]; rels: string[] }> {
@@ -436,7 +437,7 @@ export const productionMcpToolDeps: McpToolDeps = {
         /* 旧分组表改不动不影响主题本身（身份在文件上） */
       });
     }
-    (await import('../stores/topicPinsStore')).useTopicPinsStore.getState().renameRel(root, topic.rel, rel);
+    // 固定列表等按 rel 记的状态由 renameTopic 收尾时统一改键（relocate.rekeyRelState）
     await refreshWiki();
     return { rel, backlinks };
   },

@@ -107,3 +107,76 @@ export function saveKnowledgeGroups(root: string, groups: KnowledgeGroups, liveI
   writes = next.catch(() => {});
   return next;
 }
+
+/**
+ * 节点 id 改写（relocate 用）：页面节点 `page:<rel>` 的 rel 按 map 换。map 返回新 rel = 换，null = 不动，
+ * false = 这一页没了（坐标 / 分组整条丢掉）。原文节点 `book:<id>` 不受影响。
+ */
+export type KnowledgeRelMap = (rel: string) => string | null | false;
+
+const PAGE_ID_PREFIX = 'page:';
+
+function remapNodeId(id: string, map: KnowledgeRelMap): string | null | false {
+  if (!id.startsWith(PAGE_ID_PREFIX)) return null;
+  const to = map(id.slice(PAGE_ID_PREFIX.length));
+  return typeof to === 'string' ? `${PAGE_ID_PREFIX}${to}` : to;
+}
+
+/** 分组值 `member:<主题节点 id>` / `near:<主题节点 id>` 里的主题跟着换；主题没了就留原值（下次布局自然判成过期） */
+function remapGroupValue(group: string, map: KnowledgeRelMap): string {
+  const at = group.indexOf(':');
+  if (at === -1) return group;
+  const to = remapNodeId(group.slice(at + 1), map);
+  return typeof to === 'string' ? `${group.slice(0, at + 1)}${to}` : group;
+}
+
+function remapRecord<V>(record: Record<string, V>, map: KnowledgeRelMap, value: (v: V) => V): Record<string, V> | null {
+  let changed = false;
+  const out: Record<string, V> = {};
+  for (const [id, v] of Object.entries(record)) {
+    const to = remapNodeId(id, map);
+    if (to === false) { changed = true; continue; }
+    const key = to ?? id;
+    const nextValue = value(v);
+    if (key !== id || nextValue !== v) changed = true;
+    // 新 id 上已经有（挪到的位置本来就有坐标）：留着它，不拿旧坐标盖
+    if (key !== id && key in record) continue;
+    out[key] = nextValue;
+  }
+  return changed ? out : null;
+}
+
+/** 一个根的坐标表按节点 id 改写；没变化原样返回 */
+export function remapKnowledgeLayouts(store: LayoutStore, root: string, map: KnowledgeRelMap): LayoutStore {
+  const positions = store[root];
+  if (!positions) return store;
+  const next = remapRecord(positions, map, point => point);
+  return next ? { ...store, [root]: next } : store;
+}
+
+/** 一个根的分组表按节点 id 改写（键与值里的主题都换）；没变化原样返回 */
+export function remapKnowledgeGroups(store: GroupStore, root: string, map: KnowledgeRelMap): GroupStore {
+  const groups = store[root];
+  if (!groups) return store;
+  const next = remapRecord(groups, map, group => remapGroupValue(group, map));
+  return next ? { ...store, [root]: next } : store;
+}
+
+/** 页面挪了 / 删了：地图坐标与分组两行一起改，排在同一条串行写链上 */
+export function remapKnowledgeMapIds(root: string, map: KnowledgeRelMap): Promise<void> {
+  const next = writes.then(async () => {
+    const db = await getDb();
+    const save = (key: string, value: unknown) => db.execute(
+      'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+      [key, JSON.stringify(value)],
+    );
+    const layouts = await readStore();
+    const nextLayouts = remapKnowledgeLayouts(layouts, root, map);
+    if (nextLayouts !== layouts) await save(KEY, nextLayouts);
+    const groups = await readGroupStore();
+    const nextGroups = remapKnowledgeGroups(groups, root, map);
+    if (nextGroups !== groups) await save(GROUPS_KEY, nextGroups);
+  });
+  writes = next.catch(() => {});
+  return next;
+}

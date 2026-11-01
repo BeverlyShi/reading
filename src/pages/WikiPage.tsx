@@ -28,6 +28,7 @@ import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import { pageTypeOf } from '@/services/wiki/wikiIndex';
+import { pageTitleOfRel } from '@/services/wiki/wikiLayout';
 import { setPageTopic, type QuestionStatus } from '@/services/wiki/frontmatter';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import { moveTopicMaterials } from '@/services/wiki/topicMaterials';
@@ -78,7 +79,7 @@ function EditorSlot({ onOpenPage, ...rest }: ComponentProps<typeof WikiEditor>) 
 }
 
 /** rel → 文件名（去目录与 .md） */
-const fileTitleOf = (rel: string) => (rel.split('/').pop() ?? rel).replace(/\.md$/, '');
+const fileTitleOf = pageTitleOfRel;
 
 export interface WikiPageNavigation {
   flush: () => Promise<boolean>;
@@ -652,8 +653,8 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     if (index.byType.question.some(item => item.rel !== rel && item.title === title)) return t('topic.topicNameTaken', { title });
     if (!await flush()) return t('topic.saveFailedBeforeRename');
     try {
+      // 固定列表等按 rel 记的状态由 renameTopic 收尾时统一改键（relocate.rekeyRelState）
       const next = await renameTopic(root, index, rel, title);
-      useTopicPinsStore.getState().renameRel(root, rel, next);
       await refreshAll();
       if (!mounted.current) return null;
       toast.success(t('topic.renamed', { title: truncateTitle(title, 14) }));

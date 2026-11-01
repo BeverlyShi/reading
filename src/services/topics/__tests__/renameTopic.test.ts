@@ -23,7 +23,11 @@ vi.mock('@/services/wiki/wikiService', () => ({
   }),
   deleteFile: vi.fn(async (_root: string, rel: string) => { fs.files.delete(rel); }),
 }));
-vi.mock('@/services/wiki/pageAttribution', () => ({ markUserEdit: fs.markUserEdit }));
+// 收尾改键（relocate.rekeyRelState）要用到其余导出：非桌面环境下它们读空写空
+vi.mock('@/services/wiki/pageAttribution', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/services/wiki/pageAttribution')>()),
+  markUserEdit: fs.markUserEdit,
+}));
 
 const index = () => buildWikiIndex({
   listTree: async () => [...fs.files.keys()].map(relPath => ({ relPath, name: relPath.split('/').pop()!, isDir: false, mtimeMs: 1 })),

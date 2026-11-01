@@ -8,11 +8,13 @@
  * 起名规则（planOutputRename，纯函数）按顺序：清洗 → 没变 → 清空取「未命名总结」（本来就是自动起的名字则不动）→ 只改大小写 → 保留名 → 查重。
  * 只改大小写一律不支持：macOS 默认不分大小写，`稿.md` 与 `稿.MD` 是同一个文件，「先建后删」有删掉原文件的可能。
  *
- * 作废欠着的保存、标签换 rel（renameRel）、刷新树与索引留给调用方。
+ * 按 rel 记的状态（存下的标签布局、最近、地图坐标、编辑者标位）收尾时经 relocate.rekeyRelState 改键；
+ * 作废欠着的保存、开着的标签换 rel（workspace.renameRel）、刷新树与索引留给调用方。
  */
 
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { buildNameIndex } from '@/services/wiki/pageView';
+import { rekeyRelState } from '@/services/wiki/relocate';
 import { OUTPUT_DIR, type WikiIndex } from '@/services/wiki/wikiIndex';
 import { createFile, deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
 import { cleanPageTitle, isReservedPageName, treeFileTitles } from './createKnowledge';
@@ -105,5 +107,6 @@ export async function renameOutput(root: string, index: WikiIndex, oldRel: strin
   }
 
   await deleteFile(root, oldRel);
+  await rekeyRelState(root, [{ from: oldRel, to: newRel }], { notifyOpenViews: false });
   return newRel;
 }

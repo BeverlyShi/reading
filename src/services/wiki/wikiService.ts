@@ -174,3 +174,35 @@ export async function deleteFile(root: string, rel: string): Promise<void> {
   const { invoke } = await import('@/platform');
   await invoke('wiki_delete_file', { root, rel });
 }
+
+// ── 主题即文件夹：挪动、复制进来、.gitignore ─────────────────────────────────
+
+/** 挪动用的 rel 形状：同 validateWikiRel，但不限 .md（文件夹、PDF 也能挪） */
+function validMoveRel(rel: string): boolean {
+  if (!rel || rel.trim() === '' || rel.startsWith('/') || rel.startsWith('\\') || /^[A-Za-z]:/.test(rel)) return false;
+  return rel.split('/').every(s => s !== '' && s !== '.' && s !== '..' && !s.includes('\\'));
+}
+
+/**
+ * 把 wiki 里的文件或文件夹挪到另一个 rel（主进程同盘 rename）：目标父目录不存在就建，目标已存在报错不覆盖。
+ * 不提交 git、不改任何按 rel 记的状态——别直接调它，走 relocate（见 relocate.ts）。
+ */
+export async function moveEntry(root: string, from: string, to: string): Promise<void> {
+  if (!validMoveRel(from) || !validMoveRel(to)) throw new Error(i18n.t('editor:wikiService.invalidPath'));
+  const { invoke } = await import('@/platform');
+  await invoke('wiki_move', { root, from, to });
+}
+
+/** 幂等写 / 补 wiki 根的 .gitignore（原文二进制不进 git）；返回这次有没有改动 */
+export async function ensureGitignore(root: string): Promise<boolean> {
+  if (!isTauri()) return false;
+  const { invoke } = await import('@/platform');
+  return await invoke<boolean>('wiki_ensure_gitignore', { root });
+}
+
+/** 把 wiki 外的文件复制进 wiki 的 destRel（同名自动加「 2」「 3」）；返回最终 rel 与内容 sha1 */
+export async function copyIntoWiki(root: string, srcAbsPath: string, destRel: string): Promise<{ rel: string; sha1: string }> {
+  if (!validMoveRel(destRel)) throw new Error(i18n.t('editor:wikiService.invalidPath'));
+  const { invoke } = await import('@/platform');
+  return await invoke<{ rel: string; sha1: string }>('wiki_copy_in', { root, srcAbsPath, destRel });
+}

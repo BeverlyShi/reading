@@ -63,11 +63,7 @@ import { DeleteTopicDialog, MigrateGroupsDialog, NewTopicDialog } from '@/compon
 import { flashElement, truncateTitle } from '@/components/topics/topicVisuals';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
-
-
-function titleOf(rel: string): string {
-  return (rel.split('/').pop() ?? '').replace(/\.md$/i, '');
-}
+import { pageTitleOfRel as titleOf } from '@/services/wiki/wikiLayout';
 
 const ZONE_HEAD = 'mb-3.5 flex min-h-9 items-center gap-2';
 
@@ -391,8 +387,8 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
     const invalid = validateRename(page, title);
     if (invalid) return invalid;
     try {
+      // 固定列表等按 rel 记的状态由 renameTopic 收尾时统一改键（relocate.rekeyRelState）
       const next = await renameTopic(root, index, page.rel, title);
-      useTopicPinsStore.getState().renameRel(root, page.rel, next);
       setSelected(prev => (prev.includes(page.rel) ? prev.map(rel => (rel === page.rel ? next : rel)) : prev));
       await refreshAll();
       setEditingRel(null);
