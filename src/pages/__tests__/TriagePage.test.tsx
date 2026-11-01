@@ -9,6 +9,7 @@ import { buildWikiIndex, type WikiIndex } from '@/services/wiki/wikiIndex';
 import { parsePage } from '@/services/wiki/frontmatter';
 import type { Book } from '@/types/book';
 import { TriagePage } from '../TriagePage';
+import { __resetWikiLayoutV2Cache, setWikiLayoutV2Cached } from '@/services/wiki/wikiLayoutFlag';
 
 const state = vi.hoisted(() => ({
   root: '/wiki',
@@ -98,6 +99,30 @@ const rowIds = () => [...document.querySelectorAll<HTMLElement>('[data-material-
 const row = (id: string) => document.querySelector<HTMLElement>(`[data-material-row="${id}"]`)!;
 const bookIdsOf = (rel: string) => parsePage(state.files.get(rel)!).meta.bookIds;
 const assign = (title: string) => screen.getByRole('button', { name: `把「${title}」放进主题` });
+
+describe('主题即文件夹布局', () => {
+  it('归属按原文所在文件夹：主题文件夹里的不列，待整理里的列；原文文件不见了（rel_path 为空）的标出来', async () => {
+    setWikiLayoutV2Cached('/wiki', true);
+    try {
+      state.books = [
+        book('a', '甲文章', 'article', day(1)),
+        book('b', '乙书', 'epub', day(2), { relPath: '研究一/乙书.epub' }),
+        book('d', '丁播客', 'transcript', day(4), { relPath: '待整理/丁播客.md' }),
+      ];
+      state.files = new Map([['研究一/主题.md', head('部分回答')]]);
+      state.index = await buildWikiIndex({
+        listTree: async () => [...state.files.keys()].map(relPath => ({ relPath, name: relPath.split('/').pop()!, isDir: false, mtimeMs: 1 })),
+        readFile: async rel => state.files.get(rel)!,
+      }, { bookLocations: new Map([['b', '研究一/乙书.epub'], ['d', '待整理/丁播客.md']]) });
+      renderPage();
+      expect(rowIds()).toEqual(['d', 'a']);
+      expect(within(row('a')).getByText('文件不见了')).toBeInTheDocument();
+      expect(within(row('d')).queryByText('文件不见了')).not.toBeInTheDocument();
+    } finally {
+      __resetWikiLayoutV2Cache();
+    }
+  });
+});
 
 describe('列表', () => {
   it('只列还没放进主题的资料，新→旧；正文里引用不算放进主题', () => {

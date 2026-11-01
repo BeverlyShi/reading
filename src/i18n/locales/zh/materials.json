@@ -87,6 +87,8 @@
     "topicCell": "所在主题：{{title}}，点击更换",
     "pickerPlaceholder": "搜索主题，或输入新主题回车",
     "delete": "删除",
+    "fileMissing": "文件不见了",
+    "fileMissingHint": "这份资料在文件夹里的文件找不到了（可能在访达里被删掉或挪走），书还留在库里",
     "backToTopics": "返回主题"
   },
   "move": {
