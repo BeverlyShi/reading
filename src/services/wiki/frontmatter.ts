@@ -33,6 +33,13 @@ export interface WikiMeta {
   bookId: string | null;
   /** 仅学习主题页有意义：直接关联的原书 id，可跨主题复用 */
   bookIds: string[];
+  /**
+   * 页头 `type:`（主题即文件夹的新布局才用）：主题文件夹里的页面类型不再由目录决定，概念与实体
+   * 写 `concept` / `entity`，摘录写 `excerpt`，app 生成的原文快照写 `source`。老布局不写它。
+   * 页头没写就没有这个键（不写成 null），老页解析结果与以前逐字段一致。回写是定点改行，
+   * 不重新序列化页头，所以别的字段改动不会丢掉它。
+   */
+  type?: string;
 }
 
 export interface ParsedPage {
@@ -227,6 +234,9 @@ export function toWikiMeta(data: Record<string, YamlValue>): { meta: WikiMeta; w
   meta.mergedFrom = asList(data.merged_from, 'merged_from', warnings);
   meta.bookId = asScalar(data.book_id, 'book_id', warnings);
   meta.bookIds = [...new Set(asStrictList(data.book_ids, 'book_ids', warnings))];
+
+  const type = asScalar(data.type, 'type', warnings);
+  if (type) meta.type = type;
 
   meta.topic = asScalar(data.topic, 'topic', warnings)
     ?? legacyRelationsOf(data).parent[0]

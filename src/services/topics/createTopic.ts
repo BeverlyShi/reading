@@ -12,6 +12,7 @@ import { serializeNativeTopic, type NativeTopicDocument } from '@/services/wiki/
 import { migrateTopicMarkdown } from '@/services/wiki/topicDocument';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { createFile, seedWiki } from '@/services/wiki/wikiService';
+import { topicRelForRoot } from '@/services/wiki/wikiLayoutFlag';
 import { addTopicIntro } from './topicIntro';
 import i18n from '@/i18n';
 
@@ -29,8 +30,12 @@ export function isValidTopicTitle(title: string): boolean {
   return title.trim() !== '' && !ILLEGAL_TITLE_CHARS.test(title) && !title.startsWith('.');
 }
 
-export function topicRelOf(title: string): string {
-  return `${QUESTIONS_DIR}/${title}.md`;
+/**
+ * 新主题落在哪：按这个 wiki 根有没有迁到「主题即文件夹」决定（见 wikiLayoutFlag.topicRelForRoot）。
+ * 迁移之前一律是老布局 `questions/<题>.md`。
+ */
+export function newTopicRel(root: string, title: string): string {
+  return topicRelForRoot(root, title);
 }
 
 /** 新学习主题页的初始正文：frontmatter 口径见 wiki 根的 CLAUDE.md */
@@ -75,7 +80,7 @@ export async function createTopicFile(
   opts?: { seed?: boolean; intro?: string },
 ): Promise<string> {
   if (!isValidTopicTitle(title)) throw new Error(titleRuleMessage());
-  const rel = topicRelOf(title);
+  const rel = newTopicRel(root, title);
   const content = topicFileContent(status, bookIds);
   if (opts?.seed !== false) await seedWiki(root);
   await createFile(root, rel, content);

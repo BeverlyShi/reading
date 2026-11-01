@@ -24,7 +24,7 @@ export function collectBookKnowledge(index: WikiIndex, bookId: string) {
       ...(index.backlinks.get(summary.rel) ?? []),
     ];
     for (const target of targets) {
-      const page = index.byRel.get(target) ?? resolveName(names, target, summary.type);
+      const page = index.byRel.get(target) ?? resolveName(names, target, summary.type, summary.rel);
       if (page?.type === 'concept' || page?.type === 'entity') knowledge.set(page.rel, page);
     }
   }

@@ -14,11 +14,14 @@ import {
   buildWikiIndex,
   createWikiIndexPorts,
   emptyWikiIndex,
+  indexLayoutContext,
   linkSignature,
   pageLinkSignature,
+  rebindBookLocations,
   updateWikiIndexPage,
   type WikiIndex,
 } from '@/services/wiki/wikiIndex';
+import { getBookLocations, onBookLocationsChanged } from '@/services/bookLocationService';
 import { useWikiStore } from './wikiStore';
 
 /**
@@ -31,6 +34,9 @@ import { useWikiStore } from './wikiStore';
  * 重建这一趟顺手把编辑者归属对账了（批 2d）：正文本来就要全读一遍，对账只是多比一次指纹。
  * 对账落库，所以不挡在索引展示前面——索引先上屏，归属算完再补上头像。
  * 审查三态（批 4b）吃同一份正文：读一次审查行就能把整库的三态算出来，与对账并行，同样不挡索引。
+ *
+ * 主题即文件夹（批 1）：建索引时顺带从书库取原文位置（books.rel_path），新布局主题页的原文由它推出。
+ * 书库里的位置变了（导入 / 删除 / 挪动，见 bookLocationService 的广播）不重读盘，换一份位置重新装配即可。
  */
 interface WikiIndexStore {
   index: WikiIndex;
@@ -70,6 +76,8 @@ let pendingRoot: string | null = null;
 let built = false;
 /** 正在全量重建的是哪个根：页面挂载时据此判断「这个根已经在建了」，不重复开一趟 */
 let buildingRoot: string | null = null;
+/** 全量重建途中书库位置又变了：那一趟读的位置可能已经过期，建完再换一次 */
+let locationsStale = false;
 
 /**
  * 仅测试用：模块级的窗口状态跨用例会残留，测试拿它回到干净起点。
@@ -81,7 +89,23 @@ export function __resetWikiIndexScheduling() {
   pendingRoot = null;
   built = false;
   buildingRoot = null;
+  locationsStale = false;
 }
+
+/** 书库的原文位置变了：有底就换一份位置重新装配（不读盘）；正在全量重建就等它建完再换 */
+async function rebindLocations(): Promise<void> {
+  const store = useWikiIndexStore.getState();
+  if (!built || !store.indexedRoot) return;
+  if (store.loading) { locationsStale = true; return; }
+  const seq = buildSeq;
+  const locations = await getBookLocations().catch(() => null);
+  const now = useWikiIndexStore.getState();
+  if (!locations || seq !== buildSeq || now.loading || now.indexedRoot !== useWikiStore.getState().root) return;
+  const next = rebindBookLocations(now.index, locations);
+  if (next !== now.index) useWikiIndexStore.setState({ index: next, warnings: next.warnings });
+}
+
+onBookLocationsChanged(() => { void rebindLocations(); });
 
 /** 攒活时记下根，根一换就把旧账丢掉重来 */
 function notePendingRoot(root: string | null) {
@@ -175,7 +199,7 @@ export const useWikiIndexStore = create<WikiIndexStore>(set => ({
     if (!built || store.loading || !store.indexedRoot || store.indexedRoot !== useWikiStore.getState().root) return;
     const page = store.index.byRel.get(rel);
     // 拿索引里这一页现有的同类字段当基准：上一笔草稿并进去过就是它，被全量重建盖回磁盘版也跟着回来
-    if (page && pageLinkSignature(page) === linkSignature(rel, text)) return;
+    if (page && pageLinkSignature(page) === linkSignature(rel, text, indexLayoutContext(store.index))) return;
     const next = updateWikiIndexPage(store.index, rel, text, page?.mtimeMs ?? null);
     if (next === store.index) return;
     set({ index: next, warnings: next.warnings });
@@ -208,9 +232,12 @@ export const useWikiIndexStore = create<WikiIndexStore>(set => ({
     }
     set({ loading: true, error: null });
     buildingRoot = root;
+    locationsStale = false;
     // 建索引读到的正文顺手留一份给归属对账，不为此再读一遍盘
     const ports = createWikiIndexPorts(root);
     const texts = new Map<string, string>();
+    // 原文位置读不到就当没有（老布局本来就用不上）：新布局主题页暂时显示没有原文，下一次位置变化或重建再补上
+    const bookLocations = await getBookLocations().catch(() => new Map<string, string>());
     const index = await buildWikiIndex({
       listTree: ports.listTree,
       readFile: async rel => {
@@ -218,12 +245,13 @@ export const useWikiIndexStore = create<WikiIndexStore>(set => ({
         texts.set(rel, text);
         return text;
       },
-    }).catch(() => null);
+    }, { bookLocations }).catch(() => null);
     if (seq !== buildSeq || root !== useWikiStore.getState().root) return;
     buildingRoot = null;
     if (!index) { set({ loading: false, error: i18n.t('map:index.readFailed') }); return; }
     set({ index, indexedRoot: root, warnings: index.warnings, loading: false, error: null });
     built = true; // 有底了，之后的单页保存可以走增量
+    if (locationsStale) { locationsStale = false; void rebindLocations(); }
 
     // 归属对账落库，不挡索引上屏；迟到的结果同样按序号丢弃
     const pages = [...texts].map(([rel, content]) => ({ rel, content }));

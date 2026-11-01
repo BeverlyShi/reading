@@ -7,6 +7,7 @@
 
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import type { WikiIndex } from '@/services/wiki/wikiIndex';
+import { pageTitleOfRel } from '@/services/wiki/wikiLayout';
 import { createFile, deleteFile, readFile } from '@/services/wiki/wikiService';
 import { exclusiveTopicOutputs } from './topicStats';
 import { dropTopicIntros, restoreTopicIntros, type RemovedIntro } from './topicIntro';
@@ -30,7 +31,7 @@ export async function deleteTopicFiles(
     backups = null;
   }
   for (const rel of rels) await deleteFile(root, rel);
-  const title = (topicRel.split('/').pop() ?? '').replace(/\.md$/i, '');
+  const title = pageTitleOfRel(topicRel);
   const intros = await dropTopicIntros(root, [title]).catch(e => {
     console.warn('[deleteTopic] failed to remove topic intro line, skipped:', title, e);
     return [];

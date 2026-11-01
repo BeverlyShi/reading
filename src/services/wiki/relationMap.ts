@@ -73,7 +73,7 @@ export function buildRelationMap(
   for (const page of index.byRel.values()) {
     const source = `page:${page.rel}`;
     if (page.topic && (page.type === 'output' || page.type === 'concept' || page.type === 'entity')) {
-      const topic = resolveName(names, page.topic, page.type);
+      const topic = resolveName(names, page.topic, page.type, page.rel);
       if (topic?.type === 'question') addRelation(`page:${topic.rel}`, source, 'includes');
     }
     for (const rel of new Set(page.outLinks)) {

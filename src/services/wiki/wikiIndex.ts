@@ -13,6 +13,9 @@
  * 一样进关系图，只是不走审查，重名裁决也排在骨架页之后。IO 走注入的 ports，
  * 测试直接喂内存数据（参照 packages/core 的 retrieval ports 风格）。
  *
+ * 主题即文件夹（批 1）：新布局下页面类型按位置 + 页头 `type:` 判断（见 pageTypeOf），老目录规则原样保留，
+ * 两种布局在同一份索引里并存。主题文件夹集合来自列树，原文归属（主题页的 bookIds）来自书库的 rel_path。
+ *
  * 遗留：`sources/` 是已退役的内容总结。界面用的索引（buildWikiIndex / updateWikiIndexPage）不收它；
  * 只有迁移（migrateSourcePages）经 withLegacySourcePages 把盘上还没迁走的旧页并进来，
  * 好按同一套名字解析算出谁链着它们，迁完改写引用。
@@ -20,6 +23,9 @@
 
 import { stripBlockId } from './blockIds';
 import { parsePage, type QuestionStatus } from './frontmatter';
+import {
+  fileBaseOfRel, INBOX_DIR, isFolderTopicRel, KNOWLEDGE_SUBDIR, pageTitleOfRel, topicDirOf, topicDirsOfTree,
+} from './wikiLayout';
 import { extractLinks, normalizeLinkRel, normalizeLinkTarget } from './links';
 import { listTree, readFile, type WikiEntry } from './wikiService';
 import { bookIdFromTarget, collectReferenceBooks } from './bookReference';
@@ -103,6 +109,12 @@ export interface WikiPage<T extends LegacyAwarePageType = WikiPageType> {
 
 export interface WikiIndex<T extends LegacyAwarePageType = WikiPageType> {
   byRel: Map<string, WikiPage<T>>;
+  /** 新布局的主题文件夹（根下一级、直接含 `主题.md` 的目录）；老布局下是空集。装配时由主题页推出 */
+  topicDirs?: ReadonlySet<string>;
+  /** 新布局里页头 `type: source` 的原文快照：不是 wiki 页面、不进上面任何一张表，只记 rel → 页头 book_id */
+  sourceSnapshots?: Map<string, string | null>;
+  /** 建索引时用的原文位置（书 id → rel_path）；单页增量沿用它，新布局主题页的 bookIds 由它推出 */
+  bookLocations?: ReadonlyMap<string, string>;
   byType: Record<T, WikiPage<T>[]>;
   /** rel → 正文链到它的页面 rel[]（由 outLinks 反推；页头的 topic 是归属，不算链接） */
   backlinks: Map<string, string[]>;
@@ -156,13 +168,83 @@ function legacyAwareTypeOf(rel: string): LegacyAwarePageType | null {
   return DIR_TYPES.find(([d]) => d === dir)?.[1] ?? null;
 }
 
+/** 老布局按目录定类型的根目录 */
+const LEGACY_ROOT_DIRS = new Set(DIR_TYPES.map(([dir]) => dir));
+
+/** 新布局摘录页的文件名后缀：`<原文名> 摘录.md` */
+// i18n-exception: wiki 里的文件名（落盘数据）
+export const EXCERPT_FILE_SUFFIX = ' 摘录';
+
+/** 新布局里判类型要用的页头字段 */
+export interface PageTypeMeta {
+  type?: string | null;
+  bookId?: string | null;
+}
+
+/** 建索引时的布局上下文：哪些根下文件夹是主题（来自列树） */
+export interface PageLayoutContext {
+  topicDirs: ReadonlySet<string>;
+}
+
+/** 一个 rel 按位置落在哪一类槽里；null = 不进索引 */
+type Slot =
+  | { kind: 'legacy'; type: LegacyAwarePageType }
+  | { kind: 'topic' }
+  /** 主题文件夹（topicDir）或 `待整理/`（topicDir 为 null）里的 .md，类型要看页头 */
+  | { kind: 'folder'; topicDir: string | null; knowledge: boolean };
+
+function slotOf(rel: string, topicDirs?: ReadonlySet<string>): Slot | null {
+  if (!rel.toLowerCase().endsWith('.md')) return null;
+  const segs = rel.split('/');
+  if (segs.length < 2 || IGNORED_NAMES.includes(segs[segs.length - 1])) return null;
+  if (LEGACY_ROOT_DIRS.has(segs[0])) {
+    const type = legacyAwareTypeOf(rel);
+    return type ? { kind: 'legacy', type } : null;
+  }
+  if (isFolderTopicRel(rel)) return { kind: 'topic' };
+  if (segs[0] === INBOX_DIR) return { kind: 'folder', topicDir: null, knowledge: false };
+  const dir = topicDirs ? topicDirOf(rel, topicDirs) : null;
+  if (!dir) return null;
+  return { kind: 'folder', topicDir: dir, knowledge: segs.length >= 3 && segs[1] === KNOWLEDGE_SUBDIR };
+}
+
 /**
- * 五目录之内的 .md 才进索引；固定页与目录外的一切（含遗留的 `sources/`）忽略。
- * 骨架目录连子目录一起认，`输出/` 只认直接挂着的文件（与 isOutputRel 同一口径）。
+ * 主题文件夹 / 待整理里的 .md 是什么（方案第五节第 3 条）：原文快照（页头 `type: source`）不是页面，返回 null；
+ * `概念与实体/` 下看页头 type，缺省概念；页头 `type: excerpt`、或有 book_id 且文件名以「 摘录」结尾的是摘录；其余是总结。
  */
-export function pageTypeOf(rel: string): WikiPageType | null {
-  const type = legacyAwareTypeOf(rel);
-  return type === 'source' ? null : type;
+function folderTypeOf(rel: string, slot: Extract<Slot, { kind: 'folder' }>, meta: PageTypeMeta): WikiPageType | null {
+  const type = meta.type?.trim().toLowerCase();
+  if (type === 'source') return null;
+  if (slot.knowledge) return type === 'entity' ? 'entity' : 'concept';
+  if (type === 'excerpt' || (meta.bookId && fileBaseOfRel(rel).endsWith(EXCERPT_FILE_SUFFIX))) return 'excerpt';
+  return 'output';
+}
+
+/**
+ * 一个 rel 是什么页面；null = 不进索引。两套规则并存：
+ *   · 老目录（questions / excerpts / concepts / entities / 输出）按目录定，规则不变：骨架目录连子目录一起认，
+ *     `输出/` 只认直接挂着的文件（与 isOutputRel 同一口径）；遗留的 `sources/`、固定页与目录外的一切忽略；
+ *   · 新布局：`<主题>/主题.md` 是主题（只看 rel 就能定）；主题文件夹（ctx.topicDirs）与 `待整理/` 里的 .md
+ *     要看页头（ctx.meta），见 folderTypeOf。
+ * ctx 是可选的：不给时老目录与主题页照常判，新布局的其余页面判不出来、返回 null——要它们的类型请查索引
+ * （index.byRel.get(rel)?.type）。这样只吃 rel 的老调用方一行不用改。
+ */
+export function pageTypeOf(rel: string, ctx?: { topicDirs?: ReadonlySet<string>; meta?: PageTypeMeta }): WikiPageType | null {
+  const slot = slotOf(rel, ctx?.topicDirs);
+  if (!slot) return null;
+  if (slot.kind === 'legacy') return slot.type === 'source' ? null : slot.type;
+  if (slot.kind === 'topic') return 'question';
+  return ctx?.meta ? folderTypeOf(rel, slot, ctx.meta) : null;
+}
+
+/** 页面文本是不是新布局的原文快照（页头 `type: source`）：它属于原文，不进 wiki 索引 */
+export function isSourceSnapshotText(text: string): boolean {
+  return parsePage(text).meta.type?.trim().toLowerCase() === 'source';
+}
+
+/** 这个 rel 是不是索引里记下的原文快照（批 2 列原文快照用；建索引时才知道，所以要给索引） */
+export function isSourceSnapshotRel(index: Pick<WikiIndex, 'sourceSnapshots'>, rel: string): boolean {
+  return index.sourceSnapshots?.has(rel) ?? false;
 }
 
 /** 遗留：这个文件是不是 `sources/` 下待迁移的旧内容总结 */
@@ -170,9 +252,8 @@ export function isLegacySourceRel(rel: string): boolean {
   return legacyAwareTypeOf(rel) === 'source';
 }
 
-function titleOf(rel: string): string {
-  return (rel.split('/').pop() ?? '').replace(/\.md$/i, '');
-}
+/** 页面标题：新布局的主题页取文件夹名，其余是文件名去 .md（口径集中在 wikiLayout.pageTitleOfRel） */
+const titleOf = pageTitleOfRel;
 
 /**
  * 一页的解析产物：读盘＋解析这一步的全部输出，装配段只吃它。
@@ -180,9 +261,12 @@ function titleOf(rel: string): string {
  */
 type PageSeed =
   | { rel: string; failed: true }
+  /** 新布局的原文快照：占一格只为记进 sourceSnapshots，不成页 */
+  | { rel: string; failed?: false; snapshot: true; bookId: string | null }
   | {
       rel: string;
       failed?: false;
+      snapshot?: false;
       type: LegacyAwarePageType;
       title: string;
       status: QuestionStatus;
@@ -248,21 +332,43 @@ function summaryFromBody(body: string): string {
   return '';
 }
 
-function seedFromText(rel: string, text: string, mtimeMs: number | null): Exclude<PageSeed, { failed: true }> {
+type TextSeed = Exclude<PageSeed, { failed: true }>;
+
+/**
+ * 读到的全文 → seed。调用方保证 rel 在 ctx 下有槽（slotOf 非空）。
+ * 新布局：类型看页头；归属（topic）由路径推出、不读页头；主题页的 bookIds 留空，装配时由原文位置推出。
+ */
+function seedFromText(rel: string, text: string, mtimeMs: number | null, ctx: PageLayoutContext): TextSeed {
   const parsed = parsePage(text);
+  const slot = slotOf(rel, ctx.topicDirs);
+  let type: LegacyAwarePageType;
+  let topic = parsed.meta.topic;
+  let bookIds = parsed.meta.bookIds;
+  if (!slot || slot.kind === 'legacy') {
+    type = slot?.type ?? legacyAwareTypeOf(rel)!;
+  } else if (slot.kind === 'topic') {
+    type = 'question';
+    topic = null;
+    bookIds = [];
+  } else {
+    const folderType = folderTypeOf(rel, slot, parsed.meta);
+    if (!folderType) return { rel, snapshot: true, bookId: parsed.meta.bookId };
+    type = folderType;
+    topic = slot.topicDir;
+  }
   const native = parseNativeTopic(text);
   return {
     rel,
-    type: legacyAwareTypeOf(rel)!,
+    type,
     title: titleOf(rel),
     status: parsed.meta.status,
     createdAt: parsed.meta.createdAt,
     mtimeMs,
     mergedFrom: parsed.meta.mergedFrom,
-    topic: parsed.meta.topic,
+    topic,
     ...(parsed.meta.legacyRelations ? { legacyRelations: true } : {}),
     bookId: parsed.meta.bookId,
-    bookIds: parsed.meta.bookIds,
+    bookIds,
     referenceBooks: native ? collectReferenceBooks(native.doc) : {},
     ...(native?.noResearchNote === true ? { noResearchNote: true } : {}),
     summary: summaryFromBody(parsed.body),
@@ -271,18 +377,24 @@ function seedFromText(rel: string, text: string, mtimeMs: number | null): Exclud
   };
 }
 
-type LinkFields = Pick<WikiPage<LegacyAwarePageType>, 'title' | 'linkNames' | 'topic' | 'bookId'> & { bookIds?: string[] };
+type LinkFields = Pick<WikiPage<LegacyAwarePageType>, 'rel' | 'title' | 'linkNames' | 'topic' | 'bookId'> & { bookIds?: string[]; type?: LegacyAwarePageType | null };
 
 function signatureOf(fields: LinkFields): string {
-  return JSON.stringify([fields.title, fields.linkNames, fields.topic, fields.bookId, fields.bookIds ?? []]);
+  // 新布局主题页的 bookIds 来自原文位置、不来自正文：不进签名，否则草稿与索引永远对不上
+  const bookIds = isFolderTopicRel(fields.rel) ? [] : fields.bookIds ?? [];
+  return JSON.stringify([fields.type ?? null, fields.title, fields.linkNames, fields.topic, fields.bookId, bookIds]);
 }
 
 /**
- * 一页全文的「链接签名」：只含会改变关系图的那几样（正文链接名、页头关系、归属书、标题）。
+ * 一页全文的「链接签名」：只含会改变关系图的那几样（类型、正文链接名、页头关系、归属书、标题）。
  * 编辑中的草稿拿它比对，签名没变就不必为了打字重新装配全库索引。
+ * 新布局的页要知道主题文件夹才判得出类型：不给 ctx 时把这一页自己的第一段当主题文件夹（它在索引里就一定是）。
  */
-export function linkSignature(rel: string, text: string): string {
-  return signatureOf(seedFromText(rel, text, null));
+export function linkSignature(rel: string, text: string, ctx?: PageLayoutContext): string {
+  const own = topicDirOf(rel);
+  const seed = seedFromText(rel, text, null, ctx ?? { topicDirs: new Set(own ? [own] : []) });
+  if (seed.snapshot) return JSON.stringify(['snapshot', seed.bookId]);
+  return signatureOf(seed);
 }
 
 /** 索引里现有那一页的链接签名，与 linkSignature 同一口径 */
@@ -295,8 +407,27 @@ export function pageLinkSignature(page: WikiPage<LegacyAwarePageType>): string {
  * 所以全量与单页增量共用这一段，两条路径的语义不会漂。
  * 界面索引的 seed 里没有遗留页（pageTypeOf 不收），装出来的就只有五类，见 assembleWikiIndex。
  */
-function assembleIndex(seeds: PageSeed[], types: readonly LegacyAwarePageType[]): LegacyAwareWikiIndex {
+function assembleIndex(
+  seeds: PageSeed[],
+  types: readonly LegacyAwarePageType[],
+  bookLocations?: ReadonlyMap<string, string>,
+): LegacyAwareWikiIndex {
   const index = emptyIndexOf(types) as LegacyAwareWikiIndex;
+  const topicDirs = topicDirsOfTree(seeds.map(seed => ({ relPath: seed.rel, isDir: false })));
+  index.topicDirs = topicDirs;
+  index.sourceSnapshots = new Map();
+  if (bookLocations) index.bookLocations = bookLocations;
+
+  /** 新布局主题页的原文：rel_path 落在这个主题文件夹里的书（任意深度），按书 id 排好保证两条路径结果一致 */
+  const booksInTopic = new Map<string, string[]>();
+  for (const [bookId, relPath] of bookLocations ?? []) {
+    const dir = topicDirOf(relPath, topicDirs);
+    if (!dir) continue;
+    const list = booksInTopic.get(dir);
+    if (list) list.push(bookId);
+    else booksInTopic.set(dir, [bookId]);
+  }
+  for (const list of booksInTopic.values()) list.sort();
 
   // 第一遍：落页对象与链接名（链接此时还是名字，全库齐了才能解析成 rel）
   const rawLinks = new Map<string, string[]>();
@@ -305,6 +436,10 @@ function assembleIndex(seeds: PageSeed[], types: readonly LegacyAwarePageType[])
       index.readFailures.push(seed.rel);
       // i18n-exception: 索引诊断信息（warnings），不显示在界面上
       index.warnings.push(`${seed.rel}: 读取失败，已跳过`);
+      continue;
+    }
+    if (seed.snapshot) {
+      index.sourceSnapshots.set(seed.rel, seed.bookId);
       continue;
     }
     const { rel, type } = seed;
@@ -320,7 +455,7 @@ function assembleIndex(seeds: PageSeed[], types: readonly LegacyAwarePageType[])
       topic: seed.topic,
       ...(seed.legacyRelations ? { legacyRelations: true } : {}),
       bookId: seed.bookId,
-      bookIds: seed.bookIds,
+      bookIds: isFolderTopicRel(rel) ? [...(booksInTopic.get(topicDirOf(rel)!) ?? [])] : seed.bookIds,
       referenceBooks: seed.referenceBooks ?? {},
       ...(seed.noResearchNote ? { noResearchNote: true } : {}),
       summary: seed.summary,
@@ -366,8 +501,8 @@ function assembleIndex(seeds: PageSeed[], types: readonly LegacyAwarePageType[])
     }
     const bucket = byName.get(normalizeLinkTarget(name));
     if (!bucket || bucket.length === 0) return null;
-    const hit = bucket.find(p => p.type === from.type) ?? bucket[0];
-    if (bucket.length > 1 && !warnedNames.has(name)) {
+    const hit = pickLinkCandidate(bucket, from.type, from.rel)!;
+    if (bucket.length > 1 && !warnedNames.has(name) && !isCrossTopicOnly(bucket)) {
       warnedNames.add(name);
       // i18n-exception: 索引诊断信息（warnings），不显示在界面上；现有测试断言中文
       index.warnings.push(`「${name}」跨目录重名（${bucket.map(p => p.rel).join(' / ')}），按同目录优先解析`);
@@ -406,8 +541,39 @@ function assembleIndex(seeds: PageSeed[], types: readonly LegacyAwarePageType[])
 }
 
 /** 界面索引：seed 里没有遗留页，五类之外的键不存在 */
-function assembleWikiIndex(seeds: PageSeed[]): WikiIndex {
-  return assembleIndex(seeds, LIVE_TYPES) as WikiIndex;
+function assembleWikiIndex(seeds: PageSeed[], bookLocations?: ReadonlyMap<string, string>): WikiIndex {
+  return assembleIndex(seeds, LIVE_TYPES, bookLocations) as WikiIndex;
+}
+
+/**
+ * 同名候选里挑一个（建索引与视图层解析链接共用）：候选多于一个时，先收窄到与发起链接的页同一主题文件夹的
+ * （新布局，「本主题优先」）；再按原规则——同类型优先，否则取第一个（候选已按类型顺序排好）。
+ * 老布局的页没有主题文件夹，第一步什么都不做，结果与以前一样。
+ */
+export function pickLinkCandidate<P extends { rel: string; type: LegacyAwarePageType }>(
+  bucket: readonly P[],
+  fromType?: LegacyAwarePageType,
+  fromRel?: string,
+): P | null {
+  if (bucket.length === 0) return null;
+  let pool = bucket;
+  const dir = bucket.length > 1 && fromRel ? topicDirOf(fromRel) : null;
+  if (dir) {
+    const local = bucket.filter(p => topicDirOf(p.rel) === dir);
+    if (local.length > 0) pool = local;
+  }
+  return pool.find(p => p.type === fromType) ?? pool[0];
+}
+
+/** 新布局的跨主题重名（候选全在主题文件夹 / 待整理里，且两两不在同一个文件夹）：正常现象，不报警告 */
+function isCrossTopicOnly(bucket: ReadonlyArray<{ rel: string }>): boolean {
+  const scopes = bucket.map(p => topicDirOf(p.rel) ?? (p.rel.startsWith(`${INBOX_DIR}/`) ? INBOX_DIR : null));
+  return scopes.every(scope => scope !== null) && new Set(scopes).size === scopes.length;
+}
+
+/** 索引里的原文快照 → seed，增量重建时原样传下去 */
+function snapshotSeeds(index: Pick<WikiIndex, 'sourceSnapshots'>): PageSeed[] {
+  return [...(index.sourceSnapshots ?? [])].map(([rel, bookId]) => ({ rel, snapshot: true as const, bookId }));
 }
 
 /** 索引里现有一页 → seed（增量重建与并入遗留页时复用上一轮的解析产物） */
@@ -439,19 +605,59 @@ function seedOfPage(page: WikiPage<LegacyAwarePageType>): PageSeed {
 export function withLegacySourcePages(index: WikiIndex, legacy: Array<{ rel: string; text: string }>): LegacyAwareWikiIndex {
   const seeds: PageSeed[] = [...index.byRel.values()].map(seedOfPage);
   for (const failed of index.readFailures) seeds.push({ rel: failed, failed: true });
+  seeds.push(...snapshotSeeds(index));
+  const ctx = layoutOfIndex(index);
   for (const { rel, text } of legacy) {
-    if (isLegacySourceRel(rel) && !index.byRel.has(rel)) seeds.push(seedFromText(rel, text, null));
+    if (isLegacySourceRel(rel) && !index.byRel.has(rel)) seeds.push(seedFromText(rel, text, null, ctx));
   }
-  return assembleIndex(seeds, LEGACY_AWARE_TYPES);
+  return assembleIndex(seeds, LEGACY_AWARE_TYPES, index.bookLocations);
+}
+
+/** 上一轮索引的布局上下文（单页增量用）：主题文件夹集合装配时已经记在索引上 */
+function layoutOfIndex(index: Pick<WikiIndex, 'topicDirs'>): PageLayoutContext {
+  return { topicDirs: index.topicDirs ?? new Set() };
+}
+
+/** 索引的布局上下文，给 linkSignature 之类只吃 rel 的地方用 */
+export function indexLayoutContext(index: Pick<WikiIndex, 'topicDirs'>): PageLayoutContext {
+  return layoutOfIndex(index);
+}
+
+/** 两份原文位置是否一样（同一批书、同一个位置） */
+function sameLocations(a: ReadonlyMap<string, string> | undefined, b: ReadonlyMap<string, string> | undefined): boolean {
+  if ((a?.size ?? 0) !== (b?.size ?? 0)) return false;
+  for (const [id, rel] of a ?? []) if (b?.get(id) !== rel) return false;
+  return true;
+}
+
+/**
+ * 书库的原文位置变了（导入 / 删除 / 挪动）：不重读盘，拿上一轮的解析产物换一份位置再装配一次。
+ * 位置没变原样返回同一个对象。
+ */
+export function rebindBookLocations(prev: WikiIndex, bookLocations: ReadonlyMap<string, string>): WikiIndex {
+  if (sameLocations(prev.bookLocations, bookLocations)) return prev;
+  const seeds: PageSeed[] = [...prev.byRel.values()].map(seedOfPage);
+  for (const failed of prev.readFailures) seeds.push({ rel: failed, failed: true });
+  seeds.push(...snapshotSeeds(prev));
+  return assembleWikiIndex(seeds, bookLocations);
 }
 
 /**
  * 全量重建索引。读失败的单个文件跳过并留 warning，不影响其余页面。
  */
-export async function buildWikiIndex(ports: WikiIndexPorts): Promise<WikiIndex> {
+export async function buildWikiIndex(
+  ports: WikiIndexPorts,
+  opts: { bookLocations?: ReadonlyMap<string, string> } = {},
+): Promise<WikiIndex> {
   // 列目录失败不能伪装成空库：地图会依据完整索引清理已删除节点的坐标。
   const tree = await ports.listTree();
-  const files = tree.filter(e => !e.isDir && pageTypeOf(e.relPath) !== null);
+  const ctx: PageLayoutContext = { topicDirs: topicDirsOfTree(tree) };
+  // 有槽的才读：老目录里的页、主题页，以及主题文件夹 / 待整理里的 .md（类型读了页头才知道，快照读完再剔）
+  const files = tree.filter(e => {
+    if (e.isDir) return false;
+    const slot = slotOf(e.relPath, ctx.topicDirs);
+    return slot !== null && !(slot.kind === 'legacy' && slot.type === 'source');
+  });
 
   const texts = await Promise.all(files.map(async f => {
     try {
@@ -462,7 +668,7 @@ export async function buildWikiIndex(ports: WikiIndexPorts): Promise<WikiIndex> 
   }));
 
   return assembleWikiIndex(texts.map(({ rel, mtimeMs, text }) =>
-    text === null ? { rel, failed: true } : seedFromText(rel, text, mtimeMs)));
+    text === null ? { rel, failed: true } : seedFromText(rel, text, mtimeMs, ctx)), opts.bookLocations);
 }
 
 /**
@@ -475,24 +681,32 @@ export function updateWikiIndexPage(
   text: string,
   mtimeMs: number | null,
 ): WikiIndex {
-  if (pageTypeOf(rel) === null) return prev;
+  const ctx = layoutOfIndex(prev);
+  const slot = slotOf(rel, ctx.topicDirs);
+  if (slot === null || (slot.kind === 'legacy' && slot.type === 'source')) return prev;
+  const next = seedFromText(rel, text, mtimeMs, ctx);
+  // 新布局里一份原文快照被改了还是快照：不影响任何页面
+  if (next.snapshot && !prev.byRel.has(rel) && prev.sourceSnapshots?.get(rel) === next.bookId) return prev;
 
   const seeds: PageSeed[] = [];
   let replaced = false;
   for (const page of prev.byRel.values()) {
     if (page.rel === rel) {
-      seeds.push(seedFromText(rel, text, mtimeMs));
+      seeds.push(next);
       replaced = true;
     } else {
       seeds.push(seedOfPage(page));
     }
+  }
+  for (const snapshot of snapshotSeeds(prev)) {
+    if (snapshot.rel !== rel) seeds.push(snapshot);
   }
   // 读失败的页在上一轮没有页对象，树序无从恢复，只能补在末尾：
   // 它们的警告位置因此可能与全量重建不同，仅此而已，索引内容不受影响
   for (const failed of prev.readFailures) {
     if (failed !== rel) seeds.push({ rel: failed, failed: true });
   }
-  if (!replaced) seeds.push(seedFromText(rel, text, mtimeMs));
+  if (!replaced) seeds.push(next);
 
-  return assembleWikiIndex(seeds);
+  return assembleWikiIndex(seeds, prev.bookLocations);
 }

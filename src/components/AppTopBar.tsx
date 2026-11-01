@@ -24,6 +24,7 @@ import { cn } from '@/lib/utils';
 import { truncateTitle } from '@/components/topics/topicVisuals';
 import { topicOf, type ReaderFrom } from '@/types/navigation';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
+import { pageTitleOfRel } from '@/services/wiki/wikiLayout';
 
 export function AppTopBar({
   scene,
@@ -67,7 +68,7 @@ export function AppTopBar({
         { label: t('topBar.topics'), onClick: onOpenTopicsHome },
         topic
           ? {
-            label: truncateTitle(index.byRel.get(topic)?.title ?? (topic.split('/').pop() ?? '').replace(/\.md$/i, ''), 16),
+            label: truncateTitle(index.byRel.get(topic)?.title ?? pageTitleOfRel(topic), 16),
             onClick: onOpenTopic ? () => onOpenTopic(topic) : undefined,
           }
           : { label: t('topBar.triage'), onClick: onOpenTriage },

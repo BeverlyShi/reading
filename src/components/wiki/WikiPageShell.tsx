@@ -471,7 +471,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
       ...(index.backlinks.get(page.rel) ?? []),
     ];
     for (const name of linkedNames) {
-      const linked = index.byRel.get(name) ?? resolveName(names, name, page.type);
+      const linked = index.byRel.get(name) ?? resolveName(names, name, page.type, page.rel);
       if (linked) scope.add(`page:${linked.rel}`);
     }
     for (const bookId of page.bookIds ?? []) scope.add(`book:${bookId}`);

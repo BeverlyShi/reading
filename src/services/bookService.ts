@@ -11,6 +11,10 @@ import type { BookParser, ParseSource, QuickParseResult } from './parsers/base';
 import type { Book, BookProgress, ReaderSettings, Topic, TopicSource } from '@/types/book';
 import { READER_SETTINGS_DEFAULTS } from '@/types/book';
 import i18n, { type UiLanguage } from '@/i18n';
+import { notifyBookLocationsChanged } from './bookLocationService';
+
+/** 原文位置（rel_path / file_hash）的读写在 bookLocationService，这里转出去给按书操作的调用方 */
+export { getBookLocations, setBookLocation } from './bookLocationService';
 
 // ── DB row shapes ──────────────────────────────────────────────────────────
 
@@ -34,6 +38,9 @@ interface BookRow {
   topic_id: string | null;
   topic_source: string | null;
   first_opened_at: number | null;
+  /** v109；老测试桩里可能没有这两列 */
+  rel_path?: string | null;
+  file_hash?: string | null;
 }
 
 interface ProgressRow {
@@ -73,6 +80,9 @@ function toBook(row: BookRow, progress?: ProgressRow): Book {
     topicId: row.topic_id ?? null,
     topicSource: row.topic_source === 'user' ? 'user' : 'ai',
     firstOpenedAt: row.first_opened_at ?? null,
+    // 还没落盘的书不带这两个键（不写成 null），老数据映射出来的对象与以前逐字段一致
+    ...(row.rel_path ? { relPath: row.rel_path } : {}),
+    ...(row.file_hash ? { fileHash: row.file_hash } : {}),
     progress: progress
       ? {
           progressPercent: progress.progress_percent,
@@ -106,7 +116,7 @@ export async function getAllBooks(): Promise<Book[]> {
   const db = await getDb();
   const [books, progresses, transcriptReady] = await Promise.all([
     db.select<BookRow[]>(
-      'SELECT id, file_path, title, author, language, cover_data, format, media_path, source_url, total_chars, toc, created_at, ai_summary, tags, topic_id, topic_source, first_opened_at FROM books ORDER BY created_at DESC',
+      'SELECT id, file_path, title, author, language, cover_data, format, media_path, source_url, total_chars, toc, created_at, ai_summary, tags, topic_id, topic_source, first_opened_at, rel_path, file_hash FROM books ORDER BY created_at DESC',
     ),
     db.select<ProgressRow[]>('SELECT * FROM reading_progress'),
     // BEV-215：已有转写句的 transcript 才算「转写完成」，用于消除卡片「待解析」占位
@@ -161,7 +171,7 @@ export async function getTopicBookDigests(topicId: string): Promise<BookDigest[]
 }
 
 const BOOK_COLUMNS =
-  'id, file_path, title, author, language, cover_data, format, media_path, source_url, total_chars, toc, created_at, ai_summary, tags, topic_id, topic_source, first_opened_at';
+  'id, file_path, title, author, language, cover_data, format, media_path, source_url, total_chars, toc, created_at, ai_summary, tags, topic_id, topic_source, first_opened_at, rel_path, file_hash';
 
 /**
  * 按来源 URL 查书（插件导入查重）：命中则走「更新已有条目」，不新建重复文章。
@@ -449,6 +459,8 @@ export async function removeBook(id: string): Promise<void> {
     [id],
   );
   await invoke('delete_book_with_degrade', { input: { bookId: id } });
+  // 书没了，它的位置也就不在了：wiki 索引里主题的原文跟着少一本
+  notifyBookLocationsChanged();
   // 网址导入的 PDF 是下到 <数据目录>/pdfs/ 的副本，随书删掉；本地选择导入的 PDF 没有
   // source_url，指向用户自己的原文件，不碰（主进程也只肯删 pdfs/ 里的文件，双保险）
   const row = rows[0];
