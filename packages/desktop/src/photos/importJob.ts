@@ -7,6 +7,8 @@
  * 单张失败（损坏文件、读不了）记进 failed、清掉已写的半截文件，不中断整批。
  *
  * 照片集那行 books 由界面先建好（photoService.createAlbum），这里只管照片。
+ * 主题即文件夹布局下照片集有 rel_path：正片与 mov 落进 wiki 里的相册文件夹，用原文件名（同名加「 2」）；
+ * 缩略图照旧在数据目录。
  */
 
 import { randomUUID } from 'node:crypto';
@@ -15,11 +17,11 @@ import path from 'node:path';
 import { extOf, isRawExt } from '@reading/core/photos/scanPlan';
 import { tr } from '@reading/core/uiLang';
 import { registerCommand } from '../commands';
-import { enqueue, executeBatch, type BatchStatement } from '../db';
+import { dbExecute, dbSelect, enqueue, executeBatch, type BatchStatement } from '../db';
 import { emit } from '../ipc';
 import { readPhotoMeta } from './exif';
 import { IMAGE_CONCURRENCY, convertAndThumb, runPool } from './images';
-import { albumDir, thumbsDir } from './paths';
+import { albumDir, albumWikiDir, freePhotoName, thumbsDir } from './paths';
 
 const BATCH_SIZE = 50;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -47,9 +49,17 @@ export async function importPhotos(args: {
 }): Promise<{ imported: number; failed: Array<{ path: string; error: string }> }> {
   const { jobId, albumId, files, livePairs } = args;
   assertAlbumId(albumId);
-  const dir = albumDir(albumId);
+  const wikiDir = await albumWikiDir(albumId);
+  const dir = wikiDir ?? albumDir(albumId);
   const thumbs = thumbsDir(albumId);
   await fs.mkdir(thumbs, { recursive: true });
+  if (wikiDir) await fs.mkdir(wikiDir, { recursive: true });
+  const used = new Set<string>();
+  const exists = (name: string) => fs.stat(path.join(dir, name)).then(() => true, () => false);
+  /** 正片落盘的文件名：老布局 <photoId>.<ext>，wiki 里用原文件名 */
+  const fileName = (src: string, photoId: string, ext: string, suffix = '') => (wikiDir
+    ? freePhotoName(`${path.parse(src).name}${suffix}`, ext, used, exists)
+    : Promise.resolve(`${photoId}${suffix}.${ext}`));
 
   const total = files.length;
   let done = 0;
@@ -78,10 +88,10 @@ export async function importPhotos(args: {
     const photoId = randomUUID();
     const ext = extOf(path.basename(src));
     const toJpeg = needsJpeg(ext);
-    const full = path.join(dir, `${photoId}.${toJpeg ? 'jpg' : ext || 'jpg'}`);
+    const full = path.join(dir, await fileName(src, photoId, toJpeg ? 'jpg' : ext || 'jpg'));
     const thumb = path.join(thumbs, `${photoId}.jpg`);
     const liveSrc = livePairs[src];
-    const live = liveSrc ? path.join(dir, `${photoId}_live.mov`) : null;
+    const live = liveSrc ? path.join(dir, await fileName(src, photoId, 'mov', '_live')) : null;
     try {
       const st = await fs.stat(src);
       const { thumb: hasThumb } = await convertAndThumb(src, full, thumb, { convertToJpeg: toJpeg });
@@ -120,3 +130,58 @@ registerCommand('import_photos', a =>
     livePairs: a.livePairs && typeof a.livePairs === 'object' ? a.livePairs : {},
   }),
 );
+
+/**
+ * 一次性迁移：老布局导进数据目录 photos/<albumId>/ 的正片与 mov 搬进照片集在 wiki 里的相册文件夹，
+ * photos 行的 file_path / live_video_path 跟着改。缩略图不动。幂等：已经不在数据目录里的行跳过；
+ * 照片集还没有 rel_path（没落盘）什么都不做。返回搬了几张。
+ */
+export async function movePhotoAlbumIntoWiki(albumId: string): Promise<{ moved: number }> {
+  assertAlbumId(albumId);
+  const wikiDir = await albumWikiDir(albumId);
+  if (!wikiDir) return { moved: 0 };
+  const dataDir = path.resolve(albumDir(albumId));
+  const inData = (p: string | null): p is string => !!p && path.dirname(path.resolve(p)) === dataDir;
+  const rows = await dbSelect<Array<{ id: string; file_path: string; source_path: string; live_video_path: string | null }>>(
+    'SELECT id, file_path, source_path, live_video_path FROM photos WHERE album_id = ? ORDER BY taken_at, created_at',
+    [albumId],
+  );
+  await fs.mkdir(wikiDir, { recursive: true });
+  const used = new Set<string>();
+  const exists = (name: string) => fs.stat(path.join(wikiDir, name)).then(() => true, () => false);
+  /** 同盘直接改名，跨盘退回复制再删 */
+  const move = async (from: string, to: string) => {
+    try {
+      await fs.rename(from, to);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e;
+      await fs.copyFile(from, to);
+      await fs.rm(from, { force: true });
+    }
+  };
+  let moved = 0;
+  for (const row of rows) {
+    const updates: Array<[string, string]> = [];
+    if (inData(row.file_path) && await fs.stat(row.file_path).then(() => true, () => false)) {
+      const name = await freePhotoName(path.parse(row.source_path || row.file_path).name, extOf(path.basename(row.file_path)), used, exists);
+      const to = path.join(wikiDir, name);
+      await move(row.file_path, to);
+      updates.push(['file_path', to]);
+    }
+    if (inData(row.live_video_path) && await fs.stat(row.live_video_path).then(() => true, () => false)) {
+      const name = await freePhotoName(`${path.parse(row.source_path || row.live_video_path).name}_live`, 'mov', used, exists);
+      const to = path.join(wikiDir, name);
+      await move(row.live_video_path, to);
+      updates.push(['live_video_path', to]);
+    }
+    if (updates.length === 0) continue;
+    await dbExecute(
+      `UPDATE photos SET ${updates.map(([col]) => `${col} = ?`).join(', ')} WHERE id = ?`,
+      [...updates.map(([, value]) => value), row.id],
+    );
+    moved++;
+  }
+  return { moved };
+}
+
+registerCommand('move_photo_album_into_wiki', a => movePhotoAlbumIntoWiki(String(a.albumId ?? '')));

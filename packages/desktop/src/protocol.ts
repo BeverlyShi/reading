@@ -3,7 +3,8 @@
  *
  * - asset://localhost/<编码后的绝对路径>：界面里显示本地文件（文章图片、音视频）。地址格式和
  *   Tauri 在 mac 上的 convertFileSrc 一模一样，所以正文里存的老图片地址不用改就能显示。只放行
- *   app 数据目录下的 article_images / canvas_media / agent/attachments（助手附件）/ photos（照片集），和界面授权过的音视频文件；支持分段读取
+ *   app 数据目录下的 article_images / canvas_media / agent/attachments（助手附件）/ photos（照片集）、wiki 根下的图片与视频
+ *   （主题即文件夹布局的照片集），和界面授权过的音视频文件；支持分段读取
  *   （视频拖进度要用）。
  * - app://bundle/...：打包后的界面（app 里的 renderer/ 目录），给界面一个固定的安全来源。
  */
@@ -14,6 +15,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { protocol } from 'electron';
 import { getAppDataDir } from '@reading/core/paths';
+import { wikiRootFromDb } from './photos/paths';
 
 const allowedMedia = new Set<string>();
 
@@ -150,8 +152,18 @@ async function assetAllowed(file: string): Promise<boolean> {
     const realRoot = await fs.realpath(root).catch(() => root);
     if (within(real, realRoot)) return true;
   }
+  // 主题即文件夹：照片集的正片与 Live Photo 的 mov 落在 wiki 的相册文件夹里，只放行图片与视频
+  if (WIKI_MEDIA_EXT.has(path.extname(real).toLowerCase())) {
+    const wikiRoot = await wikiRootFromDb().catch(() => null);
+    if (wikiRoot) {
+      const realRoot = await fs.realpath(wikiRoot).catch(() => wikiRoot);
+      if (within(real, realRoot)) return true;
+    }
+  }
   return false;
 }
+
+const WIKI_MEDIA_EXT = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.heic', '.tif', '.tiff', '.mov', '.mp4', '.m4v']);
 
 /** asset://localhost/<encodeURIComponent(绝对路径)> → 绝对路径 */
 export function assetUrlToPath(url: string): string {

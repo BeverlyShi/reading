@@ -224,6 +224,22 @@ describe('books.file_path 跟着副本改', () => {
   });
 });
 
+describe('照片集的相册文件夹被挪', () => {
+  it('photos 的正片与 Live Photo 的 mov 跟着换前缀，缩略图（数据目录）不动', async () => {
+    await db.exec.execute('INSERT INTO books (id, file_path, title, format, created_at, rel_path) VALUES (?, ?, ?, ?, 0, ?)', ['p', 'photos://p', '旅行', 'photos', '甲/旅行']);
+    await db.exec.execute(
+      `INSERT INTO photos (id, album_id, file_path, thumb_path, source_path, file_name, size_bytes, live_video_path, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ['x', 'p', '/wiki/甲/旅行/IMG_1.jpg', '/data/photos/p/thumbs/x.jpg', '/src/IMG_1.HEIC', 'IMG_1.HEIC', 1, '/wiki/甲/旅行/IMG_1_live.mov', 0],
+    );
+    await db.ports.executeBatch(rekeyBookLocationStatements([{ from: '甲/旅行', to: '乙/旅行' }], '/wiki'));
+    expect(await db.exec.select('SELECT file_path, thumb_path, live_video_path FROM photos')).toEqual([
+      { file_path: '/wiki/乙/旅行/IMG_1.jpg', thumb_path: '/data/photos/p/thumbs/x.jpg', live_video_path: '/wiki/乙/旅行/IMG_1_live.mov' },
+    ]);
+    expect(await db.exec.select('SELECT rel_path FROM books')).toEqual([{ rel_path: '乙/旅行' }]);
+  });
+});
+
 describe('挪原文时旁边的摘录页跟着走', () => {
   it('原文（书的位置或快照）旁边有「 摘录.md」就加一条，改成新名字；不是原文、没有摘录、已经在挪的不加', () => {
     const index = {

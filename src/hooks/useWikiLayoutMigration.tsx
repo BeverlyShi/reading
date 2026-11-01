@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { BTN, DIALOG, FOOT, GHOST, SUB, TITLE } from '@/components/topics/TopicDialogs';
 import { cn } from '@/lib/utils';
+import { invoke } from '@/platform';
 import { placeBookFile } from '@/services/sources/sourceFiles';
 import {
   hasLegacyLayout, migrateWikiLayout, type MigrationStep, type RelMove, type WikiLayoutMigrationPorts,
@@ -98,6 +99,7 @@ export function productionMigrationPorts(root: string): WikiLayoutMigrationPorts
       createdAt: book.createdAt, sourceUrl: book.sourceUrl ?? null, relPath: book.relPath ?? null,
     })),
     placeBook: (book, destDir, taken) => placeBookFile(root, book, destDir, { taken }),
+    movePhotos: async albumId => { await invoke('move_photo_album_into_wiki', { albumId }); },
     rekey: moves => rekeyRelState(root, moves),
     rewritePathRefs: (index, moves) => rewritePathRefs(root, index, moves, { hooks }),
     loadJournal: () => loadJournal(root),

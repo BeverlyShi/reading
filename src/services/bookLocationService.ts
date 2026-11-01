@@ -79,6 +79,7 @@ function underParams(rel: string): unknown[] {
 /**
  * 一批挪动（文件或文件夹，文件夹按前缀）之后，落在里面的原文 rel_path 跟着换前缀。
  * 给了 root：file_path 指着 wiki 里副本的（epub / pdf 落盘后）同样换前缀，阅读器照旧按 file_path 读得到；
+ * 照片集相册文件夹里的照片（photos.file_path / live_video_path）同理；
  * 指着别处的（网址、本地 txt、订阅查重键）不受影响。
  */
 export function rekeyBookLocationStatements(moves: ReadonlyArray<{ from: string; to: string }>, root?: string): BatchStatement[] {
@@ -95,6 +96,13 @@ export function rekeyBookLocationStatements(moves: ReadonlyArray<{ from: string;
           sql: `UPDATE books SET file_path = ? || substr(file_path, ?) WHERE ${underSql('file_path')}`,
           params: [wikiAbsPath(root, to), charLength(absFrom) + 1, ...underParams(absFrom)],
         });
+        // 照片集的相册文件夹被挪：里面的正片与 Live Photo 的 mov 跟着换前缀（缩略图在数据目录，不受影响）
+        for (const column of ['file_path', 'live_video_path']) {
+          statements.push({
+            sql: `UPDATE photos SET ${column} = ? || substr(${column}, ?) WHERE ${underSql(column)}`,
+            params: [wikiAbsPath(root, to), charLength(absFrom) + 1, ...underParams(absFrom)],
+          });
+        }
       }
       return statements;
     });

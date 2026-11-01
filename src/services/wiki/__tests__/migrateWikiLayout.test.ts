@@ -239,6 +239,20 @@ describe('migrateWikiLayout', () => {
     expect(disk.files).toEqual(snapshot);
   });
 
+  it('照片集：落成相册文件夹后把照片搬进去；已落盘的重跑时也补搬（幂等交给主进程）', async () => {
+    const disk = makeDisk({});
+    const books: MigratableBook[] = [
+      { id: 'p1', title: '旅行', format: 'photos', filePath: 'photos://p1', createdAt: 0 },
+      { id: 'p2', title: '旧', format: 'photos', filePath: 'photos://p2', createdAt: 0, relPath: '待整理/旧' },
+      { id: 'b1', title: '书', format: 'pdf', filePath: '/a.pdf', createdAt: 0 },
+    ];
+    const mem = makePorts(disk, books);
+    const moved: string[] = [];
+    mem.ports.movePhotos = async albumId => { moved.push(albumId); };
+    await migrateWikiLayout(mem.ports, { index: await indexOf(disk), uiLanguage: 'zh' });
+    expect(moved.sort()).toEqual(['p1', 'p2']);
+  });
+
   it('主题文件夹名撞上保留名或已有的普通文件夹：换「 2」', async () => {
     const disk = makeDisk({
       'questions/assets.md': topicDoc('---\nstatus: 未解答\n---\n\n'),

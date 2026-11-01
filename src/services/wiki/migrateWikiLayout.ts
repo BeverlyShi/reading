@@ -10,6 +10,7 @@
  *      没有主题（或主题不存在）的进 `待整理/`（概念实体进 `待整理/概念与实体/`）。搬完删掉页头的 topic 行。
  *   5. 原文：主题页头 book_ids 定主题、`materials.placements` 定子文件夹，placeBookFile 复制原件 / 生成快照、写 rel_path 与指纹；
  *      没有主题的进 `待整理/`。原件不在了的跳过并记警告（书留在库里、rel_path 为空）。已经有 rel_path 的不再落。
+ *      照片集落成相册文件夹后，数据目录里的照片搬进去（movePhotos，幂等，已落盘的照片集重跑时也补搬）。
  *   6. 摘录页 `excerpts/<资料>.md` 搬到对应原文旁边，改名 `<原文名> 摘录.md`，页头写 `type: excerpt`。原文没落盘的退回
  *      它所在主题的根（没有主题就 `待整理/`）。
  *   7. 所有挪动批量改按 rel 记的状态（rekeyRelState），正文里写死路径的引用（`:::excerpt{src=…}`、`[文字](路径.md)`）跟着改。
@@ -58,6 +59,8 @@ export interface WikiLayoutMigrationPorts {
   removeEmptyDir: (dir: string) => Promise<boolean>;
   listBooks: () => Promise<MigratableBook[]>;
   placeBook: (book: MigratableBook, destDir: string, taken: { has: (rel: string) => boolean }) => Promise<PlaceResult>;
+  /** 照片集落盘后把数据目录里的照片搬进相册文件夹（主进程 move_photo_album_into_wiki，幂等）；不给 = 不搬 */
+  movePhotos?: (albumId: string) => Promise<void>;
   /** 按 rel 记的状态批量改键（rekeyRelState） */
   rekey: (moves: RelMove[]) => Promise<void>;
   /** 正文里写死路径的引用跟着改（relocate.rewritePathRefs，按迁移前的索引找引用方） */
@@ -359,7 +362,12 @@ export async function migrateWikiLayout(
   const placed = new Map<string, string>();
   const bookTopicDir = (bookId: string): string | null => bookTopicDirs.get(bookId) ?? null;
   for (const book of books) {
-    if (book.relPath) { placed.set(book.id, book.relPath); continue; }
+    if (book.relPath) {
+      placed.set(book.id, book.relPath);
+      // 上一轮落了相册文件夹、照片还没搬完（中途失败）：再搬一次
+      if (book.format === 'photos') await ports.movePhotos?.(book.id);
+      continue;
+    }
     const topicDir = bookTopicDir(book.id);
     let dir = INBOX_DIR;
     if (topicDir) {
@@ -376,6 +384,7 @@ export async function migrateWikiLayout(
     }
     taken.add(result.rel);
     placed.set(book.id, result.rel);
+    if (book.format === 'photos') await ports.movePhotos?.(book.id);
   }
 
   // 6. 摘录页
