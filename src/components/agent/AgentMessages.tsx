@@ -7,25 +7,22 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { ArrowRight, Blocks, BookOpen, Brain, Check, ChevronRight, CircleAlert, CircleCheck, FileCode, FileText, SquareTerminal, TextQuote, Wrench } from 'lucide-react';
+import { ArrowRight, BookOpen, Brain, Check, ChevronRight, CircleAlert, CircleCheck, FileCode, FileText, SquareTerminal, TextQuote, Wrench } from 'lucide-react';
 import type { AgentAttachment, AgentAttachmentKind, AskAnswer, AskQuestion, PageChange } from '@reading/core/agent';
 import { Attachment, AttachmentContent, AttachmentMedia, AttachmentTitle, AttachmentTrigger } from '@/components/ui/attachment';
 import { openAttachment } from '@/services/agentAttachments';
 import { openUrl } from '@/platform';
 import { saveApiKey } from '@/services/translationService';
 import { useAgentStore, type AgentBlock } from '@/stores/agentStore';
-import { appToolSpec } from '@reading/core/apps/catalog';
-import i18n from '@/i18n';
 
 type T = ReturnType<typeof useTranslation<'agent'>>['t'];
 
-const KNOWN_TOOLS = ['check_feeds', 'browse_topics', 'manage_topics', 'manage_feeds', 'edit_page', 'transcribe_media', 'get_app_context', 'read', 'ls', 'grep', 'find', 'bash', 'write', 'edit', 'fetch_url', 'ask_user', 'find_app', 'open_app', 'save_component'] as const;
+const KNOWN_TOOLS = ['check_feeds', 'browse_topics', 'manage_topics', 'manage_feeds', 'edit_page', 'transcribe_media', 'get_app_context', 'read', 'ls', 'grep', 'find', 'bash', 'write', 'edit', 'fetch_url', 'ask_user', 'save_component'] as const;
 
-function toolLabel(t: T, tool: string, lang: 'zh' | 'en'): string {
-  if ((KNOWN_TOOLS as readonly string[]).includes(tool)) return t(`tool.${tool as (typeof KNOWN_TOOLS)[number]}`);
-  // 应用的工具（notes_add 之类）：显示「用便签」，应用名取 core 的应用目录
-  const app = appToolSpec(tool)?.app;
-  return app ? t('tool.app', { name: app.name[lang] }) : t('tool.other');
+function toolLabel(t: T, tool: string): string {
+  return (KNOWN_TOOLS as readonly string[]).includes(tool)
+    ? t(`tool.${tool as (typeof KNOWN_TOOLS)[number]}`)
+    : t('tool.other');
 }
 
 /** 活动行后面跟的一小段：读哪个文件、搜什么、写哪一页 */
@@ -83,7 +80,7 @@ function Collapsible({ label, status, icon, children }: { label: ReactNode; stat
 }
 
 function ToolLine({ block, t }: { block: Extract<AgentBlock, { kind: 'tool' }>; t: T }) {
-  const label = toolLabel(t, block.tool, i18n.language.startsWith('zh') ? 'zh' : 'en');
+  const label = toolLabel(t, block.tool);
   const detail = toolDetail(block.args);
   const text = block.status === 'running'
     ? t('toolRunning', { label })
@@ -125,27 +122,24 @@ function PageCard({ change, t, onOpen }: { change: PageChange; t: T; onOpen: (ch
 
 function ConfirmBar({ block, t }: { block: Extract<AgentBlock, { kind: 'confirm' }>; t: T }) {
   const answerConfirm = useAgentStore(s => s.answerConfirm);
-  // 用应用前的确认：标题就是那句话（「助手要在右侧打开「便签」」），不再列命令
-  const app = block.confirmKind === 'app';
-  const icon = app ? <Blocks size={14} aria-hidden /> : <SquareTerminal size={14} aria-hidden />;
-  const title = app ? block.text ?? block.command : t('confirmTitle');
   if (block.answer !== undefined) {
-    const label = app
-      ? block.answer === 'session' ? t('confirmAppAllowedAll') : block.answer ? t('confirmAppAllowed') : t('confirmAppDenied')
-      : block.answer === 'session' ? t('confirmAllowedAll') : block.answer ? t('confirmAllowed') : t('confirmDenied');
     return (
-      <Collapsible label={label} status={block.answer ? undefined : 'error'} icon={icon}>
-        {app ? title : block.command}
+      <Collapsible
+        label={block.answer === 'session' ? t('confirmAllowedAll') : block.answer ? t('confirmAllowed') : t('confirmDenied')}
+        status={block.answer ? undefined : 'error'}
+        icon={<SquareTerminal size={14} aria-hidden />}
+      >
+        {block.command}
       </Collapsible>
     );
   }
   return (
-    <div className="ag-item ag-in" role="group" aria-label={title}>
+    <div className="ag-item ag-in" role="group" aria-label={t('confirmTitle')}>
       <div className="ag-item-head">
-        {icon}
-        <span className="ag-item-title">{title}</span>
+        <SquareTerminal size={14} aria-hidden />
+        <span className="ag-item-title">{t('confirmTitle')}</span>
       </div>
-      {!app && <pre className="ag-item-desc">{block.command}</pre>}
+      <pre className="ag-item-desc">{block.command}</pre>
       <div className="ag-item-actions">
         {block.allowAll && (
           <button type="button" className="ag-btn ag-btn-outline" onClick={() => answerConfirm(block.id, 'session')}>{t('confirmAllowAll')}</button>

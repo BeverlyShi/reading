@@ -34,7 +34,6 @@ import { findModuleFences } from '@reading/core/wikiModuleFence';
 import { findPhotoFences } from '@reading/core/wikiPhotoFence';
 import { InteractiveModule } from './interactiveModule';
 import { PhotoModule } from './photoModule';
-import { AppModule } from './appModule';
 import { isImageSize, splitImageAlt } from './imageSize';
 
 // @tiptap/markdown 序列化文本节点时无条件做两件我们担不起的事：HTML 实体编码（`<` → `&lt;`）
@@ -917,7 +916,6 @@ export const wikiMarkdownExtensions = [
   WikiLink,
   InteractiveModule,
   PhotoModule,
-  AppModule,
 ];
 
 let manager: MarkdownManager | null = null;

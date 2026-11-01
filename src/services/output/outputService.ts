@@ -10,7 +10,6 @@ import {
   readFile,
 } from '@/services/wiki/wikiService';
 import i18n from '@/i18n';
-import { moveAppRecordsPage } from '@/services/apps/appData';
 
 /** 输出文档所在目录（相对 wiki 根）；定义在 wikiIndex（页面类型也认它），这里原样转出 */
 export { OUTPUT_DIR };
@@ -61,7 +60,5 @@ export async function renameOutputDoc(root: string, rel: string, title: string):
   const content = await readFile(root, rel);
   await createFile(root, next, content);
   await deleteFile(root, rel);
-  // 记在这一页的应用数据（便签等）跟着新页名走；挪不成不影响改名
-  await moveAppRecordsPage(rel, next).catch(() => {});
   return next;
 }

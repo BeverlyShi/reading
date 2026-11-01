@@ -20,7 +20,6 @@ import type { DispatchPorts } from '@reading/mcp/dispatch';
 
 import { readPiSettings, skillsDir as piSkillsDir } from './config.js';
 import { translateEvent, type WenjiEvent } from './events.js';
-import { APP_DIRECT_TOOLS, APP_TOOL_PATTERNS, appsExtension } from './extensions/apps.js';
 import { guardExtension, isInside, type SessionMode } from './extensions/guard.js';
 import { appContextSource, userContextExtension, type UserContextSource } from './extensions/userContext.js';
 import { DEFAULT_MODEL, MissingApiKeyError, MODEL_IDS, PROVIDER, readDeepseekKey, type WenjiModelId } from './models.js';
@@ -255,11 +254,6 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
     const confirmBash = interactive
       ? commandConfirmer(allowAll, (command, all) => waitForAnswer(id => ({ type: 'confirm_request', id, command, allowAll: all })))
       : undefined;
-    // 用应用前的确认（打开应用、删便签）：一句话 + 允许 / 本次对话都允许 / 拒绝
-    const confirmApp = async (text: string, signal?: AbortSignal) => {
-      const value = await waitForAnswer(id => ({ type: 'confirm_request', id, kind: 'app', text, command: text, allowAll: true }), signal);
-      return value === true || value === 'session' ? value : false;
-    };
     const ask = async (questions: AskQuestion[], signal?: AbortSignal) => {
       const value = await waitForAnswer(id => ({ type: 'question', id, questions }), signal);
       return Array.isArray(value) ? value : null;
@@ -268,12 +262,9 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
     const contextSource = opts.userContext === false || mode === 'background'
       ? null
       : opts.userContext ?? appContextSource(ports);
-    const withApps = interactive && mode === 'chat';
     const extensionFactories: ExtensionFactory[] = [
       guardExtension({ cwd: wikiRoot, readRoots, mode, bashAllowed, workspace: workspace ?? undefined, confirmBash }),
       ...(contextSource ? [userContextExtension(contextSource, lang)] : []),
-      // 内置应用：只在有人能回答确认的对话里给（后台、评测不注册应用的任何工具）
-      ...(withApps ? [appsExtension({ ports, lang, confirm: confirmApp })] : []),
     ];
 
     const resourceLoader = new pi.DefaultResourceLoader({
@@ -287,7 +278,7 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
       additionalSkillPaths: [skillsDir],
       noPromptTemplates: true,
       noThemes: true,
-      systemPrompt: systemPrompt(lang, undefined, workspace ? { workspace, sandboxed: allowAll } : undefined, withApps),
+      systemPrompt: systemPrompt(lang, undefined, workspace ? { workspace, sandboxed: allowAll } : undefined),
       // 只带 wiki 根目录那一份 CLAUDE.md：上层目录、Pi 配置目录里的都不要
       agentsFilesOverride: base => ({ agentsFiles: base.agentsFiles.filter(f => wikiClaudeMd.has(realOr(f.path))) }),
     });
@@ -310,9 +301,7 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
       saveComponentTool(lang, wikiRoot),
       ...(workspace ? createCodeTools(pi, { workspace, sandboxProfile }) : []),
     ];
-    // 声明给模型的工具；应用的工具（deferred）也要进白名单才注册得上，写成通配免得开局就声明（见 APP_TOOL_PATTERNS）
-    const tools = [...customTools.map(t => t.name), ...(withApps ? APP_DIRECT_TOOLS : [])];
-    const allowedTools = [...tools, ...(withApps ? APP_TOOL_PATTERNS : [])];
+    const tools = customTools.map(t => t.name);
 
     const { session } = await pi.createAgentSession({
       cwd: wikiRoot,
@@ -320,7 +309,7 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
       modelRuntime: runtime,
       model,
       thinkingLevel: opts.thinkingLevel ?? 'high',
-      tools: allowedTools,
+      tools,
       customTools,
       resourceLoader,
       sessionManager,

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Blocks, LayoutGrid, Search, Sparkles, Trash2 } from 'lucide-react';
+import { Blocks, Search, Sparkles, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
@@ -9,12 +9,8 @@ import { useModuleLibraryStore } from '@/stores/moduleLibraryStore';
 import { useAgentStore } from '@/stores/agentStore';
 import { deleteMyComponent, listMyComponents, restoreMyComponent, type StoredComponent as MyComponent } from '@/services/wiki/myComponents';
 import { ComponentThumb } from './ComponentThumb';
-import { BUILTIN_APPS } from '@/apps/registry';
-import { insertApp } from '@/apps/insertApp';
-import type { AppManifest } from '@/apps/types';
-import { useAppDockStore } from '@/stores/appDockStore';
 
-type Source = 'builtin' | 'mine' | 'apps';
+type Source = 'builtin' | 'mine';
 
 /** 卡片：缩略图 + 名字。插入、删除、来源都在卡片上 */
 interface Card {
@@ -63,20 +59,8 @@ export function ModuleLibraryDialog() {
   })), [mine]);
 
   const q = query.trim().toLowerCase();
-  const cards = source === 'apps' ? [] : (source === 'builtin' ? builtinCards : mineCards)
+  const cards = (source === 'builtin' ? builtinCards : mineCards)
     .filter(card => !q || card.keywords.some(word => word.toLowerCase().includes(q)));
-  const apps = source !== 'apps' ? [] : BUILTIN_APPS
-    .filter(app => !q || [app.name.zh, app.name.en, ...app.keywords].some(word => word.toLowerCase().includes(q)));
-
-  const insertAppCard = (app: AppManifest) => {
-    if (!editor) return;
-    void insertApp(editor, app, useAppDockStore.getState().currentPage);
-    close();
-  };
-  const openAppInDock = (app: AppManifest) => {
-    useAppDockStore.getState().open(app.id);
-    close();
-  };
 
   const insert = (card: Card) => {
     if (!editor) return;
@@ -119,11 +103,6 @@ export function ModuleLibraryDialog() {
           </button>
           {navItem('builtin', t('moduleLibrary.builtin'))}
           {navItem('mine', t('moduleLibrary.mine'))}
-          <button type="button" onClick={() => setSource('apps')} aria-current={source === 'apps'}
-            className={cn('mt-2.5 flex h-7 items-center gap-2 rounded-sm px-2 text-left text-ui font-semibold text-foreground hover:bg-accent',
-              source === 'apps' && 'bg-accent')}>
-            <LayoutGrid className="size-3.5 text-muted-foreground" />{t('moduleLibrary.apps')}
-          </button>
         </nav>
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="flex h-13 shrink-0 items-center border-b border-border pr-12 pl-5">
@@ -155,21 +134,6 @@ export function ModuleLibraryDialog() {
                   )}
                 </div>
                 <span className="truncate text-xs text-foreground">{card.name}</span>
-              </div>
-            ))}
-            {apps.map(app => (
-              <div key={app.id} className="group flex flex-col gap-1.5">
-                <div className="relative">
-                  <div className="flex h-27 w-full flex-col justify-center overflow-hidden rounded-lg border border-border bg-hover p-3.5 transition-[border-color,box-shadow] group-hover:border-foreground/30 group-hover:shadow-raise">
-                    <app.Thumb />
-                  </div>
-                  <div role="toolbar" aria-label={app.name[lang]}
-                    className="absolute inset-x-1.5 bottom-1.5 flex h-8 translate-y-1 gap-0.5 rounded-lg border border-border bg-background p-1 opacity-0 shadow-raise transition-[opacity,transform] group-focus-within:translate-y-0 group-focus-within:opacity-100 group-hover:translate-y-0 group-hover:opacity-100">
-                    <button type="button" onClick={() => insertAppCard(app)} className="flex flex-1 items-center justify-center rounded-sm px-1 text-xs text-foreground hover:bg-accent">{t('moduleLibrary.insertApp')}</button>
-                    <button type="button" onClick={() => openAppInDock(app)} className="flex flex-1 items-center justify-center rounded-sm px-1 text-xs text-foreground hover:bg-accent">{t('apps.openInDock')}</button>
-                  </div>
-                </div>
-                <span className="truncate text-xs text-foreground">{app.name[lang]}</span>
               </div>
             ))}
             {source === 'mine' && !q && (

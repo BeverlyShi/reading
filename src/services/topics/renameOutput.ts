@@ -19,7 +19,6 @@ import { cleanPageTitle, isReservedPageName, treeFileTitles } from './createKnow
 import { isUntitledOutputTitle, nextOutputRel } from './createOutput';
 import { rewriteTopicLinksInText } from './renameTopic';
 import i18n from '@/i18n';
-import { moveAppRecordsPage } from '@/services/apps/appData';
 
 /** 只改大小写时给界面的提示，跟随界面语言 */
 export function caseOnlyMessage(): string {
@@ -106,7 +105,5 @@ export async function renameOutput(root: string, index: WikiIndex, oldRel: strin
   }
 
   await deleteFile(root, oldRel);
-  // 记在这一页的应用数据（便签等）跟着新页名走；挪不成不影响改名
-  await moveAppRecordsPage(oldRel, newRel).catch(() => {});
   return newRel;
 }

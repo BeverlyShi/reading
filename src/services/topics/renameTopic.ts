@@ -29,7 +29,6 @@ import { isValidTopicTitle, titleRuleMessage } from './createTopic';
 import { rewriteTopicIntro, TOPIC_INTRO_REL } from './topicIntro';
 import { pagesNamingTopic } from './topicStats';
 import i18n from '@/i18n';
-import { moveAppRecordsPage } from '@/services/apps/appData';
 
 const FENCE = /^[ \t]*(`{3,}|~{3,})/;
 
@@ -405,7 +404,5 @@ export async function renameTopic(root: string, index: WikiIndex, oldRel: string
   }
 
   moveTopicTabs(oldRel, newRel);
-  // 记在这一页的应用数据（便签等）跟着新页名走；挪不成不影响改名
-  await moveAppRecordsPage(oldRel, newRel).catch(() => {});
   return newRel;
 }

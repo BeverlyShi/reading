@@ -9,17 +9,6 @@ import {
   searchChunksFts,
 } from '@reading/core/fts';
 import {
-  createAppProject,
-  createAppRecord,
-  deleteAppProject,
-  deleteAppRecord,
-  listAppProjects,
-  listAppRecords,
-  moveAppRecordsPage,
-  renameAppProject,
-  updateAppRecord,
-} from '@reading/core/apps/records';
-import {
   deleteBookWithDegrade,
   deleteTopicWithDegrade,
   moveBookToTopic,
@@ -109,18 +98,6 @@ registerCommand('delete_topic_with_degrade', a => db(() => deleteTopicWithDegrad
 registerCommand('move_book_to_topic', a =>
   db(() => moveBookToTopic(executor(), a.input.bookId, a.input.topicId ?? null, a.input.source)),
 );
-
-// ── 内置应用的数据（便签等，见 core apps/records） ─────────────────────────
-
-registerCommand('app_records_list', a => db(() => listAppRecords(executor(), a.input)));
-registerCommand('app_record_create', a => db(() => createAppRecord(executor(), a.input)));
-registerCommand('app_record_update', a => db(() => updateAppRecord(executor(), a.input)));
-registerCommand('app_record_delete', a => db(() => deleteAppRecord(executor(), a.id)));
-registerCommand('app_records_move_page', a => db(() => moveAppRecordsPage(executor(), a.input)));
-registerCommand('app_projects_list', a => db(() => listAppProjects(executor(), a.appId)));
-registerCommand('app_project_create', a => db(() => createAppProject(executor(), a.input)));
-registerCommand('app_project_rename', a => db(() => renameAppProject(executor(), a.input)));
-registerCommand('app_project_delete', a => db(() => deleteAppProject(executor(), a.id)));
 
 // ── wiki 目录 ────────────────────────────────────────────────────────────
 

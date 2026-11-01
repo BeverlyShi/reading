@@ -31,7 +31,6 @@ import { BLOCK_CLASS, gridClass } from './wikiBlockStyles';
 import { ImageView, imageBlockDropPlugin } from './imageBlock';
 import { InteractiveModuleView } from './InteractiveModuleView';
 import { PhotoModuleNodeView } from './PhotoModuleNodeView';
-import { AppModuleView } from '@/components/apps/AppModuleView';
 import { useWikiEditorContext } from './wikiEditorContext';
 import { openEditorsFor } from './citeSource';
 import { bookIdFromTarget, bookPositionFromTarget } from '@/services/wiki/bookReference';
@@ -530,12 +529,6 @@ const NODE_VIEWS: Record<string, () => ReturnType<typeof ReactNodeViewRenderer>>
     }),
   }),
   photoModule: () => ReactNodeViewRenderer(PhotoModuleNodeView, {
-    attrs: ({ node }) => ({
-      'data-layout': String(node.attrs.layout),
-      style: `--module-width: ${Number(node.attrs.width)}%`,
-    }),
-  }),
-  appModule: () => ReactNodeViewRenderer(AppModuleView, {
     attrs: ({ node }) => ({
       'data-layout': String(node.attrs.layout),
       style: `--module-width: ${Number(node.attrs.width)}%`,

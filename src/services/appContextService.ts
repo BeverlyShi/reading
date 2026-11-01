@@ -311,7 +311,7 @@ export async function captureAppContext(now: Date = new Date()): Promise<AppCont
     .filter((id): id is string => !!id);
   if (currentView?.page === 'feedItem') itemIds.push(currentView.itemId);
   const feedItems = await resolveFeedItems(itemIds, useInboxStore.getState().items);
-  const context = buildAppContext({
+  return buildAppContext({
     view: currentView,
     tabs,
     uiLanguage: currentUiLanguage(),
@@ -322,9 +322,4 @@ export async function captureAppContext(now: Date = new Date()): Promise<AppCont
     feedItem: id => feedItems.get(id),
     digest: currentDigest,
   });
-  // 在场的内置应用：当前页面里放着的、右侧面板开着的（都没有就省略）
-  const { currentAppScene } = await import('@/apps/scene');
-  const scene = currentAppScene();
-  if (scene.page.length || scene.dock.length) context.apps = { page: scene.page, dock: scene.dock };
-  return context;
 }

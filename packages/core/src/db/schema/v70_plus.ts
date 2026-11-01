@@ -973,44 +973,4 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
       );
     `,
   },
-  {
-    // v109: 内置应用（第一个是「便签」）的数据。应用自己管数据、存在库里，不存在页面里：页面只在
-    //  Markdown 里嵌一个 `reading-app` 围栏块当「视窗」（写法见 wikiAppFence.ts），把块从页面上删掉，
-    //  应用里的数据照样在，换个页面再嵌进来还能看到。
-    //
-    //  app_projects 是应用里的「项目」（一组记录的容器，如一本便签簿），app_records 是一条条记录：
-    //  - app_id 是应用标识（如 'notes'），两张表都按它分区，不另建应用表——内置应用写死在代码里；
-    //  - page 是 wiki 相对路径：项目上记「在哪一页建的」，记录上记「属于哪一页」（如写在那一页的便签）。
-    //    不建外键（页面是文件不是表），页面改名时由 moveAppRecordsPage 把记录跟过去；页面删了记录留着；
-    //  - data 是应用自定义的 JSON 对象，结构归各应用自己管，库里不拆列，写入时只校验是普通对象、不超 64KB；
-    //  - app_records.project_id 外键 ON DELETE CASCADE：删项目连带删它下面的记录；NULL = 不属于任何项目。
-    //
-    //  纯 CREATE ... IF NOT EXISTS，吃得到 healCreateDrift 的结构漂移自愈（见 migrate.ts）。
-    version: 109,
-    sql: `
-      CREATE TABLE IF NOT EXISTS app_projects (
-        id         TEXT    PRIMARY KEY,
-        app_id     TEXT    NOT NULL,
-        name       TEXT    NOT NULL,
-        page       TEXT,
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_app_projects_app ON app_projects(app_id);
-
-      CREATE TABLE IF NOT EXISTS app_records (
-        id         TEXT    PRIMARY KEY,
-        app_id     TEXT    NOT NULL,
-        project_id TEXT    REFERENCES app_projects(id) ON DELETE CASCADE,
-        page       TEXT,
-        data       TEXT    NOT NULL,
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_app_records_app_page ON app_records(app_id, page);
-      CREATE INDEX IF NOT EXISTS idx_app_records_app_project ON app_records(app_id, project_id);
-    `,
-  },
 ];

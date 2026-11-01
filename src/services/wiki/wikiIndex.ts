@@ -28,7 +28,6 @@ import { parseNativeTopic } from './nativeTopic';
 import { wikiLinkRegExp } from '@reading/core/wikiMarkup';
 import { findModuleFences, parseIndentedModuleFence } from '@reading/core/wikiModuleFence';
 import { findPhotoFences } from '@reading/core/wikiPhotoFence';
-import { findAppFences } from '@reading/core/wikiAppFence';
 import i18n from '@/i18n';
 
 export type WikiPageType = 'question' | 'excerpt' | 'concept' | 'entity' | 'output';
@@ -207,17 +206,16 @@ const SUMMARY_MAX = 80;
 /** 不像正文的行：空行、标题、列表项、围栏、图片、分隔线——摘要从第一行正文取 */
 const SUMMARY_SKIP = /^(?:#{1,6}[ \t]|[-*+][ \t]|\d+[.)][ \t]|:{3}|```|---|!\[)/;
 
-/** 模块代码块整段换成一行「自定义模块：标题」：源码动辄几百 KB，不能拿去做摘要或匹配。照片模块换成「照片网格」，应用块换成「应用」 */
+/** 模块代码块整段换成一行「自定义模块：标题」：源码动辄几百 KB，不能拿去做摘要或匹配。照片模块换成「照片网格」 */
 export function labelModules(body: string): string {
   let out = '';
   let from = 0;
-  const modules = findModuleFences(body).map(fence => ({ ...fence, kind: 'module' as const }));
-  const photos = findPhotoFences(body).map(fence => ({ ...fence, kind: 'photos' as const }));
-  const apps = findAppFences(body).map(fence => ({ ...fence, kind: 'app' as const }));
-  for (const fence of [...modules, ...photos, ...apps].sort((a, b) => a.start - b.start)) {
-    const title = fence.kind === 'module' ? parseIndentedModuleFence(fence.raw)?.attrs.title : undefined;
-    const label = fence.kind === 'photos' ? i18n.t('editor:photoModule.title')
-      : fence.kind === 'app' ? i18n.t('editor:appModule.title')
+  const modules = findModuleFences(body).map(fence => ({ ...fence, photos: false }));
+  const photos = findPhotoFences(body).map(fence => ({ ...fence, photos: true }));
+  for (const fence of [...modules, ...photos].sort((a, b) => a.start - b.start)) {
+    const title = fence.photos ? undefined : parseIndentedModuleFence(fence.raw)?.attrs.title;
+    const label = fence.photos
+      ? i18n.t('editor:photoModule.title')
       : typeof title === 'string' && title.trim()
         ? i18n.t('editor:module.placeholderWithTitle', { title: title.trim() })
         : i18n.t('editor:module.placeholder');

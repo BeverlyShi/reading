@@ -29,8 +29,6 @@
     "./tools": "./src/tools/index.ts",
     "./tools/*": "./src/tools/*.ts",
     "./photos/*": "./src/photos/*.ts",
-    "./apps/*": "./src/apps/*.ts",
-    "./wikiAppFence": "./src/wikiAppFence.ts",
     "./node": "./src/node/index.ts"
   },
   "scripts": {

@@ -395,24 +395,6 @@
     "undo": "撤销",
     "deleteFailed": "删除失败",
     "askAssistant": "让助手做一个",
-    "askDraft": "帮我做一个新组件：",
-    "apps": "应用库",
-    "insertApp": "插入到页面"
-  },
-  "apps": {
-    "dock": "应用面板",
-    "closeTab": "关闭{{name}}",
-    "openInDock": "在右侧展开",
-    "missing": "找不到应用「{{name}}」",
-    "notes": {
-      "add": "添加",
-      "new": "新便签",
-      "delete": "删除这条便签",
-      "byAI": "助手记的",
-      "noPage": "未关联页面"
-    }
-  },
-  "appModule": {
-    "title": "应用"
+    "askDraft": "帮我做一个新组件："
   }
 }
