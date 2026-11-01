@@ -15,6 +15,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { tr } from '../uiLang.js';
 import { SEED_CLAUDE, SEED_CLAUDE_EN, SEED_CLAUDE_LEGACY, SEED_CLAUDE_LEGACY_EN } from './seed.js';
+import { noteSelfWrite } from './watch.js';
 
 /** 树里的一行：目录或逻辑 .md 页面；主题 JSON 同样映射为 .md，保持链接身份稳定 */
 export interface WikiEntry {
@@ -157,6 +158,12 @@ async function topicNativePath(root: string, rel: string): Promise<string | null
   return native ? safeJoin(root, native, false) : null;
 }
 
+/** 写一页之前登记自写（文件监听据此丢掉 app 自己的事件，见 watch.ts）：逻辑 .md 与主题的原生 JSON 都登记 */
+function noteSelfWrites(p: string, native: string | null): void {
+  noteSelfWrite(p);
+  if (native) noteSelfWrite(native);
+}
+
 function validateTopicDocument(content: string): void {
   let value: any;
   try {
@@ -255,6 +262,7 @@ export async function wikiSeed(root: string, lang?: string | null, layout?: Wiki
   const legacy = (layout ?? (await detectSeedLayout(rootC))) === 'legacy';
   const claude = path.join(rootC, 'CLAUDE.md');
   if (!(await present(claude))) {
+    noteSelfWrite(claude);
     try {
       const text = legacy ? (lang === 'en' ? SEED_CLAUDE_LEGACY_EN : SEED_CLAUDE_LEGACY) : lang === 'en' ? SEED_CLAUDE_EN : SEED_CLAUDE;
       await fs.writeFile(claude, text);
@@ -265,6 +273,7 @@ export async function wikiSeed(root: string, lang?: string | null, layout?: Wiki
   if (!legacy) await ensureGitignoreAt(rootC).catch(() => {});
   for (const dir of legacy ? LEGACY_SEED_DIRS : SEED_DIRS) {
     const p = path.join(rootC, dir);
+    noteSelfWrite(p);
     try {
       await fs.mkdir(p, { recursive: true });
       // 空目录进不了 git，各放一枚 .gitkeep（列树时跳过）
@@ -346,6 +355,7 @@ export async function wikiReadFile(root: string, rel: string): Promise<string> {
 export async function wikiWriteFile(root: string, rel: string, content: string, commit?: boolean | null): Promise<void> {
   const p = await safeJoin(root, rel, true);
   const native = await topicNativePath(root, rel);
+  noteSelfWrites(p, native);
   if (isTopicDocument(content)) {
     if (!native) throw new Error(tr('原生文档仅支持学习主题', 'Native documents are only supported for topics'));
     validateTopicDocument(content);
@@ -412,6 +422,7 @@ export async function wikiRemoveDir(root: string, dir: string, recursive?: boole
     const names = await fs.readdir(target);
     if (names.some(name => name !== '.gitkeep' && name !== '.DS_Store')) return false;
   }
+  noteSelfWrite(target, { prefix: true });
   try {
     await fs.rm(target, { recursive: true, force: true });
   } catch (e) {
@@ -427,6 +438,7 @@ export async function wikiCreateFile(root: string, rel: string, content: string)
   if ((await present(p)) || (native && (await present(native)))) {
     throw new Error(tr(`${rel} 已存在`, `${rel} already exists`));
   }
+  noteSelfWrites(p, native);
   if (isTopicDocument(content)) {
     if (!native) throw new Error(tr('原生文档仅支持学习主题', 'Native documents are only supported for topics'));
     validateTopicDocument(content);
@@ -448,6 +460,7 @@ export async function wikiDeleteFile(root: string, rel: string): Promise<void> {
   const hasLegacy = await present(p);
   const hasNative = native ? await present(native) : false;
   if (!hasLegacy && !hasNative) throw new Error(tr(`${rel} 不存在`, `${rel} doesn't exist`));
+  noteSelfWrites(p, native);
   try {
     if (hasLegacy) await fs.rm(p);
     if (hasNative && native) await fs.rm(native);
@@ -499,6 +512,7 @@ async function ensureParentDir(rootC: string, rel: string): Promise<void> {
       if (!within(real, rootC)) throw new Error(tr('wiki 路径越界', 'Wiki path is outside the wiki folder'));
       if (!(await fs.stat(real)).isDirectory()) throw new Error(tr(`${seg} 不是文件夹`, `${seg} is not a folder`));
     } else {
+      noteSelfWrite(cur);
       try {
         await fs.mkdir(cur);
       } catch (e) {
@@ -529,6 +543,8 @@ async function moveOne(rootC: string, root: string, fromRel: string, toRel: stri
   if ((await present(dst)) && !(await sameFile(src, dst))) {
     throw new Error(tr(`${toRel} 已存在`, `${toRel} already exists`));
   }
+  noteSelfWrite(src, { prefix: true });
+  noteSelfWrite(dst, { prefix: true });
   try {
     await fs.rename(src, dst);
   } catch (e) {
@@ -657,16 +673,67 @@ export async function wikiCopyIn(root: string, srcAbsPath: string, destRel: stri
   for (let n = 1; n <= COPY_NAME_TRIES; n++) {
     const rel = [...segs, n === 1 ? file : `${base} ${n}${ext}`].join('/');
     const dst = await safeJoin(root, rel, false);
+    noteSelfWrite(dst);
     try {
       await fs.copyFile(srcAbsPath, dst, fsConstants.COPYFILE_EXCL);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === 'EEXIST') continue;
       throw new Error(tr(`复制 ${file} 失败: ${errText(e)}`, `Failed to copy ${file}: ${errText(e)}`));
     }
+    // 大文件复制得久：复制完从现在起再算一次，别让开头那次登记先过期
+    noteSelfWrite(dst);
     return { rel, sha1: await sha1Of(dst) };
   }
   throw new Error(tr(`${file} 的同名文件太多`, `Too many files named ${file}`));
 }
+
+/** 一个 rel 在盘上的样子（文件监听认新增 / 删除 / 挪动用）；不存在 kind 为 null */
+export interface WikiPathStat {
+  rel: string;
+  kind: 'file' | 'dir' | null;
+  size: number | null;
+  mtimeMs: number | null;
+}
+
+/**
+ * 一批 rel 现在在不在、是文件还是文件夹（原文二进制不在 wikiListTree 里，只能逐个看）。
+ * 不跟软链（软链按文件算），形状不对的 rel 当不存在。
+ */
+export async function wikiStatPaths(root: string, rels: string[]): Promise<WikiPathStat[]> {
+  const rootC = await canonicalRoot(root);
+  return Promise.all(rels.map(async (rel): Promise<WikiPathStat> => {
+    try {
+      checkRelShape(rel);
+      const stat = await fs.lstat(path.join(rootC, rel));
+      return {
+        rel,
+        kind: stat.isDirectory() ? 'dir' : 'file',
+        size: stat.isDirectory() ? null : stat.size,
+        mtimeMs: Math.floor(stat.mtimeMs),
+      };
+    } catch {
+      return { rel, kind: null, size: null, mtimeMs: null };
+    }
+  }));
+}
+
+/** 文件监听要的根：realpath 过的（自写登记表按它记路径） */
+export async function wikiCanonicalRoot(root: string): Promise<string> {
+  return canonicalRoot(root);
+}
+
+// ── 文件监听（watch.ts）────────────────────────────────────────────────────
+
+export {
+  isIgnoredWikiRel,
+  isSelfWrite,
+  noteSelfWrite,
+  SELF_WRITE_TTL_MS,
+  startWikiWatch,
+  WATCH_DEBOUNCE_MS,
+  type WikiWatchHandle,
+  type WikiWatchOptions,
+} from './watch.js';
 
 // ── 我的组件（.reading/components/）────────────────────────────────────────
 

@@ -22,6 +22,7 @@ import './photos';
 import './remotePdf';
 import './transcribe';
 import './zhihu';
+import { stopWikiWatcher } from './wikiWatcher';
 import { registerPreviewCommands } from './preview';
 import { registerProtocolHandlers, registerSchemes } from './protocol';
 import { registerUpdater } from './updater';
@@ -206,6 +207,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('will-quit', () => {
+  stopWikiWatcher();
   shutdownRelay();
   shutdownAgent();
   closeDb();
