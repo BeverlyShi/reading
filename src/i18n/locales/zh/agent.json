@@ -37,6 +37,7 @@
     "edit": "改文件",
     "fetch_url": "看网页",
     "ask_user": "问你问题",
+    "save_component": "存组件",
     "other": "用工具"
   },
   "toolRunning": "正在{{label}}…",

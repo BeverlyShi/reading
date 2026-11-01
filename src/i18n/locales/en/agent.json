@@ -37,6 +37,7 @@
     "edit": "edit a file",
     "fetch_url": "read a web page",
     "ask_user": "ask you",
+    "save_component": "save a component",
     "other": "use a tool"
   },
   "toolRunning": "Trying to {{label}}…",

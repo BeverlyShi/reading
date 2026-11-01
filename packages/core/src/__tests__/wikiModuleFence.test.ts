@@ -68,6 +68,15 @@ describe('serializeModuleFence / parseModuleFence 恒等', () => {
     expect(roundtrip(attrs)).toEqual(attrs);
   });
 
+  it('component 紧跟在 width 后写进 JSON，读回原样；空值不写', () => {
+    const attrs = { ...BASE, code: 'x', component: { id: 'timeline', version: 2, base: '时间线 v1' } };
+    const text = serializeModuleFence(attrs);
+    expect(text.split('\n')[0]).toContain('"width":60,"component":{"id":"timeline","version":2,"base":"时间线 v1"}');
+    expect(roundtrip(attrs)).toEqual(attrs);
+    expect(serializeModuleFence({ ...BASE, code: 'x', component: null })).not.toContain('component');
+    expect(serializeModuleFence({ ...BASE, code: 'x', component: {} })).not.toContain('component');
+  });
+
   it('围栏比源码里最长的反引号串多一个', () => {
     expect(serializeModuleFence({ ...BASE, code: 'a' }).startsWith(`\`\`\`${MODULE_FENCE_LANG} `)).toBe(true);
     const text = serializeModuleFence({ ...BASE, code: '`````' });

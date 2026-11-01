@@ -128,8 +128,11 @@
       "state": "交互模块状态必须是有效的 JSON 对象（最多 64 KB）",
       "texts": "模块文字必须是文本字典（最多 64 KB）",
       "layout": "交互模块排版不受支持",
-      "width": "交互模块宽度必须为 25–100"
-    }
+      "width": "交互模块宽度必须为 25–100",
+      "component": "交互模块的组件来源不合法"
+    },
+    "askAssistant": "让助手改",
+    "askAssistantDraft": "把这页里的「{{title}}」模块改成："
   },
   "outputCitations": {
     "label": "被总结引用"
@@ -276,6 +279,10 @@
         "title": "公式块",
         "description": "独占一行的 LaTeX 公式"
       },
+      "moduleLibrary": {
+        "title": "模块库",
+        "description": "从组件库插入能点、能改的模块"
+      },
       "interactiveModule": {
         "title": "自定义模块",
         "description": "嵌入 AI 生成的交互内容"
@@ -348,7 +355,8 @@
   },
   "wikiService": {
     "desktopOnly": "wiki 仅桌面版支持",
-    "invalidPath": "wiki 路径非法"
+    "invalidPath": "wiki 路径非法",
+    "noRoot": "还没有选择 wiki 目录"
   },
   "moduleFrame": {
     "collapse": "收起",
@@ -374,5 +382,19 @@
     "title": "引用",
     "albumPhotos_other": "「{{title}}」里的 {{count}} 张照片",
     "book": "《{{title}}》"
+  },
+  "moduleLibrary": {
+    "title": "模块库",
+    "components": "组件库",
+    "builtin": "内置",
+    "mine": "我的",
+    "search": "搜索",
+    "basedOn": "基于 {{base}}",
+    "delete": "删除",
+    "deleted": "已删除「{{name}}」",
+    "undo": "撤销",
+    "deleteFailed": "删除失败",
+    "askAssistant": "让助手做一个",
+    "askDraft": "帮我做一个新组件："
   }
 }

@@ -1,7 +1,7 @@
 /**
  * wikiModuleFence.ts — 自定义模块（interactiveModule）在 Markdown 里的无损写法，app 与 MCP 工具共用。
  *
- * ```reading-module {"version":1,"title":"时间线","format":"react","layout":"left","width":60,"state":{…}}
+ * ```reading-module {"version":1,"title":"时间线","format":"react","layout":"left","width":60,"component":{"id":"timeline","version":2},"state":{…}}
  * export function Pattern() { … }
  * ```
  *
@@ -22,6 +22,7 @@ export interface ModuleFenceAttrs {
   format?: unknown;
   layout?: unknown;
   width?: unknown;
+  component?: unknown;
   html?: unknown;
   code?: unknown;
   state?: unknown;
@@ -39,6 +40,11 @@ function sourceKey(format: unknown): 'code' | 'html' {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** 来自组件库的模块才写 component：至少要有字符串 id 与数字 version，空值（null、缺省）不落盘 */
+function isComponentLike(value: unknown): boolean {
+  return isPlainObject(value) && typeof value.id === 'string' && typeof value.version === 'number';
 }
 
 function longestBacktickRun(text: string): number {
@@ -59,6 +65,7 @@ export function serializeModuleFence(attrs: ModuleFenceAttrs): string {
     layout: attrs.layout,
     width: attrs.width,
   };
+  if (isComponentLike(attrs.component)) meta.component = attrs.component;
   if (isPlainObject(attrs.state) && Object.keys(attrs.state).length > 0) meta.state = attrs.state;
   if (isPlainObject(attrs.texts) && Object.keys(attrs.texts).length > 0) meta.texts = attrs.texts;
   const other = attrs[otherKey];

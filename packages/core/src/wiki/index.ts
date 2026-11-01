@@ -402,3 +402,16 @@ export async function wikiReadImage(root: string, rel: string): Promise<WikiImag
   const bytes = await fs.readFile(p);
   return { mime, data: bytes.toString('base64') };
 }
+
+// ── 我的组件（.reading/components/）────────────────────────────────────────
+
+export {
+  COMPONENTS_DIR,
+  COMPONENTS_TRASH_DIR,
+  deleteComponent,
+  listComponents,
+  restoreComponent,
+  saveComponent,
+  type SaveComponentInput,
+  type StoredComponent,
+} from './components.js';
