@@ -12,6 +12,8 @@ import type { Book } from '@/types/book';
 import type { SelectionParams } from '@/types/translation';
 import { isTauri } from '@/services/env';
 import { LoadingVeil } from '@/components/LoadingVeil';
+import { resolveBookPath } from '@/services/sources/bookFolders';
+import { useWikiStore } from '@/stores/wikiStore';
 
 // Worker configured in pdf.ts parser; reuse the same static path
 pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
@@ -51,7 +53,7 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
           let buffer: ArrayBuffer;
           if (isTauri()) {
             const { readFile } = await import('@/platform');
-            const bytes = await readFile(book.filePath);
+            const bytes = await readFile(resolveBookPath(book, useWikiStore.getState().root));
             buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
           } else {
             throw new Error(t('pdf.tauriOnly'));
@@ -95,7 +97,7 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
         loadingTaskRef.current?.destroy().catch(() => {});
       };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [book.id, book.filePath]);
+    }, [book.id, book.filePath, book.relPath]);
 
     // ── Restore initial scroll position ──────────────────────────────────────
     const initialPositionApplied = useRef(false);

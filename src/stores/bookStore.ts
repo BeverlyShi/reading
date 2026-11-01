@@ -17,6 +17,8 @@ import type { LightweightAiCallback } from '@/services/bookService';
 import { deriveProgress, type TranscribeView } from '@/stores/transcribeProgress';
 import { useOpenBookRequestStore } from '@/stores/openBookRequestStore';
 import { onBookLocationsChanged } from '@/services/bookLocationService';
+import { resolveBookPath } from '@/services/sources/bookFolders';
+import { useWikiStore } from '@/stores/wikiStore';
 import type { ParseSource } from '@/services/parsers/base';
 import type { Book, BookProgress } from '@/types/book';
 
@@ -35,8 +37,9 @@ const effectTimers = new Map<string, ReturnType<typeof setTimeout>>();
 // 否则读库拿到写入前的旧进度，会把内存里的新进度盖回去（整屏返回主题：卸载补存与 WikiPage 重读书单同一次提交）
 const pendingProgressWrites = new Set<Promise<unknown>>();
 
+/** 读这本书的来源：落进 wiki 的 epub / pdf 以 wiki 根 + rel_path 为准（根换了也读得到），见 bookFolders.resolveBookPath */
 export function getBookSource(book: Book): ParseSource | null {
-  if (isTauri()) return { type: 'path', path: book.filePath };
+  if (isTauri()) return { type: 'path', path: resolveBookPath(book, useWikiStore.getState().root) };
   const file = browserFileCache.get(book.id);
   return file ? { type: 'file', file, path: book.filePath } : null;
 }
