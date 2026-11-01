@@ -24,7 +24,7 @@ import { setBookFilePath, setBookLocation, wikiAbsPath } from '@/services/bookLo
 import { formatDay, untitledBookPageName } from '@/services/topics/createKnowledge';
 import { parsePage } from '@/services/wiki/frontmatter';
 import { docToMarkdown, wikiMarkdownSchema } from '@/services/wiki/markdownRoundtrip';
-import { copyIntoWiki, createFile, ensureDir, readFile } from '@/services/wiki/wikiService';
+import { copyIntoWiki, createFile, ensureDir, readFile, writeFile } from '@/services/wiki/wikiService';
 import type { Book } from '@/types/book';
 
 /** 一本书落盘要看的那几样（Book 的子集，迁移时直接从 books 表读） */
@@ -56,6 +56,8 @@ export interface SourceFilePorts {
   readTranscript: (bookId: string) => Promise<TranscriptParagraphText[]>;
   setLocation: (bookId: string, rel: string | null, sha1: string | null) => Promise<void>;
   setFilePath: (bookId: string, absPath: string) => Promise<void>;
+  /** 覆盖写一份已有的快照（转写完成后重写转写稿）；只有 rewriteTranscriptSnapshot 用 */
+  writeFile?: (root: string, rel: string, content: string) => Promise<void>;
 }
 
 // ── 纯函数 ───────────────────────────────────────────────────────────────────
@@ -248,7 +250,7 @@ export async function placeBookFile(
 
   // article / transcript：生成 .md 快照
   const body = book.format === 'transcript'
-    ? (transcriptMarkdown(await ports.readTranscript(book.id)) || (book.sourceUrl ?? ''))
+    ? await transcriptBody(book, ports)
     : htmlToMarkdown(await ports.readRawText(book.id));
   const content = sourceSnapshotContent(book, body);
   if (dir) await ports.ensureDir(root, dir);
@@ -256,6 +258,28 @@ export async function placeBookFile(
   const sha1 = await sha1Hex(content);
   await ports.setLocation(book.id, rel, sha1);
   return { status: 'placed', rel, sha1 };
+}
+
+/** 转写稿正文：有转写按段写，没有退回来源链接 */
+async function transcriptBody(book: PlaceableBook, ports: SourceFilePorts): Promise<string> {
+  return transcriptMarkdown(await ports.readTranscript(book.id)) || (book.sourceUrl ?? '');
+}
+
+/**
+ * 转写完成后原地重写这本书的转写稿（同一个文件，不另起「名字 2」）：页头照旧，正文换成最新的转写，指纹跟着更新。
+ * rel 是它现在的位置（books.rel_path）。
+ */
+export async function rewriteTranscriptSnapshot(
+  root: string,
+  book: PlaceableBook,
+  rel: string,
+  opts: { ports?: SourceFilePorts } = {},
+): Promise<void> {
+  const ports = opts.ports ?? productionSourceFilePorts();
+  if (!ports.writeFile) throw new Error('writeFile port missing');
+  const content = sourceSnapshotContent(book, await transcriptBody(book, ports));
+  await ports.writeFile(root, rel, content);
+  await ports.setLocation(book.id, rel, await sha1Hex(content));
 }
 
 // ── 产品侧 ports ─────────────────────────────────────────────────────────────
@@ -285,5 +309,6 @@ export function productionSourceFilePorts(): SourceFilePorts {
     readTranscript: readTranscriptParagraphs,
     setLocation: setBookLocation,
     setFilePath: setBookFilePath,
+    writeFile: (root, rel, content) => writeFile(root, rel, content),
   };
 }

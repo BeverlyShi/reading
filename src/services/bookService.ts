@@ -12,6 +12,8 @@ import type { Book, BookProgress, ReaderSettings, Topic, TopicSource } from '@/t
 import { READER_SETTINGS_DEFAULTS } from '@/types/book';
 import i18n, { type UiLanguage } from '@/i18n';
 import { notifyBookLocationsChanged } from './bookLocationService';
+import { isWikiLayoutV2 } from './wiki/wikiLayoutFlag';
+import { useWikiStore } from '@/stores/wikiStore';
 
 /** 原文位置（rel_path / file_hash）的读写在 bookLocationService，这里转出去给按书操作的调用方 */
 export { getBookLocations, setBookLocation } from './bookLocationService';
@@ -129,6 +131,16 @@ export async function getAllBooks(): Promise<Book[]> {
     if (row.format === 'transcript') b.transcriptReady = readySet.has(row.id);
     return b;
   });
+}
+
+/** 每本书的文件位置（file_path / rel_path / 指纹）：原文被挪了之后内存里的书库据此就地更新，不整份重读 */
+export async function getBookPaths(): Promise<Array<Pick<Book, 'id' | 'filePath' | 'relPath' | 'fileHash'>>> {
+  if (!isTauri()) return [];
+  const db = await getDb();
+  const rows = await db.select<Array<{ id: string; file_path: string; rel_path: string | null; file_hash: string | null }>>(
+    'SELECT id, file_path, rel_path, file_hash FROM books',
+  );
+  return rows.map(row => ({ id: row.id, filePath: row.file_path, relPath: row.rel_path, fileHash: row.file_hash }));
 }
 
 /** 只含书目标识的轻量投影，见 getBookDigests */
@@ -256,6 +268,41 @@ interface ParsePlan {
   remote: { arxivMeta: ArxivMeta | null; fallbackTitle: string } | null;
 }
 
+/** 导入的落盘选项（主题即文件夹） */
+export interface ImportBookOptions {
+  /**
+   * 新布局下这本书落进哪个文件夹（相对 wiki 根，见 bookFolders.importDestDir）；不给 = `待整理/`。
+   * 老布局不落盘，这一项不起作用。
+   */
+  destDir?: string | null;
+}
+
+/**
+ * 新布局才有的根（不在 Electron / 没迁移时 null）。同步判断：老布局的导入不能因为它多等一拍
+ * （正文解析在后台跑，导入返回的时机不该变）。
+ */
+function folderRoot(): string | null {
+  if (!isTauri()) return null;
+  const root = useWikiStore.getState().root;
+  return isWikiLayoutV2(root) ? root : null;
+}
+
+/** 本地 epub / pdf 的内容指纹：新布局复制进 wiki 后 file_path 指向副本，查重要按内容（books.file_hash） */
+async function localFileHash(path: string): Promise<string | null> {
+  try {
+    return await invoke<string>('file_sha1', { path });
+  } catch (e) {
+    console.warn('[importBook] file_sha1 failed, skipped:', path, e);
+    return null;
+  }
+}
+
+/** 新导入的书落进文件夹（新布局才落），落定的位置并进返回的那本书 */
+async function placeImported(book: Book, destDir: string | null | undefined): Promise<Book> {
+  const placed = await (await import('./sources/bookFolders')).placeNewBook(book, destDir);
+  return placed ? { ...book, ...placed } : book;
+}
+
 export async function importBook(
   source: ParseSource,
   onStatsReady?: (bookId: string, totalChars: number) => void,
@@ -264,6 +311,7 @@ export async function importBook(
   _onLightweightAiDone?: LightweightAiCallback,
   /** 收件箱收录时带上来源订阅源（迁移 v103）；本期只写不读，供日后「这篇从哪来的」溯源 */
   feedId?: string | null,
+  opts: ImportBookOptions = {},
 ): Promise<Book> {
   const inputPath = source.path;
   const isUrlSource = inputPath.startsWith('http://') || inputPath.startsWith('https://');
@@ -282,16 +330,25 @@ export async function importBook(
     if (existing.length > 0) throw new Error('DUPLICATE');
   };
   await assertNotDuplicate(inputPath);
+  // 新布局：本地 epub / pdf 另按内容查重（同一份文件从别处再导一次也认得出）
+  if (folderRoot() && source.type === 'path' && !isUrlSource && /\.(epub|pdf)$/i.test(inputPath)) {
+    const hash = await localFileHash(inputPath);
+    if (hash) {
+      const db = await getDb();
+      const same = await db.select<Array<{ id: string }>>('SELECT id FROM books WHERE file_hash = ? LIMIT 1', [hash]);
+      if (same.length > 0) throw new Error('DUPLICATE');
+    }
+  }
 
   // BEV-250 链接类型识别分流：播客单集 → 转写链路；暂不支持的播客平台 → 明确报错；
   // 其余链接照旧走下方文章/文件解析。
   if (source.type === 'path' && (isPodcastUrl(inputPath) || isUnsupportedPodcastUrl(inputPath))) {
-    return importPodcastEpisode(inputPath);
+    return importPodcastEpisode(inputPath, undefined, opts);
   }
   // 不认识的站点：联网探测页面里的 <audio>/<video> 与 RSS enclosure，恰好一个媒体才当音视频，否则照旧当网页
   if (source.type === 'path' && isUrlSource && !looksLikePdfUrl(normalizedUrl)) {
     const probed = await probeMediaEpisode(inputPath);
-    if (probed) return importPodcastEpisode(inputPath, probed);
+    if (probed) return importPodcastEpisode(inputPath, probed, opts);
   }
 
   // 网址指向 PDF（形态上就是，或抓下来才发现是）→ 下到本地，按本地 PDF 解析落库；
@@ -348,6 +405,7 @@ export async function importBook(
   // 远程 PDF 记用户贴的原始网址：MCP 按用户传的网址 findBookBySourceUrl 查重
   const sourceUrl = remote ? inputPath : parsed.format === 'article' && isUrlSource ? filePath : null;
 
+  let deepParsing: Promise<void> = Promise.resolve();
   if (isTauri()) {
     const db = await getDb();
     await db.execute(
@@ -368,7 +426,7 @@ export async function importBook(
       ).catch(err => console.warn('[content_raw article]', err));
     }
 
-    parser.deepParse(parseSource).then(async result => {
+    deepParsing = parser.deepParse(parseSource).then(async result => {
       if (result.scanError === 'SCANNED_PDF') {
         // 扫描版两分支的错误码保留：SCANNED_PDF 上层弹「无文字层」提示，低信息量书名不弹
         onDeepParseError?.(id, isLowInfoTitle(title) ? 'SCANNED_PDF_LOW_INFO' : 'SCANNED_PDF');
@@ -393,7 +451,7 @@ export async function importBook(
     }).catch(err => console.warn('[deepParse]', err));
   }
 
-  return toBook({
+  const book = toBook({
     id, file_path: filePath, title,
     author, language: parsed.language,
     cover_data: parsed.coverData, format: parsed.format,
@@ -402,6 +460,14 @@ export async function importBook(
     ai_summary: null, tags: null, topic_id: null, topic_source: null,
     first_opened_at: null, // 新导入 = 未读，见迁移 v100
   });
+  if (!folderRoot()) return book;
+  const placed = await placeImported(book, opts.destDir);
+  // 新布局：网址 PDF 已经复制进 wiki，数据目录 pdfs/ 里下载的那份等正文解析完就删掉（解析读的是它）
+  if (remote && placed.relPath && placed.filePath !== filePath) {
+    void deepParsing.finally(() => invoke('remove_downloaded_pdf', { path: filePath })
+      .catch(err => console.warn('[importBook] remove_downloaded_pdf', err)));
+  }
+  return placed;
 }
 
 /**
@@ -412,7 +478,7 @@ export async function importBook(
  * 判定为播客远端链路，先下载再走 paraformer-v2 异步 ASR（带说话人分离）。source_url 既是
  * provenance，也是转写重试时的「重新解析音频直链」锚点（音频直链不入库）。
  */
-async function importPodcastEpisode(url: string, resolved?: ResolvedEpisode): Promise<Book> {
+async function importPodcastEpisode(url: string, resolved?: ResolvedEpisode, opts: ImportBookOptions = {}): Promise<Book> {
   const episode = resolved ?? await resolvePodcastEpisode(url); // 抛 UNSUPPORTED_PODCAST_SOURCE / NOT_A_PODCAST
   const id = crypto.randomUUID();
   const now = Date.now();
@@ -435,7 +501,7 @@ async function importPodcastEpisode(url: string, resolved?: ResolvedEpisode): Pr
     }
   }
 
-  return toBook({
+  const book = toBook({
     id, file_path: url, title,
     author: episode.podcastName, language: '',
     cover_data: episode.coverData ?? null, format: 'transcript',
@@ -444,6 +510,8 @@ async function importPodcastEpisode(url: string, resolved?: ResolvedEpisode): Pr
     ai_summary: null, tags: null, topic_id: null, topic_source: null,
     first_opened_at: null, // 新导入 = 未读，见迁移 v100
   });
+  // 新布局：先落一份只有页头与来源的转写稿，转写完成后原地重写（refreshTranscriptFile）
+  return folderRoot() ? placeImported(book, opts.destDir) : book;
 }
 
 /**

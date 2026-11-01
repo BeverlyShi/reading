@@ -37,6 +37,9 @@ import {
   wikiSeed,
   wikiWriteFile,
 } from '@reading/core/wiki';
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import path from 'node:path';
 import { backupDatabase, enqueue, executeBatch, executor } from './db';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -120,6 +123,14 @@ registerCommand('wiki_read_image', a => wikiReadImage(a.root, a.rel));
 registerCommand('wiki_move', a => wikiMove(a.root, a.from, a.to));
 registerCommand('wiki_ensure_gitignore', a => wikiEnsureGitignore(a.root));
 registerCommand('wiki_copy_in', a => wikiCopyIn(a.root, a.srcAbsPath, a.destRel));
+// 导入前给本地原文算内容指纹（与 books.file_hash 比查重：复制进 wiki 后 file_path 指向副本，按路径查不出来）
+registerCommand('file_sha1', async a => {
+  const file = String(a.path ?? '');
+  if (!path.isAbsolute(file)) throw new Error(tr(`不是绝对路径：${file}`, `Not an absolute path: ${file}`));
+  const hash = createHash('sha1');
+  for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
+  return hash.digest('hex');
+});
 registerCommand('wiki_components_list', a => listComponents(a.root));
 registerCommand('wiki_component_save', a => saveComponent(a.root, a.input));
 registerCommand('wiki_component_delete', a => deleteComponent(a.root, a.id));

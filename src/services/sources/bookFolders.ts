@@ -12,7 +12,7 @@
  */
 
 import { getBookLocations, wikiAbsPath } from '@/services/bookLocationService';
-import { placeBookFile, type PlaceableBook } from '@/services/sources/sourceFiles';
+import { placeBookFile, rewriteTranscriptSnapshot, type PlaceableBook } from '@/services/sources/sourceFiles';
 import { relocate, relocateRemoved, type RelMove } from '@/services/wiki/relocate';
 import type { WikiIndex } from '@/services/wiki/wikiIndex';
 import { excerptRelForSource, INBOX_DIR, isFolderTopicRel } from '@/services/wiki/wikiLayout';
@@ -148,8 +148,10 @@ export async function undoBookMoves(root: string, moves: readonly RelMove[]): Pr
   await relocate(root, moves.map(move => ({ from: move.to, to: move.from })).reverse(), { message: 'wiki: 撤销移动原文' });
 }
 
-async function currentRoot(): Promise<string | null> {
-  return useWikiStore.getState().root;
+/** 当前 wiki 根，且已迁到新布局时才返回（导入、删除原文据此决定要不要动盘） */
+export function folderLayoutRoot(): string | null {
+  const root = useWikiStore.getState().root;
+  return isFolderLayout(root) ? root : null;
 }
 
 /**
@@ -161,8 +163,8 @@ export async function placeNewBook(
   book: PlaceableBook,
   destDir?: string | null,
 ): Promise<Pick<Book, 'relPath' | 'fileHash'> & Partial<Pick<Book, 'filePath'>> | null> {
-  const root = await currentRoot();
-  if (!isFolderLayout(root)) return null;
+  const root = folderLayoutRoot();
+  if (!root) return null;
   try {
     const taken = new Set(useWikiStore.getState().tree.map(entry => entry.relPath.toLowerCase()));
     const result = await placeBookFile(root, book, destDir || INBOX_DIR, { taken: { has: rel => taken.has(rel.toLowerCase()) } });
@@ -176,6 +178,23 @@ export async function placeNewBook(
   } catch (e) {
     console.warn('[bookFolders] failed to place imported book, skipped:', book.id, e);
     return null;
+  }
+}
+
+/**
+ * 转写完成后重写这本书在文件夹里的转写稿（覆盖同一个文件）；还没落盘的（导入时没落成）这时补落进 `待整理/`。
+ * 老布局什么都不做。失败只记警告：转写本身已经成功，转写稿下次转写再补。
+ */
+export async function refreshTranscriptFile(book: PlaceableBook): Promise<void> {
+  const root = folderLayoutRoot();
+  if (!root || book.format !== 'transcript') return;
+  try {
+    const rel = (await getBookLocations()).get(book.id);
+    if (rel) await rewriteTranscriptSnapshot(root, book, rel);
+    else await placeNewBook(book, INBOX_DIR);
+    void refreshWikiViews();
+  } catch (e) {
+    console.warn('[bookFolders] failed to rewrite transcript file, skipped:', book.id, e);
   }
 }
 

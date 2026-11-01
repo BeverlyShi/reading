@@ -3,7 +3,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  formatTimestamp, htmlToMarkdown, placeBookFile, safeFileName, sourceSnapshotHead, transcriptMarkdown,
+  formatTimestamp, htmlToMarkdown, placeBookFile, rewriteTranscriptSnapshot, safeFileName, sourceSnapshotHead, transcriptMarkdown,
   type PlaceableBook, type SourceFilePorts,
 } from '../sourceFiles';
 import { parsePage } from '@/services/wiki/frontmatter';
@@ -41,6 +41,7 @@ function memoryPorts(opts: { external?: Record<string, string>; raw?: Record<str
     readTranscript: async id => opts.transcript?.[id] ?? [],
     setLocation: async (id, rel, sha1) => { locations.set(id, { rel, sha1 }); },
     setFilePath: async (id, abs) => { filePaths.set(id, abs); },
+    writeFile: async (_root, rel, content) => { files.set(rel, content); },
   };
   return { ports, files, dirs, locations, filePaths };
 }
@@ -142,5 +143,27 @@ describe('placeBookFile', () => {
     expect(r).toEqual({ status: 'placed', rel: '主题/旅行 2', sha1: null });
     expect(mem.dirs.has('主题/旅行 2')).toBe(true);
     expect(mem.locations.get('b1')).toEqual({ rel: '主题/旅行 2', sha1: null });
+  });
+});
+
+describe('rewriteTranscriptSnapshot', () => {
+  it('转写完成后原地重写同一个转写稿：正文换成转写、页头照旧、指纹更新，不另起「名字 2」', async () => {
+    const transcript: Record<string, Array<{ startMs: number; text: string }>> = {};
+    const mem = memoryPorts({ transcript });
+    const podcast = book({ title: '播客', format: 'transcript', sourceUrl: 'https://p.com/1' });
+    const placed = await placeBookFile(ROOT, podcast, '主题', { ports: mem.ports });
+    expect(placed).toMatchObject({ status: 'placed', rel: '主题/播客.md' });
+    const before = mem.locations.get('b1')!.sha1;
+    expect(mem.files.get('主题/播客.md')).toContain('https://p.com/1');
+
+    transcript.b1 = [{ startMs: 5000, text: '开场' }];
+    await rewriteTranscriptSnapshot(ROOT, podcast, '主题/播客.md', { ports: mem.ports });
+
+    expect([...mem.files.keys()]).toEqual(['主题/播客.md']);
+    const text = mem.files.get('主题/播客.md')!;
+    expect(parsePage(text).meta.bookId).toBe('b1');
+    expect(text).toContain('[00:05] 开场');
+    expect(mem.locations.get('b1')).toMatchObject({ rel: '主题/播客.md' });
+    expect(mem.locations.get('b1')!.sha1).not.toBe(before);
   });
 });

@@ -34,6 +34,8 @@ import { agentAvailable } from '@/services/agentService';
 import { ApiKeySettingsDialog } from '@/components/ApiKeySettingsDialog';
 import { OnboardingKeyDialog } from '@/components/OnboardingKeyDialog';
 import { ImportModal } from '@/components/ImportModal';
+import { importDestDir } from '@/services/sources/bookFolders';
+import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
 import { UpdateDialog } from '@/components/UpdateDialog';
 import { AppSidebar, SIDEBAR_WIDTH, SIDEBAR_WIDTH_ICON, type TabKey } from '@/components/AppSidebar';
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
@@ -556,6 +558,8 @@ function App() {
           onOpenChange={setImportOpen}
           initialUrl={importUrl}
           topicRel={importTopic?.rel}
+          // 主题即文件夹：从主题里导入的直接落进这个主题文件夹（老布局不落盘，导入后照旧写页头 book_ids）
+          destDir={importTopic && isWikiLayoutV2(importTopic.root) ? importDestDir(importTopic.rel) : undefined}
           onImported={ids => {
             if (importTopic) {
               const id = ++topicImportSeq.current;

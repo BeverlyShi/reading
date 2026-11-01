@@ -34,6 +34,8 @@ interface ImportModalProps {
   initialUrl?: string;
   /** 当前主题的 rel：「照片放进」只列这个主题里的照片集；不传列全部 */
   topicRel?: string;
+  /** 主题即文件夹布局：导入的东西落进哪个文件夹（相对 wiki 根）；不传 = 待整理。老布局不起作用 */
+  destDir?: string;
 }
 
 type Tab = 'file' | 'url';
@@ -50,7 +52,7 @@ const TABS = [
   { id: 'url', labelKey: 'modal.tabs.url', icon: Link },
 ] as const satisfies readonly { id: Tab; labelKey: string; icon: typeof FileText }[];
 
-export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicRel }: ImportModalProps) {
+export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicRel, destDir }: ImportModalProps) {
   const { t } = useTranslation('import');
   const { importBooks } = useBookStore();
   const books = useBookStore(s => s.books);
@@ -140,7 +142,7 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
     if (!sources.length) return;
     setLoading(true);
     try {
-      const results = await importBooks(sources, handleDeepParseError);
+      const results = await importBooks(sources, handleDeepParseError, undefined, { destDir });
       const importedIds = results.flatMap(result => result.book ? [result.book.id] : []);
       const added  = results.filter(r => r.book).length;
       const dupes  = results.filter(r => r.error === 'DUPLICATE').length;
@@ -155,7 +157,7 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
     } finally {
       setLoading(false);
     }
-  }, [importBooks, handleDeepParseError, notifyImported, onOpenChange, t]);
+  }, [importBooks, handleDeepParseError, notifyImported, onOpenChange, t, destDir]);
 
   /** 按清点结果导入：照片进照片集，其余逐个落成原文（视频音频不自动转写），视频再登记进照片集 */
   const runPlan = useCallback(async (result: ScanImportResult, skipKinds: Set<ScanCategoryKind>, target: string) => {
@@ -176,6 +178,7 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
           album = await createAlbum({
             title: result.suggestedName,
             sourceDir: result.existingAlbumId ? undefined : result.roots[0],
+            destDir,
           });
           bookStore.addImportedBook(album);
           createdAlbum = true;
@@ -197,6 +200,9 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
               { type: 'path', path },
               (id, totalChars) => { useBookStore.getState().patchBook(id, { totalChars }); },
               handleDeepParseError,
+              undefined,
+              undefined,
+              { destDir },
             );
             bookStore.addImportedBook(book);
             added.push(book);
@@ -230,7 +236,7 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
       toast.error(t('modal.importFailed'));
       reset();
     }
-  }, [handleDeepParseError, notifyImported, onOpenChange, reset, t]);
+  }, [handleDeepParseError, notifyImported, onOpenChange, reset, t, destDir]);
 
   /** 选中 / 拖进来的路径：先清点；只有零散文件且没有照片的照旧走 importBooks */
   const handlePaths = useCallback(async (paths: string[]) => {
@@ -330,6 +336,8 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
       const results = await importBooks(
         [{ type: 'path', path: trimmed }],
         handleDeepParseError,
+        undefined,
+        { destDir },
       );
       const result = results[0];
       if (result?.book) {
@@ -348,7 +356,7 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
     } finally {
       setLoading(false);
     }
-  }, [url, importBooks, handleDeepParseError, notifyImported, onOpenChange, t]);
+  }, [url, importBooks, handleDeepParseError, notifyImported, onOpenChange, t, destDir]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !loading) handleUrlImport();

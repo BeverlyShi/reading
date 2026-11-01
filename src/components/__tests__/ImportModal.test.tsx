@@ -111,7 +111,27 @@ describe('ImportModal', () => {
     expect(state.importBooks).toHaveBeenCalledWith(
       [{ type: 'path', path: 'https://example.com/article' }],
       expect.any(Function),
+      undefined,
+      { destDir: undefined },
     );
+  });
+
+  it('主题即文件夹：给了目标文件夹就原样交给导入（落进那个主题文件夹）', async () => {
+    state.importBooks.mockResolvedValue([imported('url-book', 'article')]);
+    render(<ImportModal open onOpenChange={state.onOpenChange} destDir="AI/论文" />);
+
+    fireEvent.click(screen.getByRole('button', { name: /粘贴链接/ }));
+    fireEvent.change(screen.getByPlaceholderText('https://example.com/article'), {
+      target: { value: 'https://example.com/article' },
+    });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '导入文章' })); });
+
+    await waitFor(() => expect(state.importBooks).toHaveBeenCalledWith(
+      [{ type: 'path', path: 'https://example.com/article' }],
+      expect.any(Function),
+      undefined,
+      { destDir: 'AI/论文' },
+    ));
   });
 
   it('全部重复或解析失败时不回调 onImported', async () => {
@@ -244,6 +264,6 @@ describe('ImportModal 清点', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /点击选择文件/ })); });
 
     await waitFor(() => expect(onImported).toHaveBeenCalledWith(['book-one']));
-    expect(state.importBooks).toHaveBeenCalledWith([{ type: 'path', path: '/one.epub' }], expect.any(Function));
+    expect(state.importBooks).toHaveBeenCalledWith([{ type: 'path', path: '/one.epub' }], expect.any(Function), undefined, { destDir: undefined });
   });
 });
