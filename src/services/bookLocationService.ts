@@ -49,6 +49,18 @@ export async function setBookLocation(bookId: string, relPath: string | null, fi
   notifyBookLocationsChanged();
 }
 
+/** wiki 根下一个 rel 的绝对路径（原文副本写进 books.file_path 用；挪动时按同一口径改前缀） */
+export function wikiAbsPath(root: string, rel: string): string {
+  return `${root.replace(/[\\/]+$/, '')}/${rel}`;
+}
+
+/** 记一本书的文件路径（epub / pdf 落进 wiki 后指向副本，现有阅读器按它读文件） */
+export async function setBookFilePath(bookId: string, absPath: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await db.execute('UPDATE books SET file_path = ? WHERE id = ?', [absPath, bookId]);
+}
+
 /** 匹配「这个 rel 本身，或它底下的一切」：文件按全等，文件夹按 `前缀/` */
 function underSql(column: string): string {
   return `(${column} = ? OR substr(${column}, 1, ?) = ?)`;
@@ -64,18 +76,32 @@ function underParams(rel: string): unknown[] {
   return [rel, charLength(prefix), prefix];
 }
 
-/** 一批挪动（文件或文件夹，文件夹按前缀）之后，落在里面的原文 rel_path 跟着换前缀 */
-export function rekeyBookLocationStatements(moves: ReadonlyArray<{ from: string; to: string }>): BatchStatement[] {
+/**
+ * 一批挪动（文件或文件夹，文件夹按前缀）之后，落在里面的原文 rel_path 跟着换前缀。
+ * 给了 root：file_path 指着 wiki 里副本的（epub / pdf 落盘后）同样换前缀，阅读器照旧按 file_path 读得到；
+ * 指着别处的（网址、本地 txt、订阅查重键）不受影响。
+ */
+export function rekeyBookLocationStatements(moves: ReadonlyArray<{ from: string; to: string }>, root?: string): BatchStatement[] {
   return moves
     .filter(move => move.from !== move.to)
-    .map(({ from, to }) => ({
-      sql: `UPDATE books SET rel_path = ? || substr(rel_path, ?) WHERE ${underSql('rel_path')}`,
-      params: [to, charLength(from) + 1, ...underParams(from)],
-    }));
+    .flatMap(({ from, to }) => {
+      const statements: BatchStatement[] = [{
+        sql: `UPDATE books SET rel_path = ? || substr(rel_path, ?) WHERE ${underSql('rel_path')}`,
+        params: [to, charLength(from) + 1, ...underParams(from)],
+      }];
+      if (root) {
+        const absFrom = wikiAbsPath(root, from);
+        statements.push({
+          sql: `UPDATE books SET file_path = ? || substr(file_path, ?) WHERE ${underSql('file_path')}`,
+          params: [wikiAbsPath(root, to), charLength(absFrom) + 1, ...underParams(absFrom)],
+        });
+      }
+      return statements;
+    });
 }
 
-export async function rekeyBookLocations(moves: ReadonlyArray<{ from: string; to: string }>): Promise<void> {
-  const statements = rekeyBookLocationStatements(moves);
+export async function rekeyBookLocations(moves: ReadonlyArray<{ from: string; to: string }>, root?: string): Promise<void> {
+  const statements = rekeyBookLocationStatements(moves, root);
   if (!isTauri() || statements.length === 0) return;
   await executeBatchAtomic(statements);
   notifyBookLocationsChanged();

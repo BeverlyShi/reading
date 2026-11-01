@@ -22,6 +22,24 @@ export const KNOWLEDGE_SUBDIR = '概念与实体';
 // i18n-exception: wiki 里的文件夹名（落盘数据）
 export const INBOX_DIR = '待整理';
 
+/** 新布局摘录页的文件名后缀：`<原文名> 摘录.md` */
+// i18n-exception: wiki 里的文件名（落盘数据）
+export const EXCERPT_FILE_SUFFIX = ' 摘录';
+
+/** 原文文件的扩展名（算「原文名」时去掉）：二进制原件与网页 / 转写稿快照 */
+const SOURCE_FILE_EXT = /\.(pdf|epub|mobi|md)$/i;
+
+/**
+ * 一份原文旁边的摘录页 rel：同目录 `<原文名> 摘录.md`。原文是文件夹（照片集）时同样挨着它放。
+ * `AI/论文/MemGPT.pdf` → `AI/论文/MemGPT 摘录.md`。
+ */
+export function excerptRelForSource(sourceRel: string): string {
+  const at = sourceRel.lastIndexOf('/');
+  const dir = at === -1 ? '' : sourceRel.slice(0, at + 1);
+  const name = sourceRel.slice(at + 1).replace(SOURCE_FILE_EXT, '');
+  return `${dir}${name}${EXCERPT_FILE_SUFFIX}.md`;
+}
+
 /** 老布局的主题目录 */
 export const LEGACY_TOPICS_DIR = 'questions';
 

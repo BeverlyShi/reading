@@ -35,7 +35,7 @@ vi.mock('@/services/wiki/wikiService', () => ({
   }),
 }));
 
-import { rewritePathRefsInText, relocate, relocateRemoved, rekeyRelState } from '../relocate';
+import { rewritePathRefsInText, relocate, relocateRemoved, rekeyRelState, withExcerptCompanions } from '../relocate';
 import { buildWikiIndex } from '../wikiIndex';
 import { remapKnowledgeGroups, remapKnowledgeLayouts } from '../knowledgeMapStorage';
 import { clearBookLocationStatements, rekeyBookLocationStatements } from '@/services/bookLocationService';
@@ -200,6 +200,52 @@ describe('books.rel_path 改键语句', () => {
     ]);
     await db.ports.executeBatch(clearBookLocationStatements(['乙/论文']));
     expect(await db.exec.select("SELECT id FROM books WHERE rel_path IS NULL")).toEqual([{ id: 'b1' }]);
+  });
+});
+
+describe('books.file_path 跟着副本改', () => {
+  it('给了 root：指着 wiki 里副本的 file_path 换前缀，指着别处的不动', async () => {
+    const rows = [
+      ['b1', '/wiki/甲/论文/a.pdf', '甲/论文/a.pdf'],
+      ['b2', 'https://example.com/a', '甲/网页.md'],
+      ['b3', '/Users/me/Downloads/c.pdf', null],
+      ['b4', '/wiki/甲乙/d.pdf', '甲乙/d.pdf'],
+    ];
+    for (const [id, filePath, rel] of rows) {
+      await db.exec.execute('INSERT INTO books (id, file_path, title, created_at, rel_path) VALUES (?, ?, ?, 0, ?)', [id, filePath, id, rel]);
+    }
+    await db.ports.executeBatch(rekeyBookLocationStatements([{ from: '甲', to: '乙' }], '/wiki/'));
+    expect(await db.exec.select('SELECT id, file_path, rel_path FROM books ORDER BY id')).toEqual([
+      { id: 'b1', file_path: '/wiki/乙/论文/a.pdf', rel_path: '乙/论文/a.pdf' },
+      { id: 'b2', file_path: 'https://example.com/a', rel_path: '乙/网页.md' },
+      { id: 'b3', file_path: '/Users/me/Downloads/c.pdf', rel_path: null },
+      { id: 'b4', file_path: '/wiki/甲乙/d.pdf', rel_path: '甲乙/d.pdf' },
+    ]);
+  });
+});
+
+describe('挪原文时旁边的摘录页跟着走', () => {
+  it('原文（书的位置或快照）旁边有「 摘录.md」就加一条，改成新名字；不是原文、没有摘录、已经在挪的不加', () => {
+    const index = {
+      bookLocations: new Map([['b1', '甲/论文/a.pdf'], ['b2', '甲/相册']]),
+      sourceSnapshots: new Map([['甲/网页.md', 'b3']]),
+    };
+    const known = ['甲/论文/a 摘录.md', '甲/网页 摘录.md', '甲/相册 摘录.md', '甲/总结 摘录.md'];
+    expect(withExcerptCompanions([
+      { from: '甲/论文/a.pdf', to: '乙/b.pdf' },
+      { from: '甲/网页.md', to: '乙/网页.md' },
+      { from: '甲/总结.md', to: '乙/总结.md' },
+      { from: '甲/相册', to: '乙/相册' },
+      { from: '甲/相册 摘录.md', to: '乙/x 摘录.md' },
+    ], index, known)).toEqual([
+      { from: '甲/论文/a.pdf', to: '乙/b.pdf' },
+      { from: '甲/网页.md', to: '乙/网页.md' },
+      { from: '甲/总结.md', to: '乙/总结.md' },
+      { from: '甲/相册', to: '乙/相册' },
+      { from: '甲/相册 摘录.md', to: '乙/x 摘录.md' },
+      { from: '甲/论文/a 摘录.md', to: '乙/b 摘录.md' },
+      { from: '甲/网页 摘录.md', to: '乙/网页 摘录.md' },
+    ]);
   });
 });
 

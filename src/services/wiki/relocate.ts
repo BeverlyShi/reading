@@ -26,7 +26,7 @@ import { normalizeLinkRel } from '@/services/wiki/links';
 import { parseNativeTopic, serializeNativeTopic } from '@/services/wiki/nativeTopic';
 import { remapKnowledgeMapIds } from '@/services/wiki/knowledgeMapStorage';
 import { moveRelStates, noteAppRewrite, type PageAttributionPorts } from '@/services/wiki/pageAttribution';
-import { applyRelMoves } from '@/services/wiki/wikiLayout';
+import { applyRelMoves, excerptRelForSource } from '@/services/wiki/wikiLayout';
 import type { WikiIndex } from '@/services/wiki/wikiIndex';
 import { commitWiki, moveEntry, readFile, writeFile } from '@/services/wiki/wikiService';
 import {
@@ -104,7 +104,7 @@ export async function rekeyRelState(root: string, mapping: ReadonlyArray<RelMove
   await step('topic pins', () => useTopicPinsStore.getState().rewriteRels(root, rel => map(rel) ?? rel));
   await step('saved tabs', () => remapAllSavedTabs(map));
   await step('recent', () => rewriteRecentRels(root, rel => map(rel) ?? rel));
-  await step('book locations', () => rekeyBookLocations(moves));
+  await step('book locations', () => rekeyBookLocations(moves, root));
 
   if (opts.notifyOpenViews !== false) {
     useWikiStore.getState().noteRelMoves(root, expandMoves(moves, opts.knownRels ?? currentKnownRels()));
@@ -204,19 +204,49 @@ async function refreshAfterChange(): Promise<void> {
 }
 
 /**
- * 挪文件 / 文件夹（可以一批）：逐条 wiki_move（目标已存在就停在那一条、抛错），已经挪成的照样改状态、
+ * 挪的是原文（书的 rel_path 或网页 / 转写稿快照）时，旁边的「<原文名> 摘录.md」跟着挪、跟着改名。
+ * 摘录页在不在看 knownRels（索引里的页面与文件树）；调用方自己已经挪它的不重复加。
+ */
+export function withExcerptCompanions(
+  moves: ReadonlyArray<RelMove>,
+  index: Pick<WikiIndex, 'bookLocations' | 'sourceSnapshots'>,
+  knownRels: Iterable<string>,
+): RelMove[] {
+  const sources = new Set<string>([...(index.bookLocations?.values() ?? []), ...(index.sourceSnapshots?.keys() ?? [])]);
+  const known = new Set(knownRels);
+  const out = [...moves];
+  for (const move of moves) {
+    if (!sources.has(move.from)) continue;
+    const from = excerptRelForSource(move.from);
+    if (!known.has(from) || out.some(item => item.from === from)) continue;
+    out.push({ from, to: excerptRelForSource(move.to) });
+  }
+  return out;
+}
+
+/**
+ * 挪文件 / 文件夹（可以一批）：原文旁边的摘录页一并挪（withExcerptCompanions）；逐条 wiki_move（目标已存在就停在那一条、抛错），已经挪成的照样改状态、
  * 改正文路径引用、提交一次 git、刷新树与索引，然后再把错抛出去。返回实际挪成的那几条。
  */
 export async function relocate(
   root: string,
   moves: ReadonlyArray<RelMove>,
-  opts: { index?: WikiIndex; message?: string; hooks?: RelocateHooks; statePorts?: PageAttributionPorts } = {},
+  opts: {
+    index?: WikiIndex;
+    message?: string;
+    hooks?: RelocateHooks;
+    statePorts?: PageAttributionPorts;
+    /** 同 RekeyOptions.notifyOpenViews：改名流程自己跳到新页，传 false */
+    notifyOpenViews?: boolean;
+    /** 收尾不提交 git（调用方还有别的改写，最后统一提交） */
+    commit?: boolean;
+  } = {},
 ): Promise<RelMove[]> {
   const index = opts.index ?? useWikiIndexStore.getState().index;
   const knownRels = [...index.byRel.keys(), ...currentKnownRels()];
   const done: RelMove[] = [];
   let failure: unknown = null;
-  for (const move of realMoves(moves)) {
+  for (const move of realMoves(withExcerptCompanions(moves, index, knownRels))) {
     try {
       await moveEntry(root, move.from, move.to);
       done.push(move);
@@ -226,11 +256,11 @@ export async function relocate(
     }
   }
   if (done.length > 0) {
-    await rekeyRelState(root, done, { knownRels, statePorts: opts.statePorts });
+    await rekeyRelState(root, done, { knownRels, statePorts: opts.statePorts, notifyOpenViews: opts.notifyOpenViews });
     await rewritePathRefs(root, index, done, { hooks: opts.hooks, statePorts: opts.statePorts });
     // i18n-exception: git 提交信息是数据
     const message = opts.message ?? `wiki: 移动 ${done.map(move => `${move.from} → ${move.to}`).join('；')}`;
-    await step('git commit', () => commitWiki(root, undefined, message));
+    if (opts.commit !== false) await step('git commit', () => commitWiki(root, undefined, message));
     await step('refresh', () => refreshAfterChange());
   }
   if (failure) throw failure;

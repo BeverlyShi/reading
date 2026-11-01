@@ -24,7 +24,7 @@
 import { stripBlockId } from './blockIds';
 import { parsePage, type QuestionStatus } from './frontmatter';
 import {
-  fileBaseOfRel, INBOX_DIR, isFolderTopicRel, KNOWLEDGE_SUBDIR, pageTitleOfRel, topicDirOf, topicDirsOfTree,
+  EXCERPT_FILE_SUFFIX, fileBaseOfRel, INBOX_DIR, isFolderTopicRel, KNOWLEDGE_SUBDIR, pageTitleOfRel, topicDirOf, topicDirsOfTree,
 } from './wikiLayout';
 import { extractLinks, normalizeLinkRel, normalizeLinkTarget } from './links';
 import { listTree, readFile, type WikiEntry } from './wikiService';
@@ -171,9 +171,8 @@ function legacyAwareTypeOf(rel: string): LegacyAwarePageType | null {
 /** 老布局按目录定类型的根目录 */
 const LEGACY_ROOT_DIRS = new Set(DIR_TYPES.map(([dir]) => dir));
 
-/** 新布局摘录页的文件名后缀：`<原文名> 摘录.md` */
-// i18n-exception: wiki 里的文件名（落盘数据）
-export const EXCERPT_FILE_SUFFIX = ' 摘录';
+/** 新布局摘录页的文件名后缀（口径在 wikiLayout） */
+export { EXCERPT_FILE_SUFFIX };
 
 /** 新布局里判类型要用的页头字段 */
 export interface PageTypeMeta {
