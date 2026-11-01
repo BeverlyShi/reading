@@ -201,7 +201,7 @@ function slotOf(rel: string, topicDirs?: ReadonlySet<string>): Slot | null {
     return type ? { kind: 'legacy', type } : null;
   }
   if (isFolderTopicRel(rel)) return { kind: 'topic' };
-  if (segs[0] === INBOX_DIR) return { kind: 'folder', topicDir: null, knowledge: false };
+  if (segs[0] === INBOX_DIR) return { kind: 'folder', topicDir: null, knowledge: segs.length >= 3 && segs[1] === KNOWLEDGE_SUBDIR };
   const dir = topicDirs ? topicDirOf(rel, topicDirs) : null;
   if (!dir) return null;
   return { kind: 'folder', topicDir: dir, knowledge: segs.length >= 3 && segs[1] === KNOWLEDGE_SUBDIR };

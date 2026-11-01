@@ -12,6 +12,7 @@ import { useNavigationStack } from './hooks/useNavigationStack';
 import { useUpdateCheck } from './hooks/useUpdateCheck';
 import { useTodoAutoComplete } from './hooks/useTodoAutoComplete';
 import { useSourcePageMigration } from './hooks/useSourcePageMigration';
+import { WikiLayoutMigrationPrompt } from './hooks/useWikiLayoutMigration';
 import { useKnowledgeTopicMigration } from './hooks/useKnowledgeTopicMigration';
 import { useRelationsMigration } from './hooks/useRelationsMigration';
 import { useBookStore } from './stores/bookStore';
@@ -574,6 +575,8 @@ function App() {
       </Fragment>
       <ModuleLibraryDialog />
       <Toaster />
+      {/* 老布局整理成主题即文件夹：征得同意才跑（见 useWikiLayoutMigration） */}
+      <WikiLayoutMigrationPrompt />
       {/* 任何页面 ⌘F 页内查找 */}
       <FindInPage />
       {/* 内置助手：只在 Electron 版里有（主进程起助手子进程） */}

@@ -185,7 +185,7 @@ async function writeSnapshot(
   book: PlaceableBook,
   content: string,
   ports: SourceFilePorts,
-  taken: ReadonlySet<string>,
+  taken: { has: (rel: string) => boolean },
 ): Promise<string> {
   let lastError: unknown = null;
   for (let n = 1; n <= NAME_TRIES; n++) {
@@ -216,10 +216,10 @@ export async function placeBookFile(
   root: string,
   book: PlaceableBook,
   destDirRel: string,
-  opts: { ports?: SourceFilePorts; taken?: ReadonlySet<string> } = {},
+  opts: { ports?: SourceFilePorts; taken?: { has: (rel: string) => boolean } } = {},
 ): Promise<PlaceResult> {
   const ports = opts.ports ?? productionSourceFilePorts();
-  const taken = opts.taken ?? new Set<string>();
+  const taken = opts.taken ?? { has: () => false };
   const base = safeFileName(book.title);
   const dir = destDirRel.replace(/\/+$/, '');
 

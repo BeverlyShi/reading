@@ -82,6 +82,9 @@ describe('pageTypeOf · 双模式', () => {
     expect(pageTypeOf('X/a.md', { topicDirs, meta: {} })).toBe('output');
     expect(pageTypeOf('Y/a.md', { topicDirs, meta: {} })).toBeNull();
     expect(pageTypeOf('待整理/a.md', { topicDirs, meta: {} })).toBe('output');
+    // 待整理同样有 概念与实体/（没有主题的概念、实体迁过来落这里）
+    expect(pageTypeOf('待整理/概念与实体/a.md', { topicDirs, meta: { type: 'entity' } })).toBe('entity');
+    expect(pageTypeOf('待整理/概念与实体/a.md', { topicDirs, meta: {} })).toBe('concept');
   });
 });
 

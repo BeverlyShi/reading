@@ -475,6 +475,34 @@ export function dropFrontmatterKey(text: string, key: string): string {
   return bom + lines.map(l => l.content + l.eol).join('');
 }
 
+/**
+ * 页头里写一个顶层标量键（已有就整块换掉，没有就加在页头末尾；没有页头就补一个只含它的页头）。
+ * 页头其余内容、正文与行尾符逐字节保留。主题即文件夹用它写 `type: concept | entity | excerpt`。
+ */
+export function setFrontmatterScalar(text: string, key: string, value: string): string {
+  const native = parseNativeTopic(text);
+  if (native) return serializeNativeTopic({ ...native, head: setFrontmatterScalar(native.head, key, value) });
+  const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '';
+  const clean = bom ? text.slice(1) : text;
+  const lines = splitLines(clean);
+  const opened = lines[0]?.content.trim() === '---';
+  const end = opened ? lines.findIndex((l, i) => i > 0 && FENCE.test(l.content.trim())) : -1;
+  const line = `${key}: ${value}`;
+  if (end === -1) {
+    const eol = lines[0]?.eol || '\n';
+    return `${bom}---${eol}${line}${eol}---${eol}${eol}${clean}`;
+  }
+  const eol = lines[0].eol || '\n';
+  const at = lines.findIndex((l, i) =>
+    i > 0 && i < end && indentOf(l.content) === 0 && TOP_KEY.exec(l.content)?.[1] === key);
+  if (at === -1) {
+    lines.splice(end, 0, { content: line, eol });
+  } else {
+    lines.splice(at, topBlockEnd(lines, at, end) - at, { content: line, eol: lines[at].eol || eol });
+  }
+  return bom + lines.map(l => l.content + l.eol).join('');
+}
+
 /** 整文件 → 页头 + 正文。任何输入都有结果，读不出来就是一份默认 meta。 */
 export function parsePage(text: string): ParsedPage {
   const { block, body, warnings } = splitFrontmatter(text);

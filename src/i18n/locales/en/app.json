@@ -88,5 +88,24 @@
   "canvas": {
     "invalidAnchor": "Couldn't write to the canvas: each node, cluster, or edge must belong to exactly one book or project (invalid anchor).",
     "invalidAnchorDetail": "Couldn't write to the canvas: invalid anchor for {{what}} (must belong to exactly one book or project; bookId={{bookId}}, projectId={{projectId}})."
+  },
+  "layoutMigration": {
+    "title": "Organize topics into folders?",
+    "body": "In this version each topic is a folder in your wiki: its summaries, concepts, entities and excerpts move into that folder, and a copy of each source goes in too (the originals stay where they are).",
+    "safety": "The database is backed up first, and the wiki keeps its git history, so you can always roll back.",
+    "start": "Start organizing",
+    "later": "Not now",
+    "step": {
+      "backup": "Backing up…",
+      "topics": "Organizing topics…",
+      "pages": "Moving summaries, concepts and entities…",
+      "sources": "Copying sources…",
+      "excerpts": "Moving excerpts…",
+      "state": "Updating references…",
+      "finish": "Almost done…"
+    },
+    "done": "Topics are now folders",
+    "doneMissing": "Topics are now folders. Some source files couldn't be found; they're under 待整理 (To sort)",
+    "failed": "Organizing didn't finish: {{message}}. What's done is kept, and it'll continue next time you open the app"
   }
 }
