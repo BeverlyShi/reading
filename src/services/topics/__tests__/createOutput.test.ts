@@ -8,7 +8,7 @@ const state = vi.hoisted(() => ({
   markUserEdit: vi.fn(async () => {}),
 }));
 
-vi.mock('@/services/wiki/wikiService', () => ({ createFile: state.createFile }));
+vi.mock('@/services/wiki/wikiService', () => ({ createFile: state.createFile, ensureDir: vi.fn(async () => {}) }));
 vi.mock('@/services/wiki/pageAttribution', () => ({ markUserEdit: state.markUserEdit }));
 
 const { createTopicOutput, nextOutputRel, outputFileContent } = await import('../createOutput');
@@ -53,5 +53,22 @@ describe('新建文档', () => {
     const rel = await createTopicOutput('/wiki', '主题', []);
     expect(rel).toBe('输出/未命名总结 2.md');
     expect(state.createFile).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('新建文档 · 主题即文件夹', () => {
+  it('落在主题文件夹（或指定子文件夹）里，页头不写 topic，不叫「主题」', async () => {
+    const { setWikiLayoutV2Cached, __resetWikiLayoutV2Cache } = await import('@/services/wiki/wikiLayoutFlag');
+    setWikiLayoutV2Cached('/wiki', true);
+    try {
+      expect(await createTopicOutput('/wiki', '甲', [])).toBe('甲/未命名总结.md');
+      expect(await createTopicOutput('/wiki', '甲', [], { dirRel: '甲/论文' })).toBe('甲/论文/未命名总结.md');
+      expect(await createTopicOutput('/wiki', '甲', [], { name: '主题' })).toBe('甲/主题 2.md');
+      expect(await createTopicOutput('/wiki', '', [])).toBe('待整理/未命名总结.md');
+      const content = state.createFile.mock.calls[0][2] as string;
+      expect(parsePage(content).meta.topic).toBeNull();
+    } finally {
+      __resetWikiLayoutV2Cache();
+    }
   });
 });

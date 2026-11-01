@@ -701,7 +701,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
    */
   function openFrom(tabId: string, paneId: PaneId, rel: string, opts?: PeekOpenOptions) {
     const tab = findTab(state, tabId)?.tab;
-    const readOnly = (opts?.readOnly || !!tab?.readOnly) && pageTypeOf(rel) !== 'excerpt';
+    // 新布局的摘录页只看 rel 判不出来（要读页头），以索引里的类型为准
+    const readOnly = (opts?.readOnly || !!tab?.readOnly) && (index.byRel.get(rel)?.type ?? pageTypeOf(rel)) !== 'excerpt';
     if (opts?.background || tab?.pinned) {
       dispatch({ type: 'open', rel, readOnly, blockId: opts?.blockId, position: opts?.position, background: opts?.background, pane: paneId });
     } else {
@@ -892,7 +893,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                             focused={focusing && focusPane?.id === pane.id && isActive}
                             onToggleFocus={() => toggleFocus(pane.id, tab.rel)}
                             onOpenTopic={onOpenPage}
-                            topicRel={left && pageTypeOf(page.rel) === 'question' ? page.rel : undefined}
+                            topicRel={left && page.type === 'question' ? page.rel : undefined}
                             locate={anchor?.position}
                             onLocated={clearAnchor}
                           />

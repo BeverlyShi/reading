@@ -29,7 +29,7 @@ import { useTranslation } from 'react-i18next';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import { pageTypeOf } from '@/services/wiki/wikiIndex';
 import { pageTitleOfRel } from '@/services/wiki/wikiLayout';
-import { setPageTopic, type QuestionStatus } from '@/services/wiki/frontmatter';
+import { type QuestionStatus } from '@/services/wiki/frontmatter';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import { moveTopicMaterials } from '@/services/wiki/topicMaterials';
 import { deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
@@ -38,6 +38,8 @@ import {
   createKnowledgePage, KNOWLEDGE_LABEL, type KnowledgeKind,
 } from '@/services/topics/createKnowledge';
 import { createTopicOutput } from '@/services/topics/createOutput';
+import { movePageToTopic } from '@/services/topics/movePageToTopic';
+import { relocate } from '@/services/wiki/relocate';
 import { migrateTopicNote } from '@/services/topics/migrateTopicNote';
 import { caseOnlyMessage, planOutputRename, renameOutput } from '@/services/topics/renameOutput';
 import { renameTopic } from '@/services/topics/renameTopic';
@@ -469,7 +471,8 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     try {
       await settlePage(pageRel, workspace);
       const before = await readFile(root, pageRel);
-      await writeFile(root, pageRel, setPageTopic(before, targetTitle));
+      // 新布局：换主题 = 把文件挪进目标主题文件夹（movePageToTopic 经 relocate）；老布局定点改页头
+      const movedTo = await movePageToTopic(root, displayIndex, pageRel, targetTitle);
       resumeWikiWrites(root, pageRel);
       await refreshAll();
       toast(movedMessage(quoted(title), targetTitle, created), {
@@ -477,7 +480,8 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
           label: t('undo'),
           onClick: () => void (async () => {
             try {
-              await writeFile(root, pageRel, before);
+              if (movedTo !== pageRel) await relocate(root, [{ from: movedTo, to: pageRel }]);
+              else await writeFile(root, pageRel, before);
               if (created) await dropCreatedTopic(targetRel);
               await refreshAll();
             } catch (e) {

@@ -483,11 +483,10 @@ export const productionMcpToolDeps: McpToolDeps = {
   },
   setPageTopic: async (rel, topic) => {
     const root = await wikiRoot();
-    const wiki = await import('./wiki/wikiService');
-    const { setPageTopic } = await import('./wiki/frontmatter');
-    const text = await wiki.readFile(root, rel);
-    await wiki.writeFile(root, rel, setPageTopic(text, topic));
-    await noteWikiWrite(root, rel);
+    // 老布局定点改页头 topic；新布局归属由文件夹决定，换主题 = 把文件挪过去（movePageToTopic 经 relocate）
+    const next = await (await import('./topics/movePageToTopic')).movePageToTopic(root, await wikiIndexNow(), rel, topic);
+    if (next === rel) await noteWikiWrite(root, rel);
+    else await refreshWiki();
   },
   saveFeedItemAsBook: async itemId => {
     const { useInboxStore } = await import('../stores/inboxStore');

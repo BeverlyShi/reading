@@ -10,10 +10,12 @@
  */
 
 import { bookCitationRaw } from '@/services/wiki/bookReference';
-import { setPageTopic } from '@/services/wiki/frontmatter';
+import { setFrontmatterScalar, setPageTopic } from '@/services/wiki/frontmatter';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { LEGACY_SOURCE_DIR, type WikiIndex, type WikiPage, type WikiPageType } from '@/services/wiki/wikiIndex';
-import { createFile, seedWiki } from '@/services/wiki/wikiService';
+import { createFile, ensureDir, seedWiki } from '@/services/wiki/wikiService';
+import { INBOX_DIR, KNOWLEDGE_SUBDIR } from '@/services/wiki/wikiLayout';
+import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
 import i18n, { currentUiLanguage, type UiLanguage } from '@/i18n';
 import { ILLEGAL_TITLE_CHARS } from './createTopic';
 
@@ -211,6 +213,17 @@ export function knowledgeRelOf(kind: KnowledgeKind, name: string): string {
   return `${KNOWLEDGE_DIR[kind]}/${name.trim()}.md`;
 }
 
+/** 新布局：概念 / 实体落在主题的 `概念与实体/`（没有主题落 `待整理/概念与实体/`） */
+export function folderKnowledgeRelOf(topicTitle: string, name: string): string {
+  return `${topicTitle.trim() || INBOX_DIR}/${KNOWLEDGE_SUBDIR}/${name.trim()}.md`;
+}
+
+/** 新布局概念 / 实体的初始正文：页头写 type（归属看文件夹，不写 topic），给了书就在正文开头写一行书引用 */
+export function folderKnowledgePageContent(kind: KnowledgeKind, bookIds: string[] = [], today: Date = new Date()): string {
+  const line = bookReferencesLine(bookIds);
+  return setFrontmatterScalar(`---\ncreated_at: ${formatDay(today)}\n---\n\n`, 'type', kind) + (line ? `${line}\n` : '');
+}
+
 // ── 落盘 ─────────────────────────────────────────────────────────────────────
 
 /** 按资料标题起名、撞上就换下一个名字：摘录页与遗留的内容总结共用这一段落盘逻辑 */
@@ -281,9 +294,11 @@ export async function createKnowledgePage(root: string, { kind, name, topicTitle
   /** 要引用的原文：写成正文开头的书引用行（MCP 桥用） */
   bookIds?: string[];
 }): Promise<string> {
-  const rel = knowledgeRelOf(kind, name);
-  const content = knowledgePageContent(topicTitle, bookIds);
+  const folder = isWikiLayoutV2(root);
+  const rel = folder ? folderKnowledgeRelOf(topicTitle, name) : knowledgeRelOf(kind, name);
+  const content = folder ? folderKnowledgePageContent(kind, bookIds) : knowledgePageContent(topicTitle, bookIds);
   await seedWiki(root);
+  if (folder) await ensureDir(root, rel.slice(0, rel.lastIndexOf('/')), { keep: true });
   await createFile(root, rel, content);
   if (attribution !== 'none') {
     await markUserEdit(root, rel, content).catch(() => { /* 归属记不上不影响新建 */ });
