@@ -156,6 +156,7 @@ function isSnapshotOf(text: string, bookId: string): boolean {
 function isMissingSource(e: unknown): boolean {
   const code = (e as { code?: string })?.code;
   const message = e instanceof Error ? e.message : String(e);
+  // i18n-exception: 匹配主进程中文报错（core 的 tr 中文版）
   return code === 'ENOENT' || /ENOENT|no such file|不存在|not found/i.test(message);
 }
 

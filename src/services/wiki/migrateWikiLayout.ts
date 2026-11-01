@@ -162,30 +162,57 @@ export function materialFolderPaths(materials: TopicMaterials | undefined): Map<
 }
 
 /** CLAUDE.md 开头插的那段说明的标题（同时是「插过了」的记号） */
-// i18n-exception: 写进用户 wiki 的规范文件（给 agent 读的数据）
-const CLAUDE_NOTICE_ZH = `## 目录约定已更新（主题即文件夹）
+// i18n-exception: 写进用户 wiki 的规范文件（给 agent 读的数据），下同
+const CLAUDE_NOTICE_ZH = [
+  // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
+  "## 目录约定已更新（主题即文件夹）",
+  // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
+  "",
+  // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
+  "本 wiki 已整理成新布局，下面正文里关于 `questions/`、`sources/`、`excerpts/`、`concepts/`、`entities/`、`输出/` 的目录约定已失效，以这里为准：",
+  // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
+  "",
+  // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
+  "- 每个主题是根下的一个文件夹，主题本身是文件夹里的 `主题.tiptap.json`；文件夹里的 `.md` 是这个主题的总结（归属由所在文件夹决定，页头不写 `topic`）。",
+  // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
+  "- 概念与实体放在 `<主题>/概念与实体/`，页头写 `type: concept` 或 `type: entity`。",
+  // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
+  "- 摘录页是原文旁边的 `<原文名> 摘录.md`，页头 `type: excerpt` 与 `book_id`。",
+  // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
+  "- 原文文件（PDF、EPUB、页头 `type: source` 的网页正文 / 转写稿 `.md`）是只读快照，不要修改或挪动。",
+  // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
+  "- 还没归类的放 `待整理/`。`[[名字]]` 先在本主题里找，找不到再全库找。",
+  // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
+  "",
+  // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
+  "",
+].join('\n');
 
-本 wiki 已整理成新布局，下面正文里关于 \`questions/\`、\`sources/\`、\`excerpts/\`、\`concepts/\`、\`entities/\`、\`输出/\` 的目录约定已失效，以这里为准：
-
-- 每个主题是根下的一个文件夹，主题本身是文件夹里的 \`主题.tiptap.json\`；文件夹里的 \`.md\` 是这个主题的总结（归属由所在文件夹决定，页头不写 \`topic\`）。
-- 概念与实体放在 \`<主题>/概念与实体/\`，页头写 \`type: concept\` 或 \`type: entity\`。
-- 摘录页是原文旁边的 \`<原文名> 摘录.md\`，页头 \`type: excerpt\` 与 \`book_id\`。
-- 原文文件（PDF、EPUB、页头 \`type: source\` 的网页正文 / 转写稿 \`.md\`）是只读快照，不要修改或挪动。
-- 还没归类的放 \`待整理/\`。\`[[名字]]\` 先在本主题里找，找不到再全库找。
-
-`;
-
-const CLAUDE_NOTICE_EN = `## Folder conventions updated (each topic is a folder)
-
-This wiki has been reorganized. The folder conventions below about \`questions/\`, \`sources/\`, \`excerpts/\`, \`concepts/\`, \`entities/\` and \`输出/\` no longer apply; follow these instead:
-
-- Each topic is a folder directly under the root; the topic itself is \`主题.tiptap.json\` in that folder. Every \`.md\` in the folder is a summary of that topic (the folder decides the topic; no \`topic\` in the header).
-- Concepts and entities live in \`<topic>/概念与实体/\` with \`type: concept\` or \`type: entity\` in the header.
-- Excerpt pages are \`<source name> 摘录.md\` next to the source file, with \`type: excerpt\` and \`book_id\`.
-- Source files (PDF, EPUB, and web-article / transcript \`.md\` files with \`type: source\`) are read-only snapshots — don't edit or move them.
-- Unsorted material goes into \`待整理/\`. \`[[name]]\` is looked up in the same topic first, then across the whole wiki.
-
-`;
+// i18n-exception: 写进用户 wiki 的规范文件（给 agent 读的数据），下同
+const CLAUDE_NOTICE_EN = [
+  // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
+  "## Folder conventions updated (each topic is a folder)",
+  // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
+  "",
+  // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
+  "This wiki has been reorganized. The folder conventions below about `questions/`, `sources/`, `excerpts/`, `concepts/`, `entities/` and `输出/` no longer apply; follow these instead:",
+  // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
+  "",
+  // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
+  "- Each topic is a folder directly under the root; the topic itself is `主题.tiptap.json` in that folder. Every `.md` in the folder is a summary of that topic (the folder decides the topic; no `topic` in the header).",
+  // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
+  "- Concepts and entities live in `<topic>/概念与实体/` with `type: concept` or `type: entity` in the header.",
+  // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
+  "- Excerpt pages are `<source name> 摘录.md` next to the source file, with `type: excerpt` and `book_id`.",
+  // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
+  "- Source files (PDF, EPUB, and web-article / transcript `.md` files with `type: source`) are read-only snapshots — don't edit or move them.",
+  // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
+  "- Unsorted material goes into `待整理/`. `[[name]]` is looked up in the same topic first, then across the whole wiki.",
+  // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
+  "",
+  // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
+  "",
+].join('\n');
 
 /**
  * 迁移后的 CLAUDE.md：一字未改的老版规范整份换成新版；改过的不覆盖，在开头插一段说明（已插过不重复）。返回 null = 不用改。

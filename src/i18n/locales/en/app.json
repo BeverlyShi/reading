@@ -105,7 +105,7 @@
       "finish": "Almost done…"
     },
     "done": "Topics are now folders",
-    "doneMissing": "Topics are now folders. Some source files couldn't be found; they're under 待整理 (To sort)",
+    "doneMissing": "Topics are now folders. Some source files couldn't be found; they're in the To sort folder",
     "failed": "Organizing didn't finish: {{message}}. What's done is kept, and it'll continue next time you open the app"
   }
 }
