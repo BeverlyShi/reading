@@ -43,12 +43,15 @@ import { relocate } from '@/services/wiki/relocate';
 import { migrateTopicNote } from '@/services/topics/migrateTopicNote';
 import { caseOnlyMessage, planOutputRename, renameOutput } from '@/services/topics/renameOutput';
 import { renameTopic } from '@/services/topics/renameTopic';
-import { revertBooksTopics, setBooksTopics, type TopicBooksChange } from '@/services/topics/setBooksTopics';
+import { moveBooksToTopic, revertBooksTopics, setBooksTopics, type TopicBooksChange } from '@/services/topics/setBooksTopics';
+import { importDestDir } from '@/services/sources/bookFolders';
+import { removeFolderTopic } from '@/services/topics/deleteTopic';
+import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
 import { useBookStore } from '@/stores/bookStore';
 import { createAlbum } from '@/services/photoService';
 import { pinTopic, unpinTopic, useTopicPinsStore } from '@/stores/topicPinsStore';
 import { useWikiStore } from '@/stores/wikiStore';
-import { useWikiIndex } from '@/stores/wikiIndexStore';
+import { useWikiIndex, useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { discardWikiWrites, resumeWikiWrites } from '@/components/wiki/useWikiAutoSave';
 import { WikiEditor, type WikiEditorHandle } from '@/components/wiki/WikiEditor';
 import { WikiReadingView } from '@/components/wiki/WikiReadingView';
@@ -172,10 +175,25 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     return () => { mounted.current = false; };
   }, []);
 
+  /**
+   * 新布局（主题即文件夹）：归属是原文文件所在的文件夹，页头不写 book_ids——多出来的挪进本主题文件夹、
+   * 少掉的挪去待整理（setBooksTopics 经 relocate），一次挪完再挪下一批，免得两批挪同一个文件撞车。
+   */
+  const folderMoves = useRef<Promise<unknown>>(Promise.resolve());
   const changeTopicBooks = useCallback((bookIds: string[]) => {
     const next = [...new Set(bookIds)];
+    if (root && isWikiLayoutV2(root)) {
+      const current = latest.current.topicBookIds;
+      const added = next.filter(id => !current.includes(id));
+      const removed = current.filter(id => !next.includes(id));
+      folderMoves.current = folderMoves.current.then(async () => {
+        if (added.length > 0) await moveBooksToTopic(root, added, rel);
+        if (removed.length > 0) await setBooksTopics(root, removed, [], [rel]);
+      }).catch(e => toast.error(e instanceof Error && e.message ? e.message : t('topic.moveOutFailed')));
+      return;
+    }
     setBookIds(next);
-  }, [setBookIds]);
+  }, [rel, root, setBookIds, t]);
   // 撤销 toast 的回调可能在几秒后才触发：拿最新的草稿与写入口，免得用旧页头盖掉中间的改动
   const latest = useRef({ doc, topicBookIds, materials, changeTopicBooks });
   latest.current = { doc, topicBookIds, materials, changeTopicBooks };
@@ -183,6 +201,13 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   useEffect(() => {
     if (page?.type !== 'question' || loading || !!error || !root || importEvent?.root !== root || !importEvent || importEvent.rel !== rel || consumedImportIds.current.has(importEvent.id)) return;
     consumedImportIds.current.add(importEvent.id);
+    if (isWikiLayoutV2(root)) {
+      // 新布局：导入时已经落进本主题文件夹（App 按主题算好目标文件夹交给导入弹窗），这里只补挪没落进来的
+      changeTopicBooks([...topicBookIds, ...importEvent.ids]);
+      flashFresh(importEvent.ids);
+      onImportConsumed?.(importEvent.id);
+      return;
+    }
     changeTopicBooks([...topicBookIds, ...importEvent.ids]);
     flashFresh(importEvent.ids);
     // 单一归属：导入撞上书库里已有、且已在别的主题里的书，从原主题摘掉
@@ -294,6 +319,26 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     const added = bookIds.filter(id => !before.includes(id));
     setAdding(false);
     if (added.length === 0) return;
+    if (root && isWikiLayoutV2(root)) {
+      // 新布局：放进本主题 = 把原文文件挪进主题文件夹（从哪儿来都一样），撤销挪回原处
+      const bookTopics = buildBookTopicIndex(displayIndex);
+      const fromOther = added.some(id => (bookTopics.get(id) ?? []).some(topicRel => topicRel !== rel));
+      const moving = moveBooksToTopic(root, added, rel).catch(e => {
+        toast.error(e instanceof Error && e.message ? e.message : t('topic.moveOutFailed'));
+        return [] as TopicBooksChange[];
+      });
+      toast(message ?? (fromOther ? t('topic.booksAddedMoved', { count: added.length }) : t('topic.booksAdded', { count: added.length })), {
+        action: {
+          label: t('undo'),
+          onClick: () => {
+            void moving
+              .then(changes => (changes.length > 0 ? revertBooksTopics(root, changes) : undefined))
+              .catch(e => toast.error(e instanceof Error ? e.message : t('topic.undoFailed')));
+          },
+        },
+      });
+      return;
+    }
     changeTopicBooks([...before, ...added]);
     // 单一归属：已在其他主题的资料从原主题摘掉（本主题这边走打开中文档的写入链路）
     const bookTopics = buildBookTopicIndex(displayIndex);
@@ -335,6 +380,19 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
    * 返回「放回去」：撤销时用。
    */
   const detachBook = (bookId: string, workspace: TopicWorkspace) => {
+    if (root && isWikiLayoutV2(root)) {
+      // 新布局：移出 = 原文文件挪去待整理；放回去 = 挪回原处
+      const moving = setBooksTopics(root, [bookId], [], [rel]).catch(e => {
+        toast.error(e instanceof Error && e.message ? e.message : t('topic.moveOutFailed'));
+        return [] as TopicBooksChange[];
+      });
+      workspace.closeTabs(tabRel => tabRel === `book:${bookId}`);
+      return () => {
+        void moving
+          .then(changes => (changes.length > 0 ? revertBooksTopics(root, changes) : undefined))
+          .catch(e => toast.error(e instanceof Error ? e.message : t('topic.undoFailed')));
+      };
+    }
     const { topicBookIds: currentIds, materials: currentMaterials } = latest.current;
     const key = `book:${bookId}`;
     const hadPlacement = Object.prototype.hasOwnProperty.call(currentMaterials.placements, key);
@@ -370,7 +428,10 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   const moveBook = (bookId: string, targetRel: string, workspace: TopicWorkspace, created?: string) => {
     const targetTitle = created ?? displayIndex.byRel.get(targetRel)?.title;
     if (!root || !displayPage || !targetTitle) return;
-    const restore = detachBook(bookId, workspace);
+    // 新布局：一次挪进目标主题文件夹就够了（不先挪去待整理），撤销挪回原处
+    const folder = isWikiLayoutV2(root);
+    if (folder) workspace.closeTabs(tabRel => tabRel === `book:${bookId}`);
+    const restore = folder ? () => {} : detachBook(bookId, workspace);
     const moving: Promise<TopicBooksChange[]> = setBooksTopics(root, [bookId], [targetRel], []).catch(e => {
       toast.error(e instanceof Error && e.message ? e.message : t('topic.moveIntoTargetFailed'));
       return [];
@@ -398,7 +459,8 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   /** 首页「新建照片集」：落库 → 放进书库 → 挂进本主题（走打开中文档的写入链路）；返回新照片集 id 让卡片进入改名态 */
   const createPhotoAlbum = async (): Promise<string | null> => {
     try {
-      const book = await createAlbum({ title: t('folders.untitled', { ns: 'photos' }) });
+      // 新布局：照片集文件夹直接建在本主题文件夹里
+      const book = await createAlbum({ title: t('folders.untitled', { ns: 'photos' }), destDir: root && isWikiLayoutV2(root) ? importDestDir(rel) : undefined });
       useBookStore.getState().addImportedBook(book);
       const current = latest.current;
       current.changeTopicBooks([...current.topicBookIds, book.id]);
@@ -423,7 +485,9 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   /** 撤销「新建主题并移过去」时把那个新主题删掉（连同侧栏固定） */
   const dropCreatedTopic = async (topicRel: string) => {
     if (!root) return;
-    await deleteFile(root, topicRel);
+    // 新布局删的是整个主题文件夹（原文已经挪回去了）
+    if (isWikiLayoutV2(root)) await removeFolderTopic(root, useWikiIndexStore.getState().index, topicRel);
+    else await deleteFile(root, topicRel);
     useTopicPinsStore.getState().removeRel(root, topicRel);
     await refreshAll();
   };
@@ -854,8 +918,9 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
             skipTopicRels={[rel]}
             onOpenChange={open => { if (!open) setDeletingBookId(null); }}
             onDeleted={bookId => {
-              // 本主题这边的 book_ids 由打开中的文档摘（别从盘上改，免得被自动保存盖回去）
-              if (deleteBookWorkspace.current) detachBook(bookId, deleteBookWorkspace.current);
+              // 本主题这边的 book_ids 由打开中的文档摘（别从盘上改，免得被自动保存盖回去）；新布局下文件已随书删掉，只关标签
+              if (root && isWikiLayoutV2(root)) deleteBookWorkspace.current?.closeTabs(tabRel => tabRel === `book:${bookId}`);
+              else if (deleteBookWorkspace.current) detachBook(bookId, deleteBookWorkspace.current);
               setDeletingBookId(null);
             }}
           />
