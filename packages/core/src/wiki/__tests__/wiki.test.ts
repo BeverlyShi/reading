@@ -10,10 +10,15 @@ import {
   gitEnv,
   checkRelShape,
   safeJoin,
+  GITIGNORE_PATTERNS,
+  gitCommit,
+  wikiCopyIn,
   wikiCreateFile,
   wikiDeleteFile,
   wikiEnsureDir,
+  wikiEnsureGitignore,
   wikiListTree,
+  wikiMove,
   wikiReadFile,
   wikiReadImage,
   wikiSeed,
@@ -214,5 +219,154 @@ describe('播种', () => {
     for (const dir of ['questions', 'sources', 'excerpts', 'concepts', 'entities']) {
       expect(SEED_CLAUDE_EN).toContain(`\`${dir}/\``);
     }
+  });
+});
+
+describe('主题即文件夹：主题原生文件', () => {
+  it('文件夹里的「主题.md」读写落在同目录的 主题.tiptap.json，列树报成 主题.md', async () => {
+    const root = topicRoot();
+    fs.mkdirSync(path.join(root, 'AI 记忆'));
+    await wikiCreateFile(root, 'AI 记忆/主题.md', TOPIC_DOCUMENT);
+    expect(fs.existsSync(path.join(root, 'AI 记忆/主题.tiptap.json'))).toBe(true);
+    expect(fs.existsSync(path.join(root, 'AI 记忆/主题.md'))).toBe(false);
+    expect(await wikiReadFile(root, 'AI 记忆/主题.md')).toBe(TOPIC_DOCUMENT);
+    const pages = (await wikiListTree(root)).filter(e => !e.isDir).map(e => e.relPath);
+    expect(pages).toEqual(['AI 记忆/主题.md']);
+  });
+
+  it('老目录与根目录里叫「主题.md」的只是普通页面', async () => {
+    const root = topicRoot();
+    await expect(wikiCreateFile(root, 'concepts/主题.md', TOPIC_DOCUMENT)).rejects.toThrow();
+    await wikiCreateFile(root, 'concepts/主题.md', '普通概念');
+    expect(fs.readFileSync(path.join(root, 'concepts/主题.md'), 'utf8')).toBe('普通概念');
+    fs.writeFileSync(path.join(root, 'concepts/主题.tiptap.json'), TOPIC_DOCUMENT);
+    const pages = (await wikiListTree(root)).filter(e => !e.isDir).map(e => e.relPath);
+    expect(pages).toEqual(['concepts/主题.md']);
+  });
+});
+
+describe('wiki_move', () => {
+  it('挪文件：目标父目录不存在就建，不提交 git', async () => {
+    const root = topicRoot();
+    fs.writeFileSync(path.join(root, 'concepts/a.md'), 'A');
+    await wikiMove(root, 'concepts/a.md', '主题甲/概念与实体/a.md');
+    expect(fs.readFileSync(path.join(root, '主题甲/概念与实体/a.md'), 'utf8')).toBe('A');
+    expect(fs.existsSync(path.join(root, 'concepts/a.md'))).toBe(false);
+    expect(fs.existsSync(path.join(root, '.git'))).toBe(false);
+  });
+
+  it('挪文件夹整个搬走，里面的原文与页面都跟着', async () => {
+    const root = topicRoot();
+    fs.mkdirSync(path.join(root, '甲/论文'), { recursive: true });
+    fs.writeFileSync(path.join(root, '甲/主题.tiptap.json'), TOPIC_DOCUMENT);
+    fs.writeFileSync(path.join(root, '甲/论文/x.pdf'), 'pdf');
+    await wikiMove(root, '甲', '乙');
+    expect(fs.existsSync(path.join(root, '乙/主题.tiptap.json'))).toBe(true);
+    expect(fs.readFileSync(path.join(root, '乙/论文/x.pdf'), 'utf8')).toBe('pdf');
+    expect(fs.existsSync(path.join(root, '甲'))).toBe(false);
+  });
+
+  it('挪主题逻辑页实际挪原生 JSON，备份一起走', async () => {
+    const root = topicRoot();
+    fs.writeFileSync(path.join(root, 'questions/题.tiptap.json'), TOPIC_DOCUMENT);
+    fs.writeFileSync(path.join(root, 'questions/题.md'), '旧备份');
+    await wikiMove(root, 'questions/题.md', '题/主题.md');
+    expect(fs.readFileSync(path.join(root, '题/主题.tiptap.json'), 'utf8')).toBe(TOPIC_DOCUMENT);
+    expect(fs.readFileSync(path.join(root, '题/主题.md'), 'utf8')).toBe('旧备份');
+    expect(fs.readdirSync(path.join(root, 'questions'))).toEqual([]);
+    expect(await wikiReadFile(root, '题/主题.md')).toBe(TOPIC_DOCUMENT);
+    await expect(wikiMove(root, '题/主题.md', 'concepts/题.md')).rejects.toThrow();
+  });
+
+  it('目标已存在报错、不覆盖；源不存在报错', async () => {
+    const root = topicRoot();
+    fs.writeFileSync(path.join(root, 'concepts/a.md'), 'A');
+    fs.writeFileSync(path.join(root, 'concepts/b.md'), 'B');
+    await expect(wikiMove(root, 'concepts/a.md', 'concepts/b.md')).rejects.toThrow();
+    expect(fs.readFileSync(path.join(root, 'concepts/b.md'), 'utf8')).toBe('B');
+    expect(fs.readFileSync(path.join(root, 'concepts/a.md'), 'utf8')).toBe('A');
+    await expect(wikiMove(root, 'concepts/none.md', 'concepts/c.md')).rejects.toThrow();
+  });
+
+  it('越界一律拒绝：上跳、绝对路径、挪进自己里面', async () => {
+    const root = topicRoot();
+    fs.writeFileSync(path.join(root, 'concepts/a.md'), 'A');
+    await expect(wikiMove(root, 'concepts/a.md', '../a.md')).rejects.toThrow();
+    await expect(wikiMove(root, 'concepts/a.md', '/tmp/a.md')).rejects.toThrow();
+    await expect(wikiMove(root, '../x', 'concepts/x')).rejects.toThrow();
+    await expect(wikiMove(root, 'concepts', 'concepts/sub')).rejects.toThrow();
+    expect(fs.readFileSync(path.join(root, 'concepts/a.md'), 'utf8')).toBe('A');
+  });
+
+  it.skipIf(process.platform === 'win32')('目标父目录是指向根外的软链时拒绝', async () => {
+    const root = topicRoot();
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'wiki-outside-'));
+    roots.push(outside);
+    fs.symlinkSync(outside, path.join(root, 'link'));
+    fs.writeFileSync(path.join(root, 'concepts/a.md'), 'A');
+    await expect(wikiMove(root, 'concepts/a.md', 'link/a.md')).rejects.toThrow();
+    await expect(wikiMove(root, 'concepts/a.md', 'link/deeper/a.md')).rejects.toThrow();
+    expect(fs.readdirSync(outside)).toEqual([]);
+  });
+});
+
+describe('wiki_ensure_gitignore', () => {
+  it('没有就新建，大小写都排；再调一次不重复', async () => {
+    const root = topicRoot();
+    expect(await wikiEnsureGitignore(root)).toBe(true);
+    const text = fs.readFileSync(path.join(root, '.gitignore'), 'utf8');
+    expect(text).toContain('*.[Pp][Dd][Ff]');
+    expect(text).toContain('*.[Mm][Pp]4');
+    expect(text.split('\n').filter(line => line.startsWith('#'))).toHaveLength(1);
+    expect(await wikiEnsureGitignore(root)).toBe(false);
+    expect(fs.readFileSync(path.join(root, '.gitignore'), 'utf8')).toBe(text);
+  });
+
+  it('用户已有的内容原样保留，只追加缺的', async () => {
+    const root = topicRoot();
+    fs.writeFileSync(path.join(root, '.gitignore'), `node_modules\n${GITIGNORE_PATTERNS[0]}`);
+    await wikiEnsureGitignore(root);
+    const text = fs.readFileSync(path.join(root, '.gitignore'), 'utf8');
+    expect(text.startsWith(`node_modules\n${GITIGNORE_PATTERNS[0]}\n`)).toBe(true);
+    expect(text.split('\n').filter(line => line === GITIGNORE_PATTERNS[0])).toHaveLength(1);
+    for (const pattern of GITIGNORE_PATTERNS) expect(text.split('\n')).toContain(pattern);
+  });
+
+  it('提交前自动补上，PDF 不进历史（扩展名大写也排掉）', async () => {
+    const root = topicRoot();
+    fs.writeFileSync(path.join(root, 'concepts/a.md'), 'A');
+    fs.writeFileSync(path.join(root, 'concepts/b.PDF'), 'pdf');
+    await gitCommit(root, 'test');
+    const files = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8', env: gitEnv() }).split('\n');
+    expect(files).toContain('concepts/a.md');
+    expect(files).toContain('.gitignore');
+    expect(files).not.toContain('concepts/b.PDF');
+  });
+});
+
+describe('wiki_copy_in', () => {
+  it('复制进来不动原件，同名加「 2」，返回 sha1', async () => {
+    const root = topicRoot();
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'wiki-src-'));
+    roots.push(outside);
+    const src = path.join(outside, '论文.pdf');
+    fs.writeFileSync(src, 'hello');
+    const first = await wikiCopyIn(root, src, '甲/论文/论文.pdf');
+    expect(first).toEqual({ rel: '甲/论文/论文.pdf', sha1: 'aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d' });
+    const second = await wikiCopyIn(root, src, '甲/论文/论文.pdf');
+    expect(second.rel).toBe('甲/论文/论文 2.pdf');
+    expect((await wikiCopyIn(root, src, '甲/论文/论文.pdf')).rel).toBe('甲/论文/论文 3.pdf');
+    expect(fs.readFileSync(src, 'utf8')).toBe('hello');
+    expect(fs.readFileSync(path.join(root, '甲/论文/论文 2.pdf'), 'utf8')).toBe('hello');
+  });
+
+  it('源必须是绝对路径的文件，目标不能越界', async () => {
+    const root = topicRoot();
+    await expect(wikiCopyIn(root, 'relative.pdf', 'a.pdf')).rejects.toThrow();
+    await expect(wikiCopyIn(root, root, 'a.pdf')).rejects.toThrow();
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'wiki-src-'));
+    roots.push(outside);
+    fs.writeFileSync(path.join(outside, 'x.pdf'), 'x');
+    await expect(wikiCopyIn(root, path.join(outside, 'x.pdf'), '../x.pdf')).rejects.toThrow();
   });
 });

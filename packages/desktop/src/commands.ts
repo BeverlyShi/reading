@@ -24,10 +24,13 @@ import {
   restoreComponent,
   saveComponent,
   wikiCommit,
+  wikiCopyIn,
   wikiCreateFile,
   wikiDeleteFile,
   wikiEnsureDir,
+  wikiEnsureGitignore,
   wikiListTree,
+  wikiMove,
   wikiReadFile,
   wikiReadImage,
   wikiSeed,
@@ -110,6 +113,9 @@ registerCommand('wiki_ensure_dir', a => wikiEnsureDir(a.root, a.dir));
 registerCommand('wiki_create_file', a => wikiCreateFile(a.root, a.rel, a.content));
 registerCommand('wiki_delete_file', a => wikiDeleteFile(a.root, a.rel));
 registerCommand('wiki_read_image', a => wikiReadImage(a.root, a.rel));
+registerCommand('wiki_move', a => wikiMove(a.root, a.from, a.to));
+registerCommand('wiki_ensure_gitignore', a => wikiEnsureGitignore(a.root));
+registerCommand('wiki_copy_in', a => wikiCopyIn(a.root, a.srcAbsPath, a.destRel));
 registerCommand('wiki_components_list', a => listComponents(a.root));
 registerCommand('wiki_component_save', a => saveComponent(a.root, a.input));
 registerCommand('wiki_component_delete', a => deleteComponent(a.root, a.id));

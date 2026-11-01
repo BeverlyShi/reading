@@ -9,7 +9,8 @@
  */
 
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { constants as fsConstants, createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { tr } from '../uiLang.js';
@@ -108,10 +109,26 @@ export async function safeJoin(root: string, rel: string, requireMd: boolean): P
   return resolved;
 }
 
-/** 只有主题有原生文件；对外仍以 .md 路径标识页面 */
+/** 主题即文件夹：主题本身是文件夹里的这个逻辑页（磁盘上是 TOPIC_NATIVE_FILE） */
+// i18n-exception: wiki 里的文件名（落盘数据）
+export const TOPIC_FILE = '主题.md';
+// i18n-exception: wiki 里的文件名（落盘数据）
+const TOPIC_NATIVE_FILE = '主题.tiptap.json';
+/** 老目录：只有 questions/ 下是主题，其余老目录里叫「主题.md」的只是普通页面 */
+// i18n-exception: wiki 里的文件夹名（落盘数据）
+const LEGACY_PAGE_DIRS = ['sources', 'excerpts', 'concepts', 'entities', '输出'];
+
+/**
+ * 只有主题有原生文件；对外仍以 .md 路径标识页面。两种主题：
+ *   · 老布局 `questions/<题>.md` → `questions/<题>.tiptap.json`；
+ *   · 新布局（主题即文件夹）文件夹里的 `主题.md` → 同目录 `主题.tiptap.json`（根目录与老目录里的不算）。
+ */
 function topicNativeRel(rel: string): string | null {
-  if (!rel.startsWith('questions/') || !rel.toLowerCase().endsWith('.md')) return null;
-  return `${rel.slice(0, -3)}.tiptap.json`;
+  if (!rel.toLowerCase().endsWith('.md')) return null;
+  if (rel.startsWith('questions/')) return `${rel.slice(0, -3)}.tiptap.json`;
+  const segs = rel.split('/');
+  if (segs.length < 2 || segs[segs.length - 1] !== TOPIC_FILE || LEGACY_PAGE_DIRS.includes(segs[0])) return null;
+  return [...segs.slice(0, -1), TOPIC_NATIVE_FILE].join('/');
 }
 
 async function topicNativePath(root: string, rel: string): Promise<string | null> {
@@ -192,6 +209,8 @@ const commitQueues = new Map<string, Promise<void>>();
 export function gitCommit(root: string, message: string): Promise<void> {
   const prev = commitQueues.get(root) ?? Promise.resolve();
   const next = prev.then(async () => {
+    // 先补 .gitignore：原文二进制不能被这次 add -A 收进历史；补不上不拦提交
+    await ensureGitignoreAt(root).catch(() => {});
     try {
       if (!(await present(path.join(root, '.git')))) await runGit(root, ['init']);
       await runGit(root, ['add', '-A']);
@@ -263,7 +282,7 @@ async function walk(dir: string, prefix: string, depth: number, out: WikiEntry[]
     if (entry.isDirectory()) {
       out.push({ relPath, name, isDir: true, mtimeMs: null });
       await walk(full, relPath, depth + 1, out);
-    } else if (relPath.startsWith('questions/') && name.endsWith('.tiptap.json')) {
+    } else if (name.endsWith('.tiptap.json') && topicNativeRel(`${relPath.slice(0, -'.tiptap.json'.length)}.md`) === relPath) {
       out.push({
         relPath: `${relPath.slice(0, -'.tiptap.json'.length)}.md`,
         name: `${name.slice(0, -'.tiptap.json'.length)}.md`,
@@ -401,6 +420,172 @@ export async function wikiReadImage(root: string, rel: string): Promise<WikiImag
   if (stat.size > IMAGE_MAX_BYTES) throw new Error(tr(`图片超过 10MB: ${rel}`, `Image exceeds 10 MB: ${rel}`));
   const bytes = await fs.readFile(p);
   return { mime, data: bytes.toString('base64') };
+}
+
+// ── 挪动、复制进来、.gitignore（主题即文件夹）──────────────────────────────
+
+/**
+ * 逐段补齐 rel 的父目录：已存在的段 realpath 后必须仍在根下且是目录（挡住软链外逃），不存在的才建。
+ * rel 的形状已由调用方校验过（不含 ..）。
+ */
+async function ensureParentDir(rootC: string, rel: string): Promise<void> {
+  let cur = rootC;
+  for (const seg of rel.split(/[\\/]/).slice(0, -1)) {
+    cur = path.join(cur, seg);
+    if (await present(cur)) {
+      const real = await fs.realpath(cur);
+      if (!within(real, rootC)) throw new Error(tr('wiki 路径越界', 'Wiki path is outside the wiki folder'));
+      if (!(await fs.stat(real)).isDirectory()) throw new Error(tr(`${seg} 不是文件夹`, `${seg} is not a folder`));
+    } else {
+      try {
+        await fs.mkdir(cur);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'EEXIST') {
+          throw new Error(tr(`创建 ${seg} 失败: ${errText(e)}`, `Failed to create ${seg}: ${errText(e)}`));
+        }
+      }
+    }
+  }
+}
+
+/** 两个路径是不是同一个文件（不分大小写的盘上只改大小写时，目标「已存在」的其实就是自己） */
+async function sameFile(a: string, b: string): Promise<boolean> {
+  try {
+    const [sa, sb] = await Promise.all([fs.stat(a), fs.stat(b)]);
+    return sa.dev === sb.dev && sa.ino === sb.ino;
+  } catch {
+    return false;
+  }
+}
+
+/** 一次 rename：目标已存在就报错，绝不覆盖 */
+async function moveOne(rootC: string, root: string, fromRel: string, toRel: string): Promise<void> {
+  const src = await safeJoin(root, fromRel, false);
+  if (!(await present(src))) throw new Error(tr(`${fromRel} 不存在`, `${fromRel} doesn't exist`));
+  await ensureParentDir(rootC, toRel);
+  const dst = await safeJoin(root, toRel, false);
+  if ((await present(dst)) && !(await sameFile(src, dst))) {
+    throw new Error(tr(`${toRel} 已存在`, `${toRel} already exists`));
+  }
+  try {
+    await fs.rename(src, dst);
+  } catch (e) {
+    throw new Error(tr(`移动 ${fromRel} 失败: ${errText(e)}`, `Failed to move ${fromRel}: ${errText(e)}`));
+  }
+}
+
+/**
+ * 把 wiki 里的一个文件或文件夹挪到另一个 rel（同盘 rename）。目标父目录不存在就建；目标已存在报错、不覆盖。
+ * 主题原生文件：挪 `X/主题.md`（或老布局 `questions/<题>.md`）这个逻辑 rel 时实际挪的是原生 JSON，
+ * 同名 Markdown 备份在的话一并挪走（留在原地会在列树时冒成一个老主题）。
+ * 不提交 git：一次挪动往往牵连多处改写，由调用方（relocate）收尾统一提交。
+ */
+export async function wikiMove(root: string, from: string, to: string): Promise<void> {
+  checkRelShape(from);
+  checkRelShape(to);
+  if (from === to) return;
+  const norm = (rel: string) => rel.split(/[\\/]/).join('/');
+  if (norm(to).startsWith(`${norm(from)}/`)) {
+    throw new Error(tr('不能把文件夹挪进它自己里面', "Can't move a folder into itself"));
+  }
+  const rootC = await canonicalRoot(root);
+  const nativeFrom = topicNativeRel(from);
+  if (nativeFrom && (await present(await safeJoin(root, nativeFrom, false)))) {
+    const nativeTo = topicNativeRel(to);
+    if (!nativeTo) throw new Error(tr('主题只能挪到主题的位置', 'A topic can only be moved to a topic location'));
+    await moveOne(rootC, root, nativeFrom, nativeTo);
+    // 备份是次要的：原生文件已挪好，备份挪不动（目标已有同名文件等）就留在原地，不回滚
+    if (await present(await safeJoin(root, from, false))) {
+      await moveOne(rootC, root, from, to).catch(e => console.warn(`[wiki] topic backup not moved: ${errText(e)}`));
+    }
+    return;
+  }
+  await moveOne(rootC, root, from, to);
+}
+
+/** `.gitignore` 里由 app 维护的部分：原文二进制（PDF / EPUB / 音视频 / 图片）不进 git */
+const GITIGNORE_EXTS = ['pdf', 'epub', 'mobi', 'm4a', 'mp3', 'wav', 'mp4', 'mov', 'webm', 'jpg', 'jpeg', 'png', 'heic', 'gif', 'webp'];
+// i18n-exception: 写进用户 wiki 的 .gitignore 注释（落盘数据）
+const GITIGNORE_COMMENT = '# 以下由深读 app 维护：原文二进制（PDF、EPUB、音视频、图片）不进 git。扩展名写成 [Pp][Dd][Ff] 形式，大小写都排除（不依赖 core.ignorecase）';
+
+/** `pdf` → `*.[Pp][Dd][Ff]`：git 的忽略规则默认分大小写，逐字母写成字符类才能连 `.PDF` 一起排掉 */
+function caseInsensitiveGlob(ext: string): string {
+  return `*.${[...ext].map(ch => (/[a-z]/.test(ch) ? `[${ch.toUpperCase()}${ch}]` : ch)).join('')}`;
+}
+
+export const GITIGNORE_PATTERNS = GITIGNORE_EXTS.map(caseInsensitiveGlob);
+
+async function ensureGitignoreAt(rootC: string): Promise<boolean> {
+  const file = path.join(rootC, '.gitignore');
+  let existing = '';
+  try {
+    existing = await fs.readFile(file, 'utf8');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+  }
+  const have = new Set(existing.split(/\r?\n/).map(line => line.trim()));
+  const missing = GITIGNORE_PATTERNS.filter(line => !have.has(line));
+  if (missing.length === 0) return false;
+  const lines = [...(have.has(GITIGNORE_COMMENT) ? [] : [GITIGNORE_COMMENT]), ...missing];
+  const lead = existing === '' ? '' : existing.endsWith('\n') ? '\n' : '\n\n';
+  await fs.writeFile(file, `${existing}${lead}${lines.join('\n')}\n`);
+  return true;
+}
+
+/**
+ * 幂等写 / 补 wiki 根的 `.gitignore`：用户已有的内容原样保留，只在末尾追加缺的规则（带一行注释说明由 app 维护）。
+ * 返回这次有没有改动。
+ */
+export async function wikiEnsureGitignore(root: string): Promise<boolean> {
+  const rootC = await canonicalRoot(root);
+  try {
+    return await ensureGitignoreAt(rootC);
+  } catch (e) {
+    throw new Error(tr(`写入 .gitignore 失败: ${errText(e)}`, `Failed to write .gitignore: ${errText(e)}`));
+  }
+}
+
+async function sha1Of(file: string): Promise<string> {
+  const hash = createHash('sha1');
+  for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
+  return hash.digest('hex');
+}
+
+/** 同名时往后试几个序号：再多就是盘上出了怪事 */
+const COPY_NAME_TRIES = 1000;
+
+/**
+ * 把 wiki 外的一个文件复制进 wiki 的 destRel（导入本地原文用；原件不动）。目标父目录不存在就建；
+ * 同名不覆盖，依次改成「名字 2.扩展名」「名字 3.扩展名」……返回最终落定的 rel 与文件内容的 sha1。
+ */
+export async function wikiCopyIn(root: string, srcAbsPath: string, destRel: string): Promise<{ rel: string; sha1: string }> {
+  checkRelShape(destRel);
+  if (!path.isAbsolute(srcAbsPath)) throw new Error(tr('源文件必须是绝对路径', 'Source file must be an absolute path'));
+  let stat;
+  try {
+    stat = await fs.stat(srcAbsPath);
+  } catch (e) {
+    throw new Error(tr(`读取源文件失败: ${errText(e)}`, `Failed to read source file: ${errText(e)}`));
+  }
+  if (!stat.isFile()) throw new Error(tr('源路径不是文件', 'Source path is not a file'));
+  const rootC = await canonicalRoot(root);
+  await ensureParentDir(rootC, destRel);
+  const segs = destRel.split(/[\\/]/);
+  const file = segs.pop()!;
+  const ext = path.extname(file);
+  const base = ext ? file.slice(0, -ext.length) : file;
+  for (let n = 1; n <= COPY_NAME_TRIES; n++) {
+    const rel = [...segs, n === 1 ? file : `${base} ${n}${ext}`].join('/');
+    const dst = await safeJoin(root, rel, false);
+    try {
+      await fs.copyFile(srcAbsPath, dst, fsConstants.COPYFILE_EXCL);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'EEXIST') continue;
+      throw new Error(tr(`复制 ${file} 失败: ${errText(e)}`, `Failed to copy ${file}: ${errText(e)}`));
+    }
+    return { rel, sha1: await sha1Of(dst) };
+  }
+  throw new Error(tr(`${file} 的同名文件太多`, `Too many files named ${file}`));
 }
 
 // ── 我的组件（.reading/components/）────────────────────────────────────────
