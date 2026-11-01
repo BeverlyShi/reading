@@ -13,7 +13,7 @@ import type { WikiIndex } from '@/services/wiki/wikiIndex';
 import { pageTitleOfRel } from '@/services/wiki/wikiLayout';
 import { numberedName } from '@/services/sources/sourceFiles';
 import { relocate, relocateRemoved } from '@/services/wiki/relocate';
-import { INBOX_DIR, isFolderTopicRel } from '@/services/wiki/wikiLayout';
+import { INBOX_DIR, isFolderTopicRel, LEGACY_DIRS } from '@/services/wiki/wikiLayout';
 import { commitWiki, createFile, deleteFile, ensureDir, readFile, removeDir } from '@/services/wiki/wikiService';
 import { useWikiStore } from '@/stores/wikiStore';
 import { exclusiveTopicOutputs } from './topicStats';
@@ -72,7 +72,8 @@ export async function removeFolderTopic(root: string, index: WikiIndex, topicRel
 /** 撤销时把一页建回去：新布局的页可能在子文件夹里，先补父目录 */
 export async function restorePageBackup(root: string, rel: string, text: string): Promise<void> {
   const at = rel.lastIndexOf('/');
-  if (at > 0 && !rel.startsWith('questions/')) await ensureDir(root, rel.slice(0, at));
+  // 老布局的页落在骨架目录里（一直在），不必补
+  if (at > 0 && !LEGACY_DIRS.includes(rel.split('/')[0])) await ensureDir(root, rel.slice(0, at));
   await createFile(root, rel, text);
   await markUserEdit(root, rel, text).catch(() => { /* 归属记不上不影响恢复 */ });
 }
