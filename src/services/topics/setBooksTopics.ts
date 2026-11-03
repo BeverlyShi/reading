@@ -10,6 +10,10 @@
  *
  * 每个主题读一次、写一次、记一次人工编辑；全部写完才刷新索引。返回每个主题实际发生的变化，
  * 撤销交给 revertBooksTopics 反向执行（只撤这次真的改了的那几项，不回写整份旧文）。
+ *
+ * 主题即文件夹布局：归属就是原文文件所在的文件夹，不写页头 book_ids——放进主题 = 把原文文件（连同旁边的摘录页）
+ * 挪进那个主题文件夹，移出 / 移回未归类 = 挪到 `待整理/`（bookFolders.moveBooksToFolder 经 relocate）。
+ * 返回的变化带上 moves（挪了哪几个文件），撤销就是挪回去。
  */
 
 import { parsePage, setQuestionBookIds } from '@/services/wiki/frontmatter';
@@ -17,6 +21,9 @@ import { parseNativeTopic, serializeNativeTopic } from '@/services/wiki/nativeTo
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { readFile, writeFile } from '@/services/wiki/wikiService';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
+import { importDestDir, isFolderLayout, moveBooksToFolder, undoBookMoves } from '@/services/sources/bookFolders';
+import type { RelMove } from '@/services/wiki/relocate';
+import { INBOX_DIR } from '@/services/wiki/wikiLayout';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import i18n from '@/i18n';
 
@@ -29,6 +36,11 @@ export interface TopicBooksChange {
   removed: string[];
   /** 被删掉的资料文件夹位置：placement 键 → 原文件夹 id */
   placements: Record<string, string | null>;
+  /**
+   * 新布局：这一项是挪文件不是改页头，moves 是挪成的原文（撤销 = 挪回去）。
+   * 只为提示「从哪个主题移过来」的那几项 moves 为空数组。老布局没有这个键。
+   */
+  moves?: RelMove[];
 }
 
 const placementKey = (bookId: string) => `book:${bookId}`;
@@ -109,6 +121,13 @@ export async function setBooksTopics(
   const removeSet = new Set(removeRels);
   const adding = [...new Set(addRels)].filter(rel => !removeSet.has(rel));
   if (adding.length > 1) throw new Error(i18n.t('topics:errors.oneTopicPerSource'));
+  if (isFolderLayout(root)) {
+    if (adding.length === 1) return moveBooksToTopic(root, ids, adding[0]);
+    // 移出：只挪确实在这些主题文件夹里的书，挪去待整理
+    const bookTopics = buildBookTopicIndex(useWikiIndexStore.getState().index);
+    const leaving = ids.filter(id => (bookTopics.get(id) ?? []).some(rel => removeSet.has(rel)));
+    return moveFolderBooks(root, leaving, null, bookTopics);
+  }
   return applyPlan(root, [
     ...adding.map(rel => ({ rel, add: ids, remove: [] as string[] })),
     ...[...removeSet].map(rel => ({ rel, add: [] as string[], remove: ids })),
@@ -126,6 +145,7 @@ export async function moveBooksToTopic(
 ): Promise<TopicBooksChange[]> {
   const ids = [...new Set(bookIds)];
   const bookTopics = buildBookTopicIndex(useWikiIndexStore.getState().index);
+  if (isFolderLayout(root)) return moveFolderBooks(root, ids, targetRel, bookTopics);
   const removeFrom = new Map<string, string[]>();
   for (const id of ids) {
     for (const rel of bookTopics.get(id) ?? []) {
@@ -141,10 +161,45 @@ export async function moveBooksToTopic(
   ]);
 }
 
+/**
+ * 新布局的「放进主题 / 移回未归类」：把原文文件挪进 targetRel 的主题文件夹（null = 待整理）。
+ * 返回一项带 moves 的目标变化（撤销用），外加每个原主题一项只记 removed 的变化（提示「从别的主题移过来」用）。
+ */
+async function moveFolderBooks(
+  root: string,
+  ids: string[],
+  targetRel: string | null,
+  bookTopics: Map<string, string[]>,
+): Promise<TopicBooksChange[]> {
+  if (ids.length === 0) return [];
+  const dest = importDestDir(targetRel);
+  const moves = await moveBooksToFolder(root, ids, dest, { keepWithin: dest });
+  if (moves.length === 0) return [];
+  const movedIds = moves.map(move => move.bookId);
+  const removedFrom = new Map<string, string[]>();
+  for (const id of movedIds) {
+    for (const rel of bookTopics.get(id) ?? []) {
+      if (rel === targetRel) continue;
+      const list = removedFrom.get(rel);
+      if (list) list.push(id);
+      else removedFrom.set(rel, [id]);
+    }
+  }
+  return [
+    { rel: targetRel ?? INBOX_DIR, added: targetRel ? movedIds : [], removed: [], placements: {}, moves: moves.map(({ from, to }) => ({ from, to })) },
+    ...[...removedFrom].map(([rel, removed]) => ({ rel, added: [] as string[], removed, placements: {}, moves: [] as RelMove[] })),
+  ];
+}
+
 /** 撤销 setBooksTopics / moveBooksToTopic：加进去的摘掉，摘掉的加回来，删掉的文件夹位置在文件夹还在时放回去 */
 export async function revertBooksTopics(root: string, changes: TopicBooksChange[]): Promise<void> {
+  // 新布局的那几项是挪文件：挪回去（只记 removed 的提示项没有 moves，跳过）
+  const fileMoves = changes.flatMap(change => change.moves ?? []);
+  if (fileMoves.length > 0) await undoBookMoves(root, fileMoves);
+  if (changes.every(change => change.moves !== undefined)) return;
   try {
     for (const change of changes) {
+      if (change.moves !== undefined) continue;
       const result = applyToTopic(await readFile(root, change.rel), change.removed, change.added, change.placements);
       if (result) await writeTopic(root, change.rel, result.text);
     }

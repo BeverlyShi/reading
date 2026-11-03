@@ -88,5 +88,28 @@
   "canvas": {
     "invalidAnchor": "画布写入失败：节点 / 簇 / 边必须恰好属于一本书或一个项目（锚点非法）",
     "invalidAnchorDetail": "画布写入失败：{{what}} 锚点非法（须恰好属于一本书或一个项目；bookId={{bookId}}, projectId={{projectId}}）"
+  },
+  "layoutMigration": {
+    "title": "把主题整理成文件夹？",
+    "body": "新版里每个主题就是 wiki 目录里的一个文件夹：主题的总结、概念、实体、摘录都搬进对应的文件夹，原文复制一份进去（原件不动）。",
+    "safety": "开始前会先备份数据库；wiki 有 git 历史，随时可以回退。",
+    "start": "开始整理",
+    "later": "以后再说",
+    "step": {
+      "backup": "正在备份…",
+      "topics": "正在整理主题…",
+      "pages": "正在搬总结、概念与实体…",
+      "sources": "正在复制原文…",
+      "excerpts": "正在搬摘录…",
+      "state": "正在更新引用…",
+      "finish": "快好了…"
+    },
+    "done": "已整理成主题文件夹",
+    "doneMissing": "已整理成主题文件夹。有些原文的原件找不到了，放在「待整理」里",
+    "failed": "整理没有完成：{{message}}。已做的部分保留着，下次打开会接着整理"
+  },
+  "wikiWatch": {
+    "fileMissing": "「{{title}}」的文件不见了，已移到待整理",
+    "fileMissingMany": "「{{title}}」等 {{total}} 份资料的文件不见了，已移到待整理"
   }
 }

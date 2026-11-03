@@ -29,6 +29,11 @@ export function dbPath(dataDir?: string): string {
   return join(dataDir ?? getAppDataDir(), 'reading-sby.db');
 }
 
+/** 数据库备份目录（整理成主题文件夹之前备份一份主库，见 desktop 的 db_backup）。 */
+export function backupsDir(dataDir?: string): string {
+  return join(dataDir ?? getAppDataDir(), 'backups');
+}
+
 /** 浏览器插件导入通道的 token 文件。 */
 export function extensionTokenPath(dataDir?: string): string {
   return join(dataDir ?? getAppDataDir(), 'extension_token.txt');

@@ -18,6 +18,8 @@ import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import { deleteFile } from '@/services/wiki/wikiService';
 import { createTopicFile, isValidTopicTitle, titleRuleMessage } from '@/services/topics/createTopic';
 import { moveBooksToTopic, revertBooksTopics } from '@/services/topics/setBooksTopics';
+import { removeFolderTopic } from '@/services/topics/deleteTopic';
+import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
 import { dropTopicIntros } from '@/services/topics/topicIntro';
 import { useBookStore } from '@/stores/bookStore';
 import { useTopicPinsStore } from '@/stores/topicPinsStore';
@@ -244,7 +246,9 @@ export function NewTopicWithBooksDialog({ bookIds, initialTitle = '', initialSta
       await useWikiIndexStore.getState().refresh();
     };
     try {
-      const rel = await createTopicFile(root, title, status, bookIds, { intro });
+      // 新布局：归属是文件所在的文件夹，不写页头 book_ids，下面 moveBooksToTopic 把原文挪进去
+      const folder = isWikiLayoutV2(root);
+      const rel = await createTopicFile(root, title, status, folder ? [] : bookIds, { intro });
       // 单一归属：资料从原来的主题摘掉（新主题里已经写好，不再动它）
       const moved = await moveBooksToTopic(root, bookIds, rel);
       await refreshAll();
@@ -255,8 +259,10 @@ export function NewTopicWithBooksDialog({ bookIds, initialTitle = '', initialSta
           onClick: () => {
             void (async () => {
               try {
-                await deleteFile(root, rel);
+                // 先把原文挪回去再删主题：新布局删的是整个主题文件夹
                 if (moved.length > 0) await revertBooksTopics(root, moved);
+                if (folder) await removeFolderTopic(root, useWikiIndexStore.getState().index, rel);
+                else await deleteFile(root, rel);
                 await dropTopicIntros(root, [title]).catch(() => { /* 简介行删不掉不影响撤销 */ });
                 useTopicPinsStore.getState().removeRel(root, rel);
                 await refreshAll();

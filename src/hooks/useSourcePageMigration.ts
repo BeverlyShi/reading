@@ -17,6 +17,7 @@ import i18n from '@/i18n';
 import { discardWikiWrites, resumeWikiWrites } from '@/components/wiki/useWikiAutoSave';
 import { migrateSourcePages } from '@/services/topics/migrateSourcePages';
 import { isLegacySourceRel } from '@/services/wiki/wikiIndex';
+import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
 import type { WikiEntry } from '@/services/wiki/wikiService';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
@@ -50,7 +51,8 @@ export async function runSourceMigration(): Promise<void> {
       const sourceRels = pendingSourceRels(root, tree);
       if (sourceRels.length === 0) break;
 
-      const result = await migrateSourcePages(root, { index, tree, sourceRels }, {
+      // 主题即文件夹：迁成书所在主题文件夹里的总结（书没落盘就进待整理）
+      const result = await migrateSourcePages(root, { index, tree, sourceRels, folderLayout: isWikiLayoutV2(root) }, {
         holdWrites: rel => discardWikiWrites(root, rel),
         releaseWrites: (rel, rewritten) => {
           resumeWikiWrites(root, rel);

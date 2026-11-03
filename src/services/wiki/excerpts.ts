@@ -10,13 +10,21 @@
  * 是普通链接文字），位置值是阅读器给的 cfiRange 原样（para: / page: / epubcfi(…)）；
  * 转写稿没有位置就只写 `[[book:<id>]]`。一条摘录只有一个位置，所以角标只挂在最后一段的段尾。
  * 块 id 必须落在行尾，所以角标排在 ` ^blockId` 之前。
+ *
+ * 主题即文件夹布局：摘录页落在原文文件旁边，叫 `<原文名> 摘录.md`，页头加 `type: excerpt`；
+ * 原文还没落盘（没有 rel_path）的退回它所在主题的根（没有主题落 `待整理/`）。
  */
 
 import { bookCitationRaw } from './bookReference';
 import { newBlockId, BLOCK_ID_TAIL } from './blockIds';
 import { markUserEdit } from './pageAttribution';
-import { readFile, writeFile } from './wikiService';
-import { createExcerptPage } from '@/services/topics/createKnowledge';
+import { createFile, ensureDir, readFile, writeFile } from './wikiService';
+import { safeFileName } from '@/services/sources/sourceFiles';
+import { setFrontmatterScalar } from './frontmatter';
+import { buildBookTopicIndex } from './topicBookIndex';
+import { EXCERPT_FILE_SUFFIX, excerptRelForSource, INBOX_DIR, topicDirOf } from './wikiLayout';
+import { isWikiLayoutV2 } from './wikiLayoutFlag';
+import { createExcerptPage, excerptPageContent } from '@/services/topics/createKnowledge';
 import type { WikiIndex } from './wikiIndex';
 
 export interface ExcerptEntry {
@@ -63,6 +71,40 @@ export function formatExcerptEntry({ text, translation, bookId, position }: Exce
   return lines.join('\n\n');
 }
 
+/** 新布局：一份资料的摘录页该落在哪（同名不论，见 createFolderExcerptPage） */
+export function folderExcerptRel(index: Pick<WikiIndex, 'bookLocations' | 'byType' | 'byRel'>, bookId: string, bookTitle: string): string {
+  const location = index.bookLocations?.get(bookId);
+  if (location) return excerptRelForSource(location);
+  const topicRel = buildBookTopicIndex(index).get(bookId)?.[0];
+  const dir = (topicRel ? topicDirOf(topicRel) : null) ?? INBOX_DIR;
+  return `${dir}/${safeFileName(bookTitle)}${EXCERPT_FILE_SUFFIX}.md`;
+}
+
+/** 摘录页撞上同名文件时最多往后试几个序号 */
+const EXCERPT_NAME_TRIES = 20;
+
+/** 新布局落一份资料的摘录页（原文旁边），同名依次试「… 摘录 2.md」；返回 rel */
+async function createFolderExcerptPage(root: string, index: WikiIndex, bookId: string, bookTitle: string): Promise<string> {
+  const target = folderExcerptRel(index, bookId, bookTitle);
+  const dir = target.slice(0, target.lastIndexOf('/'));
+  const base = target.slice(dir.length + 1, -'.md'.length);
+  const content = setFrontmatterScalar(excerptPageContent(bookId), 'type', 'excerpt');
+  await ensureDir(root, dir);
+  let lastError: unknown;
+  for (let n = 1; n <= EXCERPT_NAME_TRIES; n++) {
+    const rel = `${dir}/${n === 1 ? base : `${base} ${n}`}.md`;
+    try {
+      await createFile(root, rel, content);
+    } catch (e) {
+      lastError = e;
+      continue;
+    }
+    await markUserEdit(root, rel, content).catch(() => { /* 归属记不上不影响新建 */ });
+    return rel;
+  }
+  throw lastError instanceof Error ? lastError : new Error(`failed to create ${target}`);
+}
+
 /**
  * 追加一条摘录：索引里找这份资料的摘录页（没有就现建一页）→ 读全文 → 末尾追加 → 写盘 → 记归属。
  * 返回落到哪一页、每一段的块 id（`blockId` 是最后一段那个，EPUB 拿它当高亮 id，当页立刻有线）。
@@ -76,7 +118,9 @@ export async function appendExcerpt(root: string, index: WikiIndex, { bookId, bo
   takenTitles: Iterable<string>;
 }): Promise<{ rel: string; blockId: string; blockIds: string[] }> {
   const existing = (index.bookIdToExcerpts.get(bookId) ?? []).find(rel => index.byRel.has(rel));
-  const rel = existing ?? await createExcerptPage(root, { bookId, bookTitle, takenTitles });
+  const rel = existing ?? (isWikiLayoutV2(root)
+    ? await createFolderExcerptPage(root, index, bookId, bookTitle)
+    : await createExcerptPage(root, { bookId, bookTitle, takenTitles }));
   const paragraphs = splitExcerptParagraphs(entry.text, entry.position);
   const blockIds = (paragraphs.length ? paragraphs : ['']).map(() => newBlockId());
   const current = await readFile(root, rel);

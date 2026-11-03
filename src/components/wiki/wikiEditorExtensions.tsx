@@ -318,14 +318,14 @@ function BookCitationView({ node, selected }: NodeViewProps) {
 
 function PlainLinkView({ node, selected }: NodeViewProps) {
   const { t } = useTranslation('editor');
-  const { names, fromType, onOpenPage, onOpenBook, books } = useWikiEditorContext();
+  const { names, fromType, rel, onOpenPage, onOpenBook, books } = useWikiEditorContext();
   const target = String(node.attrs.target ?? '');
   const bookId = bookIdFromTarget(target);
   // 链接上挂着阅读位置（老格式摘录条目的「原文位置」行）：点了要连位置一起打开
   const position = bookPositionFromTarget(target);
   const book = books?.find(item => item.id === bookId);
   const alias = node.attrs.alias == null ? null : String(node.attrs.alias);
-  const page = useMemo(() => resolveName(names, target, fromType), [names, target, fromType]);
+  const page = useMemo(() => resolveName(names, target, fromType, rel), [names, target, fromType, rel]);
   const label = alias ?? target;
 
   return (
@@ -431,11 +431,11 @@ function useCitationSeq(props: NodeViewProps): number {
 function CitationView(props: NodeViewProps) {
   const { t } = useTranslation('editor');
   const { node, selected, deleteNode } = props;
-  const { names, fromType, onOpenPage } = useWikiEditorContext();
+  const { names, fromType, rel, onOpenPage } = useWikiEditorContext();
   const root = useWikiStore(s => s.root);
   const target = String(node.attrs.target ?? '');
   const blockId = String(node.attrs.blockId ?? '');
-  const page = useMemo(() => resolveName(names, target, fromType), [names, target, fromType]);
+  const page = useMemo(() => resolveName(names, target, fromType, rel), [names, target, fromType, rel]);
   const seq = useCitationSeq(props);
   const [open, setOpen] = useState(false);
   const [source, setSource] = useState<SourceState>({ kind: 'loading' });

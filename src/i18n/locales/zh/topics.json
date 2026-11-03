@@ -175,5 +175,40 @@
   "knowledgeMigration": {
     "done": "已把概念和实体归到主题下",
     "failed": "有概念或实体没能归到主题下，下次打开会再试"
+  },
+  "tree": {
+    "label": "主题文件",
+    "backHome": "回到主题首页",
+    "search": "搜索这个主题",
+    "new": "新建",
+    "newSummary": "新建总结",
+    "newFolder": "新建文件夹",
+    "import": "导入文件…",
+    "inFolder": "放在「{{name}}」里",
+    "inTopicRoot": "放在主题根目录",
+    "noResults": "没有名字里带「{{query}}」的文件。",
+    "empty": "还没有文件。用上面的「+」新建，或把文件拖进这个主题的文件夹。",
+    "unseen": "还没看过",
+    "more": "{{name}} 的更多操作",
+    "rename": "重命名",
+    "ask": "问助手",
+    "delete": "删除",
+    "knowledgeOnly": "「概念与实体」里只放概念和实体",
+    "newFolderName": "新建文件夹",
+    "moved": "已移到「{{name}}」",
+    "undo": "撤销",
+    "topicRoot": "主题根目录",
+    "folderNotEmpty": "文件夹里还有东西，先把它们移走再删。",
+    "nameTaken": "这里已经有「{{name}}」了",
+    "readOnly": "原文只读"
+  },
+  "description": {
+    "label": "主题说明",
+    "placeholder": "这个主题想弄清楚什么？写一两句，助手干活前会先读。",
+    "draft": "让助手起草",
+    "clickToEdit": "点一下就能改",
+    "expand": "展开全部",
+    "collapse": "收起",
+    "draftHint": "已把主题交给助手，让它根据里面的资料起草一段说明"
   }
 }

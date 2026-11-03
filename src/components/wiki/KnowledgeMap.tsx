@@ -51,10 +51,10 @@ const FAR_CLICK_DELAY = 220;
 const ALL_TOPICS = '';
 /** 右上角筛选下拉的触发按钮 */
 const FILTER_TRIGGER = 'flex h-6 items-center gap-1 rounded-md border border-border bg-background px-2 text-meta outline-hidden hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring';
-/** 画布的点阵底 */
-const MAP_GRID = { backgroundImage: 'radial-gradient(var(--border) 1px, transparent 1px)', backgroundSize: '24px 24px' } as const;
-/** 主题区域：极淡底 + 发丝描边；design-token-exception: 自绘图形的灰阶 */
-const REGION_FILL = 'var(--sidebar)';
+/** 画布照原型是一块浅灰的地（不再画点阵），上面放白色胶囊节点 */
+const MAP_GROUND = { backgroundColor: 'var(--sidebar)' } as const;
+/** 主题区域：比地再深一点点的灰块，平时不描边（悬停 / 选中才出边）；design-token-exception: 自绘图形的灰阶 */
+const REGION_FILL = 'rgb(0 0 0 / 0.028)';
 const REGION_STROKE = 'var(--border)';
 /** 抽屉小图右下角工具组里的按钮 */
 const DRAWER_TOOL = 'flex size-6 items-center justify-center rounded-md text-fg-2 hover:bg-muted hover:text-foreground disabled:cursor-default disabled:opacity-40';
@@ -870,7 +870,9 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
       return [{ key, from: nearestPointOnRect(cb, ra), to: nearestPointOnRect(ca, rb) }];
     });
   })();
-  const regionStroke = (id: string, outlined: boolean) => outlined ? INK[900] : hoverTopic === id ? INK[400] : REGION_STROKE;
+  // 主题区域照原型不描边：选中 / 被引用 / 悬停只把灰块加深一点；design-token-exception: 自绘图形的灰阶
+  const regionFill = (id: string, outlined: boolean) => outlined ? 'rgb(0 0 0 / 0.055)' : hoverTopic === id ? 'rgb(0 0 0 / 0.04)' : REGION_FILL;
+  const regionStroke = () => 'transparent';
   const focusedTopicNode = selectedTopic ? nodes.get(selectedTopic) : undefined;
   /** 选中主题时的面包屑：前一级回到整库 */
   const breadcrumbTitle = focusedTopicNode?.title ?? (zoneSelected ? t('knowledgeMap.unsorted') : null);
@@ -921,7 +923,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   if (!portalTarget) return null;
   return createPortal(
     <div ref={embedded ? undefined : setOverlayEl} data-knowledge-map={embedded ? 'embedded' : 'true'} data-map-mode={mode} className={compact ? 'w-full' : embedded ? 'h-full w-full' : 'fixed inset-0 z-[70] flex items-center justify-center bg-black/35 p-4'} onClick={embedded ? undefined : onClose}>
-      <div ref={dialogRef} role={embedded ? 'region' : 'dialog'} aria-modal={embedded ? undefined : true} aria-label={t('knowledgeMap.title')} style={drawer && height ? { height } : undefined} className={drawer ? 'flex h-[300px] w-full flex-col overflow-hidden rounded-lg border border-border bg-sidebar' : compact ? `flex ${output ? 'h-[520px]' : 'h-[460px]'} w-full flex-col bg-background` : embedded ? 'flex h-full w-full flex-col bg-background' : 'flex h-[min(720px,82vh)] w-[min(1200px,92%)] flex-col rounded-xl bg-background p-5 shadow-float'} onClick={e => e.stopPropagation()}>
+      <div ref={dialogRef} role={embedded ? 'region' : 'dialog'} aria-modal={embedded ? undefined : true} aria-label={t('knowledgeMap.title')} style={drawer && height ? { height } : undefined} className={drawer ? 'flex h-[300px] w-full flex-col overflow-hidden rounded-xl bg-sidebar' : compact ? `flex ${output ? 'h-[520px]' : 'h-[460px]'} w-full flex-col bg-background` : embedded ? 'flex h-full w-full flex-col bg-background' : 'flex h-[min(720px,82vh)] w-[min(1200px,92%)] flex-col rounded-xl bg-background p-5 shadow-float'} onClick={e => e.stopPropagation()}>
         {(embedded && !centerId) || (compact && bare) ? null : (
           <header className="flex items-center gap-4">
             <div className="min-w-0 flex-1">{breadcrumb ?? <h2 className={embedded ? 'text-meta font-semibold' : 'text-base font-semibold'}>{embedded ? t('knowledgeMap.localGraph') : t('knowledgeMap.title')}</h2>}</div>
@@ -984,7 +986,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
         {(error || layout.error) && <div role="alert" className="mb-2 flex items-center gap-2 text-meta text-destructive"><span>{error || layout.error}</span>{layout.error && <button type="button" className="underline" onClick={layout.retry}>{t('knowledgeMap.retry')}</button>}</div>}
         {outputEmpty && <div data-testid="output-map-empty" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-border px-5 text-center text-meta text-muted-foreground"><p>{t('knowledgeMap.outputEmpty')}</p><p>{t('knowledgeMap.outputEmptyHint')}</p><button type="button" className="rounded-md border border-border px-3 py-1.5 text-foreground hover:bg-muted" onMouseDown={event => event.preventDefault()} onClick={() => { restoreEmbeddedFocus.current = false; output.onBrowse(); }}>{t('knowledgeMap.browseWiki')}</button></div>}
         <div style={outputEmpty ? { display: 'none' } : undefined} aria-hidden={outputEmpty || undefined} className="relative flex min-h-0 flex-1 overflow-hidden">
-          <div className="relative min-w-0 flex-1" style={MAP_GRID}>
+          <div className="relative min-w-0 flex-1" style={MAP_GROUND}>
             <svg ref={svgRef} data-testid="knowledge-map-svg" className="h-full w-full touch-none select-none" aria-label={t('knowledgeMap.canvasLabel')} onPointerDown={e => pointerDown(e)} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} onClick={e => { if (performance.now() >= suppressClickUntil.current && !(e.target as Element).closest('[data-node]')) setFocusId(null); }}>
               <g ref={worldRef} transform={viewTransform(view)}>
                 {mode === 'far' ? null : (
@@ -1004,7 +1006,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
                       const outlined = isFocused || linked || (drawer && listHover === node.id);
                       const background = inBackground(node.id);
                       // design-token-exception: 主题区域是自绘图形的灰阶底与描边
-                      return <rect key={node.id} data-topic-region={node.id} data-focused={isFocused || undefined} data-linked={linked || undefined} x={rect.x} y={rect.y} width={rect.width} height={rect.height} rx={rect.rx} style={{ fill: REGION_FILL, stroke: regionStroke(node.id, outlined) }} strokeWidth={1} opacity={background ? BACKGROUND_OPACITY : undefined} data-background={background || undefined}
+                      return <rect key={node.id} data-topic-region={node.id} data-focused={isFocused || undefined} data-linked={linked || undefined} x={rect.x} y={rect.y} width={rect.width} height={rect.height} rx={rect.rx} style={{ fill: regionFill(node.id, outlined), stroke: regionStroke() }} strokeWidth={1} opacity={background ? BACKGROUND_OPACITY : undefined} data-background={background || undefined}
                         onPointerDown={compact ? undefined : e => pointerDown(e, undefined, node.id)}
                         className={compact ? undefined : 'cursor-grab'}
                         onPointerEnter={() => setHoverTopic(node.id)} onPointerLeave={() => setHoverTopic(null)}
@@ -1037,7 +1039,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
                     })}
                     {glyphNodes.map(node => {
                       const satellite = satelliteBooks.has(node.id);
-                      const glyph = <GraphNodeGlyph key={node.id} node={node} {...positions[node.id]} satellite={satellite} focused={focused?.id === node.id} previewed={node.page ? openRels?.has(node.page.rel) : false} cited={output && node.page && node.id !== centerId ? output.citedRels.has(node.page.rel) : undefined} labelVisible={labelShown(node)} labelScale={labelScale} dimmed={dimmedNode(node.id)} lit={!!activeId && node.id !== activeId && !!highlights?.has(node.id)} {...nodeHandlers.get(node.id)} />;
+                      const glyph = <GraphNodeGlyph key={node.id} node={node} {...positions[node.id]} satellite={satellite} current={!!centerId && node.id === centerId} focused={focused?.id === node.id} previewed={node.page ? openRels?.has(node.page.rel) : false} cited={output && node.page && node.id !== centerId ? output.citedRels.has(node.page.rel) : undefined} labelVisible={labelShown(node)} labelScale={labelScale} dimmed={dimmedNode(node.id)} lit={!!activeId && node.id !== activeId && !!highlights?.has(node.id)} {...nodeHandlers.get(node.id)} />;
                       // 背景节点包一层降不透明度，叠在节点自己的悬停 / 聚焦淡化之上
                       return inBackground(node.id) ? <g key={node.id} data-background opacity={BACKGROUND_OPACITY}>{glyph}</g> : glyph;
                     })}
@@ -1051,7 +1053,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
                         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); open(node); }
                       }}>
                         <title>{t('knowledgeMap.topicLabel', { title: node.title })}</title>
-                        <text x={rect.x + 16} y={rect.y + 20} fontSize={12 * (labelScale ?? 1)} fontWeight={600} fill={INK[900]}>{fitLabel(node.title, (rect.width - 32) / (labelScale ?? 1))}</text>
+                        <text x={rect.x + 12} y={rect.y + 18} fontSize={11 * (labelScale ?? 1)} fill={INK[500]}>{fitLabel(node.title, (rect.width - 24) / (labelScale ?? 1))}</text>
                       </g>
                     ))}
                   </>

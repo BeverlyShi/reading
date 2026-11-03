@@ -34,7 +34,7 @@ function namesOf(index: WikiIndex): WikiNameIndex {
  */
 export function pageTopicRels(page: WikiPage, index: WikiIndex): string[] {
   if (!page.topic) return [];
-  const rel = resolveName(namesOf(index), page.topic, page.type)?.rel;
+  const rel = resolveName(namesOf(index), page.topic, page.type, page.rel)?.rel;
   return rel && index.byRel.get(rel)?.type === 'question' ? [rel] : [];
 }
 

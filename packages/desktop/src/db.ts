@@ -11,7 +11,9 @@
 
 import { openNodeSqlite } from '@reading/core/db/node';
 import type { SqlExecutor } from '@reading/core/db';
-import { dbPath } from '@reading/core/paths';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { backupsDir, dbPath } from '@reading/core/paths';
 
 type Db = SqlExecutor & { close(): void };
 
@@ -60,6 +62,28 @@ export function openDb(dataDir?: string): Db {
 export function getDb(): Db {
   if (!db) throw new Error('Database not loaded');
   return db;
+}
+
+/** 备份文件名里的时间：本地时间 `YYYYMMDD-HHmmss`，按名字排就是按时间排 */
+export function backupStamp(d: Date = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+/**
+ * 把主库完整复制一份到数据目录 `backups/reading-sby-<时间>.db`，返回备份的绝对路径。
+ * 用 `VACUUM INTO`：连同还在 WAL 里没落进主文件的写一起，得到一份自洽的库（直接拷文件会漏 WAL）。
+ * 调用方须经 enqueue 排队，别插进别人的事务。
+ */
+export async function backupDatabase(dataDir?: string): Promise<string> {
+  const dir = backupsDir(dataDir);
+  await fs.mkdir(dir, { recursive: true });
+  let file = path.join(dir, `reading-sby-${backupStamp()}.db`);
+  for (let n = 2; await fs.stat(file).then(() => true, () => false); n++) {
+    file = path.join(dir, `reading-sby-${backupStamp()}-${n}.db`);
+  }
+  await getDb().execute(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
+  return file;
 }
 
 /** 给 core 的事务命令用的执行器：SQL 同样过一遍占位符改写 */

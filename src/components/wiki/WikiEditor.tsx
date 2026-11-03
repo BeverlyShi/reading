@@ -51,7 +51,7 @@ import { forgetPageMarkdown, wikiEditorExtensions } from './wikiEditorExtensions
 import { ReviewMarks, type ReviewMark } from './reviewMarks';
 import { ReviewLive, setLiveReviewConfig } from './reviewLive';
 import { LiveReviewBar, MARGIN_COL, MARGIN_GAP, MARGIN_OVERHANG, ReviewMargin, type LiveReviewProps } from './ReviewMargin';
-import { useElementWidth } from '@/hooks/useElementWidth';
+import { useFitsWidth } from '@/hooks/useElementWidth';
 import { cn } from '@/lib/utils';
 import { createWikiLinkSuggestion } from './wikiLinkSuggestion';
 import { inferTopicRel, type ReferenceLibrary } from './wikiLinkCandidates';
@@ -447,7 +447,7 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
     setPicking(false);
     const instance = instanceRef.current;
     if (!instance) return;
-    const targetTitle = resolveName(names, rel, fromType)?.title ?? pageTitleFromRel(rel);
+    const targetTitle = resolveName(names, rel, fromType, rel)?.title ?? pageTitleFromRel(rel);
     useCiteStore.getState().start({
       targetRel: rel,
       targetTitle,
@@ -516,7 +516,7 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
       // 紧挨着上一个字插会粘成一坨，补个空格
       if (before && !/\s/.test(before)) content.push({ type: 'text', text: ' ' });
       const bookId = bookIdFromTarget(title);
-      const resolvedTitle = bookId ? library?.books.find(book => book.id === bookId)?.title : resolveName(names, title, fromType)?.title;
+      const resolvedTitle = bookId ? library?.books.find(book => book.id === bookId)?.title : resolveName(names, title, fromType, relRef.current)?.title;
       const displayAlias = alias ?? (resolvedTitle !== title ? resolvedTitle : undefined);
       const raw = displayAlias ? `${title}|${displayAlias}` : title;
       content.push({
@@ -573,9 +573,9 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
     setLiveReviewConfig(editor, liveBase && liveSnapshot ? { base: liveBase, snapshot: liveSnapshot } : null);
   }, [editor, liveBase, liveSnapshot]);
   const [wrapEl, setWrapEl] = useState<HTMLDivElement | null>(null);
-  const wrapWidth = useElementWidth(wrapEl);
-  // 正文至少留 480 宽，批注卡才放得到右边；再窄就退成每处一个蓝点
-  const reviewSide = !!liveReview && (wrapWidth === 0 || wrapWidth >= 480 + MARGIN_GAP + MARGIN_COL - MARGIN_OVERHANG);
+  // 正文至少留 480 宽，批注卡才放得到右边；再窄就退成每处一个蓝点（只在越过门槛时重渲）
+  const wideEnough = useFitsWidth(wrapEl, 480 + MARGIN_GAP + MARGIN_COL - MARGIN_OVERHANG);
+  const reviewSide = !!liveReview && wideEnough;
 
   return (
     <div ref={setWrapEl} data-slot="wiki-editor" className={readOnly ? '' : 'h-full overflow-y-auto px-6 py-5'}>

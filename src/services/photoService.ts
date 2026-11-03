@@ -124,7 +124,11 @@ export async function scanImportPaths(paths: string[]): Promise<ScanImportResult
  * 建一个照片集（books 一行）。sourceDir = 文件夹导入的源文件夹绝对路径（同一文件夹再导并入它）；
  * 零散照片 / 新建空照片集不传，file_path 记 `photos://<id>`。
  */
-export async function createAlbum({ title, sourceDir }: { title: string; sourceDir?: string }): Promise<Book> {
+/**
+ * 新建一个照片集（books 一行）。主题即文件夹布局下另在 destDir（缺省 `待整理/`）建一个同名的相册文件夹，
+ * rel_path 指向它，之后导进来的照片落在这个文件夹里（主进程 import_photos 按 rel_path 找）。
+ */
+export async function createAlbum({ title, sourceDir, destDir }: { title: string; sourceDir?: string; destDir?: string }): Promise<Book> {
   const id = crypto.randomUUID();
   const now = Date.now();
   const filePath = sourceDir ?? `photos://${id}`;
@@ -136,7 +140,7 @@ export async function createAlbum({ title, sourceDir }: { title: string; sourceD
       [id, filePath, title, now],
     );
   }
-  return {
+  const book: Book = {
     id,
     filePath,
     title,
@@ -149,6 +153,9 @@ export async function createAlbum({ title, sourceDir }: { title: string; sourceD
     topicSource: 'ai',
     firstOpenedAt: null,
   };
+  if (!isTauri()) return book;
+  const placed = await (await import('./sources/bookFolders')).placeNewBook(book, destDir);
+  return placed ? { ...book, ...placed } : book;
 }
 
 /** 把清点出的照片导进照片集；onProgress 收本次导入的进度。jobId 不传就现生成一个 */

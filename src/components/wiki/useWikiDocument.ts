@@ -37,6 +37,7 @@ import { migrateTopicMarkdown, validateTopicDoc } from '@/services/wiki/topicDoc
 import { EMPTY_TOPIC_MATERIALS, validateTopicMaterials, type TopicMaterials } from '@/services/wiki/topicMaterials';
 import { readFile } from '@/services/wiki/wikiService';
 import type { WikiPageType } from '@/services/wiki/wikiIndex';
+import { isTopicRel } from '@/services/wiki/wikiLayout';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { usePageReview, type PageReview } from './usePageReview';
@@ -114,7 +115,7 @@ export function useWikiDocument(rel: string): WikiDocument {
   const lastExternalWrite = useWikiStore(s => s.lastExternalWrite);
   const { index, updatePageSoon, applyDraft } = useWikiIndex();
   const pageType = index.byRel.get(rel)?.type;
-  const isTopic = rel.startsWith('questions/');
+  const isTopic = isTopicRel(rel);
 
   const [content, setContent] = useState('');
   const [draft, setDraft] = useState('');
@@ -177,7 +178,7 @@ export function useWikiDocument(rel: string): WikiDocument {
 
   /** 研究笔记已删时旧正文不写回：盘上带标记、这一版不带，就不写并换成盘上那份。读不到或读坏照旧写（报错交给写盘） */
   const guardTopicWrite = useCallback(async (job: { root: string; rel: string; text: string }) => {
-    if (!job.rel.startsWith('questions/')) return true;
+    if (!isTopicRel(job.rel)) return true;
     let disk: string;
     try {
       if (parseNativeTopic(job.text)?.noResearchNote) return true;

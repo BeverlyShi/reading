@@ -14,8 +14,8 @@ import { docToMarkdown, markdownToDoc, wikiMarkdownSchema } from './markdownRoun
 import { parseNativeTopic, serializeNativeTopic } from './nativeTopic';
 import { pageTitleFromRel } from './refClipboard';
 import { migrateTopicMarkdown } from './topicDocument';
+import { isTopicRel } from './wikiLayout';
 
-const isTopicRel = (rel: string) => rel.startsWith('questions/');
 
 /** 页面全文 → 编辑器打开它时的顶层节点 */
 export function reviewNodes(text: string, rel: string): ReviewNodes {

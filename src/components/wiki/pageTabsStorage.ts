@@ -194,25 +194,75 @@ const TOPIC_TABS_PREFIX = topicTabsStorageKey('');
 
 /** 存下来的一套标签里旧 rel 换成新 rel（当前页与历史都换）；没碰到就原样返回同一个对象 */
 export function renameSavedTabsRel(saved: unknown, from: string, to: string): unknown {
+  return remapSavedTabsRels(saved, rel => (rel === from ? to : null));
+}
+
+/**
+ * 存下来的一套标签里的 rel 按 map 换（当前页与历史都换）：map 返回新 rel 就换，返回 null 不动。
+ * 原文标签（`book:<id>`）不是 wiki 路径，map 碰不到它们。没碰到就原样返回同一个对象
+ */
+export function remapSavedTabsRels(saved: unknown, map: (rel: string) => string | null): unknown {
   if (!isRecord(saved) || !Array.isArray(saved.panes)) return saved;
+  const swap = (rel: unknown) => (typeof rel === 'string' ? map(rel) : null);
   let changed = false;
   const panes = saved.panes.map(pane => {
     if (!isRecord(pane) || !Array.isArray(pane.tabs)) return pane;
     const tabs = pane.tabs.map(tab => {
       if (!isRecord(tab)) return tab;
-      const hitRel = tab.rel === from;
-      const hitHistory = Array.isArray(tab.history) && tab.history.includes(from);
-      if (!hitRel && !hitHistory) return tab;
+      const rel = swap(tab.rel);
+      const history = Array.isArray(tab.history) ? tab.history.map(item => swap(item) ?? item) : null;
+      const hitHistory = history !== null && history.some((item, i) => item !== (tab.history as unknown[])[i]);
+      if (rel === null && !hitHistory) return tab;
       changed = true;
       return {
         ...tab,
-        ...(hitRel ? { rel: to } : {}),
-        ...(hitHistory ? { history: (tab.history as unknown[]).map(rel => (rel === from ? to : rel)) } : {}),
+        ...(rel !== null ? { rel } : {}),
+        ...(hitHistory ? { history } : {}),
       };
     });
     return { ...pane, tabs };
   });
   return changed ? { ...saved, panes } : saved;
+}
+
+/**
+ * 一批页面换了路径（relocate，文件夹按前缀）：localStorage 里所有工作台的标签布局跟着改。
+ * map 返回新 rel = 换，null = 不动，`false` = 这一页被删了：以它为宿主的那一套整份丢掉（套里引到它的标签恢复时自会筛掉）。
+ * 以挪走的页为宿主的那一套整份挪到新键下（新键已有就留新键那份）。
+ */
+export function remapAllSavedTabs(map: (rel: string) => string | null | false): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key?.startsWith(TOPIC_TABS_PREFIX)) keys.push(key);
+    }
+    const inner = (rel: string) => {
+      const to = map(rel);
+      return typeof to === 'string' ? to : null;
+    };
+    for (const key of keys) {
+      const raw = localStorage.getItem(key);
+      if (raw === null) continue;
+      const host = map(key.slice(TOPIC_TABS_PREFIX.length));
+      if (host === false) {
+        localStorage.removeItem(key);
+        continue;
+      }
+      let parsed: unknown;
+      try { parsed = JSON.parse(raw); } catch { continue; }
+      const next = remapSavedTabsRels(parsed, inner);
+      if (host !== null) {
+        if (localStorage.getItem(topicTabsStorageKey(host)) === null) localStorage.setItem(topicTabsStorageKey(host), JSON.stringify(next));
+        localStorage.removeItem(key);
+      } else if (next !== parsed) {
+        localStorage.setItem(key, JSON.stringify(next));
+      }
+    }
+  } catch {
+    // 读写不了就算了：恢复时会把找不到的页面筛掉，标签布局只是少几条
+  }
 }
 
 /**

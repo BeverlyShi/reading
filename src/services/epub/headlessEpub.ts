@@ -9,6 +9,8 @@
 import ePub from 'epubjs';
 import { isTauri } from '../env';
 import type { Book } from '../../types/book';
+import { resolveBookPath } from '@/services/sources/bookFolders';
+import { useWikiStore } from '@/stores/wikiStore';
 
 /**
  * headless 加载 epubjs Book（不 renderTo、不挂 DOM），供导入/主题入口在无阅读器时做分块索引。
@@ -22,7 +24,7 @@ export async function loadHeadlessEpubBook(book: Book): Promise<any | null> {
   if (!isTauri() || book.format !== 'epub') return null;
 
   const { readFile } = await import('@/platform');
-  const bytes = await readFile(book.filePath);
+  const bytes = await readFile(resolveBookPath(book, useWikiStore.getState().root));
   const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 
   const epubBook = ePub(buffer);

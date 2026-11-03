@@ -25,6 +25,12 @@
  * 头部与抽屉拿到一份 TopicWorkspace（开关标签、地图开关、目录开关），新建总结这类动作由调用方做完再回调。
  * 进主题不自动开任何标签：没有恢复出来的标签就停在主题首页（2026-10-12 用户要求，原先会自动开最近一篇总结）。
  *
+ * 主题即文件夹（给了 tree）：左边是文件树，主标签不藏——标签条最前面一个固定的「首页」（关不掉、拖不动），
+ * 停在首页时标签条也照常显示，头部那行「‹ 主题」不再出（回主题列表走全局侧栏），只剩专注态用它。
+ * 标签条换原型的白底圆角小块样式（TabStrip 的 pills）。
+ * 文件树可以整块收起（不留窄栏）：树顶那一行右端的面板按钮、树右边那条缝（悬停出细线）、⌘\ 都能开合；
+ * 收起后展开按钮停在标签条最左边，与原来同一行。开合全 app 共用一份、记在本机。样子与全局侧栏的收起一致（见 AppSidebar）。
+ *
  * 专注态（整屏阅读）：原文标签文档头的 ⤢ 让这一个标签独占工作区——标签条藏起、另一栏藏起（不卸载、不关，
  * 退出后原样回来）、头部面包屑接「/ 书名 ⤢ Esc 退出」。
  * 阅读器不重挂，只是外壳换了：⤢ 再点、面包屑的 ⤢、Esc（阅读器的 Esc 链用完自己的东西之后）都退出。
@@ -46,7 +52,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ChevronLeft, Map as MapIcon } from 'lucide-react';
+import { ChevronLeft, Map as MapIcon, PanelLeftOpen } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
@@ -95,6 +101,15 @@ const OUTLINE_OPEN_KEY = 'wiki.topicOutlineOpen';
 const TAB_MARK: Record<WikiPageType, TabMark> = {
   output: 'summary', question: 'summary', concept: 'concept', entity: 'entity', excerpt: 'excerpt',
 };
+/** 主题文件树的开合：所有主题共用一份，记在本机 */
+const TREE_OPEN_KEY = 'wiki.topicTreeShown';
+function readTreeOpen(): boolean {
+  try { return localStorage.getItem(TREE_OPEN_KEY) !== 'false'; } catch { return true; }
+}
+function writeTreeOpen(open: boolean) {
+  try { localStorage.setItem(TREE_OPEN_KEY, String(open)); } catch { /* 存不下就只在这次会话里生效 */ }
+}
+
 function readOutlineOpen(): boolean {
   try { return localStorage.getItem(OUTLINE_OPEN_KEY) !== 'false'; } catch { return true; }
 }
@@ -295,7 +310,7 @@ export interface OpenBookRequest {
   seq: number;
 }
 
-export function WikiPageShell({ page, title, header, body, aside, head, left, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap, onRenameOutput, openBookRequest, onOpenBookHandled, materialsTab }: {
+export function WikiPageShell({ page, title, header, body, aside, head, left, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap, onRenameOutput, openBookRequest, onOpenBookHandled, materialsTab, tree }: {
   page: WikiPage;
   /** 页面标题：进主题标签那一格（栏头撤了之后，标题只在标签上） */
   title: string;
@@ -327,6 +342,11 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   /** 主题工作区：从外面打开一本书（见 OpenBookRequest）；处理完调 onOpenBookHandled 让 App 抹掉 */
   openBookRequest?: OpenBookRequest;
   onOpenBookHandled?: () => void;
+  /**
+   * 主题即文件夹：主题工作区左边的文件树（TopicFileTree）。给了就换成「灰底 + 主题白纸」的外形：
+   * 树在白纸里的浅灰托盘上，标签与正文在它右边；树顶上的主题名就是回首页的入口，标签条不再出「‹」。
+   */
+  tree?: (workspace: TopicWorkspace) => ReactNode;
   /** 主题工作区：「资料」标签（哨兵 rel MATERIALS_TAB_REL）里的本主题资料表格；不给就开不出这个标签 */
   materialsTab?: (workspace: TopicWorkspace) => ReactNode;
 }) {
@@ -353,7 +373,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     for (const { from, to } of lastRelMoves.moves) dispatch({ type: 'renameRel', from, to });
   }, [lastRelMoves, tabsOn, dispatch]);
   // 主题工作区（给了 left）不画主标签：标签条只放用户开的文档与原文，概览卡在没开标签时自己占着内容区
-  const hideMain = !!left;
+  // 有文件树时主标签就是固定的「首页」标签，画出来
+  const hideMain = !!left && !tree;
   const { enabled: tabsEnabled, restored: tabsRestored, openPeek: openTab } = tabs;
   // 别处要「进这个主题并开那一篇」（速递里的「说法不同」）：标签恢复完再开，免得被恢复盖掉
   const tabRequest = useTopicTabRequestStore(s => s.request);
@@ -471,7 +492,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
       ...(index.backlinks.get(page.rel) ?? []),
     ];
     for (const name of linkedNames) {
-      const linked = index.byRel.get(name) ?? resolveName(names, name, page.type);
+      const linked = index.byRel.get(name) ?? resolveName(names, name, page.type, page.rel);
       if (linked) scope.add(`page:${linked.rel}`);
     }
     for (const bookId of page.bookIds ?? []) scope.add(`book:${bookId}`);
@@ -488,6 +509,25 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     writeOutlineOpen(!outlineOpen);
     setOutlineOpen(!outlineOpen);
   };
+  const [treeOpen, setTreeOpen] = useState(readTreeOpen);
+  const toggleTree = useCallback(() => {
+    setTreeOpen(open => {
+      writeTreeOpen(!open);
+      return !open;
+    });
+  }, []);
+  // ⌘\ / Ctrl+\ 开合文件树（全局侧栏是 ⌘B）
+  useEffect(() => {
+    if (!tree) return;
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key === '\\') {
+        event.preventDefault();
+        toggleTree();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [tree, toggleTree]);
   // 研究笔记（主标签）有正文才出目录；没正文的主题主标签是概览卡
   const mainOutline = page.noResearchNote ? null : { open: outlineOpen, onToggle: toggleOutline };
   const mapRequest = useRef(0);
@@ -620,6 +660,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     mapInline: homeVisible,
     outlineOpen,
     toggleOutline,
+    treeOpen,
+    toggleTree,
     mapGraph: map.graph,
     focus: focusPane && focusRel ? {
       title: books.find(item => item.id === bookIdOfTabRel(focusRel))?.title ?? t('shell.source'),
@@ -653,7 +695,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
       graph={<RelationGraph onContainer={setMapContainer} />}
       onExpand={() => void openMap()}
     >
-      {left(openFromRail, null, workspace)}
+      {/* 有文件树时首页只放地图：文件都在左边的树里，不再列一遍 */}
+      {tree ? null : left(openFromRail, null, workspace)}
     </TopicHome>
   ) : null;
 
@@ -701,7 +744,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
    */
   function openFrom(tabId: string, paneId: PaneId, rel: string, opts?: PeekOpenOptions) {
     const tab = findTab(state, tabId)?.tab;
-    const readOnly = (opts?.readOnly || !!tab?.readOnly) && pageTypeOf(rel) !== 'excerpt';
+    // 新布局的摘录页只看 rel 判不出来（要读页头），以索引里的类型为准
+    const readOnly = (opts?.readOnly || !!tab?.readOnly) && (index.byRel.get(rel)?.type ?? pageTypeOf(rel)) !== 'excerpt';
     if (opts?.background || tab?.pinned) {
       dispatch({ type: 'open', rel, readOnly, blockId: opts?.blockId, position: opts?.position, background: opts?.background, pane: paneId });
     } else {
@@ -712,7 +756,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   /** 工作区标签的名字：只显示名字——主题名（主标签）/ 书名（原文标签）/ 页面标题，不带类型前缀 */
   const labelOf = (tab: PageTab): TabLabel | null => {
     // 主标签与页头大标题同源，主题改名后跟着变；标签窄会截断，悬停看全名
-    if (tab.main) return { title, tooltip: title };
+    if (tab.main) return tree ? { title: t('tabs.home'), tooltip: t('tabs.home'), mark: 'home' } : { title, tooltip: title };
     if (isMaterialsTabRel(tab.rel)) {
       const materialsTitle = tMaterials('topicTable.tabTitle');
       return { title: materialsTitle, tooltip: materialsTitle, mark: 'list' };
@@ -813,7 +857,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                 <CiteSelectingChrome title={citeSession.targetTitle} onFinish={finishCite} />
               )}
               {/* 主题里停在首页时标签条整条不出（标签都还记着）；分屏时两栏都留着，标签还能拖回来 */}
-              {!focusing && !(left && !split && pane.tabs.find(tab => tab.id === pane.activeId)?.main) && <TabStrip
+              {/* 有文件树时首页本身就是一个标签，标签条一直在 */}
+              {!focusing && !(left && !tree && !split && pane.tabs.find(tab => tab.id === pane.activeId)?.main) && <TabStrip
                 pane={pane}
                 index={index}
                 mainTitle={title}
@@ -831,7 +876,19 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                 onDragStart={(event: React.PointerEvent, tab: PageTab, paneId: PaneId) => startDrag(event, tab.id, paneId, tab.pinned)}
                 onClosePane={split ? () => dispatch({ type: 'closePane', pane: pane.id }) : undefined}
                 topRow={!!left}
-                leading={left && paneIndex === 0 ? (
+                pills={!!tree}
+                leading={tree && !treeOpen && paneIndex === 0 ? (
+                  <button
+                    type="button"
+                    onClick={toggleTree}
+                    aria-label={t('tabs.expandTree')}
+                    aria-expanded="false"
+                    title={t('tabs.expandTreeShortcut')}
+                    className="mr-1 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-foreground/[0.05] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <PanelLeftOpen aria-hidden="true" className="size-3.5" />
+                  </button>
+                ) : left && !tree && paneIndex === 0 ? (
                   <button
                     type="button"
                     aria-label={t('tabs.backToTopicHome')}
@@ -892,7 +949,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                             focused={focusing && focusPane?.id === pane.id && isActive}
                             onToggleFocus={() => toggleFocus(pane.id, tab.rel)}
                             onOpenTopic={onOpenPage}
-                            topicRel={left && pageTypeOf(page.rel) === 'question' ? page.rel : undefined}
+                            topicRel={left && page.type === 'question' ? page.rel : undefined}
                             locate={anchor?.position}
                             onLocated={clearAnchor}
                           />
@@ -962,6 +1019,41 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   );
 
   if (!left) return row;
+  if (tree) {
+    return (
+      // 灰底 + 主题白纸：全局侧栏铺在灰底上，主题是一整张圆角白纸，文件树在纸里的浅灰托盘上
+      // 第一行（树顶那一行、标签）中线对齐红绿灯（y≈32，与侧栏收起按钮同一条线），照原型：白纸离窗口顶 8、
+      // 托盘再往里 8，树顶 32 高的那一行落在 16–48；标签条 48 高从 8 起，中线也是 32
+      <div className="h-full bg-sidebar py-2 pr-2">
+        <div className="flex h-full min-h-0 overflow-hidden rounded-xl bg-background shadow-card">
+          {/* 树一直挂着，开合只动外层宽度（264 = 托盘 248 + 左右各 8 ↔ 0），与全局侧栏同一个 200ms 缓出；
+              收起后 inert，焦点和读屏都进不去 */}
+          <div
+            inert={!treeOpen || undefined}
+            className={cn(
+              'relative flex min-h-0 shrink-0 overflow-hidden transition-[width] duration-200 ease-out motion-reduce:transition-none',
+              treeOpen ? 'w-[264px]' : 'w-0',
+            )}
+          >
+            <div className="flex min-h-0 w-[264px] shrink-0 p-2">{tree(workspace)}</div>
+            {/* 树与内容之间那条缝：悬停出细线、点一下收起（键盘走树顶的按钮或 ⌘\） */}
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={toggleTree}
+              aria-hidden="true"
+              title={t('tabs.collapseTreeShortcut')}
+              className="absolute inset-y-2 right-0 z-10 w-2 cursor-w-resize after:absolute after:inset-y-0 after:left-[3px] after:w-0.5 after:rounded-full after:transition-colors hover:after:bg-border"
+            />
+          </div>
+          <div className="flex min-w-0 flex-1 flex-col">
+            {head?.(workspace)}
+            {row}
+          </div>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="h-full flex flex-col">
       {head?.(workspace)}

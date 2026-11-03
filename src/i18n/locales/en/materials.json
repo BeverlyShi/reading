@@ -88,6 +88,8 @@
     "topicCell": "Topic: {{title}}, click to change",
     "pickerPlaceholder": "Search topics, or type a new name and press Enter",
     "delete": "Delete",
+    "fileMissing": "File missing",
+    "fileMissingHint": "This source's file can't be found in its folder (it may have been deleted or moved in Finder); the item is still in your library",
     "backToTopics": "Back to Topics"
   },
   "move": {

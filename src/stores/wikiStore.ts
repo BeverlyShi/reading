@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import * as svc from '@/services/wiki/wikiService';
 import type { WikiEntry } from '@/services/wiki/wikiService';
+import { loadWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
 
 /**
  * wikiStore — wiki 区域的根目录与文件树（wiki 区域 · 批 1）
@@ -37,6 +38,8 @@ export const useWikiStore = create<WikiStore>((set, get) => ({
 
   loadRoot: async () => {
     const root = await svc.getWikiRoot().catch(() => null);
+    // 布局标记先进缓存再放出根：拼新主题路径的同步调用点从根一就绪就能问对
+    if (root) await loadWikiLayoutV2(root).catch(() => false);
     set({ root, rootLoaded: true });
     if (root) await get().refreshTree();
   },
@@ -44,6 +47,7 @@ export const useWikiStore = create<WikiStore>((set, get) => ({
   chooseRoot: async () => {
     const root = await svc.pickWikiRoot();
     if (!root) return; // 用户取消
+    await loadWikiLayoutV2(root).catch(() => false);
     set({ root });
     await get().refreshTree();
   },

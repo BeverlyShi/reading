@@ -22,8 +22,22 @@ vi.mock('@/services/wiki/wikiService', () => ({
     fs.files.set(rel, content);
   }),
   deleteFile: vi.fn(async (_root: string, rel: string) => { fs.files.delete(rel); }),
+  // 主题即文件夹：挪整个文件夹（按前缀）
+  moveEntry: vi.fn(async (_root: string, from: string, to: string) => {
+    for (const rel of [...fs.files.keys()]) {
+      if (rel === from || rel.startsWith(`${from}/`)) {
+        fs.files.set(`${to}${rel.slice(from.length)}`, fs.files.get(rel)!);
+        fs.files.delete(rel);
+      }
+    }
+  }),
+  commitWiki: vi.fn(async () => {}),
 }));
-vi.mock('@/services/wiki/pageAttribution', () => ({ markUserEdit: fs.markUserEdit }));
+// 收尾改键（relocate.rekeyRelState）要用到其余导出：非桌面环境下它们读空写空
+vi.mock('@/services/wiki/pageAttribution', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/services/wiki/pageAttribution')>()),
+  markUserEdit: fs.markUserEdit,
+}));
 
 const index = () => buildWikiIndex({
   listTree: async () => [...fs.files.keys()].map(relPath => ({ relPath, name: relPath.split('/').pop()!, isDir: false, mtimeMs: 1 })),
@@ -262,5 +276,31 @@ describe('renameTopic', () => {
     await expect(renameTopic('/wiki', idx, 'questions/甲.md', 'a/b')).rejects.toThrow(/标题不能包含/);
     expect([...fs.files.keys()].sort()).toEqual(['questions/乙.md', 'questions/甲.md']);
     expect(await renameTopic('/wiki', idx, 'questions/甲.md', '甲')).toBe('questions/甲.md');
+  });
+});
+
+describe('主题即文件夹：改名挪整个文件夹', () => {
+  it('文件夹整体改名，新 rel 是 <新名>/主题.md；全库 [[旧名]] 改成新名，文件夹里的页跟着走', async () => {
+    fs.files.set('旧/主题.md', nativeTopic([]));
+    fs.files.set('旧/总结.md', '---\ncreated_at: 2026-01-01\n---\n\n见 [[旧]]\n');
+    fs.files.set('旧/概念与实体/甲.md', '---\ntype: concept\n---\n\n概念\n');
+    fs.files.set('别的/主题.md', nativeTopic([{ raw: '[[旧]]', target: '旧' }]));
+    const rel = await renameTopic('/wiki', await index(), '旧/主题.md', '新');
+    expect(rel).toBe('新/主题.md');
+    expect(fs.files.has('旧/主题.md')).toBe(false);
+    expect(fs.files.has('新/概念与实体/甲.md')).toBe(true);
+    expect(fs.files.get('新/总结.md')).toContain('见 [[新]]');
+    const other = parseNativeTopic(fs.files.get('别的/主题.md')!)!;
+    expect(JSON.stringify(other.doc)).toContain('"raw":"[[新]]"');
+    // 不会拼出「旧/新.md」
+    expect([...fs.files.keys()].some(key => key.endsWith('/新.md'))).toBe(false);
+  });
+
+  it('保留名与已有主题名抛错', async () => {
+    fs.files.set('旧/主题.md', nativeTopic([]));
+    fs.files.set('另一个/主题.md', nativeTopic([]));
+    await expect(renameTopic('/wiki', await index(), '旧/主题.md', '待整理')).rejects.toThrow();
+    await expect(renameTopic('/wiki', await index(), '旧/主题.md', '另一个')).rejects.toThrow();
+    expect(fs.files.has('旧/主题.md')).toBe(true);
   });
 });

@@ -361,7 +361,7 @@ describe('语言切换', () => {
 
     fireEvent.click(screen.getByRole('radio', { name: 'EN' }));
     expect(await screen.findByRole('button', { name: 'Overview' })).toBeInTheDocument();
-    expect(screen.getByText('ReadingWiki')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Settings' })).toBeInTheDocument();
     expect(screen.getByRole('radiogroup', { name: 'Language' })).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: 'EN' })).toHaveAttribute('aria-checked', 'true');

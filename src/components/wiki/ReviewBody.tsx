@@ -11,7 +11,7 @@ import { useTranslation } from 'react-i18next';
 import type { JSONContent } from '@tiptap/react';
 import i18n from '@/i18n';
 import { cn } from '@/lib/utils';
-import { useElementWidth } from '@/hooks/useElementWidth';
+import { useFitsWidth } from '@/hooks/useElementWidth';
 import type { WikiNameIndex } from '@/services/wiki/pageView';
 import type { ReviewChange } from '@/services/wiki/reviewDiff';
 import { splitBlocks } from '@/services/wiki/reviewBlocks';
@@ -172,8 +172,7 @@ function AnnotatedBody({ blocks, changes, busy, onAccept, onRevert, onAcceptAll,
   showNoteLabel: string;
 }) {
   const [rootEl, setRootEl] = useState<HTMLDivElement | null>(null);
-  const width = useElementWidth(rootEl);
-  const side = width === 0 || width >= BODY_MIN + NOTE_GAP + NOTE_COL - NOTE_OVERHANG;
+  const side = useFitsWidth(rootEl, BODY_MIN + NOTE_GAP + NOTE_COL - NOTE_OVERHANG);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
 

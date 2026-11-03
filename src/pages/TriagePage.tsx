@@ -15,6 +15,7 @@
 import { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, Hash, ListFilter, Plus, Search, Trash2, X } from 'lucide-react';
 import { useWikiStore } from '@/stores/wikiStore';
+import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useBookStore } from '@/stores/bookStore';
 import { useUnclassifiedBooks } from '@/hooks/useUnclassifiedBooks';
@@ -48,6 +49,8 @@ export function TriagePage({ onOpenBook }: {
 }) {
   const { t } = useTranslation('materials');
   const root = useWikiStore(s => s.root);
+  // 主题即文件夹：原文文件找不到（rel_path 为空）的标「文件不见了」
+  const folderLayout = isWikiLayoutV2(root);
   const index = useWikiIndexStore(s => s.index);
   const allBooks = useBookStore(s => s.books);
   /** 就绪前是空表：免得开机索引还没建好时整库都闪进来 */
@@ -95,7 +98,7 @@ export function TriagePage({ onOpenBook }: {
 
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-background">
-      <div data-tauri-drag-region="deep" className="flex min-h-[54px] shrink-0 flex-wrap items-center gap-2 px-6 pt-1.5 pb-2">
+      <div data-tauri-drag-region="deep" className="flex min-h-[62px] shrink-0 flex-wrap items-center gap-2 px-6 pt-3.5 pb-2">
         <Breadcrumb items={[{ label: t('triage.title') }]} />
         <span className="flex-1" />
         <label className="flex h-7 w-[240px] items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-muted-foreground">
@@ -208,6 +211,9 @@ export function TriagePage({ onOpenBook }: {
                     {sourceHost(book.sourceUrl) ?? FORMAT_NAME[book.format] ?? i18n.t('materials:source')}
                   </span>
                   <TranscriptStatusText book={book} className="shrink-0 text-xs text-muted-foreground" />
+                  {folderLayout && !book.relPath && (
+                    <span title={t('page.fileMissingHint')} className="shrink-0 text-xs text-destructive">{t('page.fileMissing')}</span>
+                  )}
                 </div>
                 <div role="cell" data-testid="material-topic" className={cn(COL_TOPIC, 'flex items-center')}>
                   <DropdownMenu open={pickerFor === book.id} onOpenChange={open => setPickerFor(open ? book.id : null)}>

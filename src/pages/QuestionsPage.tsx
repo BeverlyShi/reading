@@ -34,7 +34,7 @@ import { useTopicsHomeRequestStore } from '@/stores/topicsHomeRequestStore';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { setQuestionStatus, type QuestionStatus } from '@/services/wiki/frontmatter';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
-import { createFile, deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
+import { deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
 import { createTopicFile, isValidTopicTitle, titleRuleMessage } from '@/services/topics/createTopic';
 import { dropTopicIntros, restoreTopicIntros } from '@/services/topics/topicIntro';
 import { renameTopic } from '@/services/topics/renameTopic';
@@ -63,11 +63,8 @@ import { DeleteTopicDialog, MigrateGroupsDialog, NewTopicDialog } from '@/compon
 import { flashElement, truncateTitle } from '@/components/topics/topicVisuals';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
-
-
-function titleOf(rel: string): string {
-  return (rel.split('/').pop() ?? '').replace(/\.md$/i, '');
-}
+import { isFolderTopicRel, pageTitleOfRel as titleOf } from '@/services/wiki/wikiLayout';
+import { folderTopicPageRels, removeFolderTopic, restorePageBackup } from '@/services/topics/deleteTopic';
 
 const ZONE_HEAD = 'mb-3.5 flex min-h-9 items-center gap-2';
 
@@ -304,7 +301,8 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
     const seen = new Set<string>();
     const plan = pages.map(page => ({
       page,
-      rels: [page.rel, ...exclusiveTopicOutputs(index, page.rel).map(output => output.rel)].filter(rel => {
+      // 新布局：主题是文件夹，删的是整个文件夹（里面的页都读下来给撤销；原文挪到待整理，见 removeFolderTopic）
+      rels: (isFolderTopicRel(page.rel) ? folderTopicPageRels(index, page.rel) : [page.rel, ...exclusiveTopicOutputs(index, page.rel).map(output => output.rel)]).filter(rel => {
         if (seen.has(rel)) return false;
         seen.add(rel);
         return true;
@@ -325,7 +323,8 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
     const removed = new Set<string>();
     try {
       for (const { page, rels } of plan) {
-        for (const rel of rels) await deleteFile(root, rel);
+        if (isFolderTopicRel(page.rel)) await removeFolderTopic(root, index, page.rel);
+        else for (const rel of rels) await deleteFile(root, rel);
         useTopicPinsStore.getState().removeRel(root, page.rel);
         removed.add(page.rel);
       }
@@ -346,10 +345,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
           onClick: () => {
             void (async () => {
               try {
-                for (const { rel, text } of restore) {
-                  await createFile(root, rel, text);
-                  await markUserEdit(root, rel, text).catch(() => { /* 归属记不上不影响恢复 */ });
-                }
+                for (const { rel, text } of restore) await restorePageBackup(root, rel, text);
                 await restoreTopicIntros(root, intros).catch(() => { /* 简介插不回不影响恢复主题 */ });
                 const store = useTopicPinsStore.getState();
                 for (const { rel, at } of pinSpots) {
@@ -391,8 +387,8 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
     const invalid = validateRename(page, title);
     if (invalid) return invalid;
     try {
+      // 固定列表等按 rel 记的状态由 renameTopic 收尾时统一改键（relocate.rekeyRelState）
       const next = await renameTopic(root, index, page.rel, title);
-      useTopicPinsStore.getState().renameRel(root, page.rel, next);
       setSelected(prev => (prev.includes(page.rel) ? prev.map(rel => (rel === page.rel ? next : rel)) : prev));
       await refreshAll();
       setEditingRel(null);
@@ -512,7 +508,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-background">
       {/* 不放页名（侧栏「主题」已高亮），控件行比其它页低 8px，和红绿灯错开、上方整条留给拖窗 */}
-      <div data-tauri-drag-region="deep" className="h-3.5 shrink-0" />
+      <div data-tauri-drag-region="deep" className="h-5.5 shrink-0" />
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto px-6 pb-[110px]">
         <section aria-label={t('home.title')}>
           <div data-tauri-drag-region="deep" className={ZONE_HEAD}>

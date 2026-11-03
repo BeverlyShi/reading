@@ -106,6 +106,42 @@ beforeEach(async () => {
   await migrate(exec as unknown as Parameters<typeof migrate>[0]);
 });
 
+describe('主题即文件夹布局', () => {
+  const folderIndex = (locations: Array<[string, string]>) => buildWikiIndex(
+    { listTree: async () => tree(), readFile: async rel => fs.files.get(rel)! },
+    { bookLocations: new Map(locations) },
+  );
+
+  it('落进书所在的主题文件夹根上，页头不写 topic；书在待整理 / 没落盘就进待整理；同名只和同主题比', async () => {
+    fs.files.set('甲/主题.md', '---\nstatus: 未解答\n---\n\n');
+    fs.files.set('乙/主题.md', '---\nstatus: 未解答\n---\n\n');
+    // 别的主题里同名不算占用；同主题里同名要换「 2」
+    fs.files.set('乙/深度工作.md', '---\ncreated_at: 2026-09-01\n---\n\n别处\n');
+    fs.files.set('甲/另一篇.md', '---\ncreated_at: 2026-09-01\n---\n\n占着\n');
+    fs.files.set('sources/深度工作.md', summary('b1', '要点\n'));
+    fs.files.set('sources/另一篇.md', summary('b1', '第二篇\n'));
+    fs.files.set('sources/孤儿.md', summary('b9', '没主题\n'));
+
+    const result = await migrateSourcePages(ROOT, {
+      index: await folderIndex([['b1', '甲/论文/书.pdf'], ['b9', '待整理/孤儿.pdf']]),
+      tree: tree(), sourceRels: sourcesOnDisk(), folderLayout: true,
+    }, { statePorts: ports });
+
+    expect(result.failures).toEqual([]);
+    expect(result.moves).toEqual([
+      { from: 'sources/另一篇.md', to: '甲/另一篇 2.md' },
+      { from: 'sources/孤儿.md', to: '待整理/孤儿.md' },
+      { from: 'sources/深度工作.md', to: '甲/深度工作.md' },
+    ]);
+    const text = fs.files.get('甲/深度工作.md')!;
+    // 页头不写 topic、book_id 去掉（老 relations 留给 migratePageRelations），正文开头加书链接
+    expect(parsePage(text).meta).toMatchObject({ bookId: null });
+    expect(parsePage(text).meta.topic).toBeFalsy();
+    expect(parsePage(text).body.trim()).toBe('[[book:b1]]\n\n要点');
+    expect(parsePage(fs.files.get('待整理/孤儿.md')!).meta.topic).toBeFalsy();
+  });
+});
+
 describe('挂哪个主题与落盘内容', () => {
   it('书在多个主题里：只挂标题排第一的那个；标题不变、created_at 保留、book_id 去掉、正文开头加书链接', async () => {
     fs.files.set('questions/乙 主题.md', topic(['b1']));

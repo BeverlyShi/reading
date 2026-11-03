@@ -64,6 +64,34 @@ export function recordRecent(root: string | null, entry: RecentEntry): RecentEnt
 }
 
 /**
+ * 按 rel 整体改写「最近」里的 wiki 页 / 输出文档（relocate 用，类型不变）：fn 返回新 rel 就换，返回 null 就去掉；
+ * 换完重复的只留靠前那条。没碰到任何一条就不写。
+ */
+export function rewriteRecentRels(root: string | null, fn: (rel: string) => string | null): void {
+  const entries = readRecent(root);
+  let changed = false;
+  const next: RecentEntry[] = [];
+  for (const entry of entries) {
+    if (entry.kind !== 'wiki' && entry.kind !== 'outputDoc') {
+      next.push(entry);
+      continue;
+    }
+    const to = fn(entry.key);
+    if (to !== entry.key) changed = true;
+    if (to === null) continue;
+    const moved = { kind: entry.kind, key: to };
+    if (!next.some(e => sameEntry(e, moved))) next.push(moved);
+    else changed = true;
+  }
+  if (!changed) return;
+  try {
+    localStorage.setItem(recentStorageKey(root), JSON.stringify(next));
+  } catch {
+    // 写不进去就算了：首页渲染时取不到旧页会直接跳过
+  }
+}
+
+/**
  * 页面换了路径（内容总结迁成总结）：「最近」里指向旧 rel 的那条换成新 rel，类型一并换（总结走输出文档那一屏），
  * 位置不变；新 rel 本来就在列表里就只留靠前的那条。
  */

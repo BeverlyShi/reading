@@ -16,6 +16,9 @@ import type { LightweightAiResult } from '@/services/lightweightAiService';
 import type { LightweightAiCallback } from '@/services/bookService';
 import { deriveProgress, type TranscribeView } from '@/stores/transcribeProgress';
 import { useOpenBookRequestStore } from '@/stores/openBookRequestStore';
+import { onBookLocationsChanged } from '@/services/bookLocationService';
+import { resolveBookPath } from '@/services/sources/bookFolders';
+import { useWikiStore } from '@/stores/wikiStore';
 import type { ParseSource } from '@/services/parsers/base';
 import type { Book, BookProgress } from '@/types/book';
 
@@ -34,8 +37,9 @@ const effectTimers = new Map<string, ReturnType<typeof setTimeout>>();
 // 否则读库拿到写入前的旧进度，会把内存里的新进度盖回去（整屏返回主题：卸载补存与 WikiPage 重读书单同一次提交）
 const pendingProgressWrites = new Set<Promise<unknown>>();
 
+/** 读这本书的来源：落进 wiki 的 epub / pdf 以 wiki 根 + rel_path 为准（根换了也读得到），见 bookFolders.resolveBookPath */
 export function getBookSource(book: Book): ParseSource | null {
-  if (isTauri()) return { type: 'path', path: book.filePath };
+  if (isTauri()) return { type: 'path', path: resolveBookPath(book, useWikiStore.getState().root) };
   const file = browserFileCache.get(book.id);
   return file ? { type: 'file', file, path: book.filePath } : null;
 }
@@ -73,6 +77,8 @@ interface BookStore {
      * applyClassifyResult 照常先跑，这里只是多一个观察者，抛错不影响归类落地。
      */
     onClassified?: LightweightAiCallback,
+    /** 新布局下落进哪个文件夹（见 bookService.ImportBookOptions） */
+    opts?: svc.ImportBookOptions,
   ) => Promise<ImportResult[]>;
   removeBook: (id: string) => Promise<void>;
   updateBookMeta: (id: string, data: Partial<Pick<Book, 'title' | 'author'>>) => Promise<void>;
@@ -93,6 +99,8 @@ interface BookStore {
   retryTranscription: (bookId: string, opts?: TranscribeOptions) => Promise<void>;
   /** 播客：后台把音频下载到本地（不转写）。导入后自动跑；阅读页打开一条还没下载的也会补跑。同一条不并发 */
   downloadMedia: (book: Book) => Promise<void>;
+  /** 原文位置变了（挪动 / 落盘 / 删除文件）：从库里重读每本书的 file_path、rel_path、指纹，就地改内存 */
+  syncLocations: () => Promise<void>;
 }
 
 export interface ImportResult {
@@ -132,6 +140,7 @@ export const useBookStore = create<BookStore>((set, get) => ({
     sources: ParseSource[],
     onDeepParseError?: (bookId: string, error: string) => void,
     onClassified?: LightweightAiCallback,
+    opts?: svc.ImportBookOptions,
   ) => {
     const results: ImportResult[] = [];
 
@@ -166,6 +175,8 @@ export const useBookStore = create<BookStore>((set, get) => ({
               console.warn('[importBooks] onClassified side callback threw:', err);
             }
           },
+          undefined,
+          opts,
         );
         // Cache File reference so the reader can open it in browser mode
         if (source.type === 'file') {
@@ -223,6 +234,20 @@ export const useBookStore = create<BookStore>((set, get) => ({
     } finally {
       pendingProgressWrites.delete(write);
     }
+  },
+
+  syncLocations: async () => {
+    const paths = new Map((await svc.getBookPaths()).map(p => [p.id, p]));
+    set(s => {
+      let changed = false;
+      const books = s.books.map(b => {
+        const p = paths.get(b.id);
+        if (!p || (p.filePath === b.filePath && (p.relPath ?? null) === (b.relPath ?? null) && (p.fileHash ?? null) === (b.fileHash ?? null))) return b;
+        changed = true;
+        return { ...b, filePath: p.filePath, relPath: p.relPath ?? null, fileHash: p.fileHash ?? null };
+      });
+      return changed ? { books } : s;
+    });
   },
 
   patchBook: (id, data) => {
@@ -360,6 +385,9 @@ export const useBookStore = create<BookStore>((set, get) => ({
         return { transcribingIds: next, transcribeProgress: prog };
       });
       get().patchBook(id, { transcriptReady: true });
+      // 新布局：文件夹里的转写稿换成这次的转写（覆盖同一个文件）
+      const done = get().books.find(b => b.id === id) ?? book;
+      void import('@/services/sources/bookFolders').then(m => m.refreshTranscriptFile(done));
       // 提取在后台跑，人可能早离开了那一页：提示写明是哪一条，带「打开」；实际计费放在第二行（有时长报分钟、有 token 报 token 数）
       const usage = summarizeUsage(result?.usage);
       const title = truncate(get().books.find(b => b.id === id)?.title ?? book.title);
@@ -417,3 +445,8 @@ export const useBookStore = create<BookStore>((set, get) => ({
     await get().runTranscription(book, opts);
   },
 }));
+
+// 原文被挪（放进主题、主题改名、Finder 里挪）之后 rel_path / file_path 在库里变了：内存里的书跟着改，阅读器才读得到新位置
+onBookLocationsChanged(() => {
+  void useBookStore.getState().syncLocations().catch(err => console.warn('[bookStore] syncLocations', err));
+});

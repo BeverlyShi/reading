@@ -8,6 +8,8 @@ import * as pdfjsLib from 'pdfjs-dist';
 import i18n from '@/i18n';
 import { getDb } from '../db';
 import type { Book } from '../../types/book';
+import { resolveBookPath } from '@/services/sources/bookFolders';
+import { useWikiStore } from '@/stores/wikiStore';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
 
@@ -27,7 +29,7 @@ type PdfPageText = { pageNum: number; text: string };
 type PdfOutlineItem = { title?: string; dest?: unknown; items?: PdfOutlineItem[] };
 
 export async function extractChapters(book: Book): Promise<ChapterUnit[]> {
-  if (book.format === 'pdf') return extractChaptersFromPdf(book.filePath);
+  if (book.format === 'pdf') return extractChaptersFromPdf(resolveBookPath(book, useWikiStore.getState().root));
   if (book.format === 'article') return extractChaptersFromArticle(book.id);
   return [];
 }

@@ -24,16 +24,25 @@ import {
   restoreComponent,
   saveComponent,
   wikiCommit,
+  wikiCopyIn,
   wikiCreateFile,
   wikiDeleteFile,
   wikiEnsureDir,
+  wikiEnsureGitignore,
+  wikiListFiles,
   wikiListTree,
+  wikiMove,
   wikiReadFile,
   wikiReadImage,
+  wikiRemoveDir,
   wikiSeed,
+  wikiStatPaths,
   wikiWriteFile,
 } from '@reading/core/wiki';
-import { enqueue, executeBatch, executor } from './db';
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import path from 'node:path';
+import { backupDatabase, enqueue, executeBatch, executor } from './db';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Args = Record<string, any>;
@@ -67,6 +76,8 @@ registerCommand('set_ui_language', a => setUiLanguage(a.lang));
 // ── 数据 ─────────────────────────────────────────────────────────────────
 
 registerCommand('db_execute_batch', a => db(() => executeBatch(a.statements ?? [])));
+// 整理成主题文件夹之前备份一份主库（返回备份文件的绝对路径）
+registerCommand('db_backup', () => db(() => backupDatabase()));
 registerCommand('write_chapter_phase1', a =>
   db(() => writeChapterPhase1(executor(), a.chapterChunk, a.paragraphChunks ?? [], a.sentences ?? [])),
 );
@@ -101,15 +112,30 @@ registerCommand('move_book_to_topic', a =>
 
 // ── wiki 目录 ────────────────────────────────────────────────────────────
 
-registerCommand('wiki_seed', a => wikiSeed(a.root, a.lang));
+registerCommand('wiki_seed', a => wikiSeed(a.root, a.lang, a.layout ?? null));
 registerCommand('wiki_list_tree', a => wikiListTree(a.root));
 registerCommand('wiki_read_file', a => wikiReadFile(a.root, a.rel));
 registerCommand('wiki_write_file', a => wikiWriteFile(a.root, a.rel, a.content, a.commit));
 registerCommand('wiki_commit', a => wikiCommit(a.root, a.rel, a.message));
-registerCommand('wiki_ensure_dir', a => wikiEnsureDir(a.root, a.dir));
+registerCommand('wiki_ensure_dir', a => wikiEnsureDir(a.root, a.dir, a.keep ?? null));
+registerCommand('wiki_remove_dir', a => wikiRemoveDir(a.root, a.dir, a.recursive ?? null));
 registerCommand('wiki_create_file', a => wikiCreateFile(a.root, a.rel, a.content));
 registerCommand('wiki_delete_file', a => wikiDeleteFile(a.root, a.rel));
 registerCommand('wiki_read_image', a => wikiReadImage(a.root, a.rel));
+registerCommand('wiki_move', a => wikiMove(a.root, a.from, a.to));
+registerCommand('wiki_ensure_gitignore', a => wikiEnsureGitignore(a.root));
+registerCommand('wiki_copy_in', a => wikiCopyIn(a.root, a.srcAbsPath, a.destRel));
+// 文件监听报上来的路径现在在不在、是文件还是文件夹（原文二进制不在列树里）
+registerCommand('wiki_stat_paths', a => wikiStatPaths(a.root, Array.isArray(a.rels) ? a.rels.map(String) : []));
+registerCommand('wiki_list_files', a => wikiListFiles(a.root, a.dir));
+// 导入前给本地原文算内容指纹（与 books.file_hash 比查重：复制进 wiki 后 file_path 指向副本，按路径查不出来）
+registerCommand('file_sha1', async a => {
+  const file = String(a.path ?? '');
+  if (!path.isAbsolute(file)) throw new Error(tr(`不是绝对路径：${file}`, `Not an absolute path: ${file}`));
+  const hash = createHash('sha1');
+  for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
+  return hash.digest('hex');
+});
 registerCommand('wiki_components_list', a => listComponents(a.root));
 registerCommand('wiki_component_save', a => saveComponent(a.root, a.input));
 registerCommand('wiki_component_delete', a => deleteComponent(a.root, a.id));

@@ -3,7 +3,7 @@
  * 文档继续参与 wiki 索引和链接解析，独立输出清单与新建流程已退役。
  */
 
-import { OUTPUT_DIR } from '@/services/wiki/wikiIndex';
+import { OUTPUT_DIR, type WikiIndex } from '@/services/wiki/wikiIndex';
 import {
   createFile,
   deleteFile,
@@ -27,12 +27,14 @@ export function outputTitle(rel: string): string {
   return (rel.split('/').pop() ?? '').replace(/\.md$/i, '');
 }
 
-/** rel 是不是输出文档：`输出/` 下直接挂着的 .md（不认子目录） */
-export function isOutputRel(rel: string): boolean {
+/**
+ * rel 是不是输出文档：老布局是 `输出/` 下直接挂着的 .md（不认子目录）；
+ * 主题即文件夹布局下总结散在主题文件夹里，给了索引就按索引里的类型认（`output`）。
+ */
+export function isOutputRel(rel: string, index?: Pick<WikiIndex, 'byRel'>): boolean {
   const prefix = `${OUTPUT_DIR}/`;
-  return rel.startsWith(prefix)
-    && !rel.slice(prefix.length).includes('/')
-    && rel.toLowerCase().endsWith('.md');
+  if (rel.startsWith(prefix)) return !rel.slice(prefix.length).includes('/') && rel.toLowerCase().endsWith('.md');
+  return !!index && index.byRel.get(rel)?.type === 'output';
 }
 
 /** 标题合法性：非空、不含非法字符、不以 . 开头。合法返回 null，否则返回给用户看的原因 */

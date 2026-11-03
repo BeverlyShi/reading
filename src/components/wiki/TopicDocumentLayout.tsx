@@ -51,7 +51,7 @@ export function TopicDocumentLayout({ header, scrollRef, compact, outline, child
 
   const open = ownOpen;
   return (
-    <div className={cn('mx-auto w-full', compact ? 'pt-3' : 'pt-5 xl:pt-8')}>
+    <div className={cn('mx-auto w-full', compact ? 'pt-1.5' : 'pt-2.5 xl:pt-4')}>
       <div className="sticky top-0 z-10 mb-3 flex min-h-10 items-center justify-end gap-3 bg-background py-1">
         <Button variant="ghost" size="sm" aria-expanded={open} aria-controls={outlineId} onClick={() => setOwnOpen(value => !value)}>
           <List className="size-3" />{t('outline.title')}

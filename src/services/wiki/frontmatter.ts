@@ -33,6 +33,13 @@ export interface WikiMeta {
   bookId: string | null;
   /** 仅学习主题页有意义：直接关联的原书 id，可跨主题复用 */
   bookIds: string[];
+  /**
+   * 页头 `type:`（主题即文件夹的新布局才用）：主题文件夹里的页面类型不再由目录决定，概念与实体
+   * 写 `concept` / `entity`，摘录写 `excerpt`，app 生成的原文快照写 `source`。老布局不写它。
+   * 页头没写就没有这个键（不写成 null），老页解析结果与以前逐字段一致。回写是定点改行，
+   * 不重新序列化页头，所以别的字段改动不会丢掉它。
+   */
+  type?: string;
 }
 
 export interface ParsedPage {
@@ -227,6 +234,9 @@ export function toWikiMeta(data: Record<string, YamlValue>): { meta: WikiMeta; w
   meta.mergedFrom = asList(data.merged_from, 'merged_from', warnings);
   meta.bookId = asScalar(data.book_id, 'book_id', warnings);
   meta.bookIds = [...new Set(asStrictList(data.book_ids, 'book_ids', warnings))];
+
+  const type = asScalar(data.type, 'type', warnings);
+  if (type) meta.type = type;
 
   meta.topic = asScalar(data.topic, 'topic', warnings)
     ?? legacyRelationsOf(data).parent[0]
@@ -462,6 +472,34 @@ export function dropFrontmatterKey(text: string, key: string): string {
     i > 0 && i < end && indentOf(l.content) === 0 && TOP_KEY.exec(l.content)?.[1] === key);
   if (at === -1) return text;
   lines.splice(at, topBlockEnd(lines, at, end) - at);
+  return bom + lines.map(l => l.content + l.eol).join('');
+}
+
+/**
+ * 页头里写一个顶层标量键（已有就整块换掉，没有就加在页头末尾；没有页头就补一个只含它的页头）。
+ * 页头其余内容、正文与行尾符逐字节保留。主题即文件夹用它写 `type: concept | entity | excerpt`。
+ */
+export function setFrontmatterScalar(text: string, key: string, value: string): string {
+  const native = parseNativeTopic(text);
+  if (native) return serializeNativeTopic({ ...native, head: setFrontmatterScalar(native.head, key, value) });
+  const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '';
+  const clean = bom ? text.slice(1) : text;
+  const lines = splitLines(clean);
+  const opened = lines[0]?.content.trim() === '---';
+  const end = opened ? lines.findIndex((l, i) => i > 0 && FENCE.test(l.content.trim())) : -1;
+  const line = `${key}: ${value}`;
+  if (end === -1) {
+    const eol = lines[0]?.eol || '\n';
+    return `${bom}---${eol}${line}${eol}---${eol}${eol}${clean}`;
+  }
+  const eol = lines[0].eol || '\n';
+  const at = lines.findIndex((l, i) =>
+    i > 0 && i < end && indentOf(l.content) === 0 && TOP_KEY.exec(l.content)?.[1] === key);
+  if (at === -1) {
+    lines.splice(end, 0, { content: line, eol });
+  } else {
+    lines.splice(at, topBlockEnd(lines, at, end) - at, { content: line, eol: lines[at].eol || eol });
+  }
   return bom + lines.map(l => l.content + l.eol).join('');
 }
 

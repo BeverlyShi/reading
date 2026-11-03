@@ -17,24 +17,28 @@
  * 固定主题可以拖着换顺序；首页的主题卡按 TOPIC_DRAG_TYPE 拖进「置顶主题」这一节即固定。
  * 本文件的拖拽是 HTML5 拖放；发起拖动的元素不能是 <button>（WebKit 拖不起来）。
  *
- * 顶上先空出一条 34px 的拖拽带给 macOS overlay 标题栏的红绿灯：灯在 x≈12–66，
- * 所以折叠态的窄栏也得比 shadcn 默认的 3rem 宽（见 App.tsx 里覆盖的 --sidebar-width-icon）。
- * Windows 有原生标题栏，这一条只留一点点留白。
+ * 顶上一行（48px，也是拖拽带）给 macOS overlay 标题栏的红绿灯：三颗灯实测约 60 宽，在 x≈10–70、中线 y≈32，
+ * 正好压在 80px 窄栏的中轴上，所以折叠态的窄栏比 shadcn 默认的 3rem 宽（见 App.tsx 里覆盖的 --sidebar-width-icon）。
+ * 展开时这一行右端是收起按钮（与红绿灯同一条中线）；折叠时按钮挪到红绿灯正下方、当窄栏第一格。
+ * 尺寸照原型（主题首页文件排版 · Main.dc.html）：每一行 32 高、行与行间距 4（步距 36），展开和折叠都一样；
+ * 第一项顶边离红绿灯中线 20（48 的顶行 + 4）。折叠态每项是 32px 方块。图标一律 14、字 13（design-spec §3「侧栏一级项」）。
+ * 侧栏与内容之间不画竖线，靠底色分开；那条缝上是 shadcn 的 SidebarRail，悬停出一条细线、点一下收起 / 展开。
+ * 主题工作区左边文件树的收起照同一套样子（方形面板按钮 + 边缘细线，见 WikiPageShell）。
+ * Windows 有原生标题栏，没有灯，这一行只放收起按钮。
  *
  * 折叠态只留三个一级项的图标，「待整理」与「置顶主题」都不渲染，红点降级成图标右上角的小点。降级是条件渲染不是 CSS 隐藏——
  * 两种形态同时挂在 DOM 里读屏会念两遍。
  */
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
-import { BookOpen, ChevronLeft, Globe, Hash, Inbox, LayoutGrid, Plus, Rss, Settings, X } from 'lucide-react';
+import { Globe, Hash, Inbox, LayoutGrid, PanelLeftClose, PanelLeftOpen, Plus, Rss, Settings, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { currentUiLanguage, i18nAvailable, setUiLanguage } from '@/i18n';
 import type { UiLanguage } from '@/i18n';
 import {
-  Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarHeader,
-  SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar,
+  Sidebar, SidebarContent, SidebarFooter, SidebarGroup,
+  SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar,
 } from '@/components/ui/sidebar';
 import { cn } from '@/lib/utils';
-import { isMac } from '@/lib/platform';
 import { TOPIC_DRAG_TYPE } from '@/lib/dragTypes';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
@@ -45,17 +49,23 @@ import { selectPinnedRels, pinTopic, unpinTopic, useTopicPinsStore } from '@/sto
 /** home = 概览（工作台首页），questions = 主题首页，feeds = 订阅 */
 export type TabKey = 'home' | 'questions' | 'feeds';
 
-/** 折叠态窄栏要放得下红绿灯（x≈12–66），比 shadcn 默认的 3rem 宽 */
-export const SIDEBAR_WIDTH_ICON = '4.5rem';
+/** 折叠态窄栏：红绿灯（x≈10–70）左右各留 10，灯的中线与图标列的中轴重合；比 shadcn 默认的 3rem 宽 */
+export const SIDEBAR_WIDTH_ICON = '5rem';
 
 /** 展开态宽度，照原型 .sb */
 export const SIDEBAR_WIDTH = '236px';
 
-/** 折叠态把一级项收成 32px 方块，靠左右内边距把它摆到窄栏正中（(72-32)/2 = 20px） */
-const ICON_INSET = 'group-data-[collapsible=icon]:px-5';
+/** 折叠态把一级项收成 32px 方块，靠左右内边距把它摆到窄栏正中（(80-32)/2 = 24px） */
+const ICON_INSET = 'group-data-[collapsible=icon]:px-6';
+
+/** 一级项与底部两项的列表：32 高的行之间留 4（步距 36），折叠成窄栏也一样 */
+const RAIL_MENU = 'gap-1';
+
+/** 当前一级项：浮起的白块，与主题文件树里当前文件同一个样子 */
+const MAIN_ON = 'h-8 data-active:bg-background data-active:shadow-card data-active:hover:bg-background';
 
 /** 置顶主题 / 待整理一行：与一级项同高同字号；选中只加底色，不加粗 */
-const PIN_ROW = 'flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-ui text-sidebar-foreground outline-hidden ring-sidebar-ring hover:bg-sidebar-accent focus-visible:ring-2';
+const PIN_ROW = 'flex h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-ui text-sidebar-foreground outline-hidden ring-sidebar-ring hover:bg-sidebar-accent focus-visible:ring-2';
 const PIN_ROW_ON = 'bg-sidebar-accent';
 
 /** 红点（.dot.red）；折叠态的 .pip 再加定位与一圈侧栏底色 */
@@ -180,6 +190,7 @@ export function AppSidebar({
         <SidebarMenuButton
           tooltip={label}
           isActive={on}
+          className={MAIN_ON}
           aria-current={on ? 'page' : undefined}
           aria-controls="app-page-panel"
           onClick={onClick}
@@ -194,26 +205,36 @@ export function AppSidebar({
   );
 
   return (
-    <Sidebar collapsible="icon">
-      {/* 红绿灯的空带：不画灯，只把这一条让出来并留成拖拽区。非 macOS 没有灯也没有覆盖式标题栏 */}
-      {isMac
-        ? <div data-tauri-drag-region="deep" className="h-[34px] shrink-0" />
-        : <div className="h-2 shrink-0" />}
-      <SidebarHeader className={ICON_INSET}>
-        <div data-tauri-drag-region="deep" className="flex h-8 items-center gap-2 overflow-hidden p-0.5">
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-foreground text-background">
-            <BookOpen aria-hidden="true" className="size-3.5" />
-          </span>
-          <span className={cn(
-            'min-w-0 flex-1 truncate text-ui font-semibold transition-opacity duration-150',
-            collapsed && 'opacity-0',
-          )}>{t('common:app.name')}</span>
-        </div>
-      </SidebarHeader>
+    // 不画侧栏右边那条竖线：灰底侧栏贴着内容区，靠底色分开
+    <Sidebar collapsible="icon" className="group-data-[side=left]:border-r-0">
+      {/* 红绿灯那一行（不画灯，只让出来并留成拖拽区）：展开时右端是收起按钮，与灯同一条中线 */}
+      <div data-tauri-drag-region="deep" className="flex h-12 shrink-0 items-start justify-end px-2.5 pt-4.5">
+        {!collapsed && (
+          <button
+            type="button"
+            onClick={toggleSidebar}
+            aria-label={t('collapseSidebar')}
+            aria-expanded="true"
+            title={t('collapseSidebarShortcut')}
+            className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-foreground/[0.05] hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+          >
+            <PanelLeftClose aria-hidden="true" className="size-3.5" />
+          </button>
+        )}
+      </div>
 
       <SidebarContent>
-        <SidebarGroup className={cn('px-2.5 py-2', ICON_INSET)}>
-          <SidebarMenu className="gap-0.5">
+        <SidebarGroup className={cn('px-2.5 pt-1 pb-2', ICON_INSET)}>
+          <SidebarMenu className={RAIL_MENU}>
+            {/* 折叠时展开按钮在红绿灯正下方、当窄栏第一格（灯占满了窄栏那一行，放不下并排），与一级项同一套节奏 */}
+            {collapsed && (
+              <SidebarMenuItem>
+                <SidebarMenuButton tooltip={t('expandSidebarShortcut')} aria-label={t('expandSidebar')} aria-expanded="false" onClick={toggleSidebar}>
+                  <PanelLeftOpen className="size-3.5" />
+                  <span className="flex-1 truncate">{t('expandSidebar')}</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            )}
             {mainItem(t('overview'), LayoutGrid, overviewOn, onOpenOverview)}
             {mainItem(t('feeds'), Rss, feedsOn, onOpenFeeds, hasNewItems, t('feedsHaveNewItems'))}
             {mainItem(t('topics'), Hash, topicsOn || (topicsHomeActive && !pinOn), onOpenTopicsHome)}
@@ -256,7 +277,7 @@ export function AppSidebar({
                 </button>
               </div>
 
-              <div data-testid="pinned-topic-list" className="mt-0.5 flex flex-col gap-px">
+              <div data-testid="pinned-topic-list" className="mt-0.5 flex flex-col gap-1">
                 {pinned.map(rel => {
                   const title = index.byRel.get(rel)?.title ?? rel;
                   const on = currentRel === rel;
@@ -323,10 +344,10 @@ export function AppSidebar({
       </SidebarContent>
 
       <SidebarFooter className={cn('px-2.5 py-2', ICON_INSET)}>
-        <SidebarMenu>
+        <SidebarMenu className={RAIL_MENU}>
           {i18nAvailable && <LanguageMenuItem collapsed={collapsed} />}
           <SidebarMenuItem>
-            <SidebarMenuButton tooltip={t('settings')} onClick={onOpenSettings}>
+            <SidebarMenuButton tooltip={t('settings')} className="h-8" onClick={onOpenSettings}>
               <Settings className="size-3.5" />
               <span className="flex-1 truncate">{t('settings')}</span>
             </SidebarMenuButton>
@@ -334,16 +355,12 @@ export function AppSidebar({
         </SidebarMenu>
       </SidebarFooter>
 
-      {/* 折叠钮骑在侧栏与内容区的分隔线上：宽度一变它跟着走，不必自己算位置 */}
-      <button
-        type="button"
-        onClick={toggleSidebar}
-        aria-label={collapsed ? t('expandSidebar') : t('collapseSidebar')}
+      {/* 侧栏与内容之间那条缝：悬停出细线、点一下收起 / 展开（键盘走上面的按钮或 ⌘B） */}
+      {/* 只给鼠标：tabIndex -1、不进读屏树，免得和上面的按钮重名念两遍 */}
+      <SidebarRail
+        aria-hidden="true"
         title={collapsed ? t('expandSidebarShortcut') : t('collapseSidebarShortcut')}
-        className="absolute top-[42px] right-0 z-20 flex size-[22px] translate-x-1/2 items-center justify-center rounded-full border border-sidebar-border bg-background text-muted-foreground shadow-xs transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-      >
-        <ChevronLeft className={cn('size-3 transition-transform', collapsed && 'rotate-180')} />
-      </button>
+      />
     </Sidebar>
   );
 }
@@ -379,7 +396,7 @@ function LanguageMenuItem({ collapsed }: { collapsed: boolean }) {
 
   return (
     <SidebarMenuItem>
-      <div className="flex h-7 w-full items-center gap-2 p-2 text-ui [&_svg]:size-3.5 [&_svg]:shrink-0">
+      <div className="flex h-8 w-full items-center gap-2 p-2 text-ui [&_svg]:size-3.5 [&_svg]:shrink-0">
         <Globe className="size-3.5" />
         <span className="min-w-0 flex-1 truncate">{t('language')}</span>
         <div

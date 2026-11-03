@@ -94,6 +94,11 @@ interface TopicPinsStore {
   renameRel: (root: string, from: string, to: string) => void;
   /** 主题删除：从固定列表里摘掉 */
   removeRel: (root: string, rel: string) => void;
+  /**
+   * 按 rel 整体改写（relocate 用）：fn 返回新 rel 就换（顺序不变，换完重复的只留靠前那个），返回 null 就摘掉。
+   * 这个根没有记录时不动（不落空列表，免得挡掉首次种子）
+   */
+  rewriteRels: (root: string, fn: (rel: string) => string | null) => void;
   /** 整列换掉：撤销用 */
   setRels: (root: string, rels: string[]) => void;
   /** 该根没有记录时才种：最近编辑的研究中主题，最多 3 个 */
@@ -146,6 +151,18 @@ export const useTopicPinsStore = create<TopicPinsStore>((set, get) => {
     }),
 
     removeRel: (root, rel) => update(root, rels => (rels.includes(rel) ? rels.filter(r => r !== rel) : rels)),
+
+    rewriteRels: (root, fn) => {
+      if (!(root in get().pins)) return;
+      update(root, rels => {
+        const next: string[] = [];
+        for (const rel of rels) {
+          const to = fn(rel);
+          if (to !== null && !next.includes(to)) next.push(to);
+        }
+        return next.length === rels.length && next.every((r, i) => r === rels[i]) ? rels : next;
+      });
+    },
 
     setRels: (root, rels) => update(root, () => [...rels]),
 

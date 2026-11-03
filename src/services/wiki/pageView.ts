@@ -4,8 +4,8 @@
  * 索引只管「每页是什么 + 链到谁 + 被谁链」，屏上要的东西（矛盾对象、
  * 相关概念、正文里的可跳转链接）都是从索引现算的。这里全是纯函数，UI 只负责画。
  *
- * 链接解析口径与 wikiIndex 建索引时一致：按名字找页，同目录优先，其次按
- * questions → excerpts → concepts → entities → 输出 取第一个。
+ * 链接解析口径与 wikiIndex 建索引时一致：按名字找页，同名多个时先挑与当前页同一主题文件夹的（新布局，
+ * 给了 fromRel 才有），再同目录优先，其次按 questions → excerpts → concepts → entities → 输出 取第一个。
  */
 
 import { currentUiLanguage } from '@/i18n';
@@ -14,7 +14,7 @@ import { feedItemIdFromTarget } from '@/services/digest/feedReference';
 import { wikiLinkRegExp } from '@reading/core/wikiMarkup';
 import { listBlockTexts, stripBlockIdLine } from './blockIds';
 import { normalizeLinkRel, normalizeLinkTarget } from './links';
-import { PAGE_TYPE_ORDER, type LegacyAwarePageType, type WikiIndex, type WikiPage, type WikiPageType } from './wikiIndex';
+import { PAGE_TYPE_ORDER, pickLinkCandidate, type LegacyAwarePageType, type WikiIndex, type WikiPage, type WikiPageType } from './wikiIndex';
 
 /** 正文预处理后，应用内链接与悬空链接各自的 href 前缀（渲染期靠它认出来） */
 export const WIKI_LINK_SCHEME = 'wiki:';
@@ -53,11 +53,15 @@ export function buildNameIndex<T extends LegacyAwarePageType = WikiPageType>(ind
   return names;
 }
 
-/** 按名字取页；fromType 给的话同目录优先。找不到返回 null（= 悬空） */
+/**
+ * 按名字取页；fromRel（发起链接的那一页）给的话本主题优先，fromType 给的话同目录优先。
+ * 找不到返回 null（= 悬空）
+ */
 export function resolveName<T extends LegacyAwarePageType = WikiPageType>(
   names: WikiNameIndex<T>,
   name: string,
   fromType?: LegacyAwarePageType,
+  fromRel?: string,
 ): WikiPage<T> | null {
   const rel = normalizeLinkRel(name);
   if (rel) {
@@ -68,7 +72,7 @@ export function resolveName<T extends LegacyAwarePageType = WikiPageType>(
   }
   const bucket = names.get(normalizeLinkTarget(name));
   if (!bucket || bucket.length === 0) return null;
-  return bucket.find(p => p.type === fromType) ?? bucket[0];
+  return pickLinkCandidate(bucket, fromType, fromRel);
 }
 
 /**
@@ -108,7 +112,7 @@ export function relatedConceptPages(page: WikiPage, index: WikiIndex): WikiPage[
 
 /** merged_from 的每一条：能解析到页面的给页面（做成跳转），解析不到只留名字 */
 export function mergedFromEntries(page: WikiPage, names: WikiNameIndex): Array<{ name: string; page: WikiPage | null }> {
-  return page.mergedFrom.map(name => ({ name, page: resolveName(names, name, page.type) }));
+  return page.mergedFrom.map(name => ({ name, page: resolveName(names, name, page.type, page.rel) }));
 }
 
 // ── 展示零件 ──────────────────────────────────────────────────────────────
@@ -153,7 +157,7 @@ export function formatMonthDayFromMs(ms: number | null | undefined): string | nu
  * 书链接的 `?pos=…` 原样留在 href 里（摘录页的段尾角标靠它跳回原文位置）；不带别名的书链接
  * 就是那种角标，标签留空交给渲染层画图标——带别名的照旧是一段普通链接文字。
  */
-export function preprocessWikiLinks(body: string, names: WikiNameIndex, fromType?: WikiPageType): string {
+export function preprocessWikiLinks(body: string, names: WikiNameIndex, fromType?: WikiPageType, fromRel?: string): string {
   let fence: string | null = null;
   let citations = 0;
   let feedCitations = 0;
@@ -174,7 +178,7 @@ export function preprocessWikiLinks(body: string, names: WikiNameIndex, fromType
         const anchor = BLOCK_REF.exec(head);
         // 名字里可能带方括号（`[AINews] …`），转义掉才不会把外面那层 markdown 链接拆坏
         const label = ((pipe === -1 ? raw : raw.slice(pipe + 1)).trim() || raw.trim()).replace(/[[\]]/g, '\\$&');
-        const hit = resolveName(names, raw, fromType);
+        const hit = resolveName(names, raw, fromType, fromRel);
         const suffix = anchor ? '#^' + anchor[1] : '';
         const bookTarget = head.trim();
         // 订阅条目角标（信息速递）：单独按顺序编号，与页面出处角标各数各的
@@ -218,7 +222,7 @@ function splitBlockRef(value: string): { value: string; blockId?: string } {
  * 渲染期认链接：内部 scheme 直接还原成 rel，相对路径的 .md 现场解析，
  * 其余（http(s)、mailto、锚点、绝对路径）当外链维持现状。
  */
-export function classifyHref(href: string | undefined, names: WikiNameIndex, fromType?: WikiPageType): WikiHref {
+export function classifyHref(href: string | undefined, names: WikiNameIndex, fromType?: WikiPageType, fromRel?: string): WikiHref {
   const raw = (href ?? '').trim();
   if (!raw) return { kind: 'external' };
   const decode = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
@@ -240,7 +244,7 @@ export function classifyHref(href: string | undefined, names: WikiNameIndex, fro
   if (raw.startsWith('#') || raw.startsWith('/') || PROTOCOL.test(raw)) return { kind: 'external' };
   const path = raw.split('#')[0];
   if (!/\.md$/i.test(path)) return { kind: 'external' };
-  const hit = resolveName(names, path, fromType);
+  const hit = resolveName(names, path, fromType, fromRel);
   return hit ? { kind: 'page', rel: hit.rel } : { kind: 'dangling' };
 }
 

@@ -20,6 +20,7 @@ import type { JSONContent } from '@tiptap/react';
 import { isListBlock } from './blockIds';
 import { bookCitationNode, bookIdFromTarget } from './bookReference';
 import { formatBlockAttrs, parseBlockAttrs } from './remarkWikiBlocks';
+import { pageTitleOfRel } from './wikiLayout';
 
 /** 私有剪贴板格式：只有本应用认得，外部粘贴不受影响 */
 export const REF_CLIPBOARD_MIME = 'application/x-reading-ref';
@@ -55,9 +56,9 @@ export interface BookRefPayload {
   blocks: { position: string | null; text: string }[];
 }
 
-/** 页面标题 = 文件名去掉 .md（与 wikiIndex 的 titleOf 同口径） */
+/** 页面标题 = 文件名去掉 .md；新布局的主题页是文件夹名（与 wikiIndex 同口径，见 wikiLayout.pageTitleOfRel） */
 export function pageTitleFromRel(rel: string): string {
-  return (rel.split('/').pop() ?? '').replace(/\.md$/i, '');
+  return pageTitleOfRel(rel);
 }
 
 /** 出处角标的磁盘写法 */

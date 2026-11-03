@@ -85,7 +85,7 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
   onOpenBook?: OpenBook;
 }) {
   const { t } = useTranslation('editor');
-  const text = useMemo(() => preprocessWikiLinks(body, names, fromType), [body, names, fromType]);
+  const text = useMemo(() => preprocessWikiLinks(body, names, fromType, rel), [body, names, fromType, rel]);
 
   return (
     <div className="prose prose-sm prose-neutral wiki-lists wiki-headings max-w-none
@@ -113,7 +113,7 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
         )}
         components={{
           a: ({ href, children, ...rest }) => {
-            const target = classifyHref(href, names, fromType);
+            const target = classifyHref(href, names, fromType, rel);
             // 出处角标：阅读态只画序号并能跳过去，浮层（预览、去掉出处）是编辑态的事
             if (target.kind !== 'external' && target.blockId) {
               const to = target.kind === 'page' ? target.rel : null;

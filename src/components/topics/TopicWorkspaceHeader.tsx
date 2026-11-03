@@ -1,5 +1,5 @@
 /**
- * TopicWorkspaceHeader — 主题工作区停在首页或专注态时最上面那一行（高 48，横跨整宽）。
+ * TopicWorkspaceHeader — 主题工作区停在首页或专注态时最上面那一行（高 56：上 8 让中线对齐红绿灯 32，横跨整宽）。
  *
  * 首页：只有「‹ 主题」回主题列表。主题名、研究状态、固定到侧边栏都在正文页头（TopicNoteHeader）里，
  * 删除主题在主题列表里做，这一行不再有「⋯」。开着标签时这一行不出，标签条顶上来当最上面一行
@@ -22,7 +22,7 @@ export function TopicWorkspaceHeader({ focus, onOpenTopicsRoot }: {
   const { t } = useTranslation('topics');
 
   return (
-    <div data-tauri-drag-region="deep" className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
+    <div data-tauri-drag-region="deep" className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-3 pt-2">
       {focus ? (
         <>
           <button type="button" aria-label={t('header.exitFocus')} title={t('header.exitFocusEsc')} onClick={focus.onExit} className={ICON_BTN}>

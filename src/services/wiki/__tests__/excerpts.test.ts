@@ -19,6 +19,7 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock('@/services/wiki/wikiService', () => ({
+  ensureDir: vi.fn(async () => {}),
   seedWiki: state.seedWiki,
   createFile: state.createFile,
   readFile: state.readFile,
@@ -180,5 +181,26 @@ describe('appendExcerpt', () => {
     expect(paragraph.attrs?.blockId).toBe(blockId);
     const link = paragraph.content!.find(node => node.type === 'wikiLink')!;
     expect(link.attrs).toMatchObject({ target: 'book:b1?pos=page%3A3', alias: null, blockId: null });
+  });
+});
+
+const { setWikiLayoutV2Cached, __resetWikiLayoutV2Cache } = await import('../wikiLayoutFlag');
+
+describe('appendExcerpt · 主题即文件夹', () => {
+  it('原文已落盘：摘录页建在原文旁边，叫「<原文名> 摘录.md」，页头带 type: excerpt；没落盘退回主题根', async () => {
+    setWikiLayoutV2Cached('/wiki', true);
+    try {
+      const files = { '甲/主题.md': '{"format":"reading-topic","version":1,"head":"---\\nstatus: 未解答\\n---\\n","doc":{"type":"doc","content":[]}}' };
+      const index = await buildWikiIndex({
+        listTree: async () => Object.keys(files).map(relPath => ({ relPath, name: relPath.split('/').pop()!, isDir: false })),
+        readFile: async rel => files[rel as keyof typeof files],
+      }, { bookLocations: new Map([['b1', '甲/论文/深度学习.pdf'], ['b2', '甲/x.md']]) });
+      const { rel } = await appendExcerpt('/wiki', index, { bookId: 'b1', bookTitle: '深度学习', takenTitles: [], text: '一句' });
+      expect(rel).toBe('甲/论文/深度学习 摘录.md');
+      expect(state.files.get(rel)).toContain('type: excerpt');
+      expect(state.files.get(rel)).toContain('book_id: b1');
+    } finally {
+      __resetWikiLayoutV2Cache();
+    }
   });
 });

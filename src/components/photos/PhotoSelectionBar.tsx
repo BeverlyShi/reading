@@ -135,7 +135,7 @@ export function PhotoSelectionBar({ albumId, photos, videoBookIds, topicRel, onO
     if (!topicRel) return [];
     const names = buildNameIndex(index);
     return index.byType.output
-      .filter(page => page.topic && resolveName(names, page.topic, page.type)?.rel === topicRel)
+      .filter(page => page.topic && resolveName(names, page.topic, page.type, page.rel)?.rel === topicRel)
       .sort((a, b) => (b.mtimeMs ?? 0) - (a.mtimeMs ?? 0));
   }, [index, topicRel]);
 

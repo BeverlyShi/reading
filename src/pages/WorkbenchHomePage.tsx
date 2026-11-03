@@ -49,7 +49,7 @@ export function WorkbenchHomePage({ onOpenPage, onOpenBook, onOpenTopic, onOpenT
 
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-background">
-      <div data-tauri-drag-region="deep" className="h-1.5 shrink-0" />
+      <div data-tauri-drag-region="deep" className="h-3.5 shrink-0" />
       <div data-tauri-drag-region="deep" className="flex min-h-9 shrink-0 items-center justify-between px-6">
         <Breadcrumb items={[{ label: t('home.overview') }]} />
         {root && (

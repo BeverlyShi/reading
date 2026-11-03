@@ -506,6 +506,27 @@ registerCommand('write_transcript_cleanup', async a => {
 });
 
 /** 转写阅读器播放前调：只放行这一个文件给 asset 协议；顺带回文件修改时间（页头「录制于」用） */
+/**
+ * 删一本转写原文时清掉它在缓存里的东西：播客下载的音频所在目录（media_path 落在缓存 transcribe/ 里才删），
+ * 本地音视频按指纹算出的转写缓存目录。用户自己的音视频文件不碰。
+ */
+registerCommand('remove_transcribe_cache', async a => {
+  const mediaPath = String(a.mediaPath ?? '');
+  if (!mediaPath) return;
+  const root = path.resolve(cacheRoot(), 'transcribe');
+  const inside = (p: string) => {
+    const rel = path.relative(root, p);
+    return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel) && !rel.includes(path.sep);
+  };
+  const dirs = new Set<string>();
+  const parent = path.dirname(path.resolve(mediaPath));
+  if (inside(parent)) dirs.add(parent);
+  else dirs.add(path.join(root, fingerprint(mediaPath)));
+  for (const dir of dirs) {
+    if (inside(dir)) await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 registerCommand('allow_media_file', async a => {
   const validated = await validateMediaPath(String(a.path));
   allowMediaFile(validated);

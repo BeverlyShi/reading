@@ -1,8 +1,8 @@
-import { memo, useId, type PointerEvent } from 'react';
+import { memo, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { RelationMapNode, RelationMapNodeType } from '@/services/wiki/relationMapTypes';
 import { mapCategoryOf, type MapCategoryKey } from './wikiVisuals';
-import { GRAPH_MINOR_NODE_SIZE, GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH } from '@/services/wiki/graphNodeMetrics';
+import { GRAPH_MINOR_NODE_SIZE } from '@/services/wiki/graphNodeMetrics';
 
 export { GRAPH_NODE_WIDTH, GRAPH_NODE_HEIGHT } from '@/services/wiki/graphNodeMetrics';
 
@@ -20,104 +20,100 @@ export function nodeTier(type: RelationMapNodeType): NodeTier {
   return 3;
 }
 
-/** 图形半径：选中圈按它外扩。方块与菱形取半边长 */
-const RADIUS: Record<RelationMapNodeType, number> = { book: 8, output: 6.5, concept: 4.5, entity: 5, excerpt: 3, question: 7 };
-
-type Paint = { fill: string; stroke?: string; width?: number };
-
-/** design-token-exception: SVG 图形描边粗细，不是 lucide 图标 */
-const PAINT: Record<RelationMapNodeType, Paint> = {
-  book: { fill: INK[900] },
-  output: { fill: INK[700] },
-  concept: { fill: 'var(--background)', stroke: INK[400], width: 1.25 },
-  entity: { fill: 'var(--background)', stroke: INK[500], width: 1.5 },
-  excerpt: { fill: INK[300] },
-  question: { fill: INK[100], stroke: INK[500], width: 1 },
-};
-
-/** 三级节点被点亮（悬停 / 选中的邻居）：描边加深 */
-const LIT_STROKE = INK[900];
-
 /** 卫星的命中区：比整格节点小，免得盖住原文 */
 const SATELLITE_HIT = 20;
-/** 名字：11px、最多两行、带底色描边 */
+/** wrapLabel 的默认字号与行数 */
 const LABEL_SIZE = 11;
-const LABEL_LINE = 13;
 const LABEL_LINES = 2;
 
-function paintOf(type: RelationMapNodeType, available: boolean, cited?: boolean, lit?: boolean): Paint {
-  const base: Paint = !available ? { fill: INK[300] } : PAINT[type];
-  if (cited === false) return { fill: 'var(--background)', stroke: base.stroke ?? base.fill, width: base.width ?? 1.5 };
-  if (lit && base.stroke && available) return { ...base, stroke: LIT_STROKE };
-  return base;
-}
+/**
+ * 胶囊尺寸（照原型）：普通 22 高、11px 字、左 6 右 8、标记与字隔 5；当前页 26 高、12px 字、左 8 右 10。
+ * 最宽 104：布局格子 96 + 间距 8，再宽会和邻格压在一起，名字装不下以省略号收尾、悬停看全名
+ */
+type PillSize = { height: number; font: number; padLeft: number; padRight: number; gap: number; max: number };
+const PILL: PillSize = { height: 22, font: 11, padLeft: 6, padRight: 8, gap: 5, max: 104 };
+const PILL_CURRENT: PillSize = { height: 26, font: 12, padLeft: 8, padRight: 10, gap: 5, max: 150 };
+/** 普通胶囊的发丝边；当前页的黑底。design-token-exception: 自绘图形的灰阶 */
+const PILL_RING = 'rgb(0 0 0 / 0.07)';
+const INK_CURRENT = '#1a1a1a'; // design-token-exception: 自绘 SVG 图形的颜色与描边
+/** 标记 6 宽 */
+const MARK_WIDTH = 6;
 
-/** 照片集（原文）画成带白边的小相片：白边描深灰，里面一块灰；书库里没有了里面褪成浅灰 */
-function PhotoShape({ available = true, glyph }: { available?: boolean; glyph?: boolean }) {
-  return (
-    <g data-glyph={glyph || undefined} data-photo-glyph="">
-      {/* design-token-exception: SVG 图形描边，不是 lucide 图标 */}
-      <rect x={-9} y={-15} width={18} height={14} rx={1.5} fill="var(--background)" stroke={INK[900]} strokeWidth={1.25} />
-      <rect x={-7} y={-13} width={14} height={10} rx={1} fill={available ? INK[700] : INK[300]} />
-    </g>
-  );
-}
-
-/** 图形中心固定在 (0, -8)：连线端点与已保存的位置都按这个约定 */
-function GlyphShape({ type, paint, glyph, bookFormat, available }: {
+/**
+ * 节点前的小类型标记（照原型「主题首页」地图：白色胶囊里一个小色点 + 名字），中心在 (0, 0)。
+ * 原文按格式取类型色（与类型图标同一套：PDF 橙、网页紫、视频青、EPUB 蓝），照片集是一个小相框；
+ * 总结实心小方块、摘录浅灰小点；概念空心圆、实体空心菱形（紫 / 青描边）；问题页是主题粉。
+ * design-token-exception: 自绘 SVG 图形的颜色与描边，不是 lucide 图标
+ */
+const BOOK_COLOR: Partial<Record<NonNullable<RelationMapNode['bookFormat']>, string>> = {
+  pdf: 'var(--type-pdf)', article: 'var(--type-article)', epub: 'var(--type-epub)', transcript: 'var(--type-video)',
+};
+function NodeMark({ type, bookFormat, available = true, glyph }: {
   type: RelationMapNodeType;
-  paint: Paint;
-  glyph?: boolean;
-  /** 原文的格式：照片集画成小相片 */
   bookFormat?: RelationMapNode['bookFormat'];
   available?: boolean;
+  glyph?: boolean;
 }) {
-  if (type === 'book' && bookFormat === 'photos') return <PhotoShape available={available} glyph={glyph} />;
-  const r = RADIUS[type];
-  // design-token-exception: SVG 图形描边，不是 lucide 图标
-  const common = { 'data-glyph': glyph || undefined, fill: paint.fill, stroke: paint.stroke ?? 'none', strokeWidth: paint.width };
-  if (type === 'output') return <rect x={-r} y={-8 - r} width={r * 2} height={r * 2} rx={3} {...common} />;
-  if (type === 'entity') return <rect x={-r} y={-8 - r} width={r * 2} height={r * 2} transform="rotate(45 0 -8)" {...common} />;
-  return <circle cx={0} cy={-8} r={r} {...common} />;
+  const g = glyph || undefined;
+  const off = !available;
+  if (type === 'book' && bookFormat === 'photos') {
+    // design-token-exception: 自绘 SVG 图形的颜色与描边
+    return <rect data-glyph={g} data-photo-glyph="" x={-3.5} y={-3} width={7} height={6} rx={1} fill="none" stroke={off ? INK[300] : INK[700]} strokeWidth={1.25} />;
+  }
+  if (type === 'book') return <circle data-glyph={g} r={3} fill={off ? INK[300] : BOOK_COLOR[bookFormat ?? 'article'] ?? INK[900]} />;
+  if (type === 'output') return <rect data-glyph={g} x={-3} y={-3} width={6} height={6} rx={1.5} fill={INK[500]} />;
+  if (type === 'excerpt') return <circle data-glyph={g} r={2.5} fill={INK[400]} />;
+  // design-token-exception: 自绘 SVG 图形的颜色与描边
+  if (type === 'concept') return <circle data-glyph={g} r={2.75} fill="none" stroke="var(--type-article)" strokeWidth={1.25} />;
+  // design-token-exception: 自绘 SVG 图形的颜色与描边
+  if (type === 'entity') return <rect data-glyph={g} x={-2.5} y={-2.5} width={5} height={5} transform="rotate(45)" fill="none" stroke="var(--type-video)" strokeWidth={1.25} />;
+  return <circle data-glyph={g} r={3} fill="var(--type-topic)" />;
 }
 
 const SWATCH_TYPE: Record<MapCategoryKey, RelationMapNodeType> = { book: 'book', summary: 'output', concept: 'concept', entity: 'entity', excerpt: 'excerpt', question: 'question' };
 
-/** 筛选 chip 前的小图形：与地图节点同形同比例；关掉时整体褪成最浅灰 */
+/** 筛选 chip 前的小图形：与地图节点里的标记同形同色；关掉时整体褪成最浅灰 */
 export function MapCategorySwatch({ category, on }: { category: MapCategoryKey; on: boolean }) {
-  const type = SWATCH_TYPE[category];
-  const paint = PAINT[type];
-  const mute = (color?: string) => color && color !== 'var(--background)' ? INK[300] : color;
   return (
-    <svg aria-hidden="true" className="size-2.5 shrink-0" viewBox="-9 -17 18 18">
-      <GlyphShape type={type} paint={on ? paint : { ...paint, fill: mute(paint.fill)!, stroke: mute(paint.stroke) }} />
+    <svg aria-hidden="true" className={`size-2.5 shrink-0 ${on ? '' : 'opacity-30 grayscale'}`} viewBox="-5 -5 10 10">
+      <NodeMark type={SWATCH_TYPE[category]} />
     </svg>
   );
 }
 
-/** 图例只讲三档，不再逐一列六种形状；照片集是原文里唯一换了形状的，单列一项 */
+/** 图例只讲三档：原文（按格式着色）、照片集、总结 · 摘录、概念 · 实体 */
 export function MapLegend({ className = '' }: { className?: string }) {
   const { t } = useTranslation('map');
-  const item = (label: string, shapes: RelationMapNodeType[], bookFormat?: RelationMapNode['bookFormat']) => (
+  const item = (label: string, marks: { type: RelationMapNodeType; bookFormat?: RelationMapNode['bookFormat'] }[]) => (
     <span key={label} className="flex items-center gap-1">
-      <svg aria-hidden="true" className="h-2.5 shrink-0" style={{ width: shapes.length * 12 }} viewBox={`-9 -17 ${shapes.length * 18} 18`}>
-        {shapes.map((type, i) => <g key={i} transform={`translate(${i * 18} 0)`}><GlyphShape type={type} paint={PAINT[type]} bookFormat={bookFormat} /></g>)}
+      <svg aria-hidden="true" className="h-2.5 shrink-0" style={{ width: marks.length * 10 }} viewBox={`-5 -5 ${marks.length * 10} 10`}>
+        {marks.map((mark, i) => <g key={i} transform={`translate(${i * 10} 0)`}><NodeMark {...mark} /></g>)}
       </svg>
       {label}
     </span>
   );
   return (
     <div aria-label={t('legend.label')} className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-muted-foreground ${className}`}>
-      {item(t('legend.book'), ['book'])}
-      {item(t('legend.photos'), ['book'], 'photos')}
-      {item(t('legend.summaryExcerpt'), ['output', 'excerpt'])}
-      {item(t('legend.conceptEntity'), ['concept', 'entity'])}
+      {item(t('legend.book'), [{ type: 'book', bookFormat: 'pdf' }, { type: 'book', bookFormat: 'article' }, { type: 'book', bookFormat: 'transcript' }])}
+      {item(t('legend.photos'), [{ type: 'book', bookFormat: 'photos' }])}
+      {item(t('legend.summaryExcerpt'), [{ type: 'output' }, { type: 'excerpt' }])}
+      {item(t('legend.conceptEntity'), [{ type: 'concept' }, { type: 'entity' }])}
     </div>
   );
 }
 
 /** 字宽估算：按 12px 字号，中文 12、西文 7 */
 const charWidth = (ch: string, size = 12) => (ch.codePointAt(0)! < 256 ? 7 : 12) * size / 12;
+
+const pillChrome = (size: PillSize) => size.padLeft + MARK_WIDTH + size.gap + size.padRight;
+/** 胶囊里放得下的名字（按字号估宽，超出以省略号收尾） */
+function fitPillLabel(title: string, size: PillSize): string {
+  // fitLabel 按 12px 字号估宽、省略号另占一个字宽：先换算到 12px，再把省略号那一格让出来
+  return fitLabel(title, (size.max - pillChrome(size)) * 12 / size.font - 12);
+}
+function pillWidth(text: string, size: PillSize): number {
+  return Math.ceil(pillChrome(size) + textWidth(text, size.font));
+}
 
 /** SVG text has no text-overflow: reserve the final character for the ellipsis. 字宽按 12px 字号估 */
 export function fitLabel(title: string, maxWidth: number): string {
@@ -162,27 +158,16 @@ export function wrapLabel(title: string, maxWidth: number, lines = LABEL_LINES, 
   return result;
 }
 
-/** 折行结果按「名字 + 宽度」缓存：悬停一下全图淡化时每个节点都要重画，不必每次重新折行 */
-const wrapCache = new Map<string, string[]>();
-function wrapLabelCached(title: string, maxWidth: number): string[] {
-  const key = `${maxWidth}\u0000${title}`;
-  let lines = wrapCache.get(key);
-  if (!lines) {
-    if (wrapCache.size > 4000) wrapCache.clear();
-    lines = wrapLabel(title, maxWidth);
-    wrapCache.set(key, lines);
-  }
-  return lines;
-}
-
 /**
  * 地图上的一个节点。用 memo 包着：拖动、缩放、悬停时只有自己的样子变了的节点才重画——
  * 调用方要传身份不变的回调（KnowledgeMap 按节点建好一份）
  */
-export const GraphNodeGlyph = memo(function GraphNodeGlyph({ node, x, y, focused, previewed, cited, labelVisible = true, labelScale, satellite, dimmed, lit, onClick, onDoubleClick, onPointerDown, onPointerEnter, onPointerLeave }: {
+export const GraphNodeGlyph = memo(function GraphNodeGlyph({ node, x, y, current, focused, previewed, cited, labelVisible = true, labelScale, satellite, dimmed, lit, onClick, onDoubleClick, onPointerDown, onPointerEnter, onPointerLeave }: {
   node: RelationMapNode;
   x: number;
   y: number;
+  /** 正开着的那一页（地图抽屉的中心）：黑色胶囊、白字，比别的大一号（大图里选中的那一个同样） */
+  current?: boolean;
   focused?: boolean;
   previewed?: boolean;
   cited?: boolean;
@@ -191,10 +176,10 @@ export const GraphNodeGlyph = memo(function GraphNodeGlyph({ node, x, y, focused
    * 名字反向放大的倍数（地图抽屉缩到 0.75 倍时传 1/0.75，屏幕上仍是原字号）。不传 = 原样
    */
   labelScale?: number;
-  /** 贴在原文旁的摘录：命中区缩成 20×20 */
+  /** 贴在原文旁的摘录：只画一个小点，命中区缩成 20×20 */
   satellite?: boolean;
   dimmed?: boolean;
-  /** 悬停 / 选中节点的邻居：三级空心图形描边加深 */
+  /** 悬停 / 选中节点的邻居：胶囊描边加深 */
   lit?: boolean;
   onClick?: () => void;
   onDoubleClick?: () => void;
@@ -203,24 +188,30 @@ export const GraphNodeGlyph = memo(function GraphNodeGlyph({ node, x, y, focused
   onPointerLeave?: () => void;
 }) {
   const { t } = useTranslation('map');
-  const clipId = useId();
   const label = mapCategoryOf(node.type).label;
-  const radius = RADIUS[node.type];
   const tier = nodeTier(node.type);
-  const minor = tier === 3 || (tier === 2 && !satellite && node.type !== 'output') || satellite;
   const interactive = !!(onClick || onDoubleClick);
+  // 照原型只有一种强调：正开着的那一页、或在大图里选中的那一个画成黑色胶囊；其余一律白底发丝边
+  const dark = !!(current || focused);
+  const pill = !satellite && (labelVisible || dark);
+  const size = dark ? PILL_CURRENT : PILL;
+  const text = pill ? fitPillLabel(node.title, size) : '';
+  const width = pill ? pillWidth(text, size) : 0;
   const hit = satellite
     ? { x: -SATELLITE_HIT / 2, y: -8 - SATELLITE_HIT / 2, width: SATELLITE_HIT, height: SATELLITE_HIT }
-    : tier === 3
-      ? { x: -GRAPH_MINOR_NODE_SIZE / 2, y: -8 - GRAPH_MINOR_NODE_SIZE / 2, width: GRAPH_MINOR_NODE_SIZE, height: GRAPH_MINOR_NODE_SIZE }
-      : { x: -GRAPH_NODE_WIDTH / 2, y: -GRAPH_NODE_HEIGHT / 2, width: GRAPH_NODE_WIDTH, height: GRAPH_NODE_HEIGHT };
-  const lines = labelVisible ? wrapLabelCached(node.title, GRAPH_NODE_WIDTH - 8) : [];
+    : pill
+      ? { x: -width / 2, y: -8 - size.height / 2, width, height: size.height }
+      : { x: -GRAPH_MINOR_NODE_SIZE / 2, y: -8 - GRAPH_MINOR_NODE_SIZE / 2, width: GRAPH_MINOR_NODE_SIZE, height: GRAPH_MINOR_NODE_SIZE };
+  // 胶囊只有发丝边；未引用（只在产出地图里）画虚线空心。已开着 / 被点亮不再加深边框（原型没有这些外框）
+  const ring = cited === false ? INK[400] : PILL_RING;
+  const scale = labelScale && labelScale !== 1 ? labelScale : undefined;
 
   return (
     <g
       data-node={node.id}
       data-node-type={node.type}
       data-tier={tier}
+      data-current={current || undefined}
       data-focused={focused || undefined}
       data-previewed={previewed || undefined}
       data-cited={cited}
@@ -245,23 +236,51 @@ export const GraphNodeGlyph = memo(function GraphNodeGlyph({ node, x, y, focused
       }}
     >
       <title>{`${t('node.label', { type: label, title: node.title })}${node.summary ? `\n${node.summary}` : ''}${node.available ? '' : `\n${t('node.bookGone')}`}`}</title>
-      <rect data-focus x={hit.x} y={hit.y} width={hit.width} height={hit.height} rx={5} fill="transparent" stroke="transparent" />
-      {/* design-token-exception: 预览圈的 SVG 描边，不是 lucide 图标 */}
-      {previewed && !focused && <circle data-preview-ring cx={0} cy={-8} r={radius + 4} fill="none" stroke={INK[400]} strokeWidth={1} />}
-      {/* design-token-exception: 选中一圈细环的 SVG 描边 */}
-      {focused && <circle data-focus-ring cx={0} cy={-8} r={radius + 4.5} fill="none" stroke={INK[900]} strokeWidth={1} />}
-      <GlyphShape type={node.type} paint={paintOf(node.type, node.available, cited, lit)} bookFormat={node.bookFormat} available={node.available} glyph />
-      {labelVisible && (
-        <>
-          <defs><clipPath id={clipId}><rect x={-GRAPH_NODE_WIDTH / 2} y={3} width={GRAPH_NODE_WIDTH} height={LABEL_LINE * LABEL_LINES + 4} /></clipPath></defs>
-          <g transform={labelScale ? `translate(0 3) scale(${labelScale}) translate(0 -3)` : undefined}>
-            {/* design-token-exception: 字的底色描边（halo），压在线与区域上也读得清；SVG 文字描边不是 lucide 图标 */}
-            <text x={0} y={14} textAnchor="middle" fontSize={LABEL_SIZE} fill={minor ? INK[500] : INK[700]} stroke="var(--background)" strokeWidth={3} strokeLinejoin="round" paintOrder="stroke" clipPath={`url(#${clipId})`}>
-              {lines.map((line, i) => <tspan key={i} x={0} dy={i ? LABEL_LINE : 0}>{line}</tspan>)}
+      <rect data-focus x={hit.x} y={hit.y} width={hit.width} height={hit.height} rx={hit.height / 2} fill="transparent" stroke="transparent" />
+      <g transform={scale ? `translate(0 -8) scale(${scale})` : 'translate(0 -8)'}>
+        {pill ? (
+          <>
+            {/* design-token-exception: 自绘胶囊的底色、发丝边与投影 */}
+            <rect
+              data-pill=""
+              x={-width / 2}
+              y={-size.height / 2}
+              width={width}
+              height={size.height}
+              rx={size.height / 2}
+              fill={dark ? INK_CURRENT : cited === false ? 'transparent' : 'var(--background)'}
+              stroke={dark ? 'none' : ring}
+              /* design-token-exception: 自绘 SVG 图形的颜色与描边 */
+              strokeWidth={1}
+              vectorEffect="non-scaling-stroke"
+              strokeDasharray={cited === false && !focused ? '3 2' : undefined}
+              /* design-token-exception: 自绘 SVG 图形的颜色与描边 */
+              style={{ filter: dark ? 'drop-shadow(0 4px 12px rgb(0 0 0 / 0.18))' : 'drop-shadow(0 1px 2px rgb(0 0 0 / 0.06))' }}
+            />
+            <g transform={`translate(${-width / 2 + size.padLeft + 3} 0)`}>
+              <NodeMark type={node.type} bookFormat={node.bookFormat} available={node.available} glyph />
+            </g>
+            <text
+              x={-width / 2 + size.padLeft + 6 + size.gap}
+              y={0}
+              dominantBaseline="central"
+              fontSize={size.font}
+              /* design-token-exception: 自绘 SVG 图形的颜色与描边 */
+              fill={dark ? '#ffffff' : INK[900]}
+            >
+              {text}
             </text>
-          </g>
-        </>
-      )}
+          </>
+        ) : satellite ? (
+          <NodeMark type={node.type} bookFormat={node.bookFormat} available={node.available} glyph />
+        ) : (
+          <>
+            {/* 名字收起时（远一点的概念 / 实体）：一颗白色小圆点里放类型标记 ；design-token-exception: 自绘 SVG 图形的颜色与描边 */}
+            <circle r={6} fill={dark ? INK_CURRENT : 'var(--background)'} stroke={dark ? 'none' : ring} strokeWidth={1} vectorEffect="non-scaling-stroke" style={{ filter: 'drop-shadow(0 1px 2px rgb(0 0 0 / 0.06))' }} />
+            <NodeMark type={node.type} bookFormat={node.bookFormat} available={node.available} glyph />
+          </>
+        )}
+      </g>
     </g>
   );
 });

@@ -773,15 +773,16 @@ describe('KnowledgeMap', () => {
     expect(layout.save).toHaveBeenCalled();
   });
 
-  it('区域外接框不把卫星算进去：贴在原文上方的摘录不会把框顶撑高', () => {
+  it('区域外接框不把卫星算进去：排在原文胶囊下方的摘录不会把框底撑低', () => {
     addTopic();
     mount();
-    // 书的摘录卫星贴在书上方 17px 处；框只按整格成员（书、文章、概念）算，把卫星算进去框顶会更高
+    // 书的摘录卫星排在书下方 18px 处；框只按整格成员（书、文章、概念）算，把卫星算进去框底会更低
     const members = ['book:gone', article, concept].map(id => layout.positions[id]);
     const expected = topicRegionRect(members, layout.positions[topic]);
-    expect(placed()[source].y).toBeLessThan(layout.positions['book:gone'].y);
+    expect(placed()[source].y).toBeGreaterThan(layout.positions['book:gone'].y);
     expect(regionRect(topic)).toEqual({ x: expected.x, y: expected.y, width: expected.width, height: expected.height });
-    expect(topicRegionRect([...members, placed()[source]], layout.positions[topic]).y).toBeLessThan(expected.y);
+    const withSatellite = topicRegionRect([...members, placed()[source]], layout.positions[topic]);
+    expect(withSatellite.y + withSatellite.height).toBeGreaterThan(expected.y + expected.height);
   });
 
   it('未归类框像主题框一样：单击选中（面包屑「未归类」、框外淡成背景）、拖动整块只带框里的节点', () => {
@@ -960,13 +961,14 @@ describe('KnowledgeMap 拖动缩放不重画整张图', () => {
 });
 
 describe('KnowledgeMap 卫星：摘录贴在原文身上', () => {
-  it('卫星画在原文 20px 处、用短柄连着原文，不画它到原文的长线；柄不进遮罩', () => {
+  it('卫星排在原文胶囊下方 18px 一行、用短柄连着原文，不画它到原文的长线；柄不进遮罩', () => {
     addExcerpt();
     mount();
     const book = glyphAt('book:gone');
     for (const id of [source, excerpt]) {
       const p = glyphAt(id);
-      expect(Math.hypot(p.x - book.x, p.y - book.y)).toBeCloseTo(20);
+      expect(p.y - book.y).toBeCloseTo(18);
+      expect(Math.abs(p.x - book.x)).toBeLessThanOrEqual(9);
       const stem = document.querySelector(`[data-stem="${id}"]`)!;
       expect([stem.getAttribute('x1'), stem.getAttribute('y1'), stem.getAttribute('x2'), stem.getAttribute('y2')].map(Number)).toEqual([book.x, book.y - 8, p.x, p.y - 8]);
       expect(stem.closest('[mask]')).toBeNull();
@@ -1044,7 +1046,7 @@ describe('KnowledgeMap 卫星：摘录贴在原文身上', () => {
     for (const id of [source, excerpt]) expect(document.querySelector(`[data-node="${id}"]`)).toBeNull();
   });
 
-  it('语义缩放：0.3 远看只剩主题卡片不画节点；0.6 藏起卫星、原文和主题总结带字、概念实体不带字；1.5 近看全画、卫星出字、概念实体默认不出字悬停才出', () => {
+  it('语义缩放：0.3 远看只剩主题卡片不画节点；0.6 藏起卫星、原文和主题总结带字、概念实体不带字；1.5 近看全画（卫星只是小点、名字悬停看）、概念实体默认不出字悬停才出', () => {
     addTopic();
     mount();
     // 入口本页默认选中，它的邻居实体跟着出字；点空白取消选中后按分层规则来
@@ -1067,7 +1069,8 @@ describe('KnowledgeMap 卫星：摘录贴在原文身上', () => {
     expect(labelOf(article)).toBeInTheDocument();
     zoomTo(1.5);
     expect(document.querySelector('[data-knowledge-map]')).toHaveAttribute('data-map-mode', 'near');
-    expect(labelOf(source)).toBeInTheDocument();
+    expect(document.querySelector(`[data-node="${source}"]`)).toBeTruthy();
+    expect(labelOf(source)).toBeNull();
     expect(labelOf(article)).toBeInTheDocument();
     expect(labelOf(entity)).toBeNull();
     fireEvent.pointerEnter(screen.getByRole('button', { name: /实体：重名/ }));
@@ -1131,28 +1134,28 @@ describe('引用主题的线', () => {
     expect(document.querySelector('[data-topic-link]')).toBeNull();
   });
 
-  it('聚焦或悬停引用方：被引用的区域描边，线加深；悬停区域里的其他节点不描', () => {
+  it('聚焦或悬停引用方：被引用的区域加深底色（照原型不描边），线加深；悬停区域里的其他节点不描', () => {
     addTopic();
     layout.positions[entity] = { x: -500, y: 80 };
     graph.edges.push(linkEdge('e-q', entity, topic));
     mount();
     const region = () => document.querySelector(`[data-topic-region="${topic}"]`)!;
     const line = () => document.querySelector(`[data-topic-link="${topic}"]`)!;
-    // 入口本页是概念（主题成员），它没有引用主题的边：区域只有发丝描边，跨区域的引用线默认几乎不见
-    expect((region() as SVGElement).style.stroke).toBe('var(--border)');
+    // 入口本页是概念（主题成员），它没有引用主题的边：区域照原型只是一块灰、不描边，跨区域的引用线默认几乎不见
+    expect((region() as SVGElement).style.stroke).toBe('transparent');
     expect(line()).toHaveAttribute('data-cross', 'true');
     expect(Number(line().getAttribute('opacity'))).toBeLessThan(0.2);
     fireEvent.click(document.querySelector(`[data-node="${entity}"]`)!);
-    expect(region()).toHaveStyle({ stroke: '#262626' });
+    expect((region() as SVGElement).style.stroke).toBe('transparent');
     expect(region()).toHaveAttribute('stroke-width', '1');
     expect(region()).toHaveAttribute('data-linked', 'true');
     expect(region()).not.toHaveAttribute('data-focused');
     expect(line()).toHaveAttribute('stroke', '#262626');
     expect(line()).toHaveAttribute('opacity', '1');
     fireEvent.pointerEnter(document.querySelector(`[data-node="${source}"]`)!);
-    expect((region() as SVGElement).style.stroke).toBe('var(--border)');
+    expect((region() as SVGElement).style.stroke).toBe('transparent');
     fireEvent.pointerLeave(document.querySelector(`[data-node="${source}"]`)!);
-    expect(region()).toHaveStyle({ stroke: '#262626' });
+    expect(region()).toHaveAttribute('data-linked', 'true');
   });
 
   it('强调范围外的一端让线一起淡成背景', () => {

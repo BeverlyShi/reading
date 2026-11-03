@@ -189,5 +189,40 @@
   "knowledgeMigration": {
     "done": "Concepts and entities are now filed under topics",
     "failed": "Some concepts or entities couldn't be filed under a topic. They'll be retried next time."
+  },
+  "tree": {
+    "label": "Topic files",
+    "backHome": "Back to topic home",
+    "search": "Search this topic",
+    "new": "New",
+    "newSummary": "New summary",
+    "newFolder": "New folder",
+    "import": "Import files…",
+    "inFolder": "In “{{name}}”",
+    "inTopicRoot": "In the topic folder",
+    "noResults": "No files named with “{{query}}”.",
+    "empty": "No files yet. Use “+” above, or drop files into this topic’s folder.",
+    "unseen": "Not opened yet",
+    "more": "More actions for {{name}}",
+    "rename": "Rename",
+    "ask": "Ask assistant",
+    "delete": "Delete",
+    "knowledgeOnly": "“Concepts & entities” only holds concepts and entities",
+    "newFolderName": "New folder",
+    "moved": "Moved to “{{name}}”",
+    "undo": "Undo",
+    "topicRoot": "topic folder",
+    "folderNotEmpty": "This folder isn’t empty. Move its contents out first.",
+    "nameTaken": "“{{name}}” already exists here",
+    "readOnly": "Original, read-only"
+  },
+  "description": {
+    "label": "Topic brief",
+    "placeholder": "What is this topic trying to figure out? A sentence or two — the assistant reads this first.",
+    "draft": "Ask assistant to draft",
+    "clickToEdit": "Click to edit",
+    "expand": "Show all",
+    "collapse": "Collapse",
+    "draftHint": "Handed the topic to the assistant to draft a brief from its files"
   }
 }

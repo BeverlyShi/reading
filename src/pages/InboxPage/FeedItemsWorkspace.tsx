@@ -182,7 +182,7 @@ export function FeedItemsWorkspace({
 
   const header = (
     <>
-      <div data-tauri-drag-region="deep" className="h-1.5 shrink-0" />
+      <div data-tauri-drag-region="deep" className="h-3.5 shrink-0" />
       <div data-tauri-drag-region="deep" className="flex min-h-9 shrink-0 items-center gap-2 px-6 pb-2">
         <Breadcrumb
           className="flex-1"

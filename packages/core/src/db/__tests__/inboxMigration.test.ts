@@ -30,7 +30,7 @@ async function seedItem(db: TestDb, id: string, feedId: string, guid: string): P
 describe('inbox migration v102 / v103', () => {
   it('迁移头推进到最新，两张表就位，默认值按设计给', async () => {
     const db = await makeMigratedDb();
-    expect(latestSchemaVersion()).toBe(108);
+    expect(latestSchemaVersion()).toBe(111);
 
     await seedFeed(db, 'f1');
     expect(await db.select('SELECT interval_min, enabled, fail_count FROM feeds'))

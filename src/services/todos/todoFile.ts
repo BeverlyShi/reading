@@ -19,6 +19,7 @@
 
 import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
+import { pageTitleOfRel } from '@/services/wiki/wikiLayout';
 import { WIKI_LINK_INNER } from '@reading/core/wikiMarkup';
 
 /** 待办文件在 wiki 根下的 rel */
@@ -235,7 +236,7 @@ export function resolveTodoTopic(link: string | null, names: WikiNameIndex): Wik
  * 刚建好、索引还没刷到的主题（「开始研究」）照样写标题——新建主题本来就落在 questions/ 下且不重名。
  */
 export function todoLinkFor(topicRel: string, names: WikiNameIndex): string {
-  const title = (topicRel.split('/').pop() ?? '').replace(/\.md$/i, '');
+  const title = pageTitleOfRel(topicRel);
   const hit = resolveName(names, title, 'question');
   return hit?.type === 'question' && hit.rel !== topicRel ? topicRel.replace(/\.md$/i, '') : title;
 }

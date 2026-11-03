@@ -12,8 +12,10 @@ import { useNavigationStack } from './hooks/useNavigationStack';
 import { useUpdateCheck } from './hooks/useUpdateCheck';
 import { useTodoAutoComplete } from './hooks/useTodoAutoComplete';
 import { useSourcePageMigration } from './hooks/useSourcePageMigration';
+import { WikiLayoutMigrationPrompt } from './hooks/useWikiLayoutMigration';
 import { useKnowledgeTopicMigration } from './hooks/useKnowledgeTopicMigration';
 import { useRelationsMigration } from './hooks/useRelationsMigration';
+import { useWikiWatcher } from './hooks/useWikiWatcher';
 import { useBookStore } from './stores/bookStore';
 import { useInboxStore, type FeedView } from './stores/inboxStore';
 import { useTopicsHomeRequestStore } from './stores/topicsHomeRequestStore';
@@ -33,6 +35,8 @@ import { agentAvailable } from '@/services/agentService';
 import { ApiKeySettingsDialog } from '@/components/ApiKeySettingsDialog';
 import { OnboardingKeyDialog } from '@/components/OnboardingKeyDialog';
 import { ImportModal } from '@/components/ImportModal';
+import { importDestDir } from '@/services/sources/bookFolders';
+import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
 import { UpdateDialog } from '@/components/UpdateDialog';
 import { AppSidebar, SIDEBAR_WIDTH, SIDEBAR_WIDTH_ICON, type TabKey } from '@/components/AppSidebar';
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
@@ -105,6 +109,11 @@ function rememberRecent(view: AppView) {
   if (entry) recordRecent(useWikiStore.getState().root, entry);
 }
 
+/** 主题即文件夹布局下认总结要看索引里的类型（散在主题文件夹里）；老布局只认 `输出/`，不给索引 */
+function outputIndex() {
+  return isWikiLayoutV2(useWikiStore.getState().root) ? useWikiIndexStore.getState().index : undefined;
+}
+
 function App() {
   // 轻量导航栈（BEV-190 / P0-3）：push=进入新屏、replace=原屏换参、back=回来时那一屏。
   // 栈底恒为某个 tab（启动时是工作台首页）；tab 之间横跳走 replace（不压栈），阅读屏/wiki 页 push 进来，
@@ -163,6 +172,8 @@ function App() {
   useKnowledgeTopicMigration();
   // 页头去掉页面关系：parent 换成 topic、其余非空关系搬进正文末尾一行，整批提交一次（见 useRelationsMigration）
   useRelationsMigration();
+  // 文件监听（只在新布局下开）：访达里挪 / 删 / 放进来的文件，app 跟着认挪动、导入、刷新（见 useWikiWatcher）
+  useWikiWatcher();
   const lastRelMoves = useWikiStore(s => s.lastRelMoves);
   const rewriteStack = stack.rewrite;
   useEffect(() => {
@@ -172,7 +183,7 @@ function App() {
       if (screen.page !== 'wiki' && screen.page !== 'outputDoc') return screen;
       const to = moved.get(screen.rel);
       if (!to) return screen;
-      return isOutputRel(to) ? { page: 'outputDoc', rel: to } : { ...screen, rel: to };
+      return isOutputRel(to, outputIndex()) ? { page: 'outputDoc', rel: to } : { ...screen, rel: to };
     });
   }, [lastRelMoves, rewriteStack]);
 
@@ -316,7 +327,7 @@ function App() {
       if (useWikiStore.getState().dirty && !await confirmDialog(t('unsavedLeaveConfirm'))) return;
     }
     // 输出页之间换文件与 wiki 页同款：压栈，返回能回到上一篇（改名才是 replace，见 openOutputDoc）
-    nav.push(isOutputRel(rel) ? { page: 'outputDoc', rel } : { page: 'wiki', rel });
+    nav.push(isOutputRel(rel, outputIndex()) ? { page: 'outputDoc', rel } : { page: 'wiki', rel });
   }, [nav, view, confirmLeave]);
 
   // 输出页的「浏览知识库」= 横跳（replace，不压栈）：只换当前这一屏。
@@ -555,6 +566,8 @@ function App() {
           onOpenChange={setImportOpen}
           initialUrl={importUrl}
           topicRel={importTopic?.rel}
+          // 主题即文件夹：从主题里导入的直接落进这个主题文件夹（老布局不落盘，导入后照旧写页头 book_ids）
+          destDir={importTopic && isWikiLayoutV2(importTopic.root) ? importDestDir(importTopic.rel, importTopic.folderId) : undefined}
           onImported={ids => {
             if (importTopic) {
               const id = ++topicImportSeq.current;
@@ -574,6 +587,8 @@ function App() {
       </Fragment>
       <ModuleLibraryDialog />
       <Toaster />
+      {/* 老布局整理成主题即文件夹：征得同意才跑（见 useWikiLayoutMigration） */}
+      <WikiLayoutMigrationPrompt />
       {/* 任何页面 ⌘F 页内查找 */}
       <FindInPage />
       {/* 内置助手：只在 Electron 版里有（主进程起助手子进程） */}

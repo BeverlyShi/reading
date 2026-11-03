@@ -1,7 +1,8 @@
 /**
  * createTopic — 新建学习主题的落盘口径（主题首页新建、旧分组迁移共用）。
  *
- * 新建 = 在 questions/ 下落一个带页头的原生空文档，逻辑 .md 身份由 Rust 映射到 JSON。
+ * 新建 = 落一个带页头的原生空文档，逻辑 .md 身份由主进程映射到 JSON。老布局落 questions/ 下；
+ * 主题即文件夹布局落 `<题>/主题.md`，并建好固定的 `<题>/概念与实体/`。
  * 顺序有讲究：老 wiki 根可能还没有 questions/，先补播一次骨架（幂等，不动存量）；
  * 归属要赶在索引刷新（内含对账）之前落库，否则新建的页会被对账当成 AI 凭空写出来的。
  * 刷新文件树与索引留给调用方——批量新建时只刷一次。
@@ -11,7 +12,9 @@ import { setQuestionBookIds, type QuestionStatus } from '@/services/wiki/frontma
 import { serializeNativeTopic, type NativeTopicDocument } from '@/services/wiki/nativeTopic';
 import { migrateTopicMarkdown } from '@/services/wiki/topicDocument';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
-import { createFile, seedWiki } from '@/services/wiki/wikiService';
+import { createFile, ensureDir, seedWiki } from '@/services/wiki/wikiService';
+import { isWikiLayoutV2, topicRelForRoot } from '@/services/wiki/wikiLayoutFlag';
+import { isFolderTopicRel, KNOWLEDGE_SUBDIR } from '@/services/wiki/wikiLayout';
 import { addTopicIntro } from './topicIntro';
 import i18n from '@/i18n';
 
@@ -29,8 +32,12 @@ export function isValidTopicTitle(title: string): boolean {
   return title.trim() !== '' && !ILLEGAL_TITLE_CHARS.test(title) && !title.startsWith('.');
 }
 
-export function topicRelOf(title: string): string {
-  return `${QUESTIONS_DIR}/${title}.md`;
+/**
+ * 新主题落在哪：按这个 wiki 根有没有迁到「主题即文件夹」决定（见 wikiLayoutFlag.topicRelForRoot）。
+ * 迁移之前一律是老布局 `questions/<题>.md`。
+ */
+export function newTopicRel(root: string, title: string): string {
+  return topicRelForRoot(root, title);
 }
 
 /** 新学习主题页的初始正文：frontmatter 口径见 wiki 根的 CLAUDE.md */
@@ -75,9 +82,13 @@ export async function createTopicFile(
   opts?: { seed?: boolean; intro?: string },
 ): Promise<string> {
   if (!isValidTopicTitle(title)) throw new Error(titleRuleMessage());
-  const rel = topicRelOf(title);
+  const rel = newTopicRel(root, title);
+  // 新布局：主题就是根下的文件夹，老目录名、待整理这些保留名不能拿来当主题名
+  if (isWikiLayoutV2(root) && !isFolderTopicRel(rel)) throw new Error(i18n.t('topics:errors.topicNameTaken', { title }));
   const content = topicFileContent(status, bookIds);
   if (opts?.seed !== false) await seedWiki(root);
+  // 新布局：先建 `<题>/概念与实体/`（连带主题文件夹本身），空着也带 .gitkeep 进 git
+  if (isWikiLayoutV2(root)) await ensureDir(root, `${title}/${KNOWLEDGE_SUBDIR}`, { keep: true });
   await createFile(root, rel, content);
   await markUserEdit(root, rel, content).catch(() => { /* 归属记不上不影响新建 */ });
   if (opts?.intro?.trim()) {

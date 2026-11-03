@@ -9,6 +9,7 @@
 import i18n, { currentUiLanguage } from '@/i18n';
 import { getDb } from '@/services/db';
 import { isTauri } from '@/services/env';
+import { isWikiLayoutV2 } from './wikiLayoutFlag';
 
 export interface WikiEntry {
   relPath: string;
@@ -81,11 +82,13 @@ export async function setWikiRoot(path: string): Promise<void> {
  * 幂等播种骨架：缺的目录与固定页补上，已存在的一概不动。
  * 选目录时播一次，新建页面前也补播一次——老 wiki 根缺 questions/ 时能自愈。
  * 缺失的规范文件按当前界面语言补写（英文界面写英文版）。
+ * 已迁到主题即文件夹的根明说按新布局播（只补 `待整理/` 与 .gitignore，不再长出老目录）；
+ * 其余交给主进程看盘判断（有老目录 = 老布局照旧补，空根 = 新布局）。
  */
 export async function seedWiki(root: string): Promise<void> {
   if (!isTauri()) return;
   const { invoke } = await import('@/platform');
-  await invoke('wiki_seed', { root, lang: currentUiLanguage() });
+  await invoke('wiki_seed', { root, lang: currentUiLanguage(), layout: isWikiLayoutV2(root) ? 'v2' : null });
 }
 
 /** 弹目录选择器 → 记住根 → 幂等播种骨架。用户取消返回 null。 */
@@ -153,13 +156,31 @@ export async function readImage(root: string, rel: string): Promise<string> {
 }
 
 /**
- * 建一个根下的一级子目录（幂等）。createFile 要求父目录已存在，而骨架之外的目录
- * （如输出文档的 `输出/`）不由播种负责，新建前先补一次。
+ * 建一个目录（幂等，可以多级）。createFile 要求父目录已存在，而骨架之外的目录
+ * （如输出文档的 `输出/`、主题文件夹里的子文件夹）不由播种负责，新建前先补一次。
+ * keep：目录里放一枚 `.gitkeep`，空着也能进 git（主题固定的 `概念与实体/` 用）。
  */
-export async function ensureDir(root: string, dir: string): Promise<void> {
+export async function ensureDir(root: string, dir: string, opts?: { keep?: boolean }): Promise<void> {
   if (!isTauri()) return;
   const { invoke } = await import('@/platform');
-  await invoke('wiki_ensure_dir', { root, dir });
+  await invoke('wiki_ensure_dir', { root, dir, keep: opts?.keep ?? false });
+}
+
+/**
+ * 删一个文件夹：recursive 连里面的一切一起删（删除主题），否则只删空文件夹（只剩 .gitkeep 也算空）。
+ * 返回删没删。不提交 git、不改按 rel 记的状态——调用方收尾（commitWiki、relocateRemoved）。
+ */
+export async function removeDir(root: string, dir: string, opts?: { recursive?: boolean }): Promise<boolean> {
+  if (!isTauri()) return false;
+  const { invoke } = await import('@/platform');
+  return await invoke<boolean>('wiki_remove_dir', { root, dir, recursive: opts?.recursive ?? false });
+}
+
+/** 把主库备份一份到数据目录 `backups/`（整理成主题文件夹之前用），返回备份文件的绝对路径 */
+export async function backupDatabase(): Promise<string | null> {
+  if (!isTauri()) return null;
+  const { invoke } = await import('@/platform');
+  return await invoke<string>('db_backup', {});
 }
 
 export async function createFile(root: string, rel: string, content: string): Promise<void> {
@@ -173,4 +194,65 @@ export async function deleteFile(root: string, rel: string): Promise<void> {
   if (!validateWikiRel(rel)) throw new Error(i18n.t('editor:wikiService.invalidPath'));
   const { invoke } = await import('@/platform');
   await invoke('wiki_delete_file', { root, rel });
+}
+
+// ── 主题即文件夹：挪动、复制进来、.gitignore ─────────────────────────────────
+
+/** 挪动用的 rel 形状：同 validateWikiRel，但不限 .md（文件夹、PDF 也能挪） */
+function validMoveRel(rel: string): boolean {
+  if (!rel || rel.trim() === '' || rel.startsWith('/') || rel.startsWith('\\') || /^[A-Za-z]:/.test(rel)) return false;
+  return rel.split('/').every(s => s !== '' && s !== '.' && s !== '..' && !s.includes('\\'));
+}
+
+/**
+ * 把 wiki 里的文件或文件夹挪到另一个 rel（主进程同盘 rename）：目标父目录不存在就建，目标已存在报错不覆盖。
+ * 不提交 git、不改任何按 rel 记的状态——别直接调它，走 relocate（见 relocate.ts）。
+ */
+export async function moveEntry(root: string, from: string, to: string): Promise<void> {
+  if (!validMoveRel(from) || !validMoveRel(to)) throw new Error(i18n.t('editor:wikiService.invalidPath'));
+  const { invoke } = await import('@/platform');
+  await invoke('wiki_move', { root, from, to });
+}
+
+/** 幂等写 / 补 wiki 根的 .gitignore（原文二进制不进 git）；返回这次有没有改动 */
+export async function ensureGitignore(root: string): Promise<boolean> {
+  if (!isTauri()) return false;
+  const { invoke } = await import('@/platform');
+  return await invoke<boolean>('wiki_ensure_gitignore', { root });
+}
+
+/** 把 wiki 外的文件复制进 wiki 的 destRel（同名自动加「 2」「 3」）；返回最终 rel 与内容 sha1 */
+export async function copyIntoWiki(root: string, srcAbsPath: string, destRel: string): Promise<{ rel: string; sha1: string }> {
+  if (!validMoveRel(destRel)) throw new Error(i18n.t('editor:wikiService.invalidPath'));
+  const { invoke } = await import('@/platform');
+  return await invoke<{ rel: string; sha1: string }>('wiki_copy_in', { root, srcAbsPath, destRel });
+}
+
+/** 一个 rel 在盘上的样子（文件监听用）；不存在 kind 为 null */
+export interface WikiPathStat {
+  rel: string;
+  kind: 'file' | 'dir' | null;
+  size: number | null;
+  mtimeMs: number | null;
+}
+
+/** 一批 rel 现在在不在、是文件还是文件夹（原文二进制不在列树里，只能逐个看） */
+export async function statPaths(root: string, rels: string[]): Promise<WikiPathStat[]> {
+  if (!isTauri() || rels.length === 0) return rels.map(rel => ({ rel, kind: null, size: null, mtimeMs: null }));
+  const { invoke } = await import('@/platform');
+  return await invoke<WikiPathStat[]>('wiki_stat_paths', { root, rels });
+}
+
+/** 一个文件夹底下的全部文件（任意扩展名、任意深度，隐藏项跳过） */
+export async function listFiles(root: string, dir: string): Promise<string[]> {
+  if (!isTauri()) return [];
+  const { invoke } = await import('@/platform');
+  return await invoke<string[]>('wiki_list_files', { root, dir });
+}
+
+/** 开始 / 换着 / 停止监听 wiki 根（null = 停）；变化经 `wiki:changed` 事件推回来 */
+export async function watchWikiRoot(root: string | null): Promise<void> {
+  if (!isTauri()) return;
+  const { invoke } = await import('@/platform');
+  await invoke('wiki_watch', { root });
 }

@@ -61,6 +61,11 @@
   "readFailed": "Couldn't read the page",
   "relatedConcepts": "Related concepts",
   "tabs": {
+    "collapseTree": "Hide files",
+    "collapseTreeShortcut": "Hide files (⌘\\)",
+    "expandTree": "Show files",
+    "expandTreeShortcut": "Show files (⌘\\)",
+    "home": "Home",
     "backToTopicHome": "Back to topic home",
     "map": "Map",
     "label": "Page tabs",

@@ -5,13 +5,19 @@
  * （单一归属，恰好一个；正文里链到主题的 `[[…]]` 只是引用，见 outputTopicRels），正文本身开局是空的。
  * 文件名从「未命名总结」（英文界面「Untitled summary」）起，重名依次试「未命名总结 2」「未命名总结 3」……起名前缀可换（存量研究笔记迁移过来时用）。
  * 刷新文件树、索引与开标签留给调用方。
+ *
+ * 主题即文件夹布局：文档落在主题文件夹里（opts.dirRel 指定子文件夹，缺省主题根；没有主题落 `待整理/`），
+ * 归属由所在文件夹决定，页头不写 topic，只写 created_at。
  */
 
 import { yamlListValue } from '@/services/wiki/frontmatter';
 import type { PageAttribution } from './createKnowledge';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { OUTPUT_DIR } from '@/services/wiki/wikiIndex';
-import { createFile } from '@/services/wiki/wikiService';
+import { createFile, ensureDir } from '@/services/wiki/wikiService';
+import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
+import { INBOX_DIR, TOPIC_FILE } from '@/services/wiki/wikiLayout';
+import { formatDay } from './createKnowledge';
 import i18n, { currentUiLanguage, type UiLanguage } from '@/i18n';
 
 /** 新建文档的默认名（落盘文件名）：按新建当时的界面语言起，之后不随语言变 */
@@ -40,12 +46,20 @@ export function isUntitledOutputTitle(title: string): boolean {
 const CREATE_RETRIES = 5;
 
 /** 第一个没被占用的文档路径；name 是起名前缀，重名依次加 2、3 */
-export function nextOutputRel(taken: Iterable<string>, name: string = untitledOutputName()): string {
-  const used = new Set(taken);
+export function nextOutputRel(taken: Iterable<string>, name: string = untitledOutputName(), dir: string = OUTPUT_DIR): string {
+  const used = new Set([...taken].map(rel => rel.toLowerCase()));
   for (let n = 1; ; n++) {
-    const rel = `${OUTPUT_DIR}/${n === 1 ? name : `${name} ${n}`}.md`;
-    if (!used.has(rel)) return rel;
+    const file = `${n === 1 ? name : `${name} ${n}`}.md`;
+    // 新布局主题文件夹里的「主题.md」是主题本身，文档不能叫这个名字
+    if (dir !== OUTPUT_DIR && file === TOPIC_FILE) continue;
+    const rel = `${dir}/${file}`;
+    if (!used.has(rel.toLowerCase())) return rel;
   }
+}
+
+/** 新布局文档的初始内容：归属看文件夹，页头只记 created_at */
+export function folderOutputFileContent(today: Date = new Date()): string {
+  return `---\ncreated_at: ${formatDay(today)}\n---\n\n`;
 }
 
 /** 新文档的初始内容：页头 topic 写主题，正文留空 */
@@ -62,13 +76,16 @@ export async function createTopicOutput(
   root: string,
   topicTitle: string,
   taken: Iterable<string>,
-  opts?: { name?: string; body?: string; attribution?: PageAttribution },
+  opts?: { name?: string; body?: string; attribution?: PageAttribution; dirRel?: string },
 ): Promise<string> {
   const used = new Set(taken);
-  const content = outputFileContent(topicTitle) + (opts?.body ?? '');
+  const folder = isWikiLayoutV2(root);
+  const dir = folder ? (opts?.dirRel?.replace(/\/+$/, '') || topicTitle.trim() || INBOX_DIR) : OUTPUT_DIR;
+  const content = (folder ? folderOutputFileContent() : outputFileContent(topicTitle)) + (opts?.body ?? '');
+  if (folder) await ensureDir(root, dir);
   let lastError: unknown;
   for (let attempt = 0; attempt <= CREATE_RETRIES; attempt++) {
-    const rel = nextOutputRel(used, opts?.name);
+    const rel = nextOutputRel(used, opts?.name, dir);
     try {
       await createFile(root, rel, content);
     } catch (e) {

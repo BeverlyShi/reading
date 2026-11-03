@@ -72,6 +72,7 @@ import {
 } from '@reading/core/tools';
 import { isTauri } from './env';
 import type { QuestionStatus } from './wiki/frontmatter';
+import { pageTitleOfRel } from './wiki/wikiLayout';
 
 export { McpToolError };
 export type { McpToolReply } from '@reading/core/tools';
@@ -165,8 +166,8 @@ async function wikiIndexNow() {
   return useWikiIndexStore.getState().index;
 }
 
-/** 页面 rel → 标题（文件名去扩展名） */
-const pageTitleOf = (rel: string) => (rel.split('/').pop() ?? '').replace(/\.md$/i, '');
+/** 页面 rel → 标题（文件名去扩展名；新布局的主题页是文件夹名） */
+const pageTitleOf = pageTitleOfRel;
 
 /** 建页要避开的名字：索引里的页面 + 文件树上的文件（外部刚建、还没进索引的那些） */
 async function takenPageNames(): Promise<{ titles: string[]; rels: string[] }> {
@@ -436,7 +437,7 @@ export const productionMcpToolDeps: McpToolDeps = {
         /* 旧分组表改不动不影响主题本身（身份在文件上） */
       });
     }
-    (await import('../stores/topicPinsStore')).useTopicPinsStore.getState().renameRel(root, topic.rel, rel);
+    // 固定列表等按 rel 记的状态由 renameTopic 收尾时统一改键（relocate.rekeyRelState）
     await refreshWiki();
     return { rel, backlinks };
   },
@@ -465,7 +466,9 @@ export const productionMcpToolDeps: McpToolDeps = {
     const index = await wikiIndexNow();
     // 同资料列表的删除（DeleteMaterialDialog）：先从列着它的主题里摘掉，再删资料本身
     const topicRels = (await import('./wiki/topicBookIndex')).buildBookTopicIndex(index).get(bookId) ?? [];
-    if (topicRels.length > 0) await (await import('./topics/setBooksTopics')).setBooksTopics(root, [bookId], [], topicRels);
+    // 新布局：文件随书一起删（bookService.removeBook），不必先挪出主题
+    const folder = (await import('./wiki/wikiLayoutFlag')).isWikiLayoutV2(root);
+    if (topicRels.length > 0 && !folder) await (await import('./topics/setBooksTopics')).setBooksTopics(root, [bookId], [], topicRels);
     await (await import('../stores/bookStore')).useBookStore.getState().removeBook(bookId);
     await refreshWiki();
   },
@@ -482,11 +485,10 @@ export const productionMcpToolDeps: McpToolDeps = {
   },
   setPageTopic: async (rel, topic) => {
     const root = await wikiRoot();
-    const wiki = await import('./wiki/wikiService');
-    const { setPageTopic } = await import('./wiki/frontmatter');
-    const text = await wiki.readFile(root, rel);
-    await wiki.writeFile(root, rel, setPageTopic(text, topic));
-    await noteWikiWrite(root, rel);
+    // 老布局定点改页头 topic；新布局归属由文件夹决定，换主题 = 把文件挪过去（movePageToTopic 经 relocate）
+    const next = await (await import('./topics/movePageToTopic')).movePageToTopic(root, await wikiIndexNow(), rel, topic);
+    if (next === rel) await noteWikiWrite(root, rel);
+    else await refreshWiki();
   },
   saveFeedItemAsBook: async itemId => {
     const { useInboxStore } = await import('../stores/inboxStore');
@@ -513,6 +515,16 @@ export const productionMcpToolDeps: McpToolDeps = {
     if (kind === 'output') {
       rel = await (await import('./topics/createOutput'))
         .createTopicOutput(root, topic ?? '', taken.rels, { name: title, attribution: 'none' });
+    } else if (kind === 'source' && (await import('./wiki/wikiLayoutFlag')).isWikiLayoutV2(root)) {
+      // 新布局没有 sources/（也不再有迁去 输出/ 的那一步）：直接落成这本书所在主题里的一篇总结，开头一行书引用
+      const index = await wikiIndexNow();
+      const topicRel = (await import('./wiki/topicBookIndex')).buildBookTopicIndex(index).get(bookId ?? '')?.[0];
+      const book = (await (await import('./bookService')).getAllBooks()).find(item => item.id === bookId);
+      const { bookCitationRaw } = await import('./wiki/bookReference');
+      rel = await (await import('./topics/createOutput')).createTopicOutput(
+        root, (topicRel ? index.byRel.get(topicRel)?.title : '') ?? '', taken.rels,
+        { name: (await import('./sources/sourceFiles')).safeFileName(title || book?.title || ''), body: bookId ? `${bookCitationRaw(bookId)}\n` : '', attribution: 'none' },
+      );
     } else if (kind === 'source') {
       const book = (await (await import('./bookService')).getAllBooks()).find(item => item.id === bookId);
       rel = await knowledge.createLegacySourcePage(root, {

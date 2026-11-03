@@ -66,6 +66,8 @@
 | `ai_summary` | TEXT | ❌ | v10 新增。AI 生成的一句话摘要 |
 | `topic_source` | TEXT | ✅ | v22 新增。归类来源：`ai`（自动归类）\| `user`（手动归类，AI 永不覆盖），默认 `ai` |
 | `media_path` | TEXT | ❌ | v29 新增。原始音视频文件绝对路径（仅引用不复制进 App；移走文件不影响库内文本阅读） |
+| `rel_path` | TEXT | ❌ | v110 新增（主题即文件夹）。原文文件相对 wiki 根的路径（PDF/EPUB 副本，或网页/转写稿的 `.md` 快照）；为空 = 还没落盘。v111 建了 `idx_books_rel_path` 索引 |
+| `file_hash` | TEXT | ❌ | v110 新增。原文文件内容的 sha1，文件在 Finder 里被挪动时靠它认回是哪一本 |
 
 ---
 
