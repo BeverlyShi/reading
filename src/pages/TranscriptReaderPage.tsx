@@ -585,8 +585,8 @@ export function TranscriptReaderPage({
         onTouchMove={handleUserScroll}
         className="min-h-0 flex-1 overflow-y-auto"
       >
-        {/* 照原型「音视频原文页」：版心 860，标题 + 带图标的元信息一行 */}
-        <div className="mx-auto flex max-w-[860px] flex-col gap-5 px-10 pt-9 pb-[120px]">
+        {/* 标题 + 带图标的元信息一行；版心和总结页一致：不封顶、跟着可用宽度走，左右 64、顶 52（同 DOC_WRAP + DOC_CARD） */}
+        <div className="flex w-full flex-col gap-5 px-16 pt-13 pb-[120px]">
           <header data-transcript-head="">
             {book && <h1 className={cn(DOC_H1, 'mb-0')}>{book.title}</h1>}
             <div data-transcript-meta="" className="mt-1.5 flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-xs text-muted-foreground">

@@ -161,8 +161,8 @@ export function PhotoAlbumPage({ bookId, embedded, onOpenBook, onOpenPage, tabEl
   return (
     <div ref={rootRef} className="relative flex h-full min-h-0 flex-col bg-background">
       <div ref={scrollerRef} className="min-h-0 flex-1 overflow-y-auto" data-photo-album-scroller="">
-        {/* 版心和音视频原文页一致：860 居中。原先 1180 在常见窗口宽度下等于没封顶，整页贴左 */}
-        <div className="mx-auto max-w-[860px] px-10 py-9">
+        {/* 版心和总结页一致：不封顶、跟着可用宽度走，两侧与顶上留白同总结页（DOC_WRAP + DOC_CARD：左右 64、顶 52） */}
+        <div className="w-full px-16 pt-13 pb-9">
           <h1 className={DOC_H1}>{book.title}</h1>
           <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
             <span>{t('album.kind')}</span>
