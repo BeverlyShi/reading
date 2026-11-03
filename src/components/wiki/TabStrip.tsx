@@ -292,7 +292,8 @@ function Tab({
         onMouseDown={onActivate}
         onPointerDown={tab.main ? undefined : onDragStart}
         style={{
-          ...(frozenWidth ? { width: frozenWidth, flexBasis: 'auto', flexShrink: 0 } : null),
+          // 小块样式的「首页」按内容宽、永远不变：关标签后钉宽度只钉其余标签
+          ...(frozenWidth && !(pills && tab.main) ? { width: frozenWidth, flexBasis: 'auto', flexShrink: 0 } : null),
           transform: offset ? `translateX(${offset}px)` : undefined,
           transition: animated ? 'transform 150ms ease' : undefined,
           zIndex: dragging ? 20 : undefined,
