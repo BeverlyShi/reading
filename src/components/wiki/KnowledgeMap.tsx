@@ -1,4 +1,4 @@
-import { startTransition, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { ArrowRight, ChevronDown, LocateFixed, Maximize2, Minus, Plus, Search, X } from 'lucide-react';
@@ -373,11 +373,8 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
       const shifted = { ...current, x: current.x + (next.width - sizeRef.current.width) / 2, y: current.y + (next.height - sizeRef.current.height) / 2 };
       sizeRef.current = next;
       viewRef.current = shifted;
-      // 侧栏 / 文件树开合的动画里每一帧都会量到新尺寸：重渲让给动画（可被下一帧打断），不跟着每帧整图重画
-      startTransition(() => {
-        setView(shifted);
-        setSize(next);
-      });
+      setView(shifted);
+      setSize(next);
     }
     return sizeRef.current;
   }, []);
