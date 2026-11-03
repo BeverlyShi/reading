@@ -954,6 +954,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                 onNewSummary={dir => void createOutput(workspace, dir)}
                 onNewFolder={treeNewFolder}
                 onImport={dir => onImport?.(dir === topicDir ? null : dir.slice(topicDir.length + 1))}
+                onCollapse={workspace.toggleTree}
               />
             ) : undefined}
             materialsTab={isTopic ? workspace => (

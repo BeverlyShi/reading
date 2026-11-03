@@ -28,6 +28,8 @@
  * 主题即文件夹（给了 tree）：左边是文件树，主标签不藏——标签条最前面一个固定的「首页」（关不掉、拖不动），
  * 停在首页时标签条也照常显示，头部那行「‹ 主题」不再出（回主题列表走全局侧栏），只剩专注态用它。
  * 标签条换原型的白底圆角小块样式（TabStrip 的 pills）。
+ * 文件树可以整块收起（不留窄栏）：树顶那一行右端的面板按钮、树右边那条缝（悬停出细线）、⌘\ 都能开合；
+ * 收起后展开按钮停在标签条最左边，与原来同一行。开合全 app 共用一份、记在本机。样子与全局侧栏的收起一致（见 AppSidebar）。
  *
  * 专注态（整屏阅读）：原文标签文档头的 ⤢ 让这一个标签独占工作区——标签条藏起、另一栏藏起（不卸载、不关，
  * 退出后原样回来）、头部面包屑接「/ 书名 ⤢ Esc 退出」。
@@ -50,7 +52,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ChevronLeft, Map as MapIcon } from 'lucide-react';
+import { ChevronLeft, Map as MapIcon, PanelLeftOpen } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
@@ -99,6 +101,15 @@ const OUTLINE_OPEN_KEY = 'wiki.topicOutlineOpen';
 const TAB_MARK: Record<WikiPageType, TabMark> = {
   output: 'summary', question: 'summary', concept: 'concept', entity: 'entity', excerpt: 'excerpt',
 };
+/** 主题文件树的开合：所有主题共用一份，记在本机 */
+const TREE_OPEN_KEY = 'wiki.topicTreeShown';
+function readTreeOpen(): boolean {
+  try { return localStorage.getItem(TREE_OPEN_KEY) !== 'false'; } catch { return true; }
+}
+function writeTreeOpen(open: boolean) {
+  try { localStorage.setItem(TREE_OPEN_KEY, String(open)); } catch { /* 存不下就只在这次会话里生效 */ }
+}
+
 function readOutlineOpen(): boolean {
   try { return localStorage.getItem(OUTLINE_OPEN_KEY) !== 'false'; } catch { return true; }
 }
@@ -498,6 +509,25 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     writeOutlineOpen(!outlineOpen);
     setOutlineOpen(!outlineOpen);
   };
+  const [treeOpen, setTreeOpen] = useState(readTreeOpen);
+  const toggleTree = useCallback(() => {
+    setTreeOpen(open => {
+      writeTreeOpen(!open);
+      return !open;
+    });
+  }, []);
+  // ⌘\ / Ctrl+\ 开合文件树（全局侧栏是 ⌘B）
+  useEffect(() => {
+    if (!tree) return;
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key === '\\') {
+        event.preventDefault();
+        toggleTree();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [tree, toggleTree]);
   // 研究笔记（主标签）有正文才出目录；没正文的主题主标签是概览卡
   const mainOutline = page.noResearchNote ? null : { open: outlineOpen, onToggle: toggleOutline };
   const mapRequest = useRef(0);
@@ -630,6 +660,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     mapInline: homeVisible,
     outlineOpen,
     toggleOutline,
+    treeOpen,
+    toggleTree,
     mapGraph: map.graph,
     focus: focusPane && focusRel ? {
       title: books.find(item => item.id === bookIdOfTabRel(focusRel))?.title ?? t('shell.source'),
@@ -845,7 +877,18 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                 onClosePane={split ? () => dispatch({ type: 'closePane', pane: pane.id }) : undefined}
                 topRow={!!left}
                 pills={!!tree}
-                leading={left && !tree && paneIndex === 0 ? (
+                leading={tree && !treeOpen && paneIndex === 0 ? (
+                  <button
+                    type="button"
+                    onClick={toggleTree}
+                    aria-label={t('tabs.expandTree')}
+                    aria-expanded="false"
+                    title={t('tabs.expandTreeShortcut')}
+                    className="mr-1 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-foreground/[0.05] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <PanelLeftOpen aria-hidden="true" className="size-3.5" />
+                  </button>
+                ) : left && !tree && paneIndex === 0 ? (
                   <button
                     type="button"
                     aria-label={t('tabs.backToTopicHome')}
@@ -981,7 +1024,20 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
       // 灰底 + 主题白纸：全局侧栏铺在灰底上，主题是一整张圆角白纸，文件树在纸里的浅灰托盘上
       <div className="h-full bg-sidebar py-2 pr-2">
         <div className="flex h-full min-h-0 overflow-hidden rounded-xl bg-background shadow-card">
-          <div className="flex min-h-0 p-2">{tree(workspace)}</div>
+          {treeOpen && (
+            <div className="relative flex min-h-0 p-2">
+              {tree(workspace)}
+              {/* 树与内容之间那条缝：悬停出细线、点一下收起（键盘走树顶的按钮或 ⌘\） */}
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={toggleTree}
+                aria-hidden="true"
+                title={t('tabs.collapseTreeShortcut')}
+                className="absolute inset-y-2 right-0 z-10 w-2 cursor-w-resize after:absolute after:inset-y-0 after:left-[3px] after:w-0.5 after:rounded-full after:transition-colors hover:after:bg-border"
+              />
+            </div>
+          )}
           <div className="flex min-w-0 flex-1 flex-col">
             {head?.(workspace)}
             {row}

@@ -7,7 +7,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
-import { BookOpen, ChevronDown, ChevronRight, FileText, Folder, Images, Library, Lock, MoreHorizontal, Plus, Search } from 'lucide-react';
+import { BookOpen, ChevronDown, ChevronRight, FileText, Folder, Images, Library, Lock, MoreHorizontal, PanelLeftClose, Plus, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
@@ -81,13 +81,15 @@ export interface TopicFileTreeProps {
   onNewSummary: (dir: string) => void;
   onNewFolder: (dir: string) => Promise<string | null>;
   onImport: (dir: string) => void;
+  /** 收起整棵树（树顶那一行右端的面板按钮；展开按钮在标签条最左边） */
+  onCollapse?: () => void;
 }
 
 export function TopicFileTree({
   topicDir, title, status, nodes, activeRel, readOnly = false,
-  onGoHome, onOpen, onMove, canRename, onRename, onDelete, onAsk, onNewSummary, onNewFolder, onImport,
+  onGoHome, onOpen, onMove, canRename, onRename, onDelete, onAsk, onNewSummary, onNewFolder, onImport, onCollapse,
 }: TopicFileTreeProps) {
-  const { t } = useTranslation('topics');
+  const { t } = useTranslation(['topics', 'page']);
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState<Set<string>>(() => loadExpanded(topicDir) ?? new Set());
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -158,17 +160,32 @@ export function TopicFileTree({
   }
 
   return (
-    <aside aria-label={t('tree.label')} className="flex w-[248px] shrink-0 flex-col gap-2 rounded-xl bg-hover px-1.5 pt-2 pb-2.5">
-      <button
-        type="button"
-        onClick={onGoHome}
-        title={t('tree.backHome')}
-        className="flex h-9 items-center gap-2 rounded-lg px-2 text-left outline-hidden hover:bg-foreground/[0.05] focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <StatusRing status={status} className="size-4" />
-        <span className="min-w-0 flex-1 truncate text-base font-semibold">{title}</span>
-        <span className="shrink-0 text-meta text-muted-foreground">{STATUS_LABEL[status]}</span>
-      </button>
+    // 顶上那一行贴着托盘上沿：中线与右边标签条的标签对齐
+    <aside aria-label={t('tree.label')} className="flex w-[248px] shrink-0 flex-col gap-2 rounded-xl bg-hover px-1.5 pb-2.5">
+      <div className="flex h-8 items-center gap-0.5">
+        <button
+          type="button"
+          onClick={onGoHome}
+          title={t('tree.backHome')}
+          className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left outline-hidden hover:bg-foreground/[0.05] focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <StatusRing status={status} className="size-4" />
+          <span className="min-w-0 flex-1 truncate text-base font-semibold">{title}</span>
+          <span className="shrink-0 text-meta text-muted-foreground">{STATUS_LABEL[status]}</span>
+        </button>
+        {onCollapse && (
+          <button
+            type="button"
+            onClick={onCollapse}
+            aria-label={t('page:tabs.collapseTree')}
+            aria-expanded="true"
+            title={t('page:tabs.collapseTreeShortcut')}
+            className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-foreground/[0.05] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <PanelLeftClose aria-hidden="true" className="size-3.5" />
+          </button>
+        )}
+      </div>
 
       <div className="flex items-center gap-1.5 pr-0.5">
         <label className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md bg-background px-2 text-muted-foreground shadow-[0_0_0_1px_rgb(0_0_0/0.06)] focus-within:shadow-[0_0_0_1px_rgb(0_0_0/0.16)]">

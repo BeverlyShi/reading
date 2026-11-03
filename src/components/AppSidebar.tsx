@@ -17,21 +17,24 @@
  * 固定主题可以拖着换顺序；首页的主题卡按 TOPIC_DRAG_TYPE 拖进「置顶主题」这一节即固定。
  * 本文件的拖拽是 HTML5 拖放；发起拖动的元素不能是 <button>（WebKit 拖不起来）。
  *
- * 顶上先空出一条 34px 的拖拽带给 macOS overlay 标题栏的红绿灯：灯在 x≈12–66，
- * 所以折叠态的窄栏也得比 shadcn 默认的 3rem 宽（见 App.tsx 里覆盖的 --sidebar-width-icon）。
- * Windows 有原生标题栏，这一条只留一点点留白。
+ * 顶上一行（48px，也是拖拽带）给 macOS overlay 标题栏的红绿灯：灯在 x≈10–62、中线 y≈24，
+ * 正好压在 72px 窄栏的中轴上，所以折叠态的窄栏比 shadcn 默认的 3rem 宽（见 App.tsx 里覆盖的 --sidebar-width-icon）。
+ * 展开时这一行右端是收起按钮（与红绿灯同一条中线）；折叠时按钮挪到红绿灯正下方、当窄栏第一格。
+ * 侧栏与内容之间不画竖线，靠底色分开；那条缝上是 shadcn 的 SidebarRail，悬停出一条细线、点一下收起 / 展开。
+ * 主题工作区左边文件树的收起照同一套样子（方形面板按钮 + 边缘细线，见 WikiPageShell）。
+ * Windows 有原生标题栏，没有灯，这一行只放收起按钮。
  *
  * 折叠态只留三个一级项的图标，「待整理」与「置顶主题」都不渲染，红点降级成图标右上角的小点。降级是条件渲染不是 CSS 隐藏——
  * 两种形态同时挂在 DOM 里读屏会念两遍。
  */
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
-import { BookOpen, ChevronLeft, Globe, Hash, Inbox, LayoutGrid, Plus, Rss, Settings, X } from 'lucide-react';
+import { Globe, Hash, Inbox, LayoutGrid, PanelLeftClose, PanelLeftOpen, Plus, Rss, Settings, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { currentUiLanguage, i18nAvailable, setUiLanguage } from '@/i18n';
 import type { UiLanguage } from '@/i18n';
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarHeader,
-  SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar,
+  SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar,
 } from '@/components/ui/sidebar';
 import { cn } from '@/lib/utils';
 import { isMac } from '@/lib/platform';
@@ -53,6 +56,9 @@ export const SIDEBAR_WIDTH = '236px';
 
 /** 折叠态把一级项收成 32px 方块，靠左右内边距把它摆到窄栏正中（(72-32)/2 = 20px） */
 const ICON_INSET = 'group-data-[collapsible=icon]:px-5';
+
+/** 当前一级项：浮起的白块，与主题文件树里当前文件同一个样子 */
+const MAIN_ON = 'data-active:bg-background data-active:shadow-card data-active:hover:bg-background';
 
 /** 置顶主题 / 待整理一行：与一级项同高同字号；选中只加底色，不加粗 */
 const PIN_ROW = 'flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-ui text-sidebar-foreground outline-hidden ring-sidebar-ring hover:bg-sidebar-accent focus-visible:ring-2';
@@ -180,6 +186,7 @@ export function AppSidebar({
         <SidebarMenuButton
           tooltip={label}
           isActive={on}
+          className={MAIN_ON}
           aria-current={on ? 'page' : undefined}
           aria-controls="app-page-panel"
           onClick={onClick}
@@ -194,22 +201,36 @@ export function AppSidebar({
   );
 
   return (
-    <Sidebar collapsible="icon">
-      {/* 红绿灯的空带：不画灯，只把这一条让出来并留成拖拽区。非 macOS 没有灯也没有覆盖式标题栏 */}
-      {isMac
-        ? <div data-tauri-drag-region="deep" className="h-[34px] shrink-0" />
-        : <div className="h-2 shrink-0" />}
-      <SidebarHeader className={ICON_INSET}>
-        <div data-tauri-drag-region="deep" className="flex h-8 items-center gap-2 overflow-hidden p-0.5">
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-foreground text-background">
-            <BookOpen aria-hidden="true" className="size-3.5" />
-          </span>
-          <span className={cn(
-            'min-w-0 flex-1 truncate text-ui font-semibold transition-opacity duration-150',
-            collapsed && 'opacity-0',
-          )}>{t('common:app.name')}</span>
-        </div>
-      </SidebarHeader>
+    // 不画侧栏右边那条竖线：灰底侧栏贴着内容区，靠底色分开
+    <Sidebar collapsible="icon" className="group-data-[side=left]:border-r-0">
+      {/* 红绿灯那一行（不画灯，只让出来并留成拖拽区）：展开时右端是收起按钮，与灯同一条中线 */}
+      <div data-tauri-drag-region="deep" className={cn('flex h-12 shrink-0 items-center justify-end px-2.5', !isMac && 'h-10')}>
+        {!collapsed && (
+          <button
+            type="button"
+            onClick={toggleSidebar}
+            aria-label={t('collapseSidebar')}
+            aria-expanded="true"
+            title={t('collapseSidebarShortcut')}
+            className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-foreground/[0.05] hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+          >
+            <PanelLeftClose aria-hidden="true" className="size-3.5" />
+          </button>
+        )}
+      </div>
+      {/* 折叠时展开按钮在红绿灯正下方，当窄栏第一格（mac 上灯占满了窄栏那一行，放不下并排） */}
+      {collapsed && (
+        <SidebarHeader className={cn('pb-0', ICON_INSET)}>
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton tooltip={t('expandSidebarShortcut')} aria-label={t('expandSidebar')} aria-expanded="false" onClick={toggleSidebar}>
+                <PanelLeftOpen className="size-3.5" />
+                <span className="flex-1 truncate">{t('expandSidebar')}</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarHeader>
+      )}
 
       <SidebarContent>
         <SidebarGroup className={cn('px-2.5 py-2', ICON_INSET)}>
@@ -334,16 +355,12 @@ export function AppSidebar({
         </SidebarMenu>
       </SidebarFooter>
 
-      {/* 折叠钮骑在侧栏与内容区的分隔线上：宽度一变它跟着走，不必自己算位置 */}
-      <button
-        type="button"
-        onClick={toggleSidebar}
-        aria-label={collapsed ? t('expandSidebar') : t('collapseSidebar')}
+      {/* 侧栏与内容之间那条缝：悬停出细线、点一下收起 / 展开（键盘走上面的按钮或 ⌘B） */}
+      {/* 只给鼠标：tabIndex -1、不进读屏树，免得和上面的按钮重名念两遍 */}
+      <SidebarRail
+        aria-hidden="true"
         title={collapsed ? t('expandSidebarShortcut') : t('collapseSidebarShortcut')}
-        className="absolute top-[42px] right-0 z-20 flex size-[22px] translate-x-1/2 items-center justify-center rounded-full border border-sidebar-border bg-background text-muted-foreground shadow-xs transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-      >
-        <ChevronLeft className={cn('size-3 transition-transform', collapsed && 'rotate-180')} />
-      </button>
+      />
     </Sidebar>
   );
 }

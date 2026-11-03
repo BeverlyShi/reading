@@ -30,6 +30,9 @@ export interface TopicWorkspace {
   /** 总结与研究笔记右边的目录展开着（收起是一列小横线）；全工作区共用、记在本机 */
   outlineOpen: boolean;
   toggleOutline: () => void;
+  /** 左边的主题文件树展开着（主题即文件夹才有树）；全 app 共用、记在本机 */
+  treeOpen: boolean;
+  toggleTree: () => void;
   /** 地图抽屉画的那张全库关系图；抽屉下方的列表拿它算，与地图同源同步 */
   mapGraph: RelationMap;
   /** 专注态（整屏阅读）：头部面包屑接「/ 书名 ⤢ Esc 退出」；不在专注态为 null */
