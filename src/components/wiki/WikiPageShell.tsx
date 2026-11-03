@@ -25,6 +25,10 @@
  * 头部与抽屉拿到一份 TopicWorkspace（开关标签、地图开关、目录开关），新建总结这类动作由调用方做完再回调。
  * 进主题不自动开任何标签：没有恢复出来的标签就停在主题首页（2026-10-12 用户要求，原先会自动开最近一篇总结）。
  *
+ * 主题即文件夹（给了 tree）：左边是文件树，主标签不藏——标签条最前面一个固定的「首页」（关不掉、拖不动），
+ * 停在首页时标签条也照常显示，头部那行「‹ 主题」不再出（回主题列表走全局侧栏），只剩专注态用它。
+ * 标签条换原型的白底圆角小块样式（TabStrip 的 pills）。
+ *
  * 专注态（整屏阅读）：原文标签文档头的 ⤢ 让这一个标签独占工作区——标签条藏起、另一栏藏起（不卸载、不关，
  * 退出后原样回来）、头部面包屑接「/ 书名 ⤢ Esc 退出」。
  * 阅读器不重挂，只是外壳换了：⤢ 再点、面包屑的 ⤢、Esc（阅读器的 Esc 链用完自己的东西之后）都退出。
@@ -358,7 +362,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     for (const { from, to } of lastRelMoves.moves) dispatch({ type: 'renameRel', from, to });
   }, [lastRelMoves, tabsOn, dispatch]);
   // 主题工作区（给了 left）不画主标签：标签条只放用户开的文档与原文，概览卡在没开标签时自己占着内容区
-  const hideMain = !!left;
+  // 有文件树时主标签就是固定的「首页」标签，画出来
+  const hideMain = !!left && !tree;
   const { enabled: tabsEnabled, restored: tabsRestored, openPeek: openTab } = tabs;
   // 别处要「进这个主题并开那一篇」（速递里的「说法不同」）：标签恢复完再开，免得被恢复盖掉
   const tabRequest = useTopicTabRequestStore(s => s.request);
@@ -719,7 +724,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   /** 工作区标签的名字：只显示名字——主题名（主标签）/ 书名（原文标签）/ 页面标题，不带类型前缀 */
   const labelOf = (tab: PageTab): TabLabel | null => {
     // 主标签与页头大标题同源，主题改名后跟着变；标签窄会截断，悬停看全名
-    if (tab.main) return { title, tooltip: title };
+    if (tab.main) return tree ? { title: t('tabs.home'), tooltip: t('tabs.home'), mark: 'home' } : { title, tooltip: title };
     if (isMaterialsTabRel(tab.rel)) {
       const materialsTitle = tMaterials('topicTable.tabTitle');
       return { title: materialsTitle, tooltip: materialsTitle, mark: 'list' };
@@ -820,7 +825,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                 <CiteSelectingChrome title={citeSession.targetTitle} onFinish={finishCite} />
               )}
               {/* 主题里停在首页时标签条整条不出（标签都还记着）；分屏时两栏都留着，标签还能拖回来 */}
-              {!focusing && !(left && !split && pane.tabs.find(tab => tab.id === pane.activeId)?.main) && <TabStrip
+              {/* 有文件树时首页本身就是一个标签，标签条一直在 */}
+              {!focusing && !(left && !tree && !split && pane.tabs.find(tab => tab.id === pane.activeId)?.main) && <TabStrip
                 pane={pane}
                 index={index}
                 mainTitle={title}
@@ -838,6 +844,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                 onDragStart={(event: React.PointerEvent, tab: PageTab, paneId: PaneId) => startDrag(event, tab.id, paneId, tab.pinned)}
                 onClosePane={split ? () => dispatch({ type: 'closePane', pane: pane.id }) : undefined}
                 topRow={!!left}
+                pills={!!tree}
                 leading={left && !tree && paneIndex === 0 ? (
                   <button
                     type="button"

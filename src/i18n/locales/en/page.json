@@ -61,6 +61,7 @@
   "readFailed": "Couldn't read the page",
   "relatedConcepts": "Related concepts",
   "tabs": {
+    "home": "Home",
     "backToTopicHome": "Back to topic home",
     "map": "Map",
     "label": "Page tabs",

@@ -990,8 +990,9 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
             head={isTopic ? workspace => {
               workspaceRef.current = workspace;
               return (
-                // 开着标签时这一行不出：标签条顶上来当最上面一行（‹ 回首页、地图都在它上面）
-                workspace.mapInline || workspace.focus ? (
+                // 开着标签时这一行不出：标签条顶上来当最上面一行（‹ 回首页、地图都在它上面）。
+                // 有文件树时首页也是一个标签，这一行只在专注态出；回主题列表走全局侧栏
+                (workspace.mapInline && !topicDir) || workspace.focus ? (
                   <TopicWorkspaceHeader
                     focus={workspace.focus}
                     onOpenTopicsRoot={() => afterFlush(() => onOpenTopicsRoot?.(), t('topic.saveFailedBeforeTopics'))}
