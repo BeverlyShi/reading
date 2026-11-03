@@ -1,9 +1,12 @@
 import type { GraphPositions, RelationMap, RelationMapNodeType } from './relationMapTypes';
 
-/** 槽位角度（度）：0 = 正右，顺时针为正，围绕原文图形中心排开 */
-const SLOT_ANGLES = [-60, -20, 20, -100, -140, 60, -180, 100];
-const INNER_RADIUS = 20;
-const OUTER_RADIUS = 34;
+/**
+ * 卫星排在原文胶囊正下方一行（原文画成 22 高的白色胶囊后，绕着图形一圈的槽位会被胶囊盖住）：
+ * 第一行离中心 18（胶囊下沿 11 + 留 4 + 小点半径），点距 9、一行最多 8 个居中排开，再多往下一行。
+ */
+const ROW_OFFSET = 18;
+const DOT_GAP = 9;
+const PER_ROW = 8;
 
 /**
  * 摘录只出自一篇原文：它不是自由节点，贴在原文旁边画成小卫星。
@@ -23,9 +26,8 @@ export function satelliteBookOf(graph: RelationMap): Map<string, string> {
 }
 
 /**
- * 卫星的派生坐标（只含卫星）。同一篇原文的卫星按标题排序占槽位：
- * 前 8 个半径 20，从第 9 个起半径 34、角度同序循环；原文没有坐标时卫星也没有。
- * 坐标与节点一样以图形中心下方 8px 为准，所以卫星坐标 = 原文坐标 + 槽位偏移。
+ * 卫星的派生坐标（只含卫星）。同一篇原文的卫星按标题排序，在原文胶囊下方从左到右排成行（每行最多 8 个、居中）；
+ * 原文没有坐标时卫星也没有。坐标与节点一样以图形中心下方 8px 为准，所以卫星坐标 = 原文坐标 + 偏移。
  */
 export function satellitePositions(graph: RelationMap, positions: GraphPositions): GraphPositions {
   const books = satelliteBookOf(graph);
@@ -41,9 +43,10 @@ export function satellitePositions(graph: RelationMap, positions: GraphPositions
     const origin = positions[book];
     list.sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
     list.forEach((node, i) => {
-      const angle = SLOT_ANGLES[i % SLOT_ANGLES.length] * Math.PI / 180;
-      const radius = i < SLOT_ANGLES.length ? INNER_RADIUS : OUTER_RADIUS;
-      result[node.id] = { x: origin.x + Math.cos(angle) * radius, y: origin.y + Math.sin(angle) * radius };
+      const row = Math.floor(i / PER_ROW);
+      const inRow = Math.min(PER_ROW, list.length - row * PER_ROW);
+      const col = i % PER_ROW;
+      result[node.id] = { x: origin.x + (col - (inRow - 1) / 2) * DOT_GAP, y: origin.y + ROW_OFFSET + row * DOT_GAP };
     });
   }
   return result;

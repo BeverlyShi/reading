@@ -127,7 +127,7 @@ export function TopicHome({ title, empty, graph, onExpand, children }: {
   return (
     <div data-topic-home="" className="mt-6">
       {empty ? (
-        <div data-topic-home-empty="" className="relative h-[200px] overflow-hidden rounded-lg border border-border bg-sidebar">
+        <div data-topic-home-empty="" className="relative h-[200px] overflow-hidden rounded-xl bg-sidebar">
           <div className="absolute inset-x-8 inset-y-7 flex items-center justify-center rounded-full bg-muted">
             <span className="text-xs text-muted-foreground">{t('drawer.emptyTopic')}</span>
           </div>
