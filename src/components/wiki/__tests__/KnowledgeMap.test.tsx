@@ -1134,7 +1134,7 @@ describe('引用主题的线', () => {
     expect(document.querySelector('[data-topic-link]')).toBeNull();
   });
 
-  it('聚焦或悬停引用方：被引用的区域描边，线加深；悬停区域里的其他节点不描', () => {
+  it('聚焦或悬停引用方：被引用的区域加深底色（照原型不描边），线加深；悬停区域里的其他节点不描', () => {
     addTopic();
     layout.positions[entity] = { x: -500, y: 80 };
     graph.edges.push(linkEdge('e-q', entity, topic));
@@ -1146,7 +1146,7 @@ describe('引用主题的线', () => {
     expect(line()).toHaveAttribute('data-cross', 'true');
     expect(Number(line().getAttribute('opacity'))).toBeLessThan(0.2);
     fireEvent.click(document.querySelector(`[data-node="${entity}"]`)!);
-    expect(region()).toHaveStyle({ stroke: '#A3A3A3' });
+    expect((region() as SVGElement).style.stroke).toBe('transparent');
     expect(region()).toHaveAttribute('stroke-width', '1');
     expect(region()).toHaveAttribute('data-linked', 'true');
     expect(region()).not.toHaveAttribute('data-focused');
@@ -1155,7 +1155,7 @@ describe('引用主题的线', () => {
     fireEvent.pointerEnter(document.querySelector(`[data-node="${source}"]`)!);
     expect((region() as SVGElement).style.stroke).toBe('transparent');
     fireEvent.pointerLeave(document.querySelector(`[data-node="${source}"]`)!);
-    expect(region()).toHaveStyle({ stroke: '#A3A3A3' });
+    expect(region()).toHaveAttribute('data-linked', 'true');
   });
 
   it('强调范围外的一端让线一起淡成背景', () => {

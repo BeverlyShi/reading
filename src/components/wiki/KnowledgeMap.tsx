@@ -870,7 +870,9 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
       return [{ key, from: nearestPointOnRect(cb, ra), to: nearestPointOnRect(ca, rb) }];
     });
   })();
-  const regionStroke = (id: string, outlined: boolean) => outlined ? INK[400] : hoverTopic === id ? INK[300] : 'transparent';
+  // 主题区域照原型不描边：选中 / 被引用 / 悬停只把灰块加深一点；design-token-exception: 自绘图形的灰阶
+  const regionFill = (id: string, outlined: boolean) => outlined ? 'rgb(0 0 0 / 0.055)' : hoverTopic === id ? 'rgb(0 0 0 / 0.04)' : REGION_FILL;
+  const regionStroke = () => 'transparent';
   const focusedTopicNode = selectedTopic ? nodes.get(selectedTopic) : undefined;
   /** 选中主题时的面包屑：前一级回到整库 */
   const breadcrumbTitle = focusedTopicNode?.title ?? (zoneSelected ? t('knowledgeMap.unsorted') : null);
@@ -1004,7 +1006,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
                       const outlined = isFocused || linked || (drawer && listHover === node.id);
                       const background = inBackground(node.id);
                       // design-token-exception: 主题区域是自绘图形的灰阶底与描边
-                      return <rect key={node.id} data-topic-region={node.id} data-focused={isFocused || undefined} data-linked={linked || undefined} x={rect.x} y={rect.y} width={rect.width} height={rect.height} rx={rect.rx} style={{ fill: REGION_FILL, stroke: regionStroke(node.id, outlined) }} strokeWidth={1} opacity={background ? BACKGROUND_OPACITY : undefined} data-background={background || undefined}
+                      return <rect key={node.id} data-topic-region={node.id} data-focused={isFocused || undefined} data-linked={linked || undefined} x={rect.x} y={rect.y} width={rect.width} height={rect.height} rx={rect.rx} style={{ fill: regionFill(node.id, outlined), stroke: regionStroke() }} strokeWidth={1} opacity={background ? BACKGROUND_OPACITY : undefined} data-background={background || undefined}
                         onPointerDown={compact ? undefined : e => pointerDown(e, undefined, node.id)}
                         className={compact ? undefined : 'cursor-grab'}
                         onPointerEnter={() => setHoverTopic(node.id)} onPointerLeave={() => setHoverTopic(null)}

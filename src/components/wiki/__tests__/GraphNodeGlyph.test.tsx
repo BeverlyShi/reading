@@ -22,16 +22,17 @@ describe('GraphNodeGlyph', () => {
     expect(container.querySelector('title')?.textContent).toContain('足够长的中文标题');
   });
 
-  it('正开着的那一页是黑色胶囊、白字、大一号；选中描最深的边，已开着的浅灰边，未引用画虚线空心', () => {
+  it('正开着的那一页、大图里选中的那一个是黑色胶囊、白字、大一号；已开着不加边框，未引用画虚线空心', () => {
     const { container, rerender } = render(<svg><GraphNodeGlyph node={node} x={0} y={0} current /></svg>);
     expect(pillOf(container)?.getAttribute('fill')).toBe('#1a1a1a');
     expect(pillOf(container)?.getAttribute('height')).toBe('26');
     expect(container.querySelector('text')?.getAttribute('fill')).toBe('#ffffff');
     expect(container.querySelector('text')?.getAttribute('font-size')).toBe('12');
     rerender(<svg><GraphNodeGlyph node={node} x={0} y={0} focused /></svg>);
-    expect(pillOf(container)?.getAttribute('stroke')).toBe(INK[900]);
-    rerender(<svg><GraphNodeGlyph node={node} x={0} y={0} previewed /></svg>);
-    expect(pillOf(container)?.getAttribute('stroke')).toBe(INK[400]);
+    expect(pillOf(container)?.getAttribute('fill')).toBe('#1a1a1a');
+    rerender(<svg><GraphNodeGlyph node={node} x={0} y={0} previewed lit /></svg>);
+    expect(pillOf(container)?.getAttribute('fill')).toBe('var(--background)');
+    expect(pillOf(container)?.getAttribute('stroke')).toBe('rgb(0 0 0 / 0.07)');
     rerender(<svg><GraphNodeGlyph node={node} x={0} y={0} cited={false} /></svg>);
     expect(pillOf(container)?.getAttribute('fill')).toBe('transparent');
     expect(pillOf(container)?.getAttribute('stroke-dasharray')).toBe('3 2');

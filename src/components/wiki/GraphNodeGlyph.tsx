@@ -166,7 +166,7 @@ export const GraphNodeGlyph = memo(function GraphNodeGlyph({ node, x, y, current
   node: RelationMapNode;
   x: number;
   y: number;
-  /** 正开着的那一页（地图抽屉的中心）：黑色胶囊、白字，比别的大一号 */
+  /** 正开着的那一页（地图抽屉的中心）：黑色胶囊、白字，比别的大一号（大图里选中的那一个同样） */
   current?: boolean;
   focused?: boolean;
   previewed?: boolean;
@@ -191,8 +191,10 @@ export const GraphNodeGlyph = memo(function GraphNodeGlyph({ node, x, y, current
   const label = mapCategoryOf(node.type).label;
   const tier = nodeTier(node.type);
   const interactive = !!(onClick || onDoubleClick);
-  const pill = !satellite && (labelVisible || current);
-  const size = current ? PILL_CURRENT : PILL;
+  // 照原型只有一种强调：正开着的那一页、或在大图里选中的那一个画成黑色胶囊；其余一律白底发丝边
+  const dark = !!(current || focused);
+  const pill = !satellite && (labelVisible || dark);
+  const size = dark ? PILL_CURRENT : PILL;
   const text = pill ? fitPillLabel(node.title, size) : '';
   const width = pill ? pillWidth(text, size) : 0;
   const hit = satellite
@@ -200,8 +202,8 @@ export const GraphNodeGlyph = memo(function GraphNodeGlyph({ node, x, y, current
     : pill
       ? { x: -width / 2, y: -8 - size.height / 2, width, height: size.height }
       : { x: -GRAPH_MINOR_NODE_SIZE / 2, y: -8 - GRAPH_MINOR_NODE_SIZE / 2, width: GRAPH_MINOR_NODE_SIZE, height: GRAPH_MINOR_NODE_SIZE };
-  // 胶囊的边：选中最深、被点亮的邻居次之、已开着的标签浅灰；未引用（只在产出地图里）画虚线空心
-  const ring = focused ? INK[900] : lit ? INK[500] : previewed ? INK[400] : cited === false ? INK[400] : PILL_RING;
+  // 胶囊只有发丝边；未引用（只在产出地图里）画虚线空心。已开着 / 被点亮不再加深边框（原型没有这些外框）
+  const ring = cited === false ? INK[400] : PILL_RING;
   const scale = labelScale && labelScale !== 1 ? labelScale : undefined;
 
   return (
@@ -246,13 +248,14 @@ export const GraphNodeGlyph = memo(function GraphNodeGlyph({ node, x, y, current
               width={width}
               height={size.height}
               rx={size.height / 2}
-              fill={current ? INK_CURRENT : cited === false ? 'transparent' : 'var(--background)'}
-              stroke={current ? 'none' : ring}
+              fill={dark ? INK_CURRENT : cited === false ? 'transparent' : 'var(--background)'}
+              stroke={dark ? 'none' : ring}
               /* design-token-exception: 自绘 SVG 图形的颜色与描边 */
-              strokeWidth={focused ? 1.25 : 1}
+              strokeWidth={1}
+              vectorEffect="non-scaling-stroke"
               strokeDasharray={cited === false && !focused ? '3 2' : undefined}
               /* design-token-exception: 自绘 SVG 图形的颜色与描边 */
-              style={{ filter: current ? 'drop-shadow(0 4px 12px rgb(0 0 0 / 0.18))' : 'drop-shadow(0 1px 2px rgb(0 0 0 / 0.06))' }}
+              style={{ filter: dark ? 'drop-shadow(0 4px 12px rgb(0 0 0 / 0.18))' : 'drop-shadow(0 1px 2px rgb(0 0 0 / 0.06))' }}
             />
             <g transform={`translate(${-width / 2 + size.padLeft + 3} 0)`}>
               <NodeMark type={node.type} bookFormat={node.bookFormat} available={node.available} glyph />
@@ -263,7 +266,7 @@ export const GraphNodeGlyph = memo(function GraphNodeGlyph({ node, x, y, current
               dominantBaseline="central"
               fontSize={size.font}
               /* design-token-exception: 自绘 SVG 图形的颜色与描边 */
-              fill={current ? '#ffffff' : INK[900]}
+              fill={dark ? '#ffffff' : INK[900]}
             >
               {text}
             </text>
@@ -273,7 +276,7 @@ export const GraphNodeGlyph = memo(function GraphNodeGlyph({ node, x, y, current
         ) : (
           <>
             {/* 名字收起时（远一点的概念 / 实体）：一颗白色小圆点里放类型标记 ；design-token-exception: 自绘 SVG 图形的颜色与描边 */}
-            <circle r={6} fill="var(--background)" stroke={ring} strokeWidth={focused ? 1.25 : 1} style={{ filter: 'drop-shadow(0 1px 2px rgb(0 0 0 / 0.06))' }} />
+            <circle r={6} fill={dark ? INK_CURRENT : 'var(--background)'} stroke={dark ? 'none' : ring} strokeWidth={1} vectorEffect="non-scaling-stroke" style={{ filter: 'drop-shadow(0 1px 2px rgb(0 0 0 / 0.06))' }} />
             <NodeMark type={node.type} bookFormat={node.bookFormat} available={node.available} glyph />
           </>
         )}
