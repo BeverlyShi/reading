@@ -20,13 +20,13 @@ import { Button } from '@/components/ui/button';
 import { BookInfoBar } from '@/components/materials/BookInfoBar';
 import { FormatIcon, truncateTitle } from '@/components/topics/topicVisuals';
 
-/** .doc-wrap：滚动容器 */
-export const DOC_WRAP = 'h-full min-h-0 overflow-y-auto bg-background px-7 pt-6 pb-[110px]';
+/** .doc-wrap：滚动容器。标签条到页面标题的留白 = 这里的顶 12 + DOC_CARD 的顶 14 = 26（2026-11-04 从 52 减半） */
+export const DOC_WRAP = 'h-full min-h-0 overflow-y-auto bg-background px-7 pt-3 pb-[110px]';
 /** .doc */
 /** 正文列不封顶：跟着可用宽度走，两侧只留 DOC_WRAP / DOC_CARD 的内边距（2026-10-19 拍板） */
 export const DOC = 'mx-auto w-full';
 /** .doc-card：只留版心内边距，不带外框 */
-export const DOC_CARD = 'min-w-0 px-9 pt-7 pb-10';
+export const DOC_CARD = 'min-w-0 px-9 pt-3.5 pb-10';
 /**
  * 卡片左边并排一列目录：目录贴着内容区左边（-ml-4 让它和第一个标签的左边对齐），展开 148 宽、收起成小横线 28 宽；
  * 卡片占满剩下的宽度（版心不封顶）。展开时目录到正文只留 30（不加栏间距，卡片左内边距从 36 收到 30，见 OUTLINE_OPEN_CARD）。
@@ -38,7 +38,7 @@ export const outlineGrid = (open: boolean) => cn(
 /** 目录展开时卡片的左内边距：和目录之间留 30 */
 export const OUTLINE_OPEN_CARD = 'pl-7.5';
 /** 目录那一列：吸顶、和卡片标题同一高度起、左边与标签条第一个标签对齐 */
-export const OUTLINE_ASIDE = 'sticky top-0 z-20 -ml-4 min-w-0 pt-7';
+export const OUTLINE_ASIDE = 'sticky top-0 z-20 -ml-4 min-w-0 pt-3.5';
 /** 窗口窄到放不下并排目录时（滚动容器宽度低于它），目录只留一列小横线、点开浮在正文上 */
 export const OUTLINE_FLOAT_BELOW = 720;
 /** 放批注的版心：版心已不封顶，留着这个名字给批注态的调用方，不再额外放宽 */
