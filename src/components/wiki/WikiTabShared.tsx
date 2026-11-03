@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
-import { FolderPlus } from 'lucide-react';
+import { FolderPlus } from '@/components/ui/icons';
 import { useWikiStore } from '@/stores/wikiStore';
 import type { WikiEntry } from '@/services/wiki/wikiService';
 

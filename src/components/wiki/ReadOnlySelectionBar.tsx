@@ -8,7 +8,7 @@
 
 import { useEffect, useState } from 'react';
 import type { Editor } from '@tiptap/react';
-import { Copy, TextQuote } from 'lucide-react';
+import { Copy, TextQuote } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { AiCompanionIcon } from '@/components/agent/AiCompanionIcon';
 import { KEEP_AGENT_OPEN } from '@/services/aiCompanion';

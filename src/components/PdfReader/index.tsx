@@ -2,7 +2,7 @@ import 'pdfjs-dist/web/pdf_viewer.css';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import { AlertTriangle } from 'lucide-react';
+import { TriangleAlert } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { PdfPage } from './PdfPage';
 import { findPdfPage } from './findPdfPage';
@@ -195,7 +195,7 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
       <div ref={scrollRef} className="h-full overflow-y-auto bg-muted px-4 py-2">
         {isScanned && (
           <div className="mb-2 flex items-center gap-2 rounded-md bg-warning/10 border border-warning/30 px-3 py-2 text-meta text-warning">
-            <AlertTriangle className="size-3 shrink-0" />
+            <TriangleAlert className="size-3 shrink-0" />
             {t('pdf.scanned')}
           </div>
         )}

@@ -10,7 +10,7 @@
  */
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { Waypoints } from 'lucide-react';
+import { Waypoints } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { relatedConceptPages, type WikiNameIndex } from '@/services/wiki/pageView';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';

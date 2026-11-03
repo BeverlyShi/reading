@@ -13,7 +13,7 @@
  * 不能在 keyframe 中硬编码 translateY(-100%)，否则 showBelow=true 时位置错误。
  */
 
-import { Copy, Languages, Quote, Loader2, TextQuote } from 'lucide-react';
+import { Copy, Languages, LoaderCircle, Quote, TextQuote } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { ABOVE_GAP, BELOW_GAP, TOP_MARGIN } from '@/lib/bubblePosition';
 import { AiCompanionIcon } from '@/components/agent/AiCompanionIcon';
@@ -205,7 +205,7 @@ export function SelectionActionBar({
           title={t('actionBar.translate')}
         >
           {isTranslating ? (
-            <Loader2 size={14} style={{ animation: 'spin 1s linear infinite' }} />
+            <LoaderCircle size={14} style={{ animation: 'spin 1s linear infinite' }} />
           ) : (
             <Languages size={14} />
           )}

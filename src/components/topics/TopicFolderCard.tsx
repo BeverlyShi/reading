@@ -12,7 +12,7 @@
  */
 
 import { useState } from 'react';
-import { MoreHorizontal, Pin } from 'lucide-react';
+import { Ellipsis, Pin } from '@/components/ui/icons';
 import { TOPIC_DRAG_TYPE } from '@/lib/dragTypes';
 import { cn } from '@/lib/utils';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
@@ -107,7 +107,7 @@ export function TopicFolderCard({
           data-select-ignore=""
           className="topic-card__menu absolute top-[18px] right-1.5 z-[2] flex size-7 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <MoreHorizontal className="size-3" />
+          <Ellipsis className="size-3" />
         </DropdownMenuTrigger>
         <TopicMenuContent
           pinned={pinned}

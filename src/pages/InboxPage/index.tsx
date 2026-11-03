@@ -27,7 +27,7 @@
  */
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CheckCheck, Plus, RefreshCw, SlidersHorizontal } from 'lucide-react';
+import { CheckCheck, Plus, RefreshCw, SlidersHorizontal } from '@/components/ui/icons';
 import { Breadcrumb } from '@/components/Breadcrumb';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';

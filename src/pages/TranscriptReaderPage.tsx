@@ -11,7 +11,7 @@
 import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ClipboardEvent, ReactNode, Ref, SyntheticEvent } from 'react';
 import { convertFileSrc, invoke } from '@/platform';
-import { AlertTriangle, ArrowDown, Calendar, Clock, File, Link2 } from 'lucide-react';
+import { ArrowDown, CalendarDays, Clock, File, Link2, TriangleAlert } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
 import { cn } from '@/lib/utils';
@@ -569,7 +569,7 @@ export function TranscriptReaderPage({
     <div className="h-12" />
   ) : mediaError || !mediaUrl ? (
     <div className="flex items-center gap-2 rounded-md bg-warning/10 px-3 py-2.5 text-xs text-warning">
-      <AlertTriangle className="size-3 shrink-0" />
+      <TriangleAlert className="size-3 shrink-0" />
       {t('transcript.mediaMissing')}
     </div>
   ) : undefined;
@@ -592,7 +592,7 @@ export function TranscriptReaderPage({
             <div data-transcript-meta="" className="mt-1.5 flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-xs text-muted-foreground">
               <span>{isVideo ? t('transcript.kindVideo') : t('transcript.kindAudio')}</span>
               {totalMs > 0 && <MetaItem icon={<Clock className="size-3" />}>{formatClock(totalMs)}</MetaItem>}
-              {recorded && <MetaItem icon={<Calendar className="size-3" />}>{t('transcript.recordedAt', { date: recorded })}</MetaItem>}
+              {recorded && <MetaItem icon={<CalendarDays className="size-3" />}>{t('transcript.recordedAt', { date: recorded })}</MetaItem>}
               {source && <MetaItem icon={book?.sourceUrl ? <Link2 className="size-3" /> : <File className="size-3" />}>{source}</MetaItem>}
               {ready && (
                 <span data-ai-transcribed="" className="inline-flex h-5 items-center rounded-full bg-link/10 px-[7px] text-meta text-link">
@@ -667,7 +667,7 @@ export function TranscriptReaderPage({
               transcribeError ? (
                 <div className="mx-auto flex max-w-[360px] flex-col items-center gap-3 py-12 text-center">
                   <div className="flex items-center gap-1.5 text-xs text-foreground">
-                    <AlertTriangle className="size-3 shrink-0 text-destructive" />
+                    <TriangleAlert className="size-3 shrink-0 text-destructive" />
                     {t('transcript.failed')}
                   </div>
                   <p className="text-meta leading-prose break-all text-muted-foreground">{transcribeError}</p>
@@ -683,7 +683,7 @@ export function TranscriptReaderPage({
               <>
                 {transcribeError && (
                   <div className="mb-3 flex items-center gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-meta text-muted-foreground">
-                    <AlertTriangle className="size-3 shrink-0 text-destructive" />
+                    <TriangleAlert className="size-3 shrink-0 text-destructive" />
                     <span className="min-w-0 flex-1 truncate" title={transcribeError}>{t('transcript.failed')} · {transcribeError}</span>
                     <Button variant="ghost" size="sm" onClick={() => void retryTranscription(bookId)}>{t('transcript.retry')}</Button>
                   </div>

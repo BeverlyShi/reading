@@ -10,7 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { NodeViewWrapper, type NodeViewProps } from '@tiptap/react';
 import { NodeSelection, Plugin, PluginKey, type EditorState } from '@tiptap/pm/state';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
-import { GripVertical } from 'lucide-react';
+import { GripVertical } from '@/components/ui/icons';
 import { IMAGE_SIZE_PERCENT, isImageSize, nearestImageSize } from '@/services/wiki/imageSize';
 import { cn } from '@/lib/utils';
 import { WikiInlineImage } from './WikiInlineImage';

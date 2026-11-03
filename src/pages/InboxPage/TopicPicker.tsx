@@ -21,7 +21,7 @@
 import { useMemo, useRef, useState, type ReactElement, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Popover as PopoverPrimitive } from '@base-ui/react/popover';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Trash2 } from '@/components/ui/icons';
 import { Command, CommandItem, CommandList } from '@/components/ui/command';
 import { cn } from '@/lib/utils';
 import { unfiledFolderName } from '@/services/feed/feedTable';

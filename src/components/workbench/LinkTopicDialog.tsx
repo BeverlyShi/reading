@@ -7,7 +7,7 @@
  */
 
 import { useMemo, useState } from 'react';
-import { Search } from 'lucide-react';
+import { Search } from '@/components/ui/icons';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { cn } from '@/lib/utils';

@@ -6,7 +6,7 @@
  * 页面有任何选中（shown）、自身已勾选、键盘聚焦时常驻。点击不往外冒泡；Shift 按下时阻止默认，免得拖出文字选区。
  */
 import type { MouseEvent as ReactMouseEvent } from 'react';
-import { Check, Minus } from 'lucide-react';
+import { Check, Minus } from '@/components/ui/icons';
 import { cn } from '@/lib/utils';
 
 export function TopicCheckbox({ checked, label, onToggle, shown, revealClassName, shape = 'square', className }: {

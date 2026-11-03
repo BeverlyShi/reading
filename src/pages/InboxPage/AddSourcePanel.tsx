@@ -14,7 +14,7 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Check, ChevronDown, Download, FileUp, Loader2, Plus, Rss, Search, SearchX, X } from 'lucide-react';
+import { Check, ChevronDown, Download, FileUp, LoaderCircle, Plus, Rss, Search, SearchX, X } from '@/components/ui/icons';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -90,7 +90,7 @@ function SubscribeButton({ title, folders, busy = false, onPick, onCreate }: {
   const [open, setOpen] = useState(false);
   const trigger: ReactElement = (
     <Button variant="outline" size="sm" disabled={busy} aria-label={t('discover.subscribeAria', { title })} className="shrink-0">
-      {busy ? <Loader2 className="size-3 animate-spin" /> : <Plus className="size-3" />}{t('discover.subscribe')}
+      {busy ? <LoaderCircle className="size-3 animate-spin" /> : <Plus className="size-3" />}{t('discover.subscribe')}
     </Button>
   );
   return (
@@ -249,7 +249,7 @@ function IdentifyResult({ identify, folders, feedsByUrl, onFocusFeed, onImportUr
   if (identify.status === 'loading') {
     return (
       <div className="flex items-center gap-2 px-2 py-6 text-xs text-muted-foreground">
-        <Loader2 className="size-3 animate-spin" />{t('addPanel.identifying')}
+        <LoaderCircle className="size-3 animate-spin" />{t('addPanel.identifying')}
       </div>
     );
   }

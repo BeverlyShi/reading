@@ -11,7 +11,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { ChevronRight, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react';
+import { ChevronRight, Ellipsis, Pencil, Plus, Trash2 } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import type { Book } from '@/types/book';
 import { photoUrl } from '@/services/photoService';
@@ -176,7 +176,7 @@ function AlbumFolder({ album, fresh, disabled, renaming, onOpen, onStartRename, 
             onOpenChangeComplete={open => { if (!open && renameRequested.current) onStartRename(); }}
           >
             <DropdownMenuTrigger aria-label={t('folders.menu')} title={t('folders.menu')} disabled={disabled} className={MENU_TRIGGER}>
-              <MoreHorizontal className="size-3" />
+              <Ellipsis className="size-3" />
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="end"

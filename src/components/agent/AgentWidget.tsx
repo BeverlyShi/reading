@@ -7,7 +7,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowDown, ArrowUp, ChevronDown, CircleAlert, Paperclip, Pin, Plus, Upload, ChevronLeft, Clock, PencilLine, Search, SquarePen, TextQuote, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, Clock, Paperclip, Pencil, Pin, Plus, Search, Square, SquarePen, TextQuote, Trash2, TriangleAlert, Upload, X } from '@/components/ui/icons';
 import { AGENT_MODEL_IDS, AGENT_QUOTE_MAX, attachmentKind, modelCanRead, type AgentAttachmentKind, type AgentModelId, type PageChange } from '@reading/core/agent';
 import {
   DropdownMenu,
@@ -182,7 +182,7 @@ function DraftRow() {
               <div className="ag-att-m">
                 {d.preview && <img src={d.preview} alt={d.name} />}
                 {state === 'uploading' && <span className="ag-att-spin" aria-label={t('attach.uploading')} />}
-                {bad && <CircleAlert size={14} className="ag-att-err" aria-hidden />}
+                {bad && <TriangleAlert size={14} className="ag-att-err" aria-hidden />}
               </div>
               <button
                 type="button"
@@ -325,7 +325,7 @@ function Composer() {
             <ModelMenu />
             {busy && !hasContent ? (
               <button type="button" className="ag-igb ag-igb-default" aria-label={t('stop')} onClick={() => void stop()}>
-                <svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" fill="currentColor" /></svg>
+                <Square size={12} aria-hidden fill="currentColor" />
               </button>
             ) : (
               <button
@@ -410,7 +410,7 @@ function HistoryView() {
                     {editing !== s.path && (
                       <>
                         <button type="button" className="ag-hrow-btn" aria-label={t('histRename')} title={t('histRename')} onClick={() => { setName(s.title); setEditing(s.path); }}>
-                          <PencilLine size={12} aria-hidden />
+                          <Pencil size={12} aria-hidden />
                         </button>
                         <button
                           type="button"

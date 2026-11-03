@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { ArrowRight, ChevronDown, LocateFixed, Maximize2, Minus, Plus, Search, X } from 'lucide-react';
+import { ArrowRight, ChevronDown, LocateFixed, Maximize2, Minus, Plus, Search, X } from '@/components/ui/icons';
 import { describeMapEdge } from '@/services/wiki/relationMap';
 import type { GraphPoint, GraphPositions, RelationMap, RelationMapEdge, RelationMapNode, RelationMapNodeType } from '@/services/wiki/relationMapTypes';
 import type { WikiPage } from '@/services/wiki/wikiIndex';

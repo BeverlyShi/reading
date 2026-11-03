@@ -6,7 +6,7 @@
  * - TopicsStatusFilter：页头下一排状态筛选「全部 / 研究中 / 待研究 / 阶段完成」，状态项带 StatusRing。
  * 页头小按钮：带细边框的 24 高小按钮（HEADER_BTN）。
  */
-import { ArrowUpDown, ChevronDown, Share2 } from 'lucide-react';
+import { ArrowUpDown, ChevronDown, Share2 } from '@/components/ui/icons';
 import { cn } from '@/lib/utils';
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
 import type { TopicsFilter, TopicsSort } from '@/services/topics/topicsDisplayPrefs';

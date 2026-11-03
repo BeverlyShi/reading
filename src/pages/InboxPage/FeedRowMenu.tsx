@@ -9,7 +9,7 @@
  */
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { MoreHorizontal } from 'lucide-react';
+import { Ellipsis } from '@/components/ui/icons';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import i18n from '@/i18n';
@@ -107,7 +107,7 @@ export function FeedRowMenu({ feed, folderId, folders, hasUnseen, onRename, onUn
             />
           )}
         >
-          <MoreHorizontal className="size-3.5" />
+          <Ellipsis className="size-3.5" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-auto min-w-40" finalFocus={() => !keepFocus.current}>
           {hasUnseen && (

@@ -25,7 +25,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { ArrowDown, ArrowUp, ChevronDown, ChevronsUpDown, Loader2, RotateCw } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronsUpDown, LoaderCircle, RotateCw } from '@/components/ui/icons';
 import { Checkbox } from '@/components/ui/checkbox';
 import { cn } from '@/lib/utils';
 import { unfiledFolderName, type FeedSort, type ManageRow } from '@/services/feed/feedTable';
@@ -99,7 +99,7 @@ function StatusCell({ row, retry, onRetry }: { row: ManageRow; retry: RetryState
   if (retry === 'busy') {
     return (
       <span className="inline-flex items-center gap-1.5 text-meta whitespace-nowrap text-muted-foreground">
-        <Loader2 aria-hidden="true" className="size-2.5 shrink-0 animate-spin" />{t('manage.retrying')}
+        <LoaderCircle aria-hidden="true" className="size-2.5 shrink-0 animate-spin" />{t('manage.retrying')}
       </span>
     );
   }

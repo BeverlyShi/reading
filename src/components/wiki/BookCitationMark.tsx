@@ -8,7 +8,7 @@
  * 编辑态（wikiEditorExtensions 的 NodeView）与阅读态（WikiMarkdown）共用这一份。
  */
 
-import { BookOpen } from 'lucide-react';
+import { BookOpen } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
 import { cn } from '@/lib/utils';

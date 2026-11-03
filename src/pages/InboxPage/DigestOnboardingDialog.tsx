@@ -8,7 +8,7 @@
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Check, Copy } from 'lucide-react';
+import { Check, Copy } from '@/components/ui/icons';
 import { toast } from 'sonner';
 import recipe from '../../../docs/recipes/订阅信息速递.md?raw'; // i18n-exception: 文件路径；任务说明是给 LLM 的提示词
 import { Button } from '@/components/ui/button';

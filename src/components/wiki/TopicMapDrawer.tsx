@@ -9,7 +9,7 @@
  */
 
 import { useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, BookOpen, ChevronDown, ChevronRight, Download, FilePlus, LogOut, Maximize2, MoreHorizontal, Plus, Trash2, X } from 'lucide-react';
+import { ArrowRight, BookOpen, ChevronDown, ChevronRight, Download, Ellipsis, FilePlus, LogOut, Maximize2, Plus, Trash2, X } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import type { RelationMap } from '@/services/wiki/relationMapTypes';
@@ -166,7 +166,7 @@ function RowMenu({ title, label, topics, onMove, onCreateMove, children }: {
   return (
     <DropdownMenu open={open} onOpenChange={next => { setOpen(next); if (!next) setMoving(false); }}>
       <DropdownMenuTrigger aria-label={label ?? t('drawer.actionsFor', { title })} title={t('drawer.more')} className={ROW_TRIGGER}>
-        <MoreHorizontal className="size-3" />
+        <Ellipsis className="size-3" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-auto min-w-[200px]">
         {moving && onMove

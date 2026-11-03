@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { ChevronsLeft, List } from 'lucide-react';
+import { ChevronsLeft, List } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { Scrollspy } from '@/components/reui/scrollspy';
 import { ScrollArea } from '@/components/ui/scroll-area';

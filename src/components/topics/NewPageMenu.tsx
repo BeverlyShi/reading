@@ -8,7 +8,7 @@
  */
 
 import { useState } from 'react';
-import { ChevronLeft, FilePlus, Lightbulb, User } from 'lucide-react';
+import { ChevronLeft, FilePlus, Lightbulb, User } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { checkKnowledgeName, KNOWLEDGE_LABEL, type KnowledgeKind } from '@/services/topics/createKnowledge';

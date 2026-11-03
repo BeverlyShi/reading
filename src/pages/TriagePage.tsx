@@ -13,7 +13,7 @@
  */
 
 import { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, ChevronDown, Hash, ListFilter, Plus, Search, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, Hash, ListFilter, Plus, Search, Trash2, X } from '@/components/ui/icons';
 import { useWikiStore } from '@/stores/wikiStore';
 import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';

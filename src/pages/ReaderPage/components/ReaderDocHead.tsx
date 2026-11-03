@@ -9,7 +9,7 @@
  */
 
 import type { ReactNode } from 'react';
-import { List, Maximize2, SlidersHorizontal } from 'lucide-react';
+import { List, Maximize2, SlidersHorizontal } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';

@@ -13,7 +13,7 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { Aperture, CalendarDays, Check, ChevronDown, ChevronRight, Images, LayoutGrid, Loader2, Minus, Play, Plus } from 'lucide-react';
+import { CalendarDays, Check, ChevronDown, ChevronRight, CircleDot, Images, LayoutGrid, LoaderCircle, Minus, Play, Plus } from '@/components/ui/icons';
 import i18n from '@/i18n';
 import { cn } from '@/lib/utils';
 import { pickImportPaths } from '@/services/fileService';
@@ -199,7 +199,7 @@ export function PhotoAlbumPage({ bookId, embedded, onOpenBook, onOpenPage, tabEl
             <div ref={setGridEl} className="relative select-none">
               {job && (
                 <div role="status" className="flex h-8 items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
-                  <Loader2 aria-hidden="true" className="size-3 animate-spin" />
+                  <LoaderCircle aria-hidden="true" className="size-3 animate-spin" />
                   {t('album.importing', { done: job.done, total: job.total })}
                 </div>
               )}
@@ -387,7 +387,7 @@ function PhotoDaySection({ day, collapsed, onToggle, onOpenPhoto, onOpenBook, se
                         aria-label={t('album.livePhoto')}
                         className="pointer-events-none absolute top-1.5 right-1.5 grid size-4 place-items-center rounded-full bg-white/70 text-foreground"
                       >
-                        <Aperture aria-hidden="true" className="size-2.5" />
+                        <CircleDot aria-hidden="true" className="size-2.5" />
                       </span>
                     )}
                   </div>

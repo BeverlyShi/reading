@@ -26,7 +26,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, Pin } from 'lucide-react';
+import { ChevronDown, Pin } from '@/components/ui/icons';
 import type { OpenBook, OpenPeek } from './peekContext';
 import { splitFrontmatter } from '@/services/wiki/frontmatter';
 import {
