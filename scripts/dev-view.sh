@@ -159,5 +159,5 @@ if [ "$HAS_ELECTRON" = 0 ]; then
   echo "▶ 预览 app 未在运行；${BRANCH} 早于 Electron 壳，启动 Tauri dev（没有助手）"
   exec pnpm tauri dev
 fi
-echo "▶ 预览 app 未在运行，启动 Electron 开发版 @ localhost:$PORT（之后保持窗口常开即可）"
+echo "▶ 预览 app 未在运行，启动 Electron 开发版 @ localhost:${PORT}（之后保持窗口常开即可）"
 WENJI_RELAY="${WENJI_RELAY:-1}" VITE_DEV_PORT=$PORT exec pnpm dev:electron
