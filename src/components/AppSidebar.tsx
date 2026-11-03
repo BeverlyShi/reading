@@ -17,8 +17,8 @@
  * 固定主题可以拖着换顺序；首页的主题卡按 TOPIC_DRAG_TYPE 拖进「置顶主题」这一节即固定。
  * 本文件的拖拽是 HTML5 拖放；发起拖动的元素不能是 <button>（WebKit 拖不起来）。
  *
- * 顶上一行（48px，也是拖拽带）给 macOS overlay 标题栏的红绿灯：灯在 x≈10–62、中线 y≈24，
- * 正好压在 72px 窄栏的中轴上，所以折叠态的窄栏比 shadcn 默认的 3rem 宽（见 App.tsx 里覆盖的 --sidebar-width-icon）。
+ * 顶上一行（48px，也是拖拽带）给 macOS overlay 标题栏的红绿灯：三颗灯实测约 60 宽，在 x≈10–70、中线 y≈24，
+ * 正好压在 80px 窄栏的中轴上，所以折叠态的窄栏比 shadcn 默认的 3rem 宽（见 App.tsx 里覆盖的 --sidebar-width-icon）。
  * 展开时这一行右端是收起按钮（与红绿灯同一条中线）；折叠时按钮挪到红绿灯正下方、当窄栏第一格。
  * 折叠态的窄栏是一列 32px 方块、步距一律 36（方块 32 + 间距 4）：展开按钮、三个一级项、底部语言 / 设置都在这一套节奏上，
  * 图标一律 14（design-spec §3「侧栏一级项」）。
@@ -50,14 +50,14 @@ import { selectPinnedRels, pinTopic, unpinTopic, useTopicPinsStore } from '@/sto
 /** home = 概览（工作台首页），questions = 主题首页，feeds = 订阅 */
 export type TabKey = 'home' | 'questions' | 'feeds';
 
-/** 折叠态窄栏要放得下红绿灯（x≈12–66），比 shadcn 默认的 3rem 宽 */
-export const SIDEBAR_WIDTH_ICON = '4.5rem';
+/** 折叠态窄栏：红绿灯（x≈10–70）左右各留 10，灯的中线与图标列的中轴重合；比 shadcn 默认的 3rem 宽 */
+export const SIDEBAR_WIDTH_ICON = '5rem';
 
 /** 展开态宽度，照原型 .sb */
 export const SIDEBAR_WIDTH = '236px';
 
-/** 折叠态把一级项收成 32px 方块，靠左右内边距把它摆到窄栏正中（(72-32)/2 = 20px） */
-const ICON_INSET = 'group-data-[collapsible=icon]:px-5';
+/** 折叠态把一级项收成 32px 方块，靠左右内边距把它摆到窄栏正中（(80-32)/2 = 24px） */
+const ICON_INSET = 'group-data-[collapsible=icon]:px-6';
 
 /** 一级项与底部两项的列表：展开时行距 2；折叠成窄栏时 32 方块之间留 4（步距 36） */
 const RAIL_MENU = 'gap-0.5 group-data-[collapsible=icon]:gap-1';

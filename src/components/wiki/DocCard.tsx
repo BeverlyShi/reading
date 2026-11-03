@@ -11,7 +11,7 @@ import { ExternalLink, Pencil, Users } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
 import { cn } from '@/lib/utils';
-import { useElementWidth } from '@/hooks/useElementWidth';
+import { useFitsWidth } from '@/hooks/useElementWidth';
 import { OutlineFloatContext } from './TopicDocumentOutline';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
 import type { Book } from '@/types/book';
@@ -102,8 +102,7 @@ export function DocCardFrame({ label, scrollRef, dataPeek, onFocusIn, outline, w
   children: ReactNode;
 }) {
   const [wrapEl, setWrapEl] = useState<HTMLDivElement | null>(null);
-  const width = useElementWidth(wrapEl);
-  const floating = width > 0 && width < OUTLINE_FLOAT_BELOW;
+  const floating = !useFitsWidth(wrapEl, OUTLINE_FLOAT_BELOW);
   const setRefs = useCallback((el: HTMLDivElement | null) => {
     setWrapEl(el);
     if (typeof scrollRef === 'function') scrollRef(el);

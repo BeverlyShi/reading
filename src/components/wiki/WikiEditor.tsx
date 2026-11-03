@@ -51,7 +51,7 @@ import { forgetPageMarkdown, wikiEditorExtensions } from './wikiEditorExtensions
 import { ReviewMarks, type ReviewMark } from './reviewMarks';
 import { ReviewLive, setLiveReviewConfig } from './reviewLive';
 import { LiveReviewBar, MARGIN_COL, MARGIN_GAP, MARGIN_OVERHANG, ReviewMargin, type LiveReviewProps } from './ReviewMargin';
-import { useElementWidth } from '@/hooks/useElementWidth';
+import { useFitsWidth } from '@/hooks/useElementWidth';
 import { cn } from '@/lib/utils';
 import { createWikiLinkSuggestion } from './wikiLinkSuggestion';
 import { inferTopicRel, type ReferenceLibrary } from './wikiLinkCandidates';
@@ -573,9 +573,9 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
     setLiveReviewConfig(editor, liveBase && liveSnapshot ? { base: liveBase, snapshot: liveSnapshot } : null);
   }, [editor, liveBase, liveSnapshot]);
   const [wrapEl, setWrapEl] = useState<HTMLDivElement | null>(null);
-  const wrapWidth = useElementWidth(wrapEl);
-  // 正文至少留 480 宽，批注卡才放得到右边；再窄就退成每处一个蓝点
-  const reviewSide = !!liveReview && (wrapWidth === 0 || wrapWidth >= 480 + MARGIN_GAP + MARGIN_COL - MARGIN_OVERHANG);
+  // 正文至少留 480 宽，批注卡才放得到右边；再窄就退成每处一个蓝点（只在越过门槛时重渲）
+  const wideEnough = useFitsWidth(wrapEl, 480 + MARGIN_GAP + MARGIN_COL - MARGIN_OVERHANG);
+  const reviewSide = !!liveReview && wideEnough;
 
   return (
     <div ref={setWrapEl} data-slot="wiki-editor" className={readOnly ? '' : 'h-full overflow-y-auto px-6 py-5'}>

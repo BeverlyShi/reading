@@ -1026,20 +1026,26 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
       // 树顶 32 高的那一行正好落在 8–40；标签条 40 高从 4 起，中线也是 24
       <div className="h-full bg-sidebar pt-1 pb-2 pr-2">
         <div className="flex h-full min-h-0 overflow-hidden rounded-xl bg-background shadow-card">
-          {treeOpen && (
-            <div className="relative flex min-h-0 px-2 pt-1 pb-2">
-              {tree(workspace)}
-              {/* 树与内容之间那条缝：悬停出细线、点一下收起（键盘走树顶的按钮或 ⌘\） */}
-              <button
-                type="button"
-                tabIndex={-1}
-                onClick={toggleTree}
-                aria-hidden="true"
-                title={t('tabs.collapseTreeShortcut')}
-                className="absolute inset-y-2 right-0 z-10 w-2 cursor-w-resize after:absolute after:inset-y-0 after:left-[3px] after:w-0.5 after:rounded-full after:transition-colors hover:after:bg-border"
-              />
-            </div>
-          )}
+          {/* 树一直挂着，开合只动外层宽度（264 = 托盘 248 + 左右各 8 ↔ 0），与全局侧栏同一个 200ms 缓出；
+              收起后 inert，焦点和读屏都进不去 */}
+          <div
+            inert={!treeOpen || undefined}
+            className={cn(
+              'relative flex min-h-0 shrink-0 overflow-hidden transition-[width] duration-200 ease-out motion-reduce:transition-none',
+              treeOpen ? 'w-[264px]' : 'w-0',
+            )}
+          >
+            <div className="flex min-h-0 w-[264px] shrink-0 px-2 pt-1 pb-2">{tree(workspace)}</div>
+            {/* 树与内容之间那条缝：悬停出细线、点一下收起（键盘走树顶的按钮或 ⌘\） */}
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={toggleTree}
+              aria-hidden="true"
+              title={t('tabs.collapseTreeShortcut')}
+              className="absolute inset-y-2 right-0 z-10 w-2 cursor-w-resize after:absolute after:inset-y-0 after:left-[3px] after:w-0.5 after:rounded-full after:transition-colors hover:after:bg-border"
+            />
+          </div>
           <div className="flex min-w-0 flex-1 flex-col">
             {head?.(workspace)}
             {row}
