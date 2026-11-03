@@ -1022,10 +1022,12 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   if (tree) {
     return (
       // 灰底 + 主题白纸：全局侧栏铺在灰底上，主题是一整张圆角白纸，文件树在纸里的浅灰托盘上
-      <div className="h-full bg-sidebar py-2 pr-2">
+      // 第一行（树顶那一行、标签）中线对齐红绿灯（y≈24，与侧栏收起按钮同一条线）：白纸离窗口顶 4、托盘再往里 4，
+      // 树顶 32 高的那一行正好落在 8–40；标签条 40 高从 4 起，中线也是 24
+      <div className="h-full bg-sidebar pt-1 pb-2 pr-2">
         <div className="flex h-full min-h-0 overflow-hidden rounded-xl bg-background shadow-card">
           {treeOpen && (
-            <div className="relative flex min-h-0 p-2">
+            <div className="relative flex min-h-0 px-2 pt-1 pb-2">
               {tree(workspace)}
               {/* 树与内容之间那条缝：悬停出细线、点一下收起（键盘走树顶的按钮或 ⌘\） */}
               <button
