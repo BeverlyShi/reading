@@ -23,7 +23,7 @@
  * 名字前一个 12px 类型小图标（与地图图例同一套形状），✕ 常驻（标签窄到 120 以下只在当前标签上出），当前标签名字不加粗。
  * Chrome 的条是浅蓝，这里换成浅灰：蓝色只给 AI。
  *
- * 主题即文件夹（左边有文件树，`pills`）照原型换一套样子、行为不变：整条白底、40 高（标签中线与左边树顶那一行、红绿灯对齐），标签是 28 高的圆角小块，
+ * 主题即文件夹（左边有文件树，`pills`）照原型换一套样子、行为不变：整条白底、48 高（标签中线与左边树顶那一行、红绿灯对齐），标签是 28 高的圆角小块，
  * 当前标签浅灰底，没有脚也没有竖线，✕ 悬停或当前才出；主标签不藏，画成最前面一个固定的「首页」小块（带房子图标、按内容宽）。
  *
  * 主题页与订阅速递给 `hideMain`：宿主标签（主题概览 / 速递目录）不画出来，标签条只放用户开的文档与原文；没开标签时
@@ -156,7 +156,7 @@ export function TabStrip({
       data-tab-strip={pane.id}
       data-tauri-drag-region="deep"
       className={pills
-        ? 'h-10 shrink-0 flex items-center gap-0.5 px-2 bg-background'
+        ? 'h-12 shrink-0 flex items-center gap-0.5 px-2 bg-background'
         : topRow
           ? 'h-12 shrink-0 flex items-end gap-0.5 px-3 bg-muted'
           : 'h-9 shrink-0 flex items-end gap-0.5 pl-3 pr-1.5 bg-muted'}

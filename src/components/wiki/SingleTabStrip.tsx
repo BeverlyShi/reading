@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils';
 export function SingleTabStrip({ title, onClose }: { title: string; onClose: () => void }) {
   const { t } = useTranslation('page');
   return (
-    <div data-tauri-drag-region="deep" className="h-9 shrink-0 flex items-end pl-3 pr-1.5 bg-muted">
+    <div data-tauri-drag-region="deep" className="h-12 shrink-0 flex items-end pl-3 pr-1.5 bg-muted">
       <div role="tablist" aria-label={t('tabs.label')} className="min-w-0 shrink flex items-end">
         <div
           role="tab"

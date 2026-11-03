@@ -508,7 +508,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-background">
       {/* 不放页名（侧栏「主题」已高亮），控件行比其它页低 8px，和红绿灯错开、上方整条留给拖窗 */}
-      <div data-tauri-drag-region="deep" className="h-3.5 shrink-0" />
+      <div data-tauri-drag-region="deep" className="h-5.5 shrink-0" />
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto px-6 pb-[110px]">
         <section aria-label={t('home.title')}>
           <div data-tauri-drag-region="deep" className={ZONE_HEAD}>

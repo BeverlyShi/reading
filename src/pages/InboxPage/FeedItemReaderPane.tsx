@@ -314,7 +314,7 @@ export function FeedItemReaderPane({
     <>
     <div ref={paneRef} tabIndex={-1} onKeyDown={handleKeyDown} className="flex h-full min-h-0 flex-1 flex-col bg-background outline-none">
       {!embedded && (
-        <div data-tauri-drag-region="deep" className="flex h-12 shrink-0 items-center gap-2 border-b border-border pr-4 pl-6">
+        <div data-tauri-drag-region="deep" className="flex h-14 shrink-0 items-center gap-2 border-b border-border pt-2 pr-4 pl-6">
           <Breadcrumb
             className="min-w-0 flex-1"
             items={[

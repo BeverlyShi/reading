@@ -106,14 +106,15 @@ function isAppUrl(url: string): boolean {
 
 /**
  * 标题栏：都藏起来，界面自己画顶栏。Mac 留红绿灯：Electron 的 y 是按钮顶边，按钮高约 14，
- * y = 17 时中线约 24，和各页标题行 / 订阅工具条的中线（6px 拖拽带 + 36px 标题行）对齐（2026-10-22 从 26 上挪）；
+ * y = 25 时中线约 32，各页第一行（标题行 / 工具条 / 主题页树顶与标签 / 侧栏收起按钮）都对这条线
+ * （2026-11-04 照主题即文件夹的原型从 24 下挪到 32：主题白纸离窗口顶 8、托盘再往里 8，第一行才放得下）；
  * x = 10：三颗灯实测约 60 宽，正好居中压在折叠侧栏 80px 窄栏的中轴上（两边各留 10，见 AppSidebar）；
  * Windows 用系统画的最小化 / 最大化 / 关闭（titleBarOverlay），底色同界面顶栏的白、高度同顶栏 48，
  * 界面给右上角让位（App.css 的 .shell-win）
  */
 const TITLE_BAR: Electron.BrowserWindowConstructorOptions =
   process.platform === 'darwin'
-    ? { titleBarStyle: 'hidden', trafficLightPosition: { x: 10, y: 17 } }
+    ? { titleBarStyle: 'hidden', trafficLightPosition: { x: 10, y: 25 } }
     : { titleBarStyle: 'hidden', titleBarOverlay: { color: '#ffffff', symbolColor: '#0a0a0a', height: 48 } };
 
 function createWindow(): BrowserWindow {

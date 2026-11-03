@@ -876,7 +876,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       {pageTypeOf(rel) !== 'question' && <div
         data-tauri-drag-region={needsDragRegion ? 'deep' : undefined}
         className={cn(
-          'flex items-center gap-2 h-12 shrink-0 px-3 border-b border-border',
+          'flex items-center gap-2 h-14 pt-2 shrink-0 px-3 border-b border-border',
         )}
       >
         <button
