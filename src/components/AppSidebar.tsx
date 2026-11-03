@@ -20,6 +20,8 @@
  * 顶上一行（48px，也是拖拽带）给 macOS overlay 标题栏的红绿灯：灯在 x≈10–62、中线 y≈24，
  * 正好压在 72px 窄栏的中轴上，所以折叠态的窄栏比 shadcn 默认的 3rem 宽（见 App.tsx 里覆盖的 --sidebar-width-icon）。
  * 展开时这一行右端是收起按钮（与红绿灯同一条中线）；折叠时按钮挪到红绿灯正下方、当窄栏第一格。
+ * 折叠态的窄栏是一列 32px 方块、步距一律 36（方块 32 + 间距 4）：展开按钮、三个一级项、底部语言 / 设置都在这一套节奏上，
+ * 图标一律 14（design-spec §3「侧栏一级项」）。
  * 侧栏与内容之间不画竖线，靠底色分开；那条缝上是 shadcn 的 SidebarRail，悬停出一条细线、点一下收起 / 展开。
  * 主题工作区左边文件树的收起照同一套样子（方形面板按钮 + 边缘细线，见 WikiPageShell）。
  * Windows 有原生标题栏，没有灯，这一行只放收起按钮。
@@ -33,7 +35,7 @@ import { useTranslation } from 'react-i18next';
 import { currentUiLanguage, i18nAvailable, setUiLanguage } from '@/i18n';
 import type { UiLanguage } from '@/i18n';
 import {
-  Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarHeader,
+  Sidebar, SidebarContent, SidebarFooter, SidebarGroup,
   SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar,
 } from '@/components/ui/sidebar';
 import { cn } from '@/lib/utils';
@@ -56,6 +58,9 @@ export const SIDEBAR_WIDTH = '236px';
 
 /** 折叠态把一级项收成 32px 方块，靠左右内边距把它摆到窄栏正中（(72-32)/2 = 20px） */
 const ICON_INSET = 'group-data-[collapsible=icon]:px-5';
+
+/** 一级项与底部两项的列表：展开时行距 2；折叠成窄栏时 32 方块之间留 4（步距 36） */
+const RAIL_MENU = 'gap-0.5 group-data-[collapsible=icon]:gap-1';
 
 /** 当前一级项：浮起的白块，与主题文件树里当前文件同一个样子 */
 const MAIN_ON = 'data-active:bg-background data-active:shadow-card data-active:hover:bg-background';
@@ -218,23 +223,19 @@ export function AppSidebar({
           </button>
         )}
       </div>
-      {/* 折叠时展开按钮在红绿灯正下方，当窄栏第一格（mac 上灯占满了窄栏那一行，放不下并排） */}
-      {collapsed && (
-        <SidebarHeader className={cn('pb-0', ICON_INSET)}>
-          <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton tooltip={t('expandSidebarShortcut')} aria-label={t('expandSidebar')} aria-expanded="false" onClick={toggleSidebar}>
-                <PanelLeftOpen className="size-3.5" />
-                <span className="flex-1 truncate">{t('expandSidebar')}</span>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          </SidebarMenu>
-        </SidebarHeader>
-      )}
 
       <SidebarContent>
-        <SidebarGroup className={cn('px-2.5 py-2', ICON_INSET)}>
-          <SidebarMenu className="gap-0.5">
+        <SidebarGroup className={cn('px-2.5 py-2 group-data-[collapsible=icon]:pt-1', ICON_INSET)}>
+          <SidebarMenu className={RAIL_MENU}>
+            {/* 折叠时展开按钮在红绿灯正下方、当窄栏第一格（灯占满了窄栏那一行，放不下并排），与一级项同一套节奏 */}
+            {collapsed && (
+              <SidebarMenuItem>
+                <SidebarMenuButton tooltip={t('expandSidebarShortcut')} aria-label={t('expandSidebar')} aria-expanded="false" onClick={toggleSidebar}>
+                  <PanelLeftOpen className="size-3.5" />
+                  <span className="flex-1 truncate">{t('expandSidebar')}</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            )}
             {mainItem(t('overview'), LayoutGrid, overviewOn, onOpenOverview)}
             {mainItem(t('feeds'), Rss, feedsOn, onOpenFeeds, hasNewItems, t('feedsHaveNewItems'))}
             {mainItem(t('topics'), Hash, topicsOn || (topicsHomeActive && !pinOn), onOpenTopicsHome)}
@@ -344,7 +345,7 @@ export function AppSidebar({
       </SidebarContent>
 
       <SidebarFooter className={cn('px-2.5 py-2', ICON_INSET)}>
-        <SidebarMenu>
+        <SidebarMenu className={RAIL_MENU}>
           {i18nAvailable && <LanguageMenuItem collapsed={collapsed} />}
           <SidebarMenuItem>
             <SidebarMenuButton tooltip={t('settings')} onClick={onOpenSettings}>
