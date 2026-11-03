@@ -54,6 +54,10 @@ function startElectron() {
 
 function restartElectron() {
   if (!electron) return startElectron();
+  // 已经在重启（旧的还没退）：不再挂第二个 exit 回调——否则旧进程一退会起两个新 Electron，
+  // 前一个的引用被覆盖、再也杀不掉（切码时一次改好几个主进程文件，构建会连着触发两回）。
+  // 新进程是等旧的退了才起，读到的已经是最新构建
+  if (restarting) return;
   restarting = true;
   electron.once('exit', () => {
     restarting = false;
