@@ -7,7 +7,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
-import { BookOpen, ChevronDown, ChevronRight, FileText, Folder, Images, Library, MoreHorizontal, Plus, Search } from 'lucide-react';
+import { BookOpen, ChevronDown, ChevronRight, FileText, Folder, Images, Library, Lock, MoreHorizontal, Plus, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
@@ -273,27 +273,33 @@ export function TopicFileTree({
                     }}
                     onDoubleClick={() => { if (node.kind !== 'folder') onOpen(node, true); }}
                     className={cn(
-                      'flex h-full min-w-0 flex-1 items-center gap-1.5 pr-1.5 text-left text-ui outline-hidden focus-visible:ring-2 focus-visible:ring-ring rounded-md',
+                      'flex h-full min-w-0 flex-1 items-center gap-1.5 pr-2 text-left text-ui outline-hidden focus-visible:ring-2 focus-visible:ring-ring rounded-md',
                       active ? 'text-foreground' : 'text-fg-2',
                     )}
                   >
                     <NodeIcon node={node} />
                     <span className="min-w-0 flex-1 truncate">{node.name}</span>
-                    {node.kind === 'book' && node.unseen && (
-                      <span role="img" aria-label={t('tree.unseen')} className="size-1.5 shrink-0 rounded-full bg-primary" />
-                    )}
-                    {node.kind === 'folder' && (
-                      open
-                        ? <ChevronDown aria-hidden="true" className="size-2.5 shrink-0 text-fg-4" />
-                        : <ChevronRight aria-hidden="true" className="size-2.5 shrink-0 text-fg-4" />
-                    )}
+                    {/* 行尾标记一律靠右对齐；悬停时让位给「⋯」（同一个位置） */}
+                    <span className={cn('flex shrink-0 items-center gap-1.5', editable && 'group-hover:invisible group-has-[[data-popup-open]]:invisible')}>
+                      {node.kind === 'book' && node.unseen && (
+                        <span role="img" aria-label={t('tree.unseen')} className="size-1.5 shrink-0 rounded-full bg-primary" />
+                      )}
+                      {node.kind === 'book' && (
+                        <Lock role="img" aria-label={t('tree.readOnly')} className="size-2.5 shrink-0 text-fg-4" />
+                      )}
+                      {node.kind === 'folder' && (
+                        open
+                          ? <ChevronDown aria-hidden="true" className="size-2.5 shrink-0 text-fg-4" />
+                          : <ChevronRight aria-hidden="true" className="size-2.5 shrink-0 text-fg-4" />
+                      )}
+                    </span>
                   </button>
                 )}
                 {editable && renaming !== node.rel && (
                   <DropdownMenu>
                     <DropdownMenuTrigger
                       aria-label={t('tree.more', { name: node.name })}
-                      className="mr-1 flex size-[22px] shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 outline-hidden group-hover:opacity-100 hover:bg-foreground/[0.06] focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:opacity-100"
+                      className="absolute top-1/2 right-1 flex size-[22px] -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground opacity-0 outline-hidden group-hover:opacity-100 hover:bg-foreground/[0.06] focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:opacity-100"
                     >
                       <MoreHorizontal aria-hidden="true" className="size-3" />
                     </DropdownMenuTrigger>

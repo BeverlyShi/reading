@@ -213,7 +213,8 @@
     "undo": "Undo",
     "topicRoot": "topic folder",
     "folderNotEmpty": "This folder isn’t empty. Move its contents out first.",
-    "nameTaken": "“{{name}}” already exists here"
+    "nameTaken": "“{{name}}” already exists here",
+    "readOnly": "Original, read-only"
   },
   "description": {
     "label": "Topic brief",

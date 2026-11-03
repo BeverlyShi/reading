@@ -4,7 +4,7 @@
  * 树就是磁盘：主题文件夹下的子文件夹、wiki 页面、原文文件按目录摆。一个文件归哪一类：
  * - 某本书的 rel_path 指着它 → 原文（网页快照 / 转写稿虽然是 .md，也算原文，不算页面）；
  *   照片集的 rel_path 指着一个文件夹，那个文件夹整个算一份原文、不展开
- * - 在 wiki 索引里 → 页面（总结 / 概念 / 实体 / 摘录）
+ * - 在 wiki 索引里 → 页面（总结 / 概念 / 实体）；摘录页不单列——它跟着原文走，打开原文后在地图抽屉的「我的摘录」里看
  * - 都不是 → 不出（.gitkeep、外来的零散文件）
  *
  * 排序：用户文件夹在前（按名字），「概念与实体」排在文件夹最后，再下面是文件（按标题）。
@@ -85,7 +85,7 @@ export function buildTopicTree(
     }
     if (rel === `${topicDir}/${TOPIC_FILE}`) continue;
     const page = index.byRel.get(rel);
-    if (page && page.type !== 'question') siblings.push({ kind: 'page', rel, name: page.title, pageType: page.type });
+    if (page && page.type !== 'question' && page.type !== 'excerpt') siblings.push({ kind: 'page', rel, name: page.title, pageType: page.type });
   }
 
   const sortLevel = (nodes: TopicTreeNode[]) => {

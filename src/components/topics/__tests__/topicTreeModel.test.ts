@@ -44,7 +44,8 @@ describe('buildTopicTree', () => {
 
   it('原文按书出，网页快照算原文不算页面，照片集文件夹整个算一份原文', () => {
     const papers = tree.find(n => n.name === '论文') as Extract<TopicTreeNode, { kind: 'folder' }>;
-    expect(papers.children.map(n => [n.kind, n.name])).toEqual([['book', 'MemGPT'], ['page', 'MemGPT 摘录']]);
+    // 摘录页跟着原文走，不单列
+    expect(papers.children.map(n => [n.kind, n.name])).toEqual([['book', 'MemGPT']]);
     const article = (tree.find(n => n.name === '文章') as any).children[0];
     expect(article).toMatchObject({ kind: 'book', bookId: 'b2', unseen: true });
     expect(tree.find(n => n.name === '京都相册')).toMatchObject({ kind: 'book', format: 'photos' });
@@ -60,7 +61,7 @@ describe('buildTopicTree', () => {
     const hit = filterTopicTree(tree, 'memgpt');
     expect(names(hit)).toEqual(['论文']);
     const rows = flattenTopicTree(hit, new Set(), true);
-    expect(rows.map(r => r.node.name)).toEqual(['论文', 'MemGPT', 'MemGPT 摘录']);
+    expect(rows.map(r => r.node.name)).toEqual(['论文', 'MemGPT']);
   });
 
   it('平铺只展开 expanded 里的文件夹', () => {

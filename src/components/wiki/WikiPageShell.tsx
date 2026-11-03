@@ -974,7 +974,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
       // 灰底 + 主题白纸：全局侧栏铺在灰底上，主题是一整张圆角白纸，文件树在纸里的浅灰托盘上
       <div className="h-full bg-sidebar py-2 pr-2">
         <div className="flex h-full min-h-0 overflow-hidden rounded-xl bg-background shadow-card">
-          <div className="flex min-h-0 py-2 pl-2">{tree(workspace)}</div>
+          <div className="flex min-h-0 p-2">{tree(workspace)}</div>
           <div className="flex min-w-0 flex-1 flex-col">
             {head?.(workspace)}
             {row}
