@@ -1,5 +1,5 @@
 /**
- * bookLocationService — 原文文件在 wiki 里的位置（主题即文件夹 · 批 1，迁移 v109）
+ * bookLocationService — 原文文件在 wiki 里的位置（主题即文件夹 · 批 1，迁移 v110）
  *
  * book_id 是身份，`books.rel_path` / `books.file_hash` 只记位置：原文文件相对 wiki 根的路径与内容指纹。
  * 单独成一个轻模块（不进 bookService）：wiki 索引要按它推「主题里有哪些原文」，不该为此拖进解析器那一大串依赖。

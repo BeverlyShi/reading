@@ -40,7 +40,7 @@ interface BookRow {
   topic_id: string | null;
   topic_source: string | null;
   first_opened_at: number | null;
-  /** v109；老测试桩里可能没有这两列 */
+  /** v110；老测试桩里可能没有这两列 */
   rel_path?: string | null;
   file_hash?: string | null;
 }

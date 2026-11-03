@@ -974,25 +974,25 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
     `,
   },
   {
-    // v109: 主题即文件夹——原文的「位置」和「身份」分开。book_id 仍是身份，挂在它上面的表一张不动；
+    // v110（v109 让给了 apps-dev 分支的应用表，本机库已经跑过它）: 主题即文件夹——原文的「位置」和「身份」分开。book_id 仍是身份，挂在它上面的表一张不动；
     //  这两列只记位置：
     //  - rel_path：原文文件相对 wiki 根的路径（PDF / EPUB 是复制进主题文件夹的副本，网页 / 转写稿是
     //    生成的 .md 快照）。NULL = 还没落盘（只出现在一次性迁移完成之前）；
     //  - file_hash：文件内容的 sha1。用户在 Finder 里挪了文件，靠它认回是哪一本。
-    //  按 rel_path 找书走 v110 的索引。
+    //  按 rel_path 找书走 v111 的索引。
     //
-    //  纯 ADD COLUMN，版本被拨回重放时吃 migrate() 的 duplicate column 窄验证；索引另起 v110，
+    //  纯 ADD COLUMN，版本被拨回重放时吃 migrate() 的 duplicate column 窄验证；索引另起 v111，
     //  理由同 v102/v103 的拆分（混进 CREATE INDEX 就失去这层保护）。
-    version: 109,
+    version: 110,
     sql: `
       ALTER TABLE books ADD COLUMN rel_path TEXT;
       ALTER TABLE books ADD COLUMN file_hash TEXT;
     `,
   },
   {
-    // v110: books.rel_path 的索引（承接 v109）。挪动文件夹时按前缀批量改 rel_path、文件监听按路径认书都走它。
+    // v111: books.rel_path 的索引（承接 v110）。挪动文件夹时按前缀批量改 rel_path、文件监听按路径认书都走它。
     //  纯 CREATE INDEX IF NOT EXISTS，重放无害。
-    version: 110,
+    version: 111,
     sql: `
       CREATE INDEX IF NOT EXISTS idx_books_rel_path ON books(rel_path);
     `,

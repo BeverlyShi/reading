@@ -38,9 +38,9 @@ export interface Book {
   topicSource?: TopicSource | null;
   /** 首次打开时间（见迁移 v100）：null = 还没点开过，即「未读」，资料列表与侧栏「未归类」要在这份上亮红点 */
   firstOpenedAt?: number | null;
-  /** 原文文件相对 wiki 根的路径（迁移 v109，主题即文件夹）：null = 还没落盘 */
+  /** 原文文件相对 wiki 根的路径（迁移 v110，主题即文件夹）：null = 还没落盘 */
   relPath?: string | null;
-  /** 原文文件内容的 sha1（迁移 v109）：Finder 里挪了文件靠它认回来 */
+  /** 原文文件内容的 sha1（迁移 v110）：Finder 里挪了文件靠它认回来 */
   fileHash?: string | null;
 }
 
