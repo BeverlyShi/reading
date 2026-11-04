@@ -81,6 +81,8 @@
 
 - 左边文件树（`TopicFileTree`）的开合每个主题各记各的（`components/wiki/topicTreeOpen.ts`，本机 `wiki.topicTreeCollapsed` = 收起过的主题 rel 列表）：
   默认展开，只有用户在这个主题里主动收起过才收着；新建主题一律展开。老版本全局共用的 `wiki.topicTreeShown` 不再读；主题改名后按新主题算。
+- 文件树拖放：落点文件夹垫 `bg-link/10`、图标换成打开的文件夹（`FolderOpen`，`fill-link/15 text-link`）、名字 `text-link`，不描框；
+  拖回主题根目录整个列表垫 `bg-link/5`；被拖的那一行原地 `opacity-40`。与主题首页的选中态同一个链接蓝。
 - 空主题首页（一个标签都没开、主题里还没有任何东西）：原来写「还没有内容」的那块地图位置（`TopicHome`，200 高 `rounded-xl bg-sidebar`）换成居中引导——
   32px `bg-muted` 圆角 8 的图标块（`FolderOpen` 16）+ 14px / 600「这个主题还是空的」+「新建总结」（默认实心按钮，这一屏唯一的主按钮）「导入文件」（outline）。
   不写说明小字。两个按钮与文件树「+」菜单里的「新建总结」「导入文件…」走同一条路（落在主题根目录）；有了第一份东西就换回地图。只读主题不给动作，照旧写「还没有内容」。
