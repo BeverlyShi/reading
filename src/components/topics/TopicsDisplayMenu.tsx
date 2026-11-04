@@ -1,17 +1,20 @@
 /**
- * TopicsDisplayMenu — 主题首页页头的小按钮与状态筛选（照原型「主题首页改版」方案 B）。
+ * TopicsDisplayMenu — 主题首页页头的小按钮（照原型「主题首页优化」Page 2）。
  *
+ * - TopicsStatusFilter：「状态」下拉，三个状态可多选、勾完不关，底部「清除筛选」；
+ *   筛着时按钮 bg-muted，后面跟所选状态的圈和名字（不报数）。空 = 全部，三个全勾也等于全部。
  * - TopicsSortMenu：「排序」下拉（最近编辑 / 名称），单选，选完即关。
  * - TopicsMapToggle：「地图」开关，进整库地图，再点回到文件夹。
- * - TopicsStatusFilter：页头下一排状态筛选「全部 / 研究中 / 待研究 / 阶段完成」，状态项带 StatusRing。
  * 页头小按钮：带细边框的 24 高小按钮（HEADER_BTN）。
  */
-import { ArrowUpDown, ChevronDown, Share2 } from 'lucide-react';
+import { ArrowUpDown, ChevronDown, ListFilter, Share2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
-import type { TopicsFilter, TopicsSort } from '@/services/topics/topicsDisplayPrefs';
+import type { QuestionStatus } from '@/services/wiki/frontmatter';
+import { normalizeStatuses, type TopicsSort } from '@/services/topics/topicsDisplayPrefs';
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup,
+  DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { MENU_ITEM } from './TopicActionsMenu';
 import { HOME_STATUS_ORDER, StatusRing } from './topicVisuals';
@@ -53,30 +56,55 @@ export function TopicsMapToggle({ on, onToggle }: { on: boolean; onToggle: () =>
   );
 }
 
-/** 状态筛选：分段切换 12px / 400，当前项 bg-muted 深字，其余灰字悬停变深 */
-export function TopicsStatusFilter({ value, onChange }: { value: TopicsFilter; onChange: (value: TopicsFilter) => void }) {
+/** 状态筛选：「状态」下拉，可多选。value 空 = 全部 */
+export function TopicsStatusFilter({ value, onChange }: { value: QuestionStatus[]; onChange: (value: QuestionStatus[]) => void }) {
   const { t } = useTranslation('topics');
-  const options: TopicsFilter[] = ['all', ...HOME_STATUS_ORDER];
+  const on = HOME_STATUS_ORDER.filter(status => value.includes(status));
+  const filtered = on.length > 0;
+  const names = on.map(status => STATUS_LABEL[status]).join(t('listSeparator'));
+  const toggle = (status: QuestionStatus, checked: boolean) =>
+    onChange(normalizeStatuses(checked ? [...on, status] : on.filter(s => s !== status)));
   return (
-    <div role="group" aria-label={t('display.filterLabel')} className="mb-4 flex flex-wrap items-center gap-0.5 border-b border-border pb-2.5">
-      {options.map(key => {
-        const on = value === key;
-        return (
-          <button
-            key={key}
-            type="button"
-            aria-pressed={on}
-            onClick={() => onChange(key)}
-            className={cn(
-              'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs text-muted-foreground outline-hidden transition-colors hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
-              on && 'bg-muted text-foreground hover:bg-muted',
-            )}
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label={filtered ? t('display.statusLabelOn', { statuses: names }) : t('display.filterLabel')}
+        className={cn(HEADER_BTN, 'aria-expanded:bg-muted', filtered && 'bg-muted text-foreground')}
+      >
+        <ListFilter aria-hidden="true" className="size-2.5 shrink-0" />
+        {t('display.status')}
+        {filtered && (
+          <>
+            <span aria-hidden="true" className="mx-0.5 h-3 w-px bg-fg-5" />
+            <span aria-hidden="true" className="flex items-center">
+              {/* 两个圈叠一点，外圈描一道底色隔开 */}
+              {on.map((status, i) => (
+                <span key={status} className={cn('flex rounded-full bg-muted p-px', i > 0 && '-ml-1')}>
+                  <StatusRing status={status} className="size-2.5" />
+                </span>
+              ))}
+            </span>
+            <span className="truncate">{names}</span>
+          </>
+        )}
+        <ChevronDown aria-hidden="true" className="size-2.5 shrink-0 opacity-60" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-auto min-w-[176px]">
+        {HOME_STATUS_ORDER.map(status => (
+          <DropdownMenuCheckboxItem
+            key={status}
+            checked={on.includes(status)}
+            onCheckedChange={checked => toggle(status, checked)}
+            className={cn(MENU_ITEM, 'pr-8')}
           >
-            {key !== 'all' && <StatusRing status={key} className="size-3" />}
-            {key === 'all' ? t('display.filterAll') : STATUS_LABEL[key]}
-          </button>
-        );
-      })}
-    </div>
+            <StatusRing status={status} className="size-3" />
+            {STATUS_LABEL[status]}
+          </DropdownMenuCheckboxItem>
+        ))}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem disabled={!filtered} onClick={() => onChange([])} className={cn(MENU_ITEM, 'text-muted-foreground')}>
+          {t('display.clearFilter')}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

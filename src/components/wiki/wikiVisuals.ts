@@ -11,10 +11,10 @@ import type { PageReviewState } from '@/services/wiki/reviewEngine';
 import type { WikiPageType } from '@/services/wiki/wikiIndex';
 import i18n from '@/i18n';
 
-/** 三态色点：待研究=待处理暖金，研究中=中性灰蓝，阶段完成=成功绿 */
+/** 三态色点（设计规范 §1.2）：待研究=中性灰（还没开始），研究中=warning（进行中），阶段完成=success */
 export const STATUS_DOT: Record<QuestionStatus, string> = {
-  '未解答': 'bg-warning', // i18n-exception: 页头 status 的落盘值
-  '部分回答': 'bg-type-epub', // i18n-exception: 页头 status 的落盘值
+  '未解答': 'bg-fg-4', // i18n-exception: 页头 status 的落盘值
+  '部分回答': 'bg-warning', // i18n-exception: 页头 status 的落盘值
   '已回答': 'bg-success', // i18n-exception: 页头 status 的落盘值
 };
 

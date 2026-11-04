@@ -17,6 +17,9 @@
 
 .topic-card--dragging { opacity: .45; }
 
+/* 选中：文件夹描边带一点链接蓝，和卡片的蓝色选中托同色 */
+.topic-card[data-selected] .topic-folder { --folder-edge: color-mix(in srgb, var(--link) 32%, var(--border)); }
+
 .topic-flash { animation: topic-flash 2.4s cubic-bezier(.22, 1, .36, 1); }
 
 @keyframes topic-flash {

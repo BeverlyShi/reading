@@ -17,12 +17,15 @@ export function StatusDot({ status, className }: { status: QuestionStatus; class
   return <span aria-hidden="true" className={cn('inline-block size-[7px] shrink-0 rounded-full', STATUS_DOT[status], className)} />;
 }
 
-/** 状态的前景色（与 STATUS_DOT 同一组语义色），给 StatusRing 的 currentColor 用 */
+/**
+ * 状态的前景色（与 STATUS_DOT 同一组语义色），给 StatusRing 的 currentColor 用。
+ * 2026-11-04 照设计规范 §1.2：研究中 = warning（进行中）、待研究 = 中性灰（还没开始）、阶段完成 = success。
+ */
 const STATUS_TEXT: Record<QuestionStatus, string> = {
   // i18n-exception: 状态值做键
-  '未解答': 'text-warning',
+  '未解答': 'text-fg-4',
   // i18n-exception: 状态值做键
-  '部分回答': 'text-type-epub',
+  '部分回答': 'text-warning',
   // i18n-exception: 状态值做键
   '已回答': 'text-success',
 };
