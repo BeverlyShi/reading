@@ -1,19 +1,19 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
 import {
-  compareTopics, defaultTopicsDisplay, readTopicsDisplay, TOPICS_DISPLAY_KEY, writeTopicsDisplay,
+  compareTopics, defaultTopicsDisplay, matchesStatuses, normalizeStatuses, readTopicsDisplay, TOPICS_DISPLAY_KEY, writeTopicsDisplay,
 } from '../topicsDisplayPrefs';
 
 beforeEach(() => localStorage.clear());
 
 describe('readTopicsDisplay / writeTopicsDisplay', () => {
   it('没有记录时给默认：全部、最近编辑', () => {
-    expect(readTopicsDisplay()).toEqual({ filter: 'all', sort: 'recent' });
+    expect(readTopicsDisplay()).toEqual({ statuses: [], sort: 'recent' });
   });
 
   it('写进去再读回来一致', () => {
-    const prefs = { filter: '部分回答', sort: 'name' } as const;
-    writeTopicsDisplay({ ...prefs });
+    const prefs = { statuses: ['部分回答', '未解答'], sort: 'name' } as const;
+    writeTopicsDisplay({ ...prefs, statuses: [...prefs.statuses] });
     expect(JSON.parse(localStorage.getItem(TOPICS_DISPLAY_KEY)!)).toEqual(prefs);
     expect(readTopicsDisplay()).toEqual(prefs);
   });
@@ -29,7 +29,29 @@ describe('readTopicsDisplay / writeTopicsDisplay', () => {
     localStorage.setItem(TOPICS_DISPLAY_KEY, JSON.stringify({
       layout: 'board', group: 'status', collapsed: { 已回答: true }, filter: '别的', sort: 'name',
     }));
-    expect(readTopicsDisplay()).toEqual({ filter: 'all', sort: 'name' });
+    expect(readTopicsDisplay()).toEqual({ statuses: [], sort: 'name' });
+  });
+
+  it('老版本单选的 filter 换成 statuses：某个状态 → 只含它，all → 空', () => {
+    localStorage.setItem(TOPICS_DISPLAY_KEY, JSON.stringify({ filter: '已回答', sort: 'recent' }));
+    expect(readTopicsDisplay()).toEqual({ statuses: ['已回答'], sort: 'recent' });
+    localStorage.setItem(TOPICS_DISPLAY_KEY, JSON.stringify({ filter: 'all', sort: 'recent' }));
+    expect(readTopicsDisplay()).toEqual({ statuses: [], sort: 'recent' });
+  });
+
+  it('statuses 里不认识的值丢掉、去重、按固定顺序；三个全选收成空', () => {
+    localStorage.setItem(TOPICS_DISPLAY_KEY, JSON.stringify({ statuses: ['已回答', '别的', '部分回答', '已回答'], sort: 'recent' }));
+    expect(readTopicsDisplay().statuses).toEqual(['部分回答', '已回答']);
+    expect(normalizeStatuses(['已回答', '未解答', '部分回答'])).toEqual([]);
+  });
+});
+
+describe('matchesStatuses', () => {
+  it('空 = 全部；缺省状态按待研究算', () => {
+    expect(matchesStatuses([], '已回答')).toBe(true);
+    expect(matchesStatuses(['未解答'], undefined)).toBe(true);
+    expect(matchesStatuses(['部分回答', '已回答'], '未解答')).toBe(false);
+    expect(matchesStatuses(['部分回答', '已回答'], '已回答')).toBe(true);
   });
 });
 

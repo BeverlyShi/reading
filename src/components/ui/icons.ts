@@ -86,6 +86,7 @@ export {
   Folder, //            文件夹、主题
   FolderPlus, //        新建文件夹 / 主题
   FolderInput, //       移到文件夹
+  FolderOpen, //        空主题、拖放落点（打开的文件夹）
   Hash, //              主题标签
   Settings, //          应用设置（只用在 14px 及以上）
   SlidersHorizontal, // 显示 / 阅读设置、管理（只用在 12px 及以上）

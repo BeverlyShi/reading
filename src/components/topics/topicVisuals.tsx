@@ -17,12 +17,15 @@ export function StatusDot({ status, className }: { status: QuestionStatus; class
   return <span aria-hidden="true" className={cn('inline-block size-[7px] shrink-0 rounded-full', STATUS_DOT[status], className)} />;
 }
 
-/** 状态的前景色（与 STATUS_DOT 同一组语义色），给 StatusRing 的 currentColor 用 */
+/**
+ * 状态的前景色（与 STATUS_DOT 同一组语义色），给 StatusRing 的 currentColor 用。
+ * 2026-11-04 照设计规范 §1.2：研究中 = warning（进行中）、待研究 = 中性灰（还没开始）、阶段完成 = success。
+ */
 const STATUS_TEXT: Record<QuestionStatus, string> = {
   // i18n-exception: 状态值做键
-  '未解答': 'text-warning',
+  '未解答': 'text-fg-4',
   // i18n-exception: 状态值做键
-  '部分回答': 'text-type-epub',
+  '部分回答': 'text-warning',
   // i18n-exception: 状态值做键
   '已回答': 'text-success',
 };
@@ -99,7 +102,7 @@ export function truncateTitle(title: string, max: number): string {
 }
 
 /**
- * 给页面上的某一块打一次高亮（2px 品牌色外描边，2.4s 渐隐），顺手滚进视野。
+ * 给页面上的某一块打一次高亮（2px 品牌色外描边，2.4s 渐隐；主题文件夹卡上是链接蓝浅托），顺手滚进视野。
  * 等一拍再找：调用时往往刚刷新完索引，新卡片还没渲染出来。
  */
 export function flashElement(find: () => Element | null | undefined) {

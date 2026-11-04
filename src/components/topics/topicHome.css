@@ -1,5 +1,6 @@
 /*
- * 主题首页的局部视觉例外：文件夹卡的「⋯」淡入、拖动半透明，以及新卡 / 改状态后的一闪高亮（照原型 base.css `.flash`）。
+ * 主题首页的局部视觉例外：文件夹卡的「⋯」淡入、拖动半透明、选中描边，以及一闪高亮（照原型 base.css `.flash`）：
+ * 通用的是 2px 品牌色外描边（文档页横幅等在用）；文件夹卡上改成垫一下链接蓝浅托（2026-11-04，和选中态同色）。
  * 文件夹造型本身在 topic-folder-visual.css（Rare UI Folder）。
  */
 
@@ -17,6 +18,9 @@
 
 .topic-card--dragging { opacity: .45; }
 
+/* 选中：文件夹描边带一点链接蓝，和卡片的蓝色选中托同色 */
+.topic-card[data-selected] .topic-folder { --folder-edge: color-mix(in srgb, var(--link) 32%, var(--border)); }
+
 .topic-flash { animation: topic-flash 2.4s cubic-bezier(.22, 1, .36, 1); }
 
 @keyframes topic-flash {
@@ -24,10 +28,24 @@
   100% { outline: 2px solid transparent; outline-offset: 3px; }
 }
 
+/* 文件夹卡（新建 / 改名 / 改状态后）不描黑框：垫一下和选中同一块链接蓝 10% 的托再淡掉 */
+.topic-card.topic-flash { animation: topic-card-flash 2.4s cubic-bezier(.22, 1, .36, 1); }
+
+@keyframes topic-card-flash {
+  0%, 55% { background-color: color-mix(in srgb, var(--link) 10%, transparent); }
+  100% { background-color: transparent; }
+}
+
 /* 减弱动效：高亮不做渐隐，整段亮着到时间后直接熄灭 */
 @media (prefers-reduced-motion: reduce) {
   .topic-card__menu { transition: none; }
   .topic-flash { animation: topic-flash-static 2.4s steps(1, end); }
+  .topic-card.topic-flash { animation: topic-card-flash-static 2.4s steps(1, end); }
+}
+
+@keyframes topic-card-flash-static {
+  0% { background-color: color-mix(in srgb, var(--link) 10%, transparent); }
+  100% { background-color: transparent; }
 }
 
 @keyframes topic-flash-static {

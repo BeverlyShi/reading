@@ -140,7 +140,9 @@
     "sortRecent": "最近编辑",
     "sortName": "名称",
     "filterLabel": "按状态筛选",
-    "filterAll": "全部"
+    "status": "状态",
+    "statusLabelOn": "按状态筛选：{{statuses}}",
+    "clearFilter": "清除筛选"
   },
   "emptyAll": "还没有主题",
   "emptyFiltered": "这个状态下还没有主题",
@@ -148,7 +150,8 @@
   "selectionBar": {
     "label": "所选主题操作",
     "clear": "取消选择",
-    "setStatus": "改状态"
+    "setStatus": "改状态",
+    "markAs": "标为"
   },
   "home": {
     "search": "搜索主题和资料",

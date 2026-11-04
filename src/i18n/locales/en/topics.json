@@ -151,7 +151,9 @@
     "sortRecent": "Last edited",
     "sortName": "Name",
     "filterLabel": "Filter by status",
-    "filterAll": "All"
+    "status": "Status",
+    "statusLabelOn": "Filter by status: {{statuses}}",
+    "clearFilter": "Clear filter"
   },
   "emptyAll": "No topics yet",
   "emptyFiltered": "No topics with this status",
@@ -159,7 +161,8 @@
   "selectionBar": {
     "label": "Selected topic actions",
     "clear": "Clear selection",
-    "setStatus": "Set status"
+    "setStatus": "Set status",
+    "markAs": "Mark as"
   },
   "home": {
     "search": "Search topics and sources",

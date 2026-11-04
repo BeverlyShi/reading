@@ -3,11 +3,12 @@
  *
  * 浅灰托盘铺在主题白纸里；选中项是浮起的白条（与 workspaceTree 的 TREE_NODE_ACTIVE 同一材质）。
  * 展开箭头在行尾、「⋯」悬停才出；拖到文件夹上 = 挪进去（真挪磁盘文件，由外层接 relocate）。
+ * 拖放（2026-11-04 改蓝）：落点文件夹垫链接蓝 10% 浅底、图标换成打开的文件夹、名字变蓝，不描框；拖回根目录整个列表垫一层 5% 的蓝；被拖的那一行原地变淡。
  * 单击开标签，双击固定（外层决定预览标签语义）。树的数据见 topicTreeModel.ts。
  */
 
 import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
-import { BookOpen, ChevronDown, ChevronRight, Ellipsis, FileText, Folder, Images, Library, Lock, PanelLeftClose, Plus, Search } from '@/components/ui/icons';
+import { BookOpen, ChevronDown, ChevronRight, Ellipsis, FileText, Folder, FolderOpen, Images, Library, Lock, PanelLeftClose, Plus, Search } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
@@ -46,8 +47,10 @@ const BOOK_ICON_COLOR: Record<string, string> = {
   photos: 'text-type-video',
 };
 
-function NodeIcon({ node }: { node: TopicTreeNode }) {
+function NodeIcon({ node, dropping = false }: { node: TopicTreeNode; dropping?: boolean }) {
   if (node.kind === 'folder') {
+    // 拖着东西停在文件夹上：文件夹打开、变蓝（与选中同一个链接蓝）
+    if (dropping) return <FolderOpen aria-hidden="true" className="size-3.5 shrink-0 fill-link/15 text-link" />;
     return node.knowledge
       ? <Library aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
       : <Folder aria-hidden="true" className="size-3.5 shrink-0 fill-muted text-muted-foreground" />;
@@ -97,6 +100,8 @@ export function TopicFileTree({
   /** 最近点过的文件夹：「新建总结 / 新建文件夹 / 导入」落在这里 */
   const [focusDir, setFocusDir] = useState<string>(topicDir);
   const dragging = useRef<TopicTreeNode | null>(null);
+  /** 正被拖着的那一行（原地变淡） */
+  const [draggingRel, setDraggingRel] = useState<string | null>(null);
 
   useEffect(() => {
     setExpanded(loadExpanded(topicDir) ?? new Set());
@@ -146,6 +151,7 @@ export function TopicFileTree({
     const node = dragging.current;
     dragging.current = null;
     setDropTarget(null);
+    setDraggingRel(null);
     if (node && canDropInto(node, targetDir, topicDir)) onMove(node, targetDir);
   }
 
@@ -232,7 +238,9 @@ export function TopicFileTree({
         onDrop={event => dropOn(event, topicDir)}
         className={cn(
           'flex min-h-0 flex-1 flex-col gap-px overflow-y-auto rounded-lg pb-6',
-          dropTarget === topicDir && 'shadow-[inset_0_0_0_1.5px_var(--color-foreground)]',
+          // 拖回主题根目录：整个列表垫一层很浅的链接蓝
+          'transition-colors duration-150',
+          dropTarget === topicDir && 'bg-link/5',
         )}
       >
         {searching && rows.length === 0 && (
@@ -259,16 +267,18 @@ export function TopicFileTree({
                 draggable={editable}
                 onDragStart={event => {
                   dragging.current = node;
+                  setDraggingRel(node.rel);
                   event.dataTransfer.effectAllowed = 'move';
                   event.dataTransfer.setData('text/plain', node.rel);
                 }}
-                onDragEnd={() => { dragging.current = null; setDropTarget(null); }}
+                onDragEnd={() => { dragging.current = null; setDropTarget(null); setDraggingRel(null); }}
                 onDragOver={event => overTarget(event, targetDir)}
                 onDrop={event => dropOn(event, targetDir)}
                 className={cn(
-                  'group relative flex h-7 items-center rounded-md',
-                  active || dropping ? 'bg-background shadow-card' : 'hover:bg-foreground/[0.045]',
-                  dropping && 'shadow-[0_0_0_1.5px_var(--color-foreground)]',
+                  'group relative flex h-7 items-center rounded-md transition-[background-color,opacity] duration-150',
+                  // 落点文件夹：链接蓝 10% 浅底 + 蓝字（不描框）；被拖的那一行原地变淡
+                  dropping ? 'bg-link/10' : active ? 'bg-background shadow-card' : 'hover:bg-foreground/[0.045]',
+                  draggingRel === node.rel && 'opacity-40',
                 )}
                 style={{ paddingLeft: 8 + depth * 18 }}
               >
@@ -291,10 +301,10 @@ export function TopicFileTree({
                     onDoubleClick={() => { if (node.kind !== 'folder') onOpen(node, true); }}
                     className={cn(
                       'flex h-full min-w-0 flex-1 items-center gap-1.5 pr-2 text-left text-ui outline-hidden focus-visible:ring-2 focus-visible:ring-ring rounded-md',
-                      active ? 'text-foreground' : 'text-fg-2',
+                      dropping ? 'text-link' : active ? 'text-foreground' : 'text-fg-2',
                     )}
                   >
-                    <NodeIcon node={node} />
+                    <NodeIcon node={node} dropping={dropping} />
                     <span className="min-w-0 flex-1 truncate">{node.name}</span>
                     {/* 行尾标记一律靠右对齐；悬停时让位给「⋯」（同一个位置） */}
                     <span className={cn('flex shrink-0 items-center gap-1.5', editable && 'group-hover:invisible group-has-[[data-popup-open]]:invisible')}>

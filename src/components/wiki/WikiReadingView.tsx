@@ -59,9 +59,10 @@ import { WikiEditor } from './WikiEditor';
 import { ReviewDirtyBar } from './ReviewAnnotation';
 import type { RenameOutput } from './WikiDocCard';
 import { WikiPageShell, type OpenBookRequest } from './WikiPageShell';
+import type { TopicHomeEmptyActions } from './TopicMapDrawer';
 import { REVIEW_DOT, STATUS_LABEL, TYPE_META, typeDotClass } from './wikiVisuals';
 
-export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush, review, editor, head, left, onRenameOutput, topicMeta, noteEmpty, noteFooter, openBookRequest, onOpenBookHandled, materialsTab, tree, index: displayIndex }: {
+export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush, review, editor, head, left, onRenameOutput, topicMeta, noteEmpty, noteFooter, openBookRequest, onOpenBookHandled, materialsTab, tree, homeEmptyActions, index: displayIndex }: {
   rel: string;
   /** 主题编辑时共用当前草稿的关系索引。 */
   index?: WikiIndex;
@@ -93,6 +94,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
   onOpenBookHandled?: () => void;
   /** 主题工作区「资料」标签里的本主题资料表格；只在问题页使用 */
   materialsTab?: (workspace: TopicWorkspace) => ReactNode;
+  homeEmptyActions?: (workspace: TopicWorkspace) => TopicHomeEmptyActions | undefined;
   /** 主题即文件夹：工作区左边的文件树（见 WikiPageShell.tree）；只在问题页使用 */
   tree?: (workspace: TopicWorkspace) => ReactNode;
 }) {
@@ -161,6 +163,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
         openBookRequest={openBookRequest}
         onOpenBookHandled={onOpenBookHandled}
         materialsTab={materialsTab}
+        homeEmptyActions={homeEmptyActions}
         tree={tree}
       />
     );
@@ -191,7 +194,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
 
 // ── 问题页：左正文 + 右元信息 ──────────────────────────────────────────────
 
-function QuestionLayout({ page, body, index, names, editors, reviewBar, onOpenPage, onOpenBook, head, left, onRenameOutput, topicMeta, noteEmpty, noteFooter, openBookRequest, onOpenBookHandled, materialsTab, tree }: {
+function QuestionLayout({ page, body, index, names, editors, reviewBar, onOpenPage, onOpenBook, head, left, onRenameOutput, topicMeta, noteEmpty, noteFooter, openBookRequest, onOpenBookHandled, materialsTab, tree, homeEmptyActions }: {
   page: WikiPage;
   /** 正文按外壳给的链接处理器渲染（宽屏开预览栏，窄屏整页跳转） */
   body: (onOpenPage: (rel: string) => void) => ReactNode;
@@ -212,6 +215,7 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, onOpenPa
   openBookRequest?: OpenBookRequest;
   onOpenBookHandled?: () => void;
   materialsTab?: (workspace: TopicWorkspace) => ReactNode;
+  homeEmptyActions?: (workspace: TopicWorkspace) => TopicHomeEmptyActions | undefined;
   tree?: (workspace: TopicWorkspace) => ReactNode;
 }) {
   const { t } = useTranslation('editor');
@@ -233,6 +237,7 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, onOpenPa
       openBookRequest={openBookRequest}
       onOpenBookHandled={onOpenBookHandled}
       materialsTab={materialsTab}
+      homeEmptyActions={homeEmptyActions}
       tree={tree}
       title={page.title}
       header={head ? <TopicNoteHeader page={page} meta={topicMeta} /> : <PageHeader page={page} names={names} onOpenPage={onOpenPage} />}

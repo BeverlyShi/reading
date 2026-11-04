@@ -6,9 +6,11 @@
  * 点文件夹造型 = 打开主题；点标题 = 原地改名（InlineTopicTitle，两行省略照旧），改名中卡片不可拖。
  * 卡片可按 TOPIC_DRAG_TYPE 拖进侧栏固定。「⋯」菜单（TopicMenuContent，工作区头部共用）：固定 / 取消固定、状态单选、重命名（进原地改名）、删除。
  *
- * 多选（传了 onSelect 才有）：左上角外溢一枚圆形勾选框，悬停卡片时出现、页面有选中时常驻；
- * Cmd/Ctrl+点击切换、Shift+点击区间，已有选中时点文件夹 / 标题也是切换（不打开、不改名）。
- * 选中时文件夹造型外层容器加品牌色描边与浅底（不碰 TopicFolderVisual 本身，翻盖动画照旧）。
+ * 多选（传了 onSelect 才有，2026-11-04 照原型「主题首页优化」Page 2）：左上角一枚 18px 圆形勾选框收在卡片托里，
+ * 只在悬停 / 键盘聚焦 / 已选中时出现（选择中没选的卡也不常驻空圈）；Cmd/Ctrl+点击切换、Shift+点击区间，
+ * 已有选中时点文件夹 / 标题也是切换（不打开、不改名）。
+ * 选中 = 整张卡（文件夹 + 标题）垫一块链接蓝 10% 的托、文件夹描边带一点蓝、勾选框蓝底白勾；不再描黑框。
+ * 选择中所有卡片收起「⋯」、翻盖不再随悬停掀开，没选的卡悬停只垫一层很浅的灰。
  */
 
 import { useState } from 'react';
@@ -79,12 +81,15 @@ export function TopicFolderCard({
         }
       }}
       onDragEnd={() => setDragging(false)}
-      className={cn('topic-card topic-folder-trigger group/folder relative flex min-w-0 flex-col gap-2 text-left', dragging && 'topic-card--dragging')}
+      className={cn(
+        // 托比卡片四周各外扩 6px（负边距抵掉，栅格不动）
+        'topic-card group/folder relative -m-1.5 flex min-w-0 flex-col gap-2 rounded-2xl p-1.5 text-left transition-colors duration-150',
+        !selecting && 'topic-folder-trigger',
+        selected ? 'bg-link/10' : selecting && 'hover:bg-hover',
+        dragging && 'topic-card--dragging',
+      )}
     >
-      <div
-        className={cn('cursor-pointer rounded-xl transition-[background-color,box-shadow]', selected && 'bg-primary/5 ring-2 ring-primary')}
-        onClick={onOpen}
-      >
+      <div className="cursor-pointer rounded-xl" onClick={onOpen}>
         <TopicFolderVisual materials={materials} />
       </div>
 
@@ -93,19 +98,19 @@ export function TopicFolderCard({
           checked={selected}
           label={t('selectItem', { title: page.title })}
           shape="round"
-          shown={selecting}
+          shown={false}
           revealClassName="group-hover/folder:opacity-100"
           onToggle={event => onSelect(event.shiftKey)}
-          className="absolute -top-2 -left-2 z-[3]"
+          className="absolute top-3 left-3 z-[3]"
         />
       )}
 
-      <DropdownMenu>
+      {!selecting && <DropdownMenu>
         <DropdownMenuTrigger
           aria-label={t('actionsFor', { title: page.title })}
           title={t('more')}
           data-select-ignore=""
-          className="topic-card__menu absolute top-[18px] right-1.5 z-[2] flex size-7 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          className="topic-card__menu absolute top-6 right-3 z-[2] flex size-7 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
           <Ellipsis className="size-3" />
         </DropdownMenuTrigger>
@@ -118,7 +123,7 @@ export function TopicFolderCard({
           onRename={onStartRename}
           onDelete={onDelete}
         />
-      </DropdownMenu>
+      </DropdownMenu>}
 
       <InlineTopicTitle
         title={page.title}

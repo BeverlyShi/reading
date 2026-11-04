@@ -957,6 +957,10 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                 onCollapse={workspace.toggleTree}
               />
             ) : undefined}
+            homeEmptyActions={topicDir && organizable ? workspace => ({
+              onNewSummary: () => void createOutput(workspace, topicDir),
+              onImport: onImport ? () => onImport(null) : undefined,
+            }) : undefined}
             materialsTab={isTopic ? workspace => (
               <TopicMaterialsTable
                 topic={displayPage}

@@ -101,7 +101,9 @@
     "knowledgeEnterOpen": "A {{label}} named “{{title}}” already exists — press Enter to open it",
     "emptyTopic": "Nothing here yet",
     "currentTopic": "Current topic",
-    "detachToUnsorted": "Remove from topic (back to Unsorted)"
+    "detachToUnsorted": "Remove from topic (back to Unsorted)",
+    "emptyTitle": "This topic is empty",
+    "importFiles": "Import files"
   },
   "layout": {
     "readFailed": "Couldn't read map positions. Try again. Existing positions won't be overwritten.",

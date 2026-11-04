@@ -3,13 +3,14 @@
  *
  * 照已验收原型（.design/topic-merge-demo 的 home.js + views.css；页头照 .design/workbench-home 的 TopicsHome）：
  * 标题行不放页名（侧栏「主题」已高亮，页名只留给读屏的隐藏 h1），控件靠左：搜索 /「显示」/「资料」/「地图」，新建主题留在最右。
- * 2026-10-22 起（原型「主题首页改版」方案 B）只留文件夹布局、不再按状态分组：页头下一排状态筛选
- * 「全部 / 研究中 / 待研究 / 阶段完成」（TopicsStatusFilter），卡片标题前带状态圈；页头「排序」下拉（最近编辑 / 名称）。
+ * 2026-10-22 起（原型「主题首页改版」方案 B）只留文件夹布局、不再按状态分组，卡片标题前带状态圈；
+ * 2026-11-04 起（原型「主题首页优化」Page 2）状态筛选收进页头「状态」下拉（TopicsStatusFilter，可多选，空 = 全部），
+ * 原来页头下那一排分段筛选和分隔线去掉；页头「排序」下拉（最近编辑 / 名称）。
  * 筛选与排序落 localStorage（services/topics/topicsDisplayPrefs）。列表 / 看板 / 分组条已退役。
  * 改状态走 handleSetStatus（带撤销），改到筛选之外的状态卡片随之消失。全程不报数。「地图」是独立开关，进整库地图，再点回到文件夹。
  * 改名是原地的（InlineTopicTitle）：点标题文字、或「⋯」菜单里的「重命名」，标题就地变输入框，回车保存；
  * 同时只改一个（editingRel），搜索、切筛选、进地图都会收掉。改名成功不弹 toast，卡片一闪就够。
- * 旧分组横幅在筛选行下方、栅格上方。
+ * 旧分组横幅在页头下方、栅格上方。
  *
  * 多选（主题首页批 2）：文件夹卡可勾选（勾选框悬停出现、有选中时常驻；Cmd/Ctrl+点击切换、Shift+点击按栅格渲染顺序选区间，
  * 已有选中时普通点击就是切换）。选中状态在这里：selected（rel，按插入顺序）+ anchor（上次点的那项，区间起点）。
@@ -57,7 +58,7 @@ import { TopicsMapToggle, TopicsSortMenu, TopicsStatusFilter } from '@/component
 import { TopicsSelectionBar } from '@/components/topics/TopicsSelectionBar';
 import { useTopicsDisplay } from '@/components/topics/useTopicsDisplay';
 import type { TopicEntry, TopicItemHandlers } from '@/components/topics/topicsLayout';
-import { compareTopics, type TopicsFilter } from '@/services/topics/topicsDisplayPrefs';
+import { compareTopics, matchesStatuses } from '@/services/topics/topicsDisplayPrefs';
 import { LegacyGroupsBanner } from '@/components/topics/LegacyGroupsBanner';
 import { DeleteTopicDialog, MigrateGroupsDialog, NewTopicDialog } from '@/components/topics/TopicDialogs';
 import { flashElement, truncateTitle } from '@/components/topics/topicVisuals';
@@ -193,7 +194,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
       await refreshAll();
       setCreating(null);
       // 新主题不在当前筛选里就切回「全部」，一闪高亮才看得见
-      if (prefs.filter !== 'all' && prefs.filter !== status) updateDisplay({ filter: 'all' });
+      if (!matchesStatuses(prefs.statuses, status)) updateDisplay({ statuses: [] });
       toast(i18n.t('topics:home.created'), {
         action: {
           label: i18n.t('topics:undo'),
@@ -217,7 +218,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
       toast.error(e instanceof Error ? e.message : i18n.t('topics:errors.createTopicFailed'));
       return false;
     }
-  }, [root, refreshAll, flashCard, prefs.filter, updateDisplay]);
+  }, [root, refreshAll, flashCard, prefs.statuses, updateDisplay]);
 
   // ── 改状态：只动页头 status 那一行，撤销 = 把改之前的原文写回去 ──
   // 批量：跳过已是该状态的，逐个读原文 → 写回，最后刷一次索引；部分失败时成功的保留、另报错。撤销 = 把所有原文写回
@@ -441,12 +442,12 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
       });
       // 新建的都是待研究：当前筛选看不到就切回「全部」
       // i18n-exception: 状态是落盘的 frontmatter 值
-      if (prefs.filter !== 'all' && prefs.filter !== '未解答') updateDisplay({ filter: 'all' });
+      if (!matchesStatuses(prefs.statuses, '未解答')) updateDisplay({ statuses: [] });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : i18n.t('topics:home.migrateFailed'));
       await refreshAll().catch(() => {});
     }
-  }, [root, groups, unclassified, index, books, setMark, refreshAll, prefs.filter, updateDisplay]);
+  }, [root, groups, unclassified, index, books, setMark, refreshAll, prefs.statuses, updateDisplay]);
 
   // ── 地图 ──
   const map = useRelationMap(index);
@@ -456,14 +457,13 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
   // 搜索同时搜主题名和资料（标题 / 来源域名）：资料没有跨主题的表了，搜到的资料就落在它所在的主题上
   const q = query.trim().toLowerCase();
   const visible = useMemo(() => entries
-    // i18n-exception: 缺省状态是落盘的 frontmatter 值
-    .filter(entry => prefs.filter === 'all' || (entry.page.status ?? '未解答') === prefs.filter)
+    .filter(entry => matchesStatuses(prefs.statuses, entry.page.status))
     .filter(entry => !q || entry.page.title.toLowerCase().includes(q) || entry.materials.some(book => matchesMaterialQuery(book, q)))
     .sort((a, b) => compareTopics(prefs.sort)(a.page, b.page)),
-  [entries, q, prefs.filter, prefs.sort]);
+  [entries, q, prefs.statuses, prefs.sort]);
 
-  const setFilter = useCallback((filter: TopicsFilter) => {
-    updateDisplay({ filter });
+  const setStatuses = useCallback((statuses: QuestionStatus[]) => {
+    updateDisplay({ statuses });
     setEditingRel(null);
     clearSelection();
   }, [updateDisplay, clearSelection]);
@@ -525,11 +525,12 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
                 />
               </label>
             )}
+            {!mapOn && <TopicsStatusFilter value={prefs.statuses} onChange={setStatuses} />}
             {!mapOn && <TopicsSortMenu sort={prefs.sort} onSetSort={sort => updateDisplay({ sort })} />}
             <TopicsMapToggle on={mapOn} onToggle={() => { setMapOn(on => !on); setEditingRel(null); clearSelection(); }} />
             <span className="flex-1" />
-            {/* 筛着某个状态时新建默认就是该状态；i18n-exception: 状态是落盘的 frontmatter 值 */}
-            <Button disabled={!root} onClick={() => setCreating(prefs.filter === 'all' ? '未解答' : prefs.filter)} className="h-7 gap-1.5 px-3 text-xs">
+            {/* 只筛着一个状态时新建默认就是该状态；i18n-exception: 状态是落盘的 frontmatter 值 */}
+            <Button disabled={!root} onClick={() => setCreating(prefs.statuses.length === 1 ? prefs.statuses[0] : '未解答')} className="h-7 gap-1.5 px-3 text-xs">
               <Plus className="size-3" />{t('newTopic')}
             </Button>
           </div>
@@ -554,14 +555,13 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
             </div>
           ) : (
             <>
-              <TopicsStatusFilter value={prefs.filter} onChange={setFilter} />
               {showBanner && (
                 <LegacyGroupsBanner onPick={() => setMigrateOpen(true)} onDismiss={dismissBanner} />
               )}
               <TopicsFolders
                 entries={visible}
                 searching={!!q}
-                filtered={prefs.filter !== 'all'}
+                filtered={prefs.statuses.length > 0}
                 pinned={pinned}
                 handlers={handlers}
               />
