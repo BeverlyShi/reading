@@ -67,6 +67,7 @@ import { cn } from '@/lib/utils';
 import { exclusiveTopicOutputs } from '@/services/topics/topicStats';
 import { topicMembers } from '@/services/wiki/topicRegions';
 import { TopicHome, TopicMapDrawer } from './TopicMapDrawer';
+import { readTreeOpen, writeTreeOpen } from './topicTreeOpen';
 import { TopicDocumentLayout } from './TopicDocumentLayout';
 import { ColumnFrame } from './ColumnFrame';
 import { BookOriginalBody, bookIdOfTabRel, bookTabRel, DocCardFrame } from './DocCard';
@@ -101,15 +102,6 @@ const OUTLINE_OPEN_KEY = 'wiki.topicOutlineOpen';
 const TAB_MARK: Record<WikiPageType, TabMark> = {
   output: 'summary', question: 'summary', concept: 'concept', entity: 'entity', excerpt: 'excerpt',
 };
-/** 主题文件树的开合：所有主题共用一份，记在本机 */
-const TREE_OPEN_KEY = 'wiki.topicTreeShown';
-function readTreeOpen(): boolean {
-  try { return localStorage.getItem(TREE_OPEN_KEY) !== 'false'; } catch { return true; }
-}
-function writeTreeOpen(open: boolean) {
-  try { localStorage.setItem(TREE_OPEN_KEY, String(open)); } catch { /* 存不下就只在这次会话里生效 */ }
-}
-
 function readOutlineOpen(): boolean {
   try { return localStorage.getItem(OUTLINE_OPEN_KEY) !== 'false'; } catch { return true; }
 }
@@ -509,11 +501,14 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     writeOutlineOpen(!outlineOpen);
     setOutlineOpen(!outlineOpen);
   };
-  const [treeOpen, setTreeOpen] = useState(readTreeOpen);
+  // 换到别的主题时按那个主题自己的记录重读（渲染时就对齐，不闪一帧）
+  const [tree$, setTree$] = useState(() => ({ rel: page.rel, open: readTreeOpen(page.rel) }));
+  if (tree$.rel !== page.rel) setTree$({ rel: page.rel, open: readTreeOpen(page.rel) });
+  const treeOpen = tree$.rel === page.rel ? tree$.open : readTreeOpen(page.rel);
   const toggleTree = useCallback(() => {
-    setTreeOpen(open => {
-      writeTreeOpen(!open);
-      return !open;
+    setTree$(prev => {
+      writeTreeOpen(prev.rel, !prev.open);
+      return { ...prev, open: !prev.open };
     });
   }, []);
   // ⌘\ / Ctrl+\ 开合文件树（全局侧栏是 ⌘B）
