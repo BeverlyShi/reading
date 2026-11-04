@@ -102,7 +102,7 @@ export function truncateTitle(title: string, max: number): string {
 }
 
 /**
- * 给页面上的某一块打一次高亮（2px 品牌色外描边，2.4s 渐隐），顺手滚进视野。
+ * 给页面上的某一块打一次高亮（2px 品牌色外描边，2.4s 渐隐；主题文件夹卡上是链接蓝浅托），顺手滚进视野。
  * 等一拍再找：调用时往往刚刷新完索引，新卡片还没渲染出来。
  */
 export function flashElement(find: () => Element | null | undefined) {

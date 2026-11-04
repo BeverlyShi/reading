@@ -73,6 +73,7 @@
   选中 = 整张卡（文件夹 + 标题）垫 `bg-link/10` 的托（`rounded-2xl p-1.5 -m-1.5`，负边距抵掉、栅格不动）、文件夹描边换成 link 32% 混 border（`topicHome.css`）、
   左上角 18px 圆形勾选框（`TopicCheckbox` round：收在托里 `top-3 left-3`，选中 `bg-link` 白勾，未选 `border-fg-5` 白底）。
   勾选框只在悬停 / 键盘聚焦 / 已选中时出现，选择中没选的卡也不常驻空圈，悬停垫 `bg-hover`；选择中所有卡收起「⋯」、去掉 `topic-folder-trigger`（翻盖不掀）。
+  新建 / 改名 / 改状态后的一闪高亮在文件夹卡上也不描黑框，改成垫一下同色的链接蓝 10% 托再淡掉（`.topic-card.topic-flash`）；文档页横幅的高亮仍是通用的品牌色外描边。
   底部操作条（`TopicsSelectionBar`）白底细边、`rounded-xl` + `shadow-float`：取消选择 ｜「标为」+ 研究中 / 待研究 / 阶段完成三个直接点的按钮（带 12px 状态圈）｜ 删除。
 - 旧分组横幅 `rounded-xl border-primary/14 bg-primary/8`，13px 字。地图视图容器 `rounded-xl border`，高 `calc(100vh - 180px)`、至少 540px。
 
