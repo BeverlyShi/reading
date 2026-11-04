@@ -66,7 +66,7 @@ import { useCiteStore } from '@/stores/citeStore';
 import { cn } from '@/lib/utils';
 import { exclusiveTopicOutputs } from '@/services/topics/topicStats';
 import { topicMembers } from '@/services/wiki/topicRegions';
-import { TopicHome, TopicMapDrawer } from './TopicMapDrawer';
+import { TopicHome, TopicMapDrawer, type TopicHomeEmptyActions } from './TopicMapDrawer';
 import { readTreeOpen, writeTreeOpen } from './topicTreeOpen';
 import { TopicDocumentLayout } from './TopicDocumentLayout';
 import { ColumnFrame } from './ColumnFrame';
@@ -302,7 +302,7 @@ export interface OpenBookRequest {
   seq: number;
 }
 
-export function WikiPageShell({ page, title, header, body, aside, head, left, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap, onRenameOutput, openBookRequest, onOpenBookHandled, materialsTab, tree }: {
+export function WikiPageShell({ page, title, header, body, aside, head, left, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap, onRenameOutput, openBookRequest, onOpenBookHandled, materialsTab, tree, homeEmptyActions }: {
   page: WikiPage;
   /** 页面标题：进主题标签那一格（栏头撤了之后，标题只在标签上） */
   title: string;
@@ -341,6 +341,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   tree?: (workspace: TopicWorkspace) => ReactNode;
   /** 主题工作区：「资料」标签（哨兵 rel MATERIALS_TAB_REL）里的本主题资料表格；不给就开不出这个标签 */
   materialsTab?: (workspace: TopicWorkspace) => ReactNode;
+  /** 主题工作区：主题还空着时首页引导上的「新建总结」「导入文件」；不给就照旧写「还没有内容」 */
+  homeEmptyActions?: (workspace: TopicWorkspace) => TopicHomeEmptyActions | undefined;
 }) {
   const { t } = useTranslation('page');
   const { t: tMaterials } = useTranslation('materials');
@@ -687,6 +689,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     <TopicHome
       title={title}
       empty={homeEmpty}
+      emptyActions={homeEmpty ? homeEmptyActions?.(workspace) : undefined}
       graph={<RelationGraph onContainer={setMapContainer} />}
       onExpand={() => void openMap()}
     >

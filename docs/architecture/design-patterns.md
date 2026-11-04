@@ -77,6 +77,14 @@
   底部操作条（`TopicsSelectionBar`）白底细边、`rounded-xl` + `shadow-float`：取消选择 ｜「标为」+ 研究中 / 待研究 / 阶段完成三个直接点的按钮（带 12px 状态圈）｜ 删除。
 - 旧分组横幅 `rounded-xl border-primary/14 bg-primary/8`，13px 字。地图视图容器 `rounded-xl border`，高 `calc(100vh - 180px)`、至少 540px。
 
+### 主题工作区：文件树开合与空主题首页（2026-11-04，原型「主题首页优化」Page 3）
+
+- 左边文件树（`TopicFileTree`）的开合每个主题各记各的（`components/wiki/topicTreeOpen.ts`，本机 `wiki.topicTreeCollapsed` = 收起过的主题 rel 列表）：
+  默认展开，只有用户在这个主题里主动收起过才收着；新建主题一律展开。老版本全局共用的 `wiki.topicTreeShown` 不再读；主题改名后按新主题算。
+- 空主题首页（一个标签都没开、主题里还没有任何东西）：原来写「还没有内容」的那块地图位置（`TopicHome`，200 高 `rounded-xl bg-sidebar`）换成居中引导——
+  32px `bg-muted` 圆角 8 的图标块（`FolderOpen` 16）+ 14px / 600「这个主题还是空的」+「新建总结」（默认实心按钮，这一屏唯一的主按钮）「导入文件」（outline）。
+  不写说明小字。两个按钮与文件树「+」菜单里的「新建总结」「导入文件…」走同一条路（落在主题根目录）；有了第一份东西就换回地图。只读主题不给动作，照旧写「还没有内容」。
+
 ### 概览（工作台首页，2026-10-06；2026-10-22 改名并放进每日速递）
 
 待办 / 最近的视觉标准是原型 `.design/workbench-home/project/`（`Main` / `LinkTopic` / `Empty` 画板，不入库），2026-10-22 版式照已验收原型 App.dc.html 的概览页，

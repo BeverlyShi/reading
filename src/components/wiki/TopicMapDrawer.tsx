@@ -9,7 +9,7 @@
  */
 
 import { useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, BookOpen, ChevronDown, ChevronRight, Download, FilePlus, LogOut, Maximize2, MoreHorizontal, Plus, Trash2, X } from 'lucide-react';
+import { ArrowRight, BookOpen, ChevronDown, ChevronRight, Download, FilePlus, FolderOpen, LogOut, Maximize2, MoreHorizontal, Plus, Trash2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import type { RelationMap } from '@/services/wiki/relationMapTypes';
@@ -27,6 +27,7 @@ import {
 import { MENU_ITEM } from '@/components/topics/TopicActionsMenu';
 import { TopicPickerPanel, type TopicOption } from '@/components/topics/TopicPickerPanel';
 import { TREE_ACTION } from '@/components/topics/workspaceTree';
+import { Button } from '@/components/ui/button';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from '@/components/ui/drawer';
 import { bookIdOfTabRel, bookTabRel } from './DocCard';
 import type { OpenPeek } from './peekContext';
@@ -111,22 +112,51 @@ export function TopicMapDrawer({ open, onClose, onExpand, graph, children }: {
   );
 }
 
+/** 空主题首页的两个动作：与文件树「+」菜单里的「新建总结」「导入文件…」走同一条路 */
+export interface TopicHomeEmptyActions {
+  onNewSummary: () => void;
+  onImport?: () => void;
+}
+
 /**
  * 主题首页（一个标签都没开）：抽屉的内容平铺在标题下面——地图卡片（右上角放大到全库地图）+ 列表（children）。
- * 主题里还没有东西时地图换成一块空的主题区域，写「还没有内容」，动作留在列表的组名行。
+ * 主题里还没有东西时地图换成一块空的主题区域：
+ * - 给了 emptyActions（可整理的主题，2026-11-04 照原型「主题首页优化」Page 3）：文件夹小图标 +「这个主题还是空的」
+ *  +「新建总结」（实心，这一屏唯一的主按钮）「导入文件」（描边）。有了第一份东西就换回地图。
+ * - 没给（只读）：照旧写「还没有内容」。
  */
-export function TopicHome({ title, empty, graph, onExpand, children }: {
+export function TopicHome({ title, empty, graph, onExpand, emptyActions, children }: {
   title: string;
   empty: boolean;
   /** 地图的挂载槽（外壳把 KnowledgeMap portal 进来） */
   graph: ReactNode;
   onExpand: () => void;
+  emptyActions?: TopicHomeEmptyActions;
   children?: ReactNode;
 }) {
   const { t } = useTranslation('map');
   return (
     <div data-topic-home="" className="mt-6">
-      {empty ? (
+      {empty && emptyActions ? (
+        <section
+          aria-label={t('drawer.emptyTitle')}
+          data-topic-home-empty=""
+          className="flex h-[200px] flex-col items-center justify-center rounded-xl bg-sidebar text-center"
+        >
+          <span aria-hidden="true" className="mb-2.5 flex size-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+            <FolderOpen className="size-4" />
+          </span>
+          <h2 className="text-sm font-semibold text-foreground">{t('drawer.emptyTitle')}</h2>
+          <div className="mt-3.5 flex gap-2">
+            <Button onClick={emptyActions.onNewSummary}>
+              <FilePlus aria-hidden="true" className="size-3" />{t('drawer.newSummary')}
+            </Button>
+            <Button variant="outline" disabled={!emptyActions.onImport} onClick={emptyActions.onImport}>
+              <Download aria-hidden="true" className="size-3" />{t('drawer.importFiles')}
+            </Button>
+          </div>
+        </section>
+      ) : empty ? (
         <div data-topic-home-empty="" className="relative h-[200px] overflow-hidden rounded-xl bg-sidebar">
           <div className="absolute inset-x-8 inset-y-7 flex items-center justify-center rounded-full bg-muted">
             <span className="text-xs text-muted-foreground">{t('drawer.emptyTopic')}</span>
