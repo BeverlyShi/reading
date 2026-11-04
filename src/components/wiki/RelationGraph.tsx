@@ -1,4 +1,4 @@
-import { X } from 'lucide-react';
+import { X } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 
 /** The small window hosts the shell's persistent map instance. */

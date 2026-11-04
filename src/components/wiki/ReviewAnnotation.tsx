@@ -11,7 +11,7 @@
  */
 
 import { useMemo } from 'react';
-import { Check, ChevronRight, Sparkle, X } from 'lucide-react';
+import { Check, ChevronRight, Sparkles, X } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import type { ReviewChange } from '@/services/wiki/reviewDiff';
@@ -58,7 +58,7 @@ export function ReviewNoteCard({ change, busy, active, onActivate, onAccept, onR
     >
       <div className="-mr-1.5 flex items-center gap-2">
         <span className="flex flex-1 items-center gap-1.5 text-meta font-semibold text-fg-2">
-          <Sparkle aria-hidden="true" className="size-3 text-review" />
+          <Sparkles aria-hidden="true" className="size-3 text-review" />
           {t(`review.note.${change.kind}`)}
         </span>
         <button

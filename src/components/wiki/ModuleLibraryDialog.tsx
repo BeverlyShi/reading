@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Blocks, Search, Sparkles, Trash2 } from 'lucide-react';
+import { Blocks, Search, Sparkles, Trash2 } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';

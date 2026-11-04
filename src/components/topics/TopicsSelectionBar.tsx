@@ -5,7 +5,7 @@
  * 按钮：「取消选择」｜「标为」三个状态直接点（研究中 / 待研究 / 阶段完成，带状态圈，一次点完）｜「删除」（打开删除确认弹窗）。
  * 改状态、删除确认成功后页面清空选择，操作条随之消失；删除弹窗取消则选择保留。
  */
-import { Trash2, X } from 'lucide-react';
+import { Trash2, X } from '@/components/ui/icons';
 import { cn } from '@/lib/utils';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';

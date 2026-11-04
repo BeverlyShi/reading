@@ -10,7 +10,7 @@
  */
 
 import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
-import { Loader2 } from 'lucide-react';
+import { LoaderCircle } from '@/components/ui/icons';
 import { cn } from '@/lib/utils';
 import { useTranslation } from 'react-i18next';
 
@@ -161,7 +161,7 @@ function TitleEditor({ title, validate, onCommit, onCancel, inputClassName, clas
           )}
         />
         {busy && (
-          <Loader2
+          <LoaderCircle
             aria-label={t('inlineTitle.renaming')}
             className="absolute top-1/2 right-0 size-3 -translate-y-1/2 animate-spin text-muted-foreground"
           />

@@ -16,7 +16,7 @@
  */
 
 import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
-import { Check, ChevronDown, ChevronRight, FolderPlus, Link2, MoreHorizontal, Plus, Trash2, Unlink } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Ellipsis, FolderPlus, Link2, Plus, Trash2, Unlink } from '@/components/ui/icons';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
@@ -172,7 +172,7 @@ function OpenRow({ item, topic, onToggle, onStart, onLink, onUnlink, onRemove, o
             title={t('todo.more')}
             className={ICON_BTN}
           >
-            <MoreHorizontal className="size-3.5" />
+            <Ellipsis className="size-3.5" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-auto min-w-[196px]">
             {linked ? (

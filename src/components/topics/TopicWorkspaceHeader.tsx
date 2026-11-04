@@ -7,7 +7,7 @@
  * 专注态（整屏阅读）时标签条藏了：「‹」退出专注，接书名 + 按下态的 ⤢ +「Esc 退出」。
  */
 
-import { ChevronLeft, Maximize2 } from 'lucide-react';
+import { ChevronLeft, Maximize2 } from '@/components/ui/icons';
 import { cn } from '@/lib/utils';
 import { useTranslation } from 'react-i18next';
 

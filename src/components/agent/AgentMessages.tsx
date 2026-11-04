@@ -7,7 +7,7 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { ArrowRight, BookOpen, Brain, Check, ChevronRight, CircleAlert, CircleCheck, FileCode, FileText, SquareTerminal, TextQuote, Wrench } from 'lucide-react';
+import { ArrowRight, BookOpen, Brain, Check, ChevronRight, FileCode, FileText, SquareTerminal, TextQuote, TriangleAlert, Wrench } from '@/components/ui/icons';
 import type { AgentAttachment, AgentAttachmentKind, AskAnswer, AskQuestion, PageChange } from '@reading/core/agent';
 import { Attachment, AttachmentContent, AttachmentMedia, AttachmentTitle, AttachmentTrigger } from '@/components/ui/attachment';
 import { openAttachment } from '@/services/agentAttachments';
@@ -86,7 +86,7 @@ function ToolLine({ block, t }: { block: Extract<AgentBlock, { kind: 'tool' }>; 
     ? t('toolRunning', { label })
     : block.status === 'error' ? t('toolFailed', { label }) : label;
   const full = detail ? `${text} · ${detail}` : text;
-  const icon = block.tool === 'bash' ? <SquareTerminal size={14} aria-hidden /> : block.status === 'error' ? <CircleAlert size={14} aria-hidden /> : <Wrench size={14} aria-hidden />;
+  const icon = block.tool === 'bash' ? <SquareTerminal size={14} aria-hidden /> : block.status === 'error' ? <TriangleAlert size={14} aria-hidden /> : <Wrench size={14} aria-hidden />;
   if (block.status === 'error' && block.error) {
     return <Collapsible label={full} status="error" icon={icon}>{block.error}</Collapsible>;
   }
@@ -158,7 +158,7 @@ function answerText(a: AskAnswer | undefined, t: T): string {
 
 function QuestionTrace({ block, t }: { block: Extract<AgentBlock, { kind: 'question' }>; t: T }) {
   const lines = block.questions.map((q, i) => `${q.question}\n→ ${answerText(block.answers?.[i], t)}`).join('\n\n');
-  return <Collapsible label={t('qAsked')} icon={<CircleCheck size={14} aria-hidden />}>{lines}</Collapsible>;
+  return <Collapsible label={t('qAsked')} icon={<Check size={14} aria-hidden />}>{lines}</Collapsible>;
 }
 
 /** 问卷：单选点了就到下一题（最后一题直接提交），多选、自己写用「下一题 / 提交」 */

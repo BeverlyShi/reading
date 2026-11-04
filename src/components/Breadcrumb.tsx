@@ -12,7 +12,7 @@
 
 import { Fragment } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronLeft } from 'lucide-react';
+import { ChevronLeft } from '@/components/ui/icons';
 import { cn } from '@/lib/utils';
 
 export interface BreadcrumbItem {

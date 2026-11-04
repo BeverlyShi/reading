@@ -1,5 +1,6 @@
 # 设计规范（Design Spec）
 
+> 版本 v2.1 ｜ 2026-11-04（图标：线宽固定 1.5px、语义图标表、同义图标合并、实心规则、10px 禁用单）
 > 版本 v2 ｜ 2026-10-28（设计规范 v2：灰阶、字号、行高、圆角、阴影收成具名 token，守门测试扩到图标与颜色）
 >
 > 本文件只写**规则**，是落地代码时的单一事实源。各页面当时怎么落地的（尺寸、间距、交互细节）见 `design-patterns.md`。
@@ -112,7 +113,17 @@ wiki 页面的类型点与色块统一从 `wikiVisuals.ts` 的 `TYPE_META` 取�
 
 ## 3. 图标
 
-只用 lucide 一套，线宽统一 2（不传 `strokeWidth`）。图标跟着旁边的字走，**`components/ui` 之外每个图标都要写尺寸**：
+只用 lucide 一套。页面（`components/ui` 底座之外）只从语义图标表 `src/components/ui/icons.ts` 取图标，不直接 import `lucide-react`。
+
+### 3.1 线宽：所有尺寸固定 1.5px
+
+lucide 按 24 网格画、线宽 2 会跟着尺寸缩放，12px 只剩 1px、10px 只剩 0.83px，几档摆在一起像几套库。
+`App.css` 的 `svg.lucide` 规则（base 层）用 `vector-effect: non-scaling-stroke` 把线宽固定成屏幕上的 1.5px，10–16px 一样粗。
+代码里不传 `strokeWidth`，也不传 `absoluteStrokeWidth`。
+
+### 3.2 尺寸
+
+图标跟着旁边的字走，**`components/ui` 之外每个图标都要写尺寸**：
 
 | 尺寸 | 类 | 配什么字 / 用在哪 |
 |---|---|---|
@@ -123,8 +134,41 @@ wiki 页面的类型点与色块统一从 `wikiVisuals.ts` 的 `TYPE_META` 取�
 
 - shadcn 底座的兜底尺寸与上表一致：按钮 / 菜单 / 下拉 / 命令面板 / 输入框组 12，侧栏一级 14，徽标 10，附件 16。
 - 只有图标的按钮 3 种外框：20（`size="icon-xs"`，图标 12，行内小钮）；24（`icon-sm`，图标 12，列表行悬停操作、⋯）；28（`icon`，图标 14，页头 / 工具条）。
-- 自绘 SVG（状态圈、地图连线）线宽两档：图标 2、图形 1–1.5，写 `design-token-exception` 注释。封面、头像、插图不受此约束。
+- **10px 只给简单图形**（箭头、⌄、×、勾、点、锁这类）。线条多的图标缩到 10px 会糊，最小 12：
+  Settings、SlidersHorizontal、Sparkles、Brain、Waypoints、Blocks、Boxes、Images、AudioLines（单子在 `icons.ts` 的 `NO_TINY_ICONS`）。
+
+### 3.3 一个含义一个图标
+
+`icons.ts` 按含义分组，每行注明含义。要表达的含义表里已有，就用表里那个；新含义先在表里加一行再用。
+已合并掉、不再使用的同义图标：
+
+| 含义 | 只用 | 不用 |
+|---|---|---|
+| 编辑、改名 | `Pencil` | PencilLine、Edit 系列 |
+| 链接、网址 | `Link2` | Link |
+| 新建页面 | `FilePlus` | FilePlus2 |
+| 显示 / 阅读设置 | `SlidersHorizontal` | Settings2（应用设置仍用 `Settings`） |
+| AI | `Sparkles` | Sparkle |
+| 警告、出错 | `TriangleAlert` | AlertTriangle、CircleAlert |
+| 确认、完成 | `Check` | CircleCheck、CheckCircle2（「全部已读」用 `CheckCheck`） |
+| 代码、看源码 | `Code` | Code2 |
+| 加载中 | `LoaderCircle` | Loader2 |
+| 更多 | `Ellipsis` | MoreHorizontal |
+| 表格 | `Table` | Table2 |
+| 日期 | `CalendarDays` | Calendar |
+
+`SquarePen` 专指「新对话」，不当编辑用。
+
+### 3.4 实心与线框
+
+默认线框。实心只用在两处：开关的「开」态（`Pin` 已固定），媒体播放控件（`Play` 播放、`Square` 停止）。实心写 `fill-current` 或 `fill="currentColor"`。
+不手画方块、圆点来代替图标。
+
+### 3.5 自绘 SVG 与其他
+
+- 自绘的图标类 SVG（状态圈）线宽 1.5，与 lucide 一致；图形（地图连线、区域）1–1.5。都写 `design-token-exception` 注释。封面、头像、插图不受此约束。
 - 不用 emoji 或 Unicode 字符当图标。
+- 用户模块沙箱（`reactModuleSandbox`）和内置组件源码里的 lucide 给用户模块用，不走这张表。
 
 ## 4. 控件与间距
 
@@ -185,11 +229,13 @@ shadcn 底座里的 `shadow-sm / md / lg` 保留。不写 `shadow-[…]` 任意�
 1. 字号写 `text-[Npx]`，或用了 `text-lg` 及以上；CSS `font-size` 不在 10 / 11 / 12 / 13 / 14 / 16。
 2. 字重不是 400 / 600。
 3. 传了 `strokeWidth`。
-4. `components/ui` 之外的 lucide 图标没写尺寸，或尺寸不在 10 / 12 / 14 / 16（尺寸由变量传入的放行）。
+4. `components/ui` 之外的图标没写尺寸，或尺寸不在 10 / 12 / 14 / 16（尺寸由变量传入的放行）；`NO_TINY_ICONS` 上的图标用了 10px。
 5. ts / tsx 里写死 `#hex` / `rgb()` / `rgba()` 色值。
 6. 用了 Tailwind 调色板类（`red-500` 之类）。
 7. 用了透明度灰：`text-foreground/数字`、`text-muted-foreground/数字`、`border-border/数字`、`bg-muted/数字`。
 8. 圆角任意值 `rounded-[Npx]`，以及裸 `rounded`（它等于 10px，写明档位）。
+9. `components/ui` 之外直接 import `lucide-react`（图标表、用户模块沙箱、内置组件源码除外）。
+10. 图标表 `icons.ts` 里出现了 §3.3 已合并掉的同义图标。
 
 例外：命中行或上一行写 `design-token-exception: 原因`；或进测试里的文件级名单（写明放行哪些规则、为什么，尽量少）。
 守门测试只拦「档外」；「档内但用错地方」（比如面板标题用了 16）拦不住，新界面写完要对照 §2–§4 自查。

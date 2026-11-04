@@ -19,7 +19,7 @@
  */
 import { useMemo, useState, type ComponentProps, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CalendarDays, ChevronRight, CircleDot, Folder, Plus, Rss, Search, X } from 'lucide-react';
+import { CalendarDays, ChevronRight, CircleDot, Folder, Plus, Rss, Search, X } from '@/components/ui/icons';
 import { enUS, zhCN } from 'react-day-picker/locale';
 import { Button } from '@/components/ui/button';
 import { Calendar, CalendarDayButton } from '@/components/ui/calendar';

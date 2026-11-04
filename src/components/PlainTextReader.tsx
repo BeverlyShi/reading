@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FileText } from 'lucide-react';
+import { FileText } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { getContentRawText } from '@/services/contentRawService';
 import type { Book } from '@/types/book';

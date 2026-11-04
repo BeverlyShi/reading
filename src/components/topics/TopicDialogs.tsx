@@ -5,7 +5,7 @@
  */
 
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Check } from 'lucide-react';
+import { Check } from '@/components/ui/icons';
 import { cn } from '@/lib/utils';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
 import type { LegacyGroup } from '@/services/topics/legacyGroups';

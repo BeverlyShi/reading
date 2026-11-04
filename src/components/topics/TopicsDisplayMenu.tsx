@@ -7,7 +7,7 @@
  * - TopicsMapToggle：「地图」开关，进整库地图，再点回到文件夹。
  * 页头小按钮：带细边框的 24 高小按钮（HEADER_BTN）。
  */
-import { ArrowUpDown, ChevronDown, ListFilter, Share2 } from 'lucide-react';
+import { ArrowUpDown, ChevronDown, ListFilter, Share2 } from '@/components/ui/icons';
 import { cn } from '@/lib/utils';
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';

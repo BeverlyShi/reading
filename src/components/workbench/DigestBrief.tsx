@@ -13,7 +13,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlarmClock, ChevronLeft, ChevronRight } from 'lucide-react';
+import { AlarmClock, ChevronLeft, ChevronRight } from '@/components/ui/icons';
 import { cn } from '@/lib/utils';
 import { currentUiLanguage } from '@/i18n';
 import { publishDigestDate } from '@/services/appContextService';

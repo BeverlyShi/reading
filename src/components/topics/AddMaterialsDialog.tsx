@@ -6,7 +6,7 @@
  */
 
 import { useMemo, useState } from 'react';
-import { Download, Search } from 'lucide-react';
+import { Download, Search } from '@/components/ui/icons';
 import { cn } from '@/lib/utils';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import type { WikiIndex } from '@/services/wiki/wikiIndex';

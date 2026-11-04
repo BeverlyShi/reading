@@ -16,7 +16,7 @@
  */
 
 import { useEffect, useState } from 'react';
-import { ChevronLeft } from 'lucide-react';
+import { ChevronLeft } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 
 interface FullscreenOverlayProps {

@@ -10,7 +10,7 @@
  */
 
 import { useMemo, type ReactNode } from 'react';
-import { Boxes, FileText, Folder, Lightbulb, Quote, type LucideIcon } from 'lucide-react';
+import { Boxes, FileText, Folder, Lightbulb, type LucideIcon, Quote } from '@/components/ui/icons';
 import { useBookStore } from '@/stores/bookStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';

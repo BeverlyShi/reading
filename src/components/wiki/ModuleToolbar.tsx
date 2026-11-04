@@ -7,7 +7,7 @@
  */
 
 import { useState, type ReactNode } from 'react';
-import { AlignCenter, AlignLeft, AlignRight, ChevronDown, GripVertical, Trash2 } from 'lucide-react';
+import { AlignCenter, AlignLeft, AlignRight, ChevronDown, GripVertical, Trash2 } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';

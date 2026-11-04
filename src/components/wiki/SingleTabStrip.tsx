@@ -5,7 +5,7 @@
  * 只是不接标签状态机：不能拖、不能分屏、没有右键菜单、没有「+」。✕ = 离开这一屏。
  */
 
-import { X } from 'lucide-react';
+import { X } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 

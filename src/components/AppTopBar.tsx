@@ -14,7 +14,7 @@
 
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Maximize2 } from 'lucide-react';
+import { Maximize2 } from '@/components/ui/icons';
 import { Breadcrumb, type BreadcrumbItem } from '@/components/Breadcrumb';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { useIsWide } from '@/components/wiki/usePageTabs';
