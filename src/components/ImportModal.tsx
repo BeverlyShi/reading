@@ -1,7 +1,7 @@
 import { useState, useRef, useCallback, useEffect, useMemo, type DragEvent } from 'react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
-import { Loader2, FileText, Link, Upload, Plus, Globe, Check, ChevronRight, ChevronLeft } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, FileText, Globe, Link2, LoaderCircle, Plus, Upload } from '@/components/ui/icons';
 import {
   Dialog,
   DialogContent,
@@ -49,7 +49,7 @@ const NEW_ALBUM = 'new';
 
 const TABS = [
   { id: 'file', labelKey: 'modal.tabs.file', icon: FileText },
-  { id: 'url', labelKey: 'modal.tabs.url', icon: Link },
+  { id: 'url', labelKey: 'modal.tabs.url', icon: Link2 },
 ] as const satisfies readonly { id: Tab; labelKey: string; icon: typeof FileText }[];
 
 export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicRel, destDir }: ImportModalProps) {
@@ -431,7 +431,7 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
             </button>
             {loading && (
               <div className="flex items-center justify-center gap-2 text-ui text-muted-foreground">
-                <Loader2 className="size-3.5 animate-spin" />
+                <LoaderCircle className="size-3.5 animate-spin" />
                 {t('modal.importing')}
               </div>
             )}
@@ -440,7 +440,7 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
 
         {(step === 'scanning' || step === 'importing') && (
           <div className="flex items-center justify-center gap-2 py-12 text-ui text-muted-foreground">
-            <Loader2 className="size-3.5 animate-spin" />
+            <LoaderCircle className="size-3.5 animate-spin" />
             {step === 'scanning'
               ? t('modal.scan.scanning')
               : photoJob
@@ -563,7 +563,7 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
               className="w-full"
             >
               {loading
-                ? <><Loader2 className="size-3.5 mr-2 animate-spin" />{t('modal.fetching')}</>
+                ? <><LoaderCircle className="size-3.5 mr-2 animate-spin" />{t('modal.fetching')}</>
                 : t('modal.importArticle')}
             </Button>
           </div>

@@ -6,8 +6,10 @@
  * - 字号：用具名档 text-tiny 10 / text-meta 11 / text-xs 12 / text-ui 13 / text-sm 14 / text-base 16（定义在 App.css @theme），
  *   不写 text-[Npx] 任意值；text-lg、text-xl 及以上禁用。CSS 里 `font-size: Npx` 的 N 必须在这六档内。
  * - 字重只 400 / 600：font-medium / bold / extrabold / black / light 与 font-[数字] 禁用；CSS font-weight 只允许 400 / 600 / normal / inherit。
- * - 图标：不传 strokeWidth；lucide 图标（components/ui 底座之外）必须写尺寸，且只能是 10 / 12 / 14 / 16
+ * - 图标：不传 strokeWidth；图标（components/ui 底座之外）必须写尺寸，且只能是 10 / 12 / 14 / 16
  *   （size-2.5 / size-3 / size-3.5 / size-4，或 size={10|12|14|16}）。尺寸由变量传入的放行。
+ *   底座之外只从语义图标表 @/components/ui/icons 取图标，不直接 import 'lucide-react'；
+ *   表里不许出现已合并掉的同义图标；NO_TINY_ICONS 单子上的复杂图标不许用 10px。
  * - 颜色：ts / tsx 里不写 #hex、rgb()、rgba() 色值，一律走 App.css 的 token；不用 Tailwind 调色板类（red-500 之类）；
  *   不用透明度拼出来的灰（text-foreground/70、text-muted-foreground/60、border-border/50 → text-fg-2 / text-fg-4 / border-border-soft）。
  * - 圆角：只用 xs 4 / sm 6 / md 8 / lg 10 / xl 14 / 2xl 16 / full，不写 rounded-[Npx]，也不写裸 rounded（它等于 10px）；
@@ -152,6 +154,36 @@ function openTag(src: string, start: number): string {
   return src.slice(start);
 }
 
+/** 语义图标表 */
+const ICONS_FILE = path.join(SRC, 'components/ui/icons.ts');
+const ICONS_SRC = fs.readFileSync(ICONS_FILE, 'utf8');
+/** 10px 禁用的复杂图标（读 icons.ts 里的 NO_TINY_ICONS） */
+const NO_TINY = new Set([...(/NO_TINY_ICONS\s*=\s*\[([^\]]*)\]/.exec(ICONS_SRC)?.[1] ?? '').matchAll(/'(\w+)'/g)].map(m => m[1]));
+const ICON_SIZE_TINY = /\bsize-2\.5(?![\d.])|\bsize=\{?["']?10["']?\}?(?![\d])/;
+/** 已合并掉的同义图标：不许回到表里（左边是被并掉的，注释写并到了哪个） */
+const MERGED_SYNONYMS = [
+  'PencilLine', // → Pencil
+  'Link', // → Link2
+  'FilePlus2', // → FilePlus
+  'Settings2', // → SlidersHorizontal
+  'Sparkle', // → Sparkles
+  'AlertTriangle', 'CircleAlert', 'OctagonAlert', // → TriangleAlert
+  'CircleCheck', 'CheckCircle2', 'CircleCheckBig', // → Check
+  'Code2', 'CodeXml', // → Code
+  'Loader2', 'Loader', // → LoaderCircle
+  'MoreHorizontal', // → Ellipsis
+  'Table2', // → Table
+  'Calendar', // → CalendarDays
+  'Edit', 'Edit2', 'Edit3', 'PenLine', // → Pencil
+];
+/** 可以直接 import 'lucide-react' 的底座之外文件 */
+const LUCIDE_DIRECT_OK: Record<string, string> = {
+  'src/components/ui/icons.ts': '语义图标表本身',
+  'src/components/wiki/reactModuleSandbox.tsx': '用户模块沙箱，整包给模块代码用',
+  'src/data/moduleComponents.ts': '内置组件源码（字符串）里写给用户模块的 import',
+};
+const ICON_IMPORT = /import\s*\{([^}]*)\}\s*from\s*["'](?:lucide-react|@\/components\/ui\/icons)["']/;
+
 function scanIcons(): string[] {
   const hits: string[] = [];
   for (const file of walk(SRC)) {
@@ -159,21 +191,28 @@ function scanIcons(): string[] {
     const rel = relOf(file);
     if (rel.startsWith('src/components/ui/')) continue; // 底座组件靠 [&_svg] 兜底尺寸
     const src = fs.readFileSync(file, 'utf8');
-    const imp = /import\s*\{([^}]*)\}\s*from\s*["']lucide-react["']/.exec(src);
+    const imp = ICON_IMPORT.exec(src);
     if (!imp) continue;
-    const names = imp[1].split(',')
+    /** 本地名 → 原名 */
+    const names = new Map(imp[1].split(',')
       .map(s => s.trim()).filter(s => s && !s.startsWith('type '))
-      .map(s => s.split(/\s+as\s+/).pop()!.trim())
-      .filter(s => /^[A-Z]/.test(s));
-    if (!names.length) continue;
+      .map(s => s.split(/\s+as\s+/).map(x => x.trim()))
+      .filter(([orig]) => /^[A-Z]/.test(orig))
+      .map(([orig, alias]) => [alias ?? orig, orig] as const));
+    if (!names.size) continue;
     const lines = src.split('\n');
-    const tagRe = new RegExp(`<(${names.join('|')})\\b`, 'g');
+    const tagRe = new RegExp(`<(${[...names.keys()].join('|')})\\b`, 'g');
     let m: RegExpExecArray | null;
     while ((m = tagRe.exec(src))) {
       const tag = openTag(src, m.index);
-      if (ICON_SIZE_OK.test(tag) || ICON_SIZE_DYNAMIC.test(tag)) continue;
       const line = src.slice(0, m.index).split('\n').length - 1;
       if (excepted(lines, line)) continue;
+      const orig = names.get(m[1])!;
+      if (NO_TINY.has(orig) && ICON_SIZE_TINY.test(tag)) {
+        hits.push(`${rel}:${line + 1}: <${m[1]}>（复杂图标不用 10px，至少 12）`);
+        continue;
+      }
+      if (ICON_SIZE_OK.test(tag) || ICON_SIZE_DYNAMIC.test(tag)) continue;
       const why = ICON_SIZE_ANY.test(tag) ? '尺寸不在 10/12/14/16 档内' : '没写尺寸';
       hits.push(`${rel}:${line + 1}: <${m[1]}>（图标${why}）`);
     }
@@ -181,13 +220,48 @@ function scanIcons(): string[] {
   return hits;
 }
 
+/** 底座之外直接 import 'lucide-react' 的文件 */
+function scanLucideImports(): string[] {
+  const hits: string[] = [];
+  for (const file of walk(SRC)) {
+    if (!/\.tsx?$/.test(file)) continue;
+    const rel = relOf(file);
+    if (rel.startsWith('src/components/ui/') || LUCIDE_DIRECT_OK[rel]) continue;
+    const lines = fs.readFileSync(file, 'utf8').split('\n');
+    lines.forEach((line, i) => {
+      if (/^\s*(?:import|export)\b.*from\s*["']lucide-react["']|^\s*\}\s*from\s*["']lucide-react["']/.test(line) && !excepted(lines, i)) {
+        hits.push(`${rel}:${i + 1}: 从 @/components/ui/icons 取图标，不直接 import 'lucide-react'`);
+      }
+    });
+  }
+  return hits;
+}
+
+/** 图标表 export 出来的名字 */
+function exportedIconNames(): string[] {
+  const block = /export\s*\{([\s\S]*?)\}\s*from\s*['"]lucide-react['"]/.exec(ICONS_SRC.replace(/export type[^;]*;/g, ''))?.[1] ?? '';
+  return block.split('\n').map(l => l.replace(/\/\/.*$/, '').trim()).join(' ')
+    .split(',').map(s => s.trim()).filter(Boolean).map(s => s.split(/\s+as\s+/).pop()!.trim());
+}
+
 describe('设计规范守门', () => {
   it('src 里没有档外的字号、字重、颜色、圆角与线宽写法', () => {
     expect(scan()).toEqual([]);
   });
 
-  it('lucide 图标都写了 10 / 12 / 14 / 16 的尺寸', () => {
+  it('图标都写了 10 / 12 / 14 / 16 的尺寸，复杂图标不用 10px', () => {
     expect(scanIcons()).toEqual([]);
+  });
+
+  it('底座之外只从语义图标表取图标，不直接 import lucide-react', () => {
+    expect(scanLucideImports()).toEqual([]);
+  });
+
+  it('语义图标表里没有已合并掉的同义图标', () => {
+    const names = exportedIconNames();
+    expect(names.length).toBeGreaterThan(50);
+    expect(names.filter(n => MERGED_SYNONYMS.includes(n))).toEqual([]);
+    expect([...NO_TINY].filter(n => !names.includes(n))).toEqual([]);
   });
 
   it('允许名单里的文件都还存在（改名 / 删除后要同步清掉）', () => {

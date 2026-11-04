@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { NodeViewWrapper, type NodeViewProps } from '@tiptap/react';
-import { Blocks, Code2, GripVertical, Trash2, Type } from 'lucide-react';
+import { Blocks, Code, GripVertical, Trash2, Type } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -108,7 +108,7 @@ export function InteractiveModuleView({ node, editor, selected, updateAttributes
               agent.setDraft(t('module.askAssistantDraft', { title: attrs.title || t('module.placeholder') }));
             }}><AiCompanionIcon />{t('bubble.ask')}</button>
           <Button variant="ghost" size="icon-xs" aria-label={t('module.editCode')} title={t('module.editCode')} className="text-muted-foreground"
-            onClick={() => { setTextEditing(false); setEditing(true); setError(''); }}><Code2 className="size-3" /></Button>
+            onClick={() => { setTextEditing(false); setEditing(true); setError(''); }}><Code className="size-3" /></Button>
         </ModuleToolbar>
       )}
       <ModuleFrame icon={<Blocks className="size-3" />} title={attrs.title || t('module.placeholder')}>

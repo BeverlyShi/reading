@@ -2,7 +2,7 @@
  * LegacyGroupsBanner — 书库里还留着合并前的旧分组时，主题区顶上的一条提示（照原型 home.js 的 P.banner）。
  */
 
-import { History } from 'lucide-react';
+import { History } from '@/components/ui/icons';
 import { Button } from '@/components/ui/button';
 import { Trans, useTranslation } from 'react-i18next';
 

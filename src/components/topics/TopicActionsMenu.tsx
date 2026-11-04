@@ -5,7 +5,7 @@
  */
 
 import { useRef } from 'react';
-import { Pencil, Pin, PinOff, Trash2 } from 'lucide-react';
+import { Pencil, Pin, PinOff, Trash2 } from '@/components/ui/icons';
 import { cn } from '@/lib/utils';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
 import {

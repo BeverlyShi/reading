@@ -8,7 +8,7 @@
 
 import { memo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CalendarDays, ChevronDown } from 'lucide-react';
+import { CalendarDays, ChevronDown } from '@/components/ui/icons';
 import { enUS, zhCN } from 'react-day-picker/locale';
 import { Calendar } from '@/components/ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';

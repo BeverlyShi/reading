@@ -7,7 +7,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
-import { BookOpen, ChevronDown, ChevronRight, FileText, Folder, Images, Library, Lock, MoreHorizontal, PanelLeftClose, Plus, Search } from 'lucide-react';
+import { BookOpen, ChevronDown, ChevronRight, Ellipsis, FileText, Folder, Images, Library, Lock, PanelLeftClose, Plus, Search } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
@@ -318,7 +318,7 @@ export function TopicFileTree({
                       aria-label={t('tree.more', { name: node.name })}
                       className="absolute top-1/2 right-1 flex size-[22px] -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground opacity-0 outline-hidden group-hover:opacity-100 hover:bg-foreground/[0.06] focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:opacity-100"
                     >
-                      <MoreHorizontal aria-hidden="true" className="size-3" />
+                      <Ellipsis aria-hidden="true" className="size-3" />
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-auto min-w-[164px]">
                       {(canRename?.(node) ?? true) && (

@@ -9,7 +9,7 @@
 
 import { useContext, useState } from 'react';
 import type { JSONContent } from '@tiptap/react';
-import { Plus } from 'lucide-react';
+import { Plus } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';

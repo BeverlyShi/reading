@@ -8,7 +8,7 @@
 import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, X } from '@/components/ui/icons';
 import { photoUrl, type Photo } from '@/services/photoService';
 
 const ARROW = 'absolute top-1/2 grid size-10 -translate-y-1/2 place-items-center rounded-full bg-white/10 text-white/75 hover:bg-white/15 hover:text-white disabled:pointer-events-none disabled:opacity-25';

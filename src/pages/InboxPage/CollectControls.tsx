@@ -9,7 +9,7 @@
  */
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Check, ChevronDown, FolderPlus, Inbox } from 'lucide-react';
+import { Check, ChevronDown, FolderPlus, Inbox } from '@/components/ui/icons';
 import { toast } from 'sonner';
 import { AssignTopicsDialog } from '@/components/topics/AssignTopicsDialog';
 import { truncateTitle } from '@/components/topics/topicVisuals';

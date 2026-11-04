@@ -5,7 +5,7 @@
  * 按钮：「取消选择」｜「改状态」（下拉三项状态，不标当前态）｜「删除」（打开删除确认弹窗）。
  * 改状态选定、删除确认成功后页面清空选择，操作条随之消失；删除弹窗取消则选择保留。
  */
-import { ChevronDown, Trash2, X } from 'lucide-react';
+import { ChevronDown, Trash2, X } from '@/components/ui/icons';
 import { cn } from '@/lib/utils';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
 import {

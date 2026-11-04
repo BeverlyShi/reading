@@ -400,6 +400,16 @@
     border-color: var(--border);
     outline-color: var(--ring);
   }
+
+  /* 图标线宽固定 1.5px（design-spec §3）。lucide 按 24 网格画、线宽 2 跟着尺寸缩放，
+     缩到 12px 只剩 1px、10px 只剩 0.83px，几档尺寸摆在一起像几套库。non-scaling-stroke
+     让 stroke-width 按屏幕像素算，10–16px 所有图标一样粗。放在 base 层，工具类能覆盖。 */
+  svg.lucide {
+    stroke-width: 1.5;
+  }
+  svg.lucide :is(path, circle, ellipse, line, polyline, polygon, rect) {
+    vector-effect: non-scaling-stroke;
+  }
 }
 
 body {

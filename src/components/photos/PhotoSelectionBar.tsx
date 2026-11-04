@@ -10,7 +10,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { ChevronDown, Copy, FilePlus2, Sparkles, Trash2, X } from 'lucide-react';
+import { ChevronDown, Copy, FilePlus, Sparkles, Trash2, X } from '@/components/ui/icons';
 import i18n from '@/i18n';
 import { cn } from '@/lib/utils';
 import { photoUrl, type Photo } from '@/services/photoService';
@@ -204,7 +204,7 @@ export function PhotoSelectionBar({ albumId, photos, videoBookIds, topicRel, onO
         </button>
         <span className="inline-flex items-center" title={putTitle}>
           <button type="button" className={BAR_BTN} disabled={putDisabled} onClick={() => void putInto('new')}>
-            <FilePlus2 aria-hidden="true" className="size-3 text-muted-foreground" />
+            <FilePlus aria-hidden="true" className="size-3 text-muted-foreground" />
             {t('toolbar.putInto')}
           </button>
           <DropdownMenu>
@@ -217,7 +217,7 @@ export function PhotoSelectionBar({ albumId, photos, videoBookIds, topicRel, onO
             </DropdownMenuTrigger>
             <DropdownMenuContent side="top" align="center" sideOffset={8} className="w-auto max-w-[280px] min-w-[180px]">
               <DropdownMenuItem className={MENU_ITEM} onClick={() => void putInto('new')}>
-                <FilePlus2 aria-hidden="true" className="size-3" />
+                <FilePlus aria-hidden="true" className="size-3" />
                 {t('toolbar.putIntoNew')}
               </DropdownMenuItem>
               {summaries.length > 0 && <DropdownMenuSeparator />}

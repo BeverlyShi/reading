@@ -12,7 +12,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowDown, ArrowRight, ArrowUp, Search, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, Search, Trash2, X } from '@/components/ui/icons';
 import { cn } from '@/lib/utils';
 import type { RelationMap } from '@/services/wiki/relationMapTypes';
 import type { WikiIndex, WikiPage, WikiPageType } from '@/services/wiki/wikiIndex';

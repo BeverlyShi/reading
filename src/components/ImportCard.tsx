@@ -1,4 +1,4 @@
-import { Plus, BookPlus } from "lucide-react";
+import { BookPlus, Plus } from '@/components/ui/icons';
 import { useTranslation } from "react-i18next";
 
 interface ImportCardProps {

@@ -10,7 +10,7 @@
  */
 
 import { useState } from 'react';
-import { BookText, ChevronRight } from 'lucide-react';
+import { BookText, ChevronRight } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { useUnclassifiedBooks } from '@/hooks/useUnclassifiedBooks';

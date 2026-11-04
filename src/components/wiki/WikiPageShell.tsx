@@ -52,7 +52,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ChevronLeft, Map as MapIcon, PanelLeftOpen } from 'lucide-react';
+import { ChevronLeft, Map as MapIcon, PanelLeftOpen } from '@/components/ui/icons';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';

@@ -9,7 +9,7 @@
  */
 
 import { useMemo, type ReactNode } from 'react';
-import { ChevronRight, Download, List, Plus } from 'lucide-react';
+import { ChevronRight, Download, List, Plus } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import type { RelationMap } from '@/services/wiki/relationMapTypes';

@@ -5,7 +5,7 @@
  * 标题/正文 + 「取消 / 删除」两键，删除为实心红。
  */
 
-import { Trash2 } from 'lucide-react';
+import { Trash2 } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,

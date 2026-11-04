@@ -7,7 +7,7 @@
  */
 
 import { useCallback, useState, type ReactNode, type Ref } from 'react';
-import { ExternalLink, Pencil, Users } from 'lucide-react';
+import { ExternalLink, Pencil, Users } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
 import { cn } from '@/lib/utils';

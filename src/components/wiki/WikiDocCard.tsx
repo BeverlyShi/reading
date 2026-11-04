@@ -20,7 +20,7 @@
  */
 
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type Ref } from 'react';
-import { BookOpen, Pin } from 'lucide-react';
+import { BookOpen, Pin } from '@/components/ui/icons';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { splitFrontmatter } from '@/services/wiki/frontmatter';

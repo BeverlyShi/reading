@@ -9,7 +9,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useEditorState, type Editor } from '@tiptap/react';
-import { ChevronDown, Code, List, ListOrdered, ListTodo, Quote, type LucideIcon } from 'lucide-react';
+import { ChevronDown, Code, List, ListOrdered, ListTodo, type LucideIcon, Quote } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 
 export type BlockTypeId = 'paragraph' | 'heading1' | 'heading2' | 'heading3' | 'bulletList' | 'orderedList' | 'taskList' | 'blockquote' | 'codeBlock';

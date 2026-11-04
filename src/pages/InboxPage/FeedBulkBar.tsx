@@ -9,7 +9,7 @@
  */
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Bookmark, CheckCheck, FolderInput, Pause, Play, Trash2, X } from 'lucide-react';
+import { Bookmark, CheckCheck, FolderInput, Pause, Play, Trash2, X } from '@/components/ui/icons';
 import { cn } from '@/lib/utils';
 import { feedFolderOf } from '@/services/feed/feedTable';
 import type { Feed, FeedFolder } from '@/services/feed/types';

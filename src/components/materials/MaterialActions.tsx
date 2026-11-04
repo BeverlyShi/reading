@@ -4,7 +4,7 @@
  * 阅读设置只在整屏阅读里出（字体字号那套抽屉原来是顶栏一枚图标，现在收进这里）。
  */
 
-import { Copy, FolderPlus, MoreHorizontal, Settings2, Trash2 } from 'lucide-react';
+import { Copy, Ellipsis, FolderPlus, SlidersHorizontal, Trash2 } from '@/components/ui/icons';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import {
@@ -63,12 +63,12 @@ export function MaterialMenu({ bookId, title, onOpenSettings, onAssign, onDelete
           className,
         )}
       >
-        <MoreHorizontal className="size-3" />
+        <Ellipsis className="size-3" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-auto min-w-[196px]">
         {onOpenSettings && (
           <DropdownMenuItem className={MENU_ITEM} onClick={onOpenSettings}>
-            <Settings2 className="size-3" />
+            <SlidersHorizontal className="size-3" />
             <span className="flex-1">{t('actions.readingSettings')}</span>
           </DropdownMenuItem>
         )}

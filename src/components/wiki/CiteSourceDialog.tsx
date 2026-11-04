@@ -8,7 +8,7 @@
  */
 
 import { useMemo, useState } from 'react';
-import { Search, X } from 'lucide-react';
+import { Search, X } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import type { Book } from '@/types/book';

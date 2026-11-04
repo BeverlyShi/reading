@@ -11,7 +11,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
-import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Search, X } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { listen } from '@/platform';
 

@@ -23,7 +23,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, useImperativeHandle, type ComponentProps, type Ref } from 'react';
-import { ChevronLeft, Code2, Eye } from 'lucide-react';
+import { ChevronLeft, Code, Eye } from '@/components/ui/icons';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { buildNameIndex } from '@/services/wiki/pageView';
@@ -898,7 +898,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
               : 'text-fg-4 hover:bg-muted hover:text-foreground',
           )}
         >
-          {source ? <Eye className="size-3" /> : <Code2 className="size-3" />}
+          {source ? <Eye className="size-3" /> : <Code className="size-3" />}
         </button>
         <span
           title={t('autosaveTitle')}

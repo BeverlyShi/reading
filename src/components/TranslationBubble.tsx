@@ -1,4 +1,4 @@
-import { Quote, X, RotateCcw } from 'lucide-react';
+import { Quote, RotateCcw, X } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';

@@ -10,7 +10,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowUpRight, Check, ImageOff, LayoutGrid } from 'lucide-react';
+import { ArrowUpRight, Check, ImageOff, LayoutGrid } from '@/components/ui/icons';
 import type { PhotoModuleAttrs } from '@reading/core/wikiPhotoFence';
 import { photoUrl, type Photo } from '@/services/photoService';
 import { usePhotoStore } from '@/stores/photoStore';

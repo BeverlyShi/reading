@@ -5,7 +5,7 @@
  * 没有归属记录（两位都为假）时整组不渲染——刚建库、还没对账的页面不该凭空多出个头像。
  */
 
-import { Sparkles, User } from 'lucide-react';
+import { Sparkles, User } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
 import type { PageEditors } from '@/services/wiki/pageAttribution';
@@ -29,7 +29,7 @@ export function EditorAvatars({ editors }: { editors: PageEditors | undefined })
           title={t('avatars.user')}
           className="size-5 rounded-full bg-type-article text-white flex items-center justify-center ring-2 ring-card"
         >
-          <User className="size-2.5" />
+          <User className="size-3" />
         </span>
       )}
       {editors.ai && (
@@ -37,7 +37,7 @@ export function EditorAvatars({ editors }: { editors: PageEditors | undefined })
           title={t('avatars.ai')}
           className={`size-5 rounded-full bg-primary text-primary-foreground flex items-center justify-center ring-2 ring-card ${editors.user ? '-ml-1.5' : ''}`}
         >
-          <Sparkles className="size-2.5" />
+          <Sparkles className="size-3" />
         </span>
       )}
     </div>

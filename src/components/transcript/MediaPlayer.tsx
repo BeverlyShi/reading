@@ -7,7 +7,7 @@
  * 媒体元素一直挂着（收起只是把内容区高度收成 0），收起不打断播放。
  */
 import { memo, useRef, type ReactNode, type SyntheticEvent } from 'react';
-import { AudioLines, Pause, Play, RotateCcw, RotateCw, Video } from 'lucide-react';
+import { AudioLines, Pause, Play, RotateCcw, RotateCw, Video } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';

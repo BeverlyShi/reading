@@ -17,7 +17,7 @@ import { useEditorState, type Editor } from '@tiptap/react';
 import { BubbleMenu, type BubbleMenuProps } from '@tiptap/react/menus';
 import { NodeSelection } from '@tiptap/pm/state';
 import { CellSelection } from '@tiptap/pm/tables';
-import { Bold, Italic, Link2, Strikethrough, TextQuote, Trash2, type LucideIcon } from 'lucide-react';
+import { Bold, Italic, Link2, type LucideIcon, Strikethrough, TextQuote, Trash2 } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import i18n from '@/i18n';
