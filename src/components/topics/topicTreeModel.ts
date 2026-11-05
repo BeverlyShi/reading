@@ -7,17 +7,17 @@
  * - 在 wiki 索引里 → 页面（总结 / 概念 / 实体）；摘录页不单列——它跟着原文走，打开原文后在地图抽屉的「我的摘录」里看
  * - 都不是 → 不出（.gitkeep、外来的零散文件）
  *
- * 排序：用户文件夹在前（按名字），「概念与实体」排在文件夹最后，再下面是文件（按标题）。
+ * 排序：文件夹在前（按名字），再下面是文件（按标题）；同一层里概念、实体排在总结和原文后面，免得助手写一批概念把总结冲散。
  * 主题本身那份文件（主题.md）不进树——它就是首页。
  */
 
 import type { Book } from '@/types/book';
 import type { WikiEntry } from '@/services/wiki/wikiService';
 import type { WikiIndex, WikiPageType } from '@/services/wiki/wikiIndex';
-import { KNOWLEDGE_SUBDIR, TOPIC_FILE } from '@/services/wiki/wikiLayout';
+import { TOPIC_FILE } from '@/services/wiki/wikiLayout';
 
 export type TopicTreeNode =
-  | { kind: 'folder'; rel: string; name: string; knowledge: boolean; children: TopicTreeNode[] }
+  | { kind: 'folder'; rel: string; name: string; children: TopicTreeNode[] }
   | { kind: 'page'; rel: string; name: string; pageType: WikiPageType }
   | { kind: 'book'; rel: string; name: string; bookId: string; format: Book['format']; unseen: boolean };
 
@@ -76,7 +76,6 @@ export function buildTopicTree(
         kind: 'folder' as const,
         rel,
         name: baseName(rel),
-        knowledge: rel === `${topicDir}/${KNOWLEDGE_SUBDIR}`,
         children: [] as TopicTreeNode[],
       };
       folders.set(rel, node);
@@ -90,7 +89,10 @@ export function buildTopicTree(
 
   const sortLevel = (nodes: TopicTreeNode[]) => {
     nodes.sort((a, b) => {
-      const rank = (n: TopicTreeNode) => (n.kind === 'folder' ? (n.knowledge ? 1 : 0) : 2);
+      const rank = (n: TopicTreeNode) => {
+        if (n.kind === 'folder') return 0;
+        return n.kind === 'page' && (n.pageType === 'concept' || n.pageType === 'entity') ? 2 : 1;
+      };
       return rank(a) - rank(b) || collator.compare(a.name, b.name);
     });
     for (const node of nodes) if (node.kind === 'folder') sortLevel(node.children);
@@ -133,18 +135,10 @@ export function flattenTopicTree(nodes: readonly TopicTreeNode[], expanded: Read
   return rows;
 }
 
-/** 拖放规则：概念实体只进出「概念与实体」；别的东西不进它 */
-export function canDropInto(node: TopicTreeNode, targetDir: string, topicDir: string): boolean {
-  const knowledgeDir = `${topicDir}/${KNOWLEDGE_SUBDIR}`;
-  if (node.kind === 'folder') {
-    if (node.knowledge) return false;
-    if (targetDir === node.rel || targetDir.startsWith(`${node.rel}/`)) return false;
-    return targetDir !== knowledgeDir && !targetDir.startsWith(`${knowledgeDir}/`);
-  }
+/** 拖放规则：不能拖回原位，文件夹不能拖进自己里面 */
+export function canDropInto(node: TopicTreeNode, targetDir: string): boolean {
   if (parentOf(node.rel) === targetDir) return false;
-  const isKnowledge = node.kind === 'page' && (node.pageType === 'concept' || node.pageType === 'entity');
-  const intoKnowledge = targetDir === knowledgeDir || targetDir.startsWith(`${knowledgeDir}/`);
-  return isKnowledge === intoKnowledge;
+  return !(node.kind === 'folder' && (targetDir === node.rel || targetDir.startsWith(`${node.rel}/`)));
 }
 
 export { parentOf as treeParentOf, baseName as treeBaseName };

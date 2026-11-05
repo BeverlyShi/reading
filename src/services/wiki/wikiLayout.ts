@@ -14,7 +14,7 @@
 // i18n-exception: wiki 里的文件名（落盘数据）
 export const TOPIC_FILE = '主题.md';
 
-/** 每个主题固定的概念与实体子文件夹 */
+/** 老的「概念与实体」文件夹名：已不再是固定文件夹，只有老布局迁移与一次性清理（retireKnowledgeFolders）还认它 */
 // i18n-exception: wiki 里的文件夹名（落盘数据）
 export const KNOWLEDGE_SUBDIR = '概念与实体';
 

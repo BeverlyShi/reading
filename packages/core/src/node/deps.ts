@@ -382,8 +382,6 @@ const OUTPUT_DIR = '输出';
 const TOPIC_NATIVE_FILE = '主题.tiptap.json';
 // i18n-exception: wiki 里的文件名（落盘数据）
 const TOPIC_PAGE_FILE = '主题.md';
-// i18n-exception: wiki 里的文件夹名（落盘数据）
-const KNOWLEDGE_SUBDIR = '概念与实体';
 /** 根下永远不是主题文件夹的：老目录、待整理（隐藏目录另判） */
 // i18n-exception: wiki 里的文件夹名（落盘数据）
 const NON_TOPIC_DIRS = new Set(['questions', 'sources', 'excerpts', 'concepts', 'entities', '输出', '待整理']);
@@ -499,7 +497,7 @@ export async function listResearchTopicsFromDir(root: string): Promise<string[]>
   return [...new Set([...names, ...(await listTopicFoldersFromDir(root))])];
 }
 
-/** 一个主题文件夹里的总结（任意深度，跳过 `概念与实体/`、主题文件本身、原文快照与摘录），文件名 = 标题 */
+/** 一个主题文件夹里的总结（任意深度，跳过概念、实体、主题文件本身、原文快照与摘录），文件名 = 标题 */
 async function folderSummaries(dir: string, depth: number, out: string[]): Promise<void> {
   if (depth >= MAX_TOPIC_DEPTH) return;
   let entries;
@@ -513,7 +511,6 @@ async function folderSummaries(dir: string, depth: number, out: string[]): Promi
     if (entry.name.startsWith('.')) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (depth === 0 && entry.name === KNOWLEDGE_SUBDIR) continue;
       await folderSummaries(full, depth + 1, out);
     } else if (/\.md$/i.test(entry.name) && !(depth === 0 && entry.name === TOPIC_PAGE_FILE)) {
       const text = await readOptional(full);

@@ -210,7 +210,6 @@
     "rename": "Rename",
     "ask": "Ask assistant",
     "delete": "Delete",
-    "knowledgeOnly": "“Concepts & entities” only holds concepts and entities",
     "newFolderName": "New folder",
     "moved": "Moved to “{{name}}”",
     "undo": "Undo",

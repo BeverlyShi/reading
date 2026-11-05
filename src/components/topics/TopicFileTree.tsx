@@ -8,16 +8,19 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
-import { BookOpen, ChevronDown, ChevronRight, Ellipsis, FileText, Folder, FolderOpen, Images, Library, Lock, PanelLeftClose, Plus, Search } from '@/components/ui/icons';
+import { BookOpen, ChevronDown, ChevronRight, Ellipsis, FileText, FileUp, Folder, FolderOpen, FolderPlus, Images, Lightbulb, Lock, PanelLeftClose, Plus, Search, User } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
+import type { KnowledgeKind } from '@/services/topics/createKnowledge';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
+import type { WikiIndex } from '@/services/wiki/wikiIndex';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { STATUS_LABEL, TYPE_META } from '@/components/wiki/wikiVisuals';
 import { StatusRing } from './topicVisuals';
 import { MENU_ITEM } from './TopicActionsMenu';
+import { KnowledgeNamePanel, NewPageItems, type NewPageActions } from './NewPageMenu';
 import {
   canDropInto, filterTopicTree, flattenTopicTree, treeParentOf, type TopicTreeNode,
 } from './topicTreeModel';
@@ -51,9 +54,7 @@ function NodeIcon({ node, dropping = false }: { node: TopicTreeNode; dropping?: 
   if (node.kind === 'folder') {
     // 拖着东西停在文件夹上：文件夹打开、变蓝（与选中同一个链接蓝）
     if (dropping) return <FolderOpen aria-hidden="true" className="size-3.5 shrink-0 fill-link/15 text-link" />;
-    return node.knowledge
-      ? <Library aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-      : <Folder aria-hidden="true" className="size-3.5 shrink-0 fill-muted text-muted-foreground" />;
+    return <Folder aria-hidden="true" className="size-3.5 shrink-0 fill-muted text-muted-foreground" />;
   }
   if (node.kind === 'book') {
     const Icon = node.format === 'photos' ? Images : node.format === 'epub' ? BookOpen : FileText;
@@ -61,7 +62,9 @@ function NodeIcon({ node, dropping = false }: { node: TopicTreeNode; dropping?: 
   }
   const meta = TYPE_META[node.pageType];
   const color = meta.dot.replace('bg-', 'text-');
-  return <FileText aria-hidden="true" className={cn('size-3.5 shrink-0', node.pageType === 'output' ? 'text-muted-foreground' : color)} />;
+  // 概念、实体和总结混在一起放，靠图标认
+  const Icon = node.pageType === 'concept' ? Lightbulb : node.pageType === 'entity' ? User : FileText;
+  return <Icon aria-hidden="true" className={cn('size-3.5 shrink-0', node.pageType === 'output' ? 'text-muted-foreground' : color)} />;
 }
 
 export interface TopicFileTreeProps {
@@ -81,7 +84,12 @@ export interface TopicFileTreeProps {
   onRename: (node: TopicTreeNode, name: string) => void;
   onDelete: (node: TopicTreeNode) => void;
   onAsk: (node: TopicTreeNode) => void;
+  /** 查概念 / 实体的名字有没有被占用 */
+  knowledgeIndex: WikiIndex;
   onNewSummary: (dir: string) => void;
+  onNewKnowledge: (dir: string, kind: KnowledgeKind, name: string) => void;
+  /** 起的名字已是同类页：打开它，不新建 */
+  onOpenExisting: (rel: string) => void;
   onNewFolder: (dir: string) => Promise<string | null>;
   onImport: (dir: string) => void;
   /** 收起整棵树（树顶那一行右端的面板按钮；展开按钮在标签条最左边） */
@@ -90,18 +98,21 @@ export interface TopicFileTreeProps {
 
 export function TopicFileTree({
   topicDir, title, status, nodes, activeRel, readOnly = false,
-  onGoHome, onOpen, onMove, canRename, onRename, onDelete, onAsk, onNewSummary, onNewFolder, onImport, onCollapse,
+  onGoHome, onOpen, onMove, canRename, onRename, onDelete, onAsk, knowledgeIndex, onNewSummary, onNewKnowledge, onOpenExisting, onNewFolder, onImport, onCollapse,
 }: TopicFileTreeProps) {
   const { t } = useTranslation(['topics', 'page']);
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState<Set<string>>(() => loadExpanded(topicDir) ?? new Set());
   const [renaming, setRenaming] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
-  /** 最近点过的文件夹：「新建总结 / 新建文件夹 / 导入」落在这里 */
+  /** 最近点过的文件夹：「+」里新建的东西和导入的文件落在这里 */
   const [focusDir, setFocusDir] = useState<string>(topicDir);
   const dragging = useRef<TopicTreeNode | null>(null);
   /** 正被拖着的那一行（原地变淡） */
   const [draggingRel, setDraggingRel] = useState<string | null>(null);
+  /** 「+」菜单：开合由这里管，新建概念 / 实体时原地换成起名框 */
+  const [newOpen, setNewOpen] = useState(false);
+  const [naming, setNaming] = useState<KnowledgeKind | null>(null);
 
   useEffect(() => {
     setExpanded(loadExpanded(topicDir) ?? new Set());
@@ -140,6 +151,13 @@ export function TopicFileTree({
 
   const focusedDirName = focusDir === topicDir ? null : focusDir.slice(topicDir.length + 1);
 
+  const newPageActions: NewPageActions = {
+    index: knowledgeIndex,
+    onNewSummary: () => onNewSummary(focusDir),
+    onNewKnowledge: (kind, name) => onNewKnowledge(focusDir, kind, name),
+    onOpenExisting,
+  };
+
   async function newFolder() {
     const rel = await onNewFolder(focusDir);
     if (rel) setRenaming(rel);
@@ -152,13 +170,13 @@ export function TopicFileTree({
     dragging.current = null;
     setDropTarget(null);
     setDraggingRel(null);
-    if (node && canDropInto(node, targetDir, topicDir)) onMove(node, targetDir);
+    if (node && canDropInto(node, targetDir)) onMove(node, targetDir);
   }
 
   function overTarget(event: DragEvent, targetDir: string) {
     const node = dragging.current;
     if (!node) return;
-    if (!canDropInto(node, targetDir, topicDir)) return;
+    if (!canDropInto(node, targetDir)) return;
     event.preventDefault();
     event.stopPropagation();
     event.dataTransfer.dropEffect = 'move';
@@ -207,7 +225,7 @@ export function TopicFileTree({
           />
         </label>
         {!readOnly && (
-          <DropdownMenu>
+          <DropdownMenu open={newOpen} onOpenChange={next => { setNewOpen(next); if (!next) setNaming(null); }}>
             <DropdownMenuTrigger
               aria-label={t('tree.new')}
               title={t('tree.new')}
@@ -216,15 +234,23 @@ export function TopicFileTree({
               <Plus aria-hidden="true" className="size-3.5" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-auto min-w-[208px]">
-              <DropdownMenuItem className={cn(MENU_ITEM, 'flex-col items-start gap-0')} onClick={() => onNewSummary(focusDir)}>
-                <span>{t('tree.newSummary')}</span>
-                <span className="text-meta text-muted-foreground">
-                  {focusedDirName ? t('tree.inFolder', { name: focusedDirName }) : t('tree.inTopicRoot')}
-                </span>
-              </DropdownMenuItem>
-              <DropdownMenuItem className={MENU_ITEM} onClick={() => void newFolder()}>{t('tree.newFolder')}</DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem className={MENU_ITEM} onClick={() => onImport(focusDir)}>{t('tree.import')}</DropdownMenuItem>
+              {naming ? (
+                <KnowledgeNamePanel kind={naming} actions={newPageActions} onBack={() => setNaming(null)} onDone={() => { setNewOpen(false); setNaming(null); }} />
+              ) : (
+                <>
+                  <p className="px-2 py-1 text-meta text-muted-foreground">
+                    {focusedDirName ? t('tree.inFolder', { name: focusedDirName }) : t('tree.inTopicRoot')}
+                  </p>
+                  <NewPageItems actions={newPageActions} onNaming={setNaming} />
+                  <DropdownMenuItem className={MENU_ITEM} onClick={() => void newFolder()}>
+                    <FolderPlus aria-hidden="true" className="size-3" /><span className="flex-1">{t('tree.newFolder')}</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem className={MENU_ITEM} onClick={() => onImport(focusDir)}>
+                    <FileUp aria-hidden="true" className="size-3" /><span className="flex-1">{t('tree.import')}</span>
+                  </DropdownMenuItem>
+                </>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         )}
@@ -257,7 +283,7 @@ export function TopicFileTree({
           const active = activeRel === node.rel;
           const dropping = node.kind === 'folder' && dropTarget === node.rel;
           const targetDir = node.kind === 'folder' ? node.rel : treeParentOf(node.rel);
-          const editable = !readOnly && !(node.kind === 'folder' && node.knowledge);
+          const editable = !readOnly;
           return (
             <div key={node.rel} className={cn(gap && 'mt-2.5')}>
               <div

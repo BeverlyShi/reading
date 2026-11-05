@@ -259,7 +259,7 @@ describe('播种', () => {
     for (const dir of ['questions', 'sources', 'excerpts', 'concepts', 'entities']) {
       expect(SEED_CLAUDE_LEGACY_EN).toContain(`\`${dir}/\``);
     }
-    for (const v of ['未解答', '部分回答', '已回答', 'reading-topic', '译：', 'book_id', 'browse_topics', '主题.tiptap.json', '概念与实体/', '待整理/', 'type: source', 'type: excerpt']) {
+    for (const v of ['未解答', '部分回答', '已回答', 'reading-topic', '译：', 'book_id', 'browse_topics', '主题.tiptap.json', 'type: concept', 'type: entity', '待整理/', 'type: source', 'type: excerpt']) {
       expect(SEED_CLAUDE_EN).toContain(v);
       expect(SEED_CLAUDE).toContain(v);
     }

@@ -196,7 +196,6 @@
     "rename": "重命名",
     "ask": "问助手",
     "delete": "删除",
-    "knowledgeOnly": "「概念与实体」里只放概念和实体",
     "newFolderName": "新建文件夹",
     "moved": "已移到「{{name}}」",
     "undo": "撤销",

@@ -16,6 +16,8 @@ const entries = [
   { relPath: `${T}/京都相册`, name: '京都相册', isDir: true },
   { relPath: `${T}/京都相册/IMG_1.jpg`, name: 'IMG_1.jpg', isDir: false },
   { relPath: `${T}/研究笔记.md`, name: '研究笔记.md', isDir: false },
+  { relPath: `${T}/工作记忆.md`, name: '工作记忆.md', isDir: false },
+  { relPath: `${T}/OpenAI.md`, name: 'OpenAI.md', isDir: false },
   { relPath: '别的主题/主题.md', name: '主题.md', isDir: false },
 ];
 const page = (rel: string, title: string, type: string) => [rel, { rel, title, type }] as const;
@@ -25,6 +27,8 @@ const index = {
     page(`${T}/论文/MemGPT 摘录.md`, 'MemGPT 摘录', 'excerpt'),
     page(`${T}/概念与实体/情景记忆.md`, '情景记忆', 'concept'),
     page(`${T}/研究笔记.md`, '研究笔记', 'output'),
+    page(`${T}/工作记忆.md`, '工作记忆', 'concept'),
+    page(`${T}/OpenAI.md`, 'OpenAI', 'entity'),
   ]),
 };
 const books = [
@@ -38,8 +42,8 @@ const names = (nodes: TopicTreeNode[]) => nodes.map(n => n.name);
 describe('buildTopicTree', () => {
   const tree = buildTopicTree(T, entries, index, books);
 
-  it('文件夹在前、概念与实体排在文件夹最后、文件在后；主题文件不进树', () => {
-    expect(names(tree)).toEqual(['论文', '文章', '概念与实体', '京都相册', '研究笔记']);
+  it('文件夹在前，同层文件里概念实体排在总结和原文后面；主题文件不进树', () => {
+    expect(names(tree)).toEqual(['概念与实体', '论文', '文章', '京都相册', '研究笔记', '工作记忆', 'OpenAI']);
   });
 
   it('原文按书出，网页快照算原文不算页面，照片集文件夹整个算一份原文', () => {
@@ -51,10 +55,10 @@ describe('buildTopicTree', () => {
     expect(tree.find(n => n.name === '京都相册')).toMatchObject({ kind: 'book', format: 'photos' });
   });
 
-  it('概念与实体标记出来，.gitkeep 这类非页面文件不出', () => {
-    const knowledge = tree.find(n => n.name === '概念与实体') as any;
-    expect(knowledge.knowledge).toBe(true);
-    expect(names(knowledge.children)).toEqual(['情景记忆']);
+  it('老的概念与实体文件夹只是普通文件夹，.gitkeep 这类非页面文件不出', () => {
+    const old = tree.find(n => n.name === '概念与实体') as any;
+    expect(old).not.toHaveProperty('knowledge');
+    expect(names(old.children)).toEqual(['情景记忆']);
   });
 
   it('搜索留命中项和它的上级文件夹，展开后能看到', () => {
@@ -75,15 +79,17 @@ describe('canDropInto', () => {
   const tree = buildTopicTree(T, entries, index, books);
   const find = (name: string): TopicTreeNode => flattenTopicTree(tree, new Set([`${T}/论文`, `${T}/概念与实体`, `${T}/文章`])).find(r => r.node.name === name)!.node;
 
-  it('概念只能在概念与实体里，别的东西不进去', () => {
-    expect(canDropInto(find('情景记忆'), `${T}/论文`, T)).toBe(false);
-    expect(canDropInto(find('研究笔记'), `${T}/概念与实体`, T)).toBe(false);
-    expect(canDropInto(find('研究笔记'), `${T}/论文`, T)).toBe(true);
+  it('概念、实体、总结都能在文件夹之间随便挪', () => {
+    expect(canDropInto(find('情景记忆'), `${T}/论文`)).toBe(true);
+    expect(canDropInto(find('工作记忆'), `${T}/论文`)).toBe(true);
+    expect(canDropInto(find('研究笔记'), `${T}/概念与实体`)).toBe(true);
+    expect(canDropInto(find('概念与实体'), `${T}/论文`)).toBe(true);
   });
 
-  it('原位置、自己的子文件夹、概念与实体文件夹本身都不能拖', () => {
-    expect(canDropInto(find('MemGPT'), `${T}/论文`, T)).toBe(false);
-    expect(canDropInto(find('论文'), `${T}/论文`, T)).toBe(false);
-    expect(canDropInto(find('概念与实体'), T, T)).toBe(false);
+  it('原位置、自己和自己的子文件夹不能拖', () => {
+    expect(canDropInto(find('MemGPT'), `${T}/论文`)).toBe(false);
+    expect(canDropInto(find('论文'), `${T}/论文`)).toBe(false);
+    expect(canDropInto(find('论文'), T)).toBe(false);
+    expect(canDropInto(find('论文'), `${T}/论文/子`)).toBe(false);
   });
 });

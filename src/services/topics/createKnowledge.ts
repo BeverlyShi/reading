@@ -14,7 +14,7 @@ import { setFrontmatterScalar, setPageTopic } from '@/services/wiki/frontmatter'
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { LEGACY_SOURCE_DIR, type WikiIndex, type WikiPage, type WikiPageType } from '@/services/wiki/wikiIndex';
 import { createFile, ensureDir, seedWiki } from '@/services/wiki/wikiService';
-import { INBOX_DIR, KNOWLEDGE_SUBDIR } from '@/services/wiki/wikiLayout';
+import { fileBaseOfRel, INBOX_DIR, TOPIC_FILE } from '@/services/wiki/wikiLayout';
 import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
 import i18n, { currentUiLanguage, type UiLanguage } from '@/i18n';
 import { ILLEGAL_TITLE_CHARS } from './createTopic';
@@ -53,6 +53,8 @@ export const NAME_MAX = 80;
 
 /** 留给 wiki 根规范文件的名字：`CLAUDE.md` 在任何目录下都不进索引 */
 const RESERVED_NAME = 'claude';
+/** 主题文件夹里的「主题.md」是主题本身：概念 / 实体和总结放在一起之后，也不能叫这个名字 */
+const RESERVED_TOPIC_NAME = fileBaseOfRel(TOPIC_FILE);
 
 /** 盘上已知名字之外，createFile 撞上重名时最多再往后试几个名字 */
 const CREATE_RETRIES = 5;
@@ -131,7 +133,7 @@ export function checkKnowledgeName({ index, kind, name, extraTitles }: {
   if (Array.from(trimmed).length > NAME_MAX) {
     return { state: 'invalid', name: trimmed, message: i18n.t('topics:knowledgeName.tooLong', { max: NAME_MAX }) };
   }
-  if (low === RESERVED_NAME) {
+  if (low === RESERVED_NAME || low === RESERVED_TOPIC_NAME) {
     return { state: 'invalid', name: trimmed, message: i18n.t('topics:knowledgeName.reserved') };
   }
 
@@ -213,9 +215,10 @@ export function knowledgeRelOf(kind: KnowledgeKind, name: string): string {
   return `${KNOWLEDGE_DIR[kind]}/${name.trim()}.md`;
 }
 
-/** 新布局：概念 / 实体落在主题的 `概念与实体/`（没有主题落 `待整理/概念与实体/`） */
-export function folderKnowledgeRelOf(topicTitle: string, name: string): string {
-  return `${topicTitle.trim() || INBOX_DIR}/${KNOWLEDGE_SUBDIR}/${name.trim()}.md`;
+/** 新布局：概念 / 实体和总结一样落在主题文件夹里（dirRel 指定子文件夹，缺省主题根；没有主题落 `待整理/`） */
+export function folderKnowledgeRelOf(topicTitle: string, name: string, dirRel?: string): string {
+  const dir = dirRel?.replace(/\/+$/, '') || topicTitle.trim() || INBOX_DIR;
+  return `${dir}/${name.trim()}.md`;
 }
 
 /** 新布局概念 / 实体的初始正文：页头写 type（归属看文件夹，不写 topic），给了书就在正文开头写一行书引用 */
@@ -285,20 +288,23 @@ export function createExcerptPage(root: string, { bookId, bookTitle, takenTitles
  * 落一篇概念 / 实体，返回 rel。名字校验由调用方先做（checkKnowledgeName）；文件已存在由 Rust 侧报错。
  * topicTitle = 它属于的主题（app 里新建一定给；空串只留给推不出主题的场合，写成 `parent: []`）
  */
-export async function createKnowledgePage(root: string, { kind, name, topicTitle, attribution, bookIds }: {
+export async function createKnowledgePage(root: string, { kind, name, topicTitle, dirRel, attribution, bookIds }: {
   kind: KnowledgeKind;
   name: string;
   topicTitle: string;
+  /** 新布局：落在主题里的哪个子文件夹（缺省主题根） */
+  dirRel?: string;
   /** 不传按 'user'：app 里的新建就是用户手建的 */
   attribution?: PageAttribution;
   /** 要引用的原文：写成正文开头的书引用行（MCP 桥用） */
   bookIds?: string[];
 }): Promise<string> {
   const folder = isWikiLayoutV2(root);
-  const rel = folder ? folderKnowledgeRelOf(topicTitle, name) : knowledgeRelOf(kind, name);
+  const rel = folder ? folderKnowledgeRelOf(topicTitle, name, dirRel) : knowledgeRelOf(kind, name);
+  if (folder && rel.endsWith(`/${TOPIC_FILE}`)) throw new Error(i18n.t('topics:knowledgeName.reserved'));
   const content = folder ? folderKnowledgePageContent(kind, bookIds) : knowledgePageContent(topicTitle, bookIds);
   await seedWiki(root);
-  if (folder) await ensureDir(root, rel.slice(0, rel.lastIndexOf('/')), { keep: true });
+  if (folder) await ensureDir(root, rel.slice(0, rel.lastIndexOf('/')));
   await createFile(root, rel, content);
   if (attribution !== 'none') {
     await markUserEdit(root, rel, content).catch(() => { /* 归属记不上不影响新建 */ });
