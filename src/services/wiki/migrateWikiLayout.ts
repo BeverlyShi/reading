@@ -4,8 +4,8 @@
  * 用户点了「开始整理」才跑（见 useWikiLayoutMigration）。逐步：
  *   1. 备份：主库复制一份到数据目录 `backups/`；wiki 先提交一次「迁移前快照」。
  *   2. 写 / 补 `.gitignore`。
- *   3. 主题：`questions/<题>.md`（磁盘上的 .tiptap.json）→ `<题>/主题.md`；原生信封里 `materials.folders` 建成真子目录（两层），
- *      每个主题补一个 `概念与实体/`。文件夹名撞上保留名或已有的非主题文件夹 → 「<题> 2」（记警告）。
+ *   3. 主题：`questions/<题>.md`（磁盘上的 .tiptap.json）→ `<题>/主题.md`；原生信封里 `materials.folders` 建成真子目录（两层）。
+ *      文件夹名撞上保留名或已有的非主题文件夹 → 「<题> 2」（记警告）。
  *   4. 总结（`输出/`）、概念 / 实体（`concepts/` `entities/`）按页头 topic 搬进对应主题：概念实体进 `概念与实体/` 并写页头 type；
  *      没有主题（或主题不存在）的进 `待整理/`（概念实体进 `待整理/概念与实体/`）。搬完删掉页头的 topic 行。
  *   5. 原文：主题页头 book_ids 定主题、`materials.placements` 定子文件夹，placeBookFile 复制原件 / 生成快照、写 rel_path 与指纹；
@@ -178,7 +178,7 @@ const CLAUDE_NOTICE_ZH = [
   // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
   "- 每个主题是根下的一个文件夹，主题本身是文件夹里的 `主题.tiptap.json`；文件夹里的 `.md` 是这个主题的总结（归属由所在文件夹决定，页头不写 `topic`）。",
   // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
-  "- 概念与实体放在 `<主题>/概念与实体/`，页头写 `type: concept` 或 `type: entity`。",
+  "- 概念与实体放在主题文件夹里的任意位置，页头必须写 `type: concept` 或 `type: entity`，不写会被当成总结。",
   // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
   "- 摘录页是原文旁边的 `<原文名> 摘录.md`，页头 `type: excerpt` 与 `book_id`。",
   // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
@@ -204,7 +204,7 @@ const CLAUDE_NOTICE_EN = [
   // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
   "- Each topic is a folder directly under the root; the topic itself is `主题.tiptap.json` in that folder. Every `.md` in the folder is a summary of that topic (the folder decides the topic; no `topic` in the header).",
   // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
-  "- Concepts and entities live in `<topic>/概念与实体/` with `type: concept` or `type: entity` in the header.",
+  "- Concepts and entities can sit anywhere inside the topic folder; the header must have `type: concept` or `type: entity`, otherwise the page counts as a summary.",
   // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
   "- Excerpt pages are `<source name> 摘录.md` next to the source file, with `type: excerpt` and `book_id`.",
   // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
@@ -305,13 +305,12 @@ export async function migrateWikiLayout(
     rootDirs.add(dir);
     topicDirs.set(page.title, dir);
   }
-  // 每个主题（含此前迁好的）补齐 概念与实体/ 与资料文件夹；原文归属读主题文件页头的 book_ids——
+  // 每个主题（含此前迁好的）补齐资料文件夹；原文归属读主题文件页头的 book_ids——
   // 中途失败重跑时主题已经是文件夹了，索引里它的 bookIds 改由原文位置推出（还没落盘就是空的），不能指望索引
   /** 书 id → 它所在的主题文件夹（多个主题列着同一本书时取标题按 zh 排第一的，同 buildBookTopicIndex 的口径） */
   const bookTopicDirs = new Map<string, string>();
   const titles = [...topicDirs.entries()].sort(([a], [b]) => a.localeCompare(b, 'zh'));
   for (const [, dir] of titles) {
-    await ports.ensureDir(join(dir, KNOWLEDGE_SUBDIR), true);
     const text = await ports.readFile(topicRelOf(dir));
     for (const bookId of parsePage(text).meta.bookIds) {
       if (!bookTopicDirs.has(bookId)) bookTopicDirs.set(bookId, dir);

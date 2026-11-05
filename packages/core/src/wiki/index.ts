@@ -382,8 +382,8 @@ export async function wikiCommit(root: string, rel?: string | null, message?: st
 }
 
 /**
- * 建一个目录（幂等，可以多级：主题即文件夹要建 `<题>/概念与实体/`、资料子文件夹）。逐段校验不出根（同 wikiMove）。
- * keep 为真时目录里放一枚 `.gitkeep`：空目录进不了 git，换台机器 clone 回来主题的固定子文件夹就没了（列树跳过隐藏文件）。
+ * 建一个目录（幂等，可以多级：主题即文件夹要建主题文件夹、资料子文件夹）。逐段校验不出根（同 wikiMove）。
+ * keep 为真时目录里放一枚 `.gitkeep`：空目录进不了 git，换台机器 clone 回来这个文件夹就没了（列树跳过隐藏文件）。
  */
 export async function wikiEnsureDir(root: string, dir: string, keep?: boolean | null): Promise<void> {
   checkRelShape(dir);

@@ -370,7 +370,7 @@ describe('wiki 文件（信息速递）', () => {
     ]);
 
     // 主题即文件夹：根下含 主题.tiptap.json 的文件夹是主题，里面的 .md（任意深度）是它的总结；
-    // 概念与实体/、原文快照、摘录、主题文件本身、没有主题文件的文件夹、待整理都不算
+    // 概念、实体（看页头 type，放哪都一样）、原文快照、摘录、主题文件本身、没有主题文件的文件夹、待整理都不算
     await mkdir(path.join(root, 'AI 记忆', '论文'), { recursive: true });
     await mkdir(path.join(root, 'AI 记忆', '概念与实体'));
     await writeFile(path.join(root, 'AI 记忆', '主题.tiptap.json'), '{}');
@@ -379,12 +379,15 @@ describe('wiki 文件（信息速递）', () => {
     await writeFile(path.join(root, 'AI 记忆', '论文', '网页.md'), '---\ntype: source\nbook_id: b1\n---\n正文');
     await writeFile(path.join(root, 'AI 记忆', '论文', 'MemGPT 摘录.md'), '---\nbook_id: b1\n---\n摘');
     await writeFile(path.join(root, 'AI 记忆', '概念与实体', '情景记忆.md'), '---\ntype: concept\n---\n');
+    await writeFile(path.join(root, 'AI 记忆', '工作记忆.md'), '---\ntype: concept\n---\n');
+    await writeFile(path.join(root, 'AI 记忆', '论文', 'OpenAI.md'), '---\ntype: entity\n---\n');
+    await writeFile(path.join(root, 'AI 记忆', '概念与实体', '挪进来的总结.md'), '正文');
     await mkdir(path.join(root, '待整理'));
     await writeFile(path.join(root, '待整理', '主题.tiptap.json'), '{}');
     await mkdir(path.join(root, 'assets'));
     expect((await deps.listResearchTopics()).sort()).toEqual(['AI 安全', 'AI 记忆', '美债']);
     const summaries = (await deps.listTopicSummaries()).filter(s => s.topics[0] === 'AI 记忆');
-    expect(summaries.map(s => s.title).sort()).toEqual(['细读', '综述']);
+    expect(summaries.map(s => s.title).sort()).toEqual(['挪进来的总结', '细读', '综述']);
     db.close();
   });
 });

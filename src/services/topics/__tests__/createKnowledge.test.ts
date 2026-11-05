@@ -198,9 +198,10 @@ describe('落盘', () => {
 });
 
 describe('概念 / 实体 · 主题即文件夹', () => {
-  it('落在 <主题>/概念与实体/，页头写 type 不写 topic；没有主题落待整理', async () => {
-    expect(folderKnowledgeRelOf('甲', ' 记忆 ')).toBe('甲/概念与实体/记忆.md');
-    expect(folderKnowledgeRelOf('', 'X')).toBe('待整理/概念与实体/X.md');
+  it('落在主题文件夹里（可指定子文件夹），页头写 type 不写 topic；没有主题落待整理', async () => {
+    expect(folderKnowledgeRelOf('甲', ' 记忆 ')).toBe('甲/记忆.md');
+    expect(folderKnowledgeRelOf('甲', '记忆', '甲/论文/')).toBe('甲/论文/记忆.md');
+    expect(folderKnowledgeRelOf('', 'X')).toBe('待整理/X.md');
     const meta = parseKnowledgePage(folderKnowledgePageContent('entity', ['b1'])).meta;
     expect(meta.type).toBe('entity');
     expect(meta.topic).toBeNull();
@@ -209,7 +210,7 @@ describe('概念 / 实体 · 主题即文件夹', () => {
       state.createFile.mockImplementation(async () => {});
       state.markUserEdit.mockImplementation(async () => {});
       state.seedWiki.mockImplementation(async () => {});
-      expect(await createKnowledgePage('/wiki', { kind: 'concept', name: '记忆', topicTitle: '甲' })).toBe('甲/概念与实体/记忆.md');
+      expect(await createKnowledgePage('/wiki', { kind: 'concept', name: '记忆', topicTitle: '甲' })).toBe('甲/记忆.md');
     } finally {
       __resetWikiLayoutV2Cache();
     }

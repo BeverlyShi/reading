@@ -27,6 +27,7 @@ import {
 } from '@/services/wiki/migrateWikiLayout';
 import { rekeyRelState, rewritePathRefs } from '@/services/wiki/relocate';
 import { isWikiLayoutV2, loadWikiLayoutV2, markWikiLayoutV2Done } from '@/services/wiki/wikiLayoutFlag';
+import { knowledgeFoldersRetired, markKnowledgeFoldersRetired, retireKnowledgeFolders } from '@/services/wiki/retireKnowledgeFolders';
 import {
   backupDatabase, commitWiki, ensureDir, ensureGitignore, listTree, moveEntry, readFile, removeDir, writeFile,
 } from '@/services/wiki/wikiService';
@@ -140,12 +141,35 @@ export async function runWikiLayoutMigration(root: string): Promise<boolean> {
   }
 }
 
+/** 这一轮会话已经试过清理的根：失败了等下次启动再试，不在这里反复跑 */
+const retireTried = new Set<string>();
+
+/** 已迁好的根：一次性退役固定的「概念与实体」文件夹（见 retireKnowledgeFolders）。静默进行，失败只记日志 */
+async function retireKnowledgeFoldersOnce(root: string): Promise<void> {
+  if (retireTried.has(root)) return;
+  retireTried.add(root);
+  try {
+    if (await knowledgeFoldersRetired(root)) return;
+    const changed = await retireKnowledgeFolders(productionMigrationPorts(root));
+    await markKnowledgeFoldersRetired(root);
+    if (changed && useWikiStore.getState().root === root) {
+      await useWikiStore.getState().refreshTree();
+      await useWikiIndexStore.getState().refresh();
+    }
+  } catch (e) {
+    console.warn('[retireKnowledgeFolders] failed:', e);
+  }
+}
+
 /** 现在该不该问：返回要问的根，或 null（新根顺手记完成标记） */
 async function rootToAsk(): Promise<string | null> {
   const { root, tree } = useWikiStore.getState();
   const { indexedRoot, loading } = useWikiIndexStore.getState();
   if (!root || indexedRoot !== root || loading || running || dismissed.has(root)) return null;
-  if (isWikiLayoutV2(root) || (await loadWikiLayoutV2(root))) return null;
+  if (isWikiLayoutV2(root) || (await loadWikiLayoutV2(root))) {
+    void retireKnowledgeFoldersOnce(root);
+    return null;
+  }
   if (!hasLegacyLayout(tree)) {
     // 新根（或老目录早就没了）：没有可迁的，直接记成新布局
     await markWikiLayoutV2Done(root);

@@ -71,9 +71,12 @@ describe('pageTypeOf · 双模式', () => {
     expect(pageTypeOf('analyses/a.md')).toBeNull();
   });
 
-  it('主题文件夹 / 待整理里按位置 + 页头 type 判', () => {
+  it('主题文件夹 / 待整理里按页头 type 判，放在哪个文件夹都一样', () => {
     const topicDirs = new Set(['X']);
-    expect(pageTypeOf('X/概念与实体/a.md', { topicDirs, meta: {} })).toBe('concept');
+    expect(pageTypeOf('X/a.md', { topicDirs, meta: { type: 'concept' } })).toBe('concept');
+    expect(pageTypeOf('X/论文/a.md', { topicDirs, meta: { type: 'entity' } })).toBe('entity');
+    // 老的「概念与实体」文件夹只是普通文件夹：挪进去的总结还是总结
+    expect(pageTypeOf('X/概念与实体/a.md', { topicDirs, meta: {} })).toBe('output');
     expect(pageTypeOf('X/概念与实体/a.md', { topicDirs, meta: { type: 'entity' } })).toBe('entity');
     expect(pageTypeOf('X/论文/书 摘录.md', { topicDirs, meta: { bookId: 'b1' } })).toBe('excerpt');
     expect(pageTypeOf('X/论文/书 摘录.md', { topicDirs, meta: {} })).toBe('output');
@@ -82,9 +85,7 @@ describe('pageTypeOf · 双模式', () => {
     expect(pageTypeOf('X/a.md', { topicDirs, meta: {} })).toBe('output');
     expect(pageTypeOf('Y/a.md', { topicDirs, meta: {} })).toBeNull();
     expect(pageTypeOf('待整理/a.md', { topicDirs, meta: {} })).toBe('output');
-    // 待整理同样有 概念与实体/（没有主题的概念、实体迁过来落这里）
-    expect(pageTypeOf('待整理/概念与实体/a.md', { topicDirs, meta: { type: 'entity' } })).toBe('entity');
-    expect(pageTypeOf('待整理/概念与实体/a.md', { topicDirs, meta: {} })).toBe('concept');
+    expect(pageTypeOf('待整理/a.md', { topicDirs, meta: { type: 'entity' } })).toBe('entity');
   });
 });
 

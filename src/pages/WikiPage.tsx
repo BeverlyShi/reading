@@ -807,13 +807,13 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     })();
   };
 
-  /** 标签条「+」/ 首页「新建 ▾」里起好名字的概念 / 实体：建在本主题下，开标签进编辑 */
-  const createKnowledge = async (workspace: TopicWorkspace, kind: KnowledgeKind, name: string) => {
+  /** 标签条「+」/ 首页「新建 ▾」/ 文件树「+」里起好名字的概念 / 实体：建在本主题下（dirRel 指定子文件夹，缺省主题根），开标签进编辑 */
+  const createKnowledge = async (workspace: TopicWorkspace, kind: KnowledgeKind, name: string, dirRel?: string) => {
     if (!root || !displayPage || knowledgeBusy) return;
     const label = KNOWLEDGE_LABEL[kind];
     setKnowledgeBusy(true);
     try {
-      const pageRel = await createKnowledgePage(root, { kind, name, topicTitle: displayPage.title });
+      const pageRel = await createKnowledgePage(root, { kind, name, topicTitle: displayPage.title, dirRel });
       await refreshAll();
       if (!mounted.current) return;
       workspace.openPeek(pageRel, { editing: true });
@@ -951,7 +951,10 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                 onRename={(node, name) => void treeRename(node, name, workspace)}
                 onDelete={node => void treeDelete(node, workspace)}
                 onAsk={treeAsk}
+                knowledgeIndex={displayIndex}
                 onNewSummary={dir => void createOutput(workspace, dir)}
+                onNewKnowledge={(dir, kind, name) => void createKnowledge(workspace, kind, name, dir)}
+                onOpenExisting={pageRel => workspace.openPeek(pageRel)}
                 onNewFolder={treeNewFolder}
                 onImport={dir => onImport?.(dir === topicDir ? null : dir.slice(topicDir.length + 1))}
                 onCollapse={workspace.toggleTree}

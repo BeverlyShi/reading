@@ -2,7 +2,7 @@
  * createTopic — 新建学习主题的落盘口径（主题首页新建、旧分组迁移共用）。
  *
  * 新建 = 落一个带页头的原生空文档，逻辑 .md 身份由主进程映射到 JSON。老布局落 questions/ 下；
- * 主题即文件夹布局落 `<题>/主题.md`，并建好固定的 `<题>/概念与实体/`。
+ * 主题即文件夹布局落 `<题>/主题.md`（空主题里只有这一个文件，文件树上什么都不出）。
  * 顺序有讲究：老 wiki 根可能还没有 questions/，先补播一次骨架（幂等，不动存量）；
  * 归属要赶在索引刷新（内含对账）之前落库，否则新建的页会被对账当成 AI 凭空写出来的。
  * 刷新文件树与索引留给调用方——批量新建时只刷一次。
@@ -14,7 +14,7 @@ import { migrateTopicMarkdown } from '@/services/wiki/topicDocument';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { createFile, ensureDir, seedWiki } from '@/services/wiki/wikiService';
 import { isWikiLayoutV2, topicRelForRoot } from '@/services/wiki/wikiLayoutFlag';
-import { isFolderTopicRel, KNOWLEDGE_SUBDIR } from '@/services/wiki/wikiLayout';
+import { isFolderTopicRel } from '@/services/wiki/wikiLayout';
 import { addTopicIntro } from './topicIntro';
 import i18n from '@/i18n';
 
@@ -87,8 +87,8 @@ export async function createTopicFile(
   if (isWikiLayoutV2(root) && !isFolderTopicRel(rel)) throw new Error(i18n.t('topics:errors.topicNameTaken', { title }));
   const content = topicFileContent(status, bookIds);
   if (opts?.seed !== false) await seedWiki(root);
-  // 新布局：先建 `<题>/概念与实体/`（连带主题文件夹本身），空着也带 .gitkeep 进 git
-  if (isWikiLayoutV2(root)) await ensureDir(root, `${title}/${KNOWLEDGE_SUBDIR}`, { keep: true });
+  // 新布局：先建主题文件夹本身
+  if (isWikiLayoutV2(root)) await ensureDir(root, title);
   await createFile(root, rel, content);
   await markUserEdit(root, rel, content).catch(() => { /* 归属记不上不影响新建 */ });
   if (opts?.intro?.trim()) {

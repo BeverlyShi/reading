@@ -24,7 +24,7 @@
 import { stripBlockId } from './blockIds';
 import { parsePage, type QuestionStatus } from './frontmatter';
 import {
-  EXCERPT_FILE_SUFFIX, fileBaseOfRel, INBOX_DIR, isFolderTopicRel, KNOWLEDGE_SUBDIR, pageTitleOfRel, topicDirOf, topicDirsOfTree,
+  EXCERPT_FILE_SUFFIX, fileBaseOfRel, INBOX_DIR, isFolderTopicRel, pageTitleOfRel, topicDirOf, topicDirsOfTree,
 } from './wikiLayout';
 import { extractLinks, normalizeLinkRel, normalizeLinkTarget } from './links';
 import { listTree, readFile, type WikiEntry } from './wikiService';
@@ -190,7 +190,7 @@ type Slot =
   | { kind: 'legacy'; type: LegacyAwarePageType }
   | { kind: 'topic' }
   /** 主题文件夹（topicDir）或 `待整理/`（topicDir 为 null）里的 .md，类型要看页头 */
-  | { kind: 'folder'; topicDir: string | null; knowledge: boolean };
+  | { kind: 'folder'; topicDir: string | null };
 
 function slotOf(rel: string, topicDirs?: ReadonlySet<string>): Slot | null {
   if (!rel.toLowerCase().endsWith('.md')) return null;
@@ -201,20 +201,20 @@ function slotOf(rel: string, topicDirs?: ReadonlySet<string>): Slot | null {
     return type ? { kind: 'legacy', type } : null;
   }
   if (isFolderTopicRel(rel)) return { kind: 'topic' };
-  if (segs[0] === INBOX_DIR) return { kind: 'folder', topicDir: null, knowledge: segs.length >= 3 && segs[1] === KNOWLEDGE_SUBDIR };
+  if (segs[0] === INBOX_DIR) return { kind: 'folder', topicDir: null };
   const dir = topicDirs ? topicDirOf(rel, topicDirs) : null;
   if (!dir) return null;
-  return { kind: 'folder', topicDir: dir, knowledge: segs.length >= 3 && segs[1] === KNOWLEDGE_SUBDIR };
+  return { kind: 'folder', topicDir: dir };
 }
 
 /**
  * 主题文件夹 / 待整理里的 .md 是什么（方案第五节第 3 条）：原文快照（页头 `type: source`）不是页面，返回 null；
- * `概念与实体/` 下看页头 type，缺省概念；页头 `type: excerpt`、或有 book_id 且文件名以「 摘录」结尾的是摘录；其余是总结。
+ * 页头 `type: concept` / `entity` 的是概念 / 实体（放在哪个文件夹都一样）；页头 `type: excerpt`、或有 book_id 且文件名以「 摘录」结尾的是摘录；其余是总结。
  */
-function folderTypeOf(rel: string, slot: Extract<Slot, { kind: 'folder' }>, meta: PageTypeMeta): WikiPageType | null {
+function folderTypeOf(rel: string, meta: PageTypeMeta): WikiPageType | null {
   const type = meta.type?.trim().toLowerCase();
   if (type === 'source') return null;
-  if (slot.knowledge) return type === 'entity' ? 'entity' : 'concept';
+  if (type === 'concept' || type === 'entity') return type;
   if (type === 'excerpt' || (meta.bookId && fileBaseOfRel(rel).endsWith(EXCERPT_FILE_SUFFIX))) return 'excerpt';
   return 'output';
 }
@@ -233,7 +233,7 @@ export function pageTypeOf(rel: string, ctx?: { topicDirs?: ReadonlySet<string>;
   if (!slot) return null;
   if (slot.kind === 'legacy') return slot.type === 'source' ? null : slot.type;
   if (slot.kind === 'topic') return 'question';
-  return ctx?.meta ? folderTypeOf(rel, slot, ctx.meta) : null;
+  return ctx?.meta ? folderTypeOf(rel, ctx.meta) : null;
 }
 
 /** 页面文本是不是新布局的原文快照（页头 `type: source`）：它属于原文，不进 wiki 索引 */
@@ -350,7 +350,7 @@ function seedFromText(rel: string, text: string, mtimeMs: number | null, ctx: Pa
     topic = null;
     bookIds = [];
   } else {
-    const folderType = folderTypeOf(rel, slot, parsed.meta);
+    const folderType = folderTypeOf(rel, parsed.meta);
     if (!folderType) return { rel, snapshot: true, bookId: parsed.meta.bookId };
     type = folderType;
     topic = slot.topicDir;
