@@ -34,25 +34,32 @@ export async function markKnowledgeFoldersRetired(root: string): Promise<void> {
 }
 
 /** CLAUDE.md 里要换掉的老句子 → 新句子（前几条是新版规范的原文，后两条是迁移时插在开头的说明） */
-// i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
 const CLAUDE_RULE_REWRITES: ReadonlyArray<readonly [string, string]> = [
   [
+    // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
     '`<主题>/概念与实体/`：每个主题固定一个。概念页与实体页放这里，页头写 `type: concept` 或 `type: entity`（不写按概念算）。',
+    // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
     '概念页与实体页：放在主题文件夹里的任意位置（根目录或子文件夹都行），页头必须写 `type: concept` 或 `type: entity`，不写会被当成总结。',
   ],
   [
+    // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
     '`主题.tiptap.json` and `概念与实体/` below are fixed names the app reads — keep them exactly as they are, never translate them.',
+    // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
     '`主题.tiptap.json` is a fixed name the app reads — keep it exactly as it is, never translate it.',
   ],
   [
+    // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
     '`<topic>/概念与实体/` (concepts & entities): one fixed subfolder per topic. Concept and entity pages go here, with `type: concept` or `type: entity` in the header (no type counts as a concept).',
     'Concept and entity pages: put them anywhere inside the topic folder (its root or a subfolder). The header must have `type: concept` or `type: entity`; without it the page counts as a summary.',
   ],
   [
+    // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
     '概念与实体放在 `<主题>/概念与实体/`，页头写 `type: concept` 或 `type: entity`。',
+    // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
     '概念与实体放在主题文件夹里的任意位置，页头必须写 `type: concept` 或 `type: entity`，不写会被当成总结。',
   ],
   [
+    // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
     'Concepts and entities live in `<topic>/概念与实体/` with `type: concept` or `type: entity` in the header.',
     'Concepts and entities can sit anywhere inside the topic folder; the header must have `type: concept` or `type: entity`, otherwise the page counts as a summary.',
   ],
