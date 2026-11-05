@@ -237,15 +237,15 @@
       },
       "heading1": {
         "title": "标题 1",
-        "description": "一级标题"
+        "description": "章节大标题"
       },
       "heading2": {
         "title": "标题 2",
-        "description": "二级标题"
+        "description": "小节标题"
       },
       "heading3": {
         "title": "标题 3",
-        "description": "三级标题"
+        "description": "段落小标题"
       },
       "horizontalRule": {
         "title": "分割线",
@@ -309,8 +309,6 @@
     "label": "插入内容",
     "filterHint": "输入关键词筛选内容",
     "empty": "没有匹配的内容，试试其他关键词",
-    "select": "选择",
-    "insert": "插入",
     "imagePrompt": "图片路径或网址，回车插入"
   },
   "math": {
