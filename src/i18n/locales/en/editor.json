@@ -310,8 +310,6 @@
     "label": "Insert content",
     "filterHint": "Type to filter",
     "empty": "No matches. Try a different keyword.",
-    "select": "Select",
-    "insert": "Insert",
     "imagePrompt": "Image path or URL, press Enter to insert"
   },
   "math": {

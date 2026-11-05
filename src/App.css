@@ -522,3 +522,18 @@ body:has(.ProseMirror[data-image-dragging]) :is(.prosemirror-dropcursor-block, .
 [data-review-body] .prose > :is(p, ul, ol, blockquote, pre, table, figure, hr):last-child { margin-bottom: 1.1428571em; }
 [data-review-body] .prose > :is(h1, h2):first-child { margin-top: 1.6em; }
 [data-review-body] .prose > :is(h3, h4, h5, h6):first-child { margin-top: 1.4em; }
+
+/* 斜杠菜单（slashMenu.tsx）：不出滚动条，上下还有内容时那一头渐隐 */
+.slash-menu-list { scrollbar-width: none; }
+.slash-menu-list::-webkit-scrollbar { display: none; }
+.slash-menu-list[data-fade="bottom"] { mask-image: linear-gradient(to bottom, black calc(100% - 24px), transparent); }
+.slash-menu-list[data-fade="top"] { mask-image: linear-gradient(to top, black calc(100% - 24px), transparent); }
+.slash-menu-list[data-fade="both"] { mask-image: linear-gradient(to bottom, transparent, black 24px, black calc(100% - 24px), transparent); }
+/* 只打了 `/` 时跟在后面的筛选提示；是 decoration，不进正文 */
+.slash-suggestion.is-empty::after {
+  content: attr(data-decoration-content);
+  margin-left: 4px;
+  color: var(--fg-4);
+  font-weight: 400;
+  pointer-events: none;
+}
