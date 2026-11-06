@@ -18,8 +18,20 @@
   "pdf": {
     "tauriOnly": "仅支持桌面 app",
     "loading": "正在加载 PDF…",
-    "scanned": "此 PDF 为扫描版，暂不支持划词翻译",
-    "pageN": "第 {{page}} 页"
+    "pageN": "第 {{page}} 页",
+    "thumbnails": "页面缩略图",
+    "pageInput": "跳到第几页",
+    "zoomIn": "放大",
+    "zoomOut": "缩小",
+    "fitWidth": "适应宽度",
+    "fitPage": "适应整页",
+    "find": "在文档中查找",
+    "findPrev": "上一处",
+    "findNext": "下一处",
+    "findClose": "关闭查找",
+    "finding": "查找中…",
+    "noMatches": "没有找到",
+    "matchPage": "第 {{page}} 页"
   },
   "plainText": {
     "loading": "正在加载正文…",

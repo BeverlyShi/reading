@@ -18,8 +18,20 @@
   "pdf": {
     "tauriOnly": "Only available in the desktop app",
     "loading": "Loading PDF…",
-    "scanned": "This PDF is a scan, so text selection and translation aren't available",
-    "pageN": "Page {{page}}"
+    "pageN": "Page {{page}}",
+    "thumbnails": "Page thumbnails",
+    "pageInput": "Go to page",
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out",
+    "fitWidth": "Fit width",
+    "fitPage": "Fit page",
+    "find": "Find in document",
+    "findPrev": "Previous",
+    "findNext": "Next",
+    "findClose": "Close find",
+    "finding": "Searching…",
+    "noMatches": "No matches",
+    "matchPage": "Page {{page}}"
   },
   "plainText": {
     "loading": "Loading text…",
