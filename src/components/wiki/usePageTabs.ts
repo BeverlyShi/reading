@@ -98,7 +98,7 @@ export function usePageTabs(mainRel: string, options?: PageTabsOptions): PageTab
   }, [mainRel]);
 
   const openPeek = useCallback<OpenPeek>((rel, opts) => {
-    dispatch({ type: 'open', rel, readOnly: opts?.readOnly, blockId: opts?.blockId, position: opts?.position, background: opts?.background, editing: opts?.editing, focusTitle: opts?.focusTitle });
+    dispatch({ type: 'open', rel, readOnly: opts?.readOnly, blockId: opts?.blockId, position: opts?.position, background: opts?.background, editing: opts?.editing, focusTitle: opts?.focusTitle, preview: opts?.preview });
   }, []);
 
   // 宽窄切换：窄屏不启用标签页，已开的标签一并清掉（anyWidth 的不管宽窄，标签照旧）
@@ -131,11 +131,22 @@ export function usePageTabs(mainRel: string, options?: PageTabsOptions): PageTab
   }, [enabled, storageKey, mainRel, pageExists]);
 
   // 写盘：状态一变就压一拍再落，避免拖动过程里疯狂写
+  const pendingSave = useRef<{ key: string; state: TabsState } | null>(null);
   useEffect(() => {
     if (!enabled || !storageKey || restored.current !== storageKey) return;
-    const timer = setTimeout(() => saveTabs(storageKey, state), SAVE_DELAY);
+    pendingSave.current = { key: storageKey, state };
+    const timer = setTimeout(() => {
+      pendingSave.current = null;
+      saveTabs(storageKey, state);
+    }, SAVE_DELAY);
     return () => clearTimeout(timer);
   }, [enabled, storageKey, state]);
+  // 换主题或离开时还没落盘的那一拍要补上，否则刚关的标签下次回来又开着
+  useEffect(() => () => {
+    const pending = pendingSave.current;
+    pendingSave.current = null;
+    if (pending) saveTabs(pending.key, pending.state);
+  }, [storageKey]);
 
   // 报给 MCP 的 get_app_context：开着哪些标签、眼前是哪一个；窄屏没有标签就不报。
   // 带上本实例的身份，同一宿主新挂的那份先发布时，旧的清理不会把它擦掉
