@@ -13,16 +13,14 @@ import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { convertFileSrc } from '@/platform';
 import { imageThumb } from '@/services/sources/fileAccess';
-import type { KnowledgeKind } from '@/services/topics/createKnowledge';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
-import type { WikiIndex } from '@/services/wiki/wikiIndex';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { STATUS_LABEL, TYPE_META } from '@/components/wiki/wikiVisuals';
 import { StatusRing } from './topicVisuals';
 import { MENU_ITEM } from './TopicActionsMenu';
-import { KnowledgeNamePanel, NewPageItems, type NewPageActions } from './NewPageMenu';
+import { NewPageItems, type NewPageActions } from './NewPageMenu';
 import {
   canDropInto, filterTopicTree, flattenTopicTree, treeParentOf, type TopicTreeNode,
 } from './topicTreeModel';
@@ -137,12 +135,7 @@ export interface TopicFileTreeProps {
   onRename: (node: TopicTreeNode, name: string) => void;
   onDelete: (node: TopicTreeNode) => void;
   onAsk: (node: TopicTreeNode) => void;
-  /** 查概念 / 实体的名字有没有被占用 */
-  knowledgeIndex: WikiIndex;
   onNewSummary: (dir: string) => void;
-  onNewKnowledge: (dir: string, kind: KnowledgeKind, name: string) => void;
-  /** 起的名字已是同类页：打开它，不新建 */
-  onOpenExisting: (rel: string) => void;
   onNewFolder: (dir: string) => Promise<string | null>;
   onImport: (dir: string) => void;
   /** 收起整棵树（树顶那一行右端的面板按钮；展开按钮在标签条最左边） */
@@ -151,7 +144,7 @@ export interface TopicFileTreeProps {
 
 export function TopicFileTree({
   topicDir, wikiRoot, title, status, nodes, activeRel, readOnly = false,
-  onGoHome, onOpen, onOpenBeside, onMove, canRename, onRename, onDelete, onAsk, knowledgeIndex, onNewSummary, onNewKnowledge, onOpenExisting, onNewFolder, onImport, onCollapse,
+  onGoHome, onOpen, onOpenBeside, onMove, canRename, onRename, onDelete, onAsk, onNewSummary, onNewFolder, onImport, onCollapse,
 }: TopicFileTreeProps) {
   const { t } = useTranslation(['topics', 'page']);
   const [query, setQuery] = useState('');
@@ -163,9 +156,6 @@ export function TopicFileTree({
   const dragging = useRef<TopicTreeNode | null>(null);
   /** 正被拖着的那一行（原地变淡） */
   const [draggingRel, setDraggingRel] = useState<string | null>(null);
-  /** 「+」菜单：开合由这里管，新建概念 / 实体时原地换成起名框 */
-  const [newOpen, setNewOpen] = useState(false);
-  const [naming, setNaming] = useState<KnowledgeKind | null>(null);
 
   useEffect(() => {
     setExpanded(loadExpanded(topicDir) ?? new Set());
@@ -225,10 +215,7 @@ export function TopicFileTree({
   const focusedDirName = focusDir === topicDir ? null : focusDir.slice(topicDir.length + 1);
 
   const newPageActions: NewPageActions = {
-    index: knowledgeIndex,
     onNewSummary: () => onNewSummary(focusDir),
-    onNewKnowledge: (kind, name) => onNewKnowledge(focusDir, kind, name),
-    onOpenExisting,
   };
 
   async function newFolder() {
@@ -298,7 +285,7 @@ export function TopicFileTree({
           />
         </label>
         {!readOnly && (
-          <DropdownMenu open={newOpen} onOpenChange={next => { setNewOpen(next); if (!next) setNaming(null); }}>
+          <DropdownMenu>
             <DropdownMenuTrigger
               aria-label={t('tree.new')}
               title={t('tree.new')}
@@ -307,23 +294,17 @@ export function TopicFileTree({
               <Plus aria-hidden="true" className="size-3.5" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-auto min-w-[208px]">
-              {naming ? (
-                <KnowledgeNamePanel kind={naming} actions={newPageActions} onBack={() => setNaming(null)} onDone={() => { setNewOpen(false); setNaming(null); }} />
-              ) : (
-                <>
-                  <p className="px-2 py-1 text-meta text-muted-foreground">
-                    {focusedDirName ? t('tree.inFolder', { name: focusedDirName }) : t('tree.inTopicRoot')}
-                  </p>
-                  <NewPageItems actions={newPageActions} onNaming={setNaming} />
-                  <DropdownMenuItem className={MENU_ITEM} onClick={() => void newFolder()}>
-                    <FolderPlus aria-hidden="true" className="size-3" /><span className="flex-1">{t('tree.newFolder')}</span>
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem className={MENU_ITEM} onClick={() => onImport(focusDir)}>
-                    <FileUp aria-hidden="true" className="size-3" /><span className="flex-1">{t('tree.import')}</span>
-                  </DropdownMenuItem>
-                </>
-              )}
+              <p className="px-2 py-1 text-meta text-muted-foreground">
+                {focusedDirName ? t('tree.inFolder', { name: focusedDirName }) : t('tree.inTopicRoot')}
+              </p>
+              <NewPageItems actions={newPageActions} />
+              <DropdownMenuItem className={MENU_ITEM} onClick={() => void newFolder()}>
+                <FolderPlus aria-hidden="true" className="size-3" /><span className="flex-1">{t('tree.newFolder')}</span>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem className={MENU_ITEM} onClick={() => onImport(focusDir)}>
+                <FileUp aria-hidden="true" className="size-3" /><span className="flex-1">{t('tree.import')}</span>
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         )}

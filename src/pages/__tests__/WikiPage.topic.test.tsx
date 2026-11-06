@@ -145,7 +145,6 @@ vi.mock('@/components/wiki/TopicMapDrawer', () => ({
     onAddExisting?: () => void;
     newPage?: {
       onNewSummary: () => void;
-      onNewKnowledge: (kind: 'concept' | 'entity', name: string) => void;
       onOpenExisting: (rel: string) => void;
     };
   }) => {
@@ -154,7 +153,6 @@ vi.mock('@/components/wiki/TopicMapDrawer', () => ({
       <>
         <button onClick={() => props.newPage?.onNewSummary()}>新建总结</button>
         <button onClick={() => props.onRemoveBook?.('existing')}>移出资料</button>
-        <button onClick={() => props.newPage?.onNewKnowledge('concept', '上下文工程')}>新建概念</button>
         <button onClick={() => props.newPage?.onOpenExisting('concepts/已有概念.md')}>打开已有概念</button>
         <button onClick={() => props.onAddExisting?.()}>添加资料</button>
       </>
@@ -704,7 +702,7 @@ describe('WikiPage · 主题概览', () => {
     render(<WikiPageView {...props()} />);
     expect(screen.queryByRole('button', { name: '地图' })).not.toBeInTheDocument();
     expect(state.materialsProps).not.toHaveBeenCalled();
-    expect(state.homeCardsProps.mock.lastCall?.[0]).toMatchObject({ newPage: expect.objectContaining({ onNewSummary: expect.any(Function), index: expect.anything() }) });
+    expect(state.homeCardsProps.mock.lastCall?.[0]).toMatchObject({ newPage: expect.objectContaining({ onNewSummary: expect.any(Function) }) });
   });
 
   it('首页分类卡的「查看全部」交给工作区开资料标签', () => {
@@ -740,35 +738,3 @@ describe('WikiPage · 主题概览', () => {
   });
 });
 
-describe('WikiPage · 在主题下新建概念 / 实体', () => {
-  beforeEach(() => {
-    state.workspace.openPeek.mockImplementation(() => { state.calls.push('openPeek'); });
-  });
-
-  it('新建概念：建在本主题下（不带资料）、打开即编辑；撤销删文件', async () => {
-    render(<WikiPageView {...props()} />);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '新建概念' })); });
-    expect(state.createKnowledgePage).toHaveBeenCalledWith(state.root, { kind: 'concept', name: '上下文工程', topicTitle: '主题' });
-    expect(state.workspace.openPeek).toHaveBeenCalledWith('concepts/上下文工程.md', { editing: true });
-    expect(state.toast).toHaveBeenLastCalledWith('已新建概念「上下文工程」', expect.anything());
-
-    await act(async () => { undoOf(state.toast.mock.lastCall)(); });
-    await waitFor(() => expect(state.deleteFile).toHaveBeenCalledWith(state.root, 'concepts/上下文工程.md'));
-  });
-
-  it('新建失败：toast.error，不开标签', async () => {
-    state.createKnowledgePage.mockRejectedValueOnce(new Error('文件已存在'));
-    render(<WikiPageView {...props()} />);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '新建概念' })); });
-    expect(state.toast.error).toHaveBeenCalledWith('文件已存在');
-    expect(state.workspace.openPeek).not.toHaveBeenCalled();
-  });
-
-  it('名字已是同类页：打开那一页，不写盘', () => {
-    render(<WikiPageView {...props()} />);
-    fireEvent.click(screen.getByRole('button', { name: '打开已有概念' }));
-    expect(state.workspace.openPeek).toHaveBeenCalledWith('concepts/已有概念.md');
-    expect(state.createKnowledgePage).not.toHaveBeenCalled();
-  });
-
-});

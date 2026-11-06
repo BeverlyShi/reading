@@ -208,34 +208,12 @@ describe('TopicMapList', () => {
     expect(onMovePage).toHaveBeenCalledWith(DURATION, OTHER_TOPIC);
   });
 
-  it('首页组名行「新建 ▾」：新建总结直接走回调；新建实体…原地起名，回车新建，已有同类页回车打开它', async () => {
+  it('首页组名行「新建总结」直接走回调，不再有新建概念、实体', async () => {
     const index = await fixtureIndex();
-    const newPage = { onNewSummary: vi.fn(), onNewKnowledge: vi.fn(), onOpenExisting: vi.fn() };
+    const newPage = { onNewSummary: vi.fn() };
     renderList(index, null, { home: true, newPage });
-    const open = async () => {
-      fireEvent.click(within(members()).getByRole('button', { name: '新建' }));
-      return screen.findByRole('menu');
-    };
-    let menu = await open();
-    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['新建总结', '新建概念…', '新建实体…']);
-    fireEvent.click(within(menu).getByRole('menuitem', { name: '新建总结' }));
-    expect(newPage.onNewSummary).toHaveBeenCalledOnce();
-
-    menu = await open();
-    fireEvent.click(within(menu).getByRole('menuitem', { name: '新建概念…' }));
-    let input = within(menu).getByRole('textbox', { name: '概念名称' });
-    fireEvent.change(input, { target: { value: '久期' } });
-    expect(menu).toHaveTextContent('已有概念「久期」，回车打开');
-    fireEvent.keyDown(input, { key: 'Enter' });
-    expect(newPage.onOpenExisting).toHaveBeenCalledWith(DURATION);
-    expect(newPage.onNewKnowledge).not.toHaveBeenCalled();
-
-    menu = await open();
-    fireEvent.click(within(menu).getByRole('menuitem', { name: '新建实体…' }));
-    input = within(menu).getByRole('textbox', { name: '实体名称' });
-    fireEvent.change(input, { target: { value: '鲍威尔' } });
-    fireEvent.keyDown(input, { key: 'Enter' });
-    expect(newPage.onNewKnowledge).toHaveBeenCalledWith('entity', '鲍威尔');
+    fireEvent.click(within(members()).getByRole('button', { name: '新建总结' }));
+    expect(newPage.onNewSummary).toHaveBeenCalledTimes(1);
   });
 
   it('移到其他主题…里输入没有的名字：出「新建主题」，回车新建并移过去；恰好一个匹配时回车选它', async () => {

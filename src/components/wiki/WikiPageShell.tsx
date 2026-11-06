@@ -205,8 +205,8 @@ function BookTabCard({ bookId, active, onFocusIn, onRead, onOpenOtherBook, onOpe
   onFocusIn: () => void;
   /** 已删资料的原文卡片上的「整屏阅读」：交给 App 去阅读壳 */
   onRead: () => void;
-  /** 照片集里的视频卡片：在工作区开那条音视频原文 */
-  onOpenOtherBook: (bookId: string) => void;
+  /** 照片集里的视频卡片：在工作区开那条音视频原文；图片左右键翻页用预览标签 */
+  onOpenOtherBook: (bookId: string, opts?: { preview?: boolean }) => void;
   /** 照片集放进总结页后：在工作区开那篇总结页；tabElementFor 给飞入动效找落点标签 */
   onOpenPage?: (rel: string) => void;
   tabElementFor?: (rel: string) => Element | null;
@@ -233,7 +233,7 @@ function BookTabCard({ bookId, active, onFocusIn, onRead, onOpenOtherBook, onOpe
       .filter(item => item.format === 'image' && item.relPath?.slice(0, item.relPath.lastIndexOf('/')) === dir)
       .sort((a, b) => a.title.localeCompare(b.title, 'zh', { numeric: true }));
     const next = siblings[siblings.findIndex(item => item.id === bookId) + delta];
-    if (next) onOpenOtherBook(next.id);
+    if (next) onOpenOtherBook(next.id, { preview: true });
   }, [bookId, onOpenOtherBook]);
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -612,7 +612,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   const homeInline = !!left && !!page.noResearchNote;
   const homePane = mainPane(state);
   const homeVisible = homeInline && (!tabs.enabled || !!homePane.tabs.find(tab => tab.id === homePane.activeId)?.main);
-  const homeHasMembers = useMemo(() => !!topicMembers(map.graph).get(`page:${page.rel}`)?.size, [map.graph, page.rel]);
+  // 图片不上地图，但主题里只有图片时也不算空主题
+  const homeHasMembers = useMemo(() => !!topicMembers(map.graph).get(`page:${page.rel}`)?.size || !!page.bookIds?.length, [map.graph, page.rel, page.bookIds]);
   const homeEmpty = homeVisible && !!map.root && !homeHasMembers;
   const focusCenter = !left || !focusedRel || isMaterialsTabRel(focusedRel) ? null : bookIdOfTabRel(focusedRel) ? `book:${bookIdOfTabRel(focusedRel)}` : `page:${focusedRel}`;
   const centerId = focusCenter && map.graph.nodes.some(node => node.id === focusCenter) ? focusCenter : `page:${page.rel}`;
@@ -886,6 +887,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                 drag={drag}
                 split={split}
                 onActivate={tabId => dispatch({ type: 'activate', pane: pane.id, tabId })}
+                onKeep={tabId => dispatch({ type: 'keepTab', tabId })}
                 onClose={tabId => dispatch({ type: 'close', tabId })}
                 onCloseOthers={tabId => dispatch({ type: 'closeOthers', tabId })}
                 onCloseRight={tabId => dispatch({ type: 'closeRight', tabId })}
@@ -962,7 +964,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                             active={isFocusedTab(state, tab.id)}
                             onFocusIn={focusIn}
                             onRead={() => onOpenBook(bookId)}
-                            onOpenOtherBook={id => (tabs.enabled ? tabs.openPeek(bookTabRel(id)) : onOpenBook(id))}
+                            onOpenOtherBook={(id, opts) => (tabs.enabled ? tabs.openPeek(bookTabRel(id), opts) : onOpenBook(id))}
                             onOpenPage={rel => tabs.openPeek(rel)}
                             tabElementFor={tabElementFor}
                             focused={focusing && focusPane?.id === pane.id && isActive}

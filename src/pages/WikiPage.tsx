@@ -34,9 +34,6 @@ import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import { moveTopicMaterials } from '@/services/wiki/topicMaterials';
 import { deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
 import { createTopicFile, isValidTopicTitle, titleRuleMessage } from '@/services/topics/createTopic';
-import {
-  createKnowledgePage, KNOWLEDGE_LABEL, type KnowledgeKind,
-} from '@/services/topics/createKnowledge';
 import { createTopicOutput } from '@/services/topics/createOutput';
 import { movePageToTopic } from '@/services/topics/movePageToTopic';
 import { relocate } from '@/services/wiki/relocate';
@@ -161,7 +158,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   }, []);
   const [source, setSource] = useState(false);
   const [adding, setAdding] = useState(false);
-  const [knowledgeBusy, setKnowledgeBusy] = useState(false);
   /** 地图列表里要删的原文（删原文不可撤销，走确认框）；确认后本主题这边走文档链路摘掉 */
   const [deletingBookId, setDeletingBookId] = useState<string | null>(null);
   const deleteBookWorkspace = useRef<TopicWorkspace | null>(null);
@@ -820,40 +816,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
 
   /** 起名查重的补充：文件树里有、索引里没有的文件名 */
 
-  /** 新建的撤销，同新建文档：关标签 → 作废欠着的保存 → 删文件 → 刷新 */
-  const undoCreatedPage = (wikiRoot: string, pageRel: string, workspace: TopicWorkspace | null) => {
-    workspace?.closeTabs(tabRel => tabRel === pageRel);
-    void (async () => {
-      try {
-        await discardWikiWrites(wikiRoot, pageRel);
-        await deleteFile(wikiRoot, pageRel);
-        await refreshAll();
-      } catch {
-        toast.error(t('topic.undoFailedManual'));
-      }
-    })();
-  };
-
-  /** 标签条「+」/ 首页「新建 ▾」/ 文件树「+」里起好名字的概念 / 实体：建在本主题下（dirRel 指定子文件夹，缺省主题根），开标签进编辑 */
-  const createKnowledge = async (workspace: TopicWorkspace, kind: KnowledgeKind, name: string, dirRel?: string) => {
-    if (!root || !displayPage || knowledgeBusy) return;
-    const label = KNOWLEDGE_LABEL[kind];
-    setKnowledgeBusy(true);
-    try {
-      const pageRel = await createKnowledgePage(root, { kind, name, topicTitle: displayPage.title, dirRel });
-      await refreshAll();
-      if (!mounted.current) return;
-      workspace.openPeek(pageRel, { editing: true });
-      toast(t('topic.knowledgeCreated', { kind: label.toLowerCase(), title: truncateTitle(name, 12) }), {
-        action: { label: t('undo'), onClick: () => undoCreatedPage(root, pageRel, workspace) },
-      });
-    } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : t('topic.knowledgeCreateFailed', { kind: label.toLowerCase() }));
-    } finally {
-      if (mounted.current) setKnowledgeBusy(false);
-    }
-  };
-
   /** 页头原地改名：不合规 / 重名 / 写盘失败返回原因（调用方弹 toast），成功返回 null */
   const handleRename = async (title: string): Promise<string | null> => {
     if (!root || !displayPage) return null;
@@ -973,17 +935,14 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                 activeRel={treeActiveRel(workspace)}
                 readOnly={!organizable}
                 onGoHome={workspace.openNote}
-                onOpen={node => workspace.openPeek(node.kind === 'book' ? bookTabRel(node.bookId) : node.rel)}
+                onOpen={(node, pin) => workspace.openPeek(node.kind === 'book' ? bookTabRel(node.bookId) : node.rel, { preview: !pin })}
                 onOpenBeside={node => workspace.openBeside(node.kind === 'book' ? bookTabRel(node.bookId) : node.rel)}
                 onMove={(node, dir) => void treeMove(node, dir, workspace)}
                 canRename={node => node.kind === 'folder' || (node.kind === 'page' && node.pageType === 'output')}
                 onRename={(node, name) => void treeRename(node, name, workspace)}
                 onDelete={node => void treeDelete(node, workspace)}
                 onAsk={treeAsk}
-                knowledgeIndex={displayIndex}
                 onNewSummary={dir => void createOutput(workspace, dir)}
-                onNewKnowledge={(dir, kind, name) => void createKnowledge(workspace, kind, name, dir)}
-                onOpenExisting={pageRel => workspace.openPeek(pageRel)}
                 onNewFolder={treeNewFolder}
                 onImport={dir => onImport?.(dir === topicDir ? null : dir.slice(topicDir.length + 1))}
                 onCollapse={workspace.toggleTree}
@@ -1052,12 +1011,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                       onViewAll={category => workspace.openMaterials?.(category)}
                       onAddExisting={() => setAdding(true)}
                       onImport={onImport ? () => onImport(null) : undefined}
-                      newPage={{
-                        index: displayIndex,
-                        onNewSummary: () => void createOutput(workspace),
-                        onNewKnowledge: (kind, name) => void createKnowledge(workspace, kind, name),
-                        onOpenExisting: pageRel => workspace.openPeek(pageRel),
-                      }}
+                      newPage={{ onNewSummary: () => void createOutput(workspace) }}
                       onCreateAlbum={createPhotoAlbum}
                       onRenameAlbum={renamePhotoAlbum}
                       onDeleteAlbum={bookId => void requestDeleteBook(bookId, workspace)}
@@ -1080,11 +1034,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                       onMovePage={root ? (pageRel, topicRel) => void movePage(pageRel, topicRel, workspace) : undefined}
                       onDeletePage={root ? pageRel => void deletePage(pageRel, workspace) : undefined}
                       onCreateTopicMove={root && organizable ? (topicTitle, item) => void createTopicMove(topicTitle, item, workspace) : undefined}
-                      newPage={{
-                        onNewSummary: () => void createOutput(workspace),
-                        onNewKnowledge: (kind, name) => void createKnowledge(workspace, kind, name),
-                        onOpenExisting: pageRel => workspace.openPeek(pageRel),
-                      }}
+                      newPage={{ onNewSummary: () => void createOutput(workspace) }}
                     />
                   )}
                 </>

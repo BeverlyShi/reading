@@ -64,11 +64,22 @@ export interface RegionRect { x: number; y: number; width: number; height: numbe
 /**
  * 每个节点被画进哪个主题区域：只与一个主题有关才有归属（任何类型，含跟着原文走的卫星）；
  * 与多个主题有关的（同时收进两个主题的原文、跨主题概念…）停在区域之间，由引用线连到各自的区域。
- * 这是地图画区域、算布局用的口径；列表那边的 topicMembers 仍按语义给全部成员
+ * 替身不算在内：文件存放在一个主题、别的主题只是引用，就摆在存放它的主题里，引用它的主题画一条线连过来。
+ * 摘录跟着原文走。这是地图画区域、算布局用的口径；列表那边的 topicMembers 仍按语义给全部成员
  */
 export function regionAssignment(graph: RelationMap): Map<string, string> {
+  const relations = graph.edges.flatMap(edge => edge.relations);
+  const refOnly = new Set(relations.filter(r => r.kind === 'includes' && r.reference).map(r => `${r.source}\0${r.target}`));
+  const bookOfExcerpt = new Map(relations.filter(r => r.kind === 'book').map(r => [r.source, r.target]));
+  const ownTopics = (nodeId: string, topics: string[]) => {
+    const target = bookOfExcerpt.get(nodeId) ?? nodeId;
+    return topics.filter(topic => !refOnly.has(`${topic}\0${target}`));
+  };
   const result = new Map<string, string>();
-  for (const [nodeId, topics] of nodeTopics(graph)) if (topics.length === 1) result.set(nodeId, topics[0]);
+  for (const [nodeId, topics] of nodeTopics(graph)) {
+    const own = ownTopics(nodeId, topics);
+    if (own.length === 1) result.set(nodeId, own[0]);
+  }
   return result;
 }
 
