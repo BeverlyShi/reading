@@ -93,3 +93,48 @@ describe('canDropInto', () => {
     expect(canDropInto(find('论文'), `${T}/论文/子`)).toBe(false);
   });
 });
+
+describe('buildTopicTree：二进制原文与替身', () => {
+  // 真实的 listTree 只列文件夹和 .md，PDF、图片不在 entries 里
+  const realEntries = [
+    { relPath: T, name: T, isDir: true },
+    { relPath: `${T}/论文`, name: '论文', isDir: true },
+    { relPath: `${T}/市场调研 引用.md`, name: '市场调研 引用.md', isDir: false },
+    { relPath: `${T}/失效 引用.md`, name: '失效 引用.md', isDir: false },
+  ];
+  const library = [
+    { id: 'p1', title: 'MemGPT', format: 'pdf' as const, relPath: `${T}/论文/MemGPT.pdf`, firstOpenedAt: 1 },
+    { id: 'i1', title: 'IMG_1.jpg', format: 'image' as const, relPath: `${T}/IMG_1.jpg`, firstOpenedAt: null },
+    { id: 'o1', title: '市场调研.pdf', format: 'pdf' as const, relPath: '别的主题/市场调研.pdf', firstOpenedAt: 1 },
+    { id: 'g1', title: '丢了文件夹.pdf', format: 'pdf' as const, relPath: `${T}/已删文件夹/丢了文件夹.pdf`, firstOpenedAt: 1 },
+  ];
+  const withRefs = {
+    byRel: new Map<string, any>(),
+    sourceRefs: new Map([[`${T}/市场调研 引用.md`, 'o1'], [`${T}/失效 引用.md`, 'gone']]),
+  };
+  const tree = buildTopicTree(T, realEntries, withRefs, library);
+
+  it('不在 entries 里的 PDF、图片也出现在左栏', () => {
+    const papers = tree.find(n => n.name === '论文') as Extract<TopicTreeNode, { kind: 'folder' }>;
+    expect(papers.children.map(n => n.name)).toEqual(['MemGPT']);
+    expect(tree.find(n => n.name === 'IMG_1.jpg')).toMatchObject({ kind: 'book', format: 'image', unseen: true });
+  });
+
+  it('所在文件夹不在树里的原文挂在根下，不会消失', () => {
+    expect(tree.find(n => n.name === '丢了文件夹.pdf')).toBeTruthy();
+  });
+
+  it('替身显示成它引用的那本书，带 reference 和真文件位置', () => {
+    expect(tree.find(n => n.name === '市场调研.pdf')).toMatchObject({
+      kind: 'book', bookId: 'o1', reference: true, rel: `${T}/市场调研 引用.md`, fileRel: '别的主题/市场调研.pdf',
+    });
+  });
+
+  it('书已经不在的替身不出', () => {
+    expect(tree.find(n => n.name.includes('失效'))).toBeUndefined();
+  });
+
+  it('别的主题里的书不混进来', () => {
+    expect(tree.filter(n => n.kind === 'book' && !n.reference && n.bookId === 'o1')).toEqual([]);
+  });
+});

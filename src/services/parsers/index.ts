@@ -21,4 +21,10 @@ export function getParser(source: ParseSource): BookParser {
   return parser;
 }
 
+/** 这个本地文件有没有解析器；没有的（图片、Office 等）只存放不解析 */
+export function hasParserFor(path: string): boolean {
+  const ext = path.split('.').pop()?.toLowerCase() ?? '';
+  return PARSERS.some(p => p.supportedExtensions.includes(ext as never));
+}
+
 export type { BookParser, QuickParseResult, DeepParseResult, ParseSource, ExtensionPayload } from './base';

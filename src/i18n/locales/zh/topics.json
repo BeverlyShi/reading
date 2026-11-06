@@ -202,7 +202,11 @@
     "topicRoot": "主题根目录",
     "folderNotEmpty": "文件夹里还有东西，先把它们移走再删。",
     "nameTaken": "这里已经有「{{name}}」了",
-    "readOnly": "原文只读"
+    "readOnly": "原文只读",
+    "openBeside": "在右侧打开",
+    "removeFromTopic": "从本主题移除",
+    "removedFromTopic": "已把「{{name}}」从本主题移除，其他主题不受影响",
+    "alsoIn": "这个文件也在主题「{{topic}}」中"
   },
   "description": {
     "label": "主题说明",

@@ -177,5 +177,16 @@
     "editSource": "改源码",
     "reading": "读取中…",
     "saveFailedBeforeTopics": "正文保存失败，请重试后返回主题首页"
+  },
+  "fileTab": {
+    "openExternally": "用系统应用打开",
+    "openFailed": "打不开这个文件",
+    "imageUnavailable": "这张图片不能在这里显示",
+    "noPreview": "这个格式暂时不能在应用里预览",
+    "fit": "适应窗口",
+    "actualSize": "实际大小",
+    "alsoInPrefix": "这个文件也在主题",
+    "alsoInSep": "、",
+    "alsoInSuffix": "中"
   }
 }

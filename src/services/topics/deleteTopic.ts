@@ -6,11 +6,13 @@
  *
  * 主题即文件夹布局：删 = 删整个主题文件夹。文件夹里的原文**先挪到 `待整理/`**（连同旁边的摘录页，经 relocate），
  * 书留在库里——书的删除撤销不了（数据库级联删掉十几张表），而删主题必须能撤销；撤销只把页面建回来，原文留在待整理里。
+ * 其他主题还在引用的原文不进待整理，直接交给引用它的主题（见 bookRefs.handOverStoredBooks）。
  */
 
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import type { WikiIndex } from '@/services/wiki/wikiIndex';
 import { pageTitleOfRel } from '@/services/wiki/wikiLayout';
+import { handOverStoredBooks } from '@/services/sources/bookRefs';
 import { numberedName } from '@/services/sources/sourceFiles';
 import { relocate, relocateRemoved } from '@/services/wiki/relocate';
 import { INBOX_DIR, isFolderTopicRel, LEGACY_DIRS } from '@/services/wiki/wikiLayout';
@@ -54,8 +56,9 @@ export async function removeFolderTopic(root: string, index: WikiIndex, topicRel
     ...useWikiStore.getState().tree.map(entry => entry.relPath.toLowerCase()),
     ...[...(index.bookLocations?.values() ?? [])].map(rel => rel.toLowerCase()),
   ]);
+  const handedOver = await handOverStoredBooks(root, index, dir);
   const moves = [...(index.bookLocations?.values() ?? [])]
-    .filter(rel => rel.startsWith(`${dir}/`))
+    .filter(rel => rel.startsWith(`${dir}/`) && !handedOver.has(rel))
     .sort()
     .map(rel => ({ from: rel, to: inboxSlot(rel.split('/').pop()!, taken) }));
   if (moves.length > 0) {

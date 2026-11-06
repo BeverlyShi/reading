@@ -196,6 +196,12 @@ export async function deleteFile(root: string, rel: string): Promise<void> {
   await invoke('wiki_delete_file', { root, rel });
 }
 
+/** 删一个原文文件（PDF、图片等）并提交一次 git；deleteFile 只认 .md */
+export async function deleteSourceFile(root: string, rel: string): Promise<void> {
+  const { invoke } = await import('@/platform');
+  await invoke('wiki_delete_source_file', { root, rel });
+}
+
 // ── 主题即文件夹：挪动、复制进来、.gitignore ─────────────────────────────────
 
 /** 挪动用的 rel 形状：同 validateWikiRel，但不限 .md（文件夹、PDF 也能挪） */

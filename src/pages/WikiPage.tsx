@@ -72,6 +72,7 @@ import { DeleteMaterialDialog } from '@/components/materials/DeleteMaterialDialo
 import { TopicWorkspaceHeader } from '@/components/topics/TopicWorkspaceHeader';
 import { truncateTitle } from '@/components/topics/topicVisuals';
 import { LoadingVeil } from '@/components/LoadingVeil';
+import { addBookRef, refsOfBook, removeBookFromTopic } from '@/services/sources/bookRefs';
 import { TopicFileTree } from '@/components/topics/TopicFileTree';
 import { buildTopicTree, treeBaseName, treeParentOf, type TopicTreeNode } from '@/components/topics/topicTreeModel';
 import { ensureDir, removeDir } from '@/services/wiki/wikiService';
@@ -668,7 +669,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     if (!root) return;
     const targetName = targetDir === topicDir ? t('tree.topicRoot', { ns: 'topics' }) : treeBaseName(targetDir);
     try {
-      if (node.kind === 'book') {
+      if (node.kind === 'book' && !node.reference) {
         const moves = await moveBooksToFolder(root, [node.bookId], targetDir, { index: displayIndex });
         await refreshAll();
         if (moves.length) {
@@ -716,10 +717,35 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     void workspace;
   };
 
+  /**
+   * 在主题里删一份资料：其他主题还在用的只拿掉本主题这一行（替身可撤销），没人用了才弹删除确认、真删。
+   */
+  const requestDeleteBook = async (bookId: string, workspace: TopicWorkspace) => {
+    const book = books.find(item => item.id === bookId);
+    const openConfirm = () => { deleteBookWorkspace.current = workspace; setDeletingBookId(bookId); };
+    if (!root || !topicDir || !book) { openConfirm(); return; }
+    try {
+      const localRef = refsOfBook(displayIndex, bookId).find(ref => ref.startsWith(`${topicDir}/`));
+      const result = await removeBookFromTopic(root, displayIndex, book, topicDir);
+      if (result === 'delete') { openConfirm(); return; }
+      workspace.closeTabs(tabRel => tabRel === bookTabRel(bookId));
+      await refreshAll();
+      const destDir = localRef ? treeParentOf(localRef) : null;
+      toast(t('tree.removedFromTopic', { ns: 'topics', name: book.title }), destDir ? {
+        action: {
+          label: t('undo'),
+          onClick: () => void addBookRef(root, book, destDir).then(refreshAll),
+        },
+      } : undefined);
+    } catch (e) {
+      toast.error(String(e instanceof Error ? e.message : e));
+    }
+  };
+
   const treeDelete = async (node: TopicTreeNode, workspace: TopicWorkspace) => {
     if (!root) return;
     if (node.kind === 'page') { await deletePage(node.rel, workspace); return; }
-    if (node.kind === 'book') { deleteBookWorkspace.current = workspace; setDeletingBookId(node.bookId); return; }
+    if (node.kind === 'book') { await requestDeleteBook(node.bookId, workspace); return; }
     if (node.children.length > 0) { toast(t('tree.folderNotEmpty', { ns: 'topics' })); return; }
     try {
       await removeDir(root, node.rel, { recursive: true });
@@ -733,7 +759,8 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     if (!root) return;
     const agent = useAgentStore.getState();
     if (!(node.kind === 'book' && node.format === 'photos')) {
-      agent.addAttachments([{ name: treeBaseName(node.rel), path: `${root.replace(/\/+$/, '')}/${node.rel}` }]);
+      const fileRel = node.kind === 'book' ? node.fileRel : node.rel;
+      agent.addAttachments([{ name: treeBaseName(fileRel), path: `${root.replace(/\/+$/, '')}/${fileRel}` }]);
     }
     agent.setPanelOpen(true);
   };
@@ -939,6 +966,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
             tree={topicDir ? workspace => (
               <TopicFileTree
                 topicDir={topicDir}
+                wikiRoot={root}
                 title={displayPage?.title ?? ''}
                 status={(displayPage?.status ?? '未解答') as QuestionStatus} // i18n-exception: 页头 status 的落盘值
                 nodes={treeNodes}
@@ -946,6 +974,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                 readOnly={!organizable}
                 onGoHome={workspace.openNote}
                 onOpen={node => workspace.openPeek(node.kind === 'book' ? bookTabRel(node.bookId) : node.rel)}
+                onOpenBeside={node => workspace.openBeside(node.kind === 'book' ? bookTabRel(node.bookId) : node.rel)}
                 onMove={(node, dir) => void treeMove(node, dir, workspace)}
                 canRename={node => node.kind === 'folder' || (node.kind === 'page' && node.pageType === 'output')}
                 onRename={(node, name) => void treeRename(node, name, workspace)}
@@ -1031,7 +1060,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                       }}
                       onCreateAlbum={createPhotoAlbum}
                       onRenameAlbum={renamePhotoAlbum}
-                      onDeleteAlbum={bookId => { deleteBookWorkspace.current = workspace; setDeletingBookId(bookId); }}
+                      onDeleteAlbum={bookId => void requestDeleteBook(bookId, workspace)}
                     />
                   ) : (
                     <TopicMapList
@@ -1047,7 +1076,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                       onRemoveBook={bookId => removeBook(bookId, workspace)}
                       onMoveBook={root ? (bookId, topicRel) => moveBook(bookId, topicRel, workspace) : undefined}
                       onAddBook={addListedBook}
-                      onDeleteBook={bookId => { deleteBookWorkspace.current = workspace; setDeletingBookId(bookId); }}
+                      onDeleteBook={bookId => void requestDeleteBook(bookId, workspace)}
                       onMovePage={root ? (pageRel, topicRel) => void movePage(pageRel, topicRel, workspace) : undefined}
                       onDeletePage={root ? pageRel => void deletePage(pageRel, workspace) : undefined}
                       onCreateTopicMove={root && organizable ? (topicTitle, item) => void createTopicMove(topicTitle, item, workspace) : undefined}

@@ -18,6 +18,7 @@ import {
   wikiDeleteFile,
   wikiEnsureDir,
   wikiEnsureGitignore,
+  wikiDeleteSourceFile,
   wikiListTree,
   wikiMove,
   wikiReadFile,
@@ -468,5 +469,16 @@ describe('wiki_copy_in', () => {
     roots.push(outside);
     fs.writeFileSync(path.join(outside, 'x.pdf'), 'x');
     await expect(wikiCopyIn(root, path.join(outside, 'x.pdf'), '../x.pdf')).rejects.toThrow();
+  });
+});
+
+describe('wikiDeleteSourceFile', () => {
+  it('能删 PDF 这类非 .md 文件，路径越界照样拦', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wiki-del-'));
+    fs.writeFileSync(path.join(dir, 'a.pdf'), 'x');
+    await wikiDeleteSourceFile(dir, 'a.pdf');
+    expect(fs.existsSync(path.join(dir, 'a.pdf'))).toBe(false);
+    await expect(wikiDeleteSourceFile(dir, '../b.pdf')).rejects.toThrow();
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 });

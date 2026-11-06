@@ -7,3 +7,4 @@ import './scan';
 import './importJob';
 import './remove';
 import './delete';
+import './fileAccess';

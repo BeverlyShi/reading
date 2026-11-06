@@ -99,6 +99,39 @@ describe('frontmatter · type 字段', () => {
   });
 });
 
+describe('替身文件', () => {
+  const files = {
+    '甲/主题.md': topic('status: 未解答'),
+    '乙/主题.md': topic('status: 未解答'),
+    '乙/子/调研 引用.md': page('type: source-ref\nbook_id: b1', '调研 is stored elsewhere'),
+    '乙/失效 引用.md': page('type: source-ref\nbook_id: 已删的书', ''),
+  };
+  const locations = new Map([['b1', '甲/调研.pdf']]);
+
+  it('不成页，记进 sourceRefs；替身所在的主题也算有这本书', async () => {
+    const index = await buildWikiIndex(memoryPorts(files), { bookLocations: locations });
+    expect(index.byRel.has('乙/子/调研 引用.md')).toBe(false);
+    expect(index.sourceRefs?.get('乙/子/调研 引用.md')).toBe('b1');
+    expect(index.byRel.get('甲/主题.md')!.bookIds).toEqual(['b1']);
+    expect(index.byRel.get('乙/主题.md')!.bookIds).toEqual(['b1']);
+  });
+
+  it('书已经不在了的替身不算这个主题的资料', async () => {
+    const index = await buildWikiIndex(memoryPorts(files), { bookLocations: locations });
+    expect(index.byRel.get('乙/主题.md')!.bookIds).not.toContain('已删的书');
+  });
+
+  it('换一份原文位置、改别的页，替身都还在', async () => {
+    const index = await buildWikiIndex(memoryPorts(files), { bookLocations: locations });
+    const rebound = rebindBookLocations(index, new Map([['b1', '丙/调研.pdf']]));
+    expect(rebound.sourceRefs?.get('乙/子/调研 引用.md')).toBe('b1');
+    expect(rebound.byRel.get('甲/主题.md')!.bookIds).toEqual([]);
+    expect(rebound.byRel.get('乙/主题.md')!.bookIds).toEqual(['b1']);
+    const edited = updateWikiIndexPage(rebound, '乙/新页.md', page('', '正文'), null);
+    expect(edited.sourceRefs?.get('乙/子/调研 引用.md')).toBe('b1');
+  });
+});
+
 describe('buildWikiIndex · 新布局', () => {
   const files = {
     'AI 记忆/主题.md': topic('status: 部分回答\nbook_ids:\n  - 页头里的书'),

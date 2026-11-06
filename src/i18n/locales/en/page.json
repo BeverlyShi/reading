@@ -181,5 +181,16 @@
     "editSource": "Edit source",
     "reading": "Loading…",
     "saveFailedBeforeTopics": "Couldn't save the body. Try again, then go to Topics."
+  },
+  "fileTab": {
+    "openExternally": "Open with system app",
+    "openFailed": "Couldn't open this file",
+    "imageUnavailable": "This image can't be shown here",
+    "noPreview": "This format can't be previewed in the app yet",
+    "fit": "Fit to window",
+    "actualSize": "Actual size",
+    "alsoInPrefix": "This file is also in",
+    "alsoInSep": ", ",
+    "alsoInSuffix": ""
   }
 }

@@ -67,6 +67,8 @@ const FORMAT_VISUAL: Record<Book['format'], { tile: string; cssVar: string; Icon
   transcript: { tile: 'bg-type-video/12 text-type-video', cssVar: 'var(--type-video)', Icon: Play },
   pdf: { tile: 'bg-type-pdf/12 text-type-pdf', cssVar: 'var(--type-pdf)', Icon: File },
   photos: { tile: 'bg-type-epub/12 text-type-epub', cssVar: 'var(--type-epub)', Icon: Images },
+  image: { tile: 'bg-type-epub/12 text-type-epub', cssVar: 'var(--type-epub)', Icon: Images },
+  file: { tile: 'bg-muted text-muted-foreground', cssVar: 'var(--muted-foreground)', Icon: File },
 };
 
 /** 类型色块：sm = 22px（.tile.sm），md = 32px（.tile） */

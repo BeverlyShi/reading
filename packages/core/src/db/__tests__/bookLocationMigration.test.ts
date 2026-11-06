@@ -11,7 +11,7 @@ import { makeMigratedDb, seedBook } from '../../testing/db.js';
 describe('book location migration v110 / v111', () => {
   it('两列建出来、存量为 NULL，索引就位', async () => {
     const db = await makeMigratedDb();
-    expect(latestSchemaVersion()).toBe(111);
+    expect(latestSchemaVersion()).toBe(113);
     await seedBook(db, 'b1');
     expect(await db.select('SELECT rel_path, file_hash FROM books WHERE id = ?', ['b1']))
       .toEqual([{ rel_path: null, file_hash: null }]);
@@ -43,7 +43,7 @@ describe('book location migration v110 / v111', () => {
     await db.execute('UPDATE books SET rel_path = ? WHERE id = ?', ['甲/a.pdf', 'b1']);
     await db.execute('UPDATE schema_version SET version = 108');
     await migrate(db);
-    expect(await db.select('SELECT version FROM schema_version')).toEqual([{ version: 111 }]);
+    expect(await db.select('SELECT version FROM schema_version')).toEqual([{ version: 113 }]);
     expect(await db.select('SELECT rel_path FROM books')).toEqual([{ rel_path: '甲/a.pdf' }]);
     db.close();
   });

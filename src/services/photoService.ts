@@ -115,9 +115,9 @@ function toPhoto(r: PhotoRow): Photo {
 }
 
 /** 清点选中的文件 / 文件夹（递归），分五类并列出自动跳过的部分 */
-export async function scanImportPaths(paths: string[]): Promise<ScanImportResult | null> {
+export async function scanImportPaths(paths: string[], mode: 'album' | 'files' = 'album'): Promise<ScanImportResult | null> {
   if (!isTauri()) return null;
-  return invoke<ScanImportResult>('scan_import_paths', { paths });
+  return invoke<ScanImportResult>('scan_import_paths', { paths, mode });
 }
 
 /**

@@ -2,7 +2,9 @@
   "format": {
     "article": "Web article",
     "transcript": "Audio/Video",
-    "photos": "Photo set"
+    "photos": "Photo set",
+    "image": "Image",
+    "file": "Other file"
   },
   "formatOption": {
     "epub": "EPUB ebook",

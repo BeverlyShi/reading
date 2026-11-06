@@ -129,7 +129,7 @@ describe('planExternalChanges', () => {
     expect(plan.missingBooks).toEqual([]);
   });
 
-  it('新增 PDF / 音视频落在主题或待整理里自动导入；根下、图片、相册文件夹里的不导入', async () => {
+  it('新增的任何文件落在主题或待整理里都自动导入；根下、相册文件夹里的不导入', async () => {
     const album: KnownBook = { id: 'p1', title: '旅行', format: 'photos', relPath: 'AI/旅行', fileHash: null };
     const d = disk({
       'AI/新论文.pdf': 'P', '待整理/讲座.mp3': 'M', '根下.pdf': 'R', 'AI/图.png': 'I', 'AI/旅行/IMG_1_live.mov': 'V',
@@ -139,13 +139,13 @@ describe('planExternalChanges', () => {
       context({ dirs: ['AI', '待整理', 'AI/旅行'], books: [album] }),
       ports(d),
     );
-    expect(plan.imports).toEqual(['AI/新论文.pdf', '待整理/讲座.mp3']);
+    expect(plan.imports).toEqual(['AI/新论文.pdf', '待整理/讲座.mp3', 'AI/图.png']);
   });
 
   it('整个文件夹从外面挪进主题（只报文件夹）：列出里面的文件再判导入', async () => {
     const d = disk({ 'AI/下载的论文/a.pdf': 'A', 'AI/下载的论文/b.epub': 'B', 'AI/下载的论文/说明.txt': 'T' });
     const plan = await planExternalChanges(['AI/下载的论文'], context({ dirs: ['AI'] }), ports(d));
-    expect(plan.imports).toEqual(['AI/下载的论文/a.pdf', 'AI/下载的论文/b.epub']);
+    expect(plan.imports).toEqual(['AI/下载的论文/a.pdf', 'AI/下载的论文/b.epub', 'AI/下载的论文/说明.txt']);
     expect(plan.structural).toBe(true);
   });
 
@@ -200,13 +200,18 @@ describe('planExternalChanges', () => {
 });
 
 describe('shouldAutoImport', () => {
-  it('只认主题文件夹与待整理、只认 pdf / epub / 音视频', () => {
+  it('只认主题文件夹与待整理；页面和 app 自己的文件不算，隐藏文件不算', () => {
     const topics = new Set(['AI']);
     expect(shouldAutoImport('AI/a.PDF', topics, [])).toBe(true);
     expect(shouldAutoImport('AI/子/a.epub', topics, [])).toBe(true);
     expect(shouldAutoImport('待整理/a.m4a', topics, [])).toBe(true);
     expect(shouldAutoImport('别的/a.pdf', topics, [])).toBe(false);
-    expect(shouldAutoImport('AI/a.jpg', topics, [])).toBe(false);
+    expect(shouldAutoImport('AI/a.jpg', topics, [])).toBe(true);
+    expect(shouldAutoImport('AI/报告.docx', topics, [])).toBe(true);
+    expect(shouldAutoImport('AI/页面.md', topics, [])).toBe(false);
+    expect(shouldAutoImport('AI/主题.tiptap.json', topics, [])).toBe(false);
+    expect(shouldAutoImport('AI/.hidden', topics, [])).toBe(false);
+    expect(shouldAutoImport('AI/.git/config', topics, [])).toBe(false);
   });
 });
 

@@ -3,7 +3,9 @@
  *
  * 树就是磁盘：主题文件夹下的子文件夹、wiki 页面、原文文件按目录摆。一个文件归哪一类：
  * - 某本书的 rel_path 指着它 → 原文（网页快照 / 转写稿虽然是 .md，也算原文，不算页面）；
- *   照片集的 rel_path 指着一个文件夹，那个文件夹整个算一份原文、不展开
+ *   照片集的 rel_path 指着一个文件夹，那个文件夹整个算一份原文、不展开。
+ *   listTree 只列文件夹和 .md，PDF、图片这些二进制原文不在 entries 里，要按书的 rel_path 补进来
+ * - 替身文件（index.sourceRefs）→ 它引用的那本书，带 reference 标记，行上有小箭头
  * - 在 wiki 索引里 → 页面（总结 / 概念 / 实体）；摘录页不单列——它跟着原文走，打开原文后在地图抽屉的「我的摘录」里看
  * - 都不是 → 不出（.gitkeep、外来的零散文件）
  *
@@ -19,7 +21,18 @@ import { TOPIC_FILE } from '@/services/wiki/wikiLayout';
 export type TopicTreeNode =
   | { kind: 'folder'; rel: string; name: string; children: TopicTreeNode[] }
   | { kind: 'page'; rel: string; name: string; pageType: WikiPageType }
-  | { kind: 'book'; rel: string; name: string; bookId: string; format: Book['format']; unseen: boolean };
+  | {
+    kind: 'book';
+    rel: string;
+    name: string;
+    bookId: string;
+    format: Book['format'];
+    unseen: boolean;
+    /** 这一行是替身：rel 是替身文件，真文件在 fileRel（别的主题里） */
+    reference?: boolean;
+    /** 真文件的位置（图片缩略图读它）；普通原文就是 rel */
+    fileRel: string;
+  };
 
 const collator = new Intl.Collator('zh-Hans-CN', { numeric: true, sensitivity: 'base' });
 
@@ -38,12 +51,27 @@ function parentOf(rel: string): string {
 export function buildTopicTree(
   topicDir: string,
   entries: readonly WikiEntry[],
-  index: Pick<WikiIndex, 'byRel'>,
+  index: Pick<WikiIndex, 'byRel' | 'sourceRefs'>,
   books: readonly Pick<Book, 'id' | 'title' | 'format' | 'relPath' | 'firstOpenedAt'>[],
 ): TopicTreeNode[] {
   const prefix = `${topicDir}/`;
   const bookByRel = new Map<string, (typeof books)[number]>();
-  for (const book of books) if (book.relPath) bookByRel.set(book.relPath, book);
+  const bookById = new Map<string, (typeof books)[number]>();
+  for (const book of books) {
+    if (book.relPath) bookByRel.set(book.relPath, book);
+    bookById.set(book.id, book);
+  }
+  const bookNode = (book: (typeof books)[number], rel: string, reference = false): TopicTreeNode => ({
+    kind: 'book',
+    rel,
+    name: book.title,
+    bookId: book.id,
+    format: book.format,
+    unseen: book.firstOpenedAt == null,
+    fileRel: book.relPath ?? rel,
+    ...(reference ? { reference } : {}),
+  });
+  const placed = new Set<string>();
 
   const folders = new Map<string, Extract<TopicTreeNode, { kind: 'folder' }>>();
   const rootChildren: TopicTreeNode[] = [];
@@ -68,7 +96,14 @@ export function buildTopicTree(
     const book = bookByRel.get(rel);
     if (book) {
       if (entry.isDir) opaque.add(rel);
-      siblings.push({ kind: 'book', rel, name: book.title, bookId: book.id, format: book.format, unseen: book.firstOpenedAt == null });
+      placed.add(rel);
+      siblings.push(bookNode(book, rel));
+      continue;
+    }
+    const refBookId = index.sourceRefs?.get(rel);
+    if (refBookId) {
+      const target = bookById.get(refBookId);
+      if (target) siblings.push(bookNode(target, rel, true));
       continue;
     }
     if (entry.isDir) {
@@ -85,6 +120,13 @@ export function buildTopicTree(
     if (rel === `${topicDir}/${TOPIC_FILE}`) continue;
     const page = index.byRel.get(rel);
     if (page && page.type !== 'question' && page.type !== 'excerpt') siblings.push({ kind: 'page', rel, name: page.title, pageType: page.type });
+  }
+
+  // 二进制原文：文件夹已经建好了，按位置挂上去。所在文件夹不在树里（刚被外面删了）就先挂根下，别让它消失
+  for (const book of books) {
+    const rel = book.relPath;
+    if (!rel?.startsWith(prefix) || placed.has(rel) || insideOpaque(rel)) continue;
+    (childrenOf(parentOf(rel)) ?? rootChildren).push(bookNode(book, rel));
   }
 
   const sortLevel = (nodes: TopicTreeNode[]) => {

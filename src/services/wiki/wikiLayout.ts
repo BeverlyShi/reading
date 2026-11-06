@@ -26,6 +26,14 @@ export const INBOX_DIR = '待整理';
 // i18n-exception: wiki 里的文件名（落盘数据）
 export const EXCERPT_FILE_SUFFIX = ' 摘录';
 
+/**
+ * 替身文件：本主题引用了存放在别的主题里的一份资料。盘上是一个 `.md`，页头 `type: source-ref` + `book_id`，
+ * 不是 wiki 页面，文件名 `<名字> 引用.md`。只记书 id、不写路径，原文件挪动时不用改写它。
+ */
+export const SOURCE_REF_TYPE = 'source-ref';
+// i18n-exception: wiki 里的文件名（落盘数据）
+export const SOURCE_REF_FILE_SUFFIX = ' 引用';
+
 /** 原文文件的扩展名（算「原文名」时去掉）：二进制原件与网页 / 转写稿快照 */
 const SOURCE_FILE_EXT = /\.(pdf|epub|mobi|md)$/i;
 

@@ -71,6 +71,7 @@ import { readTreeOpen, writeTreeOpen } from './topicTreeOpen';
 import { TopicDocumentLayout } from './TopicDocumentLayout';
 import { ColumnFrame } from './ColumnFrame';
 import { BookOriginalBody, bookIdOfTabRel, bookTabRel, DocCardFrame } from './DocCard';
+import { BookOtherTopicsNote, ImageFileTab, PlainFileTab } from './FileMaterialTabs';
 import { isMaterialsTabRel, MATERIALS_TAB_REL } from './materialsTab';
 import { PeekColumn } from './PeekColumn';
 import { PeekContext, type OpenBook, type OpenPeek, type PeekOpenOptions } from './peekContext';
@@ -80,7 +81,7 @@ import { domIndexToTabIndex, findByRel, findTab, focusedTab, mainPane, type Page
 import { topicTabsStorageKey } from './pageTabsStorage';
 import { TabStrip, type TabLabel, type TabMark } from './TabStrip';
 import type { TopicWorkspace } from './topicWorkspace';
-import { usePageTabs } from './usePageTabs';
+import { usePageTabs, WIDE_QUERY } from './usePageTabs';
 import { useTabDrag, type TabDropTarget } from './useTabDrag';
 import { KnowledgeMap, knowledgeNeighborhood, type OutputMapContext } from './KnowledgeMap';
 import { canReadInTab, EmbeddedBookReader } from './EmbeddedBookReader';
@@ -223,52 +224,65 @@ function BookTabCard({ bookId, active, onFocusIn, onRead, onOpenOtherBook, onOpe
 }) {
   const { t } = useTranslation('page');
   const book = useBookStore(s => s.books.find(item => item.id === bookId));
-  if (book?.format === 'photos') {
-    return (
-      <PhotoAlbumTab
-        bookId={bookId}
-        onFocusIn={onFocusIn}
-        focused={focused}
-        onToggleFocus={onToggleFocus}
-        onOpenTopic={onOpenTopic}
-        topicRel={topicRel}
-        onOpenBook={onOpenOtherBook}
-        onOpenPage={onOpenPage}
-        tabElementFor={tabElementFor}
-      />
-    );
-  }
-  if (book?.format === 'transcript') {
-    return (
-      <TranscriptTab
-        book={book}
-        onFocusIn={onFocusIn}
-        locate={locate}
-        onLocated={onLocated}
-      />
-    );
-  }
-  if (book && canReadInTab(book.format)) {
-    return (
-      <EmbeddedBookReader
-        bookId={bookId}
-        active={active}
-        onFocusIn={onFocusIn}
-        focused={focused}
-        onToggleFocus={onToggleFocus}
-        onOpenTopic={onOpenTopic}
-        topicRel={topicRel}
-        locate={locate}
-        onLocated={onLocated}
-      />
-    );
-  }
+  // 同一文件夹里的图片，左右键翻。放进回调里才算，翻的时候才用得到
+  const stepImage = useCallback((delta: -1 | 1) => {
+    const current = useBookStore.getState().books.find(item => item.id === bookId);
+    if (!current?.relPath) return;
+    const dir = current.relPath.slice(0, current.relPath.lastIndexOf('/'));
+    const siblings = useBookStore.getState().books
+      .filter(item => item.format === 'image' && item.relPath?.slice(0, item.relPath.lastIndexOf('/')) === dir)
+      .sort((a, b) => a.title.localeCompare(b.title, 'zh', { numeric: true }));
+    const next = siblings[siblings.findIndex(item => item.id === bookId) + delta];
+    if (next) onOpenOtherBook(next.id);
+  }, [bookId, onOpenOtherBook]);
   return (
-    <DocCardFrame label={t('shell.source')} dataPeek={bookTabRel(bookId)} onFocusIn={onFocusIn}>
-      {book
-        ? <BookOriginalBody book={book} onRead={onRead} />
-        : <div className="text-xs text-muted-foreground">{t('shell.sourceGone')}</div>}
-    </DocCardFrame>
+    <div className="flex h-full min-h-0 flex-col">
+      <BookOtherTopicsNote bookId={bookId} topicRel={topicRel} onOpenTopic={onOpenTopic} />
+      <div className="min-h-0 flex-1">
+        {book?.format === 'image' ? (
+          <ImageFileTab book={book} active={active} onFocusIn={onFocusIn} onStep={stepImage} />
+        ) : book?.format === 'file' ? (
+          <PlainFileTab book={book} onFocusIn={onFocusIn} />
+        ) : book?.format === 'photos' ? (
+          <PhotoAlbumTab
+            bookId={bookId}
+            onFocusIn={onFocusIn}
+            focused={focused}
+            onToggleFocus={onToggleFocus}
+            onOpenTopic={onOpenTopic}
+            topicRel={topicRel}
+            onOpenBook={onOpenOtherBook}
+            onOpenPage={onOpenPage}
+            tabElementFor={tabElementFor}
+          />
+        ) : book?.format === 'transcript' ? (
+          <TranscriptTab
+            book={book}
+            onFocusIn={onFocusIn}
+            locate={locate}
+            onLocated={onLocated}
+          />
+        ) : book && canReadInTab(book.format) ? (
+          <EmbeddedBookReader
+            bookId={bookId}
+            active={active}
+            onFocusIn={onFocusIn}
+            focused={focused}
+            onToggleFocus={onToggleFocus}
+            onOpenTopic={onOpenTopic}
+            topicRel={topicRel}
+            locate={locate}
+            onLocated={onLocated}
+          />
+        ) : (
+          <DocCardFrame label={t('shell.source')} dataPeek={bookTabRel(bookId)} onFocusIn={onFocusIn}>
+            {book
+              ? <BookOriginalBody book={book} onRead={onRead} />
+              : <div className="text-xs text-muted-foreground">{t('shell.sourceGone')}</div>}
+          </DocCardFrame>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -576,7 +590,10 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
    * 并把位置交给阅读器，不带位置的照旧整屏阅读。窄屏没有标签页，连位置一起交给整屏阅读器去跳。
    */
   const openBook: OpenBook = (bookId, opts) => {
-    if (opts?.position && tabs.enabled) tabs.openPeek(bookTabRel(bookId), { position: opts.position });
+    // 主题工作区、窗口放得下两栏：引用的资料开在右栏，正在写的页面不动，一边写一边对照
+    if (tabs.enabled && tree && window.matchMedia(WIDE_QUERY).matches) {
+      dispatch({ type: 'openBeside', rel: bookTabRel(bookId), from: stateRef.current.focusedPane, position: opts?.position });
+    } else if (opts?.position && tabs.enabled) tabs.openPeek(bookTabRel(bookId), { position: opts.position });
     else onOpenBook(bookId, opts);
   };
 
@@ -635,6 +652,10 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   };
   const workspace: TopicWorkspace = {
     openPeek: openFromRail,
+    openBeside: rel => {
+      if (window.matchMedia(WIDE_QUERY).matches) dispatch({ type: 'openBeside', rel, from: stateRef.current.focusedPane });
+      else openFromRail(rel);
+    },
     openNote: () => {
       const pane = mainPane(stateRef.current);
       const main = pane.tabs.find(tab => tab.main);

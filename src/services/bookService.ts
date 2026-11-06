@@ -1,8 +1,8 @@
 import { invoke } from '@/platform';
 import { isTauri } from './env';
 import { getDb } from './db';
-import { getParser } from './parsers';
-import { getFileName } from './fileService';
+import { getParser, hasParserFor } from './parsers';
+import { getFileName, plainFileFormat } from './fileService';
 import { clampTitle } from '@/utils/titleUtils';
 import type { LightweightAiResult } from './lightweightAiService';
 import { isPodcastUrl, isUnsupportedPodcastUrl, probeMediaEpisode, resolvePodcastEpisode, type ResolvedEpisode } from './podcast';
@@ -268,6 +268,17 @@ interface ParsePlan {
   remote: { arxivMeta: ArxivMeta | null; fallbackTitle: string } | null;
 }
 
+/** 这份资料库里已经有了：existingBookId 是已有的那本，调用方据此决定跳过还是在本主题加引用 */
+export class DuplicateBookError extends Error {
+  readonly existingBookId: string;
+
+  constructor(existingBookId: string) {
+    super('DUPLICATE');
+    this.name = 'DuplicateBookError';
+    this.existingBookId = existingBookId;
+  }
+}
+
 /** 导入的落盘选项（主题即文件夹） */
 export interface ImportBookOptions {
   /**
@@ -280,6 +291,8 @@ export interface ImportBookOptions {
    * 直接以这个 rel 为 rel_path、按内容算指纹（file_path 本来就指着它）。音视频照旧在 destDir 写转写稿。
    */
   inPlaceRel?: string | null;
+  /** 一批导入：不每个文件刷一次树和索引，调用方导完统一刷 */
+  quiet?: boolean;
 }
 
 /**
@@ -303,8 +316,9 @@ async function localFileHash(path: string): Promise<string | null> {
 }
 
 /** 新导入的书落进文件夹（新布局才落），落定的位置并进返回的那本书 */
-async function placeImported(book: Book, destDir: string | null | undefined): Promise<Book> {
-  const placed = await (await import('./sources/bookFolders')).placeNewBook(book, destDir);
+async function placeImported(book: Book, destDir: string | null | undefined, quiet?: boolean): Promise<Book> {
+  const { placeNewBook } = await import('./sources/bookFolders');
+  const placed = await (quiet ? placeNewBook(book, destDir, { quiet }) : placeNewBook(book, destDir));
   return placed ? { ...book, ...placed } : book;
 }
 
@@ -332,18 +346,22 @@ export async function importBook(
           [filePath, inputPath, normalizedUrl],
         )
       : await db.select<BookRow[]>('SELECT id FROM books WHERE file_path = ? LIMIT 1', [filePath]);
-    if (existing.length > 0) throw new Error('DUPLICATE');
+    if (existing.length > 0) throw new DuplicateBookError(existing[0].id);
   };
   await assertNotDuplicate(inputPath);
-  // 新布局：本地 epub / pdf 另按内容查重（同一份文件从别处再导一次也认得出）
+  // 新布局：本地文件另按内容查重（同一份文件从别处再导一次也认得出），任何格式都查
   let localHash: string | null = null;
-  if (folderRoot() && source.type === 'path' && !isUrlSource && /\.(epub|pdf)$/i.test(inputPath)) {
+  if (folderRoot() && source.type === 'path' && !isUrlSource) {
     const hash = localHash = await localFileHash(inputPath);
     if (hash) {
       const db = await getDb();
-      const same = await db.select<Array<{ id: string }>>('SELECT id FROM books WHERE file_hash = ? LIMIT 1', [hash]);
-      if (same.length > 0) throw new Error('DUPLICATE');
+      const same = await db.select<Array<{ id: string }>>('SELECT id FROM books WHERE file_hash = ? OR source_hash = ? LIMIT 1', [hash, hash]);
+      if (same.length > 0) throw new DuplicateBookError(same[0].id);
     }
+  }
+  // 没有解析器的格式（图片、Office、压缩包……）：只存放，不解析
+  if (folderRoot() && source.type === 'path' && !isUrlSource && !hasParserFor(inputPath)) {
+    return importPlainFile(inputPath, localHash, opts);
   }
 
   // BEV-250 链接类型识别分流：播客单集 → 转写链路；暂不支持的播客平台 → 明确报错；
@@ -422,6 +440,10 @@ export async function importBook(
        parsed.coverData, parsed.format, parsed.mediaPath ?? null, JSON.stringify(parsed.toc), now, sourceUrl,
        feedId ?? null]
     );
+    if (localHash) {
+      await db.execute('UPDATE books SET source_hash = ? WHERE id = ?', [localHash, id])
+        .catch(err => console.warn('[importBook] source_hash', err));
+    }
 
     // 导入不再自动分类：书一律落 topic_id=NULL（落在「未归类」），放进主题由用户手动进行。
     // deepParse 照常跑——它服务的是阅读与正文落库，与归类无关。
@@ -471,13 +493,45 @@ export async function importBook(
     await setBookLocation(id, opts.inPlaceRel, localHash);
     return { ...book, relPath: opts.inPlaceRel, fileHash: localHash };
   }
-  const placed = await placeImported(book, opts.destDir);
+  const placed = await placeImported(book, opts.destDir, opts.quiet);
   // 新布局：网址 PDF 已经复制进 wiki，数据目录 pdfs/ 里下载的那份等正文解析完就删掉（解析读的是它）
   if (remote && placed.relPath && placed.filePath !== filePath) {
     void deepParsing.finally(() => invoke('remove_downloaded_pdf', { path: filePath })
       .catch(err => console.warn('[importBook] remove_downloaded_pdf', err)));
   }
   return placed;
+}
+
+/**
+ * 图片和其余没有解析器的格式：一个文件一行 books，复制进目标文件夹（文件监听认出的就地登记）。
+ * 文件名连扩展名当标题，和 Finder 里看到的一样。不写 content_raw、不跑解析。
+ */
+async function importPlainFile(path: string, hash: string | null, opts: ImportBookOptions): Promise<Book> {
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  const title = clampTitle(getFileName(path));
+  const format = plainFileFormat(path);
+  const db = await getDb();
+  await db.execute(
+    `INSERT INTO books
+       (id, file_path, title, author, language, cover_data, format, media_path, toc, created_at, source_url, source_hash)
+     VALUES (?, ?, ?, '', '', NULL, ?, NULL, '[]', ?, NULL, ?)`,
+    [id, path, title, format, now, hash],
+  );
+  const book = toBook({
+    id, file_path: path, title,
+    author: '', language: '',
+    cover_data: null, format,
+    media_path: null, source_url: null,
+    total_chars: null, toc: '[]', created_at: now,
+    ai_summary: null, tags: null, topic_id: null, topic_source: null,
+    first_opened_at: null,
+  });
+  if (opts.inPlaceRel) {
+    await setBookLocation(id, opts.inPlaceRel, hash);
+    return { ...book, relPath: opts.inPlaceRel, ...(hash ? { fileHash: hash } : {}) };
+  }
+  return placeImported(book, opts.destDir, opts.quiet);
 }
 
 /**
@@ -554,8 +608,11 @@ export async function removeBook(id: string): Promise<void> {
   }
   // 主题即文件夹：文件夹里的原文文件（照片集是相册文件夹）与旁边的摘录页一起删
   const root = folderRoot();
-  if (root && row?.rel_path) {
-    await (await import('./sources/bookFolders')).removeBookFiles(root, { id, format: row.format, relPath: row.rel_path });
+  if (root) {
+    const folders = await import('./sources/bookFolders');
+    if (row?.rel_path) await folders.removeBookFiles(root, { id, format: row.format, relPath: row.rel_path });
+    // 书从库里删了，其他主题里的替身也不留
+    await (await import('./sources/bookRefs')).removeAllBookRefs(root, id);
   }
   // 网址导入的 PDF 是下到 <数据目录>/pdfs/ 的副本，随书删掉；本地选择导入的 PDF 没有
   // source_url，指向用户自己的原文件，不碰（主进程也只肯删 pdfs/ 里的文件，双保险）。

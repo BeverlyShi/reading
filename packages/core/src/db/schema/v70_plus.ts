@@ -997,4 +997,21 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
       CREATE INDEX IF NOT EXISTS idx_books_rel_path ON books(rel_path);
     `,
   },
+  {
+    // v112: 主题资料整理——books.source_hash 记导入时原文件的内容指纹，全库查重用。
+    //  file_hash 记的是落盘文件：网页和转写稿落的是生成的 .md，指纹和原文件对不上，不能复用。
+    //  纯 ADD COLUMN，版本被拨回重放时吃 migrate() 的 duplicate column 窄验证；索引另起 v113，理由同 v110/v111。
+    version: 112,
+    sql: `
+      ALTER TABLE books ADD COLUMN source_hash TEXT;
+    `,
+  },
+  {
+    // v113: 查重要按这两列找书（承接 v112）。纯 CREATE INDEX IF NOT EXISTS，重放无害。
+    version: 113,
+    sql: `
+      CREATE INDEX IF NOT EXISTS idx_books_source_hash ON books(source_hash);
+      CREATE INDEX IF NOT EXISTS idx_books_file_hash ON books(file_hash);
+    `,
+  },
 ];

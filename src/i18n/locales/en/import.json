@@ -8,21 +8,20 @@
       "file": "Choose files",
       "url": "Paste link"
     },
-    "scannedPdf": "This PDF is a scan with no text layer, so its text can't be extracted. It was imported anyway.",
     "linkTopicFailed": "Imported to To sort, but couldn't link it to the current topic. Try again later.",
     "listSeparator": ", ",
     "unsupportedFormat": "Unsupported format ({{exts}}). Supported: epub/pdf/txt and mp4/mov/m4a/mp3/wav.",
     "importedFiles_one": "Imported {{count}} file",
     "importedFiles_other": "Imported {{count}} files",
-    "duplicateFiles_one": "{{count}} file is already in All sources",
-    "duplicateFiles_other": "{{count}} files are already in All sources",
+    "duplicateFiles_one": "{{count}} file was already uploaded",
+    "duplicateFiles_other": "{{count}} files were already uploaded",
     "failedFiles_one": "Couldn't parse {{count}} file",
     "failedFiles_other": "Couldn't parse {{count}} files",
     "importFailed": "Import failed. Try again.",
     "invalidUrl": "Enter a full web address (starting with http:// or https://)",
     "podcastImported": "Podcast imported. Transcribing…",
     "articleImported": "Article imported",
-    "duplicateUrl": "This link is already in All sources",
+    "duplicateUrl": "This link was already imported",
     "parseUrlFailed": "Couldn't parse this page. Check that the address is correct.",
     "networkFailed": "Import failed. Check your network or the URL.",
     "clickToChoose": "Click to choose files",
@@ -34,7 +33,8 @@
       "doc": "Docs",
       "book": "Books",
       "media": "Audio & video",
-      "photo": "Photos"
+      "photo": "Photos",
+      "file": "Other files"
     },
     "scan": {
       "scanning": "Counting files…",
@@ -44,7 +44,8 @@
         "video": "Videos",
         "audio": "Audio",
         "doc": "Docs",
-        "book": "Books"
+        "book": "Books",
+        "file": "Other files"
       },
       "skipped": "Skipped automatically",
       "skip": {
@@ -73,14 +74,26 @@
       "destNew": "New “{{name}}”",
       "cancel": "Cancel",
       "import": "Import",
-      "importingPhotos": "Importing photos… {{done}}/{{total}}"
+      "importingPhotos": "Importing photos… {{done}}/{{total}}",
+      "importingFiles": "Importing {{done}} / {{total}}"
     },
     "photosImported_one": "Imported {{count}} photo to “{{album}}”",
     "photosImported_other": "Imported {{count}} photos to “{{album}}”",
     "photosImportedFiles_one": ", {{count}} file",
     "photosImportedFiles_other": ", {{count}} files",
     "photosFailed_one": "{{count}} photo couldn't be imported",
-    "photosFailed_other": "{{count}} photos couldn't be imported"
+    "photosFailed_other": "{{count}} photos couldn't be imported",
+    "outcome": {
+      "sameOne": "{{name}} was already uploaded, skipped",
+      "sameMany": "{{name}} and others were already uploaded, skipped",
+      "refOne": "{{name}} is already in “{{topic}}”, added a reference",
+      "refMany": "{{name}} and others are already in “{{topic}}”, added references",
+      "refMixed": "{{name}} and others are already in other topics, added references",
+      "movedOne": "{{name}} moved here from Unsorted",
+      "movedMany": "{{name}} and others moved here from Unsorted",
+      "undo": "Undo",
+      "sep": ". "
+    }
   },
   "errors": {
     "unsupportedPodcastSource": "Audio can't be fetched from this platform (e.g. Apple / Spotify). Download the file and drag it in instead.",
@@ -133,7 +146,8 @@
     "supported": "Supported content",
     "ebooks": "Ebooks",
     "media": "Video/audio",
-    "photos": "Photos"
+    "photos": "Photos",
+    "all": "All files"
   },
   "transcribe": {
     "noDashscopeKey": "No Alibaba Cloud Model Studio API key. Add one in Settings.",

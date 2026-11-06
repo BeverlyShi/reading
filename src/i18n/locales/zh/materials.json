@@ -2,7 +2,9 @@
   "format": {
     "article": "网页文章",
     "transcript": "音视频",
-    "photos": "照片集"
+    "photos": "照片集",
+    "image": "图片",
+    "file": "其他文件"
   },
   "formatOption": {
     "epub": "EPUB 电子书",

@@ -19,8 +19,11 @@ export interface Book {
   author: string;
   language: string;
   coverData?: string;
-  /** 'photos' = 照片集（原文）：photos 表挂在它下面，file_path 见迁移 v108 */
-  format: 'epub' | 'pdf' | 'article' | 'transcript' | 'photos';
+  /**
+   * 'photos' = 照片集（原文）：photos 表挂在它下面，file_path 见迁移 v108。
+   * 'image' = 一张图片、'file' = 其余任何格式：只存放和打开，不解析正文；file_path 指向 wiki 里的副本。
+   */
+  format: 'epub' | 'pdf' | 'article' | 'transcript' | 'photos' | 'image' | 'file';
   /** 视频/音频转写（BEV-209/transcript）：原媒体文件路径，仅引用、不复制进 App */
   mediaPath?: string;
   /** 来源页面 URL：article = 原文链接；transcript 播客（BEV-250）= 单集页链接（provenance + 转写重解析锚点） */

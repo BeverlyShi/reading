@@ -1102,7 +1102,8 @@ describe('WikiPageShell · 主题工作区', () => {
       fireEvent.click(screen.getByRole('button', { name }));
     }
     const readerOf = (id: string) => screen.getAllByTestId('embedded-reader').find(el => el.dataset.book === id)!;
-    const panelOf = (el: HTMLElement) => el.closest('article')!.parentElement!;
+    // 阅读器外面还有 BookTabCard 的两层（提示行 + 内容区）
+    const panelOf = (el: HTMLElement) => el.closest('article')!.parentElement!.parentElement!.parentElement!;
 
     const current = panelOf(readerOf('b3'));
     const kept = panelOf(readerOf('b2'));
@@ -1129,7 +1130,7 @@ describe('WikiPageShell · 主题工作区', () => {
     expect(concept.hidden).toBe(true);
 
     // 两个阅读器同时挂着，按角色只找得到正在显示的那个
-    expect(screen.getByRole('article', { name: '原文' })).toBe(current.firstElementChild);
+    expect(screen.getByRole('article', { name: '原文' })).toBe(current.firstElementChild!.firstElementChild!.firstElementChild);
   });
 
   it('Esc 已被弹层用掉（defaultPrevented）：工作区不关标签；普通 Esc 照旧关', async () => {

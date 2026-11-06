@@ -16,6 +16,7 @@ import { useTranslation } from 'react-i18next';
 import { TranscriptReaderPage } from '@/pages/TranscriptReaderPage';
 import { PhotoAlbumPage } from '@/pages/PhotoAlbumPage';
 import { EmbeddedBookReader } from '@/components/wiki/EmbeddedBookReader';
+import { ImageFileTab, PlainFileTab } from '@/components/wiki/FileMaterialTabs';
 import { AssignTopicsDialog } from '@/components/topics/AssignTopicsDialog';
 import { DeleteMaterialDialog } from '@/components/materials/DeleteMaterialDialog';
 import { MaterialMenu } from '@/components/materials/MaterialActions';
@@ -96,7 +97,11 @@ export function ReaderFocusPage({ bookId, from, locate, onLocated, onBack, onOpe
       {menu}
       {wide && !focused && <SingleTabStrip title={book?.title ?? t('focus.sourceFallback')} onClose={onBack} />}
       <div className="min-h-0 flex-1">
-      {transcript ? (
+      {book?.format === 'image' ? (
+        <ImageFileTab key={bookId} book={book} active onFocusIn={NOOP} />
+      ) : book?.format === 'file' ? (
+        <PlainFileTab key={bookId} book={book} onFocusIn={NOOP} />
+      ) : transcript ? (
         <TranscriptReaderPage key={bookId} bookId={bookId} initialSeekMs={seek?.bookId === bookId ? seek.ms : null} />
       ) : photos ? (
         <PhotoAlbumPage key={bookId} bookId={bookId} embedded={docHeadEmbedded} onOpenBook={onOpenBook} />

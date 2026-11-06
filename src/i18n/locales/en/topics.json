@@ -216,7 +216,11 @@
     "topicRoot": "topic folder",
     "folderNotEmpty": "This folder isn’t empty. Move its contents out first.",
     "nameTaken": "“{{name}}” already exists here",
-    "readOnly": "Original, read-only"
+    "readOnly": "Original, read-only",
+    "openBeside": "Open on the right",
+    "removeFromTopic": "Remove from this topic",
+    "removedFromTopic": "Removed “{{name}}” from this topic. Other topics are not affected",
+    "alsoIn": "This file is also in “{{topic}}”"
   },
   "description": {
     "label": "Topic brief",

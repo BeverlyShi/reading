@@ -470,6 +470,18 @@ export async function wikiDeleteFile(root: string, rel: string): Promise<void> {
   await gitCommit(await canonicalRoot(root), `wiki: 删除 ${rel}`); // i18n-exception: git 提交信息
 }
 
+/** 删一个原文文件（PDF、图片等任何格式）：wikiDeleteFile 只认 .md。提交 git；文件夹不归它删 */
+export async function wikiDeleteSourceFile(root: string, rel: string): Promise<void> {
+  const p = await safeJoin(root, rel, false);
+  noteSelfWrite(p);
+  try {
+    await fs.rm(p);
+  } catch (e) {
+    throw new Error(tr(`删除 ${rel} 失败: ${errText(e)}`, `Failed to delete ${rel}: ${errText(e)}`));
+  }
+  await gitCommit(await canonicalRoot(root), `wiki: 删除 ${rel}`); // i18n-exception: git 提交信息
+}
+
 const IMAGE_MIME: Record<string, string> = {
   png: 'image/png',
   jpg: 'image/jpeg',

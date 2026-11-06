@@ -27,6 +27,7 @@ import {
   wikiCopyIn,
   wikiCreateFile,
   wikiDeleteFile,
+  wikiDeleteSourceFile,
   wikiEnsureDir,
   wikiEnsureGitignore,
   wikiListFiles,
@@ -125,6 +126,7 @@ registerCommand('wiki_read_image', a => wikiReadImage(a.root, a.rel));
 registerCommand('wiki_move', a => wikiMove(a.root, a.from, a.to));
 registerCommand('wiki_ensure_gitignore', a => wikiEnsureGitignore(a.root));
 registerCommand('wiki_copy_in', a => wikiCopyIn(a.root, a.srcAbsPath, a.destRel));
+registerCommand('wiki_delete_source_file', a => wikiDeleteSourceFile(a.root, a.rel));
 // 文件监听报上来的路径现在在不在、是文件还是文件夹（原文二进制不在列树里）
 registerCommand('wiki_stat_paths', a => wikiStatPaths(a.root, Array.isArray(a.rels) ? a.rels.map(String) : []));
 registerCommand('wiki_list_files', a => wikiListFiles(a.root, a.dir));

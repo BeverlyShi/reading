@@ -148,6 +148,8 @@ const BOOK_TYPE_LABEL: Record<string, Bilingual> = {
   transcript: { zh: '音视频', en: 'Audio/video' },
   epub: { zh: 'EPUB', en: 'EPUB' },
   pdf: { zh: 'PDF', en: 'PDF' },
+  image: { zh: '图片', en: 'Image' },
+  file: { zh: '文件', en: 'File' },
 };
 
 /** 资料读不到正文的状态（音视频的四种转写状态见 tools/transcript） */

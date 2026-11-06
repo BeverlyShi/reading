@@ -102,7 +102,7 @@ export type TabsAction =
    * 在 from 之外的那一栏打开 rel（引用选取态）：已分屏就开在另一栏（已开着就挪过去），
    * 单栏就在右边新分一栏只放它。焦点给新开的那一栏。
    */
-  | { type: 'openBeside'; rel: string; from: PaneId }
+  | { type: 'openBeside'; rel: string; from: PaneId; position?: string }
   | { type: 'closePane'; pane: PaneId }
   | { type: 'reopenClosed' }
   | { type: 'clearAnchor' }
@@ -456,16 +456,20 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
       const existing = findByRel(state, action.rel);
       if (existing?.tab.main) return state;
       if (other) {
-        if (existing && existing.pane.id !== other.id) return normalize({ ...moveToPane(state, existing.tab.id, other.id), focusedPane: other.id });
-        return tabsReducer(state, { type: 'open', rel: action.rel, pane: other.id });
+        if (existing && existing.pane.id !== other.id) {
+          const moved = normalize({ ...moveToPane(state, existing.tab.id, other.id), focusedPane: other.id });
+          return action.position ? tabsReducer(moved, { type: 'open', rel: action.rel, pane: other.id, position: action.position }) : moved;
+        }
+        return tabsReducer(state, { type: 'open', rel: action.rel, pane: other.id, position: action.position });
       }
       let seq = state.seq;
       const tab: PageTab = existing?.tab ?? { id: `tab-${seq++}`, rel: action.rel, history: [action.rel], cursor: 0, readOnly: false, pinned: false };
+      const anchor = action.position ? { rel: action.rel, position: action.position, seq: seq++ } : state.anchor;
       const rest: Pane = existing
         ? { ...from, tabs: from.tabs.filter(item => item.id !== tab.id), activeId: from.activeId === tab.id ? fallbackActive(from, tab.id) : from.activeId }
         : from;
       const fresh: Pane = { id: `pane-${seq++}`, tabs: [tab], activeId: tab.id };
-      return normalize({ ...state, panes: [rest, fresh], focusedPane: fresh.id, seq });
+      return normalize({ ...state, anchor, panes: [rest, fresh], focusedPane: fresh.id, seq });
     }
 
     case 'closePane': {
