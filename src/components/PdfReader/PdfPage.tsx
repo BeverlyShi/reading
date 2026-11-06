@@ -55,19 +55,27 @@ export function PdfPage({ pageNum, pdfDoc, scale, estimate, highlight, shouldRen
     (async () => {
       try {
         const page = await pdfDoc.getPage(pageNum);
+        if (cancelled) return;
         const viewport = page.getViewport({ scale });
 
+        // 先画在一张单独的 canvas 上，画完才贴到页面：倍数一变就会重画，cancel 是异步的，上一轮还在画时
+        // 改同一张 canvas 的尺寸会把变换清零，没画完的内容就按 PDF 原始坐标（倒着、缩小）叠到页面左上角
         // canvas 按设备像素画、按 CSS 像素显示，否则 Retina 屏上发虚
         const dpr = window.devicePixelRatio || 1;
-        const canvas = canvasRef.current!;
-        canvas.width  = Math.floor(viewport.width * dpr);
-        canvas.height = Math.floor(viewport.height * dpr);
-        canvas.style.width = `${viewport.width}px`;
-        canvas.style.height = `${viewport.height}px`;
+        const offscreen = document.createElement('canvas');
+        offscreen.width  = Math.floor(viewport.width * dpr);
+        offscreen.height = Math.floor(viewport.height * dpr);
 
-        renderTask = page.render({ canvas, viewport, transform: dpr === 1 ? undefined : [dpr, 0, 0, dpr, 0, 0] });
+        renderTask = page.render({ canvas: offscreen, viewport, transform: dpr === 1 ? undefined : [dpr, 0, 0, dpr, 0, 0] });
         await (renderTask as unknown as { promise: Promise<void> }).promise;
         if (cancelled) { page.cleanup(); return; }
+
+        const canvas = canvasRef.current!;
+        canvas.width  = offscreen.width;
+        canvas.height = offscreen.height;
+        canvas.style.width = `${viewport.width}px`;
+        canvas.style.height = `${viewport.height}px`;
+        canvas.getContext('2d')?.drawImage(offscreen, 0, 0);
 
         // Text layer for selection support
         const textDiv = textDivRef.current!;
