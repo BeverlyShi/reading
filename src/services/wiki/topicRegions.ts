@@ -204,6 +204,19 @@ export function topicRegionRect(points: GraphPoint[], anchor: GraphPoint): Regio
 }
 
 /**
+ * 拖动成员时把它夹在框里：框按**其他**成员撑出来（拖的这个不算），点最远到这个框的边上——框不会被拖大，成员也拖不出框。
+ * 框窄得放不下一个节点（单成员主题的最小框）时取中点
+ */
+export function clampIntoRegion(point: GraphPoint, others: GraphPoint[], anchor: GraphPoint): GraphPoint {
+  const rect = topicRegionRect(others, anchor);
+  const clamp = (value: number, low: number, high: number) => low > high ? (low + high) / 2 : Math.max(low, Math.min(value, high));
+  return {
+    x: clamp(point.x, rect.x + GRAPH_NODE_WIDTH / 2 + REGION_PADDING, rect.x + rect.width - GRAPH_NODE_WIDTH / 2 - REGION_PADDING),
+    y: clamp(point.y, rect.y + REGION_PADDING + REGION_TITLE_BAND + GRAPH_NODE_HEIGHT / 2, rect.y + rect.height - REGION_PADDING - GRAPH_NODE_HEIGHT / 2),
+  };
+}
+
+/**
  * 区域边框上离 point 最近的点（按直角矩形算，圆角不管）：引用主题的线画到这里。
  * 点在矩形外就夹进矩形；点在里面就投到最近的那条边上。
  */

@@ -3,7 +3,8 @@
  *
  * 页面的身份是 rel，所以挪一个文件 / 文件夹，凡是按 rel 记的状态都得跟着改，漏一处就是一处悬空：
  *   · SQLite `wiki_page_state`：编辑者标位、指纹、审查快照（moveRelStates，文件夹按前缀）；
- *   · settings `wiki_graph_layout_v4` / `wiki_graph_groups_v1`：地图上 `page:<rel>` 节点的坐标与分组（分组值里的主题也换）；
+ *   · settings `wiki_graph_layout_v5`：地图上 `page:<rel>` 节点的坐标（主题落点的键、成员表里的主题与成员都换）；
+ *     升级换算要读的老两行 `wiki_graph_layout_v4` / `wiki_graph_groups_v1` 也一起换；
  *   · localStorage：`wenji.topicPins`（固定的主题）、`pageTabs:<主题rel>`（键与里面的标签，原文标签 `book:` 不动）、
  *     `wenji.recent:<root>`（工作台「最近」）；
  *   · `books.rel_path`：挪的是原文文件（或装着原文的文件夹）；

@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { buildRelationMap } from '../relationMap';
 import { buildWikiIndex } from '../wikiIndex';
 import { GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH } from '../graphNodeMetrics';
-import { mapPlacement, nearestPointOnRect, nodeTopics, orphanNodes, orphanZoneRect, regionAnchor, regionAssignment, topicMembers, topicRegionRect } from '../topicRegions';
+import { REGION_PADDING, REGION_TITLE_BAND } from '../topicRegions';
+import { clampIntoRegion, mapPlacement, nearestPointOnRect, nodeTopics, orphanNodes, orphanZoneRect, regionAnchor, regionAssignment, topicMembers, topicRegionRect } from '../topicRegions';
 
 const page = (front = '', body = '') => `---\n${front}\n---\n\n${body}\n`;
 const id = (rel: string) => `page:${rel}`;
@@ -247,6 +248,39 @@ describe('topicRegionRect', () => {
 
   it('没有成员用主题自己的坐标为中心画最小尺寸', () => {
     expect(topicRegionRect([], { x: 10, y: 20 })).toMatchObject({ x: -90, y: -50, width: 200, height: 120, rx: 12 });
+  });
+});
+
+describe('clampIntoRegion', () => {
+  const others = [{ x: 0, y: 0 }, { x: 300, y: 200 }];
+  const anchor = { x: 150, y: 110 };
+  const inside = (point: { x: number; y: number }, rect: { x: number; y: number; width: number; height: number }) => {
+    expect(point.x - GRAPH_NODE_WIDTH / 2).toBeGreaterThanOrEqual(rect.x + REGION_PADDING - 1e-9);
+    expect(point.x + GRAPH_NODE_WIDTH / 2).toBeLessThanOrEqual(rect.x + rect.width - REGION_PADDING + 1e-9);
+    expect(point.y - GRAPH_NODE_HEIGHT / 2).toBeGreaterThanOrEqual(rect.y + REGION_PADDING + REGION_TITLE_BAND - 1e-9);
+    expect(point.y + GRAPH_NODE_HEIGHT / 2).toBeLessThanOrEqual(rect.y + rect.height - REGION_PADDING + 1e-9);
+  };
+
+  it('框里的点不动', () => {
+    expect(clampIntoRegion({ x: 120, y: 90 }, others, anchor)).toEqual({ x: 120, y: 90 });
+  });
+
+  it('出框的点夹到其他成员撑出的框边上，框不被拖大', () => {
+    const rect = topicRegionRect(others, anchor);
+    const point = clampIntoRegion({ x: 3000, y: -900 }, others, anchor);
+    expect(point).toEqual({ x: 300, y: 0 });
+    inside(point, rect);
+    expect(topicRegionRect([...others, point], anchor)).toEqual(rect);
+    expect(clampIntoRegion({ x: -3000, y: 5000 }, others, anchor)).toEqual({ x: 0, y: 200 });
+  });
+
+  it('单成员主题（没有其他成员）夹在落点的最小框里', () => {
+    const rect = topicRegionRect([], anchor);
+    const point = clampIntoRegion({ x: 900, y: 900 }, [], anchor);
+    inside(point, rect);
+    // 最小框以成员为中心撑开，会跟着挪一点，但不会变大
+    const after = topicRegionRect([point], anchor);
+    expect([after.width, after.height]).toEqual([rect.width, rect.height]);
   });
 });
 

@@ -400,10 +400,11 @@ describe('KnowledgeMap', () => {
     const glyph = screen.getByRole('button', { name: '实体：重名' });
     const svg = screen.getByTestId('knowledge-map-svg');
     const initialScale = currentView().scale;
+    // 未归类框只有一行高，横着拖才不会被夹回框里
     fireEvent.pointerDown(glyph, { button: 0, clientX: 100, clientY: 100 });
-    fireEvent.pointerMove(svg, { clientX: 140, clientY: 110 });
-    fireEvent.pointerUp(svg, { clientX: 140, clientY: 110 });
-    expect(layout.move).toHaveBeenCalledWith(entity, layout.positions[entity].x + 40 / initialScale, layout.positions[entity].y + 10 / initialScale);
+    fireEvent.pointerMove(svg, { clientX: 140, clientY: 100 });
+    fireEvent.pointerUp(svg, { clientX: 140, clientY: 100 });
+    expect(layout.move).toHaveBeenCalledWith(entity, layout.positions[entity].x + 40 / initialScale, layout.positions[entity].y);
     expect(layout.save).toHaveBeenCalledTimes(1);
     fireEvent.click(glyph);
     fireEvent.doubleClick(glyph);
@@ -415,6 +416,27 @@ describe('KnowledgeMap', () => {
     fireEvent.wheel(svg, { deltaY: 100, clientX: 50, clientY: 50 });
     expect(layout.save).toHaveBeenCalledTimes(1);
     expect(currentView().scale).toBeCloseTo(initialScale * Math.exp(-0.2));
+  });
+
+  it('把主题成员拖到远处：夹在其他成员撑出的主题框里，框不被拖大', () => {
+    addTopic();
+    mount();
+    const svg = screen.getByTestId('knowledge-map-svg');
+    const others = [layout.positions['book:gone']];
+    const before = topicRegionRect(others, layout.positions[topic]);
+    fireEvent.pointerDown(screen.getByRole('button', { name: '总结：文章' }), { button: 0, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(svg, { clientX: 3000, clientY: 2000 });
+    fireEvent.pointerUp(svg, { clientX: 3000, clientY: 2000 });
+    const [id, x, y] = layout.move.mock.lastCall!;
+    expect(id).toBe(article);
+    expect(x - GRAPH_NODE_WIDTH / 2).toBeGreaterThanOrEqual(before.x);
+    expect(x + GRAPH_NODE_WIDTH / 2).toBeLessThanOrEqual(before.x + before.width);
+    expect(y - GRAPH_NODE_HEIGHT / 2).toBeGreaterThanOrEqual(before.y);
+    expect(y + GRAPH_NODE_HEIGHT / 2).toBeLessThanOrEqual(before.y + before.height);
+    // 只剩一个其他成员时框是最小框、以成员为中心，会挪一点，但不会变大
+    const after = topicRegionRect([...others, { x, y }], layout.positions[topic]);
+    expect([after.width, after.height]).toEqual([before.width, before.height]);
+    expect(layout.save).toHaveBeenCalledTimes(1);
   });
 
   it('平移缩放、搜索选中其他页后回到入口本页，居中并容纳关联原书，不改坐标', () => {

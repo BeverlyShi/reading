@@ -7,7 +7,7 @@ import type { GraphPoint, GraphPositions, RelationMap, RelationMapEdge, Relation
 import type { WikiPage } from '@/services/wiki/wikiIndex';
 import { readFile } from '@/services/wiki/wikiService';
 import { findBlockText } from '@/services/wiki/blockIds';
-import { mapPlacement, nearestPointOnRect, orphanZoneRect, regionAssignment, topicMembers, topicRegionRect, type RegionRect } from '@/services/wiki/topicRegions';
+import { clampIntoRegion, mapPlacement, nearestPointOnRect, orphanZoneRect, regionAssignment, topicMembers, topicRegionRect, type RegionRect } from '@/services/wiki/topicRegions';
 import { labelVisibleAt, satelliteBookOf, satellitePositions } from '@/services/wiki/satellites';
 import { fitLabel, GraphNodeGlyph, GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH, INK, MapCategorySwatch, MapLegend, nodeTier } from './GraphNodeGlyph';
 import { MAP_CATEGORIES, mapCategoryOf } from './wikiVisuals';
@@ -679,6 +679,19 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
       return n.id === topicId || assigned.get(n.id) === topicId;
     }).map(n => [n.id, positions[n.id]]),
   );
+  /** 拖单个节点不出框：主题成员夹在同主题其他成员撑出的框里，未归类的夹在其他未归类节点撑出的框里，框不跟着被拖大 */
+  const clampDrag = (nodeId: string, point: GraphPoint): GraphPoint => {
+    const topicId = assigned.get(nodeId);
+    if (topicId) {
+      const anchor = positions[topicId];
+      if (!anchor) return point;
+      const others = graph.nodes.filter(n => n.id !== nodeId && assigned.get(n.id) === topicId && !satelliteBooks.has(n.id)).map(n => positions[n.id]).filter(Boolean);
+      return clampIntoRegion(point, others, anchor);
+    }
+    if (!orphans.has(nodeId)) return point;
+    const others = [...orphans].filter(id => id !== nodeId && visible.has(id)).map(id => positions[id]).filter(Boolean);
+    return others.length ? clampIntoRegion(point, others, others[0]) : point;
+  };
   /** 按下：nodeId = 拖单个节点，regionId = 拖整块主题框（成员一起平移），都不传 = 平移画布 */
   const pointerDown = (event: ReactPointerEvent, nodeId?: string, regionId?: string) => {
     if (event.button !== 0) return;
@@ -716,7 +729,10 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
       markInteracted();
       if (currentDrag.nodeId) {
         const point = currentDrag.nodeStart;
-        if (point) layout.move(currentDrag.nodeId, point.x + (after.x - currentDrag.start.x) / viewRef.current.scale, point.y + (after.y - currentDrag.start.y) / viewRef.current.scale);
+        if (point) {
+          const next = clampDrag(currentDrag.nodeId, { x: point.x + (after.x - currentDrag.start.x) / viewRef.current.scale, y: point.y + (after.y - currentDrag.start.y) / viewRef.current.scale });
+          layout.move(currentDrag.nodeId, next.x, next.y);
+        }
       } else if (currentDrag.regionId) {
         const dx = (after.x - currentDrag.start.x) / viewRef.current.scale, dy = (after.y - currentDrag.start.y) / viewRef.current.scale;
         layout.moveMany(Object.fromEntries(Object.entries(currentDrag.regionStart ?? {}).map(([id, p]) => [id, { x: p.x + dx, y: p.y + dy }])));
