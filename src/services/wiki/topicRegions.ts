@@ -172,6 +172,43 @@ export function mapPlacement(graph: RelationMap): Map<string, Placement> {
   return result;
 }
 
+/** 离其他成员多远算跑丢了：这个距离以上、且远超成员之间的正常间距（中位数的 3 倍） */
+const STRAY_MIN_DISTANCE = 600;
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/**
+ * 跑丢的主题成员：保存的坐标远离同主题的其他成员。主题框要包住全部成员，一个跑丢的节点就能把框撑得很大，
+ * 而簇内布局会钉住有坐标的成员，它自己回不来。调用方丢掉这些坐标，让布局当新成员重摆。
+ * 两个成员隔得太远时分不出谁跑丢了，留 id 靠前的那个
+ */
+export function strayMembers(nodes: ReadonlyArray<{ id: string; cluster?: string }>, positions: Record<string, GraphPoint>): string[] {
+  const clusters = new Map<string, string[]>();
+  for (const node of nodes) {
+    if (!node.cluster || !positions[node.id]) continue;
+    clusters.set(node.cluster, [...clusters.get(node.cluster) ?? [], node.id]);
+  }
+  const strays: string[] = [];
+  for (const ids of clusters.values()) {
+    if (ids.length < 2) continue;
+    const x = median(ids.map(id => positions[id].x));
+    const y = median(ids.map(id => positions[id].y));
+    const distance = new Map(ids.map(id => [id, Math.hypot(positions[id].x - x, positions[id].y - y)]));
+    const limit = Math.max(STRAY_MIN_DISTANCE, 3 * median([...distance.values()]));
+    const far = ids.filter(id => distance.get(id)! > limit);
+    if (ids.length === 2 && Math.hypot(positions[ids[0]].x - positions[ids[1]].x, positions[ids[0]].y - positions[ids[1]].y) > 2 * STRAY_MIN_DISTANCE) {
+      strays.push([...ids].sort()[1]);
+    } else if (far.length < ids.length) {
+      strays.push(...far);
+    }
+  }
+  return strays;
+}
+
 /**
  * 一块区域矩形对应的「主题落点」：主题自己的坐标存这个点，`topicRegionRect([], 落点)` 画出来的最小框正好就是这块矩形的位置
  * （框顶多留标题带，所以落点在矩形中心偏下 REGION_TITLE_BAND / 2，不是矩形中心——存中心的话每倒一手框就往上偏 10）

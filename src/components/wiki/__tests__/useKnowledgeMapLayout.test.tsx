@@ -42,14 +42,50 @@ describe('整库地图异步布局', () => {
     expect(old.terminate).toHaveBeenCalled();
   });
 
-  it('正在加载不布局不保存；不完整索引保存时不清旧节点', async () => {
+  it('正在加载不布局不保存；图不完整时坐标只显示，不落盘', async () => {
     storage.readKnowledgeLayout.mockResolvedValue({ 'page:x': { x: 2, y: 3 }, missing: { x: 8, y: 9 } });
     const hook = renderHook(({ loading }) => useKnowledgeMapLayout('/a', graph, false, loading), { initialProps: { loading: true } });
     expect(storage.readKnowledgeLayout).not.toHaveBeenCalled();
     hook.rerender({ loading: false });
     await waitFor(() => expect(hook.result.current.busy).toBe(false));
     expect(FakeWorker.instances).toHaveLength(0);
-    expect(storage.saveKnowledgeLayout).toHaveBeenCalledWith('/a', { 'page:x': { x: 2, y: 3 }, missing: { x: 8, y: 9 } }, ['page:x'], false);
+    expect(hook.result.current.positions['page:x']).toEqual({ x: 2, y: 3 });
+    expect(storage.saveKnowledgeLayout).not.toHaveBeenCalled();
+    expect(storage.saveKnowledgeGroups).not.toHaveBeenCalled();
+  });
+
+  it('主题成员有坐标却没有组记录：不知道坐标的来历，重新摆', async () => {
+    const member = (id: string, type: 'question' | 'book') => ({ id, title: id, type, summary: '', available: true, outputCitations: 0 });
+    const data = {
+      nodes: [member('page:t', 'question'), member('book:a', 'book'), member('book:b', 'book')],
+      edges: ['book:a', 'book:b'].map(target => ({ id: target, source: 'page:t', target, relations: [{ source: 'page:t', target, kind: 'includes' as const }] })),
+    } as RelationMap;
+    storage.readKnowledgeLayout.mockResolvedValue({ 'page:t': { x: 0, y: 0 }, 'book:a': { x: 10, y: 10 }, 'book:b': { x: 20, y: 20 } });
+    storage.readKnowledgeGroups.mockResolvedValue({ 'book:a': 'member:page:t' });
+    renderHook(() => useKnowledgeMapLayout('/a', data, true, false));
+    await waitFor(() => expect(FakeWorker.instances).toHaveLength(1));
+    const sent = FakeWorker.instances[0].postMessage.mock.calls[0][0].positions as GraphPositions;
+    expect(sent['book:a']).toEqual({ x: 10, y: 10 });
+    expect(sent['book:b']).toBeUndefined();
+  });
+
+  it('把成员拖到离主题很远的地方：不保存，重新摆回去', async () => {
+    const member = (id: string, type: 'question' | 'book') => ({ id, title: id, type, summary: '', available: true, outputCitations: 0 });
+    const ids = ['book:a', 'book:b', 'book:c'];
+    const data = {
+      nodes: [member('page:t', 'question'), ...ids.map(id => member(id, 'book'))],
+      edges: ids.map(target => ({ id: target, source: 'page:t', target, relations: [{ source: 'page:t', target, kind: 'includes' as const }] })),
+    } as RelationMap;
+    storage.readKnowledgeLayout.mockResolvedValue({ 'page:t': { x: 0, y: 0 }, 'book:a': { x: 0, y: 0 }, 'book:b': { x: 50, y: 0 }, 'book:c': { x: 100, y: 0 } });
+    storage.readKnowledgeGroups.mockResolvedValue(Object.fromEntries(ids.map(id => [id, 'member:page:t'])));
+    const hook = renderHook(() => useKnowledgeMapLayout('/a', data, true, false));
+    await waitFor(() => expect(hook.result.current.busy).toBe(false));
+    storage.saveKnowledgeLayout.mockClear();
+    act(() => { hook.result.current.move('book:c', 3000, 3000); });
+    act(() => hook.result.current.save());
+    await waitFor(() => expect(FakeWorker.instances).toHaveLength(1));
+    expect((FakeWorker.instances[0].postMessage.mock.calls[0][0].positions as GraphPositions)['book:c']).toBeUndefined();
+    expect(storage.saveKnowledgeLayout).not.toHaveBeenCalled();
   });
 
   it('位置读取失败不能写回，位置保存失败保留画面并可重试', async () => {

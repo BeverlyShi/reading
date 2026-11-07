@@ -53,7 +53,8 @@ export function useRelationMap(index: WikiIndex) {
   const graph = useMemo(() => root && indexedRoot !== root
     ? { nodes: [], edges: [] }
     // 书名读完了才把书库里已删掉的原文从图上拿掉（读的过程中所有书都像「不可用」）
-    : localizeMissingBooks(buildRelationMap(index, books.key === key ? books.values : [], { dropMissingBooks: books.key === key && !books.error })),
+    // 读的过程中先用上一轮的书目：不然格式都不知道，每次导入图片都会先上地图再消失
+    : localizeMissingBooks(buildRelationMap(index, books.values, { dropMissingBooks: books.key === key && !books.error })),
   [index, books, key, root, indexedRoot]);
   const error = indexError || (index.readFailures.length > 0 ? i18n.t('map:relationMap.partialRead') : null)
     || (books.key === key ? books.error : null);
