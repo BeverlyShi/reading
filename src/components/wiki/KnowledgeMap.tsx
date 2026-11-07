@@ -190,8 +190,10 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const sizeRef = useRef(size);
   /** 选中的节点；选中的是主题 = 选中这块主题区域：其他区域淡成背景，标题行变面包屑 */
   const [focusId, setFocusId] = useState<string | null>(centerId ?? null);
-  /** 取景到主题时用的倍率：选中期间缩到它为止都不切成主题卡片，清掉选中就作废 */
-  const [framedScale, setFramedScale] = useState<number | null>(null);
+  /** 选中过主题（或未归类框）、还没清掉选中：期间点了框里的节点也算，怎么缩都画节点、不切主题卡片 */
+  const [topicHeld, setTopicHeld] = useState(false);
+  /** 远看单击了卡片、还没开始取景：这段时间卡片不能消失，留给双击打开主题页 */
+  const [cardPending, setCardPending] = useState(false);
   const [hoverTopic, setHoverTopic] = useState<string | null>(null);
   const selectedTopicRef = useRef<string | null>(null);
   const clearSelectionRef = useRef<() => void>(() => {});
@@ -292,15 +294,16 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   }), [graph, nodes, regions, positions, visible, assigned]);
   /**
    * 语义缩放：整库地图拉远到 FAR 以下只看主题卡片，MID 以下不画卫星（缩到几像素看不清）；局部小图本来就小、取景常低于 0.75，始终按近看画。
-   * 取景到一个装不下的大主题时倍率会低于 FAR：选中期间到取景倍率为止仍画节点，不切卡片
+   * 选中主题期间不管缩到多小都画这个主题的节点，不切卡片（大主题取景常低于 FAR）
    */
-  const farBelow = framedScale !== null && focusId ? Math.min(FAR_SCALE, framedScale) : FAR_SCALE;
-  const modeAt = (scale: number): 'far' | 'mid' | 'near' => compact ? 'near' : scale < farBelow ? 'far' : scale < MID_SCALE ? 'mid' : 'near';
+  const regionPicked = !compact && !!focusId && (focusId === UNCLASSIFIED_ZONE || nodes.get(focusId)?.type === 'question');
+  const holdNodes = !compact && !cardPending && (regionPicked || (topicHeld && !!focusId));
+  const modeAt = (scale: number): 'far' | 'mid' | 'near' => compact ? 'near' : scale < FAR_SCALE && !holdNodes ? 'far' : scale < MID_SCALE ? 'mid' : 'near';
   const tierScaleAt = (scale: number) => compact ? Math.max(scale, 1) : scale;
   /** 语义缩放档位：远看 / 中看 / 近看、各类型出不出字、抽屉字号；同一档内缩放画面长得一样，只差 transform */
   const zoomKey = (scale: number) => [
     modeAt(scale),
-    Number(scale < FAR_SCALE),
+    Number(holdNodes && scale < MID_SCALE),
     ...TYPES.map(type => Number(labelVisibleAt(type, tierScaleAt(scale), false))),
     Number(labelVisibleAt('book', tierScaleAt(scale), true)),
     drawer ? drawerLabelScale(scale) : '',
@@ -456,9 +459,8 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     const rect = regionOf(topicId);
     if (!rect) return;
     markInteracted();
-    const next = viewForRect(rect);
-    setFramedScale(next.scale);
-    animateView(next);
+    setCardPending(false);
+    animateView(viewForRect(rect));
   };
   /** 清选中：全部恢复亮，取景不动 */
   const clearSelection = () => {
@@ -586,7 +588,10 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     if (hoverId && !visible.has(hoverId)) setHoverId(null);
   }, [focusId, hoverId, visible, nodes]);
 
-  useEffect(() => { if (!focusId) setFramedScale(null); }, [focusId]);
+  useEffect(() => {
+    if (regionPicked) setTopicHeld(true);
+    else if (!focusId) { setTopicHeld(false); setCardPending(false); }
+  }, [regionPicked, focusId]);
 
   useEffect(() => {
     if (candidatesOpen) dialogRef.current?.querySelector('[role="option"][aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
@@ -768,8 +773,8 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   /** 点亮来自选中的主题本身：区域外已经淡成背景，不再叠一层悬停 / 选中的淡化 */
   const litBySelection = !!selectedTopic && activeId === selectedTopic;
   const dimmedNode = (id: string) => !!highlights && !litBySelection && !highlights.has(id);
-  /** 取景到大主题、缩到 FAR 以下还画着节点：名字小到读不清，只给悬停的那一个出字 */
-  const tiny = !compact && mode !== 'far' && view.scale < FAR_SCALE;
+  /** 选中主题期间缩到 MID 以下：名字收起，只给悬停（或点中）的那一个出字 */
+  const tiny = holdNodes && mode !== 'far' && view.scale < MID_SCALE;
   /** 文字按缩放分层；悬停 / 选中的节点和它的邻居、聚焦区域里的、未归类软区里的始终出字 */
   const labelShown = (node: RelationMapNode) => tiny ? node.id === activeId : node.id === activeId || (!!activeId && !!highlights?.has(node.id)) || orphans.has(node.id) || !!focusSet?.has(node.id) || labelVisibleAt(node.type, tierScale, satelliteBooks.has(node.id));
   const homeLabel = centerId ? t('knowledgeMap.backToPage') : t('knowledgeMap.showAll');
@@ -917,6 +922,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
           if (performance.now() < suppressClickUntil.current) return;
           selectTopic(zoneId);
           cancelFarClick();
+          setCardPending(true);
           farClickTimer.current = setTimeout(() => { farClickTimer.current = null; frameTopic(zoneId); }, FAR_CLICK_DELAY);
         }}
         onDoubleClick={node ? e => { e.stopPropagation(); cancelFarClick(); open(node); } : undefined}>

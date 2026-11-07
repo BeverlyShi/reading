@@ -1260,7 +1260,7 @@ describe('选中主题', () => {
     expect(topicTrigger()).toHaveTextContent('主题:全部');
   });
 
-  it('大主题装不下：选中后缩到整个框都在画面里；缩到 0.5 以下仍画节点、不切卡片，名字收起、悬停才出且按原字号；点空白清选中回到卡片', async () => {
+  it('大主题装不下：选中后缩到整个框都在画面里；选中期间再怎么缩都画节点、不切卡片，名字收起、悬停才出且按原字号；点空白清选中回到卡片', async () => {
     addTopic();
     layout.positions[article] = { x: 3000, y: 900 };
     mount();
@@ -1283,8 +1283,30 @@ describe('选中主题', () => {
     expect(document.querySelector(`[data-node="${article}"] > g`)).toHaveAttribute('transform', `translate(0 -8) scale(${Math.round(20 / view.scale) / 20})`);
     fireEvent.pointerLeave(document.querySelector(`[data-node="${article}"]`)!);
     expect(labelOf(article)).toBeNull();
+    zoomTo(0.16);
+    expect(map).toHaveAttribute('data-map-mode', 'mid');
+    expect(document.querySelector(`[data-node="${article}"]`)).toBeTruthy();
+    // 点中框里的节点：仍算选中期间，不切卡片
+    fireEvent.click(document.querySelector(`[data-node="${article}"]`)!);
+    expect(map).toHaveAttribute('data-map-mode', 'mid');
     fireEvent.click(screen.getByTestId('knowledge-map-svg'));
     expect(map).toHaveAttribute('data-map-mode', 'far');
+  });
+
+  it('选中小主题后缩到 0.75 以下：成员名字收起、悬停才出；不选主题时照旧按分层出字', async () => {
+    addTopic();
+    mount();
+    fireEvent.click(screen.getByTestId('knowledge-map-svg'));
+    zoomTo(0.6);
+    expect(labelOf('book:gone')).toBeInTheDocument();
+    fireEvent.click(document.querySelector(`[data-topic-label="${topic}"]`)!);
+    expect(regionEl(topic)).toHaveAttribute('data-focused', 'true');
+    expect(labelOf('book:gone')).toBeNull();
+    expect(labelOf(article)).toBeNull();
+    fireEvent.pointerEnter(document.querySelector(`[data-node="${article}"]`)!);
+    expect(labelOf(article)).toBeInTheDocument();
+    zoomTo(1);
+    expect(labelOf('book:gone')).toBeInTheDocument();
   });
 
   it('单击区域只选中、不弹详情卡、不动取景；双击区域或标题打开主题页；点空白清选中；Esc 先清选中再关地图', () => {

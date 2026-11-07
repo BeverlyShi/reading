@@ -6,6 +6,7 @@ import { buildWikiIndex, emptyWikiIndex, type WikiIndex } from '@/services/wiki/
 import { __resetWikiIndexScheduling, useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useRelationMap } from '../useRelationMap';
+import { useTopicDraftIndex } from '../useTopicDraftIndex';
 
 vi.mock('@/services/bookService', () => ({ getBookDigests: vi.fn() }));
 
@@ -50,6 +51,20 @@ describe('useRelationMap · 数据完整性与异步书名', () => {
     act(() => useWikiIndexStore.setState({ error: null, indexedRoot: '/wiki/another' }));
     expect(result.current.canPrune).toBe(false);
     act(() => useWikiIndexStore.setState({ indexedRoot: '/wiki/a', index: emptyWikiIndex() }));
+    expect(result.current.canPrune).toBe(false);
+  });
+
+  it('主题页投影了草稿的索引也算完整、允许存坐标；草稿基于的不是当前索引就不算', async () => {
+    const index = await buildWikiIndex({
+      listTree: async () => [{ relPath: '甲/主题.md', name: '主题.md', isDir: false }],
+      readFile: async () => '主题正文',
+    });
+    ready(index);
+    const draft = renderHook(() => useTopicDraftIndex(index, '甲/主题.md', '改过的主题正文 [[乙]]')).result.current;
+    expect(draft).not.toBe(index);
+    const { result } = renderHook(() => useRelationMap(draft));
+    expect(result.current.canPrune).toBe(true);
+    act(() => useWikiIndexStore.setState({ index: emptyWikiIndex() }));
     expect(result.current.canPrune).toBe(false);
   });
 

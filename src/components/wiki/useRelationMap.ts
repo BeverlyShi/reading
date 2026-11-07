@@ -6,6 +6,7 @@ import type { WikiIndex } from '@/services/wiki/wikiIndex';
 import { useBookStore } from '@/stores/bookStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
+import { isIndexOrDraftOf } from './useTopicDraftIndex';
 import i18n from '@/i18n';
 
 /**
@@ -63,6 +64,7 @@ export function useRelationMap(index: WikiIndex) {
     root,
     loading: indexLoading || bookLoading || (!!root && indexedRoot !== root && !indexError),
     error,
-    canPrune: !!root && indexedRoot === root && index === storedIndex && !indexLoading && !error && !bookLoading,
+    // 主题页传进来的是投影了草稿的索引，也是完整的图；当成不完整的话，在主题页里开地图永远不存坐标、跑丢的成员也摆不回
+    canPrune: !!root && indexedRoot === root && isIndexOrDraftOf(index, storedIndex) && !indexLoading && !error && !bookLoading,
   };
 }
