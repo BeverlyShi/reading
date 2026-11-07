@@ -37,6 +37,8 @@ const FAR_SCALE = 0.5;
 const MID_SCALE = 0.75;
 /** 聚焦一个区域时最多放大到多少 */
 const FOCUS_MAX_SCALE = 1.6;
+/** 缩放的下限：滚轮 / 按钮缩小、取景装下整个主题框都不低于它 */
+const MIN_SCALE = 0.15;
 /** 远看时每张主题卡片最多画几颗缩略点 */
 const FAR_DOTS = 8;
 /** 远看的主题卡片：屏幕像素定尺寸，不随倍率缩放 */
@@ -188,6 +190,8 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const sizeRef = useRef(size);
   /** 选中的节点；选中的是主题 = 选中这块主题区域：其他区域淡成背景，标题行变面包屑 */
   const [focusId, setFocusId] = useState<string | null>(centerId ?? null);
+  /** 取景到主题时用的倍率：选中期间缩到它为止都不切成主题卡片，清掉选中就作废 */
+  const [framedScale, setFramedScale] = useState<number | null>(null);
   const [hoverTopic, setHoverTopic] = useState<string | null>(null);
   const selectedTopicRef = useRef<string | null>(null);
   const clearSelectionRef = useRef<() => void>(() => {});
@@ -287,13 +291,16 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     return [{ edge, topicId, nodeId, from, to: nearestPointOnRect(from, rect) }];
   }), [graph, nodes, regions, positions, visible, assigned]);
   /**
-   * 语义缩放：整库地图拉远到 FAR 以下只看主题卡片，MID 以下不画卫星（缩到几像素看不清）；局部小图本来就小、取景常低于 0.75，始终按近看画
+   * 语义缩放：整库地图拉远到 FAR 以下只看主题卡片，MID 以下不画卫星（缩到几像素看不清）；局部小图本来就小、取景常低于 0.75，始终按近看画。
+   * 取景到一个装不下的大主题时倍率会低于 FAR：选中期间到取景倍率为止仍画节点，不切卡片
    */
-  const modeAt = (scale: number): 'far' | 'mid' | 'near' => compact ? 'near' : scale < FAR_SCALE ? 'far' : scale < MID_SCALE ? 'mid' : 'near';
+  const farBelow = framedScale !== null && focusId ? Math.min(FAR_SCALE, framedScale) : FAR_SCALE;
+  const modeAt = (scale: number): 'far' | 'mid' | 'near' => compact ? 'near' : scale < farBelow ? 'far' : scale < MID_SCALE ? 'mid' : 'near';
   const tierScaleAt = (scale: number) => compact ? Math.max(scale, 1) : scale;
   /** 语义缩放档位：远看 / 中看 / 近看、各类型出不出字、抽屉字号；同一档内缩放画面长得一样，只差 transform */
   const zoomKey = (scale: number) => [
     modeAt(scale),
+    Number(scale < FAR_SCALE),
     ...TYPES.map(type => Number(labelVisibleAt(type, tierScaleAt(scale), false))),
     Number(labelVisibleAt('book', tierScaleAt(scale), true)),
     drawer ? drawerLabelScale(scale) : '',
@@ -402,7 +409,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     markInteracted();
     const { width, height } = sizeRef.current;
     const previous = viewRef.current;
-    const scale = Math.max(0.15, Math.min(3, previous.scale * factor));
+    const scale = Math.max(MIN_SCALE, Math.min(3, previous.scale * factor));
     const ratio = scale / previous.scale;
     updateView({ scale, x: width / 2 - (width / 2 - previous.x) * ratio, y: height / 2 - (height / 2 - previous.y) * ratio });
   };
@@ -431,10 +438,10 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     };
     panFrame.current = requestAnimationFrame(step);
   };
-  /** 取景装下一块矩形：倍率夹在 [MID_SCALE, FOCUS_MAX_SCALE]，装不下的留在屏外 */
+  /** 取景装下一块矩形：整块都在画面里，宁可缩小（名字收起、悬停再看）；最多放大到 FOCUS_MAX_SCALE */
   const viewForRect = (rect: RegionRect): View => {
     const { width, height } = sizeRef.current;
-    const scale = Math.max(MID_SCALE, Math.min(FOCUS_MAX_SCALE, (width - 64) / rect.width, (height - 64) / rect.height));
+    const scale = Math.max(MIN_SCALE, Math.min(FOCUS_MAX_SCALE, (width - 64) / rect.width, (height - 64) / rect.height));
     return { scale, x: width / 2 - (rect.x + rect.width / 2) * scale, y: height / 2 - (rect.y + rect.height / 2) * scale };
   };
   /** 选中一个主题（单击 = 查看）：它保持原样并描边、其他淡成背景；不弹详情卡、不动取景。双击才打开 */
@@ -449,7 +456,9 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     const rect = regionOf(topicId);
     if (!rect) return;
     markInteracted();
-    animateView(viewForRect(rect));
+    const next = viewForRect(rect);
+    setFramedScale(next.scale);
+    animateView(next);
   };
   /** 清选中：全部恢复亮，取景不动 */
   const clearSelection = () => {
@@ -576,6 +585,8 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     if (focusId && nodes.has(focusId) && !visible.has(focusId)) setFocusId(null);
     if (hoverId && !visible.has(hoverId)) setHoverId(null);
   }, [focusId, hoverId, visible, nodes]);
+
+  useEffect(() => { if (!focusId) setFramedScale(null); }, [focusId]);
 
   useEffect(() => {
     if (candidatesOpen) dialogRef.current?.querySelector('[role="option"][aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
@@ -757,11 +768,15 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   /** 点亮来自选中的主题本身：区域外已经淡成背景，不再叠一层悬停 / 选中的淡化 */
   const litBySelection = !!selectedTopic && activeId === selectedTopic;
   const dimmedNode = (id: string) => !!highlights && !litBySelection && !highlights.has(id);
+  /** 取景到大主题、缩到 FAR 以下还画着节点：名字小到读不清，只给悬停的那一个出字 */
+  const tiny = !compact && mode !== 'far' && view.scale < FAR_SCALE;
   /** 文字按缩放分层；悬停 / 选中的节点和它的邻居、聚焦区域里的、未归类软区里的始终出字 */
-  const labelShown = (node: RelationMapNode) => node.id === activeId || (!!activeId && !!highlights?.has(node.id)) || orphans.has(node.id) || !!focusSet?.has(node.id) || labelVisibleAt(node.type, tierScale, satelliteBooks.has(node.id));
+  const labelShown = (node: RelationMapNode) => tiny ? node.id === activeId : node.id === activeId || (!!activeId && !!highlights?.has(node.id)) || orphans.has(node.id) || !!focusSet?.has(node.id) || labelVisibleAt(node.type, tierScale, satelliteBooks.has(node.id));
   const homeLabel = centerId ? t('knowledgeMap.backToPage') : t('knowledgeMap.showAll');
   /** 抽屉里倍率可能低到 0.75，字跟着缩到 9px 读不清：按倍率反向放大，屏幕上保持原字号 */
   const labelScale = drawer ? drawerLabelScale(view.scale) : undefined;
+  /** 缩得很小时悬停出的那个名字同样反向放大，屏幕上是原字号 */
+  const labelScaleOf = (id: string) => (tiny && id === activeId ? Math.round(20 / view.scale) / 20 : labelScale);
   /** 悬停 / 聚焦的节点引用了哪些主题：这些区域描边，与区域自己被聚焦时同一种 */
   const linkedTopics = new Set(topicLinks.filter(link => link.nodeId === activeId).map(link => link.topicId));
   /** 正在闪的边在本篇之外的那一端：它要是在屏外，指引签跟着闪 */
@@ -1039,7 +1054,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
                     })}
                     {glyphNodes.map(node => {
                       const satellite = satelliteBooks.has(node.id);
-                      const glyph = <GraphNodeGlyph key={node.id} node={node} {...positions[node.id]} satellite={satellite} current={!!centerId && node.id === centerId} focused={focused?.id === node.id} previewed={node.page ? openRels?.has(node.page.rel) : false} cited={output && node.page && node.id !== centerId ? output.citedRels.has(node.page.rel) : undefined} labelVisible={labelShown(node)} labelScale={labelScale} dimmed={dimmedNode(node.id)} lit={!!activeId && node.id !== activeId && !!highlights?.has(node.id)} {...nodeHandlers.get(node.id)} />;
+                      const glyph = <GraphNodeGlyph key={node.id} node={node} {...positions[node.id]} satellite={satellite} current={!!centerId && node.id === centerId} focused={focused?.id === node.id} previewed={node.page ? openRels?.has(node.page.rel) : false} cited={output && node.page && node.id !== centerId ? output.citedRels.has(node.page.rel) : undefined} labelVisible={labelShown(node)} labelScale={labelScaleOf(node.id)} dimmed={dimmedNode(node.id)} lit={!!activeId && node.id !== activeId && !!highlights?.has(node.id)} {...nodeHandlers.get(node.id)} />;
                       // 背景节点包一层降不透明度，叠在节点自己的悬停 / 聚焦淡化之上
                       return inBackground(node.id) ? <g key={node.id} data-background opacity={BACKGROUND_OPACITY}>{glyph}</g> : glyph;
                     })}

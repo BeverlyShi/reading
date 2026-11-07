@@ -1260,6 +1260,33 @@ describe('选中主题', () => {
     expect(topicTrigger()).toHaveTextContent('主题:全部');
   });
 
+  it('大主题装不下：选中后缩到整个框都在画面里；缩到 0.5 以下仍画节点、不切卡片，名字收起、悬停才出且按原字号；点空白清选中回到卡片', async () => {
+    addTopic();
+    layout.positions[article] = { x: 3000, y: 900 };
+    mount();
+    fireEvent.click(topicTrigger());
+    const menu = await screen.findByRole('menu');
+    fireEvent.click(within(menu).getByRole('menuitemradio', { name: '投资' }));
+    const rect = regionRect(topic), view = currentView();
+    expect(view.scale).toBeLessThan(0.5);
+    expect(rect.x * view.scale + view.x).toBeGreaterThanOrEqual(0);
+    expect((rect.x + rect.width) * view.scale + view.x).toBeLessThanOrEqual(800);
+    expect(rect.y * view.scale + view.y).toBeGreaterThanOrEqual(0);
+    expect((rect.y + rect.height) * view.scale + view.y).toBeLessThanOrEqual(480);
+    const map = document.querySelector('[data-knowledge-map]');
+    expect(map).toHaveAttribute('data-map-mode', 'mid');
+    expect(document.querySelector(`[data-node="${article}"]`)).toBeTruthy();
+    expect(labelOf(article)).toBeNull();
+    expect(labelOf('book:gone')).toBeNull();
+    fireEvent.pointerEnter(document.querySelector(`[data-node="${article}"]`)!);
+    expect(labelOf(article)).toBeInTheDocument();
+    expect(document.querySelector(`[data-node="${article}"] > g`)).toHaveAttribute('transform', `translate(0 -8) scale(${Math.round(20 / view.scale) / 20})`);
+    fireEvent.pointerLeave(document.querySelector(`[data-node="${article}"]`)!);
+    expect(labelOf(article)).toBeNull();
+    fireEvent.click(screen.getByTestId('knowledge-map-svg'));
+    expect(map).toHaveAttribute('data-map-mode', 'far');
+  });
+
   it('单击区域只选中、不弹详情卡、不动取景；双击区域或标题打开主题页；点空白清选中；Esc 先清选中再关地图', () => {
     addTopic();
     addEmptyTopic();
