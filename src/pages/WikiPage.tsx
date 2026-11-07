@@ -59,7 +59,6 @@ import type { OpenBookRequest } from '@/components/wiki/WikiPageShell';
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
 import { cn } from '@/lib/utils';
 import { needsDragRegion } from '@/lib/platform';
-import { TopicMapList } from '@/components/wiki/TopicMapDrawer';
 import { bookIdOfTabRel, bookTabRel } from '@/components/wiki/DocCard';
 import { TopicMaterialsTable } from '@/components/wiki/TopicMaterialsTable';
 import { TopicHomeCards } from '@/components/wiki/TopicHomeCards';
@@ -418,15 +417,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     };
   };
 
-  /** 移出本主题：单一归属下原文只在这一个主题，移出就回到未归类 */
-  const removeBook = (bookId: string, workspace: TopicWorkspace) => {
-    if (!displayPage) return;
-    const restore = detachBook(bookId, workspace);
-    toast(t('topic.bookRemoved', { topic: truncateTitle(displayPage.title, 12), item: quoted(bookTitle(bookId), 'book') }), {
-      action: { label: t('undo'), onClick: restore },
-    });
-  };
-
   /** 原文移到别的主题：本主题这边走文档链路摘掉，目标主题定点写盘；撤销两边都还原 */
   const moveBook = (bookId: string, targetRel: string, workspace: TopicWorkspace, created?: string) => {
     const targetTitle = created ?? displayIndex.byRel.get(targetRel)?.title;
@@ -451,12 +441,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
         },
       },
     });
-  };
-
-  /** 「其他」组里未归类的原文加入本主题 */
-  const addListedBook = (bookId: string) => {
-    if (!displayPage) return;
-    addBooks([bookId], t('topic.bookAddedTo', { item: quoted(bookTitle(bookId), 'book'), topic: truncateTitle(displayPage.title, 12) }));
   };
 
   /** 首页「新建照片集」：落库 → 放进书库 → 挂进本主题（走打开中文档的写入链路）；返回新照片集 id 让卡片进入改名态 */
@@ -996,49 +980,26 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                 ) : null
               );
             } : undefined}
-            left={isTopic ? (openLink, focusedRel, workspace) => {
+            left={isTopic ? (openLink, _focusedRel, workspace) => {
               workspaceRef.current = workspace;
-              return (
-                <>
-                  {workspace.mapInline ? (
-                    <TopicHomeCards
-                      topic={displayPage}
-                      graph={workspace.mapGraph}
-                      books={books}
-                      freshIds={freshIds}
-                      disabled={!organizable}
-                      onOpen={item => openLink(item.bookId && item.type === 'book' ? bookTabRel(item.bookId) : item.rel!)}
-                      onViewAll={category => workspace.openMaterials?.(category)}
-                      onAddExisting={() => setAdding(true)}
-                      onImport={onImport ? () => onImport(null) : undefined}
-                      newPage={{ onNewSummary: () => void createOutput(workspace) }}
-                      onCreateAlbum={createPhotoAlbum}
-                      onRenameAlbum={renamePhotoAlbum}
-                      onDeleteAlbum={bookId => void requestDeleteBook(bookId, workspace)}
-                    />
-                  ) : (
-                    <TopicMapList
-                      topic={displayPage}
-                      graph={workspace.mapGraph}
-                      index={displayIndex}
-                      focusedRel={focusedRel}
-                      disabled={!organizable}
-                      onOpenPage={openLink}
-                      onAddExisting={() => setAdding(true)}
-                      onImport={onImport ? () => onImport(null) : undefined}
-                      onOpenMaterialFullScreen={openReferencedBook}
-                      onRemoveBook={bookId => removeBook(bookId, workspace)}
-                      onMoveBook={root ? (bookId, topicRel) => moveBook(bookId, topicRel, workspace) : undefined}
-                      onAddBook={addListedBook}
-                      onDeleteBook={bookId => void requestDeleteBook(bookId, workspace)}
-                      onMovePage={root ? (pageRel, topicRel) => void movePage(pageRel, topicRel, workspace) : undefined}
-                      onDeletePage={root ? pageRel => void deletePage(pageRel, workspace) : undefined}
-                      onCreateTopicMove={root && organizable ? (topicTitle, item) => void createTopicMove(topicTitle, item, workspace) : undefined}
-                      newPage={{ onNewSummary: () => void createOutput(workspace) }}
-                    />
-                  )}
-                </>
-              );
+              // 只有铺在主题首页时地图下面接分类卡；地图抽屉里只放地图，不再列文字版清单
+              return workspace.mapInline ? (
+                <TopicHomeCards
+                  topic={displayPage}
+                  graph={workspace.mapGraph}
+                  books={books}
+                  freshIds={freshIds}
+                  disabled={!organizable}
+                  onOpen={item => openLink(item.bookId && item.type === 'book' ? bookTabRel(item.bookId) : item.rel!)}
+                  onViewAll={category => workspace.openMaterials?.(category)}
+                  onAddExisting={() => setAdding(true)}
+                  onImport={onImport ? () => onImport(null) : undefined}
+                  newPage={{ onNewSummary: () => void createOutput(workspace) }}
+                  onCreateAlbum={createPhotoAlbum}
+                  onRenameAlbum={renamePhotoAlbum}
+                  onDeleteAlbum={bookId => void requestDeleteBook(bookId, workspace)}
+                />
+              ) : null;
             } : undefined}
           />
         )}

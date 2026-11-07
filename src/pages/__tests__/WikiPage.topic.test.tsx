@@ -41,7 +41,7 @@ const state = vi.hoisted(() => {
     },
     setDirty: vi.fn(),
     editorProps: vi.fn(),
-    readingProps: vi.fn(), materialsProps: vi.fn(), homeCardsProps: vi.fn(), focusedRel: null as string | null,
+    readingProps: vi.fn(), homeCardsProps: vi.fn(), focusedRel: null as string | null,
     onImportConsumed: vi.fn(), onOpenPage: vi.fn(), onOpenBook: vi.fn(),
     toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn(), dismiss: vi.fn(), info: vi.fn() }),
     books: [] as Book[],
@@ -139,31 +139,11 @@ vi.mock('@/components/wiki/WikiReadingView', () => ({
     );
   },
 }));
-vi.mock('@/components/wiki/TopicMapDrawer', () => ({
-  TopicMapList: (props: {
-    onRemoveBook?: (bookId: string) => void;
-    onAddExisting?: () => void;
-    newPage?: {
-      onNewSummary: () => void;
-      onOpenExisting: (rel: string) => void;
-    };
-  }) => {
-    state.materialsProps(props);
-    return (
-      <>
-        <button onClick={() => props.newPage?.onNewSummary()}>新建总结</button>
-        <button onClick={() => props.onRemoveBook?.('existing')}>移出资料</button>
-        <button onClick={() => props.newPage?.onOpenExisting('concepts/已有概念.md')}>打开已有概念</button>
-        <button onClick={() => props.onAddExisting?.()}>添加资料</button>
-      </>
-    );
-  },
-}));
-
 vi.mock('@/components/wiki/TopicHomeCards', () => ({
   TopicHomeCards: (props: {
     freshIds?: Set<string>;
     onViewAll: (category: string) => void;
+    onAddExisting?: () => void;
     newPage?: { onNewSummary: () => void };
   }) => {
     state.homeCardsProps(props);
@@ -171,6 +151,7 @@ vi.mock('@/components/wiki/TopicHomeCards', () => ({
       <>
         <button onClick={() => props.newPage?.onNewSummary()}>新建总结</button>
         <button onClick={() => props.onViewAll('photos')}>查看全部照片集</button>
+        <button onClick={() => props.onAddExisting?.()}>添加资料</button>
       </>
     );
   },
@@ -198,7 +179,6 @@ beforeEach(() => {
   state.doc.setMaterials.mockReset();
   state.editorProps.mockReset();
   state.readingProps.mockReset();
-  state.materialsProps.mockReset();
   state.homeCardsProps.mockReset();
   state.focusedRel = null;
   state.doc.fullText = noNoteText();
@@ -257,33 +237,6 @@ describe('WikiPage · 主题导入与导航竞态', () => {
     render(<WikiPageView {...props({ importEvent: event })} />);
     expect(state.doc.setMaterials).toHaveBeenCalledWith({ folders: [], placements: { 'book:new-book': null } });
     expect(state.onImportConsumed).toHaveBeenCalledOnce();
-  });
-
-  it('地图抽屉列表与关系图共用未保存草稿索引，撤销关联立即更新', () => {
-    const view = render(<WikiPageView {...props()} />);
-    state.doc.fullText = serializeNativeTopic(migrateTopicMarkdown('---\nbook_ids: [new-book]\n---\n\n[[输出/文章.md]]'));
-    view.rerender(<WikiPageView {...props()} />);
-    const materials = state.materialsProps.mock.lastCall?.[0];
-    expect(materials.topic.bookIds).toEqual(['new-book']);
-    // 列表拿的是外壳交出来的地图那张图（外壳由同一份草稿索引算出）
-    expect(materials.graph).toBe(state.workspace.mapGraph);
-    expect(materials.topic.linkNames).toEqual(['输出/文章.md']);
-    expect(state.doc.flush).not.toHaveBeenCalled();
-    expect(state.index.byRel.get(state.page.rel)?.bookIds).toEqual(['existing']);
-    state.doc.fullText = '正文';
-    view.rerender(<WikiPageView {...props()} />);
-    expect(state.materialsProps.mock.lastCall?.[0].topic.linkNames).toEqual([]);
-  });
-
-  it('把阅读外壳的当前预览 rel 透传给地图抽屉列表', () => {
-    state.focusedRel = '输出/current.md';
-    render(<WikiPageView {...props()} />);
-    expect(state.materialsProps.mock.lastCall?.[0].focusedRel).toBe('输出/current.md');
-
-    state.focusedRel = null;
-    const view = render(<WikiPageView {...props()} />);
-    expect(state.materialsProps.mock.lastCall?.[0].focusedRel).toBeNull();
-    view.unmount();
   });
 
   it('还没迁过的存量主题：迁完之前正文照旧是原生编辑器，头部不再出目录开关', () => {
@@ -463,37 +416,8 @@ describe('WikiPage · 主题工作区头部与页头', () => {
 });
 
 describe('WikiPage · 主题工作区资料', () => {
-  it('从本主题移出：清 book_ids 与 placements、关相关标签，回到未归类；撤销放回原文件夹', () => {
-    state.doc.materials = { folders: [{ id: 'folder', name: '报告', parentId: null }], placements: { 'book:existing': 'folder' } };
-    render(<WikiPageView {...props()} />);
-    fireEvent.click(screen.getByRole('button', { name: '移出资料' }));
-    expect(state.doc.setBookIds).toHaveBeenLastCalledWith([]);
-    expect(state.doc.setMaterials).toHaveBeenLastCalledWith({ folders: state.doc.materials.folders, placements: {} });
-    const match = state.workspace.closeTabs.mock.lastCall?.[0] as (rel: string) => boolean;
-    expect(match('book:existing')).toBe(true);
-    expect(match('book:other')).toBe(false);
-    expect(state.toast).toHaveBeenLastCalledWith(expect.stringContaining('放进了「待整理」'), expect.anything());
-
-    undoOf(state.toast.mock.lastCall)();
-    expect(state.doc.setBookIds).toHaveBeenLastCalledWith(['existing']);
-    expect(state.doc.setMaterials).toHaveBeenLastCalledWith({ ...state.doc.materials, placements: { 'book:existing': 'folder' } });
-  });
-
-  it('资料还在其他主题里时，toast 说明资料还在', () => {
-    const other = { ...state.page, rel: 'questions/其他.md', title: '其他', bookIds: ['existing'] };
-    state.index.byRel.set(other.rel, other);
-    state.index.byType.question.push(other);
-    try {
-      render(<WikiPageView {...props()} />);
-      fireEvent.click(screen.getByRole('button', { name: '移出资料' }));
-      expect(state.toast).toHaveBeenLastCalledWith(expect.stringContaining('放进了「待整理」'), expect.anything());
-    } finally {
-      state.index.byRel.delete(other.rel);
-      state.index.byType.question.pop();
-    }
-  });
-
   it('添加资料弹窗：勾选后追加进 book_ids，toast 可撤销', async () => {
+    state.workspace.mapInline = true;
     state.books = [
       { id: 'existing', filePath: '/e', title: '已有资料', author: '', language: 'zh', format: 'epub', createdAt: 1 },
       { id: 'fresh', filePath: '/f', title: '新资料', author: '', language: 'zh', format: 'article', createdAt: 1 },
@@ -513,9 +437,10 @@ describe('WikiPage · 主题工作区资料', () => {
   });
 
   it('新建文档：落盘后先刷新树与索引再开标签；撤销关标签、先作废欠着的保存再删文件', async () => {
+    state.workspace.mapInline = true;
     state.workspace.openPeek.mockImplementation(() => { state.calls.push('openPeek'); });
     render(<WikiPageView {...props()} />);
-    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: '新建总结' })[0]); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '新建总结' })); });
     expect(state.createTopicOutput).toHaveBeenCalledWith(state.root, '主题', expect.any(Array));
     expect(state.calls).toEqual(['refreshTree', 'refreshIndex', 'openPeek']);
     expect(state.workspace.openPeek).toHaveBeenCalledWith('输出/未命名文档.md', { focusTitle: true });
@@ -566,8 +491,9 @@ describe('WikiPage · 文档改名', () => {
     seed(page(OUTPUT, 'output', '稿一'));
     state.createTopicOutput.mockResolvedValueOnce(OUTPUT);
     state.toast.mockReturnValueOnce('created-toast');
+    state.workspace.mapInline = true;
     render(<WikiPageView {...props()} />);
-    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: '新建总结' })[0]); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '新建总结' })); });
     state.calls = [];
     state.toast.mockClear();
 
@@ -689,19 +615,18 @@ describe('WikiPage · 存量主题的正文迁移', () => {
 });
 
 describe('WikiPage · 主题概览', () => {
-  it('首页列表组名行的「新建总结」走新建文档那条链路', async () => {
+  it('首页分类卡的「新建总结」走新建文档那条链路', async () => {
+    state.workspace.mapInline = true;
     render(<WikiPageView {...props()} />);
-    const buttons = screen.getAllByRole('button', { name: '新建总结' });
-    await act(async () => { fireEvent.click(buttons[buttons.length - 1]); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '新建总结' })); });
     expect(state.createTopicOutput).toHaveBeenCalledWith(state.root, state.page.title, expect.anything());
     expect(state.workspace.openPeek).toHaveBeenCalledWith('输出/未命名文档.md', { focusTitle: true });
   });
 
-  it('首页铺着地图（mapInline）：页头不出「地图」按钮，地图下方换成分类卡、不出清单', () => {
+  it('首页铺着地图（mapInline）：页头不出「地图」按钮，地图下方换成分类卡', () => {
     state.workspace.mapInline = true;
     render(<WikiPageView {...props()} />);
     expect(screen.queryByRole('button', { name: '地图' })).not.toBeInTheDocument();
-    expect(state.materialsProps).not.toHaveBeenCalled();
     expect(state.homeCardsProps.mock.lastCall?.[0]).toMatchObject({ newPage: expect.objectContaining({ onNewSummary: expect.any(Function) }) });
   });
 
