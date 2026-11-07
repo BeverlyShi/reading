@@ -93,25 +93,22 @@ describe('mapPlacement', () => {
   };
   const placements = async () => mapPlacement(await build(placementFiles, [{ id: 'b5', title: '书五' }]));
 
-  it('主题成员是 member；直连主题或连到成员、且只碰一个主题的是 near；链条整串继承 near', async () => {
+  it('老布局：主题成员是 member；只是链到主题或成员的不再贴靠，一律 unclassified', async () => {
     const placed = await placements();
     expect(placed.get('book:b1')).toEqual({ kind: 'member', topic: A });
     expect(placed.get(id('concepts/独占概念.md'))).toEqual({ kind: 'member', topic: A });
-    expect(placed.get(id('输出/引甲主题.md'))).toEqual({ kind: 'near', topic: A });
-    expect(placed.get(id('输出/引成员.md'))).toEqual({ kind: 'near', topic: A });
-    expect(placed.get(id('输出/链中.md'))).toEqual({ kind: 'near', topic: A });
-    expect(placed.get(id('concepts/链尾概念.md'))).toEqual({ kind: 'near', topic: A });
-    // 没主题、正文引了甲主题的原文：贴在甲主题旁
-    expect(placed.get(id('concepts/出处概念.md'))).toEqual({ kind: 'near', topic: A });
+    for (const rel of ['输出/引甲主题.md', '输出/引成员.md', '输出/链中.md', 'concepts/链尾概念.md', 'concepts/出处概念.md']) {
+      expect(placed.get(id(rel)), rel).toEqual({ kind: 'unclassified' });
+    }
     // 被甲主题的总结引用的乙主题概念：落在乙主题自己的区域
     expect(placed.get(id('concepts/共享概念.md'))).toEqual({ kind: 'member', topic: B });
   });
 
-  it('碰两个主题的与跨主题概念 / 原文是 between', async () => {
+  it('老布局：碰两个主题的、同时收进两个主题的原文也进 unclassified，不再停在框之间', async () => {
     const placed = await placements();
-    expect(placed.get(id('输出/两头.md'))).toEqual({ kind: 'between' });
-    expect(placed.get(id('concepts/两头概念.md'))).toEqual({ kind: 'between' });
-    expect(placed.get('book:b2')).toEqual({ kind: 'between' });
+    expect(placed.get(id('输出/两头.md'))).toEqual({ kind: 'unclassified' });
+    expect(placed.get(id('concepts/两头概念.md'))).toEqual({ kind: 'unclassified' });
+    expect(placed.get('book:b2')).toEqual({ kind: 'unclassified' });
   });
 
   it('不碰任何主题的是 unclassified：孤立的、只互相连着的一对、只连着自己卫星的原文', async () => {
@@ -124,9 +121,9 @@ describe('mapPlacement', () => {
     expect(placed.get('book:b4')).toEqual({ kind: 'unclassified' });
   });
 
-  it('卫星连出去的线算原文的；卫星与主题本身不在结果里', async () => {
+  it('卫星连到主题成员也不让原文贴靠；卫星与主题本身不在结果里', async () => {
     const placed = await placements();
-    expect(placed.get('book:b5')).toEqual({ kind: 'near', topic: A });
+    expect(placed.get('book:b5')).toEqual({ kind: 'unclassified' });
     for (const satellite of ['excerpts/书一总结.md', 'excerpts/书五总结.md', 'excerpts/书一摘录.md']) expect(placed.has(id(satellite))).toBe(false);
     expect(placed.has(A)).toBe(false);
   });
@@ -161,9 +158,73 @@ describe('regionAssignment / orphanNodes', () => {
     expect(orphans.has(A)).toBe(false);
   });
 
+  it('老布局主题收录的书仍归那个主题，摘录跟着它', async () => {
+    const graph = await build({
+      'questions/甲主题.md': page('book_ids: [b1]'),
+      'excerpts/书一摘录.md': page('book_id: b1'),
+    });
+    expect(graph.nodes.find(node => node.id === 'book:b1')?.home).toBeUndefined();
+    expect(regionAssignment(graph).get('book:b1')).toBe(A);
+    expect(regionAssignment(graph).get(id('excerpts/书一摘录.md'))).toBe(A);
+    expect(mapPlacement(graph).get('book:b1')).toEqual({ kind: 'member', topic: A });
+  });
+
   it('未归类软区就是孤立节点的区域矩形；没有孤立节点就没有', () => {
     expect(orphanZoneRect([])).toBeNull();
     expect(orphanZoneRect([{ x: 0, y: 0 }, { x: 400, y: 300 }])).toEqual(topicRegionRect([{ x: 0, y: 0 }, { x: 400, y: 300 }], { x: 0, y: 0 }));
+  });
+});
+
+describe('新布局：画进文件实际存放的主题文件夹', () => {
+  const FA = id('甲/主题.md');
+  const FB = id('乙/主题.md');
+  const folderFiles: Record<string, string> = {
+    '甲/主题.md': page('status: 未解答'),
+    '乙/主题.md': page('status: 未解答'),
+    '甲/笔记.md': page('', '[[book:b1]]'),
+    '乙/调研 引用.md': page('type: source-ref\nbook_id: b1', ''),
+    '待整理/调研 摘录.md': page('type: excerpt\nbook_id: b1'),
+    '待整理/散稿.md': page('', '[[甲]] [[笔记]] [[book:b3]] [[book:b4]]'),
+    '杂物/没有主题页.md': page('', '[[甲]]'),
+  };
+  const locations = new Map([['b1', '甲/调研.pdf'], ['b2', '乙/资料.pdf'], ['b3', '杂物/报告.pdf'], ['b4', '根.pdf']]);
+  const buildFolders = async () => {
+    const index = await buildWikiIndex({
+      listTree: async () => Object.keys(folderFiles).map(rel => ({ relPath: rel, name: rel.split('/').pop()!, isDir: false })),
+      readFile: async rel => folderFiles[rel] ?? '',
+    }, { bookLocations: locations });
+    return buildRelationMap(index, [{ id: 'b1', title: '调研' }, { id: 'b2', title: '资料' }, { id: 'b3', title: '报告' }, { id: 'b4', title: '根' }]);
+  };
+
+  it('原文在甲、乙放了替身：原文只画进甲，乙不框它，只有一条乙 → 原文的替身收录线', async () => {
+    const graph = await buildFolders();
+    expect(graph.nodes.find(node => node.id === 'book:b1')?.home).toBe(FA);
+    expect(regionAssignment(graph).get('book:b1')).toBe(FA);
+    expect(mapPlacement(graph).get('book:b1')).toEqual({ kind: 'member', topic: FA });
+    const relations = graph.edges.flatMap(edge => edge.relations);
+    expect(relations).toContainEqual({ source: FB, target: 'book:b1', kind: 'includes', reference: true });
+    // 列表那边乙仍有这份资料
+    expect(topicMembers(graph).get(FB)!.has('book:b1')).toBe(true);
+  });
+
+  it('摘录文件放在待整理，原文在甲：摘录跟原文画进甲', async () => {
+    const graph = await buildFolders();
+    expect(graph.nodes.find(node => node.id === id('待整理/调研 摘录.md'))?.home).toBe(FA);
+    expect(regionAssignment(graph).get(id('待整理/调研 摘录.md'))).toBe(FA);
+  });
+
+  it('待整理、根目录、没有主题页的文件夹里的都进未归类，链到主题或主题成员也不贴靠', async () => {
+    const graph = await buildFolders();
+    const placed = mapPlacement(graph);
+    const relations = graph.edges.flatMap(edge => edge.relations);
+    expect(relations).toContainEqual({ source: id('待整理/散稿.md'), target: FA, kind: 'link' });
+    expect(relations).toContainEqual({ source: id('待整理/散稿.md'), target: id('甲/笔记.md'), kind: 'link' });
+    expect(placed.get(id('甲/笔记.md'))).toEqual({ kind: 'member', topic: FA });
+    expect(placed.get(id('待整理/散稿.md'))).toEqual({ kind: 'unclassified' });
+    expect(placed.get('book:b3')).toEqual({ kind: 'unclassified' });
+    expect(placed.get('book:b4')).toEqual({ kind: 'unclassified' });
+    expect(graph.nodes.some(node => node.id === id('杂物/没有主题页.md'))).toBe(false);
+    for (const nodeId of [id('待整理/散稿.md'), 'book:b3', 'book:b4']) expect(regionAssignment(graph).has(nodeId)).toBe(false);
   });
 });
 

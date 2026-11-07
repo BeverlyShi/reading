@@ -9,12 +9,13 @@ import { GRAPH_MINOR_NODE_SIZE, GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH } from '@/se
 import i18n from '@/i18n';
 import { nodeTier } from './GraphNodeGlyph';
 
+const UNCLASSIFIED = 'unclassified';
+
 /** 归属组：记住上次布局时节点在哪一组，组变了就重新摆 */
-const groupOf = (placement: Placement | undefined) =>
-  !placement ? 'between' : placement.kind === 'member' || placement.kind === 'near' ? `${placement.kind}:${placement.topic}` : placement.kind;
+const groupOf = (placement: Placement | undefined) => placement?.kind === 'member' ? `member:${placement.topic}` : UNCLASSIFIED;
 
 /**
- * 喂给布局 worker 的图（不含坐标）：主题成了簇，节点带归属 / 贴靠 / 未归类标记，三级节点的格子更小。
+ * 喂给布局 worker 的图（不含坐标）：主题成了簇，节点带归属 / 未归类标记，三级节点的格子更小。
  * 卫星（摘录）不进布局、坐标由原文派生，但归属按**完整图**判断（mapPlacement）——
  * 只被别的原文的总结引用的书也算连着，画出来才和连线一致
  */
@@ -42,13 +43,8 @@ export function layoutInputOf(graph: RelationMap) {
 }
 
 function placementFields(placement: Placement | undefined) {
-  if (placement?.kind === 'member') return { cluster: placement.topic };
-  if (placement?.kind === 'near') return { near: placement.topic };
-  if (placement?.kind === 'unclassified') return { unclassified: true };
-  return {};
+  return placement?.kind === 'member' ? { cluster: placement.topic } : { unclassified: true };
 }
-
-const UNCLASSIFIED = 'unclassified';
 
 /**
  * 归属变了的节点要丢掉旧坐标、当新节点重排：组变了的；没有旧组（升级后第一次）且不是主题成员的（散在沟槽里的一次性归位，

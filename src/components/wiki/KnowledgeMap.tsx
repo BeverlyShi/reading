@@ -252,9 +252,9 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const nodes = useMemo(() => new Map(graph.nodes.map(n => [n.id, n])), [graph]);
   const members = useMemo(() => topicMembers(graph), [graph]);
-  /** 画进哪个区域：只与一个主题有关才有归属；与多个有关的停在区域之间，由引用线连到各区域 */
+  /** 画进哪个区域：文件存放在哪个主题文件夹就画进哪个；别的主题引用它，由引用线连过来 */
   const assigned = useMemo(() => regionAssignment(graph), [graph]);
-  /** 地图上的摆放：主题成员 / 贴在某个主题框旁 / 跨主题 / 未归类 */
+  /** 地图上的摆放：主题成员 / 未归类 */
   const placements = useMemo(() => mapPlacement(graph), [graph]);
   /** 和任何主题都不沾的：收进「未归类」框，名字始终显示 */
   const orphans = useMemo(() => new Set([...placements].filter(([, p]) => p.kind === 'unclassified').map(([id]) => id)), [placements]);
@@ -278,7 +278,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const orphanZone = useMemo(() => orphanZoneRect([...orphans].filter(id => visible.has(id)).map(id => positions[id]).filter(Boolean)), [orphans, visible, positions]);
   /**
    * 引用主题的线：一端是主题、另一端是普通节点的边，从节点画到区域边框上离它最近的点。
-   * 节点就画在这个区域里（归属）就不画；同时收进两个主题的原文停在区域之间，两边都画线
+   * 节点就画在这个区域里（归属）就不画；画在别的主题里、被这个主题引用的，从它所在的位置连过来
    */
   const topicLinks = useMemo(() => graph.edges.flatMap(edge => {
     const sourceIsTopic = nodes.get(edge.source)?.type === 'question';
@@ -322,15 +322,14 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   /** 选中的是「未归类」框：和选中主题一样，其他淡成背景、标题行变面包屑 */
   const zoneSelected = !compact && focusId === UNCLASSIFIED_ZONE && !!orphanZone;
   selectedTopicRef.current = selectedTopic ?? (zoneSelected ? UNCLASSIFIED_ZONE : null);
-  /** 选中主题时的强调范围：主题 + 画在它里面的成员 + 贴在它框旁的；选中未归类 = 框里的；外面传的 emphasis 优先 */
+  /** 选中主题时的强调范围：主题 + 画在它里面的成员；选中未归类 = 框里的；外面传的 emphasis 优先 */
   const focusSet = useMemo(() => {
     if (zoneSelected) return new Set(orphans);
     if (!selectedTopic) return null;
     const result = new Set([selectedTopic]);
     for (const [id, topicId] of assigned) if (topicId === selectedTopic) result.add(id);
-    for (const [id, p] of placements) if (p.kind === 'near' && p.topic === selectedTopic) result.add(id);
     return result;
-  }, [selectedTopic, assigned, placements, zoneSelected, orphans]);
+  }, [selectedTopic, assigned, zoneSelected, orphans]);
   const activeEmphasis = emphasis ?? focusSet ?? undefined;
   const citablePage = focusContext.current.root === root && focusContext.current.centerId === centerId && focused?.id !== centerId && focused?.type !== 'book' ? focused?.page : undefined;
   const cited = !!citablePage && !!output?.citedRels.has(citablePage.rel);
@@ -672,13 +671,12 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     };
   }, [embedded, container]);
 
-  /** 整块主题框一起走的坐标：框里画着的成员、贴在框旁的（不含卫星，它们跟原文派生）加主题自己的落点；未归类框 = 框里的节点 */
+  /** 整块主题框一起走的坐标：框里画着的成员（不含卫星，它们跟原文派生）加主题自己的落点；未归类框 = 框里的节点 */
   const regionMembers = (topicId: string): GraphPositions => Object.fromEntries(
     graph.nodes.filter(n => {
       if (satelliteBooks.has(n.id) || !positions[n.id]) return false;
       if (topicId === UNCLASSIFIED_ZONE) return orphans.has(n.id);
-      const p = placements.get(n.id);
-      return n.id === topicId || assigned.get(n.id) === topicId || (p?.kind === 'near' && p.topic === topicId);
+      return n.id === topicId || assigned.get(n.id) === topicId;
     }).map(n => [n.id, positions[n.id]]),
   );
   /** 按下：nodeId = 拖单个节点，regionId = 拖整块主题框（成员一起平移），都不传 = 平移画布 */

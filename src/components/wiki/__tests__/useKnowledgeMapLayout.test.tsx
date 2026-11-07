@@ -145,6 +145,18 @@ describe('整库地图异步布局', () => {
     ));
   });
 
+  it('旧版贴靠 / 跨主题的组记录：一律当未归类重排，送给布局的节点只有 cluster 或 unclassified', async () => {
+    const two: RelationMap = { nodes: [...graph.nodes, { ...graph.nodes[0], id: 'page:y', title: 'Y' }], edges: [] };
+    storage.readKnowledgeLayout.mockResolvedValue({ 'page:x': { x: 2, y: 3 }, 'page:y': { x: 5, y: 6 } });
+    storage.readKnowledgeGroups.mockResolvedValue({ 'page:x': 'near:page:t', 'page:y': 'between' });
+    renderHook(() => useKnowledgeMapLayout('/a', two, true, false));
+    await waitFor(() => expect(FakeWorker.instances).toHaveLength(1));
+    const message = FakeWorker.instances[0].postMessage.mock.calls[0][0];
+    expect(message.positions).toEqual({});
+    expect(message.nodes.map((n: { id: string; unclassified?: boolean; near?: string }) => [n.id, n.unclassified, n.near]))
+      .toEqual([['page:x', true, undefined], ['page:y', true, undefined]]);
+  });
+
   it('升级后第一次没有旧组：不是主题成员的节点重排，成员保留坐标', async () => {
     storage.readKnowledgeLayout.mockResolvedValue({ 'page:x': { x: 2, y: 3 } });
     storage.readKnowledgeGroups.mockResolvedValue({});
