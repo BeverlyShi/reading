@@ -64,6 +64,9 @@ const DRAWER_TOOL = 'flex size-6 items-center justify-center rounded-md text-fg-
 const FLASH_MS = 1200;
 /** 拖动 / 滚轮缩放停手多久后提交一次取景（指引签、远看网格等跟着更新） */
 const SETTLE_MS = 150;
+/** 滚轮每单位 deltaY 的缩放指数；触控板捏合（ctrlKey）的 deltaY 小一个量级，灵敏度单独给 */
+const WHEEL_GAIN = 0.002;
+const PINCH_GAIN = 0.01;
 
 const viewTransform = (view: View) => `translate(${view.x},${view.y}) scale(${view.scale})`;
 /** 抽屉里字号反向放大的倍数，按 0.05 取整：缩放途中不必每一帧都重排文字 */
@@ -232,6 +235,11 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
    * 不重渲染整张图，期间别的原因重渲染也不会把画面拉回旧取景
    */
   const [, setView] = useState<View | null>(null);
+  /** moveView 本帧已整张重画过：帧末的 rAF 句柄；renderPending = 这一帧里又有没画的取景 */
+  const renderFrame = useRef<number | null>(null);
+  const renderPending = useRef(false);
+  /** 远看捏合放大跳进主题 / 节点视图后，这段时间内的缩放事件不再处理，免得打断取景动画 */
+  const zoomLockUntil = useRef(0);
   const viewRef = useRef<View>({ x: 0, y: 0, scale: 1 });
   const view = viewRef.current;
   const worldRef = useRef<SVGGElement>(null);
@@ -364,7 +372,17 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
    */
   const moveView = (next: View) => {
     viewRef.current = next;
-    if (renderedZoom.current.far || zoomKey(next.scale) !== renderedZoom.current.key || !worldRef.current) { updateView(next); return; }
+    if (renderedZoom.current.far || zoomKey(next.scale) !== renderedZoom.current.key || !worldRef.current) {
+      // 一帧最多整张重画一次：触控板一帧能来好几个事件，在档位边上来回跨时每个都重画会卡住；
+      // 这一帧已经画过就只记下取景，帧末再画最新的一次
+      if (renderFrame.current !== null) { renderPending.current = true; return; }
+      updateView(next);
+      renderFrame.current = requestAnimationFrame(() => {
+        renderFrame.current = null;
+        if (renderPending.current) { renderPending.current = false; updateView(viewRef.current); }
+      });
+      return;
+    }
     worldRef.current.setAttribute('transform', viewTransform(next));
     placeCard.current();
     clearSettle();
@@ -408,6 +426,8 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     return next;
   });
   const zoomBy = (factor: number) => {
+    // 远看点「+」同理：卡片不跟倍率走，直接切出节点
+    if (renderedZoom.current.far && factor > 1) { farZoomIn(null); return; }
     markInteracted();
     const { width, height } = sizeRef.current;
     const previous = viewRef.current;
@@ -460,6 +480,29 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     markInteracted();
     setCardPending(false);
     animateView(viewForRect(rect));
+  };
+  /**
+   * 远看时往里捏 / 滚：卡片按屏幕排、不跟倍率走，慢慢放大到 FAR 才切节点等于一路没反应。
+   * 所以一放大就直接进去：指着主题卡片 = 和单击一样选中并取景这个主题；指着空白 = 整张图放到 FAR 倍率切成节点
+   */
+  const farZoomIn = (target: EventTarget | null) => {
+    zoomLockUntil.current = performance.now() + 320;
+    const card = target instanceof Element ? target.closest('[data-topic-card]') : null;
+    if (card) {
+      const key = card.getAttribute('data-topic-card')!;
+      const zoneId = key === 'orphans' ? UNCLASSIFIED_ZONE : key;
+      cancelFarClick();
+      selectTopic(zoneId);
+      frameTopic(zoneId);
+      return;
+    }
+    markInteracted();
+    const { width, height } = sizeRef.current;
+    const fit = fitKnowledgeView(positions, visible, width, height);
+    if (!fit) return;
+    const center = { x: (width / 2 - fit.x) / fit.scale, y: (height / 2 - fit.y) / fit.scale };
+    const scale = Math.max(fit.scale, FAR_SCALE);
+    animateView({ scale, x: width / 2 - center.x * scale, y: height / 2 - center.y * scale });
   };
   /** 清选中：全部恢复亮，取景不动 */
   const clearSelection = () => {
@@ -628,18 +671,25 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   moveViewRef.current = moveView;
   const settleViewRef = useRef(settleView);
   settleViewRef.current = settleView;
+  const farZoomInRef = useRef(farZoomIn);
+  farZoomInRef.current = farZoomIn;
   useEffect(() => {
     const svg = svgRef.current;
     if (!svg) return;
     let gesture: { view: View; point: GraphPoint } | null = null;
     const wheel = (event: WheelEvent) => {
       event.preventDefault();
+      if (performance.now() < zoomLockUntil.current) return;
       autoFit.current = false;
+      const previous = viewRef.current;
+      // 触控板捏合在 Chromium 里是带 ctrlKey 的滚轮，每个事件的 deltaY 只有个位数：单独给高灵敏度，
+      // 再限住单次幅度，免得按住 Ctrl 滚鼠标一格就跳好几倍
+      const delta = event.ctrlKey ? Math.max(-25, Math.min(25, event.deltaY)) * PINCH_GAIN : event.deltaY * WHEEL_GAIN;
+      const scale = Math.max(0.15, Math.min(3, previous.scale * Math.exp(-delta)));
+      if (renderedZoom.current.far && scale > previous.scale) { farZoomInRef.current(event.target); return; }
       if (panFrame.current !== null) { cancelAnimationFrame(panFrame.current); panFrame.current = null; }
       const rect = svg.getBoundingClientRect();
       const p = { x: event.clientX - rect.left, y: event.clientY - rect.top };
-      const previous = viewRef.current;
-      const scale = Math.max(0.15, Math.min(3, previous.scale * Math.exp(-event.deltaY * 0.002)));
       const ratio = scale / previous.scale;
       moveViewRef.current({ scale, x: p.x - (p.x - previous.x) * ratio, y: p.y - (p.y - previous.y) * ratio });
     };
@@ -652,9 +702,10 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     };
     const gestureChange = (event: Event) => {
       event.preventDefault();
-      if (!gesture) return;
+      if (!gesture || performance.now() < zoomLockUntil.current) return;
       autoFit.current = false;
       const scale = Math.max(0.15, Math.min(3, gesture.view.scale * (event as Event & { scale: number }).scale));
+      if (renderedZoom.current.far && scale > viewRef.current.scale) { gesture = null; farZoomInRef.current(event.target); return; }
       const ratio = scale / gesture.view.scale;
       moveViewRef.current({ scale, x: gesture.point.x - (gesture.point.x - gesture.view.x) * ratio, y: gesture.point.y - (gesture.point.y - gesture.view.y) * ratio });
     };
@@ -664,6 +715,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     svg.addEventListener('gesturechange', gestureChange, { passive: false });
     svg.addEventListener('gestureend', gestureEnd);
     return () => {
+      if (renderFrame.current !== null) { cancelAnimationFrame(renderFrame.current); renderFrame.current = null; }
       svg.removeEventListener('wheel', wheel);
       svg.removeEventListener('gesturestart', gestureStart);
       svg.removeEventListener('gesturechange', gestureChange);

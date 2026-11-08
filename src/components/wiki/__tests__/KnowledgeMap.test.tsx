@@ -20,7 +20,25 @@ const source = 'page:excerpts/来源.md';
 const concept = 'page:concepts/重名.md';
 const entity = 'page:entities/重名.md';
 
+/**
+ * requestAnimationFrame 换成可手动冲掉的队列（不冲也会照常 16ms 后跑）：地图一帧最多整张重画一次，
+ * 测试里连着两次跨档缩放要先把上一帧冲掉，才和真实里隔了几帧的操作一样
+ */
+const frames = new Map<number, { cb: FrameRequestCallback; timer: ReturnType<typeof setTimeout> }>();
+let nextFrame = 1;
+function flushFrames() {
+  const pending = [...frames.values()];
+  frames.clear();
+  act(() => { for (const { cb, timer } of pending) { clearTimeout(timer); cb(performance.now()); } });
+}
+
 beforeEach(async () => {
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+    const id = nextFrame++;
+    frames.set(id, { cb, timer: setTimeout(() => { frames.delete(id); cb(performance.now()); }, 16) });
+    return id;
+  });
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => { clearTimeout(frames.get(id)?.timer); frames.delete(id); });
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   vi.stubGlobal('PointerEvent', MouseEvent);
   Element.prototype.setPointerCapture = vi.fn();
@@ -45,7 +63,7 @@ beforeEach(async () => {
   layoutHook.mockReset().mockImplementation(() => layout);
   fileRead.mockReset().mockResolvedValue('');
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { frames.clear(); vi.unstubAllGlobals(); });
 
 function mount() {
   const callbacks = { onClose: vi.fn(), onOpenPage: vi.fn(), onOpenBook: vi.fn() };
@@ -934,6 +952,7 @@ function glyphAt(id: string) {
 const labelOf = (id: string) => document.querySelector(`[data-node="${id}"] text`);
 
 function zoomTo(scale: number) {
+  flushFrames();
   fireEvent.wheel(screen.getByTestId('knowledge-map-svg'), { deltaY: -Math.log(scale / currentView().scale) / 0.002, clientX: 100, clientY: 100 });
   expect(currentView().scale).toBeCloseTo(scale);
 }
@@ -1080,11 +1099,6 @@ describe('KnowledgeMap 卫星：摘录贴在原文身上', () => {
     fireEvent.click(screen.getByTestId('knowledge-map-svg'));
     expect(labelOf(source)).toBeNull();
     expect(labelOf(entity)).toBeNull();
-    zoomTo(0.3);
-    expect(document.querySelector('[data-knowledge-map]')).toHaveAttribute('data-map-mode', 'far');
-    expect(document.querySelector('[data-node]')).toBeNull();
-    expect(document.querySelector(`[data-topic-card="${topic}"]`)).toBeTruthy();
-    expect(document.querySelectorAll('[data-far-dot]').length).toBeGreaterThan(0);
     zoomTo(0.6);
     expect(document.querySelector('[data-knowledge-map]')).toHaveAttribute('data-map-mode', 'mid');
     expect(document.querySelector(`[data-node="${source}"]`)).toBeNull();
@@ -1106,6 +1120,12 @@ describe('KnowledgeMap 卫星：摘录贴在原文身上', () => {
     expect(document.querySelector(`[data-node="${concept}"]`)).toHaveAttribute('data-lit', 'true');
     fireEvent.pointerLeave(screen.getByRole('button', { name: /实体：重名/ }));
     expect(labelOf(entity)).toBeNull();
+    // 远看放最后：远看里往里滚会直接跳进节点视图，滚不回某个精确倍率
+    zoomTo(0.3);
+    expect(document.querySelector('[data-knowledge-map]')).toHaveAttribute('data-map-mode', 'far');
+    expect(document.querySelector('[data-node]')).toBeNull();
+    expect(document.querySelector(`[data-topic-card="${topic}"]`)).toBeTruthy();
+    expect(document.querySelectorAll('[data-far-dot]').length).toBeGreaterThan(0);
   });
 
   it('搜索定位卫星：原文被关掉时一起打开，以卫星坐标居中，原文在高亮里', async () => {
@@ -1418,6 +1438,49 @@ describe('远看：固定尺寸的主题卡片网格', () => {
     expect(grid).toHaveAttribute('transform', `translate(${(800 - width) / 2},${(480 - 84) / 2}) scale(1)`);
     // 远看里不出详情卡
     expect(screen.queryByLabelText('节点详情')).toBeNull();
+  });
+
+  it('远看往里捏：指着主题卡片直接选中并取景这个主题，不用一路捏到切档；取景期间的后续捏合不打断它', () => {
+    addTopic();
+    addEmptyTopic();
+    mount();
+    zoomTo(0.3);
+    flushFrames();
+    fireEvent.wheel(document.querySelector(`[data-topic-card="${topic}"] rect`)!, { deltaY: -2, ctrlKey: true, clientX: 100, clientY: 100 });
+    expect(document.querySelector('[data-knowledge-map]')).not.toHaveAttribute('data-map-mode', 'far');
+    expect(screen.getByRole('navigation', { name: '地图位置' })).toHaveTextContent('投资');
+    const framed = currentView();
+    flushFrames();
+    fireEvent.wheel(screen.getByTestId('knowledge-map-svg'), { deltaY: -5, ctrlKey: true, clientX: 100, clientY: 100 });
+    expect(currentView()).toEqual(framed);
+  });
+
+  it('远看往里捏在空白处：整张图直接放到切出节点的倍率；往外缩仍留在远看', () => {
+    addTopic();
+    mount();
+    zoomTo(0.3);
+    flushFrames();
+    const svg = screen.getByTestId('knowledge-map-svg');
+    fireEvent.wheel(svg, { deltaY: 3, ctrlKey: true, clientX: 100, clientY: 100 });
+    expect(document.querySelector('[data-knowledge-map]')).toHaveAttribute('data-map-mode', 'far');
+    flushFrames();
+    fireEvent.wheel(svg, { deltaY: -2, ctrlKey: true, clientX: 100, clientY: 100 });
+    expect(document.querySelector('[data-knowledge-map]')).not.toHaveAttribute('data-map-mode', 'far');
+    expect(currentView().scale).toBeGreaterThanOrEqual(0.5);
+    expect(screen.queryByRole('navigation', { name: '地图位置' })).toBeNull();
+  });
+
+  it('触控板捏合（ctrlKey）比普通滚轮灵敏 5 倍，单次幅度有上限', () => {
+    addTopic();
+    mount();
+    zoomTo(1);
+    flushFrames();
+    const svg = screen.getByTestId('knowledge-map-svg');
+    fireEvent.wheel(svg, { deltaY: -10, ctrlKey: true, clientX: 100, clientY: 100 });
+    expect(currentView().scale).toBeCloseTo(Math.exp(0.1));
+    flushFrames();
+    fireEvent.wheel(svg, { deltaY: -100, ctrlKey: true, clientX: 100, clientY: 100 });
+    expect(currentView().scale).toBeCloseTo(Math.exp(0.35));
   });
 
   it('单击卡片：立即选中（其他卡淡成背景），随后取景进近看；双击打开主题页、不再取景', async () => {
