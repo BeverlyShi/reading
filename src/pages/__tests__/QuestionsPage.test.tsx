@@ -516,10 +516,12 @@ describe('旧分组横幅', () => {
 });
 
 describe('地图视图', () => {
-  it('切到地图：搜索框、排序与状态筛选收起，嵌入无中心的整库地图，书点开进整屏阅读；切回文件夹', () => {
+  it('切到地图：返回按钮代替地图开关、新建主题收起，搜索框、排序与状态筛选收起，嵌入无中心的整库地图，书点开进整屏阅读；切回文件夹', () => {
     renderPage();
     fireEvent.click(screen.getByRole('button', { name: '地图' }));
-    expect(screen.getByRole('button', { name: '地图' })).toHaveAttribute('aria-pressed', 'true');
+    // 地图是整页：左上角换成返回，不再有新建主题
+    expect(screen.queryByRole('button', { name: '地图' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '新建主题' })).toBeNull();
     expect(screen.queryByRole('textbox', { name: '搜索主题和资料' })).toBeNull();
     expect(screen.queryByRole('button', { name: /^排序/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /^按状态筛选/ })).toBeNull();
@@ -530,7 +532,7 @@ describe('地图视图', () => {
     fireEvent.click(screen.getByRole('button', { name: '地图里的书' }));
     expect(handlers.onOpenBook).toHaveBeenCalledWith('b1');
 
-    fireEvent.click(screen.getByRole('button', { name: '地图' }));
+    fireEvent.click(screen.getByRole('button', { name: '主题' }));
     expect(screen.queryByTestId('knowledge-map')).toBeNull();
     expect(screen.getByRole('button', { name: '地图' })).toHaveAttribute('aria-pressed', 'false');
     expect(grid()).toBeInTheDocument();
