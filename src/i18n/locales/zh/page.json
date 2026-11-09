@@ -12,7 +12,7 @@
     "excerpt": "摘录",
     "concept": "概念",
     "entity": "实体",
-    "output": "总结"
+    "output": "页面"
   },
   "docTitle": {
     "excerpt": "摘录 · {{title}}",
@@ -25,7 +25,7 @@
     "saveFailedRetryDone": "保存失败，请重试后再点完成",
     "savedShared_other": "已保存，{{count}} 个主题里看到的都是新版本",
     "saved": "已保存",
-    "summaryTitle": "总结标题",
+    "summaryTitle": "页面标题",
     "viewSource": "看原文",
     "fromTopic": "来自主题：{{title}}"
   },
@@ -127,10 +127,10 @@
     "unpinned": "已从侧栏取消固定，主题本身不受影响"
   },
   "topic": {
-    "noSummaries": "这个主题还没有总结",
+    "noSummaries": "这个主题还没有页面",
     "booksLoadFailed": "资料读取失败，请重新打开主题重试",
-    "noteMigrated": "已把研究笔记转成总结「{{title}}」，在工作台里",
-    "noteMigrateFailed": "研究笔记转成总结失败，请重新打开主题重试",
+    "noteMigrated": "已把研究笔记转成页面「{{title}}」，在工作台里",
+    "noteMigrateFailed": "研究笔记转成页面失败，请重新打开主题重试",
     "saveFailedBeforeRead": "正文保存失败，请重试后阅读原文",
     "statusChanged": "「{{title}}」改为{{status}}",
     "booksAdded_other": "已添加 {{count}} 份资料",
@@ -150,10 +150,10 @@
     "deleted": "已删除{{name}}",
     "deletedWithRefs_other": "已删除{{name}}，{{count}} 处引用已断开",
     "deleteFailed": "删除失败，请重试",
-    "summaryCreated": "已新建总结",
-    "createSummaryFailed": "新建总结失败，请重试",
+    "summaryCreated": "已新建页面",
+    "createSummaryFailed": "新建页面失败，请重试",
     "summaryDeleted": "已删除「{{title}}」",
-    "deleteSummaryFailed": "删除总结失败，请重试",
+    "deleteSummaryFailed": "删除页面失败，请重试",
     "pageNameTaken": "已有同名页面「{{title}}」，没有改名",
     "saveFailed": "正文保存失败，请重试",
     "renameFailed": "改名失败：{{error}}",

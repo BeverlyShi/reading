@@ -21,7 +21,7 @@ describe('TopicMapDrawer', () => {
 });
 
 describe('TopicHome 空主题', () => {
-  it('给了动作：地图换成「这个主题还是空的」+「新建总结」「导入文件」，点了各走各的；没有说明小字', () => {
+  it('给了动作：地图换成「这个主题还是空的」+「新建页面」「导入文件」，点了各走各的；没有说明小字', () => {
     const onNewSummary = vi.fn();
     const onImport = vi.fn();
     render(<TopicHome title="新主题" empty graph={<div>地图</div>} onExpand={() => {}} emptyActions={{ onNewSummary, onImport }} />);
@@ -30,7 +30,7 @@ describe('TopicHome 空主题', () => {
     expect(screen.queryByText('地图')).toBeNull();
     expect(screen.queryByText('还没有内容')).toBeNull();
     expect(guide.querySelectorAll('p')).toHaveLength(0);
-    fireEvent.click(within(guide).getByRole('button', { name: '新建总结' }));
+    fireEvent.click(within(guide).getByRole('button', { name: '新建页面' }));
     fireEvent.click(within(guide).getByRole('button', { name: '导入文件' }));
     expect(onNewSummary).toHaveBeenCalledTimes(1);
     expect(onImport).toHaveBeenCalledTimes(1);
@@ -41,7 +41,7 @@ describe('TopicHome 空主题', () => {
     expect(screen.getByRole('button', { name: '导入文件' })).toBeDisabled();
     rerender(<TopicHome title="新主题" empty graph={<div>地图</div>} onExpand={() => {}} />);
     expect(screen.getByText('还没有内容')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '新建总结' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '新建页面' })).toBeNull();
     rerender(<TopicHome title="新主题" empty={false} graph={<div>地图</div>} onExpand={() => {}} emptyActions={{ onNewSummary: () => {} }} />);
     expect(screen.getByText('地图')).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: '这个主题还是空的' })).toBeNull();

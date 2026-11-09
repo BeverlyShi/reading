@@ -182,15 +182,17 @@ describe('planOutputRename', () => {
     expect(long).toMatchObject({ kind: 'rename', title: '长'.repeat(80) });
   });
 
-  it('清空：取「未命名总结」，被占用加序号，占用集合排除自己；取回来的就是自己的名字则不动', async () => {
-    expect(await plan('')).toEqual({ kind: 'rename', title: '未命名总结', rel: '输出/未命名总结.md' });
-    fs.files.set('输出/未命名总结.md', '');
-    expect(await plan('  / ')).toEqual({ kind: 'rename', title: '未命名总结 2', rel: '输出/未命名总结 2.md' });
-    expect(await plan('', '输出/未命名总结.md')).toEqual({ kind: 'same' });
-    fs.files.set('输出/未命名总结 2.md', '');
-    expect(await plan('', '输出/未命名总结 2.md')).toEqual({ kind: 'same' });
+  it('清空：取「未命名页面」，被占用加序号，占用集合排除自己；取回来的就是自己的名字则不动', async () => {
+    expect(await plan('')).toEqual({ kind: 'rename', title: '未命名页面', rel: '输出/未命名页面.md' });
+    fs.files.set('输出/未命名页面.md', '');
+    expect(await plan('  / ')).toEqual({ kind: 'rename', title: '未命名页面 2', rel: '输出/未命名页面 2.md' });
+    expect(await plan('', '输出/未命名页面.md')).toEqual({ kind: 'same' });
+    fs.files.set('输出/未命名页面 2.md', '');
+    expect(await plan('', '输出/未命名页面 2.md')).toEqual({ kind: 'same' });
+    // 叫「总结」那一阵自动起的名字也算自动起的
+    expect(await plan('', '输出/未命名总结 3.md')).toEqual({ kind: 'same' });
     // 索引之外文件树里的也算占用
-    expect(await plan('', '输出/稿一.md', ['输出/未命名总结 3.md'])).toMatchObject({ title: '未命名总结 4' });
+    expect(await plan('', '输出/稿一.md', ['输出/未命名页面 3.md'])).toMatchObject({ title: '未命名页面 4' });
   });
 
   it('清空：本来就是改名前自动起的「未命名文档」（可带序号）就不动', async () => {

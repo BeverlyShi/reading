@@ -189,22 +189,41 @@ describe('卡片头', () => {
     expect(editor()).toHaveAttribute('data-readonly', 'true');
   });
 
-  it('总结：不出品牌色 chip，一行淡色元信息「总结 · 保存状态」；给了 fromTopic 且挂在它下面出「来自主题」', () => {
+  it('总结：不出品牌色 chip，一行淡色元信息只写「x月x日更新」，不写类型和保存状态；给了 fromTopic 且挂在它下面出「来自主题」', () => {
     const onOpen = vi.fn();
     const { view } = renderCard('输出/稿子.md', { fromTopic: { rel: 'questions/研究甲.md', title: '研究甲', onOpen } });
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('稿子');
     const meta = view.container.querySelector('[data-output-meta]');
-    expect(meta).toHaveTextContent(/^总结( · \d+月\d+日更新)? · 已保存$/);
+    expect(meta).toHaveTextContent(/^(\d+月\d+日更新)?$/);
+    expect(meta).not.toHaveTextContent(/页面|已保存|保存中|未保存|保存失败/);
     expect(view.container.querySelector('.bg-primary\\/10')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '来自主题：研究甲' }));
     expect(onOpen).toHaveBeenCalledOnce();
   });
 
-  it('总结保存失败：元信息里的保存状态标红', () => {
+  it('总结保存失败：元信息后面追加红字「保存失败」', () => {
     state.doc.saveState = 'error';
     try {
       const { view } = renderCard('输出/稿子.md');
-      expect(within(view.container.querySelector('[data-output-meta]') as HTMLElement).getByText('保存失败')).toHaveClass('text-destructive');
+      expect(within(view.container.querySelector('[data-output-meta]') as HTMLElement).getByText(/保存失败/)).toHaveClass('text-destructive');
+    } finally {
+      state.doc.saveState = 'saved';
+    }
+  });
+
+  it('其他类型的页面同用这一行元信息：平时不出保存状态，保存失败才出红字', () => {
+    for (const saveState of ['saved', 'saving', 'pending'] as const) {
+      state.doc.saveState = saveState;
+      const { view } = renderCard('excerpts/来源.md');
+      const meta = view.container.querySelector('[data-output-meta]') as HTMLElement;
+      expect(meta).toBeInTheDocument();
+      expect(meta).not.toHaveTextContent(/已保存|保存中|未保存|保存失败/);
+      view.unmount();
+    }
+    state.doc.saveState = 'error';
+    try {
+      const { view } = renderCard('excerpts/来源.md');
+      expect(within(view.container.querySelector('[data-output-meta]') as HTMLElement).getByText(/保存失败/)).toHaveClass('text-destructive');
     } finally {
       state.doc.saveState = 'saved';
     }
@@ -310,7 +329,7 @@ describe('打开即编辑的光标', () => {
 
 describe('文档标题改名', () => {
   const OUTPUT = '输出/稿子.md';
-  const titleBox = () => screen.getByRole('textbox', { name: '总结标题' }) as HTMLInputElement;
+  const titleBox = () => screen.getByRole('textbox', { name: '页面标题' }) as HTMLInputElement;
 
   /** 可以手动放行的改名回调 */
   function deferredRename() {
@@ -321,18 +340,18 @@ describe('文档标题改名', () => {
 
   it('没给回调的文档、其他类型的页面仍是只读标题', () => {
     const { view } = renderCard(OUTPUT);
-    expect(screen.queryByRole('textbox', { name: '总结标题' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: '页面标题' })).not.toBeInTheDocument();
     view.unmount();
     renderCard('excerpts/来源.md', { onRenameOutput: vi.fn() });
-    expect(screen.queryByRole('textbox', { name: '总结标题' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: '页面标题' })).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('摘录 · 第一本书');
   });
 
-  it('文档标题是输入框：占位符「未命名总结」；回车只提交一次（紧跟的失焦不再提交），执行中禁用', async () => {
+  it('文档标题是输入框：占位符「未命名页面」；回车只提交一次（紧跟的失焦不再提交），执行中禁用', async () => {
     const rename = deferredRename();
     renderCard(OUTPUT, { onRenameOutput: rename.fn });
     expect(titleBox()).toHaveValue('稿子');
-    expect(titleBox()).toHaveAttribute('placeholder', '未命名总结');
+    expect(titleBox()).toHaveAttribute('placeholder', '未命名页面');
     fireEvent.change(titleBox(), { target: { value: '新稿' } });
     fireEvent.keyDown(titleBox(), { key: 'Enter' });
     fireEvent.blur(titleBox());
@@ -429,7 +448,7 @@ describe('文档标题改名', () => {
 
 describe('文档标题 · 改名途中与只读', () => {
   const OUTPUT = '输出/稿子.md';
-  const titleBox = () => screen.getByRole('textbox', { name: '总结标题' }) as HTMLInputElement;
+  const titleBox = () => screen.getByRole('textbox', { name: '页面标题' }) as HTMLInputElement;
 
   it('改名途中标签先换到新 rel、索引还没刷新：沿用改名前的页面与框里的名字，不出「库中没有这个页面」', async () => {
     let resolve!: (rel: string | null) => void;

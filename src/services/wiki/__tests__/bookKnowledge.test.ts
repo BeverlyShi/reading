@@ -40,9 +40,9 @@ describe('知识页归属', () => {
     expect(rels(summaries)).toEqual(['输出/引文.md']);
   });
 
-  it('四组的顺序与标签固定：总结 → 摘录 → 概念 → 实体', async () => {
+  it('四组的顺序与标签固定：页面 → 摘录 → 概念 → 实体', async () => {
     expect(collectBookKnowledge(await index(), 'a').map(group => [group.type, group.label]))
-      .toEqual([['output', '总结'], ['excerpt', '摘录'], ['concept', '概念'], ['entity', '实体']]);
+      .toEqual([['output', '页面'], ['excerpt', '摘录'], ['concept', '概念'], ['entity', '实体']]);
   });
 
   it('书没有总结引它时，知识页自己的正文引用照样生效；总结页头的 book_ids 不算', async () => {

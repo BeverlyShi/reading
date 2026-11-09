@@ -99,7 +99,7 @@ async function toggleType(...labels: string[]) {
   for (const label of labels) fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: label }));
 }
 
-const ALL_LABELS = ['原文', '总结', '概念', '实体', '摘录', '主题'];
+const ALL_LABELS = ['原文', '页面', '概念', '实体', '摘录', '主题'];
 
 describe('KnowledgeMap', () => {
   it('不传中心 = 整库地图：就地嵌入也带搜索与类型筛选，不聚焦节点，底部按钮铺开全部', () => {
@@ -274,18 +274,18 @@ describe('KnowledgeMap', () => {
     expect(document.querySelector(`[data-node="${concept}"]`)).toHaveAttribute('data-focused', 'true');
   });
 
-  it('类型下拉六项默认全勾、按钮写「全部」；关掉「总结」藏起主题总结、按钮写「部分」，再勾回来都回来；「全部显示」全勾回来', async () => {
+  it('类型下拉六项默认全勾、按钮写「全部」；关掉「页面」藏起主题总结、按钮写「部分」，再勾回来都回来；「全部显示」全勾回来', async () => {
     mount();
     expect(typeTrigger()).toHaveTextContent('类型:全部');
     const menu = await typeMenu();
     expect(within(menu).getAllByRole('menuitemcheckbox').map(item => item.textContent)).toEqual(ALL_LABELS);
     for (const label of ALL_LABELS) expect(within(menu).getByRole('menuitemcheckbox', { name: label })).toHaveAttribute('aria-checked', 'true');
     const summaries = ['page:输出/文章.md'];
-    fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: '总结' }));
-    expect(within(menu).getByRole('menuitemcheckbox', { name: '总结' })).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: '页面' }));
+    expect(within(menu).getByRole('menuitemcheckbox', { name: '页面' })).toHaveAttribute('aria-checked', 'false');
     expect(typeTrigger()).toHaveTextContent('类型:部分');
     for (const id of summaries) expect(document.querySelector(`[data-node="${id}"]`)).toBeNull();
-    fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: '总结' }));
+    fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: '页面' }));
     for (const id of summaries) expect(document.querySelector(`[data-node="${id}"]`)).toBeTruthy();
     expect(typeTrigger()).toHaveTextContent('类型:全部');
     fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: '概念' }));
@@ -307,8 +307,8 @@ describe('KnowledgeMap', () => {
     fireEvent.click(document.querySelector(`[data-node="${concept}"]`)!);
     expect(within(screen.getByLabelText('节点详情')).getByText('概念')).toBeInTheDocument();
     expect(screen.getByLabelText('节点详情')).not.toHaveTextContent('·');
-    fireEvent.click(screen.getByRole('button', { name: '总结：文章' }));
-    expect(within(screen.getByLabelText('节点详情')).getByText('总结 · 投资')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '页面：文章' }));
+    expect(within(screen.getByLabelText('节点详情')).getByText('页面 · 投资')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '摘录：来源' }));
     const detail = within(screen.getByLabelText('节点详情'));
     expect(detail.getByText('摘录 · 原书已不可用（gone）')).toBeInTheDocument();
@@ -433,7 +433,7 @@ describe('KnowledgeMap', () => {
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'ArrowDown' });
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
     expect(document.querySelector(`[data-node="${entity}"]`)).toHaveAttribute('data-focused', 'true');
-    fireEvent.pointerEnter(screen.getByRole('button', { name: '总结：文章' }));
+    fireEvent.pointerEnter(screen.getByRole('button', { name: '页面：文章' }));
     fireEvent.click(screen.getByRole('button', { name: '回到本页' }));
     // 回到本页不弹卡片，画布不让出卡片的位置：按整宽 800 取景；倍率不缩到 0.75 以下，装不下的原书留在屏外出指引签
     expect(screen.queryByLabelText('节点详情')).toBeNull();
@@ -676,7 +676,7 @@ describe('KnowledgeMap', () => {
     expect(document.querySelector(`[data-node="${concept}"]`)).toHaveAttribute('data-cited', 'true');
     fireEvent.click(screen.getByRole('button', { name: /原文：原书已不可用/ }));
     expect(screen.queryByRole('button', { name: '引用进正文' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '总结：文章' }));
+    fireEvent.click(screen.getByRole('button', { name: '页面：文章' }));
     expect(screen.queryByRole('button', { name: '引用进正文' })).toBeNull();
     expect(props.onClose).not.toHaveBeenCalled();
   });
@@ -1039,7 +1039,7 @@ describe('KnowledgeMap 卫星：摘录贴在原文身上', () => {
     await toggleType('原文');
     for (const id of [source, excerpt]) expect(document.querySelector(`[data-node="${id}"]`)).toBeNull();
     expect(document.querySelector('[data-stem]')).toBeNull();
-    expect(screen.getByRole('button', { name: '总结：文章' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '页面：文章' })).toBeInTheDocument();
     await toggleType('原文');
     for (const id of [source, excerpt]) expect(document.querySelector(`[data-node="${id}"]`)).toBeTruthy();
     rendered.rerender(<KnowledgeMap root="/wiki" graph={graph} centerId={concept} canPrune scope={new Set([concept, source, excerpt, article])} onClose={vi.fn()} onOpenPage={vi.fn()} onOpenBook={vi.fn()} />);

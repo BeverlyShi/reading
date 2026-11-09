@@ -25,22 +25,22 @@
     "view": "View",
     "failed": "Couldn't add the reference. Try again.",
     "addedTo": "Added to “{{title}}”",
-    "newSummaryTitle": "New summary",
+    "newSummaryTitle": "New page",
     "createdAndCited": "Created “{{title}}” with the reference",
     "menuLabel": "Reference in",
-    "toTopicSummary": "Reference in a summary of this topic",
-    "toSummary": "Reference in a summary",
+    "toTopicSummary": "Reference in a page of this topic",
+    "toSummary": "Reference in a page",
     "recent": "Recent",
-    "noSummaries": "No summaries yet",
-    "newSummaryAndCite": "New summary with this reference",
+    "noSummaries": "No pages yet",
+    "newSummaryAndCite": "New page with this reference",
     "selfReference": "You can't reference the doc you're writing",
-    "targetClosed": "Couldn't insert: that summary was closed",
+    "targetClosed": "Couldn't insert: that page was closed",
     "noWikiRoot": "Set a folder for your wiki first",
     "topicNotFound": "Topic not found"
   },
   "citeDialog": {
     "title": "Reference",
-    "searchPlaceholder": "Search sources, summaries, concepts, entities",
+    "searchPlaceholder": "Search sources and pages",
     "noMatch": "No matching pages",
     "hint": "Pick one to open it on the right, then select text to reference it"
   },
@@ -135,7 +135,7 @@
     "askAssistantDraft": "Change the \"{{title}}\" module on this page to: "
   },
   "outputCitations": {
-    "label": "Referenced by summaries"
+    "label": "Referenced by pages"
   },
   "selectionBar": {
     "label": "Selection tools",
@@ -290,7 +290,7 @@
       },
       "cite": {
         "title": "Reference",
-        "description": "Quote a passage from a source, summary, or concept, with a citation"
+        "description": "Quote a passage from a source or page, with a citation"
       },
       "wikiLink": {
         "title": "Link to page",
@@ -324,7 +324,7 @@
   "wikiLink": {
     "kind": {
       "book": "Source",
-      "summary": "Summary",
+      "summary": "Page",
       "concept": "Concept",
       "entity": "Entity",
       "topic": "Topic",
@@ -347,9 +347,9 @@
   },
   "outputDoc": {
     "inserted": "Inserted into the body",
-    "renameFailed": "Couldn't rename. A summary with this name may already exist.",
+    "renameFailed": "Couldn't rename. A page with this name may already exist.",
     "back": "Back",
-    "titleHint": "The summary title is its file name. Changing it renames the file on disk.",
+    "titleHint": "The page title is its file name. Changing it renames the file on disk.",
     "autoSaveHint": "Autosave: saved to disk when you pause typing, committed to git later"
   },
   "wikiService": {

@@ -1,7 +1,7 @@
 {
   "categories": {
     "book": "原文",
-    "summary": "总结",
+    "summary": "页面",
     "concept": "概念",
     "entity": "实体",
     "excerpt": "摘录",
@@ -15,7 +15,7 @@
   "legend": {
     "label": "图例",
     "book": "原文",
-    "summaryExcerpt": "总结 · 摘录",
+    "summaryExcerpt": "页面 · 摘录",
     "photos": "照片集"
   },
   "node": {
@@ -79,7 +79,7 @@
     "newEntity": "新建实体…",
     "addSources": "添加资料",
     "import": "导入",
-    "newSummary": "新建总结",
+    "newSummary": "新建页面",
     "newPage": "新建",
     "knowledgeNamePlaceholder": "{{label}}名称",
     "knowledgeEnterCreate": "回车新建{{label}}，属于本主题",
@@ -122,7 +122,7 @@
     "today": "今天",
     "yesterday": "昨天",
     "categories": {
-      "summary": "总结",
+      "summary": "页面",
       "doc": "文档",
       "media": "音视频",
       "photos": "照片集",

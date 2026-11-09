@@ -1,7 +1,7 @@
 /**
  * FileMaterialTabs — `book:<id>` 标签里的图片和通用文件。
  *
- * 图片（format 'image'）：居中显示，点图在「适应窗口」和「实际大小」之间切，左右键看同一文件夹里的上一张、下一张。
+ * 图片（format 'image'）：只显示图片，点图在「适应窗口」和「实际大小」之间切，左右键看同一文件夹里的上一张、下一张。
  * 这个预览只在打开时显示，不在文件夹里生成文件。
  * 通用文件（format 'file'）：只存放不解析，显示文件信息和「用系统应用打开」。
  * 还有一条 BookOtherTopicsNote：文件也在别的主题时，标签顶上一行提示，主题名可以点。
@@ -62,16 +62,14 @@ export function ImageFileTab({ book, active, onFocusIn, onStep }: {
   onStep?: (delta: -1 | 1) => void;
 }) {
   const { t } = useTranslation('page');
-  const { path, info } = useBookFile(book);
+  const { path } = useBookFile(book);
   const [src, setSrc] = useState<string | null | undefined>(undefined);
   const [actual, setActual] = useState(false);
-  const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(null);
 
   useEffect(() => {
     let alive = true;
     setSrc(undefined);
     setActual(false);
-    setDimensions(null);
     void imagePreview(path).then(next => { if (alive) setSrc(next ? convertFileSrc(next) : null); });
     return () => { alive = false; };
   }, [path]);
@@ -89,11 +87,6 @@ export function ImageFileTab({ book, active, onFocusIn, onStep }: {
     return () => window.removeEventListener('keydown', onKey);
   }, [active, onStep]);
 
-  const meta = [
-    dimensions && `${dimensions.width} × ${dimensions.height}`,
-    info && formatBytes(info.size),
-  ].filter(Boolean).join(' · ');
-
   return (
     <article
       aria-label={t('shell.source')}
@@ -108,7 +101,6 @@ export function ImageFileTab({ book, active, onFocusIn, onStep }: {
           <div className="flex flex-col items-center gap-3 text-center">
             <ImageIcon aria-hidden="true" className="size-4 text-muted-foreground" />
             <p className="text-xs text-muted-foreground">{t('fileTab.imageUnavailable')}</p>
-            <OpenExternallyButton path={path} />
           </div>
         )}
         {src && (
@@ -117,18 +109,12 @@ export function ImageFileTab({ book, active, onFocusIn, onStep }: {
             alt={book.title}
             draggable={false}
             onClick={() => setActual(value => !value)}
-            onLoad={event => setDimensions({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
             onError={() => setSrc(null)}
             title={actual ? t('fileTab.fit') : t('fileTab.actualSize')}
             className={cn(actual ? 'max-w-none cursor-zoom-out' : 'max-h-full max-w-full cursor-zoom-in object-contain')}
           />
         )}
       </div>
-      <footer className="flex h-10 shrink-0 items-center gap-3 px-4">
-        <span className="min-w-0 flex-1 truncate text-xs text-fg-2" title={book.title}>{book.title}</span>
-        {meta && <span className="shrink-0 text-meta text-muted-foreground tabular-nums">{meta}</span>}
-        <OpenExternallyButton path={path} />
-      </footer>
     </article>
   );
 }

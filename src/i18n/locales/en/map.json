@@ -1,7 +1,7 @@
 {
   "categories": {
     "book": "Source",
-    "summary": "Summary",
+    "summary": "Page",
     "concept": "Concept",
     "entity": "Entity",
     "excerpt": "Excerpt",
@@ -15,7 +15,7 @@
   "legend": {
     "label": "Legend",
     "book": "Source",
-    "summaryExcerpt": "Summary · Excerpt",
+    "summaryExcerpt": "Page · Excerpt",
     "photos": "Photo set"
   },
   "node": {
@@ -79,7 +79,7 @@
     "newEntity": "New entity…",
     "addSources": "Add sources",
     "import": "Import",
-    "newSummary": "New summary",
+    "newSummary": "New page",
     "newPage": "New",
     "knowledgeNamePlaceholder": "Name the {{label}}",
     "knowledgeEnterCreate": "Press Enter to create this {{label}} in this topic",
@@ -122,7 +122,7 @@
     "today": "Today",
     "yesterday": "Yesterday",
     "categories": {
-      "summary": "Summaries",
+      "summary": "Pages",
       "doc": "Documents",
       "media": "Audio & video",
       "photos": "Photo albums",

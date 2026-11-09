@@ -94,7 +94,7 @@ describe('引用候选', () => {
     expect(inferTopicRel(index, undefined)).toBeUndefined();
   });
 
-  it('打字后按 原文 → 总结 → 概念 → 实体 → 主题 分组，前缀命中在前，每组 ≤5，空组不出，摘录与当前页不出', () => {
+  it('打字后按 原文 → 页面 → 概念 → 实体 → 主题 分组，前缀命中在前，每组 ≤5，空组不出，摘录与当前页不出', () => {
     const concepts = Array.from({ length: 6 }, (_, i) => page(`concepts/心智概念${i}.md`, 'concept', `心智概念${i}`, { mtimeMs: 10 + i }));
     const pages = [
       ...concepts,
@@ -106,7 +106,7 @@ describe('引用候选', () => {
     ];
     const mind = makeIndex(pages);
     const groups = referenceGroups({ index: mind, books: [makeBook('m1', '心智之书', 1)], currentRel: 'entities/心智实体.md', query: '心智' });
-    expect(labels(groups)).toEqual(['原文', '总结', '概念', '主题']);
+    expect(labels(groups)).toEqual(['原文', '页面', '概念', '主题']);
     expect(new Set(labels(groups)).size).toBe(groups.length);
     const conceptGroup = groups.find(group => group.label === '概念')!;
     expect(conceptGroup.items.map(item => item.title)).toEqual(['心智概念5', '心智概念4', '心智概念3', '心智概念2', '心智概念1']);
@@ -123,7 +123,7 @@ describe('引用候选', () => {
       .flatMap(group => group.items).find(item => item.target === target)?.detail;
     expect(detail('思考', 'book:b1')).toBe('原文 · 当前主题');
     expect(detail('第二本', 'book:b2')).toBe('原文');
-    expect(detail('当前总结', output.rel)).toBe('总结 · 当前主题');
+    expect(detail('当前总结', output.rel)).toBe('页面 · 当前主题');
     expect(detail('锚定', concept.rel)).toBe('概念');
     expect(detail('卡尼曼', entity.rel)).toBe('实体');
     expect(detail('另一个', other.rel)).toBe('主题');

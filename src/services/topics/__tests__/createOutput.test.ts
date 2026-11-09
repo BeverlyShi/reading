@@ -23,19 +23,19 @@ beforeEach(() => {
 });
 
 describe('新建文档', () => {
-  it('命名从「未命名总结」起，重名依次加 2、3', () => {
-    expect(nextOutputRel([])).toBe('输出/未命名总结.md');
-    expect(nextOutputRel(['输出/未命名总结.md'])).toBe('输出/未命名总结 2.md');
-    expect(nextOutputRel(['输出/未命名总结.md', '输出/未命名总结 2.md', 'questions/未命名总结 3.md'])).toBe('输出/未命名总结 3.md');
+  it('命名从「未命名页面」起，重名依次加 2、3', () => {
+    expect(nextOutputRel([])).toBe('输出/未命名页面.md');
+    expect(nextOutputRel(['输出/未命名页面.md'])).toBe('输出/未命名页面 2.md');
+    expect(nextOutputRel(['输出/未命名页面.md', '输出/未命名页面 2.md', 'questions/未命名页面 3.md'])).toBe('输出/未命名页面 3.md');
   });
 
   it('页头 topic 写主题、正文留空；落盘后记人工编辑', async () => {
     const content = '---\ntopic: 利率如何影响估值\n---\n\n';
     expect(outputFileContent('利率如何影响估值')).toBe(content);
-    const rel = await createTopicOutput('/wiki', '利率如何影响估值', ['输出/未命名总结.md']);
-    expect(rel).toBe('输出/未命名总结 2.md');
-    expect(state.createFile).toHaveBeenCalledWith('/wiki', '输出/未命名总结 2.md', content);
-    expect(state.markUserEdit).toHaveBeenCalledWith('/wiki', '输出/未命名总结 2.md', content);
+    const rel = await createTopicOutput('/wiki', '利率如何影响估值', ['输出/未命名页面.md']);
+    expect(rel).toBe('输出/未命名页面 2.md');
+    expect(state.createFile).toHaveBeenCalledWith('/wiki', '输出/未命名页面 2.md', content);
+    expect(state.markUserEdit).toHaveBeenCalledWith('/wiki', '输出/未命名页面 2.md', content);
   });
 
   it.each(['利率如何影响估值', 'a: b #c', '  留白  ', '"引用"', "它说'好'", '#井号开头', ''])(
@@ -49,9 +49,9 @@ describe('新建文档', () => {
   );
 
   it('盘上有索引不知道的同名文件时换下一个名字', async () => {
-    state.files.add('输出/未命名总结.md');
+    state.files.add('输出/未命名页面.md');
     const rel = await createTopicOutput('/wiki', '主题', []);
-    expect(rel).toBe('输出/未命名总结 2.md');
+    expect(rel).toBe('输出/未命名页面 2.md');
     expect(state.createFile).toHaveBeenCalledTimes(2);
   });
 });
@@ -61,10 +61,10 @@ describe('新建文档 · 主题即文件夹', () => {
     const { setWikiLayoutV2Cached, __resetWikiLayoutV2Cache } = await import('@/services/wiki/wikiLayoutFlag');
     setWikiLayoutV2Cached('/wiki', true);
     try {
-      expect(await createTopicOutput('/wiki', '甲', [])).toBe('甲/未命名总结.md');
-      expect(await createTopicOutput('/wiki', '甲', [], { dirRel: '甲/论文' })).toBe('甲/论文/未命名总结.md');
+      expect(await createTopicOutput('/wiki', '甲', [])).toBe('甲/未命名页面.md');
+      expect(await createTopicOutput('/wiki', '甲', [], { dirRel: '甲/论文' })).toBe('甲/论文/未命名页面.md');
       expect(await createTopicOutput('/wiki', '甲', [], { name: '主题' })).toBe('甲/主题 2.md');
-      expect(await createTopicOutput('/wiki', '', [])).toBe('待整理/未命名总结.md');
+      expect(await createTopicOutput('/wiki', '', [])).toBe('待整理/未命名页面.md');
       const content = state.createFile.mock.calls[0][2] as string;
       expect(parsePage(content).meta.topic).toBeNull();
     } finally {

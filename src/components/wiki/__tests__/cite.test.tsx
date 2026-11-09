@@ -366,7 +366,7 @@ describe('来源搜索', () => {
     const onCancel = vi.fn();
     render(<CiteSourceDialog index={index} books={books} currentRel="outputs/美债笔记.md" topicRel="questions/美债.md" onCancel={onCancel} onPick={onPick} />);
     expect(screen.getByRole('group', { name: '本主题' })).toBeInTheDocument();
-    fireEvent.change(screen.getByRole('textbox', { name: '搜原文、总结、概念、实体' }), { target: { value: '提取' } });
+    fireEvent.change(screen.getByRole('textbox', { name: '搜原文和页面' }), { target: { value: '提取' } });
     expect(screen.queryByText('美债简史')).toBeNull();
     fireEvent.mouseDown(screen.getByTitle('提取练习'));
     expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ rel: 'concepts/提取练习.md', kind: 'concept' }));

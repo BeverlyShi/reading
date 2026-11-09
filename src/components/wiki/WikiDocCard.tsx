@@ -290,24 +290,15 @@ export function WikiDocCard({
                 <span className="truncate">{t('docCard.fromTopic', { title: truncateTitle(fromTopic.title, 16) })}</span>
               </button>
             )}
-            {page.type === 'output' ? (
-              <span data-output-meta className="text-meta text-muted-foreground tabular-nums">
-                {t('types.output')}{updated ? ` · ${t('updatedAt', { date: updated })}` : ''}{' · '}
-                <span
-                  title={t('autosaveTitle')}
-                  className={cn(saveState === 'error' && 'font-semibold text-destructive')}
-                >
-                  {SAVE_LABEL[saveState]}
+            {/* 只留更新时间；自动保存平时不出声，只有存失败才露出来 */}
+            <span data-output-meta className="text-meta text-muted-foreground tabular-nums">
+              {updated ? t('updatedAt', { date: updated }) : ''}
+              {saveState === 'error' && (
+                <span title={t('autosaveTitle')} className="font-semibold text-destructive">
+                  {updated ? ' · ' : ''}{SAVE_LABEL.error}
                 </span>
-              </span>
-            ) : (
-              <span
-                title={t('autosaveTitle')}
-                className={cn('text-meta text-muted-foreground tabular-nums', saveState === 'error' && 'text-destructive')}
-              >
-                {SAVE_LABEL[saveState]}{updated ? ` · ${t('updatedAt', { date: updated })}` : ''}
-              </span>
-            )}
+              )}
+            </span>
           </div>
           {shared && (
             <SharedKnowledgeBanner
