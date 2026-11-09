@@ -26,8 +26,9 @@
     { "name": "check_feeds", "description": "What's new in your feeds: which feeds have unseen items, item lists for a time range, a single item's full text, and the daily briefing material" },
     { "name": "manage_feeds", "description": "Manage feeds: browse the built-in directory, list followed feeds, follow, unfollow (writes data)" },
     { "name": "browse_topics", "description": "Browse topics: list topics, sources and pages, keyword search, read the full text of a source or page" },
-    { "name": "manage_topics", "description": "Manage topics: create, rename, change status, delete, and add links and items to topics (writes data)" },
-    { "name": "edit_page", "description": "Write pages: create, exact replace, append, rewrite the whole page, edit frontmatter, delete, and write the daily briefing (writes data)" },
+    { "name": "manage_topics", "description": "Manage topics: create, rename, change status, delete (writes data)" },
+    { "name": "manage_files", "description": "Organize files in topics: import, create folders, move, rename, delete, add and remove aliases (writes data)" },
+    { "name": "edit_page", "description": "Write pages: create, exact replace, append, rewrite the whole page, edit frontmatter, and write the daily briefing (writes data)" },
     { "name": "get_relation_map", "description": "See the relationship map: an overview of the whole wiki, or the neighborhood around one page / source" },
     { "name": "get_app_context", "description": "See what you're looking at in the app right now: the current screen, topic, source or page, selected text and open tabs (read-only, no parameters)" }
   ],

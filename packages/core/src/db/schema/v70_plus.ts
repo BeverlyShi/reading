@@ -1014,4 +1014,20 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
       CREATE INDEX IF NOT EXISTS idx_books_file_hash ON books(file_hash);
     `,
   },
+  {
+    // v114: PDF 按页存文字——一页一行，page 从 1 起，空白页 / 扫描页也有行（text 为空、has_text = 0），
+    //  助手据此报页码、按页读、把无字页转图片。content_raw 照旧存拼好的全文（全库搜索不改）。
+    //  page = 0 是存量补抽失败的哨兵行（见 core 的 bookPages），读页时不算。
+    //  外键 CASCADE 同 content_raw：删书时随书本体一起清掉。纯 CREATE TABLE IF NOT EXISTS，重放无害。
+    version: 114,
+    sql: `
+      CREATE TABLE IF NOT EXISTS book_pages (
+        book_id  TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+        page     INTEGER NOT NULL,
+        text     TEXT NOT NULL DEFAULT '',
+        has_text INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (book_id, page)
+      );
+    `,
+  },
 ];

@@ -26,11 +26,11 @@ const IMPORT_TIMEOUT_MS = 230_000;
 const CALL_TIMEOUT_MS = 125_000;
 
 /**
- * 只有 manage_topics 走长档：它接了原 import_article 的导入职责（move 一条链接要抓取、
+ * 只有 manage_files 走长档：它接了原 import_article 的导入职责（import 一条链接要抓取、
  * 解析、可能还要转写），真的要跑几分钟。其余写工具都是本地文件操作，走默认档。
  */
 function timeoutFor(tool: string): number {
-  return tool === 'manage_topics' ? IMPORT_TIMEOUT_MS : CALL_TIMEOUT_MS;
+  return tool === 'manage_files' ? IMPORT_TIMEOUT_MS : CALL_TIMEOUT_MS;
 }
 
 /** app 没开时说的那句话：读两件与写速递照常可用这件事要点明，否则模型会以为整套工具都废了 */
@@ -44,7 +44,11 @@ const NOT_RUNNING: Record<string, string> = {
     + '这些都只能在 app 内完成。请让用户打开 Reading app 后重试。'
     + READONLY_STILL_WORKS,
   manage_topics:
-    'Reading app 未在运行，manage_topics 用不了：导入链接要 app 抓取解析，归类与改主题文件'
+    'Reading app 未在运行，manage_topics 用不了：新建、改名、删除主题要改主题文件与索引，'
+    + '都在 app 内完成。请让用户打开 Reading app 后重试。'
+    + READONLY_STILL_WORKS,
+  manage_files:
+    'Reading app 未在运行，manage_files 用不了：导入链接要 app 抓取解析，挪动、改名、删除文件'
     + '也都在 app 内完成。请让用户打开 Reading app 后重试。'
     + READONLY_STILL_WORKS,
   edit_page:
@@ -146,9 +150,9 @@ export async function callApp(tool: string, args: Record<string, unknown>): Prom
   } catch (e) {
     const name = (e as { name?: string })?.name;
     if (name === 'TimeoutError' || name === 'AbortError') {
-      // manage_topics 超时时导入仍在 app 里跑，要说清，免得模型重导一遍
+      // manage_files 超时时导入仍在 app 里跑，要说清，免得模型重导一遍
       throw new AppBridgeError(
-        tool === 'manage_topics'
+        tool === 'manage_files'
           ? '导入仍在后台进行，稍后在主题页查看结果。'
           : `工具「${tool}」等待 Reading 应答超时（超过 ${timeout / 1000} 秒）。`,
       );

@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { app } from 'electron';
 import { getAppDataDir } from '@reading/core/paths';
+import { mcpToolContent } from '@reading/core/tools/toolImages';
 import { tr } from '@reading/core/uiLang';
 import { registerCommand } from './commands';
 import { dbSelect } from './db';
@@ -124,7 +125,7 @@ export function planCall(id: unknown, method: string, params: Record<string, unk
 }
 
 /**
- * 界面回执 → 回中转的帧。tools/list 成功原样回、失败是 JSON-RPC 错误；tools/call 成功把结果 JSON 串成
+ * 界面回执 → 回中转的帧。tools/list 成功原样回、失败是 JSON-RPC 错误；tools/call 成功把结果（拆掉 images 后）JSON 串成
  * 一段文字，工具报错与超时回 isError 文字，只有事件发不出去才回 JSON-RPC 错误。
  */
 export function outcomeFrame(
@@ -145,7 +146,8 @@ export function outcomeFrame(
       ? { type: 'result', id, result: reply.result ?? { tools: [] } }
       : rpcError(id, -32603, reply.error ?? 'tools/list failed');
   }
-  if (reply.ok) return { type: 'result', id, result: textResult(JSON.stringify(reply.result ?? null), false) };
+  // 结果带 images（browse_topics read 看图）时拆成 image 内容块，其余照旧一段 JSON 文字
+  if (reply.ok) return { type: 'result', id, result: { content: mcpToolContent(reply.result ?? null) } };
   const fallback = en ? 'Tool execution failed' : '工具执行失败'; // i18n-exception: 返回给 MCP 客户端的结果
   return { type: 'result', id, result: textResult(reply.error ?? fallback, true) };
 }

@@ -70,6 +70,17 @@ describe('listBooksFromDb', () => {
     db.close();
   });
 
+  it('落了盘的资料带 relPath（books.rel_path），没有的不带', async () => {
+    const db = await makeMigratedDb();
+    await book(db, 'b1', { createdAt: 100 });
+    await book(db, 'b2', { createdAt: 200 });
+    await db.execute("UPDATE books SET rel_path = '大模型评测/论文/Attention.pdf' WHERE id = 'b2'");
+    const books = await listBooksFromDb(db);
+    expect(books[0].relPath).toBe('大模型评测/论文/Attention.pdf');
+    expect(books[1]).not.toHaveProperty('relPath');
+    db.close();
+  });
+
   it('落了转写句的书 transcriptReady 为真（browse_library 的「转写中」看它）', async () => {
     const db = await makeMigratedDb();
     await book(db, 'b1', { format: 'transcript' });
@@ -388,6 +399,31 @@ describe('wiki 文件（信息速递）', () => {
     expect((await deps.listResearchTopics()).sort()).toEqual(['AI 安全', 'AI 记忆', '美债']);
     const summaries = (await deps.listTopicSummaries()).filter(s => s.topics[0] === 'AI 记忆');
     expect(summaries.map(s => s.title).sort()).toEqual(['挪进来的总结', '细读', '综述']);
+    db.close();
+  });
+
+  it('按路径列目录（不只 .md，带大小）与替身：替身只认「 引用.md」结尾、页头 type: source-ref 且写了 book_id 的', async () => {
+    const db = await withRoot();
+    const deps = createNodeToolDeps(db);
+    await mkdir(path.join(root, '大模型评测', '论文'), { recursive: true });
+    await writeFile(path.join(root, '大模型评测', '论文', 'Attention.pdf'), 'pdf!');
+    await writeFile(path.join(root, '大模型评测', '旅行照片 引用.md'), '---\ntype: source-ref\nbook_id: "bk0004"\n---\n');
+    await writeFile(path.join(root, '大模型评测', '论文', '另一份 引用.md'), '---\ntype: source-ref\nbook_id: bk0009\n---\n');
+    await writeFile(path.join(root, '大模型评测', '普通页 引用.md'), '---\ntype: output\n---\n正文');
+    await writeFile(path.join(root, '大模型评测', '没写书 引用.md'), '---\ntype: source-ref\n---\n');
+    await writeFile(path.join(root, '大模型评测', '写了书.md'), '---\ntype: source-ref\nbook_id: bk0010\n---\n');
+
+    const listed = await deps.listWikiEntries!('大模型评测/论文', false);
+    expect(listed).toEqual(expect.arrayContaining([
+      expect.objectContaining({ rel: '大模型评测/论文/Attention.pdf', isDir: false, size: 4 }),
+    ]));
+    expect((await deps.listWikiEntries!('大模型评测', true)).map(entry => entry.rel)).toContain('大模型评测/论文/Attention.pdf');
+
+    const aliases = (await deps.listAliases!()).sort((a, b) => a.rel.localeCompare(b.rel));
+    expect(aliases).toEqual([
+      { rel: '大模型评测/旅行照片 引用.md', bookId: 'bk0004' },
+      { rel: '大模型评测/论文/另一份 引用.md', bookId: 'bk0009' },
+    ].sort((a, b) => a.rel.localeCompare(b.rel)));
     db.close();
   });
 });

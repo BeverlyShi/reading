@@ -122,7 +122,9 @@
     "importError": "导入过程出错",
     "emptySource": "没有给出链接或文件路径",
     "badUrl": "不是完整的网页地址（要以 http:// 或 https:// 开头）",
-    "unsupportedFormat": "暂不支持这种格式，目前支持 epub/pdf/txt 与 mp4/mov/m4a/mp3/wav"
+    "unsupportedFormat": "暂不支持这种格式，目前支持 epub/pdf/txt 与 mp4/mov/m4a/mp3/wav",
+    "emptyFolder": "文件夹里没有可以导入的文件",
+    "duplicateUnknown": "库里已经有一份，但没认出是哪一份，这次没有放进来"
   },
   "parser": {
     "tweetFetchFailed": "无法获取推文数据",

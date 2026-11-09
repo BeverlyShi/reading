@@ -38,10 +38,11 @@ import { createTopicOutput } from '@/services/topics/createOutput';
 import { movePageToTopic } from '@/services/topics/movePageToTopic';
 import { relocate } from '@/services/wiki/relocate';
 import { migrateTopicNote } from '@/services/topics/migrateTopicNote';
-import { caseOnlyMessage, planOutputRename, renameOutput } from '@/services/topics/renameOutput';
+import { caseOnlyMessage, planOutputRename } from '@/services/topics/renameOutput';
+import { deleteEntries, makeFolder, moveEntries, renameEntry, undoMoves, type FileEntry } from '@/services/topics/topicFileOps';
 import { renameTopic } from '@/services/topics/renameTopic';
 import { moveBooksToTopic, revertBooksTopics, setBooksTopics, type TopicBooksChange } from '@/services/topics/setBooksTopics';
-import { freeSourceRel, importDestDir, moveBooksToFolder, undoBookMoves } from '@/services/sources/bookFolders';
+import { importDestDir } from '@/services/sources/bookFolders';
 import { removeFolderTopic } from '@/services/topics/deleteTopic';
 import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
 import { useBookStore } from '@/stores/bookStore';
@@ -68,10 +69,9 @@ import { DeleteMaterialDialog } from '@/components/materials/DeleteMaterialDialo
 import { TopicWorkspaceHeader } from '@/components/topics/TopicWorkspaceHeader';
 import { truncateTitle } from '@/components/topics/topicVisuals';
 import { LoadingVeil } from '@/components/LoadingVeil';
-import { addBookRef, refsOfBook, removeBookFromTopic } from '@/services/sources/bookRefs';
+import { addBookRef, refsOfBook } from '@/services/sources/bookRefs';
 import { TopicFileTree } from '@/components/topics/TopicFileTree';
 import { buildTopicTree, treeBaseName, treeParentOf, type TopicTreeNode } from '@/components/topics/topicTreeModel';
-import { ensureDir, removeDir } from '@/services/wiki/wikiService';
 import { useAgentStore } from '@/stores/agentStore';
 import { topicDescriptionDoc, topicDescriptionOf } from '@/services/topics/topicDescription';
 
@@ -551,12 +551,13 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   const deletePage = async (pageRel: string, workspace: TopicWorkspace) => {
     const page = displayIndex.byRel.get(pageRel);
     if (!root || !page) return;
-    const refs = new Set((displayIndex.backlinks.get(pageRel) ?? []).filter(from => from !== pageRel)).size;
     const name = quoted(page.title, page.type === 'concept' || page.type === 'entity' ? 'knowledge' : 'page');
     try {
       await settlePage(pageRel, workspace);
-      const before = await readFile(root, pageRel);
-      await deleteFile(root, pageRel);
+      const [result] = await deleteEntries(root, displayIndex, [{ kind: 'page', rel: pageRel }], {}, { books });
+      if (result.status !== 'deleted') throw new Error(result.reason);
+      const before = result.content ?? '';
+      const refs = result.danglingFrom?.length ?? 0;
       dismissCreatedOutputToast(pageRel);
       await refreshAll();
       toast(refs > 0 ? t('topic.deletedWithRefs', { name, count: refs }) : t('topic.deleted', { name }), {
@@ -631,7 +632,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   };
 
   /**
-   * 文档标题框提交：清洗 → 没变 / 清空取「未命名总结」→ 只改大小写不支持 → 查重；
+   * 文档标题框提交：清洗 → 没变 / 清空取「未命名页面」→ 只改大小写不支持 → 查重；
    * 能改就 flush → 作废欠着的保存 → 建新删旧并改写反链 → 标签换 rel → 刷新 → 关掉新建撤销 toast。成功不弹 toast。
    */
   // ── 主题即文件夹：左栏文件树 ──
@@ -642,31 +643,26 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     () => (topicDir ? buildTopicTree(topicDir, wikiTree, displayIndex, books) : []),
     [topicDir, wikiTree, displayIndex, books],
   );
-  /** 文件树里各条目当前的位置（小写），挪进去时撞名靠它换「名字 2」 */
-  const takenRels = () => new Set(useWikiStore.getState().tree.map(entry => entry.relPath.toLowerCase()));
+  /** 左栏一行 → 文件操作的一项 */
+  const fileEntryOf = (node: TopicTreeNode): FileEntry => (node.kind === 'book'
+    ? { kind: node.reference ? 'alias' : 'book', rel: node.rel, bookId: node.bookId }
+    : { kind: node.kind, rel: node.rel });
 
   const treeMove = async (node: TopicTreeNode, targetDir: string, workspace: TopicWorkspace) => {
     if (!root) return;
     const targetName = targetDir === topicDir ? t('tree.topicRoot', { ns: 'topics' }) : treeBaseName(targetDir);
     try {
-      if (node.kind === 'book' && !node.reference) {
-        const moves = await moveBooksToFolder(root, [node.bookId], targetDir, { index: displayIndex });
-        await refreshAll();
-        if (moves.length) {
-          toast(t('tree.moved', { ns: 'topics', name: targetName }), {
-            action: { label: t('undo'), onClick: () => void undoBookMoves(root, moves).then(refreshAll) },
-          });
-        }
-        return;
-      }
-      const to = freeSourceRel(targetDir, treeBaseName(node.rel), takenRels());
-      await relocate(root, [{ from: node.rel, to }], { index: displayIndex });
-      if (node.kind === 'page') workspace.renameRel(node.rel, to);
+      const { results: [result], undo } = await moveEntries(root, displayIndex, [fileEntryOf(node)], targetDir, { books });
+      if (result.status === 'failed') { toast.error(result.reason ?? ''); return; }
+      const to = result.to ?? node.rel;
+      const moved = result.status === 'moved' && to !== node.rel;
+      if (moved && node.kind === 'page') workspace.renameRel(node.rel, to);
       await refreshAll();
+      if (!moved) return;
       toast(t('tree.moved', { ns: 'topics', name: targetName }), {
         action: {
           label: t('undo'),
-          onClick: () => void relocate(root, [{ from: to, to: node.rel }]).then(() => {
+          onClick: () => void undoMoves(root, undo).then(() => {
             if (node.kind === 'page') workspace.renameRel(to, node.rel);
             return refreshAll();
           }),
@@ -685,11 +681,8 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       return;
     }
     if (node.kind !== 'folder') return;
-    if (!isValidTopicTitle(name)) { toast.error(titleRuleMessage()); return; }
-    const to = `${treeParentOf(node.rel)}/${name}`;
-    if (takenRels().has(to.toLowerCase())) { toast.error(t('tree.nameTaken', { ns: 'topics', name })); return; }
     try {
-      await relocate(root, [{ from: node.rel, to }], { index: displayIndex });
+      await renameEntry(root, displayIndex, { kind: 'folder', rel: node.rel }, name, {}, { books });
       await refreshAll();
     } catch (e) {
       toast.error(String(e instanceof Error ? e.message : e));
@@ -706,8 +699,11 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     if (!root || !topicDir || !book) { openConfirm(); return; }
     try {
       const localRef = refsOfBook(displayIndex, bookId).find(ref => ref.startsWith(`${topicDir}/`));
-      const result = await removeBookFromTopic(root, displayIndex, book, topicDir);
-      if (result === 'delete') { openConfirm(); return; }
+      const entryRel = book.relPath?.startsWith(`${topicDir}/`) ? book.relPath : localRef;
+      if (!entryRel) { openConfirm(); return; }
+      const [result] = await deleteEntries(root, displayIndex, [{ kind: 'book', rel: entryRel, bookId }], { deleteUnusedBooks: false }, { books });
+      if (result.status === 'needs_confirm') { openConfirm(); return; }
+      if (result.status === 'failed') { toast.error(result.reason ?? ''); return; }
       workspace.closeTabs(tabRel => tabRel === bookTabRel(bookId));
       await refreshAll();
       const destDir = localRef ? treeParentOf(localRef) : null;
@@ -726,9 +722,10 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     if (!root) return;
     if (node.kind === 'page') { await deletePage(node.rel, workspace); return; }
     if (node.kind === 'book') { await requestDeleteBook(node.bookId, workspace); return; }
-    if (node.children.length > 0) { toast(t('tree.folderNotEmpty', { ns: 'topics' })); return; }
     try {
-      await removeDir(root, node.rel, { recursive: true });
+      const [result] = await deleteEntries(root, displayIndex, [{ kind: 'folder', rel: node.rel }], {}, { books });
+      if (result.status === 'not_empty') { toast(t('tree.folderNotEmpty', { ns: 'topics' })); return; }
+      if (result.status === 'failed') { toast.error(result.reason ?? ''); return; }
       await refreshAll();
     } catch (e) {
       toast.error(String(e instanceof Error ? e.message : e));
@@ -747,9 +744,8 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
 
   const treeNewFolder = async (dir: string): Promise<string | null> => {
     if (!root) return null;
-    const rel = freeSourceRel(dir, t('tree.newFolderName', { ns: 'topics' }), takenRels());
     try {
-      await ensureDir(root, rel, { keep: true });
+      const rel = await makeFolder(root, dir, t('tree.newFolderName', { ns: 'topics' }), { exact: false }, { books });
       await refreshTree?.();
       return rel;
     } catch (e) {
@@ -783,9 +779,12 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       return null;
     }
     try {
-      if (!await flushCard()) throw new Error(t('topic.saveFailed'));
-      await discardWikiWrites(root, outputRel);
-      const next = await renameOutput(root, index, outputRel, plan.title);
+      const { rel: next } = await renameEntry(root, index, { kind: 'page', rel: outputRel }, plan.title, {
+        beforeWrite: async pageRel => {
+          if (!await flushCard()) throw new Error(t('topic.saveFailed'));
+          await discardWikiWrites(root, pageRel);
+        },
+      }, { books });
       workspaceRef.current?.renameRel(outputRel, next);
       await refreshAll();
       dismissCreatedOutputToast(outputRel);

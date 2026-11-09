@@ -16,7 +16,7 @@
  */
 
 import {
-  BOOK_KIND_LABEL, appContextPageKind, bookShortId, clipSelection, feedItemShortId,
+  BOOK_KIND_LABEL, appContextBook, appContextPageKind, clipSelection, feedItemShortId,
   type AppContext, type AppContextView, type McpUiLanguage,
 } from '@reading/core/tools';
 import { currentUiLanguage } from '@/i18n';
@@ -49,7 +49,7 @@ export interface AppContextInput {
   capturedAt: string;
   selection: string | null | undefined;
   page: (rel: string) => { title: string; type: string } | undefined;
-  book: (id: string) => { title: string } | undefined;
+  book: (id: string) => { title: string; relPath?: string | null } | undefined;
   feedItem: (id: string) => { title: string } | undefined;
   /** 正在看的速递日期（概览的速递卡片发布）；不在看速递就是 null */
   digest?: string | null;
@@ -62,7 +62,7 @@ const FEED_ITEMS_HOST_REL = 'items';
 const DIGEST_HOST_REL = 'digest';
 const FEED_TAB_PREFIX = 'feed:';
 /** 订阅条目在 open_tabs 里的类型说法 */
-// i18n-exception: 报给模型的类型说法（同 core 的 BOOK_KIND_LABEL「原文」），不是界面文案
+// i18n-exception: 报给模型的类型说法（同 core 的 BOOK_KIND_LABEL「资料」），不是界面文案
 const FEED_ITEM_KIND_LABEL = '订阅文章';
 
 function bookIdOfTabRel(rel: string): string | null {
@@ -139,7 +139,7 @@ function fillFocused(out: AppContext, rel: string, input: AppContextInput): void
   const bookId = bookIdOfTabRel(rel);
   if (bookId) {
     const book = input.book(bookId);
-    if (book) out.book = { title: book.title, short_id: bookShortId(bookId) };
+    if (book) out.book = appContextBook(bookId, book);
     return;
   }
   const page = input.page(rel);
@@ -235,7 +235,7 @@ export function buildAppContext(input: AppContextInput): AppContext {
       case 'reader': {
         out.view = 'reader';
         const book = input.book(view.bookId);
-        if (book) out.book = { title: book.title, short_id: bookShortId(view.bookId) };
+        if (book) out.book = appContextBook(view.bookId, book);
         const topicRel = topicOf(view.from);
         const topic = topicRel ? input.page(topicRel) : undefined;
         if (topic?.type === 'question') out.topic = topic.title;

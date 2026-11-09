@@ -46,6 +46,7 @@ import { BootSplash } from '@/components/BootSplash';
 import { BranchSwitcher } from '@/components/dev/BranchSwitcher';
 import { initExtensionImportListener } from '@/services/extensionImportService';
 import { initMcpBridgeListener } from '@/services/mcpBridgeService';
+import { startPdfPagesBackfill } from '@/services/pdfPagesBackfill';
 import { publishAppView } from '@/services/appContextService';
 import { isOutputRel } from '@/services/output/outputService';
 import { outputTopicRels } from '@/services/topics/topicStats';
@@ -155,6 +156,9 @@ function App() {
   // 书库：应用级加载一次。侧栏的未归类计数、工作台首页的「最近」都靠这份数据，
   // 不能等用户进资料页才读。失败只落 store 的 error（loadBooks 自己兜住），不打扰用户。
   useEffect(() => { void useBookStore.getState().loadBooks(); }, []);
+
+  // 存量 PDF 补抽逐页文字：wiki 根读完后缓几秒开始，一次一本，关窗时停在两本之间（见 pdfPagesBackfill）
+  useEffect(() => startPdfPagesBackfill(), []);
 
   // 界面语言：启动语言已按本机缓存 / 系统语言同步定好（见 src/i18n），这里再对一次 settings 表里的显式选择。
   // 语言一变，下面整棵界面按 key 重挂（类似刷新）：memo 过的文案、非 hook 的时间格式化都换成新语言。

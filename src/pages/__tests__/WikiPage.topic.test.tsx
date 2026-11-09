@@ -444,7 +444,7 @@ describe('WikiPage · 主题工作区资料', () => {
     expect(state.createTopicOutput).toHaveBeenCalledWith(state.root, '主题', expect.any(Array));
     expect(state.calls).toEqual(['refreshTree', 'refreshIndex', 'openPeek']);
     expect(state.workspace.openPeek).toHaveBeenCalledWith('输出/未命名文档.md', { focusTitle: true });
-    expect(state.toast).toHaveBeenLastCalledWith('已新建总结', expect.anything());
+    expect(state.toast).toHaveBeenLastCalledWith('已新建页面', expect.anything());
 
     await act(async () => { undoOf(state.toast.mock.lastCall)(); });
     const match = state.workspace.closeTabs.mock.lastCall?.[0] as (rel: string) => boolean;
@@ -519,11 +519,11 @@ describe('WikiPage · 文档改名', () => {
     expect(state.renameOutput).not.toHaveBeenCalled();
   });
 
-  it('清空：改成「未命名总结」，被别的文档占了就加序号', async () => {
-    seed(page(OUTPUT, 'output', '稿一'), page('输出/未命名总结.md', 'output', '未命名总结'));
+  it('清空：改成「未命名页面」，被别的文档占了就加序号', async () => {
+    seed(page(OUTPUT, 'output', '稿一'), page('输出/未命名页面.md', 'output', '未命名页面'));
     render(<WikiPageView {...props()} />);
     await act(async () => { await renameFrom()(OUTPUT, '', cardFlush); });
-    expect(state.renameOutput).toHaveBeenCalledWith(state.root, state.index, OUTPUT, '未命名总结 2');
+    expect(state.renameOutput).toHaveBeenCalledWith(state.root, state.index, OUTPUT, '未命名页面 2');
   });
 
   it('与其他类型页面同名（不分大小写）：toast.error 并返回 null，不 flush、不作废保存、不动盘', async () => {
@@ -577,7 +577,7 @@ describe('WikiPage · 存量主题的正文迁移', () => {
       ['discardWikiWrites', 'migrateTopicNote', 'adoptSavedContent', 'resumeWikiWrites', 'refreshTree', 'refreshIndex'],
     ));
     expect(state.doc.adoptSavedContent).toHaveBeenCalledWith(noNoteText());
-    expect(state.toast).toHaveBeenCalledWith('已把研究笔记转成总结「研究笔记」，在工作台里');
+    expect(state.toast).toHaveBeenCalledWith('已把研究笔记转成页面「研究笔记」，在工作台里');
   });
 
   it('正文本来就是空的：只打标记，不报转成了文档', async () => {

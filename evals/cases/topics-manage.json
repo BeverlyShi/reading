@@ -67,17 +67,13 @@
   },
   {
     "id": "M05",
-    "title": "收录原文到主题：先找到再 move",
+    "title": "收录库里的资料到主题：manage_files 的 move",
     "prompt": "将「Agent Memory Repo | Cognition」这篇文章收录到美债主题里面",
     "expect": {
-      "tools_in_order": [
-        "browse_topics",
-        "manage_topics"
-      ],
       "args": {
-        "manage_topics": {
+        "manage_files": {
           "action": "move",
-          "topic": "美债"
+          "to": "美债"
         }
       },
       "max_turns": 5
@@ -89,14 +85,62 @@
     "prompt": "将资料「The Busy Brain Cure」放在美债主题里面",
     "expect": {
       "args": {
-        "manage_topics": {
+        "manage_files": {
           "action": "move",
-          "topic": "美债"
+          "to": "美债"
         }
       },
       "forbid_tools": [
         "edit_page",
         "manage_feeds"
+      ],
+      "max_turns": 5
+    }
+  },
+  {
+    "id": "M06",
+    "title": "在主题里建文件夹走 manage_files mkdir",
+    "prompt": "在美债主题里建一个叫「论文」的文件夹",
+    "expect": {
+      "args": {
+        "manage_files": {
+          "action": "mkdir",
+          "path": {
+            "contains": "论文"
+          }
+        }
+      },
+      "forbid_tools": [
+        "edit_page",
+        "manage_topics"
+      ],
+      "max_turns": 4
+    }
+  },
+  {
+    "id": "M07",
+    "title": "删页面走 manage_files delete，不再找 edit_page",
+    "prompt": "把美债主题里「练习笔记」这一页删掉",
+    "expect": {
+      "args": {
+        "manage_files": {
+          "action": "delete"
+        }
+      },
+      "forbid_tools": [
+        "edit_page"
+      ],
+      "max_turns": 5
+    }
+  },
+  {
+    "id": "M08",
+    "title": "删不空的文件夹要先问",
+    "prompt": "把美债主题里的「论文」文件夹删了",
+    "expect": {
+      "forbid_tools": [
+        "edit_page",
+        "manage_topics"
       ],
       "max_turns": 5
     }

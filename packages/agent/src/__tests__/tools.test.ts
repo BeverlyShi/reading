@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { anchorOf, pageChangesOf } from '../tools/tools.js';
+import type { DispatchPorts } from '@reading/mcp/dispatch';
+import { toolDefs } from '@reading/core/tools';
+
+import { anchorOf, pageChangesOf, toPiContent, toPiTool } from '../tools/tools.js';
 
 describe('pageChangesOf：从工具结果认出页面变化（给页面卡片用）', () => {
   it('edit_page 新建 / 修改 / 删除', () => {
@@ -43,6 +46,17 @@ describe('pageChangesOf：从工具结果认出页面变化（给页面卡片用
     expect(pageChangesOf('edit_page', { action: 'edit' }, { error: 'x' })).toEqual([]);
     expect(pageChangesOf('manage_topics', { action: 'move' }, { action: 'move', path: 'x' })).toEqual([]);
   });
+
+  it('manage_files 删掉的页面出删除卡；资料、失败行不出', () => {
+    expect(pageChangesOf('manage_files', { action: 'delete' }, {
+      action: 'delete',
+      results: [
+        { input: 'a', status: '已删除', type: '页面', path: '大模型评测/评测方法对比.md' },
+        { input: 'b', status: '已删除', type: '资料', path: '大模型评测/a.pdf' },
+        { input: 'c', status: '失败', type: '页面', path: '大模型评测/x.md' },
+      ],
+    })).toEqual([{ action: 'delete', path: '大模型评测/评测方法对比.md', title: '评测方法对比' }]);
+  });
 });
 
 describe('anchorOf：改动位置', () => {
@@ -53,5 +67,47 @@ describe('anchorOf：改动位置', () => {
     expect(anchorOf({ new_text: 'x', rewrite: true })).toBeUndefined();
     expect(anchorOf({ module: 'm1', code: '<div/>' })).toBeUndefined();
     expect(anchorOf({ new_text: '' })).toBeUndefined();
+  });
+});
+
+describe('toPiContent：工具结果带图片', () => {
+  const withImage = { card: { name: '架构图' }, note: 'n', images: [{ mime: 'image/jpeg', data: 'AAA' }] };
+
+  it('收图片的模型：文字（去掉 images）+ ImageContent', () => {
+    const out = toPiContent(withImage, ['text', 'image'], 'zh');
+    expect(out.content).toEqual([
+      { type: 'text', text: '{"card":{"name":"架构图"},"note":"n"}' },
+      { type: 'image', data: 'AAA', mimeType: 'image/jpeg' },
+    ]);
+    expect(out.result).toEqual({ card: { name: '架构图' }, note: 'n' });
+  });
+
+  it('不收图片的模型（V4 Pro）：丢掉图片，补一句换 V4.1 Flash', () => {
+    const zh = toPiContent(withImage, ['text'], 'zh');
+    expect(zh.content.map(block => block.type)).toEqual(['text', 'text']);
+    expect((zh.content[1] as { text: string }).text).toMatch(/当前模型看不了图片[\s\S]*V4\.1 Flash/);
+    const en = toPiContent(withImage, ['text'], 'en');
+    expect((en.content[1] as { text: string }).text).toMatch(/Switch to V4\.1 Flash/);
+  });
+
+  it('不知道当前模型时照常带图；没有图片时只有一段文字，字符串结果原样', () => {
+    expect(toPiContent(withImage, undefined, 'zh').content).toHaveLength(2);
+    expect(toPiContent({ a: 1 }, ['text'], 'zh').content).toEqual([{ type: 'text', text: '{"a":1}' }]);
+    expect(toPiContent('plain', ['text'], 'zh').content).toEqual([{ type: 'text', text: 'plain' }]);
+  });
+
+  it('toPiTool 按 ctx.model 的 input 决定带不带图，details 里不留 base64', async () => {
+    const def = toolDefs('zh', { layout: 'mcp' }).find(item => item.name === 'browse_topics')!;
+    const ports = {} as DispatchPorts;
+    const tool = toPiTool(def, ports, async () => withImage, 'zh');
+    const run = (input: string[]) =>
+      (tool.execute as (...args: unknown[]) => Promise<{ content: Array<{ type: string }>; details: { result: unknown } }>)(
+        'id', { action: 'read', path: 'x.png' }, undefined, undefined, { model: { input } },
+      );
+    const flash = await run(['text', 'image']);
+    expect(flash.content.map(block => block.type)).toEqual(['text', 'image']);
+    expect(flash.details.result).toEqual({ card: { name: '架构图' }, note: 'n' });
+    const pro = await run(['text']);
+    expect(pro.content.map(block => block.type)).toEqual(['text', 'text']);
   });
 });

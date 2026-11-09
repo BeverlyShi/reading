@@ -27,6 +27,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 
 import { openAppDb } from '@reading/core/db/node';
 import { createNodeToolDeps } from '@reading/core/node';
+import { mcpToolContent } from '@reading/core/tools';
 
 import { AppBridgeError, callApp, isAppRunning } from './appBridge.js';
 import { execute } from './dispatch.js';
@@ -49,7 +50,8 @@ server.setRequestHandler(CallToolRequestSchema, async request => {
   const { name, arguments: args } = request.params;
   try {
     const result = await execute(name, (args ?? {}) as Record<string, unknown>, { deps, isAppRunning, callApp });
-    return { content: [{ type: 'text', text: JSON.stringify(result) }] };
+    // 结果带 images（browse_topics read 看图、PDF 无字页）时拆成 image 内容块，其余照旧一段 JSON 文字
+    return { content: mcpToolContent(result) };
   } catch (e) {
     const message = e instanceof AppBridgeError || e instanceof Error
       ? e.message
