@@ -442,7 +442,7 @@ describe('KnowledgeMap', () => {
     const svg = screen.getByTestId('knowledge-map-svg');
     const others = [layout.positions['book:gone']];
     const before = topicRegionRect(others, layout.positions[topic]);
-    fireEvent.pointerDown(screen.getByRole('button', { name: '总结：文章' }), { button: 0, clientX: 100, clientY: 100 });
+    fireEvent.pointerDown(screen.getByRole('button', { name: '页面：文章' }), { button: 0, clientX: 100, clientY: 100 });
     fireEvent.pointerMove(svg, { clientX: 3000, clientY: 2000 });
     fireEvent.pointerUp(svg, { clientX: 3000, clientY: 2000 });
     const [id, x, y] = layout.move.mock.lastCall!;
