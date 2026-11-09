@@ -18,6 +18,8 @@ import {
   wikiDeleteFile,
   wikiEnsureDir,
   wikiEnsureGitignore,
+  wikiDeleteSourceFile,
+  wikiListDir,
   wikiListTree,
   wikiMove,
   wikiReadFile,
@@ -468,5 +470,68 @@ describe('wiki_copy_in', () => {
     roots.push(outside);
     fs.writeFileSync(path.join(outside, 'x.pdf'), 'x');
     await expect(wikiCopyIn(root, path.join(outside, 'x.pdf'), '../x.pdf')).rejects.toThrow();
+  });
+});
+
+describe('wikiDeleteSourceFile', () => {
+  it('能删 PDF 这类非 .md 文件，路径越界照样拦', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wiki-del-'));
+    fs.writeFileSync(path.join(dir, 'a.pdf'), 'x');
+    await wikiDeleteSourceFile(dir, 'a.pdf');
+    expect(fs.existsSync(path.join(dir, 'a.pdf'))).toBe(false);
+    await expect(wikiDeleteSourceFile(dir, '../b.pdf')).rejects.toThrow();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe('wikiListDir', () => {
+  function dirRoot(): string {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wiki-listdir-test-'));
+    roots.push(root);
+    fs.mkdirSync(path.join(root, '大模型评测', '论文'), { recursive: true });
+    fs.mkdirSync(path.join(root, '大模型评测', '.git'));
+    fs.writeFileSync(path.join(root, '大模型评测', '主题.tiptap.json'), TOPIC_DOCUMENT);
+    fs.writeFileSync(path.join(root, '大模型评测', '主题.md'), '迁移备份');
+    fs.writeFileSync(path.join(root, '大模型评测', '笔记.md'), '# 笔记');
+    fs.writeFileSync(path.join(root, '大模型评测', '报告.docx'), 'x'.repeat(2048));
+    fs.writeFileSync(path.join(root, '大模型评测', '~$报告.docx'), 'lock');
+    fs.writeFileSync(path.join(root, '大模型评测', '.DS_Store'), '');
+    fs.writeFileSync(path.join(root, '大模型评测', '论文', 'Attention.pdf'), 'pdf');
+    fs.writeFileSync(path.join(root, '大模型评测', '论文', '.hidden'), '');
+    return root;
+  }
+
+  it('列出目录下所有文件与文件夹（不只 .md），带大小与修改时间；隐藏项、.git、.DS_Store、~$ 锁文件跳过', async () => {
+    const root = dirRoot();
+    const entries = await wikiListDir(root, '大模型评测');
+    const byRel = new Map(entries.map(entry => [entry.rel, entry]));
+    expect([...byRel.keys()].sort()).toEqual(['大模型评测/主题.md', '大模型评测/报告.docx', '大模型评测/笔记.md', '大模型评测/论文'].sort());
+    expect(byRel.get('大模型评测/报告.docx')).toMatchObject({ isDir: false, size: 2048 });
+    expect(byRel.get('大模型评测/报告.docx')?.mtimeMs).toBeGreaterThan(0);
+    // 文件夹的 size 是里面有几项（隐藏项不算）
+    expect(byRel.get('大模型评测/论文')).toMatchObject({ isDir: true, size: 1 });
+  });
+
+  it('主题的原生文件报成 主题.md，旁边的迁移备份遮掉', async () => {
+    const root = dirRoot();
+    const topic = (await wikiListDir(root, '大模型评测')).filter(entry => entry.rel.startsWith('大模型评测/主题'));
+    expect(topic).toEqual([expect.objectContaining({ rel: '大模型评测/主题.md', size: Buffer.byteLength(TOPIC_DOCUMENT) })]);
+  });
+
+  it('recursive 时子文件夹里的也平铺列出；空串 = wiki 根', async () => {
+    const root = dirRoot();
+    const deep = (await wikiListDir(root, '大模型评测', { recursive: true })).map(entry => entry.rel);
+    expect(deep).toContain('大模型评测/论文/Attention.pdf');
+    expect(deep).not.toContain('大模型评测/论文/.hidden');
+    const top = (await wikiListDir(root, '')).map(entry => entry.rel);
+    expect(top).toEqual(['大模型评测']);
+  });
+
+  it('目录不存在、是文件、越出 wiki 根都抛错', async () => {
+    const root = dirRoot();
+    await expect(wikiListDir(root, '没有这个')).rejects.toThrow();
+    await expect(wikiListDir(root, '大模型评测/笔记.md')).rejects.toThrow(/不是文件夹|Not a folder/);
+    await expect(wikiListDir(root, '../')).rejects.toThrow();
+    await expect(wikiListDir(root, '大模型评测/../../etc')).rejects.toThrow();
   });
 });

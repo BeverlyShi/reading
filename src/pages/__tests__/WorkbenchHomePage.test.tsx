@@ -117,7 +117,7 @@ describe('待办栏', () => {
 describe('最近', () => {
   it('没有记录时显示空态', () => {
     renderPage();
-    expect(recent().getByText('打开过的主题、总结和资料会按顺序出现在这里，点一下回到原处。')).toBeInTheDocument();
+    expect(recent().getByText('打开过的主题、页面和资料会按顺序出现在这里，点一下回到原处。')).toBeInTheDocument();
   });
 
   it('按记录顺序列出，标题与副标题现取，已删除的跳过', () => {
@@ -137,11 +137,11 @@ describe('最近', () => {
     const rows = recent().getAllByRole('button').map(el => el.textContent);
     expect(rows).toEqual([
       '研究一主题 · 研究中',
-      '稿一总结 · 研究一',
+      '稿一页面 · 研究一',
       '没归类的 PDF资料 · PDF · 未归类',
       '归了主题的文章资料 · 网页文章',
       '上下文工程概念',
-      '散稿总结',
+      '散稿页面',
       '某篇摘录摘录',
       '待研究主题 · 待研究',
     ]);

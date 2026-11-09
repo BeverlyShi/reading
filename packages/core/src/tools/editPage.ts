@@ -1,14 +1,15 @@
 /**
  * tools/editPage.ts — edit_page 的工具语义层：页面的**正文与页头**。
  *
- * 三个动作显式传 action（工具面 V3 批 4）：create（建页）、edit（改已有页面）、delete（删这一张）。
+ * 两个动作显式传 action（工具面 V3 批 4；助手工具改版批 3 起删页挪到 manage_files 的 delete）：create（建页，folder 落进主题里的文件夹）、
+ * edit（改已有页面）。
  * edit 用参数分四种用法，每次只用一种：精确替换（old_text + new_text，默认）、页尾追加（position="end"）、
  * 整页重写（rewrite=true）、改已有模块（module）。目标页面的参数叫 title（同 browse_topics），模块标题叫 module_title。
  * 改名前的老动作（append / replace / edit_module）与老参数（page）照收、在回执里说一句；set_meta 已下架
- * （页头只剩所属主题，换主题走 manage_topics 的 move，页面关系写正文链接）。
- * 主题这个容器归 manage_topics，读页面归 browse_topics。
+ * （页头只剩所属主题，换主题走 manage_files 的 move，页面关系写正文链接）。
+ * 主题这个容器归 manage_topics，主题里的文件与文件夹（含替身、删页面）归 manage_files，读页面归 browse_topics。
  *
- * 能写三种：总结 / 概念页 / 实体页（内容总结退役后「总结页」并入总结，遗留的 sources/ 页照样能改）。**摘录只读**（阅读器生成、每段带块 id 与位置角标，
+ * 能写的对外只有一种：页面（core 里的 output；老的概念页 / 实体页、遗留的 sources/ 页照样能改，对外也都叫页面）。**摘录只读**（阅读器生成、每段带块 id 与位置角标，
  * 改坏了跨页引用就断），**主题文件没有正文**（状态与改名走 manage_topics）。
  * 第五种是**速递**（工具面 V3 起由原 write_feed_digest 并入）：只支持 create，整篇交给 writeFeedDigest
  * 校验落盘（digests/ 是不进索引的独立分区）；对速递调别的动作一律拒绝。速递这一档两个宿主都能跑
@@ -49,31 +50,35 @@ import { checkModuleSource, formatModuleIssues } from './moduleCheck.js';
 import { checkModuleStyle, type ModuleStyleKind } from './moduleStyle.js';
 import { collapseModules, expandModules, moduleId, moduleListText, placeholderIds, type FoldedModule } from './moduleFold.js';
 import { pickNamed, stripCode, unmatchedText, wikiLinks, wikiPageFacts, type PickSpec } from './pickNamed.js';
+import { TOPIC_FILE, parentDir } from './resolveEntry.js';
 import { writeFeedDigest } from './writeFeedDigest.js';
 import {
   McpToolError,
   type McpBook,
   type McpToolDeps,
   type McpUiLanguage,
+  type McpWikiEntry,
   type McpWikiPage,
   type McpWikiPageType,
 } from './types.js';
 
 export { wikiLinks };
 
-/** 三个 action 与各自要传什么（缺了 / 写错时整张列给模型） */
+/** 两个 action 与各自要传什么（缺了 / 写错时整张列给模型） */
 const ACTIONS: readonly ReadAction[] = [
-  { action: 'create', usage: { zh: '新建页面，必传 kind 和 body', en: 'create a page; kind and body required' } },
+  {
+    action: 'create',
+    usage: {
+      zh: '新建页面，必传 title、topic 和 body，可选 folder（写速递传 kind="速递"）',
+      en: 'create a page; title, topic and body required, folder optional (kind="速递" for a briefing)',
+    },
+  },
   {
     action: 'edit',
     usage: {
       zh: '改已有页面，必传 title；old_text + new_text / position="end" / rewrite=true / module 四选一',
       en: 'change a page; title required; one of old_text + new_text / position="end" / rewrite=true / module',
     },
-  },
-  {
-    action: 'delete',
-    usage: { zh: '删页，必传 title（或 titles 一次删几篇）', en: 'delete pages; title required (or titles for several at once)' },
   },
 ];
 
@@ -88,61 +93,63 @@ const LEGACY_ACTIONS: Record<string, 'append' | 'replace' | 'edit_module'> = {
 type WritableType = 'output' | 'source' | 'concept' | 'entity';
 
 /**
- * kind 入参 → 页面类型：对外说法与磁盘上的类型 id 都收（模型两种都可能抄）；
- * 英文说法也收（英文界面下回执里的 kind 是英文，模型会照抄回来），英文键一律小写。
+ * kind 入参 → 页面类型：对外只有「页面」，旧值（总结 / 概念 / 实体及更早的叫法）、磁盘类型 id、
+ * 英文说法都静默当页面（英文界面下回执里的 kind 是英文，模型会照抄回来），英文键一律小写。
+ * 唯一的例外是老调法「总结页」：create 时要带 book，落成挂着这份资料的页面（见 create）。
  */
 const KIND_TYPES: Record<string, WritableType> = {
+  '页面': 'output',
   '总结': 'output',
+  '概念': 'output',
+  '实体': 'output',
   // 改名前的老说法照认
   '主题总结': 'output',
   '主题页': 'output',
   '文档': 'output',
-  // 内容总结（sources/）已退役：create 时并入总结（见 create），改已有页时与总结同一类
+  '概念页': 'output',
+  '实体页': 'output',
+  // 内容总结（sources/）已退役：create 时并入页面（见 create）
   '总结页': 'source',
-  '概念': 'concept',
-  '实体': 'entity',
-  // 改名前的叫法照认
-  '概念页': 'concept',
-  '实体页': 'entity',
   output: 'output',
   source: 'source',
-  concept: 'concept',
-  entity: 'entity',
+  concept: 'output',
+  entity: 'output',
+  page: 'output',
   summary: 'output',
   'topic summary': 'output',
   doc: 'output',
   'summary page': 'source',
   'source summary page': 'source',
-  'concept page': 'concept',
-  'entity page': 'entity',
+  'concept page': 'output',
+  'entity page': 'output',
 };
 
-/** 总结的两种磁盘类型：output 与遗留的 source，对外都叫「总结」 */
-const isSummaryType = (type: McpWikiPageType) => type === 'output' || type === 'source';
+/** 页面的四种磁盘类型（output / 遗留的 source / 老的 concept、entity），对外都叫「页面」 */
+const isWritableType = (type: McpWikiPageType): type is WritableType =>
+  type === 'output' || type === 'source' || type === 'concept' || type === 'entity';
 
 /** 页面类型 → 对外说法（同 browse_topics 那张表，全工具按它说话） */
 const PAGE_LABEL: Record<McpUiLanguage, Record<McpWikiPageType, string>> = {
   zh: {
     question: '主题',
-    source: '总结',
+    source: '页面',
     excerpt: '摘录',
-    concept: '概念',
-    entity: '实体',
-    output: '总结',
+    concept: '页面',
+    entity: '页面',
+    output: '页面',
   },
   en: {
     question: 'Topic',
-    source: 'Summary',
+    source: 'Page',
     excerpt: 'Excerpt',
-    concept: 'Concept',
-    entity: 'Entity',
-    output: 'Summary',
+    concept: 'Page',
+    entity: 'Page',
+    output: 'Page',
   },
 };
 
-/** 能建的三种，报错里列出来给模型挑 */
-const writableLabels = (lang: McpUiLanguage) =>
-  (['output', 'concept', 'entity'] as const).map(type => PAGE_LABEL[lang][type]);
+/** 能建的那一种，报错里列出来给模型挑 */
+const writableLabels = (lang: McpUiLanguage) => [PAGE_LABEL[lang].output];
 
 /** 标题就是文件名，非法字符照 app 的 createKnowledge / createTopic 拒 */
 const ILLEGAL_TITLE_CHARS = /[/\\:*?"<>|]/;
@@ -253,9 +260,9 @@ function checkNoFrontmatter(body: string, lang: McpUiLanguage): void {
   if (!hasFrontmatterBlock(body)) return;
   throw new McpToolError(pick(lang, {
     zh: '正文里不能写 `---` 页头块：页头只记所属主题，由工具生成。'
-      + '把那几行删掉，正文从第一段开始写；换主题用 manage_topics 的 move。',
+      + '把那几行删掉，正文从第一段开始写；换主题用 manage_files 的 move。',
     en: 'The body cannot contain a `---` frontmatter block: the frontmatter only records the Topic and is generated by the tool. '
-      + 'Delete those lines and start the body at the first paragraph; to change the Topic use manage_topics move.',
+      + 'Delete those lines and start the body at the first paragraph; to change the Topic use manage_files move.',
   }));
 }
 
@@ -487,23 +494,6 @@ function checkModulesKept(before: string, after: string, removed: number, lang: 
   }));
 }
 
-/**
- * 名字相近的同类页（同 app 里 similarKnowledge 的口径：互相包含、不分大小写、去掉完全同名）。
- * 不用 matchByName：它唯一命中时不给候选，而「工具描述」与「工具描述即提示词」正是那种情况。
- */
-function similarTitles(title: string, type: WritableType, pages: readonly McpWikiPage[]): string[] {
-  const low = title.trim().toLowerCase();
-  if (!low) return [];
-  return pages
-    .filter(page => page.type === type)
-    .map(page => page.title)
-    .filter(name => {
-      const other = name.toLowerCase();
-      return other !== low && (other.includes(low) || low.includes(other));
-    })
-    .slice(0, 4);
-}
-
 /** 新标题的硬校验：非法字符、保留名、长度、全库唯一（跨类型也查） */
 function checkNewTitle(title: string, world: PageWorld, lang: McpUiLanguage): void {
   if (!title || ILLEGAL_TITLE_CHARS.test(title) || title.startsWith('.')) {
@@ -529,7 +519,7 @@ function checkNewTitle(title: string, world: PageWorld, lang: McpUiLanguage): vo
     throw new McpToolError(pick(lang, {
       zh: `已经有一张叫「${taken.title}」的${PAGE_LABEL.zh[taken.type]}了，页面标题全库唯一。`
         + '换个名字，或者用 action="edit" 往已有的那一页里补充。',
-      en: `There is already a ${PAGE_LABEL.en[taken.type]} page named "${taken.title}"; page titles are unique across the wiki. `
+      en: `"${taken.title}" already exists (${PAGE_LABEL.en[taken.type]}); page titles are unique across the wiki. `
         + 'Use another name, or add to the existing page with action="edit".',
     }));
   }
@@ -537,12 +527,16 @@ function checkNewTitle(title: string, world: PageWorld, lang: McpUiLanguage): vo
 
 // ── warnings（不阻断的自查）─────────────────────────────────────────────────
 
+/** 「提到了却没加链接」只查这么长以上的标题：两三个字的名字到处都是，提示会变成噪音 */
+const MENTION_TITLE_MIN = 4;
+/** 自动起的名字（「未命名页面」「未命名页面 2」……）不算提到 */
+const AUTO_TITLE = /^(未命名页面|未命名总结|未命名文档|untitled page|untitled summary)/i;
+
 /**
- * 写完回给模型的自查提示：提到了已有的概念 / 实体页却没加 `[[ ]]`、
- * 总结没链到任何概念 / 实体页。都不阻断，照着补一次 edit 就行。
+ * 写完回给模型的自查提示：正文提到了已有页面（任何主题里的 output / concept / entity）的标题却没加 `[[ ]]`。
+ * 不阻断，照着补一次 edit 就行。
  */
 function bodyWarnings(
-  type: WritableType,
   body: string,
   world: PageWorld,
   selfTitle: string,
@@ -551,12 +545,13 @@ function bodyWarnings(
   const warnings: string[] = [];
   const text = stripCode(body);
   const linked = new Set(wikiLinks(body).map(name => name.toLowerCase()));
-  const knowledge = world.pages.filter(page =>
-    (page.type === 'concept' || page.type === 'entity')
+  const candidates = world.pages.filter(page =>
+    (page.type === 'output' || page.type === 'concept' || page.type === 'entity')
     && page.title.toLowerCase() !== selfTitle.toLowerCase()
-    && [...page.title].length >= 2);
+    && [...page.title.trim()].length >= MENTION_TITLE_MIN
+    && !AUTO_TITLE.test(page.title.trim()));
 
-  const missed = knowledge
+  const missed = candidates
     .filter(page => text.includes(page.title) && !linked.has(page.title.toLowerCase()))
     .slice(0, WARNING_MAX);
   if (missed.length > 0) {
@@ -565,15 +560,6 @@ function bodyWarnings(
         + '想把它们连起来就再调一次 edit，把那几处写成 [[标题]]。',
       en: `The body mentions existing pages without linking them: ${missed.map(page => page.title).join(', ')}. `
         + 'To connect them, call edit again and write those mentions as [[Title]].',
-    }));
-  }
-
-  if (type === 'source' && !knowledge.some(page => linked.has(page.title.toLowerCase()))) {
-    warnings.push(pick(lang, {
-      zh: '这篇总结没有链到任何概念页 / 实体页。这份原文里值得单独成页的概念、人物、产品，'
-        + '可以建成概念页 / 实体页再从这里 [[链接]] 过去。',
-      en: 'This summary does not link to any concept or entity page. Concepts, people or products in this source '
-        + 'that deserve their own page can be created as concept / entity pages and [[linked]] from here.',
     }));
   }
   return warnings;
@@ -602,9 +588,9 @@ function writableKind(raw: string, lang: McpUiLanguage): WritableType {
   if (/主题|question|topic/i.test(text)) {
     throw new McpToolError(pick(lang, {
       zh: '主题没有正文（它只是个容器），建主题用 manage_topics 的 create。'
-        + '要在某个主题下写一篇页面，kind 传「总结」并带上 topic 与 title。',
+        + '要在某个主题下写一篇页面，传 topic 与 title，kind 不用传。',
       en: 'A topic has no body (it is only a container); create topics with manage_topics create. '
-        + 'To write a page under a topic, pass kind="总结" together with topic and title.',
+        + 'To write a page under a topic, pass topic and title; kind is not needed.',
     }));
   }
   throw new McpToolError(pick(lang, {
@@ -660,7 +646,7 @@ function pageSpec(
 
 /**
  * 非 create 动作里的 kind：在同名页面里限定目标类型（create 时它是新页类型，见 writableKind）。
- * 只认能写的四种——摘录与主题本来就改不了，限定到它们没有意义。
+ * 只认「页面」（旧值同样当页面）——摘录与主题本来就改不了，限定到它们没有意义。
  */
 function targetKind(raw: string, lang: McpUiLanguage): PickSpec<McpWikiPage>['kind'] {
   const text = raw.trim();
@@ -674,7 +660,7 @@ function targetKind(raw: string, lang: McpUiLanguage): PickSpec<McpWikiPage>['ki
   }
   return {
     value: PAGE_LABEL[lang][type],
-    matches: page => page.type === type || (isSummaryType(type) && isSummaryType(page.type)),
+    matches: page => isWritableType(page.type),
   };
 }
 
@@ -692,9 +678,9 @@ async function resolvePage(
   if (page.type === 'question') {
     throw new McpToolError(pick(lang, {
       zh: `「${page.title}」是一个主题，主题文件没有正文（它只是个容器）：状态和改名走 manage_topics。`
-        + `要在这个主题下写一篇，用 action="create"、kind="总结"、topic="${page.title}"。`,
+        + `要在这个主题下写一篇，用 action="create"、topic="${page.title}"。`,
       en: `"${page.title}" is a topic; topic files have no body (a topic is only a container): status and renaming go through manage_topics. `
-        + `To write a page under this topic, use action="create", kind="总结", topic="${page.title}".`,
+        + `To write a page under this topic, use action="create", topic="${page.title}".`,
     }));
   }
   if (page.type === 'excerpt') {
@@ -730,11 +716,11 @@ function resolveBook(ref: string, books: readonly McpBook[], lang: McpUiLanguage
   throw new McpToolError(unmatchedText(lang, pick(lang, { zh: '资料', en: 'source' }), ref, match, book => book.title));
 }
 
-/** 正文里引原文的两种写法：书链接 `[[book:<id>…]]` 与引用块出处 `src=book:<id>`；id 截到 `?` `|` `#` `]` `}` 或空白为止 */
+/** 正文里引资料的两种写法：书链接 `[[book:<id>…]]` 与引用块出处 `src=book:<id>`；id 截到 `?` `|` `#` `]` `}` 或空白为止 */
 const BOOK_REF = /(\[\[\s*book:|\bsrc=book:)([^\s?|#\]}]+)/gi;
 
 /**
- * 正文里的原文引用 → 完整书籍 ID。模型手上只有短 ID（`b_xxxxxx`，browse_topics 给的），app 只认完整 ID：
+ * 正文里的资料引用 → 完整书籍 ID。模型手上只有短 ID（`b_xxxxxx`，browse_topics 给的），app 只认完整 ID：
  * 写盘前把短 ID 展开（规则同 book 入参，多份命中 / 没命中照样报错、什么都不落盘）；已是完整 ID 的原样留着；
  * 既不是短 ID 也不是哪份资料的完整 ID 的直接拒——落下去就是一条连不上书的死链接；
  * 只有页面现有正文里本来就有的（书后来删了，模型原样抄回）放过，不因改别处被拦。
@@ -746,7 +732,7 @@ function expandBookRefs(text: string, books: readonly McpBook[], lang: McpUiLang
     if (ids.has(ref)) return whole;
     if (/^b_/i.test(ref)) return prefix + resolveBook(ref, books, lang).id;
     throw new McpToolError(pick(lang, {
-      zh: `正文里引的原文「book:${ref}」不是任何一份资料的 ID。写成 browse_topics 给的短 ID，例如 \`[[book:b_xxxxxx]]\`。`,
+      zh: `正文里引的资料「book:${ref}」不是任何一份资料的 ID。写成 browse_topics 给的短 ID，例如 \`[[book:b_xxxxxx]]\`。`,
       en: `The body cites "book:${ref}", which is not the ID of any source. Use the short ID browse_topics gives, e.g. \`[[book:b_xxxxxx]]\`.`,
     }));
   });
@@ -775,7 +761,7 @@ async function receipt(
   const read = requireApp(deps.readWikiPage, action, lang);
   const raw = await read(page.rel).catch(() => '');
   const { head, body } = splitPage(raw);
-  const warnings = [...(extra.warnings ?? []), ...bodyWarnings(page.type, collapseModules(body).text, world, page.title, lang)];
+  const warnings = [...(extra.warnings ?? []), ...bodyWarnings(collapseModules(body).text, world, page.title, lang)];
   return {
     action,
     page: page.title,
@@ -789,7 +775,7 @@ async function receipt(
 }
 
 /**
- * 总结正文开头补一行原文链接 `[[book:<id>]]`：正文里已经链到的不重复补（同 app 迁移 migrateSourcePages 的口径）。
+ * 页面正文开头补一行资料链接 `[[book:<id>]]`：正文里已经链到的不重复补（同 app 迁移 migrateSourcePages 的口径）。
  */
 function withBookLinks(body: string, bookIds: readonly string[]): string {
   const present = new Set(bookLinkIds(body));
@@ -801,10 +787,44 @@ function withBookLinks(body: string, bookIds: readonly string[]): string {
 
 // ── create ──────────────────────────────────────────────────────────────────
 
+/**
+ * folder 入参（主题里的文件夹，相对主题）→ 相对 wiki 根的路径；不传 = 主题根。
+ * 模型把主题名也写进来了照收；文件夹不存在就拒绝，让先用 manage_files 的 mkdir 建好（本工具不建文件夹）。
+ */
+async function folderArg(args: Record<string, unknown>, topic: McpWikiPage, deps: McpToolDeps, lang: McpUiLanguage): Promise<string | null> {
+  const raw = asString(args.folder).trim();
+  if (!raw) return null;
+  const segs = raw.replace(/\\/g, '/').split('/').filter(seg => seg && seg !== '.');
+  const own = topic.rel.split('/');
+  if (own.length !== 2 || own[1] !== TOPIC_FILE) {
+    throw new McpToolError(pick(lang, {
+      zh: `主题「${topic.title}」还是老布局，里面没有文件夹，不传 folder 就好。`,
+      en: `The Topic "${topic.title}" uses the old layout and has no folders; leave folder out.`,
+    }));
+  }
+  const topicDir = own[0];
+  const inner = segs[0]?.toLowerCase() === topicDir.toLowerCase() ? segs.slice(1) : segs;
+  if (inner.length === 0) return null;
+  const rel = `${topicDir}/${inner.join('/')}`;
+  const list = requireApp(deps.listWikiEntries, 'create', lang);
+  const listed = await list(parentDir(rel), false).catch(() => [] as McpWikiEntry[]);
+  const hit = listed.find(entry => entry.isDir && entry.rel === rel)
+    ?? listed.find(entry => entry.isDir && entry.rel.toLowerCase() === rel.toLowerCase());
+  if (!hit) {
+    throw new McpToolError(pick(lang, {
+      zh: `主题「${topic.title}」里没有文件夹「${inner.join('/')}」。先用 manage_files 的 mkdir（path="${rel}"）建好，再建页面。本次没有动任何东西。`,
+      en: `The Topic "${topic.title}" has no folder "${inner.join('/')}". Create it first with manage_files mkdir (path="${rel}"), then create the page. Nothing was changed.`,
+    }));
+  }
+  return hit.rel;
+}
+
 async function create(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
   const add = requireApp(deps.createWikiPage, 'create', lang);
   const world = await loadWorld(deps, 'create', lang);
-  const type = writableKind(requiredArg(args, 'kind', 'kind', lang), lang);
+  // kind 可选，不传 = 页面；页面一律建在主题里（core 的 output）
+  const kindText = asString(args.kind).trim();
+  const type = kindText ? writableKind(kindText, lang) : 'output';
   const original = expandBookRefs(requiredArg(args, 'body', 'body', lang), world.books, lang);
   checkNoFrontmatter(original, lang);
   rejectPlaceholders(original, 'create', lang);
@@ -816,71 +836,43 @@ async function create(args: Record<string, unknown>, deps: McpToolDeps, lang: Mc
   let expectedTitle: string;
   let body: string;
 
-  // 总结挂在主题下，和原文的关系靠正文开头的 [[book:…]] 链接（同 app 迁移的口径）
+  // 页面挂在主题下，和资料的关系靠正文开头的 [[book:…]] 链接（同 app 迁移的口径）
   let bookLinks: string[] = [];
   let mergedNote = '';
-  if (type === 'output' || type === 'source') {
-    let title: string;
-    let topicName: string;
-    if (type === 'source') {
-      // 内容总结已退役：老调法「总结页 + book」落成一篇总结——主题取这份原文所在的主题，标题默认用原文标题
-      const book = resolveBook(requiredArg(args, 'book', 'book', lang), world.books, lang);
-      const owner = asString(args.topic).trim()
-        || world.pages.find(page => page.type === 'question' && (page.materialBookIds ?? []).includes(book.id))?.title;
-      if (!owner) {
-        throw new McpToolError(pick(lang, {
-          zh: `「${book.title}」还没归类，总结要挂在某个主题下：传 topic，或先用 manage_topics 的 move 把这份原文收进主题。`
-            + '（总结页已并入总结。）',
-          en: `"${book.title}" is not in any topic yet, and a summary must sit under a topic: pass topic, `
-            + 'or first move this source into a topic with manage_topics move. (Summary pages have been merged into summaries.)',
-        }));
-      }
-      title = asString(args.title).trim() || book.title;
-      topicName = owner;
-      bookLinks = [book.id];
-      mergedNote = pick(lang, {
-        zh: '总结页已并入总结：这次按总结建在原文所在的主题下，正文开头链着这份原文。',
-        en: 'Summary pages have been merged into summaries: this was created as a summary under the source\'s topic, linking the source at the top of the body. ',
-      });
-    } else {
-      title = requiredArg(args, 'title', 'title', lang);
-      topicName = requiredArg(args, 'topic', 'topic', lang);
-      bookLinks = asStringArray(args.books ?? args.book).map(ref => resolveBook(ref, world.books, lang).id);
-    }
-    const topic = await resolveTopic(topicName, world, deps, lang);
-    checkNewTitle(title, world, lang);
-    checkLinks(original, world.pages, lang, title);
-    expectedTitle = title;
-    body = withBookLinks(fixLeadingTitle(original, expectedTitle).body, bookLinks);
-    input = { kind: 'output', title, topic: topic.title, body };
-  } else {
-    const title = requiredArg(args, 'title', 'title', lang);
-    // 概念 / 实体与主题总结同口径：只属于一个主题；books 可选，只是正文开头那一行书引用
-    const topic = await resolveTopic(requiredArg(args, 'topic', 'topic', lang), world, deps, lang);
-    const refs = asStringArray(args.books ?? args.book);
-    const existing = world.pages.find(page => page.type === type && page.title.toLowerCase() === title.toLowerCase());
-    if (existing) {
+  let title: string;
+  let topicName: string;
+  if (type === 'source') {
+    // 内容总结已退役：老调法「总结页 + book」落成一篇页面——主题取这份资料所在的主题，标题默认用资料标题
+    const book = resolveBook(requiredArg(args, 'book', 'book', lang), world.books, lang);
+    const owner = asString(args.topic).trim()
+      || world.pages.find(page => page.type === 'question' && (page.materialBookIds ?? []).includes(book.id))?.title;
+    if (!owner) {
       throw new McpToolError(pick(lang, {
-        zh: `已经有${PAGE_LABEL.zh[type]}「${existing.title}」了：用 action="edit" 往里补充（页尾追加传 position="end"）。不做隐式合并。`,
-        en: `There is already a ${PAGE_LABEL.en[type]} page "${existing.title}": add to it with action="edit" (position="end" to append). No implicit merging.`,
+        zh: `「${book.title}」还没归类，页面要建在某个主题下：传 topic，或先用 manage_files 的 move 把这份资料收进主题。`
+          + '（总结页已并入页面。）',
+        en: `"${book.title}" is not in any topic yet, and a page must sit under a topic: pass topic, `
+          + 'or first move this source into a topic with manage_files move. (Summary pages have been merged into pages.)',
       }));
     }
-    checkNewTitle(title, world, lang);
-    checkLinks(original, world.pages, lang, title);
-    expectedTitle = title;
-    body = fixLeadingTitle(original, expectedTitle).body;
-    // 近似标题不阻断，只提醒：真是同一个概念就该并成一页，不是就照写
-    const similar = similarTitles(title, type, world.pages);
-    if (similar.length > 0) {
-      warnings.push(pick(lang, {
-        zh: `库里已有名字相近的${PAGE_LABEL.zh[type]}：${similar.join('、')}。`
-          + '如果说的是同一件事，先跟用户确认要不要并到已有那一页去，别留两张。',
-        en: `The wiki already has ${PAGE_LABEL.en[type]} pages with similar names: ${similar.join(', ')}. `
-          + 'If they are about the same thing, check with the user whether to merge into the existing page instead of keeping two.',
-      }));
-    }
-    input = { kind: type, title, topic: topic.title, bookIds: refs.map(ref => resolveBook(ref, world.books, lang).id), body };
+    title = asString(args.title).trim() || book.title;
+    topicName = owner;
+    bookLinks = [book.id];
+    mergedNote = pick(lang, {
+      zh: '总结页已并入页面：这次按页面建在资料所在的主题下，正文开头链着这份资料。',
+      en: 'Summary pages have been merged into pages: this was created as a page under the source\'s topic, linking the source at the top of the body. ',
+    });
+  } else {
+    title = requiredArg(args, 'title', 'title', lang);
+    topicName = requiredArg(args, 'topic', 'topic', lang);
+    bookLinks = asStringArray(args.books ?? args.book).map(ref => resolveBook(ref, world.books, lang).id);
   }
+  const topic = await resolveTopic(topicName, world, deps, lang);
+  const dir = await folderArg(args, topic, deps, lang);
+  checkNewTitle(title, world, lang);
+  checkLinks(original, world.pages, lang, title);
+  expectedTitle = title;
+  body = withBookLinks(fixLeadingTitle(original, expectedTitle).body, bookLinks);
+  input = { kind: 'output', title, topic: topic.title, ...(dir ? { dir } : {}), body };
 
   const created = await add(input);
   const fixed = fixLeadingTitle(original, created.title, lang);
@@ -889,13 +881,12 @@ async function create(args: Record<string, unknown>, deps: McpToolDeps, lang: Mc
     const { head } = splitPage(await requireApp(deps.readWikiPage, 'create', lang)(created.rel));
     await requireApp(deps.writeWikiPage, 'create', lang)(created.rel, `${head}\n${withBookLinks(fixed.body, bookLinks).trim()}\n`);
   }
-  const createdType: WritableType = type === 'source' ? 'output' : type;
-  return receipt('create', { ...created, type: createdType }, deps, world, lang, {
+  return receipt('create', { ...created, type: 'output' }, deps, world, lang, {
     warnings,
     note: pick(lang, {
-      zh: `${mergedNote}已新建${PAGE_LABEL.zh[createdType]}「${created.title}」并写进正文，已提交。`
+      zh: `${mergedNote}已新建页面「${created.title}」并写进正文，已提交。`
         + '页头是本地生成的，别在正文里重写一遍；后续补充用 edit。',
-      en: `${mergedNote}Created ${PAGE_LABEL.en[createdType]} page "${created.title}" with the body and committed it. `
+      en: `${mergedNote}Created page "${created.title}" with the body and committed it. `
         + 'The frontmatter is generated locally; do not rewrite it in the body. Use edit for later additions. ',
     }) + fixed.note,
   });
@@ -1031,118 +1022,6 @@ async function replace(args: Record<string, unknown>, deps: McpToolDeps, lang: M
   });
 }
 
-// ── delete ──────────────────────────────────────────────────────────────────
-
-async function remove(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
-  const names = deleteTitlesArg(args);
-  if (names.length > 1) return removeMany(names, args, deps, lang);
-  const run = requireApp(deps.deleteWikiPage, 'delete', lang);
-  const world = await loadWorld(deps, 'delete', lang);
-  const page = await resolvePage(names.length ? { ...args, title: names[0] } : args, world, deps, lang);
-  const type = page.type as WritableType;
-
-  const { affected } = await run(page.rel);
-  return {
-    action: 'delete',
-    page: page.title,
-    kind: PAGE_LABEL[lang][type],
-    path: page.rel,
-    committed: true,
-    affected_pages: affected,
-    note: lang === 'en'
-      ? `Deleted ${PAGE_LABEL.en[type]} page "${page.title}". Only this page was deleted, nothing cascaded; `
-        + (affected.length > 0
-          ? `links to it in ${affected.length} page(s) are now dangling: ${affected.join(', ')}. `
-            + 'To clean up, edit each of them and change those [[links]]. '
-          : 'no other page links to it. ')
-        + 'If this was a mistake, the user can recover it from the app\'s git history.'
-      : `已删除${PAGE_LABEL.zh[type]}「${page.title}」。只删了这一张，没有级联；`
-        + (affected.length > 0
-          ? `${affected.length} 张页面里指向它的链接变成了悬空：${affected.join('、')}。`
-            + '要清理就逐张 edit 把那些 [[链接]] 改掉。'
-          : '没有别的页面链到它。')
-        + '删错了可以让用户在 app 的 git 历史里找回。',
-  };
-}
-
-/** delete 的 title（一个）与 titles（几个）合成一张名单，去重保持先后 */
-function deleteTitlesArg(args: Record<string, unknown>): string[] {
-  const seen = new Set<string>();
-  return [asString(args.title).trim(), ...asStringArray(args.titles)].filter(name => {
-    if (!name || seen.has(name)) return false;
-    seen.add(name);
-    return true;
-  });
-}
-
-/**
- * 一次删几篇：每篇各自定位（模糊匹配与重名规则同单篇），一篇不命中 / 重名 / 类型不许删只记这一行失败，
- * 不拖累其他的；悬空链接的页面合并去重，本批已删掉的不算。
- */
-async function removeMany(
-  names: readonly string[],
-  args: Record<string, unknown>,
-  deps: McpToolDeps,
-  lang: McpUiLanguage,
-): Promise<unknown> {
-  const run = requireApp(deps.deleteWikiPage, 'delete', lang);
-  const world = await loadWorld(deps, 'delete', lang);
-  const rows: Array<Record<string, unknown> & { status: string }> = [];
-  const deletedRels = new Set<string>();
-  const deletedTitles = new Set<string>();
-  const affected: string[] = [];
-  for (const name of names) {
-    try {
-      if (/^[./]*digests\//i.test(name)) throw digestCreateOnly(lang);
-      const page = await resolvePage({ ...args, title: name }, world, deps, lang);
-      if (deletedRels.has(page.rel)) continue;
-      const result = await run(page.rel);
-      deletedRels.add(page.rel);
-      deletedTitles.add(page.title);
-      for (const title of result.affected) if (!affected.includes(title)) affected.push(title);
-      rows.push({
-        title: page.title,
-        kind: PAGE_LABEL[lang][page.type],
-        status: 'deleted',
-        ...(result.affected.length ? { affected_pages: result.affected } : {}),
-      });
-    } catch (e) {
-      rows.push({ title: name, status: 'failed', reason: e instanceof Error ? e.message : String(e) });
-    }
-  }
-  const dangling = affected.filter(title => !deletedTitles.has(title));
-  const ok = rows.filter(row => row.status === 'deleted').length;
-  const failed = rows.length - ok;
-  return {
-    action: 'delete',
-    results: rows,
-    summary: pick(lang, {
-      zh: `${rows.length} 篇里删除了 ${ok} 篇、失败 ${failed} 篇。`,
-      en: `Of ${rows.length}: ${ok} deleted, ${failed} failed.`,
-    }),
-    committed: ok > 0,
-    affected_pages: dangling,
-    note: [
-      pick(lang, {
-        zh: '每篇只删它自己，没有级联。'
-          + (dangling.length > 0
-            ? `${dangling.length} 张页面里指向它们的链接变成了悬空：${dangling.join('、')}。要清理就逐张 edit 把那些 [[链接]] 改掉。`
-            : '没有留下的页面链到它们。')
-          + '删错了可以让用户在 app 的 git 历史里找回。',
-        en: 'Each deletion removed only that page, nothing cascaded. '
-          + (dangling.length > 0
-            ? `Links to them in ${dangling.length} page(s) are now dangling: ${dangling.join(', ')}. To clean up, edit each of them and change those [[links]]. `
-            : 'No remaining page links to them. ')
-          + 'If this was a mistake, the user can recover them from the app\'s git history.',
-      }),
-      failed ? pick(lang, {
-        zh: '标 failed 的照 reason 处理（不命中时 reason 里有相近的，重名时照 reason 带 kind 或路径再删），别的不用重做。',
-        en: 'Handle rows marked failed according to their reason (unmatched names list close ones; for duplicates pass kind or the path), the others need no retry.',
-      }) : '',
-    ].filter(Boolean).join(' '),
-  };
-}
-
 // ── edit_module ─────────────────────────────────────────────────────────────
 
 /** 布尔入参：true / "true" 都认 */
@@ -1259,12 +1138,20 @@ async function editModule(args: Record<string, unknown>, deps: McpToolDeps, lang
 
 // ── 入口 ────────────────────────────────────────────────────────────────────
 
+/** delete 挪走那句话：删页面、删资料都归 manage_files */
+function deleteMoved(lang: McpUiLanguage): McpToolError {
+  return new McpToolError(pick(lang, {
+    zh: 'edit_page 不再删页面：删页面用 manage_files 的 delete（items 传页面的路径或标题，一次可以删几篇）。本次没有动任何东西。',
+    en: 'edit_page no longer deletes pages: use manage_files delete (items = page paths or titles, several at once). Nothing was changed.',
+  }));
+}
+
 /** set_meta 下架那句话：页头只剩所属主题，换主题走 move，关系写正文 */
 function setMetaRetired(lang: McpUiLanguage): McpToolError {
   return new McpToolError(pick(lang, {
-    zh: 'set_meta 已下架：页头只记所属主题，由工具生成。换主题用 manage_topics 的 move；'
-      + '和别的页面、原文关联就在正文里写 [[链接]]（用 edit 写进去）。',
-    en: 'set_meta has been retired: the frontmatter only records the Topic and is generated by the tool. To change the Topic use manage_topics move; '
+    zh: 'set_meta 已下架：页头只记所属主题，由工具生成。换主题用 manage_files 的 move；'
+      + '和别的页面、资料关联就在正文里写 [[链接]]（用 edit 写进去）。',
+    en: 'set_meta has been retired: the frontmatter only records the Topic and is generated by the tool. To change the Topic use manage_files move; '
       + 'to connect to other pages or Sources, write [[links]] in the body (with edit).',
   }));
 }
@@ -1331,6 +1218,7 @@ export async function editPage(
   const lang = await deps.uiLanguage();
   const raw = asString(args.action).trim().toLowerCase();
   if (raw === 'set_meta') throw setMetaRetired(lang);
+  if (raw === 'delete') throw deleteMoved(lang);
   const legacy = LEGACY_ACTIONS[raw];
   const action = legacy ? 'edit' : readActionArg('edit_page', args, ACTIONS, lang);
   const input = normalizeArgs(raw, args);
@@ -1341,9 +1229,7 @@ export async function editPage(
   }
   if (action !== 'create' && /^[./]*digests\//i.test(asString(input.title).trim())) throw digestCreateOnly(lang);
 
-  const run = action === 'create' ? create(input, deps, lang)
-    : action === 'delete' ? remove(input, deps, lang)
-      : editDispatch(input, deps, lang);
+  const run = action === 'create' ? create(input, deps, lang) : editDispatch(input, deps, lang);
   const renamed = legacy || (raw !== 'create' && args.page !== undefined && (args.title === undefined || args.title === ''));
   if (!renamed) return run;
   const value = await run;

@@ -13,7 +13,6 @@ import { buildRelationMap } from '@/services/wiki/relationMap';
 import { migrateTopicMarkdown } from '@/services/wiki/topicDocument';
 import { serializeNativeTopic } from '@/services/wiki/nativeTopic';
 import { useTopicDraftIndex } from '../useTopicDraftIndex';
-import { TopicMapList } from '../TopicMapDrawer';
 
 // 标签页按主题写 localStorage：用例之间清干净，免得上一条的标签被下一条恢复出来
 beforeEach(() => localStorage.clear());
@@ -365,7 +364,7 @@ describe('WikiPageShell · 标签页', () => {
     expect(document.querySelector(`[data-peek="${CONCEPT}"]`)).toBeNull();
   });
 
-  it('抽屉列表回调透传当前标签的 rel，切换和关闭标签会持续更新', async () => {
+  it('抽屉内容回调透传当前标签的 rel，切换和关闭标签会持续更新', async () => {
     const index = await buildWikiIndex(memoryPorts(FILES));
     render(
       <WikiPageShell
@@ -418,7 +417,7 @@ describe('WikiPageShell · 主题地图抽屉', () => {
     return JSON.parse(screen.getByTestId('inline-map').dataset.emphasis!) as string[];
   };
 
-  it.each(['questions/agent 学习.md', '输出/agent 学习.md'])('原生正文链接 %s 后局部图立即带上它、抽屉列表跟着草稿在框外分组里出现，撤销后移除；放大是整库', async target => {
+  it.each(['questions/agent 学习.md', '输出/agent 学习.md'])('原生正文链接 %s 后局部图立即带上它，撤销后移除；放大是整库', async target => {
     const rel = 'questions/harness层是智能的一部分还是临时脚手架.md';
     const source = 'concepts/lilian-weng-harness-engineering-2026.md';
     const baseline = serializeNativeTopic(migrateTopicMarkdown(`[[${source}]]`));
@@ -430,21 +429,16 @@ describe('WikiPageShell · 主题地图抽屉', () => {
         page={page} title={page.title} header={<h1>{page.title}</h1>} index={live} names={buildNameIndex(live)}
         onOpenPage={vi.fn()} onOpenBook={vi.fn()} body={() => null}
         head={workspace => <button onClick={workspace.toggleMap}>地图</button>}
-        left={(onOpenPage, focusedRel, workspace) => <TopicMapList topic={page} graph={workspace.mapGraph} index={live} focusedRel={focusedRel} onOpenPage={onOpenPage} />}
+        left={() => null}
       />;
     }
-    // 列表与地图同一张图：主题正文链出去的书与页面进框外各区域分组（主题本身是组名）
-    const linkedRows = () => screen.queryAllByRole('region')
-      .filter(section => !section.getAttribute('aria-label')?.startsWith('本主题 · '))
-      .flatMap(section => [...section.querySelectorAll('[data-row], [data-region], [data-material]')].map(row => row.getAttribute('data-row') ?? row.getAttribute('data-region') ?? `book:${row.getAttribute('data-material')}`));
     shellBooks.books = [{ id: 'b1', title: '一本书', format: 'epub', createdAt: 1 }];
     onTestFinished(() => { shellBooks.books = []; });
     const view = render(<DraftTopic text={baseline} />);
     openDrawer();
-    expect(linkedRows()).toEqual([`page:${source}`]);
+    expect(inlineScope()).not.toContain(`page:${target}`);
     const linked = serializeNativeTopic(migrateTopicMarkdown(`[[${source}]]\n\n[[agent 学习]]\n\n[[book:b1]]`));
     view.rerender(<DraftTopic text={linked} />);
-    expect(linkedRows()).toEqual(expect.arrayContaining(['book:b1', `page:${target}`]));
     expect(inlineScope()).toContain(`page:${target}`);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '在全库地图中查看' })); });
     // 放大成全屏是整库地图：不再限定范围，也不再强调邻居
@@ -453,7 +447,6 @@ describe('WikiPageShell · 主题地图抽屉', () => {
     fireEvent.click(screen.getByRole('button', { name: '收回地图' }));
     view.rerender(<DraftTopic text={baseline} />);
     expect(inlineScope()).not.toContain(`page:${target}`);
-    expect(linkedRows()).toEqual([`page:${source}`]);
     expect(index.byRel.get(rel)?.outLinks).toEqual([source]);
   });
 
@@ -1102,7 +1095,8 @@ describe('WikiPageShell · 主题工作区', () => {
       fireEvent.click(screen.getByRole('button', { name }));
     }
     const readerOf = (id: string) => screen.getAllByTestId('embedded-reader').find(el => el.dataset.book === id)!;
-    const panelOf = (el: HTMLElement) => el.closest('article')!.parentElement!;
+    // 阅读器外面还有 BookTabCard 的两层（提示行 + 内容区）
+    const panelOf = (el: HTMLElement) => el.closest('article')!.parentElement!.parentElement!.parentElement!;
 
     const current = panelOf(readerOf('b3'));
     const kept = panelOf(readerOf('b2'));
@@ -1129,7 +1123,7 @@ describe('WikiPageShell · 主题工作区', () => {
     expect(concept.hidden).toBe(true);
 
     // 两个阅读器同时挂着，按角色只找得到正在显示的那个
-    expect(screen.getByRole('article', { name: '原文' })).toBe(current.firstElementChild);
+    expect(screen.getByRole('article', { name: '原文' })).toBe(current.firstElementChild!.firstElementChild!.firstElementChild);
   });
 
   it('Esc 已被弹层用掉（defaultPrevented）：工作区不关标签；普通 Esc 照旧关', async () => {

@@ -64,11 +64,22 @@ export interface RegionRect { x: number; y: number; width: number; height: numbe
 /**
  * 每个节点被画进哪个主题区域：只与一个主题有关才有归属（任何类型，含跟着原文走的卫星）；
  * 与多个主题有关的（同时收进两个主题的原文、跨主题概念…）停在区域之间，由引用线连到各自的区域。
- * 这是地图画区域、算布局用的口径；列表那边的 topicMembers 仍按语义给全部成员
+ * 替身不算在内：文件存放在一个主题、别的主题只是引用，就摆在存放它的主题里，引用它的主题画一条线连过来。
+ * 摘录跟着原文走。这是地图画区域、算布局用的口径；列表那边的 topicMembers 仍按语义给全部成员
  */
 export function regionAssignment(graph: RelationMap): Map<string, string> {
+  const relations = graph.edges.flatMap(edge => edge.relations);
+  const refOnly = new Set(relations.filter(r => r.kind === 'includes' && r.reference).map(r => `${r.source}\0${r.target}`));
+  const bookOfExcerpt = new Map(relations.filter(r => r.kind === 'book').map(r => [r.source, r.target]));
+  const ownTopics = (nodeId: string, topics: string[]) => {
+    const target = bookOfExcerpt.get(nodeId) ?? nodeId;
+    return topics.filter(topic => !refOnly.has(`${topic}\0${target}`));
+  };
   const result = new Map<string, string>();
-  for (const [nodeId, topics] of nodeTopics(graph)) if (topics.length === 1) result.set(nodeId, topics[0]);
+  for (const [nodeId, topics] of nodeTopics(graph)) {
+    const own = ownTopics(nodeId, topics);
+    if (own.length === 1) result.set(nodeId, own[0]);
+  }
   return result;
 }
 
@@ -159,6 +170,43 @@ export function mapPlacement(graph: RelationMap): Map<string, Placement> {
     for (const id of block) result.set(id, byTopics(touched.get(id)!.size ? touched.get(id)! : union));
   }
   return result;
+}
+
+/** 离其他成员多远算跑丢了：这个距离以上、且远超成员之间的正常间距（中位数的 3 倍） */
+const STRAY_MIN_DISTANCE = 600;
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/**
+ * 跑丢的主题成员：保存的坐标远离同主题的其他成员。主题框要包住全部成员，一个跑丢的节点就能把框撑得很大，
+ * 而簇内布局会钉住有坐标的成员，它自己回不来。调用方丢掉这些坐标，让布局当新成员重摆。
+ * 两个成员隔得太远时分不出谁跑丢了，留 id 靠前的那个
+ */
+export function strayMembers(nodes: ReadonlyArray<{ id: string; cluster?: string }>, positions: Record<string, GraphPoint>): string[] {
+  const clusters = new Map<string, string[]>();
+  for (const node of nodes) {
+    if (!node.cluster || !positions[node.id]) continue;
+    clusters.set(node.cluster, [...clusters.get(node.cluster) ?? [], node.id]);
+  }
+  const strays: string[] = [];
+  for (const ids of clusters.values()) {
+    if (ids.length < 2) continue;
+    const x = median(ids.map(id => positions[id].x));
+    const y = median(ids.map(id => positions[id].y));
+    const distance = new Map(ids.map(id => [id, Math.hypot(positions[id].x - x, positions[id].y - y)]));
+    const limit = Math.max(STRAY_MIN_DISTANCE, 3 * median([...distance.values()]));
+    const far = ids.filter(id => distance.get(id)! > limit);
+    if (ids.length === 2 && Math.hypot(positions[ids[0]].x - positions[ids[1]].x, positions[ids[0]].y - positions[ids[1]].y) > 2 * STRAY_MIN_DISTANCE) {
+      strays.push([...ids].sort()[1]);
+    } else if (far.length < ids.length) {
+      strays.push(...far);
+    }
+  }
+  return strays;
 }
 
 /**

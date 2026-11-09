@@ -11,7 +11,7 @@ describe('DeleteOutputDialog', () => {
   it('有页面链接到它时，说明里追加 N 句', () => {
     render(<DeleteOutputDialog target={{ title: '稿一', backlinks: 2 }} busy={false} onOpenChange={vi.fn()} onConfirm={vi.fn()} />);
     const dialog = screen.getByRole('alertdialog');
-    expect(within(dialog).getByText('删除总结「稿一」？')).toBeInTheDocument();
+    expect(within(dialog).getByText('删除页面「稿一」？')).toBeInTheDocument();
     expect(dialog).toHaveTextContent('删除后无法在应用里恢复。有 2 个页面链接到它，删除后这些链接会失效。');
   });
 
@@ -53,7 +53,7 @@ describe('DeleteTopicDialog', () => {
     const dialog = screen.getByRole('alertdialog');
     expect(within(dialog).getByText('删除主题「研究」？')).toBeInTheDocument();
     expect(within(dialog).queryByRole('list')).toBeNull();
-    expect(dialog).toHaveTextContent('归属它的 1 篇总结、概念、实体会一起删除。里面的 2 份资料不会删，只是不再属于这个主题，其中 1 份会放进「待整理」。');
+    expect(dialog).toHaveTextContent('归属它的 1 个页面会一起删除。里面的 2 份资料不会删，只是不再属于这个主题，其中 1 份会放进「待整理」。');
   });
 });
 

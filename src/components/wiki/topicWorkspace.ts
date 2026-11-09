@@ -10,6 +10,8 @@ import type { OpenPeek } from './peekContext';
 import type { TopicMaterialCategory } from './topicMaterials';
 
 export interface TopicWorkspace {
+  /** 开在另一栏（单栏就在右边分一栏），当前页面不动；窗口太窄放不下两栏就开新标签 */
+  openBeside: (rel: string) => void;
   /** 开标签并切过去（窄屏退回整页跳转） */
   openPeek: OpenPeek;
   /** 切回研究笔记（主标签） */

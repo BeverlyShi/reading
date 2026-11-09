@@ -71,6 +71,7 @@ import { readTreeOpen, writeTreeOpen } from './topicTreeOpen';
 import { TopicDocumentLayout } from './TopicDocumentLayout';
 import { ColumnFrame } from './ColumnFrame';
 import { BookOriginalBody, bookIdOfTabRel, bookTabRel, DocCardFrame } from './DocCard';
+import { BookOtherTopicsNote, ImageFileTab, PlainFileTab } from './FileMaterialTabs';
 import { isMaterialsTabRel, MATERIALS_TAB_REL } from './materialsTab';
 import { PeekColumn } from './PeekColumn';
 import { PeekContext, type OpenBook, type OpenPeek, type PeekOpenOptions } from './peekContext';
@@ -80,7 +81,7 @@ import { domIndexToTabIndex, findByRel, findTab, focusedTab, mainPane, type Page
 import { topicTabsStorageKey } from './pageTabsStorage';
 import { TabStrip, type TabLabel, type TabMark } from './TabStrip';
 import type { TopicWorkspace } from './topicWorkspace';
-import { usePageTabs } from './usePageTabs';
+import { usePageTabs, WIDE_QUERY } from './usePageTabs';
 import { useTabDrag, type TabDropTarget } from './useTabDrag';
 import { KnowledgeMap, knowledgeNeighborhood, type OutputMapContext } from './KnowledgeMap';
 import { canReadInTab, EmbeddedBookReader } from './EmbeddedBookReader';
@@ -204,8 +205,8 @@ function BookTabCard({ bookId, active, onFocusIn, onRead, onOpenOtherBook, onOpe
   onFocusIn: () => void;
   /** 已删资料的原文卡片上的「整屏阅读」：交给 App 去阅读壳 */
   onRead: () => void;
-  /** 照片集里的视频卡片：在工作区开那条音视频原文 */
-  onOpenOtherBook: (bookId: string) => void;
+  /** 照片集里的视频卡片：在工作区开那条音视频原文；图片左右键翻页用预览标签 */
+  onOpenOtherBook: (bookId: string, opts?: { preview?: boolean }) => void;
   /** 照片集放进总结页后：在工作区开那篇总结页；tabElementFor 给飞入动效找落点标签 */
   onOpenPage?: (rel: string) => void;
   tabElementFor?: (rel: string) => Element | null;
@@ -223,52 +224,65 @@ function BookTabCard({ bookId, active, onFocusIn, onRead, onOpenOtherBook, onOpe
 }) {
   const { t } = useTranslation('page');
   const book = useBookStore(s => s.books.find(item => item.id === bookId));
-  if (book?.format === 'photos') {
-    return (
-      <PhotoAlbumTab
-        bookId={bookId}
-        onFocusIn={onFocusIn}
-        focused={focused}
-        onToggleFocus={onToggleFocus}
-        onOpenTopic={onOpenTopic}
-        topicRel={topicRel}
-        onOpenBook={onOpenOtherBook}
-        onOpenPage={onOpenPage}
-        tabElementFor={tabElementFor}
-      />
-    );
-  }
-  if (book?.format === 'transcript') {
-    return (
-      <TranscriptTab
-        book={book}
-        onFocusIn={onFocusIn}
-        locate={locate}
-        onLocated={onLocated}
-      />
-    );
-  }
-  if (book && canReadInTab(book.format)) {
-    return (
-      <EmbeddedBookReader
-        bookId={bookId}
-        active={active}
-        onFocusIn={onFocusIn}
-        focused={focused}
-        onToggleFocus={onToggleFocus}
-        onOpenTopic={onOpenTopic}
-        topicRel={topicRel}
-        locate={locate}
-        onLocated={onLocated}
-      />
-    );
-  }
+  // 同一文件夹里的图片，左右键翻。放进回调里才算，翻的时候才用得到
+  const stepImage = useCallback((delta: -1 | 1) => {
+    const current = useBookStore.getState().books.find(item => item.id === bookId);
+    if (!current?.relPath) return;
+    const dir = current.relPath.slice(0, current.relPath.lastIndexOf('/'));
+    const siblings = useBookStore.getState().books
+      .filter(item => item.format === 'image' && item.relPath?.slice(0, item.relPath.lastIndexOf('/')) === dir)
+      .sort((a, b) => a.title.localeCompare(b.title, 'zh', { numeric: true }));
+    const next = siblings[siblings.findIndex(item => item.id === bookId) + delta];
+    if (next) onOpenOtherBook(next.id, { preview: true });
+  }, [bookId, onOpenOtherBook]);
   return (
-    <DocCardFrame label={t('shell.source')} dataPeek={bookTabRel(bookId)} onFocusIn={onFocusIn}>
-      {book
-        ? <BookOriginalBody book={book} onRead={onRead} />
-        : <div className="text-xs text-muted-foreground">{t('shell.sourceGone')}</div>}
-    </DocCardFrame>
+    <div className="flex h-full min-h-0 flex-col">
+      <BookOtherTopicsNote bookId={bookId} topicRel={topicRel} onOpenTopic={onOpenTopic} />
+      <div className="min-h-0 flex-1">
+        {book?.format === 'image' ? (
+          <ImageFileTab book={book} active={active} onFocusIn={onFocusIn} onStep={stepImage} />
+        ) : book?.format === 'file' ? (
+          <PlainFileTab book={book} onFocusIn={onFocusIn} />
+        ) : book?.format === 'photos' ? (
+          <PhotoAlbumTab
+            bookId={bookId}
+            onFocusIn={onFocusIn}
+            focused={focused}
+            onToggleFocus={onToggleFocus}
+            onOpenTopic={onOpenTopic}
+            topicRel={topicRel}
+            onOpenBook={onOpenOtherBook}
+            onOpenPage={onOpenPage}
+            tabElementFor={tabElementFor}
+          />
+        ) : book?.format === 'transcript' ? (
+          <TranscriptTab
+            book={book}
+            onFocusIn={onFocusIn}
+            locate={locate}
+            onLocated={onLocated}
+          />
+        ) : book && canReadInTab(book.format) ? (
+          <EmbeddedBookReader
+            bookId={bookId}
+            active={active}
+            onFocusIn={onFocusIn}
+            focused={focused}
+            onToggleFocus={onToggleFocus}
+            onOpenTopic={onOpenTopic}
+            topicRel={topicRel}
+            locate={locate}
+            onLocated={onLocated}
+          />
+        ) : (
+          <DocCardFrame label={t('shell.source')} dataPeek={bookTabRel(bookId)} onFocusIn={onFocusIn}>
+            {book
+              ? <BookOriginalBody book={book} onRead={onRead} />
+              : <div className="text-xs text-muted-foreground">{t('shell.sourceGone')}</div>}
+          </DocCardFrame>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -576,7 +590,10 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
    * 并把位置交给阅读器，不带位置的照旧整屏阅读。窄屏没有标签页，连位置一起交给整屏阅读器去跳。
    */
   const openBook: OpenBook = (bookId, opts) => {
-    if (opts?.position && tabs.enabled) tabs.openPeek(bookTabRel(bookId), { position: opts.position });
+    // 主题工作区、窗口放得下两栏：引用的资料开在右栏，正在写的页面不动，一边写一边对照
+    if (tabs.enabled && tree && window.matchMedia(WIDE_QUERY).matches) {
+      dispatch({ type: 'openBeside', rel: bookTabRel(bookId), from: stateRef.current.focusedPane, position: opts?.position });
+    } else if (opts?.position && tabs.enabled) tabs.openPeek(bookTabRel(bookId), { position: opts.position });
     else onOpenBook(bookId, opts);
   };
 
@@ -595,7 +612,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   const homeInline = !!left && !!page.noResearchNote;
   const homePane = mainPane(state);
   const homeVisible = homeInline && (!tabs.enabled || !!homePane.tabs.find(tab => tab.id === homePane.activeId)?.main);
-  const homeHasMembers = useMemo(() => !!topicMembers(map.graph).get(`page:${page.rel}`)?.size, [map.graph, page.rel]);
+  // 图片不上地图，但主题里只有图片时也不算空主题
+  const homeHasMembers = useMemo(() => !!topicMembers(map.graph).get(`page:${page.rel}`)?.size || !!page.bookIds?.length, [map.graph, page.rel, page.bookIds]);
   const homeEmpty = homeVisible && !!map.root && !homeHasMembers;
   const focusCenter = !left || !focusedRel || isMaterialsTabRel(focusedRel) ? null : bookIdOfTabRel(focusedRel) ? `book:${bookIdOfTabRel(focusedRel)}` : `page:${focusedRel}`;
   const centerId = focusCenter && map.graph.nodes.some(node => node.id === focusCenter) ? focusCenter : `page:${page.rel}`;
@@ -635,6 +653,10 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   };
   const workspace: TopicWorkspace = {
     openPeek: openFromRail,
+    openBeside: rel => {
+      if (window.matchMedia(WIDE_QUERY).matches) dispatch({ type: 'openBeside', rel, from: stateRef.current.focusedPane });
+      else openFromRail(rel);
+    },
     openNote: () => {
       const pane = mainPane(stateRef.current);
       const main = pane.tabs.find(tab => tab.main);
@@ -865,6 +887,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                 drag={drag}
                 split={split}
                 onActivate={tabId => dispatch({ type: 'activate', pane: pane.id, tabId })}
+                onKeep={tabId => dispatch({ type: 'keepTab', tabId })}
                 onClose={tabId => dispatch({ type: 'close', tabId })}
                 onCloseOthers={tabId => dispatch({ type: 'closeOthers', tabId })}
                 onCloseRight={tabId => dispatch({ type: 'closeRight', tabId })}
@@ -941,7 +964,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                             active={isFocusedTab(state, tab.id)}
                             onFocusIn={focusIn}
                             onRead={() => onOpenBook(bookId)}
-                            onOpenOtherBook={id => (tabs.enabled ? tabs.openPeek(bookTabRel(id)) : onOpenBook(id))}
+                            onOpenOtherBook={(id, opts) => (tabs.enabled ? tabs.openPeek(bookTabRel(id), opts) : onOpenBook(id))}
                             onOpenPage={rel => tabs.openPeek(rel)}
                             tabElementFor={tabElementFor}
                             focused={focusing && focusPane?.id === pane.id && isActive}

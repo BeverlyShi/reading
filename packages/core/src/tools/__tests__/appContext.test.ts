@@ -58,8 +58,8 @@ describe('clipSelection', () => {
 describe('appContextPageKind', () => {
   it('页面类型用 browse_topics 那套说法，表外的返回 undefined', () => {
     expect(appContextPageKind('question')).toBe('主题');
-    expect(appContextPageKind('output')).toBe('总结');
-    expect(appContextPageKind('concept')).toBe('概念');
+    expect(appContextPageKind('output')).toBe('页面');
+    expect(appContextPageKind('concept')).toBe('页面');
     expect(appContextPageKind('excerpt')).toBe('摘录');
     expect(appContextPageKind('什么类型')).toBeUndefined();
   });

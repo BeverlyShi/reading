@@ -3,7 +3,7 @@
  *
  * 文档 = `输出/` 下的一篇 markdown，页头 `topic` 写主题：文档属于哪个主题，只看这一条
  * （单一归属，恰好一个；正文里链到主题的 `[[…]]` 只是引用，见 outputTopicRels），正文本身开局是空的。
- * 文件名从「未命名总结」（英文界面「Untitled summary」）起，重名依次试「未命名总结 2」「未命名总结 3」……起名前缀可换（存量研究笔记迁移过来时用）。
+ * 文件名从「未命名页面」（英文界面「Untitled page」）起，重名依次试「未命名页面 2」「未命名页面 3」……起名前缀可换（存量研究笔记迁移过来时用）。
  * 刷新文件树、索引与开标签留给调用方。
  *
  * 主题即文件夹布局：文档落在主题文件夹里（opts.dirRel 指定子文件夹，缺省主题根；没有主题落 `待整理/`），
@@ -22,15 +22,17 @@ import i18n, { currentUiLanguage, type UiLanguage } from '@/i18n';
 
 /** 新建文档的默认名（落盘文件名）：按新建当时的界面语言起，之后不随语言变 */
 const UNTITLED_OUTPUT_NAMES: Record<UiLanguage, string> = {
-  zh: '未命名总结', // i18n-exception: 落盘的默认文件名，中文界面新建时用，也用来认出自动起的名字
-  en: 'Untitled summary',
+  zh: '未命名页面', // i18n-exception: 落盘的默认文件名，中文界面新建时用，也用来认出自动起的名字
+  en: 'Untitled page',
 };
-/** 改叫「总结」之前新建的文档用的起名前缀：盘上还有这样起名的存量文件 */
+/** 改叫「页面」之前新建的文档用的起名前缀：盘上还有这样起名的存量文件 */
 // i18n-exception: 盘上存量文件的起名前缀，只用来识别
 export const LEGACY_UNTITLED_OUTPUT = '未命名文档';
+// i18n-exception: 叫「总结」那一阵的默认名，只用来识别
+const LEGACY_UNTITLED_SUMMARY = ['未命名总结', 'Untitled summary'];
 
 /** 认作「自动起的名字」的前缀：两种语言的默认名 + 旧前缀，不论当前界面语言 */
-const UNTITLED_OUTPUT_PREFIXES = [...Object.values(UNTITLED_OUTPUT_NAMES), LEGACY_UNTITLED_OUTPUT];
+const UNTITLED_OUTPUT_PREFIXES = [...Object.values(UNTITLED_OUTPUT_NAMES), LEGACY_UNTITLED_OUTPUT, ...LEGACY_UNTITLED_SUMMARY];
 
 /** 新建文档的默认名，默认取当前界面语言 */
 export function untitledOutputName(lang: UiLanguage = currentUiLanguage()): string {

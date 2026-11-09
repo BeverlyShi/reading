@@ -61,7 +61,7 @@ export async function getSeedTextForBook(
 ): Promise<string> {
   if (!isTauri()) return '';
   // 照片集没有正文
-  if (format === 'photos') return '';
+  if (format === 'photos' || format === 'image' || format === 'file') return '';
   const db = await getDb();
 
   if (format === 'article' || format === 'pdf') {

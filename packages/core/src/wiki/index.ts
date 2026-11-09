@@ -470,6 +470,18 @@ export async function wikiDeleteFile(root: string, rel: string): Promise<void> {
   await gitCommit(await canonicalRoot(root), `wiki: 删除 ${rel}`); // i18n-exception: git 提交信息
 }
 
+/** 删一个原文文件（PDF、图片等任何格式）：wikiDeleteFile 只认 .md。提交 git；文件夹不归它删 */
+export async function wikiDeleteSourceFile(root: string, rel: string): Promise<void> {
+  const p = await safeJoin(root, rel, false);
+  noteSelfWrite(p);
+  try {
+    await fs.rm(p);
+  } catch (e) {
+    throw new Error(tr(`删除 ${rel} 失败: ${errText(e)}`, `Failed to delete ${rel}: ${errText(e)}`));
+  }
+  await gitCommit(await canonicalRoot(root), `wiki: 删除 ${rel}`); // i18n-exception: git 提交信息
+}
+
 const IMAGE_MIME: Record<string, string> = {
   png: 'image/png',
   jpg: 'image/jpeg',
@@ -742,6 +754,101 @@ export async function wikiListFiles(root: string, dir: string): Promise<string[]
   };
   await visit(base, dir.split(/[\\/]/).join('/'), 0);
   return out;
+}
+
+/**
+ * 目录里的一项（wikiListDir 的出参）：rel 相对 wiki 根、正斜杠。
+ * 文件的 size 是字节数；文件夹的 size 是它里面有几项（跳过的隐藏项、锁文件不算）。
+ */
+export interface WikiDirEntry {
+  rel: string;
+  isDir: boolean;
+  size: number | null;
+  mtimeMs: number | null;
+}
+
+/** 列目录时跳过的：点开头的隐藏项（含 .git、.DS_Store）与 Office 的 `~$` 锁文件 */
+function skippedName(name: string): boolean {
+  return name.startsWith('.') || name.startsWith('~$');
+}
+
+/**
+ * 一个目录里的全部文件与文件夹（任意扩展名，不只 .md）。dirRel 为空串 = wiki 根。
+ * 主题的原生文件照列树的口径报成 `主题.md`；recursive 为真时子文件夹里的也平铺列出（深度上限同列树）。
+ * 目录不存在、不是文件夹、或越出 wiki 根都抛错。不跟软链（软链按文件算）。
+ */
+export async function wikiListDir(
+  root: string,
+  dirRel: string,
+  opts: { recursive?: boolean | null } = {},
+): Promise<WikiDirEntry[]> {
+  const rel = dirRel.split(/[\\/]/).filter(Boolean).join('/');
+  const base = rel ? await safeJoin(root, rel, false) : await canonicalRoot(root);
+  let baseStat;
+  try {
+    baseStat = await fs.stat(base);
+  } catch (e) {
+    throw new Error(tr(`目录不存在: ${errText(e)}`, `Folder not found: ${errText(e)}`));
+  }
+  if (!baseStat.isDirectory()) throw new Error(tr(`不是文件夹: ${rel}`, `Not a folder: ${rel}`));
+
+  const out: WikiDirEntry[] = [];
+  const visit = async (abs: string, prefix: string, depth: number): Promise<number> => {
+    let entries;
+    try {
+      entries = await fs.readdir(abs, { withFileTypes: true });
+    } catch {
+      return 0;
+    }
+    const names = new Set(entries.map(entry => entry.name));
+    let count = 0;
+    for (const entry of entries) {
+      const name = entry.name;
+      if (skippedName(name)) continue;
+      const childRel = prefix ? `${prefix}/${name}` : name;
+      const full = path.join(abs, name);
+      let stat;
+      try {
+        stat = await fs.lstat(full);
+      } catch {
+        continue;
+      }
+      if (stat.isDirectory()) {
+        count += 1;
+        const at = out.length;
+        out.push({ rel: childRel, isDir: true, size: null, mtimeMs: Math.floor(stat.mtimeMs) });
+        const inner = opts.recursive && depth + 1 < MAX_DEPTH
+          ? await visit(full, childRel, depth + 1)
+          : await countVisible(full);
+        out[at].size = inner;
+        continue;
+      }
+      const nativeAsMd = name.endsWith('.tiptap.json')
+        ? `${childRel.slice(0, -'.tiptap.json'.length)}.md`
+        : null;
+      if (nativeAsMd && topicNativeRel(nativeAsMd) === childRel) {
+        count += 1;
+        out.push({ rel: nativeAsMd, isDir: false, size: stat.size, mtimeMs: Math.floor(stat.mtimeMs) });
+        continue;
+      }
+      // 主题原生文件旁边的同名 .md 是迁移备份，同列树一样遮掉
+      if (topicNativeRel(childRel) && names.has(name.replace(/\.md$/i, '.tiptap.json'))) continue;
+      count += 1;
+      out.push({ rel: childRel, isDir: false, size: stat.size, mtimeMs: Math.floor(stat.mtimeMs) });
+    }
+    return count;
+  };
+  await visit(base, rel, 0);
+  return out;
+}
+
+/** 一个文件夹里有几项（同 wikiListDir 的跳过规则） */
+async function countVisible(abs: string): Promise<number> {
+  try {
+    return (await fs.readdir(abs)).filter(name => !skippedName(name)).length;
+  } catch {
+    return 0;
+  }
 }
 
 /** 文件监听要的根：realpath 过的（自写登记表按它记路径） */

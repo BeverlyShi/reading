@@ -97,7 +97,6 @@ export function MapLegend({ className = '' }: { className?: string }) {
       {item(t('legend.book'), [{ type: 'book', bookFormat: 'pdf' }, { type: 'book', bookFormat: 'article' }, { type: 'book', bookFormat: 'transcript' }])}
       {item(t('legend.photos'), [{ type: 'book', bookFormat: 'photos' }])}
       {item(t('legend.summaryExcerpt'), [{ type: 'output' }, { type: 'excerpt' }])}
-      {item(t('legend.conceptEntity'), [{ type: 'concept' }, { type: 'entity' }])}
     </div>
   );
 }

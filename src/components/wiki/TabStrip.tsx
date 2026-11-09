@@ -82,7 +82,7 @@ function TabMarkIcon({ mark }: { mark: TabMark }) {
 const FOOT = 'pointer-events-none absolute bottom-0 size-2';
 
 export function TabStrip({
-  pane, index, mainTitle, pageActions = true, labelOf, hideMain, drag, split, onActivate, onClose, onCloseOthers, onCloseRight,
+  pane, index, mainTitle, pageActions = true, labelOf, hideMain, drag, split, onActivate, onKeep, onClose, onCloseOthers, onCloseRight,
   onTogglePin, onSplit, onOpenPage, onDragStart, onBack, onForward, onClosePane, topRow = false, pills = false, leading, trailing,
 }: {
   pane: Pane;
@@ -100,6 +100,8 @@ export function TabStrip({
   /** 已经分屏：右键菜单那一项从「在右侧分屏打开」变成「移到另一栏」 */
   split: boolean;
   onActivate: (tabId: string) => void;
+  /** 双击预览标签：固定下来 */
+  onKeep?: (tabId: string) => void;
   onClose: (tabId: string) => void;
   onCloseOthers: (tabId: string) => void;
   onCloseRight: (tabId: string) => void;
@@ -207,6 +209,7 @@ export function TabStrip({
               offset={drag?.tabId === tab.id ? drag.dx : shiftOf(i)}
               animated={!!drag && drag.tabId !== tab.id}
               onActivate={() => onActivate(tab.id)}
+              onKeep={() => onKeep?.(tab.id)}
               frozenWidth={frozenWidth}
               onClose={() => onClose(tab.id)}
               onCloseByButton={width => { setFrozenWidth(width); onClose(tab.id); }}
@@ -233,7 +236,7 @@ export function TabStrip({
 
 function Tab({
   tab, index, mainTitle, pageActions, labelOf, pane, position, active, split, topRow, pills, dragging, offset, animated, frozenWidth,
-  onActivate, onClose, onCloseByButton, onCloseOthers, onCloseRight, onTogglePin, onSplit, onOpenPage, onDragStart,
+  onActivate, onKeep, onClose, onCloseByButton, onCloseOthers, onCloseRight, onTogglePin, onSplit, onOpenPage, onDragStart,
 }: {
   tab: PageTab;
   index: WikiIndex;
@@ -254,6 +257,7 @@ function Tab({
   /** 刚点 ✕ 关过标签、鼠标还没离开标签条：宽度钉在这个值上 */
   frozenWidth: number | null;
   onActivate: () => void;
+  onKeep: () => void;
   onClose: () => void;
   /** 点标签上的 ✕：带上这个标签当时的宽度，好让剩下的先保持原宽 */
   onCloseByButton: (width: number) => void;
@@ -290,6 +294,7 @@ function Tab({
         data-tab-id={tab.id}
         // 切标签走 mousedown（与浏览器一致，按下就切）；拖动只从 pointerdown 起手，两者不打架
         onMouseDown={onActivate}
+        onDoubleClick={onKeep}
         onPointerDown={tab.main ? undefined : onDragStart}
         style={{
           // 小块样式的「首页」按内容宽、永远不变：关标签后钉宽度只钉其余标签
@@ -329,7 +334,7 @@ function Tab({
           </>
         )}
         {topRow && label?.mark && <TabMarkIcon mark={label.mark} />}
-        <span className={cn('flex-1 min-w-0 truncate', active && !topRow && 'font-semibold')}>{title}</span>
+        <span className={cn('flex-1 min-w-0 truncate', active && !topRow && 'font-semibold', tab.preview && !tab.pinned && 'italic')}>{title}</span>
         {!tab.main && pending && (
           <span aria-label={t('review.pending')} title={t('review.pending')} className={cn('size-1.5 shrink-0 rounded-full', REVIEW_DOT.dirty)} />
         )}

@@ -21,6 +21,8 @@ export interface RelationMapRelation {
   source: string;
   target: string;
   kind: RelationKind | 'book';
+  /** 主题 → 书的 includes 来自替身：书算这个主题的资料，但文件存放在别的主题，地图上摆在存放它的主题里 */
+  reference?: boolean;
 }
 
 export interface RelationMapEdge {

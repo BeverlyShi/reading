@@ -5,6 +5,7 @@
  * 依赖（McpToolDeps）与几行胶水，工具语义只在这里写一遍。
  */
 export * from './types.js';
+export * from './toolImages.js';
 export * from './lang.js';
 export * from './defs.js';
 export * from './args.js';
@@ -31,6 +32,7 @@ export {
 export { checkDigest, feedRefsOf, type DigestCheckContext } from './digestRules.js';
 export { manageFeeds } from './manageFeeds.js';
 export { manageTopics } from './manageTopics.js';
+export { manageFiles } from './manageFiles.js';
 export { transcribeMedia } from './transcribeMedia.js';
 export {
   TRANSCRIPT_STATUS_LABEL, transcriptStatus, withTranscribeStates, transcriptPendingNote, formatClock,
@@ -44,8 +46,12 @@ export {
   topicMap, describeRelation, hopsArg, RELATION_MAP_APP_REQUIRED, RELATION_MAP_APP_REQUIRED_TEXT,
 } from './topicMap.js';
 export {
-  clipSelection, headlessAppContext, appContextPageKind, SELECTION_MAX, BOOK_KIND_LABEL, APP_NOT_RUNNING_NOTE,
+  clipSelection, headlessAppContext, appContextPageKind, appContextBook, SELECTION_MAX, BOOK_KIND_LABEL, APP_NOT_RUNNING_NOTE,
   type AppContext, type AppContextView,
 } from './appContext.js';
+export {
+  resolveEntry, normalizePath, INBOX_DIR, TOPIC_FILE, SOURCE_REF_TYPE, SOURCE_REF_FILE_SUFFIX,
+  type EntryKind, type ResolvedEntry, type EntrySources,
+} from './resolveEntry.js';
 export { searchLibrary } from './searchLibrary.js';
 export { readSourceContext } from './readSourceContext.js';

@@ -4,7 +4,7 @@
  * 以 title 指的那一篇为中心，取 hops 跳以内的邻域子图。**只看不改**——页面之间的关系就是正文链接，改它走 edit_page。
  * 整库概览已去掉：库一大就是一坨数字，「某主题内部有什么」就是 browse_topics 的 list(topic=X)。
  *
- * 建图不在这里：节点（页面 + 原文）与三种边（主题收录 / 正文链接 / 摘录挂原文）
+ * 建图不在这里：节点（页面 + 资料）与三种边（主题收录 / 正文链接 / 摘录挂资料）
  * 由前端的 relationMap.ts 算好，经 deps.getRelationMap 交过来一张窄图。那是 **app 独有的能力**
  * （页面存在 wiki 文件里），缺席 = app 没开：直接拒绝并让用户打开 app，不做降级——
  * 没有页面就没有关系可言，半张图比没有更误导。
@@ -52,7 +52,7 @@ const KIND_LABEL: Record<McpUiLanguage, Record<McpRelationKind, string>> = {
   zh: {
     includes: '主题收录',
     link: '正文链接',
-    book: '摘录挂原文',
+    book: '摘录挂资料',
   },
   en: {
     includes: 'Filed in topic',
@@ -61,7 +61,7 @@ const KIND_LABEL: Record<McpUiLanguage, Record<McpRelationKind, string>> = {
   },
 };
 
-/** 出参里边分组的固定顺序：收录在前，正文链接其次，摘录挂原文沉底 */
+/** 出参里边分组的固定顺序：收录在前，正文链接其次，摘录挂资料沉底 */
 const KIND_ORDER: McpRelationKind[] = ['includes', 'link', 'book'];
 
 // ── 小零件 ──────────────────────────────────────────────────────────────────
@@ -72,16 +72,16 @@ const PAGE_PREFIX = 'page:';
 const NODE_TYPE_EN: Record<McpWikiPageType | 'book', string> = {
   book: 'Source',
   question: 'Topic',
-  source: 'Summary',
+  source: 'Page',
   excerpt: 'Excerpt',
-  concept: 'Concept',
-  entity: 'Entity',
-  output: 'Summary',
+  concept: 'Page',
+  entity: 'Page',
+  output: 'Page',
 };
 
 /** 节点的中文类型说法：kind 的判定一律按它（英文只是显示） */
 const nodeTypeLabel = (node: McpRelationMapNode) =>
-  node.type === 'book' ? '原文' : PAGE_TYPE_LABEL[node.type];
+  node.type === 'book' ? '资料' : PAGE_TYPE_LABEL[node.type];
 
 const nodeTypeText = (node: McpRelationMapNode, lang: McpUiLanguage) =>
   lang === 'en' ? NODE_TYPE_EN[node.type] : nodeTypeLabel(node);
@@ -95,8 +95,8 @@ const pageRel = (node: McpRelationMapNode) =>
   node.id.startsWith(PAGE_PREFIX) ? node.id.slice(PAGE_PREFIX.length) : undefined;
 
 /**
- * 一个节点的清单视图。原文一律带短 ID（PRD：节点列表带类型和短 ID）；
- * 详细档再加页面路径与「原文已不在书库」那句——精简档不带这些说明。
+ * 一个节点的清单视图。资料一律带短 ID（PRD：节点列表带类型和短 ID）；
+ * 详细档再加页面路径与「资料已不在书库」那句——精简档不带这些说明。
  */
 function nodeView(node: McpRelationMapNode, detailed: boolean, lang: McpUiLanguage): Record<string, unknown> {
   const rel = pageRel(node);
@@ -107,7 +107,7 @@ function nodeView(node: McpRelationMapNode, detailed: boolean, lang: McpUiLangua
     ...(detailed && rel ? { path: rel } : {}),
     ...(detailed && !node.available
       ? { available: false, note: pick(lang, {
-        zh: '这份原文已不在书库里，关系仍保留',
+        zh: '这份资料已不在书库里，关系仍保留',
         en: 'This source is no longer in the library; its relations are kept',
       }) }
       : {}),
@@ -116,8 +116,8 @@ function nodeView(node: McpRelationMapNode, detailed: boolean, lang: McpUiLangua
 
 /**
  * 一条关系的人话。**前六句措辞照抄 app 的 describeMapEdge**：同一条关系在地图界面与工具里
- * 读到的是同一句，方向也是同一个（父子从父指向子，页面挂原文从页面指向原文，
- * 正文链接从引用方指向被引用方）。主题收录资料是工具这边单拆出来的，从主题指向原文。
+ * 读到的是同一句，方向也是同一个（父子从父指向子，页面挂资料从页面指向资料，
+ * 正文链接从引用方指向被引用方）。主题收录资料是工具这边单拆出来的，从主题指向资料。
  */
 export function describeRelation(
   relation: McpRelationMapRelation,
@@ -138,7 +138,7 @@ export function describeRelation(
   switch (relation.kind) {
     case 'includes': return `${source}主题收录了${target}`;
     case 'link': return `${source}在正文中链接${target}`;
-    case 'book': return `${source}摘自原文${target}`;
+    case 'book': return `${source}摘自资料${target}`;
   }
 }
 
@@ -174,9 +174,9 @@ async function loadGraph(deps: McpToolDeps, lang: McpUiLanguage): Promise<McpRel
 }
 
 /**
- * topic 限范围：只留该主题的原文（materialBookIds）、挂在这些原文上的页面、
+ * topic 限范围：只留该主题的资料（materialBookIds）、挂在这些资料上的页面、
  * 归属于它的主题页，以及主题文件本身，边只留两端都在范围内的——这个主题自己的「主题收录资料」
- * 边因此全留，别的主题收录同一份原文的那几条随别的主题文件一起出范围。
+ * 边因此全留，别的主题收录同一份资料的那几条随别的主题文件一起出范围。
  * 主题按主题文件（question 页）模糊匹配，不命中给候选不乱选。
  */
 // ── 邻域子图 ────────────────────────────────────────────────────────────────
@@ -199,27 +199,22 @@ export function hopsArg(raw: unknown, lang: McpUiLanguage = 'zh'): number {
 }
 
 /** kind 入参：同 browse_topics 那套中文类型，限定 title 指的是哪一类 */
-const CENTER_KINDS = ['主题', '原文', '总结', '概念', '实体', '摘录'];
+const CENTER_KINDS = ['主题', '资料', '页面', '摘录'];
 
 /**
  * kind 入参的英文写法（小写比较）→ 中文类型：英文界面下节点的 type 是英文，模型会照抄回来。
- * 「source」按术语表指原文（与 edit_page 里磁盘类型 id 的 source 不同，这里节点没有磁盘类型 id 一说）。
- * 老叫法「主题总结」「总结页」（及英文 topic summary / summary page）都并成「总结」。
+ * 「source」按术语表指资料（与 edit_page 里磁盘类型 id 的 source 不同，这里节点没有磁盘类型 id 一说）。
+ * 旧值（原文 / 总结 / 概念 / 实体，及英文 summary / concept / entity）由 canonicalKind 并成资料、页面。
  */
 const CENTER_KIND_ALIASES: Record<string, string> = {
   topic: '主题',
-  source: '原文',
-  book: '原文',
-  summary: '总结',
-  'summary page': '总结',
-  'source summary page': '总结',
-  'topic summary': '总结',
-  concept: '概念',
-  entity: '实体',
+  source: '资料',
+  book: '资料',
+  page: '页面',
   excerpt: '摘录',
 };
 
-const CENTER_KINDS_EN = ['Topic', 'Source', 'Summary', 'Concept', 'Entity', 'Excerpt'];
+const CENTER_KINDS_EN = ['Topic', 'Source', 'Page', 'Excerpt'];
 
 /** kind 入参 → 中文类型（判定用）；空串 = 没传 */
 export function centerKindArg(raw: unknown, lang: McpUiLanguage = 'zh'): string {
@@ -238,9 +233,9 @@ export function centerKindArg(raw: unknown, lang: McpUiLanguage = 'zh'): string 
 const PAGE_KINDS = new Set<McpRelationKind>(['link']);
 
 /**
- * 同名同类型时一个候选的事实，从图上读：页面的关联 = 五种页面关系的邻居，所属 = 挂的原文
- * （主题页说归属的主题）；原文的关联 = 挂在它上面的页面，所属 = 收录它的主题。
- * 修改时间与正文另取（页面走 wiki 索引与 readWikiPage，原文走书库的导入时间与原文正文）。
+ * 同名同类型时一个候选的事实，从图上读：页面的关联 = 五种页面关系的邻居，所属 = 挂的资料
+ * （主题页说归属的主题）；资料的关联 = 挂在它上面的页面，所属 = 收录它的主题。
+ * 修改时间与正文另取（页面走 wiki 索引与 readWikiPage，资料走书库的导入时间与资料正文）。
  */
 async function centerFacts(
   node: McpRelationMapNode,

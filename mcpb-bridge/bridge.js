@@ -30,10 +30,10 @@ const IMPORT_TIMEOUT_MS = 230_000;
 
 /**
  * 某件工具该等多久。名字对不上的工具走默认档，交由 app 去报「未知工具」。
- * 走长档的只有 manage_topics：它的 move 动作接了原 import_article 的抓取解析职责。
+ * 走长档的只有 manage_files：它的 import 动作接了原 import_article 的抓取解析职责。
  */
 export function callTimeoutMs(tool) {
-  if (tool === 'manage_topics') return IMPORT_TIMEOUT_MS;
+  if (tool === 'manage_files') return IMPORT_TIMEOUT_MS;
   return CALL_TIMEOUT_MS;
 }
 
@@ -136,10 +136,10 @@ export function createBridge({ token, port, fetchImpl = globalThis.fetch, log = 
       });
     } catch (e) {
       // 超时不重探端口：重试等于再等一整轮，而 app 那边多半还在算
-      // manage_topics 超时时导入仍在 app 里跑（薄桥不等了不会让它停），要说清，免得模型重导一遍
+      // manage_files 超时时导入仍在 app 里跑（薄桥不等了不会让它停），要说清，免得模型重导一遍
       if (e?.name === 'TimeoutError' || e?.name === 'AbortError') {
         throw new BridgeError(
-          tool === 'manage_topics' ? msg().importBackground : msg().timeout(tool, timeout / 1000),
+          tool === 'manage_files' ? msg().importBackground : msg().timeout(tool, timeout / 1000),
         );
       }
       throw e;

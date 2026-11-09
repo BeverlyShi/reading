@@ -27,8 +27,16 @@ const TOPIC_NATIVE_FILE = '主题.tiptap.json';
 // i18n-exception: wiki 里的文件名（落盘数据）
 const TOPIC_LOGICAL_FILE = '主题.md';
 
-/** 放进文件夹就自动导入的原文扩展名（图片不算：照片集要用户自己建） */
-export const AUTO_IMPORT_EXTENSIONS = ['pdf', 'epub', 'mp4', 'mov', 'm4a', 'mp3', 'wav'];
+/**
+ * 放进文件夹不自动导入的：.md 是页面，.json 是主题原生文档这类 app 自己的文件。其余任何格式都认，
+ * 和 Finder 里放进来的文件一样出现在左栏。隐藏文件在主进程监听那一层就滤掉了。
+ */
+const NOT_AUTO_IMPORTED_EXTENSIONS = new Set(['md', 'json', 'tmp', 'part', 'crdownload', 'download']);
+
+/** 不是用户放进来的资料：Office 打开时的锁文件、依赖目录 */
+function isScratchPath(rel: string): boolean {
+  return rel.split('/').some(seg => seg.startsWith('.') || seg.startsWith('~$') || seg === 'node_modules' || seg === '__pycache__');
+}
 
 export interface ChangeStat {
   rel: string;
@@ -125,7 +133,7 @@ export function diskRel(rel: string): string {
 
 /** 放进这里的原文该不该自动导入：主题文件夹或 `待整理/` 里、扩展名对、不在照片集的相册文件夹里 */
 export function shouldAutoImport(rel: string, topicDirs: ReadonlySet<string>, books: readonly KnownBook[]): boolean {
-  if (!AUTO_IMPORT_EXTENSIONS.includes(extOf(rel))) return false;
+  if (NOT_AUTO_IMPORTED_EXTENSIONS.has(extOf(rel)) || isScratchPath(rel)) return false;
   if (!topicDirOf(rel, topicDirs) && !rel.startsWith(`${INBOX_DIR}/`)) return false;
   return !books.some(book => book.format === 'photos' && book.relPath && rel.startsWith(`${book.relPath}/`));
 }

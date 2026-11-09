@@ -196,6 +196,12 @@ export async function deleteFile(root: string, rel: string): Promise<void> {
   await invoke('wiki_delete_file', { root, rel });
 }
 
+/** 删一个原文文件（PDF、图片等）并提交一次 git；deleteFile 只认 .md */
+export async function deleteSourceFile(root: string, rel: string): Promise<void> {
+  const { invoke } = await import('@/platform');
+  await invoke('wiki_delete_source_file', { root, rel });
+}
+
 // ── 主题即文件夹：挪动、复制进来、.gitignore ─────────────────────────────────
 
 /** 挪动用的 rel 形状：同 validateWikiRel，但不限 .md（文件夹、PDF 也能挪） */
@@ -248,6 +254,21 @@ export async function listFiles(root: string, dir: string): Promise<string[]> {
   if (!isTauri()) return [];
   const { invoke } = await import('@/platform');
   return await invoke<string[]>('wiki_list_files', { root, dir });
+}
+
+/** 目录里的一项（wikiListDir 的出参）：文件的 size 是字节数，文件夹的 size 是里面有几项 */
+export interface WikiDirEntry {
+  rel: string;
+  isDir: boolean;
+  size: number | null;
+  mtimeMs: number | null;
+}
+
+/** 一个目录里的全部文件与文件夹（不只 .md，隐藏项跳过）；dir 为空串 = wiki 根，recursive 连子文件夹一起平铺 */
+export async function listDir(root: string, dir: string, recursive = false): Promise<WikiDirEntry[]> {
+  if (!isTauri()) return [];
+  const { invoke } = await import('@/platform');
+  return await invoke<WikiDirEntry[]>('wiki_list_dir', { root, dir, recursive });
 }
 
 /** 开始 / 换着 / 停止监听 wiki 根（null = 停）；变化经 `wiki:changed` 事件推回来 */

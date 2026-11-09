@@ -30,7 +30,7 @@ import { TOOLS as BRIDGE_TOOLS, TOOLS_EN as BRIDGE_TOOLS_EN, toolsFor } from '..
 import { listTools } from '../packages/mcp/src/listTools';
 
 /** 会真实写入用户数据的三件（edit_page 还管写速递，只写 digests/，同样是写） */
-const WRITE_TOOLS = ['manage_feeds', 'manage_topics', 'edit_page'];
+const WRITE_TOOLS = ['manage_feeds', 'manage_topics', 'manage_files', 'edit_page'];
 /** 读两件：action 必传、都有精简 / 详细两档 */
 const READ_TOOLS = ['check_feeds', 'browse_topics'];
 
@@ -51,14 +51,14 @@ describe('MCP 工具定义', () => {
   it('对外六件工具，按 app 的 tab 排：订阅两件、主题三件（地图并进 browse_topics、速递并进 edit_page），最后是看现场的 get_app_context', () => {
     expect(MCP_TOOLS).toEqual([
       'check_feeds', 'manage_feeds',
-      'browse_topics', 'manage_topics', 'edit_page', 'transcribe_media',
+      'browse_topics', 'manage_topics', 'manage_files', 'edit_page', 'transcribe_media',
       'get_app_context',
     ]);
   });
 
   it('可本地执行（先探 app、没开在无头侧跑）：读两件与 get_app_context；写工具整件只能转发（edit_page 的速递档在 dispatch 里按入参放行）', () => {
     expect(LOCAL_MCP_TOOLS).toEqual(['check_feeds', 'browse_topics', 'get_app_context']);
-    for (const name of ['manage_feeds', 'manage_topics', 'edit_page']) {
+    for (const name of ['manage_feeds', 'manage_topics', 'manage_files', 'edit_page']) {
       expect(LOCAL_MCP_TOOLS as readonly string[]).not.toContain(name);
     }
   });
@@ -78,7 +78,7 @@ describe('MCP 工具定义', () => {
   });
 
   it('点了名的操作直接做；取消关注用户自己导入的源要先提醒、确认后带 confirm 再调', () => {
-    for (const name of ['manage_feeds', 'manage_topics']) expect(tool(name).description).toMatch(/直接做/);
+    for (const name of ['manage_feeds', 'manage_topics', 'manage_files']) expect(tool(name).description).toMatch(/直接做/);
     expect(tool('manage_feeds').description).toMatch(/第一次调用不会删/);
     expect(tool('manage_feeds').inputSchema.properties.confirm.type).toBe('boolean');
   });
@@ -104,17 +104,34 @@ describe('MCP 工具定义', () => {
       ['check_feeds', ['list', 'read']],
       ['browse_topics', ['list', 'search', 'read', 'map']],
       ['manage_feeds', ['list', 'follow', 'unfollow', 'update', 'mark']],
-      ['manage_topics', ['create', 'rename', 'set_status', 'delete', 'move']],
-      ['edit_page', ['create', 'edit', 'delete']],
+      ['manage_topics', ['create', 'rename', 'set_status', 'delete']],
+      ['manage_files', ['import', 'mkdir', 'move', 'rename', 'delete', 'add_alias', 'remove_alias']],
+      ['edit_page', ['create', 'edit']],
     ] as const) {
       expect(tool(name).inputSchema.required).toEqual(['action']);
       expect(tool(name).inputSchema.properties.action.enum).toEqual([...actions]);
     }
   });
 
-  it('manage_topics 写明目标主题不存在时不自作主张新建——防手误建出一堆近似主题', () => {
-    expect(tool('manage_topics').description).toMatch(/不会自动新建/);
-    expect(tool('manage_topics').inputSchema.properties.new_topic).toBeDefined();
+  it('manage_files 写明目标主题不存在时不自作主张新建——防手误建出一堆近似主题', () => {
+    expect(tool('manage_files').description).toMatch(/不会自动新建/);
+    expect(tool('manage_files').inputSchema.properties.new_topic).toBeDefined();
+  });
+
+  it('manage_topics 只剩主题本身：move / items / from_topic / with_pages / new_topic 都删了', () => {
+    const props = tool('manage_topics').inputSchema.properties;
+    for (const gone of ['items', 'new_topic', 'from_topic', 'with_pages']) expect(props[gone], gone).toBeUndefined();
+  });
+
+  it('替身和链接分开：manage_files 不改页面正文、edit_page 不改主题文件夹；edit_page 有 folder、没有 delete / titles', () => {
+    expect(tool('manage_files').description).toMatch(/本工具不改页面正文。页面里的链接用 `edit_page`/);
+    expect(tool('edit_page').description).toMatch(/本工具不改主题文件夹。替身用 `manage_files`/);
+    expect(EN.find(item => item.name === 'manage_files')!.description).toMatch(/This tool does not change page bodies\. Links inside pages belong to `edit_page`/);
+    expect(EN.find(item => item.name === 'edit_page')!.description).toMatch(/This tool does not change Topic folders\. Aliases belong to `manage_files`/);
+    const props = tool('edit_page').inputSchema.properties;
+    expect(props.folder.type).toBe('string');
+    expect(props.titles).toBeUndefined();
+    expect(tool('manage_files').inputSchema.properties.with_contents.type).toBe('boolean');
   });
 
   it('browse_topics 的 map 以一篇为中心：参数 title + hops，只读不改', () => {
@@ -147,9 +164,10 @@ describe('MCP 工具定义', () => {
     expect(tool('edit_page').description).toMatch(/「交互模块写作规范」skill/);
   });
 
-  it('edit_page：kind 是「总结 / 概念 / 实体 / 速递」，edit 用 position / rewrite / module 区分用法，页面参数叫 title', () => {
+  it('edit_page：kind 是「页面 / 速递」（可选），edit 用 position / rewrite / module 区分用法，页面参数叫 title', () => {
     const props = tool('edit_page').inputSchema.properties;
-    expect(props.kind.enum).toEqual(['总结', '概念', '实体', '速递']);
+    expect(props.kind.enum).toEqual(['页面', '速递']);
+    expect(tool('edit_page').inputSchema.required).toEqual(['action']);
     expect(props.date.type).toBe('string');
     expect(props.position.enum).toEqual(['end']);
     expect(props.rewrite.type).toBe('boolean');
@@ -158,12 +176,13 @@ describe('MCP 工具定义', () => {
     expect(props.page).toBeUndefined();
   });
 
-  it('kind 词汇统一：browse_topics 六个固定值，「主题总结」与老动作名不再出现在任何说明里', () => {
-    const KINDS = ['主题', '原文', '总结', '概念', '实体', '摘录'];
+  it('kind 词汇统一：browse_topics 四个固定值，「主题总结」、概念 / 实体与老动作名不再出现在任何说明里', () => {
+    const KINDS = ['主题', '资料', '页面', '摘录'];
     expect(tool('browse_topics').inputSchema.properties.kind.enum).toEqual(KINDS);
     for (const lang of ['zh', 'en'] as const) {
       const text = JSON.stringify(toolDefs(lang));
       expect(text, lang).not.toMatch(/主题总结|read_page|read_book|action=topic|action=overview|get_relation_map/);
+      expect(text, lang).not.toMatch(/概念页|实体页|concept page|entity page/i);
     }
   });
 
@@ -175,7 +194,8 @@ describe('MCP 工具定义', () => {
     expect(flags('check_feeds')).toEqual({ readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true });
     expect(flags('manage_feeds')).toEqual({ readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true });
     expect(flags('browse_topics')).toEqual({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
-    expect(flags('manage_topics')).toEqual({ readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true });
+    expect(flags('manage_topics')).toEqual({ readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false });
+    expect(flags('manage_files')).toEqual({ readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true });
     expect(flags('edit_page')).toEqual({ readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false });
     expect(flags('get_app_context')).toEqual({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
     expect(flags('transcribe_media')).toEqual({ readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true });
@@ -284,13 +304,13 @@ describe('MCP 工具定义 · 中英两版', () => {
       expect(en(name).description).toMatch(/"待研究"\S* \(To research\)/);
       expect(en(name).description).toMatch(/exactly as written/);
     }
-    expect(en('edit_page').inputSchema.properties.kind.description).toMatch(/"概念"\S* \(concept\)/);
-    expect(en('browse_topics').description).toMatch(/"摘录"\S* \(excerpts?\)/);
+    expect(en('edit_page').inputSchema.properties.kind.description).toMatch(/"页面"\S* \(page\)/);
+    expect(en('browse_topics').description).toMatch(/"摘录"\S* \([Ee]xcerpts?\)/);
   });
 
   it('英文版也守住硬规则：写工具点明写数据、不自动新建主题、自己导入的源先提醒', () => {
     for (const name of WRITE_TOOLS) expect(en(name).description).toMatch(/really writes/);
-    expect(en('manage_topics').description).toMatch(/not created automatically/);
+    expect(en('manage_files').description).toMatch(/not created automatically/);
     expect(en('manage_feeds').description).toMatch(/confirm: true/);
   });
 

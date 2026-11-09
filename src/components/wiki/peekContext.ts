@@ -18,6 +18,8 @@ export interface PeekOpenOptions {
   position?: string;
   /** 资料栏打开的侧预览只读；正式 wiki 页与关系图预览仍可编辑。 */
   readOnly?: boolean;
+  /** 左栏单击：开预览标签，下一次单击把它换掉，双击才固定 */
+  preview?: boolean;
   /** ⌘/Ctrl 点链接：开后台标签，当前看的这一页不换。 */
   background?: boolean;
   /** 新建的概念 / 实体页打开时直接进编辑态（免点「编辑」）；只生效一次，不随标签持久化 */

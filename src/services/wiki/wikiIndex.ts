@@ -24,7 +24,7 @@
 import { stripBlockId } from './blockIds';
 import { parsePage, type QuestionStatus } from './frontmatter';
 import {
-  EXCERPT_FILE_SUFFIX, fileBaseOfRel, INBOX_DIR, isFolderTopicRel, pageTitleOfRel, topicDirOf, topicDirsOfTree,
+  EXCERPT_FILE_SUFFIX, fileBaseOfRel, INBOX_DIR, isFolderTopicRel, pageTitleOfRel, SOURCE_REF_TYPE, topicDirOf, topicDirsOfTree,
 } from './wikiLayout';
 import { extractLinks, normalizeLinkRel, normalizeLinkTarget } from './links';
 import { listTree, readFile, type WikiEntry } from './wikiService';
@@ -113,6 +113,8 @@ export interface WikiIndex<T extends LegacyAwarePageType = WikiPageType> {
   topicDirs?: ReadonlySet<string>;
   /** 新布局里页头 `type: source` 的原文快照：不是 wiki 页面、不进上面任何一张表，只记 rel → 页头 book_id */
   sourceSnapshots?: Map<string, string | null>;
+  /** 替身文件（页头 `type: source-ref`）：rel → 它引用的书 id。同样不成页；替身所在的主题算有这份资料 */
+  sourceRefs?: Map<string, string>;
   /** 建索引时用的原文位置（书 id → rel_path）；单页增量沿用它，新布局主题页的 bookIds 由它推出 */
   bookLocations?: ReadonlyMap<string, string>;
   byType: Record<T, WikiPage<T>[]>;
@@ -213,7 +215,7 @@ function slotOf(rel: string, topicDirs?: ReadonlySet<string>): Slot | null {
  */
 function folderTypeOf(rel: string, meta: PageTypeMeta): WikiPageType | null {
   const type = meta.type?.trim().toLowerCase();
-  if (type === 'source') return null;
+  if (type === 'source' || type === SOURCE_REF_TYPE) return null;
   if (type === 'concept' || type === 'entity') return type;
   if (type === 'excerpt' || (meta.bookId && fileBaseOfRel(rel).endsWith(EXCERPT_FILE_SUFFIX))) return 'excerpt';
   return 'output';
@@ -261,7 +263,7 @@ const titleOf = pageTitleOfRel;
 type PageSeed =
   | { rel: string; failed: true }
   /** 新布局的原文快照：占一格只为记进 sourceSnapshots，不成页 */
-  | { rel: string; failed?: false; snapshot: true; bookId: string | null }
+  | { rel: string; failed?: false; snapshot: true; bookId: string | null; ref?: boolean }
   | {
       rel: string;
       failed?: false;
@@ -351,7 +353,10 @@ function seedFromText(rel: string, text: string, mtimeMs: number | null, ctx: Pa
     bookIds = [];
   } else {
     const folderType = folderTypeOf(rel, parsed.meta);
-    if (!folderType) return { rel, snapshot: true, bookId: parsed.meta.bookId };
+    if (!folderType) {
+      const ref = parsed.meta.type?.trim().toLowerCase() === SOURCE_REF_TYPE;
+      return { rel, snapshot: true, bookId: parsed.meta.bookId, ...(ref ? { ref } : {}) };
+    }
     type = folderType;
     topic = slot.topicDir;
   }
@@ -415,6 +420,7 @@ function assembleIndex(
   const topicDirs = topicDirsOfTree(seeds.map(seed => ({ relPath: seed.rel, isDir: false })));
   index.topicDirs = topicDirs;
   index.sourceSnapshots = new Map();
+  index.sourceRefs = new Map();
   if (bookLocations) index.bookLocations = bookLocations;
 
   /** 新布局主题页的原文：rel_path 落在这个主题文件夹里的书（任意深度），按书 id 排好保证两条路径结果一致 */
@@ -425,6 +431,16 @@ function assembleIndex(
     const list = booksInTopic.get(dir);
     if (list) list.push(bookId);
     else booksInTopic.set(dir, [bookId]);
+  }
+  // 替身所在的主题也算有这份资料。书已经不在了的替身不算（书被删时替身一起删，这里只防万一）
+  for (const seed of seeds) {
+    if (seed.failed || !seed.snapshot || !seed.ref || !seed.bookId) continue;
+    if (bookLocations && !bookLocations.has(seed.bookId)) continue;
+    const dir = topicDirOf(seed.rel, topicDirs);
+    if (!dir) continue;
+    const list = booksInTopic.get(dir);
+    if (!list) booksInTopic.set(dir, [seed.bookId]);
+    else if (!list.includes(seed.bookId)) list.push(seed.bookId);
   }
   for (const list of booksInTopic.values()) list.sort();
 
@@ -438,7 +454,8 @@ function assembleIndex(
       continue;
     }
     if (seed.snapshot) {
-      index.sourceSnapshots.set(seed.rel, seed.bookId);
+      if (!seed.ref) index.sourceSnapshots.set(seed.rel, seed.bookId);
+      else if (seed.bookId) index.sourceRefs.set(seed.rel, seed.bookId);
       continue;
     }
     const { rel, type } = seed;
@@ -571,8 +588,11 @@ function isCrossTopicOnly(bucket: ReadonlyArray<{ rel: string }>): boolean {
 }
 
 /** 索引里的原文快照 → seed，增量重建时原样传下去 */
-function snapshotSeeds(index: Pick<WikiIndex, 'sourceSnapshots'>): PageSeed[] {
-  return [...(index.sourceSnapshots ?? [])].map(([rel, bookId]) => ({ rel, snapshot: true as const, bookId }));
+function snapshotSeeds(index: Pick<WikiIndex, 'sourceSnapshots' | 'sourceRefs'>): PageSeed[] {
+  return [
+    ...[...(index.sourceSnapshots ?? [])].map(([rel, bookId]) => ({ rel, snapshot: true as const, bookId })),
+    ...[...(index.sourceRefs ?? [])].map(([rel, bookId]) => ({ rel, snapshot: true as const, bookId, ref: true })),
+  ];
 }
 
 /** 索引里现有一页 → seed（增量重建与并入遗留页时复用上一轮的解析产物） */
@@ -685,7 +705,7 @@ export function updateWikiIndexPage(
   if (slot === null || (slot.kind === 'legacy' && slot.type === 'source')) return prev;
   const next = seedFromText(rel, text, mtimeMs, ctx);
   // 新布局里一份原文快照被改了还是快照：不影响任何页面
-  if (next.snapshot && !prev.byRel.has(rel) && prev.sourceSnapshots?.get(rel) === next.bookId) return prev;
+  if (next.snapshot && !prev.byRel.has(rel) && (next.ref ? prev.sourceRefs?.get(rel) : prev.sourceSnapshots?.get(rel)) === next.bookId) return prev;
 
   const seeds: PageSeed[] = [];
   let replaced = false;

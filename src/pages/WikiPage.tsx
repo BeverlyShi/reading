@@ -34,17 +34,15 @@ import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import { moveTopicMaterials } from '@/services/wiki/topicMaterials';
 import { deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
 import { createTopicFile, isValidTopicTitle, titleRuleMessage } from '@/services/topics/createTopic';
-import {
-  createKnowledgePage, KNOWLEDGE_LABEL, type KnowledgeKind,
-} from '@/services/topics/createKnowledge';
 import { createTopicOutput } from '@/services/topics/createOutput';
 import { movePageToTopic } from '@/services/topics/movePageToTopic';
 import { relocate } from '@/services/wiki/relocate';
 import { migrateTopicNote } from '@/services/topics/migrateTopicNote';
-import { caseOnlyMessage, planOutputRename, renameOutput } from '@/services/topics/renameOutput';
+import { caseOnlyMessage, planOutputRename } from '@/services/topics/renameOutput';
+import { deleteEntries, makeFolder, moveEntries, renameEntry, undoMoves, type FileEntry } from '@/services/topics/topicFileOps';
 import { renameTopic } from '@/services/topics/renameTopic';
 import { moveBooksToTopic, revertBooksTopics, setBooksTopics, type TopicBooksChange } from '@/services/topics/setBooksTopics';
-import { freeSourceRel, importDestDir, moveBooksToFolder, undoBookMoves } from '@/services/sources/bookFolders';
+import { importDestDir } from '@/services/sources/bookFolders';
 import { removeFolderTopic } from '@/services/topics/deleteTopic';
 import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
 import { useBookStore } from '@/stores/bookStore';
@@ -62,7 +60,6 @@ import type { OpenBookRequest } from '@/components/wiki/WikiPageShell';
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
 import { cn } from '@/lib/utils';
 import { needsDragRegion } from '@/lib/platform';
-import { TopicMapList } from '@/components/wiki/TopicMapDrawer';
 import { bookIdOfTabRel, bookTabRel } from '@/components/wiki/DocCard';
 import { TopicMaterialsTable } from '@/components/wiki/TopicMaterialsTable';
 import { TopicHomeCards } from '@/components/wiki/TopicHomeCards';
@@ -72,9 +69,9 @@ import { DeleteMaterialDialog } from '@/components/materials/DeleteMaterialDialo
 import { TopicWorkspaceHeader } from '@/components/topics/TopicWorkspaceHeader';
 import { truncateTitle } from '@/components/topics/topicVisuals';
 import { LoadingVeil } from '@/components/LoadingVeil';
+import { addBookRef, refsOfBook } from '@/services/sources/bookRefs';
 import { TopicFileTree } from '@/components/topics/TopicFileTree';
 import { buildTopicTree, treeBaseName, treeParentOf, type TopicTreeNode } from '@/components/topics/topicTreeModel';
-import { ensureDir, removeDir } from '@/services/wiki/wikiService';
 import { useAgentStore } from '@/stores/agentStore';
 import { topicDescriptionDoc, topicDescriptionOf } from '@/services/topics/topicDescription';
 
@@ -160,7 +157,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   }, []);
   const [source, setSource] = useState(false);
   const [adding, setAdding] = useState(false);
-  const [knowledgeBusy, setKnowledgeBusy] = useState(false);
   /** 地图列表里要删的原文（删原文不可撤销，走确认框）；确认后本主题这边走文档链路摘掉 */
   const [deletingBookId, setDeletingBookId] = useState<string | null>(null);
   const deleteBookWorkspace = useRef<TopicWorkspace | null>(null);
@@ -421,15 +417,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     };
   };
 
-  /** 移出本主题：单一归属下原文只在这一个主题，移出就回到未归类 */
-  const removeBook = (bookId: string, workspace: TopicWorkspace) => {
-    if (!displayPage) return;
-    const restore = detachBook(bookId, workspace);
-    toast(t('topic.bookRemoved', { topic: truncateTitle(displayPage.title, 12), item: quoted(bookTitle(bookId), 'book') }), {
-      action: { label: t('undo'), onClick: restore },
-    });
-  };
-
   /** 原文移到别的主题：本主题这边走文档链路摘掉，目标主题定点写盘；撤销两边都还原 */
   const moveBook = (bookId: string, targetRel: string, workspace: TopicWorkspace, created?: string) => {
     const targetTitle = created ?? displayIndex.byRel.get(targetRel)?.title;
@@ -454,12 +441,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
         },
       },
     });
-  };
-
-  /** 「其他」组里未归类的原文加入本主题 */
-  const addListedBook = (bookId: string) => {
-    if (!displayPage) return;
-    addBooks([bookId], t('topic.bookAddedTo', { item: quoted(bookTitle(bookId), 'book'), topic: truncateTitle(displayPage.title, 12) }));
   };
 
   /** 首页「新建照片集」：落库 → 放进书库 → 挂进本主题（走打开中文档的写入链路）；返回新照片集 id 让卡片进入改名态 */
@@ -570,12 +551,13 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   const deletePage = async (pageRel: string, workspace: TopicWorkspace) => {
     const page = displayIndex.byRel.get(pageRel);
     if (!root || !page) return;
-    const refs = new Set((displayIndex.backlinks.get(pageRel) ?? []).filter(from => from !== pageRel)).size;
     const name = quoted(page.title, page.type === 'concept' || page.type === 'entity' ? 'knowledge' : 'page');
     try {
       await settlePage(pageRel, workspace);
-      const before = await readFile(root, pageRel);
-      await deleteFile(root, pageRel);
+      const [result] = await deleteEntries(root, displayIndex, [{ kind: 'page', rel: pageRel }], {}, { books });
+      if (result.status !== 'deleted') throw new Error(result.reason);
+      const before = result.content ?? '';
+      const refs = result.danglingFrom?.length ?? 0;
       dismissCreatedOutputToast(pageRel);
       await refreshAll();
       toast(refs > 0 ? t('topic.deletedWithRefs', { name, count: refs }) : t('topic.deleted', { name }), {
@@ -650,7 +632,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   };
 
   /**
-   * 文档标题框提交：清洗 → 没变 / 清空取「未命名总结」→ 只改大小写不支持 → 查重；
+   * 文档标题框提交：清洗 → 没变 / 清空取「未命名页面」→ 只改大小写不支持 → 查重；
    * 能改就 flush → 作废欠着的保存 → 建新删旧并改写反链 → 标签换 rel → 刷新 → 关掉新建撤销 toast。成功不弹 toast。
    */
   // ── 主题即文件夹：左栏文件树 ──
@@ -661,31 +643,26 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     () => (topicDir ? buildTopicTree(topicDir, wikiTree, displayIndex, books) : []),
     [topicDir, wikiTree, displayIndex, books],
   );
-  /** 文件树里各条目当前的位置（小写），挪进去时撞名靠它换「名字 2」 */
-  const takenRels = () => new Set(useWikiStore.getState().tree.map(entry => entry.relPath.toLowerCase()));
+  /** 左栏一行 → 文件操作的一项 */
+  const fileEntryOf = (node: TopicTreeNode): FileEntry => (node.kind === 'book'
+    ? { kind: node.reference ? 'alias' : 'book', rel: node.rel, bookId: node.bookId }
+    : { kind: node.kind, rel: node.rel });
 
   const treeMove = async (node: TopicTreeNode, targetDir: string, workspace: TopicWorkspace) => {
     if (!root) return;
     const targetName = targetDir === topicDir ? t('tree.topicRoot', { ns: 'topics' }) : treeBaseName(targetDir);
     try {
-      if (node.kind === 'book') {
-        const moves = await moveBooksToFolder(root, [node.bookId], targetDir, { index: displayIndex });
-        await refreshAll();
-        if (moves.length) {
-          toast(t('tree.moved', { ns: 'topics', name: targetName }), {
-            action: { label: t('undo'), onClick: () => void undoBookMoves(root, moves).then(refreshAll) },
-          });
-        }
-        return;
-      }
-      const to = freeSourceRel(targetDir, treeBaseName(node.rel), takenRels());
-      await relocate(root, [{ from: node.rel, to }], { index: displayIndex });
-      if (node.kind === 'page') workspace.renameRel(node.rel, to);
+      const { results: [result], undo } = await moveEntries(root, displayIndex, [fileEntryOf(node)], targetDir, { books });
+      if (result.status === 'failed') { toast.error(result.reason ?? ''); return; }
+      const to = result.to ?? node.rel;
+      const moved = result.status === 'moved' && to !== node.rel;
+      if (moved && node.kind === 'page') workspace.renameRel(node.rel, to);
       await refreshAll();
+      if (!moved) return;
       toast(t('tree.moved', { ns: 'topics', name: targetName }), {
         action: {
           label: t('undo'),
-          onClick: () => void relocate(root, [{ from: to, to: node.rel }]).then(() => {
+          onClick: () => void undoMoves(root, undo).then(() => {
             if (node.kind === 'page') workspace.renameRel(to, node.rel);
             return refreshAll();
           }),
@@ -704,11 +681,8 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       return;
     }
     if (node.kind !== 'folder') return;
-    if (!isValidTopicTitle(name)) { toast.error(titleRuleMessage()); return; }
-    const to = `${treeParentOf(node.rel)}/${name}`;
-    if (takenRels().has(to.toLowerCase())) { toast.error(t('tree.nameTaken', { ns: 'topics', name })); return; }
     try {
-      await relocate(root, [{ from: node.rel, to }], { index: displayIndex });
+      await renameEntry(root, displayIndex, { kind: 'folder', rel: node.rel }, name, {}, { books });
       await refreshAll();
     } catch (e) {
       toast.error(String(e instanceof Error ? e.message : e));
@@ -716,13 +690,42 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     void workspace;
   };
 
+  /**
+   * 在主题里删一份资料：其他主题还在用的只拿掉本主题这一行（替身可撤销），没人用了才弹删除确认、真删。
+   */
+  const requestDeleteBook = async (bookId: string, workspace: TopicWorkspace) => {
+    const book = books.find(item => item.id === bookId);
+    const openConfirm = () => { deleteBookWorkspace.current = workspace; setDeletingBookId(bookId); };
+    if (!root || !topicDir || !book) { openConfirm(); return; }
+    try {
+      const localRef = refsOfBook(displayIndex, bookId).find(ref => ref.startsWith(`${topicDir}/`));
+      const entryRel = book.relPath?.startsWith(`${topicDir}/`) ? book.relPath : localRef;
+      if (!entryRel) { openConfirm(); return; }
+      const [result] = await deleteEntries(root, displayIndex, [{ kind: 'book', rel: entryRel, bookId }], { deleteUnusedBooks: false }, { books });
+      if (result.status === 'needs_confirm') { openConfirm(); return; }
+      if (result.status === 'failed') { toast.error(result.reason ?? ''); return; }
+      workspace.closeTabs(tabRel => tabRel === bookTabRel(bookId));
+      await refreshAll();
+      const destDir = localRef ? treeParentOf(localRef) : null;
+      toast(t('tree.removedFromTopic', { ns: 'topics', name: book.title }), destDir ? {
+        action: {
+          label: t('undo'),
+          onClick: () => void addBookRef(root, book, destDir).then(refreshAll),
+        },
+      } : undefined);
+    } catch (e) {
+      toast.error(String(e instanceof Error ? e.message : e));
+    }
+  };
+
   const treeDelete = async (node: TopicTreeNode, workspace: TopicWorkspace) => {
     if (!root) return;
     if (node.kind === 'page') { await deletePage(node.rel, workspace); return; }
-    if (node.kind === 'book') { deleteBookWorkspace.current = workspace; setDeletingBookId(node.bookId); return; }
-    if (node.children.length > 0) { toast(t('tree.folderNotEmpty', { ns: 'topics' })); return; }
+    if (node.kind === 'book') { await requestDeleteBook(node.bookId, workspace); return; }
     try {
-      await removeDir(root, node.rel, { recursive: true });
+      const [result] = await deleteEntries(root, displayIndex, [{ kind: 'folder', rel: node.rel }], {}, { books });
+      if (result.status === 'not_empty') { toast(t('tree.folderNotEmpty', { ns: 'topics' })); return; }
+      if (result.status === 'failed') { toast.error(result.reason ?? ''); return; }
       await refreshAll();
     } catch (e) {
       toast.error(String(e instanceof Error ? e.message : e));
@@ -733,16 +736,16 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     if (!root) return;
     const agent = useAgentStore.getState();
     if (!(node.kind === 'book' && node.format === 'photos')) {
-      agent.addAttachments([{ name: treeBaseName(node.rel), path: `${root.replace(/\/+$/, '')}/${node.rel}` }]);
+      const fileRel = node.kind === 'book' ? node.fileRel : node.rel;
+      agent.addAttachments([{ name: treeBaseName(fileRel), path: `${root.replace(/\/+$/, '')}/${fileRel}` }]);
     }
     agent.setPanelOpen(true);
   };
 
   const treeNewFolder = async (dir: string): Promise<string | null> => {
     if (!root) return null;
-    const rel = freeSourceRel(dir, t('tree.newFolderName', { ns: 'topics' }), takenRels());
     try {
-      await ensureDir(root, rel, { keep: true });
+      const rel = await makeFolder(root, dir, t('tree.newFolderName', { ns: 'topics' }), { exact: false }, { books });
       await refreshTree?.();
       return rel;
     } catch (e) {
@@ -776,9 +779,12 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       return null;
     }
     try {
-      if (!await flushCard()) throw new Error(t('topic.saveFailed'));
-      await discardWikiWrites(root, outputRel);
-      const next = await renameOutput(root, index, outputRel, plan.title);
+      const { rel: next } = await renameEntry(root, index, { kind: 'page', rel: outputRel }, plan.title, {
+        beforeWrite: async pageRel => {
+          if (!await flushCard()) throw new Error(t('topic.saveFailed'));
+          await discardWikiWrites(root, pageRel);
+        },
+      }, { books });
       workspaceRef.current?.renameRel(outputRel, next);
       await refreshAll();
       dismissCreatedOutputToast(outputRel);
@@ -792,40 +798,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   // ── 在资料下自建概念 / 实体 ──
 
   /** 起名查重的补充：文件树里有、索引里没有的文件名 */
-
-  /** 新建的撤销，同新建文档：关标签 → 作废欠着的保存 → 删文件 → 刷新 */
-  const undoCreatedPage = (wikiRoot: string, pageRel: string, workspace: TopicWorkspace | null) => {
-    workspace?.closeTabs(tabRel => tabRel === pageRel);
-    void (async () => {
-      try {
-        await discardWikiWrites(wikiRoot, pageRel);
-        await deleteFile(wikiRoot, pageRel);
-        await refreshAll();
-      } catch {
-        toast.error(t('topic.undoFailedManual'));
-      }
-    })();
-  };
-
-  /** 标签条「+」/ 首页「新建 ▾」/ 文件树「+」里起好名字的概念 / 实体：建在本主题下（dirRel 指定子文件夹，缺省主题根），开标签进编辑 */
-  const createKnowledge = async (workspace: TopicWorkspace, kind: KnowledgeKind, name: string, dirRel?: string) => {
-    if (!root || !displayPage || knowledgeBusy) return;
-    const label = KNOWLEDGE_LABEL[kind];
-    setKnowledgeBusy(true);
-    try {
-      const pageRel = await createKnowledgePage(root, { kind, name, topicTitle: displayPage.title, dirRel });
-      await refreshAll();
-      if (!mounted.current) return;
-      workspace.openPeek(pageRel, { editing: true });
-      toast(t('topic.knowledgeCreated', { kind: label.toLowerCase(), title: truncateTitle(name, 12) }), {
-        action: { label: t('undo'), onClick: () => undoCreatedPage(root, pageRel, workspace) },
-      });
-    } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : t('topic.knowledgeCreateFailed', { kind: label.toLowerCase() }));
-    } finally {
-      if (mounted.current) setKnowledgeBusy(false);
-    }
-  };
 
   /** 页头原地改名：不合规 / 重名 / 写盘失败返回原因（调用方弹 toast），成功返回 null */
   const handleRename = async (title: string): Promise<string | null> => {
@@ -939,22 +911,21 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
             tree={topicDir ? workspace => (
               <TopicFileTree
                 topicDir={topicDir}
+                wikiRoot={root}
                 title={displayPage?.title ?? ''}
                 status={(displayPage?.status ?? '未解答') as QuestionStatus} // i18n-exception: 页头 status 的落盘值
                 nodes={treeNodes}
                 activeRel={treeActiveRel(workspace)}
                 readOnly={!organizable}
                 onGoHome={workspace.openNote}
-                onOpen={node => workspace.openPeek(node.kind === 'book' ? bookTabRel(node.bookId) : node.rel)}
+                onOpen={(node, pin) => workspace.openPeek(node.kind === 'book' ? bookTabRel(node.bookId) : node.rel, { preview: !pin })}
+                onOpenBeside={node => workspace.openBeside(node.kind === 'book' ? bookTabRel(node.bookId) : node.rel)}
                 onMove={(node, dir) => void treeMove(node, dir, workspace)}
                 canRename={node => node.kind === 'folder' || (node.kind === 'page' && node.pageType === 'output')}
                 onRename={(node, name) => void treeRename(node, name, workspace)}
                 onDelete={node => void treeDelete(node, workspace)}
                 onAsk={treeAsk}
-                knowledgeIndex={displayIndex}
                 onNewSummary={dir => void createOutput(workspace, dir)}
-                onNewKnowledge={(dir, kind, name) => void createKnowledge(workspace, kind, name, dir)}
-                onOpenExisting={pageRel => workspace.openPeek(pageRel)}
                 onNewFolder={treeNewFolder}
                 onImport={dir => onImport?.(dir === topicDir ? null : dir.slice(topicDir.length + 1))}
                 onCollapse={workspace.toggleTree}
@@ -1008,58 +979,26 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                 ) : null
               );
             } : undefined}
-            left={isTopic ? (openLink, focusedRel, workspace) => {
+            left={isTopic ? (openLink, _focusedRel, workspace) => {
               workspaceRef.current = workspace;
-              return (
-                <>
-                  {workspace.mapInline ? (
-                    <TopicHomeCards
-                      topic={displayPage}
-                      graph={workspace.mapGraph}
-                      books={books}
-                      freshIds={freshIds}
-                      disabled={!organizable}
-                      onOpen={item => openLink(item.bookId && item.type === 'book' ? bookTabRel(item.bookId) : item.rel!)}
-                      onViewAll={category => workspace.openMaterials?.(category)}
-                      onAddExisting={() => setAdding(true)}
-                      onImport={onImport ? () => onImport(null) : undefined}
-                      newPage={{
-                        index: displayIndex,
-                        onNewSummary: () => void createOutput(workspace),
-                        onNewKnowledge: (kind, name) => void createKnowledge(workspace, kind, name),
-                        onOpenExisting: pageRel => workspace.openPeek(pageRel),
-                      }}
-                      onCreateAlbum={createPhotoAlbum}
-                      onRenameAlbum={renamePhotoAlbum}
-                      onDeleteAlbum={bookId => { deleteBookWorkspace.current = workspace; setDeletingBookId(bookId); }}
-                    />
-                  ) : (
-                    <TopicMapList
-                      topic={displayPage}
-                      graph={workspace.mapGraph}
-                      index={displayIndex}
-                      focusedRel={focusedRel}
-                      disabled={!organizable}
-                      onOpenPage={openLink}
-                      onAddExisting={() => setAdding(true)}
-                      onImport={onImport ? () => onImport(null) : undefined}
-                      onOpenMaterialFullScreen={openReferencedBook}
-                      onRemoveBook={bookId => removeBook(bookId, workspace)}
-                      onMoveBook={root ? (bookId, topicRel) => moveBook(bookId, topicRel, workspace) : undefined}
-                      onAddBook={addListedBook}
-                      onDeleteBook={bookId => { deleteBookWorkspace.current = workspace; setDeletingBookId(bookId); }}
-                      onMovePage={root ? (pageRel, topicRel) => void movePage(pageRel, topicRel, workspace) : undefined}
-                      onDeletePage={root ? pageRel => void deletePage(pageRel, workspace) : undefined}
-                      onCreateTopicMove={root && organizable ? (topicTitle, item) => void createTopicMove(topicTitle, item, workspace) : undefined}
-                      newPage={{
-                        onNewSummary: () => void createOutput(workspace),
-                        onNewKnowledge: (kind, name) => void createKnowledge(workspace, kind, name),
-                        onOpenExisting: pageRel => workspace.openPeek(pageRel),
-                      }}
-                    />
-                  )}
-                </>
-              );
+              // 只有铺在主题首页时地图下面接分类卡；地图抽屉里只放地图，不再列文字版清单
+              return workspace.mapInline ? (
+                <TopicHomeCards
+                  topic={displayPage}
+                  graph={workspace.mapGraph}
+                  books={books}
+                  freshIds={freshIds}
+                  disabled={!organizable}
+                  onOpen={item => openLink(item.bookId && item.type === 'book' ? bookTabRel(item.bookId) : item.rel!)}
+                  onViewAll={category => workspace.openMaterials?.(category)}
+                  onAddExisting={() => setAdding(true)}
+                  onImport={onImport ? () => onImport(null) : undefined}
+                  newPage={{ onNewSummary: () => void createOutput(workspace) }}
+                  onCreateAlbum={createPhotoAlbum}
+                  onRenameAlbum={renamePhotoAlbum}
+                  onDeleteAlbum={bookId => void requestDeleteBook(bookId, workspace)}
+                />
+              ) : null;
             } : undefined}
           />
         )}

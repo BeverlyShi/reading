@@ -64,10 +64,10 @@
     "source": "Source",
     "unclassified": "Unsorted",
     "topicSubtitle": "Topic · {{status}}",
-    "outputSubtitle": "Summary · {{topic}}",
-    "output": "Summary",
+    "outputSubtitle": "Page · {{topic}}",
+    "output": "Page",
     "title": "Recent",
-    "empty": "Topics, summaries, and sources you open will show up here. Click one to go back to it."
+    "empty": "Topics, pages, and sources you open will show up here. Click one to go back to it."
   },
   "cancel": "Cancel",
   "save": "Save",

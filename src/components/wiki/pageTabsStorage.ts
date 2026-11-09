@@ -22,6 +22,7 @@ export interface SavedTab {
   readOnly: boolean;
   pinned: boolean;
   main?: true;
+  preview?: true;
 }
 
 export interface SavedPane {
@@ -51,6 +52,7 @@ export function serializeTabs(state: TabsState): SavedTabs {
         readOnly: tab.readOnly,
         pinned: tab.pinned,
         ...(tab.main ? { main: true as const } : {}),
+        ...(tab.preview ? { preview: true as const } : {}),
       })),
       active: Math.max(0, pane.tabs.findIndex(tab => tab.id === pane.activeId)),
     })),
@@ -76,6 +78,7 @@ function readTab(value: unknown): SavedTab | null {
     readOnly: value.readOnly === true,
     pinned: value.pinned === true,
     ...(value.main === true ? { main: true as const } : {}),
+    ...(value.preview === true ? { preview: true as const } : {}),
   };
 }
 
@@ -135,6 +138,7 @@ export function hydrateTabs(saved: unknown, mainRel: string, exists: (rel: strin
           cursor,
           readOnly: savedTab.readOnly,
           pinned: savedTab.pinned,
+          ...(savedTab.preview ? { preview: true as const } : {}),
         };
       }
       if (seen.has(tab.rel)) return;

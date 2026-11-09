@@ -7,7 +7,7 @@
  * 选路两条：
  *  1. LOCAL_MCP_TOOLS（读两件与 get_app_context）与 edit_page 的速递 create（kind=速递）**先试 app**：开着就转发过去
  *     （那侧能拉新、能现抓全文、写完速递订阅页立刻刷新），没开才在本进程里执行；
- *  2. 其余写工具（manage_feeds / manage_topics / edit_page 的其余调用）一律转发，app 没开由 callApp 说清楚。
+ *  2. 其余写工具（manage_feeds / manage_topics / manage_files / edit_page 的其余调用）一律转发，app 没开由 callApp 说清楚。
  */
 
 import {

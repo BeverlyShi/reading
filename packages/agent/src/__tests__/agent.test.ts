@@ -68,7 +68,7 @@ describe('createWenjiAgent', () => {
   });
 
   it('工具：读文件三件 + 六件，没有写文件和执行命令（本机没 rg 时也没有 grep）', () => {
-    for (const name of ['read', 'ls', 'find', 'check_feeds', 'browse_topics', 'edit_page', 'manage_topics', 'manage_feeds', 'get_app_context']) {
+    for (const name of ['read', 'ls', 'find', 'check_feeds', 'browse_topics', 'edit_page', 'manage_topics', 'manage_files', 'manage_feeds', 'get_app_context']) {
       expect(agent.tools).toContain(name);
     }
     for (const name of ['bash', 'write', 'edit', 'powershell']) {

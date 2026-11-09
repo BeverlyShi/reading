@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest';
 import { appNotRunning } from '../packages/mcp/src/appBridge';
 
-const WRITE_TOOLS = ['manage_feeds', 'manage_topics', 'edit_page', 'transcribe_media'];
+const WRITE_TOOLS = ['manage_feeds', 'manage_topics', 'manage_files', 'edit_page', 'transcribe_media'];
 
 describe('reading-mcp App bridge 错误文案', () => {
   it.each(WRITE_TOOLS)('%s 说清 app 未在运行、要 app 做什么、以及重试方式', tool => {
@@ -21,7 +21,8 @@ describe('reading-mcp App bridge 错误文案', () => {
 
   it('每件写工具给的是它自己的理由，不是同一句套话', () => {
     expect(appNotRunning('manage_feeds')).toContain('发现订阅地址');
-    expect(appNotRunning('manage_topics')).toContain('抓取解析');
+    expect(appNotRunning('manage_topics')).toContain('主题文件');
+    expect(appNotRunning('manage_files')).toContain('抓取解析');
     expect(appNotRunning('edit_page')).toContain('索引');
     expect(appNotRunning('transcribe_media')).toContain('百炼 Key');
   });

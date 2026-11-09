@@ -12,12 +12,12 @@
  */
 
 import { getBookLocations, wikiAbsPath } from '@/services/bookLocationService';
-import { placeBookFile, rewriteTranscriptSnapshot, type PlaceableBook } from '@/services/sources/sourceFiles';
+import { isCopiedFormat, placeBookFile, rewriteTranscriptSnapshot, type PlaceableBook } from '@/services/sources/sourceFiles';
 import { relocate, relocateRemoved, type RelMove } from '@/services/wiki/relocate';
 import type { WikiIndex } from '@/services/wiki/wikiIndex';
 import { excerptRelForSource, INBOX_DIR, isFolderTopicRel } from '@/services/wiki/wikiLayout';
 import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
-import { commitWiki, deleteFile, removeDir } from '@/services/wiki/wikiService';
+import { commitWiki, deleteFile, deleteSourceFile, removeDir } from '@/services/wiki/wikiService';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import type { Book } from '@/types/book';
@@ -99,7 +99,7 @@ export function planBookMoves(
 
 /** 阅读器读文件的路径：落了盘的 epub / pdf 读 wiki 里那份（root + rel_path），其余照旧 file_path */
 export function resolveBookPath(book: Pick<Book, 'format' | 'filePath' | 'relPath'>, root: string | null | undefined): string {
-  if (root && book.relPath && (book.format === 'epub' || book.format === 'pdf')) return wikiAbsPath(root, book.relPath);
+  if (root && book.relPath && (book.format === 'epub' || book.format === 'pdf' || book.format === 'image' || book.format === 'file')) return wikiAbsPath(root, book.relPath);
   return book.filePath;
 }
 
@@ -138,6 +138,12 @@ export async function moveBooksToFolder(
     message: opts.message ?? `wiki: 原文移到 ${destDir}`,
   });
   const moved = new Set(done.map(move => move.from));
+  // 挪进来的主题里本来有它的替身：文件都到这里了，替身不留，否则左栏出现两行
+  const refs = [...(useWikiIndexStore.getState().index.sourceRefs ?? [])]
+    .filter(([rel, bookId]) => bookIds.includes(bookId) && rel.split('/')[0] === destDir.split('/')[0])
+    .map(([rel]) => rel);
+  for (const rel of refs) await deleteFile(root, rel).catch(e => console.warn('[bookFolders] failed to delete reference, skipped:', rel, e));
+  if (refs.length > 0) await relocateRemoved(root, refs);
   return planned.filter(move => moved.has(move.from));
 }
 
@@ -162,6 +168,8 @@ export function folderLayoutRoot(): string | null {
 export async function placeNewBook(
   book: PlaceableBook,
   destDir?: string | null,
+  /** quiet：一批导入时不每个文件刷一次树和索引，调用方导完统一刷（refreshWikiViews） */
+  opts: { quiet?: boolean } = {},
 ): Promise<Pick<Book, 'relPath' | 'fileHash'> & Partial<Pick<Book, 'filePath'>> | null> {
   const root = folderLayoutRoot();
   if (!root) return null;
@@ -169,11 +177,11 @@ export async function placeNewBook(
     const taken = new Set(useWikiStore.getState().tree.map(entry => entry.relPath.toLowerCase()));
     const result = await placeBookFile(root, book, destDir || INBOX_DIR, { taken: { has: rel => taken.has(rel.toLowerCase()) } });
     if (result.status === 'missing') return null;
-    void refreshWikiViews();
+    if (!opts.quiet) void refreshWikiViews();
     return {
       relPath: result.rel,
       fileHash: result.sha1,
-      ...(book.format === 'epub' || book.format === 'pdf' ? { filePath: wikiAbsPath(root, result.rel) } : {}),
+      ...(isCopiedFormat(book.format) ? { filePath: wikiAbsPath(root, result.rel) } : {}),
     };
   } catch (e) {
     console.warn('[bookFolders] failed to place imported book, skipped:', book.id, e);
@@ -198,7 +206,7 @@ export async function refreshTranscriptFile(book: PlaceableBook): Promise<void> 
   }
 }
 
-async function refreshWikiViews(): Promise<void> {
+export async function refreshWikiViews(): Promise<void> {
   try {
     await useWikiStore.getState().refreshTree();
     await useWikiIndexStore.getState().refresh();
@@ -223,7 +231,7 @@ export async function removeBookFiles(
     if (book.format === 'photos') {
       if (await removeDir(root, rel, { recursive: true })) removed.push(rel);
     } else {
-      await deleteFile(root, rel);
+      await (rel.toLowerCase().endsWith('.md') ? deleteFile : deleteSourceFile)(root, rel);
       removed.push(rel);
     }
   } catch (e) {

@@ -37,6 +37,8 @@ export interface PageTab {
   pinned: boolean;
   /** 宿主页标签：不能关、不能拖、永远是所在栏的第一个 */
   main?: true;
+  /** 预览标签：左栏单击开的，下一次单击把它换掉，不会越开越多。双击文件或标签才固定下来 */
+  preview?: true;
   /** 一次性意图：卡片挂上后直接进编辑态（新建的概念 / 实体页），卡片消费后派 clearStartEditing 清掉；不持久化 */
   startEditing?: true;
   /** 一次性意图：卡片挂上后聚焦标题框并全选（新建的文档、「⋯ → 重命名」），同样由 clearStartEditing 清掉；不持久化 */
@@ -79,8 +81,10 @@ export type TabsAction =
   | { type: 'reset'; rel: string }
   /** 整份换掉：只给「从 localStorage 恢复」用，state 由 pageTabsStorage 的纯函数造好 */
   | { type: 'replace'; state: TabsState }
-  | { type: 'open'; rel: string; readOnly?: boolean; blockId?: string; position?: string; background?: boolean; pane?: PaneId; editing?: boolean; focusTitle?: boolean }
+  | { type: 'open'; rel: string; readOnly?: boolean; blockId?: string; position?: string; background?: boolean; pane?: PaneId; editing?: boolean; focusTitle?: boolean; preview?: boolean }
   /** 标签内跳转：截断 forward 段再压栈 */
+  /** 预览标签转成固定标签 */
+  | { type: 'keepTab'; tabId: string }
   | { type: 'navigate'; tabId: string; rel: string; blockId?: string; position?: string }
   | { type: 'activate'; pane: PaneId; tabId: string }
   | { type: 'focusPane'; pane: PaneId }
@@ -102,7 +106,7 @@ export type TabsAction =
    * 在 from 之外的那一栏打开 rel（引用选取态）：已分屏就开在另一栏（已开着就挪过去），
    * 单栏就在右边新分一栏只放它。焦点给新开的那一栏。
    */
-  | { type: 'openBeside'; rel: string; from: PaneId }
+  | { type: 'openBeside'; rel: string; from: PaneId; position?: string }
   | { type: 'closePane'; pane: PaneId }
   | { type: 'reopenClosed' }
   | { type: 'clearAnchor' }
@@ -291,7 +295,11 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
       // 已经开着（任一栏）：切过去，不重复开；后台开则连切都不切
       if (existing) {
         const base = { ...state, anchor, seq };
-        const next = action.editing || action.focusTitle ? replaceTab(base, existing.tab.id, tab => ({ ...tab, ...intentOf(action) })) : base;
+        const intent = action.editing || action.focusTitle ? replaceTab(base, existing.tab.id, tab => ({ ...tab, ...intentOf(action) })) : base;
+        // 不是以预览方式打开（双击文件、地图、正文链接……）：这个标签就固定下来
+        const next = existing.tab.preview && !action.preview
+          ? replaceTab(intent, existing.tab.id, ({ preview: _, ...tab }) => tab)
+          : intent;
         return action.background ? next : normalize(activate(next, existing.pane.id, existing.tab.id));
       }
       const paneId = state.panes.some(pane => pane.id === action.pane) ? action.pane! : state.focusedPane;
@@ -302,14 +310,25 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
         cursor: 0,
         readOnly: !!action.readOnly,
         pinned: false,
+        ...(action.preview ? { preview: true as const } : {}),
         ...intentOf(action),
       };
-      const opened = replacePane({ ...state, anchor, seq }, paneId, pane => ({
-        ...pane,
-        tabs: [...pane.tabs, tab],
-        activeId: action.background ? pane.activeId : tab.id,
-      }));
+      const opened = replacePane({ ...state, anchor, seq }, paneId, pane => {
+        // 这一栏已有预览标签：新的顶替它的位置，这样单击翻文件不会越开越多
+        const old = action.preview ? pane.tabs.findIndex(item => item.preview && !item.pinned && !item.main) : -1;
+        return {
+          ...pane,
+          tabs: old === -1 ? [...pane.tabs, tab] : pane.tabs.map((item, i) => (i === old ? tab : item)),
+          activeId: action.background ? pane.activeId : tab.id,
+        };
+      });
       return normalize(action.background ? opened : { ...opened, focusedPane: paneId });
+    }
+
+    case 'keepTab': {
+      const found = findTab(state, action.tabId);
+      if (!found?.tab.preview) return state;
+      return replaceTab(state, action.tabId, ({ preview: _, ...tab }) => tab);
     }
 
     case 'navigate': {
@@ -456,16 +475,20 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
       const existing = findByRel(state, action.rel);
       if (existing?.tab.main) return state;
       if (other) {
-        if (existing && existing.pane.id !== other.id) return normalize({ ...moveToPane(state, existing.tab.id, other.id), focusedPane: other.id });
-        return tabsReducer(state, { type: 'open', rel: action.rel, pane: other.id });
+        if (existing && existing.pane.id !== other.id) {
+          const moved = normalize({ ...moveToPane(state, existing.tab.id, other.id), focusedPane: other.id });
+          return action.position ? tabsReducer(moved, { type: 'open', rel: action.rel, pane: other.id, position: action.position }) : moved;
+        }
+        return tabsReducer(state, { type: 'open', rel: action.rel, pane: other.id, position: action.position });
       }
       let seq = state.seq;
       const tab: PageTab = existing?.tab ?? { id: `tab-${seq++}`, rel: action.rel, history: [action.rel], cursor: 0, readOnly: false, pinned: false };
+      const anchor = action.position ? { rel: action.rel, position: action.position, seq: seq++ } : state.anchor;
       const rest: Pane = existing
         ? { ...from, tabs: from.tabs.filter(item => item.id !== tab.id), activeId: from.activeId === tab.id ? fallbackActive(from, tab.id) : from.activeId }
         : from;
       const fresh: Pane = { id: `pane-${seq++}`, tabs: [tab], activeId: tab.id };
-      return normalize({ ...state, panes: [rest, fresh], focusedPane: fresh.id, seq });
+      return normalize({ ...state, anchor, panes: [rest, fresh], focusedPane: fresh.id, seq });
     }
 
     case 'closePane': {

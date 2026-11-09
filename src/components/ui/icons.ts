@@ -64,6 +64,8 @@ export {
   GripVertical, //      拖动手柄（竖）
   GripHorizontal, //    拖动手柄（横）
   PanelLeftClose, //    收起侧栏 / 文件树
+  PanelLeft, //         开合左边的缩略图
+  MoveHorizontal, //    适应宽度
   PanelLeftOpen, //     展开侧栏 / 文件树
 
   // ── 状态 ───────────────────────────────────────────────────

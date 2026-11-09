@@ -30,7 +30,7 @@ const SYSTEM_FILE_NAMES = new Set(['thumbs.db', 'desktop.ini']);
 const DETAIL_MAX = 6;
 
 export type ScanPlatform = 'darwin' | 'win32' | 'linux';
-export type ScanCategoryKind = 'photo' | 'video' | 'audio' | 'doc' | 'book';
+export type ScanCategoryKind = 'photo' | 'video' | 'audio' | 'doc' | 'book' | 'file';
 export type ScanSkipReason = 'system' | 'duplicate' | 'rawWithJpg' | 'unsupported' | 'unsupportedOnPlatform';
 
 export interface ScanEntry {
@@ -71,7 +71,7 @@ export interface ScanPlan {
   skips: ScanSkip[];
 }
 
-const CATEGORY_ORDER: ScanCategoryKind[] = ['photo', 'video', 'audio', 'doc', 'book'];
+const CATEGORY_ORDER: ScanCategoryKind[] = ['photo', 'video', 'audio', 'doc', 'book', 'file'];
 const SKIP_ORDER: ScanSkipReason[] = ['system', 'duplicate', 'rawWithJpg', 'unsupportedOnPlatform', 'unsupported'];
 
 const PHOTO_SET = new Set<string>(PHOTO_EXTS);
@@ -131,7 +131,7 @@ export function buildScanPlan(
     return { abs, base, pairKey: `${dir}\u0000${stemOf(base)}`, ext: extOf(base), size: e.size, segments };
   });
 
-  const files: Record<ScanCategoryKind, string[]> = { photo: [], video: [], audio: [], doc: [], book: [] };
+  const files: Record<ScanCategoryKind, string[]> = { photo: [], video: [], audio: [], doc: [], book: [], file: [] };
   const skipCount: Record<ScanSkipReason, number> = {
     system: 0, duplicate: 0, rawWithJpg: 0, unsupported: 0, unsupportedOnPlatform: 0,
   };
@@ -241,4 +241,33 @@ export function buildScanPlan(
     });
 
   return { categories, livePairs, skips };
+}
+
+/**
+ * 放进主题文件夹的清点：任何格式都收，只跳过系统文件。不看照片集的那些规则（RAW 伴侣、Live 配对、已导入），
+ * 查重交给导入时按内容比。认不出的扩展名归 file。
+ */
+export function buildFilesPlan(entries: ScanEntry[], platform: ScanPlatform, rootAbs: string): ScanPlan {
+  const sep = platform === 'win32' ? '\\' : '/';
+  const root = rootAbs.replace(/[\\/]+$/, '');
+  const files: Record<ScanCategoryKind, string[]> = { photo: [], video: [], audio: [], doc: [], book: [], file: [] };
+  const hidden: string[] = [];
+  let hiddenCount = 0;
+  for (const entry of entries) {
+    const segments = entry.relPath.split(/[\\/]+/).filter(Boolean);
+    const base = segments[segments.length - 1] ?? '';
+    const dot = segments.find(s => s.startsWith('.'));
+    if (dot || SYSTEM_FILE_NAMES.has(base.toLowerCase())) {
+      hiddenCount++;
+      const detail = dot ?? base;
+      if (!hidden.includes(detail) && hidden.length < DETAIL_MAX) hidden.push(detail);
+      continue;
+    }
+    files[EXT_KIND.get(extOf(base)) ?? 'file'].push(root ? [root, ...segments].join(sep) : entry.relPath);
+  }
+  return {
+    categories: CATEGORY_ORDER.filter(kind => files[kind].length > 0).map(kind => ({ kind, count: files[kind].length, files: files[kind] })),
+    livePairs: {},
+    skips: hiddenCount > 0 ? [{ reason: 'system', count: hiddenCount, detail: hidden.join(', ') }] : [],
+  };
 }

@@ -12,7 +12,7 @@
     "excerpt": "摘录",
     "concept": "概念",
     "entity": "实体",
-    "output": "总结"
+    "output": "页面"
   },
   "docTitle": {
     "excerpt": "摘录 · {{title}}",
@@ -25,7 +25,7 @@
     "saveFailedRetryDone": "保存失败，请重试后再点完成",
     "savedShared_other": "已保存，{{count}} 个主题里看到的都是新版本",
     "saved": "已保存",
-    "summaryTitle": "总结标题",
+    "summaryTitle": "页面标题",
     "viewSource": "看原文",
     "fromTopic": "来自主题：{{title}}"
   },
@@ -127,10 +127,10 @@
     "unpinned": "已从侧栏取消固定，主题本身不受影响"
   },
   "topic": {
-    "noSummaries": "这个主题还没有总结",
+    "noSummaries": "这个主题还没有页面",
     "booksLoadFailed": "资料读取失败，请重新打开主题重试",
-    "noteMigrated": "已把研究笔记转成总结「{{title}}」，在工作台里",
-    "noteMigrateFailed": "研究笔记转成总结失败，请重新打开主题重试",
+    "noteMigrated": "已把研究笔记转成页面「{{title}}」，在工作台里",
+    "noteMigrateFailed": "研究笔记转成页面失败，请重新打开主题重试",
     "saveFailedBeforeRead": "正文保存失败，请重试后阅读原文",
     "statusChanged": "「{{title}}」改为{{status}}",
     "booksAdded_other": "已添加 {{count}} 份资料",
@@ -142,20 +142,18 @@
     "quoteKnowledge": "「{{title}}」",
     "quoteTitle": "《{{title}}》",
     "sourceFallback": "资料",
-    "bookRemoved": "已从{{topic}}移出{{item}}，放进了「待整理」",
     "moveIntoTargetFailed": "放进目标主题失败，请重试",
     "movedToNewTopic": "已新建主题「{{topic}}」，并把{{item}}移过去",
     "movedTo": "已把{{item}}移到 {{topic}}",
-    "bookAddedTo": "已把{{item}}加入{{topic}}",
     "createTopicFailed": "新建主题失败，请重试",
     "moveFailed": "移动失败，请重试",
     "deleted": "已删除{{name}}",
     "deletedWithRefs_other": "已删除{{name}}，{{count}} 处引用已断开",
     "deleteFailed": "删除失败，请重试",
-    "summaryCreated": "已新建总结",
-    "createSummaryFailed": "新建总结失败，请重试",
+    "summaryCreated": "已新建页面",
+    "createSummaryFailed": "新建页面失败，请重试",
     "summaryDeleted": "已删除「{{title}}」",
-    "deleteSummaryFailed": "删除总结失败，请重试",
+    "deleteSummaryFailed": "删除页面失败，请重试",
     "pageNameTaken": "已有同名页面「{{title}}」，没有改名",
     "saveFailed": "正文保存失败，请重试",
     "renameFailed": "改名失败：{{error}}",
@@ -177,5 +175,16 @@
     "editSource": "改源码",
     "reading": "读取中…",
     "saveFailedBeforeTopics": "正文保存失败，请重试后返回主题首页"
+  },
+  "fileTab": {
+    "openExternally": "用系统应用打开",
+    "openFailed": "打不开这个文件",
+    "imageUnavailable": "这张图片不能在这里显示",
+    "noPreview": "这个格式暂时不能在应用里预览",
+    "fit": "适应窗口",
+    "actualSize": "实际大小",
+    "alsoInPrefix": "这个文件也在主题",
+    "alsoInSep": "、",
+    "alsoInSuffix": "中"
   }
 }

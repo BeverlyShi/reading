@@ -2,7 +2,7 @@
  * toolBridge.ts — 把一次 MCP 工具调用交给界面执行、等回执（原 src-tauri/src/mcp_endpoint.rs 的核心）。
  *
  * 本地端口 /mcp/call、云端中转、助手子进程的写入都走这一套：登记 id → 推 mcp-tool-call 事件给
- * 界面 → 等界面调 mcp_tool_result 回执。超时两档：manage_topics（接了导入，要抓取解析）225 秒，
+ * 界面 → 等界面调 mcp_tool_result 回执。超时两档：manage_files（import 要抓取解析）225 秒，
  * 其余 120 秒；超时只是这一次不等了，界面那边照样把活干完。
  */
 
@@ -24,12 +24,12 @@ let nextId = 1;
 const pending = new Map<number, (reply: ToolReply) => void>();
 
 export function callTimeoutMs(tool: string): number {
-  return tool === 'manage_topics' ? IMPORT_TIMEOUT_MS : CALL_TIMEOUT_MS;
+  return tool === 'manage_files' ? IMPORT_TIMEOUT_MS : CALL_TIMEOUT_MS;
 }
 
 export function timeoutMessage(tool: string, timeoutMs: number, en = isUiEn()): string {
   const secs = Math.round(timeoutMs / 1000);
-  if (tool === 'manage_topics') {
+  if (tool === 'manage_files') {
     return en
       ? 'Import is still running in the background; check the topic page later.'
       : '导入仍在后台进行，稍后在主题页查看结果。'; // i18n-exception: 返回给 MCP 客户端的结果

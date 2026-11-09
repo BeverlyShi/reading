@@ -12,7 +12,7 @@
     "excerpt": "Excerpt",
     "concept": "Concept",
     "entity": "Entity",
-    "output": "Summary"
+    "output": "Page"
   },
   "docTitle": {
     "excerpt": "Excerpt · {{title}}",
@@ -26,7 +26,7 @@
     "savedShared_one": "Saved. {{count}} topic now shows the new version.",
     "savedShared_other": "Saved. All {{count}} topics now show the new version.",
     "saved": "Saved",
-    "summaryTitle": "Summary title",
+    "summaryTitle": "Page title",
     "viewSource": "View source",
     "fromTopic": "From topic: {{title}}"
   },
@@ -128,10 +128,10 @@
     "unpinned": "Unpinned from the sidebar. The topic itself is unchanged."
   },
   "topic": {
-    "noSummaries": "This topic has no summaries yet",
+    "noSummaries": "This topic has no pages yet",
     "booksLoadFailed": "Couldn't load sources. Reopen the topic to try again.",
-    "noteMigrated": "Research notes converted to the summary \"{{title}}\", now in your Workspace",
-    "noteMigrateFailed": "Couldn't convert research notes to a summary. Reopen the topic to try again.",
+    "noteMigrated": "Research notes converted to the page \"{{title}}\", now in your Workspace",
+    "noteMigrateFailed": "Couldn't convert research notes to a page. Reopen the topic to try again.",
     "saveFailedBeforeRead": "Couldn't save the body. Try again, then open the source.",
     "statusChanged": "\"{{title}}\" changed to {{status}}",
     "booksAdded_one": "Added {{count}} source",
@@ -145,21 +145,19 @@
     "quoteKnowledge": "\"{{title}}\"",
     "quoteTitle": "\"{{title}}\"",
     "sourceFallback": "Source",
-    "bookRemoved": "Removed {{item}} from {{topic}}. It's now in To sort.",
     "moveIntoTargetFailed": "Couldn't add to the target topic. Try again.",
     "movedToNewTopic": "Created topic \"{{topic}}\" and moved {{item}} there",
     "movedTo": "Moved {{item}} to {{topic}}",
-    "bookAddedTo": "Added {{item}} to {{topic}}",
     "createTopicFailed": "Couldn't create the topic. Try again.",
     "moveFailed": "Couldn't move. Try again.",
     "deleted": "Deleted {{name}}",
     "deletedWithRefs_one": "Deleted {{name}}. {{count}} reference is now broken.",
     "deletedWithRefs_other": "Deleted {{name}}. {{count}} references are now broken.",
     "deleteFailed": "Couldn't delete. Try again.",
-    "summaryCreated": "Summary created",
-    "createSummaryFailed": "Couldn't create the summary. Try again.",
+    "summaryCreated": "Page created",
+    "createSummaryFailed": "Couldn't create the page. Try again.",
     "summaryDeleted": "Deleted \"{{title}}\"",
-    "deleteSummaryFailed": "Couldn't delete the summary. Try again.",
+    "deleteSummaryFailed": "Couldn't delete the page. Try again.",
     "pageNameTaken": "A page named \"{{title}}\" already exists. Name not changed.",
     "saveFailed": "Couldn't save the body. Try again.",
     "renameFailed": "Couldn't rename: {{error}}",
@@ -181,5 +179,16 @@
     "editSource": "Edit source",
     "reading": "Loading…",
     "saveFailedBeforeTopics": "Couldn't save the body. Try again, then go to Topics."
+  },
+  "fileTab": {
+    "openExternally": "Open with system app",
+    "openFailed": "Couldn't open this file",
+    "imageUnavailable": "This image can't be shown here",
+    "noPreview": "This format can't be previewed in the app yet",
+    "fit": "Fit to window",
+    "actualSize": "Actual size",
+    "alsoInPrefix": "This file is also in",
+    "alsoInSep": ", ",
+    "alsoInSuffix": ""
   }
 }

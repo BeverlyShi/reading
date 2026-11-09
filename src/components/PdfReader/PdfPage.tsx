@@ -10,6 +10,10 @@ interface PdfPageProps {
   pageNum: number;
   pdfDoc: PDFDocumentProxy;
   scale: number;
+  /** 这一页还没画时占多大（按第一页的比例算）：页码跳转和缩放要靠它算准位置 */
+  estimate: { w: number; h: number };
+  /** 文档内查找的词：文字层里含它的片段标出来 */
+  highlight?: string;
   shouldRender: boolean;
   onVisible: (pageNum: number) => void;
   onSelect?: (params: SelectionParams) => void;
@@ -22,11 +26,23 @@ interface PdfPageProps {
   rootRef?: RefObject<HTMLDivElement | null>;
 }
 
-export function PdfPage({ pageNum, pdfDoc, scale, shouldRender, onVisible, onSelect, bookId, rootRef }: PdfPageProps) {
+/** 把文字层里含 query 的片段标出来；片段是 pdf.js 切的，跨片段的词标不到，但这一页已经跳到了 */
+function markTextLayer(container: HTMLElement | null, query: string | undefined) {
+  if (!container) return;
+  const needle = query?.trim().toLocaleLowerCase();
+  for (const span of container.querySelectorAll('span')) {
+    const hit = !!needle && !span.children.length && (span.textContent ?? '').toLocaleLowerCase().includes(needle);
+    span.classList.toggle('bg-warning/40', hit);
+  }
+}
+
+export function PdfPage({ pageNum, pdfDoc, scale, estimate, highlight, shouldRender, onVisible, onSelect, bookId, rootRef }: PdfPageProps) {
   const wrapperRef   = useRef<HTMLDivElement>(null);
   const canvasRef    = useRef<HTMLCanvasElement>(null);
   const textDivRef   = useRef<HTMLDivElement>(null);
-  const [dims, setDims] = useState({ w: 0, h: 0 });
+  const [dims, setDims] = useState({ w: 0, h: 0, scale: 0 });
+  const highlightRef = useRef(highlight);
+  highlightRef.current = highlight;
 
   // Render canvas + text layer when shouldRender flips to true
   useEffect(() => {
@@ -39,15 +55,27 @@ export function PdfPage({ pageNum, pdfDoc, scale, shouldRender, onVisible, onSel
     (async () => {
       try {
         const page = await pdfDoc.getPage(pageNum);
+        if (cancelled) return;
         const viewport = page.getViewport({ scale });
 
-        const canvas = canvasRef.current!;
-        canvas.width  = viewport.width;
-        canvas.height = viewport.height;
+        // 先画在一张单独的 canvas 上，画完才贴到页面：倍数一变就会重画，cancel 是异步的，上一轮还在画时
+        // 改同一张 canvas 的尺寸会把变换清零，没画完的内容就按 PDF 原始坐标（倒着、缩小）叠到页面左上角
+        // canvas 按设备像素画、按 CSS 像素显示，否则 Retina 屏上发虚
+        const dpr = window.devicePixelRatio || 1;
+        const offscreen = document.createElement('canvas');
+        offscreen.width  = Math.floor(viewport.width * dpr);
+        offscreen.height = Math.floor(viewport.height * dpr);
 
-        renderTask = page.render({ canvas, viewport });
+        renderTask = page.render({ canvas: offscreen, viewport, transform: dpr === 1 ? undefined : [dpr, 0, 0, dpr, 0, 0] });
         await (renderTask as unknown as { promise: Promise<void> }).promise;
         if (cancelled) { page.cleanup(); return; }
+
+        const canvas = canvasRef.current!;
+        canvas.width  = offscreen.width;
+        canvas.height = offscreen.height;
+        canvas.style.width = `${viewport.width}px`;
+        canvas.style.height = `${viewport.height}px`;
+        canvas.getContext('2d')?.drawImage(offscreen, 0, 0);
 
         // Text layer for selection support
         const textDiv = textDivRef.current!;
@@ -60,8 +88,9 @@ export function PdfPage({ pageNum, pdfDoc, scale, shouldRender, onVisible, onSel
 
         textLayerInstance = new TextLayer({ textContentSource: textContent, container: textDiv, viewport });
         await textLayerInstance.render();
+        markTextLayer(textDiv, highlightRef.current);
 
-        setDims({ w: viewport.width, h: viewport.height });
+        setDims({ w: viewport.width, h: viewport.height, scale });
         page.cleanup();
       } catch {
         // page render failed — skip silently
@@ -74,6 +103,8 @@ export function PdfPage({ pageNum, pdfDoc, scale, shouldRender, onVisible, onSel
       textLayerInstance?.cancel();
     };
   }, [shouldRender, pdfDoc, pageNum, scale]);
+
+  useEffect(() => { markTextLayer(textDivRef.current, highlight); }, [highlight]);
 
   // Clear canvas when evicted from render set
   useEffect(() => {
@@ -121,14 +152,15 @@ export function PdfPage({ pageNum, pdfDoc, scale, shouldRender, onVisible, onSel
     }
   };
 
-  const minH = dims.h > 0 ? dims.h : 800;
+  // 这一页按当前倍数画好了就用真实尺寸，否则用估算（页面大小不一的 PDF 画完会微调）
+  const size = dims.scale === scale && dims.h > 0 ? dims : estimate;
 
   return (
     <div
       ref={wrapperRef}
       id={`pdf-page-${pageNum}`}
       className="relative mx-auto my-2 shadow-md bg-background"
-      style={{ width: dims.w > 0 ? dims.w : '100%', height: minH }}
+      style={{ width: size.w, height: size.h }}
     >
       <canvas ref={canvasRef} className="block" />
       <div

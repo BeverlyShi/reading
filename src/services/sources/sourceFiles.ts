@@ -2,6 +2,7 @@
  * sourceFiles — 把一本书（原文）落进 wiki 文件夹（主题即文件夹 · 批 2）
  *
  * 一次性迁移与之后的导入共用这一个入口 placeBookFile：按格式决定落什么，落完写 `books.rel_path` / `file_hash`。
+ *   · image / file（图片和其余任何格式）：同 epub / pdf，复制原件。文件名就是标题，扩展名原样保留。
  *   · epub / pdf（含网址导入、下在数据目录 `pdfs/` 里的那份）：wiki_copy_in 复制原件，原件不动。
  *     `books.file_path` 改成副本的绝对路径——现有阅读器按 file_path 读文件，不用改就读到副本。
  *     原件不存在（用户已删掉）→ 返回 missing，不抛，书留在库里、rel_path 为空。
@@ -172,6 +173,19 @@ async function sha1Hex(text: string): Promise<string | null> {
   }
 }
 
+/** 这些格式落盘 = 复制原件进 wiki，file_path 指向副本 */
+export function isCopiedFormat(format: Book['format']): boolean {
+  return format === 'epub' || format === 'pdf' || format === 'image' || format === 'file';
+}
+
+/** 副本的文件名。image / file 的标题带扩展名，清理名字时不能把扩展名截掉 */
+function copiedFileName(book: PlaceableBook): string {
+  if (book.format === 'epub' || book.format === 'pdf') return `${safeFileName(book.title)}.${book.format}`;
+  const dot = book.title.lastIndexOf('.');
+  if (dot <= 0) return safeFileName(book.title);
+  return `${safeFileName(book.title.slice(0, dot))}${book.title.slice(dot).replace(ILLEGAL_FILE_CHARS, '')}`;
+}
+
 /** 名字尝试上限：再多就是盘上出了怪事 */
 const NAME_TRIES = 200;
 
@@ -226,11 +240,11 @@ export async function placeBookFile(
   const base = safeFileName(book.title);
   const dir = destDirRel.replace(/\/+$/, '');
 
-  if (book.format === 'epub' || book.format === 'pdf') {
+  if (isCopiedFormat(book.format)) {
     if (dir) await ports.ensureDir(root, dir);
     let placed: { rel: string; sha1: string };
     try {
-      placed = await ports.copyIn(root, book.filePath, joinRel(dir, `${base}.${book.format}`));
+      placed = await ports.copyIn(root, book.filePath, joinRel(dir, copiedFileName(book)));
     } catch (e) {
       if (isMissingSource(e)) return { status: 'missing' };
       throw e;

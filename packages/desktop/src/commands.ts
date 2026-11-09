@@ -27,8 +27,10 @@ import {
   wikiCopyIn,
   wikiCreateFile,
   wikiDeleteFile,
+  wikiDeleteSourceFile,
   wikiEnsureDir,
   wikiEnsureGitignore,
+  wikiListDir,
   wikiListFiles,
   wikiListTree,
   wikiMove,
@@ -125,9 +127,12 @@ registerCommand('wiki_read_image', a => wikiReadImage(a.root, a.rel));
 registerCommand('wiki_move', a => wikiMove(a.root, a.from, a.to));
 registerCommand('wiki_ensure_gitignore', a => wikiEnsureGitignore(a.root));
 registerCommand('wiki_copy_in', a => wikiCopyIn(a.root, a.srcAbsPath, a.destRel));
+registerCommand('wiki_delete_source_file', a => wikiDeleteSourceFile(a.root, a.rel));
 // 文件监听报上来的路径现在在不在、是文件还是文件夹（原文二进制不在列树里）
 registerCommand('wiki_stat_paths', a => wikiStatPaths(a.root, Array.isArray(a.rels) ? a.rels.map(String) : []));
 registerCommand('wiki_list_files', a => wikiListFiles(a.root, a.dir));
+// 一个目录里的全部文件与文件夹（不只 .md，带大小与修改时间）：助手按路径列主题里有什么
+registerCommand('wiki_list_dir', a => wikiListDir(a.root, String(a.dir ?? ''), { recursive: !!a.recursive }));
 // 导入前给本地原文算内容指纹（与 books.file_hash 比查重：复制进 wiki 后 file_path 指向副本，按路径查不出来）
 registerCommand('file_sha1', async a => {
   const file = String(a.path ?? '');

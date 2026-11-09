@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   relocate: vi.fn(async (_root: string, moves: Array<{ from: string; to: string }>) => moves),
   relocateRemoved: vi.fn(async () => {}),
   deleteFile: vi.fn(async () => {}),
+  deleteSourceFile: vi.fn(async () => {}),
   removeDir: vi.fn(async () => true),
   commitWiki: vi.fn(async () => {}),
   index: {
@@ -27,6 +28,7 @@ vi.mock('@/services/wiki/relocate', () => ({ relocate: h.relocate, relocateRemov
 vi.mock('@/services/wiki/wikiService', () => ({
   commitWiki: h.commitWiki,
   deleteFile: h.deleteFile,
+  deleteSourceFile: h.deleteSourceFile,
   removeDir: h.removeDir,
   readFile: vi.fn(),
   writeFile: vi.fn(),
@@ -145,7 +147,9 @@ describe('新布局下的放进主题 / 移出 / 撤销', () => {
 describe('删除原文的文件', () => {
   it('删原文文件与旁边的摘录页，按 rel 记的状态摘掉，提交一次', async () => {
     await removeBookFiles('/wiki', { id: 'a', format: 'pdf', relPath: 'AI/A.pdf' }, { knownRels: ['AI/A 摘录.md'] });
-    expect(h.deleteFile.mock.calls.map(call => (call as unknown[])[1])).toEqual(['AI/A.pdf', 'AI/A 摘录.md']);
+    // deleteFile 只认 .md：PDF 这类原文文件要走 deleteSourceFile
+    expect(h.deleteSourceFile.mock.calls.map(call => (call as unknown[])[1])).toEqual(['AI/A.pdf']);
+    expect(h.deleteFile.mock.calls.map(call => (call as unknown[])[1])).toEqual(['AI/A 摘录.md']);
     expect(h.relocateRemoved).toHaveBeenCalledWith('/wiki', ['AI/A.pdf', 'AI/A 摘录.md']);
     expect(h.commitWiki).toHaveBeenCalledTimes(1);
   });

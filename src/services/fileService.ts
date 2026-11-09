@@ -13,6 +13,28 @@ export const SUPPORTED_IMPORT_EXTENSIONS: readonly string[] = [...BOOK_EXTENSION
 /** 照片（含 RAW）：只走照片集的清点流程，不进 importBooks */
 export const PHOTO_IMPORT_EXTENSIONS: readonly string[] = [...PHOTO_EXTS, ...RAW_EXTS];
 
+/** 没有解析器的本地文件落成哪种 format：图片一张一行，其余只存放 */
+export function plainFileFormat(path: string): 'image' | 'file' {
+  return PHOTO_IMPORT_EXTENSIONS.includes(getExtension(path)) ? 'image' : 'file';
+}
+
+/**
+ * 文件夹导入时，这个文件相对落点的子目录：保留原来的结构，选中的文件夹本身也算一层（`照片/京都/1.jpg` → `照片/京都`）。
+ * 不在任何选中文件夹里的散文件返回空串。路径只做字符串处理，`/` 和 `\\` 都认。
+ */
+export function importSubDir(file: string, roots: readonly string[]): string {
+  const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '');
+  const path = norm(file);
+  for (const raw of roots) {
+    const root = norm(raw);
+    if (!path.startsWith(`${root}/`)) continue;
+    const name = root.slice(root.lastIndexOf('/') + 1);
+    const inner = path.slice(root.length + 1).split('/').slice(0, -1);
+    return [name, ...inner].join('/');
+  }
+  return '';
+}
+
 /** 路径扩展名是否受支持（URL 视为受支持，走文章解析器）。 */
 export function isSupportedImportPath(path: string): boolean {
   if (path.startsWith('http://') || path.startsWith('https://')) return true;
@@ -109,13 +131,14 @@ export async function pickBookFiles(): Promise<ParseSource[]> {
  * 导入弹窗选文件 / 文件夹：桌面版文件与文件夹同时可选（mac），返回绝对路径，交给清点；
  * 浏览器回退沿用隐藏 input，只返回文件名（照片集流程在浏览器里不可用）。
  */
-export async function pickImportPaths(): Promise<string[]> {
+export async function pickImportPaths(opts: { anyFormat?: boolean } = {}): Promise<string[]> {
   if (isTauri()) {
     const { openDialog: open } = await import('@/platform');
     const result = await open({
       multiple: true,
       allowDirectories: true,
       filters: [
+        ...(opts.anyFormat ? [{ name: i18n.t('import:filePicker.all'), extensions: ['*'] }] : []),
         {
           name: i18n.t('import:filePicker.supported'),
           extensions: [...BOOK_EXTENSIONS, ...MEDIA_EXTENSIONS, ...PHOTO_IMPORT_EXTENSIONS],

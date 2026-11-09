@@ -99,7 +99,7 @@ async function toggleType(...labels: string[]) {
   for (const label of labels) fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: label }));
 }
 
-const ALL_LABELS = ['原文', '总结', '概念', '实体', '摘录', '主题'];
+const ALL_LABELS = ['原文', '页面', '概念', '实体', '摘录', '主题'];
 
 describe('KnowledgeMap', () => {
   it('不传中心 = 整库地图：就地嵌入也带搜索与类型筛选，不聚焦节点，底部按钮铺开全部', () => {
@@ -274,18 +274,18 @@ describe('KnowledgeMap', () => {
     expect(document.querySelector(`[data-node="${concept}"]`)).toHaveAttribute('data-focused', 'true');
   });
 
-  it('类型下拉六项默认全勾、按钮写「全部」；关掉「总结」藏起主题总结、按钮写「部分」，再勾回来都回来；「全部显示」全勾回来', async () => {
+  it('类型下拉六项默认全勾、按钮写「全部」；关掉「页面」藏起主题总结、按钮写「部分」，再勾回来都回来；「全部显示」全勾回来', async () => {
     mount();
     expect(typeTrigger()).toHaveTextContent('类型:全部');
     const menu = await typeMenu();
     expect(within(menu).getAllByRole('menuitemcheckbox').map(item => item.textContent)).toEqual(ALL_LABELS);
     for (const label of ALL_LABELS) expect(within(menu).getByRole('menuitemcheckbox', { name: label })).toHaveAttribute('aria-checked', 'true');
     const summaries = ['page:输出/文章.md'];
-    fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: '总结' }));
-    expect(within(menu).getByRole('menuitemcheckbox', { name: '总结' })).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: '页面' }));
+    expect(within(menu).getByRole('menuitemcheckbox', { name: '页面' })).toHaveAttribute('aria-checked', 'false');
     expect(typeTrigger()).toHaveTextContent('类型:部分');
     for (const id of summaries) expect(document.querySelector(`[data-node="${id}"]`)).toBeNull();
-    fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: '总结' }));
+    fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: '页面' }));
     for (const id of summaries) expect(document.querySelector(`[data-node="${id}"]`)).toBeTruthy();
     expect(typeTrigger()).toHaveTextContent('类型:全部');
     fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: '概念' }));
@@ -307,8 +307,8 @@ describe('KnowledgeMap', () => {
     fireEvent.click(document.querySelector(`[data-node="${concept}"]`)!);
     expect(within(screen.getByLabelText('节点详情')).getByText('概念')).toBeInTheDocument();
     expect(screen.getByLabelText('节点详情')).not.toHaveTextContent('·');
-    fireEvent.click(screen.getByRole('button', { name: '总结：文章' }));
-    expect(within(screen.getByLabelText('节点详情')).getByText('总结 · 投资')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '页面：文章' }));
+    expect(within(screen.getByLabelText('节点详情')).getByText('页面 · 投资')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '摘录：来源' }));
     const detail = within(screen.getByLabelText('节点详情'));
     expect(detail.getByText('摘录 · 原书已不可用（gone）')).toBeInTheDocument();
@@ -433,7 +433,7 @@ describe('KnowledgeMap', () => {
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'ArrowDown' });
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
     expect(document.querySelector(`[data-node="${entity}"]`)).toHaveAttribute('data-focused', 'true');
-    fireEvent.pointerEnter(screen.getByRole('button', { name: '总结：文章' }));
+    fireEvent.pointerEnter(screen.getByRole('button', { name: '页面：文章' }));
     fireEvent.click(screen.getByRole('button', { name: '回到本页' }));
     // 回到本页不弹卡片，画布不让出卡片的位置：按整宽 800 取景；倍率不缩到 0.75 以下，装不下的原书留在屏外出指引签
     expect(screen.queryByLabelText('节点详情')).toBeNull();
@@ -676,7 +676,7 @@ describe('KnowledgeMap', () => {
     expect(document.querySelector(`[data-node="${concept}"]`)).toHaveAttribute('data-cited', 'true');
     fireEvent.click(screen.getByRole('button', { name: /原文：原书已不可用/ }));
     expect(screen.queryByRole('button', { name: '引用进正文' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '总结：文章' }));
+    fireEvent.click(screen.getByRole('button', { name: '页面：文章' }));
     expect(screen.queryByRole('button', { name: '引用进正文' })).toBeNull();
     expect(props.onClose).not.toHaveBeenCalled();
   });
@@ -1039,7 +1039,7 @@ describe('KnowledgeMap 卫星：摘录贴在原文身上', () => {
     await toggleType('原文');
     for (const id of [source, excerpt]) expect(document.querySelector(`[data-node="${id}"]`)).toBeNull();
     expect(document.querySelector('[data-stem]')).toBeNull();
-    expect(screen.getByRole('button', { name: '总结：文章' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '页面：文章' })).toBeInTheDocument();
     await toggleType('原文');
     for (const id of [source, excerpt]) expect(document.querySelector(`[data-node="${id}"]`)).toBeTruthy();
     rendered.rerender(<KnowledgeMap root="/wiki" graph={graph} centerId={concept} canPrune scope={new Set([concept, source, excerpt, article])} onClose={vi.fn()} onOpenPage={vi.fn()} onOpenBook={vi.fn()} />);
@@ -1258,6 +1258,55 @@ describe('选中主题', () => {
     expect(document.querySelector('[data-background]')).toBeNull();
     expect(screen.queryByRole('navigation', { name: '地图位置' })).toBeNull();
     expect(topicTrigger()).toHaveTextContent('主题:全部');
+  });
+
+  it('大主题装不下：选中后缩到整个框都在画面里；选中期间再怎么缩都画节点、不切卡片，名字收起、悬停才出且按原字号；点空白清选中回到卡片', async () => {
+    addTopic();
+    layout.positions[article] = { x: 3000, y: 900 };
+    mount();
+    fireEvent.click(topicTrigger());
+    const menu = await screen.findByRole('menu');
+    fireEvent.click(within(menu).getByRole('menuitemradio', { name: '投资' }));
+    const rect = regionRect(topic), view = currentView();
+    expect(view.scale).toBeLessThan(0.5);
+    expect(rect.x * view.scale + view.x).toBeGreaterThanOrEqual(0);
+    expect((rect.x + rect.width) * view.scale + view.x).toBeLessThanOrEqual(800);
+    expect(rect.y * view.scale + view.y).toBeGreaterThanOrEqual(0);
+    expect((rect.y + rect.height) * view.scale + view.y).toBeLessThanOrEqual(480);
+    const map = document.querySelector('[data-knowledge-map]');
+    expect(map).toHaveAttribute('data-map-mode', 'mid');
+    expect(document.querySelector(`[data-node="${article}"]`)).toBeTruthy();
+    expect(labelOf(article)).toBeNull();
+    expect(labelOf('book:gone')).toBeNull();
+    fireEvent.pointerEnter(document.querySelector(`[data-node="${article}"]`)!);
+    expect(labelOf(article)).toBeInTheDocument();
+    expect(document.querySelector(`[data-node="${article}"] > g`)).toHaveAttribute('transform', `translate(0 -8) scale(${Math.round(20 / view.scale) / 20})`);
+    fireEvent.pointerLeave(document.querySelector(`[data-node="${article}"]`)!);
+    expect(labelOf(article)).toBeNull();
+    zoomTo(0.16);
+    expect(map).toHaveAttribute('data-map-mode', 'mid');
+    expect(document.querySelector(`[data-node="${article}"]`)).toBeTruthy();
+    // 点中框里的节点：仍算选中期间，不切卡片
+    fireEvent.click(document.querySelector(`[data-node="${article}"]`)!);
+    expect(map).toHaveAttribute('data-map-mode', 'mid');
+    fireEvent.click(screen.getByTestId('knowledge-map-svg'));
+    expect(map).toHaveAttribute('data-map-mode', 'far');
+  });
+
+  it('选中小主题后缩到 0.75 以下：成员名字收起、悬停才出；不选主题时照旧按分层出字', async () => {
+    addTopic();
+    mount();
+    fireEvent.click(screen.getByTestId('knowledge-map-svg'));
+    zoomTo(0.6);
+    expect(labelOf('book:gone')).toBeInTheDocument();
+    fireEvent.click(document.querySelector(`[data-topic-label="${topic}"]`)!);
+    expect(regionEl(topic)).toHaveAttribute('data-focused', 'true');
+    expect(labelOf('book:gone')).toBeNull();
+    expect(labelOf(article)).toBeNull();
+    fireEvent.pointerEnter(document.querySelector(`[data-node="${article}"]`)!);
+    expect(labelOf(article)).toBeInTheDocument();
+    zoomTo(1);
+    expect(labelOf('book:gone')).toBeInTheDocument();
   });
 
   it('单击区域只选中、不弹详情卡、不动取景；双击区域或标题打开主题页；点空白清选中；Esc 先清选中再关地图', () => {

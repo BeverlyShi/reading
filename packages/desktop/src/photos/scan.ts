@@ -10,7 +10,7 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { buildScanPlan, type ScanEntry, type ScanExisting, type ScanPlan, type ScanPlatform } from '@reading/core/photos/scanPlan';
+import { buildFilesPlan, buildScanPlan, type ScanEntry, type ScanExisting, type ScanPlan, type ScanPlatform } from '@reading/core/photos/scanPlan';
 import { tr } from '@reading/core/uiLang';
 import { registerCommand } from '../commands';
 import { enqueue, executor } from '../db';
@@ -90,7 +90,10 @@ async function loadExisting(): Promise<ScanExisting> {
   });
 }
 
-export async function scanImportPaths(paths: string[]): Promise<ScanResult> {
+/** album = 照片集的清点规则；files = 放进主题文件夹，任何格式都收，查重交给导入时按内容比 */
+export type ScanMode = 'album' | 'files';
+
+export async function scanImportPaths(paths: string[], mode: ScanMode = 'album'): Promise<ScanResult> {
   const files: Array<{ abs: string; size: number; mtimeMs: number }> = [];
   const roots: string[] = [];
   for (const raw of paths) {
@@ -113,8 +116,9 @@ export async function scanImportPaths(paths: string[]): Promise<ScanResult> {
     mtimeMs: f.mtimeMs,
   }));
 
-  const existing = await loadExisting();
-  const plan = buildScanPlan(entries, existing, platform(), root);
+  const plan = mode === 'files'
+    ? buildFilesPlan(entries, platform(), root)
+    : buildScanPlan(entries, await loadExisting(), platform(), root);
 
   const mtimeByPath = new Map(files.map(f => [f.abs, f.mtimeMs]));
   const mtimes: Record<string, number> = {};
@@ -145,5 +149,5 @@ export async function scanImportPaths(paths: string[]): Promise<ScanResult> {
 
 registerCommand('scan_import_paths', async a => {
   const paths = Array.isArray(a.paths) ? a.paths.map(String) : [];
-  return scanImportPaths(paths);
+  return scanImportPaths(paths, a.mode === 'files' ? 'files' : 'album');
 });

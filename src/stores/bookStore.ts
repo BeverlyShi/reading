@@ -109,6 +109,8 @@ export interface ImportResult {
   error?: 'DUPLICATE' | 'PARSE_FAILED';
   /** 原始错误信息（PARSE_FAILED 时透传，供上层做针对性文案，如知乎登录墙/风控/超时）。 */
   errorMessage?: string;
+  /** DUPLICATE 时库里已有的那本 */
+  existingBookId?: string;
 }
 
 export const useBookStore = create<BookStore>((set, get) => ({
@@ -196,6 +198,7 @@ export const useBookStore = create<BookStore>((set, get) => ({
           filePath: source.path,
           error: msg.includes('DUPLICATE') ? 'DUPLICATE' : 'PARSE_FAILED',
           errorMessage: msg,
+          ...((err as { existingBookId?: string }).existingBookId ? { existingBookId: (err as { existingBookId: string }).existingBookId } : {}),
         });
       }
     }

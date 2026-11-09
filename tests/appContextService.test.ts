@@ -83,6 +83,14 @@ describe('buildAppContext · 屏 → view', () => {
     expect(result.topic).toBe('AI 编程');
   });
 
+  it('book 落了盘就带 path（可原样填回 browse_topics read 的 path）', () => {
+    const result = buildAppContext(input(
+      { page: 'reader', bookId: 'abcdef123456' },
+      { book: () => ({ title: 'The Busy Brain Cure', relPath: 'AI 编程/论文/brain.pdf' }) },
+    ));
+    expect(result.book).toEqual({ title: 'The Busy Brain Cure', short_id: 'b_abcdef', path: 'AI 编程/论文/brain.pdf' });
+  });
+
   it('阅读壳：书库里查不到这本书就省略 book；从资料列表进来没有主题', () => {
     const result = buildAppContext(input({ page: 'reader', bookId: 'gone', from: 'triage' }));
     expect(result.view).toBe('reader');
@@ -112,7 +120,7 @@ describe('buildAppContext · wiki 页', () => {
     for (const page of ['wiki', 'outputDoc'] as const) {
       const result = buildAppContext(input({ page, rel: 'outputs/一篇总结.md' }));
       expect(result.view).toBe('document');
-      expect(result.page).toEqual({ title: '一篇总结', kind: '总结', path: 'outputs/一篇总结.md' });
+      expect(result.page).toEqual({ title: '一篇总结', kind: '页面', path: 'outputs/一篇总结.md' });
       expect(result).not.toHaveProperty('topic');
     }
   });
@@ -141,8 +149,8 @@ describe('buildAppContext · wiki 页', () => {
     expect(result.book).toEqual({ title: 'The Busy Brain Cure', short_id: 'b_abcdef' });
     expect(result).not.toHaveProperty('page');
     expect(result.open_tabs).toEqual([
-      { title: 'The Busy Brain Cure', kind: '原文' },
-      { title: '上下文工程', kind: '概念' },
+      { title: 'The Busy Brain Cure', kind: '资料' },
+      { title: '上下文工程', kind: '页面' },
     ]);
   });
 
@@ -153,7 +161,7 @@ describe('buildAppContext · wiki 页', () => {
       focusedRel: 'concepts/上下文工程.md',
     };
     const result = buildAppContext(input({ page: 'wiki', rel: 'questions/AI 编程.md' }, { tabs: [tabs] }));
-    expect(result.page).toEqual({ title: '上下文工程', kind: '概念', path: 'concepts/上下文工程.md' });
+    expect(result.page).toEqual({ title: '上下文工程', kind: '页面', path: 'concepts/上下文工程.md' });
   });
 
   it('标签快照属于别的宿主页（换页时的残留）→ 不用它', () => {
@@ -250,7 +258,7 @@ describe('发布机制与 captureAppContext', () => {
       captured_at: '2026-10-15T09:00:00.000Z',
       view: 'topic',
       topic: 'AI 编程',
-      page: { title: '上下文工程', kind: '概念', path: 'concepts/上下文工程.md' },
+      page: { title: '上下文工程', kind: '页面', path: 'concepts/上下文工程.md' },
     });
     expect(['zh', 'en']).toContain(result.ui_language);
 

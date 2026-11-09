@@ -6,9 +6,10 @@
  * 从结果里认出「建了 / 改了 / 删了哪一页」，放进 details.pageChanges，界面据此在回复末尾出页面卡片。
  */
 
-import { toolDefs, type McpToolDefOut } from '@reading/core/tools';
+import { splitToolImages, toolDefs, toolResultText, type McpToolDefOut } from '@reading/core/tools';
 import type { DispatchPorts } from '@reading/mcp/dispatch';
 import { execute } from '@reading/mcp/dispatch';
+import type { ImageContent, TextContent } from '@earendil-works/pi-ai';
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 
@@ -66,6 +67,13 @@ export function pageChangesOf(tool: string, args: Record<string, unknown>, resul
     }
     return [change];
   }
+  // manage_files 删掉的页面也出卡片（同改版前 edit_page 的 delete）；替身、资料、文件夹不算页面
+  if (tool === 'manage_files' && str(r.action) === 'delete') {
+    const rows = Array.isArray(r.results) ? r.results.map(asRecord) : [];
+    return rows
+      .filter(row => ['已删除', 'deleted'].includes(str(row.status)) && ['页面', 'Page'].includes(str(row.type)) && str(row.path))
+      .map(row => ({ action: 'delete' as const, path: str(row.path), title: str(row.path).split('/').pop()!.replace(/\.md$/i, '') }));
+  }
   if (tool === 'manage_topics' && str(r.action) === 'create') {
     if (str(r.path)) return [{ action: 'create', path: str(r.path), title: str(r.topic), kind: '主题' }];
     const rows = Array.isArray(r.results) ? r.results : Array.isArray(r.rows) ? r.rows : [];
@@ -83,14 +91,41 @@ export function pageChangesOf(tool: string, args: Record<string, unknown>, resul
  */
 export type ToolOverride = (tool: string, args: Record<string, unknown>) => Promise<unknown> | undefined;
 
-export function toPiTool(def: McpToolDefOut, ports: DispatchPorts, override?: ToolOverride): ToolDefinition {
+/** 当前模型看不了图时，丢掉图片后补的那句（只有 V4.1 Flash 收图片） */
+export function imagesDroppedNote(lang: 'zh' | 'en'): string {
+  return lang === 'en'
+    ? 'The current model cannot view images, so the image was left out. Switch to V4.1 Flash to see it.'
+    : '当前模型看不了图片，这张图没有给出。换成 V4.1 Flash 才能看。';
+}
+
+/**
+ * 工具结果 → Pi 的内容块：先一段文字（去掉 images 的结果），再每张图一个 ImageContent。
+ * 当前模型不收图片（模型目录里 input 不含 'image'，如 V4 Pro）就丢掉图片、在文字后补一句换模型；
+ * 不知道当前模型时照常带图。
+ */
+export function toPiContent(
+  result: unknown,
+  modelInput: readonly string[] | undefined,
+  lang: 'zh' | 'en',
+): { content: Array<TextContent | ImageContent>; result: unknown } {
+  const split = splitToolImages(result);
+  const text: TextContent = { type: 'text', text: toolResultText(split.result) };
+  if (split.images.length === 0) return { content: [text], result: split.result };
+  if (modelInput && !modelInput.includes('image')) {
+    return { content: [text, { type: 'text', text: imagesDroppedNote(lang) }], result: split.result };
+  }
+  const images: ImageContent[] = split.images.map(image => ({ type: 'image', data: image.data, mimeType: image.mime }));
+  return { content: [text, ...images], result: split.result };
+}
+
+export function toPiTool(def: McpToolDefOut, ports: DispatchPorts, override?: ToolOverride, lang: 'zh' | 'en' = 'zh'): ToolDefinition {
   return {
     name: def.name,
     label: def.name,
     description: def.description,
     parameters: Type.Unsafe<Record<string, unknown>>(def.inputSchema),
     executionMode: PARALLEL_TOOLS.includes(def.name) ? 'parallel' : 'sequential',
-    async execute(_toolCallId, params) {
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       // 内置助手写的速递记成 builtin（MCP 那边的默认是定时任务）
       const args = def.name === 'edit_page' ? { ...asRecord(params), generator: 'builtin' } : asRecord(params);
       let result: unknown;
@@ -100,14 +135,16 @@ export function toPiTool(def: McpToolDefOut, ports: DispatchPorts, override?: To
         // 抛给 Pi，它以失败的工具结果回给模型；非 Error 的异常补成 Error，口径同 MCP
         throw e instanceof Error ? e : new Error(`调用失败：${String(e)}`);
       }
-      const details: WenjiToolDetails = { tool: def.name, result, pageChanges: pageChangesOf(def.name, args, result) };
-      return { content: [{ type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result) }], details };
+      // 图片只进内容块给模型看，details 里的结果去掉 base64（界面与评测用不上，也别撑大会话文件）
+      const out = toPiContent(result, ctx?.model?.input, lang);
+      const details: WenjiToolDetails = { tool: def.name, result: out.result, pageChanges: pageChangesOf(def.name, args, out.result) };
+      return { content: out.content, details };
     },
   } as ToolDefinition;
 }
 
 export function createWenjiTools(lang: 'zh' | 'en', ports: DispatchPorts, override?: ToolOverride): ToolDefinition[] {
-  return toolDefs(lang, { layout: 'mcp' }).map(def => toPiTool(def, ports, override));
+  return toolDefs(lang, { layout: 'mcp' }).map(def => toPiTool(def, ports, override, lang));
 }
 
 export const WENJI_TOOL_NAMES: readonly string[] = toolDefs('zh', { layout: 'mcp' }).map(def => def.name);

@@ -163,7 +163,7 @@ async function assetAllowed(file: string): Promise<boolean> {
   return false;
 }
 
-const WIKI_MEDIA_EXT = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.heic', '.tif', '.tiff', '.mov', '.mp4', '.m4v']);
+const WIKI_MEDIA_EXT = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.bmp', '.svg', '.heic', '.heif', '.tif', '.tiff', '.mov', '.mp4', '.m4v']);
 
 /** asset://localhost/<encodeURIComponent(绝对路径)> → 绝对路径 */
 export function assetUrlToPath(url: string): string {

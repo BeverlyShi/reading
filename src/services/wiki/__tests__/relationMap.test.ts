@@ -6,7 +6,7 @@ import { buildWikiIndex } from '../wikiIndex';
 const page = (front = '', body = '') => `---\n${front}\n---\n\n${body}\n`;
 const id = (rel: string) => `page:${rel}`;
 
-async function build(files: Record<string, string>, books: Array<{ id: string; title: string; format?: 'epub' | 'photos' }> = []) {
+async function build(files: Record<string, string>, books: Array<{ id: string; title: string; format?: 'epub' | 'photos' | 'image' }> = []) {
   const index = await buildWikiIndex({
     listTree: async () => Object.keys(files).map(rel => ({ relPath: rel, name: rel.split('/').pop()!, isDir: false })),
     readFile: async rel => files[rel] ?? '',
@@ -136,5 +136,29 @@ describe('buildRelationMap', () => {
     expect(count('concepts/乙.md')).toBe(0);
     expect(count('输出/一.md')).toBe(1);
     expect(count('输出/二.md')).toBe(0);
+  });
+});
+
+describe('图片不单独上地图', () => {
+  const files = {
+    '甲/主题.md': page('status: 未解答'),
+    '甲/笔记.md': page('', '见 [[book:used]]'),
+  };
+  const locations = new Map([['used', '甲/用到.jpg'], ['loose', '甲/没用到.jpg'], ['doc', '甲/报告.pdf']]);
+
+  it('没被用到的图片不画，被页面引用的才出现；其他格式不受影响', async () => {
+    const index = await buildWikiIndex({
+      listTree: async () => Object.keys(files).map(rel => ({ relPath: rel, name: rel.split('/').pop()!, isDir: false })),
+      readFile: async rel => files[rel as keyof typeof files],
+    }, { bookLocations: locations });
+    const graph = buildRelationMap(index, [
+      { id: 'used', title: '用到.jpg', format: 'image' as const },
+      { id: 'loose', title: '没用到.jpg', format: 'image' as const },
+      { id: 'doc', title: '报告.pdf' },
+    ]);
+    const ids = graph.nodes.map(node => node.id);
+    expect(ids).toContain('book:used');
+    expect(ids).toContain('book:doc');
+    expect(ids).not.toContain('book:loose');
   });
 });

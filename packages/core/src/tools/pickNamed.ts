@@ -1,10 +1,10 @@
 /**
- * tools/pickNamed.ts — 按名字定位一张页面 / 一份原文，并在重名时把话说清楚。
+ * tools/pickNamed.ts — 按名字定位一张页面 / 一份资料，并在重名时把话说清楚。
  *
  * get_relation_map 的 center、browse_topics 的 page、edit_page 的 page（以及它 relations / topic
  * 里引用的页面名）共用这一套规则，三件工具对重名说的是同一种话：
  *
- * 1. 先认**回传标识**（页面路径 rel，原文是短 ID）：精确相等就直接用——这是重名报错里给
+ * 1. 先认**回传标识**（页面路径 rel，资料是短 ID）：精确相等就直接用——这是重名报错里给
  *    模型原样填回来的那个东西。
  * 2. 再按标题模糊匹配（fuzzy.matchByName）；传了类型限定就只在那一类里找。唯一命中就用。
  * 3. 匹配到多个且**类型不同**：列「标题（类型）」，让模型把类型填进 kind 再调一次。
@@ -31,7 +31,7 @@ export interface CandidateFacts {
   owner?: string;
   /** 关联的其他页面标题（父子 / 相关 / 依赖 / 冲突 / 正文链接的邻居），已去重 */
   related: string[];
-  /** 最后修改时间（毫秒）；原文用导入时间，配 timeVerb */
+  /** 最后修改时间（毫秒）；资料用导入时间，配 timeVerb */
   updatedAt?: number | null;
   /** 时间后面跟的那个动词，缺省「修改」（英文缺省 modified） */
   timeVerb?: string;
@@ -47,11 +47,11 @@ export interface PickSpec<T> {
   title: (item: T) => string;
   /** 对外的类型说法，同时也是 kind 参数的取值 */
   typeLabel: (item: T) => string;
-  /** 回传标识：页面路径，原文是短 ID */
+  /** 回传标识：页面路径，资料是短 ID */
   handle: (item: T) => string;
   /** 回传标识叫什么：「路径」「短 ID」 */
   handleName: (item: T) => string;
-  /** 类型后面再补的一小段（原文补短 ID：原文的短 ID 本身就能回传），可选 */
+  /** 类型后面再补的一小段（资料补短 ID：资料的短 ID 本身就能回传），可选 */
   tag?: (item: T) => string | undefined;
   /** 同名同类型时才调，按需读盘 */
   facts: (item: T) => Promise<CandidateFacts>;
@@ -90,13 +90,12 @@ export function firstSentence(body: string): string {
   return [...sentence].length > SENTENCE_MAX ? `${[...sentence].slice(0, SENTENCE_MAX).join('')}…` : sentence;
 }
 
-/** 量词：原文论份、主题论个、总结论篇，其余页面论张（「概念」说成「概念页」）；英文不分量词 */
+/** 量词：资料论份、主题论个、页面与摘录论篇；英文不分量词 */
 function countPhrase(count: number, label: string, lang: McpUiLanguage): string {
   if (lang === 'en') return `${count} items of type "${label}"`;
-  if (label === '原文') return `${count} 份原文`;
+  if (label === '资料') return `${count} 份资料`;
   if (label === '主题') return `${count} 个主题`;
-  if (label === '总结') return `${count} 篇总结`;
-  return `${count} 张${label.endsWith('页') ? label : `${label}页`}`;
+  return `${count} 篇${label}`;
 }
 
 const CIRCLED = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
@@ -258,25 +257,25 @@ export function wikiLinks(body: string): string[] {
   return found;
 }
 
-/** 总结的所属：属于哪个主题（get_relation_map 的候选事实也用这句） */
+/** 页面的所属：属于哪个主题（get_relation_map 的候选事实也用这句） */
 export function topicOwnerText(topics: readonly string[], lang: McpUiLanguage): string {
   if (lang === 'en') return topics.length ? `in topic ${topics.join(', ')}` : 'not in any topic';
   return topics.length ? `属于 ${topics.join('、')} 主题` : '不属于任何主题';
 }
 
-/** 只属于一个主题、所属看 topicNames 的三类页面（主题总结 / 概念 / 实体）；总结页与摘录挂在原文上 */
+/** 只属于一个主题、所属看 topicNames 的页面（output / concept / entity，对外都叫「页面」）；遗留 source 页与摘录挂在资料上 */
 export function ownedByTopic(page: Pick<McpWikiPage, 'type'>): boolean {
   return page.type === 'output' || page.type === 'concept' || page.type === 'entity';
 }
 
-/** 挂在原文上的页面的所属：挂在哪几份原文上 */
+/** 挂在资料上的页面的所属：挂在哪几份资料上 */
 export function bookOwnerText(titles: readonly string[], lang: McpUiLanguage): string {
   if (lang === 'en') return titles.length ? `attached to ${titles.map(title => `"${title}"`).join(', ')}` : 'not attached to any source';
-  return titles.length ? `挂在${titles.map(title => `《${title}》`).join('')}上` : '没挂原文';
+  return titles.length ? `挂在${titles.map(title => `《${title}》`).join('')}上` : '没挂资料';
 }
 
 /**
- * 一张 wiki 页面的候选事实：所属（总结 / 概念 / 实体说主题，其余说挂在哪份原文上）、关联（正文里的链接）、
+ * 一张 wiki 页面的候选事实：所属（页面说主题，其余说挂在哪份资料上）、关联（正文里的链接）、
  * 修改时间与正文。readBody 给的是去掉页头的正文。
  */
 export async function wikiPageFacts(

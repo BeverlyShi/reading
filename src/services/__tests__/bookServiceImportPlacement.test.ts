@@ -19,6 +19,7 @@ vi.mock('@/platform', () => ({ invoke: h.invoke }));
 vi.mock('@/services/env', () => ({ isTauri: () => true }));
 vi.mock('@/services/db', () => ({ getDb: async () => ({ execute: h.execute, select: h.select }) }));
 vi.mock('@/services/parsers', () => ({
+  hasParserFor: (path: string) => !/\.(jpg|docx)$/i.test(path),
   getParser: () => ({
     quickParse: async () => ({ title: '论文', author: '某人', language: 'zh', coverData: null, format: 'pdf', toc: [] }),
     deepParse: h.deepParse,
@@ -69,6 +70,24 @@ describe('importBook 落盘', () => {
     expect(h.placeNewBook).not.toHaveBeenCalled();
     expect(book).toMatchObject({ relPath: 'AI/论文.pdf', fileHash: 'hash-1', filePath: '/wiki/AI/论文.pdf' });
     expect(h.execute).toHaveBeenCalledWith('UPDATE books SET rel_path = ?, file_hash = ? WHERE id = ?', ['AI/论文.pdf', 'hash-1', book.id]);
+  });
+
+  it('新布局：没有解析器的格式只存放不解析，文件名连扩展名当标题，source_hash 记下来', async () => {
+    h.folderRoot = '/wiki';
+    const book = await importBook({ type: 'path', path: '/Users/me/报告.docx' }, undefined, undefined, undefined, undefined, { destDir: 'AI' });
+    expect(book).toMatchObject({ format: 'file', title: '报告.docx' });
+    expect(h.deepParse).not.toHaveBeenCalled();
+    expect(h.placeNewBook).toHaveBeenCalled();
+    const insert = (h.execute.mock.calls as unknown as Array<[string, unknown[]]>).find(call => call[0].includes('INSERT INTO books'))!;
+    expect(insert[1]).toContain('hash-1');
+    const image = await importBook({ type: 'path', path: '/Users/me/IMG_1.JPG' });
+    expect(image.format).toBe('image');
+  });
+
+  it('新布局：撞重复时报出已有的那本，调用方才能决定跳过还是加引用', async () => {
+    h.folderRoot = '/wiki';
+    h.select.mockImplementation(async (sql: string) => (sql.includes('file_hash') ? [{ id: 'old' }] : []));
+    await expect(importBook({ type: 'path', path: '/elsewhere/任意.mp3' })).rejects.toMatchObject({ message: 'DUPLICATE', existingBookId: 'old' });
   });
 
   it('新布局：内容指纹撞上库里已有的书 → DUPLICATE，不落库', async () => {

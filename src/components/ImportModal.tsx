@@ -14,13 +14,18 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useBookStore } from '@/stores/bookStore';
 import { usePhotoStore } from '@/stores/photoStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
-import { pickBookFiles, pickImportPaths, isSupportedImportPath, getExtension } from '@/services/fileService';
+import { pickBookFiles, pickImportPaths, importSubDir, isSupportedImportPath, getExtension } from '@/services/fileService';
 import { importErrorText } from '@/services/importErrorMessages';
 import * as svc from '@/services/bookService';
 import { addAlbumVideos, createAlbum, scanImportPaths } from '@/services/photoService';
 import type { ScanCategoryKind, ScanImportResult, ScanSkipReason } from '@/services/photoService';
 import type { ParseSource } from '@/services/parsers/base';
+import { refreshWikiViews } from '@/services/sources/bookFolders';
+import { removeBookRefs, settleDuplicates, type DuplicateOutcome } from '@/services/sources/bookRefs';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
+import { INBOX_DIR } from '@/services/wiki/wikiLayout';
+import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
+import { useWikiStore } from '@/stores/wikiStore';
 import { isTauri } from '@/services/env';
 import { pathForFile } from '@/platform';
 import type { Book } from '@/types/book';
@@ -43,6 +48,8 @@ type Tab = 'file' | 'url';
 type Step = 'pick' | 'scanning' | 'review' | 'importing';
 
 const KIND_LABEL_KEYS = ['doc', 'book', 'media', 'photo'] as const;
+/** 主题即文件夹：任何格式都能放进来，多一个「其他文件」 */
+const KIND_LABEL_KEYS_ANY = [...KIND_LABEL_KEYS, 'file'] as const;
 /** 除照片外逐个走 importBook 的几类（视频音频不自动转写） */
 const FILE_KINDS: ScanCategoryKind[] = ['video', 'audio', 'doc', 'book'];
 const NEW_ALBUM = 'new';
@@ -52,8 +59,16 @@ const TABS = [
   { id: 'url', labelKey: 'modal.tabs.url', icon: Link2 },
 ] as const satisfies readonly { id: Tab; labelKey: string; icon: typeof FileText }[];
 
+/** 提示里列几个文件名：最多两个，多了后面的文案带「等」 */
+function nameList(titles: readonly string[], sep: string): string {
+  return titles.slice(0, 2).join(sep);
+}
+
 export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicRel, destDir }: ImportModalProps) {
   const { t } = useTranslation('import');
+  const root = useWikiStore(s => s.root);
+  /** 主题即文件夹布局：任何格式都收，一个文件一行；老布局照旧走照片集清点 */
+  const anyFormat = isTauri() && isWikiLayoutV2(root);
   const { importBooks } = useBookStore();
   const books = useBookStore(s => s.books);
   const wikiIndex = useWikiIndexStore(s => s.index);
@@ -72,6 +87,8 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
   const [dest, setDest] = useState<string | null>(null);
   /** 正在往里导照片的照片集（从 photoStore 取进度） */
   const [importAlbumId, setImportAlbumId] = useState<string | null>(null);
+  /** 放进文件夹的进度：一批可能几千个文件 */
+  const [fileProgress, setFileProgress] = useState<{ done: number; total: number } | null>(null);
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
   const busy = step === 'scanning' || step === 'importing';
@@ -83,6 +100,7 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
     setSkipOpen(false);
     setDest(null);
     setImportAlbumId(null);
+    setFileProgress(null);
     setDragging(false);
     dragDepth.current = 0;
   }, []);
@@ -113,11 +131,8 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
     setTimeout(() => urlInputRef.current?.focus(), 0);
   }, [open, initialUrl]);
 
-  const handleDeepParseError = useCallback((_bookId: string, error: string) => {
-    if (error === 'SCANNED_PDF') {
-      toast.warning(t('modal.scannedPdf'));
-    }
-  }, [t]);
+  // 扫描版 PDF 照常显示原页面，不打扰用户；助手读不了时才说
+  const handleDeepParseError = useCallback(() => {}, []);
 
   const notifyImported = useCallback(async (bookIds: string[]) => {
     if (!bookIds.length || !onImported) return;
@@ -238,6 +253,93 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
     }
   }, [handleDeepParseError, notifyImported, onOpenChange, reset, t, destDir]);
 
+  /**
+   * 导入结果合成一条提示。重复的不打断用户：本主题已有的跳过，还在待整理的挪过来，别的主题里有的直接加引用，
+   * 提示里给撤销（只撤销加上的引用）。
+   */
+  const announce = useCallback((imported: number, outcome: DuplicateOutcome) => {
+    const sep = t('modal.listSeparator');
+    const many = (items: readonly unknown[]) => items.length > 2;
+    const parts: string[] = [];
+    if (imported > 0) parts.push(t('modal.importedFiles', { count: imported }));
+    if (outcome.refs.length > 0) {
+      const name = nameList(outcome.refs.map(ref => ref.title), sep);
+      const topics = new Set(outcome.refs.map(ref => ref.topic));
+      const topic = outcome.refs[0].topic;
+      parts.push(topics.size > 1
+        ? t('modal.outcome.refMixed', { name })
+        : t(many(outcome.refs) ? 'modal.outcome.refMany' : 'modal.outcome.refOne', { name, topic }));
+    }
+    if (outcome.moved.length > 0) {
+      parts.push(t(many(outcome.moved) ? 'modal.outcome.movedMany' : 'modal.outcome.movedOne', { name: nameList(outcome.moved, sep) }));
+    }
+    if (outcome.same.length > 0) {
+      parts.push(t(many(outcome.same) ? 'modal.outcome.sameMany' : 'modal.outcome.sameOne', { name: nameList(outcome.same, sep) }));
+    }
+    if (parts.length === 0) return;
+    const wikiRoot = useWikiStore.getState().root;
+    const rels = outcome.refs.map(ref => ref.rel);
+    toast(parts.join(t('modal.outcome.sep')), rels.length > 0 && wikiRoot ? {
+      action: {
+        label: t('modal.outcome.undo'),
+        onClick: () => { void removeBookRefs(wikiRoot, rels).then(refreshWikiViews); },
+      },
+    } : undefined);
+  }, [t]);
+
+  /** 放进主题文件夹：一个文件一行 books，文件夹保留原来的结构 */
+  const runFilesPlan = useCallback(async (result: ScanImportResult, skipKinds: Set<ScanCategoryKind>) => {
+    const files = result.plan.categories.filter(c => !skipKinds.has(c.kind)).flatMap(c => c.files);
+    const wikiRoot = useWikiStore.getState().root;
+    const base = destDir ?? INBOX_DIR;
+    setStep('importing');
+    setFileProgress({ done: 0, total: files.length });
+    try {
+      const added: Book[] = [];
+      const duplicates: Array<{ bookId: string; destDir: string }> = [];
+      let failed = 0;
+      for (const [i, path] of files.entries()) {
+        const sub = importSubDir(path, result.roots);
+        const target = sub ? `${base}/${sub}` : base;
+        try {
+          added.push(await svc.importBook(
+            { type: 'path', path },
+            (id, totalChars) => { useBookStore.getState().patchBook(id, { totalChars }); },
+            handleDeepParseError,
+            undefined,
+            undefined,
+            { destDir: target, quiet: true },
+          ));
+        } catch (err) {
+          const existing = (err as { existingBookId?: string }).existingBookId;
+          if (existing) duplicates.push({ bookId: existing, destDir: target });
+          else { failed++; console.warn('[ImportModal] import failed:', path, err); }
+        }
+        setFileProgress({ done: i + 1, total: files.length });
+      }
+      const bookStore = useBookStore.getState();
+      for (const book of added) bookStore.addImportedBook(book);
+      await refreshWikiViews();
+      const known = useBookStore.getState().books;
+      const hits = duplicates.flatMap(({ bookId, destDir: dir }) => {
+        const book = known.find(item => item.id === bookId);
+        return book ? [{ book, destDir: dir }] : [];
+      });
+      const outcome = wikiRoot && hits.length > 0
+        ? await settleDuplicates(wikiRoot, hits)
+        : { same: [], moved: [], refs: [] };
+      announce(added.length, outcome);
+      if (failed > 0) toast.error(t('modal.failedFiles', { count: failed }));
+      await notifyImported(added.map(book => book.id));
+      reset();
+      onOpenChange(false);
+    } catch (err) {
+      console.error('[ImportModal] import files failed:', err);
+      toast.error(t('modal.importFailed'));
+      reset();
+    }
+  }, [announce, destDir, handleDeepParseError, notifyImported, onOpenChange, reset, t]);
+
   /** 选中 / 拖进来的路径：先清点；只有零散文件且没有照片的照旧走 importBooks */
   const handlePaths = useCallback(async (paths: string[]) => {
     if (!paths.length) return;
@@ -245,11 +347,27 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
     setStep('scanning');
     let result: ScanImportResult | null;
     try {
-      result = await scanImportPaths(paths);
+      result = await scanImportPaths(paths, anyFormat ? 'files' : 'album');
     } catch (err) {
       console.error('[ImportModal] scan failed:', err);
       toast.error(t('modal.importFailed'));
       setStep('pick');
+      return;
+    }
+    // 放进主题文件夹：散文件直接导，选了文件夹先看一眼清点
+    if (result && anyFormat) {
+      if (result.plan.categories.length === 0) {
+        setStep('pick');
+        return;
+      }
+      if (result.roots.length === 0) {
+        await runFilesPlan(result, new Set());
+        return;
+      }
+      setScan(result);
+      setOff(new Set());
+      setSkipOpen(false);
+      setStep('review');
       return;
     }
     const kinds = new Set(result?.plan.categories.map(c => c.kind) ?? []);
@@ -268,7 +386,7 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
     setSkipOpen(false);
     setDest(null);
     setStep('review');
-  }, [importSources, runPlan, t]);
+  }, [anyFormat, importSources, runFilesPlan, runPlan, t]);
 
   const handleFileImport = useCallback(async () => {
     // 浏览器里拿不到本地路径，照旧走只选文件的老流程
@@ -276,8 +394,8 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
       await importSources(await pickBookFiles());
       return;
     }
-    await handlePaths(await pickImportPaths());
-  }, [handlePaths, importSources]);
+    await handlePaths(await pickImportPaths({ anyFormat }));
+  }, [anyFormat, handlePaths, importSources]);
 
   const hasFiles = (e: DragEvent) => [...e.dataTransfer.types].includes('Files');
   const dragHandlers = {
@@ -307,7 +425,7 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
 
   const photoJob = importAlbumId ? Object.values(photoJobs).find(j => j.albumId === importAlbumId) : undefined;
   const photoCategory = scan?.plan.categories.find(c => c.kind === 'photo');
-  const showDest = !!photoCategory && !off.has('photo');
+  const showDest = !anyFormat && !!photoCategory && !off.has('photo');
   const noneChecked = !scan || scan.plan.categories.every(c => off.has(c.kind));
   const toggleKind = (kind: ScanCategoryKind) => {
     setOff(prev => {
@@ -347,7 +465,16 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
         await notifyImported([result.book.id]);
         onOpenChange(false);
       } else if (result?.error === 'DUPLICATE') {
-        toast.warning(t('modal.duplicateUrl'));
+        // 这个链接导入过：和文件一样，按它现在在哪决定跳过、挪过来还是加引用
+        const existing = useBookStore.getState().books.find(book => book.id === result.existingBookId);
+        const wikiRoot = useWikiStore.getState().root;
+        if (anyFormat && existing && wikiRoot) {
+          announce(0, await settleDuplicates(wikiRoot, [{ book: existing, destDir: destDir ?? INBOX_DIR }]));
+          setUrl('');
+          onOpenChange(false);
+        } else {
+          toast.warning(t('modal.duplicateUrl'));
+        }
       } else {
         toast.error(importErrorText(result?.errorMessage, t('modal.parseUrlFailed')));
       }
@@ -356,7 +483,7 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
     } finally {
       setLoading(false);
     }
-  }, [url, importBooks, handleDeepParseError, notifyImported, onOpenChange, t, destDir]);
+  }, [url, importBooks, handleDeepParseError, notifyImported, onOpenChange, t, destDir, anyFormat, announce]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !loading) handleUrlImport();
@@ -418,7 +545,7 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
               <div className="flex flex-col items-center gap-1">
                 <p className="text-ui text-foreground">{t('modal.clickToChoose')}</p>
                 <div className="flex flex-wrap items-center justify-center gap-1.5">
-                  {KIND_LABEL_KEYS.map(kind => (
+                  {(anyFormat ? KIND_LABEL_KEYS_ANY : KIND_LABEL_KEYS).map(kind => (
                     <span
                       key={kind}
                       className="inline-flex items-center rounded-md border border-border px-2 py-0.5 text-meta text-muted-foreground"
@@ -443,9 +570,11 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
             <LoaderCircle className="size-3.5 animate-spin" />
             {step === 'scanning'
               ? t('modal.scan.scanning')
-              : photoJob
-                ? t('modal.scan.importingPhotos', { done: photoJob.done, total: photoJob.total })
-                : t('modal.importing')}
+              : fileProgress
+                ? t('modal.scan.importingFiles', { done: fileProgress.done, total: fileProgress.total })
+                : photoJob
+                  ? t('modal.scan.importingPhotos', { done: photoJob.done, total: photoJob.total })
+                  : t('modal.importing')}
           </div>
         )}
 
@@ -534,7 +663,7 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
 
             <div className="flex items-center justify-end gap-2 pt-1">
               <Button variant="outline" onClick={() => handleOpenChange(false)}>{t('modal.scan.cancel')}</Button>
-              <Button disabled={noneChecked} onClick={() => void runPlan(scan, off, resolvedDest)}>
+              <Button disabled={noneChecked} onClick={() => void (anyFormat ? runFilesPlan(scan, off) : runPlan(scan, off, resolvedDest))}>
                 {t('modal.scan.import')}
               </Button>
             </div>

@@ -997,4 +997,37 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
       CREATE INDEX IF NOT EXISTS idx_books_rel_path ON books(rel_path);
     `,
   },
+  {
+    // v112: 主题资料整理——books.source_hash 记导入时原文件的内容指纹，全库查重用。
+    //  file_hash 记的是落盘文件：网页和转写稿落的是生成的 .md，指纹和原文件对不上，不能复用。
+    //  纯 ADD COLUMN，版本被拨回重放时吃 migrate() 的 duplicate column 窄验证；索引另起 v113，理由同 v110/v111。
+    version: 112,
+    sql: `
+      ALTER TABLE books ADD COLUMN source_hash TEXT;
+    `,
+  },
+  {
+    // v113: 查重要按这两列找书（承接 v112）。纯 CREATE INDEX IF NOT EXISTS，重放无害。
+    version: 113,
+    sql: `
+      CREATE INDEX IF NOT EXISTS idx_books_source_hash ON books(source_hash);
+      CREATE INDEX IF NOT EXISTS idx_books_file_hash ON books(file_hash);
+    `,
+  },
+  {
+    // v114: PDF 按页存文字——一页一行，page 从 1 起，空白页 / 扫描页也有行（text 为空、has_text = 0），
+    //  助手据此报页码、按页读、把无字页转图片。content_raw 照旧存拼好的全文（全库搜索不改）。
+    //  page = 0 是存量补抽失败的哨兵行（见 core 的 bookPages），读页时不算。
+    //  外键 CASCADE 同 content_raw：删书时随书本体一起清掉。纯 CREATE TABLE IF NOT EXISTS，重放无害。
+    version: 114,
+    sql: `
+      CREATE TABLE IF NOT EXISTS book_pages (
+        book_id  TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+        page     INTEGER NOT NULL,
+        text     TEXT NOT NULL DEFAULT '',
+        has_text INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (book_id, page)
+      );
+    `,
+  },
 ];

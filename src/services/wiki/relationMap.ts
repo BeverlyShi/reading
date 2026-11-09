@@ -35,6 +35,12 @@ export function buildRelationMap(
   const edges = new Map<string, RelationMapEdge>();
   const names = buildNameIndex(index);
   const booksById = new Map(books.map(book => [book.id, book]));
+  // 图片不单独上地图，几百张会把地图撑满：只有被页面引用过、摘录过的才画
+  const usedBooks = new Set([...index.byRel.values()].flatMap(page => [
+    ...referencedBookIds(page.linkNames),
+    ...(page.type === 'excerpt' && page.bookId ? [page.bookId] : []),
+  ]));
+  const ownedForMap = (page: WikiPage) => ownedBookIds(page).filter(id => booksById.get(id)?.format !== 'image' || usedBooks.has(id));
 
   for (const page of index.byRel.values()) {
     const id = `page:${page.rel}`;
@@ -42,7 +48,7 @@ export function buildRelationMap(
       id, type: page.type, title: page.title, summary: page.summary,
       page, available: true, outputCitations: 0,
     });
-    for (const rawBookId of [...ownedBookIds(page), ...referencedBookIds(page.linkNames)]) {
+    for (const rawBookId of [...ownedForMap(page), ...referencedBookIds(page.linkNames)]) {
       const book = booksById.get(rawBookId);
       if (!book && opts?.dropMissingBooks) continue;
       const bookId = `book:${rawBookId}`;
@@ -56,7 +62,15 @@ export function buildRelationMap(
     }
   }
 
-  const addRelation = (source: string, target: string, kind: RelationMapRelation['kind']) => {
+  /** `主题文件夹\0书 id`：这个主题只是用替身引用这本书，文件存放在别的主题 */
+  const firstSegment = (rel: string) => rel.split('/')[0];
+  const referenced = new Set<string>();
+  for (const [rel, bookId] of index.sourceRefs ?? []) {
+    const stored = index.bookLocations?.get(bookId);
+    if (stored && firstSegment(stored) !== firstSegment(rel)) referenced.add(`${firstSegment(rel)}\0${bookId}`);
+  }
+
+  const addRelation = (source: string, target: string, kind: RelationMapRelation['kind'], reference = false) => {
     if (source === target || !nodes.has(source) || !nodes.has(target)) return;
     const pair = [source, target].sort();
     const id = JSON.stringify(pair);
@@ -66,7 +80,7 @@ export function buildRelationMap(
       edges.set(id, edge);
     }
     if (!edge.relations.some(relation => relation.source === source && relation.target === target && relation.kind === kind)) {
-      edge.relations.push({ source, target, kind });
+      edge.relations.push({ source, target, kind, ...(reference ? { reference } : {}) });
     }
   };
 
@@ -83,8 +97,8 @@ export function buildRelationMap(
         nodes.get(target)!.outputCitations += 1;
       }
     }
-    for (const bookId of ownedBookIds(page)) {
-      addRelation(source, `book:${bookId}`, page.type === 'question' ? 'includes' : 'book');
+    for (const bookId of ownedForMap(page)) {
+      addRelation(source, `book:${bookId}`, page.type === 'question' ? 'includes' : 'book', page.type === 'question' && referenced.has(`${firstSegment(page.rel)}\0${bookId}`));
     }
     for (const bookId of referencedBookIds(page.linkNames)) addRelation(source, `book:${bookId}`, 'link');
   }

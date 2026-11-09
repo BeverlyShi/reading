@@ -1,16 +1,16 @@
 /**
  * tools/appContext.ts — get_app_context 的返回结构与两侧共用的小件（工具面 V3 批 2c）。
  *
- * 这件工具回答「用户此刻在 app 里看着什么」：哪一屏、哪个主题、哪篇原文 / 哪一页、选中了什么文字。
+ * 这件工具回答「用户此刻在 app 里看着什么」：哪一屏、哪个主题、哪篇资料 / 哪一页、选中了什么文字。
  * 现场只有 app 侧知道（读的是 React 界面状态），组装函数在 app 的 src/services/appContextService.ts；
  * core 只放两边都要的东西：返回结构的类型、选中文字的截断、页面类型的对外说法，以及无头侧
  * （app 没开）那份「没有现场」的答案。
  *
- * 字段拿不准就省略，不乱填：模型拿到一个错的 book 会去读错的原文，比没有更糟。
+ * 字段拿不准就省略，不乱填：模型拿到一个错的 book 会去读错的资料，比没有更糟。
  * captured_at 必带——用户在手机 / 网页上聊时，app 里的现场可能是几小时前留下的。
  */
 
-import { PAGE_TYPE_LABEL } from './browseTopics.js';
+import { PAGE_TYPE_LABEL, bookShortId } from './browseTopics.js';
 import { pick, type Bilingual } from './lang.js';
 import type { McpUiLanguage, McpWikiPageType } from './types.js';
 
@@ -37,10 +37,10 @@ export interface AppContext {
   view?: AppContextView;
   /** 当前主题名 */
   topic?: string;
-  /** 当前页面（wiki 页 / 文档）：kind 用 browse_topics 的那套类型说法，path 可原样填回 browse_topics 的 read（title） */
+  /** 当前页面（wiki 页 / 文档）：kind 用 browse_topics 的那套类型说法，path 可原样填回 browse_topics 的 read（path） */
   page?: { title: string; kind: string; path: string };
-  /** 当前原文：short_id 可原样填回 browse_topics 的 read（title） */
-  book?: { title: string; short_id: string };
+  /** 当前资料：path 可原样填回 browse_topics 的 read（path），short_id 填回 title；没落盘的资料没有 path */
+  book?: { title: string; short_id: string; path?: string };
   /** 当前订阅条目：short_id 可原样填回 check_feeds 的 read */
   feed_item?: { title: string; short_id: string };
   /** 正在看的速递是哪一天（YYYY-MM-DD）：可原样填回 check_feeds read 的 digest */
@@ -67,8 +67,8 @@ export function clipSelection(text: string | null | undefined): string | undefin
   return `${chars.slice(0, SELECTION_MAX).join('')}…`;
 }
 
-/** 原文在 open_tabs 里的类型说法（与 browse_topics 的 kind 枚举同一个词） */
-export const BOOK_KIND_LABEL = '原文';
+/** 资料在 open_tabs 里的类型说法（与 browse_topics 的 kind 枚举同一个词） */
+export const BOOK_KIND_LABEL = '资料';
 
 /** wiki 页面类型 → 对外说法（同 browse_topics 的术语表）；表外的类型返回 undefined，由调用方省略 */
 export function appContextPageKind(type: string): string | undefined {
@@ -79,6 +79,11 @@ export const APP_NOT_RUNNING_NOTE: Bilingual = {
   zh: 'app 没开，没有现场；用户说的「这个」「当前」要问清楚',
   en: 'The app is not open, so there is no current context; if the user says "this" or "the current one", ask what they mean',
 };
+
+/** 当前资料那一项：有落盘位置就带上 path */
+export function appContextBook(id: string, book: { title: string; relPath?: string | null }): NonNullable<AppContext['book']> {
+  return { title: book.title, short_id: bookShortId(id), ...(book.relPath ? { path: book.relPath } : {}) };
+}
 
 /** 无头侧（app 没开）的答案：只有 app_running: false、采集时间与一句提示 */
 export function headlessAppContext(lang: McpUiLanguage, now: Date = new Date()): AppContext {

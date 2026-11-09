@@ -4,7 +4,7 @@
     "excerpt": "Excerpt",
     "concept": "Concept",
     "entity": "Entity",
-    "output": "Summary",
+    "output": "Page",
     "page": "Page"
   },
   "knowledgeName": {
@@ -19,7 +19,7 @@
   "errors": {
     "createPageFailed": "Couldn't create the page. Try again.",
     "createExcerptFailed": "Couldn't create the excerpt page. Try again.",
-    "createOutputFailed": "Couldn't create the summary. Try again.",
+    "createOutputFailed": "Couldn't create the page. Try again.",
     "titleRule": "Titles can't contain / \\ : * ? \" < > | or start with .",
     "noFreeFileName": "Couldn't find a free file name for “{{title}}”",
     "caseOnly": "Changing only letter case isn't supported yet",
@@ -104,8 +104,8 @@
     "description": "Pages that link to this topic will be updated too."
   },
   "deleteDialog": {
-    "outputs_one": "<b>{{count}} summary, concept or entity page</b> filed under it will also be deleted. ",
-    "outputs_other": "<b>{{count}} summary, concept and entity pages</b> filed under it will also be deleted. ",
+    "outputs_one": "<b>{{count}} page</b> filed under it will also be deleted. ",
+    "outputs_other": "<b>{{count}} pages</b> filed under it will also be deleted. ",
     "materialsOne_one": "Its <b>{{count}} source won't be deleted</b>; it just won't belong to this topic anymore.",
     "materialsOne_other": "Its <b>{{count}} sources won't be deleted</b>; they just won't belong to this topic anymore.",
     "materialsOneExclusive_one": "Its <b>{{count}} source won't be deleted</b>; it just won't belong to this topic anymore, and it will move to To sort.",
@@ -122,7 +122,7 @@
     "rest_other": "and {{count}} more"
   },
   "deleteOutput": {
-    "title": "Delete summary “{{title}}”?",
+    "title": "Delete page “{{title}}”?",
     "irreversible": "This can't be undone in the app.",
     "backlinks_one": " {{count}} page links to it, and that link will break.",
     "backlinks_other": " {{count}} pages link to it, and those links will break."
@@ -198,7 +198,7 @@
     "backHome": "Back to topic home",
     "search": "Search this topic",
     "new": "New",
-    "newSummary": "New summary",
+    "newSummary": "New page",
     "newFolder": "New folder",
     "import": "Import files…",
     "inFolder": "In “{{name}}”",
@@ -216,7 +216,21 @@
     "topicRoot": "topic folder",
     "folderNotEmpty": "This folder isn’t empty. Move its contents out first.",
     "nameTaken": "“{{name}}” already exists here",
-    "readOnly": "Original, read-only"
+    "readOnly": "Original, read-only",
+    "openBeside": "Open on the right",
+    "removeFromTopic": "Remove from this topic",
+    "removedFromTopic": "Removed “{{name}}” from this topic. Other topics are not affected",
+    "alsoIn": "This file is also in “{{topic}}”"
+  },
+  "fileOps": {
+    "pathExists": "“{{path}}” already exists",
+    "pageToInbox": "Pages can't be moved to To sort",
+    "intoItself": "A folder can't be moved into itself",
+    "topicFolder": "“{{name}}” is a topic. Rename or delete it as a topic",
+    "sourceRename": "Sources can't be renamed yet",
+    "aliasHomeTopic": "The source is already stored in this topic",
+    "notFound": "Couldn't find “{{path}}”",
+    "childFailed": "Some items in the folder couldn't be deleted, so the folder was kept"
   },
   "description": {
     "label": "Topic brief",

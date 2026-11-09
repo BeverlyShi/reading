@@ -8,18 +8,17 @@
       "file": "选择文件",
       "url": "粘贴链接"
     },
-    "scannedPdf": "该 PDF 为扫描版（无文字层），无法提取文本，但已导入",
     "linkTopicFailed": "已导入到「待整理」，但放进当前主题失败，请稍后重试",
     "listSeparator": "、",
     "unsupportedFormat": "暂不支持该格式（{{exts}}），目前支持 epub/pdf/txt 与 mp4/mov/m4a/mp3/wav",
     "importedFiles_other": "已导入 {{count}} 个文件",
-    "duplicateFiles_other": "{{count}} 个文件已在「全部资料」中",
+    "duplicateFiles_other": "{{count}} 个文件已经上传",
     "failedFiles_other": "{{count}} 个文件解析失败",
     "importFailed": "导入失败，请重试",
     "invalidUrl": "请输入完整的网页地址（以 http:// 或 https:// 开头）",
     "podcastImported": "播客已导入，正在转写…",
     "articleImported": "文章已导入",
-    "duplicateUrl": "该链接已在「全部资料」中",
+    "duplicateUrl": "这个链接已经导入过了",
     "parseUrlFailed": "无法解析该网页，请确认地址是否正确",
     "networkFailed": "导入失败，请检查网络或 URL 是否有效",
     "clickToChoose": "点击选择文件",
@@ -31,7 +30,8 @@
       "doc": "文档",
       "book": "书籍",
       "media": "音视频",
-      "photo": "照片"
+      "photo": "照片",
+      "file": "其他文件"
     },
     "scan": {
       "scanning": "正在清点…",
@@ -41,7 +41,8 @@
         "video": "视频",
         "audio": "音频",
         "doc": "文档",
-        "book": "书籍"
+        "book": "书籍",
+        "file": "其他文件"
       },
       "skipped": "自动跳过",
       "skip": {
@@ -70,11 +71,23 @@
       "destNew": "新建「{{name}}」",
       "cancel": "取消",
       "import": "导入",
-      "importingPhotos": "正在导入照片… {{done}}/{{total}}"
+      "importingPhotos": "正在导入照片… {{done}}/{{total}}",
+      "importingFiles": "正在导入 {{done}} / {{total}}"
     },
     "photosImported_other": "已导入 {{count}} 张照片到「{{album}}」",
     "photosImportedFiles_other": "，{{count}} 个文件",
-    "photosFailed_other": "{{count}} 张照片没能导入"
+    "photosFailed_other": "{{count}} 张照片没能导入",
+    "outcome": {
+      "sameOne": "{{name}} 已经上传，已跳过",
+      "sameMany": "{{name}} 等已经上传，已跳过",
+      "refOne": "{{name}} 已在主题「{{topic}}」中，已添加引用",
+      "refMany": "{{name}} 等已在主题「{{topic}}」中，已添加引用",
+      "refMixed": "{{name}} 等已在其他主题中，已添加引用",
+      "movedOne": "{{name}} 已从「待整理」移到这里",
+      "movedMany": "{{name}} 等已从「待整理」移到这里",
+      "undo": "撤销",
+      "sep": "。"
+    }
   },
   "errors": {
     "unsupportedPodcastSource": "这个平台不能抓音频（如 Apple / Spotify），请下载后把文件拖进来",
@@ -109,7 +122,9 @@
     "importError": "导入过程出错",
     "emptySource": "没有给出链接或文件路径",
     "badUrl": "不是完整的网页地址（要以 http:// 或 https:// 开头）",
-    "unsupportedFormat": "暂不支持这种格式，目前支持 epub/pdf/txt 与 mp4/mov/m4a/mp3/wav"
+    "unsupportedFormat": "暂不支持这种格式，目前支持 epub/pdf/txt 与 mp4/mov/m4a/mp3/wav",
+    "emptyFolder": "文件夹里没有可以导入的文件",
+    "duplicateUnknown": "库里已经有一份，但没认出是哪一份，这次没有放进来"
   },
   "parser": {
     "tweetFetchFailed": "无法获取推文数据",
@@ -126,7 +141,8 @@
     "supported": "支持的内容",
     "ebooks": "电子书",
     "media": "视频/音频",
-    "photos": "照片"
+    "photos": "照片",
+    "all": "所有文件"
   },
   "transcribe": {
     "noDashscopeKey": "未配置阿里云百炼 API Key，请在设置中填写",

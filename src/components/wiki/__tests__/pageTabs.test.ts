@@ -483,3 +483,35 @@ describe('无变化的激活 / 聚焦不换对象', () => {
     expect(tabsReducer(state, { type: 'activate', pane: pane.id, tabId: main.id })).not.toBe(state);
   });
 });
+
+describe('预览标签', () => {
+  const open = (state: ReturnType<typeof createTabsState>, rel: string, preview = true) => tabsReducer(state, { type: 'open', rel, preview });
+  const rels = (state: ReturnType<typeof createTabsState>) => state.panes[0].tabs.map(tab => tab.rel);
+
+  it('连续单击只留一个预览标签，位置不变', () => {
+    let state = createTabsState('主题.md');
+    state = open(state, 'keep.md', false);
+    state = open(state, 'a.md');
+    state = open(state, 'b.md');
+    state = open(state, 'c.md');
+    expect(rels(state)).toEqual(['主题.md', 'keep.md', 'c.md']);
+    expect(state.panes[0].tabs[2].id).toBe(state.panes[0].activeId);
+  });
+
+  it('双击文件把预览标签固定下来，下一次单击另开一个', () => {
+    let state = open(createTabsState('主题.md'), 'a.md');
+    state = open(state, 'a.md', false);
+    expect(state.panes[0].tabs[1].preview).toBeUndefined();
+    state = open(state, 'b.md');
+    expect(rels(state)).toEqual(['主题.md', 'a.md', 'b.md']);
+  });
+
+  it('双击标签也能固定；再次单击已开的预览文件不改变它', () => {
+    let state = open(createTabsState('主题.md'), 'a.md');
+    state = open(state, 'a.md');
+    expect(state.panes[0].tabs[1].preview).toBe(true);
+    state = tabsReducer(state, { type: 'keepTab', tabId: state.panes[0].tabs[1].id });
+    state = open(state, 'b.md');
+    expect(rels(state)).toEqual(['主题.md', 'a.md', 'b.md']);
+  });
+});

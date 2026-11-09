@@ -24,6 +24,11 @@ export interface McpBook {
   sourceUrl?: string;
   createdAt?: number;
   topicId?: string | null;
+  /**
+   * 资料在 wiki 根下的位置（books.rel_path）：图片、PDF 这类二进制就是文件本身，网页、转写稿是生成的 .md，
+   * 照片集是一个文件夹。老布局与没落盘的资料没有。browse_topics 按路径找文件、列文件夹都靠它
+   */
+  relPath?: string | null;
   /** 只对 format === 'transcript' 有意义：转写句已落库 = 转写完成（同书架卡片的口径） */
   transcriptReady?: boolean;
   /**
@@ -270,20 +275,85 @@ export interface McpWikiPage {
   updatedAt?: number | null;
 }
 
-/** 一条待导入的来源（app 的 ChatImportSource 的子集）：网页地址或本机文件路径 */
+/** wiki 目录里的一项（core 的 wikiListDir）：文件的 size 是字节数，文件夹的 size 是它里面有几项 */
+export interface McpWikiEntry {
+  /** 相对 wiki 根的路径，正斜杠 */
+  rel: string;
+  isDir: boolean;
+  size: number | null;
+  mtimeMs: number | null;
+}
+
+/** 一个替身：主题文件夹里的 `<名字> 引用.md`（页头 type: source-ref），指向存放在别的主题里的一份资料 */
+export interface McpAlias {
+  rel: string;
+  bookId: string;
+}
+
+/** 一条待导入的来源：网页地址、本机文件或文件夹路径、订阅条目（value 是条目的完整 id） */
 export interface McpImportSource {
-  kind: 'url' | 'file';
+  kind: 'url' | 'file' | 'feed';
   value: string;
 }
 
-/** 一条来源的导入结局（app 的 ChatImportOutcome 的子集，五种状态原样透出） */
-export interface McpImportOutcome {
-  status: 'imported' | 'duplicate' | 'transcribing' | 'background' | 'failed';
+/**
+ * 一条来源导入进目标文件夹的结局（manage_files import）。去重由 app 按界面那一套做（bookRefs.classifyDuplicate）：
+ * 目标主题里已经有 → skipped；还在待整理 → 挪进目标（imported、movedFromInbox）；在别的主题 → 在目标放替身（aliased）。
+ * 本机文件夹展开成逐个文件，每个文件一行，source 都是那个文件夹。
+ */
+export interface McpPlacedImport {
+  /** 来自哪一条来源（McpImportSource.value） */
+  source: string;
+  /** 文件夹展开出来的那个文件（绝对路径）；单条来源没有 */
+  file?: string;
+  status: 'imported' | 'skipped' | 'aliased' | 'transcribing' | 'background' | 'failed';
   title: string;
   bookId?: string;
-  /** 重复导入时那本书是什么时候进来的（「3 天前导入」那句） */
-  importedAgo?: string;
-  errorCode?: string;
+  /** imported / transcribing / skipped：资料所在的位置；aliased：新放的替身 */
+  rel?: string;
+  /** imported：库里本来就有、原在待整理，这次挪了过来 */
+  movedFromInbox?: boolean;
+  /** skipped / aliased：已有的那份存放在哪个主题 */
+  existingTopic?: string;
+  reason?: string;
+}
+
+/** manage_files 操作的一项（同 app 的 topicFileOps.FileEntry）：rel 是相对 wiki 根的位置 */
+export interface McpFileEntry {
+  kind: 'book' | 'page' | 'folder' | 'alias';
+  rel: string;
+  bookId?: string;
+}
+
+/** 挪一项的结局（同 topicFileOps.MoveResult）：alias_removed = 替身挪进了资料本身所在的主题，替身删掉 */
+export interface McpMoveOutcome {
+  rel: string;
+  status: 'moved' | 'unchanged' | 'alias_removed' | 'failed';
+  to?: string;
+  reason?: string;
+}
+
+/**
+ * 删一项的结局（同 topicFileOps.DeleteResult 的子集）。handed_over = 资料别的主题还在用，挪到了第一个替身的位置（movedTo）；
+ * not_empty = 文件夹不空、没删，contents 是里面直接的子项。文件夹连内容一起删时，里面每一项各一行，排在文件夹那一行前面
+ */
+export interface McpDeleteOutcome {
+  rel: string;
+  kind: McpFileEntry['kind'];
+  status: 'deleted' | 'handed_over' | 'not_empty' | 'needs_confirm' | 'failed';
+  reason?: string;
+  movedTo?: string;
+  /** 页面：正文链到它的页面 rel */
+  danglingFrom?: string[];
+  contents?: Array<{ name: string; kind: McpFileEntry['kind'] }>;
+}
+
+/** 放 / 删一个替身的结局：exists = 那个文件夹里本来就有它的替身 */
+export interface McpAliasOutcome {
+  /** add：资料 id；remove：替身 rel */
+  target: string;
+  status: 'created' | 'exists' | 'removed' | 'failed';
+  rel?: string;
   reason?: string;
 }
 
@@ -493,6 +563,29 @@ export interface McpToolDeps {
   listWikiPages?: () => Promise<McpWikiPage[]>;
   /** 一页的原始 markdown（含页头），rel 抄自 listWikiPages */
   readWikiPage?: (rel: string) => Promise<string>;
+  /**
+   * 一个目录里的全部文件与文件夹（不只 .md，带大小与修改时间；隐藏项、锁文件跳过）。dirRel 为空串 = wiki 根，
+   * recursive 连子文件夹一起平铺。两侧都接（app 走 wikiService.listDir，无头侧直接调 core 的 wikiListDir），
+   * browse_topics 按路径列文件夹、给文件卡片的大小都读它。目录不存在时抛错
+   */
+  listWikiEntries?: (dirRel: string, recursive: boolean) => Promise<McpWikiEntry[]>;
+  /**
+   * 全库的替身（rel → 它指向的书 id）。app 侧读 wiki 索引的 sourceRefs，无头侧扫 `* 引用.md` 读页头。
+   * 缺席当没有替身
+   */
+  listAliases?: () => Promise<McpAlias[]>;
+  /**
+   * 一份图片资料缩成长边 maxEdge 的 JPEG（HEIC 等浏览器显示不了的格式先转），宽高是原图显示方向的尺寸，
+   * 读得到 EXIF 拍摄时间就带 taken（毫秒）。app 独有：缺席 = app 没开，read 只给卡片；转不了返回 null
+   */
+  readImagePreview?: (bookId: string, maxEdge: number) => Promise<McpImagePreview | null>;
+  /** PDF 的逐页文字（book_pages，按页码升序）；没存过（存量还没补抽完）返回空数组。两侧都接 */
+  listBookPages?: (bookId: string) => Promise<McpBookPage[]>;
+  /**
+   * 把 PDF 的一页渲染成长边 maxEdge 的 JPEG（没有文字层的页给模型看图用）。app 独有（渲染进程里的 pdf.js）：
+   * 缺席 = app 没开；渲染失败返回 null
+   */
+  renderPdfPage?: (bookId: string, page: number, maxEdge: number) => Promise<McpImagePreview | null>;
 
   // ── 关系地图（browse_topics map）───────────────────────────────────────────
 
@@ -518,30 +611,34 @@ export interface McpToolDeps {
   ) => Promise<{ rel: string; backlinks: number }>;
   /** 改状态：只动主题文件页头 `status:` 那一行，再刷新单页索引。status 是页头值 */
   setTopicStatus?: (rel: string, status: string) => Promise<void>;
-  /** 删主题：删主题文件与只属于它的主题页（原文不删，回未归类）；返回删了几篇主题页 */
-  deleteTopic?: (topic: McpTopicRef) => Promise<{ removedPages: number }>;
   /**
-   * 删一份原文（同资料列表的删除）：先从列着它的主题文件 book_ids 里摘掉，再删资料本身
-   * （delete_book_with_degrade）。挂在它上面的总结页、摘录与盘上的文件都不动；删了不可恢复
+   * 删主题（同主题首页的删除）：删主题文件夹与里面的页面；里面存放的资料回到待整理，别的主题有它替身的交给第一个替身的位置。
+   * 返回删了几篇页面、几份资料回到待整理、几份交给了别的主题
    */
-  deleteBook?: (bookId: string) => Promise<void>;
+  deleteTopic?: (topic: McpTopicRef) => Promise<{ removedPages: number; booksToInbox: number; booksHandedOver: number }>;
+
+  // ── 文件写入（manage_files）───────────────────────────────────────────────
+  //
+  // 同主题写入：整件只在 app 侧跑，缺席 = 接线出错。app 侧一律走 topicFileOps（左栏的建、挪、改名、删、替身同一份），
+  // 写完刷新文件树与索引。逐项执行，一项失败不拦其他项，结局逐项回来。
+
+  /** 在 dirRel 里建文件夹 name（路径必须还空着），返回新文件夹的 rel */
+  makeWikiFolder?: (dirRel: string, name: string) => Promise<string>;
+  /** 把一批东西挪进 targetDir（主题、主题里的文件夹或待整理），逐项给结局 */
+  moveWikiEntries?: (entries: McpFileEntry[], targetDir: string) => Promise<McpMoveOutcome[]>;
+  /** 改名：页面连反链一起改（linkedPages = 跟着改了链接的页面数），文件夹同层撞名拒绝；资料与替身不支持 */
+  renameWikiEntry?: (entry: McpFileEntry, newName: string) => Promise<{ rel: string; linkedPages: number }>;
+  /** 删一批东西：资料没有别的主题在用就真删；文件夹不空要 withContents 才删 */
+  deleteWikiEntries?: (entries: McpFileEntry[], opts: { withContents: boolean }) => Promise<McpDeleteOutcome[]>;
+  /** 在 destDir 放这几份资料的替身 */
+  addAliases?: (bookIds: string[], destDir: string) => Promise<McpAliasOutcome[]>;
+  /** 删这几个替身，资料本身不动 */
+  removeAliases?: (rels: string[]) => Promise<McpAliasOutcome[]>;
   /**
-   * 把一批资料挪进 / 移出主题（单一归属：放进 addRel 时 app 会把它们从其他所有主题摘掉）：
-   * 归属同时落 books.topic_id 与主题文件的 book_ids。addRel 为 null = 挪去未归类；
-   * removeRels 是要从中摘掉这几份资料的主题文件。
+   * 从外部导入进 destDir（相对 wiki 根）：网址、本机文件、本机文件夹（保留结构）、订阅条目。
+   * 去重同界面（见 McpPlacedImport），逐条给结局不抛错；没在等待窗口内导完的转后台，导完照样落在 destDir
    */
-  moveBooksToTopic?: (input: {
-    bookIds: string[];
-    topicId: string | null;
-    addRel: string | null;
-    removeRels: string[];
-  }) => Promise<void>;
-  /** 改一篇总结 / 概念 / 实体属于哪个主题：只动页头 topic 那一行，再刷新单页索引 */
-  setPageTopic?: (rel: string, topic: string) => Promise<void>;
-  /** 把一条订阅条目收录成一份资料（落未归类）；已收录过的还旧账，created=false */
-  saveFeedItemAsBook?: (itemId: string) => Promise<{ bookId: string; created: boolean }>;
-  /** 导入链接 / 本机文件进资料库（原 import_article 那条链路，逐条给结局不抛错） */
-  importToBookshelf?: (sources: McpImportSource[]) => Promise<McpImportOutcome[]>;
+  importInto?: (sources: McpImportSource[], destDir: string) => Promise<McpPlacedImport[]>;
 
   // ── 页面写入（edit_page）─────────────────────────────────────────────────
   //
@@ -552,24 +649,23 @@ export interface McpToolDeps {
 
   /**
    * 建一张页面并写进正文：kind 决定落哪个目录，标题由 app 侧按既有起名规则定
-   * （总结页自动用原文标题）。返回落盘的 rel 与最终标题（撞名时可能带后缀）。
+   * （老的 source 页自动用资料标题）。返回落盘的 rel 与最终标题（撞名时可能带后缀）。
+   * edit_page 建页面一律走 output（主题里的页面）；source 只留给老调用方。
    */
   createWikiPage?: (input: {
-    kind: 'output' | 'source' | 'concept' | 'entity';
-    /** 主题页 / 概念页 / 实体页的标题；总结页不传 */
+    kind: 'output' | 'source';
+    /** 页面的标题；source 页不传 */
     title?: string;
-    /** 主题总结 / 概念页 / 实体页属于哪个主题（主题名） */
+    /** 页面属于哪个主题（主题名） */
     topic?: string;
-    /** 总结页挂的那份原文 */
+    /** 落在哪个文件夹（相对 wiki 根，主题里的子文件夹）；不给 = 主题根 */
+    dir?: string;
+    /** source 页挂的那份资料 */
     bookId?: string;
-    /** 概念页 / 实体页要引用的原文：写成正文开头的书引用行，不进页头 */
-    bookIds?: string[];
     body: string;
   }) => Promise<{ rel: string; title: string }>;
   /** 整份写回一页（含页头），默认 git 提交，写完刷新这一页的索引 */
   writeWikiPage?: (rel: string, content: string) => Promise<void>;
-  /** 删一页（只删这一张不级联）；返回正文里链到它、因此会变悬空的页面标题 */
-  deleteWikiPage?: (rel: string) => Promise<{ affected: string[] }>;
 
   // ── 转写（transcribe_media）───────────────────────────────────────────────
   //
@@ -585,6 +681,32 @@ export interface McpToolDeps {
   ) => Promise<McpStartTranscriptionResult>;
   /** 一份转写中的任务当前在哪一步（进度条上那句话）；没有返回 null */
   getTranscribeProgress?: (bookId: string) => Promise<string | null>;
+}
+
+/**
+ * 工具结果里附带的一张图（base64）。工具的返回对象可以带顶层字段 `images: McpToolImage[]`，
+ * 各出口（MCP 服务、云端中转、app 内助手）把它拆出来转成各自的图片内容块，其余部分照旧序列化成文字（见 toolImages）
+ */
+export interface McpToolImage {
+  mime: string;
+  data: string;
+}
+
+/** 一张给模型看的图与它的尺寸（readImagePreview / renderPdfPage 的结果） */
+export interface McpImagePreview extends McpToolImage {
+  width: number;
+  height: number;
+  /** 拍摄时间（毫秒），只有图片资料读得到 EXIF 时才有 */
+  taken?: number;
+}
+
+/** PDF 的一页（book_pages 一行） */
+export interface McpBookPage {
+  /** 页码，从 1 起 */
+  page: number;
+  text: string;
+  /** 这一页抽得到文字；扫描页、空白页为 false */
+  hasText: boolean;
 }
 
 export interface McpToolReply {

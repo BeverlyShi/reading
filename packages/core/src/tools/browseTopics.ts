@@ -2,16 +2,16 @@
  * tools/browseTopics.ts — browse_topics 的工具语义层：主题 tab 的唯一读入口。
  *
  * action 必传、四选一（工具面 V3 批 4）：list = 列清单（什么都不传 = 主题清单）、search = 关键词找、
- * read = 读一篇（原文与页面同一入口）、map = 以一篇为中心的关系图（原 get_relation_map，见 topicMap.ts）。
+ * read = 读一篇（资料与页面同一入口）、map = 以一篇为中心的关系图（原 get_relation_map，见 topicMap.ts）。
  * 模块写作规范已从这里下架，改成「交互模块写作规范」skill。这个 action 用不上的参数传了就忽略，
  * 并在返回里说清忽略了谁——模型偶尔会把上一轮的参数原样带上，静默忽略它只会让它以为答的是另一个问题。
  *
- * kind 六个固定值：主题 / 原文 / 总结 / 概念 / 实体 / 摘录。内容总结（sources/、type source）已退役，
- * 存量由 app 迁成总结（输出/、type output）；遗留的 source 页同样叫「总结」，老叫法「主题总结」「总结页」当别名照认。
+ * kind 四个固定值：主题 / 资料 / 页面 / 摘录。core 里的页面类型不变，对外 output / concept / entity
+ * 与遗留的 source 页一律叫「页面」；旧值「原文」当资料、「总结」「概念」「实体」当页面，静默照认。
  *
  * 取数分两侧：**主题的真源是 wiki 里的主题文件**（question 页：新布局是主题文件夹里的 `主题.tiptap.json`，老布局在 questions/ 下），一个主题名下的
  * 资料 = 主题页头 book_ids（app 侧算好的 materialBookIds）。单一归属：一份资料只属于一个主题，
- * 正文里的 `[[book:…]]` 只是引用、不算归属；原文来自 books 表（两个宿主都读得到）。
+ * 正文里的 `[[book:…]]` 只是引用、不算归属；资料来自 books 表（两个宿主都读得到）。
  * wiki 页面来自 McpToolDeps 里带 `?` 的 listWikiPages / readWikiPage，那是 **app 独有的能力**
  * （wiki 业务代码全在前端）。字段缺席 = app 没开，四档各自降级并在返回里注明，不当故障报：
  * 降级时主题只能按合并前的旧分组表（topics + books.topic_id）列，用户后来新建的主题不在里面，
@@ -21,14 +21,20 @@
  */
 
 import {
-  asString, ignoredArgsText, isoTime, missingArgError, readActionArg, spanArg, unusedArgs, withIgnored, type ReadAction,
+  asString, boolArg, ignoredArgsText, isoTime, missingArgError, readActionArg, spanArg, unusedArgs, withIgnored, type ReadAction,
 } from './args.js';
 import { formatArg } from './format.js';
 import { bookTextFromChapters, type BookToc } from './bookChapters.js';
 import { matchByName } from './fuzzy.js';
 import { collapseModules, moduleId, moduleListText } from './moduleFold.js';
 import { pick, type Bilingual } from './lang.js';
-import { ownedByTopic, pickNamed, stripCode, topicOwnerText, unmatchedText, wikiPageFacts, type CandidateFacts } from './pickNamed.js';
+import {
+  INBOX_DIR, TOPIC_FILE, baseName, entryTypeLabel, parentDir, resolveEntry, topicOfRel,
+  type EntrySources, type ResolvedEntry,
+} from './resolveEntry.js';
+import {
+  localMinute, ownedByTopic, pickNamed, stripCode, topicOwnerText, unmatchedText, wikiPageFacts, type CandidateFacts,
+} from './pickNamed.js';
 import { toPlainText } from './plainText.js';
 import { listTier, paginateText, truncateList } from './truncate.js';
 import { topicMap } from './topicMap.js';
@@ -40,14 +46,18 @@ import { parseIndentedModuleFence } from '../wikiModuleFence.js';
 import {
   McpToolError,
   type McpBook,
+  type McpBookPage,
+  type McpToolImage,
   type McpTopic,
   type McpToolDeps,
+  type McpAlias,
   type McpUiLanguage,
+  type McpWikiEntry,
   type McpWikiPage,
   type McpWikiPageType,
 } from './types.js';
 
-/** 第 4 档读原文的字符上限：与 browse_library 第 3 档同一档位，模型已经会用那套分页字段 */
+/** 第 4 档读资料的字符上限：与 browse_library 第 3 档同一档位，模型已经会用那套分页字段 */
 const RAW_DEFAULT_CHARS = 20_000;
 const RAW_MAX_CHARS = 50_000;
 /** 搜索单次最多几个命中（PRD：默认 20，超出尾行说怎么缩小范围） */
@@ -66,7 +76,7 @@ const UNCATEGORIZED = '待整理';
 const UNCATEGORIZED_EN = 'To sort';
 
 /** topic 入参是不是「待整理」 */
-function isUncategorized(name: string): boolean {
+export function isUncategorized(name: string): boolean {
   const text = name.trim();
   return text === UNCATEGORIZED || ['未归类', 'to sort', 'unsorted', 'uncategorized'].includes(text.toLowerCase());
 }
@@ -95,47 +105,59 @@ const STATUS_LABEL_EN: Record<string, string> = {
 /** 总览的分组顺序：手头在做的排最前，做完的沉底 */
 const STATUS_ORDER = ['部分回答', '未解答', '已回答'];
 
-/** 页面类型 → 对外说法（术语表那张表，全工具按它说话）；遗留的 source 页与 output 同叫「总结」 */
+/** 页面类型 → 对外说法（术语表那张表，全工具按它说话）：output / concept / entity 与遗留的 source 页都叫「页面」 */
 export const PAGE_TYPE_LABEL: Record<McpWikiPageType, string> = {
   question: '主题',
-  source: '总结',
+  source: '页面',
   excerpt: '摘录',
-  concept: '概念',
-  entity: '实体',
-  output: '总结',
+  concept: '页面',
+  entity: '页面',
+  output: '页面',
 };
 
-/** 总结的老说法：「主题总结」「总结页」（内容总结退役前的两种）与更早的「主题页」「文档」照认 */
-const SUMMARY_KIND_ALIASES = ['主题总结', '总结页', '主题页', '文档'];
+/** 资料（书库里的一份）的对外说法 */
+export const BOOK_KIND = '资料';
+
+/** kind 的旧值与老说法 → 现行枚举值：原文当资料；总结、概念、实体及更早的「主题总结」「总结页」「主题页」「文档」当页面 */
+const LEGACY_KIND_ALIASES: Record<string, string> = {
+  '原文': BOOK_KIND,
+  '总结': '页面',
+  '概念': '页面',
+  '实体': '页面',
+  '主题总结': '页面',
+  '总结页': '页面',
+  '概念页': '页面',
+  '实体页': '页面',
+  '主题页': '页面',
+  '文档': '页面',
+};
 
 /** kind 的英文说法（术语表，不分大小写）→ 枚举值；kind 的枚举值本身仍是中文 */
 const KIND_ALIASES_EN: Record<string, string> = {
   'topic': '主题',
-  'source': '原文',
-  'book': '原文',
-  'summary': '总结',
-  'summary page': '总结',
-  'source summary page': '总结',
-  'topic summary': '总结',
-  'concept': '概念',
-  'entity': '实体',
+  'source': BOOK_KIND,
+  'book': BOOK_KIND,
+  'page': '页面',
+  'summary': '页面',
+  'summary page': '页面',
+  'source summary page': '页面',
+  'topic summary': '页面',
+  'concept': '页面',
+  'entity': '页面',
   'excerpt': '摘录',
 };
 
-/** kind 入参的老说法与英文说法换成现行的枚举值，其余原样返回 */
+/** kind 入参的旧值、老说法与英文说法换成现行的枚举值，其余原样返回 */
 export function canonicalKind(text: string): string {
-  if (SUMMARY_KIND_ALIASES.includes(text.trim())) return '总结';
-  return KIND_ALIASES_EN[text.trim().toLowerCase()] ?? text;
+  return LEGACY_KIND_ALIASES[text.trim()] ?? KIND_ALIASES_EN[text.trim().toLowerCase()] ?? text;
 }
 
-/** kind 的六个固定值 */
-const KINDS = ['主题', '原文', '总结', '概念', '实体', '摘录'];
+/** kind 的四个固定值 */
+const KINDS = ['主题', BOOK_KIND, '页面', '摘录'];
 
-/** 页面那四类 kind → 页面类型；「总结」同时包含遗留的 source 页。「主题」「原文」不在这张表里 */
+/** 页面那两类 kind → 页面类型；「页面」包含 output / concept / entity 与遗留的 source 页。「主题」「资料」不在这张表里 */
 const KIND_TYPES: Record<string, McpWikiPageType[]> = {
-  '总结': ['output', 'source'],
-  '概念': ['concept'],
-  '实体': ['entity'],
+  '页面': ['output', 'source', 'concept', 'entity'],
   '摘录': ['excerpt'],
 };
 
@@ -148,10 +170,17 @@ const BOOK_TYPE_LABEL: Record<string, Bilingual> = {
   transcript: { zh: '音视频', en: 'Audio/video' },
   epub: { zh: 'EPUB', en: 'EPUB' },
   pdf: { zh: 'PDF', en: 'PDF' },
+  image: { zh: '图片', en: 'Image' },
+  // 照片集是一个装着照片的文件夹，对外和单张图片同一种格式
+  photos: { zh: '图片', en: 'Image' },
+  file: { zh: '文件', en: 'File' },
 };
 
+/** 没有正文的资料格式：图片（含照片集）与 app 解析不了的「文件」，搜索只按文件名命中，read 只给文件卡片 */
+const NO_TEXT_FORMATS = ['image', 'photos', 'file'];
+
 /** 资料读不到正文的状态（音视频的四种转写状态见 tools/transcript） */
-const NO_RAW_TEXT: Bilingual = { zh: '无可读原文', en: 'No readable text' };
+const NO_RAW_TEXT: Bilingual = { zh: '无可读正文', en: 'No readable text' };
 
 /** 并列项的分隔：中文顿号，英文逗号 */
 const listSep = (lang: McpUiLanguage) => pick(lang, { zh: '、', en: ', ' });
@@ -168,7 +197,7 @@ const bookTypeLabel = (book: McpBook, lang: McpUiLanguage) => {
   return label ? pick(lang, label) : book.format;
 };
 
-/** 音视频还没有文字稿（转写中 / 转写失败 / 未转写）：读不到正文，也不进原文搜索 */
+/** 音视频还没有文字稿（转写中 / 转写失败 / 未转写）：读不到正文，也不进资料搜索 */
 const transcriptPending = (book: McpBook) => book.format === 'transcript' && !book.transcriptReady;
 
 /** 页头值 → 对外文案（manage_topics 的出参也用它，三态只翻译一遍） */
@@ -195,14 +224,14 @@ export function topicStatusValue(raw: string, lang: McpUiLanguage = 'zh'): strin
   }));
 }
 
-/** 一张页面挂在哪几份原文上：来源页 / 摘录写 book_id，概念页 / 实体页写 book_ids */
+/** 一张页面挂在哪几份资料上：来源页 / 摘录写 book_id，概念页 / 实体页写 book_ids */
 export function pageBookIds(page: McpWikiPage): string[] {
   return [...new Set([...(page.bookId ? [page.bookId] : []), ...(page.bookIds ?? [])])];
 }
 
 /**
  * 正文里 `[[book:<id>]]` 指到的资料 id，按出现顺序去重（代码里的是字面量，不算）。
- * 总结与原文的关系靠它：总结的页头没有 book 字段（同 app 迁移 migrateSourcePages 的口径）。
+ * 总结与资料的关系靠它：总结的页头没有 book 字段（同 app 迁移 migrateSourcePages 的口径）。
  */
 export function bookLinkIds(body: string): string[] {
   const ids: string[] = [];
@@ -225,12 +254,12 @@ export function stripBlockIds(body: string): string {
   return body.replace(BLOCK_ID_TAIL, '');
 }
 
-/** 正文首段的一句摘要（详细档每张页加一句），已去掉标题行与 wiki 链接语法；模块占位、原文链接行不算一段 */
+/** 正文首段的一句摘要（详细档每张页加一句），已去掉标题行与 wiki 链接语法；模块占位、资料链接行不算一段 */
 function firstParagraph(body: string): string {
   const para = stripBlockIds(collapseModules(body).text)
     .split(/\n{2,}/)
     .map(block => block.trim())
-    // 总结开头那一行原文链接 `[[book:…]]` 不算一段
+    // 总结开头那一行资料链接 `[[book:…]]` 不算一段
     .find(block => block && !block.startsWith('#') && !/^\[reading-module m\d+/.test(block)
       && !/^(\[\[book:[^\]]*\]\]\s*)+$/.test(block)) ?? '';
   const text = para.replace(new RegExp(String.raw`\[\[(${wikiLinkText('|')})(\|${WIKI_LINK_INNER})?\]\]`, 'g'), '$1').replace(/\s+/g, ' ').trim();
@@ -254,8 +283,10 @@ export function parseTerms(query: string): string[] {
 
 export interface Snippet {
   text: string;
-  /** 只有原文的片段带偏移：接着读正文时填进 offset 直接跳到这一段 */
+  /** 只有资料的片段带偏移：接着读正文时填进 offset 直接跳到这一段 */
   offset?: number;
+  /** 只有存了逐页文字的 PDF 带：片段在第几页 */
+  page?: number;
 }
 
 interface TextMatch {
@@ -430,7 +461,7 @@ function resolveTopic(name: string, world: TopicWorld, lang: McpUiLanguage): Top
   return scopeOfLegacy(match.hit, world);
 }
 
-/** 一个主题下的 wiki 页面：挂在它名下资料上的摘录 / 遗留总结页 + 属于它的总结 / 概念 / 实体 */
+/** 一个主题下的 wiki 页面：挂在它名下资料上的摘录 / 遗留 source 页 + 属于它的页面（output / concept / entity） */
 function pagesOfTopic(scope: TopicScope, pages: readonly McpWikiPage[]): McpWikiPage[] {
   const bookIds = new Set(scope.books.map(book => book.id));
   return pages.filter(page => {
@@ -443,7 +474,7 @@ function pagesOfTopic(scope: TopicScope, pages: readonly McpWikiPage[]): McpWiki
 // ── 归属与简介 ──────────────────────────────────────────────────────────────
 
 /**
- * 一张页面在哪个主题下：总结 / 概念 / 实体读它自己的归属（topicNames），摘录跟着原文走
+ * 一张页面在哪个主题下：页面（output / concept / entity）读它自己的归属（topicNames），摘录跟着资料走
  * （可能不止一个），主题就是它自己。一个都没有就是未归类。
  */
 function pageTopics(page: McpWikiPage, world: TopicWorld): string[] {
@@ -511,7 +542,7 @@ function scopeUpdatedAt(scope: TopicScope, pages: readonly McpWikiPage[] | null)
 
 /** 列清单一次最多几行（也是 offset 翻页的页长），超出给分组概况或翻页 */
 const LIST_LIMIT = 100;
-/** 主题清单与一个主题下的原文：不超过这个数平铺详情 */
+/** 主题清单与一个主题下的资料：不超过这个数平铺详情 */
 const TOPIC_LIST_FULL = 30;
 /** 分组概况里「最新几篇」的配额：每组最多几篇、全部最多几篇 */
 const LATEST_PER_GROUP = 3;
@@ -638,11 +669,11 @@ async function pageItems(pages: readonly McpWikiPage[], deps: McpToolDeps, detai
   return items;
 }
 
-/** 一份原文的清单行头（list 与 list(topic) 共用） */
+/** 一份资料的清单行头（list 与 list(topic) 共用） */
 function bookHead(book: McpBook, lang: McpUiLanguage): Record<string, unknown> {
   const status = transcriptStatus(book);
   return {
-    kind: '原文',
+    kind: BOOK_KIND,
     title: book.title,
     short_id: bookShortId(book.id),
     type: bookTypeLabel(book, lang),
@@ -650,7 +681,7 @@ function bookHead(book: McpBook, lang: McpUiLanguage): Record<string, unknown> {
   };
 }
 
-/** 一份原文 + 挂在它上面的摘录；app 没开时只有行头。概念 / 实体属于主题，正文引用原文不算挂在原文上 */
+/** 一份资料 + 挂在它上面的摘录；app 没开时只有行头。页面属于主题，正文引用资料不算挂在资料上 */
 async function sourceView(
   book: McpBook,
   pages: readonly McpWikiPage[] | null,
@@ -672,10 +703,10 @@ async function sourceView(
 }
 
 /**
- * 主题下的总结：归属于它的 output 页，外加挂在它名下原文上的遗留 source 页。
- * books = 正文里 `[[book:…]]` 指到、书库里还在的原文标题（遗留页读页头 book_id）；读不到正文就不给这一项。
+ * 主题下的页面：归属于它的 output / concept / entity 页，外加挂在它名下资料上的遗留 source 页。
+ * books = 正文里 `[[book:…]]` 指到、书库里还在的资料标题（遗留页读页头 book_id）；读不到正文就不给这一项。
  */
-async function summaryViews(
+async function pageViews(
   scope: TopicScope,
   world: TopicWorld,
   deps: McpToolDeps,
@@ -685,7 +716,7 @@ async function summaryViews(
   const bookIds = new Set(scope.books.map(book => book.id));
   const titleOf = (id: string) => world.books.find(book => book.id === id)?.title;
   const list = pages.filter(page =>
-    (page.type === 'output' && (page.topicNames ?? []).includes(scope.name))
+    (ownedByTopic(page) && (page.topicNames ?? []).includes(scope.name))
     || (page.type === 'source' && pageBookIds(page).some(id => bookIds.has(id))));
 
   const views: Array<Record<string, unknown>> = [];
@@ -693,7 +724,7 @@ async function summaryViews(
   for (const page of list.slice(0, LIST_LIMIT)) {
     let titles: string[] | undefined;
     let summary = '';
-    const raw = deps.readWikiPage && (page.type === 'output' || detailed)
+    const raw = deps.readWikiPage && (page.type !== 'source' || detailed)
       ? await deps.readWikiPage(page.rel).catch(() => null)
       : null;
     const body = raw === null ? null : wikiBody(raw);
@@ -712,7 +743,7 @@ async function summaryViews(
 }
 
 /**
- * 一个主题下的原文清单，按份数降级：≤30 平铺（带摘录）；31–100 精简行（标题、短 ID、类型）；
+ * 一个主题下的资料清单，按份数降级：≤30 平铺（带摘录）；31–100 精简行（标题、短 ID、类型）；
  * 更多只给前 100 条精简行，并说清怎么翻页。
  */
 async function sourcesOfScope(
@@ -734,7 +765,7 @@ async function sourcesOfScope(
     short_id: bookShortId(book.id),
     type: bookTypeLabel(book, lang),
   }));
-  const call = JSON.stringify({ action: 'list', kind: '原文', topic: topicLabel(scope.name, lang), offset: LIST_LIMIT });
+  const call = JSON.stringify({ action: 'list', kind: BOOK_KIND, topic: topicLabel(scope.name, lang), offset: LIST_LIMIT });
   return {
     sources_mode: 'compact',
     sources_count: total,
@@ -742,13 +773,13 @@ async function sourcesOfScope(
     ...(tier === 'summary'
       ? {
         sources_note: pick(lang, {
-          zh: `原文有 ${total} 份，这里只给前 ${LIST_LIMIT} 份的精简行。用 kind=原文 配 topic 和 offset 翻页（如 ${call}），或用 search 找。`,
-          en: `There are ${total} sources; only the first ${LIST_LIMIT} are listed as compact rows. Page with kind=原文 plus topic and offset (e.g. ${call}), or use search.`,
+          zh: `资料有 ${total} 份，这里只给前 ${LIST_LIMIT} 份的精简行。用 kind=资料 配 topic 和 offset 翻页（如 ${call}），或用 search 找。`,
+          en: `There are ${total} sources; only the first ${LIST_LIMIT} are listed as compact rows. Page with kind=资料 plus topic and offset (e.g. ${call}), or use search.`,
         }),
       }
       : {
         sources_note: pick(lang, {
-          zh: `原文有 ${total} 份，精简清单不带摘录与时间。`,
+          zh: `资料有 ${total} 份，精简清单不带摘录与时间。`,
           en: `There are ${total} sources; the compact list carries no excerpts or times.`,
         }),
       }),
@@ -776,7 +807,7 @@ function cappedPages(
   };
 }
 
-/** 主题名下的总结 / 概念 / 实体，每类超过上限各自截断 */
+/** 主题名下的页面，超过上限截断 */
 async function ownedViews(
   scope: TopicScope,
   world: TopicWorld,
@@ -784,16 +815,8 @@ async function ownedViews(
   detailed: boolean,
   lang: McpUiLanguage,
 ): Promise<Record<string, unknown>> {
-  const ownedOf = (type: McpWikiPageType) =>
-    (world.pages ?? []).filter(page => page.type === type && (page.topicNames ?? []).includes(scope.name));
-  const summaries = await summaryViews(scope, world, deps, detailed);
-  const concepts = ownedOf('concept');
-  const entities = ownedOf('entity');
-  return {
-    ...cappedPages('summaries', summaries.views, summaries.total, '总结', scope, lang),
-    ...cappedPages('concepts', await pageItems(concepts.slice(0, LIST_LIMIT), deps, detailed), concepts.length, '概念', scope, lang),
-    ...cappedPages('entities', await pageItems(entities.slice(0, LIST_LIMIT), deps, detailed), entities.length, '实体', scope, lang),
-  };
+  const owned = await pageViews(scope, world, deps, detailed);
+  return cappedPages('pages', owned.views, owned.total, '页面', scope, lang);
 }
 
 async function topicContents(
@@ -814,8 +837,8 @@ async function topicContents(
       ...sources,
       ...(pages ? {} : { data_note: appOffNote(lang) }),
       note: pick(lang, {
-        zh: '这些资料还没归类。要把它们收进主题用 manage_topics 的 move。',
-        en: 'These sources are not sorted into a topic yet. To move them into a topic, use manage_topics move.',
+        zh: '这些资料还没归类。要把它们收进主题用 manage_files 的 move（from="待整理" 可以一次挪完）。',
+        en: 'These sources are not sorted into a topic yet. To move them into a topic, use manage_files move (from="待整理" moves them all at once).',
       }),
     };
   }
@@ -832,15 +855,15 @@ async function topicContents(
     ...(pages ? await ownedViews(scope, world, deps, detailed, lang) : {}),
     ...(pages ? {} : { data_note: appOffNote(lang) }),
     note: pick(lang, {
-      zh: '摘录挂在某一份原文上；总结、概念、实体属于主题（books 是正文引用的原文，引用不算归属）。'
-        + '要读其中一篇用 action=read 把标题传给 title（原文也认 short_id），可带上 topic 限定范围。',
-      en: 'Excerpts are attached to a source; summaries, concepts and entities belong to the topic (books lists the sources cited in the body; citing is not ownership). '
+      zh: '摘录挂在某一份资料上；页面属于主题（books 是正文引用的资料，引用不算归属）。'
+        + '要读其中一篇用 action=read 把标题传给 title（资料也认 short_id），可带上 topic 限定范围。',
+      en: 'Excerpts are attached to a source; pages belong to the topic (books lists the sources cited in the body; citing is not ownership). '
         + 'To read one, use action=read with its title as title (a source also accepts its short_id); you can add topic to narrow the scope.',
     }),
   };
 }
 
-// ── list(kind=原文 / 总结 / 概念 / 实体 / 摘录) ─────────────────────────────
+// ── list(kind=资料 / 页面 / 摘录) ──────────────────────────────────────────
 
 /** 清单里的一条：先只算归属与时间，决定了形态再按需读盘 */
 interface KindEntry {
@@ -905,13 +928,13 @@ async function listByKind(
   const detailed = formatArg(args) === 'detailed';
   const head = { kind, ...(scope ? { topic: topicLabel(scope.name, lang) } : {}) };
   const note = pick(lang, {
-    zh: '要读其中一篇用 action=read 把标题传给 title（原文也认 short_id）；看某个主题的全貌用 action=list 只传 topic。',
+    zh: '要读其中一篇用 action=read 把标题传给 title（资料也认 short_id）；看某个主题的全貌用 action=list 只传 topic。',
     en: 'To read one, use action=read with its title as title (a source also accepts its short_id); '
       + 'for everything in one topic, use action=list with only topic.',
   });
 
   let entries: KindEntry[];
-  if (kind === '原文') {
+  if (kind === BOOK_KIND) {
     entries = (scope ? scope.books : world.books).map(book => ({
       title: book.title,
       topics: bookTopics(book, world),
@@ -938,7 +961,7 @@ async function listByKind(
       .filter(entry => !scope || entry.topics.includes(scope.name))
       .sort((a, b) => b.at - a.at);
   }
-  const offAppNote = kind === '原文' && !pages ? { data_note: appOffNote(lang) } : {};
+  const offAppNote = kind === BOOK_KIND && !pages ? { data_note: appOffNote(lang) } : {};
 
   // 全库这一类太多：给按主题的分布，不平铺
   const paging = args.offset !== undefined && args.offset !== null && asString(args.offset).trim() !== '';
@@ -987,17 +1010,737 @@ async function listByKind(
   };
 }
 
+// ── 路径（助手工具改版批 2）：list 按路径列、search 限定位置、read 的文件卡片 ──────────
+
+/** type 入参：三种文件类型之一，或一种资料格式（格式的中文说法与 BOOK_TYPE_LABEL 对齐） */
+interface TypeFilter {
+  /** 资料 / 页面 / 摘录 */
+  kind?: string;
+  /** 资料格式的中文说法：网页 / PDF / EPUB / 音视频 / 图片 / 文件 */
+  format?: string;
+  /** 回显用：入参归一后的值 */
+  label: string;
+}
+
+/** 三种文件类型（type 入参 / list 每行的 type） */
+const FILE_KINDS = [BOOK_KIND, '页面', '摘录'];
+/** list 每行的 type：文件夹 */
+const FOLDER_KIND = '文件夹';
+/** 资料格式的中文说法，顺序即报错里列的顺序 */
+const FORMAT_LABELS = ['网页', 'PDF', 'EPUB', '音视频', '图片', '文件'];
+/** 格式的英文与 books.format 原值 → 中文说法（不分大小写） */
+const FORMAT_ALIASES: Record<string, string> = {
+  'web page': '网页', 'webpage': '网页', 'web': '网页', 'article': '网页',
+  'pdf': 'PDF', 'epub': 'EPUB',
+  'audio/video': '音视频', 'audio': '音视频', 'video': '音视频', 'transcript': '音视频',
+  'image': '图片', 'images': '图片', 'photo': '图片', 'photos': '图片',
+  'file': '文件', 'files': '文件',
+};
+
+function typeArg(raw: string, lang: McpUiLanguage): TypeFilter | null {
+  const text = raw.trim();
+  if (!text) return null;
+  const kind = canonicalKind(text);
+  if (FILE_KINDS.includes(kind)) return { kind, label: kind };
+  const format = FORMAT_LABELS.find(label => label.toLowerCase() === text.toLowerCase()) ?? FORMAT_ALIASES[text.toLowerCase()];
+  if (format) return { format, label: format };
+  throw new McpToolError(pick(lang, {
+    zh: `type「${raw}」认不出来。可选：${[...FILE_KINDS, ...FORMAT_LABELS].join(' / ')}。`,
+    en: `Unrecognized type "${raw}". Options: ${[...FILE_KINDS, ...FORMAT_LABELS].join(' / ')} `
+      + '(Source / Page / Excerpt, or a Source format: web page / PDF / EPUB / audio-video / image / file).',
+  }));
+}
+
+/** 资料格式的中文说法（筛选按它比）；表外的格式原样 */
+const formatZh = (format: string) => BOOK_TYPE_LABEL[format]?.zh ?? format;
+
+/** 人话的文件大小：2.1 MB */
+export function humanSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value.toFixed(1).replace(/\.0$/, '')} ${units[unit]}`;
+}
+
+/** 文件夹的「大小」：里面有几项 */
+const folderSize = (count: number, lang: McpUiLanguage) =>
+  pick(lang, { zh: `${count} 项`, en: `${count} item${count === 1 ? '' : 's'}` });
+
+/** 本机时区的日期 YYYY-MM-DD；没有时间返回 undefined */
+function localDay(ms: number | null | undefined): string | undefined {
+  if (!ms || !Number.isFinite(ms)) return undefined;
+  const date = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** 位置的显示：路径第一段是「待整理」时按界面语言换说法（路径本身照原样） */
+const placeLabel = (topic: string, lang: McpUiLanguage) => topicLabel(topic === INBOX_DIR ? UNCATEGORIZED : topic, lang);
+
+/** 一份资料存放在哪个主题：relPath 的第一段；没落盘的退回归属算法 */
+function storedTopic(book: McpBook, world: TopicWorld, lang: McpUiLanguage): string {
+  const topic = topicOfRel(book.relPath);
+  return topic ? placeLabel(topic, lang) : bookTopicsText(book, world, lang);
+}
+
+/** 认路径要用的全套数据：书、页面、替身、主题名与列目录 */
+async function pathSources(world: TopicWorld, deps: McpToolDeps): Promise<EntrySources> {
+  const aliases: McpAlias[] = deps.listAliases ? await deps.listAliases().catch(() => []) : [];
+  const topics = world.pages
+    ? world.questions
+      .map(page => page.rel.split('/'))
+      .filter(segs => segs.length === 2 && segs[1] === TOPIC_FILE)
+      .map(segs => segs[0])
+    : await Promise.resolve().then(() => deps.listResearchTopics()).catch(() => [] as string[]);
+  const list = deps.listWikiEntries;
+  return {
+    books: world.books,
+    pages: world.pages,
+    aliases,
+    topics,
+    ...(list ? { listDir: (dir: string) => list(dir, false) } : {}),
+  };
+}
+
+/** 认路径并要求是文件夹（list 与 search 的 path）；是文件就说清该用 read */
+async function resolveFolder(ref: string, sources: EntrySources, lang: McpUiLanguage): Promise<string> {
+  const found = await resolveEntry(ref, sources, { lang, param: 'path', fuzzy: ['folder'] });
+  if (found.entry === 'folder') return found.rel;
+  const call = JSON.stringify({ action: 'read', path: found.rel || ref });
+  throw new McpToolError(pick(lang, {
+    zh: `「${ref}」是一个文件，不是文件夹。看它是什么样用 ${call}。`,
+    en: `"${ref}" is a file, not a folder. To see what it is like, use ${call}.`,
+  }));
+}
+
+/** list 的一行 */
+interface PathRow {
+  name: string;
+  path: string;
+  type: string;
+  format?: string;
+  size?: string;
+  updated?: string;
+  alias_of?: string;
+  book_id?: string;
+}
+
+/** 排序与筛选要用、不往外带的东西 */
+interface PathItem {
+  row: PathRow;
+  isDir: boolean;
+  /** 资料格式的中文说法（筛选按它比） */
+  formatZh?: string;
+}
+
+/** 文件夹在前，再按名字；递归时按层级排成一棵树（子文件夹的内容紧跟在它后面） */
+function compareTree(a: PathItem, b: PathItem): number {
+  const as = a.row.path.split('/');
+  const bs = b.row.path.split('/');
+  let i = 0;
+  while (i < as.length && i < bs.length && as[i] === bs[i]) i += 1;
+  if (i === as.length) return -1;
+  if (i === bs.length) return 1;
+  const aFolder = as.length > i + 1 || a.isDir;
+  const bFolder = bs.length > i + 1 || b.isDir;
+  if (aFolder !== bFolder) return aFolder ? -1 : 1;
+  const aName = as.length === i + 1 ? a.row.name : as[i];
+  const bName = bs.length === i + 1 ? b.row.name : bs[i];
+  return aName.localeCompare(bName, undefined, { numeric: true }) || as[i].localeCompare(bs[i]);
+}
+
+/** list(path=…)：一个位置里有什么。文件夹与文件逐行列，一页 100 行 */
+async function listPath(
+  pathRef: string,
+  args: Record<string, unknown>,
+  world: TopicWorld,
+  deps: McpToolDeps,
+  lang: McpUiLanguage,
+): Promise<unknown> {
+  const filter = typeArg(asString(args.type), lang);
+  const recursive = boolArg(args.recursive);
+  const sources = await pathSources(world, deps);
+  const base = await resolveFolder(pathRef, sources, lang);
+  if (!deps.listWikiEntries) {
+    throw new McpToolError(pick(lang, {
+      zh: '这一次列不了文件夹（取不到 wiki 目录）。改用 action=list 传 topic 看主题里的资料与页面。',
+      en: 'Folders cannot be listed this time (the wiki folder is unavailable). Use action=list with topic to see a Topic\'s Sources and pages instead.',
+    }));
+  }
+  let entries: McpWikiEntry[];
+  try {
+    entries = await deps.listWikiEntries(base, recursive);
+  } catch {
+    throw new McpToolError(pick(lang, {
+      zh: `路径「${base}」不存在。用 {"action":"list"} 看有哪些主题，再按主题往下列。`,
+      en: `The path "${base}" does not exist. Use {"action":"list"} to see the Topics, then list down from one.`,
+    }));
+  }
+
+  const booksByRel = new Map(world.books.filter(book => book.relPath).map(book => [book.relPath as string, book]));
+  const booksById = new Map(world.books.map(book => [book.id, book]));
+  const aliases = new Map(sources.aliases.map(alias => [alias.rel, alias.bookId]));
+  const pagesByRel = new Map((world.pages ?? []).map(page => [page.rel, page]));
+  // 照片集这类「资料就是一个文件夹」的：它本身算一份资料，里面的照片不单列
+  const bookDirs = entries.filter(entry => entry.isDir && booksByRel.has(entry.rel)).map(entry => `${entry.rel}/`);
+
+  const bookRow = (book: McpBook, entry: McpWikiEntry, extra: Partial<PathRow> = {}): PathItem => ({
+    isDir: false,
+    formatZh: formatZh(book.format),
+    row: {
+      name: book.title,
+      path: entry.rel,
+      type: BOOK_KIND,
+      format: bookTypeLabel(book, lang),
+      ...(entry.size !== null && !extra.alias_of
+        ? { size: entry.isDir ? folderSize(entry.size, lang) : humanSize(entry.size) }
+        : {}),
+      ...(localDay(entry.mtimeMs) ? { updated: localDay(entry.mtimeMs) } : {}),
+      ...extra,
+      book_id: bookShortId(book.id),
+    },
+  });
+
+  const items: PathItem[] = [];
+  for (const entry of entries) {
+    if (bookDirs.some(dir => entry.rel.startsWith(dir))) continue;
+    const name = baseName(entry.rel);
+    // 主题文件代表主题本身，不当文件列
+    if (!entry.isDir && name === TOPIC_FILE) continue;
+    const book = booksByRel.get(entry.rel);
+    if (book) {
+      items.push(bookRow(book, entry));
+      continue;
+    }
+    if (entry.isDir) {
+      items.push({
+        isDir: true,
+        row: {
+          name,
+          path: entry.rel,
+          type: FOLDER_KIND,
+          ...(entry.size !== null ? { size: folderSize(entry.size, lang) } : {}),
+          ...(localDay(entry.mtimeMs) ? { updated: localDay(entry.mtimeMs) } : {}),
+        },
+      });
+      continue;
+    }
+    const aliasOf = aliases.get(entry.rel);
+    if (aliasOf) {
+      const target = booksById.get(aliasOf);
+      // 书已经不在了的替身不算（同 app 索引的口径）
+      if (target) items.push(bookRow(target, entry, { alias_of: storedTopic(target, world, lang) }));
+      continue;
+    }
+    if (/\.md$/i.test(name)) {
+      const page = pagesByRel.get(entry.rel);
+      if (page?.type === 'question') continue;
+      items.push({
+        isDir: false,
+        row: {
+          name: page?.title ?? name.replace(/\.md$/i, ''),
+          path: entry.rel,
+          type: page ? PAGE_TYPE_LABEL[page.type] : '页面',
+          ...(entry.size !== null ? { size: humanSize(entry.size) } : {}),
+          ...(localDay(entry.mtimeMs) ? { updated: localDay(entry.mtimeMs) } : {}),
+        },
+      });
+      continue;
+    }
+    // 盘上有、库里没有的文件：按资料说，格式「文件」，没有短 ID
+    items.push({
+      isDir: false,
+      formatZh: '文件',
+      row: {
+        name,
+        path: entry.rel,
+        type: BOOK_KIND,
+        format: pick(lang, BOOK_TYPE_LABEL.file),
+        ...(entry.size !== null ? { size: humanSize(entry.size) } : {}),
+        ...(localDay(entry.mtimeMs) ? { updated: localDay(entry.mtimeMs) } : {}),
+      },
+    });
+  }
+
+  const hasSubfolders = items.some(item => item.isDir);
+  const shown = items
+    .filter(item => {
+      if (!filter) return item.row.type !== '摘录';
+      if (item.isDir) return false;
+      if (filter.kind) return item.row.type === filter.kind;
+      return item.row.type === BOOK_KIND && item.formatZh === filter.format;
+    })
+    .sort(compareTree);
+
+  const total = shown.length;
+  const offset = Math.min(spanArg(args.offset, 0, Number.MAX_SAFE_INTEGER), total);
+  const page = shown.slice(offset, offset + LIST_LIMIT);
+  const end = offset + page.length;
+  const nextOffset = end < total ? end : null;
+  const readCall = JSON.stringify({ action: 'read', path: '<path>' });
+  const notes = [
+    pick(lang, {
+      zh: `要看一个文件是什么样，把它的 path 原样填进 ${readCall}；往子文件夹里看，把它的 path 传给 list 的 path；`
+        + '找东西用 action=search（也可以带 path 限定范围）。摘录默认不列，传 type="摘录" 才列。',
+      en: `To see what a file is like, pass its path unchanged in ${readCall}; to look inside a subfolder, pass its path to list's path; `
+        + 'to find something use action=search (path can narrow it too). Excerpts are not listed unless you pass type="摘录".',
+    }),
+    ...(filter && !recursive && hasSubfolders
+      ? [pick(lang, {
+        zh: '子文件夹里的没算进来；要连子文件夹一起筛，传 recursive=true。',
+        en: 'Subfolders were not searched; pass recursive=true to filter them too.',
+      })]
+      : []),
+  ];
+  return {
+    path: base,
+    ...(recursive ? { recursive: true } : {}),
+    ...(filter ? { type: filter.label } : {}),
+    count: total,
+    ...(offset > 0 ? { offset } : {}),
+    items: page.map(item => item.row),
+    ...(nextOffset !== null
+      ? {
+        next_offset: nextOffset,
+        truncated: pick(lang, {
+          zh: `返回第 ${offset + 1}–${end} 行，共 ${total} 行；把 next_offset=${nextOffset} 填进 offset 接着看。`,
+          en: `Showing ${offset + 1}–${end} of ${total}; pass next_offset=${nextOffset} as offset to continue.`,
+        }),
+      }
+      : {}),
+    ...(world.pages
+      ? {}
+      : {
+        data_note: pick(lang, {
+          zh: 'Reading app 未在运行：页面和摘录分不清，.md 文件一律报「页面」。',
+          en: 'The Reading app is not running, so pages and excerpts cannot be told apart; every .md file is reported as "页面" (page).',
+        }),
+      }),
+    note: notes.join(pick(lang, { zh: '', en: ' ' })),
+  };
+}
+
+/**
+ * 一份资料的文件卡片：名字、路径、类型、格式、大小、导入日期、来源与「还在哪些主题有替身」。
+ * 大小读它所在目录的清单，拿不到就不给；替身读 listAliases，没有就不给 also_in。
+ */
+async function bookCard(
+  book: McpBook,
+  deps: McpToolDeps,
+  lang: McpUiLanguage,
+): Promise<Record<string, unknown>> {
+  let size: string | undefined;
+  if (book.relPath && deps.listWikiEntries) {
+    const listed = await deps.listWikiEntries(parentDir(book.relPath), false).catch(() => [] as McpWikiEntry[]);
+    const hit = listed.find(entry => entry.rel === book.relPath);
+    if (hit && hit.size !== null) size = hit.isDir ? folderSize(hit.size, lang) : humanSize(hit.size);
+  }
+  const aliases: McpAlias[] = deps.listAliases ? await deps.listAliases().catch(() => []) : [];
+  const home = topicOfRel(book.relPath);
+  const alsoIn = [...new Set(aliases
+    .filter(alias => alias.bookId === book.id)
+    .map(alias => topicOfRel(alias.rel))
+    .filter((topic): topic is string => Boolean(topic) && topic !== home))]
+    .map(topic => placeLabel(topic, lang));
+  return {
+    name: book.title,
+    ...(book.relPath ? { path: book.relPath } : {}),
+    type: BOOK_KIND,
+    format: bookTypeLabel(book, lang),
+    ...(size ? { size } : {}),
+    ...(localDay(book.createdAt) ? { imported: localDay(book.createdAt) } : {}),
+    ...(book.sourceUrl ? { source: book.sourceUrl } : {}),
+    ...(alsoIn.length ? { also_in: alsoIn } : {}),
+  };
+}
+
+/** 「文件」格式：只给卡片，说清为什么没有内容 */
+const FILE_NO_TEXT_NOTE: Bilingual = {
+  zh: 'app 读不了这种格式的内容，只有文件卡片。如实告诉用户，不要编内容。',
+  en: 'The app cannot read the contents of this format; there is only the file card. Tell the user plainly; do not make up content.',
+};
+
+// ── read：图片与 PDF ───────────────────────────────────────────────────────
+
+/** 给模型看的图一律缩到这个长边（约 1500 token 一张） */
+const IMAGE_EDGE = 1024;
+/** PDF 一次最多读几页 */
+const PDF_PAGES_MAX = 20;
+/** PDF 一次最多附几张无字页的图 */
+const PDF_IMAGES_MAX = 4;
+
+/** 本期不批量看图：用户要一次理解很多张时直接说明 */
+const NO_BATCH_IMAGES: Bilingual = {
+  zh: '一次 read 只看一张图；本期不支持一次理解很多张图片，用户要这样做时直接说明本期不支持，以后会有专门的工具。',
+  en: 'One read views one image. Understanding many images at once is not supported in this version; if the user asks for that, '
+    + 'say plainly that it is not supported yet and a dedicated tool will come later.',
+};
+
+/** 照片集里算作照片的文件 */
+const PHOTO_EXT = /\.(jpe?g|png|gif|webp|avif|bmp|heic|heif|tiff?|dng|cr2|cr3|nef|arw|raf|orf|rw2)$/i;
+
+/** 读一张图片资料：卡片加宽高与拍摄时间，附一张长边 1024 的图；app 没开或转不出来只给卡片 */
+async function readImageBook(
+  book: McpBook,
+  head: { card: Record<string, unknown> } & Record<string, unknown>,
+  deps: McpToolDeps,
+  lang: McpUiLanguage,
+): Promise<unknown> {
+  if (!deps.readImagePreview) {
+    return {
+      ...head,
+      note: pick(lang, {
+        zh: '这是图片。看图要 Reading app 开着（图片由 app 转换），这一次只给文件卡片；请用户打开 app 后再读。不要编图片里的内容。',
+        en: 'This is an image. Viewing it needs the Reading app running (the app converts the image); only the file card is given this time. '
+          + 'Ask the user to open the app and read again. Do not make up what it shows.',
+      }),
+    };
+  }
+  const preview = await deps.readImagePreview(book.id, IMAGE_EDGE).catch(() => null);
+  if (!preview) {
+    return {
+      ...head,
+      note: pick(lang, {
+        zh: '这张图片转换失败（文件可能不在了，或格式读不了），这一次只给文件卡片。如实告诉用户，不要编图片里的内容。',
+        en: 'This image could not be converted (the file may be missing or the format unreadable); only the file card is given this time. '
+          + 'Tell the user plainly; do not make up what it shows.',
+      }),
+    };
+  }
+  const card = {
+    ...head.card,
+    width: preview.width,
+    height: preview.height,
+    ...(preview.taken && Number.isFinite(preview.taken) ? { taken: localMinute(preview.taken) } : {}),
+  };
+  const images: McpToolImage[] = [{ mime: preview.mime, data: preview.data }];
+  return {
+    ...head,
+    card,
+    note: `${pick(lang, {
+      zh: `附上了这张图（长边缩到 ${IMAGE_EDGE} 像素）。`,
+      en: `The image is attached (long edge scaled to ${IMAGE_EDGE} px). `,
+    })}${pick(lang, NO_BATCH_IMAGES)}`,
+    images,
+  };
+}
+
+/** 读照片集：本期只给卡片与里面有几张，不附图 */
+async function readPhotosBook(
+  book: McpBook,
+  head: { card: Record<string, unknown> } & Record<string, unknown>,
+  deps: McpToolDeps,
+  lang: McpUiLanguage,
+): Promise<unknown> {
+  const entries = book.relPath && deps.listWikiEntries
+    ? await deps.listWikiEntries(book.relPath, true).catch(() => null)
+    : null;
+  const count = entries ? entries.filter(entry => !entry.isDir && PHOTO_EXT.test(entry.rel)).length : null;
+  return {
+    ...head,
+    card: { ...head.card, ...(count !== null ? { photo_count: count } : {}) },
+    note: pick(lang, {
+      zh: '这是照片集，这一次只给文件卡片和里面有几张照片。本期不支持一次理解很多张图片，用户要这样做时直接说明本期不支持，以后会有专门的工具。不要编照片里的内容。',
+      en: 'This is a photo collection; only the file card and the number of photos are given. Understanding many images at once is not '
+        + 'supported in this version; if the user asks for that, say plainly that it is not supported yet and a dedicated tool will come later. '
+        + 'Do not make up what the photos show.',
+    }),
+  };
+}
+
+/** 页码 → 区间文字：[1, 5, 6, 7] → "1, 5-7" */
+export function pageRanges(pages: readonly number[]): string {
+  const sorted = [...new Set(pages)].sort((a, b) => a - b);
+  const parts: string[] = [];
+  for (let i = 0; i < sorted.length;) {
+    let j = i;
+    while (j + 1 < sorted.length && sorted[j + 1] === sorted[j] + 1) j += 1;
+    parts.push(j === i ? String(sorted[i]) : `${sorted[i]}-${sorted[j]}`);
+    i = j + 1;
+  }
+  return parts.join(', ');
+}
+
+/** pages 参数 → 要读的页码（升序去重）：认 "5"、"30-40"、"1,3,5-7"；超过页数的页码另报 */
+export function parsePagesArg(
+  raw: string,
+  pageCount: number,
+  lang: McpUiLanguage,
+): { pages: number[]; rest: number[]; outside: boolean } {
+  const text = raw
+    .replace(/[，、；;]/g, ',')
+    .replace(/[–—~～]|至|到/g, '-')
+    .replace(/第|页|pages?|p\./gi, '')
+    .replace(/\s+/g, '');
+  const parts = text.split(',').filter(Boolean);
+  const bad = () => new McpToolError(pick(lang, {
+    zh: `pages「${raw}」认不出来。写一页如 "5"，一段如 "30-40"，几段用逗号隔开如 "1,3,5-7"。`,
+    en: `Unrecognized pages "${raw}". Write one page as "5", a range as "30-40", several with commas as "1,3,5-7".`,
+  }));
+  if (parts.length === 0) throw bad();
+  const wanted = new Set<number>();
+  let outside = false;
+  for (const part of parts) {
+    const m = /^(\d+)(?:-(\d+))?$/.exec(part);
+    if (!m) throw bad();
+    let from = Number(m[1]);
+    let to = m[2] ? Number(m[2]) : from;
+    if (from > to) [from, to] = [to, from];
+    if (from < 1 || to > pageCount) outside = true;
+    for (let n = Math.max(1, from); n <= Math.min(to, pageCount); n += 1) wanted.add(n);
+  }
+  const all = [...wanted].sort((a, b) => a - b);
+  if (all.length === 0) {
+    throw new McpToolError(pick(lang, {
+      zh: `这份 PDF 只有 ${pageCount} 页，pages「${raw}」不在里面。`,
+      en: `This PDF has only ${pageCount} pages; pages "${raw}" is outside it.`,
+    }));
+  }
+  return { pages: all.slice(0, PDF_PAGES_MAX), rest: all.slice(PDF_PAGES_MAX), outside };
+}
+
+/** 每页文字前面的页码标记 */
+export const pageMark = (page: number, lang: McpUiLanguage) => pick(lang, { zh: `[第 ${page} 页]`, en: `[Page ${page}]` });
+
+/** 带页码标记的全文：每页前面一行标记，没字的页也留标记；starts 是每页标记在全文里的起点（读和搜共用这把尺子） */
+interface PagedText {
+  text: string;
+  pages: number[];
+  starts: number[];
+}
+
+function pagedText(pages: readonly McpBookPage[], lang: McpUiLanguage): PagedText {
+  const blank = pick(lang, { zh: '（这一页没有文字）', en: '(no text on this page)' });
+  let text = '';
+  const starts: number[] = [];
+  pages.forEach((page, i) => {
+    if (i > 0) text += '\n\n';
+    starts.push(text.length);
+    text += `${pageMark(page.page, lang)}\n${page.hasText ? page.text : blank}`;
+  });
+  return { text, pages: pages.map(page => page.page), starts };
+}
+
+/** 全文里某个位置落在第几页 */
+function pageAt(paged: PagedText, offset: number): number | undefined {
+  let found: number | undefined;
+  for (let i = 0; i < paged.starts.length && paged.starts[i] <= offset; i += 1) found = paged.pages[i];
+  return found;
+}
+
+/** PDF 的逐页文字（取不到 / 没存 = 空数组） */
+async function bookPages(book: McpBook, deps: McpToolDeps): Promise<McpBookPage[]> {
+  if (book.format !== 'pdf' || !deps.listBookPages) return [];
+  return deps.listBookPages(book.id).catch(() => []);
+}
+
+/** 搜索用：有字的 PDF 按带页码标记的全文搜（片段能报页码，偏移与 read 同一把尺子）；没存逐页文字或全书没字返回 null */
+async function searchablePdf(book: McpBook, deps: McpToolDeps, lang: McpUiLanguage): Promise<PagedText | null> {
+  const pages = await bookPages(book, deps);
+  if (!pages.some(page => page.hasText)) return null;
+  return pagedText(pages, lang);
+}
+
+/** read(pages) / 全文的「接着按页读」示例：有路径给路径，没有给短 ID（path 也认短 ID） */
+const pagesCall = (book: McpBook, pages: string) =>
+  JSON.stringify({ action: 'read', path: book.relPath || bookShortId(book.id), pages });
+
+/**
+ * 读 PDF：卡片加页数与没字的页；传了 pages 按页读（没字的页转成图附上，最多 4 张），没传按带页码标记的全文分页读。
+ * 还没存逐页文字（存量还在补抽）返回 null，交回按 content_raw 读的老路
+ */
+async function readPdf(
+  book: McpBook,
+  head: { card: Record<string, unknown> } & Record<string, unknown>,
+  args: Record<string, unknown>,
+  deps: McpToolDeps,
+  lang: McpUiLanguage,
+): Promise<unknown | null> {
+  const pagesArg = asString(args.pages).trim();
+  const pages = await bookPages(book, deps);
+  if (pages.length === 0) {
+    if (!pagesArg) return null;
+    throw new McpToolError(pick(lang, {
+      zh: '这份 PDF 的逐页文字还没准备好（app 在后台给以前导入的 PDF 补抽），这一次按页读不了。先不传 pages 读全文，稍后再按页读。',
+      en: 'The per-page text of this PDF is not ready yet (the app is re-extracting PDFs imported earlier in the background), so it cannot be '
+        + 'read by page this time. Read it without pages for now, and read by page later.',
+    }));
+  }
+  const blank = pages.filter(page => !page.hasText).map(page => page.page);
+  const base = {
+    ...head,
+    card: { ...head.card, page_count: pages.length, ...(blank.length ? { pages_without_text: pageRanges(blank) } : {}) },
+  };
+  const sep = pick(lang, { zh: '', en: ' ' });
+  const citeNote = pick(lang, {
+    zh: `每页前面标着 ${pageMark(1, lang).replace('1', 'n')}；引用 PDF 的内容时写上页码。`,
+    en: `Each page starts with ${pageMark(1, lang).replace('1', 'n')}; cite page numbers when quoting a PDF.`,
+  });
+
+  if (pagesArg) return readPdfPages(book, base, pages, pagesArg, deps, lang, citeNote);
+
+  if (blank.length === pages.length) {
+    return {
+      ...base,
+      status: pick(lang, { zh: '没有文字层', en: 'No text layer' }),
+      note: pick(lang, {
+        zh: `这份 PDF 全书没有文字层（多半是扫描版），读不到文字。用 pages 参数按页看图，每次最多 ${PDF_IMAGES_MAX} 页给图，例如 ${pagesCall(book, `1-${Math.min(PDF_IMAGES_MAX, pages.length)}`)}。`,
+        en: `This PDF has no text layer at all (most likely a scan), so there is no text to read. Use the pages parameter to view pages as images, `
+          + `up to ${PDF_IMAGES_MAX} images per call, e.g. ${pagesCall(book, `1-${Math.min(PDF_IMAGES_MAX, pages.length)}`)}.`,
+      }),
+    };
+  }
+
+  const paged = pagedText(pages, lang);
+  const page = paginateText(
+    paged.text,
+    { offset: args.offset, max_chars: args.max_chars ?? args.maxChars },
+    { maxChars: RAW_DEFAULT_CHARS, cap: RAW_MAX_CHARS },
+    lang,
+  );
+  const blankNote = blank.length
+    ? pick(lang, {
+      zh: `第 ${pageRanges(blank)} 页没有文字；要看这几页用 pages 参数读，会附上页面图片，例如 ${pagesCall(book, String(blank[0]))}。`,
+      en: `Pages ${pageRanges(blank)} have no text; to see them read with the pages parameter and the page images are attached, e.g. ${pagesCall(book, String(blank[0]))}.`,
+    })
+    : '';
+  return { ...base, ...page, note: [citeNote, blankNote, page.note].filter(Boolean).join(sep) };
+}
+
+/** read(pages)：这些页的文字，每页带页码标记；没字的页转成图附上（最多 4 张），其余说清怎么接着要 */
+async function readPdfPages(
+  book: McpBook,
+  base: Record<string, unknown>,
+  pages: readonly McpBookPage[],
+  pagesArg: string,
+  deps: McpToolDeps,
+  lang: McpUiLanguage,
+  citeNote: string,
+): Promise<unknown> {
+  const wanted = parsePagesArg(pagesArg, pages.length, lang);
+  const byNumber = new Map(pages.map(page => [page.page, page]));
+  const sections: string[] = [];
+  const images: McpToolImage[] = [];
+  const imaged: number[] = [];
+  const waiting: number[] = [];
+  const failed: number[] = [];
+  const appOff: number[] = [];
+  for (const n of wanted.pages) {
+    const page = byNumber.get(n);
+    const mark = pageMark(n, lang);
+    if (page?.hasText) {
+      sections.push(`${mark}\n${page.text}`);
+      continue;
+    }
+    let line: string;
+    if (!deps.renderPdfPage) {
+      appOff.push(n);
+      line = pick(lang, { zh: '（这一页没有文字；转成图片要 app 开着）', en: '(no text on this page; turning it into an image needs the app)' });
+    } else if (images.length >= PDF_IMAGES_MAX) {
+      waiting.push(n);
+      line = pick(lang, { zh: '（这一页没有文字，这次没给图，见 note）', en: '(no text on this page; no image this time, see note)' });
+    } else {
+      const image = await deps.renderPdfPage(book.id, n, IMAGE_EDGE).catch(() => null);
+      if (image) {
+        images.push({ mime: image.mime, data: image.data });
+        imaged.push(n);
+        line = pick(lang, { zh: `（这一页没有文字，见附图第 ${images.length} 张）`, en: `(no text on this page; see attached image ${images.length})` });
+      } else {
+        failed.push(n);
+        line = pick(lang, { zh: '（这一页没有文字，转图片失败）', en: '(no text on this page; turning it into an image failed)' });
+      }
+    }
+    sections.push(`${mark}\n${line}`);
+  }
+
+  const notes: string[] = [citeNote];
+  if (imaged.length) {
+    notes.push(pick(lang, {
+      zh: `第 ${pageRanges(imaged)} 页没有文字，按页码顺序附上了这几页的图片。`,
+      en: `Pages ${pageRanges(imaged)} have no text; their images are attached in page order.`,
+    }));
+  }
+  if (waiting.length) {
+    notes.push(pick(lang, {
+      zh: `第 ${pageRanges(waiting)} 页也没有文字，一次最多给 ${PDF_IMAGES_MAX} 张图，这几页这次没给；接着看用 ${pagesCall(book, pageRanges(waiting).replace(/ /g, ''))}。`,
+      en: `Pages ${pageRanges(waiting)} have no text either; at most ${PDF_IMAGES_MAX} images are given per call, so these got none this time. `
+        + `To see them, call ${pagesCall(book, pageRanges(waiting).replace(/ /g, ''))}.`,
+    }));
+  }
+  if (failed.length) {
+    notes.push(pick(lang, {
+      zh: `第 ${pageRanges(failed)} 页转图片失败，看不到内容。如实告诉用户，不要编。`,
+      en: `Pages ${pageRanges(failed)} could not be turned into images, so their content is unavailable. Tell the user plainly; do not make it up.`,
+    }));
+  }
+  if (appOff.length) {
+    notes.push(pick(lang, {
+      zh: `第 ${pageRanges(appOff)} 页没有文字，转成图片要 Reading app 开着；请用户打开 app 后再读这几页。`,
+      en: `Pages ${pageRanges(appOff)} have no text, and turning them into images needs the Reading app running; ask the user to open it and read these pages again.`,
+    }));
+  }
+  if (wanted.rest.length) {
+    const next = pageRanges(wanted.rest).replace(/ /g, '');
+    notes.push(pick(lang, {
+      zh: `一次最多读 ${PDF_PAGES_MAX} 页，这次读了第 ${pageRanges(wanted.pages)} 页；接着读用 ${pagesCall(book, next)}。`,
+      en: `At most ${PDF_PAGES_MAX} pages per call; this time pages ${pageRanges(wanted.pages)} were read. To continue, call ${pagesCall(book, next)}.`,
+    }));
+  }
+  if (wanted.outside) {
+    notes.push(pick(lang, {
+      zh: `这份 PDF 只有 ${pages.length} 页，超出的页码略过了。`,
+      en: `This PDF has only ${pages.length} pages; page numbers outside that were skipped.`,
+    }));
+  }
+  return {
+    ...base,
+    pages: pageRanges(wanted.pages),
+    text: sections.join('\n\n'),
+    note: notes.join(pick(lang, { zh: '', en: ' ' })),
+    ...(images.length ? { images } : {}),
+  };
+}
+
+/** 盘上有、库里没有的文件：只有卡片 */
+async function fileCard(rel: string, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
+  const listed = deps.listWikiEntries
+    ? await deps.listWikiEntries(parentDir(rel), false).catch(() => [] as McpWikiEntry[])
+    : [];
+  const hit = listed.find(entry => entry.rel === rel);
+  return {
+    card: {
+      name: baseName(rel),
+      path: rel,
+      type: BOOK_KIND,
+      format: pick(lang, BOOK_TYPE_LABEL.file),
+      ...(hit && hit.size !== null ? { size: humanSize(hit.size) } : {}),
+      ...(localDay(hit?.mtimeMs) ? { updated: localDay(hit?.mtimeMs) } : {}),
+    },
+    note: pick(lang, {
+      zh: '这个文件不在资料库里（没有短 ID），app 读不了它的内容，只有文件卡片。如实告诉用户，不要编内容。',
+      en: 'This file is not in the library (it has no short ID) and the app cannot read its contents; there is only the file card. Tell the user plainly; do not make up content.',
+    }),
+  };
+}
+
 // ── search ──────────────────────────────────────────────────────────────────
 
 interface Hit {
   kind: string;
   title: string;
-  /** 所在主题：原文与页面给它所在的主题名（未归类写「未归类」），主题给它自己的名字 */
+  /** 所在主题：资料与页面给它所在的主题名（未归类写「未归类」），主题给它自己的名字 */
   topic: string;
-  /** 原文的短 ID */
+  /** 资料的短 ID */
   id?: string;
-  /** 页面的路径 */
+  /** 路径：资料是它的 relPath，页面是 rel，主题是主题文件夹 */
   path?: string;
+  /** 只按文件名命中的资料（图片、「文件」）给格式，说明为什么没有正文片段 */
+  format?: string;
   hits: number;
   snippets: Snippet[];
 }
@@ -1026,10 +1769,15 @@ function topicHaystacks(
   world: TopicWorld,
   scope: TopicScope | null,
   intros: ReadonlyMap<string, string>,
-): Array<{ name: string; text: string }> {
+): Array<{ name: string; text: string; path?: string }> {
   if (world.pages) {
     const list = scope ? (scope.question ? [scope.question] : []) : world.questions;
-    return list.map(page => ({ name: page.title, text: `${page.title}\n${intros.get(page.title) ?? ''}` }));
+    return list.map(page => {
+      // 新布局的主题就是 `<题>/` 这个文件夹；老布局给主题文件的 rel
+      const segs = page.rel.split('/');
+      const path = segs.length === 2 && segs[1] === TOPIC_FILE ? segs[0] : page.rel;
+      return { name: page.title, text: `${page.title}\n${intros.get(page.title) ?? ''}`, path };
+    });
   }
   const list = scope ? (scope.legacy ? [scope.legacy] : []) : world.topics;
   return list.map(topic => ({ name: topic.name, text: `${topic.name}\n${topic.summary ?? ''}` }));
@@ -1037,7 +1785,7 @@ function topicHaystacks(
 
 /** 搜索档 app 没开时补的那句 */
 const SEARCHED_ONLY: Bilingual = {
-  zh: '这一次只搜了资料原文与主题。',
+  zh: '这一次只搜了资料与主题。',
   en: 'This search covered only source texts and topics.',
 };
 
@@ -1064,15 +1812,20 @@ async function search(
     }));
   }
   const kind = kindArg(asString(args.kind), lang);
+  const filter = typeArg(asString(args.type), lang);
   const topicName = asString(args.topic).trim();
+  const pathRef = asString(args.path).trim();
 
   const world = await loadWorld(deps);
   const { books, pages } = world;
   const scope = topicName ? resolveTopic(topicName, world, lang) : null;
+  // path：只在这个主题或文件夹里搜，资料按 relPath、页面按 rel 的前缀
+  const base = pathRef ? await resolveFolder(pathRef, await pathSources(world, deps), lang) : null;
+  const inBase = (rel: string | null | undefined) => base === null || Boolean(rel?.startsWith(`${base}/`));
   const hits: Hit[] = [];
 
-  // 主题：搜主题名（主题没有正文），回答「有没有讲投资的主题」
-  if (!kind || kind === '主题') {
+  // 主题：搜主题名（主题没有正文），回答「有没有讲投资的主题」；限定了位置或文件类型就不搜主题
+  if ((!kind || kind === '主题') && !filter && base === null) {
     for (const item of topicHaystacks(world, scope, await topicIntros(deps))) {
       const matched = matchText(item.text, terms);
       if (matched) {
@@ -1080,6 +1833,7 @@ async function search(
           kind: '主题',
           title: item.name,
           topic: item.name,
+          ...(item.path ? { path: item.path } : {}),
           hits: matched.count,
           snippets: matched.snippets,
         });
@@ -1087,18 +1841,35 @@ async function search(
     }
   }
 
-  // 原文：扫 content_raw 的纯文本，片段带字符偏移（与 read 读正文的偏移同一把尺子）
-  if (!kind || kind === '原文') {
-    for (const book of scope ? scope.books : books) {
+  // 资料：扫 content_raw 的纯文本，片段带字符偏移（与 read 读正文的偏移同一把尺子）。
+  // 图片和「文件」没有正文，只按标题与文件名命中
+  if ((!kind || kind === BOOK_KIND) && (!filter || filter.kind === BOOK_KIND || filter.format)) {
+    const pool = (scope ? scope.books : books)
+      .filter(book => inBase(book.relPath))
+      .filter(book => !filter?.format || formatZh(book.format) === filter.format);
+    for (const book of pool) {
       if (transcriptPending(book)) continue;
-      const { text } = await bookPlainText(book.id, deps, lang);
-      const matched = matchText(text, terms, true);
+      const nameOnly = NO_TEXT_FORMATS.includes(book.format);
+      // 存了逐页文字的 PDF 按带页码标记的全文搜：片段能报页码，偏移与 read 读全文同一把尺子
+      const paged = nameOnly ? null : await searchablePdf(book, deps, lang);
+      const text = nameOnly
+        ? [book.title, book.relPath ? baseName(book.relPath) : ''].filter(Boolean).join('\n')
+        : paged ? paged.text : (await bookPlainText(book.id, deps, lang)).text;
+      const matched = matchText(text, terms, !nameOnly);
+      if (matched && paged) {
+        matched.snippets = matched.snippets.map(snippet => {
+          const page = snippet.offset === undefined ? undefined : pageAt(paged, snippet.offset);
+          return page === undefined ? snippet : { ...snippet, page };
+        });
+      }
       if (matched) {
         hits.push({
-          kind: '原文',
+          kind: BOOK_KIND,
           title: book.title,
           topic: bookTopicsText(book, world, lang),
           id: bookShortId(book.id),
+          ...(book.relPath ? { path: book.relPath } : {}),
+          ...(nameOnly ? { format: bookTypeLabel(book, lang) } : {}),
           hits: matched.count,
           snippets: matched.snippets,
         });
@@ -1107,9 +1878,11 @@ async function search(
   }
 
   // wiki 页面：去页头、去块 id、模块折成占位之后再匹配，否则会命中页头里的字段名、一串 ^xxxx 与组件源码
-  const wantedTypes = kind ? (KIND_TYPES[kind] ?? []) : ALL_PAGE_TYPES;
+  const kindTypes = kind ? (KIND_TYPES[kind] ?? []) : ALL_PAGE_TYPES;
+  const filterTypes = !filter ? ALL_PAGE_TYPES : filter.kind ? (KIND_TYPES[filter.kind] ?? []) : [];
+  const wantedTypes = kindTypes.filter(type => filterTypes.includes(type));
   if (pages && deps.readWikiPage && wantedTypes.length > 0) {
-    const inScope = scope ? pagesOfTopic(scope, pages) : pages;
+    const inScope = (scope ? pagesOfTopic(scope, pages) : pages).filter(page => inBase(page.rel));
     for (const page of inScope.filter(item => wantedTypes.includes(item.type))) {
       const body = stripBlockIds(collapseModules(wikiBody(await deps.readWikiPage(page.rel).catch(() => ''))).text);
       const matched = matchText(`${page.title}\n${body}`, terms);
@@ -1125,25 +1898,27 @@ async function search(
     }
   }
 
-  const filter = {
+  const echo = {
     query,
     ...(terms.length > 1 ? { terms } : {}),
     ...(kind ? { kind } : {}),
+    ...(filter ? { type: filter.label } : {}),
     ...(scope ? { topic: topicLabel(scope.name, lang) } : {}),
+    ...(base !== null ? { path: base } : {}),
   };
-  const missingWiki = !pages && (!kind || kind !== '主题');
+  const missingWiki = !pages && (!kind || kind !== '主题') && (!filter || Boolean(filter.kind && filter.kind !== BOOK_KIND));
 
   if (hits.length === 0) {
     return {
-      ...filter,
+      ...echo,
       count: 0,
       hits: [],
       ...(missingWiki ? { data_note: appOffNote(lang, SEARCHED_ONLY) } : {}),
       note: pick(lang, {
         zh: `没找到「${query}」。换个说法（同义词、更短的词）再搜一次，`
-          + '或者去掉 kind / topic 限定放宽范围，不要直接回用户「没有」。',
+          + '或者去掉 kind / type / topic / path 限定放宽范围，不要直接回用户「没有」。',
         en: `Nothing found for "${query}". Search again with different wording (synonyms, shorter words), `
-          + 'or drop the kind / topic filter to widen the scope. Do not just tell the user there is nothing.',
+          + 'or drop the kind / type / topic / path filter to widen the scope. Do not just tell the user there is nothing.',
       }),
     };
   }
@@ -1167,7 +1942,7 @@ async function search(
     : {};
 
   return {
-    ...filter,
+    ...echo,
     count: page.total,
     groups,
     ...(page.note
@@ -1181,26 +1956,28 @@ async function search(
     ...spread,
     ...(missingWiki ? { data_note: appOffNote(lang, SEARCHED_ONLY) } : {}),
     note: pick(lang, {
-      zh: '原文的片段带 offset，接着读那一段就用 action=read 把短 ID 传给 title、offset 一起传，不用从头读。'
-        + '页面用 action=read 把标题（或 path）传给 title 读全文。',
-      en: 'Source snippets carry an offset: to read on from that spot, use action=read with the short ID as title along with offset instead of reading from the start. '
-        + 'Read pages in full with action=read and the title (or path) as title.',
+      zh: '资料的片段带 offset，接着读那一段就用 action=read 把命中的 path（没有 path 的用短 ID 传给 title）和 offset 一起传，不用从头读。'
+        + 'PDF 的片段另带页码 page：引用时写上页码，也可以用 read 的 pages 读那几页。'
+        + '页面用 action=read 把 path 原样传给 path 读全文。',
+      en: 'Source snippets carry an offset: to read on from that spot, use action=read with the hit\'s path (or, without a path, its short ID as title) along with offset instead of reading from the start. '
+        + 'PDF snippets also carry a page number (page): cite it when quoting, or read those pages with read\'s pages. '
+        + 'Read pages in full with action=read and the path passed unchanged as path.',
     }),
   };
 }
 
-// ── read：原文与页面同一入口 ────────────────────────────────────────────────
+// ── read：资料与页面同一入口 ────────────────────────────────────────────────
 
-/** read 要找的东西：一份原文或一张页面 */
+/** read 要找的东西：一份资料或一张页面 */
 type ReadTarget = { book: McpBook; page?: undefined } | { page: McpWikiPage; book?: undefined };
 
 const targetTitle = (target: ReadTarget) => (target.book ? target.book.title : target.page.title);
-const targetKind = (target: ReadTarget) => (target.book ? '原文' : PAGE_TYPE_LABEL[target.page.type]);
+const targetKind = (target: ReadTarget) => (target.book ? BOOK_KIND : PAGE_TYPE_LABEL[target.page.type]);
 
 /** 读 wiki 页面要 app 在跑 */
 const APP_OFF_READ: Bilingual = {
   zh: 'Reading app 未在运行，读 wiki 页面需要 app 在跑（页面在磁盘上，读取走 app 内的 wiki 服务）。'
-    + '请用户打开 Reading 后再试；资料原文不受影响，照常读得到。',
+    + '请用户打开 Reading 后再试；资料不受影响，照常读得到。',
   en: 'The Reading app is not running. Reading wiki pages needs the app (pages are on disk, read through the app\'s wiki service). '
     + 'Ask the user to open Reading and try again; source texts are unaffected and can still be read.',
 };
@@ -1215,7 +1992,7 @@ function topicHasNoBody(name: string, lang: McpUiLanguage): McpToolError {
   }));
 }
 
-/** 原文的短 ID / 完整 id 前缀直接认（`b_` 可省）；认不出返回 null，交给按标题匹配 */
+/** 资料的短 ID / 完整 id 前缀直接认（`b_` 可省）；认不出返回 null，交给按标题匹配 */
 export function bookById(ref: string, books: readonly McpBook[], lang: McpUiLanguage): McpBook | null {
   const needle = ref.trim().replace(/^b_/i, '').toLowerCase();
   if (!/^[a-z0-9-]{4,}$/i.test(needle)) return null;
@@ -1234,9 +2011,9 @@ export function bookById(ref: string, books: readonly McpBook[], lang: McpUiLang
 }
 
 /**
- * title 入参 → 那份原文或那张页面：原文短 ID、页面路径直接认；其余在 topic 范围内（不传 = 全库）
- * 按标题模糊匹配，原文与各类页面一起找，传了 kind 只在那一类里找。重名走三件工具共用的规则（pickNamed）：
- * 类型不同列「标题（类型）」让模型传 kind，同类型列所属与关联、带路径（原文是短 ID）让它原样填回 title。
+ * title 入参 → 那份资料或那张页面：资料短 ID、页面路径直接认；其余在 topic 范围内（不传 = 全库）
+ * 按标题模糊匹配，资料与各类页面一起找，传了 kind 只在那一类里找。重名走三件工具共用的规则（pickNamed）：
+ * 类型不同列「标题（类型）」让模型传 kind，同类型列所属与关联、带路径（资料是短 ID）让它原样填回 title。
  */
 async function pickTarget(
   ref: string,
@@ -1247,15 +2024,15 @@ async function pickTarget(
   lang: McpUiLanguage,
 ): Promise<ReadTarget> {
   const pagesOn = Boolean(world.pages && deps.readWikiPage);
-  if (!kind || kind === '原文') {
+  if (!kind || kind === BOOK_KIND) {
     const book = bookById(ref, world.books, lang);
     if (book) return { book };
   }
   const byPath = (world.pages ?? []).find(page => page.rel === ref.trim());
   if (byPath && pagesOn) return { page: byPath };
 
-  const books = !kind || kind === '原文' ? (scope ? scope.books : world.books) : [];
-  const pages = !pagesOn || kind === '原文'
+  const books = !kind || kind === BOOK_KIND ? (scope ? scope.books : world.books) : [];
+  const pages = !pagesOn || kind === BOOK_KIND
     ? []
     : scope ? pagesOfTopic(scope, world.pages ?? []) : world.pages ?? [];
   const items: ReadTarget[] = [...books.map(book => ({ book })), ...pages.map(page => ({ page }))];
@@ -1269,7 +2046,7 @@ async function pickTarget(
 
   try {
     return await pickNamed(ref, items, {
-      noun: pick(lang, { zh: '原文或页面', en: 'source or page' }),
+      noun: pick(lang, { zh: '资料或页面', en: 'source or page' }),
       param: 'title',
       lang,
       kind: kind ? { value: kind, matches: target => targetKind(target) === kind } : undefined,
@@ -1288,7 +2065,7 @@ async function pickTarget(
         )),
     });
   } catch (error) {
-    // app 没开时只在原文里找了：原文里一个沾边的都没有，就把「页面读不到」一并说清，别让它以为库里没有
+    // app 没开时只在资料里找了：资料里一个沾边的都没有，就把「页面读不到」一并说清，别让它以为库里没有
     const needle = ref.trim().toLowerCase();
     const nearBook = books.some(book => {
       const name = book.title.trim().toLowerCase();
@@ -1296,7 +2073,7 @@ async function pickTarget(
     });
     if (!pagesOn && !nearBook && error instanceof McpToolError) {
       throw new McpToolError(`${pick(lang, APP_OFF_READ)}${pick(lang, {
-        zh: '这一次只在原文里找了：',
+        zh: '这一次只在资料里找了：',
         en: ' This time only sources were searched: ',
       })}${error.message}`);
     }
@@ -1304,7 +2081,7 @@ async function pickTarget(
   }
 }
 
-/** 原文的纯文本：content_raw / 转写；都没有（EPUB）就用切好的章节拼，带上目录 */
+/** 资料的纯文本：content_raw / 转写；都没有（EPUB）就用切好的章节拼，带上目录 */
 async function bookPlainText(
   bookId: string,
   deps: McpToolDeps,
@@ -1324,15 +2101,27 @@ async function readBook(
   deps: McpToolDeps,
   lang: McpUiLanguage,
 ): Promise<unknown> {
+  // 先给文件卡片，再给内容
   const head = {
-    kind: '原文',
-    title: book.title,
+    card: await bookCard(book, deps, lang),
     book_id: bookShortId(book.id),
-    type: bookTypeLabel(book, lang),
     topic: bookTopicsText(book, world, lang),
     ...(book.author ? { author: book.author } : {}),
-    ...(book.sourceUrl ? { source_url: book.sourceUrl } : {}),
   };
+  if (asString(args.pages).trim() && book.format !== 'pdf') {
+    throw new McpToolError(pick(lang, {
+      zh: `pages 只用于 PDF，「${book.title}」是${bookTypeLabel(book, lang)}。去掉 pages 再读；长正文用 offset 翻页。`,
+      en: `pages only applies to PDFs; "${book.title}" is ${bookTypeLabel(book, lang)}. Read again without pages; page through long text with offset.`,
+    }));
+  }
+  if (book.format === 'image') return readImageBook(book, head, deps, lang);
+  if (book.format === 'photos') return readPhotosBook(book, head, deps, lang);
+  if (NO_TEXT_FORMATS.includes(book.format)) return { ...head, note: pick(lang, FILE_NO_TEXT_NOTE) };
+  if (book.format === 'pdf') {
+    // 存了逐页文字就按页读；还没补抽完的存量 PDF 照旧读 content_raw
+    const paged = await readPdf(book, head, args, deps, lang);
+    if (paged) return paged;
+  }
 
   const media = transcriptStatus(book);
   if (media && media !== 'ready') {
@@ -1423,7 +2212,7 @@ async function referencedBy(
   return {
     count: nodes.length,
     items: nodes.slice(0, REFERENCED_MAX).map(node => ({
-      kind: node.type === 'book' ? '原文' : PAGE_TYPE_LABEL[node.type],
+      kind: node.type === 'book' ? BOOK_KIND : PAGE_TYPE_LABEL[node.type],
       title: node.title,
     })),
   };
@@ -1541,6 +2330,55 @@ async function readModule(
   };
 }
 
+/** read(path=…)：路径 → 短 ID → 标题依次认（resolveEntry），认到什么读什么 */
+async function readByPath(
+  ref: string,
+  args: Record<string, unknown>,
+  deps: McpToolDeps,
+  lang: McpUiLanguage,
+): Promise<unknown> {
+  const kind = kindArg(asString(args.kind), lang);
+  const module = asString(args.module).trim();
+  const world = await loadWorld(deps);
+  const read = deps.readWikiPage;
+  const found: ResolvedEntry = await resolveEntry(ref, await pathSources(world, deps), {
+    lang,
+    param: 'path',
+    fuzzy: ['book', 'page'],
+    ...(kind ? { kind: { value: kind, matches: item => entryTypeLabel(item) === kind } } : {}),
+    ...(read ? { readBody: async (page: McpWikiPage) => collapseModules(wikiBody(await read(page.rel))).text } : {}),
+  });
+
+  if (found.entry === 'folder') {
+    throw new McpToolError(pick(lang, {
+      zh: `「${found.rel}」是一个文件夹，read 一次只读一个文件。看里面有什么用 ${JSON.stringify({ action: 'list', path: found.rel })}。`,
+      en: `"${found.rel}" is a folder; read reads one file at a time. To see what is inside, use ${JSON.stringify({ action: 'list', path: found.rel })}.`,
+    }));
+  }
+  if (found.entry === 'file') return fileCard(found.rel, deps, lang);
+  if (found.entry === 'book' || found.entry === 'alias') {
+    if (!found.book) {
+      throw new McpToolError(pick(lang, {
+        zh: `「${found.rel}」是一个替身，但它指向的资料已经不在资料库里了。`,
+        en: `"${found.rel}" is an alias, but the Source it points to is no longer in the library.`,
+      }));
+    }
+    if (module) {
+      throw new McpToolError(pick(lang, {
+        zh: `「${found.book.title}」是资料，资料里没有自定义模块；module 只对页面有用。`,
+        en: `"${found.book.title}" is a source, and sources have no custom modules; module only applies to pages.`,
+      }));
+    }
+    return readBook(found.book, args, world, deps, lang);
+  }
+  // 页面：不在索引里（外部刚建的、或 app 没开）就按文件名当一张页面读
+  const page: McpWikiPage = found.page ?? { rel: found.rel, type: 'output', title: baseName(found.rel).replace(/\.md$/i, '') };
+  if (page.type === 'question') throw topicHasNoBody(page.title, lang);
+  if (!read) throw new McpToolError(pick(lang, APP_OFF_READ));
+  if (module) return readModule(page, module, args, read, lang);
+  return readPage(page, args, world, deps, read, lang);
+}
+
 async function readOne(
   ref: string,
   args: Record<string, unknown>,
@@ -1561,7 +2399,7 @@ async function readOne(
     throw topicHasNoBody(match?.title ?? ref, lang);
   }
   const read = deps.readWikiPage;
-  if (kind && kind !== '原文' && (!world.pages || !read)) throw new McpToolError(pick(lang, APP_OFF_READ));
+  if (kind && kind !== BOOK_KIND && (!world.pages || !read)) throw new McpToolError(pick(lang, APP_OFF_READ));
   const topicName = asString(args.topic).trim();
   const scope = topicName ? resolveTopic(topicName, world, lang) : null;
 
@@ -1579,7 +2417,7 @@ async function readOne(
   if (target.book) {
     if (module) {
       throw new McpToolError(pick(lang, {
-        zh: `「${target.book.title}」是原文，原文里没有自定义模块；module 只对页面有用。`,
+        zh: `「${target.book.title}」是资料，资料里没有自定义模块；module 只对页面有用。`,
         en: `"${target.book.title}" is a source, and sources have no custom modules; module only applies to pages.`,
       }));
     }
@@ -1595,6 +2433,9 @@ async function readOne(
 // ── list 的分派 ─────────────────────────────────────────────────────────────
 
 async function list(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
+  const pathRef = asString(args.path).trim();
+  // 传了 path：列这个位置里的文件夹与文件（kind / topic / status 不看）
+  if (pathRef) return listPath(pathRef, args, await loadWorld(deps), deps, lang);
   const kind = kindArg(asString(args.kind), lang);
   const topicName = asString(args.topic).trim();
   const world = await loadWorld(deps);
@@ -1615,16 +2456,21 @@ const ACTIONS: readonly ReadAction[] = [
   {
     action: 'list',
     usage: {
-      zh: '列清单：什么都不传 = 主题清单（status 可选），topic = 一个主题的全貌，kind = 全库这一类（offset 翻页）',
-      en: 'list: nothing = all Topics (status optional), topic = everything in one Topic, kind = that kind across the library (page with offset)',
+      zh: '列清单：什么都不传 = 主题清单（status 可选），path = 这个位置里的文件夹与文件（type / recursive / offset 可选），'
+        + 'topic = 一个主题的全貌，kind = 全库这一类（offset 翻页）',
+      en: 'list: nothing = all Topics (status optional), path = the folders and files at that location (type / recursive / offset optional), '
+        + 'topic = everything in one Topic, kind = that kind across the library (page with offset)',
     },
   },
-  { action: 'search', usage: { zh: '关键词找，必传 query，topic / kind 可选', en: 'keyword search; query required, topic / kind optional' } },
+  {
+    action: 'search',
+    usage: { zh: '关键词找，必传 query，path / type / topic / kind 可选', en: 'keyword search; query required, path / type / topic / kind optional' },
+  },
   {
     action: 'read',
     usage: {
-      zh: '读一篇（原文或页面），必传 title，topic / kind / module / offset / max_chars 可选',
-      en: 'read one source or page; title required, topic / kind / module / offset / max_chars optional',
+      zh: '读一个文件（资料或页面），必传 path 或 title（二选一），topic / kind / module / offset / max_chars / pages（只用于 PDF）可选',
+      en: 'read one file (source or page); path or title required (one of them), topic / kind / module / offset / max_chars / pages (PDF only) optional',
     },
   },
   {
@@ -1635,15 +2481,16 @@ const ACTIONS: readonly ReadAction[] = [
 
 /** 每个 action 认哪些参数，其余传了就忽略并注明（camelCase 是模型偶尔抄错的写法，照收） */
 const ACTION_ARGS: Record<string, readonly string[]> = {
-  search: ['query', 'topic', 'kind'],
+  search: ['query', 'topic', 'kind', 'path', 'type'],
   // page / book 是改名前的旧参数，当 title 的别名照收
-  read: ['title', 'page', 'book', 'kind', 'topic', 'module', 'offset', 'max_chars', 'maxChars'],
+  read: ['path', 'title', 'page', 'book', 'kind', 'topic', 'module', 'offset', 'max_chars', 'maxChars', 'pages'],
   // center 是 get_relation_map 时代的旧参数，当 title 的别名照收
   map: ['title', 'center', 'kind', 'hops'],
 };
 
 /** list 认哪些参数：status 只对主题清单有用，看一个主题的全貌时传了就忽略；offset 只对按类型列有用 */
 function listArgs(args: Record<string, unknown>): readonly string[] {
+  if (asString(args.path).trim()) return ['path', 'type', 'recursive', 'offset'];
   const kind = canonicalKind(asString(args.kind).trim());
   const topicList = (!kind || kind === '主题') && !asString(args.topic).trim();
   if (topicList) return ['kind', 'status'];
@@ -1654,7 +2501,7 @@ function listArgs(args: Record<string, unknown>): readonly string[] {
 /** 缺必传参数时附一条照着就能调对的示例 */
 const EXAMPLES: Record<string, Record<string, string>> = {
   search: { query: '{"action":"search","query":"注意力机制"}' },
-  read: { title: '{"action":"read","title":"Attention Is All You Need"}' },
+  read: { 'path / title': '{"action":"read","path":"大模型评测/论文/Attention.pdf"}' },
   map: { title: '{"action":"map","title":"Transformer"}' },
 };
 
@@ -1684,10 +2531,17 @@ export async function browseTopics(
       return withIgnored(topicMap(title, args, deps, lang), note);
     }
     case 'read': {
+      const pathRef = asString(args.path).trim();
+      // path 与 title 二选一：都传了按 path 认，title 算忽略；path 自带位置，topic 也用不上
+      if (pathRef) {
+        const used = ACTION_ARGS.read.filter(name => !['title', 'page', 'book', 'topic'].includes(name));
+        const ignored = ignoredArgsText(action, unusedArgs(args, used), lang);
+        return withIgnored(readByPath(pathRef, args, deps, lang), ignored);
+      }
       const title = asString(args.title).trim();
       // 中转缓存着旧的工具清单，老对话还会传 page / book：当 title 的别名收下，并在返回里说一句
       const legacy = asString(args.page).trim() || asString(args.book).trim();
-      if (!title && !legacy) throw missing('title');
+      if (!title && !legacy) throw missing('path / title');
       const result = withIgnored(readOne(title || legacy, args, deps, lang), note);
       if (title || !legacy) return result;
       const value = await result;

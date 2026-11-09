@@ -2,8 +2,8 @@
  * browse_topics：四个 action（list / search / read / module_guide）。
  *
  * 覆盖：list 缺 kind 与 topic 报错；list(kind=主题) 按状态分组（含 status 只看一组、简介）；
- * list(topic=X) 的 sources / summaries 结构（摘录 / 概念 / 实体挂在原文下，总结带引用的原文）、
- * topic=待整理只有资料清单；list(kind=原文 / 总结 / 概念…) 带所在主题、可按 topic 限定；
+ * list(topic=X) 的 sources / pages 结构（摘录挂在资料下，页面含老的概念 / 实体页、带引用的资料）、
+ * topic=待整理只有资料清单；list(kind=资料 / 页面 / 摘录) 带所在主题、可按 topic 限定、旧值静默映射；
  * search（多词 AND、引号整句、kind 分组与新词汇、命中带 kind 与所在主题、原文片段的偏移与 read 同一把尺子、
  * 截断尾行、零命中、query 太短）；read（原文与页面同一入口、跨类型重名报错、同类型重名候选、
  * 页面带 referenced_by、旧参数 page / book 当 title 的别名、主题被拒、分页与块 id 两档），
@@ -155,9 +155,9 @@ describe('browse_topics · list 的两种调法', () => {
     expect(busy.ignored).toBeUndefined();
   });
 
-  it('kind 写错 → 列出六个可选值', async () => {
+  it('kind 写错 → 列出四个可选值', async () => {
     await expect(browseTopics({ action: 'list', kind: '笔记' }, appDeps()))
-      .rejects.toThrow(/主题 \/ 原文 \/ 总结 \/ 概念 \/ 实体 \/ 摘录/);
+      .rejects.toThrow(/主题 \/ 资料 \/ 页面 \/ 摘录/);
   });
 });
 
@@ -276,13 +276,12 @@ type Contents = {
   intro: string;
   updated_at: string;
   sources: Array<Record<string, unknown>>;
-  summaries: Array<Record<string, unknown>>;
-  concepts: Array<Record<string, unknown>>;
+  pages: Array<Record<string, unknown>>;
   note: string;
 };
 
 describe('browse_topics · list(topic=X)', () => {
-  it('开头是主题自己的状态、简介、更新时间；sources 每份带摘录，概念 / 实体属于主题单列，summaries 每篇带引用的原文', async () => {
+  it('开头是主题自己的状态、简介、更新时间；sources 每份带摘录，页面（含老的概念 / 实体页）属于主题、合成一组', async () => {
     const result = await browseTopics({ action: 'list', topic: 'Harness' }, appDeps()) as Contents;
 
     expect(result).toMatchObject({
@@ -293,36 +292,40 @@ describe('browse_topics · list(topic=X)', () => {
       'Writing effective tools for agents', 'Building effective agents', '某播客',
     ]);
     expect(result.sources[0]).toMatchObject({
-      kind: '原文',
+      kind: '资料',
       short_id: 'b_bk0001',
       type: '网页',
       excerpts: [{ kind: '摘录', title: '摘录一' }],
     });
-    expect(result.sources[0]).not.toHaveProperty('concepts');
-    // 概念 / 实体属于主题，正文引用原文不算挂在原文上
-    expect((result as unknown as Record<string, unknown>).concepts).toMatchObject(
-      [{ kind: '概念', title: '工具描述即提示词' }, { kind: '概念', title: '增强型 LLM' }],
-    );
-    expect((result as unknown as Record<string, unknown>).entities).toMatchObject([{ kind: '实体', title: 'Anthropic' }]);
+    expect(result.sources[0]).not.toHaveProperty('pages');
+    // 老的概念 / 实体页也属于主题，和别的页面一起报成「页面」；正文引用资料不算挂在资料上
+    expect(result.pages).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: '页面', title: '工具描述即提示词' }),
+      expect.objectContaining({ kind: '页面', title: '增强型 LLM' }),
+      expect.objectContaining({ kind: '页面', title: 'Anthropic' }),
+    ]));
+    for (const key of ['summaries', 'concepts', 'entities']) expect(result).not.toHaveProperty(key);
     expect(result.note).toContain('action=read');
   });
 
-  it('summaries：归属于它的总结 + 挂在它名下原文上的遗留总结页；books 只列书库里还在的原文', async () => {
+  it('pages：归属于它的页面 + 挂在它名下资料上的遗留 source 页；books 只列书库里还在的资料', async () => {
     const result = await browseTopics({ action: 'list', topic: 'Harness' }, appDeps()) as Contents;
-    expect(result.summaries.map(row => row.title)).toEqual(['工具即提示词', 'harness 设计原则草稿', '跨主题的评测笔记']);
-    expect(result.summaries.every(row => row.kind === '总结')).toBe(true);
-    expect(result.summaries[1]).toMatchObject({
+    expect(result.pages.map(row => row.title)).toEqual([
+      '工具即提示词', '工具描述即提示词', '增强型 LLM', 'Anthropic', 'harness 设计原则草稿', '跨主题的评测笔记',
+    ]);
+    expect(result.pages.every(row => row.kind === '页面')).toBe(true);
+    expect(result.pages[4]).toMatchObject({
       books: ['Writing effective tools for agents'], updated_at: new Date(NOW).toISOString(),
     });
-    expect(result.summaries[0].books).toEqual(['Writing effective tools for agents']);
-    expect(result.summaries[2].books).toEqual([]);
+    expect(result.pages[0].books).toEqual(['Writing effective tools for agents']);
+    expect(result.pages[5].books).toEqual([]);
   });
 
-  it('总结的正文读不到 → 省略 books，不报错', async () => {
+  it('页面的正文读不到 → 省略 books，不报错', async () => {
     const result = await browseTopics({ action: 'list', topic: 'Harness' }, appDeps({
       readWikiPage: async () => { throw new Error('disk'); },
     })) as Contents;
-    expect(result.summaries[1]).not.toHaveProperty('books');
+    expect(result.pages[4]).not.toHaveProperty('books');
   });
 
   it('没文字稿的音视频按任务状态标「未转写 / 转写中 / 转写失败」，挂的页面都是空列表', async () => {
@@ -338,13 +341,12 @@ describe('browse_topics · list(topic=X)', () => {
 
   it('精简档不给摘要，详细档每张页加一句正文首段（跳过开头的原文链接行）', async () => {
     const concise = await browseTopics({ action: 'list', topic: 'Harness' }, appDeps()) as Contents;
-    expect(concise.summaries[1]).not.toHaveProperty('summary');
+    expect(concise.pages[4]).not.toHaveProperty('summary');
 
     const detailed = await browseTopics({ action: 'list', topic: 'Harness', format: 'detailed' }, appDeps()) as Contents;
-    expect(detailed.summaries[1].summary).toBe('设计原则草稿的第一段。');
-    expect(detailed.summaries[0].summary).toBe('工具的描述就是提示词，写给模型看。');
-    const concepts = (detailed as unknown as Record<string, unknown>).concepts as Array<Record<string, string>>;
-    expect(concepts[0].summary).toBe('工具描述即提示词，这是最重要的一条。');
+    expect(detailed.pages[4].summary).toBe('设计原则草稿的第一段。');
+    expect(detailed.pages[0].summary).toBe('工具的描述就是提示词，写给模型看。');
+    expect(detailed.pages[1].summary).toBe('工具描述即提示词，这是最重要的一条。');
   });
 
   it('原文 31–100 份 → 精简行（标题、短 ID、类型），不带摘录与时间', async () => {
@@ -360,8 +362,8 @@ describe('browse_topics · list(topic=X)', () => {
     expect(result.sources_count).toBe(40);
     expect(result.sources).toHaveLength(40);
     expect(result.sources[0]).toEqual({ title: '第 0 篇', short_id: 'b_many00', type: '网页' });
-    // 总结 / 概念照旧
-    expect(result.concepts.length).toBeGreaterThan(0);
+    // 页面照旧
+    expect(result.pages.length).toBeGreaterThan(0);
   });
 
   it('原文超过 100 份 → 只给前 100 条精简行 + 总数，说怎么翻页', async () => {
@@ -375,24 +377,24 @@ describe('browse_topics · list(topic=X)', () => {
     })) as Contents & { sources_count: number; sources_note: string };
     expect(result.sources).toHaveLength(100);
     expect(result.sources_count).toBe(130);
-    expect(result.sources_note).toContain('kind=原文 配 topic 和 offset 翻页');
+    expect(result.sources_note).toContain('kind=资料 配 topic 和 offset 翻页');
   });
 
-  it('某类页面超过 100 篇 → 截断并注明总数', async () => {
+  it('页面超过 100 篇 → 截断并注明总数', async () => {
     const concepts = Array.from({ length: 105 }, (_, i) =>
       wikiPage({ rel: `concepts/概念${i}.md`, type: 'concept', topicNames: ['Harness'] }));
     const result = await browseTopics({ action: 'list', topic: 'Harness' }, appDeps({
       listWikiPages: async () => [...pages, ...concepts],
-    })) as Contents & { concepts_count: number; concepts_note: string };
-    expect(result.concepts).toHaveLength(100);
-    expect(result.concepts_count).toBe(107);
-    expect(result.concepts_note).toContain('只给前 100 篇');
+    })) as Contents & { pages_count: number; pages_note: string };
+    expect(result.pages).toHaveLength(100);
+    expect(result.pages_count).toBe(111);
+    expect(result.pages_note).toContain('页面有 111 篇，只给前 100 篇');
   });
 
   it('一份资料同时属于多个主题时，每个主题下都列它', async () => {
     const result = await browseTopics({ action: 'list', topic: '模型评测' }, appDeps()) as Contents;
     expect(result.sources.map(row => row.title)).toEqual(['Building effective agents']);
-    expect(result.summaries.map(row => row.title)).toEqual(['跨主题的评测笔记']);
+    expect(result.pages.map(row => row.title)).toEqual(['跨主题的评测笔记']);
   });
 
   it('只在旧分组表里的分组不是主题，app 在跑时按不命中处理', async () => {
@@ -404,9 +406,9 @@ describe('browse_topics · list(topic=X)', () => {
     const result = await browseTopics({ action: 'list', topic: '待整理' }, appDeps()) as Contents;
     expect(result.topic).toBe('待整理');
     expect(result.sources.map(row => row.title)).toEqual(['没人管的那篇']);
-    expect(result).not.toHaveProperty('summaries');
+    expect(result).not.toHaveProperty('pages');
     expect(result).not.toHaveProperty('status');
-    expect(result.note).toContain('manage_topics');
+    expect(result.note).toContain('manage_files');
   });
 
   it('主题名不命中 → 给相近的候选，不自己挑一个', async () => {
@@ -420,59 +422,65 @@ describe('browse_topics · list(topic=X)', () => {
     const result = await browseTopics({ action: 'list', topic: 'Harness' }, offlineDeps) as Contents & { data_note: string };
     expect(result.sources).toHaveLength(3);
     expect(result).not.toHaveProperty('status');
-    expect(result).not.toHaveProperty('summaries');
-    expect(result.sources[0]).not.toHaveProperty('concepts');
+    expect(result).not.toHaveProperty('pages');
+    expect(result.sources[0]).not.toHaveProperty('pages');
     expect(result.data_note).toContain('未在运行');
   });
 });
 
 type Listing = { kind: string; topic?: string; count: number; items: Array<Record<string, unknown>>; truncated?: string; data_note?: string };
 
-describe('browse_topics · list(kind=原文 / 总结 / 概念…)', () => {
+describe('browse_topics · list(kind=资料 / 页面 / 摘录)', () => {
   it('kind=原文：全库资料各在哪个主题，带类型、短 ID', async () => {
-    const result = await browseTopics({ action: 'list', kind: '原文' }, appDeps()) as Listing;
+    const result = await browseTopics({ action: 'list', kind: '资料' }, appDeps()) as Listing;
     expect(result.count).toBe(4);
     expect(result.items[1]).toMatchObject({
-      kind: '原文', title: 'Building effective agents', short_id: 'b_bk0002', type: '网页', topic: 'Harness、模型评测',
+      kind: '资料', title: 'Building effective agents', short_id: 'b_bk0002', type: '网页', topic: 'Harness、模型评测',
     });
     expect(result.items[3]).toMatchObject({ title: '没人管的那篇', topic: '待整理' });
   });
 
   it('kind=原文 加 topic 只看一个主题', async () => {
-    const result = await browseTopics({ action: 'list', kind: '原文', topic: '模型评测' }, appDeps()) as Listing;
+    const result = await browseTopics({ action: 'list', kind: '资料', topic: '模型评测' }, appDeps()) as Listing;
     expect(result.topic).toBe('模型评测');
     expect(result.items.map(row => row.title)).toEqual(['Building effective agents']);
 
-    const loose = await browseTopics({ action: 'list', kind: '原文', topic: '待整理' }, appDeps()) as Listing;
+    const loose = await browseTopics({ action: 'list', kind: '资料', topic: '待整理' }, appDeps()) as Listing;
     expect(loose.items.map(row => row.title)).toEqual(['没人管的那篇']);
   });
 
-  it('kind=概念：所在主题读它自己的归属（正文引用的原文不算）；加 topic 只留这个主题的', async () => {
-    const all = await browseTopics({ action: 'list', kind: '概念' }, appDeps()) as Listing;
+  it('kind=页面：老的概念 / 实体页也算，所在主题读它自己的归属（正文引用的资料不算）；加 topic 只留这个主题的', async () => {
+    const all = await browseTopics({ action: 'list', kind: '页面' }, appDeps()) as Listing;
     expect(all.items).toEqual(expect.arrayContaining([
-      expect.objectContaining({ kind: '概念', title: '增强型 LLM', topic: 'Harness' }),
-      expect.objectContaining({ kind: '概念', title: '工具描述即提示词', topic: 'Harness' }),
+      expect.objectContaining({ kind: '页面', title: '增强型 LLM', topic: 'Harness' }),
+      expect.objectContaining({ kind: '页面', title: '工具描述即提示词', topic: 'Harness' }),
+      expect.objectContaining({ kind: '页面', title: 'Anthropic', topic: 'Harness' }),
     ]));
 
-    const scoped = await browseTopics({ action: 'list', kind: '概念', topic: '模型评测' }, appDeps()) as Listing;
-    expect(scoped.items).toEqual([]);
+    const scoped = await browseTopics({ action: 'list', kind: '页面', topic: '模型评测' }, appDeps()) as Listing;
+    expect(scoped.items.map(row => row.title)).toEqual(['跨主题的评测笔记']);
   });
 
-  it('kind=总结：output 与遗留 source 页都算，所在主题读归属，按更新时间倒序', async () => {
-    const result = await browseTopics({ action: 'list', kind: '总结' }, appDeps()) as Listing;
+  it('kind=页面：output、遗留 source 页、老的概念 / 实体页都算，所在主题读归属，按更新时间倒序', async () => {
+    const result = await browseTopics({ action: 'list', kind: '页面' }, appDeps()) as Listing;
     expect(result.items[0]).toMatchObject({
-      kind: '总结', title: 'harness 设计原则草稿', topic: 'Harness', updated_at: new Date(NOW).toISOString(),
+      kind: '页面', title: 'harness 设计原则草稿', topic: 'Harness', updated_at: new Date(NOW).toISOString(),
     });
-    expect(result.items.map(row => row.title).sort()).toEqual(['harness 设计原则草稿', '工具即提示词', '跨主题的评测笔记'].sort());
+    expect(result.items.map(row => row.title).sort()).toEqual([
+      'Anthropic', 'harness 设计原则草稿', '增强型 LLM', '工具即提示词', '工具描述即提示词', '跨主题的评测笔记',
+    ].sort());
     expect(result.items.find(row => row.title === '跨主题的评测笔记')?.topic).toBe('Harness、模型评测');
   });
 
-  it('kind 的老说法「主题总结」「总结页」「文档」都当「总结」', async () => {
-    for (const kind of ['主题总结', '总结页', '文档', 'topic summary']) {
+  it('kind 的旧值与老说法（总结 / 概念 / 实体 / 主题总结 / 总结页 / 文档）都静默当「页面」，原文当「资料」', async () => {
+    for (const kind of ['总结', '概念', '实体', '主题总结', '总结页', '文档', 'topic summary', 'concept', 'Page']) {
       const result = await browseTopics({ action: 'list', kind }, appDeps()) as Listing;
-      expect(result.kind).toBe('总结');
-      expect(result.count).toBe(3);
+      expect(result.kind).toBe('页面');
+      expect(result.count).toBe(6);
     }
+    const legacy = await browseTopics({ action: 'list', kind: '原文' }, appDeps()) as Listing;
+    expect(legacy.kind).toBe('资料');
+    expect(legacy.count).toBe(4);
   });
 
   it('全库超过 100 条 → 按主题分组概况（个数降序、每组最新 3 篇），给照抄的展开调用', async () => {
@@ -482,7 +490,7 @@ describe('browse_topics · list(kind=原文 / 总结 / 概念…)', () => {
     const harness = pages.map(page => (page.rel === 'questions/Harness.md'
       ? { ...page, materialBookIds: many.slice(0, 90).map(item => item.id) }
       : page));
-    const result = await browseTopics({ action: 'list', kind: '原文' }, appDeps({
+    const result = await browseTopics({ action: 'list', kind: '资料' }, appDeps({
       listBooks: async () => many,
       listWikiPages: async () => harness,
     })) as Listing & { mode: string; groups: Array<{ topic: string; count: number; latest?: string[] }>; expand: string };
@@ -493,7 +501,7 @@ describe('browse_topics · list(kind=原文 / 总结 / 概念…)', () => {
       { topic: 'Harness', count: 90, latest: ['第 89 篇', '第 88 篇', '第 87 篇'] },
       { topic: '待整理', count: 30, latest: ['第 119 篇', '第 118 篇', '第 117 篇'] },
     ]);
-    expect(result.expand).toContain('{"action":"list","kind":"原文","topic":"<主题名>"}');
+    expect(result.expand).toContain('{"action":"list","kind":"资料","topic":"<主题名>"}');
   });
 
   it('分组概况的「最新几篇」全部最多 60 篇', async () => {
@@ -503,7 +511,7 @@ describe('browse_topics · list(kind=原文 / 总结 / 概念…)', () => {
     const questions = Array.from({ length: 30 }, (_, t) => wikiPage({
       rel: `questions/主题${t}.md`, type: 'question', materialBookIds: many.slice(t * 4, t * 4 + 4).map(item => item.id),
     }));
-    const result = await browseTopics({ action: 'list', kind: '原文' }, appDeps({
+    const result = await browseTopics({ action: 'list', kind: '资料' }, appDeps({
       listBooks: async () => many,
       listWikiPages: async () => questions,
     })) as { groups: Array<{ count: number; latest?: string[] }> };
@@ -518,13 +526,13 @@ describe('browse_topics · list(kind=原文 / 总结 / 概念…)', () => {
       ? { ...page, materialBookIds: many.map(item => item.id) }
       : page));
     const d = appDeps({ listBooks: async () => many, listWikiPages: async () => harness });
-    const first = await browseTopics({ action: 'list', kind: '原文', topic: 'Harness' }, d) as Listing & { next_offset?: number };
+    const first = await browseTopics({ action: 'list', kind: '资料', topic: 'Harness' }, d) as Listing & { next_offset?: number };
     expect(first.count).toBe(150);
     expect(first.items).toHaveLength(100);
     expect(first.next_offset).toBe(100);
     expect(first.truncated).toContain('next_offset=100');
 
-    const second = await browseTopics({ action: 'list', kind: '原文', topic: 'Harness', offset: 100 }, d) as Listing & {
+    const second = await browseTopics({ action: 'list', kind: '资料', topic: 'Harness', offset: 100 }, d) as Listing & {
       next_offset?: number; offset?: number; ignored?: string;
     };
     expect(second.items).toHaveLength(50);
@@ -535,11 +543,11 @@ describe('browse_topics · list(kind=原文 / 总结 / 概念…)', () => {
   });
 
   it('app 没开 → 页面类的清单列不出来并说明；原文照常列', async () => {
-    const pagesOff = await browseTopics({ action: 'list', kind: '概念' }, offlineDeps) as Listing;
+    const pagesOff = await browseTopics({ action: 'list', kind: '页面' }, offlineDeps) as Listing;
     expect(pagesOff.count).toBe(0);
     expect(pagesOff.data_note).toContain('不代表没有');
 
-    const booksOff = await browseTopics({ action: 'list', kind: '原文' }, offlineDeps) as Listing;
+    const booksOff = await browseTopics({ action: 'list', kind: '资料' }, offlineDeps) as Listing;
     expect(booksOff.count).toBe(4);
     expect(booksOff.data_note).toContain('旧的分组表');
   });
@@ -558,44 +566,44 @@ describe('browse_topics · search', () => {
   it('不传 kind 全搜，按类型分组返回（主题也搜简介），命中词用【】括起', async () => {
     const result = await browseTopics({ action: 'search', query: '工具' }, appDeps()) as Search;
     expect(result.groups.map(group => group.kind).sort())
-      .toEqual(['主题', '原文', '总结', '概念'].sort());
-    expect(hitsOf(result, '原文')[0].snippets[0].text).toContain('【工具】');
+      .toEqual(['主题', '资料', '页面'].sort());
+    expect(hitsOf(result, '资料')[0].snippets[0].text).toContain('【工具】');
     expect(hitsOf(result, '主题')[0]).toMatchObject({ kind: '主题', title: 'Harness', topic: 'Harness' });
   });
 
   it('每条命中带 kind 与所在主题；页面带路径，原文带短 ID', async () => {
     const result = await browseTopics({ action: 'search', query: '工具' }, appDeps()) as Search;
-    expect(hitsOf(result, '总结')[0]).toMatchObject({
-      kind: '总结', title: '工具即提示词', topic: 'Harness', path: 'sources/工具即提示词.md',
+    expect(hitsOf(result, '页面')[0]).toMatchObject({
+      kind: '页面', title: '工具即提示词', topic: 'Harness', path: 'sources/工具即提示词.md',
     });
-    expect(hitsOf(result, '原文').find(hit => hit.title === 'Building effective agents'))
+    expect(hitsOf(result, '资料').find(hit => hit.title === 'Building effective agents'))
       .toMatchObject({ topic: 'Harness、模型评测', id: 'b_bk0002' });
-    expect(hitsOf(result, '原文')[0]).not.toHaveProperty('location');
+    expect(hitsOf(result, '资料')[0]).not.toHaveProperty('location');
   });
 
   it('空格分隔的多个词要都命中（AND），少一个就整条不算', async () => {
-    const both = await browseTopics({ action: 'search', query: '响应格式 精简', kind: '原文' }, appDeps()) as Search;
+    const both = await browseTopics({ action: 'search', query: '响应格式 精简', kind: '资料' }, appDeps()) as Search;
     expect(both.count).toBe(1);
 
-    const missing = await browseTopics({ action: 'search', query: '响应格式 期货', kind: '原文' }, appDeps()) as Search;
+    const missing = await browseTopics({ action: 'search', query: '响应格式 期货', kind: '资料' }, appDeps()) as Search;
     expect(missing.count).toBe(0);
   });
 
   it('引号括起按整句匹配，不再拆成两个词', async () => {
-    const phrase = await browseTopics({ action: 'search', query: '"响应格式分两档"', kind: '原文' }, appDeps()) as Search;
+    const phrase = await browseTopics({ action: 'search', query: '"响应格式分两档"', kind: '资料' }, appDeps()) as Search;
     expect(phrase.count).toBe(1);
 
-    const nope = await browseTopics({ action: 'search', query: '"格式分三档"', kind: '原文' }, appDeps()) as Search;
+    const nope = await browseTopics({ action: 'search', query: '"格式分三档"', kind: '资料' }, appDeps()) as Search;
     expect(nope.count).toBe(0);
   });
 
   it('原文的片段带偏移，且偏移落在 read 读到的同一份正文上', async () => {
-    const result = await browseTopics({ action: 'search', query: '响应格式', kind: '原文' }, appDeps()) as Search;
-    const { offset } = hitsOf(result, '原文')[0].snippets[0];
+    const result = await browseTopics({ action: 'search', query: '响应格式', kind: '资料' }, appDeps()) as Search;
+    const { offset } = hitsOf(result, '资料')[0].snippets[0];
     expect(offset).toBeGreaterThan(0);
 
     const read = await browseTopics(
-      { action: 'read', title: hitsOf(result, '原文')[0].id, offset },
+      { action: 'read', title: hitsOf(result, '资料')[0].id, offset },
       appDeps(),
     ) as { text: string };
     expect(read.text.startsWith('响应格式')).toBe(true);
@@ -621,42 +629,42 @@ describe('browse_topics · search', () => {
   });
 
   it('kind=原文 的命中带所属主题与短 ID，回答「这篇归类了吗」', async () => {
-    const result = await browseTopics({ action: 'search', query: '投资', kind: '原文' }, appDeps()) as Search;
+    const result = await browseTopics({ action: 'search', query: '投资', kind: '资料' }, appDeps()) as Search;
     expect(result.count).toBe(1);
     expect(result.groups[0].hits[0]).toMatchObject({
-      kind: '原文', title: '没人管的那篇', topic: '待整理', id: 'b_bk0004',
+      kind: '资料', title: '没人管的那篇', topic: '待整理', id: 'b_bk0004',
     });
   });
 
   it('页面正文匹配前先去页头、去块 id；kind 老说法「总结页」照认成总结', async () => {
     const meta = await browseTopics({ action: 'search', query: 'book_id', kind: '总结页' }, appDeps()) as Search & { kind: string };
     expect(meta.count).toBe(0);
-    expect(meta.kind).toBe('总结');
+    expect(meta.kind).toBe('页面');
 
-    const blockId = await browseTopics({ action: 'search', query: 'a1b2c3', kind: '总结' }, appDeps()) as Search;
+    const blockId = await browseTopics({ action: 'search', query: 'a1b2c3', kind: '页面' }, appDeps()) as Search;
     expect(blockId.count).toBe(0);
 
-    const body = await browseTopics({ action: 'search', query: '响应格式', kind: '总结' }, appDeps()) as Search;
+    const body = await browseTopics({ action: 'search', query: '响应格式', kind: '页面' }, appDeps()) as Search;
     expect(body.count).toBe(1);
   });
 
   it('kind=总结 同时搜 output 与遗留 source 页', async () => {
-    const result = await browseTopics({ action: 'search', query: '第一段', kind: '总结' }, appDeps()) as Search;
-    expect(hitsOf(result, '总结').map(hit => hit.title)).toEqual(['harness 设计原则草稿']);
+    const result = await browseTopics({ action: 'search', query: '第一段', kind: '页面' }, appDeps()) as Search;
+    expect(hitsOf(result, '页面').map(hit => hit.title)).toEqual(['harness 设计原则草稿']);
   });
 
   it('topic 把搜索限定在这个主题里', async () => {
-    const all = await browseTopics({ action: 'search', query: '投资', kind: '原文' }, appDeps()) as Search;
+    const all = await browseTopics({ action: 'search', query: '投资', kind: '资料' }, appDeps()) as Search;
     expect(all.count).toBe(1);
 
-    const scoped = await browseTopics({ action: 'search', query: '投资', kind: '原文', topic: 'Harness' }, appDeps()) as Search;
+    const scoped = await browseTopics({ action: 'search', query: '投资', kind: '资料', topic: 'Harness' }, appDeps()) as Search;
     expect(scoped.count).toBe(0);
   });
 
   it('超过 20 个命中 → 只给前 20，尾行说怎么缩小范围', async () => {
     const many = Array.from({ length: 25 }, (_, i) =>
       book({ id: `many${i}`, title: `第 ${i} 篇`, format: 'article', topicId: 't1' }));
-    const result = await browseTopics({ action: 'search', query: '工具写法', kind: '原文' }, appDeps({
+    const result = await browseTopics({ action: 'search', query: '工具写法', kind: '资料' }, appDeps({
       listBooks: async () => many,
       getBookRawText: async () => '这一篇讲工具写法。',
     })) as Search;
@@ -678,7 +686,7 @@ describe('browse_topics · search', () => {
       getBookRawText: async () => '这一篇讲工具写法。',
     })) as Search & { by_topic: Array<{ topic: string; count: number }>; by_kind: Array<{ kind: string; count: number }> };
     expect(result.by_topic).toEqual([{ topic: 'Harness', count: 15 }, { topic: '待整理', count: 10 }]);
-    expect(result.by_kind).toEqual([{ kind: '原文', count: 25 }]);
+    expect(result.by_kind).toEqual([{ kind: '资料', count: 25 }]);
     expect(result.truncated).toContain('按 topic 或 kind 缩小范围再搜');
 
     const few = await browseTopics({ action: 'search', query: '工具写法' }, appDeps()) as Search & { by_topic?: unknown };
@@ -694,7 +702,7 @@ describe('browse_topics · search', () => {
     ];
     const epubDeps = appDeps({ listBooks: async () => [epub], getBookRawText: async () => '', listBookChapters: async () => chapters });
 
-    const first = await browseTopics({ action: 'read', title: 'The Busy Brain Cure', kind: '原文' }, epubDeps) as {
+    const first = await browseTopics({ action: 'read', title: 'The Busy Brain Cure', kind: '资料' }, epubDeps) as {
       toc: Array<{ title: string; offset: number; chars: number }>; text: string; note: string; status?: string;
     };
     expect(first.status).toBeUndefined();
@@ -703,19 +711,19 @@ describe('browse_topics · search', () => {
     expect(first.note).toContain('toc 是目录');
 
     const intro = first.toc[1];
-    const read = await browseTopics({ action: 'read', title: 'The Busy Brain Cure', kind: '原文', offset: intro.offset, max_chars: 60 }, epubDeps) as { text: string };
+    const read = await browseTopics({ action: 'read', title: 'The Busy Brain Cure', kind: '资料', offset: intro.offset, max_chars: 60 }, epubDeps) as { text: string };
     expect(read.text.startsWith('Introduction\n\nYour busy brain')).toBe(true);
 
-    const search = await browseTopics({ action: 'search', query: 'character flaw', kind: '原文' }, epubDeps) as Search;
+    const search = await browseTopics({ action: 'search', query: 'character flaw', kind: '资料' }, epubDeps) as Search;
     expect(search.count).toBe(1);
   });
 
   it('EPUB 也没切过章节 → 如实说读不到，不许编', async () => {
     const epub = book({ id: 'ep0002aaaa', title: '没建索引的书', format: 'epub', topicId: 't1' });
-    const result = await browseTopics({ action: 'read', title: '没建索引的书', kind: '原文' }, appDeps({
+    const result = await browseTopics({ action: 'read', title: '没建索引的书', kind: '资料' }, appDeps({
       listBooks: async () => [epub], getBookRawText: async () => '', listBookChapters: async () => [],
     })) as { status: string; note: string };
-    expect(result.status).toBe('无可读原文');
+    expect(result.status).toBe('无可读正文');
     expect(result.note).toContain('不要编内容');
   });
 
@@ -730,9 +738,9 @@ describe('browse_topics · search', () => {
     await expect(browseTopics({ action: 'search', query: '工' }, appDeps())).rejects.toThrow(/至少 2 个字符/);
   });
 
-  it('kind 写错 → 列出六个可选值', async () => {
+  it('kind 写错 → 列出四个可选值', async () => {
     await expect(browseTopics({ action: 'search', query: '工具', kind: '笔记' }, appDeps()))
-      .rejects.toThrow(/主题 \/ 原文 \/ 总结 \/ 概念 \/ 实体 \/ 摘录/);
+      .rejects.toThrow(/主题 \/ 资料 \/ 页面 \/ 摘录/);
   });
 
   it('提示文字用新动作名', async () => {
@@ -743,8 +751,8 @@ describe('browse_topics · search', () => {
 
   it('app 没开 → 只搜原文与主题，注明 wiki 页面读不到', async () => {
     const result = await browseTopics({ action: 'search', query: '工具' }, offlineDeps) as Search & { data_note: string };
-    expect(result.groups.map(group => group.kind)).toEqual(['原文']);
-    expect(result.data_note).toContain('只搜了资料原文与主题');
+    expect(result.groups.map(group => group.kind)).toEqual(['资料']);
+    expect(result.data_note).toContain('只搜了资料与主题');
     expect(result.data_note).toContain('旧的分组表');
   });
 });
@@ -757,13 +765,13 @@ type PageRead = {
 };
 
 describe('browse_topics · read（原文与页面同一入口）', () => {
-  it('title 按标题模糊匹配到原文：返回 kind=原文、所属主题、类型与正文', async () => {
+  it('title 按标题模糊匹配到资料：先给文件卡片（名字、类型、格式），再给所属主题与正文', async () => {
     const result = await browseTopics({ action: 'read', title: 'writing effective tools' }, appDeps()) as {
-      kind: string; title: string; book_id: string; type: string; topic: string; text: string; total_chars: number;
+      card: Record<string, unknown>; book_id: string; topic: string; text: string; total_chars: number;
     };
-    expect(result).toMatchObject({
-      kind: '原文', title: 'Writing effective tools for agents', book_id: 'b_bk0001', type: '网页', topic: 'Harness',
-    });
+    expect(Object.keys(result)[0]).toBe('card');
+    expect(result.card).toMatchObject({ name: 'Writing effective tools for agents', type: '资料', format: '网页' });
+    expect(result).toMatchObject({ book_id: 'b_bk0001', topic: 'Harness' });
     expect(result.text).toBe(rawText.bk0001aaaa);
     expect(result.total_chars).toBe(rawText.bk0001aaaa.length);
   });
@@ -819,12 +827,12 @@ describe('browse_topics · read（原文与页面同一入口）', () => {
 
   it('不命中 → 给相近的候选', async () => {
     await expect(browseTopics({ action: 'read', title: 'Building effective agent 的续集' }, appDeps()))
-      .rejects.toThrow(/没有叫「Building effective agent 的续集」的原文或页面/);
+      .rejects.toThrow(/没有叫「Building effective agent 的续集」的资料或页面/);
   });
 
   it('页面：返回 kind（新词）、归属主题、关联资料与正文；页头关系已退役，不再返回 relations', async () => {
     const result = await browseTopics({ action: 'read', title: '工具即提示词' }, appDeps()) as PageRead;
-    expect(result).toMatchObject({ kind: '总结', title: '工具即提示词', path: 'sources/工具即提示词.md', topic: 'Harness' });
+    expect(result).toMatchObject({ kind: '页面', title: '工具即提示词', path: 'sources/工具即提示词.md', topic: 'Harness' });
     expect(result.books).toEqual([{ title: 'Writing effective tools for agents', book_id: 'b_bk0001' }]);
     expect(result).not.toHaveProperty('relations');
     expect(result.text.startsWith('工具的描述')).toBe(true);
@@ -832,14 +840,14 @@ describe('browse_topics · read（原文与页面同一入口）', () => {
 
   it('总结的归属主题读页头 topic', async () => {
     const result = await browseTopics({ action: 'read', title: 'harness 设计原则草稿' }, appDeps()) as PageRead;
-    expect(result).toMatchObject({ kind: '总结', topic: 'Harness' });
+    expect(result).toMatchObject({ kind: '页面', topic: 'Harness' });
   });
 
   it('页面末尾带 referenced_by：指向它的关系按来源去重，挂原文那条不算', async () => {
     const result = await browseTopics({ action: 'read', title: '工具描述即提示词' }, appDeps()) as PageRead;
     expect(result.referenced_by).toEqual({
       count: 2,
-      items: [{ kind: '总结', title: 'harness 设计原则草稿' }, { kind: '总结', title: '工具即提示词' }],
+      items: [{ kind: '页面', title: 'harness 设计原则草稿' }, { kind: '页面', title: '工具即提示词' }],
     });
     const nobody = await browseTopics({ action: 'read', title: 'Anthropic' }, appDeps()) as PageRead;
     expect(nobody.referenced_by).toEqual({ count: 0, items: [] });
@@ -869,21 +877,21 @@ describe('browse_topics · read（原文与页面同一入口）', () => {
   });
 
   it('拿主题名当总结读（kind=总结 找不到）→ 直接说它是主题、改用 list(topic=X)', async () => {
-    await expect(browseTopics({ action: 'read', title: '投资', kind: '总结' }, appDeps()))
+    await expect(browseTopics({ action: 'read', title: '投资', kind: '页面' }, appDeps()))
       .rejects.toThrow(/「投资」是一个主题[\s\S]*topic="投资"/);
   });
 
-  it('页面与页面跨类型重名 → 列「标题（类型）」；传 kind 后直接读到那一张', async () => {
+  it('遗留 source 页与老的概念页都报成页面：重名时按所属与关联列候选、带路径；路径传回直接读到那一张', async () => {
     const failure = await browseTopics({ action: 'read', title: '工具' }, appDeps()).catch(e => e as McpToolError);
-    expect((failure as McpToolError).message).toMatch(/匹配到多个原文或页面/);
-    expect((failure as McpToolError).message).toContain('工具即提示词（总结）');
-    expect((failure as McpToolError).message).toContain('工具描述即提示词（概念）');
+    expect((failure as McpToolError).message).toMatch(/「工具」匹配到 2 篇页面/);
+    expect((failure as McpToolError).message).toContain('路径 sources/工具即提示词.md');
+    expect((failure as McpToolError).message).toContain('路径 concepts/工具描述即提示词.md');
 
-    const read = await browseTopics({ action: 'read', title: '工具', kind: '概念' }, appDeps()) as PageRead;
-    expect(read).toMatchObject({ kind: '概念', title: '工具描述即提示词' });
+    const read = await browseTopics({ action: 'read', title: 'concepts/工具描述即提示词.md' }, appDeps()) as PageRead;
+    expect(read).toMatchObject({ kind: '页面', title: '工具描述即提示词' });
   });
 
-  it('原文与总结同名 → 报错列出两类；kind=原文 读原文，kind=总结 读总结', async () => {
+  it('资料与页面同名 → 报错列出两类；kind=资料 读资料，kind=页面 读页面', async () => {
     const twin = appDeps({
       listWikiPages: async () => [
         ...pages,
@@ -891,21 +899,21 @@ describe('browse_topics · read（原文与页面同一入口）', () => {
       ],
     });
     const failure = await browseTopics({ action: 'read', title: 'Building effective agents' }, twin).catch(e => e as McpToolError);
-    expect((failure as McpToolError).message).toContain('Building effective agents（原文）');
-    expect((failure as McpToolError).message).toContain('Building effective agents（总结）');
+    expect((failure as McpToolError).message).toContain('Building effective agents（资料）');
+    expect((failure as McpToolError).message).toContain('Building effective agents（页面）');
     expect((failure as McpToolError).message).toMatch(/kind/);
 
-    const source = await browseTopics({ action: 'read', title: 'Building effective agents', kind: '原文' }, twin) as { kind: string; book_id: string };
-    expect(source).toMatchObject({ kind: '原文', book_id: 'b_bk0002' });
-    const summary = await browseTopics({ action: 'read', title: 'Building effective agents', kind: '总结' }, twin) as PageRead;
-    expect(summary).toMatchObject({ kind: '总结', path: '输出/Building effective agents.md' });
+    const source = await browseTopics({ action: 'read', title: 'Building effective agents', kind: '资料' }, twin) as { card: { type: string }; book_id: string };
+    expect(source).toMatchObject({ card: { type: '资料' }, book_id: 'b_bk0002' });
+    const summary = await browseTopics({ action: 'read', title: 'Building effective agents', kind: '页面' }, twin) as PageRead;
+    expect(summary).toMatchObject({ kind: '页面', path: '输出/Building effective agents.md' });
   });
 
   it('topic 把查找限定在这个主题里', async () => {
     await expect(browseTopics({ action: 'read', title: '没人管的那篇', topic: 'Harness' }, appDeps()))
       .rejects.toThrow(/没有叫「没人管的那篇」/);
     const read = await browseTopics({ action: 'read', title: '增强型', topic: 'Harness' }, appDeps()) as PageRead;
-    expect(read).toMatchObject({ kind: '概念', title: '增强型 LLM' });
+    expect(read).toMatchObject({ kind: '页面', title: '增强型 LLM' });
   });
 
   it('旧参数 page / book 当 title 的别名照收，返回里注明改名了', async () => {
@@ -914,8 +922,8 @@ describe('browse_topics · read（原文与页面同一入口）', () => {
     expect(page.renamed).toContain('已改名 title');
     expect(page.ignored).toBeUndefined();
 
-    const bookRead = await browseTopics({ action: 'read', book: 'b_bk0001' }, appDeps()) as { kind: string; renamed: string };
-    expect(bookRead.kind).toBe('原文');
+    const bookRead = await browseTopics({ action: 'read', book: 'b_bk0001' }, appDeps()) as { card: { type: string }; renamed: string };
+    expect(bookRead.card.type).toBe('资料');
     expect(bookRead.renamed).toContain('page / book');
 
     const fresh = await browseTopics({ action: 'read', title: 'b_bk0001' }, appDeps()) as Record<string, unknown>;
@@ -925,7 +933,7 @@ describe('browse_topics · read（原文与页面同一入口）', () => {
   it('app 没开 → 读页面说要 app 在跑，读原文不受影响', async () => {
     await expect(browseTopics({ action: 'read', title: '工具即提示词' }, offlineDeps))
       .rejects.toThrow(/未在运行/);
-    await expect(browseTopics({ action: 'read', title: '工具即提示词', kind: '总结' }, offlineDeps))
+    await expect(browseTopics({ action: 'read', title: '工具即提示词', kind: '页面' }, offlineDeps))
       .rejects.toThrow(/未在运行/);
     const read = await browseTopics({ action: 'read', title: 'b_bk0001' }, offlineDeps) as { text: string };
     expect(read.text).toBe(rawText.bk0001aaaa);
@@ -935,11 +943,11 @@ describe('browse_topics · read（原文与页面同一入口）', () => {
 describe('browse_topics · action 必传与无关参数', () => {
   it('缺 action 或写错：报错并列出全部 action 与各自要传什么，不猜', async () => {
     await expect(browseTopics({ topic: 'Harness' }, appDeps()))
-      .rejects.toThrow(/browse_topics 缺少 action 参数（必传）[\s\S]*list（列清单[\s\S]*search[\s\S]*read（读一篇[\s\S]*map（以一篇为中心的关系图/);
+      .rejects.toThrow(/browse_topics 缺少 action 参数（必传）[\s\S]*list（列清单[\s\S]*search[\s\S]*read（读一个文件[\s\S]*map（以一篇为中心的关系图/);
     await expect(browseTopics({ action: 'read_page' }, appDeps())).rejects.toThrow(/action「read_page」认不出来/);
     await expect(browseTopics({ action: 'overview' }, appDeps())).rejects.toThrow(/action「overview」认不出来/);
     await expect(browseTopics({ action: 'read' }, appDeps()))
-      .rejects.toThrow('action=read 要传 title，例如 {"action":"read","title":"Attention Is All You Need"}。');
+      .rejects.toThrow('action=read 要传 path / title，例如 {"action":"read","path":"大模型评测/论文/Attention.pdf"}。');
     await expect(browseTopics({ action: 'module_guide' }, appDeps())).rejects.toThrow(/action「module_guide」认不出来/);
     await expect(browseTopics({}, appDeps({ uiLanguage: async () => 'en' })))
       .rejects.toThrow(/^browse_topics is missing the action parameter \(required\); options: list/);
@@ -949,8 +957,8 @@ describe('browse_topics · action 必传与无关参数', () => {
     const result = await browseTopics(
       { action: 'read', title: 'b_bk0001', query: '工具', status: '研究中' },
       appDeps(),
-    ) as { title: string; ignored: string };
-    expect(result.title).toBe('Writing effective tools for agents');
+    ) as { card: { name: string }; ignored: string };
+    expect(result.card.name).toBe('Writing effective tools for agents');
     expect(result.ignored).toBe('action=read 用不上这些参数，这次忽略了：query、status。');
   });
 
@@ -972,7 +980,7 @@ describe('browse_topics · action 必传与无关参数', () => {
     const outputs = await Promise.all([
       browseTopics({ action: 'list', kind: '主题' }, appDeps()),
       browseTopics({ action: 'list', topic: 'Harness' }, appDeps()),
-      browseTopics({ action: 'list', kind: '原文' }, appDeps()),
+      browseTopics({ action: 'list', kind: '资料' }, appDeps()),
       browseTopics({ action: 'search', query: '工具' }, appDeps()),
     ]);
     for (const output of outputs) {
@@ -997,9 +1005,9 @@ describe('browse_topics · 英文界面', () => {
 
     const detail = await browseTopics({ action: 'list', topic: 'Harness' }, en()) as Contents;
     expect(detail.status).toBe('In progress');
-    expect(detail.sources[0]).toMatchObject({ kind: '原文', type: 'Web page' });
+    expect(detail.sources[0]).toMatchObject({ kind: '资料', type: 'Web page' });
     expect(detail.sources[2]).toMatchObject({ type: 'Audio/video', status: 'Not transcribed' });
-    expect(detail.note).toMatch(/^Excerpts are attached to a source; summaries, concepts and entities belong to the topic/);
+    expect(detail.note).toMatch(/^Excerpts are attached to a source; pages belong to the topic/);
   });
 
   it('待整理：入参认 To sort，出参也叫 To sort', async () => {
@@ -1012,9 +1020,11 @@ describe('browse_topics · 英文界面', () => {
 
   it('kind 认英文说法；零命中、query 太短、kind 写错、主题不命中都说英文', async () => {
     const concept = await browseTopics({ action: 'search', query: '提示词', kind: 'Concept' }, en()) as { kind: string };
-    expect(concept.kind).toBe('概念');
+    expect(concept.kind).toBe('页面');
     const summary = await browseTopics({ action: 'list', kind: 'Topic summary' }, en()) as { kind: string };
-    expect(summary.kind).toBe('总结');
+    expect(summary.kind).toBe('页面');
+    const source = await browseTopics({ action: 'list', kind: 'Source' }, en()) as { kind: string };
+    expect(source.kind).toBe('资料');
     const none = await browseTopics({ action: 'search', query: '量子纠缠' }, en()) as { note: string };
     expect(none.note).toMatch(/^Nothing found for "量子纠缠"/);
     await expect(browseTopics({ action: 'search', query: 'a' }, en())).rejects.toThrow(/is too short/);
@@ -1064,20 +1074,20 @@ describe('browse_topics · read 重名（三件工具共用的规则）', () => 
     readWikiPage: async (rel: string) => twinBodies[rel] ?? '',
   });
 
-  it('同名不同类型 → 列「标题（类型）」；传 kind 限定后直接读到那一张', async () => {
+  it('老的实体页与概念页同名 → 都是页面，按所属列候选、带路径；路径传回直接读到那一张', async () => {
     const failure = await browseTopics({ action: 'read', title: 'Anthropic' }, twinDeps()).catch(e => e as McpToolError) as McpToolError;
     expect(failure).toBeInstanceOf(McpToolError);
-    expect(failure.message).toContain('Anthropic（实体）');
-    expect(failure.message).toContain('Anthropic（概念）');
-    expect(failure.message).toMatch(/kind/);
+    expect(failure.message).toContain('「Anthropic」匹配到 2 篇页面');
+    expect(failure.message).toContain('路径 entities/Anthropic.md');
+    expect(failure.message).toContain('路径 concepts/Anthropic.md');
 
-    const read = await browseTopics({ action: 'read', title: 'Anthropic', kind: '概念' }, twinDeps()) as { path: string; kind: string };
-    expect(read).toMatchObject({ path: 'concepts/Anthropic.md', kind: '概念' });
+    const read = await browseTopics({ action: 'read', title: 'concepts/Anthropic.md' }, twinDeps()) as { path: string; kind: string };
+    expect(read).toMatchObject({ path: 'concepts/Anthropic.md', kind: '页面' });
   });
 
   it('同名同类型 → 每个候选列所属与关联、带路径；无关联的列修改时间与空白页；路径原样传回就能读', async () => {
     const failure = await browseTopics({ action: 'read', title: '未命名' }, twinDeps()).catch(e => e as McpToolError) as McpToolError;
-    expect(failure.message).toContain('「未命名」匹配到 2 篇总结，请让用户选');
+    expect(failure.message).toContain('「未命名」匹配到 2 篇页面，请让用户选');
     expect(failure.message).toContain('① 未命名文档 · 属于 Harness 主题 · 关联了《增强型 LLM》 · 路径 输出/未命名文档.md');
     expect(failure.message).toContain('② 未命名 2 · 属于 投资 主题 · 没有关联页面 · 2026-09-21 10:00 修改 · 空白页 · 路径 输出/未命名 2.md');
     expect(failure.message).toMatch(/原样填回 title；路径只用于回传，不必念给用户/);
@@ -1086,8 +1096,8 @@ describe('browse_topics · read 重名（三件工具共用的规则）', () => 
     expect(read).toMatchObject({ title: '未命名 2', path: '输出/未命名 2.md' });
   });
 
-  it('kind=原文 只在原文里找', async () => {
-    await expect(browseTopics({ action: 'read', title: 'Anthropic', kind: '原文' }, twinDeps())).rejects.toThrow(/没有叫「Anthropic」的原文/);
+  it('kind=资料 只在资料里找', async () => {
+    await expect(browseTopics({ action: 'read', title: 'Anthropic', kind: '资料' }, twinDeps())).rejects.toThrow(/没有叫「Anthropic」的资料/);
   });
 });
 
@@ -1114,10 +1124,10 @@ describe('browse_topics · 自定义模块折成占位', () => {
   });
 
   it('搜索不命中模块源码，片段里也不吐代码', async () => {
-    const miss = await browseTopics({ action: 'search', query: 'useState', kind: '实体' }, withModules()) as Search;
+    const miss = await browseTopics({ action: 'search', query: 'useState', kind: '页面' }, withModules()) as Search;
     expect(miss.count).toBe(0);
     const hit = await browseTopics({ action: 'search', query: '结尾一段' }, withModules()) as Search;
-    const snippets = hitsOf(hit, '实体')[0].snippets.map(item => item.text).join('\n');
+    const snippets = hitsOf(hit, '页面')[0].snippets.map(item => item.text).join('\n');
     expect(snippets).not.toContain('padding');
   });
 });
@@ -1151,7 +1161,7 @@ describe('browse_topics · module 参数', () => {
   it('id 不存在列出本页模块；读模块不传 title 报错；原文没有模块', async () => {
     await expect(browseTopics({ action: 'read', title: 'Anthropic', module: 'm3' }, withModule()))
       .rejects.toThrow(/没有模块「m3」[\s\S]*m1「计数器」/);
-    await expect(browseTopics({ action: 'read', module: 'm1' }, withModule())).rejects.toThrow(/action=read 要传 title/);
-    await expect(browseTopics({ action: 'read', title: 'b_bk0001', module: 'm1' }, withModule())).rejects.toThrow(/原文里没有自定义模块/);
+    await expect(browseTopics({ action: 'read', module: 'm1' }, withModule())).rejects.toThrow(/action=read 要传 path \/ title/);
+    await expect(browseTopics({ action: 'read', title: 'b_bk0001', module: 'm1' }, withModule())).rejects.toThrow(/资料里没有自定义模块/);
   });
 });

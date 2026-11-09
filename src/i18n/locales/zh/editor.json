@@ -25,22 +25,22 @@
     "view": "查看",
     "failed": "引用失败，请重试",
     "addedTo": "已加到〈{{title}}〉",
-    "newSummaryTitle": "新总结",
+    "newSummaryTitle": "新页面",
     "createdAndCited": "已新建〈{{title}}〉并引用",
     "menuLabel": "引用到",
-    "toTopicSummary": "引用到本主题的总结",
-    "toSummary": "引用到总结",
+    "toTopicSummary": "引用到本主题的页面",
+    "toSummary": "引用到页面",
     "recent": "最近",
-    "noSummaries": "还没有总结",
-    "newSummaryAndCite": "新建总结并引用",
+    "noSummaries": "还没有页面",
+    "newSummaryAndCite": "新建页面并引用",
     "selfReference": "不能引用正在写的这一篇",
-    "targetClosed": "没插进去：那篇总结已经关掉了",
+    "targetClosed": "没插进去：那个页面已经关掉了",
     "noWikiRoot": "请先在知识库里设置目录",
     "topicNotFound": "找不到这个主题"
   },
   "citeDialog": {
     "title": "引用",
-    "searchPlaceholder": "搜原文、总结、概念、实体",
+    "searchPlaceholder": "搜原文和页面",
     "noMatch": "没有匹配的页面",
     "hint": "选中后在右侧打开，划选文字即可引用"
   },
@@ -135,7 +135,7 @@
     "askAssistantDraft": "把这页里的「{{title}}」模块改成："
   },
   "outputCitations": {
-    "label": "被总结引用"
+    "label": "被页面引用"
   },
   "selectionBar": {
     "label": "选区工具",
@@ -289,7 +289,7 @@
       },
       "cite": {
         "title": "引用",
-        "description": "从原文、总结、概念里引一段，带出处"
+        "description": "从原文或页面里引一段，带出处"
       },
       "wikiLink": {
         "title": "链接到页面",
@@ -323,7 +323,7 @@
   "wikiLink": {
     "kind": {
       "book": "原文",
-      "summary": "总结",
+      "summary": "页面",
       "concept": "概念",
       "entity": "实体",
       "topic": "主题",
@@ -346,9 +346,9 @@
   },
   "outputDoc": {
     "inserted": "已插入正文",
-    "renameFailed": "改名失败，可能已有同名总结",
+    "renameFailed": "改名失败，可能已有同名页面",
     "back": "返回",
-    "titleHint": "总结标题就是文件名，改了会重命名磁盘文件",
+    "titleHint": "页面标题就是文件名，改了会重命名磁盘文件",
     "autoSaveHint": "自动保存：停笔即落盘，稍后记入 git"
   },
   "wikiService": {

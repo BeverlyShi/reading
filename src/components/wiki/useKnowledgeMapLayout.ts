@@ -3,7 +3,7 @@ import {
   readKnowledgeGroups, readKnowledgeLayout, saveKnowledgeGroups, saveKnowledgeLayout, type KnowledgeGroups,
 } from '@/services/wiki/knowledgeMapStorage';
 import type { GraphPositions, RelationMap } from '@/services/wiki/relationMapTypes';
-import { mapPlacement, type Placement } from '@/services/wiki/topicRegions';
+import { mapPlacement, strayMembers, type Placement } from '@/services/wiki/topicRegions';
 import { satelliteBookOf } from '@/services/wiki/satellites';
 import { GRAPH_MINOR_NODE_SIZE, GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH } from '@/services/wiki/graphNodeMetrics';
 import i18n from '@/i18n';
@@ -57,9 +57,11 @@ const UNCLASSIFIED = 'unclassified';
 function staleIds(previous: KnowledgeGroups, current: KnowledgeGroups): string[] {
   const stale = new Set<string>();
   let regrid = false;
+  // 有组记录时，有坐标却没有组的也重排：不知道这个坐标是按什么归属算的，留着可能把主题框撑大
+  const upgrading = Object.keys(previous).length === 0;
   for (const [id, group] of Object.entries(current)) {
     const old = previous[id];
-    if (old === undefined ? !group.startsWith('member:') : old !== group) stale.add(id);
+    if (old === undefined ? !upgrading || !group.startsWith('member:') : old !== group) stale.add(id);
     if ((old === UNCLASSIFIED) !== (group === UNCLASSIFIED)) regrid = true;
   }
   if (regrid) for (const [id, group] of Object.entries(current)) if (group === UNCLASSIFIED) stale.add(id);
@@ -103,7 +105,11 @@ export function useKnowledgeMapLayout(root: string, graph: RelationMap, canPrune
       if (!active()) return;
       const input = layoutInputOf(graph);
       // 索引没加载完（canPrune = false）时图不完整，归属可能判错：不按组丢坐标、也不记组，等完整图再说
-      const stale = canPrune ? staleIds({ ...storedGroups, ...memory.current.groups }, input.groups) : [];
+      const stale = canPrune ? [
+        ...staleIds({ ...storedGroups, ...memory.current.groups }, input.groups),
+        // 坐标跑得离同主题其他成员很远的，也重摆，否则主题框一直被它撑着
+        ...strayMembers(input.nodes, { ...stored, ...memory.current.positions }),
+      ] : [];
       memory.current = { ...memory.current, positions: without(memory.current.positions, stale) };
       const previous = without({ ...stored, ...memory.current.positions }, stale);
       /** 本轮开始时的内存坐标：finish 只让这之后拖过的点盖住新布局 */
@@ -115,16 +121,23 @@ export function useKnowledgeMapLayout(root: string, graph: RelationMap, canPrune
         // 其余以 worker 结果为准——框长大后同一行的邻居要让开、新成员要和老成员一起平移，不能拿内存里的旧坐标盖回去
         const dragged = Object.fromEntries(Object.entries(memory.current.positions).filter(([id, p]) => startPositions[id] !== p));
         const merged = { ...previous, ...next, ...dragged };
+        // 图还不完整（索引在加载、正在编辑的草稿、书名没读完）：归属可能判错，这一轮的坐标只拿来显示，
+        // 不进记忆、不落盘。坐标和算它用的归属必须一起存，否则以后会被当成主题成员的坐标钉住
+        if (!canPrune) {
+          setPositions(merged);
+          setBusy(false);
+          return;
+        }
         memory.current = {
           root,
-          positions: canPrune ? Object.fromEntries(input.ids.filter(id => merged[id]).map(id => [id, merged[id]])) : merged,
-          groups: canPrune ? input.groups : memory.current.groups,
+          positions: Object.fromEntries(input.ids.filter(id => merged[id]).map(id => [id, merged[id]])),
+          groups: input.groups,
         };
         setPositions(memory.current.positions);
         setBusy(false);
         void Promise.all([
-          saveKnowledgeLayout(root, memory.current.positions, input.ids, canPrune),
-          saveKnowledgeGroups(root, memory.current.groups, input.ids, canPrune),
+          saveKnowledgeLayout(root, memory.current.positions, input.ids, true),
+          saveKnowledgeGroups(root, memory.current.groups, input.ids, true),
         ]).catch(() => { if (active()) setError(i18n.t('map:layout.saveFailed')); });
       };
       if (input.ids.every(id => previous[id])) { finish(previous); return; }
@@ -161,7 +174,12 @@ export function useKnowledgeMapLayout(root: string, graph: RelationMap, canPrune
   const save = useCallback(() => {
     if (!writable || memory.current.root !== root) return;
     const task = generation.current;
-    const { ids } = layoutInputOf(graph);
+    const { ids, nodes } = layoutInputOf(graph);
+    // 拖到离主题其他节点很远的地方：不撑大主题框，重新摆回框里
+    if (canPrune && strayMembers(nodes, memory.current.positions).length > 0) {
+      setRetry(n => n + 1);
+      return;
+    }
     void Promise.all([
       saveKnowledgeLayout(root, memory.current.positions, ids, canPrune),
       saveKnowledgeGroups(root, memory.current.groups, ids, canPrune),
