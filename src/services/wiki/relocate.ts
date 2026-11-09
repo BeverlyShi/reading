@@ -240,6 +240,8 @@ export async function relocate(
     notifyOpenViews?: boolean;
     /** 收尾不提交 git（调用方还有别的改写，最后统一提交） */
     commit?: boolean;
+    /** 实际挪成的那几条；中途失败抛错时也会先报一次，一批里谁成了谁没成靠它分 */
+    onDone?: (done: readonly RelMove[]) => void;
   } = {},
 ): Promise<RelMove[]> {
   const index = opts.index ?? useWikiIndexStore.getState().index;
@@ -263,6 +265,7 @@ export async function relocate(
     if (opts.commit !== false) await step('git commit', () => commitWiki(root, undefined, message));
     await step('refresh', () => refreshAfterChange());
   }
+  opts.onDone?.(done);
   if (failure) throw failure;
   return done;
 }

@@ -689,8 +689,9 @@ export function TopicFileTree({
                 className={cn(
                   // 文件很多时，屏幕外的行不绘制
                   'group relative flex h-7 items-center rounded-md transition-[background-color,opacity] duration-150 [contain-intrinsic-size:auto_28px] [content-visibility:auto]',
-                  // 落点文件夹：链接蓝 10% 浅底 + 蓝字（不描框）；被拖的那一行原地变淡
-                  dropping ? 'bg-link/10' : selected ? 'bg-link/10 hover:bg-link/15' : active ? 'bg-background shadow-card' : 'hover:bg-foreground/[0.045]',
+                  // 落点文件夹：链接蓝 10% 浅底 + 蓝字（不描框）；被拖的那一行原地变淡。
+                  // 键盘焦点用整行浅底表示：行上有 content-visibility，按钮外的描边会被裁成半圆
+                  dropping ? 'bg-link/10' : selected ? 'bg-link/10 hover:bg-link/15' : active ? 'bg-background shadow-card' : 'hover:bg-foreground/[0.045] has-[>button:focus-visible]:bg-foreground/[0.045]',
                   isDragging && 'opacity-40',
                   justImported && 'tree-row-fresh',
                   node.kind === 'book' && !pending && node.bookId === flashBookId && 'tree-row-flash',
@@ -721,7 +722,7 @@ export function TopicFileTree({
                     }}
                     onDoubleClick={event => { if (node.kind !== 'folder' && !pending && !event.metaKey && !event.ctrlKey && !event.shiftKey) onOpen(node, true); }}
                     className={cn(
-                      'flex h-full min-w-0 flex-1 items-center gap-1.5 pr-2 text-left text-ui outline-hidden focus-visible:ring-2 focus-visible:ring-ring rounded-md',
+                      'flex h-full min-w-0 flex-1 items-center gap-1.5 pr-2 text-left text-ui outline-hidden rounded-md',
                       dropping ? 'text-link' : pending ? 'text-muted-foreground' : active ? 'text-foreground' : 'text-fg-2',
                     )}
                   >

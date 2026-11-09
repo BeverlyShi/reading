@@ -667,7 +667,8 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
         return result.status === 'moved' && to !== node.rel ? [{ node, to }] : [];
       });
       for (const { node, to } of renames) if (node.kind === 'page') workspace.renameRel(node.rel, to);
-      await refreshAll();
+      // 挪动时已经刷新过；只有摘替身这种没走挪动的才要自己刷
+      if (!results.some(result => result.status === 'moved')) await refreshAll();
       if (renames.length === 0) return null;
       toast(t('tree.moved', { ns: 'topics', name: targetName }), {
         action: {

@@ -4,13 +4,16 @@ import type { WikiEntry } from '@/services/wiki/wikiService';
 import type { Book } from '@/types/book';
 
 const mocks = vi.hoisted(() => ({
-  moveBooksToFolder: vi.fn(),
+  moveBooksToFolder: vi.fn(async (_root: string, _ids: string[], _dir: string, _opts: { alsoMove: Array<{ from: string; to: string }>; onDone: (done: Array<{ from: string; to: string }>) => void }) => [] as Array<{ bookId: string; from: string; to: string }>),
   undoBookMoves: vi.fn(async () => {}),
   refreshWikiViews: vi.fn(async () => {}),
   addBookRef: vi.fn(async (_root: string, _book: unknown, dir: string) => `${dir}/新替身 引用.md`),
   removeBookRefs: vi.fn(async () => {}),
   removeBookFromTopic: vi.fn(),
-  relocate: vi.fn(async (_root: string, moves: Array<{ from: string; to: string }>, _opts?: unknown) => moves),
+  relocate: vi.fn(async (_root: string, moves: Array<{ from: string; to: string }>, opts?: { onDone?: (done: Array<{ from: string; to: string }>) => void }) => {
+    opts?.onDone?.(moves);
+    return moves;
+  }),
   readFile: vi.fn(async (_root: string, rel: string) => `正文 ${rel}`),
   deleteFile: vi.fn(async () => {}),
   ensureDir: vi.fn(async () => {}),
@@ -107,9 +110,12 @@ describe('moveEntries', () => {
   const index = makeIndex([page('甲/笔记.md', '笔记')], { refs: { '甲/书b2 引用.md': 'b2' } });
 
   it('资料走 moveBooksToFolder；已经在那儿的算 unchanged', async () => {
-    mocks.moveBooksToFolder.mockResolvedValueOnce([{ bookId: 'b1', from: '甲/a.pdf', to: '甲/论文/a.pdf' }]);
+    mocks.moveBooksToFolder.mockImplementationOnce(async (_root, _ids, _dir, opts) => {
+      opts.onDone([{ from: '甲/a.pdf', to: '甲/论文/a.pdf' }]);
+      return [{ bookId: 'b1', from: '甲/a.pdf', to: '甲/论文/a.pdf' }];
+    });
     const { results, undo } = await moveEntries(ROOT, index, [{ kind: 'book', rel: '甲/a.pdf', bookId: 'b1' }], '甲/论文', ctx);
-    expect(mocks.moveBooksToFolder).toHaveBeenCalledWith(ROOT, ['b1'], '甲/论文', { index });
+    expect(mocks.moveBooksToFolder).toHaveBeenCalledWith(ROOT, ['b1'], '甲/论文', expect.objectContaining({ index, alsoMove: [] }));
     expect(results).toEqual([{ rel: '甲/a.pdf', status: 'moved', to: '甲/论文/a.pdf' }]);
     expect(undo.bookMoves).toHaveLength(1);
 
@@ -120,7 +126,7 @@ describe('moveEntries', () => {
 
   it('页面走 relocate，目标撞名换「名字 2」；撤销倒着挪回去', async () => {
     const { results, undo } = await moveEntries(ROOT, index, [{ kind: 'page', rel: '甲/笔记.md' }], '甲/论文', ctx);
-    expect(mocks.relocate).toHaveBeenCalledWith(ROOT, [{ from: '甲/笔记.md', to: '甲/论文/笔记 2.md' }], { index });
+    expect(mocks.relocate).toHaveBeenCalledWith(ROOT, [{ from: '甲/笔记.md', to: '甲/论文/笔记 2.md' }], expect.objectContaining({ index }));
     expect(results[0]).toEqual({ rel: '甲/笔记.md', status: 'moved', to: '甲/论文/笔记 2.md' });
 
     mocks.relocate.mockClear();
@@ -154,22 +160,45 @@ describe('moveEntries', () => {
 
   it('替身挪去别的地方走 relocate', async () => {
     const { results } = await moveEntries(ROOT, index, [{ kind: 'alias', rel: '甲/书b2 引用.md' }], '甲/论文', ctx);
-    expect(mocks.relocate).toHaveBeenCalledWith(ROOT, [{ from: '甲/书b2 引用.md', to: '甲/论文/书b2 引用.md' }], { index });
+    expect(mocks.relocate).toHaveBeenCalledWith(ROOT, [{ from: '甲/书b2 引用.md', to: '甲/论文/书b2 引用.md' }], expect.objectContaining({ index }));
     expect(results[0].status).toBe('moved');
   });
 
-  it('一批里前面动过盘，后面的项改用 store 里刷新过的索引', async () => {
-    const fresh = makeIndex([]);
-    mocks.storeIndex = fresh;
-    await moveEntries(ROOT, index, [{ kind: 'page', rel: '甲/笔记.md' }, { kind: 'folder', rel: '甲/论文' }], '乙', ctx);
-    expect(mocks.relocate.mock.calls[0][2]).toEqual({ index });
-    expect(mocks.relocate.mock.calls[1][2]).toEqual({ index: fresh });
+  it('一批只挪一次：页面和文件夹进同一次 relocate，结果和传入顺序对应', async () => {
+    const { results } = await moveEntries(ROOT, index, [{ kind: 'page', rel: '甲/笔记.md' }, { kind: 'folder', rel: '甲/论文' }], '乙', ctx);
+    expect(mocks.relocate).toHaveBeenCalledTimes(1);
+    expect(mocks.relocate.mock.calls[0][1]).toEqual([{ from: '甲/笔记.md', to: '乙/笔记.md' }, { from: '甲/论文', to: '乙/论文' }]);
+    expect(results.map(item => item.to)).toEqual(['乙/笔记.md', '乙/论文']);
   });
 
-  it('底层抛错记成这一项失败', async () => {
-    mocks.relocate.mockRejectedValueOnce(new Error('目标已存在'));
+  it('资料和页面混在一起也只走一次：页面搭着资料那一次一起挪', async () => {
+    mocks.moveBooksToFolder.mockImplementationOnce(async (_root, _ids, _dir, opts) => {
+      opts.onDone([{ from: '甲/a.pdf', to: '乙/a.pdf' }, ...opts.alsoMove]);
+      return [{ bookId: 'b1', from: '甲/a.pdf', to: '乙/a.pdf' }];
+    });
+    const { results, undo } = await moveEntries(ROOT, index, [{ kind: 'page', rel: '甲/笔记.md' }, { kind: 'book', rel: '甲/a.pdf', bookId: 'b1' }], '乙', ctx);
+    expect(mocks.moveBooksToFolder).toHaveBeenCalledTimes(1);
+    expect(mocks.relocate).not.toHaveBeenCalled();
+    expect(results.map(item => item.status)).toEqual(['moved', 'moved']);
+    expect(undo.moves).toEqual([{ from: '甲/笔记.md', to: '乙/笔记.md' }]);
+    expect(undo.bookMoves).toEqual([{ from: '甲/a.pdf', to: '乙/a.pdf' }]);
+  });
+
+  it('前面动过替身，后面的挪动改用 store 里刷新过的索引', async () => {
+    const fresh = makeIndex([]);
+    mocks.storeIndex = fresh;
+    await moveEntries(ROOT, index, [{ kind: 'alias', rel: '甲/书b2 引用.md' }, { kind: 'page', rel: '甲/笔记.md' }], '乙', ctx);
+    expect(mocks.relocate.mock.calls[0][2]).toEqual(expect.objectContaining({ index: fresh }));
+  });
+
+  it('底层中途抛错：挪成的算成功、没挪成的记失败', async () => {
+    mocks.relocate.mockImplementationOnce(async (_root, moves, opts) => {
+      opts?.onDone?.([moves[1]]);
+      throw new Error('目标已存在');
+    });
     const { results } = await moveEntries(ROOT, index, [{ kind: 'page', rel: '甲/笔记.md' }, { kind: 'folder', rel: '甲/论文' }], '乙', ctx);
     expect(results.map(item => item.status)).toEqual(['failed', 'moved']);
+    expect(results[0].reason).toBe('目标已存在');
     expect(results[0].reason).toBe('目标已存在');
   });
 });
