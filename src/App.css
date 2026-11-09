@@ -479,6 +479,22 @@ body:has(.ProseMirror[data-image-dragging]) :is(.prosemirror-dropcursor-block, .
 
 /* 照片放进总结页后，落点那个标签闪一下（PhotoSelectionBar 的 flashTab） */
 .tab-flash { animation: tabFlash 600ms ease-out 1; }
+/* 主题文件树：拖入导入的占位行进场、导入完蓝底褪掉、撞上已有文件时闪两下 */
+@keyframes treeRowEnter {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes treeRowFresh {
+  0%, 40% { background-color: color-mix(in oklab, var(--link) 10%, transparent); }
+  100% { background-color: transparent; }
+}
+@keyframes treeRowFlash {
+  0%, 30%, 60% { background-color: color-mix(in oklab, var(--link) 15%, transparent); }
+  15%, 45%, 100% { background-color: transparent; }
+}
+.tree-row-enter { animation: treeRowEnter 200ms ease-out 1; }
+.tree-row-fresh { animation: treeRowFresh 1600ms ease-out 1; }
+.tree-row-flash { animation: treeRowFlash 1200ms ease-out 1; }
 @keyframes tabFlash {
   from { background-color: var(--muted); }
   to { background-color: transparent; }

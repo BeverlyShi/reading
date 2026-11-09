@@ -43,6 +43,7 @@ import { deleteEntries, makeFolder, moveEntries, renameEntry, undoMoves, type Fi
 import { renameTopic } from '@/services/topics/renameTopic';
 import { moveBooksToTopic, revertBooksTopics, setBooksTopics, type TopicBooksChange } from '@/services/topics/setBooksTopics';
 import { importDestDir } from '@/services/sources/bookFolders';
+import { useTreeImportStore, type TreeImportSummary } from '@/stores/treeImportStore';
 import { removeFolderTopic } from '@/services/topics/deleteTopic';
 import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
 import { useBookStore } from '@/stores/bookStore';
@@ -197,6 +198,11 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     setBookIds(next);
   }, [rel, root, setBookIds, t]);
   // 撤销 toast 的回调可能在几秒后才触发：拿最新的草稿与写入口，免得用旧页头盖掉中间的改动
+  const pageAlive = useRef(true);
+  useEffect(() => {
+    pageAlive.current = true;
+    return () => { pageAlive.current = false; };
+  }, [rel]);
   const latest = useRef({ doc, topicBookIds, materials, changeTopicBooks });
   latest.current = { doc, topicBookIds, materials, changeTopicBooks };
 
@@ -648,28 +654,34 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     ? { kind: node.reference ? 'alias' : 'book', rel: node.rel, bookId: node.bookId }
     : { kind: node.kind, rel: node.rel });
 
-  const treeMove = async (node: TopicTreeNode, targetDir: string, workspace: TopicWorkspace) => {
-    if (!root) return;
+  const treeMove = async (nodes: TopicTreeNode[], targetDir: string, workspace: TopicWorkspace): Promise<string[] | null> => {
+    if (!root) return null;
     const targetName = targetDir === topicDir ? t('tree.topicRoot', { ns: 'topics' }) : treeBaseName(targetDir);
     try {
-      const { results: [result], undo } = await moveEntries(root, displayIndex, [fileEntryOf(node)], targetDir, { books });
-      if (result.status === 'failed') { toast.error(result.reason ?? ''); return; }
-      const to = result.to ?? node.rel;
-      const moved = result.status === 'moved' && to !== node.rel;
-      if (moved && node.kind === 'page') workspace.renameRel(node.rel, to);
+      const { results, undo } = await moveEntries(root, displayIndex, nodes.map(fileEntryOf), targetDir, { books });
+      const failed = results.find(result => result.status === 'failed');
+      if (failed) toast.error(failed.reason ?? '');
+      const renames = nodes.flatMap((node, i) => {
+        const result = results[i];
+        const to = result.to ?? node.rel;
+        return result.status === 'moved' && to !== node.rel ? [{ node, to }] : [];
+      });
+      for (const { node, to } of renames) if (node.kind === 'page') workspace.renameRel(node.rel, to);
       await refreshAll();
-      if (!moved) return;
+      if (renames.length === 0) return null;
       toast(t('tree.moved', { ns: 'topics', name: targetName }), {
         action: {
           label: t('undo'),
           onClick: () => void undoMoves(root, undo).then(() => {
-            if (node.kind === 'page') workspace.renameRel(to, node.rel);
+            for (const { node, to } of renames) if (node.kind === 'page') workspace.renameRel(to, node.rel);
             return refreshAll();
           }),
         },
       });
+      return renames.map(item => item.to);
     } catch (e) {
       toast.error(String(e instanceof Error ? e.message : e));
+      return null;
     }
   };
 
@@ -729,6 +741,53 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       await refreshAll();
     } catch (e) {
       toast.error(String(e instanceof Error ? e.message : e));
+    }
+  };
+
+  /** 多选删除：用户已在确认框里同意；先收掉打开着的标签和欠着的保存，文件夹连里面一起删 */
+  const treeDeleteMany = async (nodes: TopicTreeNode[], workspace: TopicWorkspace) => {
+    if (!root) return;
+    try {
+      const pages: string[] = [];
+      const bookIds = new Set<string>();
+      const collect = (node: TopicTreeNode) => {
+        if (node.kind === 'page') pages.push(node.rel);
+        else if (node.kind === 'book') bookIds.add(node.bookId);
+        else node.children.forEach(collect);
+      };
+      nodes.forEach(collect);
+      for (const pageRel of pages) await settlePage(pageRel, workspace);
+      workspace.closeTabs(tabRel => bookIds.has(bookIdOfTabRel(tabRel) ?? ''));
+      const results = await deleteEntries(root, displayIndex, nodes.map(fileEntryOf), { withContents: true }, { books });
+      await refreshAll();
+      const failed = results.filter(result => result.status === 'failed' || result.status === 'not_empty');
+      if (failed.length > 0) toast.error(t('tree.deleteManyFailed', { ns: 'topics', n: failed.length }));
+    } catch (e) {
+      toast.error(String(e instanceof Error ? e.message : e));
+    }
+  };
+
+  /** 拖入导入整批结束：合成一条提示。人已经离开这个主题时不出「打开」 */
+  const announceTreeImport = ({ imported, failed, outcome, emptyFolders }: TreeImportSummary, workspace: TopicWorkspace, dir: string) => {
+    const where = dir === topicDir ? displayPage?.title ?? '' : treeBaseName(dir);
+    for (const name of emptyFolders) toast(t('tree.importEmptyFolder', { ns: 'topics', name }));
+    for (const name of outcome.same) toast(t('tree.importSame', { ns: 'topics', name }));
+    for (const ref of outcome.refs) toast(t('tree.importRef', { ns: 'topics', topic: ref.topic }));
+    if (failed.length > 0 && imported.length > 0) {
+      toast.error(t('tree.importedPartly', { ns: 'topics', n: imported.length, failed: failed.length }));
+    } else if (failed.length === 1) {
+      toast.error(t('tree.importFailedOne', { ns: 'topics', name: failed[0].name }), {
+        action: { label: t('tree.importRetry', { ns: 'topics' }), onClick: () => useTreeImportStore.getState().retry(failed[0].id) },
+      });
+    } else if (failed.length > 1) {
+      toast.error(t('tree.importFailedMany', { ns: 'topics', n: failed.length }));
+    } else if (imported.length === 1) {
+      const [{ bookId, title }] = imported;
+      toast.success(t('tree.importedOne', { ns: 'topics', name: title }), pageAlive.current ? {
+        action: { label: t('tree.importOpen', { ns: 'topics' }), onClick: () => workspace.openPeek(bookTabRel(bookId), { preview: true }) },
+      } : undefined);
+    } else if (imported.length > 1) {
+      toast.success(t('tree.importedMany', { ns: 'topics', n: imported.length, name: where }));
     }
   };
 
@@ -920,14 +979,16 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                 onGoHome={workspace.openNote}
                 onOpen={(node, pin) => workspace.openPeek(node.kind === 'book' ? bookTabRel(node.bookId) : node.rel, { preview: !pin })}
                 onOpenBeside={node => workspace.openBeside(node.kind === 'book' ? bookTabRel(node.bookId) : node.rel)}
-                onMove={(node, dir) => void treeMove(node, dir, workspace)}
+                onMove={(nodes, dir) => treeMove(nodes, dir, workspace)}
                 canRename={node => node.kind === 'folder' || (node.kind === 'page' && node.pageType === 'output')}
                 onRename={(node, name) => void treeRename(node, name, workspace)}
                 onDelete={node => void treeDelete(node, workspace)}
+                onDeleteMany={nodes => treeDeleteMany(nodes, workspace)}
                 onAsk={treeAsk}
                 onNewSummary={dir => void createOutput(workspace, dir)}
                 onNewFolder={treeNewFolder}
                 onImport={dir => onImport?.(dir === topicDir ? null : dir.slice(topicDir.length + 1))}
+                onDropFiles={root ? (files, dir) => useTreeImportStore.getState().enqueue(root, dir, files, summary => announceTreeImport(summary, workspace, dir)) : undefined}
                 onCollapse={workspace.toggleTree}
               />
             ) : undefined}

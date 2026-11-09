@@ -88,6 +88,7 @@ const wikiStore = vi.hoisted(() => Object.assign(
 ));
 
 const loadBooks = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+vi.mock('@/stores/treeImportStore', () => ({ useTreeImportStore: { getState: () => ({ enqueue: vi.fn(), retry: vi.fn() }) } }));
 vi.mock('@/stores/bookStore', () => ({ useBookStore: (select: (value: { books: Book[]; loadBooks: typeof loadBooks }) => unknown) => select({ books: state.books, loadBooks }) }));
 vi.mock('@/services/topics/createOutput', async () => ({
   ...await vi.importActual<typeof import('@/services/topics/createOutput')>('@/services/topics/createOutput'),

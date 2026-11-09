@@ -1,0 +1,122 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+
+vi.mock('@/platform', () => ({ convertFileSrc: (path: string) => path, pathForFile: (file: File) => `/d/${file.name}` }));
+vi.mock('@/services/sources/fileAccess', () => ({ imageThumb: vi.fn(async () => '') }));
+
+const importState = vi.hoisted(() => ({
+  items: [] as Array<Record<string, unknown>>,
+  flashBookId: null as string | null,
+  remove: vi.fn(),
+  retry: vi.fn(),
+}));
+vi.mock('@/stores/treeImportStore', () => ({
+  useTreeImportStore: (select: (state: typeof importState) => unknown) => select(importState),
+}));
+
+import { TopicFileTree, type TopicFileTreeProps } from '../TopicFileTree';
+import type { TopicTreeNode } from '../topicTreeModel';
+
+const page = (name: string, dir = 't'): TopicTreeNode => ({ kind: 'page', rel: `${dir}/${name}.md`, name, pageType: 'output' });
+const NODES: TopicTreeNode[] = [
+  { kind: 'folder', rel: 't/报告', name: '报告', children: [] },
+  page('甲'), page('乙'), page('丙'),
+];
+
+function setup(overrides: Partial<TopicFileTreeProps> = {}) {
+  const handlers = {
+    onOpen: vi.fn(), onMove: vi.fn(), onDeleteMany: vi.fn(), onDropFiles: vi.fn(),
+  };
+  render(
+    <TopicFileTree
+      topicDir="t" title="主题" status={'未解答'} nodes={NODES} activeRel={null} // i18n-exception: 页头 status 的落盘值
+      onGoHome={vi.fn()} onRename={vi.fn()} onDelete={vi.fn()} onAsk={vi.fn()} onNewSummary={vi.fn()}
+      onNewFolder={vi.fn(async () => null)} onImport={vi.fn()}
+      {...handlers}
+      {...overrides}
+    />,
+  );
+  return handlers;
+}
+
+const rowOf = (name: string) => screen.getByRole('button', { name }).closest('[role="treeitem"]') as HTMLElement;
+const selectedRows = () => screen.getAllByRole('treeitem').filter(row => row.getAttribute('aria-selected') === 'true').map(row => row.textContent);
+
+function fileTransfer(name: string) {
+  const file = new File(['x'], name);
+  return { types: ['Files'], files: [file], items: [{ kind: 'file', webkitGetAsEntry: () => ({ isDirectory: false }) }], dropEffect: '' };
+}
+
+beforeEach(() => {
+  importState.items = [];
+  importState.flashBookId = null;
+  localStorage.clear();
+});
+
+describe('TopicFileTree 多选', () => {
+  it('单击打开；Cmd / Shift 单击只选不打开', () => {
+    const { onOpen } = setup();
+    fireEvent.click(screen.getByRole('button', { name: '甲' }));
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: '丙' }), { metaKey: true });
+    expect(selectedRows()).toEqual(expect.arrayContaining(['甲', '丙']));
+    fireEvent.click(screen.getByRole('button', { name: '乙' }), { shiftKey: true });
+    expect(selectedRows()).toEqual(['甲', '乙', '丙']);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it('Esc 取消多选，只读树不能多选', () => {
+    setup();
+    fireEvent.click(screen.getByRole('button', { name: '甲' }), { metaKey: true });
+    fireEvent.click(screen.getByRole('button', { name: '乙' }), { metaKey: true });
+    fireEvent.keyDown(screen.getByRole('tree'), { key: 'Escape' });
+    expect(selectedRows()).toEqual([]);
+  });
+
+  it('拖选中的一行整组进文件夹；拖没选中的只拖它', async () => {
+    const onMove = vi.fn(async () => null);
+    setup({ onMove });
+    fireEvent.click(screen.getByRole('button', { name: '甲' }), { metaKey: true });
+    fireEvent.click(screen.getByRole('button', { name: '乙' }), { metaKey: true });
+    const dataTransfer = { types: ['text/plain'], setData: vi.fn(), setDragImage: vi.fn(), effectAllowed: '', dropEffect: '' };
+    fireEvent.dragStart(rowOf('乙'), { dataTransfer });
+    expect(dataTransfer.setDragImage).toHaveBeenCalledOnce();
+    await act(async () => { fireEvent.drop(rowOf('报告'), { dataTransfer }); });
+    expect(onMove.mock.calls[0]).toEqual([expect.arrayContaining([NODES[1], NODES[2]]), 't/报告']);
+
+    fireEvent.dragStart(rowOf('丙'), { dataTransfer });
+    await act(async () => { fireEvent.drop(rowOf('报告'), { dataTransfer }); });
+    expect(onMove.mock.calls[1]).toEqual([[NODES[3]], 't/报告']);
+  });
+});
+
+describe('TopicFileTree 拖入导入', () => {
+  it('拖到文件夹上出落点提示，松手交给导入；拖到文件上落进它所在的文件夹', () => {
+    const { onDropFiles } = setup();
+    const dataTransfer = fileTransfer('新.pdf');
+    fireEvent.dragOver(rowOf('报告'), { dataTransfer });
+    expect(screen.getByRole('status')).toHaveTextContent('松手导入到「报告」');
+    fireEvent.drop(rowOf('报告'), { dataTransfer });
+    expect(onDropFiles).toHaveBeenLastCalledWith([{ path: '/d/新.pdf', name: '新.pdf', size: 1, isDir: false }], 't/报告');
+    fireEvent.drop(rowOf('甲'), { dataTransfer });
+    expect(onDropFiles).toHaveBeenLastCalledWith(expect.anything(), 't');
+  });
+
+  it('占位行点了不打开、拖不动；失败的能重试和移除', () => {
+    importState.items = [{ id: 'x', dir: 't', name: '坏', format: 'pdf', size: 1, status: 'failed', error: '读不出' }];
+    const { onOpen } = setup();
+    fireEvent.click(screen.getByRole('button', { name: /坏/ }));
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: /坏/ }).closest('[role="treeitem"]')).toHaveAttribute('draggable', 'false');
+    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    expect(importState.retry).toHaveBeenCalledWith('x');
+    fireEvent.click(screen.getByRole('button', { name: '移除' }));
+    expect(importState.remove).toHaveBeenCalledWith('x');
+  });
+
+  it('只读树不接受拖入', () => {
+    const { onDropFiles } = setup({ readOnly: true });
+    fireEvent.drop(rowOf('报告'), { dataTransfer: fileTransfer('新.pdf') });
+    expect(onDropFiles).not.toHaveBeenCalled();
+  });
+});

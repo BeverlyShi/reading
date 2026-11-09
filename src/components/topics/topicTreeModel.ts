@@ -32,7 +32,29 @@ export type TopicTreeNode =
     reference?: boolean;
     /** 真文件的位置（图片缩略图读它）；普通原文就是 rel */
     fileRel: string;
+    /** 拖进来还没导入完的占位行：先占住最终位置，导入完被真文件那一行替换 */
+    pending?: TreeImportRow;
   };
+
+export type TreeImportStatus = 'scanning' | 'queued' | 'importing' | 'failed' | 'done';
+
+/** 导入队列里的一项（treeImportStore），合进树时只看这些 */
+export interface TreeImportRow {
+  id: string;
+  /** 落进哪个文件夹（相对 wiki 根） */
+  dir: string;
+  name: string;
+  format: Book['format'];
+  /** 字节数，估进度用；文件夹里扫出来的文件是 0 */
+  size: number;
+  status: TreeImportStatus;
+  startedAt?: number;
+  error?: string;
+  /** 拖进来的是文件夹、还在清点里面有什么 */
+  folder?: boolean;
+  /** 导入完的真实位置 */
+  rel?: string;
+}
 
 const collator = new Intl.Collator('zh-Hans-CN', { numeric: true, sensitivity: 'base' });
 
@@ -43,6 +65,14 @@ function baseName(rel: string): string {
 function parentOf(rel: string): string {
   const i = rel.lastIndexOf('/');
   return i < 0 ? '' : rel.slice(0, i);
+}
+
+function compareNodes(a: TopicTreeNode, b: TopicTreeNode): number {
+  const rank = (n: TopicTreeNode) => {
+    if (n.kind === 'folder') return 0;
+    return n.kind === 'page' && (n.pageType === 'concept' || n.pageType === 'entity') ? 2 : 1;
+  };
+  return rank(a) - rank(b) || collator.compare(a.name, b.name);
 }
 
 /**
@@ -130,13 +160,7 @@ export function buildTopicTree(
   }
 
   const sortLevel = (nodes: TopicTreeNode[]) => {
-    nodes.sort((a, b) => {
-      const rank = (n: TopicTreeNode) => {
-        if (n.kind === 'folder') return 0;
-        return n.kind === 'page' && (n.pageType === 'concept' || n.pageType === 'entity') ? 2 : 1;
-      };
-      return rank(a) - rank(b) || collator.compare(a.name, b.name);
-    });
+    nodes.sort(compareNodes);
     for (const node of nodes) if (node.kind === 'folder') sortLevel(node.children);
   };
   sortLevel(rootChildren);
@@ -160,6 +184,51 @@ export function filterTopicTree(nodes: readonly TopicTreeNode[], query: string):
   return out;
 }
 
+/**
+ * 把导入中的文件按最终位置插进树（和真文件同一套排序）；还不存在的子文件夹先搭出来。
+ * 导入完、真文件已经进树的不再出占位；真文件还没刷出来时占位继续转。
+ */
+export function mergeTreeImports(topicDir: string, nodes: readonly TopicTreeNode[], items: readonly TreeImportRow[]): TopicTreeNode[] {
+  const own = items.filter(item => item.dir === topicDir || item.dir.startsWith(`${topicDir}/`));
+  if (own.length === 0) return nodes as TopicTreeNode[];
+  const known = new Set<string>();
+  const clone = (level: readonly TopicTreeNode[]): TopicTreeNode[] => level.map(node => {
+    known.add(node.rel);
+    if (node.kind === 'book') known.add(node.fileRel);
+    return node.kind === 'folder' ? { ...node, children: clone(node.children) } : node;
+  });
+  const root = clone(nodes);
+  const touched = new Set<TopicTreeNode[]>();
+  for (const item of own) {
+    if (item.status === 'done' && (!item.rel || known.has(item.rel))) continue;
+    let level = root;
+    let dir = topicDir;
+    for (const segment of item.dir.slice(topicDir.length + 1).split('/').filter(Boolean)) {
+      dir = `${dir}/${segment}`;
+      let folder = level.find((node): node is Extract<TopicTreeNode, { kind: 'folder' }> => node.kind === 'folder' && node.rel === dir);
+      if (!folder) {
+        folder = { kind: 'folder', rel: dir, name: segment, children: [] };
+        level.push(folder);
+        touched.add(level);
+      }
+      level = folder.children;
+    }
+    level.push({
+      kind: 'book',
+      rel: `${item.dir}/.importing-${item.id}`,
+      name: item.name,
+      bookId: '',
+      format: item.format,
+      unseen: false,
+      fileRel: '',
+      pending: item,
+    });
+    touched.add(level);
+  }
+  for (const level of touched) level.sort(compareNodes);
+  return root;
+}
+
 /** 平铺成可见行（搜索时文件夹全部展开） */
 export interface TopicTreeRow {
   node: TopicTreeNode;
@@ -181,6 +250,12 @@ export function flattenTopicTree(nodes: readonly TopicTreeNode[], expanded: Read
 export function canDropInto(node: TopicTreeNode, targetDir: string): boolean {
   if (parentOf(node.rel) === targetDir) return false;
   return !(node.kind === 'folder' && (targetDir === node.rel || targetDir.startsWith(`${node.rel}/`)));
+}
+
+/** 一组一起拖：任何一项进不去（文件夹拖进自己里面）整组都放不下；全都已经在这里也不算落点 */
+export function canDropAllInto(nodes: readonly TopicTreeNode[], targetDir: string): boolean {
+  if (nodes.some(node => node.kind === 'folder' && (targetDir === node.rel || targetDir.startsWith(`${node.rel}/`)))) return false;
+  return nodes.some(node => parentOf(node.rel) !== targetDir);
 }
 
 export { parentOf as treeParentOf, baseName as treeBaseName };

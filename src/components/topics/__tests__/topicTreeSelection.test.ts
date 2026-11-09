@@ -1,0 +1,89 @@
+import { describe, expect, it } from 'vitest';
+import { NO_SELECTION, selectAll, selectOne, selectRange, stepRange, toggleOne, topLevelNodes } from '../topicTreeSelection';
+import { canDropAllInto, mergeTreeImports, type TopicTreeNode, type TreeImportRow } from '../topicTreeModel';
+
+const ORDER = ['t/a', 't/b', 't/c', 't/d', 't/e'];
+const list = (state: { rels: ReadonlySet<string> }) => [...state.rels].sort();
+
+describe('文件树多选', () => {
+  it('普通单击只留这一行，不算多选', () => {
+    expect(selectOne('t/b')).toMatchObject({ anchor: 't/b', multi: false });
+    expect(list(selectOne('t/b'))).toEqual(['t/b']);
+  });
+
+  it('Cmd 加选和取消，起点跟着走', () => {
+    const added = toggleOne(selectOne('t/a'), 't/c');
+    expect(list(added)).toEqual(['t/a', 't/c']);
+    expect(added).toMatchObject({ anchor: 't/c', multi: true });
+    expect(list(toggleOne(added, 't/a'))).toEqual(['t/c']);
+  });
+
+  it('Shift 从起点连成一段，之前 Cmd 选的保留；再按 Shift 换范围，不累加', () => {
+    const base = toggleOne(selectOne('t/a'), 't/c');
+    const first = selectRange(base, 't/e', ORDER);
+    expect(list(first)).toEqual(['t/a', 't/c', 't/d', 't/e']);
+    expect(list(selectRange(first, 't/d', ORDER))).toEqual(['t/a', 't/c', 't/d']);
+  });
+
+  it('Shift+方向键一行一行扩，到头停住', () => {
+    const one = stepRange(selectOne('t/d'), 1, ORDER);
+    expect(list(one)).toEqual(['t/d', 't/e']);
+    expect(list(stepRange(one, 1, ORDER))).toEqual(['t/d', 't/e']);
+    expect(list(stepRange(one, -1, ORDER))).toEqual(['t/d']);
+    expect(stepRange(NO_SELECTION, 1, ORDER)).toBe(NO_SELECTION);
+  });
+
+  it('全选只选给的这些行', () => {
+    expect(list(selectAll(ORDER))).toEqual(ORDER);
+  });
+});
+
+const page = (rel: string, name = rel): TopicTreeNode => ({ kind: 'page', rel, name, pageType: 'output' });
+const folder = (rel: string, children: TopicTreeNode[] = []): TopicTreeNode => ({ kind: 'folder', rel, name: rel.split('/').pop()!, children });
+
+describe('整组拖动规则', () => {
+  it('文件夹和里面的东西同时选中，只算文件夹', () => {
+    const nodes = [folder('t/报告'), page('t/报告/甲'), page('t/乙')];
+    expect(topLevelNodes(nodes).map(node => node.rel)).toEqual(['t/报告', 't/乙']);
+  });
+
+  it('有一项拖进自己里面，整组放不下', () => {
+    expect(canDropAllInto([folder('t/报告'), page('t/乙')], 't/报告/子')).toBe(false);
+    expect(canDropAllInto([folder('t/报告'), page('t/乙')], 't/报告')).toBe(false);
+  });
+
+  it('全都已经在目标里不算落点，有一项不在就可以', () => {
+    expect(canDropAllInto([page('t/甲'), page('t/乙')], 't')).toBe(false);
+    expect(canDropAllInto([page('t/甲'), page('t/x/乙')], 't')).toBe(true);
+  });
+});
+
+describe('导入占位行', () => {
+  const row = (over: Partial<TreeImportRow>): TreeImportRow => ({ id: '1', dir: 't', name: '乙', format: 'pdf', size: 1, status: 'queued', ...over });
+  const names = (level: TopicTreeNode[]) => level.map(node => node.name);
+
+  it('按最终顺序插进去：文件夹在前，文件按名字', () => {
+    const merged = mergeTreeImports('t', [folder('t/报告'), page('t/甲', '甲'), page('t/丙', '丙')], [row({})]);
+    expect(names(merged)).toEqual(['报告', '丙', '甲', '乙']);
+    expect(merged.find(node => node.name === '乙')).toMatchObject({ kind: 'book', pending: { id: '1' } });
+  });
+
+  it('子文件夹还不存在就先搭出来，别的主题的项不进来', () => {
+    const merged = mergeTreeImports('t', [], [row({ dir: 't/研报/一季度' }), row({ id: '2', dir: 'u' })]);
+    expect(names(merged)).toEqual(['研报']);
+    const inner = (merged[0] as Extract<TopicTreeNode, { kind: 'folder' }>).children;
+    expect(names(inner)).toEqual(['一季度']);
+    expect(names((inner[0] as Extract<TopicTreeNode, { kind: 'folder' }>).children)).toEqual(['乙']);
+  });
+
+  it('导入完、真文件已经进树就不再出占位；还没刷出来时占位留着', () => {
+    const book: TopicTreeNode = { kind: 'book', rel: 't/乙.pdf', name: '乙', bookId: 'b', format: 'pdf', unseen: true, fileRel: 't/乙.pdf' };
+    expect(mergeTreeImports('t', [book], [row({ status: 'done', rel: 't/乙.pdf' })])).toHaveLength(1);
+    expect(mergeTreeImports('t', [], [row({ status: 'done', rel: 't/乙.pdf' })])).toHaveLength(1);
+  });
+
+  it('没有相关导入时原样返回同一棵树', () => {
+    const nodes = [page('t/甲')];
+    expect(mergeTreeImports('t', nodes, [])).toBe(nodes);
+  });
+});
