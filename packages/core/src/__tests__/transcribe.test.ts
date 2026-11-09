@@ -4,12 +4,76 @@ import {
   TRANSCRIBE_MODEL,
   buildAsrParameters,
   cacheUsable,
+  detectMp3Truncation,
   estimateCostCny,
   fingerprintSource,
+  id3v2TagSize,
   parseAfinfoDuration,
   parseTranscriptionResult,
   summarizeUsage,
 } from '../transcribe/index.js';
+
+/** 造一个带 Info 标签的 MP3 第一帧；默认 MPEG1 立体声 192kbps 48kHz，帧数和字节数取自真实的 46:13 文件 */
+function mp3Head(opts: { frames?: number; bytes?: number; flags?: number; tag?: string; header?: number[]; tagAt?: number; prefix?: number } = {}): Uint8Array {
+  const { frames = 115554, bytes = 66559680, flags = 3, tag = 'Info', header = [0xff, 0xfb, 0xb4, 0x64], tagAt = 36, prefix = 0 } = opts;
+  const out = new Uint8Array(prefix + 576);
+  out.set(header, prefix);
+  out.set(Array.from(tag, c => c.charCodeAt(0)), prefix + tagAt);
+  const view = new DataView(out.buffer);
+  view.setUint32(prefix + tagAt + 4, flags);
+  view.setUint32(prefix + tagAt + 8, frames);
+  view.setUint32(prefix + tagAt + 12, bytes);
+  return out;
+}
+
+describe('detectMp3Truncation', () => {
+  it('实际字节远少于声明：报出声明时长和实际时长', () => {
+    expect(detectMp3Truncation(mp3Head(), 10_952_876)).toEqual({ declaredMs: 2_773_296, actualMs: 456_366 });
+  });
+
+  it('完整文件（含文件尾标签带来的多余字节）不算不完整', () => {
+    expect(detectMp3Truncation(mp3Head(), 66_559_680)).toBeNull();
+    expect(detectMp3Truncation(mp3Head(), 66_559_808)).toBeNull();
+  });
+
+  it('差距在误差内不提示', () => {
+    expect(detectMp3Truncation(mp3Head(), 66_559_680 - 1000)).toBeNull();
+  });
+
+  it('短音频缺不到 3 秒不提示', () => {
+    expect(detectMp3Truncation(mp3Head({ frames: 417, bytes: 240_192 }), 220_000)).toBeNull();
+  });
+
+  it('第一帧前有填充也能找到', () => {
+    expect(detectMp3Truncation(mp3Head({ prefix: 32 }), 10_952_876 + 32)?.actualMs).toBe(456_366);
+  });
+
+  it('识别 Xing 标签和 MPEG2 单声道的标签位置', () => {
+    expect(detectMp3Truncation(mp3Head({ tag: 'Xing' }), 10_952_876)).not.toBeNull();
+    const mpeg2Mono = mp3Head({ header: [0xff, 0xf3, 0x80, 0xc4], tagAt: 13, frames: 10_000, bytes: 4_000_000 });
+    // 22.05kHz × 576 样本：10000 帧 = 261.224 秒
+    expect(detectMp3Truncation(mpeg2Mono, 1_000_000)).toEqual({ declaredMs: 261_224, actualMs: 65_306 });
+  });
+
+  it('没有 Info 标签、缺帧数或字节数、不是 MP3：无从判断', () => {
+    expect(detectMp3Truncation(mp3Head({ tag: 'None' }), 1000)).toBeNull();
+    expect(detectMp3Truncation(mp3Head({ flags: 1 }), 1000)).toBeNull();
+    expect(detectMp3Truncation(new Uint8Array(4096), 1000)).toBeNull();
+  });
+});
+
+describe('id3v2TagSize', () => {
+  it('按同步安全整数算标签长度（含 10 字节头）', () => {
+    const size = 892_746;
+    const head = new Uint8Array([0x49, 0x44, 0x33, 3, 0, 0, (size >> 21) & 0x7f, (size >> 14) & 0x7f, (size >> 7) & 0x7f, size & 0x7f]);
+    expect(id3v2TagSize(head)).toBe(892_756);
+  });
+
+  it('带页脚多 10 字节；没有标签返回 0', () => {
+    expect(id3v2TagSize(new Uint8Array([0x49, 0x44, 0x33, 4, 0, 0x10, 0, 0, 1, 0]))).toBe(148);
+    expect(id3v2TagSize(new Uint8Array(10))).toBe(0);
+  });
+});
 
 describe('buildAsrParameters', () => {
   it('只含官方字段 diarization_enabled 与 language_hints', () => {

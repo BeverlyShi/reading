@@ -22,10 +22,13 @@ import {
   TRANSCRIBE_MODEL,
   buildAsrParameters,
   cacheUsable,
+  detectMp3Truncation,
   fingerprintSource,
+  id3v2TagSize,
   parseAfinfoDuration,
   parseTranscriptionResult,
   type AsrParameters,
+  type MediaTruncation,
 } from '@reading/core/transcribe';
 import { isUiEn, tr } from '@reading/core/uiLang';
 import { registerCommand } from './commands';
@@ -527,10 +530,31 @@ registerCommand('remove_transcribe_cache', async a => {
   }
 });
 
+/** 只读 MP3 开头判断是不是半截文件（只看文件头，几 MB 的封面标签也不用读进来）；读不了或不是 MP3 返回 null */
+async function probeMp3Truncation(file: string): Promise<MediaTruncation | null> {
+  if (path.extname(file).toLowerCase() !== '.mp3') return null;
+  try {
+    const handle = await fs.open(file, 'r');
+    try {
+      const { size } = await handle.stat();
+      const head = Buffer.alloc(10);
+      await handle.read(head, 0, 10, 0);
+      const audioStart = id3v2TagSize(head);
+      const audio = Buffer.alloc(8192);
+      const { bytesRead } = await handle.read(audio, 0, audio.length, audioStart);
+      return detectMp3Truncation(audio.subarray(0, bytesRead), size - audioStart);
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return null;
+  }
+}
+
 registerCommand('allow_media_file', async a => {
   const validated = await validateMediaPath(String(a.path));
   allowMediaFile(validated);
   allowMediaFile(String(a.path));
   const st = await fs.stat(validated).catch(() => null);
-  return { mtimeMs: st ? Math.floor(st.mtimeMs) : null };
+  return { mtimeMs: st ? Math.floor(st.mtimeMs) : null, truncation: await probeMp3Truncation(validated) };
 });

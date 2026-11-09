@@ -52,7 +52,7 @@ export interface McpTranscriptSegment {
 
 /** startTranscription 的结局：开跑了（知道时长就带上），或为什么没开跑 */
 export type McpStartTranscriptionResult =
-  | { started: true; durationMs?: number }
+  | { started: true; durationMs?: number; truncation?: { declaredMs: number; actualMs: number } }
   | { started: false; reason: 'missing_key' | 'not_media' | 'not_found' | 'already_running' };
 
 /**

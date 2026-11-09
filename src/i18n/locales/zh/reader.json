@@ -98,6 +98,8 @@
   "transcript": {
     "speaker": "说话人 {{n}}",
     "mediaMissing": "源文件不可用（可能已被移动或删除）——文本仍可阅读，但无法播放。",
+    "mediaUnplayable": "这个文件播放不了，可能已损坏或没下载完整。文本仍可阅读。",
+    "mediaTruncated": "这个文件不完整，只有 {{actual}} 的音频（文件信息写的是 {{declared}}），可能没下载完。",
     "loading": "加载中…",
     "notReady": "转写尚未完成，完成后即可在此阅读。",
     "seekHere": "跳到这一刻",
@@ -115,6 +117,7 @@
       "cost": "预计不到 ¥{{amount}}",
       "service": "服务：{{name}}",
       "over2h": "超过两小时，不会区分说话人",
+      "truncated": "这个文件不完整：文件信息写的是 {{declared}}，实际只有 {{actual}} 的音频，可能没下载完。继续的话只会转写这 {{actual}}。",
       "force": "强制重新转写",
       "forceDesc": "不用上次的结果，重新识别（会重新计费）",
       "start": "开始提取",

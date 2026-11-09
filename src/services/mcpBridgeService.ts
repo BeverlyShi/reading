@@ -245,8 +245,14 @@ export const productionMcpToolDeps: McpToolDeps = {
     const key = await (await import('./transcriptionService')).getDashscopeKey().catch(() => '');
     if (!key) return { started: false, reason: 'missing_key' };
     if (store.transcribingIds.has(bookId)) return { started: false, reason: 'already_running' };
+    // 半截文件照转，但要让助手知道、转告用户
+    const info = book.mediaPath
+      ? await Promise.resolve(invoke<{ truncation?: { declaredMs: number; actualMs: number } | null } | undefined>('allow_media_file', { path: book.mediaPath })).catch(() => undefined)
+      : undefined;
     void store.runTranscription(book, opts);
-    return { started: true };
+    return info?.truncation
+      ? { started: true, durationMs: info.truncation.actualMs, truncation: info.truncation }
+      : { started: true };
   },
   // EPUB 没有纯文本：读原文、在原文里搜回落到建索引时切好的章节
   listBookChapters: async bookId => {

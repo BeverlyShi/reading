@@ -133,7 +133,7 @@ function SeekBar({ ratio, durationMs, onSeekRatio, label }: {
 }
 
 export function MediaPlayer({
-  src, isVideo, mediaRef, events, unavailable,
+  src, isVideo, mediaRef, events, unavailable, notice,
   playing, currentMs, durationMs, rate, peaks, currentText,
   onTogglePlay, onSkip, onSeekMs, onCycleRate,
   collapsed, onToggleCollapsed,
@@ -144,6 +144,8 @@ export function MediaPlayer({
   events: MediaEvents;
   /** 放不了（下载中 / 源文件不可用）时代替画面与控件的那一块 */
   unavailable?: ReactNode;
+  /** 能放，但要提醒一句（比如文件不完整），显示在控件下面 */
+  notice?: ReactNode;
   playing: boolean;
   currentMs: number;
   durationMs: number;
@@ -245,6 +247,7 @@ export function MediaPlayer({
                 {rate}×
               </Button>
             </div>
+            {notice}
           </>
         )}
       </div>

@@ -46,6 +46,7 @@ vi.mock('@/hooks/useSaveExcerpt', () => ({ useSaveExcerpt: () => vi.fn() }));
 vi.mock('@/stores/wikiIndexStore', () => ({ useWikiIndexStore: () => null }));
 vi.mock('@/stores/wikiStore', () => ({ useWikiStore: () => null }));
 
+import { invoke } from '@/platform';
 import { TranscriptReaderPage } from '../TranscriptReaderPage';
 
 const para = (startMs: number, speakerId: number | null, texts: string[]): TranscriptParagraph => ({
@@ -63,6 +64,7 @@ beforeEach(() => {
   state.paragraphs = [para(0, 0, ['第一句。', '第二句。']), para(2000, 1, ['换人了。'])];
   state.intro = '';
   state.tauri = true;
+  vi.mocked(invoke).mockImplementation(async () => ({ mtimeMs: null }));
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async () => {});
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
 });
@@ -158,5 +160,73 @@ describe('音视频原文页', () => {
     expect(state.downloadMedia).toHaveBeenCalled();
     await screen.findByText('还没有文字稿');
     expect(screen.queryByText('文字稿由 AI 转写')).toBeNull();
+  });
+
+  describe('半截文件与播放错误', () => {
+    const TRUNCATION = { declaredMs: 2_773_296, actualMs: 456_366 };
+
+    async function renderWithAudio() {
+      const { container } = render(<TranscriptReaderPage bookId="b1" />);
+      await screen.findByText('第一句。');
+      await waitFor(() => expect(container.querySelector('audio')).toBeTruthy());
+      return { container, audio: container.querySelector('audio')! };
+    }
+
+    /** 浏览器读到的是文件头写的假时长 46:13 */
+    function loadDeclaredDuration(audio: HTMLAudioElement) {
+      Object.defineProperty(audio, 'duration', { configurable: true, value: 2773.296 });
+      fireEvent.loadedMetadata(audio);
+    }
+
+    it('页头按真实时长显示，播放器下面出提醒', async () => {
+      vi.mocked(invoke).mockImplementation(async () => ({ mtimeMs: null, truncation: TRUNCATION }));
+      const { container, audio } = await renderWithAudio();
+      loadDeclaredDuration(audio);
+      const meta = container.querySelector('[data-transcript-meta]')!.textContent;
+      expect(meta).toContain('7:36');
+      expect(meta).not.toContain('46:13');
+      expect(screen.getByText('这个文件不完整，只有 7:36 的音频（文件信息写的是 46:13），可能没下载完。')).toBeTruthy();
+    });
+
+    it('前进 15 秒不会跳出真实音频', async () => {
+      vi.mocked(invoke).mockImplementation(async () => ({ mtimeMs: null, truncation: TRUNCATION }));
+      const { audio } = await renderWithAudio();
+      loadDeclaredDuration(audio);
+      audio.currentTime = 456;
+      fireEvent.click(screen.getByRole('button', { name: '前进 15 秒' }));
+      expect(audio.currentTime).toBeCloseTo(455.866, 3);
+    });
+
+    it('播完时浏览器把时间跳到假总长，界面停在真实结尾', async () => {
+      vi.mocked(invoke).mockImplementation(async () => ({ mtimeMs: null, truncation: TRUNCATION }));
+      const { audio } = await renderWithAudio();
+      loadDeclaredDuration(audio);
+      audio.currentTime = 2773.296;
+      fireEvent.timeUpdate(audio);
+      expect(screen.getByText('7:36 / 7:36')).toBeTruthy();
+    });
+
+    it('完整文件不提醒，也不限制跳转', async () => {
+      const { audio } = await renderWithAudio();
+      loadDeclaredDuration(audio);
+      expect(screen.queryByText(/这个文件不完整/)).toBeNull();
+      audio.currentTime = 1000;
+      fireEvent.click(screen.getByRole('button', { name: '前进 15 秒' }));
+      expect(audio.currentTime).toBe(1015);
+    });
+
+    it('文件在但放不了：不说「被移动或删除」', async () => {
+      const { audio } = await renderWithAudio();
+      fireEvent.error(audio);
+      expect(await screen.findByText('这个文件播放不了，可能已损坏或没下载完整。文本仍可阅读。')).toBeTruthy();
+      expect(screen.queryByText(/被移动或删除/)).toBeNull();
+    });
+
+    it('文件真的找不到：提示被移动或删除', async () => {
+      vi.mocked(invoke).mockImplementation(async () => { throw new Error('ENOENT'); });
+      const { audio } = await renderWithAudio();
+      fireEvent.error(audio);
+      expect(await screen.findByText(/被移动或删除/)).toBeTruthy();
+    });
   });
 });

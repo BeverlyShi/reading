@@ -47,10 +47,13 @@ import { TranscribeButton } from '@/components/transcript/TranscribeAction';
 import { MediaPlayer, PLAYBACK_RATES, type MediaEvents } from '@/components/transcript/MediaPlayer';
 import { useWaveformPeaks } from '@/components/transcript/useWaveformPeaks';
 import { DOC_H1 } from '@/components/wiki/DocCard';
+import type { MediaTruncation } from '@reading/core/transcribe';
 
 const VIDEO_EXTS = ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi'];
 /** 跟随滚动的节流间隔 */
 const FOLLOW_THROTTLE_MS = 600;
+/** 半截文件最多跳到真实音频结尾前这么多毫秒：跳到数据之外播放器会直接报错 */
+const TRUNCATED_SEEK_MARGIN_MS = 500;
 
 /** 说话人编号 → 展示名（BEV-250 diarization）。0 基转 1 基，更符合人类阅读。 */
 function speakerLabel(id: number): string {
@@ -336,6 +339,11 @@ export function TranscriptReaderPage({
   const [rate, setRate] = useState<number>(1);
   const [collapsed, setCollapsed] = useState(false);
   const [mediaError, setMediaError] = useState(false);
+  /** 放行时就找不到文件（真的被移动或删除了）；文件在但放不了是 mediaError */
+  const [fileMissing, setFileMissing] = useState(false);
+  const [truncation, setTruncation] = useState<MediaTruncation | null>(null);
+  /** 半截文件里真实音频的长度（毫秒），正常文件是 Infinity；事件回调里要读最新值，所以放 ref */
+  const playableMsRef = useRef(Infinity);
   const [mtimeMs, setMtimeMs] = useState<number | null>(null);
   // 跟随滚动：follow = 开关；detached = 播放中被用户自己滚走了（浮出「回到正在播放的位置」）
   const [follow, setFollow] = useState(true);
@@ -361,12 +369,22 @@ export function TranscriptReaderPage({
     let cancelled = false;
     const path = book?.mediaPath;
     setMediaError(false);
+    setFileMissing(false);
+    setTruncation(null);
+    playableMsRef.current = Infinity;
     if (!path || !isTauri()) { setMediaUrl(''); return; }
     void (async () => {
       try {
-        const info = await invoke<{ mtimeMs?: number | null } | undefined>('allow_media_file', { path });
-        if (!cancelled) setMtimeMs(info?.mtimeMs ?? null);
-      } catch { /* 授权失败仍尝试，至多走 mediaError */ }
+        const info = await invoke<{ mtimeMs?: number | null; truncation?: MediaTruncation | null } | undefined>('allow_media_file', { path });
+        if (!cancelled) {
+          setMtimeMs(info?.mtimeMs ?? null);
+          setTruncation(info?.truncation ?? null);
+          playableMsRef.current = info?.truncation?.actualMs ?? Infinity;
+        }
+      } catch {
+        // 授权失败仍尝试，至多走 mediaError
+        if (!cancelled) setFileMissing(true);
+      }
       if (!cancelled) setMediaUrl(convertFileSrc(path));
     })();
     return () => { cancelled = true; };
@@ -449,8 +467,9 @@ export function TranscriptReaderPage({
   const seek = useCallback((ms: number, play: boolean) => {
     const m = mediaRef.current;
     if (!m) { pendingSeekRef.current = ms; return; }
-    const max = Number.isFinite(m.duration) && m.duration > 0 ? m.duration * 1000 : Infinity;
-    const target = Math.min(Math.max(0, ms), max);
+    const elementMax = Number.isFinite(m.duration) && m.duration > 0 ? m.duration * 1000 : Infinity;
+    const max = Math.min(elementMax, playableMsRef.current - TRUNCATED_SEEK_MARGIN_MS);
+    const target = Math.max(0, Math.min(ms, max));
     m.currentTime = target / 1000;
     applyTime(target);
     if (play) void m.play().catch(() => {});
@@ -490,7 +509,7 @@ export function TranscriptReaderPage({
 
   const skip = useCallback((delta: number) => {
     const m = mediaRef.current;
-    if (m) seek(m.currentTime * 1000 + delta, false);
+    if (m) seek(Math.min(m.currentTime * 1000, playableMsRef.current) + delta, false);
   }, [seek]);
 
   const cycleRate = useCallback(() => {
@@ -504,33 +523,36 @@ export function TranscriptReaderPage({
   const events = useMemo<MediaEvents>(() => ({
     onTimeUpdate: (e: SyntheticEvent<HTMLMediaElement>) => {
       const m = e.currentTarget;
-      const ms = m.currentTime * 1000;
+      // 半截文件播完时浏览器会把时间直接跳到文件头写的总长
+      const ms = Math.min(m.currentTime * 1000, playableMsRef.current);
       applyTime(ms);
       // 节流持久化播放进度（红线②：时间，不用 CFI）
       const now = Date.now();
       if (now - lastSaveRef.current > 3000) {
         lastSaveRef.current = now;
         void saveTranscriptPosition(bookId, ms);
-        if (m.duration > 0) {
-          void saveProgress(bookId, { progressPercent: Math.round((ms / 1000 / m.duration) * 100), lastReadAt: now });
+        const totalMs = Math.min(m.duration * 1000, playableMsRef.current);
+        if (totalMs > 0) {
+          void saveProgress(bookId, { progressPercent: Math.round((ms / totalMs) * 100), lastReadAt: now });
         }
       }
     },
     onLoadedMetadata: (e: SyntheticEvent<HTMLMediaElement>) => {
       const m = e.currentTarget;
       m.playbackRate = rate;
-      if (Number.isFinite(m.duration)) setDurationMs(m.duration * 1000);
+      const totalMs = Math.min(m.duration * 1000, playableMsRef.current);
+      if (Number.isFinite(totalMs)) setDurationMs(totalMs);
       const pending = pendingSeekRef.current;
       pendingSeekRef.current = null;
       const pos = pending ?? restoreMsRef.current;
-      if (pos > 0 && pos / 1000 < m.duration - 1) {
+      if (pos > 0 && pos < totalMs - 1000) {
         m.currentTime = pos / 1000;
         applyTime(pos);
       }
     },
     onDurationChange: (e: SyntheticEvent<HTMLMediaElement>) => {
-      const d = e.currentTarget.duration;
-      if (Number.isFinite(d) && d > 0) setDurationMs(d * 1000);
+      const d = Math.min(e.currentTarget.duration * 1000, playableMsRef.current);
+      if (Number.isFinite(d) && d > 0) setDurationMs(d);
     },
     onPlay: () => setPlaying(true),
     onPause: () => setPlaying(false),
@@ -545,7 +567,7 @@ export function TranscriptReaderPage({
   useEffect(() => {
     return () => {
       const m = mediaRef.current;
-      if (m && m.currentTime > 0) void saveTranscriptPosition(bookId, m.currentTime * 1000);
+      if (m && m.currentTime > 0) void saveTranscriptPosition(bookId, Math.min(m.currentTime * 1000, playableMsRef.current));
     };
   }, [bookId]);
 
@@ -570,7 +592,14 @@ export function TranscriptReaderPage({
   ) : mediaError || !mediaUrl ? (
     <div className="flex items-center gap-2 rounded-md bg-warning/10 px-3 py-2.5 text-xs text-warning">
       <TriangleAlert className="size-3 shrink-0" />
-      {t('transcript.mediaMissing')}
+      {fileMissing || !mediaUrl ? t('transcript.mediaMissing') : t('transcript.mediaUnplayable')}
+    </div>
+  ) : undefined;
+
+  const truncatedNotice = truncation ? (
+    <div data-truncated-notice="" className="flex items-center gap-2 rounded-md bg-warning/10 px-3 py-2.5 text-xs text-warning">
+      <TriangleAlert className="size-3 shrink-0" />
+      {t('transcript.mediaTruncated', { actual: formatClock(truncation.actualMs), declared: formatClock(truncation.declaredMs) })}
     </div>
   ) : undefined;
 
@@ -610,6 +639,7 @@ export function TranscriptReaderPage({
             mediaRef={setMediaEl}
             events={events}
             unavailable={unavailable}
+            notice={truncatedNotice}
             playing={playing}
             currentMs={currentMs}
             durationMs={durationMs}

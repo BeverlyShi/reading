@@ -86,7 +86,12 @@ async function readyReply(book: McpBook, deps: McpToolDeps, lang: McpUiLanguage)
   };
 }
 
-function startedReply(book: McpBook, durationMs: number | undefined, lang: McpUiLanguage): unknown {
+function startedReply(
+  book: McpBook,
+  durationMs: number | undefined,
+  truncation: { declaredMs: number; actualMs: number } | undefined,
+  lang: McpUiLanguage,
+): unknown {
   const known = typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs > 0;
   return {
     book_id: bookShortId(book.id),
@@ -100,6 +105,13 @@ function startedReply(book: McpBook, durationMs: number | undefined, lang: McpUi
         en: `duration unknown; about ¥${TRANSCRIBE_EST_CNY_PER_HOUR} per hour`,
       }),
     service: pick(lang, TRANSCRIBE_SERVICE_LABEL),
+    ...(truncation ? {
+      warning: pick(lang, {
+        zh: `这个文件不完整：文件信息写的是 ${formatClock(truncation.declaredMs)}，实际只有 ${formatClock(truncation.actualMs)} 的音频，转写只会得到这部分。请告诉用户，要完整内容得重新下载这个文件。`,
+        en: `This file is incomplete: its header says ${formatClock(truncation.declaredMs)}, but it holds only ${formatClock(truncation.actualMs)} of audio, `
+          + 'so only that part will be transcribed. Tell the user they need to download the file again to get the full content.',
+      }),
+    } : {}),
     note: pick(lang, {
       zh: '转写在 app 后台进行，不用等。几分钟后用 browse_topics 读文字稿，或再调一次本工具查状态；不要重复提交。',
       en: 'Transcription runs in the background in the app; no need to wait. Read the transcript with browse_topics in a few '
@@ -137,7 +149,7 @@ export async function transcribeMedia(
     }));
   }
   const result = await deps.startTranscription(book.id, { ...(cleanup === undefined ? {} : { cleanup }), force });
-  if (result.started) return startedReply(book, result.durationMs, lang);
+  if (result.started) return startedReply(book, result.durationMs, result.truncation, lang);
   switch (result.reason) {
     case 'missing_key': throw missingKey(lang);
     case 'already_running': return transcribingReply(book, deps, lang);

@@ -26,13 +26,24 @@ import {
   DIARIZATION_MAX_MS,
   TRANSCRIBE_SERVICE_LABEL,
   estimateCostCny,
+  type MediaTruncation,
 } from '@reading/core/transcribe';
 import type { Book } from '@/types/book';
 
+/** 放行文件并读时长；半截文件的 <audio> 只会报文件头写的假时长，直接用算出来的真实时长 */
+async function probeMedia(path: string): Promise<{ durationMs: number | null; truncation: MediaTruncation | null }> {
+  if (!isTauri()) return { durationMs: null, truncation: null };
+  let truncation: MediaTruncation | null = null;
+  try {
+    const info = await invoke<{ truncation?: MediaTruncation | null } | undefined>('allow_media_file', { path });
+    truncation = info?.truncation ?? null;
+  } catch { /* 授权失败照样试，至多读不到 */ }
+  if (truncation) return { durationMs: truncation.actualMs, truncation };
+  return { durationMs: await readAudioDuration(path), truncation: null };
+}
+
 /** 用一个不挂进页面的 <audio> 读媒体时长（毫秒）；读不到 / 5 秒没回音返回 null */
-async function probeDurationMs(path: string): Promise<number | null> {
-  if (!isTauri()) return null;
-  try { await invoke('allow_media_file', { path }); } catch { /* 授权失败照样试，至多读不到 */ }
+function readAudioDuration(path: string): Promise<number | null> {
   return new Promise(resolve => {
     const el = document.createElement('audio');
     el.preload = 'metadata';
@@ -93,6 +104,7 @@ function TranscribeConfirmDialog({ book, onClose }: { book: Book; onClose: () =>
   // undefined = 还在读
   const [hasKey, setHasKey] = useState<boolean | undefined>(undefined);
   const [durationMs, setDurationMs] = useState<number | null | undefined>(undefined);
+  const [truncation, setTruncation] = useState<MediaTruncation | null>(null);
   const [force, setForce] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -106,7 +118,11 @@ function TranscribeConfirmDialog({ book, onClose }: { book: Book; onClose: () =>
   useEffect(() => {
     let cancelled = false;
     if (!book.mediaPath) { setDurationMs(null); return; }
-    void probeDurationMs(book.mediaPath).then(ms => { if (!cancelled) setDurationMs(ms); });
+    void probeMedia(book.mediaPath).then(probe => {
+      if (cancelled) return;
+      setDurationMs(probe.durationMs);
+      setTruncation(probe.truncation);
+    });
     return () => { cancelled = true; };
   }, [book.mediaPath]);
 
@@ -144,6 +160,11 @@ function TranscribeConfirmDialog({ book, onClose }: { book: Book; onClose: () =>
               {known && <p className="tabular-nums">{t('transcript.confirm.cost', { amount: estimateCostCny(durationMs).toFixed(1) })}</p>}
               <p>{t('transcript.confirm.service', { name: TRANSCRIBE_SERVICE_LABEL[lang] })}</p>
               {known && durationMs > DIARIZATION_MAX_MS && <p className="text-foreground">{t('transcript.confirm.over2h')}</p>}
+              {truncation && (
+                <p data-truncated-warning="" className="pt-1 text-warning">
+                  {t('transcript.confirm.truncated', { declared: formatDuration(truncation.declaredMs), actual: formatDuration(truncation.actualMs) })}
+                </p>
+              )}
             </AlertDialogDescription>
             {ready && (
               <label className="flex items-center justify-between gap-4 px-5 pb-3">

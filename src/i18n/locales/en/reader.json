@@ -98,6 +98,8 @@
   "transcript": {
     "speaker": "Speaker {{n}}",
     "mediaMissing": "The source file is unavailable (it may have been moved or deleted). You can still read the text, but it can't be played.",
+    "mediaUnplayable": "This file can't be played. It may be damaged or only partly downloaded. You can still read the text.",
+    "mediaTruncated": "This file is incomplete: it has only {{actual}} of audio, though its header says {{declared}}. It may not have finished downloading.",
     "loading": "Loading…",
     "notReady": "Transcription isn't finished yet. You can read it here once it's done.",
     "seekHere": "Jump to this moment",
@@ -115,6 +117,7 @@
       "cost": "Estimated under ¥{{amount}}",
       "service": "Service: {{name}}",
       "over2h": "Longer than two hours, so speakers won't be separated",
+      "truncated": "This file is incomplete: its header says {{declared}}, but it holds only {{actual}} of audio. It may not have finished downloading. If you continue, only those {{actual}} will be transcribed.",
       "force": "Force a fresh transcription",
       "forceDesc": "Ignore the previous result and recognize again (billed again)",
       "start": "Start",
