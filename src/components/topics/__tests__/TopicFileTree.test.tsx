@@ -90,6 +90,33 @@ describe('TopicFileTree 多选', () => {
   });
 });
 
+describe('TopicFileTree 松手先变样', () => {
+  const dataTransfer = { types: ['text/plain'], setData: vi.fn(), setDragImage: vi.fn(), effectAllowed: '', dropEffect: '' };
+
+  it('拖到文件夹：后台还没挪完，行已经在文件夹下面了；失败就回原位', async () => {
+    let finish!: (value: string[] | null) => void;
+    const onMove = vi.fn(() => new Promise<string[] | null>(resolve => { finish = resolve; }));
+    const nodes: TopicTreeNode[] = [{ kind: 'folder', rel: 't/报告', name: '报告', children: [] }, page('甲')];
+    setup({ onMove, nodes });
+    fireEvent.dragStart(rowOf('甲'), { dataTransfer });
+    await act(async () => { fireEvent.drop(rowOf('报告'), { dataTransfer }); });
+    expect(document.querySelector('[data-tree-rel="t/报告/甲.md"]')).not.toBeNull();
+    await act(async () => { finish(null); });
+    expect(document.querySelector('[data-tree-rel="t/报告/甲.md"]')).toBeNull();
+    expect(document.querySelector('[data-tree-rel="t/甲.md"]')).not.toBeNull();
+  });
+
+  it('批量删除：确认后交给外层', async () => {
+    const onDeleteMany = vi.fn(async () => {});
+    setup({ onDeleteMany });
+    fireEvent.click(screen.getByRole('button', { name: '甲' }), { metaKey: true });
+    fireEvent.click(screen.getByRole('button', { name: '乙' }), { metaKey: true });
+    fireEvent.keyDown(screen.getByRole('tree'), { key: 'Backspace', metaKey: true });
+    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: '删除' })); });
+    expect(onDeleteMany.mock.calls[0]).toEqual([[NODES[1], NODES[2]]]);
+  });
+});
+
 describe('TopicFileTree 拖入导入', () => {
   it('拖到文件夹上出落点提示，松手交给导入；拖到文件上落进它所在的文件夹', () => {
     const { onDropFiles } = setup();

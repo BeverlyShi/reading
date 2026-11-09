@@ -258,4 +258,68 @@ export function canDropAllInto(nodes: readonly TopicTreeNode[], targetDir: strin
   return nodes.some(node => parentOf(node.rel) !== targetDir);
 }
 
+export interface TreeMove {
+  from: string;
+  to: string;
+}
+
+/** 松手就先让树变成结果的样子，后台再真的挪 / 删；真结果到了这一步自动失效（找不到 from 了） */
+export type TreeOptimisticOp =
+  | { kind: 'move'; targetDir: string; moves: TreeMove[] }
+  | { kind: 'delete'; rels: string[] };
+
+function levelOf(topicDir: string, nodes: TopicTreeNode[], dir: string): TopicTreeNode[] | null {
+  if (dir === topicDir) return nodes;
+  let level = nodes;
+  let at = topicDir;
+  for (const segment of dir.slice(topicDir.length + 1).split('/')) {
+    at = `${at}/${segment}`;
+    const folder = level.find(node => node.kind === 'folder' && node.rel === at);
+    if (!folder || folder.kind !== 'folder') return null;
+    level = folder.children;
+  }
+  return level;
+}
+
+/** 预估挪过去之后的位置：撞名按「名字 2」，和真正落盘的规则一样 */
+export function planTreeMoves(topicDir: string, nodes: TopicTreeNode[], picked: readonly TopicTreeNode[], targetDir: string): TreeMove[] {
+  const taken = new Set((levelOf(topicDir, nodes, targetDir) ?? []).map(node => node.rel));
+  return picked.map(node => {
+    const name = baseName(node.rel);
+    const dot = name.lastIndexOf('.');
+    const stem = dot > 0 ? name.slice(0, dot) : name;
+    const ext = dot > 0 ? name.slice(dot) : '';
+    let to = `${targetDir}/${name}`;
+    for (let n = 2; taken.has(to); n += 1) to = `${targetDir}/${stem} ${n}${ext}`;
+    taken.add(to);
+    return { from: node.rel, to };
+  });
+}
+
+function rebaseNode(node: TopicTreeNode, to: string): TopicTreeNode {
+  if (node.kind === 'folder') {
+    return { ...node, rel: to, children: node.children.map(child => rebaseNode(child, `${to}/${baseName(child.rel)}`)) };
+  }
+  // 原文的 fileRel 不动：文件还没挪完，缩略图要读得到
+  return { ...node, rel: to };
+}
+
+export function applyTreeOp(topicDir: string, nodes: TopicTreeNode[], op: TreeOptimisticOp): TopicTreeNode[] {
+  const targets = new Map(op.kind === 'move' ? op.moves.map(move => [move.from, move.to]) : op.rels.map(rel => [rel, '']));
+  const pulled: Array<{ node: TopicTreeNode; to: string }> = [];
+  const strip = (level: readonly TopicTreeNode[]): TopicTreeNode[] => level.flatMap<TopicTreeNode>(node => {
+    const to = targets.get(node.rel);
+    if (to !== undefined) { pulled.push({ node, to }); return []; }
+    return node.kind === 'folder' ? [{ ...node, children: strip(node.children) }] : [node];
+  });
+  const root = strip(nodes);
+  if (pulled.length === 0) return nodes;
+  if (op.kind === 'delete') return root;
+  const level = levelOf(topicDir, root, op.targetDir);
+  if (!level) return nodes;
+  level.push(...pulled.map(({ node, to }) => rebaseNode(node, to)));
+  level.sort(compareNodes);
+  return root;
+}
+
 export { parentOf as treeParentOf, baseName as treeBaseName };

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { NO_SELECTION, selectAll, selectOne, selectRange, stepRange, toggleOne, topLevelNodes } from '../topicTreeSelection';
-import { canDropAllInto, mergeTreeImports, type TopicTreeNode, type TreeImportRow } from '../topicTreeModel';
+import { applyTreeOp, canDropAllInto, mergeTreeImports, planTreeMoves, type TopicTreeNode, type TreeImportRow } from '../topicTreeModel';
 
 const ORDER = ['t/a', 't/b', 't/c', 't/d', 't/e'];
 const list = (state: { rels: ReadonlySet<string> }) => [...state.rels].sort();
@@ -85,5 +85,45 @@ describe('导入占位行', () => {
   it('没有相关导入时原样返回同一棵树', () => {
     const nodes = [page('t/甲')];
     expect(mergeTreeImports('t', nodes, [])).toBe(nodes);
+  });
+});
+
+describe('松手先变样（后台再落盘）', () => {
+  const tree = () => [folder('t/报告', [page('t/报告/乙.md', '乙')]), page('t/甲.md', '甲'), page('t/乙.md', '乙')];
+
+  it('预估位置和落盘同一套撞名规则', () => {
+    const [, first, second] = tree();
+    expect(planTreeMoves('t', tree(), [first, second], 't/报告')).toEqual([
+      { from: 't/甲.md', to: 't/报告/甲.md' },
+      { from: 't/乙.md', to: 't/报告/乙 2.md' },
+    ]);
+  });
+
+  it('移动：行离开原处、进目标文件夹并排好序', () => {
+    const next = applyTreeOp('t', tree(), { kind: 'move', targetDir: 't/报告', moves: [{ from: 't/甲.md', to: 't/报告/甲.md' }] });
+    expect(next.map(node => node.name)).toEqual(['报告', '乙']);
+    const inner = (next[0] as Extract<TopicTreeNode, { kind: 'folder' }>).children;
+    expect(inner.map(node => node.rel)).toEqual(['t/报告/甲.md', 't/报告/乙.md']);
+  });
+
+  it('文件夹连里面的内容一起换路径', () => {
+    const nodes = [folder('t/a', [page('t/a/x.md', 'x')]), folder('t/b')];
+    const next = applyTreeOp('t', nodes, { kind: 'move', targetDir: 't/b', moves: [{ from: 't/a', to: 't/b/a' }] });
+    const moved = (next[0] as Extract<TopicTreeNode, { kind: 'folder' }>).children[0] as Extract<TopicTreeNode, { kind: 'folder' }>;
+    expect(moved.children[0].rel).toBe('t/b/a/x.md');
+  });
+
+  it('删除：行直接没了', () => {
+    expect(applyTreeOp('t', tree(), { kind: 'delete', rels: ['t/甲.md', 't/报告'] }).map(node => node.name)).toEqual(['乙']);
+  });
+
+  it('真结果已经进树后，这一步不再起作用', () => {
+    const real = [folder('t/报告', [page('t/报告/甲.md', '甲')])];
+    expect(applyTreeOp('t', real, { kind: 'move', targetDir: 't/报告', moves: [{ from: 't/甲.md', to: 't/报告/甲.md' }] })).toBe(real);
+  });
+
+  it('前端推算的目标文件夹不存在时不动', () => {
+    const nodes = tree();
+    expect(applyTreeOp('t', nodes, { kind: 'move', targetDir: 't/无', moves: [{ from: 't/甲.md', to: 't/无/甲.md' }] })).toBe(nodes);
   });
 });
