@@ -1,6 +1,7 @@
 import { invoke } from '@/platform';
 import { isTauri } from './env';
 import { getDb } from './db';
+import { saveBookPages } from './contentRawService';
 import { getParser, hasParserFor } from './parsers';
 import { getFileName, plainFileFormat } from './fileService';
 import { clampTitle } from '@/utils/titleUtils';
@@ -455,6 +456,10 @@ export async function importBook(
     }
 
     deepParsing = parser.deepParse(parseSource).then(async result => {
+      // PDF 逐页文字（扫描版也有，每页无字）：写不进去只告警，不影响导入
+      if (result.pages?.length) {
+        await saveBookPages(id, result.pages).catch(err => console.warn('[book_pages]', err));
+      }
       if (result.scanError === 'SCANNED_PDF') {
         // 扫描版两分支的错误码保留：SCANNED_PDF 上层弹「无文字层」提示，低信息量书名不弹
         onDeepParseError?.(id, isLowInfoTitle(title) ? 'SCANNED_PDF_LOW_INFO' : 'SCANNED_PDF');

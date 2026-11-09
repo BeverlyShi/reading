@@ -21,6 +21,20 @@ export async function imagePreview(path: string): Promise<string | null> {
   return invoke<string | null>('image_preview', { path }).catch(() => null);
 }
 
+/** 给助手看的图：长边缩到 maxEdge 的 JPEG（base64），带原图宽高与 EXIF 拍摄时间；转不了返回 null */
+export interface ModelImage {
+  mime: string;
+  data: string;
+  width: number;
+  height: number;
+  taken?: number;
+}
+
+export async function imageForModel(path: string, maxEdge: number): Promise<ModelImage | null> {
+  if (!isTauri()) return null;
+  return invoke<ModelImage | null>('image_for_model', { path, maxEdge }).catch(() => null);
+}
+
 export async function fileInfo(path: string): Promise<FileInfo | null> {
   if (!isTauri()) return null;
   return invoke<FileInfo | null>('file_info', { path }).catch(() => null);

@@ -1,10 +1,9 @@
 /**
- * manage_topics：主题容器的五个动作（新建 / 改名 / 改状态 / 删除 / 收进主题）。
+ * manage_topics：只管主题本身的四个动作（新建 / 改名 / 改状态 / 删除；挪动、导入、删资料在 manage_files）。
  *
- * 覆盖：create 一次调用带 items、非法名与重名拒绝、rename 报出改了几处反链、set_status 把
- * 界面文案映射回页头值、delete 的影响面（删几篇主题页、几份原文回待整理）、move 的五种输入
- * 形状（原文短 ID / 链接查重 / 本机文件 / 订阅条目 / 主题总结与概念实体标题）、挪原文只带走总结页与摘录、
- * 目标主题不存在不自动建（要 new_topic）、显式待整理挪出主题、部分失败不影响其余条目。
+ * 覆盖：create 非法名与重名拒绝、传了 items 说清没生效、rename 报出改了几处反链、set_status 把
+ * 界面文案映射回页头值、delete 的影响面（删几篇页面、几份资料回待整理、几份交给别的主题）、
+ * move 与 delete items 指去 manage_files。
  * 主题的真源是 questions/ 下的主题文件：表里没有行的（用户自建）照样能改，表里有行、
  * 盘上没文件的旧分组不进候选；归属与影响面都按主题文件的 materialBookIds 算。
  */
@@ -13,7 +12,7 @@ import { describe, it, expect, vi } from 'vitest';
 
 import { manageTopics } from '../manageTopics.js';
 import type { McpToolDeps } from '../types.js';
-import { book, deps, feedItem, topic, wikiPage } from './stubs.js';
+import { book, deps, topic, wikiPage } from './stubs.js';
 
 const books = [
   book({ id: 'b3f2a1cafe', title: 'Writing effective tools', topicId: 't1', format: 'article' }),
@@ -55,26 +54,16 @@ function writing(patch: Partial<McpToolDeps> = {}): McpToolDeps {
     createTopic: async name => ({ topicId: 'new-topic-id', rel: `questions/${name}.md` }),
     renameTopic: async () => ({ rel: 'questions/Harness 设计.md', backlinks: 3 }),
     setTopicStatus: async () => {},
-    deleteTopic: async () => ({ removedPages: 2 }),
-    moveBooksToTopic: async () => {},
-    setPageTopic: async () => {},
-    saveFeedItemAsBook: async () => ({ bookId: 'bnew000001', created: true }),
-    importToBookshelf: async () => [{ status: 'imported', title: '新导入的一篇', bookId: 'bimp000001' }],
+    deleteTopic: async () => ({ removedPages: 2, booksToInbox: 1, booksHandedOver: 0 }),
     ...patch,
   });
 }
 
-type MoveResult = {
-  topic: string;
-  created_topic?: boolean;
-  topic_books?: number;
-  summary: string;
-  results: Array<Record<string, unknown>>;
-};
-
 describe('manage_topics · 入口', () => {
-  it('action 缺失或认不出时列出五个动作', async () => {
-    await expect(manageTopics({}, writing())).rejects.toThrow(/create \/ rename \/ set_status \/ delete \/ move/);
+  it('action 缺失或认不出时列出四个动作；move 指去 manage_files', async () => {
+    await expect(manageTopics({}, writing())).rejects.toThrow(/create \/ rename \/ set_status \/ delete。/);
+    await expect(manageTopics({ action: 'move', topic: 'Harness', items: ['b_b9c11b'] }, writing()))
+      .rejects.toThrow(/manage_files 的 import[\s\S]*manage_files 的 move/);
     await expect(manageTopics({ action: '乱写' }, writing())).rejects.toThrow(/认不出来/);
   });
 
@@ -96,22 +85,16 @@ describe('manage_topics · create', () => {
     expect(result).toMatchObject({ topic: '模型评测', status: '待研究' });
   });
 
-  it('带 items 一次调用建完并把东西收进去', async () => {
-    const moveBooksToTopic = vi.fn(async () => {});
+  it('create 不再收 items：照常建主题，note 说清没放进去、该用 manage_files', async () => {
+    const createTopic = vi.fn(async (name: string) => ({ topicId: 't9', rel: `questions/${name}.md` }));
     const result = await manageTopics(
       { action: 'create', name: '模型评测', intro: '简介', status: '研究中', items: ['b_b9c11b'] },
-      writing({ moveBooksToTopic }),
-    ) as MoveResult & { status: string };
-
+      writing({ createTopic }),
+    ) as { status: string; note: string; results?: unknown };
+    expect(createTopic).toHaveBeenCalledTimes(1);
     expect(result.status).toBe('研究中');
-    expect(moveBooksToTopic).toHaveBeenCalledWith({
-      bookIds: ['b9c11beef0'],
-      topicId: 'new-topic-id',
-      addRel: 'questions/模型评测.md',
-      removeRels: [],
-    });
-    expect(result.results[0]).toMatchObject({ status: '已存在', title: '一篇还没归类的', topic: '模型评测' });
-    expect(result.topic_books).toBe(1);
+    expect(result.results).toBeUndefined();
+    expect(result.note).toMatch(/不再收 items[\s\S]*manage_files 的 import[\s\S]*manage_files 的 move/);
   });
 
   it('new_topics 一次建几个：各带简介，缺简介、重名的单列失败，这一批里也不许重名', async () => {
@@ -136,16 +119,6 @@ describe('manage_topics · create', () => {
     expect(result.summary).toBe('5 个里新建了 2 个、失败 3 个。');
   });
 
-  it('new_topics 一次建几个时不收 items，什么都不建', async () => {
-    const createTopic = vi.fn();
-    await expect(manageTopics({
-      action: 'create',
-      new_topics: [{ name: '甲', intro: '一' }, { name: '乙', intro: '二' }],
-      items: ['b3f2a1cafe'],
-    }, writing({ createTopic }))).rejects.toThrow(/不收 items/);
-    expect(createTopic).not.toHaveBeenCalled();
-  });
-
   it('名字带文件名非法字符时拒绝，不落盘', async () => {
     const createTopic = vi.fn();
     await expect(manageTopics({ action: 'create', name: 'A/B 测试', intro: '简介' }, writing({ createTopic })))
@@ -160,7 +133,7 @@ describe('manage_topics · create', () => {
     expect(createTopic).not.toHaveBeenCalled();
   });
 
-  it('已有同名主题时拒绝，引导把东西 move 进已有那个', async () => {
+  it('已有同名主题时拒绝', async () => {
     await expect(manageTopics({ action: 'create', name: 'Harness', intro: '简介' }, writing()))
       .rejects.toThrow(/已有主题叫「Harness」/);
   });
@@ -243,21 +216,20 @@ describe('manage_topics · set_status', () => {
 });
 
 describe('manage_topics · delete', () => {
-  it('返回影响面：删了几篇主题页、几份原文回待整理', async () => {
-    const deleteTopic = vi.fn(async () => ({ removedPages: 2 }));
+  it('返回影响面：删了几篇页面、几份资料回待整理、几份交给了别的主题（app 侧数好）', async () => {
+    const deleteTopic = vi.fn(async () => ({ removedPages: 2, booksToInbox: 3, booksHandedOver: 1 }));
     const result = await manageTopics(
       { action: 'delete', topic: 'Harness' },
       writing({ deleteTopic }),
-    ) as { removed_topic_pages: number; books_to_uncategorized: number; note: string };
+    ) as { removed_pages: number; books_to_inbox: number; books_handed_over: number; note: string };
 
     expect(deleteTopic).toHaveBeenCalledWith({ topicId: 't1', rel: 'questions/Harness.md' });
-    expect(result.removed_topic_pages).toBe(2);
-    expect(result.books_to_uncategorized).toBe(1);
-    expect(result.note).toContain('没有删');
+    expect(result).toMatchObject({ removed_pages: 2, books_to_inbox: 3, books_handed_over: 1 });
+    expect(result.note).toMatch(/2 篇页面[\s\S]*3 份回到了「待整理」[\s\S]*1 份别的主题有替身/);
   });
 
   it('topics 一次删几个：逐个给影响面，不命中的单列失败', async () => {
-    const deleteTopic = vi.fn(async () => ({ removedPages: 2 }));
+    const deleteTopic = vi.fn(async () => ({ removedPages: 2, booksToInbox: 1, booksHandedOver: 0 }));
     const result = await manageTopics(
       { action: 'delete', topics: ['Harness', 'Agent 评测', 'harness', '不存在的主题 XYZ'] },
       writing({ deleteTopic }),
@@ -265,495 +237,19 @@ describe('manage_topics · delete', () => {
     expect(deleteTopic).toHaveBeenCalledTimes(2);
     expect(result.results).toEqual([
       expect.objectContaining({ topic: '不存在的主题 XYZ', status: 'failed' }),
-      { topic: 'Harness', status: 'deleted', removed_topic_pages: 2, books_to_uncategorized: 1 },
-      { topic: 'Agent 评测', status: 'deleted', removed_topic_pages: 2, books_to_uncategorized: 1 },
+      { topic: 'Harness', status: 'deleted', removed_pages: 2, books_to_inbox: 1, books_handed_over: 0 },
+      { topic: 'Agent 评测', status: 'deleted', removed_pages: 2, books_to_inbox: 1, books_handed_over: 0 },
     ]);
     // 「harness」与「Harness」算同一个，只删一次
     expect(result.summary).toBe('3 个里删除了 2 个、失败 1 个。');
     expect(result.note).toContain('逐个说清');
   });
 
-  it('同时挂在别的主题下的资料不算回待整理', async () => {
-    const shared = [
-      ...pages,
-      wikiPage({ rel: 'questions/另一个主题.md', type: 'question', status: '未解答', bookIds: ['b3f2a1cafe'] }),
-    ];
-    const result = await manageTopics(
-      { action: 'delete', topic: 'Harness' },
-      writing({ listWikiPages: async () => shared }),
-    ) as { books_to_uncategorized: number };
-    expect(result.books_to_uncategorized).toBe(0);
-  });
-});
-
-describe('manage_topics · delete 原文（items）', () => {
-  type SourceResult = { action: string; results: Array<Record<string, unknown>>; summary: string; note: string };
-
-  it('按短 ID 删：回执带标题、短 ID、原来所在主题、留下几篇挂在它上面的页面', async () => {
-    const deleteBook = vi.fn(async () => {});
-    const result = await manageTopics(
-      { action: 'delete', items: ['b_b3f2a1'] },
-      writing({ deleteBook }),
-    ) as SourceResult;
-    expect(deleteBook).toHaveBeenCalledWith('b3f2a1cafe');
-    expect(result.results).toEqual([{
-      input: 'b_b3f2a1',
-      title: 'Writing effective tools',
-      book_id: 'b_b3f2a1',
-      topic: 'Harness',
-      kept_pages: 1,
-      status: 'deleted',
-    }]);
-    expect(result.summary).toBe('1 个里删除了 1 个、失败 0 个。');
-    expect(result.note).toContain('不可恢复');
-  });
-
-  it('按一字不差的标题删（不分大小写）；不在主题里的标待整理', async () => {
-    const deleteBook = vi.fn(async () => {});
-    const result = await manageTopics(
-      { action: 'delete', items: ['writing effective tools', '一篇还没归类的'] },
-      writing({ deleteBook }),
-    ) as SourceResult;
-    expect(deleteBook.mock.calls).toEqual([['b3f2a1cafe'], ['b9c11beef0']]);
-    expect(result.results[1]).toMatchObject({ status: 'deleted', topic: '待整理', kept_pages: 0 });
-  });
-
-  it('按链接删：查库里那份；库里没有的单列失败', async () => {
-    const deleteBook = vi.fn(async () => {});
-    const findBookBySourceUrl = vi.fn(async (url: string) =>
-      (url === 'https://arxiv.org/pdf/2312.08935' ? books[2] : null));
-    const result = await manageTopics(
-      { action: 'delete', items: ['https://arxiv.org/pdf/2312.08935', 'https://example.com/none'] },
-      writing({ deleteBook, findBookBySourceUrl }),
-    ) as SourceResult;
-    expect(deleteBook).toHaveBeenCalledTimes(1);
-    expect(deleteBook).toHaveBeenCalledWith('b7d40feed1');
-    expect(result.results).toEqual([
-      { input: 'https://example.com/none', status: 'failed', reason: '库里没有这个链接的原文' },
-      expect.objectContaining({ status: 'deleted', topic: 'Agent 评测' }),
-    ]);
-  });
-
-  it('标题只是相近：不删，列候选与短 ID，让跟用户确认', async () => {
-    const deleteBook = vi.fn(async () => {});
-    const result = await manageTopics(
-      { action: 'delete', items: ['Writing effective'] },
-      writing({ deleteBook }),
-    ) as SourceResult;
-    expect(deleteBook).not.toHaveBeenCalled();
-    expect(result.results[0]).toMatchObject({ status: 'failed' });
-    expect(result.results[0].reason).toMatch(/Writing effective tools（b_b3f2a1）/);
-    expect(result.results[0].reason).toMatch(/跟用户确认/);
-  });
-
-  it('总结 / 概念 / 实体的标题不是原文：指去 edit_page；什么都对不上的说没有', async () => {
-    const deleteBook = vi.fn(async () => {});
-    const result = await manageTopics(
-      { action: 'delete', items: ['工具描述即提示词', 'zzqqxx'] },
-      writing({ deleteBook }),
-    ) as SourceResult;
-    expect(deleteBook).not.toHaveBeenCalled();
-    expect(result.results[0].reason).toMatch(/概念页，不是原文[\s\S]*edit_page/);
-    expect(result.results[1].reason).toMatch(/没有叫「zzqqxx」的原文/);
-  });
-
-  it('几条指向同一份原文只删一次', async () => {
-    const deleteBook = vi.fn(async () => {});
-    const result = await manageTopics(
-      { action: 'delete', items: ['b_b3f2a1', 'Writing effective tools', 'b_b3f2a1'] },
-      writing({ deleteBook }),
-    ) as SourceResult;
-    expect(deleteBook).toHaveBeenCalledTimes(1);
-    expect(result.results).toHaveLength(1);
-  });
-
-  it('一份删失败只记那一行，其余照删', async () => {
-    const deleteBook = vi.fn(async (id: string) => {
-      if (id === 'b3f2a1cafe') throw new Error('数据库忙');
-    });
-    const result = await manageTopics(
-      { action: 'delete', items: ['b_b3f2a1', 'b_b9c11b'] },
-      writing({ deleteBook }),
-    ) as SourceResult;
-    expect(deleteBook).toHaveBeenCalledTimes(2);
-    expect(result.results[0]).toMatchObject({ status: 'failed', title: 'Writing effective tools', reason: '数据库忙' });
-    expect(result.results[1]).toMatchObject({ status: 'deleted', title: '一篇还没归类的' });
-    expect(result.summary).toBe('2 个里删除了 1 个、失败 1 个。');
-  });
-
-  it('items 与 topic 一起传：主题照旧删，原文另给一份结果', async () => {
-    const deleteBook = vi.fn(async () => {});
-    const deleteTopic = vi.fn(async () => ({ removedPages: 2 }));
-    const result = await manageTopics(
-      { action: 'delete', topic: 'Agent 评测', items: ['b_b9c11b'] },
-      writing({ deleteBook, deleteTopic }),
-    ) as { action: string; topics: Record<string, unknown>; sources: SourceResult };
-    expect(deleteBook).toHaveBeenCalledWith('b9c11beef0');
-    expect(deleteTopic).toHaveBeenCalledWith({ topicId: 't2', rel: 'questions/Agent 评测.md' });
-    expect(result.action).toBe('delete');
-    expect(result.topics).toMatchObject({ action: 'delete', topic: 'Agent 评测', removed_topic_pages: 2 });
-    expect(result.sources.results[0]).toMatchObject({ status: 'deleted', title: '一篇还没归类的' });
-  });
-
-  it('topic / topics 与 items 都没传：报缺参数并两样都提', async () => {
-    await expect(manageTopics({ action: 'delete' }, writing())).rejects.toThrow(/topic \/ topics 或 items/);
-  });
-
-  it('删原文缺 deleteBook（无头侧误接）如实报要 app', async () => {
-    await expect(manageTopics({ action: 'delete', items: ['b_b3f2a1'] }, writing({ deleteBook: undefined })))
-      .rejects.toThrow(/Reading app/);
-  });
-});
-
-describe('manage_topics · move', () => {
-  it('原文短 ID → 只改归属，并说清连同几张原文页面（引用它的概念不算、不跟着走）', async () => {
-    const setPageTopic = vi.fn(async () => {});
-    const moveBooksToTopic = vi.fn(async () => {});
-    const result = await manageTopics(
-      { action: 'move', topic: 'Agent 评测', items: ['b_b3f2a1'] },
-      writing({ moveBooksToTopic, setPageTopic }),
-    ) as MoveResult;
-
-    expect(setPageTopic).not.toHaveBeenCalled();
-    expect(moveBooksToTopic).toHaveBeenCalledWith({
-      bookIds: ['b3f2a1cafe'],
-      topicId: 't2',
-      addRel: 'questions/Agent 评测.md',
-      removeRels: ['questions/Harness.md'],
-    });
-    expect(result.results[0]).toMatchObject({
-      status: '已存在',
-      title: 'Writing effective tools',
-      book_id: 'b_b3f2a1',
-      pages: '连同 1 张原文页面',
-    });
-    // 原本正文里引用的那份也算这个主题的资料，挪进来这份是第二份
-    expect(result.topic_books).toBe(2);
-  });
-
-  it('链接已经导过的不重复导，认旧原文只改归属', async () => {
-    const importToBookshelf = vi.fn();
-    const result = await manageTopics(
-      { action: 'move', topic: 'Harness', items: ['https://x.com/a'] },
-      writing({
-        importToBookshelf,
-        findBookBySourceUrl: async () => books[1],
-      }),
-    ) as MoveResult;
-
-    expect(importToBookshelf).not.toHaveBeenCalled();
-    expect(result.results[0]).toMatchObject({ status: '已存在', title: '一篇还没归类的' });
-    expect(result.results[0].reason).toContain('已经在库里');
-  });
-
-  it('新链接走导入链路，导完落进目标主题', async () => {
-    const importToBookshelf = vi.fn(async () => [
-      { status: 'imported' as const, title: '新导入的一篇', bookId: 'bimp000001' },
-    ]);
-    const result = await manageTopics(
-      { action: 'move', topic: 'Harness', items: ['https://x.com/new'] },
-      writing({ importToBookshelf }),
-    ) as MoveResult;
-
-    expect(importToBookshelf).toHaveBeenCalledWith([{ kind: 'url', value: 'https://x.com/new' }]);
-    expect(result.results[0]).toMatchObject({ status: '已导入', title: '新导入的一篇', topic: 'Harness' });
-  });
-
-  it('本机文件路径按文件导入', async () => {
-    const importToBookshelf = vi.fn(async () => [
-      { status: 'imported' as const, title: '某讲义', bookId: 'bpdf000001' },
-    ]);
-    await manageTopics(
-      { action: 'move', topic: 'Harness', items: ['~/Desktop/lecture.pdf'] },
-      writing({ importToBookshelf }),
-    );
-    expect(importToBookshelf).toHaveBeenCalledWith([{ kind: 'file', value: '~/Desktop/lecture.pdf' }]);
-  });
-
-  it('转写中的媒体如实标转写中，提示稍后用 browse_topics 看', async () => {
-    const result = await manageTopics(
-      { action: 'move', topic: 'Harness', items: ['https://youtu.be/x'] },
-      writing({
-        importToBookshelf: async () => [
-          { status: 'transcribing' as const, title: '某播客', bookId: 'btrans0001' },
-        ],
-      }),
-    ) as MoveResult;
-
-    expect(result.results[0]).toMatchObject({ status: '转写中' });
-    expect(result.results[0].reason).toContain('browse_topics');
-  });
-
-  it('导入失败的那一条带原因，不冒充成功', async () => {
-    const result = await manageTopics(
-      { action: 'move', topic: 'Harness', items: ['https://x.com/bad'] },
-      writing({
-        importToBookshelf: async () => [
-          { status: 'failed' as const, title: 'x.com', reason: '抓取失败' },
-        ],
-      }),
-    ) as MoveResult;
-    expect(result.results[0]).toMatchObject({ status: '失败', reason: '抓取失败' });
-  });
-
-  it('订阅条目短 ID → 先收录成资料再放进主题', async () => {
-    const saveFeedItemAsBook = vi.fn(async () => ({ bookId: 'bnew000001', created: true }));
-    const moveBooksToTopic = vi.fn(async () => {});
-    const result = await manageTopics(
-      { action: 'move', topic: 'Harness', items: ['i1000000'] },
-      writing({
-        saveFeedItemAsBook,
-        moveBooksToTopic,
-        findFeedItemsByIdPrefix: async () => [feedItem({ id: 'i1000000-0000', title: '一条更新' })],
-      }),
-    ) as MoveResult;
-
-    expect(saveFeedItemAsBook).toHaveBeenCalledWith('i1000000-0000');
-    expect(moveBooksToTopic).toHaveBeenCalledWith({
-      bookIds: ['bnew000001'],
-      topicId: 't1',
-      addRel: 'questions/Harness.md',
-      removeRels: [],
-    });
-    expect(result.results[0]).toMatchObject({ status: '已导入', title: '一条更新' });
-  });
-
-  it('主题页标题 → 只改它页头的归属，不碰正文', async () => {
-    const setPageTopic = vi.fn(async () => {});
-    const moveBooksToTopic = vi.fn(async () => {});
-    const result = await manageTopics(
-      { action: 'move', topic: 'Harness', items: ['agent - verification'] },
-      writing({ setPageTopic, moveBooksToTopic }),
-    ) as MoveResult;
-
-    expect(setPageTopic).toHaveBeenCalledWith('输出/agent - verification.md', 'Harness');
-    expect(moveBooksToTopic).not.toHaveBeenCalled();
-    expect(result.results[0]).toMatchObject({ status: '已存在', title: 'agent - verification', topic: 'Harness' });
-  });
-
-  it('概念页 / 实体页标题 → 和主题总结一样只改页头归属', async () => {
-    const setPageTopic = vi.fn(async () => {});
-    const moveBooksToTopic = vi.fn(async () => {});
-    const result = await manageTopics(
-      { action: 'move', topic: 'Agent 评测', items: ['工具描述即提示词'] },
-      writing({ setPageTopic, moveBooksToTopic }),
-    ) as MoveResult;
-
-    expect(setPageTopic).toHaveBeenCalledWith('concepts/工具描述即提示词.md', 'Agent 评测');
-    expect(moveBooksToTopic).not.toHaveBeenCalled();
-    expect(result.results[0]).toMatchObject({ status: '已存在', title: '工具描述即提示词', topic: 'Agent 评测' });
-    expect(result.results[0].reason).toContain('概念页，只改了归属');
-  });
-
-  it('概念页挪到待整理：一定有主题，单条报失败、不写盘', async () => {
-    const setPageTopic = vi.fn(async () => {});
-    const result = await manageTopics(
-      { action: 'move', topic: '待整理', items: ['工具描述即提示词'] },
-      writing({ setPageTopic }),
-    ) as MoveResult;
-    expect(setPageTopic).not.toHaveBeenCalled();
-    expect(result.results[0]).toMatchObject({ status: '失败' });
-    expect(result.results[0].reason).toContain('是概念页，一定属于某个主题，不能挪到待整理');
-  });
-
-  it('显式「待整理」把原文挪出主题；主题总结一定有主题，挪到待整理单条报失败、不写盘', async () => {
-    const moveBooksToTopic = vi.fn(async () => {});
-    const setPageTopic = vi.fn(async () => {});
-    const result = await manageTopics(
-      { action: 'move', topic: '待整理', items: ['b_b3f2a1', 'agent - verification'] },
-      writing({ moveBooksToTopic, setPageTopic }),
-    ) as MoveResult;
-
-    expect(moveBooksToTopic).toHaveBeenCalledWith({
-      bookIds: ['b3f2a1cafe'],
-      topicId: null,
-      addRel: null,
-      removeRels: ['questions/Harness.md'],
-    });
-    expect(setPageTopic).not.toHaveBeenCalled();
-    expect(result.results[1]).toMatchObject({ input: 'agent - verification', status: '失败' });
-    expect(result.results[1].reason).toContain('不能挪到待整理');
-    expect(result.topic_books).toBeUndefined();
-    expect(result.summary).toContain('待整理');
-  });
-
-  it('topic 传了多个主题：单一归属，直接报错，什么都不动', async () => {
-    const moveBooksToTopic = vi.fn(async () => {});
-    const setPageTopic = vi.fn(async () => {});
-    await expect(manageTopics(
-      { action: 'move', topic: ['Harness', '另一个'], items: ['b_b3f2a1'] },
-      writing({ moveBooksToTopic, setPageTopic }),
-    )).rejects.toThrow('topic 只能给一个主题');
-    expect(moveBooksToTopic).not.toHaveBeenCalled();
-    expect(setPageTopic).not.toHaveBeenCalled();
-  });
-
-  it('topic 写成单元素数组照收', async () => {
-    const setPageTopic = vi.fn(async () => {});
-    await manageTopics(
-      { action: 'move', topic: ['Harness'], items: ['agent - verification'] },
-      writing({ setPageTopic }),
-    );
-    expect(setPageTopic).toHaveBeenCalledWith('输出/agent - verification.md', 'Harness');
-  });
-
-  it('目标主题不存在时不自动建，给候选并说要 new_topic=true', async () => {
-    const createTopic = vi.fn();
-    await expect(manageTopics(
-      { action: 'move', topic: 'LLM 评测', items: ['b_b3f2a1'] },
-      writing({ createTopic }),
-    )).rejects.toThrow(/new_topic=true/);
-    expect(createTopic).not.toHaveBeenCalled();
-  });
-
-  it('确认过之后带 new_topic=true 才新建并收录', async () => {
-    const createTopic = vi.fn(async (name: string) => ({ topicId: 't9', rel: `questions/${name}.md` }));
-    const result = await manageTopics(
-      { action: 'move', topic: 'LLM 评测', items: ['b_b3f2a1'], new_topic: true, intro: 'LLM 怎么评' },
-      writing({ createTopic }),
-    ) as MoveResult;
-
-    expect(createTopic).toHaveBeenCalledWith('LLM 评测', '未解答', 'LLM 怎么评');
-    expect(result).toMatchObject({ topic: 'LLM 评测', created_topic: true });
-  });
-
-  it('new_topic=true 新建时也要 intro，缺了不建', async () => {
-    const createTopic = vi.fn();
-    await expect(manageTopics(
-      { action: 'move', topic: 'LLM 评测', items: ['b_b3f2a1'], new_topic: true },
-      writing({ createTopic }),
-    )).rejects.toThrow(/要传 intro/);
-    expect(createTopic).not.toHaveBeenCalled();
-  });
-
-  it('认不出形状的那一条标失败，其余照常执行（不整批回滚）', async () => {
-    const moveBooksToTopic = vi.fn(async () => {});
-    const result = await manageTopics(
-      { action: 'move', topic: 'Agent 评测', items: ['???', 'b_b3f2a1'] },
-      writing({ moveBooksToTopic }),
-    ) as MoveResult;
-
-    expect(result.results[0]).toMatchObject({ status: '失败', input: '???' });
-    expect(result.results[0].reason).toContain('不认识的输入');
-    expect(result.results[1].status).toBe('已存在');
-    expect(moveBooksToTopic).toHaveBeenCalledTimes(1);
-    expect(result.summary).toContain('失败 1 条');
-  });
-
-  it('rsshub:// 不是一篇内容，指回 manage_feeds', async () => {
-    const result = await manageTopics(
-      { action: 'move', topic: 'Harness', items: ['rsshub://twitter/user/x'] },
-      writing(),
-    ) as MoveResult;
-    expect(result.results[0]).toMatchObject({ status: '失败' });
-    expect(result.results[0].reason).toContain('manage_feeds');
-  });
-
-  it('一条 items 都没给时说清能传什么，并让先列候选给用户确认', async () => {
-    await expect(manageTopics({ action: 'move', topic: 'Harness' }, writing()))
-      .rejects.toThrow(/check_feeds 或 browse_topics/);
-  });
-});
-
-describe('manage_topics · move from_topic（整个主题一次搬）', () => {
-  type FromResult = MoveResult & { from_topic: string; note: string; results_note?: string };
-
-  it('把一个主题的全部原文挪过去；页面不动，note 说还剩几篇、主题本身没删', async () => {
-    const moveBooksToTopic = vi.fn(async () => {});
-    const setPageTopic = vi.fn(async () => {});
-    const result = await manageTopics(
-      { action: 'move', from_topic: 'Harness', topic: 'Agent 评测' },
-      writing({ moveBooksToTopic, setPageTopic }),
-    ) as FromResult;
-
-    expect(moveBooksToTopic).toHaveBeenCalledWith({
-      bookIds: ['b3f2a1cafe'], topicId: 't2', addRel: 'questions/Agent 评测.md', removeRels: ['questions/Harness.md'],
-    });
-    expect(setPageTopic).not.toHaveBeenCalled();
-    expect(result.from_topic).toBe('Harness');
-    expect(result.results).toHaveLength(1);
-    expect(result.topic_books).toBe(2);
-    expect(result.note).toContain('「Harness」还剩 0 份原文、1 篇总结 / 概念 / 实体');
-    expect(result.note).toContain('要删用 delete');
-  });
-
-  it('with_pages=true 连同总结 / 概念 / 实体一起挪（合并主题），搬完说它空了', async () => {
-    const setPageTopic = vi.fn(async () => {});
-    const result = await manageTopics(
-      { action: 'move', from_topic: 'Harness', topic: 'Agent 评测', with_pages: true },
-      writing({ setPageTopic }),
-    ) as FromResult;
-
-    expect(setPageTopic).toHaveBeenCalledWith('concepts/工具描述即提示词.md', 'Agent 评测');
-    expect(result.results.map(row => row.status)).toEqual(['已存在', '已存在']);
-    expect(result.note).toContain('「Harness」现在空了，主题本身没有删；要删用 delete');
-  });
-
-  it('from_topic=待整理：不属于任何主题的原文全放进目标主题', async () => {
-    const moveBooksToTopic = vi.fn(async () => {});
-    const result = await manageTopics(
-      { action: 'move', from_topic: '待整理', topic: 'Harness' },
-      writing({ moveBooksToTopic }),
-    ) as FromResult;
-
-    expect(moveBooksToTopic).toHaveBeenCalledTimes(1);
-    expect(moveBooksToTopic).toHaveBeenCalledWith({
-      bookIds: ['b9c11beef0'], topicId: 't1', addRel: 'questions/Harness.md', removeRels: [],
-    });
-    expect(result.from_topic).toBe('待整理');
-    expect(result.note).not.toContain('要删用 delete');
-  });
-
-  it('from_topic 与 items 并用取并集', async () => {
-    const moveBooksToTopic = vi.fn(async () => {});
-    const result = await manageTopics(
-      { action: 'move', from_topic: '待整理', topic: 'Harness', items: ['agent - verification'] },
-      writing({ moveBooksToTopic }),
-    ) as FromResult;
-    expect(result.results).toHaveLength(2);
-    expect(result.results[1]).toMatchObject({ title: 'agent - verification', topic: 'Harness' });
-  });
-
-  it('from_topic 与 topic 是同一个 → 拒绝，什么都不动', async () => {
-    const moveBooksToTopic = vi.fn(async () => {});
-    await expect(manageTopics({ action: 'move', from_topic: 'Harness', topic: 'harness' }, writing({ moveBooksToTopic })))
-      .rejects.toThrow(/同一个[\s\S]*本次没有动任何东西/);
-    await expect(manageTopics({ action: 'move', from_topic: '待整理', topic: 'To sort' }, writing({ moveBooksToTopic })))
-      .rejects.toThrow(/同一个/);
-    expect(moveBooksToTopic).not.toHaveBeenCalled();
-  });
-
-  it('with_pages 挪到待整理 → 整批拒绝，原文也不动', async () => {
-    const moveBooksToTopic = vi.fn(async () => {});
-    const setPageTopic = vi.fn(async () => {});
-    await expect(manageTopics(
-      { action: 'move', from_topic: 'Harness', topic: '待整理', with_pages: true },
-      writing({ moveBooksToTopic, setPageTopic }),
-    )).rejects.toThrow(/不能挪到待整理[\s\S]*本次没有动任何东西/);
-    expect(moveBooksToTopic).not.toHaveBeenCalled();
-    expect(setPageTopic).not.toHaveBeenCalled();
-  });
-
-  it('from_topic 不命中 → 给候选，不动任何东西', async () => {
-    const moveBooksToTopic = vi.fn(async () => {});
-    await expect(manageTopics({ action: 'move', from_topic: 'Harnes 设计', topic: 'Agent 评测' }, writing({ moveBooksToTopic })))
-      .rejects.toThrow(/Harness[\s\S]*本次没有动任何东西/);
-    expect(moveBooksToTopic).not.toHaveBeenCalled();
-  });
-
-  it('结果超过 30 行 → 只列前 30 行与失败行，计数照算全部', async () => {
-    const many = Array.from({ length: 35 }, (_, i) =>
-      book({ id: `bm${String(i).padStart(4, '0')}ff`, title: `第 ${i} 篇`, topicId: null, format: 'article' }));
-    const items = many.map(item => `b_${item.id.slice(0, 6)}`);
-    items.splice(32, 0, '???');
-    const result = await manageTopics(
-      { action: 'move', topic: 'Harness', items },
-      writing({ listBooks: async () => many }),
-    ) as FromResult;
-    expect(result.results).toHaveLength(31);
-    expect(result.results[30]).toMatchObject({ input: '???', status: '失败' });
-    expect(result.summary).toContain('36 条里成功 35 条、失败 1 条');
-    expect(result.results_note).toContain('共 36 条');
+  it('只传 items（想删资料）：指去 manage_files 的 delete，什么都不删', async () => {
+    const deleteTopic = vi.fn();
+    await expect(manageTopics({ action: 'delete', items: ['b_b3f2a1'] }, writing({ deleteTopic })))
+      .rejects.toThrow(/manage_files 的 delete/);
+    expect(deleteTopic).not.toHaveBeenCalled();
   });
 });
 
@@ -777,7 +273,7 @@ describe('manage_topics · 英文界面', () => {
     ) as { status: string; note: string };
     expect(createTopic).toHaveBeenCalledWith('Evals', '部分回答', 'How to evaluate models.');
     expect(created.status).toBe('In progress');
-    expect(created.note).toMatch(/^Created topic "Evals"\. To add items use move/);
+    expect(created.note).toMatch(/^Created topic "Evals"\. To add things use manage_files/);
   });
 
   it('中文界面下也认英文状态名（入参别名不看界面语言）', async () => {
@@ -793,32 +289,7 @@ describe('manage_topics · 英文界面', () => {
       .rejects.toThrow(/^No topic named "Quantum"/);
     await expect(manageTopics({ action: 'create', name: 'Evals' }, english()))
       .rejects.toThrow(/requires intro[\s\S]*Nothing was changed/);
-    await expect(manageTopics({ action: 'move', topic: '不存在的主题', items: ['b_b9c11b'] }, english()))
-      .rejects.toThrow(/new_topic=true and intro/);
-  });
-
-  it('「To sort」认作待整理；结果状态、原因与 summary 都是英文', async () => {
-    const moveBooksToTopic = vi.fn(async () => {});
-    const result = await manageTopics(
-      { action: 'move', topic: 'To sort', items: ['b_b3f2a1', 'agent - verification'] },
-      english({ moveBooksToTopic }),
-    ) as MoveResult & { note: string };
-    expect(moveBooksToTopic).toHaveBeenCalledWith(expect.objectContaining({ bookIds: ['b3f2a1cafe'], addRel: null }));
-    expect(result.topic).toBe('To sort');
-    expect(result.results[0]).toMatchObject({ status: 'already in library', topic: 'To sort' });
-    expect(result.results[1]).toMatchObject({ status: 'failed' });
-    expect(result.results[1].reason).toMatch(/cannot be moved to To sort/);
-    expect(result.summary).toBe('1 of 2 succeeded, 1 failed; these are now in To sort.');
-    expect(result.note).toMatch(/in To sort/);
-  });
-
-  it('挪进主题：summary 报这个主题现在有几份原文', async () => {
-    const result = await manageTopics(
-      { action: 'move', topic: 'Harness', items: ['b_b9c11b'] },
-      english(),
-    ) as MoveResult & { note: string };
-    expect(result.results[0]).toMatchObject({ status: 'already in library', topic: 'Harness' });
-    expect(result.summary).toBe('1 of 1 succeeded, 0 failed; "Harness" now has 2 source(s).');
-    expect(result.note).toMatch(/^Concepts, entities and excerpts attached to a source move with it/);
+    await expect(manageTopics({ action: 'move', topic: 'Harness', items: ['b_b9c11b'] }, english()))
+      .rejects.toThrow(/manage_files move/);
   });
 });

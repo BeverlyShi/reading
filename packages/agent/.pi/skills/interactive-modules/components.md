@@ -319,7 +319,7 @@ export default function Takeaway() {
 
 ### 折叠面板（accordion）
 
-用于：先看要点、点开看详情，比如常见问题、概念的几层解释。不用于：每一条都必须读的内容（直接写出来）。
+用于：先看要点、点开看详情，比如常见问题、一个术语的几层解释。不用于：每一条都必须读的内容（直接写出来）。
 
 写法：Accordion > AccordionItem（value 唯一）> AccordionTrigger + AccordionContent。默认展开第一项写 defaultValue={["第一项的 value"]}；允许同时展开多项加 multiple。
 

@@ -129,7 +129,9 @@
     "importError": "Something went wrong during import",
     "emptySource": "No link or file path was given",
     "badUrl": "Not a full web address (must start with http:// or https://)",
-    "unsupportedFormat": "This format isn't supported yet. Supported: epub/pdf/txt and mp4/mov/m4a/mp3/wav."
+    "unsupportedFormat": "This format isn't supported yet. Supported: epub/pdf/txt and mp4/mov/m4a/mp3/wav.",
+    "emptyFolder": "The folder has no files to import",
+    "duplicateUnknown": "Already in the library, but the existing copy could not be identified, so it was not placed this time"
   },
   "parser": {
     "tweetFetchFailed": "Couldn't fetch the post data",

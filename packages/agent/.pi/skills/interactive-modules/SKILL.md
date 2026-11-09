@@ -1,6 +1,6 @@
 ---
 name: interactive-modules
-description: 在 Reading 的页面里做交互模块时用。用户要在总结、概念、实体页里加图表、时间线、清单、对比表、步骤流程、小测验、计算器这类能点、能改的组件，或者要改页面里已有的模块时，按这里的格式和规则写，再用 edit_page 写入。用到 browse_topics、edit_page 两个工具。
+description: 在 Reading 的页面里做交互模块时用。用户要在页面里加图表、时间线、清单、对比表、步骤流程、小测验、计算器这类能点、能改的组件，或者要改页面里已有的模块时，按这里的格式和规则写，再用 edit_page 写入。用到 browse_topics、edit_page 两个工具。
 ---
 
 # 写交互模块

@@ -4,7 +4,7 @@
     "excerpt": "摘录",
     "concept": "概念",
     "entity": "实体",
-    "output": "总结",
+    "output": "页面",
     "page": "页面"
   },
   "knowledgeName": {
@@ -19,7 +19,7 @@
   "errors": {
     "createPageFailed": "新建页面失败，请重试",
     "createExcerptFailed": "新建摘录页失败，请重试",
-    "createOutputFailed": "新建总结失败，请重试",
+    "createOutputFailed": "新建页面失败，请重试",
     "titleRule": "标题不能包含 / \\ : * ? \" < > | ，也不能以 . 开头",
     "noFreeFileName": "「{{title}}」找不到能落脚的文件名",
     "caseOnly": "暂不支持只改大小写",
@@ -101,7 +101,7 @@
     "description": "链到这个主题的页面会一起改过来。"
   },
   "deleteDialog": {
-    "outputs_other": "归属它的 <b>{{count}} 篇总结、概念、实体</b>会一起删除。",
+    "outputs_other": "归属它的 <b>{{count}} 个页面</b>会一起删除。",
     "materialsOne_other": "里面的 <b>{{count}} 份资料不会删</b>，只是不再属于这个主题。",
     "materialsOneExclusive_other": "里面的 <b>{{count}} 份资料不会删</b>，只是不再属于这个主题，其中 {{exclusive}} 份会放进「待整理」。",
     "materialsMany_other": "里面的 <b>{{count}} 份资料不会删</b>，只是不再属于这些主题。",
@@ -112,7 +112,7 @@
     "rest_other": "以及另外 {{count}} 个"
   },
   "deleteOutput": {
-    "title": "删除总结「{{title}}」？",
+    "title": "删除页面「{{title}}」？",
     "irreversible": "删除后无法在应用里恢复。",
     "backlinks_other": "有 {{count}} 个页面链接到它，删除后这些链接会失效。"
   },
@@ -184,7 +184,7 @@
     "backHome": "回到主题首页",
     "search": "搜索这个主题",
     "new": "新建",
-    "newSummary": "新建总结",
+    "newSummary": "新建页面",
     "newFolder": "新建文件夹",
     "import": "导入文件…",
     "inFolder": "放在「{{name}}」里",
@@ -207,6 +207,16 @@
     "removeFromTopic": "从本主题移除",
     "removedFromTopic": "已把「{{name}}」从本主题移除，其他主题不受影响",
     "alsoIn": "这个文件也在主题「{{topic}}」中"
+  },
+  "fileOps": {
+    "pathExists": "「{{path}}」已经存在",
+    "pageToInbox": "页面不能移到待整理",
+    "intoItself": "不能把文件夹移到它自己里面",
+    "topicFolder": "「{{name}}」是主题，请用主题的改名和删除",
+    "sourceRename": "资料暂不支持改名",
+    "aliasHomeTopic": "资料本来就在这个主题",
+    "notFound": "找不到「{{path}}」",
+    "childFailed": "文件夹里有东西没删掉，文件夹保留"
   },
   "description": {
     "label": "主题说明",

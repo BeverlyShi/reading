@@ -17,11 +17,13 @@ import path from 'node:path';
 import { createNodeHttp, resolveApiKey } from './http.js';
 import { createNodeRetrievalPortsWithProbe } from './retrievalPorts.js';
 import { createNodeSearchBooks } from './searchBooks.js';
+import { listBookPages, type BookPage } from '../bookPages.js';
 import type { SqlExecutor } from '../db/types.js';
 import { bookChaptersFromDb } from '../tools/bookChapters.js';
 import { DIGEST_DIR, digestRel, isDigestDate, isFolderSummaryPage, parentTopicsOf, parseDigestFile } from '../tools/digest.js';
 import { parseTerms } from '../tools/browseTopics.js';
 import { normalizeUiLanguage } from '../tools/lang.js';
+import { SOURCE_REF_FILE_SUFFIX, SOURCE_REF_TYPE } from '../tools/resolveEntry.js';
 import { bookRawTextFromDb, transcriptSegmentsFromDb } from '../tools/transcript.js';
 import {
   McpToolError,
@@ -38,8 +40,10 @@ import {
   type McpToolDeps,
   type McpTopic,
   type McpTopicSummary,
+  type McpAlias,
   type McpUiLanguage,
 } from '../tools/types.js';
+import { wikiListDir } from '../wiki/index.js';
 
 interface BookRow {
   id: string;
@@ -49,6 +53,7 @@ interface BookRow {
   source_url: string | null;
   created_at: number;
   topic_id: string | null;
+  rel_path: string | null;
   transcript_ready: number;
 }
 
@@ -57,7 +62,7 @@ interface BookRow {
  * 转写句落库了才算转写完成，browse_library 的「转写中」状态读它。
  */
 const BOOK_COLUMNS =
-  'id, title, author, format, source_url, created_at, topic_id,'
+  'id, title, author, format, source_url, created_at, topic_id, rel_path,'
   + ' EXISTS(SELECT 1 FROM transcript_segments t WHERE t.book_id = books.id) AS transcript_ready';
 
 function toMcpBook(row: BookRow): McpBook {
@@ -69,6 +74,7 @@ function toMcpBook(row: BookRow): McpBook {
     ...(row.source_url ? { sourceUrl: row.source_url } : {}),
     createdAt: row.created_at,
     topicId: row.topic_id,
+    ...(row.rel_path ? { relPath: row.rel_path } : {}),
     transcriptReady: Boolean(row.transcript_ready),
   };
 }
@@ -94,6 +100,11 @@ export async function findBookBySourceUrlFromDb(db: SqlExecutor, url: string): P
  */
 export async function getBookRawTextFromDb(db: SqlExecutor, bookId: string, lang: McpUiLanguage = 'zh'): Promise<string> {
   return bookRawTextFromDb(db, bookId, lang);
+}
+
+/** PDF 的逐页文字（book_pages），按页码升序；查法与前端 contentRawService.getBookPages 同一份，见 core 的 bookPages */
+export async function listBookPagesFromDb(db: SqlExecutor, bookId: string): Promise<BookPage[]> {
+  return listBookPages(db, bookId);
 }
 
 /** 全部主题（同前端 bookService.getAllTopics 的排序，多带一列 summary 给 browse_library 用）。 */
@@ -538,6 +549,36 @@ export async function listTopicSummariesFromDir(root: string): Promise<McpTopicS
   return summaries;
 }
 
+/** 页头顶格的 `键: 值`（只认标量，去引号）；没有页头返回空表 */
+function headFields(text: string): Map<string, string> {
+  const fields = new Map<string, string>();
+  const matched = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
+  for (const line of matched ? matched[1].split(/\r?\n/) : []) {
+    const kv = /^([A-Za-z_][\w-]*)[ \t]*:[ \t]*(.*?)[ \t]*$/.exec(line);
+    if (kv) fields.set(kv[1], kv[2].replace(/^(['"])(.*)\1$/, '$2'));
+  }
+  return fields;
+}
+
+/**
+ * 全库的替身：文件名以「 引用.md」结尾、页头 `type: source-ref` 且写了 book_id 的文件（同 app 索引的 sourceRefs）。
+ * 读不了的文件跳过，不打断整张清单。
+ */
+export async function listAliasesFromDir(root: string): Promise<McpAlias[]> {
+  const suffix = `${SOURCE_REF_FILE_SUFFIX}.md`;
+  const files = (await wikiListDir(root, '', { recursive: true }))
+    .filter(entry => !entry.isDir && entry.rel.endsWith(suffix));
+  const aliases: McpAlias[] = [];
+  for (const file of files) {
+    const text = await readOptional(path.join(root, file.rel)).catch(() => null);
+    if (text === null) continue;
+    const fields = headFields(text);
+    const bookId = fields.get('book_id');
+    if (fields.get('type') === SOURCE_REF_TYPE && bookId) aliases.push({ rel: file.rel, bookId });
+  }
+  return aliases;
+}
+
 /** 无头侧的一整套工具依赖：只读工具全部本地执行，不需要 app 在跑。 */
 export function createNodeToolDeps(db: SqlExecutor): McpToolDeps {
   const http = createNodeHttp(db);
@@ -564,6 +605,8 @@ export function createNodeToolDeps(db: SqlExecutor): McpToolDeps {
     getBookRawText: (bookId, lang) => getBookRawTextFromDb(db, bookId, lang),
     listTranscriptSegments: bookId => transcriptSegmentsFromDb(db, bookId),
     listBookChapters: bookId => bookChaptersFromDb(db, bookId),
+    // PDF 按页读：逐页文字直接查库；无字页转图片（renderPdfPage）与看图（readImagePreview）要 app 的渲染，这一侧不给
+    listBookPages: bookId => listBookPagesFromDb(db, bookId),
     findChunk: chunkId => findChunkFromDb(db, chunkId),
     listChapterChunks: chapterChunkId => listChapterChunksFromDb(db, chapterChunkId),
     findBookBySourceUrl: url => findBookBySourceUrlFromDb(db, url),
@@ -588,5 +631,8 @@ export function createNodeToolDeps(db: SqlExecutor): McpToolDeps {
     readTopicIntro: async () => readTopicIntroFromDir(await wikiRoot()),
     listResearchTopics: async () => listResearchTopicsFromDir(await wikiRoot()),
     listTopicSummaries: async () => listTopicSummariesFromDir(await wikiRoot()),
+    // 按路径列文件夹、认替身：app 没开也能做，直接读 wiki 目录
+    listWikiEntries: async (dirRel, recursive) => wikiListDir(await wikiRoot(), dirRel, { recursive }),
+    listAliases: async () => listAliasesFromDir(await wikiRoot()),
   };
 }

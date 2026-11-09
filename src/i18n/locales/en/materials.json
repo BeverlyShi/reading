@@ -33,9 +33,9 @@
     "inTopic": "It's still in the topic <b>“{{title}}”</b>. Deleting it removes it from this topic too. ",
     "irreversible": "This can't be undone.",
     "albumTitle": "Delete photo set “{{title}}”?",
-    "albumBody_one": "The {{count}} photo in it will be deleted too. Summaries that use it will show “Photo deleted”. ",
-    "albumBody_other": "The {{count}} photos in it will be deleted too. Summaries that use them will show “Photo deleted”. ",
-    "albumBodyNoCount": "The photos in it will be deleted too. Summaries that use them will show “Photo deleted”. ",
+    "albumBody_one": "The {{count}} photo in it will be deleted too. Pages that use it will show “Photo deleted”. ",
+    "albumBody_other": "The {{count}} photos in it will be deleted too. Pages that use them will show “Photo deleted”. ",
+    "albumBodyNoCount": "The photos in it will be deleted too. Pages that use them will show “Photo deleted”. ",
     "albumConfirm": "Delete photo set"
   },
   "filters": {
@@ -112,7 +112,7 @@
     "filterLabel": "Filter by type",
     "filters": {
       "all": "All",
-      "summary": "Summaries",
+      "summary": "Pages",
       "doc": "Documents",
       "media": "Audio & video",
       "photos": "Albums",

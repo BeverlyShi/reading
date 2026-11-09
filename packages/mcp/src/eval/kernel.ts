@@ -4,7 +4,7 @@
  * 用 Pi（pi-agent-core）代替 Claude 调同一套分发（dispatch.ts）：工具说明、参数 schema、
  * 返回文字都和 server.ts 给 Claude 的一字不差，评测出的行为才能代表线上。
  *
- * 写入拦截默认开（硬规则）：dry 模式下 manage_feeds / manage_topics / edit_page（含速递 create）
+ * 写入拦截默认开（硬规则）：dry 模式下 manage_feeds / manage_topics / manage_files / edit_page（含速递 create）
  * 不调分发，回一句固定文字，trace 照常记下这次调用。读工具永远真跑；写工具里只读的动作（manage_feeds list）也真跑。
  */
 
@@ -18,7 +18,7 @@ import { skillTool, skillsPrompt, type EvalSkill } from './skills.js';
 import { createTraceCollector, type AgentEventLike, type TraceCollector } from './trace.js';
 
 /** dry 模式下拦下的写工具 */
-export const WRITE_TOOLS: readonly string[] = ['manage_feeds', 'manage_topics', 'edit_page', 'transcribe_media'];
+export const WRITE_TOOLS: readonly string[] = ['manage_feeds', 'manage_topics', 'manage_files', 'edit_page', 'transcribe_media'];
 
 /** 写工具里只读的动作：dry 模式照常真跑（manage_feeds list 只看目录与已关注的源，不写任何东西） */
 const READ_ONLY_ACTIONS: Readonly<Record<string, readonly string[]>> = { manage_feeds: ['list'] };

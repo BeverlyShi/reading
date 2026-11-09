@@ -167,7 +167,7 @@ describe('邻域子图', () => {
   it('默认一跳：只给直接相邻的节点与边，每个节点带跳数', async () => {
     const result = await around({ center: '工具描述即提示词' });
     expect(result.hops).toBe(1);
-    expect(result.center).toMatchObject({ title: '工具描述即提示词', type: '概念' });
+    expect(result.center).toMatchObject({ title: '工具描述即提示词', type: '页面' });
     expect(result.nodes.map(item => item.title).sort()).toEqual([
       'Anthropic', 'Writing effective tools for agents', '增强型 LLM',
       '工具即提示词', '工具描述即提示词', '评测方法笔记',
@@ -194,18 +194,18 @@ describe('邻域子图', () => {
 
   it('center 也认资料短 ID', async () => {
     const result = await around({ center: 'b_bk0002' });
-    expect(result.center).toMatchObject({ title: 'Building effective agents', type: '原文' });
+    expect(result.center).toMatchObject({ title: 'Building effective agents', type: '资料' });
   });
 
   it('边按种类分组，三种措辞与方向：主题收录从主题指出去，正文链接从引用方指向被引用方', async () => {
     const result = await around({ center: '工具描述即提示词', hops: 2 });
     const lines = result.edges.flatMap(group => group.relations);
-    expect(result.edges.map(group => group.kind)).toEqual(['主题收录', '正文链接', '摘录挂原文']);
+    expect(result.edges.map(group => group.kind)).toEqual(['主题收录', '正文链接', '摘录挂资料']);
     expect(lines).toContain('「Harness」主题收录了「Writing effective tools for agents」');
     expect(lines).toContain('「Harness」主题收录了「评测方法笔记」');
     expect(lines).toContain('「工具描述即提示词」在正文中链接「工具即提示词」');
     expect(lines).toContain('「评测方法笔记」在正文中链接「工具描述即提示词」');
-    expect(lines).toContain('「工具即提示词」摘自原文「Writing effective tools for agents」');
+    expect(lines).toContain('「工具即提示词」摘自资料「Writing effective tools for agents」');
   });
 
   it('尾句说清工具不做归纳，梳理成文是模型自己的事', async () => {
@@ -227,7 +227,7 @@ describe('邻域子图', () => {
 
   it('center 匹配到多个：把选择权交回用户，不替他挑一个', async () => {
     await expect(map({ center: '工具' }))
-      .rejects.toThrow(/匹配到多个页面或资料/);
+      .rejects.toThrow(/「工具」匹配到 2 篇页面/);
   });
 
   it('center 同名不同类型：候选带类型（原文再带短 ID），传 kind 限定后直接命中', async () => {
@@ -241,14 +241,14 @@ describe('邻域子图', () => {
     const twinDeps = mapDeps({ getRelationMap: async () => twins });
     const failure = await map({ center: 'The Busy Brain Cure' }, twinDeps)
       .catch(error => error as Error) as Error;
-    expect(failure.message).toContain('The Busy Brain Cure（原文 b_bk634e）');
-    expect(failure.message).toContain('The Busy Brain Cure（总结）');
+    expect(failure.message).toContain('The Busy Brain Cure（资料 b_bk634e）');
+    expect(failure.message).toContain('The Busy Brain Cure（页面）');
     expect(failure.message).toMatch(/kind/);
 
     const page = await around({ center: 'The Busy Brain Cure', kind: '总结页' }, twinDeps);
-    expect(page.center).toMatchObject({ title: 'The Busy Brain Cure', type: '总结' });
-    const book = await around({ center: 'The Busy Brain Cure', kind: '原文' }, twinDeps);
-    expect(book.center).toMatchObject({ title: 'The Busy Brain Cure', type: '原文', book_id: 'b_bk634e' });
+    expect(page.center).toMatchObject({ title: 'The Busy Brain Cure', type: '页面' });
+    const book = await around({ center: 'The Busy Brain Cure', kind: '资料' }, twinDeps);
+    expect(book.center).toMatchObject({ title: 'The Busy Brain Cure', type: '资料', book_id: 'b_bk634e' });
   });
 
   it('center 同名同类型：每个候选列所属与关联页面、带路径，路径原样传回就能定位', async () => {
@@ -278,7 +278,7 @@ describe('邻域子图', () => {
     const failure = await map({ center: '未命名' }, twinDeps)
       .catch(error => error as Error) as Error;
     expect(failure).toBeInstanceOf(McpToolError);
-    expect(failure.message).toContain('「未命名」匹配到 2 篇总结，请让用户选');
+    expect(failure.message).toContain('「未命名」匹配到 2 篇页面，请让用户选');
     expect(failure.message).toContain(
       '① 未命名文档 · 属于 Harness 主题 · 关联了《工具描述即提示词》《增强型 LLM》《Anthropic》 等 4 个 · 路径 outputs/未命名文档.md',
     );
@@ -286,7 +286,7 @@ describe('邻域子图', () => {
     expect(failure.message).toMatch(/原样填回 title；路径只用于回传，不必念给用户/);
 
     const picked = await around({ center: 'outputs/未命名 2.md' }, twinDeps);
-    expect(picked.center).toMatchObject({ title: '未命名 2', type: '总结' });
+    expect(picked.center).toMatchObject({ title: '未命名 2', type: '页面' });
   });
 
   it('同名同类型且没有关联：列最后修改时间与正文第一句', async () => {
@@ -338,8 +338,8 @@ describe('邻域子图', () => {
 describe('两档格式', () => {
   it('精简档只给标题与类型，不带路径与可用性说明', async () => {
     const result = await around({ center: '挂了原文的孤岛' });
-    expect(result.center).toEqual({ title: '挂了原文的孤岛', type: '概念' });
-    const gone = result.nodes.find(item => item.type === '原文');
+    expect(result.center).toEqual({ title: '挂了原文的孤岛', type: '页面' });
+    const gone = result.nodes.find(item => item.type === '资料');
     expect(gone).not.toHaveProperty('available');
     expect(gone).not.toHaveProperty('path');
   });
@@ -347,9 +347,9 @@ describe('两档格式', () => {
   it('详细档补页面路径，并注明哪份原文已经不在书库里', async () => {
     const result = await around({ center: '挂了原文的孤岛', format: 'detailed' });
     expect(result.center.path).toBe('concepts/挂了原文的孤岛.md');
-    expect(result.nodes.find(item => item.type === '原文')).toMatchObject({
+    expect(result.nodes.find(item => item.type === '资料')).toMatchObject({
       available: false,
-      note: '这份原文已不在书库里，关系仍保留',
+      note: '这份资料已不在书库里，关系仍保留',
     });
   });
 });
@@ -377,12 +377,12 @@ describe('英文界面', () => {
     const failure = await map({ center: 'The Busy Brain Cure' }, twinDeps)
       .catch(error => error as Error) as Error;
     expect(failure.message).toContain('The Busy Brain Cure (Source b_bk634e)');
-    expect(failure.message).toContain('The Busy Brain Cure (Summary)');
+    expect(failure.message).toContain('The Busy Brain Cure (Page)');
 
     const book = await around({ center: 'The Busy Brain Cure', kind: 'Source' }, twinDeps);
     expect(book.center).toMatchObject({ type: 'Source', book_id: 'b_bk634e' });
     const page = await around({ center: 'The Busy Brain Cure', kind: 'summary' }, twinDeps);
-    expect(page.center).toMatchObject({ type: 'Summary' });
+    expect(page.center).toMatchObject({ type: 'Page' });
     expect(page.edges[0]).toEqual({
       kind: 'Excerpt of source',
       count: 1,
@@ -394,7 +394,7 @@ describe('英文界面', () => {
   it('报错是英文：hops 超限、kind 不认、app 没开', async () => {
     await expect(map({ center: 'Harness', hops: 3 }, english())).rejects.toThrow(/^hops is at most 2/);
     await expect(map({ center: 'Harness', kind: 'Note' }, english()))
-      .rejects.toThrow('Unrecognized kind "Note". Options: Topic / Source / Summary / Concept / Entity / Excerpt.');
+      .rejects.toThrow('Unrecognized kind "Note". Options: Topic / Source / Page / Excerpt.');
     await expect(map({ title: 'Harness' }, deps({ uiLanguage: async () => 'en' })))
       .rejects.toThrow(/^The relation map needs the Reading app to be running/);
   });

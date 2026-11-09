@@ -5,8 +5,8 @@
  *   - 订阅两件已接上（批 1）：check_feeds 三档与 manage_feeds 四动作都从这条分发路径走得通，
  *     app 侧独有的那几件能力（拉新、抓全文、关注、取关）由桩顶上
  *   - browse_topics 已接上（批 2）：四个 action 走得通，wiki 页面那两件 app 独有的依赖接到了索引与读盘
- *   - manage_topics 已接上（批 3）：五动作从这条分发路径走得通，主题写入那几件 app 独有的依赖
- *     （建主题、改状态、归属、导入）由桩顶上；语义细节在 core 的 manageTopics.test.ts
+ *   - manage_topics 已接上（批 3）：四动作从这条分发路径走得通，主题写入那几件 app 独有的依赖由桩顶上；
+ *     manage_files（助手工具改版批 3）同样从这条路走，文件写入与导入的依赖由桩顶上；语义细节在 core 的测试里
  *   - 关系图（原 get_relation_map，工具面 V3 批 4 并进 browse_topics 的 map）：从这条分发路径走得通，
  *     关系图由 app 侧的 relationMap.ts 建好交给 core
  *   - V2 验收修的口径：check_feeds 概况（list 什么都不传）的「今天」与 period=today 同口径；主题 → 原文说成
@@ -38,13 +38,12 @@ import {
 import { listTools } from '../packages/mcp/src/listTools';
 import type { Book } from '../src/types/book';
 import type { NormalizedSearchResult } from '../src/services/search/types';
-import type { ChatImportOutcome } from '../src/services/chatImportService';
 import type { Feed, FeedItem } from '../src/services/feed/types';
 
 /** 对外六件，顺序同 core 的 defs.ts */
 const ALL_TOOLS = [
   'check_feeds', 'manage_feeds',
-  'browse_topics', 'manage_topics', 'edit_page', 'transcribe_media',
+  'browse_topics', 'manage_topics', 'manage_files', 'edit_page', 'transcribe_media',
   'get_app_context',
 ];
 
@@ -117,18 +116,7 @@ function feedItem(patch: Partial<FeedItem> = {}): FeedItem {
   };
 }
 
-/** 导入编排层的结局（默认成功入库一篇文章） */
-function importOutcome(patch: Partial<ChatImportOutcome> = {}): ChatImportOutcome {
-  return {
-    source: 'https://x.com/a',
-    status: 'imported',
-    title: '如何阅读一本书',
-    bookId: 'b9',
-    format: 'article',
-    topicName: '阅读方法',
-    ...patch,
-  };
-}
+
 
 let reported: McpToolReply[] = [];
 
@@ -172,7 +160,6 @@ function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
     listFeedDirectory: vi.fn().mockResolvedValue([
       { category: 'AI', title: 'SemiAnalysis', url: 'https://semianalysis.com/feed', desc: '半导体分析' },
     ]),
-    importToBookshelf: vi.fn().mockResolvedValue([importOutcome()]),
     reportResult: vi.fn(async (reply: McpToolReply) => { reported.push(reply); }),
     ...patch,
   };
@@ -213,7 +200,7 @@ describe('browse_topics · 批 2 已接上分发', () => {
 
     expect(wikiDeps.listWikiPages).toHaveBeenCalled();
     expect(wikiDeps.readWikiPage).toHaveBeenCalledWith('concepts/工具描述即提示词.md');
-    expect(result.kind).toBe('概念');
+    expect(result.kind).toBe('页面');
     expect(result.text).toBe('工具描述即提示词。');
   });
 
@@ -318,18 +305,18 @@ describe('browse_topics map · 验收修复', () => {
     const failure = await executeMcpTool(
       'browse_topics', { action: 'map', title: 'The Busy Brain Cure' }, deps(acceptanceMap),
     ).catch(error => error as Error) as Error;
-    expect(failure.message).toContain('The Busy Brain Cure（原文 b_b9c0ff）');
-    expect(failure.message).toContain('The Busy Brain Cure（总结）');
+    expect(failure.message).toContain('The Busy Brain Cure（资料 b_b9c0ff）');
+    expect(failure.message).toContain('The Busy Brain Cure（页面）');
 
     const picked = await executeMcpTool(
       'browse_topics', { action: 'map', title: 'b_b9c0ff' }, deps(acceptanceMap),
     ) as { center: { title: string; type: string } };
-    expect(picked.center).toMatchObject({ title: 'The Busy Brain Cure', type: '原文' });
+    expect(picked.center).toMatchObject({ title: 'The Busy Brain Cure', type: '资料' });
 
     const summary = await executeMcpTool(
-      'browse_topics', { action: 'map', title: 'The Busy Brain Cure', kind: '总结' }, deps(acceptanceMap),
+      'browse_topics', { action: 'map', title: 'The Busy Brain Cure', kind: '页面' }, deps(acceptanceMap),
     ) as { center: { title: string; type: string } };
-    expect(summary.center).toMatchObject({ title: 'The Busy Brain Cure', type: '总结' });
+    expect(summary.center).toMatchObject({ title: 'The Busy Brain Cure', type: '页面' });
   });
 });
 
@@ -348,17 +335,17 @@ describe('browse_topics · 重名候选', () => {
     ]),
   };
 
-  it('title 同名不同类型先列类型；kind 限定到总结后逐个列所属，路径原样传回就能定位', async () => {
+  it('遗留 source 页与老的概念页都是页面：逐个列所属，路径原样传回就能定位', async () => {
     const failure = await executeMcpTool(
       'browse_topics', { action: 'read', title: 'The Busy Brain Cure' }, deps(twinPages),
     ).catch(error => error as Error) as Error;
-    expect(failure.message).toContain('The Busy Brain Cure（总结）×2');
-    expect(failure.message).toContain('The Busy Brain Cure 2（概念）');
+    expect(failure.message).toContain('匹配到 3 篇页面');
+    expect(failure.message).toContain('路径 concepts/c.md');
 
     const twins = await executeMcpTool(
       'browse_topics', { action: 'read', title: 'The Busy Brain Cure', kind: '总结页' }, deps(twinPages),
     ).catch(error => error as Error) as Error;
-    expect(twins.message).toContain('匹配到 2 篇总结');
+    expect(twins.message).toContain('匹配到 3 篇页面');
     expect(twins.message).toContain('① The Busy Brain Cure · 挂在《活着》上 · 没有关联页面 · 「第二张总结页。」 · 路径 sources/a.md');
     expect(twins.message).toContain('② The Busy Brain Cure · 挂在《许三观卖血记》上 · 没有关联页面 · 「第二张总结页。」 · 路径 sources/b.md');
 
@@ -369,14 +356,14 @@ describe('browse_topics · 重名候选', () => {
     expect(read).toMatchObject({ path: 'sources/b.md', text: '第二张总结页。' });
   });
 
-  it('原文同名候选带短 ID', async () => {
+  it('资料同名候选带短 ID', async () => {
     const failure = await executeMcpTool('browse_topics', { action: 'read', title: '同名书' }, deps({
       listBooks: vi.fn().mockResolvedValue([
         book({ id: 'b634eb7aaa', title: '同名书' }),
         book({ id: 'b9c0ffee11', title: '同名书' }),
       ]),
     })).catch(error => error as Error) as Error;
-    expect(failure.message).toContain('匹配到 2 份原文');
+    expect(failure.message).toContain('匹配到 2 份资料');
     expect(failure.message).toContain('短 ID b_b634eb');
     expect(failure.message).toContain('短 ID b_b9c0ff');
     expect(failure.message).not.toContain('未在运行');
@@ -465,10 +452,10 @@ function topicWriting(patch: Partial<McpToolDeps> = {}): McpToolDeps {
     createTopic: vi.fn().mockResolvedValue({ topicId: 't9', rel: 'questions/新主题.md' }),
     renameTopic: vi.fn().mockResolvedValue({ rel: 'questions/新名.md', backlinks: 2 }),
     setTopicStatus: vi.fn().mockResolvedValue(undefined),
-    deleteTopic: vi.fn().mockResolvedValue({ removedPages: 1 }),
-    moveBooksToTopic: vi.fn().mockResolvedValue(undefined),
-    setOutputParent: vi.fn().mockResolvedValue(undefined),
-    saveFeedItemAsBook: vi.fn().mockResolvedValue({ bookId: 'b5', created: true }),
+    deleteTopic: vi.fn().mockResolvedValue({ removedPages: 1, booksToInbox: 1, booksHandedOver: 0 }),
+    listWikiEntries: vi.fn().mockResolvedValue([]),
+    moveWikiEntries: vi.fn(async (entries: Array<{ rel: string }>) => entries.map(entry => ({ rel: entry.rel, status: 'moved' as const, to: `余华/${entry.rel}` }))),
+    importInto: vi.fn().mockResolvedValue([{ source: 'https://x.com/a', status: 'imported', title: '如何阅读一本书', bookId: 'b9', rel: '余华/如何阅读一本书.md' }]),
     ...patch,
   });
 }
@@ -484,40 +471,41 @@ describe('manage_topics · 批 3 已接上分发', () => {
     expect(result.status).toBe('阶段完成');
   });
 
-  it('move 传原文短 ID → 归属同时落表与主题文件', async () => {
-    const d = topicWriting();
-    const result = await executeMcpTool(
-      'manage_topics', { action: 'move', topic: '余华', items: ['b_b1'] }, d,
-    ) as { results: Array<Record<string, unknown>>; topic_books: number };
-
-    expect(d.moveBooksToTopic).toHaveBeenCalledWith({
-      bookIds: ['b1'],
-      topicId: 't1',
-      addRel: 'questions/余华.md',
-      removeRels: [],
-    });
-    expect(result.results[0]).toMatchObject({ status: '已存在', title: '活着' });
-    expect(result.topic_books).toBe(1);
+  it('move 已移到 manage_files：manage_topics 指过去', async () => {
+    await expect(executeMcpTool('manage_topics', { action: 'move', topic: '余华', items: ['b_b1'] }, topicWriting()))
+      .rejects.toThrow(/manage_files/);
   });
 
-  it('move 传链接 → 走 app 的导入链路（原 import_article 那一条）', async () => {
-    const d = topicWriting();
+  it('manage_files import 传链接 → 交给 app 的 importInto，落在 to 指的位置', async () => {
+    const d = topicWriting({
+      listWikiPages: vi.fn().mockResolvedValue([{ rel: '余华/主题.md', type: 'question' as const, title: '余华' }]),
+    });
     const result = await executeMcpTool(
-      'manage_topics', { action: 'move', topic: '余华', items: ['https://x.com/a'] }, d,
+      'manage_files', { action: 'import', items: ['https://x.com/a'], to: '余华' }, d,
     ) as { results: Array<Record<string, unknown>> };
 
-    expect(d.importToBookshelf).toHaveBeenCalledWith([{ kind: 'url', value: 'https://x.com/a' }]);
-    expect(result.results[0]).toMatchObject({ status: '已导入', title: '如何阅读一本书' });
+    expect(d.importInto).toHaveBeenCalledWith([{ kind: 'url', value: 'https://x.com/a' }], '余华');
+    expect(result.results[0]).toMatchObject({ status: '已导入', title: '如何阅读一本书', path: '余华/如何阅读一本书.md' });
   });
 
-  it('delete 返回影响面：删了几篇主题页、几份原文回未归类', async () => {
-    const d = topicWriting({ listBooks: vi.fn().mockResolvedValue([book({ topicId: 't1' })]) });
-    const result = await executeMcpTool('manage_topics', { action: 'delete', topic: '余华' }, d) as {
-      removed_topic_pages: number; books_to_uncategorized: number;
+  it('manage_files move 传资料路径 → 交给 app 的 moveWikiEntries', async () => {
+    const d = topicWriting({
+      listBooks: vi.fn().mockResolvedValue([book({ relPath: '待整理/活着.epub' })]),
+      listWikiPages: vi.fn().mockResolvedValue([{ rel: '余华/主题.md', type: 'question' as const, title: '余华' }]),
+    });
+    const result = await executeMcpTool('manage_files', { action: 'move', items: ['待整理/活着.epub'], to: '余华' }, d) as {
+      results: Array<Record<string, unknown>>;
     };
+    expect(d.moveWikiEntries).toHaveBeenCalledWith([{ kind: 'book', rel: '待整理/活着.epub', bookId: 'b1' }], '余华');
+    expect(result.results[0]).toMatchObject({ status: '已移动', title: '活着' });
+  });
+
+  it('delete 返回影响面：删了几篇页面、几份资料回待整理、几份交给别的主题', async () => {
+    const d = topicWriting();
+    const result = await executeMcpTool('manage_topics', { action: 'delete', topic: '余华' }, d);
 
     expect(d.deleteTopic).toHaveBeenCalledWith({ topicId: 't1', rel: 'questions/余华.md' });
-    expect(result).toMatchObject({ removed_topic_pages: 1, books_to_uncategorized: 1 });
+    expect(result).toMatchObject({ removed_pages: 1, books_to_inbox: 1, books_handed_over: 0 });
   });
 });
 
@@ -529,7 +517,6 @@ function pageWriting(patch: Partial<McpToolDeps> = {}): McpToolDeps {
     createWikiPage: vi.fn().mockResolvedValue({ rel: 'concepts/上下文工程.md', title: '上下文工程' }),
     writeWikiPage: vi.fn().mockResolvedValue(undefined),
     writeWikiMeta: vi.fn().mockResolvedValue(undefined),
-    deleteWikiPage: vi.fn().mockResolvedValue({ affected: ['活着'] }),
     setOutputParent: vi.fn().mockResolvedValue(undefined),
     ...patch,
   });
@@ -549,10 +536,10 @@ describe('edit_page · 批 4 已接上分发', () => {
       'concepts/工具描述即提示词.md',
       '---\nbook_ids:\n  - b1\n---\n\n工具描述就是提示词。 ^ab12cd',
     );
-    expect(result).toMatchObject({ kind: '概念', committed: true, path: 'concepts/工具描述即提示词.md' });
+    expect(result).toMatchObject({ kind: '页面', committed: true, path: 'concepts/工具描述即提示词.md' });
   });
 
-  it('create → 建页参数按 kind 组装好交给 app（概念带上所属主题，books 只是正文引用）', async () => {
+  it('create → 页面一律按 output 交给 app（旧值「概念」静默当页面，books 写成正文开头的书引用）', async () => {
     const d = pageWriting({
       listWikiPages: vi.fn().mockResolvedValue([
         {
@@ -567,19 +554,9 @@ describe('edit_page · 批 4 已接上分发', () => {
     }, d) as { page: string };
 
     expect(d.createWikiPage).toHaveBeenCalledWith({
-      kind: 'concept', title: '上下文工程', topic: '余华', bookIds: ['b1'], body: '正文一段。',
+      kind: 'output', title: '上下文工程', topic: '余华', body: '[[book:b1]]\n\n正文一段。',
     });
     expect(result.page).toBe('上下文工程');
-  });
-
-  it('delete → 回哪几页的链接会悬空', async () => {
-    const d = pageWriting();
-    const result = await executeMcpTool('edit_page', {
-      action: 'delete', title: '工具描述即提示词',
-    }, d) as { affected_pages: string[] };
-
-    expect(d.deleteWikiPage).toHaveBeenCalledWith('concepts/工具描述即提示词.md');
-    expect(result.affected_pages).toEqual(['活着']);
   });
 
   it('校验不过就一个字都不写：正文里写了页头直接拒', async () => {

@@ -6,7 +6,7 @@ import { count, makeMigratedDb, type TestDb } from '../../testing/db.js';
 describe('presentation migration v91', () => {
   it('迁移头推进到 v91 并创建三张元数据表', async () => {
     const db = await makeMigratedDb();
-    expect(latestSchemaVersion()).toBe(113);
+    expect(latestSchemaVersion()).toBe(114);
 
     const tables = await db.select<Array<{ name: string }>>(
       `SELECT name FROM sqlite_master
@@ -245,7 +245,7 @@ describe('presentation migration v93–v95', () => {
 
     await migrate(db);
 
-    expect(latestSchemaVersion()).toBe(113);
+    expect(latestSchemaVersion()).toBe(114);
     expect(await db.select(
       `SELECT locked, last_ai_hash, last_ai_value_json, updated_at
        FROM canvas_presentation_aspects WHERE entity_id = 'card-1'`,
@@ -298,7 +298,7 @@ describe('presentation migration v96', () => {
 
     await migrate(db);
 
-    expect(latestSchemaVersion()).toBe(113);
+    expect(latestSchemaVersion()).toBe(114);
     expect(await db.select("SELECT version, origin FROM canvas_templates WHERE id = 'tpl-1'"))
       .toEqual([{ version: 3, origin: 'user' }]);
     db.close();
@@ -340,7 +340,7 @@ describe('presentation migration v97', () => {
 
     await migrate(db);
 
-    expect(latestSchemaVersion()).toBe(113);
+    expect(latestSchemaVersion()).toBe(114);
     expect(await db.select("SELECT status FROM canvas_components WHERE id = 'comp-1'"))
       .toEqual([{ status: 'retired' }]);
     db.close();

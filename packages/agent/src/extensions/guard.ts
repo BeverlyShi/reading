@@ -50,6 +50,7 @@ export const WORKSPACE_WRITE_TOOLS: readonly string[] = ['write', 'edit'];
 const BACKGROUND_ALLOWED_ACTIONS: Readonly<Record<string, readonly string[]>> = {
   edit_page: ['create'],
   manage_topics: ['create'],
+  manage_files: ['mkdir'],
   manage_feeds: ['list'],
 };
 
@@ -110,7 +111,7 @@ export function checkToolCall(toolName: string, input: Record<string, unknown>, 
     return `只能在工作区里写文件，「${raw}」不在工作区（${opts.workspace}）里。wiki 页面用 edit_page 写，不要用 ${toolName} 改。`;
   }
   if (BLOCKED_BUILTIN_TOOLS.includes(toolName)) {
-    return `「${toolName}」现在不可用${toolName === 'powershell' ? '' : '（后台任务不能写代码、执行命令）'}。写 wiki 页面用 edit_page，主题与订阅的改动用 manage_topics / manage_feeds。`;
+    return `「${toolName}」现在不可用${toolName === 'powershell' ? '' : '（后台任务不能写代码、执行命令）'}。写 wiki 页面用 edit_page，主题、文件与订阅的改动用 manage_topics / manage_files / manage_feeds。`;
   }
 
   if (FS_READ_TOOLS.includes(toolName)) {

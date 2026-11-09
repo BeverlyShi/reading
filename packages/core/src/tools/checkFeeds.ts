@@ -598,9 +598,9 @@ async function listItems(
   }) : '';
   const listNote = pick(lang, {
     zh: '列清单不改状态。要读某一篇的全文，把它的 item 短 ID 传回 check_feeds（action=read）；'
-      + '要把它收进主题，把短 ID 交给 manage_topics 的 move；要标已看或删除，直接把范围交给 manage_feeds 的 mark，不用先列清单。',
+      + '要把它收进主题，把短 ID 交给 manage_files 的 import（to 填主题）；要标已看或删除，直接把范围交给 manage_feeds 的 mark，不用先列清单。',
     en: 'Listing does not change status. To read one in full, pass its item short ID back to check_feeds (action=read); '
-      + 'to save it into a topic, give the short ID to manage_topics move; to mark seen or delete, pass the scope straight to '
+      + 'to save it into a topic, give the short ID to manage_files import (to = the topic); to mark seen or delete, pass the scope straight to '
       + 'manage_feeds mark — no need to list first.',
   });
   const tail = {

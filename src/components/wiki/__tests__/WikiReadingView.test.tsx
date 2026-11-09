@@ -527,12 +527,12 @@ describe('WikiReadingView', () => {
       state.index = await buildWikiIndex(memoryPorts(files));
     };
 
-    it('概念页页头写「被总结引用」（不报篇数），展开能看到篇名并跳过去', async () => {
+    it('概念页页头写「被页面引用」（不报篇数），展开能看到篇名并跳过去', async () => {
       await withOutputs(2);
       const rel = 'concepts/折现率.md';
       const onOpenPage = vi.fn();
       render(<Harness rel={rel} content={FILES[rel]} onOpenPage={onOpenPage} />);
-      fireEvent.click(screen.getByText('被总结引用'));
+      fireEvent.click(screen.getByText('被页面引用'));
       fireEvent.click(screen.getByTitle('输出/文章1.md'));
       expect(onOpenPage).toHaveBeenCalledWith('输出/文章1.md');
     });
@@ -549,7 +549,7 @@ describe('WikiReadingView', () => {
       }));
       const rel = 'excerpts/某本书.md';
       render(<Harness rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
-      expect(screen.getByText('被总结引用')).toBeTruthy();
+      expect(screen.getByText('被页面引用')).toBeTruthy();
     });
 
     it('问题页右栏也出这一行', async () => {
@@ -559,7 +559,7 @@ describe('WikiReadingView', () => {
       }));
       const rel = 'questions/利率如何影响估值.md';
       render(<Harness rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
-      expect(screen.getByText('被总结引用')).toBeTruthy();
+      expect(screen.getByText('被页面引用')).toBeTruthy();
     });
   });
 

@@ -1,5 +1,5 @@
 /**
- * photos/fileAccess.ts — 主题文件夹里图片和通用文件的打开：左栏缩略图、预览图、文件信息、用系统应用打开。
+ * photos/fileAccess.ts — 主题文件夹里图片和通用文件的打开：左栏缩略图、预览图、给助手看的图、文件信息、用系统应用打开。
  *
  * 图片的原文件一律不动。缩略图和浏览器显示不了的格式（HEIC、RAW、TIFF）转出来的预览图放在
  * <数据目录>/photos/file-cache/，按路径 + 大小 + 修改时间命名，文件一改自然换一份。
@@ -12,6 +12,7 @@ import path from 'node:path';
 import { nativeImage, shell } from 'electron';
 import { tr } from '@reading/core/uiLang';
 import { registerCommand } from '../commands';
+import { readPhotoMeta } from './exif';
 import { IMAGE_CONCURRENCY, sips } from './images';
 import { photosDir, wikiRootFromDb } from './paths';
 
@@ -84,6 +85,47 @@ export function imagePreview(src: string): Promise<string | null> {
   });
 }
 
+/** 给助手看的图：长边缩到这个范围里（工具传 1024） */
+const MODEL_EDGE_MIN = 64;
+const MODEL_EDGE_MAX = 2048;
+
+export interface ModelImage {
+  mime: string;
+  /** JPEG 的 base64 */
+  data: string;
+  /** 原图显示方向的宽高（EXIF / sips 量不到就用转出来那张的） */
+  width: number;
+  height: number;
+  /** EXIF 拍摄时间（毫秒）；没有 EXIF 时间就不给（不拿文件修改时间充数） */
+  taken?: number;
+}
+
+/**
+ * 给助手看的图（browse_topics read 图片资料）：转成 JPEG、长边缩到 maxEdge（比它小的不放大），
+ * 转好的那张放缓存（同预览图），返回 base64。HEIC 等格式同预览图一样靠 sips / nativeImage 转；转不了返回 null
+ */
+export function imageForModel(src: string, maxEdge: number): Promise<ModelImage | null> {
+  const edge = Math.min(MODEL_EDGE_MAX, Math.max(MODEL_EDGE_MIN, Math.round(maxEdge) || 1024));
+  return limited(async () => {
+    const cached = await cachedPath(src, `model-${edge}`);
+    if (!cached) return null;
+    // 拍摄时间缺省本该取 mtime，传 NaN 让它缺省成 NaN，就分得出「EXIF 里没有」
+    const meta = await readPhotoMeta(src, Number.NaN);
+    const small = meta.width != null && meta.height != null && Math.max(meta.width, meta.height) <= edge;
+    if (!cached.ready && !(await convert(src, cached.dest, small ? null : edge))) return null;
+    const bytes = await fs.readFile(cached.dest).catch(() => null);
+    if (!bytes?.length) return null;
+    const shown = nativeImage.createFromBuffer(bytes).getSize();
+    return {
+      mime: 'image/jpeg',
+      data: bytes.toString('base64'),
+      width: meta.width ?? shown.width,
+      height: meta.height ?? shown.height,
+      ...(Number.isFinite(meta.takenAt) ? { taken: meta.takenAt } : {}),
+    };
+  });
+}
+
 function absolute(a: { path?: unknown }): string {
   const file = String(a.path ?? '');
   if (!path.isAbsolute(file)) throw new Error(tr(`不是绝对路径：${file}`, `Not an absolute path: ${file}`));
@@ -92,6 +134,7 @@ function absolute(a: { path?: unknown }): string {
 
 registerCommand('image_thumb', a => imageThumb(absolute(a)));
 registerCommand('image_preview', a => imagePreview(absolute(a)));
+registerCommand('image_for_model', a => imageForModel(absolute(a), Number(a.maxEdge)));
 registerCommand('file_info', async a => {
   const st = await fs.stat(absolute(a)).catch(() => null);
   return st?.isFile() ? { size: st.size, mtimeMs: Math.round(st.mtimeMs) } : null;

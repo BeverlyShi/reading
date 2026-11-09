@@ -35,6 +35,8 @@ export interface DeepParseResult {
   seedText?: string;  // set by EpubParser: first chapter text (≤2000 chars) for lightweight AI
   scanError?: string; // set by PdfParser: 'SCANNED_PDF' when no text layer found
   introText?: string; // set by EpubParser (BEV-189): 前言/序言章节正文前 1500 字
+  /** set by PdfParser：逐页文字，page 从 1 起、一页不漏（空白页 / 扫描版的页 text 为 ''），落 book_pages */
+  pages?: Array<{ page: number; text: string }>;
 }
 
 export interface BookParser {

@@ -33,8 +33,8 @@
     "inTopic": "还在主题<b>「{{title}}」</b>里，删除后会从这个主题里一起消失。",
     "irreversible": "删除后无法恢复。",
     "albumTitle": "删除照片集「{{title}}」？",
-    "albumBody_other": "里面的 {{count}} 张照片会一起删除，引用它们的总结页里会显示「照片已删除」。",
-    "albumBodyNoCount": "里面的照片会一起删除，引用它们的总结页里会显示「照片已删除」。",
+    "albumBody_other": "里面的 {{count}} 张照片会一起删除，引用它们的页面里会显示「照片已删除」。",
+    "albumBodyNoCount": "里面的照片会一起删除，引用它们的页面里会显示「照片已删除」。",
     "albumConfirm": "删除照片集"
   },
   "filters": {
@@ -111,7 +111,7 @@
     "filterLabel": "按类型筛选",
     "filters": {
       "all": "全部",
-      "summary": "总结",
+      "summary": "页面",
       "doc": "文档",
       "media": "音视频",
       "photos": "照片集",

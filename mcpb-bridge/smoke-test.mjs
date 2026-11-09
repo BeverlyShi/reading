@@ -117,20 +117,21 @@ test('app 关掉后：工具说明回到中文，但「连不上」仍用最近�
 });
 
 test('写入工具在描述里点明会写数据，否则模型会当成只读工具随手调', () => {
-  for (const name of ['manage_feeds', 'manage_topics', 'edit_page']) {
+  for (const name of ['manage_feeds', 'manage_topics', 'manage_files', 'edit_page']) {
     assert.match(TOOLS.find(t => t.name === name).description, /写入/);
   }
 });
 
 test('调用超时按工具分档，各档比 Rust 侧多 5 秒，都在 Claude 的 240 秒之内', () => {
-  // 只有 manage_topics 走长档：它的 move 动作接了原 import_article 的抓取解析职责
-  assert.equal(callTimeoutMs('manage_topics'), 230_000);
+  // 只有 manage_files 走长档：它的 import 动作接了原 import_article 的抓取解析职责
+  assert.equal(callTimeoutMs('manage_files'), 230_000);
+  assert.equal(callTimeoutMs('manage_topics'), 125_000);
   assert.equal(callTimeoutMs('edit_page'), 125_000);
   assert.equal(callTimeoutMs('browse_topics'), 125_000);
   assert.equal(callTimeoutMs('未知工具'), 125_000);
 });
 
-test('超时：manage_topics 说导入仍在后台，其余报这件工具那一档的秒数', async () => {
+test('超时：manage_files 说导入仍在后台，其余报这件工具那一档的秒数', async () => {
   const timeout = () => Object.assign(new Error('timeout'), { name: 'TimeoutError' });
   const { impl } = fakeFetch(async url => {
     if (url.endsWith('/ping')) return jsonResponse(200, { ok: true });
@@ -139,7 +140,7 @@ test('超时：manage_topics 说导入仍在后台，其余报这件工具那一
 
   const bridge = createBridge({ token: 'tk', fetchImpl: impl });
   await assert.rejects(
-    () => bridge.call('manage_topics', { action: 'move', items: ['https://example.com'] }),
+    () => bridge.call('manage_files', { action: 'import', items: ['https://example.com'], to: '待整理' }),
     e => e instanceof BridgeError && e.message.includes('导入仍在后台进行'),
   );
   await assert.rejects(

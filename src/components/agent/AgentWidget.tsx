@@ -64,7 +64,7 @@ function liveLabel(blocks: AgentBlock[], t: ReturnType<typeof useTranslation<'ag
   const turn = blocks.slice(start);
   const running = [...turn].reverse().find(b => b.kind === 'tool' && b.status === 'running');
   if (running?.kind === 'tool') {
-    const known = ['check_feeds', 'browse_topics', 'manage_topics', 'manage_feeds', 'edit_page', 'transcribe_media', 'get_app_context', 'read', 'ls', 'grep', 'find', 'bash'] as const;
+    const known = ['check_feeds', 'browse_topics', 'manage_topics', 'manage_files', 'manage_feeds', 'edit_page', 'transcribe_media', 'get_app_context', 'read', 'ls', 'grep', 'find', 'bash'] as const;
     const label = (known as readonly string[]).includes(running.tool) ? t(`tool.${running.tool as (typeof known)[number]}`) : t('tool.other');
     return t('toolRunning', { label });
   }

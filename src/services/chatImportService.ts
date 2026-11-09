@@ -33,6 +33,8 @@ export interface ChatImportSource {
   value: string;
   /** 展示名（附件 chip 上那个）；缺省从 value 推 */
   name?: string;
+  /** 主题即文件夹布局下这一条落进哪个文件夹（相对 wiki 根）；缺省 = 待整理 */
+  destDir?: string;
 }
 
 /** 一条来源的导入结局。既喂模型（toolRuntime 转文案），也喂 UI（对话内书卡片） */
@@ -57,6 +59,8 @@ export interface ChatImportDeps {
     sources: ParseSource[],
     onDeepParseError?: (bookId: string, error: string) => void,
     onClassified?: (bookId: string, result: LightweightAiResult) => void,
+    /** 新布局下落进哪个文件夹（见 bookService.ImportBookOptions） */
+    opts?: { destDir?: string | null },
   ) => Promise<ImportResult[]>;
   /** 查重命中时回查那本已在架上的书（报出它的标题与主题） */
   findBookByPath: (path: string) => Book | undefined;
@@ -68,8 +72,8 @@ export interface ChatImportDeps {
 }
 
 export const productionChatImportDeps: ChatImportDeps = {
-  importBooks: (sources, onDeepParseError, onClassified) =>
-    useBookStore.getState().importBooks(sources, onDeepParseError, onClassified),
+  importBooks: (sources, onDeepParseError, onClassified, opts) =>
+    useBookStore.getState().importBooks(sources, onDeepParseError, onClassified, opts),
   findBookByPath: path => useBookStore.getState().books.find(b => b.filePath === path),
   topicNameOf: async topicId => {
     if (!topicId) return null;
@@ -84,6 +88,8 @@ export const productionChatImportDeps: ChatImportDeps = {
 export interface ImportToBookshelfOptions {
   deps?: Partial<ChatImportDeps>;
   timeoutMs?: number;
+  /** 任何格式都收（放进主题文件夹，同导入弹窗的 files 模式）：不支持解析的落成「文件」格式 */
+  anyFormat?: boolean;
   /** 已废弃：导入不再等 AI 归类，留着只为不破坏既有调用方 */
   classifyCapMs?: number;
 }
@@ -149,9 +155,9 @@ export async function importToBookshelf(
 
   async function runOne(item: ChatImportSource): Promise<ChatImportOutcome> {
     const base = { source: item.value, title: displayName(item) };
-    const [result] = await deps.importBooks(
-      [{ type: 'path', path: item.value } satisfies ParseSource],
-    );
+    const [result] = item.destDir
+      ? await deps.importBooks([{ type: 'path', path: item.value } satisfies ParseSource], undefined, undefined, { destDir: item.destDir })
+      : await deps.importBooks([{ type: 'path', path: item.value } satisfies ParseSource]);
 
     if (!result) {
       return { ...base, status: 'failed', errorCode: 'PARSE_FAILED', reason: i18n.t('import:chat.noResult') };
@@ -163,6 +169,8 @@ export async function importToBookshelf(
         ...base,
         status: 'duplicate',
         ...(existing ? { title: existing.title, bookId: existing.id, format: existing.format } : {}),
+        // 新布局按内容查重，路径对不上；以导入链路报的那本为准
+        ...(!existing && result.existingBookId ? { bookId: result.existingBookId } : {}),
         topicName,
         ...(existing ? { importedAgo: importedAgoText(existing.createdAt, deps.now()) } : {}),
       };
@@ -213,7 +221,7 @@ export async function importToBookshelf(
 
   try {
     for (const item of items) {
-      const invalid = validate(item);
+      const invalid = validate(item, options.anyFormat);
       if (invalid) {
         outcomes.push({ source: item.value, title: displayName(item), ...invalid });
         continue;
@@ -248,7 +256,7 @@ export async function importToBookshelf(
 }
 
 /** 收不下的来源提前拦掉：省一次必然失败的解析，也给模型一句能复述的理由 */
-function validate(item: ChatImportSource): Pick<ChatImportOutcome, 'status' | 'errorCode' | 'reason'> | null {
+function validate(item: ChatImportSource, anyFormat = false): Pick<ChatImportOutcome, 'status' | 'errorCode' | 'reason'> | null {
   const value = item.value.trim();
   if (!value) {
     return { status: 'failed', errorCode: 'EMPTY_SOURCE', reason: i18n.t('import:chat.emptySource') };
@@ -259,7 +267,162 @@ function validate(item: ChatImportSource): Pick<ChatImportOutcome, 'status' | 'e
       : { status: 'failed', errorCode: 'BAD_URL', reason: i18n.t('import:chat.badUrl') };
   }
   if (isHttpUrl(value)) return null; // 模型把 kind 标错时按内容走，不为一个标签报错
-  return isSupportedImportPath(value)
+  return anyFormat || isSupportedImportPath(value)
     ? null
     : { status: 'failed', errorCode: 'UNSUPPORTED_FORMAT', reason: i18n.t('import:chat.unsupportedFormat') };
+}
+
+// ── 放进主题文件夹（助手 manage_files 的 import）─────────────────────────────
+
+/** 放进文件夹的一条来源：网址、本机文件或文件夹、订阅条目（value 是条目的完整 id） */
+export interface FolderImportSource {
+  kind: 'url' | 'file' | 'feed';
+  value: string;
+}
+
+/** 放进文件夹的结局：imported / transcribing / background / failed 同导入；撞了重复的按界面口径成 skipped / aliased，或挪过来算 imported */
+export interface FolderImportOutcome {
+  /** 来自哪一条来源 */
+  source: string;
+  /** 文件夹展开出来的那个文件 */
+  file?: string;
+  status: 'imported' | 'skipped' | 'aliased' | 'transcribing' | 'background' | 'failed';
+  title: string;
+  bookId?: string;
+  /** 资料所在的位置；aliased 是新放的替身 */
+  rel?: string;
+  /** 库里本来就有、原在待整理，这次挪了过来 */
+  movedFromInbox?: boolean;
+  /** skipped / aliased：已有那份存放在哪个主题 */
+  existingTopic?: string;
+  reason?: string;
+}
+
+export interface FolderImportOptions {
+  /** 把订阅条目收录成资料（落待整理）；已收录过的还旧账，created=false */
+  saveFeedItem?: (itemId: string) => Promise<{ bookId: string; created: boolean }>;
+  timeoutMs?: number;
+  deps?: Partial<ChatImportDeps>;
+}
+
+/**
+ * 导入进 destDir（相对 wiki 根）：本机文件夹先清点成逐个文件、保留原来的结构（同导入弹窗的 runFilesPlan），
+ * 网址和文件走 importToBookshelf（同一个等待窗口，超时转后台，导完照样落在 destDir），订阅条目先收录成资料。
+ * 撞了重复的按界面那一套（bookRefs.classifyDuplicate）：目标主题里已有 → 跳过；还在待整理 → 挪过来；在别的主题 → 放替身。
+ * 逐条给结局，不抛错。
+ */
+export async function importIntoFolder(
+  sources: FolderImportSource[],
+  destDir: string,
+  options: FolderImportOptions = {},
+): Promise<FolderImportOutcome[]> {
+  const [{ scanImportPaths }, { importSubDir }, refs, { moveBooksToFolder, refreshWikiViews }, { getAllBooks }, { useWikiStore }, { useWikiIndexStore }] =
+    await Promise.all([
+      import('./photoService'),
+      import('./fileService'),
+      import('./sources/bookRefs'),
+      import('./sources/bookFolders'),
+      import('./bookService'),
+      import('@/stores/wikiStore'),
+      import('@/stores/wikiIndexStore'),
+    ]);
+  const dir = destDir.replace(/^\/+|\/+$/g, '');
+  const outcomes: FolderImportOutcome[] = [];
+  const items: Array<ChatImportSource & { origin: string; file?: string }> = [];
+  const feeds: string[] = [];
+
+  for (const source of sources) {
+    if (source.kind === 'feed') {
+      feeds.push(source.value);
+      continue;
+    }
+    if (source.kind === 'file') {
+      const scan = await scanImportPaths([source.value], 'files').catch(() => null);
+      if (scan && scan.roots.length > 0) {
+        const files = scan.plan.categories.flatMap(category => category.files);
+        if (files.length === 0) {
+          outcomes.push({ source: source.value, status: 'failed', title: getFileName(source.value), reason: i18n.t('import:chat.emptyFolder') });
+        }
+        for (const file of files) {
+          const sub = importSubDir(file, scan.roots);
+          items.push({ kind: 'file', value: file, destDir: sub ? `${dir}/${sub}` : dir, origin: source.value, file });
+        }
+        continue;
+      }
+    }
+    items.push({ kind: source.kind, value: source.value, destDir: dir, origin: source.value });
+  }
+
+  const imported = items.length > 0
+    ? await importToBookshelf(items, { anyFormat: true, ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}), ...(options.deps ? { deps: options.deps } : {}) })
+    : [];
+  let books = await getAllBooks().catch(() => [] as Book[]);
+  const root = useWikiStore.getState().root;
+  const handled = new Set<string>();
+  let touched = false;
+  const firstSegment = (rel: string) => rel.split('/')[0];
+
+  /** 一本已在库里的书按界面口径放进 target：新收录的直接挪；重复的看它现在在哪 */
+  const settle = async (book: Book, target: string, head: Omit<FolderImportOutcome, 'status'>, isNew: boolean): Promise<FolderImportOutcome> => {
+    const base = { ...head, title: book.title, bookId: book.id };
+    if (!root) return { ...base, status: 'failed', reason: i18n.t('import:chat.duplicateUnknown') };
+    const index = useWikiIndexStore.getState().index;
+    const place = handled.has(book.id) ? 'same' : refs.classifyDuplicate(book, target, index);
+    handled.add(book.id);
+    if (isNew || place === 'inbox') {
+      const moves = await moveBooksToFolder(root, [book.id], target, { index });
+      touched ||= moves.length > 0;
+      return { ...base, status: 'imported', ...((moves[0]?.to ?? book.relPath) ? { rel: moves[0]?.to ?? book.relPath! } : {}), ...(isNew ? {} : { movedFromInbox: true }) };
+    }
+    if (place === 'same') {
+      return { ...base, status: 'skipped', ...(book.relPath ? { rel: book.relPath, existingTopic: firstSegment(book.relPath) } : {}) };
+    }
+    const rel = await refs.addBookRef(root, book, target);
+    touched = true;
+    return { ...base, status: 'aliased', rel, ...(book.relPath ? { existingTopic: firstSegment(book.relPath) } : {}) };
+  };
+
+  for (const [i, outcome] of imported.entries()) {
+    const item = items[i];
+    const head = { source: item.origin, ...(item.file ? { file: item.file } : {}), title: outcome.title, ...(outcome.bookId ? { bookId: outcome.bookId } : {}) };
+    const book = outcome.bookId ? books.find(each => each.id === outcome.bookId) : undefined;
+    try {
+      switch (outcome.status) {
+        case 'imported':
+        case 'transcribing':
+          outcomes.push({ ...head, status: outcome.status, ...(book?.relPath ? { rel: book.relPath } : {}) });
+          break;
+        case 'background':
+          outcomes.push({ ...head, status: 'background' });
+          break;
+        case 'duplicate':
+          outcomes.push(book
+            ? await settle(book, item.destDir ?? dir, head, false)
+            : { ...head, status: 'failed', reason: i18n.t('import:chat.duplicateUnknown') });
+          break;
+        default:
+          outcomes.push({ ...head, status: 'failed', reason: outcome.reason ?? i18n.t('import:chat.unknownReason') });
+      }
+    } catch (e) {
+      outcomes.push({ ...head, status: 'failed', reason: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  for (const itemId of feeds) {
+    const head = { source: itemId, title: itemId };
+    try {
+      if (!options.saveFeedItem) throw new Error(i18n.t('import:chat.desktopOnly'));
+      const saved = await options.saveFeedItem(itemId);
+      books = await getAllBooks();
+      const book = books.find(each => each.id === saved.bookId);
+      outcomes.push(book
+        ? await settle(book, dir, { ...head, bookId: saved.bookId }, saved.created)
+        : { ...head, bookId: saved.bookId, status: 'failed', reason: i18n.t('import:chat.duplicateUnknown') });
+    } catch (e) {
+      outcomes.push({ ...head, status: 'failed', reason: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  if (touched) await refreshWikiViews();
+  return outcomes;
 }

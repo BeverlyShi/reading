@@ -31,43 +31,35 @@ export class PdfParser implements BookParser {
     const pdfDoc = await loadingTask.promise;
     const numPages = pdfDoc.numPages;
 
-    // Detect scanned PDF: check first page for any extractable text
-    const firstPage = await pdfDoc.getPage(1);
-    const firstContent = await firstPage.getTextContent();
-    firstPage.cleanup();
-
-    const hasText = firstContent.items.some(
-      (item) => 'str' in item && (item as { str: string }).str.trim().length > 0,
-    );
-    if (!hasText) {
-      await loadingTask.destroy();
-      return { totalChars: 0, scanError: 'SCANNED_PDF' };
-    }
-
-    const pages: string[] = [];
-    let totalChars = 0;
-
+    // 逐页记录，空白页也留一行（页码才对得上）；rawText 只拼有字的页。
+    // 每页都抽：封面是整页图片的 PDF 后面照样有字，不能只看第一页
+    const pages: Array<{ page: number; text: string }> = [];
     for (let i = 1; i <= numPages; i++) {
-      try {
-        const page = await pdfDoc.getPage(i);
-        const content = await page.getTextContent();
-        const pageText = content.items
-          .map((item) => ('str' in item ? (item as { str: string }).str : ''))
-          .join(' ')
-          .replace(/\s+/g, ' ')
-          .trim();
-        if (pageText) {
-          pages.push(pageText);
-          totalChars += pageText.length;
-        }
-        page.cleanup();
-      } catch {
-        // skip unreadable pages
-      }
+      pages.push({ page: i, text: await this.pageText(pdfDoc, i) });
     }
 
     await loadingTask.destroy();
-    return { totalChars, rawText: pages.join('\n\n') };
+    const texts = pages.map(p => p.text).filter(Boolean);
+    // 一页字都没有才算扫描版；页数照样记满，助手据此按页转图片读
+    if (texts.length === 0) return { totalChars: 0, scanError: 'SCANNED_PDF', pages };
+    const totalChars = texts.reduce((sum, text) => sum + text.length, 0);
+    return { totalChars, rawText: texts.join('\n\n'), pages };
+  }
+
+  /** 一页的文字（空白折成单个空格、去首尾空白）；这一页读不出来记成空串，不中断整本 */
+  private async pageText(pdfDoc: pdfjsLib.PDFDocumentProxy, pageNumber: number): Promise<string> {
+    try {
+      const page = await pdfDoc.getPage(pageNumber);
+      const content = await page.getTextContent();
+      page.cleanup();
+      return content.items
+        .map((item) => ('str' in item ? (item as { str: string }).str : ''))
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    } catch {
+      return '';
+    }
   }
 
   private async toBuffer(source: ParseSource): Promise<ArrayBuffer> {
