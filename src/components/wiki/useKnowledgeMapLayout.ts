@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   readKnowledgeGroups, readKnowledgeLayout, readMapLayout, saveMapLayout, UNCLASSIFIED_KEY, type MapLayoutDoc,
 } from '@/services/wiki/knowledgeMapStorage';
@@ -107,6 +107,9 @@ export function useKnowledgeMapLayout(root: string, graph: RelationMap, canPrune
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
   const [writable, setWritable] = useState(false);
+  // 布局只看这份输入：改状态、改标题这类不动点线与归属的改动也会换出新图对象，按对象身份重跑就是白读盘、白排、白写盘
+  const input = useMemo(() => layoutInputOf(graph), [graph]);
+  const shape = useMemo(() => JSON.stringify(input), [input]);
 
   useEffect(() => {
     const task = ++generation.current;
@@ -120,7 +123,6 @@ export function useKnowledgeMapLayout(root: string, graph: RelationMap, canPrune
     setError(null);
     setWritable(false);
     if (!loading) void (async () => {
-      const input = layoutInputOf(graph);
       let doc = memory.current.doc;
       try {
         if (!doc) {
@@ -178,7 +180,7 @@ export function useKnowledgeMapLayout(root: string, graph: RelationMap, canPrune
       }
     })();
     return () => { generation.current++; worker?.terminate(); };
-  }, [root, graph, canPrune, loading, retry]);
+  }, [root, shape, canPrune, loading, retry]); // eslint-disable-line react-hooks/exhaustive-deps -- input 随 shape 一起变
 
   /** 挪一个或多个节点（拖整块主题框时主题落点和成员一起挪，相对位置不变）：只产生一次状态更新 */
   const moveMany = useCallback((updates: GraphPositions) => {

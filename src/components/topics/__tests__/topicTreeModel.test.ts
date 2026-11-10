@@ -68,6 +68,15 @@ describe('buildTopicTree', () => {
     expect(rows.map(r => r.node.name)).toEqual(['论文', 'MemGPT']);
   });
 
+  it('存放在本主题、别的主题有替身的原文标成 shared；替身行本身不标', () => {
+    const withRefs = { ...index, sourceRefs: new Map([['别的主题/MemGPT 引用.md', 'b1'], [`${T}/京都相册 引用.md`, 'b3']]) };
+    const shared = buildTopicTree(T, entries, withRefs, books);
+    const papers = shared.find(n => n.name === '论文') as Extract<TopicTreeNode, { kind: 'folder' }>;
+    expect(papers.children[0]).toMatchObject({ bookId: 'b1', shared: true });
+    // 本主题自己的替身不算「别的主题在用」
+    expect(shared.find(n => n.name === '京都相册')).not.toHaveProperty('shared');
+  });
+
   it('平铺只展开 expanded 里的文件夹', () => {
     const rows = flattenTopicTree(tree, new Set([`${T}/论文`]));
     expect(rows.map(r => [r.node.name, r.depth])).toContainEqual(['MemGPT', 1]);

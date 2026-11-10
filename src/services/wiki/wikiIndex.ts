@@ -729,3 +729,40 @@ export function updateWikiIndexPage(
 
   return assembleWikiIndex(seeds, prev.bookLocations);
 }
+
+/**
+ * 一页换了路径（改名）：原位置上换成新 rel 的这一页，其余页复用上一轮的解析产物。
+ * 新路径落不进任何槽时原样返回，交给全量重建。
+ */
+export function moveWikiIndexPage(
+  prev: WikiIndex,
+  from: string,
+  to: string,
+  text: string,
+  mtimeMs: number | null,
+): WikiIndex {
+  const ctx = layoutOfIndex(prev);
+  const slot = slotOf(to, ctx.topicDirs);
+  if (slot === null || (slot.kind === 'legacy' && slot.type === 'source')) return prev;
+  const next = seedFromText(to, text, mtimeMs, ctx);
+
+  const seeds: PageSeed[] = [];
+  let replaced = false;
+  for (const page of prev.byRel.values()) {
+    if (page.rel === from) {
+      seeds.push(next);
+      replaced = true;
+    } else if (page.rel !== to) {
+      seeds.push(seedOfPage(page));
+    }
+  }
+  for (const snapshot of snapshotSeeds(prev)) {
+    if (snapshot.rel !== from && snapshot.rel !== to) seeds.push(snapshot);
+  }
+  for (const failed of prev.readFailures) {
+    if (failed !== from && failed !== to) seeds.push({ rel: failed, failed: true });
+  }
+  if (!replaced) seeds.push(next);
+
+  return assembleWikiIndex(seeds, prev.bookLocations);
+}

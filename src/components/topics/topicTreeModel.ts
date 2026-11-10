@@ -30,9 +30,33 @@ export type TopicTreeNode =
     unseen: boolean;
     /** 这一行是替身：rel 是替身文件，真文件在 fileRel（别的主题里） */
     reference?: boolean;
+    /** 文件存放在本主题、别的主题也有它的替身：从本主题拿掉是交给别的主题，不是删 */
+    shared?: boolean;
     /** 真文件的位置（图片缩略图读它）；普通原文就是 rel */
     fileRel: string;
+    /** 拖进来还没导入完的占位行：先占住最终位置，导入完被真文件那一行替换 */
+    pending?: TreeImportRow;
   };
+
+export type TreeImportStatus = 'scanning' | 'queued' | 'importing' | 'failed' | 'done';
+
+/** 导入队列里的一项（treeImportStore），合进树时只看这些 */
+export interface TreeImportRow {
+  id: string;
+  /** 落进哪个文件夹（相对 wiki 根） */
+  dir: string;
+  name: string;
+  format: Book['format'];
+  /** 字节数，估进度用；文件夹里扫出来的文件是 0 */
+  size: number;
+  status: TreeImportStatus;
+  startedAt?: number;
+  error?: string;
+  /** 拖进来的是文件夹、还在清点里面有什么 */
+  folder?: boolean;
+  /** 导入完的真实位置 */
+  rel?: string;
+}
 
 const collator = new Intl.Collator('zh-Hans-CN', { numeric: true, sensitivity: 'base' });
 
@@ -43,6 +67,14 @@ function baseName(rel: string): string {
 function parentOf(rel: string): string {
   const i = rel.lastIndexOf('/');
   return i < 0 ? '' : rel.slice(0, i);
+}
+
+function compareNodes(a: TopicTreeNode, b: TopicTreeNode): number {
+  const rank = (n: TopicTreeNode) => {
+    if (n.kind === 'folder') return 0;
+    return n.kind === 'page' && (n.pageType === 'concept' || n.pageType === 'entity') ? 2 : 1;
+  };
+  return rank(a) - rank(b) || collator.compare(a.name, b.name);
 }
 
 /**
@@ -61,6 +93,9 @@ export function buildTopicTree(
     if (book.relPath) bookByRel.set(book.relPath, book);
     bookById.set(book.id, book);
   }
+  /** 在别的主题里有替身的书 */
+  const sharedIds = new Set<string>();
+  for (const [rel, bookId] of index.sourceRefs ?? []) if (!rel.startsWith(prefix)) sharedIds.add(bookId);
   const bookNode = (book: (typeof books)[number], rel: string, reference = false): TopicTreeNode => ({
     kind: 'book',
     rel,
@@ -70,6 +105,7 @@ export function buildTopicTree(
     unseen: book.firstOpenedAt == null,
     fileRel: book.relPath ?? rel,
     ...(reference ? { reference } : {}),
+    ...(!reference && sharedIds.has(book.id) ? { shared: true } : {}),
   });
   const placed = new Set<string>();
 
@@ -130,13 +166,7 @@ export function buildTopicTree(
   }
 
   const sortLevel = (nodes: TopicTreeNode[]) => {
-    nodes.sort((a, b) => {
-      const rank = (n: TopicTreeNode) => {
-        if (n.kind === 'folder') return 0;
-        return n.kind === 'page' && (n.pageType === 'concept' || n.pageType === 'entity') ? 2 : 1;
-      };
-      return rank(a) - rank(b) || collator.compare(a.name, b.name);
-    });
+    nodes.sort(compareNodes);
     for (const node of nodes) if (node.kind === 'folder') sortLevel(node.children);
   };
   sortLevel(rootChildren);
@@ -160,6 +190,51 @@ export function filterTopicTree(nodes: readonly TopicTreeNode[], query: string):
   return out;
 }
 
+/**
+ * 把导入中的文件按最终位置插进树（和真文件同一套排序）；还不存在的子文件夹先搭出来。
+ * 导入完、真文件已经进树的不再出占位；真文件还没刷出来时占位继续转。
+ */
+export function mergeTreeImports(topicDir: string, nodes: readonly TopicTreeNode[], items: readonly TreeImportRow[]): TopicTreeNode[] {
+  const own = items.filter(item => item.dir === topicDir || item.dir.startsWith(`${topicDir}/`));
+  if (own.length === 0) return nodes as TopicTreeNode[];
+  const known = new Set<string>();
+  const clone = (level: readonly TopicTreeNode[]): TopicTreeNode[] => level.map(node => {
+    known.add(node.rel);
+    if (node.kind === 'book') known.add(node.fileRel);
+    return node.kind === 'folder' ? { ...node, children: clone(node.children) } : node;
+  });
+  const root = clone(nodes);
+  const touched = new Set<TopicTreeNode[]>();
+  for (const item of own) {
+    if (item.status === 'done' && (!item.rel || known.has(item.rel))) continue;
+    let level = root;
+    let dir = topicDir;
+    for (const segment of item.dir.slice(topicDir.length + 1).split('/').filter(Boolean)) {
+      dir = `${dir}/${segment}`;
+      let folder = level.find((node): node is Extract<TopicTreeNode, { kind: 'folder' }> => node.kind === 'folder' && node.rel === dir);
+      if (!folder) {
+        folder = { kind: 'folder', rel: dir, name: segment, children: [] };
+        level.push(folder);
+        touched.add(level);
+      }
+      level = folder.children;
+    }
+    level.push({
+      kind: 'book',
+      rel: `${item.dir}/.importing-${item.id}`,
+      name: item.name,
+      bookId: '',
+      format: item.format,
+      unseen: false,
+      fileRel: '',
+      pending: item,
+    });
+    touched.add(level);
+  }
+  for (const level of touched) level.sort(compareNodes);
+  return root;
+}
+
 /** 平铺成可见行（搜索时文件夹全部展开） */
 export interface TopicTreeRow {
   node: TopicTreeNode;
@@ -181,6 +256,98 @@ export function flattenTopicTree(nodes: readonly TopicTreeNode[], expanded: Read
 export function canDropInto(node: TopicTreeNode, targetDir: string): boolean {
   if (parentOf(node.rel) === targetDir) return false;
   return !(node.kind === 'folder' && (targetDir === node.rel || targetDir.startsWith(`${node.rel}/`)));
+}
+
+/** 一组一起拖：任何一项进不去（文件夹拖进自己里面）整组都放不下；全都已经在这里也不算落点 */
+export function canDropAllInto(nodes: readonly TopicTreeNode[], targetDir: string): boolean {
+  if (nodes.some(node => node.kind === 'folder' && (targetDir === node.rel || targetDir.startsWith(`${node.rel}/`)))) return false;
+  return nodes.some(node => parentOf(node.rel) !== targetDir);
+}
+
+export interface TreeMove {
+  from: string;
+  to: string;
+}
+
+/** 松手就先让树变成结果的样子，后台再真的挪 / 删；真结果到了这一步自动失效（找不到 from 了） */
+export type TreeOptimisticOp =
+  /** nodes 是松手那一刻的行（和 moves 一一对应）：后台刷新到一半、两头都找不到它时，靠它在新位置先顶着 */
+  | { kind: 'move'; targetDir: string; moves: TreeMove[]; nodes: TopicTreeNode[] }
+  | { kind: 'delete'; rels: string[] }
+  /** 改名：同一层里 from 换成 to、显示新名字；node 同样是两头都找不到时顶上的那一行 */
+  | { kind: 'rename'; from: string; to: string; name: string; node: TopicTreeNode };
+
+function levelOf(topicDir: string, nodes: TopicTreeNode[], dir: string): TopicTreeNode[] | null {
+  if (dir === topicDir) return nodes;
+  let level = nodes;
+  let at = topicDir;
+  for (const segment of dir.slice(topicDir.length + 1).split('/')) {
+    at = `${at}/${segment}`;
+    const folder = level.find(node => node.kind === 'folder' && node.rel === at);
+    if (!folder || folder.kind !== 'folder') return null;
+    level = folder.children;
+  }
+  return level;
+}
+
+/** 预估挪过去之后的位置：撞名按「名字 2」，和真正落盘的规则一样 */
+export function planTreeMoves(topicDir: string, nodes: TopicTreeNode[], picked: readonly TopicTreeNode[], targetDir: string): TreeMove[] {
+  const taken = new Set((levelOf(topicDir, nodes, targetDir) ?? []).map(node => node.rel));
+  return picked.map(node => {
+    const name = baseName(node.rel);
+    const dot = name.lastIndexOf('.');
+    const stem = dot > 0 ? name.slice(0, dot) : name;
+    const ext = dot > 0 ? name.slice(dot) : '';
+    let to = `${targetDir}/${name}`;
+    for (let n = 2; taken.has(to); n += 1) to = `${targetDir}/${stem} ${n}${ext}`;
+    taken.add(to);
+    return { from: node.rel, to };
+  });
+}
+
+function rebaseNode(node: TopicTreeNode, to: string): TopicTreeNode {
+  if (node.kind === 'folder') {
+    return { ...node, rel: to, children: node.children.map(child => rebaseNode(child, `${to}/${baseName(child.rel)}`)) };
+  }
+  // 原文的 fileRel 不动：文件还没挪完，缩略图要读得到
+  return { ...node, rel: to };
+}
+
+export function applyTreeOp(topicDir: string, nodes: TopicTreeNode[], op: TreeOptimisticOp): TopicTreeNode[] {
+  const moves = op.kind === 'move' ? op.moves : op.kind === 'rename' ? [{ from: op.from, to: op.to }] : [];
+  const leaving = new Set(op.kind === 'delete' ? op.rels : moves.map(move => move.from));
+  const pulled = new Map<string, TopicTreeNode>();
+  const present = new Set<string>();
+  const strip = (level: readonly TopicTreeNode[]): TopicTreeNode[] => level.flatMap<TopicTreeNode>(node => {
+    present.add(node.rel);
+    if (leaving.has(node.rel)) { pulled.set(node.rel, node); return []; }
+    return node.kind === 'folder' ? [{ ...node, children: strip(node.children) }] : [node];
+  });
+  const root = strip(nodes);
+  if (op.kind === 'delete') return pulled.size > 0 ? root : nodes;
+  // 新位置已经有了（真结果进树）就不再补；原处还在就挪过去；原处也没了（刷新到一半）就拿松手时那一行顶上
+  const arriving = moves.flatMap((move, i) => {
+    if (present.has(move.to)) return [];
+    const node = pulled.get(move.from) ?? (op.kind === 'move' ? op.nodes[i] : op.node);
+    if (!node) return [];
+    const moved = rebaseNode(node, move.to);
+    return [op.kind === 'rename' ? { ...moved, name: op.name } : moved];
+  });
+  if (pulled.size === 0 && arriving.length === 0) return nodes;
+  const level = levelOf(topicDir, root, op.kind === 'move' ? op.targetDir : parentOf(op.from));
+  if (!level) return nodes;
+  level.push(...arriving);
+  level.sort(compareNodes);
+  return root;
+}
+
+/** 按 rel 在树里找一行（文件夹里一层层往下找） */
+export function findTreeNode(nodes: readonly TopicTreeNode[], rel: string): TopicTreeNode | null {
+  for (const node of nodes) {
+    if (node.rel === rel) return node;
+    if (node.kind === 'folder' && rel.startsWith(`${node.rel}/`)) return findTreeNode(node.children, rel);
+  }
+  return null;
 }
 
 export { parentOf as treeParentOf, baseName as treeBaseName };

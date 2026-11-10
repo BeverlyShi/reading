@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
     for (const { from, to } of moves) { h.files.set(to, h.files.get(from)!); h.files.delete(from); }
     return moves;
   }),
+  settle: vi.fn(async () => {}),
 }));
 
 vi.mock('@/services/wiki/wikiService', () => ({
@@ -17,8 +18,10 @@ vi.mock('@/services/wiki/wikiService', () => ({
   writeFile: vi.fn(async (_root: string, rel: string, text: string) => { h.files.set(rel, text); }),
   createFile: vi.fn(),
   deleteFile: vi.fn(),
+  commitWiki: vi.fn(async () => {}),
 }));
 vi.mock('@/services/wiki/relocate', () => ({ relocate: h.relocate, rekeyRelState: vi.fn() }));
+vi.mock('@/stores/wikiIndexStore', () => ({ settleRenamedPages: h.settle }));
 vi.mock('@/services/wiki/pageAttribution', () => ({ markUserEdit: vi.fn(async () => {}) }));
 
 import { buildWikiIndex } from '@/services/wiki/wikiIndex';
@@ -57,6 +60,17 @@ describe('新布局的总结改名', () => {
     expect(h.files.get('甲/引用方.md')).toContain('[[新稿]]');
     expect(wiki.createFile).not.toHaveBeenCalled();
     expect(wiki.deleteFile).not.toHaveBeenCalled();
+  });
+
+  it('整次改名只提交一次 git，树和索引只对改到的几页、不整库重读', async () => {
+    const idx = await index();
+    await renameOutput('/wiki', idx, '甲/稿.md', '新稿');
+    expect(h.relocate).toHaveBeenCalledWith('/wiki', expect.anything(), expect.objectContaining({ commit: false, refresh: false }));
+    expect(wiki.writeFile).toHaveBeenCalledWith('/wiki', '甲/引用方.md', expect.stringContaining('[[新稿]]'), { commit: false });
+    expect(wiki.commitWiki).toHaveBeenCalledTimes(1);
+    expect(h.settle).toHaveBeenCalledWith('/wiki', [{ from: '甲/稿.md', to: '甲/新稿.md' }], [
+      { rel: '甲/引用方.md', text: expect.stringContaining('[[新稿]]') },
+    ]);
   });
 
   it('isOutputRel：老规则只认 输出/；给了索引按类型认主题文件夹里的总结', async () => {
