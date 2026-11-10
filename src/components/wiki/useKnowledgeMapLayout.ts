@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   readKnowledgeGroups, readKnowledgeLayout, saveKnowledgeGroups, saveKnowledgeLayout, type KnowledgeGroups,
 } from '@/services/wiki/knowledgeMapStorage';
@@ -83,6 +83,9 @@ export function useKnowledgeMapLayout(root: string, graph: RelationMap, canPrune
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
   const [writable, setWritable] = useState(false);
+  // 布局只看这份输入：改状态、改标题这类不动点线与归属的改动也会换出新图对象，按对象身份重跑就是白读盘、白排、白写盘
+  const input = useMemo(() => layoutInputOf(graph), [graph]);
+  const shape = useMemo(() => JSON.stringify(input), [input]);
 
   useEffect(() => {
     const task = ++generation.current;
@@ -103,7 +106,6 @@ export function useKnowledgeMapLayout(root: string, graph: RelationMap, canPrune
         return;
       }
       if (!active()) return;
-      const input = layoutInputOf(graph);
       // 索引没加载完（canPrune = false）时图不完整，归属可能判错：不按组丢坐标、也不记组，等完整图再说
       const stale = canPrune ? [
         ...staleIds({ ...storedGroups, ...memory.current.groups }, input.groups),
@@ -156,7 +158,7 @@ export function useKnowledgeMapLayout(root: string, graph: RelationMap, canPrune
       }
     })();
     return () => { generation.current++; worker?.terminate(); };
-  }, [root, graph, canPrune, loading, retry]);
+  }, [root, shape, canPrune, loading, retry]); // eslint-disable-line react-hooks/exhaustive-deps -- input 随 shape 一起变
 
   const move = useCallback((id: string, x: number, y: number) => {
     const next = { ...memory.current.positions, [id]: { x, y } };
@@ -174,7 +176,7 @@ export function useKnowledgeMapLayout(root: string, graph: RelationMap, canPrune
   const save = useCallback(() => {
     if (!writable || memory.current.root !== root) return;
     const task = generation.current;
-    const { ids, nodes } = layoutInputOf(graph);
+    const { ids, nodes } = input;
     // 拖到离主题其他节点很远的地方：不撑大主题框，重新摆回框里
     if (canPrune && strayMembers(nodes, memory.current.positions).length > 0) {
       setRetry(n => n + 1);
@@ -185,7 +187,7 @@ export function useKnowledgeMapLayout(root: string, graph: RelationMap, canPrune
       saveKnowledgeGroups(root, memory.current.groups, ids, canPrune),
     ]).then(() => { if (task === generation.current) setError(null); })
       .catch(() => { if (task === generation.current) setError(i18n.t('map:layout.saveFailed')); });
-  }, [root, graph, canPrune, writable]);
+  }, [root, input, canPrune, writable]);
 
   const currentRoot = memory.current.root === root;
   return { positions: currentRoot ? positions : {}, busy: busy || !currentRoot, error, move, moveMany, save, retry: () => setRetry(n => n + 1) };

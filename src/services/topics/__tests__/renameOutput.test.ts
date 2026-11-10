@@ -18,7 +18,9 @@ vi.mock('@/services/wiki/wikiService', () => ({
     fs.files.set(rel, content);
   }),
   deleteFile: vi.fn(async (_root: string, rel: string) => { fs.files.delete(rel); }),
+  commitWiki: vi.fn(async () => {}),
 }));
+vi.mock('@/stores/wikiIndexStore', () => ({ settleRenamedPages: vi.fn(async () => {}) }));
 // 收尾改键（relocate.rekeyRelState）要用到其余导出：非桌面环境下它们读空写空
 vi.mock('@/services/wiki/pageAttribution', async importOriginal => ({
   ...(await importOriginal<typeof import('@/services/wiki/pageAttribution')>()),

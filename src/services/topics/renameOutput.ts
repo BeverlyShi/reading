@@ -20,7 +20,8 @@ import { buildNameIndex } from '@/services/wiki/pageView';
 import { rekeyRelState, relocate } from '@/services/wiki/relocate';
 import { OUTPUT_DIR, type WikiIndex } from '@/services/wiki/wikiIndex';
 import { topicDirOf } from '@/services/wiki/wikiLayout';
-import { createFile, deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
+import { commitWiki, createFile, deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
+import { settleRenamedPages } from '@/stores/wikiIndexStore';
 import { cleanPageTitle, isReservedPageName, treeFileTitles } from './createKnowledge';
 import { isUntitledOutputTitle, nextOutputRel } from './createOutput';
 import { rewriteTopicLinksInText } from './renameTopic';
@@ -101,27 +102,39 @@ export async function renameOutput(root: string, index: WikiIndex, oldRel: strin
   if (newRel.toLowerCase() === oldRel.toLowerCase()) throw new Error(caseOnlyMessage());
   if (index.byRel.has(newRel)) throw new Error(i18n.t('topics:errors.pageNameTaken', { title: newTitle }));
 
+  // i18n-exception: git 提交信息是数据
+  const message = `wiki: 改名 ${oldRel} → ${newRel}`;
+  let rewritten: Array<{ rel: string; text: string }>;
   if (isFolderOutputRel(oldRel)) {
     // 同一个文件夹里改文件名：按 rel 记的状态、写死路径的引用由 relocate 改，按名字的链接下面改
-    // i18n-exception: git 提交信息是数据
-    await relocate(root, [{ from: oldRel, to: newRel }], { index, notifyOpenViews: false, message: `wiki: 改名 ${oldRel} → ${newRel}` });
-    await rewriteNameLinks(root, index, oldRel, newRel);
-    return newRel;
+    const pathRefs: Array<{ rel: string; text: string }> = [];
+    await relocate(root, [{ from: oldRel, to: newRel }], {
+      index, notifyOpenViews: false, commit: false, refresh: false, onRewritten: pages => pathRefs.push(...pages),
+    });
+    // 同一页两种都改到时，按名字改写那一趟是后读的盘，排在后面盖过前面
+    rewritten = [...pathRefs, ...await rewriteNameLinks(root, index, oldRel, newRel)];
+  } else {
+    const content = await readFile(root, oldRel);
+    await createFile(root, newRel, content);
+    await markUserEdit(root, newRel, content).catch(() => { /* 归属记不上不影响改名 */ });
+
+    rewritten = await rewriteNameLinks(root, index, oldRel, newRel);
+
+    await deleteFile(root, oldRel);
+    await rekeyRelState(root, [{ from: oldRel, to: newRel }], { notifyOpenViews: false });
   }
-
-  const content = await readFile(root, oldRel);
-  await createFile(root, newRel, content);
-  await markUserEdit(root, newRel, content).catch(() => { /* 归属记不上不影响改名 */ });
-
-  await rewriteNameLinks(root, index, oldRel, newRel);
-
-  await deleteFile(root, oldRel);
-  await rekeyRelState(root, [{ from: oldRel, to: newRel }], { notifyOpenViews: false });
+  // 整次改名只提交一次、在后台排队；树和索引只对改到的这几页，不等整库重读
+  void commitWiki(root, undefined, message).catch(e => console.warn('[renameOutput] git commit skipped:', e));
+  await settleRenamedPages(root, [{ from: oldRel, to: newRel }], rewritten);
   return newRel;
 }
 
-/** 反链页里指向旧文档的链接改成新名字（按索引同一套名字解析）；每页写盘记人工编辑，某一页失败跳过 */
-async function rewriteNameLinks(root: string, index: WikiIndex, oldRel: string, newRel: string): Promise<void> {
+/**
+ * 反链页里指向旧文档的链接改成新名字（按索引同一套名字解析）；每页写盘记人工编辑，某一页失败跳过。
+ * 写盘不逐页提交（调用方最后统一提交一次），返回实际改写了的页和新正文
+ */
+async function rewriteNameLinks(root: string, index: WikiIndex, oldRel: string, newRel: string): Promise<Array<{ rel: string; text: string }>> {
+  const rewritten: Array<{ rel: string; text: string }> = [];
   const names = buildNameIndex(index);
   for (const rel of new Set(index.backlinks.get(oldRel) ?? [])) {
     const from = index.byRel.get(rel);
@@ -130,10 +143,12 @@ async function rewriteNameLinks(root: string, index: WikiIndex, oldRel: string, 
       const text = await readFile(root, rel);
       const next = rewriteTopicLinksInText(text, names, from.type, oldRel, newRel);
       if (next === text) continue;
-      await writeFile(root, rel, next);
+      await writeFile(root, rel, next, { commit: false });
+      rewritten.push({ rel, text: next });
       await markUserEdit(root, rel, next).catch(() => { /* 归属记不上不影响改写 */ });
     } catch (e) {
       console.warn('[renameOutput] failed to rewrite links, skipped:', rel, e);
     }
   }
+  return rewritten;
 }

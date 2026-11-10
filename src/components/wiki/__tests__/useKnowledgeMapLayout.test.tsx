@@ -42,6 +42,20 @@ describe('整库地图异步布局', () => {
     expect(old.terminate).toHaveBeenCalled();
   });
 
+  it('点线与归属没变（只改了状态、标题）的新图对象：不重读、不重排、不写盘', async () => {
+    storage.readKnowledgeLayout.mockResolvedValue({ 'page:x': { x: 2, y: 3 } });
+    const hook = renderHook(({ g }) => useKnowledgeMapLayout('/a', g, true, false), { initialProps: { g: graph } });
+    await waitFor(() => expect(hook.result.current.busy).toBe(false));
+    const reads = storage.readKnowledgeLayout.mock.calls.length;
+    const saves = storage.saveKnowledgeLayout.mock.calls.length;
+    hook.rerender({ g: { ...graph, nodes: graph.nodes.map(node => ({ ...node, title: '改了名' })) } });
+    expect(hook.result.current.busy).toBe(false);
+    expect(storage.readKnowledgeLayout).toHaveBeenCalledTimes(reads);
+    expect(storage.saveKnowledgeLayout).toHaveBeenCalledTimes(saves);
+    hook.rerender({ g: { ...graph, nodes: [...graph.nodes, { ...graph.nodes[0], id: 'page:y' }] } });
+    await waitFor(() => expect(storage.readKnowledgeLayout.mock.calls.length).toBeGreaterThan(reads));
+  });
+
   it('正在加载不布局不保存；图不完整时坐标只显示，不落盘', async () => {
     storage.readKnowledgeLayout.mockResolvedValue({ 'page:x': { x: 2, y: 3 }, missing: { x: 8, y: 9 } });
     const hook = renderHook(({ loading }) => useKnowledgeMapLayout('/a', graph, false, loading), { initialProps: { loading: true } });

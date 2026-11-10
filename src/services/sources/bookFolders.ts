@@ -126,16 +126,25 @@ export async function moveBooksToFolder(
   root: string,
   bookIds: readonly string[],
   destDir: string,
-  opts: { index?: WikiIndex; message?: string; keepWithin?: string | null } = {},
+  opts: {
+    index?: WikiIndex;
+    message?: string;
+    keepWithin?: string | null;
+    /** 顺带一起挪的页面 / 文件夹：和这批书走同一次提交、同一次刷新 */
+    alsoMove?: readonly RelMove[];
+    onDone?: (done: readonly RelMove[]) => void;
+  } = {},
 ): Promise<Array<RelMove & { bookId: string }>> {
   const locations = await getBookLocations();
   const planned = planBookMoves(bookIds, locations, destDir, takenRels(locations), opts.keepWithin);
-  if (planned.length === 0) return [];
-  const moves = planned.map(({ from, to }) => ({ from, to }));
+  const alsoMove = opts.alsoMove ?? [];
+  if (planned.length === 0 && alsoMove.length === 0) return [];
+  const moves = [...planned.map(({ from, to }) => ({ from, to })), ...alsoMove];
   const done = await relocate(root, moves, {
     index: opts.index,
     // i18n-exception: git 提交信息是数据
     message: opts.message ?? `wiki: 原文移到 ${destDir}`,
+    onDone: opts.onDone,
   });
   const moved = new Set(done.map(move => move.from));
   // 挪进来的主题里本来有它的替身：文件都到这里了，替身不留，否则左栏出现两行

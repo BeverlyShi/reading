@@ -43,6 +43,7 @@ import { remapSavedTabsRels } from '@/components/wiki/pageTabsStorage';
 import { readRecent, recentStorageKey } from '@/services/recent/recentStore';
 import { TOPIC_PINS_KEY, useTopicPinsStore } from '@/stores/topicPinsStore';
 import { useWikiStore } from '@/stores/wikiStore';
+import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 
 const ROOT = '/wiki';
 
@@ -322,6 +323,22 @@ describe('relocate', () => {
     expect(useTopicPinsStore.getState().pins[ROOT]).toEqual(['乙/主题.md']);
     expect(fs.commits).toHaveLength(1);
     expect(useWikiStore.getState().lastRelMoves?.moves).toEqual(expect.arrayContaining([{ from: '甲/a.md', to: '乙/a.md' }]));
+  });
+
+  it('refresh: false 不重列树、不重建索引；改写过路径的页和新正文报给 onRewritten', async () => {
+    fs.files.set('甲/主题.md', '---\nstatus: 未解答\n---\n\n');
+    fs.files.set('甲/a.md', '---\n---\n\n正文');
+    fs.files.set('输出/稿.md', '---\n---\n\n[x](甲/a.md)');
+    const index = await buildWikiIndex({
+      listTree: async () => [...fs.files.keys()].map(relPath => ({ relPath, name: relPath.split('/').pop()!, isDir: false })),
+      readFile: async rel => fs.files.get(rel)!,
+    });
+    const refresh = vi.spyOn(useWikiIndexStore.getState(), 'refresh');
+    const onRewritten = vi.fn();
+    await relocate(ROOT, [{ from: '甲/a.md', to: '甲/b.md' }], { index, refresh: false, commit: false, onRewritten });
+    expect(onRewritten).toHaveBeenCalledWith([{ rel: '输出/稿.md', text: '---\n---\n\n[x](甲/b.md)' }]);
+    expect(refresh).not.toHaveBeenCalled();
+    expect(fs.commits).toHaveLength(0);
   });
 
   it('中途某一条挪不动：已挪成的照样改状态、提交，然后抛错', async () => {

@@ -42,7 +42,9 @@ import { caseOnlyMessage, planOutputRename } from '@/services/topics/renameOutpu
 import { deleteEntries, makeFolder, moveEntries, renameEntry, undoMoves, type FileEntry } from '@/services/topics/topicFileOps';
 import { renameTopic } from '@/services/topics/renameTopic';
 import { moveBooksToTopic, revertBooksTopics, setBooksTopics, type TopicBooksChange } from '@/services/topics/setBooksTopics';
-import { importDestDir } from '@/services/sources/bookFolders';
+import { importDestDir, moveBooksToFolder } from '@/services/sources/bookFolders';
+import { renameBookFiles } from '@/services/sources/bookRename';
+import { useTreeImportStore, type TreeImportSummary } from '@/stores/treeImportStore';
 import { removeFolderTopic } from '@/services/topics/deleteTopic';
 import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
 import { useBookStore } from '@/stores/bookStore';
@@ -71,7 +73,7 @@ import { truncateTitle } from '@/components/topics/topicVisuals';
 import { LoadingVeil } from '@/components/LoadingVeil';
 import { addBookRef, refsOfBook } from '@/services/sources/bookRefs';
 import { TopicFileTree } from '@/components/topics/TopicFileTree';
-import { buildTopicTree, treeBaseName, treeParentOf, type TopicTreeNode } from '@/components/topics/topicTreeModel';
+import { buildTopicTree, findTreeNode, treeBaseName, treeParentOf, type TopicTreeNode, type TreeOptimisticOp } from '@/components/topics/topicTreeModel';
 import { useAgentStore } from '@/stores/agentStore';
 import { topicDescriptionDoc, topicDescriptionOf } from '@/services/topics/topicDescription';
 
@@ -137,6 +139,8 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   const topicBookIds = useMemo(() => displayPage?.bookIds ?? [], [displayPage?.bookIds]);
   /** 刚导入 / 刚新建的原文：首页分类卡那一行闪一下、照片集播一次落进文件夹的动效，2 秒后摘掉 */
   const [freshIds, setFreshIds] = useState<Set<string>>(() => new Set());
+  /** 还在后台落盘的改名：文件树先显示新名字（失败就退回去），标签与索引跟上后摘掉 */
+  const [treeRenames, setTreeRenames] = useState<Array<Extract<TreeOptimisticOp, { kind: 'rename' }>>>([]);
   const freshTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
   useEffect(() => {
     const timers = freshTimers.current;
@@ -197,6 +201,11 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     setBookIds(next);
   }, [rel, root, setBookIds, t]);
   // 撤销 toast 的回调可能在几秒后才触发：拿最新的草稿与写入口，免得用旧页头盖掉中间的改动
+  const pageAlive = useRef(true);
+  useEffect(() => {
+    pageAlive.current = true;
+    return () => { pageAlive.current = false; };
+  }, [rel]);
   const latest = useRef({ doc, topicBookIds, materials, changeTopicBooks });
   latest.current = { doc, topicBookIds, materials, changeTopicBooks };
 
@@ -648,46 +657,79 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     ? { kind: node.reference ? 'alias' : 'book', rel: node.rel, bookId: node.bookId }
     : { kind: node.kind, rel: node.rel });
 
-  const treeMove = async (node: TopicTreeNode, targetDir: string, workspace: TopicWorkspace) => {
-    if (!root) return;
+  const treeMove = async (nodes: TopicTreeNode[], targetDir: string, workspace: TopicWorkspace): Promise<string[] | null> => {
+    if (!root) return null;
     const targetName = targetDir === topicDir ? t('tree.topicRoot', { ns: 'topics' }) : treeBaseName(targetDir);
     try {
-      const { results: [result], undo } = await moveEntries(root, displayIndex, [fileEntryOf(node)], targetDir, { books });
-      if (result.status === 'failed') { toast.error(result.reason ?? ''); return; }
-      const to = result.to ?? node.rel;
-      const moved = result.status === 'moved' && to !== node.rel;
-      if (moved && node.kind === 'page') workspace.renameRel(node.rel, to);
-      await refreshAll();
-      if (!moved) return;
+      const { results, undo } = await moveEntries(root, displayIndex, nodes.map(fileEntryOf), targetDir, { books });
+      const failed = results.find(result => result.status === 'failed');
+      if (failed) toast.error(failed.reason ?? '');
+      const renames = nodes.flatMap((node, i) => {
+        const result = results[i];
+        const to = result.to ?? node.rel;
+        return result.status === 'moved' && to !== node.rel ? [{ node, to }] : [];
+      });
+      for (const { node, to } of renames) if (node.kind === 'page') workspace.renameRel(node.rel, to);
+      // 挪动时已经刷新过；只有摘替身这种没走挪动的才要自己刷
+      if (!results.some(result => result.status === 'moved')) await refreshAll();
+      if (renames.length === 0) return null;
       toast(t('tree.moved', { ns: 'topics', name: targetName }), {
         action: {
           label: t('undo'),
           onClick: () => void undoMoves(root, undo).then(() => {
-            if (node.kind === 'page') workspace.renameRel(to, node.rel);
+            for (const { node, to } of renames) if (node.kind === 'page') workspace.renameRel(to, node.rel);
             return refreshAll();
           }),
         },
       });
+      return renames.map(item => item.to);
     } catch (e) {
       toast.error(String(e instanceof Error ? e.message : e));
+      return null;
     }
   };
 
-  const treeRename = async (node: TopicTreeNode, name: string, workspace: TopicWorkspace) => {
+  /**
+   * 资料改名：各主题显示的都是书库里同一个标题，先改内存（所有主题立刻是新名字）再落库；
+   * 磁盘上的文件名、摘录页、各主题的替身在后台排队跟上，只对改到的几个文件，不整库重读
+   */
+  const renameBook = async (bookId: string, input: string) => {
+    const book = useBookStore.getState().books.find(item => item.id === bookId);
+    const title = input.trim();
+    if (!book || !title || title === book.title) return;
+    const store = useBookStore.getState();
+    store.patchBook(bookId, { title });
+    try {
+      await store.updateBookMeta(bookId, { title });
+    } catch (e) {
+      store.patchBook(bookId, { title: book.title });
+      toast.error(t('topic.renameFailed', { error: e instanceof Error && e.message ? e.message : t('topic.tryAgain') }));
+      return;
+    }
+    if (root) void renameBookFiles(root, bookId).catch(e => console.warn('[WikiPage] book file rename skipped:', e));
+  };
+
+  const treeRename = async (node: TopicTreeNode, name: string) => {
     if (!root) return;
+    if (node.kind === 'book') { await renameBook(node.bookId, name); return; }
+    // 出错的提示 renameOutputTitle 自己弹；成功返回的是新 rel，不是错误
     if (node.kind === 'page' && node.pageType === 'output') {
-      const error = await renameOutputTitle(node.rel, name, async () => true);
-      if (error) toast.error(error);
+      await renameOutputTitle(node.rel, name, async () => true);
       return;
     }
     if (node.kind !== 'folder') return;
+    const trimmed = name.trim();
+    const settle = trimmed && trimmed !== node.name
+      ? addTreeRename({ kind: 'rename', from: node.rel, to: `${treeParentOf(node.rel)}/${trimmed}`, name: trimmed, node })
+      : () => {};
     try {
+      // 收尾的重列树、重建索引 relocate 已经做了，这里不再来一遍
       await renameEntry(root, displayIndex, { kind: 'folder', rel: node.rel }, name, {}, { books });
-      await refreshAll();
     } catch (e) {
       toast.error(String(e instanceof Error ? e.message : e));
+    } finally {
+      settle();
     }
-    void workspace;
   };
 
   /**
@@ -706,6 +748,21 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       if (result.status === 'failed') { toast.error(result.reason ?? ''); return; }
       workspace.closeTabs(tabRel => tabRel === bookTabRel(bookId));
       await refreshAll();
+      // 文件交给了别的主题：说清交给了谁；撤销把文件挪回原处，那个主题照旧留一个替身
+      if (result.status === 'handed_over' && result.movedTo && book.relPath) {
+        const heirDir = result.movedTo;
+        const homeDir = treeParentOf(book.relPath);
+        toast(t('tree.handedOver', { ns: 'topics', name: book.title, topic: heirDir.split('/')[0] }), {
+          action: {
+            label: t('undo'),
+            onClick: () => void moveBooksToFolder(root, [bookId], homeDir)
+              .then(() => addBookRef(root, book, heirDir))
+              .then(refreshAll)
+              .catch(e => toast.error(String(e instanceof Error ? e.message : e))),
+          },
+        });
+        return;
+      }
       const destDir = localRef ? treeParentOf(localRef) : null;
       toast(t('tree.removedFromTopic', { ns: 'topics', name: book.title }), destDir ? {
         action: {
@@ -732,6 +789,55 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     }
   };
 
+  /** 多选删除：用户已在确认框里同意；先收掉打开着的标签和欠着的保存，文件夹连里面一起删 */
+  const treeDeleteMany = async (nodes: TopicTreeNode[], workspace: TopicWorkspace): Promise<boolean> => {
+    if (!root) return false;
+    try {
+      const pages: string[] = [];
+      const bookIds = new Set<string>();
+      const collect = (node: TopicTreeNode) => {
+        if (node.kind === 'page') pages.push(node.rel);
+        else if (node.kind === 'book') bookIds.add(node.bookId);
+        else node.children.forEach(collect);
+      };
+      nodes.forEach(collect);
+      for (const pageRel of pages) await settlePage(pageRel, workspace);
+      workspace.closeTabs(tabRel => bookIds.has(bookIdOfTabRel(tabRel) ?? ''));
+      const results = await deleteEntries(root, displayIndex, nodes.map(fileEntryOf), { withContents: true }, { books });
+      await refreshAll();
+      const failed = results.filter(result => result.status === 'failed' || result.status === 'not_empty');
+      if (failed.length > 0) toast.error(t('tree.deleteManyFailed', { ns: 'topics', n: failed.length }));
+      return failed.length === 0;
+    } catch (e) {
+      toast.error(String(e instanceof Error ? e.message : e));
+      return false;
+    }
+  };
+
+  /** 拖入导入整批结束：合成一条提示。人已经离开这个主题时不出「打开」 */
+  const announceTreeImport = ({ imported, failed, outcome, emptyFolders }: TreeImportSummary, workspace: TopicWorkspace, dir: string) => {
+    const where = dir === topicDir ? displayPage?.title ?? '' : treeBaseName(dir);
+    for (const name of emptyFolders) toast(t('tree.importEmptyFolder', { ns: 'topics', name }));
+    for (const name of outcome.same) toast(t('tree.importSame', { ns: 'topics', name }));
+    for (const ref of outcome.refs) toast(t('tree.importRef', { ns: 'topics', topic: ref.topic }));
+    if (failed.length > 0 && imported.length > 0) {
+      toast.error(t('tree.importedPartly', { ns: 'topics', n: imported.length, failed: failed.length }));
+    } else if (failed.length === 1) {
+      toast.error(t('tree.importFailedOne', { ns: 'topics', name: failed[0].name }), {
+        action: { label: t('tree.importRetry', { ns: 'topics' }), onClick: () => useTreeImportStore.getState().retry(failed[0].id) },
+      });
+    } else if (failed.length > 1) {
+      toast.error(t('tree.importFailedMany', { ns: 'topics', n: failed.length }));
+    } else if (imported.length === 1) {
+      const [{ bookId, title }] = imported;
+      toast.success(t('tree.importedOne', { ns: 'topics', name: title }), pageAlive.current ? {
+        action: { label: t('tree.importOpen', { ns: 'topics' }), onClick: () => workspace.openPeek(bookTabRel(bookId), { preview: true }) },
+      } : undefined);
+    } else if (imported.length > 1) {
+      toast.success(t('tree.importedMany', { ns: 'topics', n: imported.length, name: where }));
+    }
+  };
+
   const treeAsk = (node: TopicTreeNode) => {
     if (!root) return;
     const agent = useAgentStore.getState();
@@ -755,8 +861,15 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   };
 
   /** 文件树当前高亮的那一行：页面就是标签的 rel，原文标签换成书的 rel_path */
+  const addTreeRename = (op: Extract<TreeOptimisticOp, { kind: 'rename' }>) => {
+    setTreeRenames(prev => [...prev, op]);
+    return () => setTreeRenames(prev => prev.filter(item => item !== op));
+  };
+
   const treeActiveRel = (workspace: TopicWorkspace): string | null => {
-    const active = workspace.activeRel;
+    const raw = workspace.activeRel;
+    // 标签还记着旧名字时，高亮跟着改了名的那一行走
+    const active = raw && (treeRenames.find(op => op.from === raw)?.to ?? raw);
     if (!active) return null;
     const bookId = bookIdOfTabRel(active);
     return bookId ? books.find(book => book.id === bookId)?.relPath ?? null : active;
@@ -778,7 +891,13 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       toast.error(t('topic.pageNameTaken', { title: plan.title }));
       return null;
     }
+    // 按回车那一刻文件树就换成新名字；改名、改引用、对索引都在后台，失败了这一行退回原名
+    const node = findTreeNode(treeNodes, outputRel);
+    const settle = node
+      ? addTreeRename({ kind: 'rename', from: outputRel, to: `${outputRel.slice(0, outputRel.lastIndexOf('/') + 1)}${plan.title}.md`, name: plan.title, node })
+      : () => {};
     try {
+      // 改名收尾时树与索引已经按改到的几页对好（settleRenamedPages），不再整库重读
       const { rel: next } = await renameEntry(root, index, { kind: 'page', rel: outputRel }, plan.title, {
         beforeWrite: async pageRel => {
           if (!await flushCard()) throw new Error(t('topic.saveFailed'));
@@ -786,12 +905,13 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
         },
       }, { books });
       workspaceRef.current?.renameRel(outputRel, next);
-      await refreshAll();
       dismissCreatedOutputToast(outputRel);
       return next;
     } catch (e) {
       toast.error(t('topic.renameFailed', { error: e instanceof Error && e.message ? e.message : t('topic.tryAgain') }));
       return null;
+    } finally {
+      settle();
     }
   };
 
@@ -916,18 +1036,22 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                 status={(displayPage?.status ?? '未解答') as QuestionStatus} // i18n-exception: 页头 status 的落盘值
                 nodes={treeNodes}
                 activeRel={treeActiveRel(workspace)}
+                homeActive={workspace.homeActive}
+                pendingOps={treeRenames}
                 readOnly={!organizable}
                 onGoHome={workspace.openNote}
                 onOpen={(node, pin) => workspace.openPeek(node.kind === 'book' ? bookTabRel(node.bookId) : node.rel, { preview: !pin })}
                 onOpenBeside={node => workspace.openBeside(node.kind === 'book' ? bookTabRel(node.bookId) : node.rel)}
-                onMove={(node, dir) => void treeMove(node, dir, workspace)}
-                canRename={node => node.kind === 'folder' || (node.kind === 'page' && node.pageType === 'output')}
-                onRename={(node, name) => void treeRename(node, name, workspace)}
+                onMove={(nodes, dir) => treeMove(nodes, dir, workspace)}
+                canRename={node => node.kind === 'folder' || node.kind === 'book' || (node.kind === 'page' && node.pageType === 'output')}
+                onRename={(node, name) => void treeRename(node, name)}
                 onDelete={node => void treeDelete(node, workspace)}
+                onDeleteMany={nodes => treeDeleteMany(nodes, workspace)}
                 onAsk={treeAsk}
                 onNewSummary={dir => void createOutput(workspace, dir)}
                 onNewFolder={treeNewFolder}
                 onImport={dir => onImport?.(dir === topicDir ? null : dir.slice(topicDir.length + 1))}
+                onDropFiles={root ? (files, dir) => useTreeImportStore.getState().enqueue(root, dir, files, summary => announceTreeImport(summary, workspace, dir)) : undefined}
                 onCollapse={workspace.toggleTree}
               />
             ) : undefined}

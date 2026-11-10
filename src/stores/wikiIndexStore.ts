@@ -16,11 +16,13 @@ import {
   emptyWikiIndex,
   indexLayoutContext,
   linkSignature,
+  moveWikiIndexPage,
   pageLinkSignature,
   rebindBookLocations,
   updateWikiIndexPage,
   type WikiIndex,
 } from '@/services/wiki/wikiIndex';
+import { listTree } from '@/services/wiki/wikiService';
 import { getBookLocations, onBookLocationsChanged } from '@/services/bookLocationService';
 import { useWikiStore } from './wikiStore';
 
@@ -167,6 +169,51 @@ async function updateOnePage(root: string, rel: string) {
  */
 export async function refreshWikiPageNow(root: string, rel: string): Promise<void> {
   await updateOnePage(root, rel);
+}
+
+/**
+ * 页面改名落盘之后：列一次目录、只重读改了名的页和改写过链接的页，树与索引背靠背一起换——
+ * 中间没有「树里已是新文件、索引里还没有这一页」的那一帧，文件树那一行不会闪没。
+ * 不整库重读：调用方把改写过的页（按名字改的链接、relocate 报上来的写死路径）都交进 rewritten。
+ * moves 里的页、原文快照、替身都按新路径重读一遍；二进制原文不在索引里，跳过。
+ * 索引还没建好或正在重建时退回老路：重列树、全量重建。
+ */
+export async function settleRenamedPages(
+  root: string,
+  moves: ReadonlyArray<{ from: string; to: string }>,
+  rewritten: ReadonlyArray<{ rel: string; text: string }>,
+): Promise<void> {
+  const seq = buildSeq;
+  const fallback = async () => {
+    await useWikiStore.getState().refreshTree();
+    await useWikiIndexStore.getState().refresh();
+  };
+  const ready = () => {
+    const store = useWikiIndexStore.getState();
+    return built && !store.loading && seq === buildSeq && store.indexedRoot === root && useWikiStore.getState().root === root;
+  };
+  if (!ready()) { await fallback(); return; }
+  const ports = createWikiIndexPorts(root);
+  let tree: Awaited<ReturnType<typeof listTree>>;
+  let moved: Array<{ from: string; to: string; text: string }>;
+  try {
+    const { index } = useWikiIndexStore.getState();
+    const indexed = (rel: string) => index.byRel.has(rel) || !!index.sourceRefs?.has(rel) || !!index.sourceSnapshots?.has(rel);
+    [tree, moved] = await Promise.all([
+      listTree(root),
+      Promise.all(moves.filter(move => indexed(move.from)).map(async move => ({ ...move, text: await ports.readFile(move.to) }))),
+    ]);
+  } catch {
+    await fallback();
+    return;
+  }
+  if (!ready()) { await fallback(); return; }
+  const now = Date.now();
+  let next = useWikiIndexStore.getState().index;
+  for (const move of moved) next = moveWikiIndexPage(next, move.from, move.to, move.text, now);
+  for (const page of rewritten) next = updateWikiIndexPage(next, page.rel, page.text, now);
+  useWikiStore.setState({ tree });
+  useWikiIndexStore.setState({ index: next, warnings: next.warnings });
 }
 
 export const useWikiIndexStore = create<WikiIndexStore>(set => ({

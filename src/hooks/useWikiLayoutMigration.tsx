@@ -102,7 +102,7 @@ export function productionMigrationPorts(root: string): WikiLayoutMigrationPorts
     placeBook: (book, destDir, taken) => placeBookFile(root, book, destDir, { taken }),
     movePhotos: async albumId => { await invoke('move_photo_album_into_wiki', { albumId }); },
     rekey: moves => rekeyRelState(root, moves),
-    rewritePathRefs: (index, moves) => rewritePathRefs(root, index, moves, { hooks }),
+    rewritePathRefs: async (index, moves) => { await rewritePathRefs(root, index, moves, { hooks }); },
     loadJournal: () => loadJournal(root),
     saveJournal: moves => saveJournal(root, moves),
     markDone: () => markWikiLayoutV2Done(root),
