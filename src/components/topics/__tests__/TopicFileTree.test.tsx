@@ -181,3 +181,32 @@ describe('TopicFileTree 首页入口与改名', () => {
     expect(rowOf('丁').getAttribute('data-tree-rel')).toBe('t/丁.md');
   });
 });
+
+describe('TopicFileTree 资料的菜单', () => {
+  const book = (extra: Partial<Extract<TopicTreeNode, { kind: 'book' }>> = {}): TopicTreeNode => ({
+    kind: 'book', rel: 't/书.pdf', name: '书', bookId: 'b1', format: 'pdf', unseen: false, fileRel: 't/书.pdf', ...extra,
+  });
+  const menuOf = async (node: TopicTreeNode) => {
+    setup({ nodes: [node], onOpenBeside: vi.fn(), canRename: () => true });
+    expect(screen.queryByRole('img', { name: '原文只读' })).toBeNull();
+    // 右键菜单和「⋯」是同一份菜单项
+    fireEvent.contextMenu(screen.getByRole('button', { name: '书' }));
+    return (await screen.findAllByRole('menuitem')).map(item => item.textContent);
+  };
+
+  it('不再有锁；只在本主题：重命名、问助手、删除，没有「在旁边打开」', async () => {
+    const items = await menuOf(book());
+    expect(items).toContain('重命名');
+    expect(items).toContain('删除');
+    expect(items).not.toContain('从本主题移除');
+    expect(items.some(text => text?.includes('旁边'))).toBe(false);
+  });
+
+  it('别的主题也在用、或本主题只是引用：叫「从本主题移除」', async () => {
+    expect(await menuOf(book({ shared: true }))).toContain('从本主题移除');
+  });
+
+  it('替身行同样是「从本主题移除」', async () => {
+    expect(await menuOf(book({ reference: true, rel: 't/书 引用.md', fileRel: 'B/书.pdf' }))).toContain('从本主题移除');
+  });
+});

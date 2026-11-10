@@ -30,6 +30,8 @@ export type TopicTreeNode =
     unseen: boolean;
     /** 这一行是替身：rel 是替身文件，真文件在 fileRel（别的主题里） */
     reference?: boolean;
+    /** 文件存放在本主题、别的主题也有它的替身：从本主题拿掉是交给别的主题，不是删 */
+    shared?: boolean;
     /** 真文件的位置（图片缩略图读它）；普通原文就是 rel */
     fileRel: string;
     /** 拖进来还没导入完的占位行：先占住最终位置，导入完被真文件那一行替换 */
@@ -91,6 +93,9 @@ export function buildTopicTree(
     if (book.relPath) bookByRel.set(book.relPath, book);
     bookById.set(book.id, book);
   }
+  /** 在别的主题里有替身的书 */
+  const sharedIds = new Set<string>();
+  for (const [rel, bookId] of index.sourceRefs ?? []) if (!rel.startsWith(prefix)) sharedIds.add(bookId);
   const bookNode = (book: (typeof books)[number], rel: string, reference = false): TopicTreeNode => ({
     kind: 'book',
     rel,
@@ -100,6 +105,7 @@ export function buildTopicTree(
     unseen: book.firstOpenedAt == null,
     fileRel: book.relPath ?? rel,
     ...(reference ? { reference } : {}),
+    ...(!reference && sharedIds.has(book.id) ? { shared: true } : {}),
   });
   const placed = new Set<string>();
 

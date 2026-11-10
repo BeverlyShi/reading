@@ -107,8 +107,12 @@ export async function renameOutput(root: string, index: WikiIndex, oldRel: strin
   let rewritten: Array<{ rel: string; text: string }>;
   if (isFolderOutputRel(oldRel)) {
     // 同一个文件夹里改文件名：按 rel 记的状态、写死路径的引用由 relocate 改，按名字的链接下面改
-    await relocate(root, [{ from: oldRel, to: newRel }], { index, notifyOpenViews: false, commit: false, refresh: false });
-    rewritten = await rewriteNameLinks(root, index, oldRel, newRel);
+    const pathRefs: Array<{ rel: string; text: string }> = [];
+    await relocate(root, [{ from: oldRel, to: newRel }], {
+      index, notifyOpenViews: false, commit: false, refresh: false, onRewritten: pages => pathRefs.push(...pages),
+    });
+    // 同一页两种都改到时，按名字改写那一趟是后读的盘，排在后面盖过前面
+    rewritten = [...pathRefs, ...await rewriteNameLinks(root, index, oldRel, newRel)];
   } else {
     const content = await readFile(root, oldRel);
     await createFile(root, newRel, content);

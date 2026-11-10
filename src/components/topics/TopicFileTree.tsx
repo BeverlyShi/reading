@@ -11,7 +11,7 @@
  */
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
-import { ArrowUpRight, BookOpen, Check, ChevronDown, ChevronRight, Ellipsis, File, FileText, FileUp, Folder, FolderOpen, FolderPlus, Image as ImageIcon, Images, Lightbulb, LoaderCircle, Lock, PanelLeftClose, Plus, RefreshCw, Search, User, X } from '@/components/ui/icons';
+import { ArrowUpRight, BookOpen, Check, ChevronDown, ChevronRight, Ellipsis, File, FileText, FileUp, Folder, FolderOpen, FolderPlus, Image as ImageIcon, Images, Lightbulb, LoaderCircle, PanelLeftClose, Plus, RefreshCw, Search, User, X } from '@/components/ui/icons';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
@@ -559,7 +559,7 @@ export function TopicFileTree({
         {(canRename?.(node) ?? true) && (
           <Item className={MENU_ITEM} onClick={() => setRenaming(node.rel)}>{t('tree.rename')}</Item>
         )}
-        {node.kind !== 'folder' && onOpenBeside && (
+        {node.kind === 'page' && onOpenBeside && (
           <Item className={MENU_ITEM} onClick={() => onOpenBeside(node)}>{t('tree.openBeside')}</Item>
         )}
         {node.kind !== 'folder' && (
@@ -567,7 +567,8 @@ export function TopicFileTree({
         )}
         <Separator />
         <Item variant="destructive" className={MENU_ITEM} onClick={() => onDelete(node)}>
-          {node.kind === 'book' && node.reference ? t('tree.removeFromTopic') : t('tree.delete')}
+          {/* 只有真删才叫「删除」：替身、或别的主题也在用的，都只是从本主题拿掉 */}
+          {node.kind === 'book' && (node.reference || node.shared) ? t('tree.removeFromTopic') : t('tree.delete')}
         </Item>
       </>
     );
@@ -871,9 +872,6 @@ export function TopicFileTree({
                       {folderBusy && <LoaderCircle aria-hidden="true" className="size-3 shrink-0 animate-spin text-link" />}
                       {node.kind === 'book' && node.unseen && (
                         <span role="img" aria-label={t('tree.unseen')} className="size-1.5 shrink-0 rounded-full bg-primary" />
-                      )}
-                      {node.kind === 'book' && !pending && (
-                        <Lock role="img" aria-label={t('tree.readOnly')} className="size-2.5 shrink-0 text-fg-4" />
                       )}
                       {node.kind === 'folder' && (
                         open

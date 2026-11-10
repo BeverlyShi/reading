@@ -42,7 +42,8 @@ import { caseOnlyMessage, planOutputRename } from '@/services/topics/renameOutpu
 import { deleteEntries, makeFolder, moveEntries, renameEntry, undoMoves, type FileEntry } from '@/services/topics/topicFileOps';
 import { renameTopic } from '@/services/topics/renameTopic';
 import { moveBooksToTopic, revertBooksTopics, setBooksTopics, type TopicBooksChange } from '@/services/topics/setBooksTopics';
-import { importDestDir } from '@/services/sources/bookFolders';
+import { importDestDir, moveBooksToFolder } from '@/services/sources/bookFolders';
+import { renameBookFiles } from '@/services/sources/bookRename';
 import { useTreeImportStore, type TreeImportSummary } from '@/stores/treeImportStore';
 import { removeFolderTopic } from '@/services/topics/deleteTopic';
 import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
@@ -688,8 +689,29 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     }
   };
 
+  /**
+   * 资料改名：各主题显示的都是书库里同一个标题，先改内存（所有主题立刻是新名字）再落库；
+   * 磁盘上的文件名、摘录页、各主题的替身在后台排队跟上，只对改到的几个文件，不整库重读
+   */
+  const renameBook = async (bookId: string, input: string) => {
+    const book = useBookStore.getState().books.find(item => item.id === bookId);
+    const title = input.trim();
+    if (!book || !title || title === book.title) return;
+    const store = useBookStore.getState();
+    store.patchBook(bookId, { title });
+    try {
+      await store.updateBookMeta(bookId, { title });
+    } catch (e) {
+      store.patchBook(bookId, { title: book.title });
+      toast.error(t('topic.renameFailed', { error: e instanceof Error && e.message ? e.message : t('topic.tryAgain') }));
+      return;
+    }
+    if (root) void renameBookFiles(root, bookId).catch(e => console.warn('[WikiPage] book file rename skipped:', e));
+  };
+
   const treeRename = async (node: TopicTreeNode, name: string) => {
     if (!root) return;
+    if (node.kind === 'book') { await renameBook(node.bookId, name); return; }
     // 出错的提示 renameOutputTitle 自己弹；成功返回的是新 rel，不是错误
     if (node.kind === 'page' && node.pageType === 'output') {
       await renameOutputTitle(node.rel, name, async () => true);
@@ -726,6 +748,21 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       if (result.status === 'failed') { toast.error(result.reason ?? ''); return; }
       workspace.closeTabs(tabRel => tabRel === bookTabRel(bookId));
       await refreshAll();
+      // 文件交给了别的主题：说清交给了谁；撤销把文件挪回原处，那个主题照旧留一个替身
+      if (result.status === 'handed_over' && result.movedTo && book.relPath) {
+        const heirDir = result.movedTo;
+        const homeDir = treeParentOf(book.relPath);
+        toast(t('tree.handedOver', { ns: 'topics', name: book.title, topic: heirDir.split('/')[0] }), {
+          action: {
+            label: t('undo'),
+            onClick: () => void moveBooksToFolder(root, [bookId], homeDir)
+              .then(() => addBookRef(root, book, heirDir))
+              .then(refreshAll)
+              .catch(e => toast.error(String(e instanceof Error ? e.message : e))),
+          },
+        });
+        return;
+      }
       const destDir = localRef ? treeParentOf(localRef) : null;
       toast(t('tree.removedFromTopic', { ns: 'topics', name: book.title }), destDir ? {
         action: {
@@ -1006,7 +1043,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                 onOpen={(node, pin) => workspace.openPeek(node.kind === 'book' ? bookTabRel(node.bookId) : node.rel, { preview: !pin })}
                 onOpenBeside={node => workspace.openBeside(node.kind === 'book' ? bookTabRel(node.bookId) : node.rel)}
                 onMove={(nodes, dir) => treeMove(nodes, dir, workspace)}
-                canRename={node => node.kind === 'folder' || (node.kind === 'page' && node.pageType === 'output')}
+                canRename={node => node.kind === 'folder' || node.kind === 'book' || (node.kind === 'page' && node.pageType === 'output')}
                 onRename={(node, name) => void treeRename(node, name)}
                 onDelete={node => void treeDelete(node, workspace)}
                 onDeleteMany={nodes => treeDeleteMany(nodes, workspace)}

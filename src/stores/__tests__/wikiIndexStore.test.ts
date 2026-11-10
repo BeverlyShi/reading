@@ -180,6 +180,24 @@ describe('wikiIndexStore · 改名收尾', () => {
     expect(useWikiStore.getState().tree.map(entry => entry.relPath)).toEqual(['questions/B.md', 'questions/C.md']);
   });
 
+  it('替身改名：sourceRefs 换成新路径，不整库重读', async () => {
+    const ref = '---\ntype: source-ref\nbook_id: b1\n---\n\n"书" is stored in another topic.\n';
+    vi.mocked(listTree).mockResolvedValue([...tree('T/主题.md'), ...tree('T/书 引用.md')]);
+    vi.mocked(readFile).mockImplementation(async (_root, rel) => (rel === 'T/主题.md' ? '---\nstatus: 未解答\n---\n\n' : ref));
+    await useWikiIndexStore.getState().refresh();
+    expect(useWikiIndexStore.getState().index.sourceRefs?.get('T/书 引用.md')).toBe('b1');
+    vi.mocked(listTree).mockClear().mockResolvedValue([...tree('T/主题.md'), ...tree('T/新书 引用.md')]);
+    vi.mocked(readFile).mockClear();
+
+    await settleRenamedPages('/wiki/a', [{ from: 'T/书 引用.md', to: 'T/新书 引用.md' }], []);
+
+    const refs = useWikiIndexStore.getState().index.sourceRefs;
+    expect(refs?.has('T/书 引用.md')).toBe(false);
+    expect(refs?.get('T/新书 引用.md')).toBe('b1');
+    expect(listTree).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(readFile).mock.calls.map(call => call[1])).toEqual(['T/新书 引用.md']);
+  });
+
   it('索引还没建过：退回重列树、全量重建', async () => {
     vi.mocked(listTree).mockResolvedValue(tree('questions/B.md'));
     await settleRenamedPages('/wiki/a', [{ from: 'questions/A.md', to: 'questions/B.md' }], []);

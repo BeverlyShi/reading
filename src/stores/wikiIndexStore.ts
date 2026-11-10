@@ -174,7 +174,8 @@ export async function refreshWikiPageNow(root: string, rel: string): Promise<voi
 /**
  * 页面改名落盘之后：列一次目录、只重读改了名的页和改写过链接的页，树与索引背靠背一起换——
  * 中间没有「树里已是新文件、索引里还没有这一页」的那一帧，文件树那一行不会闪没。
- * 不等整库重读；路径引用之类顺带改到的别的页，交给随后一趟后台全量对账。
+ * 不整库重读：调用方把改写过的页（按名字改的链接、relocate 报上来的写死路径）都交进 rewritten。
+ * moves 里的页、原文快照、替身都按新路径重读一遍；二进制原文不在索引里，跳过。
  * 索引还没建好或正在重建时退回老路：重列树、全量重建。
  */
 export async function settleRenamedPages(
@@ -196,10 +197,11 @@ export async function settleRenamedPages(
   let tree: Awaited<ReturnType<typeof listTree>>;
   let moved: Array<{ from: string; to: string; text: string }>;
   try {
-    const known = useWikiIndexStore.getState().index.byRel;
+    const { index } = useWikiIndexStore.getState();
+    const indexed = (rel: string) => index.byRel.has(rel) || !!index.sourceRefs?.has(rel) || !!index.sourceSnapshots?.has(rel);
     [tree, moved] = await Promise.all([
       listTree(root),
-      Promise.all(moves.filter(move => known.has(move.from)).map(async move => ({ ...move, text: await ports.readFile(move.to) }))),
+      Promise.all(moves.filter(move => indexed(move.from)).map(async move => ({ ...move, text: await ports.readFile(move.to) }))),
     ]);
   } catch {
     await fallback();
@@ -212,7 +214,6 @@ export async function settleRenamedPages(
   for (const page of rewritten) next = updateWikiIndexPage(next, page.rel, page.text, now);
   useWikiStore.setState({ tree });
   useWikiIndexStore.setState({ index: next, warnings: next.warnings });
-  useWikiIndexStore.getState().refreshSoon();
 }
 
 export const useWikiIndexStore = create<WikiIndexStore>(set => ({
