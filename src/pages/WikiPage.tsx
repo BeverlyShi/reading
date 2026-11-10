@@ -746,8 +746,8 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   };
 
   /** 多选删除：用户已在确认框里同意；先收掉打开着的标签和欠着的保存，文件夹连里面一起删 */
-  const treeDeleteMany = async (nodes: TopicTreeNode[], workspace: TopicWorkspace) => {
-    if (!root) return;
+  const treeDeleteMany = async (nodes: TopicTreeNode[], workspace: TopicWorkspace): Promise<boolean> => {
+    if (!root) return false;
     try {
       const pages: string[] = [];
       const bookIds = new Set<string>();
@@ -763,8 +763,10 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       await refreshAll();
       const failed = results.filter(result => result.status === 'failed' || result.status === 'not_empty');
       if (failed.length > 0) toast.error(t('tree.deleteManyFailed', { ns: 'topics', n: failed.length }));
+      return failed.length === 0;
     } catch (e) {
       toast.error(String(e instanceof Error ? e.message : e));
+      return false;
     }
   };
 

@@ -115,6 +115,8 @@ function setStackDragImage(event: DragEvent, name: string) {
 /** design-spec §7 的两条缓动：标准 / 一次性确认的「盖章」 */
 const MOTION_EASE = [0.22, 1, 0.36, 1] as const;
 const STAMP_EASE = [0.34, 1.56, 0.64, 1] as const;
+/** 行的位置动画 300ms，再留一点余量才开始真正落盘 */
+const MOTION_SETTLE_MS = 320;
 
 /** 这一次移动 / 删除的编排：哪些行新到（延迟毫秒）、哪些行退场（延迟秒） */
 interface TreeMotionPlan {
@@ -239,7 +241,8 @@ export interface TopicFileTreeProps {
   onRename: (node: TopicTreeNode, name: string) => void;
   onDelete: (node: TopicTreeNode) => void;
   /** 多选后删除（已经问过用户了） */
-  onDeleteMany?: (nodes: TopicTreeNode[]) => Promise<void> | void;
+  /** 返回 false = 有没删掉的（那几行要回来） */
+  onDeleteMany?: (nodes: TopicTreeNode[]) => Promise<boolean> | void;
   onAsk: (node: TopicTreeNode) => void;
   onNewSummary: (dir: string) => void;
   onNewFolder: (dir: string) => Promise<string | null>;
@@ -357,14 +360,20 @@ export function TopicFileTree({
     clearTimeout(planTimer.current);
     planTimer.current = setTimeout(() => setPlan(null), 800);
   };
+  /**
+   * 先把树改成结果的样子；返回的收尾在真结果进树之后调。成功时不再让各行重新量位置——
+   * 位置没变时 Motion 会把还在播的动画直接跳到终点，看起来就是一顿；只有失败、行要回原处时才量
+   */
   const addOp = (op: TreeOptimisticOp) => {
     const id = ++opSeq.current;
     setOps(prev => [...prev, { ...op, id }]);
-    return () => {
+    return (ok: boolean) => {
       setOps(prev => prev.filter(item => item.id !== id));
-      setLayoutTick(tick => tick + 1);
+      if (!ok) setLayoutTick(tick => tick + 1);
     };
   };
+  /** 正在等落盘的行（预估的新位置）：这段时间不能再拖 */
+  const settlingRels = useMemo(() => new Set(ops.flatMap(op => (op.kind === 'move' ? op.moves.map(move => move.to) : []))), [ops]);
 
   const deleteWithMotion = (picked: TopicTreeNode[]) => {
     const inPicked = (rel: string) => picked.some(node => rel === node.rel || rel.startsWith(`${node.rel}/`));
@@ -377,7 +386,11 @@ export function TopicFileTree({
     });
     const settle = addOp({ kind: 'delete', rels: picked.map(node => node.rel) });
     setSelection(NO_SELECTION);
-    void Promise.resolve(onDeleteMany?.(picked)).finally(settle);
+    // 等动画播完再真删：删完的刷新、重画都落在动画之后
+    const wait = Math.max(0, ...leaving.map((_, i) => Math.min(60, i * 16))) + MOTION_SETTLE_MS;
+    setTimeout(() => {
+      void Promise.resolve(onDeleteMany?.(picked)).then(ok => settle(ok !== false), () => settle(false));
+    }, wait);
   };
 
   const requestDeleteSelection = () => {
@@ -587,7 +600,7 @@ export function TopicFileTree({
       for (const child of targetNode.children) arrivals.set(child.rel, 30);
     }
     startMotion({ kind: 'move', arrivals, leaveDelays: new Map() });
-    const settle = addOp({ kind: 'move', targetDir, moves });
+    const settle = addOp({ kind: 'move', targetDir, moves, nodes: moving });
     expandTo(targetDir);
     const predicted = moves.map(move => move.to);
     setSelection({ rels: new Set(predicted), base: new Set(predicted), anchor: predicted[0] ?? null, cursor: predicted[0] ?? null, multi: predicted.length > 1 });
@@ -597,11 +610,16 @@ export function TopicFileTree({
     const y = event.clientY - 14;
     setAbsorb({ name: moving[0]?.name ?? '', stack: moving.length > 1, x, y, toX: rect ? rect.left + 12 : x, toY: rect ? rect.top + 2 : y });
 
-    void Promise.resolve(onMove(moving, targetDir)).then(moved => {
-      if (!moved?.length) return;
-      const rels = new Set(moved);
-      setSelection({ rels, base: rels, anchor: moved[0], cursor: moved[0], multi: moved.length > 1 });
-    }).finally(settle);
+    // 等最后一行展开完再真的挪：挪完的刷新、重画都落在动画之后，不和动画抢
+    const wait = Math.max(0, ...arrivals.values()) + MOTION_SETTLE_MS;
+    setTimeout(() => {
+      void Promise.resolve(onMove(moving, targetDir)).then(moved => {
+        if (!moved?.length) { settle(false); return; }
+        const rels = new Set(moved);
+        setSelection({ rels, base: rels, anchor: moved[0], cursor: moved[0], multi: moved.length > 1 });
+        settle(true);
+      }, () => settle(false));
+    }, wait);
   }
 
   function overTarget(event: DragEvent, targetDir: string) {
@@ -773,6 +791,7 @@ export function TopicFileTree({
                 aria-expanded={node.kind === 'folder' ? open : undefined}
                 draggable={editable}
                 onDragStart={event => {
+                  if (settlingRels.has(node.rel)) { event.preventDefault(); return; }
                   // 拖选中的行 = 整组走；拖没选中的行只拖它，选中也换成它
                   const picked = inMultiSelection(node) ? topLevelNodes(selectedNodes()) : [node];
                   if (!selection.rels.has(node.rel)) setSelection(selectOne(node.rel));

@@ -265,7 +265,8 @@ export interface TreeMove {
 
 /** 松手就先让树变成结果的样子，后台再真的挪 / 删；真结果到了这一步自动失效（找不到 from 了） */
 export type TreeOptimisticOp =
-  | { kind: 'move'; targetDir: string; moves: TreeMove[] }
+  /** nodes 是松手那一刻的行（和 moves 一一对应）：后台刷新到一半、两头都找不到它时，靠它在新位置先顶着 */
+  | { kind: 'move'; targetDir: string; moves: TreeMove[]; nodes: TopicTreeNode[] }
   | { kind: 'delete'; rels: string[] };
 
 function levelOf(topicDir: string, nodes: TopicTreeNode[], dir: string): TopicTreeNode[] | null {
@@ -305,19 +306,26 @@ function rebaseNode(node: TopicTreeNode, to: string): TopicTreeNode {
 }
 
 export function applyTreeOp(topicDir: string, nodes: TopicTreeNode[], op: TreeOptimisticOp): TopicTreeNode[] {
-  const targets = new Map(op.kind === 'move' ? op.moves.map(move => [move.from, move.to]) : op.rels.map(rel => [rel, '']));
-  const pulled: Array<{ node: TopicTreeNode; to: string }> = [];
+  const leaving = new Set(op.kind === 'move' ? op.moves.map(move => move.from) : op.rels);
+  const pulled = new Map<string, TopicTreeNode>();
+  const present = new Set<string>();
   const strip = (level: readonly TopicTreeNode[]): TopicTreeNode[] => level.flatMap<TopicTreeNode>(node => {
-    const to = targets.get(node.rel);
-    if (to !== undefined) { pulled.push({ node, to }); return []; }
+    present.add(node.rel);
+    if (leaving.has(node.rel)) { pulled.set(node.rel, node); return []; }
     return node.kind === 'folder' ? [{ ...node, children: strip(node.children) }] : [node];
   });
   const root = strip(nodes);
-  if (pulled.length === 0) return nodes;
-  if (op.kind === 'delete') return root;
+  if (op.kind === 'delete') return pulled.size > 0 ? root : nodes;
+  // 新位置已经有了（真结果进树）就不再补；原处还在就挪过去；原处也没了（刷新到一半）就拿松手时那一行顶上
+  const arriving = op.moves.flatMap((move, i) => {
+    if (present.has(move.to)) return [];
+    const node = pulled.get(move.from) ?? op.nodes[i];
+    return node ? [rebaseNode(node, move.to)] : [];
+  });
+  if (pulled.size === 0 && arriving.length === 0) return nodes;
   const level = levelOf(topicDir, root, op.targetDir);
   if (!level) return nodes;
-  level.push(...pulled.map(({ node, to }) => rebaseNode(node, to)));
+  level.push(...arriving);
   level.sort(compareNodes);
   return root;
 }

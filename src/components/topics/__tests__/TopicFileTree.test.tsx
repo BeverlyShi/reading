@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 vi.mock('@/platform', () => ({ convertFileSrc: (path: string) => path, pathForFile: (file: File) => `/d/${file.name}` }));
 vi.mock('@/services/sources/fileAccess', () => ({ imageThumb: vi.fn(async () => '') }));
@@ -82,10 +82,14 @@ describe('TopicFileTree 多选', () => {
     fireEvent.dragStart(rowOf('乙'), { dataTransfer });
     expect(dataTransfer.setDragImage).toHaveBeenCalledOnce();
     await act(async () => { fireEvent.drop(rowOf('报告'), { dataTransfer }); });
+    // 等动画播完才真的挪
+    expect(onMove).not.toHaveBeenCalled();
+    await waitFor(() => expect(onMove).toHaveBeenCalledTimes(1));
     expect(onMove.mock.calls[0]).toEqual([expect.arrayContaining([NODES[1], NODES[2]]), 't/报告']);
 
     fireEvent.dragStart(rowOf('丙'), { dataTransfer });
     await act(async () => { fireEvent.drop(rowOf('报告'), { dataTransfer }); });
+    await waitFor(() => expect(onMove).toHaveBeenCalledTimes(2));
     expect(onMove.mock.calls[1]).toEqual([[NODES[3]], 't/报告']);
   });
 });
@@ -101,18 +105,22 @@ describe('TopicFileTree 松手先变样', () => {
     fireEvent.dragStart(rowOf('甲'), { dataTransfer });
     await act(async () => { fireEvent.drop(rowOf('报告'), { dataTransfer }); });
     expect(document.querySelector('[data-tree-rel="t/报告/甲.md"]')).not.toBeNull();
+    await waitFor(() => expect(onMove).toHaveBeenCalled());
     await act(async () => { finish(null); });
-    expect(document.querySelector('[data-tree-rel="t/报告/甲.md"]')).toBeNull();
+    // 退场动画播完才从文档里拿掉
+    await waitFor(() => expect(document.querySelector('[data-tree-rel="t/报告/甲.md"]')).toBeNull());
     expect(document.querySelector('[data-tree-rel="t/甲.md"]')).not.toBeNull();
   });
 
   it('批量删除：确认后交给外层', async () => {
-    const onDeleteMany = vi.fn(async () => {});
+    const onDeleteMany = vi.fn(async () => true);
     setup({ onDeleteMany });
     fireEvent.click(screen.getByRole('button', { name: '甲' }), { metaKey: true });
     fireEvent.click(screen.getByRole('button', { name: '乙' }), { metaKey: true });
     fireEvent.keyDown(screen.getByRole('tree'), { key: 'Backspace', metaKey: true });
     await act(async () => { fireEvent.click(await screen.findByRole('button', { name: '删除' })); });
+    expect(document.querySelector('[data-tree-rel="t/甲.md"]')?.closest('[data-tree-rel]')?.getAttribute('aria-busy') ?? null).toBeNull();
+    await waitFor(() => expect(onDeleteMany).toHaveBeenCalled());
     expect(onDeleteMany.mock.calls[0]).toEqual([[NODES[1], NODES[2]]]);
   });
 });

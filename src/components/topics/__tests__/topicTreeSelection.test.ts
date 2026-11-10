@@ -100,7 +100,7 @@ describe('松手先变样（后台再落盘）', () => {
   });
 
   it('移动：行离开原处、进目标文件夹并排好序', () => {
-    const next = applyTreeOp('t', tree(), { kind: 'move', targetDir: 't/报告', moves: [{ from: 't/甲.md', to: 't/报告/甲.md' }] });
+    const next = applyTreeOp('t', tree(), { kind: 'move', targetDir: 't/报告', moves: [{ from: 't/甲.md', to: 't/报告/甲.md' }], nodes: [page('t/甲.md', '甲')] });
     expect(next.map(node => node.name)).toEqual(['报告', '乙']);
     const inner = (next[0] as Extract<TopicTreeNode, { kind: 'folder' }>).children;
     expect(inner.map(node => node.rel)).toEqual(['t/报告/甲.md', 't/报告/乙.md']);
@@ -108,7 +108,7 @@ describe('松手先变样（后台再落盘）', () => {
 
   it('文件夹连里面的内容一起换路径', () => {
     const nodes = [folder('t/a', [page('t/a/x.md', 'x')]), folder('t/b')];
-    const next = applyTreeOp('t', nodes, { kind: 'move', targetDir: 't/b', moves: [{ from: 't/a', to: 't/b/a' }] });
+    const next = applyTreeOp('t', nodes, { kind: 'move', targetDir: 't/b', moves: [{ from: 't/a', to: 't/b/a' }], nodes: [nodes[0]] });
     const moved = (next[0] as Extract<TopicTreeNode, { kind: 'folder' }>).children[0] as Extract<TopicTreeNode, { kind: 'folder' }>;
     expect(moved.children[0].rel).toBe('t/b/a/x.md');
   });
@@ -119,11 +119,17 @@ describe('松手先变样（后台再落盘）', () => {
 
   it('真结果已经进树后，这一步不再起作用', () => {
     const real = [folder('t/报告', [page('t/报告/甲.md', '甲')])];
-    expect(applyTreeOp('t', real, { kind: 'move', targetDir: 't/报告', moves: [{ from: 't/甲.md', to: 't/报告/甲.md' }] })).toBe(real);
+    expect(applyTreeOp('t', real, { kind: 'move', targetDir: 't/报告', moves: [{ from: 't/甲.md', to: 't/报告/甲.md' }], nodes: [page('t/甲.md', '甲')] })).toBe(real);
+  });
+
+  it('刷新到一半两头都找不到（文件列表先到、索引还没到）：用松手时那一行在新位置顶着', () => {
+    const half = [folder('t/报告')];
+    const next = applyTreeOp('t', half, { kind: 'move', targetDir: 't/报告', moves: [{ from: 't/甲.md', to: 't/报告/甲.md' }], nodes: [page('t/甲.md', '甲')] });
+    expect((next[0] as Extract<TopicTreeNode, { kind: 'folder' }>).children.map(node => node.rel)).toEqual(['t/报告/甲.md']);
   });
 
   it('前端推算的目标文件夹不存在时不动', () => {
     const nodes = tree();
-    expect(applyTreeOp('t', nodes, { kind: 'move', targetDir: 't/无', moves: [{ from: 't/甲.md', to: 't/无/甲.md' }] })).toBe(nodes);
+    expect(applyTreeOp('t', nodes, { kind: 'move', targetDir: 't/无', moves: [{ from: 't/甲.md', to: 't/无/甲.md' }], nodes: [nodes[1]] })).toBe(nodes);
   });
 });
