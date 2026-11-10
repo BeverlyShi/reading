@@ -1,6 +1,5 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { GRAPH_NODE_GAP } from '../graphNodeMetrics';
 import { COLUMN_GAP, MIN_ROW_WIDTH, ROW_GAP, calculateKnowledgeLayout, type KnowledgeLayoutInput } from '../knowledgeMapLayout';
 import type { GraphPoint, GraphPositions } from '../relationMapTypes';
 import { REGION_GAP, orphanZoneRect, rectsIntersect, topicRegionRect, type RegionRect, regionAnchor } from '../topicRegions';
@@ -27,8 +26,9 @@ function expectDisjoint(rects: RegionRect[]) {
 }
 
 const boxOf = (n: Node, p: GraphPoint) => ({ x: p.x - n.width / 2, y: p.y - n.height / 2, width: n.width, height: n.height });
-/** 自由节点的格子与区域不相交（含中心点不在区域内） */
+/** 节点的格子与区域不相交（含中心点不在区域内） */
 const overlaps = (n: Node, p: GraphPoint, r: RegionRect) => rectsIntersect(boxOf(n, p), r);
+const inside = (p: GraphPoint, r: RegionRect) => p.x > r.x && p.x < r.x + r.width && p.y > r.y && p.y < r.y + r.height;
 
 /** 把矩形按顶边分行（顶边相差不到 1 算同一行），行内按 x 排 */
 function rowsOf<T extends { x: number; y: number }>(rects: T[]): T[][] {
@@ -48,20 +48,10 @@ function readingOrder(input: KnowledgeLayoutInput, result: GraphPositions): stri
   return rowsOf([...rects].map(([id, r]) => ({ id, x: r.x, y: r.y }))).flat().map(r => r.id);
 }
 
-/** 自由节点（无主题、非未归类，贴靠主题或有邻居）与「未归类」里的节点（未归类 + 不贴靠也没有邻居的自由节点） */
-function split(input: KnowledgeLayoutInput) {
-  const linked = new Set(input.edges.filter(e => e.source !== e.target).flatMap(e => [e.source, e.target]));
-  const loose = input.nodes.filter(n => !n.cluster);
-  const unsorted = (n: Node) => !!n.unclassified || (!n.near && !linked.has(n.id));
-  return { free: loose.filter(n => !unsorted(n)), unsorted: loose.filter(unsorted) };
-}
-
-/** 节点格子整个落在某条行间沟槽里：最上方、最下方，或相邻两行之间 */
-function inGutter(box: { y: number; height: number }, cards: RegionRect[]): boolean {
-  const rows = rowsOf(cards).map(row => ({ top: row[0].y, bottom: Math.max(...row.map(r => r.y + r.height)) }));
-  if (box.y + box.height <= rows[0].top) return true;
-  if (box.y >= rows[rows.length - 1].bottom) return true;
-  return rows.slice(1).some((row, i) => box.y >= rows[i].bottom && box.y + box.height <= row.top);
+/** 「未归类」里的节点：没有归属主题（或归属的主题不在 clusters 里）的，不管连着谁 */
+function unsortedOf(input: KnowledgeLayoutInput) {
+  const clusters = new Set(input.clusters.map(c => c.id));
+  return input.nodes.filter(n => !n.cluster || !clusters.has(n.cluster));
 }
 
 function sample(): KnowledgeLayoutInput {
@@ -94,7 +84,7 @@ function sixClusters(): KnowledgeLayoutInput {
 }
 
 describe('整库地图两级布局', () => {
-  it('区域两两不相交且留足间距，自由节点在区域外，未归类软区不压区域，主题坐标是区域落点', () => {
+  it('区域两两不相交且留足间距，没有主题的节点都在未归类软区里，软区不压区域，主题坐标是区域落点', () => {
     const input = sample();
     const result = calculateKnowledgeLayout(input);
     const rects = rectsOf(input, result);
@@ -106,7 +96,8 @@ describe('整库地图两级布局', () => {
     for (const n of input.nodes.filter(n => n.id.startsWith('free'))) {
       for (const rect of rects.values()) expect(overlaps(n, result[n.id], rect)).toBe(false);
     }
-    const zone = orphanZoneRect(['o1', 'o2', 'o3'].map(id => result[id]))!;
+    const zone = orphanZoneRect(['free1', 'free2', 'o1', 'o2', 'o3'].map(id => result[id]))!;
+    for (const id of ['free1', 'free2', 'o1', 'o2', 'o3']) expect(inside(result[id], zone), `${id} 不在未归类里`).toBe(true);
     for (const rect of rects.values()) expect(rectsIntersect(zone, rect, REGION_GAP)).toBe(false);
     expect(Object.keys(result).sort()).toEqual([...input.nodes.map(n => n.id), 'A', 'B', 'C'].sort());
   });
@@ -161,9 +152,9 @@ describe('整库地图两级布局', () => {
     expect(readingOrder(input, calculateKnowledgeLayout(input))).toEqual(['Q', 'P', 'R', 'S']);
   });
 
-  it('自由节点落在行间沟槽里、不压任何区域；同一条沟槽里的不重叠', () => {
+  it('没有主题的节点连着主题、主题成员也进未归类网格；归属的主题不在 clusters 里的同样进去', () => {
     const input = sixClusters();
-    input.nodes.push(node('x1'), node('x2'), node('x3', { width: 28, height: 28 }), node('y1'), node('o1', { unclassified: true }));
+    input.nodes.push(node('x1'), node('x2'), node('x3', { width: 28, height: 28 }), node('y1'), node('o1', { unclassified: true }), node('ghost', { cluster: 'GONE' }));
     input.edges.push(
       { source: 'x1', target: 'a1' }, { source: 'x1', target: 'f1' },
       { source: 'x2', target: 'a1' }, { source: 'x2', target: 'f1' },
@@ -171,39 +162,23 @@ describe('整库地图两级布局', () => {
       { source: 'y1', target: 'b2' }, { source: 'y1', target: 'e1' },
     );
     const result = calculateKnowledgeLayout(input);
-    const zone = orphanZoneRect([result.o1])!;
-    const cards = [...rectsOf(input, result).values(), zone];
-    const { free } = split(input);
-    expect(free.map(n => n.id)).toEqual(['x1', 'x2', 'x3', 'y1']);
-    for (const n of free) {
-      const box = boxOf(n, result[n.id]);
-      expect(inGutter(box, cards), `${n.id} 不在沟槽里`).toBe(true);
-      for (const card of cards) expect(rectsIntersect(box, card), `${n.id} 压住了区域`).toBe(false);
-    }
-    for (let i = 0; i < free.length; i++) {
-      for (let j = i + 1; j < free.length; j++) {
-        const a = free[i], b = free[j], pa = result[a.id], pb = result[b.id];
-        if (Math.abs(pa.y - pb.y) >= (a.height + b.height) / 2) continue;
-        expect(Math.abs(pa.x - pb.x)).toBeGreaterThanOrEqual((a.width + b.width) / 2 + GRAPH_NODE_GAP - 1e-6);
-      }
-    }
-    // 连着同样两个主题的 x1、x2 同一条沟槽，被推开
-    expect(result.x1.y).toBeCloseTo(result.x2.y, 6);
-
-    // 沿用保存坐标：再跑一次原样
-    const again = calculateKnowledgeLayout({ ...input, positions: result });
-    for (const n of free) {
-      expect(again[n.id].x).toBeCloseTo(result[n.id].x, 6);
-      expect(again[n.id].y).toBeCloseTo(result[n.id].y, 6);
+    const unsorted = unsortedOf(input);
+    expect(unsorted.map(n => n.id)).toEqual(['x1', 'x2', 'x3', 'y1', 'o1', 'ghost']);
+    const zone = orphanZoneRect(unsorted.map(n => result[n.id]))!;
+    const rects = [...rectsOf(input, result).values()];
+    for (const rect of rects) expect(rectsIntersect(zone, rect, REGION_GAP)).toBe(false);
+    for (const n of unsorted) {
+      expect(inside(result[n.id], zone), `${n.id} 不在未归类里`).toBe(true);
+      for (const rect of rects) expect(overlaps(n, result[n.id], rect), `${n.id} 压住了区域`).toBe(false);
     }
   });
 
-  it('「未归类」是流里最后一张卡：不压区域，孤立节点与没有邻居的自由节点都在里面', () => {
+  it('「未归类」是流里最后一张卡：不压区域，标了未归类的与没标的无主题节点都在里面', () => {
     const input = sixClusters();
     input.nodes.push(...['o1', 'o2', 'o3', 'o4', 'o5', 'o6', 'o7'].map(id => node(id, { unclassified: true })), node('lonely'));
     const result = calculateKnowledgeLayout(input);
     const rects = [...rectsOf(input, result).values()];
-    const { unsorted } = split(input);
+    const unsorted = unsortedOf(input);
     expect(unsorted.map(n => n.id)).toContain('lonely');
     const zone = orphanZoneRect(unsorted.map(n => result[n.id]))!;
     for (const rect of rects) expect(rectsIntersect(zone, rect, REGION_GAP)).toBe(false);
@@ -213,44 +188,7 @@ describe('整库地图两级布局', () => {
     // 网格最多 6 列：第 7 个换到第二行
     expect(result.o7.y).toBeGreaterThan(result.o1.y);
     expect(result.o7.x).toBeCloseTo(result.o1.x, 6);
-    for (const n of unsorted) {
-      const p = result[n.id];
-      expect(p.x > zone.x && p.x < zone.x + zone.width && p.y > zone.y && p.y < zone.y + zone.height).toBe(true);
-    }
-  });
-
-  it('贴靠节点落在它主题框紧挨的上 / 下沟槽、横向对着框；主题框挪走后跟过去', () => {
-    const input = sixClusters();
-    input.nodes.push(node('nd1', { near: 'D' }), node('nd2', { near: 'D' }), node('ne1', { near: 'E' }));
-    input.edges.push({ source: 'nd1', target: 'd1' }, { source: 'nd2', target: 'nd1' }, { source: 'ne1', target: 'a1' });
-    const check = (layout: KnowledgeLayoutInput, result: GraphPositions) => {
-      const rects = rectsOf(layout, result);
-      const cards = [...rects.values()];
-      const rows = rowsOf(cards).map(row => ({ top: row[0].y, bottom: Math.max(...row.map(r => r.y + r.height)), ids: row }));
-      for (const id of ['nd1', 'nd2', 'ne1']) {
-        const n = layout.nodes.find(x => x.id === id)!;
-        const rect = rects.get(n.near!)!;
-        const row = rows.findIndex(r => r.ids.includes(rect));
-        const box = boxOf(n, result[id]);
-        const above = box.y + box.height <= rows[row].top && (row === 0 || box.y >= rows[row - 1].bottom);
-        const below = box.y >= rows[row].bottom && (row === rows.length - 1 || box.y + box.height <= rows[row + 1].top);
-        expect(above || below, `${id} 不在 ${n.near} 紧挨的沟槽里`).toBe(true);
-        expect(result[id].x).toBeGreaterThanOrEqual(rect.x - n.width);
-        expect(result[id].x).toBeLessThanOrEqual(rect.x + rect.width + n.width);
-        for (const card of cards) expect(rectsIntersect(box, card), `${id} 压住了区域`).toBe(false);
-      }
-    };
-    const result = calculateKnowledgeLayout(input);
-    check(input, result);
-
-    // 老坐标还在原处，但主题被换到流的最前面（簇的顺序变了）：贴靠节点跟着主题框走
-    const moved: GraphPositions = { ...result };
-    for (const id of ['D', 'E']) delete moved[id];
-    for (const n of input.nodes) if (n.cluster === 'D' || n.cluster === 'E') delete moved[n.id];
-    const again = calculateKnowledgeLayout({ ...input, positions: moved });
-    expect(again.D).not.toEqual(result.D);
-    expect(again.nd1).not.toEqual(result.nd1);
-    check(input, again);
+    for (const n of unsorted) expect(inside(result[n.id], zone)).toBe(true);
   });
 
   it('未归类网格里同一连通块的节点挨在一起', () => {
@@ -312,7 +250,7 @@ describe('整库地图两级布局', () => {
       const small = rand() < 0.4;
       return node(`p:${i}`, {
         ...(small ? { width: 28, height: 28 } : {}),
-        ...(roll < 0.7 ? { cluster: `t:${Math.floor(rand() * 20)}` } : roll < 0.8 ? { near: `t:${Math.floor(rand() * 20)}` } : roll < 0.9 ? {} : { unclassified: true }),
+        ...(roll < 0.7 ? { cluster: `t:${Math.floor(rand() * 20)}` } : roll < 0.9 ? {} : { unclassified: true }),
       });
     });
     const linkable = [...nodes.filter(n => !n.unclassified).map(n => n.id), ...clusters.map(c => c.id)];
@@ -326,11 +264,12 @@ describe('整库地图两级布局', () => {
     expect(calculateKnowledgeLayout(input)).toEqual(result);
     const rects = [...rectsOf(input, result).values()];
     expectDisjoint(rects);
-    const { free, unsorted } = split(input);
+    const unsorted = unsortedOf(input);
     const zone = orphanZoneRect(unsorted.map(n => result[n.id]))!;
     for (const rect of rects) expect(rectsIntersect(zone, rect, REGION_GAP)).toBe(false);
-    for (const n of free) {
-      for (const card of [...rects, zone]) expect(overlaps(n, result[n.id], card)).toBe(false);
+    for (const n of unsorted) {
+      expect(inside(result[n.id], zone)).toBe(true);
+      for (const rect of rects) expect(overlaps(n, result[n.id], rect)).toBe(false);
     }
   });
 

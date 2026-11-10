@@ -162,3 +162,48 @@ describe('图片不单独上地图', () => {
     expect(ids).not.toContain('book:loose');
   });
 });
+
+describe('节点的 home：文件实际存放的主题文件夹', () => {
+  const files = {
+    '甲/主题.md': page('status: 未解答'),
+    '乙/主题.md': page('status: 未解答'),
+    '甲/笔记.md': page('', '[[book:stored]] [[book:loose]] [[book:root]]'),
+    '乙/调研 引用.md': page('type: source-ref\nbook_id: stored'),
+    '待整理/调研 摘录.md': page('type: excerpt\nbook_id: stored'),
+    '待整理/散稿.md': page('', '[[甲]]'),
+    '待整理/无主 摘录.md': page('type: excerpt\nbook_id: loose'),
+  };
+  const locations = new Map([['stored', '甲/资料/调研.pdf'], ['loose', '待整理/散页.pdf'], ['root', '根.pdf']]);
+
+  it('原文按 rel_path、页面按 rel 落主题；摘录跟原文；替身所在的主题、待整理、根目录、主题页本身都没有 home', async () => {
+    const index = await buildWikiIndex({
+      listTree: async () => Object.keys(files).map(rel => ({ relPath: rel, name: rel.split('/').pop()!, isDir: false })),
+      readFile: async rel => files[rel as keyof typeof files],
+    }, { bookLocations: locations });
+    const graph = buildRelationMap(index, [{ id: 'stored', title: '调研' }, { id: 'loose', title: '散页' }, { id: 'root', title: '根' }]);
+    const home = (nodeId: string) => graph.nodes.find(node => node.id === nodeId)?.home;
+    expect(home('book:stored')).toBe(id('甲/主题.md'));
+    expect(home(id('甲/笔记.md'))).toBe(id('甲/主题.md'));
+    expect(home(id('待整理/调研 摘录.md'))).toBe(id('甲/主题.md'));
+    for (const nodeId of ['book:loose', 'book:root', id('待整理/散稿.md'), id('待整理/无主 摘录.md'), id('甲/主题.md'), id('乙/主题.md')]) {
+      expect(home(nodeId), nodeId).toBeUndefined();
+    }
+  });
+
+  it('摘录的原文没有 home 时按摘录自己的位置；老布局的页面与原文都没有 home', async () => {
+    const legacy = {
+      'questions/主题.md': page('book_ids: [book1]'),
+      'excerpts/书一摘录.md': page('book_id: book1'),
+    };
+    const graph = await build(legacy, [{ id: 'book1', title: '书一' }]);
+    expect(graph.nodes.every(node => node.home === undefined)).toBe(true);
+
+    const index = await buildWikiIndex({
+      listTree: async () => ['甲/主题.md', '甲/散页 摘录.md'].map(rel => ({ relPath: rel, name: rel.split('/').pop()!, isDir: false })),
+      readFile: async rel => (rel === '甲/主题.md' ? page('status: 未解答') : page('type: excerpt\nbook_id: elsewhere')),
+    }, { bookLocations: new Map([['elsewhere', '待整理/散页.pdf']]) });
+    const mixed = buildRelationMap(index, [{ id: 'elsewhere', title: '散页' }]);
+    expect(mixed.nodes.find(node => node.id === 'book:elsewhere')?.home).toBeUndefined();
+    expect(mixed.nodes.find(node => node.id === id('甲/散页 摘录.md'))?.home).toBe(id('甲/主题.md'));
+  });
+});

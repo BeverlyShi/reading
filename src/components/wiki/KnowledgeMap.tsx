@@ -7,7 +7,7 @@ import type { GraphPoint, GraphPositions, RelationMap, RelationMapEdge, Relation
 import type { WikiPage } from '@/services/wiki/wikiIndex';
 import { readFile } from '@/services/wiki/wikiService';
 import { findBlockText } from '@/services/wiki/blockIds';
-import { mapPlacement, nearestPointOnRect, orphanZoneRect, regionAssignment, topicMembers, topicRegionRect, type RegionRect } from '@/services/wiki/topicRegions';
+import { clampIntoRegion, mapPlacement, nearestPointOnRect, orphanZoneRect, regionAssignment, topicMembers, topicRegionRect, type RegionRect } from '@/services/wiki/topicRegions';
 import { labelVisibleAt, satelliteBookOf, satellitePositions } from '@/services/wiki/satellites';
 import { fitLabel, GraphNodeGlyph, GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH, INK, MapCategorySwatch, MapLegend, nodeTier } from './GraphNodeGlyph';
 import { MAP_CATEGORIES, mapCategoryOf } from './wikiVisuals';
@@ -64,6 +64,9 @@ const DRAWER_TOOL = 'flex size-6 items-center justify-center rounded-md text-fg-
 const FLASH_MS = 1200;
 /** 拖动 / 滚轮缩放停手多久后提交一次取景（指引签、远看网格等跟着更新） */
 const SETTLE_MS = 150;
+/** 滚轮每单位 deltaY 的缩放指数；触控板捏合（ctrlKey）的 deltaY 小一个量级，灵敏度单独给 */
+const WHEEL_GAIN = 0.002;
+const PINCH_GAIN = 0.01;
 
 const viewTransform = (view: View) => `translate(${view.x},${view.y}) scale(${view.scale})`;
 /** 抽屉里字号反向放大的倍数，按 0.05 取整：缩放途中不必每一帧都重排文字 */
@@ -232,6 +235,11 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
    * 不重渲染整张图，期间别的原因重渲染也不会把画面拉回旧取景
    */
   const [, setView] = useState<View | null>(null);
+  /** moveView 本帧已整张重画过：帧末的 rAF 句柄；renderPending = 这一帧里又有没画的取景 */
+  const renderFrame = useRef<number | null>(null);
+  const renderPending = useRef(false);
+  /** 远看捏合放大跳进主题 / 节点视图后，这段时间内的缩放事件不再处理，免得打断取景动画 */
+  const zoomLockUntil = useRef(0);
   const viewRef = useRef<View>({ x: 0, y: 0, scale: 1 });
   const view = viewRef.current;
   const worldRef = useRef<SVGGElement>(null);
@@ -252,9 +260,9 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const nodes = useMemo(() => new Map(graph.nodes.map(n => [n.id, n])), [graph]);
   const members = useMemo(() => topicMembers(graph), [graph]);
-  /** 画进哪个区域：只与一个主题有关才有归属；与多个有关的停在区域之间，由引用线连到各区域 */
+  /** 画进哪个区域：文件存放在哪个主题文件夹就画进哪个；别的主题引用它，由引用线连过来 */
   const assigned = useMemo(() => regionAssignment(graph), [graph]);
-  /** 地图上的摆放：主题成员 / 贴在某个主题框旁 / 跨主题 / 未归类 */
+  /** 地图上的摆放：主题成员 / 未归类 */
   const placements = useMemo(() => mapPlacement(graph), [graph]);
   /** 和任何主题都不沾的：收进「未归类」框，名字始终显示 */
   const orphans = useMemo(() => new Set([...placements].filter(([, p]) => p.kind === 'unclassified').map(([id]) => id)), [placements]);
@@ -278,7 +286,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const orphanZone = useMemo(() => orphanZoneRect([...orphans].filter(id => visible.has(id)).map(id => positions[id]).filter(Boolean)), [orphans, visible, positions]);
   /**
    * 引用主题的线：一端是主题、另一端是普通节点的边，从节点画到区域边框上离它最近的点。
-   * 节点就画在这个区域里（归属）就不画；同时收进两个主题的原文停在区域之间，两边都画线
+   * 节点就画在这个区域里（归属）就不画；画在别的主题里、被这个主题引用的，从它所在的位置连过来
    */
   const topicLinks = useMemo(() => graph.edges.flatMap(edge => {
     const sourceIsTopic = nodes.get(edge.source)?.type === 'question';
@@ -322,15 +330,14 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   /** 选中的是「未归类」框：和选中主题一样，其他淡成背景、标题行变面包屑 */
   const zoneSelected = !compact && focusId === UNCLASSIFIED_ZONE && !!orphanZone;
   selectedTopicRef.current = selectedTopic ?? (zoneSelected ? UNCLASSIFIED_ZONE : null);
-  /** 选中主题时的强调范围：主题 + 画在它里面的成员 + 贴在它框旁的；选中未归类 = 框里的；外面传的 emphasis 优先 */
+  /** 选中主题时的强调范围：主题 + 画在它里面的成员；选中未归类 = 框里的；外面传的 emphasis 优先 */
   const focusSet = useMemo(() => {
     if (zoneSelected) return new Set(orphans);
     if (!selectedTopic) return null;
     const result = new Set([selectedTopic]);
     for (const [id, topicId] of assigned) if (topicId === selectedTopic) result.add(id);
-    for (const [id, p] of placements) if (p.kind === 'near' && p.topic === selectedTopic) result.add(id);
     return result;
-  }, [selectedTopic, assigned, placements, zoneSelected, orphans]);
+  }, [selectedTopic, assigned, zoneSelected, orphans]);
   const activeEmphasis = emphasis ?? focusSet ?? undefined;
   const citablePage = focusContext.current.root === root && focusContext.current.centerId === centerId && focused?.id !== centerId && focused?.type !== 'book' ? focused?.page : undefined;
   const cited = !!citablePage && !!output?.citedRels.has(citablePage.rel);
@@ -365,7 +372,17 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
    */
   const moveView = (next: View) => {
     viewRef.current = next;
-    if (renderedZoom.current.far || zoomKey(next.scale) !== renderedZoom.current.key || !worldRef.current) { updateView(next); return; }
+    if (renderedZoom.current.far || zoomKey(next.scale) !== renderedZoom.current.key || !worldRef.current) {
+      // 一帧最多整张重画一次：触控板一帧能来好几个事件，在档位边上来回跨时每个都重画会卡住；
+      // 这一帧已经画过就只记下取景，帧末再画最新的一次
+      if (renderFrame.current !== null) { renderPending.current = true; return; }
+      updateView(next);
+      renderFrame.current = requestAnimationFrame(() => {
+        renderFrame.current = null;
+        if (renderPending.current) { renderPending.current = false; updateView(viewRef.current); }
+      });
+      return;
+    }
     worldRef.current.setAttribute('transform', viewTransform(next));
     placeCard.current();
     clearSettle();
@@ -409,6 +426,8 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     return next;
   });
   const zoomBy = (factor: number) => {
+    // 远看点「+」同理：卡片不跟倍率走，直接切出节点
+    if (renderedZoom.current.far && factor > 1) { farZoomIn(null); return; }
     markInteracted();
     const { width, height } = sizeRef.current;
     const previous = viewRef.current;
@@ -461,6 +480,29 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     markInteracted();
     setCardPending(false);
     animateView(viewForRect(rect));
+  };
+  /**
+   * 远看时往里捏 / 滚：卡片按屏幕排、不跟倍率走，慢慢放大到 FAR 才切节点等于一路没反应。
+   * 所以一放大就直接进去：指着主题卡片 = 和单击一样选中并取景这个主题；指着空白 = 整张图放到 FAR 倍率切成节点
+   */
+  const farZoomIn = (target: EventTarget | null) => {
+    zoomLockUntil.current = performance.now() + 320;
+    const card = target instanceof Element ? target.closest('[data-topic-card]') : null;
+    if (card) {
+      const key = card.getAttribute('data-topic-card')!;
+      const zoneId = key === 'orphans' ? UNCLASSIFIED_ZONE : key;
+      cancelFarClick();
+      selectTopic(zoneId);
+      frameTopic(zoneId);
+      return;
+    }
+    markInteracted();
+    const { width, height } = sizeRef.current;
+    const fit = fitKnowledgeView(positions, visible, width, height);
+    if (!fit) return;
+    const center = { x: (width / 2 - fit.x) / fit.scale, y: (height / 2 - fit.y) / fit.scale };
+    const scale = Math.max(fit.scale, FAR_SCALE);
+    animateView({ scale, x: width / 2 - center.x * scale, y: height / 2 - center.y * scale });
   };
   /** 清选中：全部恢复亮，取景不动 */
   const clearSelection = () => {
@@ -629,18 +671,25 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   moveViewRef.current = moveView;
   const settleViewRef = useRef(settleView);
   settleViewRef.current = settleView;
+  const farZoomInRef = useRef(farZoomIn);
+  farZoomInRef.current = farZoomIn;
   useEffect(() => {
     const svg = svgRef.current;
     if (!svg) return;
     let gesture: { view: View; point: GraphPoint } | null = null;
     const wheel = (event: WheelEvent) => {
       event.preventDefault();
+      if (performance.now() < zoomLockUntil.current) return;
       autoFit.current = false;
+      const previous = viewRef.current;
+      // 触控板捏合在 Chromium 里是带 ctrlKey 的滚轮，每个事件的 deltaY 只有个位数：单独给高灵敏度，
+      // 再限住单次幅度，免得按住 Ctrl 滚鼠标一格就跳好几倍
+      const delta = event.ctrlKey ? Math.max(-25, Math.min(25, event.deltaY)) * PINCH_GAIN : event.deltaY * WHEEL_GAIN;
+      const scale = Math.max(0.15, Math.min(3, previous.scale * Math.exp(-delta)));
+      if (renderedZoom.current.far && scale > previous.scale) { farZoomInRef.current(event.target); return; }
       if (panFrame.current !== null) { cancelAnimationFrame(panFrame.current); panFrame.current = null; }
       const rect = svg.getBoundingClientRect();
       const p = { x: event.clientX - rect.left, y: event.clientY - rect.top };
-      const previous = viewRef.current;
-      const scale = Math.max(0.15, Math.min(3, previous.scale * Math.exp(-event.deltaY * 0.002)));
       const ratio = scale / previous.scale;
       moveViewRef.current({ scale, x: p.x - (p.x - previous.x) * ratio, y: p.y - (p.y - previous.y) * ratio });
     };
@@ -653,9 +702,10 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     };
     const gestureChange = (event: Event) => {
       event.preventDefault();
-      if (!gesture) return;
+      if (!gesture || performance.now() < zoomLockUntil.current) return;
       autoFit.current = false;
       const scale = Math.max(0.15, Math.min(3, gesture.view.scale * (event as Event & { scale: number }).scale));
+      if (renderedZoom.current.far && scale > viewRef.current.scale) { gesture = null; farZoomInRef.current(event.target); return; }
       const ratio = scale / gesture.view.scale;
       moveViewRef.current({ scale, x: gesture.point.x - (gesture.point.x - gesture.view.x) * ratio, y: gesture.point.y - (gesture.point.y - gesture.view.y) * ratio });
     };
@@ -665,6 +715,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     svg.addEventListener('gesturechange', gestureChange, { passive: false });
     svg.addEventListener('gestureend', gestureEnd);
     return () => {
+      if (renderFrame.current !== null) { cancelAnimationFrame(renderFrame.current); renderFrame.current = null; }
       svg.removeEventListener('wheel', wheel);
       svg.removeEventListener('gesturestart', gestureStart);
       svg.removeEventListener('gesturechange', gestureChange);
@@ -672,15 +723,27 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     };
   }, [embedded, container]);
 
-  /** 整块主题框一起走的坐标：框里画着的成员、贴在框旁的（不含卫星，它们跟原文派生）加主题自己的落点；未归类框 = 框里的节点 */
+  /** 整块主题框一起走的坐标：框里画着的成员（不含卫星，它们跟原文派生）加主题自己的落点；未归类框 = 框里的节点 */
   const regionMembers = (topicId: string): GraphPositions => Object.fromEntries(
     graph.nodes.filter(n => {
       if (satelliteBooks.has(n.id) || !positions[n.id]) return false;
       if (topicId === UNCLASSIFIED_ZONE) return orphans.has(n.id);
-      const p = placements.get(n.id);
-      return n.id === topicId || assigned.get(n.id) === topicId || (p?.kind === 'near' && p.topic === topicId);
+      return n.id === topicId || assigned.get(n.id) === topicId;
     }).map(n => [n.id, positions[n.id]]),
   );
+  /** 拖单个节点不出框：主题成员夹在同主题其他成员撑出的框里，未归类的夹在其他未归类节点撑出的框里，框不跟着被拖大 */
+  const clampDrag = (nodeId: string, point: GraphPoint): GraphPoint => {
+    const topicId = assigned.get(nodeId);
+    if (topicId) {
+      const anchor = positions[topicId];
+      if (!anchor) return point;
+      const others = graph.nodes.filter(n => n.id !== nodeId && assigned.get(n.id) === topicId && !satelliteBooks.has(n.id)).map(n => positions[n.id]).filter(Boolean);
+      return clampIntoRegion(point, others, anchor);
+    }
+    if (!orphans.has(nodeId)) return point;
+    const others = [...orphans].filter(id => id !== nodeId && visible.has(id)).map(id => positions[id]).filter(Boolean);
+    return others.length ? clampIntoRegion(point, others, others[0]) : point;
+  };
   /** 按下：nodeId = 拖单个节点，regionId = 拖整块主题框（成员一起平移），都不传 = 平移画布 */
   const pointerDown = (event: ReactPointerEvent, nodeId?: string, regionId?: string) => {
     if (event.button !== 0) return;
@@ -718,7 +781,10 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
       markInteracted();
       if (currentDrag.nodeId) {
         const point = currentDrag.nodeStart;
-        if (point) layout.move(currentDrag.nodeId, point.x + (after.x - currentDrag.start.x) / viewRef.current.scale, point.y + (after.y - currentDrag.start.y) / viewRef.current.scale);
+        if (point) {
+          const next = clampDrag(currentDrag.nodeId, { x: point.x + (after.x - currentDrag.start.x) / viewRef.current.scale, y: point.y + (after.y - currentDrag.start.y) / viewRef.current.scale });
+          layout.move(currentDrag.nodeId, next.x, next.y);
+        }
       } else if (currentDrag.regionId) {
         const dx = (after.x - currentDrag.start.x) / viewRef.current.scale, dy = (after.y - currentDrag.start.y) / viewRef.current.scale;
         layout.moveMany(Object.fromEntries(Object.entries(currentDrag.regionStart ?? {}).map(([id, p]) => [id, { x: p.x + dx, y: p.y + dy }])));

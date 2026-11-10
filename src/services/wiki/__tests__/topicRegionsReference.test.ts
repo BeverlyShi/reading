@@ -3,15 +3,19 @@ import { describe, expect, it } from 'vitest';
 import { mapPlacement, regionAssignment, strayMembers, topicMembers } from '../topicRegions';
 import type { RelationMap, RelationMapRelation } from '../relationMapTypes';
 
-const node = (id: string, type: string) => ({ id, type, title: id, summary: '', available: true, outputCitations: 0 });
-const graph = (nodes: Array<[string, string]>, relations: RelationMapRelation[]): RelationMap => ({
-  nodes: nodes.map(([id, type]) => node(id, type)),
+/** 第三项是 home（文件实际存放的主题）；主题节点带 page.rel，新老布局按它分 */
+const node = (id: string, type: string, home?: string) => ({
+  id, type, title: id, summary: '', available: true, outputCitations: 0,
+  ...(type === 'question' ? { page: { rel: id.slice('page:'.length) } } : {}), ...(home ? { home } : {}),
+});
+const graph = (nodes: Array<[string, string, string?]>, relations: RelationMapRelation[]): RelationMap => ({
+  nodes: nodes.map(([id, type, home]) => node(id, type, home)),
   edges: relations.map((r, i) => ({ id: String(i), source: r.source, target: r.target, relations: [r] })),
 } as unknown as RelationMap);
 
 const A = 'page:A/主题.md';
 const B = 'page:B/主题.md';
-const nodes: Array<[string, string]> = [[A, 'question'], [B, 'question'], ['book:x', 'book'], ['page:A/x 摘录.md', 'excerpt']];
+const nodes: Array<[string, string, string?]> = [[A, 'question'], [B, 'question'], ['book:x', 'book', A], ['page:A/x 摘录.md', 'excerpt', A]];
 const stored = { source: A, target: 'book:x', kind: 'includes' as const };
 const excerpt = { source: 'page:A/x 摘录.md', target: 'book:x', kind: 'book' as const };
 
@@ -28,10 +32,19 @@ describe('地图上被替身引用的文件', () => {
     expect(topicMembers(g).get(B)?.has('book:x')).toBe(true);
   });
 
-  it('真的同时收进两个主题的老数据，照旧停在区域之间', () => {
-    const both = graph(nodes, [stored, { source: B, target: 'book:x', kind: 'includes' }]);
+  it('没有 home 时新布局主题的收录线不算归属：进未归类', () => {
+    const loose = graph([[A, 'question'], [B, 'question'], ['book:x', 'book']], [stored]);
+    expect(regionAssignment(loose).has('book:x')).toBe(false);
+    expect(mapPlacement(loose).get('book:x')).toEqual({ kind: 'unclassified' });
+  });
+
+  it('真的同时收进两个老布局主题的老数据：不再停在区域之间，进未归类', () => {
+    const LA = 'page:questions/A.md', LB = 'page:questions/B.md';
+    const both = graph([[LA, 'question'], [LB, 'question'], ['book:x', 'book']], [
+      { source: LA, target: 'book:x', kind: 'includes' }, { source: LB, target: 'book:x', kind: 'includes' },
+    ]);
     expect(regionAssignment(both).has('book:x')).toBe(false);
-    expect(mapPlacement(both).get('book:x')).toEqual({ kind: 'between' });
+    expect(mapPlacement(both).get('book:x')).toEqual({ kind: 'unclassified' });
   });
 });
 

@@ -7,7 +7,7 @@
  * - TopicsMapToggle：「地图」开关，进整库地图，再点回到文件夹。
  * 页头小按钮：带细边框的 24 高小按钮（HEADER_BTN）。
  */
-import { ArrowUpDown, ChevronDown, ListFilter, Share2 } from '@/components/ui/icons';
+import { ArrowUpDown, ChevronDown, ChevronLeft, ListFilter, Share2 } from '@/components/ui/icons';
 import { cn } from '@/lib/utils';
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
@@ -48,8 +48,15 @@ export function TopicsSortMenu({ sort, onSetSort }: { sort: TopicsSort; onSetSor
 
 export function TopicsMapToggle({ on, onToggle }: { on: boolean; onToggle: () => void }) {
   const { t } = useTranslation('topics');
+  // 地图是首页上一层的整页视图：进去后这里换成返回
+  if (on) return (
+    <button type="button" onClick={onToggle} className="-ml-1.5 flex h-6 items-center gap-0.5 rounded-md px-1.5 text-meta text-fg-2 outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+      <ChevronLeft aria-hidden="true" className="size-3 shrink-0" />
+      {t('header.topics')}
+    </button>
+  );
   return (
-    <button type="button" aria-pressed={on} onClick={onToggle} className={cn(HEADER_BTN, on && 'bg-muted text-foreground')}>
+    <button type="button" aria-pressed={false} onClick={onToggle} className={HEADER_BTN}>
       <Share2 aria-hidden="true" className="size-2.5 shrink-0" />
       {t('header.map')}
     </button>
