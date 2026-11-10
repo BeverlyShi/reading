@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { buildWikiIndex, updateWikiIndexPage } from '@/services/wiki/wikiIndex';
+import { setQuestionStatus } from '@/services/wiki/frontmatter';
 import { migrateTopicMarkdown } from '@/services/wiki/topicDocument';
 import { serializeNativeTopic } from '@/services/wiki/nativeTopic';
 import { buildRelationMap } from '@/services/wiki/relationMap';
@@ -22,6 +23,13 @@ async function fixture() {
 }
 
 describe('主题草稿关系实时更新', () => {
+  it('改研究状态立即进投影，不等落盘', async () => {
+    const index = await fixture();
+    const { result, rerender } = renderHook(({ text }) => useTopicDraftIndex(index, rel, text), { initialProps: { text: baseline } });
+    rerender({ text: setQuestionStatus(baseline, '已回答') });
+    expect(result.current.byRel.get(rel)?.status).toBe('已回答');
+  });
+
   it('只改变引用的书籍上下文也立即刷新分组投影', async () => {
     const index = await fixture();
     const linked = migrateTopicMarkdown(`[[${source}]]`);

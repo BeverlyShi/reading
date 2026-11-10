@@ -381,8 +381,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     for (const { from, to } of lastRelMoves.moves) dispatch({ type: 'renameRel', from, to });
   }, [lastRelMoves, tabsOn, dispatch]);
   // 主题工作区（给了 left）不画主标签：标签条只放用户开的文档与原文，概览卡在没开标签时自己占着内容区
-  // 有文件树时主标签就是固定的「首页」标签，画出来
-  const hideMain = !!left && !tree;
+  // 有文件树时也不画：首页的入口是树顶上的主题名（workspace.homeActive 时那一行高亮）
+  const hideMain = !!left;
   const { enabled: tabsEnabled, restored: tabsRestored, openPeek: openTab } = tabs;
   // 别处要「进这个主题并开那一篇」（速递里的「说法不同」）：标签恢复完再开，免得被恢复盖掉
   const tabRequest = useTopicTabRequestStore(s => s.request);
@@ -674,6 +674,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
       if (tabs.enabled) dispatch({ type: 'renameRel', from, to });
     },
     activeRel: focusedRel,
+    homeActive: !!homePane.tabs.find(tab => tab.id === homePane.activeId)?.main,
     mapOpen,
     toggleMap: () => setMapOpen(value => !value),
     mapInline: homeVisible,
@@ -776,7 +777,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   /** 工作区标签的名字：只显示名字——主题名（主标签）/ 书名（原文标签）/ 页面标题，不带类型前缀 */
   const labelOf = (tab: PageTab): TabLabel | null => {
     // 主标签与页头大标题同源，主题改名后跟着变；标签窄会截断，悬停看全名
-    if (tab.main) return tree ? { title: t('tabs.home'), tooltip: t('tabs.home'), mark: 'home' } : { title, tooltip: title };
+    if (tab.main) return { title, tooltip: title };
     if (isMaterialsTabRel(tab.rel)) {
       const materialsTitle = tMaterials('topicTable.tabTitle');
       return { title: materialsTitle, tooltip: materialsTitle, mark: 'list' };
@@ -877,7 +878,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                 <CiteSelectingChrome title={citeSession.targetTitle} onFinish={finishCite} />
               )}
               {/* 主题里停在首页时标签条整条不出（标签都还记着）；分屏时两栏都留着，标签还能拖回来 */}
-              {/* 有文件树时首页本身就是一个标签，标签条一直在 */}
+              {/* 有文件树时标签条一直在：首页不占标签，但树收起后展开按钮挂在标签条最左 */}
               {!focusing && !(left && !tree && !split && pane.tabs.find(tab => tab.id === pane.activeId)?.main) && <TabStrip
                 pane={pane}
                 index={index}

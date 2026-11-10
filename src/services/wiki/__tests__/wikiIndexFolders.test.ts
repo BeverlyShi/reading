@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  buildWikiIndex, isSourceSnapshotRel, linkSignature, pageLinkSignature, pageTypeOf, rebindBookLocations,
+  buildWikiIndex, isSourceSnapshotRel, linkSignature, moveWikiIndexPage, pageLinkSignature, pageTypeOf, rebindBookLocations,
   updateWikiIndexPage, type WikiIndexPorts,
 } from '../wikiIndex';
 import { buildNameIndex, resolveName } from '../pageView';
@@ -201,6 +201,26 @@ describe('buildWikiIndex · 新布局', () => {
     const snap = updateWikiIndexPage(full, 'AI 记忆/研究笔记.md', page('type: source'), null);
     expect(snap.byRel.has('AI 记忆/研究笔记.md')).toBe(false);
     expect(isSourceSnapshotRel(snap, 'AI 记忆/研究笔记.md')).toBe(true);
+  });
+
+  it('改名增量（挪路径 + 改写反链页）与全量重建结果一致', async () => {
+    const full = await buildWikiIndex(memoryPorts(files), { bookLocations: locations });
+    const { ['AI 记忆/概念与实体/情景记忆.md']: concept, ...rest } = files;
+    const linking = page('topic: 别的主题', '见 [[情节记忆]]');
+    const renamed = {
+      ...rest,
+      'AI 记忆/研究笔记.md': linking,
+      'AI 记忆/概念与实体/情节记忆.md': concept,
+    };
+    let next = moveWikiIndexPage(full, 'AI 记忆/概念与实体/情景记忆.md', 'AI 记忆/概念与实体/情节记忆.md', concept, null);
+    next = updateWikiIndexPage(next, 'AI 记忆/研究笔记.md', linking, null);
+    const rebuilt = await buildWikiIndex(memoryPorts(renamed), { bookLocations: locations });
+    for (const p of rebuilt.byRel.values()) p.mtimeMs = null;
+    for (const p of next.byRel.values()) p.mtimeMs = null;
+    expect(next.byRel.has('AI 记忆/概念与实体/情景记忆.md')).toBe(false);
+    expect(next.byRel.get('AI 记忆/概念与实体/情节记忆.md')).toMatchObject({ type: 'concept', title: '情节记忆' });
+    expect(next.byRel).toEqual(rebuilt.byRel);
+    expect(next.backlinks).toEqual(rebuilt.backlinks);
   });
 
   it('草稿签名与索引里那一页对得上（新布局主题页的原文不进签名）', async () => {

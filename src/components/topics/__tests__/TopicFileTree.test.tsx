@@ -155,3 +155,29 @@ describe('TopicFileTree 拖入导入', () => {
     expect(onDropFiles).not.toHaveBeenCalled();
   });
 });
+
+describe('TopicFileTree 首页入口与改名', () => {
+  it('首页不占标签：停在首页时顶上的主题名标成当前页，点它回首页', () => {
+    const onGoHome = vi.fn();
+    const { unmount } = render(
+      <TopicFileTree
+        topicDir="t" title="主题" status={'未解答'} nodes={NODES} activeRel={null} homeActive // i18n-exception: 页头 status 的落盘值
+        onGoHome={onGoHome} onOpen={vi.fn()} onMove={vi.fn()} onRename={vi.fn()} onDelete={vi.fn()} onAsk={vi.fn()} onNewSummary={vi.fn()}
+        onNewFolder={vi.fn(async () => null)} onImport={vi.fn()}
+      />,
+    );
+    const home = screen.getByTitle('回到主题首页');
+    expect(home.getAttribute('aria-current')).toBe('page');
+    fireEvent.click(home);
+    expect(onGoHome).toHaveBeenCalledTimes(1);
+    unmount();
+    setup();
+    expect(screen.getByTitle('回到主题首页').getAttribute('aria-current')).toBeNull();
+  });
+
+  it('树外发起的改名还在落盘时，那一行先显示新名字', () => {
+    setup({ pendingOps: [{ kind: 'rename', from: 't/甲.md', to: 't/丁.md', name: '丁', node: NODES[1] }] });
+    expect(screen.queryByRole('button', { name: '甲' })).toBeNull();
+    expect(rowOf('丁').getAttribute('data-tree-rel')).toBe('t/丁.md');
+  });
+});

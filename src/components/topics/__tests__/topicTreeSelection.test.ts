@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { NO_SELECTION, selectAll, selectOne, selectRange, stepRange, toggleOne, topLevelNodes } from '../topicTreeSelection';
-import { applyTreeOp, canDropAllInto, mergeTreeImports, planTreeMoves, type TopicTreeNode, type TreeImportRow } from '../topicTreeModel';
+import { applyTreeOp, canDropAllInto, findTreeNode, mergeTreeImports, planTreeMoves, type TopicTreeNode, type TreeImportRow } from '../topicTreeModel';
 
 const ORDER = ['t/a', 't/b', 't/c', 't/d', 't/e'];
 const list = (state: { rels: ReadonlySet<string> }) => [...state.rels].sort();
@@ -131,5 +131,31 @@ describe('松手先变样（后台再落盘）', () => {
   it('前端推算的目标文件夹不存在时不动', () => {
     const nodes = tree();
     expect(applyTreeOp('t', nodes, { kind: 'move', targetDir: 't/无', moves: [{ from: 't/甲.md', to: 't/无/甲.md' }], nodes: [nodes[1]] })).toBe(nodes);
+  });
+
+  it('改名：同一层换成新路径和新名字，文件夹里的也认得', () => {
+    const op = { kind: 'rename' as const, from: 't/甲.md', to: 't/丙.md', name: '丙', node: page('t/甲.md', '甲') };
+    const next = applyTreeOp('t', tree(), op);
+    expect(next.map(node => node.rel)).not.toContain('t/甲.md');
+    expect(findTreeNode(next, 't/丙.md')).toMatchObject({ kind: 'page', name: '丙' });
+
+    const nested = [folder('t/报告', [page('t/报告/甲.md', '甲')])];
+    const inner = applyTreeOp('t', nested, { ...op, from: 't/报告/甲.md', to: 't/报告/丙.md' });
+    expect(findTreeNode(inner, 't/报告/丙.md')).toMatchObject({ name: '丙' });
+    expect(findTreeNode(inner, 't/报告/甲.md')).toBeNull();
+  });
+
+  it('改名：新名字已经进树就不再起作用；刷新到一半两头都没有，用改名那一行顶着', () => {
+    const op = { kind: 'rename' as const, from: 't/甲.md', to: 't/丙.md', name: '丙', node: page('t/甲.md', '甲') };
+    const real = [page('t/丙.md', '丙')];
+    expect(applyTreeOp('t', real, op)).toBe(real);
+    expect(applyTreeOp('t', [], op)).toEqual([{ ...page('t/丙.md', '丙') }]);
+  });
+
+  it('文件夹改名：里面的行跟着换路径', () => {
+    const nodes = [folder('t/a', [page('t/a/x.md', 'x')])];
+    const next = applyTreeOp('t', nodes, { kind: 'rename', from: 't/a', to: 't/b', name: 'b', node: nodes[0] });
+    expect(next[0]).toMatchObject({ rel: 't/b', name: 'b' });
+    expect(findTreeNode(next, 't/b/x.md')).not.toBeNull();
   });
 });

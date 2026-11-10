@@ -72,7 +72,7 @@ import { truncateTitle } from '@/components/topics/topicVisuals';
 import { LoadingVeil } from '@/components/LoadingVeil';
 import { addBookRef, refsOfBook } from '@/services/sources/bookRefs';
 import { TopicFileTree } from '@/components/topics/TopicFileTree';
-import { buildTopicTree, treeBaseName, treeParentOf, type TopicTreeNode } from '@/components/topics/topicTreeModel';
+import { buildTopicTree, findTreeNode, treeBaseName, treeParentOf, type TopicTreeNode, type TreeOptimisticOp } from '@/components/topics/topicTreeModel';
 import { useAgentStore } from '@/stores/agentStore';
 import { topicDescriptionDoc, topicDescriptionOf } from '@/services/topics/topicDescription';
 
@@ -138,6 +138,8 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   const topicBookIds = useMemo(() => displayPage?.bookIds ?? [], [displayPage?.bookIds]);
   /** 刚导入 / 刚新建的原文：首页分类卡那一行闪一下、照片集播一次落进文件夹的动效，2 秒后摘掉 */
   const [freshIds, setFreshIds] = useState<Set<string>>(() => new Set());
+  /** 还在后台落盘的改名：文件树先显示新名字（失败就退回去），标签与索引跟上后摘掉 */
+  const [treeRenames, setTreeRenames] = useState<Array<Extract<TreeOptimisticOp, { kind: 'rename' }>>>([]);
   const freshTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
   useEffect(() => {
     const timers = freshTimers.current;
@@ -686,21 +688,26 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     }
   };
 
-  const treeRename = async (node: TopicTreeNode, name: string, workspace: TopicWorkspace) => {
+  const treeRename = async (node: TopicTreeNode, name: string) => {
     if (!root) return;
+    // 出错的提示 renameOutputTitle 自己弹；成功返回的是新 rel，不是错误
     if (node.kind === 'page' && node.pageType === 'output') {
-      const error = await renameOutputTitle(node.rel, name, async () => true);
-      if (error) toast.error(error);
+      await renameOutputTitle(node.rel, name, async () => true);
       return;
     }
     if (node.kind !== 'folder') return;
+    const trimmed = name.trim();
+    const settle = trimmed && trimmed !== node.name
+      ? addTreeRename({ kind: 'rename', from: node.rel, to: `${treeParentOf(node.rel)}/${trimmed}`, name: trimmed, node })
+      : () => {};
     try {
+      // 收尾的重列树、重建索引 relocate 已经做了，这里不再来一遍
       await renameEntry(root, displayIndex, { kind: 'folder', rel: node.rel }, name, {}, { books });
-      await refreshAll();
     } catch (e) {
       toast.error(String(e instanceof Error ? e.message : e));
+    } finally {
+      settle();
     }
-    void workspace;
   };
 
   /**
@@ -817,8 +824,15 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   };
 
   /** 文件树当前高亮的那一行：页面就是标签的 rel，原文标签换成书的 rel_path */
+  const addTreeRename = (op: Extract<TreeOptimisticOp, { kind: 'rename' }>) => {
+    setTreeRenames(prev => [...prev, op]);
+    return () => setTreeRenames(prev => prev.filter(item => item !== op));
+  };
+
   const treeActiveRel = (workspace: TopicWorkspace): string | null => {
-    const active = workspace.activeRel;
+    const raw = workspace.activeRel;
+    // 标签还记着旧名字时，高亮跟着改了名的那一行走
+    const active = raw && (treeRenames.find(op => op.from === raw)?.to ?? raw);
     if (!active) return null;
     const bookId = bookIdOfTabRel(active);
     return bookId ? books.find(book => book.id === bookId)?.relPath ?? null : active;
@@ -840,7 +854,13 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       toast.error(t('topic.pageNameTaken', { title: plan.title }));
       return null;
     }
+    // 按回车那一刻文件树就换成新名字；改名、改引用、对索引都在后台，失败了这一行退回原名
+    const node = findTreeNode(treeNodes, outputRel);
+    const settle = node
+      ? addTreeRename({ kind: 'rename', from: outputRel, to: `${outputRel.slice(0, outputRel.lastIndexOf('/') + 1)}${plan.title}.md`, name: plan.title, node })
+      : () => {};
     try {
+      // 改名收尾时树与索引已经按改到的几页对好（settleRenamedPages），不再整库重读
       const { rel: next } = await renameEntry(root, index, { kind: 'page', rel: outputRel }, plan.title, {
         beforeWrite: async pageRel => {
           if (!await flushCard()) throw new Error(t('topic.saveFailed'));
@@ -848,12 +868,13 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
         },
       }, { books });
       workspaceRef.current?.renameRel(outputRel, next);
-      await refreshAll();
       dismissCreatedOutputToast(outputRel);
       return next;
     } catch (e) {
       toast.error(t('topic.renameFailed', { error: e instanceof Error && e.message ? e.message : t('topic.tryAgain') }));
       return null;
+    } finally {
+      settle();
     }
   };
 
@@ -978,13 +999,15 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                 status={(displayPage?.status ?? '未解答') as QuestionStatus} // i18n-exception: 页头 status 的落盘值
                 nodes={treeNodes}
                 activeRel={treeActiveRel(workspace)}
+                homeActive={workspace.homeActive}
+                pendingOps={treeRenames}
                 readOnly={!organizable}
                 onGoHome={workspace.openNote}
                 onOpen={(node, pin) => workspace.openPeek(node.kind === 'book' ? bookTabRel(node.bookId) : node.rel, { preview: !pin })}
                 onOpenBeside={node => workspace.openBeside(node.kind === 'book' ? bookTabRel(node.bookId) : node.rel)}
                 onMove={(nodes, dir) => treeMove(nodes, dir, workspace)}
                 canRename={node => node.kind === 'folder' || (node.kind === 'page' && node.pageType === 'output')}
-                onRename={(node, name) => void treeRename(node, name, workspace)}
+                onRename={(node, name) => void treeRename(node, name)}
                 onDelete={node => void treeDelete(node, workspace)}
                 onDeleteMany={nodes => treeDeleteMany(nodes, workspace)}
                 onAsk={treeAsk}

@@ -488,7 +488,7 @@ describe('WikiPage · 文档改名', () => {
     cleanup = () => {};
   });
 
-  it('能改：flush → 作废保存 → 建新删旧 → 标签换 rel → 刷新；标题先清洗；成功不弹 toast、新建撤销 toast 被关掉', async () => {
+  it('能改：flush → 作废保存 → 建新删旧 → 标签换 rel，不再整库重读（改名收尾自己对树与索引）；标题先清洗；成功不弹 toast、新建撤销 toast 被关掉', async () => {
     seed(page(OUTPUT, 'output', '稿一'));
     state.createTopicOutput.mockResolvedValueOnce(OUTPUT);
     state.toast.mockReturnValueOnce('created-toast');
@@ -501,7 +501,7 @@ describe('WikiPage · 文档改名', () => {
     let next: string | null = null;
     await act(async () => { next = await renameFrom()(OUTPUT, ' 新/稿 ', cardFlush); });
     expect(next).toBe('输出/新 稿.md');
-    expect(state.calls).toEqual(['flush', 'discardWikiWrites', 'renameOutput', 'renameRel', 'refreshTree', 'refreshIndex']);
+    expect(state.calls).toEqual(['flush', 'discardWikiWrites', 'renameOutput', 'renameRel']);
     expect(state.discardWikiWrites).toHaveBeenCalledWith(state.root, OUTPUT);
     expect(state.renameOutput).toHaveBeenCalledWith(state.root, state.index, OUTPUT, '新 稿');
     expect(state.workspace.renameRel).toHaveBeenCalledWith(OUTPUT, '输出/新 稿.md');

@@ -240,6 +240,8 @@ export async function relocate(
     notifyOpenViews?: boolean;
     /** 收尾不提交 git（调用方还有别的改写，最后统一提交） */
     commit?: boolean;
+    /** 收尾不重列树、不全量重建索引（调用方自己按改了哪几页去对，见 settleRenamedPages） */
+    refresh?: boolean;
     /** 实际挪成的那几条；中途失败抛错时也会先报一次，一批里谁成了谁没成靠它分 */
     onDone?: (done: readonly RelMove[]) => void;
   } = {},
@@ -262,8 +264,9 @@ export async function relocate(
     await rewritePathRefs(root, index, done, { hooks: opts.hooks, statePorts: opts.statePorts });
     // i18n-exception: git 提交信息是数据
     const message = opts.message ?? `wiki: 移动 ${done.map(move => `${move.from} → ${move.to}`).join('；')}`;
-    if (opts.commit !== false) await step('git commit', () => commitWiki(root, undefined, message));
-    await step('refresh', () => refreshAfterChange());
+    // 提交在后台排队（gitCommit 按根串行、失败只记日志），界面不等它
+    if (opts.commit !== false) void step('git commit', () => commitWiki(root, undefined, message));
+    if (opts.refresh !== false) await step('refresh', () => refreshAfterChange());
   }
   opts.onDone?.(done);
   if (failure) throw failure;

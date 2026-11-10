@@ -267,7 +267,9 @@ export interface TreeMove {
 export type TreeOptimisticOp =
   /** nodes 是松手那一刻的行（和 moves 一一对应）：后台刷新到一半、两头都找不到它时，靠它在新位置先顶着 */
   | { kind: 'move'; targetDir: string; moves: TreeMove[]; nodes: TopicTreeNode[] }
-  | { kind: 'delete'; rels: string[] };
+  | { kind: 'delete'; rels: string[] }
+  /** 改名：同一层里 from 换成 to、显示新名字；node 同样是两头都找不到时顶上的那一行 */
+  | { kind: 'rename'; from: string; to: string; name: string; node: TopicTreeNode };
 
 function levelOf(topicDir: string, nodes: TopicTreeNode[], dir: string): TopicTreeNode[] | null {
   if (dir === topicDir) return nodes;
@@ -306,7 +308,8 @@ function rebaseNode(node: TopicTreeNode, to: string): TopicTreeNode {
 }
 
 export function applyTreeOp(topicDir: string, nodes: TopicTreeNode[], op: TreeOptimisticOp): TopicTreeNode[] {
-  const leaving = new Set(op.kind === 'move' ? op.moves.map(move => move.from) : op.rels);
+  const moves = op.kind === 'move' ? op.moves : op.kind === 'rename' ? [{ from: op.from, to: op.to }] : [];
+  const leaving = new Set(op.kind === 'delete' ? op.rels : moves.map(move => move.from));
   const pulled = new Map<string, TopicTreeNode>();
   const present = new Set<string>();
   const strip = (level: readonly TopicTreeNode[]): TopicTreeNode[] => level.flatMap<TopicTreeNode>(node => {
@@ -317,17 +320,28 @@ export function applyTreeOp(topicDir: string, nodes: TopicTreeNode[], op: TreeOp
   const root = strip(nodes);
   if (op.kind === 'delete') return pulled.size > 0 ? root : nodes;
   // 新位置已经有了（真结果进树）就不再补；原处还在就挪过去；原处也没了（刷新到一半）就拿松手时那一行顶上
-  const arriving = op.moves.flatMap((move, i) => {
+  const arriving = moves.flatMap((move, i) => {
     if (present.has(move.to)) return [];
-    const node = pulled.get(move.from) ?? op.nodes[i];
-    return node ? [rebaseNode(node, move.to)] : [];
+    const node = pulled.get(move.from) ?? (op.kind === 'move' ? op.nodes[i] : op.node);
+    if (!node) return [];
+    const moved = rebaseNode(node, move.to);
+    return [op.kind === 'rename' ? { ...moved, name: op.name } : moved];
   });
   if (pulled.size === 0 && arriving.length === 0) return nodes;
-  const level = levelOf(topicDir, root, op.targetDir);
+  const level = levelOf(topicDir, root, op.kind === 'move' ? op.targetDir : parentOf(op.from));
   if (!level) return nodes;
   level.push(...arriving);
   level.sort(compareNodes);
   return root;
+}
+
+/** 按 rel 在树里找一行（文件夹里一层层往下找） */
+export function findTreeNode(nodes: readonly TopicTreeNode[], rel: string): TopicTreeNode | null {
+  for (const node of nodes) {
+    if (node.rel === rel) return node;
+    if (node.kind === 'folder' && rel.startsWith(`${node.rel}/`)) return findTreeNode(node.children, rel);
+  }
+  return null;
 }
 
 export { parentOf as treeParentOf, baseName as treeBaseName };

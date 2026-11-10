@@ -228,6 +228,10 @@ export interface TopicFileTreeProps {
   nodes: TopicTreeNode[];
   /** 当前标签对应的树节点 rel（页面 rel 或原文的 rel_path）；首页时为 null */
   activeRel: string | null;
+  /** 正停在主题首页：首页不占标签，顶上的主题名就是它，和打开中的文件同一种高亮 */
+  homeActive?: boolean;
+  /** 树外发起、还在后台落盘的操作（页头改标题）：和树里自己的移动 / 删除一样先按结果显示 */
+  pendingOps?: readonly TreeOptimisticOp[];
   /** 只读（迁移前的老布局或没有 wiki 根）：不出新建、拖动、「⋯」 */
   readOnly?: boolean;
   onGoHome: () => void;
@@ -254,7 +258,7 @@ export interface TopicFileTreeProps {
 }
 
 export function TopicFileTree({
-  topicDir, wikiRoot, title, status, nodes, activeRel, readOnly = false,
+  topicDir, wikiRoot, title, status, nodes, activeRel, homeActive = false, pendingOps, readOnly = false,
   onGoHome, onOpen, onOpenBeside, onMove, canRename, onRename, onDelete, onDeleteMany, onAsk, onNewSummary, onNewFolder, onImport, onDropFiles, onCollapse,
 }: TopicFileTreeProps) {
   const { t } = useTranslation(['topics', 'page']);
@@ -293,8 +297,8 @@ export function TopicFileTree({
   const [absorb, setAbsorb] = useState<{ name: string; stack: boolean; x: number; y: number; toX: number; toY: number } | null>(null);
   useEffect(() => () => clearTimeout(planTimer.current), []);
   const treeNodes = useMemo(
-    () => ops.reduce((tree, op) => applyTreeOp(topicDir, tree, op), mergeTreeImports(topicDir, nodes, importItems)),
-    [topicDir, nodes, importItems, ops],
+    () => [...ops, ...(pendingOps ?? [])].reduce((tree, op) => applyTreeOp(topicDir, tree, op), mergeTreeImports(topicDir, nodes, importItems)),
+    [topicDir, nodes, importItems, ops, pendingOps],
   );
   const nodeByRel = useMemo(() => {
     const map = new Map<string, TopicTreeNode>();
@@ -655,7 +659,11 @@ export function TopicFileTree({
           type="button"
           onClick={onGoHome}
           title={t('tree.backHome')}
-          className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left outline-hidden hover:bg-foreground/[0.05] focus-visible:ring-2 focus-visible:ring-ring"
+          aria-current={homeActive ? 'page' : undefined}
+          className={cn(
+            'flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+            homeActive ? 'bg-background shadow-card' : 'hover:bg-foreground/[0.05]',
+          )}
         >
           <StatusRing status={status} className="size-4" />
           <span className="min-w-0 flex-1 truncate text-base font-semibold">{title}</span>
