@@ -224,6 +224,10 @@ function BookTabCard({ bookId, active, onFocusIn, onRead, onOpenOtherBook, onOpe
 }) {
   const { t } = useTranslation('page');
   const book = useBookStore(s => s.books.find(item => item.id === bookId));
+  // 在工作区里打开过就算读过，左栏的未读点消掉：所有格式都走这一处（音视频、照片集、只剩原文卡片的都算），
+  // 不靠各个阅读器自己记——音视频页就漏过。书库还没读到这本时等它到了再记
+  const loaded = !!book;
+  useEffect(() => { if (loaded) useBookStore.getState().markOpened(bookId); }, [bookId, loaded]);
   // 同一文件夹里的图片，左右键翻。放进回调里才算，翻的时候才用得到
   const stepImage = useCallback((delta: -1 | 1) => {
     const current = useBookStore.getState().books.find(item => item.id === bookId);
