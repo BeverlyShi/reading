@@ -93,7 +93,8 @@ function resolveGuid(guid: string | null | undefined, link: string | null, title
   return `title:${hashString(title)}`;
 }
 
-function makeItem(input: {
+/** 构造一条 ParsedItem（RSS / Atom / JSON Feed 与小宇宙节目页共用，见 platformFeeds.ts） */
+export function makeItem(input: {
   guid?: string | null;
   title?: string | null;
   link?: string | null;
@@ -136,9 +137,10 @@ export function parseFeed(text: string): ParsedFeed {
 
   if (parsed.format === 'atom') {
     const feed = parsed.feed;
+    const channel = youtubeUploadsChannel(feed);
     return {
-      title: decodeEntities(feed.title ?? '').trim() || '未命名订阅源', // i18n-exception: 缺省源名写进数据库
-      siteUrl: pickAtomLink(feed.links) ?? null,
+      title: channel?.name || decodeEntities(feed.title ?? '').trim() || '未命名订阅源', // i18n-exception: 缺省源名写进数据库
+      siteUrl: channel?.uri ?? pickAtomLink(feed.links) ?? null,
       items: (feed.entries ?? []).map(entry => makeItem({
         guid: entry.id,
         title: entry.title,
@@ -165,6 +167,17 @@ export function parseFeed(text: string): ParsedFeed {
       published: ('pubDate' in item ? item.pubDate : undefined) ?? item.dc?.date,
     })),
   };
+}
+
+/**
+ * YouTube 频道上传列表（playlist_id=UU… / UULF…）的 feed 标题是「Videos」「Uploads from X」这类，
+ * 认不出是谁——这时用 feed 级 author（频道名与频道主页）顶上。
+ */
+function youtubeUploadsChannel(feed: { id?: string; authors?: Array<{ name?: string; uri?: string }> }): { name: string; uri?: string } | null {
+  if (!/^yt:playlist:UU/.test(feed.id ?? '')) return null;
+  const author = feed.authors?.find(a => a.name?.trim());
+  if (!author?.name) return null;
+  return { name: decodeEntities(author.name).trim(), ...(author.uri ? { uri: author.uri } : {}) };
 }
 
 /** Atom 的 link 是一组：优先 rel=alternate（正文页），否则第一个有 href 的。 */

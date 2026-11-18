@@ -46,7 +46,13 @@
     "feedGone": "这个订阅源已经不在了",
     "fetchFailed": "没拉下来",
     "noPublicFeed": "这个网站没有公开订阅源（RSS/Atom）。可以直接粘贴 feed 地址、rsshub:// 路由或第三方镜像地址",
-    "rssHubFailed": "这个 RSSHub 路由拉不动：{{reason}}"
+    "rssHubFailed": "这个 RSSHub 路由拉不动：{{reason}}",
+    "youtubeChannelFailed": "YouTube 频道页打不开：{{reason}}",
+    "youtubeChannelNotFound": "在这个 YouTube 页面里没找到频道，换成频道主页（youtube.com/@名字）再试",
+    "appleLookupFailed": "苹果播客查询失败：{{reason}}",
+    "appleNoFeed": "这档节目没有公开 RSS（可能是苹果独家），订阅不了",
+    "xiaoyuzhouFetchFailed": "小宇宙节目页打不开：{{reason}}",
+    "xiaoyuzhouParseFailed": "没能从小宇宙节目页读出单集，可能是小宇宙改版了"
   },
   "addSource": {
     "saved": "已保存",

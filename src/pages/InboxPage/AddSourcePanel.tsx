@@ -291,12 +291,13 @@ function IdentifyResult({ identify, folders, feedsByUrl, onFocusFeed, onImportUr
 
   const { result, input } = identify;
 
-  if (result.kind === 'none') {
+  if (result.kind === 'none' || result.kind === 'error') {
     return (
       <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
         <SearchX aria-hidden="true" className="size-4 text-muted-foreground" />
         <p className="text-ui font-semibold">{t('addPanel.noneTitle')}</p>
-        <p className="max-w-[420px] text-xs leading-prose text-muted-foreground">{t('addPanel.noneHint')}</p>
+        {/* 认出了平台但取不到：直接说原因（苹果独家、频道页找不到频道……） */}
+        <p className="max-w-[420px] text-xs leading-prose text-muted-foreground">{result.kind === 'error' ? result.message : t('addPanel.noneHint')}</p>
         {onImportUrl && (
           <Button variant="outline" size="sm" className="mt-1" onClick={() => onImportUrl(input)}>
             <Download className="size-3" />{t('addPanel.importAsMaterial')}

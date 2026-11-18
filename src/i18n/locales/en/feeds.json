@@ -46,7 +46,13 @@
     "feedGone": "This feed no longer exists.",
     "fetchFailed": "Couldn't fetch",
     "noPublicFeed": "This site has no public feed (RSS/Atom). Paste a feed URL, an rsshub:// route, or a mirror URL instead.",
-    "rssHubFailed": "Couldn't fetch this RSSHub route: {{reason}}"
+    "rssHubFailed": "Couldn't fetch this RSSHub route: {{reason}}",
+    "youtubeChannelFailed": "Couldn't open the YouTube channel page: {{reason}}",
+    "youtubeChannelNotFound": "No channel found on this YouTube page. Try the channel's home page (youtube.com/@name)",
+    "appleLookupFailed": "Apple Podcasts lookup failed: {{reason}}",
+    "appleNoFeed": "This show has no public RSS feed (it may be an Apple exclusive)",
+    "xiaoyuzhouFetchFailed": "Couldn't open the Xiaoyuzhou show page: {{reason}}",
+    "xiaoyuzhouParseFailed": "Couldn't read episodes from the Xiaoyuzhou show page. The site may have changed"
   },
   "addSource": {
     "saved": "Saved",
