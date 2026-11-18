@@ -78,31 +78,53 @@ describe('执行命令开关', () => {
     expect((await make({ allowBash: true, mode: 'background' })).tools).not.toContain('bash');
   });
 
-  it('打开后给 bash / write / edit，都关在工作区；fetch_url 对话里一直有', async () => {
+  it('write / edit 一直给、写 wiki 与工作区；bash 打开开关才给、在 wiki 根目录跑；后台没有 edit、write 只能新建', async () => {
     const off = await make();
     expect(off.tools).toContain('fetch_url');
-    for (const name of ['write', 'edit']) expect(off.tools).not.toContain(name);
+    for (const name of ['write', 'edit']) expect(off.tools).toContain(name);
+    expect(off.tools).not.toContain('bash');
 
     const agent = await make({ allowBash: true });
     for (const name of ['bash', 'write', 'edit', 'fetch_url']) expect(agent.tools).toContain(name);
     const ws = realpathSync(workspaceDir(dataDir));
     const tool = (name: string) => agent.session.agent.state.tools.find(t => t.name === name)!;
 
-    await tool('write').execute('w1', { path: 'job/hello.txt', content: 'hi' });
-    expect(readFileSync(join(ws, 'job/hello.txt'), 'utf8')).toBe('hi');
-    await expect(tool('write').execute('w2', { path: join(wiki, 'b.md'), content: 'x' })).rejects.toThrow(/只能在工作区里写文件/);
-    expect(existsSync(join(wiki, 'b.md'))).toBe(false);
+    // 相对路径按 wiki 根目录；写完页面出卡片
+    const page = await tool('write').execute('w1', { path: 'topic/hello.md', content: '你好' });
+    expect(readFileSync(join(wiki, 'topic/hello.md'), 'utf8')).toBe('你好');
+    expect((page.details as { pageChanges: unknown[] }).pageChanges).toEqual([{ action: 'create', path: 'topic/hello.md', title: 'hello' }]);
+    // 工作区写绝对路径
+    await tool('write').execute('w2', { path: join(ws, 'job/a.txt'), content: 'hi' });
+    expect(readFileSync(join(ws, 'job/a.txt'), 'utf8')).toBe('hi');
+    // .git 和外面都拦
+    await expect(tool('write').execute('w3', { path: '.git/config', content: 'x' })).rejects.toThrow(/\.git/);
+    await expect(tool('write').execute('w4', { path: join(base, 'outside.txt'), content: 'x' })).rejects.toThrow(/只能写 wiki 目录/);
+    expect(existsSync(join(base, 'outside.txt'))).toBe(false);
 
-    const out = await tool('bash').execute('b1', { command: 'pwd && cat job/hello.txt' });
+    // edit：改已有页面，卡片带定位
+    const edited = await tool('edit').execute('e1', { path: 'topic/hello.md', edits: [{ oldText: '你好', newText: '## 新的一节\n你好' }] });
+    expect((edited.details as { pageChanges: unknown[] }).pageChanges).toEqual([
+      { action: 'edit', path: 'topic/hello.md', title: 'hello', anchor: '新的一节' },
+    ]);
+    // 写后检查：开头和文件名同名的一级标题被指出来
+    const dup = await tool('write').execute('w5', { path: 'topic/dup.md', content: '# dup\n\n正文' });
+    expect((dup.content as Array<{ text?: string }>).map(c => c.text ?? '').join('')).toMatch(/一级标题和页面名/);
+
+    const out = await tool('bash').execute('b1', { command: 'pwd && cat topic/hello.md' });
     const text = (out.content as Array<{ text?: string }>).map(c => c.text ?? '').join('');
-    expect(text).toContain(ws);
-    expect(text).toContain('hi');
+    expect(text).toContain(realpathSync(wiki));
+    expect(text).toContain('你好');
 
     // 进度条刷新给模型时只留最后一次
     const bar = await tool('bash').execute('b2', { command: "printf '10%%\\r50%%\\r100%%\\ndone\\n'" });
     expect((bar.content as Array<{ text?: string }>).map(c => c.text ?? '').join('')).toMatch(/^100%\ndone/);
 
-    expect((await make({ allowBash: true, mode: 'background' })).tools).not.toContain('write');
+    const bg = await make({ allowBash: true, mode: 'background' });
+    expect(bg.tools).toContain('write');
+    expect(bg.tools).not.toContain('edit');
+    expect(bg.tools).not.toContain('bash');
+    const bgWrite = bg.session.agent.state.tools.find(t => t.name === 'write')!;
+    await expect(bgWrite.execute('w6', { path: 'topic/hello.md', content: 'x' })).rejects.toThrow(/只能新建文件/);
   });
 
   it('确认：选「本次对话都允许」后不再问；没套沙箱时这个选项不算数', async () => {

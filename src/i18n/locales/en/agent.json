@@ -28,6 +28,8 @@
     "manage_feeds": "manage feeds",
     "edit_page": "write a page",
     "transcribe_media": "transcribe",
+    "import_file": "import sources",
+    "check_maps": "find related",
     "get_app_context": "see where you are",
     "read": "read a file",
     "ls": "list a folder",

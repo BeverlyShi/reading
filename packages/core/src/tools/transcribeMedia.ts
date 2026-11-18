@@ -5,6 +5,10 @@
  * 或再调本工具查状态。所有读写走 deps（startTranscription / getTranscribeState / getTranscribeProgress），
  * 不碰 app 的 store；整件只在 app 侧跑，无头侧由 appBridge 整件转发。
  *
+ * 找那份音视频：path（wiki 里的路径，内置助手从 ls 看到的）或 book_id（短 ID，外部 Claude 从 browse_topics 抄的），
+ * 至少给一个。路径按资料记录的 relPath（books.rel_path）对：网页、转写稿这类资料的 relPath 是生成的 .md，
+ * 所以音视频文件本身的路径再按「同一文件夹、同名 .md」认一次；wiki 根下的绝对路径按 relPath 是它的结尾认。
+ *
  * 五种结局：书不存在或不是音视频（报错）/ 已转写（给时长、句数与开头几句）/ 转写中（不要重复提交）/
  * 没填百炼 Key（报错，请用户去设置里填）/ 已开始转写（带预估费用与服务名）。失败过的书再调就重新开始。
  */
@@ -12,6 +16,7 @@
 import { asString, boolArg } from './args.js';
 import { bookById, bookShortId } from './browseTopics.js';
 import { pick } from './lang.js';
+import { normalizePath } from './resolveEntry.js';
 import {
   formatClock, formatTranscriptLines, transcriptDurationMs, transcriptStatus, withTranscribeStates,
   TRANSCRIPT_STATUS_LABEL,
@@ -42,6 +47,34 @@ function missingKey(lang: McpUiLanguage): McpToolError {
     en: 'No Alibaba Model Studio (Bailian) API key has been set, so transcription cannot start. Ask the user to enter '
       + 'it in the app settings first; do not keep retrying.',
   }));
+}
+
+function pathNotFound(raw: string, lang: McpUiLanguage): McpToolError {
+  return new McpToolError(pick(lang, {
+    zh: `wiki 里没有路径为「${raw}」的资料。路径从主题开始写（如「播客/第265期.mp3」），用 ls 看一下那个文件夹，把文件名原样抄过来。`,
+    en: `No source in the wiki has the path "${raw}". Write the path starting from the Topic (e.g. "播客/第265期.mp3"); `
+      + 'list that folder with ls and copy the file name exactly.',
+  }));
+}
+
+const withoutExt = (rel: string) => rel.replace(/\.[^./]+$/, '');
+
+/**
+ * 按路径找资料：relPath 对上、或音视频文件与转写稿「同一文件夹同名」对上；绝对路径（或带了多余前缀的）
+ * 按 relPath 是它的结尾认。找不到返回 null。
+ */
+export function bookByPath(raw: string, books: readonly McpBook[]): McpBook | null {
+  const absolute = /^([\\/]|[A-Za-z]:[\\/])/.test(raw.trim());
+  const rel = normalizePath(raw);
+  if (!rel) return null;
+  // 长的排前面：绝对路径按结尾认时，取对上最长的那一个
+  const located = books.filter(book => book.relPath).sort((a, b) => b.relPath!.length - a.relPath!.length);
+  const matches = (target: string) => {
+    if (!absolute) return located.find(book => book.relPath === target);
+    // 绝对路径：在路径段的边界上以 relPath 结尾
+    return located.find(book => target === book.relPath || target.endsWith(`/${book.relPath}`));
+  };
+  return matches(rel) ?? (/\.md$/i.test(rel) ? null : matches(`${withoutExt(rel)}.md`)) ?? null;
 }
 
 function resolveBook(ref: string, books: readonly McpBook[], lang: McpUiLanguage): McpBook {
@@ -114,17 +147,32 @@ export async function transcribeMedia(
   langArg?: McpUiLanguage,
 ): Promise<unknown> {
   const lang = langArg ?? await deps.uiLanguage();
+  const path = asString(args.path).trim();
   const ref = asString(args.book_id ?? args.bookId).trim();
-  if (!ref) {
+  if (!ref && !path) {
     throw new McpToolError(pick(lang, {
-      zh: '缺少 book_id 参数：传那份音视频的短 ID（b_ 开头，browse_topics 的清单里有）。',
-      en: 'Missing the book_id argument: pass the short ID of the audio / video (starting with b_, shown in browse_topics lists).',
+      zh: '缺少 path 或 book_id 参数：传那份音视频在 wiki 里的路径（从主题开始写），或它的短 ID（b_ 开头），至少给一个。',
+      en: 'Missing path or book_id: pass the path of the audio / video in the wiki (starting from the Topic) or its short ID '
+        + '(starting with b_); at least one of them.',
     }));
   }
   const force = boolArg(args.force);
   const cleanup = args.cleanup === undefined || args.cleanup === null ? undefined : boolArg(args.cleanup);
 
-  const [book] = await withTranscribeStates([resolveBook(ref, await deps.listBooks(), lang)], deps);
+  const books = await deps.listBooks();
+  let found: McpBook;
+  if (path) {
+    const hit = bookByPath(path, books);
+    if (!hit) {
+      if (!ref) throw pathNotFound(path, lang);
+      found = resolveBook(ref, books, lang);
+    } else {
+      found = hit;
+    }
+  } else {
+    found = resolveBook(ref, books, lang);
+  }
+  const [book] = await withTranscribeStates([found], deps);
   const status = transcriptStatus(book);
   if (!status) throw notMedia(book, lang);
   if (status === 'transcribing') return transcribingReply(book, deps, lang);
@@ -142,6 +190,6 @@ export async function transcribeMedia(
     case 'missing_key': throw missingKey(lang);
     case 'already_running': return transcribingReply(book, deps, lang);
     case 'not_media': throw notMedia(book, lang);
-    default: throw notFound(ref, lang);
+    default: throw ref ? notFound(ref, lang) : pathNotFound(path, lang);
   }
 }

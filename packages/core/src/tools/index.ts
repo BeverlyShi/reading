@@ -23,24 +23,25 @@ export { browseTopics, bookShortId, parseTerms, matchText, wikiBody, stripBlockI
 export {
   checkFeeds, parsePeriod, feedItemShortId, feedCategories, UNCATEGORIZED, type PeriodRange, type FeedCategory,
 } from './checkFeeds.js';
-export { writeFeedDigest } from './writeFeedDigest.js';
+export { writeFeedDigest, checkDigestFile } from './writeFeedDigest.js';
+export { checkWikiFile, wikiFileKind, type WikiFileCheck } from './fileCheck.js';
 export {
   DIGEST_DIR, digestRel, isDigestDate, digestDateArg, localDate, parseDigestFile, serializeDigest,
   previousDigest, resolveDigestWindow, windowItems, loadDigestWindow, digestOutline, parentTopicsOf,
   DIGEST_WORDING, windowPeriod, windowIsEmpty, type DigestWindow, type DigestWording,
 } from './digest.js';
 export { checkDigest, feedRefsOf, type DigestCheckContext } from './digestRules.js';
-export { manageFeeds } from './manageFeeds.js';
+export { manageFeeds, markFeedItems } from './manageFeeds.js';
 export { manageTopics } from './manageTopics.js';
 export { manageFiles } from './manageFiles.js';
-export { transcribeMedia } from './transcribeMedia.js';
+export { transcribeMedia, bookByPath } from './transcribeMedia.js';
 export {
   TRANSCRIPT_STATUS_LABEL, transcriptStatus, withTranscribeStates, transcriptPendingNote, formatClock,
   formatTranscriptLines, formatTranscript, transcriptDurationMs, transcriptSegmentsFromDb, bookRawTextFromDb,
   type TranscriptStatus,
 } from './transcript.js';
 export {
-  editPage, isDigestKind, splitPage, wikiLinks, blockIdsOf, hasFrontmatterBlock, countOccurrences,
+  editPage, checkPageMarkdown, isDigestKind, splitPage, wikiLinks, blockIdsOf, hasFrontmatterBlock, countOccurrences,
 } from './editPage.js';
 export {
   topicMap, describeRelation, hopsArg, RELATION_MAP_APP_REQUIRED, RELATION_MAP_APP_REQUIRED_TEXT,

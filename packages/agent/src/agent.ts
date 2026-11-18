@@ -15,6 +15,7 @@ import { join, resolve } from 'node:path';
 
 import type { AgentSession, ExtensionFactory, ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { formatAttachmentBlock, formatQuoteBlock, type AgentAttachment, type AgentQuote } from '@reading/core/agent';
+import { checkWikiFile } from '@reading/core/tools';
 import { getAppDataDir } from '@reading/core/paths';
 import type { DispatchPorts } from '@reading/mcp/dispatch';
 
@@ -29,7 +30,6 @@ import { sandboxAvailable, writeSandboxProfile } from './sandbox.js';
 import { askUserTool, type AskAnswer, type AskQuestion } from './tools/askUser.js';
 import { createCodeTools } from './tools/codeTools.js';
 import { fetchUrlTool } from './tools/fetchUrl.js';
-import { saveComponentTool } from './tools/componentTools.js';
 import { createFsTools, hasRipgrep } from './tools/fsTools.js';
 import { createWenjiTools, type ToolOverride } from './tools/tools.js';
 
@@ -72,8 +72,8 @@ export interface WenjiAgentOptions {
   ports?: DispatchPorts;
   skillsDir?: string;
   /**
-   * 写代码与执行命令；app 对话里始终传 true，命令行、评测默认不给。只在对话里生效：给 bash / write / edit，都关在工作区里，
-   * 每条命令要用户点允许（macOS 上套沙箱，可以选「本次对话都允许」）
+   * 执行命令；app 对话里始终传 true，命令行、评测默认不给。只在对话里生效：给 bash，在 wiki 根目录里跑，
+   * 每条命令要用户点允许（macOS 上套沙箱，可以选「本次对话都允许」）。write / edit 不看它，一直给（后台没有 edit）
    */
   allowBash?: boolean;
   /** 有没有人能回答确认和提问；默认对话 = 有、后台 = 没有（没有时不给 ask_user，命令一律不允许） */
@@ -215,7 +215,7 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
     const skillsDir = realOr(opts.skillsDir ?? DEFAULT_SKILLS_DIR);
     // 附件目录也能读：用户加的 PDF 转文字、文本文件都在这里
     const attachRoot = realOr(attachmentsDir(opts.dataDir));
-    // 写代码：工作区（能读能写）+ macOS 上的沙箱规则
+    // 执行命令：工作区（下载、中间文件，能读能写）+ macOS 上的沙箱规则（wiki 根目录也可写）
     const workspace = bashAllowed ? realOr(workspaceDir(opts.dataDir)) : null;
     let sandboxProfile: string | null = null;
     if (workspace) {
@@ -223,6 +223,7 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
       if (sandboxAvailable()) {
         sandboxProfile = writeSandboxProfile(agentHome(opts.dataDir), {
           workspace,
+          wikiRoot,
           appDataDir: opts.dataDir ?? getAppDataDir(),
           attachments: attachRoot,
         });
@@ -294,12 +295,23 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
           ? pi.SessionManager.create(wikiRoot, sessionDir)
           : pi.SessionManager.open(choice.open, sessionDir);
 
+    // 文件和通用：read / write / edit / bash / grep / find / ls / ask_user（tool_search 下一小步加）；
+    // 深读：check_feeds / manage_feeds / transcribe_media / import_file / check_maps / fetch_url
+    // TODO(Agent 重构 1a-2)：自己写的 tool_search（app: 看目录、select: 按名字加载），替换 Pi 自带的
     const customTools: ToolDefinition[] = [
       ...createFsTools(pi, { cwd: wikiRoot, readRoots, withGrep: hasRipgrep(agentDir) }),
+      ...createCodeTools(pi, {
+        wikiRoot,
+        workspace,
+        sandboxProfile,
+        createOnly: mode === 'background',
+        checkWikiFile: (rel, content, before) => checkWikiFile(rel, content, before, ports.deps, lang),
+        override: opts.overrideTool,
+        lang,
+      }),
+      ...(interactive ? [askUserTool(ask, lang)] : []),
       ...createWenjiTools(lang, ports, opts.overrideTool),
-      ...(interactive ? [askUserTool(ask, lang), fetchUrlTool(lang)] : []),
-      saveComponentTool(lang, wikiRoot),
-      ...(workspace ? createCodeTools(pi, { workspace, sandboxProfile }) : []),
+      ...(interactive ? [fetchUrlTool(lang)] : []),
     ];
     const tools = customTools.map(t => t.name);
 

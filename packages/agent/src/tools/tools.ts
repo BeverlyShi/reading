@@ -1,12 +1,15 @@
 /**
- * tools.ts — 六件工具接到 Pi 上。
+ * tools.ts — 内置助手的深读工具接到 Pi 上（Agent 系统重构第 1 批：check_feeds、manage_feeds、transcribe_media、
+ * import_file、check_maps；fetch_url 在 fetchUrl.ts）。
  *
- * 工具本身不改：说明、参数 schema 和 MCP / 评测台一字不差（@reading/core/tools），执行走同一个分发
- * （@reading/mcp/dispatch：读的 app 开着问 app、没开查库；写 wiki 的一律交给 app）。这里只多做一件事：
- * 从结果里认出「建了 / 改了 / 删了哪一页」，放进 details.pageChanges，界面据此在回复末尾出页面卡片。
+ * 工具本身不改：说明、参数 schema 取 core 的 agentToolDefs（订阅两件和转写与 MCP 一字不差），执行走同一个分发
+ * （@reading/mcp/dispatch：读的 app 开着问 app、没开查库；写的交给 app；import_file / check_maps 换成
+ * manage_files import / browse_topics map）。
+ * 页面卡片：write / edit 写 wiki 里的页面时由 codeTools.ts 调 pageChangesOf 认出「建了 / 改了哪一页」，放进
+ * details.pageChanges，界面据此在回复末尾出页面卡片。bash 删改的不出卡片。
  */
 
-import { splitToolImages, toolDefs, toolResultText, type McpToolDefOut } from '@reading/core/tools';
+import { agentToolDefs, splitToolImages, toolResultText, wikiFileKind, type McpToolDefOut } from '@reading/core/tools';
 import type { DispatchPorts } from '@reading/mcp/dispatch';
 import { execute } from '@reading/mcp/dispatch';
 import type { ImageContent, TextContent } from '@earendil-works/pi-ai';
@@ -24,8 +27,11 @@ export interface WenjiToolDetails {
   pageChanges: PageChange[];
 }
 
-/** 只读、可以和别的调用同时跑的工具；其余（写）一个一个来，同一页不会被两次调用同时改 */
-const PARALLEL_TOOLS: readonly string[] = ['check_feeds', 'browse_topics', 'get_app_context'];
+/**
+ * 只读、可以和别的调用同时跑的工具；其余（写）一个一个来，同一页不会被两次调用同时改。
+ * check_feeds 有了 mark 之后整件按顺序跑（Pi 只能按工具、不能按调用定并行）
+ */
+const PARALLEL_TOOLS: readonly string[] = ['check_maps'];
 
 function asRecord(v: unknown): Record<string, unknown> {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
@@ -46,48 +52,31 @@ export function anchorOf(args: Record<string, unknown>): string | undefined {
   return line ? line.slice(0, 80) : undefined;
 }
 
-/** 从一次工具调用的参数和结果里认出页面变化 */
+/**
+ * 从一次 write / edit 调用认出页面变化：result 是 codeTools 给的 { path: wiki 相对路径, created: 写之前文件不在 }。
+ * 只认 wiki 里的页面和速递（隐藏目录 .reading/ 等不算页面）；write 新文件 = create、已有 = edit，
+ * edit 的定位取新写进去那段的第一行（同 anchorOf）。其余工具不出卡片。
+ */
 export function pageChangesOf(tool: string, args: Record<string, unknown>, result: unknown): PageChange[] {
+  if (tool !== 'write' && tool !== 'edit') return [];
   const r = asRecord(result);
-  if (tool === 'edit_page') {
-    const path = str(r.path);
-    if (!path) return [];
-    // 写速递的结果只有日期，没有 action / page
-    if (str(r.date) && !str(r.action)) {
-      return [{ action: r.overwritten ? 'edit' : 'create', path, title: str(r.date), kind: str(args.kind) || '速递' }];
-    }
-    const action = str(r.action) as PageChangeAction;
-    if (action !== 'create' && action !== 'edit' && action !== 'delete') return [];
-    const change: PageChange = { action, path, title: str(r.page) || str(args.title) };
-    const kind = str(r.kind);
-    if (kind) change.kind = kind;
-    if (action === 'edit') {
-      const anchor = anchorOf(args);
-      if (anchor) change.anchor = anchor;
-    }
-    return [change];
+  const path = str(r.path);
+  const kind = path ? wikiFileKind(path) : null;
+  if (kind !== 'page' && kind !== 'digest') return [];
+  const title = path.split('/').pop()!.replace(/\.md$/i, '');
+  const change: PageChange = { action: tool === 'write' && r.created === true ? 'create' : 'edit', path, title };
+  if (kind === 'digest') change.kind = '速递';
+  if (tool === 'edit') {
+    const edits = Array.isArray(args.edits) ? args.edits.map(asRecord) : [args];
+    const anchor = anchorOf({ new_text: str(edits[0]?.newText) });
+    if (anchor) change.anchor = anchor;
   }
-  // manage_files 删掉的页面也出卡片（同改版前 edit_page 的 delete）；替身、资料、文件夹不算页面
-  if (tool === 'manage_files' && str(r.action) === 'delete') {
-    const rows = Array.isArray(r.results) ? r.results.map(asRecord) : [];
-    return rows
-      .filter(row => ['已删除', 'deleted'].includes(str(row.status)) && ['页面', 'Page'].includes(str(row.type)) && str(row.path))
-      .map(row => ({ action: 'delete' as const, path: str(row.path), title: str(row.path).split('/').pop()!.replace(/\.md$/i, '') }));
-  }
-  if (tool === 'manage_topics' && str(r.action) === 'create') {
-    if (str(r.path)) return [{ action: 'create', path: str(r.path), title: str(r.topic), kind: '主题' }];
-    const rows = Array.isArray(r.results) ? r.results : Array.isArray(r.rows) ? r.rows : [];
-    return rows
-      .map(asRecord)
-      .filter(row => str(row.status) === 'created' && str(row.path))
-      .map(row => ({ action: 'create' as const, path: str(row.path), title: str(row.topic), kind: '主题' }));
-  }
-  return [];
+  return [change];
 }
 
 /**
  * 换掉一次调用的执行：返回 Promise 就用它的结果、不走分发；返回 undefined 照常执行。
- * 评测台用它拦写入（dry 模式）和把 get_app_context 固定成「app 没开」。
+ * 评测台用它拦写入（dry 模式，含 write / edit 写 wiki）。
  */
 export type ToolOverride = (tool: string, args: Record<string, unknown>) => Promise<unknown> | undefined;
 
@@ -126,8 +115,7 @@ export function toPiTool(def: McpToolDefOut, ports: DispatchPorts, override?: To
     parameters: Type.Unsafe<Record<string, unknown>>(def.inputSchema),
     executionMode: PARALLEL_TOOLS.includes(def.name) ? 'parallel' : 'sequential',
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-      // 内置助手写的速递记成 builtin（MCP 那边的默认是定时任务）
-      const args = def.name === 'edit_page' ? { ...asRecord(params), generator: 'builtin' } : asRecord(params);
+      const args = asRecord(params);
       let result: unknown;
       try {
         result = await (override?.(def.name, args) ?? execute(def.name, args, ports));
@@ -144,7 +132,7 @@ export function toPiTool(def: McpToolDefOut, ports: DispatchPorts, override?: To
 }
 
 export function createWenjiTools(lang: 'zh' | 'en', ports: DispatchPorts, override?: ToolOverride): ToolDefinition[] {
-  return toolDefs(lang, { layout: 'mcp' }).map(def => toPiTool(def, ports, override, lang));
+  return agentToolDefs(lang).map(def => toPiTool(def, ports, override, lang));
 }
 
-export const WENJI_TOOL_NAMES: readonly string[] = toolDefs('zh', { layout: 'mcp' }).map(def => def.name);
+export const WENJI_TOOL_NAMES: readonly string[] = agentToolDefs('zh').map(def => def.name);

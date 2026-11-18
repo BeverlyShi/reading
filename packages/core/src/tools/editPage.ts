@@ -1211,6 +1211,45 @@ async function editDispatch(args: Record<string, unknown>, deps: McpToolDeps, la
   }
 }
 
+/**
+ * 文件工具（内置助手的 write / edit）写完一篇页面后跑的检查：edit_page 写入时那套里能对整篇 Markdown 跑的都跑——
+ * 模块代码块的结构、属性、编译与样式提醒，开头和页面名重复的一级标题，行尾块 id 不能少（有改前全文时），
+ * `[[链接]]` 指向存在的页（拿得到页面索引时）。只对 edit_page 参数有意义的（精确替换唯一命中、标题唯一、占位）跳过。
+ * 文件已经写进去了，这里不抛错，问题和改法逐条返回给模型自己再改。
+ */
+export async function checkPageMarkdown(
+  content: string,
+  opts: { title?: string; before?: string | null; pages?: readonly McpWikiPage[] | null },
+  lang: McpUiLanguage,
+): Promise<string[]> {
+  const { body } = splitPage(content);
+  const problems: string[] = [];
+  const collect = async (run: () => unknown) => {
+    try {
+      await run();
+    } catch (e) {
+      if (e instanceof McpToolError) problems.push(e.message);
+      else throw e;
+    }
+  };
+  await collect(async () => problems.push(...await checkNewModules(body, lang)));
+  if (opts.title && normalizeLeadingTitle(body, opts.title).change === 'removed') {
+    problems.push(pick(lang, {
+      zh: '正文开头的一级标题和页面名（文件名）重复：页面名已经在页头显示，把这一行删掉。',
+      en: 'The level-1 heading at the top of the body repeats the page name (the file name), which is already shown as the page title; delete that line.',
+    }));
+  }
+  if (opts.before) {
+    const previous = splitPage(opts.before).body;
+    await collect(() => checkBlockIds(previous, body, lang));
+  }
+  if (opts.pages) {
+    const pages = opts.pages;
+    await collect(() => checkLinks(body, pages, lang, opts.title));
+  }
+  return problems;
+}
+
 export async function editPage(
   args: Record<string, unknown>,
   deps: McpToolDeps,

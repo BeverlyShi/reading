@@ -28,6 +28,8 @@
     "manage_feeds": "管理订阅",
     "edit_page": "写页面",
     "transcribe_media": "提取文字",
+    "import_file": "导入资料",
+    "check_maps": "找相关",
     "get_app_context": "看你在哪",
     "read": "读文件",
     "ls": "看目录",

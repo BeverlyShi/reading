@@ -8,7 +8,7 @@
 
 import { describe, it, expect, vi } from 'vitest';
 
-import { transcribeMedia } from '../transcribeMedia.js';
+import { bookByPath, transcribeMedia } from '../transcribeMedia.js';
 import { McpToolError, type McpStartTranscriptionResult } from '../types.js';
 import { book, deps } from './stubs.js';
 
@@ -121,5 +121,38 @@ describe('transcribe_media', () => {
     await expect(transcribeMedia({ book_id: 'b_pod001' }, media({
       ...en, startTranscription: async () => ({ started: false, reason: 'missing_key' }),
     }))).rejects.toThrow(/API key/);
+  });
+});
+
+describe('transcribe_media · 按路径找文件', () => {
+  const located = [
+    book({ id: 'pod001aaaa', title: '第265期', format: 'transcript', transcriptReady: false, relPath: '播客/第265期.md' }),
+    book({ id: 'art003cccc', title: '一篇文章', format: 'article', relPath: '播客/一篇文章.md' }),
+  ];
+  const run = () => deps({
+    listBooks: async () => located,
+    getTranscribeState: async () => 'idle',
+    startTranscription: vi.fn(async (): Promise<McpStartTranscriptionResult> => ({ started: true, durationMs: 60_000 })),
+  });
+
+  it('bookByPath：relPath 原样、音视频文件认同名转写稿、wiki 根下的绝对路径认结尾', () => {
+    expect(bookByPath('播客/第265期.md', located)?.id).toBe('pod001aaaa');
+    expect(bookByPath('播客/第265期.mp3', located)?.id).toBe('pod001aaaa');
+    expect(bookByPath('/Users/me/wiki/播客/第265期.mp3', located)?.id).toBe('pod001aaaa');
+    expect(bookByPath('别处/第265期.mp3', located)).toBeNull();
+  });
+
+  it('传 path 就能开跑；path 找不到又没给 book_id → 报错指路 ls', async () => {
+    const d = run();
+    const result = await transcribeMedia({ path: '播客/第265期.mp3' }, d) as Reply;
+    expect(result).toMatchObject({ book_id: 'b_pod001', status: '已开始转写' });
+    expect(d.startTranscription).toHaveBeenCalledWith('pod001aaaa', { force: false });
+    await expect(transcribeMedia({ path: '播客/没有.mp3' }, d)).rejects.toThrow(/没有路径为「播客\/没有\.mp3」的资料[\s\S]*ls/);
+    await expect(transcribeMedia({}, d)).rejects.toThrow(/path 或 book_id/);
+  });
+
+  it('path 找不到但给了 book_id → 按 book_id', async () => {
+    const result = await transcribeMedia({ path: '错的.mp3', book_id: 'b_pod001' }, run()) as Reply;
+    expect(result).toMatchObject({ book_id: 'b_pod001' });
   });
 });

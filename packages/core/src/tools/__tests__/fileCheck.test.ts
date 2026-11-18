@@ -1,0 +1,79 @@
+/**
+ * 文件工具写完 wiki 里的 .md 之后的检查（checkWikiFile）：分页面 / 速递 / 组件三类，问题与改法逐条返回、不抛错；
+ * 速递通过时给规范化的全文（角标换成完整 ID、补页头、沿用改前的 edited_by_user）。
+ */
+
+import { describe, it, expect } from 'vitest';
+
+import { parseDigestFile } from '../digest.js';
+import { checkWikiFile, wikiFileKind } from '../fileCheck.js';
+import { deps, feedItem } from './stubs.js';
+
+describe('wikiFileKind', () => {
+  it('页面、速递、组件分得开；隐藏目录里别的文件和非 .md 不查', () => {
+    expect(wikiFileKind('大模型评测/评测方法.md')).toBe('page');
+    expect(wikiFileKind('digests/2026-10-10.md')).toBe('digest');
+    expect(wikiFileKind('.reading/components/timeline.md')).toBe('component');
+    expect(wikiFileKind('.reading/trash/components/x.md')).toBeNull();
+    expect(wikiFileKind('大模型评测/.cache/a.md')).toBeNull();
+    expect(wikiFileKind('大模型评测/a.pdf')).toBeNull();
+  });
+});
+
+describe('checkWikiFile：页面', () => {
+  const d = deps();
+
+  it('没问题 → 空', async () => {
+    expect(await checkWikiFile('主题/笔记.md', '---\ncreated_at: 2026-11-18\n---\n\n正文一段\n', null, d)).toEqual({ problems: [], notes: [] });
+  });
+
+  it('开头一级标题和文件名重复 → 让删掉', async () => {
+    const check = await checkWikiFile('主题/笔记.md', '# 笔记\n\n正文\n', null, d);
+    expect(check.problems).toHaveLength(1);
+    expect(check.problems[0]).toMatch(/一级标题和页面名/);
+  });
+
+  it('模块代码块坏了 → 带写法提示', async () => {
+    const check = await checkWikiFile('主题/笔记.md', '正文\n\n```reading-module {not json}\nx\n```\n', null, d);
+    expect(check.problems.join('\n')).toMatch(/模块代码块格式不对/);
+  });
+
+  it('改前有的行尾块 id 改后丢了 → 指出来', async () => {
+    const check = await checkWikiFile('主题/笔记.md', '第一段\n', '第一段 ^ab12cd\n', d);
+    expect(check.problems.join('\n')).toMatch(/\^ab12cd/);
+  });
+});
+
+describe('checkWikiFile：速递', () => {
+  const HOUR = 60 * 60 * 1000;
+  const now = Date.now();
+  const A = feedItem({ id: 'aaaa1111-full', feedId: 'f1', title: '模型发布', fetchedAt: now - 2 * HOUR });
+  const writing = () => deps({
+    listFeedFolders: async () => [{ id: 'd1', name: 'AI科技', position: 0 }],
+    listDigests: async () => [],
+    latestFeedItemFetchedAt: async () => now - 2 * HOUR,
+    listFeedItemsFetchedBetween: async () => [A],
+    findFeedItemsByIdPrefix: async prefix => [A].filter(item => item.id.startsWith(prefix)),
+    listResearchTopics: async () => [],
+  });
+  const today = new Date(now);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const date = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`;
+
+  it('通过 → rewrite 带页头（generator builtin），角标换成完整 ID；改前用户改过的标记沿用', async () => {
+    const before = `---\nkind: digest\nedited_by_user: true\n---\n旧的\n`;
+    const check = await checkWikiFile(`digests/${date}.md`, '今天模型发布是主线[[feed:aaaa1111]]。\n', before, writing());
+    expect(check.problems).toEqual([]);
+    const { meta, body } = parseDigestFile(check.rewrite!, date);
+    expect(meta.generator).toBe('builtin');
+    expect(meta.editedByUser).toBe(true);
+    expect(body).toContain('[[feed:aaaa1111-full]]');
+    expect(check.notes.join('')).toMatch(/批注/);
+  });
+
+  it('不通过 → 只给问题，不给 rewrite', async () => {
+    const check = await checkWikiFile(`digests/${date}.md`, '## 不存在的分类\n一句话\n', null, writing());
+    expect(check.problems.length).toBeGreaterThan(0);
+    expect(check.rewrite).toBeUndefined();
+  });
+});

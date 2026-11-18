@@ -1,12 +1,12 @@
 /**
  * tools/checkFeeds.ts — check_feeds 的工具语义层：订阅里的**内容**。
  *
- * 两档一件，action 必传（工具面 V3 批 4）：list = 有什么更新（什么都不传或只传 status=unseen = 未看概况；
+ * 三档一件，action 必传（工具面 V3 批 4；Agent 系统重构第 1 批加 mark）：list = 有什么更新（什么都不传或只传 status=unseen = 未看概况；
  * category(categories) / feed(feeds) / period / query / status 筛条目清单，按命中数分三档：≤30 平铺带摘要、
  * ≤100 精简行带分类分布、更多给分组概况；offset 按精简行翻页；不传 feed 时末尾附拉取失败的源），read = 读一篇（item）或读一份速递（digest，
- * 一次给齐正文、是否被用户改过、这一天的素材时间范围、上一份要点、往期清单）。
+ * 一次给齐正文、是否被用户改过、这一天的素材时间范围、上一份要点、往期清单），mark = 标已看 / 删除（实现在 manageFeeds.ts）。
  * 时间窗一律按条目拉到本机的时间（fetched_at）算，period 认到分钟的区间，和速递的素材窗口同一个口径。
- * 源本身的增删、标已看与删除归 manage_feeds，资料库的原文归 browse_topics，写速递归 edit_page。
+ * 源本身的增删归 manage_feeds，资料库的原文归 browse_topics，写速递归 edit_page。
  *
  * 「分类」是订阅侧的源分组（feed_folders），和研究主题是两回事；没归进分类的源一律算「未分类」，
  * 排在最后。分类名不唯一，同名的几个当成一个。
@@ -36,6 +36,7 @@ import {
 import { formatArg } from './format.js';
 import { matchByName } from './fuzzy.js';
 import { pick, type Bilingual } from './lang.js';
+import { markFeedItems } from './manageFeeds.js';
 import { unmatchedText } from './pickNamed.js';
 import { toPlainText } from './plainText.js';
 import { listTier, paginateText } from './truncate.js';
@@ -910,7 +911,7 @@ async function readDigestDay(
 
 // ── 入口 ────────────────────────────────────────────────────────────────────
 
-/** 两个 action 与各自要传什么（缺了 / 写错时整张列给模型） */
+/** 三个 action 与各自要传什么（缺了 / 写错时整张列给模型） */
 const ACTIONS: readonly ReadAction[] = [
   {
     action: 'list',
@@ -926,16 +927,25 @@ const ACTIONS: readonly ReadAction[] = [
       en: 'read one item (item) or one briefing (digest), exactly one of them; offset / max_chars / mark_seen optional',
     },
   },
+  {
+    action: 'mark',
+    usage: {
+      zh: '改文章状态，必传 status（seen / deleted），items / feed(s) / category(categories) / all 至少一个',
+      en: 'change article status; status (seen / deleted) required, plus items / feed(s) / category(categories) / all',
+    },
+  },
 ];
 
 /** 每个 action 认哪些参数，其余传了就忽略并注明（camelCase 是模型偶尔抄错的写法，照收） */
 const ACTION_ARGS: Record<string, readonly string[]> = {
   list: ['category', 'categories', 'feed', 'feeds', 'period', 'query', 'status', 'offset', 'include_old', 'includeOld'],
   read: ['item', 'digest', 'offset', 'max_chars', 'maxChars', 'mark_seen', 'markSeen'],
+  mark: ['status', 'items', 'feed', 'feeds', 'category', 'categories', 'all', 'period', 'confirm'],
 };
 
 /**
- * 订阅内容的两档：list 看更新（什么都不传就是未看概况）、read 读一篇或一份速递，action 必传、不猜。
+ * 日常看订阅的三档：list 看更新（什么都不传就是未看概况）、read 读一篇或一份速递、mark 标已看 / 删除
+ * （实现在 manageFeeds.ts 的 markFeedItems，要 app 在跑），action 必传、不猜。
  * 这个 action 用不上的参数传了就忽略，并在返回里注明忽略了谁。
  */
 export async function checkFeeds(
@@ -946,6 +956,7 @@ export async function checkFeeds(
   const action = readActionArg('check_feeds', args, ACTIONS, lang);
   const note = ignoredArgsText(action, unusedArgs(args, ACTION_ARGS[action]), lang);
 
+  if (action === 'mark') return withIgnored(markFeedItems(args, deps, lang), note);
   if (action === 'read') {
     const item = asString(args.item).trim();
     const digest = asString(args.digest).trim();

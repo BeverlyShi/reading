@@ -6,7 +6,7 @@
 export const TOOLS = [
   {
     "name": "check_feeds",
-    "description": "本工具主要查看订阅内容，包括按时间、订阅源、分类查看更新，读某一篇文章，以及看信息速递。只看不改（读一篇默认标已看，和 app 里点开一篇一样）。订阅源的关注、取消关注、分类整理，以及文章标已看、删除由 `manage_feeds` 负责；已经收进主题的资料由 `browse_topics` 负责；写速递由 `edit_page` 负责；把文章收进主题由 `manage_files` 的 `import` 负责。\n\n1. 订阅里的几个说法：\n   1. 订阅源是用户关注的网站、RSS 或账号，app 定时拉取新文章，拉到的每一篇叫一个条目。\n   2. 分类是用户给订阅源分的组（如「AI科技」「投资」），和研究主题不是一回事；没分组的源算「未分类」。\n   3. 条目状态有三种：未看、已看、已收录（已经收进某个主题，带主题名）。\n   4. 速递是按天汇总订阅更新的页面，一天一份，按日期区分。\n2. `action` 必传，只能二选一。\n   1. `list` 用来处理「有什么更新、有没有某一篇」的问题。按 `category`、`feed`、`period`、`query`、`status` 筛，可以叠加；什么都不传等于只看未看：\n      1. 什么都不传或只传 `status=unseen`，都给未看的更新概况：按分类、再按订阅源分组，每个源给未看几条和最新几条未看的标题（全部最多 60 条）；没有未看的源不列；末尾给数据截至时间，以及拉取失败的源和原因。\n      2. 传 `period` 则看这段时间的更新，自动放宽到全部状态（按时间回看本来就该看到已看的）。今天、昨天、近一周可以直接填，也可以填到分钟的区间。新关注一个源时会顺带拉回一批旧文章（发布时间比这段时间早两天以上），按时间看时默认不列、也不算进条数，只说略过了几条；确实要看传 `include_old: true`，这时它们带 `old` 标记，速递不收。\n      3. 传 `category` 或 `feed` 则只看这个分类或这个源，名字模糊匹配；一次看几个分类、几个源传 `categories`、`feeds`（数组），和 `category`、`feed` 取并集。\n      4. 传 `query` 则按关键词找条目，只搜标题和摘要，不搜全文，也自动放宽到全部状态。空格分开的几个词要全部命中，引号括起的整句算一个词。用户问「X 收录了没有、在哪个主题」，就用它找到那一条看状态。\n      5. 按命中多少分三档返回：30 条以内平铺，每条给条目短 ID、标题、来源、分类、到达时间、一行摘要、状态（已收录的带主题名）；31–100 条给精简清单（短 ID、标题、来源、到达时间、状态，不带摘要），开头附 `by_category` 分类分布；超过 100 条不平铺，给 `groups` 分组概况（分类 → 源的条数，每个源附最新几条标题）和 `expand` 展开方式。命中太多时 `count` 封顶 2000 并带 `count_capped`。\n      6. 要逐条过完（比如写速递拿素材），传 `offset` 翻页：从 0 开始，按完整行每页 30 条、带摘要，`next_offset` 是下一页的起点，原样填回；没有 `next_offset` 就是最后一页。\n   2. `read` 用来处理「这一篇讲了什么」和看速递的问题，`item` 和 `digest` 必传其中一个。\n      1. 传 `item` 读一篇文章，填 `list` 给的条目短 ID。返回标题、来源、发布时间、链接和正文。库里没有全文时让 app 现抓一次；抓不到就给摘要并注明。正文太长会截断，尾行给下一段的 `offset`，原样填回接着读。\n      2. 读完默认标已看；写速递时细看某一篇传 `mark_seen: false`，不替用户改状态。\n      3. 传 `digest` 读一份速递，填日期，或填 `latest` 读最近一份。返回正文、写入时间、是否被用户改过，以及写这一天该用的素材时间范围和上一份速递的要点（写速递时用）；末尾附往期速递清单（日期和写入时间），用户问「有哪几天有速递」看这里。那天没有速递时如实说没有，时间范围、上一份要点和清单照样给。\n      4. 回答用户时，默认给文章标题和一段总结；用户要原文再给原文。\n3. 每个动作不返回什么：\n   1. `list` 只列清单，不给正文，也不改状态。别为了「看看有什么」把几十条挨个读一遍。结果多时先把分布告诉用户，按用户关心的分类展开，不要一页页全翻完。\n   2. 不要为了标已看或删除先列清单：那是 `manage_feeds` 的 `mark`，直接把源、分类或时间范围传过去。\n   3. `read` 一次只读一篇。「总结这几篇」「总结今天的更新」要先 `list`，再逐篇 `read`，读完再答，不要凭一行摘要臆测内容。\n   4. 订阅源的站点、拉取频率、是否暂停这些设置不在这里，去 `manage_feeds`。\n4. 调用示例：\n   1. 订阅有什么更新：`{\"action\":\"list\"}`\n   2. 今天有什么更新：`{\"action\":\"list\",\"period\":\"today\"}`\n   3. 某个源近一周有什么更新：`{\"action\":\"list\",\"feed\":\"少数派\",\"period\":\"week\"}`\n   4. 有没有讲 agent 的文章：`{\"action\":\"list\",\"query\":\"agent\"}`\n   5. 一次看几个分类：`{\"action\":\"list\",\"categories\":[\"AI科技\",\"投资\"]}`\n   6. 翻下一页：`{\"action\":\"list\",\"category\":\"AI科技\",\"offset\":100}`\n   7. 读一篇：`{\"action\":\"read\",\"item\":\"3f9a1c2e\"}`\n   8. 看某天的速递：`{\"action\":\"read\",\"digest\":\"2026-10-16\"}`\n\n**匹配与报错**：`category`、`feed` 模糊匹配，不命中时返回相近的名字，照着问用户是哪一个，不要自己挑一个接着做。`item` 找不到时条目可能已删除，用 `status=all` 重列一次。`period` 写法不对时返回里列了接受的写法，照着改。某个 action 用不上的参数传了会被忽略，返回里注明忽略了谁；缺了必传参数会被拒绝，并说明要补什么。\n\n**数据新不新**：app 开着时 `list` 会先拉一遍到期的源（最多等 10 秒）再返回；app 没开就直接读库，返回里注明「数据截至上次拉取」。",
+    "description": "本工具管日常看订阅，包括按时间、订阅源、分类查看更新，读某一篇文章，看信息速递，以及把文章标已看、删除（读一篇默认标已看，和 app 里点开一篇一样）。订阅源的关注、取消关注、分类整理由 `manage_feeds` 负责；已经收进主题的资料由 `browse_topics` 负责；写速递由 `edit_page` 负责；把文章收进主题由 `manage_files` 的 `import` 负责。\n\n1. 订阅里的几个说法：\n   1. 订阅源是用户关注的网站、RSS 或账号，app 定时拉取新文章，拉到的每一篇叫一个条目。\n   2. 分类是用户给订阅源分的组（如「AI科技」「投资」），和研究主题不是一回事；没分组的源算「未分类」。\n   3. 条目状态有三种：未看、已看、已收录（已经收进某个主题，带主题名）。\n   4. 速递是按天汇总订阅更新的页面，一天一份，按日期区分。\n2. `action` 必传，只能三选一。\n   1. `list` 用来处理「有什么更新、有没有某一篇」的问题。按 `category`、`feed`、`period`、`query`、`status` 筛，可以叠加；什么都不传等于只看未看：\n      1. 什么都不传或只传 `status=unseen`，都给未看的更新概况：按分类、再按订阅源分组，每个源给未看几条和最新几条未看的标题（全部最多 60 条）；没有未看的源不列；末尾给数据截至时间，以及拉取失败的源和原因。\n      2. 传 `period` 则看这段时间的更新，自动放宽到全部状态（按时间回看本来就该看到已看的）。今天、昨天、近一周可以直接填，也可以填到分钟的区间。新关注一个源时会顺带拉回一批旧文章（发布时间比这段时间早两天以上），按时间看时默认不列、也不算进条数，只说略过了几条；确实要看传 `include_old: true`，这时它们带 `old` 标记，速递不收。\n      3. 传 `category` 或 `feed` 则只看这个分类或这个源，名字模糊匹配；一次看几个分类、几个源传 `categories`、`feeds`（数组），和 `category`、`feed` 取并集。\n      4. 传 `query` 则按关键词找条目，只搜标题和摘要，不搜全文，也自动放宽到全部状态。空格分开的几个词要全部命中，引号括起的整句算一个词。用户问「X 收录了没有、在哪个主题」，就用它找到那一条看状态。\n      5. 按命中多少分三档返回：30 条以内平铺，每条给条目短 ID、标题、来源、分类、到达时间、一行摘要、状态（已收录的带主题名）；31–100 条给精简清单（短 ID、标题、来源、到达时间、状态，不带摘要），开头附 `by_category` 分类分布；超过 100 条不平铺，给 `groups` 分组概况（分类 → 源的条数，每个源附最新几条标题）和 `expand` 展开方式。命中太多时 `count` 封顶 2000 并带 `count_capped`。\n      6. 要逐条过完（比如写速递拿素材），传 `offset` 翻页：从 0 开始，按完整行每页 30 条、带摘要，`next_offset` 是下一页的起点，原样填回；没有 `next_offset` 就是最后一页。\n   2. `read` 用来处理「这一篇讲了什么」和看速递的问题，`item` 和 `digest` 必传其中一个。\n      1. 传 `item` 读一篇文章，填 `list` 给的条目短 ID。返回标题、来源、发布时间、链接和正文。库里没有全文时让 app 现抓一次；抓不到就给摘要并注明。正文太长会截断，尾行给下一段的 `offset`，原样填回接着读。\n      2. 读完默认标已看；写速递时细看某一篇传 `mark_seen: false`，不替用户改状态。\n      3. 传 `digest` 读一份速递，填日期，或填 `latest` 读最近一份。返回正文、写入时间、是否被用户改过，以及写这一天该用的素材时间范围和上一份速递的要点（写速递时用）；末尾附往期速递清单（日期和写入时间），用户问「有哪几天有速递」看这里。那天没有速递时如实说没有，时间范围、上一份要点和清单照样给。\n      4. 回答用户时，默认给文章标题和一段总结；用户要原文再给原文。\n   3. `mark` 用来改文章状态，必传 `status`，再指定改哪些，至少一种：`items` 几条文章，`feed` / `feeds` 整个源，`category` / `categories` 整个分类，`all: true` 订阅里全部。几种可以并用。\n      1. `status` 只有两种：`seen` 标已看，`deleted` 删除。删除的文章不再出现在订阅里，和 app 里的删除一样；已经收进主题的资料不受影响。\n      2. `items` 填 `list` 给的条目短 ID；源、分类、全部这几种范围可以再叠加 `period` 只改这段时间的。\n      3. 几个分类就一次传完，不要一个一个调。标已看、删除不用先列清单，返回里的 `by_category` 会按分类报改了几条。\n      4. 不用确认，做完报改了几条。唯一例外是 `all: true` 加 `deleted`：第一次只返回会删多少条、不删，把数量告诉用户，用户确认后带 `confirm: true` 再调一次。\n3. 每个动作不返回什么：\n   1. `list` 只列清单，不给正文，也不改状态。别为了「看看有什么」把几十条挨个读一遍。结果多时先把分布告诉用户，按用户关心的分类展开，不要一页页全翻完。\n   2. 不要为了标已看或删除先列清单：用 `mark` 直接把源、分类或时间范围传过去。\n   3. `read` 一次只读一篇。「总结这几篇」「总结今天的更新」要先 `list`，再逐篇 `read`，读完再答，不要凭一行摘要臆测内容。\n   4. 订阅源的站点、拉取频率、是否暂停这些设置不在这里，去 `manage_feeds`。\n4. 调用示例：\n   1. 订阅有什么更新：`{\"action\":\"list\"}`\n   2. 今天有什么更新：`{\"action\":\"list\",\"period\":\"today\"}`\n   3. 某个源近一周有什么更新：`{\"action\":\"list\",\"feed\":\"少数派\",\"period\":\"week\"}`\n   4. 有没有讲 agent 的文章：`{\"action\":\"list\",\"query\":\"agent\"}`\n   5. 一次看几个分类：`{\"action\":\"list\",\"categories\":[\"AI科技\",\"投资\"]}`\n   6. 翻下一页：`{\"action\":\"list\",\"category\":\"AI科技\",\"offset\":100}`\n   7. 读一篇：`{\"action\":\"read\",\"item\":\"3f9a1c2e\"}`\n   8. 看某天的速递：`{\"action\":\"read\",\"digest\":\"2026-10-16\"}`\n   9. 把一个分类的文章都标已看：`{\"action\":\"mark\",\"status\":\"seen\",\"category\":\"AI\"}`\n   10. 几个分类一次标已看：`{\"action\":\"mark\",\"status\":\"seen\",\"categories\":[\"AI科技\",\"投资\"]}`\n   11. 全部标已看：`{\"action\":\"mark\",\"status\":\"seen\",\"all\":true}`\n\n**匹配与报错**：`category`、`feed` 模糊匹配，不命中时返回相近的名字，照着问用户是哪一个，不要自己挑一个接着做。`item` 找不到时条目可能已删除，用 `status=all` 重列一次。`period` 写法不对时返回里列了接受的写法，照着改。某个 action 用不上的参数传了会被忽略，返回里注明忽略了谁；缺了必传参数会被拒绝，并说明要补什么。\n\n**数据新不新**：app 开着时 `list` 会先拉一遍到期的源（最多等 10 秒）再返回；app 没开就直接读库，返回里注明「数据截至上次拉取」。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -14,35 +14,36 @@ export const TOOLS = [
           "type": "string",
           "enum": [
             "list",
-            "read"
+            "read",
+            "mark"
           ],
-          "description": "要做哪件事，必传：list 有什么更新、有没有某一篇 / read 读一篇或读速递"
+          "description": "要做哪件事，必传：list 有什么更新、有没有某一篇 / read 读一篇或读速递 / mark 改文章状态（标已看、删除）"
         },
         "category": {
           "type": "string",
-          "description": "list：只看这个分类下的源，模糊匹配；没分组的源传「未分类」。不命中会返回候选"
+          "description": "list：只看这个分类下的源；mark：整个分类的文章一起改。模糊匹配，没分组的源传「未分类」。不命中会返回候选（mark 时整批不改）"
         },
         "categories": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "list：一次看几个分类，模糊匹配，「未分类」也认；和 category、feed(s) 取并集"
+          "description": "list：一次看几个分类；mark：这几个分类的文章一起改。模糊匹配，「未分类」也认；和 category、feed(s) 取并集"
         },
         "feed": {
           "type": "string",
-          "description": "list：只看这个订阅源，模糊匹配；不命中会返回候选"
+          "description": "list：只看这个订阅源；mark：整个源的文章一起改。模糊匹配，不命中会返回候选（mark 时整批不改）"
         },
         "feeds": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "list：一次看几个订阅源，模糊匹配；和 feed、category(categories) 取并集"
+          "description": "list：一次看几个订阅源；mark：这几个源的文章一起改。模糊匹配；和 feed、category(categories) 取并集"
         },
         "period": {
           "type": "string",
-          "description": "list：时间范围，按条目拉到本机的时间、本机时区算。可填 today / yesterday / week / 7d，或区间 YYYY-MM-DD..YYYY-MM-DD，要精确到分钟填 YYYY-MM-DD HH:mm..YYYY-MM-DD HH:mm。传了它没传 status 时按全部状态看"
+          "description": "list：时间范围，按条目拉到本机的时间、本机时区算。可填 today / yesterday / week / 7d，或区间 YYYY-MM-DD..YYYY-MM-DD，要精确到分钟填 YYYY-MM-DD HH:mm..YYYY-MM-DD HH:mm。传了它没传 status 时按全部状态看。mark：配合 feed(s) / category(categories) / all，只改这段时间到的文章"
         },
         "status": {
           "type": "string",
@@ -50,9 +51,25 @@ export const TOOLS = [
             "unseen",
             "seen",
             "saved",
-            "all"
+            "all",
+            "deleted"
           ],
-          "description": "list：未看 / 已看 / 已收录 / 全部，默认 unseen；传了 period 或 query 而没传本参数时按 all 处理。只传 unseen、不带别的筛选，和什么都不传一样给未看概况"
+          "description": "list：未看 / 已看 / 已收录 / 全部，默认 unseen；传了 period 或 query 而没传本参数时按 all 处理。只传 unseen、不带别的筛选，和什么都不传一样给未看概况。mark 必传：seen 标已看 / deleted 删除"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "mark：要改的条目短 ID，原样抄自 list 的清单"
+        },
+        "all": {
+          "type": "boolean",
+          "description": "mark：true = 订阅里全部文章一起改（删除要确认）"
+        },
+        "confirm": {
+          "type": "boolean",
+          "description": "mark：all + deleted 时用户确认要删之后才传 true"
         },
         "query": {
           "type": "string",
@@ -105,7 +122,7 @@ export const TOOLS = [
   },
   {
     "name": "manage_feeds",
-    "description": "本工具负责订阅源的管理，包括发现和查看订阅源、关注、取消关注、修改订阅源和分类的设置，以及批量修改文章状态。除了 `list`，其他动作都会真实写入用户的数据。订阅里有什么更新、某一篇讲了什么由 `check_feeds` 负责；把文章收进主题由 `manage_files` 的 `import` 负责。\n\n1. 通用做法\n   1. 用户点了名的操作直接做，不用先问「确认吗」，做完把结果告诉用户。\n   2. 源名、分类名直接填用户说的，模糊匹配；没命中会返回候选，到那时再照着候选问用户。\n   3. 订阅的「分类」是用户给订阅源分的组，和研究「主题」不是一回事；没分组的源算「未分类」。\n2. `action` 必传，只能五选一。\n   1. `list` 用来处理「有哪些源」的问题，只看不改。\n      1. 一张清单：app 内置的精选目录，加上用户自己导入的源。按目录分类分组（自己导入的单列一组），每个源给名字和一句简介，已关注的打标记。\n      2. 已关注的源再给所在分类、站点、拉取频率、是否暂停、上次拉取时间和失败原因；用户自己导入的标「自己加的」。\n      3. 传 `followed` 只看已关注（true）或只看没关注（false）；传 `query` 按关键词或目录分组筛，搜源名、简介、地址和分组名：几个相关说法空格分开一次传完（命中任一个就算，命中多的排前面），不要一个词一个词地试；传 `category` 只看用户某个分类里的源。用户要推荐新源时，默认只给没关注的。\n      4. 返回里的 `your_categories` 是用户已有的分类，`category_counts` 是每个分类里有几个已关注的源。想知道用户有哪些分类看这两项就够了，不用列全部源。清单的分组是目录分组，不是用户的分类。\n      5. 源多时不整份倒出：没缩小范围先给分组概况（只看已关注时按用户的分类分组），每组给源数和前几个源名，按返回里的提示展开某一组；传了 `query` 或 `category` 但还是很多，就只给精简行。\n   2. `follow` 用来关注源，必传 `targets`，填一个或几个；要关注几个就一次传完，不要一个一个调。\n      1. 每一项可以是目录里的源名、网站链接、RSS 直链或 `rsshub://` 路由，工具自己分辨。网站有多个订阅地址时会列出候选，问用户选哪一个。\n      2. `category` 是用户自己的分类，这一批都放进去。用户没说放哪就不传（进「未分类」）；要放就从 list 返回的 `your_categories` 里挑。填了不存在的分类会被退回、一个都不关注；用户明确要新建这个分类时才带 `new_category: true`。不要拿目录分组名当分类。\n      3. 已经关注过的会直接告诉你「已关注，叫 X」，不会重复添加。几个一起关注时逐个给结果，一个失败不影响其他的。\n      4. 首次拉到的历史文章按已看处理、不算更新，别紧接着说「订阅成功但没有更新」。\n   3. `unfollow` 用来取消关注：点名取消传 `feeds`，填一个或几个，要取消几个就一次传完；按分类取消传 `categories`（或 `category`），全部取消传 `all: true`。\n      1. 点名取消目录里的源：用户说取消就直接取消，不用确认。\n      2. 点名取消用户自己导入的源：第一次调用不会删，只返回一句提醒（目录里没有它，删了想恢复只能重新贴链接）；同一批里的目录源照常取消。把提醒告诉用户，用户确认后把这几个带 `confirm: true` 再调一次才删。\n      3. 按分类或全部取消：第一次调用一个都不取消，只返回影响面（会取消哪些源、删掉多少条、保留几份）。把影响面告诉用户，用户确认后原样带 `confirm: true` 再调一次才执行。分类本身不会删，要删分类用 `update` 的 `delete_category`。\n      4. 连带删掉这个源的全部文章；已经收进主题的资料不动。返回里说删了几条、保留了几份。\n   4. `update` 用来改设置：改源就用 `feeds`、`categories` 或 `all` 指定源，改分类本身就只传 `category`。\n      1. 改源：`feeds` 填一个或几个源名；`categories` 是这几个分类里的全部源，`all: true` 是全部源，几种可以并用。再带要改的项：`paused` 暂停或恢复，`interval` 拉取频率，`category` 放进哪个分类（不存在就新建，填「未分类」就移出分类），`title` 改显示名称（只能改一个源）。只改设置，不动已有的文章，不用确认。\n      2. 改分类：不传 `feeds`，`category` 填分类名。带 `new_name` 是改名；带 `delete_category: true` 是删分类，只删分组，里面的源变成未分类，不取消关注；什么都不带就是新建一个空分类。\n      3. 一次删几个分类：`categories` 填这几个分类，带 `delete_category: true`，逐个给结果，一个没找到不影响其他的。\n   5. `mark` 用来改文章状态，必传 `status`，再指定改哪些，至少一种：`items` 几条文章，`feed` / `feeds` 整个源，`category` / `categories` 整个分类，`all: true` 订阅里全部。几种可以并用。\n      1. `status` 只有两种：`seen` 标已看，`deleted` 删除。删除的文章不再出现在订阅里，和 app 里的删除一样；已经收进主题的资料不受影响。\n      2. `items` 填 `check_feeds` 给的条目短 ID；源、分类、全部这几种范围可以再叠加 `period` 只改这段时间的。\n      3. 几个分类就一次传完，不要一个一个调。标已看、删除不用先列清单，返回里的 `by_category` 会按分类报改了几条。\n      4. 不用确认，做完报改了几条。唯一例外是 `all: true` 加 `deleted`：第一次只返回会删多少条、不删，把数量告诉用户，用户确认后带 `confirm: true` 再调一次。\n3. 调用示例：\n   1. 推荐讲投资的源：`{\"action\":\"list\",\"query\":\"投资\",\"followed\":false}`\n   2. 我关注了哪些源：`{\"action\":\"list\",\"followed\":true}`\n   3. 一次关注几个并放进已有分类：`{\"action\":\"follow\",\"targets\":[\"少数派\",\"https://sspai.com\"],\"category\":\"科技\"}`\n   4. 一次取消几个：`{\"action\":\"unfollow\",\"feeds\":[\"少数派\",\"阮一峰的网络日志\"]}`\n   5. 暂停一个源：`{\"action\":\"update\",\"feeds\":[\"少数派\"],\"paused\":true}`\n   6. 把源挪到别的分类：`{\"action\":\"update\",\"feeds\":[\"少数派\"],\"category\":\"科技\"}`\n   7. 分类改名：`{\"action\":\"update\",\"category\":\"AI\",\"new_name\":\"人工智能\"}`\n   8. 把一个分类的文章都标已看：`{\"action\":\"mark\",\"status\":\"seen\",\"category\":\"AI\"}`\n   9. 几个分类一次标已看：`{\"action\":\"mark\",\"status\":\"seen\",\"categories\":[\"AI科技\",\"投资\"]}`\n   10. 全部标已看：`{\"action\":\"mark\",\"status\":\"seen\",\"all\":true}`\n   11. 取消一个分类里的全部源：`{\"action\":\"unfollow\",\"categories\":[\"投资\"]}`\n   12. 全部源暂停：`{\"action\":\"update\",\"all\":true,\"paused\":true}`\n\n**报错时怎么办**：链接打得开但找不到订阅地址，说明这个站点没有公开 RSS，可以建议用户试 `rsshub://` 路由。源名、分类名不命中时返回里列了相近的名字，照着问用户，不要自己挑一个接着做。某个 action 用不上的参数传了会被忽略，返回里注明忽略了谁；缺了必传参数会被拒绝，并说明要补什么。\n\n**app 没开时**：这件工具的动作都要 app 执行（发现订阅地址、拉取和内置目录都在 app 里），app 没开会如实报错，请用户打开 app 后重试。",
+    "description": "本工具负责订阅源的管理，包括发现和查看订阅源、关注、取消关注、修改订阅源和分类的设置。除了 `list`，其他动作都会真实写入用户的数据。订阅里有什么更新、某一篇讲了什么，以及文章标已看、删除由 `check_feeds` 负责；把文章收进主题由 `manage_files` 的 `import` 负责。\n\n1. 通用做法\n   1. 用户点了名的操作直接做，不用先问「确认吗」，做完把结果告诉用户。\n   2. 源名、分类名直接填用户说的，模糊匹配；没命中会返回候选，到那时再照着候选问用户。\n   3. 订阅的「分类」是用户给订阅源分的组，和研究「主题」不是一回事；没分组的源算「未分类」。\n2. `action` 必传，只能四选一。\n   1. `list` 用来处理「有哪些源」的问题，只看不改。\n      1. 一张清单：app 内置的精选目录，加上用户自己导入的源。按目录分类分组（自己导入的单列一组），每个源给名字和一句简介，已关注的打标记。\n      2. 已关注的源再给所在分类、站点、拉取频率、是否暂停、上次拉取时间和失败原因；用户自己导入的标「自己加的」。\n      3. 传 `followed` 只看已关注（true）或只看没关注（false）；传 `query` 按关键词或目录分组筛，搜源名、简介、地址和分组名：几个相关说法空格分开一次传完（命中任一个就算，命中多的排前面），不要一个词一个词地试；传 `category` 只看用户某个分类里的源。用户要推荐新源时，默认只给没关注的。\n      4. 返回里的 `your_categories` 是用户已有的分类，`category_counts` 是每个分类里有几个已关注的源。想知道用户有哪些分类看这两项就够了，不用列全部源。清单的分组是目录分组，不是用户的分类。\n      5. 源多时不整份倒出：没缩小范围先给分组概况（只看已关注时按用户的分类分组），每组给源数和前几个源名，按返回里的提示展开某一组；传了 `query` 或 `category` 但还是很多，就只给精简行。\n   2. `follow` 用来关注源，必传 `targets`，填一个或几个；要关注几个就一次传完，不要一个一个调。\n      1. 每一项可以是目录里的源名、网站链接、RSS 直链或 `rsshub://` 路由，工具自己分辨。网站有多个订阅地址时会列出候选，问用户选哪一个。\n      2. `category` 是用户自己的分类，这一批都放进去。用户没说放哪就不传（进「未分类」）；要放就从 list 返回的 `your_categories` 里挑。填了不存在的分类会被退回、一个都不关注；用户明确要新建这个分类时才带 `new_category: true`。不要拿目录分组名当分类。\n      3. 已经关注过的会直接告诉你「已关注，叫 X」，不会重复添加。几个一起关注时逐个给结果，一个失败不影响其他的。\n      4. 首次拉到的历史文章按已看处理、不算更新，别紧接着说「订阅成功但没有更新」。\n   3. `unfollow` 用来取消关注：点名取消传 `feeds`，填一个或几个，要取消几个就一次传完；按分类取消传 `categories`（或 `category`），全部取消传 `all: true`。\n      1. 点名取消目录里的源：用户说取消就直接取消，不用确认。\n      2. 点名取消用户自己导入的源：第一次调用不会删，只返回一句提醒（目录里没有它，删了想恢复只能重新贴链接）；同一批里的目录源照常取消。把提醒告诉用户，用户确认后把这几个带 `confirm: true` 再调一次才删。\n      3. 按分类或全部取消：第一次调用一个都不取消，只返回影响面（会取消哪些源、删掉多少条、保留几份）。把影响面告诉用户，用户确认后原样带 `confirm: true` 再调一次才执行。分类本身不会删，要删分类用 `update` 的 `delete_category`。\n      4. 连带删掉这个源的全部文章；已经收进主题的资料不动。返回里说删了几条、保留了几份。\n   4. `update` 用来改设置：改源就用 `feeds`、`categories` 或 `all` 指定源，改分类本身就只传 `category`。\n      1. 改源：`feeds` 填一个或几个源名；`categories` 是这几个分类里的全部源，`all: true` 是全部源，几种可以并用。再带要改的项：`paused` 暂停或恢复，`interval` 拉取频率，`category` 放进哪个分类（不存在就新建，填「未分类」就移出分类），`title` 改显示名称（只能改一个源）。只改设置，不动已有的文章，不用确认。\n      2. 改分类：不传 `feeds`，`category` 填分类名。带 `new_name` 是改名；带 `delete_category: true` 是删分类，只删分组，里面的源变成未分类，不取消关注；什么都不带就是新建一个空分类。\n      3. 一次删几个分类：`categories` 填这几个分类，带 `delete_category: true`，逐个给结果，一个没找到不影响其他的。\n3. 调用示例：\n   1. 推荐讲投资的源：`{\"action\":\"list\",\"query\":\"投资\",\"followed\":false}`\n   2. 我关注了哪些源：`{\"action\":\"list\",\"followed\":true}`\n   3. 一次关注几个并放进已有分类：`{\"action\":\"follow\",\"targets\":[\"少数派\",\"https://sspai.com\"],\"category\":\"科技\"}`\n   4. 一次取消几个：`{\"action\":\"unfollow\",\"feeds\":[\"少数派\",\"阮一峰的网络日志\"]}`\n   5. 暂停一个源：`{\"action\":\"update\",\"feeds\":[\"少数派\"],\"paused\":true}`\n   6. 把源挪到别的分类：`{\"action\":\"update\",\"feeds\":[\"少数派\"],\"category\":\"科技\"}`\n   7. 分类改名：`{\"action\":\"update\",\"category\":\"AI\",\"new_name\":\"人工智能\"}`\n   8. 取消一个分类里的全部源：`{\"action\":\"unfollow\",\"categories\":[\"投资\"]}`\n   9. 全部源暂停：`{\"action\":\"update\",\"all\":true,\"paused\":true}`\n\n**报错时怎么办**：链接打得开但找不到订阅地址，说明这个站点没有公开 RSS，可以建议用户试 `rsshub://` 路由。源名、分类名不命中时返回里列了相近的名字，照着问用户，不要自己挑一个接着做。某个 action 用不上的参数传了会被忽略，返回里注明忽略了谁；缺了必传参数会被拒绝，并说明要补什么。\n\n**app 没开时**：这件工具的动作都要 app 执行（发现订阅地址、拉取和内置目录都在 app 里），app 没开会如实报错，请用户打开 app 后重试。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -115,10 +132,9 @@ export const TOOLS = [
             "list",
             "follow",
             "unfollow",
-            "update",
-            "mark"
+            "update"
           ],
-          "description": "要做哪件事，必传：list 看源 / follow 关注 / unfollow 取消关注 / update 改源或分类的设置 / mark 改文章状态"
+          "description": "要做哪件事，必传：list 看源 / follow 关注 / unfollow 取消关注 / update 改源或分类的设置"
         },
         "query": {
           "type": "string",
@@ -130,18 +146,18 @@ export const TOOLS = [
         },
         "category": {
           "type": "string",
-          "description": "用户自己的分类名，模糊匹配。list：只看这个分类里的源；follow：关注后放进这个分类；update：带 feeds 时把这些源放进这个分类（填「未分类」= 移出分类），不带 feeds 时就是要改的那个分类；mark / unfollow：整个分类（unfollow 要确认）。update 时分类不存在就新建；follow 时不存在会被退回，用户明确要新分类才带 new_category: true"
+          "description": "用户自己的分类名，模糊匹配。list：只看这个分类里的源；follow：关注后放进这个分类；update：带 feeds 时把这些源放进这个分类（填「未分类」= 移出分类），不带 feeds 时就是要改的那个分类；unfollow：整个分类（要确认）。update 时分类不存在就新建；follow 时不存在会被退回，用户明确要新分类才带 new_category: true"
         },
         "categories": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "几个用户分类一次指定，模糊匹配，「未分类」也认。mark：这几个分类的文章一起改；unfollow：取消这几个分类里的全部源（先返回影响面，确认后带 confirm）；update：改这几个分类里全部源的设置，配 delete_category: true 就是一次删掉这几个分类"
+          "description": "几个用户分类一次指定，模糊匹配，「未分类」也认。unfollow：取消这几个分类里的全部源（先返回影响面，确认后带 confirm）；update：改这几个分类里全部源的设置，配 delete_category: true 就是一次删掉这几个分类"
         },
         "all": {
           "type": "boolean",
-          "description": "true = 订阅里全部（全部已关注的源）。mark：全部文章一起改（删除要确认）；unfollow：取消全部源（先返回影响面，确认后带 confirm）；update：改全部源的设置"
+          "description": "true = 订阅里全部（全部已关注的源）。unfollow：取消全部源（先返回影响面，确认后带 confirm）；update：改全部源的设置"
         },
         "targets": {
           "type": "array",
@@ -156,7 +172,7 @@ export const TOOLS = [
         },
         "feed": {
           "type": "string",
-          "description": "mark：整个源的文章一起改；unfollow 只取消一个时也可以用它代替 feeds。源名模糊匹配，不命中会返回候选（mark 时整批不改）"
+          "description": "unfollow 只取消一个时也可以用它代替 feeds。源名模糊匹配，不命中会返回候选"
         },
         "new_category": {
           "type": "boolean",
@@ -164,14 +180,14 @@ export const TOOLS = [
         },
         "confirm": {
           "type": "boolean",
-          "description": "unfollow：用户看过提醒或影响面、确认之后才传 true——点名取消自己导入的源、按 categories / category / all 取消都要；点名取消目录里的源不用传。mark：all + deleted 时用户确认要删之后才传 true"
+          "description": "unfollow：用户看过提醒或影响面、确认之后才传 true——点名取消自己导入的源、按 categories / category / all 取消都要；点名取消目录里的源不用传"
         },
         "feeds": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "update：要改设置的一个或几个源（可与 categories / all 并用）；unfollow：要取消关注的一个或几个源；mark：这几个源的文章一起改。填源名，模糊匹配；update 不传 feeds / categories / all = 改的是 category 指的那个分类"
+          "description": "update：要改设置的一个或几个源（可与 categories / all 并用）；unfollow：要取消关注的一个或几个源。填源名，模糊匹配；update 不传 feeds / categories / all = 改的是 category 指的那个分类"
         },
         "paused": {
           "type": "boolean",
@@ -198,25 +214,6 @@ export const TOOLS = [
         "delete_category": {
           "type": "boolean",
           "description": "update：true = 删掉 category 指的分类，配 categories 一次删几个；里面的源变成未分类，不取消关注"
-        },
-        "status": {
-          "type": "string",
-          "enum": [
-            "seen",
-            "deleted"
-          ],
-          "description": "mark 用，必传：seen 标已看 / deleted 删除"
-        },
-        "items": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "mark：要改的条目短 ID，原样抄自 check_feeds 的清单"
-        },
-        "period": {
-          "type": "string",
-          "description": "mark：配合 feed(s) / category(categories) / all，只改这段时间到的文章；写法同 check_feeds 的 period"
         }
       },
       "required": [
@@ -626,13 +623,17 @@ export const TOOLS = [
   },
   {
     "name": "transcribe_media",
-    "description": "本工具给一份音视频（播客、视频、录音）提取文字：调用阿里云百炼的语音识别，转出带时间点和说话人的文字稿，存进资料库。会真实写入用户的数据，并且花的是用户自己的钱。找到那份音视频由 `browse_topics` 的 `list` / `search` 负责；读文字稿由 `browse_topics` 的 `read` 负责。\n\n1. 参数：\n   1. `book_id` 必传：那份音视频的短 ID（b_ 开头），照 `browse_topics` 清单里的原样抄。\n   2. `cleanup` 可选：转写后要不要让 AI 整理文字稿（去口头禅、补标点，不改句子边界）。不传按用户在设置里的选择。\n   3. `force` 可选，默认 false：已经转写过、还要重新转（跳过缓存、重新计费）才传 true。\n2. 返回分五种：\n   1. 已开始转写：带时长（知道的话）、预估费用和转写服务名。转写在 app 后台跑，本工具立刻返回、不等结果。\n   2. 转写中：带当前进行到哪一步（有的话）。不要重复提交。\n   3. 已转写（没传 `force`）：带时长、句数和开头三句，不再转。\n   4. 没填百炼 API Key：报错。\n   5. 找不到这份资料，或它不是音视频：报错。\n3. 音视频在 `browse_topics` 里的 `status` 是「已转写」「转写中」「转写失败」「未转写」之一。转写失败的再调本工具就重新开始。\n4. 调用示例：`{\"book_id\":\"b_1a2b3c\"}`\n\n**先说费用再调**：这是用户自付费的操作（阿里云百炼，一小时约 ¥0.1）。调用前先把这份音视频的时长（知道的话）和预估费用告诉用户。\n\n**调了不用等**：本工具立刻返回、不等结果。告诉用户几分钟后再看；之后用 `browse_topics` 的 `read` 读文字稿，或再调本工具查状态。转写中的不要重复提交。\n\n**没有 Key 别重试**：返回说没填百炼 API Key 时，请用户去 app 的设置里填好，不要反复重试。\n\n**引用带时间点**：文字稿一句一行，开头是 `[mm:ss]` 时间点，引用时带上它，方便用户回到原处听。",
+    "description": "本工具给一份音视频（播客、视频、录音）提取文字：调用阿里云百炼的语音识别，转出带时间点和说话人的文字稿，存进资料库。会真实写入用户的数据，并且花的是用户自己的钱。找到那份音视频由 `browse_topics` 的 `list` / `search` 负责；读文字稿由 `browse_topics` 的 `read` 负责。\n\n1. 参数：\n   1. `path` 和 `book_id` 至少给一个，指明是哪份音视频：`path` 是它在 wiki 里的路径（从主题开始写，如 `播客/第265期.mp3`），`book_id` 是它的短 ID（b_ 开头），照 `browse_topics` 清单里的原样抄。\n   2. `cleanup` 可选：转写后要不要让 AI 整理文字稿（去口头禅、补标点，不改句子边界）。不传按用户在设置里的选择。\n   3. `force` 可选，默认 false：已经转写过、还要重新转（跳过缓存、重新计费）才传 true。\n2. 返回分五种：\n   1. 已开始转写：带时长（知道的话）、预估费用和转写服务名。转写在 app 后台跑，本工具立刻返回、不等结果。\n   2. 转写中：带当前进行到哪一步（有的话）。不要重复提交。\n   3. 已转写（没传 `force`）：带时长、句数和开头三句，不再转。\n   4. 没填百炼 API Key：报错。\n   5. 找不到这份资料，或它不是音视频：报错。\n3. 音视频在 `browse_topics` 里的 `status` 是「已转写」「转写中」「转写失败」「未转写」之一。转写失败的再调本工具就重新开始。\n4. 调用示例：`{\"path\":\"播客/第265期.mp3\"}`、`{\"book_id\":\"b_1a2b3c\"}`\n\n**先说费用再调**：这是用户自付费的操作（阿里云百炼，一小时约 ¥0.1）。调用前先把这份音视频的时长（知道的话）和预估费用告诉用户。\n\n**调了不用等**：本工具立刻返回、不等结果。告诉用户几分钟后再看；之后用 `browse_topics` 的 `read` 读文字稿，或再调本工具查状态。转写中的不要重复提交。\n\n**没有 Key 别重试**：返回说没填百炼 API Key 时，请用户去 app 的设置里填好，不要反复重试。\n\n**引用带时间点**：文字稿一句一行，开头是 `[mm:ss]` 时间点，引用时带上它，方便用户回到原处听。",
     "inputSchema": {
       "type": "object",
       "properties": {
+        "path": {
+          "type": "string",
+          "description": "那份音视频在 wiki 里的路径：从主题开始写（如「播客/第265期.mp3」），也接受 wiki 根目录下的绝对路径。和 book_id 至少给一个"
+        },
         "book_id": {
           "type": "string",
-          "description": "必传：那份音视频的短 ID（b_ 开头），照 browse_topics 清单里的原样抄"
+          "description": "那份音视频的短 ID（b_ 开头），照 browse_topics 清单里的原样抄。和 path 至少给一个"
         },
         "cleanup": {
           "type": "boolean",
@@ -642,10 +643,7 @@ export const TOOLS = [
           "type": "boolean",
           "description": "可选，默认 false：true = 已转写过也重新转，跳过缓存、重新计费"
         }
-      },
-      "required": [
-        "book_id"
-      ]
+      }
     },
     "annotations": {
       "title": "提取文字",
@@ -676,7 +674,7 @@ export const TOOLS = [
 export const TOOLS_EN = [
   {
     "name": "check_feeds",
-    "description": "This tool looks at subscription content: updates by time, by feed and by category, reading a single article, and the daily briefing. It only reads (reading an article marks it as seen by default, just like opening it in the app). Following and unfollowing feeds, organizing categories, and marking articles seen or deleted belong to `manage_feeds`; Sources already saved into a Topic belong to `browse_topics`; writing the briefing belongs to `edit_page`; saving an article into a Topic belongs to `manage_files` `import`.\n\n1. Terms:\n   1. A feed is a website, RSS feed or account the user follows; the app fetches new articles on a schedule, and each fetched article is an item.\n   2. A category is a group the user puts feeds in (e.g. \"AI科技\", \"投资\"); it is not the same thing as a research Topic. Feeds not in any group are in \"未分类\" (Uncategorized — pass this literal value).\n   3. An item has one of three statuses: unseen, seen, saved (already saved into a Topic, with the Topic name).\n   4. The briefing is a page summarizing subscription updates by day: one per day, identified by date.\n2. `action` is required — one of two.\n   1. `list` answers \"what's new, is there an article about X\". Filter by `category`, `feed`, `period`, `query`, `status`, combinable; passing nothing means unseen only:\n      1. With nothing passed, or only `status=unseen`, you get an overview of unseen updates: grouped by category, then by feed, each feed with its unseen count and the titles of its newest few unseen items (at most 60 in all); feeds with nothing unseen are left out; at the end, how fresh the data is, and the feeds that failed to fetch with the reason.\n      2. With `period`, you get updates from that time range, widened to all statuses automatically (looking back by time should include seen items). Today, yesterday and the past week can be passed directly, or a range down to the minute. Newly followed feeds bring in a batch of old articles (published more than two days before the range); when looking by time they are left out by default and not counted, with only a note of how many were skipped. Pass `include_old: true` if you really need them; they then carry an `old` mark, and briefings skip them.\n      3. With `category` or `feed`, only that category or feed; names are fuzzy-matched. To look at several categories or feeds at once pass `categories` / `feeds` (arrays); they are unioned with `category` / `feed`.\n      4. With `query`, items are found by keyword, searching only titles and summaries, not full text, also widened to all statuses. Space-separated words must all match; a quoted phrase counts as one word. When the user asks \"has X been saved, and into which Topic\", use it to find that item and check its status.\n      5. The shape depends on how many items match: up to 30 are listed flat, each with the item short ID, title, feed, category, arrival time, a one-line summary and status (saved ones with the Topic name); 31–100 come as a compact list (short ID, title, feed, arrival time, status, no summary) headed by a `by_category` spread; more than 100 are not listed flat — you get `groups` (counts by category → feed, each feed with its newest few titles) and `expand` telling you how to drill in. With very many matches `count` stops at 2000 and carries `count_capped`.\n      6. To go through every item (for example when gathering briefing material), page with `offset`: start at 0, full rows with summaries, 30 per page; `next_offset` is where the next page starts — pass it back unchanged; no `next_offset` means the last page.\n   2. `read` answers \"what does this one say\" and reads the briefing; exactly one of `item` and `digest` is required.\n      1. Pass `item` to read one article, using the item short ID from `list`. Returns title, feed, publish time, link and body. If the library has no full text, the app fetches it once; if that fails, the summary is returned with a note. Long bodies are cut; the last line gives the next `offset` — pass it back unchanged to keep reading.\n      2. Reading marks the item as seen by default; when looking at an article closely while writing the briefing, pass `mark_seen: false` so the user's status isn't changed.\n      3. Pass `digest` to read one briefing: a date, or `latest` for the most recent one. Returns the body, when it was written, whether the user edited it, plus the material time range to use for that day and the key points of the previous briefing (for writing the briefing); at the end, the list of past briefings (date and write time) — look there when the user asks \"which days have a briefing\". If that day has no briefing, say so plainly; the time range, previous key points and the list are still given.\n      4. When answering the user, give the article title and a short summary by default; give the original text only when asked.\n3. What each action does not return:\n   1. `list` only lists, with no body text, and changes no status. Don't read dozens of items one by one just to \"see what's there\". When there are many results, tell the user the spread first and expand the categories they care about — don't page through everything.\n   2. Don't list items first just to mark them seen or delete them: that is `manage_feeds` `mark` — pass the feeds, categories or time range straight to it.\n   3. `read` reads one item at a time. For \"summarize these\" or \"summarize today's updates\", `list` first, then `read` them one by one and answer after reading — don't guess the content from the one-line summary.\n   4. A feed's site, fetch interval and paused state are not here — use `manage_feeds`.\n4. Examples:\n   1. What's new in my feeds: `{\"action\":\"list\"}`\n   2. What's new today: `{\"action\":\"list\",\"period\":\"today\"}`\n   3. What a feed posted in the past week: `{\"action\":\"list\",\"feed\":\"少数派\",\"period\":\"week\"}`\n   4. Is there an article about agents: `{\"action\":\"list\",\"query\":\"agent\"}`\n   5. Several categories at once: `{\"action\":\"list\",\"categories\":[\"AI科技\",\"投资\"]}`\n   6. Next page: `{\"action\":\"list\",\"category\":\"AI科技\",\"offset\":100}`\n   7. Read one: `{\"action\":\"read\",\"item\":\"3f9a1c2e\"}`\n   8. Read a day's briefing: `{\"action\":\"read\",\"digest\":\"2026-10-16\"}`\n\n**Matching and errors**: `category` and `feed` are fuzzy-matched; when nothing matches, the result lists similar names — ask the user which one, don't pick one yourself and carry on. If an `item` isn't found it may have been deleted; list again with `status=all`. If `period` is written wrong, the result lists the accepted forms — follow them. Parameters an action doesn't use are ignored, and the result notes which ones; a missing required parameter is rejected with what to add.\n\n**How fresh the data is**: when the app is open, `list` first fetches the feeds that are due (waiting up to 10 seconds) and then returns; when the app is closed it reads the library directly and notes \"data as of the last fetch\".",
+    "description": "This tool is for everyday feed reading: updates by time, by feed and by category, reading a single article, the daily briefing, and marking articles seen or deleting them (reading an article marks it as seen by default, just like opening it in the app). Following and unfollowing feeds and organizing categories belong to `manage_feeds`; Sources already saved into a Topic belong to `browse_topics`; writing the briefing belongs to `edit_page`; saving an article into a Topic belongs to `manage_files` `import`.\n\n1. Terms:\n   1. A feed is a website, RSS feed or account the user follows; the app fetches new articles on a schedule, and each fetched article is an item.\n   2. A category is a group the user puts feeds in (e.g. \"AI科技\", \"投资\"); it is not the same thing as a research Topic. Feeds not in any group are in \"未分类\" (Uncategorized — pass this literal value).\n   3. An item has one of three statuses: unseen, seen, saved (already saved into a Topic, with the Topic name).\n   4. The briefing is a page summarizing subscription updates by day: one per day, identified by date.\n2. `action` is required — one of three.\n   1. `list` answers \"what's new, is there an article about X\". Filter by `category`, `feed`, `period`, `query`, `status`, combinable; passing nothing means unseen only:\n      1. With nothing passed, or only `status=unseen`, you get an overview of unseen updates: grouped by category, then by feed, each feed with its unseen count and the titles of its newest few unseen items (at most 60 in all); feeds with nothing unseen are left out; at the end, how fresh the data is, and the feeds that failed to fetch with the reason.\n      2. With `period`, you get updates from that time range, widened to all statuses automatically (looking back by time should include seen items). Today, yesterday and the past week can be passed directly, or a range down to the minute. Newly followed feeds bring in a batch of old articles (published more than two days before the range); when looking by time they are left out by default and not counted, with only a note of how many were skipped. Pass `include_old: true` if you really need them; they then carry an `old` mark, and briefings skip them.\n      3. With `category` or `feed`, only that category or feed; names are fuzzy-matched. To look at several categories or feeds at once pass `categories` / `feeds` (arrays); they are unioned with `category` / `feed`.\n      4. With `query`, items are found by keyword, searching only titles and summaries, not full text, also widened to all statuses. Space-separated words must all match; a quoted phrase counts as one word. When the user asks \"has X been saved, and into which Topic\", use it to find that item and check its status.\n      5. The shape depends on how many items match: up to 30 are listed flat, each with the item short ID, title, feed, category, arrival time, a one-line summary and status (saved ones with the Topic name); 31–100 come as a compact list (short ID, title, feed, arrival time, status, no summary) headed by a `by_category` spread; more than 100 are not listed flat — you get `groups` (counts by category → feed, each feed with its newest few titles) and `expand` telling you how to drill in. With very many matches `count` stops at 2000 and carries `count_capped`.\n      6. To go through every item (for example when gathering briefing material), page with `offset`: start at 0, full rows with summaries, 30 per page; `next_offset` is where the next page starts — pass it back unchanged; no `next_offset` means the last page.\n   2. `read` answers \"what does this one say\" and reads the briefing; exactly one of `item` and `digest` is required.\n      1. Pass `item` to read one article, using the item short ID from `list`. Returns title, feed, publish time, link and body. If the library has no full text, the app fetches it once; if that fails, the summary is returned with a note. Long bodies are cut; the last line gives the next `offset` — pass it back unchanged to keep reading.\n      2. Reading marks the item as seen by default; when looking at an article closely while writing the briefing, pass `mark_seen: false` so the user's status isn't changed.\n      3. Pass `digest` to read one briefing: a date, or `latest` for the most recent one. Returns the body, when it was written, whether the user edited it, plus the material time range to use for that day and the key points of the previous briefing (for writing the briefing); at the end, the list of past briefings (date and write time) — look there when the user asks \"which days have a briefing\". If that day has no briefing, say so plainly; the time range, previous key points and the list are still given.\n      4. When answering the user, give the article title and a short summary by default; give the original text only when asked.\n   3. `mark` changes article status; `status` is required, plus at least one scope: `items` specific articles, `feed` / `feeds` whole feeds, `category` / `categories` whole categories, `all: true` everything in the feeds. Scopes can be combined.\n      1. `status` has two values: `seen` marks as seen, `deleted` deletes. Deleted articles no longer show up in the feeds, the same as deleting in the app; Sources already saved into Topics are not affected.\n      2. `items` takes item short IDs from `list`; the feed, category and all scopes can be combined with `period` to change only that time range.\n      3. Pass several categories in one call instead of one call each. Marking seen or deleting needs no listing first — `by_category` in the result reports how many changed per category.\n      4. No confirmation needed; report how many were changed. The one exception is `all: true` with `deleted`: the first call only returns how many would be deleted and deletes nothing — tell the user the number, and once they confirm, call again with `confirm: true`.\n3. What each action does not return:\n   1. `list` only lists, with no body text, and changes no status. Don't read dozens of items one by one just to \"see what's there\". When there are many results, tell the user the spread first and expand the categories they care about — don't page through everything.\n   2. Don't list items first just to mark them seen or delete them: use `mark` and pass the feeds, categories or time range straight to it.\n   3. `read` reads one item at a time. For \"summarize these\" or \"summarize today's updates\", `list` first, then `read` them one by one and answer after reading — don't guess the content from the one-line summary.\n   4. A feed's site, fetch interval and paused state are not here — use `manage_feeds`.\n4. Examples:\n   1. What's new in my feeds: `{\"action\":\"list\"}`\n   2. What's new today: `{\"action\":\"list\",\"period\":\"today\"}`\n   3. What a feed posted in the past week: `{\"action\":\"list\",\"feed\":\"少数派\",\"period\":\"week\"}`\n   4. Is there an article about agents: `{\"action\":\"list\",\"query\":\"agent\"}`\n   5. Several categories at once: `{\"action\":\"list\",\"categories\":[\"AI科技\",\"投资\"]}`\n   6. Next page: `{\"action\":\"list\",\"category\":\"AI科技\",\"offset\":100}`\n   7. Read one: `{\"action\":\"read\",\"item\":\"3f9a1c2e\"}`\n   8. Read a day's briefing: `{\"action\":\"read\",\"digest\":\"2026-10-16\"}`\n   9. Mark a whole category as seen: `{\"action\":\"mark\",\"status\":\"seen\",\"category\":\"AI\"}`\n   10. Mark several categories as seen in one call: `{\"action\":\"mark\",\"status\":\"seen\",\"categories\":[\"AI科技\",\"投资\"]}`\n   11. Mark everything as seen: `{\"action\":\"mark\",\"status\":\"seen\",\"all\":true}`\n\n**Matching and errors**: `category` and `feed` are fuzzy-matched; when nothing matches, the result lists similar names — ask the user which one, don't pick one yourself and carry on. If an `item` isn't found it may have been deleted; list again with `status=all`. If `period` is written wrong, the result lists the accepted forms — follow them. Parameters an action doesn't use are ignored, and the result notes which ones; a missing required parameter is rejected with what to add.\n\n**How fresh the data is**: when the app is open, `list` first fetches the feeds that are due (waiting up to 10 seconds) and then returns; when the app is closed it reads the library directly and notes \"data as of the last fetch\".",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -684,35 +682,36 @@ export const TOOLS_EN = [
           "type": "string",
           "enum": [
             "list",
-            "read"
+            "read",
+            "mark"
           ],
-          "description": "What to do, required: list = what's new / is there an article about X; read = read one article or a briefing"
+          "description": "What to do, required: list = what's new / is there an article about X; read = read one article or a briefing; mark = change article status (mark seen, delete)"
         },
         "category": {
           "type": "string",
-          "description": "list: only feeds in this category, fuzzy-matched; feeds without a group are \"未分类\" (Uncategorized — pass the literal value). Returns candidates when nothing matches"
+          "description": "list: only feeds in this category; mark: change all articles in this category. Fuzzy-matched; feeds without a group are \"未分类\" (Uncategorized — pass the literal value). Returns candidates when nothing matches (for mark nothing is changed)"
         },
         "categories": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "list: several categories at once, fuzzy-matched; \"未分类\" (Uncategorized) works too; unioned with category and feed(s)"
+          "description": "list: several categories at once; mark: change the articles in these categories. Fuzzy-matched; \"未分类\" (Uncategorized) works too; unioned with category and feed(s)"
         },
         "feed": {
           "type": "string",
-          "description": "list: only this feed, fuzzy-matched; returns candidates when nothing matches"
+          "description": "list: only this feed; mark: change all of this feed's articles. Fuzzy-matched; returns candidates when nothing matches (for mark nothing is changed)"
         },
         "feeds": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "list: several feeds at once, fuzzy-matched; unioned with feed and category(categories)"
+          "description": "list: several feeds at once; mark: change these feeds' articles. Fuzzy-matched; unioned with feed and category(categories)"
         },
         "period": {
           "type": "string",
-          "description": "list: time range, by when items arrived on this machine, in local time. Accepts today / yesterday / week / 7d, or a range YYYY-MM-DD..YYYY-MM-DD; down to the minute: YYYY-MM-DD HH:mm..YYYY-MM-DD HH:mm. When passed without status, all statuses are included"
+          "description": "list: time range, by when items arrived on this machine, in local time. Accepts today / yesterday / week / 7d, or a range YYYY-MM-DD..YYYY-MM-DD; down to the minute: YYYY-MM-DD HH:mm..YYYY-MM-DD HH:mm. When passed without status, all statuses are included. mark: with feed(s) / category(categories) / all, change only articles that arrived in this time range"
         },
         "status": {
           "type": "string",
@@ -720,9 +719,25 @@ export const TOOLS_EN = [
             "unseen",
             "seen",
             "saved",
-            "all"
+            "all",
+            "deleted"
           ],
-          "description": "list: unseen / seen / saved / all, default unseen; when period or query is passed without this, treated as all. Only unseen with no other filter gives the unseen overview, same as passing nothing"
+          "description": "list: unseen / seen / saved / all, default unseen; when period or query is passed without this, treated as all. Only unseen with no other filter gives the unseen overview, same as passing nothing. Required for mark: seen = mark as seen / deleted = delete"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "mark: item short IDs to change, copied unchanged from list"
+        },
+        "all": {
+          "type": "boolean",
+          "description": "mark: true = change every article in the feeds (deleting needs confirmation)"
+        },
+        "confirm": {
+          "type": "boolean",
+          "description": "mark: with all + deleted, pass true only after the user confirms the deletion"
         },
         "query": {
           "type": "string",
@@ -775,7 +790,7 @@ export const TOOLS_EN = [
   },
   {
     "name": "manage_feeds",
-    "description": "This tool manages feeds: discovering and listing feeds, following, unfollowing, changing settings of feeds and categories, and changing article statuses in bulk. Every action except `list` really writes the user's data. What's new in the feeds and what an article says belong to `check_feeds`; saving an article into a Topic belongs to `manage_files` `import`.\n\n1. General approach\n   1. When the user names what to do, just do it — don't ask \"are you sure?\" first; report the result afterwards.\n   2. Pass feed names and category names as the user said them; they are fuzzy-matched, and when nothing matches the result gives candidates — then ask the user using those.\n   3. A subscription \"category\" is a group the user puts feeds in; it is not the same thing as a research \"Topic\". Feeds not in any group are in \"未分类\" (Uncategorized).\n2. `action` is required — one of five.\n   1. `list` answers \"which feeds are there\"; it only reads.\n      1. One list: the app's built-in curated directory plus the feeds the user imported themselves. Grouped by directory category (self-imported feeds in a group of their own), each feed with its name and a one-line description; followed ones are marked.\n      2. Followed feeds also show their category, site, fetch interval, whether paused, last fetch time and failure reason; feeds the user imported are marked \"self-added\".\n      3. Pass `followed` for only followed (true) or only not followed (false); `query` filters by keyword or directory group, searching feed names, descriptions, addresses and group names: put several related words in one query, space-separated (any one matching counts, more matches rank higher) instead of trying one word at a time; `category` shows only the feeds in one of the user's categories. When the user wants new feeds recommended, give only ones not followed by default.\n      4. `your_categories` in the result lists the user's existing categories, and `category_counts` how many followed feeds each one has. To learn what categories the user has, these two are enough — no need to list every feed. The list's groups are directory groups, not the user's categories.\n      5. With many feeds the list isn't dumped whole: without a narrower scope it first gives a group overview (grouped by the user's categories when only followed feeds are listed), each group with its feed count and first few names — expand a group as the result suggests; with `query` or `category` but still many matches, it gives compact rows only.\n   2. `follow` follows feeds; `targets` is required, one or several — to follow several, pass them all in one call instead of one call each.\n      1. Each entry can be a feed name from the directory, a website link, a direct RSS link or an `rsshub://` route; the tool tells them apart. When a website has several feed addresses, the result lists candidates — ask the user which one.\n      2. `category` is the user's own category; the whole batch goes into it. If the user didn't say where, leave it out (they go to Uncategorized); otherwise pick one from `your_categories` returned by list. A category that doesn't exist is rejected and nothing is followed; pass `new_category: true` only when the user explicitly wants that new category. Don't use directory group names as categories.\n      3. A feed already followed returns \"already followed, named X\" and isn't added twice. When following several, each gets its own result, and one failing doesn't affect the others.\n      4. Older articles fetched the first time count as seen, not as updates — don't follow up with \"subscribed, but there are no updates\".\n   3. `unfollow` unfollows: to unfollow by name pass `feeds`, one or several — to unfollow several, pass them all in one call; to unfollow by category pass `categories` (or `category`); to unfollow everything pass `all: true`.\n      1. A directory feed named by the user: when the user says unfollow, just do it — no confirmation.\n      2. A feed the user imported themselves, named by the user: the first call does not delete it; it only returns a reminder (it isn't in the directory, so getting it back means pasting the link again). Directory feeds in the same call are unfollowed as usual. Pass the reminder on to the user; only after they confirm, call again for those feeds with `confirm: true` to delete them.\n      3. By category or everything: the first call unfollows nothing and only returns the impact (which feeds, how many items deleted, how many kept). Tell the user the impact; only after they confirm, call again with the same arguments plus `confirm: true`. Categories themselves are not deleted — to delete a category use `update` with `delete_category`.\n      4. All of the feed's articles are deleted too; Sources already saved into Topics are untouched. The result says how many were deleted and how many kept.\n   4. `update` changes settings: to change feeds, name them with `feeds`, `categories` or `all`; to change a category itself, pass only `category`.\n      1. Feeds: `feeds` takes one or more feed names; `categories` means every feed in those categories, `all: true` every feed; they can be combined. Then add what to change: `paused` pause or resume, `interval` fetch interval, `category` which category to put them in (created if missing; \"未分类\" takes them out of their category), `title` the display name (only one feed). Only settings change; existing articles are untouched; no confirmation needed.\n      2. Category: without `feeds`, `category` is the category name. With `new_name` it renames; with `delete_category: true` it deletes the category — only the grouping is removed, its feeds become uncategorized and stay followed; with neither, an empty category is created.\n      3. Delete several categories at once: put them in `categories` with `delete_category: true`; each gets its own result, and one not found doesn't affect the others.\n   5. `mark` changes article status; `status` is required, plus at least one scope: `items` specific articles, `feed` / `feeds` whole feeds, `category` / `categories` whole categories, `all: true` everything in the feeds. Scopes can be combined.\n      1. `status` has two values: `seen` marks as seen, `deleted` deletes. Deleted articles no longer show up in the feeds, the same as deleting in the app; Sources already saved into Topics are not affected.\n      2. `items` takes item short IDs from `check_feeds`; the feed, category and all scopes can be combined with `period` to change only that time range.\n      3. Pass several categories in one call instead of one call each. Marking seen or deleting needs no listing first — `by_category` in the result reports how many changed per category.\n      4. No confirmation needed; report how many were changed. The one exception is `all: true` with `deleted`: the first call only returns how many would be deleted and deletes nothing — tell the user the number, and once they confirm, call again with `confirm: true`.\n3. Examples:\n   1. Recommend investing feeds: `{\"action\":\"list\",\"query\":\"投资\",\"followed\":false}`\n   2. Which feeds do I follow: `{\"action\":\"list\",\"followed\":true}`\n   3. Follow several into an existing category: `{\"action\":\"follow\",\"targets\":[\"少数派\",\"https://sspai.com\"],\"category\":\"科技\"}`\n   4. Unfollow several: `{\"action\":\"unfollow\",\"feeds\":[\"少数派\",\"阮一峰的网络日志\"]}`\n   5. Pause a feed: `{\"action\":\"update\",\"feeds\":[\"少数派\"],\"paused\":true}`\n   6. Move a feed to another category: `{\"action\":\"update\",\"feeds\":[\"少数派\"],\"category\":\"科技\"}`\n   7. Rename a category: `{\"action\":\"update\",\"category\":\"AI\",\"new_name\":\"人工智能\"}`\n   8. Mark a whole category as seen: `{\"action\":\"mark\",\"status\":\"seen\",\"category\":\"AI\"}`\n   9. Mark several categories as seen in one call: `{\"action\":\"mark\",\"status\":\"seen\",\"categories\":[\"AI科技\",\"投资\"]}`\n   10. Mark everything as seen: `{\"action\":\"mark\",\"status\":\"seen\",\"all\":true}`\n   11. Unfollow every feed in a category: `{\"action\":\"unfollow\",\"categories\":[\"投资\"]}`\n   12. Pause every feed: `{\"action\":\"update\",\"all\":true,\"paused\":true}`\n\n**When something fails**: if a link opens but no feed address is found, the site has no public RSS — you can suggest an `rsshub://` route. When a feed or category name doesn't match, the result lists similar names — ask the user using those, don't pick one yourself and carry on. Parameters an action doesn't use are ignored, and the result notes which ones; a missing required parameter is rejected with what to add.\n\n**When the app is closed**: every action of this tool needs the app (discovering feed addresses, fetching and the built-in directory all live in the app); with the app closed it reports an error plainly — ask the user to open the app and try again.",
+    "description": "This tool manages feeds: discovering and listing feeds, following, unfollowing, and changing settings of feeds and categories. Every action except `list` really writes the user's data. What's new in the feeds, what an article says, and marking articles seen or deleted belong to `check_feeds`; saving an article into a Topic belongs to `manage_files` `import`.\n\n1. General approach\n   1. When the user names what to do, just do it — don't ask \"are you sure?\" first; report the result afterwards.\n   2. Pass feed names and category names as the user said them; they are fuzzy-matched, and when nothing matches the result gives candidates — then ask the user using those.\n   3. A subscription \"category\" is a group the user puts feeds in; it is not the same thing as a research \"Topic\". Feeds not in any group are in \"未分类\" (Uncategorized).\n2. `action` is required — one of four.\n   1. `list` answers \"which feeds are there\"; it only reads.\n      1. One list: the app's built-in curated directory plus the feeds the user imported themselves. Grouped by directory category (self-imported feeds in a group of their own), each feed with its name and a one-line description; followed ones are marked.\n      2. Followed feeds also show their category, site, fetch interval, whether paused, last fetch time and failure reason; feeds the user imported are marked \"self-added\".\n      3. Pass `followed` for only followed (true) or only not followed (false); `query` filters by keyword or directory group, searching feed names, descriptions, addresses and group names: put several related words in one query, space-separated (any one matching counts, more matches rank higher) instead of trying one word at a time; `category` shows only the feeds in one of the user's categories. When the user wants new feeds recommended, give only ones not followed by default.\n      4. `your_categories` in the result lists the user's existing categories, and `category_counts` how many followed feeds each one has. To learn what categories the user has, these two are enough — no need to list every feed. The list's groups are directory groups, not the user's categories.\n      5. With many feeds the list isn't dumped whole: without a narrower scope it first gives a group overview (grouped by the user's categories when only followed feeds are listed), each group with its feed count and first few names — expand a group as the result suggests; with `query` or `category` but still many matches, it gives compact rows only.\n   2. `follow` follows feeds; `targets` is required, one or several — to follow several, pass them all in one call instead of one call each.\n      1. Each entry can be a feed name from the directory, a website link, a direct RSS link or an `rsshub://` route; the tool tells them apart. When a website has several feed addresses, the result lists candidates — ask the user which one.\n      2. `category` is the user's own category; the whole batch goes into it. If the user didn't say where, leave it out (they go to Uncategorized); otherwise pick one from `your_categories` returned by list. A category that doesn't exist is rejected and nothing is followed; pass `new_category: true` only when the user explicitly wants that new category. Don't use directory group names as categories.\n      3. A feed already followed returns \"already followed, named X\" and isn't added twice. When following several, each gets its own result, and one failing doesn't affect the others.\n      4. Older articles fetched the first time count as seen, not as updates — don't follow up with \"subscribed, but there are no updates\".\n   3. `unfollow` unfollows: to unfollow by name pass `feeds`, one or several — to unfollow several, pass them all in one call; to unfollow by category pass `categories` (or `category`); to unfollow everything pass `all: true`.\n      1. A directory feed named by the user: when the user says unfollow, just do it — no confirmation.\n      2. A feed the user imported themselves, named by the user: the first call does not delete it; it only returns a reminder (it isn't in the directory, so getting it back means pasting the link again). Directory feeds in the same call are unfollowed as usual. Pass the reminder on to the user; only after they confirm, call again for those feeds with `confirm: true` to delete them.\n      3. By category or everything: the first call unfollows nothing and only returns the impact (which feeds, how many items deleted, how many kept). Tell the user the impact; only after they confirm, call again with the same arguments plus `confirm: true`. Categories themselves are not deleted — to delete a category use `update` with `delete_category`.\n      4. All of the feed's articles are deleted too; Sources already saved into Topics are untouched. The result says how many were deleted and how many kept.\n   4. `update` changes settings: to change feeds, name them with `feeds`, `categories` or `all`; to change a category itself, pass only `category`.\n      1. Feeds: `feeds` takes one or more feed names; `categories` means every feed in those categories, `all: true` every feed; they can be combined. Then add what to change: `paused` pause or resume, `interval` fetch interval, `category` which category to put them in (created if missing; \"未分类\" takes them out of their category), `title` the display name (only one feed). Only settings change; existing articles are untouched; no confirmation needed.\n      2. Category: without `feeds`, `category` is the category name. With `new_name` it renames; with `delete_category: true` it deletes the category — only the grouping is removed, its feeds become uncategorized and stay followed; with neither, an empty category is created.\n      3. Delete several categories at once: put them in `categories` with `delete_category: true`; each gets its own result, and one not found doesn't affect the others.\n3. Examples:\n   1. Recommend investing feeds: `{\"action\":\"list\",\"query\":\"投资\",\"followed\":false}`\n   2. Which feeds do I follow: `{\"action\":\"list\",\"followed\":true}`\n   3. Follow several into an existing category: `{\"action\":\"follow\",\"targets\":[\"少数派\",\"https://sspai.com\"],\"category\":\"科技\"}`\n   4. Unfollow several: `{\"action\":\"unfollow\",\"feeds\":[\"少数派\",\"阮一峰的网络日志\"]}`\n   5. Pause a feed: `{\"action\":\"update\",\"feeds\":[\"少数派\"],\"paused\":true}`\n   6. Move a feed to another category: `{\"action\":\"update\",\"feeds\":[\"少数派\"],\"category\":\"科技\"}`\n   7. Rename a category: `{\"action\":\"update\",\"category\":\"AI\",\"new_name\":\"人工智能\"}`\n   8. Unfollow every feed in a category: `{\"action\":\"unfollow\",\"categories\":[\"投资\"]}`\n   9. Pause every feed: `{\"action\":\"update\",\"all\":true,\"paused\":true}`\n\n**When something fails**: if a link opens but no feed address is found, the site has no public RSS — you can suggest an `rsshub://` route. When a feed or category name doesn't match, the result lists similar names — ask the user using those, don't pick one yourself and carry on. Parameters an action doesn't use are ignored, and the result notes which ones; a missing required parameter is rejected with what to add.\n\n**When the app is closed**: every action of this tool needs the app (discovering feed addresses, fetching and the built-in directory all live in the app); with the app closed it reports an error plainly — ask the user to open the app and try again.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -785,10 +800,9 @@ export const TOOLS_EN = [
             "list",
             "follow",
             "unfollow",
-            "update",
-            "mark"
+            "update"
           ],
-          "description": "What to do, required: list = list feeds / follow / unfollow / update = change feed or category settings / mark = change article status"
+          "description": "What to do, required: list = list feeds / follow / unfollow / update = change feed or category settings"
         },
         "query": {
           "type": "string",
@@ -800,18 +814,18 @@ export const TOOLS_EN = [
         },
         "category": {
           "type": "string",
-          "description": "The user's own category name, fuzzy-matched. list: only feeds in this category; follow: put the feed into this category after following; update: with feeds, put those feeds into this category (\"未分类\" = take them out of their category); without feeds, the category to change; mark / unfollow: the whole category (unfollow needs confirmation). For update, a missing category is created; for follow it is rejected — pass new_category: true only when the user explicitly wants a new category"
+          "description": "The user's own category name, fuzzy-matched. list: only feeds in this category; follow: put the feed into this category after following; update: with feeds, put those feeds into this category (\"未分类\" = take them out of their category); without feeds, the category to change; unfollow: the whole category (needs confirmation). For update, a missing category is created; for follow it is rejected — pass new_category: true only when the user explicitly wants a new category"
         },
         "categories": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "Several of the user's categories at once, fuzzy-matched; \"未分类\" (Uncategorized) works too. mark: change the articles in these categories; unfollow: unfollow every feed in them (returns the impact first, confirm afterwards); update: change the settings of every feed in them, or with delete_category: true delete these categories in one call"
+          "description": "Several of the user's categories at once, fuzzy-matched; \"未分类\" (Uncategorized) works too. unfollow: unfollow every feed in them (returns the impact first, confirm afterwards); update: change the settings of every feed in them, or with delete_category: true delete these categories in one call"
         },
         "all": {
           "type": "boolean",
-          "description": "true = everything in the feeds (every followed feed). mark: change all articles (deleting needs confirmation); unfollow: unfollow every feed (returns the impact first, confirm afterwards); update: change every feed's settings"
+          "description": "true = everything in the feeds (every followed feed). unfollow: unfollow every feed (returns the impact first, confirm afterwards); update: change every feed's settings"
         },
         "targets": {
           "type": "array",
@@ -826,7 +840,7 @@ export const TOOLS_EN = [
         },
         "feed": {
           "type": "string",
-          "description": "mark: change all of this feed's articles; unfollow: when unfollowing just one, may be used instead of feeds. Fuzzy-matched by name; returns candidates when nothing matches (for mark nothing is changed)"
+          "description": "unfollow: when unfollowing just one, may be used instead of feeds. Fuzzy-matched by name; returns candidates when nothing matches"
         },
         "new_category": {
           "type": "boolean",
@@ -834,14 +848,14 @@ export const TOOLS_EN = [
         },
         "confirm": {
           "type": "boolean",
-          "description": "unfollow: pass true only after the user has seen the reminder or impact and confirmed — needed for naming a feed the user imported themselves and for unfollowing by categories / category / all; not needed for naming directory feeds. mark: with all + deleted, pass true only after the user confirms the deletion"
+          "description": "unfollow: pass true only after the user has seen the reminder or impact and confirmed — needed for naming a feed the user imported themselves and for unfollowing by categories / category / all; not needed for naming directory feeds"
         },
         "feeds": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "update: one or more feeds whose settings to change (can be combined with categories / all); unfollow: one or more feeds to unfollow; mark: change these feeds' articles. By name, fuzzy-matched; for update, omitting feeds / categories / all = change the category named by category"
+          "description": "update: one or more feeds whose settings to change (can be combined with categories / all); unfollow: one or more feeds to unfollow. By name, fuzzy-matched; for update, omitting feeds / categories / all = change the category named by category"
         },
         "paused": {
           "type": "boolean",
@@ -868,25 +882,6 @@ export const TOOLS_EN = [
         "delete_category": {
           "type": "boolean",
           "description": "update: true = delete the category named by category, or several with categories; their feeds become uncategorized and stay followed"
-        },
-        "status": {
-          "type": "string",
-          "enum": [
-            "seen",
-            "deleted"
-          ],
-          "description": "For mark, required: seen = mark as seen / deleted = delete"
-        },
-        "items": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "mark: item short IDs to change, copied unchanged from check_feeds"
-        },
-        "period": {
-          "type": "string",
-          "description": "mark: with feed(s) / category(categories) / all, change only articles that arrived in this time range; same forms as check_feeds period"
         }
       },
       "required": [
@@ -1296,13 +1291,17 @@ export const TOOLS_EN = [
   },
   {
     "name": "transcribe_media",
-    "description": "This tool extracts the text of an audio / video Source (podcast, video, recording): it calls Alibaba Model Studio speech recognition to produce a transcript with timestamps and speakers, and stores it in the library. It really writes the user's data, and it spends the user's own money. Finding the audio / video belongs to `browse_topics` `list` / `search`; reading the transcript belongs to `browse_topics` `read`.\n\n1. Parameters:\n   1. `book_id` is required: the short ID of the audio / video (starting with b_), copied exactly from a `browse_topics` list.\n   2. `cleanup` is optional: whether AI tidies up the transcript afterwards (removes filler words, fixes punctuation, keeps sentence boundaries). If omitted, the user's setting applies.\n   3. `force` is optional, default false: pass true only to redo an existing transcript (skips the cache, billed again).\n2. Five kinds of result:\n   1. Transcription started: with the duration (if known), the estimated cost and the service name. It runs in the background in the app; this tool returns immediately without waiting.\n   2. Transcribing: with the current stage (if any). Do not submit it again.\n   3. Already transcribed (no `force`): with the duration, sentence count and the first three sentences; nothing is redone.\n   4. No Model Studio API key set: an error.\n   5. The Source does not exist, or is not audio / video: an error.\n3. In `browse_topics`, an audio / video's `status` is one of Transcribed, Transcribing, Transcription failed, Not transcribed. After a failure, calling this tool again starts over.\n4. Example: `{\"book_id\":\"b_1a2b3c\"}`\n\n**Tell the cost before calling**: this is paid for by the user (Alibaba Model Studio, about ¥0.1 per hour). Before calling, tell the user the duration of this audio / video (if known) and the estimated cost.\n\n**Don't wait after calling**: this tool returns immediately. Tell the user to check back in a few minutes; then read the transcript with `browse_topics` `read`, or call this tool again to check the status. Do not resubmit one that is being transcribed.\n\n**No key, no retries**: when the result says no Model Studio API key is set, ask the user to enter it in the app settings; do not keep retrying.\n\n**Cite with timestamps**: the transcript has one sentence per line starting with a `[mm:ss]` timestamp; include it when quoting so the user can jump back and listen.",
+    "description": "This tool extracts the text of an audio / video Source (podcast, video, recording): it calls Alibaba Model Studio speech recognition to produce a transcript with timestamps and speakers, and stores it in the library. It really writes the user's data, and it spends the user's own money. Finding the audio / video belongs to `browse_topics` `list` / `search`; reading the transcript belongs to `browse_topics` `read`.\n\n1. Parameters:\n   1. Pass at least one of `path` and `book_id` to say which audio / video: `path` is its path in the wiki (starting from the Topic, e.g. \"播客/第265期.mp3\"); `book_id` is its short ID (starting with b_), copied exactly from a `browse_topics` list.\n   2. `cleanup` is optional: whether AI tidies up the transcript afterwards (removes filler words, fixes punctuation, keeps sentence boundaries). If omitted, the user's setting applies.\n   3. `force` is optional, default false: pass true only to redo an existing transcript (skips the cache, billed again).\n2. Five kinds of result:\n   1. Transcription started: with the duration (if known), the estimated cost and the service name. It runs in the background in the app; this tool returns immediately without waiting.\n   2. Transcribing: with the current stage (if any). Do not submit it again.\n   3. Already transcribed (no `force`): with the duration, sentence count and the first three sentences; nothing is redone.\n   4. No Model Studio API key set: an error.\n   5. The Source does not exist, or is not audio / video: an error.\n3. In `browse_topics`, an audio / video's `status` is one of Transcribed, Transcribing, Transcription failed, Not transcribed. After a failure, calling this tool again starts over.\n4. Examples: `{\"path\":\"播客/第265期.mp3\"}`, `{\"book_id\":\"b_1a2b3c\"}`\n\n**Tell the cost before calling**: this is paid for by the user (Alibaba Model Studio, about ¥0.1 per hour). Before calling, tell the user the duration of this audio / video (if known) and the estimated cost.\n\n**Don't wait after calling**: this tool returns immediately. Tell the user to check back in a few minutes; then read the transcript with `browse_topics` `read`, or call this tool again to check the status. Do not resubmit one that is being transcribed.\n\n**No key, no retries**: when the result says no Model Studio API key is set, ask the user to enter it in the app settings; do not keep retrying.\n\n**Cite with timestamps**: the transcript has one sentence per line starting with a `[mm:ss]` timestamp; include it when quoting so the user can jump back and listen.",
     "inputSchema": {
       "type": "object",
       "properties": {
+        "path": {
+          "type": "string",
+          "description": "The path of the audio / video in the wiki: starting from the Topic (e.g. \"播客/第265期.mp3\"); an absolute path under the wiki root also works. Pass at least one of path and book_id"
+        },
         "book_id": {
           "type": "string",
-          "description": "Required: the short ID of the audio / video (starting with b_), copied exactly from a browse_topics list"
+          "description": "The short ID of the audio / video (starting with b_), copied exactly from a browse_topics list. Pass at least one of book_id and path"
         },
         "cleanup": {
           "type": "boolean",
@@ -1312,10 +1311,7 @@ export const TOOLS_EN = [
           "type": "boolean",
           "description": "Optional, default false: true = redo even if already transcribed, skipping the cache and billed again"
         }
-      },
-      "required": [
-        "book_id"
-      ]
+      }
     },
     "annotations": {
       "title": "Transcribe media",

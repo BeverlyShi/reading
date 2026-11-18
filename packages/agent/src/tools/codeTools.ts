@@ -1,17 +1,20 @@
 /**
- * codeTools.ts — 对话里写代码的三件（app 对话默认给）：bash / write / edit，全部关在工作区里。
+ * codeTools.ts — 写文件与执行命令：write / edit / bash（Agent 系统重构第 1 批起 wiki 页面直接用它们写）。
  *
- *  - bash：工作目录固定在工作区（Pi 默认用会话目录 = wiki 根目录，这里在 spawnHook 里改掉）；
- *    macOS 上包进沙箱（见 sandbox.ts），缓存目录也指进工作区，免得 npm / pip 往家目录写被拦；
- *  - write / edit：相对路径按工作区解析，底层操作再查一遍真实路径在工作区里。
+ *  - write / edit：能写 wiki 根目录（.git 除外）和工作区，相对路径按 wiki 根目录解析，底层操作再查一遍真实路径；
+ *    写完 wiki 里的 .md 跑和 edit_page 同一套检查（core 的 checkWikiFile），文件照样写进去，问题与改法附在结果里；
+ *    速递通过检查后写回规范化的全文（角标换成完整 ID、补页头）。页面的新建 / 修改认出来放进 details.pageChanges，
+ *    界面据此出页面卡片。索引、审查批注靠 app 的 wiki 目录监听（助手子进程写盘 = 外部改动）。
+ *    后台会话没有 edit，write 只能新建文件（guard.ts 先拦一道，这里再拦一道）；
+ *  - bash：只在对话里给，工作目录是 wiki 根目录（Pi 默认用会话目录，这里在 spawnHook 里再钉一次）；
+ *    macOS 上包进沙箱（见 sandbox.ts），缓存目录指进工作区，免得 npm / pip 往家目录写被拦。
  *
  * 和 guard.ts 的拦截是两道关：拦截按模型给的参数判断，这里按真正要动的绝对路径判断。
- * 写 wiki 不走这里，只走 edit_page。
  */
 
-import { constants } from 'node:fs';
+import { constants, existsSync } from 'node:fs';
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
-import { delimiter, join } from 'node:path';
+import { delimiter, join, relative } from 'node:path';
 
 import type {
   createBashToolDefinition as CreateBash,
@@ -19,10 +22,13 @@ import type {
   createWriteToolDefinition as CreateWrite,
   ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
+import { wikiFileKind, type WikiFileCheck } from '@reading/core/tools';
 
 import { collapseCarriageReturns } from '../events.js';
-import { expandToAbsolute, isInside, realPathLoose } from '../extensions/guard.js';
+import { expandToAbsolute, isInside, realPathLoose, writeTargetIssue } from '../extensions/guard.js';
+import type { Lang } from '../prompt.js';
 import { wrapInSandbox } from '../sandbox.js';
+import { pageChangesOf, type ToolOverride, type WenjiToolDetails } from './tools.js';
 
 export interface CodeToolFactories {
   createBashToolDefinition: typeof CreateBash;
@@ -31,22 +37,26 @@ export interface CodeToolFactories {
 }
 
 export interface CodeToolOptions {
-  workspace: string;
+  wikiRoot: string;
+  /** 工作区：下载、中间文件；bash 的缓存目录也在这里。没有 = 不给 bash */
+  workspace: string | null;
   /** 沙箱规则文件；null = 不套沙箱 */
   sandboxProfile: string | null;
+  /** 后台会话：不给 edit，write 只能新建 */
+  createOnly?: boolean;
+  /** 写完 wiki 里一个 .md 之后的检查（agent.ts 接 core 的 checkWikiFile）；不给就不查 */
+  checkWikiFile?: (rel: string, content: string, before: string | null) => Promise<WikiFileCheck>;
+  /** 换掉一次调用的执行（评测台 dry 模式拦写入） */
+  override?: ToolOverride;
+  lang?: Lang;
 }
 
 /** GUI 启动的 app 拿到的 PATH 很短，补上 Homebrew 等常见位置，ffmpeg / python3 才找得到 */
 const EXTRA_PATH = ['/opt/homebrew/bin', '/usr/local/bin'];
 
-export function outsideWorkspaceMessage(raw: string, workspace: string): string {
-  return `只能在工作区里写文件，「${raw}」不在工作区（${workspace}）里。wiki 页面用 edit_page 写。`;
-}
-
-function assertInWorkspace(absolutePath: string, workspace: string): void {
-  if (!isInside(realPathLoose(absolutePath), realPathLoose(workspace))) {
-    throw new Error(outsideWorkspaceMessage(absolutePath, workspace));
-  }
+function assertWritable(absolutePath: string, opts: CodeToolOptions): void {
+  const issue = writeTargetIssue(absolutePath, opts.wikiRoot, opts.workspace ?? undefined);
+  if (issue) throw new Error(issue);
 }
 
 /** 命令的环境：缓存进工作区、PATH 补常见位置 */
@@ -64,15 +74,68 @@ export function commandEnv(env: NodeJS.ProcessEnv, workspace: string): NodeJS.Pr
   };
 }
 
-/** 相对路径按工作区解析成绝对路径再交给 Pi（Pi 自己会按会话目录 = wiki 根目录解析） */
-function pinToWorkspace(def: ToolDefinition, workspace: string): ToolDefinition {
+/** 检查结果 → 附在工具结果后面的一段话 */
+export function checkText(check: WikiFileCheck, lang: Lang = 'zh'): string {
+  const lines: string[] = [];
+  if (check.problems.length > 0) {
+    lines.push(lang === 'en'
+      ? 'The file was written, but the checks found problems. Fix them with edit (read the file first):'
+      : '文件已经写进去了，但检查发现下面的问题，照着用 edit 改掉（先 read 一遍原文）：');
+    for (const problem of check.problems) lines.push(`- ${problem}`);
+  }
+  if (check.rewrite) {
+    lines.push(lang === 'en'
+      ? 'Checks passed; the briefing was normalized (full item IDs in citations, frontmatter added). Open Feeds › Daily digest in the app to see it.'
+      : '检查通过，已把速递规范化（角标换成完整条目 ID、补上页头）。在 app 的「订阅 › 每日速递」能看到。');
+  }
+  lines.push(...check.notes);
+  return lines.join('\n');
+}
+
+/**
+ * write / edit 的外层：相对路径按 wiki 根目录展开；评测台 dry 模式整件拦下；写完 wiki 里的 .md 跑检查、
+ * 认出页面变化。
+ */
+function wikiAware(def: ToolDefinition, opts: CodeToolOptions): ToolDefinition {
   const inner = def.execute.bind(def);
+  const name = def.name;
   return {
     ...def,
-    execute(toolCallId, params, signal, onUpdate, ctx) {
-      const p = params as { path?: unknown };
-      const next = typeof p.path === 'string' ? { ...p, path: expandToAbsolute(p.path, workspace) } : p;
-      return inner(toolCallId, next as typeof params, signal, onUpdate, ctx);
+    async execute(toolCallId, params, signal, onUpdate, ctx) {
+      const p = params as Record<string, unknown>;
+      const raw = typeof p.path === 'string' ? p.path : '';
+      const absolute = raw ? expandToAbsolute(raw, opts.wikiRoot) : '';
+      const next = (raw ? { ...p, path: absolute } : p) as typeof params;
+      const dry = opts.override?.(name, p);
+      if (dry) {
+        const result = await dry;
+        const details: WenjiToolDetails = { tool: name, result, pageChanges: [] };
+        return { content: [{ type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result) }], details };
+      }
+      const wiki = realPathLoose(opts.wikiRoot);
+      const target = absolute ? realPathLoose(absolute) : '';
+      const rel = target && isInside(target, wiki) ? relative(wiki, target).split('\\').join('/') : '';
+      const kind = rel ? wikiFileKind(rel) : null;
+      const existed = absolute ? existsSync(absolute) : false;
+      const before = kind && existed ? await readFile(absolute, 'utf8').catch(() => null) : null;
+
+      const result = await inner(toolCallId, next, signal, onUpdate, ctx);
+      if (!kind) return result;
+
+      let extra = '';
+      if (opts.checkWikiFile) {
+        try {
+          const after = await readFile(absolute, 'utf8');
+          const check = await opts.checkWikiFile(rel, after, before);
+          if (check.rewrite && check.rewrite !== after) await writeFile(absolute, check.rewrite, 'utf8');
+          extra = checkText(check, opts.lang);
+        } catch (e) {
+          extra = `${opts.lang === 'en' ? 'Post-write check failed to run' : '写后检查没跑成'}：${e instanceof Error ? e.message : String(e)}`;
+        }
+      }
+      const pageChanges = pageChangesOf(name, p, { path: rel, created: !existed });
+      const content = extra ? [...result.content, { type: 'text' as const, text: extra }] : result.content;
+      return { ...result, content, details: { ...((result.details ?? {}) as object), pageChanges } };
     },
   } as ToolDefinition;
 }
@@ -91,45 +154,49 @@ function collapseProgress(def: ToolDefinition): ToolDefinition {
 }
 
 export function createCodeTools(pi: CodeToolFactories, opts: CodeToolOptions): ToolDefinition[] {
-  const { workspace, sandboxProfile } = opts;
-  const bash = pi.createBashToolDefinition(workspace, {
-    spawnHook: ctx => ({
-      cwd: workspace,
-      env: commandEnv(ctx.env, workspace),
-      command: sandboxProfile ? wrapInSandbox(ctx.command, sandboxProfile) : ctx.command,
-    }),
-  });
-  const write = pi.createWriteToolDefinition(workspace, {
+  const { wikiRoot, workspace, sandboxProfile } = opts;
+  const write = pi.createWriteToolDefinition(wikiRoot, {
     operations: {
       writeFile: async (p, content) => {
-        assertInWorkspace(p, workspace);
+        assertWritable(p, opts);
+        if (opts.createOnly && existsSync(p)) throw new Error(`后台任务只能新建文件，${p} 已经存在。`);
         await writeFile(p, content, 'utf8');
       },
       mkdir: async dir => {
-        assertInWorkspace(dir, workspace);
+        assertWritable(dir, opts);
         await mkdir(dir, { recursive: true });
       },
     },
   });
-  const edit = pi.createEditToolDefinition(workspace, {
-    operations: {
-      readFile: async p => {
-        assertInWorkspace(p, workspace);
-        return readFile(p);
+  const tools: ToolDefinition[] = [wikiAware(write as ToolDefinition, opts)];
+  if (!opts.createOnly) {
+    const edit = pi.createEditToolDefinition(wikiRoot, {
+      operations: {
+        readFile: async p => {
+          assertWritable(p, opts);
+          return readFile(p);
+        },
+        writeFile: async (p, content) => {
+          assertWritable(p, opts);
+          await writeFile(p, content, 'utf8');
+        },
+        access: async p => {
+          assertWritable(p, opts);
+          await access(p, constants.R_OK | constants.W_OK);
+        },
       },
-      writeFile: async (p, content) => {
-        assertInWorkspace(p, workspace);
-        await writeFile(p, content, 'utf8');
-      },
-      access: async p => {
-        assertInWorkspace(p, workspace);
-        await access(p, constants.R_OK | constants.W_OK);
-      },
-    },
-  });
-  return [
-    collapseProgress(bash as ToolDefinition),
-    pinToWorkspace(write as ToolDefinition, workspace),
-    pinToWorkspace(edit as ToolDefinition, workspace),
-  ];
+    });
+    tools.push(wikiAware(edit as ToolDefinition, opts));
+  }
+  if (workspace) {
+    const bash = pi.createBashToolDefinition(wikiRoot, {
+      spawnHook: ctx => ({
+        cwd: wikiRoot,
+        env: commandEnv(ctx.env, workspace),
+        command: sandboxProfile ? wrapInSandbox(ctx.command, sandboxProfile) : ctx.command,
+      }),
+    });
+    tools.unshift(collapseProgress(bash as ToolDefinition));
+  }
+  return tools;
 }

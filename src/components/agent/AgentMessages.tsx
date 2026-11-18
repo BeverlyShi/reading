@@ -17,9 +17,14 @@ import { useAgentStore, type AgentBlock } from '@/stores/agentStore';
 
 type T = ReturnType<typeof useTranslation<'agent'>>['t'];
 
-const KNOWN_TOOLS = ['check_feeds', 'browse_topics', 'manage_topics', 'manage_files', 'manage_feeds', 'edit_page', 'transcribe_media', 'get_app_context', 'read', 'ls', 'grep', 'find', 'bash', 'write', 'edit', 'fetch_url', 'ask_user', 'save_component'] as const;
+/** 有显示名的工具；browse_topics / edit_page 等老工具已从助手里去掉，留着名字给历史会话回放用 */
+const KNOWN_TOOLS = [
+  'check_feeds', 'manage_feeds', 'transcribe_media', 'import_file', 'check_maps', 'fetch_url',
+  'read', 'ls', 'grep', 'find', 'bash', 'write', 'edit', 'ask_user',
+  'browse_topics', 'manage_topics', 'manage_files', 'edit_page', 'get_app_context', 'save_component',
+] as const;
 
-function toolLabel(t: T, tool: string): string {
+export function toolLabel(t: T, tool: string): string {
   return (KNOWN_TOOLS as readonly string[]).includes(tool)
     ? t(`tool.${tool as (typeof KNOWN_TOOLS)[number]}`)
     : t('tool.other');
