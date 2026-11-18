@@ -24,6 +24,7 @@ import { fetchFavicon } from '@/services/feed/fetchFavicon';
 import { isRssHubUrl, resolveFeedUrl } from '@/services/feed/rsshub';
 import { saveToLibrary } from '@/services/feed/saveToLibrary';
 import { fetchFullContent } from '@/services/feed/fetchFullContent';
+import { getYouTubeVideoId } from '@/services/youtube';
 import { createFeedScheduler, type FeedScheduler } from '@/services/feed/scheduler';
 import { startOfDay } from '@/services/feed/itemTime';
 import {
@@ -360,6 +361,8 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
   async ensureContent(itemId) {
     const item = get().items.find(i => i.id === itemId);
     if (!item || item.contentHtml || !item.link) return;
+    // YouTube 视频页跑 Readability 只会抓到一堆杂物：不抓，阅读面板直接嵌播放器
+    if (getYouTubeVideoId(item.link)) return;
     const running = contentFetches.get(itemId);
     if (running) return running;
 

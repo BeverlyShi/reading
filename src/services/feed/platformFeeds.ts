@@ -15,7 +15,7 @@
 import i18n from '@/i18n';
 import { appFetch } from '../httpClient';
 import { getYouTubeVideoId } from '../youtube';
-import { makeItem, parseFeed } from './parseFeed';
+import { makeItem, parseFeed, plainTextToParagraphs } from './parseFeed';
 import { resolveFeedUrl } from './rsshub';
 import type { ParsedFeed, ParsedItem } from './types';
 
@@ -219,17 +219,7 @@ function publicRssOf(podcast: XyzPodcast): string | null {
   return null;
 }
 
-function escapeHtml(text: string): string {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-
-/** 纯文本简介 → 段落 HTML（按空行 / 换行分段） */
-export function plainTextToParagraphs(text: string): string {
-  return text.split(/\n+/).map(line => line.trim()).filter(Boolean)
-    .map(line => `<p>${escapeHtml(line)}</p>`).join('');
-}
-
-/** 小宇宙节目页 HTML → ParsedFeed（单集 link 指向单集页，条目构造与 RSS 共用 parseFeed 的 makeItem） */
+/** 小宇宙节目页 HTML → ParsedFeed（单集 link 指向单集页；条目构造与音频链接写法与 RSS 共用 parseFeed 的 makeItem） */
 export function parseXiaoyuzhouPodcastPage(html: string, pageUrl: string): ParsedFeed {
   const podcast = extractXiaoyuzhouPodcast(html);
   if (!podcast || !Array.isArray(podcast.episodes)) throw new PlatformFeedError(i18n.t('feeds:errors.xiaoyuzhouParseFailed'));
@@ -237,6 +227,10 @@ export function parseXiaoyuzhouPodcastPage(html: string, pageUrl: string): Parse
   const items: ParsedItem[] = [];
   for (const ep of podcast.episodes) {
     if (!ep?.eid) continue;
+    // 付费 / 私密单集没有公网音频，不放收听链接（收进主题时照常走小宇宙单集适配器，由它报错）
+    const audioUrl = ep.isPrivateMedia || (ep.payType && ep.payType !== 'FREE')
+      ? null
+      : ep.enclosure?.url ?? ep.media?.source?.url ?? null;
     const notes = ep.shownotes?.trim()
       ? ep.shownotes
       : ep.description?.trim() ? plainTextToParagraphs(ep.description) : null;
@@ -246,6 +240,7 @@ export function parseXiaoyuzhouPodcastPage(html: string, pageUrl: string): Parse
       link: `https://www.xiaoyuzhoufm.com/episode/${ep.eid}`,
       summarySource: ep.description ?? null,
       contentHtml: notes,
+      audioUrl,
       published: ep.pubDate ?? null,
     }));
   }

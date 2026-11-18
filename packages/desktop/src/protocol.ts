@@ -119,7 +119,8 @@ const CSP = [
   "script-src 'self' blob: 'wasm-unsafe-eval'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: asset: https:",
-  "media-src 'self' blob: asset:",
+  // https:：订阅里的播客单集直接在线收听（音频地址是播客托管方的公网直链）
+  "media-src 'self' blob: asset: https:",
   'frame-src \'self\' blob: http://127.0.0.1:17872 http://127.0.0.1:17873 http://127.0.0.1:17874 http://127.0.0.1:17875 http://127.0.0.1:17876',
   "child-src 'self' blob:",
   "worker-src 'self' blob:",

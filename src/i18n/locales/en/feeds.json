@@ -189,6 +189,8 @@
     "next": "Next",
     "excerptHint": "Excerpting saves this item to To sort",
     "fetchingContent": "Fetching full text…",
+    "audioPlayer": "Episode audio",
+    "audioFailed": "Couldn't load the audio. Try listening on the original page",
     "titleOnly": "This feed only provides titles. Open the original to read it.",
     "openInBrowser": "Open original in browser"
   },

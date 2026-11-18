@@ -85,6 +85,89 @@ function toContentHtml(raw: string | null | undefined): string | null {
   return sanitizeArticleHtml(raw);
 }
 
+// ── 播客与视频 ──────────────────────────────────────────────────────────────
+//
+// 条目表不加列：音频地址以一个固定 class 的链接写进正文最前面（`<p><a class="feed-audio">`），
+// 能过现有消毒器、不用放开 audio 标签；阅读面板认到它就换成播放器，收进主题时据它改走播客导入。
+
+/** 正文里标记音频地址的那个链接的 class */
+export const FEED_AUDIO_CLASS = 'feed-audio';
+
+const AUDIO_EXT = /\.(mp3|m4a|aac|ogg|oga|opus|wav|flac)$/i;
+
+function httpUrl(raw: string | null | undefined): string | null {
+  const value = raw?.trim();
+  if (!value) return null;
+  try {
+    const u = new URL(value);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 一个附件算不算音频：先看 type（audio/*），没写 type 就看地址后缀 */
+function audioOf(media: { url?: string; type?: string; medium?: string } | undefined): string | null {
+  const url = httpUrl(media?.url);
+  if (!url) return null;
+  const type = media?.type?.toLowerCase() ?? '';
+  if (type.startsWith('audio/') || media?.medium === 'audio') return url;
+  if (type) return null;
+  try {
+    return AUDIO_EXT.test(new URL(url).pathname) ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 第一个音频附件：RSS 的 enclosure 优先，其次 media:content（含 media:group 里的） */
+function pickAudio(item: {
+  enclosures?: Array<{ url?: string; type?: string }>;
+  media?: { contents?: Array<{ url?: string; type?: string; medium?: string }>; group?: { contents?: Array<{ url?: string; type?: string; medium?: string }> } };
+}): string | null {
+  for (const enclosure of item.enclosures ?? []) {
+    const url = audioOf(enclosure);
+    if (url) return url;
+  }
+  for (const content of [...(item.media?.contents ?? []), ...(item.media?.group?.contents ?? [])]) {
+    const url = audioOf(content);
+    if (url) return url;
+  }
+  return null;
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/** 纯文本简介 → 段落 HTML（按换行分段，网址变成链接）；YouTube 简介、小宇宙的纯文本简介都走这里 */
+export function plainTextToParagraphs(text: string): string {
+  return text.split(/\n+/).map(line => line.trim()).filter(Boolean)
+    .map(line => `<p>${escapeHtml(line).replace(/https?:\/\/[^\s<>"']+/g, url => `<a href="${url}">${url}</a>`)}</p>`)
+    .join('');
+}
+
+/** 音频链接那一段：插在正文最前面 */
+export function feedAudioParagraph(audioUrl: string): string {
+  return `<p><a class="${FEED_AUDIO_CLASS}" href="${escapeHtml(audioUrl)}">收听</a></p>`; // i18n-exception: 写进数据库的正文，阅读面板会换成播放器
+}
+
+/** 从条目正文里取音频地址（没有就 null）；有 DOM 用 DOM，没有退回正则 */
+export function feedAudioUrl(contentHtml: string | null | undefined): string | null {
+  if (!contentHtml || !contentHtml.includes(FEED_AUDIO_CLASS)) return null;
+  if (typeof DOMParser !== 'undefined') {
+    const doc = new DOMParser().parseFromString(contentHtml, 'text/html');
+    return httpUrl(doc.querySelector(`a.${FEED_AUDIO_CLASS}`)?.getAttribute('href'));
+  }
+  const m = contentHtml.match(/<a[^>]*class="feed-audio"[^>]*href="([^"]+)"/) ?? contentHtml.match(/<a[^>]*href="([^"]+)"[^>]*class="feed-audio"/);
+  return m ? httpUrl(m[1].replace(/&amp;/g, '&')) : null;
+}
+
+/** 去掉正文里的音频链接段（阅读面板另放播放器，不再显示那个「收听」链接） */
+export function stripFeedAudio(contentHtml: string): string {
+  return contentHtml.replace(/<p>\s*<a[^>]*class="feed-audio"[^>]*>[\s\S]*?<\/a>\s*<\/p>/, '');
+}
+
 /** guid 优先级：feed 自带 → 归一化 link 的哈希 → 标题的哈希（连 link 都没有的烂 feed）。 */
 function resolveGuid(guid: string | null | undefined, link: string | null, title: string): string {
   const trimmed = guid?.trim();
@@ -101,6 +184,8 @@ export function makeItem(input: {
   summarySource?: string | null;
   contentHtml?: string | null;
   published?: string | null;
+  /** 播客单集的音频地址：插到正文最前面；原来没正文的用「音频链接 + 简介」当正文 */
+  audioUrl?: string | null;
 }): ParsedItem {
   const link = input.link?.trim() || null;
   // 标题本该单行：解码后连 nbsp 带换行一起压成单个空格
@@ -111,7 +196,11 @@ export function makeItem(input: {
     link,
     // 摘要优先用 feed 给的 description/summary；只给全文的就从全文里截一句。
     summary: toSummary(input.summarySource) ?? toSummary(input.contentHtml),
-    contentHtml: toContentHtml(input.contentHtml),
+    contentHtml: toContentHtml(
+      input.audioUrl
+        ? feedAudioParagraph(input.audioUrl) + (input.contentHtml?.trim() ? input.contentHtml : input.summarySource ?? '')
+        : input.contentHtml,
+    ),
     publishedAt: toTimestamp(input.published),
   };
 }
@@ -131,6 +220,7 @@ export function parseFeed(text: string): ParsedFeed {
         summarySource: item.summary ?? item.content_text,
         contentHtml: item.content_html,
         published: item.date_published,
+        audioUrl: pickAudio({ enclosures: item.attachments?.map(a => ({ url: a.url, type: a.mime_type })) }),
       })),
     };
   }
@@ -145,8 +235,10 @@ export function parseFeed(text: string): ParsedFeed {
         guid: entry.id,
         title: entry.title,
         link: pickAtomLink(entry.links),
-        summarySource: entry.summary,
-        contentHtml: entry.content,
+        summarySource: entry.summary ?? youtubeDescription(entry),
+        // YouTube 的条目没有正文，视频简介在 media:group/media:description 里，转成段落当正文
+        contentHtml: entry.content ?? youtubeDescriptionHtml(entry),
+        audioUrl: pickAudio({ enclosures: atomEnclosures(entry.links), media: entry.media }),
         // published 是可选的，updated 才是必填——两个都试。
         published: entry.published ?? entry.updated,
       })),
@@ -165,6 +257,7 @@ export function parseFeed(text: string): ParsedFeed {
       summarySource: item.description,
       contentHtml: item.content?.encoded,
       published: ('pubDate' in item ? item.pubDate : undefined) ?? item.dc?.date,
+      audioUrl: pickAudio(item as Parameters<typeof pickAudio>[0]),
     })),
   };
 }
@@ -178,6 +271,24 @@ function youtubeUploadsChannel(feed: { id?: string; authors?: Array<{ name?: str
   const author = feed.authors?.find(a => a.name?.trim());
   if (!author?.name) return null;
   return { name: decodeEntities(author.name).trim(), ...(author.uri ? { uri: author.uri } : {}) };
+}
+
+/** Atom 里 rel=enclosure 的 link 就是附件 */
+function atomEnclosures(links: Array<{ href?: string; rel?: string; type?: string }> | undefined) {
+  return (links ?? []).filter(l => l.rel === 'enclosure').map(l => ({ url: l.href, type: l.type }));
+}
+
+type MediaDescribed = { media?: { group?: { description?: { value?: string } }; description?: { value?: string } } };
+
+/** YouTube 条目的视频简介（纯文本） */
+function youtubeDescription(entry: MediaDescribed): string | null {
+  const text = entry.media?.group?.description?.value ?? entry.media?.description?.value;
+  return text?.trim() ? decodeEntities(text) : null;
+}
+
+function youtubeDescriptionHtml(entry: MediaDescribed): string | null {
+  const text = youtubeDescription(entry);
+  return text ? plainTextToParagraphs(text) : null;
 }
 
 /** Atom 的 link 是一组：优先 rel=alternate（正文页），否则第一个有 href 的。 */
