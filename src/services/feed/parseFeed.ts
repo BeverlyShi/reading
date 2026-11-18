@@ -14,6 +14,7 @@
 import { parseFeed as parseAnyFeed } from 'feedsmith';
 import { sanitizeArticleHtml } from '../htmlSanitize';
 import { decodeEntities } from './decodeEntities';
+import { feedAudioParagraph, httpUrl, plainTextToParagraphs } from './feedMedia';
 import type { ParsedFeed, ParsedItem } from './types';
 
 /** 摘要上限，与 feed_items.summary 的口径一致。 */
@@ -86,25 +87,9 @@ function toContentHtml(raw: string | null | undefined): string | null {
 }
 
 // ── 播客与视频 ──────────────────────────────────────────────────────────────
-//
-// 条目表不加列：音频地址以一个固定 class 的链接写进正文最前面（`<p><a class="feed-audio">`），
-// 能过现有消毒器、不用放开 audio 标签；阅读面板认到它就换成播放器，收进主题时据它改走播客导入。
-
-/** 正文里标记音频地址的那个链接的 class */
-export const FEED_AUDIO_CLASS = 'feed-audio';
+// 音频地址写进正文的写法见 feedMedia.ts（条目表不加列）。
 
 const AUDIO_EXT = /\.(mp3|m4a|aac|ogg|oga|opus|wav|flac)$/i;
-
-function httpUrl(raw: string | null | undefined): string | null {
-  const value = raw?.trim();
-  if (!value) return null;
-  try {
-    const u = new URL(value);
-    return u.protocol === 'http:' || u.protocol === 'https:' ? u.toString() : null;
-  } catch {
-    return null;
-  }
-}
 
 /** 一个附件算不算音频：先看 type（audio/*），没写 type 就看地址后缀 */
 function audioOf(media: { url?: string; type?: string; medium?: string } | undefined): string | null {
@@ -134,38 +119,6 @@ function pickAudio(item: {
     if (url) return url;
   }
   return null;
-}
-
-function escapeHtml(text: string): string {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-
-/** 纯文本简介 → 段落 HTML（按换行分段，网址变成链接）；YouTube 简介、小宇宙的纯文本简介都走这里 */
-export function plainTextToParagraphs(text: string): string {
-  return text.split(/\n+/).map(line => line.trim()).filter(Boolean)
-    .map(line => `<p>${escapeHtml(line).replace(/https?:\/\/[^\s<>"']+/g, url => `<a href="${url}">${url}</a>`)}</p>`)
-    .join('');
-}
-
-/** 音频链接那一段：插在正文最前面 */
-export function feedAudioParagraph(audioUrl: string): string {
-  return `<p><a class="${FEED_AUDIO_CLASS}" href="${escapeHtml(audioUrl)}">收听</a></p>`; // i18n-exception: 写进数据库的正文，阅读面板会换成播放器
-}
-
-/** 从条目正文里取音频地址（没有就 null）；有 DOM 用 DOM，没有退回正则 */
-export function feedAudioUrl(contentHtml: string | null | undefined): string | null {
-  if (!contentHtml || !contentHtml.includes(FEED_AUDIO_CLASS)) return null;
-  if (typeof DOMParser !== 'undefined') {
-    const doc = new DOMParser().parseFromString(contentHtml, 'text/html');
-    return httpUrl(doc.querySelector(`a.${FEED_AUDIO_CLASS}`)?.getAttribute('href'));
-  }
-  const m = contentHtml.match(/<a[^>]*class="feed-audio"[^>]*href="([^"]+)"/) ?? contentHtml.match(/<a[^>]*href="([^"]+)"[^>]*class="feed-audio"/);
-  return m ? httpUrl(m[1].replace(/&amp;/g, '&')) : null;
-}
-
-/** 去掉正文里的音频链接段（阅读面板另放播放器，不再显示那个「收听」链接） */
-export function stripFeedAudio(contentHtml: string): string {
-  return contentHtml.replace(/<p>\s*<a[^>]*class="feed-audio"[^>]*>[\s\S]*?<\/a>\s*<\/p>/, '');
 }
 
 /** guid 优先级：feed 自带 → 归一化 link 的哈希 → 标题的哈希（连 link 都没有的烂 feed）。 */

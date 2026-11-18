@@ -45,7 +45,7 @@ import { useTranslationStore } from '@/stores/translationStore';
 import { useSaveExcerpt } from '@/hooks/useSaveExcerpt';
 import { translate } from '@/services/translationService';
 import { isTauri } from '@/services/env';
-import { feedAudioUrl, stripFeedAudio } from '@/services/feed/parseFeed';
+import { feedAudioUrl, stripFeedAudio } from '@/services/feed/feedMedia';
 import { getYouTubeVideoId } from '@/services/youtube';
 import { getReaderHeight, getReaderWidth } from '@/pages/ReaderPage/helpers';
 import type { Book } from '@/types/book';

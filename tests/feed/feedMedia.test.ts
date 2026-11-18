@@ -9,7 +9,8 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { feedAudioUrl, parseFeed, plainTextToParagraphs, stripFeedAudio } from '../../src/services/feed/parseFeed';
+import { parseFeed } from '../../src/services/feed/parseFeed';
+import { feedAudioUrl, plainTextToParagraphs, stripFeedAudio } from '../../src/services/feed/feedMedia';
 import { parseXiaoyuzhouPodcastPage } from '../../src/services/feed/platformFeeds';
 
 const fixture = (name: string) => readFileSync(resolve(process.cwd(), 'tests/fixtures/feed', name), 'utf-8');

@@ -15,7 +15,8 @@
 import i18n from '@/i18n';
 import { appFetch } from '../httpClient';
 import { getYouTubeVideoId } from '../youtube';
-import { makeItem, parseFeed, plainTextToParagraphs } from './parseFeed';
+import { makeItem, parseFeed } from './parseFeed';
+import { plainTextToParagraphs } from './feedMedia';
 import { resolveFeedUrl } from './rsshub';
 import type { ParsedFeed, ParsedItem } from './types';
 
