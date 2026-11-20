@@ -9,7 +9,10 @@
     "playerTitle": "YouTube 视频播放器",
     "loading": "正在加载播放器…",
     "networkHintBefore": "需要联网。若视频无法播放，可",
-    "networkHintAfter": "。"
+    "networkHintAfter": "。",
+    "signInBefore": "，或",
+    "signIn": "登录 YouTube",
+    "signInAfter": " 后再播。"
   },
   "article": {
     "empty": "暂无内容",

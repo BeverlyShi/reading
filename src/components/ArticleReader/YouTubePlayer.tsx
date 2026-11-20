@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { invoke, openUrl } from '@/platform';
+import { invoke, listen, openUrl } from '@/platform';
 import { useTranslation } from 'react-i18next';
 import { isTauri } from '@/services/env';
 import { checkYouTubeEmbeddable } from '@/services/youtubeEmbed';
@@ -11,6 +11,8 @@ export function YouTubePlayer({ videoId }: { videoId: string }) {
   const [error, setError] = useState(false);
   /** 上传者禁止外站播放：挂 iframe 只会得到 YouTube 的一屏黑，换成提示卡 */
   const [blocked, setBlocked] = useState(false);
+  /** 在 app 里登录 YouTube 之后重挂播放器（换 key），新的一次请求才带上登录状态 */
+  const [reloadKey, setReloadKey] = useState(0);
   const watchUrl = `https://www.youtube.com/watch?v=${videoId}`;
 
   useEffect(() => {
@@ -38,6 +40,19 @@ export function YouTubePlayer({ videoId }: { videoId: string }) {
     })();
     return () => { cancelled = true; };
   }, [videoId]);
+
+  // 登录窗口（点下面的「登录 YouTube」，或播放器里的「Sign in」）登录成功后，重新加载播放器
+  useEffect(() => {
+    if (!isTauri()) return;
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    void listen<{ ok: boolean }>('youtube-signed-in', event => {
+      if (event.payload?.ok) setReloadKey(k => k + 1);
+    }).then(off => { if (disposed) off(); else unlisten = off; });
+    return () => { disposed = true; unlisten?.(); };
+  }, []);
+
+  const signIn = () => { void invoke('youtube_sign_in').catch(() => {}); };
 
   /** 句中用小写（en：…you can open it on YouTube.），单独成行用首字母大写的 Open on YouTube */
   const openOnYouTubeLink = (label: string) => (
@@ -68,7 +83,7 @@ export function YouTubePlayer({ videoId }: { videoId: string }) {
         </p>
       ) : src ? (
         <iframe
-          key={src}
+          key={`${src}#${reloadKey}`}
           title={t('youtube.playerTitle')}
           src={src}
           className="aspect-video min-h-[200px] w-full rounded-lg border-0 bg-black"
@@ -84,7 +99,15 @@ export function YouTubePlayer({ videoId }: { videoId: string }) {
       )}
       {!blocked && (
         <p className="mt-2 text-meta text-muted-foreground">
-          {t('youtube.networkHintBefore')}<span className="ml-1">{openOnYouTubeLink(t('youtube.openOnYouTube'))}</span>{t('youtube.networkHintAfter')}
+          {t('youtube.networkHintBefore')}<span className="ml-1">{openOnYouTubeLink(t('youtube.openOnYouTube'))}</span>
+          {isTauri() ? (
+            // 被「确认你不是机器人」拦下时：在 app 里登录一次 YouTube 再播
+            <>
+              {t('youtube.signInBefore')}
+              <button type="button" className="underline" onClick={signIn}>{t('youtube.signIn')}</button>
+              {t('youtube.signInAfter')}
+            </>
+          ) : t('youtube.networkHintAfter')}
         </p>
       )}
     </section>
