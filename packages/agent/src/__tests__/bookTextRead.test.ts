@@ -115,3 +115,99 @@ describe('read 改读文字版', () => {
     expect(text).not.toContain('文字版');
   });
 });
+
+describe('扫描版 PDF 识字', () => {
+  const scanRoot = realpathSync(mkdtempSync(join(tmpdir(), 'wenji-ocr-read-')));
+  afterAll(() => rmSync(scanRoot, { recursive: true, force: true }));
+  for (const rel of ['小.pdf', '大.pdf', '拒.pdf', '后台.pdf', '超.pdf']) writeFileSync(join(scanRoot, rel), Buffer.from('%PDF-1.4'));
+  const scanBooks: McpBook[] = [
+    { id: 's-small', title: '小', format: 'pdf', relPath: '小.pdf' },
+    { id: 's-big', title: '大', format: 'pdf', relPath: '大.pdf' },
+    { id: 's-deny', title: '拒', format: 'pdf', relPath: '拒.pdf' },
+    { id: 's-bg', title: '后台', format: 'pdf', relPath: '后台.pdf' },
+    { id: 's-huge', title: '超', format: 'pdf', relPath: '超.pdf' },
+  ];
+  const pageCount: Record<string, number> = { 's-small': 2, 's-big': 150, 's-deny': 150, 's-bg': 150, 's-huge': 1001 };
+  const saved: Array<{ id: string; pages: Array<{ page: number; text: string }> }> = [];
+  const scanDeps: BookTextReadDeps = {
+    listBooks: async () => scanBooks,
+    getBookRawText: async () => '',
+    listBookPages: async id => Array.from({ length: pageCount[id] ?? 0 }, (_, i) => ({ page: i + 1, text: '', hasText: false })),
+    saveBookPages: async (id, pages) => {
+      saved.push({ id, pages });
+    },
+  };
+  let ocrCalls = 0;
+  const fetcher = (async (url: string) => {
+    expect(url).toBe('https://api.deepseek.com/v1/tools/ocr');
+    ocrCalls++;
+    return new Response(`\n${JSON.stringify({
+      object: 'ocr.result',
+      page_count: 2,
+      pages: [
+        { index: 0, text: '<｜ref｜>text<｜/ref｜><｜det｜>[[1, 2, 3, 4]]<｜/det｜>第一页识出来的字', finish_reason: 'stop' },
+        { index: 1, text: '第二页', finish_reason: 'length' },
+      ],
+    })}`);
+  }) as unknown as typeof fetch;
+  const confirms: Array<{ command: string; note: string }> = [];
+  const make = (confirm?: (command: string, note: string) => Promise<boolean>) => {
+    const t = createFsTools(
+      { createReadToolDefinition, createLsToolDefinition, createFindToolDefinition, createGrepToolDefinition },
+      {
+        cwd: scanRoot,
+        readRoots: [scanRoot],
+        withGrep: false,
+        bookTexts: createBookTextReader({ wikiRoot: scanRoot, deps: scanDeps, lang: 'zh', ocr: { getKey: async () => 'k', confirm, fetcher } }),
+      },
+    ).find(tool => tool.name === 'read') as ToolDefinition;
+    return async (path: string) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const result = await t.execute('call', { path } as any, undefined, undefined, undefined as any);
+      return result.content.map(block => (block.type === 'text' ? block.text : '')).join('');
+    };
+  };
+
+  it('≤ 100 页直接识：按页写进文字版，清掉标记，没识别完的标注；同时回写逐页文字', async () => {
+    const readScan = make(async (command, note) => {
+      confirms.push({ command, note });
+      return true;
+    });
+    const text = await readScan('小.pdf');
+    expect(confirms).toHaveLength(0);
+    expect(text).toContain('[第 1 页]\n第一页识出来的字');
+    expect(text).toContain('[第 2 页]\n第二页\n（这一页没识别完）');
+    expect(readFileSync(bookTextPath(scanRoot, 's-small'), 'utf8')).not.toContain('｜');
+    expect(saved).toContainEqual({ id: 's-small', pages: [{ page: 1, text: '第一页识出来的字' }, { page: 2, text: '第二页' }] });
+  });
+
+  it('> 100 页先问：写明页数和大约费用，同意才识', async () => {
+    const before = ocrCalls;
+    const readScan = make(async (command, note) => {
+      confirms.push({ command, note });
+      return true;
+    });
+    expect(await readScan('大.pdf')).toContain('第一页识出来的字');
+    expect(ocrCalls).toBe(before + 1);
+    expect(confirms.at(-1)?.command).toBe('识字：《大》（150 页）');
+    expect(confirms.at(-1)?.note).toMatch(/共 150 页，费用约 ¥0\.3（按 \$0\.225 \/ 千页计）/);
+  });
+
+  it('用户不同意：回「用户没同意识字」，不识', async () => {
+    const before = ocrCalls;
+    const readScan = make(async () => false);
+    expect(await readScan('拒.pdf')).toMatch(/^用户没同意识字/);
+    expect(ocrCalls).toBe(before);
+    expect(existsSync(bookTextPath(scanRoot, 's-deny'))).toBe(false);
+  });
+
+  it('没人能确认的会话：> 100 页直接不识并说明', async () => {
+    const before = ocrCalls;
+    expect(await make()('后台.pdf')).toMatch(/没人能确认，所以没有识字/);
+    expect(ocrCalls).toBe(before);
+  });
+
+  it('> 1000 页识不了', async () => {
+    expect(await make(async () => true)('超.pdf')).toMatch(/1001 页.*最多 1000 页，识不了/);
+  });
+});

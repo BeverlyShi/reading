@@ -582,6 +582,11 @@ export interface McpToolDeps {
   /** PDF 的逐页文字（book_pages，按页码升序）；没存过（存量还没补抽完）返回空数组。两侧都接 */
   listBookPages?: (bookId: string) => Promise<McpBookPage[]>;
   /**
+   * 整本重写一本 PDF 的逐页文字（扫描版识字后回写，has_text 按有没有字算）。无头侧接（内置助手识字用）；
+   * app 侧的识字在主进程里自己写库，不经这里
+   */
+  saveBookPages?: (bookId: string, pages: Array<{ page: number; text: string }>) => Promise<void>;
+  /**
    * 把 PDF 的一页渲染成长边 maxEdge 的 JPEG（没有文字层的页给模型看图用）。app 独有（渲染进程里的 pdf.js）：
    * 缺席 = app 没开；渲染失败返回 null
    */

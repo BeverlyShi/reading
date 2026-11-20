@@ -4,9 +4,15 @@
  * 只读、只发 GET，不用用户确认（不写任何东西）。为免被网页里的话引着去打本机服务，内网和本机地址一律不访问。
  * 不引 Readability / DOM 库：正文按标签粗剥成文字就够模型读；音视频直链连 script 里的 JSON 一起扫，
  * 播客页的 mp3 常常只在那里。文件本身（音频、视频、PDF…）不下载，只回类型和大小，下载交给命令。
+ *
+ * 本机读不到正文时用 DeepSeek 读网页兜底（给了 fallback 才兜）：网络错 / 超时、HTTP 4xx / 5xx、网页正文提取后
+ * 基本为空（去掉空白不到 EMPTY_TEXT_CHARS 字，多半是要跑脚本才出内容的页面）。兜底只补正文，媒体直链、订阅源、
+ * 链接照旧来自本机读到的那份；内网地址、文件类型不兜。
  */
 
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent';
+import { deepseekFetch } from '@reading/core/deepseek';
+import { pick } from '@reading/core/tools/lang';
 import { Type } from 'typebox';
 
 import type { Lang } from '../prompt.js';
@@ -18,6 +24,8 @@ const TIMEOUT_MS = 20_000;
 const MAX_BYTES = 5 * 1024 * 1024;
 const DEFAULT_MAX_CHARS = 20_000;
 const MAX_LINKS = 150;
+/** 网页正文去掉空白后不到这么多字，算本机「基本没读到」，交给 DeepSeek 读网页再试 */
+export const EMPTY_TEXT_CHARS = 200;
 
 const MEDIA_EXT = 'mp3|m4a|aac|wav|ogg|oga|opus|flac|mp4|m4v|mov|webm|mkv|m3u8|mpd|pdf|epub|zip';
 const MEDIA_RE = new RegExp(`https?://[^\\s"'<>()\\\\]+?\\.(?:${MEDIA_EXT})(?:\\?[^\\s"'<>()\\\\]*)?(?=$|[\\s"'<>()\\\\])`, 'gi');
@@ -189,7 +197,48 @@ async function readCapped(res: Response): Promise<{ text: string; truncated: boo
 
 export type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
 
-export async function fetchUrl(rawUrl: string, maxChars = DEFAULT_MAX_CHARS, fetcher: Fetcher = fetch): Promise<Record<string, unknown>> {
+/** 兜底读网页：回标题与 Markdown 正文，失败抛错（message 是给人看的原因） */
+export type PageFallback = (url: string, signal?: AbortSignal) => Promise<{ title: string; content: string }>;
+
+export interface FetchUrlOptions {
+  /** 本机读不到时的兜底（DeepSeek 读网页）；不给就不兜 */
+  fallback?: PageFallback;
+  lang?: Lang;
+  signal?: AbortSignal;
+}
+
+function visibleChars(s: string): number {
+  return s.replace(/\s+/g, '').length;
+}
+
+function localFailure(e: unknown, lang: Lang): string {
+  if ((e as Error)?.name === 'TimeoutError') {
+    return pick(lang, { zh: `网页 ${TIMEOUT_MS / 1000} 秒内没有响应`, en: `the page did not respond within ${TIMEOUT_MS / 1000} seconds` });
+  }
+  return e instanceof Error ? e.message : String(e);
+}
+
+function fallbackNote(localReason: string, lang: Lang): string {
+  return pick(lang, {
+    zh: `本机没读到（${localReason}），这是用 DeepSeek 读网页取到的正文（Markdown）。`,
+    en: `Could not read it locally (${localReason}); this is the body (Markdown) fetched by DeepSeek's page reader.`,
+  });
+}
+
+function bothFailed(localReason: string, remoteReason: string, lang: Lang): string {
+  return pick(lang, {
+    zh: `读不到这个网页：本机读失败（${localReason}）；用 DeepSeek 读网页兜底也没成功（${remoteReason}）。`,
+    en: `Could not read this page: the local fetch failed (${localReason}), and the DeepSeek page reader fallback also failed (${remoteReason}).`,
+  });
+}
+
+export async function fetchUrl(
+  rawUrl: string,
+  maxChars = DEFAULT_MAX_CHARS,
+  fetcher: Fetcher = fetch,
+  opts: FetchUrlOptions = {},
+): Promise<Record<string, unknown>> {
+  const lang = opts.lang ?? 'zh';
   let url: URL;
   try {
     url = new URL(rawUrl.trim());
@@ -199,12 +248,36 @@ export async function fetchUrl(rawUrl: string, maxChars = DEFAULT_MAX_CHARS, fet
   if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('只能读 http / https 网址');
   if (isPrivateHost(url.hostname)) throw new Error('不访问本机和内网地址');
 
-  const signal = AbortSignal.timeout(TIMEOUT_MS);
-  const res = await fetcher(url.href, { headers: { 'user-agent': UA, accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' }, redirect: 'follow', signal });
+  const limit = Math.max(1000, Math.min(Math.floor(maxChars), 100_000));
+  const clipTo = (s: string, tooBig = false) => (s.length > limit ? { text: s.slice(0, limit), truncated: true } : { text: s, truncated: tooBig });
+  /** 本机彻底没读到（网络错、HTTP 错）：兜底成功回它的正文，失败把两边的原因一起报 */
+  const viaFallback = async (localReason: string, extra: Record<string, unknown>) => {
+    let page: { title: string; content: string };
+    try {
+      page = await opts.fallback!(url.href, opts.signal);
+    } catch (e) {
+      if (opts.signal?.aborted) throw e;
+      throw new Error(bothFailed(localReason, localFailure(e, lang), lang));
+    }
+    return { note: fallbackNote(localReason, lang), url: url.href, ...extra, source: 'deepseek', title: page.title, ...clipTo(page.content) };
+  };
+
+  const signal = opts.signal ? AbortSignal.any([opts.signal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await fetcher(url.href, { headers: { 'user-agent': UA, accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' }, redirect: 'follow', signal });
+  } catch (e) {
+    if (!opts.fallback || opts.signal?.aborted) throw e;
+    return viaFallback(localFailure(e, lang), {});
+  }
   const finalUrl = res.url || url.href;
   if (isPrivateHost(new URL(finalUrl).hostname)) throw new Error('网址跳转到了本机或内网地址，不访问');
   const type = (res.headers.get('content-type') ?? '').toLowerCase();
   const head = { url: url.href, final_url: finalUrl, status: res.status, content_type: type };
+  if (res.status >= 400 && opts.fallback) {
+    await res.body?.cancel().catch(() => {});
+    return viaFallback(`HTTP ${res.status}`, { final_url: finalUrl, status: res.status });
+  }
 
   const isText = type === '' || /text\/|html|xml|json|javascript/.test(type);
   if (!isText) {
@@ -217,11 +290,31 @@ export async function fetchUrl(rawUrl: string, maxChars = DEFAULT_MAX_CHARS, fet
   }
 
   const { text: raw, truncated: tooBig } = await readCapped(res);
-  const limit = Math.max(1000, Math.min(Math.floor(maxChars), 100_000));
-  const clip = (s: string) => (s.length > limit ? { text: s.slice(0, limit), truncated: true } : { text: s, truncated: tooBig });
+  const clip = (s: string) => clipTo(s, tooBig);
 
   if (/html/.test(type) || /^\s*<!doctype html|^\s*<html/i.test(raw)) {
     const page = extractPage(raw, finalUrl);
+    const chars = visibleChars(page.text);
+    if (chars < EMPTY_TEXT_CHARS && opts.fallback) {
+      const localReason = pick(lang, { zh: `网页正文提取后基本为空，只有 ${chars} 字`, en: `the extracted body was nearly empty (${chars} characters)` });
+      try {
+        const remote = await opts.fallback(url.href, opts.signal);
+        if (visibleChars(remote.content) > chars) {
+          return { note: fallbackNote(localReason, lang), ...head, ...page, source: 'deepseek', title: remote.title || page.title, ...clipTo(remote.content) };
+        }
+      } catch (e) {
+        if (opts.signal?.aborted) throw e;
+        return {
+          note: pick(lang, {
+            zh: `${localReason}；用 DeepSeek 读网页兜底也没成功（${localFailure(e, lang)}）。下面是本机读到的那一点。`,
+            en: `${localReason}; the DeepSeek page reader fallback also failed (${localFailure(e, lang)}). Below is what was read locally.`,
+          }),
+          ...head,
+          ...page,
+          ...clip(page.text),
+        };
+      }
+    }
     return { ...head, ...page, ...clip(page.text) };
   }
   if (/xml|rss|atom/.test(type) || /^\s*<\?xml|^\s*<rss\b|^\s*<feed\b/i.test(raw)) {
@@ -230,18 +323,29 @@ export async function fetchUrl(rawUrl: string, maxChars = DEFAULT_MAX_CHARS, fet
   return { ...head, ...clip(raw) };
 }
 
-export function fetchUrlTool(lang: Lang, fetcher?: Fetcher): ToolDefinition {
+/** DeepSeek 读网页做 fetch_url 的兜底；Key 拿不到就当兜底失败（说明让用户去设置里填） */
+export function deepseekPageFallback(getKey: () => Promise<string | undefined>, lang: Lang, fetcher?: typeof fetch): PageFallback {
+  return async (url, signal) => {
+    const apiKey = await getKey();
+    if (!apiKey) throw new Error(pick(lang, { zh: '还没有填 DeepSeek API Key', en: 'no DeepSeek API key is set' }));
+    const page = await deepseekFetch(url, { apiKey, lang, fetcher, signal });
+    if (!page.content.trim()) throw new Error(pick(lang, { zh: 'DeepSeek 没有取到正文', en: 'DeepSeek returned no body' }));
+    return page;
+  };
+}
+
+export function fetchUrlTool(lang: Lang, fetcher?: Fetcher, fallback?: PageFallback): ToolDefinition {
   return {
     name: FETCH_URL_TOOL,
     label: FETCH_URL_TOOL,
     description: DESCRIPTION[lang],
     parameters,
     executionMode: 'parallel',
-    async execute(_toolCallId, params) {
+    async execute(_toolCallId, params, signal) {
       const p = params as { url?: string; max_chars?: number };
       let result: Record<string, unknown>;
       try {
-        result = await fetchUrl(String(p.url ?? ''), p.max_chars ?? DEFAULT_MAX_CHARS, fetcher);
+        result = await fetchUrl(String(p.url ?? ''), p.max_chars ?? DEFAULT_MAX_CHARS, fetcher, { fallback, lang, signal });
       } catch (e) {
         if ((e as Error).name === 'TimeoutError') throw new Error(`网页 ${TIMEOUT_MS / 1000} 秒内没有响应`);
         throw e instanceof Error ? e : new Error(String(e));

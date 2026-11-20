@@ -86,7 +86,7 @@ function withBookTexts(read: ReadTool, cwd: string, books: BookTextReader): Read
     ...read,
     async execute(toolCallId, params, signal, onUpdate, ctx) {
       const absolute = expandToAbsolute(params.path, ctx?.cwd || cwd);
-      const hit = await books.resolve(absolute);
+      const hit = await books.resolve(absolute, signal);
       if (!hit) return execute(toolCallId, params, signal, onUpdate, ctx);
       if (hit.kind === 'message') {
         return { content: [{ type: 'text', text: hit.text }], details: undefined, structuredContent: hit.text } as ReadResult;

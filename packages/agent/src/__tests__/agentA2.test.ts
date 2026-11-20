@@ -68,6 +68,7 @@ describe('提问 ask_user', () => {
   it('没人能答（评测）或后台时没有这件工具', async () => {
     expect((await make({ interactive: false })).tools).not.toContain('ask_user');
     expect((await make({ mode: 'background' })).tools).not.toContain('ask_user');
+    expect((await make({ mode: 'background' })).tools).toContain('web_search');
   });
 });
 

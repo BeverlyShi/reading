@@ -67,6 +67,35 @@ describe('PDF', () => {
     expect(await bookTextOutcome(source, 'scan', { lang: 'zh' })).toEqual({ skip: 'scanned' });
     expect(await bookTextOutcome(source, 'raw', { lang: 'zh' })).toEqual({ skip: 'no_pages' });
   });
+
+  it('扫描版给了识字：按页写，没识别完的页标注，识字没覆盖的页写明；识不出字仍不生成', async () => {
+    await addBook('scan', 'pdf', '扫描', 'a/scan.pdf');
+    await addPages('scan', [{ page: 1, text: '' }, { page: 2, text: '' }, { page: 3, text: '' }]);
+    const source = bookTextSourceFromDb(db);
+    const seen: number[] = [];
+    const text = await buildBookText(source, 'scan', {
+      lang: 'zh',
+      now: NOW,
+      ocr: async (book, pages) => {
+        seen.push(pages.length);
+        expect(book.relPath).toBe('a/scan.pdf');
+        return [{ page: 1, text: '甲', truncated: false }, { page: 2, text: '乙', truncated: true }];
+      },
+    });
+    expect(seen).toEqual([3]);
+    expect(text!.split('\n\n---\n\n')[1]).toBe('[第 1 页]\n甲\n\n[第 2 页]\n乙\n（这一页没识别完）\n\n[第 3 页]\n（这一页没有识别出文字）\n');
+    expect(await bookTextOutcome(source, 'scan', { lang: 'zh', ocr: async () => [{ page: 1, text: ' ', truncated: false }] }))
+      .toEqual({ skip: 'scanned' });
+    expect(await bookTextOutcome(source, 'scan', { lang: 'zh', ocr: async () => null })).toEqual({ skip: 'scanned' });
+  });
+
+  it('有文字层的 PDF 不调识字', async () => {
+    await addBook('p2', 'pdf', '有字', 'a/p2.pdf');
+    await addPages('p2', [{ page: 1, text: '字' }]);
+    let called = false;
+    await buildBookText(bookTextSourceFromDb(db), 'p2', { lang: 'zh', ocr: async () => { called = true; return null; } });
+    expect(called).toBe(false);
+  });
 });
 
 describe('EPUB', () => {

@@ -388,10 +388,16 @@ export async function wikiCommit(root: string, rel?: string | null, message?: st
 export async function wikiEnsureDir(root: string, dir: string, keep?: boolean | null): Promise<void> {
   checkRelShape(dir);
   const rootC = await canonicalRoot(root);
+  // 自写登记（动手前后各一次）：app 建的文件夹不能被监听当成外部新建的主题（会多补一行 DB 记录）。
+  // 只登记文件夹本身、不登记前缀：之后别人往里放的文件照常处理
+  const dirAbs = path.join(rootC, ...dir.split('/'));
+  noteSelfWrite(dirAbs);
   // ensureParentDir 建的是「rel 的父目录」：拼一个占位的末段，dir 本身就被逐段建出来
   await ensureParentDir(rootC, `${dir}/.keep`);
+  noteSelfWrite(dirAbs);
   if (keep) {
     const file = await safeJoin(root, `${dir}/.gitkeep`, false);
+    noteSelfWrite(file);
     if (!(await present(file))) {
       try {
         await fs.writeFile(file, '');

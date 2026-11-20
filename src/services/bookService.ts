@@ -501,7 +501,7 @@ export async function importBook(
   // 文字版（给助手读）：正文解析完、位置也落定之后生成；扫描版、生成失败都只记日志
   const scheduleBookText = (target: Book) => {
     if (target.format !== 'pdf' && target.format !== 'epub') return;
-    void deepParsing.then(() => refreshBookText(target, { chapters: epubChapters }));
+    void deepParsing.then(() => refreshBookText(target, { chapters: epubChapters, ocr: target.format === 'pdf' }));
   };
   if (opts.inPlaceRel && (book.format === 'epub' || book.format === 'pdf')) {
     await setBookLocation(id, opts.inPlaceRel, localHash);

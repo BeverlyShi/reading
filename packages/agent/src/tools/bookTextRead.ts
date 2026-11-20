@@ -7,11 +7,15 @@
  *
  * 还没有文字版时当场生成一次再读（PDF 逐页文字、转写句都在库里）；生成不了就如实说为什么：
  * 扫描版 PDF、逐页文字还没抽好、EPUB 要等 app 解析、音视频还没转写。图片和别的文件不归这里管。
+ *
+ * 扫描版 PDF（给了 ocr 时）：用 DeepSeek 识字再读，识出来的同时回写逐页文字表。≤ OCR_AUTO_MAX_PAGES 页直接识；
+ * 更多页先问用户（写明页数和大约费用），没人能确认的会话（后台、评测）不识；> 1000 页或 > 100 MiB 识不了。
  */
 
 import { relative, sep } from 'node:path';
 
-import { bookTextOutcome, bookTextSourceFromDeps, type BookTextSkip } from '@reading/core/tools/bookText';
+import { formatOcrCost, mergeOcrIntoPages, OCR_AUTO_MAX_PAGES, OCR_USD_PER_1K_PAGES, ocrLimitReason, ocrPdfFile, pdfFileSize } from '@reading/core/deepseek/pdfOcr';
+import { bookTextOutcome, bookTextSourceFromDeps, type BookTextSkip, type ScannedPdfOcr } from '@reading/core/tools/bookText';
 import { pick } from '@reading/core/tools/lang';
 import { bookByPath } from '@reading/core/tools/transcribeMedia';
 import { transcriptPendingNote, transcriptStatus, withTranscribeStates } from '@reading/core/tools/transcript';
@@ -22,8 +26,21 @@ import { isInside, realPathLoose } from '../extensions/guard.js';
 
 export type BookTextReadDeps = Pick<
   McpToolDeps,
-  'listBooks' | 'getBookRawText' | 'listBookPages' | 'listBookChapters' | 'listTranscriptSegments' | 'getTranscribeState'
+  'listBooks' | 'getBookRawText' | 'listBookPages' | 'listBookChapters' | 'listTranscriptSegments' | 'getTranscribeState' | 'saveBookPages'
 >;
+
+/** 扫描版 PDF 的识字 */
+export interface BookTextOcrOptions {
+  /** DeepSeek Key（与对话同一把）；拿不到就不识，说明让用户去设置里填 */
+  getKey: () => Promise<string | undefined>;
+  /**
+   * 超过 OCR_AUTO_MAX_PAGES 页时问用户（command 是一行短标题，note 是给用户看的说明），同意返回 true。
+   * 不给 = 没人能确认（后台、评测），超过的一律不识
+   */
+  confirm?: (command: string, note: string, signal?: AbortSignal) => Promise<boolean>;
+  /** 测试注入 */
+  fetcher?: typeof fetch;
+}
 
 /** 换成读文字版（path 是文字版的绝对路径，note 放在返回最前面），或者直接回一句话 */
 export type BookTextRedirect =
@@ -32,7 +49,7 @@ export type BookTextRedirect =
 
 export interface BookTextReader {
   /** 绝对路径是 wiki 里的 PDF / EPUB / 音视频就给出该怎么读；其余文件返回 null（照旧交给 Pi 的 read） */
-  resolve(absolutePath: string): Promise<BookTextRedirect | null>;
+  resolve(absolutePath: string, signal?: AbortSignal): Promise<BookTextRedirect | null>;
 }
 
 const MEDIA_EXTS = ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', 'm4a', 'mp3', 'wav', 'aac', 'flac', 'ogg'];
@@ -96,12 +113,103 @@ async function skipMessage(book: McpBook, skip: BookTextSkip, deps: BookTextRead
   });
 }
 
-export function createBookTextReader(opts: { wikiRoot: string; deps: BookTextReadDeps; lang: McpUiLanguage }): BookTextReader {
+/**
+ * 识字的钩子：识不了、没识的原因记进 stop（读的时候回给模型），识出来的回写逐页文字表（写不进不拦读）
+ */
+function ocrHook(
+  file: string,
+  ocr: BookTextOcrOptions,
+  deps: BookTextReadDeps,
+  lang: McpUiLanguage,
+  stop: { reason: string | null },
+  signal?: AbortSignal,
+): ScannedPdfOcr {
+  return async (book, pages) => {
+    const title = book.title;
+    const n = pages.length;
+    let bytes: number;
+    try {
+      bytes = await pdfFileSize(file);
+    } catch (err) {
+      stop.reason = pick(lang, {
+        zh: `《${title}》是扫描版 PDF，要识字但读不到文件：${(err as Error).message}`,
+        en: `"${title}" is a scanned PDF; it needs OCR but the file could not be read: ${(err as Error).message}`,
+      });
+      return null;
+    }
+    const limit = ocrLimitReason(title, n, bytes, lang);
+    if (limit) {
+      stop.reason = limit;
+      return null;
+    }
+    const apiKey = await ocr.getKey();
+    if (!apiKey) {
+      stop.reason = pick(lang, {
+        zh: `《${title}》是扫描版 PDF，要用 DeepSeek 识字，但还没有填 DeepSeek API Key：请用户在设置里填写。`,
+        en: `"${title}" is a scanned PDF that needs DeepSeek OCR, but no DeepSeek API key is set; ask the user to add one in Settings.`,
+      });
+      return null;
+    }
+    if (n > OCR_AUTO_MAX_PAGES) {
+      if (!ocr.confirm) {
+        stop.reason = pick(lang, {
+          zh: `《${title}》是扫描版 PDF，有 ${n} 页，超过 ${OCR_AUTO_MAX_PAGES} 页的识字要先经用户同意，这个会话里没人能确认，所以没有识字，读不到正文。`,
+          en: `"${title}" is a scanned PDF with ${n} pages; OCR over ${OCR_AUTO_MAX_PAGES} pages needs the user's approval and nobody can approve in this session, so it was not recognized and its text cannot be read.`,
+        });
+        return null;
+      }
+      const cost = formatOcrCost(n, lang);
+      const command = pick(lang, { zh: `识字：《${title}》（${n} 页）`, en: `OCR: "${title}" (${n} pages)` });
+      const note = pick(lang, {
+        zh: `《${title}》是扫描版 PDF，没有文字层。要用 DeepSeek 识字吗？共 ${n} 页，费用${cost}（按 $${OCR_USD_PER_1K_PAGES} / 千页计），从你的 DeepSeek 账户扣。`,
+        en: `"${title}" is a scanned PDF with no text layer. Run DeepSeek OCR on it? ${n} pages, cost ${cost} (at $${OCR_USD_PER_1K_PAGES} per 1,000 pages), charged to your DeepSeek account.`,
+      });
+      if (!(await ocr.confirm(command, note, signal))) {
+        stop.reason = pick(lang, {
+          zh: `用户没同意识字：《${title}》是扫描版 PDF，没有文字版，读不到正文。`,
+          en: `The user did not approve OCR: "${title}" is a scanned PDF with no text version, so its text cannot be read.`,
+        });
+        return null;
+      }
+    }
+    let result;
+    try {
+      result = await ocrPdfFile(file, { apiKey, lang, fetcher: ocr.fetcher, signal });
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      stop.reason = pick(lang, {
+        zh: `《${title}》是扫描版 PDF，识字没成功：${(err as Error).message}`,
+        en: `"${title}" is a scanned PDF and OCR failed: ${(err as Error).message}`,
+      });
+      return null;
+    }
+    if (!result.some(page => page.text.trim())) {
+      stop.reason = pick(lang, {
+        zh: `《${title}》是扫描版 PDF，识字做完了但没有识别出文字，读不到正文。`,
+        en: `"${title}" is a scanned PDF; OCR finished but recognized no text, so its text cannot be read.`,
+      });
+      return result;
+    }
+    if (deps.saveBookPages) {
+      await deps.saveBookPages(book.id, mergeOcrIntoPages(pages, result))
+        .catch(err => console.warn('[bookTextRead] save ocr pages', book.id, err));
+    }
+    return result;
+  };
+}
+
+export function createBookTextReader(opts: {
+  wikiRoot: string;
+  deps: BookTextReadDeps;
+  lang: McpUiLanguage;
+  /** 扫描版 PDF 的识字；不给 = 扫描版照旧说读不到 */
+  ocr?: BookTextOcrOptions;
+}): BookTextReader {
   const { deps, lang } = opts;
   const root = realPathLoose(opts.wikiRoot);
   const source = bookTextSourceFromDeps(deps);
   return {
-    async resolve(absolutePath) {
+    async resolve(absolutePath, signal) {
       const format = formatOfExt(absolutePath);
       if (!format) return null;
       const target = realPathLoose(absolutePath);
@@ -112,8 +220,13 @@ export function createBookTextReader(opts: { wikiRoot: string; deps: BookTextRea
 
       const path = bookTextPath(root, book.id);
       if (await hasBookText(root, book.id)) return { kind: 'text', path, note: textNote(book, lang) };
-      const outcome = await bookTextOutcome(source, book.id, { lang });
-      if ('skip' in outcome) return { kind: 'message', text: await skipMessage(book, outcome.skip, deps, lang) };
+      const stop: { reason: string | null } = { reason: null };
+      const ocr = opts.ocr && format === 'pdf' ? ocrHook(target, opts.ocr, deps, lang, stop, signal) : undefined;
+      const outcome = await bookTextOutcome(source, book.id, { lang, ocr });
+      if ('skip' in outcome) {
+        if (outcome.skip === 'scanned' && stop.reason) return { kind: 'message', text: stop.reason };
+        return { kind: 'message', text: await skipMessage(book, outcome.skip, deps, lang) };
+      }
       try {
         await writeBookText(root, book.id, outcome.text);
       } catch (err) {

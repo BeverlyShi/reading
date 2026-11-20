@@ -19,7 +19,7 @@ type T = ReturnType<typeof useTranslation<'agent'>>['t'];
 
 /** 有显示名的工具；browse_topics / edit_page 等老工具已从助手里去掉，留着名字给历史会话回放用 */
 const KNOWN_TOOLS = [
-  'check_feeds', 'manage_feeds', 'transcribe_media', 'import_file', 'check_maps', 'fetch_url',
+  'check_feeds', 'manage_feeds', 'transcribe_media', 'import_file', 'check_maps', 'fetch_url', 'web_search',
   'read', 'ls', 'grep', 'find', 'bash', 'write', 'edit', 'ask_user',
   'browse_topics', 'manage_topics', 'manage_files', 'edit_page', 'get_app_context', 'save_component',
 ] as const;
@@ -130,21 +130,23 @@ function ConfirmBar({ block, t }: { block: Extract<AgentBlock, { kind: 'confirm'
   if (block.answer !== undefined) {
     return (
       <Collapsible
-        label={block.answer === 'session' ? t('confirmAllowedAll') : block.answer ? t('confirmAllowed') : t('confirmDenied')}
+        label={block.note
+          ? (block.answer ? t('confirmNoteAllowed') : t('confirmNoteDenied'))
+          : block.answer === 'session' ? t('confirmAllowedAll') : block.answer ? t('confirmAllowed') : t('confirmDenied')}
         status={block.answer ? undefined : 'error'}
         icon={<SquareTerminal size={14} aria-hidden />}
       >
-        {block.command}
+        {block.note ?? block.command}
       </Collapsible>
     );
   }
   return (
-    <div className="ag-item ag-in" role="group" aria-label={t('confirmTitle')}>
+    <div className="ag-item ag-in" role="group" aria-label={block.note ? t('confirmNoteTitle') : t('confirmTitle')}>
       <div className="ag-item-head">
         <SquareTerminal size={14} aria-hidden />
-        <span className="ag-item-title">{t('confirmTitle')}</span>
+        <span className="ag-item-title">{block.note ? t('confirmNoteTitle') : t('confirmTitle')}</span>
       </div>
-      <pre className="ag-item-desc">{block.command}</pre>
+      <pre className="ag-item-desc">{block.note ?? block.command}</pre>
       <div className="ag-item-actions">
         {block.allowAll && (
           <button type="button" className="ag-btn ag-btn-outline" onClick={() => answerConfirm(block.id, 'session')}>{t('confirmAllowAll')}</button>

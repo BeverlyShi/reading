@@ -3,7 +3,8 @@
  *
  * 只在新布局（这个根有迁移完成标记）下开：根就绪且标记在 → 请主进程监听这个根（wiki_watch），收 `wiki:changed`；
  * 换根、标记没了、卸载 → 停。迁移写完标记那一刻也会跟着开起来（wikiLayoutFlag 的订阅）。
- * 一批批排队处理（前一批的改键、导入做完再看下一批）；处理口径见 services/wiki/wikiExternalChanges。
+ * 一批批排队处理（前一批的改键、改链接、主题收尾、导入做完再看下一批）；处理口径见 services/wiki/wikiExternalChanges，
+ * 主题与链接收尾的写盘在 services/topics/externalTopicChanges。
  * 窗口聚焦时的全量重读（useWikiIndex / useWikiDocument）照旧留着兜底。
  */
 
@@ -13,6 +14,13 @@ import i18n from '@/i18n';
 import { invoke, listen } from '@/platform';
 import { clearBookLocations, setBookLocation, wikiAbsPath } from '@/services/bookLocationService';
 import { isTauri } from '@/services/env';
+import {
+  adoptExternalTopic,
+  finishExternalTopicRemoval,
+  finishExternalTopicRename,
+  rewriteExternalMoveRefs,
+} from '@/services/topics/externalTopicChanges';
+import { syncStatusesFromIntro } from '@/services/topics/topicIntroSync';
 import { createPageAttributionPorts, hashContent } from '@/services/wiki/pageAttribution';
 import { rekeyRelState } from '@/services/wiki/relocate';
 import {
@@ -24,7 +32,8 @@ import {
 } from '@/services/wiki/wikiExternalChanges';
 import { topicDirsOfTree } from '@/services/wiki/wikiLayout';
 import { isWikiLayoutV2, onWikiLayoutV2Changed } from '@/services/wiki/wikiLayoutFlag';
-import { listFiles, readFile, statPaths, watchWikiRoot } from '@/services/wiki/wikiService';
+import type { WikiIndex } from '@/services/wiki/wikiIndex';
+import { commitWiki, listFiles, readFile, statPaths, watchWikiRoot } from '@/services/wiki/wikiService';
 import { useBookStore } from '@/stores/bookStore';
 import { refreshWikiPageNow, useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
@@ -89,7 +98,8 @@ function dirOf(rel: string): string {
   return at === -1 ? '' : rel.slice(0, at);
 }
 
-function applyPorts(root: string): ApplyPorts {
+/** index = 这批改动之前的索引（改链接按它解析名字；刷新索引之前它一直是这一份） */
+function applyPorts(root: string, index: WikiIndex): ApplyPorts {
   return {
     rekey: moves => rekeyRelState(root, moves),
     clearBookLocations: rels => clearBookLocations(rels),
@@ -119,6 +129,12 @@ function applyPorts(root: string): ApplyPorts {
         ? i18n.t('app:wikiWatch.fileMissing', { title: titles[0] })
         : i18n.t('app:wikiWatch.fileMissingMany', { title: titles[0], total: titles.length, others: titles.length - 1 }));
     },
+    rewriteRefs: (moves, renames) => rewriteExternalMoveRefs(root, index, moves, renames),
+    finishTopicRename: rename => finishExternalTopicRename(root, index, rename),
+    finishTopicRemoval: dir => finishExternalTopicRemoval(root, dir),
+    adoptTopic: (dir, hasPage) => adoptExternalTopic(root, dir, hasPage),
+    syncIntroStatuses: () => syncStatusesFromIntro(root, index),
+    commit: message => commitWiki(root, undefined, message),
   };
 }
 
@@ -126,9 +142,10 @@ function applyPorts(root: string): ApplyPorts {
 export async function handleWikiChanges(root: string, paths: readonly string[]): Promise<void> {
   if (paths.length === 0 || !isWikiLayoutV2(root) || useWikiStore.getState().root !== root) return;
   if (!useBookStore.getState().loaded) await useBookStore.getState().loadBooks();
+  const index = useWikiIndexStore.getState().index;
   const plan = await planExternalChanges(paths, currentContext(root), planPorts(root));
   if (useWikiStore.getState().root !== root) return;
-  await applyExternalChanges(plan, applyPorts(root));
+  await applyExternalChanges(plan, applyPorts(root, index));
 }
 
 let queue: Promise<void> = Promise.resolve();

@@ -472,6 +472,11 @@ export const productionMcpToolDeps: McpToolDeps = {
     const { setQuestionStatus } = await import('./wiki/frontmatter');
     const text = await wiki.readFile(root, rel);
     await wiki.writeFile(root, rel, setQuestionStatus(text, status as QuestionStatus));
+    // 「主题介绍.md」那一行的状态跟着改
+    const { syncTopicIntroStatuses } = await import('./topics/topicIntro');
+    const { pageTitleOfRel } = await import('./wiki/wikiLayout');
+    await syncTopicIntroStatuses(root, [{ title: pageTitleOfRel(rel), status: status as QuestionStatus }])
+      .catch(e => console.warn('[mcpBridge] failed to sync topic intro status, skipped:', rel, e));
     await noteWikiWrite(root, rel);
   },
   deleteTopic: async topic => {

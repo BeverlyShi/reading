@@ -67,8 +67,8 @@ describe('createWenjiAgent', () => {
     expect(agent.session.model?.id).toBe('deepseek-flash');
   });
 
-  it('工具：文件和通用（没开 bash 时没有它，本机没 rg 时没有 grep）+ 深读五件 + fetch_url；老的六件都去掉了', () => {
-    for (const name of ['read', 'ls', 'find', 'write', 'edit', 'ask_user', 'check_feeds', 'manage_feeds', 'transcribe_media', 'import_file', 'check_maps', 'fetch_url']) {
+  it('工具：文件和通用（没开 bash 时没有它，本机没 rg 时没有 grep）+ 深读五件 + fetch_url + web_search；老的六件都去掉了', () => {
+    for (const name of ['read', 'ls', 'find', 'write', 'edit', 'ask_user', 'check_feeds', 'manage_feeds', 'transcribe_media', 'import_file', 'check_maps', 'fetch_url', 'web_search']) {
       expect(agent.tools).toContain(name);
     }
     for (const name of ['bash', 'powershell', 'edit_page', 'browse_topics', 'manage_files', 'manage_topics', 'save_component', 'get_app_context']) {

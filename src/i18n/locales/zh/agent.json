@@ -39,6 +39,7 @@
     "write": "写文件",
     "edit": "改文件",
     "fetch_url": "看网页",
+    "web_search": "搜网页",
     "ask_user": "问你问题",
     "save_component": "存组件",
     "other": "用工具"
@@ -54,6 +55,9 @@
   "confirmAllowed": "允许执行命令",
   "confirmDenied": "没有允许执行命令",
   "confirmAllowedAll": "本次对话里的命令都允许",
+  "confirmNoteTitle": "要继续吗？",
+  "confirmNoteAllowed": "已同意",
+  "confirmNoteDenied": "没有同意",
   "qProgress": "第 {{n}} / {{total}} 题",
   "qOtherPlaceholder": "自己写…",
   "qPrev": "上一题",

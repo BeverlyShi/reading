@@ -5,6 +5,7 @@
  * book_text_list）；EPUB 的章节只有界面解析得出来（epubjs 要 DOM），由这里解析好随命令带过去。
  *
  * 什么时候生成：PDF 逐页文字存好后、EPUB 导入解析完、转写（含重转与整理）完成后覆盖；删资料时删掉。
+ * 导入 PDF 时带 ocr：扫描版（没有文字层）≤ 100 页由主进程在后台用 DeepSeek 识字（没 Key 就跳过），存量不补识。
  * 一律尽力而为：失败只记日志，不影响导入、转写、删除本身。
  *
  * 存量补齐（runBookTextBackfill）：启动后在后台跑一次，所有落了盘的 PDF、EPUB、有文字稿的音视频，
@@ -44,9 +45,10 @@ async function epubChapters(book: BookTextTarget, root: string): Promise<Chapter
 
 /**
  * 重新生成一份资料的文字版（覆盖旧的）。EPUB 已经解析过的把章节带进来，免得再解析一遍。
+ * ocr：扫描版 PDF 要不要识字（只有导入时传 true）。
  * 返回写没写成；没有 wiki 根、格式没有文字版、出错都是 false。
  */
-export async function refreshBookText(book: BookTextTarget, opts: { chapters?: Chapters } = {}): Promise<boolean> {
+export async function refreshBookText(book: BookTextTarget, opts: { chapters?: Chapters; ocr?: boolean } = {}): Promise<boolean> {
   const root = currentRoot();
   if (!root || !TEXT_FORMATS.has(book.format)) return false;
   try {
@@ -57,7 +59,7 @@ export async function refreshBookText(book: BookTextTarget, opts: { chapters?: C
       chapters = parsed;
     }
     const result = await invoke<{ status: string }>('book_text_refresh', {
-      root, bookId: book.id, ...(chapters ? { chapters } : {}),
+      root, bookId: book.id, ...(chapters ? { chapters } : {}), ...(opts.ocr && book.format === 'pdf' ? { ocr: true } : {}),
     });
     return result?.status === 'written';
   } catch (err) {

@@ -30,11 +30,12 @@ import { systemPrompt, type Lang } from './prompt.js';
 import { sandboxAvailable, writeSandboxProfile } from './sandbox.js';
 import { askUserTool, type AskAnswer, type AskQuestion } from './tools/askUser.js';
 import { createCodeTools } from './tools/codeTools.js';
-import { fetchUrlTool } from './tools/fetchUrl.js';
+import { deepseekPageFallback, fetchUrlTool } from './tools/fetchUrl.js';
 import { createBookTextReader } from './tools/bookTextRead.js';
 import { createFsTools, hasRipgrep } from './tools/fsTools.js';
 import { createWenjiTools, type ToolOverride } from './tools/tools.js';
 import { activateTools, loadedFromBranch, toolLoadModeFrom, toolSearchTool, type ToolLoadMode } from './tools/toolSearch.js';
+import { webSearchTool } from './tools/webSearch.js';
 
 type PiModule = typeof import('@earendil-works/pi-coding-agent');
 
@@ -271,6 +272,13 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
     const confirmBash = interactive
       ? commandConfirmer(allowAll, (command, all) => waitForAnswer(id => ({ type: 'confirm_request', id, command, allowAll: all })))
       : undefined;
+    // 别的确认（扫描版 PDF 识字）：同一个确认条，note 是给用户看的说明（界面有 note 时显示它而不是 command），不给「本次对话都允许」
+    const confirmWithNote = interactive
+      ? async (command: string, note: string, signal?: AbortSignal) =>
+        (await waitForAnswer(id => ({ type: 'confirm_request', id, command, note }), signal)) === true
+      : undefined;
+    // 搜索、读网页兜底、识字用的 DeepSeek Key：与对话同一把
+    const deepseekKey = async () => apiKey;
     const ask = async (questions: AskQuestion[], signal?: AbortSignal) => {
       const value = await waitForAnswer(id => ({ type: 'question', id, questions }), signal);
       return Array.isArray(value) ? value : null;
@@ -317,14 +325,19 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
           : pi.SessionManager.open(choice.open, sessionDir);
 
     // 文件和通用：read / write / edit / bash / grep / find / ls / ask_user / tool_search；
-    // 深读：check_feeds / manage_feeds / transcribe_media / import_file / check_maps / fetch_url。
+    // 深读：check_feeds / manage_feeds / transcribe_media / import_file / check_maps / fetch_url / web_search。
     // Pi 自带的 tool_search、codemode、MCP 是内置扩展，SDK 会话不加载（noExtensions 也关着），这里的 tool_search 是自己写的
     const customTools: ToolDefinition[] = [
       ...createFsTools(pi, {
         cwd: wikiRoot,
         readRoots,
         withGrep: hasRipgrep(agentDir),
-        bookTexts: createBookTextReader({ wikiRoot, deps: ports.deps, lang }),
+        bookTexts: createBookTextReader({
+          wikiRoot,
+          deps: ports.deps,
+          lang,
+          ocr: { getKey: deepseekKey, confirm: confirmWithNote },
+        }),
       }),
       ...createCodeTools(pi, {
         wikiRoot,
@@ -337,7 +350,8 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
       }),
       ...(interactive ? [askUserTool(ask, lang)] : []),
       ...createWenjiTools(lang, ports, opts.overrideTool),
-      ...(interactive ? [fetchUrlTool(lang)] : []),
+      ...(interactive ? [fetchUrlTool(lang, undefined, deepseekPageFallback(deepseekKey, lang))] : []),
+      webSearchTool(lang, deepseekKey, { override: opts.overrideTool }),
       toolSearchTool({ apps, lang, mode: toolLoadMode, load: names => loadInto?.(names) }),
     ];
     const tools = customTools.map(t => t.name);

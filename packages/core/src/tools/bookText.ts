@@ -7,7 +7,7 @@
  *
  * 开头几行说明是哪份资料（标题、wiki 里的路径、格式、生成时间），空一行接正文：
  *  - PDF：每页前一行页码标记（与 browse_topics 按页读同一个 pageMark），没字的页写明没有文字层；
- *    整本一页字都没有（扫描版）不生成——识字（OCR）下一批做，接口位置见 scannedPdfText。
+ *    整本一页字都没有（扫描版）时，宿主给了识字（options.ocr）就识字后按页写，没给就不生成（见 scannedPdfText）。
  *  - EPUB：每章前一行章名（bookTextFromChapters 的拼法）。章节由宿主给（app 从 EPUB 文件现解析），
  *    不给就退回库里建索引时切好的章节（chapter_chunks，多数书没有）。
  *  - 转写稿：formatTranscript 的格式，一句一行 `[mm:ss] 说话人1：…`，整理过的文字（clean_text）优先；
@@ -59,8 +59,26 @@ export type BookTextSkip = 'not_found' | 'unsupported' | 'scanned' | 'no_pages' 
 
 export type BookTextOutcome = { text: string } | { skip: BookTextSkip };
 
+/** 识字结果的一页 */
+export interface OcrPage {
+  /** 页码，从 1 起 */
+  page: number;
+  /** 已清掉识字标记与坐标的文字 */
+  text: string;
+  /** 这一页没识别完（输出被截断） */
+  truncated: boolean;
+}
+
+/**
+ * 扫描版 PDF 的识字：宿主给（读文件、拿 Key、要不要先问用户都在宿主那边），返回逐页结果；
+ * 不识（没 Key、页数超限、用户没同意）返回 null。识字结果回写逐页文字表也由宿主做
+ */
+export type ScannedPdfOcr = (book: BookTextMeta, pages: readonly BookPage[]) => Promise<OcrPage[] | null>;
+
 export interface BookTextOptions {
   lang: McpUiLanguage;
+  /** 扫描版 PDF 的识字；不给 = 扫描版不生成 */
+  ocr?: ScannedPdfOcr;
   /** 生成时间，缺省现在 */
   now?: Date;
   /** EPUB 的章节（宿主从文件现解析的）；给了就不再查库 */
@@ -103,12 +121,36 @@ export function pdfPagesText(pages: readonly BookPage[], lang: McpUiLanguage): s
   return pages.map(page => `${pageMark(page.page, lang)}\n${page.hasText ? page.text : blank}`).join('\n\n');
 }
 
+/** 识字出来的正文：每页前一行页码（同 pdfPagesText），没识别完的页末尾标注，识不出字的页写明 */
+export function ocrPagesText(pages: readonly OcrPage[], lang: McpUiLanguage): string {
+  const blank = pick(lang, { zh: '（这一页没有识别出文字）', en: '(no text was recognized on this page)' });
+  const cut = pick(lang, { zh: '（这一页没识别完）', en: '(recognition of this page was cut off)' });
+  return pages
+    .map(page => {
+      const body = page.text.trim() ? page.text : blank;
+      return `${pageMark(page.page, lang)}\n${body}${page.truncated ? `\n${cut}` : ''}`;
+    })
+    .join('\n\n');
+}
+
 /**
- * 扫描版 PDF（一页字都没有）的文字版：现在不生成。
- * TODO(OCR 批)：在这里接识字——逐页渲染成图片、识字，返回同 pdfPagesText 格式的正文；识不出返回 null。
+ * 扫描版 PDF（一页字都没有）的文字版：宿主给了识字就识字（ocr 抛的错原样往上抛），按页拼成正文；
+ * 没给、不识或一个字都没识出来返回 null。识字结果没覆盖到的页照原样（没有文字）留着页码
  */
-export async function scannedPdfText(_book: BookTextMeta, _pages: readonly BookPage[], _lang: McpUiLanguage): Promise<string | null> {
-  return null;
+export async function scannedPdfText(
+  book: BookTextMeta,
+  pages: readonly BookPage[],
+  lang: McpUiLanguage,
+  ocr?: ScannedPdfOcr,
+): Promise<string | null> {
+  if (!ocr) return null;
+  const result = await ocr(book, pages);
+  if (!result || !result.some(page => page.text.trim())) return null;
+  const byPage = new Map(result.map(page => [page.page, page]));
+  const merged: OcrPage[] = pages.map(page => byPage.get(page.page) ?? { page: page.page, text: '', truncated: false });
+  for (const page of result) if (!pages.some(p => p.page === page.page)) merged.push(page);
+  merged.sort((a, b) => a.page - b.page);
+  return ocrPagesText(merged, lang);
 }
 
 /** 一份资料的文字版全文，或为什么没有 */
@@ -126,7 +168,7 @@ export async function bookTextOutcome(
     if (pages.length === 0) return { skip: 'no_pages' };
     body = pages.some(page => page.hasText)
       ? pdfPagesText(pages, lang)
-      : await scannedPdfText(book, pages, lang);
+      : await scannedPdfText(book, pages, lang, opts.ocr);
     if (!body) return { skip: 'scanned' };
   } else if (book.format === 'epub') {
     const chapters = opts.chapters ?? await source.chapters(bookId);

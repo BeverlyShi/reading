@@ -92,8 +92,8 @@ const rawText: Record<string, string> = {
   bk0004dddd: '一篇没人管的文章，讲投资。',
 };
 
-/** 主题介绍：一个主题一行 */
-const topicIntro = '# 主题介绍\n\n- [[Harness]]：怎么给 agent 搭工具与运行环境\n- [[模型评测]]：评测集怎么设计\n';
+/** 新格式带状态括号（模型评测），老格式不带（Harness）：简介都不带括号 */
+const topicIntro = '# 主题介绍\n\n- [[Harness]]：怎么给 agent 搭工具与运行环境\n- [[模型评测]]（研究中）：评测集怎么设计\n';
 
 /** 关系图：谁指向「工具描述即提示词」 */
 const relationMap = {
@@ -171,6 +171,8 @@ describe('browse_topics · list(kind=主题)', () => {
     expect(result.groups[0].topics[0]).toMatchObject({
       kind: '主题', topic: 'Harness', intro: '怎么给 agent 搭工具与运行环境', books: 3, pages: 7,
     });
+    // 新格式那一行的状态括号不进简介
+    expect(result.groups.flatMap(group => group.topics).find(topic => topic.topic === '模型评测')).toMatchObject({ intro: '评测集怎么设计' });
     expect(result.uncategorized).toBe(1);
     expect(result.total_books).toBe(4);
     expect(result.total_topics).toBe(4);

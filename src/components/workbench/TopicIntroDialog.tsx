@@ -3,6 +3,7 @@
  *
  * 编辑的是 wiki 根的「主题介绍.md」（格式与同步规则见 services/topics/topicIntro）：打开时现读，
  * 文件还没有就预填开头说明；保存整篇写回。新建 / 改名 / 删除主题会自动改这份文件，这里是用户自己改简介的地方。
+ * 行里的状态括号被改了，保存后同步到主题页页头（topicIntroSync.syncStatusesFromIntro）。
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -12,6 +13,10 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { BTN, DIALOG, FOOT, GHOST, SUB, TITLE } from '@/components/topics/TopicDialogs';
 import { readTopicIntro, saveTopicIntro, TOPIC_INTRO_HEADER } from '@/services/topics/topicIntro';
+import { syncStatusesFromIntro } from '@/services/topics/topicIntroSync';
+import { commitWiki } from '@/services/wiki/wikiService';
+import { useWikiIndexStore } from '@/stores/wikiIndexStore';
+import { useWikiStore } from '@/stores/wikiStore';
 import { useTranslation } from 'react-i18next';
 
 export function TopicIntroDialog({ root, open, onOpenChange }: {
@@ -24,6 +29,20 @@ export function TopicIntroDialog({ root, open, onOpenChange }: {
       {open && <TopicIntroBody root={root} onClose={() => onOpenChange(false)} />}
     </Dialog>
   );
+}
+
+/** 保存后：行里改了的状态同步到主题页页头，刷新索引、通知开着的页重读。失败只记日志 */
+async function syncIntroStatuses(root: string): Promise<void> {
+  try {
+    const changed = await syncStatusesFromIntro(root, useWikiIndexStore.getState().index);
+    if (!changed.length) return;
+    // i18n-exception: git 提交信息是数据
+    await commitWiki(root, undefined, 'wiki: 按主题介绍改研究状态').catch(() => {});
+    await useWikiIndexStore.getState().refresh();
+    for (const rel of changed) useWikiStore.getState().noteExternalWrite(rel);
+  } catch (e) {
+    console.warn('[TopicIntroDialog] failed to sync topic statuses, skipped:', e);
+  }
 }
 
 function TopicIntroBody({ root, onClose }: { root: string; onClose: () => void }) {
@@ -60,6 +79,7 @@ function TopicIntroBody({ root, onClose }: { root: string; onClose: () => void }
     try {
       await saveTopicIntro(root, text);
       onClose();
+      void syncIntroStatuses(root);
     } catch (e) {
       toast.error(e instanceof Error ? t('topicIntro.saveFailedWith', { message: e.message }) : t('todo.saveFailed'));
     } finally {
