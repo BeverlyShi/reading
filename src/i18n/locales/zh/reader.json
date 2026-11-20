@@ -9,7 +9,31 @@
     "playerTitle": "YouTube 视频播放器",
     "loading": "正在加载播放器…",
     "networkHintBefore": "需要联网。若视频无法播放，可",
-    "networkHintAfter": "。"
+    "networkHintAfter": "。",
+    "networkHintOr": "或",
+    "playInApp": "在 app 里播放",
+    "useEmbed": "改用 YouTube 播放器",
+    "nativeHint": "正在用 app 自带的播放器。",
+    "nativeHintQuality": "正在用 app 自带的播放器（{{quality}}）。",
+    "nativeLoading": "正在取视频…",
+    "nativeFirstRun": "第一次在 app 里播放，要先下载播放组件（约 40MB），可能要几分钟…",
+    "consentBody": "当前网络下 YouTube 要求登录才能播放。可以借用你 Chrome 里已登录的 YouTube 账号：只在这台电脑上读取，不上传、不保存。macOS 会弹窗询问是否允许访问「Chrome Safe Storage」，点「允许」即可。",
+    "consentAccept": "借用 Chrome 登录播放",
+    "consentCancel": "取消",
+    "retry": "重试",
+    "nativeErrors": {
+      "login-needed": "YouTube 要求登录才能播放。",
+      "still-blocked": "借用登录后 YouTube 仍然拦着，暂时放不了。",
+      "unavailable": "YouTube 说这个视频现在不能播放。",
+      "no-format": "这个视频没有能在 app 里直接播放的格式。",
+      "tool-unavailable": "播放组件下载失败，检查网络后重试。",
+      "unsupported-platform": "借用 Chrome 登录目前只支持 Mac。",
+      "no-chrome": "没找到 Chrome。借用登录目前只支持 Chrome。",
+      "no-login": "Chrome 里没有登录 YouTube，先在 Chrome 里登录再重试。",
+      "keychain-denied": "没有拿到钥匙串授权，读不了 Chrome 的登录。重试时在弹窗里点「允许」。",
+      "failed": "没取到视频，稍后重试。",
+      "playback": "视频加载失败，可能是地址过期了，点重试。"
+    }
   },
   "article": {
     "empty": "暂无内容",

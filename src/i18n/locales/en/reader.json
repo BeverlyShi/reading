@@ -9,7 +9,31 @@
     "playerTitle": "YouTube video player",
     "loading": "Loading player…",
     "networkHintBefore": "Requires an internet connection. If the video won't play, you can",
-    "networkHintAfter": "."
+    "networkHintAfter": ".",
+    "networkHintOr": "or",
+    "playInApp": "play it in the app",
+    "useEmbed": "Use the YouTube player",
+    "nativeHint": "Playing in the app's own player.",
+    "nativeHintQuality": "Playing in the app's own player ({{quality}}).",
+    "nativeLoading": "Getting the video…",
+    "nativeFirstRun": "First time playing in the app: downloading the playback component (about 40 MB). This may take a few minutes…",
+    "consentBody": "On this network, YouTube requires sign-in to play. You can borrow the YouTube account you're signed in to in Chrome: it's read only on this computer, never uploaded or saved. macOS will ask whether to allow access to \"Chrome Safe Storage\". Click Allow.",
+    "consentAccept": "Use Chrome sign-in and play",
+    "consentCancel": "Cancel",
+    "retry": "Retry",
+    "nativeErrors": {
+      "login-needed": "YouTube requires sign-in to play this video.",
+      "still-blocked": "YouTube still blocks playback even with the Chrome sign-in.",
+      "unavailable": "YouTube says this video can't be played right now.",
+      "no-format": "This video has no format the app can play directly.",
+      "tool-unavailable": "Couldn't download the playback component. Check your connection and retry.",
+      "unsupported-platform": "Borrowing the Chrome sign-in is only supported on Mac for now.",
+      "no-chrome": "Chrome wasn't found. Borrowing a sign-in only works with Chrome for now.",
+      "no-login": "Chrome isn't signed in to YouTube. Sign in there, then retry.",
+      "keychain-denied": "Keychain access wasn't granted, so the Chrome sign-in couldn't be read. Click Allow when you retry.",
+      "failed": "Couldn't get the video. Try again later.",
+      "playback": "The video failed to load. The link may have expired. Click Retry."
+    }
   },
   "article": {
     "empty": "No content",
