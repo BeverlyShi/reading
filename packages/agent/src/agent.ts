@@ -31,6 +31,7 @@ import { sandboxAvailable, writeSandboxProfile } from './sandbox.js';
 import { askUserTool, type AskAnswer, type AskQuestion } from './tools/askUser.js';
 import { createCodeTools } from './tools/codeTools.js';
 import { fetchUrlTool } from './tools/fetchUrl.js';
+import { createBookTextReader } from './tools/bookTextRead.js';
 import { createFsTools, hasRipgrep } from './tools/fsTools.js';
 import { createWenjiTools, type ToolOverride } from './tools/tools.js';
 import { activateTools, loadedFromBranch, toolLoadModeFrom, toolSearchTool, type ToolLoadMode } from './tools/toolSearch.js';
@@ -319,7 +320,12 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
     // 深读：check_feeds / manage_feeds / transcribe_media / import_file / check_maps / fetch_url。
     // Pi 自带的 tool_search、codemode、MCP 是内置扩展，SDK 会话不加载（noExtensions 也关着），这里的 tool_search 是自己写的
     const customTools: ToolDefinition[] = [
-      ...createFsTools(pi, { cwd: wikiRoot, readRoots, withGrep: hasRipgrep(agentDir) }),
+      ...createFsTools(pi, {
+        cwd: wikiRoot,
+        readRoots,
+        withGrep: hasRipgrep(agentDir),
+        bookTexts: createBookTextReader({ wikiRoot, deps: ports.deps, lang }),
+      }),
       ...createCodeTools(pi, {
         wikiRoot,
         workspace,

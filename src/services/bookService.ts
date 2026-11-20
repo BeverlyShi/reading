@@ -2,6 +2,7 @@ import { invoke } from '@/platform';
 import { isTauri } from './env';
 import { getDb } from './db';
 import { saveBookPages } from './contentRawService';
+import { refreshBookText, removeBookText } from './bookTextService';
 import { getParser, hasParserFor } from './parsers';
 import { getFileName, plainFileFormat } from './fileService';
 import { clampTitle } from '@/utils/titleUtils';
@@ -431,6 +432,8 @@ export async function importBook(
   const sourceUrl = remote ? inputPath : parsed.format === 'article' && isUrlSource ? filePath : null;
 
   let deepParsing: Promise<void> = Promise.resolve();
+  // EPUB 解析出的章节：生成文字版用，免得再解析一遍
+  let epubChapters: Array<{ title: string; text: string }> | undefined;
   if (isTauri()) {
     const db = await getDb();
     await db.execute(
@@ -456,6 +459,7 @@ export async function importBook(
     }
 
     deepParsing = parser.deepParse(parseSource).then(async result => {
+      epubChapters = result.chapters;
       // PDF 逐页文字（扫描版也有，每页无字）：写不进去只告警，不影响导入
       if (result.pages?.length) {
         await saveBookPages(id, result.pages).catch(err => console.warn('[book_pages]', err));
@@ -494,11 +498,19 @@ export async function importBook(
     first_opened_at: null, // 新导入 = 未读，见迁移 v100
   });
   if (!folderRoot()) return book;
+  // 文字版（给助手读）：正文解析完、位置也落定之后生成；扫描版、生成失败都只记日志
+  const scheduleBookText = (target: Book) => {
+    if (target.format !== 'pdf' && target.format !== 'epub') return;
+    void deepParsing.then(() => refreshBookText(target, { chapters: epubChapters }));
+  };
   if (opts.inPlaceRel && (book.format === 'epub' || book.format === 'pdf')) {
     await setBookLocation(id, opts.inPlaceRel, localHash);
-    return { ...book, relPath: opts.inPlaceRel, fileHash: localHash };
+    const inPlace = { ...book, relPath: opts.inPlaceRel, fileHash: localHash };
+    scheduleBookText(inPlace);
+    return inPlace;
   }
   const placed = await placeImported(book, opts.destDir, opts.quiet);
+  scheduleBookText(placed);
   // 新布局：网址 PDF 已经复制进 wiki，数据目录 pdfs/ 里下载的那份等正文解析完就删掉（解析读的是它）
   if (remote && placed.relPath && placed.filePath !== filePath) {
     void deepParsing.finally(() => invoke('remove_downloaded_pdf', { path: filePath })
@@ -598,6 +610,8 @@ export async function removeBook(id: string): Promise<void> {
   await invoke('delete_book_with_degrade', { input: { bookId: id } });
   // 书没了，它的位置也就不在了：wiki 索引里主题的原文跟着少一本
   notifyBookLocationsChanged();
+  // 给助手读的文字版跟着删（删不掉只记日志）
+  await removeBookText(id);
   const row = rows[0];
   // 级联删不到的几样：全文检索行（fts5 虚表没有外键）、订阅条目的「已收录」指向（不建外键，置空让条目退回没收录）
   await db.execute('DELETE FROM chunk_fts WHERE book_id = ?', [id])

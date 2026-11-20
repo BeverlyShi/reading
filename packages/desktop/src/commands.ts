@@ -16,11 +16,15 @@ import {
   writeChapterPhase1,
 } from '@reading/core/commands';
 import { getApiKey, setApiKey } from '@reading/core/keychain';
-import { setUiLanguage, tr } from '@reading/core/uiLang';
+import { bookTextSourceFromDb } from '@reading/core/tools/bookText';
+import { isUiEn, setUiLanguage, tr } from '@reading/core/uiLang';
 import { searchSimilarChunks, writeChunkEmbeddingsBatch } from '@reading/core/vector';
 import {
   deleteComponent,
+  listBookTextIds,
   listComponents,
+  refreshBookText,
+  removeBookText,
   restoreComponent,
   saveComponent,
   wikiCommit,
@@ -145,3 +149,15 @@ registerCommand('wiki_components_list', a => listComponents(a.root));
 registerCommand('wiki_component_save', a => saveComponent(a.root, a.input));
 registerCommand('wiki_component_delete', a => deleteComponent(a.root, a.id));
 registerCommand('wiki_component_restore', a => restoreComponent(a.root, a.id));
+// PDF / EPUB / 转写稿的文字版（.reading/texts/<id>.md）：取数一条条排进数据库队列，写盘不占队列。
+// EPUB 的章节由界面从文件现解析后带过来（chapters），其余格式查库
+registerCommand('book_text_refresh', a =>
+  refreshBookText(
+    a.root,
+    bookTextSourceFromDb({ select: <T>(sql: string, params?: unknown[]) => db(() => executor().select<T>(sql, params)) }),
+    String(a.bookId ?? ''),
+    { lang: isUiEn() ? 'en' : 'zh', ...(Array.isArray(a.chapters) ? { chapters: a.chapters } : {}) },
+  ),
+);
+registerCommand('book_text_remove', a => removeBookText(a.root, String(a.bookId ?? '')));
+registerCommand('book_text_list', a => listBookTextIds(a.root));

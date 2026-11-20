@@ -363,8 +363,9 @@ describe('wiki_ensure_gitignore', () => {
     const text = fs.readFileSync(path.join(root, '.gitignore'), 'utf8');
     expect(text).toContain('*.[Pp][Dd][Ff]');
     expect(text).toContain('*.[Mm][Pp]4');
-    // 两段由 app 维护：忽略二进制、assets/ 插图反向放行，各一行注释
-    expect(text.split('\n').filter(line => line.startsWith('#'))).toHaveLength(2);
+    // 三段由 app 维护：忽略二进制、assets/ 插图反向放行、文字版目录，各一行注释
+    expect(text.split('\n').filter(line => line.startsWith('#'))).toHaveLength(3);
+    expect(text.split('\n')).toContain('.reading/texts/');
     expect(await wikiEnsureGitignore(root)).toBe(false);
     expect(fs.readFileSync(path.join(root, '.gitignore'), 'utf8')).toBe(text);
   });
@@ -412,6 +413,8 @@ describe('wiki_ensure_gitignore：图片只在主题文件夹与待整理里忽�
     expect(checkIgnore(root, 'AI 记忆/照片/b.HEIC')).toBe(true);
     expect(checkIgnore(root, '待整理/a.jpeg')).toBe(true);
     expect(checkIgnore(root, 'AI 记忆/论文/a.pdf')).toBe(true);
+    expect(checkIgnore(root, '.reading/texts/b1.md')).toBe(true);
+    expect(checkIgnore(root, '.reading/components/c1.md')).toBe(false);
     expect(checkIgnore(root, 'assets/a.pdf')).toBe(true);
     expect(checkIgnore(root, 'AI 记忆/总结.md')).toBe(false);
   });

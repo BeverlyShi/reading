@@ -2,6 +2,25 @@ import ePub from 'epubjs';
 import type { BookParser, ParseSource, QuickParseResult, DeepParseResult } from './base';
 import type { TocItem } from '@/types/book';
 
+/** 块级元素：每个后面断一行，正文才分得出段 */
+const BLOCK_SELECTOR = 'p, div, h1, h2, h3, h4, h5, h6, li, blockquote, pre, tr, dt, dd, figcaption, section, article, br';
+
+/** 块与块之间的记号：源码里的换行只是空白，段落只按块断（私用区字符，正文里不会有） */
+const BLOCK_BREAK = '\uE000';
+
+/** 一章正文的纯文本：按块分段（段间空一行），段内空白（含源码换行）折成一个空格；脚本、样式不要 */
+export function chapterText(body: Element): string {
+  const clone = body.cloneNode(true) as Element;
+  clone.querySelectorAll('script, style').forEach(el => el.remove());
+  const doc = clone.ownerDocument;
+  clone.querySelectorAll(BLOCK_SELECTOR).forEach(el => el.after(doc.createTextNode(BLOCK_BREAK)));
+  return (clone.textContent ?? '')
+    .split(BLOCK_BREAK)
+    .map(line => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n\n');
+}
+
 export class EpubParser implements BookParser {
   readonly supportedExtensions = ['epub'] as const;
 
@@ -48,6 +67,8 @@ export class EpubParser implements BookParser {
 
     // BEV-189：在 TOC 中定位前言/序言章节，其正文将作为 AI 分类的种子文本
     const introHref = await this.findIntroHref(book);
+    const tocEntries = await this.flatToc(book);
+    const chapters: Array<{ title: string; text: string }> = [];
 
     let totalChars = 0;
     let seedText = '';
@@ -70,6 +91,10 @@ export class EpubParser implements BookParser {
         if (!fallbackIntro && text.length > 200) {
           fallbackIntro = text.slice(0, 1500);
         }
+        if (doc?.body) {
+          const body = chapterText(doc.body);
+          if (body) chapters.push({ title: this.chapterTitle(item.href ?? '', doc, tocEntries), text: body });
+        }
         item.unload();
       } catch {
         // skip unreadable chapters
@@ -78,7 +103,33 @@ export class EpubParser implements BookParser {
 
     book.destroy();
     const intro = introText || fallbackIntro;
-    return { totalChars, seedText: seedText || undefined, introText: intro || undefined };
+    return { totalChars, seedText: seedText || undefined, introText: intro || undefined, chapters };
+  }
+
+  /** 目录拍平成 [href, 章名]，按目录顺序 */
+  private async flatToc(book: any): Promise<Array<{ href: string; label: string }>> {
+    try {
+      const navigation = await book.loaded.navigation;
+      const out: Array<{ href: string; label: string }> = [];
+      const walk = (items: any[]) => {
+        for (const item of items) {
+          const label = String(item.label ?? '').replace(/\s+/g, ' ').trim();
+          if (item.href && label) out.push({ href: String(item.href), label });
+          if (item.subitems?.length) walk(item.subitems);
+        }
+      };
+      walk((navigation as any).toc ?? []);
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  /** 一章的章名：目录里对上这一页的条目，没有就用正文第一个标题，都没有留空 */
+  private chapterTitle(href: string, doc: Document, toc: Array<{ href: string; label: string }>): string {
+    const hit = href ? toc.find(entry => this.hrefMatches(href, entry.href)) : undefined;
+    if (hit) return hit.label;
+    return (doc.querySelector('h1, h2, h3')?.textContent ?? '').replace(/\s+/g, ' ').trim();
   }
 
   /** BEV-189：在 TOC 中查找前言/序言类章节，返回其 href（大小写不敏感；未命中返回 null） */
