@@ -10,11 +10,14 @@ import {
   isYouTubeToolReady,
   resolveYouTubeStream,
   setYouTubePlayerMode,
+  watchYouTubeToolProgress,
   type YouTubePlayerMode,
+  type YouTubeToolProgress,
   type YouTubeStreamFailure,
 } from '@/services/youtubePlayback';
 import { LoadingVeil } from '@/components/LoadingVeil';
 import { Button } from '@/components/ui/button';
+import { Progress } from '@/components/ui/progress';
 
 /**
  * YouTube 视频：默认用 YouTube 嵌入播放器；桌面版另有「在 app 里播放」——主进程用 yt-dlp 取视频直链，
@@ -167,6 +170,23 @@ function NativePlayer({ videoId, openOnYouTube, onUseEmbed }: {
   const { t } = useTranslation('reader');
   const [state, setState] = useState<NativeState>({ kind: 'loading', firstRun: false });
   const [attempt, setAttempt] = useState(0);
+  const [progress, setProgress] = useState<YouTubeToolProgress | null>(null);
+  const firstRun = state.kind === 'loading' && state.firstRun;
+
+  // 第一次装播放组件：听主进程推的进度
+  useEffect(() => {
+    if (!firstRun) return;
+    let unlisten: (() => void) | null = null;
+    let cancelled = false;
+    void watchYouTubeToolProgress(p => { if (!cancelled) setProgress(p); }).then(fn => {
+      if (cancelled) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [firstRun]);
 
   useEffect(() => {
     let cancelled = false;
@@ -204,10 +224,16 @@ function NativePlayer({ videoId, openOnYouTube, onUseEmbed }: {
         onError={() => setState({ kind: 'error', code: 'playback' })}
       />
     );
+  } else if (state.kind === 'loading' && state.firstRun) {
+    body = (
+      <div className="flex aspect-video min-h-[200px] w-full items-center justify-center rounded-lg bg-hover">
+        <ToolInstallProgress progress={progress} />
+      </div>
+    );
   } else if (state.kind === 'loading') {
     body = (
       <div className="relative aspect-video min-h-[200px] w-full overflow-hidden rounded-lg bg-hover">
-        <LoadingVeil label={state.firstRun ? t('youtube.nativeFirstRun') : t('youtube.nativeLoading')} />
+        <LoadingVeil label={t('youtube.nativeLoading')} />
       </div>
     );
   } else if (state.kind === 'consent') {
@@ -248,5 +274,28 @@ function NativePlayer({ videoId, openOnYouTube, onUseEmbed }: {
         {t('youtube.networkHintAfter')}
       </p>
     </>
+  );
+}
+
+const formatMB = (bytes: number) => (bytes / 1024 / 1024).toFixed(1);
+
+/** 第一次在 app 里播放：下载播放组件的进度（下载有百分比，后面几步只报阶段） */
+function ToolInstallProgress({ progress }: { progress: YouTubeToolProgress | null }) {
+  const { t } = useTranslation('reader');
+  const downloading = !progress || progress.phase === 'download';
+  const percent = progress && progress.total > 0 ? Math.min(100, Math.round((progress.received / progress.total) * 100)) : null;
+  let detail: string;
+  if (!progress) detail = t('youtube.toolStarting');
+  else if (progress.phase === 'download') {
+    detail = progress.total > 0
+      ? t('youtube.toolDownloading', { received: formatMB(progress.received), total: formatMB(progress.total), percent })
+      : t('youtube.toolDownloadingBytes', { received: formatMB(progress.received) });
+  } else detail = t(`youtube.toolPhase.${progress.phase}`);
+  return (
+    <div role="status" className="flex w-64 flex-col gap-2 text-center">
+      <p className="text-ui text-muted-foreground">{t('youtube.nativeFirstRun')}</p>
+      <Progress value={downloading ? percent : null} aria-label={t('youtube.nativeFirstRun')} />
+      <p className="text-meta text-muted-foreground tabular-nums">{detail}</p>
+    </div>
   );
 }

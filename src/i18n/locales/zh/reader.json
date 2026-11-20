@@ -16,7 +16,7 @@
     "nativeHint": "正在用 app 自带的播放器。",
     "nativeHintQuality": "正在用 app 自带的播放器（{{quality}}）。",
     "nativeLoading": "正在取视频…",
-    "nativeFirstRun": "第一次在 app 里播放，要先下载播放组件（约 40MB），可能要几分钟…",
+    "nativeFirstRun": "第一次在 app 里播放，要先下载播放组件",
     "consentBody": "当前网络下 YouTube 要求登录才能播放。可以借用你 Chrome 里已登录的 YouTube 账号：只在这台电脑上读取，不上传、不保存。macOS 会弹窗询问是否允许访问「Chrome Safe Storage」，点「允许」即可。",
     "consentAccept": "借用 Chrome 登录播放",
     "consentCancel": "取消",
@@ -33,6 +33,15 @@
       "keychain-denied": "没有拿到钥匙串授权，读不了 Chrome 的登录。重试时在弹窗里点「允许」。",
       "failed": "没取到视频，稍后重试。",
       "playback": "视频加载失败，可能是地址过期了，点重试。"
+    },
+    "toolStarting": "正在连接下载服务器…",
+    "toolDownloading": "{{received}} / {{total}} MB（{{percent}}%）",
+    "toolDownloadingBytes": "已下载 {{received}} MB",
+    "toolPhase": {
+      "download": "正在下载…",
+      "verify": "正在校验文件…",
+      "unpack": "正在解压…",
+      "first-run": "正在做首次启动检查，约半分钟…"
     }
   },
   "article": {

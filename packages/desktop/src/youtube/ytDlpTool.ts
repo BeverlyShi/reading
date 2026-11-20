@@ -13,6 +13,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { app } from 'electron';
+import { emit } from '../ipc';
 import { sha256For, ytDlpArchive } from './streamUtils';
 
 const RELEASE_BASE = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download';
@@ -24,6 +25,27 @@ interface ToolMeta {
   /** 相对 tools/yt-dlp 的可执行文件路径 */
   exe: string;
   checkedAt: number;
+}
+
+/** 界面上的安装进度（事件 youtube-tool-progress）：下载字节数 → 校验 → 解压 → 首次启动检查 */
+export type ToolPhase = 'download' | 'verify' | 'unpack' | 'first-run';
+export interface ToolProgress {
+  phase: ToolPhase;
+  received: number;
+  /** 0 = 服务器没给长度 */
+  total: number;
+}
+
+let lastProgress: ToolProgress | null = null;
+
+function report(progress: ToolProgress): void {
+  lastProgress = progress;
+  emit('youtube-tool-progress', progress);
+}
+
+/** 界面晚打开（安装已经在进行）时先拿一次当前进度 */
+export function currentToolProgress(): ToolProgress | null {
+  return installing ? lastProgress : null;
 }
 
 let installing: Promise<string> | null = null;
@@ -77,12 +99,39 @@ async function unzip(zipFile: string, dest: string): Promise<void> {
   else await run('unzip', ['-q', '-o', zipFile, '-d', dest], 300_000);
 }
 
+/** 边下边报进度（每 250ms 最多一次）；showProgress=false 是后台更新，不打扰界面 */
+async function downloadWithProgress(url: string, showProgress: boolean): Promise<Buffer> {
+  const res = await fetchOk(url);
+  const total = Number(res.headers.get('content-length')) || 0;
+  if (!res.body) return Buffer.from(await res.arrayBuffer());
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  let lastAt = 0;
+  if (showProgress) report({ phase: 'download', received: 0, total });
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    received += value.byteLength;
+    const now = Date.now();
+    if (showProgress && now - lastAt >= 250) {
+      lastAt = now;
+      report({ phase: 'download', received, total });
+    }
+  }
+  if (showProgress) report({ phase: 'download', received, total: total || received });
+  return Buffer.concat(chunks);
+}
+
 /** 下载、校验、解压到以校验和命名的新目录，试跑一次，成功才把 meta 切过去，再删掉旧目录 */
-async function install(expectedSha: string): Promise<string> {
+async function install(expectedSha: string, showProgress: boolean): Promise<string> {
   const { archive, exe } = archiveOrThrow();
   const root = rootDir();
   await mkdir(root, { recursive: true });
-  const bytes = Buffer.from(await (await fetchOk(`${RELEASE_BASE}/${archive}`)).arrayBuffer());
+  const bytes = await downloadWithProgress(`${RELEASE_BASE}/${archive}`, showProgress);
+  const step = (phase: ToolPhase) => { if (showProgress) report({ phase, received: bytes.length, total: bytes.length }); };
+  step('verify');
   if (createHash('sha256').update(bytes).digest('hex') !== expectedSha) {
     throw new Error('Downloaded yt-dlp failed the checksum');
   }
@@ -93,6 +142,7 @@ async function install(expectedSha: string): Promise<string> {
   await mkdir(dir, { recursive: true });
   try {
     await writeFile(zipFile, bytes);
+    step('unpack');
     await unzip(zipFile, dir);
   } finally {
     await rm(zipFile, { force: true });
@@ -100,6 +150,7 @@ async function install(expectedSha: string): Promise<string> {
   const exePath = path.join(dir, exe);
   if (!existsSync(exePath)) throw new Error(`yt-dlp archive has no ${exe}`);
   // 试跑：确认能起来；macOS 第一次启动要检查新文件约 30 秒，放在这里而不是第一次取流时
+  step('first-run');
   await run(exePath, ['--version'], 180_000);
   await writeFile(metaPath(), JSON.stringify({ sha256: expectedSha, exe: path.join(version, exe), checkedAt: Date.now() } satisfies ToolMeta));
   // 旧版本目录：正在跑的进程已经把文件打开了，删掉不影响（Windows 上删不掉就留到下次）
@@ -116,7 +167,7 @@ function updateInBackground(meta: ToolMeta): void {
     if (sha === meta.sha256) {
       await writeFile(metaPath(), JSON.stringify({ ...meta, checkedAt: Date.now() } satisfies ToolMeta));
     } else {
-      await install(sha);
+      await install(sha, false);
     }
   })()
     .catch(() => { /* 下次再查；旧版照用 */ })
@@ -130,7 +181,10 @@ export async function ensureYtDlp(): Promise<string> {
     updateInBackground(meta);
     return path.join(rootDir(), meta.exe);
   }
-  installing ??= (async () => install(await latestSha256(archiveOrThrow().archive)))().finally(() => { installing = null; });
+  installing ??= (async () => install(await latestSha256(archiveOrThrow().archive), true))().finally(() => {
+    installing = null;
+    lastProgress = null;
+  });
   return installing;
 }
 

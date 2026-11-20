@@ -16,7 +16,7 @@
     "nativeHint": "Playing in the app's own player.",
     "nativeHintQuality": "Playing in the app's own player ({{quality}}).",
     "nativeLoading": "Getting the video…",
-    "nativeFirstRun": "First time playing in the app: downloading the playback component (about 40 MB). This may take a few minutes…",
+    "nativeFirstRun": "First time playing in the app: downloading the playback component",
     "consentBody": "On this network, YouTube requires sign-in to play. You can borrow the YouTube account you're signed in to in Chrome: it's read only on this computer, never uploaded or saved. macOS will ask whether to allow access to \"Chrome Safe Storage\". Click Allow.",
     "consentAccept": "Use Chrome sign-in and play",
     "consentCancel": "Cancel",
@@ -33,6 +33,15 @@
       "keychain-denied": "Keychain access wasn't granted, so the Chrome sign-in couldn't be read. Click Allow when you retry.",
       "failed": "Couldn't get the video. Try again later.",
       "playback": "The video failed to load. The link may have expired. Click Retry."
+    },
+    "toolStarting": "Connecting to the download server…",
+    "toolDownloading": "{{received}} / {{total}} MB ({{percent}}%)",
+    "toolDownloadingBytes": "{{received}} MB downloaded",
+    "toolPhase": {
+      "download": "Downloading…",
+      "verify": "Verifying the file…",
+      "unpack": "Unpacking…",
+      "first-run": "Running the first-launch check (about 30 seconds)…"
     }
   },
   "article": {

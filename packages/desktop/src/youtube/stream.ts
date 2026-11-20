@@ -34,7 +34,7 @@ import {
   ytDlpErrorReason,
   type YtDlpFailure,
 } from './streamUtils';
-import { ensureYtDlp, isYtDlpInstalled } from './ytDlpTool';
+import { currentToolProgress, ensureYtDlp, isYtDlpInstalled } from './ytDlpTool';
 
 export type StreamFailure = YtDlpFailure | 'still-blocked' | 'tool-unavailable' | ChromeLoginErrorCode;
 
@@ -154,3 +154,6 @@ registerCommand('youtube_stream_resolve', async a => {
 
 /** 界面据此决定加载文案：第一次要先下载播放组件 */
 registerCommand('youtube_stream_tool_ready', () => isYtDlpInstalled());
+
+/** 正在安装时的当前进度（界面中途打开时先拿一次，之后听 youtube-tool-progress 事件） */
+registerCommand('youtube_stream_tool_progress', () => currentToolProgress());

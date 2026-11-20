@@ -6,7 +6,7 @@
  * - youtube.chromeLogin = 'granted'：用户同意过借用 Chrome 里的 YouTube 登录。
  * 取流在主进程（packages/desktop/src/youtube/stream.ts，用 yt-dlp）。
  */
-import { invoke } from '@/platform';
+import { invoke, listen, type Unlisten } from '@/platform';
 
 const PLAYER_KEY = 'youtube.player';
 const CHROME_LOGIN_KEY = 'youtube.chromeLogin';
@@ -72,4 +72,24 @@ export async function isYouTubeToolReady(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** 第一次装播放组件的进度（主进程 youtube/ytDlpTool.ts 推的 youtube-tool-progress 事件） */
+export interface YouTubeToolProgress {
+  phase: 'download' | 'verify' | 'unpack' | 'first-run';
+  received: number;
+  /** 0 = 不知道总大小 */
+  total: number;
+}
+
+/** 先拿一次当前进度（安装已经在进行时），再持续收新进度；返回取消订阅 */
+export async function watchYouTubeToolProgress(onProgress: (p: YouTubeToolProgress) => void): Promise<Unlisten> {
+  const unlisten = await listen<YouTubeToolProgress>('youtube-tool-progress', e => onProgress(e.payload));
+  try {
+    const current = await invoke<YouTubeToolProgress | null>('youtube_stream_tool_progress');
+    if (current) onProgress(current);
+  } catch {
+    /* 拿不到就等事件 */
+  }
+  return unlisten;
 }

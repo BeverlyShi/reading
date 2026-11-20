@@ -1,12 +1,13 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { YouTubePlayer } from './YouTubePlayer';
 
-const mocks = vi.hoisted(() => ({ invoke: vi.fn(), openUrl: vi.fn(), isTauri: vi.fn(), checkEmbeddable: vi.fn() }));
+const mocks = vi.hoisted(() => ({ invoke: vi.fn(), openUrl: vi.fn(), isTauri: vi.fn(), checkEmbeddable: vi.fn(), listen: vi.fn() }));
 vi.mock('@/platform', async importOriginal => ({
   ...(await importOriginal<typeof import('@/platform')>()),
   invoke: mocks.invoke,
   openUrl: mocks.openUrl,
+  listen: mocks.listen,
 }));
 vi.mock('@/services/env', () => ({ isTauri: mocks.isTauri }));
 vi.mock('@/services/youtubeEmbed', () => ({ checkYouTubeEmbeddable: mocks.checkEmbeddable }));
@@ -176,13 +177,27 @@ describe('YouTubePlayer：在 app 里播放', () => {
     await waitFor(() => expect(document.querySelector('video')).toHaveAttribute('src', STREAM));
   });
 
-  it('第一次用要先下载播放组件：加载文案说明', async () => {
+  it('第一次用要先下载播放组件：显示下载进度，之后报阶段', async () => {
     localStorage.setItem('youtube.player', 'native');
-    mocks.invoke.mockImplementation((cmd: string) => (
-      cmd === 'youtube_stream_tool_ready' ? Promise.resolve(false) : new Promise(() => {})
-    ));
-    render(<YouTubePlayer videoId="M7lc1UVf-VE" />);
-    expect(await screen.findByText(/要先下载播放组件/)).toBeInTheDocument();
+    let push!: (payload: unknown) => void;
+    const unlisten = vi.fn();
+    mocks.listen.mockImplementation((_event: string, handler: (e: { payload: unknown }) => void) => {
+      push = payload => handler({ payload });
+      return Promise.resolve(unlisten);
+    });
+    mocks.invoke.mockImplementation((cmd: string) => {
+      if (cmd === 'youtube_stream_tool_ready') return Promise.resolve(false);
+      if (cmd === 'youtube_stream_tool_progress') return Promise.resolve({ phase: 'download', received: 10 * 1024 * 1024, total: 40 * 1024 * 1024 });
+      return new Promise(() => {});
+    });
+    const { unmount } = render(<YouTubePlayer videoId="M7lc1UVf-VE" />);
+    expect(await screen.findByText('第一次在 app 里播放，要先下载播放组件')).toBeInTheDocument();
+    expect(await screen.findByText('10.0 / 40.0 MB（25%）')).toBeInTheDocument();
+    expect(mocks.listen).toHaveBeenCalledWith('youtube-tool-progress', expect.any(Function));
+    act(() => push({ phase: 'first-run', received: 1, total: 1 }));
+    expect(screen.getByText('正在做首次启动检查，约半分钟…')).toBeInTheDocument();
+    unmount();
+    expect(unlisten).toHaveBeenCalled();
   });
 
   it('上传者禁止外站播放：提示卡里也能在 app 里播放', async () => {
