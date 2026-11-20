@@ -33,6 +33,12 @@ describe('checkWikiFile：页面', () => {
     expect(check.problems[0]).toMatch(/一级标题和页面名/);
   });
 
+  it('改前就有的同名一级标题不报（主题介绍.md 开头的「# 主题介绍」）', async () => {
+    const before = '# 主题介绍\n\n- [[甲]]（待研究）：\n';
+    const after = '# 主题介绍\n\n- [[甲]]（研究中）：简介\n';
+    expect((await checkWikiFile('主题介绍.md', after, before, d)).problems).toEqual([]);
+  });
+
   it('模块代码块坏了 → 带写法提示', async () => {
     const check = await checkWikiFile('主题/笔记.md', '正文\n\n```reading-module {not json}\nx\n```\n', null, d);
     expect(check.problems.join('\n')).toMatch(/模块代码块格式不对/);

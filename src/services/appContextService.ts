@@ -285,9 +285,20 @@ export function buildAppContext(input: AppContextInput): AppContext {
   return out;
 }
 
+/** 节点在不在内置助手的面板里（面板根带 .ag-root） */
+function inAgentPanel(node: Node | null): boolean {
+  const el = node instanceof Element ? node : node?.parentElement ?? null;
+  return !!el?.closest('.ag-root');
+}
+
 function readSelection(): string | null {
   try {
-    return typeof window !== 'undefined' ? window.getSelection()?.toString() ?? null : null;
+    if (typeof window === 'undefined') return null;
+    const sel = window.getSelection();
+    if (!sel) return null;
+    // 助手面板里选中的（自己发过的话、助手的回复）不是「用户在 app 里选中的内容」，不报
+    if (inAgentPanel(sel.anchorNode) || inAgentPanel(sel.focusNode)) return null;
+    return sel.toString();
   } catch {
     return null;
   }

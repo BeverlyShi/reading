@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  appendIntro, introEntries, introLine, introOf, introTitles, normalizeIntro, parseIntroStatus, removeIntros, restoreIntros,
+  appendIntro, dropEmptyDuplicateIntros, introEntries, introLine, introOf, introTitles, normalizeIntro, parseIntroStatus, removeIntros, restoreIntros,
   setIntroStatuses, TOPIC_INTRO_HEADER, upgradeIntroText,
 } from '../topicIntro';
 
@@ -114,5 +114,19 @@ describe('行里的研究状态', () => {
     expect(upgradeIntroText(next, topics)).toBe(next);
     expect(upgradeIntroText(null, [])).toBeNull();
     expect(upgradeIntroText(null, [topics[0]])).toBe(`${TOPIC_INTRO_HEADER}\n- [[美债]]（研究中）：\n`);
+  });
+});
+
+describe('dropEmptyDuplicateIntros', () => {
+  it('同名两行：去掉空简介那行，留写了简介的', () => {
+    const text = '# 主题介绍\n\n- [[甲]]（待研究）：简介甲\n- [[乙]]（待研究）：\n- [[甲]]（待研究）：\n';
+    expect(dropEmptyDuplicateIntros(text)).toBe('# 主题介绍\n\n- [[甲]]（待研究）：简介甲\n- [[乙]]（待研究）：\n');
+  });
+
+  it('空行在前也去掉；都空着留第一行；两行都写了简介不动', () => {
+    expect(dropEmptyDuplicateIntros('- [[甲]]（待研究）：\n- [[甲]]（研究中）：简介\n')).toBe('- [[甲]]（研究中）：简介\n');
+    expect(dropEmptyDuplicateIntros('- [[甲]]（待研究）：\n- [[甲]]（待研究）：\n')).toBe('- [[甲]]（待研究）：\n');
+    const both = '- [[甲]]：一\n- [[甲]]：二\n';
+    expect(dropEmptyDuplicateIntros(both)).toBe(both);
   });
 });

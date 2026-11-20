@@ -1233,7 +1233,9 @@ export async function checkPageMarkdown(
     }
   };
   await collect(async () => problems.push(...await checkNewModules(body, lang)));
-  if (opts.title && normalizeLeadingTitle(body, opts.title).change === 'removed') {
+  // 只报这次写出来的：改前就有的（比如「主题介绍.md」开头的「# 主题介绍」）不算，不然助手每改一次都被拦着去删用户的标题
+  const repeatsTitle = (text: string) => !!opts.title && normalizeLeadingTitle(text, opts.title).change === 'removed';
+  if (repeatsTitle(body) && !(opts.before && repeatsTitle(splitPage(opts.before).body))) {
     problems.push(pick(lang, {
       zh: '正文开头的一级标题和页面名（文件名）重复：页面名已经在页头显示，把这一行删掉。',
       en: 'The level-1 heading at the top of the body repeats the page name (the file name), which is already shown as the page title; delete that line.',

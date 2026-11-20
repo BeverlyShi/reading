@@ -18,7 +18,7 @@ import { parsePage, setQuestionStatus, type QuestionStatus } from '@/services/wi
 import { noteAppRewrite } from '@/services/wiki/pageAttribution';
 import type { WikiIndex } from '@/services/wiki/wikiIndex';
 import { commitWiki, readFile, writeFile } from '@/services/wiki/wikiService';
-import { introEntries, readTopicIntro, updateTopicIntro, upgradeIntroText } from './topicIntro';
+import { dedupeTopicIntro, introEntries, readTopicIntro, updateTopicIntro, upgradeIntroText } from './topicIntro';
 
 /** 改页头 status；页面读不出（原生文档格式不对）原样返回 */
 function withStatus(text: string, status: QuestionStatus): string {
@@ -34,6 +34,8 @@ function withStatus(text: string, status: QuestionStatus): string {
  * 文件不在、某一页读写失败都只跳过；不提交 git（调用方收尾统一提交）。
  */
 export async function syncStatusesFromIntro(root: string, index: WikiIndex): Promise<string[]> {
+  // 先收拾同名的空简介重复行（助手建主题时和 app 自动补的那一行撞车），失败不拦同步
+  await dedupeTopicIntro(root).catch(e => console.warn('[topicIntroSync] failed to dedupe intro lines, skipped:', e));
   const text = await readTopicIntro(root);
   if (text === null) return [];
   const entries = introEntries(text);

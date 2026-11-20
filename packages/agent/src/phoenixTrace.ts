@@ -39,7 +39,8 @@ export interface CallInfo {
 interface Round {
   prompt: string;
   startedAt: number;
-  firstMessage: number;
+  /** 这一轮的消息，按 message_end 事件收（不按 session.messages 的下标切：轮中自动压缩会把前面的消息换成摘要，下标就错了） */
+  messages: unknown[];
   calls: CallInfo[];
   collector: import('@reading/mcp/eval/trace').TraceCollector;
 }
@@ -189,7 +190,7 @@ export async function createRoundTracer(
   let roundNo = 0;
 
   const finish = async (r: Round, aborted: boolean) => {
-    const messages = session.messages.slice(r.firstMessage);
+    const messages = r.messages;
     if (aborted) r.collector.markAborted('error', '用户点了停止');
     const usage = sumUsage(messages);
     const model = opts.model();
@@ -229,7 +230,9 @@ export async function createRoundTracer(
     if (!round) return;
     round.collector.onEvent(event as never);
     if (event.type === 'message_end') {
-      const call = callInfoOf((event as { message?: unknown }).message);
+      const message = (event as { message?: unknown }).message;
+      round.messages.push(message);
+      const call = callInfoOf(message);
       if (call) round.calls.push(call);
     }
     if (event.type === 'agent_settled') {
@@ -243,7 +246,7 @@ export async function createRoundTracer(
     begin(prompt) {
       if (round) return;
       roundNo += 1;
-      round = { prompt, startedAt: Date.now(), firstMessage: session.messages.length, calls: [], collector: createTraceCollector() };
+      round = { prompt, startedAt: Date.now(), messages: [], calls: [], collector: createTraceCollector() };
     },
     dispose() {
       unsubscribe();

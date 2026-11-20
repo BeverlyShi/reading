@@ -223,6 +223,31 @@ export function removeIntros(text: string, titles: string[]): { text: string; re
   return removed.length ? { text: kept.join(eol), removed } : { text, removed };
 }
 
+/**
+ * 同一个主题写了好几行时，去掉简介空着的那几行（同主题另有写了简介的行才去；都空着留第一行）。
+ * 来由：助手建主题文件夹后 app 先补了一行空简介，助手随后又补一行带简介的，两行同名。
+ * 两行都写了简介的不动（都是人写的内容）。没有要去的原样返回。
+ */
+export function dropEmptyDuplicateIntros(text: string): string {
+  const rows = scan(text);
+  const lines = new Map<string, Array<{ index: number; empty: boolean }>>();
+  rows.forEach((row, index) => {
+    if (row.title === null) return;
+    const parts = splitLine(row.line);
+    const list = lines.get(row.title) ?? [];
+    list.push({ index, empty: !parts?.intro });
+    lines.set(row.title, list);
+  });
+  const drop = new Set<number>();
+  for (const list of lines.values()) {
+    if (list.length < 2) continue;
+    const keep = list.find(item => !item.empty) ?? list[0];
+    for (const item of list) if (item !== keep && item.empty) drop.add(item.index);
+  }
+  if (drop.size === 0) return text;
+  return rows.filter((_, index) => !drop.has(index)).map(row => row.line).join(eolOf(text));
+}
+
 /** 把删掉的行插回原位（已经又有这个主题的行就跳过） */
 export function restoreIntros(text: string, removed: RemovedIntro[]): string {
   const eol = eolOf(text);
@@ -310,6 +335,18 @@ export function restoreTopicIntros(root: string, removed: RemovedIntro[]): Promi
     if (before === null) return;
     const after = restoreIntros(before, removed);
     if (after !== before) await writeFile(root, TOPIC_INTRO_REL, after);
+  });
+}
+
+/** 去掉同名主题的空简介重复行（dropEmptyDuplicateIntros）；返回有没有改 */
+export function dedupeTopicIntro(root: string): Promise<boolean> {
+  return enqueue(async () => {
+    const before = await readTopicIntro(root);
+    if (before === null) return false;
+    const after = dropEmptyDuplicateIntros(before);
+    if (after === before) return false;
+    await writeFile(root, TOPIC_INTRO_REL, after);
+    return true;
   });
 }
 
