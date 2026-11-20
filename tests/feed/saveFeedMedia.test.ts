@@ -3,7 +3,7 @@
  *
  * 覆盖：正文有音频链接 → 条目链接是已知平台单集页（小宇宙）按链接导入，否则按音频直链导入成
  * 音视频书（来源能被转写时重新解析）、简介去掉音频段转纯文本；音频地址没后缀时退回按单集页链接导入；
- * YouTube 视频按链接导入；普通文章不变；重复时按同一个来源地址认旧账。导入全靠注入，不联网不碰库。
+ * YouTube 视频走插件同款 extension 源（简介当正文）；普通文章不变；重复时按同一个来源地址认旧账。导入全靠注入，不联网不碰库。
  */
 import { describe, expect, it, vi } from 'vitest';
 import { planSave, saveToLibrary, type SaveToLibraryDeps } from '../../src/services/feed/saveToLibrary';
@@ -57,10 +57,31 @@ describe('planSave', () => {
       .toMatchObject({ kind: 'episode', identity: odd });
   });
 
-  it('YouTube 视频：不走正文载荷，按视频链接导入（和手动贴链接一样）', () => {
+  it('YouTube 视频：走插件同款 extension 源，简介当正文（按链接导入会被 Readability 拒掉）', () => {
     const link = 'https://www.youtube.com/watch?v=2hJkprFnzhY';
-    expect(planSave(makeItem({ link, contentHtml: '<p>简介</p>' }), FEED))
-      .toEqual({ kind: 'source', source: { type: 'path', path: link }, identity: link });
+    const plan = planSave(makeItem({ link, title: '第 13 讲', contentHtml: '<p>简介</p>' }), FEED);
+    expect(plan).toMatchObject({
+      kind: 'source',
+      identity: link,
+      source: { type: 'extension', path: link, extensionPayload: { url: link, title: '第 13 讲', html: '<p>简介</p>', siteName: FEED.title } },
+    });
+  });
+
+  it('YouTube 视频没有简介也能收：正文为空', () => {
+    const link = 'https://youtu.be/2hJkprFnzhY';
+    const plan = planSave(makeItem({ link, contentHtml: null }), FEED);
+    expect(plan.kind === 'source' && plan.source.type === 'extension' && plan.source.extensionPayload.html).toBe('');
+  });
+
+  it('YouTube 收录交给文章解析器：不联网、不报 READABILITY_FAILED，标题与频道名照收', async () => {
+    const { ArticleParser } = await import('../../src/services/parsers/article');
+    const link = 'https://www.youtube.com/watch?v=2hJkprFnzhY';
+    for (const contentHtml of ['<p>简介</p>', null]) {
+      const plan = planSave(makeItem({ link, title: '第 13 讲', contentHtml }), FEED);
+      if (plan.kind !== 'source') throw new Error('expected source plan');
+      const parsed = await new ArticleParser().quickParse(plan.source);
+      expect(parsed).toMatchObject({ title: '第 13 讲', author: FEED.title, format: 'article' });
+    }
   });
 
   it('普通文章不变：有正文走 extension 载荷', () => {
