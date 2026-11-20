@@ -9,10 +9,7 @@
     "playerTitle": "YouTube video player",
     "loading": "Loading player…",
     "networkHintBefore": "Requires an internet connection. If the video won't play, you can",
-    "networkHintAfter": ".",
-    "signInBefore": ", or ",
-    "signIn": "sign in to YouTube",
-    "signInAfter": " and try again."
+    "networkHintAfter": "."
   },
   "article": {
     "empty": "No content",

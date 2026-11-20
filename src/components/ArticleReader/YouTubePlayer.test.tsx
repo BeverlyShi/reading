@@ -1,16 +1,12 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { YouTubePlayer } from './YouTubePlayer';
 
-const mocks = vi.hoisted(() => ({
-  invoke: vi.fn(), openUrl: vi.fn(), isTauri: vi.fn(), checkEmbeddable: vi.fn(),
-  listen: vi.fn(async (_event: string, _handler: (e: { payload: unknown }) => void) => () => {}),
-}));
+const mocks = vi.hoisted(() => ({ invoke: vi.fn(), openUrl: vi.fn(), isTauri: vi.fn(), checkEmbeddable: vi.fn() }));
 vi.mock('@/platform', async importOriginal => ({
   ...(await importOriginal<typeof import('@/platform')>()),
   invoke: mocks.invoke,
   openUrl: mocks.openUrl,
-  listen: mocks.listen,
 }));
 vi.mock('@/services/env', () => ({ isTauri: mocks.isTauri }));
 vi.mock('@/services/youtubeEmbed', () => ({ checkYouTubeEmbeddable: mocks.checkEmbeddable }));
@@ -90,24 +86,5 @@ describe('YouTubePlayer', () => {
     mocks.invoke.mockResolvedValue('http://127.0.0.1:17872/youtube/M7lc1UVf-VE');
     render(<YouTubePlayer videoId="M7lc1UVf-VE" />);
     expect(await screen.findByTitle('YouTube 视频播放器')).toBeInTheDocument();
-  });
-
-  it('desktop: 「登录 YouTube」打开 app 内登录窗口，登录成功后重新加载播放器', async () => {
-    mocks.invoke.mockImplementation(async (cmd: string) => (
-      cmd === 'get_youtube_player_url' ? 'http://127.0.0.1:17872/youtube/M7lc1UVf-VE' : true
-    ));
-    render(<YouTubePlayer videoId="M7lc1UVf-VE" />);
-    const frame = await screen.findByTitle('YouTube 视频播放器');
-    fireEvent.click(screen.getByRole('button', { name: '登录 YouTube' }));
-    expect(mocks.invoke).toHaveBeenCalledWith('youtube_sign_in');
-
-    await waitFor(() => expect(mocks.listen).toHaveBeenCalledWith('youtube-signed-in', expect.any(Function)));
-    const handler = mocks.listen.mock.calls[0][1];
-    act(() => handler({ payload: { ok: false } }));
-    expect(screen.getByTitle('YouTube 视频播放器')).toBe(frame);
-    act(() => handler({ payload: { ok: true } }));
-    const reloaded = screen.getByTitle('YouTube 视频播放器');
-    expect(reloaded).not.toBe(frame);
-    expect(reloaded).toHaveAttribute('src', 'http://127.0.0.1:17872/youtube/M7lc1UVf-VE');
   });
 });

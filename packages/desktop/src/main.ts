@@ -22,7 +22,6 @@ import './photos';
 import './remotePdf';
 import './transcribe';
 import './zhihu';
-import { isGoogleSignInUrl, openYouTubeSignIn } from './youtubeSignIn';
 import { stopWikiWatcher } from './wikiWatcher';
 import { registerPreviewCommands } from './preview';
 import { registerProtocolHandlers, registerSchemes } from './protocol';
@@ -139,13 +138,8 @@ function createWindow(): BrowserWindow {
 
   win.once('ready-to-show', () => win.show());
 
-  // 新窗口、跳到外站一律交给系统浏览器；YouTube 播放器里点「Sign in」除外：在 app 里登录，
-  // 登录状态才落进播放器用的这个会话（见 youtubeSignIn.ts）
+  // 新窗口、跳到外站一律交给系统浏览器
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (isGoogleSignInUrl(url)) {
-      void openYouTubeSignIn(url);
-      return { action: 'deny' };
-    }
     if (/^https?:/.test(url)) void shell.openExternal(url);
     return { action: 'deny' };
   });
