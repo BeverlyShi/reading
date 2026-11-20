@@ -1,17 +1,20 @@
 /**
  * AddSourcePanel.test.tsx — 「添加订阅源」面板：精选目录（分类徽标单选、搜索、卡片订阅 / 已订阅）与粘贴网址的识别
  * （回车立刻识别、停手半秒自动识别；预览卡订阅进所选分类；已订阅「去看看」；候选；没找到「导入为资料」）。
- * 识别本身（previewFeed）打桩，只看面板怎么呈现；inboxStore 换成同形的小 zustand store。
+ * 打关键词时目录下面的苹果播客搜索结果（停手半秒再搜、订阅 / 已订阅、没搜到不出这一组）。
+ * 识别本身（previewFeed）与播客搜索（searchPodcasts）打桩，只看面板怎么呈现；inboxStore 换成同形的小 zustand store。
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Feed } from '@/services/feed/types';
 import type { FeedPreview } from '@/services/feed/previewFeed';
+import type { PodcastSearchResult } from '@/services/feed/podcastSearch';
 import { useInboxStore } from '@/stores/inboxStore';
 import { AddSourcePanel } from '../AddSourcePanel';
 
 const state = vi.hoisted(() => ({
   preview: vi.fn(async (_input: string): Promise<FeedPreview> => ({ kind: 'none' })),
+  searchPodcasts: vi.fn(async (_term: string): Promise<PodcastSearchResult[]> => []),
   addFeed: vi.fn(async (url: string) => ({ id: 'new', title: `源 ${url}` })),
   followDirectoryFeeds: vi.fn(async () => ['n1']),
   unsubscribeFeeds: vi.fn(() => vi.fn()),
@@ -23,6 +26,7 @@ vi.mock('@/services/feed/previewFeed', async importOriginal => ({
   ...(await importOriginal<typeof import('@/services/feed/previewFeed')>()),
   previewFeed: state.preview,
 }));
+vi.mock('@/services/feed/podcastSearch', () => ({ searchPodcasts: state.searchPodcasts }));
 vi.mock('@/stores/inboxStore', async () => {
   const { create } = await import('zustand');
   const useInboxStore = create<Record<string, unknown>>(() => ({
@@ -162,5 +166,59 @@ describe('粘贴网址', () => {
     fireEvent.click(screen.getByRole('button', { name: '导入为资料' }));
     expect(handlers.onOpenChange).toHaveBeenCalledWith(false);
     expect(handlers.onImportUrl).toHaveBeenCalledWith('https://a.com/some-article');
+  });
+});
+
+describe('播客搜索', () => {
+  const LEX: PodcastSearchResult = {
+    feedUrl: 'https://lexfridman.com/feed/podcast/', title: 'Lex Fridman Podcast', author: 'Lex Fridman',
+    artworkUrl: 'https://is1-ssl.mzstatic.com/l/100x100bb.jpg', genre: 'Technology', episodeCount: 500,
+  };
+  const SANWUHUAN: PodcastSearchResult = {
+    feedUrl: 'https://proxy.wavpub.com/35huan.xml', title: '三五环', author: '刘飞Lufy', artworkUrl: null, genre: '科技', episodeCount: 231,
+  };
+
+  it('打关键词停手半秒才搜；目录下面出「播客」一组：节目名、作者 · 集数，点订阅选分类即订', async () => {
+    vi.useFakeTimers();
+    state.searchPodcasts.mockResolvedValueOnce([LEX]);
+    renderPanel();
+    type('Lex');
+    expect(state.searchPodcasts).not.toHaveBeenCalled();
+    expect(screen.getByText('正在搜索苹果播客…')).toBeInTheDocument();
+    await act(async () => { vi.advanceTimersByTime(500); });
+    vi.useRealTimers();
+    expect(state.searchPodcasts).toHaveBeenCalledWith('Lex', expect.anything());
+    const group = within(await screen.findByRole('region', { name: '播客' }));
+    expect(group.getByText('Lex Fridman Podcast')).toBeInTheDocument();
+    expect(group.getByText('Lex Fridman · 500 集')).toBeInTheDocument();
+
+    fireEvent.click(group.getByRole('button', { name: '订阅：Lex Fridman Podcast' }));
+    fireEvent.click(await screen.findByRole('option', { name: /博客/ }));
+    await waitFor(() => expect(state.addFeed).toHaveBeenCalledWith('https://lexfridman.com/feed/podcast/', 'f1'));
+  });
+
+  it('订过的显示「已订阅」；目录没匹配时「没找到」照常说，播客照常列', async () => {
+    useInboxStore.setState({ feeds: [feed('s1', '三五环', 'https://proxy.wavpub.com/35huan.xml')] });
+    state.searchPodcasts.mockResolvedValueOnce([SANWUHUAN]);
+    renderPanel();
+    type('三五环');
+    expect(screen.getByText('推荐源里没有找到「三五环」')).toBeInTheDocument();
+    const group = within(await screen.findByRole('region', { name: '播客' }, { timeout: 2000 }));
+    expect(group.getByRole('button', { name: '取消订阅：三五环' })).toBeInTheDocument();
+  });
+
+  it('没搜到或接口失败：这一组不出现，不弹报错；粘贴网址时不搜', async () => {
+    state.searchPodcasts.mockRejectedValueOnce(new Error('offline'));
+    renderPanel();
+    type('完全对不上的词');
+    await waitFor(() => expect(state.searchPodcasts).toHaveBeenCalled(), { timeout: 2000 });
+    await waitFor(() => expect(screen.queryByText('正在搜索苹果播客…')).not.toBeInTheDocument());
+    expect(screen.queryByRole('region', { name: '播客' })).not.toBeInTheDocument();
+    expect(state.toast.error).not.toHaveBeenCalled();
+
+    state.searchPodcasts.mockClear();
+    type('https://a.com');
+    await new Promise(resolve => setTimeout(resolve, 600));
+    expect(state.searchPodcasts).not.toHaveBeenCalled();
   });
 });

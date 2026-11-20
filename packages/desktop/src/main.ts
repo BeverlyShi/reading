@@ -22,6 +22,7 @@ import './photos';
 import './remotePdf';
 import './transcribe';
 import './zhihu';
+import { shutdownYouTubeStream } from './youtube/stream';
 import { stopWikiWatcher } from './wikiWatcher';
 import { registerPreviewCommands } from './preview';
 import { registerProtocolHandlers, registerSchemes } from './protocol';
@@ -212,5 +213,6 @@ app.on('will-quit', () => {
   stopWikiWatcher();
   shutdownRelay();
   shutdownAgent();
+  shutdownYouTubeStream();
   closeDb();
 });

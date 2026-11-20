@@ -8,6 +8,10 @@
  * （id 形如 `feed:<itemId>`），正文由 props 直接给，进度只落在内存里。只看不划就不留任何
  * 痕迹，「收录」的门槛靠这一条守住。
  *
+ * 播客单集（正文里有 a.feed-audio）在正文上方放一个播放器、直接收听；YouTube 视频由 ArticleReader
+ * 按 link 嵌入播放器，下面是视频简介。这两类都不现抓全文（对视频页、播客网页跑 Readability 只会抓到杂物），
+ * 也不自动转写——收进主题后再手动转写。
+ *
  * 只给摘要的源（多数镜像源）在打开这一屏时现抓一次全文（ensureContent），抓到就落库并原地
  * 换成正文；抓不动才退回「标题 + 摘要 + 去浏览器看」那一屏。
  *
@@ -41,6 +45,8 @@ import { useTranslationStore } from '@/stores/translationStore';
 import { useSaveExcerpt } from '@/hooks/useSaveExcerpt';
 import { translate } from '@/services/translationService';
 import { isTauri } from '@/services/env';
+import { feedAudioUrl, stripFeedAudio } from '@/services/feed/feedMedia';
+import { getYouTubeVideoId } from '@/services/youtube';
 import { getReaderHeight, getReaderWidth } from '@/pages/ReaderPage/helpers';
 import type { Book } from '@/types/book';
 import type { SelectionParams } from '@/types/translation';
@@ -48,6 +54,28 @@ import { CollectSplitButton, SavedTag, useCollectItem, useSavedTopicLabel } from
 import { deleteItems } from './feedActions';
 import { feedItemShortId } from '@reading/core/tools';
 import { aiCompanionAvailable, askAiAbout } from '@/services/aiCompanion';
+
+/**
+ * 播客单集的播放器：原生音频控件，点了才开始加载（preload=none，打开条目不白拉一整集）。
+ * 这里只是试听，不转写；收进主题后在音视频页里才有波形、倍速与转写。
+ */
+function FeedAudioPlayer({ src }: { src: string }) {
+  const { t } = useTranslation('feeds');
+  const [failed, setFailed] = useState(false);
+  return (
+    <div className="mb-6">
+      <audio
+        controls
+        preload="none"
+        src={src}
+        aria-label={t('reader.audioPlayer')}
+        className="w-full"
+        onError={() => setFailed(true)}
+      />
+      {failed && <p role="status" className="mt-2 text-meta text-muted-foreground">{t('reader.audioFailed')}</p>}
+    </div>
+  );
+}
 
 /** 临时 Book：只为喂 ArticleReader，绝不落库（`feed:` 前缀是它的身份证）。 */
 function toTempBook(itemId: string, title: string, link: string | null): Book {
@@ -158,13 +186,21 @@ export function FeedItemReaderPane({
   // 这个 effect 随之重跑并直接返回；抓不动就落回退化视图。
   const hasContent = !!item?.contentHtml;
   const hasLink = !!item?.link;
+  const isVideo = !!getYouTubeVideoId(item?.link);
   useEffect(() => {
-    if (hasContent || !hasLink) return;
+    if (hasContent || !hasLink || isVideo) return;
     let cancelled = false;
     setFetchingContent(true);
     void ensureContent(itemId).finally(() => { if (!cancelled) setFetchingContent(false); });
     return () => { cancelled = true; };
-  }, [itemId, hasContent, hasLink, ensureContent]);
+  }, [itemId, hasContent, hasLink, isVideo, ensureContent]);
+
+  // 播客：正文最前面那个音频链接换成播放器，正文里不再显示它
+  const audioUrl = useMemo(() => feedAudioUrl(item?.contentHtml), [item?.contentHtml]);
+  const bodyHtml = useMemo(() => {
+    if (!item?.contentHtml) return isVideo ? '<p></p>' : null;
+    return audioUrl ? stripFeedAudio(item.contentHtml) || '<p></p>' : item.contentHtml;
+  }, [item?.contentHtml, audioUrl, isVideo]);
 
   // j/→ 下一篇、k/← 上一篇；在输入框里打字不算翻篇，带修饰键的组合也让给系统。
   // 收录菜单或放进主题弹窗开着时一律不翻篇；落在正文上的空格也拦住，免得菜单开着时底下的正文在滚。
@@ -373,12 +409,12 @@ export function FeedItemReaderPane({
             >
               <Trash2 className="size-3" />
             </Button>
-            {item.contentHtml && <DocHeadSettingsButton onClick={() => setSettingsOpen(true)} />}
+            {bodyHtml && <DocHeadSettingsButton onClick={() => setSettingsOpen(true)} />}
             {focus && <DocHeadFocusButton focused={focus.focused} onToggle={focus.onToggle} />}
           </>
         )}
       />
-      {item.contentHtml ? (
+      {bodyHtml ? (
         <div
           ref={contentRef}
           className="relative min-h-0 flex-1"
@@ -389,7 +425,8 @@ export function FeedItemReaderPane({
           <ArticleReader
             key={item.id}
             book={book}
-            html={item.contentHtml}
+            html={bodyHtml}
+            header={audioUrl ? <FeedAudioPlayer key={audioUrl} src={audioUrl} /> : undefined}
             settings={readerSettings}
             onProgress={handleProgress}
             onSelect={handleSelected}

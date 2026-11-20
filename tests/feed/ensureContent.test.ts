@@ -56,6 +56,12 @@ beforeEach(() => {
 });
 
 describe('ensureContent', () => {
+  it('YouTube 视频不抓（阅读面板直接嵌播放器）', async () => {
+    useInboxStore.setState({ items: [makeItem({ link: 'https://www.youtube.com/watch?v=2hJkprFnzhY' })] });
+    await useInboxStore.getState().ensureContent('i1');
+    expect(fetchFullContent).not.toHaveBeenCalled();
+  });
+
   it('feed 自带全文的不再抓', async () => {
     useInboxStore.setState({ items: [makeItem({ contentHtml: '<p>源里就有</p>' })] });
     await useInboxStore.getState().ensureContent('i1');

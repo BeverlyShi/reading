@@ -5,11 +5,20 @@
  * 用，当作插件导入那种「正文已在手」的 source 喂给 importBook，一次网络都不打；只给摘要的
  * 源才退回按 link 走 Readability 抓全文——与资料导入完全同一条链路，口径不会分叉。
  *
+ * 播客与视频先分流（批 3）：正文里有音频链接（a.feed-audio）的是播客单集，落成音视频书——条目链接
+ * 是已知平台的单集页（如小宇宙）就按链接导入，否则拿音频直链当来源（转写前从来源重新解析音频，
+ * 直链由 directAudio 适配器认）；条目链接是 YouTube 视频的走插件导入同款 extension 源（简介当正文）。
+ *
  * 幂等是硬要求：阅读页的「收录」和「一划即收」可能先后打到同一条上，已经 saved 的
  * 直接把旧 bookId 还回去，不重复导入。
  */
 import i18n from '@/i18n';
 import * as feedRepo from './feedRepo';
+import { feedAudioUrl, stripFeedAudio } from './feedMedia';
+import { getYouTubeVideoId } from '../youtube';
+import { isAudioFileUrl, isPodcastUrl } from '../podcast';
+import { htmlToPlainText } from '../podcast/util';
+import type { ResolvedEpisode } from '../podcast';
 import type { ParseSource } from '../parsers/base';
 import type { Feed, FeedItem } from './types';
 
@@ -22,8 +31,12 @@ type ImportBookFn = (
   feedId: string,
 ) => Promise<{ id: string }>;
 
+/** 播客单集按已知音频地址导入（bookService.importResolvedPodcastEpisode） */
+type ImportEpisodeFn = (episode: ResolvedEpisode, feedId: string) => Promise<{ id: string }>;
+
 export interface SaveToLibraryDeps {
   importBook?: ImportBookFn;
+  importEpisode?: ImportEpisodeFn;
   findBookBySourceUrl?: (url: string) => Promise<{ id: string } | null>;
   markSaved?: (itemId: string, bookId: string) => Promise<void>;
 }
@@ -40,6 +53,59 @@ export interface SaveToLibraryResult {
  */
 function itemPath(item: FeedItem, feed: Feed): string {
   return item.link ?? `${feed.url}#${encodeURIComponent(item.guid)}`;
+}
+
+/** 怎么收：交给 importBook 的来源，或一期音频地址已知的播客单集；identity 是查重认旧账用的来源地址 */
+type SavePlan =
+  | { kind: 'source'; source: ParseSource; identity: string }
+  | { kind: 'episode'; episode: ResolvedEpisode; identity: string };
+
+export function planSave(item: FeedItem, feed: Feed): SavePlan {
+  // ① 播客单集：落成音视频书（转写要能从 source_url 重新解析出音频）
+  const audioUrl = feedAudioUrl(item.contentHtml);
+  if (audioUrl) {
+    if (item.link && isPodcastUrl(item.link) && !isAudioFileUrl(item.link)) {
+      return { kind: 'source', source: { type: 'path', path: item.link }, identity: item.link };
+    }
+    if (isAudioFileUrl(audioUrl) || !item.link) {
+      const notes = item.contentHtml ? htmlToPlainText(stripFeedAudio(item.contentHtml)) : '';
+      return {
+        kind: 'episode',
+        identity: audioUrl,
+        episode: {
+          episodeUrl: audioUrl,
+          audioUrl,
+          title: item.title,
+          podcastName: feed.title,
+          ...(notes ? { description: notes } : {}),
+        },
+      };
+    }
+    // 音频地址看不出是音频文件（没有后缀）：按单集页链接导入，由通用探测在页面 / RSS 里找音频
+    return { kind: 'source', source: { type: 'path', path: item.link }, identity: item.link };
+  }
+  // ② YouTube 视频：和 Chrome 插件收 YouTube 同一条路（extension 源，视频简介当正文，没有简介也能收）。
+  //    不能按链接导入：YouTube 页面要跑 JS，Readability 抽不出正文，会报 READABILITY_FAILED。
+  //    原链接留在 source_url，阅读页据此挂播放器。
+  if (item.link && getYouTubeVideoId(item.link)) {
+    return {
+      kind: 'source',
+      source: {
+        type: 'extension',
+        path: item.link,
+        extensionPayload: {
+          url: item.link,
+          title: item.title,
+          html: item.contentHtml ?? '',
+          siteName: feed.title,
+          ...(item.publishedAt != null ? { capturedAt: item.publishedAt } : {}),
+        },
+      },
+      identity: item.link,
+    };
+  }
+  // ③ 其余照旧
+  return { kind: 'source', source: buildSource(item, feed), identity: itemPath(item, feed) };
 }
 
 function buildSource(item: FeedItem, feed: Feed): ParseSource {
@@ -70,23 +136,27 @@ export async function saveToLibrary(
   if (item.status === 'saved' && item.savedBookId) return { bookId: item.savedBookId, created: false };
 
   const markSaved = deps.markSaved ?? feedRepo.markSaved;
-  const source = buildSource(item, feed);
+  const plan = planSave(item, feed);
 
   // bookService 拖着全套解析器（pdfjs 等）一起进来，静态引它会把整条收件箱链路——连带
   // 只读红点的 inboxStore——都绑上这坨东西。真要收录时才现取（模块解析有缓存，不亏）。
   let bookId: string;
   let created = true;
   try {
-    const importBook = deps.importBook ?? (await import('../bookService')).importBook;
-    const book = await importBook(source, undefined, undefined, undefined, feed.id);
-    bookId = book.id;
+    if (plan.kind === 'episode') {
+      const importEpisode = deps.importEpisode ?? (await import('../bookService')).importResolvedPodcastEpisode;
+      bookId = (await importEpisode(plan.episode, feed.id)).id;
+    } else {
+      const importBook = deps.importBook ?? (await import('../bookService')).importBook;
+      bookId = (await importBook(plan.source, undefined, undefined, undefined, feed.id)).id;
+    }
   } catch (error) {
     // 这篇早先从别处（插件、手动贴链接）导入过：认下已有那本，条目照样标已收录，
     // 免得用户在收件箱里对着一条「收不进去」的报错干瞪眼。
     if (!(error instanceof Error) || error.message !== 'DUPLICATE') throw error;
     const findBookBySourceUrl = deps.findBookBySourceUrl
       ?? (await import('../bookService')).findBookBySourceUrl;
-    const existing = await findBookBySourceUrl(itemPath(item, feed));
+    const existing = await findBookBySourceUrl(plan.identity);
     if (!existing) throw error;
     bookId = existing.id;
     created = false;

@@ -11,14 +11,19 @@
  */
 import type { PodcastAdapter, ResolvedEpisode } from './types';
 import { xiaoyuzhouAdapter } from './xiaoyuzhou';
+import { directAudioAdapter } from './directAudio';
 import { firesideRssAdapter } from './firesideRss';
 import { genericAdapter, probeMediaEpisode } from './generic';
 
 export type { PodcastAdapter, ResolvedEpisode } from './types';
 export { probeMediaEpisode };
+export { isAudioFileUrl } from './directAudio';
 
-/** 已知平台的适配器（仅凭 URL 就能判定）：小宇宙 host 精确匹配在前，RSS 兜底在后。 */
-const KNOWN_ADAPTERS: PodcastAdapter[] = [xiaoyuzhouAdapter, firesideRssAdapter];
+/**
+ * 已知平台的适配器（仅凭 URL 就能判定）：音频直链最先（它可能托管在 Fireside 等域名上），
+ * 小宇宙 host 精确匹配其次，RSS 兜底在后。
+ */
+const KNOWN_ADAPTERS: PodcastAdapter[] = [directAudioAdapter, xiaoyuzhouAdapter, firesideRssAdapter];
 /** 解析顺序：已知适配器 → 通用探测（对任何 http(s) 都 match，必须排最后）。 */
 const ADAPTERS: PodcastAdapter[] = [...KNOWN_ADAPTERS, genericAdapter];
 

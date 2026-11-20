@@ -18,12 +18,13 @@ import { appFetch } from '@/services/httpClient';
 import * as feedRepo from '@/services/feed/feedRepo';
 import type { FeedPatch } from '@/services/feed/feedRepo';
 import { fetchFeed, type FetchFeedResult } from '@/services/feed/fetchFeed';
-import { parseFeed } from '@/services/feed/parseFeed';
+import { fetchFeedDocument } from '@/services/feed/platformFeeds';
 import { discoverFeed } from '@/services/feed/discoverFeed';
 import { fetchFavicon } from '@/services/feed/fetchFavicon';
 import { isRssHubUrl, resolveFeedUrl } from '@/services/feed/rsshub';
 import { saveToLibrary } from '@/services/feed/saveToLibrary';
 import { fetchFullContent } from '@/services/feed/fetchFullContent';
+import { getYouTubeVideoId } from '@/services/youtube';
 import { createFeedScheduler, type FeedScheduler } from '@/services/feed/scheduler';
 import { startOfDay } from '@/services/feed/itemTime';
 import {
@@ -360,6 +361,8 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
   async ensureContent(itemId) {
     const item = get().items.find(i => i.id === itemId);
     if (!item || item.contentHtml || !item.link) return;
+    // YouTube 视频页跑 Readability 只会抓到一堆杂物：不抓，阅读面板直接嵌播放器
+    if (getYouTubeVideoId(item.link)) return;
     const running = contentFetches.get(itemId);
     if (running) return running;
 
@@ -429,8 +432,8 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     let title = rssHub ? discovered.feedUrl.slice('rsshub://'.length) : new URL(discovered.feedUrl).hostname;
     let siteUrl: string | null = null;
     try {
-      const res = await appFetch(requestUrl, { headers: { 'User-Agent': 'Wenji/1.0' } });
-      const parsed = parseFeed(await res.text());
+      const { parse } = await fetchFeedDocument(discovered.feedUrl, appFetch, { headers: { 'User-Agent': 'Wenji/1.0' } });
+      const parsed = await parse();
       if (parsed.title) title = parsed.title;
       siteUrl = parsed.siteUrl;
     } catch (e) {
@@ -438,6 +441,8 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
       if (rssHub) throw new Error(i18n.t('feeds:errors.rssHubFailed', { reason: e instanceof Error ? e.message : String(e) }));
       /* 名字取不到不算失败，先订上，拉取那步自己会记错误 */
     }
+    // 平台那边给的名字（苹果播客节目名）比 feed 自报的更可靠
+    if ('title' in discovered && discovered.title) title = discovered.title;
     const feed = await feedRepo.insertFeed({ title, url: discovered.feedUrl, siteUrl, folderId });
     await get().loadFeeds();
     // 图标是装饰，抓它不该拖住「添加完了没有」——脱开这条链子自己慢慢抓，回来再补一行

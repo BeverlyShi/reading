@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+ <link rel="self" href="http://www.youtube.com/feeds/videos.xml?playlist_id=UULFSHZKyawb77ixDdsGog4iWA"/>
+ <id>yt:playlist:UULFSHZKyawb77ixDdsGog4iWA</id>
+ <yt:playlistId>UULFSHZKyawb77ixDdsGog4iWA</yt:playlistId>
+ <yt:channelId>UCSHZKyawb77ixDdsGog4iWA</yt:channelId>
+ <title>Videos</title>
+ <author>
+  <name>Lex Fridman</name>
+  <uri>https://www.youtube.com/channel/UCSHZKyawb77ixDdsGog4iWA</uri>
+ </author>
+ <published>2021-10-13T07:10:08+00:00</published>
+ <entry>
+  <id>yt:video:2hJkprFnzhY</id>
+  <yt:videoId>2hJkprFnzhY</yt:videoId>
+  <yt:channelId>UCSHZKyawb77ixDdsGog4iWA</yt:channelId>
+  <title>Russia-Ukraine War | Lex Fridman Podcast #504</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=2hJkprFnzhY"/>
+  <author>
+   <name>Lex Fridman</name>
+   <uri>https://www.youtube.com/channel/UCSHZKyawb77ixDdsGog4iWA</uri>
+  </author>
+  <published>2026-11-10T23:52:20+00:00</published>
+  <updated>2026-11-18T09:16:00+00:00</updated>
+  <media:group>
+   <media:title>Russia-Ukraine War | Lex Fridman Podcast #504</media:title>
+   <media:content url="https://www.youtube.com/v/2hJkprFnzhY?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i2.ytimg.com/vi/2hJkprFnzhY/hqdefault.jpg" width="480" height="360"/>
+   <media:description>Guest bio and links.
+Timestamps &amp; <outline>:
+0:00 - Introduction</media:description>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:aaaaaaaaaaa</id>
+  <yt:videoId>aaaaaaaaaaa</yt:videoId>
+  <title>Older episode</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=aaaaaaaaaaa"/>
+  <published>2026-11-01T00:00:00+00:00</published>
+  <updated>2026-11-01T00:00:00+00:00</updated>
+  <media:group>
+   <media:title>Older episode</media:title>
+   <media:description></media:description>
+  </media:group>
+ </entry>
+</feed>

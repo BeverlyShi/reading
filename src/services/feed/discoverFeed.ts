@@ -1,6 +1,7 @@
 /**
  * feed/discoverFeed.ts — 用户贴什么都得能订阅。
  *
+ * 先认平台（platformFeeds.ts：YouTube、Apple Podcasts、小宇宙），认不出再走四步。
  * 四步（技术方案 §5.5）：直链当 feed 试 → 当 HTML 找 `link[rel=alternate]` → 探常见路径 →
  * 都没有就 null（上层提示「没找到订阅地址」）。现成的发现库都是 Node 取向且自带 fetch，
  * 不如这几十行直白。
@@ -10,12 +11,15 @@
  */
 import { appFetch } from '../httpClient';
 import { parseFeed } from './parseFeed';
+import { NOT_A_FEED, resolvePlatformFeed } from './platformFeeds';
 
 /** 站点没写 link[rel=alternate] 时按顺序探这几个路径，命中即止。 */
 const COMMON_PATHS = ['/feed', '/rss.xml', '/atom.xml', '/index.xml', '/feed.xml'];
 
 export interface DiscoveredFeed {
   feedUrl: string;
+  /** 平台那边已知的名字（如苹果播客节目名）；没有就用 feed 自报的标题 */
+  title?: string;
   iconUrl?: string;
   /** 站点页面上声明了不止一个订阅地址时的全部候选（第一个就是 feedUrl）；只有一个时不给 */
   candidates?: Array<{ url: string; title?: string }>;
@@ -82,6 +86,11 @@ export async function discoverFeed(
   url: string,
   fetchImpl: FetchImpl = appFetch,
 ): Promise<DiscoveredFeed | null> {
+  // ⓪ 平台链接（YouTube / Apple Podcasts / 小宇宙）：直接换成订阅地址；认出了但取不到会抛带原因的错
+  const platform = await resolvePlatformFeed(url, fetchImpl);
+  if (platform === NOT_A_FEED) return null;
+  if (platform) return platform;
+
   const first = await fetchText(url, fetchImpl);
 
   // ① 贴进来的就是 feed

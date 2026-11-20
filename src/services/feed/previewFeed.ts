@@ -10,8 +10,8 @@
  */
 import { appFetch } from '../httpClient';
 import { discoverFeed } from './discoverFeed';
-import { parseFeed } from './parseFeed';
-import { isRssHubUrl, resolveFeedUrl } from './rsshub';
+import { PlatformFeedError, fetchFeedDocument } from './platformFeeds';
+import { isRssHubUrl } from './rsshub';
 
 /** 预览里最多列几篇最近的文章 */
 export const PREVIEW_ITEMS = 3;
@@ -27,7 +27,9 @@ export type FeedPreview =
     items: Array<{ title: string; publishedAt: number | null }>;
   }
   | { kind: 'choices'; candidates: Array<{ url: string; title?: string }> }
-  | { kind: 'none' };
+  | { kind: 'none' }
+  /** 认出了平台（YouTube 频道、苹果播客、小宇宙）但取不到订阅地址：带上原因 */
+  | { kind: 'error'; message: string };
 
 /** 只按格式猜：rsshub:// 路由、http(s):// 开头、www. 开头，或「xx.yy/…」这种中间没空格的域名写法 */
 export function looksLikeFeedAddress(input: string): boolean {
@@ -46,9 +48,9 @@ export function normalizeFeedAddress(input: string): string {
 
 async function fetchParsed(feedUrl: string, fetchImpl: typeof appFetch) {
   try {
-    const res = await fetchImpl(resolveFeedUrl(feedUrl), { headers: { 'User-Agent': 'Wenji/1.0' } });
+    const { res, parse } = await fetchFeedDocument(feedUrl, fetchImpl, { headers: { 'User-Agent': 'Wenji/1.0' } });
     if (!res.ok) return null;
-    return parseFeed(await res.text());
+    return await parse();
   } catch {
     return null;
   }
@@ -72,7 +74,13 @@ export async function previewFeed(
     return { kind: 'feed', feedUrl: url, title: parsed.title, siteUrl: parsed.siteUrl, items: latest(parsed.items) };
   }
 
-  const discovered = await discover(url).catch(() => null);
+  let discovered: Awaited<ReturnType<typeof discoverFeed>>;
+  try {
+    discovered = await discover(url);
+  } catch (e) {
+    // 认出了平台但取不到：带上原因；别的意外（网络等）照旧算没找到
+    return e instanceof PlatformFeedError ? { kind: 'error', message: e.message } : { kind: 'none' };
+  }
   if (!discovered) return { kind: 'none' };
   if (discovered.candidates && discovered.candidates.length > 1) return { kind: 'choices', candidates: discovered.candidates };
 
@@ -80,7 +88,7 @@ export async function previewFeed(
   return {
     kind: 'feed',
     feedUrl: discovered.feedUrl,
-    title: parsed?.title || hostOf(discovered.feedUrl),
+    title: discovered.title || parsed?.title || hostOf(discovered.feedUrl),
     siteUrl: parsed?.siteUrl ?? null,
     iconUrl: discovered.iconUrl,
     items: parsed ? latest(parsed.items) : [],

@@ -46,7 +46,13 @@
     "feedGone": "这个订阅源已经不在了",
     "fetchFailed": "没拉下来",
     "noPublicFeed": "这个网站没有公开订阅源（RSS/Atom）。可以直接粘贴 feed 地址、rsshub:// 路由或第三方镜像地址",
-    "rssHubFailed": "这个 RSSHub 路由拉不动：{{reason}}"
+    "rssHubFailed": "这个 RSSHub 路由拉不动：{{reason}}",
+    "youtubeChannelFailed": "YouTube 频道页打不开：{{reason}}",
+    "youtubeChannelNotFound": "在这个 YouTube 页面里没找到频道，换成频道主页（youtube.com/@名字）再试",
+    "appleLookupFailed": "苹果播客查询失败：{{reason}}",
+    "appleNoFeed": "这档节目没有公开 RSS（可能是苹果独家），订阅不了",
+    "xiaoyuzhouFetchFailed": "小宇宙节目页打不开：{{reason}}",
+    "xiaoyuzhouParseFailed": "没能从小宇宙节目页读出单集，可能是小宇宙改版了"
   },
   "addSource": {
     "saved": "已保存",
@@ -181,6 +187,8 @@
     "next": "下一篇",
     "excerptHint": "摘录后自动收录到「待整理」",
     "fetchingContent": "正在获取全文…",
+    "audioPlayer": "单集音频",
+    "audioFailed": "音频加载不出来，可以去原文页收听",
     "titleOnly": "这个源只给了标题，正文要到原文去看。",
     "openInBrowser": "在浏览器打开原文"
   },
@@ -293,6 +301,9 @@
     "matching": "推荐源里匹配「{{q}}」的",
     "noMatch": "推荐源里没有找到「{{q}}」",
     "noMatchHint": "有它的网址的话，直接粘贴到上面就能添加",
+    "podcasts": "播客",
+    "podcastSearching": "正在搜索苹果播客…",
+    "podcastEpisodes_other": "{{count}} 集",
     "unsubscribeHint": "点一下取消订阅",
     "identifying": "正在识别这个网址…",
     "latest": "最近更新",

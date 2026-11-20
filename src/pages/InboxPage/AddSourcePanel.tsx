@@ -5,6 +5,8 @@
  * - 粘贴网址（looksLikeFeedAddress 按格式猜）：停手约半秒自动识别（回车立刻识别），previewFeed 跑发现那四步，
  *   结果三种——识别到一个：预览卡（名称、网站、最近几篇标题）+「订阅」；页面声明了好几个：列出候选各自订阅；
  *   没找到：说明 + 「导入为资料」（文章页本来就能导进资料来读）。已经订过的显示「已订阅」+「去看看」。
+ * - 打关键词：精选目录里匹配的源，下面再出一组苹果播客的搜索结果（停手约半秒再搜，同时搜中国区和美国区），
+ *   一行一个节目：封面、节目名、作者 · 集数、「订阅」/「已订阅」，和目录卡片同一套按钮。搜不到或接口失败这一组就不出现。
  * - 打关键词或空着：精选目录。分类做成一排徽标（全部 + 各分类，单选），默认只露两行，多了点「更多」展开；
  *   选中的分类在收起时被藏住，按钮上带出它的名字。下面一张张卡片：名称、语言、标记（付费墙等）、一句话介绍
  *   （选「全部」时后面带分类名）、右边「订阅」（点开分类选择器，选完即订、带撤销）或「已订阅」（点了取消订阅、带撤销）。
@@ -27,6 +29,7 @@ import { buildDiscoverRows, type DiscoverRow } from '@/services/feed/discoverTab
 import { formatAgo } from '@/services/feed/formatTime';
 import { exportOpml, importOpml } from '@/services/feed/opml';
 import { looksLikeFeedAddress, previewFeed, type FeedPreview } from '@/services/feed/previewFeed';
+import { searchPodcasts, type PodcastSearchResult } from '@/services/feed/podcastSearch';
 import { DEFAULT_RSSHUB_INSTANCE, getRssHubInstance, setRssHubInstance } from '@/services/feed/rsshub';
 import type { Feed, FeedFolder } from '@/services/feed/types';
 import { useInboxStore } from '@/stores/inboxStore';
@@ -42,6 +45,32 @@ const TWO_ROWS_PX = 54;
 const BADGE = 'h-6 shrink-0 rounded-full border px-2.5 text-xs whitespace-nowrap outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring';
 /** 语言与标记跟在名称后面：不用小胶囊，11px 灰字（design-spec §2.2：元信息用 11px 灰字） */
 const TAG = 'shrink-0 text-meta text-muted-foreground';
+
+type PodcastSearch =
+  | { status: 'idle' }
+  | { status: 'loading'; q: string }
+  | { status: 'done'; q: string; results: PodcastSearchResult[] };
+
+/** 按网址订阅（识别卡片、播客搜索结果共用）：可顺手新建分类，成功 / 失败都弹一句 */
+function useSubscribeUrl() {
+  const { t } = useTranslation('feeds');
+  const addFeed = useInboxStore(s => s.addFeed);
+  const createFolder = useInboxStore(s => s.createFolder);
+  const [busyUrl, setBusyUrl] = useState<string | null>(null);
+  const subscribe = async (feedUrl: string, folderId: string | null | { create: string }) => {
+    setBusyUrl(feedUrl);
+    try {
+      const target = typeof folderId === 'object' && folderId !== null ? (await createFolder(folderId.create)).id : folderId;
+      const feed = await addFeed(feedUrl, target);
+      toast.success(t('addSource.subscribed', { title: feed.title }));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : t('addSource.subscribeFailed'));
+    } finally {
+      setBusyUrl(null);
+    }
+  };
+  return { busyUrl, subscribe };
+}
 
 type Identify =
   | { status: 'idle' }
@@ -161,6 +190,87 @@ function CatalogCard({ row, folders, showCategory }: { row: DiscoverRow; folders
   );
 }
 
+/** 播客搜索结果一行：封面、节目名、作者 · 集数、订阅 / 已订阅（行样式同目录卡片） */
+function PodcastRow({ result, feed, folders, busy, onSubscribe }: {
+  result: PodcastSearchResult;
+  feed: Feed | undefined;
+  folders: FeedFolder[];
+  busy: boolean;
+  onSubscribe: (folderId: string | null | { create: string }) => void;
+}) {
+  const { t } = useTranslation('feeds');
+  const [artFailed, setArtFailed] = useState(false);
+  const meta = [
+    result.author,
+    result.episodeCount !== null ? t('addPanel.podcastEpisodes', { count: result.episodeCount }) : null,
+  ].filter(Boolean).join(' · ');
+  return (
+    <div className="flex items-center gap-2.5 rounded-lg px-2 py-2 hover:bg-hover">
+      {result.artworkUrl && !artFailed ? (
+        <img
+          src={result.artworkUrl}
+          alt=""
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setArtFailed(true)}
+          className="size-6 shrink-0 rounded-md bg-muted object-cover"
+        />
+      ) : (
+        <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-tiny text-muted-foreground">
+          {result.title.trim().charAt(0).toUpperCase() || '?'}
+        </span>
+      )}
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-ui font-semibold" title={result.title}>{result.title}</div>
+        {meta && <div className="mt-0.5 truncate text-xs text-muted-foreground" title={meta}>{meta}</div>}
+      </div>
+      {feed ? <SubscribedButton feed={feed} /> : (
+        <SubscribeButton
+          title={result.title}
+          folders={folders}
+          busy={busy}
+          onPick={folderId => onSubscribe(folderId)}
+          onCreate={name => onSubscribe({ create: name })}
+        />
+      )}
+    </div>
+  );
+}
+
+/** 关键词搜到的播客那一组：搜着时一行灰字，搜到了列出来；没搜到 / 接口失败整组不出现 */
+function PodcastResults({ search, folders, feedsByUrl }: {
+  search: PodcastSearch;
+  folders: FeedFolder[];
+  feedsByUrl: Map<string, Feed>;
+}) {
+  const { t } = useTranslation('feeds');
+  const { busyUrl, subscribe } = useSubscribeUrl();
+  if (search.status === 'idle') return null;
+  if (search.status === 'loading') {
+    return (
+      <div className="flex items-center gap-1.5 px-2 pt-3 pb-1 text-meta text-muted-foreground">
+        <LoaderCircle className="size-3 animate-spin" />{t('addPanel.podcastSearching')}
+      </div>
+    );
+  }
+  if (!search.results.length) return null;
+  return (
+    <section aria-label={t('addPanel.podcasts')}>
+      <p className="px-2 pt-3 pb-1 text-meta text-muted-foreground">{t('addPanel.podcasts')}</p>
+      {search.results.map(result => (
+        <PodcastRow
+          key={result.feedUrl}
+          result={result}
+          feed={feedsByUrl.get(result.feedUrl)}
+          folders={folders}
+          busy={busyUrl === result.feedUrl}
+          onSubscribe={folderId => void subscribe(result.feedUrl, folderId)}
+        />
+      ))}
+    </section>
+  );
+}
+
 /** 分类徽标：全部 + 各分类，单选；默认露两行，多了「更多」展开，选中的被藏住时按钮上带出它的名字 */
 function CategoryBadges({ categories, current, onPick }: {
   categories: Array<{ id: string; title: string }>;
@@ -241,9 +351,7 @@ function IdentifyResult({ identify, folders, feedsByUrl, onFocusFeed, onImportUr
   onImportUrl?: (url: string) => void;
 }) {
   const { t } = useTranslation('feeds');
-  const addFeed = useInboxStore(s => s.addFeed);
-  const createFolder = useInboxStore(s => s.createFolder);
-  const [busyUrl, setBusyUrl] = useState<string | null>(null);
+  const { busyUrl, subscribe } = useSubscribeUrl();
 
   if (identify.status === 'idle') return null;
   if (identify.status === 'loading') {
@@ -253,19 +361,6 @@ function IdentifyResult({ identify, folders, feedsByUrl, onFocusFeed, onImportUr
       </div>
     );
   }
-
-  const subscribe = async (feedUrl: string, folderId: string | null | { create: string }) => {
-    setBusyUrl(feedUrl);
-    try {
-      const target = typeof folderId === 'object' && folderId !== null ? (await createFolder(folderId.create)).id : folderId;
-      const feed = await addFeed(feedUrl, target);
-      toast.success(t('addSource.subscribed', { title: feed.title }));
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : t('addSource.subscribeFailed'));
-    } finally {
-      setBusyUrl(null);
-    }
-  };
 
   /** 已订阅：「已订阅」+「去看看」；没订：「订阅」 */
   const action = (feedUrl: string, title: string) => {
@@ -291,12 +386,13 @@ function IdentifyResult({ identify, folders, feedsByUrl, onFocusFeed, onImportUr
 
   const { result, input } = identify;
 
-  if (result.kind === 'none') {
+  if (result.kind === 'none' || result.kind === 'error') {
     return (
       <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
         <SearchX aria-hidden="true" className="size-4 text-muted-foreground" />
         <p className="text-ui font-semibold">{t('addPanel.noneTitle')}</p>
-        <p className="max-w-[420px] text-xs leading-prose text-muted-foreground">{t('addPanel.noneHint')}</p>
+        {/* 认出了平台但取不到：直接说原因（苹果独家、频道页找不到频道……） */}
+        <p className="max-w-[420px] text-xs leading-prose text-muted-foreground">{result.kind === 'error' ? result.message : t('addPanel.noneHint')}</p>
         {onImportUrl && (
           <Button variant="outline" size="sm" className="mt-1" onClick={() => onImportUrl(input)}>
             <Download className="size-3" />{t('addPanel.importAsMaterial')}
@@ -383,6 +479,8 @@ export function AddSourcePanel({ open, onOpenChange, onFocusFeed, onImportUrl }:
   const [identify, setIdentify] = useState<Identify>({ status: 'idle' });
   const [advanced, setAdvanced] = useState(() => getRssHubInstance() !== DEFAULT_RSSHUB_INSTANCE);
   const requestSeq = useRef(0);
+  const [podcastSearch, setPodcastSearch] = useState<PodcastSearch>({ status: 'idle' });
+  const podcastSeq = useRef(0);
 
   const isAddress = looksLikeFeedAddress(q);
   const feedsByUrl = useMemo(() => new Map(feeds.map(f => [f.url, f])), [feeds]);
@@ -401,7 +499,33 @@ export function AddSourcePanel({ open, onOpenChange, onFocusFeed, onImportUrl }:
     setQ('');
     setCategory(null);
     setIdentify({ status: 'idle' });
+    podcastSeq.current += 1;
+    setPodcastSearch({ status: 'idle' });
   }, [open]);
+
+  // 打的是关键词：停手半秒去搜苹果播客；新的一次开始就作废上一次（序号对不上的结果直接丢）
+  useEffect(() => {
+    const term = q.trim();
+    const seq = ++podcastSeq.current;
+    if (!term || looksLikeFeedAddress(q)) {
+      setPodcastSearch({ status: 'idle' });
+      return;
+    }
+    // 一改字就收掉上一次的结果（显示「正在搜」），停手半秒才真去请求
+    setPodcastSearch({ status: 'loading', q: term });
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void searchPodcasts(term, { signal: controller.signal })
+        .catch(() => [] as PodcastSearchResult[])
+        .then(results => {
+          if (seq === podcastSeq.current) setPodcastSearch({ status: 'done', q: term, results });
+        });
+    }, IDENTIFY_DELAY_MS);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [q]);
 
   const runIdentify = (input: string) => {
     const seq = ++requestSeq.current;
@@ -529,6 +653,8 @@ export function AddSourcePanel({ open, onOpenChange, onFocusFeed, onImportUrl }:
                   <p className="mt-1 text-xs text-muted-foreground">{t('addPanel.noMatchHint')}</p>
                 </div>
               )}
+              {/* 目录下面再出一组苹果播客的搜索结果（目录没匹配时也照样搜） */}
+              {searching && <PodcastResults search={podcastSearch} folders={folders} feedsByUrl={feedsByUrl} />}
             </>
           )}
         </div>
