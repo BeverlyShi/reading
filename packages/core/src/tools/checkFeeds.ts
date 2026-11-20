@@ -34,10 +34,10 @@ import {
   windowPeriod,
 } from './digest.js';
 import { formatArg } from './format.js';
-import { matchByName } from './fuzzy.js';
+import { matchByName, type FuzzyMatch } from './fuzzy.js';
 import { pick, type Bilingual } from './lang.js';
 import { markFeedItems } from './manageFeeds.js';
-import { unmatchedText } from './pickNamed.js';
+import { isAmbiguous, unmatchedText } from './pickNamed.js';
 import { toPlainText } from './plainText.js';
 import { listTier, paginateText } from './truncate.js';
 import {
@@ -273,6 +273,26 @@ function categoryLookup(categories: readonly FeedCategory[]): (feedId: string) =
   return feedId => byFeed.get(feedId) ?? UNCATEGORIZED;
 }
 
+/**
+ * 源名 / 分类名不命中时的那句话：只是长得像（不是「匹配到多个」）也要说下一步——照着候选问用户，
+ * 「匹配到多个」那句本来就让问用户，不重复。订阅两件共用。
+ */
+export function feedUnmatchedText<T>(
+  lang: McpUiLanguage,
+  kind: string,
+  query: string,
+  match: FuzzyMatch<T>,
+  nameOf: (item: T) => string,
+  labelOf: (item: T) => string = nameOf,
+): string {
+  const text = unmatchedText(lang, kind, query, match, nameOf, labelOf);
+  if (!match.candidates.length || isAmbiguous(query, match, nameOf)) return text;
+  return text + pick(lang, {
+    zh: '。照着候选问用户是哪一个，不要自己挑一个接着做',
+    en: '. Ask the user which one they mean; don\'t pick one yourself and carry on',
+  });
+}
+
 /** category 入参 → 那个分类；「未分类」是特殊值（Uncategorized 也认），不命中把候选还给模型 */
 function pickCategory(name: string, categories: readonly FeedCategory[], lang: McpUiLanguage): FeedCategory {
   if (isUncategorized(name)) {
@@ -281,7 +301,7 @@ function pickCategory(name: string, categories: readonly FeedCategory[], lang: M
   const match = matchByName(name, categories, category => category.name);
   if (match.hit) return match.hit;
   const names = categories.map(category => categoryLabel(category.name, lang));
-  const message = unmatchedText(
+  const message = feedUnmatchedText(
     lang, pick(lang, { zh: '分类', en: 'category' }), name, match,
     category => category.name, category => categoryLabel(category.name, lang),
   );
@@ -489,7 +509,7 @@ function pickFeed(name: string, feeds: readonly McpFeed[], lang: McpUiLanguage):
   const match = matchByName(name, feeds, feed => feed.title);
   if (match.hit) return match.hit;
   throw new McpToolError(
-    unmatchedText(lang, pick(lang, { zh: '来源', en: 'feed' }), name, match, feed => feed.title),
+    feedUnmatchedText(lang, pick(lang, { zh: '来源', en: 'feed' }), name, match, feed => feed.title),
   );
 }
 
@@ -597,12 +617,13 @@ async function listItems(
     zh: `命中至少 ${LIST_CAP} 条（只取了最新的 ${LIST_CAP} 条，count 不是精确总数）。`,
     en: `At least ${LIST_CAP} items matched (only the newest ${LIST_CAP} were fetched, so count is not exact). `,
   }) : '';
+  // 内置助手与外部 Claude 共用这句：只点名两边都有的工具，导入只说「导入」不点名（两边的导入工具名不同）
   const listNote = pick(lang, {
-    zh: '列清单不改状态。要读某一篇的全文，把它的 item 短 ID 传回 check_feeds（action=read）；'
-      + '要把它收进主题，把短 ID 交给 manage_files 的 import（to 填主题）；要标已看或删除，直接把范围交给 manage_feeds 的 mark，不用先列清单。',
-    en: 'Listing does not change status. To read one in full, pass its item short ID back to check_feeds (action=read); '
-      + 'to save it into a topic, give the short ID to manage_files import (to = the topic); to mark seen or delete, pass the scope straight to '
-      + 'manage_feeds mark — no need to list first.',
+    zh: '列清单不改状态。只问有什么，照清单答就行；要讲内容，把 item 短 ID 传给 action=read 逐篇读。'
+      + '要收进主题，把短 ID 交给导入；要标已看或删除，直接用 action=mark 传范围，不用先列清单。',
+    en: 'Listing does not change status. If the user only asks what\'s there, answer from the list; to talk about the content, '
+      + 'pass item short IDs to action=read one by one. To save one into a topic, give its short ID to the import tool; '
+      + 'to mark seen or delete, use action=mark with the scope — no need to list first.',
   });
   const tail = {
     ...(oldSkipped ? {
@@ -718,15 +739,25 @@ async function listItems(
     ...tail,
     note: input.query && total === 0 ? pick(lang, {
       zh: `订阅里没找到「${input.query}」（按词匹配：每个词都要出现在标题或摘要里）。换个说法（同义词、更短的词）再搜一次，`
-        + '或者去掉 category / feed / period 限定放宽范围；已经收进主题的文章用 browse_topics 的 search 找。不要直接回用户「没有」。',
+        + '或者去掉 category / feed / period 限定放宽范围；已经收进主题的文章去主题里找。不要直接回用户「没有」。',
       en: `Nothing in feeds matched "${input.query}" (every word must appear in the title or summary). Search again with different `
-        + 'wording (synonyms, shorter words), or drop the category / feed / period filter; for articles already saved into a topic, '
-        + 'use browse_topics search. Do not just tell the user there is nothing.',
-    }) : cappedText + (nextOffset !== null ? pick(lang, {
+        + 'wording (synonyms, shorter words), or drop the category / feed / period filter; look for articles already saved '
+        + 'into a topic in the topics. Do not just tell the user there is nothing.',
+    }) : total === 0 ? emptyText(status.label === 'unseen', lang) + listNote : cappedText + (nextOffset !== null ? pick(lang, {
       zh: `还没列完，把 next_offset=${nextOffset} 填进 offset 接着看。`,
       en: `Not done yet; pass next_offset=${nextOffset} as offset to continue. `,
     }) : '') + listNote,
   };
+}
+
+/** 筛完一条没有：默认只看未看时说清怎么连已看的一起看，免得模型直接回「没有更新」 */
+function emptyText(unseenOnly: boolean, lang: McpUiLanguage): string {
+  return unseenOnly
+    ? pick(lang, {
+      zh: '没有未看的条目（没传 period / query 时默认只看未看）。要连已看的一起看，传 status=all 再列一次。',
+      en: 'No unseen items (without period / query only unseen items are listed). To include seen ones, list again with status=all. ',
+    })
+    : pick(lang, { zh: '这个范围里没有条目。', en: 'No items in this scope. ' });
 }
 
 // ── 第 3 档：读一篇 ─────────────────────────────────────────────────────────

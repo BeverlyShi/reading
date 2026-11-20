@@ -29,15 +29,15 @@ const PREVIEW_LINES = 3;
 
 function notFound(ref: string, lang: McpUiLanguage): McpToolError {
   return new McpToolError(pick(lang, {
-    zh: `没有 book_id 为「${ref}」的资料。先用 browse_topics 找到那份音视频，原样抄它的短 ID（b_ 开头）。`,
-    en: `No source has book_id "${ref}". Find the audio / video with browse_topics first and copy its short ID (starting with b_) exactly.`,
+    zh: `没有 book_id 为「${ref}」的资料。改传 path（它在 wiki 里的路径，从主题开始写），或从资料清单里原样抄它的短 ID（b_ 开头）。`,
+    en: `No source has book_id "${ref}". Pass path instead (its path in the wiki, starting from the Topic), or copy its short ID (starting with b_) exactly from a list of Sources.`,
   }));
 }
 
 function notMedia(book: McpBook, lang: McpUiLanguage): McpToolError {
   return new McpToolError(pick(lang, {
-    zh: `「${book.title}」不是音视频，没有可提取的文字。它的正文直接用 browse_topics 的 read 读。`,
-    en: `"${book.title}" is not audio or video, so there is nothing to transcribe. Read its text with browse_topics read.`,
+    zh: `「${book.title}」不是音视频，不用转写，直接读它的正文。`,
+    en: `"${book.title}" is not audio or video, so there is nothing to transcribe; read its text directly.`,
   }));
 }
 
@@ -51,13 +51,16 @@ function missingKey(lang: McpUiLanguage): McpToolError {
 
 function pathNotFound(raw: string, lang: McpUiLanguage): McpToolError {
   return new McpToolError(pick(lang, {
-    zh: `wiki 里没有路径为「${raw}」的资料。路径从主题开始写（如「播客/第265期.mp3」），用 ls 看一下那个文件夹，把文件名原样抄过来。`,
+    zh: `wiki 里没有路径为「${raw}」的资料。路径从主题开始写（如「播客/第265期.mp3」），先看一下那个文件夹里有哪些文件，把文件名原样抄过来。`,
     en: `No source in the wiki has the path "${raw}". Write the path starting from the Topic (e.g. "播客/第265期.mp3"); `
-      + 'list that folder with ls and copy the file name exactly.',
+      + 'check which files that folder has and copy the file name exactly.',
   }));
 }
 
 const withoutExt = (rel: string) => rel.replace(/\.[^./]+$/, '');
+
+/** 文字稿落在哪个文件（资料的 relPath，转写稿 .md）：返回里带上，两边都能照路径去读 */
+const transcriptPath = (book: McpBook) => (book.relPath ? { path: book.relPath } : {});
 
 /**
  * 按路径找资料：relPath 对上、或音视频文件与转写稿「同一文件夹同名」对上；绝对路径（或带了多余前缀的）
@@ -90,12 +93,13 @@ async function transcribingReply(book: McpBook, deps: McpToolDeps, lang: McpUiLa
   return {
     book_id: bookShortId(book.id),
     title: book.title,
+    ...transcriptPath(book),
     status: pick(lang, TRANSCRIPT_STATUS_LABEL.transcribing),
     ...(stage ? { stage } : {}),
     note: pick(lang, {
-      zh: '这份正在转写，不要重复提交。几分钟后用 browse_topics 读，或再调一次本工具查状态。',
-      en: 'This one is being transcribed; do not submit it again. Read it with browse_topics in a few minutes, '
-        + 'or call this tool again to check the status.',
+      zh: '这份正在转写，不要重复提交。告诉用户几分钟后再看；之后读它的文字稿（path），或再调一次本工具查状态。',
+      en: 'This one is being transcribed; do not submit it again. Tell the user to check back in a few minutes; then read '
+        + 'its transcript (path), or call this tool again to check the status.',
     }),
   };
 }
@@ -107,14 +111,15 @@ async function readyReply(book: McpBook, deps: McpToolDeps, lang: McpUiLanguage)
   return {
     book_id: id,
     title: book.title,
+    ...transcriptPath(book),
     status: pick(lang, TRANSCRIPT_STATUS_LABEL.ready),
     ...(duration > 0 ? { duration: formatClock(duration) } : {}),
     ...(segments.length > 0 ? { sentences: segments.length } : {}),
     ...(segments.length > 0 ? { preview: formatTranscriptLines(segments.slice(0, PREVIEW_LINES), lang) } : {}),
     note: pick(lang, {
-      zh: `这份已经转写过了，不用再转。用 browse_topics 的 read、title="${id}" 读全文；用户明确要重新转写才传 force: true（会重新计费）。`,
-      en: `This one has already been transcribed; no need to do it again. Read the full transcript with browse_topics read, `
-        + `title="${id}". Only pass force: true if the user explicitly wants it redone (it is billed again).`,
+      zh: `这份已经转写过了，不用再转，直接读它的文字稿（${book.relPath ? `path="${book.relPath}"` : `短 ID ${id}`}）；用户明确要重新转写才传 force: true（会重新计费）。`,
+      en: `This one has already been transcribed; no need to do it again. Read its transcript directly `
+        + `(${book.relPath ? `path="${book.relPath}"` : `short ID ${id}`}). Only pass force: true if the user explicitly wants it redone (it is billed again).`,
     }),
   };
 }
@@ -124,6 +129,7 @@ function startedReply(book: McpBook, durationMs: number | undefined, lang: McpUi
   return {
     book_id: bookShortId(book.id),
     title: book.title,
+    ...transcriptPath(book),
     status: pick(lang, { zh: '已开始转写', en: 'Transcription started' }),
     ...(known ? { duration: formatClock(durationMs) } : {}),
     estimated_cost: known
@@ -134,9 +140,9 @@ function startedReply(book: McpBook, durationMs: number | undefined, lang: McpUi
       }),
     service: pick(lang, TRANSCRIBE_SERVICE_LABEL),
     note: pick(lang, {
-      zh: '转写在 app 后台进行，不用等。几分钟后用 browse_topics 读文字稿，或再调一次本工具查状态；不要重复提交。',
-      en: 'Transcription runs in the background in the app; no need to wait. Read the transcript with browse_topics in a few '
-        + 'minutes, or call this tool again to check the status; do not submit it again.',
+      zh: '转写在 app 后台进行，不用等。告诉用户几分钟后再看；之后读它的文字稿（path），或再调一次本工具查状态；不要重复提交。',
+      en: 'Transcription runs in the background in the app; no need to wait. Tell the user to check back in a few minutes; '
+        + 'then read its transcript (path), or call this tool again to check the status; do not submit it again.',
     }),
   };
 }

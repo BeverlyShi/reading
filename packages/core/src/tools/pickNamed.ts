@@ -132,7 +132,7 @@ function candidateLine<T>(item: T, facts: CandidateFacts, spec: PickSpec<T>, i: 
 }
 
 /** 候选都「含着」用户给的那个词 = 匹配到多个（同 fuzzy.unmatchedMessage 的判定） */
-function isAmbiguous<T>(query: string, match: FuzzyMatch<T>, title: (item: T) => string): boolean {
+export function isAmbiguous<T>(query: string, match: FuzzyMatch<T>, title: (item: T) => string): boolean {
   const needle = norm(query);
   return match.candidates.length > 1 && match.candidates.every(item => {
     const name = norm(title(item));

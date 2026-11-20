@@ -530,8 +530,8 @@ function importRow(input: string, outcome: McpPlacedImport, place: Place, lang: 
         ...head,
         status: 'transcribing',
         reason: pick(lang, {
-          zh: '已入库、正在转写，转写完成前读不到正文；过一会儿用 browse_topics 看结果，别原地等',
-          en: 'Added and being transcribed; the text is not readable until that finishes. Check with browse_topics in a while instead of waiting',
+          zh: '已入库、正在转写，转写完成前读不到正文；告诉用户过一会儿再看，别原地等',
+          en: 'Added and being transcribed; the text is not readable until that finishes. Tell the user to check back in a while instead of waiting',
         }),
       };
     case 'background':
@@ -539,8 +539,8 @@ function importRow(input: string, outcome: McpPlacedImport, place: Place, lang: 
         ...head,
         status: 'background',
         reason: pick(lang, {
-          zh: `内容较大，没能在等待窗口内导完，已转后台继续；导完会落在「${place.rel}」，过一会儿用 browse_topics 查看`,
-          en: `Too large to finish within the wait window; the import continues in the background and will land in "${place.rel}". Check with browse_topics in a while`,
+          zh: `内容较大，没能在等待窗口内导完，已转后台继续；导完会落在「${place.rel}」，过一会儿再去那里看`,
+          en: `Too large to finish within the wait window; the import continues in the background and will land in "${place.rel}". Check there in a while`,
         }),
       };
     default:
@@ -586,8 +586,8 @@ async function importAction(args: Record<string, unknown>, deps: McpToolDeps, la
           input: item.input,
           status: 'failed',
           reason: crashed || pick(lang, {
-            zh: '导入没有返回结果，这一条是否入库未知；用 browse_topics 查证后再向用户交代',
-            en: 'The import returned no result, so it is unknown whether this item made it into the library; check with browse_topics before reporting to the user',
+            zh: '导入没有返回结果，这一条是否入库未知；先到目标位置看一眼它在不在，再向用户交代',
+            en: 'The import returned no result, so it is unknown whether this item made it into the library; check the target location before reporting to the user',
           }),
         }]);
     }

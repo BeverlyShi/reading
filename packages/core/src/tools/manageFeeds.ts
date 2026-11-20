@@ -17,10 +17,9 @@ import {
   withIgnored, type ReadAction,
 } from './args.js';
 import { parseTerms } from './browseTopics.js';
-import { UNCATEGORIZED, feedItemShortId, isUncategorized, parsePeriod } from './checkFeeds.js';
+import { UNCATEGORIZED, feedItemShortId, feedUnmatchedText, isUncategorized, parsePeriod } from './checkFeeds.js';
 import { matchByName } from './fuzzy.js';
 import { pick } from './lang.js';
-import { unmatchedText } from './pickNamed.js';
 import { listTier } from './truncate.js';
 import {
   McpToolError,
@@ -91,7 +90,7 @@ const selfAddedLabel = (lang: McpUiLanguage) => pick(lang, { zh: '自己加的',
 function pickFeed(name: string, feeds: readonly McpFeed[], lang: McpUiLanguage): McpFeed {
   const match = matchByName(name, feeds, feed => feed.title);
   if (match.hit) return match.hit;
-  throw new McpToolError(unmatchedText(lang, feedNoun(lang), name, match, feed => feed.title));
+  throw new McpToolError(feedUnmatchedText(lang, feedNoun(lang), name, match, feed => feed.title));
 }
 
 /** 按名字认一个已有分类（模糊匹配，不命中给候选）；「未分类」返回 null */
@@ -99,7 +98,7 @@ function pickFolder(name: string, folders: readonly McpFeedFolder[], lang: McpUi
   if (isUncategorized(name)) return null;
   const match = matchByName(name, folders, folder => folder.name);
   if (match.hit) return match.hit;
-  throw new McpToolError(unmatchedText(lang, folderNoun(lang), name, match, folder => folder.name));
+  throw new McpToolError(feedUnmatchedText(lang, folderNoun(lang), name, match, folder => folder.name));
 }
 
 /**
@@ -289,10 +288,10 @@ async function listFeeds(args: Record<string, unknown>, deps: McpToolDeps, lang:
       note: byUser
         ? pick(lang, {
           zh: `一共 ${count} 个源，太多不逐个列：下面按用户自己的分类给概况（每组前 ${SUMMARY_SAMPLE} 个源名）。`
-            + `要看某一组的源，照抄 ${expand} 换上分类名。标已看、删除、取消关注、改设置都能直接按分类传，不用先列清单。`,
+            + `要看某一组的源，照抄 ${expand} 换上分类名。取消关注、改设置都能直接按分类传（标已看、删除用 check_feeds 的 mark），不用先列清单。`,
           en: `${count} feeds in total — too many to list one by one, so here is an overview by the user's own categories `
             + `(first ${SUMMARY_SAMPLE} feed names per group). To see one group, copy ${expand.replace('<分类名>', '<category name>')} `
-            + 'with the category name. Marking seen, deleting, unfollowing and changing settings all take categories directly — no need to list first.',
+            + 'with the category name. Unfollowing and changing settings take categories directly (marking seen and deleting is check_feeds mark) — no need to list first.',
         })
         : pick(lang, {
           zh: `一共 ${count} 个源，太多不逐个列：下面按目录分组给概况（每组前 ${SUMMARY_SAMPLE} 个源名）。`
@@ -399,8 +398,8 @@ async function resolveTarget(
   if (followed.hit) return { url: followed.hit.url };
 
   const message = inDirectory.candidates.length > 0
-    ? unmatchedText(lang, feedNoun(lang), target, inDirectory, entry => entry.title)
-    : unmatchedText(lang, feedNoun(lang), target, followed, feed => feed.title);
+    ? feedUnmatchedText(lang, feedNoun(lang), target, inDirectory, entry => entry.title)
+    : feedUnmatchedText(lang, feedNoun(lang), target, followed, feed => feed.title);
   throw new McpToolError(pick(lang, {
     zh: `${message}。如果用户手上有站点链接或 RSS 地址，直接把地址放进 targets。`,
     en: `${message}. If the user has a site link or RSS URL, put that address in targets directly.`,

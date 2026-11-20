@@ -8,6 +8,7 @@
  * 开头段的正文放在配置目录的 SYSTEM.md / SYSTEM.en.md（见 config.ts），这里只拼上运行信息那一行。
  */
 
+import type { WenjiApp } from './apps/registry.js';
 import { readSystemPromptBase } from './config.js';
 
 export type Lang = 'zh' | 'en';
@@ -50,11 +51,23 @@ export function codeSection(lang: Lang, code: CodePromptInfo): string {
   ].join('\n');
 }
 
-/** 系统提示词开头段 + 运行信息（日期、时区、界面语言：check_feeds 判「今天」靠它）+ 能执行命令时的那一节 */
-export function systemPrompt(lang: Lang, now: Date = new Date(), code?: CodePromptInfo): string {
+/** 应用清单：一个应用一句话；工具要先用 tool_search 加载。没有应用时整节不出现 */
+export function appsSection(lang: Lang, apps: readonly Pick<WenjiApp, 'id' | 'name' | 'summary'>[]): string | null {
+  if (apps.length === 0) return null;
+  const lines = apps.map(app => `- ${app.name}（${app.id}）：${app.summary}`);
+  if (lang === 'en') {
+    return ['## Apps', 'Their tools are not in your tool list. To use one, run tool_search with app:<id> to see its tools, then select:<names> to load them.',
+      ...apps.map(app => `- ${app.name} (${app.id}): ${app.summary}`)].join('\n');
+  }
+  return ['## 应用', '应用的工具不在你的工具清单里。要用时先 tool_search：app:<id> 看它有哪些工具，select:<工具名> 加载后再调。', ...lines].join('\n');
+}
+
+/** 系统提示词开头段 + 应用清单 + 能执行命令时的那一节 + 运行信息（日期、时区、界面语言：check_feeds 判「今天」靠它） */
+export function systemPrompt(lang: Lang, now: Date = new Date(), code?: CodePromptInfo, apps: readonly WenjiApp[] = []): string {
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const info = lang === 'en'
     ? `Today is ${today(now)} (local time zone ${zone}). Interface language: English.`
     : `今天是 ${today(now)}（本机时区 ${zone}）。界面语言：中文。`;
-  return `${readSystemPromptBase(lang)}${code ? `\n\n${codeSection(lang, code)}` : ''}\n\n${info}`;
+  const appList = appsSection(lang, apps);
+  return `${readSystemPromptBase(lang)}${appList ? `\n\n${appList}` : ''}${code ? `\n\n${codeSection(lang, code)}` : ''}\n\n${info}`;
 }

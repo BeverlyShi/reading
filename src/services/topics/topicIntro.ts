@@ -70,6 +70,14 @@ export function introTitles(text: string): string[] {
   return scan(text).flatMap(row => (row.title ? [row.title] : []));
 }
 
+/** 这个主题那一行写的简介（链接后面、去掉冒号的部分）；没有这一行或没写简介返回 null */
+export function introOf(text: string, title: string): string | null {
+  const row = scan(text).find(r => r.title === title);
+  if (!row) return null;
+  const intro = row.line.replace(ITEM_LINK, '').replace(/^[\s:：\-—]+/, '').trim();
+  return intro || null;
+}
+
 /** 末尾补一行；文件不存在（null）先补开头。已有这个主题的行就不重复补，原样返回 */
 export function appendIntro(text: string | null, title: string, intro: string): string {
   const base = text ?? TOPIC_INTRO_HEADER;

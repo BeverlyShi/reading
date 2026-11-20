@@ -69,8 +69,24 @@ describe('MCP 工具定义', () => {
     }
   });
 
-  it('每件的 description 都是一整篇提示词，不是一句话说明', () => {
-    for (const item of ZH) expect(item.description.length).toBeGreaterThan(200);
+  it('每件的 description 不止一句话（A7 精简后转写一件也有百来字）', () => {
+    for (const item of ZH) expect(item.description.length).toBeGreaterThan(100);
+  });
+
+  it('A7 精简：订阅两件、转写的说明 + 参数说明比精简前（main 上约 3700 / 5200 / 1000 字）减一半以上', () => {
+    const chars = (def: McpToolDefOut) => allDescriptions(def).reduce((sum, text) => sum + text.length, 0);
+    expect(chars(tool('check_feeds'))).toBeLessThan(1832);
+    expect(chars(tool('manage_feeds'))).toBeLessThan(2601);
+    expect(chars(tool('transcribe_media'))).toBeLessThan(521);
+  });
+
+  it('内置助手与外部 Claude 共用的几件不点名对方没有的工具', () => {
+    for (const lang of ['zh', 'en'] as const) {
+      for (const def of agentToolDefs(lang)) {
+        const text = allDescriptions(def).join('\n');
+        expect(text, `${lang} ${def.name}`).not.toMatch(/browse_topics|edit_page|manage_files|manage_topics|get_app_context|\bls\b|\bbash\b/);
+      }
+    }
   });
 
   it('写入工具点明会写数据，否则模型会当成只读工具随手调', () => {
@@ -78,8 +94,9 @@ describe('MCP 工具定义', () => {
   });
 
   it('点了名的操作直接做；取消关注用户自己导入的源要先提醒、确认后带 confirm 再调', () => {
-    for (const name of ['manage_feeds', 'manage_topics', 'manage_files']) expect(tool(name).description).toMatch(/直接做/);
-    expect(tool('manage_feeds').description).toMatch(/第一次调用不会删/);
+    // manage_feeds 的「直接做」随 A7 挪进内置助手的系统提示词；它的确认规则写在 confirm 参数上
+    for (const name of ['manage_topics', 'manage_files']) expect(tool(name).description).toMatch(/直接做/);
+    expect(tool('manage_feeds').inputSchema.properties.confirm.description).toMatch(/第一次调用不会删/);
     expect(tool('manage_feeds').inputSchema.properties.confirm.type).toBe('boolean');
   });
 
@@ -253,7 +270,7 @@ describe('MCP 工具定义', () => {
     expect(def.description).toMatch(/用户自付费/);
     expect(def.description).toMatch(/调用前先把这份音视频的时长/);
     expect(def.description).toMatch(/立刻返回、不等结果/);
-    expect(def.description).toMatch(/不要反复重试/);
+    // 「没 Key 别重试」在报错里（transcribeMedia.test 守着）
     expect(LOCAL_MCP_TOOLS as readonly string[]).not.toContain('transcribe_media');
   });
 
@@ -353,7 +370,7 @@ describe('MCP 工具定义 · 中英两版', () => {
   it('英文版也守住硬规则：写工具点明写数据、不自动新建主题、自己导入的源先提醒', () => {
     for (const name of WRITE_TOOLS) expect(en(name).description).toMatch(/really writes/);
     expect(en('manage_files').description).toMatch(/not created automatically/);
-    expect(en('manage_feeds').description).toMatch(/confirm: true/);
+    expect(en('manage_feeds').inputSchema.properties.confirm.description).toMatch(/first call deletes nothing/);
   });
 
   it('注解两版都有：title 中英不同，其余布尔值一致', () => {

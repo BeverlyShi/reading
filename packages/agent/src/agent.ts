@@ -19,6 +19,7 @@ import { checkWikiFile } from '@reading/core/tools';
 import { getAppDataDir } from '@reading/core/paths';
 import type { DispatchPorts } from '@reading/mcp/dispatch';
 
+import { appToolNames, defaultApps, type WenjiApp } from './apps/registry.js';
 import { readPiSettings, skillsDir as piSkillsDir } from './config.js';
 import { translateEvent, type WenjiEvent } from './events.js';
 import { guardExtension, isInside, type SessionMode } from './extensions/guard.js';
@@ -32,6 +33,7 @@ import { createCodeTools } from './tools/codeTools.js';
 import { fetchUrlTool } from './tools/fetchUrl.js';
 import { createFsTools, hasRipgrep } from './tools/fsTools.js';
 import { createWenjiTools, type ToolOverride } from './tools/tools.js';
+import { activateTools, loadedFromBranch, toolLoadModeFrom, toolSearchTool, type ToolLoadMode } from './tools/toolSearch.js';
 
 type PiModule = typeof import('@earendil-works/pi-coding-agent');
 
@@ -82,6 +84,13 @@ export interface WenjiAgentOptions {
   userContext?: UserContextSource | false;
   /** 换掉某次工具调用的执行（评测台的 dry 模式用） */
   overrideTool?: ToolOverride;
+  /** 应用注册表（工具由 tool_search 按需加载）；默认 defaultApps：生产为空，WENJI_FAKE_APP=1 时带演示应用 */
+  apps?: WenjiApp[];
+  /**
+   * 中途加载应用工具的接法：activate = 加进模型的工具清单；inline = 清单不变、完整定义作为 tool_search 的结果返回。
+   * 默认看环境变量 WENJI_TOOL_LOAD_MODE（activate | inline），再默认 activate。见 tools/toolSearch.ts
+   */
+  toolLoadMode?: ToolLoadMode;
 }
 
 export interface WenjiAgent {
@@ -89,8 +98,10 @@ export interface WenjiAgent {
   wikiRoot: string;
   lang: Lang;
   model: WenjiModelId;
-  /** 实际开着的工具名（grep 要看本机有没有 rg） */
+  /** 实际开着的工具名（grep 要看本机有没有 rg）；应用的工具不在里面，tool_search 加载后才开 */
   tools: string[];
+  /** 这次用的中途加载接法 */
+  toolLoadMode: ToolLoadMode;
   /** 界面事件（见 events.ts）；返回取消订阅 */
   subscribe(listener: (event: WenjiEvent) => void): () => void;
   /**
@@ -229,7 +240,11 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
         });
       }
     }
-    const readRoots = [wikiRoot, skillsDir, attachRoot, ...(workspace ? [workspace] : [])];
+    // 位置行里太长的选中文字落在这里，助手用 read 读（没开执行命令时工作区不可读，这个子目录单独放行）
+    const contextTmpRaw = join(workspaceDir(opts.dataDir), 'tmp');
+    mkdirSync(contextTmpRaw, { recursive: true });
+    const contextTmp = realOr(contextTmpRaw);
+    const readRoots = [wikiRoot, skillsDir, attachRoot, ...(workspace ? [workspace] : []), contextTmp];
     const wikiClaudeMd = new Set([join(wikiRoot, 'CLAUDE.md'), join(wikiRoot, 'AGENTS.md')]);
 
     // 界面事件与「等用户回答」的那几件
@@ -265,8 +280,13 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
       : opts.userContext ?? appContextSource(ports);
     const extensionFactories: ExtensionFactory[] = [
       guardExtension({ cwd: wikiRoot, readRoots, mode, bashAllowed, workspace: workspace ?? undefined, confirmBash }),
-      ...(contextSource ? [userContextExtension(contextSource, lang)] : []),
+      ...(contextSource ? [userContextExtension(contextSource, lang, { tmpDir: contextTmp })] : []),
     ];
+
+    const apps = opts.apps ?? defaultApps(lang);
+    const toolLoadMode = opts.toolLoadMode ?? toolLoadModeFrom(process.env.WENJI_TOOL_LOAD_MODE);
+    // 会话建好后才有 session；tool_search 加载时经这里设 active
+    let loadInto: ((names: string[]) => void) | null = null;
 
     const resourceLoader = new pi.DefaultResourceLoader({
       cwd: wikiRoot,
@@ -279,7 +299,7 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
       additionalSkillPaths: [skillsDir],
       noPromptTemplates: true,
       noThemes: true,
-      systemPrompt: systemPrompt(lang, undefined, workspace ? { workspace, sandboxed: allowAll } : undefined),
+      systemPrompt: systemPrompt(lang, undefined, workspace ? { workspace, sandboxed: allowAll } : undefined, apps),
       // 只带 wiki 根目录那一份 CLAUDE.md：上层目录、Pi 配置目录里的都不要
       agentsFilesOverride: base => ({ agentsFiles: base.agentsFiles.filter(f => wikiClaudeMd.has(realOr(f.path))) }),
     });
@@ -295,9 +315,9 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
           ? pi.SessionManager.create(wikiRoot, sessionDir)
           : pi.SessionManager.open(choice.open, sessionDir);
 
-    // 文件和通用：read / write / edit / bash / grep / find / ls / ask_user（tool_search 下一小步加）；
-    // 深读：check_feeds / manage_feeds / transcribe_media / import_file / check_maps / fetch_url
-    // TODO(Agent 重构 1a-2)：自己写的 tool_search（app: 看目录、select: 按名字加载），替换 Pi 自带的
+    // 文件和通用：read / write / edit / bash / grep / find / ls / ask_user / tool_search；
+    // 深读：check_feeds / manage_feeds / transcribe_media / import_file / check_maps / fetch_url。
+    // Pi 自带的 tool_search、codemode、MCP 是内置扩展，SDK 会话不加载（noExtensions 也关着），这里的 tool_search 是自己写的
     const customTools: ToolDefinition[] = [
       ...createFsTools(pi, { cwd: wikiRoot, readRoots, withGrep: hasRipgrep(agentDir) }),
       ...createCodeTools(pi, {
@@ -312,8 +332,11 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
       ...(interactive ? [askUserTool(ask, lang)] : []),
       ...createWenjiTools(lang, ports, opts.overrideTool),
       ...(interactive ? [fetchUrlTool(lang)] : []),
+      toolSearchTool({ apps, lang, mode: toolLoadMode, load: names => loadInto?.(names) }),
     ];
     const tools = customTools.map(t => t.name);
+    // 应用工具注册成 deferred：在白名单里（否则 Pi 不注册），但不开，等 tool_search 加载
+    const appTools: ToolDefinition[] = apps.flatMap(app => app.tools.map(tool => ({ ...tool.definition, exposure: 'deferred' as const })));
 
     const { session } = await pi.createAgentSession({
       cwd: wikiRoot,
@@ -321,12 +344,19 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
       modelRuntime: runtime,
       model,
       thinkingLevel: opts.thinkingLevel ?? 'high',
-      tools,
-      customTools,
+      tools: [...tools, ...appToolNames(apps)],
+      customTools: [...customTools, ...appTools],
       resourceLoader,
       sessionManager,
       settingsManager,
     });
+
+    loadInto = names => activateTools(session, names);
+    // 白名单里点名的工具 Pi 一律开着（不看 exposure）：应用工具先全关，再照会话记录里 tool_search 的结果
+    // 恢复加载过的（从磁盘重开的会话；新对话这里是空的）
+    const appToolSet = new Set(appToolNames(apps));
+    const restored = loadedFromBranch(session.sessionManager.getBranch()).filter(name => appToolSet.has(name));
+    session.setActiveToolsByName([...session.getActiveToolNames().filter(name => !appToolSet.has(name)), ...restored]);
 
     const unsubscribe = session.subscribe(event => {
       for (const out of translateEvent(event)) emit(out);
@@ -345,6 +375,7 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
         return current;
       },
       tools,
+      toolLoadMode,
       subscribe(listener) {
         listeners.add(listener);
         return () => listeners.delete(listener);
