@@ -56,12 +56,18 @@ export interface TopicWriteFacts {
   tool: string;
 }
 
+/** 这次写入是不是新建了一个主题：写进 wiki 根下一个原来没有的文件夹（隐藏目录、待整理这类除外） */
+export function isNewTopic(rel: string, topicExisted: boolean): boolean {
+  const segs = rel.split('/');
+  return segs.length >= 2 && !topicExisted && !NOT_TOPICS.has(segs[0]) && !segs[0].startsWith('.');
+}
+
 /** 附在 write / edit 结果后面的提示；没什么要说的返回空串 */
 export function topicWriteNote(facts: TopicWriteFacts, lang: Lang = 'zh'): string {
   const en = lang === 'en';
   const segs = facts.rel.split('/');
   const lines: string[] = [];
-  if (segs.length >= 2 && !facts.topicExisted && !NOT_TOPICS.has(segs[0]) && !segs[0].startsWith('.')) {
+  if (isNewTopic(facts.rel, facts.topicExisted)) {
     const topic = segs[0];
     const near = similarTopics(topic, facts.topicsBefore);
     if (near.length > 0) {

@@ -58,6 +58,7 @@ export function anchorOf(args: Record<string, unknown>): string | undefined {
  * edit 的定位取新写进去那段的第一行（同 anchorOf）。其余工具不出卡片。
  */
 export function pageChangesOf(tool: string, args: Record<string, unknown>, result: unknown): PageChange[] {
+  if (tool === 'import_file') return importPageChanges(result);
   if (tool !== 'write' && tool !== 'edit') return [];
   const r = asRecord(result);
   const path = str(r.path);
@@ -72,6 +73,25 @@ export function pageChangesOf(tool: string, args: Record<string, unknown>, resul
     if (anchor) change.anchor = anchor;
   }
   return [change];
+}
+
+/** 新建了主题时的卡片：点开是主题页（索引里主题页的路径是「文件夹/主题.md」） */
+export function topicChange(dir: string): PageChange {
+  return { action: 'create', path: `${dir}/主题.md`, title: dir.split('/').pop() ?? dir, kind: '主题' };
+}
+
+/** import_file：新建的主题、存成页面的速递出卡片；导入的资料不出（资料在主题里看） */
+function importPageChanges(result: unknown): PageChange[] {
+  const r = asRecord(result);
+  const changes: PageChange[] = [];
+  if (r.created_topic === true && str(r.to)) changes.push(topicChange(str(r.to).split('/')[0]));
+  const rows = Array.isArray(r.results) ? r.results.map(asRecord) : [];
+  for (const row of rows) {
+    const path = str(row.path);
+    if (row.created_page !== true || !path) continue;
+    changes.push({ action: 'create', path, title: str(row.title) || path.split('/').pop()!.replace(/\.md$/i, ''), kind: '速递' });
+  }
+  return changes;
 }
 
 /**

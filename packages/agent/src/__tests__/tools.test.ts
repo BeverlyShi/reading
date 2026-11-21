@@ -5,6 +5,28 @@ import { agentToolDefs } from '@reading/core/tools';
 
 import { anchorOf, pageChangesOf, toPiContent, toPiTool } from '../tools/tools.js';
 
+describe('pageChangesOf：import_file 新建的主题和存成页面的速递出卡片', () => {
+  it('created_topic 出主题卡片，created_page 的行出速递卡片，导入的资料不出', () => {
+    const result = {
+      action: 'import',
+      to: '信息速递',
+      created_topic: true,
+      results: [
+        { input: '速递 2026-11-09', status: '已导入', title: '2026-11-09 速递', path: '信息速递/2026-11-09 速递.md', created_page: true },
+        { input: 'https://a.test/1', status: '已导入', title: '一篇文章', path: '信息速递/一篇文章.md' },
+      ],
+    };
+    expect(pageChangesOf('import_file', {}, result)).toEqual([
+      { action: 'create', path: '信息速递/主题.md', title: '信息速递', kind: '主题' },
+      { action: 'create', path: '信息速递/2026-11-09 速递.md', title: '2026-11-09 速递', kind: '速递' },
+    ]);
+  });
+
+  it('导进已有主题的子文件夹、没有新页面：不出卡片', () => {
+    expect(pageChangesOf('import_file', {}, { to: '学习/论文', results: [{ status: '已导入', path: '学习/论文/a.md' }] })).toEqual([]);
+  });
+});
+
 describe('pageChangesOf：write / edit 写 wiki 页面时出卡片', () => {
   it('write 新文件 = 新建，已有 = 修改；速递的 kind 是「速递」', () => {
     expect(pageChangesOf('write', { path: 'x' }, { path: '大模型评测/评测方法.md', created: true }))

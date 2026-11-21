@@ -28,8 +28,8 @@ import { collapseCarriageReturns } from '../events.js';
 import { expandToAbsolute, isInside, realPathLoose, writeTargetIssue } from '../extensions/guard.js';
 import type { Lang } from '../prompt.js';
 import { wrapInSandbox } from '../sandbox.js';
-import { pageChangesOf, type ToolOverride, type WenjiToolDetails } from './tools.js';
-import { topicFolders, topicWriteNote } from './topicNote.js';
+import { pageChangesOf, topicChange, type ToolOverride, type WenjiToolDetails } from './tools.js';
+import { isNewTopic, topicFolders, topicWriteNote } from './topicNote.js';
 
 export interface CodeToolFactories {
   createBashToolDefinition: typeof CreateBash;
@@ -138,6 +138,7 @@ function wikiAware(def: ToolDefinition, opts: CodeToolOptions): ToolDefinition {
         }
       }
       const pageChanges = pageChangesOf(name, p, { path: rel, created: !existed });
+      if (isNewTopic(rel, topicExisted)) pageChanges.unshift(topicChange(rel.split('/')[0]));
       const content = extra ? [...result.content, { type: 'text' as const, text: extra }] : result.content;
       return { ...result, content, details: { ...((result.details ?? {}) as object), pageChanges } };
     },

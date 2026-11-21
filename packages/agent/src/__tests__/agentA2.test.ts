@@ -90,10 +90,16 @@ describe('执行命令开关', () => {
     const ws = realpathSync(workspaceDir(dataDir));
     const tool = (name: string) => agent.session.agent.state.tools.find(t => t.name === name)!;
 
-    // 相对路径按 wiki 根目录；写完页面出卡片
+    // 相对路径按 wiki 根目录；写完页面出卡片；写进原来没有的文件夹 = 新建主题，主题也出一张卡片
     const page = await tool('write').execute('w1', { path: 'topic/hello.md', content: '你好' });
     expect(readFileSync(join(wiki, 'topic/hello.md'), 'utf8')).toBe('你好');
-    expect((page.details as { pageChanges: unknown[] }).pageChanges).toEqual([{ action: 'create', path: 'topic/hello.md', title: 'hello' }]);
+    expect((page.details as { pageChanges: unknown[] }).pageChanges).toEqual([
+      { action: 'create', path: 'topic/主题.md', title: 'topic', kind: '主题' },
+      { action: 'create', path: 'topic/hello.md', title: 'hello' },
+    ]);
+    // 同一个文件夹再写：不再算新建主题
+    const again = await tool('write').execute('w1b', { path: 'topic/second.md', content: '再来' });
+    expect((again.details as { pageChanges: unknown[] }).pageChanges).toEqual([{ action: 'create', path: 'topic/second.md', title: 'second' }]);
     // 工作区写绝对路径
     await tool('write').execute('w2', { path: join(ws, 'job/a.txt'), content: 'hi' });
     expect(readFileSync(join(ws, 'job/a.txt'), 'utf8')).toBe('hi');

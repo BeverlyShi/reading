@@ -387,7 +387,10 @@ function createSpec(args: Record<string, unknown>, action: string, lang: McpUiLa
 
 /** 新建了主题时回执里那句 */
 const createdNote = (place: Place, lang: McpUiLanguage) => (place.created
-  ? pick(lang, { zh: `新建了主题「${place.rel}」。`, en: `Created the Topic "${place.rel}".` })
+  ? pick(lang, {
+    zh: `新建了主题「${place.rel}」：主题页和 wiki 根目录「主题介绍.md」里它那一行（连同简介）都已写好，不用再改。`,
+    en: `Created the Topic "${place.rel}": its topic page and its line in 主题介绍.md at the wiki root (with the intro) are already written; nothing more to do there.`,
+  })
   : '');
 
 // ── 库里的一项 ──────────────────────────────────────────────────────────────
@@ -613,7 +616,8 @@ async function importDigest(raw: string, place: Place, deps: McpToolDeps, lang: 
       ...(place.rel !== place.topic ? { dir: place.rel } : {}),
       body: `${pick(lang, { zh: `> 存自 ${date} 的订阅速递。`, en: `> Saved from the feed briefing of ${date}.` })}\n\n${body}\n`,
     });
-    return { input, status: 'imported', title: created.title, path: created.rel };
+    // created_page：界面据此在回复下面出这一页的卡片（见 agent 包 pageChangesOf）
+    return { input, status: 'imported', title: created.title, path: created.rel, created_page: true };
   } catch (e) {
     return { input, status: 'failed', reason: errorText(e) };
   }
