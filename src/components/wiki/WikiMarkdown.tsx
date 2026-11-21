@@ -8,6 +8,7 @@
  * 容器块样式与图片组件抽到了 wikiBlockStyles / WikiInlineImage，编辑态的 NodeView 共用同一份。
  */
 
+import type { PeekOpenOptions } from './peekContext';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Blocks } from '@/components/ui/icons';
@@ -23,6 +24,7 @@ import {
   WIKI_LINK_SCHEME,
   classifyHref,
   preprocessWikiLinks,
+  resolveName,
   type WikiNameIndex,
 } from '@/services/wiki/pageView';
 import { remarkWikiBlocks } from '@/services/wiki/remarkWikiBlocks';
@@ -32,6 +34,7 @@ import { BLOCK_CLASS, gridClass } from './wikiBlockStyles';
 import { WikiInlineImage } from './WikiInlineImage';
 import { IMAGE_SIZE_PERCENT, splitImageAlt } from '@/services/wiki/imageSize';
 import { BookCitationMark } from './BookCitationMark';
+import { PagePreviewHint } from './LinkHint';
 import { openFeedItemTab } from '@/stores/feedTabRequestStore';
 import type { WikiPageType } from '@/services/wiki/wikiIndex';
 import { MODULE_FENCE_LANG } from '@reading/core/wikiModuleFence';
@@ -81,7 +84,7 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
   fromType?: WikiPageType;
   /** 当前页面的 rel：正文里相对路径的图片按它所在目录解析 */
   rel?: string;
-  onOpenPage: (rel: string) => void;
+  onOpenPage: (rel: string, opts?: PeekOpenOptions) => void;
   onOpenBook?: OpenBook;
 }) {
   const { t } = useTranslation('editor');
@@ -156,16 +159,19 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
                 : <span title={t('bookCitation.unavailable')} className="text-fg-4">{children}</span>;
             }
             if (target.kind === 'page') {
-              return (
+              const page = resolveName(names, target.rel);
+              const link = (
                 <a
                   href={href}
-                  title={target.rel}
-                  onClick={e => { e.preventDefault(); onOpenPage(target.rel); }}
+                  title={page ? undefined : target.rel}
+                  onClick={e => { e.preventDefault(); onOpenPage(target.rel, { background: e.metaKey || e.ctrlKey, beside: e.shiftKey }); }}
                   className="text-link no-underline hover:underline cursor-pointer"
                 >
                   {children}
                 </a>
               );
+              // 悬停出预览卡，与编辑器里的链接同一张
+              return page ? <PagePreviewHint page={page}>{link}</PagePreviewHint> : link;
             }
             if (target.kind === 'dangling') {
               return (

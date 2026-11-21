@@ -37,8 +37,8 @@ import { bookIdFromTarget, bookPositionFromTarget } from '@/services/wiki/bookRe
 import { BookCitationMark } from './BookCitationMark';
 import { FeedCitationView } from './FeedCitationView';
 import { feedItemIdFromTarget } from '@/services/digest/feedReference';
-import { TYPE_META, typeDotClass } from './wikiVisuals';
-import { LinkHint } from './LinkHint';
+import { typeDotClass } from './wikiVisuals';
+import { LinkHint, PagePreviewHint } from './LinkHint';
 // 顶层 katex 0.18 自己那份 CSS：类名都带 katex- 前缀，与阅读态引的 rehype-katex 0.16
 // 那份（类名不带前缀）选择器不重叠，两份同时加载互不干扰。
 import 'katex/dist/katex.min.css';
@@ -338,18 +338,18 @@ function PlainLinkView({ node, selected }: NodeViewProps) {
             className="text-link cursor-pointer hover:underline">{label}</span>
         </LinkHint>
       ) : page ? (
-        // 悬停写「类型 · 页名」（不再是文件路径）
-        <LinkHint hint={t('link.hintPage', { type: TYPE_META[page.type]?.label ?? '', title: page.title })}>
+        // 悬停出预览卡：类型 · 页名 + 开头摘要 + 打开方式（2026-11-21 取代「类型 · 页名」黑条）
+        <PagePreviewHint page={page}>
           <span
             contentEditable={false}
-            // 编辑器里点原子节点默认是选中它，这里拦下来改成跳转；⌘/Ctrl 点开后台标签，不换当前这一页
+            // 编辑器里点原子节点默认是选中它，这里拦下来改成跳转；⌘/Ctrl 点开后台标签，⇧ 点开到右侧分栏
             onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}
-            onClick={e => { e.preventDefault(); onOpenPage(page.rel, { background: e.metaKey || e.ctrlKey }); }}
+            onClick={e => { e.preventDefault(); onOpenPage(page.rel, { background: e.metaKey || e.ctrlKey, beside: e.shiftKey }); }}
             className="text-link cursor-pointer hover:underline"
           >
             {label}
           </span>
-        </LinkHint>
+        </PagePreviewHint>
       ) : (
         <span contentEditable={false} title={bookId ? t('bookCitation.unavailable') : t('link.pageMissing')} className="text-fg-4">
           {label}

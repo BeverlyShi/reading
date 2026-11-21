@@ -72,6 +72,30 @@ describe('标签页状态机', () => {
     expect(focusedTab(state)?.rel).toBe(A);
   });
 
+  it('正文链接（after）开的标签插在来源标签右边，原标签不动；连着开几个按先后排', () => {
+    let state = start({ type: 'open', rel: A }, { type: 'open', rel: B });
+    const fromA = idOf(state, A);
+    state = run(state, { type: 'open', rel: C, after: fromA });
+    expect(rels(state)).toEqual([MAIN, A, C, B]);
+    expect(focusedTab(state)?.rel).toBe(C);
+    // 后台再开一个：排在 C 后面，不插到 C 前面
+    state = run(state, { type: 'open', rel: 'concepts/丁.md', after: fromA, background: true });
+    expect(rels(state)).toEqual([MAIN, A, C, 'concepts/丁.md', B]);
+    expect(focusedTab(state)?.rel).toBe(C);
+    // 已经开着：切过去，不重复开
+    state = run(state, { type: 'open', rel: B, after: fromA });
+    expect(rels(state)).toEqual([MAIN, A, C, 'concepts/丁.md', B]);
+    expect(focusedTab(state)?.rel).toBe(B);
+  });
+
+  it('主题标签里点的链接排在钉住区之后，连着开几个按先后排', () => {
+    let state = start({ type: 'open', rel: A });
+    state = run(state, { type: 'togglePin', tabId: idOf(state, A) });
+    const fromMain = idOf(state, MAIN);
+    state = run(state, { type: 'open', rel: B, after: fromMain, background: true }, { type: 'open', rel: C, after: fromMain, background: true });
+    expect(rels(state)).toEqual([MAIN, A, B, C]);
+  });
+
   it('navigate 在标签内换页并截断 forward 段；back / forward 沿历史走', () => {
     let state = start({ type: 'open', rel: A });
     const tabId = idOf(state, A);
