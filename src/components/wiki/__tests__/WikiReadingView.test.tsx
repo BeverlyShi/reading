@@ -323,8 +323,8 @@ describe('WikiReadingView', () => {
     expect(link).toHaveClass('text-link');
     expect(link).not.toHaveAttribute('title');
     fireEvent.click(link);
-    // 链接点击顺带传 ⌘/Ctrl 状态（后台开标签），普通点击是 background:false
-    expect(onOpenPage).toHaveBeenCalledWith('concepts/折现率.md', { background: false });
+    // 链接点击顺带传 ⌘/Ctrl（后台开标签）与 ⇧（开到右侧分栏）状态，普通点击两个都是 false
+    expect(onOpenPage).toHaveBeenCalledWith('concepts/折现率.md', { background: false, beside: false });
     expect(body.getByText('压根没有的页').title).toBe('这个页面还不存在');
   });
 
