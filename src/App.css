@@ -453,6 +453,16 @@ body {
   -webkit-app-region: no-drag;
 }
 
+/* 订阅读原文时藏在后面保活的条目列表（FeedItemsWorkspace）：content-visibility 跳过它的布局与绘制、但留住滚动位置；
+   它里面的拖窗条一律不算区域（none，不是 no-drag）——否则这些看不见的拖窗条会盖住原文页头的按钮，或在页头上挖出拖不动的洞。 */
+[data-kept-list='hidden'] {
+  content-visibility: hidden;
+}
+.shell-electron [data-kept-list='hidden'],
+.shell-electron [data-kept-list='hidden'] * {
+  -webkit-app-region: none !important;
+}
+
 /* 拖正文图片时落点只在段落之间，由 imageBlock 自己画蓝线；Dropcursor 那根插在字里的竖线藏掉 */
 body:has(.ProseMirror[data-image-dragging]) :is(.prosemirror-dropcursor-block, .prosemirror-dropcursor-inline) {
   display: none;

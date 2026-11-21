@@ -88,17 +88,19 @@ function BackToTopButton({ scrollRoot, lifted }: { scrollRoot: HTMLElement | nul
  * 单源页的第一行「‹ 源名」：‹ 回全部更新。挂在列表里（读原文标签时列表卸掉，快捷键跟着撤），
  * Esc / ⌘[ 同样返回，有勾选时 Esc 先清勾选。
  */
-function FeedSourceHeader({ title, hasSelection, onClearSelection, onBack }: {
+function FeedSourceHeader({ active, title, hasSelection, onClearSelection, onBack }: {
+  /** 列表藏在原文后面保活时为 false：不接 Esc / ⌘[ */
+  active: boolean;
   title: string;
   hasSelection: boolean;
   onClearSelection: () => void;
   onBack: () => void;
 }) {
   const { t } = useTranslation('feeds');
-  useBackShortcut(key => {
+  useBackShortcut(active ? key => {
     if (key === 'escape' && hasSelection) onClearSelection();
     else onBack();
-  });
+  } : null);
   return (
     <div data-tauri-drag-region="deep" className="flex min-h-9 shrink-0 items-center px-6 pb-2">
       <Breadcrumb className="flex-1" onBack={onBack} backTitle={t('page.backToFeeds')} items={[{ label: title }]} />
@@ -332,7 +334,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onImportUrl, onOp
           onOpenItemPage={onOpenItem}
           onOpenBook={onOpenBook}
           onOpenSavedBook={onOpenSavedBook}
-          list={openItem => (
+          list={(openItem, visible) => (
             <>
               {/* 顶部留白单独成一条拖拽区：整宽可拖窗口。工具条中线对齐红绿灯（32），28 高的带框控件框顶留 18 */}
               <div data-tauri-drag-region="deep" className="h-3.5 shrink-0" />
@@ -352,6 +354,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onImportUrl, onOp
                 <>
                   {focusedFeed && (
                     <FeedSourceHeader
+                      active={visible}
                       title={focusedFeed.title}
                       hasSelection={selected.size > 0}
                       onClearSelection={clearSelection}
