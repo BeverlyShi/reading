@@ -60,26 +60,40 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe('FeedItemsWorkspace', () => {
+  /** 列表是否亮着：保活藏起来的那份 data-kept-list=hidden；分屏栏里挂的那份没有标记，算亮着 */
+  const listShown = () => screen.getByTestId('list').closest('[data-kept-list]')?.getAttribute('data-kept-list') !== 'hidden';
+
   it('停在列表上就是列表原样（没有页头与标签条）；点一条开原文标签、才出标签条，同一条只开一个；点面包屑列表名回列表，标签留着', () => {
     setWide(true);
     renderWorkspace();
     expect(screen.queryByRole('tablist', { name: '页面标签' })).toBeNull();
     expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
-    expect(screen.getByTestId('list')).toBeInTheDocument();
+    expect(listShown()).toBe(true);
+    const firstList = screen.getByTestId('list');
 
     fireEvent.click(screen.getByRole('button', { name: '开 a' }));
     expect(tabs()).toHaveLength(1);
     expect(tabs()[0]).toHaveTextContent('第一条');
     expect(tabs()[0]).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByTestId('item')).toHaveTextContent('原文 a');
-    expect(screen.queryByTestId('list')).toBeNull();
+    expect(listShown()).toBe(false);
+    // 读原文时列表不卸载，藏在后面保活（不可交互）；回列表是原样亮出，不重挂
+    expect(screen.getByTestId('list')).toBe(firstList);
+    expect(screen.getByTestId('list').closest('[inert]')).not.toBeNull();
 
     // 面包屑只到列表这一层，标题不进面包屑；列表名可点，回列表后标签条又藏起来
     fireEvent.click(within(screen.getByRole('heading', { level: 1 })).getByRole('button', { name: 'AI科技' }));
-    expect(screen.getByTestId('list')).toBeInTheDocument();
+    expect(listShown()).toBe(true);
+    expect(screen.getByTestId('list')).toBe(firstList);
+    expect(screen.getByTestId('list').closest('[inert]')).toBeNull();
     expect(screen.queryByRole('tablist', { name: '页面标签' })).toBeNull();
 
     // 标签还在：再点 a 只是切回去，点 b 开第二个
+    fireEvent.click(screen.getByRole('button', { name: '开 a' }));
+    expect(tabs()).toHaveLength(1);
+    // 页头最左的 ‹ 也回列表，标签同样留着
+    fireEvent.click(screen.getByRole('button', { name: '返回列表' }));
+    expect(listShown()).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: '开 a' }));
     expect(tabs()).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'AI科技' }));
@@ -91,7 +105,7 @@ describe('FeedItemsWorkspace', () => {
     expect(tabs()).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: '删掉' }));
     expect(screen.queryByRole('tablist', { name: '页面标签' })).toBeNull();
-    expect(screen.getByTestId('list')).toBeInTheDocument();
+    expect(listShown()).toBe(true);
   });
 
   it('页头 ‹ › 在当前标签里原地换篇，不另开标签；到头禁用', () => {
@@ -115,7 +129,7 @@ describe('FeedItemsWorkspace', () => {
     renderWorkspace();
     fireEvent.click(screen.getByRole('button', { name: '开 a' }));
     act(() => showFeedList());
-    await waitFor(() => expect(screen.getByTestId('list')).toBeInTheDocument());
+    await waitFor(() => expect(listShown()).toBe(true));
     fireEvent.click(screen.getByRole('button', { name: '开 b' }));
     expect(tabs()).toHaveLength(2);
 
@@ -130,6 +144,6 @@ describe('FeedItemsWorkspace', () => {
     expect(screen.queryByRole('tablist', { name: '页面标签' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '开 a' }));
     expect(onOpenItemPage).toHaveBeenCalledWith('a');
-    expect(screen.getByTestId('list')).toBeInTheDocument();
+    expect(listShown()).toBe(true);
   });
 });

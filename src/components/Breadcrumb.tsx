@@ -7,7 +7,8 @@
  * 加 gap/padding——这样从主题页点进书页时，「‹ 书库 / 主题名」三段原地不动，只是尾巴换了。
  *
  * 可点段的 hover 底色靠 `px-1.5 -mx-1.5` 撑出来：内边距被同量负外边距抵消，布局里只占文字
- * 宽度，所以「同一个词在可点/不可点两种形态下 x 相同」。
+ * 宽度，所以「同一个词在可点/不可点两种形态下 x 相同」。当前项可点时按钮的最大宽度要比 h1 宽出这 12px
+ * （calc(100%+0.75rem)），否则文字区比字本身窄，「全部条目」会被截成「全部…」。
  */
 
 import { Fragment } from 'react';
@@ -55,7 +56,7 @@ export function Breadcrumb({ items, onBack, backTitle, onCurrentClick, suffix, c
               {onCurrentClick ? (
                 <button
                   onClick={onCurrentClick}
-                  className="max-w-full truncate h-7 px-1.5 -mx-1.5 rounded-md hover:bg-muted transition-colors"
+                  className="max-w-[calc(100%+0.75rem)] truncate h-7 px-1.5 -mx-1.5 rounded-md hover:bg-muted transition-colors"
                 >
                   {item.label}
                 </button>

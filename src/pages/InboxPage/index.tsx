@@ -4,6 +4,8 @@
  * 范围（全部 / 分类）与视图（全部条目 / 管理源）都存在 inboxStore 里，本页只按它出内容。2026-10-22 起侧栏只有「订阅」一项
  * （= 全部范围的全部条目），每日速递挪进了概览，管理源从工具条右侧「管理订阅源」进。分类只有条目视图：范围是分类时不管 feedView 存的是什么都出条目。
  * 全部条目没有面包屑：订阅是侧栏一级项，分类在「来源」筛选里，工具条就是第一行，右边「当前全部已看」「管理订阅源」与刷新。
+ * 单源页（2026-11-21）：列表只在看一个源（点了消息下的源名，或「来源」里只勾了一个）时，工具条上面多一行「‹ 源名」，
+ * ‹ 清掉来源筛选回全部更新（悬停「返回订阅」），Esc / ⌘[ 同样返回（有勾选时 Esc 先清勾选）；读这个源的原文时面包屑是「订阅 / 源名」，点「订阅」也回全部更新。
  * 管理源只有一个入口（全部条目工具条上的「管理订阅源」），页头是「‹ 管理源」：‹ 回全部条目（悬停「返回订阅」），Esc / ⌘[ 同样返回
  * （有勾选时 Esc 先清勾选）。
  * 全部条目（含分类）是列表 + 标签工作区（FeedItemsWorkspace）：停在列表上时就是原来的列表页（整宽铺开、左边距 24，
@@ -79,6 +81,30 @@ function BackToTopButton({ scrollRoot, lifted }: { scrollRoot: HTMLElement | nul
     >
       {t('page.backToTop')}
     </Button>
+  );
+}
+
+/**
+ * 单源页的第一行「‹ 源名」：‹ 回全部更新。挂在列表里（读原文标签时列表卸掉，快捷键跟着撤），
+ * Esc / ⌘[ 同样返回，有勾选时 Esc 先清勾选。
+ */
+function FeedSourceHeader({ active, title, hasSelection, onClearSelection, onBack }: {
+  /** 列表藏在原文后面保活时为 false：不接 Esc / ⌘[ */
+  active: boolean;
+  title: string;
+  hasSelection: boolean;
+  onClearSelection: () => void;
+  onBack: () => void;
+}) {
+  const { t } = useTranslation('feeds');
+  useBackShortcut(active ? key => {
+    if (key === 'escape' && hasSelection) onClearSelection();
+    else onBack();
+  } : null);
+  return (
+    <div data-tauri-drag-region="deep" className="flex min-h-9 shrink-0 items-center px-6 pb-2">
+      <Breadcrumb className="flex-1" onBack={onBack} backTitle={t('page.backToFeeds')} items={[{ label: title }]} />
+    </div>
   );
 }
 
@@ -167,8 +193,15 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onImportUrl, onOp
    */
   const listFolder = scope.kind === 'folder' ? scope.folderId
     : feedView === 'stream' ? filterFolder(storedFilters.feedIds, feeds, folders) : undefined;
-  const listLabel = listFolder !== undefined ? folderName(listFolder)
-    : t(stream ? 'views.stream' : 'views.manage');
+  /** 单源页：条目列表的来源筛选正好是一个源（点了源名、或「来源」里只勾了它） */
+  const focusedFeed = stream && storedFilters.feedIds.length === 1
+    ? feeds.find(feed => feed.id === storedFilters.feedIds[0])
+    : undefined;
+  /** 单源页回全部更新：只清来源筛选，搜索 / 时间 / 状态照旧 */
+  const leaveFeed = () => setFilters({ feedIds: [] });
+  const listLabel = focusedFeed ? focusedFeed.title
+    : listFolder !== undefined ? folderName(listFolder)
+      : t(stream ? 'views.stream' : 'views.manage');
 
   // 范围指向的主题被删了就退回「全部」，免得标题和表格对着一个不存在的范围。
   // 列表还没加载出来（空数组）时不算「没了」，别在开机那一下把记着的选择清掉。
@@ -295,12 +328,13 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onImportUrl, onOp
       return (
         <FeedItemsWorkspace
           listLabel={listLabel}
+          onRootClick={focusedFeed ? leaveFeed : undefined}
           order={readingOrder}
           actions={refreshButton}
           onOpenItemPage={onOpenItem}
           onOpenBook={onOpenBook}
           onOpenSavedBook={onOpenSavedBook}
-          list={openItem => (
+          list={(openItem, visible) => (
             <>
               {/* 顶部留白单独成一条拖拽区：整宽可拖窗口。工具条中线对齐红绿灯（32），28 高的带框控件框顶留 18 */}
               <div data-tauri-drag-region="deep" className="h-3.5 shrink-0" />
@@ -318,6 +352,15 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onImportUrl, onOp
                 </div>
               ) : (
                 <>
+                  {focusedFeed && (
+                    <FeedSourceHeader
+                      active={visible}
+                      title={focusedFeed.title}
+                      hasSelection={selected.size > 0}
+                      onClearSelection={clearSelection}
+                      onBack={leaveFeed}
+                    />
+                  )}
                   <div data-tauri-drag-region="deep" className="flex min-h-9 shrink-0 items-center px-6 pb-px">
                     <FeedFilterBar
                       filters={filters}

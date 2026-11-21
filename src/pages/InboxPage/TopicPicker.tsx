@@ -265,6 +265,7 @@ export function TopicPicker({
           anchor={anchor}
         >
           <PopoverPrimitive.Popup
+            data-slot="popover-content"
             aria-label={t('picker.label')}
             className="w-[220px] rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-float outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 motion-reduce:animate-none"
           >

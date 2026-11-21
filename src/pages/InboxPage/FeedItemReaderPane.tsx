@@ -353,6 +353,8 @@ export function FeedItemReaderPane({
         <div data-tauri-drag-region="deep" className="flex h-14 shrink-0 items-center gap-2 border-b border-border pt-2 pr-4 pl-6">
           <Breadcrumb
             className="min-w-0 flex-1"
+            onBack={() => onOpenInbox()}
+            backTitle={t('page.backToList')}
             items={[
               { label: t('nav.feeds') },
               { label: listLabel ?? t('views.stream'), onClick: () => onOpenInbox() },

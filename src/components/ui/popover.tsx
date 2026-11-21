@@ -30,6 +30,7 @@ function PopoverContent({
         sideOffset={sideOffset}
       >
         <PopoverPrimitive.Popup
+          data-slot="popover-content"
           className={cn(
             "w-[270px] rounded-xl border border-border-soft bg-background/90 backdrop-blur-xl shadow-xl outline-none",
             "data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95",
