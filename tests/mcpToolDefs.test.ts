@@ -187,7 +187,7 @@ describe('MCP 工具定义', () => {
       expect(Object.keys(en.inputSchema.properties)).toEqual(Object.keys(zh.inputSchema.properties));
       expect(en.inputSchema.required).toEqual(zh.inputSchema.required);
     }
-    expect(agentToolDefs('zh').find(def => def.name === 'import_file')!.inputSchema.required).toEqual(['items', 'to']);
+    expect(agentToolDefs('zh').find(def => def.name === 'import_file')!.inputSchema.required).toEqual(['to']);
     expect(agentToolDefs('zh').find(def => def.name === 'check_maps')!.inputSchema.required).toEqual(['title']);
   });
 

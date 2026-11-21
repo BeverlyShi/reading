@@ -29,6 +29,7 @@ import { expandToAbsolute, isInside, realPathLoose, writeTargetIssue } from '../
 import type { Lang } from '../prompt.js';
 import { wrapInSandbox } from '../sandbox.js';
 import { pageChangesOf, type ToolOverride, type WenjiToolDetails } from './tools.js';
+import { topicFolders, topicWriteNote } from './topicNote.js';
 
 export interface CodeToolFactories {
   createBashToolDefinition: typeof CreateBash;
@@ -118,19 +119,22 @@ function wikiAware(def: ToolDefinition, opts: CodeToolOptions): ToolDefinition {
       const kind = rel ? wikiFileKind(rel) : null;
       const existed = absolute ? existsSync(absolute) : false;
       const before = kind && existed ? await readFile(absolute, 'utf8').catch(() => null) : null;
+      // 写之前的主题文件夹：写完对一遍是不是新建了主题、和已有的重没重名（见 topicNote.ts）
+      const topicsBefore = kind ? topicFolders(wiki) : [];
+      const topicExisted = kind ? existsSync(join(wiki, rel.split('/')[0])) : true;
 
       const result = await inner(toolCallId, next, signal, onUpdate, ctx);
       if (!kind) return result;
 
-      let extra = '';
+      let extra = topicWriteNote({ rel, existed, topicExisted, topicsBefore, tool: name }, opts.lang);
       if (opts.checkWikiFile) {
         try {
           const after = await readFile(absolute, 'utf8');
           const check = await opts.checkWikiFile(rel, after, before);
           if (check.rewrite && check.rewrite !== after) await writeFile(absolute, check.rewrite, 'utf8');
-          extra = checkText(check, opts.lang);
+          extra = [checkText(check, opts.lang), extra].filter(Boolean).join('\n');
         } catch (e) {
-          extra = `${opts.lang === 'en' ? 'Post-write check failed to run' : '写后检查没跑成'}：${e instanceof Error ? e.message : String(e)}`;
+          extra = [`${opts.lang === 'en' ? 'Post-write check failed to run' : '写后检查没跑成'}：${e instanceof Error ? e.message : String(e)}`, extra].filter(Boolean).join('\n');
         }
       }
       const pageChanges = pageChangesOf(name, p, { path: rel, created: !existed });

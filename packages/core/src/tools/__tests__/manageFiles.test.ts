@@ -130,6 +130,44 @@ describe('manage_files · import', () => {
     expect(result.created_topic).toBe(true);
   });
 
+  it('new_topic 但已有名字几乎一样的主题：不建，指去那个主题', async () => {
+    const createTopic = vi.fn(async (name: string) => ({ topicId: null, rel: `${name}/主题.md` }));
+    const importInto = vi.fn();
+    await expect(run({ action: 'import', items: ['https://a.test/1'], to: '大模型 评测', new_topic: true, intro: '研究评测。' }, writing({ createTopic, importInto })))
+      .rejects.toThrow(/已有名字相近的主题「大模型评测」/);
+    expect(createTopic).not.toHaveBeenCalled();
+    expect(importInto).not.toHaveBeenCalled();
+  });
+
+  it('digest：速递原样存成主题里的一页，页头去掉、角标不动；新主题一起建', async () => {
+    const digestText = '---\nkind: digest\ndate: 2026-11-09\n---\n昨天最硬的消息 [[feed:42d8b769-a352-42a6-810f-6912aba9c606]]。\n\n## 其余\n\n- 另一条 [[某页面]]\n';
+    const createTopic = vi.fn(async (name: string) => ({ topicId: null, rel: `${name}/主题.md` }));
+    const createWikiPage = vi.fn(async (input: { title?: string; topic?: string }) => ({ rel: `${input.topic}/${input.title}.md`, title: input.title ?? '' }));
+    const importInto = vi.fn();
+    const result = await run(
+      { action: 'import', digest: '2026-11-09', to: 'AI 研究进展', new_topic: true, intro: '跟踪 AI 研究进展。' },
+      writing({ createTopic, createWikiPage, importInto, readDigest: async date => (date === '2026-11-09' ? digestText : null) }),
+    );
+    expect(createTopic).toHaveBeenCalledWith('AI 研究进展', '未解答', '跟踪 AI 研究进展。');
+    expect(importInto).not.toHaveBeenCalled();
+    const input = createWikiPage.mock.calls[0][0] as { kind: string; title: string; topic: string; body: string };
+    expect(input).toMatchObject({ kind: 'output', title: '2026-11-09 速递', topic: 'AI 研究进展' });
+    expect(input.body).toBe('> 存自 2026-11-09 的订阅速递。\n\n昨天最硬的消息 [[feed:42d8b769-a352-42a6-810f-6912aba9c606]]。\n\n## 其余\n\n- 另一条 [[某页面]]\n');
+    expect(result.results[0]).toMatchObject({ status: '已导入', path: 'AI 研究进展/2026-11-09 速递.md' });
+  });
+
+  it('digest：没有这天的速递、放待整理、日期写错，都记成失败行', async () => {
+    const createWikiPage = vi.fn();
+    const deps = writing({ createWikiPage, readDigest: async () => null });
+    const missing = await run({ action: 'import', digest: '2026-11-08', to: '大模型评测' }, deps);
+    expect(missing.results[0].reason).toMatch(/2026-11-08 没有速递/);
+    const inbox = await run({ action: 'import', digest: '2026-11-08', to: '待整理' }, deps);
+    expect(inbox.results[0].reason).toMatch(/要存进主题/);
+    const bad = await run({ action: 'import', digest: '11月9日', to: '大模型评测' }, deps);
+    expect(bad.results[0].reason).toMatch(/YYYY-MM-DD 或 latest/);
+    expect(createWikiPage).not.toHaveBeenCalled();
+  });
+
   it('to 是主题里不存在的子文件夹：拒绝，提示先 mkdir', async () => {
     await expect(run({ action: 'import', items: ['https://a.test/1'], to: '大模型评测/新文件夹' }, writing()))
       .rejects.toThrow(/「大模型评测\/新文件夹」不存在[\s\S]*mkdir/);

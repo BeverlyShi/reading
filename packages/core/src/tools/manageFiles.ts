@@ -18,6 +18,7 @@
 
 import { asString, asStringArray, boolArg, ignoredArgsText, missingArgError, readActionArg, unusedArgs, withIgnored, type ReadAction } from './args.js';
 import { BOOK_KIND, PAGE_TYPE_LABEL, bookShortId } from './browseTopics.js';
+import { isDigestDate } from './digest.js';
 import { matchByName } from './fuzzy.js';
 import { pick } from './lang.js';
 import { unmatchedText } from './pickNamed.js';
@@ -63,7 +64,7 @@ const ACTIONS: readonly ReadAction[] = [
 
 /** 每个动作用得上的参数：别的参数传了照常忽略，回执里说一句 */
 const USED_ARGS: Record<string, readonly string[]> = {
-  import: ['items', 'to', 'new_topic', 'intro'],
+  import: ['items', 'to', 'new_topic', 'intro', 'digest'],
   mkdir: ['path'],
   move: ['items', 'from', 'to', 'new_topic', 'intro'],
   rename: ['path', 'new_name'],
@@ -277,6 +278,28 @@ function checkNewTopicName(name: string, world: FileWorld): void {
   }
 }
 
+/** 比主题名用：去掉空白和标点、转小写 */
+function topicKey(name: string): string {
+  return name.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
+}
+
+/**
+ * 新建主题前查名字几乎一样的已有主题：去掉空白标点后相同，或只有一个和它互相包含（至少两个字）。
+ * 比 matchByName 更松一点（它不去空白），只用来拦「建出近似主题」。
+ */
+function nearTopicName(name: string, topics: readonly string[]): string | null {
+  const key = topicKey(name);
+  if (!key) return null;
+  const same = topics.find(topic => topicKey(topic) === key);
+  if (same) return same;
+  const contains = topics.filter(topic => {
+    const other = topicKey(topic);
+    const [short, long] = other.length < key.length ? [other, key] : [key, other];
+    return Array.from(short).length >= 2 && long.includes(short);
+  });
+  return contains.length === 1 ? contains[0] : null;
+}
+
 /** to / from 入参 → 位置。主题不存在：没让建就给候选；子文件夹不存在：让先 mkdir */
 async function resolvePlace(raw: string, world: FileWorld, deps: McpToolDeps, opts: PlaceOptions): Promise<Place> {
   const lang = world.lang;
@@ -320,6 +343,14 @@ async function resolvePlace(raw: string, world: FileWorld, deps: McpToolDeps, op
       }));
     }
     checkNewTopicName(name, world);
+    // 要新建，但已有名字几乎一样（去空白大小写后相同，或唯一一个互相包含）的主题：不建，免得建出近似主题
+    const near = { hit: nearTopicName(name, world.topics) };
+    if (near.hit) {
+      throw new McpToolError(pick(lang, {
+        zh: `已有名字相近的主题「${near.hit}」，这次没有新建。要放进它，把 ${opts.param} 写成「${near.hit}」、去掉 new_topic；确实要另建一个，换一个和它不相近的名字。${nothingChanged(lang)}`,
+        en: `A Topic with a similar name already exists: "${near.hit}", so nothing was created. To use it, set ${opts.param} to "${near.hit}" and drop new_topic; to really create another one, pick a name that isn't close to it. ${nothingChanged(lang)}`,
+      }));
+    }
     const add = requireApp(deps.createTopic, 'new_topic', lang);
     const created = await add(name, DEFAULT_STATUS, opts.create!.intro);
     const dir = parentDir(created.rel) || name;
@@ -548,14 +579,57 @@ function importRow(input: string, outcome: McpPlacedImport, place: Place, lang: 
   }
 }
 
+/**
+ * 一天的速递 → 主题里的一页：页头去掉，正文原样（角标、页面链接都不动），开头一行注明出处。
+ * 只能进主题（页面都建在主题里）；失败记成一行失败，不影响同一次的其他导入。
+ */
+async function importDigest(raw: string, place: Place, deps: McpToolDeps, lang: McpUiLanguage): Promise<Row> {
+  const input = pick(lang, { zh: `速递 ${raw}`, en: `briefing ${raw}` });
+  try {
+    if (!place.topic) {
+      throw new McpToolError(pick(lang, {
+        zh: `速递要存进主题，不能放「${INBOX_DIR}」：to 写一个主题（新主题带 new_topic 和 intro）。`,
+        en: 'A briefing must be saved into a Topic, not To sort: set to to a Topic (with new_topic and intro for a new one).',
+      }));
+    }
+    let date = raw.toLowerCase() === 'latest' ? '' : raw;
+    if (!date) date = (await deps.listDigests()).map(entry => entry.date).sort().pop() ?? '';
+    if (!isDigestDate(date)) {
+      throw new McpToolError(pick(lang, {
+        zh: date ? `digest 要写成 YYYY-MM-DD 或 latest，收到的是「${raw}」。` : '还没有任何一天的速递。',
+        en: date ? `digest must be YYYY-MM-DD or latest, got "${raw}".` : 'There are no briefings yet.',
+      }));
+    }
+    const text = await deps.readDigest(date);
+    if (text === null) {
+      throw new McpToolError(pick(lang, { zh: `${date} 没有速递。`, en: `There is no briefing for ${date}.` }));
+    }
+    const body = text.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n?/, '').trim();
+    const add = requireApp(deps.createWikiPage, 'import', lang);
+    const created = await add({
+      kind: 'output',
+      title: pick(lang, { zh: `${date} 速递`, en: `${date} briefing` }),
+      topic: place.topic,
+      ...(place.rel !== place.topic ? { dir: place.rel } : {}),
+      body: `${pick(lang, { zh: `> 存自 ${date} 的订阅速递。`, en: `> Saved from the feed briefing of ${date}.` })}\n\n${body}\n`,
+    });
+    return { input, status: 'imported', title: created.title, path: created.rel };
+  } catch (e) {
+    return { input, status: 'failed', reason: errorText(e) };
+  }
+}
+
 async function importAction(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
-  const items = requireItems(args, 'import', '{"action":"import","items":["https://…"],"to":"大模型评测/论文"}', lang);
+  const digest = asString(args.digest).trim();
+  const items = digest ? itemsArg(args) : requireItems(args, 'import', '{"action":"import","items":["https://…"],"to":"大模型评测/论文"}', lang);
   const to = asString(args.to).trim();
   if (!to) throw missingArgError('import', 'to', '{"action":"import","items":["https://…"],"to":"待整理"}', lang);
   const run = requireApp(deps.importInto, 'import', lang);
   const create = createSpec(args, 'import', lang);
   const world = await loadWorld(deps, 'import', lang);
   const place = await resolvePlace(to, world, deps, { param: 'to', allowInbox: true, create });
+  // 速递：原文连同 [[feed:…]] 角标逐字存成这个位置里的一页，不经模型重打
+  const digestRows = digest ? [await importDigest(digest, place, deps, lang)] : [];
 
   const rows: Array<Row | null> = items.map(() => null);
   const planned: Array<{ index: number; input: string; source: McpImportSource }> = [];
@@ -592,7 +666,7 @@ async function importAction(args: Record<string, unknown>, deps: McpToolDeps, la
         }]);
     }
   }
-  const all = items.flatMap((_, index) => byInput.get(index) ?? (rows[index] ? [rows[index]!] : []));
+  const all = [...digestRows, ...items.flatMap((_, index) => byInput.get(index) ?? (rows[index] ? [rows[index]!] : []))];
 
   return receipt('import', all, lang, { to: place.rel, ...(place.created ? { created_topic: true } : {}) }, [
     createdNote(place, lang),

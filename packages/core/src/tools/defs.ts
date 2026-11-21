@@ -1441,7 +1441,7 @@ Example: \`{"action":"update","categories":["投资"],"interval":"1d"}\``,
  */
 const IMPORT_FILE: McpToolDef = {
   name: 'import_file',
-  summary: `把网址、本机文件或文件夹、订阅文章导进主题，成为主题里的资料。库里已有的不会重复导入。`,
+  summary: `把网址、本机文件或文件夹、订阅文章导进主题，成为主题里的资料。库里已有的不会重复导入。传 \`digest\` 是把那天的速递原样存成主题里的一页（引用角标都保留，不用自己重写一遍）。`,
   rules: `用户没说放哪时挑一个最相关的主题，拿不准就放进「待整理」，回复时告诉用户放在了哪里。`,
   inputSchema: {
     type: 'object',
@@ -1449,7 +1449,11 @@ const IMPORT_FILE: McpToolDef = {
       items: {
         type: 'array',
         items: { type: 'string' },
-        description: '网址、本机文件或文件夹的完整路径，或订阅条目短 ID',
+        description: '网址、本机文件或文件夹的完整路径，或订阅条目短 ID；只存速递时可以不传',
+      },
+      digest: {
+        type: 'string',
+        description: '速递日期 YYYY-MM-DD 或 latest：把这天的速递原样存成 to 那个主题里的一页',
       },
       to: {
         type: 'string',
@@ -1458,14 +1462,14 @@ const IMPORT_FILE: McpToolDef = {
       new_topic: {
         type: 'boolean',
         default: false,
-        description: '主题不存在时，用户确认新建后才传 true，同时传 intro',
+        description: 'to 的主题不存在、用户要新建主题时传 true，同时传 intro；没有名字相近的已有主题才会建',
       },
       intro: {
         type: 'string',
         description: '新主题的一到三句简介：研究什么问题',
       },
     },
-    required: ['items', 'to'],
+    required: ['to'],
   },
   annotations: {
     title: '导入资料',
@@ -1513,7 +1517,7 @@ const CHECK_MAPS: McpToolDef = {
 
 const IMPORT_FILE_EN: McpToolDef = {
   name: 'import_file',
-  summary: `Imports URLs, local files or folders, and feed articles into a Topic as Sources. Anything already in the library is not imported twice.`,
+  summary: `Imports URLs, local files or folders, and feed articles into a Topic as Sources. Anything already in the library is not imported twice. Pass \`digest\` to save that day's briefing as a page in the Topic exactly as it is (citation markers kept, no need to retype it).`,
   rules: `If the user didn't say where, pick the most relevant Topic, or "待整理" (To sort) when unsure, and tell the user where it went.`,
   inputSchema: {
     type: 'object',
@@ -1521,7 +1525,11 @@ const IMPORT_FILE_EN: McpToolDef = {
       items: {
         type: 'array',
         items: { type: 'string' },
-        description: 'URLs, full paths of local files or folders, or feed item short IDs',
+        description: 'URLs, full paths of local files or folders, or feed item short IDs; can be left out when only saving a briefing',
+      },
+      digest: {
+        type: 'string',
+        description: 'Briefing date YYYY-MM-DD or latest: saves that day\'s briefing as it is, as a page in the Topic given by to',
       },
       to: {
         type: 'string',
@@ -1530,14 +1538,14 @@ const IMPORT_FILE_EN: McpToolDef = {
       new_topic: {
         type: 'boolean',
         default: false,
-        description: 'When the Topic doesn\'t exist, pass true only after the user confirms, together with intro',
+        description: 'Pass true when the Topic in to doesn\'t exist and the user wants a new one, together with intro; it is only created if no existing Topic has a similar name',
       },
       intro: {
         type: 'string',
         description: 'One to three sentences on what the new Topic studies',
       },
     },
-    required: ['items', 'to'],
+    required: ['to'],
   },
   annotations: {
     title: 'Import sources',
