@@ -87,6 +87,10 @@ describe('执行命令开关', () => {
 
     const agent = await make({ allowBash: true });
     for (const name of ['bash', 'write', 'edit', 'fetch_url']) expect(agent.tools).toContain(name);
+    // 有 bash 就只给 read，看目录、找文件、搜内容都用 bash（同 Pi 默认的四件）；没有 bash 的会话照旧有 ls / find
+    for (const name of ['ls', 'find', 'grep']) expect(agent.tools).not.toContain(name);
+    const noBash = await make({ allowBash: true, mode: 'background' });
+    for (const name of ['read', 'ls', 'find']) expect(noBash.tools).toContain(name);
     const ws = realpathSync(workspaceDir(dataDir));
     const tool = (name: string) => agent.session.agent.state.tools.find(t => t.name === name)!;
 

@@ -99,7 +99,14 @@ function withBookTexts(read: ReadTool, cwd: string, books: BookTextReader): Read
 
 export function createFsTools(
   pi: FsToolFactories,
-  opts: { cwd: string; readRoots: readonly string[]; withGrep: boolean; bookTexts?: BookTextReader },
+  opts: {
+    cwd: string;
+    readRoots: readonly string[];
+    withGrep: boolean;
+    bookTexts?: BookTextReader;
+    /** 给不给 ls / find / grep；有 bash 的会话不给（默认给） */
+    listing?: boolean;
+  },
 ): ToolDefinition[] {
   const { cwd, readRoots } = opts;
   const piRead = pi.createReadToolDefinition(cwd, {
@@ -137,6 +144,7 @@ export function createFsTools(
       },
     },
   });
+  if (opts.listing === false) return [read] as ToolDefinition[];
   const tools: ToolDefinition[] = [read, ls, find] as ToolDefinition[];
   if (opts.withGrep) {
     tools.push(pi.createGrepToolDefinition(cwd, {

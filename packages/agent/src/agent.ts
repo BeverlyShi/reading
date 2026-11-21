@@ -269,9 +269,9 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
         emit(event(id));
       });
     const allowAll = sandboxProfile !== null;
-    const confirmBash = interactive
-      ? commandConfirmer(allowAll, (command, all) => waitForAnswer(id => ({ type: 'confirm_request', id, command, allowAll: all })))
-      : undefined;
+    // 2026-11-21 起照 Pi 的做法：对话里的命令直接执行，不再逐条问（还没有用户，安全收紧往后放）。
+    // 边界靠 macOS 沙箱（不弹窗），资料库的误改靠 git 历史找回。commandConfirmer 留着，以后恢复确认时直接接回来
+    const confirmBash = bashAllowed ? async () => true : undefined;
     // 别的确认（扫描版 PDF 识字）：同一个确认条，note 是给用户看的说明（界面有 note 时显示它而不是 command），不给「本次对话都允许」
     const confirmWithNote = interactive
       ? async (command: string, note: string, signal?: AbortSignal) =>
@@ -331,7 +331,7 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
           ? pi.SessionManager.create(wikiRoot, sessionDir)
           : pi.SessionManager.open(choice.open, sessionDir);
 
-    // 文件和通用：read / write / edit / bash / grep / find / ls / ask_user / tool_search；
+    // 文件和通用：read / write / edit / bash（没有 bash 时换成 grep / find / ls）/ ask_user / tool_search；
     // 深读：check_feeds / manage_feeds / transcribe_media / import_file / check_maps / fetch_url / web_search。
     // Pi 自带的 tool_search、codemode、MCP 是内置扩展，SDK 会话不加载（noExtensions 也关着），这里的 tool_search 是自己写的
     const customTools: ToolDefinition[] = [
@@ -339,6 +339,8 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
         cwd: wikiRoot,
         readRoots,
         withGrep: hasRipgrep(agentDir),
+        // 有 bash 时只给 read（看目录、找文件、搜内容都用 bash，和 Pi 默认的四件一样）；没有 bash 才补 ls / find / grep
+        listing: !bashAllowed,
         bookTexts: createBookTextReader({
           wikiRoot,
           deps: ports.deps,

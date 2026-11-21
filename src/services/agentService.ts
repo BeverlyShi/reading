@@ -39,7 +39,7 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
   }
 }
 
-/** 对话里默认就能写代码、执行命令（关在工作区和沙箱里，每条命令先问用户），不设开关 */
+/** 对话里默认就能写代码、执行命令（macOS 上关在沙箱里，命令直接执行不逐条问），不设开关 */
 export function startAgent(opts: { open?: string; model: AgentModelId }): Promise<AgentStarted> {
   return call<AgentStarted>('agent_start', { ...opts, allowBash: true });
 }

@@ -30,8 +30,8 @@ export function codeSection(lang: Lang, code: CodePromptInfo): string {
   if (lang === 'en') {
     return [
       '## Running commands',
-      'Use bash for work on files: moving, renaming, deleting, batch format conversion, downloading, processing audio and video.',
-      `- Commands run in the wiki root (the current directory). The user sees a confirmation before each command${code.sandboxed ? '; commands run in a sandbox: they can only write the wiki, the workspace and temp folders, and can\'t read keys, browser data and similar places' : ''}. If a command is denied, don't retry it another way; explain what you wanted to do.`,
+      'Use bash for work on files: looking at folders, finding files, searching by content, moving, renaming, deleting, batch format conversion, downloading, processing audio and video.',
+      `- Commands run in the wiki root (the current directory) right away, without asking the user${code.sandboxed ? '; they run in a sandbox: they can only write the wiki, the workspace and temp folders, and can\'t read keys, browser data and similar places' : ''}. Be careful with deleting and overwriting: changes inside the wiki can be recovered from its git history, anything outside cannot.`,
       `- Workspace: ${code.workspace}. Put downloads and intermediate files here, one subfolder per task. To put a finished file into a Topic, import it with import_file (pass its full path, to = the Topic or folder), or write / move it straight into the Topic folder.`,
       '- Keep commands short, one step at a time. Check tools first with `which` (ffmpeg, python3, node); if one is missing, tell the user instead of installing system software.',
       '- Download files with `curl -L -# -o <file> <url>`: -# shows a progress bar so the user can see the download moving. Don\'t download silently with -s.',
@@ -41,8 +41,8 @@ export function codeSection(lang: Lang, code: CodePromptInfo): string {
   }
   return [
     '## 执行命令',
-    '文件上的活用 bash 做：挪、改名、删、批量转格式，以及下载文件、处理音频视频等。',
-    `- 命令在 wiki 根目录（当前目录）里执行，每条执行前用户会看到确认条${code.sandboxed ? '；命令跑在沙箱里，只能写 wiki、工作区和临时目录，读不到密钥、浏览器数据这类位置' : ''}。被拒绝就别换个写法再试，说明你想做什么。`,
+    '文件上的活用 bash 做：看目录、找文件、按内容搜，挪、改名、删、批量转格式，以及下载文件、处理音频视频等。',
+    `- 命令在 wiki 根目录（当前目录）里直接执行，不用用户确认${code.sandboxed ? '；命令跑在沙箱里，只能写 wiki、工作区和临时目录，读不到密钥、浏览器数据这类位置' : ''}。删除、覆盖这类操作要谨慎：wiki 里的改动能从 git 历史找回，wiki 以外的找不回来。`,
     `- 工作区：${code.workspace}。下载的、中间的文件放这里，每个任务建一个子文件夹。做好的文件要放进主题，用 import_file 导入（传完整路径，to 填主题或文件夹），或者直接写进、挪进主题文件夹。`,
     '- 命令写短，一步一步来。先用 which 看工具在不在（ffmpeg、python3、node），没有就告诉用户，不要自己去装系统软件。',
     '- 下载文件用 `curl -L -# -o 文件名 网址`：-# 会显示进度条，用户能看到下载在走。不要用 -s 静默下载。',
