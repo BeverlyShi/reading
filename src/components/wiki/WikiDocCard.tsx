@@ -28,7 +28,7 @@ import { formatMonthDayFromMs, type WikiNameIndex } from '@/services/wiki/pageVi
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { booksUsingKnowledge, topicsUsingKnowledge } from '@/services/topics/knowledgeUsage';
 import { outputTopicRels } from '@/services/topics/topicStats';
-import { untitledOutputName } from '@/services/topics/createOutput';
+import { isUntitledOutputTitle, untitledOutputName } from '@/services/topics/createOutput';
 import { useBookStore } from '@/stores/bookStore';
 import { cn } from '@/lib/utils';
 import { flashElement, truncateTitle } from '@/components/topics/topicVisuals';
@@ -166,10 +166,23 @@ export function WikiDocCard({
   }, [rel, startEditing, focusTitle, pageKnown, shared]);
   useEffect(() => {
     if (!titleFocusPending) return;
-    titleRef.current?.focus();
-    titleRef.current?.select();
+    const input = titleRef.current;
     setTitleFocusPending(false);
-  }, [titleFocusPending]);
+    if (!input) return;
+    // 还叫自动起的名字（刚新建）：标题空着、灰字提示，直接打字；不整段选中闪一下蓝
+    if (page && isUntitledOutputTitle(page.title)) {
+      setTitleDraft('');
+      input.focus({ preventScroll: true });
+      // 新页面淡入，和文件树里那一行淡入是同一个动作
+      const card = input.closest<HTMLElement>('[data-peek]');
+      if (card && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+        card.animate?.([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+      }
+      return;
+    }
+    input.focus();
+    input.select();
+  }, [titleFocusPending]); // eslint-disable-line react-hooks/exhaustive-deps
   // 切到别的标签就回到只读：欠着的改动照常落盘
   useEffect(() => {
     if (active || !editing) return;

@@ -432,7 +432,8 @@ export async function wikiRemoveDir(root: string, dir: string, recursive?: boole
 }
 
 /** 新建页面：父目录须已存在，重名直接报错，不覆盖既有内容 */
-export async function wikiCreateFile(root: string, rel: string, content: string): Promise<void> {
+/** opts.background：git 提交在后台排队、不等它（新建页面要立刻打开，提交慢时不让界面干等） */
+export async function wikiCreateFile(root: string, rel: string, content: string, opts: { background?: boolean } = {}): Promise<void> {
   const p = await safeJoin(root, rel, true);
   const native = await topicNativePath(root, rel);
   if ((await present(p)) || (native && (await present(native)))) {
@@ -450,7 +451,8 @@ export async function wikiCreateFile(root: string, rel: string, content: string)
       throw new Error(tr(`新建 ${rel} 失败: ${errText(e)}`, `Failed to create ${rel}: ${errText(e)}`));
     }
   }
-  await gitCommit(await canonicalRoot(root), `wiki: 新建 ${rel}`); // i18n-exception: git 提交信息
+  const commit = gitCommit(await canonicalRoot(root), `wiki: 新建 ${rel}`); // i18n-exception: git 提交信息
+  if (!opts.background) await commit;
 }
 
 /** 删除逻辑页面与同名迁移备份；先删备份，失败时仍可读取原生文档 */

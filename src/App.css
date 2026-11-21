@@ -495,6 +495,12 @@ body:has(.ProseMirror[data-image-dragging]) :is(.prosemirror-dropcursor-block, .
 .tree-row-enter { animation: treeRowEnter 200ms ease-out 1; }
 .tree-row-fresh { animation: treeRowFresh 1600ms ease-out 1; }
 .tree-row-flash { animation: treeRowFlash 1200ms ease-out 1; }
+/* 刚新建的一行：先垫浅蓝，再退回这一行本来的底（选中的白条或透明）——不写终点帧，免得最后一下跳色 */
+@keyframes treeRowBorn {
+  0%, 35% { background-color: color-mix(in oklab, var(--link) 12%, transparent); }
+}
+.tree-row-born { animation: treeRowBorn 1000ms ease-out 1; }
+@media (prefers-reduced-motion: reduce) { .tree-row-born { animation: none; } }
 @keyframes tabFlash {
   from { background-color: var(--muted); }
   to { background-color: transparent; }

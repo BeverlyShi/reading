@@ -189,7 +189,7 @@ describe('TopicFileTree 资料的菜单', () => {
   const menuOf = async (node: TopicTreeNode) => {
     setup({ nodes: [node], onOpenBeside: vi.fn(), canRename: () => true });
     expect(screen.queryByRole('img', { name: '原文只读' })).toBeNull();
-    // 右键菜单和「⋯」是同一份菜单项
+    // 右键菜单：新建 + 这一行的全部操作（「⋯」只留重命名和删除）
     fireEvent.contextMenu(screen.getByRole('button', { name: '书' }));
     return (await screen.findAllByRole('menuitem')).map(item => item.textContent);
   };
@@ -208,5 +208,76 @@ describe('TopicFileTree 资料的菜单', () => {
 
   it('替身行同样是「从本主题移除」', async () => {
     expect(await menuOf(book({ reference: true, rel: 't/书 引用.md', fileRel: 'B/书.pdf' }))).toContain('从本主题移除');
+  });
+});
+
+describe('TopicFileTree 新建与落点', () => {
+  const items = async () => (await screen.findAllByRole('menuitem')).map(item => item.textContent);
+
+  it('行尾「⋯」只有重命名和删除', async () => {
+    setup({ canRename: () => true, onOpenBeside: vi.fn() });
+    fireEvent.click(screen.getByRole('button', { name: '甲 的更多操作' }));
+    expect(await items()).toEqual(['重命名', '删除']);
+  });
+
+  it('右键空白处只有新建，落在根目录', async () => {
+    setup();
+    fireEvent.contextMenu(screen.getByRole('tree'));
+    expect(await items()).toEqual(['新建页面', '新建文件夹', '导入文件…']);
+    expect(screen.getByText('放在主题根目录')).toBeInTheDocument();
+  });
+
+  it('文件夹行上的「+」：建在这个文件夹里', async () => {
+    const onNewSummary = vi.fn();
+    setup({ onNewSummary });
+    fireEvent.click(screen.getByRole('button', { name: '在「报告」里新建' }));
+    expect(await screen.findByText('放在「报告」里')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitem', { name: '新建页面' }));
+    expect(onNewSummary).toHaveBeenCalledWith('t/报告', expect.any(Function));
+  });
+
+  it('新建文件夹先原地起名：重名就地提示不落盘，Esc 当没发生，回车才建', async () => {
+    const onNewFolder = vi.fn(async (dir: string, name: string) => `${dir}/${name}`);
+    setup({ onNewFolder });
+    const start = async () => {
+      fireEvent.click(screen.getByRole('button', { name: '新建' }));
+      fireEvent.click(await screen.findByRole('menuitem', { name: '新建文件夹' }));
+      return screen.findByRole('textbox', { name: '新建文件夹' });
+    };
+    let input = await start();
+    expect(input).toHaveValue('新建文件夹');
+    fireEvent.keyDown(input, { key: 'Escape' });
+    // 退场走 AnimatePresence，等它摘掉
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: '新建文件夹' })).toBeNull());
+    expect(onNewFolder).not.toHaveBeenCalled();
+
+    input = await start();
+    fireEvent.change(input, { target: { value: '报告' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(await screen.findByRole('alert')).toHaveTextContent('这里已经有「报告」了');
+    expect(onNewFolder).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: '笔记' } });
+    await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }); });
+    expect(onNewFolder).toHaveBeenCalledWith('t', '笔记');
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: '新建文件夹' })).toBeNull());
+  });
+
+  it('多选后右键「用所选新建文件夹」：起完名字，所选挪进去', async () => {
+    const onNewFolder = vi.fn(async (dir: string, name: string) => `${dir}/${name}`);
+    const onMove = vi.fn(async () => null);
+    setup({ onNewFolder, onMove });
+    fireEvent.click(screen.getByRole('button', { name: '甲' }), { metaKey: true });
+    fireEvent.click(screen.getByRole('button', { name: '乙' }), { metaKey: true });
+    fireEvent.contextMenu(screen.getByRole('button', { name: '乙' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '用所选新建文件夹' }));
+    const input = await screen.findByRole('textbox', { name: '新建文件夹' });
+    fireEvent.change(input, { target: { value: '草稿' } });
+    await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }); });
+    expect(onNewFolder).toHaveBeenCalledWith('t', '草稿');
+    await waitFor(() => expect(onMove).toHaveBeenCalled(), { timeout: 2000 });
+    const [moved, dir] = onMove.mock.calls[0] as unknown as [TopicTreeNode[], string];
+    expect(dir).toBe('t/草稿');
+    expect(moved.map(node => node.name)).toEqual(['甲', '乙']);
   });
 });
