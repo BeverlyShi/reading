@@ -290,7 +290,8 @@
     "searchItems": "Search titles, summaries, or feeds…",
     "markAllSeen": "Mark all as seen",
     "manageFeeds": "Manage feeds",
-    "backToFeeds": "Back to Feeds"
+    "backToFeeds": "Back to Feeds",
+    "backToList": "Back to list"
   },
   "exportFileName": "ReadingWiki feeds.opml",
   "addPanel": {

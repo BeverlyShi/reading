@@ -285,7 +285,8 @@
     "searchItems": "搜索标题、摘要或订阅源…",
     "markAllSeen": "当前全部已看",
     "manageFeeds": "管理订阅源",
-    "backToFeeds": "返回订阅"
+    "backToFeeds": "返回订阅",
+    "backToList": "返回列表"
   },
   "exportFileName": "闻记订阅源.opml",
   "addPanel": {

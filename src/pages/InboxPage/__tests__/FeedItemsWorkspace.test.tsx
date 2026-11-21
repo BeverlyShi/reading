@@ -82,6 +82,11 @@ describe('FeedItemsWorkspace', () => {
     // 标签还在：再点 a 只是切回去，点 b 开第二个
     fireEvent.click(screen.getByRole('button', { name: '开 a' }));
     expect(tabs()).toHaveLength(1);
+    // 页头最左的 ‹ 也回列表，标签同样留着
+    fireEvent.click(screen.getByRole('button', { name: '返回列表' }));
+    expect(screen.getByTestId('list')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '开 a' }));
+    expect(tabs()).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'AI科技' }));
     fireEvent.click(screen.getByRole('button', { name: '开 b' }));
     expect(tabs()).toHaveLength(2);
