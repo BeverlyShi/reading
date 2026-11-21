@@ -342,9 +342,9 @@ function PlainLinkView({ node, selected }: NodeViewProps) {
         <LinkHint hint={t('link.hintPage', { type: TYPE_META[page.type]?.label ?? '', title: page.title })}>
           <span
             contentEditable={false}
-            // 编辑器里点原子节点默认是选中它，这里拦下来改成跳转；⌘/Ctrl 点开后台标签，不换当前这一页
+            // 编辑器里点原子节点默认是选中它，这里拦下来改成跳转；⌘/Ctrl 点开后台标签，⇧ 点开到右侧分栏
             onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}
-            onClick={e => { e.preventDefault(); onOpenPage(page.rel, { background: e.metaKey || e.ctrlKey }); }}
+            onClick={e => { e.preventDefault(); onOpenPage(page.rel, { background: e.metaKey || e.ctrlKey, beside: e.shiftKey }); }}
             className="text-link cursor-pointer hover:underline"
           >
             {label}

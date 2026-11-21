@@ -8,6 +8,7 @@
  * 容器块样式与图片组件抽到了 wikiBlockStyles / WikiInlineImage，编辑态的 NodeView 共用同一份。
  */
 
+import type { PeekOpenOptions } from './peekContext';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Blocks } from '@/components/ui/icons';
@@ -81,7 +82,7 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
   fromType?: WikiPageType;
   /** 当前页面的 rel：正文里相对路径的图片按它所在目录解析 */
   rel?: string;
-  onOpenPage: (rel: string) => void;
+  onOpenPage: (rel: string, opts?: PeekOpenOptions) => void;
   onOpenBook?: OpenBook;
 }) {
   const { t } = useTranslation('editor');
@@ -160,7 +161,7 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
                 <a
                   href={href}
                   title={target.rel}
-                  onClick={e => { e.preventDefault(); onOpenPage(target.rel); }}
+                  onClick={e => { e.preventDefault(); onOpenPage(target.rel, { background: e.metaKey || e.ctrlKey, beside: e.shiftKey }); }}
                   className="text-link no-underline hover:underline cursor-pointer"
                 >
                   {children}

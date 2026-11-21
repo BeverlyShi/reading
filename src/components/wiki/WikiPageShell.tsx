@@ -480,7 +480,12 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   const mainPaneId = mainPane(state).id;
   // 主题标签恒是钉住的：正文里点链接一律开新标签，主题页永远不被换掉
   const openInNewTab = useCallback<OpenPeek>((rel, opts) => {
-    dispatch({ type: 'open', rel, readOnly: opts?.readOnly, blockId: opts?.blockId, position: opts?.position, background: opts?.background, pane: mainPaneId });
+    if (opts?.beside && window.matchMedia(WIDE_QUERY).matches) {
+      dispatch({ type: 'openBeside', rel, from: mainPaneId, position: opts.position });
+      return;
+    }
+    const mainId = mainPane(stateRef.current).tabs.find(tab => tab.main)?.id;
+    dispatch({ type: 'open', rel, readOnly: opts?.readOnly, blockId: opts?.blockId, position: opts?.position, background: opts?.background, pane: mainPaneId, after: mainId });
   }, [dispatch, mainPaneId]);
   // 松手才动状态：落在标签条上是排序/移栏，落在内容区左右缘是分屏
   const onTabDrop = useCallback((tabId: string, target: TabDropTarget) => {
@@ -763,19 +768,20 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   }
 
   /**
-   * 某个标签正文里点了 wiki 链接：钉住的标签开新标签（浏览器固定标签就是这个脾气），
-   * 没钉住的在本标签内换页；⌘/Ctrl 点一律开后台标签。只读标签开出来的还是只读，
+   * 某个标签正文里点了 wiki 链接：一律在这个标签右边开新标签并切过去，原来那页留在原标签里
+   * （2026-11-21 改：以前没钉住的标签是本标签内换页，原页面像是丢了）；已经开着就切过去。
+   * ⌘/Ctrl 点开后台标签不切换；⇧ 点开到另一栏（单栏就在右边分出一栏）。只读标签开出来的还是只读，
    * 但摘录页例外——它是用户自己的笔记，从只读标签里点过去也直接可写。
    */
   function openFrom(tabId: string, paneId: PaneId, rel: string, opts?: PeekOpenOptions) {
     const tab = findTab(state, tabId)?.tab;
     // 新布局的摘录页只看 rel 判不出来（要读页头），以索引里的类型为准
     const readOnly = (opts?.readOnly || !!tab?.readOnly) && (index.byRel.get(rel)?.type ?? pageTypeOf(rel)) !== 'excerpt';
-    if (opts?.background || tab?.pinned) {
-      dispatch({ type: 'open', rel, readOnly, blockId: opts?.blockId, position: opts?.position, background: opts?.background, pane: paneId });
-    } else {
-      dispatch({ type: 'navigate', tabId, rel, blockId: opts?.blockId, position: opts?.position });
+    if (opts?.beside) {
+      dispatch({ type: 'openBeside', rel, from: paneId, position: opts.position });
+      return;
     }
+    dispatch({ type: 'open', rel, readOnly, blockId: opts?.blockId, position: opts?.position, background: opts?.background, pane: paneId, after: tabId });
   }
 
   /** 工作区标签的名字：只显示名字——主题名（主标签）/ 书名（原文标签）/ 页面标题，不带类型前缀 */
