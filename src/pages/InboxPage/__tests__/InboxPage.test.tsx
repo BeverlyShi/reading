@@ -1,7 +1,7 @@
 /**
  * InboxPage.test.tsx — 订阅页：页头面包屑按视图（每日速递 / 全部条目 / 管理源；分类只有条目，视图由侧栏切换，宽度、换视图清勾选、管理订阅点源名回动态）、
  * 动态（一行一条混排、未看 / 已看样式与摘要、meta 行、搜索 / 状态 / 订阅源筛选、空态、正文翻篇范围、「当前全部已看」及撤销、
- * 悬停操作区与收录菜单开着常显、已看 / 未看切换（已收录的没有）、删除、勾选框显隐与 Shift 连选、消息浮条标记已看 / 收录 / 删除及撤销、
+ * 悬停操作区与收录菜单开着常显、已看 / 未看切换（已收录的没有）、取消订阅这条的源、单源页「‹ 源名」与返回、勾选框显隐与 Shift 连选、消息浮条标记已看 / 收录 / 删除及撤销、
  * 「收录 ⌄」两条路径与撤销、已收录到「X」随归属变化）、订阅源筛选（选项范围与分组、多选、徽标、清除 / 重置 / 换范围清空、失效的源剔掉）；
  * 管理订阅（列出范围内全部源、不受动态筛选影响、列与最近更新 / 状态说法、排序、空态、点源名回动态只看它；工具条搜索源名 / 主题 /
  * 状态 / 重置；拉取失败的重试三态；勾选与浮条移动 / 暂停 / 取消订阅、主题选择器里改名；行 ⋯ 菜单、所在主题 chip）、
@@ -238,24 +238,27 @@ describe('管理订阅 · 表格', () => {
     expect(itemIds()).toEqual(['today', 'today2']);
   });
 
-  it('全部条目没有面包屑：只给读屏一个「订阅」标题，筛哪个分类都不变', () => {
-    setStore({ feedView: 'stream', filters: msgFilters(['a'], { time: 'all' }) });
+  it('全部条目没有面包屑：只给读屏一个「订阅」标题，筛哪个分类都不变；只筛一个源时才出「‹ 源名」', () => {
+    setStore({ feedView: 'stream', filters: msgFilters(['c', 'b'], { time: 'all' }) });
     renderPage();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('订阅');
     expect(screen.getByRole('heading', { level: 1 })).toHaveClass('sr-only');
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
-    setStore({ filters: msgFilters(['c', 'b'], { time: 'all' }) });
+    setStore({ filters: msgFilters([], { time: 'all' }) });
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('订阅');
+    setStore({ filters: msgFilters(['a'], { time: 'all' }) });
+    expect(screen.getAllByRole('heading', { level: 1 }).map(h => h.textContent)).toEqual(['订阅', '少数派']);
   });
 
-  it('点源名 = 回动态、订阅源筛选只留它、时间放到「全部」，范围与面包屑不变', () => {
+  it('点源名 = 回动态、订阅源筛选只留它、时间放到「全部」，范围不变，进这个源的单源页', () => {
     setStore({ filters: msgFilters(['b'], { status: 'unseen' }) });
     renderPage();
     fireEvent.click(within(sourceRow('a')).getByRole('button', { name: '少数派' }));
     expect(store().feedView).toBe('stream');
     expect(store().filters).toMatchObject({ feedIds: ['a'], time: 'all' });
     expect(store().scope).toEqual({ kind: 'all' });
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('订阅');
+    expect(screen.getByRole('heading', { name: '少数派' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '返回订阅' })).toBeInTheDocument();
   });
 
   it('排序：默认最近更新降序；点表头升序（没有消息的垫底）；点「订阅源」按名字，再点换方向', () => {
@@ -535,7 +538,7 @@ describe('动态 · 列表', () => {
       expect(title(id)).not.toHaveClass('text-muted-foreground', 'font-medium');
       expect(title(id).firstElementChild).toHaveClass('line-clamp-2');
       // 标题行始终让出右上角操作组的宽度
-      expect(title(id).parentElement).toHaveClass('pr-[120px]');
+      expect(title(id).parentElement).toHaveClass('pr-[160px]');
       // 来源行一行、放不下截断
       expect(within(row(id)).getByRole('button', { name: '少数派' }).parentElement).toHaveClass('whitespace-nowrap', 'overflow-hidden');
     }
@@ -683,13 +686,31 @@ describe('动态 · 行操作与勾选', () => {
     await waitFor(() => expect(state.actions.setItemsStatus).toHaveBeenCalledWith(['today2'], 'unseen'));
   });
 
-  it('删除：置 ignored，toast 带撤销', async () => {
+  it('悬停「取消订阅」= 取消订阅这一条的源，toast 带撤销；单条不再有「删除」', () => {
     renderPage();
-    fireEvent.click(within(row('today2')).getByRole('button', { name: '删除' }));
-    await waitFor(() => expect(state.actions.setItemsStatus).toHaveBeenCalledWith(['today2'], 'ignored'));
-    expect(lastToast().message).toBe('已删除 1 条，不会再出现在订阅里');
+    expect(within(row('today2')).queryByRole('button', { name: '删除' })).not.toBeInTheDocument();
+    const unsub = within(row('today2')).getByRole('button', { name: '取消订阅：少数派' });
+    expect(unsub).toHaveTextContent('取消订阅');
+    fireEvent.click(unsub);
+    expect(state.actions.unsubscribeFeeds).toHaveBeenCalledWith(['a']);
+    expect(lastToast().message).toBe('已取消订阅《少数派》');
     lastToast().undo!();
-    await waitFor(() => expect(state.actions.setItemsStatus).toHaveBeenLastCalledWith(['today2'], 'seen'));
+    expect(state.undoUnsubscribe).toHaveBeenCalled();
+  });
+
+  it('单源页：只看一个源时第一行「‹ 源名」，‹ 与 Esc 都只清来源筛选、回全部更新', () => {
+    renderPage();
+    expect(screen.queryByRole('button', { name: '返回订阅' })).not.toBeInTheDocument();
+    fireEvent.click(within(row('today')).getByRole('button', { name: '少数派' }));
+    expect(store().filters.feedIds).toEqual(['a']);
+    expect(screen.getByRole('heading', { name: '少数派' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '返回订阅' }));
+    expect(store().filters.feedIds).toEqual([]);
+    expect(screen.queryByRole('heading', { name: '少数派' })).not.toBeInTheDocument();
+
+    fireEvent.click(within(row('today')).getByRole('button', { name: '少数派' }));
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(store().filters.feedIds).toEqual([]);
   });
 
   it('勾选框和蓝点同在左列：平时蓝点、悬停 / 聚焦换勾选框；勾上任何一行后全部常显勾选框、蓝点让位；Shift 连选；浮条', () => {
@@ -972,7 +993,7 @@ describe('动态 · 收录按钮的样式与显隐', () => {
     expect(tag.closest('.opacity-0')).toBeNull();
     expect(row('s').querySelector('[data-variant]')).toBeNull();
     expect(within(row('s')).queryByRole('button', { name: /标记(已|未)看/ })).not.toBeInTheDocument();
-    expect(within(row('s')).getByRole('button', { name: '删除' })).toBeInTheDocument();
+    expect(within(row('s')).getByRole('button', { name: /^取消订阅：/ })).toBeInTheDocument();
   });
 });
 

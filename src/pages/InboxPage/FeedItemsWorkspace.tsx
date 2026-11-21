@@ -9,7 +9,8 @@
  *   · 原文标签 rel = `feed:<条目 id>`：列表里点一条就开一个（已开就切过去），标题是条目标题，内容是嵌入式的
  *     FeedItemReaderPane（打开即已看）；可关、可拖到内容区左右缘分屏。分屏后在列表那一栏点一条，落到另一栏
  *     （另一栏当前是原文就原地换篇）。
- * 读原文时的页头（这里画，整宽）：面包屑「订阅 / 列表名」，列表名可点、点了回列表（标签都留着）；右侧 ‹ › 在当前原文标签里
+ * 读原文时的页头（这里画，整宽）：面包屑「订阅 / 列表名」，列表名可点、点了回列表（标签都留着）；单源页（列表名是源名）时
+ * 「订阅」也可点，清掉来源筛选回全部更新（onRootClick）；右侧 ‹ › 在当前原文标签里
  * 原地换成列表里的上一条 / 下一条（不另开标签，顺序与筛选同列表，见 feedTable.readingRange），再接调用方给的动作。
  * 侧栏点「订阅」、速递末尾「在条目里看这一天」（showFeedList）也回列表。条目被删掉（置 ignored 或随源取消订阅没了）的标签自动关掉。
  * 窄屏（<1024）不启用标签：只有列表，点一条走整页的条目阅读。
@@ -62,10 +63,12 @@ function readingTab(state: TabsState): { pane: Pane; tab: PageTab; itemId: strin
 }
 
 export function FeedItemsWorkspace({
-  listLabel, order, actions, list, onOpenItemPage, onOpenBook, onOpenSavedBook,
+  listLabel, onRootClick, order, actions, list, onOpenItemPage, onOpenBook, onOpenSavedBook,
 }: {
-  /** 列表这一层叫什么：「全部条目」或分类名（面包屑第二格） */
+  /** 列表这一层叫什么：「全部条目」、分类名或源名（面包屑第二格） */
   listLabel: string;
+  /** 给了面包屑第一格「订阅」就可点：先调它（单源页清掉来源筛选）再回列表 */
+  onRootClick?: () => void;
   /** 列表里条目的先后（不看状态筛选）：‹ › 按它找上一条 / 下一条 */
   order: string[];
   /** 读原文时页头右侧接在 ‹ › 后面的动作（刷新） */
@@ -188,7 +191,7 @@ export function FeedItemsWorkspace({
           className="flex-1"
           items={focusing
             ? [{ label: t('nav.feeds'), onClick: exitFocus }, { label: listLabel, onClick: () => { exitFocus(); showList(); } }, { label: titleOf(reading.itemId) }]
-            : [{ label: t('nav.feeds') }, { label: listLabel }]}
+            : [{ label: t('nav.feeds'), onClick: onRootClick && (() => { onRootClick(); showList(); }) }, { label: listLabel }]}
           onCurrentClick={focusing ? undefined : showList}
           suffix={focusing ? (
             <>
