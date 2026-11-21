@@ -130,6 +130,12 @@ export function WikiDocCard({
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
   /** 按 focusTitle 打开的这一页还欠一次标题聚焦 */
   const [titleFocusPending, setTitleFocusPending] = useState(false);
+  /**
+   * 带着 focusTitle 挂上的卡片 = 刚新建的页面：第一帧就淡入、标题还是自动起的名字时直接显示空框和灰字，
+   * 不等 effect（那样会先整页画出来、标题先显示「未命名页面」，下一帧才变，看着闪一下）
+   */
+  const [bornFresh] = useState(() => !!focusTitle);
+  const [blankTitle, setBlankTitle] = useState(() => !!focusTitle);
   const titleRef = useRef<HTMLInputElement>(null);
   const titleInFlight = useRef(false);
   /** Esc 主动失焦时不提交 */
@@ -169,15 +175,9 @@ export function WikiDocCard({
     const input = titleRef.current;
     setTitleFocusPending(false);
     if (!input) return;
-    // 还叫自动起的名字（刚新建）：标题空着、灰字提示，直接打字；不整段选中闪一下蓝
+    // 还叫自动起的名字（刚新建）：框是空的、灰字提示，直接打字；不整段选中闪一下蓝
     if (page && isUntitledOutputTitle(page.title)) {
-      setTitleDraft('');
       input.focus({ preventScroll: true });
-      // 新页面淡入，和文件树里那一行淡入是同一个动作
-      const card = input.closest<HTMLElement>('[data-peek]');
-      if (card && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-        card.animate?.([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
-      }
       return;
     }
     input.focus();
@@ -267,7 +267,15 @@ export function WikiDocCard({
   } : undefined;
 
   return (
-    <DocCardFrame dataPeek={rel} onFocusIn={onFocusIn} scrollRef={scrollRef} outline={outlineFrame} wide={dirty && annotationsOpen && review.changes.length > 0}>
+    <DocCardFrame
+      dataPeek={rel}
+      onFocusIn={onFocusIn}
+      scrollRef={scrollRef}
+      outline={outlineFrame}
+      wide={dirty && annotationsOpen && review.changes.length > 0}
+      // 新建的页面从第一帧起淡入（CSS 动画，不等 effect），和目录里那一行淡入同一个节奏
+      cardClassName={bornFresh ? 'animate-in fade-in-0 slide-in-from-bottom-1 duration-200 ease-out motion-reduce:animate-none' : undefined}
+    >
       {!page ? (
         <div className="text-xs text-muted-foreground">{t('peek.missing')}</div>
       ) : (
@@ -277,12 +285,12 @@ export function WikiDocCard({
               <Input
                 ref={titleRef}
                 aria-label={t('docCard.summaryTitle')}
-                value={titleDraft ?? page.title}
+                value={titleDraft ?? (blankTitle && isUntitledOutputTitle(page.title) ? '' : page.title)}
                 placeholder={untitledOutputName()}
                 disabled={titleBusy}
                 readOnly={!titleWritable}
                 spellCheck={false}
-                onChange={e => { if (titleWritable) setTitleDraft(e.target.value); }}
+                onChange={e => { if (titleWritable) { setBlankTitle(false); setTitleDraft(e.target.value); } }}
                 onKeyDown={onTitleKeyDown}
                 onBlur={() => { if (!skipTitleBlur.current) void commitTitle(false); }}
                 className={TITLE_INPUT}

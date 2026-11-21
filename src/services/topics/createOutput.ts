@@ -80,36 +80,14 @@ export async function createTopicOutput(
   taken: Iterable<string>,
   opts?: CreateOutputOptions,
 ): Promise<string> {
-  return (await createTopicOutputWithText(root, topicTitle, taken, opts)).rel;
-}
-
-export interface CreateOutputOptions {
-  name?: string;
-  body?: string;
-  attribution?: PageAttribution;
-  dirRel?: string;
-  /** git 提交在后台排队、不等（界面上新建页面要立刻打开） */
-  background?: boolean;
-}
-
-/** 同 createTopicOutput，另外交回落盘的内容：调用方拿它只把这一页对进索引，不整库重读 */
-export async function createTopicOutputWithText(
-  root: string,
-  topicTitle: string,
-  taken: Iterable<string>,
-  opts?: CreateOutputOptions,
-): Promise<{ rel: string; content: string }> {
   const used = new Set(taken);
-  const folder = isWikiLayoutV2(root);
-  const dir = folder ? (opts?.dirRel?.replace(/\/+$/, '') || topicTitle.trim() || INBOX_DIR) : OUTPUT_DIR;
-  const content = (folder ? folderOutputFileContent() : outputFileContent(topicTitle)) + (opts?.body ?? '');
-  if (folder) await ensureDir(root, dir);
+  const first = planTopicOutput(root, topicTitle, used, opts);
+  if (first.folder) await ensureDir(root, first.dir);
   let lastError: unknown;
   for (let attempt = 0; attempt <= CREATE_RETRIES; attempt++) {
-    const rel = nextOutputRel(used, opts?.name, dir);
+    const rel = nextOutputRel(used, opts?.name, first.dir);
     try {
-      if (opts?.background) await createFile(root, rel, content, { background: true });
-      else await createFile(root, rel, content);
+      await createFile(root, rel, first.content);
     } catch (e) {
       // 索引与文件树之外还有同名文件（外部刚建的）：换下一个名字再试
       lastError = e;
@@ -117,9 +95,39 @@ export async function createTopicOutputWithText(
       continue;
     }
     if (opts?.attribution !== 'none') {
-      await markUserEdit(root, rel, content).catch(() => { /* 归属记不上不影响新建 */ });
+      await markUserEdit(root, rel, first.content).catch(() => { /* 归属记不上不影响新建 */ });
     }
-    return { rel, content };
+    return rel;
   }
   throw lastError instanceof Error ? lastError : new Error(i18n.t('topics:errors.createOutputFailed'));
+}
+
+export interface CreateOutputOptions {
+  name?: string;
+  body?: string;
+  attribution?: PageAttribution;
+  dirRel?: string;
+}
+
+/**
+ * 先算好新页面落在哪、内容是什么，不碰磁盘：界面拿它立刻把这一行放进目录、打开标签，
+ * 再交给 writePlannedOutput 落盘（主题工作区「新建页面」不让用户等磁盘）。
+ */
+export function planTopicOutput(
+  root: string,
+  topicTitle: string,
+  taken: Iterable<string>,
+  opts?: Pick<CreateOutputOptions, 'name' | 'body' | 'dirRel'>,
+): { rel: string; content: string; dir: string; folder: boolean } {
+  const folder = isWikiLayoutV2(root);
+  const dir = folder ? (opts?.dirRel?.replace(/\/+$/, '') || topicTitle.trim() || INBOX_DIR) : OUTPUT_DIR;
+  const content = (folder ? folderOutputFileContent() : outputFileContent(topicTitle)) + (opts?.body ?? '');
+  return { rel: nextOutputRel(taken, opts?.name, dir), content, dir, folder };
+}
+
+/** 把 planTopicOutput 算好的那一页落盘：git 提交在后台排队；记「用户写的」也不等。名字被外面占了就抛错，不换名 */
+export async function writePlannedOutput(root: string, plan: { rel: string; content: string; dir: string; folder: boolean }): Promise<void> {
+  if (plan.folder) await ensureDir(root, plan.dir);
+  await createFile(root, plan.rel, plan.content, { background: true });
+  void markUserEdit(root, plan.rel, plan.content).catch(() => { /* 归属记不上不影响新建 */ });
 }

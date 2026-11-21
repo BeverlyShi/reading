@@ -35,7 +35,7 @@ vi.mock('@/stores/wikiStore', async () => {
   return { useWikiStore };
 });
 
-import { useWikiDocument } from '../useWikiDocument';
+import { seedWikiDocument, useWikiDocument } from '../useWikiDocument';
 import { useWikiStore } from '@/stores/wikiStore';
 
 const REL = 'concepts/工具描述即提示词.md';
@@ -151,5 +151,29 @@ describe('待审查不锁页', () => {
     const saved = `${HEAD}我接着写的一段。\n`;
     expect(writeFile).toHaveBeenCalledWith('/wiki', REL, saved, { commit: false });
     expect(review.noteUserSave).toHaveBeenCalledWith(saved);
+  });
+});
+
+describe('新建页面交来的已知内容', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    readFile.mockReset().mockResolvedValue(DISK);
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('打开时直接用，不读盘、第一帧就不是加载中；几秒后丢掉，再打开照常读盘', async () => {
+    const rel = '主题/未命名页面.md';
+    seedWikiDocument('/wiki', rel, HEAD);
+    const { result, unmount } = renderHook(() => useWikiDocument(rel));
+    expect(result.current.loading).toBe(false);
+    await act(async () => { await Promise.resolve(); });
+    expect(result.current.content).toBe(HEAD);
+    expect(readFile).not.toHaveBeenCalled();
+    unmount();
+
+    act(() => { vi.advanceTimersByTime(6000); });
+    renderHook(() => useWikiDocument(rel));
+    await act(async () => { await Promise.resolve(); });
+    expect(readFile).toHaveBeenCalledWith('/wiki', rel);
   });
 });

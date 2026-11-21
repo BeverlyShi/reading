@@ -281,8 +281,8 @@ export function TopicFileTree({
   const [menuZone, setMenuZone] = useState<string | null>(null);
   /** 右键点在空白处：菜单只有新建，落在根目录 */
   const [menuBlank, setMenuBlank] = useState(false);
-  /** 正在原地起名的新文件夹；withSel = 用所选新建；saving = 已回车、等落盘（这一行先顶着，不闪空） */
-  const [creating, setCreating] = useState<{ dir: string; withSel: TopicTreeNode[] | null; saving?: string; error?: string } | null>(null);
+  /** 正在原地起名的新文件夹；withSel = 用所选新建 */
+  const [creating, setCreating] = useState<{ dir: string; withSel: TopicTreeNode[] | null; error?: string } | null>(null);
   /** 刚新建的那一行：垫一下浅蓝再退成白条，告诉用户它落在哪 */
   const [freshRel, setFreshRel] = useState<string | null>(null);
   const dragging = useRef<TopicTreeNode[] | null>(null);
@@ -597,8 +597,16 @@ export function TopicFileTree({
     setQuery('');
     expandTo(dir);
     setFocusDir(dir);
+    // 起名那一行插进来时，下面的行顺势滑开
+    startMotion({ kind: 'create', arrivals: new Map(), leaveDelays: new Map() });
     setCreating({ dir, withSel });
   }
+
+  /** 不建了（Esc、清空、点别处时名字不行）：那一行收走，下面的行滑回来 */
+  const dropCreating = () => {
+    startMotion({ kind: 'create', arrivals: new Map(), leaveDelays: new Map() });
+    setCreating(null);
+  };
 
   /** 落点那一层已有的名字（不分大小写）：起名时就地查重 */
   const namesIn = (dir: string) => new Set((dir === topicDir ? treeNodes : (nodeByRel.get(dir)?.kind === 'folder' ? (nodeByRel.get(dir) as Extract<TopicTreeNode, { kind: 'folder' }>).children : []))
@@ -618,31 +626,33 @@ export function TopicFileTree({
   const creatingBusy = useRef(false);
   async function commitNewFolder(raw: string | null, viaBlur: boolean) {
     const job = creating;
-    if (!job || job.saving || creatingBusy.current) return;
+    if (!job || creatingBusy.current) return;
     const name = raw?.trim() ?? '';
-    if (!name) { setCreating(null); return; }
+    if (!name) { dropCreating(); return; }
     const error = /[/\\:]/.test(name) ? t('tree.badFolderName') : namesIn(job.dir).has(name.toLowerCase()) ? t('tree.nameTaken', { name }) : null;
     if (error) {
       // 点别处离开时名字还不行：当没发生；按回车才停下来提示
-      setCreating(viaBlur ? null : { ...job, error });
+      if (viaBlur) dropCreating();
+      else setCreating({ ...job, error });
       return;
     }
     creatingBusy.current = true;
+    // 先改界面：起名那一行换成真文件夹（同一帧），落点跟过去；磁盘在后台建，失败了这一行退掉
     const planned = `${job.dir}/${name}`;
-    setCreating({ ...job, saving: name, error: undefined });
+    setCreating(null);
     startMotion({ kind: 'create', arrivals: new Map([[planned, 0]]), leaveDelays: new Map() });
+    const settle = addOp({ kind: 'add', node: { kind: 'folder', rel: planned, name, children: [] } });
+    setFocusDir(planned);
+    expandTo(planned);
+    if (!job.withSel?.length) {
+      setSelection(selectOne(planned));
+      setFreshRel(planned);
+    }
     const rel = await onNewFolder(job.dir, name).catch(() => null);
     creatingBusy.current = false;
-    setCreating(null);
-    if (!rel) return;
-    setFocusDir(rel);
-    expandTo(rel);
-    if (job.withSel?.length) {
-      moveWithMotion(job.withSel.filter(node => node.rel !== rel), rel);
-    } else {
-      setSelection(selectOne(rel));
-      setFreshRel(rel);
-    }
+    settle(!!rel);
+    if (!rel) { setFocusDir(job.dir); return; }
+    if (job.withSel?.length) moveWithMotion(job.withSel.filter(node => node.rel !== rel), rel);
   }
 
   /** 新建菜单的前半段（「+」、文件夹行的「+」、右键共用）：一行落点说明 + 新建页面 / 文件夹 + 导入 */
@@ -800,7 +810,7 @@ export function TopicFileTree({
     if (dropTarget !== targetDir) setDropTarget(targetDir);
   }
 
-  /** 原地起名的新文件夹那一行（回车后、落盘前这一行用名字先顶着） */
+  /** 原地起名的新文件夹那一行（回车后由先挂上的真文件夹接替） */
   function renderCreating(depth: number) {
     if (!creating) return null;
     return (
@@ -812,17 +822,13 @@ export function TopicFileTree({
       >
         <div data-tree-rel={`${creating.dir}/${CREATING_KEY}`} className="flex h-7 items-center rounded-md" style={{ paddingLeft: indentOf(depth) }}>
           <Folder aria-hidden="true" className="size-3.5 shrink-0 fill-muted text-muted-foreground" />
-          {creating.saving ? (
-            <span className="ml-1.5 min-w-0 flex-1 truncate text-ui text-fg-2">{creating.saving}</span>
-          ) : (
-            <NewFolderInput
-              placeholder={t('tree.newFolderName')}
-              initial={freeFolderName(creating.dir)}
-              invalid={!!creating.error}
-              onChange={() => { if (creating.error) setCreating(prev => prev && { ...prev, error: undefined }); }}
-              onDone={(name, viaBlur) => void commitNewFolder(name, viaBlur)}
-            />
-          )}
+          <NewFolderInput
+            placeholder={t('tree.newFolderName')}
+            initial={freeFolderName(creating.dir)}
+            invalid={!!creating.error}
+            onChange={() => { if (creating.error) setCreating(prev => prev && { ...prev, error: undefined }); }}
+            onDone={(name, viaBlur) => void commitNewFolder(name, viaBlur)}
+          />
         </div>
         {creating.error && <p role="alert" className="pb-1 text-meta text-destructive" style={{ paddingLeft: indentOf(depth) + 20 }}>{creating.error}</p>}
       </motion.div>
@@ -996,7 +1002,8 @@ export function TopicFileTree({
             <motion.div
               key={node.rel}
               layout="position"
-              layoutDependency={layoutTick}
+              // 编排进行中（新建 / 挪动 / 删除）行数一变就重新量位置：新行真正出现的那一帧，下面的行才滑得开
+              layoutDependency={plan ? `${layoutTick}:${rows.length}` : layoutTick}
               className={cn(gap && 'mt-2.5')}
               initial={arrival === undefined ? false : { opacity: 0, y: -6 }}
               animate={{ opacity: 1, y: 0, transition: { duration: 0.3, ease: MOTION_EASE, delay: (arrival ?? 0) / 1000 } }}
