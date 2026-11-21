@@ -658,11 +658,11 @@ async function unfollow(args: Record<string, unknown>, deps: McpToolDeps, lang: 
         note: pick(lang, {
           zh: `这会取消关注 ${titles.length} 个源${more > 0 ? `（feeds 只列了前 ${RESULT_ROWS} 个，还有 ${more} 个）` : ''}，`
             + `连带删掉 ${removedItems} 条条目；已经收录进主题的 ${keptBooks} 份资料保留。本次一个都没有取消。`
-            + '把影响面告诉用户，用户确认后原样带 confirm: true 再调一次。分类本身不会删，要删分类用 update 的 delete_category。',
+            + '把影响面告诉用户，用户确认后原样带 confirm: true 再调一次。分类本身不会删，要删分类用 category 动作带 delete_category。',
           en: `This would unfollow ${titles.length} feed(s)${more > 0 ? ` (feeds lists the first ${RESULT_ROWS}; ${more} more)` : ''} `
             + `and delete their ${removedItems} items; the ${keptBooks} sources already saved into topics would be kept. Nothing was unfollowed this time. `
             + 'Tell the user the impact; once they confirm, call again with the same arguments plus confirm: true. '
-            + 'Categories themselves are not deleted; to delete a category use update with delete_category.',
+            + 'Categories themselves are not deleted; to delete a category use the category action with delete_category.',
         }),
       };
     }
@@ -984,6 +984,27 @@ async function update(args: Record<string, unknown>, deps: McpToolDeps, lang: Mc
   return updateFolder(category, args, deps, lang);
 }
 
+/**
+ * category：分类本身的新建、改名、删除（以前塞在 update 里「不带源时改分类」，那条老路照旧认）。
+ * categories + delete_category 一次删几个；其余一次只管一个分类。
+ */
+async function manageCategory(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
+  const targets = uniqueNames([...asStringArray(args.categories), asString(args.category)]);
+  if (targets.length === 0) {
+    throw missingArgError('category', 'category', '{"action":"category","category":"投资","new_name":"财经"}', lang);
+  }
+  if (targets.length > 1) {
+    if (!boolArg(args.delete_category)) {
+      throw new McpToolError(pick(lang, {
+        zh: '一次只能新建或改名一个分类：category 只放一个名字。一次处理几个分类只支持删除（categories + delete_category）。本次没有改任何东西。',
+        en: 'Only one category can be created or renamed at a time: put one name in category. Several categories at once only works for deleting (categories + delete_category). Nothing was changed.',
+      }));
+    }
+    return deleteFolders(targets, deps, lang);
+  }
+  return updateFolder(targets[0], args, deps, lang);
+}
+
 // ── mark：改文章状态（check_feeds 的 mark 调这里） ─────────────────────────
 
 export async function markFeedItems(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
@@ -1139,7 +1160,7 @@ export async function markFeedItems(args: Record<string, unknown>, deps: McpTool
 
 // ── 入口 ────────────────────────────────────────────────────────────────────
 
-/** 四个 action 与各自要传什么（缺了 / 写错时整张列给模型） */
+/** 五个 action 与各自要传什么（缺了 / 写错时整张列给模型） */
 const ACTIONS: readonly ReadAction[] = [
   { action: 'list', usage: { zh: '看源，followed / query / category 可选', en: 'list feeds; followed / query / category optional' } },
   { action: 'follow', usage: { zh: '关注，必传 targets（一个或几个），category 可选（新分类要带 new_category）', en: 'follow; targets (one or several) required, category optional (new_category for a new one)' } },
@@ -1153,8 +1174,15 @@ const ACTIONS: readonly ReadAction[] = [
   {
     action: 'update',
     usage: {
-      zh: '改源（feeds / categories / all + paused / interval / category / title）或改分类（category + new_name / delete_category，categories + delete_category 一次删几个）',
-      en: 'change feeds (feeds / categories / all + paused / interval / category / title) or categories (category + new_name / delete_category; categories + delete_category deletes several)',
+      zh: '改源的设置：feeds / categories / all 指定哪些源，paused / interval / category / title 至少一项',
+      en: 'change feed settings: feeds / categories / all pick the feeds; at least one of paused / interval / category / title',
+    },
+  },
+  {
+    action: 'category',
+    usage: {
+      zh: '管分类本身：category + new_name 改名、+ delete_category 删除、都不带新建；categories + delete_category 一次删几个',
+      en: 'manage a category itself: category + new_name renames, + delete_category deletes, neither creates; categories + delete_category deletes several',
     },
   },
 ];
@@ -1165,6 +1193,7 @@ const ACTION_ARGS: Record<string, readonly string[]> = {
   follow: ['targets', 'target', 'category', 'new_category'],
   unfollow: ['feeds', 'feed', 'category', 'categories', 'all', 'confirm'],
   update: ['feeds', 'paused', 'interval', 'category', 'title', 'new_name', 'delete_category', 'categories', 'all'],
+  category: ['category', 'categories', 'new_name', 'delete_category'],
 };
 
 export async function manageFeeds(
@@ -1184,6 +1213,7 @@ export async function manageFeeds(
     case 'follow': return withIgnored(follow(args, deps, lang), note);
     case 'unfollow': return withIgnored(unfollow(args, deps, lang), note);
     case 'update': return withIgnored(update(args, deps, lang), note);
+    case 'category': return withIgnored(manageCategory(args, deps, lang), note);
     default: return withIgnored(listFeeds(args, deps, lang), note);
   }
 }

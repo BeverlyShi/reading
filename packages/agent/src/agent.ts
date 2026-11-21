@@ -26,7 +26,7 @@ import { guardExtension, isInside, type SessionMode } from './extensions/guard.j
 import { appContextSource, userContextExtension, type UserContextSource } from './extensions/userContext.js';
 import { DEFAULT_MODEL, MissingApiKeyError, MODEL_IDS, PROVIDER, readDeepseekKey, type WenjiModelId } from './models.js';
 import { agentHome, attachmentsDir, piAgentDir, sessionsDir, workspaceDir } from './paths.js';
-import { systemPrompt, type Lang } from './prompt.js';
+import { rememberedSection, systemPrompt, type Lang } from './prompt.js';
 import { sandboxAvailable, writeSandboxProfile } from './sandbox.js';
 import { askUserTool, type AskAnswer, type AskQuestion } from './tools/askUser.js';
 import { createCodeTools } from './tools/codeTools.js';
@@ -309,8 +309,15 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
       noPromptTemplates: true,
       noThemes: true,
       systemPrompt: systemPrompt(lang, undefined, workspace ? { workspace, sandboxed: allowAll } : undefined, apps),
-      // 只带 wiki 根目录那一份 CLAUDE.md：上层目录、Pi 配置目录里的都不要
-      agentsFilesOverride: base => ({ agentsFiles: base.agentsFiles.filter(f => wikiClaudeMd.has(realOr(f.path))) }),
+      // 只带 wiki 根目录那一份 CLAUDE.md，而且只带「记住的事」那一节（见 rememberedSection）：上层目录、Pi 配置目录里的都不要
+      agentsFilesOverride: base => ({
+        agentsFiles: base.agentsFiles
+          .filter(f => wikiClaudeMd.has(realOr(f.path)))
+          .flatMap(f => {
+            const content = rememberedSection(f.content);
+            return content ? [{ path: f.path, content }] : [];
+          }),
+      }),
     });
     await resourceLoader.reload();
 

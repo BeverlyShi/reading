@@ -19,7 +19,7 @@ mkdirSync(join(wiki, 'topics'), { recursive: true });
 mkdirSync(join(skills, 'demo-skill'), { recursive: true });
 mkdirSync(dataDir, { recursive: true });
 writeFileSync(join(parent, 'CLAUDE.md'), 'PARENT-RULES-SHOULD-NOT-LOAD');
-writeFileSync(join(wiki, 'CLAUDE.md'), 'WIKI-RULES-LOADED');
+writeFileSync(join(wiki, 'CLAUDE.md'), '# Wiki 维护规范\n\nWIKI-SCHEMA-NOT-LOADED\n\n## 记住的事\n\n- WIKI-RULES-LOADED\n\n## 别的节\n\nAFTER-SECTION-NOT-LOADED\n');
 writeFileSync(join(wiki, 'topics', 'a.md'), '# A\n\nhello wiki');
 writeFileSync(join(base, 'secret.txt'), 'secret');
 writeFileSync(join(skills, 'demo-skill', 'SKILL.md'), '---\nname: demo-skill\ndescription: 演示用的 skill\n---\n\n正文');
@@ -81,6 +81,9 @@ describe('createWenjiAgent', () => {
     const prompt = agent.session.systemPrompt;
     expect(prompt).toContain('你是「深读」app 里的助手');
     expect(prompt).toContain('WIKI-RULES-LOADED');
+    // CLAUDE.md 只带「记住的事」那一节
+    expect(prompt).not.toContain('WIKI-SCHEMA-NOT-LOADED');
+    expect(prompt).not.toContain('AFTER-SECTION-NOT-LOADED');
     expect(prompt).not.toContain('PARENT-RULES-SHOULD-NOT-LOAD');
     expect(prompt).toContain('demo-skill');
     expect(prompt).not.toContain('Pi documentation');

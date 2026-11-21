@@ -62,6 +62,32 @@ export function appsSection(lang: Lang, apps: readonly Pick<WenjiApp, 'id' | 'na
   return ['## 应用', '应用的工具不在你的工具清单里。要用时先 tool_search：app:<id> 看它有哪些工具，select:<工具名> 加载后再调。', ...lines].join('\n');
 }
 
+/** wiki 根 CLAUDE.md 里内置助手要读的那一节的标题（中英文 wiki 各一个） */
+export const REMEMBERED_HEADINGS = ['记住的事', 'Things to remember'] as const;
+
+/**
+ * wiki 根的 CLAUDE.md → 内置助手实际带上的部分：只要「## 记住的事」这一节（用户说「记住……」写进来的规矩）。
+ * 其余是写给外部 Claude 的维护规范，内置助手要用的规则已经在 SYSTEM.md 里，整份带上既重复又占地方，
+ * 旧版规范还会和 app 现在的做法打架。没有这一节或这一节是空的，返回 null（整个文件不带）。
+ */
+export function rememberedSection(content: string): string | null {
+  const lines = content.split(/\r?\n/);
+  const start = lines.findIndex(line => {
+    const m = /^##\s+(.+?)\s*#*\s*$/.exec(line);
+    return !!m && (REMEMBERED_HEADINGS as readonly string[]).includes(m[1]);
+  });
+  if (start < 0) return null;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^#{1,2}\s/.test(lines[i])) {
+      end = i;
+      break;
+    }
+  }
+  const body = lines.slice(start + 1, end).join('\n').trim();
+  return body ? `${lines[start].trim()}\n\n${body}` : null;
+}
+
 /** 系统提示词开头段 + 应用清单 + 能执行命令时的那一节 + 运行信息（日期、时区、界面语言：check_feeds 判「今天」靠它） */
 export function systemPrompt(lang: Lang, now: Date = new Date(), code?: CodePromptInfo, apps: readonly WenjiApp[] = []): string {
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;

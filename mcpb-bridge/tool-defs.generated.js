@@ -6,7 +6,7 @@
 export const TOOLS = [
   {
     "name": "check_feeds",
-    "description": "日常看订阅：看更新、读文章和速递、把文章标已看或删除。订阅源本身（关注、取关、分类设置）用 `manage_feeds`。\n\n- `list` 看更新：筛选参数可以叠加，什么都不传就是未看更新的概况。\n- `read` 读一篇（`item`，默认标已看）或一份速递（`digest`）。\n- `mark` 标已看或删除：必传 `status`，范围用 `items`、`feed(s)`、`category(categories)`、`all`，可以并用，不用先列清单。\n\n示例：`{\"action\":\"list\",\"feed\":\"少数派\",\"period\":\"week\"}`、`{\"action\":\"mark\",\"status\":\"seen\",\"categories\":[\"AI科技\",\"投资\"]}`\n\n要总结文章内容，先逐篇 `read` 读完再答，不要凭清单里的一行摘要猜。回答默认给标题加一段总结，用户要原文再给。",
+    "description": "日常看订阅：看更新、读文章和速递、标已看或删除文章。关注、取关、分类设置用 `manage_feeds`。\n\n- `list` 看更新：筛选可以叠加，什么都不传是未看更新的概况。\n- `read` 读一篇（`item`，默认标已看）或一份速递（`digest`）。\n- `mark` 标已看或删除：必传 `status`；范围用 `items`、`feeds`、`categories`、`all`，可以并用，不用先列清单。\n\n示例：`{\"action\":\"mark\",\"status\":\"seen\",\"categories\":[\"AI科技\",\"投资\"]}`\n\n总结文章先逐篇 `read`，不凭清单里的摘要猜；默认答标题加一段总结，用户要原文再给。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -16,34 +16,25 @@ export const TOOLS = [
             "list",
             "read",
             "mark"
-          ],
-          "description": "list 看更新 / read 读一篇或速递 / mark 标已看或删除"
-        },
-        "category": {
-          "type": "string",
-          "description": "list / mark 的范围：订阅分类名（用户给源分的组，不是研究主题），模糊匹配；没分组的源叫「未分类」"
+          ]
         },
         "categories": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "一次几个分类，和 category、feed(s) 取并集"
-        },
-        "feed": {
-          "type": "string",
-          "description": "list / mark 的范围：订阅源名，模糊匹配"
+          "description": "list / mark：订阅分类名（用户给源分的组，不是研究主题），模糊匹配；没分组的源叫「未分类」"
         },
         "feeds": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "一次几个源"
+          "description": "list / mark：订阅源名，模糊匹配"
         },
         "period": {
           "type": "string",
-          "description": "按条目到达本机的时间筛：today / yesterday / week / 7d，YYYY-MM-DD..YYYY-MM-DD，或到分钟的 YYYY-MM-DD HH:mm..YYYY-MM-DD HH:mm"
+          "description": "list：条目到达本机的时间，today / yesterday / week / 7d，或 YYYY-MM-DD..YYYY-MM-DD（可精确到 HH:mm）"
         },
         "status": {
           "type": "string",
@@ -54,7 +45,7 @@ export const TOOLS = [
             "all",
             "deleted"
           ],
-          "description": "list：默认 unseen，传了 period / query 时默认 all。mark 必传：seen 标已看，deleted 删除"
+          "description": "list 默认 unseen，带 period / query 时默认 all；mark 必传：seen 标已看，deleted 删除"
         },
         "items": {
           "type": "array",
@@ -69,11 +60,11 @@ export const TOOLS = [
         },
         "confirm": {
           "type": "boolean",
-          "description": "mark：all + deleted 时，用户确认删除后才传 true"
+          "description": "mark：all + deleted 时，用户确认后才传 true"
         },
         "query": {
           "type": "string",
-          "description": "list：搜标题和摘要，空格分开的词都要命中；问某篇收录了没有也用它找"
+          "description": "list：搜标题和摘要，空格分开的词都要命中；查某篇在不在也用它"
         },
         "item": {
           "type": "string",
@@ -81,7 +72,7 @@ export const TOOLS = [
         },
         "digest": {
           "type": "string",
-          "description": "read：速递日期 YYYY-MM-DD，或 latest；返回里附往期速递清单"
+          "description": "read：速递日期 YYYY-MM-DD 或 latest"
         },
         "mark_seen": {
           "type": "boolean",
@@ -91,13 +82,13 @@ export const TOOLS = [
         "offset": {
           "type": "number",
           "minimum": 0,
-          "description": "read：从第几个字读；list：从第几条列（每页 30 条，带摘要）。填上次返回的 next_offset"
+          "description": "翻页：填上次返回的 next_offset"
         },
         "max_chars": {
           "type": "number",
           "minimum": 1,
           "maximum": 20000,
-          "description": "read：这次最多返回几个字"
+          "description": "read：最多返回几个字"
         },
         "format": {
           "type": "string",
@@ -128,7 +119,7 @@ export const TOOLS = [
   },
   {
     "name": "manage_feeds",
-    "description": "整理订阅源：找源、关注、取消关注、改源和分类的设置。除了 `list` 都会真实写入用户的数据。看更新、读文章、标已看和删除用 `check_feeds`。\n\n- `list` 看内置目录和用户自己加的源，已关注的带设置；用户已有哪些分类看返回的 `your_categories`。\n- `follow` 关注，`targets` 一次传完。\n- `unfollow` 取消关注：点名传 `feeds`，按范围传 `categories` 或 `all: true`。会连带删掉这些源的文章，已收进主题的资料不动。\n- `update` 带 `feeds`、`categories` 或 `all` 时改这些源的设置；都不带时改 `category` 指的分类本身：带 `new_name` 改名，带 `delete_category: true` 删除，都不带就新建。\n\n示例：`{\"action\":\"list\",\"query\":\"杂志 文学 读书\",\"followed\":false}`、`{\"action\":\"update\",\"categories\":[\"投资\",\"旧闻\"],\"delete_category\":true}`\n\n订阅的「分类」是用户给源分的组，不是研究主题；目录里的分组也不是用户的分类。",
+    "description": "整理订阅源：找源、关注、取消关注、改源的设置、管分类。除了 `list` 都会真实写入用户的数据。看更新、读文章、标已看和删除用 `check_feeds`。\n\n- `list` 看内置目录和用户自己加的源，已关注的带设置；用户已有的分类在返回的 `your_categories` 里。\n- `follow` 关注，`targets` 一次传完。\n- `unfollow` 取消关注：点名传 `feeds`，按范围传 `categories` 或 `all: true`。会连带删掉这些源的文章，已收进主题的资料不动。\n- `update` 改源的设置，要改哪些源用 `feeds`、`categories` 或 `all` 指定。\n- `category` 管分类本身：`category` 填分类名，带 `new_name` 改名，带 `delete_category: true` 删除，都不带就新建；一次删几个用 `categories`。\n\n示例：`{\"action\":\"update\",\"categories\":[\"投资\"],\"interval\":\"1d\"}`\n\n订阅的「分类」是用户给源分的组，不是研究主题；目录里的分组也不是用户的分类。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -138,9 +129,9 @@ export const TOOLS = [
             "list",
             "follow",
             "unfollow",
-            "update"
-          ],
-          "description": "list 找源 / follow 关注 / unfollow 取消关注 / update 改设置"
+            "update",
+            "category"
+          ]
         },
         "query": {
           "type": "string",
@@ -148,18 +139,18 @@ export const TOOLS = [
         },
         "followed": {
           "type": "boolean",
-          "description": "list：true 只看已关注，false 只看没关注（推荐新源时用）"
+          "description": "list：true 只看已关注，false 只看没关注"
         },
         "category": {
           "type": "string",
-          "description": "用户的订阅分类名，模糊匹配。list：只看这个分类；follow：放进这个分类，用户没说就不传；update：带 feeds / categories / all 时是放进哪个分类（不存在就新建，「未分类」= 移出），不带时是要改的分类；unfollow：整个分类"
+          "description": "订阅分类名，模糊匹配。list：只看这个分类；follow / update：放进这个分类（update 填「未分类」= 移出），用户没说就不传；category：要新建、改名或删除的分类"
         },
         "categories": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "几个分类一次指定。unfollow / update：里面的全部源；update 配 delete_category 就是一次删掉这几个分类"
+          "description": "unfollow / update：这些分类里的全部源；category：一次删几个分类"
         },
         "all": {
           "type": "boolean",
@@ -172,28 +163,20 @@ export const TOOLS = [
           },
           "description": "follow 必传：目录里的源名、网站链接、RSS 直链或 rsshub:// 路由"
         },
-        "target": {
-          "type": "string",
-          "description": "follow：只关注一个时可代替 targets"
-        },
-        "feed": {
-          "type": "string",
-          "description": "unfollow：只取消一个时可代替 feeds"
-        },
         "new_category": {
           "type": "boolean",
           "description": "follow：category 不存在时，用户明确要新建才传 true"
         },
         "confirm": {
           "type": "boolean",
-          "description": "unfollow：取消用户自己导入的源、按分类或全部取消时，第一次调用不会删，只返回提醒或影响面；用户确认后带 true 再调"
+          "description": "unfollow：按范围取消、取消用户自己导入的源时，第一次调用不会删，只返回提醒和影响面；用户确认后带 true 再调"
         },
         "feeds": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "update / unfollow：一个或几个源名，模糊匹配"
+          "description": "update / unfollow：源名，模糊匹配"
         },
         "paused": {
           "type": "boolean",
@@ -211,15 +194,15 @@ export const TOOLS = [
         },
         "title": {
           "type": "string",
-          "description": "update：源的新显示名称，只能改一个源"
+          "description": "update：源的新显示名称，一次只能改一个源"
         },
         "new_name": {
           "type": "string",
-          "description": "update：分类的新名字"
+          "description": "category：分类的新名字"
         },
         "delete_category": {
           "type": "boolean",
-          "description": "update：删掉分类，只删分组，里面的源变成未分类"
+          "description": "category：删掉分类，只删分组，里面的源变成未分类"
         }
       },
       "required": [
@@ -681,7 +664,7 @@ export const TOOLS = [
 export const TOOLS_EN = [
   {
     "name": "check_feeds",
-    "description": "Everyday feed reading: see what's new, read articles and briefings, mark articles seen or delete them. Feeds themselves (following, unfollowing, category settings) belong to `manage_feeds`.\n\n- `list` shows what's new: filters combine; passing nothing gives an overview of unseen updates.\n- `read` reads one article (`item`, marked seen by default) or one briefing (`digest`).\n- `mark` marks seen or deletes: `status` is required; scope with `items`, `feed(s)`, `category(categories)`, `all`, combinable — no need to list first.\n\nExamples: `{\"action\":\"list\",\"feed\":\"少数派\",\"period\":\"week\"}`, `{\"action\":\"mark\",\"status\":\"seen\",\"categories\":[\"AI科技\",\"投资\"]}`\n\nTo summarize articles, `read` each one first and answer after reading — don't guess from the one-line summary in the list. By default answer with the title and a short summary; give the original text only when asked.",
+    "description": "Everyday feed reading: see what's new, read articles and briefings, mark articles seen or delete them. Following, unfollowing and category settings belong to `manage_feeds`.\n\n- `list` shows what's new: filters can be combined; with nothing passed it gives an overview of unseen items.\n- `read` reads one article (`item`, marked seen by default) or one briefing (`digest`).\n- `mark` marks seen or deletes: `status` is required; scope with `items`, `feeds`, `categories`, `all` (combinable), no need to list items first.\n\nExample: `{\"action\":\"mark\",\"status\":\"seen\",\"categories\":[\"AI科技\",\"投资\"]}`\n\nTo summarize articles, `read` each one first instead of guessing from the list's summary; by default answer with the title and a short summary, and give the original text only when asked.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -691,34 +674,25 @@ export const TOOLS_EN = [
             "list",
             "read",
             "mark"
-          ],
-          "description": "list = what's new / read = one article or briefing / mark = mark seen or delete"
-        },
-        "category": {
-          "type": "string",
-          "description": "Scope for list / mark: a feed category name (a group the user puts feeds in, not a research Topic), fuzzy-matched; feeds without a group are \"未分类\" (Uncategorized — pass the literal value)"
+          ]
         },
         "categories": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "Several categories at once; unioned with category and feed(s)"
-        },
-        "feed": {
-          "type": "string",
-          "description": "Scope for list / mark: a feed name, fuzzy-matched"
+          "description": "list / mark: feed category names (groups the user puts feeds in, not research Topics), fuzzy-matched; feeds without a group are \"未分类\" (pass the literal value)"
         },
         "feeds": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "Several feeds at once"
+          "description": "list / mark: feed names, fuzzy-matched"
         },
         "period": {
           "type": "string",
-          "description": "Filter by when items arrived on this machine: today / yesterday / week / 7d, YYYY-MM-DD..YYYY-MM-DD, or down to the minute YYYY-MM-DD HH:mm..YYYY-MM-DD HH:mm"
+          "description": "list: when items arrived on this machine — today / yesterday / week / 7d, or YYYY-MM-DD..YYYY-MM-DD (HH:mm allowed)"
         },
         "status": {
           "type": "string",
@@ -729,7 +703,7 @@ export const TOOLS_EN = [
             "all",
             "deleted"
           ],
-          "description": "list: default unseen, or all when period / query is passed. Required for mark: seen = mark seen, deleted = delete"
+          "description": "list: default unseen, or all with period / query. Required for mark: seen = mark seen, deleted = delete"
         },
         "items": {
           "type": "array",
@@ -744,11 +718,11 @@ export const TOOLS_EN = [
         },
         "confirm": {
           "type": "boolean",
-          "description": "mark: with all + deleted, pass true only after the user confirms the deletion"
+          "description": "mark: with all + deleted, pass true only after the user confirms"
         },
         "query": {
           "type": "string",
-          "description": "list: searches titles and summaries; every space-separated word must match. Also how to check whether an article was saved"
+          "description": "list: searches titles and summaries; every space-separated word must match. Also checks whether an article is there"
         },
         "item": {
           "type": "string",
@@ -756,7 +730,7 @@ export const TOOLS_EN = [
         },
         "digest": {
           "type": "string",
-          "description": "read: briefing date YYYY-MM-DD, or latest; the result also lists past briefings"
+          "description": "read: briefing date YYYY-MM-DD, or latest"
         },
         "mark_seen": {
           "type": "boolean",
@@ -766,13 +740,13 @@ export const TOOLS_EN = [
         "offset": {
           "type": "number",
           "minimum": 0,
-          "description": "read: character to start from; list: item to start from (30 per page, with summaries). Pass the previous next_offset"
+          "description": "Paging: pass the previous next_offset"
         },
         "max_chars": {
           "type": "number",
           "minimum": 1,
           "maximum": 20000,
-          "description": "read: maximum characters returned this time"
+          "description": "read: maximum characters returned"
         },
         "format": {
           "type": "string",
@@ -803,7 +777,7 @@ export const TOOLS_EN = [
   },
   {
     "name": "manage_feeds",
-    "description": "Organizes feeds: find feeds, follow, unfollow, change feed and category settings. Every action except `list` really writes the user's data. What's new, reading articles, marking seen and deleting belong to `check_feeds`.\n\n- `list` shows the built-in directory and the feeds the user added; followed ones carry their settings. The user's existing categories are in `your_categories` in the result.\n- `follow` follows; pass all `targets` in one call.\n- `unfollow`: by name pass `feeds`; by scope pass `categories` or `all: true`. Those feeds' articles are deleted too; Sources already saved into Topics are untouched.\n- `update` with `feeds`, `categories` or `all` changes those feeds' settings; with none of them it changes the category named by `category`: `new_name` renames it, `delete_category: true` deletes it, neither creates it.\n\nExamples: `{\"action\":\"list\",\"query\":\"magazine literature books\",\"followed\":false}`, `{\"action\":\"update\",\"categories\":[\"投资\",\"旧闻\"],\"delete_category\":true}`\n\nA subscription \"category\" is a group the user puts feeds in, not a research Topic; groups in the directory are not the user's categories either.",
+    "description": "Organizes feeds: find feeds, follow, unfollow, change feed settings, manage categories. Every action except `list` really writes the user's data. What's new, reading articles, marking seen and deleting belong to `check_feeds`.\n\n- `list` shows the built-in directory and feeds the user added; followed ones include their settings. The user's categories are in `your_categories` in the result.\n- `follow` follows; pass all `targets` in one call.\n- `unfollow` unfollows: name them with `feeds`, or give a scope with `categories` or `all: true`. Their articles are deleted too; Sources already saved into Topics stay.\n- `update` changes feed settings; pick the feeds with `feeds`, `categories` or `all`.\n- `category` manages a category itself: `category` is its name; add `new_name` to rename, `delete_category: true` to delete, neither to create. Delete several at once with `categories`.\n\nExample: `{\"action\":\"update\",\"categories\":[\"投资\"],\"interval\":\"1d\"}`\n\nA subscription \"category\" is a group the user puts feeds in, not a research Topic; groups in the directory are not the user's categories either.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -813,28 +787,28 @@ export const TOOLS_EN = [
             "list",
             "follow",
             "unfollow",
-            "update"
-          ],
-          "description": "list = find feeds / follow / unfollow / update = change settings"
+            "update",
+            "category"
+          ]
         },
         "query": {
           "type": "string",
-          "description": "list: searches feed names, descriptions, addresses and directory groups; put several words space-separated — any one matching counts"
+          "description": "list: searches feed names, descriptions, addresses and directory groups; several words space-separated, any one matching counts"
         },
         "followed": {
           "type": "boolean",
-          "description": "list: true = only followed, false = only not followed (use it when recommending new feeds)"
+          "description": "list: true = only followed, false = only not followed"
         },
         "category": {
           "type": "string",
-          "description": "The user's feed category name, fuzzy-matched. list: only this category; follow: put them in it — omit if the user didn't say; update: with feeds / categories / all, the category to move them into (created if missing; \"未分类\" = take them out), without them the category to change; unfollow: the whole category"
+          "description": "Feed category name, fuzzy-matched. list: only this category; follow / update: put them in it (update with \"未分类\" takes them out), omit if the user didn't say; category: the category to create, rename or delete"
         },
         "categories": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "Several categories at once. unfollow / update: every feed in them; update with delete_category deletes these categories in one call"
+          "description": "unfollow / update: every feed in these categories; category: delete several categories at once"
         },
         "all": {
           "type": "boolean",
@@ -847,28 +821,20 @@ export const TOOLS_EN = [
           },
           "description": "Required for follow: directory feed names, website links, direct RSS links or rsshub:// routes"
         },
-        "target": {
-          "type": "string",
-          "description": "follow: may replace targets when following just one"
-        },
-        "feed": {
-          "type": "string",
-          "description": "unfollow: may replace feeds when unfollowing just one"
-        },
         "new_category": {
           "type": "boolean",
           "description": "follow: when category doesn't exist, pass true only if the user explicitly wants it created"
         },
         "confirm": {
           "type": "boolean",
-          "description": "unfollow: for feeds the user imported themselves, or by category / all, the first call deletes nothing and only returns a reminder or the impact; pass true after the user confirms"
+          "description": "unfollow: by scope, or for feeds the user imported, the first call deletes nothing and only returns a reminder and the impact; pass true after the user confirms"
         },
         "feeds": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "update / unfollow: one or more feed names, fuzzy-matched"
+          "description": "update / unfollow: feed names, fuzzy-matched"
         },
         "paused": {
           "type": "boolean",
@@ -890,11 +856,11 @@ export const TOOLS_EN = [
         },
         "new_name": {
           "type": "string",
-          "description": "update: the category's new name"
+          "description": "category: the category's new name"
         },
         "delete_category": {
           "type": "boolean",
-          "description": "update: delete the category — only the grouping; its feeds become uncategorized"
+          "description": "category: delete the category — only the grouping; its feeds become uncategorized"
         }
       },
       "required": [

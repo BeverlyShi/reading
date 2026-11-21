@@ -120,7 +120,7 @@ describe('MCP 工具定义', () => {
     for (const [name, actions] of [
       ['check_feeds', ['list', 'read', 'mark']],
       ['browse_topics', ['list', 'search', 'read', 'map']],
-      ['manage_feeds', ['list', 'follow', 'unfollow', 'update']],
+      ['manage_feeds', ['list', 'follow', 'unfollow', 'update', 'category']],
       ['manage_topics', ['create', 'rename', 'set_status', 'delete']],
       ['manage_files', ['import', 'mkdir', 'move', 'rename', 'delete', 'add_alias', 'remove_alias']],
       ['edit_page', ['create', 'edit']],
@@ -207,7 +207,7 @@ describe('MCP 工具定义', () => {
 
   it('check_feeds：分类、只读不标已看、读速递的 digest 都摆出来；速递素材不再是单独的 action', () => {
     const props = tool('check_feeds').inputSchema.properties;
-    expect(props.category).toBeDefined();
+    expect(props.categories).toBeDefined();
     expect(props.mark_seen.type).toBe('boolean');
     expect(props.digest.type).toBe('string');
     expect(tool('check_feeds').description).not.toMatch(/digest_material/);

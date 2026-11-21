@@ -286,6 +286,31 @@ describe('manage_feeds · update', () => {
   });
 });
 
+describe('manage_feeds · category', () => {
+  it('category 动作：新建、改名、删除一个分类，和 update 的老路结果一样', async () => {
+    const createFeedFolder = vi.fn().mockResolvedValue({ id: 'd9', name: '播客', position: 2 });
+    const renameFeedFolder = vi.fn();
+    const deleteFeedFolder = vi.fn();
+    const writes = managing({ createFeedFolder, renameFeedFolder, deleteFeedFolder });
+
+    expect(await manageFeeds({ action: 'category', category: '播客' }, writes)).toMatchObject({ status: 'created', category: '播客' });
+    expect(await manageFeeds({ action: 'category', category: 'AI科技', new_name: '人工智能' }, writes)).toMatchObject({ status: 'renamed' });
+    expect(renameFeedFolder).toHaveBeenCalledWith('d1', '人工智能');
+    await manageFeeds({ action: 'category', category: '投资', delete_category: true }, writes);
+    expect(deleteFeedFolder).toHaveBeenCalledWith('d2');
+    await expect(manageFeeds({ action: 'category' }, writes)).rejects.toThrow(/category/);
+  });
+
+  it('category 动作：categories + delete_category 一次删几个；几个分类不删时拒绝', async () => {
+    const deleteFeedFolder = vi.fn();
+    const writes = managing({ deleteFeedFolder });
+    const result = await manageFeeds({ action: 'category', categories: ['AI科技', '投资'], delete_category: true }, writes) as { results: Array<{ status: string }> };
+    expect(deleteFeedFolder.mock.calls.map(call => call[0])).toEqual(['d1', 'd2']);
+    expect(result.results.map(row => row.status)).toEqual(['deleted', 'deleted']);
+    await expect(manageFeeds({ action: 'category', categories: ['AI科技', '投资'], new_name: 'x' }, writes)).rejects.toThrow(/一次只能新建或改名一个分类/);
+  });
+});
+
 describe('manage_feeds · mark', () => {
   const items = [
     feedItem({ id: 'aaaa1111-x', feedId: 'f1', status: 'unseen', fetchedAt: 1 }),
