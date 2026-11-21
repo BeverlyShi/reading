@@ -275,7 +275,9 @@ export type TreeOptimisticOp =
   | { kind: 'move'; targetDir: string; moves: TreeMove[]; nodes: TopicTreeNode[] }
   | { kind: 'delete'; rels: string[] }
   /** 改名：同一层里 from 换成 to、显示新名字；node 同样是两头都找不到时顶上的那一行 */
-  | { kind: 'rename'; from: string; to: string; name: string; node: TopicTreeNode };
+  | { kind: 'rename'; from: string; to: string; name: string; node: TopicTreeNode }
+  /** 新建：盘上还没有（或树还没重列）时先挂上这一行；真结果进树后自然不再补 */
+  | { kind: 'add'; node: TopicTreeNode };
 
 function levelOf(topicDir: string, nodes: TopicTreeNode[], dir: string): TopicTreeNode[] | null {
   if (dir === topicDir) return nodes;
@@ -314,6 +316,17 @@ function rebaseNode(node: TopicTreeNode, to: string): TopicTreeNode {
 }
 
 export function applyTreeOp(topicDir: string, nodes: TopicTreeNode[], op: TreeOptimisticOp): TopicTreeNode[] {
+  if (op.kind === 'add') {
+    if (findTreeNode(nodes, op.node.rel)) return nodes;
+    const dir = parentOf(op.node.rel);
+    const copy = (level: readonly TopicTreeNode[]): TopicTreeNode[] => level.map(node => (node.kind === 'folder' ? { ...node, children: copy(node.children) } : node));
+    const root = copy(nodes);
+    const level = levelOf(topicDir, root, dir);
+    if (!level) return nodes;
+    level.push(op.node);
+    level.sort(compareNodes);
+    return root;
+  }
   const moves = op.kind === 'move' ? op.moves : op.kind === 'rename' ? [{ from: op.from, to: op.to }] : [];
   const leaving = new Set(op.kind === 'delete' ? op.rels : moves.map(move => move.from));
   const pulled = new Map<string, TopicTreeNode>();

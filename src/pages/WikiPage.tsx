@@ -34,7 +34,7 @@ import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import { moveTopicMaterials } from '@/services/wiki/topicMaterials';
 import { deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
 import { createTopicFile, isValidTopicTitle, titleRuleMessage } from '@/services/topics/createTopic';
-import { createTopicOutput } from '@/services/topics/createOutput';
+import { planTopicOutput, writePlannedOutput } from '@/services/topics/createOutput';
 import { movePageToTopic } from '@/services/topics/movePageToTopic';
 import { relocate } from '@/services/wiki/relocate';
 import { migrateTopicNote } from '@/services/topics/migrateTopicNote';
@@ -51,7 +51,8 @@ import { useBookStore } from '@/stores/bookStore';
 import { createAlbum } from '@/services/photoService';
 import { pinTopic, unpinTopic, useTopicPinsStore } from '@/stores/topicPinsStore';
 import { useWikiStore } from '@/stores/wikiStore';
-import { useWikiIndex, useWikiIndexStore } from '@/stores/wikiIndexStore';
+import { settleRenamedPages, useWikiIndex, useWikiIndexStore } from '@/stores/wikiIndexStore';
+import { seedWikiDocument } from '@/components/wiki/useWikiDocument';
 import { discardWikiWrites, resumeWikiWrites } from '@/components/wiki/useWikiAutoSave';
 import { WikiEditor, type WikiEditorHandle } from '@/components/wiki/WikiEditor';
 import { WikiReadingView } from '@/components/wiki/WikiReadingView';
@@ -141,6 +142,9 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   const [freshIds, setFreshIds] = useState<Set<string>>(() => new Set());
   /** 还在后台落盘的改名：文件树先显示新名字（失败就退回去），标签与索引跟上后摘掉 */
   const [treeRenames, setTreeRenames] = useState<Array<Extract<TreeOptimisticOp, { kind: 'rename' }>>>([]);
+  /** 新建页面先挂进文件树的那一行（磁盘和树重列在后台，好了就摘掉） */
+  const [treeAdds, setTreeAdds] = useState<Array<Extract<TreeOptimisticOp, { kind: 'add' }>>>([]);
+  const treePendingOps = useMemo<TreeOptimisticOp[]>(() => [...treeRenames, ...treeAdds], [treeRenames, treeAdds]);
   const freshTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
   useEffect(() => {
     const timers = freshTimers.current;
@@ -166,11 +170,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   const deleteBookWorkspace = useRef<TopicWorkspace | null>(null);
   /** 已经试过迁移的主题（root + rel）：迁失败不在本次会话里反复重试，下次打开再迁 */
   const migratedTopics = useRef(new Set<string>());
-  /**
-   * 新建文档的撤销 toast：文档 rel → toast id。toast 关掉或撤销后注销；这篇文档被删或改名时
-   * 要先把它关掉，免得用户还能点撤销去删一个已经不在的文件。
-   */
-  const createdOutputToasts = useRef(new Map<string, string | number>());
   const editorRef = useRef<WikiEditorHandle>(null);
   const consumedImportIds = useRef(new Set<number>());
   /** 外壳最近一次交出来的工作区能力：弹窗确认时要用它切左栏 */
@@ -567,7 +566,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       if (result.status !== 'deleted') throw new Error(result.reason);
       const before = result.content ?? '';
       const refs = result.danglingFrom?.length ?? 0;
-      dismissCreatedOutputToast(pageRel);
       await refreshAll();
       toast(refs > 0 ? t('topic.deletedWithRefs', { name, count: refs }) : t('topic.deleted', { name }), {
         action: {
@@ -590,54 +588,48 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     }
   };
 
-  /** 注销新建文档的撤销 toast；同一 rel 可能已被后来新建的同名文档重新登记，id 对得上才删 */
-  const forgetCreatedOutputToast = (outputRel: string, toastId: string | number) => {
-    if (createdOutputToasts.current.get(outputRel) === toastId) createdOutputToasts.current.delete(outputRel);
-  };
-
-  /** 这篇文档的新建撤销 toast 还开着就关掉并注销 */
-  const dismissCreatedOutputToast = (outputRel: string) => {
-    const toastId = createdOutputToasts.current.get(outputRel);
-    if (toastId === undefined) return;
-    createdOutputToasts.current.delete(outputRel);
-    toast.dismiss(toastId);
-  };
-
-  const createOutput = async (workspace: TopicWorkspace, dirRel?: string) => {
-    if (!root || !displayPage) return;
+  /**
+   * 新建页面：先改界面、后台落盘。名字和内容当场算好（不碰磁盘）→ 同一帧里文件树挂上这一行、索引记上这一页、
+   * 标签打开、正文直接用已知的空内容 → 再写文件（git 提交在后台排队）→ 最后在后台重列树对账，摘掉先挂的那一行。
+   * 不弹「已新建」提示：结果就在眼前。onPlanned 报出 rel，文件树据此让这一行淡入、下面的行顺势滑开。
+   * 索引还没建好（拿不到这一页）时退回老路：落盘、对账之后再开标签。写文件失败（名字被外面占了）就撤回界面并报错。
+   */
+  const createOutput = async (workspace: TopicWorkspace, dirRel?: string, onPlanned?: (rel: string) => void): Promise<string | null> => {
+    if (!root || !displayPage) return null;
     const taken = [...index.byRel.keys(), ...(useWikiStore.getState().tree ?? []).map(entry => entry.relPath)];
-    try {
-      const outputRel = dirRel
-        ? await createTopicOutput(root, displayPage.title, taken, { dirRel })
-        : await createTopicOutput(root, displayPage.title, taken);
-      await refreshAll();
-      if (!mounted.current) return;
+    const plan = planTopicOutput(root, displayPage.title, taken, dirRel ? { dirRel } : undefined);
+    const outputRel = plan.rel;
+    const add: Extract<TreeOptimisticOp, { kind: 'add' }> = {
+      kind: 'add',
+      node: { kind: 'page', rel: outputRel, name: treeBaseName(outputRel).replace(/\.md$/, ''), pageType: 'output' },
+    };
+    onPlanned?.(outputRel);
+    setTreeAdds(prev => [...prev, add]);
+    const dropAdd = () => setTreeAdds(prev => prev.filter(item => item !== add));
+    useWikiIndexStore.getState().applyDraft(outputRel, plan.content);
+    const indexed = useWikiIndexStore.getState().index.byRel.has(outputRel);
+    if (indexed) {
+      seedWikiDocument(root, outputRel, plan.content);
       workspace.openPeek(outputRel, { focusTitle: true });
-      const toastId: string | number = toast(t('topic.summaryCreated'), {
-        onDismiss: () => forgetCreatedOutputToast(outputRel, toastId),
-        onAutoClose: () => forgetCreatedOutputToast(outputRel, toastId),
-        action: {
-          label: t('undo'),
-          onClick: () => {
-            forgetCreatedOutputToast(outputRel, toastId);
-            workspace.closeTabs(tabRel => tabRel === outputRel);
-            void (async () => {
-              try {
-                // 关标签会触发卸载保存：先让这一页欠着的保存作废、在路上的写完，删掉之后才不会被写回来
-                await discardWikiWrites(root, outputRel);
-                await deleteFile(root, outputRel);
-                await refreshAll();
-              } catch (e) {
-                toast.error(e instanceof Error ? e.message : t('topic.undoFailedManual'));
-              }
-            })();
-          },
-        },
-      });
-      createdOutputToasts.current.set(outputRel, toastId);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : t('topic.createSummaryFailed'));
     }
+    try {
+      await writePlannedOutput(root, plan);
+    } catch (e) {
+      dropAdd();
+      workspace.closeTabs(tabRel => tabRel === outputRel);
+      toast.error(e instanceof Error ? e.message : t('topic.createSummaryFailed'));
+      await refreshAll().catch(() => {});
+      return null;
+    }
+    if (!indexed) {
+      await settleRenamedPages(root, [], [{ rel: outputRel, text: plan.content }]).catch(() => {});
+      dropAdd();
+      if (!mounted.current) return null;
+      workspace.openPeek(outputRel, { focusTitle: true });
+      return outputRel;
+    }
+    void settleRenamedPages(root, [], [{ rel: outputRel, text: plan.content }]).catch(() => {}).finally(dropAdd);
+    return outputRel;
   };
 
   /**
@@ -848,10 +840,11 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     agent.setPanelOpen(true);
   };
 
-  const treeNewFolder = async (dir: string): Promise<string | null> => {
+  /** 名字在树里起好了才落盘（Esc 不留空壳）；重名在树里先拦过，这里再撞上就报错 */
+  const treeNewFolder = async (dir: string, name: string): Promise<string | null> => {
     if (!root) return null;
     try {
-      const rel = await makeFolder(root, dir, t('tree.newFolderName', { ns: 'topics' }), { exact: false }, { books });
+      const rel = await makeFolder(root, dir, name, { exact: true }, { books });
       await refreshTree?.();
       return rel;
     } catch (e) {
@@ -905,7 +898,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
         },
       }, { books });
       workspaceRef.current?.renameRel(outputRel, next);
-      dismissCreatedOutputToast(outputRel);
       return next;
     } catch (e) {
       toast.error(t('topic.renameFailed', { error: e instanceof Error && e.message ? e.message : t('topic.tryAgain') }));
@@ -1037,7 +1029,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                 nodes={treeNodes}
                 activeRel={treeActiveRel(workspace)}
                 homeActive={workspace.homeActive}
-                pendingOps={treeRenames}
+                pendingOps={treePendingOps}
                 readOnly={!organizable}
                 onGoHome={workspace.openNote}
                 onOpen={(node, pin) => workspace.openPeek(node.kind === 'book' ? bookTabRel(node.bookId) : node.rel, { preview: !pin })}
@@ -1048,7 +1040,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                 onDelete={node => void treeDelete(node, workspace)}
                 onDeleteMany={nodes => treeDeleteMany(nodes, workspace)}
                 onAsk={treeAsk}
-                onNewSummary={dir => void createOutput(workspace, dir)}
+                onNewSummary={(dir, onPlanned) => createOutput(workspace, dir, onPlanned)}
                 onNewFolder={treeNewFolder}
                 onImport={dir => onImport?.(dir === topicDir ? null : dir.slice(topicDir.length + 1))}
                 onDropFiles={root ? (files, dir) => useTreeImportStore.getState().enqueue(root, dir, files, summary => announceTreeImport(summary, workspace, dir)) : undefined}

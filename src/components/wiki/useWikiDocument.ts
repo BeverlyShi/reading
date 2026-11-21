@@ -110,6 +110,17 @@ export interface WikiDocument {
 /** 草稿并进索引前的去抖：插入 / 删掉链接后地图几乎立刻跟上，又不至于每个键都去比一次签名 */
 const DRAFT_INDEX_DELAY = 100;
 
+/**
+ * 刚新建、内容已知的页面：调用方先把全文交到这里，打开时直接拿来用，不先读一遍磁盘
+ * （新页面打开那一下不出「加载中」、正文区不跳）。留几秒就丢：之后照常读盘。
+ */
+const seededDocs = new Map<string, string>();
+export function seedWikiDocument(root: string, rel: string, text: string): void {
+  const key = `${root}\0${rel}`;
+  seededDocs.set(key, text);
+  setTimeout(() => { if (seededDocs.get(key) === text) seededDocs.delete(key); }, 5000);
+}
+
 export function useWikiDocument(rel: string): WikiDocument {
   const root = useWikiStore(s => s.root);
   const lastExternalWrite = useWikiStore(s => s.lastExternalWrite);
@@ -127,9 +138,9 @@ export function useWikiDocument(rel: string): WikiDocument {
   const [pendingBookIds, setPendingBookIds] = useState<string[] | null>(null);
   // 编辑器只在挂载时吃一次正文，换页面/换模式/外部改写都靠这个 key 重建
   const [editorKey, setEditorKey] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [loadedIdentity, setLoadedIdentity] = useState('');
   const identity = `${root}\0${rel}`;
+  const [loading, setLoading] = useState(() => !seededDocs.has(identity));
+  const [loadedIdentity, setLoadedIdentity] = useState('');
   const identityRef = useRef(identity);
   identityRef.current = identity;
   /** `[[` 补全菜单开着：这期间不落盘 */
@@ -233,8 +244,17 @@ export function useWikiDocument(rel: string): WikiDocument {
   useEffect(() => {
     let alive = true;
     if (!root) { setLoading(false); setError(i18n.t('editor:common.noWikiRoot')); return; }
-    setLoading(true);
     setError(null);
+    setPendingBookIds(null);
+    setExternalChange(null);
+    const seeded = seededDocs.get(identity);
+    if (seeded !== undefined) {
+      applyExternalContent(seeded);
+      setLoadedIdentity(identity);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
     readFile(root, rel)
       .then(text => {
         if (!alive) return;
@@ -246,8 +266,6 @@ export function useWikiDocument(rel: string): WikiDocument {
         setError(e instanceof Error ? e.message : i18n.t('editor:common.readFailed'));
       })
       .finally(() => { if (alive) setLoading(false); });
-    setPendingBookIds(null);
-    setExternalChange(null);
     return () => { alive = false; };
   }, [root, rel, identity, applyExternalContent]);
 
