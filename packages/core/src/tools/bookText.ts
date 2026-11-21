@@ -17,7 +17,7 @@
  */
 
 import { listBookPages, type BookPage } from '../bookPages.js';
-import { bookChaptersFromDb, bookTextFromChapters, type BookChapter } from './bookChapters.js';
+import { bookChaptersFromDb, bookTextFromChapters, type BookChapter, type BookToc } from './bookChapters.js';
 import { pageMark } from './browseTopics.js';
 import { pick } from './lang.js';
 import { formatTranscript, transcriptSegmentsFromDb } from './transcript.js';
@@ -115,6 +115,32 @@ export function bookTextHeader(book: BookTextMeta, lang: McpUiLanguage, now: Dat
   return lines.join('\n');
 }
 
+/** 目录最多列这么多章，再多的只说还有几章 */
+export const OUTLINE_MAX_ENTRIES = 200;
+
+/**
+ * 带目录的文字版（EPUB）：页头之后列出每章在本文件第几行，模型读一次开头就能用 read 的 offset 跳到那一章，
+ * 不用先翻几轮找章节在哪（读书类问题以前要多 3–4 轮）。行号是整个文件里的行号，目录本身的行数已经算进去。
+ */
+export function withOutline(header: string, body: string, toc: readonly BookToc[], lang: McpUiLanguage): string {
+  const shown = toc.slice(0, OUTLINE_MAX_ENTRIES);
+  const rest = toc.length - shown.length;
+  const title = pick(lang, {
+    zh: '目录（每章在本文件第几行，用 read 的 offset 跳过去）：',
+    en: 'Contents (the line each chapter starts on in this file; jump there with read\'s offset):',
+  });
+  const restLine = rest > 0 ? [pick(lang, { zh: `……其余 ${rest} 章没有列出`, en: `…${rest} more chapters not listed` })] : [];
+  // 正文第 1 行在整个文件里的行号：页头 + 空行 + 目录 + 空行 + --- + 空行 之后
+  const outlineLines = 1 + shown.length + restLine.length;
+  const bodyStart = header.split('\n').length + 1 + outlineLines + 3 + 1;
+  const lineOfOffset = (offset: number) => bodyStart + (body.slice(0, offset).match(/\n/g)?.length ?? 0);
+  const entries = shown.map(item => pick(lang, {
+    zh: `- 第 ${lineOfOffset(item.offset)} 行：${item.title}`,
+    en: `- line ${lineOfOffset(item.offset)}: ${item.title}`,
+  }));
+  return `${header}\n\n${[title, ...entries, ...restLine].join('\n')}\n\n---\n\n${body}\n`;
+}
+
 /** PDF 正文：每页前一行页码，没字的页写明没有文字层 */
 export function pdfPagesText(pages: readonly BookPage[], lang: McpUiLanguage): string {
   const blank = pick(lang, { zh: '（这一页没有文字层）', en: '(this page has no text layer)' });
@@ -172,8 +198,9 @@ export async function bookTextOutcome(
     if (!body) return { skip: 'scanned' };
   } else if (book.format === 'epub') {
     const chapters = opts.chapters ?? await source.chapters(bookId);
-    body = bookTextFromChapters(chapters).text;
-    if (!body.trim()) return { skip: 'no_chapters' };
+    const { text, toc } = bookTextFromChapters(chapters);
+    if (!text.trim()) return { skip: 'no_chapters' };
+    return { text: withOutline(bookTextHeader(book, lang, opts.now ?? new Date()), text, toc, lang) };
   } else if (book.format === 'transcript') {
     body = await source.transcript(bookId, lang);
     if (!body?.trim()) return { skip: 'no_transcript' };

@@ -22,6 +22,7 @@ import type { DispatchPorts } from '@reading/mcp/dispatch';
 import { appToolNames, defaultApps, type WenjiApp } from './apps/registry.js';
 import { readPiSettings, skillsDir as piSkillsDir } from './config.js';
 import { translateEvent, type WenjiEvent } from './events.js';
+import { failureBreakerExtension } from './extensions/failureBreaker.js';
 import { guardExtension, isInside, type SessionMode } from './extensions/guard.js';
 import { appContextSource, userContextExtension, type UserContextSource } from './extensions/userContext.js';
 import { DEFAULT_MODEL, MissingApiKeyError, MODEL_IDS, PROVIDER, readDeepseekKey, type WenjiModelId } from './models.js';
@@ -289,6 +290,8 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
       : opts.userContext ?? appContextSource(ports);
     const extensionFactories: ExtensionFactory[] = [
       guardExtension({ cwd: wikiRoot, readRoots, mode, bashAllowed, workspace: workspace ?? undefined, confirmBash }),
+      // 重复失败熔断：同样的失败第二次提醒换办法，对同一个对象第三次直接拦下（见 extensions/failureBreaker.ts）
+      failureBreakerExtension(lang),
       ...(contextSource ? [userContextExtension(contextSource, lang, { tmpDir: contextTmp })] : []),
     ];
 

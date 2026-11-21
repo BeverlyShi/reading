@@ -88,3 +88,40 @@ export function topicWriteNote(facts: TopicWriteFacts, lang: Lang = 'zh'): strin
   }
   return lines.join('\n');
 }
+
+/**
+ * bash 跑完之后关于主题的提示：命令前后对一遍 wiki 根下的主题文件夹，删了、改名了、新建了都说一句。
+ * 这些收尾（主题介绍那一行、主题页、别处的链接）由 app 的目录监听在后台补，模型刚删完就去查会看到还没改，
+ * 以前会自己再改一遍主题介绍（和 app 同时写一个文件）。没有变化返回空串。
+ */
+export function bashTopicNote(before: readonly string[], after: readonly string[], lang: Lang = 'zh'): string {
+  const en = lang === 'en';
+  const removed = before.filter(name => !after.includes(name));
+  const added = after.filter(name => !before.includes(name));
+  const quote = (names: readonly string[]) => names.map(name => (en ? `"${name}"` : `「${name}」`)).join(en ? ', ' : '、');
+  if (removed.length === 1 && added.length === 1) {
+    return en
+      ? `Topic ${quote(removed)} was renamed to ${quote(added)}. The app updates 主题介绍.md and [[${removed[0]}]] links elsewhere in the background; don't edit them or check back.`
+      : `主题${quote(removed)}改名成了${quote(added)}：主题介绍.md 和别处的 [[${removed[0]}]] 链接 app 会在后台自动改，不用手动改，也不用回头查。`;
+  }
+  const lines: string[] = [];
+  if (removed.length > 0) {
+    lines.push(en
+      ? `Deleted Topic ${quote(removed)}. The app removes its line from 主题介绍.md in the background; don't edit it or check back.`
+      : `删掉了主题${quote(removed)}：主题介绍.md 里对应的那一行 app 会在后台自动去掉，不用改，也不用回头查。`);
+  }
+  if (added.length > 0) {
+    lines.push(en
+      ? `Created Topic ${quote(added)}. The app adds its topic page and its line in 主题介绍.md in the background; don't write them yourself.`
+      : `新建了主题${quote(added)}：主题页和主题介绍.md 里那一行 app 会在后台自动补，不用自己写。`);
+    for (const name of added) {
+      const near = similarTopics(name, before);
+      if (near.length > 0) {
+        lines.push(en
+          ? `Existing Topics with names similar to "${name}": ${quote(near)}. If it is the same Topic, move the files there and delete the new folder.`
+          : `已有和「${name}」名字相近的主题：${quote(near)}。如果是同一个主题，把文件挪过去、删掉新建的文件夹。`);
+      }
+    }
+  }
+  return lines.join('\n');
+}

@@ -8,6 +8,7 @@
  *    后台会话没有 edit，write 只能新建文件（guard.ts 先拦一道，这里再拦一道）；
  *  - bash：只在对话里给，工作目录是 wiki 根目录（Pi 默认用会话目录，这里在 spawnHook 里再钉一次）；
  *    macOS 上包进沙箱（见 sandbox.ts），缓存目录指进工作区，免得 npm / pip 往家目录写被拦。
+ *    跑完对一遍主题文件夹，删了、改名了、新建了就在结果后面说一句（topicAware）。
  *
  * 和 guard.ts 的拦截是两道关：拦截按模型给的参数判断，这里按真正要动的绝对路径判断。
  */
@@ -29,7 +30,7 @@ import { expandToAbsolute, isInside, realPathLoose, writeTargetIssue } from '../
 import type { Lang } from '../prompt.js';
 import { wrapInSandbox } from '../sandbox.js';
 import { pageChangesOf, topicChange, type ToolOverride, type WenjiToolDetails } from './tools.js';
-import { isNewTopic, topicFolders, topicWriteNote } from './topicNote.js';
+import { bashTopicNote, isNewTopic, topicFolders, topicWriteNote } from './topicNote.js';
 
 export interface CodeToolFactories {
   createBashToolDefinition: typeof CreateBash;
@@ -145,6 +146,32 @@ function wikiAware(def: ToolDefinition, opts: CodeToolOptions): ToolDefinition {
   } as ToolDefinition;
 }
 
+/**
+ * bash 的外层：命令前后对一遍主题文件夹，删了、改名了、新建了就在结果后面说一句（见 topicNote.bashTopicNote）。
+ * 命令报错时变化也可能已经发生（rm 成功、后面一步失败），说明照样附在报错后面。
+ */
+function topicAware(def: ToolDefinition, opts: CodeToolOptions): ToolDefinition {
+  const inner = def.execute.bind(def);
+  return {
+    ...def,
+    async execute(toolCallId, params, signal, onUpdate, ctx) {
+      const wiki = realPathLoose(opts.wikiRoot);
+      const before = topicFolders(wiki);
+      const note = () => bashTopicNote(before, topicFolders(wiki), opts.lang);
+      let result: Awaited<ReturnType<typeof inner>>;
+      try {
+        result = await inner(toolCallId, params, signal, onUpdate, ctx);
+      } catch (e) {
+        const extra = note();
+        if (!extra) throw e;
+        throw new Error(`${e instanceof Error ? e.message : String(e)}\n\n${extra}`);
+      }
+      const extra = note();
+      return extra ? { ...result, content: [...result.content, { type: 'text' as const, text: extra }] } : result;
+    },
+  } as ToolDefinition;
+}
+
 /** 命令结果里的进度条（\r 反复重写的那种）只留最后一次，免得几百次刷新全塞给模型 */
 function collapseProgress(def: ToolDefinition): ToolDefinition {
   const inner = def.execute.bind(def);
@@ -201,7 +228,7 @@ export function createCodeTools(pi: CodeToolFactories, opts: CodeToolOptions): T
         command: sandboxProfile ? wrapInSandbox(ctx.command, sandboxProfile) : ctx.command,
       }),
     });
-    tools.unshift(collapseProgress(bash as ToolDefinition));
+    tools.unshift(topicAware(collapseProgress(bash as ToolDefinition), opts));
   }
   return tools;
 }

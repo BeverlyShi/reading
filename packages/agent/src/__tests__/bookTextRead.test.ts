@@ -25,7 +25,7 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 mkdirSync(join(root, '论文'), { recursive: true });
 mkdirSync(join(root, '播客'), { recursive: true });
-for (const rel of ['论文/有字.pdf', '论文/现生成.pdf', '论文/扫描.pdf', '论文/小说.epub', '论文/野生.pdf', '播客/第1期.mp3']) {
+for (const rel of ['论文/有字.pdf', '论文/现生成.pdf', '论文/扫描.pdf', '论文/小说.epub', '论文/旧书.epub', '论文/野生.pdf', '播客/第1期.mp3']) {
   writeFileSync(join(root, rel), Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00, 0xff]));
 }
 writeFileSync(join(root, '论文/笔记.md'), '普通页面');
@@ -36,6 +36,7 @@ const books: McpBook[] = [
   { id: 'b-gen', title: '现生成', format: 'pdf', relPath: '论文/现生成.pdf' },
   { id: 'b-scan', title: '扫描', format: 'pdf', relPath: '论文/扫描.pdf' },
   { id: 'b-epub', title: '小说', format: 'epub', relPath: '论文/小说.epub' },
+  { id: 'b-old', title: '旧书', format: 'epub', relPath: '论文/旧书.epub' },
   { id: 'b-pod', title: '第1期', format: 'transcript', relPath: '播客/第1期.md' },
 ];
 
@@ -47,12 +48,14 @@ const deps: BookTextReadDeps = {
     if (id === 'b-scan') return [{ page: 1, text: '', hasText: false }];
     return [];
   },
-  listBookChapters: async () => [],
+  listBookChapters: async id => (id === 'b-old' ? [{ title: '第一章', text: '甲' }] : []),
   listTranscriptSegments: async () => [],
 };
 
 const lines = Array.from({ length: 10 }, (_, i) => `第 ${i + 1} 行`).join('\n');
 await writeBookText(root, 'b-text', lines);
+// 目录出现之前生成的 EPUB 文字版
+await writeBookText(root, 'b-old', '旧的文字版，开头没有目录');
 
 const tools = createFsTools(
   { createReadToolDefinition, createLsToolDefinition, createFindToolDefinition, createGrepToolDefinition },
@@ -89,6 +92,13 @@ describe('read 改读文字版', () => {
     expect(text).toContain('[第 1 页]\n第一页');
     expect(text).toContain('[第 2 页]\n（这一页没有文字层）');
     expect(readFileSync(bookTextPath(root, 'b-gen'), 'utf8')).toContain('路径: 论文/现生成.pdf');
+  });
+
+  it('EPUB 的旧文字版开头没有目录：当场重新生成一次，带上目录', async () => {
+    const text = await readText({ path: '论文/旧书.epub' });
+    expect(text).toContain('目录（每章在本文件第几行');
+    expect(text).not.toContain('旧的文字版');
+    expect(readFileSync(bookTextPath(root, 'b-old'), 'utf8')).toContain('第一章\n\n甲');
   });
 
   it('生成不了的几种说法：扫描版、EPUB 等 app 解析、音视频还没转写、没登记的文件', async () => {

@@ -12,6 +12,7 @@
  * 更多页先问用户（写明页数和大约费用），没人能确认的会话（后台、评测）不识；> 1000 页或 > 100 MiB 识不了。
  */
 
+import { readFile } from 'node:fs/promises';
 import { relative, sep } from 'node:path';
 
 import { formatOcrCost, mergeOcrIntoPages, OCR_AUTO_MAX_PAGES, OCR_USD_PER_1K_PAGES, ocrLimitReason, ocrPdfFile, pdfFileSize } from '@reading/core/deepseek/pdfOcr';
@@ -68,6 +69,16 @@ function textNote(book: McpBook, lang: McpUiLanguage): string {
     zh: `这是《${book.title}》的文字版，文件在 ${rel}，要搜内容可以 grep 这个文件。`,
     en: `This is the text version of "${book.title}", stored at ${rel}; grep that file to search its content.`,
   });
+}
+
+/** 文字版开头带没带目录（看前 4 KB 里有没有目录标题，中英文两种） */
+async function hasOutline(path: string): Promise<boolean> {
+  try {
+    const head = (await readFile(path, 'utf8')).slice(0, 4096);
+    return head.includes('目录（每章在本文件第几行') || head.includes('Contents (the line each chapter starts on');
+  } catch {
+    return false;
+  }
 }
 
 function notRegistered(rel: string, lang: McpUiLanguage): string {
@@ -219,7 +230,10 @@ export function createBookTextReader(opts: {
       if (!book || book.format !== format) return { kind: 'message', text: notRegistered(rel, lang) };
 
       const path = bookTextPath(root, book.id);
-      if (await hasBookText(root, book.id)) return { kind: 'text', path, note: textNote(book, lang) };
+      // 2026-11-22 前生成的 EPUB 文字版开头没有目录：当场重新生成一次（目录让模型读一次开头就能跳到章节）
+      if (await hasBookText(root, book.id) && !(format === 'epub' && !(await hasOutline(path)))) {
+        return { kind: 'text', path, note: textNote(book, lang) };
+      }
       const stop: { reason: string | null } = { reason: null };
       const ocr = opts.ocr && format === 'pdf' ? ocrHook(target, opts.ocr, deps, lang, stop, signal) : undefined;
       const outcome = await bookTextOutcome(source, book.id, { lang, ocr });

@@ -687,13 +687,13 @@ export const TOOLS: McpToolDef[] = [
   {
     name: 'transcribe_media',
     summary: `给一份音视频（播客、视频、录音）转出带时间点和说话人的文字稿，存进资料库。会真实写入用户的数据，用户自付费（阿里云百炼，一小时约 ¥0.1）。调用后立刻返回、不等结果，转写在 app 后台跑。`,
-    rules: `调用前先把这份音视频的时长（知道的话）和预估费用告诉用户。引用文字稿时带上行首的 \`[mm:ss]\` 时间点，方便用户回去听。`,
+    rules: `从链接导入的播客本地没有音频也直接调：app 会自己下载再转写，不要自己去下。调用前先把这份音视频的时长（知道的话）和预估费用告诉用户。引用文字稿时带上行首的 \`[mm:ss]\` 时间点，方便用户回去听。`,
     inputSchema: {
       type: 'object',
       properties: {
         path: {
           type: 'string',
-          description: '音视频在 wiki 里的路径，从主题开始写（如「播客/第265期.mp3」）；和 book_id 给一个就行',
+          description: '音视频在 wiki 里的路径，从主题开始写（如「播客/第265期.mp3」）；从链接导入、本地没有音频的播客传它那一页的 .md；和 book_id 给一个就行',
         },
         book_id: {
           type: 'string',
@@ -1362,13 +1362,13 @@ Example: \`{"action":"update","categories":["投资"],"interval":"1d"}\``,
   {
     name: 'transcribe_media',
     summary: `Transcribes an audio / video Source (podcast, video, recording) into text with timestamps and speakers, stored in the library. It really writes the user's data and is paid for by the user (Alibaba Model Studio, about ¥0.1 per hour). It returns immediately without waiting; transcription runs in the background in the app.`,
-    rules: `Before calling, tell the user the duration of this audio / video (if known) and the estimated cost. When quoting the transcript, keep the \`[mm:ss]\` timestamp at the start of the line so the user can jump back and listen.`,
+    rules: `A podcast imported from a link has no local audio; call this anyway: the app downloads the audio itself, so don't download it yourself. Before calling, tell the user the duration of this audio / video (if known) and the estimated cost. When quoting the transcript, keep the \`[mm:ss]\` timestamp at the start of the line so the user can jump back and listen.`,
     inputSchema: {
       type: 'object',
       properties: {
         path: {
           type: 'string',
-          description: 'Path of the audio / video in the wiki, starting from the Topic (e.g. "播客/第265期.mp3"); either this or book_id',
+          description: 'Path of the audio / video in the wiki, starting from the Topic (e.g. "播客/第265期.mp3"); for a podcast imported from a link with no local audio, pass its page\'s .md; either this or book_id',
         },
         book_id: {
           type: 'string',

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { similarTopics, topicFolders, topicWriteNote } from '../tools/topicNote.js';
+import { bashTopicNote, similarTopics, topicFolders, topicWriteNote } from '../tools/topicNote.js';
 
 describe('similarTopics：新主题名和已有主题比', () => {
   it('去掉空白标点、不分大小写相同的算相近；互相包含（至少两个字）也算', () => {
@@ -54,5 +54,32 @@ describe('topicWriteNote：write 写完的主题提示', () => {
 
   it('英文', () => {
     expect(topicWriteNote({ ...base, rel: 'Notes/a.md' }, 'en')).toMatch(/created a new Topic "Notes"/);
+  });
+});
+
+describe('bashTopicNote：命令前后主题文件夹的变化', () => {
+  it('没变化不说话', () => {
+    expect(bashTopicNote(['甲', '乙'], ['乙', '甲'])).toBe('');
+  });
+
+  it('删了：说主题介绍那一行 app 自动去掉，不用改也不用回头查', () => {
+    const note = bashTopicNote(['甲', '乙', '丙'], ['乙']);
+    expect(note).toContain('删掉了主题「甲」、「丙」');
+    expect(note).toMatch(/app 会在后台自动去掉，不用改，也不用回头查/);
+  });
+
+  it('少一个多一个当成改名', () => {
+    expect(bashTopicNote(['旧名', '乙'], ['新名', '乙'])).toMatch(/^主题「旧名」改名成了「新名」：.*\[\[旧名\]\]/);
+  });
+
+  it('新建：说 app 自动补主题页和那一行；名字和已有主题相近就点出来', () => {
+    const note = bashTopicNote(['AI科技观察'], ['AI科技观察', 'AI 科技观察', '健康']);
+    expect(note).toContain('新建了主题「AI 科技观察」、「健康」');
+    expect(note).toContain('已有和「AI 科技观察」名字相近的主题：「AI科技观察」');
+    expect(note).not.toContain('已有和「健康」');
+  });
+
+  it('英文', () => {
+    expect(bashTopicNote(['a', 'b'], ['b'], 'en')).toMatch(/^Deleted Topic "a"/);
   });
 });

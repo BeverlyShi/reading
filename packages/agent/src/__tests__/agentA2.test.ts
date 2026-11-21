@@ -215,3 +215,37 @@ describe('「用户在哪」挂在 before_agent_start 上', () => {
     expect(await run(null)).toBeUndefined();
   });
 });
+
+describe('重复失败熔断接在会话上', () => {
+  it('同一个网站失败两次：第二次的结果后面附提醒，第三次调用前就被拦下', async () => {
+    const agent = await make({ allowBash: true });
+    // 走 Pi 真正的扩展钩子（模型发起的调用都经过它）；_extensionRunner 是 Pi 会话的内部字段
+    const runner = (agent.session as unknown as { _extensionRunner: {
+      emitToolResult(e: unknown): Promise<{ content?: Array<{ type: string; text?: string }> } | undefined>;
+      emitToolCall(e: unknown): Promise<{ block?: boolean; reason?: string } | undefined>;
+    } })._extensionRunner;
+    const failed = (id: string, url: string) => runner.emitToolResult({
+      type: 'tool_result', toolName: 'fetch_url', toolCallId: id, input: { url },
+      content: [{ type: 'text', text: '读不到这个网页：本机读失败（HTTP 403）' }], details: undefined, isError: true,
+    });
+    expect(await failed('f1', 'https://drromie.com/blog/')).toBeUndefined();
+    const second = await failed('f2', 'https://drromie.com/2026/11/');
+    expect(second?.content?.at(-1)?.text).toMatch(/第 2 次出同样的失败/);
+    const third = await runner.emitToolCall({ type: 'tool_call', toolName: 'fetch_url', toolCallId: 'f3', input: { url: 'https://drromie.com/' } });
+    expect(third).toMatchObject({ block: true });
+    expect(third?.reason).toMatch(/drromie\.com 已经失败 2 次/);
+  });
+});
+
+describe('bash 跑完报告主题变化', () => {
+  it('删掉主题文件夹：结果后面说主题介绍那一行 app 自动去掉；没变化不多说', async () => {
+    const agent = await make({ allowBash: true });
+    mkdirSync(join(wiki, '临时主题'), { recursive: true });
+    writeFileSync(join(wiki, '临时主题', 'x.md'), '正文');
+    const bash = agent.session.agent.state.tools.find(t => t.name === 'bash')!;
+    const removed = await bash.execute('b1', { command: 'rm -rf 临时主题' });
+    expect(JSON.stringify(removed.content)).toContain('删掉了主题「临时主题」');
+    const quiet = await bash.execute('b2', { command: 'echo hi' });
+    expect(JSON.stringify(quiet.content)).not.toContain('主题');
+  });
+});

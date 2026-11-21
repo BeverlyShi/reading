@@ -110,6 +110,33 @@ describe('EPUB', () => {
     expect(text!.split('\n\n---\n\n')[1]).toBe('第一章\n\n甲\n\n乙\n\n第二章\n\n丙\n');
   });
 
+  it('页头之后列目录：写的行号正好是那一章章名所在的行（read 的 offset 直接能用）', async () => {
+    await addBook('e1', 'epub', '小说', '文学/小说.epub');
+    const text = (await buildBookText(bookTextSourceFromDb(db), 'e1', {
+      lang: 'zh',
+      now: NOW,
+      chapters: [{ title: '第一章', text: '甲\n\n乙' }, { title: '空章', text: '  ' }, { title: '第二章', text: '丙\n丁' }],
+    }))!;
+    const lines = text.split('\n');
+    const entries = [...text.matchAll(/^- 第 (\d+) 行：(.+)$/gm)].map(m => ({ line: Number(m[1]), title: m[2] }));
+    expect(entries.map(e => e.title)).toEqual(['第一章', '第二章']);
+    for (const entry of entries) expect(lines[entry.line - 1]).toBe(entry.title);
+    expect(text).toContain('目录（每章在本文件第几行，用 read 的 offset 跳过去）：');
+  });
+
+  it('英文界面的目录也对得上行号', async () => {
+    await addBook('e1', 'epub', 'Novel', 'lit/novel.epub');
+    const text = (await buildBookText(bookTextSourceFromDb(db), 'e1', {
+      lang: 'en',
+      now: NOW,
+      chapters: [{ title: 'One', text: 'a' }, { title: 'Two', text: 'b\nc' }, { title: 'Three', text: 'd' }],
+    }))!;
+    const lines = text.split('\n');
+    const entries = [...text.matchAll(/^- line (\d+): (.+)$/gm)].map(m => ({ line: Number(m[1]), title: m[2] }));
+    expect(entries.map(e => e.title)).toEqual(['One', 'Two', 'Three']);
+    for (const entry of entries) expect(lines[entry.line - 1]).toBe(entry.title);
+  });
+
   it('没给章节、库里也没切过就不生成', async () => {
     await addBook('e1', 'epub', '小说', '文学/小说.epub');
     expect(await bookTextOutcome(bookTextSourceFromDb(db), 'e1', { lang: 'zh' })).toEqual({ skip: 'no_chapters' });
