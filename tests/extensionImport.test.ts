@@ -6,6 +6,7 @@
  *   - getParser 把 extension 来源路由到 ArticleParser
  *   - payload 校验：缺 url / 缺 html / 非字符串一律忽略
  *   - 查重分支：source_url 未命中走 importBooks 新建，命中走「只更新正文与标题」
+ *   - YouTube 重存：简介转纯文本再写、送来的简介为空只改标题（不把 HTML 写进音视频资料）
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -20,9 +21,11 @@ vi.mock('../src/services/env', () => ({ isTauri: () => true }));
 
 const mockFindBookBySourceUrl = vi.fn();
 const mockUpdateArticleContent = vi.fn().mockResolvedValue(undefined);
+const mockUpdateBookMeta = vi.fn().mockResolvedValue(undefined);
 vi.mock('../src/services/bookService', () => ({
   findBookBySourceUrl: (...a: unknown[]) => mockFindBookBySourceUrl(...a),
   updateArticleContent: (...a: unknown[]) => mockUpdateArticleContent(...a),
+  updateBookMeta: (...a: unknown[]) => mockUpdateBookMeta(...a),
 }));
 
 const mockResetBookIndex = vi.fn().mockResolvedValue(undefined);
@@ -183,6 +186,21 @@ describe('handleExtensionImport · 查重分支', () => {
     // 旧索引留着变陈旧也不删（resetBookIndex 会删数据），更不重跑索引
     expect(mockResetBookIndex).not.toHaveBeenCalled();
     expect(mockEnsureBookIndexed).not.toHaveBeenCalled();
+  });
+
+  it('YouTube 重存：简介转纯文本，不写 HTML；没送简介只改标题', async () => {
+    mockFindBookBySourceUrl.mockResolvedValue({ id: 'y1', title: '旧标题', format: 'transcript' });
+    const url = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=30s';
+    expect(await handleExtensionImport({ url, title: '新标题', html: '<p>第一段 &amp; 更多</p><p>00:30 第二段</p>' })).toBe('updated');
+    expect(mockFindBookBySourceUrl).toHaveBeenCalledWith(url);
+    expect(mockUpdateArticleContent).toHaveBeenCalledWith('y1', '新标题', '第一段 & 更多\n\n00:30 第二段');
+    expect(mockPatchBook).toHaveBeenCalledWith('y1', { title: '新标题' });
+
+    mockUpdateArticleContent.mockClear();
+    expect(await handleExtensionImport({ url, title: '再改', html: '' })).toBe('updated');
+    expect(mockUpdateArticleContent).not.toHaveBeenCalled();
+    expect(mockUpdateBookMeta).toHaveBeenCalledWith('y1', { title: '再改' });
+    expect(mockImportBooks).not.toHaveBeenCalled();
   });
 
   it('新建失败（解析/落库报错）不抛给事件回调，落 ignored', async () => {

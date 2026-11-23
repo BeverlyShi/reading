@@ -7,7 +7,7 @@
  *
  * 播客与视频先分流（批 3）：正文里有音频链接（a.feed-audio）的是播客单集，落成音视频书——条目链接
  * 是已知平台的单集页（如小宇宙）就按链接导入，否则拿音频直链当来源（转写前从来源重新解析音频，
- * 直链由 directAudio 适配器认）；条目链接是 YouTube 视频的走插件导入同款 extension 源（简介当正文）。
+ * 直链由 directAudio 适配器认）；条目链接是 YouTube 视频的落成音视频资料（bookService.importYouTubeVideo，简介转纯文本）。
  *
  * 幂等是硬要求：阅读页的「收录」和「一划即收」可能先后打到同一条上，已经 saved 的
  * 直接把旧 bookId 还回去，不重复导入。
@@ -15,10 +15,11 @@
 import i18n from '@/i18n';
 import * as feedRepo from './feedRepo';
 import { feedAudioUrl, stripFeedAudio } from './feedMedia';
-import { getYouTubeVideoId } from '../youtube';
+import { canonicalYouTubeUrl, getYouTubeVideoId } from '../youtube';
 import { isAudioFileUrl, isPodcastUrl } from '../podcast';
 import { htmlToPlainText } from '../podcast/util';
 import type { ResolvedEpisode } from '../podcast';
+import type { YouTubeVideoInput } from '../bookService';
 import type { ParseSource } from '../parsers/base';
 import type { Feed, FeedItem } from './types';
 
@@ -34,9 +35,13 @@ type ImportBookFn = (
 /** 播客单集按已知音频地址导入（bookService.importResolvedPodcastEpisode） */
 type ImportEpisodeFn = (episode: ResolvedEpisode, feedId: string) => Promise<{ id: string }>;
 
+/** YouTube 视频按条目里的信息导入（bookService.importYouTubeVideo） */
+type ImportYouTubeFn = (video: YouTubeVideoInput, feedId: string) => Promise<{ id: string }>;
+
 export interface SaveToLibraryDeps {
   importBook?: ImportBookFn;
   importEpisode?: ImportEpisodeFn;
+  importYouTube?: ImportYouTubeFn;
   findBookBySourceUrl?: (url: string) => Promise<{ id: string } | null>;
   markSaved?: (itemId: string, bookId: string) => Promise<void>;
 }
@@ -58,7 +63,8 @@ function itemPath(item: FeedItem, feed: Feed): string {
 /** 怎么收：交给 importBook 的来源，或一期音频地址已知的播客单集；identity 是查重认旧账用的来源地址 */
 type SavePlan =
   | { kind: 'source'; source: ParseSource; identity: string }
-  | { kind: 'episode'; episode: ResolvedEpisode; identity: string };
+  | { kind: 'episode'; episode: ResolvedEpisode; identity: string }
+  | { kind: 'youtube'; video: YouTubeVideoInput; identity: string };
 
 export function planSave(item: FeedItem, feed: Feed): SavePlan {
   // ① 播客单集：落成音视频书（转写要能从 source_url 重新解析出音频）
@@ -84,24 +90,19 @@ export function planSave(item: FeedItem, feed: Feed): SavePlan {
     // 音频地址看不出是音频文件（没有后缀）：按单集页链接导入，由通用探测在页面 / RSS 里找音频
     return { kind: 'source', source: { type: 'path', path: item.link }, identity: item.link };
   }
-  // ② YouTube 视频：和 Chrome 插件收 YouTube 同一条路（extension 源，视频简介当正文，没有简介也能收）。
-  //    不能按链接导入：YouTube 页面要跑 JS，Readability 抽不出正文，会报 READABILITY_FAILED。
-  //    原链接留在 source_url，阅读页据此挂播放器。
-  if (item.link && getYouTubeVideoId(item.link)) {
+  // ② YouTube 视频：落成音视频资料（音视频页在线播放、提取文字先拿字幕）。频道名用订阅源名，简介是条目正文。
+  //    不能按链接当网页导入：YouTube 页面要跑 JS，Readability 抽不出正文，会报 READABILITY_FAILED。
+  const videoId = item.link ? getYouTubeVideoId(item.link) : null;
+  if (videoId) {
     return {
-      kind: 'source',
-      source: {
-        type: 'extension',
-        path: item.link,
-        extensionPayload: {
-          url: item.link,
-          title: item.title,
-          html: item.contentHtml ?? '',
-          siteName: feed.title,
-          ...(item.publishedAt != null ? { capturedAt: item.publishedAt } : {}),
-        },
+      kind: 'youtube',
+      identity: canonicalYouTubeUrl(videoId),
+      video: {
+        videoId,
+        title: item.title,
+        channel: feed.title,
+        ...(item.contentHtml ? { description: item.contentHtml } : {}),
       },
-      identity: item.link,
     };
   }
   // ③ 其余照旧
@@ -149,6 +150,9 @@ export async function saveToLibrary(
     if (plan.kind === 'episode') {
       const importEpisode = deps.importEpisode ?? (await import('../bookService')).importResolvedPodcastEpisode;
       bookId = (await importEpisode(plan.episode, feed.id)).id;
+    } else if (plan.kind === 'youtube') {
+      const importYouTube = deps.importYouTube ?? (await import('../bookService')).importYouTubeVideo;
+      bookId = (await importYouTube(plan.video, feed.id)).id;
     } else {
       const importBook = deps.importBook ?? (await import('../bookService')).importBook;
       bookId = (await importBook(plan.source, undefined, undefined, undefined, feed.id)).id;

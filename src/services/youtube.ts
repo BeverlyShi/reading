@@ -28,3 +28,13 @@ export function getYouTubeVideoId(value: string | null | undefined): string | nu
 export function isYouTubeUrl(value: string | null | undefined): boolean {
   return getYouTubeVideoId(value) !== null;
 }
+
+/** 规范链接：库里 YouTube 资料的 source_url / file_path 一律存这个（去掉 &list=、&t= 这类参数，查重按视频认） */
+export function canonicalYouTubeUrl(videoId: string): string {
+  return `https://www.youtube.com/watch?v=${videoId}`;
+}
+
+/** YouTube 视频资料（音视频页用在线流播放、转写先拿字幕）的视频 ID；不是返回 null */
+export function youTubeVideoIdOf(book: { format?: string; sourceUrl?: string | null }): string | null {
+  return book.format === 'transcript' ? getYouTubeVideoId(book.sourceUrl) : null;
+}

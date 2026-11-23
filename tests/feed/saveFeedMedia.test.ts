@@ -3,7 +3,7 @@
  *
  * 覆盖：正文有音频链接 → 条目链接是已知平台单集页（小宇宙）按链接导入，否则按音频直链导入成
  * 音视频书（来源能被转写时重新解析）、简介去掉音频段转纯文本；音频地址没后缀时退回按单集页链接导入；
- * YouTube 视频走插件同款 extension 源（简介当正文）；普通文章不变；重复时按同一个来源地址认旧账。导入全靠注入，不联网不碰库。
+ * YouTube 视频落成音视频资料（importYouTubeVideo，规范链接认旧账）；普通文章不变；重复时按同一个来源地址认旧账。导入全靠注入，不联网不碰库。
  */
 import { describe, expect, it, vi } from 'vitest';
 import { planSave, saveToLibrary, type SaveToLibraryDeps } from '../../src/services/feed/saveToLibrary';
@@ -14,6 +14,7 @@ import type { Feed, FeedItem } from '../../src/services/feed/types';
 vi.mock('../../src/services/bookService', () => ({
   importBook: vi.fn(),
   importResolvedPodcastEpisode: vi.fn(),
+  importYouTubeVideo: vi.fn(),
   findBookBySourceUrl: vi.fn(),
 }));
 vi.mock('../../src/services/feed/feedRepo', () => ({ markSaved: vi.fn() }));
@@ -57,31 +58,21 @@ describe('planSave', () => {
       .toMatchObject({ kind: 'episode', identity: odd });
   });
 
-  it('YouTube 视频：走插件同款 extension 源，简介当正文（按链接导入会被 Readability 拒掉）', () => {
-    const link = 'https://www.youtube.com/watch?v=2hJkprFnzhY';
+  it('YouTube 视频：落成音视频资料，频道名用订阅源名、条目正文当简介，认旧账用规范链接', () => {
+    const link = 'https://www.youtube.com/watch?v=2hJkprFnzhY&list=PL123';
     const plan = planSave(makeItem({ link, title: '第 13 讲', contentHtml: '<p>简介</p>' }), FEED);
-    expect(plan).toMatchObject({
-      kind: 'source',
-      identity: link,
-      source: { type: 'extension', path: link, extensionPayload: { url: link, title: '第 13 讲', html: '<p>简介</p>', siteName: FEED.title } },
+    expect(plan).toEqual({
+      kind: 'youtube',
+      identity: 'https://www.youtube.com/watch?v=2hJkprFnzhY',
+      video: { videoId: '2hJkprFnzhY', title: '第 13 讲', channel: FEED.title, description: '<p>简介</p>' },
     });
   });
 
-  it('YouTube 视频没有简介也能收：正文为空', () => {
+  it('YouTube 视频没有简介也能收：不带简介', () => {
     const link = 'https://youtu.be/2hJkprFnzhY';
     const plan = planSave(makeItem({ link, contentHtml: null }), FEED);
-    expect(plan.kind === 'source' && plan.source.type === 'extension' && plan.source.extensionPayload.html).toBe('');
-  });
-
-  it('YouTube 收录交给文章解析器：不联网、不报 READABILITY_FAILED，标题与频道名照收', async () => {
-    const { ArticleParser } = await import('../../src/services/parsers/article');
-    const link = 'https://www.youtube.com/watch?v=2hJkprFnzhY';
-    for (const contentHtml of ['<p>简介</p>', null]) {
-      const plan = planSave(makeItem({ link, title: '第 13 讲', contentHtml }), FEED);
-      if (plan.kind !== 'source') throw new Error('expected source plan');
-      const parsed = await new ArticleParser().quickParse(plan.source);
-      expect(parsed).toMatchObject({ title: '第 13 讲', author: FEED.title, format: 'article' });
-    }
+    expect(plan.kind).toBe('youtube');
+    expect(plan.kind === 'youtube' && plan.video).toEqual({ videoId: '2hJkprFnzhY', title: 'No.1 聊聊 AI', channel: FEED.title });
   });
 
   it('普通文章不变：有正文走 extension 载荷', () => {
@@ -112,5 +103,30 @@ describe('saveToLibrary 播客分支', () => {
     const result = await saveToLibrary(makeItem({ contentHtml: feedAudioParagraph(AUDIO) }), FEED, deps);
     expect(result).toEqual({ bookId: 'book-old', created: false });
     expect(findBookBySourceUrl).toHaveBeenCalledWith(AUDIO);
+  });
+});
+
+describe('saveToLibrary YouTube 分支', () => {
+  const link = 'https://www.youtube.com/watch?v=2hJkprFnzhY';
+
+  it('调 YouTube 导入、带上 feedId，不走 importBook', async () => {
+    const importYouTube = vi.fn(async () => ({ id: 'book-y' }));
+    const deps: SaveToLibraryDeps = { importYouTube, importBook: vi.fn(), markSaved: vi.fn(async () => undefined) };
+    const result = await saveToLibrary(makeItem({ link, contentHtml: '<p>简介</p>' }), FEED, deps);
+    expect(result).toEqual({ bookId: 'book-y', created: true });
+    expect(importYouTube).toHaveBeenCalledWith(expect.objectContaining({ videoId: '2hJkprFnzhY' }), 'feed-1');
+    expect(deps.importBook).not.toHaveBeenCalled();
+  });
+
+  it('早先从别处导入过同一视频：按规范链接认下已有那本', async () => {
+    const findBookBySourceUrl = vi.fn(async () => ({ id: 'book-old' }));
+    const deps: SaveToLibraryDeps = {
+      importYouTube: vi.fn(async () => { throw new Error('DUPLICATE'); }),
+      findBookBySourceUrl,
+      markSaved: vi.fn(async () => undefined),
+    };
+    const result = await saveToLibrary(makeItem({ link: `${link}&t=42s` }), FEED, deps);
+    expect(result).toEqual({ bookId: 'book-old', created: false });
+    expect(findBookBySourceUrl).toHaveBeenCalledWith(link);
   });
 });

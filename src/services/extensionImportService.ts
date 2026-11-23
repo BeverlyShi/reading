@@ -6,18 +6,20 @@
  * 消毒与 title 净化因此自动衔接，本文件不新增任何旁路。
  *
  * 同 URL 重复导入按产品口径「更新已有条目，不新建」：查 books.source_url 命中即整篇
- * 替换正文与标题。
+ * 替换正文与标题。YouTube 视频是音视频资料（按视频认、正文是纯文本简介）：重存只更新标题与简介，
+ * 简介转纯文本、送来的为空就不动，不把 HTML 写进去，也不跑图片本地化。
  */
 
 import { listen } from '@/platform';
 import { isTauri } from './env';
-import { findBookBySourceUrl, updateArticleContent } from './bookService';
+import { findBookBySourceUrl, updateArticleContent, updateBookMeta } from './bookService';
 import { sanitizeArticleHtml } from './htmlSanitize';
 import { localizeArticleImages } from './articleImageService';
 import { clampTitle } from '@/utils/titleUtils';
 import { useBookStore } from '@/stores/bookStore';
 import type { ExtensionPayload } from './parsers/base';
 import { isYouTubeUrl } from './youtube';
+import { htmlToPlainText } from './podcast/util';
 
 /** 本次导入的落点：新建一本 / 更新已有 / payload 不合法被忽略 */
 export type ExtensionImportOutcome = 'created' | 'updated' | 'ignored';
@@ -74,9 +76,19 @@ export async function handleExtensionImport(raw: unknown): Promise<ExtensionImpo
       return 'ignored';
     }
     console.log(`[extensionImport] created "${result?.book?.title ?? payload.title}"`);
-    // 图片本地化 fire-and-forget：失败不影响导入，打开阅读器时还会补跑
-    if (result?.book?.id) void localizeArticleImages(result.book.id, payload.url);
+    // 图片本地化 fire-and-forget：失败不影响导入，打开阅读器时还会补跑（YouTube 简介是纯文本，没有图片）
+    if (result?.book?.id && !isYouTubeUrl(payload.url)) void localizeArticleImages(result.book.id, payload.url);
     return 'created';
+  }
+
+  if (isYouTubeUrl(payload.url)) {
+    const title = clampTitle(payload.title || existing.title);
+    const description = payload.html.trim() ? htmlToPlainText(payload.html) : '';
+    if (description) await updateArticleContent(existing.id, title, description);
+    else await updateBookMeta(existing.id, { title });
+    useBookStore.getState().patchBook(existing.id, { title });
+    console.log(`[extensionImport] updated "${title}" (re-saved same YouTube video)`);
+    return 'updated';
   }
 
   // 命中同 URL：整篇替换正文 + 标题。索引不动——写侧触发已断，旧索引留着变陈旧也不删数据
