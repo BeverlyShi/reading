@@ -10,8 +10,7 @@
  * 至少让对方能回 304。
  */
 import { appFetch } from '../httpClient';
-import { parseFeed } from './parseFeed';
-import { resolveFeedUrl } from './rsshub';
+import { fetchFeedDocument } from './platformFeeds';
 import * as feedRepo from './feedRepo';
 import type { FeedPatch } from './feedRepo';
 import type { Feed, FeedItemStatus, ParsedItem } from './types';
@@ -59,8 +58,8 @@ export async function fetchFeed(feed: Feed, deps: FetchFeedDeps = {}): Promise<F
   if (feed.lastModified) headers['If-Modified-Since'] = feed.lastModified;
 
   try {
-    // 库里存的可能是 rsshub:// 这种规范地址，真发请求时才换成当前实例
-    const res = await fetchImpl(resolveFeedUrl(feed.url), { headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    // 库里存的可能是 rsshub:// 这种规范地址（真发请求时才换成当前实例），也可能是小宇宙节目页（现抓页面拼条目）
+    const { res, parse } = await fetchFeedDocument(feed.url, fetchImpl, { headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
 
     if (res.status === 304) {
       await repo.updateFeed(feed.id, { lastFetchedAt: now(), lastError: null, failCount: 0 });
@@ -68,7 +67,7 @@ export async function fetchFeed(feed: Feed, deps: FetchFeedDeps = {}): Promise<F
     }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
-    const parsed = parseFeed(await res.text());
+    const parsed = await parse();
     // 「有没有拉过」而不是「库里有没有条目」：条目可能被归档清过，但那不是第一次拉了。
     const firstFetch = feed.lastFetchedAt == null;
     const items = firstFetch ? limitFirstFetch(parsed.items) : parsed.items;

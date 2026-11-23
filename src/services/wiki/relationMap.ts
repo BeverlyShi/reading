@@ -4,6 +4,7 @@ import type { RelationMap, RelationMapEdge, RelationMapNode, RelationMapRelation
 import type { WikiIndex, WikiPage } from './wikiIndex';
 import type { Book } from '@/types/book';
 import { referencedBookIds } from './bookReference';
+import { topicDirOf, topicRelOf } from './wikiLayout';
 
 /**
  * 页头声明的归属书：摘录取 book_id，主题取 book_ids。概念 / 实体页头的 book_ids 已退役（与书只有正文引用，
@@ -60,6 +61,24 @@ export function buildRelationMap(
         bookId: rawBookId, bookFormat: book?.format, available: !!book, outputCitations: 0,
       });
     }
+  }
+
+  // 每个非主题节点画进哪个主题框：只看文件实际存放的主题文件夹，主题节点得在图里；摘录先跟原文
+  const homeOf = (rel: string | undefined) => {
+    const dir = rel ? topicDirOf(rel, index.topicDirs) : null;
+    const topic = dir ? `page:${topicRelOf(dir)}` : undefined;
+    return topic && nodes.has(topic) ? topic : undefined;
+  };
+  for (const node of nodes.values()) {
+    if (node.type !== 'book') continue;
+    const home = homeOf(index.bookLocations?.get(node.bookId!));
+    if (home) node.home = home;
+  }
+  for (const node of nodes.values()) {
+    if (!node.page || node.type === 'question') continue;
+    const bookHome = node.type === 'excerpt' && node.page.bookId ? nodes.get(`book:${node.page.bookId}`)?.home : undefined;
+    const home = bookHome ?? homeOf(node.page.rel);
+    if (home) node.home = home;
   }
 
   /** `主题文件夹\0书 id`：这个主题只是用替身引用这本书，文件存放在别的主题 */

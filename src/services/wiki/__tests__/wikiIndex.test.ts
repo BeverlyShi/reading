@@ -423,6 +423,17 @@ describe('buildWikiIndex · 一行摘要', () => {
     expect(summaryOf(index)).toBe('这是第一段，讲的是 别名 与 某本书。');
   });
 
+  it('原文 / 订阅角标没有字可读：去掉不露 ID，整行只有角标就取下一行；带别名的照显示别名', async () => {
+    const index = await buildWikiIndex(memoryPorts({
+      'concepts/概念.md': page('', [
+        '[[book:4f834664-d6f8-44e6-bdc7-ef3962dd306e]]',
+        '',
+        '推文线程的要点 [[book:b1?pos=epubcfi(/6/2)]][[feed:f1]]，见 [[book:b2|原书]]。',
+      ].join('\n')),
+    }));
+    expect(summaryOf(index)).toBe('推文线程的要点，见 原书。');
+  });
+
   it('跳过标题、列表、图片与围栏，取第一行像正文的', async () => {
     const index = await buildWikiIndex(memoryPorts({
       'concepts/概念.md': page('', [

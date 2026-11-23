@@ -21,3 +21,7 @@ export { pageChangesOf } from './tools/tools.js';
 export type { PageChange, PageChangeAction, ToolOverride, WenjiToolDetails } from './tools/tools.js';
 export { formatUserContext, USER_CONTEXT_TYPE } from './extensions/userContext.js';
 export type { UserContextSource } from './extensions/userContext.js';
+export { defaultApps } from './apps/registry.js';
+export type { WenjiApp, WenjiAppTool } from './apps/registry.js';
+export { TOOL_SEARCH_TOOL, toolLoadModeFrom } from './tools/toolSearch.js';
+export type { ToolLoadMode } from './tools/toolSearch.js';

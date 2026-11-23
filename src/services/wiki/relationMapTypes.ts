@@ -15,6 +15,11 @@ export interface RelationMapNode {
   bookFormat?: Book['format'];
   available: boolean;
   outputCitations: number;
+  /**
+   * 地图上画进哪个主题框：文件实际存放的主题文件夹对应的主题节点 id（`page:<文件夹>/主题.md`）；
+   * 不在任何主题文件夹里为空；摘录跟它的原文
+   */
+  home?: string;
 }
 
 export interface RelationMapRelation {

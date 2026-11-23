@@ -224,6 +224,10 @@ function BookTabCard({ bookId, active, onFocusIn, onRead, onOpenOtherBook, onOpe
 }) {
   const { t } = useTranslation('page');
   const book = useBookStore(s => s.books.find(item => item.id === bookId));
+  // 在工作区里打开过就算读过，左栏的未读点消掉：所有格式都走这一处（音视频、照片集、只剩原文卡片的都算），
+  // 不靠各个阅读器自己记——音视频页就漏过。书库还没读到这本时等它到了再记
+  const loaded = !!book;
+  useEffect(() => { if (loaded) useBookStore.getState().markOpened(bookId); }, [bookId, loaded]);
   // 同一文件夹里的图片，左右键翻。放进回调里才算，翻的时候才用得到
   const stepImage = useCallback((delta: -1 | 1) => {
     const current = useBookStore.getState().books.find(item => item.id === bookId);
@@ -381,8 +385,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     for (const { from, to } of lastRelMoves.moves) dispatch({ type: 'renameRel', from, to });
   }, [lastRelMoves, tabsOn, dispatch]);
   // 主题工作区（给了 left）不画主标签：标签条只放用户开的文档与原文，概览卡在没开标签时自己占着内容区
-  // 有文件树时主标签就是固定的「首页」标签，画出来
-  const hideMain = !!left && !tree;
+  // 有文件树时也不画：首页的入口是树顶上的主题名（workspace.homeActive 时那一行高亮）
+  const hideMain = !!left;
   const { enabled: tabsEnabled, restored: tabsRestored, openPeek: openTab } = tabs;
   // 别处要「进这个主题并开那一篇」（速递里的「说法不同」）：标签恢复完再开，免得被恢复盖掉
   const tabRequest = useTopicTabRequestStore(s => s.request);
@@ -476,7 +480,12 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   const mainPaneId = mainPane(state).id;
   // 主题标签恒是钉住的：正文里点链接一律开新标签，主题页永远不被换掉
   const openInNewTab = useCallback<OpenPeek>((rel, opts) => {
-    dispatch({ type: 'open', rel, readOnly: opts?.readOnly, blockId: opts?.blockId, position: opts?.position, background: opts?.background, pane: mainPaneId });
+    if (opts?.beside && window.matchMedia(WIDE_QUERY).matches) {
+      dispatch({ type: 'openBeside', rel, from: mainPaneId, position: opts.position });
+      return;
+    }
+    const mainId = mainPane(stateRef.current).tabs.find(tab => tab.main)?.id;
+    dispatch({ type: 'open', rel, readOnly: opts?.readOnly, blockId: opts?.blockId, position: opts?.position, background: opts?.background, pane: mainPaneId, after: mainId });
   }, [dispatch, mainPaneId]);
   // 松手才动状态：落在标签条上是排序/移栏，落在内容区左右缘是分屏
   const onTabDrop = useCallback((tabId: string, target: TabDropTarget) => {
@@ -674,6 +683,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
       if (tabs.enabled) dispatch({ type: 'renameRel', from, to });
     },
     activeRel: focusedRel,
+    homeActive: !!homePane.tabs.find(tab => tab.id === homePane.activeId)?.main,
     mapOpen,
     toggleMap: () => setMapOpen(value => !value),
     mapInline: homeVisible,
@@ -758,25 +768,26 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   }
 
   /**
-   * 某个标签正文里点了 wiki 链接：钉住的标签开新标签（浏览器固定标签就是这个脾气），
-   * 没钉住的在本标签内换页；⌘/Ctrl 点一律开后台标签。只读标签开出来的还是只读，
+   * 某个标签正文里点了 wiki 链接：一律在这个标签右边开新标签并切过去，原来那页留在原标签里
+   * （2026-11-21 改：以前没钉住的标签是本标签内换页，原页面像是丢了）；已经开着就切过去。
+   * ⌘/Ctrl 点开后台标签不切换；⇧ 点开到另一栏（单栏就在右边分出一栏）。只读标签开出来的还是只读，
    * 但摘录页例外——它是用户自己的笔记，从只读标签里点过去也直接可写。
    */
   function openFrom(tabId: string, paneId: PaneId, rel: string, opts?: PeekOpenOptions) {
     const tab = findTab(state, tabId)?.tab;
     // 新布局的摘录页只看 rel 判不出来（要读页头），以索引里的类型为准
     const readOnly = (opts?.readOnly || !!tab?.readOnly) && (index.byRel.get(rel)?.type ?? pageTypeOf(rel)) !== 'excerpt';
-    if (opts?.background || tab?.pinned) {
-      dispatch({ type: 'open', rel, readOnly, blockId: opts?.blockId, position: opts?.position, background: opts?.background, pane: paneId });
-    } else {
-      dispatch({ type: 'navigate', tabId, rel, blockId: opts?.blockId, position: opts?.position });
+    if (opts?.beside) {
+      dispatch({ type: 'openBeside', rel, from: paneId, position: opts.position });
+      return;
     }
+    dispatch({ type: 'open', rel, readOnly, blockId: opts?.blockId, position: opts?.position, background: opts?.background, pane: paneId, after: tabId });
   }
 
   /** 工作区标签的名字：只显示名字——主题名（主标签）/ 书名（原文标签）/ 页面标题，不带类型前缀 */
   const labelOf = (tab: PageTab): TabLabel | null => {
     // 主标签与页头大标题同源，主题改名后跟着变；标签窄会截断，悬停看全名
-    if (tab.main) return tree ? { title: t('tabs.home'), tooltip: t('tabs.home'), mark: 'home' } : { title, tooltip: title };
+    if (tab.main) return { title, tooltip: title };
     if (isMaterialsTabRel(tab.rel)) {
       const materialsTitle = tMaterials('topicTable.tabTitle');
       return { title: materialsTitle, tooltip: materialsTitle, mark: 'list' };
@@ -877,7 +888,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                 <CiteSelectingChrome title={citeSession.targetTitle} onFinish={finishCite} />
               )}
               {/* 主题里停在首页时标签条整条不出（标签都还记着）；分屏时两栏都留着，标签还能拖回来 */}
-              {/* 有文件树时首页本身就是一个标签，标签条一直在 */}
+              {/* 有文件树时标签条一直在：首页不占标签，但树收起后展开按钮挂在标签条最左 */}
               {!focusing && !(left && !tree && !split && pane.tabs.find(tab => tab.id === pane.activeId)?.main) && <TabStrip
                 pane={pane}
                 index={index}

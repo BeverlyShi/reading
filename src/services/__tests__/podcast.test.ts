@@ -220,3 +220,19 @@ describe('简介 HTML 转纯文本', () => {
     expect(htmlToPlainText('  04:25 正题\n05:00 下一题 ')).toBe('04:25 正题\n05:00 下一题');
   });
 });
+
+describe('音频直链（订阅里的单集收进主题后，转写从它重新解析）', () => {
+  it('音频文件链接命中，排在 Fireside 前面；网页与音频后缀以外的不算', () => {
+    expect(isPodcastUrl('https://cdn.example.com/ep1.mp3')).toBe(true);
+    expect(isPodcastUrl('https://traffic.libsyn.com/secure/x/ep.m4a?dest-id=1')).toBe(true);
+    expect(isPodcastUrl('https://anchor.fm/s/1/podcast/play/2/https%3A%2F%2Fcdn.example.com%2Fa.m4a')).toBe(true);
+    expect(isPodcastUrl('https://example.com/ep1.html')).toBe(false);
+  });
+
+  it('解析不联网：音频地址就是来源本身，托管在 fireside.fm 上也不当单集页抓', async () => {
+    const url = 'https://media24.fireside.fm/file/fireside-uploads/podcasts/audio/a/ep%20one.mp3';
+    const ep = await resolvePodcastEpisode(url);
+    expect(ep).toMatchObject({ episodeUrl: url, audioUrl: url, title: 'ep one', podcastName: 'media24.fireside.fm' });
+    expect(mockFetchText).not.toHaveBeenCalled();
+  });
+});

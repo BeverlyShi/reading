@@ -5,11 +5,12 @@
  * 全部条目与各分类共用这一组标签（分类只是来源筛选）。标签两种，靠 rel 区分：
  *   · 宿主标签 rel = `items`：标签条里不画出来（hideMain），内容是条目列表（调用方的 list）——没开标签、
  *     或标签全关掉时就落在它上面。停在列表上时整个工作区退回列表原样（2026-10-15 用户要求）：不画页头和标签条，
- *     列表自己的工具条就是第一行（2026-10-22 起没有面包屑，整宽铺开）；开着的标签都留着，点进一条才出页头 + 标签条。列表只在它是当前标签时挂着，回来时条数与滚动位置由 FeedStreamList 自己恢复。
+ *     列表自己的工具条就是第一行（2026-10-22 起没有面包屑，整宽铺开）；开着的标签都留着，点进一条才出页头 + 标签条。读原文时列表不卸载、藏在原文后面保活（见下面 keptList），‹ 回来是原样亮出，条数与滚动位置都在。
  *   · 原文标签 rel = `feed:<条目 id>`：列表里点一条就开一个（已开就切过去），标题是条目标题，内容是嵌入式的
  *     FeedItemReaderPane（打开即已看）；可关、可拖到内容区左右缘分屏。分屏后在列表那一栏点一条，落到另一栏
  *     （另一栏当前是原文就原地换篇）。
- * 读原文时的页头（这里画，整宽）：面包屑「订阅 / 列表名」，列表名可点、点了回列表（标签都留着）；右侧 ‹ › 在当前原文标签里
+ * 读原文时的页头（这里画，整宽）：面包屑「‹ 订阅 / 列表名」，‹ 与列表名都回列表（标签都留着；2026-11-21 补 ‹，专注态里先退专注）；单源页（列表名是源名）时
+ * 「订阅」也可点，清掉来源筛选回全部更新（onRootClick）；右侧 ‹ › 在当前原文标签里
  * 原地换成列表里的上一条 / 下一条（不另开标签，顺序与筛选同列表，见 feedTable.readingRange），再接调用方给的动作。
  * 侧栏点「订阅」、速递末尾「在条目里看这一天」（showFeedList）也回列表。条目被删掉（置 ignored 或随源取消订阅没了）的标签自动关掉。
  * 窄屏（<1024）不启用标签：只有列表，点一条走整页的条目阅读。
@@ -62,16 +63,21 @@ function readingTab(state: TabsState): { pane: Pane; tab: PageTab; itemId: strin
 }
 
 export function FeedItemsWorkspace({
-  listLabel, order, actions, list, onOpenItemPage, onOpenBook, onOpenSavedBook,
+  listLabel, onRootClick, order, actions, list, onOpenItemPage, onOpenBook, onOpenSavedBook,
 }: {
-  /** 列表这一层叫什么：「全部条目」或分类名（面包屑第二格） */
+  /** 列表这一层叫什么：「全部条目」、分类名或源名（面包屑第二格） */
   listLabel: string;
+  /** 给了面包屑第一格「订阅」就可点：先调它（单源页清掉来源筛选）再回列表 */
+  onRootClick?: () => void;
   /** 列表里条目的先后（不看状态筛选）：‹ › 按它找上一条 / 下一条 */
   order: string[];
   /** 读原文时页头右侧接在 ‹ › 后面的动作（刷新） */
   actions?: ReactNode;
-  /** 条目列表（自带面包屑那一行）；点一条调 openItem */
-  list: (openItem: (itemId: string) => void) => ReactNode;
+  /**
+   * 条目列表（自带面包屑那一行）；点一条调 openItem。visible=false 是读原文时藏在后面保活的那一份：
+   * 列表挂的全局快捷键（单源页的 Esc 返回）这时要撤掉。
+   */
+  list: (openItem: (itemId: string) => void, visible: boolean) => ReactNode;
   /** 窄屏没有标签：整页读这一条 */
   onOpenItemPage: (itemId: string) => void;
   onOpenBook: (bookId: string) => void;
@@ -171,11 +177,32 @@ export function FeedItemsWorkspace({
   /** ‹ › 与 j / k：在这个原文标签里原地换篇（那一条已在别的标签开着就切过去） */
   const stepTo = (tabId: string, itemId: string) => dispatch({ type: 'navigate', tabId, rel: feedTabRel(itemId) });
 
+  /**
+   * 列表保活（2026-11-21，返回列表卡）：读原文时列表不卸载，整块藏在原文后面（visibility 隐藏、inert），
+   * ‹ 回列表只是把它亮出来——不用重挂上百行（每行带收录菜单，测下来重挂 100 行要一两百毫秒），滚动位置也原样在。
+   * 不用 display:none：那样滚动容器的 scrollTop 会被清零；藏法是 visibility + content-visibility（App.css），后者跳过布局绘制又留住滚动位置。
+   * 分屏时列表若已在某一栏里当前显示，那一栏自己挂一份，这份保活的就不挂（免得两份）。
+   */
+  const listInPane = !!reading && state.panes.some(pane => pane.tabs.find(tab => tab.id === pane.activeId)?.main);
+  const keptList = !listInPane && (
+    <div
+      key="kept-list"
+      inert={reading ? true : undefined}
+      aria-hidden={reading ? true : undefined}
+      data-kept-list={reading ? 'hidden' : 'shown'}
+      className={reading ? 'invisible pointer-events-none absolute inset-0 flex flex-col' : 'contents'}
+    >
+      {list(openItem, !reading)}
+    </div>
+  );
+
   // 列表态（没在读原文，或窄屏）：不画页头与标签条，列表原样铺开、面包屑在列表那一栏里（同改版前）；开着的标签留着，再点那一条就回去
   if (!reading) {
     return (
       <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
-        {list(openItem)}
+        {false}
+        {keptList}
+        {false}
       </div>
     );
   }
@@ -186,9 +213,11 @@ export function FeedItemsWorkspace({
       <div data-tauri-drag-region="deep" className="flex min-h-9 shrink-0 items-center gap-2 px-6 pb-2">
         <Breadcrumb
           className="flex-1"
+          onBack={focusing ? () => { exitFocus(); showList(); } : showList}
+          backTitle={t('page.backToList')}
           items={focusing
             ? [{ label: t('nav.feeds'), onClick: exitFocus }, { label: listLabel, onClick: () => { exitFocus(); showList(); } }, { label: titleOf(reading.itemId) }]
-            : [{ label: t('nav.feeds') }, { label: listLabel }]}
+            : [{ label: t('nav.feeds'), onClick: onRootClick && (() => { onRootClick(); showList(); }) }, { label: listLabel }]}
           onCurrentClick={focusing ? undefined : showList}
           suffix={focusing ? (
             <>
@@ -224,7 +253,9 @@ export function FeedItemsWorkspace({
 
   return (
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
+      {/* 三个位置与列表态一一对应（页头 / 保活列表 / 标签区），React 才认得保活列表是同一个、不重挂 */}
       {header}
+      {keptList}
       <div data-tab-dropzone className="relative flex min-h-0 flex-1">
         {drag?.target?.kind === 'edge' && (
           <div
@@ -276,7 +307,7 @@ export function FeedItemsWorkspace({
                 const active = tab.id === pane.activeId;
                 if (!active) return null;
                 // 列表与原文都只挂当前那一个：阅读器挂载即标已看，后台标签没必要一直挂着；列表回来时自己恢复位置
-                if (tab.main) return <div key={tab.id} className="relative flex min-h-0 flex-1 flex-col">{list(openItem)}</div>;
+                if (tab.main) return <div key={tab.id} className="relative flex min-h-0 flex-1 flex-col">{list(openItem, true)}</div>;
                 if (!itemId) return null;
                 const at = order.indexOf(itemId);
                 return (

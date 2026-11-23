@@ -321,12 +321,16 @@ function summaryFromBody(body: string): string {
     // 空段落占位（`&nbsp;` 或字面不换行空格）不是正文
     if (line === '&nbsp;' || line === '\u00a0') continue;
     const text = line
-      // `[[页|别名]]` 显示别名，`[[页#^id]]` / `[[页]]` 显示页名
+      // `[[页|别名]]` 显示别名，`[[页#^id]]` / `[[页]]` 显示页名；
+      // 不带别名的原文 / 订阅链接是角标（`[[book:<id>]]`），没有能读的字，直接去掉，免得摘要里露出一串 ID
       .replace(wikiLinkRegExp(), (_, inner: string) => {
         const [target, alias] = inner.split('|');
+        if (alias == null && /^(book|feed):/.test(target.trim())) return '';
         return (alias ?? target.replace(/#.*$/, '')).trim();
       })
       .replace(/[*`]/g, '')
+      // 角标去掉后留下的空格不要挂在标点前面
+      .replace(/\s+([，。；：、！？）,.;:!?)])/g, '$1')
       .trim();
     if (text) return text.slice(0, SUMMARY_MAX);
   }
@@ -724,6 +728,43 @@ export function updateWikiIndexPage(
   // 它们的警告位置因此可能与全量重建不同，仅此而已，索引内容不受影响
   for (const failed of prev.readFailures) {
     if (failed !== rel) seeds.push({ rel: failed, failed: true });
+  }
+  if (!replaced) seeds.push(next);
+
+  return assembleWikiIndex(seeds, prev.bookLocations);
+}
+
+/**
+ * 一页换了路径（改名）：原位置上换成新 rel 的这一页，其余页复用上一轮的解析产物。
+ * 新路径落不进任何槽时原样返回，交给全量重建。
+ */
+export function moveWikiIndexPage(
+  prev: WikiIndex,
+  from: string,
+  to: string,
+  text: string,
+  mtimeMs: number | null,
+): WikiIndex {
+  const ctx = layoutOfIndex(prev);
+  const slot = slotOf(to, ctx.topicDirs);
+  if (slot === null || (slot.kind === 'legacy' && slot.type === 'source')) return prev;
+  const next = seedFromText(to, text, mtimeMs, ctx);
+
+  const seeds: PageSeed[] = [];
+  let replaced = false;
+  for (const page of prev.byRel.values()) {
+    if (page.rel === from) {
+      seeds.push(next);
+      replaced = true;
+    } else if (page.rel !== to) {
+      seeds.push(seedOfPage(page));
+    }
+  }
+  for (const snapshot of snapshotSeeds(prev)) {
+    if (snapshot.rel !== from && snapshot.rel !== to) seeds.push(snapshot);
+  }
+  for (const failed of prev.readFailures) {
+    if (failed !== from && failed !== to) seeds.push({ rel: failed, failed: true });
   }
   if (!replaced) seeds.push(next);
 

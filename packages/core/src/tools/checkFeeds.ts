@@ -1,12 +1,12 @@
 /**
  * tools/checkFeeds.ts — check_feeds 的工具语义层：订阅里的**内容**。
  *
- * 两档一件，action 必传（工具面 V3 批 4）：list = 有什么更新（什么都不传或只传 status=unseen = 未看概况；
+ * 三档一件，action 必传（工具面 V3 批 4；Agent 系统重构第 1 批加 mark）：list = 有什么更新（什么都不传或只传 status=unseen = 未看概况；
  * category(categories) / feed(feeds) / period / query / status 筛条目清单，按命中数分三档：≤30 平铺带摘要、
  * ≤100 精简行带分类分布、更多给分组概况；offset 按精简行翻页；不传 feed 时末尾附拉取失败的源），read = 读一篇（item）或读一份速递（digest，
- * 一次给齐正文、是否被用户改过、这一天的素材时间范围、上一份要点、往期清单）。
+ * 一次给齐正文、是否被用户改过、这一天的素材时间范围、上一份要点、往期清单），mark = 标已看 / 删除（实现在 manageFeeds.ts）。
  * 时间窗一律按条目拉到本机的时间（fetched_at）算，period 认到分钟的区间，和速递的素材窗口同一个口径。
- * 源本身的增删、标已看与删除归 manage_feeds，资料库的原文归 browse_topics，写速递归 edit_page。
+ * 源本身的增删归 manage_feeds，资料库的原文归 browse_topics，写速递归 edit_page。
  *
  * 「分类」是订阅侧的源分组（feed_folders），和研究主题是两回事；没归进分类的源一律算「未分类」，
  * 排在最后。分类名不唯一，同名的几个当成一个。
@@ -34,9 +34,10 @@ import {
   windowPeriod,
 } from './digest.js';
 import { formatArg } from './format.js';
-import { matchByName } from './fuzzy.js';
+import { matchByName, type FuzzyMatch } from './fuzzy.js';
 import { pick, type Bilingual } from './lang.js';
-import { unmatchedText } from './pickNamed.js';
+import { markFeedItems } from './manageFeeds.js';
+import { isAmbiguous, unmatchedText } from './pickNamed.js';
 import { toPlainText } from './plainText.js';
 import { listTier, paginateText } from './truncate.js';
 import {
@@ -272,6 +273,26 @@ function categoryLookup(categories: readonly FeedCategory[]): (feedId: string) =
   return feedId => byFeed.get(feedId) ?? UNCATEGORIZED;
 }
 
+/**
+ * 源名 / 分类名不命中时的那句话：只是长得像（不是「匹配到多个」）也要说下一步——照着候选问用户，
+ * 「匹配到多个」那句本来就让问用户，不重复。订阅两件共用。
+ */
+export function feedUnmatchedText<T>(
+  lang: McpUiLanguage,
+  kind: string,
+  query: string,
+  match: FuzzyMatch<T>,
+  nameOf: (item: T) => string,
+  labelOf: (item: T) => string = nameOf,
+): string {
+  const text = unmatchedText(lang, kind, query, match, nameOf, labelOf);
+  if (!match.candidates.length || isAmbiguous(query, match, nameOf)) return text;
+  return text + pick(lang, {
+    zh: '。照着候选问用户是哪一个，不要自己挑一个接着做',
+    en: '. Ask the user which one they mean; don\'t pick one yourself and carry on',
+  });
+}
+
 /** category 入参 → 那个分类；「未分类」是特殊值（Uncategorized 也认），不命中把候选还给模型 */
 function pickCategory(name: string, categories: readonly FeedCategory[], lang: McpUiLanguage): FeedCategory {
   if (isUncategorized(name)) {
@@ -280,7 +301,7 @@ function pickCategory(name: string, categories: readonly FeedCategory[], lang: M
   const match = matchByName(name, categories, category => category.name);
   if (match.hit) return match.hit;
   const names = categories.map(category => categoryLabel(category.name, lang));
-  const message = unmatchedText(
+  const message = feedUnmatchedText(
     lang, pick(lang, { zh: '分类', en: 'category' }), name, match,
     category => category.name, category => categoryLabel(category.name, lang),
   );
@@ -488,7 +509,7 @@ function pickFeed(name: string, feeds: readonly McpFeed[], lang: McpUiLanguage):
   const match = matchByName(name, feeds, feed => feed.title);
   if (match.hit) return match.hit;
   throw new McpToolError(
-    unmatchedText(lang, pick(lang, { zh: '来源', en: 'feed' }), name, match, feed => feed.title),
+    feedUnmatchedText(lang, pick(lang, { zh: '来源', en: 'feed' }), name, match, feed => feed.title),
   );
 }
 
@@ -596,12 +617,13 @@ async function listItems(
     zh: `命中至少 ${LIST_CAP} 条（只取了最新的 ${LIST_CAP} 条，count 不是精确总数）。`,
     en: `At least ${LIST_CAP} items matched (only the newest ${LIST_CAP} were fetched, so count is not exact). `,
   }) : '';
+  // 内置助手与外部 Claude 共用这句：只点名两边都有的工具，导入只说「导入」不点名（两边的导入工具名不同）
   const listNote = pick(lang, {
-    zh: '列清单不改状态。要读某一篇的全文，把它的 item 短 ID 传回 check_feeds（action=read）；'
-      + '要把它收进主题，把短 ID 交给 manage_files 的 import（to 填主题）；要标已看或删除，直接把范围交给 manage_feeds 的 mark，不用先列清单。',
-    en: 'Listing does not change status. To read one in full, pass its item short ID back to check_feeds (action=read); '
-      + 'to save it into a topic, give the short ID to manage_files import (to = the topic); to mark seen or delete, pass the scope straight to '
-      + 'manage_feeds mark — no need to list first.',
+    zh: '列清单不改状态。只问有什么，照清单答就行；要讲内容，把 item 短 ID 传给 action=read 逐篇读。'
+      + '要收进主题，把短 ID 交给导入；要标已看或删除，直接用 action=mark 传范围，不用先列清单。',
+    en: 'Listing does not change status. If the user only asks what\'s there, answer from the list; to talk about the content, '
+      + 'pass item short IDs to action=read one by one. To save one into a topic, give its short ID to the import tool; '
+      + 'to mark seen or delete, use action=mark with the scope — no need to list first.',
   });
   const tail = {
     ...(oldSkipped ? {
@@ -717,15 +739,25 @@ async function listItems(
     ...tail,
     note: input.query && total === 0 ? pick(lang, {
       zh: `订阅里没找到「${input.query}」（按词匹配：每个词都要出现在标题或摘要里）。换个说法（同义词、更短的词）再搜一次，`
-        + '或者去掉 category / feed / period 限定放宽范围；已经收进主题的文章用 browse_topics 的 search 找。不要直接回用户「没有」。',
+        + '或者去掉 category / feed / period 限定放宽范围；已经收进主题的文章去主题里找。不要直接回用户「没有」。',
       en: `Nothing in feeds matched "${input.query}" (every word must appear in the title or summary). Search again with different `
-        + 'wording (synonyms, shorter words), or drop the category / feed / period filter; for articles already saved into a topic, '
-        + 'use browse_topics search. Do not just tell the user there is nothing.',
-    }) : cappedText + (nextOffset !== null ? pick(lang, {
+        + 'wording (synonyms, shorter words), or drop the category / feed / period filter; look for articles already saved '
+        + 'into a topic in the topics. Do not just tell the user there is nothing.',
+    }) : total === 0 ? emptyText(status.label === 'unseen', lang) + listNote : cappedText + (nextOffset !== null ? pick(lang, {
       zh: `还没列完，把 next_offset=${nextOffset} 填进 offset 接着看。`,
       en: `Not done yet; pass next_offset=${nextOffset} as offset to continue. `,
     }) : '') + listNote,
   };
+}
+
+/** 筛完一条没有：默认只看未看时说清怎么连已看的一起看，免得模型直接回「没有更新」 */
+function emptyText(unseenOnly: boolean, lang: McpUiLanguage): string {
+  return unseenOnly
+    ? pick(lang, {
+      zh: '没有未看的条目（没传 period / query 时默认只看未看）。要连已看的一起看，传 status=all 再列一次。',
+      en: 'No unseen items (without period / query only unseen items are listed). To include seen ones, list again with status=all. ',
+    })
+    : pick(lang, { zh: '这个范围里没有条目。', en: 'No items in this scope. ' });
 }
 
 // ── 第 3 档：读一篇 ─────────────────────────────────────────────────────────
@@ -910,7 +942,7 @@ async function readDigestDay(
 
 // ── 入口 ────────────────────────────────────────────────────────────────────
 
-/** 两个 action 与各自要传什么（缺了 / 写错时整张列给模型） */
+/** 三个 action 与各自要传什么（缺了 / 写错时整张列给模型） */
 const ACTIONS: readonly ReadAction[] = [
   {
     action: 'list',
@@ -926,16 +958,25 @@ const ACTIONS: readonly ReadAction[] = [
       en: 'read one item (item) or one briefing (digest), exactly one of them; offset / max_chars / mark_seen optional',
     },
   },
+  {
+    action: 'mark',
+    usage: {
+      zh: '改文章状态，必传 status（seen / deleted），items / feed(s) / category(categories) / all 至少一个',
+      en: 'change article status; status (seen / deleted) required, plus items / feed(s) / category(categories) / all',
+    },
+  },
 ];
 
 /** 每个 action 认哪些参数，其余传了就忽略并注明（camelCase 是模型偶尔抄错的写法，照收） */
 const ACTION_ARGS: Record<string, readonly string[]> = {
   list: ['category', 'categories', 'feed', 'feeds', 'period', 'query', 'status', 'offset', 'include_old', 'includeOld'],
   read: ['item', 'digest', 'offset', 'max_chars', 'maxChars', 'mark_seen', 'markSeen'],
+  mark: ['status', 'items', 'feed', 'feeds', 'category', 'categories', 'all', 'period', 'confirm'],
 };
 
 /**
- * 订阅内容的两档：list 看更新（什么都不传就是未看概况）、read 读一篇或一份速递，action 必传、不猜。
+ * 日常看订阅的三档：list 看更新（什么都不传就是未看概况）、read 读一篇或一份速递、mark 标已看 / 删除
+ * （实现在 manageFeeds.ts 的 markFeedItems，要 app 在跑），action 必传、不猜。
  * 这个 action 用不上的参数传了就忽略，并在返回里注明忽略了谁。
  */
 export async function checkFeeds(
@@ -946,6 +987,7 @@ export async function checkFeeds(
   const action = readActionArg('check_feeds', args, ACTIONS, lang);
   const note = ignoredArgsText(action, unusedArgs(args, ACTION_ARGS[action]), lang);
 
+  if (action === 'mark') return withIgnored(markFeedItems(args, deps, lang), note);
   if (action === 'read') {
     const item = asString(args.item).trim();
     const digest = asString(args.digest).trim();

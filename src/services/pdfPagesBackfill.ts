@@ -10,6 +10,7 @@
  */
 import { bookPagesFailedStatements } from '@reading/core/bookPages';
 import { saveBookPages } from './contentRawService';
+import { refreshBookText } from './bookTextService';
 import { executeBatchAtomic, getDb } from './db';
 import { isTauri } from './env';
 import { resolveBookPath } from './sources/bookFolders';
@@ -70,6 +71,8 @@ export async function runPdfPagesBackfill(
       if (pages?.length) {
         await saveBookPages(row.id, pages);
         result.done.push(row.id);
+        // 逐页文字有了，给助手读的文字版跟着生成（扫描版由主进程跳过）
+        if (row.rel_path) await refreshBookText({ id: row.id, format: 'pdf', filePath: row.file_path, relPath: row.rel_path });
       } else {
         await executeBatchAtomic(bookPagesFailedStatements(row.id));
         result.failed.push(row.id);

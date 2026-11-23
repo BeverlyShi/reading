@@ -231,6 +231,21 @@ describe('parseXTweet · 长文（Twitter Article）', () => {
   });
 });
 
+describe('订阅里拼好的 X 串推（prebuilt）', () => {
+  it('正文照单收下：不走 DOM 提取、不打 fxtwitter，串推每一条都在', async () => {
+    const html = '<p>第一条</p><hr><p>第二条</p><hr><p>第三条</p>';
+    const r = await parser.quickParse(
+      extSource({ title: '串推标题', html, siteName: '爱丽丝 (@alice)', prebuilt: true }),
+    );
+
+    expect(mockAppFetch).not.toHaveBeenCalled();
+    expect(r.title).toBe('串推标题');
+    expect(r.author).toBe('爱丽丝 (@alice)');
+    expect(r.rawText).toContain('第一条');
+    expect(r.rawText).toContain('第三条');
+  });
+});
+
 describe('非 X 的插件导入', () => {
   it('维持原样：整页消毒后入库', async () => {
     const r = await parser.quickParse(

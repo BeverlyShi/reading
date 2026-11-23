@@ -33,7 +33,7 @@ export interface PageTab {
   cursor: number;
   /** 资料栏开出来的侧预览只读；正式 wiki 页与关系图预览仍可编辑 */
   readOnly: boolean;
-  /** 钉住的标签里点链接开新标签，不在本标签内换页 */
+  /** 钉住：排在钉住区，⌘W / Esc 关不掉 */
   pinned: boolean;
   /** 宿主页标签：不能关、不能拖、永远是所在栏的第一个 */
   main?: true;
@@ -43,6 +43,8 @@ export interface PageTab {
   startEditing?: true;
   /** 一次性意图：卡片挂上后聚焦标题框并全选（新建的文档、「⋯ → 重命名」），同样由 clearStartEditing 清掉；不持久化 */
   focusTitle?: true;
+  /** 从哪个标签的正文链接开出来的：同一页连着开几个，按点的先后排在它右边（同 Chrome）；不持久化 */
+  openerId?: string;
 }
 
 export interface Pane {
@@ -81,7 +83,8 @@ export type TabsAction =
   | { type: 'reset'; rel: string }
   /** 整份换掉：只给「从 localStorage 恢复」用，state 由 pageTabsStorage 的纯函数造好 */
   | { type: 'replace'; state: TabsState }
-  | { type: 'open'; rel: string; readOnly?: boolean; blockId?: string; position?: string; background?: boolean; pane?: PaneId; editing?: boolean; focusTitle?: boolean; preview?: boolean }
+  /** after：正文链接开的，新标签插在来源标签右边（它之前开过的那几个之后），不加在末尾 */
+  | { type: 'open'; rel: string; readOnly?: boolean; blockId?: string; position?: string; background?: boolean; pane?: PaneId; editing?: boolean; focusTitle?: boolean; preview?: boolean; after?: string }
   /** 标签内跳转：截断 forward 段再压栈 */
   /** 预览标签转成固定标签 */
   | { type: 'keepTab'; tabId: string }
@@ -302,7 +305,8 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
           : intent;
         return action.background ? next : normalize(activate(next, existing.pane.id, existing.tab.id));
       }
-      const paneId = state.panes.some(pane => pane.id === action.pane) ? action.pane! : state.focusedPane;
+      const opener = action.after ? findTab(state, action.after) : undefined;
+      const paneId = opener ? opener.pane.id : state.panes.some(pane => pane.id === action.pane) ? action.pane! : state.focusedPane;
       const tab: PageTab = {
         id: `tab-${seq++}`,
         rel: action.rel,
@@ -311,14 +315,23 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
         readOnly: !!action.readOnly,
         pinned: false,
         ...(action.preview ? { preview: true as const } : {}),
+        ...(opener ? { openerId: opener.tab.id } : {}),
         ...intentOf(action),
       };
       const opened = replacePane({ ...state, anchor, seq }, paneId, pane => {
         // 这一栏已有预览标签：新的顶替它的位置，这样单击翻文件不会越开越多
         const old = action.preview ? pane.tabs.findIndex(item => item.preview && !item.pinned && !item.main) : -1;
+        let tabs: PageTab[];
+        if (old !== -1) tabs = pane.tabs.map((item, i) => (i === old ? tab : item));
+        else if (opener) {
+          // 来源标签右边，跳过它之前已经开出来的那一串，连着点几个链接按先后排
+          let at = insertIndex(pane.tabs, false, pane.tabs.findIndex(item => item.id === opener.tab.id) + 1);
+          while (at < pane.tabs.length && pane.tabs[at].openerId === opener.tab.id) at++;
+          tabs = insertTab(pane.tabs, tab, at);
+        } else tabs = [...pane.tabs, tab];
         return {
           ...pane,
-          tabs: old === -1 ? [...pane.tabs, tab] : pane.tabs.map((item, i) => (i === old ? tab : item)),
+          tabs,
           activeId: action.background ? pane.activeId : tab.id,
         };
       });

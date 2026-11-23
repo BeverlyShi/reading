@@ -55,6 +55,10 @@
 - 桌面 app 通过 `get_youtube_player_url` 获取本地 HTTP 包装页地址；`packages/desktop/src/localServer.ts` 的 `/youtube/<id>` 只接收合法视频 ID，返回固定 HTML，内嵌官方 YouTube 播放器。HTTP 包装页让 WebView 自动提供 Referer，避免直接从 `app://` 页面嵌入缺少来源；浏览器预览直接使用官方 embed。
 - 复用本地插件服务端口 17872–17876，主应用 CSP 仅为 frame-src 增加这五个回环地址。包装页有独立 CSP，无 App IPC、导入 token 或用户正文。播放器不自动播放，提供 YouTube 原链接；服务失败不阻塞阅读，YouTube 自身的登录或禁嵌提示由官方播放器显示。
 - 浏览器实测播放器加载成功，但点击播放触发 YouTube 登录／非机器人确认，未验证完整播放；macOS 正式版 WKWebView 播放仍需实测。未实现离线播放、字幕抓取或同步。
+- **在 app 里播放**（2026-11，桌面版）：有的网络（IP 被 YouTube 标记）下嵌入播放器一律弹「请登录证明你不是机器人」，app 里又登不了 Google。播放器下方提示行有「在 app 里播放」（上传者禁嵌的提示卡里也有），点了改由主进程用 yt-dlp 取音画合一的 mp4 直链（通常 360p），交给自己的 `<video>`；选过哪种记在 localStorage `youtube.player`，下次照用，「改用 YouTube 播放器」切回。
+  - 主进程在 `packages/desktop/src/youtube/`：`ytDlpTool.ts` 第一次用时从 yt-dlp 官方 GitHub 下「目录版」压缩包（macOS 约 54MB，单文件版每次启动要解包约 30 秒所以不用），按同页 SHA2-256SUMS 校验后解到 `<userData>/tools/yt-dlp/`，装完试跑一次；每 3 天后台查一次新版。`stream.ts` 跑 yt-dlp（`youtube_stream_resolve`），JS 解题借 app 自己的可执行文件当 Node（`ELECTRON_RUN_AS_NODE=1`；将来若关掉 Electron 的 RunAsNode fuse 这里会坏）。
+  - 不登录被拦时回 `login-needed`，界面问用户是否借用 Chrome 里已登录的 YouTube 账号（同意记在 `youtube.chromeLogin`）。`chromeLogin.ts` 只在 macOS：按 Local State 最近用过的账号找带登录 cookie 的 Chrome 资料夹，拷一份 Cookies 库读 youtube.com 的 cookie，钥匙串「Chrome Safe Storage」解密（系统会弹窗），写成 0600 临时 cookies.txt 给 yt-dlp，跑完即删；内存里留半小时免得反复弹钥匙串。Windows 的 Chrome 用 App-Bound 加密解不开，报「只支持 Mac」。
+  - 2026-11 实测否掉的路：YouTube.js + BgUtils（BotGuard PO token）在 Electron 里流请求大多 403、WEB_EMBEDDED 参数过时；`--cookies-from-browser chrome` 会挑到 Gemini 侧栏那份小 Cookies 库（`Default/Storage/ext/glic/...`），所以自己读。
 
 ## 支持格式
 

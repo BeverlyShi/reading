@@ -1,9 +1,10 @@
 /**
  * tools/manageFeeds.ts — manage_feeds 的工具语义层：订阅的**源**。
  *
- * 五个动作显式传 action（工具面 V3 批 4）：list（内置目录 + 自己导入的源，已关注的带管理信息）、
+ * 四个动作显式传 action（工具面 V3 批 4）：list（内置目录 + 自己导入的源，已关注的带管理信息）、
  * follow（关注，可一次几个、直接放进分类）、unfollow（取消关注，可一次几个或按分类 / 全部；按范围与自己导入的源先提醒、带 confirm 才删）、
- * update（源的设置与分类的增改删）、mark（批量标已看 / 删除）。订阅里有什么更新、某一篇讲了什么在 check_feeds。
+ * update（源的设置与分类的增改删）。订阅里有什么更新、某一篇讲了什么在 check_feeds。
+ * 批量标已看 / 删除（mark）在 Agent 系统重构第 1 批挪进了 check_feeds，实现仍在本文件（markFeedItems），由 check_feeds 调。
  *
  * 这一件**只在 app 侧跑**（无头侧由 appBridge 转发）：发现订阅地址、首次拉取、内置目录、改设置都只有
  * app 有（走 inboxStore，界面跟着变）。动作因此一律要求那几个 `?:` 依赖在场，缺了就是接线出错，如实报出来。
@@ -16,10 +17,9 @@ import {
   withIgnored, type ReadAction,
 } from './args.js';
 import { parseTerms } from './browseTopics.js';
-import { UNCATEGORIZED, feedItemShortId, isUncategorized, parsePeriod } from './checkFeeds.js';
+import { UNCATEGORIZED, feedItemShortId, feedUnmatchedText, isUncategorized, parsePeriod } from './checkFeeds.js';
 import { matchByName } from './fuzzy.js';
 import { pick } from './lang.js';
-import { unmatchedText } from './pickNamed.js';
 import { listTier } from './truncate.js';
 import {
   McpToolError,
@@ -53,12 +53,12 @@ const RESULT_ROWS = 30;
 const INTERVALS: Record<string, number> = { '15m': 15, '1h': 60, '6h': 360, '1d': 1440 };
 
 /** app 独有的能力缺席 = 无头侧误接了这件工具（写工具本该整件转发给 app） */
-function requireApp<T>(capability: T | undefined, action: string, lang: McpUiLanguage): T {
+function requireApp<T>(capability: T | undefined, action: string, lang: McpUiLanguage, tool = 'manage_feeds'): T {
   if (!capability) {
     throw new McpToolError(pick(lang, {
-      zh: `manage_feeds 的 ${action} 要由 Reading app 执行（发现订阅地址、拉取、内置目录与订阅设置都在 app 内）。`
+      zh: `${tool} 的 ${action} 要由 Reading app 执行（发现订阅地址、拉取、内置目录与订阅设置都在 app 内）。`
         + '请让用户打开 Reading app 后重试。',
-      en: `manage_feeds ${action} has to run in the Reading app (feed discovery, fetching, the curated directory `
+      en: `${tool} ${action} has to run in the Reading app (feed discovery, fetching, the curated directory `
         + 'and feed settings all live in the app). Ask the user to open the Reading app and try again.',
     }));
   }
@@ -70,8 +70,12 @@ const urlKey = (url: string) => url.trim().toLowerCase();
 const isRssHub = (text: string) => /^rsshub:\/\//i.test(text.trim());
 const isLink = (text: string) => /^https?:\/\//i.test(text.trim());
 
+/** X 账号订阅存的是账号页（x.com/<handle>，可带 ?reposts=1），app 拉取时走 fxtwitter；与 app 侧 platformFeeds 同一口径 */
+const isXAccount = (text: string) => /^https:\/\/x\.com\/[A-Za-z0-9_]{1,15}\/?(?:\?|$)/i.test(text.trim());
+
 /** 来源类型：库里存的地址形态决定它，rsshub:// 是路由不是网址 */
 function feedKind(feed: McpFeed, lang: McpUiLanguage): string {
+  if (isXAccount(feed.url)) return pick(lang, { zh: 'X 账号', en: 'X account' });
   return isRssHub(feed.url) ? pick(lang, { zh: 'RSSHub 路由', en: 'RSSHub route' }) : 'RSS';
 }
 
@@ -90,7 +94,7 @@ const selfAddedLabel = (lang: McpUiLanguage) => pick(lang, { zh: '自己加的',
 function pickFeed(name: string, feeds: readonly McpFeed[], lang: McpUiLanguage): McpFeed {
   const match = matchByName(name, feeds, feed => feed.title);
   if (match.hit) return match.hit;
-  throw new McpToolError(unmatchedText(lang, feedNoun(lang), name, match, feed => feed.title));
+  throw new McpToolError(feedUnmatchedText(lang, feedNoun(lang), name, match, feed => feed.title));
 }
 
 /** 按名字认一个已有分类（模糊匹配，不命中给候选）；「未分类」返回 null */
@@ -98,7 +102,7 @@ function pickFolder(name: string, folders: readonly McpFeedFolder[], lang: McpUi
   if (isUncategorized(name)) return null;
   const match = matchByName(name, folders, folder => folder.name);
   if (match.hit) return match.hit;
-  throw new McpToolError(unmatchedText(lang, folderNoun(lang), name, match, folder => folder.name));
+  throw new McpToolError(feedUnmatchedText(lang, folderNoun(lang), name, match, folder => folder.name));
 }
 
 /**
@@ -288,10 +292,10 @@ async function listFeeds(args: Record<string, unknown>, deps: McpToolDeps, lang:
       note: byUser
         ? pick(lang, {
           zh: `一共 ${count} 个源，太多不逐个列：下面按用户自己的分类给概况（每组前 ${SUMMARY_SAMPLE} 个源名）。`
-            + `要看某一组的源，照抄 ${expand} 换上分类名。标已看、删除、取消关注、改设置都能直接按分类传，不用先列清单。`,
+            + `要看某一组的源，照抄 ${expand} 换上分类名。取消关注、改设置都能直接按分类传（标已看、删除用 check_feeds 的 mark），不用先列清单。`,
           en: `${count} feeds in total — too many to list one by one, so here is an overview by the user's own categories `
             + `(first ${SUMMARY_SAMPLE} feed names per group). To see one group, copy ${expand.replace('<分类名>', '<category name>')} `
-            + 'with the category name. Marking seen, deleting, unfollowing and changing settings all take categories directly — no need to list first.',
+            + 'with the category name. Unfollowing and changing settings take categories directly (marking seen and deleting is check_feeds mark) — no need to list first.',
         })
         : pick(lang, {
           zh: `一共 ${count} 个源，太多不逐个列：下面按目录分组给概况（每组前 ${SUMMARY_SAMPLE} 个源名）。`
@@ -398,8 +402,8 @@ async function resolveTarget(
   if (followed.hit) return { url: followed.hit.url };
 
   const message = inDirectory.candidates.length > 0
-    ? unmatchedText(lang, feedNoun(lang), target, inDirectory, entry => entry.title)
-    : unmatchedText(lang, feedNoun(lang), target, followed, feed => feed.title);
+    ? feedUnmatchedText(lang, feedNoun(lang), target, inDirectory, entry => entry.title)
+    : feedUnmatchedText(lang, feedNoun(lang), target, followed, feed => feed.title);
   throw new McpToolError(pick(lang, {
     zh: `${message}。如果用户手上有站点链接或 RSS 地址，直接把地址放进 targets。`,
     en: `${message}. If the user has a site link or RSS URL, put that address in targets directly.`,
@@ -658,11 +662,11 @@ async function unfollow(args: Record<string, unknown>, deps: McpToolDeps, lang: 
         note: pick(lang, {
           zh: `这会取消关注 ${titles.length} 个源${more > 0 ? `（feeds 只列了前 ${RESULT_ROWS} 个，还有 ${more} 个）` : ''}，`
             + `连带删掉 ${removedItems} 条条目；已经收录进主题的 ${keptBooks} 份资料保留。本次一个都没有取消。`
-            + '把影响面告诉用户，用户确认后原样带 confirm: true 再调一次。分类本身不会删，要删分类用 update 的 delete_category。',
+            + '把影响面告诉用户，用户确认后原样带 confirm: true 再调一次。分类本身不会删，要删分类用 category 动作带 delete_category。',
           en: `This would unfollow ${titles.length} feed(s)${more > 0 ? ` (feeds lists the first ${RESULT_ROWS}; ${more} more)` : ''} `
             + `and delete their ${removedItems} items; the ${keptBooks} sources already saved into topics would be kept. Nothing was unfollowed this time. `
             + 'Tell the user the impact; once they confirm, call again with the same arguments plus confirm: true. '
-            + 'Categories themselves are not deleted; to delete a category use update with delete_category.',
+            + 'Categories themselves are not deleted; to delete a category use the category action with delete_category.',
         }),
       };
     }
@@ -984,9 +988,30 @@ async function update(args: Record<string, unknown>, deps: McpToolDeps, lang: Mc
   return updateFolder(category, args, deps, lang);
 }
 
-// ── mark：改文章状态 ──────────────────────────────────────────────────────
+/**
+ * category：分类本身的新建、改名、删除（以前塞在 update 里「不带源时改分类」，那条老路照旧认）。
+ * categories + delete_category 一次删几个；其余一次只管一个分类。
+ */
+async function manageCategory(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
+  const targets = uniqueNames([...asStringArray(args.categories), asString(args.category)]);
+  if (targets.length === 0) {
+    throw missingArgError('category', 'category', '{"action":"category","category":"投资","new_name":"财经"}', lang);
+  }
+  if (targets.length > 1) {
+    if (!boolArg(args.delete_category)) {
+      throw new McpToolError(pick(lang, {
+        zh: '一次只能新建或改名一个分类：category 只放一个名字。一次处理几个分类只支持删除（categories + delete_category）。本次没有改任何东西。',
+        en: 'Only one category can be created or renamed at a time: put one name in category. Several categories at once only works for deleting (categories + delete_category). Nothing was changed.',
+      }));
+    }
+    return deleteFolders(targets, deps, lang);
+  }
+  return updateFolder(targets[0], args, deps, lang);
+}
 
-async function mark(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
+// ── mark：改文章状态（check_feeds 的 mark 调这里） ─────────────────────────
+
+export async function markFeedItems(args: Record<string, unknown>, deps: McpToolDeps, lang: McpUiLanguage): Promise<unknown> {
   const status = asString(args.status).trim().toLowerCase();
   if (status !== 'seen' && status !== 'deleted') {
     throw status
@@ -996,7 +1021,7 @@ async function mark(args: Record<string, unknown>, deps: McpToolDeps, lang: McpU
       }))
       : missingArgError('mark', 'status', '{"action":"mark","status":"seen","categories":["AI科技","投资"]}', lang);
   }
-  const apply = requireApp(deps.setFeedItemsStatus, 'mark', lang);
+  const apply = requireApp(deps.setFeedItemsStatus, 'mark', lang, 'check_feeds');
   const shortIds = asStringArray(args.items);
   const feedNames = namesArg(args, 'feeds', 'feed');
   const categoryNames = namesArg(args, 'categories', 'category');
@@ -1017,9 +1042,9 @@ async function mark(args: Record<string, unknown>, deps: McpToolDeps, lang: McpU
     if (matched.length !== 1) {
       throw new McpToolError(pick(lang, {
         zh: matched.length ? `短 ID「${shortId}」匹配到多条，照清单里的完整短 ID 再传。本次没有改任何东西。`
-          : `没有短 ID 为「${shortId}」的条目，用 check_feeds 重新列一次再抄。本次没有改任何东西。`,
+          : `没有短 ID 为「${shortId}」的条目，用 check_feeds 的 list 重新列一次再抄。本次没有改任何东西。`,
         en: matched.length ? `The short ID "${shortId}" matches several items; pass the full short ID from the list. Nothing was changed.`
-          : `No item has the short ID "${shortId}"; list again with check_feeds and copy it. Nothing was changed.`,
+          : `No item has the short ID "${shortId}"; list again with check_feeds list and copy it. Nothing was changed.`,
       }));
     }
     picked.set(matched[0].id, matched[0]);
@@ -1153,15 +1178,15 @@ const ACTIONS: readonly ReadAction[] = [
   {
     action: 'update',
     usage: {
-      zh: '改源（feeds / categories / all + paused / interval / category / title）或改分类（category + new_name / delete_category，categories + delete_category 一次删几个）',
-      en: 'change feeds (feeds / categories / all + paused / interval / category / title) or categories (category + new_name / delete_category; categories + delete_category deletes several)',
+      zh: '改源的设置：feeds / categories / all 指定哪些源，paused / interval / category / title 至少一项',
+      en: 'change feed settings: feeds / categories / all pick the feeds; at least one of paused / interval / category / title',
     },
   },
   {
-    action: 'mark',
+    action: 'category',
     usage: {
-      zh: '改文章状态，必传 status，items / feed(s) / category(categories) / all 至少一个',
-      en: 'change article status; status required, plus items / feed(s) / category(categories) / all',
+      zh: '管分类本身：category + new_name 改名、+ delete_category 删除、都不带新建；categories + delete_category 一次删几个',
+      en: 'manage a category itself: category + new_name renames, + delete_category deletes, neither creates; categories + delete_category deletes several',
     },
   },
 ];
@@ -1172,7 +1197,7 @@ const ACTION_ARGS: Record<string, readonly string[]> = {
   follow: ['targets', 'target', 'category', 'new_category'],
   unfollow: ['feeds', 'feed', 'category', 'categories', 'all', 'confirm'],
   update: ['feeds', 'paused', 'interval', 'category', 'title', 'new_name', 'delete_category', 'categories', 'all'],
-  mark: ['status', 'items', 'feed', 'feeds', 'category', 'categories', 'all', 'period', 'confirm'],
+  category: ['category', 'categories', 'new_name', 'delete_category'],
 };
 
 export async function manageFeeds(
@@ -1180,13 +1205,19 @@ export async function manageFeeds(
   deps: McpToolDeps,
 ): Promise<unknown> {
   const lang = await deps.uiLanguage();
+  if (asString(args.action).trim().toLowerCase() === 'mark') {
+    throw new McpToolError(pick(lang, {
+      zh: '标已看、删除文章已经挪到 check_feeds：调 check_feeds，action 传 mark，其余参数不变。本次没有改任何东西。',
+      en: 'Marking articles seen or deleting them has moved to check_feeds: call check_feeds with action mark and the same other arguments. Nothing was changed.',
+    }));
+  }
   const action = readActionArg('manage_feeds', args, ACTIONS, lang);
   const note = ignoredArgsText(action, unusedArgs(args, ACTION_ARGS[action]), lang);
   switch (action) {
     case 'follow': return withIgnored(follow(args, deps, lang), note);
     case 'unfollow': return withIgnored(unfollow(args, deps, lang), note);
     case 'update': return withIgnored(update(args, deps, lang), note);
-    case 'mark': return withIgnored(mark(args, deps, lang), note);
+    case 'category': return withIgnored(manageCategory(args, deps, lang), note);
     default: return withIgnored(listFeeds(args, deps, lang), note);
   }
 }

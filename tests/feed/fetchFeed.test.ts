@@ -135,9 +135,10 @@ describe('fetchFeed · 2xx', () => {
     const repo = makeRepo();
     const fetchImpl = vi.fn(async () => response({ status: 200, body: TWO_ITEMS }));
 
-    await fetchFeed(makeFeed({ url: 'rsshub://twitter/user/x', lastFetchedAt: 1 }), { fetchImpl, repo });
+    // 推特路由例外（改走 fxtwitter，见 xFeed.test.ts），这里用别的路由
+    await fetchFeed(makeFeed({ url: 'rsshub://github/repos/x', lastFetchedAt: 1 }), { fetchImpl, repo });
 
-    expect(fetchImpl.mock.calls[0][0]).toBe(`${DEFAULT_RSSHUB_INSTANCE}/twitter/user/x`);
+    expect(fetchImpl.mock.calls[0][0]).toBe(`${DEFAULT_RSSHUB_INSTANCE}/github/repos/x`);
   });
 
   it('首次拉取入库算已看，之后拉到的新条目才是未看', async () => {

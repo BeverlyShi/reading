@@ -58,8 +58,8 @@ export type AgentBlock =
   /** progress：命令跑着时输出的最新一行（下载进度等），跑完清掉 */
   | { kind: 'tool'; id: string; tool: string; args: Record<string, unknown>; status: 'running' | 'ok' | 'error'; error?: string; progress?: string }
   | { kind: 'page'; change: PageChange }
-  /** answer：true 允许、false 拒绝、'session' 本次对话都允许；allowAll = 能选「本次对话都允许」 */
-  | { kind: 'confirm'; id: string; command: string; allowAll?: boolean; answer?: boolean | 'session' }
+  /** answer：true 允许、false 拒绝、'session' 本次对话都允许；allowAll = 能选「本次对话都允许」；note = 不是命令时的说明 */
+  | { kind: 'confirm'; id: string; command: string; allowAll?: boolean; note?: string; answer?: boolean | 'session' }
   | { kind: 'question'; id: string; questions: AskQuestion[]; answers?: AskAnswer[] | null; done?: boolean }
   | { kind: 'compaction'; status: 'running' | 'done' | 'error' }
   | { kind: 'retry'; attempt: number; max: number }
@@ -210,7 +210,7 @@ function applyEvent(blocks: AgentBlock[], e: WenjiEvent): AgentBlock[] {
     case 'page_change':
       return [...blocks, { kind: 'page', change: e.change }];
     case 'confirm_request':
-      return [...blocks, { kind: 'confirm', id: e.id, command: e.command, allowAll: e.allowAll }];
+      return [...blocks, { kind: 'confirm', id: e.id, command: e.command, allowAll: e.allowAll, ...(e.note ? { note: e.note } : {}) }];
     case 'question':
       return [...blocks, { kind: 'question', id: e.id, questions: e.questions }];
     case 'compaction_start':

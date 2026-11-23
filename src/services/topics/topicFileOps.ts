@@ -169,10 +169,19 @@ export async function moveEntries(
   const books = booksOf(ctx);
   const taken = takenRels(ctx);
   const undo: MoveUndo = { bookMoves: [], moves: [], removedAliases: [] };
-  const results: MoveResult[] = [];
+  // 结果和 entries 一一对应：真正的挪动攒到最后一起做，一批只提交一次 git、只刷新一次
+  const results = new Array<MoveResult>(entries.length);
+  const bookPlans: Array<{ i: number; entry: FileEntry; book: Book }> = [];
+  const plainPlans: Array<{ i: number; entry: FileEntry; to: string }> = [];
   let touched = false;
 
-  for (const entry of entries) {
+  const seen = new Set<string>();
+  for (const [i, entry] of entries.entries()) {
+    if (seen.has(entry.rel)) {
+      results[i] = { rel: entry.rel, status: 'unchanged', to: entry.rel }; // 同一项传了两次：只挪一次
+      continue;
+    }
+    seen.add(entry.rel);
     const current = indexFor(index, touched);
     try {
       if (!target) fail(i18n.t('topics:fileOps.notFound', { path: targetDir }));
@@ -185,12 +194,7 @@ export async function moveEntries(
       if (entry.kind === 'book') {
         const book = bookOfEntry(entry, current, books);
         if (!book) fail(i18n.t('topics:fileOps.notFound', { path: entry.rel }));
-        touched = true;
-        const moves = await moveBooksToFolder(root, [book.id], target, { index: current });
-        undo.bookMoves.push(...moves);
-        results.push(moves.length > 0
-          ? { rel: entry.rel, status: 'moved', to: moves[0].to }
-          : { rel: entry.rel, status: 'unchanged', to: entry.rel });
+        bookPlans.push({ i, entry, book });
         continue;
       }
 
@@ -200,22 +204,54 @@ export async function moveEntries(
           touched = true;
           await removeBookRefs(root, [entry.rel]);
           undo.removedAliases.push({ rel: entry.rel, book: { id: book.id, title: book.title } });
-          results.push({ rel: entry.rel, status: 'alias_removed' });
+          results[i] = { rel: entry.rel, status: 'alias_removed' };
           continue;
         }
       }
 
       if (dirOf(entry.rel) === target) {
-        results.push({ rel: entry.rel, status: 'unchanged', to: entry.rel });
+        results[i] = { rel: entry.rel, status: 'unchanged', to: entry.rel };
         continue;
       }
-      const to = freeSourceRel(target, baseName(entry.rel), taken);
-      touched = true;
-      const done = await relocate(root, [{ from: entry.rel, to }], { index: current });
-      undo.moves.push(...done.filter(move => move.from === entry.rel));
-      results.push({ rel: entry.rel, status: 'moved', to });
+      plainPlans.push({ i, entry, to: freeSourceRel(target, baseName(entry.rel), taken) });
     } catch (e) {
-      results.push({ rel: entry.rel, status: 'failed', reason: messageOf(e) });
+      results[i] = { rel: entry.rel, status: 'failed', reason: messageOf(e) };
+    }
+  }
+
+  if (bookPlans.length > 0 || plainPlans.length > 0) {
+    const alsoMove = plainPlans.map(({ entry, to }) => ({ from: entry.rel, to }));
+    const current = indexFor(index, touched);
+    let done = new Map<string, string>();
+    let reason: string | undefined;
+    const onDone = (moves: readonly RelMove[]) => { done = new Map(moves.map(move => [move.from, move.to])); };
+    try {
+      if (bookPlans.length > 0) {
+        await moveBooksToFolder(root, bookPlans.map(plan => plan.book.id), target, { index: current, alsoMove, onDone });
+      } else {
+        await relocate(root, alsoMove, { index: current, onDone });
+      }
+    } catch (e) {
+      reason = messageOf(e);
+    }
+    for (const { i, entry, book } of bookPlans) {
+      const from = book.relPath ?? entry.rel;
+      const to = done.get(from);
+      if (to) {
+        undo.bookMoves.push({ from, to });
+        results[i] = { rel: entry.rel, status: 'moved', to };
+      } else {
+        results[i] = reason ? { rel: entry.rel, status: 'failed', reason } : { rel: entry.rel, status: 'unchanged', to: entry.rel };
+      }
+    }
+    for (const { i, entry } of plainPlans) {
+      const to = done.get(entry.rel);
+      if (to) {
+        undo.moves.push({ from: entry.rel, to });
+        results[i] = { rel: entry.rel, status: 'moved', to };
+      } else {
+        results[i] = { rel: entry.rel, status: 'failed', reason };
+      }
     }
   }
   return { results, undo };

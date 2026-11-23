@@ -81,6 +81,22 @@ describe('saveToLibrary', () => {
       .toBe('https://dengxia.example.com/1');
   });
 
+  it('X 账号订阅的条目（guid x:<id>）：整串推文照单收下，标 prebuilt，不按推文链接重抓', async () => {
+    const { deps, sources } = makeDeps();
+    const html = '<p>第一条</p><hr><p>第二条</p>';
+    await saveToLibrary(
+      makeItem({ guid: 'x:1', link: 'https://x.com/dotey/status/1', contentHtml: html }),
+      { ...FEED, url: 'https://x.com/dotey' },
+      deps,
+    );
+
+    expect(sources[0]).toMatchObject({
+      type: 'extension',
+      path: 'https://x.com/dotey/status/1',
+      extensionPayload: { url: 'https://x.com/dotey/status/1', html, prebuilt: true },
+    });
+  });
+
   it('只给摘要时按原文链接走 Readability', async () => {
     const { deps, sources } = makeDeps();
     await saveToLibrary(makeItem({ contentHtml: null }), FEED, deps);

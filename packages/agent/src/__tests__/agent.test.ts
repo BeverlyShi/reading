@@ -19,7 +19,7 @@ mkdirSync(join(wiki, 'topics'), { recursive: true });
 mkdirSync(join(skills, 'demo-skill'), { recursive: true });
 mkdirSync(dataDir, { recursive: true });
 writeFileSync(join(parent, 'CLAUDE.md'), 'PARENT-RULES-SHOULD-NOT-LOAD');
-writeFileSync(join(wiki, 'CLAUDE.md'), 'WIKI-RULES-LOADED');
+writeFileSync(join(wiki, 'CLAUDE.md'), '# Wiki 维护规范\n\nWIKI-SCHEMA-NOT-LOADED\n\n## 记住的事\n\n- WIKI-RULES-LOADED\n\n## 别的节\n\nAFTER-SECTION-NOT-LOADED\n');
 writeFileSync(join(wiki, 'topics', 'a.md'), '# A\n\nhello wiki');
 writeFileSync(join(base, 'secret.txt'), 'secret');
 writeFileSync(join(skills, 'demo-skill', 'SKILL.md'), '---\nname: demo-skill\ndescription: 演示用的 skill\n---\n\n正文');
@@ -67,11 +67,11 @@ describe('createWenjiAgent', () => {
     expect(agent.session.model?.id).toBe('deepseek-flash');
   });
 
-  it('工具：读文件三件 + 六件，没有写文件和执行命令（本机没 rg 时也没有 grep）', () => {
-    for (const name of ['read', 'ls', 'find', 'check_feeds', 'browse_topics', 'edit_page', 'manage_topics', 'manage_files', 'manage_feeds', 'get_app_context']) {
+  it('工具：文件和通用（没开 bash 时没有它，本机没 rg 时没有 grep）+ 深读五件 + fetch_url + web_search；老的六件都去掉了', () => {
+    for (const name of ['read', 'ls', 'find', 'write', 'edit', 'ask_user', 'check_feeds', 'manage_feeds', 'transcribe_media', 'import_file', 'check_maps', 'fetch_url', 'web_search']) {
       expect(agent.tools).toContain(name);
     }
-    for (const name of ['bash', 'write', 'edit', 'powershell']) {
+    for (const name of ['bash', 'powershell', 'edit_page', 'browse_topics', 'manage_files', 'manage_topics', 'save_component', 'get_app_context']) {
       expect(agent.tools).not.toContain(name);
     }
     expect(agent.session.agent.state.tools.map(t => t.name).sort()).toEqual([...agent.tools].sort());
@@ -81,6 +81,9 @@ describe('createWenjiAgent', () => {
     const prompt = agent.session.systemPrompt;
     expect(prompt).toContain('你是「深读」app 里的助手');
     expect(prompt).toContain('WIKI-RULES-LOADED');
+    // CLAUDE.md 只带「记住的事」那一节
+    expect(prompt).not.toContain('WIKI-SCHEMA-NOT-LOADED');
+    expect(prompt).not.toContain('AFTER-SECTION-NOT-LOADED');
     expect(prompt).not.toContain('PARENT-RULES-SHOULD-NOT-LOAD');
     expect(prompt).toContain('demo-skill');
     expect(prompt).not.toContain('Pi documentation');
@@ -101,8 +104,8 @@ describe('createWenjiAgent', () => {
     expect(JSON.stringify(res.content)).toContain('topics/a.md');
   });
 
-  it('写工具在 app 没开时如实报错', async () => {
-    await expect(tool('edit_page').execute('t5', { action: 'edit', title: 'A', old_text: 'x', new_text: 'y' }))
+  it('import_file 换成 manage_files import 交给 app，app 没开如实报错', async () => {
+    await expect(tool('import_file').execute('t5', { items: ['https://a.test'], to: 'topics' }))
       .rejects.toThrow(/app 没开/);
   });
 });

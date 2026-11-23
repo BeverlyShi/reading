@@ -1,0 +1,13 @@
+{
+ "code": 200,
+ "message": "OK",
+ "user": {
+  "screen_name": "dotey",
+  "url": "https://x.com/dotey",
+  "id": "3178231",
+  "name": "宝玉",
+  "description": "AI Engineer, dedicated to learning and disseminating knowledge about AI, software engineering, and engineering management.",
+  "avatar_url": "https://pbs.twimg.com/profile_images/561086911561736192/6_g58vEs_normal.jpeg",
+  "protected": false
+ }
+}

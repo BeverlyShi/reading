@@ -8,12 +8,16 @@
  *  1. LOCAL_MCP_TOOLS（读两件与 get_app_context）与 edit_page 的速递 create（kind=速递）**先试 app**：开着就转发过去
  *     （那侧能拉新、能现抓全文、写完速递订阅页立刻刷新），没开才在本进程里执行；
  *  2. 其余写工具（manage_feeds / manage_topics / manage_files / edit_page 的其余调用）一律转发，app 没开由 callApp 说清楚。
+ *
+ * 内置助手独有的 import_file / check_maps 先按 baseToolCall 换成 manage_files import / browse_topics map 再选路，
+ * 和外部 Claude 走同一份实现（app 侧也只认原来那几件）。
  */
 
 import {
   LOCAL_MCP_TOOLS,
   MCP_TOOLS,
   asString,
+  baseToolCall,
   browseTopics,
   checkFeeds,
   editPage,
@@ -64,10 +68,11 @@ function isDigestCreate(tool: string, args: Record<string, unknown>): boolean {
 }
 
 export async function execute(
-  tool: string,
-  args: Record<string, unknown>,
+  toolName: string,
+  rawArgs: Record<string, unknown>,
   ports: DispatchPorts,
 ): Promise<unknown> {
+  const { tool, args } = baseToolCall(toolName, rawArgs);
   if ((LOCAL_MCP_TOOLS as readonly string[]).includes(tool) || isDigestCreate(tool, args)) {
     // app 开着就交给它：同一份工具实现，但那侧的依赖带着拉新与抓全文，写完速递界面也能立刻刷新
     if (await ports.isAppRunning()) return ports.callApp(tool, args);

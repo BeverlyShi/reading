@@ -33,11 +33,11 @@ import { useBookStore } from '@/stores/bookStore';
 import { pinTopic, selectPinnedRels, unpinTopic, useTopicPinsStore } from '@/stores/topicPinsStore';
 import { useTopicsHomeRequestStore } from '@/stores/topicsHomeRequestStore';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
-import { setQuestionStatus, type QuestionStatus } from '@/services/wiki/frontmatter';
+import { parsePage, setQuestionStatus, type QuestionStatus } from '@/services/wiki/frontmatter';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
 import { deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
 import { createTopicFile, isValidTopicTitle, titleRuleMessage } from '@/services/topics/createTopic';
-import { dropTopicIntros, restoreTopicIntros } from '@/services/topics/topicIntro';
+import { dropTopicIntros, restoreTopicIntros, syncTopicIntroStatuses } from '@/services/topics/topicIntro';
 import { renameTopic } from '@/services/topics/renameTopic';
 import {
   exclusiveBookIdsForTopics, exclusiveTopicOutputs, topicMaterialBookIds,
@@ -51,6 +51,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { WikiRootPrompt, useWikiTree } from '@/components/wiki/WikiTabShared';
 import { KnowledgeMap } from '@/components/wiki/KnowledgeMap';
+import { cn } from '@/lib/utils';
 import { useRelationMap } from '@/components/wiki/useRelationMap';
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
 import { TopicsFolders } from '@/components/topics/TopicsFolders';
@@ -241,6 +242,9 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
       }
     }
     if (done.length) {
+      // 「主题介绍.md」那几行的状态跟着改
+      await syncTopicIntroStatuses(root, done.map(({ rel }) => ({ title: titleOf(rel), status })))
+        .catch(e => console.warn('[QuestionsPage] failed to sync topic intro status, skipped:', e));
       await refreshIndex().catch(() => {});
       const restore = done;
       const message = todo.length === 1
@@ -256,6 +260,8 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
                   await writeFile(root, rel, text);
                   await markUserEdit(root, rel, text).catch(() => { /* 归属记不上不影响写入 */ });
                 }
+                await syncTopicIntroStatuses(root, restore.map(({ rel, text }) => ({ title: titleOf(rel), status: parsePage(text).meta.status })))
+                  .catch(() => { /* 简介行改不回不影响撤销 */ });
                 await refreshIndex();
               } catch (e) {
                 toast.error(e instanceof Error ? e.message : i18n.t('topics:undoFailed'));
@@ -509,9 +515,10 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
     <div className="relative flex h-full min-h-0 flex-col bg-background">
       {/* 不放页名（侧栏「主题」已高亮），控件行比其它页低 8px，和红绿灯错开、上方整条留给拖窗 */}
       <div data-tauri-drag-region="deep" className="h-5.5 shrink-0" />
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto px-6 pb-[110px]">
+      <div ref={scrollRef} className={cn('min-h-0 flex-1 overflow-auto px-6', mapOn ? 'pb-6' : 'pb-[110px]')}>
         <section aria-label={t('home.title')}>
-          <div data-tauri-drag-region="deep" className={ZONE_HEAD}>
+          {/* 地图视图：返回行和地图工具条算同一组，去掉区头下边距，留出来的约 10px 只是两行按钮各自的上下余量 */}
+          <div data-tauri-drag-region="deep" className={cn(ZONE_HEAD, mapOn && 'mb-0')}>
             <h1 className="sr-only">{t('home.title')}</h1>
             {!mapOn && (
               <label className="flex h-7 w-[220px] items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-muted-foreground">
@@ -530,15 +537,15 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
             <TopicsMapToggle on={mapOn} onToggle={() => { setMapOn(on => !on); setEditingRel(null); clearSelection(); }} />
             <span className="flex-1" />
             {/* 只筛着一个状态时新建默认就是该状态；i18n-exception: 状态是落盘的 frontmatter 值 */}
-            <Button disabled={!root} onClick={() => setCreating(prefs.statuses.length === 1 ? prefs.statuses[0] : '未解答')} className="h-7 gap-1.5 px-3 text-xs">
+            {!mapOn && <Button disabled={!root} onClick={() => setCreating(prefs.statuses.length === 1 ? prefs.statuses[0] : '未解答')} className="h-7 gap-1.5 px-3 text-xs">
               <Plus className="size-3" />{t('newTopic')}
-            </Button>
+            </Button>}
           </div>
 
           {!root ? (
             <WikiRootPrompt hint={t('home.rootHint')} />
           ) : mapOn ? (
-            <div data-testid="topics-map" className="h-[calc(100vh-180px)] min-h-[540px] overflow-hidden rounded-xl border border-border bg-background p-3">
+            <div data-testid="topics-map" className="h-[calc(100vh-82px)] min-h-[420px] overflow-hidden">
               <div ref={setMapContainer} className="h-full" />
               {map.root && (
                 <KnowledgeMap

@@ -71,7 +71,7 @@ export function topicFileContent(status: QuestionStatus, bookIds: string[] = [])
 /**
  * 落一个新主题文件，返回它的 rel。标题非法直接抛错；文件已存在由 Rust 侧报错。
  * `seed: false` 给批量调用：调用方已经补播过骨架，不必每个文件播一次。
- * `intro` = 主题简介，补进 wiki 根的「主题介绍.md」（新建弹窗与 manage_topics 必传；旧分组迁移没有）。
+ * `intro` = 主题简介，补进 wiki 根的「主题介绍.md」那一行，带新主题的状态（新建弹窗与 manage_topics 必传；旧分组迁移没有，不补）。
  * 简介写不进去不影响主题本身，只记一条警告。
  */
 export async function createTopicFile(
@@ -92,7 +92,7 @@ export async function createTopicFile(
   await createFile(root, rel, content);
   await markUserEdit(root, rel, content).catch(() => { /* 归属记不上不影响新建 */ });
   if (opts?.intro?.trim()) {
-    await addTopicIntro(root, title, opts.intro).catch(e => {
+    await addTopicIntro(root, title, opts.intro, status).catch(e => {
       console.warn('[createTopic] failed to add topic intro, skipped:', title, e);
     });
   }

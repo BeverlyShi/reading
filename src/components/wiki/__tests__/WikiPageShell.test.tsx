@@ -17,7 +17,10 @@ import { useTopicDraftIndex } from '../useTopicDraftIndex';
 // 标签页按主题写 localStorage：用例之间清干净，免得上一条的标签被下一条恢复出来
 beforeEach(() => localStorage.clear());
 
-const shellBooks = vi.hoisted(() => ({ books: [] as Array<{ id: string; title: string; format: 'epub' | 'pdf' | 'article' | 'transcript'; createdAt: number }> }));
+const shellBooks = vi.hoisted(() => ({
+  books: [] as Array<{ id: string; title: string; format: 'epub' | 'pdf' | 'article' | 'transcript'; createdAt: number }>,
+  markOpened: vi.fn(),
+}));
 
 // 原文标签里的阅读器：渲染整个桩掉，但接真实的键盘 hook——Esc 让不让路要跟标签页的监听真打一场。
 // 目录开合是桩自己的状态，「打开目录」钮模拟阅读器里有东西可关
@@ -56,7 +59,10 @@ vi.mock('@/pages/TranscriptReaderPage', () => ({
   ),
 }));
 vi.mock('@/stores/bookStore', () => ({
-  useBookStore: (selector: (state: { books: typeof shellBooks.books }) => unknown) => selector({ books: shellBooks.books }),
+  useBookStore: Object.assign(
+    (selector: (state: { books: typeof shellBooks.books }) => unknown) => selector({ books: shellBooks.books }),
+    { getState: () => ({ books: shellBooks.books, markOpened: shellBooks.markOpened }) },
+  ),
 }));
 
 vi.mock('@/components/wiki/useRelationMap', () => ({
@@ -854,6 +860,8 @@ describe('WikiPageShell · 主题工作区', () => {
     // 不再出「整屏阅读」卡，也不去阅读壳
     expect(within(media).queryByRole('button', { name: '整屏阅读' })).not.toBeInTheDocument();
     expect(onOpenBook).not.toHaveBeenCalled();
+    // 每种格式点开都算读过（左栏未读点消掉），音视频也一样
+    for (const id of ['b1', 'b2', 'b3', 'b4']) expect(shellBooks.markOpened).toHaveBeenCalledWith(id);
   });
 
   it('摘录条目的「原文位置」：开原文标签并把位置交给阅读器，跳完清掉；再点不重复开标签', async () => {

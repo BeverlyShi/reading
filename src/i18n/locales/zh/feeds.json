@@ -46,7 +46,16 @@
     "feedGone": "这个订阅源已经不在了",
     "fetchFailed": "没拉下来",
     "noPublicFeed": "这个网站没有公开订阅源（RSS/Atom）。可以直接粘贴 feed 地址、rsshub:// 路由或第三方镜像地址",
-    "rssHubFailed": "这个 RSSHub 路由拉不动：{{reason}}"
+    "rssHubFailed": "这个 RSSHub 路由拉不动：{{reason}}",
+    "youtubeChannelFailed": "YouTube 频道页打不开：{{reason}}",
+    "youtubeChannelNotFound": "在这个 YouTube 页面里没找到频道，换成频道主页（youtube.com/@名字）再试",
+    "appleLookupFailed": "苹果播客查询失败：{{reason}}",
+    "appleNoFeed": "这档节目没有公开 RSS（可能是苹果独家），订阅不了",
+    "xiaoyuzhouFetchFailed": "小宇宙节目页打不开：{{reason}}",
+    "xiaoyuzhouParseFailed": "没能从小宇宙节目页读出单集，可能是小宇宙改版了",
+    "xAccountNotFound": "找不到这个 X 账号：@{{handle}}",
+    "xAccountFailed": "X 账号信息取不到：{{reason}}",
+    "xAlreadySubscribed": "已经订阅过 @{{handle}}（「{{title}}」），没有重复添加"
   },
   "addSource": {
     "saved": "已保存",
@@ -63,7 +72,7 @@
     "title": "添加来源",
     "description": "贴一个网站首页或 feed 地址就行，会自动找到订阅地址。",
     "pasteLabel": "粘贴地址",
-    "pastePlaceholder": "粘贴网址、feed 地址或 rsshub:// 路由",
+    "pastePlaceholder": "粘贴网址、feed 地址、X 账号（@名字）或 rsshub:// 路由",
     "pasteAria": "添加订阅源",
     "adding": "添加中…",
     "add": "添加",
@@ -181,6 +190,8 @@
     "next": "下一篇",
     "excerptHint": "摘录后自动收录到「待整理」",
     "fetchingContent": "正在获取全文…",
+    "audioPlayer": "单集音频",
+    "audioFailed": "音频加载不出来，可以去原文页收听",
     "titleOnly": "这个源只给了标题，正文要到原文去看。",
     "openInBrowser": "在浏览器打开原文"
   },
@@ -215,7 +226,8 @@
     "more": "更多操作",
     "moreAria": "更多操作：{{title}}",
     "interval": "拉取频率",
-    "rename": "重命名"
+    "rename": "重命名",
+    "showReposts": "显示转推"
   },
   "stream": {
     "onlyThisFeed": "只看这个源",
@@ -277,12 +289,13 @@
     "searchItems": "搜索标题、摘要或订阅源…",
     "markAllSeen": "当前全部已看",
     "manageFeeds": "管理订阅源",
-    "backToFeeds": "返回订阅"
+    "backToFeeds": "返回订阅",
+    "backToList": "返回列表"
   },
   "exportFileName": "闻记订阅源.opml",
   "addPanel": {
     "title": "添加订阅源",
-    "inputPlaceholder": "粘贴网址直接添加，或输入关键词搜索推荐的源",
+    "inputPlaceholder": "粘贴网址或 X 账号（@名字）直接添加，或输入关键词搜索推荐的源",
     "inputAria": "粘贴网址或搜索推荐的源",
     "clear": "清空",
     "categories": "推荐源分类",
@@ -293,6 +306,9 @@
     "matching": "推荐源里匹配「{{q}}」的",
     "noMatch": "推荐源里没有找到「{{q}}」",
     "noMatchHint": "有它的网址的话，直接粘贴到上面就能添加",
+    "podcasts": "播客",
+    "podcastSearching": "正在搜索苹果播客…",
+    "podcastEpisodes_other": "{{count}} 集",
     "unsubscribeHint": "点一下取消订阅",
     "identifying": "正在识别这个网址…",
     "latest": "最近更新",

@@ -212,6 +212,8 @@
     "openSource": "打开来源",
     "removeCitation": "去掉出处",
     "hintPage": "{{type}} · {{title}}",
+    "previewEmpty": "还没有正文",
+    "previewKeys": "⇧ 点击在右侧打开 · ⌘ 点击在后台打开",
     "hintSource": "原文 · {{title}}"
   },
   "readingView": {

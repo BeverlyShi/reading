@@ -22,7 +22,7 @@
 import { describe, it, expect } from 'vitest';
 
 import {
-  TOOLS, TOOLS_EN, toolDefs, toolDefSources, toolRulesPrompt, MCP_TOOLS, LOCAL_MCP_TOOLS, PENDING_TOOLS,
+  TOOLS, TOOLS_EN, toolDefs, toolDefSources, agentToolDefs, AGENT_TOOLS, AGENT_TOOLS_EN, AGENT_TOOL_NAMES, baseToolCall, toolRulesPrompt, MCP_TOOLS, LOCAL_MCP_TOOLS, PENDING_TOOLS,
   pendingToolError, type McpJsonSchema, type McpToolDefOut,
 } from '@reading/core/tools';
 // @ts-expect-error mcpb-bridge 是纯 JS 包，没有类型声明（批 6 会随薄桥一起删）
@@ -69,8 +69,24 @@ describe('MCP 工具定义', () => {
     }
   });
 
-  it('每件的 description 都是一整篇提示词，不是一句话说明', () => {
-    for (const item of ZH) expect(item.description.length).toBeGreaterThan(200);
+  it('每件的 description 不止一句话（A7 精简后转写一件也有百来字）', () => {
+    for (const item of ZH) expect(item.description.length).toBeGreaterThan(100);
+  });
+
+  it('A7 精简：订阅两件、转写的说明 + 参数说明比精简前（main 上约 3700 / 5200 / 1000 字）减一半以上', () => {
+    const chars = (def: McpToolDefOut) => allDescriptions(def).reduce((sum, text) => sum + text.length, 0);
+    expect(chars(tool('check_feeds'))).toBeLessThan(1832);
+    expect(chars(tool('manage_feeds'))).toBeLessThan(2601);
+    expect(chars(tool('transcribe_media'))).toBeLessThan(521);
+  });
+
+  it('内置助手与外部 Claude 共用的几件不点名对方没有的工具', () => {
+    for (const lang of ['zh', 'en'] as const) {
+      for (const def of agentToolDefs(lang)) {
+        const text = allDescriptions(def).join('\n');
+        expect(text, `${lang} ${def.name}`).not.toMatch(/browse_topics|edit_page|manage_files|manage_topics|get_app_context|\bls\b|\bbash\b/);
+      }
+    }
   });
 
   it('写入工具点明会写数据，否则模型会当成只读工具随手调', () => {
@@ -78,8 +94,9 @@ describe('MCP 工具定义', () => {
   });
 
   it('点了名的操作直接做；取消关注用户自己导入的源要先提醒、确认后带 confirm 再调', () => {
-    for (const name of ['manage_feeds', 'manage_topics', 'manage_files']) expect(tool(name).description).toMatch(/直接做/);
-    expect(tool('manage_feeds').description).toMatch(/第一次调用不会删/);
+    // manage_feeds 的「直接做」随 A7 挪进内置助手的系统提示词；它的确认规则写在 confirm 参数上
+    for (const name of ['manage_topics', 'manage_files']) expect(tool(name).description).toMatch(/直接做/);
+    expect(tool('manage_feeds').inputSchema.properties.confirm.description).toMatch(/第一次调用不会删/);
     expect(tool('manage_feeds').inputSchema.properties.confirm.type).toBe('boolean');
   });
 
@@ -101,9 +118,9 @@ describe('MCP 工具定义', () => {
 
   it('五件都把 action 做成必填枚举，不靠参数组合隐式判断', () => {
     for (const [name, actions] of [
-      ['check_feeds', ['list', 'read']],
+      ['check_feeds', ['list', 'read', 'mark']],
       ['browse_topics', ['list', 'search', 'read', 'map']],
-      ['manage_feeds', ['list', 'follow', 'unfollow', 'update', 'mark']],
+      ['manage_feeds', ['list', 'follow', 'unfollow', 'update', 'category']],
       ['manage_topics', ['create', 'rename', 'set_status', 'delete']],
       ['manage_files', ['import', 'mkdir', 'move', 'rename', 'delete', 'add_alias', 'remove_alias']],
       ['edit_page', ['create', 'edit']],
@@ -142,6 +159,46 @@ describe('MCP 工具定义', () => {
     expect(tool('browse_topics').description).toMatch(/map/);
   });
 
+  it('订阅两件重分：mark 在 check_feeds（参数照搬原 manage_feeds 的 mark），manage_feeds 只管整理订阅', () => {
+    const check = tool('check_feeds').inputSchema.properties;
+    expect(check.status.enum).toEqual(['unseen', 'seen', 'saved', 'all', 'deleted']);
+    for (const key of ['items', 'all', 'confirm', 'feeds', 'categories', 'period']) expect(check[key], key).toBeDefined();
+    const manage = tool('manage_feeds').inputSchema.properties;
+    for (const gone of ['status', 'items', 'period']) expect(manage[gone], gone).toBeUndefined();
+    expect(tool('check_feeds').annotations?.readOnlyHint).toBe(false);
+  });
+
+  it('内置助手的深读工具单列一份：订阅两件、转写与对外同一对象，另加 import_file / check_maps；对外清单里没有这两件', () => {
+    for (const lang of ['zh', 'en'] as const) {
+      const defs = agentToolDefs(lang);
+      expect(defs.map(def => def.name)).toEqual(['check_feeds', 'manage_feeds', 'transcribe_media', 'import_file', 'check_maps']);
+      const outside = toolDefs(lang);
+      for (const name of ['check_feeds', 'manage_feeds', 'transcribe_media']) {
+        expect(defs.find(def => def.name === name)).toEqual(outside.find(def => def.name === name));
+      }
+    }
+    expect(AGENT_TOOL_NAMES).toEqual(['check_feeds', 'manage_feeds', 'transcribe_media', 'import_file', 'check_maps']);
+    expect(MCP_TOOLS).not.toContain('import_file');
+    expect(MCP_TOOLS).not.toContain('check_maps');
+    // 中英两版结构一致
+    for (const name of ['import_file', 'check_maps']) {
+      const zh = AGENT_TOOLS.find(def => def.name === name)!;
+      const en = AGENT_TOOLS_EN.find(def => def.name === name)!;
+      expect(Object.keys(en.inputSchema.properties)).toEqual(Object.keys(zh.inputSchema.properties));
+      expect(en.inputSchema.required).toEqual(zh.inputSchema.required);
+    }
+    expect(agentToolDefs('zh').find(def => def.name === 'import_file')!.inputSchema.required).toEqual(['to']);
+    expect(agentToolDefs('zh').find(def => def.name === 'check_maps')!.inputSchema.required).toEqual(['title']);
+  });
+
+  it('import_file / check_maps 执行时换成 manage_files import / browse_topics map（同一份实现）', () => {
+    expect(baseToolCall('import_file', { items: ['https://a'], to: 'X' }))
+      .toEqual({ tool: 'manage_files', args: { items: ['https://a'], to: 'X', action: 'import' } });
+    expect(baseToolCall('check_maps', { title: 'T', hops: 2 }))
+      .toEqual({ tool: 'browse_topics', args: { title: 'T', hops: 2, action: 'map' } });
+    expect(baseToolCall('check_feeds', { action: 'list' })).toEqual({ tool: 'check_feeds', args: { action: 'list' } });
+  });
+
   it('六件全部接线：待实现表已空（函数留着，下一轮再先放后做）', () => {
     expect(PENDING_TOOLS).toEqual({});
     for (const name of MCP_TOOLS) expect(PENDING_TOOLS[name]).toBeUndefined();
@@ -150,7 +207,7 @@ describe('MCP 工具定义', () => {
 
   it('check_feeds：分类、只读不标已看、读速递的 digest 都摆出来；速递素材不再是单独的 action', () => {
     const props = tool('check_feeds').inputSchema.properties;
-    expect(props.category).toBeDefined();
+    expect(props.categories).toBeDefined();
     expect(props.mark_seen.type).toBe('boolean');
     expect(props.digest.type).toBe('string');
     expect(tool('check_feeds').description).not.toMatch(/digest_material/);
@@ -203,15 +260,17 @@ describe('MCP 工具定义', () => {
     expect(tool('get_app_context').annotations?.title).toBe('看 app 现场');
   });
 
-  it('transcribe_media：book_id 必传、cleanup / force 可选；说明写明自付费先报费用、调了不用等、没 Key 别重试；不进本地档', () => {
+  it('transcribe_media：path 与 book_id 至少给一个（都不必填）、cleanup / force 可选；说明写明自付费先报费用、调了不用等、没 Key 别重试；不进本地档', () => {
     const def = tool('transcribe_media');
-    expect(def.inputSchema.required).toEqual(['book_id']);
+    expect(def.inputSchema.required).toBeUndefined();
+    expect(def.inputSchema.properties.path.type).toBe('string');
+    expect(def.inputSchema.properties.book_id.type).toBe('string');
     expect(def.inputSchema.properties.cleanup.type).toBe('boolean');
     expect(def.inputSchema.properties.force.type).toBe('boolean');
     expect(def.description).toMatch(/用户自付费/);
     expect(def.description).toMatch(/调用前先把这份音视频的时长/);
     expect(def.description).toMatch(/立刻返回、不等结果/);
-    expect(def.description).toMatch(/不要反复重试/);
+    // 「没 Key 别重试」在报错里（transcribeMedia.test 守着）
     expect(LOCAL_MCP_TOOLS as readonly string[]).not.toContain('transcribe_media');
   });
 
@@ -311,7 +370,7 @@ describe('MCP 工具定义 · 中英两版', () => {
   it('英文版也守住硬规则：写工具点明写数据、不自动新建主题、自己导入的源先提醒', () => {
     for (const name of WRITE_TOOLS) expect(en(name).description).toMatch(/really writes/);
     expect(en('manage_files').description).toMatch(/not created automatically/);
-    expect(en('manage_feeds').description).toMatch(/confirm: true/);
+    expect(en('manage_feeds').inputSchema.properties.confirm.description).toMatch(/first call deletes nothing/);
   });
 
   it('注解两版都有：title 中英不同，其余布尔值一致', () => {

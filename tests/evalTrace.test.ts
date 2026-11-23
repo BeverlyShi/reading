@@ -36,6 +36,15 @@ describe('isInterceptedWrite（dry 模式拦哪些调用）', () => {
     expect(isInterceptedWrite('edit_page', { action: 'create' })).toBe(true);
     expect(isInterceptedWrite('check_feeds', { action: 'list' })).toBe(false);
   });
+
+  it('内置助手的写：check_feeds mark、import_file、write / edit 拦下；check_maps 不拦', () => {
+    expect(isInterceptedWrite('check_feeds', { action: 'mark', status: 'seen', all: true })).toBe(true);
+    expect(isInterceptedWrite('check_feeds', { action: 'read', item: 'x' })).toBe(false);
+    expect(isInterceptedWrite('import_file', { items: ['https://a'], to: 'X' })).toBe(true);
+    expect(isInterceptedWrite('write', { path: 'a.md', content: 'x' })).toBe(true);
+    expect(isInterceptedWrite('edit', { path: 'a.md', edits: [] })).toBe(true);
+    expect(isInterceptedWrite('check_maps', { title: 'A' })).toBe(false);
+  });
 });
 
 describe('createTraceCollector', () => {

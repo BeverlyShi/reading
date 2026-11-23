@@ -28,6 +28,16 @@ export type AppContextView =
   | 'document'
   | 'other';
 
+/** 开着的一个应用：内置助手的位置行据此提示「先 tool_search 加载这些工具」 */
+export interface AppContextApp {
+  id: string;
+  name: string;
+  /** 一句话介绍 */
+  summary: string;
+  /** 这个应用的工具名 */
+  tools: string[];
+}
+
 /** get_app_context 的返回：app 侧与无头侧同一个形状，无头侧只有前两项与 note */
 export interface AppContext {
   app_running: boolean;
@@ -37,6 +47,10 @@ export interface AppContext {
   view?: AppContextView;
   /** 当前主题名 */
   topic?: string;
+  /** 当前主题的文件夹（wiki 里的相对路径）；老布局没有主题文件夹时省略 */
+  topic_folder?: string;
+  /** 当前主题的一句话简介（主题介绍.md 里这个主题那一行的第一句）；没写简介就省略 */
+  topic_intro?: string;
   /** 当前页面（wiki 页 / 文档）：kind 用 browse_topics 的那套类型说法，path 可原样填回 browse_topics 的 read（path） */
   page?: { title: string; kind: string; path: string };
   /** 当前资料：path 可原样填回 browse_topics 的 read（path），short_id 填回 title；没落盘的资料没有 path */
@@ -45,9 +59,11 @@ export interface AppContext {
   feed_item?: { title: string; short_id: string };
   /** 正在看的速递是哪一天（YYYY-MM-DD）：可原样填回 check_feeds read 的 digest */
   digest?: string;
-  /** 选中文字，≤ SELECTION_MAX 字，超出截断并在末尾加「…」 */
+  /** 选中文字，≤ SELECTION_MAX 字，超出截断并在末尾加「…」；调用时带 `{ full: true }`（内置助手）给全文 */
   selection?: string;
   open_tabs?: { title: string; kind: string }[];
+  /** 开着的应用（应用系统还没做，现在不给） */
+  apps?: AppContextApp[];
   /** 给模型的一句提示 */
   note?: string;
 }

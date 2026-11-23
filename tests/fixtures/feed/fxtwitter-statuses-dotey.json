@@ -1,0 +1,358 @@
+{
+ "code": 200,
+ "results": [
+  {
+   "type": "status",
+   "url": "https://x.com/dotey/status/2124756676607627434",
+   "id": "2124756676607627434",
+   "text": "Meta 首席 AI 官 Alexandr Wang 发表长文《Superintelligence is Arriving》（超级智能正在到来）。他的结论是：\nAI 现在缺的不是智力，而是各行业的专门知识和实验条件；他同时反对把社会交给 AI，认为整个行业需要换一条路走。\n\nAI 协助证明黎曼猜想这件事是个转折点，在大多数学过数学的人眼里，证明黎曼猜想是人类最高的智力成就；很多物理学家也会同意，跟它比起来，研制原子弹只算一道家庭作业题。\n\n【文章的四个主要论点】\n\n1. AIME 是第一个信号。\n\nAIME（美国数学邀请赛）是美国高中生参加的数学竞赛。2024 年 12 月，OpenAI 的 o3 模型在 AIME 上几乎拿了满分。AIME 最难的题比顶尖工程师和企业管理者日常要解决的问题难得多。\n\n模型现在已经够聪明，缺的是各行业的专门知识、背景信息和实际操作经验。过去两年补上这些之后，写代码这件事已经几乎被解决，模型的网络攻防能力变得很强，还能自己连续完成多步任务，成了通用助手。\n\n2. 黎曼猜想比几乎所有领域的难题都难。\n\n如果说 AIME 只是青少年的课外活动，黎曼猜想则可能是人类提出过的最难的智力问题。\n\n模型要在各个领域远超人类，剩下的障碍已经不是智力，而是各领域的专门知识、配套的工程搭建和实验。AI 很可能成为几乎所有领域进步的最大贡献者。\n\n3. AI 研究本身也会被自动化。\n\nAI 研究比证明黎曼猜想容易得多，模型会聪明到能完成全部 AI 研究，也就是自己改进自己，而且在这件事上远超人类。\n\n生物、武器、经济等领域的研究也会被大幅加速，速度可能快到人类看不懂、也监督不过来。\n\n4. 不能接受把社会交给 AI。\n\n人类很难控制一个完全不受约束、不断自我升级的 AI，也很难控制一个在每个领域都比人类聪明能干 1000 倍的超级智能。\n\nAI 行业里一种普遍的想法：认为超级智能一定会来，唯一要解决的问题只是怎么安全地造出来。社会不应该接受这种移交，要造的技术应该让所有人拥有更多自主权和能力。\n\n他相信这能做到，但可能需要整个行业采取和眼下默认路线明显不同的做法。文章没有具体说明这些做法是什么。",
+   "author": {
+    "screen_name": "dotey",
+    "url": "https://x.com/dotey",
+    "id": "3178231",
+    "name": "宝玉",
+    "avatar_url": "https://pbs.twimg.com/profile_images/561086911561736192/6_g58vEs_200x200.jpeg"
+   },
+   "created_at": "Mon Nov 23 06:47:22 +0000 2026",
+   "created_timestamp": 1795416442,
+   "is_note_tweet": true,
+   "lang": "zh",
+   "replying_to": null,
+   "media": {},
+   "quote": {
+    "type": "status",
+    "url": "https://x.com/alexandr_wang/status/2124636606959345776",
+    "id": "2124636606959345776",
+    "text": "https://x.com/i/article/2124634870681063424",
+    "author": {
+     "screen_name": "alexandr_wang",
+     "url": "https://x.com/alexandr_wang",
+     "id": "615818451",
+     "name": "Alexandr Wang",
+     "avatar_url": "https://pbs.twimg.com/profile_images/1631421210205749248/uohbT_40_200x200.jpg"
+    },
+    "created_at": "Sun Nov 22 22:50:15 +0000 2026",
+    "created_timestamp": 1795387815,
+    "is_note_tweet": false,
+    "lang": null,
+    "replying_to": null,
+    "media": {},
+    "reposted_by": null,
+    "article": {
+     "id": "2124634870681063424",
+     "title": "Superintelligence is Arriving",
+     "preview_text": "Superintelligence is arriving. How humanity acts over the next year will have great consequence on what future world we live in.\nAs someone who has spent much of my life in math and science, I see the"
+    }
+   },
+   "reposted_by": null
+  },
+  {
+   "type": "status",
+   "url": "https://x.com/kingluffywang/status/2124648451518738686",
+   "id": "2124648451518738686",
+   "text": "布伦南： 总统说过黄仁勋应该官复原职，而你曾表示董事会需要从外部物色人选。\n\n贝森特： 嗯，黄仁勋现在确实算是在“外部”了。\n\n布伦南： 你的意思是，你认为让他回去掌管公司是个好主意吗？\n\n贝森特： 我认为我们得看看最终责任在谁。你知道的，公司底层究竟是哪些恶意行为者造成了这次的违规问题。",
+   "author": {
+    "screen_name": "kingluffywang",
+    "url": "https://x.com/kingluffywang",
+    "id": "1377660360862351514",
+    "name": "北美王路飞",
+    "avatar_url": "https://pbs.twimg.com/profile_images/1566823398885441537/AymfNGhx_200x200.jpg"
+   },
+   "created_at": "Sun Nov 22 23:37:19 +0000 2026",
+   "created_timestamp": 1795390639,
+   "is_note_tweet": false,
+   "lang": "zh",
+   "replying_to": null,
+   "media": {},
+   "quote": {
+    "type": "status",
+    "url": "https://x.com/Acyn/status/2124529933649383716",
+    "id": "2124529933649383716",
+    "text": "Brennan: The president said Jensen Huang should get his job back. You said the board of directors needs to go to the outside.\n\nBessent: Well, Jensen is on the outside now.\n\nBrennan: Are you saying that you think it would be a good idea for him to go back and run the company?\n\nBessent: I think we have to see where the buck stops. You know, what were these malicious actors down at the bottom of the company who were responsible for the noncompliance.",
+    "author": {
+     "screen_name": "Acyn",
+     "url": "https://x.com/Acyn",
+     "id": "16635277",
+     "name": "Acyn",
+     "avatar_url": "https://pbs.twimg.com/profile_images/1332231334761119745/wMzlpuHi_200x200.jpg"
+    },
+    "created_at": "Sun Nov 22 15:46:22 +0000 2026",
+    "created_timestamp": 1795362382,
+    "is_note_tweet": true,
+    "lang": "en",
+    "replying_to": null,
+    "media": {
+     "all": [
+      {
+       "type": "video",
+       "id": "2124529275881811968",
+       "url": "https://video.twimg.com/amplify_video/2124529275881811968/vid/avc1/1280x720/nfuDim3cgjR7FHfR.mp4?tag=16",
+       "thumbnail_url": "https://pbs.twimg.com/amplify_video_thumb/2124529275881811968/img/kwczmteZQBWc_o3y.jpg",
+       "width": 1280,
+       "height": 720,
+       "duration": 95.795
+      }
+     ],
+     "videos": [
+      {
+       "type": "video",
+       "id": "2124529275881811968",
+       "url": "https://video.twimg.com/amplify_video/2124529275881811968/vid/avc1/1280x720/nfuDim3cgjR7FHfR.mp4?tag=16",
+       "thumbnail_url": "https://pbs.twimg.com/amplify_video_thumb/2124529275881811968/img/kwczmteZQBWc_o3y.jpg",
+       "width": 1280,
+       "height": 720,
+       "duration": 95.795
+      }
+     ]
+    },
+    "reposted_by": null
+   },
+   "reposted_by": {
+    "id": "3178231",
+    "name": "宝玉",
+    "screen_name": "dotey",
+    "avatar_url": "https://pbs.twimg.com/profile_images/561086911561736192/6_g58vEs_200x200.jpeg",
+    "url": "https://x.com/dotey"
+   }
+  },
+  {
+   "type": "thread",
+   "conversation_id": "2124603209394078089",
+   "statuses": [
+    {
+     "type": "status",
+     "url": "https://x.com/dotey/status/2124603209394078089",
+     "id": "2124603209394078089",
+     "text": "Agent 说“验证完了”，怎么才能真的信它？\n\n很多朋友都被 Agent 坑过：它信誓旦旦说做好了、验证完了，你信以为真，上线后发现压根没做好。被老板骂完回头找它，它认错态度很好，下次还是一样。\n\n问题出在我们让它验证的方式上：Agent 不知道什么叫“做好了”，你也没有低成本的办法确认它真的做好了。分享五条我在用 Agent 做验证时的经验。\n\n一、不要依赖对抗式验证\n\n对抗式验证就是让另一个甚至多个 Agent 来检查结果，执行的 Agent 根据反馈改进，再检查、再改进，直到完成为止。\n\n听起来很好，实际上经常无法收敛。尤其是不太聪明的模型，大部分时候是越改越糟，还浪费了很多 Token。\n\n原因是缺少统一的验收标准。负责检查的 Agent 并不一定知道完整的上下文，也不知道准确的验收标准，于是自作主张提一堆意见，执行的 Agent 再照单全收，结果就越改越偏。\n\n二、给出清晰的验收标准，再给一个能验收的环境\n\n举个例子，你把设计稿交给 Agent，说：“帮我把这几个设计稿做成页面”，通常它会给你一个差不多的结果，有时候出入还很大。\n\n换一个说法：“帮我把这几个设计稿做成页面，完成后请对网页截图，对比设计稿，要求像素一个都不要差”。这时候 Agent 做完不会轻易交差，它会截图，写工具对比截图和设计稿的像素差异，返工重做，直到像素真的一个都不差。\n\n大部分时候我们并不需要一个像素都不差，有些偏差可以接受。重点是让它知道验收标准是什么，并且手里有办法自己去验。\n\n三、越早验证，返工成本越低\n\n尽早验证在传统软件工程里是常识，是大量血泪教训换来的。只是现在 Vibe Coding 让生成代码的成本大幅降低，非专业人士越来越多，大家渐渐忘了写代码之前还有三道关：\n\n可行性分析：这个项目真的值得做吗？做出来会有人用吗？投入产出比合算吗？\n\n原型开发：先做基本的交互，用模拟数据低成本做出一个可运行的原型，快速验证方向对不对，不对马上调整。现在 Agent 做原型已经很强了，比如 Claude Design（或者本地版的 http://github.com/jimliu/open-artifact），做出来的东西和最终结果看起来没什么差别，成本低得多，速度也快。\n\n系统设计：技术选型、模块划分、数据结构、数据库设计、API Schema 这些。设计没做好，系统也能跑，但将来维护成本要高不少。Agent 能力虽然强，选的技术方案并不总是最好的。动手实现之前，先让它写一份技术方案文档，你大概看看：一方面帮你理解项目是怎么实现的，另一方面能及时纠正潜在问题，避免做完再返工。\n\n四、让 Agent 提供证据，降低你的验收成本\n\n人在 Loop 里是必不可少的，完全交给 AI，大概率只能收获 AI Slop。但人的验收能力是瓶颈，要确认的东西太多会很累。我最近用 Antigravity，跨 Workspace 每读一个文件都要我手工确认一遍，简直快崩溃了。\n\n所以要把人确认的成本降到最低：能快速判断结果对不对，快速指出哪里有问题。\n\n最简单的方式，是让 Agent 提供截图、录屏、可视化的 HTML 报告。Agent 在截图过程中自己也能发现一些问题，但截图最大的价值，是让人一眼就能看出问题。\n\n想象一下，你是老板，员工来汇报工作，一页密密麻麻的 Word 文档和三页漂亮的 PPT，哪个更容易看？\n\n我现在最常用的几个做法：\n\n- 开发新功能，让它提供新功能的截图\n- 修 bug，让它提供修改前和修改后的截图对比\n- 让它自己模拟 API 响应数据，动态生成各种不同场景的截图，完全不需要服务端配合（虽然我还没搞明白它是怎么模拟的）\n\n五、代码审查聚焦于真正的问题\n\nAgent 生成代码的速度太快，瓶颈已经转移到了代码审查和验证上。代码审查不太可能完全靠人来做了，但人参与仍然有意义，只是方式要调整：\n\n- PR 尽可能小。这样 Agent 审起来准确率更高，人也看得过来。\n- 让 Agent 审，但不全信它的结论。审查结果要分级，人只盯 P0、P1 级别的问题，尤其是安全和性能问题，人工甄别一下，必要时让 Agent 解读、在本地验证。\n- 细枝末节放过去。代码规范、最佳实践这类问题，不用太在意。\n\n最后\n\n这五条说的是同一件事：Agent 说的“做好了”不能直接当结论用，得让它变成你能检查的东西。\n\n- 动手之前，告诉它什么叫做好了\n- 动手之前，先用原型和方案文档把方向验一遍\n- 做完之后，让它拿截图和对比来证明\n- 你自己的精力，只花在最要紧的问题上",
+     "author": {
+      "screen_name": "dotey",
+      "url": "https://x.com/dotey",
+      "id": "3178231",
+      "name": "宝玉",
+      "avatar_url": "https://pbs.twimg.com/profile_images/561086911561736192/6_g58vEs_200x200.jpeg"
+     },
+     "created_at": "Sun Nov 22 20:37:32 +0000 2026",
+     "created_timestamp": 1795379852,
+     "is_note_tweet": true,
+     "lang": "zh",
+     "replying_to": null,
+     "media": {
+      "all": [
+       {
+        "type": "photo",
+        "id": "2124603202892967936",
+        "url": "https://pbs.twimg.com/media/HXwbWz0XsAAQYvF.jpg?name=orig",
+        "width": 1024,
+        "height": 572
+       }
+      ],
+      "photos": [
+       {
+        "type": "photo",
+        "id": "2124603202892967936",
+        "url": "https://pbs.twimg.com/media/HXwbWz0XsAAQYvF.jpg?name=orig",
+        "width": 1024,
+        "height": 572
+       }
+      ]
+     },
+     "reposted_by": null
+    },
+    {
+     "type": "status",
+     "url": "https://x.com/dotey/status/2124638072981643530",
+     "id": "2124638072981643530",
+     "text": "谢谢 yangyi 补充，不是说让 Agent 帮忙验证没有价值，重点是不要过于依赖，并且要提供清晰的、统一的验证标准\nhttps://x.com/yangyi/status/2124636990826029214?a=f0ycgkHhAWoTvdMMEOI&s=20",
+     "author": {
+      "screen_name": "dotey",
+      "url": "https://x.com/dotey",
+      "id": "3178231",
+      "name": "宝玉",
+      "avatar_url": "https://pbs.twimg.com/profile_images/561086911561736192/6_g58vEs_200x200.jpeg"
+     },
+     "created_at": "Sun Nov 22 22:56:05 +0000 2026",
+     "created_timestamp": 1795388165,
+     "is_note_tweet": false,
+     "lang": "zh",
+     "replying_to": {
+      "screen_name": "dotey",
+      "status": "2124603209394078089",
+      "url": "https://x.com/dotey/status/2124603209394078089",
+      "profile_url": "https://x.com/dotey"
+     },
+     "media": {},
+     "quote": {
+      "type": "status",
+      "url": "https://x.com/yangyi/status/2124636990826029214",
+      "id": "2124636990826029214",
+      "text": "可被verified评估检验的任务往往都更好Loop\n这些技巧分享非常实用👍🏻\n\n对于第一个技巧，我做一些补充：\n\n确实像第一个技巧提到的，当Agent不了解上下文时，会导致检查和修改无法收敛，消耗大量token\n\n但换一个角度看，我认为这部分是可以优化的，毕竟我们构建可验证的任务时，在任务开始前其实就已经拥有验证的规则和边界要求了\n\n就像是以前做测试用例，需求在进入开发的时候就要完成测试用例评审一样\n\n简单的任务确实单靠自检就足够了，但对于结果出现异常时造成影响损失较大的任务，我仍然建议做交叉检查\n\n大家在跑任务的过程中会有体感，绝大部分情况下，Agents自己做检验，是容易监守自盗的\n\n这也不难理解，就像我们自己做题，自己检查，往往检查不到自己的错误一样，因为我们已经形成了固有的思维链路，检查往往会重新陷入那个错误路线（当然，也存在部分检查优化了结果）\n\n关键任务节点坚持自检+他检，做交叉验证\n代价虽然是要消耗更多的token，但收益也显而易见，会获得更强的准确性和稳定性",
+      "author": {
+       "screen_name": "yangyi",
+       "url": "https://x.com/yangyi",
+       "id": "3122661542",
+       "name": "Yangyi",
+       "avatar_url": "https://pbs.twimg.com/profile_images/2006199964930879488/FCF1YJ0u_200x200.jpg"
+      },
+      "created_at": "Sun Nov 22 22:51:47 +0000 2026",
+      "created_timestamp": 1795387907,
+      "is_note_tweet": true,
+      "lang": "zh",
+      "replying_to": null,
+      "media": {},
+      "quote": {
+       "type": "tombstone",
+       "url": "https://x.com/i/status/2124603209394078089",
+       "id": "2124603209394078089"
+      },
+      "reposted_by": null
+     },
+     "reposted_by": null
+    }
+   ],
+   "truncated": false
+  },
+  {
+   "type": "status",
+   "url": "https://x.com/dotey/status/2124606755569090997",
+   "id": "2124606755569090997",
+   "text": "注意这个账号，是假的，链接也不要点，不是官方的",
+   "author": {
+    "screen_name": "dotey",
+    "url": "https://x.com/dotey",
+    "id": "3178231",
+    "name": "宝玉",
+    "avatar_url": "https://pbs.twimg.com/profile_images/561086911561736192/6_g58vEs_200x200.jpeg"
+   },
+   "created_at": "Sun Nov 22 20:51:38 +0000 2026",
+   "created_timestamp": 1795380698,
+   "is_note_tweet": false,
+   "lang": "zh",
+   "replying_to": null,
+   "media": {
+    "all": [
+     {
+      "type": "photo",
+      "id": "2124606674887389184",
+      "url": "https://pbs.twimg.com/media/HXweg6AWMAAyNVd.jpg?name=orig",
+      "width": 1196,
+      "height": 2342
+     }
+    ],
+    "photos": [
+     {
+      "type": "photo",
+      "id": "2124606674887389184",
+      "url": "https://pbs.twimg.com/media/HXweg6AWMAAyNVd.jpg?name=orig",
+      "width": 1196,
+      "height": 2342
+     }
+    ]
+   },
+   "reposted_by": null
+  },
+  {
+   "type": "status",
+   "url": "https://x.com/dotey/status/2124574720628531999",
+   "id": "2124574720628531999",
+   "text": "@someone_else 同意",
+   "author": {
+    "screen_name": "dotey",
+    "url": "https://x.com/dotey",
+    "id": "3178231",
+    "name": "宝玉",
+    "avatar_url": "https://pbs.twimg.com/profile_images/561086911561736192/6_g58vEs_200x200.jpeg"
+   },
+   "created_at": "Sun Nov 22 18:44:20 +0000 2026",
+   "created_timestamp": 1795373060,
+   "is_note_tweet": false,
+   "lang": "zh",
+   "replying_to": {
+    "screen_name": "someone_else",
+    "status": "2124574720628531000",
+    "url": "https://x.com/someone_else/status/2124574720628531000",
+    "profile_url": "https://x.com/someone_else"
+   },
+   "media": {},
+   "quote": null,
+   "reposted_by": null
+  },
+  {
+   "type": "status",
+   "url": "https://x.com/realWeZZard/status/2122627855880430016",
+   "id": "2122627855880430016",
+   "text": "https://x.com/i/article/2122627274868690945",
+   "author": {
+    "screen_name": "realWeZZard",
+    "url": "https://x.com/realWeZZard",
+    "id": "1122177599940096000",
+    "name": "WeZZard",
+    "avatar_url": "https://pbs.twimg.com/profile_images/1122177923635499008/uWb83ckB_200x200.jpg"
+   },
+   "created_at": "Tue Nov 17 09:48:12 +0000 2026",
+   "created_timestamp": 1794908892,
+   "is_note_tweet": false,
+   "lang": null,
+   "replying_to": null,
+   "media": {},
+   "reposted_by": {
+    "id": "3178231",
+    "name": "宝玉",
+    "screen_name": "dotey",
+    "avatar_url": "https://pbs.twimg.com/profile_images/561086911561736192/6_g58vEs_200x200.jpeg",
+    "url": "https://x.com/dotey"
+   },
+   "article": {
+    "id": "2122627274868690945",
+    "title": "9 招让你的 Antigravity CLI 不那么难用",
+    "preview_text": "Gemini 4 的模型能力很强，但 Google 的 Antigravity 本身确实很难用。因为大家远程干活时更习惯直接连接 CLI，这里就聚焦在 Antigravity CLI（简称 agy）上，分享几项能明显降低摩擦的设置，让它不那么难用。"
+   }
+  },
+  {
+   "type": "status",
+   "url": "https://x.com/dotey/status/2124052093971624234",
+   "id": "2124052093971624234",
+   "text": "Gemini Neon 做视频效果也不错\n\n视频制作的 Artifact（skill）：\nhttps://github.com/JimLiu/open-artifact",
+   "author": {
+    "screen_name": "dotey",
+    "url": "https://x.com/dotey",
+    "id": "3178231",
+    "name": "宝玉",
+    "avatar_url": "https://pbs.twimg.com/profile_images/561086911561736192/6_g58vEs_200x200.jpeg"
+   },
+   "created_at": "Sat Nov 21 08:07:36 +0000 2026",
+   "created_timestamp": 1795248456,
+   "is_note_tweet": false,
+   "lang": "zh",
+   "replying_to": null,
+   "media": {
+    "all": [
+     {
+      "type": "video",
+      "id": "2124051685551058944",
+      "url": "https://video.twimg.com/amplify_video/2124051685551058944/vid/avc1/1920x1080/ekJLJG2inexhK52y.mp4?tag=29",
+      "thumbnail_url": "https://pbs.twimg.com/amplify_video_thumb/2124051685551058944/img/YfTsi-1EMW7s61hE.jpg",
+      "width": 1920,
+      "height": 1080,
+      "duration": 60.03
+     }
+    ],
+    "videos": [
+     {
+      "type": "video",
+      "id": "2124051685551058944",
+      "url": "https://video.twimg.com/amplify_video/2124051685551058944/vid/avc1/1920x1080/ekJLJG2inexhK52y.mp4?tag=29",
+      "thumbnail_url": "https://pbs.twimg.com/amplify_video_thumb/2124051685551058944/img/YfTsi-1EMW7s61hE.jpg",
+      "width": 1920,
+      "height": 1080,
+      "duration": 60.03
+     }
+    ]
+   },
+   "reposted_by": null
+  }
+ ],
+ "cursor": {
+  "top": "DAAHCgABHXy1kJxAJxELAAIAAAATMjEyNDc1NjY3NjYwNzYyNzQzNAgAAwAAAAEAAA",
+  "bottom": "DAAHCgABHXy1kJw__-4LAAIAAAATMjEyNDA1MjA5Mzk3MTYyNDIzNAgAAwAAAAIAAA"
+ }
+}

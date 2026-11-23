@@ -388,10 +388,16 @@ export async function wikiCommit(root: string, rel?: string | null, message?: st
 export async function wikiEnsureDir(root: string, dir: string, keep?: boolean | null): Promise<void> {
   checkRelShape(dir);
   const rootC = await canonicalRoot(root);
+  // 自写登记（动手前后各一次）：app 建的文件夹不能被监听当成外部新建的主题（会多补一行 DB 记录）。
+  // 只登记文件夹本身、不登记前缀：之后别人往里放的文件照常处理
+  const dirAbs = path.join(rootC, ...dir.split('/'));
+  noteSelfWrite(dirAbs);
   // ensureParentDir 建的是「rel 的父目录」：拼一个占位的末段，dir 本身就被逐段建出来
   await ensureParentDir(rootC, `${dir}/.keep`);
+  noteSelfWrite(dirAbs);
   if (keep) {
     const file = await safeJoin(root, `${dir}/.gitkeep`, false);
+    noteSelfWrite(file);
     if (!(await present(file))) {
       try {
         await fs.writeFile(file, '');
@@ -432,7 +438,8 @@ export async function wikiRemoveDir(root: string, dir: string, recursive?: boole
 }
 
 /** 新建页面：父目录须已存在，重名直接报错，不覆盖既有内容 */
-export async function wikiCreateFile(root: string, rel: string, content: string): Promise<void> {
+/** opts.background：git 提交在后台排队、不等它（新建页面要立刻打开，提交慢时不让界面干等） */
+export async function wikiCreateFile(root: string, rel: string, content: string, opts: { background?: boolean } = {}): Promise<void> {
   const p = await safeJoin(root, rel, true);
   const native = await topicNativePath(root, rel);
   if ((await present(p)) || (native && (await present(native)))) {
@@ -450,7 +457,8 @@ export async function wikiCreateFile(root: string, rel: string, content: string)
       throw new Error(tr(`新建 ${rel} 失败: ${errText(e)}`, `Failed to create ${rel}: ${errText(e)}`));
     }
   }
-  await gitCommit(await canonicalRoot(root), `wiki: 新建 ${rel}`); // i18n-exception: git 提交信息
+  const commit = gitCommit(await canonicalRoot(root), `wiki: 新建 ${rel}`); // i18n-exception: git 提交信息
+  if (!opts.background) await commit;
 }
 
 /** 删除逻辑页面与同名迁移备份；先删备份，失败时仍可读取原生文档 */
@@ -613,6 +621,12 @@ const GITIGNORE_ASSETS_COMMENT = '# 以下由深读 app 维护：根下 assets/ 
 /** 反向规则：必须排在上面那批忽略规则之后才生效（git 按行序，后写的赢） */
 export const GITIGNORE_ASSET_PATTERNS = GITIGNORE_IMAGE_EXTS.map(ext => `!/assets/**/${caseInsensitiveGlob(ext)}`);
 
+// i18n-exception: 写进用户 wiki 的 .gitignore 注释（落盘数据）
+const GITIGNORE_TEXTS_COMMENT = '# 以下由深读 app 维护：PDF、EPUB、转写稿的文字版是从原文生成的，不进 git';
+
+/** 文字版目录（见 bookTexts.ts）：派生数据，不进版本历史 */
+export const GITIGNORE_TEXTS_PATTERNS = ['.reading/texts/'];
+
 /** 一段由 app 维护的规则：已有的行不重复写，缺的连同注释（注释也缺时）追加 */
 function missingSection(have: Set<string>, comment: string, patterns: string[]): string[] {
   const missing = patterns.filter(line => !have.has(line));
@@ -633,6 +647,7 @@ async function ensureGitignoreAt(rootC: string): Promise<boolean> {
   const lines = [
     ...missingSection(have, GITIGNORE_COMMENT, GITIGNORE_PATTERNS),
     ...missingSection(have, GITIGNORE_ASSETS_COMMENT, GITIGNORE_ASSET_PATTERNS),
+    ...missingSection(have, GITIGNORE_TEXTS_COMMENT, GITIGNORE_TEXTS_PATTERNS),
   ];
   if (lines.length === 0) return false;
   const lead = existing === '' ? '' : existing.endsWith('\n') ? '\n' : '\n\n';
@@ -881,3 +896,17 @@ export {
   type SaveComponentInput,
   type StoredComponent,
 } from './components.js';
+
+// ── 文字版（.reading/texts/）───────────────────────────────────────────────
+
+export {
+  BOOK_TEXTS_DIR,
+  bookTextPath,
+  bookTextRel,
+  hasBookText,
+  listBookTextIds,
+  refreshBookText,
+  removeBookText,
+  writeBookText,
+  type BookTextRefreshResult,
+} from './bookTexts.js';

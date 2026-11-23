@@ -183,10 +183,10 @@ export async function backupDatabase(): Promise<string | null> {
   return await invoke<string>('db_backup', {});
 }
 
-export async function createFile(root: string, rel: string, content: string): Promise<void> {
+export async function createFile(root: string, rel: string, content: string, opts?: { background?: boolean }): Promise<void> {
   if (!validateWikiRel(rel)) throw new Error(i18n.t('editor:wikiService.invalidPath'));
   const { invoke } = await import('@/platform');
-  await invoke('wiki_create_file', { root, rel, content });
+  await invoke('wiki_create_file', { root, rel, content, background: !!opts?.background });
 }
 
 /** 删除页面并提交一次 git（Rust 侧 git 失败静默降级） */

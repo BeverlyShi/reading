@@ -212,6 +212,8 @@
     "openSource": "Open source",
     "removeCitation": "Remove citation",
     "hintPage": "{{type}} · {{title}}",
+    "previewEmpty": "No content yet",
+    "previewKeys": "⇧-click to open on the right · ⌘-click to open in background",
     "hintSource": "Source · {{title}}"
   },
   "readingView": {

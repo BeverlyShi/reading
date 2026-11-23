@@ -1,6 +1,7 @@
 /**
  * 文件监听报上来的外部改动：认挪动（原文按指纹、页面按文件名 / 内容、文件夹按前缀）、新增原文自动导入、
- * 原文被删置空位置、页面改动刷新，以及执行顺序（改键在刷新索引之前）。
+ * 原文被删置空位置、页面改动刷新，主题与链接收尾（新建 / 删除 / 改名主题、页面改名、主题介绍改了），
+ * 以及执行顺序（改键、改链接在刷新索引之前）。
  */
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -43,7 +44,11 @@ function ports(d: Disk, pageHashes: Record<string, string> = {}): PlanPorts & { 
     },
     sha1: async rel => (typeof d.get(rel) === 'string' ? fp(d.get(rel)!) : null),
     pageHash: async rel => pageHashes[rel] ?? null,
-    textHash: async rel => (typeof d.get(rel) === 'string' ? fp(d.get(rel)!) : null),
+    // 读页面按逻辑 rel 读：主题页 `X/主题.md` 读的是盘上的 `X/主题.tiptap.json`
+    textHash: async rel => {
+      const text = d.get(rel) ?? d.get(rel.replace(/\/主题\.md$/, '/主题.tiptap.json'));
+      return typeof text === 'string' ? fp(text) : null;
+    },
     listFiles: async dir => [...d.keys()].filter(rel => rel.startsWith(`${dir}/`) && d.get(rel) !== null),
   };
 }
@@ -156,11 +161,107 @@ describe('planExternalChanges', () => {
     expect(plan.imports).toEqual(['新主题/x.pdf']);
   });
 
-  it('不带 主题.tiptap.json 的根级新文件夹不变成主题，里面的 PDF 不导入（只刷新树）', async () => {
+  it('不带 主题.tiptap.json 的根级新文件夹当成新主题（要建主题页），里面的 PDF 照样导入', async () => {
     const d = disk({ '随手/x.pdf': 'X' });
     const plan = await planExternalChanges(['随手', '随手/x.pdf'], context({ dirs: [] }), ports(d));
-    expect(plan.imports).toEqual([]);
+    expect(plan.newTopics).toEqual([{ dir: '随手', hasPage: false }]);
+    expect(plan.imports).toEqual(['随手/x.pdf']);
     expect(plan.structural).toBe(true);
+  });
+
+  it('新主题：带着主题页进来的 hasPage；事件只报了里面的文件也认得出文件夹', async () => {
+    const d = disk({ '带页/主题.tiptap.json': '{}', '只报文件/笔记.md': 'x' });
+    const plan = await planExternalChanges(['带页', '带页/主题.tiptap.json', '只报文件/笔记.md'], context({ dirs: [] }), ports(d));
+    expect(plan.newTopics).toEqual([{ dir: '带页', hasPage: true }, { dir: '只报文件', hasPage: false }]);
+  });
+
+  it('不当成新主题的：隐藏目录、待整理、老布局目录、digests / assets、主题里的子文件夹、已有主题、挪来的文件夹', async () => {
+    const d = disk({
+      '待整理/a.md': 'a', 'questions/x.md': 'q', 'digests/2026-11-20.md': 'd', 'assets/p.png': 'p',
+      'AI/新子文件夹/b.md': 'b', '写作/主题.tiptap.json': '{}', '新名字/读后感.md': 'x',
+    });
+    const plan = await planExternalChanges(
+      ['待整理', 'questions', 'digests', 'assets', 'AI/新子文件夹', '写作', '旧名字', '新名字'],
+      context({ files: ['旧名字/读后感.md'], dirs: ['AI', '旧名字'], topicDirs: ['AI', '写作'] }),
+      ports(d),
+    );
+    expect(plan.newTopics).toEqual([]);
+    expect(plan.moves).toEqual([{ from: '旧名字', to: '新名字' }]);
+  });
+
+  it('主题文件夹整个被删（事件报文件夹本身）：removedTopics；被挪走（改名）的不算删，名字变了的主题页进 renames', async () => {
+    const d = disk({ '人工智能/主题.tiptap.json': '{}', '人工智能/笔记.md': 'n' });
+    const plan = await planExternalChanges(
+      ['写作', 'AI', '人工智能'],
+      context({ files: ['写作/主题.md', 'AI/主题.md', 'AI/笔记.md'], dirs: ['写作', 'AI'] }),
+      ports(d),
+    );
+    expect(plan.removedTopics).toEqual(['写作']);
+    expect(plan.moves).toEqual([{ from: 'AI', to: '人工智能' }]);
+    expect(plan.renames).toEqual([{ from: 'AI/主题.md', to: '人工智能/主题.md' }]);
+    expect(plan.newTopics).toEqual([]);
+  });
+
+  it('只有主题页的主题文件夹改名：主题页内容指纹对上才认；对不上就是删了一个、新建一个', async () => {
+    const d = disk({ '新名/主题.tiptap.json': 'T' });
+    const paths = ['旧名', '新名'];
+    const ctx = context({ files: ['旧名/主题.md'], dirs: ['旧名'], topicDirs: ['旧名'] });
+    const sure = await planExternalChanges(paths, ctx, ports(d, { '旧名/主题.md': fp('T') }));
+    expect(sure.moves).toEqual([{ from: '旧名', to: '新名' }]);
+    expect(sure.renames).toEqual([{ from: '旧名/主题.md', to: '新名/主题.md' }]);
+    expect(sure.removedTopics).toEqual([]);
+
+    const unsure = await planExternalChanges(paths, ctx, ports(d, { '旧名/主题.md': fp('别的') }));
+    expect(unsure.moves).toEqual([]);
+    expect(unsure.renames).toEqual([]);
+    expect(unsure.removedTopics).toEqual(['旧名']);
+    expect(unsure.newTopics).toEqual([{ dir: '新名', hasPage: true }]);
+  });
+
+  it('主题文件夹被删（事件只报里面的文件）：看文件夹还在不在；只删了里面一页的不算删主题', async () => {
+    const gone = await planExternalChanges(
+      ['写作/主题.tiptap.json', '写作/笔记.md'],
+      context({ files: ['写作/主题.md', '写作/笔记.md'], dirs: [] }),
+      ports(disk({})),
+    );
+    expect(gone.removedTopics).toEqual(['写作']);
+    const kept = await planExternalChanges(
+      ['写作/笔记.md'],
+      context({ files: ['写作/主题.md', '写作/笔记.md'], dirs: ['写作'] }),
+      ports(disk({ '写作/主题.tiptap.json': '{}' })),
+    );
+    expect(kept.removed).toEqual(['写作/笔记.md']);
+    expect(kept.removedTopics).toEqual([]);
+  });
+
+  it('页面改名（按内容指纹配上）进 renames；只挪位置、名字没变的不进', async () => {
+    const d = disk({ '写作/笔记.md': 'A', 'AI/新名字.md': 'B' });
+    const plan = await planExternalChanges(
+      ['AI/笔记.md', '写作/笔记.md', 'AI/旧名字.md', 'AI/新名字.md'],
+      context({ files: ['AI/笔记.md', 'AI/旧名字.md'], dirs: ['AI', '写作'] }),
+      ports(d, { 'AI/旧名字.md': fp('B') }),
+    );
+    expect(plan.renames).toEqual([{ from: 'AI/旧名字.md', to: 'AI/新名字.md' }]);
+  });
+
+  it('配对不确定（新文件内容对不上旧页的指纹）：不认挪动、不改名，按一删一建处理', async () => {
+    const d = disk({ 'AI/新名字.md': '改过的内容' });
+    const plan = await planExternalChanges(
+      ['AI/旧名字.md', 'AI/新名字.md'],
+      context({ files: ['AI/旧名字.md'], dirs: ['AI'] }),
+      ports(d, { 'AI/旧名字.md': fp('原来的内容') }),
+    );
+    expect(plan.moves).toEqual([]);
+    expect(plan.renames).toEqual([]);
+    expect(plan.removed).toEqual(['AI/旧名字.md']);
+    expect(plan.addedPages).toEqual(['AI/新名字.md']);
+  });
+
+  it('「主题介绍.md」被改了：introChanged；不在了不算', async () => {
+    const changed = await planExternalChanges(['主题介绍.md'], context({ files: ['主题介绍.md'] }), ports(disk({ '主题介绍.md': '- [[AI]]（研究中）：' })));
+    expect(changed.introChanged).toBe(true);
+    const gone = await planExternalChanges(['主题介绍.md'], context({ files: ['主题介绍.md'] }), ports(disk({})));
+    expect(gone.introChanged).toBe(false);
   });
 
   it('原文文件被删（不是挪动）：书报丢失；相册文件夹整个被删同样', async () => {
@@ -228,12 +329,22 @@ describe('applyExternalChanges', () => {
       noteExternalWrite: vi.fn(rel => { calls.push(`reread ${rel}`); }),
       importInPlace: vi.fn(async rel => { calls.push(`import ${rel}`); }),
       notifyMissing: vi.fn(titles => { calls.push(`missing ${titles.join(',')}`); }),
+      rewriteRefs: vi.fn(async (moves, renames) => {
+        calls.push(`refs ${moves.length}/${renames.length}`);
+        return renames.length ? ['写作/引用方.md'] : [];
+      }),
+      finishTopicRename: vi.fn(async rename => { calls.push(`topic rename ${rename.from}>${rename.to}`); }),
+      finishTopicRemoval: vi.fn(async dir => { calls.push(`topic removal ${dir}`); }),
+      adoptTopic: vi.fn(async (dir, hasPage) => { calls.push(`adopt ${dir} ${hasPage}`); }),
+      syncIntroStatuses: vi.fn(async () => { calls.push('intro'); return ['AI/主题.md']; }),
+      commit: vi.fn(async () => { calls.push('commit'); }),
     };
     return { ports, calls };
   }
 
   const empty: ExternalChangePlan = {
     moves: [], imports: [], missingBooks: [], removed: [], modifiedPages: [], addedPages: [], rehash: [], structural: false,
+    renames: [], newTopics: [], removedTopics: [], introChanged: false,
   };
 
   it('改键在刷新之前，导入与提示在刷新之后', async () => {
@@ -250,12 +361,66 @@ describe('applyExternalChanges', () => {
     expect(calls).toEqual([
       'rekey AI/a.md>写作/a.md',
       'clear AI/x.pdf',
+      'refs 1/0',
       'tree',
       'index',
       'reread AI/b.md',
       'import AI/new.pdf',
       'missing MemGPT',
     ]);
+  });
+
+  it('主题与链接收尾：改链接、主题改名 / 删除 / 新建、主题介绍同步都在刷新之前，写过盘提交一次，改写过的页通知重读', async () => {
+    const { ports, calls } = applyPorts();
+    await applyExternalChanges({
+      ...empty,
+      moves: [{ from: 'AI', to: '人工智能' }, { from: '写作/旧.md', to: '写作/新.md' }],
+      renames: [{ from: 'AI/主题.md', to: '人工智能/主题.md' }, { from: '写作/旧.md', to: '写作/新.md' }],
+      removedTopics: ['随笔'],
+      newTopics: [{ dir: '新主题', hasPage: false }],
+      introChanged: true,
+      structural: true,
+    }, ports);
+    expect(calls).toEqual([
+      'rekey AI>人工智能,写作/旧.md>写作/新.md',
+      'refs 2/2',
+      'topic rename AI/主题.md>人工智能/主题.md',
+      'topic removal 随笔',
+      'adopt 新主题 false',
+      'intro',
+      'commit',
+      'tree',
+      'index',
+      'reread 写作/引用方.md',
+      'reread AI/主题.md',
+    ]);
+  });
+
+  it('只改了主题介绍：状态同步改了的主题页逐页刷新并通知重读；没写盘不提交', async () => {
+    const { ports, calls } = applyPorts();
+    await applyExternalChanges({ ...empty, modifiedPages: ['主题介绍.md'], introChanged: true }, ports);
+    expect(calls).toEqual(['intro', 'commit', 'page 主题介绍.md', 'page AI/主题.md', 'reread 主题介绍.md', 'reread AI/主题.md']);
+
+    const quiet = applyPorts();
+    quiet.ports.syncIntroStatuses = vi.fn(async () => []);
+    await applyExternalChanges({ ...empty, modifiedPages: ['主题介绍.md'], introChanged: true }, quiet.ports);
+    expect(quiet.calls).toEqual(['page 主题介绍.md', 'reread 主题介绍.md']);
+  });
+
+  it('收尾某一步失败只记日志，照样刷新树与索引', async () => {
+    const { ports, calls } = applyPorts();
+    ports.rewriteRefs = vi.fn(async () => { throw new Error('disk busy'); });
+    ports.adoptTopic = vi.fn(async () => { throw new Error('exists'); });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await applyExternalChanges({
+      ...empty,
+      moves: [{ from: 'a.md', to: 'b.md' }],
+      renames: [{ from: 'a.md', to: 'b.md' }],
+      newTopics: [{ dir: '新主题', hasPage: true }],
+      structural: true,
+    }, ports);
+    expect(calls).toEqual(['rekey a.md>b.md', 'commit', 'tree', 'index']);
+    warn.mockRestore();
   });
 
   it('只改了页面：逐页增量刷新，不全量重建', async () => {
@@ -269,7 +434,7 @@ describe('applyExternalChanges', () => {
     ports.rekey = vi.fn(async () => { throw new Error('db busy'); });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await applyExternalChanges({ ...empty, moves: [{ from: 'a.md', to: 'b.md' }], structural: true }, ports);
-    expect(calls).toEqual(['tree', 'index']);
+    expect(calls).toEqual(['refs 1/0', 'tree', 'index']);
     warn.mockRestore();
   });
 });

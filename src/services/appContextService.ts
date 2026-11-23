@@ -23,6 +23,7 @@ import { currentUiLanguage } from '@/i18n';
 import type { TabKey } from '@/components/AppSidebar';
 import type { TabsState } from '@/components/wiki/pageTabs';
 import { topicOf, type ReaderFrom } from '@/types/navigation';
+import { topicDirOf } from '@/services/wiki/wikiLayout';
 
 /** App.tsx 导航栈里一屏的形状（AppView 的结构子集，App 那份类型是组件内私有的） */
 export type PublishedView =
@@ -53,6 +54,21 @@ export interface AppContextInput {
   feedItem: (id: string) => { title: string } | undefined;
   /** 正在看的速递日期（概览的速递卡片发布）；不在看速递就是 null */
   digest?: string | null;
+  /** 选中文字给全文（内置助手的 get_app_context 带 full: true）；默认截到 SELECTION_MAX */
+  fullSelection?: boolean;
+  /** 主题页 rel → 主题文件夹（wiki 相对路径）；老布局没有文件夹返回 undefined */
+  topicFolder?: (rel: string) => string | undefined;
+  /** 主题名 → 主题介绍.md 里它那一行的简介；没写返回 undefined */
+  topicIntro?: (title: string) => string | undefined;
+}
+
+/** 简介只取第一句：到第一个句末标点为止，太长截断 */
+const TOPIC_INTRO_MAX = 200;
+export function firstSentence(text: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  const m = /^.+?(?:[。！？!?]|\.(?=\s|$))/.exec(flat);
+  const sentence = m ? m[0] : flat;
+  return Array.from(sentence).slice(0, TOPIC_INTRO_MAX).join('');
 }
 
 /** 工作区「原文」标签的哨兵 rel（同 components/wiki/DocCard 的 BOOK_TAB_PREFIX；那边是组件文件，这里不引它） */
@@ -134,6 +150,16 @@ function describeRel(rel: string, input: AppContextInput): { title: string; kind
   return page && kind ? { title: page.title, kind } : null;
 }
 
+/** 当前主题：名字 + 文件夹 + 一句话简介（查不到的省略） */
+function fillTopic(out: AppContext, rel: string, title: string, input: AppContextInput): void {
+  out.topic = title;
+  const folder = input.topicFolder?.(rel);
+  if (folder) out.topic_folder = folder;
+  const intro = input.topicIntro?.(title);
+  const sentence = intro ? firstSentence(intro) : '';
+  if (sentence) out.topic_intro = sentence;
+}
+
 /** 把一个 rel 填进 page 或 book 字段（原文标签填 book，wiki 页填 page） */
 function fillFocused(out: AppContext, rel: string, input: AppContextInput): void {
   const bookId = bookIdOfTabRel(rel);
@@ -160,7 +186,7 @@ function fillWiki(out: AppContext, rel: string, input: AppContextInput): void {
   }
   const isTopic = host.type === 'question';
   out.view = isTopic ? 'topic' : 'document';
-  if (isTopic) out.topic = host.title;
+  if (isTopic) fillTopic(out, rel, host.title, input);
 
   const tabs = input.tabs.find(entry => entry.mainRel === rel) ?? null;
   const focusedRel = tabs?.focusedRel ?? rel;
@@ -238,7 +264,7 @@ export function buildAppContext(input: AppContextInput): AppContext {
         if (book) out.book = appContextBook(view.bookId, book);
         const topicRel = topicOf(view.from);
         const topic = topicRel ? input.page(topicRel) : undefined;
-        if (topic?.type === 'question') out.topic = topic.title;
+        if (topicRel && topic?.type === 'question') fillTopic(out, topicRel, topic.title, input);
         break;
       }
       case 'feedItem': {
@@ -254,14 +280,25 @@ export function buildAppContext(input: AppContextInput): AppContext {
         out.view = 'other';
     }
   }
-  const selection = clipSelection(input.selection);
+  const selection = input.fullSelection ? input.selection?.trim() || undefined : clipSelection(input.selection);
   if (selection) out.selection = selection;
   return out;
 }
 
+/** 节点在不在内置助手的面板里（面板根带 .ag-root） */
+function inAgentPanel(node: Node | null): boolean {
+  const el = node instanceof Element ? node : node?.parentElement ?? null;
+  return !!el?.closest('.ag-root');
+}
+
 function readSelection(): string | null {
   try {
-    return typeof window !== 'undefined' ? window.getSelection()?.toString() ?? null : null;
+    if (typeof window === 'undefined') return null;
+    const sel = window.getSelection();
+    if (!sel) return null;
+    // 助手面板里选中的（自己发过的话、助手的回复）不是「用户在 app 里选中的内容」，不报
+    if (inAgentPanel(sel.anchorNode) || inAgentPanel(sel.focusNode)) return null;
+    return sel.toString();
   } catch {
     return null;
   }
@@ -297,8 +334,26 @@ async function resolveFeedItems(
   return found;
 }
 
-/** MCP 调用来时现取一次：发布过的导航状态 + 现成的 store（wiki 索引 / 书库 / 订阅条目） */
-export async function captureAppContext(now: Date = new Date()): Promise<AppContext> {
+/** 主题名 → 主题介绍.md 里它那一行的简介；读不到（没设 wiki、文件不在、读失败）当作都没写 */
+async function readTopicIntros(): Promise<(title: string) => string | undefined> {
+  try {
+    const [{ useWikiStore }, { readTopicIntro, introOf }] = await Promise.all([
+      import('@/stores/wikiStore'),
+      import('@/services/topics/topicIntro'),
+    ]);
+    const root = useWikiStore.getState().root;
+    const text = root ? await readTopicIntro(root) : null;
+    return title => (text ? introOf(text, title) ?? undefined : undefined);
+  } catch {
+    return () => undefined;
+  }
+}
+
+/**
+ * MCP 调用来时现取一次：发布过的导航状态 + 现成的 store（wiki 索引 / 书库 / 订阅条目）+ 主题介绍.md。
+ * fullSelection：内置助手要选中文字的全文（get_app_context 带 full: true）；外部 Claude 照旧截到 2000 字
+ */
+export async function captureAppContext(now: Date = new Date(), opts: { fullSelection?: boolean } = {}): Promise<AppContext> {
   const [{ useWikiIndexStore }, { useBookStore }, { useInboxStore }] = await Promise.all([
     import('@/stores/wikiIndexStore'),
     import('@/stores/bookStore'),
@@ -310,7 +365,10 @@ export async function captureAppContext(now: Date = new Date()): Promise<AppCont
   const itemIds = tabs.flatMap(entry => entry.tabs.map(tab => itemIdOfTabRel(tab.rel)))
     .filter((id): id is string => !!id);
   if (currentView?.page === 'feedItem') itemIds.push(currentView.itemId);
-  const feedItems = await resolveFeedItems(itemIds, useInboxStore.getState().items);
+  const [feedItems, topicIntro] = await Promise.all([
+    resolveFeedItems(itemIds, useInboxStore.getState().items),
+    readTopicIntros(),
+  ]);
   return buildAppContext({
     view: currentView,
     tabs,
@@ -321,5 +379,8 @@ export async function captureAppContext(now: Date = new Date()): Promise<AppCont
     book: id => books.find(book => book.id === id),
     feedItem: id => feedItems.get(id),
     digest: currentDigest,
+    fullSelection: opts.fullSelection,
+    topicFolder: rel => (index.topicDirs?.size ? topicDirOf(rel, index.topicDirs) ?? undefined : undefined),
+    topicIntro,
   });
 }

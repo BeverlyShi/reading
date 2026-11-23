@@ -8,7 +8,7 @@
 
 import { describe, it, expect, vi } from 'vitest';
 
-import { transcribeMedia } from '../transcribeMedia.js';
+import { bookByPath, transcribeMedia } from '../transcribeMedia.js';
 import { McpToolError, type McpStartTranscriptionResult } from '../types.js';
 import { book, deps } from './stubs.js';
 
@@ -16,6 +16,7 @@ const books = [
   book({ id: 'pod001aaaa', title: '一期播客', format: 'transcript', transcriptReady: false }),
   book({ id: 'pod002bbbb', title: '转好的播客', format: 'transcript', transcriptReady: true }),
   book({ id: 'art003cccc', title: '一篇文章', format: 'article' }),
+  book({ id: 'yt004dddd', title: 'CMU AI Agents 10', format: 'article', sourceUrl: 'https://www.youtube.com/watch?v=nKUBrXFQBUM' }),
 ];
 
 const segments = [
@@ -46,12 +47,22 @@ describe('transcribe_media', () => {
     expect(d.startTranscription).not.toHaveBeenCalled();
   });
 
-  it('已转写且没传 force → 报时长、句数与前三句，指路 browse_topics，不再转', async () => {
+  it('视频网站导进来的网页记录：说清 app 转写不了、不要自己下载或绕网站验证，直接告诉用户', async () => {
+    const d = media();
+    const err = (await transcribeMedia({ book_id: 'b_yt004d' }, d).catch((e: unknown) => e)) as Error;
+    expect(err).toBeInstanceOf(McpToolError);
+    expect(err.message).toMatch(/从 youtube\.com 导进来的网页记录/);
+    expect(err.message).toMatch(/不要自己去下载音视频[\s\S]*绕过网站的验证/);
+    expect(d.startTranscription).not.toHaveBeenCalled();
+  });
+
+  it('已转写且没传 force → 报时长、句数与前三句，指路读文字稿（不点名工具），不再转', async () => {
     const d = media();
     const result = await transcribeMedia({ book_id: 'b_pod002' }, d) as Reply;
     expect(result).toMatchObject({ book_id: 'b_pod002', status: '已转写', duration: '30:30', sentences: 4 });
     expect(result.preview).toBe('[00:00] 说话人1：大家好\n[00:04] 说话人1：欢迎收听\n\n[00:08] 说话人2：我是嘉宾');
-    expect(result.note).toMatch(/browse_topics 的 read、title="b_pod002"/);
+    expect(result.note).toMatch(/直接读它的文字稿/);
+    expect(result.note).not.toMatch(/browse_topics|\bls\b/);
     expect(d.startTranscription).not.toHaveBeenCalled();
   });
 
@@ -121,5 +132,42 @@ describe('transcribe_media', () => {
     await expect(transcribeMedia({ book_id: 'b_pod001' }, media({
       ...en, startTranscription: async () => ({ started: false, reason: 'missing_key' }),
     }))).rejects.toThrow(/API key/);
+  });
+});
+
+describe('transcribe_media · 按路径找文件', () => {
+  const located = [
+    book({ id: 'pod001aaaa', title: '第265期', format: 'transcript', transcriptReady: false, relPath: '播客/第265期.md' }),
+    book({ id: 'art003cccc', title: '一篇文章', format: 'article', relPath: '播客/一篇文章.md' }),
+  ];
+  const run = () => deps({
+    listBooks: async () => located,
+    getTranscribeState: async () => 'idle',
+    startTranscription: vi.fn(async (): Promise<McpStartTranscriptionResult> => ({ started: true, durationMs: 60_000 })),
+  });
+
+  it('bookByPath：relPath 原样、音视频文件认同名转写稿、wiki 根下的绝对路径认结尾', () => {
+    expect(bookByPath('播客/第265期.md', located)?.id).toBe('pod001aaaa');
+    expect(bookByPath('播客/第265期.mp3', located)?.id).toBe('pod001aaaa');
+    expect(bookByPath('/Users/me/wiki/播客/第265期.mp3', located)?.id).toBe('pod001aaaa');
+    expect(bookByPath('别处/第265期.mp3', located)).toBeNull();
+  });
+
+  it('传 path 就能开跑，返回带文字稿路径；path 找不到又没给 book_id → 报错指路（不点名工具）', async () => {
+    const d = run();
+    const result = await transcribeMedia({ path: '播客/第265期.mp3' }, d) as Reply;
+    expect(result).toMatchObject({ book_id: 'b_pod001', path: '播客/第265期.md', status: '已开始转写' });
+    expect(result.note).toMatch(/读它的文字稿（path）/);
+    expect(result.note).not.toMatch(/browse_topics/);
+    expect(d.startTranscription).toHaveBeenCalledWith('pod001aaaa', { force: false });
+    const missing = await transcribeMedia({ path: '播客/没有.mp3' }, d).catch((e: Error) => e.message);
+    expect(missing).toMatch(/没有路径为「播客\/没有\.mp3」的资料[\s\S]*文件名原样抄过来/);
+    expect(missing).not.toMatch(/\bls\b|browse_topics/);
+    await expect(transcribeMedia({}, d)).rejects.toThrow(/path 或 book_id/);
+  });
+
+  it('path 找不到但给了 book_id → 按 book_id', async () => {
+    const result = await transcribeMedia({ path: '错的.mp3', book_id: 'b_pod001' }, run()) as Reply;
+    expect(result).toMatchObject({ book_id: 'b_pod001' });
   });
 });

@@ -2,7 +2,7 @@
  * sandbox.ts — 助手执行命令时套的 macOS 沙箱（sandbox-exec + 一份 Seatbelt 规则）。
  *
  * 命令照常能联网、能读系统里的程序和用户的普通文件，但：
- *  - 只能写工作区和临时目录（下载、中间文件、成品都落工作区）；
+ *  - 只能写 wiki 根目录、工作区和临时目录（命令在 wiki 根目录里跑，下载、中间文件落工作区）；
  *  - 读不到密钥、浏览器数据、聊天邮件、各类开发工具的登录凭据，也读不到 app 自己的数据目录
  *    （工作区和附件目录除外；它们上面那几层只放开「存在不存在」，不然 mkdir -p、cd .. 会报没权限）；
  *  - 不能调 security（钥匙串）和 osascript（操控别的 app）。
@@ -32,8 +32,10 @@ const HOME_DENY: readonly string[] = [
 const DENY_EXEC: readonly string[] = ['/usr/bin/security', '/usr/bin/osascript'];
 
 export interface SandboxPaths {
-  /** 工作区：唯一能写的目录 */
+  /** 工作区：能写（下载、中间文件） */
   workspace: string;
+  /** wiki 根目录：能写（Agent 系统重构第 1 批起命令在这里跑、直接改 wiki 文件） */
+  wikiRoot?: string;
   /** app 数据目录：整块不能读（工作区、附件目录除外） */
   appDataDir: string;
   /** 附件目录：用户加给助手的文件，命令可以读 */
@@ -75,6 +77,7 @@ export function ancestorsWithin(root: string, target: string): string[] {
 export function sandboxProfile(paths: SandboxPaths): string {
   const home = real(paths.home ?? homedir());
   const workspace = real(paths.workspace);
+  const wikiRoot = paths.wikiRoot ? real(paths.wikiRoot) : null;
   const tmp = real(paths.tmp ?? tmpdir());
   const appData = real(paths.appDataDir);
   const attachments = real(paths.attachments);
@@ -86,6 +89,7 @@ export function sandboxProfile(paths: SandboxPaths): string {
     '(deny file-write*)',
     '(allow file-write*',
     `  (subpath ${q(workspace)})`,
+    ...(wikiRoot ? [`  (subpath ${q(wikiRoot)})`] : []),
     `  (subpath ${q(tmp)})`,
     '  (subpath "/private/tmp")',
     '  (subpath "/private/var/folders")',

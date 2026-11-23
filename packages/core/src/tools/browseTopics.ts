@@ -492,8 +492,11 @@ function pageTopics(page: McpWikiPage, world: TopicWorld): string[] {
 const pageTopicsText = (page: McpWikiPage, world: TopicWorld, lang: McpUiLanguage) =>
   pageTopics(page, world).map(name => topicLabel(name, lang)).join(listSep(lang));
 
-/** 「主题介绍.md」里一个主题一行：`- [[主题名]]：简介`（同 app 的 topicIntro） */
-const INTRO_LINE = /^[ \t]*[-*+][ \t]+\[\[([^[\]\n|#]+)(?:[|#][^[\]\n]*)?\]\][ \t]*[：:]?[ \t]*(.*)$/;
+/**
+ * 「主题介绍.md」里一个主题一行：`- [[主题名]]（研究中）：简介`（同 app 的 topicIntro）。括号里是研究状态，
+ * 老格式没有；简介不带它（状态以主题页页头为准，见 STATUS_LABEL）。
+ */
+const INTRO_LINE = /^[ \t]*[-*+][ \t]+\[\[([^[\]\n|#]+)(?:[|#][^[\]\n]*)?\]\](?:[ \t]*[（(](?:待研究|研究中|阶段完成|未解答|部分回答|已回答|To research|In progress|Done for now)[）)])?[ \t]*[：:]?[ \t]*(.*)$/i;
 const INTRO_FENCE = /^[ \t]*(`{3,}|~{3,})/;
 
 /** 主题名 → 简介；读不到「主题介绍.md」就是空表 */

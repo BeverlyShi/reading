@@ -8,7 +8,8 @@
  * - 标题是主角（点了开正文），最多两行；标题下摘要最多两行（没有摘要就不占行）。
  * - 小字来源行只一行、放不下从右截断：源图标 + 源名（点了 = 订阅源筛选只留它）· 主题名（只在概览范围）· 时间 · 已收录到「X」（点了整屏阅读）。
  * - 右上角操作组绝对定位、与标题第一行居中，平时隐藏，悬停 / 键盘聚焦 / 收录菜单开着 / 正在收录时出现：
- *   收录（安静款分裂按钮，已收录的不给）、已看 / 未看切换（已收录的不给——「标记未看」会把收录状态冲掉）、删除（置 ignored，toast 带撤销）。
+ *   收录（安静款分裂按钮，已收录的不给）、已看 / 未看切换（已收录的不给——「标记未看」会把收录状态冲掉）、
+ *   取消订阅这一条的源（文字按钮，toast 带撤销；2026-11-21 起替掉原来的单条「删除」，删除只留在多选浮条里）。
  *   标题那一行始终在右侧让出操作组的宽度，出现 / 消失都不会让文字重新换行；摘要和来源行用满整行。
  * - Shift+点击勾选框连选一段——选择由页面持有（浮条在页面上）。
  *
@@ -24,7 +25,7 @@
  */
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Eye, EyeOff, Trash2 } from '@/components/ui/icons';
+import { Eye, EyeOff } from '@/components/ui/icons';
 import { Checkbox } from '@/components/ui/checkbox';
 import { cn } from '@/lib/utils';
 import { feedFolderOf, formatUpdatedAt, unfiledFolderName } from '@/services/feed/feedTable';
@@ -33,7 +34,7 @@ import type { Feed, FeedFolder, FeedItem } from '@/services/feed/types';
 import { useInboxStore } from '@/stores/inboxStore';
 import { CollectSplitButton, useCollectItem, useSavedTopicLabel } from './CollectControls';
 import { FeedAvatar } from './FeedAvatar';
-import { deleteItems } from './feedActions';
+import { unsubscribeFeeds } from './feedActions';
 
 /** 平时隐藏、这一行悬停 / 行内有焦点 / 设备没有悬停能力时出现（行要带 `group`） */
 const REVEAL = cn(
@@ -259,8 +260,8 @@ const StreamRow = memo(function StreamRow({
       </div>
 
       <div className="min-w-0 flex-1">
-        {/* 右侧始终让出操作组的宽度（收录 ⌄ + 两个图标钮约 108px），操作组出现 / 消失不重新换行 */}
-        <div data-title-row="" className="pr-[120px]">
+        {/* 右侧始终让出操作组的宽度（收录 ⌄ + 已看图标钮 + 「取消订阅」文字钮约 150px），操作组出现 / 消失不重新换行 */}
+        <div data-title-row="" className="pr-[160px]">
           <button
             type="button"
             onClick={() => onOpenItem(item.id)}
@@ -335,15 +336,17 @@ const StreamRow = memo(function StreamRow({
             {unseen ? <Eye className="size-3" /> : <EyeOff className="size-3" />}
           </button>
         )}
-        <button
-          type="button"
-          aria-label={t('bulk.delete')}
-          title={t('bulk.delete')}
-          onClick={() => void deleteItems([item.id])}
-          className={cn(ICON_BTN, 'hover:bg-destructive/8 hover:text-destructive')}
-        >
-          <Trash2 className="size-3" />
-        </button>
+        {feed && (
+          <button
+            type="button"
+            aria-label={t('discover.unsubscribeAria', { title: feed.title })}
+            title={t('discover.unsubscribeAria', { title: feed.title })}
+            onClick={() => unsubscribeFeeds([feed])}
+            className="flex h-6 shrink-0 items-center rounded-md px-2 text-xs text-muted-foreground outline-hidden transition-colors hover:bg-destructive/8 hover:text-destructive focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {t('discover.unsubscribe')}
+          </button>
+        )}
       </div>
     </li>
   );

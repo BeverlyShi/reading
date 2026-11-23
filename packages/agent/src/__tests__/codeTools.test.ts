@@ -22,7 +22,13 @@ mkdirSync(attachments, { recursive: true });
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
 describe('沙箱规则', () => {
-  const profile = sandboxProfile({ workspace, appDataDir: join(base, 'data'), attachments });
+  const wikiRoot = join(base, 'wiki');
+  mkdirSync(wikiRoot, { recursive: true });
+  const profile = sandboxProfile({ workspace, wikiRoot, appDataDir: join(base, 'data'), attachments });
+
+  it('wiki 根目录可写', () => {
+    expect(profile).toContain(`(allow file-write*\n  (subpath "${workspace}")\n  (subpath "${wikiRoot}")`);
+  });
 
   it('只放行工作区和临时目录可写；密钥、浏览器数据、app 数据目录不能读', () => {
     expect(profile).toContain('(deny file-write*)');
@@ -46,8 +52,8 @@ describe('沙箱规则', () => {
     expect(wrapInSandbox('echo hi', '/p/s.sb')).toBe(`exec /usr/bin/sandbox-exec -f '/p/s.sb' /bin/bash -c 'echo hi'`);
   });
 
-  it.skipIf(!sandboxAvailable())('macOS 上真跑：工作区能写、外面不能写、app 数据目录读不到', () => {
-    const file = writeSandboxProfile(join(base, 'data/agent'), { workspace, appDataDir: join(base, 'data'), attachments });
+  it.skipIf(!sandboxAvailable())('macOS 上真跑：工作区和 wiki 能写、外面不能写、app 数据目录读不到', () => {
+    const file = writeSandboxProfile(join(base, 'data/agent'), { workspace, wikiRoot, appDataDir: join(base, 'data'), attachments });
     const run = (cmd: string) => {
       try {
         return execFileSync('/bin/bash', ['-c', wrapInSandbox(cmd, file)], { cwd: workspace, stdio: 'pipe' }).toString().trim();
@@ -56,6 +62,7 @@ describe('沙箱规则', () => {
       }
     };
     expect(run('echo ok > a.txt && cat a.txt')).toBe('ok');
+    expect(run(`echo w > ${shellQuote(join(wikiRoot, 'w.md'))} && echo done`)).toBe('done');
     // 临时目录本来就能写，所以拿家目录试
     const outside = join(homedir(), `.wenji-sandbox-test-${process.pid}`);
     try {
@@ -135,15 +142,18 @@ describe('fetch_url', () => {
   });
 });
 
-describe('提示词里的写代码一节', () => {
-  it('打开才有，带工作区路径；没套沙箱不提沙箱', () => {
+describe('提示词里的执行命令一节', () => {
+  it('打开才有，带工作区路径；没套沙箱不提沙箱；不再让 wiki 只走 edit_page', () => {
     const now = new Date(2026, 9, 27);
-    expect(systemPrompt('zh', now)).not.toContain('## 写代码');
+    expect(systemPrompt('zh', now)).not.toContain('## 执行命令');
     const on = systemPrompt('zh', now, { workspace: '/ws', sandboxed: true });
-    expect(on).toContain('## 写代码');
+    expect(on).toContain('## 执行命令');
+    expect(on).toContain('wiki 根目录');
+    expect(on).toContain('import_file');
+    expect(on).not.toContain('edit_page');
     expect(on).toContain('工作区：/ws');
     expect(on).toContain('沙箱');
     expect(systemPrompt('zh', now, { workspace: '/ws', sandboxed: false })).not.toContain('沙箱');
-    expect(systemPrompt('en', now, { workspace: '/ws', sandboxed: true })).toContain('## Writing code');
+    expect(systemPrompt('en', now, { workspace: '/ws', sandboxed: true })).toContain('## Running commands');
   });
 });

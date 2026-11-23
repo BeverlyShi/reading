@@ -33,7 +33,7 @@
  */
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronLeft, ChevronRight, House, List, X } from '@/components/ui/icons';
+import { ChevronLeft, ChevronRight, List, X } from '@/components/ui/icons';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { pageTitleFromRel } from '@/services/wiki/refClipboard';
@@ -59,9 +59,9 @@ export interface TabLabel {
 }
 
 /** 标签类型小图标，形状与地图图例一致：原文实心圆、照片集小相框、总结小方块、概念空心圆、实体空心菱形、摘录小点；资料表是列表图标 */
-export type TabMark = 'book' | 'photos' | 'summary' | 'concept' | 'entity' | 'excerpt' | 'list' | 'home';
+export type TabMark = 'book' | 'photos' | 'summary' | 'concept' | 'entity' | 'excerpt' | 'list';
 
-const MARK_SHAPE: Record<Exclude<TabMark, 'list' | 'home'>, string> = {
+const MARK_SHAPE: Record<Exclude<TabMark, 'list'>, string> = {
   book: 'size-2 rounded-full bg-current',
   photos: 'h-[9px] w-3 rounded-[2px] border-[1.5px] border-current',
   summary: 'size-2 rounded-[2px] bg-current',
@@ -73,7 +73,7 @@ const MARK_SHAPE: Record<Exclude<TabMark, 'list' | 'home'>, string> = {
 function TabMarkIcon({ mark }: { mark: TabMark }) {
   return (
     <span aria-hidden className="flex size-3 shrink-0 items-center justify-center">
-      {mark === 'list' ? <List className="size-3" /> : mark === 'home' ? <House className="size-3" /> : <span className={MARK_SHAPE[mark]} />}
+      {mark === 'list' ? <List className="size-3" /> : <span className={MARK_SHAPE[mark]} />}
     </span>
   );
 }

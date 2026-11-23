@@ -11,6 +11,7 @@
 
 import { describe, it, expect, vi } from 'vitest';
 
+import { checkFeeds } from '../checkFeeds.js';
 import { MARK_CAP, manageFeeds } from '../manageFeeds.js';
 import type { McpFeedFolder, McpFeedItem, McpFeedItemQuery } from '../types.js';
 import { deps, feed, feedItem } from './stubs.js';
@@ -56,6 +57,16 @@ describe('manage_feeds · list', () => {
     expect(result.groups[2].feeds[0]).toMatchObject({
       title: '我自己加的', followed: true, self_added: true, type: 'RSSHub 路由', category: '未分类', last_error: 'HTTP 503',
     });
+  });
+
+  it('X 账号订阅（x.com/<handle>，可带 ?reposts=1）的来源类型是「X 账号」', async () => {
+    const xFeeds = [
+      feed({ id: 'x1', title: '宝玉 (@dotey)', url: 'https://x.com/dotey' }),
+      feed({ id: 'x2', title: 'OpenAI (@openai)', url: 'https://x.com/openai?reposts=1' }),
+    ];
+    const result = await manageFeeds({ action: 'list', followed: true }, managing({ listFeeds: async () => xFeeds })) as Listing;
+    const types = result.groups.flatMap(group => group.feeds.map(item => item.type));
+    expect(types).toEqual(['X 账号', 'X 账号']);
   });
 
   it('followed / query / category 筛', async () => {
@@ -285,6 +296,31 @@ describe('manage_feeds · update', () => {
   });
 });
 
+describe('manage_feeds · category', () => {
+  it('category 动作：新建、改名、删除一个分类，和 update 的老路结果一样', async () => {
+    const createFeedFolder = vi.fn().mockResolvedValue({ id: 'd9', name: '播客', position: 2 });
+    const renameFeedFolder = vi.fn();
+    const deleteFeedFolder = vi.fn();
+    const writes = managing({ createFeedFolder, renameFeedFolder, deleteFeedFolder });
+
+    expect(await manageFeeds({ action: 'category', category: '播客' }, writes)).toMatchObject({ status: 'created', category: '播客' });
+    expect(await manageFeeds({ action: 'category', category: 'AI科技', new_name: '人工智能' }, writes)).toMatchObject({ status: 'renamed' });
+    expect(renameFeedFolder).toHaveBeenCalledWith('d1', '人工智能');
+    await manageFeeds({ action: 'category', category: '投资', delete_category: true }, writes);
+    expect(deleteFeedFolder).toHaveBeenCalledWith('d2');
+    await expect(manageFeeds({ action: 'category' }, writes)).rejects.toThrow(/category/);
+  });
+
+  it('category 动作：categories + delete_category 一次删几个；几个分类不删时拒绝', async () => {
+    const deleteFeedFolder = vi.fn();
+    const writes = managing({ deleteFeedFolder });
+    const result = await manageFeeds({ action: 'category', categories: ['AI科技', '投资'], delete_category: true }, writes) as { results: Array<{ status: string }> };
+    expect(deleteFeedFolder.mock.calls.map(call => call[0])).toEqual(['d1', 'd2']);
+    expect(result.results.map(row => row.status)).toEqual(['deleted', 'deleted']);
+    await expect(manageFeeds({ action: 'category', categories: ['AI科技', '投资'], new_name: 'x' }, writes)).rejects.toThrow(/一次只能新建或改名一个分类/);
+  });
+});
+
 describe('manage_feeds · mark', () => {
   const items = [
     feedItem({ id: 'aaaa1111-x', feedId: 'f1', status: 'unseen', fetchedAt: 1 }),
@@ -295,7 +331,7 @@ describe('manage_feeds · mark', () => {
   it('按源标已看：只动未看的（已看、已收录的不动）', async () => {
     const setFeedItemsStatus = vi.fn();
     const listFeedItems = vi.fn().mockResolvedValue(items);
-    const result = await manageFeeds({ action: 'mark', status: 'seen', feed: 'latent' }, managing({ setFeedItemsStatus, listFeedItems })) as { changed: number };
+    const result = await checkFeeds({ action: 'mark', status: 'seen', feed: 'latent' }, managing({ setFeedItemsStatus, listFeedItems })) as { changed: number };
     expect(listFeedItems).toHaveBeenCalledWith(expect.objectContaining({ feedIds: ['f1'] }));
     expect(setFeedItemsStatus).toHaveBeenCalledWith(['aaaa1111-x'], 'seen');
     expect(result.changed).toBe(1);
@@ -304,7 +340,7 @@ describe('manage_feeds · mark', () => {
   it('按分类删除，可叠加 period；已收录的不删', async () => {
     const setFeedItemsStatus = vi.fn();
     const listFeedItems = vi.fn().mockResolvedValue(items);
-    const result = await manageFeeds({ action: 'mark', status: 'deleted', category: 'AI科技', period: 'today' }, managing({ setFeedItemsStatus, listFeedItems })) as {
+    const result = await checkFeeds({ action: 'mark', status: 'deleted', category: 'AI科技', period: 'today' }, managing({ setFeedItemsStatus, listFeedItems })) as {
       changed: number; note: string;
     };
     expect(listFeedItems).toHaveBeenCalledWith(expect.objectContaining({ feedIds: ['f1'], since: expect.any(Number), until: expect.any(Number) }));
@@ -315,12 +351,12 @@ describe('manage_feeds · mark', () => {
   it('按条目短 ID 改；status 与范围缺了都拒，一条都不改', async () => {
     const setFeedItemsStatus = vi.fn();
     const findFeedItemsByIdPrefix = vi.fn(async (prefix: string) => items.filter(item => item.id.startsWith(prefix)));
-    await manageFeeds({ action: 'mark', status: 'seen', items: ['aaaa1111'] }, managing({ setFeedItemsStatus, findFeedItemsByIdPrefix }));
+    await checkFeeds({ action: 'mark', status: 'seen', items: ['aaaa1111'] }, managing({ setFeedItemsStatus, findFeedItemsByIdPrefix }));
     expect(setFeedItemsStatus).toHaveBeenCalledWith(['aaaa1111-x'], 'seen');
-    await expect(manageFeeds({ action: 'mark', items: ['aaaa1111'] }, managing({ setFeedItemsStatus }))).rejects.toThrow(/action=mark 要传 status/);
-    await expect(manageFeeds({ action: 'mark', status: 'read', items: ['aaaa1111'] }, managing({ setFeedItemsStatus }))).rejects.toThrow(/seen（标已看）或 deleted/);
-    await expect(manageFeeds({ action: 'mark', status: 'seen' }, managing({ setFeedItemsStatus }))).rejects.toThrow(/items（条目短 ID）、feed \/ feeds（整个源）、category \/ categories（整个分类）、all（订阅里全部）至少传一个/);
-    await expect(manageFeeds({ action: 'mark', status: 'seen', items: ['zzzz'] }, managing({ setFeedItemsStatus, findFeedItemsByIdPrefix })))
+    await expect(checkFeeds({ action: 'mark', items: ['aaaa1111'] }, managing({ setFeedItemsStatus }))).rejects.toThrow(/action=mark 要传 status/);
+    await expect(checkFeeds({ action: 'mark', status: 'read', items: ['aaaa1111'] }, managing({ setFeedItemsStatus }))).rejects.toThrow(/seen（标已看）或 deleted/);
+    await expect(checkFeeds({ action: 'mark', status: 'seen' }, managing({ setFeedItemsStatus }))).rejects.toThrow(/items（条目短 ID）、feed \/ feeds（整个源）、category \/ categories（整个分类）、all（订阅里全部）至少传一个/);
+    await expect(checkFeeds({ action: 'mark', status: 'seen', items: ['zzzz'] }, managing({ setFeedItemsStatus, findFeedItemsByIdPrefix })))
       .rejects.toThrow(/没有短 ID 为「zzzz」的条目/);
     expect(setFeedItemsStatus).toHaveBeenCalledTimes(1);
   });
@@ -356,7 +392,7 @@ describe('manage_feeds · 范围写法（categories / all）', () => {
 
   it('mark：几个分类一次改完，按分类报数；取数只要未看的', async () => {
     const { listFeedItems, setFeedItemsStatus } = store(pool);
-    const result = await manageFeeds({ action: 'mark', status: 'seen', categories: ['AI科技', '未分类'] }, ranged({ listFeedItems, setFeedItemsStatus })) as {
+    const result = await checkFeeds({ action: 'mark', status: 'seen', categories: ['AI科技', '未分类'] }, ranged({ listFeedItems, setFeedItemsStatus })) as {
       changed: number; by_category: Array<{ category: string; changed: number }>;
     };
     expect(listFeedItems).toHaveBeenCalledWith(expect.objectContaining({ feedIds: ['f1', 'f2'], statuses: ['unseen'], limit: MARK_CAP }));
@@ -367,7 +403,7 @@ describe('manage_feeds · 范围写法（categories / all）', () => {
 
   it('mark all 标已看：订阅里全部，不用确认', async () => {
     const { listFeedItems, setFeedItemsStatus } = store(pool);
-    const result = await manageFeeds({ action: 'mark', status: 'seen', all: true }, ranged({ listFeedItems, setFeedItemsStatus })) as {
+    const result = await checkFeeds({ action: 'mark', status: 'seen', all: true }, ranged({ listFeedItems, setFeedItemsStatus })) as {
       changed: number; by_category: Array<{ category: string; changed: number }>;
     };
     expect(result.changed).toBe(4);
@@ -378,7 +414,7 @@ describe('manage_feeds · 范围写法（categories / all）', () => {
 
   it('mark all 删除：没带 confirm 只数不删，带了才删（已收录的不动）', async () => {
     const { rows, listFeedItems, setFeedItemsStatus } = store(pool);
-    const first = await manageFeeds({ action: 'mark', status: 'deleted', all: true }, ranged({ listFeedItems, setFeedItemsStatus })) as {
+    const first = await checkFeeds({ action: 'mark', status: 'deleted', all: true }, ranged({ listFeedItems, setFeedItemsStatus })) as {
       needs_confirm: boolean; would_change: number; by_category: unknown[]; note: string;
     };
     expect(setFeedItemsStatus).not.toHaveBeenCalled();
@@ -386,7 +422,7 @@ describe('manage_feeds · 范围写法（categories / all）', () => {
     expect(first.by_category).toHaveLength(3);
     expect(first.note).toMatch(/5 条文章都删掉[\s\S]*本次没有删[\s\S]*confirm: true/);
 
-    const second = await manageFeeds({ action: 'mark', status: 'deleted', all: true, confirm: true }, ranged({ listFeedItems, setFeedItemsStatus })) as { changed: number };
+    const second = await checkFeeds({ action: 'mark', status: 'deleted', all: true, confirm: true }, ranged({ listFeedItems, setFeedItemsStatus })) as { changed: number };
     expect(second.changed).toBe(5);
     expect(rows.find(row => row.id === 'c2')?.status).toBe('saved');
   });
@@ -395,7 +431,7 @@ describe('manage_feeds · 范围写法（categories / all）', () => {
     const old = Array.from({ length: MARK_CAP + 5 }, (_, i) => feedItem({ id: `old-${i}`, feedId: 'f1', status: 'seen' }));
     const fresh = Array.from({ length: MARK_CAP + 3 }, (_, i) => feedItem({ id: `new-${i}`, feedId: 'f1', status: 'unseen' }));
     const { rows, listFeedItems, setFeedItemsStatus } = store([...old, ...fresh]);
-    const result = await manageFeeds({ action: 'mark', status: 'seen', feed: 'latent' }, ranged({ listFeedItems, setFeedItemsStatus })) as { changed: number; note: string };
+    const result = await checkFeeds({ action: 'mark', status: 'seen', feed: 'latent' }, ranged({ listFeedItems, setFeedItemsStatus })) as { changed: number; note: string };
     expect(result.changed).toBe(MARK_CAP + 3);
     expect(rows.filter(row => row.status === 'unseen')).toHaveLength(0);
     expect(listFeedItems).toHaveBeenCalledTimes(2);
@@ -404,9 +440,9 @@ describe('manage_feeds · 范围写法（categories / all）', () => {
 
   it('mark 名字有一个不命中：整批不改，给候选', async () => {
     const { listFeedItems, setFeedItemsStatus } = store(pool);
-    await expect(manageFeeds({ action: 'mark', status: 'seen', categories: ['AI科技', '播客 周刊 汇总'] }, ranged({ listFeedItems, setFeedItemsStatus })))
+    await expect(checkFeeds({ action: 'mark', status: 'seen', categories: ['AI科技', '播客 周刊 汇总'] }, ranged({ listFeedItems, setFeedItemsStatus })))
       .rejects.toThrow(/分类/);
-    await expect(manageFeeds({ action: 'mark', status: 'seen', feeds: ['latent', 'Latent Spice 周刊'] }, ranged({ listFeedItems, setFeedItemsStatus })))
+    await expect(checkFeeds({ action: 'mark', status: 'seen', feeds: ['latent', 'Latent Spice 周刊'] }, ranged({ listFeedItems, setFeedItemsStatus })))
       .rejects.toThrow(/相近的有：Latent Space/);
     expect(setFeedItemsStatus).not.toHaveBeenCalled();
   });
@@ -483,8 +519,12 @@ describe('manage_feeds · 范围写法（categories / all）', () => {
 });
 
 describe('manage_feeds · action 本身', () => {
-  it('缺 action / 写错 action → 列出五个动作与各自要传什么；用不上的参数注明忽略', async () => {
-    await expect(manageFeeds({}, managing())).rejects.toThrow(/manage_feeds 缺少 action 参数（必传）[\s\S]*list[\s\S]*follow[\s\S]*unfollow[\s\S]*update[\s\S]*mark/);
+  it('缺 action / 写错 action → 列出四个动作与各自要传什么；用不上的参数注明忽略；mark 指到 check_feeds', async () => {
+    await expect(manageFeeds({}, managing())).rejects.toThrow(/manage_feeds 缺少 action 参数（必传）[\s\S]*list[\s\S]*follow[\s\S]*unfollow[\s\S]*update/);
+    const setFeedItemsStatus = vi.fn();
+    await expect(manageFeeds({ action: 'mark', status: 'seen', all: true }, managing({ setFeedItemsStatus })))
+      .rejects.toThrow(/挪到 check_feeds/);
+    expect(setFeedItemsStatus).not.toHaveBeenCalled();
     await expect(manageFeeds({ action: 'directory' }, managing())).rejects.toThrow(/action「directory」认不出来/);
     const listed = await manageFeeds({ action: 'list', target: 'x' }, managing()) as { ignored: string };
     expect(listed.ignored).toBe('action=list 用不上这些参数，这次忽略了：target。');

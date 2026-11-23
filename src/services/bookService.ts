@@ -2,6 +2,7 @@ import { invoke } from '@/platform';
 import { isTauri } from './env';
 import { getDb } from './db';
 import { saveBookPages } from './contentRawService';
+import { refreshBookText, removeBookText } from './bookTextService';
 import { getParser, hasParserFor } from './parsers';
 import { getFileName, plainFileFormat } from './fileService';
 import { clampTitle } from '@/utils/titleUtils';
@@ -368,12 +369,12 @@ export async function importBook(
   // BEV-250 链接类型识别分流：播客单集 → 转写链路；暂不支持的播客平台 → 明确报错；
   // 其余链接照旧走下方文章/文件解析。
   if (source.type === 'path' && (isPodcastUrl(inputPath) || isUnsupportedPodcastUrl(inputPath))) {
-    return importPodcastEpisode(inputPath, undefined, opts);
+    return importPodcastEpisode(inputPath, undefined, opts, feedId);
   }
   // 不认识的站点：联网探测页面里的 <audio>/<video> 与 RSS enclosure，恰好一个媒体才当音视频，否则照旧当网页
   if (source.type === 'path' && isUrlSource && !looksLikePdfUrl(normalizedUrl)) {
     const probed = await probeMediaEpisode(inputPath);
-    if (probed) return importPodcastEpisode(inputPath, probed, opts);
+    if (probed) return importPodcastEpisode(inputPath, probed, opts, feedId);
   }
 
   // 网址指向 PDF（形态上就是，或抓下来才发现是）→ 下到本地，按本地 PDF 解析落库；
@@ -431,6 +432,8 @@ export async function importBook(
   const sourceUrl = remote ? inputPath : parsed.format === 'article' && isUrlSource ? filePath : null;
 
   let deepParsing: Promise<void> = Promise.resolve();
+  // EPUB 解析出的章节：生成文字版用，免得再解析一遍
+  let epubChapters: Array<{ title: string; text: string }> | undefined;
   if (isTauri()) {
     const db = await getDb();
     await db.execute(
@@ -456,6 +459,7 @@ export async function importBook(
     }
 
     deepParsing = parser.deepParse(parseSource).then(async result => {
+      epubChapters = result.chapters;
       // PDF 逐页文字（扫描版也有，每页无字）：写不进去只告警，不影响导入
       if (result.pages?.length) {
         await saveBookPages(id, result.pages).catch(err => console.warn('[book_pages]', err));
@@ -494,11 +498,19 @@ export async function importBook(
     first_opened_at: null, // 新导入 = 未读，见迁移 v100
   });
   if (!folderRoot()) return book;
+  // 文字版（给助手读）：正文解析完、位置也落定之后生成；扫描版、生成失败都只记日志
+  const scheduleBookText = (target: Book) => {
+    if (target.format !== 'pdf' && target.format !== 'epub') return;
+    void deepParsing.then(() => refreshBookText(target, { chapters: epubChapters, ocr: target.format === 'pdf' }));
+  };
   if (opts.inPlaceRel && (book.format === 'epub' || book.format === 'pdf')) {
     await setBookLocation(id, opts.inPlaceRel, localHash);
-    return { ...book, relPath: opts.inPlaceRel, fileHash: localHash };
+    const inPlace = { ...book, relPath: opts.inPlaceRel, fileHash: localHash };
+    scheduleBookText(inPlace);
+    return inPlace;
   }
   const placed = await placeImported(book, opts.destDir, opts.quiet);
+  scheduleBookText(placed);
   // 新布局：网址 PDF 已经复制进 wiki，数据目录 pdfs/ 里下载的那份等正文解析完就删掉（解析读的是它）
   if (remote && placed.relPath && placed.filePath !== filePath) {
     void deepParsing.finally(() => invoke('remove_downloaded_pdf', { path: filePath })
@@ -547,7 +559,34 @@ async function importPlainFile(path: string, hash: string | null, opts: ImportBo
  * 判定为播客远端链路，先下载再走 paraformer-v2 异步 ASR（带说话人分离）。source_url 既是
  * provenance，也是转写重试时的「重新解析音频直链」锚点（音频直链不入库）。
  */
-async function importPodcastEpisode(url: string, resolved?: ResolvedEpisode, opts: ImportBookOptions = {}): Promise<Book> {
+/**
+ * 订阅里的播客单集收进主题：音频地址、标题、简介都已经在条目里（见 feed/saveToLibrary.ts），
+ * 不必再解析单集页。episode.episodeUrl 落 source_url，是转写前重新解析音频的锚点——调用方要保证
+ * 它能被 resolvePodcastEpisode 认出来（音频直链由 directAudio 适配器认）。按 file_path / source_url 查重。
+ */
+export async function importResolvedPodcastEpisode(
+  episode: ResolvedEpisode,
+  feedId?: string | null,
+  opts: ImportBookOptions = {},
+): Promise<Book> {
+  if (isTauri()) {
+    const db = await getDb();
+    const existing = await db.select<BookRow[]>(
+      'SELECT id FROM books WHERE file_path = ? OR source_url = ? LIMIT 1',
+      [episode.episodeUrl, episode.episodeUrl],
+    );
+    if (existing.length > 0) throw new DuplicateBookError(existing[0].id);
+  }
+  return importPodcastEpisode(episode.episodeUrl, episode, opts, feedId);
+}
+
+async function importPodcastEpisode(
+  url: string,
+  resolved?: ResolvedEpisode,
+  opts: ImportBookOptions = {},
+  /** 从订阅收进来的记上来源订阅源（同文章导入的 feed_id） */
+  feedId?: string | null,
+): Promise<Book> {
   const episode = resolved ?? await resolvePodcastEpisode(url); // 抛 UNSUPPORTED_PODCAST_SOURCE / NOT_A_PODCAST
   const id = crypto.randomUUID();
   const now = Date.now();
@@ -557,9 +596,9 @@ async function importPodcastEpisode(url: string, resolved?: ResolvedEpisode, opt
     const db = await getDb();
     await db.execute(
       `INSERT INTO books
-         (id, file_path, title, author, language, cover_data, format, media_path, toc, created_at, source_url)
-       VALUES (?, ?, ?, ?, ?, ?, 'transcript', NULL, '[]', ?, ?)`,
-      [id, url, title, episode.podcastName, '', episode.coverData ?? null, now, episode.episodeUrl],
+         (id, file_path, title, author, language, cover_data, format, media_path, toc, created_at, source_url, feed_id)
+       VALUES (?, ?, ?, ?, ?, ?, 'transcript', NULL, '[]', ?, ?, ?)`,
+      [id, url, title, episode.podcastName, '', episode.coverData ?? null, now, episode.episodeUrl, feedId ?? null],
     );
     // 单集简介（show notes）只当阅读页的「简介」；转写类 AI 读取一律从 transcript_segments 组文本
     if (episode.description) {
@@ -598,6 +637,8 @@ export async function removeBook(id: string): Promise<void> {
   await invoke('delete_book_with_degrade', { input: { bookId: id } });
   // 书没了，它的位置也就不在了：wiki 索引里主题的原文跟着少一本
   notifyBookLocationsChanged();
+  // 给助手读的文字版跟着删（删不掉只记日志）
+  await removeBookText(id);
   const row = rows[0];
   // 级联删不到的几样：全文检索行（fts5 虚表没有外键）、订阅条目的「已收录」指向（不建外键，置空让条目退回没收录）
   await db.execute('DELETE FROM chunk_fts WHERE book_id = ?', [id])

@@ -24,6 +24,8 @@ export interface TopicWorkspace {
   renameRel: (from: string, to: string) => void;
   /** 聚焦栏当前那一页；正停在研究笔记时为 null */
   activeRel: string | null;
+  /** 主栏正停在主题首页（主标签）：首页不占标签，文件树顶上的主题名就是它的入口，这时高亮 */
+  homeActive: boolean;
   /** 地图抽屉开着 */
   mapOpen: boolean;
   toggleMap: () => void;

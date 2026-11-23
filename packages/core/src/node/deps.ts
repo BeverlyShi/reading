@@ -17,7 +17,7 @@ import path from 'node:path';
 import { createNodeHttp, resolveApiKey } from './http.js';
 import { createNodeRetrievalPortsWithProbe } from './retrievalPorts.js';
 import { createNodeSearchBooks } from './searchBooks.js';
-import { listBookPages, type BookPage } from '../bookPages.js';
+import { bookPagesStatements, listBookPages, type BookPage, type BookPageInput } from '../bookPages.js';
 import type { SqlExecutor } from '../db/types.js';
 import { bookChaptersFromDb } from '../tools/bookChapters.js';
 import { DIGEST_DIR, digestRel, isDigestDate, isFolderSummaryPage, parentTopicsOf, parseDigestFile } from '../tools/digest.js';
@@ -105,6 +105,18 @@ export async function getBookRawTextFromDb(db: SqlExecutor, bookId: string, lang
 /** PDF 的逐页文字（book_pages），按页码升序；查法与前端 contentRawService.getBookPages 同一份，见 core 的 bookPages */
 export async function listBookPagesFromDb(db: SqlExecutor, bookId: string): Promise<BookPage[]> {
   return listBookPages(db, bookId);
+}
+
+/** 整本重写逐页文字：一个事务里先删后插（与 app 侧 executeBatchAtomic 同一套语句） */
+export async function saveBookPagesToDb(db: SqlExecutor, bookId: string, pages: readonly BookPageInput[]): Promise<void> {
+  await db.execute('BEGIN IMMEDIATE');
+  try {
+    for (const st of bookPagesStatements(bookId, pages)) await db.execute(st.sql, st.params);
+    await db.execute('COMMIT');
+  } catch (e) {
+    await db.execute('ROLLBACK').catch(() => {});
+    throw e;
+  }
 }
 
 /** 全部主题（同前端 bookService.getAllTopics 的排序，多带一列 summary 给 browse_library 用）。 */
@@ -607,6 +619,7 @@ export function createNodeToolDeps(db: SqlExecutor): McpToolDeps {
     listBookChapters: bookId => bookChaptersFromDb(db, bookId),
     // PDF 按页读：逐页文字直接查库；无字页转图片（renderPdfPage）与看图（readImagePreview）要 app 的渲染，这一侧不给
     listBookPages: bookId => listBookPagesFromDb(db, bookId),
+    saveBookPages: (bookId, pages) => saveBookPagesToDb(db, bookId, pages),
     findChunk: chunkId => findChunkFromDb(db, chunkId),
     listChapterChunks: chapterChunkId => listChapterChunksFromDb(db, chapterChunkId),
     findBookBySourceUrl: url => findBookBySourceUrlFromDb(db, url),

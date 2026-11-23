@@ -1,0 +1,272 @@
+{
+ "code": 200,
+ "results": [
+  {
+   "type": "status",
+   "url": "https://x.com/OpenAI/status/2123899406550528422",
+   "id": "2123899406550528422",
+   "text": "How AI is helping scientists uncover new leads for understanding and treating neurodegenerative diseases—and the brain research behind our collaboration with @perturbai_tx and @scrippsresearch:",
+   "author": {
+    "screen_name": "OpenAI",
+    "url": "https://x.com/OpenAI",
+    "id": "4398626122",
+    "name": "OpenAI",
+    "avatar_url": "https://pbs.twimg.com/profile_images/1885410181409820672/ztsaR0JW_200x200.jpg"
+   },
+   "created_at": "Fri Nov 20 22:00:53 +0000 2026",
+   "created_timestamp": 1795212053,
+   "is_note_tweet": false,
+   "lang": "en",
+   "replying_to": null,
+   "media": {
+    "all": [
+     {
+      "type": "video",
+      "id": "2123880054291849216",
+      "url": "https://video.twimg.com/amplify_video/2123880054291849216/vid/avc1/1920x1080/1uiiRCIjX_fo95I4.mp4?tag=29",
+      "thumbnail_url": "https://pbs.twimg.com/amplify_video_thumb/2123880054291849216/img/aLZah57nemFFg1mp.jpg",
+      "width": 1920,
+      "height": 1080,
+      "duration": 83.733
+     }
+    ],
+    "videos": [
+     {
+      "type": "video",
+      "id": "2123880054291849216",
+      "url": "https://video.twimg.com/amplify_video/2123880054291849216/vid/avc1/1920x1080/1uiiRCIjX_fo95I4.mp4?tag=29",
+      "thumbnail_url": "https://pbs.twimg.com/amplify_video_thumb/2123880054291849216/img/aLZah57nemFFg1mp.jpg",
+      "width": 1920,
+      "height": 1080,
+      "duration": 83.733
+     }
+    ]
+   },
+   "quote": {
+    "type": "status",
+    "url": "https://x.com/OpenAI/status/2112899854569762936",
+    "id": "2112899854569762936",
+    "text": "GPT-Rosalind surfaced a new lead for drug discovery: could restoring cholesterol transport protect neurons from degeneration?\n\nDCTN1 is a gene linked to Perry syndrome, a rare neurodegenerative disorder. In mouse-brain data, disrupting it increased expression of genes involved in making cholesterol. GPT-Rosalind suggested a possible explanation: cholesterol may not be reaching where neurons need it.\n\nThat gives scientists a specific mechanism to test and, if confirmed, a direction for developing new treatments for neurodegenerative disorders.\n\nWith @perturbai_tx and @scrippsresearch, a team of thousands of GPT-Rosalind agents worked in parallel, connecting gene-expression results from millions of mouse brain cells with scientific literature in just 32 minutes. We’re now expanding this collaboration to identify new drug targets.\n\nhttps://openai.com/index/scaling-ai-research-for-complex-biological-data/",
+    "author": {
+     "screen_name": "OpenAI",
+     "url": "https://x.com/OpenAI",
+     "id": "4398626122",
+     "name": "OpenAI",
+     "avatar_url": "https://pbs.twimg.com/profile_images/1885410181409820672/ztsaR0JW_200x200.jpg"
+    },
+    "created_at": "Wed Oct 21 13:32:35 +0000 2026",
+    "created_timestamp": 1792589555,
+    "is_note_tweet": true,
+    "lang": "en",
+    "replying_to": null,
+    "media": {},
+    "reposted_by": null
+   },
+   "reposted_by": null
+  },
+  {
+   "type": "thread",
+   "conversation_id": "2120216592395174382",
+   "statuses": [
+    {
+     "type": "status",
+     "url": "https://x.com/OpenAI/status/2120216592395174382",
+     "id": "2120216592395174382",
+     "text": "Now in beta: Businesses in ChatGPT.\n\nClaim your business, manage your information, and get insights on how people engage with you.\n\nEligible businesses can also build a Business Agent to answer customers’ questions and help them explore what you offer.\n\nhttps://openai.com/index/introducing-businesses-chatgpt/",
+     "author": {
+      "screen_name": "OpenAI",
+      "url": "https://x.com/OpenAI",
+      "id": "4398626122",
+      "name": "OpenAI",
+      "avatar_url": "https://pbs.twimg.com/profile_images/1885410181409820672/ztsaR0JW_200x200.jpg"
+     },
+     "created_at": "Tue Nov 10 18:06:42 +0000 2026",
+     "created_timestamp": 1794334002,
+     "is_note_tweet": false,
+     "lang": "en",
+     "replying_to": null,
+     "media": {
+      "all": [
+       {
+        "type": "video",
+        "id": "2120214011451170817",
+        "url": "https://video.twimg.com/amplify_video/2120214011451170817/vid/avc1/1920x1080/vyZP9JTfX10iThi9.mp4?tag=29",
+        "thumbnail_url": "https://pbs.twimg.com/amplify_video_thumb/2120214011451170817/img/p-eqRNRKImbCTq9L.jpg",
+        "width": 1920,
+        "height": 1080,
+        "duration": 48.6
+       }
+      ],
+      "videos": [
+       {
+        "type": "video",
+        "id": "2120214011451170817",
+        "url": "https://video.twimg.com/amplify_video/2120214011451170817/vid/avc1/1920x1080/vyZP9JTfX10iThi9.mp4?tag=29",
+        "thumbnail_url": "https://pbs.twimg.com/amplify_video_thumb/2120214011451170817/img/p-eqRNRKImbCTq9L.jpg",
+        "width": 1920,
+        "height": 1080,
+        "duration": 48.6
+       }
+      ]
+     },
+     "reposted_by": null
+    },
+    {
+     "type": "status",
+     "url": "https://x.com/OpenAI/status/2120216596753121411",
+     "id": "2120216596753121411",
+     "text": "Use Business Hub to shape what customers see about your business in ChatGPT.\n\nOnce verified, you can create a Business Agent, update your business details, and add product feeds with current pricing and availability.\n\nYou can also see aggregated insights on mentions, website clicks, and common topics in conversations where your business is cited.\n\nWe don’t share people’s conversations or Business Agent chats with businesses.\n\nEligible businesses located wherever ChatGPT is available can get started by claiming their business in Business Hub.\n\nhttps://openai.com/business/businesses-in-chatgpt/",
+     "author": {
+      "screen_name": "OpenAI",
+      "url": "https://x.com/OpenAI",
+      "id": "4398626122",
+      "name": "OpenAI",
+      "avatar_url": "https://pbs.twimg.com/profile_images/1885410181409820672/ztsaR0JW_200x200.jpg"
+     },
+     "created_at": "Tue Nov 10 18:06:43 +0000 2026",
+     "created_timestamp": 1794334003,
+     "is_note_tweet": true,
+     "lang": "en",
+     "replying_to": {
+      "screen_name": "OpenAI",
+      "status": "2120216594244849690",
+      "url": "https://x.com/OpenAI/status/2120216594244849690",
+      "profile_url": "https://x.com/OpenAI"
+     },
+     "media": {
+      "all": [
+       {
+        "type": "photo",
+        "id": "2120215164360499200",
+        "url": "https://pbs.twimg.com/media/HWyEdWcaoAAawU3.jpg?name=orig",
+        "width": 3840,
+        "height": 2160
+       }
+      ],
+      "photos": [
+       {
+        "type": "photo",
+        "id": "2120215164360499200",
+        "url": "https://pbs.twimg.com/media/HWyEdWcaoAAawU3.jpg?name=orig",
+        "width": 3840,
+        "height": 2160
+       }
+      ]
+     },
+     "reposted_by": null
+    },
+    {
+     "type": "status",
+     "url": "https://x.com/OpenAI/status/2123861461877588180",
+     "id": "2123861461877588180",
+     "text": "Ecommerce and online service businesses based outside the U.S. are now eligible to claim their business and publish agents in ChatGPT.",
+     "author": {
+      "screen_name": "OpenAI",
+      "url": "https://x.com/OpenAI",
+      "id": "4398626122",
+      "name": "OpenAI",
+      "avatar_url": "https://pbs.twimg.com/profile_images/1885410181409820672/ztsaR0JW_200x200.jpg"
+     },
+     "created_at": "Fri Nov 20 19:30:06 +0000 2026",
+     "created_timestamp": 1795203006,
+     "is_note_tweet": false,
+     "lang": "en",
+     "replying_to": {
+      "screen_name": "OpenAI",
+      "status": "2120216596753121411",
+      "url": "https://x.com/OpenAI/status/2120216596753121411",
+      "profile_url": "https://x.com/OpenAI"
+     },
+     "media": {},
+     "reposted_by": null
+    }
+   ],
+   "truncated": false
+  },
+  {
+   "type": "status",
+   "url": "https://x.com/OpenAI/status/2123100386638877054",
+   "id": "2123100386638877054",
+   "text": "Working with @AMD, our models identified up to 14% PPA improvement on flagship GPU IP in less than five months—building on designs AMD’s engineers had already spent years optimizing.\n\nThe same approach helped improve Jalapeño, our first custom inference chip, with gains verified on real silicon.\n\nNew evaluations also show our models getting better at certain chip design tasks.\n\nWe’re sharing these results and how we’re working with @Synopsys to bring our model capabilities and their trusted EDA design and validation tools to more chip designers.\n\nhttps://openai.com/index/advancing-chip-design-with-our-models/",
+   "author": {
+    "screen_name": "OpenAI",
+    "url": "https://x.com/OpenAI",
+    "id": "4398626122",
+    "name": "OpenAI",
+    "avatar_url": "https://pbs.twimg.com/profile_images/1885410181409820672/ztsaR0JW_200x200.jpg"
+   },
+   "created_at": "Wed Nov 18 17:05:52 +0000 2026",
+   "created_timestamp": 1795021552,
+   "is_note_tweet": true,
+   "lang": "en",
+   "replying_to": null,
+   "media": {
+    "all": [
+     {
+      "type": "photo",
+      "id": "2123099499195502592",
+      "url": "https://pbs.twimg.com/media/HXbDvvBbkAA_huj.jpg?name=orig",
+      "width": 1574,
+      "height": 1196
+     },
+     {
+      "type": "photo",
+      "id": "2123099499400994816",
+      "url": "https://pbs.twimg.com/media/HXbDvvybIAAlN65.jpg?name=orig",
+      "width": 1574,
+      "height": 1196
+     },
+     {
+      "type": "photo",
+      "id": "2123099499354820608",
+      "url": "https://pbs.twimg.com/media/HXbDvvnakAAzZqh.jpg?name=orig",
+      "width": 1574,
+      "height": 1196
+     },
+     {
+      "type": "photo",
+      "id": "2123099499052838912",
+      "url": "https://pbs.twimg.com/media/HXbDvufasAA5M5N.jpg?name=orig",
+      "width": 1574,
+      "height": 1196
+     }
+    ],
+    "photos": [
+     {
+      "type": "photo",
+      "id": "2123099499195502592",
+      "url": "https://pbs.twimg.com/media/HXbDvvBbkAA_huj.jpg?name=orig",
+      "width": 1574,
+      "height": 1196
+     },
+     {
+      "type": "photo",
+      "id": "2123099499400994816",
+      "url": "https://pbs.twimg.com/media/HXbDvvybIAAlN65.jpg?name=orig",
+      "width": 1574,
+      "height": 1196
+     },
+     {
+      "type": "photo",
+      "id": "2123099499354820608",
+      "url": "https://pbs.twimg.com/media/HXbDvvnakAAzZqh.jpg?name=orig",
+      "width": 1574,
+      "height": 1196
+     },
+     {
+      "type": "photo",
+      "id": "2123099499052838912",
+      "url": "https://pbs.twimg.com/media/HXbDvufasAA5M5N.jpg?name=orig",
+      "width": 1574,
+      "height": 1196
+     }
+    ]
+   },
+   "reposted_by": null
+  }
+ ],
+ "cursor": {
+  "top": "DAAHCgABHXy1kxsAJxELAAIAAAATMjEyMzg5OTQwNjU1MDUyODQyMggAAwAAAAEAAA",
+  "bottom": "DAAHCgABHXy1kxr___MLAAIAAAATMjEyMjM1OTkzMzc5NDY1MjU4OQgAAwAAAAIAAA"
+ }
+}

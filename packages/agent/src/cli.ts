@@ -86,7 +86,7 @@ async function main(): Promise<void> {
       }
       case 'confirm_request':
         breakLine();
-        void rl.question(`要执行这条命令吗？\n  ${e.command}\n允许输入 y${e.allowAll ? '，本次对话都允许输入 a' : ''}：`).then(
+        void rl.question(`${e.note ?? `要执行这条命令吗？\n  ${e.command}`}\n允许输入 y${e.allowAll ? '，本次对话都允许输入 a' : ''}：`).then(
           a => {
             const v = a.trim().toLowerCase();
             agent.answer(e.id, v === 'a' && e.allowAll ? 'session' : v === 'y');

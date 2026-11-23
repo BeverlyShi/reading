@@ -3,7 +3,8 @@
  *
  * 页面的身份是 rel，所以挪一个文件 / 文件夹，凡是按 rel 记的状态都得跟着改，漏一处就是一处悬空：
  *   · SQLite `wiki_page_state`：编辑者标位、指纹、审查快照（moveRelStates，文件夹按前缀）；
- *   · settings `wiki_graph_layout_v4` / `wiki_graph_groups_v1`：地图上 `page:<rel>` 节点的坐标与分组（分组值里的主题也换）；
+ *   · settings `wiki_graph_layout_v5`：地图上 `page:<rel>` 节点的坐标（主题落点的键、成员表里的主题与成员都换）；
+ *     升级换算要读的老两行 `wiki_graph_layout_v4` / `wiki_graph_groups_v1` 也一起换；
  *   · localStorage：`wenji.topicPins`（固定的主题）、`pageTabs:<主题rel>`（键与里面的标签，原文标签 `book:` 不动）、
  *     `wenji.recent:<root>`（工作台「最近」）；
  *   · `books.rel_path`：挪的是原文文件（或装着原文的文件夹）；
@@ -164,7 +165,8 @@ export async function rewritePathRefs(
   index: WikiIndex,
   moves: ReadonlyArray<RelMove>,
   opts: { hooks?: RelocateHooks; statePorts?: PageAttributionPorts } = {},
-): Promise<void> {
+): Promise<Array<{ rel: string; text: string }>> {
+  const done: Array<{ rel: string; text: string }> = [];
   const real = realMoves(moves);
   const pairs = [...index.byRel.keys()]
     .map(rel => ({ from: rel, to: applyRelMoves(rel, real) }))
@@ -188,6 +190,7 @@ export async function rewritePathRefs(
       if (after === before) continue;
       await writeFile(root, actual, after, { commit: false });
       rewritten = true;
+      done.push({ rel: actual, text: after });
       await noteAppRewrite(root, actual, { before, after }, apply, opts.statePorts)
         .catch(e => console.warn('[relocate] failed to sync fingerprint, skipped:', actual, e));
     } catch (e) {
@@ -196,6 +199,7 @@ export async function rewritePathRefs(
       opts.hooks?.releaseWrites?.(actual, rewritten);
     }
   }
+  return done;
 }
 
 async function refreshAfterChange(): Promise<void> {
@@ -240,6 +244,12 @@ export async function relocate(
     notifyOpenViews?: boolean;
     /** 收尾不提交 git（调用方还有别的改写，最后统一提交） */
     commit?: boolean;
+    /** 收尾不重列树、不全量重建索引（调用方自己按改了哪几页去对，见 settleRenamedPages） */
+    refresh?: boolean;
+    /** 正文里写死路径、跟着改写了的页和新正文：refresh: false 时调用方拿它只对这几页 */
+    onRewritten?: (pages: ReadonlyArray<{ rel: string; text: string }>) => void;
+    /** 实际挪成的那几条；中途失败抛错时也会先报一次，一批里谁成了谁没成靠它分 */
+    onDone?: (done: readonly RelMove[]) => void;
   } = {},
 ): Promise<RelMove[]> {
   const index = opts.index ?? useWikiIndexStore.getState().index;
@@ -257,12 +267,16 @@ export async function relocate(
   }
   if (done.length > 0) {
     await rekeyRelState(root, done, { knownRels, statePorts: opts.statePorts, notifyOpenViews: opts.notifyOpenViews });
-    await rewritePathRefs(root, index, done, { hooks: opts.hooks, statePorts: opts.statePorts });
+    // 先改写再回报：可选调用 `?.()` 没有回调时连参数都不求值，不能把改写本身塞进参数里
+    const rewritten = await rewritePathRefs(root, index, done, { hooks: opts.hooks, statePorts: opts.statePorts });
+    opts.onRewritten?.(rewritten);
     // i18n-exception: git 提交信息是数据
     const message = opts.message ?? `wiki: 移动 ${done.map(move => `${move.from} → ${move.to}`).join('；')}`;
-    if (opts.commit !== false) await step('git commit', () => commitWiki(root, undefined, message));
-    await step('refresh', () => refreshAfterChange());
+    // 提交在后台排队（gitCommit 按根串行、失败只记日志），界面不等它
+    if (opts.commit !== false) void step('git commit', () => commitWiki(root, undefined, message));
+    if (opts.refresh !== false) await step('refresh', () => refreshAfterChange());
   }
+  opts.onDone?.(done);
   if (failure) throw failure;
   return done;
 }

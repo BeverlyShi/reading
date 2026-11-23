@@ -5,25 +5,40 @@
  * 展开箭头在行尾、「⋯」悬停才出；拖到文件夹上 = 挪进去（真挪磁盘文件，由外层接 relocate）。
  * 拖放（2026-11-04 改蓝）：落点文件夹垫链接蓝 10% 浅底、图标换成打开的文件夹、名字变蓝，不描框；拖回根目录整个列表垫一层 5% 的蓝；被拖的那一行原地变淡。
  * 单击开标签，双击固定（外层决定预览标签语义）。树的数据见 topicTreeModel.ts。
+ * 多选照 Finder（规则见 topicTreeSelection）：Cmd / Shift 单击只选不打开，选中的行垫链接蓝浅底，拖其中一行整组走，右键或「⋯」批量删除。
+ * 移动和批量删除：松手先让树变成结果的样子（applyTreeOp），Motion 做过渡，后台再落盘；失败时行回到原位。动画时长见 design-spec §7。
+ * 从 Finder 拖文件进来：蓝框框住落点，松手后文件先以占位行出现在最终位置、行尾走进度（队列见 treeImportStore），不开面板、不挡操作。
+ * 新建与导入（2026-11-21，原型 .design/topic-tree-new-folder）：落点 = 点中的文件夹 / 点中文件所在的文件夹 / 点空白处为根目录；
+ * 入口三个——顶上「+」、文件夹行悬停的「+」、右键，菜单开着时落点用和拖入同一个蓝框圈出来；行尾「⋯」只管重命名和删除。
+ * 新建文件夹先在原地起名，回车才落盘，Esc 不留空壳；多选后右键可「用所选新建文件夹」。新建的行淡入、下面的行顺势滑开。
  */
 
-import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
-import { ArrowUpRight, BookOpen, ChevronDown, ChevronRight, Ellipsis, File, FileText, FileUp, Folder, FolderOpen, FolderPlus, Image as ImageIcon, Images, Lightbulb, Lock, PanelLeftClose, Plus, Search, User } from '@/components/ui/icons';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { ArrowUpRight, BookOpen, Check, ChevronDown, ChevronRight, Ellipsis, File, FilePlus, FileText, FileUp, Folder, FolderOpen, FolderPlus, Image as ImageIcon, Images, Lightbulb, LoaderCircle, PanelLeftClose, Plus, RefreshCw, Search, User, X } from '@/components/ui/icons';
+import { createPortal } from 'react-dom';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
-import { convertFileSrc } from '@/platform';
+import { convertFileSrc, pathForFile } from '@/platform';
 import { imageThumb } from '@/services/sources/fileAccess';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import {
+  ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger,
+} from '@/components/ui/context-menu';
+import { useTreeImportStore, type DroppedFile } from '@/stores/treeImportStore';
 import { STATUS_LABEL, TYPE_META } from '@/components/wiki/wikiVisuals';
 import { StatusRing } from './topicVisuals';
 import { MENU_ITEM } from './TopicActionsMenu';
-import { NewPageItems, type NewPageActions } from './NewPageMenu';
 import {
-  canDropInto, filterTopicTree, flattenTopicTree, treeParentOf, type TopicTreeNode,
+  applyTreeOp, canDropAllInto, filterTopicTree, flattenTopicTree, mergeTreeImports, planTreeMoves, treeBaseName, treeParentOf, type TopicTreeNode, type TreeImportRow, type TreeOptimisticOp,
 } from './topicTreeModel';
+import { NO_SELECTION, selectAll, selectOne, selectRange, stepRange, toggleOne, topLevelNodes, type TreeSelection } from './topicTreeSelection';
 
 const EXPANDED_KEY = (topicDir: string) => `wenji.topicTreeOpen:${topicDir}`;
 
@@ -42,6 +57,92 @@ function saveExpanded(topicDir: string, expanded: Set<string>) {
   } catch { /* 存不了就只在本次会话里记着 */ }
 }
 
+/** 按文件大小估一个导入时长，只用来让进度环走起来；走到头就换成转圈，直到真的导入完 */
+const IMPORT_RING_CAP = 0.9;
+const importEstimateMs = (size: number) => 1000 + (size / 40_000_000) * 1000;
+
+function ImportRing({ value }: { value: number }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 12 12" fill="none" className="size-3 shrink-0 -rotate-90 stroke-[1.5]">
+      <circle cx="6" cy="6" r="4.75" className="stroke-border" />
+      {value > 0 && <circle cx="6" cy="6" r="4.75" strokeLinecap="round" pathLength={1} strokeDasharray={`${value} 1`} className="stroke-link" />}
+    </svg>
+  );
+}
+
+/** 占位行行尾：排队空环 → 导入中走环 → 走到头转圈；失败红点 + 灰字 */
+function ImportStatus({ item }: { item: TreeImportRow }) {
+  const { t } = useTranslation('topics');
+  const [now, setNow] = useState(() => Date.now());
+  const running = item.status === 'importing';
+  useEffect(() => {
+    if (!running) return;
+    const timer = setInterval(() => setNow(Date.now()), 150);
+    return () => clearInterval(timer);
+  }, [running]);
+  if (item.status === 'failed') {
+    return (
+      <>
+        <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-destructive" />
+        <span className="text-meta text-muted-foreground">{t('tree.importFailedMark')}</span>
+      </>
+    );
+  }
+  if (item.status === 'queued') return <ImportRing value={0} />;
+  const progress = running && item.startedAt ? ((now - item.startedAt) / importEstimateMs(item.size)) * IMPORT_RING_CAP : IMPORT_RING_CAP;
+  if (progress >= IMPORT_RING_CAP) return <LoaderCircle aria-hidden="true" className="size-3 shrink-0 animate-spin text-link" />;
+  return <ImportRing value={Math.max(0.04, progress)} />;
+}
+
+const hasFiles = (event: DragEvent) => [...event.dataTransfer.types].includes('Files');
+
+/** 整组拖动时跟手的「一叠卡片」：只写第一个的名字，不写数量 */
+function setStackDragImage(event: DragEvent, name: string) {
+  const stack = document.createElement('div');
+  stack.className = 'fixed top-0 -left-[2000px] h-10 w-[216px]';
+  const card = (className: string, text?: string) => {
+    const el = document.createElement('div');
+    el.className = `absolute h-7 w-[200px] rounded-md border border-border bg-background ${className}`;
+    if (text) el.textContent = text;
+    stack.appendChild(el);
+  };
+  card('top-2 left-2');
+  card('top-1 left-1');
+  card('top-0 left-0 truncate px-2.5 text-ui leading-7 text-foreground shadow-raise', name);
+  document.body.appendChild(stack);
+  event.dataTransfer.setDragImage(stack, 14, 14);
+  setTimeout(() => stack.remove(), 0);
+}
+
+/** design-spec §7 的两条缓动：标准 / 一次性确认的「盖章」 */
+const MOTION_EASE = [0.22, 1, 0.36, 1] as const;
+const STAMP_EASE = [0.34, 1.56, 0.64, 1] as const;
+/** 行的位置动画 300ms，再留一点余量才开始真正落盘 */
+const MOTION_SETTLE_MS = 320;
+/** 缩进只加深到第 4 层，再往里名字就被挤没了 */
+const MAX_INDENT_DEPTH = 3;
+const indentOf = (depth: number) => 8 + Math.min(depth, MAX_INDENT_DEPTH) * 18;
+/** 原地起名那一行的 key：和真实的 rel 不会撞 */
+const CREATING_KEY = '\u0000new-folder';
+
+/** 这一次移动 / 删除 / 新建的编排：哪些行新到（延迟毫秒）、哪些行退场（延迟秒） */
+interface TreeMotionPlan {
+  kind: 'move' | 'delete' | 'create';
+  arrivals: ReadonlyMap<string, number>;
+  leaveDelays: ReadonlyMap<string, number>;
+}
+
+function leaveMotion(plan: TreeMotionPlan | null | undefined, rel: string) {
+  if (plan?.kind === 'delete') return { opacity: 0, x: -8, transition: { duration: 0.15, ease: 'easeOut' as const, delay: plan.leaveDelays.get(rel) ?? 0 } };
+  if (plan?.kind === 'move') return { opacity: 0, transition: { duration: 0.15, ease: 'easeOut' as const } };
+  return { opacity: 0, transition: { duration: 0 } }; // 普通收起文件夹：不做动画
+}
+
+const isPending = (node: TopicTreeNode) => node.kind === 'book' && !!node.pending;
+const PENDING_ACTION = 'flex size-[22px] items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring';
+
+type MenuItemLike = ComponentType<{ className?: string; variant?: 'default' | 'destructive'; onClick?: () => void; children?: ReactNode }>;
+
 const BOOK_ICON_COLOR: Record<string, string> = {
   epub: 'text-type-epub',
   pdf: 'text-type-pdf',
@@ -50,15 +151,21 @@ const BOOK_ICON_COLOR: Record<string, string> = {
   photos: 'text-type-video',
 };
 
+/** 行挪到新位置是一个新元素：缩略图按书记住，不用重新转一遍 */
+const thumbCache = new Map<string, string>();
+
 /** 图片行首的小缩略图：滚到看得见才要，省得几千张图一次全转 */
-function ImageThumb({ path }: { path: string }) {
+function ImageThumb({ path, cacheKey }: { path: string; cacheKey: string }) {
   const ref = useRef<HTMLSpanElement>(null);
-  const [src, setSrc] = useState<string | null>(null);
+  const [src, setSrc] = useState<string | null>(() => thumbCache.get(cacheKey) ?? null);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     let alive = true;
-    const load = () => { void imageThumb(path).then(thumb => { if (alive && thumb) setSrc(convertFileSrc(thumb)); }); };
+    const load = () => { void imageThumb(path).then(thumb => { if (!thumb) return;
+      const url = convertFileSrc(thumb);
+      thumbCache.set(cacheKey, url);
+      if (alive) setSrc(url); }); };
     if (typeof IntersectionObserver === 'undefined') {
       load();
       return () => { alive = false; };
@@ -81,6 +188,11 @@ function ImageThumb({ path }: { path: string }) {
 }
 
 function NodeIcon({ node, dropping = false, wikiRoot }: { node: TopicTreeNode; dropping?: boolean; wikiRoot?: string | null }) {
+  if (node.kind === 'book' && node.pending) {
+    if (node.pending.folder) return <FolderOpen aria-hidden="true" className="size-3.5 shrink-0 fill-muted text-muted-foreground" />;
+    if (node.format === 'image') return <ImageIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />;
+    if (node.format === 'file') return <File aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />;
+  }
   if (node.kind === 'book' && node.reference) {
     // 替身：图标右下角带小箭头
     return (
@@ -93,7 +205,7 @@ function NodeIcon({ node, dropping = false, wikiRoot }: { node: TopicTreeNode; d
     );
   }
   if (node.kind === 'book' && node.format === 'image') {
-    return wikiRoot ? <ImageThumb path={`${wikiRoot.replace(/\/+$/, '')}/${node.fileRel}`} /> : <ImageIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />;
+    return wikiRoot ? <ImageThumb path={`${wikiRoot.replace(/\/+$/, '')}/${node.fileRel}`} cacheKey={node.bookId} /> : <ImageIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />;
   }
   if (node.kind === 'book' && node.format === 'file') {
     return <File aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />;
@@ -123,44 +235,117 @@ export interface TopicFileTreeProps {
   nodes: TopicTreeNode[];
   /** 当前标签对应的树节点 rel（页面 rel 或原文的 rel_path）；首页时为 null */
   activeRel: string | null;
+  /** 正停在主题首页：首页不占标签，顶上的主题名就是它，和打开中的文件同一种高亮 */
+  homeActive?: boolean;
+  /** 树外发起、还在后台落盘的操作（页头改标题）：和树里自己的移动 / 删除一样先按结果显示 */
+  pendingOps?: readonly TreeOptimisticOp[];
   /** 只读（迁移前的老布局或没有 wiki 根）：不出新建、拖动、「⋯」 */
   readOnly?: boolean;
   onGoHome: () => void;
   onOpen: (node: TopicTreeNode, pin: boolean) => void;
   /** 行尾「在右侧打开」：开在另一栏，当前页面不动 */
   onOpenBeside?: (node: TopicTreeNode) => void;
-  onMove: (node: TopicTreeNode, targetDir: string) => void;
+  /** 拖到文件夹上（可能一次一组）；返回挪完之后的新位置，好让这几行保持选中 */
+  onMove: (nodes: TopicTreeNode[], targetDir: string) => Promise<string[] | null> | void;
   /** 能不能在树里改名（不给 = 都能改） */
   canRename?: (node: TopicTreeNode) => boolean;
   onRename: (node: TopicTreeNode, name: string) => void;
   onDelete: (node: TopicTreeNode) => void;
+  /** 多选后删除（已经问过用户了） */
+  /** 返回 false = 有没删掉的（那几行要回来） */
+  onDeleteMany?: (nodes: TopicTreeNode[]) => Promise<boolean> | void;
   onAsk: (node: TopicTreeNode) => void;
-  onNewSummary: (dir: string) => void;
-  onNewFolder: (dir: string) => Promise<string | null>;
+  /** 新建页面；onPlanned 在新页面进树之前报出它的 rel，好让那一行淡入 */
+  onNewSummary: (dir: string, onPlanned?: (rel: string) => void) => Promise<string | null> | void;
+  /** 名字已经在树里起好（重名先拦过）；返回新文件夹的 rel，失败 null */
+  onNewFolder: (dir: string, name: string) => Promise<string | null>;
   onImport: (dir: string) => void;
+  /** 从 Finder 拖进来的文件；不给 = 不接受拖入 */
+  onDropFiles?: (files: DroppedFile[], dir: string) => void;
   /** 收起整棵树（树顶那一行右端的面板按钮；展开按钮在标签条最左边） */
   onCollapse?: () => void;
 }
 
 export function TopicFileTree({
-  topicDir, wikiRoot, title, status, nodes, activeRel, readOnly = false,
-  onGoHome, onOpen, onOpenBeside, onMove, canRename, onRename, onDelete, onAsk, onNewSummary, onNewFolder, onImport, onCollapse,
+  topicDir, wikiRoot, title, status, nodes, activeRel, homeActive = false, pendingOps, readOnly = false,
+  onGoHome, onOpen, onOpenBeside, onMove, canRename, onRename, onDelete, onDeleteMany, onAsk, onNewSummary, onNewFolder, onImport, onDropFiles, onCollapse,
 }: TopicFileTreeProps) {
   const { t } = useTranslation(['topics', 'page']);
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState<Set<string>>(() => loadExpanded(topicDir) ?? new Set());
   const [renaming, setRenaming] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
-  /** 最近点过的文件夹：「+」里新建的东西和导入的文件落在这里 */
+  /** 落点：点中的文件夹、点中文件所在的文件夹、点空白处 = 根目录。「+」、右键里新建的东西和导入的文件落在这里 */
   const [focusDir, setFocusDir] = useState<string>(topicDir);
-  const dragging = useRef<TopicTreeNode | null>(null);
-  /** 正被拖着的那一行（原地变淡） */
-  const [draggingRel, setDraggingRel] = useState<string | null>(null);
+  /** 新建菜单开着时用蓝框圈出的落点（和拖入同一个样子） */
+  const [menuZone, setMenuZone] = useState<string | null>(null);
+  /** 右键点在空白处：菜单只有新建，落在根目录 */
+  const [menuBlank, setMenuBlank] = useState(false);
+  /** 正在原地起名的新文件夹；withSel = 用所选新建 */
+  const [creating, setCreating] = useState<{ dir: string; withSel: TopicTreeNode[] | null; error?: string } | null>(null);
+  /** 刚新建的那一行：垫一下浅蓝再退成白条，告诉用户它落在哪 */
+  const [freshRel, setFreshRel] = useState<string | null>(null);
+  const dragging = useRef<TopicTreeNode[] | null>(null);
+  /** 正被拖着的那几行（原地变淡） */
+  const [draggingRels, setDraggingRels] = useState<readonly string[]>([]);
+  const [selection, setSelection] = useState<TreeSelection>(NO_SELECTION);
+  /** 右键点中的那一行：整棵树共用一个右键菜单 */
+  const [menuNode, setMenuNode] = useState<TopicTreeNode | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<TopicTreeNode[] | null>(null);
+  /** 文件正从外面拖过这个窗口 */
+  const [fileDragging, setFileDragging] = useState(false);
+  /** 松手会落进哪个文件夹；没对准这棵树时为 null */
+  const [fileOver, setFileOver] = useState<string | null>(null);
+  const [zone, setZone] = useState<{ top: number; height: number } | null>(null);
+  const revealDir = useRef<string | null>(null);
+  const importItems = useTreeImportStore(s => s.items);
+  const flashBookId = useTreeImportStore(s => s.flashBookId);
+  const removeImport = useTreeImportStore(s => s.remove);
+  const retryImport = useTreeImportStore(s => s.retry);
+  const canImportDrop = !readOnly && !!onDropFiles;
+  /** 还在后台落盘的移动 / 删除：树先按结果显示 */
+  const [ops, setOps] = useState<Array<TreeOptimisticOp & { id: number }>>([]);
+  const opSeq = useRef(0);
+  const [plan, setPlan] = useState<TreeMotionPlan | null>(null);
+  /** 只有这个数变了，各行才量位置、做合拢动画；平时折叠、搜索都不动 */
+  const [layoutTick, setLayoutTick] = useState(0);
+  const planTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  /** 松手那一刻跟手的卡片收进文件夹 */
+  const [absorb, setAbsorb] = useState<{ name: string; stack: boolean; x: number; y: number; toX: number; toY: number } | null>(null);
+  useEffect(() => () => clearTimeout(planTimer.current), []);
+  const treeNodes = useMemo(
+    () => [...ops, ...(pendingOps ?? [])].reduce((tree, op) => applyTreeOp(topicDir, tree, op), mergeTreeImports(topicDir, nodes, importItems)),
+    [topicDir, nodes, importItems, ops, pendingOps],
+  );
+  const nodeByRel = useMemo(() => {
+    const map = new Map<string, TopicTreeNode>();
+    const walk = (level: readonly TopicTreeNode[]) => {
+      for (const node of level) {
+        map.set(node.rel, node);
+        if (node.kind === 'folder') walk(node.children);
+      }
+    };
+    walk(treeNodes);
+    return map;
+  }, [treeNodes]);
 
   useEffect(() => {
     setExpanded(loadExpanded(topicDir) ?? new Set());
     setFocusDir(topicDir);
+    setSelection(NO_SELECTION);
+    setCreating(null);
   }, [topicDir]);
+
+  // 打开了哪个文件，落点就跟到它所在的文件夹（从标签条、地图打开的也算）
+  useEffect(() => {
+    if (activeRel && activeRel.startsWith(`${topicDir}/`)) setFocusDir(treeParentOf(activeRel));
+  }, [activeRel, topicDir]);
+
+  useEffect(() => {
+    if (!freshRel) return;
+    const timer = setTimeout(() => setFreshRel(null), 1600);
+    return () => clearTimeout(timer);
+  }, [freshRel]);
 
   // 打开的文件所在的文件夹自动展开
   useEffect(() => {
@@ -179,17 +364,105 @@ export function TopicFileTree({
 
   const searching = query.trim().length > 0;
   const rows = useMemo(
-    () => flattenTopicTree(searching ? filterTopicTree(nodes, query) : nodes, expanded, searching),
-    [nodes, expanded, query, searching],
+    () => flattenTopicTree(searching ? filterTopicTree(treeNodes, query) : treeNodes, expanded, searching),
+    [treeNodes, expanded, query, searching],
   );
+  /** 多选范围按这个顺序算；占位行选不了 */
+  const selectableRels = rows.filter(row => !isPending(row.node)).map(row => row.node.rel);
+  const selectedNodes = () => [...selection.rels].flatMap(rel => {
+    const node = nodeByRel.get(rel);
+    return node && !isPending(node) ? [node] : [];
+  });
+  const inMultiSelection = (node: TopicTreeNode) => selection.multi && selection.rels.size > 1 && selection.rels.has(node.rel);
 
   const isActive = (node: TopicTreeNode) => activeRel !== null && (activeRel === node.rel || (node.kind === 'book' && node.fileRel === activeRel));
+
+  // 没在多选时，选择跟着当前打开的文件走：这样 Cmd 点第二个时，第一个就是打开的这个
+  useEffect(() => {
+    setSelection(prev => {
+      if (prev.multi) return prev;
+      const row = rows.find(item => isActive(item.node));
+      return row ? selectOne(row.node.rel) : prev;
+    });
+    // 只在换文件时同步，树刷新不重选
+  }, [activeRel]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const startMotion = (next: TreeMotionPlan) => {
+    setPlan(next);
+    setLayoutTick(tick => tick + 1);
+    clearTimeout(planTimer.current);
+    planTimer.current = setTimeout(() => setPlan(null), 800);
+  };
+  /**
+   * 先把树改成结果的样子；返回的收尾在真结果进树之后调。成功时不再让各行重新量位置——
+   * 位置没变时 Motion 会把还在播的动画直接跳到终点，看起来就是一顿；只有失败、行要回原处时才量
+   */
+  const addOp = (op: TreeOptimisticOp) => {
+    const id = ++opSeq.current;
+    setOps(prev => [...prev, { ...op, id }]);
+    return (ok: boolean) => {
+      setOps(prev => prev.filter(item => item.id !== id));
+      if (!ok) setLayoutTick(tick => tick + 1);
+    };
+  };
+  /** 正在等落盘的行（预估的新位置）：这段时间不能再拖 */
+  const settlingRels = useMemo(() => new Set(ops.flatMap(op => (op.kind === 'move' ? op.moves.map(move => move.to) : []))), [ops]);
+
+  const deleteWithMotion = (picked: TopicTreeNode[]) => {
+    const inPicked = (rel: string) => picked.some(node => rel === node.rel || rel.startsWith(`${node.rel}/`));
+    // 从上到下差一点点，整组最多差 60ms，读起来是一个动作
+    const leaving = rows.filter(row => inPicked(row.node.rel));
+    startMotion({
+      kind: 'delete',
+      arrivals: new Map(),
+      leaveDelays: new Map(leaving.map((row, i) => [row.node.rel, Math.min(60, i * 16) / 1000])),
+    });
+    const settle = addOp({ kind: 'delete', rels: picked.map(node => node.rel) });
+    setSelection(NO_SELECTION);
+    // 等动画播完再真删：删完的刷新、重画都落在动画之后
+    const wait = Math.max(0, ...leaving.map((_, i) => Math.min(60, i * 16))) + MOTION_SETTLE_MS;
+    setTimeout(() => {
+      void Promise.resolve(onDeleteMany?.(picked)).then(ok => settle(ok !== false), () => settle(false));
+    }, wait);
+  };
+
+  const requestDeleteSelection = () => {
+    const picked = topLevelNodes(selectedNodes());
+    if (picked.length > 0) setConfirmDelete(picked);
+  };
+
+  const onTreeKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if ((event.target as HTMLElement).closest('input')) return;
+    if (!readOnly) {
+      const meta = event.metaKey || event.ctrlKey;
+      if (meta && event.key.toLowerCase() === 'a') {
+        event.preventDefault();
+        setSelection(selectAll(selectableRels));
+        return;
+      }
+      if (event.key === 'Escape' && selection.multi) {
+        event.stopPropagation();
+        setSelection(NO_SELECTION);
+        return;
+      }
+      if (meta && (event.key === 'Backspace' || event.key === 'Delete') && onDeleteMany) {
+        event.preventDefault();
+        requestDeleteSelection();
+        return;
+      }
+      if (event.shiftKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+        event.preventDefault();
+        setSelection(prev => stepRange(prev, event.key === 'ArrowUp' ? -1 : 1, selectableRels));
+        return;
+      }
+    }
+    stepFile(event);
+  };
 
   // 上下键在文件之间走（文件夹跳过），连续翻图不用回鼠标
   const stepFile = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
-    if ((event.target as HTMLElement).closest('input')) return;
-    const files = rows.filter(row => row.node.kind !== 'folder');
+    const files = rows.filter(row => row.node.kind !== 'folder' && !isPending(row.node));
     const at = files.findIndex(row => isActive(row.node));
     const next = files[at === -1 ? 0 : at + (event.key === 'ArrowUp' ? -1 : 1)];
     if (!next) return;
@@ -212,46 +485,377 @@ export function TopicFileTree({
     });
   };
 
-  const focusedDirName = focusDir === topicDir ? null : focusDir.slice(topicDir.length + 1);
-
-  const newPageActions: NewPageActions = {
-    onNewSummary: () => onNewSummary(focusDir),
+  const expandTo = (dir: string) => {
+    if (dir !== topicDir && !dir.startsWith(`${topicDir}/`)) return;
+    setExpanded(prev => {
+      const next = new Set(prev);
+      let changed = false;
+      for (let at = dir; at && at !== topicDir; at = treeParentOf(at)) {
+        if (!next.has(at)) { next.add(at); changed = true; }
+      }
+      if (!changed) return prev;
+      saveExpanded(topicDir, next);
+      return next;
+    });
   };
 
-  async function newFolder() {
-    const rel = await onNewFolder(focusDir);
-    if (rel) setRenaming(rel);
+  // 新进队列的文件所在的文件夹展开一次（拖进来的文件夹清点完会多出子文件夹）；之后用户收起就收起
+  const seenImports = useRef(new Set<string>());
+  useEffect(() => {
+    for (const item of importItems) {
+      if (seenImports.current.has(item.id)) continue;
+      seenImports.current.add(item.id);
+      expandTo(item.dir);
+    }
+  }, [importItems, topicDir]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 刚放下的占位行可能排在看不见的地方，滚过去
+  useEffect(() => {
+    const dir = revealDir.current;
+    if (!dir) return;
+    const row = rows.find(item => isPending(item.node) && treeParentOf(item.node.rel) === dir);
+    if (!row) return;
+    revealDir.current = null;
+    treeRef.current?.querySelector(`[data-tree-rel="${CSS.escape(row.node.rel)}"]`)?.scrollIntoView?.({ block: 'nearest' });
+  }, [rows]);
+
+  // 拖进来的文件本主题已有：那一行所在的文件夹打开，滚到那一行
+  useEffect(() => {
+    if (!flashBookId) return;
+    const node = [...nodeByRel.values()].find(item => item.kind === 'book' && item.bookId === flashBookId);
+    if (!node) return;
+    expandTo(treeParentOf(node.rel));
+    setTimeout(() => treeRef.current?.querySelector(`[data-tree-rel="${CSS.escape(node.rel)}"]`)?.scrollIntoView?.({ block: 'nearest' }), 0);
+  }, [flashBookId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 文件从外面拖过窗口：dragover 会一直触发，一段时间收不到就算拖走了
+  useEffect(() => {
+    if (!canImportDrop) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const clear = () => { setFileDragging(false); setFileOver(null); };
+    const onOver = (event: globalThis.DragEvent) => {
+      if (!event.dataTransfer || ![...event.dataTransfer.types].includes('Files')) return;
+      setFileDragging(true);
+      setFileOver(null); // 捕获阶段先清掉，对准树的话行上的处理会紧接着设回来（同一批更新）
+      clearTimeout(timer);
+      timer = setTimeout(clear, 450);
+    };
+    window.addEventListener('dragover', onOver, true);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('dragover', onOver, true);
+    };
+  }, [canImportDrop]);
+
+  // 在折叠的文件夹上停一下就展开，好往里面的子文件夹放
+  useEffect(() => {
+    if (!fileOver || fileOver === topicDir || expanded.has(fileOver)) return;
+    const timer = setTimeout(() => expandTo(fileOver), 700);
+    return () => clearTimeout(timer);
+  }, [fileOver, topicDir]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** 拖入时对准的文件夹优先；没在拖就是新建菜单开着时的落点 */
+  const zoneDir = fileOver ?? menuZone;
+
+  // 蓝框框住目标文件夹这一行和它展开着的全部内容
+  useLayoutEffect(() => {
+    const list = treeRef.current;
+    if (!list || !zoneDir || zoneDir === topicDir) { setZone(null); return; }
+    const group = [...list.querySelectorAll<HTMLElement>('[data-tree-rel]')].filter(el => {
+      const rel = el.dataset.treeRel ?? '';
+      return rel === zoneDir || rel.startsWith(`${zoneDir}/`);
+    });
+    if (group.length === 0) { setZone(null); return; }
+    const last = group[group.length - 1];
+    setZone({ top: group[0].offsetTop, height: last.offsetTop + last.offsetHeight - group[0].offsetTop });
+  }, [zoneDir, rows, topicDir, creating]);
+
+  const dirLabel = (dir: string) => (dir === topicDir ? t('tree.inTopicRoot') : t('tree.inFolder', { name: dir.slice(topicDir.length + 1) }));
+
+  /** 菜单关掉时默认把焦点还给触发按钮：新建之后光标要留在起名框 / 新页面标题上，这一次不还 */
+  const skipMenuFocus = useRef(false);
+  const menuFinalFocus = () => {
+    if (!skipMenuFocus.current) return true;
+    skipMenuFocus.current = false;
+    return false;
+  };
+
+  /** 新建页面：那一行淡入、下面的行顺势滑开，垫一下浅蓝；标签和光标由外层开 */
+  function newPage(dir: string) {
+    skipMenuFocus.current = true;
+    setCreating(null);
+    expandTo(dir);
+    void onNewSummary(dir, rel => {
+      startMotion({ kind: 'create', arrivals: new Map([[rel, 0]]), leaveDelays: new Map() });
+      setFreshRel(rel);
+    });
+  }
+
+  /** 新建文件夹：先在落点原地出一行起名，回车才落盘 */
+  function startNewFolder(dir: string, withSel: TopicTreeNode[] | null = null) {
+    skipMenuFocus.current = true;
+    setQuery('');
+    expandTo(dir);
+    setFocusDir(dir);
+    // 起名那一行插进来时，下面的行顺势滑开
+    startMotion({ kind: 'create', arrivals: new Map(), leaveDelays: new Map() });
+    setCreating({ dir, withSel });
+  }
+
+  /** 不建了（Esc、清空、点别处时名字不行）：那一行收走，下面的行滑回来 */
+  const dropCreating = () => {
+    startMotion({ kind: 'create', arrivals: new Map(), leaveDelays: new Map() });
+    setCreating(null);
+  };
+
+  /** 落点那一层已有的名字（不分大小写）：起名时就地查重 */
+  const namesIn = (dir: string) => new Set((dir === topicDir ? treeNodes : (nodeByRel.get(dir)?.kind === 'folder' ? (nodeByRel.get(dir) as Extract<TopicTreeNode, { kind: 'folder' }>).children : []))
+    .map(node => treeBaseName(node.rel).toLowerCase()));
+
+  /** 默认名：「新建文件夹」被占了就往后数「新建文件夹 2」，回车就能直接建 */
+  const freeFolderName = (dir: string) => {
+    const base = t('tree.newFolderName');
+    const taken = namesIn(dir);
+    for (let n = 1; ; n++) {
+      const name = n === 1 ? base : `${base} ${n}`;
+      if (!taken.has(name.toLowerCase())) return name;
+    }
+  };
+
+  /** 回车之后、落盘之前：失焦和卸载也会再报一次，只认第一次 */
+  const creatingBusy = useRef(false);
+  async function commitNewFolder(raw: string | null, viaBlur: boolean) {
+    const job = creating;
+    if (!job || creatingBusy.current) return;
+    const name = raw?.trim() ?? '';
+    if (!name) { dropCreating(); return; }
+    const error = /[/\\:]/.test(name) ? t('tree.badFolderName') : namesIn(job.dir).has(name.toLowerCase()) ? t('tree.nameTaken', { name }) : null;
+    if (error) {
+      // 点别处离开时名字还不行：当没发生；按回车才停下来提示
+      if (viaBlur) dropCreating();
+      else setCreating({ ...job, error });
+      return;
+    }
+    creatingBusy.current = true;
+    // 先改界面：起名那一行换成真文件夹（同一帧），落点跟过去；磁盘在后台建，失败了这一行退掉
+    const planned = `${job.dir}/${name}`;
+    setCreating(null);
+    startMotion({ kind: 'create', arrivals: new Map([[planned, 0]]), leaveDelays: new Map() });
+    const settle = addOp({ kind: 'add', node: { kind: 'folder', rel: planned, name, children: [] } });
+    setFocusDir(planned);
+    expandTo(planned);
+    if (!job.withSel?.length) {
+      setSelection(selectOne(planned));
+      setFreshRel(planned);
+    }
+    const rel = await onNewFolder(job.dir, name).catch(() => null);
+    creatingBusy.current = false;
+    settle(!!rel);
+    if (!rel) { setFocusDir(job.dir); return; }
+    if (job.withSel?.length) moveWithMotion(job.withSel.filter(node => node.rel !== rel), rel);
+  }
+
+  /** 新建菜单的前半段（「+」、文件夹行的「+」、右键共用）：一行落点说明 + 新建页面 / 文件夹 + 导入 */
+  const newItems = (dir: string, Item: MenuItemLike, Separator: ComponentType, header?: ReactNode) => (
+    <>
+      <div className="flex items-baseline gap-2 px-2 py-1 text-meta text-muted-foreground">
+        <span className="min-w-0 truncate">{dirLabel(dir)}</span>
+        {header}
+      </div>
+      <Item className={MENU_ITEM} onClick={() => newPage(dir)}>
+        <FilePlus aria-hidden="true" className="size-3" /><span className="flex-1">{t('tree.newSummary')}</span>
+      </Item>
+      <Item className={MENU_ITEM} onClick={() => startNewFolder(dir)}>
+        <FolderPlus aria-hidden="true" className="size-3" /><span className="flex-1">{t('tree.newFolder')}</span>
+      </Item>
+      <Separator />
+      <Item className={MENU_ITEM} onClick={() => onImport(dir)}>
+        <FileUp aria-hidden="true" className="size-3" /><span className="flex-1">{t('tree.import')}</span>
+      </Item>
+    </>
+  );
+
+  /** 行尾「⋯」：只管这一行自己——重命名、删除（多选时只有删除） */
+  const moreItems = (node: TopicTreeNode, Item: MenuItemLike, Separator: ComponentType) => {
+    if (inMultiSelection(node)) {
+      return <Item variant="destructive" className={MENU_ITEM} onClick={requestDeleteSelection}>{t('tree.delete')}</Item>;
+    }
+    return (
+      <>
+        {(canRename?.(node) ?? true) && (
+          <>
+            <Item className={MENU_ITEM} onClick={() => setRenaming(node.rel)}>{t('tree.rename')}</Item>
+            <Separator />
+          </>
+        )}
+        <Item variant="destructive" className={MENU_ITEM} onClick={() => onDelete(node)}>
+          {/* 只有真删才叫「删除」：替身、或别的主题也在用的，都只是从本主题拿掉 */}
+          {node.kind === 'book' && (node.reference || node.shared) ? t('tree.removeFromTopic') : t('tree.delete')}
+        </Item>
+      </>
+    );
+  };
+
+  /** 右键：前面是新建（文件夹上 = 里面，文件上 = 旁边），后面是这一行的操作；多选时是「用所选新建文件夹」+ 删除 */
+  const contextItems = (node: TopicTreeNode, Item: MenuItemLike, Separator: ComponentType) => {
+    if (inMultiSelection(node)) {
+      const picked = topLevelNodes(selectedNodes());
+      return (
+        <>
+          <Item className={MENU_ITEM} onClick={() => {
+            const ordered = rows.map(row => row.node).filter(item => picked.some(p => p.rel === item.rel));
+            if (ordered.length) startNewFolder(treeParentOf(ordered[0].rel), ordered);
+          }}>
+            <FolderPlus aria-hidden="true" className="size-3" /><span className="flex-1">{t('tree.newWithSelection')}</span>
+          </Item>
+          <Separator />
+          <Item variant="destructive" className={MENU_ITEM} onClick={requestDeleteSelection}>{t('tree.delete')}</Item>
+        </>
+      );
+    }
+    return (
+      <>
+        {newItems(node.kind === 'folder' ? node.rel : treeParentOf(node.rel), Item, Separator)}
+        <Separator />
+        {(canRename?.(node) ?? true) && (
+          <Item className={MENU_ITEM} onClick={() => setRenaming(node.rel)}>{t('tree.rename')}</Item>
+        )}
+        {node.kind === 'page' && onOpenBeside && (
+          <Item className={MENU_ITEM} onClick={() => onOpenBeside(node)}>{t('tree.openBeside')}</Item>
+        )}
+        {node.kind !== 'folder' && (
+          <Item className={MENU_ITEM} onClick={() => onAsk(node)}>{t('tree.ask')}</Item>
+        )}
+        <Separator />
+        <Item variant="destructive" className={MENU_ITEM} onClick={() => onDelete(node)}>
+          {node.kind === 'book' && (node.reference || node.shared) ? t('tree.removeFromTopic') : t('tree.delete')}
+        </Item>
+      </>
+    );
+  };
+
+  function dropFiles(event: DragEvent, targetDir: string) {
+    const entries = [...event.dataTransfer.items].filter(item => item.kind === 'file').map(item => item.webkitGetAsEntry?.() ?? null);
+    const dropped = [...event.dataTransfer.files].map((file, i): DroppedFile => ({
+      path: pathForFile(file), name: file.name, size: file.size, isDir: !!entries[i]?.isDirectory,
+    })).filter(file => file.path);
+    setFileDragging(false);
+    setFileOver(null);
+    if (dropped.length === 0) return;
+    expandTo(targetDir);
+    revealDir.current = targetDir;
+    onDropFiles?.(dropped, targetDir);
   }
 
   function dropOn(event: DragEvent, targetDir: string) {
     event.preventDefault();
     event.stopPropagation();
-    const node = dragging.current;
+    if (canImportDrop && hasFiles(event)) { dropFiles(event, targetDir); return; }
+    const picked = dragging.current;
     dragging.current = null;
     setDropTarget(null);
-    setDraggingRel(null);
-    if (node && canDropInto(node, targetDir)) onMove(node, targetDir);
+    setDraggingRels([]);
+    if (!picked || !canDropAllInto(picked, targetDir)) return;
+    const moving = picked.filter(node => treeParentOf(node.rel) !== targetDir);
+    moveWithMotion(moving, targetDir, { x: event.clientX - 14, y: event.clientY - 14 });
+  }
+
+  /** 挪进文件夹：先让树变成结果的样子再落盘（拖放和「用所选新建文件夹」共用）；from = 松手处，跟手卡片从那里收进文件夹 */
+  function moveWithMotion(moving: TopicTreeNode[], targetDir: string, from?: { x: number; y: number }) {
+    if (moving.length === 0) return;
+    const moves = planTreeMoves(topicDir, treeNodes, moving, targetDir);
+    const arrivals = new Map(moves.map((move, i) => [move.to, 60 + Math.min(i, 6) * 30]));
+    // 文件夹本来是收起的：里面原有的东西和新来的一起展开
+    const targetNode = nodeByRel.get(targetDir);
+    if (targetNode?.kind === 'folder' && !expanded.has(targetDir)) {
+      for (const child of targetNode.children) arrivals.set(child.rel, 30);
+    }
+    startMotion({ kind: 'move', arrivals, leaveDelays: new Map() });
+    const settle = addOp({ kind: 'move', targetDir, moves, nodes: moving });
+    expandTo(targetDir);
+    const predicted = moves.map(move => move.to);
+    setSelection({ rels: new Set(predicted), base: new Set(predicted), anchor: predicted[0] ?? null, cursor: predicted[0] ?? null, multi: predicted.length > 1 });
+
+    if (from) {
+      const rect = treeRef.current?.querySelector(`[data-tree-rel="${CSS.escape(targetDir)}"]`)?.getBoundingClientRect();
+      setAbsorb({ name: moving[0]?.name ?? '', stack: moving.length > 1, x: from.x, y: from.y, toX: rect ? rect.left + 12 : from.x, toY: rect ? rect.top + 2 : from.y });
+    }
+
+    // 等最后一行展开完再真的挪：挪完的刷新、重画都落在动画之后，不和动画抢
+    const wait = Math.max(0, ...arrivals.values()) + MOTION_SETTLE_MS;
+    setTimeout(() => {
+      void Promise.resolve(onMove(moving, targetDir)).then(moved => {
+        if (!moved?.length) { settle(false); return; }
+        const rels = new Set(moved);
+        setSelection({ rels, base: rels, anchor: moved[0], cursor: moved[0], multi: moved.length > 1 });
+        settle(true);
+      }, () => settle(false));
+    }, wait);
   }
 
   function overTarget(event: DragEvent, targetDir: string) {
-    const node = dragging.current;
-    if (!node) return;
-    if (!canDropInto(node, targetDir)) return;
+    if (canImportDrop && hasFiles(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      event.dataTransfer.dropEffect = 'copy';
+      setFileOver(targetDir);
+      return;
+    }
+    const picked = dragging.current;
+    if (!picked) return;
+    if (!canDropAllInto(picked, targetDir)) return;
     event.preventDefault();
     event.stopPropagation();
     event.dataTransfer.dropEffect = 'move';
     if (dropTarget !== targetDir) setDropTarget(targetDir);
   }
 
+  /** 原地起名的新文件夹那一行（回车后由先挂上的真文件夹接替） */
+  function renderCreating(depth: number) {
+    if (!creating) return null;
+    return (
+      <motion.div
+        key={CREATING_KEY}
+        initial={{ opacity: 0, y: -6 }}
+        animate={{ opacity: 1, y: 0, transition: { duration: 0.22, ease: MOTION_EASE } }}
+        exit={{ opacity: 0, transition: { duration: 0 } }}
+      >
+        <div data-tree-rel={`${creating.dir}/${CREATING_KEY}`} className="flex h-7 items-center rounded-md" style={{ paddingLeft: indentOf(depth) }}>
+          <Folder aria-hidden="true" className="size-3.5 shrink-0 fill-muted text-muted-foreground" />
+          <NewFolderInput
+            placeholder={t('tree.newFolderName')}
+            initial={freeFolderName(creating.dir)}
+            invalid={!!creating.error}
+            onChange={() => { if (creating.error) setCreating(prev => prev && { ...prev, error: undefined }); }}
+            onDone={(name, viaBlur) => void commitNewFolder(name, viaBlur)}
+          />
+        </div>
+        {creating.error && <p role="alert" className="pb-1 text-meta text-destructive" style={{ paddingLeft: indentOf(depth) + 20 }}>{creating.error}</p>}
+      </motion.div>
+    );
+  }
+
   return (
     // 顶上那一行贴着托盘上沿：中线与右边标签条的标签对齐
-    <aside aria-label={t('tree.label')} className="flex w-[248px] shrink-0 flex-col gap-2 rounded-xl bg-hover px-1.5 pb-2.5">
+    <aside
+      aria-label={t('tree.label')}
+      onDragOver={event => { if (canImportDrop && hasFiles(event)) overTarget(event, topicDir); }}
+      onDrop={event => { if (canImportDrop && hasFiles(event)) dropOn(event, topicDir); }}
+      className={cn(
+        'relative flex w-[248px] shrink-0 flex-col gap-2 rounded-xl bg-hover px-1.5 pb-2.5 transition-shadow duration-150',
+        fileDragging && fileOver === null && 'ring-1 ring-link/35 ring-inset',
+      )}
+    >
       <div className="flex h-8 items-center gap-0.5">
         <button
           type="button"
           onClick={onGoHome}
           title={t('tree.backHome')}
-          className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left outline-hidden hover:bg-foreground/[0.05] focus-visible:ring-2 focus-visible:ring-ring"
+          aria-current={homeActive ? 'page' : undefined}
+          className={cn(
+            'flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+            homeActive ? 'bg-background shadow-card' : 'hover:bg-foreground/[0.05]',
+          )}
         >
           <StatusRing status={status} className="size-4" />
           <span className="min-w-0 flex-1 truncate text-base font-semibold">{title}</span>
@@ -285,7 +889,7 @@ export function TopicFileTree({
           />
         </label>
         {!readOnly && (
-          <DropdownMenu>
+          <DropdownMenu onOpenChange={open => setMenuZone(open ? focusDir : null)}>
             <DropdownMenuTrigger
               aria-label={t('tree.new')}
               title={t('tree.new')}
@@ -293,33 +897,75 @@ export function TopicFileTree({
             >
               <Plus aria-hidden="true" className="size-3.5" />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-auto min-w-[208px]">
-              <p className="px-2 py-1 text-meta text-muted-foreground">
-                {focusedDirName ? t('tree.inFolder', { name: focusedDirName }) : t('tree.inTopicRoot')}
-              </p>
-              <NewPageItems actions={newPageActions} />
-              <DropdownMenuItem className={MENU_ITEM} onClick={() => void newFolder()}>
-                <FolderPlus aria-hidden="true" className="size-3" /><span className="flex-1">{t('tree.newFolder')}</span>
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem className={MENU_ITEM} onClick={() => onImport(focusDir)}>
-                <FileUp aria-hidden="true" className="size-3" /><span className="flex-1">{t('tree.import')}</span>
-              </DropdownMenuItem>
+            {/* 往目录右边弹，不压住圈出落点的蓝框 */}
+            <DropdownMenuContent side="right" align="start" sideOffset={8} finalFocus={menuFinalFocus} className="w-auto min-w-[208px] max-w-[280px]">
+              {newItems(focusDir, DropdownMenuItem, DropdownMenuSeparator, focusDir !== topicDir && (
+                <button
+                  type="button"
+                  onClick={() => { setFocusDir(topicDir); setMenuZone(topicDir); }}
+                  className="ml-auto shrink-0 rounded-sm text-muted-foreground underline underline-offset-2 outline-hidden hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {t('tree.toRoot')}
+                </button>
+              ))}
             </DropdownMenuContent>
           </DropdownMenu>
         )}
       </div>
 
-      <div
+      <ContextMenu onOpenChange={open => { if (!open) { setMenuNode(null); setMenuBlank(false); setMenuZone(null); } }}>
+      <ContextMenuTrigger
+        className="relative flex min-h-0 flex-1 flex-col"
+        onContextMenuCapture={event => {
+          const rel = (event.target as HTMLElement).closest<HTMLElement>('[data-tree-rel]')?.dataset.treeRel;
+          const node = rel ? nodeByRel.get(rel) : undefined;
+          // 占位行、只读树、改名框里：这个菜单不出
+          if (readOnly || (node && isPending(node)) || (event.target as HTMLElement).closest('input')) {
+            event.stopPropagation();
+            return;
+          }
+          // 空白处：只有新建，落在根目录
+          if (!node) {
+            setSelection(NO_SELECTION);
+            setFocusDir(topicDir);
+            setMenuNode(null);
+            setMenuBlank(true);
+            setMenuZone(topicDir);
+            return;
+          }
+          setMenuBlank(false);
+          if (!selection.rels.has(node.rel)) setSelection(selectOne(node.rel));
+          setMenuNode(node);
+          // 右键也算点中它（照 Finder）：之后「+」按它定落点
+          if (!inMultiSelection(node)) {
+            const dir = node.kind === 'folder' ? node.rel : treeParentOf(node.rel);
+            setFocusDir(dir);
+            setMenuZone(dir);
+          }
+        }}
+      >
+      <motion.div
         ref={treeRef}
+        layoutScroll
         role="tree"
         aria-label={t('tree.label')}
-        onKeyDown={stepFile}
+        aria-multiselectable={readOnly ? undefined : true}
+        onKeyDown={onTreeKey}
+        onClick={event => {
+          if (event.target !== event.currentTarget) return;
+          // 点空白处 = 落点回到根目录，整片蓝一闪告诉用户
+          setSelection(NO_SELECTION);
+          setFocusDir(topicDir);
+          if (!readOnly) {
+            setMenuZone(topicDir);
+            setTimeout(() => setMenuZone(zone => (zone === topicDir ? null : zone)), 450);
+          }
+        }}
         onDragOver={event => overTarget(event, topicDir)}
         onDragLeave={event => { if (event.currentTarget === event.target) setDropTarget(null); }}
         onDrop={event => dropOn(event, topicDir)}
         className={cn(
-          'flex min-h-0 flex-1 flex-col gap-px overflow-y-auto rounded-lg pb-6',
+          'relative flex min-h-0 flex-1 flex-col gap-px overflow-y-auto rounded-lg pb-6',
           // 拖回主题根目录：整个列表垫一层很浅的链接蓝
           'transition-colors duration-150',
           dropTarget === topicDir && 'bg-link/5',
@@ -331,39 +977,74 @@ export function TopicFileTree({
         {!searching && rows.length === 0 && (
           <p className="px-2 py-3 text-xs leading-prose text-muted-foreground">{t('tree.empty')}</p>
         )}
+        <MotionConfig reducedMotion="user">
+        <AnimatePresence initial={false} mode="popLayout" custom={plan}>
+        {creating && creating.dir === topicDir && renderCreating(0)}
         {rows.map((row, i) => {
           const { node, depth, open } = row;
           const prev = rows[i - 1]?.node;
           // 文件夹一组、文件一组：根层从文件夹换到文件时空一点
           const gap = depth === 0 && prev && prev.kind === 'folder' && node.kind !== 'folder' && rows[i - 1].depth === 0;
           const active = isActive(node);
-          const dropping = node.kind === 'folder' && dropTarget === node.rel;
+          const pending = node.kind === 'book' ? node.pending : undefined;
+          const selected = selection.multi && selection.rels.has(node.rel);
+          const justImported = node.kind === 'book' && importItems.some(item => item.status === 'done' && item.rel === node.fileRel);
+          const dropping = node.kind === 'folder' && (dropTarget === node.rel || fileOver === node.rel);
+          const arrival = plan ? (plan.arrivals.get(node.rel) ?? [...plan.arrivals].find(([to]) => node.rel.startsWith(`${to}/`))?.[1]) : undefined;
+          const isDragging = draggingRels.some(rel => node.rel === rel || node.rel.startsWith(`${rel}/`));
+          // 文件夹收起时里面还在导入，行尾转圈提醒
+          const folderBusy = node.kind === 'folder' && !open && importItems.some(item => item.status !== 'failed' && item.status !== 'done' && (item.dir === node.rel || item.dir.startsWith(`${node.rel}/`)));
           const targetDir = node.kind === 'folder' ? node.rel : treeParentOf(node.rel);
-          const editable = !readOnly;
-          return (
-            <div key={node.rel} className={cn(gap && 'mt-2.5')}>
+          const editable = !readOnly && !pending;
+          // 落点停在这个文件夹（点过它、或在它里面开着文件）：垫一层浅灰，平时也看得出新建会落在哪
+          const focused = node.kind === 'folder' && focusDir === node.rel && !readOnly;
+          const row_ = (
+            <motion.div
+              key={node.rel}
+              layout="position"
+              // 编排进行中（新建 / 挪动 / 删除）行数一变就重新量位置：新行真正出现的那一帧，下面的行才滑得开
+              layoutDependency={plan ? `${layoutTick}:${rows.length}` : layoutTick}
+              className={cn(gap && 'mt-2.5')}
+              initial={arrival === undefined ? false : { opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0, transition: { duration: 0.3, ease: MOTION_EASE, delay: (arrival ?? 0) / 1000 } }}
+              exit="leave"
+              variants={{ leave: (current: TreeMotionPlan | null) => leaveMotion(current, node.rel) }}
+              transition={{ layout: { duration: 0.3, ease: MOTION_EASE, delay: plan?.kind === 'delete' ? 0.09 : 0 } }}
+            >
               <div
                 role="treeitem"
-                aria-selected={active}
+                aria-selected={active || selected}
+                aria-busy={pending && pending.status !== 'failed' ? true : undefined}
+                data-tree-rel={node.rel}
                 aria-expanded={node.kind === 'folder' ? open : undefined}
                 draggable={editable}
                 onDragStart={event => {
-                  dragging.current = node;
-                  setDraggingRel(node.rel);
+                  if (settlingRels.has(node.rel)) { event.preventDefault(); return; }
+                  // 拖选中的行 = 整组走；拖没选中的行只拖它，选中也换成它
+                  const picked = inMultiSelection(node) ? topLevelNodes(selectedNodes()) : [node];
+                  if (!selection.rels.has(node.rel)) setSelection(selectOne(node.rel));
+                  dragging.current = picked;
+                  setDraggingRels(picked.map(item => item.rel));
                   event.dataTransfer.effectAllowed = 'move';
                   event.dataTransfer.setData('text/plain', node.rel);
+                  if (picked.length > 1) setStackDragImage(event, picked[0].name);
                 }}
-                onDragEnd={() => { dragging.current = null; setDropTarget(null); setDraggingRel(null); }}
+                onDragEnd={() => { dragging.current = null; setDropTarget(null); setDraggingRels([]); }}
                 onDragOver={event => overTarget(event, targetDir)}
                 onDrop={event => dropOn(event, targetDir)}
                 className={cn(
                   // 文件很多时，屏幕外的行不绘制
                   'group relative flex h-7 items-center rounded-md transition-[background-color,opacity] duration-150 [contain-intrinsic-size:auto_28px] [content-visibility:auto]',
-                  // 落点文件夹：链接蓝 10% 浅底 + 蓝字（不描框）；被拖的那一行原地变淡
-                  dropping ? 'bg-link/10' : active ? 'bg-background shadow-card' : 'hover:bg-foreground/[0.045]',
-                  draggingRel === node.rel && 'opacity-40',
+                  // 落点文件夹：链接蓝 10% 浅底 + 蓝字（不描框）；被拖的那一行原地变淡。
+                  // 键盘焦点用整行浅底表示：行上有 content-visibility，按钮外的描边会被裁成半圆
+                  dropping ? 'bg-link/10' : selected ? 'bg-link/10 hover:bg-link/15' : active ? 'bg-background shadow-card' : focused ? 'bg-foreground/[0.055] hover:bg-foreground/[0.07]' : 'hover:bg-foreground/[0.045] has-[>button:focus-visible]:bg-foreground/[0.045]',
+                  isDragging && 'opacity-40',
+                  justImported && 'tree-row-fresh',
+                  freshRel === node.rel && 'tree-row-born',
+                  node.kind === 'book' && !pending && node.bookId === flashBookId && 'tree-row-flash',
+                  pending && 'tree-row-enter',
                 )}
-                style={{ paddingLeft: 8 + depth * 18 }}
+                style={{ paddingLeft: indentOf(depth) }}
               >
                 {renaming === node.rel ? (
                   <RenameInput
@@ -376,18 +1057,30 @@ export function TopicFileTree({
                 ) : (
                   <button
                     type="button"
-                    onClick={() => {
+                    title={pending ? (pending.status === 'failed' ? pending.error : t(pending.status === 'queued' ? 'tree.importQueued' : 'tree.importing')) : undefined}
+                    onClick={(event: MouseEvent) => {
+                      if (pending) return;
+                      if (!readOnly && (event.metaKey || event.ctrlKey)) { setSelection(prev => toggleOne(prev, node.rel)); return; }
+                      if (!readOnly && event.shiftKey) { setSelection(prev => selectRange(prev, node.rel, selectableRels)); return; }
+                      setSelection(selectOne(node.rel));
                       if (node.kind === 'folder') { toggle(node.rel); setFocusDir(node.rel); return; }
                       setFocusDir(treeParentOf(node.rel));
                       onOpen(node, false);
                     }}
-                    onDoubleClick={() => { if (node.kind !== 'folder') onOpen(node, true); }}
+                    onDoubleClick={event => { if (node.kind !== 'folder' && !pending && !event.metaKey && !event.ctrlKey && !event.shiftKey) onOpen(node, true); }}
                     className={cn(
-                      'flex h-full min-w-0 flex-1 items-center gap-1.5 pr-2 text-left text-ui outline-hidden focus-visible:ring-2 focus-visible:ring-ring rounded-md',
-                      dropping ? 'text-link' : active ? 'text-foreground' : 'text-fg-2',
+                      'flex h-full min-w-0 flex-1 items-center gap-1.5 pr-2 text-left text-ui outline-hidden rounded-md',
+                      // 文件夹悬停时行尾有「+」和「⋯」两个按钮，名字给它们让位
+                      node.kind === 'folder' && editable && 'group-hover:pr-[52px] group-has-[[data-popup-open]]:pr-[52px]',
+                      dropping ? 'text-link' : pending ? 'text-muted-foreground' : active ? 'text-foreground' : 'text-fg-2',
                     )}
                   >
-                    <NodeIcon node={node} dropping={dropping} wikiRoot={wikiRoot} />
+                    {node.kind === 'folder' ? (
+                      // 停在文件夹上微微放大，松手弹回：一次性的「收到了」
+                      <motion.span className="flex shrink-0" animate={{ scale: dropping ? 1.15 : 1 }} transition={{ duration: 0.3, ease: STAMP_EASE }}>
+                        <NodeIcon node={node} dropping={dropping} wikiRoot={wikiRoot} />
+                      </motion.span>
+                    ) : <NodeIcon node={node} dropping={dropping} wikiRoot={wikiRoot} />}
                     <span
                       className="min-w-0 flex-1 truncate"
                       title={node.kind === 'book' && node.reference ? t('tree.alsoIn', { topic: node.fileRel.split('/')[0] }) : undefined}
@@ -395,12 +1088,12 @@ export function TopicFileTree({
                       {node.name}
                     </span>
                     {/* 行尾标记一律靠右对齐；悬停时让位给「⋯」（同一个位置） */}
-                    <span className={cn('flex shrink-0 items-center gap-1.5', editable && 'group-hover:invisible group-has-[[data-popup-open]]:invisible')}>
+                    <span className={cn('flex shrink-0 items-center gap-1.5', (editable || (pending && pending.status !== 'importing' && pending.status !== 'scanning')) && 'group-hover:invisible group-has-[[data-popup-open]]:invisible')}>
+                      {pending && <ImportStatus item={pending} />}
+                      {justImported && <Check role="img" aria-label={t('tree.imported')} className="size-3 shrink-0 text-success" />}
+                      {folderBusy && <LoaderCircle aria-hidden="true" className="size-3 shrink-0 animate-spin text-link" />}
                       {node.kind === 'book' && node.unseen && (
                         <span role="img" aria-label={t('tree.unseen')} className="size-1.5 shrink-0 rounded-full bg-primary" />
-                      )}
-                      {node.kind === 'book' && (
-                        <Lock role="img" aria-label={t('tree.readOnly')} className="size-2.5 shrink-0 text-fg-4" />
                       )}
                       {node.kind === 'folder' && (
                         open
@@ -409,6 +1102,22 @@ export function TopicFileTree({
                       )}
                     </span>
                   </button>
+                )}
+                {editable && renaming !== node.rel && node.kind === 'folder' && (
+                  <DropdownMenu onOpenChange={open => {
+                    if (open) { setFocusDir(node.rel); setMenuZone(node.rel); } else setMenuZone(null);
+                  }}>
+                    <DropdownMenuTrigger
+                      aria-label={t('tree.newIn', { name: node.name })}
+                      title={t('tree.newHere')}
+                      className="absolute top-1/2 right-[25px] flex size-[22px] -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground opacity-0 outline-hidden group-hover:opacity-100 group-has-[[data-popup-open]]:opacity-100 hover:bg-foreground/[0.06] focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:opacity-100"
+                    >
+                      <Plus aria-hidden="true" className="size-3" />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent side="right" align="start" sideOffset={8} finalFocus={menuFinalFocus} className="w-auto min-w-[208px] max-w-[280px]">
+                      {newItems(node.rel, DropdownMenuItem, DropdownMenuSeparator)}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 )}
                 {editable && renaming !== node.rel && (
                   <DropdownMenu>
@@ -419,27 +1128,82 @@ export function TopicFileTree({
                       <Ellipsis aria-hidden="true" className="size-3" />
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-auto min-w-[164px]">
-                      {(canRename?.(node) ?? true) && (
-                        <DropdownMenuItem className={MENU_ITEM} onClick={() => setRenaming(node.rel)}>{t('tree.rename')}</DropdownMenuItem>
-                      )}
-                      {node.kind !== 'folder' && onOpenBeside && (
-                        <DropdownMenuItem className={MENU_ITEM} onClick={() => onOpenBeside(node)}>{t('tree.openBeside')}</DropdownMenuItem>
-                      )}
-                      {node.kind !== 'folder' && (
-                        <DropdownMenuItem className={MENU_ITEM} onClick={() => onAsk(node)}>{t('tree.ask')}</DropdownMenuItem>
-                      )}
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem variant="destructive" className={MENU_ITEM} onClick={() => onDelete(node)}>
-                        {node.kind === 'book' && node.reference ? t('tree.removeFromTopic') : t('tree.delete')}
-                      </DropdownMenuItem>
+                      {moreItems(node, DropdownMenuItem, DropdownMenuSeparator)}
                     </DropdownMenuContent>
                   </DropdownMenu>
                 )}
+                {/* 排队中可以取消，失败的可以重试 / 移除；正在导入的停不下来，不出按钮 */}
+                {pending && pending.status !== 'importing' && pending.status !== 'scanning' && (
+                  <div className="absolute top-1/2 right-1 flex -translate-y-1/2 gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+                    {pending.status === 'failed' && (
+                      <button type="button" aria-label={t('tree.importRetry')} title={t('tree.importRetry')} onClick={() => retryImport(pending.id)} className={PENDING_ACTION}>
+                        <RefreshCw aria-hidden="true" className="size-3" />
+                      </button>
+                    )}
+                    <button type="button" aria-label={t(pending.status === 'failed' ? 'tree.importRemove' : 'tree.importCancel')} title={t(pending.status === 'failed' ? 'tree.importRemove' : 'tree.importCancel')} onClick={() => removeImport(pending.id)} className={PENDING_ACTION}>
+                      <X aria-hidden="true" className="size-3" />
+                    </button>
+                  </div>
+                )}
               </div>
-            </div>
+            </motion.div>
           );
+          // 在这个文件夹里原地起名：那一行排在它里面的最上头
+          return creating && creating.dir === node.rel && node.kind === 'folder' ? [row_, renderCreating(depth + 1)] : [row_];
         })}
-      </div>
+        </AnimatePresence>
+        </MotionConfig>
+        {zone && <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 rounded-md border-[1.5px] border-link bg-link/5" style={{ top: zone.top, height: zone.height }} />}
+      </motion.div>
+      {zoneDir === topicDir && <div aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-lg border-[1.5px] border-link bg-link/5" />}
+      </ContextMenuTrigger>
+      <ContextMenuContent finalFocus={menuFinalFocus} className="w-auto min-w-[164px]">
+        {menuNode ? contextItems(menuNode, ContextMenuItem, ContextMenuSeparator) : menuBlank && newItems(topicDir, ContextMenuItem, ContextMenuSeparator)}
+      </ContextMenuContent>
+      </ContextMenu>
+      {fileDragging && (
+        <div role="status" className="pointer-events-none absolute bottom-3.5 left-1/2 flex h-6 max-w-[220px] -translate-x-1/2 items-center rounded-full border border-border bg-background px-2.5 text-xs text-link shadow-raise">
+          <span className="truncate">{fileOver ? t('tree.dropInto', { name: fileOver === topicDir ? title : treeBaseName(fileOver) }) : t('tree.dropHint')}</span>
+        </div>
+      )}
+      {absorb && createPortal(
+        <motion.div
+          aria-hidden="true"
+          className="pointer-events-none fixed top-0 left-0 z-50 h-10 w-[216px] origin-top-left"
+          initial={{ x: absorb.x, y: absorb.y, scale: 1, opacity: 1 }}
+          animate={{ x: absorb.toX, y: absorb.toY, scale: 0.7, opacity: 0 }}
+          transition={{ duration: 0.15, ease: MOTION_EASE }}
+          onAnimationComplete={() => setAbsorb(null)}
+        >
+          {absorb.stack && <div className="absolute top-2 left-2 h-7 w-[200px] rounded-md border border-border bg-background" />}
+          {absorb.stack && <div className="absolute top-1 left-1 h-7 w-[200px] rounded-md border border-border bg-background" />}
+          <div className="absolute top-0 left-0 h-7 w-[200px] truncate rounded-md border border-border bg-background px-2.5 text-ui leading-7 text-foreground shadow-raise">{absorb.name}</div>
+        </motion.div>,
+        document.body,
+      )}
+      <AlertDialog open={confirmDelete !== null} onOpenChange={open => { if (!open) setConfirmDelete(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-sm font-semibold">{t('tree.deleteManyTitle', { n: confirmDelete?.length ?? 0 })}</AlertDialogTitle>
+            <AlertDialogDescription className="text-xs leading-prose text-fg-2">
+              {t(confirmDelete?.some(node => node.kind === 'folder') ? 'tree.deleteManyFolderBody' : 'tree.deleteManyBody')}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('tree.deleteManyCancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => {
+                const picked = confirmDelete ?? [];
+                setConfirmDelete(null);
+                deleteWithMotion(picked);
+              }}
+            >
+              {t('tree.delete')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </aside>
   );
 }
@@ -465,6 +1229,39 @@ function RenameInput({ initial, onDone }: { initial: string; onDone: (name: stri
         if (event.key === 'Escape') finish(null);
       }}
       className="mr-1.5 ml-5 h-[22px] min-w-0 flex-1 rounded-sm bg-background px-1.5 text-ui text-foreground shadow-[0_0_0_1.5px_var(--color-foreground)] outline-none"
+    />
+  );
+}
+
+/** 新建文件夹原地起名：名字先全选好直接打字；回车 / 失焦交给调用方查重，查重不过不收起；Esc 当没发生 */
+function NewFolderInput({ initial, placeholder, invalid, onChange, onDone }: {
+  initial: string;
+  placeholder: string;
+  invalid: boolean;
+  onChange: () => void;
+  onDone: (name: string | null, viaBlur: boolean) => void;
+}) {
+  const [value, setValue] = useState(initial);
+  const cancelled = useRef(false);
+  return (
+    <input
+      autoFocus
+      aria-label={placeholder}
+      aria-invalid={invalid || undefined}
+      placeholder={placeholder}
+      value={value}
+      spellCheck={false}
+      onChange={event => { setValue(event.target.value); onChange(); }}
+      onFocus={event => event.currentTarget.select()}
+      onBlur={() => { if (!cancelled.current) onDone(value, true); }}
+      onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
+        if (event.key === 'Enter') { event.preventDefault(); onDone(value, false); }
+        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancelled.current = true; onDone(null, false); }
+      }}
+      className={cn(
+        'mr-1.5 ml-1.5 h-[22px] min-w-0 flex-1 rounded-sm bg-background px-1.5 text-ui text-foreground outline-none placeholder:text-fg-4',
+        invalid ? 'shadow-[0_0_0_1.5px_var(--color-destructive)]' : 'shadow-[0_0_0_1.5px_var(--color-link)]',
+      )}
     />
   );
 }

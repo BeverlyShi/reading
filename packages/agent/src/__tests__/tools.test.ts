@@ -1,61 +1,52 @@
 import { describe, expect, it } from 'vitest';
 
 import type { DispatchPorts } from '@reading/mcp/dispatch';
-import { toolDefs } from '@reading/core/tools';
+import { agentToolDefs } from '@reading/core/tools';
 
 import { anchorOf, pageChangesOf, toPiContent, toPiTool } from '../tools/tools.js';
 
-describe('pageChangesOf：从工具结果认出页面变化（给页面卡片用）', () => {
-  it('edit_page 新建 / 修改 / 删除', () => {
-    expect(pageChangesOf('edit_page', { action: 'create', kind: '概念' }, {
-      action: 'create', page: '注意力机制', kind: '概念', path: 'topics/ai/注意力机制.md',
-    })).toEqual([{ action: 'create', path: 'topics/ai/注意力机制.md', title: '注意力机制', kind: '概念' }]);
-
-    expect(pageChangesOf('edit_page', { action: 'edit', title: '研究笔记', old_text: 'a', new_text: '## 三条路径\n内容' }, {
-      action: 'edit', page: '研究笔记', kind: '总结', path: 'topics/bio/研究笔记.md',
-    })).toEqual([{ action: 'edit', path: 'topics/bio/研究笔记.md', title: '研究笔记', kind: '总结', anchor: '三条路径' }]);
-
-    expect(pageChangesOf('edit_page', { action: 'delete', title: 'x' }, {
-      action: 'delete', page: 'x', kind: '实体', path: 'topics/x.md',
-    })).toEqual([{ action: 'delete', path: 'topics/x.md', title: 'x', kind: '实体' }]);
-  });
-
-  it('写速递：结果只有日期和路径', () => {
-    expect(pageChangesOf('edit_page', { action: 'create', kind: '速递' }, {
-      date: '2026-10-17', path: 'digests/2026-10-17.md', overwritten: false,
-    })).toEqual([{ action: 'create', path: 'digests/2026-10-17.md', title: '2026-10-17', kind: '速递' }]);
-    expect(pageChangesOf('edit_page', { action: 'create', kind: '速递' }, {
-      date: '2026-10-17', path: 'digests/2026-10-17.md', overwritten: true,
-    })[0].action).toBe('edit');
-  });
-
-  it('manage_topics 新建一个 / 一次建几个（失败的不出卡）', () => {
-    expect(pageChangesOf('manage_topics', { action: 'create' }, { action: 'create', topic: 'AI 生物医药', path: 'topics/AI 生物医药.md' }))
-      .toEqual([{ action: 'create', path: 'topics/AI 生物医药.md', title: 'AI 生物医药', kind: '主题' }]);
-    expect(pageChangesOf('manage_topics', { action: 'create' }, {
-      action: 'create',
+describe('pageChangesOf：import_file 新建的主题和存成页面的速递出卡片', () => {
+  it('created_topic 出主题卡片，created_page 的行出速递卡片，导入的资料不出', () => {
+    const result = {
+      action: 'import',
+      to: '信息速递',
+      created_topic: true,
       results: [
-        { topic: 'A', status: 'created', path: 'topics/A.md' },
-        { topic: 'B', status: 'failed', reason: '重名' },
+        { input: '速递 2026-11-09', status: '已导入', title: '2026-11-09 速递', path: '信息速递/2026-11-09 速递.md', created_page: true },
+        { input: 'https://a.test/1', status: '已导入', title: '一篇文章', path: '信息速递/一篇文章.md' },
       ],
-    })).toEqual([{ action: 'create', path: 'topics/A.md', title: 'A', kind: '主题' }]);
+    };
+    expect(pageChangesOf('import_file', {}, result)).toEqual([
+      { action: 'create', path: '信息速递/主题.md', title: '信息速递', kind: '主题' },
+      { action: 'create', path: '信息速递/2026-11-09 速递.md', title: '2026-11-09 速递', kind: '速递' },
+    ]);
   });
 
-  it('读工具、没有路径的结果不出卡', () => {
+  it('导进已有主题的子文件夹、没有新页面：不出卡片', () => {
+    expect(pageChangesOf('import_file', {}, { to: '学习/论文', results: [{ status: '已导入', path: '学习/论文/a.md' }] })).toEqual([]);
+  });
+});
+
+describe('pageChangesOf：write / edit 写 wiki 页面时出卡片', () => {
+  it('write 新文件 = 新建，已有 = 修改；速递的 kind 是「速递」', () => {
+    expect(pageChangesOf('write', { path: 'x' }, { path: '大模型评测/评测方法.md', created: true }))
+      .toEqual([{ action: 'create', path: '大模型评测/评测方法.md', title: '评测方法' }]);
+    expect(pageChangesOf('write', { path: 'x' }, { path: '大模型评测/评测方法.md', created: false })[0].action).toBe('edit');
+    expect(pageChangesOf('write', {}, { path: 'digests/2026-10-17.md', created: true }))
+      .toEqual([{ action: 'create', path: 'digests/2026-10-17.md', title: '2026-10-17', kind: '速递' }]);
+  });
+
+  it('edit：定位取第一处新文字的第一行', () => {
+    expect(pageChangesOf('edit', { path: 'a', edits: [{ oldText: 'a', newText: '## 三条路径\n内容' }] }, { path: '主题/研究笔记.md', created: false }))
+      .toEqual([{ action: 'edit', path: '主题/研究笔记.md', title: '研究笔记', anchor: '三条路径' }]);
+  });
+
+  it('隐藏目录、非 .md、别的工具不出卡', () => {
+    expect(pageChangesOf('write', {}, { path: '.reading/components/timeline.md', created: true })).toEqual([]);
+    expect(pageChangesOf('write', {}, { path: '主题/a.pdf', created: true })).toEqual([]);
+    expect(pageChangesOf('write', {}, { path: '', created: true })).toEqual([]);
+    expect(pageChangesOf('bash', { command: 'rm a.md' }, {})).toEqual([]);
     expect(pageChangesOf('check_feeds', {}, { items: [] })).toEqual([]);
-    expect(pageChangesOf('edit_page', { action: 'edit' }, { error: 'x' })).toEqual([]);
-    expect(pageChangesOf('manage_topics', { action: 'move' }, { action: 'move', path: 'x' })).toEqual([]);
-  });
-
-  it('manage_files 删掉的页面出删除卡；资料、失败行不出', () => {
-    expect(pageChangesOf('manage_files', { action: 'delete' }, {
-      action: 'delete',
-      results: [
-        { input: 'a', status: '已删除', type: '页面', path: '大模型评测/评测方法对比.md' },
-        { input: 'b', status: '已删除', type: '资料', path: '大模型评测/a.pdf' },
-        { input: 'c', status: '失败', type: '页面', path: '大模型评测/x.md' },
-      ],
-    })).toEqual([{ action: 'delete', path: '大模型评测/评测方法对比.md', title: '评测方法对比' }]);
   });
 });
 
@@ -97,7 +88,7 @@ describe('toPiContent：工具结果带图片', () => {
   });
 
   it('toPiTool 按 ctx.model 的 input 决定带不带图，details 里不留 base64', async () => {
-    const def = toolDefs('zh', { layout: 'mcp' }).find(item => item.name === 'browse_topics')!;
+    const def = agentToolDefs('zh').find(item => item.name === 'check_maps')!;
     const ports = {} as DispatchPorts;
     const tool = toPiTool(def, ports, async () => withImage, 'zh');
     const run = (input: string[]) =>

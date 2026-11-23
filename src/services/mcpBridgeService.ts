@@ -478,6 +478,11 @@ export const productionMcpToolDeps: McpToolDeps = {
     const { setQuestionStatus } = await import('./wiki/frontmatter');
     const text = await wiki.readFile(root, rel);
     await wiki.writeFile(root, rel, setQuestionStatus(text, status as QuestionStatus));
+    // 「主题介绍.md」那一行的状态跟着改
+    const { syncTopicIntroStatuses } = await import('./topics/topicIntro');
+    const { pageTitleOfRel } = await import('./wiki/wikiLayout');
+    await syncTopicIntroStatuses(root, [{ title: pageTitleOfRel(rel), status: status as QuestionStatus }])
+      .catch(e => console.warn('[mcpBridge] failed to sync topic intro status, skipped:', rel, e));
     await noteWikiWrite(root, rel);
   },
   deleteTopic: async topic => {
@@ -669,7 +674,8 @@ export async function executeMcpTool(
     case 'manage_files': return manageFiles(args, deps);
     case 'edit_page': return editPage(args, deps);
     case 'transcribe_media': return transcribeMedia(args, deps);
-    case 'get_app_context': return captureAppContext();
+    // full: true 只有内置助手的位置行带（要选中文字全文）；外部 Claude 不传，照旧截到 2000 字
+    case 'get_app_context': return captureAppContext(new Date(), { fullSelection: args.full === true });
     default:
       // i18n-exception: 返回给 Claude 的 MCP 结果
       throw new McpToolError(`未知工具「${tool}」，可用工具：${MCP_TOOLS.join(' / ')}。`);

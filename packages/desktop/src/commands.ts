@@ -16,11 +16,16 @@ import {
   writeChapterPhase1,
 } from '@reading/core/commands';
 import { getApiKey, setApiKey } from '@reading/core/keychain';
-import { setUiLanguage, tr } from '@reading/core/uiLang';
+import { OCR_AUTO_MAX_PAGES, ocrBookPagesStatements, ocrLimitReason, ocrPdfFile, pdfFileSize } from '@reading/core/deepseek/pdfOcr';
+import { bookTextSourceFromDb, type ScannedPdfOcr } from '@reading/core/tools/bookText';
+import { isUiEn, setUiLanguage, tr } from '@reading/core/uiLang';
 import { searchSimilarChunks, writeChunkEmbeddingsBatch } from '@reading/core/vector';
 import {
   deleteComponent,
+  listBookTextIds,
   listComponents,
+  refreshBookText,
+  removeBookText,
   restoreComponent,
   saveComponent,
   wikiCommit,
@@ -121,7 +126,7 @@ registerCommand('wiki_write_file', a => wikiWriteFile(a.root, a.rel, a.content, 
 registerCommand('wiki_commit', a => wikiCommit(a.root, a.rel, a.message));
 registerCommand('wiki_ensure_dir', a => wikiEnsureDir(a.root, a.dir, a.keep ?? null));
 registerCommand('wiki_remove_dir', a => wikiRemoveDir(a.root, a.dir, a.recursive ?? null));
-registerCommand('wiki_create_file', a => wikiCreateFile(a.root, a.rel, a.content));
+registerCommand('wiki_create_file', a => wikiCreateFile(a.root, a.rel, a.content, { background: !!a.background }));
 registerCommand('wiki_delete_file', a => wikiDeleteFile(a.root, a.rel));
 registerCommand('wiki_read_image', a => wikiReadImage(a.root, a.rel));
 registerCommand('wiki_move', a => wikiMove(a.root, a.from, a.to));
@@ -145,3 +150,63 @@ registerCommand('wiki_components_list', a => listComponents(a.root));
 registerCommand('wiki_component_save', a => saveComponent(a.root, a.input));
 registerCommand('wiki_component_delete', a => deleteComponent(a.root, a.id));
 registerCommand('wiki_component_restore', a => restoreComponent(a.root, a.id));
+/** 导入时的后台识字同时最多跑几份（DeepSeek 每个账号同时最多 15 个识字，给助手和别的设备留着） */
+const IMPORT_OCR_CONCURRENCY = 2;
+let ocrRunning = 0;
+const ocrWaiting: Array<() => void> = [];
+
+async function withOcrSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (ocrRunning >= IMPORT_OCR_CONCURRENCY) await new Promise<void>(resolve => ocrWaiting.push(resolve));
+  ocrRunning++;
+  try {
+    return await fn();
+  } finally {
+    ocrRunning--;
+    ocrWaiting.shift()?.();
+  }
+}
+
+/**
+ * 导入扫描版 PDF 后的识字：≤ OCR_AUTO_MAX_PAGES 页才识，Key 读钥匙串（没有就跳过），识出来的回写 book_pages。
+ * 一律尽力而为：识不了、失败只记日志，不生成文字版
+ */
+function importOcr(root: string): ScannedPdfOcr {
+  return async (book, pages) => {
+    if (pages.length > OCR_AUTO_MAX_PAGES || !book.relPath) return null;
+    try {
+      const apiKey = getApiKey('deepseek');
+      if (!apiKey) return null;
+      const lang = isUiEn() ? 'en' : 'zh';
+      const file = path.join(root, ...book.relPath.split('/'));
+      const limit = ocrLimitReason(book.title, pages.length, await pdfFileSize(file), lang);
+      if (limit) {
+        console.warn('[bookOcr]', book.id, limit);
+        return null;
+      }
+      const result = await withOcrSlot(() => ocrPdfFile(file, { apiKey, lang }));
+      if (result.some(page => page.text.trim())) await db(() => executeBatch(ocrBookPagesStatements(book.id, pages, result)));
+      return result;
+    } catch (err) {
+      console.warn('[bookOcr]', book.id, err);
+      return null;
+    }
+  };
+}
+
+// PDF / EPUB / 转写稿的文字版（.reading/texts/<id>.md）：取数一条条排进数据库队列，写盘不占队列。
+// EPUB 的章节由界面从文件现解析后带过来（chapters），其余格式查库。
+// ocr：导入时才带（界面只在导入 PDF 后传），扫描版在这里识字；存量补齐、逐页补抽之后的刷新不带，扫描版照旧跳过
+registerCommand('book_text_refresh', a =>
+  refreshBookText(
+    a.root,
+    bookTextSourceFromDb({ select: <T>(sql: string, params?: unknown[]) => db(() => executor().select<T>(sql, params)) }),
+    String(a.bookId ?? ''),
+    {
+      lang: isUiEn() ? 'en' : 'zh',
+      ...(Array.isArray(a.chapters) ? { chapters: a.chapters } : {}),
+      ...(a.ocr === true ? { ocr: importOcr(String(a.root)) } : {}),
+    },
+  ),
+);
+registerCommand('book_text_remove', a => removeBookText(a.root, String(a.bookId ?? '')));
+registerCommand('book_text_list', a => listBookTextIds(a.root));
