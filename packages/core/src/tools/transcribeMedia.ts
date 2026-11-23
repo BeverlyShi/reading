@@ -34,8 +34,11 @@ function notFound(ref: string, lang: McpUiLanguage): McpToolError {
   }));
 }
 
-/** 视频网站：从这些网址导进来的资料是网页记录（标题、简介），app 转写不了，自己去下载又会被网站拦 */
-const VIDEO_SITES = /(^|\.)(youtube\.com|youtu\.be|bilibili\.com|b23\.tv|vimeo\.com|douyin\.com|tiktok\.com)$/i;
+/**
+ * 视频网站：从这些网址导进来的资料是网页记录（标题、简介），app 转写不了，自己去下载又会被网站拦。
+ * YouTube 不在里面：YouTube 视频导进来就是音视频资料，app 自己先拿字幕、没有再下音频转写。
+ */
+const VIDEO_SITES = /(^|\.)(bilibili\.com|b23\.tv|vimeo\.com|douyin\.com|tiktok\.com)$/i;
 
 function videoSiteOf(url: string | undefined): string | null {
   if (!url) return null;
